@@ -1,6 +1,6 @@
 # py_lambda.ar — lambda を使う Python の関数（`sorted(key=lambda ..)`・捕捉・入れ子・既定値つき）を Arrow から呼ぶ
 #
-# lambda は CPython が実行する。Arrow へ返した lambda は CPython の呼べる物（`Any`）で、Arrow から呼べる。
+# lambda は CPython が実行する。Arrow へ返した lambda は CPython の呼べるオブジェクト（`Any`）で、Arrow から呼べる。
 
 import[py] test_modules.py_lambda as m
 

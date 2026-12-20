@@ -1,7 +1,7 @@
 # new_type_in_numeric_list.ar — `float` / `int` を基にした `new_type` の値を `list[float]` / `list[int]` の要素に入れられること
 # （object_memory_plan.md D-17・2-4 の ② ⅲ）
 #
-# `new_type` は値の部分の並びが基の型と同じサブクラスとして扱う（D-17）。`list[float]` の要素へ入れる所（リテラルの要素・
+# `new_type` は値の部分の配列が基の型と同じサブクラスとして扱う（D-17）。`list[float]` の要素へ入れる所（リテラルの要素・
 # `append` の引数・`xs[i] = v` の値・戻り値と宣言と代入とフィールドのリテラル）では値の部分を入れ、要素として取り出すと親の型
 # （`float`）の値になる。`list[Any]` や `list[Meters]` へ入れた値は `Meters` のまま。このテストは:
 # ① リテラル・`append`・添字代入・`return` のリテラル・フィールドへの代入で `Meters` を `list[float]` に入れ、`float` として計算する

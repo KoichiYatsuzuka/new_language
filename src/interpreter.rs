@@ -254,7 +254,7 @@ impl std::hash::BuildHasher for FxBuildHasher {
 pub(crate) type ClassMap<V> = HashMap<value::ClassPtr, V, FxBuildHasher>;
 
 /// 名前で引く表（クラスのメンバー・大域の変数など・speed_plan.md 2-16）。以前は既定の SipHash で、短い名前 1 つに 15〜20 ns かかり、
-/// trait の受け手の呼び出し・演算子のメソッド・enum のメンバー・例外の 1〜2 割を占めていた。
+/// trait のレシーバの呼び出し・演算子のメソッド・enum のメンバー・例外の 1〜2 割を占めていた。
 pub type NameMap<V> = HashMap<String, V, ops::key_hash::NameBuildHasher>;
 
 /// [`NameMap`] に、入れた順の番号でも引けるようにしたもの（クラスの `const` のクラス変数・enum のメンバー・speed_plan.md 3-14）。
@@ -560,7 +560,7 @@ pub struct Interpreter {
     pub(self) frame_floor: usize,
     /// **モジュールごとの大域スコープ**（名前空間の分離・2026-09-26）。添字 0 がメインのプログラム。
     ///
-    /// ⚠⚠ **いま使っている大域は `scopes[0]` にある。** ここのその添字には空の置き物が入っていて、
+    /// ⚠⚠ **いま使っている大域は `scopes[0]` にある。** ここのその添字には空の置きオブジェクトが入っていて、
     /// 大域を差し替えるときに入れ替える（[`Self::switch_globals`]）。関数値は定義したモジュールの
     /// 添字を持ち（`FnValue::globals`）、呼び出しの間だけその大域が `scopes[0]` に来る。
     /// ⚠ 以前は `import` のたびにモジュールの名前を呼び出し側の大域へ流し込んでいた（名前空間の侵食）。
@@ -584,7 +584,7 @@ pub struct Interpreter {
     /// ファイル名 → ソース行リスト のマップ（デバッガの表示用）。送出の箇所の文脈は `raise_site` のスレッドの状態が持つ
     /// （object_memory_plan.md 3-20 の ⅷ・以前のスロット `raise_texts` もそこへ移した）。
     pub(self) source_map: HashMap<String, Vec<String>>,
-    /// 関数名のコールスタック（一般の道の呼び出しとジェネレータの再開だけ）。関数実行前後で push / pop される。
+    /// 関数名のコールスタック（汎用の経路の呼び出しとジェネレータの再開だけ）。関数実行前後で push / pop される。
     /// 2 つ目は積んだときの `vm_frames.len()`（それより上の段は、この名前より内側の呼び出し）。
     ///
     /// ⚠⚠ **コールスタックの段（`vm_frames`）は名前を積まない**（call_speed_plan.md 1-1）。段の名前は段の記録
@@ -597,7 +597,7 @@ pub struct Interpreter {
     /// 名前は毎回同じものが並ぶので、pop したバッファを取っておいて
     /// `clear()` + `push_str()` で詰め直せば定常状態で確保が 0 になる。
     pub(self) call_name_pool: Vec<String>,
-    /// VM の呼び出し命令が引数の並び（`evaled`）に使う `Vec` の領域（copy_alloc_speed_plan.md 6-3）。
+    /// VM の呼び出し命令が引数の配列（`evaled`）に使う `Vec` の領域（copy_alloc_speed_plan.md 6-3）。
     /// 呼び出しのたびに確保して捨てていた並びを、呼び終えたら空にして戻し、次の呼び出しが使い回す。
     /// ⚠ 戻すのは呼び出しを抜けた後だけ（`note_disjoint_args` は並びのポインタで呼び出しを見分ける。使っている間の並びは
     ///   領域に無いので、ほかの呼び出しが同じポインタを使うことは無い）。
@@ -617,12 +617,12 @@ pub struct Interpreter {
     /// モジュールキャッシュ: (lang, 解決済みパス) → ロード状態。
     /// 循環 import 検出と重複ロード防止に使用する。
     pub(self) module_cache: HashMap<(String, PathBuf), ModuleState>,
-    /// 実行時の誤りの文言に添えた、例外の `args` にする値（`(文言, args)`・known_bugs.md の #9）。
+    /// 実行時のエラーの文言に添えた、例外の `args` にする値（`(文言, args)`・known_bugs.md の #9）。
     ///
-    /// 実行時の誤りは文字列（`"KeyError: 'zz'"`）で運ばれ、例外のインスタンスになるのは捕まえる所・関数の境界
+    /// 実行時のエラーは文字列（`"KeyError: 'zz'"`）で運ばれ、例外のインスタンスになるのは捕まえる所・関数の境界
     /// （`make_internal_raised_error`）なので、そこではキーの値が分からない。送出の場（`error_with_args`）がここに
     /// 控え、例外にするときに**文言が完全に一致すれば**この `args` を使う（一致しなければ文言の `args`）。
-    /// ⚠ 変換のたびに取り去る。Rust の中で捨てた誤りの控えは残るが、拾うのは同じ文言（＝同じ `repr` のキー）だけ。
+    /// ⚠ 変換のたびに取り去る。Rust の中で捨てたエラーの控えは残るが、拾うのは同じ文言（＝同じ `repr` のキー）だけ。
     pub(crate) error_args: Option<(String, Vec<Value>)>,
     /// Arrow で書いた組み込みのクラス（`property`・python_builtins_plan.md のタスク 6-1）。
     /// どれかの名前を初めて引いたときにまとめて組み立てる（`Interpreter::py_builtin_class`）。
@@ -664,7 +664,7 @@ pub struct Interpreter {
     /// ⚠ 以前は静的メソッドの中が「クラスの外」扱いで、型検査が通した private メンバーへの
     ///   アクセスが実行時に `AccessError` になっていた（実測）。
     pub(crate) class_call_ctx: Option<Rc<ClassValue>>,
-    /// 処理されずに VM のフレームを抜けた誤りの**失敗した文の位置**（フェーズ10 10-17）。
+    /// 処理されずに VM のフレームを抜けたエラーの**失敗した文の位置**（フェーズ10 10-17）。
     /// `vm::run` の `note_error_site` が置き、`run_vm_method` が最も内側のフレームを作るときに取り去る。
     pub(crate) error_site: Option<crate::token::Span>,
     /// トレイト名 → (フィールド名 → アクセス可能性) のマップ（TraitDef 実行時に収集）。
@@ -721,7 +721,7 @@ pub struct Interpreter {
     /// 読むだけの関数の名前（`crate::readonly_fns`・copy_alloc_speed_plan.md 4-1）。型検査のあとで `main` が入れる。
     /// 入れていなければ空（どの関数も読むだけとみなさない＝今までどおり複製する）。
     pub(crate) readonly_fns: Rc<crate::readonly_fns::ReadonlyFns>,
-    /// 今の呼び出しの「受け手・ほかの引数と重ならない引数」のフラグ（評価済みの引数の並びのポインタ, bit i = 引数 i・
+    /// 今の呼び出しの「レシーバ・ほかの引数と重ならない引数」のフラグ（評価済みの引数の配列のポインタ, bit i = 引数 i・
     /// copy_alloc_speed_plan.md 4-6）。VM の呼び出し命令が置き、束縛（`try_fast_bind`）が**並びのポインタが同じときだけ**使う。
     /// 呼び出しを抜けると (0, 0) に戻る。
     pub(crate) pending_disjoint: (usize, u32),
@@ -806,7 +806,7 @@ impl Interpreter {
             vm_saved: Vec::new(),
             vm_next_cells: Vec::new(),
             frame_floor: 1,
-            // ⚠ 添字 0（メイン）は今 `scopes[0]` にあるので、ここは置き物。
+            // ⚠ 添字 0（メイン）は今 `scopes[0]` にあるので、ここは置きオブジェクト。
             global_scopes: vec![ScopeMap::default()],
             global_module_names: vec![None],
             cur_globals: 0,
@@ -1028,7 +1028,7 @@ impl Interpreter {
                     }
                     // 2 つの trait が同名のフィールドを持てば、別々のスロットにする（open_bugs.md #43・2026-12-15 の利用者の決定「①」）。
                     // 無修飾の名前は曖昧なので引けなくする（`obj::Trait.f` だけで引く。無修飾の読みは `eval_attr` の
-                    // 修飾名の探索が曖昧の誤りにする。型検査は `AmbiguousTraitField`）。以前は同じスロットに畳んでいた
+                    // 修飾名の探索が曖昧のエラーにする。型検査は `AmbiguousTraitField`）。以前は同じスロットに畳んでいた
                     if ambiguous.contains(fname.as_str()) {
                         // 3 つ目以降の trait: 無修飾の名前はもう外してある
                     } else if field_index.contains_key(fname.as_str()) {
@@ -1313,9 +1313,9 @@ impl Interpreter {
         ))
     }
 
-    /// 展開時に禁じる受け手か（D26 / 参考N のメソッド表・タスク 3-7）。禁じるなら文面を返す。
+    /// 展開時に禁じるレシーバか（D26 / 参考N のメソッド表・タスク 3-7）。禁じるなら文面を返す。
     ///
-    /// ⚠ ファイル・非同期・イベントループ・シグナルは**受け手の型で**止める。メソッド名で
+    /// ⚠ ファイル・非同期・イベントループ・シグナルは**レシーバの型で**止める。メソッド名で
     /// 並べると、後から足したメソッドが素通りする。`EventLoop` は大域の単一値なので、
     /// 生成を止めるだけでは足りない。
     pub(crate) fn meta_forbidden_receiver(&self, obj: &Value) -> Option<String> {

@@ -149,7 +149,7 @@ impl Interpreter {
                         break;
                     }
 
-                    // GIL を持っていれば手放して待つ（タスクが Python の物を使えるように・2-8）
+                    // GIL を持っていれば手放して待つ（タスクが Python のオブジェクトを使えるように・2-8）
                     Self::wait_without_gil(1);
                 }
                 Ok(Value::None)
@@ -330,7 +330,7 @@ impl Interpreter {
 
     /// Python のファイルのメソッド（python_builtins_plan.md のタスク 5-4）。文言は CPython 3.12 と同じ。
     ///
-    /// - `read(size=-1)` / `readline(size=-1)` / `readlines(hint=-1)`: 終わりでは `""`（誤りにしない）。`size` は
+    /// - `read(size=-1)` / `readline(size=-1)` / `readlines(hint=-1)`: 終わりでは `""`（エラーにしない）。`size` は
     ///   テキストなら文字の数、バイト列ならバイトの数。行は `\n` まで（`\n` を含む）
     /// - `write(s)`: 位置へ書いて、書いた数（文字・バイト）を返す。`writelines(it)`: 順に書く（改行は足さない）
     /// - `close()`（何度呼んでもよい）/ `flush()`（閉じずにディスクへ書き戻す）/ `tell()`（位置・バイト）

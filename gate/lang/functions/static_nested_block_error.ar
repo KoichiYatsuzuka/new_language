@@ -1,4 +1,4 @@
-# static_nested_block_error.ar — 関数の本体の入れ子のブロックの `static mut` は静的な誤り（open_bugs.md の #59）
+# static_nested_block_error.ar — 関数の本体の入れ子のブロックの `static mut` は静的なエラー（open_bugs.md の #59）
 #
 # 対になる正常系: static_scopes.ar（関数・`gen`・メソッドの本体の直下、入れ子の関数の本体の直下、クラスの本体）
 #

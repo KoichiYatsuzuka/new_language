@@ -1,5 +1,5 @@
 # py_declared_reads_mod.py — py_declared_reads.ar / native_py_declared_reads.ar から CPython で使うモジュール（open_bugs.md の #21）。
-# 注釈と違う値を、Python の変数・属性・property・Arrow の関数の引数・ジェネレータの要素・Arrow の物のフィールドへ渡す。
+# 注釈と違う値を、Python の変数・属性・property・Arrow の関数の引数・ジェネレータの要素・Arrow のオブジェクトのフィールドへ渡す。
 from typing import Any, Callable, Iterator
 
 

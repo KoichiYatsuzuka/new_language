@@ -1,7 +1,7 @@
 fn divide(a: int, b: int) -> Result[int, str]:
     if b == 0:
         return Err("division by zero")
-    return Ok(a // b)   # `/` は float（`Ok(a / b)` は `Result[float, ..]` で静的な誤り・open_bugs.md の #44）
+    return Ok(a // b)   # `/` は float（`Ok(a / b)` は `Result[float, ..]` で静的なエラー・open_bugs.md の #44）
 
 let r1: Result[int, str] = divide(10, 2)
 let r2: Result[int, str] = divide(10, 0)

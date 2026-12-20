@@ -79,7 +79,7 @@ fn calls_and_handles(let n: int, let key: str, let up: str, let xs: list[str]) -
             by_handle += 10
     return [by_call, by_handle]
 
-# 呼び出しの誤りは比べの前に送る
+# 呼び出しのエラーは比べの前に送る
 fn call_raises(let i: int, let key: str) -> bool:
     return checked(i) == key
 
@@ -106,7 +106,7 @@ fn local_cmp(let n: int) -> int:
             hits += 100
     return hits
 
-# 文字列のリテラルの腕だけの `match`（3-24 の ⅹⅹⅰ）: 仮引数・要素・文字・呼び出しの結果（ハンドルを借りる）
+# 文字列のリテラルのアームだけの `match`（3-24 の ⅹⅹⅰ）: 仮引数・要素・文字・呼び出しの結果（ハンドルを借りる）
 fn classify(let s: str) -> int:
     match s:
         case "a":

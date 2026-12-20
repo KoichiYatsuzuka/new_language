@@ -51,7 +51,7 @@ mng2 <- async->int:
 
 try:
     mng2.wait_for_finish()
-except AsyncError as e:   # AsyncError は Exception の子。文言はタスクの最初の誤り
+except AsyncError as e:   # AsyncError は Exception の子。文言はタスクの最初のエラー
     print("caught: an async task raised an error")
 
 print("error_list:", mng2.error_list)

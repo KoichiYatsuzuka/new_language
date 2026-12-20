@@ -1,9 +1,9 @@
-# variadic_empty_error.ar — `None` かもしれない `local::args` を絞り込まずに使うのは静的な誤り（open_bugs.md の #57）
+# variadic_empty_error.ar — `None` かもしれない `local::args` を絞り込まずに使うのは静的なエラー（open_bugs.md の #57）
 #
 # 対になる正常系: variadic_empty.ar
 #
 # 何も渡さないと `local::args` は `None`（型は `Option[list[T]]`）。`len()`・`for` の反復・添字は `OperationOnUnion`。
-# `if local::args is not None:` で絞り込んでから使う。`None` を含むほかの `Option` の値も同じ（属性・演算子は前から誤り）。
+# `if local::args is not None:` で絞り込んでから使う。`None` を含むほかの `Option` の値も同じ（属性・演算子は前からエラー）。
 
 fn count(let ...: int) -> int:
     return len(local::args)  # expect: static OperationOnUnion "cannot apply `len()` to 'Option[list[int]]'"

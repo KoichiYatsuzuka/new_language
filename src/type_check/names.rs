@@ -7,7 +7,7 @@
 //   - **後で実行される本体**（`fn` / `gen` / メソッドの本体）の中で、名前が**このモジュールの最上位の束縛**
 //     （[`collect_toplevel_bindings`]）のとき。前方参照（`fn f(): print(G)` の後の `let G = 1`）を通すため。
 //     ⚠ 最上位の文そのもの（関数の外）では通さない。最上位は順に実行されるので、後で束縛する名前を先に読むのは
-//       誤り（関数も巻き上げない: `f()` の後の `fn f` は実行時 `NameError`）。
+//       エラー（関数も巻き上げない: `f()` の後の `fn f` は実行時 `NameError`）。
 //     ⚠ 入れ子の関数から、外側の関数で後に束縛する名前も通さない（D-1 = (a)。外側の関数の本体は順に検査する
 //       スコープのまま見える）。
 //   ⚠ 以前（10-12）は**プログラムのどこかで束縛される名前**を全部通していた。別の関数の
@@ -24,8 +24,8 @@ use crate::ast::Stmt;
 ///
 /// ⚠⚠ **実行時の表の写し**。出どころは 2 つ:
 ///   - `Interpreter::builtin_global_scope`（`register_builtin_globals` の型・例外・`path` など、`Signal`・`EventLoop`）
-///   - 組み込み関数の表（`eval/builtins.rs` の `eval_builtin_evaled` / `eval_builtin_ident_call` の腕・`VM_BUILTIN_NAMES`）
-///   ずれると「実行時は動くのに静的に未定義」という偽の誤りになるので、`interpreter/tests` の
+///   - 組み込み関数の表（`eval/builtins.rs` の `eval_builtin_evaled` / `eval_builtin_ident_call` のアーム・`VM_BUILTIN_NAMES`）
+///   ずれると「実行時は動くのに静的に未定義」という偽のエラーになるので、`interpreter/tests` の
 ///   `checker_knows_every_runtime_builtin_name` が**両方向**を突き合わせている。表を変えたら両方を直すこと。
 /// 実行時の組み込みの大域（`Interpreter::builtin_global_scope`）が占める名前（ffi_value_exchange_plan.md 7-25）。
 ///
@@ -113,7 +113,7 @@ pub(crate) const BUILTIN_EXCEPTIONS: &[(&str, &str)] = &[
     ("AttributeError", "Exception"),
     ("BufferError", "Exception"),
     // Arrow のファイルの `read()` / `read_line()` / `read_letter()` が終わりで出す（`EOFError: EOF`・タスク 4-5）。
-    // ⚠ 以前は表に無かったので、`except EOFError` は静的な誤り、`except Exception` も素の `except:` も捕まえなかった。
+    // ⚠ 以前は表に無かったので、`except EOFError` は静的なエラー、`except Exception` も素の `except:` も捕まえなかった。
     ("EOFError", "Exception"),
     ("LookupError", "Exception"),
     ("IndexError", "LookupError"),
@@ -165,7 +165,7 @@ pub(crate) const BUILTIN_EXCEPTIONS: &[(&str, &str)] = &[
     // `except TypeError` でも捕まる）と、相手の言語で投げられた例外。
     ("FfiTypeError", "TypeError"),
     ("ForeignError", "Exception"),
-    // Arrow 独自: `AsyncManager(raise_immediately=True)` の `wait_for_finish()` が、タスクの最初の誤りの文言を入れて送出する
+    // Arrow 独自: `AsyncManager(raise_immediately=True)` の `wait_for_finish()` が、タスクの最初のエラーの文言を入れて送出する
     // （open_bugs.md #41）。以前は文字列そのものを送出していたので、`except Exception` で捕まらなかった。
     ("AsyncError", "Exception"),
     // Arrow 独自: ファイルを逆向きに読んで（`read(backward=True)` など）先頭に着いたとき（`BOFError: BOF`・タスク 4-5）。
@@ -185,13 +185,13 @@ pub(crate) const BUILTIN_EXCEPTIONS: &[(&str, &str)] = &[
     ("UserWarning", "Warning"),
 ];
 
-/// 組み込みの値の**メソッドの名前**（実行時の `eval_method_call_full` の腕・python_builtins_plan.md のタスク 1-10）。
+/// 組み込みの値の**メソッドの名前**（実行時の `eval_method_call_full` のアーム・python_builtins_plan.md のタスク 1-10）。
 ///
-/// 値として読める名前の表（`xs.append` / `s.upper` は受け手を束縛した関数になる）。実行時（束縛メソッドを
+/// 値として読める名前の表（`xs.append` / `s.upper` はレシーバを束縛した関数になる）。実行時（束縛メソッドを
 /// 作るか・`eval/attrs.rs`）と型検査（読みの存在検査・`infer_attr`）が同じ表を読む。種類の名前は実行時の
 /// `runtime_type_name`（`list` / `fixed_list` / …）。
-/// ⚠ 実行時のメソッドの腕を足したら**ここにも足す**。テスト `builtin_value_methods_are_dispatched` が
-///   表の名前を実際に呼んで「無いメソッド」の誤りにならないことを確かめる（逆向きは見ない）。
+/// ⚠ 実行時のメソッドのアームを足したら**ここにも足す**。テスト `builtin_value_methods_are_dispatched` が
+///   表の名前を実際に呼んで「無いメソッド」のエラーにならないことを確かめる（逆向きは見ない）。
 /// ⚠ `complex` の `real` / `imag` / `angle` は載せない（CPython では値の属性。読むと値が返ると期待される）。
 pub(crate) const BUILTIN_VALUE_METHODS: &[(&str, &[&str])] = &[
     (
@@ -250,9 +250,9 @@ pub(crate) const BUILTIN_VALUE_METHODS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// `py_list` / `py_dict` / `py_set`（中身は CPython の物・pandas_import_plan.md の D-12・2-7）の**メソッドの名前**。CPython 3.12 の
+/// `py_list` / `py_dict` / `py_set`（中身は CPython のオブジェクト・pandas_import_plan.md の D-12・2-7）の**メソッドの名前**。CPython 3.12 の
 /// `list` / `dict` / `set` の公開のメソッドと同じ（dict の fromkeys はクラスのメソッドなので除く）。実行時は CPython が呼ぶので、
-/// 型検査（存在・戻り値の型・引数）だけが読む。⚠ 表に無い名前は静的な誤り（メンバーは閉じている）。
+/// 型検査（存在・戻り値の型・引数）だけが読む。⚠ 表に無い名前は静的なエラー（メンバーは閉じている）。
 pub(crate) const PY_COLLECTION_METHODS: &[(&str, &[&str])] = &[
     ("py_list", &["__iter__", "append", "clear", "copy", "count", "extend", "index", "insert", "pop", "remove", "reverse", "sort"]),
     ("py_dict", &["__iter__", "clear", "copy", "get", "items", "keys", "pop", "popitem", "setdefault", "update", "values"]),

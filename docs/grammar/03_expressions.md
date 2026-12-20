@@ -53,7 +53,7 @@ x
 name
 ```
 
-見えない名前は静的な誤り `name '..' is not defined` です（[02_variables.md](02_variables.md) の「スコープ」）。
+見えない名前は静的なエラー `name '..' is not defined` です（[02_variables.md](02_variables.md) の「スコープ」）。
 
 ---
 
@@ -76,7 +76,7 @@ f"{name!r:>10}|{x=}|{x:{width}.{prec}f}"
 | `{{` / `}}` | `{` / `}` |
 
 - 括弧と文字列の中の `!` / `:` / `=` は式の一部（`{d["a:b"]}` / `{xs[1:2]}` / `{a != b}`）。
-- ⚠ 式の後ろに読めない字句が残ると構文の誤り（`f-string: invalid expression`）。
+- ⚠ 式の後ろに読めない字句が残ると構文のエラー（`f-string: invalid expression`）。
 
 ---
 
@@ -103,7 +103,7 @@ f"{name!r:>10}|{x=}|{x:{width}.{prec}f}"
 
 - 指定子の前に、フラグ（`-` 左寄せ・`0` 0 埋め・`+` 符号・空白・`#`）、幅（`%6s`）、精度（`%.2f`・`%s` / `%r` では文字の数）を置けます。
 - 値が足りなければ `TypeError: not enough arguments for format string`。
-- ⚠ CPython と違う所: 値が余っても誤りになりません（`"%d" % (1, 2)` は `1`。CPython は `TypeError: not all arguments
+- ⚠ CPython と違う所: 値が余ってもエラーになりません（`"%d" % (1, 2)` は `1`。CPython は `TypeError: not all arguments
   converted during string formatting`）。辞書で名前を指す `%(name)s` はありません（`unsupported format character '('`）。
   `%b`（2 進）が使えます（CPython の `str` の `%` には無く `ValueError`）。
 - 例題は `examples/basics/percent_format.ar`。書式指定の小言語（`format()` / f-string の `{x:spec}`）は
@@ -151,7 +151,7 @@ let empty: list[int] = []    # 空リストは型アノテーション必須
 | `popitem()` | 最後に入れた `(キー, 値)` を取り除いて返す（空なら `KeyError`） | `tuple[K, V]` |
 | `clear()` / `copy()` | 空にする / 別の辞書 | `None` / 同じ辞書型 |
 
-- 書き換えるメソッド（`pop` / `popitem` / `setdefault` / `update` / `clear`）は `let` の辞書には呼べません（静的な誤り）。
+- 書き換えるメソッド（`pop` / `popitem` / `setdefault` / `update` / `clear`）は `let` の辞書には呼べません（静的なエラー）。
 - 型つきの辞書（`dict[str, int]`）へ入れる `update` / `setdefault` は `d[k] = v` と同じく型を確かめます。
 - ⚠ `copy()` はディープコピーです（`mut e = d` と同じ。CPython は浅いコピー）。⚠ Arrow のソースに `del d[k]` はありません（`d.pop(k)` を使う。Python のモジュールの `del d[k]` は消せる・
   [09_imports.md](09_imports.md) の「`del`」）。
@@ -182,7 +182,7 @@ a ** b   # べき乗 (右結合)
 - `int + int` → `Int`、`float + float` → `Float`、`int + float` → `Float`
 - `str + str` → `Str` (連結)
 - `list + list` → 連結した新しいリスト
-- 演算できない型の組み合わせは静的な誤り `IncompatibleBinOp`（型が分からなければ実行時の `TypeError`）
+- 演算できない型の組み合わせは静的なエラー `IncompatibleBinOp`（型が分からなければ実行時の `TypeError`）
 
 ### 文字列乗算
 
@@ -217,7 +217,7 @@ a not in b
 
 結果は `bool` です。`1 == 1.0` は `True` です。
 
-**静的検査**: 決して真にならない `==` / `!=` / `in` / `not in`（`1 == "a"`・別のクラスどうしなど）は静的な誤りです。
+**静的検査**: 決して真にならない `==` / `!=` / `in` / `not in`（`1 == "a"`・別のクラスどうしなど）は静的なエラーです。
 trait 型の値は、それを実装するクラスの値や別の trait 型の値と比べられます（`examples/typing/trait_equality.ar`・`_error`）。
 
 list 同士・tuple 同士の大小比較（`<` / `<=` / `>` / `>=`）は CPython と同じ辞書順です（最初に違う要素だけを
@@ -285,7 +285,7 @@ let v: MyType = raw_value => MyType
 1. 右が `new_type` の型 → その型の値を作る（`5.0 => Meters`）
 2. 左の値が `__cast__[T]` を持つ → それを呼ぶ
 3. Python とのやり取りの型（`xs => py_list[int]` / `pl => list[int]`）・`fixed_list[C]` → 写して変える
-4. それ以外 → 誤り（型で分かれば静的、分からなければ実行時の `TypeError`）
+4. それ以外 → エラー（型で分かれば静的、分からなければ実行時の `TypeError`）
 
 ⚠ 基本型どうしの変換（`3.7 => int`）には使えません。`int(x)` / `float(x)` を使います。
 
@@ -318,14 +318,14 @@ module.function
   2. フィールド
   3. クラス側の**非データディスクリプタ**（`__get__` だけ）→ `__get__(obj, C)`
   4. クラス側の値（`const` / `static mut`）そのもの
-  5. メソッド（**受け手を束縛した関数**・[06_classes_traits.md](06_classes_traits.md) の「メソッドを値として読む」）・`gen` メソッド
+  5. メソッド（**レシーバを束縛した関数**・[06_classes_traits.md](06_classes_traits.md) の「メソッドを値として読む」）・`gen` メソッド
 - `Class`:
   1. `__name__` / `__qualname__`（クラスの名前）
   2. `const` / `static mut`（ディスクリプタなら `__get__(None, C)`。`property` は自分自身を返す）
   3. メソッド（束縛しない関数）
   4. `name`（クラスの名前。⚠ 同じ名前のメンバーがあればメンバーが先）
 - モジュール → そのモジュールの名前
-- 組み込みの値（`str` / `list` / `dict` …）→ 組み込みのメソッド（受け手を束縛した関数）
+- 組み込みの値（`str` / `list` / `dict` …）→ 組み込みのメソッド（レシーバを束縛した関数）
 
 ディスクリプタは [06_classes_traits.md](06_classes_traits.md) の「ディスクリプタ」、組み込みの `property` は同じファイルの
 「組み込みの `property`」を参照。
@@ -337,7 +337,7 @@ module.function
 **呼び出し** `obj.m(args)`: メソッドを探し、無ければ属性として読んでその値を呼びます（フィールドに入れた関数・
 `__get__` が返す関数。[06_classes_traits.md](06_classes_traits.md) の「メソッドの検索順序」）。
 
-**アクセス制御**: `private`/`protected` 違反は静的な誤りです（`PrivateAccessError` / `ProtectedAccessError`）。
+**アクセス制御**: `private`/`protected` 違反は静的なエラーです（`PrivateAccessError` / `ProtectedAccessError`）。
 名前を文字列で渡す `getattr` / `hasattr` / `setattr` は、Arrow のインスタンス・クラスの **public のメンバーだけ**を見ます。
 クラスのメソッドの中からでも、private / protected の名前は `AttributeError` です（`hasattr` は `False`、既定値つきの
 `getattr` は既定値。Python から見るのと同じ規則）。
@@ -355,7 +355,7 @@ trait で宣言した**フィールド**を、どの trait のものかを明示
 `self.hp` と書くのと同じフィールドです。
 
 2 つの trait が同じ名前のフィールドを持つとき、両方を実装するクラスでは別々のフィールドで、`::` で書き分けます
-（無修飾の `obj.hp` は静的な誤り `AmbiguousTraitField`・[06_classes_traits.md](06_classes_traits.md)）。
+（無修飾の `obj.hp` は静的なエラー `AmbiguousTraitField`・[06_classes_traits.md](06_classes_traits.md)）。
 
 ```ar
 trait Creature:
@@ -371,7 +371,7 @@ class Golem(Creature, Item):
 
 メソッドに使うと、クラスが継いだ trait の**既定の実装**を呼びます（`obj::Trait.method(args)`・値として読むと束縛メソッド）。
 クラスがそのメソッドを上書きしていても元の実装を呼べます（open_bugs.md の #40）。trait のフィールドでも、クラスが継いだ trait の
-既定の実装でもない名前（本体が `...` のメソッド・継いでいない trait）は静的な誤り `NoSuchMember` です。
+既定の実装でもない名前（本体が `...` のメソッド・継いでいない trait）は静的なエラー `NoSuchMember` です。
 
 ---
 
@@ -392,18 +392,18 @@ grid[..., 0]      # `...` は唯一の値 `Ellipsis`（添字の項だけ）
 - list / tuple / str / bytes → 位置（負の位置は末尾から）。str は 1 文字の str、bytes は `int`
 - dict → キー（無ければ `KeyError`）
 - スライス → 同じ種類の値（ステップも書ける）
-- `__getitem__` を持つクラス → それを呼ぶ。型検査は添字を仮引数の型と照らし（どのオーバーロードにも合わなければ静的な誤り）、
+- `__getitem__` を持つクラス → それを呼ぶ。型検査は添字を仮引数の型と照らし（どのオーバーロードにも合わなければ静的なエラー）、
   結果に戻り値の型を付ける（スライスの添字も同じ）。代入の左辺（`obj[k] = v`）は `__setitem__` を呼ぶ
 
 **項を並べた添字・`...`**（pandas_import_plan.md 2-3）: `a[x, y]` は `a[(x, y)]` で、各項はスライスでも `...` でもよい
-（Python と同じ）。受け取るのは `__getitem__` / `__setitem__` を持つ物（Python の物では numpy の `a[1:, 0]`・pandas の
+（Python と同じ）。受け取るのは `__getitem__` / `__setitem__` を持つオブジェクト（Python のオブジェクトでは numpy の `a[1:, 0]`・pandas の
 `df.loc[:, "a"]`）。⚠ `...` を値として書けるのは添字の項だけで、ほかの場所では `Ellipsis` と書く。
 **スライスの境界**: スライスの値は境界に何でも持てる（CPython の `slice` と同じ）。Arrow の list・str・bytes・tuple を
-切り出すときは int・`Index`・省略でなければならず、型で分かれば静的な誤り、分からなければ CPython と同じ
-`TypeError: slice indices must be integers or None or have an __index__ method`。CPython の物の添字（型が CPython の
+切り出すときは int・`Index`・省略でなければならず、型で分かれば静的なエラー、分からなければ CPython と同じ
+`TypeError: slice indices must be integers or None or have an __index__ method`。CPython のオブジェクトの添字（型が CPython の
 クラスか `Any`）は境界の型を問わない（pandas の `df.loc["b":"d"]`）（`examples/interop/py_int_slices.ar`・`_error`・
 `_runtime_error`）。⚠ 以前はスライスを作るときに境界を int・`Index`・`None` に限っていた。
-⚠ `xs[1::2]`（end を省略して step を書く）は以前 `::` をトレイトの指定（`obj::Trait.attr`）と読んで構文の誤りだった。
+⚠ `xs[1::2]`（end を省略して step を書く）は以前 `::` をトレイトの指定（`obj::Trait.attr`）と読んで構文のエラーだった。
 今は `::` の後ろに名前と `.` が続くときだけトレイトの指定（`examples/collections/slice_begin_step.ar`）。
 
 **文字列の単位**: 文字列の添字・スライス・反復・`len(s)`・`find` / `rfind` / `index` / `rindex` / `count` の位置はどれも**文字**単位です
@@ -424,7 +424,7 @@ Template[int](args)  # Call の func に TemplateInstantiate を使用
 `x[..](..)` は、`[..]` の中が型として読めない（数・文字列・演算子・`(`・スライス）か、`[` の左が変数（`let` / `mut` / `const` /
 `for` / `except .. as` / 仮引数で束縛した名前、`self.handlers` のように変数から始まる属性、`make()` のように名前でない式）なら、添字で
 取り出した値の呼び出しです（`fs[0]()`・`fs[i]()`・`d["k"]()`・`self.handlers[k](v)`・CPython と同じ）。それ以外はテンプレートの呼び出しです
-（open_bugs.md #84。以前は全部テンプレートの呼び出しとして読み、`fs[0]()` は構文の誤りでした）。
+（open_bugs.md #84。以前は全部テンプレートの呼び出しとして読み、`fs[0]()` は構文のエラーでした）。
 
 ---
 

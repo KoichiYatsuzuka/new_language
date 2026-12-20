@@ -6,7 +6,7 @@
 #   - `str.format` は位置・キーワード・属性（`{0.name}`）・添字（`{0[1]}` / `{d[key]}`）・変換・入れ子の書式
 #   - クラスは `fn __format__(self, spec: str) -> str` で自分の書式を決められる
 # 出力は CPython と同じ（format_spec.py と同じ内容）。
-# 対になる誤りの例: format_spec_error.ar（`format` は `str` を返す）
+# 対になるエラーの例: format_spec_error.ar（`format` は `str` を返す）
 #
 # ⚠ 以前は f-string の `:spec` / `!r` / `=` を**黙って捨てていた**（`f"{x:.2f}"` が `3.14159`）。
 #   `str.format` の `,` / `#` も捨て、`e` / `g` の綴りが違った（`%e` も `1.234568e4`）。
@@ -60,7 +60,7 @@ print(f"{m}|{m:>14}|", "{:<14}|".format(m), format(m))
 # % の e / g は CPython と同じ綴り
 print("%e %.2E %g %g" % (12345.678, 0.000123, 0.0001, 123456789.0))
 
-# 誤りの文言も CPython と同じ
+# エラーの文言も CPython と同じ
 fn show(let v: Any, let spec: str) -> None:
     try:
         print(format(v, spec))

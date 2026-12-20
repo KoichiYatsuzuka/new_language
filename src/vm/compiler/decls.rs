@@ -171,7 +171,7 @@ pub(crate) fn let_bind<'e>(e: &'e Expr, local_mut: impl FnOnce(&'e Expr) -> Opti
 
 /// 関数の仮引数と本体の宣言から、**名前ごとの可変性**（`let` = false / `mut`・`for` の対象 = true）を返す。
 ///
-/// VM の `arg_is_mutable`（引数・受け手が `mut` の値か）が slot の可変性として引くのと同じ表で、宣言の
+/// VM の `arg_is_mutable`（引数・レシーバが `mut` の値か）が slot の可変性として引くのと同じ表で、宣言の
 /// 収集も同じ `collect_nested_decls`（同名は最初の宣言が勝つ）。ネイティブ codegen が値渡しの複製の要否を
 /// VM と同じ規則で決めるために使う（native_object_access_plan.md 1-5・D-8）。
 /// ⚠ 表に無い名前（グローバル・`static mut`・slot の溢れで打ち切った後の名前）は呼ぶ側が `mut` とみなす

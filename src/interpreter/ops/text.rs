@@ -5,7 +5,7 @@
 
 use crate::shared_text::{SharedText, TextWriter};
 
-/// 長さ `len` バイトの文字列を、1 回の確保で作る（余白なし）。`fill` は UTF-8 の文字列の並びをちょうど `len` バイト書くこと。
+/// 長さ `len` バイトの文字列を、1 回の確保で作る（余白なし）。`fill` は UTF-8 の文字列の配列をちょうど `len` バイト書くこと。
 /// ⚠ 書いた長さが合わなければパニックする（壊れた文字列を作らない）。
 pub(crate) fn build_text(len: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> SharedText {
     SharedText::build(len, len, fill)
@@ -108,7 +108,7 @@ pub(crate) fn split_lines(s: &str, keepends: bool) -> Vec<&str> {
 }
 
 /// `s.split(None, maxsplit)` / `s.rsplit(None, maxsplit)` の部分（`from_right` が `rsplit`）。CPython の `split_whitespace` /
-/// `rsplit_whitespace` と同じ手順: 空白の並びを 1 つの区切りとし、両端の空白は部分に入れない。`maxsplit` 回（負は無制限）
+/// `rsplit_whitespace` と同じ手順: 空白の連続を 1 つの区切りとし、両端の空白は部分に入れない。`maxsplit` 回（負は無制限）
 /// 切ったら、残りは切り始めた側の空白だけを除いて最後の部分にする（反対の端の空白は残る: `" a  b ".split(None, 1)` は
 /// `['a', 'b ']`・`rsplit` は `[' a', 'b']`）。`rsplit` の部分も前から並べる。
 /// ⚠ 以前は空白 1 文字ずつで `splitn` / `rsplitn` し、連続した空白と両端の空白を区切りとして数えていた（open_bugs.md の #25）。

@@ -1,7 +1,7 @@
 # py_ellipsis_value.ar — Python の値の `...`（Ellipsis）と Arrow の `Ellipsis`
 #
 # 値の `...` は唯一の値 `Ellipsis`（クラス `ellipsis` の唯一のインスタンス）。境界を越えても同じ値で、Python の `...` は
-# Arrow の `Ellipsis` に、Arrow の `Ellipsis` は Python の `...` になる（`is` / `===` で同じ物）。表示は `Ellipsis`。
+# Arrow の `Ellipsis` に、Arrow の `Ellipsis` は Python の `...` になる（`is` / `===` で同じオブジェクト）。表示は `Ellipsis`。
 #
 # pe.run() の出力（CPython）:
 #   True True False True
@@ -12,7 +12,7 @@
 #   TypeError: EllipsisType takes no arguments
 #   AttributeError: 'ellipsis' object has no attribute 'x'
 #
-# ⚠ `pe.pick()` の型は `Any`（注釈が無い）。`Any` の値に `===` は使えないので、同じ物かは `id()` で比べる。
+# ⚠ `pe.pick()` の型は `Any`（注釈が無い）。`Any` の値に `===` は使えないので、同じオブジェクトかは `id()` で比べる。
 
 import[py] test_modules.py_ellipsis_value as pe
 

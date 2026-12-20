@@ -1,4 +1,4 @@
-# py_protocol_classes_error.ar — Python の protocol を満たさない物は静的な誤り（pandas_import_plan.md の 6-9）
+# py_protocol_classes_error.ar — Python の protocol を満たさないオブジェクトは静的なエラー（pandas_import_plan.md の 6-9）
 #
 # `SupportsRead[str]` は `read(n) -> str` を要求する。何も持たない `Nothing` は渡せない。戻り値の型も型引数で決まる
 # （`take` の戻り値は `str`）。

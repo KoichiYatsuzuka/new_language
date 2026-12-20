@@ -62,7 +62,7 @@ thread_local! {
 /// 最上位の文は `exec()` の冒頭で停止を判定してから、その文だけの Chunk を VM で走らせる。Chunk の入口は同じ文の文境界
 /// なので、もう一度判定すると**同じ文で 2 回止まり**（`mut z = add(x, y)` の行で `10 → 10`）、ステップインの飛ばす数
 /// （`DBG_STEP_INTO_SKIP`）も 2 回目の判定が使ってしまう。
-/// ⚠ 飛ばすのは入口の 1 回だけ。`while` が条件（Chunk の先頭）へ戻ったときの判定は残す（毎周 `while` の行で止まる）。
+/// ⚠ 飛ばすのは入口の 1 回だけ。`while` が条件（Chunk の先頭）へ戻ったときの判定は残す（毎回 `while` の行で止まる）。
 /// ⚠ import したモジュールの文（`try_run_module_stmt`）は `exec()` を通らず、VM の判定だけなので呼ばない。
 pub(crate) fn skip_vm_entry_pause(on: bool) {
     DBG_SKIP_VM_ENTRY.with(|s| *s.borrow_mut() = on);

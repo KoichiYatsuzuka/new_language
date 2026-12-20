@@ -1,4 +1,4 @@
-# int_literal_range_error.ar — `int`（64 ビット）に入らない整数リテラルは構文解析の誤り（known_bugs.md の #16）
+# int_literal_range_error.ar — `int`（64 ビット）に入らない整数リテラルは構文解析のエラー（known_bugs.md の #16）
 #
 # ⚠ 以前は黙って `0` になっていた（`print(18446744073709551615)` が `0`）。
 #

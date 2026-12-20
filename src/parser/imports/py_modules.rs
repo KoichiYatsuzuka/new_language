@@ -85,7 +85,7 @@ impl Parser {
             )
         };
         // ⚠ `__init__` の無いディレクトリは**名前空間パッケージ**（CPython・PEP 420）。解決できている
-        //   （メンバーはサブモジュールだけ）ので誤りにしない。`import[py] pkg.mod` はパッケージの
+        //   （メンバーはサブモジュールだけ）のでエラーにしない。`import[py] pkg.mod` はパッケージの
         //   連鎖で `pkg` をここへ通す。
         if search_dirs.iter().any(|d| crate::import_fs::is_dir(&d.join(&module_base))) {
             return Ok(vec![]);
@@ -171,7 +171,7 @@ impl Parser {
 // ⚠ よそのクラスは素の名前で登録される（外部言語のスタブの規則）ので、違うモジュールの同じ名前のクラスは区別できない。
 //   1 つの型スタブには同じ名前のクラスを 1 つだけ（先に見つけたもの）入れる。
 // ⚠ たどれない名前（型の出所の無い C 拡張・未導入の任意の依存・`from x import *`）は今どおり `Any`（D-2: 推論できない
-//   ときは `Any`）。誤りにはしない（その名前を使わないなら困らず、使えば `Any` の規則で静的に止まる）。
+//   ときは `Any`）。エラーにはしない（その名前を使わないなら困らず、使えば `Any` の規則で静的に止まる）。
 
 /// 再エクスポート・基底の連鎖をたどる深さの上限（循環の保険）。
 const PY_LINK_DEPTH: u32 = 24;
@@ -313,10 +313,10 @@ impl Parser {
         }
         // ⚠ `typing.Any` は Arrow の `Any`。`typing.py` には `class Any` があるので、たどると `from typing import Any` が
         //   そのクラスをモジュールへ写し、注釈の `Any` がモジュールのクラス（`m.Any`）になっていた（`m.Box(3)` が
-        //   `expects 'm.Any' but got 'int'` の静的な誤り・numpy の `ndarray.tolist() -> Any` も `numpy.Any` になる）。
+        //   `expects 'm.Any' but got 'int'` の静的なエラー・numpy の `ndarray.tolist() -> Any` も `numpy.Any` になる）。
         // ⚠ `typing` / `collections.abc` の `Sequence` / `SupportsIndex` などは Arrow の組み込みの protocol（pandas_import_plan.md
         //   の 6-8）。写すとただのクラスになり、`def idx(i: SupportsIndex)` に `3` を渡すと `expects 'm.SupportsIndex'
-        //   but got 'int'` の偽の誤りだった（`typing.py` の `class SupportsIndex(Protocol)`）。
+        //   but got 'int'` の偽のエラーだった（`typing.py` の `class SupportsIndex(Protocol)`）。
         if py_is_typing_module(&ctx.module)
             && (name == "Any" || crate::type_check::builtins::is_builtin_protocol(name))
         {

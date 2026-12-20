@@ -1,6 +1,6 @@
 # py_conversions.ar — 変換・遅延の組み込み（python_builtins_plan.md のタスク 3-3）
 #
-# 対になる誤りの例: py_conversions_error.ar
+# 対になるエラーの例: py_conversions_error.ar
 #
 # map / filter / iter / hash / ord / chr / hex / oct / bin / ascii。どれも CPython 3.12 と同じ結果:
 #   - map / filter は**遅延**（取り出すたびに関数を呼ぶ）。無限のジェネレータにも使える

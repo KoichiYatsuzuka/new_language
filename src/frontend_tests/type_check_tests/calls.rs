@@ -477,7 +477,7 @@ use super::*;
         )));
     }
 
-    /// 要素の型が違えば誤り（`list(xs)` の結果に型が付く）。
+    /// 要素の型が違えばエラー（`list(xs)` の結果に型が付く）。
     #[test]
     fn list_constructor_types_err() {
         assert!(err("let xs: list[int] = [1]\nlet a: list[str] = list(xs)\n"));
@@ -500,7 +500,7 @@ use super::*;
         )));
     }
 
-    /// 型の取り違えは誤り（`__name__` は `str`）。
+    /// 型の取り違えはエラー（`__name__` は `str`）。
     #[test]
     fn type_of_types_err() {
         assert!(err("class Box:\n    mut v: int\nlet b = Box(1)\nlet n: int = type(b).__name__\n"));

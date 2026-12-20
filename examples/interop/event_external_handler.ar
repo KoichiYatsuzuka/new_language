@@ -5,7 +5,7 @@
 #   - import[rs]     した Rust ネイティブ関数 (Value::NativeFunction)
 # もそのまま on / once で購読でき、emit / emit_async で実行される。
 #
-# off で外せる: Python の物は CPython の同一性（is）、Rust の関数は同じ関数かで照らす。
+# off で外せる: Python のオブジェクトは CPython の同一性（is）、Rust の関数は同じ関数かで照らす。
 
 # ── 1. Python 関数をハンドラとして購読 ──────────────────────────────────────
 

@@ -12,7 +12,7 @@ fn key(k: u64) -> (u64, Value) {
     }
 }
 
-/// 探す（キーの種類に合う速い道と、ハッシュと等値判定を渡す道の両方で、同じ答えになること）。
+/// 探す（キーの種類に合う高速パスと、ハッシュと等値判定を渡す経路の両方で、同じ答えになること）。
 fn find(t: &DictTable, k: u64) -> Option<usize> {
     let (h, v) = key(k);
     let general = t.find_hashed(h, |x| crate::interpreter::Interpreter::values_eq_pure(x, &v).unwrap_or(false));

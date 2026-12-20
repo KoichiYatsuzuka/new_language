@@ -79,7 +79,7 @@ impl BridgeLib {
         }
     }
 
-    /// 呼び出しの後で、生成した export が預けたエラー（C# の例外・引数の幅の誤り・5-1）を引き取る。
+    /// 呼び出しの後で、生成した export が預けたエラー（C# の例外・引数の幅のエラー・5-1）を引き取る。
     /// ⚠ 呼び出しの直後に必ず呼ぶ（スレッドごとに 1 つしか預からない）。
     fn take_error(&self) -> Result<(), String> {
         let Some(f) = self.take_error else { return Ok(()) };

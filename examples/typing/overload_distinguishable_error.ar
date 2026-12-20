@@ -1,7 +1,7 @@
-# overload_distinguishable_error.ar — 実引数で見分けられないオーバーロードは静的な誤り（OverloadNotDistinguishable）
+# overload_distinguishable_error.ar — 実引数で見分けられないオーバーロードは静的なエラー（OverloadNotDistinguishable）
 #
 # 呼び出しは書いた順で先の候補を選ぶので、ある実引数が 2 つの候補の両方に合うなら、後の候補はその実引数では選ばれない。
-# 次の組はどれも誤り（誤りは後の定義の行に出る）。
+# 次の組はどれもエラー（エラーは後の定義の行に出る）。
 
 # 戻り値の型だけが違う
 fn parse(let s: str) -> int:

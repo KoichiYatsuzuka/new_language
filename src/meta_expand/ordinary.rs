@@ -10,9 +10,9 @@
 // ## なぜ「展開後に 1 回歩く」のか
 //
 // 展開器が置き換えた呼び出し・装飾子・`const` の別名は、展開後の AST に**残らない**。
-// ⇒ 展開後に残っているメタ関数への言及は**すべて誤り**。1 回歩けば漏れなく見つかる。
+// ⇒ 展開後に残っているメタ関数への言及は**すべてエラー**。1 回歩けば漏れなく見つかる。
 // ⚠ 以前（3-8）は実行時の `NameError` に理由を書き添えるだけだった。それだと
-//   **その関数を呼ぶまで気づかない**（呼ばれない経路の誤りは黙って残る）。
+//   **その関数を呼ぶまで気づかない**（呼ばれない経路のエラーは黙って残る）。
 //
 // ## ⚠⚠ 保守的に倒している所
 //
@@ -94,7 +94,7 @@ impl Place {
 /// ⚠ `import` 先のモジュール本体へは降りない。モジュールはそれぞれの展開で調べる（2-12）。
 pub(super) fn check(stmts: &[Stmt], names: &MetaNames<'_>) -> Result<(), String> {
     // ⚠ メタ関数が 1 つも無くても歩く。入れ子のメタ関数の定義・通常コードの `^` は
-    //   それだけで誤りなので。
+    //   それだけでエラーなので。
     // ⚠ 普通の束縛（局所変数・仮引数・`for` の変数…）と同じ名前は見送る（モジュール doc）。
     let mut shadowed = HashSet::new();
     crate::interpreter::resolver::collect_bound_names(stmts, &mut shadowed);
@@ -197,7 +197,7 @@ impl Walker<'_> {
             }
             // ⚠⚠ **最上位（とクラス本体）に文として書いた配置メタ関数の呼び出し**が残っている
             //   ＝ 展開器から見えていなかった ＝ **宣言より前に呼んだ**（§1.7 の前方参照のみ）。
-            //   「値として使った」とは別の誤りなので言い分ける。
+            //   「値として使った」とは別のエラーなので言い分ける。
             Stmt::Expr(Expr::Call { func, span, .. }, ..) if matches!(place, Place::Top) => {
                 if let Some((label, true)) = self.names.lookup(func, &self.shadowed) {
                     return Err(format!(
@@ -342,7 +342,7 @@ fn stmt_mentions_meta(st: &Stmt) -> bool {
         found = match part {
             P::Expr(e) | P::MatchPattern(e) => expr_mentions_meta(e),
             // クラス・trait の本体の呼び出しの文は配置メタ関数の呼び出しのはず（open_bugs.md #29）。展開器に本体を歩かせ、
-            // メタ関数でなければ誤りにさせる（`reject_leftover_body_calls`）。
+            // メタ関数でなければエラーにさせる（`reject_leftover_body_calls`）。
             P::TypeBody(b) => b.iter().any(|s| matches!(s, Stmt::Expr(_, ..))) || mentions_meta(b),
             P::Control(b)
             | P::GenBody(b)

@@ -34,7 +34,7 @@ fn shared(let k: int) -> list[Any]:
     fill(s, k + 2)
     return [len(s), 5 in s, (k + 1) * 10 in s]
 
-# 回りながら同じ `set` へ足す（入ったときの要素を回る・誤りにしない）
+# 回りながら同じ `set` へ足す（入ったときの要素を回る・エラーにしない）
 fn grow_while_iterating(let n: int) -> str:
     mut s: set[int] = {1, 2}
     try:
@@ -44,7 +44,7 @@ fn grow_while_iterating(let n: int) -> str:
         return "RuntimeError: " + str(e)
     return "no error: " + str(len(s))
 
-# 足す途中の誤り（足す値を作る前に ZeroDivisionError）。捕まえた後も足せる
+# 足す途中のエラー（足す値を作る前に ZeroDivisionError）。捕まえた後も足せる
 fn halves(let n: int) -> list[Any]:
     mut s: set[int] = {-1}
     mut t: set[str] = {"x"}

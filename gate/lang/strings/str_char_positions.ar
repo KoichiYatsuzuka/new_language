@@ -3,7 +3,7 @@
 # `len` / `find` / `rfind` / `index` / `rindex` / `count` / `startswith` / `endswith` の位置と範囲は、添字（`s[i]`）・
 # 切り出し（`s[i:j]`）・`for c in s` と同じ**文字の番号**（CPython と同じ。負は後ろから・`None` は省略と同じ）。
 # `zfill` / `expandtabs` / `%5s` / `%.3s` の幅も文字の数。出力は CPython と同じ。
-# 対になる誤りの例: str_char_positions_error.ar（`index` で見つからない）
+# 対になるエラーの例: str_char_positions_error.ar（`index` で見つからない）
 #
 # ⚠ 以前はバイトの単位で、`len("γάμμα")` が 10、`"γάμμα".find("μ")` が 4、文字の途中の位置を渡すと
 #   Rust のパニックで落ちた。`startswith(p, start)` は `start` を黙って捨てていた。

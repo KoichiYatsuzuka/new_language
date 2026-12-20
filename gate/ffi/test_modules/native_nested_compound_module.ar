@@ -1,6 +1,6 @@
 # native_nested_compound_module.ar — native_nested_compound.ar のコンパイル済みの側（object_memory_plan.md 3-24 の ⅴ）
 #
-# 入れ子の受け手の数のフィールドの複合代入 `a.b.x op= v` は、`a.b` をハンドルにせず、親のブロックのスロットから子のポインタを読んで読み書きする。
+# 入れ子のレシーバの数のフィールドの複合代入 `a.b.x op= v` は、`a.b` をハンドルにせず、親のブロックのスロットから子のポインタを読んで読み書きする。
 # 評価の順は右辺 → `a` → `a.b` → 読み → 演算 → 書き。
 
 class Inner:
@@ -34,7 +34,7 @@ fn loop_other(mut o: Outer, let n: int) -> list[int]:
         i += 1
     return [o.inner.v, int(o.inner.f * 4.0)]
 
-# 周ごとに子を差し替える（覚えた子のポインタを捨てる）
+# 反復ごとに子を差し替える（覚えた子のポインタを捨てる）
 fn loop_replace(mut o: Outer, let n: int) -> int:
     mut total = 0
     for i in range(n):
@@ -57,7 +57,7 @@ fn overflow(mut o: Outer) -> int:
     o.inner.v += 9223372036854775807
     return o.inner.v
 
-# 親が list の要素の桁あふれ（親のブロックは 1 回だけ取り、書く前に誤りを見る・3-24 の ⅵ）
+# 親が list の要素の桁あふれ（親のブロックは 1 回だけ取り、書く前にエラーを見る・3-24 の ⅵ）
 fn overflow_elem(mut xs: list[Outer]) -> int:
     xs[0].inner.v += 9223372036854775807
     return xs[0].inner.v

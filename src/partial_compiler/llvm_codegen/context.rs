@@ -186,7 +186,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 引数・受け手の式が `mut` の値か（VM の `arg_is_mutable` と同じ規則・D-8・native_object_access_plan.md 1-5）。
+    /// 引数・レシーバの式が `mut` の値か（VM の `arg_is_mutable` と同じ規則・D-8・native_object_access_plan.md 1-5）。
     /// `let` で束縛された名前だけが `false`（共有）。表に無い名前（グローバル等）・属性・一時値は保守的に
     /// `true`（複製する。結果は変わらず、複製が多いだけ）。
     /// ⚠ VM はモジュール最上位の `let` も共有する（`toplevel_mut`）が、ここは最上位の表を持たないので複製する。
@@ -201,7 +201,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 名前によるメソッド呼び出しの `mut_mask`（`CB_CALL_METHOD_M`）: bit 0 = 受け手、bit i+1 = 引数 i が `mut` の値か。
+    /// 名前によるメソッド呼び出しの `mut_mask`（`CB_CALL_METHOD_M`）: bit 0 = レシーバ、bit i+1 = 引数 i が `mut` の値か。
     /// ⚠ 31 個目より後の引数は保守的に `mut`（呼ばれる側の `ar_call_method_m` も同じ解釈）。
     pub(super) fn method_mut_mask(&self, object: &Expr, args: &[CallArg]) -> u32 {
         let mut mask = u32::from(self.operand_is_mutable(object));
@@ -244,7 +244,7 @@ impl<'a> GenCtx<'a> {
         self.call_cb(CB_CONSTRUCT_ARGS_BUILT, &args)
     }
 
-    /// 値の並び（`[n x { i64, i64 }]`・`ArArg`）をスタックに作り、その引数と作りたてのフラグ（bit i+1 = 値 i）・生成の結果のフラグ
+    /// 値の配列（`[n x { i64, i64 }]`・`ArArg`）をスタックに作り、その引数と作りたてのフラグ（bit i+1 = 値 i）・生成の結果のフラグ
     /// （bit i = 値 i・`built_regs`）を返す。数はボックスに入れない。
     pub(super) fn spill_args(&mut self, vals: &[(String, Ty)]) -> (String, u32, u32) {
         self.spill_args_with(vals, false)
@@ -273,7 +273,7 @@ impl<'a> GenCtx<'a> {
                     self.ec(&format!("{a} = ptrtoint ptr {v} to i64"));
                     (3, a)
                 }
-                // ハンドルを受ける道は、ブロックのポインタからハンドルを作る（安全網と同じ・ブロックが空ならハンドル 0）
+                // ハンドルを受ける経路は、ブロックのポインタからハンドルを作る（安全網と同じ・ブロックが空ならハンドル 0）
                 (Ty::Handle, Some(l)) => (0, self.addr_list_block_handle(v, &l)),
                 (Ty::Bool, _) | (Ty::Handle, None) => (0, self.to_handle(v, *vt)),
             })
@@ -308,9 +308,9 @@ impl<'a> GenCtx<'a> {
         (arr, fresh, built)
     }
 
-    /// 列のリテラル（`CB_MAKE_SEQ`・speed_plan.md 2-26・2-22）。種類は 0 = リスト・1 = タプル・2 = set。要素が全部数のリテラルなら、並びは
+    /// 列のリテラル（`CB_MAKE_SEQ`・speed_plan.md 2-26・2-22）。種類は 0 = リスト・1 = タプル・2 = set。要素が全部数のリテラルなら、配列は
     /// DLL の定数にする。
-    /// 列のリテラル（`kind`: 0 = リスト・1 = タプル・2 = set）。`elem` はリストの並びの種類（型検査が書いた `ElemKindCell`・
+    /// 列のリテラル（`kind`: 0 = リスト・1 = タプル・2 = set）。`elem` はリストの配列の種類（型検査が書いた `ElemKindCell`・
     /// object_memory_plan.md 3-1 の ⅲ の ②。タプル・set は `Val`）。
     pub(super) fn gen_seq_literal(&mut self, kind: i32, elem: crate::ast::ListElemKind, items: &[&Expr]) -> String {
         let consts: Option<Vec<(i64, i64)>> = items
@@ -356,7 +356,7 @@ impl<'a> GenCtx<'a> {
         self.call_make_seq(kind, elem, arr, vals.len(), fresh as i32)
     }
 
-    /// 型検査が書いた並びの種類 `elem` の、空のリスト（内包・`loop_yield` の蓄積先・3-1 の ⅲ の ②）。
+    /// 型検査が書いた配列の種類 `elem` の、空のリスト（内包・`loop_yield` の蓄積先・3-1 の ⅲ の ②）。
     pub(super) fn empty_list_of(&mut self, elem: crate::ast::ListElemKind) -> String {
         if elem == crate::ast::ListElemKind::Val {
             return self.call_cb(CB_MAKE_LIST, &["ptr null".to_string(), "i32 0".to_string()]);
@@ -364,7 +364,7 @@ impl<'a> GenCtx<'a> {
         self.call_make_seq(0, elem, "ptr null".to_string(), 0, 0)
     }
 
-    /// field 120 / 131 の呼び出し。リストで並びの種類が `Val` でなければ field 131（`make_seq_of`）で、作った後にその種類へ詰める。
+    /// field 120 / 131 の呼び出し。リストで配列の種類が `Val` でなければ field 131（`make_seq_of`）で、作った後にその種類へ詰める。
     fn call_make_seq(&mut self, kind: i32, elem: crate::ast::ListElemKind, arr: String, n: usize, fresh: i32) -> String {
         let mut args = vec![format!("i32 {kind}"), arr, format!("i32 {n}"), format!("i32 {fresh}")];
         if kind == 0 && elem != crate::ast::ListElemKind::Val {
@@ -374,7 +374,7 @@ impl<'a> GenCtx<'a> {
         self.call_cb(CB_MAKE_SEQ, &args)
     }
 
-    /// 受け手の無い呼び出し（生成・5-1）の `mut_mask`: bit i+1 = 引数 i が `mut` の値か（bit 0 は使わない）。
+    /// レシーバの無い呼び出し（生成・5-1）の `mut_mask`: bit i+1 = 引数 i が `mut` の値か（bit 0 は使わない）。
     pub(super) fn method_mut_mask_args(&self, args: &[CallArg]) -> u32 {
         let mut mask = 0u32;
         for (i, a) in args.iter().enumerate().take(31) {
@@ -401,14 +401,14 @@ impl<'a> GenCtx<'a> {
         self.copy_for_let_with_block(h, vt, operand, callee_mutable, is_self, callee, disjoint, None).0
     }
 
-    /// [`Self::copy_for_let`] に、`let self` の受け手のブロック `recv_blk`（呼ぶ側が表で確かめた `h` のブロック・実行時に空でありうる）を足したもの
-    /// （object_memory_plan.md 3-24 の ⅱ）。戻り値の 2 つ目は、呼ばれる側へ渡すブロック（結果のハンドルのブロックか空）: 写しうる道を出したときだけ
+    /// [`Self::copy_for_let`] に、`let self` のレシーバのブロック `recv_blk`（呼ぶ側が表で確かめた `h` のブロック・実行時に空でありうる）を足したもの
+    /// （object_memory_plan.md 3-24 の ⅱ）。戻り値の 2 つ目は、呼ばれる側へ渡すブロック（結果のハンドルのブロックか空）: 写しうる経路を出したときだけ
     /// `Some`（ほかは呼ぶ側が今までどおり決める）。
     ///
-    /// 写しうる道で、セルが「写す」（2）と覚えていてブロックが空でなければ、受け手をポインタのままコピー（実行時の表の `CB_COPY_LET_SELF`・
+    /// 写しうる経路で、セルが「写す」（2）と覚えていてブロックが空でなければ、レシーバをポインタのままコピー（実行時の表の `CB_COPY_LET_SELF`・
     /// `CB_BORROW_OR_COPY` の `let self` のコピーと同じ `deep_copy_value`）、コピーをアリーナへ移して（`CB_OBJ_GIVE_HANDLE`・呼び出しの後の
     /// 巻き戻しが捨てる）、コピーのブロックを渡す。⚠ 以前はコピーをハンドルだけで渡し、呼ばれた側が入口で `CB_INST_BLOCK` を呼んでいた。
-    /// コピーのクラスは元と同じなので、確かめたブロックのコピーは確かめなくてよい。ほか（セルがまだ・誤りが積まれていた）は今までのコールバック。
+    /// コピーのクラスは元と同じなので、確かめたブロックのコピーは確かめなくてよい。ほか（セルがまだ・エラーが積まれていた）は今までのコールバック。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn copy_for_let_with_block(
         &mut self,
@@ -425,8 +425,8 @@ impl<'a> GenCtx<'a> {
             return (h.to_string(), None);
         }
         // 複製の前に保存点を取り、呼び出しの後で巻き戻す（1-15）。⚠ 取らないと複製がいちばん外の呼び出しが
-        // 終わるまでアリーナに残り、ループの中の呼び出しでは周の数だけ溜まった（`let self` の深いコピーで 1 GB 超）。
-        // 呼ばれた側が値を積まないなら、保存点は複製しうる道（下の `note_lazy_save`）でだけ取る（7-12・`CallSave::Lazy`）。
+        // 終わるまでアリーナに残り、ループの中の呼び出しでは反復の数だけ溜まった（`let self` の深いコピーで 1 GB 超）。
+        // 呼ばれた側が値を積まないなら、保存点は複製しうる経路（下の `note_lazy_save`）でだけ取る（7-12・`CallSave::Lazy`）。
         if self.pending_save.is_none() {
             // ハンドルを返す呼び出しの巻き戻しをループに任せるなら（`call_impl` の `deferred` と同じ条件）、複製もループが捨てる。
             // この関数が積む関数なら、積まない関数の呼び出しの複製もループに任せる（3-14 の ⅷ・`loop_takes_copies`）
@@ -453,7 +453,7 @@ impl<'a> GenCtx<'a> {
         let name = self.callee_fn_name(callee).to_string();
         let name_ptr = self.str_const(name.as_bytes());
         let cell = self.ic_cell();
-        // 種類: 1 = `let self`・2 = 受け手やほかの引数と重ならない `let` 仮引数（4-6）・0 = ほかの `let` 仮引数
+        // 種類: 1 = `let self`・2 = レシーバやほかの引数と重ならない `let` 仮引数（4-6）・0 = ほかの `let` 仮引数
         let kind = if is_self { 1 } else if disjoint { 2 } else { 0 };
         // 7-7: セルが「読むだけ」（1）と覚えていて、走っているタスクが無く、（仮引数なら）`__copy__` を持つクラスが 1 つも
         // 無ければ、コールバックを呼ばずに同じハンドルを使う（コールバックと同じ判定・値を見ないので `__copy__` のフラグは
@@ -498,10 +498,10 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{r} = phi i64 [ {h}, %{bfast} ], [ {copied}, %{bslow} ]"));
             return (r, None);
         };
-        // 3-24 の ⅱ: セルが「写す」と覚えていてブロックがあれば、ポインタのまま写す。保存点は両方の道の前で 1 回だけ取る
+        // 3-24 の ⅱ: セルが「写す」と覚えていてブロックがあれば、ポインタのまま写す。保存点は両方の経路の前で 1 回だけ取る
         // 3-24 の ⅹⅵ: 呼ばれる側が `self` のハンドル 0 を受け取れる（`zero_self_fns`）なら、コピーはアリーナへ移さずに一時領域で持ち、
-        // ハンドル 0 とコピーのブロックを渡して、呼んだ後で放す（呼ぶ側が `self_copy_tmp` を放す）。ポインタの道は積まないので、保存点は
-        // コールバックの道でだけ取る
+        // ハンドル 0 とコピーのブロックを渡して、呼んだ後で放す（呼ぶ側が `self_copy_tmp` を放す）。ポインタの経路は積まないので、保存点は
+        // コールバックの経路でだけ取る
         let zero = self.zero_self_fns.contains(callee);
         if !zero {
             self.note_lazy_save();
@@ -522,7 +522,7 @@ impl<'a> GenCtx<'a> {
         self.br_cond(&p2_ok, &bgive, &bcb);
         self.start_block(&bgive);
         // コピーはアリーナへ移す: `call_copy_cb` と同じく、呼び出しの後の巻き戻しが捨てるので積む箇所に数えない（ループに任せる
-        // ときは数え、この道は必ず写すので「この周で積んだ」のフラグを立てる）
+        // ときは数え、この経路は必ず写すので「この反復で積んだ」のフラグを立てる）
         let h2 = if let Some(t) = &tmp {
             self.ec(&format!("store ptr {p2}, ptr {t}"));
             "0".to_string()
@@ -561,19 +561,19 @@ impl<'a> GenCtx<'a> {
     }
 
     /// [`Self::copy_for_let`] の、`let` で受ける値を写しうるコールバック（`CB_COPY_FRESH` / `CB_BORROW_OR_COPY`）を、組み立て中の
-    /// 呼び出しの保存点を取ってから呼ぶ。写した値は、この呼び出しの後の巻き戻し（[`Self::rewind_after_call`]・どの道でも呼ぶ）が
+    /// 呼び出しの保存点を取ってから呼ぶ。写した値は、この呼び出しの後の巻き戻し（[`Self::rewind_after_call`]・どの経路でも呼ぶ）が
     /// 必ず捨てるので、アリーナへ積む箇所（`push_sites`）に数えない（call_speed_plan.md 7-4）。⚠ 数えると、`let self` のメソッドを
-    /// 呼ぶループが、コピーの道を通らない周でも周の終わりに `CB_COMPACT_MANY` を呼び（1 周 11 ns の 22%）、呼ぶ関数も「積む関数」
+    /// 呼ぶループが、コピーの経路を通らない反復でも反復の終わりに `CB_COMPACT_MANY` を呼び（1 反復 11 ns の 22%）、呼ぶ関数も「積む関数」
     /// （`pushing_fns`）になって、その呼び出しの前後で保存点を取っていた。
     /// ⚠ `CallSave::Loop` では呼び出しの後に巻き戻さず、ループが捨てるので、積む箇所に数える（数えないとループが巻き戻さない）。
-    ///   ループの「この周で積んだ」のフラグは、写したとき（結果が渡した値 `h` と違うとき）だけ立てる（3-14 の ⅷ・読むだけの関数へ
-    ///   渡した周は巻き戻さない）。
+    ///   ループの「この反復で積んだ」のフラグは、写したとき（結果が渡した値 `h` と違うとき）だけ立てる（3-14 の ⅷ・読むだけの関数へ
+    ///   渡した反復は巻き戻さない）。
     fn call_copy_cb(&mut self, field: usize, h: &str, args: &[String]) -> String {
         self.note_lazy_save();
         self.call_copy_cb_saved(field, h, args)
     }
 
-    /// [`Self::call_copy_cb`] の、保存点を取った後の部分（呼ぶ側が先に `note_lazy_save` を済ませた道・3-24 の ⅱ）。
+    /// [`Self::call_copy_cb`] の、保存点を取った後の部分（呼ぶ側が先に `note_lazy_save` を済ませた経路・3-24 の ⅱ）。
     fn call_copy_cb_saved(&mut self, field: usize, h: &str, args: &[String]) -> String {
         debug_assert!(self.pending_save.is_some(), "a let copy outside a call that rewinds after it");
         if matches!(self.pending_save, Some(CallSave::Loop)) {
@@ -597,9 +597,9 @@ impl<'a> GenCtx<'a> {
         self.discarded_func == Some(func as *const Expr)
     }
 
-    /// 遅い道（直接の道から外れたときの今までの道）の始まり（copy_alloc_speed_plan.md 7-17）: 保存点を取り、そこまでに数えた
-    /// 積む箇所の数を覚える。[`Self::end_fallback_region`] で巻き戻し、道の中の積む箇所を数えない（関数が値を積まない関数の
-    /// ままになり、呼ぶ側が前後で巻き戻さなくて済む）。⚠ 道の結果は生の `int` / `float` か、使わない値であること（ハンドルの
+    /// 低速パス（直接の経路から外れたときの従来の経路）の始まり（copy_alloc_speed_plan.md 7-17）: 保存点を取り、そこまでに数えた
+    /// 積む箇所の数を覚える。[`Self::end_fallback_region`] で巻き戻し、経路の中の積む箇所を数えない（関数が値を積まない関数の
+    /// ままになり、呼ぶ側が前後で巻き戻さなくて済む）。⚠ 経路の結果は生の `int` / `float` か、使わない値であること（ハンドルの
     /// 結果は巻き戻すと消える）。到達しない位置・typed / ポインタで呼ぶ変種の中では何もしない（`None`）。
     pub(super) fn begin_fallback_region(&mut self) -> Option<FallbackRegion> {
         if self.terminated || self.typed_mode || self.blk_mode {
@@ -611,8 +611,8 @@ impl<'a> GenCtx<'a> {
         Some(FallbackRegion { save, pushes, log_len })
     }
 
-    /// [`Self::begin_fallback_region`] の終わり: 保存点まで巻き戻し（残す値は無い）、道の中の積む箇所を数えなかったことにする。
-    /// 道がローカル変数へハンドルを書いた（`handle_store_log` が伸びた）・道の終わりへ届かない（`return` など）ときは何もせず、
+    /// [`Self::begin_fallback_region`] の終わり: 保存点まで巻き戻し（残す値は無い）、経路の中の積む箇所を数えなかったことにする。
+    /// 経路がローカル変数へハンドルを書いた（`handle_store_log` が伸びた）・経路の終わりへ届かない（`return` など）ときは何もせず、
     /// 積む箇所はそのまま数える（巻き戻すと変数の値が消える・巻き戻しを出せない）。
     pub(super) fn end_fallback_region(&mut self, region: Option<FallbackRegion>) {
         let Some(r) = region else { return };
@@ -623,8 +623,8 @@ impl<'a> GenCtx<'a> {
         self.push_sites = r.pushes;
     }
 
-    /// 例外の処理の道（`except` の照合と本体・`finally` の例外の道）の始まり（speed_plan.md 2-23）: 保存点を取り、そこまでに数えた
-    /// 積む箇所の数を覚える。例外のハンドルを積むので、巻き戻さなければ、投げないループの周ごとの巻き戻しまで要るようになる。
+    /// 例外の処理の経路（`except` の照合と本体・`finally` の例外の経路）の始まり（speed_plan.md 2-23）: 保存点を取り、そこまでに数えた
+    /// 積む箇所の数を覚える。例外のハンドルを積むので、巻き戻さなければ、投げないループの反復ごとの巻き戻しまで要るようになる。
     pub(super) fn begin_handler_region(&mut self) -> HandlerRegion {
         let save = self.call_cb(CB_ARENA_SAVE, &[]);
         HandlerRegion {
@@ -637,8 +637,8 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 道から抜ける所（本体の終わり・送出し直す前）: 保存点まで巻き戻す。道の中で、外の変数へハンドルを書いていたら、その値が
-    /// 消えるので巻き戻さない（道の中で積む箇所は、そのまま数える）。
+    /// 経路から抜ける所（本体の終わり・送出し直す前）: 保存点まで巻き戻す。経路の中で、外の変数へハンドルを書いていたら、その値が
+    /// 消えるので巻き戻さない（経路の中で積む箇所は、そのまま数える）。
     pub(super) fn rewind_handler(&mut self, r: &mut HandlerRegion) {
         let declared: HashSet<&String> = self.declared_log[r.decl_len..].iter().collect();
         if !self.handle_store_log[r.log_len..].iter().all(|s| declared.contains(s)) {
@@ -648,7 +648,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 道の終わり: 途中から抜ける道も無く、どの終わりでも巻き戻したなら、道の中で積む箇所を数えなかったことにする。
+    /// 経路の終わり: 途中から抜ける経路も無く、どの終わりでも巻き戻したなら、経路の中で積む箇所を数えなかったことにする。
     pub(super) fn end_handler_region(&mut self, r: HandlerRegion) {
         if r.exact && self.escape_sites == r.escapes {
             self.push_sites = r.pushes;
@@ -676,7 +676,7 @@ impl<'a> GenCtx<'a> {
         v
     }
 
-    /// `arg` が、`others`（受け手とほかの引数）のどれとも**重ならない**と言えるか（copy_alloc_speed_plan.md 4-6）。
+    /// `arg` が、`others`（レシーバとほかの引数）のどれとも**重ならない**と言えるか（copy_alloc_speed_plan.md 4-6）。
     /// 言えるのは、`arg` と相手が同じ変数を根にした属性だけの経路で、途中で別のフィールドへ分かれるとき
     /// （`self.pos` と `self.vel`。格納のたびに複製するので、別のフィールドの中身は共有しない）。
     /// 相手が `let` の値（書き換えられない）なら見なくてよい。それ以外（別の変数・添字・呼び出しの結果・片方が
@@ -757,7 +757,7 @@ impl<'a> GenCtx<'a> {
     /// 直接呼び出しの直後に呼ぶ: [`Self::save_before_call`] の保存点まで巻き戻す。`raw` は呼び出しが返したハンドル
     /// （`int` / `float` を返す呼び出しは `None`・残すハンドルが無い）。戻り値は巻き戻した後の結果のハンドル
     /// （`raw` が `None` なら `"0"`）。保存点が無ければ何もせず `raw` のまま（呼ばれた側は何も積んでいない・7-12）。
-    /// `CallSave::Lazy` は、保存点を取ったとき（複製しうる道を通ったとき）だけ巻き戻す。`CallSave::Loop` は巻き戻さない（ループが捨てる）。
+    /// `CallSave::Lazy` は、保存点を取ったとき（複製しうる経路を通ったとき）だけ巻き戻す。`CallSave::Loop` は巻き戻さない（ループが捨てる）。
     pub(super) fn rewind_after_call(&mut self, save: Option<CallSave>, raw: Option<&str>) -> String {
         let keep = format!("i64 {}", raw.unwrap_or("0"));
         match save {
@@ -828,9 +828,9 @@ impl<'a> GenCtx<'a> {
     /// （[`GenCtx::seed_built_block`]）。
     ///
     /// 引き継ぐのは `r == h` のときだけ（ほかは空）。作りたての値はアリーナの 1 つのスロットだけが持ち（利用者のコードは動いていない）、
-    /// `ar_bind_value` はいちばん上のスロットのまま束縛する（`bind_fresh_in_place`・同じスロット・同じ物）。外れるのは、`let` で `__freeze__` を持ちうる
-    /// クラス（フックが写しうる・スロットを取り出して積み直すので番号は同じでも別の物でありうる）なので、それは引き継がない（`freezes`）。
-    /// 積み直す道の番号はスロットがいちばん上でないときに変わる（`r != h`）ので空になる。
+    /// `ar_bind_value` はいちばん上のスロットのまま束縛する（`bind_fresh_in_place`・同じスロット・同じオブジェクト）。外れるのは、`let` で `__freeze__` を持ちうる
+    /// クラス（フックが写しうる・スロットを取り出して積み直すので番号は同じでも別のオブジェクトでありうる）なので、それは引き継がない（`freezes`）。
+    /// 積み直す経路の番号はスロットがいちばん上でないときに変わる（`r != h`）ので空になる。
     fn carry_built_block(&mut self, h: &str, r: &str, freezes: bool) {
         let Some((blk, class)) = self.built_blocks.get(h).cloned() else { return };
         if freezes && self.freeze_hook_classes.contains(&class) {
@@ -844,14 +844,14 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 宣言で変数の領域 `al` へ書いた値 `v` が、ブロックのポインタを知っている値（[`GenCtx::built_blocks`]・[`Self::carry_built_block`]）なら、
-    /// そのポインタを変数のブロックの領域へ入れる（3-24 の ⅵ）。空（今までの道を通った・束縛が写した）なら領域も空で、最初の読みが今までどおり
+    /// そのポインタを変数のブロックの領域へ入れる（3-24 の ⅵ）。空（従来の経路を通った・束縛が写した）なら領域も空で、最初の読みが今までどおり
     /// `CB_INST_BLOCK` で取る。⚠ 変数への `store` の後に出すこと（`finish_block_cache` が `store` の直後に領域を空にする命令を差し込む）。
     pub(super) fn seed_built_block(&mut self, al: &str, v: &str) {
         let Some((blk, class)) = self.built_blocks.get(v).cloned() else { return };
         if self.direct_class_desc(&class).is_none() {
             return;
         }
-        // 誤りが積まれていれば空を入れる（領域は「誤りが積まれている間は空」・`finish_block_cache`）
+        // エラーが積まれていれば空を入れる（領域は「エラーが積まれている間は空」・`finish_block_cache`）
         let pf = self.pending_flag_ptr();
         let k = self.fresh_reg();
         self.ec(&format!("{k} = load atomic i32, ptr {pf} monotonic, align 4"));
@@ -862,8 +862,8 @@ impl<'a> GenCtx<'a> {
         self.seed_block_cache(al, &class, &p);
     }
 
-    /// ブロックのポインタ `p` を、このスレッドに誤りが積まれていれば空にしたポインタ（`select`）。先に取ったブロックを、誤りを積みうるコードの後で使うときに
-    /// 通す（取り直す `CB_INST_BLOCK` が誤りの後は空を返すのと同じにする・3-24 の ⅵ）。
+    /// ブロックのポインタ `p` を、このスレッドにエラーが積まれていれば空にしたポインタ（`select`）。先に取ったブロックを、エラーを積みうるコードの後で使うときに
+    /// 通す（取り直す `CB_INST_BLOCK` がエラーの後は空を返すのと同じにする・3-24 の ⅵ）。
     pub(super) fn null_if_pending(&mut self, p: &str) -> String {
         let pf = self.pending_flag_ptr();
         let k = self.fresh_reg();
@@ -875,9 +875,9 @@ impl<'a> GenCtx<'a> {
         r
     }
 
-    /// 変数の領域 `al` へ書いたハンドル `h` の物のブロックのポインタ `p`（空でありうる・クラスは確かめていない）を、クラス `class` のブロックとして
+    /// 変数の領域 `al` へ書いたハンドル `h` のオブジェクトのブロックのポインタ `p`（空でありうる・クラスは確かめていない）を、クラス `class` のブロックとして
     /// 変数のブロックの領域へ入れる（3-24 の ⅵ・`except E as e` の `e`）。`p` のブロックのクラスの 8 バイトが箇所のセル（`CB_INST_BLOCK` が覚えたクラス）と
-    /// 同じならそのまま、違えば（初めて・別のクラス・並びの違う同じ名前のクラス）`CB_INST_BLOCK` で確かめて取る（受け手のブロックを受け取る
+    /// 同じならそのまま、違えば（初めて・別のクラス・レイアウトの違う同じ名前のクラス）`CB_INST_BLOCK` で確かめて取る（レシーバのブロックを受け取る
     /// 入口 `_tlb` と同じ形・`function.rs` の `tlb_wrapper`）。`p` が空なら領域も空（最初の読みが今までどおり取る）。
     /// ⚠ 変数への `store` の後に出すこと（[`Self::seed_built_block`] と同じ）。
     pub(super) fn seed_checked_block(&mut self, al: &str, class: &str, p: &str, h: &str) {
@@ -924,7 +924,7 @@ impl<'a> GenCtx<'a> {
     /// Look up the native type of a field access on a known class instance.
     /// Returns Some(Ty) only if the field is typed int/float in the class definition.
     ///
-    /// **自前の型再導出**（#16 段階(c) で置換対象）。受け手が `self` か、型注釈から
+    /// **自前の型再導出**（#16 段階(c) で置換対象）。レシーバが `self` か、型注釈から
     /// クラスが判るパラメータのときしか解決できない。
     pub(super) fn field_ty(&self, object: &Expr, attr: &str) -> Option<Ty> {
         let class_name = match ident_name(object) {
@@ -938,8 +938,8 @@ impl<'a> GenCtx<'a> {
     /// AST 型解決層の注釈（#16）から属性アクセスの型を引く。
     ///
     /// 型検査は `Expr::Attr` の node-id に**フィールドの宣言型**を焼いている
-    /// （受け手が `NamedInstance` と解決できたとき・`infer_attr`）。`field_ty` と違い
-    /// 受け手の式の形を問わないため、局所変数や入れ子属性（`a.b.c`）でも解決できる。
+    /// （レシーバが `NamedInstance` と解決できたとき・`infer_attr`）。`field_ty` と違い
+    /// レシーバの式の形を問わないため、局所変数や入れ子属性（`a.b.c`）でも解決できる。
     ///
     /// `Ty::Int` / `Ty::Float` に対応する型のみ返す（`field_ty` と同じ判定粒度に揃える）。
     /// node_id==0（未採番＝合成 AST・テンプレート置換）や未注釈は `None`。
@@ -1055,12 +1055,12 @@ impl<'a> GenCtx<'a> {
         self.emit_fn_return_after_error();
     }
 
-    /// `try` の本体の中か（誤りを積みうるものの後で確かめて飛ぶ）。
+    /// `try` の本体の中か（エラーを積みうるものの後で確かめて飛ぶ）。
     pub(super) fn in_try_body(&self) -> bool {
         self.try_stack.iter().any(|t| matches!(t.kind, TryKind::Body { .. }))
     }
 
-    /// この関数が、呼ぶ側の知らないところで誤りを残して戻りうることを数える（`try` の中の誤りは捕まるので数えない・#28・2-23）。
+    /// この関数が、呼ぶ側の知らないところでエラーを残して戻りうることを数える（`try` の中のエラーは捕まるので数えない・#28・2-23）。
     pub(super) fn note_fail_site(&mut self) {
         if !self.in_try_body() {
             self.fail_sites += 1;
@@ -1068,14 +1068,14 @@ impl<'a> GenCtx<'a> {
     }
 
     /// [`Self::note_fail_site`] の、int のあふれ（と、あふれうる関数のフラグを見る確かめ）だけの版（speed_plan.md 3-15・`overflow_fns`）:
-    /// 誤りのフラグを返してすぐ戻る道なので、呼ぶ側は戻り値で見分けられる。
+    /// エラーのフラグを返してすぐ戻る経路なので、呼ぶ側は戻り値で見分けられる。
     pub(super) fn note_overflow_site(&mut self) {
         if !self.in_try_body() {
             self.overflow_sites += 1;
         }
     }
 
-    /// 囲む `try` を飛ばして、この関数から戻る（例外にできない誤り）。
+    /// 囲む `try` を飛ばして、この関数から戻る（例外にできないエラー）。
     pub(super) fn emit_uncatchable_return(&mut self) {
         self.fail_sites += 1;
         for t in self.try_stack.clone().into_iter().rev() {
@@ -1088,7 +1088,7 @@ impl<'a> GenCtx<'a> {
 
     fn emit_fn_return_after_error(&mut self) {
         // 開いている `for` の反復を閉じる（呼ぶ側が例外を捕まえて続けうる）。反復は、いちばん外の反復ごとの共通の区画で
-        // 捨てる（`err_exits`）。持っているポインタは道ごとに手放す（宣言の位置で道ごとに違う・3-9）
+        // 捨てる（`err_exits`）。持っているポインタは経路ごとに手放す（宣言の位置で経路ごとに違う・3-9）
         self.drop_owned_from(0);
         if let (Some(al), false) = (self.iter_scopes.first().cloned(), self.terminated) {
             let label = match self.err_exits.iter().find(|(a, _)| *a == al) {
@@ -1112,17 +1112,17 @@ impl<'a> GenCtx<'a> {
 
     /// モジュールの関数 `sym` を直接（`@{sym}_impl` / `_pre` / `_fast`）呼んだ直後に置く（known_bugs.md #28）: 呼ばれた側が
     /// 例外を出しうる（`failing_fns`）なら、例外が積まれているかを `CB_EXC_PENDING` で見て、積まれていればこの関数からも
-    /// すぐ戻る（[`Self::emit_exception_return`]）。⚠ 以前は見ずに続きを走らせ（後の `print` も受け手への書き込みも走る）、
+    /// すぐ戻る（[`Self::emit_exception_return`]）。⚠ 以前は見ずに続きを走らせ（後の `print` もレシーバへの書き込みも走る）、
     /// 呼ぶ側が普通に戻ると、戻り値のフラグ `-2` を持たない限り例外が消えていた。
-    /// ⚠ アリーナの巻き戻し（`rewind_after_call`）の**後**に置く。巻き戻しの道は `phi` で合流するので、その前で区切ると
+    /// ⚠ アリーナの巻き戻し（`rewind_after_call`）の**後**に置く。巻き戻しの経路は `phi` で合流するので、その前で区切ると
     ///   `phi` の入り口の区画の名前がずれる。
     /// typed 変種（zero-TLS）は `_impl` を呼ばず、`_typed` どうしの呼び出しが例外を `ErrSlot` の status で伝える
     /// （`gen_typed_call`）ので何も足さない。ポインタで呼ぶ変種（`blk_mode`）の本体では、ほかのポインタで呼ぶ変種（`sym` は
     /// `blk_fail_key`）の後にだけ出し、フラグを返して戻る（object_memory_plan.md 3-1 の ⅵ の ④ の ②。ほかの直接の呼び出しは
     /// `calls_only_intrinsics` がその変種を捨てる）。
     ///
-    /// `result` は呼び出しの結果（レジスタと型・ハンドルは巻き戻す前の値）。呼ばれた側があふれでだけ誤りになる（`overflow_fns`）なら、
-    /// 結果が誤りのフラグ（`int` / ハンドルは `-2`・`float` は `0.0`）のときだけ確かめる（speed_plan.md 3-15。フラグでない値は誤りでない。
+    /// `result` は呼び出しの結果（レジスタと型・ハンドルは巻き戻す前の値）。呼ばれた側があふれでだけエラーになる（`overflow_fns`）なら、
+    /// 結果がエラーのフラグ（`int` / ハンドルは `-2`・`float` は `0.0`）のときだけ確かめる（speed_plan.md 3-15。フラグでない値はエラーでない。
     /// フラグと同じ値を正しく返したときは、確かめて積まれていないので続ける）。
     pub(super) fn check_exc_after_call(&mut self, sym: &str, result: (&str, Ty)) {
         // 直接の呼び出しの記録（#53）
@@ -1132,7 +1132,7 @@ impl<'a> GenCtx<'a> {
                 self.cb_sites += 1;
             }
         }
-        // `try` の中では、誤りを積みうる関数も全部確かめる（2-23）
+        // `try` の中では、エラーを積みうる関数も全部確かめる（2-23）
         let in_try = self.in_try_body();
         let overflows = self.overflow_fns.contains(sym);
         let may_fail = self.failing_fns.contains(sym) || ((self.cb_fns.contains(sym) || overflows) && in_try);
@@ -1140,12 +1140,12 @@ impl<'a> GenCtx<'a> {
             return;
         }
         if may_fail {
-            // 確かめて戻る道を持つので、この関数も `raise` しうる関数になる（呼ぶ側も確かめる）
+            // 確かめて戻る経路を持つので、この関数も `raise` しうる関数になる（呼ぶ側も確かめる）
             self.note_fail_site();
             self.emit_pending_now();
             return;
         }
-        // あふれでだけ誤りになる関数: 戻り値がフラグのときだけ確かめる。この関数もフラグを返して戻るので、あふれうる関数のまま
+        // あふれでだけエラーになる関数: 戻り値がフラグのときだけ確かめる。この関数もフラグを返して戻るので、あふれうる関数のまま
         let (r, ty) = result;
         let marked = self.fresh_reg();
         match ty {
@@ -1161,8 +1161,8 @@ impl<'a> GenCtx<'a> {
         self.start_block(&cont);
     }
 
-    /// 誤り・例外が積まれていたらすぐ戻る確かめを、`ctr`（`i32` の領域）で数えて [`PENDING_CHECK_EVERY`] 回に 1 回だけ行う
-    /// （known_bugs.md #53）。コールバックが積んだ誤りの後も生成コードは続きを走る（#38）ので、誤りの後の値（0・`None`）で
+    /// エラー・例外が積まれていたらすぐ戻る確かめを、`ctr`（`i32` の領域）で数えて [`PENDING_CHECK_EVERY`] 回に 1 回だけ行う
+    /// （known_bugs.md #53）。コールバックが積んだエラーの後も生成コードは続きを走る（#38）ので、エラーの後の値（0・`None`）で
     /// 終わらなくなるループと再帰を、ここで止める。
     pub(super) fn emit_pending_check(&mut self, load: &str, store: &str, ctr: &str) {
         let (n, n1, m, due) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
@@ -1181,8 +1181,8 @@ impl<'a> GenCtx<'a> {
         self.start_block(&cont);
     }
 
-    /// `try` の中で、誤りを積みうるコールバックの直後に確かめ、積まれていれば `except` / `finally` へ飛ぶ（speed_plan.md 2-23）。
-    /// 誤りを積んだ後に続きを走らせない（#38 の「続きを走る」は `try` の外だけ）。必ず送出するものは、呼ぶ側がすぐ飛ぶ。
+    /// `try` の中で、エラーを積みうるコールバックの直後に確かめ、積まれていれば `except` / `finally` へ飛ぶ（speed_plan.md 2-23）。
+    /// エラーを積んだ後に続きを走らせない（#38 の「続きを走る」は `try` の外だけ）。必ず送出するものは、呼ぶ側がすぐ飛ぶ。
     pub(super) fn check_in_try(&mut self, field: usize) {
         if self.typed_mode
             || self.blk_mode
@@ -1196,7 +1196,7 @@ impl<'a> GenCtx<'a> {
         self.emit_pending_now();
     }
 
-    /// 誤りが積まれているか（`i1`）。フラグのポインタ（[`Self::pending_flag_ptr`]）から読む。
+    /// エラーが積まれているか（`i1`）。フラグのポインタ（[`Self::pending_flag_ptr`]）から読む。
     /// ⚠ 以前は `try` を持たない関数は聞いていた（`CB_EXC_PENDING`・約 2 ns）。
     fn load_pending(&mut self) -> String {
         let p = self.pending_flag_ptr();
@@ -1207,7 +1207,7 @@ impl<'a> GenCtx<'a> {
         is_set
     }
 
-    /// このスレッドの「誤りが積まれている」フラグ（`exc_pending` と同じ 0 / 1）のポインタのレジスタ（`%_pfv`）。本体の先頭で 1 度だけ
+    /// このスレッドの「エラーが積まれている」フラグ（`exc_pending` と同じ 0 / 1）のポインタのレジスタ（`%_pfv`）。本体の先頭で 1 度だけ
     /// `@_pf_get`（DLL のスレッドごとの大域に覚えたポインタ・無ければ `CB_PENDING_FLAG` で聞く）を呼んで置く（[`Self::emit_pf_prelude`]）。
     /// ⚠ 入口の確保（`ea`）の間には置かない: `@_pf_get` を展開すると区画が割れ、後ろの `alloca` が入口の区画から外れて
     ///   レジスタにならない。typed の変種はコールバックも TLS も使わないので、使えば typed の変種を捨てる。
@@ -1232,7 +1232,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 誤りが積まれていたら、すぐ抜ける（`try` の中ならその `except` / `finally` へ、外なら関数から戻る）。
+    /// エラーが積まれていたら、すぐ抜ける（`try` の中ならその `except` / `finally` へ、外なら関数から戻る）。
     pub(super) fn emit_pending_now(&mut self) {
         let is_set = self.load_pending();
         let (exc, cont) = (self.fresh_blk(), self.fresh_blk());
@@ -1242,7 +1242,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&cont);
     }
 
-    /// ループの周の終わりの確かめ（#53）。
+    /// ループの反復の終わりの確かめ（#53）。
     pub(super) fn emit_loop_pending_check(&mut self) {
         let ctr = format!("%_chk{}", self.reg);
         self.reg += 1;
@@ -1304,7 +1304,7 @@ impl<'a> GenCtx<'a> {
         self.typed_failed = true;
     }
 
-    /// typed モードで、静的な例外名・メッセージを ErrSlot へ書いて `ret i32 1` する（`raise` と数学の組み込み関数の定義域の誤りが共有）。
+    /// typed モードで、静的な例外名・メッセージを ErrSlot へ書いて `ret i32 1` する（`raise` と数学の組み込み関数の定義域のエラーが共有）。
     pub(super) fn emit_typed_error_return(&mut self, type_name: &str, msg: &str) {
         if self.terminated { return; }
         let tp = self.str_const(type_name.as_bytes());
@@ -1386,7 +1386,7 @@ impl<'a> GenCtx<'a> {
         // 宣言し直した名前は、前の宣言の「必ず数」を引き継がない（`for` の変数は宣言の後で入れる・2-10）
         self.sound_locals.remove(name);
         let reg = self.alloca_var_slot(name, ty);
-        // ループの本体で宣言した変数は、周の終わりに残さない（2-1・`gen_loop_body`）
+        // ループの本体で宣言した変数は、反復の終わりに残さない（2-1・`gen_loop_body`）
         self.declared_log.push(reg.clone());
         reg
     }
@@ -1445,7 +1445,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// ローカル変数の場所へハンドルを書き込んだことを記録する（9-1・ループの周の終わりに残す値）。
+    /// ローカル変数の場所へハンドルを書き込んだことを記録する（9-1・ループの反復の終わりに残す値）。
     pub(super) fn note_handle_store(&mut self, ptr: &str) {
         if !self.terminated {
             self.handle_store_log.push(ptr.to_string());
@@ -1496,7 +1496,7 @@ impl<'a> GenCtx<'a> {
 
     /// クラスの表（`DirectClassDesc` ＋ フィールドごとの `DirectFieldDesc`）を DLL の定数として出し、`ptr @名前` を返す
     /// （copy_alloc_speed_plan.md 8-3）。クラスごとに 1 回だけ出す。ポインタを返すコールバックが、実行時のクラスと照合する。
-    /// クラスの `__init__` が合成したものなら、その格納の順（slot の `i64` の並び）も `@名前_ord` として出す（7-11・
+    /// クラスの `__init__` が合成したものなら、その格納の順（slot の `i64` の配列）も `@名前_ord` として出す（7-11・
     /// `CB_NEW_INSTANCE` が実行時の計画と照合する。使わなければ LLVM が消す）。
     pub(super) fn direct_class_desc(&mut self, class: &str) -> Option<String> {
         if let Some(g) = self.direct_descs.get(class) {
@@ -1547,8 +1547,8 @@ impl<'a> GenCtx<'a> {
 
     /// 数値のフィールド `class.attr` を型 `ty` としてポインタから直接読めるか（読めるなら slot・位置と幅・読む型と広げ方）。
     /// 読めるのは: 到達するコードで、`class` がこのモジュールの raw レイアウトのクラスで、フィールドの
-    /// 幅が `ty` に合う（整数の幅 → `Int`・`float32` / `float` → `Float`。合わなければ今までの道が変換する）。または、全フィールドが
-    /// public のスロットの並びのクラスの `float` / `int` のスロット（[`Self::slot_num_field`]・object_memory_plan.md 3-1 の ⅰ）。
+    /// 幅が `ty` に合う（整数の幅 → `Int`・`float32` / `float` → `Float`。合わなければ従来の経路が変換する）。または、全フィールドが
+    /// public のスロットのレイアウトのクラスの `float` / `int` のスロット（[`Self::slot_num_field`]・object_memory_plan.md 3-1 の ⅰ）。
     /// ⚠ コードを出す前の判定にも使う（[`Self::emit_direct_read`] はこれが `Some` なら必ず出す）。
     #[allow(clippy::type_complexity)]
     pub(super) fn direct_read_plan(
@@ -1585,7 +1585,7 @@ impl<'a> GenCtx<'a> {
         Some((idx, desc, conv))
     }
 
-    /// `class.attr` が、ポインタから直接書けるフィールドか（値の型を見る前の判定）: raw レイアウトのクラスか、スロットの並びの
+    /// `class.attr` が、ポインタから直接書けるフィールドか（値の型を見る前の判定）: raw レイアウトのクラスか、スロットのレイアウトの
     /// クラスの `float` / `int` のスロット（3-1 の ⅰ）で、フィールドが `mut`。
     pub(super) fn direct_write_field(&self, class: &str, attr: &str) -> bool {
         if self.terminated {
@@ -1619,7 +1619,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `class` がスロットを持つクラスとしてポインタから読み書きするクラスか（[`Self::slot_classes`]）。書き込みの前に初期化のフラグも見る
-    /// （スロットの可変のフラグは接頭部の前にあり生成コードは書かないので、初期化していないスロットへは書かない・3-1 の ⅰ）。
+    /// （スロットの可変のフラグはプレフィックスの前にあり生成コードは書かないので、初期化していないスロットへは書かない・3-1 の ⅰ）。
     pub(super) fn is_slot_class(&self, class: &str) -> bool {
         self.slot_classes.get(class).is_some()
     }
@@ -1644,21 +1644,21 @@ impl<'a> GenCtx<'a> {
         (d.kind == kind).then(|| (idx, block::field_offset(d.word as usize * 8)))
     }
 
-    /// `obj.attr`（受け手は評価済みのハンドル `h`・クラス `class`・`attr` は [`Self::ref_slot_field`] のスロット (slot `idx`, 位置 `offset`)）の
+    /// `obj.attr`（レシーバは評価済みのハンドル `h`・クラス `class`・`attr` は [`Self::ref_slot_field`] のスロット (slot `idx`, 位置 `offset`)）の
     /// スロットのポインタを得るコードを出す（object_memory_plan.md 3-1 の ⅴ の ①）。戻り値は (ポインタか空 `ptr`, 空のときの値のハンドル `i64`)。
-    /// 1. 受け手のブロックのポインタを得る（[`Self::emit_block_ptr`]。表のとおりでなければ空）
+    /// 1. レシーバのブロックのポインタを得る（[`Self::emit_block_ptr`]。表のとおりでなければ空）
     /// 2. ブロックがありスロットの初期化のフラグが立っていれば、スロットのポインタ（ハンドルは 0）
-    /// 3. ほかは今までの読み出し（`CB_GET_ATTR_IC`。結果も誤りの文面も今までと同じ）のハンドルと、空のポインタ
+    /// 3. ほかは今までの読み出し（`CB_GET_ATTR_IC`。結果もエラーの文面も今までと同じ）のハンドルと、空のポインタ
     ///
-    /// ⚠ ポインタを受けるコールバックは、スロットが持つ値を受け手が生きている間だけ使う（受け手のハンドルはアリーナにある）。ポインタを得てから
+    /// ⚠ ポインタを受けるコールバックは、スロットが持つ値をレシーバが生きている間だけ使う（レシーバのハンドルはアリーナにある）。ポインタを得てから
     ///   コールバックを呼ぶまでの間に、利用者のコードを動かすコードを出さないこと（スロットが書き換わると、読む値が今までと違う）。
     pub(super) fn emit_ref_slot_addr(&mut self, class: &str, h: &str, attr: &str, idx: usize, offset: usize) -> (String, String) {
         let p = self.emit_block_ptr(class, h).expect("the caller checked the class table (`direct_class_desc`)");
         self.emit_ref_slot_at(&p, idx, offset, |s| s.emit_attr_read(h, attr, None).0)
     }
 
-    /// [`Self::emit_ref_slot_addr`] の、受け手のブロックのポインタ `p`（空でありうる）が分かっている版（object_memory_plan.md 3-24 の ⅶ: 入れ子の
-    /// 受け手）。外れた道で値のハンドルを読むコードは `slow` が出す。
+    /// [`Self::emit_ref_slot_addr`] の、レシーバのブロックのポインタ `p`（空でありうる）が分かっている版（object_memory_plan.md 3-24 の ⅶ: 入れ子の
+    /// レシーバ）。外れたときの経路で値のハンドルを読むコードは `slow` が出す。
     pub(super) fn emit_ref_slot_at(
         &mut self,
         p: &str,
@@ -1774,8 +1774,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `class.attr` がスロットを持つクラスの `let` の数のスロットで、型 `vt` の値を最初の書き込み（`__init__` の `self.n = n`）としてポインタで書けるなら
-    /// その計画（object_memory_plan.md 3-24 の ⅷ）。書くのはスロットが初期化されていないときだけ（初期化済みの `let` のスロットへは今までの道が
-    /// 誤りにする）。
+    /// その計画（object_memory_plan.md 3-24 の ⅷ）。書くのはスロットが初期化されていないときだけ（初期化済みの `let` のスロットへは従来の経路が
+    /// エラーにする）。
     #[allow(clippy::type_complexity)]
     fn let_slot_first_write(
         &self,
@@ -1790,7 +1790,7 @@ impl<'a> GenCtx<'a> {
         self.slot_write_plan(class, attr, vt)
     }
 
-    /// ハンドル `h` の先頭のブロックのポインタを 1 回だけ取るコードを出す（変数ごとの領域は使わない）。同じ受け手のフィールドを
+    /// ハンドル `h` の先頭のブロックのポインタを 1 回だけ取るコードを出す（変数ごとの領域は使わない）。同じレシーバのフィールドを
     /// 続けて読む所（関数の入口の先読み・8-9）が、返ったポインタを [`BlockSrc::Block`] で使い回す。`class` が直接読める
     /// クラス（このモジュールの raw レイアウトのクラス）でなければ何も出さずに `None`。
     /// ⚠ ポインタを使い回してよいのは、その間 `h` のスロットが同じインスタンスを持っているときだけ（仮引数のハンドルは呼ぶ側のスロットで、
@@ -1804,9 +1804,9 @@ impl<'a> GenCtx<'a> {
         Some(self.call_cb(CB_INST_BLOCK, &[format!("i64 {h}"), table, cell]))
     }
 
-    /// 受け手のブロックを受け取るメソッド（`_pre` の `ptr %_bps`・object_memory_plan.md 3-1 の ⅱ）の入口で、`self`（ハンドル `h`）のブロックを
-    /// 得る: 呼ぶ側が渡したブロックが空でなく、このスレッドに誤りが積まれていなければそれを使い、ほかは [`Self::emit_inst_block_once`] で取る
-    /// （誤りが積まれていれば空が返り、今までの道へ回る・known_bugs.md #26）。呼ぶ側が渡すのは、表で確かめた受け手そのもののブロックだけ。
+    /// レシーバのブロックを受け取るメソッド（`_pre` の `ptr %_bps`・object_memory_plan.md 3-1 の ⅱ）の入口で、`self`（ハンドル `h`）のブロックを
+    /// 得る: 呼ぶ側が渡したブロックが空でなく、このスレッドにエラーが積まれていなければそれを使い、ほかは [`Self::emit_inst_block_once`] で取る
+    /// （エラーが積まれていれば空が返り、従来の経路へ回る・known_bugs.md #26）。呼ぶ側が渡すのは、表で確かめたレシーバそのもののブロックだけ。
     pub(super) fn emit_passed_self_block(&mut self, class: &str, h: &str) -> Option<String> {
         self.emit_passed_block(class, h, "%_bps")
     }
@@ -1840,8 +1840,8 @@ impl<'a> GenCtx<'a> {
         Some(p)
     }
 
-    /// 受け手 `src` の先頭のブロックのポインタを得るコードを出す。戻り値は (ポインタ, 入れ子の受け手なら親の読み出しの IC のセル)。
-    /// 入れ子の受け手（[`BlockSrc::Field`]・8-7）は `CB_ATTR_BLOCK` の 1 回で、子をアリーナに積まない。
+    /// レシーバ `src` の先頭のブロックのポインタを得るコードを出す。戻り値は (ポインタ, 入れ子のレシーバなら親の読み出しの IC のセル)。
+    /// 入れ子のレシーバ（[`BlockSrc::Field`]・8-7）は `CB_ATTR_BLOCK` の 1 回で、子をアリーナに積まない。
     /// 親がローカル変数から読んだばかりの値なら、子のポインタを（変数, 属性）ごとに覚えて使い回す（7-13・[`Self::cacheable_field`]）。
     /// そうでなければポインタは直後の読み書きにだけ使う（子を生かしているのは親のフィールドなので、間にコールバックを挟まない）。
     pub(super) fn emit_block_src(&mut self, class: &str, src: BlockSrc<'_>) -> Option<(String, Option<String>)> {
@@ -1891,8 +1891,8 @@ impl<'a> GenCtx<'a> {
                 let (cc, icc) = (class_cell.clone(), ic.clone());
                 let fetch = move |s: &mut Self| {
                     s.emit_child_block_at(p, loc, &class_cell, |s| {
-                        // 外れた道: 親をハンドルにして今までの `CB_ATTR_BLOCK`（そちらがセルを埋める）。親のハンドルは子のポインタを取るだけに
-                        // 使うので道の中で巻き戻す（子は親のスロットが、親は領域が生かす。積む箇所に数えない・7-17）
+                        // 外れたときの経路: 親をハンドルにして今までの `CB_ATTR_BLOCK`（そちらがセルを埋める）。親のハンドルは子のポインタを取るだけに
+                        // 使うので経路の中で巻き戻す（子は親のスロットが、親は領域が生かす。積む箇所に数えない・7-17）
                         let region = s.begin_fallback_region();
                         let ph = s.owned_inst_handle(real, h);
                         let r = s.call_cb(CB_ATTR_BLOCK, &[format!("i64 {ph}"), name, format!("i32 {}", attr.len()), icc, table, cc]);
@@ -1927,7 +1927,7 @@ impl<'a> GenCtx<'a> {
 
     /// スロットを持つクラス `pclass` の親（ハンドル `parent_h`）の、子のインスタンスのスロット（(slot, 位置) = `loc`）が持つ子のブロックのポインタを、
     /// 親のブロックから読むコードを出す（object_memory_plan.md 3-1 の ⅰ）。親のブロックのポインタは [`Self::emit_block_ptr`]（`CB_INST_BLOCK`・
-    /// 変数ごとに覚える）。速い道に入るのは、親のブロックがあり（クラスが表のとおり）、スロットが初期化済みで、子のバイト 8〜15（クラスの型記述子のポインタ）が
+    /// 変数ごとに覚える）。高速パスに入るのは、親のブロックがあり（クラスが表のとおり）、スロットが初期化済みで、子のバイト 8〜15（クラスの型記述子のポインタ）が
     /// 子のクラスのセル `class_cell`（`CB_ATTR_BLOCK` が子のクラスを表と照合して埋める・0 は「まだ」）と同じときだけ。ほかは今までの
     /// `CB_ATTR_BLOCK`（`args`）で、そちらがセルを埋める。結果は `CB_ATTR_BLOCK` と同じ（子は親のスロットが生かし、アリーナに積まない）。
     fn emit_child_block(&mut self, pclass: &str, parent_h: &str, loc: (usize, usize), class_cell: &str, args: &[String]) -> Option<String> {
@@ -1936,7 +1936,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// [`Self::emit_child_block`] の、親のブロックのポインタ `pp`（空のことがある）が分かっている版（3-10 の ⅵ: 親がポインタで持つローカル）。
-    /// 外れた道のコードは `slow` が出す（子のポインタか空を返す）。
+    /// 外れたときの経路のコードは `slow` が出す（子のポインタか空を返す）。
     fn emit_child_block_at(
         &mut self,
         pp: &str,
@@ -1993,11 +1993,11 @@ impl<'a> GenCtx<'a> {
         r
     }
 
-    /// 受け手のポインタを並べて取る（[`Self::emit_block_src`] の複数版・copy_alloc_speed_plan.md 7-18）。`items` は
-    /// (クラス, 親か変数のハンドル, 入れ子なら親の属性)。戻り値は `items` と同じ並びの (ポインタ, 入れ子なら IC のセル)。
+    /// レシーバのポインタを並べて取る（[`Self::emit_block_src`] の複数版・copy_alloc_speed_plan.md 7-18）。`items` は
+    /// (クラス, 親か変数のハンドル, 入れ子なら親の属性)。戻り値は `items` と同じ順序の (ポインタ, 入れ子なら IC のセル)。
     /// どれかのクラスが直接読めるクラスでなければ何も出さずに `None`。
     ///
-    /// 同じ親の変数から読んだばかりの入れ子の受け手（`self.pos` と `self.vel`）が 2 つ以上あり、どれもポインタを覚えてよい
+    /// 同じ親の変数から読んだばかりの入れ子のレシーバ（`self.pos` と `self.vel`）が 2 つ以上あり、どれもポインタを覚えてよい
     /// （[`Self::cacheable_field`]）なら、領域のどれかが空のとき `CB_ATTR_BLOCKS` の 1 回で全部の領域を埋める（親を 1 回
     /// たどる。1 件ごとの結果は `CB_ATTR_BLOCK` と同じ）。ほかは 1 つずつ。ポインタを取るコールバックは利用者のコードを走らせない
     /// ので、まとめて取る順の違いは見分けられない。
@@ -2043,7 +2043,7 @@ impl<'a> GenCtx<'a> {
         Some(out.into_iter().map(|g| g.expect("every item has a block")).collect())
     }
 
-    /// [`Self::emit_block_srcs`] の 1 つの組（同じ親の変数の、属性の違う入れ子の受け手 `idxs`）のコード: 領域のどれかが空
+    /// [`Self::emit_block_srcs`] の 1 つの組（同じ親の変数の、属性の違う入れ子のレシーバ `idxs`）のコード: 領域のどれかが空
     /// なら `CB_ATTR_BLOCKS` で全部埋め、領域からポインタを読む。件ごとの表（名前・IC のセル・クラスの表・クラスのセル）は DLL の
     /// 定数（`@_abN`）。外れた件は空のまま置くので、次の箇所が 1 つずつ取り直す（`load_or_fetch_block` と同じ）。
     fn emit_grouped_field_blocks(&mut self, items: &[BlockItem], idxs: &[usize]) -> Vec<(String, Option<String>)> {
@@ -2114,7 +2114,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// ポインタの領域 `slot` が空のときだけ `cb`（`CB_INST_BLOCK` / `CB_ATTR_BLOCK`）を呼んで埋め、領域のポインタを返すコードを出す
-    /// （8-5・7-13）。空（クラスが表のとおりでない・先に積まれた誤りがある）を返されたら空のまま置くので、次の箇所でまた呼ぶ。
+    /// （8-5・7-13）。空（クラスが表のとおりでない・先に積まれたエラーがある）を返されたら空のまま置くので、次の箇所でまた呼ぶ。
     fn load_or_fetch_block(&mut self, slot: &str, cb: usize, args: &[String]) -> String {
         let p0 = self.fresh_reg();
         self.ec(&format!("{p0} = load ptr, ptr {slot}"));
@@ -2132,7 +2132,7 @@ impl<'a> GenCtx<'a> {
         p
     }
 
-    /// 入れ子の受け手 `a.b`（親のハンドル `h`・属性 `attr`・子のクラス `class`）のポインタを覚えてよいなら、その領域（初めてなら
+    /// 入れ子のレシーバ `a.b`（親のハンドル `h`・属性 `attr`・子のクラス `class`）のポインタを覚えてよいなら、その領域（初めてなら
     /// 関数の入口で空にした領域を作る）。覚えてよいのは、`h` が親の変数の今の値（[`Self::fresh_var_of`]）で、同じ
     /// （変数, 属性）を別のクラスとして覚えていないとき（copy_alloc_speed_plan.md 7-13）。
     ///
@@ -2162,7 +2162,7 @@ impl<'a> GenCtx<'a> {
     /// （そのとき**同じセル**を渡すと IC が埋まり、次から取れる）。
     ///
     /// ポインタは `boxed_fields` の値の中身（`Value::Int` / `Value::Float` の数）を指す。覚えたポインタが正しい条件と守り方は
-    /// 入れ子の受け手（[`Self::cacheable_field`]・7-13）と同じ: 変数へ書いたら捨てる・ポインタを取るコールバックのほかの呼び出しの後で
+    /// 入れ子のレシーバ（[`Self::cacheable_field`]・7-13）と同じ: 変数へ書いたら捨てる・ポインタを取るコールバックのほかの呼び出しの後で
     /// 捨てる（スロットの値の種類を変えるのも、インスタンスを捨てるのもその中だけ）。ポインタへの書き込みは同じ種類の数だけ。
     pub(super) fn slot_field_ptr(&mut self, class: &str, h: &str, attr: &str, ty: Ty, write: bool, cell: &str) -> Option<String> {
         if self.typed_mode || self.blk_mode || self.terminated {
@@ -2223,7 +2223,7 @@ impl<'a> GenCtx<'a> {
 
     /// `obj.attr = v`（フィールドと同じ種類の生の数）をスロットのポインタへ書く。出せなければ何も出さずに `false`。
     pub(super) fn emit_slot_write(&mut self, class: &str, h: &str, attr: &str, v: &str, vt: Ty) -> bool {
-        // 外れた道が修飾しない名前で書くので、`x::T.f`（3-24 の ⅹ）は出さない
+        // 外れたときの経路が修飾しない名前で書くので、`x::T.f`（3-24 の ⅹ）は出さない
         if self.trait_fallback.is_some() {
             return false;
         }
@@ -2248,7 +2248,7 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// 直接の道から外れたときに使う受け手のハンドル。入れ子の受け手は、ここで初めて今までの読み出し（`CB_GET_ATTR_IC`）を
+    /// 直接の経路から外れたときに使うレシーバのハンドル。入れ子のレシーバは、ここで初めて今までの読み出し（`CB_GET_ATTR_IC`）を
     /// 呼んでアリーナに積む（`CB_ATTR_BLOCK` と**同じ IC のセル**を渡す。外れた最初の 1 回でセルが埋まり、次から当たる）。
     pub(super) fn block_src_handle(&mut self, src: BlockSrc<'_>, ic: Option<String>) -> String {
         match src {
@@ -2280,15 +2280,15 @@ impl<'a> GenCtx<'a> {
     ///   関数を出力するときに本体の文面を走査し、その `store` の直後へ「ポインタを捨てる」命令を差し込む
     ///   （[`Self::finish_block_cache`]。書き込みを出す側の関数にフラグを足す方式だと、足し忘れた 1 か所が解放済みのポインタを読む）。
     /// - **`h` が変数の今の値であること。** `h` を読んだ `load` の後に、その変数への `store` が 1 つも出ていないときだけ覚える
-    ///   （`x.f = block: x = other ..` のように、受け手を読んだ後で値の評価が変数を差し替える式は覚えない）。
+    ///   （`x.f = block: x = other ..` のように、レシーバを読んだ後で値の評価が変数を差し替える式は覚えない）。
     /// - **ポインタの指すブロックが生きていること。** 変数のスロット（アリーナ）がインスタンスを持っている間、ブロックは動かず解放されない。
-    ///   周の巻き戻しは残す変数のスロットを積み直して変数へ書き戻す（= `store` なので捨てる）。残さない変数は次に使う前に代入される。
+    ///   反復の巻き戻しは残す変数のスロットを積み直して変数へ書き戻す（= `store` なので捨てる）。残さない変数は次に使う前に代入される。
     ///   外部言語の `T*` の書き戻しは、インタープリタが作った別のスロットへ書き、結果は値として呼ぶ側へ返る
     ///   （生成コードの変数のスロットは差し替えられない・`eval/native.rs`）。
     /// - **1 つの変数に 1 つのクラス。** 同じ変数を別のクラスとして読む箇所は覚えない（毎回呼ぶ）。
     /// - **取ってから、ポインタを取るコールバックのほかに何も呼んでいないこと**（known_bugs.md #26）。ほかの呼び出しはエラーを
     ///   積みうるので、その直後で捨てる（これも [`Self::finish_block_cache`]）。ポインタを取り直すコールバックが、先に積まれた
-    ///   エラーを見て空を返し、今までの道（エラーがあれば何もしない）へ回す。
+    ///   エラーを見て空を返し、従来の経路（エラーがあれば何もしない）へ回す。
     pub(super) fn emit_block_ptr(&mut self, class: &str, h: &str) -> Option<String> {
         let table = self.direct_class_desc(class)?;
         let cell = self.ic_cell();
@@ -2305,9 +2305,9 @@ impl<'a> GenCtx<'a> {
         Some(self.load_or_fetch_var_block(&ip, &args))
     }
 
-    /// 変数の値のブロックの領域 `ip`（`%_ip_x`）から読む。空なら `CB_INST_BLOCK` で取り直す（誤りが積まれていれば空が返り、呼ぶ側は
-    /// 今までの道へ回る・known_bugs.md #26）。領域は呼び出しの後も捨てないが、誤りが積まれている間は空になっている
-    /// （誤りを積みうる呼び出しの直後と、ループ変数のブロックで始める所でフラグを見る・[`Self::finish_block_cache`]・object_memory_plan.md
+    /// 変数の値のブロックの領域 `ip`（`%_ip_x`）から読む。空なら `CB_INST_BLOCK` で取り直す（エラーが積まれていれば空が返り、呼ぶ側は
+    /// 従来の経路へ回る・known_bugs.md #26）。領域は呼び出しの後も捨てないが、エラーが積まれている間は空になっている
+    /// （エラーを積みうる呼び出しの直後と、ループ変数のブロックで始める所でフラグを見る・[`Self::finish_block_cache`]・object_memory_plan.md
     /// 3-1 の ⅵ の ②）ので、ここではフラグを見ない。
     fn load_or_fetch_var_block(&mut self, ip: &str, args: &[String]) -> String {
         // フラグは `finish_block_cache` が使う（typed の変種を捨てる判定も今までどおり）
@@ -2383,16 +2383,16 @@ impl<'a> GenCtx<'a> {
     /// **ポインタを取るコールバック（`CB_INST_BLOCK` / `CB_ATTR_BLOCK`）と LLVM の組み込み以外の `call` の直後でも、覚えた
     /// ポインタを全部捨てる**（known_bugs.md #26）。覚えたポインタを使い回してよいのは、取ってからほかのコールバックを 1 つも
     /// 呼んでいない間だけ: ほかのコールバック（と直接呼び出し）はエラーを積みうる。ポインタを取るコールバックは先に積まれた
-    /// エラーがあれば空を返し、生成コードを今までの道（エラーがあれば何もしない）へ回すが、覚えたポインタを使うと、その守りを
+    /// エラーがあれば空を返し、生成コードを従来の経路（エラーがあれば何もしない）へ回すが、覚えたポインタを使うと、その守りを
     /// 通らずに書いてしまう。⚠ 以前は変数へ書いたときだけ捨てていたので、`self.y = self.x + s`（`self.x` がまだ書かれて
-    /// いない）が `self.x` の読み出しの誤りを積んだ後で `self.y` を書いた（VM は書く前に例外を投げる）。
+    /// いない）が `self.x` の読み出しのエラーを積んだ後で `self.y` を書いた（VM は書く前に例外を投げる）。
     /// どのコールバックかは文面から引く（`getelementptr inbounds %ArCallbacks, .., i32 N` → `load` → `call`・
     /// [`cb_field_of_call`]）。引けない呼び出し（関数の値・トランポリン・直接呼び出し）は捨てる側に倒す。
     ///
-    /// 入れ子の受け手のポインタ（`ap_vars`・7-13）も同じ規則で捨てる: 親の変数へ書いたとき（親が別のインスタンスになる）と、
+    /// 入れ子のレシーバのポインタ（`ap_vars`・7-13）も同じ規則で捨てる: 親の変数へ書いたとき（親が別のインスタンスになる）と、
     /// ほかの呼び出しの後（親のフィールドが差し替えられうる）。
     pub(super) fn finish_block_cache(&mut self) {
-        // 誤りで抜ける道の共通の区画（`emit_fn_return_after_error`）を、本体の後ろに出す
+        // エラーで抜ける経路の共通の区画（`emit_fn_return_after_error`）を、本体の後ろに出す
         for (al, label) in std::mem::take(&mut self.err_exits) {
             self.start_block(&label);
             self.drop_iters_from_al(&al);
@@ -2413,12 +2413,12 @@ impl<'a> GenCtx<'a> {
         }
         // ループ変数のブロックの領域（3-1 の ⅱ の ⑤・`FOR_BLOCK_MARK` を替える先）
         let var_slots: HashMap<String, (String, String)> = self.ip_vars.clone().into_iter().collect();
-        // (変数の領域, ポインタの領域, 呼び出しの後で捨てるか)。入れ子の受け手は親の変数の領域で並べる。差し込む順を決めるために
+        // (変数の領域, ポインタの領域, 呼び出しの後で捨てるか)。入れ子のレシーバは親の変数の領域で並べる。差し込む順を決めるために
         // 並べ替える（表から取り出す順は実行ごとに変わり、生成 IR が毎回違ってしまう）。
         // 変数の値のブロック（`%_ip_x`）は呼び出しの後も捨てない（object_memory_plan.md 3-1 の ⅱ）: ブロックは変数のスロット（アリーナ）が生かしていて、
-        // 変数へ書くまで同じインスタンスを指す。呼び出しの後で捨てていた理由（known_bugs.md #26: 誤りを積んだコールバックの後にポインタへ
-        // 書いた）は、誤りを積みうる呼び出しの直後にフラグを見て、積まれていれば空にすることで守る（3-1 の ⅵ の ②。以前は使うたびに
-        // フラグを見ていた）。⇒ 「誤りが積まれている間、領域は空」: フラグが立つのは呼び出しの中だけで、領域にブロックを入れる所（入口・
+        // 変数へ書くまで同じインスタンスを指す。呼び出しの後で捨てていた理由（known_bugs.md #26: エラーを積んだコールバックの後にポインタへ
+        // 書いた）は、エラーを積みうる呼び出しの直後にフラグを見て、積まれていれば空にすることで守る（3-1 の ⅵ の ②。以前は使うたびに
+        // フラグを見ていた）。⇒ 「エラーが積まれている間、領域は空」: フラグが立つのは呼び出しの中だけで、領域にブロックを入れる所（入口・
         // `CB_INST_BLOCK` の結果・ループ変数のブロック）は、積まれていれば空を入れる。子のブロック（`%_apN`）と値のポインタ（`fp_vars`）は、
         // 呼び出しが親のフィールドを差し替えうるので今までどおり捨てる。
         let mut vars: Vec<(String, String, bool)> = self.ip_vars.drain().map(|(al, (ip, _))| (al, ip, false)).collect();
@@ -2433,7 +2433,7 @@ impl<'a> GenCtx<'a> {
         for line in self.code_buf.lines() {
             if let Some(rest) = line.strip_prefix(&for_mark) {
                 // `<変数の領域> <クラス> <ブロック>`: 同じクラスで覚えた領域があればブロックを入れる（変数への `store` の後に領域を空にする
-                // 命令が入った後）。誤りが積まれていれば空を入れる（前の周の呼び出しが積んだ誤り・3-1 の ⅵ の ②）。無ければ消す
+                // 命令が入った後）。エラーが積まれていれば空を入れる（前の反復の呼び出しが積んだエラー・3-1 の ⅵ の ②）。無ければ消す
                 let mut parts = rest.split(' ');
                 if let (Some(al), Some(class), Some(b), Some(pf)) = (parts.next(), parts.next(), parts.next(), pf) {
                     if var_slots.get(al).is_some_and(|(_, c)| c == class) {
@@ -2454,7 +2454,7 @@ impl<'a> GenCtx<'a> {
                     for (_, ip, _) in vars.iter().filter(|(_, _, after_calls)| *after_calls) {
                         out.push_str(&format!("  store ptr null, ptr {ip}\n"));
                     }
-                    // 誤りを積みうる呼び出しの直後: 積まれていれば変数のブロックの領域を空にする（3-1 の ⅵ の ②）
+                    // エラーを積みうる呼び出しの直後: 積まれていれば変数のブロックの領域を空にする（3-1 の ⅵ の ②）
                     if let Some(pf) = pf {
                         let n = pend_n;
                         pend_n += 1;
@@ -2491,7 +2491,7 @@ impl<'a> GenCtx<'a> {
 
     /// ブロック `p`（空でない）の管理用の 8 バイト（バイト 0〜7）を見て、借用の確かめ（D-1・object_memory_plan.md 3-12）が通るかの `i1` を出す: `write` なら
     /// 誰も借りていない（書きのフラグも読みの数も無い・[`block::BORROW_BITS`]）、ほかは書くために借りている者がいない（管理用の 8 バイトが負でない）。
-    /// 通らなければ呼ぶ側が今までのコールバックへ回り、そちらが借りて今までと同じ誤りにする。
+    /// 通らなければ呼ぶ側が今までのコールバックへ回り、そちらが借りて今までと同じエラーにする。
     /// ⚠ ふつうの読み込みにする（LLVM がループの外へ出したりまとめたりできる）。フラグを立てるのは Rust の側だけで、同じスレッドでは生成コードを
     ///   呼ぶ前に下ろしている。ほかのスレッドが立てうるのは共有中の値だけで、その書き込みはもともと利用者の責任（D-2）なので、確かめは
     ///   できる範囲でよい。
@@ -2517,7 +2517,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// ブロック `p` の管理用の 8 バイトに書き・読みの借用のフラグと共有中のフラグが無いかの `i1`（ポインタを持つ値をスロットへ書く前の確かめ: 共有中の親へ入れる
-    /// 値には共有中のフラグを立てる必要があり、それは今までの道がする）。
+    /// 値には共有中のフラグを立てる必要があり、それは従来の経路がする）。
     pub(super) fn emit_unshared_free(&mut self, p: &str) -> String {
         use crate::interpreter::value::mgmt;
         let (w, f, free) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
@@ -2556,15 +2556,15 @@ impl<'a> GenCtx<'a> {
     /// `obj.attr`（数値のフィールド）を**ポインタから直接読む**（copy_alloc_speed_plan.md 8-3・D-9・D-13）。出せなければ
     /// 何も出さずに `None`（呼ぶ側が [`Self::emit_attr_read`] を使う）。
     ///
-    /// 出せるのは、受け手のクラス `class` がこのモジュールの raw レイアウトのクラスで、フィールドの幅が読む型 `ty` に合うとき
+    /// 出せるのは、レシーバのクラス `class` がこのモジュールの raw レイアウトのクラスで、フィールドの幅が読む型 `ty` に合うとき
     /// （整数の幅 → `Int`・`float32` / `float` → `Float`）。出すコード:
-    /// 1. 先頭のブロックのポインタを得る（[`Self::emit_block_ptr`]: `CB_INST_BLOCK`。受け手がローカル変数なら覚えたポインタを使い回す）。
+    /// 1. 先頭のブロックのポインタを得る（[`Self::emit_block_ptr`]: `CB_INST_BLOCK`。レシーバがローカル変数なら覚えたポインタを使い回す）。
     ///    インスタンスのクラスが表のとおりでなければ空（注釈が外れた・private のフィールドがある・別のモジュールの同じ名前のクラス）
     /// 2. 先頭の 8 バイトの初期化のフラグを見る
     /// 3. 立っていれば、ブロックの先頭から静的に決めた位置を、幅どおりに読んで広げる（`InstanceData::field_value` と同じ変換）
     /// 4. ポインタが空・未初期化なら今までのコールバック（[`Self::emit_attr_read`]。結果もエラーの文面も今までと同じ）
     ///
-    /// ⚠ 位置・幅・フラグの bit は `interpreter::value::block` と `RawLayout` から取る（並びの定義は 1 か所・8-2）。
+    /// ⚠ 位置・幅・フラグの bit は `interpreter::value::block` と `RawLayout` から取る（レイアウトの定義は 1 か所・8-2）。
     pub(super) fn emit_direct_read(&mut self, class: &str, src: BlockSrc<'_>, attr: &str, ty: Ty) -> Option<(String, Ty)> {
         use crate::interpreter::value::block;
         let (idx, desc, (ity, ext)) = self.direct_read_plan(class, attr, ty)?;
@@ -2608,7 +2608,7 @@ impl<'a> GenCtx<'a> {
         self.br(&bdone);
 
         self.start_block(&bslow);
-        // 入れ子の受け手の外れは `a.b` を積むが、結果は生の数なので道の中で巻き戻す（積む箇所に数えない・7-17）
+        // 入れ子のレシーバの外れは `a.b` を積むが、結果は生の数なので経路の中で巻き戻す（積む箇所に数えない・7-17）
         let region = matches!(src, BlockSrc::Field { .. } | BlockSrc::Owned { .. } | BlockSrc::OwnedField { .. } | BlockSrc::Gated { .. }).then(|| self.begin_fallback_region()).flatten();
         let h = self.block_src_handle(src, ic);
         let (slow, _) = self.emit_attr_read(&h, attr, Some(ty));
@@ -2625,15 +2625,15 @@ impl<'a> GenCtx<'a> {
     /// `obj.attr = v`（数値のフィールド・`v` は `int` / `float` の生値）を**ポインタへ直接書く**（copy_alloc_speed_plan.md 8-4・
     /// D-13 ③）。出せなければ何も出さずに `false`（呼ぶ側が [`Self::emit_attr_assign_typed`] を使う）。
     ///
-    /// 出せるのは、受け手のクラス `class` がこのモジュールの raw レイアウトのクラスで、フィールドが `mut`、値の型がフィールドに
+    /// 出せるのは、レシーバのクラス `class` がこのモジュールの raw レイアウトのクラスで、フィールドが `mut`、値の型がフィールドに
     /// 入るとき（`int` → 整数の幅・`float` → 小数の幅・`int` → 小数の幅は変換する。`InstanceData::store_field` と同じ規則）。
-    /// `let` のフィールドと、入らない型（`float` を整数のフィールドへ）は静的に分かるので直接の道を出さない（今までの
+    /// `let` のフィールドと、入らない型（`float` を整数のフィールドへ）は静的に分かるので直接の経路を出さない（今までの
     /// コールバックがエラーにする）。出すコード:
     /// 1. `CB_INST_BLOCK` で先頭のブロックのポインタを得る（クラスが表のとおりでなければ空。表は `mut` かどうかも照合する）
     /// 2. 先頭の 8 バイトの不変のフラグを見る。立っていれば今までのコールバック（エラーの文面を保つ）
     /// 3. 値を幅に合わせて（切り詰め・変換）書き、初期化のフラグを立てる
     /// スロットを持つクラスは、スロットが初期化されていなければ（`__init__` の最初の書き込み）可変のフラグも書く（`InstanceData::put_slot` と同じ・
-    /// object_memory_plan.md 3-24 の ⅷ）。`let` のスロットへは初期化されていないときだけ書く（初期化済みなら今までの道が誤りにする）。
+    /// object_memory_plan.md 3-24 の ⅷ）。`let` のスロットへは初期化されていないときだけ書く（初期化済みなら従来の経路がエラーにする）。
     /// ⚠ 書き込みの IC が当たったときに省いている検査（定数のクラス変数・`static mut`・setter・アクセスの検査）は、
     ///   クラスが表のとおり（ふつうのフィールド）と確かめてあるので要らない。
     pub(super) fn emit_direct_write(&mut self, class: &str, src: BlockSrc<'_>, attr: &str, v: &str, vt: Ty) -> bool {
@@ -2659,7 +2659,7 @@ impl<'a> GenCtx<'a> {
         let flp = self.block_flags_ptr(&p);
         let head = self.fresh_reg();
         self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
-        // 不変のフラグが倒れていること。`let` のスロットは初期化のフラグも倒れていること（最初の書き込みだけ・3-24 の ⅷ）
+        // 不変のフラグがクリアされていること。`let` のスロットは初期化のフラグもクリアされていること（最初の書き込みだけ・3-24 の ⅷ）
         let clear = if mutable { 0 } else { init_bit };
         let imm = self.fresh_reg();
         // LLVM の整数の定数は符号つきの 10 進で書く
@@ -2687,7 +2687,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
         self.ec(&format!("store {ity} {stored}, ptr {fp}, align {}", desc.width.byte_width()));
         if slot_class {
-            // スロットが初期化されていなければ、可変のフラグを宣言のとおりに書く（初期化済みのスロットのフラグは宣言のとおり・不変のフラグが倒れている）
+            // スロットが初期化されていなければ、可変のフラグを宣言のとおりに書く（初期化済みのスロットのフラグは宣言のとおり・不変のフラグがクリアされている）
             self.emit_first_write_mut_bit(class, &p, &head, idx, mutable);
         }
         let head2 = self.fresh_reg();
@@ -2696,7 +2696,7 @@ impl<'a> GenCtx<'a> {
         self.br(&bdone);
 
         self.start_block(&bslow);
-        // 入れ子の受け手の外れは `a.b` を積むが、結果は無いので道の中で巻き戻す（7-17）
+        // 入れ子のレシーバの外れは `a.b` を積むが、結果は無いので経路の中で巻き戻す（7-17）
         let region = matches!(src, BlockSrc::Field { .. } | BlockSrc::Owned { .. } | BlockSrc::OwnedField { .. } | BlockSrc::Gated { .. }).then(|| self.begin_fallback_region()).flatten();
         let h = self.block_src_handle(src, ic);
         self.emit_attr_assign_typed(&h, attr, v, vt);
@@ -2708,7 +2708,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// スロットを持つクラス `class` のブロック `p`（先頭のバイト 16〜23 を読んだ値が `head`）のスロット `idx` が初期化されていなければ、可変のフラグを `mutable` にする
-    /// コードを出す（`InstanceData::put_slot` が最初の書き込みで書くフラグ・object_memory_plan.md 3-24 の ⅷ）。フラグの 8 バイトは接頭部の前
+    /// コードを出す（`InstanceData::put_slot` が最初の書き込みで書くフラグ・object_memory_plan.md 3-24 の ⅷ）。フラグの 8 バイトはプレフィックスの前
     /// （`prefix_layout::mut_word_offset`）。
     pub(super) fn emit_first_write_mut_bit(&mut self, class: &str, p: &str, head: &str, idx: usize, mutable: bool) {
         use crate::interpreter::value::{block, prefix_layout};
@@ -2741,7 +2741,7 @@ impl<'a> GenCtx<'a> {
     /// 宣言の型がその値を受けるとき（`Any`・その型を含む Union）だけ。格納の規則（`InstanceData::store_field`）はタグ付きのスロットの値を
     /// 変えずに置く（`int` は `float` にしない）ので、生成コードも値のタグのまま置く（object_memory_plan.md 3-21 の ⅷ）。
     ///
-    /// 例: `mut u: Optional[int]` へ `int` は書ける・`float` は書けない（静的な誤り）、`mut a: Any` へは数・真偽値・`None` が書ける
+    /// 例: `mut u: Optional[int]` へ `int` は書ける・`float` は書けない（静的なエラー）、`mut a: Any` へは数・真偽値・`None` が書ける
     pub(super) fn tagged_write_slot(&self, class: &str, attr: &str, v: &str, vt: Ty) -> Option<(usize, usize)> {
         if self.terminated {
             return None;
@@ -2820,7 +2820,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `obj.attr = v`（受け手のクラス `class`・値は数・真偽値・`None`）を、タグ付きのスロットへ**ポインタで書く**（[`Self::tagged_write_slot`]・
+    /// `obj.attr = v`（レシーバのクラス `class`・値は数・真偽値・`None`）を、タグ付きのスロットへ**ポインタで書く**（[`Self::tagged_write_slot`]・
     /// object_memory_plan.md 3-21 の ⅷ）。出せなければ何も出さずに `false`。出すコード:
     /// 1. ブロックのポインタを得る（[`Self::emit_block_src`]・クラスが表のとおりでなければ空 → 今までのコールバック）
     /// 2. スロットが初期化済みで、インスタンスが不変でなく、誰も借りていないこと（[`Self::emit_direct_write`] と同じ）
@@ -2886,7 +2886,7 @@ impl<'a> GenCtx<'a> {
     /// `obj.attr = v` を**箇所ごとの書き込みの IC 付きで**行う（2-3・VM の `SetAttr` と同じ `attr_assign_ic`）。
     /// セルは読み出しとは別（`attr_assign_ic` の doc）。
     pub(super) fn emit_attr_assign(&mut self, oh: &str, attr: &str, vh: &str) {
-        // `x::T.f` をポインタで書く道から外れた（3-24 の ⅹ）: 今までの trait のフィールドへの書き込み
+        // `x::T.f` をポインタで書く経路から外れた（3-24 の ⅹ）: 今までの trait のフィールドへの書き込み
         if let Some(t) = self.trait_fallback.clone() {
             let ptr = self.str_const(attr.as_bytes());
             let tptr = self.str_const(t.as_bytes());
@@ -2993,14 +2993,14 @@ impl<'a> GenCtx<'a> {
     }
 
     /// コールバック `field`（か、それを機械語にした内部の関数・`text_ops.rs`）を呼ぶ箇所の覚え: typed の変種・ポインタで呼ぶ変種を作れない
-    /// ことと、誤りを積みうる箇所の数（[`Self::call_cb`] が呼ぶ）。
+    /// ことと、エラーを積みうる箇所の数（[`Self::call_cb`] が呼ぶ）。
     pub(super) fn note_cb_use(&mut self, field: usize) {
         // typed モード中はコールバック禁止 — 必要になった時点で typed 変種を破棄する。
         // （typed エントリは TLS・アリーナに一切触れないことが保証されるため）
         if self.typed_mode {
             self.typed_failed = true;
         }
-        // ポインタで呼ぶ変種（7-14）もコールバックを持たない（呼ぶ側が確かめたポインタを、確かめずに使う）。誤りを積むだけのものは
+        // ポインタで呼ぶ変種（7-14）もコールバックを持たない（呼ぶ側が確かめたポインタを、確かめずに使う）。エラーを積むだけのものは
         // 呼んでよい（呼んだらすぐフラグを返して戻る・object_memory_plan.md 3-1 の ⅵ の ④ の ②）
         if self.blk_mode && !super::blk::blk_allowed_cb(field) {
             self.blk_failed = true;
@@ -3069,7 +3069,7 @@ impl<'a> GenCtx<'a> {
 /// 値の型とフィールドの幅が同じ種類（整数 / 小数）のときだけ: `InstanceData::store_field` と同じく、整数は幅に切り詰め、
 /// `float32` は丸める。代入（8-4・[`GenCtx::direct_write_plan`]）と、合成した `__init__` の生成（7-11）が共有する。
 /// ⚠ `int` を小数のフィールドへ書く変換はここに無い（代入と生成で規則が違う: 代入は `int` を直接その幅へ、生成は束縛で
-///   いったん `float` にしてから。生成のほうは型検査が止めるので出さない）。入らない型は `None`（今までの道がエラーにする）。
+///   いったん `float` にしてから。生成のほうは型検査が止めるので出さない）。入らない型は `None`（従来の経路がエラーにする）。
 pub(super) fn raw_store_conv(
     w: crate::interpreter::value::RawWidth,
     vt: Ty,
@@ -3092,7 +3092,7 @@ pub(super) fn raw_store_conv(
 #[derive(Debug, PartialEq)]
 pub(super) enum CallKind {
     /// ポインタを取るコールバック（`CB_INST_BLOCK` / `CB_ATTR_BLOCK` / `CB_ATTR_BLOCKS` / `CB_NUM_FIELD_PTR` /
-    /// `CB_NUM_FIELD_READ_PTR` / `CB_ELEM_NUM_PTR`）・保存点を取るだけの `CB_ARENA_SAVE`・誤りが積まれているかを見るだけの `CB_EXC_PENDING`・
+    /// `CB_NUM_FIELD_READ_PTR` / `CB_ELEM_NUM_PTR`）・保存点を取るだけの `CB_ARENA_SAVE`・エラーが積まれているかを見るだけの `CB_EXC_PENDING`・
     /// ポインタで呼ぶ変種（`@X_blk`）・LLVM の組み込み: インスタンスを持つフィールドを書き換えず、エラーも積まない（7-19）
     KeepsBlocks,
     /// ほかの呼び出し（ほかのコールバック・直接呼び出し・関数の値・引けなかったもの）
@@ -3130,37 +3130,37 @@ pub(super) fn cb_field_of_call(body: &str, regs: &mut HashMap<String, usize>) ->
     Some(match callee {
         Some(name) if name.starts_with("@llvm.") => CallKind::KeepsBlocks,
         Some(name) if matches!(regs.get(name), Some(&(CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_ARENA_SAVE | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_ELEM_NUM_PTR | CB_EXC_PENDING))) => CallKind::KeepsBlocks,
-        // ポインタで呼ぶ変種（7-14）: 本体は何も呼ばず、渡されたブロックの数値のフィールドだけを読み書きする（子を差し替えず、誤りも
+        // ポインタで呼ぶ変種（7-14）: 本体は何も呼ばず、渡されたブロックの数値のフィールドだけを読み書きする（子を差し替えず、エラーも
         // 積まない・作れなかった変種は呼ぶ側ごと作り直すので、呼び出しが残るのは作れた変種だけ）。覚えたポインタはそのまま使える（7-19）
         Some(name) if name.starts_with('@') && name.ends_with("_blk") => CallKind::KeepsBlocks,
-        // 誤りのフラグのポインタを取るだけ（`@_pf_get`・3-1 の ⅱ）
+        // エラーのフラグのポインタを取るだけ（`@_pf_get`・3-1 の ⅱ）
         Some("@_pf_get") => CallKind::KeepsBlocks,
         // 自分で巻き戻す本体の場所の保存点を取るだけ（`@_ar_lazy_save`・3-14 の ⅱ）
         Some("@_ar_lazy_save") => CallKind::KeepsBlocks,
-        // `list` の中身をコールバックなしで読み書きするインラインの関数（`coll_inline.rs`・object_memory_plan.md 3-3 / 3-11）: 数の並びの
-        // 要素と長さだけを読み書きし、何も呼ばず誤りも積まない（インスタンスのスロットも差し替えない）
+        // `list` の中身をコールバックなしで読み書きするインラインの関数（`coll_inline.rs`・object_memory_plan.md 3-3 / 3-11）: 数の配列の
+        // 要素と長さだけを読み書きし、何も呼ばずエラーも積まない（インスタンスのスロットも差し替えない）
         Some(name) if name.starts_with("@_ar_list_") => CallKind::KeepsBlocks,
         _ => CallKind::Other,
     })
 }
 
-/// 例外の処理の道の巻き戻しの区切り（[`GenCtx::begin_handler_region`]）。
+/// 例外の処理の経路の巻き戻しの区切り（[`GenCtx::begin_handler_region`]）。
 pub(super) struct HandlerRegion {
     save: String,
     pushes: usize,
     log_len: usize,
     decl_len: usize,
-    /// 始まりまでの `escape_sites`。送出し直す道は、巻き戻してから抜けるので数えない（呼ぶ側が足す）
+    /// 始まりまでの `escape_sites`。送出し直す経路は、巻き戻してから抜けるので数えない（呼ぶ側が足す）
     pub(super) escapes: usize,
     exact: bool,
 }
 
-/// 遅い道の巻き戻しの区切り（copy_alloc_speed_plan.md 7-17・[`GenCtx::begin_fallback_region`]）。
+/// 低速パスの巻き戻しの区切り（copy_alloc_speed_plan.md 7-17・[`GenCtx::begin_fallback_region`]）。
 pub(super) struct FallbackRegion {
-    /// 道の始まりの保存点（`CB_ARENA_SAVE` の結果のレジスタ）
+    /// 経路の始まりの保存点（`CB_ARENA_SAVE` の結果のレジスタ）
     save: String,
-    /// 道の始まりまでに数えた積む箇所の数
+    /// 経路の始まりまでに数えた積む箇所の数
     pushes: usize,
-    /// 道の始まりの `handle_store_log` の長さ
+    /// 経路の始まりの `handle_store_log` の長さ
     log_len: usize,
 }

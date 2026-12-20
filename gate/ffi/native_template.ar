@@ -5,7 +5,7 @@
 # 以前はこれらを VM で動かしていた）。
 #   1. cargo run --release -- --compile gate/ffi/test_modules/native_template_module.ar
 #   2. cargo run --release -- gate/ffi/native_template.ar
-# ⚠ 以前は `--compile` が clang の誤りで「skipped」になり、DLL の無い .arc ができた（全部 VM で動いた）。
+# ⚠ 以前は `--compile` が clang のエラーで「skipped」になり、DLL の無い .arc ができた（全部 VM で動いた）。
 import test_modules.native_template_module as m
 from ..lib.check import check_eq, check_compiled
 

@@ -31,7 +31,7 @@
 # 期待されるエラー（2 件）:
 #   StaticTypeError  variable `x` is annotated 'str[int]' but 'str' does not take type arguments
 #   StaticTypeError  'x' is declared 'str[int]' but initialized with 'str'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/type_args_not_dropped_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/type_args_not_dropped_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let x: str[int] = "s"               # ⛔ str は型引数を取らない   # expect: static TypeTakesNoTypeArgs; static VarTypeMismatch

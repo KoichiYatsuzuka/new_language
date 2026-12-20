@@ -328,7 +328,7 @@ fn test_seq_ordering_follows_cpython() {
 /// 比べられない要素に届いたときだけ `TypeError`（届かなければ決まる）。list と tuple は比べない。
 #[test]
 fn test_seq_ordering_type_errors() {
-    // 静的検査を通らない形（`Any` どうしの `<`）なので、型検査をせずに走らせる（`resolve_and_annotate` の誤りは見ない）。
+    // 静的検査を通らない形（`Any` どうしの `<`）なので、型検査をせずに走らせる（`resolve_and_annotate` のエラーは見ない）。
     // ⚠ 以前は Python から変換した関数（引数の型が無い）で確かめていた（変換器は pandas_import_plan.md の 3-3 で消した）。
     let run = |main: &str| -> Result<Interpreter, String> {
         let src = format!("fn lt(let a: Any, let b: Any) -> bool:\n    return a < b\n{main}");

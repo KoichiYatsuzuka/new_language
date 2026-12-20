@@ -4,7 +4,7 @@ use super::*;
 
 /// Python callable を引数付きで呼び出す。
 ///
-/// ⚠ 呼ぶ物と引数は**受け取って手放す**（写さない）。CPython のバイトコードと同じく、評価のスタックの参照（Arrow の値のコピー）を
+/// ⚠ 呼ぶオブジェクトと引数は**受け取って手放す**（写さない）。CPython のバイトコードと同じく、評価のスタックの参照（Arrow の値のコピー）を
 ///   呼ばれた側へ引き渡すため（[`call_shaped`]・D-5）。
 pub fn call_py_object(
     handle: PyObjHandle,
@@ -13,7 +13,7 @@ pub fn call_py_object(
     call_shaped(CallHead::Owned(handle), None, evaled)
 }
 
-/// Python オブジェクトのメソッドを呼び出す（受け手と引数の扱いは [`call_py_object`] と同じ）。
+/// Python オブジェクトのメソッドを呼び出す（レシーバと引数の扱いは [`call_py_object`] と同じ）。
 pub fn call_py_method(
     handle: PyObjHandle,
     method_name: &str,
@@ -22,7 +22,7 @@ pub fn call_py_method(
     call_shaped(CallHead::Owned(handle), Some(method_name), evaled)
 }
 
-/// Python のモジュールの属性を読んで呼ぶ（`m.f(..)`）。受け手のモジュールは借りる（呼び出しの間だけ参照を 1 つ持つ）。
+/// Python のモジュールの属性を読んで呼ぶ（`m.f(..)`）。レシーバのモジュールは借りる（呼び出しの間だけ参照を 1 つ持つ）。
 pub fn call_py_module_fn(
     module: &PyObjHandle,
     method_name: &str,
@@ -37,23 +37,23 @@ pub fn call_py_module_fn(
 //
 // ⚠⚠ C の API（`PyObject_Call` / `PyObject_Vectorcall`）から Python の関数を呼ぶと、呼ばれた側のフレームが引数の参照を
 //   1 つ増やす。CPython のバイトコードは評価のスタックの参照をフレームへ**引き渡す**（増やさない）ので、C から呼ぶ限り
-//   受け手・引数の参照の数は CPython で書いたときより 1 つ多い（実測: 変数のメソッド 3 → 4・一時的な物 2 → 3）。
-//   pandas の inplace=True のメソッドは `self` の参照の数で連鎖代入を見分けるので、1 つ多いと本物の連鎖代入を見逃す。
+//   レシーバ・引数の参照カウントは CPython で書いたときより 1 つ多い（実測: 変数のメソッド 3 → 4・一時的なオブジェクト 2 → 3）。
+//   pandas の inplace=True のメソッドは `self` の参照カウントで連鎖代入を見分けるので、1 つ多いと本物の連鎖代入を見逃す。
 // ⇒ 呼び出しだけを小さな Python の関数（肩代わり）に行わせる:
 //       lambda __arrow_box__: __arrow_box__.pop().NAME(__arrow_box__.pop(), K=__arrow_box__.pop())
-//   Arrow は自分の参照（受け手・呼ぶ物・引数）をリストに入れて手放し、肩代わりは `pop` した値を変数に入れずに呼ぶ。
+//   Arrow は自分の参照（レシーバ・呼ぶオブジェクト・引数）をリストに入れて手放し、肩代わりは `pop` した値を変数に入れずに呼ぶ。
 //   `pop` が返した参照は評価のスタックにあり、`CALL` がそれを引き渡すので、CPython で書いたときと同じ数になる。
 //   形（メソッド名・位置引数の数・キーワードの名前）ごとに 1 度だけ作って使い回す。
 
 /// 肩代わりの関数の引数の名前（利用者の名前と重ならないように）。
 const BOX: &str = "__arrow_box__";
 
-/// 肩代わりの関数の形: (メソッド名（呼ぶ物そのものなら `None`）, 位置引数の数, キーワードの名前)。
+/// 肩代わりの関数の形: (メソッド名（呼ぶオブジェクトそのものなら `None`）, 位置引数の数, キーワードの名前)。
 type ShapeKey = (Option<String>, usize, Vec<String>);
 
 static TRAMPOLINES: OnceLock<Mutex<HashMap<ShapeKey, Py<PyAny>>>> = OnceLock::new();
 
-/// 位置引数だけの肩代わり: メソッド名（呼ぶ物そのものなら `""`）→ 位置引数の数 → 肩代わり。
+/// 位置引数だけの肩代わり: メソッド名（呼ぶオブジェクトそのものなら `""`）→ 位置引数の数 → 肩代わり。
 /// ⚠ 呼び出しのたびに引くので、[`ShapeKey`] を作らずに `&str` で引ける形にしてある。ここにあれば名前はソースに書けると確かめ済み。
 type PositionalShapes = HashMap<String, Vec<Option<Py<PyAny>>>>;
 
@@ -105,11 +105,11 @@ fn trampoline<'py>(py: Python<'py>, key: &ShapeKey) -> PyResult<Bound<'py, PyAny
     Ok(f)
 }
 
-/// 呼ぶ物・受け手の持ち方（[`call_shaped`]）。
+/// 呼ぶオブジェクト・レシーバの持ち方（[`call_shaped`]）。
 enum CallHead<'a> {
-    /// 自分の参照を手放して渡す（Arrow の値のコピーの受け手・D-5）。
+    /// 自分の参照を手放して渡す（Arrow の値のコピーのレシーバ・D-5）。
     Owned(PyObjHandle),
-    /// 借りている物（モジュール）。呼び出しの間だけ参照を 1 つ持つ。
+    /// 借りているオブジェクト（モジュール）。呼び出しの間だけ参照を 1 つ持つ。
     /// ⚠ 写してから渡すと、GIL の外で写すので待ち行列を通る（呼び出しのたびに錠を取る・pandas_import_plan.md の 4-2）。
     Borrowed(&'a PyObjHandle),
 }
@@ -123,7 +123,7 @@ impl CallHead<'_> {
     }
 }
 
-/// `head`（呼ぶ物、または `method` の受け手）を呼ぶ。引数の参照も受け取って手放す。
+/// `head`（呼ぶオブジェクト、または `method` のレシーバ）を呼ぶ。引数の参照も受け取って手放す。
 fn call_shaped(
     head: CallHead<'_>,
     method: Option<&str>,
@@ -151,7 +151,7 @@ fn call_shaped(
         let shapeable = method.map_or(true, is_py_identifier) && kw_names.iter().all(|k| is_py_identifier(k)) && unique;
         if !shapeable {
             // ⚠ ソースに書けない名前（`getattr` でしか引けないメソッド名・予約語のキーワード）だけは、肩代わりを使わずに呼ぶ。
-            //   このときだけ、受け手・引数の参照は CPython で書いたときより 1 つ多い。
+            //   このときだけ、レシーバ・引数の参照は CPython で書いたときより 1 つ多い。
             return call_unshaped(py, head.into_py(py), method, pos, kw);
         }
         let f = trampoline(py, &(method.map(str::to_string), pos.len(), kw_names)).map_err(arrow_side)?;
@@ -168,7 +168,7 @@ fn call_trampoline<'py>(
     args: impl Iterator<Item = (Value, bool)>,
     n: usize,
 ) -> Result<Value, String> {
-    // ⚠ 全部を CPython の物にしてから中身の入ったリストを作る（`PyList_New` の空のスロットは、Python のコードが走る前に埋める約束）
+    // ⚠ 全部を CPython のオブジェクトにしてから中身の入ったリストを作る（`PyList_New` の空のスロットは、Python のコードが走る前に埋める約束）
     let mut owned = ARG_SPARE.with(Cell::take);
     owned.reserve(n + 1);
     owned.push(head.into_py(py));

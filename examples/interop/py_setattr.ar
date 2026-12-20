@@ -38,7 +38,7 @@ check(repr(lg.log) == "['x=1', 'x=10']", "assignment from Arrow goes through __s
 mut sw = m.Swallow()
 sw.anything = 5
 check(not hasattr(sw, "anything"), "__setattr__ receives undeclared names")
-# 上書きが拒めば Arrow の側でも誤り
+# 上書きが拒めば Arrow の側でもエラー
 mut fz = m.Frozen(1)
 try:
     fz.v = 2

@@ -1,9 +1,9 @@
-// type_check/call_check/py_values.rs — Python の値との境界: `py_list` などのメソッドの型と、Arrow のコレクションを渡す誤り。
+// type_check/call_check/py_values.rs — Python の値との境界: `py_list` などのメソッドの型と、Arrow のコレクションを渡すエラー。
 
 use super::*;
 
 impl TypeChecker {
-    /// CPython の物と型で分かるか（Python のモジュール・そのクラスとインスタンス・`py_list` など・D-12・2-11）。
+    /// CPython のオブジェクトと型で分かるか（Python のモジュール・そのクラスとインスタンス・`py_list` など・D-12・2-11）。
     pub(in crate::type_check) fn is_python_value(&self, ty: &InferredType) -> bool {
         match ty {
             InferredType::PyNamespace(_) => true,
@@ -55,7 +55,7 @@ impl TypeChecker {
         }
     }
 
-    /// `py_list` / `py_dict` / `py_set`（中身は CPython の物・pandas_import_plan.md の D-12・2-7）のメソッドの戻り値の型。受け手が
+    /// `py_list` / `py_dict` / `py_set`（中身は CPython のオブジェクト・pandas_import_plan.md の D-12・2-7）のメソッドの戻り値の型。レシーバが
     /// それらでなければ `None`、それらで型が決まらなければ `Some(None)`。CPython 3.12 の `list` / `dict` / `set` と同じ。
     /// ⚠ `keys()` / `values()` / `items()` は CPython のビュー（Python の dict_keys など）なので、反復の要素の型だけを付ける（`generator[K]`）。
     pub(super) fn py_collection_method_return(
@@ -80,7 +80,7 @@ impl TypeChecker {
                 | "symmetric_difference_update" => Some(T::None),
                 "pop" => Some((**e).clone()),
                 "isdisjoint" | "issubset" | "issuperset" => Some(T::Bool),
-                // 結果が受け手の部分集合になるもの。⚠ `union` / `symmetric_difference` は引数の要素が混ざる（引数は任意の
+                // 結果がレシーバの部分集合になるもの。⚠ `union` / `symmetric_difference` は引数の要素が混ざる（引数は任意の
                 //   イテラブル）ので、引数がすべて同じ型の `py_set` のときだけ型を付ける
                 "copy" | "intersection" | "difference" => Some(recv_ty.clone()),
                 "union" | "symmetric_difference" if args.iter().all(|(k, t)| k.is_none() && t == recv_ty) => {

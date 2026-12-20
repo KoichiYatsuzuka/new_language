@@ -6,8 +6,8 @@
 #   ./scripts/compile_arcs.ps1 -Exe <a.exe>        # ほかの exe で作る（A/B の基準など）
 #   ./scripts/compile_arcs.ps1 -Filter native_     # パスの一部で絞る
 #
-# なぜ要るか（object_memory_plan.md 2-1 の後・利用者の決定 2026-12-04）: .arc は作った exe の生成コードと並びの版を
-# 埋め込むので、並びを変えるたびに全部作り直すことになり、git で追跡するとバイナリの差分がたまる。⇒ .arc は追跡せず
+# なぜ要るか（object_memory_plan.md 2-1 の後・利用者の決定 2026-12-04）: .arc は作った exe の生成コードとレイアウトの版を
+# 埋め込むので、レイアウトを変えるたびに全部作り直すことになり、git で追跡するとバイナリの差分がたまる。⇒ .arc は追跡せず
 # （.gitignore）、使う前にこのスクリプトで今の exe から作る。
 #
 # 作り直す条件: .arc が無い・.ar より古い・exe より古い（exe を作り直したら生成コードが変わりうる）・-Force。
@@ -16,7 +16,7 @@
 # ⚠ 一覧の `native` は機械語を埋め込めること: 埋め込めなかったら失敗にする（clang が無いと --compile は「skipped」と
 #   出すだけで、機械語なしの .arc を exit 0 で書く。そのまま走らせると生成コードを通らずにゲートが緑になる）。
 # ⚠ 元の .ar が無い .arc（gate/ffi/newer_arc・older_arc と examples の同じもの・わざと版の違う .arc）は一覧に入れず、
-#   git で追跡する（作り直すと誤りにならなくなる）。
+#   git で追跡する（作り直すとエラーにならなくなる）。
 # ⚠ このファイルは日本語コメントを含むので UTF-8 BOM 付きで保存すること。
 param(
     [ValidateSet('all', 'gate', 'examples')][string]$Set = 'all',

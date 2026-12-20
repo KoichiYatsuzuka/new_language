@@ -13,11 +13,11 @@ class Bag:
     mut items: list[Item]
     mut k: int
 
-# ポインタへ書くスロットが無いクラス（生成コードは今までの生成の道・引数はハンドルへ直す）
+# ポインタへ書くスロットが無いクラス（生成コードは今までの生成の経路・引数はハンドルへ直す）
 class OnlyList:
     mut ns: list[int]
 
-# 合成でない `__init__`（今までの生成の道）
+# 合成でない `__init__`（今までの生成の経路）
 class Custom:
     mut xs: list[float]
     mut total: float
@@ -29,7 +29,7 @@ class Custom:
             t += e
         self.total = t
 
-# 周ごとに作って渡す。スロットは写しなので、渡した後に足してもスロットは変わらず、スロットに足してもローカルは変わらない
+# 反復ごとに作って渡す。スロットは写しなので、渡した後に足してもスロットは変わらず、スロットに足してもローカルは変わらない
 fn per_round(let n: int) -> float:
     mut total = 0.0
     mut i = 0
@@ -43,7 +43,7 @@ fn per_round(let n: int) -> float:
         i += 1
     return total
 
-# 要素つきのリテラル・整数の並び・ポインタへ書くスロットの無いクラス
+# 要素つきのリテラル・整数の配列・ポインタへ書くスロットの無いクラス
 fn only_list(let n: int) -> int:
     mut ns: list[int] = [n, n + 1]
     let o = OnlyList(ns)
@@ -58,7 +58,7 @@ fn custom(let n: int) -> float:
     xs.append(1000.0)
     return c.total + float(len(c.xs)) * 100.0 + float(len(xs))
 
-# インスタンスの並び（`list[C]`）を渡し、返す生成の引数にも渡す
+# インスタンスの配列（`list[C]`）を渡し、返す生成の引数にも渡す
 fn bag(let n: int) -> Bag:
     mut items: list[Item] = []
     mut i = 0

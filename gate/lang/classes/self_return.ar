@@ -1,9 +1,9 @@
-# self_return.ar — 戻り値の `Self` は、呼び出しの受け手のクラスの型として読む（open_bugs.md の #37）
+# self_return.ar — 戻り値の `Self` は、呼び出しのレシーバのクラスの型として読む（open_bugs.md の #37）
 #
 # 対になる禁止の形: self_return_error.ar
 #
 # ⚠ 以前は `Self` のまま外へ出たので、`let n: M = M.make()`（`class_method fn make(cls: type[Self]) -> Self`）と
-#   `let b: M = a.dup()`（`fn dup(self) -> Self`）が `'n' is declared 'M' but initialized with 'Self'` の静的な誤りだった。
+#   `let b: M = a.dup()`（`fn dup(self) -> Self`）が `'n' is declared 'M' but initialized with 'Self'` の静的なエラーだった。
 #   注釈なしの `let m = M.make()` は型が分からず、`m.sq(2)`（`static fn`）が静的に止まらなかった。
 
 from ...lib.check import check_eq

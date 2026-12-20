@@ -8,7 +8,7 @@
 #   * examples/bench/speed_modes/slowdown.ar（本体）と slowdown_core.ar（操作ごとの関数）を %TEMP% の作業場所へ写す。
 #     コンパイル済みの作業場所では、測る exe 自身で slowdown_core を --compile する（リポジトリの直下で走らせる:
 #     ar_config.json の clang を引くため）
-#   * 非コンパイル → コンパイル済み（→ -B のコンパイル済み）の順に交互に走らせ、1 周目は捨てる。中央値を出す
+#   * 非コンパイル → コンパイル済み（→ -B のコンパイル済み）の順に交互に走らせ、1 回目は捨てる。中央値を出す
 #   * 出力: 操作ごとの VM・コンパイル済み・差（ns）。-B を付けると B のコンパイル済みと、その差も出す
 #   * 1 回の実行は -TimeoutSec で打ち切り、プロセスの木ごと止めて ABNORMAL TERMINATION を出す
 #

@@ -4,9 +4,9 @@
 #   1. cargo run --release -- --compile examples/interop/test_modules/blk_method_call_module.ar
 #   2. cargo run --release -- examples/interop/blk_method_call.ar
 #
-# 受け手（`h.v` など）と `let` のクラスの引数をポインタから取り、コールバックを持たない変種（`@X_blk`）で呼ぶ。呼ぶ前に
+# レシーバ（`h.v` など）と `let` のクラスの引数をポインタから取り、コールバックを持たない変種（`@X_blk`）で呼ぶ。呼ぶ前に
 # 生成コードが確かめること（外れたら今までの呼び出し）:
-#   - 受け手のクラス: 本体の同じ名前・同じ並びのクラス（`V`）が入っていたら、本体のメソッドが走る
+#   - レシーバのクラス: 本体の同じ名前・同じレイアウトのクラス（`V`）が入っていたら、本体のメソッドが走る
 #   ⚠ 本体の同じ名前のクラスを入れる件は、known_bugs.md #30 の後は作れない（モジュールの `mustbe` が本体のクラスを
 #     通さない）。今は拒まれることだけを確かめる。
 #   - 全フィールドの初期化: 未初期化のフィールドを読むメソッドは、今までどおりのエラーになる
@@ -18,7 +18,7 @@ from ..lib.check import emit, check_output
 
 import test_modules.blk_method_call_module as m
 
-# 本体の `V`: モジュールの `V` と名前もフィールドの並びも同じで、メソッドの中身だけ違う
+# 本体の `V`: モジュールの `V` と名前もフィールドのレイアウトも同じで、メソッドの中身だけ違う
 class V:
     mut x: float
     mut y: float
@@ -37,7 +37,7 @@ fn check(let label: str, let got: float, let want: float) -> None:
 fn fresh() -> m.H:
     return m.H(m.V(1.0, 2.0), m.V(0.5, 0.25), m.N(3), m.P(4.0), m.C(1.0), "h")
 
-# 3 周する（関数の中のループと合わせて、2 周目からは IC とガードのセルが埋まっている）
+# 3 回する（関数の中のループと合わせて、2 回目からは IC とガードのセルが埋まっている）
 for r in range(3):
     emit([str("round " + str(r))])
     mut h = fresh()
@@ -77,7 +77,7 @@ for r in range(3):
     check("copy_gets", m.copy_gets(h, 4), 404.0)
 
     # 本体の `V` は、モジュールの `mustbe V` を通らない（known_bugs.md #30）。
-    # ⚠ 以前は `mustbe` が名前で照合したので通り、受け手のクラスがモジュールの `V` でない（ガードが外れて本体の
+    # ⚠ 以前は `mustbe` が名前で照合したので通り、レシーバのクラスがモジュールの `V` でない（ガードが外れて本体の
     #   メソッドが走る）形をここで確かめていた。今はこの形を Arrow のソースから作れない。
     h = fresh()
     mut refused = ""

@@ -1,7 +1,7 @@
-# owned_exit_paths_module.ar — 持っているポインタの後始末の道（object_memory_plan.md 3-9）。gate/ffi/owned_exit_paths.ar が読む
+# owned_exit_paths_module.ar — 持っているポインタの後始末の経路（object_memory_plan.md 3-9）。gate/ffi/owned_exit_paths.ar が読む
 #
-# どの関数も、物（インスタンス・list・dict・set・str）を `let` / `mut` の変数に持ったまま、いろいろな道で抜ける。
-# フラグつき（AR_OWNED_ADDR_TEST=1）でコンパイルすると、変数の物を持っているポインタでも持ち、抜ける道ごとに手放す
+# どの関数も、オブジェクト（インスタンス・list・dict・set・str）を `let` / `mut` の変数に持ったまま、いろいろな経路で抜ける。
+# フラグつき（AR_OWNED_ADDR_TEST=1）でコンパイルすると、変数のオブジェクトを持っているポインタでも持ち、抜ける経路ごとに手放す
 # （scripts/obj_census.ps1 -OwnedTest が、手放し忘れ・2 回の手放しを数で見つける）。フラグなしでは今までの生成コード。
 
 class Cell:
@@ -11,7 +11,7 @@ class Cell:
 fn make(let n: int) -> Cell:
     return Cell(n, "c" + str(n))
 
-# 並びの終わりで手放す（入れ子のブロック・分かれ道）
+# 並びの終わりで手放す（入れ子のブロック・分かれ経路）
 fn fall_through(let n: int) -> int:
     let c = make(n)
     mut xs: list[int] = [n, n + 1]
@@ -69,7 +69,7 @@ fn expr_exits(let n: int) -> int:
         block_return 0
     return a + len(b) + e
 
-# 誤りで `except` へ飛ぶ・`finally` を通って抜ける
+# エラーで `except` へ飛ぶ・`finally` を通って抜ける
 fn try_exits(let n: int) -> int:
     mut out = 0
     for i in range(n):
@@ -95,7 +95,7 @@ fn try_exits(let n: int) -> int:
         let y: list[int] = [1]
         out += y[0]
 
-# 誤りで関数から抜ける（呼んだ側の `except` が捕まえる）
+# エラーで関数から抜ける（呼んだ側の `except` が捕まえる）
 fn raise_out(let n: int) -> int:
     let c = make(n)
     mut xs: list[int] = [n]

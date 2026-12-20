@@ -1,17 +1,17 @@
 // value/thread_classes.rs — 共有中のインスタンスのクラスを、スレッドごとのコピーで引く（object_memory_plan.md 2-10・D-14）。
 //
-// インスタンスの接頭部はクラス（`Rc<ClassValue>`）を持つ。クラスはメソッドの関数（`Rc<FnValue>`）・本体の AST（IC のセル）・
+// インスタンスのプレフィックスはクラス（`Rc<ClassValue>`）を持つ。クラスはメソッドの関数（`Rc<FnValue>`）・本体の AST（IC のセル）・
 // VM のコードのキャッシュ・`static mut` のセルを持ち、どれも 1 つのスレッドだけが触る前提（`Rc` / `Cell` / `RefCell`）。
-// 非同期タスクと `mut` で共有したインスタンス（共有中のフラグ・D-2）を別のスレッドが使うと、接頭部のクラスの参照の数を増減し、
+// 非同期タスクと `mut` で共有したインスタンス（共有中のフラグ・D-2）を別のスレッドが使うと、プレフィックスのクラスの参照カウントを増減し、
 // そのクラスのメソッドを呼んで、作ったスレッドと同時にこれらを書き換えていた（2-7 の行の「残り」）。
 //
 // ⇒ 共有中のインスタンスのクラスは、使うスレッドが**自分の写し**を引く（`InstanceData::class`）。コピーは同じ型記述子（`ClassPtr`・
-//   `ClassValue::desc`）を持つので、型の判定・IC のセル・スロットの位置は同じ。どのスレッドも接頭部のクラスの参照の数に触らない
-//   （共有中のインスタンスを捨てるとき、接頭部のクラスの参照は返さない・`InstanceData` の `Drop`）。
+//   `ClassValue::desc`）を持つので、型の判定・IC のセル・スロットの位置は同じ。どのスレッドもプレフィックスのクラスの参照カウントに触らない
+//   （共有中のインスタンスを捨てるとき、プレフィックスのクラスの参照は返さない・`InstanceData` の `Drop`）。
 //
 // スレッドの表（`OWN`）に入れる所:
 // - 非同期タスクの始め: 送られてきた大域・名前・クラスの文脈のクラス（[`register_task_classes`]。タスクの `static mut` と同じコピー）
-// - インスタンスに共有中のフラグを立てるとき（そのインスタンスを作ったスレッドで立てる・`share_mark`）: 接頭部のクラス
+// - インスタンスに共有中のフラグを立てるとき（そのインスタンスを作ったスレッドで立てる・`share_mark`）: プレフィックスのクラス
 //   （[`prepare_for_sharing`]）
 // 表に無いとき（ほかのスレッドが作ったインスタンスで、このスレッドがそのクラスを持たない）は、フラグを立てたスレッドが置いた
 // 予備（`SPARES`・そのクラスのディープコピー・誰も使わない）を、錠を持ったままこのスレッドで深く写して表に入れる。
@@ -60,14 +60,14 @@ fn register(class: &Rc<ClassValue>) {
     });
 }
 
-/// `class` をこのスレッドの表に入れ（同じ型記述子が無ければ）、表の項目が `class` そのものなら真。接頭部のクラスを空にした
+/// `class` をこのスレッドの表に入れ（同じ型記述子が無ければ）、表の項目が `class` そのものなら真。プレフィックスのクラスを空にした
 /// インスタンスは、型記述子でこの項目を引く（object_memory_plan.md 3-19 の ⅱ）。DLL の型記述子を使った `class` の定義も入れる（その型記述子だけで
 /// 作ったインスタンス・3-19 の ⅳ）。
 pub(crate) fn hold(class: &Rc<ClassValue>) -> bool {
     OWN.with(|own| Rc::ptr_eq(own.borrow_mut().entry(class.desc.addr()).or_insert_with(|| Box::new(class.clone())), class))
 }
 
-/// インスタンスに共有中のフラグを立てるとき（そのインスタンスを作ったスレッドで）に、接頭部のクラス `class` を、このスレッドの表と
+/// インスタンスに共有中のフラグを立てるとき（そのインスタンスを作ったスレッドで）に、プレフィックスのクラス `class` を、このスレッドの表と
 /// 予備に置く。
 ///
 /// 例: `thread_classes::prepare_for_sharing(class);`（`InstRef::mark_shared` がフラグを立てる前に）
@@ -93,10 +93,10 @@ pub(crate) fn register_task_classes<'a>(values: impl Iterator<Item = &'a Value>)
 }
 
 /// 型記述子のポインタ `desc` のクラスの、このスレッドのコピーのポインタ（表の項目・スレッドが終わるまで動かない）。共有中のインスタンスと
-/// 共有中のクラスの値（`Value::Class`・`thread_values`）、接頭部のクラスが空のインスタンス（[`hold`]・3-19 の ⅱ）が引く。
+/// 共有中のクラスの値（`Value::Class`・`thread_values`）、プレフィックスのクラスが空のインスタンス（[`hold`]・3-19 の ⅱ）が引く。
 ///
 /// # Panics
-/// 表にも予備にも無いとき（[`prepare_for_sharing`] / [`hold`] を呼ばなかった: 内部の誤り）。
+/// 表にも予備にも無いとき（[`prepare_for_sharing`] / [`hold`] を呼ばなかった: 内部のエラー）。
 pub(crate) fn class_ptr_for_desc(desc: usize) -> *const Rc<ClassValue> {
     let found = OWN.with(|own| own.borrow().get(&desc).map(|b| &**b as *const Rc<ClassValue>));
     match found {
@@ -135,7 +135,7 @@ pub(crate) fn own_class(desc: usize) -> Option<Rc<ClassValue>> {
     OWN.with(|own| own.borrow().get(&desc).map(|b| (**b).clone()))
 }
 
-/// 非同期タスクの始めに、送られてきた環境のディープコピーで作ったクラスのコピー（`ClassValue::deep_clone_rc` の会の並び）を、この
+/// 非同期タスクの始めに、送られてきた環境のディープコピーで作ったクラスのコピー（`ClassValue::deep_clone_rc` のセッションの並び）を、この
 /// スレッドの表に入れる（大域に名前の無いクラス〔インスタンスだけが持つクラス〕も、タスクの終わりに `static mut` を捨てるため）。
 pub(crate) fn register_classes(classes: &[Rc<ClassValue>]) {
     for c in classes {

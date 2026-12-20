@@ -5,7 +5,7 @@
 #   （呼び出しの種類で決まる例外）だった。
 # 実行には Python（py_int_probe.py）が要る。
 # 対になる正例: py_int_foreign_error.ar
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_exception_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_exception_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] py_int_probe as pp

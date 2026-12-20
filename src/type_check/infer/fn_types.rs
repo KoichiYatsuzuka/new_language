@@ -69,9 +69,9 @@ impl TypeChecker {
     /// - クラスのメソッド: 多重定義が 1 つなら `self` を除いたシグネチャの関数型（型引数は置換する）、
     ///   多重定義・可変長ならシグネチャ未確定の関数型（`function`）
     /// - 組み込みの値のメソッド（`xs.append`）: シグネチャ未確定の関数型。戻り値は分かるものだけ
-    /// - **受け手が不変**（パスの根が `let` / `freeze`）で、メソッドが受け手を書き換える（`mut self` /
+    /// - **レシーバが不変**（パスの根が `let` / `freeze`）で、メソッドがレシーバを書き換える（`mut self` /
     ///   `MUTATING_COLLECTION_METHODS`）なら `mutates_immutable` を付ける。呼ぶと `MutatingMethodOnImmutable`
-    ///   （`c.add(1)` と同じ誤り）。束縛すること自体は誤りにしない
+    ///   （`c.add(1)` と同じエラー）。束縛すること自体はエラーにしない
     /// - クラスの値から読む `C.m` は束縛しない関数なので対象外（`None`）
     pub(super) fn bound_method_type(
         &mut self,

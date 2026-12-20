@@ -4,7 +4,7 @@
 #   `decl:<label>`         その行の宣言に名前を付ける
 #   `use:<name>=<label>`   その行で最初に現れる <name> の定義へ移動が <label> の行へ飛ぶ
 #   `use:<name>=none`      その行で最初に現れる <name> に hover も定義へ移動も出ない（ここから見えない名前）
-# ⚠ 型検査の誤りを含む（見えない名前の形を並べるため）。解析だけに使う。
+# ⚠ 型検査のエラーを含む（見えない名前の形を並べるため）。解析だけに使う。
 
 class EditorConfig:
     let font: str                  # decl:field_font

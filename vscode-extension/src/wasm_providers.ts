@@ -53,7 +53,7 @@ interface Scope { parent: number; startLine: number; endLine: number }
 interface ExprType { at: Pos; type: string }
 /**
  * 識別子を**使っている位置**が指す宣言（型検査器の結び付き・name_scope_plan.md の 2-2）。
- * `decl` は宣言の名前の位置。`null` は「ここから見えない名前」（型検査の誤り）で、hover も定義へ移動も出さない。
+ * `decl` は宣言の名前の位置。`null` は「ここから見えない名前」（型検査のエラー）で、hover も定義へ移動も出さない。
  */
 interface NameUse { at: Pos; decl: Pos | null }
 /**
@@ -120,7 +120,7 @@ interface Analysis extends AnalysisResult {
     /** 構文エラー中に、直前に通ったテキストの結果（`lastGood`）を今のトークンに重ねたものか（`getAnalysis`）。位置がずれうる。 */
     stale?: boolean;
     /**
-     * 構文エラーはあるが、誤りの文を差し替えて読み直せた結果か（`ok` は false・open_bugs.md #68）。宣言・型・スコープは
+     * 構文エラーはあるが、エラーの文を差し替えて読み直せた結果か（`ok` は false・open_bugs.md #68）。宣言・型・スコープは
      * **今のテキスト**のもの（差し替えた行の宣言だけが無い）。旧い wasm は出さない。
      */
     recovered?: boolean;
@@ -168,7 +168,7 @@ function useIndexOf(analysis: Analysis): Map<string, Pos | null> {
 interface CacheEntry {
     /** このバージョンの解析結果。構文エラーなら `null`。 */
     fresh: Analysis | null;
-    /** 直近で構文が通ったとき（か、誤りの文を差し替えて読み直せたとき・`recovered`）の結果。入力途中の穴埋めに使う。 */
+    /** 直近で構文が通ったとき（か、エラーの文を差し替えて読み直せたとき・`recovered`）の結果。入力途中の穴埋めに使う。 */
     lastGood: Analysis | null;
     /**
      * プロバイダへ実際に渡すもの。構文エラー中は「`lastGood` の宣言表 ＋
@@ -208,7 +208,7 @@ let preludeMembers: Record<string, MemberTable> = {};
 let preludeTypes: BuiltinType[] = [];
 /**
  * 組み込みの値（`str` / `list[T]` / `Result[T, E]` …）のメソッドの表（open_bugs.md #66）。型検査器が戻り値の型を引く表と
- * 同じもの（`src/type_check/builtin_method_sigs.rs`）を wasm から受け取る。受け手の型ごとの表は `builtinValueMembers`。
+ * 同じもの（`src/type_check/builtin_method_sigs.rs`）を wasm から受け取る。レシーバの型ごとの表は `builtinValueMembers`。
  */
 let builtinMethodTables: Record<string, BuiltinMethodTable> = {};
 /**
@@ -286,7 +286,7 @@ function getAnalysis(document: vscode.TextDocument): Analysis | null {
         return lastGood;
     }
     if (!result.ok && result.recovered) {
-        // 構文エラーだが、wasm が誤りの文を差し替えて読み直せた（open_bugs.md #68）。宣言・型は今のテキストのものなので
+        // 構文エラーだが、wasm がエラーの文を差し替えて読み直せた（open_bugs.md #68）。宣言・型は今のテキストのものなので
         // そのまま使い、次に読み直せなかったときの穴埋め（`lastGood`）にもする。`fresh` は null のまま（診断は構文エラー 1 件）。
         if (!result.tokens) result.tokens = [];
         result.sourceLines = document.getText().replace(/\r\n/g, '\n').split('\n');
@@ -472,7 +472,7 @@ function declarationAt(analysis: Analysis, pos: vscode.Position, word: string): 
  *
  * ⚠ 見えない名前を**別の宣言に結び付けない**。以前は見えなければ「ファイル内で最初の同名の宣言」を返していたので、
  *   未宣言の `font` がクラスのフィールド `font` として hover され、定義へ移動もそこへ飛んだ（利用者の報告）。
- *   呼び出し元（hover・定義へ移動・シグネチャヘルプ・受け手の型の推定）はどれも `undefined` を「出さない」として扱う。
+ *   呼び出し元（hover・定義へ移動・シグネチャヘルプ・レシーバの型の推定）はどれも `undefined` を「出さない」として扱う。
  */
 function lookup(analysis: Analysis, name: string, line: number, at?: Pos): Symbol | undefined {
     // 型検査器がこの位置の結び付きを決めていれば、それに従う（name_scope_plan.md の 2-2）。パーサのスコープ木は
@@ -593,12 +593,12 @@ export function provideHover(
         return new vscode.Hover(md, w.range);
     }
 
-    // `expr.name` の `name` は、受け手の型のメンバとして引く（補完と同じ `receiverTypeAt` / `membersOf`）。
-    // ⚠ 名前だけで引いた宣言が**受け手の型のもの**なら従来どおりそれを見せる。名前が引けない・
+    // `expr.name` の `name` は、レシーバの型のメンバとして引く（補完と同じ `receiverTypeAt` / `membersOf`）。
+    // ⚠ 名前だけで引いた宣言が**レシーバの型のもの**なら従来どおりそれを見せる。名前が引けない・
     //   別の型の同名の宣言に当たった（`f.read()` の `read` が `FileOpenMode.read`）ときだけこの経路。
     //   組み込みの型（`FileObject`）のメソッドは利用者のファイルの宣言表に無いので、ここでしか引けない。
     const receiver = receiverTypeAt(analysis, document, w.range.start);
-    // 受け手の型のメンバがこのファイルで宣言されていれば、その宣言を見せる（定義へ移動と同じ・name_scope_plan.md の 2-1）。
+    // レシーバの型のメンバがこのファイルで宣言されていれば、その宣言を見せる（定義へ移動と同じ・name_scope_plan.md の 2-1）。
     // ⚠ 以前は名前だけで引いた「ファイル内で最初の同名の宣言」がたまたま同じメンバに当たって見えていた。
     if (receiver?.type && sym?.container !== receiver.type) {
         const owned = analysis.symbols.find(s => s.container === receiver.type && s.name === w.word);
@@ -615,7 +615,7 @@ export function provideHover(
         }
     }
     // ⚠ `.` の後ろの名前を、名前だけで引いた**別のもの**の宣言として見せない（`mhn.warmup` の `warmup` に
-    //   同じファイルの `fn warmup` を出していた・VSIX_update_plan.md D）。受け手の型のメンバだけが正しい。
+    //   同じファイルの `fn warmup` を出していた・VSIX_update_plan.md D）。レシーバの型のメンバだけが正しい。
     if (receiver && !declared && sym?.container !== receiver.type) sym = undefined;
 
     // キーワード引数の名前（`f(a = 1)` の `a`）は変数ではない。式の型で補うと呼び出し全体の型（関数の型）を
@@ -773,8 +773,8 @@ export function provideDocumentSemanticTokens(
             continue;
         }
 
-        // `a.B` の `B`（`.` の直後）は、このファイルのスコープの名前ではなく**受け手のメンバ**。
-        // 受け手（モジュール・クラス）のメンバ表で引き、型・名前空間と分かれば決める。
+        // `a.B` の `B`（`.` の直後）は、このファイルのスコープの名前ではなく**レシーバのメンバ**。
+        // レシーバ（モジュール・クラス）のメンバ表で引き、型・名前空間と分かれば決める。
         // ここを通さないと `cg.Adsorbate(` は宣言が見えず着色されないまま TextMate の
         // `function-call` に落ち、クラスが関数色になる。同名の別の名前（`byName`）も拾わない。
         if (!decl && isAfterDot(analysis, document, ti)) {
@@ -810,7 +810,7 @@ function isAfterDot(analysis: Analysis, document: vscode.TextDocument, idx: numb
     return !!before && before.kind === 'op' && document.getText(tokenRange(before)) === '.';
 }
 
-/** `owner.name` の `name`（トークン `idx`）を、受け手の型のメンバ表から引く。引けなければ undefined。 */
+/** `owner.name` の `name`（トークン `idx`）を、レシーバの型のメンバ表から引く。引けなければ undefined。 */
 function memberAfterDot(analysis: Analysis, document: vscode.TextDocument, idx: number): Member | undefined {
     const owner = typeOfExprEndingAt(analysis, document, idx - 2, 0);
     if (!owner) return undefined;
@@ -825,7 +825,7 @@ function memberAfterDot(analysis: Analysis, document: vscode.TextDocument, idx: 
  *
  * 戻り値は 3 通りを区別する:
  *   - `undefined`     … `.` の直後ではない（通常のスコープ補完）
- *   - `{ type: … }`   … 受け手の型が分かった（そのメンバを出す）
+ *   - `{ type: … }`   … レシーバの型が分かった（そのメンバを出す）
  *   - `{ type: null }`… `.` の直後だが型が分からない
  *
  * 3 つ目を 1 つ目と混同してはいけない。混同すると「型が引けなかった `.` の後ろに
@@ -876,7 +876,7 @@ const builtinValueMemberCache = new Map<string, MemberTable | null>();
 
 /**
  * 組み込みの値の型（`str` / `list[int]` / `dict[str, int]` / `Result[int, str]` …）のメソッドの表。型検査器が戻り値の型を
- * 引く表（`src/type_check/builtin_method_sigs.rs`）から作り、型引数（`T` / `K` / `V` / `E`）を受け手の型で置き換える
+ * 引く表（`src/type_check/builtin_method_sigs.rs`）から作り、型引数（`T` / `K` / `V` / `E`）をレシーバの型で置き換える
  * （open_bugs.md #66）。組み込みの値の型でなければ null。
  */
 function builtinValueMembers(typeName: string): MemberTable | null {
@@ -958,7 +958,7 @@ function narrowedTypeAt(analysis: Analysis, document: vscode.TextDocument, t: To
 }
 
 /**
- * トークン `idx` で終わる受け手の式の型（メンバ表の鍵）。分からなければ null。
+ * トークン `idx` で終わるレシーバの式の型（メンバ表の鍵）。分からなければ null。
  *
  * - 識別子 1 つ（`x.`）: 型名そのもの → 宣言の注釈 → 束縛した型 → 推論型（従来どおり）
  * - `a.b.`: `a` の型のメンバ `b` の型（モジュールのサブモジュールは `pkg.util`・フィールドは注釈）。
@@ -987,7 +987,7 @@ function typeOfExprEndingAt(analysis: Analysis, document: vscode.TextDocument, i
             }
             return inferred();
         }
-        // 受け手そのものが型名（`MyEnum.` / `MyClass.`）かモジュールの束縛名ならその表。
+        // レシーバそのものが型名（`MyEnum.` / `MyClass.`）かモジュールの束縛名ならその表。
         if (knownType(analysis, text)) return text;
         const sym = lookup(analysis, text, t.line, { line: t.line, col: t.col });
         // 型ガードで絞り込んだ位置（`if x is Dog:` の中の `x.`）は絞り込んだ型のメンバ（open_bugs.md の #69）
@@ -1027,7 +1027,7 @@ export function provideCompletionItems(
     }
 
     // コメント・文字列の中では何も出さない。
-    // 旧実装は `maskLine()` で受け手の誤認（`# … functions.ar …` で `functions.` の
+    // 旧実装は `maskLine()` でレシーバの誤認（`# … functions.ar …` で `functions.` の
     // メンバが出た）だけは防いでいたが、スコープ補完はそのまま出ていた。
     // いまは lexer が「ここはコメント/文字列」と答えるので、まとめて止められる。
     if (insideCommentOrString(analysis, document, position)) return [];
@@ -1259,7 +1259,7 @@ export function provideSignatureHelp(
     const ctx = callContext(analysis, document, position);
     if (!ctx) return undefined;
 
-    // `mod.f(` / `obj.m(`: 受け手の型のメンバのシグネチャ。⚠ 名前だけで引き直さない（同じ名前の別の関数の
+    // `mod.f(` / `obj.m(`: レシーバの型のメンバのシグネチャ。⚠ 名前だけで引き直さない（同じ名前の別の関数の
     // シグネチャが出ていた・VSIX_update_plan.md 5-2）。
     const receiver = receiverTypeAt(analysis, document, new vscode.Position(ctx.head.line, ctx.head.col));
     if (receiver) {
@@ -1336,11 +1336,11 @@ export function provideDefinition(
     if (!w) return undefined;
 
     // 宣言そのものの上（`import ..base` の `base` など）なら、その宣言の行き先。⚠ 直前が `.` でも
-    // メンバ参照ではないので、下の受け手の経路より先に見る。
+    // メンバ参照ではないので、下のレシーバの経路より先に見る。
     const declared = declarationAt(analysis, position, w.word);
     if (declared) return symbolLocation(document, declared);
 
-    // `obj.member` の member なら、受け手の型のメンバ宣言へ飛ばす。
+    // `obj.member` の member なら、レシーバの型のメンバ宣言へ飛ばす。
     // 直前のトークンが `.` かをトークン列で見る（行頭が `.` の継続行でも効く）。
     const prev = analysis.tokens[tokenIndexAt(analysis, position) - 1];
     if (prev && prev.kind === 'op' && document.getText(tokenRange(prev)) === '.') {
@@ -1356,7 +1356,7 @@ export function provideDefinition(
                     new vscode.Position(member.at.line, member.at.col));
             }
         }
-        // ⚠ 受け手の付いた名前は、**名前だけで探し直さない**。以前はここから下の `lookup` に落ち、
+        // ⚠ レシーバの付いた名前は、**名前だけで探し直さない**。以前はここから下の `lookup` に落ち、
         //   `mhn.warmup()` の `warmup` から同じファイルの無関係な `fn warmup` に飛んでいた（VSIX_update_plan.md D）。
         return undefined;
     }

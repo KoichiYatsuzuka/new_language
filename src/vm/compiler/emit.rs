@@ -118,7 +118,7 @@ impl Compiler {
         }
         match e {
             // `static mut` / セル変数は slot を持たない（#27-d）。融合の対象外。
-            // 見えていない名前（R-1）も融合しない。`compile_expr` の腕が `NameError` にする。
+            // 見えていない名前（R-1）も融合しない。`compile_expr` のアームが `NameError` にする。
             Expr::Ident { name, .. }
                 if self.statics.contains_key(name)
                     || self.cells.contains_key(name)
@@ -576,7 +576,7 @@ impl Compiler {
     /// `e` が [`Operand::Member`] で読める式（`大域の名前.属性`）なら、名前と属性（何も出さない）。
     fn member_parts<'a>(&self, e: &'a Expr) -> Option<(&'a str, &'a str)> {
         match e {
-            // ⚠ CPython の物から読んで照合する属性（#21）は `CheckPyAttr` を通すので、ここでは読まない
+            // ⚠ CPython のオブジェクトから読んで照合する属性（#21）は `CheckPyAttr` を通すので、ここでは読まない
             // `new_type` の値を親の型の値にする読み（2-9）・`uint` を `int` にする読み（#1）も `compile_expr` を通す
             Expr::Attr { object, attr, node_id, .. }
                 if self.annotations.py_read(*node_id).is_none() && !self.annotations.converts_value(*node_id) =>
@@ -606,7 +606,7 @@ impl Compiler {
     }
 
     /// 識別子の読みが `LoadGlobal` になるなら、その名前（何も出さない）。
-    /// ⚠⚠ `compile_expr` の `Expr::Ident` の腕と同じ順・同じ判定に保つこと（違えば別の記憶域を読む）。分からない形は `None`
+    /// ⚠⚠ `compile_expr` の `Expr::Ident` のアームと同じ順・同じ判定に保つこと（違えば別の記憶域を読む）。分からない形は `None`
     ///   （融合しない側）に倒す。
     fn load_global_name<'a>(&self, e: &'a Expr) -> Option<&'a str> {
         let Expr::Ident { name, res, .. } = e else { return None };

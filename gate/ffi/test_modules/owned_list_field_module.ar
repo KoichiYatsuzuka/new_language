@@ -1,7 +1,7 @@
 # owned_list_field_module.ar — 数の `list` のスロットをスロットのポインタで読み書きする（object_memory_plan.md 3-11 の ⅳ）。gate/ffi/owned_list_field.ar が読む
 #
 # `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v`（`x` は名前・`f` は `list[float]` / `list[int]` のスロット・添字は何も起こさない `int` の式）は、
-# スロットのポインタからインラインの関数で行う（`x.f` をアリーナへ積まない）。外れた道（タグが違う・借用中・範囲の外・スロットが空）は今までどおり。
+# スロットのポインタからインラインの関数で行う（`x.f` をアリーナへ積まない）。外れたときの経路（タグが違う・借用中・範囲の外・スロットが空）は今までどおり。
 
 class Track:
     mut xs: list[float]
@@ -75,7 +75,7 @@ fn local_track(let n: int) -> float:
     let t = Track([1.0, 2.0], [n], "a")
     return t.xs[1] * float(len(t.xs)) + float(t.ns[0])
 
-# 範囲の外（今までの道の `IndexError`）
+# 範囲の外（従来の経路の `IndexError`）
 fn out_read(let t: Track, let i: int) -> float:
     return t.xs[i]
 
@@ -83,7 +83,7 @@ fn out_write(mut t: Track, let i: int) -> int:
     t.ns[i] = 1
     return 0
 
-# ループの中で長さを読む（周ごとに `x.f` を積まない）
+# ループの中で長さを読む（反復ごとに `x.f` を積まない）
 fn count_sizes(let t: Track, let n: int) -> int:
     mut acc = 0
     mut i = 0

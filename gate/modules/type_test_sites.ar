@@ -111,7 +111,7 @@ fn imported() -> None:
         check_eq(out[4:7], ["....1....", ".....11..", ".....11.."], "enums")
         check_eq(out[7:], [".......11", ".......11"], "imported classes")
 
-# ── `match` の `is T:` の腕 ──
+# ── `match` の `is T:` のアーム ──
 fn arm(let v: Any) -> str:
     match v:
         is int:

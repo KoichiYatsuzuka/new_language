@@ -11,7 +11,7 @@ class Body:
     mut vel: V
     mut hits: int
 
-# `__init__` が `pos` を入れない（未初期化のスロットへの格納は今までの道）
+# `__init__` が `pos` を入れない（未初期化のスロットへの格納は従来の経路）
 class Lazy:
     mut tag: str
     mut pos: V
@@ -22,7 +22,7 @@ class Lazy:
 fn mk(let x: float) -> V:
     return V(x, x * 2.0)
 
-# `mut` のポインタで持つローカルの子を周ごとに差し替え、差し替えた子を読む（子のポインタを覚えた領域は新しい子になる）
+# `mut` のポインタで持つローカルの子を反復ごとに差し替え、差し替えた子を読む（子のポインタを覚えた領域は新しい子になる）
 fn run_local(let n: int) -> float:
     mut b = Body("b", V(0.0, 0.0), V(1.0, 1.0), 0)
     mut acc = 0.0
@@ -71,14 +71,14 @@ fn swap_held(mut v: V, mut b: Body) -> float:
     v.x += 1.0
     return before + v.x + b.pos.x
 
-# 値の評価の誤り（範囲外）: 格納は起きない
+# 値の評価のエラー（範囲外）: 格納は起きない
 fn store_then_fail(mut b: Body, let n: int) -> None:
     let xs = [1.0, 2.0]
     b.hits = 1
     b.pos = V(xs[n], 0.0)
     b.hits = 2
 
-# 未初期化のスロットへの格納（今までの道）
+# 未初期化のスロットへの格納（従来の経路）
 fn fill_lazy(mut z: Lazy, let x: float) -> float:
     z.pos = V(x, 0.0)
     return z.pos.x
@@ -114,7 +114,7 @@ fn write_after_let(mut b: Body) -> None:
     b.pos = q
     b.pos.x = 5.0
 
-# 右辺の評価の後で誤り: 格納は起きない
+# 右辺の評価の後でエラー: 格納は起きない
 fn store_var_then_fail(mut b: Body, let n: int) -> None:
     mut q = V(3.0, 4.0)
     let xs = [1.0]

@@ -1,22 +1,22 @@
-// value/owned_addr.rs — 生成コードが持つポインタ（object_memory_plan.md 3-9・D-8 / D-9 の包む段）: ポインタの指す物の種類の番号
+// value/owned_addr.rs — 生成コードが持つポインタ（object_memory_plan.md 3-9・D-8 / D-9 の包む段）: ポインタの指すオブジェクトの種類の番号
 // （[`HeapKind`]）と、ポインタと Rust の参照の行き来。
 //
-// 生成コードは物（インスタンス・`list` / `dict` / `set`・文字列のボックス）を、ブロックの管理用の 8 バイト（参照の数の 8 バイト）のポインタで持つ。
-// - 持っているポインタ: 参照の数を 1 つ持つ。手放すときに 1 減らし、0 になったら放す
+// 生成コードはオブジェクト（インスタンス・`list` / `dict` / `set`・文字列のボックス）を、ブロックの管理用の 8 バイト（参照カウントの 8 バイト）のポインタで持つ。
+// - 持っているポインタ: 参照カウントを 1 つ持つ。手放すときに 1 減らし、0 になったら放す
 // - 借りたポインタ: 数えない（ほかの持ち主が生かしている間だけ使う）
-// 参照の数の増減は、生成コードが命令で行う（ふつうの数の道・`llvm_codegen/owned.rs` の `emit_rc`）。共有中の物・最後の参照・
-// 放した物のフラグに当たったときだけ、コールバック（`native_api` の field 140）がここの [`retain`] / [`release`] を呼ぶ。
+// 参照カウントの増減は、生成コードが命令で行う（ふつうの数の経路・`llvm_codegen/owned.rs` の `emit_rc`）。共有中のオブジェクト・最後の参照・
+// 放したオブジェクトのフラグに当たったときだけ、コールバック（`native_api` の field 140）がここの [`retain`] / [`release`] を呼ぶ。
 //
-// ポインタの位置（どれもバイト 0〜7 = 参照の数の 8 バイトのポインタ）:
-// - インスタンス: `InstRef::block_ptr`（接頭部の後ろのブロックのバイト 0〜7・`inst_ref::mgmt` の bit）
+// ポインタの位置（どれもバイト 0〜7 = 参照カウントの 8 バイトのポインタ）:
+// - インスタンス: `InstRef::block_ptr`（プレフィックスの後ろのブロックのバイト 0〜7・`inst_ref::mgmt` の bit）
 // - `list` / `dict` / `set`: `SharedColl::block_ptr`（`CollBlock` のバイト 0〜7・同じ bit）
-// - 文字列: `SharedText::head_ptr`（ボックスの頭の `refs`・最上位の bit が共有中・残りが参照の数）。⚠ 文字列の値は（ボックス, 長さ）なので、
+// - 文字列: `SharedText::head_ptr`（ボックスの頭の `refs`・最上位の bit が共有中・残りが参照カウント）。⚠ 文字列の値は（ボックス, 長さ）なので、
 //   ポインタだけからは値に戻せない（[`to_value`] は `None`）。長さをボックスに持つ形（D-11・3-6）の後に戻せるようにする
 
 use super::{DictData, InstRef, ListData, SetData, SharedColl, Value};
 use crate::shared_text::SharedText;
 
-/// 生成コードが持つポインタの指す物の種類（コールバックへ渡す番号・`llvm_codegen/owned.rs` の `ObjTy::heap_kind` が使う）。
+/// 生成コードが持つポインタの指すオブジェクトの種類（コールバックへ渡す番号・`llvm_codegen/owned.rs` の `ObjTy::heap_kind` が使う）。
 ///
 /// 例: `HeapKind::from_code(0) == Some(HeapKind::Instance)`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +48,7 @@ impl HeapKind {
         Self::ALL.into_iter().find(|k| k.code() == code)
     }
 
-    /// 参照の数の 8 バイトのうち、ふつうの数の道で見る bit（共有中の bit と参照の数の bit）。この部分が 1 以上
+    /// 参照カウントの 8 バイトのうち、ふつうの数の経路で見る bit（共有中の bit と参照カウントの bit）。この部分が 1 以上
     /// [`Self::rc_limit`] 未満のとき、共有中でなく生きている（生成コードの `emit_rc` が使う）。
     pub const fn rc_mask(self) -> u64 {
         match self {
@@ -57,7 +57,7 @@ impl HeapKind {
         }
     }
 
-    /// 参照の数の上限（これ以上は止める・`Rc` と同じ）。共有中の bit が立った 8 バイトは、[`Self::rc_mask`] で取り出すとこれより大きい。
+    /// 参照カウントの上限（これ以上は止める・`Rc` と同じ）。共有中の bit が立った 8 バイトは、[`Self::rc_mask`] で取り出すとこれより大きい。
     pub const fn rc_limit(self) -> u64 {
         match self {
             HeapKind::Str => crate::shared_text::TEXT_SHARED as u64 - 1,
@@ -66,10 +66,10 @@ impl HeapKind {
     }
 }
 
-/// ポインタ `p`（種類 `kind`）の物の参照の数を 1 足す（共有中なら原子的に・数があふれたら止める）。
+/// ポインタ `p`（種類 `kind`）のオブジェクトの参照カウントを 1 足す（共有中なら原子的に・数があふれたら止める）。
 ///
 /// # Safety
-/// `p` は `kind` の物の先頭へのポインタで、物が生きていること（放した物なら、フラグを見て止める・object_memory_plan.md 3-8）。
+/// `p` は `kind` のオブジェクトの先頭へのポインタで、オブジェクトが生きていること（放したオブジェクトなら、フラグを見て止める・object_memory_plan.md 3-8）。
 pub unsafe fn retain(p: *mut u64, kind: HeapKind) {
     // SAFETY: 呼ぶ側が守る
     unsafe {
@@ -83,10 +83,10 @@ pub unsafe fn retain(p: *mut u64, kind: HeapKind) {
     }
 }
 
-/// ポインタ `p`（種類 `kind`）の物の参照の数を 1 減らし、0 になったら放す。
+/// ポインタ `p`（種類 `kind`）のオブジェクトの参照カウントを 1 減らし、0 になったら放す。
 ///
 /// # Safety
-/// `p` は `kind` の物の先頭へのポインタで、呼ぶ側が参照を 1 つ持っていること（その参照はここで手放す）。
+/// `p` は `kind` のオブジェクトの先頭へのポインタで、呼ぶ側が参照を 1 つ持っていること（その参照はここで手放す）。
 pub unsafe fn release(p: *mut u64, kind: HeapKind) {
     // SAFETY: 呼ぶ側が守る
     unsafe {
@@ -100,7 +100,7 @@ pub unsafe fn release(p: *mut u64, kind: HeapKind) {
     }
 }
 
-/// 値 `v` が種類 `kind` の物なら、そのポインタ（借りたポインタ・参照の数は足さない）。ほかの値は `None`。
+/// 値 `v` が種類 `kind` のオブジェクトなら、そのポインタ（借りたポインタ・参照カウントは足さない）。ほかの値は `None`。
 ///
 /// 例: `of_value(&Value::List(l), HeapKind::List)` は `l` のブロックの先頭へのポインタ
 pub fn of_value(v: &Value, kind: HeapKind) -> Option<*mut u64> {
@@ -114,10 +114,10 @@ pub fn of_value(v: &Value, kind: HeapKind) -> Option<*mut u64> {
     }
 }
 
-/// ポインタ `p`（種類 `kind`）の物を指す値を作る（参照の数を 1 足す）。文字列はポインタだけからは作れないので `None`（このファイルの先頭）。
+/// ポインタ `p`（種類 `kind`）のオブジェクトを指す値を作る（参照カウントを 1 足す）。文字列はポインタだけからは作れないので `None`（このファイルの先頭）。
 ///
 /// # Safety
-/// `p` は `kind` の物の先頭へのポインタで、物が生きていること。
+/// `p` は `kind` のオブジェクトの先頭へのポインタで、オブジェクトが生きていること。
 pub unsafe fn to_value(p: *mut u64, kind: HeapKind) -> Option<Value> {
     // SAFETY: 呼ぶ側が守る。どれも参照を 1 つ足して作る
     unsafe {
@@ -131,11 +131,11 @@ pub unsafe fn to_value(p: *mut u64, kind: HeapKind) -> Option<Value> {
     }
 }
 
-/// 持っているポインタ `p`（種類 `kind`）の参照を受け取って値にする（参照の数は変えない・生成コードの持っているポインタをアリーナへ
+/// 持っているポインタ `p`（種類 `kind`）の参照を受け取って値にする（参照カウントは変えない・生成コードの持っているポインタをアリーナへ
 /// 移す・object_memory_plan.md 3-10）。今はインスタンスだけ（ほかの種類は `None` で、何も受け取らない）。
 ///
 /// # Safety
-/// `p` は `kind` の物の先頭へのポインタで、呼ぶ側が参照を 1 つ持っていること（`Some` なら、その参照は返す値が持つ）。
+/// `p` は `kind` のオブジェクトの先頭へのポインタで、呼ぶ側が参照を 1 つ持っていること（`Some` なら、その参照は返す値が持つ）。
 pub unsafe fn take_value(p: *mut u64, kind: HeapKind) -> Option<Value> {
     match kind {
         // SAFETY: 呼ぶ側が守る
@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(HeapKind::from_code(5), None);
     }
 
-    /// ポインタで足した参照・減らした参照が、Rust の参照の数と同じ 8 バイトを数える。
+    /// ポインタで足した参照・減らした参照が、Rust の参照カウントと同じ 8 バイトを数える。
     #[test]
     fn retain_release_round_trip() {
         let l = crate::interpreter::ListRef::new(vec![Value::Int(1)]);
@@ -179,7 +179,7 @@ mod tests {
         assert!(of_value(&Value::Int(1), HeapKind::List).is_none());
     }
 
-    /// 持っているポインタにしたインスタンスを、参照の数を変えずに値へ戻せる（3-10 の生成の結果をアリーナへ移す道）。
+    /// 持っているポインタにしたインスタンスを、参照カウントを変えずに値へ戻せる（3-10 の生成の結果をアリーナへ移す経路）。
     #[test]
     fn instance_block_into_and_take_keep_the_count() {
         use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
@@ -199,7 +199,7 @@ mod tests {
         assert!(unsafe { take_value(p, HeapKind::List) }.is_none());
     }
 
-    /// 文字列のボックスの参照の数もポインタで増減できる。値には戻せない。
+    /// 文字列のボックスの参照カウントもポインタで増減できる。値には戻せない。
     #[test]
     fn str_heads_count_but_do_not_round_trip() {
         let t = SharedText::from("abc");

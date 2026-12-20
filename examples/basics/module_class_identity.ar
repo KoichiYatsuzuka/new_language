@@ -1,11 +1,11 @@
 # module_class_identity.ar — モジュールのクラスと、本体の同じ名前のクラスは別のクラス（known_bugs.md #30）
 #
 # 型の決まり（モジュールで宣言した型はモジュールの名前で呼ぶ・10-8）どおり、`namespace_modules/same_name.ar` の `V` と
-# 本体の `V` は別の型。実行時の `x is V` / `isinstance(x, V)` / `match` の `is V:` の腕 / `x mustbe V` / `except E:` も、
+# 本体の `V` は別の型。実行時の `x is V` / `isinstance(x, V)` / `match` の `is V:` のアーム / `x mustbe V` / `except E:` も、
 # その名前を**今の場所で引いたクラス**と同じクラスかで決まる。
 # ⚠ 以前は実行時の照合がクラスの名前の文字列で比べていたので（実行時のクラスの名前はモジュールで修飾しない）、
 #   どちらの `V` も通り、`mustbe` を通った本体の `V` がモジュールの `V` として使われていた。
-# ⚠ クラスの名前の表示は修飾しない（`type(x)` は `V` のまま）。`mustbe` の誤りには、どこで定義したクラスかを添える。
+# ⚠ クラスの名前の表示は修飾しない（`type(x)` は `V` のまま）。`mustbe` のエラーには、どこで定義したクラスかを添える。
 
 import namespace_modules.same_name as m
 
@@ -28,7 +28,7 @@ let mv: Any = m.make()
 print(mv is V, isinstance(mv, V), mv is m.V)     # False False True
 print(V(3.0) is V, isinstance(V(3.0), V))        # True True
 
-# mustbe の誤り
+# mustbe のエラー
 try:
     let v = mv mustbe V
 except TypeError as e:

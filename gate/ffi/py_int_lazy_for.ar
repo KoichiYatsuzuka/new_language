@@ -1,4 +1,4 @@
-# import[py] の物を for で回す（1 つずつ取り出す・pandas_import_plan.md の 2-4）
+# import[py] のオブジェクトを for で回す（1 つずつ取り出す・pandas_import_plan.md の 2-4）
 #
 # `for` は CPython の反復子から**取り出すたびに 1 つ**取る（CPython の `for` と同じ）。生成器の処理と
 # ループの本体が交互に進み、途中で `break` すればそれより先は取り出さない。途中で投げられた例外は、そこまでの
@@ -42,7 +42,7 @@ except ValueError as e:
 check("body ran before the exception", bodies == 1)
 check("ValueError arrives", msg == "broken in the middle")
 
-# ④ __iter__ / __next__ を持つ反復子・__iter__ が生成器を返す物
+# ④ __iter__ / __next__ を持つ反復子・__iter__ が生成器を返すオブジェクト
 mut down: list[int] = []
 for c in pl.Countdown(3):
     down.append(c mustbe int)
@@ -63,7 +63,7 @@ let listed = list(pl.Countdown(2))
 check("list()", str(listed) == "[1, 0]")
 check("any() stops early", any(pl.guarded(3)))
 
-# ⑥ CPython の物を受けるループ変数は for mut（D-11・2-10）
+# ⑥ CPython のオブジェクトを受けるループ変数は for mut（D-11・2-10）
 mut total = 0
 for mut it in pl.items(4):
     total += (it mustbe pl.Item).n

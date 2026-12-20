@@ -251,7 +251,7 @@ fn typing_names_are_builtin_protocols() {
 }
 
 /// 小文字のクラス（`ndarray`）と総称のクラスの注釈（`ndarray[int]` は `ndarray`）を型にする。境界で Arrow の数になるクラスは
-/// 境界と同じ型で読む: 長さを持たず `__index__` を持つ物は `int`、`__float__` などだけを持つ物は `Any`、長さを持つ物はクラス（6-11）。
+/// 境界と同じ型で読む: 長さを持たず `__index__` を持つオブジェクトは `int`、`__float__` などだけを持つオブジェクトは `Any`、長さを持つオブジェクトはクラス（6-11）。
 #[test]
 fn lowercase_and_numeric_classes() {
     use crate::ast::Stmt;

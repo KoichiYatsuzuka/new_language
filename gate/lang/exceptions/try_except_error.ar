@@ -1,5 +1,5 @@
 # Internal error that is not caught — propagates as a proper traceback
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/exceptions/try_except_errors.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/exceptions/try_except_errors.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let lst = [1, 2, 3]

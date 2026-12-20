@@ -48,11 +48,11 @@ pub(in crate::type_check) struct TypeRegistryBuilder {
     ///
     /// 1 以上のときに見た `fn` / `gen` は**入れ子の関数**で、`fn_sigs`（名前をキーにしたプログラム全体の表）に
     /// 載せない。載せると別々の関数の中の同じ名前の入れ子の関数が多重定義としてまとまり（`helper(x: int)` と
-    /// `helper(s: str)`）、`helper(2)` の誤りが静的に止まらなかった。入れ子の関数のシグネチャは、検査器がその定義を
+    /// `helper(s: str)`）、`helper(2)` のエラーが静的に止まらなかった。入れ子の関数のシグネチャは、検査器がその定義を
     /// 検査するときに作って、そのスコープへ宣言する（`CheckState::declare_local_fn`）。
     /// ⚠ テンプレートの入れ子の関数は今までどおり載せる（実体化が名前で引く）。
     fn_depth: u32,
-    /// 今集めている外部言語のスタブの言語タグ（誤りの文で `C# method` / `Rust method` と呼び分ける・2-5）。
+    /// 今集めている外部言語のスタブの言語タグ（エラーの文で `C# method` / `Rust method` と呼び分ける・2-5）。
     foreign_lang: Option<String>,
     /// 今集めている文が属する文脈（`TypeRegistry::name_scopes` の添字・0 がメイン・フェーズ10 10-8）。
     /// `import` の別名・`from import` した名前をこの文脈の表に控える。
@@ -410,7 +410,7 @@ impl TypeRegistryBuilder {
                 // ⚠⚠ **`gen` も関数と同じく登録する**（フェーズ10 10-7）。以前は登録が無く、
                 //    `gen` の名前は `Unresolved` だったので、呼び出しの結果の型が分からず
                 //    `for s in each(xs):` の `s` に型が付かなかった。`let z: str = s` のような
-                //    誤りが静的にも実行時にも止まらなかった（実測）。引数も検査されていなかった。
+                //    エラーが静的にも実行時にも止まらなかった（実測）。引数も検査されていなかった。
                 //    ⚠ 結果の型は**産出型ではなくジェネレータ**（`generator[T]` = `IteratorOf(T)`）。
                 Stmt::GenDef {
                     name, params, yield_type, body, template_params, ..
@@ -474,7 +474,7 @@ impl TypeRegistryBuilder {
                         }
                     }
                     self.reg.class_bases.insert(name.clone(), bases.clone());
-                    // ⚠ `bases` と `base_args` は**同じ並び**（`ast.rs` の不変条件）。
+                    // ⚠ `bases` と `base_args` は**同じ順序**（`ast.rs` の不変条件）。
                     //   zip なので長さがずれても壊れず、足りない分が落ちるだけ。
                     self.reg.class_base_args.insert(
                         name.clone(),

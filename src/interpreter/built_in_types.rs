@@ -25,7 +25,7 @@ pub(crate) const OS_ERROR_FIELDS: [&str; 4] = ["errno", "strerror", "filename", 
 
 /// errno に対応する `OSError` の派生（CPython の `errnomap`。`OSError(2, "..")` は `FileNotFoundError` を作る・
 /// known_bugs.md の #9）。値は CPython の `errno` モジュールと同じで、OS ごとに違う番号は分けてある
-/// （Windows のネットワークの誤りは WinSock の番号。Windows の CPython 3.12 で全番号を作って確かめた）。
+/// （Windows のネットワークのエラーは WinSock の番号。Windows の CPython 3.12 で全番号を作って確かめた）。
 pub(crate) fn os_error_subclass_of(errno: i64) -> Option<&'static str> {
     // どの OS でも同じ番号（EPERM / ENOENT / ESRCH / EINTR / ECHILD / EACCES / EEXIST / ENOTDIR / EISDIR / EPIPE）。
     const COMMON: &[(i64, &str)] = &[
@@ -90,7 +90,7 @@ pub(crate) fn os_error_subclass_of(errno: i64) -> Option<&'static str> {
 /// - `code_context` / `file` / `line` / `col` は raise 時にインタープリタが直接書き込む（不変フラグのまま）
 /// - `OSError` の系統（別名・派生を含む）はさらに `errno` / `strerror` / `filename` / `filename2` を持つ
 ///   （既定は `None`・CPython と同じく書き換えられる・known_bugs.md の #9）。入れるのは `exc_set_args`
-///   （`OSError(errno, strerror[, filename])`）と、実行時の誤りの控え（`open` の失敗・`make_internal_raised_error`）
+///   （`OSError(errno, strerror[, filename])`）と、実行時のエラーの控え（`open` の失敗・`make_internal_raised_error`）
 ///
 /// - `class_name`: 生成するクラスの名前（例: `"ValueError"`, `"TypeError"`）
 /// - `bases`: `Error` trait と祖先を平らに並べたもの（`names::builtin_exception_bases`・タスク 4-1）
@@ -163,7 +163,7 @@ pub(super) fn make_error_class(class_name: &str, bases: Vec<String>) -> Rc<Class
 /// ⚠ 以前は手で揃えた別の一覧（`CATCHABLE`・のちに `BUILTIN_EXCEPTION_NAMES`）で、`RecursionError` が抜けて
 ///   `except RecursionError:` で捕まえられなかった（実測）・`FfiTypeError` も一度抜けていた。
 /// ⚠ `SyntaxError` の系統は変換しない。内部で `SyntaxError: 'break' outside for/while loop` などを
-///   返すが、CPython ではコンパイル時の誤りで `try` では捕まらない（`except Exception` に黙って
+///   返すが、CPython ではコンパイル時のエラーで `try` では捕まらない（`except Exception` に黙って
 ///   飲まれないようにする）。
 pub(crate) fn builtin_exception_of(msg: &str) -> Option<&'static str> {
     crate::type_check::names::BUILTIN_EXCEPTIONS
@@ -322,7 +322,7 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
     for (class_name, _) in crate::type_check::names::BUILTIN_EXCEPTIONS {
         let bases = crate::type_check::names::builtin_exception_bases(class_name, true);
         let cls = crate::interpreter::PtRef::new(make_error_class(class_name, bases));
-        // 生成コードが捕まえた実行時の誤りの物を、インタープリターを引かずに作るため（object_memory_plan.md 3-20 の ⅸ）
+        // 生成コードが捕まえた実行時のエラーのオブジェクトを、インタープリターを引かずに作るため（object_memory_plan.md 3-20 の ⅸ）
         crate::interpreter::raise_site::register_builtin_exception(class_name, &cls);
         global.insert(class_name.to_string(), Var::new(Value::Class(cls), false));
     }

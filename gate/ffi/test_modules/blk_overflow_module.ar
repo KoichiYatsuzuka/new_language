@@ -1,7 +1,7 @@
 # blk_overflow_module.ar — gate/ffi/blk_overflow.ar が読むモジュール（object_memory_plan.md 3-1 の ⅵ の ④ の ②）
 #
-# ポインタで呼ぶ変種（`@X_blk`）の本体が int のあふれ・0 での割り算の誤りを積みうる形。本体は誤りを積んだらすぐフラグを返して戻り、
-# 呼ぶ側（コンパイル済みの関数・ほかのポインタで呼ぶ変種）が戻り値のフラグと誤りのフラグを見て抜ける。誤りの前に書いたフィールドは残り、
+# ポインタで呼ぶ変種（`@X_blk`）の本体が int のあふれ・0 での割り算のエラーを積みうる形。本体はエラーを積んだらすぐフラグを返して戻り、
+# 呼ぶ側（コンパイル済みの関数・ほかのポインタで呼ぶ変種）が戻り値のフラグとエラーのフラグを見て抜ける。エラーの前に書いたフィールドは残り、
 # 後の書き込みは走らない（今までの呼び出し・インタープリタと同じ）。
 
 class V:
@@ -17,7 +17,7 @@ class C:
     mut n: int
     mut f: float
 
-    # 誤りの前に `f` を書き、あふれたら `v.x` は書かない
+    # エラーの前に `f` を書き、あふれたら `v.x` は書かない
     fn bump(mut self, let d: int) -> int:
         self.f = self.f + 1.0
         self.n += d
@@ -39,7 +39,7 @@ class C:
     fn ratio(let self, let d: int) -> int:
         return self.n // d
 
-    # 誤りのフラグと同じ値（-2）を正しく返す
+    # エラーのフラグと同じ値（-2）を正しく返す
     fn minus_two(let self) -> int:
         return self.n - 3
 
@@ -81,7 +81,7 @@ fn minus_twos(mut c: C, let k: int) -> int:
         i += 1
     return s
 
-# `try` の中で呼ぶ: 捕まえた後も同じ物のフィールドを読み書きする
+# `try` の中で呼ぶ: 捕まえた後も同じオブジェクトのフィールドを読み書きする
 fn bumps_caught(mut c: C, let d: int, let k: int) -> int:
     mut caught = 0
     mut i = 0

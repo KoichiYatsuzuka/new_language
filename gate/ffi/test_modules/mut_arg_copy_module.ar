@@ -72,7 +72,7 @@ fn used_after() -> list[H]:
     a.append(2.0)
     return [h, H("a", a, V(0.0), 1)]
 
-# 宣言がループの外（周ごとに同じ変数を読む）
+# 宣言がループの外（反復ごとに同じ変数を読む）
 fn outside_loop(let n: int) -> list[H]:
     mut a: list[float] = [1.0]
     mut out: list[H] = []

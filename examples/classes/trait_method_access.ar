@@ -1,7 +1,7 @@
 # trait_method_access.ar — obj::Trait.method() で trait の既定の実装を呼ぶ
 #
 # 2 つの trait が同じ名前の既定の実装を持つと、クラスはそのメソッドを上書きしなければならない。
-# 上書きした側から、obj::Trait.method() でそれぞれの元の実装を呼べる（self は受け手のまま）。
+# 上書きした側から、obj::Trait.method() でそれぞれの元の実装を呼べる（self はレシーバのまま）。
 
 trait Named:
     fn name(self) -> str:

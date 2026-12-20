@@ -2,7 +2,7 @@
 # gate/ffi/native_slot_reads.ar が読む
 # - 連結の後ろに利用者のコードがあっても、`str` のスロットの値を一時領域へ写して渡す（後ろのコードがスロットを書き換えても読んだ時の値）
 # - `x.f == "lit"`（`str` のスロットとリテラルの比べ）はスロットのボックスの中身で比べる
-# - 受け手が `x.c`（子のインスタンスのスロット）でもスロットのポインタで読む: `len(x.c.name)`・`x.c.name + ..`・`x.c.xs.append(..)`
+# - レシーバが `x.c`（子のインスタンスのスロット）でもスロットのポインタで読む: `len(x.c.name)`・`x.c.name + ..`・`x.c.xs.append(..)`
 
 class Leaf:
     mut v: int
@@ -37,11 +37,11 @@ fn snap_len(mut n: Node, let k: int) -> int:
         total += len(s)
     return total
 
-# 後ろの葉が誤りを投げても、写した値は手放す（誤りは呼ぶ側へ届く）
+# 後ろの葉がエラーを投げても、写した値は手放す（エラーは呼ぶ側へ届く）
 fn snap_raise(mut n: Node) -> str:
     return n.label + n.fail()
 
-# `str` のスロットとリテラルの比べ（どちらの順でも・`!=` も・入れ子の受け手も）
+# `str` のスロットとリテラルの比べ（どちらの順でも・`!=` も・入れ子のレシーバも）
 fn eqs(let n: Node, let k: int) -> int:
     mut hits = 0
     for i in range(k):
@@ -55,7 +55,7 @@ fn eqs(let n: Node, let k: int) -> int:
             hits += 1000
     return hits
 
-# 子のインスタンスのスロットを受け手にして、`str` / `list` のスロットをポインタで読む
+# 子のインスタンスのスロットをレシーバにして、`str` / `list` のスロットをポインタで読む
 fn nested(mut n: Node, let k: int) -> int:
     mut total = 0
     for i in range(k):

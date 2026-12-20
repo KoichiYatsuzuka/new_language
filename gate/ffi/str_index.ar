@@ -1,5 +1,5 @@
 # str_index.ar — ポインタで持つ `str` の `s[i]`（object_memory_plan.md 3-3 の ⅵ）。領域へ 1 文字を書く・リテラルとの比べを中身で行う・
-# 値として読むのが、今までの添字と同じ値・同じ誤りになること。
+# 値として読むのが、今までの添字と同じ値・同じエラーになること。
 import test_modules.str_index_module as m
 from ..lib.check import check_eq
 

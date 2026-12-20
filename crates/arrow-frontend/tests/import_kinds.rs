@@ -184,7 +184,7 @@ fn member_tables_are_keyed_by_the_bound_name() {
     let helper = v["members"]["u"]["members"].as_array().unwrap().iter().find(|m| m["name"] == "helper").unwrap();
     assert_eq!(def_of(helper), Some(("util.ar".to_string(), 0, 3)), "{helper}");
 
-    // 型検査器が呼ぶ修飾名（`pkg.util.Other`）でもクラスの表が引ける（`f().` の受け手の型・5-5）。
+    // 型検査器が呼ぶ修飾名（`pkg.util.Other`）でもクラスの表が引ける（`f().` のレシーバの型・5-5）。
     assert_eq!(member_names(&v, "pkg.util.Other"), vec!["v".to_string()]);
 }
 

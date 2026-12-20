@@ -1,7 +1,7 @@
 // value/share_mark.rs — 共有中のフラグ（object_memory_plan.md D-2・2-7・2-10）。
 //
 // 非同期タスクへ `mut` のまま渡す値（`async_mgr::clone_for_task`）と、そこから届く値すべてに共有中の bit を立てる。立った値の
-// 参照の数・借用の増減は原子的な命令で行う（`inst_ref::mgmt`・`SharedText`）。一度立てたら下ろさない。
+// 参照カウント・借用の増減は原子的な命令で行う（`inst_ref::mgmt`・`SharedText`）。一度立てたら下ろさない。
 //
 // フラグを立てる所:
 // - タスクへ渡すとき: [`Value::mark_shared`] が値から届く値を全部たどる
@@ -14,14 +14,14 @@
 //   `thread_classes`）。関数・クラス・テンプレートの値（`PtRef`）は、フラグを立てるとほかのスレッドが自分のコピーを使う
 //   （`thread_values`・2-10 の ⅲ）。
 // ⚠ ジェネレータ・ファイル・`AsyncManager`・`Signal`・`EventLoop` は、フラグを立てたスレッドが持ち主になり、ほかのスレッドが
-//   使うと誤り（中はたどらない）。`FrozenList`・名前空間・C# のオブジェクト・`Code`・`Meta` はどのスレッドでも読める
+//   使うとエラー（中はたどらない）。`FrozenList`・名前空間・C# のオブジェクト・`Code`・`Meta` はどのスレッドでも読める
 //   （`thread_owned`・2-10 の ⅳ）。タスクへ `mut` で直に渡したジェネレータとスレッドに縛られる値は、今までどおり切り離した
 //   コピーを送る（`async_mgr::clone_for_task`）。
-// ⚠ フラグを持たない値: 中に何も持たない値と、`Arc` で数える値（`Ptr`・ネイティブの関数）・CPython の物（GIL の下で数える）。
+// ⚠ フラグを持たない値: 中に何も持たない値と、`Arc` で数える値（`Ptr`・ネイティブの関数）・CPython のオブジェクト（GIL の下で数える）。
 //
 // 関数:
 // - [`Value::mark_shared`]: 値と、そこから届く値にフラグを立てる
-// - [`mark_value_cold`]: 同じ（格納の速い道から呼ぶ・呼ぶ所に展開させない）
+// - [`mark_value_cold`]: 同じ（格納の高速パスから呼ぶ・呼ぶ所に展開させない）
 // - [`mark_list_contents`] / [`mark_dict_contents`] / [`mark_inst_contents`] / [`mark_set_contents`]: 容器・インスタンスの中の
 //   値にフラグを立てる
 
@@ -104,20 +104,20 @@ impl Value {
             Value::Code(c) => c.mark_shared(),
             Value::Meta(m) => m.mark_shared(),
             // 中に何も持たない値（数・真偽値・None・型の名前など）と、`Arc` で数える値（`Ptr`・ネイティブの関数）・CPython の
-            // 物（GIL の下で数える）
+            // オブジェクト（GIL の下で数える）
             _ => {}
         }
     }
 }
 
-/// [`Value::mark_shared`]（格納の速い道から呼ぶ・呼ぶ所に展開させない）。
+/// [`Value::mark_shared`]（格納の高速パスから呼ぶ・呼ぶ所に展開させない）。
 #[cold]
 #[inline(never)]
 pub(crate) fn mark_value_cold(v: &Value) {
     v.mark_shared();
 }
 
-/// list の要素すべてにフラグを立てる（数の並びは中に何も持たない）。
+/// list の要素すべてにフラグを立てる（数の配列は中に何も持たない）。
 pub(crate) fn mark_list_contents(d: &ListData) {
     if d.is_numeric() {
         return;

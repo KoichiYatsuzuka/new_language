@@ -1,18 +1,18 @@
 // llvm_codegen/owned_tests/lists_strs.rs — ポインタで持つ `list` と `str` の単体テスト（object_memory_plan.md 3-7・3-11・3-13）。
 //
 // 数の `list` とインスタンスの `list` のローカル・仮引数・スロット、借用の確かめ、`str` のローカル・ループ・仮引数・戻り値、生成の引数へ渡す `list`。
-// 道をたどる道具（[`super::slots_live_at_ret`] など）は `owned_tests/mod.rs`。
+// 経路をたどる道具（[`super::slots_live_at_ret`] など）は `owned_tests/mod.rs`。
 
 use super::*;
 
-/// 本体 `b` の、数の並びの空の `list` を生成コードの `@_ar_list_new` で作る呼び出しの数（表のエントリ 6 `CB_ALLOC_LIST` はその関数の中だけ・
+/// 本体 `b` の、数の配列の空の `list` を生成コードの `@_ar_list_new` で作る呼び出しの数（表のエントリ 6 `CB_ALLOC_LIST` はその関数の中だけ・
 /// object_memory_plan.md 3-23 の ⅴ）。
 fn list_news(b: &[String]) -> usize {
     b.iter().filter(|l| l.contains("call ptr @_ar_list_new(i64 ")).count()
 }
 
 /// ポインタで持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）: `mut xs: list[float] = []` は `CB_ALLOC_LIST` でポインタとして作り、
-/// `append`・`len`・添字・`for` は領域をスロットのポインタとして 3-3 の道とインラインの関数で行う（ハンドルの道は外れた道だけ）。どの道でも領域を
+/// `append`・`len`・添字・`for` は領域をスロットのポインタとして 3-3 の経路とインラインの関数で行う（ハンドルの経路は外れたときの経路だけ）。どの経路でも領域を
 /// 手放す。値として使う形（`f(xs)`）は今までどおり。
 #[test]
 fn number_lists_are_held_by_address() {
@@ -187,8 +187,8 @@ fn read(let n: int) -> float:
 }
 
 /// 数の `list` のスロットをスロットのポインタで読み書きする（object_memory_plan.md 3-11 の ⅳ）: `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v` はスロットのポインタから
-/// インラインの関数で行う。添字が何かを起こしうる（呼び出し）なら今までの道。インラインの関数の後では、変数のブロックの領域を空にする確かめを
-/// 出さない（何も呼ばず誤りも積まない）。
+/// インラインの関数で行う。添字が何かを起こしうる（呼び出し）なら従来の経路。インラインの関数の後では、変数のブロックの領域を空にする確かめを
+/// 出さない（何も呼ばずエラーも積まない）。
 #[test]
 fn number_list_fields_are_used_by_address() {
     const SRC: &str = "\
@@ -224,7 +224,7 @@ class T:
     assert_eq!((count(&p, "@_ar_list_set_num("), count(&p, "@_ar_list_get_num(")), (2, 1), "{p:?}");
     let c = body("T__by_call_pre");
     assert_eq!(count(&c, "@_ar_list_get_num("), 0, "an index that may run code keeps the old path: {c:?}");
-    // インラインの関数の直後に誤りのフラグを見ない
+    // インラインの関数の直後にエラーのフラグを見ない
     for b in [&s, &a, &p] {
         for (i, l) in b.iter().enumerate() {
             if l.contains("call ") && l.contains("@_ar_list_") {
@@ -234,8 +234,8 @@ class T:
     }
 }
 
-/// インスタンスの並び（`list[C]`）のスロットをポインタで読み書きする（object_memory_plan.md 3-11 の ⅴ）: `len(x.f)` は `@_ar_list_len_obj`、
-/// `x.f[i].a` / `x.f[i].a = v` は `@_ar_list_get_obj` で要素のブロックを取って直接読み書きする。添字に呼び出しがあれば今までの道。
+/// インスタンスの配列（`list[C]`）のスロットをポインタで読み書きする（object_memory_plan.md 3-11 の ⅴ）: `len(x.f)` は `@_ar_list_len_obj`、
+/// `x.f[i].a` / `x.f[i].a = v` は `@_ar_list_get_obj` で要素のブロックを取って直接読み書きする。添字に呼び出しがあれば従来の経路。
 #[test]
 fn instance_list_fields_are_used_by_address() {
     const SRC: &str = "\
@@ -305,7 +305,7 @@ class Pile:
     assert_eq!(count(&r, "@_ar_list_push_obj("), 0, "{r:?}");
 }
 
-/// ポインタで持つインスタンスの並びのローカル（object_memory_plan.md 3-11 の ⅶ）: `mut xs: list[C] = []` は `CB_ALLOC_LIST` で作って名前の領域に
+/// ポインタで持つインスタンスの配列のローカル（object_memory_plan.md 3-11 の ⅶ）: `mut xs: list[C] = []` は `CB_ALLOC_LIST` で作って名前の領域に
 /// 持ち、`append(C(..))` は容量の内なら直接書き、`len` / `xs[i].a` / `for` は領域をスロットのポインタとして使う。ほかの関数へ渡すローカルは今までどおり。
 #[test]
 fn instance_list_locals_are_held_by_address() {
@@ -350,7 +350,7 @@ fn passes(let n: int) -> int:
 }
 
 /// 要素のメソッドを要素のブロックで呼ぶ（object_memory_plan.md 3-11 の ⅸ）: `x.f[i].m(..)` の `m` がポインタで呼ぶ変種を持ち、結果が数か使わない値なら、
-/// `@_ar_list_get_obj` で取った要素のブロックを `@C__m_blk` へ渡す。結果がハンドルのメソッドは今までの道。
+/// `@_ar_list_get_obj` で取った要素のブロックを `@C__m_blk` へ渡す。結果がハンドルのメソッドは従来の経路。
 #[test]
 fn element_methods_are_called_by_address() {
     const SRC: &str = "\
@@ -375,7 +375,7 @@ class S:
     assert!(g.iter().any(|l| l.contains("call i64 @C__bump_blk(")), "{g:?}");
 }
 
-/// ポインタで受け取るインスタンスの並びの仮引数（object_memory_plan.md 3-11 の ⅹ）: `list[C]` の仮引数は入口でブロックを 1 回だけ取り（`CB_HANDLE_OBJ`）、
+/// ポインタで受け取るインスタンスの配列の仮引数（object_memory_plan.md 3-11 の ⅹ）: `list[C]` の仮引数は入口でブロックを 1 回だけ取り（`CB_HANDLE_OBJ`）、
 /// `mut` の仮引数は `_pre` の `%_bpa{i}` でも受け取る。呼ぶ側はポインタで持つ `list[C]` のローカルをブロックとハンドル 0 で渡す。
 #[test]
 fn instance_list_params_are_used_by_address() {
@@ -410,7 +410,7 @@ fn make(let n: int) -> int:
 }
 
 /// 借用の確かめを命令で行う（object_memory_plan.md 3-12・D-1・1-3 の L1）: 直接の読み書きとポインタで呼ぶ変種の入口は、ブロックのバイト 0〜7（管理用の 8 バイト）を
-/// 読む。書く所（直接の書き込み・`mut self` の受け手）は借用のフラグ（`block::BORROW_BITS`）が倒れていること、読む所は管理用の 8 バイトが負でないことを見て、
+/// 読む。書く所（直接の書き込み・`mut self` のレシーバ）は借用のフラグ（`block::BORROW_BITS`）が倒れていること、読む所は管理用の 8 バイトが負でないことを見て、
 /// 外れたら今までのコールバックへ回る。
 #[test]
 fn borrows_are_checked_inline() {
@@ -616,8 +616,8 @@ fn guarded(let i: int) -> str:
 /// 生成の引数へポインタで渡す `list` のローカル（object_memory_plan.md 3-7 の ③・3-14 の ⅲ）: このモジュールのクラスの生成の引数にしか使わない
 /// `mut tr: list[float] = []` は `CB_ALLOC_LIST` でポインタとして作り、同じ要素の `list` のスロットへは `CB_COPY_NUM_LIST` でブロックのポインタからコピーを作って
 /// スロットへ入れる（`CB_MAKE_SEQ_OF` も `CB_OBJ_TO_HANDLE` も呼ばない）。`str` のスロットへ入る連結は一時領域へ作ってスロットへ移す（`CB_STR_CONCAT` を
-/// 呼ばない）。ほかの引数（リテラルの `str`）は `CB_INIT_SLOTS_AT` が入れる（`list` は種類 3 のまま並べ、写したスロットは飛ばす）。外れた道
-/// （今までの道）だけ、ブロックのポインタからハンドルを作り、領域の `str` をアリーナへ移す。
+/// 呼ばない）。ほかの引数（リテラルの `str`）は `CB_INIT_SLOTS_AT` が入れる（`list` は種類 3 のまま並べ、写したスロットは飛ばす）。外れたときの経路
+/// （従来の経路）だけ、ブロックのポインタからハンドルを作り、領域の `str` をアリーナへ移す。
 #[test]
 fn list_locals_are_passed_to_constructions_by_address() {
     const SRC: &str = "class T:
@@ -668,7 +668,7 @@ fn any_field(let n: int) -> int:
     // `let t` はポインタで持つローカル（アリーナに積まずに作る）。リテラルの `str` は箇所ごとのボックスを領域へ置いてスロットへ（3-21 の ⅺ）、`list` は
     // 写してポインタへ
     assert_eq!((init_slots(&s), calls(&s, super::super::CB_COPY_NUM_LIST), s.iter().filter(|l| l.contains("call void @_ar_str_lit_into(")).count()), (0, 1, 1), "{s:?}");
-    // `list` のハンドルを作るのは外れた道（`CB_CONSTRUCT_ARGS`）の 1 か所だけ
+    // `list` のハンドルを作るのは外れたときの経路（`CB_CONSTRUCT_ARGS`）の 1 か所だけ
     assert_eq!(list_handles(&s), 1, "{s:?}");
     // タグ付きのスロット（`Any`）へ入る `list` は残りの引数で、`CB_INIT_SLOTS` へブロックのポインタのまま渡す（種類 3）
     let a = body("any_field_impl");
@@ -683,7 +683,7 @@ fn any_field(let n: int) -> int:
     let m = body("moved_impl");
     assert_eq!((calls(&m, super::super::CB_STR_CONCAT), m.iter().filter(|l| l.contains("call void @_ar_concat_into(")).count()), (0, 1), "{m:?}");
     assert_eq!((init_slots(&m), calls(&m, super::super::CB_COPY_NUM_LIST)), (0, 1), "{m:?}");
-    // 領域の `str` はスロットへ移すと空にし、外れた道ではアリーナへ移す
+    // 領域の `str` はスロットへ移すと空にし、外れたときの経路ではアリーナへ移す
     assert_eq!(calls(&m, super::super::CB_STR_SLOT_GIVE), 1, "{m:?}");
     assert!(m.iter().any(|l| l.starts_with("store ptr null, ptr %_os")), "the slot is emptied after the move: {m:?}");
     let bad = slots_live_at_ret(&m);

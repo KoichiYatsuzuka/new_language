@@ -18,7 +18,7 @@ check_eq(b.scale(1.5), 3.0, "a float argument")
 check_eq(b.scale(-0.25), -0.75, "a negative float argument")
 check_eq(b.scale(2.0), -1.5, "a float argument with no fraction")
 
-# 数と str を混ぜた並び・名前つきの引数・既定値
+# 数と str を混ぜた順序・名前つきの引数・既定値
 mut c = m.Acc(10, 0.0, "c")
 check_eq(c.mix(5, "-x", 0.25, 2, "-y"), "c-x-y:13", "mixed numeric and str parameters")
 check_eq(c.w, 0.25, "the float argument among str arguments")
@@ -35,7 +35,7 @@ except ValueError as e:
 check_eq(caught, "negative: -3", "an exception raised by a method given a raw int")
 check_eq(d.checked(400), 401, "a call after the exception")
 
-# let self のメソッド・let の受け手
+# let self のメソッド・let のレシーバ
 let frozen = m.Acc(70000, 1.0, "f")
 check_eq(frozen.peek(1000), 71000, "a let self method on a let receiver")
 
@@ -58,7 +58,7 @@ for x in made:
     wt += x.w
 check_eq([tot, wt], [499 * 500 // 2 * 1000, 499.0 * 500.0 / 4.0], "constructions with raw arguments")
 
-# スロットを持たないクラス（受け手のブロックを受け取らない入口）
+# スロットを持たないクラス（レシーバのブロックを受け取らない入口）
 let pu = m.Pure()
 mut tr = 0
 for i in range(100):

@@ -1,7 +1,7 @@
 # native_lazy_loop_save_module.ar — 見出しが積まないループは、保存点を本体の積む箇所の前で遅らせて取る（object_memory_plan.md 3-14 の ⅶ）
-# どのループも、初めの周では積まず、ある周から積む。周をまたいで持つハンドル・入れ子・例外の道の保存点・`continue` を通す
+# どのループも、初めの反復では積まず、ある反復から積む。反復をまたいで持つハンドル・入れ子・例外の経路の保存点・`continue` を通す
 
-# 周をまたいで持つ文字列（戻り口で残す値・`CB_COMPACT_MANY`）
+# 反復をまたいで持つ文字列（戻り口で残す値・`CB_COMPACT_MANY`）
 fn last_text(let n: int) -> str:
     mut keep = "none"
     mut i = 0
@@ -11,7 +11,7 @@ fn last_text(let n: int) -> str:
         i += 1
     return keep
 
-# 入れ子: 外のループは初めの周で積まず、内のループが積む
+# 入れ子: 外のループは初めの反復で積まず、内のループが積む
 fn nested_texts(let n: int) -> int:
     mut total = 0
     for i in range(n):
@@ -22,7 +22,7 @@ fn nested_texts(let n: int) -> int:
                 total += 1
     return total
 
-# 例外の道の保存点が場所を埋め、`continue` で戻り口へ
+# 例外の経路の保存点が場所を埋め、`continue` で戻り口へ
 fn escapes(let n: int) -> int:
     mut acc = 0
     for i in range(n):
@@ -34,7 +34,7 @@ fn escapes(let n: int) -> int:
         acc += 1
     return acc
 
-# 周の途中で作る `list` を周をまたいで持つ
+# 反復の途中で作る `list` を反復をまたいで持つ
 fn grow_rows(let n: int) -> list[list[int]]:
     mut rows: list[list[int]] = []
     mut cur: list[int] = []
@@ -44,7 +44,7 @@ fn grow_rows(let n: int) -> list[list[int]]:
             rows.append(cur)
     return rows
 
-# 数の並びを回り、遅れて積み始める
+# 数の配列を回り、遅れて積み始める
 fn late_texts(let xs: list[int]) -> str:
     mut out = ""
     for v in xs:

@@ -1,6 +1,6 @@
 # freeze_like_let.ar — freeze x は let x = x と同じ結果になる（python_builtins_plan.md のタスク 1-9）
 #
-# 対になる誤りの例: freeze_like_let_error.ar
+# 対になるエラーの例: freeze_like_let_error.ar
 #
 # freeze x は「値の深いコピーを不変にして、x をそのコピーへ束縛し直す」。let x = <mut 変数> と同じ 1 実装
 # （Interpreter::frozen_copy）なので、値も実行時のフラグ（不変のインスタンス・__freeze__ の呼び出し・

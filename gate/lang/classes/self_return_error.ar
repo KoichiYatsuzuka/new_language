@@ -1,9 +1,9 @@
-# self_return_error.ar — 戻り値の `Self` は受け手のクラスの型なので、ほかの型には入らない（open_bugs.md の #37）
+# self_return_error.ar — 戻り値の `Self` はレシーバのクラスの型なので、ほかの型には入らない（open_bugs.md の #37）
 #
 # 対になる正常系: self_return.ar
 #
-# ⚠ #37 で `Self` を受け手のクラスに置き換えるようにした。置き換えた型で照らすので、`int` には入らず、
-#   型の分かった値の `static fn` の呼び出しは静的な誤り（以前は実行時の `AttributeError`）。
+# ⚠ #37 で `Self` をレシーバのクラスに置き換えるようにした。置き換えた型で照らすので、`int` には入らず、
+#   型の分かった値の `static fn` の呼び出しは静的なエラー（以前は実行時の `AttributeError`）。
 
 class M:
     mut v: int

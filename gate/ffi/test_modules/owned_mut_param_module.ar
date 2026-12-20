@@ -37,7 +37,7 @@ fn run_local(let n: int) -> float:
 fn run_temp(let x: float) -> int:
     return clamp(V(x, 0.0), 1.0)
 
-# 書いた後でコールバックが誤りを積む（`xs[n]` の範囲外）: その後の書き込みは起きない（呼ぶ側に見える）
+# 書いた後でコールバックがエラーを積む（`xs[n]` の範囲外）: その後の書き込みは起きない（呼ぶ側に見える）
 fn write_then_fail(mut b: Body, let n: int) -> None:
     let xs = [1.0, 2.0]
     b.hits = 1

@@ -77,7 +77,7 @@ C++/C# に限らず `py-int` も `.ar` も同じ扱いになる。
 
 ⇒ **#2〜#4 は「fs に触れない」を保ったまま、ホスト（Node）が読んだスタブを wasm へ渡す経路を作る。**
 
-### 1-d. `.` 補完は名前空間を受け手にできない（body を埋めても直らない）
+### 1-d. `.` 補完は名前空間をレシーバにできない（body を埋めても直らない）
 
 [`crates/arrow-frontend/src/analyze.rs:173`](../crates/arrow-frontend/src/analyze.rs#L173) `collect_members` は
 `ClassDef` / `TraitDef` / `ProtocolDef` / `EnumDef` だけを拾い、**`Stmt::Import` を見ていない**（末尾 `_ => {}`）。
@@ -295,7 +295,7 @@ JSON 化した AST を第 2 の表現として持つと、AST に variant を足
   | `'WpfApp.show' takes 0 argument(s) but 1 were given` | `generate_stub` が **`static` を落として**いた。`self` を取らないメソッドがインスタンスメソッドとして読み直され、先頭仮引数が `self` の席に吸収されて**引数の数が 1 つずれる** | `fn_stub` に `is_static` を通し `static fn` を書く |
 
   ⚠ 下 2 件は `--emit-stubs` 側だけで直した（`cs_assembly` の型名は CLI の型検査が見ているため）。
-  上 2 件は生成器そのものの誤りなので `--compile` / `--compile-cs` の出力も直っている。
+  上 2 件は生成器そのもののエラーなので `--compile` / `--compile-cs` の出力も直っている。
 - **留意点**:
   - ⚠ **cpp はヘッダを読むだけ**（シムの C++ ビルドは実行時なので走らない）。
     **py はサブプロセスを起動する**ので、このコマンドは秒オーダーになりうる。
@@ -347,12 +347,12 @@ JSON 化した AST を第 2 の表現として持つと、AST に variant を足
   `stubs: 4 external module(s)` を読み、ソース表示に **`let host: int`**（cs-proc の static
   メソッド）と **`let ed: int`**（cpp-dll）がインレイヒントとして出る。診断は増えない（D-1）。
   `stress.js` threw 0・misses 0／`compare_wasm_frontend` 368/368・INVENTED 0／VSIX 再梱包。
-  ⚠ `sakura.` の**メンバ補完はまだ空**。名前空間を受け手にする経路が無いため（§1-d・#5）。
+  ⚠ `sakura.` の**メンバ補完はまだ空**。名前空間をレシーバにする経路が無いため（§1-d・#5）。
 - **参照**: skill `vscode-extension-dev`（設定・コマンド・VSIX）／skill `vscode-debug-runner`。
 
 ---
 
-## #5 — 名前空間を `.` 補完の受け手にする
+## #5 — 名前空間を `.` 補完のレシーバにする
 
 - **意義**: §1-d の穴。#2 まで入れても `sakura.` / `json.` / `mod.` の補完は空のまま。
   **外部言語に限らず `.ar` モジュールにも効く**ので、単独でも価値がある。
@@ -364,7 +364,7 @@ JSON 化した AST を第 2 の表現として持つと、AST に variant を足
      **`Stmt::Let` も拾う**（py スタブは `let loads: function->str` の形で来るため）。
   3. import 先で定義された型（`wpf.HostWindow` の `HostWindow`）も型名の表へ入れる。
      これが無いと 2 段目（`wpf.HostWindow.`）が引けない。
-  4. **TS 側は変更なし**。`receiverTypeAt` の `known()` が `analysis.members[受け手名]` を
+  4. **TS 側は変更なし**。`receiverTypeAt` の `known()` が `analysis.members[レシーバ名]` を
      引くので、束縛名を鍵にした時点で hover / 補完 / signature help が一斉に通る。
 - **衝突の規則**（決めてコメントに書いた）:
   - 名前空間の鍵は**空いているときだけ**入れる（`class Foo` と `import ... as Foo`）。
@@ -472,7 +472,7 @@ JSON 化した AST を第 2 の表現として持つと、AST に variant を足
 | #2 | wasm にスタブ供給 ABI ＋ `imports_editor` が引く | — | ✅ **実装済（2026-09-19）** |
 | #3 | `arrow.exe --emit-stubs` | — | ✅ **実装済（2026-09-20）** |
 | #4 | 拡張ホストがスタブを読み wasm へ流す | #2 ＋ #3 | ✅ **実装済（2026-09-20）** |
-| #5 | 名前空間を `.` 補完の受け手にする | （実益は #2） | ✅ **実装済（2026-09-20）** |
+| #5 | 名前空間を `.` 補完のレシーバにする | （実益は #2） | ✅ **実装済（2026-09-20）** |
 | #6 | 索引欠落を検出する網 | #1 | ✅ **実装済（2026-09-20）** |
 | #7 | 同梱 py スタブ（`time` / `math`）をエディタへ届かせる | — | ✅ **実装済（2026-09-19）** |
 

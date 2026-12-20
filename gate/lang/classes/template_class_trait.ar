@@ -3,7 +3,7 @@
 #
 # 対になる禁止の形: template_class_trait_error.ar
 #
-# ⚠ 以前は `let s: Shape = G[int](1)` が `'s' is declared 'Shape' but initialized with 'G[int]'` の静的な誤りだった
+# ⚠ 以前は `let s: Shape = G[int](1)` が `'s' is declared 'Shape' but initialized with 'G[int]'` の静的なエラーだった
 #   （型の照合が、テンプレートの具体化を展開器が置いた具体クラスへ引き直さなかった）。
 
 from ...lib.check import check_eq

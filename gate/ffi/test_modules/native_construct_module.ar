@@ -1,7 +1,7 @@
 # native_construct_module.ar — コンパイル済みコードからモジュール内のクラスを生成する（native_object_access_plan.md 5-1）
 #
 # `Class(args)` は値として引かず、VM の `Call` と同じ `instantiate_evaled` を直接呼ぶ（新しいコールバック）。
-# ⚠ 以前はクラスを `CB_GET_GLOBAL` で値として引き、`CB_CALL_FN` の遅い道で呼んでいた。
+# ⚠ 以前はクラスを `CB_GET_GLOBAL` で値として引き、`CB_CALL_FN` の低速パスで呼んでいた。
 # 生成の意味が変わらないことを確かめる: 自動生成の `__init__`・明示の `__init__`・オーバーロードした `__init__`
 # （コンパイルしない・1-8）、`mut` の値を `let` 仮引数で受けたときの複製（D-8）。
 #

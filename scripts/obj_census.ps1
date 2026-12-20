@@ -1,22 +1,22 @@
-﻿# obj_census.ps1 — 生成コードの参照の数の数え違いを探すゲート（object_memory_plan.md 3-8・D-8 の安全網）
+﻿# obj_census.ps1 — 生成コードの参照カウントの数え違いを探すゲート（object_memory_plan.md 3-8・D-8 の安全網）
 #
 #   ./scripts/obj_census.ps1                 # 専用のビルドを作り、gate/ の正常系を VM だけとコンパイル済みで走らせて比べる
 #   ./scripts/obj_census.ps1 -SkipBuild      # 作ってある exe（target\objcensus）をそのまま使う
 #   ./scripts/obj_census.ps1 -Filter ffi\    # 相対パスの一部で絞る（調べるとき）
 #   ./scripts/obj_census.ps1 -Fresh          # 保存した結果を読まずに走らせ直す
 #   ./scripts/obj_census.ps1 -OwnedTest      # gate/ の .arc を試験用のフラグ（AR_OWNED_ADDR_TEST=1・object_memory_plan.md 3-9）で作り直して
-#                                            # 走らせ、終わったらフラグなしで作り直す（持っているポインタの後始末の道を確かめる）
+#                                            # 走らせ、終わったらフラグなしで作り直す（持っているポインタの後始末の経路を確かめる）
 #
 # 何を見るか:
 #   feature `obj_census` のビルド（src/obj_census.rs）は、オブジェクト（インスタンスのブロック・list / dict / set のブロック・文字列のボックス）を
 #   作った数と放した数を種類ごとに数え、`AR_OBJ_CENSUS=1` で終わったときに `OBJ-CENSUS inst=<作った>/<放した> ...` を出す。
 #   同じテストを `AR_OBJ_CENSUS_VM_ONLY=1`（.arc の機械語を使わない）と付けないで走らせ、種類ごとに**終わったときに生きている
-#   数（作った − 放した）**を比べる。生成コードが参照の数を数え違えると、ここが食い違う（多ければ漏れ、少なければ二重の解放）。
+#   数（作った − 放した）**を比べる。生成コードが参照カウントを数え違えると、ここが食い違う（多ければ漏れ、少なければ二重の解放）。
 #   作った数は比べない（生成コードは一時的な値を作る数が VM と違う）。
 #   ⚠ さらに、生きている数は**どちらの実行でも 0** であること。0 でなければ VM 自身かインタープリタの漏れで、生成コードと
 #     比べても見つからないので落とす。⚠ 例外は下の `$KnownLeaks`（3-8 の始めに測った 6 件のうち、残る 4 件・open_bugs.md #53）: 書いてある数と
 #     **ちょうど同じ**なら通す。数が変わった・漏れが消えたときも落とす（一覧を直す）。
-#   放したブロックのフラグ: このビルドは放したブロックの確保を返さず、管理用の 8 バイトにフラグ（参照の数 0）を書く。参照の数の増減が放したブロックに触れると
+#   放したブロックのフラグ: このビルドは放したブロックの確保を返さず、管理用の 8 バイトにフラグ（参照カウント 0）を書く。参照カウントの増減が放したブロックに触れると
 #   `internal error: a reference count of a freed ... block was changed` で止まる（終わり方が 0 でない → FAIL）。
 #
 # 前提: gate/ の .arc を今の exe（target\release）で作っておくこと（compile_arcs.ps1 -Set gate を前段で呼ぶ。-SkipArcs で飛ばす）。
@@ -46,7 +46,7 @@ $exe = Join-Path $target 'release\arrow.exe'
 if (-not $SkipBuild) {
     Write-Host 'cargo build --release --features obj_census (target\objcensus)' -ForegroundColor Cyan
     $env:CARGO_TARGET_DIR = $target
-    # ⚠ cargo は進み具合を stderr に書く。`Stop` のままだと PS5.1 がそれを誤りとして止める
+    # ⚠ cargo は進み具合を stderr に書く。`Stop` のままだと PS5.1 がそれをエラーとして止める
     $ErrorActionPreference = 'Continue'
     try {
         & cargo build --release --features obj_census 2>&1 | Select-Object -Last 3 | ForEach-Object { Write-Host $_ }

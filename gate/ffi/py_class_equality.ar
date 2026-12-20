@@ -1,7 +1,7 @@
 # py_class_equality.ar — Python のクラスの値と、その基底の型の値の等値比較（trait_equality_plan.md）
 #
 # 基底の型の変数には派生のインスタンスが入るので、比較は真になりうる。
-# ⚠ 以前は「can never be true」の偽の静的な誤りになった。
+# ⚠ 以前は「can never be true」の偽の静的なエラーになった。
 # 弾かれる例は py_class_equality_error.ar
 from ..lib.check import check_eq
 

@@ -5,7 +5,7 @@
 # ⚠ 7-25 より前は型検査を通り、実行時に `NameError: variable 'Signal' is already declared` になった
 #   （`int` / `str` / `ValueError` は以前から静的エラーで、型検査の大域に無い名前だけが漏れていた）。
 # 対になる正例: builtin_type_names.ar
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/builtin_type_name_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/builtin_type_name_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let Signal = 1   # expect: static VariableRedeclaration

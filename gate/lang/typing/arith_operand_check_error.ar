@@ -10,7 +10,7 @@
 #
 # 期待されるエラー:
 #   StaticTypeError  unsupported operand types for '+': 'int' and 'str'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/arith_operand_check_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/arith_operand_check_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let a: int = 1

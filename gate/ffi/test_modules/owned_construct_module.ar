@@ -1,8 +1,8 @@
 # owned_construct_module.ar — スロットへ移す子の生成をアリーナに積まずに作る（object_memory_plan.md 3-10 の ⅰ）。gate/ffi/owned_construct.ar が読む
 #
 # `Seg(P(..), P(..), ..)` の `P` は、外の生成のポインタのスロットへ移すので、コンパイル済みのコードはアリーナに積まずに作り、持っているポインタを
-# スロットへ移す。子を作った後・スロットへ移す前に誤りで抜ける道（`10 // n` の 0 除算・呼んだ関数の例外）では、作った子を放す
-# （scripts/obj_census.ps1 が生きている物の数で確かめる）。
+# スロットへ移す。子を作った後・スロットへ移す前にエラーで抜ける経路（`10 // n` の 0 除算・呼んだ関数の例外）では、作った子を放す
+# （scripts/obj_census.ps1 が生きているオブジェクトの数で確かめる）。
 
 class P:
     mut x: float
@@ -30,7 +30,7 @@ fn make_seg(let n: int) -> Seg:
 fn make_wrap(let n: int) -> Wrap:
     return Wrap(Seg(P(float(n), 0.5), P(0.25, float(100 // n)), "w"), n)
 
-# 作った物をリストに溜めて、全部の値を足す
+# 作ったオブジェクトをリストに溜めて、全部の値を足す
 fn total(let n: int) -> float:
     mut xs: list[Wrap] = []
     mut i = 1

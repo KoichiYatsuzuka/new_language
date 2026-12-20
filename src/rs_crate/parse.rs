@@ -271,7 +271,7 @@ pub(crate) fn classify_fn_sig(text: &str) -> Option<Result<RsFnSig, RsUnsupporte
     };
     let rest = text.trim().strip_prefix("pub fn ")?[name.len()..].trim_start();
     if rest.starts_with('<') {
-        // 引数の個数は型スタブに出す（型は `Any`）。出さないと「引数の個数が違う」という偽の誤りが重なる。
+        // 引数の個数は型スタブに出す（型は `Any`）。出さないと「引数の個数が違う」という偽のエラーが重なる。
         let after = find_matching(rest, '<', '>').map_or("", |e| rest[e + 1..].trim_start());
         let params = find_matching(after, '(', ')').map(|e| parse_params(&after[1..e])).unwrap_or_default();
         let params = params.into_iter().filter(|p| !matches!(p.name.as_str(), "self")).collect();
@@ -604,7 +604,7 @@ pub(crate) fn classify_method(text: &str, struct_name: &str, known_structs: &[St
     };
     let rest = text.trim().strip_prefix("pub fn ")?[name.len()..].trim_start();
     if rest.starts_with('<') {
-        // 引数の個数は型スタブに出す（型は `Any`）。出さないと「引数の個数が違う」という偽の誤りが重なる。
+        // 引数の個数は型スタブに出す（型は `Any`）。出さないと「引数の個数が違う」という偽のエラーが重なる。
         let after = find_matching(rest, '<', '>').map_or("", |e| rest[e + 1..].trim_start());
         let params = find_matching(after, '(', ')').map(|e| parse_params(&after[1..e])).unwrap_or_default();
         let params = params.into_iter().filter(|p| !matches!(p.name.as_str(), "self")).collect();

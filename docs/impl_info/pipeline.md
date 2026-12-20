@@ -6,16 +6,16 @@
 |---|---|---|
 | 読み込み | `.arc` なら埋め込みのソースを取り出す（`partial_compiler::load_tlc`） | `main.rs` |
 | 字句解析 | BOM を飛ばし改行を LF にそろえ、`Vec<Spanned>` にする | `src/lexer/`（[lexer.md](lexer.md)） |
-| 構文解析 | 再帰下降で `Vec<Stmt>` を作る。import 先もここで読んで `Stmt::Import.body` に埋め込む。誤りは最初の 1 件で止まる | `src/parser/`（[imports.md](imports.md)） |
+| 構文解析 | 再帰下降で `Vec<Stmt>` を作る。import 先もここで読んで `Stmt::Import.body` に埋め込む。エラーは最初の 1 件で止まる | `src/parser/`（[imports.md](imports.md)） |
 | 展開 | メタ関数・`!装飾子`・テンプレートの具体化を処理し、普通の AST にする。ノードの番号は構文解析と同じカウンタで振る | `src/meta_expand/`（具体化は `monomorph.rs`） |
-| 型検査と名前の解決 | `interpreter::resolver::resolve_and_annotate` が型検査（`TypeChecker::check_program`）→ 名前の解決（`resolve_program`）の順に走らせる。型検査は誤り・警告と注釈（`AstAnnotations`）を返す | `src/type_check/`・`src/interpreter/resolver.rs` |
+| 型検査と名前の解決 | `interpreter::resolver::resolve_and_annotate` が型検査（`TypeChecker::check_program`）→ 名前の解決（`resolve_program`）の順に走らせる。型検査はエラー・警告と注釈（`AstAnnotations`）を返す | `src/type_check/`・`src/interpreter/resolver.rs` |
 | 実行 | 最上位の文を `Interpreter::exec` に順に渡す | `src/interpreter/`・`src/vm/` |
 
 - **注釈**は命令を選ぶための手がかりで、意味の根拠ではありません（無ければ一般の命令になるだけ）。
 - **名前の解決**は、関数の局所変数をフレームの slot 番号に、最上位の名前を大域の表の番号に置き換えます。
 - 注釈と解決の中身、それを実行がどう使うか（型の検査の省略・フィールドの位置・多重定義・複製）は
   [static_decisions.md](static_decisions.md)。
-- `--compile` は型検査までを同じ道で通し、注釈を LLVM の生成（`src/partial_compiler/`）に渡します（`Interpreter` は作らない）。
+- `--compile` は型検査までを同じ経路で通し、注釈を LLVM の生成（`src/partial_compiler/`）に渡します（`Interpreter` は作らない）。
 
 ## 実行: VM とツリーウォークの分担
 
@@ -30,9 +30,9 @@
 - 呼び出しの深さは `vm::run` の入れ子で数え、1000 で `RecursionError`（本体は 64 MB のスタックのスレッドで走る）。
 - 終わるときに、止まっているジェネレータを閉じる（`close_all_generators`）。
 
-## 誤りの出力
+## エラーの出力
 
-- 誤りは stderr、exit code 1。パニックは 101。
+- エラーは stderr、exit code 1。パニックは 101。
 - `AR_DIAG_OUT=<ファイル>` を立てると、`src/diag_out.rs` が 1 行 1 件の JSON を書く:
   `{"stage","kind","file","line","col","message","frames"}`。`stage` は `parse` / `expand` / `static` / `warning` / `runtime`、
   `kind` は `TypeErrorKind` / `TypeWarningKind` の名前・例外のクラスの名前・`MetaError` など。ゲート（`gate_expect.ps1`）が読む。
@@ -45,7 +45,7 @@
 | 入口・段階の配線 | `src/main.rs` |
 | 字句 / 構文 / import | `src/lexer/` / `src/parser/` / `src/parser/imports/`（探索の規則は `src/module_path.rs`） |
 | 展開 | `src/meta_expand/` |
-| 型検査（誤りの種類は `errors.rs`） | `src/type_check/` |
+| 型検査（エラーの種類は `errors.rs`） | `src/type_check/` |
 | 実行時の値・定義文・組み込み | `src/interpreter/` |
 | バイトコード VM | `src/vm/`（翻訳は `compiler/`、実行は `run/`） |
 | ネイティブコンパイル | `src/partial_compiler/` |

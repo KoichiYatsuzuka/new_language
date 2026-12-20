@@ -8,7 +8,7 @@ Arrow の**使い方**（文法と規則）。処理系が**どう動くか**は
 
 | ファイル | 内容 |
 |---|---|
-| [00_overview.md](00_overview.md) | 処理の流れの概要・入口ごとの違い・誤りの出方・CLI オプション |
+| [00_overview.md](00_overview.md) | 処理の流れの概要・入口ごとの違い・エラーの出方・CLI オプション |
 | [01_lexer.md](01_lexer.md) | 文字コードと改行・キーワード・演算子・リテラル（文字列・数値・f-string・数式の文字列）・インデント |
 | [02_variables.md](02_variables.md) | 変数宣言 (let/mut/const/static)・スコープ・クロージャ |
 | [03_expressions.md](03_expressions.md) | 演算子優先順位・各種式・f-string・文字列の `%` 書式・型ガード・キャスト・ブロック式 |

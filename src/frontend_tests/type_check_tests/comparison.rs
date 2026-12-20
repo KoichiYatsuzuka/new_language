@@ -73,7 +73,7 @@ use super::*;
     }
 
     /// 要素型の無いコンテナ（`x mustbe set` の結果）は、同じ種類の要素型つきのものと比べられる（ffi_value_exchange_plan.md
-    /// 7-1。以前は「決して真にならない」の偽の静的エラー）。種類が違えば従来どおり誤り。
+    /// 7-1。以前は「決して真にならない」の偽の静的エラー）。種類が違えば従来どおりエラー。
     #[test]
     fn eq_bare_container_with_typed_container_ok() {
         assert!(ok("let a: Any = {1}\nlet s = a mustbe set\nlet r = s == {1}\n"));
@@ -194,7 +194,7 @@ use super::*;
         assert_eq!(binop_errors(&format!("{MONEY}let b = Money(1) < 3\n")), 1);
     }
 
-    /// 多重定義はどれか 1 つが受ければ通す。受けるものが無ければ誤り。
+    /// 多重定義はどれか 1 つが受ければ通す。受けるものが無ければエラー。
     #[test]
     fn dunder_overloads() {
         assert!(ok(&format!("{MONEY}let a = Money(1) * 2\nlet b = Money(1) * 0.5\n")));
@@ -228,7 +228,7 @@ use super::*;
         assert!(ok("let c = [1, 2.5] > [1, 2]\n"));
     }
 
-    /// 要素が比べられない組・list と tuple は誤り（CPython も実行時の `TypeError`）。
+    /// 要素が比べられない組・list と tuple はエラー（CPython も実行時の `TypeError`）。
     #[test]
     fn seq_ordering_err() {
         assert!(err("let a: list[int] = [1]\nlet b: list[str] = [\"a\"]\nlet c = a < b\n"));

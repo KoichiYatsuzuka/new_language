@@ -51,13 +51,13 @@ pub(crate) const INT_OVERFLOW_MESSAGES: [&str; 8] = [
     "the result of abs() does not fit in `int` (64-bit)",
 ];
 
-/// [`INT_OVERFLOW_MESSAGES`] の `kind` 番の `OverflowError` の誤り。
+/// [`INT_OVERFLOW_MESSAGES`] の `kind` 番の `OverflowError` のエラー。
 #[cold]
 pub(crate) fn int_overflow(kind: usize) -> String {
     format!("OverflowError: {}", INT_OVERFLOW_MESSAGES[kind])
 }
 
-/// 負のシフト量の誤り（CPython と同じ文言）。
+/// 負のシフト量のエラー（CPython と同じ文言）。
 #[cold]
 pub(crate) fn negative_shift() -> String {
     "ValueError: negative shift count".to_string()

@@ -1,6 +1,6 @@
 # operator_overload_operand.ar — 演算子オーバーロードの右辺はメソッドの仮引数の型で検査される（フェーズ10 10-13）
 #
-# 対になる誤りの例: operator_overload_operand_error.ar
+# 対になるエラーの例: operator_overload_operand_error.ar
 #
 # ⚠ 以前は左辺がクラスだと演算を素通しにしていたので、`Money(100) + 5` が静的に通り、
 #   `__add__` の中の `other.cents` で実行時の AttributeError になっていた。

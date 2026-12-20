@@ -234,7 +234,7 @@ fn test_pair_iterators_give_the_same_values_with_and_without_tuples() {
                         Some(other) => panic!("{other:?}"),
                         None => false,
                     },
-                    // 尽きた後は組を作る反復子ではなくなる（`None`・一般の道も `None`）
+                    // 尽きた後は組を作る反復子ではなくなる（`None`・汎用の経路も `None`）
                     false => interp.gen_next_pair(&state, &mut out).unwrap().unwrap_or(false),
                 };
                 assert_eq!(out.len(), if more { 3 } else { 1 }, "{want}: values are added only when there are some");

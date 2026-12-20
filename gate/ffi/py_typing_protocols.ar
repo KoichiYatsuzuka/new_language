@@ -1,13 +1,13 @@
 # py_typing_protocols.ar — 型スタブの `typing` / `collections.abc` の型は組み込みの protocol（pandas_import_plan.md の 6-8）
 #
 # Python の関数の注釈の `Sequence[int]` / `Iterable[str]` / `Mapping[str, int]` / `SupportsIndex` / `Iterator[int]` は、Arrow の
-# 組み込みの protocol として読む。構造で照合するので、タプル・`py_list` / `py_dict`・それを満たす Python の物を渡せ、要素の型も
+# 組み込みの protocol として読む。構造で照合するので、タプル・`py_list` / `py_dict`・それを満たす Python のオブジェクトを渡せ、要素の型も
 # 静的に検査される（`py_typing_protocols_error.ar`）。戻り値も protocol の型（`for v in m.countdown(3)` の `v` は `int`）。
 # 抽象クラスを基底に書いた Python のクラス（`class Bag(Sequence)`）は名目でも満たす（抽象クラスが足すメソッドは型スタブに
 # 現れない）。
 # `@overload` の形は引数の型も見て選ぶ（`m.pick(3)` は `int`・`m.pick("s")` は `str`・CPython の型の検査器と同じ）。
 # ⚠ 以前は `typing.py` の `class SupportsIndex(Protocol)` をただのクラスとして写したので、`m.at(1)` が `expects
-#   'm.SupportsIndex' but got 'int'` の偽の静的な誤りだった。`Sequence[int]` などは `Any`（何も検査しない）だった。
+#   'm.SupportsIndex' but got 'int'` の偽の静的なエラーだった。`Sequence[int]` などは `Any`（何も検査しない）だった。
 #
 # 期待される出力:
 #   30 20

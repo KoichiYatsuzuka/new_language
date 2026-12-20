@@ -140,7 +140,7 @@ fn foreign_stub_class_named_through_alias() {
     );
     let errors = check_cpp(&src);
     assert!(errors.is_empty(), "{errors:?}");
-    // スタブに無いクラスは従来どおり誤り
+    // スタブに無いクラスは従来どおりエラー
     let errors = check_cpp(&format!("{IMPORT}let b: vm.Nope = V3(0.0, 0.0, 0.0)\n"));
     assert!(!errors.is_empty());
 }

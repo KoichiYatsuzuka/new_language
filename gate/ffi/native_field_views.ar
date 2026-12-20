@@ -2,7 +2,7 @@
 # 名前を渡す（object_memory_plan.md 3-24 の ⅹⅲ）
 #
 # モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。`let nx = b.next` は `b` の子を写さずに借りる（`b` は `let` なので変わらない）。
-# 最初の周は今までの道、2 周目でクラスのセルが埋まり、以後はポインタで読む。どの道でも結果は VM と同じ。
+# 最初の反復は従来の経路、2 回目でクラスのセルが埋まり、以後はポインタで読む。どの経路でも結果は VM と同じ。
 import test_modules.native_field_views_module as m
 from ..lib.check import check_eq
 

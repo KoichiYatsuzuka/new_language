@@ -86,7 +86,7 @@ impl TypeChecker {
 
     /// 型注釈中の `Self` を現在のクラスへ解決する（クラス外ならそのまま）。型の中の `Self`（`Option[Self]` / `list[Self]`）も
     /// 置き換える。⚠ 以前は一番外の `Self` だけだったので、`fn maybe(self) -> Option[Self]: return M(1)` が
-    /// `declared to return 'Option[Self]' but returns 'M'` の静的な誤りだった（open_bugs.md の #37）
+    /// `declared to return 'Option[Self]' but returns 'M'` の静的なエラーだった（open_bugs.md の #37）
     pub(super) fn resolve_self_type(&self, ty: InferredType) -> InferredType {
         match self.state.current_class() {
             Some(cls) => {

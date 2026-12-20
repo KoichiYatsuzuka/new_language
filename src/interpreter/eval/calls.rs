@@ -48,7 +48,7 @@ impl Interpreter {
         callee_name: &str,
         call_span: Option<&Span>,
     ) -> Result<Value, String> {
-        // ⚠ 呼び出しのたびに通るので、型を写さない（注釈の表を借りる）・位置の表示は誤りのときだけ作る（pandas_import_plan.md の 4-2）
+        // ⚠ 呼び出しのたびに通るので、型を写さない（注釈の表を借りる）・位置の表示はエラーのときだけ作る（pandas_import_plan.md の 4-2）
         let annotations = std::rc::Rc::clone(&self.annotations);
         let Some(declared) = annotations.resolved_type(node_id) else {
             return Ok(value);
@@ -74,7 +74,7 @@ impl Interpreter {
             return Ok(value);
         };
 
-        // 届いた `list` / `dict` の並びは宣言の型で決める（object_memory_plan.md D-16・2-8）
+        // 届いた `list` / `dict` の配列は宣言の型で決める（object_memory_plan.md D-16・2-8）
         let what = match checker.check(&value, declared) {
             Verdict::Ok | Verdict::Unverifiable => {
                 crate::interpreter::ffi_boundary::adopt_declared_layout(&value, declared);
@@ -110,14 +110,14 @@ impl Interpreter {
         }
     }
 
-    /// CPython の物から読んだ値（`py_list` / `py_dict` の要素・回して取り出した要素）を、型検査が載せた宣言の型
+    /// CPython のオブジェクトから読んだ値（`py_list` / `py_dict` の要素・回して取り出した要素）を、型検査が載せた宣言の型
     /// （注釈の `py_reads` / `py_iters`）と照合する（pandas_import_plan.md の 2-12）。共有されるので、受け取ったときに照合しても
     /// 後で Python が別の型の要素を入れうる。⇒ 読むたびに見る。`float` には int も入り、float に寄せる（PEP 484・`PythonChecker`）。
     pub(crate) fn check_python_read(&mut self, value: Value, declared: &crate::type_check::InferredType) -> Result<Value, String> {
         self.check_python_value(value, declared, &|| "an element read from Python".to_string())
     }
 
-    /// 照合の速い道: 宣言が `int` / `float` / `str` / `bool` で、値がそのまま合うか（Python の int / float / str / bool は Arrow の値で
+    /// 照合の高速パス: 宣言が `int` / `float` / `str` / `bool` で、値がそのまま合うか（Python の int / float / str / bool は Arrow の値で
     /// 届く）。偽なら [`Self::check_python_value`] の照合が要る（合わないとは限らない）。
     #[inline]
     pub(crate) fn python_scalar_fits(declared: &crate::type_check::InferredType, value: &Value) -> bool {
@@ -128,9 +128,9 @@ impl Interpreter {
         )
     }
 
-    /// CPython の物から読んだ値 `value` を宣言の型 `declared` と照合する（[`Self::check_python_read`] と属性の読み
+    /// CPython のオブジェクトから読んだ値 `value` を宣言の型 `declared` と照合する（[`Self::check_python_read`] と属性の読み
     /// [`Self::check_python_attr_at`] の本体）。合わなければ `FfiTypeError`、`int` に入らない整数なら `OverflowError`
-    /// （関数の戻り値の照合と同じ規則）。`what` は誤りの文の主語（`an element read from Python` など）。`float` には int も入る。
+    /// （関数の戻り値の照合と同じ規則）。`what` はエラーの文の主語（`an element read from Python` など）。`float` には int も入る。
     fn check_python_value(
         &mut self,
         value: Value,
@@ -169,7 +169,7 @@ impl Interpreter {
     }
 
     /// `new_type` の値を、`steps` 段上の親の型の値として入れる値にする（型検査の `as_base` のフラグ・object_memory_plan.md D-17・2-9。
-    /// VM の `Op::NewTypeValue` とツリーウォークが呼ぶ）。`new_type` は値の部分の並びが基の型と同じサブクラスなので:
+    /// VM の `Op::NewTypeValue` とツリーウォークが呼ぶ）。`new_type` は値の部分の配列が基の型と同じサブクラスなので:
     /// - `steps == 0`: 根の組み込みの型の値（包みの `value`・`Meter(1.5)` は `1.5`）
     /// - `steps > 0`: `steps` 段上のクラス（連鎖の途中の `new_type` か、根のクラス）の、同じフィールドを持つインスタンス
     ///   （`new_type Pos: Vec2` の `Pos(3.0, 4.0)` を `Vec2` のスロットへ入れると `Vec2(3.0, 4.0)`）
@@ -231,7 +231,7 @@ impl Interpreter {
         }
     }
 
-    /// CPython の物の属性の読み（Python のモジュールの変数・Python のクラスとインスタンスの属性・property）を、型検査が載せた
+    /// CPython のオブジェクトの属性の読み（Python のモジュールの変数・Python のクラスとインスタンスの属性・property）を、型検査が載せた
     /// 宣言の型（注釈の `py_reads`・属性の node-id）と照合する（VM の `CheckPyAttr`・open_bugs.md の #21）。`attr` は属性の名前。
     /// 載っていなければそのまま返す。
     pub(crate) fn check_python_attr_at(&mut self, value: Value, node_id: u32, attr: &str) -> Result<Value, String> {
@@ -256,8 +256,8 @@ impl Interpreter {
     ///
     /// - `callee`: 呼ぶ値。関数・ジェネレータ関数・メソッドが 1 つの束縛メソッド・`__init__` が 1 つのクラスの仮引数を見る
     ///   （`self` は除く）。多重定義は照合しない（呼び出しの選択が見る）
-    /// - `args`: `(キーワード名, 値, 可変か)` の並び。照合で `float` へ寄せた値は**書き換える**
-    /// - `name`: 誤りの文に出す関数の名前
+    /// - `args`: `(キーワード名, 値, 可変か)` の列。照合で `float` へ寄せた値は**書き換える**
+    /// - `name`: エラーの文に出す関数の名前
     ///
     /// 合わなければ `FfiTypeError`、`int` に入らない整数なら `OverflowError`（Python の関数の戻り値と同じ規則）。以前は照合せず、
     /// `fn cb(mut x: int)` に `10 ** 30` や Python のオブジェクトがそのまま入った。
@@ -311,7 +311,7 @@ impl Interpreter {
     }
 
     /// 引数 `args` を仮引数 `params`（`self` を除く）の注釈と照合する。位置の引数は順に、キーワードは名前で、可変長の仮引数は
-    /// 残りの位置の引数全部に対応する。注釈の無い・読めない仮引数は照合しない。`what` は仮引数の名前から誤りの文の主語を作る。
+    /// 残りの位置の引数全部に対応する。注釈の無い・読めない仮引数は照合しない。`what` は仮引数の名前からエラーの文の主語を作る。
     fn check_python_args_against(
         &mut self,
         params: &[crate::ast::Param],
@@ -329,7 +329,7 @@ impl Interpreter {
                 }
             };
             let Some(param) = param else { continue };
-            // 速い道: よくある注釈に合う値は注釈を読み直さない（呼ばれるたびに通る）
+            // 高速パス: よくある注釈に合う値は注釈を読み直さない（呼ばれるたびに通る）
             let ann = param.type_ann.as_deref().unwrap_or("");
             if matches!(
                 (ann, &*value),
@@ -706,14 +706,14 @@ impl Interpreter {
         type_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
-        // `let f = int` / `key=len` のような呼び出し。番号を持つ名前なら、引数の並びを作り直さない（speed_plan.md 2-13）。
+        // `let f = int` / `key=len` のような呼び出し。番号を持つ名前なら、引数の配列を作り直さない（speed_plan.md 2-13）。
         if let [(None, v, _)] = evaled.as_slice() {
             if let Some(r) = self.builtin_fast(super::FastBuiltin::from_name(type_name), std::slice::from_ref(v)) {
                 return Ok(r);
             }
         }
         // ⚠ 展開時は非同期・シグナルを作らせない（D26・タスク 3-7）。
-        //   メソッドは受け手の型で止めているが、生成そのものも止めておく（スレッドを起こさない）。
+        //   メソッドはレシーバの型で止めているが、生成そのものも止めておく（スレッドを起こさない）。
         if self.is_meta_expanding() && (type_name == "AsyncManager" || type_name == "Signal") {
             return Err(format!(
                 "`{type_name}` cannot be created while expanding — metafunctions may \
@@ -764,7 +764,7 @@ impl Interpreter {
         type_name: &str,
         vals: Vec<Value>,
     ) -> Result<Value, String> {
-        // 数の変換・`len` など（結果が決まる形はここだけが計算する・speed_plan.md 2-13）。下の腕は残りの形と誤り。
+        // 数の変換・`len` など（結果が決まる形はここだけが計算する・speed_plan.md 2-13）。下のアームは残りの形とエラー。
         if let Some(r) = self.builtin_fast(super::FastBuiltin::from_name(type_name), &vals) {
             return Ok(r);
         }
@@ -813,7 +813,7 @@ impl Interpreter {
                 _ => Err("TypeError: complex() takes at most 2 arguments".to_string()),
             },
             // `bool(x)` は `if x:` と同じ規則（`eval_truthy`・`__bool__` も見る）。
-            // ⚠ 以前は型ごとの腕を手で並べていて、空の tuple / dict / frozenset が真になっていた（タスク 3-1 で直した）。
+            // ⚠ 以前は型ごとのアームを手で並べていて、空の tuple / dict / frozenset が真になっていた（タスク 3-1 で直した）。
             "bool" => match vals.as_slice() {
                 [] => Ok(Value::Bool(false)),
                 [x] => {
@@ -903,7 +903,7 @@ impl Interpreter {
             "uint" => match vals.as_slice() {
                 [] => Ok(Value::UInt(0)),
                 [Value::UInt(n)] => Ok(Value::UInt(*n)),
-                // 負の数は `uint` に入らない（open_bugs.md #62・以前は黙って `2**64 + n` に折り返した。定数なら静的な誤り）
+                // 負の数は `uint` に入らない（open_bugs.md #62・以前は黙って `2**64 + n` に折り返した。定数なら静的なエラー）
                 [Value::Int(n)] => u64::try_from(*n)
                     .map(Value::UInt)
                     .map_err(|_| format!("OverflowError: can't convert negative int to uint ({n})")),
@@ -1031,7 +1031,7 @@ impl Interpreter {
             // #22-c: キーワード引数を保持したまま渡すので `AsyncManager`/`Signal` も扱える。
             Value::Type(type_name) => self.call_type_constructor_evaled(&type_name, evaled),
             Value::Instance(_) => self.eval_method_call_evaled(callee, "__call__", evaled),
-            // ⚠ 呼ぶ物と引数を手放して渡す（写すと CPython から見える参照が 1 つ多くなる・pandas_import_plan.md の D-5）
+            // ⚠ 呼ぶオブジェクトと引数を手放して渡す（写すと CPython から見える参照が 1 つ多くなる・pandas_import_plan.md の D-5）
             Value::PyObject(handle) => {
                 // 引数の Arrow の関数を Python が呼び戻す先（2-5）
                 crate::interpreter::py_interop::register_interpreter(self);

@@ -1,4 +1,4 @@
-# protocol_builtin_values_error.ar — 組み込みの値が protocol の要求を満たさなければ静的な誤り（pandas_import_plan.md の 6-6）
+# protocol_builtin_values_error.ar — 組み込みの値が protocol の要求を満たさなければ静的なエラー（pandas_import_plan.md の 6-6）
 #
 # 組み込みの値は、CPython の組み込みの型が持つ特殊メソッドで照合する。`int` は `__len__` を持たない、`set` は添字
 # （`__getitem__`）を持たない、`list[str]` の要素は `int` ではない。

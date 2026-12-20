@@ -1,7 +1,7 @@
-# construct_call_paths.ar — クラスの生成の呼び出しの道（speed_plan.md 3-5）
-# `__init__` を書いていないクラスを位置引数だけで呼ぶと、VM は引数の並びを作らずに積み場の引数から作る（`construct_from_stack`）。
-# 呼ぶ物が大域の名前（`CallGlobal`）・局所変数（`CallLocal`）・式（`Call`）のどれでも、積み場の高さ・値・複製は一般の道
-# （`instantiate_evaled`）と同じ。名前つき引数・書いた `__init__`・例外のクラスは一般の道のまま。
+# construct_call_paths.ar — クラスの生成の呼び出しの経路（speed_plan.md 3-5）
+# `__init__` を書いていないクラスを位置引数だけで呼ぶと、VM は引数の配列を作らずに積み場の引数から作る（`construct_from_stack`）。
+# 呼ぶオブジェクトが大域の名前（`CallGlobal`）・局所変数（`CallLocal`）・式（`Call`）のどれでも、積み場の高さ・値・複製は汎用の経路
+# （`instantiate_evaled`）と同じ。名前つき引数・書いた `__init__`・例外のクラスは汎用の経路のまま。
 # どれもループで何度か作る（生成ごとに作り直していないか・前の値が残らないかを見る）。変更前の exe でも同じ結果になる。
 from ...lib.check import check_eq
 
@@ -53,7 +53,7 @@ fn in_expressions(let n: int) -> list[float]:
 
 check_eq(in_expressions(3), [110.0, 0.0, 112.0, 2.0, 114.0, 4.0], "inside expressions")
 
-# 呼ぶ物が局所変数（`CallLocal`）・式（`Call`・引数に生成を含む）
+# 呼ぶオブジェクトが局所変数（`CallLocal`）・式（`Call`・引数に生成を含む）
 fn through_values() -> list[float]:
     let K = P
     mut out: list[float] = []
@@ -88,7 +88,7 @@ fn separate() -> list[float]:
 
 check_eq(separate(), [0.0, 7.0, 0.0], "each construction is a new value")
 
-# 一般の道のまま: 名前つき引数・書いた `__init__`・例外のクラス
+# 汎用の経路のまま: 名前つき引数・書いた `__init__`・例外のクラス
 fn general() -> list[int]:
     mut out: list[int] = []
     for i in range(2):

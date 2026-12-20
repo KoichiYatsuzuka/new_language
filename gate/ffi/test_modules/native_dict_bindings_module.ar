@@ -6,7 +6,7 @@ class P:
 class Box:
     mut d: dict[str, int]
 
-# 変数どうしは同じスロットを指しうる（参照の数に出ない）。写すか写さないかを間違えると、ここが互いに見える
+# 変数どうしは同じスロットを指しうる（参照カウントに出ない）。写すか写さないかを間違えると、ここが互いに見える
 fn aliases() -> list[int]:
     mut d: dict[str, int] = {"a": 1}
     let e = d

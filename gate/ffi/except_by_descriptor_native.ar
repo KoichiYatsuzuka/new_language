@@ -6,7 +6,7 @@ from ..lib.check import check_eq
 
 check_eq([m.classify(k) for k in range(5)], ["retryable", "builtin key", "own lookup", "exception", "exception"], "classify")
 
-# 本体の `except` は本体の名前で照らす: モジュールの trait は修飾名で（今の名前の道）
+# 本体の `except` は本体の名前で照らす: モジュールの trait は修飾名で（今の名前の経路）
 fn caught_here(let k: int) -> str:
     try:
         m.fail(k)
@@ -19,5 +19,5 @@ fn caught_here(let k: int) -> str:
     return "none"
 check_eq([caught_here(k) for k in range(5)], ["module retryable", "builtin lookup", "exception", "builtin lookup", "exception"], "caught_here")
 
-# 先祖の並びを持つ型記述子でも、DLL の型記述子だけで作るクラスはそのまま作れる
+# 先祖の配列を持つ型記述子でも、DLL の型記述子だけで作るクラスはそのまま作れる
 check_eq(m.plain_x(7), 7, "plain")

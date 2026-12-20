@@ -5,7 +5,7 @@
 #     （メソッドは `Box.get`、関数の中の関数は `outer.<locals>.inner`）
 #   - `__doc__` は本体の先頭の文字列（docstring）。無ければ `None`（型は `Option[str]`）
 #   - 束縛メソッド（`b.get`）は元のメソッドのもの。組み込みの値のメソッドは `list.append`
-# 対になる誤りの例: function_attrs_error.ar（`__doc__` は `Option[str]` なので、そのまま `str` として使えない）
+# 対になるエラーの例: function_attrs_error.ar（`__doc__` は `Option[str]` なので、そのまま `str` として使えない）
 
 fn area(let w: int, let h: int) -> int:
     "Area of a rectangle."

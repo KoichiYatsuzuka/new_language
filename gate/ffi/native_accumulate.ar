@@ -1,5 +1,5 @@
 # native_accumulate.ar — コンパイル済みの gen・loop_yield・内包と文字列の反復（speed_plan.md 2-17）
-# 数はボックスに入れずにリストへ足す（周ごとの巻き戻しも要らない）。1 文字の ASCII の文字列は使い回す。VM 側は gate/lang/generators/accumulate_values.ar。
+# 数はボックスに入れずにリストへ足す（反復ごとの巻き戻しも要らない）。1 文字の ASCII の文字列は使い回す。VM 側は gate/lang/generators/accumulate_values.ar。
 import test_modules.native_accumulate_module as m
 from ..lib.check import check_eq
 

@@ -1,10 +1,10 @@
 # is_template_instance.ar — `is` でテンプレートの具体化を判定する（フェーズ10 10-10）
 #
-# 対になる誤りの例: is_template_instance_error.ar
+# 対になるエラーの例: is_template_instance_error.ar
 #
 # ⚠ 以前は `x is Stack[int]` が ParseError（``expected `:`, got `[` ``）だった。
 # `Stack[int]` は展開時に単相化した具体クラスそのものなので、実行時の `is` で判定できる
-# （`Stack[int]` と `Stack[str]` は別のクラス）。腕の中では `x` がその具体化へ絞り込まれる。
+# （`Stack[int]` と `Stack[str]` は別のクラス）。アームの中では `x` がその具体化へ絞り込まれる。
 # ⚠ 要素型つきの組み込みの容器（`is list[int]`）は判定できない（外側しか確かめられない）ので
 #   静的エラー。`is list` と書く。
 
@@ -28,7 +28,7 @@ fn describe(let x: Union[Stack[int], Stack[str]]) -> str:
 print(describe(Stack[int]([1, 2, 3])))      # ints: 3
 print(describe(Stack[str](["a"])))          # strs: 1
 
-# match の腕にも書ける
+# match のアームにも書ける
 fn kind(let x: Union[Stack[int], Pair[str, int]]) -> str:
     match x:
         is Stack[int]:

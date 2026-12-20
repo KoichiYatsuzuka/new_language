@@ -51,7 +51,7 @@ pub struct SignalData {
     /// 非同期タスクへ送った複製（7-19）。使うとエラー（`async_mgr::ensure_attached`）。
     pub detached: bool,
     /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときにフラグを立てたスレッドが
-    /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
+    /// 書く。ほかのスレッドが使うとエラー（object_memory_plan.md 2-10 の ⅳ）。
     pub(crate) owner: u64,
 }
 
@@ -84,9 +84,9 @@ impl SignalData {
         id
     }
 
-    /// `func` と同じ物のハンドラをすべて削除する。照らせない種類の値なら偽（呼び元が `TypeError` にする）。
+    /// `func` と同じオブジェクトのハンドラをすべて削除する。照らせない種類の値なら偽（呼び元が `TypeError` にする）。
     ///
-    /// 同じ物の決め方: Arrow の関数は値の同一性（束縛メソッドは同じ受け手の同じメソッド）、CPython の物は CPython の
+    /// 同じオブジェクトの決め方: Arrow の関数は値の同一性（束縛メソッドは同じレシーバの同じメソッド）、CPython のオブジェクトは CPython の
     /// 同一性（`is`）、Rust / C の関数は同じライブラリの同じ関数、クラス・ジェネレータ関数・インスタンスは値の同一性
     /// （open_bugs.md #50 の ②。以前は Arrow の関数以外を黙って無視し、`s off pyev.on_message` が何も外さなかった）。
     pub fn unsubscribe_by_value(&mut self, func: &Value) -> bool {
@@ -165,7 +165,7 @@ pub struct EventLoopData {
     /// コンテナの中に入っていたものだけ。使うとエラー（`async_mgr::ensure_attached`）。
     pub detached: bool,
     /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときにフラグを立てたスレッドが
-    /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
+    /// 書く。ほかのスレッドが使うとエラー（object_memory_plan.md 2-10 の ⅳ）。
     pub(crate) owner: u64,
 }
 

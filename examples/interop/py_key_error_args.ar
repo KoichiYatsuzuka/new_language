@@ -2,7 +2,7 @@
 #
 # `d[k]` / `del d[k]` / `d.pop(k)` / `s.remove(x)` / `"{k}".format()` が投げる KeyError は、CPython と同じく
 # `args == (k,)`（`e.args[0] is k`）、`repr(e)` は `KeyError('zz')`。空の `d.popitem()` / `s.pop()` は文言の文字列が引数。
-# `str(e)` はどれもキーの `repr`（以前と同じ）。Arrow のコードの誤りも同じ。
+# `str(e)` はどれもキーの `repr`（以前と同じ）。Arrow のコードのエラーも同じ。
 #
 # m.run() の出力（CPython）:
 #   1 read: KeyError('zz') ('zz',) 'zz'

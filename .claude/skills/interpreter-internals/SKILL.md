@@ -187,17 +187,17 @@ If a `let` parameter has a type annotation and the argument is an instance of a 
 ### InstanceData layout
 
 ```rust
-// 1 回の確保（object_memory_plan.md 2-2・D-14・2-6 の ⅱ）: [bit の並び][接頭部 InstanceData][ブロック]
-pub struct InstanceData {          // 接頭部（インタープリタだけが使う・32 バイト）
+// 1 回の確保（object_memory_plan.md 2-2・D-14・2-6 の ⅱ）: [ビット列][プレフィックス InstanceData][ブロック]
+pub struct InstanceData {          // プレフィックス（インタープリタだけが使う・32 バイト）
     pub class: Rc<ClassValue>,
     block: NonNull<u64>,            // 直後のブロックのバイト 0〜7
     words: usize,                   // ブロックの8 バイト単位の数
-    counts: usize,                  // スロットの数（下位 32 bit・raw レイアウトのクラスは 0）・bit の並びの8 バイト単位の数（上位 32 bit）
+    counts: usize,                  // スロットの数（下位 32 bit・raw レイアウトのクラスは 0）・ビット列の 8 バイト単位の数（上位 32 bit）
 }
-// bit の並び: スロットごとの可変のフラグ・48 番目から先の初期化のフラグ（インタープリタだけが使う）
-// ブロック: バイト 0〜7 管理用の 8 バイト（参照の数・借用のフラグ・`InstRef` だけが触る）・バイト 8〜15 クラスの型記述子のポインタ・バイト 16〜23 = flags（下位 16 bit）と
-// フィールド 0〜47 の初期化のフラグ（上位 48 bit・`block::init_bit`）・バイト 24〜 フィールド（raw レイアウトなら C の並びの数、ほかはクラスの
-// `slot_descs`〔`SlotDesc`〕の並びの型ごとのスロット: `float` / `int` / `bool` は 8 バイトの生の値・`str` は 8 バイトのボックスのポインタ（長さはボックス・object_memory_plan.md 3-6）・`list` / `dict` / Arrow の
+// ビット列: スロットごとの可変のフラグ・48 番目から先の初期化のフラグ（インタープリタだけが使う）
+// ブロック: バイト 0〜7 管理用の 8 バイト（参照カウント・借用のフラグ・`InstRef` だけが触る）・バイト 8〜15 クラスの型記述子のポインタ・バイト 16〜23 = flags（下位 16 bit）と
+// フィールド 0〜47 の初期化のフラグ（上位 48 bit・`block::init_bit`）・バイト 24〜 フィールド（raw レイアウトなら C のレイアウトの数、ほかはクラスの
+// `slot_descs`〔`SlotDesc`〕のレイアウトの型ごとのスロット: `float` / `int` / `bool` は 8 バイトの生の値・`str` は 8 バイトのボックスのポインタ（長さはボックス・object_memory_plan.md 3-6）・`list` / `dict` / Arrow の
 // クラスは 8 バイトのポインタ・ほかはタグ付きの 16 バイト〔バイト 0〜7 がタグ・バイト 8〜15 が中身・珍しい値は `Box<Value>`・`value/tagged_slot.rs`・
 // object_memory_plan.md D-13・3-6 の ⅱ〕。未初期化のスロットは 0 のまま読まない）。フィールドは `field_ref` / `held_values` / `store_field` などのメソッドだけで読み書きする（2-6 の ⅰ）
 ```

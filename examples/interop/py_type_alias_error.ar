@@ -1,4 +1,4 @@
-# py_type_alias_error.ar — 型スタブの別名を展開した型と合わない値は静的な誤り（pandas_import_plan.md の 6-10）
+# py_type_alias_error.ar — 型スタブの別名を展開した型と合わない値は静的なエラー（pandas_import_plan.md の 6-10）
 #
 # `Couple[str]` は `tuple[str, str]`、`Count` は `int`、`type Name = str` は `str`。以前は別名を書いた引数が `Any` だったので
 # 何も検査されなかった。

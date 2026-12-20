@@ -5,7 +5,7 @@
 # 期待: AsyncError: RuntimeError: this Signal belongs to the thread that created it and cannot be used inside an async task ...
 # ⚠ 7-19 より前は、メインのハンドラがワーカーのスレッドで（`Rc` を共有したまま）呼ばれていた。
 # 対になる正例: async_thread_bound.ar
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/async/async_thread_bound_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/async/async_thread_bound_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn on_tick(mut v: int) -> None:

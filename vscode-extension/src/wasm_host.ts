@@ -57,7 +57,7 @@ export function toHostPath(p: string): string | null {
 /**
  * wasm が出した文面の中のパス（`/D:/a/b`・`/D:`）をホストの形（`D:/a/b`・`D:/`）に直す（表示用）。
  *
- * import の誤り（探した場所の一覧など）はパスを含む。wasm の形のまま見せると利用者には見慣れない。
+ * import のエラー（探した場所の一覧など）はパスを含む。wasm の形のまま見せると利用者には見慣れない。
  */
 export function displayPaths(text: string): string {
     if (!isWindows) return text;
@@ -187,7 +187,7 @@ export function hostImports(memory: () => HostMemory): Record<string, (...args: 
             }
         },
         /**
-         * 環境変数をパスとして読む（`list` が 0 以外ならパスの並び・`\n` 区切りで返す）。
+         * 環境変数をパスとして読む（`list` が 0 以外ならパスの配列・`\n` 区切りで返す）。
          * 値が無ければ負。
          */
         host_env_path(ptr: number, len: number, list: number): number {

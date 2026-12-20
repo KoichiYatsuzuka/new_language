@@ -1,6 +1,6 @@
-# async_py_objects.ar — Python の物を `async` のタスクで使う（pandas_import_plan.md の 2-8）
+# async_py_objects.ar — Python のオブジェクトを `async` のタスクで使う（pandas_import_plan.md の 2-8）
 #
-# - Python の物は `mut` の値と同じく**タスクと共有する**（写さない）。タスクの中の Python の操作は GIL で 1 つずつ走る
+# - Python のオブジェクトは `mut` の値と同じく**タスクと共有する**（写さない）。タスクの中の Python の操作は GIL で 1 つずつ走る
 #   （並列には速くならない・提出のときに警告が出る）。
 # - タスクを待つ間（`wait_for_finish`・`EventLoop.run`）は GIL を手放す。Python が呼んだ Arrow の関数の中でタスクを待っても
 #   止まらない（⚠ 以前は、待つ側が GIL を持ったままで、タスクの Python の操作が GIL を待ち続けた）。

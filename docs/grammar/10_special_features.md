@@ -42,7 +42,7 @@ print(mng.results)          # [30, 3]（渡した順）
 | 引数 | 既定 | 意味 |
 |---|---|---|
 | `num_thread` | `1` | 同時に走らせるスレッドの数（正の `int`） |
-| `raise_immediately` | `False` | `True` なら、最初に失敗したタスクで残りを取り消し、`wait_for_finish()` が誤りを送出する |
+| `raise_immediately` | `False` | `True` なら、最初に失敗したタスクで残りを取り消し、`wait_for_finish()` がエラーを送出する |
 
 **タスクを渡す**: `mng <- async ->T:` の本体はブロックで、`block_return 値` で結果を返します。
 `->T` を書けば、ブロック式（`block ->T:`）と同じく `block_return` の値を `T` と静的に照らします（`->int` のタスクの
@@ -62,12 +62,12 @@ print(mng.results)          # [30, 3]（渡した順）
 | `wait_for_finish(await_interval_msec=100)` | すべてのタスクが終わるまで待つ |
 | `all_done()` | すべて終わったか（`bool`） |
 | `results` | 各タスクの結果のリスト（渡した順。失敗したタスクは `None`） |
-| `error_list` | 各タスクの誤り（トレースバックの文字列。成功したタスクは `None`） |
+| `error_list` | 各タスクのエラー（トレースバックの文字列。成功したタスクは `None`） |
 | `progress_status` | 各タスクの状態のリスト（`Async.Waiting` / `Async.Running` / `Async.Done`） |
 | `thread_status` | 実行中のタスクの番号のリスト |
 | `num_thread` / `raise_immediately` | 作ったときの設定 |
 
-`raise_immediately=True` で送出される誤りは `AsyncError`（`Exception` の子）で、文言はタスクの最初の誤り（例外の名前と文言）です。
+`raise_immediately=True` で送出されるエラーは `AsyncError`（`Exception` の子）で、文言はタスクの最初のエラー（例外の名前と文言）です。
 `except AsyncError as e:` か `except Exception as e:` で捕まえます。
 
 **外部言語とスレッド**
@@ -75,7 +75,7 @@ print(mng.results)          # [30, 3]（渡した順）
 - 外部言語の関数はタスクの中からも呼べます。C# のブリッジ（cs-dll の DLL・cs-proc のホスト）と js-proc のホストは、プロセスで 1 つの
   ものをすべてのスレッドで使います。C# のオブジェクトをタスクへ渡すと、同じオブジェクトを指します。
   ⚠ 1 つのホストへの要求は 1 つずつ順に送ります（タスクを並べても cs-proc / js-proc の処理は並列になりません）。
-- Python の物（`import[py]`）は `mut` の値と同じく共有し、その操作は GIL の下で 1 つずつ走ります。タスクを待つ間
+- Python のオブジェクト（`import[py]`）は `mut` の値と同じく共有し、その操作は GIL の下で 1 つずつ走ります。タスクを待つ間
   （`wait_for_finish`・`EventLoop.run`）は GIL を手放します。Arrow が Python に渡した包みは、作ったスレッドでしか使えません
   （タスクから触ると `RuntimeError`）。
 
@@ -176,11 +176,11 @@ class Wolf(Creature):
         self::Creature.hp = self::Creature.hp - dmg
 ```
 
-⚠ 2 つの trait が同じ名前のフィールドを持つと、両方を実装するクラスは定義できません（`ParseError`。誤りの文面は `::` を案内しますが、
+⚠ 2 つの trait が同じ名前のフィールドを持つと、両方を実装するクラスは定義できません（`ParseError`。エラーの文面は `::` を案内しますが、
 `::` で書き分けても通りません・[open_bugs.md](../../implementation_plans/open_bugs.md) の #43）。
 
 `対象::Trait名.メソッド(..)` は、クラスが継いだ trait の**既定の実装**を呼びます（`self` は対象のまま）。2 つの trait が同じ名前の
-既定の実装を持つときは、クラスでそのメソッドを上書きする必要があり（上書きしないと静的な誤り）、上書きした側から元の実装を
+既定の実装を持つときは、クラスでそのメソッドを上書きする必要があり（上書きしないと静的なエラー）、上書きした側から元の実装を
 呼べます（open_bugs.md の #40）。
 
 ```ar
@@ -197,7 +197,7 @@ class Dog(Named, Loud):
         return self::Named.name() + "/" + self::Loud.name()   # "named/LOUD"
 ```
 
-本体が `...` のメソッド・継いでいない trait・無い名前は静的な誤り `NoSuchMember`（`'Dog::Named' has no member ..`）です。
+本体が `...` のメソッド・継いでいない trait・無い名前は静的なエラー `NoSuchMember`（`'Dog::Named' has no member ..`）です。
 ⚠ 既定の実装はクラスに `Trait名::メソッド` の名前でも入っています（trait のフィールドと同じ綴り）。`obj.name` の形では引けません。
 
 ---

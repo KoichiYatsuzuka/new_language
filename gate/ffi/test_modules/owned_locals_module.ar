@@ -1,8 +1,8 @@
 # owned_locals_module.ar — ポインタで持つローカル（object_memory_plan.md 3-10 の ⅱ）。gate/ffi/owned_locals.ar が読む
 #
 # 数のフィールドを読み書きするだけの `let p = P(..)` / `mut p = P(..)` は、コンパイル済みのコードがアリーナに積まずに作り、持っている
-# ポインタで持つ（フィールドはポインタから読み書きする）。文の並びの終わり・`return`・`break` / `continue`・例外で抜ける道で放す
-# （scripts/obj_census.ps1 が生きている物の数で確かめる）。ほかの形で使う変数は今までどおり。
+# ポインタで持つ（フィールドはポインタから読み書きする）。文の配列の終わり・`return`・`break` / `continue`・例外で抜ける経路で放す
+# （scripts/obj_census.ps1 が生きているオブジェクトの数で確かめる）。ほかの形で使う変数は今までどおり。
 
 class P:
     mut x: float
@@ -24,7 +24,7 @@ fn fail_if(let n: int) -> float:
         raise ValueError("seven")
     return float(n)
 
-# 周ごとに作って捨てる（`continue` / `break` の道でも放す）
+# 反復ごとに作って捨てる（`continue` / `break` の経路でも放す）
 fn dot_sum(let n: int) -> float:
     mut s = 0.0
     for i in range(n):
@@ -46,7 +46,7 @@ fn bump(let n: int) -> float:
         return p.y
     return p.x + p.y
 
-# 例外を捕まえる道
+# 例外を捕まえる経路
 fn caught(let n: int) -> float:
     try:
         mut p = P(1.0, 2.0)
@@ -106,7 +106,7 @@ fn mk_branch(let i: int) -> P:
         return P(1.0, float(i))
     return P(float(i), 3.0)
 
-# 作る前に抜ける誤り
+# 作る前に抜けるエラー
 fn mk_fail(let i: int) -> P:
     if i == 7:
         raise ValueError("seven")

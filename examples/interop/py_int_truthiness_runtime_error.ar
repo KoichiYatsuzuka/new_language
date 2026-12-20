@@ -1,4 +1,4 @@
-# import[py] の物の `__bool__` が bool 以外を返す（実行時の誤り・pandas_import_plan.md の 2-2）
+# import[py] のオブジェクトの `__bool__` が bool 以外を返す（実行時のエラー・pandas_import_plan.md の 2-2）
 #
 # 真偽は CPython が決めるので、`__bool__` が `1` を返すと CPython と同じ
 # `TypeError: __bool__ should return bool, returned int` になる（Python の例外は同じ名前の Arrow の例外・2-1）。

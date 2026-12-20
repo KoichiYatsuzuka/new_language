@@ -32,7 +32,7 @@ if (-not (Test-Path $root)) { Write-Error "src/ が見つからない: $root"; e
 # 履歴マーカー: この語が同じ行にあれば「意図的に消えたものへ言及している」とみなす
 $histWords = @('削除', '廃止', '撤去', '以前', 'かつて', '旧 ', '旧`', '移設', 'だった', 'していた')
 
-# 外部成果物・命名パターン（Rust の識別子ではないので永久に「存在しない」）
+# 外部成果オブジェクト・命名パターン（Rust の識別子ではないので永久に「存在しない」）
 # ⚠ `extend_` / `_inner` / `snake_case` は**接頭辞・接尾辞・命名規約**であって識別子ではない。
 #    「`compile_fn` とその `_inner`」のように規約を説明する書き方は正当なので落とす（#57）。
 $whitelist = @(
@@ -45,7 +45,7 @@ $whitelist = @(
     'cb_call_fn','snake_case','stubgen','extend_','_inner','ar_init','ar_event_fire',
     # 外部クレートの API 名（indexmap の raw_entry_v1）。src に同名の識別子は無くて当然。
     'raw_entry',
-    # Rust 標準の内部関数名（`Rc` の解放・`RefCell` の借用の失敗）。インスタンスの参照の数と借用を同じ形（呼ぶ所に展開しない）で
+    # Rust 標準の内部関数名（`Rc` の解放・`RefCell` の借用の失敗）。インスタンスの参照カウントと借用を同じ形（呼ぶ所に展開しない）で
     # 書いた理由を説明するために言及する（object_memory_plan.md 2-2）。
     'drop_slow','panic_already_borrowed',
     # CPython の内部関数名（`str.split` / `str.rsplit` の空白で切る手順）。`ops/text.rs` が同じ手順だと書くために言及する。
@@ -79,7 +79,7 @@ $whitelist = @(
     'format_float_internal','format_string_internal','parse_field','parse_internal_render_format_spec',
     # CPython の関数名（Objects/bytesobject.c）。bytes の表示の出どころ（タスク 3-1）。
     'bytes_repr',
-    # ベンチ・例題のファイル名（`examples/` の成果物であって Rust の識別子ではない）。
+    # ベンチ・例題のファイル名（`examples/` の成果オブジェクトであって Rust の識別子ではない）。
     'bench_for','bench_arith','bench_method_call','bottleneck_bench','dbg_generator',
     # ⚠ **Arrow 側の型名**。メタ情報演算子が返す組み込み型（設計書 §1.5 / タスク 1-5）で
     #   あって、Rust の識別子ではない（型検査器の中では InferredType のバリアントになる予定）。
@@ -101,7 +101,7 @@ $files = Get-ChildItem -Path $root -Recurse -Filter *.rs -File
 $crateFiles = @()
 $cratesRoot = Join-Path $repo 'crates'
 if (Test-Path $cratesRoot) {
-    # ⚠ target/ は除外する（ビルド成果物に識別子が埋まっていて何でも「実在」になる）。
+    # ⚠ target/ は除外する（ビルド成果オブジェクトに識別子が埋まっていて何でも「実在」になる）。
     $crateFiles = Get-ChildItem -Path $cratesRoot -Recurse -Filter *.rs -File |
         Where-Object { $_.FullName -notmatch '[\\/]target[\\/]' }
 }
@@ -163,7 +163,7 @@ foreach ($g in ($bad | Group-Object Id | Sort-Object Count -Descending)) {
 }
 Write-Host ""
 Write-Host "直し方: ①現在の名前へ書き換える ②消えたものに言及したいなら同じ行に" -ForegroundColor Cyan
-Write-Host "        「削除済み」等のマーカー語を書く ③外部成果物ならスクリプト冒頭の" -ForegroundColor Cyan
+Write-Host "        「削除済み」等のマーカー語を書く ③外部成果オブジェクトならスクリプト冒頭の" -ForegroundColor Cyan
 Write-Host "        `$whitelist に足す" -ForegroundColor Cyan
 if ($All) { exit 0 }
 exit 1

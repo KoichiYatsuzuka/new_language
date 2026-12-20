@@ -11,7 +11,7 @@
 # ⚠ 中身を書き換えるので `mut` で束縛する。`let` だと**実行時の KeyError より前に**
 #   `StaticTypeError: cannot call 'remove' on 's' — it is immutable` で止まり、
 #   この節が意図したエラーを示せない（bug_fix.md B8）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/collections/collection_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/collections/collection_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 mut s = {1, 2, 3}
 s.remove(99)   # KeyError: 99（CPython と同じ文言・タスク 4-2 で揃えた。以前は 99 is not in set）  # expect: runtime KeyError "99"

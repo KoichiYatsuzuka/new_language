@@ -1,7 +1,7 @@
 # trait_same_field.ar — 2 つの trait が同じ名前のフィールドを持つとき、`obj::Trait.field` で書き分ける
 #
 # `Creature` の `hp`（体力）と `Item` の `hp`（耐久度）は別々のフィールド。どちらかを `::` で指す。
-# 無修飾の `golem.hp` はどちらか決められないので静的な誤り（trait_same_field_error.ar）。
+# 無修飾の `golem.hp` はどちらか決められないので静的なエラー（trait_same_field_error.ar）。
 
 trait Creature:
     mut hp: int

@@ -1,6 +1,6 @@
 // llvm_codegen/coll_inline.rs — `list` の中身をコールバックなしで読み書きする生成コード（object_memory_plan.md 3-3）。
 //
-// `list[float]` / `list[int]` の数の並びは、ブロックの中の位置が決めてある（`value::list_block`: 管理用の 8 バイト・種類のタグ・領域のポインタ・
+// `list[float]` / `list[int]` の数の配列は、ブロックの中の位置が決めてある（`value::list_block`: 管理用の 8 バイト・種類のタグ・領域のポインタ・
 // 長さ・容量）。生成コードはその位置を読んで、確かめが通れば自分で読み書きし、通らなければ今までのコールバックへ回す。
 //
 // - [`GenCtx::emit_inline_list_push_num`]: スロットの `list` への `append(<数>)` を、容量の内ならその場で書く（3-3 の ⅰ）
@@ -8,7 +8,7 @@
 //   リストを写さずに直接回る（3-3 の ⅱ。読む関数は `@_ar_list_view_num`）
 //
 // ⚠ 書いてよいのは、管理用の 8 バイトに借用のフラグも共有中のフラグも無く（`list_block::BUSY_MIN` 未満）、タグが値の種類と同じで、このスレッドに
-//   誤りが積まれていないときだけ（コールバック `ar_list_push_num_at` が積まれた誤りで何もしないのと同じにする）。
+//   エラーが積まれていないときだけ（コールバック `ar_list_push_num_at` が積まれたエラーで何もしないのと同じにする）。
 
 use crate::ast::{BinOp, Expr, Stmt, UnaryOp};
 
@@ -16,8 +16,8 @@ use super::{GenCtx, Ty, CB_LIST_PUSH_NUM_AT};
 
 /// 生成コードが `list` の中身を読み書きする関数（`fn_defs` が使うものだけ）。
 ///
-/// - `@_ar_list_push_num(ptr slot, i64 bits, i64 tag, ptr pf) -> i1`: スロットのポインタ `slot`（空なら偽）の `list` がタグ `tag` の数の並びで、
-///   書けて（借用・共有中のフラグが無い）、容量の内で、誤りのフラグ `pf` が立っていなければ、`bits` を末尾に書いて真。ほかは何もせず偽
+/// - `@_ar_list_push_num(ptr slot, i64 bits, i64 tag, ptr pf) -> i1`: スロットのポインタ `slot`（空なら偽）の `list` がタグ `tag` の数の配列で、
+///   書けて（借用・共有中のフラグが無い）、容量の内で、エラーのフラグ `pf` が立っていなければ、`bits` を末尾に書いて真。ほかは何もせず偽
 /// - `@_ar_list_view_num(ptr slot, i64 tag, ptr out, ptr pf) -> i1`: 同じ確かめ（容量は見ない）が通れば、領域のポインタを `out[0]`・長さを
 ///   `out[1]` へ書いて真（`CB_ITER_BEGIN_NUM_AT` の `out` と同じ形）。ほかは何も書かずに偽
 ///
@@ -101,7 +101,7 @@ no:
         ));
     }
     // ポインタで持つ数の `list`（object_memory_plan.md 3-11 の ⅰ・`owned_lists.rs`）の長さ・読み・書き。確かめは `@_ar_list_push_num` と同じ
-    // （読みも借用・共有中のフラグを見る）。添字は負なら長さを足し、範囲の外なら偽（呼ぶ側が今までの道で `IndexError` にする）
+    // （読みも借用・共有中のフラグを見る）。添字は負なら長さを足し、範囲の外なら偽（呼ぶ側が従来の経路で `IndexError` にする）
     if fn_defs.contains("@_ar_list_len_num(") {
         out.push_str(&format!(
             "
@@ -330,7 +330,7 @@ no:
 ",
         );
     }
-    // インスタンスのポインタの並び（`list[クラス]`・object_memory_plan.md 3-11 の ⅴ・`obj_lists.rs`）の長さと要素のブロック。タグの次の 8 バイトが並びの頭
+    // インスタンスのポインタの配列（`list[クラス]`・object_memory_plan.md 3-11 の ⅴ・`obj_lists.rs`）の長さと要素のブロック。タグの次の 8 バイトがレイアウトの頭
     // （`ObjBuf`）のポインタで、頭の決まった位置に領域のポインタと長さがある
     if fn_defs.contains("@_ar_list_len_obj(") || fn_defs.contains("@_ar_list_get_obj(") || fn_defs.contains("@_ar_list_push_obj(") {
         use crate::interpreter::value::{
@@ -363,7 +363,7 @@ no:
             ));
         }
         // 作りたてのインスタンスの持っているポインタ `e` を末尾に書く（3-11 の ⅵ）: `list` が書ける状態（借用・共有中のフラグが無い）で、タグがポインタの
-        // 並びで、誤りが積まれておらず、並びを `for` の入口と共有しておらず（共有の数が 1・`ObjRun::unique` と同じ読み）、容量の内なら、
+        // 並びで、エラーが積まれておらず、並びを `for` の入口と共有しておらず（共有の数が 1・`ObjRun::unique` と同じ読み）、容量の内なら、
         // 書いて長さを 1 つ足して真（参照は並びへ移る）。ほかは何もせず偽（呼ぶ側が field 146 で入れる）
         if fn_defs.contains("@_ar_list_push_obj(") {
             out.push_str(&format!(
@@ -412,7 +412,7 @@ no:
 "
             ));
         }
-        // 要素のブロック: `list` が書ける状態（借用・共有中のフラグが無い）で、誤りが積まれておらず、添字が範囲の内（負なら長さを足す）で、要素の
+        // 要素のブロック: `list` が書ける状態（借用・共有中のフラグが無い）で、エラーが積まれておらず、添字が範囲の内（負なら長さを足す）で、要素の
         // バイト 8〜15（クラスの型記述子）が照合のセル `cell` と同じで、要素を書くために借りている者がいない（バイト 0〜7 が負でない）ときだけブロックのポインタ。ほかは空
         if fn_defs.contains("@_ar_list_get_obj(") {
             out.push_str(&format!(
@@ -527,7 +527,7 @@ impl GenCtx<'_> {
         }
     }
 
-    /// スロットのポインタ `slot`（空なら今までの道）の `list` へ数 `bits`（`i64` のビット・`float` なら `bitcast` 済み）を足す。
+    /// スロットのポインタ `slot`（空なら従来の経路）の `list` へ数 `bits`（`i64` のビット・`float` なら `bitcast` 済み）を足す。
     /// `float_kind` は値が `float` か（偽なら `int`）。容量の内で書けるならその場で書き（[`coll_helpers`] の `@_ar_list_push_num`）、
     /// 書けなければ `CB_LIST_PUSH_NUM_AT`（`slot` が空なら `list_h` のハンドルで追加する）。
     ///

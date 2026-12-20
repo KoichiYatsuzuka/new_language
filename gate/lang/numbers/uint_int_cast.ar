@@ -2,7 +2,7 @@
 #
 # 対になる禁止の形: uint_int_cast_error.ar（静的）。`uint` に負の数を入れる形は uint_negative.ar とその `_error`（open_bugs.md の #62）
 #
-# ⚠ 以前は型検査が `uint` を `int` と同じ型として扱い、実行時は `uint` の値（`id(x).value`・`uint(..)`）と `int` の演算の腕が
+# ⚠ 以前は型検査が `uint` を `int` と同じ型として扱い、実行時は `uint` の値（`id(x).value`・`uint(..)`）と `int` の演算のアームが
 #   無かったので、`id(xs).value > 0` が型検査を通って実行時に `TypeError` になった。今は型検査が `int` の所に置いた `uint` の式に
 #   `int` へのキャストのフラグを付け（VM は `UIntToInt`）、`uint` の演算は `int` の演算になる。
 

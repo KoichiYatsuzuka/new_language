@@ -59,7 +59,7 @@ fn doubled_until(let xs: list[int], let stop: int) -> list[int]:
         loop_yield x * 2
     return ys
 
-# ジェネレータの道（`set`）の反復を入れ子にする（結果は反復の順に依らない）
+# ジェネレータの経路（`set`）の反復を入れ子にする（結果は反復の順に依らない）
 fn gen_paths(let xs: list[int]) -> int:
     mut s = 0
     for v in set(xs):
@@ -69,7 +69,7 @@ fn gen_paths(let xs: list[int]) -> int:
                 s += w * 10
     return s
 
-# インスタンスのリストを周ごとに複製して反復する（複製はループを抜けたら解放できる）
+# インスタンスのリストを反復ごとに複製して反復する（複製はループを抜けたら解放できる）
 fn tags_total(let items: list[Item], let reps: int) -> int:
     mut n = 0
     mut r = 0

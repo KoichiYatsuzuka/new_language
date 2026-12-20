@@ -380,7 +380,7 @@ impl TypeChecker {
         // ⚠⚠ `mut` 仮引数へ渡す容器は、要素の型が**同じ**でなければならない（不変・object_memory_plan.md D-16・2026-12-04）。
         //    `mut` 仮引数は呼び出し元と同じ容器を共有するので、`list[float]` を `mut ys: list[Any]` へ渡すと、呼ばれた側が
         //    `ys.append("s")` で呼び出し元の `list[float]` に `str` を入れられた（実測: `[1.0, 's']`）。`dict` も同じ。
-        //    要素の型ごとに詰める並び（D-16）では、これが記憶域の型詐称になる。`let` 仮引数・束縛は写すので共変のまま。
+        //    要素の型ごとに詰める配列（D-16）では、これが記憶域の型詐称になる。`let` 仮引数・束縛は写すので共変のまま。
         if site == Site::MutParam && !self.container_elems_invariant(&got, &expected) {
             return false;
         }
@@ -547,8 +547,8 @@ impl TypeChecker {
             (InferredType::IteratorOf(a), InferredType::IteratorOf(e)) => {
                 return self.type_matches_exact(a, e);
             }
-            // `Result` は成功の型・誤りの型をそれぞれ比べる（`Ok(x)` の誤りの側は `⊥` で、何へでも上がる・open_bugs.md の #44）。
-            // 決まっていない側（注釈の無い `mut r = Ok(1)` の誤りの側・`open_never_to_any`）は何でも受ける（後から `r = Err("e")`）
+            // `Result` は成功の型・エラーの型をそれぞれ比べる（`Ok(x)` のエラーの側は `⊥` で、何へでも上がる・open_bugs.md の #44）。
+            // 決まっていない側（注釈の無い `mut r = Ok(1)` のエラーの側・`open_never_to_any`）は何でも受ける（後から `r = Err("e")`）
             (InferredType::Result(ao, ae), InferredType::Result(eo, ee)) => {
                 let side = |a: &InferredType, e: &InferredType| *e == InferredType::Unresolved || self.type_matches_exact(a, e);
                 return side(ao, eo) && side(ae, ee);
@@ -643,7 +643,7 @@ impl TypeChecker {
             (InferredType::DictOf(ak, av), InferredType::DictOf(ek, ev)) => {
                 return self.type_matches_exact(ak, ek) && self.type_matches_exact(av, ev);
             }
-            // 中身が CPython の物のコレクション（D-12・2-7）。Arrow の list などと同じく要素で比べ、型引数を書かない側
+            // 中身が CPython のオブジェクトのコレクション（D-12・2-7）。Arrow の list などと同じく要素で比べ、型引数を書かない側
             // （`x is py_list` で絞った値）へは何でも入る。⚠ Arrow の list / dict / set とは互いに入らない（`=>` で写す）
             (InferredType::PyList(_), InferredType::PyList(e)) | (InferredType::PySet(_), InferredType::PySet(e))
                 if **e == InferredType::Unresolved =>
@@ -664,7 +664,7 @@ impl TypeChecker {
         }
         // ── `Union` の実引数は**どの構成型も**期待に合えばよい（7-15）──────────────
         //
-        // ⚠⚠ 以前は下の腕で「期待の構成型の**どれか 1 つ**が実引数の Union **全体**を受けるか」だけを見ていたので、
+        // ⚠⚠ 以前は下のアームで「期待の構成型の**どれか 1 つ**が実引数の Union **全体**を受けるか」だけを見ていたので、
         //    より広い Union へ渡せなかった（`Option[int]` → `Union[int, str, None]`、C の関数が返した
         //    `Option[Ptr[Db]]` → `void*` の引数 `Option[Ptr[void]]`）。どの構成型も受かるなら、実行時に
         //    どれが来ても期待に合うので健全。
@@ -683,7 +683,7 @@ impl TypeChecker {
             return isect_types.iter().any(|it| self.type_matches_exact(it, expected));
         }
         // テンプレートの具体化（`G[int]`）は、展開器が置いた普通のクラスとして基底の trait を見る
-        // （`instances_may_coincide` と同じ）。⚠ 以前は下の `NamedInstance` の腕にしか当たらず、`class G[T](Shape)` の
+        // （`instances_may_coincide` と同じ）。⚠ 以前は下の `NamedInstance` のアームにしか当たらず、`class G[T](Shape)` の
         //   `G[int](1)` を `Shape` の変数・仮引数へ渡せなかった（open_bugs.md の #7）。
         if let InferredType::GenericInstance { .. } = arg_ty {
             if matches!(expected, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. }) {
@@ -721,7 +721,7 @@ impl TypeChecker {
                 }
                 // ⚠ import 先を読めていない環境（エディタ・`registry_incomplete`）では、レジストリに無いクラスの
                 //   基底が分からないので「合わない」と言えない（`import[py]` の `z.Dog` を `z.Animal` の仮引数へ
-                //   渡す形で、エディタだけが偽の誤りを出した・`compare_wasm_frontend` で実測）。誤りを作らない側へ倒す。
+                //   渡す形で、エディタだけが偽のエラーを出した・`compare_wasm_frontend` で実測）。エラーを作らない側へ倒す。
                 if self.registry_incomplete
                     && (!self.type_name_exists(class_name) || !self.type_name_exists(&expected_name))
                 {
@@ -730,9 +730,9 @@ impl TypeChecker {
             }
             // ⚠⚠ **テンプレート trait を注釈に書いた形**（タスク 9.9）。
             //    `let h: Holder[int] = IntBox(3)` の期待型は `GenericInstance`
-            //    なので、上の `NamedInstance` の腕には**当たらない**。
+            //    なので、上の `NamedInstance` のアームには**当たらない**。
             //    以前は注釈の `[int]` がパーサで捨てられて `Holder` になっていたため
-            //    上の腕で通っていた（タスク 9.7 で捨てるのをやめて露見した）。
+            //    上のアームで通っていた（タスク 9.7 で捨てるのをやめて露見した）。
             // ⚠ **型引数まで見る。** 実装していても引数が違えば別の型
             //    （`IntBox(Holder[int])` は `Holder[str]` を満たさない）。
             if let InferredType::GenericInstance { name, args } = expected {

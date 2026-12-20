@@ -1,4 +1,4 @@
-# py_numpy_types_error.ar — numpy の配列の型と合わない使い方は静的な誤り（pandas_import_plan.md の 6-11）
+# py_numpy_types_error.ar — numpy の配列の型と合わない使い方は静的なエラー（pandas_import_plan.md の 6-11）
 #
 # `np.arange(3)` は `np.ndarray`（以前は `Any`）なので、`str` の変数に入れられない。`__index__` を持つ容器でないクラスは `int`
 # なので、`str` の変数に入れられない。

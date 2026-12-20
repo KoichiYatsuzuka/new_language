@@ -1,7 +1,7 @@
 # py_qualified_except.ar — Python の except m.Err: と、Arrow から Python のクラスを修飾名で捕まえる形
 #
 # Python のモジュールが別のモジュールの例外を except h.ConfigError: で捕まえる（基底でも当たる: MissingKey は
-# ConfigError の派生）。Arrow の側も except h.ConfigError: と書ける（値は CPython の物なので `as mut e`）。
+# ConfigError の派生）。Arrow の側も except h.ConfigError: と書ける（値は CPython のオブジェクトなので `as mut e`）。
 
 import[py] test_modules.py_qualified_except as q
 import[py] test_modules.py_exception_hierarchy as h

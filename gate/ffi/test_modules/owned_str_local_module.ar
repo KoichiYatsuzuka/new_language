@@ -1,6 +1,6 @@
 # owned_str_local_module.ar — ポインタで持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）。gate/ffi/owned_str_local.ar が読む
 #
-# `str` のローカルを `SharedText` の並びの領域に持ち、`s += ..` / `s = s + ..` / 束縛し直しは連結を領域へ書く（アリーナに積まない）。
+# `str` のローカルを `SharedText` のレイアウトの領域に持ち、`s += ..` / `s = s + ..` / 束縛し直しは連結を領域へ書く（アリーナに積まない）。
 # `len(s)` と連結の葉は領域をスロットのポインタとして読み、`return s` と `for c in s` はハンドルにする。
 
 # 足して伸ばす（定数・数・f 文字列・自分自身）
@@ -49,7 +49,7 @@ fn digits(let n: int) -> int:
         total += int(c)
     return total
 
-# ループの中で宣言する（周ごとに作り直す）
+# ループの中で宣言する（反復ごとに作り直す）
 fn per_round(let n: int) -> int:
     mut acc = 0
     for i in range(n):
@@ -58,7 +58,7 @@ fn per_round(let n: int) -> int:
         acc += len(t)
     return acc
 
-# 別の名前へ写す形（領域で持たない・今までの道）
+# 別の名前へ写す形（領域で持たない・従来の経路）
 fn aliased(let n: int) -> list[str]:
     mut s = "a"
     let t = s
@@ -136,7 +136,7 @@ fn char_concat(let s: str) -> str:
         out += "<" + c + ">"
     return out
 
-# 文字を値として使う（今までの道）
+# 文字を値として使う（従来の経路）
 fn char_values(let s: str) -> list[str]:
     mut xs: list[str] = []
     for c in s:
@@ -150,7 +150,7 @@ fn char_ints(let s: str) -> int:
         t += int(c)
     return t
 
-# 抜ける道（`continue`・`break`・`return`）
+# 抜ける経路（`continue`・`break`・`return`）
 fn char_exits(let s: str) -> str:
     mut seen = ""
     for c in s:

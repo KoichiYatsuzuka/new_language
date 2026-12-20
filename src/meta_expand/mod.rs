@@ -212,7 +212,7 @@ fn splice_tokens(v: &Value, span: &Span) -> Result<Vec<Spanned>, String> {
     // ⚠⚠ **型の値は型として差し込む**（D23・タスク 4-2 / 4-3 の後半・2026-09-27）。
     //   `^` の `.type` は型の値を返すので、`let x: <! m.type !> = ...` がそのまま書ける。
     //   型として読めることを確かめてから、本物の字句解析器で字句に分ける（型の文字列を
-    //   組み立てて差し込む道は 4-3 で塞いである・壊れた型が黙って通らない）。
+    //   組み立てて差し込む経路は 4-3 で塞いである・壊れた型が黙って通らない）。
     if let Value::Type(t) = v {
         let t = canonical_type(t)?;
         return Ok(crate::lexer::Lexer::new(&t, "<splice>")
@@ -316,7 +316,7 @@ pub fn code_lines_as_values(lines: &[CodeLine]) -> Vec<Value> {
 /// `Token::If` になる）・Unicode の扱いが**言語と食い違わない**。
 ///
 /// ⚠ 型を差し込みたいとき（`list[int]` など）はここで弾かれる。それは正しい ——
-/// 文字列を型の位置へ差し込む道は D23 が塞ぐと決めた経路で、正式な手段は
+/// 文字列を型の位置へ差し込む経路は D23 が塞ぐと決めた経路で、正式な手段は
 /// 型の値（`m.type` / `list[t]`・タスク 4-2）を差し込むこと。
 fn checked_identifier(s: &str) -> Result<String, String> {
     let toks = crate::lexer::Lexer::new(s, "<splice>").tokenize();
@@ -499,7 +499,7 @@ fn render_trail(trail: &[Frame]) -> String {
             "\n  ... (the expansion trail is deeper than {MAX_TRAIL}; only the outermost frames are kept)"
         ));
     }
-    // 内側（直近）から外側へ。traceback と同じ並びにする。
+    // 内側（直近）から外側へ。traceback と同じ順序にする。
     for f in trail.iter().rev() {
         out.push('\n');
         if f.span.line == 0 {
@@ -978,10 +978,10 @@ fn prescan_runtime_names(ex: &mut Expander, stmts: &[Stmt]) {
     }
 }
 
-/// クラス・trait の本体を展開した後に残った呼び出しの文（配置メタ関数でない呼び出し・`print(1)` など）を誤りにする
+/// クラス・trait の本体を展開した後に残った呼び出しの文（配置メタ関数でない呼び出し・`print(1)` など）をエラーにする
 /// （open_bugs.md #29）。パーサはクラス本体の呼び出しの形を受けるだけで、メタ関数かはここで決まる。
 ///
-/// ⚠ 先頭の文字列の文は docstring なので誤りにしない（パーサの `parse_type_docstring` が本体の先頭にだけ置く・open_bugs.md #87）。
+/// ⚠ 先頭の文字列の文は docstring なのでエラーにしない（パーサの `parse_type_docstring` が本体の先頭にだけ置く・open_bugs.md #87）。
 fn reject_leftover_body_calls(body: &[Stmt], type_name: &str) -> Result<(), String> {
     for (i, st) in body.iter().enumerate() {
         if i == 0 && matches!(st, Stmt::Expr(Expr::Str(..), ..)) {
@@ -1087,7 +1087,7 @@ fn expand_stmts(
                 //     名前の `NameError` になり、原因（純粋メタ関数を通常コードで呼んだ）が
                 //     見えなくなる。残せば**メタ関数の名前で**落ち、3-8 の書き添えが付く。
                 //     ⚠ 型検査（1-5）がこれを弾くのは展開しないエディタだけ。CLI では型検査より
-                //     前にメタ関数が消えている（4-8 の時点の「型検査に弾かせる」は誤り・3-8 で訂正）。
+                //     前にメタ関数が消えている（4-8 の時点の「型検査に弾かせる」はエラー・3-8 で訂正）。
                 let mut expansion_only = false;
                 match ex.interp.eval(init) {
                     Ok(v) => {

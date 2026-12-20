@@ -248,8 +248,8 @@ impl Parser {
 
     /// 文 `start`（トークンの添字）の構文解析が失敗したことを控える（[`EditorIndex::failed_stmt`](crate::parser::editor_index::EditorIndex::failed_stmt)）。
     ///
-    /// ⚠ 誤りは内側の文から外側の文へ伝わるので、いま止まっているトークン（`self.pos`）が控えたものと同じなら
-    ///   上書きしない（いちばん内側の文を残す）。別のトークンなら新しい誤り（先読みで捨てた誤りの後）なので控え直す。
+    /// ⚠ エラーは内側の文から外側の文へ伝わるので、いま止まっているトークン（`self.pos`）が控えたものと同じなら
+    ///   上書きしない（いちばん内側の文を残す）。別のトークンなら新しいエラー（先読みで捨てたエラーの後）なので控え直す。
     #[allow(unused_variables)]
     pub(crate) fn note_failed_stmt(&mut self, start: usize) {
         #[cfg(feature = "editor")]
@@ -265,7 +265,7 @@ impl Parser {
 
     /// 読み込めなかった import を控える（[`EditorIndex::import_errors`](crate::parser::editor_index::EditorIndex::import_errors)）。
     ///
-    /// 位置は**いま見ているトークン**（CLI がそこで構文解析を止め、そこを誤りの位置にする・
+    /// 位置は**いま見ているトークン**（CLI がそこで構文解析を止め、そこをエラーの位置にする・
     /// [`Self::note_parse_error`] と同じ規則）。
     // 呼び出し元（`Parser::try_import`）は `editor` でだけ呼ぶので、通常ビルドでは未使用になる。
     #[cfg_attr(not(feature = "editor"), allow(dead_code))]

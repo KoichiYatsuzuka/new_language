@@ -1,10 +1,10 @@
-# import[py] の物を暗黙の束縛（`for` の変数・内包の変数・`except .. as`）で受ける（pandas_import_plan.md の D-11・2-10）
+# import[py] のオブジェクトを暗黙の束縛（`for` の変数・内包の変数・`except .. as`）で受ける（pandas_import_plan.md の D-11・2-10）
 #
-# Python の物は `mut` で受ける（D-3）。暗黙の束縛にも `mut` を書く:
+# Python のオブジェクトは `mut` で受ける（D-3）。暗黙の束縛にも `mut` を書く:
 #   for mut f in ..:        /  [.. for mut f in ..]  /  except E as mut e:
-# 書かなければ、型で分かれば静的な誤り（py_int_implicit_bindings_error.ar）、分からなければ束縛するときに実行時の
+# 書かなければ、型で分かれば静的なエラー（py_int_implicit_bindings_error.ar）、分からなければ束縛するときに実行時の
 # `TypeError`（py_int_implicit_bindings_runtime_error.ar）。
-# ⚠ 以前は束縛と型によって割れていた: 関数の戻り値を回す `for f in ..` は `f["x"] = 1` が静的な誤りなのにメソッドでは
+# ⚠ 以前は束縛と型によって割れていた: 関数の戻り値を回す `for f in ..` は `f["x"] = 1` が静的なエラーなのにメソッドでは
 #   中身が変わり、型の分からない `for` と `except .. as e` は何も検査されなかった。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_implicit_bindings.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
@@ -17,7 +17,7 @@ fn check(label: str, ok: bool) -> None:
         raise RuntimeError("failed: " + label)
     emit([str(label + " OK")])
 
-# `for mut`: 属性・添字への代入とメソッドで書き換えられる（Python の物は同じ物を指す）
+# `for mut`: 属性・添字への代入とメソッドで書き換えられる（Python のオブジェクトは同じオブジェクトを指す）
 mut total = 0
 for mut f in pb.chunks():
     f["x"] = 1
@@ -43,7 +43,7 @@ for mut i, fr in enumerate(pb.chunks()):
     pairs.append(fr.n)
 check("for mut k, v unpacks into mut bindings", pairs == [1, 3])
 
-# `except .. as mut e`（Python で定義した例外は CPython の物）
+# `except .. as mut e`（Python で定義した例外は CPython のオブジェクト）
 mut retries = 0
 try:
     pb.boom()

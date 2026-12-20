@@ -33,7 +33,7 @@ check_eq([m.read_counter(), m.read_level(2)], [102, 0.75], "globals written by t
 check_eq([m.A, m.B, m.H, m.ON, m.BIG], [2, 7, -0.5, True, 9223372036854775807], "constants read by the importer")
 check_eq([m.early, m.read_after_fail()], ["'AFTER' is not defined", 8], "read before the constant is bound")
 
-# ── 別のスレッド（インタープリタごとに大域の並びが違う）からも同じ値 ──
+# ── 別のスレッド（インタープリタごとに大域の順序が違う）からも同じ値 ──
 mut mng = AsyncManager(num_thread=2)
 for k in range(3):
     mng <- async->float:

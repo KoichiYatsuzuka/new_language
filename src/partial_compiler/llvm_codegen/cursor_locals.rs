@@ -1,17 +1,17 @@
 // llvm_codegen/cursor_locals.rs — 連結をたどる `mut` のローカル（カーソル）をポインタで持つ（object_memory_plan.md 3-24 の ⅻ）。
 //
 // `mut cur: Option[Node] = head` と `while cur is not None: total += cur.val; cur = cur.next` の `cur` を、ポインタで持つローカル
-// （`owned_locals.rs` の [`AddrLocal`]・`al` は持っているポインタか null・`var` は速い道なら 0）で持つ:
+// （`owned_locals.rs` の [`AddrLocal`]・`al` は持っているポインタか null・`var` は高速パスなら 0）で持つ:
 // - 宣言: 初期化式（素の名前）を評価してブロックを借り（`CB_INST_BLOCK`・クラスが表のとおりなら）、`CB_COPY_FOR_STORE` で写したブロックを持つ
 //   （`mut` の束縛は写す。名前の値は名前が持つので、格納のコピーもいつも写す。どちらも `deep_copy_unfrozen`・不変のフラグを外す）。コピーの
-//   クラスの 8 バイトを領域 `%_cwN` に覚える。ブロックが取れなければ（`None`・別のクラス・誤りが積まれた）今までの束縛（`CB_BIND_VALUE`）で
+//   クラスの 8 バイトを領域 `%_cwN` に覚える。ブロックが取れなければ（`None`・別のクラス・エラーが積まれた）今までの束縛（`CB_BIND_VALUE`）で
 //   ハンドルを `var` に入れ、ポインタは null
 // - `cur.f`（数のフィールド）の読み書き: ポインタで持つローカルと同じ（`BlockSrc::Owned`）
 // - `cur is None` / `cur is not None`: ポインタが空でなければ `None` でない、ポインタが空で `var` が 0 なら `None`、ほかは今までの `CB_IS_TYPE_IC`
 //   （`field_views.rs` の [`GenCtx::gen_view_is_type`]・`AddrLocal` の `nullable`）
 // - `cur = cur.g`（`g` は `Option[C]` などのタグ付きのスロットか、`C` の子のインスタンスのスロット）: VM の再代入（`reassign_keeps` の (a)）が写さない
-//   形だけをポインタで行う。今のブロックの参照の数がちょうど 1（このローカルだけが持つ）でスロットが初期化済み・読みの借用が無く、スロットの値が `None` なら
-//   今のブロックを手放してポインタを空にする。子のインスタンスで、クラスの 8 バイトが覚えた値と同じで参照の数がちょうど 1（今のブロックのスロットだけが持つ）なら、
+//   形だけをポインタで行う。今のブロックの参照カウントがちょうど 1（このローカルだけが持つ）でスロットが初期化済み・読みの借用が無く、スロットの値が `None` なら
+//   今のブロックを手放してポインタを空にする。子のインスタンスで、クラスの 8 バイトが覚えた値と同じで参照カウントがちょうど 1（今のブロックのスロットだけが持つ）なら、
 //   子の参照を 1 つ足して領域へ入れ、今のブロックを手放す（スロットが子を手放すので子の数は 1 に戻る）。ほかは今のブロックをアリーナへ移し
 //   （`CB_OBJ_GIVE_HANDLE`）、`var` にそのハンドルを入れて今までの再代入（`CB_GET_ATTR_IC` → `CB_REASSIGN_VALUE`）。以後このローカルは
 //   ハンドルで持つ（ポインタは空のまま）
@@ -53,7 +53,7 @@ impl CurScan {
     }
 }
 
-/// 文の並びを走査する。`nested` は入れ子の関数（別のフレーム）の中か（そこでの出現は全部 `bad`）。
+/// 文の配列を走査する。`nested` は入れ子の関数（別のフレーム）の中か（そこでの出現は全部 `bad`）。
 fn scan_stmts(body: &[Stmt], nested: bool, s: &mut CurScan) {
     for st in body {
         scan_stmt(st, nested, s);
@@ -263,7 +263,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{onull} = icmp eq ptr {old}, null"));
         self.br_cond(&onull, &b_slow, &b_chk);
 
-        // 今のブロック: スロットが初期化済み・読みの借用が無い・参照の数がちょうど 1（共有中のフラグも無い）
+        // 今のブロック: スロットが初期化済み・読みの借用が無い・参照カウントがちょうど 1（共有中のフラグも無い）
         self.start_block(&b_chk);
         let flp = self.block_flags_ptr(&old);
         let fl = self.fresh_reg();
@@ -310,7 +310,7 @@ impl<'a> GenCtx<'a> {
             self.br(&b_inst);
         }
 
-        // 子: クラスの 8 バイトが覚えた値と同じで、参照の数がちょうど 1（今のブロックのスロットだけが持つ）
+        // 子: クラスの 8 バイトが覚えた値と同じで、参照カウントがちょうど 1（今のブロックのスロットだけが持つ）
         self.start_block(&b_inst);
         let cls = self.load_block_class(&child);
         let want = self.fresh_reg();
@@ -341,7 +341,7 @@ impl<'a> GenCtx<'a> {
         self.store_val(Ty::Handle, "0", &al.var);
         self.br(&b_done);
 
-        // 外れた道: 今のブロックをアリーナへ移し（ポインタが空なら変数がもうハンドルを持つ）、今までの再代入
+        // 外れたときの経路: 今のブロックをアリーナへ移し（ポインタが空なら変数がもうハンドルを持つ）、今までの再代入
         self.start_block(&b_slow);
         self.br_cond(&onull, &b_assign, &b_give);
         self.start_block(&b_give);

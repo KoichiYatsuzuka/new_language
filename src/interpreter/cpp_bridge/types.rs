@@ -82,7 +82,7 @@ impl CType {
     /// ポインタ型の場合は代わりに `gen_ptr_init` を使うこと。
     ///
     /// ⚠ 未対応の引数（`CFnSig::unsupported_reason`）の関数は生成しないので、`void*`・関数ポインタ・
-    ///   `const char*` 以外の文字列はここへ来ない。来たら生成側の誤りなので止める（1-2。以前はハンドル番号を
+    ///   `const char*` 以外の文字列はここへ来ない。来たら生成側のエラーなので止める（1-2。以前はハンドル番号を
     ///   そのままポインタとして渡すコードを生成していた）。
     pub(crate) fn from_handle(&self, handle: &str) -> String {
         match self {
@@ -190,7 +190,7 @@ impl CStructDef {
     /// ffi_value_exchange_plan.md 7-14）。展開できなければ理由。
     ///
     /// フィールドの変換は値返しの構造体と同じ D-7 の規則（`codegen::field_to_handle`）: 数値・`bool` はそのまま、
-    /// `char*` / `wchar_t*` は `bytes`、ほかのポインタは借用の `Ptr`、NULL は `None`。並びは C の規則（各フィールドを自分の
+    /// `char*` / `wchar_t*` は `bytes`、ほかのポインタは借用の `Ptr`、NULL は `None`。レイアウトは C の規則（各フィールドを自分の
     /// 幅の境界へ・全体をいちばん大きい境界の倍数へ）で、ポインタはプロセスのポインタの幅。
     /// ⚠ `ArPtrProtocol` のフィールドは展開できない: 値返しでは 1 回だけ所有の `Ptr` にするが、配列の要素は `to_list()` を
     ///   呼ぶたびに読まれるので、同じメモリに持ち主が何人もできる（解放が二重になる）。
@@ -261,7 +261,7 @@ mod tests {
         }
     }
 
-    /// ポインタのフィールドを持つ構造体の並びが C（= Rust の `#[repr(C)]`）と同じになる（7-14）
+    /// ポインタのフィールドを持つ構造体のレイアウトが C（= Rust の `#[repr(C)]`）と同じになる（7-14）
     #[test]
     fn c_struct_layout_matches_repr_c() {
         #[repr(C)]

@@ -3,7 +3,7 @@
 # `t < "hot"` は左の `__lt__` が `NotImplemented` を返し、右（str）には反対側の `__gt__` が無い。
 # 両方とも駄目な大小比較は CPython と同じく `TypeError`。
 # 期待: TypeError: '<' not supported between instances of 'Celsius' and 'str'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/reflected_operators_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/reflected_operators_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Celsius:

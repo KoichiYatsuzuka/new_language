@@ -5,7 +5,7 @@
 # `o.__len__()`。`AttributeError` を投げれば `__getattr__` へ回る。`str(o)` / `len(o)` / `o + 1` / `for x in o` が
 # 内部で引く特殊メソッドは通らない（CPython も型から直接引く）。本当の属性を読むのは `object.__getattribute__(self, k)` /
 # `super().__getattribute__(k)`。Arrow からの読み（`o.k` / `o.m(..)`）も CPython の `getattr` なので同じ。
-# ⚠ Arrow のクラスは `__getattribute__` を定義できない（`classes/getattr_hook_error.ar` と同じパースの誤り）。
+# ⚠ Arrow のクラスは `__getattribute__` を定義できない（`classes/getattr_hook_error.ar` と同じパースのエラー）。
 #
 # m.run() の出力（CPython）:
 #   1 explicit: (1, 'm', 'p', 1, True) ['x', 'method', 'prop', 'x', 'x']

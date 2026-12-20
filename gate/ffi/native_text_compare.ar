@@ -81,7 +81,7 @@ fn ref_calls_and_handles(let n: int, let key: str, let up: str, let xs: list[str
             by_handle += 10
     return [by_call, by_handle]
 
-# 呼び出しの誤りは比べの前に送る
+# 呼び出しのエラーは比べの前に送る
 fn ref_call_raises(let i: int, let key: str) -> bool:
     return ref_checked(i) == key
 
@@ -108,7 +108,7 @@ fn ref_local_cmp(let n: int) -> int:
             hits += 100
     return hits
 
-# 文字列のリテラルの腕だけの `match`（3-24 の ⅹⅹⅰ）: 仮引数・要素・文字・呼び出しの結果（ハンドルを借りる）
+# 文字列のリテラルのアームだけの `match`（3-24 の ⅹⅹⅰ）: 仮引数・要素・文字・呼び出しの結果（ハンドルを借りる）
 fn ref_classify(let s: str) -> int:
     match s:
         case "a":
@@ -176,7 +176,7 @@ let st = {"c", "dd", "a"}
 let d = {"bb": 1, "x": 2}
 check_eq(m.seen_twice(ws, st, d), ref_seen_twice(ws, st, d), "keys of containers")
 check_eq(m.local_cmp(12), ref_local_cmp(12), "locals")
-# 長いループ（周ごとに領域を作らない・放さない）
+# 長いループ（反復ごとに領域を作らない・放さない）
 let many = ["k" + str(i % 17) for i in range(300)]
 check_eq(m.ordered_pairs(many), ref_ordered_pairs(many), "a long loop")
 check_eq(m.calls_and_handles(3000, "w77", "W77", many), ref_calls_and_handles(3000, "w77", "W77", many), "a long loop of calls")

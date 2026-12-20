@@ -1,6 +1,6 @@
 # native_trait_method.ar — コンパイル済みのモジュールの中で `obj::Trait.name()` で trait の既定の実装を呼ぶ（open_bugs.md の #40）
 #
-# モジュールは .arc（コンパイル済み）を読む。VM の道は gate/lang/classes/trait_method_access.ar が確かめる。
+# モジュールは .arc（コンパイル済み）を読む。VM の経路は gate/lang/classes/trait_method_access.ar が確かめる。
 #   1. cargo run --release -- --compile gate/ffi/test_modules/native_trait_method_module.ar
 #   2. cargo run --release -- gate/ffi/native_trait_method.ar
 # `Dog.name` / `describe` はコンパイルされ、`Named::name` / `Loud::name`（クラスに入った既定の実装）は VM で動く。

@@ -4,7 +4,7 @@
 #
 # ⚠ 以前は `h` が `x = 1`（`int`）で呼ばれ、`1` を出していた。
 # ⚠ 購読の文（`on`）は静的には照らさない（`Signal[int]()` の型を型検査が持たない）ので、発火のときに止める。
-# ⚠ 組み込みの値（`Signal`）のメソッドの中の誤りは行を持たない（`async_thread_bound_error.ar` と同じ）ので、ファイルの期待で書く。
+# ⚠ 組み込みの値（`Signal`）のメソッドの中のエラーは行を持たない（`async_thread_bound_error.ar` と同じ）ので、ファイルの期待で書く。
 
 fn h(mut x: str) -> None:
     print(x)

@@ -8,7 +8,7 @@
 #
 # ⚠ 以前は a と b の helper が多重定義としてまとまり、①も②も「どちらかの helper に合う」ので静的に通った。
 #   ①は実行時の TypeError（int と str の足し算）、②は str と注釈した変数に int が入っていた。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/nested_fn_signature_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/nested_fn_signature_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn a() -> int:

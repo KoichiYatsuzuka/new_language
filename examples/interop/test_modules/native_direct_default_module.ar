@@ -24,7 +24,7 @@ fn direct() -> int:
 fn direct_in_expr() -> int:
     return sub_default(10) * 2 + sub_default(10, 1)
 
-# 受け手のクラスが分かるメソッド呼び出し（注釈・リストの要素）
+# レシーバのクラスが分かるメソッド呼び出し（注釈・リストの要素）
 fn method_direct(let acc: Acc) -> int:
     return acc.add(1)
 

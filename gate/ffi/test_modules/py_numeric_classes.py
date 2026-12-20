@@ -12,7 +12,7 @@ class Count:
 
 
 class Grid:
-    """`__index__` も持つが容器（`__len__` / `__getitem__`）: Python の物のまま届く（numpy の `ndarray` と同じ）。"""
+    """`__index__` も持つが容器（`__len__` / `__getitem__`）: Python のオブジェクトのまま届く（numpy の `ndarray` と同じ）。"""
 
     def __init__(self, n):
         self.n = n

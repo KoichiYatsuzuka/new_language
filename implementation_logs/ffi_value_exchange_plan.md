@@ -25,12 +25,12 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 
 | 症状 | 重さ | 箇所 |
 |---|---|---|
-| `char*` / `const char*` の戻り値が常に `None`（型スタブ上は `str`） | 黙って誤り | `cpp_bridge/types.rs:63` |
-| 構造体ポインタ・`void*` の戻り値が `None`。`void*` は往復できない（引数には Arrow 内部のハンドル番号が渡る） | 黙って誤り | `cpp_bridge/types.rs:44` / `:60` |
+| `char*` / `const char*` の戻り値が常に `None`（型スタブ上は `str`） | 黙ってエラー | `cpp_bridge/types.rs:63` |
+| 構造体ポインタ・`void*` の戻り値が `None`。`void*` は往復できない（引数には Arrow 内部のハンドル番号が渡る） | 黙ってエラー | `cpp_bridge/types.rs:44` / `:60` |
 | 文字列フィールドを持つ構造体を C へ渡すと segfault（ハンドル番号をポインタとして渡す） | 落ちる | `cpp_bridge/codegen.rs:127` |
 | cpp-dll で by-value の構造体を返す関数を呼ぶと segfault（シムが無く、構造体戻りをポインタ戻りとして呼んでいる） | 落ちる | `cpp_bridge/codegen.rs:307` |
-| `wchar_t*` を UTF-8 の `char*` として渡す（cpp-lib ではその関数が黙って消える） | 黙って誤り | `header_parser/decls.rs:398` |
-| `char*` の出力バッファに書き戻さない | 黙って誤り | − |
+| `wchar_t*` を UTF-8 の `char*` として渡す（cpp-lib ではその関数が黙って消える） | 黙ってエラー | `header_parser/decls.rs:398` |
+| `char*` の出力バッファに書き戻さない | 黙ってエラー | − |
 | 中身を公開しない構造体のポインタ（`Db*`）が「書き込み用の出力引数」とみなされ、`let` の変数を渡せない | 偽の静的エラー | `parser/imports/cpp.rs:140` |
 
 ### 0.2 他の言語
@@ -168,7 +168,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   - `release` が NULL でよいのは、flags に STATIC（DLL のアンロードまで有効で、内容も変わらない）があるときだけ。
     STATIC の無い NULL はエラー（D-4）
   - 次の呼び出しで上書きされる一時的なバッファを `PtrProtocol` で渡すのは規約違反。ライブラリ側でコピーして
-    `release` を付けて渡す（違反は C 側の誤りで、Arrow からは検知できない）
+    `release` を付けて渡す（違反は C 側のエラーで、Arrow からは検知できない）
   - 逆向き（Arrow → C の引数）は呼び出しの間だけ有効。C が保持したい場合は C 側でコピーする（C の慣習・今の
     `char*` の引数と同じ）
 
@@ -237,7 +237,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 | **7-1** | ✅（§5）型検査: 要素型の無いコンテナ（`x mustbe set` / `mustbe list` の結果・Python のスタブの `set`）と要素型付きの値の `==` が「決して真にならない」という偽の静的エラーになる（`let s = a mustbe set` の後の `s == {1}`）。要素型の無いものは要素型付きと比べられるとみなす（2-6 で発見） | なし | 小 |
 | **7-2** | ✅（§5）`len(str)` が UTF-8 のバイト数を返す（`len("日本語")` は 9）のに、添字・反復は文字単位で食い違う（参照実装は 3）。文字数に揃える。VM の特化命令・ネイティブ codegen・既存の例題への影響を測ってから（2-2 で発見） | 3-1（バイト数が要るときの書き方 `len(s.encode("utf-8"))` を先に用意する） | 中 |
 | **7-3** | ✅（§5）例外の `str(e)` / `print(e)` がメッセージではなく `<ValueError object at 0x…>` になる（アドレスが毎回変わり、出力の比較もずれる）。Python と同じくメッセージにする（1-6 で発見） | なし | 小 |
-| **7-4** | ✅（§5）`FfiTypeError` と、C# 側で投げられた例外（`CsProc: …` / `CsDll: …`）・js-proc の `remote` の誤りを `except` で捕まえられない（例外クラスとして登録されていない・`make_internal_raised_error`）。登録して捕まえられるようにする（2-1・2-3 で発見） | なし | 小 |
+| **7-4** | ✅（§5）`FfiTypeError` と、C# 側で投げられた例外（`CsProc: …` / `CsDll: …`）・js-proc の `remote` のエラーを `except` で捕まえられない（例外クラスとして登録されていない・`make_internal_raised_error`）。登録して捕まえられるようにする（2-1・2-3 で発見） | なし | 小 |
 | **7-5** | ✅（§5）字句解析が UTF-8 の BOM（先頭の U+FEFF）を受け付けない。PowerShell 5.1 の `Set-Content -Encoding UTF8` で書いたファイルが ParseError になる（2-4 で発見） | なし | 小 |
 | **7-6** | ✅（§5）外部言語のスタブのクラスを型の位置で名前空間付きに書けない（`x is cp.Person` が静的エラー。今は `Person` と書く）。Arrow のモジュールのクラス（`tags.Tag`・10-8）と同じく引けるようにする（2-1 で発見） | なし | 中 |
 | **7-7** | ✅（§5）評価コアのビルド（`cargo check --no-default-features`）が通らない。`parser/imports` が `native` 専用の `python_converter` / `partial_compiler::rs_loader` を参照している（2-1 で発見・既存） | なし | 小 |
@@ -262,7 +262,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 | **7-26** | ✅（§5）非同期タスクへ送るクラスのコピー（`ClassValue::deep_clone`・`Value::Class` の `deep_clone` から）が、`raw_layout`（`Rc<RawLayout>`）と `field_checks` の中の `Rc<str>` / `Rc<[String]>` を呼び出し側と共有している（7-21 と同じ形・#15 の `module_name` は直してあった）。ワーカーがコピーを捨てるときに別のスレッドから同じ参照カウントを減らす。作り直すか `Arc` にする（7-14 で発見） | なし | 小 |
 | **7-27** | ✅（§5・利用者の決定: 型を付けるのは `__init__` の戻り値と注釈・スタブのあるものだけ）py-int のクラスのインスタンスを Arrow から使えない: `pc.Box(3)` の型が `Any` になり、属性もメソッドも静的エラー（`Any` への操作）。`mustbe pc.Box` は型検査を通るが、実行時の型の判定（`value_is_type`）に Python のオブジェクトの場合が無く`expected pc.Box, got unknown` で失敗する。コンストラクタの戻り値をスタブのクラスの型にし、`is` / `mustbe` は Python の`isinstance` で判定する（C# の `CsObject` は 7-6 で対応済み）。DxLib の実用例 `matrix_progress.ar` がこれで止まる（7-13 で発見） | なし | 中 |
 | **7-28** | ✅（§5）cpp-lib の型スタブと実行時の関数の集合がずれる: 実行時（`load_cpp_module`）は取り込んだヘッダ（`precompile_macros` で有効になる `DxFunctionWin.h` など）の関数・構造体も読むが、型スタブ（`parse_cpp_import`）は読まないので、そうした関数は型が付かない（外部言語の名前空間は開いているので使えるが、引数も戻り値も検査されない）。逆に、シムのコンパイルで外れた関数（`SetWindowText` は Win32 のマクロと衝突する）は型スタブに残り、使うと実行時の AttributeError になる。ヘッダの集め方を 1 つの関数にまとめ、外れる関数は理由つきの静的エラーにする（7-13 で発見・既存） | なし | 中 |
-| **7-29** | ✅（§5）cpp のヘッダ解析が関数ポインタの引数を持つ関数を黙って捨てる・シムの再試行のログが型名を「外した関数」として出す。調べた結果: ① 引数のマクロを消す処理（`strip_parameter_macros`）が `void (* cb )( void )` の `void (* cb )` をマクロの呼び出しとして消し、残りの `( void )` が型として読めずに関数ごと捨てていた（`CppBridge: unknown C type '( void', skipping function`）。callback の引数の並びに `*` があるものだけは偶然関数ポインタと判定されていた（名前は `_pN`）。DxLib では `SetRestoreGraphCallback` など 3 関数が型スタブにも実行時にも無く、名前空間が開いているので静的に通って実行時に「属性が無い」で落ちた。② `pass 1: removed …` の `HWND`・`DxLib` などは、MSVC のエラー行に引用符で出た型名・名前空間をそのまま並べていた（実際に外した関数は 20、並べた名前は 25）。関数名を読み違えていたのではない。直すこと: 関数ポインタの宣言子を残して既存の「callback は未対応」の静的エラーに届ける、外す関数とログをシムに入れた関数の名前だけにする（7-13 で発見） | なし | 中 |
+| **7-29** | ✅（§5）cpp のヘッダ解析が関数ポインタの引数を持つ関数を黙って捨てる・シムの再試行のログが型名を「外した関数」として出す。調べた結果: ① 引数のマクロを消す処理（`strip_parameter_macros`）が `void (* cb )( void )` の `void (* cb )` をマクロの呼び出しとして消し、残りの `( void )` が型として読めずに関数ごと捨てていた（`CppBridge: unknown C type '( void', skipping function`）。callback の引数の配列に `*` があるものだけは偶然関数ポインタと判定されていた（名前は `_pN`）。DxLib では `SetRestoreGraphCallback` など 3 関数が型スタブにも実行時にも無く、名前空間が開いているので静的に通って実行時に「属性が無い」で落ちた。② `pass 1: removed …` の `HWND`・`DxLib` などは、MSVC のエラー行に引用符で出た型名・名前空間をそのまま並べていた（実際に外した関数は 20、並べた名前は 25）。関数名を読み違えていたのではない。直すこと: 関数ポインタの宣言子を残して既存の「callback は未対応」の静的エラーに届ける、外す関数とログをシムに入れた関数の名前だけにする（7-13 で発見） | なし | 中 |
 | **7-30** | ✅（§5・利用者の決定: 型注釈・スタブファイルで型が分かるものはその型、ほかは `__init__` の戻り値を除き `Any`）py-int のトップレベルの関数の引数を静的に検査していない: `.py` の型スタブ（`extract_py_type_stubs`）が`function->戻り値` の型だけを書き、仮引数を持たないので、引数の数も型も検査されない（戻り値の型だけが付く）。7-27 でメソッドの引数を読む `py_params` を作ったので、トップレベルの関数も同じ規則（注釈の無い引数は `Any`・既定値のある引数は省略できる）で宣言にする（7-27 で発見） | なし | 小 |
 | **7-31** | ✅（§5・利用者の決定: 分かる範囲で検査し、静的に分からない部分は `Any` でよい。検査の機構を作る）外部言語のクラスのコンストラクタの引数を静的に検査していない（`type_check/call_check.rs`・#27-a）: C# のスタブは`__init__` を引数 0 個で持ち、実際の生成はブリッジが行うので除外したが、py-int のクラス（7-27 から `__init__` の実際の引数をスタブに書く）・cpp の構造体なども一律に除外されている。`pc.Counter()`（必要な引数が無い）が静的に通り、実行時に Python のTypeError（ForeignError）になる。スタブの `__init__` が実際の引数を表す言語は検査する（7-27 で発見） | なし | 小 |
 | **7-32** | ✅（§5・利用者の決定: `ar_config.json` に使う OS を書き、それに応じて動作を変える）Windows 以外で `wchar_t*` の値返し・構造体のフィールドが壊れる疑い: 中継コードの `_wstr_to_handle`（`cpp_bridge/codegen.rs`）は常に 2 バイト単位（`u16`）で NUL を探して UTF-16LE の bytes にするが、Linux の `wchar_t` は4 バイト（`CType::ptr_elem_name` も `int32` にしている）。7-14 の配列の展開（`c_struct_layout`）は環境の幅を使うので、同じフィールドが値返しと配列で違う結果になる。コードを読んで気づいたもので実測はしていない（7-14 で発見） | なし | 小 |
@@ -559,7 +559,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   Arrow から `obj.field = v` と代入すると生成したセッターを呼ぶ（`attr_assign_evaled`）。⚠ 以前は構築時の値のまま、代入は
   Arrow 側の写しだけが変わった
 - **戻り値の構造体**: 戻り値をスレッドローカルの枠（`ADOPT_*`）に置いてクラスを呼び、`__init__` がそれを引き取る。⚠ 以前は
-  戻り値のフィールドから**構築関数を通して作り直していて**、`new` の引数がフィールドと違うと誤り、private フィールドでビルド失敗
+  戻り値のフィールドから**構築関数を通して作り直していて**、`new` の引数がフィールドと違うとエラー、private フィールドでビルド失敗
 - **ほかに直したもの**: 複数行のシグネチャ（rustfmt の折り返し）を読む（以前は黙って消えた）。`-> Self` のメソッドを構造体の
   戻り値として扱う（以前は消えた）。整数の範囲を検査する（`try_from`・Arrow の int に入らない戻り値・Rust の型に入らない引数は
   OverflowError。以前は `as` で黙って折り返した）。引数にしか使えない型（`&[u8]`）・戻り値にしか使えない型（`Vec<u8>` /
@@ -610,7 +610,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   1 バイト）・dict のキーと set の要素（値で等値・ハッシュ）・`is bytes` / `mustbe bytes`・真偽値（空が偽）。表示は Python の repr
   （`b'hi\xff'`）
 - 文字コード（`src/interpreter/encoding.rs`。⚠ のちに python_builtins_plan.md 3-1 の実装 `src/interpreter/ops/codecs.rs` と
-  1 つにまとめた。誤りは `UnicodeDecodeError` / `UnicodeEncodeError`（`ValueError` の派生）になり、`errors=` を受ける）: `s.encode(enc="utf-8") -> bytes`・`b.decode(enc="utf-8") -> str`。`utf-8` / `utf-16-le` /
+  1 つにまとめた。エラーは `UnicodeDecodeError` / `UnicodeEncodeError`（`ValueError` の派生）になり、`errors=` を受ける）: `s.encode(enc="utf-8") -> bytes`・`b.decode(enc="utf-8") -> str`。`utf-8` / `utf-16-le` /
   `utf-16-be` / `ascii` / `latin-1` は自前で Python と同じ意味、`shift_jis`（= `cp932` / `sjis` / `windows-31j`。表は CP932 と同じ）と
   そのほかの WHATWG の名前は encoding_rs。変換できなければ位置つきの ValueError（置き換え文字や `&#…;` にしない）。BOM は足さず
   読まない（`utf-16` は曖昧なのでエラー）。知らない名前も ValueError
@@ -669,7 +669,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - `mut` の仮引数（`T*` の引数）へ `let` の `Ptr` を渡せる（`mut_arg_exempt`。Arrow から中身を書き換えられないので
   関数値と同じ扱い）
 - 実行時: `to_list()` は要素型の幅で読む（符号拡張・`float32` は広げる・`uint64` の 2^63 以上は OverflowError）。
-  `to_bytes()` は長さか NUL 終端（flags）まで。構造体の要素・`void`・長さの無い生のポインタは誤り（構造体は 4-6）。
+  `to_bytes()` は長さか NUL 終端（flags）まで。構造体の要素・`void`・長さの無い生のポインタはエラー（構造体は 4-6）。
   型の照合は `primitive_ann_matches` と `value_matches_type`（2 つ目の表）と FFI 境界の検査が同じ `ptr_ann_matches` を使う
 - 型の木を歩く処理を `InferredType::for_each_type` 1 本にした（`collect_type_names` と `Ptr` の要素の検査が共有）
 - ついでに直したもの: `mustbe` の成否の検査が `bytes` を知らなかった（`b mustbe str` が素通し）
@@ -687,13 +687,13 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   引数は照合されない**。そこで C の `int` の引数へ `"abc"` / `None` / `[1]` を渡すと黙って 0、`bool` の引数は `True` 以外が
   黙って偽になり、その値で C の関数が呼ばれていた（`fp_is_even("abc")` → `True`）。Rust の crate も同じで、`&str` の引数は
   `None` で空文字列のまま関数を呼び、呼んだ後でエラーになっていた
-- `ar_to_int` / `ar_to_float`: 数値でない値（`None`・`str`・`list`・`Ptr` …）はエラーを設定して 0（最初の誤りを残す）。
+- `ar_to_int` / `ar_to_float`: 数値でない値（`None`・`str`・`list`・`Ptr` …）はエラーを設定して 0（最初のエラーを残す）。
   数値どうしは C の暗黙の変換のまま（`float` の切り捨て・`bool` の 0 / 1・`int` → `double`）
 - コールバックを 2 つ足した: `to_bool`（`True` / `False` だけ）・`pending_error`。cpp / rs の中継コードは引数を全部変換した
   後に `pending_error` を見て、**関数を呼ばずに**戻る（呼び出しの後でエラーが例外になる）。値渡しの構造体のフィールドの
   取り出し・Rust の `String` / `&str` の引数も同じ網に入る
 - ⚠ コールバックの表（`ArCallbacks`）には末尾に足すこと。cpp / rs の中継コードは表の先頭部分だけを宣言し、ネイティブ
-  コンパイルの生成コードは添字で引く。3 つのコピーのスロットの並びが一致することを確かめた（skill `partial-compile` の表）
+  コンパイルの生成コードは添字で引く。3 つのコピーのスロットのレイアウトが一致することを確かめた（skill `partial-compile` の表）
 - ネイティブコンパイルの生成コードも `to_int` / `to_float` で値を開くので、同じ規則になる（数値でない値を黙って 0 にしない）
 - 検査用に `ffi_probe` へ `fp_count_*` / `fp_call_count`、`ffi_probe_rs` へ `count_*` / `call_count` を足した（呼ばれた回数で
   「誤った引数では呼ばれていない」を確かめる）
@@ -924,7 +924,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   綴りと同じ）。アセンブリの歩き方も 1 つにした（`cs_assembly/model.rs::assembly_model`）。⚠ 以前は型スタブと `.ars` が
   それぞれ歩いていた。生成器が 3 本目を持つと export の名前・型がスタブとずれるので、3 者が同じ一覧を読む。`.ars` は
   前後で `__init__` の行だけが変わることを 4 つの DLL で確かめた
-- 生成した export は C# の例外と引数の誤りを捕まえ、`arrow_bridge_take_error` に預ける。Arrow は呼び出しのたびに
+- 生成した export は C# の例外と引数のエラーを捕まえ、`arrow_bridge_take_error` に預ける。Arrow は呼び出しのたびに
   引き取って例外にする（`BridgeLib::take_error`・`TypeError` / `ValueError` / `OverflowError` で始まればその例外、ほかは
   `CsDll:`）。⚠ 手書きの export は例外を捕まえておらず、`Calculator.Divide(1.0, 0.0)` でプロセスごと落ちた
 - 整数を C# の型の幅で確かめる（`int` へ 2^31 は `OverflowError`。⚠ 手書きの export は `(int)a` で黙って切っていた）。
@@ -1352,12 +1352,12 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 ### 7-24 実装（利用者の決定: ForeignError に揃える）
 
 - py-int の呼び出し（関数・メソッド・属性・添字・`len`・反復・二項演算）で Python が投げた例外は `ForeignError`（C# / JS と同じ）。
-  メッセージは Python の例外の種類とメッセージ（`ValueError: bad`・`KeyError: 'k'`）。Arrow の値を Python へ渡せない誤り
-  （`ar_to_py`。Arrow のインスタンスなど）は Arrow 側の誤りなので `TypeError`（`py_interop.rs` の `arrow_side` / `python_raised`。
+  メッセージは Python の例外の種類とメッセージ（`ValueError: bad`・`KeyError: 'k'`）。Arrow の値を Python へ渡せないエラー
+  （`ar_to_py`。Arrow のインスタンスなど）は Arrow 側のエラーなので `TypeError`（`py_interop.rs` の `arrow_side` / `python_raised`。
   各経路で値の変換と Python の実行を分けた）
 - ⚠ 以前は呼び出しの種類で決まる例外だった（関数は `RuntimeError: Python call failed: …`・メソッドは `AttributeError: Python method
   call …`・添字は `IndexError: Python __getitem__ failed: …`）。`ValueError` を投げるメソッドが `AttributeError` になり、Arrow の
-  インスタンスを渡した誤りも `RuntimeError` だった（基準の exe で確かめた）
+  インスタンスを渡したエラーも `RuntimeError` だった（基準の exe で確かめた）
 - 参照実装: py-int の関数の例外を `ForeignError`（`型名: メッセージ`）にした（以前は捕まえられない `RuntimeError(str(e))`）。
   Python のオブジェクトのメソッド呼び出しには参照実装が対応していないので、正例は既知の差
 - 検査用の関数: `py_int_probe.py` の `fail` / `Raiser` / `make_raiser`
@@ -1472,7 +1472,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 
 - 参照実装（`impl_python`）に組み込み型 `bytes` を足した（Python の `bytes` をそのまま値にする）: 型名・等値・真偽・比較（辞書順）・
   `+`・`in`（部分列か 0〜255 の `int`。範囲外は ValueError）・`len`・添字（`int`）・スライス（`bytes`）・反復（`int`）・`is bytes`・
-  コンストラクタ `bytes()` / `bytes(n)` / `bytes(list[int])` / `bytes(bytes)`（誤りの文言は Rust の `eval/calls.rs` と同じ）
+  コンストラクタ `bytes()` / `bytes(n)` / `bytes(list[int])` / `bytes(bytes)`（エラーの文言は Rust の `eval/calls.rs` と同じ）
 - `str.encode(encoding)` / `bytes.decode(encoding)`: `impl_python/interpreter/encoding.py`（Rust の `interpreter/encoding.rs` の写し。⚠ Rust 側はのちに `ops/codecs.rs` へまとめた）。
   文字コードの名前の別名、`utf-16` を拒む（BOM を足さない・読まない）、`shift_jis` 系は CP932 の表、失敗は置き換えずに ValueError
   （文言も Rust と同じ）
@@ -1504,7 +1504,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - ⚠ 以前はポインタのフィールドを持つ構造体の配列はすべて TypeError だった（`Ptr[Named].to_list()`・基準の exe で再現）
 - 検査用の `ffi_probe` に `Mixed`（`short` の後ろと末尾に詰め物・`wchar_t*`・構造体ポインタ・`void*`・`bool`・NULL を含む）の
   配列 `fp_mixed_list` と、`ArPtrProtocol` のフィールドを持つ `Tagged` の配列 `fp_tagged_list` を足した
-- 単体テスト: `c_struct_layout_matches_repr_c`（並びと大きさを Rust の `#[repr(C)]` と突き合わせる）・`c_struct_layout_reasons`・
+- 単体テスト: `c_struct_layout_matches_repr_c`（レイアウトと大きさを Rust の `#[repr(C)]` と突き合わせる）・`c_struct_layout_reasons`・
   `reads_c_struct_fields_with_pointers`
 - 例題: `interop/cpp_struct_expand.ar` に配列の節を足した（期待値と違えば raise。基準の exe では `Ptr[Named]` の TypeError で
   落ちる）。`cpp_struct_list_error.ar` は `ArPtrProtocol` のフィールドを持つ `Tagged` の配列の負例に書き換えた
@@ -1570,7 +1570,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
 
 - 型スタブ（`parse_cpp_import`）と実行時（`load_cpp_module`）が、ヘッダの関数・構造体を同じ 1 つの関数で集める
   （`cpp_header::collect_header_decls`）: 本体のヘッダ、`cpp-lib` で `precompile_macros` があるときに本体が取り込む同じ場所の
-  ヘッダ（DxLib の `DxFunctionWin.h`）、参照されるシステムヘッダの構造体（7-13）。取り込んだヘッダが読めなければ誤り
+  ヘッダ（DxLib の `DxFunctionWin.h`）、参照されるシステムヘッダの構造体（7-13）。取り込んだヘッダが読めなければエラー
   （以前の実行時は黙って飛ばしていた）
   - ⚠ 以前は取り込んだヘッダを実行時だけが読み、型スタブには無かった。外部言語の名前空間は開いているので使えはしたが、
     型が付かず引数も戻り値も検査されなかった（例題で確かめた: 基準の exe は `fp.fp_extra("x")` を静的に通し、実行時の
@@ -1581,7 +1581,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
   `module has no attribute`）。シムを作るまで分からないので静的には検査できない
 - 検査用の `ffi_probe` に取り込まれるヘッダ `ffi_probe_extra.h`（`fp_extra`）を足した
 - 例題: `interop/cpp_lib_included_header.ar`（参照実装と出力が一致する）・`cpp_lib_included_header_error.ar`（基準の exe では静的に
-  通る）。DxLib の実用例の型検査・実行は 7-13 と同じ結果（`SetWindowText` の誤りの文面は手で確かめた）
+  通る）。DxLib の実用例の型検査・実行は 7-13 と同じ結果（`SetWindowText` のエラーの文面は手で確かめた）
 - 文書: `docs/grammar/09_imports.md`・skill `importation`
 - ゲート（基準 `dce79e3`・制限時間つき）: `compare_outputs` の差は新しい負例 `cpp_lib_included_header_error` だけ（476/477。基準の exe は静的に通って実行時の TypeError で止まる。負の対照は 477/477）・`compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（197/197）・`compare_wasm_frontend` 568/568・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1191 件が通る（単体テスト `included_headers_are_collected_for_cpp_lib` を足した）。VSIX を作り直した
 
@@ -1605,7 +1605,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
   py-int の例題で静的な結果が変わったものは無かった）。前方参照の注釈（`-> "Counter"`）の引用符を外す
 - 実行時: Python のオブジェクトの `is` / `mustbe pc.Box` を、クラスとその基底（MRO）の名前で判定する（Python の
   `isinstance` と同じ。モジュールで修飾して書いたときはクラスの `__module__` も一致すること・`py_interop::py_class_mro`）。
-  `mustbe` の誤りに出す型の名前もクラスの名前にした（以前は `unknown`）
+  `mustbe` のエラーに出す型の名前もクラスの名前にした（以前は `unknown`）
 - DxLib の実用例 `matrix_progress.ar` が型検査を通る（`state.progress()` などに型が付いた。残っていた `(pct * BAR_W) / 100`
   の `float` を `//` に直した）。README の現状表を更新
 - 単体テスト: `classes_become_declarations`・`class_bases_and_decorators`
@@ -1641,7 +1641,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
 
 - 型検査（`call_check.rs`）が外部言語のクラスのコンストラクタも型スタブの `__init__` で検査する（引数の数・型・オーバーロード・
   `*args` / `**kwargs` は既存の `check_self_type_params`）。構築できないクラス（中身の見えない cpp の構造体・`new` の無い Rust の
-  構造体）は、引数の数ではなく構築できないことだけを誤りにする。`__init__` の無いスタブは検査しない（何も分からない）
+  構造体）は、引数の数ではなく構築できないことだけをエラーにする。`__init__` の無いスタブは検査しない（何も分からない）
   - ⚠ 以前は外部言語のクラスをすべて除外していた（#27-a。当時の C# のスタブが `__init__` を引数 0 個で持っていたため。5-1 で
     公開のコンストラクタごとに書くようになっていた）
 - 各ブリッジのスタブの `__init__`: C# は公開のコンストラクタごと（5-1・既存）、Rust の構造体は `new` / 構造体リテラル（既存）、
@@ -1652,7 +1652,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
   `__init__` を落として引数なしにしていた（この検査で見つかった・`py_int_classes.ar` の `LoudCounter(1)`）
 - `cs_dll_generated.ar` の「3 引数のコンストラクタは実行時の TypeError」の確かめは、型検査が止めるようになったので負例へ移した
   （クラスの値は `function` ではないので、型を見えなくして実行時の経路を通す書き方が無い）
-- 例題: `interop/foreign_ctor_args.ar`（cpp の構造体・py-int のクラス）・`foreign_ctor_args_error.ar`（cpp・py-int・C# の誤り 5 件。
+- 例題: `interop/foreign_ctor_args.ar`（cpp の構造体・py-int のクラス）・`foreign_ctor_args_error.ar`（cpp・py-int・C# のエラー 5 件。
   基準の exe では 0 件）
 - 文書: `docs/grammar/09_imports.md`（py-int・cpp・C# のコンストラクタ）
 - ゲート（基準 `b9482f3`・制限時間つき）: `compare_outputs` の差は新しい負例 `foreign_ctor_args_error` だけ（482/483・負の対照は 483/483）・`compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（新しい負例は両方とも stdout が空で一致するので既知の差分に載せない）・`compare_wasm_frontend` 574/574・`type_obligations` 退行なし。全例題（`archived/` を除く）の静的エラーの数を基準と比べ、変わったのは `cs_dll_generated.ar`（上の移動）と `py_int_classes.ar`（上の基底の `__init__`）だけだった。`cargo test` 1195 件が通る。VSIX を作り直した
@@ -1662,7 +1662,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
 - `ar_config.json` の最上位に `"os"`（`"windows"` / `"linux"` / `"macos"`）を足した（リポジトリの設定は `"windows"`）。C の `long` と
   `wchar_t` の幅をこれで決める（`cpp_header::target`: `TargetOs` / `target_os()` / `apply_config_os`）。書いていなければ動いている
   OS（`import_fs::host_os`。CLI は Arrow を作った OS、拡張はホストの `process.platform` を新しいホスト関数 `host_platform` で
-  尋ねる）。読めない値は誤り。書いた OS が動いている OS と違えば、その OS の C のライブラリは読めないので import の誤り
+  尋ねる）。読めない値は誤り。書いた OS が動いている OS と違えば、その OS の C のライブラリは読めないので import のエラー
   （型スタブ・拡張・実行時のどれでも同じ診断）
   - ⚠ 以前は Arrow を作ったときの OS（`cfg!(windows)`）で決めていた。拡張（wasm）では常に偽で、Windows で使っても Linux の幅
     （`wchar_t*` の要素型 `int32` など）になりえた
@@ -1694,14 +1694,14 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
   ものをコミットしかねなかった
 - ⚠ 出力から作り直しの表示を消す案は採らなかった（コンパイラの出力など、どの行が出るかを決めきれない。作り直さないのが確実）
 - 文書: `CLAUDE.md`・`implementation_logs/BYTECODE_VM_PLAN.md` の script 表
-- 確かめたこと: 7-13 の前の exe（`0d50cf0`・今の exe と中継コードが違い、キャッシュを取り合う組み合わせ）で、今の exe のフラグのキャッシュから始めて `compare_outputs` の負の対照が 484/484（以前はこの形で `cpp_lib_int_widths` が差になった）。`0d50cf0` と今の exe の A/B の差は 7-13〜7-32 で足した・変えた例題 12 本だけで、作り直しの表示による差（`cpp_lib_int_widths` / `cpp_lib_struct_by_value` / `cpp_native_arg_error`）は無くなった。`compare_import_paths` も 13/13。どの実行のあとも追跡しているキャッシュは元のまま（`git status` で確かめた）。⚠ 最初の版はパスの区切りの正規表現の誤りで控えが取れず、戻すときにコミット済みのキャッシュを消した（`git checkout` で戻した）。控えが揃わなければ何も触らないようにした
+- 確かめたこと: 7-13 の前の exe（`0d50cf0`・今の exe と中継コードが違い、キャッシュを取り合う組み合わせ）で、今の exe のフラグのキャッシュから始めて `compare_outputs` の負の対照が 484/484（以前はこの形で `cpp_lib_int_widths` が差になった）。`0d50cf0` と今の exe の A/B の差は 7-13〜7-32 で足した・変えた例題 12 本だけで、作り直しの表示による差（`cpp_lib_int_widths` / `cpp_lib_struct_by_value` / `cpp_native_arg_error`）は無くなった。`compare_import_paths` も 13/13。どの実行のあとも追跡しているキャッシュは元のまま（`git status` で確かめた）。⚠ 最初の版はパスの区切りの正規表現のエラーで控えが取れず、戻すときにコミット済みのキャッシュを消した（`git checkout` で戻した）。控えが揃わなければ何も触らないようにした
 
 ### 7-33 実装（利用者の決定: `ar_config.json` にテスト用の環境の設定を加える）
 
 - `ar_config.json` に `"test"` の節を足し、テストが使うリポジトリの外の資源の場所を書く（このリポジトリの設定は
   `"dxlib_header": "examples/DxLib/DxLib.h"`・設定ファイルの場所を基準にした相対パス）。テストは
   `ar_config::require_test_resource(キー, 説明)` で引く（`cargo test` のカレントから祖先へ、最初に見つかった設定）:
-  書いていなければ `SKIPPED: …（何を書けば走るか）` を出して飛ばし、書いてあるのに無ければ panic（設定の誤りを黙って飛ばさない）
+  書いていなければ `SKIPPED: …（何を書けば走るか）` を出して飛ばし、書いてあるのに無ければ panic（設定のエラーを黙って飛ばさない）
 - `test_real_dxlib_header_structs` がこれを使う。⚠ 以前は git の対象外の `examples/DxLib/DxLib.h` を直接読み、DxLib の SDK の
   無い環境では `cargo test` が落ちた
 - 確かめたこと: 設定のある環境では実際のヘッダで走る（宣言 2445・構造体 61 件の照合）。設定の無いディレクトリから
@@ -1718,7 +1718,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
   - `CppBridge: unknown C type '( void', skipping function`: 引数のマクロを消す処理（`strip_parameter_macros`）が、`識別子 (…)` を
     すべてマクロの呼び出しとみなしていて、`void (* cb )( void )` の `void (* cb )` も消していた。残った `( void )` は型として読めず、
     関数ごと捨てられた（型スタブにも実行時の名前空間にも無い。cpp の名前空間は開いているので静的に通り、実行時に
-    `AttributeError: module … has no attribute`）。callback の引数の並びに `*` がある宣言（`void (* cb )( void *Data )`）だけは、
+    `AttributeError: module … has no attribute`）。callback の引数の配列に `*` がある宣言（`void (* cb )( void *Data )`）だけは、
     残った `( void *Data )` を関数ポインタと判定する処理が偶然拾っていた（名前は `_pN`）
   - DxLib（`DxLib.h` と cpp-lib で取り込む `DxFunctionWin.h`）の関数ポインタの引数を持つ関数 14 個のうち、捨てられていたのは
     `SetRestoreShredPoint`・`SetRestoreGraphCallback`・`SetWindowMenu` の 3 個（callback の引数が `( void )`・`( WORD ID )`）
@@ -1727,12 +1727,12 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
     25）。`HWND`・`HBITMAP`・`HICON`・`HMODULE`・`DxLib` は型名と名前空間で、ヘッダの解析が関数名を読み違えていたのではない
     （`dx.HWND` が名前空間に無いことも確かめた）
 - `strip_parameter_macros` が関数ポインタ・参照の宣言子を残す（`is_declarator_group`）: 括弧の中が `*` / `&` で始まり
-  （呼び出し規約の語 `__cdecl` / `WINAPI` が前にあってもよい）、括弧のあとに引数の並び `(` か配列の `[` が続くもの。後者の条件で
+  （呼び出し規約の語 `__cdecl` / `WINAPI` が前にあってもよい）、括弧のあとに引数の配列 `(` か配列の `[` が続くもの。後者の条件で
   SAL の注釈（`_Out_writes_to_(*pcch, …) LPWSTR p` は後ろに型が続く）を宣言子と取り違えない。関数ポインタの引数の名前は
   宣言子の中の名前（`fn_ptr_param_name`・無ければ `_pN`）。これで既存の判定（`CFnSig::unsupported_reason`）に届き、使った箇所が
-  `parameter `cb` is a function pointer (callback)` の静的エラーになる（実行時は呼ぶと理由つきの誤り・7-28 の `unavailable`）
+  `parameter `cb` is a function pointer (callback)` の静的エラーになる（実行時は呼ぶと理由つきのエラー・7-28 の `unavailable`）
 - シムの再試行は、集めた名前のうちシムに入れた関数の名前だけを外し、ログにもそれだけを出す（`failed_fn_names`）。関数の名前が
-  1 つも無いエラーは、再試行しても同じ所で落ちるのですぐに誤りにする（以前は何も外さずに最大回数まで繰り返した）
+  1 つも無いエラーは、再試行しても同じ所で落ちるのですぐにエラーにする（以前は何も外さずに最大回数まで繰り返した）
 - 中継 DLL の刻印は変わらない（未対応の関数は刻印の前に除いている）: コミット済みの `ar_ffi_probe.*` も DxLib の生成物も
   作り直されない
 - 検査用の `ffi_probe` に callback を受ける `fp_apply` / `fp_apply_compact` を足した（ライブラリを作り直した）
@@ -1846,6 +1846,6 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
 | C# `int[]` | `GCHandle.Alloc(.., Pinned)` で固定した配列 | 20 回中 0 回 |
 | C# `List<int>` | 中身 | 内部の配列 `_items`（長さ 4）と `_size`（3）。10 個足すと配列が別物になる（長さ 16） |
 | C# `string[]` | 要素 | 文字列オブジェクトへの参照（8 バイト） |
-| Rust `Vec<i32>` | 大きさと中身 | 24 バイト（ポインタ・長さ・容量。並びは Rust が定めない）。要素は 4 バイト間隔で連続 |
+| Rust `Vec<i32>` | 大きさと中身 | 24 バイト（ポインタ・長さ・容量。配列は Rust が定めない）。要素は 4 バイト間隔で連続 |
 | Rust `Vec<i32>` | 容量を超えて足す・`Vec` を動かす | バッファが別物になる・バッファは動かない |
 | Rust `&[i32]` / `String` | 大きさ | 16 バイト（ポインタ・長さ）/ 24 バイト（要素ごとにポインタ・容量・長さ） |

@@ -20,8 +20,8 @@ finally:
     cleanup()
 ```
 
-**`except E as mut e`**: Python で定義した例外（`import[py]` の CPython の物）を受けるときは `as mut e` と書きます
-（Python の物は `mut` で受ける・pandas_import_plan.md の D-3 / D-11・タスク 2-10）。書かなければ、型で分かれば静的な誤り
+**`except E as mut e`**: Python で定義した例外（`import[py]` の CPython のオブジェクト）を受けるときは `as mut e` と書きます
+（Python のオブジェクトは `mut` で受ける・pandas_import_plan.md の D-3 / D-11・タスク 2-10）。書かなければ、型で分かれば静的なエラー
 （`except m.Err as e`）、分からなければ束縛するときに実行時の `TypeError`（`except ValueError as e` が Python で定義した
 `ValueError` の派生を捕まえたとき。文言に元の例外を含める）。Arrow の例外・Python の組み込みの例外（同じ名前の Arrow の
 例外になる・2-1）は今までどおり `as e` で受けられます。
@@ -49,7 +49,7 @@ except m.Err:        # モジュールを通した名前（import m）・Python 
 - 例外のクラスがそのクラスか、その子孫なら捕まる（親で捕まえると子も捕まる・下の階層の表）。
 - `Error` を実装しただけの利用者の例外（`class MyErr(Error)`）は `Exception` / `BaseException` の派生として扱う。
 - モジュールを通した名前（`except m.Err:`）は `x is m.Err` と同じ照合です（`import[py]` のクラスの派生も当たる）。
-- `except Error` は静的な誤り（`except Exception` を書く）。知らない名前の `except` も静的な誤り（腕が永久に死ぬ）。
+- `except Error` は静的なエラー（`except Exception` を書く）。知らない名前の `except` も静的なエラー（アームが永久に死ぬ）。
 
 ---
 
@@ -60,7 +60,7 @@ raise ValueError("invalid input")  # 例外を送出
 raise                               # 現在の例外を再送出 (bare raise)
 ```
 
-- `raise 式` の式は例外のインスタンスでなければなりません（型で分かれば静的な誤り `InvalidRaiseType`）。
+- `raise 式` の式は例外のインスタンスでなければなりません（型で分かれば静的なエラー `InvalidRaiseType`）。
   `Error` 型の値（`let e: Error`・`Result[T, Error]` の `if r.is_ERR():` の中の `r`）も送出できます（中身は `Error` を実装したクラスのインスタンス）。
 - 式の無い `raise` は、**今処理している例外**（いちばん内側の `except` の本体・`finally` の中の例外）を送出し直します。
   `except` の中で別の例外を捕まえても、その処理が終われば元に戻ります（CPython と同じ）。処理している例外が無ければ `RuntimeError`。
@@ -90,8 +90,8 @@ BaseException
       ├── StopIteration ── EndOfIteration  ← Arrow 独自（尽きたイテレータの `next()`・`for` が内部で受ける）
       ├── TypeError ── FfiTypeError  ← Arrow 独自（外部言語の関数が型スタブの宣言と食い違う値を返した）
       ├── ForeignError               ← Arrow 独自（外部言語の側で投げられた例外）
-      ├── AsyncError                 ← Arrow 独自（`AsyncManager(raise_immediately=True)` のタスクの誤り・10）
-      ├── AccessError                ← Arrow 独自（private / protected の違反。今は実行時に投げる所が無い: 書いた違反は静的な誤り、`getattr` などは `AttributeError`）
+      ├── AsyncError                 ← Arrow 独自（`AsyncManager(raise_immediately=True)` のタスクのエラー・10）
+      ├── AccessError                ← Arrow 独自（private / protected の違反。今は実行時に投げる所が無い: 書いた違反は静的なエラー、`getattr` などは `AttributeError`）
       └── BOFError                   ← Arrow 独自（ファイルを逆向きに読んで先頭に着いた）
 ```
 

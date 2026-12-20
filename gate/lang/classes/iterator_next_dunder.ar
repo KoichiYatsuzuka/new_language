@@ -3,12 +3,12 @@
 # ⚠ 以前は `for x in It(..)` が `AttributeError: 'It' has no method 'next'`（VM が `__iter__` の結果の `next()` を探した）、
 #   コンパイル済みのコードでは `TypeError: iterator protocol returned 'object', not a generator` だった。
 #   今は CPython と同じく、取り出すたびに `__next__()` を呼び、`StopIteration` で尽きる。
-#   正常系だけ（静的な誤りは足していない・要素の型はまだ静的に決まらない）。
+#   正常系だけ（静的なエラーは足していない・要素の型はまだ静的に決まらない）。
 
 from ...lib.check import check_eq
 
 # ⚠ `__iter__` は `mut self` で書く。`fn __iter__(self)` の `return self` はコピーを返す（Arrow は `let` の値を写す）ので、
-#   同じ変数を 2 度回すと 2 度目も最初から回る（CPython は同じ物を返すので、2 度目は続きから）。
+#   同じ変数を 2 度回すと 2 度目も最初から回る（CPython は同じオブジェクトを返すので、2 度目は続きから）。
 class It:
     mut i: int
     let stop: int
@@ -57,7 +57,7 @@ for x in it:
 check_eq(first, [1, 2], "break leaves the iterator where it was")
 check_eq(rest, [3], "the second loop continues from there")
 
-# `StopIteration` でない誤りはそのまま上がる
+# `StopIteration` でないエラーはそのまま上がる
 mut seen: list[int] = []
 mut msg = ""
 try:

@@ -1,4 +1,4 @@
-# number_builtins.ar — 数の変換・len・f-string などの組み込みを VM が番号で呼んでも、結果・誤り・同名の束縛が変わらない
+# number_builtins.ar — 数の変換・len・f-string などの組み込みを VM が番号で呼んでも、結果・エラー・同名の束縛が変わらない
 # （speed_plan.md 2-13）。コンパイル済みコードは gate/ffi/native_number_builtins.ar が同じ値を確かめる。
 from ...lib.check import check_eq
 

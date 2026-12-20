@@ -3,7 +3,7 @@
 
 
 class Grid:
-    """受け取った添字を repr で返す（numpy の配列・pandas の loc と同じく、添字の形は受け手が決める）。"""
+    """受け取った添字を repr で返す（numpy の配列・pandas の loc と同じく、添字の形はレシーバが決める）。"""
 
     def __init__(self):
         self.stored: list[str] = []

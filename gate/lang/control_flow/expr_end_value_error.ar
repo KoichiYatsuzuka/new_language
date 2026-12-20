@@ -2,7 +2,7 @@
 #
 # 対になる正常系: expr_end_value.ar
 #
-# 値を渡さずに終わると式の値は None になり、注釈の型（None を受けない）と食い違う。直すには全部の道で `block_return` するか、
+# 値を渡さずに終わると式の値は None になり、注釈の型（None を受けない）と食い違う。直すには全部の経路で `block_return` するか、
 # 注釈を `->Option[T]` にする。⚠ 最後に書いた式（`else: 0`）は値ではない（Python と同じく捨てられる）。
 
 enum Color:

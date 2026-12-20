@@ -1,8 +1,8 @@
-# let_self_block_native.ar — `let self` のメソッドへ受け手のブロックを渡す形（object_memory_plan.md 3-1 の ⅴ の ④）
+# let_self_block_native.ar — `let self` のメソッドへレシーバのブロックを渡す形（object_memory_plan.md 3-1 の ⅴ の ④）
 #
-# コンパイル済みコードは、`mut` の受け手を `let self` のメソッドへ渡すとき、写さなかったときだけ呼ぶ側が確かめたブロックを渡す。
+# コンパイル済みコードは、`mut` のレシーバを `let self` のメソッドへ渡すとき、写さなかったときだけ呼ぶ側が確かめたブロックを渡す。
 # 次の場合も VM と同じ値になること:
-#   - 読むだけのメソッド（同じハンドル・ブロックを渡す）をループ変数とローカル変数の受け手で呼ぶ
+#   - 読むだけのメソッド（同じハンドル・ブロックを渡す）をループ変数とローカル変数のレシーバで呼ぶ
 #   - self を外へ出すメソッド（コピーを渡す）: 返った値は後の書き換えで変わらない
 #   - 書き換え（`mut self`）の後に読む
 #   - 同じインスタンスを `let self` と `mut` の引数で受け、呼ばれた側が書き換える（self は写しなので変わらない）
@@ -15,7 +15,7 @@ import test_modules.let_self_block_native_module as m
 
 mut items = [m.Item("a", 1, [1.0]), m.Item("b", 2, [])]
 
-# ① 読むだけのメソッドをループ変数の受け手で
+# ① 読むだけのメソッドをループ変数のレシーバで
 check_eq(m.labels(items), ["a#2:3.5", "b#3:3.5"], "read-only let self methods on loop variables")
 
 # ② self を外へ出すメソッド（コピー）: 返った値は後の書き換えで変わらない
@@ -23,7 +23,7 @@ let snaps = m.snapshots(items)
 check_eq([snaps[0].label(), snaps[1].label(), items[0].label(), items[1].label()], ["a#2", "b#3", "a#3", "b#4"], "copies passed to let self")
 check_eq([len(snaps[0].xs), len(items[0].xs)], [2, 3], "copied lists stay apart")
 
-# ③ ローカル変数の受け手
+# ③ ローカル変数のレシーバ
 check_eq(m.local_receiver("z"), "z#1|z#2/2|z#2|z#3", "a local receiver")
 
 # ④ 同じインスタンスを let self と mut の引数で受ける

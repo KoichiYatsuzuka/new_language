@@ -1,4 +1,4 @@
-# native_nested_ref_stores_module.ar — 入れ子の受け手 `a.b.f = v` の `str` のリテラルと子のインスタンスの格納を、`a.b` を積まずに、
+# native_nested_ref_stores_module.ar — 入れ子のレシーバ `a.b.f = v` の `str` のリテラルと子のインスタンスの格納を、`a.b` を積まずに、
 # 親のスロットから読んだ子のブロックへポインタで書く（object_memory_plan.md 3-24 の ⅺ）。
 class Tag:
     mut k: int
@@ -38,7 +38,7 @@ fn fill(mut o: Outer, let t: Tag, let rounds: int) -> list[Any]:
     out.append(t.k)
     return out
 
-# 3 段の受け手（親が属性）
+# 3 段のレシーバ（親が属性）
 fn deep(mut d: Deep, let s_rounds: int) -> list[Any]:
     let t = Tag(3)
     mut i = 0
@@ -49,7 +49,7 @@ fn deep(mut d: Deep, let s_rounds: int) -> list[Any]:
     d.o.inner.tag.k = 4
     return [d.o.inner.s, d.o.inner.tag.k, t.k]
 
-# 作ったローカルの受け手
+# 作ったローカルのレシーバ
 fn local(let n: int) -> list[Any]:
     mut o = Outer(Inner("a", "f", Tag(0), 0))
     let t = Tag(n)
@@ -57,7 +57,7 @@ fn local(let n: int) -> list[Any]:
     o.inner.tag = t
     return [o.inner.s, o.inner.tag.k, o.inner.fixed]
 
-# 受け手の子を差し替えた後の書き込み（書くのは差し替えた後の子）
+# レシーバの子を差し替えた後の書き込み（書くのは差し替えた後の子）
 fn swapped() -> list[Any]:
     mut o = Outer(Inner("a", "f", Tag(0), 0))
     let old = o.inner

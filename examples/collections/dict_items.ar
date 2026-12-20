@@ -36,7 +36,7 @@ mut empty: dict[str, int] = {}
 print(empty.items())
 # []
 
-# ── ⑤ keys() / values() と同じ並び ──────────────────────────────────────
+# ── ⑤ keys() / values() と同じ順序 ──────────────────────────────────────
 print(d.keys())
 print(d.values())
 # ['a', 'b', 'c']

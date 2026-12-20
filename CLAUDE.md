@@ -77,10 +77,10 @@ python -m impl_python examples/basics/control_flow.ar
 |---|---|---|
 | **`gates_every_time.ps1`** | **「毎回」のゲートの入口**: `test_build_gate` → `gate/` の `.arc` を作る（`compile_arcs`・`-SkipArcs` で飛ばす）→ `gate/` のテストを 1 回だけ走らせる（並列・約 30 秒）→ 判定（下の `gate_expect` / `force_gate` / `gate_kinds` と同じ）。1 つでも落ちたら exit 1。最後の行は `GATES-EVERY-TIME: OK` | **毎回**（言語を変えたら必ず） |
 | `test_build_gate.ps1` | **`cargo test`（debug）がビルドできるか**（`cargo test --no-run`）と、**評価コア**（`cargo check --no-default-features`・`target/nodefault`）がビルドできるか | **毎回**（`gates_every_time` / `scan_examples` / `force_gate` が前段で自動実行。`-SkipTestBuild` で飛ばせる） |
-| `gate_expect.ps1` | `gate/` のテストを照らす: 正常系は exit 0 で診断 0 件（結果はテストのコードの中で確かめる）、禁止の形（`_error`）は**期待した行で期待した段階・種類の誤りが出て、ほかの誤りが出ない**こと | **毎回**（`gates_every_time` に含む） |
+| `gate_expect.ps1` | `gate/` のテストを照らす: 正常系は exit 0 で診断 0 件（結果はテストのコードの中で確かめる）、禁止の形（`_error`）は**期待した行で期待した段階・種類のエラーが出て、ほかのエラーが出ない**こと | **毎回**（`gates_every_time` に含む） |
 | `scan_examples.ps1` | `gate/` の正常系が失敗しないか（タイムアウト付き）。`-Root examples` で利用者向けの例題 | **毎回**（`gates_every_time` の判定が含む） |
 | `force_gate.ps1` | VM に載らない構文が無いか（`VmForceError` 0 件）。既定は `gate/`、`-Root examples` で例題（GUI を含む） | **毎回**（`gates_every_time` に含む） |
-| `gate_kinds.ps1` | 静的な誤りと警告の**全部の種類**（`TypeErrorKind` / `TypeWarningKind`）に、`gate/` で期待を持つテストがあるか。届かない種類は理由つきの一覧 | **毎回**（`gates_every_time` に含む）。**種類を足したら**テストを足す |
+| `gate_kinds.ps1` | 静的なエラーと警告の**全部の種類**（`TypeErrorKind` / `TypeWarningKind`）に、`gate/` で期待を持つテストがあるか。届かない種類は理由つきの一覧 | **毎回**（`gates_every_time` に含む）。**種類を足したら**テストを足す |
 | `check_examples.ps1` | 利用者向けの例題（`examples/` の 9 カテゴリ）: 正常の例題は exit 0、`_error` は exit が 0 でない | **リリースのとき**（`release.ps1` が版を上げる前に呼ぶ）。例題を直したとき |
 | `compare_python_impl.ps1` | 参照実装 `impl_python` との stdout 差分 | **凍結中**（2026-11-23・`impl_python` の更新を止めているため。理由はスクリプトの先頭） |
 | `stale_doc_refs.ps1` | コメント中の識別子が src に実在するか | **識別子を改名・削除したら必ず** |
@@ -90,9 +90,9 @@ python -m impl_python examples/basics/control_flow.ar
 | `compare_import_paths.ps1 -A <base.exe>` | import 系 13 件（`gate/ffi/`）の出力が同一か | **import / FFI** を触ったとき（全件の `compare_outputs` より先に短く回す） |
 | `dump_native_ir.ps1 -OutDir <dir>` | 生成 LLVM IR が byte-identical か | **ネイティブ codegen** を触ったとき（最強の検査） |
 | `compare_native_ir.ps1 -A <base.exe> [-BEnv K=V]` | `gate/` と `examples/` の native のモジュール**全部**で、2 つの exe の生成 IR が同じか（`AR_DUMP_LL`・clang は呼ばない・表の型の行は除く・.arc / .ars は戻す。exe のハッシュで `target/ir_dump/` に保存）。`-BEnv AR_OWNED_ADDR_TEST=1` で試験用のフラグの IR を見る（object_memory_plan.md 3-9） | **ネイティブ codegen** を触って「フラグが無ければ IR は同じ」と言うとき（`dump_native_ir` の全モジュール版） |
-| `handle_census.ps1 [-A <base.exe>] [-Functions] [-Dynamic]` | **生成コードがインタープリターのどこに頼っているか**: 一覧の全部の native のモジュールの生成 IR で、コールバックの呼び出し箇所を頼り方（Handle: アリーナのハンドル・Arena: 保存点と巻き戻し・Bridge: ポインタとハンドルの変換・Interp: インタープリターの状態・Runtime: ポインタと誤りのフラグだけ）ごとに数える（`compare_native_ir` の保存を使う・表は `llvm_codegen/cb_census.rs`。表に無いエントリは exit 1）。`-A` で基準の exe との差。`-Dynamic` は gate の `.arc` を `AR_CB_COUNT` つきで作り直し、正常系を走らせて**実行時に呼んだ回数**を数える（終わったら作り直す・`src/cb_count.rs`）（object_memory_plan.md 3-15） | **生成コードをポインタへ移す段**（D-8・3-10〜3-16）の前後。**コールバックを足したら**表にも足す |
+| `handle_census.ps1 [-A <base.exe>] [-Functions] [-Dynamic]` | **生成コードがインタープリターのどこに頼っているか**: 一覧の全部の native のモジュールの生成 IR で、コールバックの呼び出し箇所を頼り方（Handle: アリーナのハンドル・Arena: 保存点と巻き戻し・Bridge: ポインタとハンドルの変換・Interp: インタープリターの状態・Runtime: ポインタとエラーのフラグだけ）ごとに数える（`compare_native_ir` の保存を使う・表は `llvm_codegen/cb_census.rs`。表に無いエントリは exit 1）。`-A` で基準の exe との差。`-Dynamic` は gate の `.arc` を `AR_CB_COUNT` つきで作り直し、正常系を走らせて**実行時に呼んだ回数**を数える（終わったら作り直す・`src/cb_count.rs`）（object_memory_plan.md 3-15） | **生成コードをポインタへ移す段**（D-8・3-10〜3-16）の前後。**コールバックを足したら**表にも足す |
 | `check_native_ir_abi.ps1` | 例題の .arc の元を全部コンパイルし直し、生成 IR の**直接呼び出し（`@X_impl` / `@X_fast`）が定義と同じ型か**・**DLL が埋め込まれたか** | **ネイティブ codegen の呼び出し規約・適格判定**を触ったとき（型の違う直接呼び出しは clang が通し、実行時にごみを読む） |
-| `obj_census.ps1` | **生成コードの参照の数の数え違い**: feature `obj_census` つきの exe を `target/objcensus` に作り、`gate/` の正常系を VM だけ（`AR_OBJ_CENSUS_VM_ONLY=1`・`.arc` の機械語を使わない）とコンパイル済みで走らせ、終わったときに生きているオブジェクト（インスタンス・list / dict / set・文字列のボックス）の数が同じか・0 か（既知の 6 件は一覧・open_bugs.md #53）。放したブロックの確保を返さずフラグを書くので、二重の解放は止まる（`src/obj_census.rs`・object_memory_plan.md 3-8）。`-OwnedTest` は gate/ の .arc を試験用のフラグ（`AR_OWNED_ADDR_TEST=1`・持っているポインタの後始末の道・3-9）で作り直して走らせ、終わったらフラグなしで作り直す | **生成コードの参照の数・確保と解放**を触ったとき（D-8 の 3-9〜3-14 は各段で） |
+| `obj_census.ps1` | **生成コードの参照カウントの数え違い**: feature `obj_census` つきの exe を `target/objcensus` に作り、`gate/` の正常系を VM だけ（`AR_OBJ_CENSUS_VM_ONLY=1`・`.arc` の機械語を使わない）とコンパイル済みで走らせ、終わったときに生きているオブジェクト（インスタンス・list / dict / set・文字列のボックス）の数が同じか・0 か（既知の 6 件は一覧・open_bugs.md #53）。放したブロックの確保を返さずフラグを書くので、二重の解放は止まる（`src/obj_census.rs`・object_memory_plan.md 3-8）。`-OwnedTest` は gate/ の .arc を試験用のフラグ（`AR_OWNED_ADDR_TEST=1`・持っているポインタの後始末の経路・3-9）で作り直して走らせ、終わったらフラグなしで作り直す | **生成コードの参照カウント・確保と解放**を触ったとき（D-8 の 3-9〜3-14 は各段で） |
 | `compile_arcs.ps1` | コンパイル済みモジュール（`.arc`）を一覧（`gate/arc_modules.txt`・`examples/arc_modules.txt`）の `.ar` から今の exe で作る（無い・`.ar` か exe より古いものだけ。`-Force` で全部・並列）。⚠ **`.arc` は git で追跡しない**（2026-12-04・利用者の決定・`.gitignore`）。モジュールを足したら一覧にも足す | `gates_every_time` / `check_examples` が前段で自動実行。手で作るときと A/B の基準の exe で作るとき |
 | `gate_fresh_arc.ps1` | `gate/` の `.arc` を**今の exe で全部作り直して**（`compile_arcs -Force`）`gate/` 全部が通るか | **ネイティブ codegen の意味**を触ったとき（`gates_every_time` も古い `.arc` は作り直すので、ほぼ同じ。強制したいとき） |
 | `repl_session.ps1` | 対話 REPL の golden（`gate/repl/` の `.in` / `.out` の対を全部） | **REPL / 最上位実行**を触ったとき |
@@ -102,7 +102,7 @@ python -m impl_python examples/basics/control_flow.ar
 | `type_obligations.ps1` | **型義務 152 件のどれで型検査が走っているか**（`STATIC`/`RUNTIME`/`NONE`）。退行すると exit 1 | **型検査を触ったとき**（`syntax_cov` が構文、こちらが型義務の網の目） |
 | `compare_wasm_frontend.ps1` | VS Code 拡張の wasm フロントエンドが `arrow.exe` と**同じ診断**を出すか（`gate/` の全 `.ar`・import 先を含む。`-Root examples` で例題。wasm は 1 プロセスで全ファイル、exe は `AR_CHECK_ONLY=1` で実行せず結果を exe のハッシュで保存）。⚠ wasm は作らない（先に再ビルドする） | **lexer / parser / type_check / import の処理を触ったとき**（拡張だけ解釈がずれるのを防ぐ唯一の網） |
 | `compare_tm_grammar.ps1` | VS Code 拡張の **TextMate 文法**が lexer と**同じ範囲を文字列・コメント**とするか（`gate/` の全部＋`vscode-extension/test_fixtures/`。`-Root examples` で例題。前の行から文字列を持ち越す `SPILL` 0 件）と、文法のキーワード一覧が `src/lexer/keyword.rs` と一致するか。括弧の対応付けは文法の判定だけで決まる | **`arrow.tmLanguage.json` を触ったとき**と、**lexer の文字列・コメント・キーワードを触ったとき** |
-| `check_ptr_protocol.ps1` | `PtrProtocol` の C ヘッダ・C# のコピーを実際にコンパイルし、Arrow（Rust）のコピーと**同じ並び**か（大きさ・スロットの位置・flags） | **`bridge/ptr_protocol/` か `value/ptr.rs` の `PtrProtocolRaw` を触ったとき**（MSVC と dotnet が要る） |
+| `check_ptr_protocol.ps1` | `PtrProtocol` の C ヘッダ・C# のコピーを実際にコンパイルし、Arrow（Rust）のコピーと**同じレイアウト**か（大きさ・スロットの位置・flags） | **`bridge/ptr_protocol/` か `value/ptr.rs` の `PtrProtocolRaw` を触ったとき**（MSVC と dotnet が要る） |
 | `generate-codebase-map.ps1` | `codebase-map` skill のファイル木を再生成 | **ファイルを作成・移動・削除したら必ず** |
 
 ⚠ **ゲートを走らせ終えたら `./scripts/clean_build_artifacts.ps1` で古い生成ファイルを消す**（2026-12-10・利用者の決定）。
@@ -113,7 +113,7 @@ python -m impl_python examples/basics/control_flow.ar
 ⚠⚠ **ゲートが見るのは `gate/`、`examples/` ではない**（2026-11-23・[gate_speed_plan.md](implementation_logs/gate_speed_plan.md) フェーズ 5）。
 `examples/` は利用者向けの見本で、`gate/` はゲート専用のテスト（[gate/README.md](gate/README.md)）。
 - 正常系は結果を**テストのコードの中で**確かめる（`gate/lib/check.ar` の `check_eq` / `emit` + `check_output`。違えば
-  `GateCheckFailed`）。禁止の形（`_error.ar`）は行末の `# expect: <段階> <種類>` で**期待した誤りまで**照らす。
+  `GateCheckFailed`）。禁止の形（`_error.ar`）は行末の `# expect: <段階> <種類>` で**期待したエラーまで**照らす。
 - 新しい文法・新しい禁止を足したら、`examples/` の見本に加えて `gate/` にもテストを書く（`regulations.md`）。
 - `examples/` は**リリースのときだけ**確かめる（`check_examples.ps1`・exit の 0 / 非 0 だけ）。⇒ 例題が壊れても「毎回」の
   ゲートは緑のまま。例題を直したら `check_examples.ps1` を走らせる。
@@ -156,7 +156,7 @@ python -m impl_python examples/basics/control_flow.ar
 | `native_slowdown.ps1 [-B <b>]` | コンパイルすると VM より遅くなる操作を分解して測る（`examples/bench/speed_modes/slowdown*.ar`・VM / コンパイル済み / 差）。`-B` で実験用の exe の列を足す（`implementation_logs/native_slowdown_analysis.md`） |
 | `py_boundary_bench.ps1 [-A <a>] [-B <b>]` | Python（`import[py]`）との境界の単価（ns/要素・ns/呼び出し）: `=> list[T]` / `=> py_list[T]` のコピー・`py_list` の読み出し・関数の呼び出し・numpy の配列の `=> list[float]`（`scripts/py_boundary/bench.ar`）。`-B` で 2 つの exe を交互に走らせ差を出す（`pandas_import_plan.md` の 6.9） |
 | `str_append_bench.ps1 [-Exes <n=exe>,..] [-Memory]` | **文字列への書き足しを最終的な長さごとに**（10〜10 万文字・`s += "x"` / `s += str(i)` / `s = s + "x"`・途中の値を持つ形・1 回だけ足す形）、コンパイル済み・VM・CPython で測る。`-Memory` はつないだ文字列を持つときの最大のメモリ（`scripts/str_append/`・`speed_plan.md` 2-32。`ops.ar` は 100 文字までなので、長さに比例する費用が見えない） |
-| `op_slope.ps1 [-Exes <n=exe>,..] [-Python]` | **軽い VM 命令 1 つの単価**（ns とサイクル）: 軽い文を k 個並べたループの時間の傾き（`x` / `y = x` / `acc += 1.0` / `y = i + 1`・混ぜた並び）。周波数は `scripts/op_slope/ghz.rs`（依存の連鎖）で測って換算する（CPU の性能カウンタは使えない）。`-Exes` で交互に A/B、`-Python` で CPython と並べる（`call_speed_plan.md` 4-1・§3.7） |
+| `op_slope.ps1 [-Exes <n=exe>,..] [-Python]` | **軽い VM 命令 1 つの単価**（ns とサイクル）: 軽い文を k 個並べたループの時間の傾き（`x` / `y = x` / `acc += 1.0` / `y = i + 1`・混ぜた順序）。周波数は `scripts/op_slope/ghz.rs`（依存の連鎖）で測って換算する（CPU の性能カウンタは使えない）。`-Exes` で交互に A/B、`-Python` で CPython と並べる（`call_speed_plan.md` 4-1・§3.7） |
 | `annot_unresolved.ps1` | 型注釈が `Unresolved` になる**発生源の内訳**（#19 の着手前に取る） |
 | `annot_diff.ps1` | ネイティブ codegen の自前型導出と AST 注釈の一致状況 |
 

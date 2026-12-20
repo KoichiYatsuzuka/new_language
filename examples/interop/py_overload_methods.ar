@@ -3,7 +3,7 @@
 # - クラスのメソッドの `@overload` も、CPython の型の検査器と同じく最初に当てはまる形を選ぶ（`s.get("a")` は int・
 #   `s.get("a", "x")` は str）。⚠ 以前は最後の形だけが残っていた。
 # - 値のメソッド `x.f(..)` の `f` は関数の名前ではない。⚠ 以前は同じ名前の関数の表を引いたので、numpy を import すると pandas の
-#   `.mean()` が numpy の関数 `mean` として検査され、`fn upper` があると `"a".upper()` が誤りになった。
+#   `.mean()` が numpy の関数 `mean` として検査され、`fn upper` があると `"a".upper()` がエラーになった。
 # - `@overload` の形の知らない注釈（numpy の `ArrayLike`）は `Any`。
 # - `*args` の後のキーワード専用引数に位置引数を束縛しない（`a.resize(5)`）。
 #

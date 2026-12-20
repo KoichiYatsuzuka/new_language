@@ -1,6 +1,6 @@
-# native_self_copy_zero_module.ar — 写した `let self` の受け手をハンドル 0 とコピーのブロックで渡す（object_memory_plan.md 3-24 の ⅹⅵ）
-# `self` を属性の読み書きにしか使わない `let self` のメソッドへ `mut` の受け手を渡すと、生成コードはコピーをアリーナへ移さずに
-# 一時領域で持ち、ハンドル 0 とコピーのブロックを渡して、呼んだ後で放す。呼ばれる側の外れた道（`Union` のフィールドの読みなど）は、
+# native_self_copy_zero_module.ar — 写した `let self` のレシーバをハンドル 0 とコピーのブロックで渡す（object_memory_plan.md 3-24 の ⅹⅵ）
+# `self` を属性の読み書きにしか使わない `let self` のメソッドへ `mut` のレシーバを渡すと、生成コードはコピーをアリーナへ移さずに
+# 一時領域で持ち、ハンドル 0 とコピーのブロックを渡して、呼んだ後で放す。呼ばれる側の外れたときの経路（`Union` のフィールドの読みなど）は、
 # ハンドルが 0 ならブロックからハンドルを作る。写しから取り出した値（リスト・子のインスタンス）は、コピーを放した後も残ること。
 class Inner:
     mut v: int
@@ -21,7 +21,7 @@ class Box:
         other.items.append(other.n)
         return self.n * 1000 + len(self.items)
 
-    # 外れた道（`Union` のフィールドの読み）: ハンドルが 0 ならブロックからハンドルを作る
+    # 外れたときの経路（`Union` のフィールドの読み）: ハンドルが 0 ならブロックからハンドルを作る
     fn tag_after(let self, mut other: Box) -> str:
         other.tag = "s" + str(other.n)
         other.n += 1
@@ -37,7 +37,7 @@ class Box:
         other.inner.v += 10
         return self.inner
 
-    # 子のメソッドを呼ぶ（受け手はコピーの子）
+    # 子のメソッドを呼ぶ（レシーバはコピーの子）
     fn twice_after(let self, mut other: Box) -> int:
         other.inner.v += 1
         return self.inner.twice()

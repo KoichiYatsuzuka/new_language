@@ -4,7 +4,7 @@
 // CPython 3.12 の `Python/formatter_unicode.c` と同じ規則・同じ文言:
 //   format_spec ::= [[fill]align][sign]["z"]["#"]["0"][width][grouping]["." precision][type]
 // 入口は `Interpreter::format_value`（`eval/py_builtins.rs`）。インスタンスの `__format__` はそちらで呼ぶ。
-// ⚠ 解析の順序と、どの誤りを先に出すかも CPython と同じにしてある（`parse` → 型ごとの検査）。
+// ⚠ 解析の順序と、どのエラーを先に出すかも CPython と同じにしてある（`parse` → 型ごとの検査）。
 
 /// 桁区切り（`,` / `_`）。`_` は 2 / 8 / 16 進では 4 桁ごと（PEP 515）。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,7 +49,7 @@ pub(crate) struct FormatSpec {
     pub ty: Option<char>,
 }
 
-/// `spec` を解析する（CPython の `parse_internal_render_format_spec`）。`type_name` は誤りの文面に入れる型の名前。
+/// `spec` を解析する（CPython の `parse_internal_render_format_spec`）。`type_name` はエラーの文面に入れる型の名前。
 pub(crate) fn parse(spec: &str, type_name: &str, default_type: Option<char>, default_align: char) -> Result<FormatSpec, String> {
     let c: Vec<char> = spec.chars().collect();
     let end = c.len();
@@ -130,7 +130,7 @@ pub(crate) fn parse(spec: &str, type_name: &str, default_type: Option<char>, def
     Ok(FormatSpec { fill, align, sign, no_neg_0, alternate, width, grouping, precision, ty })
 }
 
-/// 幅・精度の整数。桁が無ければ `None`。`isize` に収まらなければ CPython と同じ誤り。
+/// 幅・精度の整数。桁が無ければ `None`。`isize` に収まらなければ CPython と同じエラー。
 fn read_integer(c: &[char], pos: &mut usize) -> Result<Option<usize>, String> {
     let start = *pos;
     while *pos < c.len() && c[*pos].is_ascii_digit() {
@@ -145,7 +145,7 @@ fn read_integer(c: &[char], pos: &mut usize) -> Result<Option<usize>, String> {
         .map_err(|_| "ValueError: Too many decimal digits in format string".to_string())
 }
 
-/// 誤りの文面に出す型の文字（印字できない文字は `\x..`）。
+/// エラーの文面に出す型の文字（印字できない文字は `\x..`）。
 fn show_code(t: char) -> String {
     if (t as u32) > 32 && (t as u32) < 128 { t.to_string() } else { format!("\\x{:x}", t as u32) }
 }

@@ -23,7 +23,7 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 | # | 段階 | 内容 |
 |---|---|---|
 | 0 | 前提の確認 | 作業ツリーがきれい（未コミットの変更があれば止まる）・配布先に `arrow.exe` / `arrow-<前の版>.vsix` / `ar_config.json` がある・`old/v<前の版>/` が空・タグが無いか HEAD にある |
-| 0' | 例題の確かめ | `cargo build --release` してから `scripts/check_examples.ps1`: 利用者向けの例題（`examples/` の 9 カテゴリ）のうち正常のものは exit 0、名前の末尾が `_error` / `_errors` のものは exit が 0 でないこと（どの誤りで止まるかは照らさない）。1 件でも合わなければ**版を上げる前に**止まる（元に戻すものが無い）。`examples/` は「毎回」のゲート（`gates_every_time.ps1`）の対象ではないので、ここが唯一の確かめ（gate_speed_plan.md D-16 / 5-4）。この環境でだけ落ちる例題は `-AllowExampleFailures <名前>` で許す（許したものは `ALLOWED` と出る。理由をリリースの報告に書く） |
+| 0' | 例題の確かめ | `cargo build --release` してから `scripts/check_examples.ps1`: 利用者向けの例題（`examples/` の 9 カテゴリ）のうち正常のものは exit 0、名前の末尾が `_error` / `_errors` のものは exit が 0 でないこと（どのエラーで止まるかは照らさない）。1 件でも合わなければ**版を上げる前に**止まる（元に戻すものが無い）。`examples/` は「毎回」のゲート（`gates_every_time.ps1`）の対象ではないので、ここが唯一の確かめ（gate_speed_plan.md D-16 / 5-4）。この環境でだけ落ちる例題は `-AllowExampleFailures <名前>` で許す（許したものは `ALLOWED` と出る。理由をリリースの報告に書く） |
 | 1 | 版を上げる | `scripts/release_files.py bump`: `Cargo.toml`・`crates/arrow-frontend/Cargo.toml`・`vscode-extension/package.json`・`package-lock.json`・`make-vsix.ps1`（VSIX のファイル名と manifest の `Version`）。**どこか 1 か所でも一致の数が違えば、何も書かずに止まる** |
 | 2 | リリースビルド | `cargo build --release`（`target/release/arrow.exe`）と `make-vsix.ps1`（tsc・wasm の再ビルド込み・`arrow-<版>.vsix`）。どちらも時間制限つき（`-TimeoutSec`・既定 1 時間・超えたらプロセスの木ごと kill） |
 | 3 | コミット | 版上げ・新しい VSIX・`out/` の追跡済み JS を今のブランチにコミット（古い VSIX は `git rm`）。**push しない** |

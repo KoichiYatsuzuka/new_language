@@ -1,15 +1,15 @@
 # nested_fn_capture_for_mut.ar — 入れ子の関数が `for mut` のループ変数を捕まえる（open_bugs.md #77）
 #
-# ループ変数は周ごとに新しい変数（Arrow のブロックのスコープ・利用者の決定 2026-12-18）。`for mut` の変数を捕まえた関数は、
-# その周の変数を共有する（その周の中の書き込みは互いに見える）が、次の周の変数は別。取っておいてループの後で呼ぶと、
-# 周ごとの値が返る（CPython の `[lambda: i for i in ..]` は全部最後の値になる）。
+# ループ変数は反復ごとに新しい変数（Arrow のブロックのスコープ・利用者の決定 2026-12-18）。`for mut` の変数を捕まえた関数は、
+# その反復の変数を共有する（その反復の中の書き込みは互いに見える）が、次の反復の変数は別。取っておいてループの後で呼ぶと、
+# 反復ごとの値が返る（CPython の `[lambda: i for i in ..]` は全部最後の値になる）。
 # ⚠ 以前は VM がループ変数を捕まえられず、`VmForceError` で実行できなかった。
 from ...lib.check import check_eq
 
 class V:
     mut n: int
 
-# ── 取っておいて、ループの後で呼ぶ（周ごとの値・定義の後の書き込みも見える） ──
+# ── 取っておいて、ループの後で呼ぶ（反復ごとの値・定義の後の書き込みも見える） ──
 fn keep() -> list[int]:
     mut fs: list[function[]->int] = []
     for mut i in range(3):
@@ -24,7 +24,7 @@ fn keep() -> list[int]:
 
 check_eq(keep(), [100, 101, 102], "each round keeps its own variable")
 
-# ── 関数の書き込みは、その周の本体から見える ──
+# ── 関数の書き込みは、その反復の本体から見える ──
 fn writes_back() -> list[int]:
     mut out: list[int] = []
     for mut i in [1, 2]:

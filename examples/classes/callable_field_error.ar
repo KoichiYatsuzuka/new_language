@@ -5,7 +5,7 @@
 # 期待されるエラー（静的）:
 #   StaticTypeError: 'int' is not callable
 #
-# ⚠ obj.f(x) は「属性を読んで、その値を呼ぶ」ので、値が呼べなければ値を呼ぶのと同じ誤り。
+# ⚠ obj.f(x) は「属性を読んで、その値を呼ぶ」ので、値が呼べなければ値を呼ぶのと同じエラー。
 
 class Box:
     let n: int

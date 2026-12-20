@@ -1,9 +1,9 @@
-# cpp_numeric_list_direct.ar — 数の並びの list は写さずに C へ渡す（正例・object_memory_plan.md 2-8 の ⅱ）
+# cpp_numeric_list_direct.ar — 数の配列の list は写さずに C へ渡す（正例・object_memory_plan.md 2-8 の ⅱ）
 #
 #   - `list[float]` / `list[int]` は要素を f64 / i64 の並びで持つ（D-16）。`ArPtrProtocol` の引数へは、その領域のポインタを
 #     そのまま渡す（以前は呼び出しの間だけのコピーを作り、書き込み用なら呼び出しの後で書き戻していた）
 #   - 呼び出しの間は list を借りておき、終われば返す: 呼び出しの後で `append` できる・ループで何度渡してもよい
-#   - `Value` の並びの list（`list[Any]` に int を入れたもの）は今までどおりコピーで渡す
+#   - `Value` の配列の list（`list[Any]` に int を入れたもの）は今までどおりコピーで渡す
 # ⚠ 期待値と違えば raise する。実行には gate/ffi/test_modules/ffi_probe.dll が要る（cpp_list_to_c.ar と同じ）。
 from ..lib.check import check_eq
 

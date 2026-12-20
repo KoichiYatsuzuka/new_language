@@ -10,7 +10,7 @@ def write_sample(path):
     f.writelines(["beta\n", "γάμμα\n", "delta"])
     print(n, f.tell(), f.closed, f.mode, f.name.endswith(".txt"))
     f.close()
-    f.close()  # 2 度目も誤りにしない
+    f.close()  # 2 度目もエラーにしない
     print(f.closed)
 
 

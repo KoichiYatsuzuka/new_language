@@ -4,7 +4,7 @@
 # （int と float は暗黙に変換しない・D-5）。
 # ⚠ 各行がそれぞれ 1 つの静的エラーになる（型検査は最後まで走って全部報告する）。
 # 実行には cargo が要る（rs_crates/ffi_probe_rs）。対になる正例: rs_collections.ar
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/rs_slice_arg_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/rs_slice_arg_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[rs] ffi_probe_rs as fp

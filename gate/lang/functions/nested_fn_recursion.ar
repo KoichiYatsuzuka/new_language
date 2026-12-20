@@ -6,7 +6,7 @@
 # 1 つの組になり、組の中では互いの名前を呼べる（相互再帰）。前方宣言は要らない。
 # ⚠ 組の外の名前は今までどおり、定義した時点で束縛済みでなければならない（後で束縛する外側のローカルは捕まえられない）。
 # ⚠ 以前は自己再帰が `TypeError: 'NoneType' object is not callable`（定義した時点の自分の枠を写していた）、
-#   相互再帰は静的な誤りだった。
+#   相互再帰は静的なエラーだった。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/nested_fn_recursion.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output

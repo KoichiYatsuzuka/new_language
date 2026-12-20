@@ -1,5 +1,5 @@
 # native_py_declared_reads.ar — コンパイル済みコードも Python から読む値を宣言の型と照合する（open_bugs.md の #21）
-# VM 側は py_declared_reads.ar。数として直接読む道（宣言は `int`）を使わず、ボックスのまま読んで照合する（field 127）。
+# VM 側は py_declared_reads.ar。数として直接読む経路（宣言は `int`）を使わず、ボックスのまま読んで照合する（field 127）。
 import test_modules.native_py_declared_reads_module as m
 from ..lib.check import check, check_eq
 

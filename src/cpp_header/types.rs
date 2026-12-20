@@ -203,7 +203,7 @@ pub struct CFnSig {
     /// **読めた**引数が末尾に続く部分だけを数える（ffi_value_exchange_plan.md 7-13）。既定値が読めない引数（マクロ名・式）は
     /// 省略できない。
     pub n_required: usize,
-    /// 引数ごとの既定値（`params` と同じ並び。`n_required` より前は `None`）。省略した引数にはこの値を入れる
+    /// 引数ごとの既定値（`params` と同じ順序。`n_required` より前は `None`）。省略した引数にはこの値を入れる
     /// （型スタブの既定値・実行時の `NativeFnRef::omitted_arg`）。空なら既定値なし（テストの手組み）。
     /// ⚠ 以前は既定値を読まず、省略した引数を一律に `None`（0 / NULL）で埋めていた（`DEFAULTPARAM( = -1 )` も 0 になり、
     ///   7-12 以降は数値の引数が TypeError になった）。型スタブは既定値を持たず、省略そのものが静的エラーだった。

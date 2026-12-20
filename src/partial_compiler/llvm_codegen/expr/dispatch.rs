@@ -1,7 +1,7 @@
-// llvm_codegen/expr/dispatch.rs — trait 型の受け手のメソッドと、クラスの演算子のメソッドの直接呼び出し（speed_plan.md 2-16）。
+// llvm_codegen/expr/dispatch.rs — trait 型のレシーバのメソッドと、クラスの演算子のメソッドの直接呼び出し（speed_plan.md 2-16）。
 //
 // どちらも今までは、名前によるコールバック（`ar_call_method_ic`）・演算のコールバック（`ar_binop` → 演算子のメソッドを名前で引く）を
-// 通っていた。呼び先の候補がこのモジュールの中に分かるときは、受け手のクラスを確かめて（`CB_METHOD_GUARD`）`_impl` を直接呼ぶ。
+// 通っていた。呼び先の候補がこのモジュールの中に分かるときは、レシーバのクラスを確かめて（`CB_METHOD_GUARD`）`_impl` を直接呼ぶ。
 // 確かめが外れたら今までのコールバックなので、意味は変わらない（静的な型はヒント）。
 
 use super::*;
@@ -158,12 +158,12 @@ struct OperatorCallee {
     sym: String,
     /// `!=` を `__eq__` の反対で答える。
     negate: bool,
-    /// 右の値の反対側のメソッド（`2 * v` の `v.__rmul__(2)`・3-24 の ⅹⅸ）。受け手は右、引数は左
+    /// 右の値の反対側のメソッド（`2 * v` の `v.__rmul__(2)`・3-24 の ⅹⅸ）。レシーバは右、引数は左
     reflected: bool,
 }
 
 impl<'a> GenCtx<'a> {
-    /// trait 型の受け手のメソッド `attr` の候補（このモジュールのクラスのうち、同じ戻り値の種類でコンパイルしてあるもの）。
+    /// trait 型のレシーバのメソッド `attr` の候補（このモジュールのクラスのうち、同じ戻り値の種類でコンパイルしてあるもの）。
     /// 多すぎる・1 つも無い・戻り値の種類が割れるなら空。
     fn trait_candidates(&self, object: &Expr, attr: &str, n_args: usize) -> Vec<(String, String)> {
         use crate::type_check::InferredType;
@@ -186,8 +186,8 @@ impl<'a> GenCtx<'a> {
         out
     }
 
-    /// trait 型の受け手の `object.attr(args)`。候補のクラスを順に確かめて直接呼び、どれでもなければ名前で呼ぶ。候補が無ければ何も
-    /// 出さずに `None`。受け手と引数は 1 回だけ評価する（順は今までの呼び出しと同じ: 引数 → 受け手）。
+    /// trait 型のレシーバの `object.attr(args)`。候補のクラスを順に確かめて直接呼び、どれでもなければ名前で呼ぶ。候補が無ければ何も
+    /// 出さずに `None`。レシーバと引数は 1 回だけ評価する（順は今までの呼び出しと同じ: 引数 → レシーバ）。
     pub(super) fn emit_trait_method_call(&mut self, func: &Expr, args: &[CallArg], site: CallSite<'_>) -> Option<(String, Ty)> {
         let Expr::Attr { object, attr, .. } = func else { return None };
         if args.iter().any(|a| !matches!(a, CallArg::Positional(_))) {
@@ -240,11 +240,11 @@ impl<'a> GenCtx<'a> {
         let callee = self.operator_callee(op, left, right)?;
         let OperatorCallee { class, key, sym, negate, reflected } = callee;
         let ret = self.fn_sigs[&sym].ret;
-        // 評価の順は左 → 右（受け手がどちらでも）
+        // 評価の順は左 → 右（レシーバがどちらでも）
         let (lv, lt) = self.gen_expr(left);
         let lh = (!reflected).then(|| self.to_handle(&lv, lt));
         let (rv, rt) = self.gen_expr(right);
-        // 受け手と引数（反対側のメソッドは右が受け手）
+        // レシーバと引数（反対側のメソッドは右がレシーバ）
         let (recv, recv_h, recv_t, arg, arg_v) = match &lh {
             Some(lh) => (left, lh.clone(), lt, right, (rv.clone(), rt)),
             None => (right, self.to_handle(&rv, rt), rt, left, (lv.clone(), lt)),
@@ -288,7 +288,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_join);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = load {t}, ptr {slot}"));
-        // どちらの道も作りたての値（`CB_BINOP` の結果は新しいスロット）
+        // どちらの経路も作りたての値（`CB_BINOP` の結果は新しいスロット）
         if ret == Ty::Handle && self.fresh_fns.contains(&sym) {
             self.fresh_regs.insert(r.clone());
         }
@@ -334,7 +334,7 @@ impl<'a> GenCtx<'a> {
         Some(self.emit_eq_enum_member(&lh, args, matches!(op, BinOp::NotEq)))
     }
 
-    /// 評価済みの値 `h` と enum のメンバーの比較（`match` の腕）。
+    /// 評価済みの値 `h` と enum のメンバーの比較（`match` のアーム）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_handle_enum_eq(&mut self, h: &str, member: &Expr) -> Option<String> {
         let Expr::Attr { object, attr, .. } = member else { return None };
         let args = self.enum_member_args(object, attr)?;
@@ -349,7 +349,7 @@ impl<'a> GenCtx<'a> {
         c
     }
 
-    /// フラグを付けた演算（`own_key` が `owned_build_for` にある）で、受け手のクラスが確かで、メソッドが持っているポインタで返すなら、`_own` を呼んで
+    /// フラグを付けた演算（`own_key` が `owned_build_for` にある）で、レシーバのクラスが確かで、メソッドが持っているポインタで返すなら、`_own` を呼んで
     /// 生成の形（`owned_built`）で返す（3-24 の ⅹⅹⅳ・`x.m(..)` の [`Self::gen_call`] と同じ）。ほかは何も出さずに `None`。
     #[allow(clippy::too_many_arguments)]
     fn emit_own_operator(
@@ -439,7 +439,7 @@ impl<'a> GenCtx<'a> {
             sym = method_symbol(&class, key);
         }
         let ret = self.dispatch.operators.get(&sym)?;
-        // 比較は `bool` を返すメソッドだけ（型検査は `==` を常に `bool` と推論するので、ほかの型を返すものは今までの道で受ける）
+        // 比較は `bool` を返すメソッドだけ（型検査は `==` を常に `bool` と推論するので、ほかの型を返すものは従来の経路で受ける）
         let compares = matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq);
         if !self.direct_callee(&sym, 1, true) || (compares && ret != "bool") {
             return None;
@@ -555,11 +555,11 @@ impl<'a> GenCtx<'a> {
         self.dispatch.declared.contains(&method_symbol(name, "__init__"))
     }
 
-    /// 演算子のメソッドを直接呼ぶ前の受け手 `h`（式 `recv`）の確かめ（3-24 の ⅹⅸ）。メソッドの呼び出しと同じく、`self` と型注釈の付いた
-    /// 仮引数（[`Self::receiver_class`] の `guarded` が偽）は確かめずに `None`（型検査が呼び出しで確かめる・外れた道も出さない）。
-    /// ほかは [`Self::emit_method_guard`]（受け手のブロックを覚えていればブロックのバイト 8〜15 で確かめ、外れたら `CB_METHOD_GUARD`）で分岐して当たりのブロックに
-    /// 入り、外れのブロックの名前と、当たりの道で呼ばれる側へ渡す受け手のブロック（空でありうる）を返す。
-    /// ⚠ 以前は演算子だけ、どの受け手でも毎回 `CB_METHOD_GUARD` を呼んでいた。
+    /// 演算子のメソッドを直接呼ぶ前のレシーバ `h`（式 `recv`）の確かめ（3-24 の ⅹⅸ）。メソッドの呼び出しと同じく、`self` と型注釈の付いた
+    /// 仮引数（[`Self::receiver_class`] の `guarded` が偽）は確かめずに `None`（型検査が呼び出しで確かめる・外れたときの経路も出さない）。
+    /// ほかは [`Self::emit_method_guard`]（レシーバのブロックを覚えていればブロックのバイト 8〜15 で確かめ、外れたら `CB_METHOD_GUARD`）で分岐して当たりのブロックに
+    /// 入り、外れのブロックの名前と、当たりの経路で呼ばれる側へ渡すレシーバのブロック（空でありうる）を返す。
+    /// ⚠ 以前は演算子だけ、どのレシーバでも毎回 `CB_METHOD_GUARD` を呼んでいた。
     fn emit_operator_guard(&mut self, recv: &Expr, sym: &str, class: &str, h: &str) -> Option<(String, Option<String>)> {
         if self.receiver_class(recv).is_some_and(|r| !r.guarded) {
             return None;
@@ -570,7 +570,7 @@ impl<'a> GenCtx<'a> {
         Some((b_miss, blk))
     }
 
-    /// 受け手 `h` のクラスがこのモジュールの `class` かを確かめて分岐する。当たりのブロックに入り、外れのブロックの名前を返す。
+    /// レシーバ `h` のクラスがこのモジュールの `class` かを確かめて分岐する。当たりのブロックに入り、外れのブロックの名前を返す。
     fn emit_class_guard(&mut self, h: &str, class: &str, need_mut: bool) -> String {
         let cell = self.ic_cell();
         let cptr = self.str_const(class.as_bytes());

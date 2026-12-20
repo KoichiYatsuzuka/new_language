@@ -46,10 +46,10 @@ check_eq(message(b3), "division by zero", "typed int /")
 check_eq(message(b4), "float floor division by zero", "typed float //")
 check_eq(message(b5), "float modulo", "typed float %")
 
-# float / 0.0 は誤りでない（VM と同じ）
+# float / 0.0 はエラーでない（VM と同じ）
 check_eq(str(m.fdiv(1.5, 0.0)), "inf", "float / 0.0")
 
-# 誤りの後の文は走らない
+# エラーの後の文は走らない
 mut w = m.Box(0, 1.0)
 fn c1() -> Any:
     return m.outer(w)
@@ -63,7 +63,7 @@ fn c2() -> Any:
 check_eq(message(c2), "modulo by zero", "in a loop")
 mut s3 = m.Box(3, 0.0)
 check_eq(m.sum_mod(s3, 10), 9, "in a loop, divisor 3")
-# 誤りの後の呼び出しは普通に動く（誤りが残らない）
+# エラーの後の呼び出しは普通に動く（エラーが残らない）
 check_eq(m.idiv(7, 2), 3, "after an error")
 
 # 0 でない割る数: VM と同じ（床・符号）

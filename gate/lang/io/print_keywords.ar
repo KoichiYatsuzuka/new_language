@@ -1,6 +1,6 @@
 # print_keywords.ar — print の sep= / end= / flush=（python_builtins_plan.md のタスク 5-1）
 #
-# 対になる誤りの例: print_keywords_error.ar
+# 対になるエラーの例: print_keywords_error.ar
 #
 # CPython と同じ: sep は値の間（既定は空白 1 つ）、end は最後（既定は改行）。どちらも None なら既定。
 # flush=True は標準出力をその場で流す。

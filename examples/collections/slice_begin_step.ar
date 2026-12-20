@@ -1,7 +1,7 @@
 # begin と step だけのスライス `xs[1::2]`（end を省略した形）
 #
 # `::` は字句解析で 1 つの字句になる。式の後ろの `::` をトレイトの指定（`obj::Trait.attr`）と読んでいたので、
-# `xs[1::2]` / `xs[i::2]` が `expected identifier` の構文の誤りだった（pandas_import_plan.md の 2-3 で見つけた）。
+# `xs[1::2]` / `xs[i::2]` が `expected identifier` の構文のエラーだった（pandas_import_plan.md の 2-3 で見つけた）。
 # 今は `::` の後ろに名前と `.` が続くときだけトレイトの指定（`p::Scored.score`）と読む。
 
 fn check(label: str, ok: bool) -> None:

@@ -4,7 +4,7 @@ use super::*;
 use crate::interpreter::{SetData, SetRef, SliceValue, TupleData, Value};
 use crate::shared_text::SharedText;
 
-/// 複製は中身を写さず参照の数を足し、最後の参照で捨てる。
+/// 複製は中身を写さず参照カウントを足し、最後の参照で捨てる。
 #[test]
 fn clone_shares_and_counts() {
     let t = ShRc::new(TupleData::new(vec![Value::Int(1), Value::str("a")]));
@@ -93,7 +93,7 @@ fn a_shared_tuple_counts_atomically_across_threads() {
     let t = ShRc::new(TupleData::new(vec![Value::Int(1), Value::str("x")]));
     Value::Tuple(t.clone()).mark_shared();
     struct SendPtr(*const ShRc<TupleData>);
-    // SAFETY: フラグを立てたタプルの参照の数は原子的に数える（このテストが確かめること）。`t` は join まで生きている
+    // SAFETY: フラグを立てたタプルの参照カウントは原子的に数える（このテストが確かめること）。`t` は join まで生きている
     unsafe impl Send for SendPtr {}
     let handles: Vec<_> = (0..4)
         .map(|_| {

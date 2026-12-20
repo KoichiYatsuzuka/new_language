@@ -38,7 +38,7 @@ pub struct NativeCallCache(
     /// （gen/native/static/class_method でない）」と解決されたときクラスの鍵を焼き込む
     /// （`AttrCache` のパッキングを流用、slot/access は未使用）。以後の同じクラス
     /// は gen_methods/native/static/class_method 判定を跳ばして直接ディスパッチする。
-    /// `mut self` のメソッドも載せ、当たりの道が受け手の可変性を見る（不変なら遅い道が誤りを出す・speed_plan.md 3-1）。
+    /// `mut self` のメソッドも載せ、当たりの経路がレシーバの可変性を見る（不変なら低速パスがエラーを出す・speed_plan.md 3-1）。
     /// `Cell<u64>` なので Send 安全。
     pub AttrCache,
 );
@@ -241,24 +241,24 @@ impl ConstCell {
     }
 }
 
-/// `list` の要素の並びの種類（object_memory_plan.md D-16・2-4 の ②）。`list[float]` は `f64` の並び、`list[int]` は `i64` の
-/// 並び、要素の型がクラス・trait などの `list` はインスタンスのブロックのポインタの並び（D-5・3-1 の ⅲ）、ほかは `Value` の並び。
+/// `list` の要素の配列の種類（object_memory_plan.md D-16・2-4 の ②）。`list[float]` は `f64` の配列、`list[int]` は `i64` の
+/// 配列、要素の型がクラス・trait などの `list` はインスタンスのブロックのポインタの配列（D-5・3-1 の ⅲ）、ほかは `Value` の配列。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum ListElemKind {
-    /// どの値も入る並び（要素の型が数でない・決まらない）
+    /// どの値も入る配列（要素の型が数でない・決まらない）
     #[default]
     Val = 0,
-    /// `f64` の並び（`list[float]`）
+    /// `f64` の配列（`list[float]`）
     F64 = 1,
-    /// `i64` の並び（`list[int]`）
+    /// `i64` の配列（`list[int]`）
     I64 = 2,
-    /// インスタンスのブロックのポインタの並び（`list[クラス]`・`list[trait]` など。インスタンスでない値を入れると `Value` の並びに広がる）
+    /// インスタンスのブロックのポインタの配列（`list[クラス]`・`list[trait]` など。インスタンスでない値を入れると `Value` の配列に広がる）
     Obj = 3,
 }
 
 impl ListElemKind {
-    /// `u8` から（VM の命令の被演算子）。知らない数は `Val`（並びの種類は意味を変えないので、遅い側へ倒す）。
+    /// `u8` から（VM の命令の被演算子）。知らない数は `Val`（配列の種類は意味を変えないので、遅い側へ倒す）。
     pub fn from_u8(n: u8) -> Self {
         match n {
             1 => Self::F64,
@@ -269,11 +269,11 @@ impl ListElemKind {
     }
 }
 
-/// リストのリテラル・内包が作る `list` の並びの種類の領域（2-4 の ②）。型検査が、作る値の静的な型（`list[float]` など）から書き、
+/// リストのリテラル・内包が作る `list` の配列の種類の領域（2-4 の ②）。型検査が、作る値の静的な型（`list[float]` など）から書き、
 /// VM のコンパイラとツリーウォークが、作るときの並びをこれで決める。
 ///
-/// ⚠ [`ConstCell`] と同じ理由でノード自身に持つ。⚠ 書かれていなければ `Val`（型検査を通らない合成した AST）。並びの種類は値の
-///   意味を変えない（入らない値を入れると並びが `Value` に広がる・`ListData`）ので、ここが外れても遅いだけで結果は同じ。
+/// ⚠ [`ConstCell`] と同じ理由でノード自身に持つ。⚠ 書かれていなければ `Val`（型検査を通らない合成した AST）。配列の種類は値の
+///   意味を変えない（入らない値を入れると配列が `Value` に広がる・`ListData`）ので、ここが外れても遅いだけで結果は同じ。
 #[derive(Debug, Default, Clone)]
 pub struct ElemKindCell(std::cell::Cell<ListElemKind>);
 
@@ -349,7 +349,7 @@ impl std::fmt::Debug for SlotCache {
 /// （0=Public / 1=Private / 2=Protected）、bit 0〜20 = slot インデックス（[`Self::IDX_BITS`] bit）。
 /// 1 つの `u64` に詰めるのは、ネイティブの生成コードが DLL の中の `AtomicU64` に同じ形で持ち、スレッドから読むため
 /// （16 バイトに分けると、別のクラスの鍵と slot を組み合わせて読みうる）。
-/// ⚠ 鍵が 0 か [`Self::KEY_BITS`] bit に収まらない（型記述子のポインタが 2^47 以上）か、slot が収まらなければ**埋めない**（毎回遅い道で
+/// ⚠ 鍵が 0 か [`Self::KEY_BITS`] bit に収まらない（型記述子のポインタが 2^47 以上）か、slot が収まらなければ**埋めない**（毎回低速パスで
 ///   正しく引く）。収まらない鍵は、詰めた値の鍵の部分（`KEY_BITS` bit）とどれも一致しないので、照合でも当たらない。
 /// `Clone` は空キャッシュを返す（AST コピーごとに再解決）。
 #[derive(Default)]
@@ -569,7 +569,7 @@ impl Param {
     ///
     /// `true` のとき Arrow の `mut` パラメータとして扱われ、型チェッカーの
     /// `CallMutParamWithImmutableArg` 検査（Arrow ネイティブ関数と同一規則）が
-    /// 「不変（`let`）変数を書き込み参照へ渡す」誤りを全ブリッジで一様に
+    /// 「不変（`let`）変数を書き込み参照へ渡す」エラーを全ブリッジで一様に
     /// 静的検出する（.claude/skills/c-abi-interop/SKILL.md P5 参照）。
     pub fn bridge(name: impl Into<String>, type_ann: Option<String>, writable_ref: bool) -> Param {
         Param {
@@ -790,7 +790,7 @@ pub enum Expr {
     /// 以前は `Ident` / `LocalRef` / `GlobalRef` の 3 変種に分かれていたが、
     /// 「1 つの概念（識別子参照）に 3 変種」は各パスに同じ 3 アームを書かせるだけだったので
     /// 1 変種＋解決フィールドへ統合した。
-    /// `span` は**名前のトークンの位置**（diagnostic_position_plan.md の 1-1）。型検査の誤りが原因の名前を
+    /// `span` は**名前のトークンの位置**（diagnostic_position_plan.md の 1-1）。型検査のエラーが原因の名前を
     /// 指すために持つ。合成した識別子（`self` の補完・テンプレート置換・Python からの変換…）は元になった
     /// 位置か、無ければ `Span::unknown()`（行 0 ＝位置なし）。
     /// `konst` は、この名前がモジュールの最上位の `const` の数・真偽値を指すときの値（型検査が書く・[`ConstCell`]）。
@@ -816,16 +816,16 @@ pub enum Expr {
     /// ⚠ **`^^` は廃止**（D10）。記号の個数で意味を分けるのをやめ、射影で辿る。
     MetaInfo(Box<Expr>),
     /// リストリテラル `[a, b, c]`。要素の式を順に評価して `Value::List` を生成する。
-    /// 2 つ目は作る `list` の並びの種類（型検査が書く・[`ElemKindCell`]・object_memory_plan.md 2-4 の ②）。
+    /// 2 つ目は作る `list` の配列の種類（型検査が書く・[`ElemKindCell`]・object_memory_plan.md 2-4 の ②）。
     List(Vec<SeqEntry>, ElemKindCell),
     /// 属性アクセス `object.attr`。インスタンスフィールドやクラス変数の読み取りに使用する。
     /// `cache` はインスタンスフィールド解決のインラインキャッシュ（R3・初回解決時に焼き込み）。
     Attr {
         object: Box<Expr>,
         attr: String,
-        /// `.` の位置。実行時の誤りの表示はこちらを使う。
+        /// `.` の位置。実行時のエラーの表示はこちらを使う。
         span: Span,
-        /// **属性名**のトークンの位置（diagnostic_position_plan.md の 1-3）。型検査の誤りの錨
+        /// **属性名**のトークンの位置（diagnostic_position_plan.md の 1-3）。型検査のエラーの錨
         /// （[`Expr::anchor_span`]）に使う。合成した属性参照は `Span::unknown()`。
         attr_span: Span,
         cache: AttrCache,
@@ -880,7 +880,7 @@ pub enum Expr {
     /// ⚠ 要素は `DictEntry`（ペア or 展開）。`**other` を**別の `Expr` 変種**にせず
     /// ここに畳んだのは、「同じ木を歩く walker が 2 つあると必ずずれる」ため
     /// （`language-dev-principles`）。網羅 `match` が全消費者を止める。
-    /// 2 つ目は作る `dict` の値の並びの種類（型検査が書く・[`ElemKindCell`]・object_memory_plan.md 2-4 の ③）。
+    /// 2 つ目は作る `dict` の値の配列の種類（型検査が書く・[`ElemKindCell`]・object_memory_plan.md 2-4 の ③）。
     Dict(Vec<DictEntry>, ElemKindCell),
     /// タプルリテラル: `(val, val, ...)` — 評価結果は `tuple[T1, T2, ...]` 型の値になる。
     /// 空タプル `()` や単要素タプル `(val,)` も含む。`(expr)` はタプルではなくグループ式。
@@ -925,10 +925,10 @@ pub enum Expr {
         return_type: Option<String>,
         /// 内包表記を脱糖したもの（[`build_list_comprehension`]）か。型検査は `loop_yield` の値の型から要素の型を出す
         /// （`[v * 2 for v in xs]` は `list[int]`）。⚠ `return_type` は `list[Any]` のまま（`->list[T]` を付けると実行時に
-        /// 要素を照合してしまう）。以前は型も `list[Any]` で、`let ys: list[int] = [v for v in xs]` が誤りだった
+        /// 要素を照合してしまう）。以前は型も `list[Any]` で、`let ys: list[int] = [v for v in xs]` がエラーだった
         /// （known_bugs.md の #15）。
         comprehension: bool,
-        /// 作る `list` の並びの種類（型検査が書く・[`ElemKindCell`]・2-4 の ②）。
+        /// 作る `list` の配列の種類（型検査が書く・[`ElemKindCell`]・2-4 の ②）。
         elem_kind: ElemKindCell,
     },
     /// while 式: `while cond [->Type]: body`。
@@ -1090,13 +1090,13 @@ pub struct ImportOrigin {
     pub base_dir: Option<std::path::PathBuf>,
     /// import 文の位置（`Stmt::position`・10-17）。パーサが `parse_stmt` の入口で埋める。
     ///
-    /// ⚠ 以前は import 文が位置を持たず、`from m import x` の誤り（`CannotImportName`）が
+    /// ⚠ 以前は import 文が位置を持たず、`from m import x` のエラー（`CannotImportName`）が
     ///   位置なし（`<unknown>`）で出ていた。
     pub span: Span,
     /// **拡張（`editor`）で読めなかった** import（`Parser::try_import`・editor_import_resolution_plan.md 3-3）。
     ///
-    /// 誤りは拡張が診断として出している。型検査はこの文の束縛を `Unresolved`（型は分からないが誤りでもない）
-    /// にして、そのモジュールの使い方の誤りを重ねない。⚠ 空の body で見分けない（名前空間パッケージなど、
+    /// エラーは拡張が診断として出している。型検査はこの文の束縛を `Unresolved`（型は分からないがエラーでもない）
+    /// にして、そのモジュールの使い方のエラーを重ねない。⚠ 空の body で見分けない（名前空間パッケージなど、
     /// 読めたうえで空のモジュールと区別がつかない）。CLI では常に `false`（読めなければ構文解析が止まる）。
     pub unresolved: bool,
 }
@@ -1126,7 +1126,7 @@ impl Default for ImportOrigin {
 pub enum Stmt {
     /// 式文: 副作用のために式を評価する（例: `print(x)`）。
     /// 2 つ目は**文の位置**（先頭のトークン・[`Stmt::position`]）。合成した式文は行 0（`Span::unknown`）。
-    /// ⚠ 以前は位置を持たず、式文で起きた実行時の誤りの列が 1 になっていた（open_bugs.md #78）。
+    /// ⚠ 以前は位置を持たず、式文で起きた実行時のエラーの列が 1 になっていた（open_bugs.md #78）。
     Expr(Expr, Span),
     /// 不変変数宣言: `let x [: Type] = expr`。宣言後の再代入はエラー。型アノテーションは省略可能。
     /// 4 つ目は**文の位置**（先頭のトークン・フェーズ10 10-17・[`Stmt::position`]）。
@@ -1234,8 +1234,8 @@ pub enum Stmt {
         /// ループ変数名のリスト。単一変数なら `vec!["x"]`、タプルアンパックなら `vec!["x", "y"]`。
         targets: Vec<String>,
         /// `for mut x in ..`（`for mut k, v in ..` はすべての変数）: ループ変数を可変の束縛にする
-        /// （pandas_import_plan.md の D-11・2-10）。要素は `mut` の宣言と同じく写す（Arrow の値）。Python の物を受けるループ変数は
-        /// これが要る（無ければ型で分かれば静的な誤り、分からなければ実行時の `TypeError`）。
+        /// （pandas_import_plan.md の D-11・2-10）。要素は `mut` の宣言と同じく写す（Arrow の値）。Python のオブジェクトを受けるループ変数は
+        /// これが要る（無ければ型で分かれば静的なエラー、分からなければ実行時の `TypeError`）。
         mut_targets: bool,
         /// イテラブルを返す式（リスト・ジェネレータなど）。
         iter: Expr,
@@ -1249,7 +1249,7 @@ pub enum Stmt {
     /// `return [expr]` — 関数からの返却。`None` の場合は `return None` と等価。
     /// 2 つ目は文の位置（フェーズ10 10-17）。
     Return(Option<Expr>, Span),
-    /// `break` — 最も内側のループを脱出する。スロットは文の位置（静的な誤りが指す・open_bugs.md #63）。
+    /// `break` — 最も内側のループを脱出する。スロットは文の位置（静的なエラーが指す・open_bugs.md #63）。
     Break(Span),
     /// `continue` — 最も内側のループの次のイテレーションへ進む。スロットは文の位置（#63）。
     Continue(Span),
@@ -1342,7 +1342,7 @@ pub enum Stmt {
         bases: Vec<String>,
         /// 基底トレイトごとの**具体型引数**（`class C(Holder[int])` なら `[["int"]]`）。
         ///
-        /// ⚠⚠ **`bases` と同じ並び・同じ長さ**で入る。`bases` は名前だけの射影で、
+        /// ⚠⚠ **`bases` と同じ順序・同じ長さ**で入る。`bases` は名前だけの射影で、
         /// 継承関係の判定・実行時のフィールド索引はそちらを見る。
         ///
         /// ⚠ ここを捨てると `trait Holder[T]` の `T` を具体型へ置換できず、
@@ -1662,11 +1662,11 @@ impl Expr {
         }
     }
 
-    /// この式についての誤りを**どのトークンで示すか**（錨・diagnostic_position_plan.md の 1-3・§2.1）。
+    /// この式についてのエラーを**どのトークンで示すか**（錨・diagnostic_position_plan.md の 1-3・§2.1）。
     ///
-    /// 型検査が位置を持たない誤りを報告するとき、推論中の一番内側の式の錨を使う（エディタは錨のトークン
+    /// 型検査が位置を持たないエラーを報告するとき、推論中の一番内側の式の錨を使う（エディタは錨のトークン
     /// 1 個に波線を引く）。[`Self::own_span`] は式が持つ位置そのもので、呼び出しなら `(`、属性なら `.` を
-    /// 指す。それでは波線が 1 文字になるので、錨は「誤りの主語」を選ぶ:
+    /// 指す。それでは波線が 1 文字になるので、錨は「エラーの主語」を選ぶ:
     ///
     /// | 式 | 錨 |
     /// |---|---|
@@ -1714,7 +1714,7 @@ impl Expr {
 impl Stmt {
     /// **文の位置**（先頭のトークン・フェーズ10 10-17）。位置を持たない文・合成した文（行 0）は `None`。
     ///
-    /// 使い道は 3 つ: 型検査の誤りの位置（式が位置を持たないときの代わり）・VM の行テーブル
+    /// 使い道は 3 つ: 型検査のエラーの位置（式が位置を持たないときの代わり）・VM の行テーブル
     /// （traceback の最も内側のフレーム）・デバッガの停止位置の表示。
     ///
     /// ⚠ 文の位置を持たせたのは、以前は**位置が 1 つも無い文があった**から（`let z: str = s` は
@@ -1800,7 +1800,7 @@ pub struct ExceptHandler {
     pub exc_type: Option<String>,
     /// 捕捉した例外を束縛する変数名（`as e` の `e`）。省略した場合は `None`。
     pub name: Option<String>,
-    /// `except E as mut e`: 可変の束縛にする（D-11・2-10）。Python で定義した例外（CPython の物）を受けるならこれが要る。
+    /// `except E as mut e`: 可変の束縛にする（D-11・2-10）。Python で定義した例外（CPython のオブジェクト）を受けるならこれが要る。
     pub name_mut: bool,
     /// このハンドラの本体文リスト。
     pub body: Vec<Stmt>,

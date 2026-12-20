@@ -1,6 +1,6 @@
-# native_self_copy_blk_module.ar — 写した `let self` の受け手のブロックを呼ばれる側へ渡す（object_memory_plan.md 3-24 の ⅱ）
-# 呼ぶ関数が読むだけでない `let self` のメソッドへ `mut` の変数を渡すと、受け手は写される。生成コードはコピーをポインタのまま作り
-# （実行時の表の `CB_COPY_LET_SELF`）、コピーのブロックを `_pre` へ渡す。受け手を `mut` の引数にも渡し、呼ばれた側がそれを書き換えても
+# native_self_copy_blk_module.ar — 写した `let self` のレシーバのブロックを呼ばれる側へ渡す（object_memory_plan.md 3-24 の ⅱ）
+# 呼ぶ関数が読むだけでない `let self` のメソッドへ `mut` の変数を渡すと、レシーバは写される。生成コードはコピーをポインタのまま作り
+# （実行時の表の `CB_COPY_LET_SELF`）、コピーのブロックを `_pre` へ渡す。レシーバを `mut` の引数にも渡し、呼ばれた側がそれを書き換えても
 # `self`（コピー）が変わらないことを確かめる。
 class Inner:
     mut v: int

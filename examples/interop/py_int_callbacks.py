@@ -25,12 +25,12 @@ handlers = []
 
 
 def subscribe(f):
-    """呼ぶ物を持ち続ける（後で呼ぶ）。"""
+    """呼ぶオブジェクトを持ち続ける（後で呼ぶ）。"""
     handlers.append(f)
 
 
 def fire(value):
-    """持っている呼ぶ物を全部呼ぶ。"""
+    """持っている呼ぶオブジェクトを全部呼ぶ。"""
     return [h(value) for h in handlers]
 
 
@@ -55,7 +55,7 @@ def describe(f):
 
 
 def make_adder(n):
-    """Python の関数を Arrow へ返す（Arrow から Python の物として呼べる）。"""
+    """Python の関数を Arrow へ返す（Arrow から Python のオブジェクトとして呼べる）。"""
     return lambda x: x + n
 
 

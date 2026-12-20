@@ -1,5 +1,5 @@
 # call_local_global.ar — 関数の値を積まない呼び出し（`CALL_LOCAL` / `CALL_GLOBAL`・call_speed_plan.md 3-1）が、`LOAD_LOCAL` /
-# `LOAD_GLOBAL` + `CALL` と同じ結果になるか。段を積む道・外れの道（関数でない値・既定値を省いた呼び出し・初回のキャッシュの外れ）・
+# `LOAD_GLOBAL` + `CALL` と同じ結果になるか。段を積む経路・外れの経路（関数でない値・既定値を省いた呼び出し・初回のキャッシュの外れ）・
 # 積み場に値が残っている式の中の呼び出し・例外の巻き戻し・再帰・大域の関数の変数の差し替えを通す。
 from ...lib.check import check_eq
 
@@ -32,7 +32,7 @@ mut op: function[let int]->int = add1
 fn global_calls() -> list[int]:
     mut out: list[int] = []
     let k = 5
-    # 初回はキャッシュが外れる（外れの道）・2 回目から段を積む道
+    # 初回はキャッシュが外れる（外れの経路）・2 回目から段を積む経路
     mut i = 0
     while i < 3:
         out.append(add1(k))
@@ -63,7 +63,7 @@ fn local_calls() -> list[int]:
         out.append(f(k))
         i += 1
     out.append(10 - f(k) + f(1))
-    # 既定値を省いた関数の値（外れの道）
+    # 既定値を省いた関数の値（外れの経路）
     let g = scaled
     out.append(g(k))
     # 関数の値を差し替える
@@ -93,7 +93,7 @@ check_eq(global_calls(), [6, 6, 6, 10, 12, 50, 15, 610, 6, 10, 6], "CALL_GLOBAL"
 check_eq(local_calls(), [14, 14, -2, 70, 8, 14], "CALL_LOCAL")
 check_eq(unwinding(), ["101", "caught boom 3", "202", "caught boom 4"], "unwinding")
 
-# クラスの生成は関数の値ではない（`LOAD_GLOBAL` + `CALL`）。関数の中のクラスの値の局所変数は `CALL_LOCAL` の外れの道
+# クラスの生成は関数の値ではない（`LOAD_GLOBAL` + `CALL`）。関数の中のクラスの値の局所変数は `CALL_LOCAL` の外れの経路
 fn make_pairs() -> list[int]:
     let p = Pair(1, 2)
     let C = Pair

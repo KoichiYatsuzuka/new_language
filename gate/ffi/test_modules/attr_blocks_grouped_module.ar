@@ -1,8 +1,8 @@
 # attr_blocks_grouped_module.ar — examples/interop/attr_blocks_grouped.ar が読むモジュール（copy_alloc_speed_plan.md 7-18）
 #
-# 同じ親の変数の入れ子の受け手を 2 つ以上使う箇所（`h.v.add(h.w)`・`h.v.x = h.w.x + h.u.y`）は、親を 1 回だけたどる
+# 同じ親の変数の入れ子のレシーバを 2 つ以上使う箇所（`h.v.add(h.w)`・`h.v.x = h.w.x + h.u.y`）は、親を 1 回だけたどる
 # コールバックで子のポインタをまとめて取る。1 件ごとの結果は 1 つずつ取ったときと同じで、外れた件（IC のセルが空・表と違う
-# クラスの子）だけが今までの道へ回る。どの関数もループで何周も回す（1 周目は読み出しの IC のセルが空で必ず外れる）。
+# クラスの子）だけが従来の経路へ回る。どの関数もループで何回も回す（1 回目は読み出しの IC のセルが空で必ず外れる）。
 
 class V:
     mut x: float
@@ -26,7 +26,7 @@ fn fresh() -> H:
 fn put_w(mut h: H, let x: Any) -> None:
     h.w = x mustbe V
 
-# 受け手と引数が同じ親（2 つをまとめて取る）
+# レシーバと引数が同じ親（2 つをまとめて取る）
 fn adds(mut h: H, let k: int) -> float:
     mut i = 0
     while i < k:
@@ -43,7 +43,7 @@ fn sums(mut h: H, let k: int) -> float:
         i += 1
     return h.v.x * 1000.0 + h.w.x
 
-# 呼ぶ間に親のフィールドを差し替える（覚えたポインタは捨てられ、次の周は新しい子を取る）
+# 呼ぶ間に親のフィールドを差し替える（覚えたポインタは捨てられ、次の反復は新しい子を取る）
 fn replaces(mut h: H, let k: int) -> float:
     mut i = 0
     while i < k:

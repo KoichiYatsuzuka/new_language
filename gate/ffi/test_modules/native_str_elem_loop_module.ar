@@ -71,7 +71,7 @@ fn pairs(let b: Box) -> int:
                 hits += 1
     return hits
 
-# 本体の中の `try` の内の `raise`（周ごとに走りうるので今までの道）
+# 本体の中の `try` の内の `raise`（反復ごとに走りうるので従来の経路）
 fn caught(let xs: list[str]) -> int:
     mut n = 0
     for x in xs:
@@ -90,7 +90,7 @@ fn none_seen(let xs: list[str]) -> int:
         n += len(x) + 1
     return n
 
-# 周の数の多いループ（アリーナへ積まない）
+# 反復の数の多いループ（アリーナへ積まない）
 fn count_twos(let xs: list[str], let reps: int) -> int:
     mut c = 0
     for r in range(reps):

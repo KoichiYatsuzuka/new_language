@@ -9,7 +9,7 @@
 //   2. `[` の左が変数（このファイルで `let` / `mut` / `const` / `for` / `except .. as` / 仮引数として束縛する名前）か、変数から
 //      始まる属性（`self.handlers[k]()`）か、名前でない式（`make()[i]()`）: `fs[i]()`
 // ⚠ テンプレートは名前で書く（`Box[int]` / `m.Box[int]`・`template_base_name`）。変数・`self`・呼び出しの結果がテンプレートの
-//   ことは無い（大域の名前を内側で同じ名前の変数で隠すのは静的な誤り）ので、2 で意味の変わる正しいプログラムは無い。
+//   ことは無い（大域の名前を内側で同じ名前の変数で隠すのは静的なエラー）ので、2 で意味の変わる正しいプログラムは無い。
 // ⚠ 変数の名前はトークンの走査で集める（[`Parser::scan_variable_names`]・`scan_template_names` と同じ考え）。宣言より前に書いた
 //   使い方（関数の本体から後の大域を読む）も見える。テンプレート・関数・クラス・import が束縛する名前は除く（迷ったら従来どおり
 //   テンプレートの呼び出し）。REPL は前のブロックの変数を足す（[`Parser::add_known_variables`]）。
@@ -134,7 +134,7 @@ impl Parser {
                         not_vars.insert(n.clone());
                     }
                 }
-                // `import ..` / `from .. import ..` の行の名前は全部除く（束縛名・別名・モジュールの道）
+                // `import ..` / `from .. import ..` の行の名前は全部除く（束縛名・別名・モジュールの経路）
                 Token::Import | Token::From => {
                     let mut j = i + 1;
                     while let Some(t) = tok(j) {

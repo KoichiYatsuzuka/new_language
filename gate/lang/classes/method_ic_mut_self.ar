@@ -1,9 +1,9 @@
 # method_ic_mut_self.ar — `mut self` のメソッドも呼び出しの場所の IC に載る（speed_plan.md 3-1）
 # 以前は `mut self` を IC に載せず、呼ぶたびにネイティブのメソッドの表・`gen` の表を引いていた。
-# ⚠ IC の当たりの道は受け手の可変性も見る（不変の受け手なら `cannot call mutable method`）。以前はここで、`let` の値を共有した要素を
-#   不変の受け手として同じ場所へ来させていた。今はどの格納（`append`・`+=`・`xs[i] = v`・再代入）も写してフラグを外し（open_bugs.md #73・
-#   #75）、`let` の値への `mut self` の呼び出しは静的な誤りなので、Arrow のコードから不変の受け手がこの場所へ来る道は無い。
-#   ⇒ ここでは `let` の値を入れてもコピーが書けること（フラグを外したコピーが IC の道を通ること）を確かめる。
+# ⚠ IC の当たりの経路はレシーバの可変性も見る（不変のレシーバなら `cannot call mutable method`）。以前はここで、`let` の値を共有した要素を
+#   不変のレシーバとして同じ場所へ来させていた。今はどの格納（`append`・`+=`・`xs[i] = v`・再代入）も写してフラグを外し（open_bugs.md #73・
+#   #75）、`let` の値への `mut self` の呼び出しは静的なエラーなので、Arrow のコードから不変のレシーバがこの場所へ来る経路は無い。
+#   ⇒ ここでは `let` の値を入れてもコピーが書けること（フラグを外したコピーが IC の経路を通ること）を確かめる。
 from ...lib.check import check_eq
 
 class V:
@@ -31,5 +31,5 @@ xs += [fr]
 xs.append(V(3))
 check_eq(poke_all(xs), ["ok 2", "ok 3", "ok 4"], "every element is writable")
 check_eq([xs[0].n, xs[1].n, xs[2].n, fr.n], [2, 3, 4, 2], "the let value is unchanged")
-# 2 回目: IC が埋まった状態で同じ並び
+# 2 回目: IC が埋まった状態で同じ順序
 check_eq(poke_all(xs), ["ok 3", "ok 4", "ok 5"], "again with the IC filled")

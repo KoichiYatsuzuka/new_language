@@ -1,6 +1,6 @@
-# loop_lazy_rewind_module.ar — 積んだ周だけ巻き戻すループ（object_memory_plan.md 3-14 の ⅳ・gate/ffi/loop_lazy_rewind.ar）
+# loop_lazy_rewind_module.ar — 積んだ反復だけ巻き戻すループ（object_memory_plan.md 3-14 の ⅳ・gate/ffi/loop_lazy_rewind.ar）
 
-# 周を越えて持つハンドル（タプル）を、ある周だけ作り直す。ほかの周は何も積まずに読む
+# 反復を越えて持つハンドル（タプル）を、ある反復だけ作り直す。ほかの反復は何も積まずに読む
 fn sometimes(let n: int) -> int:
     mut t = (0, "a")
     mut total = 0
@@ -10,7 +10,7 @@ fn sometimes(let n: int) -> int:
         total += t[0]
     return total + len(t[1])
 
-# 入れ子: 内のループがある周だけ積み、外の変数に残す
+# 入れ子: 内のループがある反復だけ積み、外の変数に残す
 fn nested(let n: int) -> int:
     mut t = (0, 0)
     mut total = 0
@@ -21,7 +21,7 @@ fn nested(let n: int) -> int:
             total += t[0] + t[1]
     return total
 
-# `while` と `continue`（積まない周は戻り口へ飛ぶ）
+# `while` と `continue`（積まない反復は戻り口へ飛ぶ）
 fn skipping(let n: int) -> int:
     mut t = (1, 1)
     mut i = 0

@@ -4,7 +4,7 @@
 #
 # 期待されるエラー（9 件。どれも `name '..' is not defined`）:
 #   ① nonexistent  どこにも無い
-#   ② totl         綴りの誤り（total）
+#   ② totl         綴りのエラー（total）
 #   ③ font         別の関数のローカルを渡す（利用者の報告: `TeX_editor/initializer.ar` の `font`）
 #   ④ title        クラスのフィールドの名前だけがある名前を関数から読む
 #   ⑤ nested       別の関数の入れ子の関数を呼ぶ
@@ -18,14 +18,14 @@
 # ⚠ `import m` だけでモジュールの名前を修飾なしで書いた場合（`helper(2)`）も同じ静的エラー
 #   （フェーズ10 10-8 でモジュールの宣言を `m.helper` の名前で扱うようになってから）。
 # ⚠ ブロック・`for` の変数・`except .. as` の外から読む形は block_scope_error.ar / for_target_scope_error.ar。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/name_resolution_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/name_resolution_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn total() -> int:
     return 42
 
 print(nonexistent(2))             # ⛔ どこにも無い   # expect: static UndefinedName
-print(totl())                     # ⛔ 綴りの誤り（total）   # expect: static UndefinedName
+print(totl())                     # ⛔ 綴りのエラー（total）   # expect: static UndefinedName
 
 class Doc:
     let title: str

@@ -88,7 +88,7 @@ fn the_walk_reports_instances() {
     assert!(walk(&instance(1)) && !walk(&Value::Int(1)) && !walk(&Value::str("a")));
 }
 
-/// Python の物: 容器の中にあれば見つける。インスタンスのスロットの中は見ない（束縛してよく、コピーもしない・
+/// Python のオブジェクト: 容器の中にあれば見つける。インスタンスのスロットの中は見ない（束縛してよく、コピーもしない・
 /// `contains_python_object` と同じ範囲）。`NO_PYTHON` でなければ（`mut` の束縛など）どこにあってもよい。
 #[cfg(feature = "native")]
 #[test]

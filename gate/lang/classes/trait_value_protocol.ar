@@ -3,7 +3,7 @@
 # 対になる禁止の形: trait_value_protocol_error.ar
 #
 # ⚠ 以前は `s: Shape` を `fn f(x: HasArea)` へ渡すと `type 'Shape' does not satisfy protocol 'HasArea': missing method
-#   'area'` の静的な誤りだった（protocol の照合が、trait 自身の宣言を見ずにクラスの表だけを見た）。
+#   'area'` の静的なエラーだった（protocol の照合が、trait 自身の宣言を見ずにクラスの表だけを見た）。
 
 from ...lib.check import check_eq
 

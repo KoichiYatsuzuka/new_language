@@ -264,7 +264,7 @@ impl Interpreter {
                 let message = exception_message(&inst).map(|m| self.display_repr(&m)).unwrap_or_default();
                 format!("{}({message})", inst.class().name)
             }
-            // CPython の物は CPython の `repr`（`print` / `str` の `display` は `str`）
+            // CPython のオブジェクトは CPython の `repr`（`print` / `str` の `display` は `str`）
             #[cfg(feature = "native")]
             Value::PyObject(h) => crate::interpreter::py_interop::with_py(|py| {
                 use pyo3::types::PyAnyMethods;

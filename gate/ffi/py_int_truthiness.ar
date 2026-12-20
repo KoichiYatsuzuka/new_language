@@ -1,10 +1,10 @@
-# import[py] の物の真偽（pandas_import_plan.md の 2-2）
+# import[py] のオブジェクトの真偽（pandas_import_plan.md の 2-2）
 #
-# `if` / `while` の条件・`not` / `and` / `or` / `bool()` で、CPython の物の真偽は CPython の規則で決まる:
+# `if` / `while` の条件・`not` / `and` / `or` / `bool()` で、CPython のオブジェクトの真偽は CPython の規則で決まる:
 # `__bool__`、無ければ `__len__`（0 なら偽）、どちらも無ければ真。`__bool__` が投げた例外は Python の例外として
 # 届く（2-1）。単項の `-` / `~` も CPython の `__neg__` / `__invert__`。
 #
-# ⚠ `if` / `while` の条件は Arrow では bool でなければならない（型が CPython のクラスと分かれば `if b:` は静的な誤り・
+# ⚠ `if` / `while` の条件は Arrow では bool でなければならない（型が CPython のクラスと分かれば `if b:` は静的なエラー・
 #   py_int_truthiness_error.ar）。真偽で分けたいときは `bool(b)` と書く。型の分からない値はそのまま条件に書ける（⑤）。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_truthiness.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。

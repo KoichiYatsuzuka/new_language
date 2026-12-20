@@ -11,7 +11,7 @@ use {
     },
 };
 
-/// `split` / `rsplit` / `partition` / `rpartition` に空の区切りを渡したときの誤り（CPython と同じ文面・`bytes.split` も同じ）。
+/// `split` / `rsplit` / `partition` / `rpartition` に空の区切りを渡したときのエラー（CPython と同じ文面・`bytes.split` も同じ）。
 const EMPTY_SEPARATOR: &str = "ValueError: empty separator";
 
 impl Interpreter {
@@ -241,7 +241,7 @@ impl Interpreter {
                         }
                     }
                     Some(ref sep) => {
-                        // 空の区切りは CPython と同じく誤り（Rust の `split("")` は文字ごとに切って両端に空を足す・open_bugs.md の #16）
+                        // 空の区切りは CPython と同じくエラー（Rust の `split("")` は文字ごとに切って両端に空を足す・open_bugs.md の #16）
                         if sep.is_empty() {
                             return Err(EMPTY_SEPARATOR.to_string());
                         }
@@ -524,7 +524,7 @@ impl Interpreter {
             // ── 分割（区切りを含む） ─────────────────────────────────────────
             "partition" => {
                 let sep = arg_str!(0, "sep");
-                // 空の区切りは CPython と同じく誤り（`find("")` は 0 を返すので、黙って `('', '', s)` になっていた）
+                // 空の区切りは CPython と同じくエラー（`find("")` は 0 を返すので、黙って `('', '', s)` になっていた）
                 if sep.is_empty() {
                     return Err(EMPTY_SEPARATOR.to_string());
                 }

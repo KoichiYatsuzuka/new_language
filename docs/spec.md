@@ -14,7 +14,7 @@ Arrow の言語仕様を調べるときの入口です。前半で言語の特�
 
 **Python の見た目をした、静的に強く型付けするスクリプト言語**です。拡張子は `.ar` で、インデントでブロックを作ります。
 
-- **実行の前に型を検査する。** 構文解析と型検査の誤りが 1 つでもあれば実行しません。型検査の誤りは途中で止めずに
+- **実行の前に型を検査する。** 構文解析と型検査のエラーが 1 つでもあれば実行しません。型検査のエラーは途中で止めずに
   まとめて報告します。型は推論しますが、関数の仮引数と戻り値には注釈が要ります。
 - **`Any` / `Union` / `Option` の値は、型ガードで絞り込むまで使えない。** 属性を読むことも演算もできないので、
   `if x is T:` / `match` の `is T:` / `mustbe` で型を確かめてから使います。
@@ -23,7 +23,7 @@ Arrow の言語仕様を調べるときの入口です。前半で言語の特�
 - **値の写し方は属性で決まる。** `let` の値は変わらないので写さずに共有します。`mut` の値は、格納するとき・
   `let` の引数へ渡すときに写します。⇒ 別の持ち主を通して値が変わることがありません（Python のような参照の共有はしない）。
 - **ブロックがスコープを作る。** `if` / `for` / `block:` などの中で束縛した名前はブロックの外では消えます。
-  見えない名前を読むのは静的な誤りです。
+  見えない名前を読むのは静的なエラーです。
 - **制御構文は式にもなる。** `if` / `match` / `for` / `while` / `block` に `->T` を付けると値を返します
   （`block_return` で値を返し、`loop_yield` で値をリストに積む）。
 - **クラスは継承できない。** 継承できるのは trait（インスタンスを作れない抽象型）だけです。protocol は
@@ -57,20 +57,20 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 
 | ファイル | 内容 |
 |---|---|
-| [00_overview.md](grammar/00_overview.md) | 処理の流れの概要（各段階で利用者から見えること）、入口（`--compile`・REPL・デバッガ・VS Code 拡張）ごとの違い、誤りの段階と出方、CLI のオプション、スクリプトに渡す引数（`args`） |
+| [00_overview.md](grammar/00_overview.md) | 処理の流れの概要（各段階で利用者から見えること）、入口（`--compile`・REPL・デバッガ・VS Code 拡張）ごとの違い、エラーの段階と出方、CLI のオプション、スクリプトに渡す引数（`args`） |
 | [01_lexer.md](grammar/01_lexer.md) | ソースの文字コードと改行、キーワードの一覧（書くと `ParseError` になる予約語を含む）、演算子、数値と文字列のリテラル（エスケープ・`b"..."`・f-string・数式の文字列）、インデント、コメント |
-| [02_variables.md](grammar/02_variables.md) | `let` / `mut` / `const` / `static mut`（いつ写して不変にするか）、組の分解の宣言、`freeze`、再宣言の禁止（外側の名前も覆えない・組み込みの型名）、スコープ（ブロックスコープ・見えない名前の誤り・前方参照・関数から最上位の変数を書き換える）、クロージャの捕まえ方、`copy()` と `__copy__`、値の渡し方のまとめ |
+| [02_variables.md](grammar/02_variables.md) | `let` / `mut` / `const` / `static mut`（いつ写して不変にするか）、組の分解の宣言、`freeze`、再宣言の禁止（外側の名前も覆えない・組み込みの型名）、スコープ（ブロックスコープ・見えない名前のエラー・前方参照・関数から最上位の変数を書き換える）、クロージャの捕まえ方、`copy()` と `__copy__`、値の渡し方のまとめ |
 | [03_expressions.md](grammar/03_expressions.md) | 演算子の優先順位、リテラル、f-string、`%` 書式、リスト・タプル・辞書・セット、算術・比較・論理・ビット演算、型ガード `is`、キャスト `=>`、呼び出し、属性、trait 修飾 `::`、添字とスライス、テンプレートの型引数、式としての `block` / `if` / `for` / `while` / `match` |
-| [04_control_flow.md](grammar/04_control_flow.md) | 条件は `bool`・Python に無い形、`if`（型ガードによる絞り込み・`Result` のガード）、`match`（`case` の値・`is` の型）、`for`（反復できるもの・ループ変数と `for mut`・内包表記）、`while`、`break` / `continue` / `pass`（式を通り抜ける）、`block:`、制御構文を式として使う形（`block_return` / `loop_yield`・置ける場所・値を返さないとき）、誤りの一覧 |
-| [05_functions.md](grammar/05_functions.md) | `fn` と仮引数（`let` / `mut`・引数の渡し方・既定値と名前つき引数・可変長 `...` と `local::args`・呼び出しでの展開 `*xs` / `**d`・Python に無い形）、`gen`（遅延評価・`next` / `close`・後始末）、オーバーロードと見分けられる条件、テンプレート関数、関数の値と関数型の注釈・`__name__` / `__qualname__` / `__doc__`、クロージャと入れ子の関数の再帰、実行時のデコレータ `@`、`__cast__` による自動キャスト、`static fn` / `class_method fn`、再帰の深さ、誤りの一覧 |
+| [04_control_flow.md](grammar/04_control_flow.md) | 条件は `bool`・Python に無い形、`if`（型ガードによる絞り込み・`Result` のガード）、`match`（`case` の値・`is` の型）、`for`（反復できるもの・ループ変数と `for mut`・内包表記）、`while`、`break` / `continue` / `pass`（式を通り抜ける）、`block:`、制御構文を式として使う形（`block_return` / `loop_yield`・置ける場所・値を返さないとき）、エラーの一覧 |
+| [05_functions.md](grammar/05_functions.md) | `fn` と仮引数（`let` / `mut`・引数の渡し方・既定値と名前つき引数・可変長 `...` と `local::args`・呼び出しでの展開 `*xs` / `**d`・Python に無い形）、`gen`（遅延評価・`next` / `close`・後始末）、オーバーロードと見分けられる条件、テンプレート関数、関数の値と関数型の注釈・`__name__` / `__qualname__` / `__doc__`、クロージャと入れ子の関数の再帰、実行時のデコレータ `@`、`__cast__` による自動キャスト、`static fn` / `class_method fn`、再帰の深さ、エラーの一覧 |
 | [06_classes_traits.md](grammar/06_classes_traits.md) | クラスの定義（継承は trait だけ・最上位だけ）、フィールド（`mut` / `let` / `const` / `static mut`・`let` フィールドの中身・`const` は値ごと不変・メンバーは裸の名前で読めない）、自動の `__init__`、アクセス制御の区切り（`protected` は trait だけ）、trait（仮想メソッド・既定の実装・フィールド）、protocol（適合・総称・組み込みの protocol・`is` による判定・trait との違い）、`Intersection`、テンプレートクラス（展開時の具体化）、`new_type`、`enum`、インスタンスを作る流れ、束縛メソッド、属性に入れた関数の呼び出し、ディスクリプタと `property`、特殊メソッドの一覧と演算子メソッドの手順、メソッドの検索順 |
 | [07_exceptions.md](grammar/07_exceptions.md) | `try` / `except` / `finally`、`raise`、組み込みの例外（CPython の階層・`args`・`OSError` のフィールド）、利用者の例外クラス（`Error` trait）、例外の伝わり方、`assert` が無いこと（`raise AssertionError` で書く）、スタックトレース |
-| [08_type_system.md](grammar/08_type_system.md) | 型注釈の書き方（容器の要素の型・モジュールの型の名前）、基本型（64 ビットの `int` と `OverflowError`・`int` は `float` に自動で変わらない・`bytes`・C の幅つきの型）、コレクション型（`fixed_list` / `list_like` / `py_list` など）、`Ptr[T]`、`Any` / `Union` / `Option` / `Intersection` / `Result` / `type[T]` / `function` / `Self` / protocol、`mustbe`、型ガードによる絞り込みの範囲、属性の型（関数を入れた属性・ディスクリプタ）、検査が走る時点、静的な誤り 87 種と警告 6 種の一覧、型推論と前方参照 |
-| [09_imports.md](grammar/09_imports.md) | `import` / `from import` の構文、言語タグ、探索規則、相対 import、束縛（`import a.b` は `a`）、パッケージ、名前空間とモジュールの大域変数、モジュールの同一性、import 先の静的な誤り、`.ar` と `.arc` の選び方。言語ごとの節: Python（`[py]`・値の受け渡し・`py_list` など）、Rust（`[rs]`）、C / C++（`[cpp-dll]` / `[cpp-lib]`）、C#（`[cs-dll]` / `[cs-proc]`）、Node.js（`[js-proc]`） |
-| [10_special_features.md](grammar/10_special_features.md) | 非同期タスク（`AsyncManager` と `<-`・何を写し何を共有するか・結果と誤りの読み方・外部言語とスレッドに縛られる値）、デバッガ（`break_point` のコマンドと `dbg::` 変数）、数式の文字列（`m"..."` / `$...$`）、trait 修飾アクセス `::`、Python にあって Arrow の構文に無いもの（`assert` / `@` / `:=`）。`block_return` などほかの文書にある機能への案内 |
-| [11_events.md](grammar/11_events.md) | `Signal[T]` の作り方、購読と解除（`on` / `once` / `off`・`async` のハンドラ・ハンドラにできるもの）、発火（`emit` / `emit_async`）と属性、`EventLoop`（`run` / `post` と 1 周の流れ）、外部からの発火（`external_id`・C# のブリッジ）、型の検査が無いこと |
+| [08_type_system.md](grammar/08_type_system.md) | 型注釈の書き方（容器の要素の型・モジュールの型の名前）、基本型（64 ビットの `int` と `OverflowError`・`int` は `float` に自動で変わらない・`bytes`・C の幅つきの型）、コレクション型（`fixed_list` / `list_like` / `py_list` など）、`Ptr[T]`、`Any` / `Union` / `Option` / `Intersection` / `Result` / `type[T]` / `function` / `Self` / protocol、`mustbe`、型ガードによる絞り込みの範囲、属性の型（関数を入れた属性・ディスクリプタ）、検査が走る時点、静的なエラー 87 種と警告 6 種の一覧、型推論と前方参照 |
+| [09_imports.md](grammar/09_imports.md) | `import` / `from import` の構文、言語タグ、探索規則、相対 import、束縛（`import a.b` は `a`）、パッケージ、名前空間とモジュールの大域変数、モジュールの同一性、import 先の静的なエラー、`.ar` と `.arc` の選び方。言語ごとの節: Python（`[py]`・値の受け渡し・`py_list` など）、Rust（`[rs]`）、C / C++（`[cpp-dll]` / `[cpp-lib]`）、C#（`[cs-dll]` / `[cs-proc]`）、Node.js（`[js-proc]`） |
+| [10_special_features.md](grammar/10_special_features.md) | 非同期タスク（`AsyncManager` と `<-`・何を写し何を共有するか・結果とエラーの読み方・外部言語とスレッドに縛られる値）、デバッガ（`break_point` のコマンドと `dbg::` 変数）、数式の文字列（`m"..."` / `$...$`）、trait 修飾アクセス `::`、Python にあって Arrow の構文に無いもの（`assert` / `@` / `:=`）。`block_return` などほかの文書にある機能への案内 |
+| [11_events.md](grammar/11_events.md) | `Signal[T]` の作り方、購読と解除（`on` / `once` / `off`・`async` のハンドラ・ハンドラにできるもの）、発火（`emit` / `emit_async`）と属性、`EventLoop`（`run` / `post` と 1 回の流れ）、外部からの発火（`external_id`・C# のブリッジ）、型の検査が無いこと |
 | [12_builtins.md](grammar/12_builtins.md) | Arrow の組み込み関数（`print`・`open` とファイルのメソッド・文字列の `repr` と長さ）、型の値（`bytes` など）、Python 互換の組み込み（`format` の書式・組み込みの名前を値として使う）、対応していない組み込み |
-| [13_metafunctions.md](grammar/13_metafunctions.md) | メタ関数（純粋・配置）、`code:` と `Code`、`quote`、スプライス `<! !>`、メタ情報 `^` と射影、型の値、`!装飾子`、展開の順序と使える組み込み、`gensym` / `compile_error`、テンプレートの展開時の具体化、モジュール、誤りの一覧 |
+| [13_metafunctions.md](grammar/13_metafunctions.md) | メタ関数（純粋・配置）、`code:` と `Code`、`quote`、スプライス `<! !>`、メタ情報 `^` と射影、型の値、`!装飾子`、展開の順序と使える組み込み、`gensym` / `compile_error`、テンプレートの展開時の具体化、モジュール、エラーの一覧 |
 
 ### docs/ のほかのファイル
 
@@ -83,7 +83,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 
 | ファイル | 内容 |
 |---|---|
-| [impl_info/pipeline.md](impl_info/pipeline.md) | 段階ごとの処理、VM とツリーウォークの分担、誤りの JSON、src の地図 |
+| [impl_info/pipeline.md](impl_info/pipeline.md) | 段階ごとの処理、VM とツリーウォークの分担、エラーの JSON、src の地図 |
 | [impl_info/lexer.md](impl_info/lexer.md) | 字句解析の構成、INDENT / DEDENT、位置 |
 | [impl_info/ast.md](impl_info/ast.md) | 文と式の AST の形 |
 | [impl_info/static_decisions.md](impl_info/static_decisions.md) | 型検査と名前の解決が残す情報、実行時の型の検査を省く範囲、フィールドの位置、多重定義、値の複製 |

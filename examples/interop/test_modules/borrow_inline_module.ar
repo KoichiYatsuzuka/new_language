@@ -19,7 +19,7 @@ class Body:
     fn energy(let self) -> int:
         return self.vel.x * self.vel.x + self.vel.y * self.vel.y + self.n
 
-    # 受け手と引数が同じ変数の別のフィールド（重ならない・4-6）
+    # レシーバと引数が同じ変数の別のフィールド（重ならない・4-6）
     fn step(mut self) -> None:
         self.pos.mix(self.vel)
 

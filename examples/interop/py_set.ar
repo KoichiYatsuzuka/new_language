@@ -1,6 +1,6 @@
 # py_set.ar — Python のセットのリテラルを使う関数を Arrow から呼ぶ
 #
-# 戻り値の set は CPython の物のまま `py_set` で受ける（D-12）。集合内包は `py_comprehension.ar`。
+# 戻り値の set は CPython のオブジェクトのまま `py_set` で受ける（D-12）。集合内包は `py_comprehension.ar`。
 # ⚠⚠ **セットの repr 順は当てにしない**こと。CPython は文字列のハッシュを実行ごとにランダム化するので、
 #   `{"a","b","c"}` の表示順は**実行のたびに変わる**。ここでは int / tuple のセットだけを表示し、str のセットは
 #   メンバシップで確認する。

@@ -137,8 +137,8 @@ pub struct ChunkFnDef {
     /// （`run.rs` の `link_fn_group`）。
     pub group_first: Option<u32>,
     /// 枠に今ある同名の関数と**多重定義にまとめるか**（同じブロックで先に書いた同名の `fn` があるとき・known_bugs.md #42）。
-    /// ⚠ 以前は枠の値だけを見てまとめていたので、ループの中で定義した関数が毎周、前の周の関数と多重定義になり、
-    ///   呼ぶと最初の周の関数が選ばれた（周の数に比例して遅くもなった）。並んだ別のブロックの同名の関数も同じ。
+    /// ⚠ 以前は枠の値だけを見てまとめていたので、ループの中で定義した関数が毎回、前の反復の関数と多重定義になり、
+    ///   呼ぶと最初の反復の関数が選ばれた（反復の数に比例して遅くもなった）。並んだ別のブロックの同名の関数も同じ。
     pub merge: bool,
 }
 
@@ -150,7 +150,7 @@ pub struct ChunkFnDef {
 pub struct ChunkEnumDef {
     /// 列挙型の名前。メンバーのクラスも同じ名前になる（`build_enum_classes`）。
     pub name: String,
-    /// `(バリアント名, 省略可能な値式)` の並び。
+    /// `(バリアント名, 省略可能な値式)` の列。
     pub variants: std::rc::Rc<[(String, Option<crate::ast::Expr>)]>,
     /// 組み立てた `Name` クラスを書き込む slot（リゾルバの base slot と同じ番号）。
     pub slot: u16,
@@ -193,7 +193,7 @@ pub struct GlobalMember {
 
 /// `let a, b = t` 1 件ぶんの分解情報（#27-c）。
 pub struct TupleDecl {
-    /// 束縛先が全部この関数の中（`slots` が空でない）で、`Wildcard` が無い（値の数が `targets` と同じでなければ誤り・
+    /// 束縛先が全部この関数の中（`slots` が空でない）で、`Wildcard` が無い（値の数が `targets` と同じでなければエラー・
     /// speed_plan.md 3-7）。
     pub exact: bool,
     /// `let` の要素を共有するか写すか（known_bugs.md #59 の ②）。
@@ -314,11 +314,11 @@ pub struct Chunk {
     pub names: Vec<String>,
     /// 属性アクセスのインラインキャッシュ（R3 と同じ機構を VM 内でも使う）。
     pub attr_caches: Vec<AttrCache>,
-    /// `m.f(..)`（名前空間から関数を呼ぶ）の呼び出しの場所に覚えた関数（`names` と同じ並び・speed_plan.md 3-10）:
+    /// `m.f(..)`（名前空間から関数を呼ぶ）の呼び出しの場所に覚えた関数（`names` と同じ順序・speed_plan.md 3-10）:
     /// どの名前空間で引いたかと、引いた関数。どちらも弱い参照（ポインタの使い回しを防ぐ・関数とチャンクの循環を作らない）。
     /// ⚠ 覚えるのは名前空間のコピー（`NamespaceData::members`）から読む名前だけ。`mut` の名前（読むたびに元から引く）は覚えない。
     pub ns_fns: Vec<NsFnCache>,
-    /// メソッドの呼び出しの場所に覚えたメソッド（`names` と同じ並び・speed_plan.md 3-10）: 受け手のクラスの値と、そのクラスで選んだ
+    /// メソッドの呼び出しの場所に覚えたメソッド（`names` と同じ順序・speed_plan.md 3-10）: レシーバのクラスの値と、そのクラスで選んだ
     /// メソッド（`Interpreter::direct_method` が選んだもの）。どちらも弱い参照。クラスの値は定義の後に変わらない（クラスは trait しか
     /// 継承できず、メンバーは本体で決まる）ので、同じクラスの値なら同じメソッドになる。
     pub method_fns: Vec<MethodFnCache>,
@@ -381,13 +381,13 @@ pub struct Chunk {
     /// 関数本体の `enum` 定義（#68）。`Op::EnumDef(idx)` が index で参照する。
     pub enum_defs: Vec<ChunkEnumDef>,
     /// `mut` と書かない 1 つの変数の `for x in ..` の `Op::ForIter` の位置と、変数の説明（`names` の索引・`for:x`）
-    /// （pandas_import_plan.md の D-11・2-10）。`ForIter` は要素が Python の物のときだけこれを引き、載っていれば
+    /// （pandas_import_plan.md の D-11・2-10）。`ForIter` は要素が Python のオブジェクトのときだけこれを引き、載っていれば
     /// `TypeError`（[`Op::StoreLocalImplicit`] と同じ規則）。位置の順に並ぶ（コンパイルした順）。
     /// ⚠ 普通の値のループでは引かない（副表にしたのは、全命令を太らせず普通のループに命令を足さないため）。
     pub implicit_for_targets: Vec<(u32, u32)>,
     /// 例外の表: `try` の本体の範囲（[`TryRange`]・閉じた順・speed_plan.md 3-12）。例外が起きたときだけ引く。
     pub try_ranges: Vec<TryRange>,
-    /// CPython の物の属性の読みを照合する宣言の型（`Op::CheckPyAttr` の 1 つ目が番号・open_bugs.md の #21）。注釈の表を読むたびに
+    /// CPython のオブジェクトの属性の読みを照合する宣言の型（`Op::CheckPyAttr` の 1 つ目が番号・open_bugs.md の #21）。注釈の表を読むたびに
     /// 引かないよう、コンパイルのときに写しておく。
     pub py_attr_checks: Vec<crate::type_check::InferredType>,
     /// 命令を持たない文の先頭（位置, `stmt_spans` と同じ値）。位置の順に並ぶ。今は `try:` だけ（本体は命令を持たないので、
@@ -397,15 +397,15 @@ pub struct Chunk {
     /// 呼んだ側の大域で走る組み込みの実装（`GLOBALS_OF_CALLER`・`py_lazy_prelude` の `enumerate` / `zip` など）の本体か。
     /// 暗黙の束縛の検査（D-11）をしない: 渡された要素をそのまま流す実装で、利用者の束縛ではない（仮引数の検査を飛ばす
     /// `check_param_binding` の呼び出し側と同じ判断）。⚠ 以前は `for mut i, fr in enumerate(..)` が実装の中の `for x in it`
-    /// で誤りになった（実測）。
+    /// でエラーになった（実測）。
     pub builtin_prelude: bool,
     /// この関数の名前が読むだけの関数か・自分の `mut` 仮引数だけを書き換える関数か（`crate::readonly_fns` を
     /// コンパイルのときに 1 度だけ引いた結果・speed_plan.md 3-1）。名前の集合は走らせる前に決まり、変わらない。
-    /// ⚠ 以前は複製の起きうる呼び出しのたびに名前をハッシュして引いていた（`let self` の受け手が `mut` のメソッド・
+    /// ⚠ 以前は複製の起きうる呼び出しのたびに名前をハッシュして引いていた（`let self` のレシーバが `mut` のメソッド・
     ///   `let` 仮引数へ `mut` の値）。偽は「複製する」側なので、決まる前にコンパイルしても正しさは変わらない。
     pub readonly_name: bool,
     pub confined_writer_name: bool,
-    /// 仮引数 k（`self` を含む宣言の順・32 個まで）の束縛が、値によってはコピー・`__cast__`・Python の物の検査の要らない形か
+    /// 仮引数 k（`self` を含む宣言の順・32 個まで）の束縛が、値によってはコピー・`__cast__`・Python のオブジェクトの検査の要らない形か
     /// （speed_plan.md 3-10）: `mut`、または `int` / `float` / `bool` / `str` の注釈の `let`。コンパイルのときに 1 度だけ決める。
     /// ⚠ `let` の仮引数は、来た値が数・文字列（`is_plain_scalar`）のときだけ確かめを飛ばせる（インスタンスなら `__cast__` が起きうる）。
     ///   呼ぶ側の確かめは `Interpreter::plain_chunk`、束縛は `bind_frame_in_place`。
@@ -477,10 +477,10 @@ impl Chunk {
 /// `try` の本体の命令の範囲 1 つ分（例外の表の 1 行・speed_plan.md 3-12）。
 ///
 /// 例外が起きたとき、その命令の位置を含む範囲を引き、`handler` へ跳ぶ（CPython 3.11 以降の例外の表と同じ）。以前は本体の
-/// 入口と出口に `SetupTry` / `PopTry` を置いてハンドラのスタックに積み降ろししていたので、投げないときも 1 周ごとに費用が
-/// かかった（例外を投げない `try` のループで 1 周 13 ns・計画書の 1-4）。今は投げないときは命令が 0 個。
+/// 入口と出口に `SetupTry` / `PopTry` を置いてハンドラのスタックに積み降ろししていたので、投げないときも 1 反復ごとに費用が
+/// かかった（例外を投げない `try` のループで 1 反復 13 ns・計画書の 1-4）。今は投げないときは命令が 0 個。
 ///
-/// 1 つの `try` が複数の範囲を持つことがある: 本体から `break` / `continue` / `return` / `block_return` で抜ける道に
+/// 1 つの `try` が複数の範囲を持つことがある: 本体から `break` / `continue` / `return` / `block_return` で抜ける経路に
 /// `finally` のコピーを置くと、そのコピーは `try` の外なので、範囲はそこで切れてコピーの後から続く。
 ///
 /// - `start` / `end`: 本体の命令の位置 `[start, end)`

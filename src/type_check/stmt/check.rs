@@ -102,7 +102,7 @@ impl TypeChecker {
 
     /// 単一の文を型検査する。変数宣言・代入・制御構文・定義文・例外処理・import を網羅する。
     ///
-    /// ⚠ 検査の間は**今の文の位置**を控える（フェーズ10 10-17）。位置を持たない誤りのうち、推論中の式の
+    /// ⚠ 検査の間は**今の文の位置**を控える（フェーズ10 10-17）。位置を持たないエラーのうち、推論中の式の
     ///   錨（`expr_anchor`）が無いもの（推論が終わってから出す `let z: str = s` の不一致など）はこの位置で
     ///   報告する（`report_error`）。位置を持たない文（`pass` など）は外側の文の位置を引き継ぐ。
     pub(crate) fn check_stmt(&mut self, stmt: &Stmt) {
@@ -142,14 +142,14 @@ impl TypeChecker {
                 self.check_var_decl(name, type_ann.as_deref(), expr, stmt, true);
             }
             Stmt::Static(name, expr, span) => {
-                // 関数の外の `static mut` は誤り（open_bugs.md #49・以前は実行時の `VmForceError`）。クラスの本体は書ける。
+                // 関数の外の `static mut` はエラー（open_bugs.md #49・以前は実行時の `VmForceError`）。クラスの本体は書ける。
                 if !self.state.in_deferred_body() && !self.state.in_class_body() {
                     self.report_error(StaticTypeError {
                         kind: TypeErrorKind::StaticOutsideFunction { name: name.clone() },
                         span: Some(span.clone()),
                     });
                 } else if self.state.in_deferred_body() && !self.state.in_fn_body_top() && !self.state.in_class_body() {
-                    // 本体の入れ子のブロックの `static mut` は誤り（open_bugs.md #59・本体の直下にしか書けない）
+                    // 本体の入れ子のブロックの `static mut` はエラー（open_bugs.md #59・本体の直下にしか書けない）
                     self.report_error(StaticTypeError {
                         kind: TypeErrorKind::StaticInNestedBlock { name: name.clone() },
                         span: Some(span.clone()),
@@ -182,7 +182,7 @@ impl TypeChecker {
                 //    以前はここに `is_frozen` の別検査があったが、同じ問いに 2 つの
                 //    実装がある状態だったので撤去した。
                 let rhs_ty = self.infer(value);
-                // 値の誤りは**右辺**を指す（diagnostic_position_plan.md の 3-3）。右辺が錨を持たなければ文の位置
+                // 値のエラーは**右辺**を指す（diagnostic_position_plan.md の 3-3）。右辺が錨を持たなければ文の位置
                 // （＝左辺の名前）。
                 if rhs_ty == InferredType::Undefined {
                     self.report_error_at(value, StaticTypeError {
@@ -220,7 +220,7 @@ impl TypeChecker {
                         && !self.mentions_type_param(&declared)
                     {
                         let ctx = format!("variable `{name}`");
-                        // 右辺がリストのリテラル・内包なら、作る並びの種類を変数の型で決める（`xs = []`・2-4 の ②）
+                        // 右辺がリストのリテラル・内包なら、作る配列の種類を変数の型で決める（`xs = []`・2-4 の ②）
                         crate::type_check::infer::note_list_kind(value, &declared);
                         // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
                         if !self.negative_into_uint(value, &declared)
@@ -315,7 +315,7 @@ impl TypeChecker {
             } => self.check_if(branches, else_body),
             Stmt::Match { subject, arms, .. } => self.check_match(subject, arms),
             Stmt::While { cond, body, span: _ } => {
-                // 条件は周ごとに評価するので、本体と一緒に検査し直す（`with_loop_recheck`・open_bugs.md #33）。条件の型ガードで本体を絞り込む
+                // 条件は反復ごとに評価するので、本体と一緒に検査し直す（`with_loop_recheck`・open_bugs.md #33）。条件の型ガードで本体を絞り込む
                 self.with_loop_recheck(|c| {
                     c.push_scope();
                     c.check_while_cond(cond);
@@ -364,7 +364,7 @@ impl TypeChecker {
                     c.push_scope();
                     c.for_var_proof.push(targets.iter().map(|t| (t.clone(), iter_proven)).collect());
                     for (t, ty) in targets.iter().zip(target_tys.iter().cloned()) {
-                        // ⚠ Python の物を受けるループ変数は `for mut` と書く（D-11）。外の束縛が `mut` でも要る（実行時も
+                        // ⚠ Python のオブジェクトを受けるループ変数は `for mut` と書く（D-11）。外の束縛が `mut` でも要る（実行時も
                         //   `mut` と書いたかだけで判定する）
                         if !*mut_targets && t != "_" {
                             c.require_mut_for_python_object(t, "for", &ty);
@@ -427,7 +427,7 @@ impl TypeChecker {
                 ..
             } => {
                 for dec in decorators {
-                    // 装飾子の誤りは装飾子の式を指す（diagnostic_position_plan.md の 3-4）。
+                    // 装飾子のエラーは装飾子の式を指す（diagnostic_position_plan.md の 3-4）。
                     self.with_anchor_at(dec, |c| c.check_decorator(dec, false, name));
                 }
                 // ⚠ クラスの型変数はメソッド本体からも見える（`mut v: T` を `self.v` で書く）。
@@ -544,7 +544,7 @@ impl TypeChecker {
                 self.check_jump_place(stmt);
                 if let Some(e) = expr {
                     let mut got = self.infer(e);
-                    // 戻り値がリストのリテラル・内包なら、作る並びの種類を戻り値の型で決める（`return []`・2-4 の ②）
+                    // 戻り値がリストのリテラル・内包なら、作る配列の種類を戻り値の型で決める（`return []`・2-4 の ②）
                     if let Some(ret) = self.state.current_fn_return().cloned() {
                         crate::type_check::infer::note_list_kind(e, &ret);
                         if self.negative_into_uint(e, &ret) {
@@ -648,7 +648,7 @@ impl TypeChecker {
                         && !self.mentions_type_param(&ty)
                     {
                         let ctx = format!("default value of field `{name}` of `{class_name}`");
-                        // 既定値がリストのリテラル・内包なら、作る並びの種類をフィールドの型で決める（2-4 の ②）
+                        // 既定値がリストのリテラル・内包なら、作る配列の種類をフィールドの型で決める（2-4 の ②）
                         crate::type_check::infer::note_list_kind(expr, &ty);
                         // 不一致は既定値の式を指す（3-3）。
                         // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
@@ -808,14 +808,14 @@ impl TypeChecker {
                             .as_deref()
                             .map(|t| InferredType::NamedInstance(self.registry.resolve(t).into_owned()))
                             .unwrap_or(InferredType::Unresolved);
-                        // Python で定義した例外（CPython の物）を受けるなら `except E as mut e` と書く（D-11・2-10）
+                        // Python で定義した例外（CPython のオブジェクト）を受けるなら `except E as mut e` と書く（D-11・2-10）
                         if !handler.name_mut {
                             self.require_mut_for_python_object(name, "except", &exc_ty);
                         }
                         self.note_binding(name, &exc_ty);
                         self.declare(name.clone(), exc_ty, true);
                     }
-                    // ⚠ 例外クラスでない型は**腕が永久に死ぬ**（タスク 7.1・検体 `E2`）。
+                    // ⚠ 例外クラスでない型は**アームが永久に死ぬ**（タスク 7.1・検体 `E2`）。
                     //    `name` の有無に関係なく検査する。
                     if let Some(t) = handler.exc_type.as_deref() {
                         self.check_except_type(t);
@@ -851,13 +851,13 @@ impl TypeChecker {
                 self.annotate_module_body(lang, module, body);
                 let member_types = self.module_member_types(lang, module, body);
                 // ⚠ 読めなかった import（拡張だけ・`ImportOrigin::unresolved`）のモジュールは控えない。
-                //   控えると「メンバーが 0 個のモジュール」として閉じ、使うたびに誤りを重ねる。
+                //   控えると「メンバーが 0 個のモジュール」として閉じ、使うたびにエラーを重ねる。
                 if !origin.unresolved {
                     self.module_member_cache.insert(module.join("."), member_types);
                 }
                 if let Some(b) = bind {
                     let ns_ty = if origin.unresolved {
-                        // 読めなかった import（拡張だけ）。誤りは拡張が診断として出している。
+                        // 読めなかった import（拡張だけ）。エラーは拡張が診断として出している。
                         // `PyNamespace([])` を束縛すると未知メンバが `Any` になり、`d.Box.bump()` のような
                         // 連鎖アクセスが OperationOnAny エラーを重ねる（以前の拡張の
                         // examples/interop/py_decorators.ar で実際に発生した）。`Unresolved` は attribute

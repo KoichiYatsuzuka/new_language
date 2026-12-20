@@ -1,7 +1,7 @@
 # native_seeded_blocks_module.ar — native_seeded_blocks.ar のコンパイル済みの側（object_memory_plan.md 3-24 の ⅵ）
 #
 # 変数を束縛したときに分かっているブロックのポインタを、変数のブロックの領域へ入れる（最初の `x.f` で `CB_INST_BLOCK` を呼ばない）:
-# - 生成コードが作った値で束縛した `let` / `mut`（束縛が同じ物のまま束縛したときだけ。`let` で `__freeze__` を持ちうるクラスは入れない）
+# - 生成コードが作った値で束縛した `let` / `mut`（束縛が同じオブジェクトのまま束縛したときだけ。`let` で `__freeze__` を持ちうるクラスは入れない）
 # - `except C as e` の `e`（例外のインスタンスのブロック。クラスはブロックのクラスの 8 バイトで確かめる）
 
 class Leaf:

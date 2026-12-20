@@ -26,7 +26,7 @@ pub(crate) struct ClassDescriptor {
 
 impl TypeChecker {
     /// 利用者の `new_type`（型 `got`）の連鎖を上って、`expected` に入る祖先までの段数（object_memory_plan.md D-17・2-9）。
-    /// `new_type` は値の部分の並びが基の型と同じサブクラスなので、基の型（か、連鎖の途中の祖先）を期待する所へ入れてよい。
+    /// `new_type` は値の部分の配列が基の型と同じサブクラスなので、基の型（か、連鎖の途中の祖先）を期待する所へ入れてよい。
     /// 段数 `0` は根の組み込みの型（`float` / `int` / `str` / `list[int]` …・実行時は包みの `value`）、`n` > 0 は `n` 段上の
     /// クラス（連鎖の途中の `new_type` か、根のクラス）。入らなければ `None`。
     /// ⚠ 組み込みの `new_type`（`Path` / `Index` / `Size` / `pointer`）は対象外（組み込み関数は包まずに返すことがある）。
@@ -64,7 +64,7 @@ impl TypeChecker {
     /// 型 `expected` を期待する所（共有しない所: 束縛・`let` 仮引数・戻り値・フィールド・容器の要素）に置く式 `expr`（型 `got`）が、
     /// `expected` に入る祖先を持つ利用者の `new_type` なら、値の部分を入れるフラグ（`AstAnnotations::set_as_base`）を付けて真
     /// （object_memory_plan.md D-17・2-9）。リスト・set・タプル・辞書のリテラルは要素ごとに見る（要素はそのまま入るか、
-    /// フラグを付けて入るか）。ほかは偽（呼ぶ側は今までどおり誤りにする）。
+    /// フラグを付けて入るか）。ほかは偽（呼ぶ側は今までどおりエラーにする）。
     /// ⚠ 照合（`check_expected` など）が通らなかったときだけ呼ぶ（リテラルの要素を推論し直すので）。
     /// ⚠ `mut` 仮引数（呼び出し元と値を共有する）では呼ばない: 値の部分を入れると呼び出し元の `new_type` と別の値になる。
     /// ⚠ フラグを付けられない式（node-id を持たない式）は偽。
@@ -134,7 +134,7 @@ impl TypeChecker {
 
     /// `uint` の式 `expr`（型 `got`）を、`int` なら入る所（型 `expected`: `int` / `Option[int]` / `int` を含む `Union` …）へ置くなら、
     /// `int` へのキャストのフラグを付けて真（open_bugs.md #1・2026-12-13 の利用者の決定）。`uint` のまま入る所（`uint` / `Any`）は
-    /// 呼ぶ側の照合が先に通すので、ここへは来ない。フラグを付けられない式（node-id を持たない式）は偽（呼ぶ側が誤りにする）。
+    /// 呼ぶ側の照合が先に通すので、ここへは来ない。フラグを付けられない式（node-id を持たない式）は偽（呼ぶ側がエラーにする）。
     ///
     /// 例: `let n: int = p.value`（`p = id(xs)`）は `p.value` にフラグを付けて通す。`let s: str = p.value` は偽。
     pub(super) fn uint_into_int(&mut self, expr: &Expr, got: &InferredType, expected: &InferredType) -> bool {
@@ -147,7 +147,7 @@ impl TypeChecker {
     }
 
     /// `None` かもしれない値（`Option[list[T]]` など `None` を含む `Union`）を絞り込まずに `op`（`len()`・`for` の反復・添字）に
-    /// 使うなら静的な誤り `OperationOnUnion`（open_bugs.md #57）。誤りにしたら真。
+    /// 使うなら静的なエラー `OperationOnUnion`（open_bugs.md #57）。エラーにしたら真。
     ///
     /// 属性・演算子は前から `OperationOnUnion` だったが、`len()` / `for` / 添字は素通りで、実行時に `None` の `TypeError` に
     /// なった（`len(local::args)` は何も渡さないと `None`）。`if xs is not None:` などで絞り込んでから使う。
@@ -164,8 +164,8 @@ impl TypeChecker {
         true
     }
 
-    /// `uint`（`expected`）の所へ負の整数の定数 `expr`（`-1` / `-(2)`）を入れるなら静的な誤り `NegativeUInt`（open_bugs.md #62）。
-    /// 誤りにしたら真。⚠ 定数でない式は見ない（`uint()` は実行時に `OverflowError`）。
+    /// `uint`（`expected`）の所へ負の整数の定数 `expr`（`-1` / `-(2)`）を入れるなら静的なエラー `NegativeUInt`（open_bugs.md #62）。
+    /// エラーにしたら真。⚠ 定数でない式は見ない（`uint()` は実行時に `OverflowError`）。
     ///
     /// 例: `let u: uint = -2` / `uint(-1)` / `uint` の仮引数へ `-3`。リテラルの中も見る（`let xs: list[uint] = [-3]`・
     /// `{"a": -4}`・`(-5, 1)`・`Option[uint]` へ `-6`）。
@@ -214,7 +214,7 @@ impl TypeChecker {
     /// 演算子 `op` の被演算子 `operand`（型 `ty`）が `uint` なら、`int` へのキャストのフラグを付けて `int` として扱う（open_bugs.md #1）。
     /// `uint` どうしの算術も `int` の算術になる（`int` と同じく桁あふれは `OverflowError`）。⚠ `==` / `!=` / `===` / `and` / `or` は
     /// フラグを付けない（等値は実行時の昇格ラティスが数として比べる・論理演算は真偽だけを見る）。フラグを付けられない式は `uint` のまま
-    /// （演算子の検査が誤りにする）。
+    /// （演算子の検査がエラーにする）。
     ///
     /// 例: `p.value > 0` の `p.value` にフラグを付け、`int > int` として検査する。
     pub(super) fn uint_operand(&mut self, op: &crate::ast::BinOp, operand: &Expr, ty: InferredType) -> InferredType {
@@ -231,7 +231,7 @@ impl TypeChecker {
         }
     }
 
-    /// 容器（型 `obj_ty`）の添字 `index`（型 `idx_ty`）が `uint` で、容器が `int` の添字を取るなら（並び・文字列・バイト列・タプルと、
+    /// 容器（型 `obj_ty`）の添字 `index`（型 `idx_ty`）が `uint` で、容器が `int` の添字を取るなら（レイアウト・文字列・バイト列・タプルと、
     /// キーが `int` の辞書）、`int` へのキャストのフラグを付けて `int` として扱う（open_bugs.md #1）。キーが `uint` の辞書・クラス
     /// （`__getitem__`）・型の分からない容器は `uint` のまま。
     ///
@@ -288,7 +288,7 @@ impl TypeChecker {
     /// （残っていると「義務が無い」と区別できない死んだ足場になる）。
     /// 外側の網は `scripts/type_obligations.ps1`（114 件の検体）が引き続き担う。
     ///
-    /// ⚠ 推論のあいだは、式の**錨**（`Expr::anchor_span`）を位置を持たない誤りの位置として控える
+    /// ⚠ 推論のあいだは、式の**錨**（`Expr::anchor_span`）を位置を持たないエラーの位置として控える
     ///   （`expr_anchor`・diagnostic_position_plan.md の 2-1）。錨を持たない式は外側の錨をそのまま使う。
     #[must_use]
     pub(super) fn infer(&mut self, expr: &Expr) -> InferredType {
@@ -335,7 +335,7 @@ impl TypeChecker {
                 } else {
                     let types = self.seq_entry_elem_types(elems);
                     let t = InferredType::ListOf(Box::new(self.join_elem_types(types)));
-                    // 作る並びの種類（2-4 の ②）。⚠ 受ける所の型で決めた種類（`note_list_kind`）は上書きしない
+                    // 作る配列の種類（2-4 の ②）。⚠ 受ける所の型で決めた種類（`note_list_kind`）は上書きしない
                     if elem_kind.get() == crate::ast::ListElemKind::Val {
                         elem_kind.set(list_elem_kind(&t));
                     }
@@ -365,7 +365,7 @@ impl TypeChecker {
 
             // --- 属性アクセス ---
             Expr::Attr { object, attr, span, attr_span, node_id, .. } => {
-                // 属性の誤りは**属性名**を指す（`.` ではない・diagnostic_position_plan.md の 3-5）。合成した属性参照（位置 0）は `.`。
+                // 属性のエラーは**属性名**を指す（`.` ではない・diagnostic_position_plan.md の 3-5）。合成した属性参照（位置 0）は `.`。
                 let at = if attr_span.line != 0 { attr_span } else { span };
                 self.infer_attr(object, attr, at, *node_id)
             }
@@ -390,7 +390,7 @@ impl TypeChecker {
                 if let Some(ty) = self.bound_method_type(object, &obj_ty, &qualified, class_subst.as_ref()) {
                     return ty;
                 }
-                // 受け手のクラスが分かるのに、trait のフィールドでも、クラスが継いだ trait の既定の実装でもない（本体が `...` の
+                // レシーバのクラスが分かるのに、trait のフィールドでも、クラスが継いだ trait の既定の実装でもない（本体が `...` の
                 // メソッド・継いでいない trait・無い名前）。⚠ メンバーをレジストリが知っている trait だけ（組み込みの `Error` の
                 // フィールドは載っていない。合成した `__init__` が `self::Error.message = ..` と書く）
                 let members_known = self.registry.trait_field_details(trait_name.as_str()).is_some()
@@ -409,7 +409,7 @@ impl TypeChecker {
             // --- 関数呼び出し ---
             Expr::Call { func, args, node_id, .. } => {
                 let result = self.infer_call(func, args, *node_id);
-                // 受け手・引数が不変と証明できた経路なら記録する（3-1。`let self` / `let` 仮引数で受けるときに複製しない）
+                // レシーバ・引数が不変と証明できた経路なら記録する（3-1。`let self` / `let` 仮引数で受けるときに複製しない）
                 if let Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } = func.as_ref() {
                     self.note_immutable_path(object);
                 }
@@ -418,7 +418,7 @@ impl TypeChecker {
                         self.note_immutable_path(a.expr());
                     }
                 }
-                // 受け手・ほかの引数と重ならない位置引数のフラグ（4-6）。全部が位置引数の呼び出しだけ
+                // レシーバ・ほかの引数と重ならない位置引数のフラグ（4-6）。全部が位置引数の呼び出しだけ
                 if !args.is_empty()
                     && args.len() < 30
                     && args.iter().all(|a| matches!(a, crate::ast::CallArg::Positional(_)))
@@ -454,7 +454,7 @@ impl TypeChecker {
                     konst.set(lit);
                 }
                 // `if r.is_OK():` で絞り込んだ `Result` の読みに、中の値を取り出すフラグを付ける（open_bugs.md #31）
-                // ⚠ `r.is_OK()` の受け手（`keep_result_read`）は元の `Result` の値として読む（open_bugs.md #33）
+                // ⚠ `r.is_OK()` のレシーバ（`keep_result_read`）は元の `Result` の値として読む（open_bugs.md #33）
                 let keep_result = self.keep_result_read && self.lookup(name).is_some_and(|v| v.result_inner.is_some());
                 if let Some(ok) = self.lookup(name).and_then(|v| v.result_inner) {
                     if !keep_result {
@@ -505,7 +505,7 @@ impl TypeChecker {
 
             // --- local::name 変数 ---
             // `local::` の名前空間に束縛されるのは可変長パラメータの `local::args` だけ（`declare_param_in`）。
-            // ⚠ 見つからない名前は静的な誤り（known_bugs.md #22）。以前は `Unresolved` に倒して素通しにしていたので、
+            // ⚠ 見つからない名前は静的なエラー（known_bugs.md #22）。以前は `Unresolved` に倒して素通しにしていたので、
             //   `local::calls`（`static mut calls` のつもり）が型検査を通り、VM のコンパイラが枠に載せられず
             //   `VmForceError` で落ちていた。
             Expr::LocalVar(name) => {
@@ -639,7 +639,7 @@ impl TypeChecker {
                         Box::new(self.join_elem_types(key_types)),
                         Box::new(self.join_elem_types(val_types)),
                     );
-                    // 作る値の並びの種類（2-4 の ③）。⚠ 受ける所の型で決めた種類（`note_list_kind`）は上書きしない
+                    // 作る値の配列の種類（2-4 の ③）。⚠ 受ける所の型で決めた種類（`note_list_kind`）は上書きしない
                     if elem_kind.get() == crate::ast::ListElemKind::Val {
                         elem_kind.set(list_elem_kind(&t));
                     }
@@ -660,7 +660,7 @@ impl TypeChecker {
                 let idx_ty = self.uint_index(&obj_ty, index, idx_ty);
                 // ⚠ 添字の型を検査する（タスク 5.2b・検体 L6 / L7）。
                 self.check_subscript_index(&obj_ty, &idx_ty);
-                // CPython の物の添字に Arrow の list などをキャストせずに使わない（`df[["a", "b"]]`・D-12・2-11）
+                // CPython のオブジェクトの添字に Arrow の list などをキャストせずに使わない（`df[["a", "b"]]`・D-12・2-11）
                 if self.is_python_value(&obj_ty) {
                     self.check_no_arrow_collection_to_python(&idx_ty, format!("subscript of `{obj_ty}`"));
                 }
@@ -699,7 +699,7 @@ impl TypeChecker {
                     self.annotations.set_resolved(*node_id, result.clone());
                     return result;
                 }
-                // CPython の物（`py_list` / `py_dict`）から読む要素は、読むたびに宣言の型と照合する（2-12）
+                // CPython のオブジェクト（`py_list` / `py_dict`）から読む要素は、読むたびに宣言の型と照合する（2-12）
                 let python_read = matches!(obj_ty, InferredType::PyList(_) | InferredType::PyDict(..));
                 let result = match obj_ty {
                     InferredType::ListOf(elem)
@@ -764,7 +764,7 @@ impl TypeChecker {
             //    妥当性検査の担当（タスク 3.4・検体 X6）。
             Expr::IsType { expr, type_name, node_id, .. } => {
                 self.walk(expr);
-                // 型名の妥当性（存在するか・`is` で判定できる型か）。⚠ 以前は `match` の腕でしか
+                // 型名の妥当性（存在するか・`is` で判定できる型か）。⚠ 以前は `match` のアームでしか
                 // 見ておらず、`if x is NoSuch:` が黙って通っていた（フェーズ10 10-10）。
                 self.check_guard_type_exists(type_name);
                 // `is` は Bool を返す（検査自体なので指示は不要・narrowing は直後 if 分岐で反映）。
@@ -873,7 +873,7 @@ impl TypeChecker {
                                 span: None,
                             });
                         }
-                        // Python の物を受けるループ変数は `for mut` と書く（D-11・`Stmt::For` と同じ）
+                        // Python のオブジェクトを受けるループ変数は `for mut` と書く（D-11・`Stmt::For` と同じ）
                         if !mut_targets && target != "_" {
                             c.require_mut_for_python_object(target, "for", &ty);
                         }
@@ -900,7 +900,7 @@ impl TypeChecker {
                 } else {
                     Self::ann_or_unresolved(return_type)
                 };
-                // 作る並びの種類（2-4 の ②・`Expr::List` と同じ。蓄積先は `list` なので `list` の型のときだけ）
+                // 作る配列の種類（2-4 の ②・`Expr::List` と同じ。蓄積先は `list` なので `list` の型のときだけ）
                 if elem_kind.get() == crate::ast::ListElemKind::Val && matches!(t, InferredType::ListOf(_)) {
                     elem_kind.set(list_elem_kind(&t));
                 }
@@ -913,7 +913,7 @@ impl TypeChecker {
             } => {
                 let at = self.fallback_span();
                 let ann = self.ann_or_none(return_type);
-                // 条件は周ごとに評価するので本体と一緒に検査し直す。条件の型ガードで本体を絞り込む（`while` 文と同じ・open_bugs.md #33）
+                // 条件は反復ごとに評価するので本体と一緒に検査し直す。条件の型ガードで本体を絞り込む（`while` 文と同じ・open_bugs.md #33）
                 self.with_loop_recheck(|c| {
                     c.with_loop_expr_yielding(ann.clone(), |c| {
                         c.push_scope();
@@ -932,7 +932,7 @@ impl TypeChecker {
                 arms,
                 return_type,
             } => {
-                // ⚠ 腕の処理は `match` **文**と共有する（タスク 2.9）。以前はここに
+                // ⚠ アームの処理は `match` **文**と共有する（タスク 2.9）。以前はここに
                 //    独自の走査があり `is Type` の絞り込みを持っていなかったので、
                 //    **文では効く絞り込みが式では効かない**という意味論のずれがあった。
                 let at = self.fallback_span();
@@ -940,7 +940,7 @@ impl TypeChecker {
                 self.with_block_expr(ann, |c| {
                     c.check_match_arms(subject, arms);
                 });
-                // 網羅しない（どの腕にも入らないことがある）か、`block_return` に届かない腕があれば、値は `None`（open_bugs.md #32）
+                // 網羅しない（どのアームにも入らないことがある）か、`block_return` に届かないアームがあれば、値は `None`（open_bugs.md #32）
                 let may_end = self.match_may_fall_through(subject, arms);
                 self.check_expr_ends_with_value("match", return_type, may_end, at);
                 Self::ann_or_unresolved(return_type)
@@ -991,11 +991,11 @@ impl TypeChecker {
     }
 }
 
-/// 静的な型が `list[float]` / `list[int]` なら、その `list` の並びの種類（object_memory_plan.md D-16・2-4 の ②）。`dict[K, float]` /
-/// `dict[K, int]` は値の並びの種類（2-4 の ③）。要素の型が名前の型（クラス・trait など）ならポインタの並び（3-1 の ⅲ）。ほかは `Val`。
+/// 静的な型が `list[float]` / `list[int]` なら、その `list` の配列の種類（object_memory_plan.md D-16・2-4 の ②）。`dict[K, float]` /
+/// `dict[K, int]` は値の配列の種類（2-4 の ③）。要素の型が名前の型（クラス・trait など）ならポインタの配列（3-1 の ⅲ）。ほかは `Val`。
 ///
-/// ⚠ 名前の型にはインスタンスでない値の型（enum・Python のクラスなど）も含む。並びの種類は値の意味を変えない（インスタンスでない値を
-///   入れると `Value` の並びに広がる・`ListData`）ので、ここで分けない（分けるには型の表が要る）。
+/// ⚠ 名前の型にはインスタンスでない値の型（enum・Python のクラスなど）も含む。配列の種類は値の意味を変えない（インスタンスでない値を
+///   入れると `Value` の配列に広がる・`ListData`）ので、ここで分けない（分けるには型の表が要る）。
 ///
 /// 例: `list_elem_kind(&InferredType::ListOf(Box::new(InferredType::Float))) == ListElemKind::F64`
 pub(crate) fn list_elem_kind(ty: &InferredType) -> crate::ast::ListElemKind {
@@ -1025,14 +1025,14 @@ fn comprehension_element(body: &[crate::ast::Stmt]) -> Option<&Expr> {
     }
 }
 
-/// `expr` がリストのリテラルか内包なら、それを受ける所の静的な型 `expected`（宣言・代入・戻り値・引数の型）から、作る並びの種類を
+/// `expr` がリストのリテラルか内包なら、それを受ける所の静的な型 `expected`（宣言・代入・戻り値・引数の型）から、作る配列の種類を
 /// 書く（入れ子のリテラルにも・2-4 の ②）。空の `[]` は自分の型（`list[Never]`）では決まらないので、ここで決まる。
-/// ⚠ 受ける型が `list` でなければ何もしない。⚠ 並びの種類は値の意味を変えない（`ListData`）ので、外れても遅いだけ。
+/// ⚠ 受ける型が `list` でなければ何もしない。⚠ 配列の種類は値の意味を変えない（`ListData`）ので、外れても遅いだけ。
 ///
-/// 例: `let xs: list[float] = []` の `[]` は `f64` の並びで作る。
+/// 例: `let xs: list[float] = []` の `[]` は `f64` の配列で作る。
 pub(crate) fn note_list_kind(expr: &Expr, expected: &InferredType) {
     let kind = list_elem_kind(expected);
-    // `dict` のリテラルは値の並び（2-4 の ③・値の入れ子のリテラルにも）
+    // `dict` のリテラルは値の配列（2-4 の ③・値の入れ子のリテラルにも）
     if let (InferredType::DictOf(_, vt), Expr::Dict(entries, cell)) = (expected, expr) {
         cell.set(kind);
         for e in entries {

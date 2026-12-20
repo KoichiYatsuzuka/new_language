@@ -345,7 +345,7 @@ C# スタブは `__init__` を**引数 0 個**で持つが、実行時の生成�
 
 **⚠ 0-2 で追加した例題が実際に間違っていた** — `field_type.ar` の
 `Wolf("Grey", 40, 5)` は trait `Creature` が `hp: int` → `name: str` の宣言順なので
-`Wolf(40, "Grey", 5)` が正しい。0-5 の検査が自分で書いた例題の誤りを検出した。
+`Wolf(40, "Grey", 5)` が正しい。0-5 の検査が自分で書いた例題のエラーを検出した。
 
 **ゲート結果**
 
@@ -511,7 +511,7 @@ fn conv[T](let n: int) -> T:
 
 | 対象 | 内容 |
 |---|---|
-| `TypeRegistry::template_params` | 型変数名を**宣言順**で保持（クラス・関数）。置換表を作るのに名前と並びが要る |
+| `TypeRegistry::template_params` | 型変数名を**宣言順**で保持（クラス・関数）。置換表を作るのに名前と順序が要る |
 | `subst_type_params` | `T` → `int`、`list[T]` → `list[int]` の再帰置換 |
 | `check_template_call_args` | 置換後のシグネチャと実引数を突き合わせる |
 | `infer_call_inner` | `Expr::TemplateInstantiate` の分岐を追加 |
@@ -584,7 +584,7 @@ fn conv[T](let n: int) -> T:
 
 再代入検査を入れた当初、`equality_depth_limit_error.ar` の
 `mut y = [1]` → `y = [y]`（`list[int]` → `list[list[int]]`）が落ちたため
-「注釈つきの変数だけ検査する」と絞ったが、**方針として誤り**（ユーザ指摘）。
+「注釈つきの変数だけ検査する」と絞ったが、**方針としてエラー**（ユーザ指摘）。
 Arrow では型注釈は補助的なもので、**注釈が無い束縛にも推論型で同じ厳格さを適用する**。
 ⇒ 絞り込み（`VarInfo::annotated`）は撤回し、**例題側を直した**
 （`mut y: list = [1]` — 要素型を問わないリストという意図を型で表す）。
@@ -699,7 +699,7 @@ Bear(50, "Bruno")     # 'Bear.__init__' takes 4 argument(s) but 2 were given
 own フィールド名との衝突検査を追加。**パース時**に弾く（自動 `__init__` 生成より前）。
 既存の「複数 trait が同名フィールドを持つ」検査の隣に置いた。
 
-⚠ **既存メッセージの構文誤りも直した。** trait 間衝突のメッセージが
+⚠ **既存メッセージの構文エラーも直した。** trait 間衝突のメッセージが
 `obj:{trait}::{field}` という**パースできない形**を案内していた（実際の構文は
 `obj::{trait}.{field}`）。
 
@@ -817,7 +817,7 @@ body の `is_abstract: true` を弾く。
 自動 ctor / 明示 `__init__` / trait 基底つき / 型引数がクラス / 入れ子型引数
 （`Box[list[int]]`）/ キーワード引数 / `const` フィールド併存 — いずれも
 `argument N of 'Box[int]' expects … but got …` を出す。
-正常系（`Box[float]("t", 2)` の拡大・`Pair[int, str]`・trait フィールドの並び）も素通しする。
+正常系（`Box[float]("t", 2)` の拡大・`Pair[int, str]`・trait フィールドのレイアウト）も素通しする。
 
 #### 穴 1: `__init__` がオーバーロードされていると素通りしていた
 
@@ -1057,7 +1057,7 @@ print(t.n)                    # 基準: wrong ← int フィールドに str が
 
 #### 全書き込み経路が `store_field` を通ることの確認
 
-| 経路 | 通り道 |
+| 経路 | 通り経路 |
 |---|---|
 | `o.f = v`（ツリーウォーク） | `attr_assign` → `store_field`（`attrs.rs:370`） |
 | `o.f = v`（VM） | `Op::SetAttr` → `attr_assign_evaled` → `store_field`（`attrs.rs:434`） |
@@ -1253,8 +1253,8 @@ A-4 完了時に「未監査」として残した 3 領域を実コードで確�
 
 | # | 症状 | 原因 |
 |---|---|---|
-| M-1 | **`is <存在しない型名>` が無検査** — `is NoSuchType:` が黙って通り、その腕は永久に死ぬ。さらに腕の中では対象変数が存在しないクラスへ絞り込まれるので**メンバーアクセスが全て無検査**になる（`d.totally_missing_field` が通った） | `type_from_guard_name`（`type_check/decorator.rs:133`）が未知の名前を検証せず `NamedInstance(other)` にする。`known_class_names` と突き合わせていない |
-| M-2 | **`is` の絞り込みが `match` 式では効かない** — `match v:`（文）では `let s: str = v.n` が正しく落ちるのに、`let r = match v ->int:`（式）では通ってしまう | `check_match`（`type_check/stmt/check.rs:512`）は `IsType` で対象を再宣言して絞り込むが、`Expr::MatchExpr`（`type_check/infer.rs:283`）は `Case` の infer と腕本体の検査しかせず**絞り込みを一切しない** |
+| M-1 | **`is <存在しない型名>` が無検査** — `is NoSuchType:` が黙って通り、そのアームは永久に死ぬ。さらにアームの中では対象変数が存在しないクラスへ絞り込まれるので**メンバーアクセスが全て無検査**になる（`d.totally_missing_field` が通った） | `type_from_guard_name`（`type_check/decorator.rs:133`）が未知の名前を検証せず `NamedInstance(other)` にする。`known_class_names` と突き合わせていない |
+| M-2 | **`is` の絞り込みが `match` 式では効かない** — `match v:`（文）では `let s: str = v.n` が正しく落ちるのに、`let r = match v ->int:`（式）では通ってしまう | `check_match`（`type_check/stmt/check.rs:512`）は `IsType` で対象を再宣言して絞り込むが、`Expr::MatchExpr`（`type_check/infer.rs:283`）は `Case` の infer とアーム本体の検査しかせず**絞り込みを一切しない** |
 
 #### 2. `enum` バリアント値 — 検査は実行時にしか無い
 
@@ -1814,7 +1814,7 @@ probes       : 77,400,461
 | 14 | **S-2 `static mut` クラス変数に型検査が無い**（静的・実行時とも）。`static_vars` は `boxed_fields` と別のマップなので A-3/A-4 が構造的に届かない。`store_field` と同じ `TypeTag` / `FieldCheck` を `static_vars` 側にも持たせるのが筋 |
 | 15 | **E-2 `enum` のメンバーと `.value` の静的型が `Unresolved`** — 型検査の `Stmt::EnumDef` が `variants` を無視している。`.value` を `int`、メンバーを `NamedInstance("enum_item_<name>")` として登録すれば閉じる |
 | 16 | **E-1 `enum` バリアント値の検査が実行時だけ** — 呼ばれない関数内の不正な enum が検出されない。静的化は容易（値が整数リテラル/整数式かを見る）だが、`a = g()` のような式値をどこまで静的に判定するかの線引きが要る |
-| 17 | **M-1 `is <型名>` が存在しない型名を検証しない** — 死んだ腕 ＋ 腕の中のメンバーアクセスが全て無検査になる。`known_class_names` と突き合わせて弾くべき（`type_from_guard_name`） |
+| 17 | **M-1 `is <型名>` が存在しない型名を検証しない** — 死んだアーム ＋ アームの中のメンバーアクセスが全て無検査になる。`known_class_names` と突き合わせて弾くべき（`type_from_guard_name`） |
 | 18 | **M-2 `is` の絞り込みが `match` 式では効かない** — `Expr::MatchExpr`（`infer.rs:283`）が `check_match` の絞り込みを持たない。**文と式で意味論が違う**のは避けたい |
 | 19 | **V-1 変数束縛に実行時の型検査が無い** — `mut n: int = 0; n = xs[0]` が黙って `str` を格納する。A-3/A-4 はインスタンスフィールドだけを閉じた。変数は storage kind が別（`Var` / スロット）で、hot path への影響が大きいので設計判断が要る |
 | 12 | **`Optional[T]` の扱いが実装間で食い違っている** — キーワードは `Union` / `Option` だけなので `Optional` は素の識別子になり、`parse_type_expr` が `[...]` を捨てて注釈が `"Optional"` になる。`value_matches_type_ann`（実行時）は `"Optional["` を `Option[` の別名として受ける分岐を持つのに `from_ann`（静的）は持たない。`Optional` を正式な綴りにするか、`Optional` を未知の型として明確に弾くかの決着が要る（今は分かりにくい型不一致エラーになる） |
@@ -1823,4 +1823,4 @@ probes       : 77,400,461
 | 4 | **添字代入 `a[i] = v`** — 要素型と値の照合をしていない |
 | 6 | **テンプレート実体化の戻り値型** — 呼び出し点では `Unresolved` のまま。`NamedInstance(base)` に変えるにはフィールド型の型変数も置換する必要がある（型検査側での実体化）|
 | 7 | **型引数・実引数の個数検査** — 実行時の `TemplateError` / `TypeError` のみ。静的化は可能だが例題の期待が変わる |
-| 5 | **`crates/arrow-frontend/target/` の wasm 成果物が tracked のまま gitignore に載っている** — `git rm --cached` で追跡から外すかは要判断 |
+| 5 | **`crates/arrow-frontend/target/` の wasm 成果オブジェクトが tracked のまま gitignore に載っている** — `git rm --cached` で追跡から外すかは要判断 |

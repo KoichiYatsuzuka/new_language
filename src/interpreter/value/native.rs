@@ -420,7 +420,7 @@ pub fn resolve_typed_ptr_arg(
     let Value::Instance(rc) = v else {
         return Ok(None);
     };
-    // 2. 書き込み用ポインタ（mutable かつ非 by-value）へ `let` 変数を渡す誤りを拒否
+    // 2. 書き込み用ポインタ（mutable かつ非 by-value）へ `let` 変数を渡すエラーを拒否
     //    （ハンドルベース `PtrParam::MutPtr` と同じ規則）。
     if mutable && !by_value && named_mut == Some(false) {
         return Err(
@@ -537,10 +537,10 @@ impl NativeFnRef {
         self.ptr_params.contains(&PtrParam::MutPtr)
     }
 
-    /// 省略した引数 `i`（0 始まり）に入れる値: C の既定値（7-13）。既定値の無い引数は誤り（黙って `None` / 0 にしない。
+    /// 省略した引数 `i`（0 始まり）に入れる値: C の既定値（7-13）。既定値の無い引数はエラー（黙って `None` / 0 にしない。
     /// 呼び出しの引数の数は `min_params` が先に確かめるので、ふつうは来ない）。
     /// ⚠ 以前は一律に `None` を入れていた（`DEFAULTPARAM( = -1 )` も 0 / NULL になり、7-12 以降は数値の引数が TypeError）。
-    /// 中継 DLL に `{fn_name}_tl` が無いときの誤り。入らなかった理由が分かっていればそれを書く（7-28）。
+    /// 中継 DLL に `{fn_name}_tl` が無いときのエラー。入らなかった理由が分かっていればそれを書く（7-28）。
     pub fn missing_symbol_error(&self, e: &dyn std::fmt::Display) -> String {
         match &self.unavailable {
             Some(why) => format!("RuntimeError: C function '{}' is not in the bridge: {why}", self.fn_name),

@@ -306,7 +306,7 @@ function main(): void {
     let dotProbes = 0;
     for (let i = 0; i < doc.lineCount && dotProbes < 6; i++) {
         const text = doc.lineAt(i).text;
-        // コメント行を拾わない（`# functions.ar — …` を受け手だと誤認しないため）。
+        // コメント行を拾わない（`# functions.ar — …` をレシーバだと誤認しないため）。
         if (/^\s*#/.test(text)) continue;
         const m = /([A-Za-z_]\w*)\./.exec(text);
         if (!m) continue;

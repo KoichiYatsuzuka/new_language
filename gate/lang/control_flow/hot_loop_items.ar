@@ -1,6 +1,6 @@
 # hot_loop_items.ar — VM の内側のループ（`run_hot`）が speed_plan.md 3-13 で扱うようになった命令の境目が、内側に入らないときと同じ
 # 結果になるか: `xs[i]`（`SUBSCRIPT_L`）・`xs[i] = v`（`SET_INDEX_L`）・`obj.f = v`（`SET_ATTR_L`）・`let w = if .. -> T`
-# （`CHECK_BLOCK_RETURN` と `STORE_LOCAL_FREEZE_INST`）。内側は何も持たない値（数・真偽値・`None`）だけを扱い、ほかの値・誤り・
+# （`CHECK_BLOCK_RETURN` と `STORE_LOCAL_FREEZE_INST`）。内側は何も持たない値（数・真偽値・`None`）だけを扱い、ほかの値・エラー・
 # 種類の違う値に来たら命令に触らずに抜ける: 負の添字・範囲外・何かを持つ要素・種類の入れ替わるスロット（`Any` / `Union`）・
 # IC の外れ（protocol の変数に 2 つのクラス）・タグが `Other` の `block_return`（`-> Union[int, str]`）。
 from ...lib.check import check_eq

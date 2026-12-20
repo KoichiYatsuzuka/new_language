@@ -1,6 +1,6 @@
 # native_result_guard.ar — コンパイル済みのモジュールの中の `if r.is_OK():` の絞り込み（open_bugs.md の #31）
 #
-# モジュールは .arc（コンパイル済み）を読む。VM の道は gate/lang/typing/result_guard_narrow.ar が確かめる。
+# モジュールは .arc（コンパイル済み）を読む。VM の経路は gate/lang/typing/result_guard_narrow.ar が確かめる。
 #   1. cargo run --release -- --compile gate/ffi/test_modules/native_result_guard_module.ar
 #   2. cargo run --release -- gate/ffi/native_result_guard.ar
 # 絞り込んだ読みを含む関数（`plus_one` / `message`）は VM で動き、中の値を取り出す。ほかの関数（`square`）はコンパイルされる。

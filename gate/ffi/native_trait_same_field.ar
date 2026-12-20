@@ -1,6 +1,6 @@
 # native_trait_same_field.ar — コンパイル済みのモジュールの中で、2 つの trait の同じ名前のフィールドを `::` で書き分ける（open_bugs.md の #43）
 #
-# モジュールは .arc（コンパイル済み）を読む。VM の道は gate/lang/classes/trait_same_field.ar が確かめる。
+# モジュールは .arc（コンパイル済み）を読む。VM の経路は gate/lang/classes/trait_same_field.ar が確かめる。
 #   1. cargo run --release -- --compile gate/ffi/test_modules/native_trait_same_field_module.ar
 #   2. cargo run --release -- gate/ffi/native_trait_same_field.ar
 import test_modules.native_trait_same_field_module as m

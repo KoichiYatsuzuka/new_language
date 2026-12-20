@@ -1,4 +1,4 @@
-# mut_self_receiver_error.ar — 変更できない受け手へ `mut self` のメソッドは呼べない（フェーズ10 10-15）
+# mut_self_receiver_error.ar — 変更できないレシーバへ `mut self` のメソッドは呼べない（フェーズ10 10-15）
 #
 # 対になる正常系: mut_self_receiver.ar
 #
@@ -10,8 +10,8 @@
 #
 # ⚠ 以前は静的に止まらなかった。`freeze` / `let` 束縛は実行時の TypeError、
 #   `let` 仮引数・`mut` でない `self` の先は**コピーを黙って書き換えて何も起きなかった**
-#   （呼び出し元の値は変わらず、誤りも出ない）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/mut_self_receiver_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+#   （呼び出し元の値は変わらず、エラーも出ない）。
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/mut_self_receiver_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Box:

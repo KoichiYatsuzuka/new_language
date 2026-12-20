@@ -4,7 +4,7 @@
 #
 # ⚠ 以前は `fn peek(let v: m.Vault)` をモジュールの `fn use(.., let f: function[Vault]->int)` へ渡すと
 #   `expects 'function{let param1:fn_type_module_class_mods.vault.Vault}->int' but got 'function{let v:m.Vault}->int'` の
-#   静的な誤りだった（型を比べる前にクラスの名前を修飾名へ寄せる処理が、関数型の中へ降りなかった）。
+#   静的なエラーだった（型を比べる前にクラスの名前を修飾名へ寄せる処理が、関数型の中へ降りなかった）。
 
 from ..lib.check import check_eq
 

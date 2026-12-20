@@ -4,7 +4,7 @@
 #   AttributeError: 'Series' object has no attribute '_cacher'
 #
 # ⚠ Python が投げた例外は、捕まえなければ CPython と同じ最後の行で止まる（pandas_import_plan.md 2-1）。
-# ほかの誤り（`py_del.ar` の `errors()` が捕まえて表示する）は CPython の `del` の誤りそのもの。
+# ほかのエラー（`py_del.ar` の `errors()` が捕まえて表示する）は CPython の `del` のエラーそのもの。
 
 import[py] test_modules.py_del as m
 

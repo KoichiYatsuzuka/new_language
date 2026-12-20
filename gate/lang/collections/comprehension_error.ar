@@ -16,7 +16,7 @@
 #     mut d = {}
 #     for k in ks:
 #         d[k] = k * 2
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/collections/comprehension_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/collections/comprehension_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 mut ks = [1, 2, 3]

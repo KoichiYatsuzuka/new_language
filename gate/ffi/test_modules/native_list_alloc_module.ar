@@ -1,6 +1,6 @@
 # native_list_alloc_module.ar — native_list_alloc.ar のコンパイル済みの側（object_memory_plan.md 3-23 の ⅴ）
 #
-# 数の並びの `list`（`list[int]` / `list[float]`）を、生成コードが exe の確保の関数で作る（`@_ar_list_new`）: タグ付きのスロットへ書く数だけの
+# 数の配列の `list`（`list[int]` / `list[float]`）を、生成コードが exe の確保の関数で作る（`@_ar_list_new`）: タグ付きのスロットへ書く数だけの
 # リテラル（`b.u = [i, i * 2]`）と、ポインタで持つ数の `list` のローカル（`mut xs: list[float] = [1.0, 2.0]`）。容量を超える追加は exe が
 # 領域を取り直し、スロットを書き直すと前の `list` は生成コードが放す（`@_ar_list_drop`）。作った `list` を本体へ返し、本体が放す形も試す。
 

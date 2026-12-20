@@ -1,12 +1,12 @@
-# direct_field_after_exception.ar — コンパイル済みコードは、誤りの後で、覚えたインスタンスのポインタへ書かない（known_bugs.md #26）
+# direct_field_after_exception.ar — コンパイル済みコードは、エラーの後で、覚えたインスタンスのポインタへ書かない（known_bugs.md #26）
 #
 # モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/direct_field_after_error_module.ar
 #   2. cargo run --release -- examples/interop/direct_field_after_exception.ar
 #
-# コンパイル済みコードは、受け手のポインタを変数ごとに覚えて使い回す（copy_alloc_speed_plan.md 8-5）。ポインタを取り直す
-# コールバックは、先に積まれた誤りがあれば空を返して今までの道（誤りがあれば何もしない）へ回す。
-# ⚠ 以前は覚えたポインタを変数へ書いたときにしか捨てず、誤り（まだ書かれていないフィールドの読み出し・添字の範囲の外）の後の
+# コンパイル済みコードは、レシーバのポインタを変数ごとに覚えて使い回す（copy_alloc_speed_plan.md 8-5）。ポインタを取り直す
+# コールバックは、先に積まれたエラーがあれば空を返して従来の経路（エラーがあれば何もしない）へ回す。
+# ⚠ 以前は覚えたポインタを変数へ書いたときにしか捨てず、エラー（まだ書かれていないフィールドの読み出し・添字の範囲の外）の後の
 #   書き込みが、その守りを通らずにポインタへ書いた（`after_read` で y が 4.0 になった。VM は 1.0）。
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 
@@ -17,7 +17,7 @@ fn check(let label: str, let got: float, let want: float) -> None:
         raise ValueError(label + ": expected " + str(want) + ", got " + str(got))
     print(label + " OK")
 
-# 誤りになる呼び出しを走らせ、誤りの文面を返す（誤りにならなければ raise する）
+# エラーになる呼び出しを走らせ、エラーの文面を返す（エラーにならなければ raise する）
 mut a = m.P(5.0)
 mut msg = ""
 try:

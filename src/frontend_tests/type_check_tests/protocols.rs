@@ -96,7 +96,7 @@ fn self_referential_protocol_terminates() {
     assert!(err(&format!("{src}let n: Node[int] = Bad()\n")));
 }
 
-/// 型引数の個数は宣言と同じでなければならない。素の名前も誤り（6-5）。
+/// 型引数の個数は宣言と同じでなければならない。素の名前もエラー（6-5）。
 #[test]
 fn protocol_type_arg_count_is_checked() {
     let bare = check(&format!("{HOLDER}fn f(h: Holder) -> None:\n    pass\n"));
@@ -194,7 +194,7 @@ fn builtin_protocols_type_operations() {
     assert!(ok("fn f(xs: Sequence[str]) -> str:\n    return xs[0]\n"));
     assert!(err("fn f(xs: Sequence[str]) -> int:\n    return xs[0]\n"));
     assert!(ok("fn f(m: Mapping[str, int]) -> int:\n    return m[\"a\"]\nlet a = f({\"a\": 1})\n"));
-    // 要求に無い操作は誤り（`Sized` は回せず、添字も取れない）
+    // 要求に無い操作はエラー（`Sized` は回せず、添字も取れない）
     assert!(err("fn f(s: Sized) -> None:\n    for x in s:\n        pass\n"));
     assert!(err("fn f(s: Sized) -> int:\n    return s[0]\n"));
 }

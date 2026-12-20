@@ -1,10 +1,10 @@
-// ops/item_fast.rs — 添字の読み書きと `in` の速い道（speed_plan.md 2-15）。VM の命令とコンパイル済みコードのコールバックが使う。
+// ops/item_fast.rs — 添字の読み書きと `in` の高速パス（speed_plan.md 2-15）。VM の命令とコンパイル済みコードのコールバックが使う。
 //
-// 入口（`eval_subscript` / `eval_setitem` / `apply_binop_dyn`）は、容器とキーの値を写して（参照の数を増減して）から種類ごとに
+// 入口（`eval_subscript` / `eval_setitem` / `apply_binop_dyn`）は、容器とキーの値を写して（参照カウントを増減して）から種類ごとに
 // 分かれる。ここは**借りたまま**、結果が決まる形だけを計算する。
 //
-// - どれも**結果が決まるときだけ** `Some` を返す。範囲外・無いキー・別の種類のキー・演算子のメソッドを持つ値・CPython の物は
-//   `None` で、呼ぶ側が今までの入口へ進む（誤りの文言と特別な規則は 1 か所に保つ）
+// - どれも**結果が決まるときだけ** `Some` を返す。範囲外・無いキー・別の種類のキー・演算子のメソッドを持つ値・CPython のオブジェクトは
+//   `None` で、呼ぶ側が今までの入口へ進む（エラーの文言と特別な規則は 1 か所に保つ）
 // - 比べ方は入口と同じ: 辞書のキーは型厳密（`values_eq_key`）、`in` の要素は式としての比較（`values_eq_expr`・`1 in [1.0]` は真）
 
 
@@ -23,7 +23,7 @@ pub(crate) fn item_fast<R>(obj: &Value, key: KeyRef<'_>, f: impl FnOnce(&Value) 
         (Value::Dict(d), key) => {
             let d = d.try_borrow().ok()?;
             let i = d.find_simple(key)??;
-            // `Value` の並びは参照のまま渡す（数の並びは作った値・2-4 の ③）
+            // `Value` の配列は参照のまま渡す（数の配列は作った値・2-4 の ③）
             match d.value_list().values() {
                 Some(vals) => vals.get(i).map(f),
                 None => d.value_at(i).map(|v| f(&v)),
@@ -58,7 +58,7 @@ fn at(items: &[Value], i: i64) -> Option<&Value> {
     usize::try_from(i).ok().and_then(|i| items.get(i))
 }
 
-/// スライスの境界（VM のスタックの値・コンパイル済みコードのハンドル）。整数か省略（`None`）でなければ空（今までの入口が `Index` と誤りを扱う）。
+/// スライスの境界（VM のスタックの値・コンパイル済みコードのハンドル）。整数か省略（`None`）でなければ空（今までの入口が `Index` とエラーを扱う）。
 #[inline]
 pub(crate) fn slice_bound_fast(v: &Value) -> Option<Option<i64>> {
     match v {
@@ -70,7 +70,7 @@ pub(crate) fn slice_bound_fast(v: &Value) -> Option<Option<i64>> {
 
 /// リスト・文字列・バイト列・タプルの切り出し `obj[begin:end:step]`（speed_plan.md 2-21・`eval_subscript_slice` も使う）。ほかの値・
 /// `step` が 0 なら空。
-/// ⚠ 以前はスライスの値（`Value::Slice`）を作ってから、位置の並び（`Vec`）を作って 1 つずつ取り出していた。文字列は全部の文字を
+/// ⚠ 以前はスライスの値（`Value::Slice`）を作ってから、位置の配列（`Vec`）を作って 1 つずつ取り出していた。文字列は全部の文字を
 ///   `Vec<char>` に並べていた（文字列の長さに比例する確保）。
 pub(crate) fn slice_fast(obj: &Value, begin: Option<i64>, end: Option<i64>, step: i64) -> Option<Value> {
     use crate::interpreter::eval::{compute_slice_indices, contiguous_slice};
@@ -109,7 +109,7 @@ pub(crate) fn slice_fast(obj: &Value, begin: Option<i64>, end: Option<i64>, step
     })
 }
 
-/// リストの切り出し（[`slice_fast`] のリストの腕）。結果のボックスをレジスタで返すので、呼ぶ側がスロットへ直接書ける（speed_plan.md 2-33:
+/// リストの切り出し（[`slice_fast`] のリストのアーム）。結果のボックスをレジスタで返すので、呼ぶ側がスロットへ直接書ける（speed_plan.md 2-33:
 /// `Value` で返すと、値を書いた直後に 16 バイトずつ読み直して待つ）。`step` が 0・借りられない（書き込み中）なら `None`。
 #[inline]
 pub(crate) fn list_slice_fast(items: &crate::interpreter::ListRef, begin: Option<i64>, end: Option<i64>, step: i64) -> Option<crate::interpreter::ListRef> {
@@ -118,7 +118,7 @@ pub(crate) fn list_slice_fast(items: &crate::interpreter::ListRef, begin: Option
         return None;
     }
     let items = items.try_borrow().ok()?;
-    // 結果の並びの種類は元と同じ（D-16）
+    // 結果の配列の種類は元と同じ（D-16）
     let out = match step {
         1 => items.slice_range(contiguous_slice(items.len(), begin, end)),
         _ => items.select(compute_slice_indices(items.len() as i64, begin, end, step)),
@@ -158,7 +158,7 @@ pub(crate) fn replace_item_fast(obj: &Value, key: KeyRef<'_>, value: Value) -> R
 /// リスト・辞書の今ある要素が、種類どおりの数（`int` / `float`）なら、その値のポインタ。書けるのは同じ種類の数だけ（辞書の値の型の検査は、
 /// 今の値と同じ種類なら通る）。⚠ ポインタは、次に容器に触るまで。
 pub(crate) fn num_item_ptr(obj: &Value, key: KeyRef<'_>, float: bool) -> Option<*mut u64> {
-    // 格納の入口の数え方は今までの道と同じ（数は写さない・ポインタを返すときだけ数える）
+    // 格納の入口の数え方は従来の経路と同じ（数は写さない・ポインタを返すときだけ数える）
     // ⚠ 計測の無いビルドでは値を作らない（作った `Value` を捨てる呼び出しが残る）
     #[inline(always)]
     fn record(float: bool) {
@@ -171,7 +171,7 @@ pub(crate) fn num_item_ptr(obj: &Value, key: KeyRef<'_>, float: bool) -> Option<
         (Value::List(items), KeyRef::Int(i)) => {
             let mut items = items.try_borrow_mut().ok()?;
             let at = items.index_of(i)?;
-            // 数の並び（2-4 の ②）でも `Value` の並びでも、種類どおりの数のポインタ
+            // 数の配列（2-4 の ②）でも `Value` の配列でも、種類どおりの数のポインタ
             let p = items.num_slot_ptr(at, float)?;
             record(float);
             Some(p)
@@ -179,7 +179,7 @@ pub(crate) fn num_item_ptr(obj: &Value, key: KeyRef<'_>, float: bool) -> Option<
         (Value::Dict(d), key) => {
             let mut d = d.try_borrow_mut().ok()?;
             let i = d.find_simple(key)??;
-            // 値の並び（2-4 の ③）の種類どおりの数のポインタ（今の値で値の型名を確かめる）
+            // 値の配列（2-4 の ③）の種類どおりの数のポインタ（今の値で値の型名を確かめる）
             let p = d.num_slot_ptr(i, float)?;
             record(float);
             Some(p)
@@ -205,7 +205,7 @@ impl Interpreter {
                     return Err(value);
                 }
                 let value = self.copy_for_store(value);
-                // 並びに入らない値（型の穴）は今までの入口へ（そちらが誤りにする）。前の値は借用の外で捨てる
+                // 配列に入らない値（型の穴）は今までの入口へ（そちらがエラーにする）。前の値は借用の外で捨てる
                 let old = items.borrow_mut().replace_at(at as usize, value)?;
                 drop(old);
                 Ok(())
@@ -253,7 +253,7 @@ pub(crate) fn enum_eq_fast(a: &crate::interpreter::InstRef, b: &crate::interpret
 }
 
 /// `a == b`（`apply_binop_dyn` と同じ答え: 式としての等値 `values_eq_expr`・enum のメンバー）。演算子のメソッドを持つインスタンス・
-/// CPython の物・中身を比べる値（容器・enum でないインスタンスどうし）は `None`（今までの入口が比べる・speed_plan.md 3-14）。
+/// CPython のオブジェクト・中身を比べる値（容器・enum でないインスタンスどうし）は `None`（今までの入口が比べる・speed_plan.md 3-14）。
 #[inline]
 pub(crate) fn eq_fast(a: &Value, b: &Value) -> Option<bool> {
     Some(match (a, b) {
@@ -275,7 +275,7 @@ pub(crate) fn eq_fast(a: &Value, b: &Value) -> Option<bool> {
     })
 }
 
-/// クラスから読む `const` のクラス変数・enum のメンバー（`get_attr_val` の `Value::Class` の腕と同じ値）。特別な名前
+/// クラスから読む `const` のクラス変数・enum のメンバー（`get_attr_val` の `Value::Class` のアームと同じ値）。特別な名前
 /// （`__name__` など）とディスクリプタは `None`。
 #[inline(never)]
 pub(crate) fn class_member_fast(cls: &ClassValue, name: &str) -> Option<Value> {
@@ -318,7 +318,7 @@ fn contains_in_container(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
     match hay {
         Value::Dict(d) => d.try_borrow().ok()?.find_simple_inline(needle).map(|i| i.is_some()),
         Value::List(items) => items.try_borrow().ok()?.with_slice(|xs| any_equal(xs, needle)),
-        // 小さい set は前から比べる（索引の道を通らない・2-19）
+        // 小さい set は前から比べる（索引の経路を通らない・2-19）
         Value::Set(items) => {
             let items = items.try_borrow().ok()?;
             if items.may_index() { set_any_equal(&items, needle) } else { any_equal(&items, needle) }
@@ -353,7 +353,7 @@ pub(crate) fn str_contains(hay: &str, needle: &str) -> bool {
 }
 
 /// `items` に、式として `needle` と等しい要素があるか（`Interpreter::contains_eq` と同じ答え）。比べ方が決まらない要素
-/// （インスタンス・CPython の物・容器など）に当たったら `None`。
+/// （インスタンス・CPython のオブジェクト・容器など）に当たったら `None`。
 /// set に `needle` と等しい要素があるか（[`any_equal`] と同じ答え）。数と文字列だけの大きな set は索引で引く（speed_plan.md 2-19）。
 #[inline(never)]
 pub(crate) fn set_any_equal(set: &crate::interpreter::SetData, needle: KeyRef<'_>) -> Option<bool> {

@@ -1,12 +1,12 @@
 // classes/fast_methods.rs — 番号で呼ぶ組み込みの値のメソッド（speed_plan.md 2-4）。
 //
-// `xs.append(v)` / `s.split("-")` などの本体は軽いのに、名前の入口（`eval_method_call_full`）は、受け手の複製・引数の `Vec`・
-// 受け手の種類ごとの名前の並び（`str` は 48 個）・途中の `String` を経る。ここは**よく使うメソッドだけ**に番号を付け、
-// コンパイル時に決めた番号で、受け手と引数を借りたまま計算する（組み込み関数の `builtin_fast` と同じ作り）。
+// `xs.append(v)` / `s.split("-")` などの本体は軽いのに、名前の入口（`eval_method_call_full`）は、レシーバの複製・引数の `Vec`・
+// レシーバの種類ごとの名前の配列（`str` は 48 個）・途中の `String` を経る。ここは**よく使うメソッドだけ**に番号を付け、
+// コンパイル時に決めた番号で、レシーバと引数を借りたまま計算する（組み込み関数の `builtin_fast` と同じ作り）。
 //
-// - [`Interpreter::method_fast`] は**結果が決まるときだけ** `Some` を返す。誤り・別の種類の受け手（同じ名前のメソッドを持つ
-//   クラスなど）・珍しい引数は `None` で、呼ぶ側が名前の入口へ進む（誤りの文言は 1 か所に保つ）
-// - 名前の入口の腕も同じ部品（`ops/text.rs`・`copy_for_store`）を呼ぶので、結果が割れない
+// - [`Interpreter::method_fast`] は**結果が決まるときだけ** `Some` を返す。エラー・別の種類のレシーバ（同じ名前のメソッドを持つ
+//   クラスなど）・珍しい引数は `None` で、呼ぶ側が名前の入口へ進む（エラーの文言は 1 か所に保つ）
+// - 名前の入口のアームも同じ部品（`ops/text.rs`・`copy_for_store`）を呼ぶので、結果が割れない
 // - ⚠ 番号はコンパイル済みモジュール（`.arc`）の生成コードに焼き込まれる。**並べ替えず、末尾に足すだけ**にすること
 //   （`method_numbers_are_stable` が固定している）
 
@@ -91,7 +91,7 @@ impl FastMethod {
 }
 
 impl Interpreter {
-    /// 組み込みの値 `obj` のメソッド `id` を、評価済みの位置引数で呼ぶ。結果が決まらないとき（誤り・別の種類の受け手・珍しい
+    /// 組み込みの値 `obj` のメソッド `id` を、評価済みの位置引数で呼ぶ。結果が決まらないとき（エラー・別の種類のレシーバ・珍しい
     /// 引数）は `None` で、引数はそのまま。
     /// ⚠ `append` は引数の値を取り出す（並びには `None` が残る）。持ち手を増やさないので、格納の複製の要否の判定（`copy_for_store`
     ///   の「誰とも共有していない値」）が、値を渡し切る名前の入口と同じになる。
@@ -100,7 +100,7 @@ impl Interpreter {
             (Value::List(items), FastMethod::Append, [slot]) => {
                 // ⚠ 格納する値は複製する（L4）。複製は借用の外で行う（`xs.append(xs)` で二重の借用にしない）
                 let item = std::mem::replace(slot, Value::None);
-                // 並びに入らない値（型の穴）は名前の入口へ（そちらが誤りにする）。引数は元に戻す
+                // 配列に入らない値（型の穴）は名前の入口へ（そちらがエラーにする）。引数は元に戻す
                 if !items.borrow().fits(&item) {
                     *slot = item;
                     return None;
@@ -147,7 +147,7 @@ fn dict_get_fast(d: &DictData, args: &[&Value]) -> Option<Value> {
 }
 
 /// `s.add(v)`（`items` は `set` の中身・`v` は数・文字列・真偽値）を借りたまま足したか（[`method_fast_borrowed`] の `set` の `add` と
-/// 同じ道）。決まらなければ偽（呼ぶ側が名前の呼び出しへ回る）。生成コードが `set` のブロックのポインタで足す実行時の表のエントリ 33 / 34 が使う
+/// 同じ経路）。決まらなければ偽（呼ぶ側が名前の呼び出しへ回る）。生成コードが `set` のブロックのポインタで足す実行時の表のエントリ 33 / 34 が使う
 /// （object_memory_plan.md 3-24 の ⅹⅴ）。
 pub(crate) fn set_add_borrowed(items: &crate::interpreter::SetRef, v: &Value) -> bool {
     set_add_fast(items, &[v]).is_some()
@@ -173,7 +173,7 @@ fn str_method_fast(id: FastMethod, s: &str, args: &[&Value]) -> Option<Value> {
     match (id, args) {
         (FastMethod::Upper, []) => Some(Value::Str(text::upper(s))),
         (FastMethod::Lower, []) => Some(Value::Str(text::lower(s))),
-        // 空白は CPython と同じ（`text::is_py_space`・名前の道と同じ・open_bugs.md の #27）
+        // 空白は CPython と同じ（`text::is_py_space`・名前の経路と同じ・open_bugs.md の #27）
         (FastMethod::Strip, []) => text(text::py_strip(s)),
         (FastMethod::LStrip, []) => text(text::py_lstrip(s)),
         (FastMethod::RStrip, []) => text(text::py_rstrip(s)),

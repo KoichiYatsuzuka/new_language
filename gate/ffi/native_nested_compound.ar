@@ -1,4 +1,4 @@
-# native_nested_compound.ar — 入れ子の受け手の数のフィールドの複合代入をポインタで行う（object_memory_plan.md 3-24 の ⅴ）
+# native_nested_compound.ar — 入れ子のレシーバの数のフィールドの複合代入をポインタで行う（object_memory_plan.md 3-24 の ⅴ）
 import test_modules.native_nested_compound_module as m
 from ..lib.check import check_eq
 

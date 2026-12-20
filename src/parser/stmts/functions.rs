@@ -291,12 +291,12 @@ impl Parser {
         false
     }
 
-    /// 現在位置から `NEWLINE INDENT ELLIPSIS` の並びが続くかを確認する。
+    /// 現在位置から `NEWLINE INDENT ELLIPSIS` の列が続くかを確認する。
     ///
     /// この並びはトレイトの仮想メソッド（抽象メソッド）の本体 `...` を示す。
     ///
     /// # 戻り値
-    /// `NEWLINE INDENT ELLIPSIS` の並びが続く場合は `true`
+    /// `NEWLINE INDENT ELLIPSIS` の列が続く場合は `true`
     pub(crate) fn is_abstract_body(&self) -> bool {
         let t0 = self
             .tokens

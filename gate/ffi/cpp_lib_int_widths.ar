@@ -100,7 +100,7 @@ except OverflowError as e:
 if not box_caught:
     raise ValueError("fp_make_u64box: expected OverflowError")
 emit([str("U64Box.v 2^64-1: OverflowError")])
-# 例外が次の呼び出しまで残らない（以前の形の誤りなら、ここで前の例外が出る）
+# 例外が次の呼び出しまで残らない（以前の形のエラーなら、ここで前の例外が出る）
 check("next call is clean ", fp.fp_u64_small(), 42)
 
 # 関数の中・ループの中から（同じ呼び出し点を何度も通る）

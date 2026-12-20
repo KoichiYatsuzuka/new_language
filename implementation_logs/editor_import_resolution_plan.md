@@ -49,7 +49,7 @@ let s: str = g.f()  # CLI: 型の不一致                         拡張: 何�
   差し替わる。`CLAUDE.md` の「唯一の例外」。
 - 型検査器にも、body が空であることを前提にした拡張だけの分岐がある:
   - `type_check/stmt/check.rs:24`（`editor_stub_body`）: body が空なら束縛を `Unresolved` に
-  - `type_check/stmt/check.rs:36`（`closed_module`）: 拡張ではメンバーが確定したとみなさない（無いメンバーを誤りにしない）
+  - `type_check/stmt/check.rs:36`（`closed_module`）: 拡張ではメンバーが確定したとみなさない（無いメンバーをエラーにしない）
   - `type_check/mod.rs:310`（`has_unloaded_import`）: 拡張では import が 1 つでもあればレジストリが不完全とみなし、
     型名の存在検査などを止める
 - ⇒ 型検査のロジックは同じでも、**入力（import の body）が違う**ので挙動が違う。
@@ -130,7 +130,7 @@ let s: str = g.f()  # CLI: 型の不一致                         拡張: 何�
 
 | 落ちたもの | 原因 | 対応 |
 |---|---|---|
-| `event_external_handler.ar` / `ffi_boundary_check*.ar`（3 本）/ `relative_import_langs.ar` | `import[py-int] pkg.mod` の `pkg` が `__init__` の無いディレクトリ（名前空間パッケージ）。判定がディレクトリを見ていなかった（**実装の誤り**） | ディレクトリがあれば解決済み（空のパッケージ）とする |
+| `event_external_handler.ar` / `ffi_boundary_check*.ar`（3 本）/ `relative_import_langs.ar` | `import[py-int] pkg.mod` の `pkg` が `__init__` の無いディレクトリ（名前空間パッケージ）。判定がディレクトリを見ていなかった（**実装のエラー**） | ディレクトリがあれば解決済み（空のパッケージ）とする |
 | `js_proc_test.ar` / `js_proc_async_test.ar` | `import[js-proc] path`（Node.js 組み込み）に `.ars` が無い。`out_debug.analysis` は拡張から削除済みの JS で、**以前から実行時に `AttributeError`** で失敗していた | `path.ars` と、代わりの `js_text.js` / `js_text.ars` を置いた（2 本とも最後まで動くようになった） |
 | `cargo test` の py-int のテスト 8 件 | テストの補助関数（`run_py_get`）が、Python の検索先を構文解析の後で実行時にだけ足していた | 構文解析の起点を `examples/interop/test_modules` にする（`prepare_at`） |
 
@@ -202,7 +202,7 @@ let s: str = g.f()  # CLI: 型の不一致                         拡張: 何�
   - `.arc`: 形式を読むだけ（`src/arc_format.rs` に切り出した。CLI は実行時のために埋め込み DLL も登録する）
   - ⚠ `parser/imports/` は 1 つのモジュールなので、**外部言語もこの時点で全部載った**（4-1 の実装）。
     Python の場所はホスト（3-1）、C/C++ のヘッダ・.NET のメタデータ・`.pyi` / `.py` は同じコードで読む
-- **読めない import で止まらない**（拡張だけ）: `Parser::try_import` が誤りを `EditorIndex::import_errors` に控え、
+- **読めない import で止まらない**（拡張だけ）: `Parser::try_import` がエラーを `EditorIndex::import_errors` に控え、
   空の body で続ける。拡張は `ParseError` の診断として出す（位置は CLI が止まる位置）。
   - ⚠ 立てるのは**ドキュメント自身のパーサだけ**（`Parser::reuse_modules`）。import 先を読む子パーサが立てると、
     import 先の中の未解決の import がその子の中で控えられたまま捨てられ、黙って型が落ちる（D-4 違反）
@@ -213,7 +213,7 @@ let s: str = g.f()  # CLI: 型の不一致                         拡張: 何�
   - ⚠ node-id: 保持したモジュールの AST が使った最大値の次から振る（衝突すると型検査の注釈を取り違える）。
     新しいモジュールが無い解析では最大値を進めない（打鍵ごとに増え続けて u32 を使い切るため）
   - 実測（`importation.ar`）: 初回 251 ms・2 回目以降 約 30 ms（CLI では import の処理に 7.7 秒）
-- 拡張の診断は**このドキュメントの位置のもの**だけ（import 先の中の誤りを同じ行・列に出さない）
+- 拡張の診断は**このドキュメントの位置のもの**だけ（import 先の中のエラーを同じ行・列に出さない）
 - **テキストから読んだパス**（`ar_config.json` の `crates_path` / `search_paths`・ヘッダの場所）は
   `import_fs::path_from_text` で `PathBuf` にする。wasm では `C:/a` が相対パスになり、設定ファイルの場所に
   連結されて `import[rs]` が見つからなくなった（ゲートで発覚）
@@ -241,16 +241,16 @@ let s: str = g.f()  # CLI: 型の不一致                         拡張: 何�
 - 読めなかった import の**明示的なフラグ** `ImportOrigin::unresolved`（拡張の `Parser::try_import` だけが立てる・CLI では常に
   `false`）。型検査器の拡張だけの分岐（1.1 の 3 つ）をこれに置き換えた:
   - `editor_stub_body`（body が空なら束縛を `Unresolved`）→ `origin.unresolved` のときだけ `Unresolved`。読めなかった
-    モジュールは `module_member_cache` に控えない（控えると「メンバー 0 個」で閉じ、使うたびに誤りを重ねる）
+    モジュールは `module_member_cache` に控えない（控えると「メンバー 0 個」で閉じ、使うたびにエラーを重ねる）
   - `closed_module`（拡張では作らない）→ 拡張も CLI と同じに作る（読めなかった import の `from` では作らない）
   - `has_unloaded_import`（拡張では import が 1 つでもあれば不完全）→ CLI と同じ規則 ＋ `origin.unresolved`
   - ⚠ 空の body では見分けない（名前空間パッケージなど、読めたうえで空のモジュールと区別がつかない）
 - `compare_wasm_frontend` を**全例題で CLI と同じ診断**にした（「wasm は少なくてよい」を外し、`MISSED` も 0 を要求）。
   CLI は `AR_CHECK_ONLY=1`（`src/main.rs`・静的検査で止まり実行しない）で全例題を走らせる。CLI の表の行は
-  **そのファイルの行だけ**数える（拡張はドキュメント自身の誤りだけを出す）
+  **そのファイルの行だけ**数える（拡張はドキュメント自身のエラーだけを出す）
 - 厳しくしたゲートで見つかった、import とは別の以前からの差 2 件:
   - `template_recursion_error.ar`: メタ関数を含まないプログラムで、拡張の単相化（`meta_expand::monomorphize`）が
-    具体化の失敗（終わらない具体化）を**黙って捨てていた**。誤りを返し、CLI と同じく `MetaError` として出す
+    具体化の失敗（終わらない具体化）を**黙って捨てていた**。エラーを返し、CLI と同じく `MetaError` として出す
   - `polymorphism_error.ar`: 上の修正で拡張が出すようになった制約違反を、CLI は `TemplateError:` と書く。
     ゲートの CLI 側の読み取りが `MetaError:` しか見ていなかった（以前は両方とも空で「一致」に数えていた）
 - ゲート: `compare_wasm_frontend` 489/489 一致（MISSED 0・INVENTED 0・parse mismatch 0）・`compare_import_paths -A` 13/13・
@@ -282,7 +282,7 @@ let s: str = g.f()  # CLI: 型の不一致                         拡張: 何�
   `stub_gen::generate_editor_stub`（`enum_member_type_plan.md` 6-3）・`TypeChecker::module_globals`（`--emit-stubs` 専用の入口）・
   wasm の `ar_set_stub` / `ar_clear_stubs` / `ar_stub_count`。`imports_editor.rs` は 3-2 で削除済み
 - `import[rs]` が拡張のためにソースの隣へ書いていた `<crate>.ars` をやめた（`import_fs::write` ごと削除）。
-  書き出されていた `examples/interop/{libm,rand,sha2,vec2}.ars` も削除（読む物はもう無い。残すと黙って古くなる）
+  書き出されていた `examples/interop/{libm,rand,sha2,vec2}.ars` も削除（読むオブジェクトはもう無い。残すと黙って古くなる）
 - 拡張: `stubs.ts`・コマンド *Refresh External Stubs*・設定 `arrow.executablePath`。代わりにコマンド
   **Arrow: Reload Imported Modules**（`arrow.reloadImports`・ワークスペースの外の変更は見張らないので手で読み直す口）
 - 拡張の crate のテストからスタブの表を外し、`binding_types.rs` の「import 先の束縛が混ざらない」をファイルの import で確かめる形にした

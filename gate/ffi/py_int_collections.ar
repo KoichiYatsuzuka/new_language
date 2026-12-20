@@ -3,7 +3,7 @@
 # - `py_list[T]` / `py_dict[K, V]` / `py_set[T]` は中身が CPython の list / dict / set の組み込みの型。操作は Python の意味。
 # - Arrow の list / dict / set とはキャスト `=>` で写す（キャスト先の型の深さまで・要素を照合する）。
 # - Python が返した list / dict / set は写さずに `py_list` などのまま届く（書き換えが互いに見える）。
-# - Python の物なので `mut` で受ける。
+# - Python のオブジェクトなので `mut` で受ける。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_collections.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
@@ -16,7 +16,7 @@ fn check(let label: str, let ok: bool) -> None:
         raise ValueError(label + ": unexpected value")
     emit([str(label + " OK")])
 
-# ── Arrow → Python: `=> py_list[T]` で写すと、Python の書き換えが同じ物に起きる ─────────
+# ── Arrow → Python: `=> py_list[T]` で写すと、Python の書き換えが同じオブジェクトに起きる ─────────
 mut h = [5, 1, 4] => py_list[int]
 heapq.heapify(h)
 heapq.heappush(h, 0)
@@ -32,7 +32,7 @@ mut a_list = scores["a"]
 a_list.append(9)
 check("an element list is shared, not copied", (scores["a"] => list[int]) == [3, 1, 9])
 
-# Python が持ち続けた物の書き換えも届く
+# Python が持ち続けたオブジェクトの書き換えも届く
 mut reg = pc.Registry()
 mut kept = [1] => py_list[int]
 reg.add(kept)

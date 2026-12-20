@@ -1,4 +1,4 @@
-# native_loop_lifetime.ar — コンパイル済みコードのループの周ごとの値の寿命（native_object_access_plan.md 9-1・D-10）
+# native_loop_lifetime.ar — コンパイル済みコードのループの反復ごとの値の寿命（native_object_access_plan.md 9-1・D-10）
 #
 # モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/native_loop_lifetime_module.ar

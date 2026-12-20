@@ -12,7 +12,7 @@ const STR_ESCAPES: &str = r#"\n \t \r \\ \' \" \0"#;
 impl Lexer {
     // --- 文字列リテラル ---
 
-    /// 不正なエスケープ `\` + `esc` の誤りの文面（open_bugs.md の #26）。`at` は `\` の位置（`chars` のインデックス）。
+    /// 不正なエスケープ `\` + `esc` のエラーの文面（open_bugs.md の #26）。`at` は `\` の位置（`chars` のインデックス）。
     /// 文字列の始まりではなくエスケープの行と列を書く（三重引用符の文字列は何行にもわたる）。
     fn bad_escape(&self, at: usize, esc: char, fstring: bool) -> String {
         let (line, col) = self.line_col(at);
@@ -27,7 +27,7 @@ impl Lexer {
         )
     }
 
-    /// 生の文字列（`r"..."` / `m"..."` / バイト列の下読み）の内容。エスケープを読まないので誤りは無い。
+    /// 生の文字列（`r"..."` / `m"..."` / バイト列の下読み）の内容。エスケープを読まないのでエラーは無い。
     pub(super) fn lex_raw_string_inner(&mut self) -> String {
         match self.lex_string_inner(true) {
             Ok(s) => s,
@@ -44,10 +44,10 @@ impl Lexer {
     /// - `raw` — `true` のときエスケープ処理をスキップする（raw 文字列モード）
     ///
     /// # 戻り値
-    /// 解析した文字列の内容。読めないエスケープ（[`STR_ESCAPES`] の外）があれば、最初の 1 つの誤りの文面を `Err` で返す。
-    /// ⚠ 誤りがあっても閉じる引用符まで読み進める（後ろのトークンを壊さない・エディタの色付けも同じ範囲）。
+    /// 解析した文字列の内容。読めないエスケープ（[`STR_ESCAPES`] の外）があれば、最初の 1 つのエラーの文面を `Err` で返す。
+    /// ⚠ エラーがあっても閉じる引用符まで読み進める（後ろのトークンを壊さない・エディタの色付けも同じ範囲）。
     /// ⚠ 以前は知らないエスケープを黙って `\` と文字のまま残した（`len("\x41")` が 4・open_bugs.md の #26。利用者の決定
-    ///   2026-12-04: 今の 7 つのまま、ほかは誤りにする）。
+    ///   2026-12-04: 今の 7 つのまま、ほかはエラーにする）。
     pub(super) fn lex_string_inner(&mut self, raw: bool) -> Result<String, String> {
         let quote = self.bump().unwrap();
         let triple = self.ch() == Some(quote) && self.ch1() == Some(quote);
@@ -116,7 +116,7 @@ impl Lexer {
     /// 通常の文字列リテラル（プレフィックスなし）を解析して `Token::Str` を返す。
     /// バイト列のリテラル（`b"..."`・`raw` は `rb"..."`）を読む（known_bugs.md の #18）。Python と同じく、ASCII でない字は書けず、
     /// エスケープは `\n` `\t` `\r` `\\` `\'` `\"` `\0`〜`\377`（8 進）`\xNN` `\a` `\b` `\f` `\v` と行末の `\`（行を続ける）。ほかの
-    /// `\c`（`\u` も）は誤り（open_bugs.md の #26）。`raw` はエスケープを読まない。
+    /// `\c`（`\u` も）はエラー（open_bugs.md の #26）。`raw` はエスケープを読まない。
     pub(super) fn lex_bytes(&mut self, raw: bool) -> Result<Vec<u8>, String> {
         let s = self.lex_raw_string_inner();
         let chars: Vec<char> = s.chars().collect();
@@ -169,13 +169,13 @@ impl Lexer {
                             None => break,
                         }
                     }
-                    // `\777` は 0o777 = 511 で、Python も下位 8 ビットではなく誤り（3.12 は警告して 0xff で切る）
+                    // `\777` は 0o777 = 511 で、Python も下位 8 ビットではなくエラー（3.12 は警告して 0xff で切る）
                     if v > 0xff {
                         return Err(format!("octal escape value \\{v:o} is outside the range of a byte"));
                     }
                     out.push(v as u8);
                 }
-                // 読めないエスケープは誤り（文字列のリテラルと同じ決まり・open_bugs.md の #26）。⚠ 以前は `\` と文字のまま残した
+                // 読めないエスケープはエラー（文字列のリテラルと同じ決まり・open_bugs.md の #26）。⚠ 以前は `\` と文字のまま残した
                 //   （CPython は残して `SyntaxWarning` を出す）
                 other => {
                     return Err(format!(
@@ -188,7 +188,7 @@ impl Lexer {
         Ok(out)
     }
 
-    /// 文字列のリテラル。不正なエスケープがあれば `Token::InvalidStr`（パーサが誤りにする・open_bugs.md の #26）。
+    /// 文字列のリテラル。不正なエスケープがあれば `Token::InvalidStr`（パーサがエラーにする・open_bugs.md の #26）。
     pub(super) fn lex_string(&mut self) -> Token {
         match self.lex_string_inner(false) {
             Ok(s) => Token::Str(s),

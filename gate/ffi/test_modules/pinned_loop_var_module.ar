@@ -1,8 +1,8 @@
 # pinned_loop_var_module.ar — pinned_loop_var.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅱ の ⑤）
 #
-# `for x in <list[クラス]>` で、本体がループ変数を属性の読み書きと受け手にしか使わないループは、要素をアリーナへ積まずに回り、
-# ループ変数を留め置きのスロット（周ごとに要素を指し替える）で持つ。外の形（値として使う・`self` を返すメソッド）・入れ子・深い再帰
-# （スロットが足りない）・ループの途中のリストの変更・誤りでも、VM と同じ値・同じ誤りになること。
+# `for x in <list[クラス]>` で、本体がループ変数を属性の読み書きとレシーバにしか使わないループは、要素をアリーナへ積まずに回り、
+# ループ変数をピン留めのスロット（反復ごとに要素を指し替える）で持つ。外の形（値として使う・`self` を返すメソッド）・入れ子・深い再帰
+# （スロットが足りない）・ループの途中のリストの変更・エラーでも、VM と同じ値・同じエラーになること。
 
 class P:
     mut name: str
@@ -16,7 +16,7 @@ class P:
     fn get(let self) -> float:
         return self.x + float(self.n)
 
-    # `self` を返す（ループ変数を受け手にすると、ハンドルがループの外へ出うる）
+    # `self` を返す（ループ変数をレシーバにすると、ハンドルがループの外へ出うる）
     fn me(let self) -> P:
         return self
 
@@ -24,7 +24,7 @@ class P:
     fn me_twice(let self) -> P:
         return self.me()
 
-    # コンパイルしないメソッド（`for mut` を持つ）。VM が受け手を写すので `self` を返してよい
+    # コンパイルしないメソッド（`for mut` を持つ）。VM がレシーバを写すので `self` を返してよい
     fn me_vm(let self) -> P:
         mut s = 0.0
         for mut v in [1.0, 2.0]:
@@ -42,7 +42,7 @@ class Group:
     mut tag: str
     mut members: list[P]
 
-    # 入れ子の留め置きのループ（外の受け手のメソッドの中のループ）
+    # 入れ子のピン留めのループ（外のレシーバのメソッドの中のループ）
     fn bump_all(mut self, let k: float) -> float:
         mut acc = 0.0
         for p in self.members:
@@ -50,7 +50,7 @@ class Group:
             acc += p.get()
         return acc
 
-# 属性の読み書きと受け手だけ（留め置きの道）。ループの中でリストに足しても、回るのは入口の要素だけ
+# 属性の読み書きとレシーバだけ（ピン留めの経路）。ループの中でリストに足しても、回るのは入口の要素だけ
 fn pinned_basic(mut ps: list[P], let k: float) -> float:
     mut acc = 0.0
     for p in ps:
@@ -60,7 +60,7 @@ fn pinned_basic(mut ps: list[P], let k: float) -> float:
         ps.append(P(p.name + "+", 0.0, 0))
     return acc
 
-# 本体がループ変数を値として使う（今までの道）
+# 本体がループ変数を値として使う（従来の経路）
 fn plain_value(mut ps: list[P]) -> list[str]:
     mut out: list[str] = []
     mut keep: list[P] = []
@@ -71,7 +71,7 @@ fn plain_value(mut ps: list[P]) -> list[str]:
         out.append(q.name + ":" + str(q.x))
     return out
 
-# `self` を返すメソッドを受け手で呼ぶ（今までの道）。返した値はループの後も読める
+# `self` を返すメソッドをレシーバで呼ぶ（従来の経路）。返した値はループの後も読める
 fn via_me(mut ps: list[P]) -> list[str]:
     mut keep: list[P] = []
     for p in ps:
@@ -82,7 +82,7 @@ fn via_me(mut ps: list[P]) -> list[str]:
         out.append(q.name)
     return out
 
-# コンパイルしないメソッドが `self` を返す（留め置きの道。VM は受け手を写す）
+# コンパイルしないメソッドが `self` を返す（ピン留めの経路。VM はレシーバを写す）
 fn via_vm(mut ps: list[P]) -> list[str]:
     mut keep: list[P] = []
     for p in ps:
@@ -92,7 +92,7 @@ fn via_vm(mut ps: list[P]) -> list[str]:
         out.append(q.name + "/" + str(q.x))
     return out
 
-# 入れ子: 外のループの受け手のメソッドの中で、別の留め置きのループ
+# 入れ子: 外のループのレシーバのメソッドの中で、別のピン留めのループ
 fn nested(mut gs: list[Group], let k: float) -> float:
     mut acc = 0.0
     for g in gs:
@@ -101,7 +101,7 @@ fn nested(mut gs: list[Group], let k: float) -> float:
             p.push(1.0)
     return acc
 
-# 深い再帰: 留め置きのスロット（64）より深く入れ子になったループ（足りない分は今までの道）
+# 深い再帰: ピン留めのスロット（64）より深く入れ子になったループ（足りない分は従来の経路）
 fn deep(mut ps: list[P], let d: int) -> float:
     mut acc = 0.0
     for p in ps:
@@ -111,7 +111,7 @@ fn deep(mut ps: list[P], let d: int) -> float:
         acc += p.get()
     return acc
 
-# ループの途中の誤り（留め置きの道のまま抜ける）
+# ループの途中のエラー（ピン留めの経路のまま抜ける）
 fn with_error(mut ps: list[P], let limit: float) -> str:
     try:
         for p in ps:
@@ -120,7 +120,7 @@ fn with_error(mut ps: list[P], let limit: float) -> str:
     except ValueError as e:
         return str(e)
 
-# 同じ名前のループ変数で、留め置きの道と今までの道を続けて回る
+# 同じ名前のループ変数で、ピン留めの経路と従来の経路を続けて回る
 fn same_name(mut ps: list[P]) -> float:
     mut acc = 0.0
     for p in ps:

@@ -3,8 +3,8 @@
 # 関数の中のクラスは CPython が作る。関数の中でクラスを作って使い切る関数（count_by など）も、Python の中でデコレータを
 # 掛けたクラス（@add_greeting class Person）も Arrow から使える（デコレータがメンバーを足すことがあるので、そのクラスの
 # メンバーは静的に「無い」と言わない）。
-# ⚠ Arrow の関数の中の class は構文の誤り（classes/class_in_function_error.ar）。
-# ⚠ インスタンスは CPython の物なので `mut` で持つ（D-3）。
+# ⚠ Arrow の関数の中の class は構文のエラー（classes/class_in_function_error.ar）。
+# ⚠ インスタンスは CPython のオブジェクトなので `mut` で持つ（D-3）。
 
 import[py] test_modules.py_class_factory as f
 

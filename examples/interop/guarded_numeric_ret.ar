@@ -1,12 +1,12 @@
 # guarded_numeric_ret.ar — ガード付きのメソッド呼び出しの int / float の結果をボックスに入れない（copy_alloc_speed_plan.md 7-5）
 #
-# 受け手のクラスを注釈で決めたメソッド呼び出し（リストの要素・フィールドの受け手）は、ガードを通れば直接呼び、`int` / `float`
+# レシーバのクラスを注釈で決めたメソッド呼び出し（リストの要素・フィールドのレシーバ）は、ガードを通れば直接呼び、`int` / `float`
 # の結果を生の値のまま使う。式の途中・比較・束縛・`str` の表示（`int` は int のまま）・`mut self` のメソッドで、VM と同じ値になること。
 # 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/guarded_numeric_ret_module.ar
 #   2. cargo run --release -- examples/interop/guarded_numeric_ret.ar
 #
-# ⚠ ガードが外れる形（注釈と違うクラスの値が来る）は Arrow のソースから作れない。外れた道で宣言と違う型が返ったら
+# ⚠ ガードが外れる形（注釈と違うクラスの値が来る）は Arrow のソースから作れない。外れたときの経路で宣言と違う型が返ったら
 #   TypeError にする（利用者の決定 2026-11-17）ことは、単体テスト `expect_ret_unboxes_only_the_declared_type` が見ている。
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 
@@ -62,7 +62,7 @@ fn count_fast(let bs: list[Body], let lim: float) -> int:
             n += 1
     return n
 
-# `mut self` のメソッド（受け手は書き換えられる要素）
+# `mut self` のメソッド（レシーバは書き換えられる要素）
 fn rescale(mut bs: list[Body], let k: float) -> float:
     mut t = 0.0
     for b in bs:

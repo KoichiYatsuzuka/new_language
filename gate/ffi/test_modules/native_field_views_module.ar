@@ -14,7 +14,7 @@ class Pair:
     mut left: Leaf
     mut tag: Union[str, None]
 
-# `Option` のスロットのインスタンスと `str`（`None` を含む）を周ごとに束縛する
+# `Option` のスロットのインスタンスと `str`（`None` を含む）を反復ごとに束縛する
 fn walk_views(let n: int) -> list[int]:
     mut total = 0
     mut nones = 0

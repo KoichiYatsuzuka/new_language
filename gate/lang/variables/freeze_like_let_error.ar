@@ -6,7 +6,7 @@
 #   TypeError: cannot freeze 'count' because it is captured by a closure
 #
 # ⚠ 関数の中の freeze がそもそも動かなかったので、以前は `NameError: 'count' is not defined` だった。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/freeze_like_let_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/freeze_like_let_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn make() -> int:

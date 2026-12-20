@@ -1,8 +1,8 @@
-# unresolved_import_then_syntax_error.ar — 読めない import の後ろに構文の誤りがあるファイル（open_bugs.md #72）
+# unresolved_import_then_syntax_error.ar — 読めない import の後ろに構文のエラーがあるファイル（open_bugs.md #72）
 #
-# exe は import の文で構文解析を止めるので、後ろの構文の誤り（行末の `\` で終わる文字列）には届かない。拡張（wasm）は読めない
-# import で止まらずに続きを読むが、後ろの構文の誤りで止まったときも、exe と同じく先の import の誤りを返す
-# （以前は控えた import の誤りを捨て、構文の誤りを返していた・compare_wasm_frontend.ps1 の PARSE-DIFF）。
+# exe は import の文で構文解析を止めるので、後ろの構文のエラー（行末の `\` で終わる文字列）には届かない。拡張（wasm）は読めない
+# import で止まらずに続きを読むが、後ろの構文のエラーで止まったときも、exe と同じく先の import のエラーを返す
+# （以前は控えた import のエラーを捨て、構文のエラーを返していた・compare_wasm_frontend.ps1 の PARSE-DIFF）。
 # 期待されるエラー（exe と拡張で同じ）:
 #   ParseError: import[py] 'no_such_py_module_b72': cannot find its types …
 

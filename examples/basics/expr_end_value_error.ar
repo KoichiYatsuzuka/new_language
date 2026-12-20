@@ -1,4 +1,4 @@
-# expr_end_value_error.ar — `->int` の if 式が、値を渡さずに終わりうる（静的な誤り ExprMayEndWithoutValue）
+# expr_end_value_error.ar — `->int` の if 式が、値を渡さずに終わりうる（静的なエラー ExprMayEndWithoutValue）
 #
 # c が偽のとき、どの分岐にも入らず式の値は None になり、->int と食い違う。
 # 直すには else: block_return 0 を足すか、注釈を ->Option[int] にする。

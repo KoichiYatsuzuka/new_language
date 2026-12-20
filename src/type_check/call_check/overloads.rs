@@ -100,8 +100,8 @@ impl TypeChecker {
         arg_data: &[(Option<String>, InferredType)],
     ) -> Option<InferredType> {
         // 引数の型も当てはまる最初の形（CPython の型の検査器と同じ・pandas_import_plan.md の 6-10）。型で当てはまる形が無ければ、
-        // 個数などで当てはまる最初の形で検査して誤りを出す。⚠ 以前は型を見なかったので、numpy の `np.array([1.0])` が
-        // 2 つ目の形（`_ArrayLike[_SCT]`・要素が配列らしい物）に決まり、型が付いてから偽の誤りになった
+        // 個数などで当てはまる最初の形で検査してエラーを出す。⚠ 以前は型を見なかったので、numpy の `np.array([1.0])` が
+        // 2 つ目の形（`_ArrayLike[_SCT]`・要素が配列らしいオブジェクト）に決まり、型が付いてから偽のエラーになった
         let forms = self.py_overloads.get(key)?;
         let chosen = forms
             .iter()

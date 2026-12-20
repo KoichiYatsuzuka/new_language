@@ -1,6 +1,6 @@
 # py_int_values.ar — import[py] で set・大きな整数・Decimal を受け渡す（ffi_value_exchange_plan.md 2-6）
 #
-# 以前は次のように黙って違う値になるか、理由の分からない誤りになっていた:
+# 以前は次のように黙って違う値になるか、理由の分からないエラーになっていた:
 #   - Arrow の set を渡す → TypeError（型名が 'unknown'）。Python の set を受け取る → Python のオブジェクトのまま
 #   - i64 に入らない Python の int（2**70）→ 黙って float（1.1805916207174113e+21・精度を失う）
 #   - Decimal("0.1") など `__float__` を持つ値 → 黙って float（0.1 の誤差が入る）

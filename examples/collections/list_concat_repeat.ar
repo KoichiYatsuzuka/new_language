@@ -1,7 +1,7 @@
 # list_concat_repeat.ar — `list` / `tuple` の連結（`+`）と繰り返し（`*`）（bug_fix.md B5）。
 #
 # ⚠ 以前は `operators.rs` の `Add` / `Mul` に `Int` / `Float` / `Str` / `UInt` / `Complex` の
-#   腕しか無く、`[1,2] + [3]` も `[1] * 2` も `TypeError` だった。
+#   アームしか無く、`[1,2] + [3]` も `[1] * 2` も `TypeError` だった。
 #   ⇒ **リストの連結手段が `append` のループしかなかった**。
 #   明示エラーなので気付けるが、Python コードを読むときの当たり所が非常に多い。
 

@@ -215,8 +215,8 @@ bad()
 // 外から届いた list / dict の並び（object_memory_plan.md D-16・2-8）
 // ---------------------------------------------------------------------------
 
-/// `=> list[float]` / `=> list[int]` / `=> dict[str, int]` と数値のバッファ（`array.array`）のコピーは、宣言の型の並び
-/// （`f64` / `i64`）で作る。`list[Any]` は `Value` の並び。値は今までどおり読める。
+/// `=> list[float]` / `=> list[int]` / `=> dict[str, int]` と数値のバッファ（`array.array`）のコピーは、宣言の型の配列
+/// （`f64` / `i64`）で作る。`list[Any]` は `Value` の配列。値は今までどおり読める。
 #[cfg(feature = "native")]
 #[test]
 fn test_python_casts_build_the_declared_layout() {

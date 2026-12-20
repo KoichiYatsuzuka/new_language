@@ -1,6 +1,6 @@
 # import_visibility.ar — import で何が見えるか（CPython と同じ・2026-10-02）
 #
-# 対になる誤り: import_visibility_error.ar
+# 対になるエラー: import_visibility_error.ar
 #
 # ① `import a.b` は先にパッケージ `a`（a/__init__.ar。無ければ空の名前空間パッケージ）を実行し、
 #    **先頭の `a` を束縛**する。`a.b.f()` と属性でたどる。

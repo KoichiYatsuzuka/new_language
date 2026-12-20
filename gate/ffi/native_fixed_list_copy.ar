@@ -1,6 +1,6 @@
 # native_fixed_list_copy.ar — コンパイル済みコードの中の `fixed_list` の束縛も写す（open_bugs.md の #20）
 #
-# モジュールは .arc（コンパイル済み）を読む。VM の道は gate/lang/collections/fixed_list_copy.ar が確かめる。
+# モジュールは .arc（コンパイル済み）を読む。VM の経路は gate/lang/collections/fixed_list_copy.ar が確かめる。
 #   1. cargo run --release -- --compile gate/ffi/test_modules/native_fixed_list_copy_module.ar
 #   2. cargo run --release -- gate/ffi/native_fixed_list_copy.ar
 # ⚠ 以前は `let b = a` が写さず、3 つとも長さ 2 になった。

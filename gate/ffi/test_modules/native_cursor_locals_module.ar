@@ -54,7 +54,7 @@ fn count_until(mut head: Node, let stop: int) -> int:
         return -n
     return n
 
-# ループの本体での宣言（周ごとに写す）と複合代入
+# ループの本体での宣言（反復ごとに写す）と複合代入
 fn bump_all(mut heads: list[Node]) -> list[int]:
     mut out: list[int] = []
     for h in heads:

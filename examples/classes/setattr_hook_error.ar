@@ -7,7 +7,7 @@
 #   `__setattr__` can only be defined in a class of a Python module (import[py]); the members of an Arrow class are
 #   fixed by its class body
 #
-# ⚠ `fn __delattr__(..)` / `fn __getattr__(..)`（`getattr_hook_error.ar`）も同じ誤り。
+# ⚠ `fn __delattr__(..)` / `fn __getattr__(..)`（`getattr_hook_error.ar`）も同じエラー。
 
 class Logged:
     mut x: int

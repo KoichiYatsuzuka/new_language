@@ -17,7 +17,7 @@ class V:
     fn __add__(let self, let o: V) -> V:
         return V(self.x + o.x, self.y + o.y)
 
-    # `self` の受け手のメソッドの結果を `let` のローカルで受ける
+    # `self` のレシーバのメソッドの結果を `let` のローカルで受ける
     fn sum_scaled(let self, let k: float) -> float:
         let d = self.scaled(k)
         return d.x + d.y
@@ -27,7 +27,7 @@ class V:
         o.x += self.x
         return V(o.x, o.y)
 
-    # 作る前に抜ける誤り
+    # 作る前に抜けるエラー
     fn checked(let self, let k: int) -> V:
         if k > 2:
             raise ValueError("too big")
@@ -37,7 +37,7 @@ class Body:
     mut name: str
     mut pos: V
 
-# 注釈の仮引数の受け手（ガードの要らない受け手）: 周ごとに結果を `let` / `mut` で受け、引数に渡し、スロットへ入れる
+# 注釈の仮引数のレシーバ（ガードの要らないレシーバ）: 反復ごとに結果を `let` / `mut` で受け、引数に渡し、スロットへ入れる
 fn step(mut b: Body, let v: V, let n: int) -> float:
     mut acc = 0.0
     mut i = 0
@@ -65,7 +65,7 @@ fn collect(let v: V, let n: int) -> float:
         s += p.x
     return s
 
-# 呼ばれた側の誤り（結果を受ける `let` のローカルを持ったまま）
+# 呼ばれた側のエラー（結果を受ける `let` のローカルを持ったまま）
 fn guarded_fail(let v: V, let n: int) -> float:
     mut s = 0.0
     mut i = 0
@@ -75,7 +75,7 @@ fn guarded_fail(let v: V, let n: int) -> float:
         i += 1
     return s
 
-# ガードつきの受け手（注釈から決めたローカル）は今までどおり
+# ガードつきのレシーバ（注釈から決めたローカル）は今までどおり
 fn local_recv(let n: int) -> float:
     let a = V(1.0, 2.0)
     let c = a.add(V(float(n), 0.0))

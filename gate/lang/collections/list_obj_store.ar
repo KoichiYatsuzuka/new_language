@@ -1,15 +1,15 @@
-# list_obj_store.ar — 要素の型がクラス・trait の `list` をポインタの並びで持っても、値が今までどおり読み書きできること
+# list_obj_store.ar — 要素の型がクラス・trait の `list` をポインタの配列で持っても、値が今までどおり読み書きできること
 # （object_memory_plan.md D-5・3-1 の ⅲ）
 #
-# 3-1 の ⅲ で、要素の型がクラス・trait などの `list`（と `dict` の値）はインスタンスのブロックのポインタの並びで持つようにした。並びは
+# 3-1 の ⅲ で、要素の型がクラス・trait などの `list`（と `dict` の値）はインスタンスのブロックのポインタの配列で持つようにした。並びは
 # 作る所（リテラル・内包・型の付いた空の `[]`・戻り値・フィールド）で型検査が決め、連結・繰り返し・切り出し・コピー・`sorted` は
-# 並びの種類を保つ。インスタンスでない値（`list[Any]` の写しへ入れた `str`・enum の値）を入れると `Value` の並びに広げて書く。
+# 配列の種類を保つ。インスタンスでない値（`list[Any]` の写しへ入れた `str`・enum の値）を入れると `Value` の配列に広げて書く。
 # このテストは:
 # ① リテラル・型の付いた空の `[]`・内包・`return []`・フィールドの `list` を読み書きする（添字・負の添字・`append`・`pop`・
 #    切り出しへの代入・要素のフィールドの書き換え）
 # ② 連結・繰り返し・切り出し・`sorted`・`sort`・`reversed`・`in`・`==`・`for`
 # ③ 別のクラスが混ざる `list[trait]`・`list[Any]` の写しへ別の型を入れる・enum の `list`・`dict` の値
-# ④ 写す道（`let` の束縛・`freeze`・凍らせた値の `mut` のコピー・非同期タスクへ送るコピー）と、写さない道（`mut` の引数）
+# ④ 写す経路（`let` の束縛・`freeze`・凍らせた値の `mut` のコピー・非同期タスクへ送るコピー）と、写さない経路（`mut` の引数）
 from ...lib.check import check_eq
 
 trait Shape:
@@ -117,7 +117,7 @@ d["a"].x += 4
 check_eq(d["a"].x + d["b"].x, 7, "instances as dict values")
 check_eq(xs_of([v for v in d.values()]), [5, 2], "dict values in order")
 
-# ④ 写す道と写さない道
+# ④ 写す経路と写さない経路
 mut src: list[P] = [P(1)]
 let snap = src
 src.append(P(2))

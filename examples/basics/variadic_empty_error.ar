@@ -1,8 +1,8 @@
-# variadic_empty_error.ar — None かもしれない local::args を絞り込まずに使うのは静的な誤り
+# variadic_empty_error.ar — None かもしれない local::args を絞り込まずに使うのは静的なエラー
 #
 # 何も渡さないと local::args は None。以前は型検査を通り、count() が実行時の TypeError になった。
 
 fn count(let ...: int) -> int:
-    return len(local::args)     # 静的な誤り: cannot apply `len()` to 'Option[list[int]]' — explicit downcast required
+    return len(local::args)     # 静的なエラー: cannot apply `len()` to 'Option[list[int]]' — explicit downcast required
 
 print(count())

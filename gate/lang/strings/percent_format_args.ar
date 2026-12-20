@@ -1,7 +1,7 @@
 # percent_format_args.ar — `%` の書式の引数の数と、途中で終わる書式（known_bugs.md の #13）
 #
-# CPython と同じ: 余った引数は `TypeError`、書式が `%` や幅の途中で終われば `ValueError`。右辺が `__getitem__` を持つ物
-# （list・dict など。tuple と str は除く）なら、余っても誤りにしない（CPython の `PyMapping_Check`）。
+# CPython と同じ: 余った引数は `TypeError`、書式が `%` や幅の途中で終われば `ValueError`。右辺が `__getitem__` を持つオブジェクト
+# （list・dict など。tuple と str は除く）なら、余ってもエラーにしない（CPython の `PyMapping_Check`）。
 # ⚠ 以前はどちらも黙って捨てていた（`"%d" % (1, 2)` が `'1'`・`"ab%" % ()` が `'ab'`）。
 #
 # 期待される出力:

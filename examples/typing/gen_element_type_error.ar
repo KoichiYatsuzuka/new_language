@@ -1,4 +1,4 @@
-# gen_element_type_error.ar — ジェネレータの要素型の誤りは静的に止まる（フェーズ10 10-7）
+# gen_element_type_error.ar — ジェネレータの要素型のエラーは静的に止まる（フェーズ10 10-7）
 #
 # 対になる正常系: gen_element_type.ar
 #

@@ -1,7 +1,7 @@
 # py_private_members.ar — Python へ渡した Arrow のインスタンスの `private` / `protected` のメンバーは、Python から読めず書けず
 # 呼べず、`dir` にも出ない（open_bugs.md の #24）
 #
-# Python のコードはいつもクラスの外なので、Arrow のメソッドの中から Python を呼んだときも同じ。誤りは `AttributeError`
+# Python のコードはいつもクラスの外なので、Arrow のメソッドの中から Python を呼んだときも同じ。エラーは `AttributeError`
 # （`hasattr` は偽）。`public` のメンバーは今までどおり使える。
 # ⚠ 以前は包みの `__getattr__` / `__setattr__` が実行時のアクセスの検査を通らず（`access_dynamic` の間だけ見る決まり）、
 #   Python の `o.secret` が `42`、`o.secret = 99` も通り、`dir(o)` にも出た。

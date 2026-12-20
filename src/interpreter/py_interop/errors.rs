@@ -6,7 +6,7 @@ use super::*;
 // 呼び出しヘルパー
 // ---------------------------------------------------------------------------
 
-/// Arrow の値を Python へ渡せなかった（`ar_to_py`・ffi_value_exchange_plan.md 7-24）。Arrow 側の型の誤りなので
+/// Arrow の値を Python へ渡せなかった（`ar_to_py`・ffi_value_exchange_plan.md 7-24）。Arrow 側の型のエラーなので
 /// `TypeError`（`PyErr` の表記 `TypeError: cannot pass an Arrow value of type 'Point' to Python` のまま）。
 /// ⚠ Python が投げた例外（[`python_raised`]）と分ける。以前はどちらも呼び出しの種類の例外（`RuntimeError: Python call
 ///   failed: TypeError: …`）に包まれていた
@@ -82,12 +82,12 @@ pub enum PyRaised {
 }
 
 thread_local! {
-    /// 最後に Python が投げた例外（文言, 控え）。⚠ 文言が一致するときだけ取り出す（別の誤りの控えを拾わない・
+    /// 最後に Python が投げた例外（文言, 控え）。⚠ 文言が一致するときだけ取り出す（別のエラーの控えを拾わない・
     /// `Interpreter::error_args` と同じ）。
     static RAISED: RefCell<Option<(String, PyRaised)>> = const { RefCell::new(None) };
 }
 
-/// 文言 `msg` の誤りが、Arrow の関数（2-5）が投げて Python の中を通って戻ってきた Arrow の例外なら、元の例外を取り出す。
+/// 文言 `msg` のエラーが、Arrow の関数（2-5）が投げて Python の中を通って戻ってきた Arrow の例外なら、元の例外を取り出す。
 /// 最上位の文で捕まえられなかったときの報告に使う（`Interpreter::uncaught_error_report`）。
 pub fn take_arrow_exception(msg: &str) -> Option<crate::interpreter::RaisedError> {
     RAISED.with(|r| {
@@ -102,7 +102,7 @@ pub fn take_arrow_exception(msg: &str) -> Option<crate::interpreter::RaisedError
     })
 }
 
-/// 文言 `msg` の誤りが Python の投げた例外なら、その控え（[`python_raised`]）を取り出す。
+/// 文言 `msg` のエラーが Python の投げた例外なら、その控え（[`python_raised`]）を取り出す。
 /// `Interpreter::make_internal_raised_error` が `try` で捕まえるときに呼ぶ。
 pub fn take_python_exception(msg: &str) -> Option<PyRaised> {
     RAISED.with(|r| {
@@ -116,7 +116,7 @@ pub fn take_python_exception(msg: &str) -> Option<PyRaised> {
 
 /// CPython の例外のオブジェクト `h` が、組み込みの例外のクラス `type_name`（`ValueError` / `Exception` …）の
 /// インスタンスか（CPython の `isinstance`・`except ValueError:` で Python で定義した例外を捕まえる・2-1）。
-/// `type_name` が CPython の組み込みの例外でなければ偽（Arrow で定義したクラスは CPython の物と関係が無い）。
+/// `type_name` が CPython の組み込みの例外でなければ偽（Arrow で定義したクラスは CPython のオブジェクトと関係が無い）。
 pub fn py_exception_is(h: &PyObjHandle, type_name: &str) -> bool {
     with_py(|py| {
         let Ok(builtins) = py.import_bound("builtins") else { return false };
@@ -127,7 +127,7 @@ pub fn py_exception_is(h: &PyObjHandle, type_name: &str) -> bool {
     })
 }
 
-/// CPython の物の型の名前（`frames.Frame`・組み込みの型はモジュールを付けない・誤りの文言用・D-11）。
+/// CPython のオブジェクトの型の名前（`frames.Frame`・組み込みの型はモジュールを付けない・エラーの文言用・D-11）。
 pub fn py_type_name(h: &PyObjHandle) -> String {
     with_py(|py| py_type_name_of(&h.bind(py)))
 }

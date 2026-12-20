@@ -15,10 +15,10 @@
 #   Expected error (StaticTypeError):
 #     'n' is declared 'str' but initialized with 'int'
 #
-# Section 4 — StaticTypeError: 具体化した本体の誤り（型引数を選んだ側の誤り）
+# Section 4 — StaticTypeError: 具体化した本体のエラー（型引数を選んだ側のエラー）
 #   `Counter[str]` の `reset` は `str` のフィールドに `0` を入れる。
-#   ⚠ モジュールの本体の誤りは import 側には出さない（モジュールを直接実行したときに出る）が、
-#     **型引数が原因の誤り**は import 側の誤りなので出す。
+#   ⚠ モジュールの本体のエラーは import 側には出さない（モジュールを直接実行したときに出る）が、
+#     **型引数が原因のエラー**は import 側のエラーなので出す。
 #   Expected error (StaticTypeError):
 #     field 'v' of class 'template_modules.containers.Counter[str]' is declared 'str' but got 'int'
 

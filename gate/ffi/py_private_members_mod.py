@@ -1,5 +1,5 @@
 # py_private_members_mod.py — py_private_members.ar の補助: Arrow のインスタンスの private / protected のメンバーに Python から
-# 触れようとする（open_bugs.md の #24）。誤りは文字列にして返す。
+# 触れようとする（open_bugs.md の #24）。エラーは文字列にして返す。
 
 
 def try_read(o, name):

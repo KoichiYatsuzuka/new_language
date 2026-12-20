@@ -1,4 +1,4 @@
-# jump_place_error.ar — if 式の中の return（静的な誤り MisplacedJump）
+# jump_place_error.ar — if 式の中の return（静的なエラー MisplacedJump）
 #
 # return は制御構文の式（if / match / block / for / while 式）を抜けられない。
 # 値は block_return で式から渡し、関数から返すのは式の外で書く。

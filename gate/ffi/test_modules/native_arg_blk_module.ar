@@ -1,4 +1,4 @@
-# native_arg_blk_module.ar — 受け手以外のインスタンスの引数も、呼ぶ側のブロックを呼ばれる側へ渡す（object_memory_plan.md 3-24 の ⅲ）
+# native_arg_blk_module.ar — レシーバ以外のインスタンスの引数も、呼ぶ側のブロックを呼ばれる側へ渡す（object_memory_plan.md 3-24 の ⅲ）
 # 呼ばれる側の本体が仮引数のブロックの領域を持つなら、`_pre` はブロックも受け取り、領域をそれで始める（入口で `CB_INST_BLOCK` を呼ばない）。
 # 呼ぶ側は引数のローカル変数の覚えたブロックを渡す。`let` の仮引数へ写した引数には渡さない（コピーは別のインスタンス）。
 class Acc:
@@ -81,7 +81,7 @@ fn catch_fail(mut a: Acc, mut b: Acc, let k: int) -> list[int]:
         b.n += 10
     return [caught, b.n, a.absorb(b)]
 
-# 引数の変数を周ごとに差し替える（古いブロックを渡さない）
+# 引数の変数を反復ごとに差し替える（古いブロックを渡さない）
 fn rebind(let k: int) -> list[int]:
     mut a = Acc(1, [], "a")
     mut out: list[int] = []

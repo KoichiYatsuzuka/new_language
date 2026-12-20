@@ -12,7 +12,7 @@ class Slot:
     mut flag: Union[bool, None]
     mut word: Union[int, str]
 
-# `None` と数を周ごとに入れ替える
+# `None` と数を反復ごとに入れ替える
 fn track(mut s: Slot, let n: int) -> int:
     mut hits = 0
     for i in range(n):
@@ -49,6 +49,6 @@ fn round_trip(mut s: Slot) -> list[Any]:
     s.flag = True
     return [a, b, s.ratio, s.flag, s.best]
 
-# 引数で受けたインスタンスのスロットへ書く（呼ぶ側の物が変わる）
+# 引数で受けたインスタンスのスロットへ書く（呼ぶ側のオブジェクトが変わる）
 fn set_any(mut s: Slot, let x: float) -> None:
     s.any = x

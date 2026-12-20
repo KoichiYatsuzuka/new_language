@@ -4,8 +4,8 @@
 #
 # ⚠⚠ **これを検査しないと二重に見逃す。** 以前は `is NoSuchType:` が黙って通り、
 #
-#   1. その腕は**永久に死ぬ**（どの値にもマッチしない）
-#   2. 腕の中では対象変数が**存在しないクラスへ絞り込まれる**ので、
+#   1. そのアームは**永久に死ぬ**（どの値にもマッチしない）
+#   2. アームの中では対象変数が**存在しないクラスへ絞り込まれる**ので、
 #      `d.totally_missing_field` のような**メンバーアクセスが全て無検査**になる（実測）
 #
 # `type_from_guard_name` が未知の名前を検証せず `NamedInstance` にしていたのが原因。
@@ -15,7 +15,7 @@
 #
 # 期待されるエラー:
 #   StaticTypeError  unknown type 'NoSuchType' in type guard; the branch can never match
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/validity_checks_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/validity_checks_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Dog:

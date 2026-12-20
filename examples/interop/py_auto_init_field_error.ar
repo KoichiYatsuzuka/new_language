@@ -1,6 +1,6 @@
 # py_auto_init_field_error.ar — `let` のフィールドに Python のオブジェクトは持てない
 #
-# Python のオブジェクトはほかの参照から書き換えられるので、`mut` で持つ。誤り:
+# Python のオブジェクトはほかの参照から書き換えられるので、`mut` で持つ。エラー:
 #   field 'c' holds a Python object, so it must be declared `mut` — Python code can change it through other references
 # 正しい形は py_auto_init_field.ar。
 

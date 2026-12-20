@@ -76,7 +76,7 @@ fn drive() -> float:
     for (callee, n) in [("total$as.Square_", 1), ("total$as.Circle_", 1), ("total_impl", 1), ("twice$as.Square_", 1)] {
         assert_eq!(drive.matches(&format!("@{callee}")).count(), n, "{callee}:\n{drive}");
     }
-    // 変種は `s.area()` をクラスを確かめずに直接呼ぶ（元の関数は受け手のクラスを確かめる）
+    // 変種は `s.area()` をクラスを確かめずに直接呼ぶ（元の関数はレシーバのクラスを確かめる）
     let spec = body_of(&ir, "total$as.Square_fast");
     assert!(spec.contains("@Square__area_fast("), "{spec}");
     assert!(body_of(&ir, "total_impl").contains("i32 64\n") || body_of(&ir, "total_impl").contains(", i32 64"), "the original keeps the guard");
@@ -172,9 +172,9 @@ fn at_most_sixteen_variants_per_function() {
     assert!(ir.contains("@mix$as.T1.T1_impl(") && ir.contains("@mix$as.T4.T1_impl(") && !ir.contains("@mix$as.T5.T5_impl("), "{ir}");
 }
 
-/// 変種の仮引数をポインタで受け取る（object_memory_plan.md 3-4 の ⅱ）: フィールドを持たない trait だけを実装するクラスはスロットの並びを持つ
-/// （メソッドに `_blk` ができる）ので、受け手にしか使わない仮引数もポインタで受け取り（`_pre`）、`s.area()` は `_blk` を呼ぶ。呼ぶ側は `let` の
-/// ローカルのポインタを渡し、入口でフィールドをコールバックで先読みしない。フィールドを持つ trait を実装するクラスもスロットの並びを持つ（trait の
+/// 変種の仮引数をポインタで受け取る（object_memory_plan.md 3-4 の ⅱ）: フィールドを持たない trait だけを実装するクラスはスロットのレイアウトを持つ
+/// （メソッドに `_blk` ができる）ので、レシーバにしか使わない仮引数もポインタで受け取り（`_pre`）、`s.area()` は `_blk` を呼ぶ。呼ぶ側は `let` の
+/// ローカルのポインタを渡し、入口でフィールドをコールバックで先読みしない。フィールドを持つ trait を実装するクラスもスロットのレイアウトを持つ（trait の
 /// フィールドが先頭・object_memory_plan.md 3-25 の ⅱ）ので同じ。
 #[test]
 fn specialized_receivers_take_block_addresses() {
@@ -226,7 +226,7 @@ fn drive() -> float:
     assert!(ir.contains("@ids$as.Tagged_pre("), "{ir}");
 }
 
-/// 仮引数のクラスが静的に決まる関数（具体化した変種・クラスで注釈した仮引数）は、`x is T` と `match` の `is T` の腕を、T がこの
+/// 仮引数のクラスが静的に決まる関数（具体化した変種・クラスで注釈した仮引数）は、`x is T` と `match` の `is T` のアームを、T がこの
 /// モジュールで一度だけ宣言したクラスか trait なら畳む（object_memory_plan.md 3-4 の ⅲ）。protocol は構造で確かめるので実行時のまま。
 /// 元の関数（仮引数が trait のまま）は今までどおり実行時に確かめる。
 #[test]
@@ -265,7 +265,7 @@ fn drive() -> int:
     assert_eq!(type_tests(&body_of(&ir, "kind_impl")), 5, "the original tests every type at run time");
 }
 
-/// メソッドの仮引数も具体化する（3-4 の ⅳ の ③）: 受け手のクラスが分かる呼び出し（ローカル・`self`）は仮引数を具体化したメソッドの変種を
+/// メソッドの仮引数も具体化する（3-4 の ⅳ の ③）: レシーバのクラスが分かる呼び出し（ローカル・`self`）は仮引数を具体化したメソッドの変種を
 /// 呼び、変種の本体の `self.m(s)` も変種を呼ぶ。変種は `_tl` を持たず、引数の型が trait のままの呼び出しは元のメソッドを呼ぶ。
 #[test]
 fn method_params_are_specialized() {

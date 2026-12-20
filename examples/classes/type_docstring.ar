@@ -3,7 +3,7 @@
 # 関数と同じく、本体の先頭に文字列リテラルだけの行を書くと docstring になる。
 # VS Code の拡張は、名前にマウスを重ねたときと補完の候補の説明にこの文字列を出す
 # （2 行目以降の共通の字下げは除いて見せる）。
-# 対になる誤りの例: type_docstring_error.ar
+# 対になるエラーの例: type_docstring_error.ar
 
 trait Shape:
     "A shape with an area."

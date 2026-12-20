@@ -1,12 +1,12 @@
 // llvm_codegen/class_descs.rs — モジュールのクラスと trait の型記述子を DLL の定数として出す（object_memory_plan.md D-19・3-19 の ⅲ・3-20 の ⅳ）。
 //
-// `.arc` の DLL は、モジュールのクラスのうち並びを静的に決められるもの（raw レイアウトのクラス・スロットの並びのクラス・`GenCtx::raw_classes` /
-// `GenCtx::slot_classes`）ごとに、実行時の `ClassDesc`（`interpreter::value::class_ptr`）と同じ並びの定数を出し、そのポインタの並びを
+// `.arc` の DLL は、モジュールのクラスのうち並びを静的に決められるもの（raw レイアウトのクラス・スロットのレイアウトのクラス・`GenCtx::raw_classes` /
+// `GenCtx::slot_classes`）ごとに、実行時の `ClassDesc`（`interpreter::value::class_ptr`）と同じレイアウトの定数を出し、そのポインタの配列を
 // `ar_class_descs`（`{ i64 数, [数 x ptr] }`）として外へ出す。読み込み（`try_load_native_module` → `dll_class_descs`）がこれを読み、
-// モジュールの本体の `class` の定義が、並びの同じ型記述子をそのクラスの型記述子に使う（`value::module_desc_for`）。⇒ 生成コードは型記述子のポインタで
+// モジュールの本体の `class` の定義が、レイアウトの同じ型記述子をそのクラスの型記述子に使う（`value::module_desc_for`）。⇒ 生成コードは型記述子のポインタで
 // クラスを指せる（型記述子だけでインスタンスを作る 3-19 の ⅳ の前提）。
 // モジュールの trait と protocol（テンプレートでないもの）の型記述子も出し、`trait` / `protocol` の定義が使う（`value::module_trait_desc_for`・
-// 3-20 の ⅳ）。クラスの型記述子の先祖の並び（D-22）は、モジュールの trait をその型記述子のポインタで、組み込み（`Error`・組み込みの例外・`object`・
+// 3-20 の ⅳ）。クラスの型記述子の先祖の配列（D-22）は、モジュールの trait をその型記述子のポインタで、組み込み（`Error`・組み込みの例外・`object`・
 // 組み込みの protocol）を組み込みの型記述子の表の番号で指す（D-23・`value::ancestor_entry` と同じ形）。
 // 組み込みの `Error` を実装する例外のクラス（基は `Error` とフィールドの無いこのモジュールの trait だけ）にも型記述子を出す（3-20 の ⅵ・
 // `value::static_exception_desc`）。例外のクラスのフィールドはポインタで読み書きする（`GenCtx::slot_classes` に入る・3-25 の ⅱ）が、型記述子だけでは
@@ -16,9 +16,9 @@
 //   定義は DLL の型記述子を使わない（照らすのは `ClassDesc::agrees_with`）。
 // ⚠ 基に、DLL が型記述子で指せない名前（別のモジュールから import した trait・モジュールのクラス・組み込みでない名前）があるクラスは型記述子を
 //   出さない（実行時が自分で作る）。
-// ⚠ 並び: `ClassDesc` は `{ ptr 名前, i64 名前の長さ, i64 flags, i64 inst_flags, i64 words, i64 slots, i64 ext, ptr スロットの並び,
-//   ptr 先祖の並び, i64 先祖の数, i64 組み込みの番号 }`（88 バイト・64 バイト境界）、`SlotDesc` は `{ i32 word, i8 kind, i8 elem }`
-//   （8 バイト）、先祖は `i64` の並び。Rust 側を変えたらここも合わせ、`arc_format::OBJECT_LAYOUT` を上げる。
+// ⚠ 並び: `ClassDesc` は `{ ptr 名前, i64 名前の長さ, i64 flags, i64 inst_flags, i64 words, i64 slots, i64 ext, ptr スロットのレイアウト,
+//   ptr 先祖の配列, i64 先祖の数, i64 組み込みの番号 }`（88 バイト・64 バイト境界）、`SlotDesc` は `{ i32 word, i8 kind, i8 elem }`
+//   （8 バイト）、先祖は `i64` の配列。Rust 側を変えたらここも合わせ、`arc_format::OBJECT_LAYOUT` を上げる。
 
 use std::collections::{HashMap, HashSet};
 
@@ -29,13 +29,13 @@ use super::GenCtx;
 
 /// DLL に出す型記述子 1 つ。
 pub(super) enum DllDesc {
-    /// クラス（並びと先祖の並び）。`constructible` は生成コードが型記述子だけで作ってよいクラスか（例外のクラスは照らすためだけ・3-20 の ⅵ）
+    /// クラス（並びと先祖の配列）。`constructible` は生成コードが型記述子だけで作ってよいクラスか（例外のクラスは照らすためだけ・3-20 の ⅵ）
     Class { desc: StaticClassDesc, ancestors: Vec<Ancestor>, constructible: bool },
     /// trait（`protocol` なら protocol）
     Trait { protocol: bool },
 }
 
-/// 先祖の並びの 1 つ（`value::ancestor_entry` の形になる）。
+/// 先祖の配列の 1 つ（`value::ancestor_entry` の形になる）。
 #[derive(Clone, PartialEq)]
 pub(super) enum Ancestor {
     /// このモジュールの trait / protocol（DLL に型記述子を出したもの・その名前）
@@ -83,7 +83,7 @@ pub(super) fn module_class_descs(
         if !decorators.is_empty() {
             continue;
         }
-        // 例外のクラスを先に見る: スロットの並びのクラス（`slot`）にも入る（3-25 の ⅱ）が、型記述子だけでは作らない
+        // 例外のクラスを先に見る: スロットのレイアウトのクラス（`slot`）にも入る（3-25 の ⅱ）が、型記述子だけでは作らない
         let name_of = |n: &str| {
             if earlier.contains(n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
         };
@@ -101,7 +101,7 @@ pub(super) fn module_class_descs(
     out
 }
 
-/// 基の名前 `bases` から先祖の並び（実行時の `Interpreter::class_ancestors` と同じ規則・同じ順）。DLL が指せない基があれば `None`。
+/// 基の名前 `bases` から先祖の順序（実行時の `Interpreter::class_ancestors` と同じ規則・同じ順）。DLL が指せない基があれば `None`。
 fn class_ancestors(bases: &[String], local_traits: &HashSet<&str>, bound: &HashSet<String>) -> Option<Vec<Ancestor>> {
     let builtin = |n: &str| crate::interpreter::value::builtin_desc_index(n).map(Ancestor::Builtin);
     let mut out = Vec::new();
@@ -130,11 +130,11 @@ fn class_ancestors(bases: &[String], local_traits: &HashSet<&str>, bound: &HashS
 }
 
 impl GenCtx<'_> {
-    /// `except E` の `E`（修飾のない名前）を、コンパイル時に先祖の並びの 1 つ（`value::ancestor_entry` の形・IR の `i64` の値）に決める
+    /// `except E` の `E`（修飾のない名前）を、コンパイル時に先祖の配列の 1 つ（`value::ancestor_entry` の形・IR の `i64` の値）に決める
     /// （object_memory_plan.md 3-20 の ⅴ・D-23）: DLL に型記述子を出したモジュールのクラス・trait・protocol なら `ptrtoint (ptr @_cdN to i64)`、
     /// モジュールが束縛しない組み込みの名前（組み込みの例外・`object`・組み込みの protocol）なら `(番号 << 1) | 1`。
     /// 決められないもの（修飾名・import した名前・型記述子を出さないクラス〔例外のクラスなど〕・モジュールの大域の値）は `None`
-    /// （名前で照らす field 123 の道）。
+    /// （名前で照らす field 123 の経路）。
     /// ⚠ 実行時の `Interpreter::except_target`（名前をモジュールの大域で引く）と同じものを指すこと。DLL の型記述子を定義が使わなかった
     ///   ときは、照らすコールバック（field 161）が「決めない」を返す。
     pub(super) fn except_entry(&self, name: &str) -> Option<String> {

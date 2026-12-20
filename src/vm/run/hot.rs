@@ -4,15 +4,15 @@
 // `Vec` の長さを命令ごとに読み書きし、容量を確かめる形〔§3.7 の 1・4〕が消える）。
 // 属性の読み出し（`GET_ATTR_L` / `GET_ATTR_L2`・4-5）は IC が当たってスロットの値を写すだけで済むときだけ扱う（`write_field_light`）。
 // ⚠⚠ 約束: 命令を**最後までやり切るか、まったく触らずに抜ける**かのどちらか。扱えない命令・値（何かを持つ値・容量が足りない・
-//   特化の計算が `None`）に来たら、その命令の位置で抜け、呼んだ側（`run_normal`）が `exec_op` で実行する。⇒ ここでは誤りも
-//   巻き戻しも起きず、結果は `exec_op` の腕の速い道と同じ（計算は同じ関数）。
+//   特化の計算が `None`）に来たら、その命令の位置で抜け、呼んだ側（`run_normal`）が `exec_op` で実行する。⇒ ここではエラーも
+//   巻き戻しも起きず、結果は `exec_op` のアームの高速パスと同じ（計算は同じ関数）。
 // ⚠ 中にいる間は `buf` の長さが古い（抜けるときに書き戻す）。その間に `buf` を見る者はいない（外の関数を呼ばない）。
 
 use super::*;
 use crate::interpreter::range_has;
 
 /// [`run_hot`] が扱う命令か（入っても何もせず抜ける出入りを、重い命令が続く所で省く）。
-/// ⚠ 3-13 で足した腕（`STORE_LOCAL_FREEZE_INST`・`CHECK_BLOCK_RETURN`・`SUBSCRIPT_L`・`SET_ATTR_L`・`SET_INDEX_L`）もここから入る。何かを
+/// ⚠ 3-13 で足したアーム（`STORE_LOCAL_FREEZE_INST`・`CHECK_BLOCK_RETURN`・`SUBSCRIPT_L`・`SET_ATTR_L`・`SET_INDEX_L`）もここから入る。何かを
 ///   持つ値（文字列の束縛・文字列の鍵・辞書）では入ってすぐ抜けるので、`s[2]`・`d["k"]` は 2〜3 ns 遅くなる。⚠ それでも入れておく: 入らない
 ///   版は呼び出しから戻った直後のこれらの命令から内側のループに入れず区間が遅くなり（k1 0.96 → 1.02・k6 0.97 → 1.03）、積み場の値を
 ///   見てから入る版は振り分けのたびの判定で全体が遅くなった（60 操作の幾何平均 0.97 → 1.03・空のループ 12.4 → 14.7 ns）。
@@ -53,9 +53,9 @@ pub(super) fn starts_hot(op: &Op) -> bool {
 /// `code[ip]` から軽い命令を続けて実行し、扱えない命令の位置を返す（その命令は実行していない）。
 /// `base` は今の段の局所変数の始まり（`buf[base..]`）。
 /// ⚠ `#[inline(always)]`（`run_normal` の中の入れ子のループにする）。`#[inline(never)]` の別の関数にした試作（4-3 の A2）は、
-///   区間は同じだが、命令の種類を混ぜた並びが速くならなかった（傾き 6.1 ns 対 4.1 ns・振り分けが 1 か所の間接ジャンプに集まり、
+///   区間は同じだが、命令の種類を混ぜた順序が速くならなかった（傾き 6.1 ns 対 4.1 ns・振り分けが 1 か所の間接ジャンプに集まり、
 ///   配置によって予測が外れたと見ている）。
-/// ⚠ [`starts_hot`] と下の腕は同じ命令の並びに保つ（`starts_hot` にだけある命令は入ってすぐ抜けるだけ・腕にだけある命令は
+/// ⚠ [`starts_hot`] と下のアームは同じ命令の配列に保つ（`starts_hot` にだけある命令は入ってすぐ抜けるだけ・アームにだけある命令は
 ///   内側に入った後でしか扱われない）。
 #[inline(always)]
 pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: usize, ip: usize) -> usize {
@@ -237,7 +237,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     }
                     sp = top;
                 }
-                // 上の 2 つを入れ替える（`buf.swap` と同じ・値の種類を問わない。参照の数は変わらない）
+                // 上の 2 つを入れ替える（`buf.swap` と同じ・値の種類を問わない。参照カウントは変わらない）
                 Op::Swap => std::ptr::swap(sp.sub(1), sp.sub(2)),
                 Op::Dup => {
                     let top = sp.sub(1);
@@ -248,7 +248,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     sp = sp.add(1);
                 }
                 // 何も持たない値のディープコピーはその値（`bind_copy_fast` と同じ・⚠ `copy_stats` の計測では入口を数えるので通らない）
-                // `let` の束縛（`STORE_LOCAL_FREEZE_INST`）も、何も持たない値なら写すだけ（`bind_copy_fast` の速い道と同じ・3-13）
+                // `let` の束縛（`STORE_LOCAL_FREEZE_INST`）も、何も持たない値なら写すだけ（`bind_copy_fast` の高速パスと同じ・3-13）
                 Op::StoreLocalDeepCopy(s) | Op::StoreLocalFreezeInstance(s) if !cfg!(feature = "copy_stats") => {
                     let dst = local!(*s);
                     let top = sp.sub(1);
@@ -258,14 +258,14 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     copy_plain(top, dst);
                     sp = top;
                 }
-                // `block_return` の値の型の確かめ: 種類が合えば何もしない（`exec_op` の腕の速い道と同じ・外れたら抜けて同じ誤り・3-13）
+                // `block_return` の値の型の確かめ: 種類が合えば何もしない（`exec_op` のアームの高速パスと同じ・外れたら抜けて同じエラー・3-13）
                 Op::CheckBlockReturn(_, tag) => {
                     if !tag.matches(&*sp.sub(1)) {
                         break;
                     }
                 }
-                // `xs[i]`（局所変数のリストを整数で引き、要素が何も持たない値のときだけ・`item_fast` のリストの道と同じ位置の決め方・3-13）。
-                // 範囲外・リストでない・借りられない・何かを持つ要素は抜けて、`exec_op` が同じ答えか同じ誤りにする
+                // `xs[i]`（局所変数のリストを整数で引き、要素が何も持たない値のときだけ・`item_fast` のリストの経路と同じ位置の決め方・3-13）。
+                // 範囲外・リストでない・借りられない・何かを持つ要素は抜けて、`exec_op` が同じ答えか同じエラーにする
                 Op::SubscriptLocal(s) => {
                     let top = sp.sub(1);
                     let Value::Int(i) = &*top else { break };
@@ -285,15 +285,15 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                             }
                             copy_plain(e, top);
                         }
-                        // 数の並び（2-4 の ②）: 要素は数なので、作った値を書く
+                        // 数の配列（2-4 の ②）: 要素は数なので、作った値を書く
                         None => match num_list_get(&items, i as usize) {
                             Some(v) => std::ptr::write(top, v),
                             None => break,
                         },
                     }
                 }
-                // IC が当たり、スロットの値を外の関数を呼ばずに写せるときだけ（`exec_op` の `GET_ATTR_L` の速い道と同じ結果・4-4）。
-                // ⚠ 借用は `try_borrow`（書いている途中なら抜けて、`exec_op` が同じ借用で同じ誤りにする）
+                // IC が当たり、スロットの値を外の関数を呼ばずに写せるときだけ（`exec_op` の `GET_ATTR_L` の高速パスと同じ結果・4-4）。
+                // ⚠ 借用は `try_borrow`（書いている途中なら抜けて、`exec_op` が同じ借用で同じエラーにする）
                 Op::GetAttrLocal(slot, name_idx, cache_idx) => {
                     if sp == limit {
                         break;
@@ -307,7 +307,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     }
                     sp = sp.add(1);
                 }
-                // `local[slot].a.b`: 両方の IC が当たり、`a` が値のボックスのインスタンスのときだけ（`get_attr_local2_op` の速い道と同じ）
+                // `local[slot].a.b`: 両方の IC が当たり、`a` が値のボックスのインスタンスのときだけ（`get_attr_local2_op` の高速パスと同じ）
                 Op::GetAttrLocal2(slot, a_idx, b_idx) => {
                     if sp == limit {
                         break;
@@ -329,7 +329,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     }
                     sp = sp.add(1);
                 }
-                // `xs[i] = v`（局所変数のリスト・3-13）: 鍵が整数で、値と古い要素が何も持たない値のときだけ（`replace_item_fast` のリストの道と
+                // `xs[i] = v`（局所変数のリスト・3-13）: 鍵が整数で、値と古い要素が何も持たない値のときだけ（`replace_item_fast` のリストの経路と
                 // 同じ位置の決め方。リストの要素は実行時に型を確かめない）。古い要素と鍵は何も持たないので捨てずに上書きする。
                 // ⚠ `copy_stats` の計測では格納を数えるので通らない
                 Op::SetIndexLocal(s) if !cfg!(feature = "copy_stats") => {
@@ -353,7 +353,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                             }
                             copy_plain(val, slot);
                         }
-                        // 数の並び（2-4 の ②）: 並びに入る数だけ書く（入らなければ抜けて、`exec_op` が並びを広げて書く）。
+                        // 数の配列（2-4 の ②）: 並びに入る数だけ書く（入らなければ抜けて、`exec_op` が配列を広げて書く）。
                         // 値は何も持たないので、スロットから読み出して渡し、戻ってきたらスロットへ戻す
                         None => {
                             if !num_list_set(&mut items, i as usize, val) {
@@ -384,7 +384,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     }
                     sp = top;
                 }
-                // `exec_op` の `FOR_RANGE` の数の道と同じ（次の数が i64 を越えるなら `stop`）
+                // `exec_op` の `FOR_RANGE` の数の経路と同じ（次の数が i64 を越えるなら `stop`）
                 Op::ForRange(slot, target_slot, exit_ip) => {
                     let c = local!(*slot);
                     let tgt = local!(*target_slot);
@@ -410,15 +410,15 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
     }
 }
 
-/// 数の並び（object_memory_plan.md 2-4 の ②）の要素 `i`（範囲の内）を作った値。速い道の腕に展開しない（ほかの命令の速い道の
+/// 数の配列（object_memory_plan.md 2-4 の ②）の要素 `i`（範囲の内）を作った値。高速パスのアームに展開しない（ほかの命令の高速パスの
 /// レジスタの割り付けを変えないように）。
 #[inline(never)]
 fn num_list_get(items: &crate::interpreter::ListData, i: usize) -> Option<Value> {
     items.get(i).map(|e| e.to_value())
 }
 
-/// 数の並びの要素 `i`（範囲の内）を、スロット `val` の値（何も持たない値）に替える。並びに入らない値なら何もせず偽（呼ぶ側が抜けて、
-/// `exec_op` が並びを広げて書く）。速い道の腕に展開しない。
+/// 数の配列の要素 `i`（範囲の内）を、スロット `val` の値（何も持たない値）に替える。配列に入らない値なら何もせず偽（呼ぶ側が抜けて、
+/// `exec_op` が配列を広げて書く）。高速パスのアームに展開しない。
 /// SAFETY: `val` は何も持たない値のスロット（読み出しても捨てずに済む）
 #[inline(never)]
 unsafe fn num_list_set(items: &mut crate::interpreter::ListData, i: usize, val: *mut Value) -> bool {

@@ -195,11 +195,11 @@ impl Compiler {
                 self.emit(Op::Const(ci));
             }
             // **見えていない名前**の読み（ブロックの外・宣言より前・name_scope_plan.md の R-1）。
-            // ⚠⚠ **どの記憶域の腕よりも先に置く**（セル・`Resolution::Local`・`slots` のどれに当たっても、
-            //    読むのは書かれていない枠か前の周回の値で、黙って `None` / 古い値になる）。
-            //    注釈は**ヒントであって意味論ではない**（B4 の腕と同じ理由）。
-            // 読むのはブロックの外の束縛（組み込み・大域）。呼び出しの腕（`Call`）と同じ（open_bugs.md の #9）。外側にも
-            // 束縛が無ければ `LoadGlobal` が実行時に `NameError` にする（型検査が先に静的な誤りにする）。
+            // ⚠⚠ **どの記憶域のアームよりも先に置く**（セル・`Resolution::Local`・`slots` のどれに当たっても、
+            //    読むのは書かれていない枠か前の反復の値で、黙って `None` / 古い値になる）。
+            //    注釈は**ヒントであって意味論ではない**（B4 のアームと同じ理由）。
+            // 読むのはブロックの外の束縛（組み込み・大域）。呼び出しのアーム（`Call`）と同じ（open_bugs.md の #9）。外側にも
+            // 束縛が無ければ `LoadGlobal` が実行時に `NameError` にする（型検査が先に静的なエラーにする）。
             Expr::Ident { name, .. } if self.is_unbound_local(name) => {
                 self.emit_callee_load(name);
             }
@@ -237,7 +237,7 @@ impl Compiler {
             // 具体化を**値として**使う形（`Stack[int].empty()` / `let make = Stack[str]`・フェーズ10 10-9）。
             // 展開時の単相化が具体クラスを `Stack[int]` という名前で宣言しているので、その名前を
             // 普通の識別子として読む（宣言した枠が関数ならローカル、最上位なら大域）。
-            // ⚠ 呼び出しの形（`Stack[int](..)`）は `CallTemplate` のまま（下の `Call` の腕）。
+            // ⚠ 呼び出しの形（`Stack[int](..)`）は `CallTemplate` のまま（下の `Call` のアーム）。
             // ⚠ `m.Stack[int]`（import したモジュールのテンプレート）は対象外（パーサも添字として読む）。
             Expr::TemplateInstantiate { base, type_args } if matches!(**base, Expr::Ident { .. }) => {
                 let Expr::Ident { name, node_id, span, .. } = &**base else {
@@ -412,7 +412,7 @@ impl Compiler {
                     self.emit(Op::GetAttrLocal(slot, name_idx, name_idx));
                 } else if let Some((slot, inner)) = match object.as_ref() {
                     // `local.a.b`: 途中のインスタンスを積まずに 1 命令で読む（`GetAttrLocal2`・speed_plan.md 3-2）。
-                    // ⚠ 途中の読みを照合する（CPython の物から読む・#21）なら融合しない
+                    // ⚠ 途中の読みを照合する（CPython のオブジェクトから読む・#21）なら融合しない
                     Expr::Attr { object: base, attr: inner, node_id: inner_id, .. }
                         if self.annotations.py_read(*inner_id).is_none() =>
                     {
@@ -426,7 +426,7 @@ impl Compiler {
                     self.compile_expr(object)?;
                     self.emit(Op::GetAttr(name_idx, name_idx));
                 }
-                // CPython の物から読んだ値の照合（型検査が載せたときだけ・open_bugs.md の #21）
+                // CPython のオブジェクトから読んだ値の照合（型検査が載せたときだけ・open_bugs.md の #21）
                 if let Some(ty) = self.annotations.py_read(*node_id).cloned() {
                     let at = self.chunk.py_attr_checks.len() as u32;
                     self.chunk.py_attr_checks.push(ty);
@@ -453,7 +453,7 @@ impl Compiler {
                     // 名前付き引数があると `CallMethodLocal`（frame 直読み融合）は使えないので、
                     // 引数の形を先に見て融合の可否を確定させる。
                     let fuse_slot = if has_named_args(args) { None } else { self.as_local(object) };
-                    // 受け手が `let` の名前なら `let self` は共有する（6-1・D-8）。規則は引数と同じ
+                    // レシーバが `let` の名前なら `let self` は共有する（6-1・D-8）。規則は引数と同じ
                     // `arg_is_mutable`（名前でない式は保守的に `mut`）。引数が 32 個なら bit 31 は引数のもの。
                     let recv_bit = if args.len() < 32 && !self.arg_is_mutable(object) {
                         crate::vm::op::MASK_RECV_LET
@@ -504,7 +504,7 @@ impl Compiler {
                 // ⚠ 枠（`slots` / `cells`）は見ない。枠にはブロックの中の値が残っている（`Resolution` も見ない: 本体の直下の
                 //   宣言より前の読みは、リゾルバが `Local` を付ける）。
                 // ⚠ 以前はここで `NameError` にしていた（関数の中だけ。最上位はスコープを積むので組み込みに落ちた）。
-                //   外側にも束縛が無ければ、`LoadGlobal` が実行時に `NameError` にする（型検査が先に静的な誤りにする）。
+                //   外側にも束縛が無ければ、`LoadGlobal` が実行時に `NameError` にする（型検査が先に静的なエラーにする）。
                 // 絞り込んだ `Result` の中の関数を呼ぶ（`if f.is_OK(): f(1)`・open_bugs.md #31）: 名前のスロットを直接読む呼び出しにせず、
                 // 呼び先の式として読んで（`ResultInner` を通して）呼ぶ
                 if let Expr::Ident { name, .. } = func.as_ref() {
@@ -672,7 +672,7 @@ impl Compiler {
                     }
                     self.emit(Op::BuildList(n));
                 }
-                // 型検査が決めた並びの種類（`list[float]` は `f64` の並び・2-4 の ②）
+                // 型検査が決めた配列の種類（`list[float]` は `f64` の配列・2-4 の ②）
                 if !items.is_empty() && elem_kind.get() != crate::ast::ListElemKind::Val {
                     self.emit(Op::PackElems(elem_kind.get() as u8));
                 }
@@ -746,7 +746,7 @@ impl Compiler {
                     }
                     flush(self, &mut run)?;
                 }
-                // 型検査が決めた値の並びの種類（`dict[str, float]` は `f64` の並び・2-4 の ③）
+                // 型検査が決めた値の配列の種類（`dict[str, float]` は `f64` の配列・2-4 の ③）
                 if elem_kind.get() != crate::ast::ListElemKind::Val {
                     self.emit(Op::PackElems(elem_kind.get() as u8));
                 }
@@ -786,7 +786,7 @@ impl Compiler {
             }
             // ⚠ 型検査は `mustbe` / `=>` にいつも `CheckBefore` を付ける。付いていない（注釈の無いコンパイル）なら検査が
             //   要るか判らないので、**検査する**（ツリーウォークと同じ・省く方へは倒さない）。⚠ 以前はここで諦めていた。
-            //   ツリーウォークの道があった頃は安全だったが、#33 の後は `VmForceError` になり、注釈を持たない別のスレッドで
+            //   ツリーウォークの経路があった頃は安全だったが、#33 の後は `VmForceError` になり、注釈を持たない別のスレッドで
             //   コンパイルする `async` のタスクの本体の `mustbe` が必ず失敗した（known_bugs.md の #14）。
             Expr::MustBe { expr, guard_type, span, .. } => {
                 self.compile_expr(expr)?;

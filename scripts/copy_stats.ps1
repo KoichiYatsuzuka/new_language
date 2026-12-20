@@ -17,10 +17,10 @@
 #     入口が値を受け取った 1 個のほかに、呼ぶ側がコピーを持つ入口がある（コンパイル済みコードはアリーナのスロットが 1 個）。
 #     ⇒ `alone` が `copied` に近い入口は、写さずに移せる（計画のフェーズ 2）
 #   skipped … `copied` のうち、入口が共有していないと判定して写さずに済ませた回数（実際に写したのは copied - skipped）
-#   入口: let_self（`let self` ← `mut` の受け手）・let_param（`let` 仮引数 ← `mut` の値）・store（格納）・
+#   入口: let_self（`let self` ← `mut` のレシーバ）・let_param（`let` 仮引数 ← `mut` の値）・store（格納）・
 #         auto_init_store（合成した `__init__` の直接格納）・bind（宣言の束縛。共有していない値は実際には写さない）・
 #         explicit（`x.copy()`）。`let_self_readonly` / `let_param_readonly` は、`let_self` / `let_param` のうち呼ばれた関数が
-#         読むだけと判定できたもの（`src/readonly_fns.rs`・計画の 4-1。VM の速い束縛の道だけ・内訳として重ねて数える）
+#         読むだけと判定できたもの（`src/readonly_fns.rs`・計画の 4-1。VM の速い束縛の経路だけ・内訳として重ねて数える）
 #
 # 仕組み:
 #   * フックは feature `copy_stats` を付けたビルドにしか無い（既定のビルドではコードごと消える）。このスクリプトが

@@ -1,6 +1,6 @@
 # relative_import.ar — 相対 import（先頭のドット）でディレクトリを遡る（2026-10-02・CPython 準拠）
 #
-# 対になる誤り: relative_import_error.ar
+# 対になるエラー: relative_import_error.ar
 #
 # 規則（言語によらず同じ・src/module_path.rs）:
 #   import a.b          … エントリのディレクトリ（CPython の sys.path[0]）→ 言語ごとの外部の探索先

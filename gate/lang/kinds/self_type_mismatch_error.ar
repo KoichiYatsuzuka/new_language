@@ -1,4 +1,4 @@
-# self_type_mismatch_error.ar — 誤りの種類 `SelfTypeMismatch` を出す形（gate_speed_plan.md 5-2: 全部の種類に期待を持つテストを置く）。
+# self_type_mismatch_error.ar — エラーの種類 `SelfTypeMismatch` を出す形（gate_speed_plan.md 5-2: 全部の種類に期待を持つテストを置く）。
 # Self の引数に、new_type で作った別の型を渡す。
 
 class Foo:

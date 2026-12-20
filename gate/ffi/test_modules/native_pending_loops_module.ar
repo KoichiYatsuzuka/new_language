@@ -1,4 +1,4 @@
-# native_pending_loops_module.ar — 誤りの後に終わらなくなりうるループと再帰（known_bugs.md #53）。gate/ffi/native_pending_loops.ar が読む
+# native_pending_loops_module.ar — エラーの後に終わらなくなりうるループと再帰（known_bugs.md #53）。gate/ffi/native_pending_loops.ar が読む
 
 class Node:
     mut name: str

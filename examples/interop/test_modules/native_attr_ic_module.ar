@@ -4,7 +4,7 @@
 # 生成コードは属性を読む箇所ごとに IC のセルを持ち、命中判定・ミス経路とも VM の `GetAttr` と同じ関数を使う。
 # ここでは IC が**黙って違う値を読まない**ことを確かめる:
 #   - 1 つの箇所に 2 つのクラスが来る（class_id が変わるたびに外れて埋め直す）
-#   - `mut` の受け手を書き換えながら読む（IC は slot を覚えるだけで値は毎回読む）
+#   - `mut` のレシーバを書き換えながら読む（IC は slot を覚えるだけで値は毎回読む）
 #   - 型の分かっている `int` / `float` のフィールド（型付きの読み出し）
 #
 # Compile with:
@@ -31,7 +31,7 @@ fn total_x(let items: list[HasX]) -> int:
         t += o.x
     return t
 
-# mut の受け手は先読みしないので、毎回 IC 経由で今の値を読む
+# mut のレシーバは先読みしないので、毎回 IC 経由で今の値を読む
 fn bump_and_sum(mut m: Meter) -> int:
     mut t = 0
     for i in range(4):

@@ -99,7 +99,7 @@ pub struct AstAnnotations {
     /// **`NamedInstance` だけを根拠に `Value::Instance` 前提の最適化へ落としてはいけない**
     /// （#15e の「注釈は最適化ヒントであって意味論の根拠ではない」の具体例）。
     arrow_classes: std::collections::HashSet<String>,
-    /// **CPython の物から読む値の宣言の型**（pandas_import_plan.md の 2-12）: node_id → 型。`py_list` / `py_dict` の添字
+    /// **CPython のオブジェクトから読む値の宣言の型**（pandas_import_plan.md の 2-12）: node_id → 型。`py_list` / `py_dict` の添字
     /// （`pl[i]` の node）と、`py_list` などを回す `for` / 内包の反復する式（`for x in pl` の `pl` の node）に、読んだ要素の型を
     /// 載せる。実行時は読むたびに照合する（Python が後で別の型の要素を入れうる・共有されるので）。
     /// ⚠ 検査指示（`directives`）とは別の表: 1 つの node が「自分の値」（添字）と「回したときの要素」（反復する式）の両方を
@@ -107,13 +107,13 @@ pub struct AstAnnotations {
     py_reads: HashMap<u32, TypeId>,
     /// `py_reads` の反復の側（`for x in pl` の `pl` の node → 要素の型）。
     py_iters: HashMap<u32, TypeId>,
-    /// **不変と証明できた経路**の式（呼び出しの受け手・引数・copy_alloc_speed_plan.md 3-1・D-4 / D-10）。
+    /// **不変と証明できた経路**の式（呼び出しのレシーバ・引数・copy_alloc_speed_plan.md 3-1・D-4 / D-10）。
     /// `let` が根の名前・属性・添字の経路で、全部の段を Arrow のクラスのフィールドか組み込みのコンテナの要素と
     /// 解決できたもの。VM のコンパイラと生成コードは、ここに載っている式を `let self` / `let` 仮引数へ渡すとき
     /// 複製しない（`let` の値は誰からも書き換わらないので、共有しても観測できない）。
     /// ⚠ **載っていない式は今までどおり複製する**（合成した AST・未採番は遅いが正しい側へ倒れる）。
     immutable_paths: std::collections::HashSet<u32>,
-    /// 呼び出しごとの「**受け手・ほかの引数と重ならない引数**」のフラグ（Call の node_id → bit i = 位置引数 i・
+    /// 呼び出しごとの「**レシーバ・ほかの引数と重ならない引数**」のフラグ（Call の node_id → bit i = 位置引数 i・
     /// copy_alloc_speed_plan.md 4-6）。同じ変数を根にした属性だけの経路で、途中で別のフィールドへ分かれるもの
     /// （`self.pos.mix(self.vel)` の `self.vel`）。呼ばれた関数が自分の `mut` 仮引数だけを書き換えるなら、
     /// こういう引数は `let` 仮引数で受けても複製しなくてよい。⚠ 載っていない呼び出しは今までどおり複製する。
@@ -123,15 +123,15 @@ pub struct AstAnnotations {
     /// 数・真偽値の文字どおりの値のときだけ載る。⚠ 呼ぶたびに既定値を評価しても値は同じなので、結果は省いたときと同じ。
     baked_defaults: HashMap<u32, Vec<crate::ast::ConstLit>>,
     /// 束縛で何もしない呼び出し（Call の node_id・call_speed_plan.md 5-4）: 呼び先が静的に決まり、どの引数も数・真偽値・文字列で、
-    /// 仮引数の型と同じ（`float` の仮引数への `int` の昇格も無い）。コピー（`let` / `mut`）・キャスト・Python の物の確かめが要らない。
+    /// 仮引数の型と同じ（`float` の仮引数への `int` の昇格も無い）。コピー（`let` / `mut`）・キャスト・Python のオブジェクトの確かめが要らない。
     /// ⚠ 実行時はこれを信じて引数の走査と束縛のループを飛ばす（debug ビルドは今までの確かめと突き合わせる・利用者の決定 2026-11-29）。
     trivial_binds: std::collections::HashSet<u32>,
     /// **`new_type` の値を基の型の値として入れる式**（object_memory_plan.md D-17・2-9）: 基の型（か、連鎖の途中の祖先）を期待する所
     /// （変数・仮引数・戻り値・フィールド・容器の要素）に書いた、利用者の `new_type`（`Meter`）の式 → 祖先までの段数。
-    /// `new_type` は値の部分の並びが基の型と同じサブクラスなので、そこには値の部分を入れ、親の型の値として読む。
+    /// `new_type` は値の部分の配列が基の型と同じサブクラスなので、そこには値の部分を入れ、親の型の値として読む。
     /// 段数 `0` は根の組み込みの型（`float` / `int` / `str` / `list[int]` …）の値（包みの `value` を取り出す）、`n` > 0 は
     /// `n` 段上のクラス（連鎖の途中の `new_type` か、根のクラス）のインスタンスとして入れる（同じフィールドで作り直す）。
-    /// ⚠ フラグは入れる所の静的な型で付ける（並びの種類では決めない: `list[Any]` へ写した直後の `list` も数の並びのことがあり、
+    /// ⚠ フラグは入れる所の静的な型で付ける（配列の種類では決めない: `list[Any]` へ写した直後の `list` も数の配列のことがあり、
     /// そこへ入れる `Meter` は `Meter` のまま残す）。VM は `Op::NewTypeValue`、ツリーウォークは評価の後で
     /// [`crate::interpreter::Interpreter::new_type_value`] を呼ぶ。生成コードはこのフラグを持つ関数をコンパイルしない。
     as_base: HashMap<u32, u8>,
@@ -141,8 +141,8 @@ pub struct AstAnnotations {
     /// `OverflowError`・[`crate::interpreter::Interpreter::uint_to_int`]）。VM は `Op::UIntToInt`。生成コードはこのフラグを持つ関数を
     /// コンパイルしない。⚠ `==` / `!=` の被演算子には付けない（実行時の昇格ラティスが `uint` と `int` を数として比べる）。
     uint_to_int: std::collections::HashSet<u32>,
-    /// 名前つき引数の呼び出しの、仮引数の順の並び（Call の node_id → 仮引数ごとに渡すもの・call_speed_plan.md 7-1）と、
-    /// 並びを決めたときの仮引数の名前（debug ビルドの突き合わせ用）。呼び先が静的に 1 つに決まり（[`Self::baked_defaults`] と同じ
+    /// 名前つき引数の呼び出しの、仮引数の順の配列（Call の node_id → 仮引数ごとに渡すもの・call_speed_plan.md 7-1）と、
+    /// レイアウトを決めたときの仮引数の名前（debug ビルドの突き合わせ用）。呼び先が静的に 1 つに決まり（[`Self::baked_defaults`] と同じ
     /// 条件）、名前つき引数が 1 つ以上あり、省いた仮引数の既定値が全部文字どおりの値で、並べ直しても引数の式を評価する順が
     /// 変わらない（動かしてよいのは文字どおりの値と、名前の読みどうしだけ）ときに載る。
     /// ⚠ VM のコンパイラはこれを信じて位置引数の呼び出しを出す（利用者の決定 2026-12-04・5-4 と同じ扱い）。debug ビルドは、
@@ -213,7 +213,7 @@ impl AstAnnotations {
         self.directives.get(&node_id).cloned().unwrap_or(Directive::None)
     }
 
-    /// CPython の物から読む値の宣言の型を記録する（`py_reads`・node_id==0 は無視・2-12）。
+    /// CPython のオブジェクトから読む値の宣言の型を記録する（`py_reads`・node_id==0 は無視・2-12）。
     pub fn set_py_read(&mut self, node_id: u32, ty: InferredType) {
         if node_id == 0 {
             return;
@@ -222,12 +222,12 @@ impl AstAnnotations {
         self.py_reads.insert(node_id, tid);
     }
 
-    /// CPython の物から読む値の宣言の型（`py_reads`）。
+    /// CPython のオブジェクトから読む値の宣言の型（`py_reads`）。
     pub fn py_read(&self, node_id: u32) -> Option<&InferredType> {
         self.py_reads.get(&node_id).and_then(|tid| self.type_of(*tid))
     }
 
-    /// CPython の物を回したときの要素の宣言の型を記録する（`py_iters`・node_id==0 は無視・2-12）。
+    /// CPython のオブジェクトを回したときの要素の宣言の型を記録する（`py_iters`・node_id==0 は無視・2-12）。
     pub fn set_py_iter(&mut self, node_id: u32, ty: InferredType) {
         if node_id == 0 {
             return;
@@ -236,7 +236,7 @@ impl AstAnnotations {
         self.py_iters.insert(node_id, tid);
     }
 
-    /// CPython の物を回したときの要素の宣言の型（`py_iters`）。
+    /// CPython のオブジェクトを回したときの要素の宣言の型（`py_iters`）。
     pub fn py_iter(&self, node_id: u32) -> Option<&InferredType> {
         self.py_iters.get(&node_id).and_then(|tid| self.type_of(*tid))
     }
@@ -329,14 +329,14 @@ impl AstAnnotations {
         self.baked_defaults.get(&node_id).map(|v| v.as_slice())
     }
 
-    /// 名前つき引数の呼び出しの、仮引数の順の並びを記録する（[`Self::arg_order`]・node_id==0 は無視・call_speed_plan.md 7-1）。
+    /// 名前つき引数の呼び出しの、仮引数の順の配列を記録する（[`Self::arg_order`]・node_id==0 は無視・call_speed_plan.md 7-1）。
     pub fn set_arg_order(&mut self, node_id: u32, order: Vec<crate::ast::ArgSource>, param_names: Vec<String>) {
         if node_id != 0 && !order.is_empty() {
             self.arg_orders.insert(node_id, (order, param_names));
         }
     }
 
-    /// 名前つき引数の呼び出しの、仮引数の順の並び（[`Self::set_arg_order`]）と、決めたときの仮引数の名前。載っていなければ `None`。
+    /// 名前つき引数の呼び出しの、仮引数の順の配列（[`Self::set_arg_order`]）と、決めたときの仮引数の名前。載っていなければ `None`。
     pub fn arg_order(&self, node_id: u32) -> Option<(&[crate::ast::ArgSource], &[String])> {
         if node_id == 0 {
             return None;
@@ -463,7 +463,7 @@ pub fn attr_path(e: &crate::ast::Expr) -> Option<(&str, Vec<&str>)> {
     }
 }
 
-/// `arg` が、`others`（受け手とほかの引数）のどれとも**重ならない**と言えるか（copy_alloc_speed_plan.md 4-6・
+/// `arg` が、`others`（レシーバとほかの引数）のどれとも**重ならない**と言えるか（copy_alloc_speed_plan.md 4-6・
 /// 型検査と生成コードが共有する**唯一の規則**）。言えるのは、`arg` と相手が同じ変数を根にした属性だけの経路で、
 /// 途中で別のフィールドへ分かれるとき（`self.pos` と `self.vel`。格納のたびに複製するので、別のフィールドの中身は
 /// 共有しない）。相手が書き換えられない値（`is_immutable`）なら見なくてよい。それ以外（別の変数・添字・呼び出しの

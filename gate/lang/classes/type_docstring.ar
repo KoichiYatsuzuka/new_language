@@ -3,7 +3,7 @@
 # 関数と同じく、本体の先頭の文字列リテラルだけの行が docstring。VS Code の拡張はホバー・補完の説明に出す。
 # 型の本体ではメンバーでない文として読み飛ばすので、フィールド・メソッド・自動の `__init__`・節（`private:`）・
 # テンプレート・継承の振る舞いは変わらない。コンパイル済みのモジュール（type_docstring_module.ar）からも読む。
-# 対になる誤りの例: type_docstring_error.ar（2 つ目の文字列の文は、これまでどおり本体の誤り）。
+# 対になるエラーの例: type_docstring_error.ar（2 つ目の文字列の文は、これまでどおり本体のエラー）。
 # ⚠ 以前は `unexpected statement in class body`（enum は `expected identifier`）で止まっていた。
 from ...lib.check import check_eq
 import type_docstring_module as m

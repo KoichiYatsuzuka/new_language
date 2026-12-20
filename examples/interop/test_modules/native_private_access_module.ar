@@ -8,7 +8,7 @@
 # 文脈が要る入口を 1 つずつ通す:
 #   - インタープリタからネイティブのメソッド（`v.rotate()`・自動生成の `__init__`）
 #   - 生成コードの直接呼び出しで、呼ぶ側の文脈が違うもの（自由関数から `v.rotate()`）
-#   - 名前による呼び出し（受け手のクラスが分からない `for v in vs: v.rotate()`）
+#   - 名前による呼び出し（レシーバのクラスが分からない `for v in vs: v.rotate()`）
 #
 # Compile with:
 #   cargo run --release -- --compile examples/interop/test_modules/native_private_access_module.ar
@@ -39,7 +39,7 @@ class Vault:
 fn rotate_vault(mut v: Vault) -> int:
     return v.rotate()
 
-# 受け手のクラスが分からない呼び出し（名前で呼ぶ）
+# レシーバのクラスが分からない呼び出し（名前で呼ぶ）
 fn rotate_all(mut vs: list[Vault]) -> int:
     mut t = 0
     for v in vs:

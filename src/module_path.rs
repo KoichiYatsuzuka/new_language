@@ -17,7 +17,7 @@
 // - 言語ごとの外部の探索先: Python の `python.search_paths` / `PYTHONPATH` / site-packages、
 //   C# の `csharp.lib_paths`、js-proc のブリッジ側の解決。**ドット付きの書き方では見ない**。
 // - ⚠ CPython との差（Arrow の拡張）: `import .x` / `import ..x` も書ける。相対 import は
-//   エントリのファイルからも使え、エントリのディレクトリより上へも遡れる（CPython はどちらも誤り）。
+//   エントリのファイルからも使え、エントリのディレクトリより上へも遡れる（CPython はどちらもエラー）。
 //   サブディレクトリのファイルをエントリにして上の階層を読むため（利用者の報告した不具合 1）。
 // - ⚠ 2026-10-02 午前の版（フェーズ 1）は「ドット無しも書いたファイルのディレクトリから・エントリの
 //   ディレクトリは探さない」だった。利用者の決定で CPython 準拠へ改めた（フェーズ 4）。
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(names.assign(&a, vec!["util".into()]).unwrap(), ["util"]);
         // 同じファイルは最初の名前のまま。
         assert_eq!(names.assign(&a, vec!["other".into()]).unwrap(), ["util"]);
-        // 違うファイルが同じ名前を取ろうとしたら誤り。
+        // 違うファイルが同じ名前を取ろうとしたらエラー。
         assert!(names.assign(&b, vec!["util".into()]).is_err());
         assert_eq!(names.assign(&b, vec!["pkg".into(), "util".into()]).unwrap(), ["pkg", "util"]);
     }

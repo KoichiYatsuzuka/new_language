@@ -189,7 +189,7 @@ impl Interpreter {
     ///
     /// 照合は実行時の型の照合（[`Self::value_matches_type_ann`]）: 組み込みの型・クラス・trait・protocol・`Union` / `Optional`。
     /// 容器は外側の種類だけを見る（要素の型は値に無い。空の容器はどの要素型にも合う）。型検査は、1 つの実引数が 2 つの候補に
-    /// 合いうる組を静的な誤りにする（#67・`TypeChecker::check_overload_groups`）ので、ここで合う候補はふつう 1 つ。
+    /// 合いうる組を静的なエラーにする（#67・`TypeChecker::check_overload_groups`）ので、ここで合う候補はふつう 1 つ。
     /// ⚠ 以前は注釈の文字列を組み込みの型の名前とだけ突き合わせていた（`list[int]` もクラスの名前も合わない）ので、どの候補も
     ///   合わずに先頭の候補に落ち、`f(Cat())` が `fn f(let x: Dog)` を呼んでいた。
     pub(crate) fn overload_param_matches(&self, val: &Value, ann: &str) -> bool {

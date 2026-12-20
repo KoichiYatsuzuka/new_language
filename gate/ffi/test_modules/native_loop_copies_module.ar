@@ -1,10 +1,10 @@
-# native_loop_copies_module.ar — 積む関数のループの中の `let` 仮引数のコピーは、周の戻り口の巻き戻しに任せる（object_memory_plan.md 3-14 の ⅷ）
-# gate/ffi/native_loop_copies.ar が読む。どの関数も `list` を返す（ハンドルで返すので積む関数）。写した周だけ巻き戻し、読むだけの関数へ渡した周は巻き戻さない
+# native_loop_copies_module.ar — 積む関数のループの中の `let` 仮引数のコピーは、反復の戻り口の巻き戻しに任せる（object_memory_plan.md 3-14 の ⅷ）
+# gate/ffi/native_loop_copies.ar が読む。どの関数も `list` を返す（ハンドルで返すので積む関数）。写した反復だけ巻き戻し、読むだけの関数へ渡した反復は巻き戻さない
 
 class Box:
     mut items: list[int]
 
-    # 読むだけでない `let self` のメソッド（受け手は写される・数を返す）
+    # 読むだけでない `let self` のメソッド（レシーバは写される・数を返す）
     fn grow(let self, mut other: Box) -> int:
         other.items.append(len(self.items))
         return len(self.items)
@@ -43,7 +43,7 @@ fn sizes_text(mut b: Box, let n: int) -> list[int]:
         acc += b.size()
     return [acc]
 
-# 周をまたいで持つ文字列（戻り口で残す値）
+# 反復をまたいで持つ文字列（戻り口で残す値）
 fn params_keep(mut xs: list[int], let n: int) -> list[str]:
     mut keep = "none"
     mut i = 0
@@ -54,7 +54,7 @@ fn params_keep(mut xs: list[int], let n: int) -> list[str]:
         i += 1
     return [keep]
 
-# 読むだけの関数と写す関数を周ごとに替える
+# 読むだけの関数と写す関数を反復ごとに替える
 fn mixed(mut xs: list[int], let n: int) -> list[int]:
     mut acc = 0
     for i in range(n):

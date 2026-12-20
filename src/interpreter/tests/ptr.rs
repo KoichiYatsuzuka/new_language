@@ -32,7 +32,7 @@ fn release_method_frees_once_and_then_errors() {
     let r = interp.eval_method_call_full(p.clone(), "release", vec![], None).unwrap();
     assert!(matches!(r, Value::None));
     assert_eq!(n.load(Ordering::SeqCst), 1);
-    // コピーは同じ `Ptr` なので、コピーから解放しようとしても誤り（2 回目は呼ばない）
+    // コピーは同じ `Ptr` なので、コピーから解放しようとしてもエラー（2 回目は呼ばない）
     let e = interp.eval_method_call_full(copy, "release", vec![], None).unwrap_err();
     assert!(e.starts_with("ValueError:") && e.contains("already released"), "{e}");
     assert!(interp.display(&p).contains("released"));

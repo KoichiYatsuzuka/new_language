@@ -1,5 +1,5 @@
 # owned_str_local.ar — ポインタで持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）
-# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る（文字列のボックスも数える）。
+# 値を確かめる。作ったオブジェクトを手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る（文字列のボックスも数える）。
 import test_modules.owned_str_local_module as m
 from ..lib.check import check_eq
 
@@ -21,7 +21,7 @@ check_eq(m.aliased_param(1), ["abc", "ab!"], "a parameter's copy and the caller'
 check_eq([m.keep_on_error(1), m.keep_on_error(5)], ["ok", "start+caught"], "an error while rebinding keeps the old value")
 
 # 文字を回る・リテラルとの比べ（3-13 の ⅳ）
-# 数字の和: 0..9 を 3 周（i % 10 で n = 30）→ 135、é は 30 個
+# 数字の和: 0..9 を 3 反復（i % 10 で n = 30）→ 135、é は 30 個
 check_eq(m.char_scan(30), 135 * 1000 + 30, "comparisons, int(c) and len(c) while iterating")
 check_eq(m.char_concat("aé😀"), "<a><é><😀>", "characters of 1, 2 and 4 bytes as concatenation leaves")
 check_eq(m.char_values("hé"), ["h", "é"], "characters used as values")

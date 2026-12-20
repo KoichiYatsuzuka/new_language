@@ -1,12 +1,12 @@
 // llvm_codegen/text_runs.rs — `let list[str]` の仮引数を回るループの並びを、関数の入口で 1 回だけ作る（object_memory_plan.md 3-24 の ⅹⅶ）。
 //
 // `for x in xs`（`xs` は `list[str]`）は、入るたびに要素の文字列のボックスのポインタを並べ（`CB_ITER_BEGIN_NUM` の種類 `ITER_KIND_STR`）、
-// 抜けるときに捨てる（`CB_ITER_DROP`）。別のループの中で回ると、外の周ごとに 2 回のコールバックになる。`let` の仮引数は関数の中で
+// 抜けるときに捨てる（`CB_ITER_DROP`）。別のループの中で回ると、外の反復ごとに 2 回のコールバックになる。`let` の仮引数は関数の中で
 // 変わらない（呼ぶ側は `mut` の値を写して渡すか、呼ばれる側が読むだけのときだけ写さずに渡す・`let` の値は誰も書けない）ので、
 // 入ったときの要素を回る意味は、入口で作った並びを回っても同じ。そこで、本体が別のループの中で `for x in xs` と回る `let list[str]`
 // の仮引数は、入口で並びを作ってイテレータの表のいちばん下（`iter_scopes[0]`）に置き、ループは番号の領域だけを新しく作って
-// 回る（抜けても捨てない）。並びは関数のどの出口でも捨てる（`return` は `emit_finallys(0, ..)`・誤りの出口は `iter_scopes[0]` から・
-// 最後に落ちる道は [`GenCtx::end_hoisted_text_runs`]）。
+// 回る（抜けても捨てない）。並びは関数のどの出口でも捨てる（`return` は `emit_finallys(0, ..)`・エラーの出口は `iter_scopes[0]` から・
+// 最後に落ちる経路は [`GenCtx::end_hoisted_text_runs`]）。
 // ⚠ 表は積み上げ（捨てるときはその位置まで縮める）ので、並びは関数のほかのどのイテレータよりも前（入口）に作る。
 
 use crate::ast::{Param, Stmt};
@@ -49,14 +49,14 @@ fn nested_for_over(stmts: &[Stmt], name: &str, depth: usize, usable: &dyn Fn(&st
 }
 
 impl<'a> GenCtx<'a> {
-    /// 関数の入口（仮引数を受け取った後・本体の前）: [`hoistable_text_params`] の仮引数の並びを作り、名前で覚える。
+    /// 関数の入口（仮引数を受け取った後・本体の前）: [`hoistable_text_params`] の仮引数の配列を作り、名前で覚える。
     pub(super) fn begin_hoisted_text_runs(&mut self, params: &[Param], body: &[Stmt]) {
         self.hoisted_texts.clear();
         if self.typed_mode || self.blk_mode || self.terminated {
             return;
         }
         debug_assert!(self.iter_scopes.is_empty(), "the runs are made before any other iterator of the function");
-        // 内のループが借りた `str` の領域で回れる（`str_elem_loop_ok` の本体の確かめと同じ）ときだけ。⚠ 回れないループは今までの道
+        // 内のループが借りた `str` の領域で回れる（`str_elem_loop_ok` の本体の確かめと同じ）ときだけ。⚠ 回れないループは従来の経路
         // （入るたびに作る）なので、作っても使われない
         let usable = |t: &str, b: &[Stmt]| {
             let mut ok = t != "_";
@@ -70,7 +70,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 本体の最後に落ちる道: 入口で作った並びを捨てる（ほかの出口は `return` / 誤りの出口が捨てる）。
+    /// 本体の最後に落ちる経路: 入口で作った並びを捨てる（ほかの出口は `return` / エラーの出口が捨てる）。
     pub(super) fn end_hoisted_text_runs(&mut self) {
         if !self.hoisted_texts.is_empty() {
             self.drop_iters_from(0);

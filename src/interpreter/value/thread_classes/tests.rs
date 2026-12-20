@@ -6,7 +6,7 @@ fn probe_class(name: &str) -> Rc<ClassValue> {
     Rc::new(ClassValue::synthetic(name, ClassPtr::new_user(name)))
 }
 
-/// 共有中のインスタンスをほかのスレッドへ渡すための包み（中身は共有中のフラグを持つので、参照の数は原子的に増減する）。
+/// 共有中のインスタンスをほかのスレッドへ渡すための包み（中身は共有中のフラグを持つので、参照カウントは原子的に増減する）。
 struct Sent(InstRef);
 // SAFETY: テストの中で、共有中のフラグを立てたインスタンスだけを包む
 unsafe impl Send for Sent {}
@@ -60,7 +60,7 @@ fn a_class_registered_at_task_start_is_used_and_spared() {
     assert_eq!(here.desc.addr(), desc);
 }
 
-/// 共有中のインスタンスを捨てても、接頭部のクラスの参照の数に触らない（ほかのスレッドが捨てることがある）。
+/// 共有中のインスタンスを捨てても、プレフィックスのクラスの参照カウントに触らない（ほかのスレッドが捨てることがある）。
 /// 共有していないインスタンスは今までどおり参照を返す。
 #[test]
 fn dropping_a_shared_instance_leaves_the_class_count() {
@@ -71,7 +71,7 @@ fn dropping_a_shared_instance_leaves_the_class_count() {
     assert_eq!(Rc::strong_count(&class), 1);
     let shared = InstRef::new(InstanceData::new_empty(class.clone(), 0));
     assert!(shared.mark_shared());
-    // 接頭部の 1 つ・このスレッドの表の 1 つ・`class`
+    // プレフィックスの 1 つ・このスレッドの表の 1 つ・`class`
     assert_eq!(Rc::strong_count(&class), 3);
     drop(shared);
     assert_eq!(Rc::strong_count(&class), 3);

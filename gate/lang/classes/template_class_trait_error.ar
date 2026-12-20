@@ -4,7 +4,7 @@
 # 対になる正常系: template_class_trait.ar
 #
 # ⚠ #7 で、テンプレートの具体化を具体クラスへ引き直して基底の trait を見るようにした。引き直した後も、実装していない
-#   trait と、型引数の違う trait は今までどおり誤り。
+#   trait と、型引数の違う trait は今までどおりエラー。
 
 trait Shape:
     fn area(self) -> int:

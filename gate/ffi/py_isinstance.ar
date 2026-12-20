@@ -1,6 +1,6 @@
 # py_isinstance.ar — isinstance を使う Python のコードと、Arrow の isinstance に CPython のクラスを渡す形
 #
-# 対になる誤りの例: py_isinstance_error.ar
+# 対になるエラーの例: py_isinstance_error.ar
 #
 # Arrow の `isinstance(x, m.Dog)` は CPython のクラスを受ける（CPython の `isinstance`・pandas_import_plan.md 3-1）。
 #   - 組は要素ごと（`isinstance(x, (list, tuple))`）

@@ -5,7 +5,7 @@
 // ⚠ 以前は Arrow を作ったときの OS（`cfg!(windows)`）で決めていた。拡張（wasm）では `cfg!(windows)` が常に偽なので、Windows で
 //   使っても Linux の幅になり、CLI と違う型スタブ（`wchar_t*` の要素型など）を作りえた。
 // ⇒ ヘッダを読む前に `ar_config.json` の `"os"` から決めて（`apply_config_os`）、このスレッドの値として置く。書いていなければ
-//   動いている OS（`import_fs::host_os`。拡張はホストに尋ねる）。書いた OS が動いている OS と違えば誤り（その OS の C の
+//   動いている OS（`import_fs::host_os`。拡張はホストに尋ねる）。書いた OS が動いている OS と違えばエラー（その OS の C の
 //   ライブラリは読めない）。
 // ⚠ スレッドごとの値にしてある（import と中継コードの生成は import した実行のスレッドで行う。単体テストが別々の OS を置ける）。
 //   置いていないスレッド（非同期タスクのワーカー）は動いている OS を使うが、実行時は書いた OS が動いている OS と一致することを
@@ -22,7 +22,7 @@ pub enum TargetOs {
 }
 
 impl TargetOs {
-    /// `ar_config.json` の `"os"` の値。読めなければ誤り（黙って既定値にしない）。
+    /// `ar_config.json` の `"os"` の値。読めなければエラー（黙って既定値にしない）。
     pub fn parse(name: &str) -> Result<TargetOs, String> {
         match name.trim().to_ascii_lowercase().as_str() {
             "windows" | "win32" => Ok(TargetOs::Windows),
@@ -84,8 +84,8 @@ pub fn set_target_os(os: TargetOs) {
 }
 
 /// `ar_config.json` の `"os"`（`CppBuildConfig::os`）から OS を決めて置く。ヘッダを読む前に呼ぶ。
-/// 書いていなければ動いている OS。値が読めなければ誤り。
-/// `check_host`: 書いた OS が動いている OS と違えば誤り（C のライブラリはその OS のものしか読めない）。型スタブ（拡張も
+/// 書いていなければ動いている OS。値が読めなければエラー。
+/// `check_host`: 書いた OS が動いている OS と違えばエラー（C のライブラリはその OS のものしか読めない）。型スタブ（拡張も
 /// ホストの OS で確かめる・CLI と同じ診断）と実行時が `true` で呼ぶ。動いている OS が分からなければ確かめない。
 pub fn apply_config_os(cfg: &super::CppBuildConfig, check_host: bool) -> Result<TargetOs, String> {
     let os = match cfg.os.as_deref() {
@@ -154,7 +154,7 @@ mod tests {
         assert_eq!((TargetOs::Linux.long_bits(), TargetOs::Linux.wchar_bytes()), (64, 4));
     }
 
-    /// 書いた OS が置かれ、動いている OS と違えば誤り（確かめるときだけ）
+    /// 書いた OS が置かれ、動いている OS と違えばエラー（確かめるときだけ）
     #[test]
     fn config_os_is_applied_and_checked() {
         let mut cfg = super::super::CppBuildConfig::default();

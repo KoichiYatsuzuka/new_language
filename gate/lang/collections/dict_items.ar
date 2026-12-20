@@ -39,7 +39,7 @@ mut empty: dict[str, int] = {}
 emit([str(empty.items())])
 # []
 
-# ── ⑤ keys() / values() と同じ並び ──────────────────────────────────────
+# ── ⑤ keys() / values() と同じ順序 ──────────────────────────────────────
 emit([str(d.keys())])
 emit([str(d.values())])
 # ['a', 'b', 'c']

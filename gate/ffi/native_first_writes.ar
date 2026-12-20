@@ -22,7 +22,7 @@ check_eq(a.bump(1), 11, "the compiled method writes the mut field")
 check_eq(a.w, 0.75, "float field after bump")
 check_eq(set_error(a, "n", 7), "", "setattr on a mut field")
 check_eq(a.n, 7, "the mut field was written")
-# `let` のスロットは書けない（可変のフラグが倒れている）
+# `let` のスロットは書けない（可変のフラグがクリアされている）
 check_eq(set_error(a, "id", 5), "cannot assign to immutable field 'id'", "setattr on a let field")
 check_eq(a.id, 3, "the let field is unchanged")
 

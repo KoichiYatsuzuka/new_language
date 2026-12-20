@@ -28,8 +28,8 @@ pub enum TypeErrorKind {
     AssignToImmutable {
         name: String,
     },
-    /// Python のオブジェクト（CPython の物）を不変の束縛（`let` / `const` / `freeze` / `mut` でない引数）で受けた
-    /// （pandas_import_plan.md の D-3・1-2）。CPython の物はほかの参照から書き換えられるので、`let` の「変わらない」が
+    /// Python のオブジェクト（CPython のオブジェクト）を不変の束縛（`let` / `const` / `freeze` / `mut` でない引数）で受けた
+    /// （pandas_import_plan.md の D-3・1-2）。CPython のオブジェクトはほかの参照から書き換えられるので、`let` の「変わらない」が
     /// 成り立たない。⇒ `mut` で受ける。
     ImmutablePythonObject {
         /// 束縛の名前。
@@ -218,7 +218,7 @@ pub enum TypeErrorKind {
     /// `for`/`while` 式の直下に `block_return` が使われた（`loop_yield` か内側のブロック式に移す必要がある）。
     BlockReturnInLoopExpr,
     /// `->T` を付けた制御構文の式（`block` / `if` / `match` / `loop_yield` の無い `for` / `while`）が、値を渡さずに終わりうる
-    /// （`else` の無い `if`・網羅しない `match`・`block_return` に届かない道・要素の無い反復）のに、`T` が `None` を受けない
+    /// （`else` の無い `if`・網羅しない `match`・`block_return` に届かない経路・要素の無い反復）のに、`T` が `None` を受けない
     /// （open_bugs.md #32・2026-12-13 の利用者の決定「②」）。終わると式の値は `None` になる。
     ExprMayEndWithoutValue {
         keyword: String,
@@ -232,7 +232,7 @@ pub enum TypeErrorKind {
         place: &'static str,
     },
     /// `uint` を負の定数で初期化した（`uint(-1)`・`let u: uint = -2`・`uint` の仮引数へ `-3`・open_bugs.md #62・2026-12-14 の
-    /// 利用者の決定「0 未満の数での初期化を静的な誤りに」）。以前は `uint(-1)` が黙って `18446744073709551615` に折り返し、
+    /// 利用者の決定「0 未満の数での初期化を静的なエラーに」）。以前は `uint(-1)` が黙って `18446744073709551615` に折り返し、
     /// `let u: uint = -2` は負の `int` のまま入った。定数でない負の値は `uint()` が実行時の `OverflowError`。
     NegativeUInt {
         value: i64,
@@ -336,7 +336,7 @@ pub enum TypeErrorKind {
     /// Arrow のソースで `object()` を呼んだ（python_builtins_plan.md のタスク 6-10）。
     ///
     /// ⚠ `object()` は Arrow のコードからは呼べない（決定・Python のコードの `object()` は CPython が作る）。型としての
-    ///   `object`（`x is object`・注釈）は使える。実行時もクラスの値を呼ぶと誤り（`instantiate_evaled`）。
+    ///   `object`（`x is object`・注釈）は使える。実行時もクラスの値を呼ぶとエラー（`instantiate_evaled`）。
     ObjectCallInArrow,
     /// 基底 trait の要求（フィールド型・メソッドシグネチャ）をクラスが満たさない。
     ///
@@ -441,7 +441,7 @@ pub enum TypeErrorKind {
     NotSubscriptable { container: InferredType },
     /// `match` の `case` パターンが subject と**決して一致しない**型（タスク 5.4）。
     ///
-    /// ⚠⚠ これは「型が違う」ではなく「**腕が永久に死ぬ**」という妥当性の指摘。
+    /// ⚠⚠ これは「型が違う」ではなく「**アームが永久に死ぬ**」という妥当性の指摘。
     /// `UnknownGuardType` と同じ系統で、`==` の異型比較（`False` を返すのが**仕様**）とは
     /// 別物: 比較は「偽」という意味のある答えを返すが、`case` は**到達不能な分岐**になる。
     ///
@@ -470,11 +470,11 @@ pub enum TypeErrorKind {
         func_name: String,
         got: Vec<InferredType>,
     },
-    /// 同じブロックの同名の `fn`（オーバーロードの組）で、ある実引数の並びが前の候補（`other_line` 行）とこの候補の両方に
+    /// 同じブロックの同名の `fn`（オーバーロードの組）で、ある実引数の配列が前の候補（`other_line` 行）とこの候補の両方に
     /// 合いうる（known_bugs.md #67・`TypeChecker::check_overload_groups`）。呼び出しは書いた順で先の候補を選ぶので、この候補は
     /// その実引数では選ばれない。仮引数の型・名前・`let` / `mut`・戻り値の型だけが違う組、既定値で個数が重なる組、型が部分型で
     /// 重なる組（`Sized` と `list[int]`・2026-11-27 の利用者の決定）、要素の型だけが違う容器（空の容器が両方に合い、実行時の照合は
-    /// 外側しか見ない）は、どれもこの誤り。`other_line` が 0 なら、比べた相手はフィールドから合成した `__init__`。
+    /// 外側しか見ない）は、どれもこのエラー。`other_line` が 0 なら、比べた相手はフィールドから合成した `__init__`。
     OverloadNotDistinguishable {
         func_name: String,
         other_line: usize,
@@ -496,7 +496,7 @@ pub enum TypeErrorKind {
     NotIterable { ty: InferredType },
     /// `except` の型が例外クラスでない（タスク 7.1・検体 `E2`）。
     ///
-    /// ⚠ 「腕が永久に死ぬ」系統（3.4 の `UnknownGuardType` と同じ）。
+    /// ⚠ 「アームが永久に死ぬ」系統（3.4 の `UnknownGuardType` と同じ）。
     ExceptNotError { type_name: String, reason: &'static str },
     /// `except Error`（フェーズ10 10-19）。`Error` は例外が実装する trait で、`except` には書かない。
     /// すべての例外を捕まえるのは `except Exception`（`Exception` はすべての例外の基底）。
@@ -532,7 +532,7 @@ pub enum TypeErrorKind {
     CrossTypeEquality { op: String, left: InferredType, right: InferredType },
     /// 型ガード（`is T` / `match ... is T`）の型名が存在しない。
     ///
-    /// ⚠⚠ これを検査しないと**腕が永久に死ぬ**うえ、腕の中では対象がその
+    /// ⚠⚠ これを検査しないと**アームが永久に死ぬ**うえ、アームの中では対象がその
     /// 存在しないクラスへ絞り込まれるので**メンバーアクセスが全て無検査**になる（検体 X6）。
     UnknownGuardType { type_name: String },
     /// **どこにも無い名前**を読んでいる（フェーズ10 10-12）。以前は静的に通り、実行時の `NameError` だった。
@@ -559,7 +559,7 @@ pub enum TypeErrorKind {
     /// 型ガード（`is T`）で**判定できない型**（フェーズ10 10-10）。
     ///
     /// 実行時の `is` は値の外側の種類（とクラス名）しか見ないので、`x is list[int]` は「`list` か」しか
-    /// 確かめられない。それなのに腕の中では `list[int]` へ絞り込まれる（要素が `str` でも通る）ので弾く。
+    /// 確かめられない。それなのにアームの中では `list[int]` へ絞り込まれる（要素が `str` でも通る）ので弾く。
     /// ⚠ テンプレートの具体化（`is Stack[int]`）は単相化した具体クラスそのものなので判定できる（こちらは通す）。
     GuardTypeNotTestable {
         /// 書かれた型（`list[int]` など）。
@@ -617,7 +617,7 @@ pub enum TypeErrorKind {
     /// **Arrow のモジュールに無いメンバー**の属性（`deep.nothing`・2026-10-02）。実行時は `AttributeError`。
     ///
     /// ⚠ メンバーは宣言・import の束縛（再エクスポート・CPython 準拠）・どこかで import される
-    ///   サブモジュール。そのどれでもない名前だけが誤り。
+    ///   サブモジュール。そのどれでもない名前だけがエラー。
     /// ⚠ 外部言語のスタブ・エディタ（import 先を読めていない）では出さない
     ///   （`InferredType::Namespace` の 2 つ目が `None`）。
     ModuleHasNoMember {
@@ -673,7 +673,7 @@ pub enum TypeErrorKind {
         what: String,
     },
     /// `py_list` / `py_dict` / `py_set` の要素に Arrow の list / dict / set を書いた（`py_list[list[int]]`・pandas_import_plan.md の
-    /// D-12・2-7）。中身は CPython の物なので、Arrow のコレクションを置けない。`py_list[py_list[int]]` と書く。
+    /// D-12・2-7）。中身は CPython のオブジェクトなので、Arrow のコレクションを置けない。`py_list[py_list[int]]` と書く。
     ArrowCollectionInPython {
         /// 書かれていた要素の型（`list[int]`）。
         elem: InferredType,
@@ -693,7 +693,7 @@ pub enum TypeErrorKind {
     /// `Ptr` に無いメソッド、またはその要素型ではできない操作（`Ptr[void].to_list()` / `Ptr[int32].to_bytes()`・3-3）。
     /// ⚠ アドレスを取り出す手段は無い（D-3）。
     PtrMethodUnavailable {
-        /// 受け手の型（`Ptr[int32]`）。
+        /// レシーバの型（`Ptr[int32]`）。
         ptr_ty: InferredType,
         method: String,
         /// できない理由と、代わりに書けるもの。

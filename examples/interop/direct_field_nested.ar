@@ -1,9 +1,9 @@
-# direct_field_nested.ar — 入れ子の受け手の数値のフィールドをポインタから読み書きする（copy_alloc_speed_plan.md 8-7）
+# direct_field_nested.ar — 入れ子のレシーバの数値のフィールドをポインタから読み書きする（copy_alloc_speed_plan.md 8-7）
 #
 # `h.p.x` の `h.p` が全フィールド数値のクラスなら、コンパイル済みコードは `h.p` をアリーナに積まず、1 回のコールバックで
 # ポインタを取る。次の場合も今までと同じ値・同じエラーになること:
 #   - 親のフィールドを差し替えた後で同じ箇所を読む・3 段の経路・ループ変数の先・メソッドの中の `self.p.x`
-#   - 値の評価が何も起こさない代入（ポインタへ直接書く）と、値の評価が受け手を差し替える代入（受け手を先に読む順を保つ）
+#   - 値の評価が何も起こさない代入（ポインタへ直接書く）と、値の評価がレシーバを差し替える代入（レシーバを先に読む順を保つ）
 #   - 途中の段がまだ書かれていない・子が private のフィールドを持つクラス・不変の親
 #   - 非同期タスクのワーカーが同じ箇所を読み書きする
 # 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
@@ -31,7 +31,7 @@ class Outer:
     mut h: Holder
     mut k: int
 
-# private のフィールドを持つクラスが子（直接の道に入らない）
+# private のフィールドを持つクラスが子（直接の経路に入らない）
 class Secret:
     mut shown: int
     private:
@@ -94,14 +94,14 @@ fn write3(mut o: Outer, let v: float) -> None:
     o.h.p.x = v
     o.h.q.n = 77
 
-# 値の評価が受け手を差し替える代入: 書く先は、差し替えた後の `h.p`（代入は値が先・known_bugs.md #70）
+# 値の評価がレシーバを差し替える代入: 書く先は、差し替えた後の `h.p`（代入は値が先・known_bugs.md #70）
 fn write_replacing(mut h: Holder) -> float:
     h.p.x = block->float:
         h.p = P(60.0, 6)
         block_return 9.0
     return h.p.x
 
-# 値が同じ受け手を読む代入・複合代入
+# 値が同じレシーバを読む代入・複合代入
 fn write_reading(mut h: Holder) -> None:
     h.p.x = 0.0 - h.p.x
     h.q.x += h.p.x
@@ -156,7 +156,7 @@ expect_f("vm frozen", frozen_read(fh), 3.5)
 # ── コンパイル済み（モジュール） ──────────────────────────────────────────────
 mut mh = m.Holder(m.P(1.5, 5), m.P(2.0, 3), "h")
 expect_f("compiled read2", m.read2(mh), 19.0)
-# 同じ箇所をもう一度（1 回目は IC を埋める道・2 回目からポインタを取る道）
+# 同じ箇所をもう一度（1 回目は IC を埋める経路・2 回目からポインタを取る経路）
 expect_f("compiled read2 again", m.read2(mh), 19.0)
 mut mo = m.Outer(m.Holder(m.P(1.0, 1), m.P(2.0, 2), "o"), 4)
 expect_f("compiled read3", m.read3(mo), 7.0)

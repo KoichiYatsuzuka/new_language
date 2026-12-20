@@ -60,7 +60,7 @@
 # ⚠ `_` は捨て変数なので例外（`for _ in range(3):` は何度でも書ける）。
 # ⚠ **逐次の `for` は衝突しない。** ループ変数はブロックを抜けたら解放されるので
 #   `for i in a:` の後に `for i in b:` と書ける（規則 2）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/for_target_shadow_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/for_target_shadow_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 print("for target shadow error demo")

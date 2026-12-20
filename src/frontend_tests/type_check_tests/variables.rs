@@ -353,7 +353,7 @@ fn meta_kinds_are_distinct_types() {
     assert_eq!(function.to_string(), "meta_function");
 }
 
-    // --- 変更できない受け手への `mut self` メソッド（フェーズ10 10-15）---
+    // --- 変更できないレシーバへの `mut self` メソッド（フェーズ10 10-15）---
     // ⚠ 以前は実行時のガード任せで、`let` / `freeze` は実行時の TypeError、`let` 仮引数・
     //   `mut` でない `self` の先はコピーを黙って書き換えて何も起きなかった。
 
@@ -468,7 +468,7 @@ fn meta_kinds_are_distinct_types() {
     }
 
 
-    /// 式の側に位置が無い誤りは**文の位置**で報告する（フェーズ10 10-17。以前は `<unknown>`）。
+    /// 式の側に位置が無いエラーは**文の位置**で報告する（フェーズ10 10-17。以前は `<unknown>`）。
     ///
     /// ⚠ 宣言の不一致は右辺を指す（diagnostic_position_plan.md の 3-3）。以前は識別子が位置を持たず、
     ///   `let z: str = s` も文の位置 (2, 1) だった。文の位置に戻るのは右辺が錨を持たない（リテラル）ときだけ。
@@ -484,18 +484,18 @@ fn meta_kinds_are_distinct_types() {
         assert_eq!(errs.len(), 1, "{errs:?}");
         let at = errs[0].span.as_ref().map(|s| (s.line, s.col));
         assert_eq!(at, Some((2, 1)), "{errs:?}");
-        // 式文の中の呼び出しの引数の誤り（式文は文の位置を持たないので、呼び出しの位置で代える）。
+        // 式文の中の呼び出しの引数のエラー（式文は文の位置を持たないので、呼び出しの位置で代える）。
         let errs = check("fn f(let x: int) -> None:\n    pass\n\nf(\"s\")\n");
         assert_eq!(errs.len(), 1, "{errs:?}");
         assert_eq!(errs[0].span.as_ref().map(|s| s.line), Some(4), "{errs:?}");
     }
 
-    /// 誤りの (行, 列) の一覧。
+    /// エラーの (行, 列) の一覧。
     fn error_positions(src: &str) -> Vec<(usize, usize)> {
         check(src).iter().filter_map(|e| e.span.as_ref().map(|s| (s.line, s.col))).collect()
     }
 
-    /// 位置を持たない誤りは**推論中の式の錨**を指す（diagnostic_position_plan.md の 2-2・2-5）。
+    /// 位置を持たないエラーは**推論中の式の錨**を指す（diagnostic_position_plan.md の 2-2・2-5）。
     /// 以前は全部文の先頭（`while running:` の未定義の `running` で `while`）を指していた。
     #[test]
     fn error_points_at_the_expression_being_inferred() {
@@ -507,17 +507,17 @@ fn meta_kinds_are_distinct_types() {
             error_positions("fn outer() -> None:\n    fn inner() -> None:\n        print(nope)\n    inner()\n"),
             vec![(3, 15)]
         );
-        // 未定義の受け手のメソッド呼び出しは受け手。
+        // 未定義のレシーバのメソッド呼び出しはレシーバ。
         assert_eq!(error_positions("nope.run(1)\n"), vec![(1, 1)]);
-        // 引数の数の誤りは呼ばれる側の名前（呼び出しの `(` ではない）。
+        // 引数の数のエラーは呼ばれる側の名前（呼び出しの `(` ではない）。
         assert_eq!(error_positions("fn f(let a: int) -> int:\n    return a\n\nf(1, 2)\n"), vec![(4, 1)]);
-        // 演算子の型の誤りは演算子。
+        // 演算子の型のエラーは演算子。
         assert_eq!(error_positions("let s = \"a\" - 1\n"), vec![(1, 13)]);
         // f-string の中の式は f-string のトークン（フィールドの中の列は字句が持たない）。
         assert_eq!(error_positions("print(f\"x {nope}\")\n"), vec![(1, 7)]);
     }
 
-    /// 引数の誤りは**その引数**を指す（diagnostic_position_plan.md の 3-2）。以前は呼ばれる側の名前を指していた。
+    /// 引数のエラーは**その引数**を指す（diagnostic_position_plan.md の 3-2）。以前は呼ばれる側の名前を指していた。
     /// ⚠ 錨を持たない引数（リテラル）は呼ばれる側の名前のまま（§4 の区分 B の注記）。
     #[test]
     fn argument_errors_point_at_the_argument() {
@@ -559,7 +559,7 @@ fn meta_kinds_are_distinct_types() {
         assert_eq!(error_positions(&format!("{pr}let x: Named = a\n")), vec![(9, 16)]);
     }
 
-    /// 錨を持たない式（リストの表示・単項演算）の中の誤りや装飾子の誤りは、主語の式を指す
+    /// 錨を持たない式（リストの表示・単項演算）の中のエラーや装飾子のエラーは、主語の式を指す
     /// （diagnostic_position_plan.md の 3-4）。以前は文の先頭を指していた。
     #[test]
     fn errors_in_unanchored_expressions_point_at_the_subject() {
@@ -574,7 +574,7 @@ fn meta_kinds_are_distinct_types() {
         assert_eq!(error_positions(d), vec![(4, 2)]);
     }
 
-    /// 属性の誤りは**属性名**を指す（diagnostic_position_plan.md の 3-5）。以前は `.` を指していた。
+    /// 属性のエラーは**属性名**を指す（diagnostic_position_plan.md の 3-5）。以前は `.` を指していた。
     #[test]
     fn attribute_errors_point_at_the_attribute_name() {
         let p = "class P:\n    let x: int\n\n";
@@ -593,7 +593,7 @@ fn meta_kinds_are_distinct_types() {
     }
 
     /// 同じ文で同じ名前の「見えない名前」は 1 件だけ（2-3）。左辺（文の位置）と右辺（名前の位置）で
-    /// 誤りの位置が違っても重ねない。
+    /// エラーの位置が違っても重ねない。
     #[test]
     fn undefined_name_reported_once_per_statement() {
         let src = "fn g() -> None:\n    m = m + 1\n";
@@ -645,7 +645,7 @@ fn meta_kinds_are_distinct_types() {
     }
 
     /// `Exception` はすべての例外の基底（フェーズ10 10-19）。組み込みの例外も `Error` を実装した利用者の
-    /// 例外も `Exception` のスロット・引数に入る。`except Error` は `except Exception` を促す誤り。
+    /// 例外も `Exception` のスロット・引数に入る。`except Error` は `except Exception` を促すエラー。
     #[test]
     fn exception_is_the_base_of_every_exception() {
         let src = concat!(
@@ -686,7 +686,7 @@ fn meta_kinds_are_distinct_types() {
     }
 
     /// 束縛メソッドには型が付く（タスク 1-11）: `self` を除いたシグネチャの関数型で、引数・戻り値を検査する。
-    /// 不変の受け手を書き換えるメソッドは、束縛はできるが呼ぶと `MutatingMethodOnImmutable`（直接呼ぶのと同じ）。
+    /// 不変のレシーバを書き換えるメソッドは、束縛はできるが呼ぶと `MutatingMethodOnImmutable`（直接呼ぶのと同じ）。
     /// 組み込みの値のメソッドは表にある名前だけ読める。
     #[test]
     fn bound_methods_are_typed() {
@@ -720,7 +720,7 @@ fn meta_kinds_are_distinct_types() {
     }
 
     /// 関数を入れたフィールドを `obj.f(x)` で呼ぶ形（タスク 1-11）はフィールドの関数型で検査する。
-    /// 呼べない値を入れたフィールドは値を呼ぶのと同じ誤り。
+    /// 呼べない値を入れたフィールドは値を呼ぶのと同じエラー。
     #[test]
     fn calling_a_function_field_is_typed() {
         let class = concat!(
@@ -770,7 +770,7 @@ fn meta_kinds_are_distinct_types() {
 
     /// クラス側のディスクリプタ（タスク 1-12）: 読んだ値は `__get__` の戻り値の型、インスタンス経由の代入は
     /// `__set__` の値の型、クラス経由の代入（`C.x = d`）はメンバーの宣言型（ディスクリプタのクラス）と照合する。
-    /// `const` に置いたデータディスクリプタへの代入は `__set__` を呼ぶので不変の誤りにしない。
+    /// `const` に置いたデータディスクリプタへの代入は `__set__` を呼ぶので不変のエラーにしない。
     #[test]
     fn class_level_descriptors_are_typed_by_get_and_set() {
         let classes = concat!(
@@ -798,7 +798,7 @@ fn meta_kinds_are_distinct_types() {
         assert!(ok(&format!("{classes}let n: int = t.g.upper().find(\"G\")\n")));
     }
 
-    /// `except m.Err:`（タスク 4-3）も知らない名前なら「腕が永久に死ぬ」誤り。
+    /// `except m.Err:`（タスク 4-3）も知らない名前なら「アームが永久に死ぬ」エラー。
     #[test]
     fn dotted_except_type_must_be_known() {
         let errs = check("try:\n    pass\nexcept nosuch.Err as e:\n    pass\n");

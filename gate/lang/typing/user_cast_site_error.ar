@@ -11,7 +11,7 @@
 #
 # 期待されるエラー:
 #   StaticTypeError  'x' is declared 'int' but initialized with 'Conv'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/user_cast_site_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/user_cast_site_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Conv:

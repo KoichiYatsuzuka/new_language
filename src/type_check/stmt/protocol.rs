@@ -10,14 +10,14 @@ use {
 /// protocol の要求を満たさない理由 1 つ（[`TypeChecker::check_protocol_conformance`] の報告と
 /// [`TypeChecker::satisfies_protocol`] の判定が共有する・pandas_import_plan.md の 6-5）。
 pub(crate) struct ProtocolMiss {
-    /// 誤りに出す型の名前（クラスならクラスの名前）。`None` は照合の文脈（`argument to `f`` など）。
+    /// エラーに出す型の名前（クラスならクラスの名前）。`None` は照合の文脈（`argument to `f`` など）。
     type_name: Option<String>,
     reason: String,
 }
 
 /// 照合の相手が持つメンバー（[`TypeChecker::conformer_of`]）。
 enum Conformer {
-    /// フィールドとメソッド。`owner` は誤りに出す型の名前（クラスの名前・protocol なら `None`）。
+    /// フィールドとメソッド。`owner` はエラーに出す型の名前（クラスの名前・protocol なら `None`）。
     Members {
         owner: Option<String>,
         fields: std::collections::HashMap<String, (crate::ast::FieldKind, InferredType)>,
@@ -79,7 +79,7 @@ impl TypeChecker {
     }
 
     /// `ty` が protocol を満たさない理由の一覧（満たせば空）。`None` は判定材料が無い（未知の protocol・型引数の個数が
-    /// 宣言と合わない）＝満たすとみなす（個数の誤りは注釈の検査 `check_ann_protocol_args` が報告する）。
+    /// 宣言と合わない）＝満たすとみなす（個数のエラーは注釈の検査 `check_ann_protocol_args` が報告する）。
     ///
     /// ⚠ 自分を参照する protocol（numpy の `_NestedSequence[T]` の `__getitem__ -> T | _NestedSequence[T]`）は、照合中の組に
     ///   戻ってきたら満たすと仮定して止める（共帰納的な判定・[`TypeChecker::protocol_assumptions`]）。
@@ -273,7 +273,7 @@ impl TypeChecker {
         Some(misses)
     }
 
-    /// trait が宣言したフィールドとメソッド。⚠ trait はほかの型を継承できない（構文の誤り）ので、基底はたどらない。
+    /// trait が宣言したフィールドとメソッド。⚠ trait はほかの型を継承できない（構文のエラー）ので、基底はたどらない。
     #[allow(clippy::type_complexity)]
     fn collect_trait_members(
         &self,

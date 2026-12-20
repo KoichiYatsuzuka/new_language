@@ -41,7 +41,7 @@ print(get_answer())           # 42
 - 展開は**構文解析の後・型検査の前**に、ファイルの**先頭から順に 1 回だけ**歩きます（[8](#8-展開の順序と見えるもの)）。
 - メタ関数の本体は、通常の VM で走ります（展開のための別の評価器はありません）。ただし使える組み込みは
   決定的なものに限られます（[8.3](#83-展開時に使える組み込み)）。
-- 展開中の誤りは `MetaError`（段階は `expand`）で、実行を始める前に止まります。
+- 展開中のエラーは `MetaError`（段階は `expand`）で、実行を始める前に止まります。
 - VS Code 拡張も同じ展開をしてから型検査します（表示される型と診断は CLI と同じ）。
 
 ---
@@ -141,7 +141,7 @@ guarded(True)                      # inside
 `quote <Code 型の式>` は、`Code` をパースして**呼び出し位置へ置き**、**関数を抜けます**。
 
 - 置いたコードの読み方は**置き先**で決まります。最上位なら文、クラス本体ならメンバー
-  （`mut x: int` はクラス本体ではフィールド宣言、最上位では初期値の無い変数宣言で誤り）。
+  （`mut x: int` はクラス本体ではフィールド宣言、最上位では初期値の無い変数宣言でエラー）。
 - 抜けるのは **`quote` を囲む最も内側の関数**です。メタ関数の中の入れ子の関数で `quote` すると、
   その入れ子の関数が `Code` を返すだけです。
 
@@ -172,7 +172,7 @@ guarded(True)                      # inside
   ```
 
 - `quote` を書けるのはメタ関数の中だけです（`ParseError`）。
-- 置いたコードに構文の誤りがあれば `MetaError`（置いた行の位置を指す）。
+- 置いたコードに構文のエラーがあれば `MetaError`（置いた行の位置を指す）。
 
 ---
 
@@ -331,8 +331,8 @@ print(xs, maybe)      # [1, 2] None
   名前が要るときは `t.name`（`"int"`）。
 - `list` / `dict` / `Option` などの型の構築子は、展開中にだけ値として使えます。型の合成の型引数は型に限ります
   （`list[3]` は `MetaError`）。
-- 合成した型・差し込んだ型は、型注釈と同じパーサで読めるかを確かめます（壊れた型は展開時の誤り）。
-  ⚠ 文字列をつないで型を作る道（`"list[" + t.name + "]"` を差し込む）は塞いであります。
+- 合成した型・差し込んだ型は、型注釈と同じパーサで読めるかを確かめます（壊れた型は展開時のエラー）。
+  ⚠ 文字列をつないで型を作る経路（`"list[" + t.name + "]"` を差し込む）は塞いであります。
 
 ---
 
@@ -600,7 +600,7 @@ default_of(^Pair[str, int])
 
 ---
 
-## 12. 誤りの一覧
+## 12. エラーの一覧
 
 | 書いたもの | 段階 | テスト（`gate/lang/metafn/`） |
 |---|---|---|
@@ -617,7 +617,7 @@ default_of(^Pair[str, int])
 | メタ関数の外の `quote` | parse | `metafn_quote_outside_error.ar` |
 | 同じブロックの `quote` の後の文 | parse | `metafn_after_quote_error.ar` |
 | `quote` に到達しない配置メタ関数 | expand | `metafn_no_quote_error.ar` |
-| 置いたコードの構文の誤り | expand | `metafn_placed_parse_error.ar` |
+| 置いたコードの構文のエラー | expand | `metafn_placed_parse_error.ar` |
 | クラス本体に置けないもの（`pass` など） | expand | `metafn_class_member_error.ar` |
 | `code:` の外の `<!` | parse | `metafn_splice_error.ar` |
 | 識別子でない `str` のスプライス | expand | `metafn_splice_name_error.ar` |

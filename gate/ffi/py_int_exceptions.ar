@@ -4,7 +4,7 @@
 #   （`KeyError` の `args` はキー、`OSError` の系統は `errno` も持つ）
 # - Python で定義した例外は CPython のオブジェクトのまま届く。`except m.Err:` で捕まり、組み込みの例外を継承していれば
 #   `except ValueError:` でも捕まる（CPython の `isinstance`）。属性（`e.code`）は CPython から読む
-#   ⚠ CPython の物なので `except .. as mut e` で受ける（Python の物は `mut` で受ける・D-3 / D-11・2-10）
+#   ⚠ CPython のオブジェクトなので `except .. as mut e` で受ける（Python のオブジェクトは `mut` で受ける・D-3 / D-11・2-10）
 # - Arrow から Python の例外を投げることもできる（`raise m.Err(..)`）
 # ⚠ 以前は Python の例外がどれも `ForeignError`（`message` は `ValueError: bad`）で、`except ValueError:` で捕まらなかった。
 # 捕まえない形は py_int_exception_error.ar。

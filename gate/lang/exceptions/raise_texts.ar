@@ -1,8 +1,8 @@
 # raise_texts.ar — 組み込みの例外の生成と、送出の位置の値（speed_plan.md 2-28）
 #
-# 組み込みの例外（メソッドもクラス変数も無い・OSError の系統を除く）は、引数を args と message にするだけの速い道で作る。
+# 組み込みの例外（メソッドもクラス変数も無い・OSError の系統を除く）は、引数を args と message にするだけの高速パスで作る。
 # 送出の位置の値（file / line / col / code_context）は、ファイル・行ごとに 1 度だけ作った文字列を共有する。
-# どちらも以前の道と同じ値になること（CPython 3.12 の str(e) / e.args）を確かめる。
+# どちらも以前の経路と同じ値になること（CPython 3.12 の str(e) / e.args）を確かめる。
 from ...lib.check import check_eq
 
 fn made(let k: int) -> list[Any]:

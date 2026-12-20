@@ -1,7 +1,7 @@
 # py_typing_any.ar — Python のクラスの注釈の `Any`（`from typing import Any`）は Arrow の `Any`
 #
 # ⚠ 以前は `typing.py` の `class Any` をモジュールへ写していたので、`Box(3)` が
-#   `argument 0 of 'py_typing_any.Box.__init__' expects 'py_typing_any.Any' but got 'int'` の静的な誤りになった。
+#   `argument 0 of 'py_typing_any.Box.__init__' expects 'py_typing_any.Any' but got 'int'` の静的なエラーになった。
 #   numpy の `ndarray.tolist() -> Any` も `numpy.Any` というクラスの値になっていた。
 #
 # 期待される出力:

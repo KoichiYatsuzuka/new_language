@@ -1,7 +1,7 @@
 # nested_gen_in_block.ar — ブロックの中で入れ子の gen を定義する
 #
 # `if` / `for` / `while` などのブロックの中でも、入れ子の `fn` と同じく `gen` を定義できる。ループの中で定義すると、
-# 周ごとのループ変数の値を写して捕まえる。
+# 反復ごとのループ変数の値を写して捕まえる。
 
 fn countdowns(starts: list[int]) -> list[list[int]]:
     mut out: list[list[int]] = []

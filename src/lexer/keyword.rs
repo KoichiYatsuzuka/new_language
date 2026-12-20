@@ -148,7 +148,7 @@ impl Lexer {
     }
 }
 
-/// 字句解析器が予約語として読む単語の全部（[`Lexer::lex_word`] の表と同じ並び）。`not in` / `is not` / `yield from` は
+/// 字句解析器が予約語として読む単語の全部（[`Lexer::lex_word`] の表と同じ順序）。`not in` / `is not` / `yield from` は
 /// 2 語なので、各語（`not` / `in` / `is` / `yield` / `from`）として載る。
 ///
 /// VS Code 拡張の補完に予約語を出すためにある（wasm の `ar_keywords`・open_bugs.md #86）。⚠ `lex_word` に単語を

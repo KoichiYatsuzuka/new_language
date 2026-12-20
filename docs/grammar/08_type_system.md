@@ -1,6 +1,6 @@
 # 型システムと静的型検査
 
-Arrow は**実行の前に**プログラム全体の型を検査し、誤りが 1 件でもあれば実行しません。誤りは途中で止めずに全部集め、
+Arrow は**実行の前に**プログラム全体の型を検査し、エラーが 1 件でもあれば実行しません。エラーは途中で止めずに全部集め、
 表にしてまとめて出します（処理の流れは [00_overview.md](00_overview.md)）。
 
 ---
@@ -16,7 +16,7 @@ fn add(a: int, b: int) -> int:
 
 - **関数の仮引数と戻り値には型注釈が必須**です（`MissingParamTypeAnn` / `MissingReturnTypeAnn`）。
 - 変数の注釈は省けます（右辺から推論する・[型推論](#型推論)）。書けば右辺と照らします（`VarTypeMismatch`）。
-- `int` は `float` に自動では変わりません。`let z: float = 3`・`float` の仮引数への `3`・`list[float]` の `[1, 2]` は静的な誤りです。
+- `int` は `float` に自動では変わりません。`let z: float = 3`・`float` の仮引数への `3`・`list[float]` の `[1, 2]` は静的なエラーです。
   `3.0` と書くか、`float(n)` で変えます。
 - **容器の注釈には要素の型が要ります**: `list[int]` / `dict[str, int]` / `tuple[int, str]`。素の `list` / `dict` / `set` /
   `tuple` は注釈に書けません（`BareContainerAnnotation`）。要素の型を問わないときは `list[Any]` と明示します。
@@ -62,9 +62,9 @@ print(d[h], [1, 2, 3][uint(1)])   # 添字・キーにも使える
 ```
 
 - 入るのは `int` の所（`Option[int]` など `int` を含む型も）だけです。`str` / `float` の所、容器ごと（`list[uint]` を
-  `list[int]` へ）は静的な誤りです。`int` は `uint` の所へ入ります（値は `int` のまま）。
+  `list[int]` へ）は静的なエラーです。`int` は `uint` の所へ入ります（値は `int` のまま）。
 - `==` / `!=` は変換せずに数として比べます（`uint(3) == 3` は `True`）。
-- `uint` は 0 以上の数だけを持ちます。負の定数で初期化するのは静的な誤りです（`uint(-1)`・`let u: uint = -2`・`uint` の
+- `uint` は 0 以上の数だけを持ちます。負の定数で初期化するのは静的なエラーです（`uint(-1)`・`let u: uint = -2`・`uint` の
   仮引数や戻り値・フィールド・要素へ `-3`、リテラルの要素 `let xs: list[uint] = [-1]` も）。値が実行まで分からない `uint(n)` は
   `n` が負なら `OverflowError` です（黙って `2^64 + n` に折り返しません）。`Union[int, uint]` のように `int` も入る所なら、
   負の数は `int` として入ります。
@@ -107,10 +107,10 @@ for x in raw:                                  # 各要素は 0〜255 の int
 | `tuple[T1, T2, ...]` | 固定長で要素ごとに型を持つ組 |
 | `fixed_list[T]` | 数値（`int` / `float`）のフィールドだけを持つクラスのインスタンスを、平らなメモリに並べた不変のリスト。`xs => fixed_list[C]` で作る（それ以外の要素は `CastError`）。ネイティブコンパイルしたコードから速く読むためのもの |
 | `list_like[T]` | `list[T]` と `fixed_list[T]` の両方を受ける型 |
-| `py_list[T]` / `py_dict[K, V]` / `py_set[T]` | CPython の list / dict / set（Python とのやり取り用）。操作は Python の意味で、Arrow の `list` などとは互いに代入できない。`=>` で相互に写す（`xs => py_list[int]`・`pl => list[int]`）。要素に Arrow の list などは置けない（`ArrowCollectionInPython`）。Python の物なので `mut` で受ける。詳しくは [09_imports.md](09_imports.md) の Python の節 |
+| `py_list[T]` / `py_dict[K, V]` / `py_set[T]` | CPython の list / dict / set（Python とのやり取り用）。操作は Python の意味で、Arrow の `list` などとは互いに代入できない。`=>` で相互に写す（`xs => py_list[int]`・`pl => list[int]`）。要素に Arrow の list などは置けない（`ArrowCollectionInPython`）。Python のオブジェクトなので `mut` で受ける。詳しくは [09_imports.md](09_imports.md) の Python の節 |
 
 - 空のコレクションは `let xs: list[int] = []` のように注釈で型を付けます（`dict[str, int]()` でも空の辞書を作れます）。
-- ⚠ 注釈の無い `let xs = []` は今は誤りにならず、要素の型が決まりません（`mut ys = []` に `1` と `"a"` を入れても通ります）。
+- ⚠ 注釈の無い `let xs = []` は今はエラーにならず、要素の型が決まりません（`mut ys = []` に `1` と `"a"` を入れても通ります）。
 
 ---
 
@@ -231,7 +231,7 @@ show_abilities(duck)   # Duck は Flyable と Swimmable を両方継承するの
 - `is C` で絞り込めるのは、`C` がすべての構成型を満たすときだけです（満たさなければ `IntersectionGuardTypeFails`）。
   `is not` は使えません（`IsNotOnNonUnion`）。
 - 構成型どうしに同じ名前のメンバーがあるとき、名前・型・アクセスがすべて同じなら警告 `IntersectionMemberDuplicate`、
-  型やシグネチャが違えば誤り `IntersectionMemberConflict` です。
+  型やシグネチャが違えばエラー `IntersectionMemberConflict` です。
 - `Intersection` を仮引数・戻り値に含む関数は、`--compile` のネイティブコンパイルの対象外です（警告 `IntersectionSkippedCompile`）。
 
 ### `Result[T, E]` — 結果型
@@ -254,7 +254,7 @@ if r.is_ERR():
 - `if r.is_OK():` の中の `r` は `Ok` の中の値（型は `T`）、`if r.is_ERR():` の中は `Err` の中の値（型は `E`）です。分岐の中では
   付け替えも中身の書き換えもできません（[04_control_flow.md](04_control_flow.md) の「`Result[T, E]` のガード」）。
 - `Ok(x)` / `Err(x)` の中身の型は宣言の `T` / `E` と照らします（`-> Result[int, str]` の `return Ok("s")` や `Ok(a / b)`（`float`）は
-  静的な誤り）。注釈の無い `let r = Ok(1)` は、誤りの側の型が決まりません。
+  静的なエラー）。注釈の無い `let r = Ok(1)` は、エラーの側の型が決まりません。
 
 ### `type[T]` — クラスそのもの
 
@@ -324,7 +324,7 @@ let r = g()                          # 静的な型: int
 
 - `xs mustbe list` のように要素の型を書かなければ、静的な型は要素の型の無い `list` です。要素の型の無い容器は、同じ種類の
   要素の型つきのもの（`[1, 2]` は `list[int]`）と `==` / `!=` で比べられます。`set` と `list[int]` のように種類が違えば静的エラーです。
-- 決して成功しない `mustbe`（`"s" mustbe int` のように型が分かっていて合わない）は静的な誤り `MustBeCanNeverSucceed` です。
+- 決して成功しない `mustbe`（`"s" mustbe int` のように型が分かっていて合わない）は静的なエラー `MustBeCanNeverSucceed` です。
 
 ---
 
@@ -337,7 +337,7 @@ let r = g()                          # 静的な型: int
 | `if x is T:` | `T` |
 | `if x is not None:` | `Option[T]` → `T` |
 | `if x is not T:`（`x` が `Union`） | `T` を除いた残りの型 |
-| `match x:` の `is T:` の腕 | `T` |
+| `match x:` の `is T:` のアーム | `T` |
 | `let y = x mustbe T` | `y` が `T`（絞り込みではなく、確かめた値の束縛） |
 
 ```ar
@@ -360,7 +360,7 @@ if y is not None:
 
 ## 属性の型
 
-`obj.x` の型はメンバーの宣言型です。存在しないメンバーは静的な誤り `NoSuchMember` です（クラスのメンバーはクラス本体の宣言で
+`obj.x` の型はメンバーの宣言型です。存在しないメンバーは静的なエラー `NoSuchMember` です（クラスのメンバーはクラス本体の宣言で
 決まるため）。次の 2 つは宣言型そのものではなく、実行時に起きることに合わせた型で検査します。
 
 ### 属性に入れた関数を呼ぶ（`obj.f(x)`）
@@ -371,7 +371,7 @@ if y is not None:
 |---|---|
 | `function[let int]->int` など引数の分かる関数型 | 引数の数・型を検査し、戻り値の型が呼び出しの型 |
 | `type[C]`（クラス変数に入ったクラス） | `C` のインスタンス |
-| 呼べない型（`int` など） | `'int' is not callable`（値を呼ぶのと同じ誤り・`NotCallable`） |
+| 呼べない型（`int` など） | `'int' is not callable`（値を呼ぶのと同じエラー・`NotCallable`） |
 
 ### ディスクリプタ
 
@@ -400,7 +400,7 @@ class T:
 mut t = T()
 let x: float = t.f        # OK（__get__ の戻り値）
 t.f = 2.5                 # OK（__set__ の value）
-t.k = 3.0                 # OK（const でもデータディスクリプタへの代入は __set__ なので不変の誤りにしない）
+t.k = 3.0                 # OK（const でもデータディスクリプタへの代入は __set__ なので不変のエラーにしない）
 t.f = "hot"               # StaticTypeError: field 'f' of class 'T' is declared 'float' but got 'str'
 T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 'F' but got 'float'
                           #（クラスへの代入はメンバーそのものを置き換える）
@@ -418,9 +418,9 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
     ↓
 展開（メタ関数・!装飾子・テンプレートの具体化）
     ↓
-型検査 ← 展開した後のプログラム全体を見る。import したモジュールの誤りも、そのモジュールの位置で一緒に出す
+型検査 ← 展開した後のプログラム全体を見る。import したモジュールのエラーも、そのモジュールの位置で一緒に出す
     ↓
-誤りが 1 件でもあれば、全件を表にして出し、実行せずに終わる（exit 1）。警告は出して実行を続ける
+エラーが 1 件でもあれば、全件を表にして出し、実行せずに終わる（exit 1）。警告は出して実行を続ける
 ```
 
 - 型検査は展開の**後**に走るので、メタ関数が置いたコードやテンプレートの具体化も検査されます。
@@ -429,13 +429,13 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 
 ---
 
-## 静的な誤りの種類
+## 静的なエラーの種類
 
-誤りの表の `Error Type` は `StaticTypeError` で、種類（下の名前）は環境変数 `AR_DIAG_OUT` の JSON の `kind` に出ます。
+エラーの表の `Error Type` は `StaticTypeError` で、種類（下の名前）は環境変数 `AR_DIAG_OUT` の JSON の `kind` に出ます。
 
 ### 宣言・代入・不変
 
-| 種類 | 誤り |
+| 種類 | エラー |
 |---|---|
 | `VariableRedeclaration` | 見えるスコープに既にある名前をもう一度宣言した |
 | `VarTypeMismatch` | 変数の注釈と右辺の型が合わない |
@@ -450,11 +450,11 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `TupleUnpackMissingQualifier` | 組の分解の宣言に `let` / `mut` が無い |
 | `TupleUnpackArityMismatch` | 組の分解の数が合わない |
 | `AssignUndefined` | `Undefined` を変数に入れた（条件・注釈・引数にだけ使える） |
-| `ImmutablePythonObject` | Python の物（CPython のオブジェクト）を `let` / `const` / `mut` でない仮引数で受けた |
+| `ImmutablePythonObject` | Python のオブジェクト（CPython のオブジェクト）を `let` / `const` / `mut` でない仮引数で受けた |
 
 ### 関数と呼び出し
 
-| 種類 | 誤り |
+| 種類 | エラー |
 |---|---|
 | `MissingParamTypeAnn` / `MissingReturnTypeAnn` | 仮引数・戻り値の型注釈が無い |
 | `ParamDefaultTypeMismatch` | 既定値の型が仮引数の型と合わない |
@@ -474,7 +474,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 
 ### 演算・比較・添字
 
-| 種類 | 誤り |
+| 種類 | エラー |
 |---|---|
 | `IncompatibleBinOp` | 算術・ビット演算の型の組み合わせが合わない（`1 + "s"`） |
 | `IncompatibleUnaryOp` | 単項演算子の型が合わない（`-` は数、`~` は `int` だけ） |
@@ -489,7 +489,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 
 ### 制御構文・型ガード・キャスト
 
-| 種類 | 誤り |
+| 種類 | エラー |
 |---|---|
 | `ConditionNotBool` | `if` / `while` の条件が `bool` でない |
 | `BlockReturnInLoopExpr` | `for` / `while` 式の本体の直下の `block_return` |
@@ -505,7 +505,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 
 ### クラス・trait・protocol・enum
 
-| 種類 | 誤り |
+| 種類 | エラー |
 |---|---|
 | `FieldDefaultNotAllowed` | `mut` / `let` フィールドに初期値を書いた（初期値を持てるのは `const` / `static mut`） |
 | `SelfReferentialField` | フィールドが値として自分のクラスを持つ（`Option[C]` / `list[C]` は書ける） |
@@ -524,7 +524,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 
 ### 名前・注釈・モジュール
 
-| 種類 | 誤り |
+| 種類 | エラー |
 |---|---|
 | `UndefinedName` | 見えない名前・どこにも無い名前を読んだ |
 | `BareContainerAnnotation` | 注釈に素の容器型（`list` / `dict` …） |
@@ -535,7 +535,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 
 ### 外部言語・メタ関数
 
-| 種類 | 誤り |
+| 種類 | エラー |
 |---|---|
 | `FfiUnsupported` | 今の Arrow から正しく呼べない C / C++ の関数を使った |
 | `PtrElemNotCType` / `PtrMethodUnavailable` | `Ptr[T]` の `T` が C の型でない / `Ptr` でできない操作 |
@@ -572,7 +572,7 @@ let d = {"a": 1}     # dict[str, int]
 let y = x * 1.5      # float
 ```
 
-- 推論できない値（`Any` から来たものなど）は、検査を保守的に行います（誤りにしない側に倒す）。
+- 推論できない値（`Any` から来たものなど）は、検査を保守的に行います（エラーにしない側に倒す）。
 - メタ関数の `^x.type` も、この推論の結果を使います（[13_metafunctions.md](13_metafunctions.md)）。
 
 ### 前方参照
@@ -587,7 +587,7 @@ fn foo() -> int:
 fn bar() -> int:
     return 42
 
-print(baz())            # 静的な誤り: name 'baz' is not defined（最上位のコード）
+print(baz())            # 静的なエラー: name 'baz' is not defined（最上位のコード）
 fn baz() -> int:
     return 1
 ```

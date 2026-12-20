@@ -1,9 +1,9 @@
 # gen_element_type.ar — ジェネレータの要素型は呼び出しの先まで伝わる（フェーズ10 10-7）
 #
-# 対になる誤りの例: gen_element_type_error.ar
+# 対になるエラーの例: gen_element_type_error.ar
 #
 # ⚠ 以前は `gen` の呼び出しの結果に型が付かず（`gen` の名前が型なしで宣言されていた）、
-#   `for s in each(xs):` の `s` の型が分からなかった。`let z: str = s` のような誤りが
+#   `for s in each(xs):` の `s` の型が分からなかった。`let z: str = s` のようなエラーが
 #   静的にも実行時にも止まらなかった。
 # ⚠ `gen f() -> T` を呼んだ結果は `generator[T]`（産出型ではなくジェネレータ）。
 #   `for` の変数・`next()` の結果の型はこの `T` になる。

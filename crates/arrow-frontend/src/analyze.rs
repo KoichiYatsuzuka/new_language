@@ -14,10 +14,10 @@
 //! | `exprTypes`   | `editor_index.node_spans` × `AstAnnotations` | Hover（式の推論型）/ Inlay |
 //! | `uses`        | `editor_index.node_spans` × 型検査器の `NameUse`（使っている位置 → 束縛） | Hover / Go-to-def（name_scope_plan.md の 2-2） |
 //! | `typeRefs`    | `editor_index.type_refs`（`parse_type_expr` が控えた型位置） | Semantic tokens / Hover（型名を関数と誤認させない） |
-//! | `tokens`      | `lexer::editor_tokens`（トークンの範囲＋コメント） | Semantic tokens / 語の特定 / 受け手判定 / 呼び出し文脈 |
+//! | `tokens`      | `lexer::editor_tokens`（トークンの範囲＋コメント） | Semantic tokens / 語の特定 / レシーバ判定 / 呼び出し文脈 |
 //! | `members`     | AST のクラス/トレイト/列挙本体 ＋ **import した名前空間** | `.` 補完 |
 //!
-//! ⚠ 構文エラーがあっても、誤りの文の行を差し替えて読み直せたら（`recover_parse`・open_bugs.md #68）宣言・型・スコープも
+//! ⚠ 構文エラーがあっても、エラーの文の行を差し替えて読み直せたら（`recover_parse`・open_bugs.md #68）宣言・型・スコープも
 //!   今のテキストのものを返す（`recovered: true`）。
 //!
 //! ⚠ `tokens` だけは **`ok: false` のときも現在のテキストのもの**を返す。
@@ -232,10 +232,10 @@ fn diag_json(
 }
 
 /// このドキュメント（`filename`）の import 文ごとに、その文の位置と、その文から（入れ子の import を含めて）
-/// たどり着くモジュールのファイルの集まり（known_bugs.md の #21）。並びはドキュメントの順。
+/// たどり着くモジュールのファイルの集まり（known_bugs.md の #21）。順序はドキュメントの順。
 ///
 /// ファイルはモジュールの本体の文の位置（`Stmt::position`）から取る。同じモジュールは型検査が 1 回だけ
-/// 検査する（最初にたどり着く import で検査する）ので、誤りは最初に見つかった import 文に付ける。
+/// 検査する（最初にたどり着く import で検査する）ので、エラーは最初に見つかった import 文に付ける。
 fn import_reach(stmts: &[Stmt], filename: &str) -> Vec<(Span, std::collections::HashSet<String>)> {
     fn collect(body: &[Stmt], out: &mut std::collections::HashSet<String>) {
         for st in body {
@@ -415,7 +415,7 @@ pub fn builtin_types_json() -> String {
     Value::Array(items).to_string()
 }
 
-/// 予約語だが構文が受け付けない語（書くと構文の誤り）。補完に出さない（[`keywords_json`]）。
+/// 予約語だが構文が受け付けない語（書くと構文のエラー）。補完に出さない（[`keywords_json`]）。
 const KEYWORDS_UNUSABLE: &[&str] = &["lambda", "template", "del", "global", "nonlocal", "with", "await", "assert"];
 
 /// 文の先頭には来ない予約語（2 つの値の間・`for x in` / `import m as` の途中に来るもの）。[`keywords_json`] の `stmt`。
@@ -485,7 +485,7 @@ mod imported_docstring_tests {
 /// 組み込みの値（`str` / `list` / `dict` / `Result` …）のメソッドの表（`wasm::ar_builtin_methods`・open_bugs.md #66）。
 ///
 /// `{ "str": { "params": [], "members": [Member, …] }, "list": { "params": ["T"], … }, … }`。`members` の形は解析結果の
-/// `members` の表（`members_of_body`）と同じ。型変数（`params`）は拡張が受け手の型の引数で置き換える。
+/// `members` の表（`members_of_body`）と同じ。型変数（`params`）は拡張がレシーバの型の引数で置き換える。
 /// 表は型検査器がメソッドの戻り値の型に使うもの（`type_check::builtin_method_sigs`）と同じ。
 pub fn builtin_methods_json() -> String {
     use crate::type_check::builtin_method_sigs::{split_sig, BUILTIN_METHOD_TABLES};
@@ -510,10 +510,10 @@ pub fn builtin_methods_json() -> String {
 
 /// 解析結果を JSON 文字列で返す（ファイルに無いソース。import の探索の起点を持たない）。
 ///
-/// `ok` が false のときは構文エラーがある（`parseError` / `parseErrorAt` は CLI と同じ最初の誤り）。
-/// 誤りの文を差し替えて読み直せたら（[`recover_parse`]・open_bugs.md #68）`recovered: true` で、`symbols` などは
-/// **今のテキストの**ものが入る（型の誤りは出さない）。読み直せなければ `symbols` などは空配列で、拡張側は
-/// **前回の結果を保持**して使う（入力途中は常に構文不正なので、そこで情報を全部消すと使い物にならない）。
+/// `ok` が false のときは構文エラーがある（`parseError` / `parseErrorAt` は CLI と同じ最初のエラー）。
+/// エラーの文を差し替えて読み直せたら（[`recover_parse`]・open_bugs.md #68）`recovered: true` で、`symbols` などは
+/// **今のテキストの**ものが入る（型のエラーは出さない）。読み直せなければ `symbols` などは空配列で、拡張側は
+/// **前回の結果を保持**して使う（入力途中は常に構文不正なので、そこで情報を全部消すと使いオブジェクトにならない）。
 pub fn analyze_json(source: &str, filename: &str) -> String {
     analyze_impl(source, filename, None)
 }
@@ -532,7 +532,7 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
     let cols = Utf16Cols::new(source);
 
     // 字句解析はトークン列と**その範囲**の両方を返す。範囲は拡張の着色・語の特定・
-    // 受け手判定に使う（そこから自前の正規表現走査を消すため）。
+    // レシーバ判定に使う（そこから自前の正規表現走査を消すため）。
     let (tokens, token_spans) = tokenize_with_spans(source, filename);
     let tokens_json: Vec<Value> = token_spans
         .iter()
@@ -555,8 +555,8 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
     let parsed = parser.parse_program();
     let last_node_id = parser.node_counter().get();
     keep_modules(&mut parser, root.clone(), last_node_id);
-    // 構文の誤りがあっても、誤りの文を差し替えて読み直せたら（`recover_parse`）その AST で解析を続ける
-    // （open_bugs.md #68）。`parse_failure` はそのときの最初の誤り（CLI と同じ文面・位置）。
+    // 構文のエラーがあっても、エラーの文を差し替えて読み直せたら（`recover_parse`）その AST で解析を続ける
+    // （open_bugs.md #68）。`parse_failure` はそのときの最初のエラー（CLI と同じ文面・位置）。
     let mut parse_failure: Option<(String, Value)> = None;
     let stmts = match parsed {
         Ok(stmts) => stmts,
@@ -569,8 +569,8 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
             // 正規表現で読み直して波線を置いていた（`parse_program` が位置を人間向けの
             // 文章に埋めて捨てるため）。索引から取れば推測が消える。
             // ⚠ 読み込めなかった import を控えていたら、そちらを返す（open_bugs.md #72）。CLI は import の文で構文解析を止める
-            //   ので、それより後ろの構文の誤りには届かない（控えた import は必ず構文の誤りより前）。以前は控えた誤りを捨て、
-            //   後ろの構文の誤りだけを返していた（同じファイルで CLI と違う誤り）。
+            //   ので、それより後ろの構文のエラーには届かない（控えた import は必ず構文のエラーより前）。以前は控えたエラーを捨て、
+            //   後ろの構文のエラーだけを返していた（同じファイルで CLI と違うエラー）。
             let (message, pos) = match parser.editor_index().import_errors.first() {
                 Some(((line, col), message)) => (message.clone(), (*line != 0).then_some((*line, *col))),
                 None => (e, parser.editor_index().parse_error_pos),
@@ -600,10 +600,10 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
     };
 
     // ⚠⚠ **メタ関数を展開してから型検査する**（設計書 D5・タスク 5-0）。CLI と同じ AST を検査しないと、
-    //   展開で生えた宣言・装飾子が足したメンバー・置いたコードの誤りが**エディタにだけ見えず**、
+    //   展開で生えた宣言・装飾子が足したメンバー・置いたコードのエラーが**エディタにだけ見えず**、
     //   CLI と診断が食い違う（`compare_wasm_frontend` が守る不変条件）。
     //   メタ関数の構文を含まないプログラムは単相化だけ（展開の結果は同じで、展開用インタプリタを
-    //   作る分だけ無駄）。単相化もしないと、具体化した本体の誤りがエディタにだけ出ない（2-8）。
+    //   作る分だけ無駄）。単相化もしないと、具体化した本体のエラーがエディタにだけ出ない（2-8）。
     // ⚠ メタ関数が終わらない（`while True:`）と打つたびに解析が固まるので、展開中の VM は命令数に
     //   上限がある（`META_OPS_BUDGET`・CLI と同じ値）。
     // ⚠ 展開に失敗したら、CLI と同じく**型エラーは出さず** `MetaError` だけを出す（CLI は展開の失敗で
@@ -612,7 +612,7 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
     let counter = parser.node_counter();
     // ⚠ 読めなかった import（`ImportOrigin::unresolved`）があると、そのモジュールのメタ関数・`const` を
     //   使う展開は失敗する。CLI はその import で止まる（展開まで進まない）ので、展開の失敗は報告しない
-    //   （import の誤りは出している）。
+    //   （import のエラーは出している）。
     let unloaded_import = has_unloaded_import(&stmts);
     let (stmts, meta_error) = if crate::meta_expand::mentions_meta(&stmts) {
         match crate::meta_expand::expand_program(
@@ -630,22 +630,22 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
     let (errors, warnings, annotations, records) = TypeChecker::check_program_for_editor(&stmts);
 
     let mut diagnostics: Vec<Value> = Vec::with_capacity(errors.len() + warnings.len());
-    // 立ち直った解析（`parse_failure`）では型の誤りを出さない。CLI は構文の誤りで止まり型検査まで進まないので、出すと
-    // CLI に無い誤りになる。差し替えた文が束縛した名前も無い（「定義されていない」が的外れに出る）。
+    // 立ち直った解析（`parse_failure`）では型のエラーを出さない。CLI は構文のエラーで止まり型検査まで進まないので、出すと
+    // CLI に無いエラーになる。差し替えた文が束縛した名前も無い（「定義されていない」が的外れに出る）。
     let report = parse_failure.is_none();
     // 読み込めなかった import（`EditorIndex::import_errors`）。CLI はここで構文解析を止める（`ParseError`）。
     for ((line, col), message) in parser.editor_index().import_errors.iter().filter(|_| report) {
         let at = (*line != 0).then(|| Span { file: std::sync::Arc::from(filename), line: *line, col: *col });
         diagnostics.push(diag_json(&cols, at.as_ref(), SEVERITY_ERROR, strip_ansi(message), "ParseError"));
     }
-    // ⚠ このドキュメントの位置の誤りだけを出す。import 先のモジュールの中の誤り（位置がそのファイル）を
+    // ⚠ このドキュメントの位置のエラーだけを出す。import 先のモジュールの中のエラー（位置がそのファイル）を
     //   ここに出すと、このドキュメントの同じ行・列に波線が付く。
     let here = |span: Option<&Span>| span.is_none_or(|s| &*s.file == filename);
     if !report {
-        // 構文の誤りは `parseError` で返す（上の注意）。
+        // 構文のエラーは `parseError` で返す（上の注意）。
     } else if let Some(e) = &meta_error {
         if unloaded_import {
-            // 報告しない（上の注意）。型エラーも出さない（展開前の AST の誤りは当てにならない）。
+            // 報告しない（上の注意）。型エラーも出さない（展開前の AST のエラーは当てにならない）。
         } else {
         let message = strip_ansi(e);
         let at = meta_error_pos(&message).map(|(line, col)| Span {
@@ -665,13 +665,13 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
                 e.error_type_str(),
             ));
         }
-        // ⚠⚠ **import 先のモジュールの中の誤り**は、そのモジュールへたどり着く**このドキュメントの import 文**に
+        // ⚠⚠ **import 先のモジュールの中のエラー**は、そのモジュールへたどり着く**このドキュメントの import 文**に
         //    付ける（known_bugs.md の #21・CLI はモジュールのファイルの位置で全部を挙げる）。位置をそのまま使うと
         //    このドキュメントの同じ行・列に波線が付くので、import 文を指し、文面にモジュールの位置を書く。
-        //    `imported` に元の位置を持たせる（`compare_wasm_frontend` が CLI のモジュールの誤りと照らす）。
+        //    `imported` に元の位置を持たせる（`compare_wasm_frontend` が CLI のモジュールのエラーと照らす）。
         let imports = import_reach(&stmts, filename);
         for e in errors.iter().filter(|e| !here(e.span.as_ref())) {
-            let Some(span) = e.span.as_ref() else { continue }; // 位置の無い誤りは上で出している
+            let Some(span) = e.span.as_ref() else { continue }; // 位置の無いエラーは上で出している
             let at = imports.iter().find(|(_, files)| files.contains(&*span.file)).map(|(at, _)| at);
             let message = format!(
                 "in imported module {}:{}:{}: {}",
@@ -680,7 +680,7 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
                 span.col,
                 strip_ansi(&e.detail_str())
             );
-            // ⚠ たどり着く import 文が見つからない誤りも捨てない（ドキュメントの先頭に出す）。
+            // ⚠ たどり着く import 文が見つからないエラーも捨てない（ドキュメントの先頭に出す）。
             let mut d = diag_json(&cols, at, SEVERITY_ERROR, message, e.error_type_str());
             d["imported"] = json!({ "file": &*span.file, "line": span.line, "col": span.col });
             diagnostics.push(d);
@@ -810,8 +810,8 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
         None => (Value::Null, Value::Null),
     };
     json!({
-        // ⚠ 立ち直った解析も `ok: false`（構文の誤りがある）。`recovered: true` のときは宣言・型などが今のテキストの
-        //   もの（誤りの文を差し替えて読み直したもの）で、拡張は `lastGood` の代わりにそれを使う（`getAnalysis`）。
+        // ⚠ 立ち直った解析も `ok: false`（構文のエラーがある）。`recovered: true` のときは宣言・型などが今のテキストの
+        //   もの（エラーの文を差し替えて読み直したもの）で、拡張は `lastGood` の代わりにそれを使う（`getAnalysis`）。
         "ok": parse_error.is_null(),
         "recovered": !parse_error.is_null(),
         "parseError": parse_error,
@@ -829,21 +829,21 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
     .to_string()
 }
 
-/// 立ち直りで読み直す回数の上限（[`recover_parse`]）。1 回で 1 行の段階を 1 つ進めるので、誤りが少なければ数回で済む。
+/// 立ち直りで読み直す回数の上限（[`recover_parse`]）。1 回で 1 行の段階を 1 つ進めるので、エラーが少なければ数回で済む。
 const RECOVER_MAX_PASSES: usize = 48;
 
-/// 構文の誤りで止まったソースを、**誤りの文の行を差し替えて読み直す**（open_bugs.md #68 の ①）。読めたらその構文解析器と AST。
+/// 構文のエラーで止まったソースを、**エラーの文の行を差し替えて読み直す**（open_bugs.md #68 の ①）。読めたらその構文解析器と AST。
 ///
-/// 打っている途中（`let b = foo(a,`）のソースは常に構文の誤りを持つ。以前はそこで宣言・型・スコープを 1 つも返さず、拡張は
+/// 打っている途中（`let b = foo(a,`）のソースは常に構文のエラーを持つ。以前はそこで宣言・型・スコープを 1 つも返さず、拡張は
 /// 直前に通ったテキストの結果（`lastGood`）を今のテキストに重ねていたので、行を足し引きした後はインレイヒント・意味の色・
-/// ホバーが古い位置のまま別のコードに付いた（開いた時点で誤りがあれば何も出なかった）。
+/// ホバーが古い位置のまま別のコードに付いた（開いた時点でエラーがあれば何も出なかった）。
 ///
 /// 差し替えは行ごとに 2 段: ① 字下げを保ったまま `pass`（次の行の方が深く字下げしてあれば `block:`。本体を生かす）、
 /// ② 空行。どの行を進めるかは、いちばん内側の読みかけの文の先頭の行（`EditorIndex::failed_stmt`）から止まった行までのうち、
 /// まだ空行でない最初の行。⚠ 行の数と、差し替えない行の文字の位置は変えない（位置は元のテキストのまま使える）。
 /// ⚠ 閉じていない括弧（`foo(a,`）は字句解析が改行を無視するので、続く行は 1 つの文に飲み込まれる。止まった行はその先なので、
 ///   括弧を開いた文の行を差し替えれば、続く行は元の文として読める。
-/// ⚠ CLI の構文解析は変えない（誤りは最初の 1 つで止まる）。ここはエディタだけ。
+/// ⚠ CLI の構文解析は変えない（エラーは最初の 1 つで止まる）。ここはエディタだけ。
 fn recover_parse(
     source: &str,
     filename: &str,
@@ -968,8 +968,8 @@ pub(crate) fn docstring(body: &[Stmt]) -> Option<String> {
 ///
 /// # なぜ [`collect_members`] と別なのか
 ///
-/// あちらの鍵は**型名**（クラス／トレイト／列挙）で、`.` の受け手が型のときに引く。
-/// 名前空間の受け手は**束縛名**（`import[...] X as sakura` の `sakura`）で、
+/// あちらの鍵は**型名**（クラス／トレイト／列挙）で、`.` のレシーバが型のときに引く。
+/// 名前空間のレシーバは**束縛名**（`import[...] X as sakura` の `sakura`）で、
 /// 種類が違う。`Stmt::Import` を `collect_members` の match に足すと、
 /// 「型名の表」に別の意味の鍵が混ざる。
 ///
@@ -978,7 +978,7 @@ pub(crate) fn docstring(body: &[Stmt]) -> Option<String> {
 /// 型名のほうが強い主張で、`members` はもともとそのために作られた表だから。
 ///
 /// ⚠ import 先の body に入れ子で定義された**型**も登録する。`wpf.HostWindow.` の
-/// 受け手は `HostWindow`（import 先のクラス）なので、これが無いと 2 段目が引けない。
+/// レシーバは `HostWindow`（import 先のクラス）なので、これが無いと 2 段目が引けない。
 ///
 /// # 鍵（VSIX_update_plan.md 4-3）
 ///
@@ -1003,7 +1003,7 @@ fn collect_module_members(stmts: &[Stmt], out: &mut Map<String, Value>) {
                     modules.push((module, body));
                 }
             }
-            // `from X import a, b` は名前を直接束縛するので、名前空間の受け手にはならない。
+            // `from X import a, b` は名前を直接束縛するので、名前空間のレシーバにはならない。
             // ただし body に載っている型定義は `collect_members` で拾わせたい。
             Stmt::FromImport { module, body, .. } => {
                 merge_vacant(body, out);
@@ -1111,7 +1111,7 @@ fn namespace_members(body: &[Stmt]) -> Vec<Value> {
 /// import 先の型定義を、**モジュールで修飾した名前**（`pkg.util.Other`）でも引けるようにする。
 ///
 /// 型検査器は import 先で宣言された型を、そのモジュールの名前で修飾して呼ぶ（フェーズ 10 10-8・
-/// `tags.ar` の `Tag` は `tags.Tag`）。式の推論型（`exprTypes`）もこの名前で来るので、`.` の受け手の型を
+/// `tags.ar` の `Tag` は `tags.Tag`）。式の推論型（`exprTypes`）もこの名前で来るので、`.` のレシーバの型を
 /// 推論型から引くとき（`f().` / `x[0].`・VSIX_update_plan.md 5-5）にこの鍵が要る。
 fn merge_qualified(module: &[String], body: &[Stmt], out: &mut Map<String, Value>) {
     if module.is_empty() {

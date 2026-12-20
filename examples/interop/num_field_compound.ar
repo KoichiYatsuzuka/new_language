@@ -5,9 +5,9 @@
 #   2. cargo run --release -- examples/interop/num_field_compound.ar
 #
 # raw レイアウトでないクラスの `self.hits += v` は、フィールドの値のポインタを 1 回で取って書く。確かめること:
-#   - `int` / `float` のフィールドの `+=` `-=` `*=` `/=`（`float` のフィールドへ `int` を足す）・受け手がローカル
+#   - `int` / `float` のフィールドの `+=` `-=` `*=` `/=`（`float` のフィールドへ `int` を足す）・レシーバがローカル
 #   - 右辺は先に評価する（右辺が同じフィールドを書き換えたら、その後の値に足す）
-#   - 未初期化のフィールドは今までどおりの誤り・private のフィールド・raw レイアウトのクラスは今までの道
+#   - 未初期化のフィールドは今までどおりのエラー・private のフィールド・raw レイアウトのクラスは従来の経路
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 
 import test_modules.num_field_compound_module as m
@@ -17,7 +17,7 @@ fn check(let label: str, let got: float, let want: float) -> None:
         raise ValueError(label + ": expected " + str(want) + ", got " + str(got))
     print(label + " OK")
 
-# 3 周する（関数の中のループと合わせて、2 周目からは IC のセルが埋まっている）
+# 3 回する（関数の中のループと合わせて、2 回目からは IC のセルが埋まっている）
 for r in range(3):
     print("round " + str(r))
     mut c = m.Counter("c", 0, 1.0)

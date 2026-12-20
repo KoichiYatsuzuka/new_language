@@ -58,7 +58,7 @@ Arrow に構文の無い Python の操作は、変換器が `__py_` で始まる
 | `__py_object_setattr(o, k, v)` | `object.__setattr__(o, k, v)` / 基底が `object` の `super().__setattr__(k, v)` | `attr_assign_without_hook` | #10 |
 | `__py_object_delattr(o, k)` | `object.__delattr__(o, k)` / 同 `super()` | `del_attr_val(.., hook: false)` | #10 |
 | `__py_object_getattribute(o, k)` | `object.__getattribute__(o, k)` / 同 `super()` | `get_attr_without_hook` | #11 |
-| `__py_super(基底, 受け手, "m", ..)` | `super().m(..)` / `super(C, x).m(..)`（基底が Python のクラス） | `Interpreter::py_super_call` | #6 |
+| `__py_super(基底, レシーバ, "m", ..)` | `super().m(..)` / `super(C, x).m(..)`（基底が Python のクラス） | `Interpreter::py_super_call` | #6 |
 
 - 登録は 3 つの表（`eval/builtins.rs` の `BUILTIN_VALUE_NAMES`・`vm/compiler/diag.rs` の `VM_BUILTIN_NAMES`・
   `type_check/names.rs` の `RUNTIME_BUILTIN_NAMES`）。キーワード引数・`*args` / `**kwargs` を渡すもの（`__py_super`）は
@@ -104,16 +104,16 @@ Python の振る舞いを Arrow のクラスへ広げないために、3 つの�
 
 ### 2.4 Arrow のクラスでは定義できない上書き
 
-`fn __setattr__` / `fn __delattr__` / `fn __getattr__` / `fn __getattribute__` は Arrow のクラス・trait ではパースの誤り
+`fn __setattr__` / `fn __delattr__` / `fn __getattr__` / `fn __getattribute__` は Arrow のクラス・trait ではパースのエラー
 （`parser/classes.rs` の `reject_attr_hook`・`fn` の位置を指す）。Arrow のメンバーはクラスの本体で決まる。変換器が作る
 Python のクラスはこのパーサを通らない。⚠ `__getattribute__` は以前、Arrow のクラスに書くとただのメソッドだった。
 
-### 2.5 実行時の誤りに値を添える控え（#9）
+### 2.5 実行時のエラーに値を添える控え（#9）
 
-実行時の誤りは文字列（`"KeyError: 'zz'"`）で運ばれ、例外のインスタンスになるのは捕まえる所・関数の境界
+実行時のエラーは文字列（`"KeyError: 'zz'"`）で運ばれ、例外のインスタンスになるのは捕まえる所・関数の境界
 （`make_internal_raised_error`）。そこではキーの値が分からないので、送出の場が `Interpreter::error_args` に
 「文言と引数」を控え（`error_with_args` / `key_error` / `key_error_text` / `os_error`）、例外にするとき**文言が完全に
-一致すれば**その引数を使う。誤りは文字列のままなので、位置・トレースバックは変わらない。
+一致すれば**その引数を使う。エラーは文字列のままなので、位置・トレースバックは変わらない。
 
 ---
 
@@ -122,7 +122,7 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
 ### #1 参照の共有（`742b9cb4`）
 
 - **直す前**: Arrow は値を格納するたびに写す（`let` の値を共有先から書き換えさせないため）ので、Python のコードの
-  別名からの書き換え・登録した物の書き換え・親子の参照が見えなかった。`__eq__` の無いクラスの `==` は中身で比べた
+  別名からの書き換え・登録したオブジェクトの書き換え・親子の参照が見えなかった。`__eq__` の無いクラスの `==` は中身で比べた
   （`P(1) == P(1)` が真・CPython は偽）。実測 12 項目のうち 9 項目が CPython と違った
 - **決定**: A 案 — Python のコードの中では写さない。Python のクラスの既定の `==` / `hash` は同一性。Arrow のソースは
   今のまま写す
@@ -140,7 +140,7 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
 
 ### #2 / #3 `del`（`8fd23ef4`）
 
-- **直す前**: 変換器が `del o.a` / `del d[k]` を変換の誤りにしていた（`del x` は警告して無視）。pandas（tests を除く）で
+- **直す前**: 変換器が `del o.a` / `del d[k]` を変換のエラーにしていた（`del x` は警告して無視）。pandas（tests を除く）で
   名前 16・添字 27・属性 3 か所（`Series._reset_cacher` の `del self._cacher` と `hasattr` の組など）
 - **決定**: 属性の `del` はフィールドを未代入に戻す。名前の `del x` は今までどおり読み飛ばす。コレクションの削除は実装する
 - **実装**:
@@ -153,9 +153,9 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
   - `eval_delitem`（`subscript.rs`）: 辞書（無ければ `KeyError`）・リスト（負の添字・スライス・負のステップ・範囲の外は
     `IndexError: list assignment index out of range`）・`__delitem__`。タプル・文字列・集合などは CPython と同じ `TypeError`
 - **残した差**: 不変（`let` / `freeze`）のインスタンスの属性は消せない（`TypeError`）。クラス・モジュールの属性
-  （`del C.x` / `del m.x`）は消せない（CPython は消せる）。クラスの本体の `del` は変換の誤り
+  （`del C.x` / `del m.x`）は消せない（CPython は消せる）。クラスの本体の `del` は変換のエラー
 - **確かめ**: 単体テスト `python_del_becomes_delattr_and_delitem_calls` / `test_py_delattr_resets_field_in_both_layouts`。
-  変換の誤りの例だった `py_del_subscript_error.py` を消し、`py_stmt_errors_error.ar` の ⑦ を「変換するようにした」に直した
+  変換のエラーの例だった `py_del_subscript_error.py` を消し、`py_stmt_errors_error.ar` の ⑦ を「変換するようにした」に直した
 
 ### #4 `%` の書式（`16c931eb`）
 
@@ -172,30 +172,30 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
 - **決定**: A 案 — Python のクラスだけインスタンス経由を許す。Arrow のコードから Python のインスタンス経由で呼ぶ形も許す
 - **実装**: `call_instance_method_evaled` がクラス経由の呼び出し（`eval_class_method`）へ回す（静的メソッドは `self` を
   渡さず、クラスメソッドは `cls = type(self)`）。値として読む形は、静的メソッドなら束縛しない関数、クラスメソッドなら
-  新しい `BoundTarget::ClassMethod`（受け手はクラス）。型検査は `python_class_names` のクラスに `StaticMethodOnInstance`
+  新しい `BoundTarget::ClassMethod`（レシーバはクラス）。型検査は `python_class_names` のクラスに `StaticMethodOnInstance`
   を出さない
 - **確かめ**: メソッドの中・外からのインスタンス経由・派生クラスの `cls`・値として読む形・関数の形の `staticmethod(f)`・
-  読んだ値の同一性（`q.double is q.double`・`q.make == q.make`）が CPython と同じ。Arrow のクラスは静的な誤りのまま
+  読んだ値の同一性（`q.double is q.double`・`q.make == q.make`）が CPython と同じ。Arrow のクラスは静的なエラーのまま
 
 ### #6 `super()`（`9aca9472` 調査・`2e07586b`）
 
 - **直す前**（調査で測った 8 形）: CPython と同じなのは「インスタンスメソッドから基底のインスタンスメソッド」だけ。
   クラスメソッドの中の `super()` は `NameError: 'self' is not defined`、`super(Sub, cls).kind()` と「インスタンスメソッド
-  から基底のクラスメソッド」は `TypeError: function takes 1 positional argument(s), got too many`。原因は ① 変換器が受け手を
-  `self` と決め打ちしていた ② 書き換え先の `Base.m(受け手, ..)` は、`m` がクラスメソッドなら `cls` に `Base` が足されて
-  受け手が余分な引数になる（利用者が書いた `Base.m(x)` と区別できない）。pandas はクラスメソッドの中の `super()` が 11 か所
+  から基底のクラスメソッド」は `TypeError: function takes 1 positional argument(s), got too many`。原因は ① 変換器がレシーバを
+  `self` と決め打ちしていた ② 書き換え先の `Base.m(レシーバ, ..)` は、`m` がクラスメソッドなら `cls` に `Base` が足されて
+  レシーバが余分な引数になる（利用者が書いた `Base.m(x)` と区別できない）。pandas はクラスメソッドの中の `super()` が 11 か所
 - **決定**: Python 専用の `super()` の組み込みを足し、`super()` の書き換えをすべてそれにする
-- **実装**: 変換器が `__py_super(第 1 基底, 受け手, "m", ..)` にし、引数なしの `super()` の受け手を今の関数の最初の仮引数に
+- **実装**: 変換器が `__py_super(第 1 基底, レシーバ, "m", ..)` にし、引数なしの `super()` のレシーバを今の関数の最初の仮引数に
   する（`supers.rs` の `SuperReceiverGuard`。メソッドと入れ子の関数の本体で積む）。`py_super_call`（`class_methods.rs`）:
-  クラスメソッドは `cls` に受け手（インスタンスならそのクラス）を渡して**基底の関数そのもの**を呼ぶ（名前で引き直すと
-  派生のメソッドへ戻って回り続ける）、静的メソッドは受け手を渡さない、受け手がクラスでインスタンスメソッドなら `self` を
-  渡さない、ほかは以前の `Base.m(受け手, ..)`（`eval_class_method`・例外の `__init__`・`object` のメソッドへの落ち先）
-- **残した差**: 静的メソッド・仮引数の無い関数の中の `super()` は変換の誤り（CPython も実行時の誤り）。探すのは第 1 基底と
+  クラスメソッドは `cls` にレシーバ（インスタンスならそのクラス）を渡して**基底の関数そのもの**を呼ぶ（名前で引き直すと
+  派生のメソッドへ戻って回り続ける）、静的メソッドはレシーバを渡さない、レシーバがクラスでインスタンスメソッドなら `self` を
+  渡さない、ほかは以前の `Base.m(レシーバ, ..)`（`eval_class_method`・例外の `__init__`・`object` のメソッドへの落ち先）
+- **残した差**: 静的メソッド・仮引数の無い関数の中の `super()` は変換のエラー（CPython も実行時のエラー）。探すのは第 1 基底と
   その祖先だけ（多重継承の 2 つ目以降は見ない・以前と同じ）
 - **確かめ**: 8 形とキーワード・`*args` / `**kwargs` が CPython と同じ。既存の `super()` の例題の出力は変わらなかった
   （バイトコードは `CALL_BUILTIN __py_super` に変わった）。単体テスト `python_super_becomes_py_super_with_the_first_param`
 
-### #9 実行時の誤りの `args`（`1122903a`・`d069c252`）
+### #9 実行時のエラーの `args`（`1122903a`・`d069c252`）
 
 - **直す前**: `d["zz"]` の `KeyError` の `repr(e)` が `KeyError("'zz'")`・`e.args` が `("'zz'",)`（CPython は `KeyError('zz')` /
   `('zz',)`）。`open` の失敗は `cannot open 'p': <OS の文言>` で、`errno` / `strerror` / `filename` が無かった
@@ -204,7 +204,7 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
   - `KeyError`: 7 か所（`d[k]`・`del d[k]`・`d.pop(k)`・`s.remove(x)`・`"{k}".format()`・空の `d.popitem()` / `s.pop()`）が
     `key_error` / `key_error_text` で控える。`"{k}".format()` の文言もキーの `repr` にした
   - `OSError` の系統（別名・派生・Python の派生クラス）に `errno` / `strerror` / `filename` / `filename2` のスロットを足した（既定
-    `None`・書き換えられる・`OS_ERROR_FIELDS`。⚠ スロットの並びは `make_error_class` と、Python のクラスが継承するときの
+    `None`・書き換えられる・`OS_ERROR_FIELDS`。⚠ スロットのレイアウトは `make_error_class` と、Python のクラスが継承するときの
     `py_class_field_order` の 2 か所で揃える）。`exc_set_args` が `OSError(errno, strerror[, filename[, winerror[,
     filename2]]])` を CPython の `oserror_init` と同じに読む（`filename` が `None` でなければ `args` は最初の 2 つ・
     `str(e)` は `[Errno 2] x: 'f'`）
@@ -213,8 +213,8 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
   - `OSError(2, "..")` は errno に対応する派生を作る（`instantiate_evaled` の `os_error_subclass_for`・表は
     `built_in_types::os_error_subclass_of`。OS ごとに違う番号は分けた。Windows の CPython 3.12 で全番号を作って確かめた）
   - 型検査: `errno: int | None` / `strerror: str | None` / `filename` / `filename2: Any`
-- **残した差**: 控えが残る（Rust の中で誤りを捨てた）と、同じ文言の次の誤りが拾う（＝同じ `repr` のキーだけ）。async の
-  タスクのスレッドを越える誤りは文言の `args` のまま。4 つ目の `winerror` は持たない（`None` 以外は `TypeError`）。作った後で
+- **残した差**: 控えが残る（Rust の中でエラーを捨てた）と、同じ文言の次のエラーが拾う（＝同じ `repr` のキーだけ）。async の
+  タスクのスレッドを越えるエラーは文言の `args` のまま。4 つ目の `winerror` は持たない（`None` 以外は `TypeError`）。作った後で
   `e.errno` を書き換えても `str(e)` は変わらない（CPython は変わる）。Windows の CPython の 5 つの形の `[WinError None]` は
   真似しない。`open` の 5 種類の外の失敗は `IOError` で errno は OS の番号
 - **確かめ**: `KeyError` 13 項目・`OSError` の `open` 3 種類・作り方 12 通り・Python の派生クラスが CPython と同じ。既存の
@@ -224,7 +224,7 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
 ### #10 `__setattr__` / `__delattr__`（`c5a31eaa`）
 
 - **直す前**: Python のクラスの `__setattr__` が黙って呼ばれず、`__init__` の `self.x = 1` がそのままフィールドへ入った。
-  `object.__setattr__(self, k, v)` は実行時の誤り。pandas は `NDFrame.__setattr__` など 4 か所で定義し、
+  `object.__setattr__(self, k, v)` は実行時のエラー。pandas は `NDFrame.__setattr__` など 4 か所で定義し、
   `object.__setattr__` を約 30 か所で呼ぶ
 - **決定**: Python の読み込みでだけ使える属性の操作の方法にする（`__delattr__` も同じ規則）
 - **実装**: 2.3 の「代入」「消す」。`object.__setattr__` / `super().__setattr__` は `__py_object_setattr`。基底が Python の
@@ -237,11 +237,11 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
 
 ### #11 `__getattr__`（`97820e01`）
 
-- **直す前**: `__getattr__` が黙って呼ばれず、`getattr(d, "zz", "default")` が既定値・`hasattr` が偽を、誤りを出さずに返した。
+- **直す前**: `__getattr__` が黙って呼ばれず、`getattr(d, "zz", "default")` が既定値・`hasattr` が偽を、エラーを出さずに返した。
   pandas は 13 か所で定義（`NDFrame.__getattr__` は `df.col`）
 - **実装**: 2.3 の「読み」の 2 段目。無い名前のメソッドの呼び出し `o.k(..)` は `__getattr__` で読んで呼ぶ。型検査は
   `getattr_hook_type`（`__getattr__` の戻り値の注釈・無ければ `Any`）で宣言していない名前を通す
-- **ついでに直した**: `getattr` の既定値・`hasattr` は誤りの文言の頭しか見ておらず、Python の `raise` で送出した
+- **ついでに直した**: `getattr` の既定値・`hasattr` はエラーの文言の頭しか見ておらず、Python の `raise` で送出した
   `AttributeError`（property の getter・`__getattr__` が投げたもの）を受け止めなかった。`is_attribute_error`（文言と、
   `current_exception` の例外の両方を見る）に揃えた
 
@@ -258,8 +258,8 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
 
 ## §4 発見ログ
 
-- **実行時の誤りは文字列で運ばれる**。値（`KeyError` のキー・`OSError` の errno）を例外に載せるには、送出の場で控える
-  しかなかった（#9）。送出の場で例外のインスタンスを作る形（`mustbe_check` と同じ）は、文字列の誤りに付く「失敗した文の
+- **実行時のエラーは文字列で運ばれる**。値（`KeyError` のキー・`OSError` の errno）を例外に載せるには、送出の場で控える
+  しかなかった（#9）。送出の場で例外のインスタンスを作る形（`mustbe_check` と同じ）は、文字列のエラーに付く「失敗した文の
   位置」（`note_error_site`）が付かなくなり、トレースバックが変わるので採らなかった
 - **Python の `raise` は文言にならない**。送出した例外は `RAISE_SENTINEL` と `current_exception` で運ばれるので、
   `e.starts_with("AttributeError")` のような判定は受け止めない（#11 で `getattr` / `hasattr` の既存の取りこぼしが見つかった）。
@@ -271,7 +271,7 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
   見分けられなかった（#6）。Python の意味を持つ書き換えは専用の内部の組み込みにする（2.1）
 - **組み込みのクラスを Arrow で書くと、Python の上書きを通ってしまうことがある**。`cached_property` が `setattr` で値を
   入れていたので、`__setattr__` を上書きしたクラスでは上書きが呼ばれた（#10 で `__py_object_setattr` に）
-- **組み込みの例外のスロットの並びは 2 か所にある**（`make_error_class` と、Python のクラスが継承するときの
+- **組み込みの例外のスロットのレイアウトは 2 か所にある**（`make_error_class` と、Python のクラスが継承するときの
   `py_class_field_order`）。片方だけ足すと、Python の派生クラスで `e.errno` が `AttributeError` になった（#9 の例題で発見）
 - **例題の名前がぶつかる**。`py_getattr` は `getattr()` の例題として既にあった（#11 は `py_getattr_hook` にした）。作る前に
   同じ名前を探す
@@ -281,5 +281,5 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
   - C++ の中継 DLL のビルドが一時的に失敗する（`LNK1104`・一時ファイルが開けない）。そのとき C++ / Rust の例題の出力が
     A/B で違い、`compare_python_impl` が `cpp_raw_pointers` の既知の差を「もう同じ」と言う（Arrow 側も失敗して
     `impl_python` と同じ空の出力になった）。走らせ直すと元に戻る
-  - PowerShell で 2 つの exe の出力を `2>&1 | Out-String` で比べると、誤りの表示に呼び出した命令の文字列が入るので
+  - PowerShell で 2 つの exe の出力を `2>&1 | Out-String` で比べると、エラーの表示に呼び出した命令の文字列が入るので
     必ず違う。`cmd /c` でファイルへ書いて比べる

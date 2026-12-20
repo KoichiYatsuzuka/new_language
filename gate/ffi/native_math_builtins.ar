@@ -5,8 +5,8 @@
 #   2. cargo run --release -- gate/ffi/native_math_builtins.ar
 #
 # - 引数が int / float と分かる呼び出しは intrinsic（sqrt / fabs / exp / log …）か libm（cbrt）へ直接落ちる
-# - 定義域の誤り（sqrt の負数・log の 0 以下）と溢れ（exp）は、typed 変種でもハンドルの道でもインタープリタと同じ例外
-# - 型が分からない引数・底つきの 2 引数形は今までの道
+# - 定義域のエラー（sqrt の負数・log の 0 以下）と溢れ（exp）は、typed 変種でもハンドルの経路でもインタープリタと同じ例外
+# - 型が分からない引数・底つきの 2 引数形は従来の経路
 from ..lib.check import emit, check_output
 
 import test_modules.native_math_module as m
@@ -35,12 +35,12 @@ let inf: float = 1e300 * 1e300
 let nan: float = inf - inf
 check("inf / nan pass through", m.sq(inf) == inf and m.ex(inf) == inf and m.lg(inf) == inf and m.sq(nan) != m.sq(nan) and m.lg(nan) != m.lg(nan) and m.ex(nan) != m.ex(nan))
 
-# ハンドルの道（リストの要素を回す）・型が分からない引数・底つき
+# ハンドルの経路（リストの要素を回す）・型が分からない引数・底つき
 check("list of floats", m.root_sum([1.0, 4.0, 9.0]) == 6.0 and m.log_sum([1.0, 1.0]) == 0.0)
 check("untyped argument", m.untyped(16) == 4.0 and m.untyped(2.25) == 1.5)
 check("based forms", m.based(8.0) == log(8.0, 2) + exp(8.0, 2) + log(8.0, 10))
 
-# ── 誤り（typed 変種・ハンドルの道・型が分からない引数で同じ例外） ──
+# ── エラー（typed 変種・ハンドルの経路・型が分からない引数で同じ例外） ──
 mut got: list[str] = []
 try:
     m.sq(-1.0)

@@ -1,6 +1,6 @@
 # module_types.ar — モジュールの型はモジュール名の名前空間で区別される（フェーズ10 10-8）
 #
-# 対になる誤りの例: module_types_error.ar
+# 対になるエラーの例: module_types_error.ar
 #
 # `namespace_modules/tags.ar` の `Tag` は `namespace_modules.tags.Tag` という型。メインや別のモジュールに
 # 同名の `Tag` があっても混ざらない（同じモジュールを 2 回 import しない限り衝突しない）。

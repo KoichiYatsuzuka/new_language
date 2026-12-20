@@ -22,7 +22,7 @@ fn fill(let k: int) -> Bag:
     b.t = (b.n, "t")
     return b
 
-# スロットの種類を周ごとに入れ替える（前の値を捨てる道を全部通る）
+# スロットの種類を反復ごとに入れ替える（前の値を捨てる経路を全部通る）
 fn swap_kinds(mut b: Bag, let rounds: int) -> int:
     mut hits = 0
     for i in range(rounds):

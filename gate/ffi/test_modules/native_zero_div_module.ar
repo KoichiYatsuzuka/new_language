@@ -4,7 +4,7 @@ class Box:
     mut n: int
     mut f: float
 
-# ボックスを受けるので typed 変種にならない道
+# ボックスを受けるので typed 変種にならない経路
 fn box_idiv(mut b: Box, let a: int) -> int:
     return a // b.n
 
@@ -39,7 +39,7 @@ fn ffloor(let a: float, let b: float) -> float:
 fn fmod(let a: float, let b: float) -> float:
     return a % b
 
-# 誤りの後の文は走らない（直接呼んだ側もすぐ戻る）
+# エラーの後の文は走らない（直接呼んだ側もすぐ戻る）
 fn inner(mut b: Box, let a: int) -> int:
     let q = a // b.n
     b.n = 100

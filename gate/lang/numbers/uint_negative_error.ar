@@ -1,4 +1,4 @@
-# uint_negative_error.ar — `uint` を負の定数で初期化するのは静的な誤り `NegativeUInt`（open_bugs.md の #62）
+# uint_negative_error.ar — `uint` を負の定数で初期化するのは静的なエラー `NegativeUInt`（open_bugs.md の #62）
 #
 # 対になる正常系: uint_negative.ar
 #

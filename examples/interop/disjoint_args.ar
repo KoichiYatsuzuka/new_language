@@ -1,10 +1,10 @@
 # disjoint_args.ar — 書き換える関数へ、重ならない値を `let` 仮引数で渡す（copy_alloc_speed_plan.md 4-6）
 #
-# `self.pos.mix(self.vel)` のように、受け手と引数が**同じ変数の別のフィールド**なら、呼ばれた関数が受け手を
+# `self.pos.mix(self.vel)` のように、レシーバと引数が**同じ変数の別のフィールド**なら、呼ばれた関数がレシーバを
 # 書き換えても引数の値は変わらないので、コンパイル済みコードは引数を複製しない。次のものは複製する:
-#   - 受け手と引数が同じ値（`v.mix(v)`）
-#   - 引数が受け手の中身（`b.absorb(b.pos)`）
-#   - 別の変数どうし（同じ物を指しうる）
+#   - レシーバと引数が同じ値（`v.mix(v)`）
+#   - 引数がレシーバの中身（`b.absorb(b.pos)`）
+#   - 別の変数どうし（同じオブジェクトを指しうる）
 # 同じ関数を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/disjoint_args_module.ar
 #   2. cargo run --release -- examples/interop/disjoint_args.ar

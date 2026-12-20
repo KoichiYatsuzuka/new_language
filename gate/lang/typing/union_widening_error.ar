@@ -3,7 +3,7 @@
 # `Union[int, str]` の値は `str` かもしれないので `Option[int]` へは渡せない。先に `mustbe int` で取り出す。
 # ⚠ 各行がそれぞれ 1 つの静的エラーになる（型検査は最後まで走って全部報告する）。
 # 対になる正例: union_widening.ar
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/union_widening_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/union_widening_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn take(let x: Option[int]) -> int:

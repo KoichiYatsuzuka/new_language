@@ -1,6 +1,6 @@
 // value/sh_rc.rs — 不変の値を指す、共有中のフラグを持てる参照 `ShRc<T>`（object_memory_plan.md 2-10・D-1・D-2）。
 //
-// タプル・`frozenset`・`bytes`・スライスは作った後に中身を変えないので、借用のフラグは要らず、参照の数だけを持つ。以前は `Rc` で
+// タプル・`frozenset`・`bytes`・スライスは作った後に中身を変えないので、借用のフラグは要らず、参照カウントだけを持つ。以前は `Rc` で
 // 数えていたため共有中のフラグ（D-2）を立てられず、非同期タスクと `mut` の値を共有すると、要素のタプルなどを 2 つのスレッドが同時に
 // 増減して数が壊れた（2-7 の行の「残り」）。⇒ `list` / `dict`（`coll_ref.rs`）と同じブロックにし、管理用の 8 バイトで数える:
 //
@@ -11,8 +11,8 @@
 // ```
 //
 // ⚠ 弱い参照は無い（D-3）。`Rc` と同じ 8 バイトで、ブロックの頭も `Rc` と同じ 16 バイト。
-// ⚠ 参照の数の増減は、共有中の bit が立っていなければ原子的でない命令（`Rc` と同じ）。⇒ `Send` / `Sync` でない。
-// ⚠ 中身を書き換える道は無い（`get_mut` は参照の数が 1 で共有中でないときだけ）。
+// ⚠ 参照カウントの増減は、共有中の bit が立っていなければ原子的でない命令（`Rc` と同じ）。⇒ `Send` / `Sync` でない。
+// ⚠ 中身を書き換える経路は無い（`get_mut` は参照カウントが 1 で共有中でないときだけ）。
 
 use std::marker::PhantomData;
 use std::ptr::NonNull;
@@ -20,7 +20,7 @@ use std::ptr::NonNull;
 use super::class_ptr::ClassPtr;
 use super::inst_ref::mgmt;
 
-/// ブロックの並び。⚠ この型への参照は作らない（バイト 0〜7 を覆う参照が、ほかのスレッドの原子的な書き込みと重なる）。
+/// ブロックの配列。⚠ この型への参照は作らない（バイト 0〜7 を覆う参照が、ほかのスレッドの原子的な書き込みと重なる）。
 #[repr(C)]
 struct ShBlock<T> {
     /// バイト 0〜7: 管理用の 8 バイト（D-1）
@@ -38,7 +38,7 @@ pub trait ShKind {
     /// 中の値すべてに共有中のフラグを立てる（`super::share_mark`）。フラグを新しく立てたときに 1 回だけ呼ぶ。
     fn mark_contents(&self);
     /// 共有中の値の最後の参照を捨てるとき、中身を捨てずに残すか（2-10 の ⅳ）。中身がフラグを持てない参照（ほかの所と共有する
-    /// AST の `Rc` など）を持つ型だけ真にする（ほかのスレッドで捨てると、その参照の数が競合する）。
+    /// AST の `Rc` など）を持つ型だけ真にする（ほかのスレッドで捨てると、その参照カウントが競合する）。
     const KEEP_WHEN_SHARED: bool = false;
 }
 
@@ -48,9 +48,9 @@ pub trait ShKind {
 /// - `block`（`NonNull<ShBlock<T>>`・private）: ブロック（バイト 0〜7 が管理用の 8 バイト）のポインタ
 ///
 /// 関数:
-/// - [`Self::new`]: 参照の数 1 の参照を作る　`clone`（`Clone`）: 参照を 1 つ増やす（中身は写さない）
+/// - [`Self::new`]: 参照カウント 1 の参照を作る　`clone`（`Clone`）: 参照を 1 つ増やす（中身は写さない）
 /// - `Deref`: 中身を読む　[`Self::get_mut`]: ほかに持ち主がいないときだけ中身を書く
-/// - [`Self::ptr_eq`] / [`Self::addr`]: 同一性　[`Self::strong_count`]: 参照の数
+/// - [`Self::ptr_eq`] / [`Self::addr`]: 同一性　[`Self::strong_count`]: 参照カウント
 /// - [`Self::mark_shared`] / [`Self::is_shared`]: 共有中のフラグ（D-2）
 ///
 /// 例:
@@ -65,7 +65,7 @@ pub struct ShRc<T: ShKind> {
 }
 
 impl<T: ShKind> ShRc<T> {
-    /// 作った中身 `data` から、参照の数 1 の参照を作る（ブロックを 1 回で確保する）。
+    /// 作った中身 `data` から、参照カウント 1 の参照を作る（ブロックを 1 回で確保する）。
     #[inline]
     pub fn new(data: T) -> Self {
         let block = Box::new(ShBlock { word: 1, desc: T::desc().addr(), data });
@@ -103,7 +103,7 @@ impl<T: ShKind> ShRc<T> {
         mgmt::load(self.word_ptr()) & mgmt::SHARED != 0
     }
 
-    /// ほかに持ち主がいない（参照の数 1・共有中でない）なら中身への `&mut`（`Rc::get_mut` と同じ）。
+    /// ほかに持ち主がいない（参照カウント 1・共有中でない）なら中身への `&mut`（`Rc::get_mut` と同じ）。
     ///
     /// 例: `if let Some(t) = ShRc::get_mut(&mut rc) { t.values.push(v) }`
     #[inline]
@@ -128,14 +128,14 @@ impl<T: ShKind> ShRc<T> {
         self.block.as_ptr() as usize
     }
 
-    /// 参照の数。
+    /// 参照カウント。
     #[inline]
     #[allow(dead_code)]
     pub fn strong_count(this: &Self) -> usize {
         (mgmt::load(this.word_ptr()) & mgmt::COUNT) as usize
     }
 
-    /// 最後の参照を捨てるときの、中身を捨てて確保を返す道。
+    /// 最後の参照を捨てるときの、中身を捨てて確保を返す経路。
     ///
     /// # Safety
     /// `self` が最後の参照であること。

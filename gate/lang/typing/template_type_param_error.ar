@@ -8,7 +8,7 @@
 # Section 1 — StaticTypeError: テンプレートクラスの中の**具体型**フィールド
 #   Expected error (StaticTypeError):
 #     field 'count' of class 'Mixed' is declared 'int' but got 'str'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/template_type_param_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/template_type_param_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Mixed[T]:
@@ -38,7 +38,7 @@ class Labeled[T]:
 
 # ⚠⚠ ここから下は**具体化した本体**の検査（2026-09-26・メタ関数の設計書 2-8 段階 2）。
 #   展開器が `Cell[str]` などを普通のクラス・関数として置き、型検査はそれを具体型で検査する。
-#   テンプレートの本体（型変数のまま）では通る書き方でも、**具体化すると型が合わない**なら誤り。
+#   テンプレートの本体（型変数のまま）では通る書き方でも、**具体化すると型が合わない**ならエラー。
 
 # Section 3 — StaticTypeError: 具体化すると `str` のフィールドに `int` を入れている
 #   Expected error (StaticTypeError):
@@ -48,7 +48,7 @@ class Cell[T]:
     mut v: T
 
     fn reset(mut self) -> None:
-        self.v = 0          # Cell[int] なら正しいが、Cell[str] では誤り   # expect: static FieldTypeMismatch
+        self.v = 0          # Cell[int] なら正しいが、Cell[str] ではエラー   # expect: static FieldTypeMismatch
 
 let ci = Cell[int](1)
 let cs = Cell[str]("x")

@@ -528,7 +528,7 @@ for i in range(3):
             block_return j
         n += 1
 ";
-    assert_int(run_get(src, "n"), 6); // 外ループ 3 周 × 内ループ 2 回
+    assert_int(run_get(src, "n"), 6); // 外ループ 3 反復 × 内ループ 2 回
 }
 
 /// `block:` **文**の中の `break` も外側ループへ届く（#34）。
@@ -1200,7 +1200,7 @@ fn test_format_spec_entry_points_agree() {
     assert_eq!(s("e"), "1.234568e+04 0.0001");
 }
 
-/// 書式の誤りは CPython と同じ文言、f-string の読めない変換・式は構文の誤り（以前は黙って捨てていた・タスク 3-4）。
+/// 書式のエラーは CPython と同じ文言、f-string の読めない変換・式は構文のエラー（以前は黙って捨てていた・タスク 3-4）。
 #[test]
 fn test_format_spec_errors() {
     assert!(run_err_msg("let s = format(1, \".2\")\n").contains("Precision not allowed in integer format specifier"));

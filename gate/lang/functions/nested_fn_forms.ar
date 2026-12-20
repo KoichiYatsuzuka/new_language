@@ -43,7 +43,7 @@ fn fact(let n: int) -> int:
         return m * go(m - 1)
     return go(n)
 
-# ループの中の定義（周ごとに違う値を捕まえる）・if の中の定義
+# ループの中の定義（反復ごとに違う値を捕まえる）・if の中の定義
 fn per_round(let n: int) -> list[float]:
     mut out: list[float] = []
     for i in range(n):

@@ -367,7 +367,7 @@ pub(crate) fn strip_parameter_macros(s: &str) -> String {
                 //   （ffi_value_exchange_plan.md 7-29）。以前は `void (* cb )` をマクロの呼び出しとして消し、残った `( void )`
                 //   が型として読めずに関数ごと黙って捨てていた（DxLib の callback を取る 7 関数）。残せば `typedef_contains_fn_ptr`
                 //   が関数ポインタの引数と見分け、型スタブで「callback は未対応」の理由つきの静的エラーになる。
-                //   宣言子のあとには必ず引数の並び `(` か配列の `[` が続く（SAL の `_Out_writes_to_(*pcch, ..) LPWSTR p` は続かない）
+                //   宣言子のあとには必ず引数の配列 `(` か配列の `[` が続く（SAL の `_Out_writes_to_(*pcch, ..) LPWSTR p` は続かない）
                 if is_declarator_group(&group) && matches!(chars.peek(), Some('(') | Some('[')) {
                     result.push_str(&ident);
                     result.push_str(&spaces);
@@ -417,7 +417,7 @@ pub(crate) fn split_type_and_name(s: &str) -> Result<(String, String), String> {
     Ok((type_str, name.to_string()))
 }
 
-/// 整数の型名（`unsigned` / `signed` を除いた語の並び）を、幅と符号つきの `CType::Int` にする（1-6）。
+/// 整数の型名（`unsigned` / `signed` を除いた語の配列）を、幅と符号つきの `CType::Int` にする（1-6）。
 /// 整数でなければ `None`。`sign_kw` は `unsigned` / `signed` が書かれていたか、`unsigned` はそれが `unsigned` か。
 ///
 /// ⚠ 以前は `char` / `short` / `int` / `intN_t` を符号付き 4 バイトに、`long` / `long long` / `size_t` を 8 バイトに

@@ -8,7 +8,7 @@
 #
 # ⚠ これらの束縛点は以前**不適合が素通り**していた（`type_matches` が protocol 期待型に
 #   対して任意のクラスを通す作りで、適合検査が呼ばれていなかった）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/protocol_sites_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/protocol_sites_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 protocol Drawable:

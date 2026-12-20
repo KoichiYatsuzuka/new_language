@@ -12,7 +12,7 @@ impl Interpreter {
     /// 格納する値（フィールド・辞書・`append`・`xs[i] = v`・集合の `add`・`mut` の宣言。クロージャの取り込みは [`Self::capture_copy`]）。
     ///
     /// Arrow のコードは写す（L4・`let` の値を共有先から書き換えさせない）。⚠ Python のコードは CPython が実行する
-    /// （そこでは参照を共有する）。CPython の物（`Value::PyObject`）は写しても同じ物を指す（`deep_copy_value`）。
+    /// （そこでは参照を共有する）。CPython のオブジェクト（`Value::PyObject`）は写しても同じオブジェクトを指す（`deep_copy_value`）。
     ///
     /// 誰とも共有していない値（[`Self::is_unshared`]・作りたての `Vec3(...)` など）は写さずにそのまま格納する
     /// （copy_alloc_speed_plan.md 2-1）。元を指す者がいないので、写しても違いは観測できない（`deep_copy_value` は
@@ -36,7 +36,7 @@ impl Interpreter {
         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &val, unshared);
         if unshared {
             // 誰とも共有していない凍らせた値（`let` のローカルを返した関数の結果など）はその場で解く。
-            // ⚠ 外す道は cold の別関数に出す（ここに書くと、フラグの無い値の格納まで 5〜14% 遅くなった・#73 の測定）
+            // ⚠ 外す経路は cold の別関数に出す（ここに書くと、フラグの無い値の格納まで 5〜14% 遅くなった・#73 の測定）
             if has_frozen {
                 Self::unfreeze_stored(&val);
             }
@@ -50,7 +50,7 @@ impl Interpreter {
     /// （コピーは不変のフラグを外す）。`old` は代入先の今の値で、次のどちらかなら写さない（[`Self::reassign_keeps`]）。
     /// - 新しい値が古い値の中にある（`cur = cur.next`）
     /// - 新しい値が古い値を中に持つ（`head = Node(i, head)`）
-    /// `new_held` / `old_held` は、呼ぶ側が `new` / `old` のほかに持っていて数えない参照の数（`old` は代入先の 1 つを除いて数える）。
+    /// `new_held` / `old_held` は、呼ぶ側が `new` / `old` のほかに持っていて数えない参照カウント（`old` は代入先の 1 つを除いて数える）。
     pub(crate) fn reassign_copy(&mut self, new: Value, new_held: usize, old: &Value, old_held: usize) -> Result<Value, String> {
         if Self::is_plain_scalar(&new) || Self::reassign_keeps(&new, new_held, old, old_held) {
             return Ok(new);
@@ -68,7 +68,7 @@ impl Interpreter {
     /// ⚠ 古い値を先に放してから判定する形は、放した後の判定が残り全体をたどる（`cur = cur.next` で O(n²)・#75 で測った）ので使わない。
     pub(crate) fn reassign_keeps(new: &Value, new_held: usize, old: &Value, old_held: usize) -> bool {
         let old_count = Self::heap_count(old);
-        // (a)。古い値のスロットにあるなら、新しい値の参照の数はちょうど 2 + new_held（値そのもの・持ち主・スロット）。作りたての値（数が
+        // (a)。古い値のスロットにあるなら、新しい値の参照カウントはちょうど 2 + new_held（値そのもの・持ち主・スロット）。作りたての値（数が
         // 1 + new_held）はスロットを探さない
         if Self::heap_count(new) == Some(2 + new_held)
             && old_count.is_some_and(|c| c <= 1 + old_held)
@@ -88,7 +88,7 @@ impl Interpreter {
         false
     }
 
-    /// 写し直す種類（[`Self::deep_copy_value`] が作り直すもの）の参照の数。ほかは `None`。
+    /// 写し直す種類（[`Self::deep_copy_value`] が作り直すもの）の参照カウント。ほかは `None`。
     fn heap_count(v: &Value) -> Option<usize> {
         match v {
             Value::Instance(rc) => Some(rc.strong_count()),
@@ -102,8 +102,8 @@ impl Interpreter {
         }
     }
 
-    /// `target` が `parent` のインスタンスのスロット（`depth` 段まで）にあるか。途中のスロットの値は親だけが持つこと（参照の数 1）。
-    /// ⚠ 容器（リスト・辞書）の要素は見ない（大きな並びを代入のたびに走査しない）。
+    /// `target` が `parent` のインスタンスのスロット（`depth` 段まで）にあるか。途中のスロットの値は親だけが持つこと（参照カウント 1）。
+    /// ⚠ 容器（リスト・辞書）の要素は見ない（大きな配列を代入のたびに走査しない）。
     fn owned_field_path(parent: &Value, target: &Value, depth: u32) -> bool {
         let Value::Instance(rc) = parent else { return false };
         let Ok(inst) = rc.try_borrow() else { return false };
@@ -116,8 +116,8 @@ impl Interpreter {
         found
     }
 
-    /// [`Self::walk_unshared`]（`NO_PYTHON` は偽）に、たどらない値 `exempt`（値・許す参照の数）を足したもの（[`Self::reassign_keeps`] の (b)）。
-    /// `exempt` に出会ったら、参照の数が許す数以下なら中をたどらずに真、超えれば偽。
+    /// [`Self::walk_unshared`]（`NO_PYTHON` は偽）に、たどらない値 `exempt`（値・許す参照カウント）を足したもの（[`Self::reassign_keeps`] の (b)）。
+    /// `exempt` に出会ったら、参照カウントが許す数以下なら中をたどらずに真、超えれば偽。
     fn walk_unshared_except(val: &Value, outer: usize, exempt: Option<(&Value, usize)>, has_frozen: &mut bool) -> bool {
         if let Some((ex, max)) = exempt {
             if Self::same_heap_value(val, ex) {
@@ -187,11 +187,11 @@ impl Interpreter {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_value);
                 Value::Dict(crate::interpreter::DictRef::new(new_dict))
             }
-            // 並びの種類を保つ（数の並びは数を写すだけ・2-4 の ②）
+            // 配列の種類を保つ（数の配列は数を写すだけ・2-4 の ②）
             Value::List(items) => {
                 Value::List(crate::interpreter::ListRef::from_data(items.borrow().map_copy(|v| Self::deep_copy_elem(&v))))
             }
-            // ⚠⚠ **`Set` と `Tuple` の腕が無く、共有されていた**（bug_fix.md B9）。
+            // ⚠⚠ **`Set` と `Tuple` のアームが無く、共有されていた**（bug_fix.md B9）。
             //
             // `Tuple` については「`TupleData` は不変なので共有で問題なし」と書かれていたが、
             // **不変なのは容れ物だけで要素は可変**。実測で
@@ -235,8 +235,8 @@ impl Interpreter {
     }
 
     /// コピーも束縛の検査も要らない値か: 数値・真偽値・`None`・文字列（copy_alloc_speed_plan.md 7-10）。どれも
-    /// [`Self::deep_copy_value`] が同じ値を返し（[`Self::is_unshared`] は真）、`__copy__` を持たず、Python の物でもない。
-    /// 束縛（`bind_param_value`）と合成した `__init__` の格納（`store_auto_init`）が、この値の重い道を飛ばすのに使う。
+    /// [`Self::deep_copy_value`] が同じ値を返し（[`Self::is_unshared`] は真）、`__copy__` を持たず、Python のオブジェクトでもない。
+    /// 束縛（`bind_param_value`）と合成した `__init__` の格納（`store_auto_init`）が、この値の重い経路を飛ばすのに使う。
     #[inline]
     pub(crate) fn is_plain_scalar(val: &Value) -> bool {
         matches!(val, Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None | Value::Str(_))
@@ -252,7 +252,7 @@ impl Interpreter {
 
     /// [`Self::is_unshared`] の本体。1 度の走査で、束縛（`bind_copy_held`）が要る 3 つを一緒に決める（speed_plan.md 3-3）:
     /// 共有していないか（戻り値）・インスタンスを含むか（`has_instance` に真を書く。含まなければフリーズは何もしない）・
-    /// `NO_PYTHON` なら、CPython の物があれば偽（どこまで見るかは `contains_python_object` と同じ: コレクションの中は見るが、
+    /// `NO_PYTHON` なら、CPython のオブジェクトがあれば偽（どこまで見るかは `contains_python_object` と同じ: コレクションの中は見るが、
     /// インスタンスのスロットの中は見ない）。
     /// 凍らせたインスタンス（不変のフラグ）を見たら `has_frozen` に真を書く（`mut` の束縛がフラグを外すかを決める・open_bugs.md #51）。
     /// ⚠ 偽を返したとき、`has_instance` / `has_frozen` は途中までの値（使わない）。
@@ -262,7 +262,7 @@ impl Interpreter {
         has_instance: &mut bool,
         has_frozen: &mut bool,
     ) -> bool {
-        // 要素は、下の腕のある種類だけ呼び直す（ほかは下の腕と同じ。⚠ 要素ごとに呼び直すと、`let ys = xs[2:6]` の
+        // 要素は、下のアームのある種類だけ呼び直す（ほかは下のアームと同じ。⚠ 要素ごとに呼び直すと、`let ys = xs[2:6]` の
         // 束縛の 1 割近くがここだった・speed_plan.md 2-33）
         let mut elem = |v: &Value| match v {
             v if Self::is_plain_scalar(v) => true,
@@ -284,20 +284,20 @@ impl Interpreter {
                         })
                     })
             }
-            // 数の並び（2-4 の ②）の要素は数なので見ない
+            // 数の配列（2-4 の ②）の要素は数なので見ない
             Value::List(rc) => {
                 rc.strong_count() <= outer
                     && rc.try_borrow().is_ok_and(|xs| xs.is_numeric() || xs.iter().all(|v| elem(&v)))
             }
             Value::Set(rc) => rc.strong_count() <= outer && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
-            // ⚠ 以前は frozenset の腕が無く、いつも「共有していない」とみなした（open_bugs.md の #19: 写さずにフリーズしたので、
+            // ⚠ 以前は frozenset のアームが無く、いつも「共有していない」とみなした（open_bugs.md の #19: 写さずにフリーズしたので、
             //   `let g = fs` が `mut` の元の要素まで不変にした）
             Value::FrozenSet(items) => ShRc::strong_count(items) <= outer && items.iter().all(elem),
             Value::Tuple(t) => ShRc::strong_count(t) <= outer && t.all_values().iter().all(elem),
             Value::Dict(rc) => {
                 rc.strong_count() <= outer && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(&v)))
             }
-            // 中身は数だけなので、容れ物の参照だけを数える。⚠ 以前は腕が無く、いつも「共有していない」とみなした（open_bugs.md の
+            // 中身は数だけなので、容れ物の参照だけを数える。⚠ 以前はアームが無く、いつも「共有していない」とみなした（open_bugs.md の
             //   #20: `let b = a` が写さず、`freeze_value_in_place` が `mut` の `a` と共有している確保まで切り詰めた）
             Value::FrozenList { state, .. } => state.strong_count() <= outer,
             Value::PyObject(_) => !NO_PYTHON,
@@ -379,7 +379,7 @@ impl Interpreter {
         }
     }
 
-    /// [`Self::store_copy`] の、誰とも共有していない凍らせた値のフラグを外す道（まれ）。
+    /// [`Self::store_copy`] の、誰とも共有していない凍らせた値のフラグを外す経路（まれ）。
     #[cold]
     #[inline(never)]
     fn unfreeze_stored(val: &Value) {
@@ -401,7 +401,7 @@ impl Interpreter {
                 }
             }
             Value::List(rc) => {
-                // 数の並び（2-4 の ②）は中に凍らせたものを持たない
+                // 数の配列（2-4 の ②）は中に凍らせたものを持たない
                 if let Ok(xs) = rc.try_borrow() {
                     if !xs.is_numeric() {
                         xs.iter().for_each(|v| Self::unfreeze_in_place(&v));
@@ -428,7 +428,7 @@ impl Interpreter {
     }
 
     /// 写さずに共有するインスタンスか（`object()`・タスク 6-10）。フィールドを持たないので、共有しても同一性のほかに
-    /// 違いは見えない。写すと別の物になり、番兵として働かない（フィールドに入れた `object()` が `is` で偽になる）。
+    /// 違いは見えない。写すと別のオブジェクトになり、番兵として働かない（フィールドに入れた `object()` が `is` で偽になる）。
     /// ⚠ スレッドへ送る複製（`Value::deep_clone`）は `Rc` を共有できないので、ここを通らず作り直す。
     fn shares_instance(inst: &InstRef) -> bool {
         match inst.borrow().class().builtin {

@@ -1,13 +1,13 @@
 # py_type.ar — type(x) を使う Python のコード（CPython で実行する）
 #
-# 対になる誤りの例: py_type_error.ar
+# 対になるエラーの例: py_type_error.ar
 #
 # `type(x)` はインスタンスならそのクラスの値、ほかは組み込みの型の値（`<class 'int'>`）を返す。返した値は
 #   - 呼べる（`type(self)(...)` で同じクラスを作り直す・派生でも派生のまま）
 #   - `__name__` で名前が引ける
 #   - `===`（Python の `is`）・`==` で比べられる
 # ⚠ 3 引数の `type(name, bases, dict)`（実行時にクラスを作る）は対象外。
-# ⚠ Arrow の `type(x)` に CPython の物を渡すと CPython の `type`（そのクラスの値）を返す。
+# ⚠ Arrow の `type(x)` に CPython のオブジェクトを渡すと CPython の `type`（そのクラスの値）を返す。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_type.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output

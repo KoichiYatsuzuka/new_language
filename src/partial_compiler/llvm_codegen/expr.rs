@@ -23,7 +23,7 @@ impl<'a> GenCtx<'a> {
     /// #16 段階 c-2: 生成結果が `Ty::Handle`（＝型が判らずボックス化ハンドルのまま）に
     /// 落ちた式のうち、AST 型解決層の注釈が具象型を持っているものを集計する。
     /// これが「注釈へ移行すると新たに型特化できる箇所」の実測値になる（`AR_ANNOT_DIFF=1`）。
-    /// 評価済みのキーと値（交互に並ぶ）から `dict` のハンドルを作る。`elem` は値の並びの種類（型検査が書いた・数なら詰める・3-3 の ⅳ）。
+    /// 評価済みのキーと値（交互に並ぶ）から `dict` のハンドルを作る。`elem` は値の配列の種類（型検査が書いた・数なら詰める・3-3 の ⅳ）。
     pub(super) fn make_dict(&mut self, elem: crate::ast::ListElemKind, vals: &[(String, Ty)]) -> String {
         let make = |me: &mut Self, k: String, v: String, n: usize| match elem {
             crate::ast::ListElemKind::Val => me.call_cb(CB_MAKE_DICT, &[k, v, format!("i32 {n}")]),
@@ -248,8 +248,8 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.emit_enum_member(object, attr) {
                     return (r, Ty::Handle);
                 }
-                // CPython の物から読む属性: ボックスのまま読んで宣言の型と照合する（VM の `CheckPyAttr`・open_bugs.md の #21）。
-                // ⚠ 数として直接読む道（宣言の型が `int` でも値は 64 bit に入らない Python の int でありうる）は使わない
+                // CPython のオブジェクトから読む属性: ボックスのまま読んで宣言の型と照合する（VM の `CheckPyAttr`・open_bugs.md の #21）。
+                // ⚠ 数として直接読む経路（宣言の型が `int` でも値は 64 bit に入らない Python の int でありうる）は使わない
                 if let Some(declared) = self.annotations.py_read(*node_id).map(|d| d.to_string()) {
                     let (obj, ot) = self.gen_expr(object);
                     let h = self.to_handle(&obj, ot);
@@ -316,7 +316,7 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.emit_nested_field_read(object, attr, known_ty) {
                     return r;
                 }
-                // インスタンスの並びのスロットの要素の数のフィールド `x.f[i].a`（3-11 の ⅴ）
+                // インスタンスの配列のスロットの要素の数のフィールド `x.f[i].a`（3-11 の ⅴ）
                 if let Some(r) = self.gen_slot_elem_read(object, attr, known_ty) {
                     return r;
                 }
@@ -504,7 +504,7 @@ impl<'a> GenCtx<'a> {
                     self.blk += 1;
                     self.declared_log.push(la.clone());
                     self.alloca_buf.push_str(&format!("  {la} = alloca i64, align 8\n"));
-                    // 型検査が書いた並びの種類で作る（3-1 の ⅲ の ②・VM の `BuildEmptyListOf` と同じ）
+                    // 型検査が書いた配列の種類で作る（3-1 の ⅲ の ②・VM の `BuildEmptyListOf` と同じ）
                     let empty = self.empty_list_of(elem_kind.get());
                     self.ec(&format!("store i64 {empty}, ptr {la}"));
                     Some(la)
@@ -512,7 +512,7 @@ impl<'a> GenCtx<'a> {
 
                 let exit_blk = self.fresh_blk();
                 let loop_blk = self.fresh_blk();
-                // 文の `for` と同じ道（range のカウンタ・数の並び・ハンドルの並び）で回す（2-10）
+                // 文の `for` と同じ経路（range のカウンタ・数の配列・ハンドルの配列）で回す（2-10）
                 let ctx = BlockCtx {
                     try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
                     iter_depth: 0, owned_depth: 0,

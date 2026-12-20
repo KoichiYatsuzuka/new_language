@@ -1,10 +1,10 @@
 # blk_slot_class_module.ar — gate/ffi/blk_slot_class.ar が読むモジュール（object_memory_plan.md 3-1 の ⅵ の ④）
 #
 # スロットを持つクラス（`B`・`Bp`。文字列のスロットがあるので raw レイアウトでない）のメソッドもポインタで呼ぶ変種（`@X_blk`）を持つ。
-# `let self` は受け手のブロックのポインタで受け、`self.v`（子のインスタンスのスロット）はスロットから子のポインタを読んでたどる。本体の中のメソッドの
-# 呼び出し（`self.v.dot(self.v)`・`self.energy()`・`self.v.scale(k)`）もポインタで呼ぶ変種を呼ぶ。呼ぶ側は受け手のクラス・全フィールドの
+# `let self` はレシーバのブロックのポインタで受け、`self.v`（子のインスタンスのスロット）はスロットから子のポインタを読んでたどる。本体の中のメソッドの
+# 呼び出し（`self.v.dot(self.v)`・`self.energy()`・`self.v.scale(k)`）もポインタで呼ぶ変種を呼ぶ。呼ぶ側はレシーバのクラス・全フィールドの
 # 初期化に加え、本体がたどる子のクラス（呼び出しごとのセル）・子の全フィールドの初期化・書くなら不変でないことを確かめ、
-# 外れたら今までの呼び出しへ回る。どの関数もループで何周も呼ぶ（1 周目はセルが空なので必ず外れる）。
+# 外れたら今までの呼び出しへ回る。どの関数もループで何回も呼ぶ（1 回目はセルが空なので必ず外れる）。
 
 class V:
     mut x: float
@@ -27,7 +27,7 @@ class B:
     fn energy(let self) -> float:
         return 0.5 * self.m * self.v.dot(self.v)
 
-    # 2 つの子（受け手と引数）と子のフィールドの読み
+    # 2 つの子（レシーバと引数）と子のフィールドの読み
     fn cross(let self) -> float:
         return self.v.dot(self.w) + self.w.x
 
@@ -112,7 +112,7 @@ fn shrinks(mut b: B, let k: int) -> float:
         i += 1
     return b.v.x * 1000.0 + b.v.y
 
-# 呼ぶたびに子を差し替える: 呼ぶ側は子のポインタを毎回受け手のスロットから読む
+# 呼ぶたびに子を差し替える: 呼ぶ側は子のポインタを毎回レシーバのスロットから読む
 fn swaps(mut b: B, let k: int) -> float:
     mut s = 0.0
     mut i = 0
@@ -146,7 +146,7 @@ fn tot_twices(mut c: Bp, let k: int) -> float:
         i += 1
     return s
 
-# 受け手が属性（`h.b`）で呼ぶ先が子をたどる: ポインタで呼ぶ変種は使わない（今までの呼び出し）
+# レシーバが属性（`h.b`）で呼ぶ先が子をたどる: ポインタで呼ぶ変種は使わない（今までの呼び出し）
 fn holder_energies(mut h: Holder, let k: int) -> float:
     mut s = 0.0
     mut i = 0

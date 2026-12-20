@@ -257,7 +257,7 @@ convert_python_source(source, filename)          … src/python_converter/mod.rs
 - テスト: `x is None`, `x is not None`, オブジェクト同一性。
 
 #### [11] 三項演算子 `a if cond else b` ✅ **実装済（2026-08-28）**
-- 計画どおり。`return_type: None` でも評価できることを実機確認。遅延評価（選ばれた腕しか
+- 計画どおり。`return_type: None` でも評価できることを実機確認。遅延評価（選ばれたアームしか
   評価しない）が CPython と一致することも例題で固定した。17 ケース CPython 一致。
 - 例題: `examples/interop/py_ternary.ar` + `test_modules/py_ternary.py`。
 - 編集: `expressions.rs` `convert_expr`
@@ -517,7 +517,7 @@ convert_python_source(source, filename)          … src/python_converter/mod.rs
   （負の対照 116/116 取得済み）。
 - 例題: `examples/interop/py_inherit.ar` / `py_inherit_error.ar` + `test_modules/py_inherit.py`。
 
-### 群4: 大物（設計比重大／実行時ガード）
+### 群4: 大オブジェクト（設計比重大／実行時ガード）
 
 #### [25] `with`（`__exit__` 無しのみ block 脱糖）
 - 編集: `statements.rs` `With` アーム（現状 Err）
@@ -827,7 +827,7 @@ A 地ならし ──────┼─► C  独立実装（群5 + 14 / U1 / U3
                  │                          │
                  │         B ───────────────┘
                  │
-                 └─► H  大物（25・27）… E と結合するかは 27 の設計で決める
+                 └─► H  大オブジェクト（25・27）… E と結合するかは 27 の設計で決める
 
 実線 = 硬い依存（先に終わっていないと着手できない）
 B から C / D' / F へ伸びる破線的な関係は「無くても着手できるが、
@@ -930,7 +930,7 @@ B から C / D' / F へ伸びる破線的な関係は「無くても着手でき
 | D-前 | D1 | **INF-B**（式から囲みスコープへ文を注入）＋ **INF-C**（複数文返却）。どちらか一方で足りる項目もあるが、**まとめて入れる** |
 | D-後 | D2 ✅ | 項目15 複数代入 `a = b = c`（2026-09-19 完了） |
 | | D3 ✅ | **U2** 代入のアンパック `a, b = t` / `a, *rest = t`（2026-09-19 完了・添字＋スライスへ脱糖） |
-| | D4 ✅ | 項目23 walrus `:=`（2026-09-19 完了）⚠ **持ち上げると評価回数が変わる位置**（`while` の条件・`and`/`or` の右辺・三項の腕・内包の中）は明示エラー。入れ子でも効くよう深さで数える |
+| | D4 ✅ | 項目23 walrus `:=`（2026-09-19 完了）⚠ **持ち上げると評価回数が変わる位置**（`while` の条件・`and`/`or` の右辺・三項のアーム・内包の中）は明示エラー。入れ子でも効くよう深さで数える |
 | | D5 ✅ | 項目26 lambda lifting（2026-09-19 完了）⚠ 戻り型は **注釈なし**が正解だった（計画の「推論 or `Any` 補完」は誤り。`-> Any` は伝染して算術で落ちる）。入れ子 lambda は**外側の本体へ**持ち上げる |
 | | D6 ✅ | 項目16 の中間オペランド二重評価を 1 回評価へ（2026-09-19 完了）⚠ **持ち上げず、その場にブロック式を埋める**のが鍵だった（§5.7）|
 
@@ -989,7 +989,7 @@ Python で最頻出のデコレータ形。**A7（関数値の `mut` 捕捉）�
 
 ---
 
-### フェーズ H — 大物（A のみに依存・設計比重が大きい）✅ **完了（2026-09-19）**
+### フェーズ H — 大オブジェクト（A のみに依存・設計比重が大きい）✅ **完了（2026-09-19）**
 
 | # | タスク | 備考 |
 |---|---|---|
@@ -1045,12 +1045,12 @@ Python で最頻出のデコレータ形。**A7（関数値の `mut` 捕捉）�
 | 1 | **`gen` メソッドが型検査のクラスメンバ収集から漏れる**（`'Bag' has no member 'each'`）。純 Arrow で再現 | ✅ C3 で修正（`registry/builder.rs` に `Stmt::GenDef` を追加） | C3 |
 | 2 | **`dict.items()` が Rust 側に無い**（`impl_python` には最初からあった＝ Rust 側のドリフト） | ✅ C5 で追加 | C5 |
 | 3 | **`for` のループ変数を捕捉する入れ子 `fn` が VM に載らない**（`VmForceError`）。純 Arrow で再現。`while` 本体・ループ変数以外の捕捉・ループ外は通る | ⏳ 未修正。**FUTURE_FEATURE §5 (z)** に起票候補として記録 | D5 |
-| 4 | **`compare_wasm_frontend.ps1` は wasm を再ビルドしない**（存在確認のみ）＝ **古い成果物で緑になる**。型検査を触ったら `cd crates/arrow-frontend && cargo build --release --target wasm32-unknown-unknown` を明示的に回すこと | ⏳ 未修正。`vm-pitfalls` §3 に該当 | C3 |
+| 4 | **`compare_wasm_frontend.ps1` は wasm を再ビルドしない**（存在確認のみ）＝ **古い成果オブジェクトで緑になる**。型検査を触ったら `cd crates/arrow-frontend && cargo build --release --target wasm32-unknown-unknown` を明示的に回すこと | ⏳ 未修正。`vm-pitfalls` §3 に該当 | C3 |
 | 5 | **`list` / `dict` を Arrow から呼べないのは仕様**（⚠ 私が一度「配線漏れ」と誤認して露出させ `4299c88` を revert した）。Arrow 側は**要素型の指定を必須**にしており、素の `list()` / `dict()` で作れるとその規則を迂回する。`eval_type_call` に実装が残るのは **Python 翻訳専用**のため。⇒ ⚠ **`[*a]` の「展開元がリスト限定」も `list()` 抜きで解消した**（列リテラルの `*` を Arrow 構文にしたため） | 🔒 **仕様。Arrow 側へ露出させないこと** | C6 → 誤認 → 撤回 |
 | 6 | ~~`{**d1, **d2}` には py 限定の dict 構築経路が要る~~ → **不要だった**。`dict()` を露出せず、**辞書リテラルの `**` 展開そのものを Arrow の構文**にした（`DictEntry::Spread` / `Op::DictMerge`）。⇒ 要素型を持ち込んで型検査するので、要素型必須の規則も迂回しない | ✅ 解決 | C6 → U3 |
 | 7 | ~~内包表記が多ターゲットを取れない~~ → **解決（2026-09-19）**。⚠ 原因は「**先頭の節だけ**が単一名に縛られていた」非対称（2 つ目以降は `Stmt::For` になるので通っていた）。`ComprehensionClause.targets` / `ForExpr.targets` を `Vec<String>` に揃えた | ✅ 解決 | C5 → 多ターゲット |
 | 8 | ~~`for k in d:` が反復不可~~ → **解決（2026-09-19）**。Python と同じく**キー**を回す。型検査（`check_iterable` / `for_element_type`）と実行時（`make_for_iterator` / `collect_iterable`）の**両方**に入れた | ✅ 解決 | C5 |
-| 9 | ~~`open()` が Python と非互換なので項目25 は通らない~~ → **私の誤り（訂正済み）**。Arrow の `open` は `file_path` / `open_mode` の**2 引数で通り**、`start_point` / `byte_recognizing` / `encoding` が任意（3 引数でも通る）。`block` 退出で閉じることも実測済み。⇒ **項目25 の障害ではない**。残る論点は「`.py` の `open(p, "w")` をどう解決するか」＝ **Python の `open` を呼ぶ（`py-int` 経路）か、変換器がモードを写すか**という別問題 | ✅ 誤認を訂正。H1 は着手可 | H1 調査 |
+| 9 | ~~`open()` が Python と非互換なので項目25 は通らない~~ → **私のエラー（訂正済み）**。Arrow の `open` は `file_path` / `open_mode` の**2 引数で通り**、`start_point` / `byte_recognizing` / `encoding` が任意（3 引数でも通る）。`block` 退出で閉じることも実測済み。⇒ **項目25 の障害ではない**。残る論点は「`.py` の `open(p, "w")` をどう解決するか」＝ **Python の `open` を呼ぶ（`py-int` 経路）か、変換器がモードを写すか**という別問題 | ✅ 誤認を訂正。H1 は着手可 | H1 調査 |
 | 10 | **関数の中の `block` 退出でリソースが解放されない**。最上位の `block` と**関数退出**では解放されるのに、関数内のブロックを抜けても `Drop` が走らない（純 Arrow で再現）。⇒ 項目25 の `with` で書いた直後に**同じ関数の中で**読み直すと空に見える。⚠ `FileObject` に `close()` メソッドも無いので明示クローズもできない | ⏳ 未修正・**起票候補**。coverage 🟡「with 文」の「参照カウント基準の遅延破棄は実質無視できる」という見立ての**反例** | H1 |
 | 11 | ~~`enumerate` / `zip` の戻り値型が未整備~~ → **解決（2026-09-19）**。⚠ 実行時の値は `Value::Generator` なので **`ListOf` ではなく新設の `IteratorOf`**（表示は `generator[T]`）。`ListOf` にすると `len()` や添字が静的に通ってしまう。⚠ **シャドウを先に見る**こと（`let enumerate = f` で `builtin_shadow.ar` が壊れた） | ✅ 解決 | 多ターゲット内包表記 |
 | 12 | **`cargo test`（debug）がビルド不能になっても全ゲートが緑**。①テストは別ビルドなので AST 変更の取りこぼしを `cargo build` が見ない ②⚠⚠ **`cfg(debug_assertions)` の強制点（`storage_operands`）は release に存在せず**、ゲートは全部 `target/release` を見る。⇒ **op を足し忘れても誰も気づかない**。⭐ **`cargo test --release` は網にならない**（強制点がコンパイルされない）——2026-09-19 に `SeqExtend`/`SeqFinish`/`DictMerge` で実際に踏み、`--release` 付きで 784 passed を見て見逃した（`361994a` で修正） | ⏳ 運用上の注意。**FUTURE_FEATURE §5 (k)** に直し方の候補つきで起票済み | 多ターゲット内包表記 → 展開系 op |
@@ -1104,7 +1104,7 @@ import した名前が未定義のまま残り、**呼んだ行**で `NameError`
 | 判定 | 解決先が **CPython の stdlib 配下**なら明示エラー（`is_python_stdlib_path`） | `parser/imports/mod.rs` |
 
 ⭐ **計測して分かった前提の外れ**: 「stdlib は `.py` が無いから自然に
-『見つからない』で止まる」は**誤り**。`python_search_dirs()` は
+『見つからない』で止まる」は**エラー**。`python_search_dirs()` は
 `sysconfig.get_path('stdlib')` を検索パスに入れているので、`import os` は
 `C:\...\Python312\Lib\os.py` を**見つけて翻訳を試み**、
 `os.py: from ... import * is not supported` という
@@ -1157,7 +1157,7 @@ knownDiff へ）/ `compare_import_paths -A`（13/13・負の対照済み）/
 | §5 (g) | **他モジュール由来のコンテキストマネージャを `with` が検出できない**。`hasattr` 相当の組込みが無く実行時ガードを組めない | §5.3 #3 |
 | §5 (h) | **循環 import が CPython と違う**（CPython は通る・Arrow は明示エラー）。AST を確定してから型検査する形なので部分初期化のモジュールを持てない | §5.5 |
 | §5 (i) | **Python モジュールの関数内 import が充填されない**。遅延読み込みの意図を保つかは設計判断 | §5.5 |
-| §5 (j) | **`compare_wasm_frontend.ps1` が wasm を再ビルドしない**（存在確認のみ）＝ 古い成果物で緑になる。この作業中に **3 回**踏んだ | §5.2 #4 |
+| §5 (j) | **`compare_wasm_frontend.ps1` が wasm を再ビルドしない**（存在確認のみ）＝ 古い成果オブジェクトで緑になる。この作業中に **3 回**踏んだ | §5.2 #4 |
 | §5 (k) | **`cargo build --release` が緑でも `cargo test` のコンパイルが落ちる**（テストは別ビルド）。AST を触ったら `cargo test` まで回す運用で回避中 | §5.2 #12 |
 | **#90** | **coverage 項目28（デコレータの三分岐）** — ①の行き先である**メタ関数が未実装**なので分類しても受け皿が無い。⏸ **メタ関数の実装後に対処**（ユーザー判断・2026-09-19）。前提は #89 | coverage 28 |
 | 未起票 | **辞書リテラルが値を複製する** — `L = [9]` / `D = {"k": L}` として `D["k"] is L` が `False`（CPython は `True`）。⚠ **変更を通すと書き戻る**（`D["k"].append(..)` は効く）ので、ずれるのは `is` の同一性だけ | §5.7 |
@@ -1175,7 +1175,7 @@ knownDiff へ）/ `compare_import_paths -A`（13/13・負の対照済み）/
 - `Expr::Block` は VM コンパイラの**一般の式ディスパッチ**（`compile_expr`）が扱うので、
   **式の位置ならどこにでも置ける**（パーサは `f(block->bool: ...)` を受け付けないが、
   変換器は AST を直接組むので構文の制約を受けない）。
-- 埋めるので**評価位置が動かない** ⇒ `while` の条件・`and`/`or` の右辺・三項の腕・
+- 埋めるので**評価位置が動かない** ⇒ `while` の条件・`and`/`or` の右辺・三項のアーム・
   内包表記の中でも、持ち上げたときのような「黙って評価回数が変わる」事故が起きない。
 
 | 中間オペランド | 脱糖 |

@@ -555,7 +555,7 @@ impl Compiler {
         // タプル分解: 要素を push して**逆順**に StoreLocal で受ける（pop は末尾から）。
         // ループ変数の束縛の規則（D-11・2-10）は `emit_for_target_binds`（`for` 式と共有）
         self.emit_for_target_binds(fi, targets, mut_targets, unpack, target_slot, &target_slots);
-        // 入れ子の関数が捕まえる `for mut` の変数は周ごとに新しいセルへ（#77）
+        // 入れ子の関数が捕まえる `for mut` の変数は反復ごとに新しいセルへ（#77）
         self.emit_for_cell_binds(&for_cells);
         self.loops.push(LoopCtx {
             continue_target: loop_start, // continue は次の ForIter へ戻る
@@ -627,8 +627,8 @@ impl Compiler {
         Some(ForHead { slot, step })
     }
 
-    /// `iter` が引数の無い `<式>.items()` なら、受け手が辞書のときに組のリストを作らない反復子の入口（`DictItems`・speed_plan.md
-    /// 3-7）を出す。違う形なら何も出さずに `Some(None)`。受け手が辞書でなければ、`Expr::Call` と同じメソッド呼び出しと `GetIter`。
+    /// `iter` が引数の無い `<式>.items()` なら、レシーバが辞書のときに組のリストを作らない反復子の入口（`DictItems`・speed_plan.md
+    /// 3-7）を出す。違う形なら何も出さずに `Some(None)`。レシーバが辞書でなければ、`Expr::Call` と同じメソッド呼び出しと `GetIter`。
     fn emit_items_iter(&mut self, iter: &Expr) -> Option<Option<()>> {
         let Expr::Call { func, args, span, node_id, .. } = iter else { return Some(None) };
         let Expr::Attr { object, attr, .. } = func.as_ref() else { return Some(None) };
@@ -659,11 +659,11 @@ impl Compiler {
     fn builtin_range_args<'e>(&self, iter: &'e Expr) -> Option<Vec<&'e Expr>> {
         let Expr::Call { func, args, .. } = iter else { return None };
         let Expr::Ident { name, res: Resolution::Unresolved, .. } = func.as_ref() else { return None };
-        // `Expr::Call` の `CallBuiltin` と同じ判定（見えていない名前は今までの道が `NameError` にする）
+        // `Expr::Call` の `CallBuiltin` と同じ判定（見えていない名前は従来の経路が `NameError` にする）
         if name != "range" || !is_vm_builtin(name) || self.slots.contains_key(name) || self.is_unbound_local(name) {
             return None;
         }
-        // CPython の物の照合を載せた式は今までの道（`GetIterChecked`）
+        // CPython のオブジェクトの照合を載せた式は従来の経路（`GetIterChecked`）
         if iter.node_id().is_some_and(|n| self.annotations.py_iter(n).is_some()) {
             return None;
         }
@@ -678,7 +678,7 @@ impl Compiler {
             .collect()
     }
 
-    /// `for` の反復子を作る命令。CPython の物から取り出す要素に型検査が型を載せていれば照合つき（`GetIterChecked`・
+    /// `for` の反復子を作る命令。CPython のオブジェクトから取り出す要素に型検査が型を載せていれば照合つき（`GetIterChecked`・
     /// pandas_import_plan.md の 2-12）、ほかは今までどおり `GetIter`（バイトコードを変えない）。`for` 文と `for` 式が共有する。
     pub(super) fn emit_get_iter(&mut self, iter: &Expr) {
         match iter.node_id().filter(|n| self.annotations.py_iter(*n).is_some()) {
@@ -690,10 +690,10 @@ impl Compiler {
     /// `ForIter` の直後の、ループ変数の束縛（`compile_for` と `for` 式の `compile_for_expr_inner` が共有・D-11・2-10）。
     ///
     /// - `for mut x in ..`: 要素を `mut` の宣言と同じく写して束縛する（`StoreLocalDeepCopy`・Arrow の値は `let` の
-    ///   リストの要素を書き換えない。Python の物は写しても同じ物を指す）
-    /// - `mut` と書かない 1 つの変数: `ForIter` がそのまま束縛し、要素が Python の物のときだけ誤りにする（位置を
+    ///   リストの要素を書き換えない。Python のオブジェクトは写しても同じオブジェクトを指す）
+    /// - `mut` と書かない 1 つの変数: `ForIter` がそのまま束縛し、要素が Python のオブジェクトのときだけエラーにする（位置を
     ///   `implicit_for_targets` に控える・普通のループに命令を足さない）
-    /// - `mut` と書かない分解（`for k, v in ..`）: 各変数を `StoreLocalImplicit` で受ける（Python の物なら誤り）
+    /// - `mut` と書かない分解（`for k, v in ..`）: 各変数を `StoreLocalImplicit` で受ける（Python のオブジェクトならエラー）
     pub(super) fn emit_for_target_binds(
         &mut self,
         for_iter_ip: usize,
@@ -828,7 +828,7 @@ impl Compiler {
         }
         let slot = self.slot_of(name)?;
         // 同じブロックで先に書いた同名の `fn` だけを多重定義にまとめる（known_bugs.md #42）。枠は関数全体で 1 つの平らな表
-        // なので、枠の値を見るだけでは、前の周・並んだ別のブロックの同名の関数が残っている。
+        // なので、枠の値を見るだけでは、前の反復・並んだ別のブロックの同名の関数が残っている。
         let merge = match self.block_fns.last_mut() {
             Some(fns) if !is_generator => !fns.insert(name.to_string()),
             _ => false,
@@ -899,12 +899,12 @@ impl Compiler {
     }
 
     /// `for mut` のループ変数のうち、本体の入れ子の関数が捕まえるものに、このループ専用のセルを取る（open_bugs.md #77）。
-    /// 返すのは（セル index, 要素を受けた slot）の並びで、[`Self::emit_for_cell_binds`] が周の始めにセルへ移す。
+    /// 返すのは（セル index, 要素を受けた slot）のレイアウトで、[`Self::emit_for_cell_binds`] が反復の始めにセルへ移す。
     ///
-    /// Arrow のブロックのスコープでは、ループ変数は周ごとに新しい変数（利用者の決定 2026-12-18・A 案）。`for mut` の変数を捕まえた
-    /// 関数は、その周の変数をセルで共有する（その周の中の書き込みは互いに見える）が、次の周の変数は別のセルになる（CPython の
+    /// Arrow のブロックのスコープでは、ループ変数は反復ごとに新しい変数（利用者の決定 2026-12-18・A 案）。`for mut` の変数を捕まえた
+    /// 関数は、その反復の変数をセルで共有する（その反復の中の書き込みは互いに見える）が、次の反復の変数は別のセルになる（CPython の
     /// 「最後の値」と違う）。⚠ 以前は temp のスロットを捕まえられず、ループを含む関数が `VmForceError` だった。
-    /// ⚠ セルは関数の枠の大域のセル（外側の `mut` と同じ名前でも）と分ける: ループの後で同じ名前を宣言し直したとき、最後の周の
+    /// ⚠ セルは関数の枠の大域のセル（外側の `mut` と同じ名前でも）と分ける: ループの後で同じ名前を宣言し直したとき、最後の反復の
     ///   セルへ書き込まない。
     /// ⚠ 要素を受けた slot を先に引いてから呼ぶ（名前がセルに入ると `slot_of` は引けない）。
     pub(super) fn take_for_cells(
@@ -935,12 +935,12 @@ impl Compiler {
     /// 捕まえられた変数（セル `i`）の宣言で、書く前に新しいセルに取り替える（`FreshCell`・open_bugs.md #83）。
     ///
     /// ブロックのスコープでは、宣言を実行するたびに新しい変数ができる。VM は関数の枠に名前ごとに 1 つのセルを置くので、宣言が
-    /// 中身を書き換えるだけだと、ループの本体の宣言を捕まえた関数が全部の周で 1 つの変数を共有し、ループの後で呼ぶと全部
-    /// 最後の周の値になった（#77 のループ変数と同じ）。取り替えるのは、ループの中の宣言（2 回目からの実行）と、同じセルを前の
+    /// 中身を書き換えるだけだと、ループの本体の宣言を捕まえた関数が全部の反復で 1 つの変数を共有し、ループの後で呼ぶと全部
+    /// 最後の反復の値になった（#77 のループ変数と同じ）。取り替えるのは、ループの中の宣言（2 回目からの実行）と、同じセルを前の
     /// 宣言でもう書いたとき（兄弟のブロックの同じ名前・known_bugs.md #58。前のブロックで作った関数が後の宣言の値を見ない）。
     /// どちらでもない宣言（セルの最初の宣言）は取り替えない（枠の始めの空のセルに書けばよい・命令列も変わらない）。
-    /// ⚠ 右辺を評価した後に出す（右辺が同じ名前の前の変数を読むことは無い〔同じ名前を外側で宣言し直すのは静的な誤り〕が、
-    ///   命令の並びを宣言の書き込みの直前にそろえる）。
+    /// ⚠ 右辺を評価した後に出す（右辺が同じ名前の前の変数を読むことは無い〔同じ名前を外側で宣言し直すのは静的なエラー〕が、
+    ///   命令の配列を宣言の書き込みの直前にそろえる）。
     pub(super) fn fresh_cell_for_decl(&mut self, i: u16) {
         let again = !self.declared_cells.insert(i);
         if again || !self.loops.is_empty() {
@@ -948,7 +948,7 @@ impl Compiler {
         }
     }
 
-    /// 周の始め（ループ変数を束縛した直後）に、[`Self::take_for_cells`] のセルを新しいセルに取り替えて要素を移す（open_bugs.md #77）。
+    /// 反復の始め（ループ変数を束縛した直後）に、[`Self::take_for_cells`] のセルを新しいセルに取り替えて要素を移す（open_bugs.md #77）。
     pub(super) fn emit_for_cell_binds(&mut self, cells: &[(u16, u16)]) {
         for &(idx, slot) in cells {
             self.emit(Op::FreshCell(idx));
@@ -1017,7 +1017,7 @@ impl Compiler {
     ///
     /// 束縛先は slot（制御フロー内の宣言）とグローバル宣言（最上位の宣言文）の 2 通り。
     /// `collect_nested_decls` が入れ子のターゲットにだけ slot を割り当てるので、その有無で判別できる。
-    /// ⚠ 混ぜると `for` の 2 周目で「already declared」になる（`built_in.ar` の `zx`）。
+    /// ⚠ 混ぜると `for` の 2 回目で「already declared」になる（`built_in.ar` の `zx`）。
     fn compile_let_tuple(
         &mut self,
         stmt: &Stmt,

@@ -735,7 +735,7 @@ impl Interpreter {
         let frame = self.enter_module_frame(module);
         let globals_id = self.cur_globals;
         let module_globals = crate::interpreter::resolver::toplevel_declared_globals(body);
-        // DLL のクラスの型記述子（3-19 の ⅲ）: 本体の `class` の定義が、並びの同じ型記述子をそのクラスの型記述子に使う
+        // DLL のクラスの型記述子（3-19 の ⅲ）: 本体の `class` の定義が、レイアウトの同じ型記述子をそのクラスの型記述子に使う
         let descs = Self::dll_class_descs(&lib, lib_path);
         let result = crate::interpreter::value::with_module_descs(globals_id, descs, || {
             self.run_module_body(body, &module_globals, "native module init", module)
@@ -845,7 +845,7 @@ impl Interpreter {
                             lib.get::<unsafe extern "C" fn(*const i64, i32) -> i64>(symbol_name.as_bytes())
                         } {
                             let fn_ptr = *func as usize;
-                            // 受け手のブロックも受け取る入口（受け手のブロックを受け取るメソッドだけ・古い `.arc` には無い・3-24 の ⅰ）
+                            // レシーバのブロックも受け取る入口（レシーバのブロックを受け取るメソッドだけ・古い `.arc` には無い・3-24 の ⅰ）
                             let tlb = unsafe {
                                 lib.get::<unsafe extern "C" fn(*const i64, i32, *mut u64) -> i64>(format!("{symbol}_tlb\0").as_bytes())
                             }
@@ -905,7 +905,7 @@ impl Interpreter {
     // C++ bridge module loading
     // ---------------------------------------------------------------------------
 
-    /// `.arc` の DLL が出したクラスの型記述子（`ar_class_descs`: 数と型記述子のポインタの並び・`llvm_codegen::class_descs`・3-19 の ⅲ）を、
+    /// `.arc` の DLL が出したクラスの型記述子（`ar_class_descs`: 数と型記述子のポインタの配列・`llvm_codegen::class_descs`・3-19 の ⅲ）を、
     /// クラスの名前 → ポインタにする。型記述子を出した DLL は**解放しない**（型記述子は解放しない・D-12）: 読み込みの数を 1 つ増やしたまま忘れる。
     /// 出していない DLL（型記述子を出す前の arrow が作った `.arc`）は空。
     #[cfg(feature = "native")]
@@ -914,7 +914,7 @@ impl Interpreter {
         // SAFETY: `ar_class_descs` は生成コードが出す定数 `{ i64 数, [数 x ptr] }`（`.arc` の版は読み込みの前に照らした）
         let Ok(table) = (unsafe { lib.get::<*const i64>(b"ar_class_descs\0") }) else { return out };
         let table: *const i64 = *table;
-        // SAFETY: 上と同じ。ポインタの先は `ClassDesc` と同じ並びの定数（64 バイト境界）
+        // SAFETY: 上と同じ。ポインタの先は `ClassDesc` と同じレイアウトの定数（64 バイト境界）
         unsafe {
             let n = table.read() as usize;
             let addrs = table.add(1).cast::<*const crate::interpreter::value::ClassDesc>();
@@ -956,7 +956,7 @@ impl Interpreter {
         let raw_str = String::from_utf8_lossy(&raw);
         // Load config before parsing so custom_type_map is available for all parse_header calls.
         let config = crate::interpreter::cpp_bridge::load_cpp_config(header_dir);
-        // C の型の幅を決める OS（`ar_config.json` の `"os"`・7-32）。動いている OS と違えば誤り
+        // C の型の幅を決める OS（`ar_config.json` の `"os"`・7-32）。動いている OS と違えばエラー
         crate::cpp_header::apply_config_os(&config, true).map_err(|e| format!("CppImport: {e}"))?;
         // 関数・構造体の集め方は型スタブ（`parse_cpp_import`）と同じ 1 つの関数（`collect_header_decls`・7-28）
         let decls = crate::cpp_header::collect_header_decls(&raw_str, header_dir, lang, &config)
@@ -977,7 +977,7 @@ impl Interpreter {
                 eprintln!("CppImport[{lang}]: {} function(s) total", sigs.len());
 
                 // ⚠ 全部の関数を渡す（7-28）。シムのコンパイルで外れた関数は中継 DLL に記号が無く、`load_cpp_wrapper_dll` が
-                //   呼ぶと理由つきの誤りになる関数として登録する（以前は外れた関数を渡さず、「属性が無い」になっていた）
+                //   呼ぶと理由つきのエラーになる関数として登録する（以前は外れた関数を渡さず、「属性が無い」になっていた）
                 let (dll_path, _effective_sigs) =
                     crate::interpreter::cpp_bridge::compile_tl_dll(header_path, &sigs, &struct_defs, &config)?;
                 self.load_cpp_wrapper_dll(&dll_path, &sigs, &struct_defs, header_path_str)
@@ -1240,7 +1240,7 @@ impl Interpreter {
                 });
                 members.insert(sig.name.clone(), Value::NativeFunction(fn_ref));
             } else {
-                // 中継 DLL に入らなかった関数（7-28）: 型スタブにはあるので、呼ぶと理由つきの誤りにする（名前空間から消すと
+                // 中継 DLL に入らなかった関数（7-28）: 型スタブにはあるので、呼ぶと理由つきのエラーにする（名前空間から消すと
                 // 「属性が無い」になって理由が分からない）。未対応のシグネチャは型検査が先に止める
                 let why = sig.unsupported_reason(struct_defs).unwrap_or_else(|| {
                     "the generated C++ shim does not compile it (often a Windows macro of the same name, such as \

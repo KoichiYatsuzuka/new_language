@@ -8,7 +8,7 @@
 #
 # 期待されるエラー:
 #   ParseError: import[py] 'no_such_py_module_xyz': cannot find its types …
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/unresolved_py_int_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/unresolved_py_int_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] no_such_py_module_xyz as p   # expect: parse - "import[py] 'no_such_py_module_xyz': cannot find its types (l"

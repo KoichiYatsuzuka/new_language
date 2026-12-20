@@ -1,9 +1,9 @@
 # native_method_entry_copy_module.ar — インタープリタからコンパイル済みのメソッドを呼ぶときの値渡し
 # （native_object_access_plan.md 6-3・§0.3 ⑬・D-8）
 #
-# 規則（VM と同じ）: `mut` の受け手を `let self` で、`mut` の値を `let` 仮引数で受けるときだけ複製する
+# 規則（VM と同じ）: `mut` のレシーバを `let self` で、`mut` の値を `let` 仮引数で受けるときだけ複製する
 # （`let self` は deep copy、`let` 仮引数は `copy_value`）。`let` の名前は共有する。
-# ⚠ 以前はインタープリタ側の入口（`try_dispatch_native_method`）が受け手と引数をそのまま渡し、
+# ⚠ 以前はインタープリタ側の入口（`try_dispatch_native_method`）がレシーバと引数をそのまま渡し、
 #   呼び出しの間に `mut` の別名を通して書き換えると `let` で受けた側まで変わった。
 # 書き換えの後に入れ子のオブジェクトを読むのは、`int` のフィールドを入口で先読みする（D-7）と差が隠れるため。
 #
@@ -26,7 +26,7 @@ class Box:
         o.inner.v = 6
         return b.inner.v
 
-    # 受け手・引数をそのまま返す（共有されていれば、呼び出し元の値と同じオブジェクトが返る）
+    # レシーバ・引数をそのまま返す（共有されていれば、呼び出し元の値と同じオブジェクトが返る）
     fn me(let self) -> Box:
         return self
 

@@ -1,6 +1,6 @@
 # sqrt_builtin.ar — 組み込み関数 sqrt（CPU の平方根命令 = f64::sqrt）と cbrt（立方根）
 #
-# 対になる誤りの例: sqrt_builtin_error.ar
+# 対になるエラーの例: sqrt_builtin_error.ar
 #
 # - int / bool / float を受け、戻り値は常に float
 # - 負の数は ValueError: math domain error（CPython の math.sqrt と同じ）
@@ -14,6 +14,6 @@ try:
 except ValueError as e:
     print(e)                 # math domain error
 
-# cbrt（立方根）: 負の数にも実数で定まるので誤りにならない
+# cbrt（立方根）: 負の数にも実数で定まるのでエラーにならない
 print(cbrt(27))              # 3.0
 print(cbrt(-8))              # -2.0

@@ -41,7 +41,7 @@ class Countdown:
 
 
 class Shelf:
-    """__iter__ が生成器を返す（反復できる物）。"""
+    """__iter__ が生成器を返す（反復できるオブジェクト）。"""
 
     def __init__(self, names):
         self.names = list(names)
@@ -64,6 +64,6 @@ class Item:
 
 
 def items(n):
-    """CPython の物（Item）を返す生成器。"""
+    """CPython のオブジェクト（Item）を返す生成器。"""
     for i in range(n):
         yield Item(i)

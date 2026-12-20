@@ -1,10 +1,10 @@
 # py_int_arrow_objects.ar — Arrow のインスタンス・クラス・ジェネレータを Python へ渡す（pandas_import_plan.md の 2-6・D-9）
 #
-# - インスタンスは写さずに共有する（CPython と同じ。同じインスタンスを 2 回渡せば同じ物・Python から戻せば同じインスタンス）。
+# - インスタンスは写さずに共有する（CPython と同じ。同じインスタンスを 2 回渡せば同じオブジェクト・Python から戻せば同じインスタンス）。
 #   属性・メソッドは Arrow のインスタンスを読み、`str` / `repr` / `==` / `hash` は Arrow の意味（`__str__` などを持てばそれ）。
 #   Python から見える特殊メソッドは Arrow のクラスが持つものだけ（`__len__` / `__getitem__` / `__add__` …）。
 # - 書けるのは `mut` の変数（と式）を引数に渡したときだけ。`let` の変数は読むだけ（属性への代入・`mut self` のメソッドは TypeError）。
-# - クラス・ジェネレータ関数は呼べる物、ジェネレータは Python の反復子になる。
+# - クラス・ジェネレータ関数は呼べるオブジェクト、ジェネレータは Python の反復子になる。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_arrow_objects.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
@@ -71,7 +71,7 @@ check("an Arrow instance as a dict key", (po.as_key(q) mustbe str) == "found")
 mut info = po.hasattrs(q) mustbe tuple[bool, bool, bool]   # expect: warning MustBeElemTypeUnchecked
 check("hasattr / dir", info == (True, False, True))
 
-# Python が持ち続けた物も同じインスタンス
+# Python が持ち続けたオブジェクトも同じインスタンス
 mut holder = [] => py_list[Point]
 po.keep(holder, q)
 q.x = 100

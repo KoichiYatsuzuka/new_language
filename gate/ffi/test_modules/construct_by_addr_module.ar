@@ -30,7 +30,7 @@ fn spawn(let n: int) -> list[Body]:
         i += 1
     return xs
 
-# スロットの `list` は書ける（コピーは凍っていない）・ほかの物と共有しない
+# スロットの `list` は書ける（コピーは凍っていない）・ほかのオブジェクトと共有しない
 fn trails_independent() -> str:
     mut tr: list[float] = [1.0, 2.0]
     mut a = Body("a", Vec3(0.0, 0.0, 0.0), 1.0, tr, 0)
@@ -39,7 +39,7 @@ fn trails_independent() -> str:
     tr[0] = 7.0
     return str(len(a.trail)) + "," + str(len(b.trail)) + "," + str(b.trail[0]) + "," + str(tr[0])
 
-# 残りの引数（`bool`）を `CB_INIT_SLOTS_AT` で入れる道と並べる・`list[int]`・数の `str(..)`
+# 残りの引数（`bool`）を `CB_INIT_SLOTS_AT` で入れる経路と並べる・`list[int]`・数の `str(..)`
 fn tags(let n: int) -> list[Tag]:
     mut out: list[Tag] = []
     for k in range(n):
@@ -47,7 +47,7 @@ fn tags(let n: int) -> list[Tag]:
         out.append(Tag(str(k * 10), ids, k % 2 == 0))
     return out
 
-# アリーナに積む道の生成（`list` へ足さない・値を読むだけ）
+# アリーナに積む経路の生成（`list` へ足さない・値を読むだけ）
 fn label_len(let n: int) -> int:
     mut total = 0
     for k in range(n):
@@ -55,7 +55,7 @@ fn label_len(let n: int) -> int:
         total += len(Tag("t" + str(k), ids, True).label)
     return total
 
-# 引数の `s[i]` が IndexError（領域は空のまま・今までの道へ回って誤りが届く）
+# 引数の `s[i]` が IndexError（領域は空のまま・従来の経路へ回ってエラーが届く）
 fn bad_index(let s: str, let i: int) -> str:
     mut ids: list[int] = [1]
     try:

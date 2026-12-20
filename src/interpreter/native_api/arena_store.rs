@@ -1,13 +1,13 @@
-// native_api/arena_store.rs — ハンドルの値の表（アリーナ）と、ループ変数の留め置きのスロット（object_memory_plan.md 3-1 の ⅱ の ⑤）。
+// native_api/arena_store.rs — ハンドルの値の表（アリーナ）と、ループ変数のピン留めのスロット（object_memory_plan.md 3-1 の ⅱ の ⑤）。
 //
 // ハンドル `h` の値:
 //   - `0 <= h < PINNED_BASE` … アリーナのスロット `vals[h]`（`Vec` の位置。巻き戻し・詰め直しで消える・動く）
-//   - `PINNED_BASE <= h < PINNED_BASE + PINNED_SLOTS` … 留め置きのスロット `pinned[h - PINNED_BASE]`
+//   - `PINNED_BASE <= h < PINNED_BASE + PINNED_SLOTS` … ピン留めのスロット `pinned[h - PINNED_BASE]`
 //
-// 留め置きのスロットは `for x in <list[クラス]>` のループ変数のためのスロット（field 130 `iter_begin_pinned`）。スロットの値は要素を
-// **参照の数を数えずに**指す `Value::Instance`（`InstRef::alias_unowned`）で、生成コードが周ごとにスロットの `InstRef` へ要素のブロックの
-// ポインタを書く。要素は入口で取ったコピーの並び（`NativeIter::Pinned`）が生かす。スロットは巻き戻し・詰め直しで消えず動かないので、
-// 周ごとに要素をアリーナへ積まずに、ハンドル（スロットの番号）を今までの道（コールバック）へそのまま渡せる。
+// ピン留めのスロットは `for x in <list[クラス]>` のループ変数のためのスロット（field 130 `iter_begin_pinned`）。スロットの値は要素を
+// **参照カウントを数えずに**指す `Value::Instance`（`InstRef::alias_unowned`）で、生成コードが反復ごとにスロットの `InstRef` へ要素のブロックの
+// ポインタを書く。要素は入口で取ったコピーの配列（`NativeIter::Pinned`）が生かす。スロットは巻き戻し・詰め直しで消えず動かないので、
+// 反復ごとに要素をアリーナへ積まずに、ハンドル（スロットの番号）を従来の経路（コールバック）へそのまま渡せる。
 // ⚠ スロットは捨てない（`ManuallyDrop`）。ループが終わった後のスロットの値は解放済みのインスタンスを指しうるので、生成コードはループ変数の
 //   ハンドルをループの外へ出さない形でだけ使う（`llvm_codegen` の `pinned_loop_class`・`pinned.rs`）。
 
@@ -15,12 +15,12 @@ use std::mem::ManuallyDrop;
 
 use super::Value;
 
-/// 留め置きのスロットの最初のハンドル。アリーナのスロット（`Vec` の位置）とは重ならない。
+/// ピン留めのスロットの最初のハンドル。アリーナのスロット（`Vec` の位置）とは重ならない。
 pub(crate) const PINNED_BASE: i64 = 1 << 40;
-/// 留め置きのスロットの数（同時に回っている、スロットを使うループの数の上限。超えたループは今までの道で回る）。
+/// ピン留めのスロットの数（同時に回っている、スロットを使うループの数の上限。超えたループは従来の経路で回る）。
 pub(crate) const PINNED_SLOTS: usize = 64;
 
-/// `h` が留め置きのスロットのハンドルか。
+/// `h` がピン留めのスロットのハンドルか。
 ///
 /// 例: `if is_pinned(h) { return h; }`（詰め直しで動かさない）
 #[inline(always)]
@@ -29,16 +29,16 @@ pub(crate) fn is_pinned(h: i64) -> bool {
 }
 
 /// ハンドルの値の表。`Vec<Value>`（アリーナのスロット）として読み書きでき（`Deref`）、ハンドルで引く `get` / `get_mut` / 添字は
-/// 留め置きのスロットも引く。
+/// ピン留めのスロットも引く。
 ///
 /// メンバー:
 /// - `vals`（`Vec<Value>`）: アリーナのスロット（ハンドル = 位置）
-/// - `pinned`（`Box<[ManuallyDrop<Value>]>`・`PINNED_SLOTS` 個）: 留め置きのスロット（ハンドル = `PINNED_BASE` + 位置）。捨てない
+/// - `pinned`（`Box<[ManuallyDrop<Value>]>`・`PINNED_SLOTS` 個）: ピン留めのスロット（ハンドル = `PINNED_BASE` + 位置）。捨てない
 ///
 /// 関数:
-/// - [`Self::with_capacity`]: 空の表（留め置きのスロットは `None`）
-/// - [`Self::get`] / [`Self::get_mut`]: ハンドルで引く（`get_mut` は留め置きのスロットを返さない）
-/// - [`Self::pin_alias`]: 留め置きのスロットに要素を指す値を書き、生成コードが書き換える `InstRef` のスロットのポインタを返す
+/// - [`Self::with_capacity`]: 空の表（ピン留めのスロットは `None`）
+/// - [`Self::get`] / [`Self::get_mut`]: ハンドルで引く（`get_mut` はピン留めのスロットを返さない）
+/// - [`Self::pin_alias`]: ピン留めのスロットに要素を指す値を書き、生成コードが書き換える `InstRef` のスロットのポインタを返す
 ///
 /// 例:
 /// ```ignore
@@ -60,7 +60,7 @@ impl Arena {
         }
     }
 
-    /// ハンドル `i` の値（アリーナのスロットか留め置きのスロット）。どちらでもなければ `None`。
+    /// ハンドル `i` の値（アリーナのスロットかピン留めのスロット）。どちらでもなければ `None`。
     ///
     /// 例: `st.arena.get(h as usize)`
     #[inline(always)]
@@ -71,7 +71,7 @@ impl Arena {
         }
     }
 
-    /// [`Self::get`] の外れた道（留め置きのスロット）。
+    /// [`Self::get`] の外れたときの経路（ピン留めのスロット）。
     #[cold]
     #[inline(never)]
     fn get_pinned(&self, i: usize) -> Option<&Value> {
@@ -79,8 +79,8 @@ impl Arena {
         self.pinned.get(k).map(|v| &**v)
     }
 
-    /// アリーナのスロット `i` を書き換えるための参照。⚠ 留め置きのスロットは返さない（スロットは要素を指すコピーで、書き換えると要素の参照の数が
-    /// 合わなくなる）。書き換える道（作りたての値を取り出す・C の書き戻し）へ留め置きのスロットが来るのは生成コードの誤り。
+    /// アリーナのスロット `i` を書き換えるための参照。⚠ ピン留めのスロットは返さない（スロットは要素を指すコピーで、書き換えると要素の参照カウントが
+    /// 合わなくなる）。書き換える経路（作りたての値を取り出す・C の書き戻し）へピン留めのスロットが来るのは生成コードのエラー。
     ///
     /// 例: `if let Some(slot) = st.arena.get_mut(h as usize) { *slot = v; }`
     #[inline]
@@ -89,15 +89,15 @@ impl Arena {
         self.vals.get_mut(i)
     }
 
-    /// 留め置きのスロット `slot` に `first` を指す値（参照の数を数えないコピー）を書き、その値の中の `InstRef` のスロットのポインタを返す。
-    /// 生成コードはそのポインタへ要素のブロックのポインタを書いて、スロットの値を周ごとの要素に替える（`InstRef` はブロックのポインタ 8 バイト・`repr(transparent)`）。
+    /// ピン留めのスロット `slot` に `first` を指す値（参照カウントを数えないコピー）を書き、その値の中の `InstRef` のスロットのポインタを返す。
+    /// 生成コードはそのポインタへ要素のブロックのポインタを書いて、スロットの値を反復ごとの要素に替える（`InstRef` はブロックのポインタ 8 バイト・`repr(transparent)`）。
     ///
     /// # Safety
     /// スロットの値を読む間、スロットが指すインスタンス（`first` と、後でポインタに書かれる要素）をほかの参照が生かしていること。
     ///
     /// 例: `let addr = unsafe { st.arena.pin_alias(k, &refs[0]) };`
     pub(crate) unsafe fn pin_alias(&mut self, slot: usize, first: &crate::interpreter::value::InstRef) -> *mut *mut u64 {
-        // 前の値は捨てない（参照の数を数えない写しか `None`）
+        // 前の値は捨てない（参照カウントを数えない写しか `None`）
         // SAFETY: 関数の契約
         let alias = ManuallyDrop::into_inner(unsafe { first.alias_unowned() });
         self.pinned[slot] = ManuallyDrop::new(Value::Instance(alias));

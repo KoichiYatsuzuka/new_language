@@ -17,7 +17,7 @@ impl Interpreter {
     /// 評価済み引数（`is_mutable` フラグ込み）で行う。呼び出し側は obj が Instance であることを
     /// 型注釈で保証してから使う（型検査が健全性を担保）。
     ///
-    /// `recv_mut` は受け手が `mut` の値か（VM の `mut_mask` の bit 31・`arg_is_mutable` と同じ規則・6-1）。
+    /// `recv_mut` はレシーバが `mut` の値か（VM の `mut_mask` の bit 31・`arg_is_mutable` と同じ規則・6-1）。
     /// `let self` は `mut` の値を受けるときだけ複製する（D-8）。分からない呼び出し側は `true`（保守的に複製）。
     /// ⚠ オーバーロードの振り分けは今も保守的に複製する（結果は同じで遅いだけ）。
     pub(crate) fn call_instance_method_evaled(
@@ -52,7 +52,7 @@ impl Interpreter {
         // method IC 命中: 単一メソッドを直接ディスパッチする（gen / native / static / class メソッドは IC に載らない）。
         // ⚠ IC にはアクセスレベルも焼いてあるが、実行時には見ない（型検査が確かめた・call_speed_plan.md 5-5。名前が文字列の形は
         //   `getattr` などが先に止める・object_memory_plan.md 3-26・D-26）。
-        // ⚠ `mut self` のメソッドは、受け手が不変（`let` の束縛・`freeze` の後）なら当たりにしない（下の遅い道が誤りを出す）。
+        // ⚠ `mut self` のメソッドは、レシーバが不変（`let` の束縛・`freeze` の後）なら当たりにしない（下の低速パスがエラーを出す）。
         //   以前は `mut self` を IC に載せず、呼ぶたびにネイティブのメソッドの表・`gen` の表を引いていた（speed_plan.md 3-1）。
         if let Some(c) = cache {
             let class_key = inst_rc.borrow().class_desc().ic_key();
@@ -77,8 +77,8 @@ impl Interpreter {
             inst_rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE != 0;
 
         // IC に焼くアクセスレベル（フェーズ10 10-6）。⚠ 実行時には確かめない: クラスの外から private のメソッドを呼ぶ形は型検査の
-        //   誤り（`PrivateAccessError`・5-5）、名前が文字列の形は `getattr` などが先に止める（object_memory_plan.md 3-26・D-26）。
-        //   ⚠ 非公開のメソッドを持たないクラス（大半）は表を引かない（呼び出しの度に通る道）。
+        //   エラー（`PrivateAccessError`・5-5）、名前が文字列の形は `getattr` などが先に止める（object_memory_plan.md 3-26・D-26）。
+        //   ⚠ 非公開のメソッドを持たないクラス（大半）は表を引かない（呼び出しの度に通る経路）。
         let level = if class.method_access.is_empty() {
             crate::ast::AttrCache::PUBLIC
         } else {
@@ -176,7 +176,7 @@ impl Interpreter {
         }
     }
 
-    /// method IC 充填（単一 overload・native なし）。`mut self` も載せる（当たりの道が受け手の可変性を見る）。
+    /// method IC 充填（単一 overload・native なし）。`mut self` も載せる（当たりの経路がレシーバの可変性を見る）。
     fn fill_method_ic(
         c: &crate::ast::AttrCache,
         class: &crate::interpreter::ClassValue,
@@ -227,7 +227,7 @@ impl Interpreter {
         evaled: Vec<(Option<String>, Value, bool)>,
         cache: Option<&crate::ast::NativeCallCache>,
     ) -> Result<Value, String> {
-        // ⚠ 展開時の禁止受け手（D26 / 参考N のメソッド表・タスク 3-7）。
+        // ⚠ 展開時の禁止レシーバ（D26 / 参考N のメソッド表・タスク 3-7）。
         //   ここは VM とツリーウォークの**唯一の**メソッド入口なので 1 か所で足りる。
         if let Some(e) = self.meta_forbidden_receiver(&obj) {
             return Err(e);
@@ -248,7 +248,7 @@ impl Interpreter {
                 )),
             };
         }
-        // Python のオブジェクトのメソッドは PyO3 経由で呼ぶ。⚠ 受け手と引数を手放して渡す（写すと CPython から見える参照が
+        // Python のオブジェクトのメソッドは PyO3 経由で呼ぶ。⚠ レシーバと引数を手放して渡す（写すと CPython から見える参照が
         //   1 つ多くなり、pandas の inplace=True のメソッドが連鎖代入を見誤る・pandas_import_plan.md の D-5）
         let obj = match obj {
             Value::PyObject(handle) => {
@@ -385,7 +385,7 @@ impl Interpreter {
             // #27-b: Instance のディスパッチは `call_instance_method_evaled` に 1 本化した。
             // 以前はこのアームが同じ判断（copy／method IC／gen／native／static・class 判定／
             // 不変性フィルタ／オーバーロード）を**二重に実装**しており、VM 経路と食い違う余地があった。
-            // 受け手の式が無いので `let self` は保守的に複製する（6-1）。
+            // レシーバの式が無いので `let self` は保守的に複製する（6-1）。
             Value::Instance(_) => {
                 self.call_instance_method_evaled(obj, method_name, evaled, cache.map(|c| &c.2), None, true)
             }
@@ -424,7 +424,7 @@ impl Interpreter {
             }
             Value::Namespace(ns) => {
                 // `import[py]` のモジュール: CPython の `m.f(..)` と同じく、属性を読んでそのまま呼ぶ（1 回の GIL の中・
-                // 受け手のモジュールの参照も呼び出しの間だけ持つ）。⚠ `namespace_member`（`py_getattr`）で読んでから呼ぶと
+                // レシーバのモジュールの参照も呼び出しの間だけ持つ）。⚠ `namespace_member`（`py_getattr`）で読んでから呼ぶと
                 // GIL を 2 回取り、1 回の呼び出しが 0.6〜0.9 µs 遅くなった（pandas_import_plan.md の 1-4・実測）。
                 // 無い名前は Python の `AttributeError`（同じ名前の Arrow の例外・2-1）
                 if let Some(crate::interpreter::value::NsLive::Python(module)) = &ns.live {

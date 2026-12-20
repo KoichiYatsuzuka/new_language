@@ -1,6 +1,6 @@
 # py_dict_methods.ar — Python の dict のメソッドを使うモジュール（CPython で実行する）
 #
-# get / pop / setdefault / update / popitem / clear / copy（誤りの文言も CPython）。
+# get / pop / setdefault / update / popitem / clear / copy（エラーの文言も CPython）。
 # `__hash__` / `__eq__` を持つキー（`Key("Name")` と `Key("NAME")` が同じ）もそのまま引ける。
 # `counts[w] = counts.get(w, 0) + 1` / `groups.setdefault(k, []).append(w)` のよくある形も動く
 # （`setdefault` は辞書に入れた後の値を返す）。

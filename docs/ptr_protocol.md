@@ -10,7 +10,7 @@ D-1・D-7）。長さ・型・解放の責任はこの構造体にだけ書き�
 | C# | [`bridge/ptr_protocol/ArPtrProtocol.cs`](../bridge/ptr_protocol/ArPtrProtocol.cs)（`[StructLayout(Sequential)]`） |
 | Arrow の実装 | `src/interpreter/value/ptr.rs`（`PtrProtocolRaw`） |
 
-⚠ 3 つは同じ並び・同じ値です（64 ビットで 48 バイト）。単体テストが突き合わせています。
+⚠ 3 つは同じレイアウト・同じ値です（64 ビットで 48 バイト）。単体テストが突き合わせています。
 
 ## 構造体
 

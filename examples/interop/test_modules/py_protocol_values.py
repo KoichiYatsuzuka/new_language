@@ -1,4 +1,4 @@
-# py_protocol_values.py — CPython の物と protocol（examples/interop/py_protocol_values.ar）
+# py_protocol_values.py — CPython のオブジェクトと protocol（examples/interop/py_protocol_values.ar）
 
 
 class Bag:

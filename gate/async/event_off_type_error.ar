@@ -2,7 +2,7 @@
 #
 # 対になる正常系: gate/ffi/event_external_off.ar・event_handler.ar
 #
-# `off` が外せるのは関数・メソッド・クラス・呼べるインスタンス・Python の物・Rust / C の関数。ほかの値は、以前は黙って
+# `off` が外せるのは関数・メソッド・クラス・呼べるインスタンス・Python のオブジェクト・Rust / C の関数。ほかの値は、以前は黙って
 # 何も外さなかった。
 # expect-file: runtime TypeError "'off' cannot find a handler of type 'int'"
 

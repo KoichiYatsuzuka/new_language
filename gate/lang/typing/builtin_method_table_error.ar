@@ -1,7 +1,7 @@
 # builtin_method_table_error.ar — 組み込みの値のメソッドの戻り値の型が合わない（open_bugs.md の #66）
 #
 # 対になる正常系: builtin_method_table.ar
-# 戻り値の型は拡張と同じ表（src/type_check/builtin_method_sigs.rs）から引き、型変数は受け手の型の引数に置き換わる。
+# 戻り値の型は拡張と同じ表（src/type_check/builtin_method_sigs.rs）から引き、型変数はレシーバの型の引数に置き換わる。
 
 fn f(let s: str, let d: dict[str, int], mut st: set[int], let fs: frozenset[str], let fx: fixed_list[int], mut g: generator[float], let r: Result[int, str]) -> None:
     let a: str = s.count("a")            # ⛔ int   # expect: static VarTypeMismatch

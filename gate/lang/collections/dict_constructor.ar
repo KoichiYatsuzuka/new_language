@@ -1,6 +1,6 @@
 # dict_constructor.ar — dict(...) で辞書を作る（python_builtins_plan.md のタスク 3-1）
 #
-# 対になる誤りの例: dict_constructor_error.ar
+# 対になるエラーの例: dict_constructor_error.ar
 #
 # CPython の dict と同じ作り方:
 #   - dict()            空の辞書

@@ -1,5 +1,5 @@
 # @id: C10
-# @obligation: キーワード引数の名前誤り
+# @obligation: キーワード引数の名前エラー
 # @baseline: STATIC
 #
 # ⚠ この検体は**意図的に型エラーを 1 つだけ**含む。type_obligations.ps1 が実行して

@@ -78,7 +78,7 @@ pub(super) extern "C" fn ar_assign_attr_ic(obj_h: i64, name_ptr: *const u8, name
 }
 
 /// field 113（speed_plan.md 2-6）: `val_h` が作りたての値を積んだばかりのスロット（生成コードのフラグ・12-1）。値をスロットから取り出すので、持ち手が
-/// 1 つになり、格納の前の複製が要らない（VM はスタックの値を渡し切る）。誤りが積まれていれば取り出さない（何もしない）。
+/// 1 つになり、格納の前の複製が要らない（VM はスタックの値を渡し切る）。エラーが積まれていれば取り出さない（何もしない）。
 pub(super) extern "C" fn ar_assign_attr_fresh(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64, cell: *mut u64) {
     let val = with_state(|s| {
         let mut st = s.borrow_mut();
@@ -88,7 +88,7 @@ pub(super) extern "C" fn ar_assign_attr_fresh(obj_h: i64, name_ptr: *const u8, n
         if val_h < INT_CACHE_BASE as i64 {
             return Some(st.clone_value(val_h));
         }
-        // いちばん上のスロットならスロットごと消す（周の終わりの巻き戻しで捨てる値が減る）
+        // いちばん上のスロットならスロットごと消す（反復の終わりの巻き戻しで捨てる値が減る）
         if val_h as usize + 1 == st.arena.len() {
             return st.arena.pop();
         }
@@ -116,11 +116,11 @@ pub(super) extern "C" fn ar_assign_float_field_ic(obj_h: i64, name_ptr: *const u
 }
 
 /// 数値の書き込みの IC の命中経路（copy_alloc_speed_plan.md 8-8）。書き込みの IC が当たれば、アリーナとインスタンスを 1 回
-/// 借りたまま検査と格納を済ませて `true`。当たらなければ何もせずに `false`（呼ぶ側が今までの道 `assign_attr_ic_value` へ回る）。
+/// 借りたまま検査と格納を済ませて `true`。当たらなければ何もせずに `false`（呼ぶ側が従来の経路 `assign_attr_ic_value` へ回る）。
 ///
 /// やることは `attr_assign_inner` の命中の枝と同じ（`ic_slot` → `field_mutability_vec` → [`Interpreter::store_field_checked`]。
-/// 不変のフィールド・不変のインスタンス・型の合わない値は同じ文面のエラーになる）。違うのは通り道だけ:
-/// - 受け手をアリーナから写さない（`Rc` の増減が無い）・インタープリタを取り出さない・一時の `AttrCache` を作らない
+/// 不変のフィールド・不変のインスタンス・型の合わない値は同じ文面のエラーになる）。違うのは通り経路だけ:
+/// - レシーバをアリーナから写さない（`Rc` の増減が無い）・インタープリタを取り出さない・一時の `AttrCache` を作らない
 /// - 格納の前の複製（`copy_for_store`）を呼ばない: 値は `int` / `float` で、複製しても同じ値
 /// ⚠ 以前は当たっても `attr_assign_ic` を通り、`b.mass = 2.0` が 1 回 42 ns かかっていた（読み出しは 12.5 ns・§0.7）。
 /// ⚠ 値がハンドルの書き込み（field 61）はここを通さない: 格納の前の複製にインタープリタが要る。
@@ -137,19 +137,19 @@ pub(super) fn assign_number_ic_hit(obj_h: i64, name_ptr: *const u8, name_len: i3
     }
     with_state(|s| {
         let mut st = s.borrow_mut();
-        // 先に積まれたエラーがあれば何もしない（今までの道も、セルが埋まっていればここで戻る）
+        // 先に積まれたエラーがあれば何もしない（従来の経路も、セルが埋まっていればここで戻る）
         if st.error.is_some() {
             return true;
         }
         let stored = {
             let Some(Value::Instance(rc)) = st.arena.get(obj_h as usize) else { return false };
-            // 借りられない（誰かが借りたまま）なら今までの道に任せる
+            // 借りられない（誰かが借りたまま）なら従来の経路に任せる
             let Ok(mut inst) = rc.try_borrow_mut() else { return false };
             let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len)) else {
                 return false;
             };
             let is_mutable = inst.class().field_mutability_vec.get(idx).copied().unwrap_or(true);
-            // 複製の診断（`copy_stats`）は今までの道と同じ数え方にする（格納の入口を 1 回・写していない）
+            // 複製の診断（`copy_stats`）は従来の経路と同じ数え方にする（格納の入口を 1 回・写していない）
             crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &val, true);
             // SAFETY: セルが埋まっている箇所の名前は、埋める前に `native_str` が UTF-8 として検査した（`site_name` と同じ）
             let name = unsafe {
@@ -166,7 +166,7 @@ pub(super) fn assign_number_ic_hit(obj_h: i64, name_ptr: *const u8, name_len: i3
 
 /// `a.b.c = v` を 1 回で行う（field 74・12-3・D-13）。途中の段は VM の `GetAttr` と同じ IC で読み（命中なら
 /// `ic_slot`、外れたら `get_attr_val(.., Some(cache))` がセルを埋める）、最後の段は fields 61 / 65 / 66 と同じ
-/// `attr_assign_ic` で書く。途中の値はアリーナに積まない（積んで周ごとに巻き戻していた分を省く）。
+/// `attr_assign_ic` で書く。途中の値はアリーナに積まない（積んで反復ごとに巻き戻していた分を省く）。
 /// 属性名はセルが空のときだけ検査する（`site_name`）。
 pub(super) extern "C" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_steps: i32, kind: i32, value: i64) {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -205,7 +205,7 @@ pub(super) extern "C" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_ste
             set_native_error(format!("NativeError: no inline cache cell for attribute '{name}'"));
             return;
         }
-        // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
+        // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じレイアウト。
         let cell = unsafe { &*(cell as *const AtomicU64) };
         let packed = cell.load(Ordering::Relaxed);
         let hit = match &obj {
@@ -265,7 +265,7 @@ fn assign_attr_ic_value(obj_h: i64, name_ptr: *const u8, name_len: i32, val: Val
         return;
     }
     let interp = unsafe { &mut *interp_ptr };
-    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
+    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じレイアウト。
     let cell = unsafe { &*(cell as *const AtomicU64) };
     let cache = crate::ast::AttrCache(std::cell::Cell::new(cell.load(Ordering::Relaxed)));
     let r = interp.attr_assign_ic(obj, name, val, Some(&cache));
@@ -379,7 +379,7 @@ enum NativeKey {
 }
 
 impl NativeKey {
-    /// 知らない種類は誤りを積んで `None`。
+    /// 知らない種類はエラーを積んで `None`。
     fn of(kind: i32, a: i64, b: i64) -> Option<NativeKey> {
         match kind {
             0 => Some(NativeKey::Int(a)),
@@ -428,7 +428,7 @@ fn real_value(st: &NativeCallState, h: i64) -> Option<&Value> {
 }
 
 /// field 114（speed_plan.md 2-7）: `obj[key] = v`。数・文字列を今ある要素に差し替えるのは借りたまま、ほかは VM の `SetIndex` と同じ入口
-/// （`set_item_fast` → `eval_setitem`: 格納の複製・新しいキー・範囲外・`__setitem__`・CPython の物）。
+/// （`set_item_fast` → `eval_setitem`: 格納の複製・新しいキー・範囲外・`__setitem__`・CPython のオブジェクト）。
 pub(super) extern "C" fn ar_set_item(obj_h: i64, key_kind: i32, a: i64, b: i64, val_kind: i32, v: i64) {
     let Some(key) = NativeKey::of(key_kind, a, b) else { return };
     let number = match val_kind {
@@ -487,7 +487,7 @@ fn set_item_slow(obj_h: i64, key: NativeKey, value: Option<Value>, v: i64, fresh
     }
 }
 
-/// field 115（speed_plan.md 2-7）: `xs[i] op= <数>` が読んで書く、数の要素のポインタ（[`num_item_ptr`]）。誤りが積まれていれば空。
+/// field 115（speed_plan.md 2-7）: `xs[i] op= <数>` が読んで書く、数の要素のポインタ（[`num_item_ptr`]）。エラーが積まれていれば空。
 pub(super) extern "C" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i64, kind: i32) -> *mut u64 {
     let Some(key) = NativeKey::of(key_kind, a, b) else { return std::ptr::null_mut() };
     with_state(|s| {
@@ -554,7 +554,7 @@ fn slice_word(st: &NativeCallState, kind: i32, v: i64) -> Option<Option<i64>> {
     }
 }
 
-/// スライスの値を作る（今までの入口へ渡す）。誤りが積まれていれば空。
+/// スライスの値を作る（今までの入口へ渡す）。エラーが積まれていれば空。
 fn slice_operands(obj_h: i64, kinds: i32, words: [i64; 3]) -> Option<(&'static mut crate::interpreter::Interpreter, Value, Value)> {
     let (has_err, obj, parts, interp_ptr) = with_state(|s| {
         let st = s.borrow();
@@ -594,9 +594,9 @@ fn subscript_with(obj_h: i64, key: NativeKey) -> i64 {
             return Some(TL_NONE);
         }
         let (obj, key) = real_value(&st, obj_h).zip(key.as_ref(&st))?;
-        // 文字列の 1 文字は、結果（`SharedText`）をアリーナのスロットへ直接書く。⚠ ほかの腕と `Option<Value>` で合流させると、
+        // 文字列の 1 文字は、結果（`SharedText`）をアリーナのスロットへ直接書く。⚠ ほかのアームと `Option<Value>` で合流させると、
         // 値をスタックで組み立てて（詰め物のバイトまで 1・2・4 バイトずつ）から 16 バイトずつ写し、書いた直後の値を待った
-        // （積むのは別の関数: 同じ関数に置くと、LLVM が下の腕の積む処理とまとめてスタックを通した）
+        // （積むのは別の関数: 同じ関数に置くと、LLVM が下のアームの積む処理とまとめてスタックを通した）
         if let (Value::Str(s), KeyRef::Int(i)) = (obj, key) {
             let c = char_at(s, i)?;
             return Some(push_str_handle(&mut st.arena, c));
@@ -628,7 +628,7 @@ fn push_str_handle(arena: &mut Vec<Value>, s: SharedText) -> i64 {
     push_with(arena, || Value::Str(s))
 }
 
-/// 今までの添字（範囲外・キーなしの誤り・`__getitem__`）。誤りは積んで `None`。
+/// 今までの添字（範囲外・キーなしのエラー・`__getitem__`）。エラーは積んで `None`。
 #[cold]
 #[inline(never)]
 fn subscript_slow(obj_h: i64, key: NativeKey) -> Option<Value> {
@@ -654,7 +654,7 @@ fn subscript_slow(obj_h: i64, key: NativeKey) -> Option<Value> {
 /// field 91（speed_plan.md 2-10）: 要素が数と分かっている添字。ボックスを作らずに数を返す。
 ///
 /// リストと生の `int` の添字は、その場で要素を見る（範囲の中・種類どおりのときだけ）。ほかは今までの添字
-/// （`eval_subscript`・範囲外やキーなしの誤り・`__getitem__`）を呼び、結果の型を確かめて取り出す。
+/// （`eval_subscript`・範囲外やキーなしのエラー・`__getitem__`）を呼び、結果の型を確かめて取り出す。
 pub(super) extern "C" fn ar_subscript_num(obj_h: i64, key: i64, key_kind: i32, kind: i32) -> i64 {
     enum Fast {
         Done(i64),
@@ -718,11 +718,11 @@ fn subscript_num_slow(obj_h: i64, key: NativeKey, kind: i32) -> i64 {
 }
 
 /// 大域のスロットの番号を、箇所のセル（番号 + 1・0 は未解決）から引く。覚えたスロットの名前が違えば（別のインタープリタ＝非同期のスレッドは
-/// スロットの並びが違いうる）引き直す。大域に無ければ `None`。
+/// スロットのレイアウトが違いうる）引き直す。大域に無ければ `None`。
 #[inline]
 fn global_slot(interp: &crate::interpreter::Interpreter, cell: *mut u64, name: &str) -> Option<usize> {
     use std::sync::atomic::{AtomicU64, Ordering};
-    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
+    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じレイアウト。
     let cell = (!cell.is_null()).then(|| unsafe { &*(cell as *const AtomicU64) });
     if let Some(c) = cell {
         let v = c.load(Ordering::Relaxed);

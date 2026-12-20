@@ -79,11 +79,11 @@ impl TupleData {
 /// - `key_type`: 有効なキーの型名。型なし辞書は `"Any"`
 /// - `item_type`: 有効な値の型名。型なし辞書は `"Any"`
 ///
-/// ## 値の並び（object_memory_plan.md D-5・D-16・2-4 の ③）
+/// ## 値の配列（object_memory_plan.md D-5・D-16・2-4 の ③）
 ///
-/// キー（と保存したハッシュ）は `table`、値は挿入順に並べた別の並び `vals`（[`ListData`]）に置く。`table` の位置 `i` の
-/// キーの値は `vals` の位置 `i`。値の並びは `list` と同じく静的な型で決め（`dict[str, float]` は
-/// `f64` の並び）、入らない値を書くと `Value` の並びに広げる（`ListData` の頭の説明）。⚠ 値は [`ElemRef`] で読む（数の並びは
+/// キー（と保存したハッシュ）は `table`、値は挿入順に並べた別の配列 `vals`（[`ListData`]）に置く。`table` の位置 `i` の
+/// キーの値は `vals` の位置 `i`。値の配列は `list` と同じく静的な型で決め（`dict[str, float]` は
+/// `f64` の配列）、入らない値を書くと `Value` の配列に広げる（`ListData` の頭の説明）。⚠ 値は [`ElemRef`] で読む（数の配列は
 /// 作った値）。⚠ `table` と `vals` を別々に書き換えない（位置がずれる）: 足す・取り除く・空にするはこの型のメソッドだけが行う。
 #[derive(Debug)]
 pub struct DictData {
@@ -114,7 +114,7 @@ pub(crate) struct HKey<'a> {
 /// [`DictData`] の中の、キーの表（`DictTable`）の位置（バイト・生成コードが読む・3-3 の ⅳ）。
 #[allow(dead_code)]
 pub(crate) const DICT_TABLE_OFFSET: usize = std::mem::offset_of!(DictData, table);
-/// [`DictData`] の中の、値の並び（`ListData`）の位置（バイト）。
+/// [`DictData`] の中の、値の配列（`ListData`）の位置（バイト）。
 #[allow(dead_code)]
 pub(crate) const DICT_VALS_OFFSET: usize = std::mem::offset_of!(DictData, vals);
 
@@ -141,7 +141,7 @@ impl<'a> KeyRef<'a> {
 
 
 impl DictData {
-    /// 整数・文字列のキーの位置。ほかのキーは `None`（`__eq__` / `__hash__` を呼びうるので、呼ぶ側が一般の道で引く）。
+    /// 整数・文字列のキーの位置。ほかのキーは `None`（`__eq__` / `__hash__` を呼びうるので、呼ぶ側が汎用の経路で引く）。
     ///
     /// ⚠ 照合は**型厳密**（`Interpreter::values_eq_key` と同じ）: 整数のキーは整数とだけ、文字列は文字列とだけ等しい。ハッシュの
     ///   手がかりが偶然一致した別の種類のキー（`3.0`・`__eq__` を持つインスタンス）と等しいとは言わない。
@@ -191,7 +191,7 @@ impl DictData {
         }
     }
 
-    /// `src` と同じ型名・同じ値の並びの種類の、空の辞書（写す道が使う・2-4 の ③）。
+    /// `src` と同じ型名・同じ値の配列の種類の、空の辞書（写す経路が使う・2-4 の ③）。
     pub fn empty_like(src: &DictData) -> Self {
         Self {
             key_type: src.key_type.clone(),
@@ -303,7 +303,7 @@ impl DictData {
         (0..self.table.len()).map(|i| HKey { hash: self.table.hash_at(i), key: self.table.key_at(i) }).zip(self.vals.iter())
     }
 
-    /// 値の並び（読むだけ・2-4 の ③）。
+    /// 値の配列（読むだけ・2-4 の ③）。
     pub(crate) fn value_list(&self) -> &ListData {
         &self.vals
     }
@@ -396,14 +396,14 @@ impl DictData {
         self.vals.get(idx)
     }
 
-    /// 索引で値を差し替える（`index_of_with` が見つけた位置に書く・値の並びに入らなければ広げてから）。範囲の外は何もしない。
+    /// 索引で値を差し替える（`index_of_with` が見つけた位置に書く・値の配列に入らなければ広げてから）。範囲の外は何もしない。
     pub(crate) fn set_at(&mut self, idx: usize, value: Value) {
         if idx < self.vals.len() {
             self.vals.set(idx, value);
         }
     }
 
-    /// 索引（範囲の内）の値を `value` に替え、前の値を返す。値の並びに入らなければ替えずに `value` を返す（速い道が今までの入口へ
+    /// 索引（範囲の内）の値を `value` に替え、前の値を返す。値の配列に入らなければ替えずに `value` を返す（高速パスが今までの入口へ
     /// 回す・[`ListData::replace_at`]）。範囲の外も `value` を返す。
     #[inline]
     pub(crate) fn replace_at(&mut self, idx: usize, value: Value) -> Result<Value, Value> {
@@ -417,7 +417,7 @@ impl DictData {
         let item_type = &self.item_type;
         let p = self.vals.num_slot_ptr(idx, float)?;
         // SAFETY: `num_slot_ptr` は種類どおりの数のポインタを返す（`float` なら f64・偽なら i64）
-        // ⚠ 数の値は何も持たないので捨てない（`Value` を捨てる呼び出しが残ると、この速い道の 1 割を食った）
+        // ⚠ 数の値は何も持たないので捨てない（`Value` を捨てる呼び出しが残ると、この高速パスの 1 割を食った）
         let now = std::mem::ManuallyDrop::new(unsafe {
             if float { Value::Float(*(p as *const f64)) } else { Value::Int(*(p as *const i64)) }
         });
@@ -441,12 +441,12 @@ impl DictData {
         Some((k, v))
     }
 
-    /// 値の並びを種類 `kind` に詰め直す（作る所が、型検査の書いた種類で呼ぶ・2-4 の ③・[`ListData::pack`]）。
+    /// 値の配列を種類 `kind` に詰め直す（作る所が、型検査の書いた種類で呼ぶ・2-4 の ③・[`ListData::pack`]）。
     pub(crate) fn pack_values(&mut self, kind: crate::ast::ListElemKind) {
         self.vals.pack(kind);
     }
 
-    /// すべてのエントリを取り除く（`d.clear()`・タスク 3-6・値の並びの種類は保つ）。
+    /// すべてのエントリを取り除く（`d.clear()`・タスク 3-6・値の配列の種類は保つ）。
     pub(crate) fn clear(&mut self) {
         self.table.clear();
         self.vals = self.vals.empty_like(0);
@@ -458,14 +458,14 @@ impl DictData {
 // set / frozenset の要素（speed_plan.md 2-19）
 // ---------------------------------------------------------------------------
 
-/// set / frozenset の要素。並びは挿入順の `Vec` のまま（表示・反復の順は変わらない）。
+/// set / frozenset の要素。配列は挿入順の `Vec` のまま（表示・反復の順は変わらない）。
 ///
 /// 全部が数か文字列なら、初めて引いたときに要素のキーのコピー（[`SetKeys`]: 要素ごとのハッシュ・タグ・中身と、要素が [`SET_INDEX_MIN`] 個を
 /// 超えたら開ポインタ法の索引）を作り、`in` / `add` を要素の数に比例させない。ハッシュは set の比べ方（式としての `==`: `1` と `1.0` は同じ
 /// 要素）と同じ規則（[`set_hash`]）。生成コードもコピーを読む（object_memory_plan.md 3-3 の ⅴ・`llvm_codegen/dict_inline.rs` の `@_ar_set_find`）。
 /// ⚠ `Vec` として書き換える（`DerefMut`: `remove` / `retain` / `clear` …）とコピーを捨てる（次に引くとき作り直す）。コピーを保ったまま
 ///   足すのは [`SetData::push_new`] だけ。⚠ 以前は 1 万個の set の `in` が 1 万回の比較、`set(xs)` が 2 乗だった。
-/// ⚠ コピーの文字列の中身はボックスのポインタをビットのまま写したもの（参照の数に入らない・`items` が持つ）。`items` を書き換えたら必ず捨てる。
+/// ⚠ コピーの文字列の中身はボックスのポインタをビットのまま写したもの（参照カウントに入らない・`items` が持つ）。`items` を書き換えたら必ず捨てる。
 #[derive(Default)]
 pub struct SetData {
     items: Vec<Value>,
@@ -500,7 +500,7 @@ pub(crate) struct SetEntry {
 ///
 /// メンバー:
 /// - `state`（`u64`）: [`SET_KEYS_NONE`] / [`SET_KEYS_READY`] / [`SET_KEYS_OTHER`]
-/// - `entries`（`NumVec<SetEntry>`）: 要素と同じ並び（`READY` のときだけ）
+/// - `entries`（`NumVec<SetEntry>`）: 要素と同じ順序（`READY` のときだけ）
 /// - `index`（`NumVec<u32>`）: 開ポインタ法の表（位置 + 1・0 は空き・大きさは 2 のべきで要素の数の 2 倍以上。要素が `SET_INDEX_MIN` 個以下なら空）
 #[repr(C)]
 pub(crate) struct SetKeys {

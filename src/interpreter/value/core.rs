@@ -81,11 +81,11 @@ pub fn note_class_copy_hook(has_copy: bool) {
 /// - `Tuple`: 不変・固定長のシーケンス（各要素の型情報を保持）
 /// - `NativeFunction`: natively compiled function loaded from a shared library
 ///
-/// ⚠ 並びは種類の 1 バイトを先頭に置き、中身を 8 バイト目からにする（`#[repr(u8)]`・32 バイト）。VM（`ScalarImg`・`CallFrame` の
-///   積み方・`Option<Value>` の空のフラグ）とスロットの大きさはこの並びに頼る（`vm/run/scalar_ops.rs` と `value/instance.rs` の大きさの照合）。
+/// ⚠ レイアウトは種類の 1 バイトを先頭に置き、中身を 8 バイト目からにする（`#[repr(u8)]`・32 バイト）。VM（`ScalarImg`・`CallFrame` の
+///   積み方・`Option<Value>` の空のフラグ）とスロットの大きさはこのレイアウトに頼る（`vm/run/scalar_ops.rs` と `value/instance.rs` の大きさの照合）。
 ///   以前は既定の並びで、`String` を持つ種類が 3 つ（`Type` / `Trait` / `Protocol`）あったので偶然この形だった。`Trait` / `Protocol` を
-///   型記述子にしたら（object_memory_plan.md 3-20 の ⅲ）`String` が 1 つになり、rustc が `String` の空きの値に種類を詰める 24 バイトの並びに
-///   変えた（照合がコンパイルの誤りで止めた）。⇒ 偶然に頼らず固定する。
+///   型記述子にしたら（object_memory_plan.md 3-20 の ⅲ）`String` が 1 つになり、rustc が `String` の空きの値に種類を詰める 24 バイトのレイアウトに
+///   変えた（照合がコンパイルのエラーで止めた）。⇒ 偶然に頼らず固定する。
 #[derive(Debug)]
 #[repr(u8)]
 pub enum Value {
@@ -337,7 +337,7 @@ fn deep_clone_group(g: &Rc<super::FnGroup>) -> Rc<super::FnGroup> {
 /// （`thread_values`）が使う。
 ///
 /// - `keep_return_type`: 戻り値の型の文字列を写すか（`deep_clone` の単独の関数は写さない・多重定義は写す: 以前のまま）
-/// - `receiver`: 束縛メソッドの受け手の写し方（`deep_clone` は深く写す・スレッドごとのコピーは共有中の受け手を指す）
+/// - `receiver`: 束縛メソッドのレシーバの写し方（`deep_clone` は深く写す・スレッドごとのコピーは共有中のレシーバを指す）
 ///
 /// 例: `let f2 = copy_fn_value(&f, false, Value::deep_clone);`
 pub(crate) fn copy_fn_value(rc: &FnValue, keep_return_type: bool, receiver: fn(&Value) -> Value) -> FnValue {
@@ -355,7 +355,7 @@ pub(crate) fn copy_fn_value(rc: &FnValue, keep_return_type: bool, receiver: fn(&
         return_type: if keep_return_type { rc.return_type.clone() } else { None },
         // ⚠ スレッドへ送る複製では定義サイトの `Rc` を持ち出さない（#15/#30）。
         vm_chunk: None,
-        // 束縛メソッド（タスク 1-8）は受け手もメソッドの実体も複製する（受け手は `receiver` の写し方）。
+        // 束縛メソッド（タスク 1-8）はレシーバもメソッドの実体も複製する（レシーバは `receiver` の写し方）。
         bound: rc.bound.as_ref().map(|b| {
             use super::BoundTarget as T;
             let target = match &b.target {
@@ -372,7 +372,7 @@ pub(crate) fn copy_fn_value(rc: &FnValue, keep_return_type: bool, receiver: fn(&
     }
 }
 
-/// 共有中の関数のスレッドごとのコピーで、束縛メソッドの受け手を写さずに指してよいか（共有中のフラグを持てる値）。持てない値は写す。
+/// 共有中の関数のスレッドごとのコピーで、束縛メソッドのレシーバを写さずに指してよいか（共有中のフラグを持てる値）。持てない値は写す。
 fn kept_receiver(v: &Value) -> Value {
     match v {
         Value::Instance(_) | Value::List(_) | Value::Dict(_) | Value::Set(_) | Value::Str(_) | Value::Tuple(_)
@@ -381,7 +381,7 @@ fn kept_receiver(v: &Value) -> Value {
     }
 }
 
-/// 共有中の関数の値のスレッドごとのコピー（`thread_values`）。受け手は写さずに指す（フラグは [`ThreadCopy::mark_kept`] が立てる）。
+/// 共有中の関数の値のスレッドごとのコピー（`thread_values`）。レシーバは写さずに指す（フラグは [`ThreadCopy::mark_kept`] が立てる）。
 impl ThreadCopy for FnValue {
     fn thread_copy(&self) -> Self {
         copy_fn_value(self, false, kept_receiver)
@@ -508,7 +508,7 @@ impl Value {
             Value::None => Value::None,
             Value::Undefined => Value::Undefined,
             Value::List(rc) => {
-                // 並びの種類を保つ（数の並びは数を写すだけ・2-4 の ②）
+                // 配列の種類を保つ（数の配列は数を写すだけ・2-4 の ②）
                 let v = rc.borrow().map_copy(|x| x.deep_clone());
                 Value::List(crate::interpreter::ListRef::from_data(v))
             }
@@ -554,11 +554,11 @@ impl Value {
             Value::Instance(rc) => {
                 let b = rc.borrow();
                 // raw ブロックは POD なので写すだけ（クラスの型記述子・flags・raw フィールドすべて保持。写したクラスも同じ型記述子）
-                // クラスは型記述子ごとに 1 回だけ写す（同じディープコピーの会の中では同じコピー・open_bugs.md #81）
+                // クラスは型記述子ごとに 1 回だけ写す（同じディープコピーのセッションの中では同じコピー・open_bugs.md #81）
                 Value::Instance(InstRef::new(InstanceData::copy_mapped(&b, b.class().deep_clone_rc(), |v| v.deep_clone())))
             }
             // ⚠ **`Rc` を clone してはいけない**（#45 / #15）。中身を複製して独立した `Rc` を作る（`copy_fn_value`）。
-            // 束縛メソッド（タスク 1-8）は受け手もメソッドの実体も複製する。
+            // 束縛メソッド（タスク 1-8）はレシーバもメソッドの実体も複製する。
             Value::Function(f) => Value::Function(PtRef::new(Rc::new(copy_fn_value(f, false, Value::deep_clone)))),
             Value::OverloadedFn(fns) => Value::OverloadedFn(PtRef::new(Rc::new(fns.thread_copy()))),
             Value::GeneratorFn(f) => Value::GeneratorFn(PtRef::new(Rc::new(f.thread_copy()))),
@@ -612,7 +612,7 @@ impl Value {
             Value::TemplateGenFn(rc) => Value::TemplateGenFn(PtRef::new(Rc::new(rc.thread_copy()))),
             // Arc-wrapped types: atomic refcount, safe to share across threads
             // CPython の参照を 1 つ増やす（D-5。GIL が無ければ待ち行列へ・`py_interop`）
-            // ⚠ 評価コアと拡張（`native` 無効）では `PyObjHandle` が構築できない型なので、この腕は届かない（警告を黙らせる）
+            // ⚠ 評価コアと拡張（`native` 無効）では `PyObjHandle` が構築できない型なので、このアームは届かない（警告を黙らせる）
             #[allow(unreachable_code)]
             Value::PyObject(h) => Value::PyObject(h.clone()),
             Value::NativeFunction(arc) => Value::NativeFunction(Arc::clone(arc)),

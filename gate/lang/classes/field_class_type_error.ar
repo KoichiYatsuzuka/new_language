@@ -28,7 +28,7 @@
 #
 # ⚠ 8.1 より前はここが実行時エラーだった:
 #   TypeError: value does not match declared type of field 'pet'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/field_class_type_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/field_class_type_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Dog:

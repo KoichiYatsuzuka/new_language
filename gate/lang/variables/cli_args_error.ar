@@ -4,7 +4,7 @@
 #
 # ⚠ 実行時もエントリのファイルの最上位に `args` があり、最上位の `let args = ..` は `NameError: variable 'args' is already
 #   declared` だった（以前は型検査が `args` を知らず、静的には通っていた）。関数の中の `let args` も、ほかの大域の変数を
-#   隠す宣言と同じく静的な誤り。型は `dict[str, str]`。
+#   隠す宣言と同じく静的なエラー。型は `dict[str, str]`。
 
 let n: int = args["k"]   # expect: static VarTypeMismatch
 

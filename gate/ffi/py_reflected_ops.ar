@@ -1,13 +1,13 @@
-# py_reflected_ops.ar — Arrow の値が左・Python の物が右の演算子（known_bugs.md の #8 の ② / ④）
+# py_reflected_ops.ar — Arrow の値が左・Python のオブジェクトが右の演算子（known_bugs.md の #8 の ② / ④）
 #
 # `1 + m` は CPython の `1 + m` と同じ手順で決まる: 左の `int.__add__` が扱えなければ右の `__radd__`、それも
 # `NotImplemented` なら `TypeError`。`x in obj` も CPython と同じで、`__contains__` が無ければ要素を回して探す。
-# ⚠ 以前は右の `__radd__` を直接呼んだので `NotImplemented` が値として出てきて、`__radd__` の無い物は
-#   `AttributeError`、`__contains__` の無い物の `in` も `AttributeError` だった。
+# ⚠ 以前は右の `__radd__` を直接呼んだので `NotImplemented` が値として出てきて、`__radd__` の無いオブジェクトは
+#   `AttributeError`、`__contains__` の無いオブジェクトの `in` も `AttributeError` だった。
 #
 # 別名で書いた型（`list[m.Money]`）と、スタブの `-> Money` から来た値は同じ型（`==` / `in` も通る）。⚠ 以前は
-# `y in xs` が「決して真にならない」の静的な誤りだった。Arrow のリストの `in` は、`==` と同じく CPython の `__eq__` で
-# 比べる（⚠ 以前は同じ物かどうかで比べたので、`__eq__` で等しい別の物が見つからなかった）。
+# `y in xs` が「決して真にならない」の静的なエラーだった。Arrow のリストの `in` は、`==` と同じく CPython の `__eq__` で
+# 比べる（⚠ 以前は同じオブジェクトかどうかで比べたので、`__eq__` で等しい別のオブジェクトが見つからなかった）。
 #
 # 期待される出力:
 #   add: 15 5
@@ -40,7 +40,7 @@ emit([str("compare:"), str(1 < five), str(9 < five)])
 mut b = m.bag()
 emit([str("in:"), str(2 in b), str(7 in b)])
 
-# 右が扱わない（`NotImplemented`）・演算子を持たない物は CPython と同じ `TypeError`
+# 右が扱わない（`NotImplemented`）・演算子を持たないオブジェクトは CPython と同じ `TypeError`
 try:
     mut d = m.declines()
     emit([str(1 + d)])
@@ -55,7 +55,7 @@ except TypeError as e:
 mut wallet: list[m.Money] = [m.money(1), m.money(2)]
 mut two: m.Money = m.money(2)
 emit([str("alias:"), str(m.money(2) in wallet), str(m.money(2) == two)])
-# Arrow の値が左でも、要素の CPython の物の `__eq__` で比べる（speed_plan.md 2-15 の速い道も同じ）
+# Arrow の値が左でも、要素の CPython のオブジェクトの `__eq__` で比べる（speed_plan.md 2-15 の高速パスも同じ）
 mut tickets: list[Any] = ["x", m.ticket(3), m.ticket("k")]
 emit([str("elements:"), str(3 in tickets), str(4 in tickets), str("k" in tickets), str("x" in tickets)])
 emit([str("ok")])

@@ -81,7 +81,7 @@ fn all_widths_class() -> Rc<ClassValue> {
 }
 
 /// 生成コードと同じ手順（ブロックのポインタ・`block` の定数・`direct_field_info`）の読み書きが、`field_value` / `store_field` と
-/// 同じ値になる（8-2）: 幅ごと・未初期化・不変のインスタンス。⚠ ブロックの並びか詰め方を変えるとここが落ちる。
+/// 同じ値になる（8-2）: 幅ごと・未初期化・不変のインスタンス。⚠ ブロックの配列か詰め方を変えるとここが落ちる。
 #[test]
 fn direct_access_matches_field_value() {
     let cls = all_widths_class();

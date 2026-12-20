@@ -9,7 +9,7 @@
 //! # ここが守る性質
 //!
 //! 1. import 先のモジュールの型が届く（以前は拡張だけ import 先を読まず、型が付かなかった）
-//! 2. 読めない import は**誤り**として出し、ファイルの残りの解析は続ける（黙って型を落とさない・D-4）
+//! 2. 読めない import は**エラー**として出し、ファイルの残りの解析は続ける（黙って型を落とさない・D-4）
 //! 3. 読んだモジュールは解析をまたいで保持し、`invalidate_modules` までは読み直さない（D-2）
 //!
 //! ⚠ このクレートはワークスペースから `exclude` されている。**ルートの `cargo test` では
@@ -74,7 +74,7 @@ fn diagnostics(v: &Value) -> Vec<(String, Option<(u64, u64)>, String)> {
         .unwrap_or_default()
 }
 
-/// import 先の関数の戻り値型が届き、そのモジュールに無いメンバーは CLI と同じく誤りになる。
+/// import 先の関数の戻り値型が届き、そのモジュールに無いメンバーは CLI と同じくエラーになる。
 #[test]
 fn module_types_reach_the_editor() {
     let dir = project("types", &[
@@ -86,7 +86,7 @@ fn module_types_reach_the_editor() {
     let d = diagnostics(&v);
     assert_eq!(d.len(), 1, "{d:?}");
     // 右辺（呼ばれる側の名前 `count`）を指す（diagnostic_position_plan.md の 3-3。以前は文の位置 (4, 1)）。
-    assert_eq!(d[0].1, Some((4, 19)), "型の誤り（str に int）がこのファイルの位置に出ていない: {d:?}");
+    assert_eq!(d[0].1, Some((4, 19)), "型のエラー（str に int）がこのファイルの位置に出ていない: {d:?}");
 }
 
 /// 読めない import は `ParseError` の診断（CLI が止まる位置）になり、ファイルの残りは解析される。
@@ -99,7 +99,7 @@ fn unresolved_import_is_reported_and_the_rest_is_analysed() {
     let d = diagnostics(&v);
     assert!(
         d.iter().any(|(src, at, msg)| src == "ParseError" && *at == Some((1, 26)) && msg.contains("no_such_module_xyz")),
-        "未解決の import が誤りとして出ていない（黙って型を落としている）: {d:?}"
+        "未解決の import がエラーとして出ていない（黙って型を落としている）: {d:?}"
     );
     assert!(
         d.iter().any(|(src, at, _)| src == "StaticTypeError" && *at == Some((3, 1))),
@@ -107,7 +107,7 @@ fn unresolved_import_is_reported_and_the_rest_is_analysed() {
     );
 }
 
-/// import 先の中の未解決の import も、このファイルの import 文の誤りとして出る（import 先の中で
+/// import 先の中の未解決の import も、このファイルの import 文のエラーとして出る（import 先の中で
 /// 黙って空にしない）。
 #[test]
 fn unresolved_import_inside_a_module_is_not_swallowed() {

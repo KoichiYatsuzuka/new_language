@@ -2,7 +2,7 @@
 #
 # 対になる正常系: trait_method_access.ar
 #
-# 以前は型検査を通り、実行時の `AttributeError` になった。今は静的な誤り `NoSuchMember`（`'Dog::Named' has no member ..`）。
+# 以前は型検査を通り、実行時の `AttributeError` になった。今は静的なエラー `NoSuchMember`（`'Dog::Named' has no member ..`）。
 # 呼んだ既定の実装の引数も、関数の値の呼び出しとして照らす。
 
 trait Named:

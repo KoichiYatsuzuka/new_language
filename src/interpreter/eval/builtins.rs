@@ -33,7 +33,7 @@ pub(crate) const BUILTIN_VALUE_NAMES: &[&str] = &[
     "frozenset", "bytes",
 ];
 
-/// `next` の引数の数の誤り（CPython と同じ文言）。
+/// `next` の引数の数のエラー（CPython と同じ文言）。
 fn next_arity_error(n: usize) -> String {
     if n == 0 {
         "TypeError: next expected at least 1 argument, got 0".to_string()
@@ -115,7 +115,7 @@ impl Interpreter {
     /// ⚠ 束縛した名前が勝つ（ここへ来るのは束縛が無いときだけ）ので、`let repr = f` の利用者の値を隠さない。
     /// ⚠ `property` は Arrow で書いたクラス（タスク 6-1）。初めて引いたときに組み立てるので `&mut self`。
     pub(crate) fn builtin_value(&mut self, name: &str) -> Option<Value> {
-        // 組み込みのクラス `object`（タスク 6-10）。⚠ 呼んでも作れない（Python のコードの `object()` は CPython の物）。
+        // 組み込みのクラス `object`（タスク 6-10）。⚠ 呼んでも作れない（Python のコードの `object()` は CPython のオブジェクト）。
         if name == "object" {
             return Some(Value::Class(crate::interpreter::PtRef::new(self.object_class())));
         }
@@ -197,7 +197,7 @@ impl Interpreter {
         }
     }
 
-    /// 番号を持つ組み込みを名前の入口で呼ぶ（`builtin_fast` が決めなかった形: 誤り・特殊メソッド・珍しい型）。
+    /// 番号を持つ組み込みを名前の入口で呼ぶ（`builtin_fast` が決めなかった形: エラー・特殊メソッド・珍しい型）。
     /// ⚠ 利用者の束縛は見ない（[`Self::call_builtin_by_name_evaled`] は見る）。
     pub(crate) fn call_fast_builtin_slow(&mut self, id: super::FastBuiltin, args: Vec<Value>) -> Result<Value, String> {
         let name = id.name();
@@ -396,7 +396,7 @@ impl Interpreter {
         match name {
             "print" => {
                 // キーワード引数（`sep=` / `end=`・タスク 5-1）があれば評価済みの入口へ回す。
-                // ⚠ 腕のガード（`"print" if ..`）にしないこと。`checker_knows_every_runtime_builtin_name` が
+                // ⚠ アームのガード（`"print" if ..`）にしないこと。`checker_knows_every_runtime_builtin_name` が
                 //   `"名前" =>` の行を名前の表として読む。
                 if args.iter().any(|a| matches!(a, CallArg::Keyword { .. })) {
                     let mut named: Vec<(Option<String>, Value)> = Vec::with_capacity(args.len());
@@ -636,7 +636,7 @@ impl Interpreter {
     ///
     /// ⚠ **入力は文字列だけ**なので評価済み引数で表現できる。#56 で削除した `is_builtin_callee` の
     /// 「AST を値へ変換するので評価済み引数では表現できない」は**出力と入力を取り違えていた**。
-    /// その誤りのせいで #33 以降 `parse_ar` は `VmForceError` で停止していた（#55 で検出・#56 で修正）。
+    /// そのエラーのせいで #33 以降 `parse_ar` は `VmForceError` で停止していた（#55 で検出・#56 で修正）。
     pub(crate) fn parse_ar_evaled(&mut self, args: Vec<Value>) -> Result<Value, String> {
         if args.is_empty() || args.len() > 2 {
             return Err("TypeError: parse_ar() takes 1 or 2 arguments (source[, path])".to_string());
@@ -897,7 +897,7 @@ impl Interpreter {
                 None => pos.push(v),
             }
         }
-        // Python の形（`open(path, "w", encoding="utf-8")`・タスク 5-2）は Arrow の列挙の値へ写して同じ道を通す。
+        // Python の形（`open(path, "w", encoding="utf-8")`・タスク 5-2）は Arrow の列挙の値へ写して同じ経路を通す。
         let py_form = super::py_builtins::py_open_form(&pos, &kw)?;
         let file_path = extract_path_str(
             get_arg(&pos, &kw, 0, "file_path")
@@ -1072,7 +1072,7 @@ impl Interpreter {
 
 /// `range(..)` の評価済みの引数から `(start, stop, step)`。引数が 1〜3 個の `int` でなければ `TypeError`、刻みが 0 なら
 /// `ValueError`（CPython と同じ・known_bugs.md #72。以前は黙って空のリストだった）。
-/// ⚠ 数の並びの規則はここと [`range_has`] だけ。組み込みの `range`（[`range_list`]）と VM の `for t in range(..)`
+/// ⚠ 数の配列の規則はここと [`range_has`] だけ。組み込みの `range`（[`range_list`]）と VM の `for t in range(..)`
 /// （`Op::ForRangePrep` / `Op::ForRange`・リストを作らずに回す・speed_plan.md 3-8）が共有する。
 pub(crate) fn range_bounds(args: &[Value]) -> Result<(i64, i64, i64), String> {
     match args {
@@ -1088,7 +1088,7 @@ pub(crate) fn range_bounds(args: &[Value]) -> Result<(i64, i64, i64), String> {
     }
 }
 
-/// `cur` が `range(.., stop, step)` の並びの中か（`step` は 0 でない）。
+/// `cur` が `range(.., stop, step)` の列の中か（`step` は 0 でない）。
 #[inline(always)]
 pub(crate) fn range_has(cur: i64, stop: i64, step: i64) -> bool {
     if step > 0 {

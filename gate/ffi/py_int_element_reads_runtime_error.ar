@@ -3,7 +3,7 @@
 # `scores() -> list[int]` は受け取るときには正しい（境界検査を通る）が、共有しているので Python が後で "four" を足せる。
 # 読むたびに照合するので、`xs[3]` で FfiTypeError になる（黙って str を int として使わない）。
 # 対になる正例: py_int_element_reads.ar
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_element_reads_runtime_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_element_reads_runtime_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 import[py] py_int_element_reads as pe
 

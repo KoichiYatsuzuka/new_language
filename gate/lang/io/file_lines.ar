@@ -2,13 +2,13 @@
 #
 # どのファイル（Arrow の形でも Python の形でも）にも Python の名前がある:
 #   readline(size) / readlines() / writelines(xs) / close() / flush() / tell() / for line in f / 属性 closed・name
-#   - `readline()` は終わりで ""（誤りにしない）。`read_line()` は従来どおり終わりで EOFError
+#   - `readline()` は終わりで ""（エラーにしない）。`read_line()` は従来どおり終わりで EOFError
 #   - `for line in f` は取り出すたびに readline を呼ぶ（途中で抜けて続きを読める）
 # 同じ名前で意味の違う `read()` / `write()` は開き方で決まる:
 #   - Arrow の形（`open(p, FileOpenMode.read)`）: 従来どおり（終わりの `read()` は EOFError・`write` は None を返す）
 #   - Python の形（`open(p)` / `open(p, "w")`）: CPython と同じ（終わりの `read()` は ""・`read(n)`・`write` は書いた数）
 #
-# 対になる誤りの例: file_lines_error.ar（閉じたファイルを読む）
+# 対になるエラーの例: file_lines_error.ar（閉じたファイルを読む）
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/file_lines.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output

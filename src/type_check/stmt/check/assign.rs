@@ -73,8 +73,8 @@ impl TypeChecker {
         self.attr_is_assign_target = false;
         self.subscript_is_assign_target = false;
         let value_ty = self.infer(value);
-        // 値の照合で出る誤りは**代入する値**を指す（diagnostic_position_plan.md の 3-3）。値が錨を持たない
-        // （リテラル）ときは代入先の属性名・添字の対象。⚠ 上の不変性の誤りは書き込む先の誤りなので文の位置のまま。
+        // 値の照合で出るエラーは**代入する値**を指す（diagnostic_position_plan.md の 3-3）。値が錨を持たない
+        // （リテラル）ときは代入先の属性名・添字の対象。⚠ 上の不変性のエラーは書き込む先のエラーなので文の位置のまま。
         let anchor = value.anchor_span().or_else(|| target.anchor_span()).cloned();
         self.with_anchor(anchor, |c| c.check_attr_assign_value(target, value, compound_op, target_ty, value_ty));
     }
@@ -88,7 +88,7 @@ impl TypeChecker {
         target_ty: InferredType,
         value_ty: InferredType,
     ) {
-        // CPython の物の要素・属性へ Arrow の list などをキャストせずに入れない（`df["c"] = [1, 2]`・`df.columns = [..]`・D-12・2-11）
+        // CPython のオブジェクトの要素・属性へ Arrow の list などをキャストせずに入れない（`df["c"] = [1, 2]`・`df.columns = [..]`・D-12・2-11）
         if let Expr::Subscript { object, .. } | Expr::Attr { object, .. } = target {
             let recv = self.infer_quietly(object);
             if self.is_python_value(&recv) {
@@ -103,7 +103,7 @@ impl TypeChecker {
         //      使える（添字そのものの型は `infer` の中で検査済み）。
         if let Expr::Subscript { object, index, .. } = target {
             // ⚠⚠ **スライス代入 `xs[a:b] = rhs` は別の義務**（タスク 5.2b では扱わない）。
-            //    右辺は「要素」ではなく**要素の並び**で、実測では list / tuple / str の
+            //    右辺は「要素」ではなく**要素の配列**で、実測では list / tuple / str の
             //    どれでも受け付ける（`collection.ar` が `(20, 30)` と `"abc"` を渡している）。
             //    要素型と突き合わせると**偽エラー**になる（実際に落ちた）。
             let index_is_slice = matches!(index.as_ref(), Expr::Slice { .. });
@@ -143,7 +143,7 @@ impl TypeChecker {
         let Expr::Attr { object, attr, span, attr_span, .. } = target else {
             return;
         };
-        // 属性の誤りは**属性名**を指す（`.` ではない・diagnostic_position_plan.md の 3-5）。合成した属性参照（位置 0）は `.`。
+        // 属性のエラーは**属性名**を指す（`.` ではない・diagnostic_position_plan.md の 3-5）。合成した属性参照（位置 0）は `.`。
         let span = if attr_span.line != 0 { attr_span } else { span };
         // ⚠ import したモジュールの `mut` のグローバル変数への代入（`g.MK = v`）は、その変数の型で検査する
         //   （ふつうの変数の付け替えと同じ `VarTypeMismatch`）。
@@ -280,7 +280,7 @@ impl TypeChecker {
             self.check_compound_assign(&target_desc, op, &expected, &value_ty, Some(value), Some(span.clone()));
             return;
         }
-        // 値がリストのリテラル・内包なら、作る並びの種類をフィールドの型で決める（`self.xs = []`・2-4 の ②）
+        // 値がリストのリテラル・内包なら、作る配列の種類をフィールドの型で決める（`self.xs = []`・2-4 の ②）
         crate::type_check::infer::note_list_kind(value, &expected);
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("field `{attr}` of class `{class_name}`");

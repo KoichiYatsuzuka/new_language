@@ -1,11 +1,11 @@
-# builtin_methods.ar — list / str のメソッドを VM が番号で呼んでも、結果・誤り・複製の規則が変わらない（speed_plan.md 2-4）
+# builtin_methods.ar — list / str のメソッドを VM が番号で呼んでも、結果・エラー・複製の規則が変わらない（speed_plan.md 2-4）
 # コンパイル済みコードは gate/ffi/native_builtin_methods.ar が同じ値を確かめる。
 from ...lib.check import check_eq
 
 class Point:
     mut x: int
 
-# 同じ名前のメソッドを持つクラス（番号の道に入らない）
+# 同じ名前のメソッドを持つクラス（番号の経路に入らない）
 class Bag:
     mut log: list[str]
 
@@ -214,7 +214,7 @@ check_eq(chain("  banana "), "B-a>N-a>N-a>", "chain")
 check_eq(concat("a", "é", 2), ["aé", "aé", "aéaé", "", "a2é"], "concatenation")
 check_eq(bytes_methods(b"a-b"), [b"A-B", [b"a", b"b"], 2], "bytes are another receiver")
 
-# ── 受け手が局所でない（属性・添字・式・大域・捕捉）──
+# ── レシーバが局所でない（属性・添字・式・大域・捕捉）──
 class Holder:
     mut items: list[int]
     mut name: str

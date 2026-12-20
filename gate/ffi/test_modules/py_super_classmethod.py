@@ -1,6 +1,6 @@
 """py_super_classmethod.py — クラスメソッド・静的メソッドと super()（known_bugs.md の #6）。
 
-CPython と同じく、引数なしの `super()` の受け手は今の関数の最初の引数（クラスメソッドなら `cls`）で、基底の
+CPython と同じく、引数なしの `super()` のレシーバは今の関数の最初の引数（クラスメソッドなら `cls`）で、基底の
 クラスメソッドは `cls` を派生クラスのまま受け取る。`run()` / `errors()` は CPython 3.12 と同じ出力。
 """
 

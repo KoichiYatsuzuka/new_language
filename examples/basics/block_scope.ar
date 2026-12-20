@@ -4,7 +4,7 @@
 # そのブロックを抜けると見えない。宣言より前からも見えない（docs/grammar/02_variables.md）。
 # 外から読むと静的エラー（name_scope_plan.md の 1-4）。
 # ⚠ 以前は**関数の中でだけ漏れていた**（ブロックの後で中の値が読めた・一度も実行されなかった `let` が
-#   `None`・ループで宣言より前の読みが前の周回の値）。誤りの形は
+#   `None`・ループで宣言より前の読みが前の反復の値）。エラーの形は
 #   → [block_scope_error.ar](block_scope_error.ar)
 #
 # ここは「正しいコードは今までどおり動く」ことの確かめ（どれも関数の中）。
@@ -31,7 +31,7 @@ fn siblings(let c: bool) -> str:
 print(siblings(True))             # then
 print(siblings(False))            # else
 
-print("=== 3. ループの本体は周回ごとに新しいブロック ===")
+print("=== 3. ループの本体は反復ごとに新しいブロック ===")
 fn per_iteration() -> int:
     mut total = 0
     for i in range(3):
@@ -57,7 +57,7 @@ fn nested() -> int:
     return r
 print(nested())                   # 102
 
-print("=== 5. match の腕・block: 文・ブロック式 ===")
+print("=== 5. match のアーム・block: 文・ブロック式 ===")
 fn arms(let k: int) -> int:
     mut r = 0
     match k:

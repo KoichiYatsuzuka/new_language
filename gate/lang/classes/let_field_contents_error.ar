@@ -7,7 +7,7 @@
 #   - 書き換えるメソッド（`p.items.append(..)`・`mut self` のメソッド `p.a.bump()`）→ ModifyLetField
 #   - メソッドの中（`self.a.x = ..`）・`__init__` の中で最初に代入した後（`self.a.x = ..`）も同じ
 #   - `mut` の仮引数に渡す（`grow(p.a)`）→ CallMutParamWithImmutableArg
-# ⚠ 2026-12-03 までは付け替え（`p.a = ..`・AssignToImmutableField）だけが誤りで、中身の書き換えは静的にも実行時にも通った。
+# ⚠ 2026-12-03 までは付け替え（`p.a = ..`・AssignToImmutableField）だけがエラーで、中身の書き換えは静的にも実行時にも通った。
 
 class V:
     mut x: float

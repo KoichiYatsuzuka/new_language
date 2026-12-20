@@ -39,7 +39,7 @@ def is_missing(x) -> bool:
 
 
 def run():
-    # フィールド・辞書の値・リストを通っても同じ物（写さない）
+    # フィールド・辞書の値・リストを通っても同じオブジェクト（写さない）
     c = Config()
     print(c.timeout is MISSING, c.cache["t"] is MISSING, c.has_timeout(), Config(3).has_timeout())
     xs = []

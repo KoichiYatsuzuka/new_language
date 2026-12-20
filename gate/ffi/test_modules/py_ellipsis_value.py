@@ -19,7 +19,7 @@ def stub():
 
 
 def run():
-    # `...` は Ellipsis（None ではない）。フィールド・辞書・リストを通っても同じ物
+    # `...` は Ellipsis（None ではない）。フィールド・辞書・リストを通っても同じオブジェクト
     g = Grid()
     print(g.fill is ..., g.marks["any"] is Ellipsis, g.has_fill(), Grid(None).has_fill())
     print(pick() is ..., pick(None) is ..., None is ..., stub() is None)

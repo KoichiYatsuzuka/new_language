@@ -1,6 +1,6 @@
 # py_protocol_classes.ar — Python の `class X(Protocol)` は Arrow の protocol（pandas_import_plan.md の 6-9）
 #
-# 型スタブの `typing.Protocol` のクラスは構造で照合する（同じメンバーを持つ物なら、継承しなくても渡せる）。型変数
+# 型スタブの `typing.Protocol` のクラスは構造で照合する（同じメンバーを持つオブジェクトなら、継承しなくても渡せる）。型変数
 # （`Protocol[_T_co]` の `_T_co`）は protocol の型引数になる（`SupportsRead[str]`）。自分を参照する protocol（numpy の
 # `_NestedSequence` と同じ形の `_Nested[T]`）には、入れ子の `py_list` もタプルも渡せる。名前が `_` で始まる protocol も型になる。
 # ⚠ 以前は protocol のクラスがただのクラスとして写され（`SupportsRead` を継承しない `StrReader` は渡せない）、型変数と `_` で

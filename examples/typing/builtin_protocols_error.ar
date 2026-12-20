@@ -1,4 +1,4 @@
-# builtin_protocols_error.ar — 組み込みの protocol の誤り（pandas_import_plan.md の 6-7）
+# builtin_protocols_error.ar — 組み込みの protocol のエラー（pandas_import_plan.md の 6-7）
 #
 # - 要素の型も照合する（`list[str]` は `Iterable[int]` ではない）。`set` は番号で引けない（`Sequence` ではない）
 # - 値の型が protocol なら、できる操作は protocol の要求だけ（`Sized` は回せない・添字を取れない）

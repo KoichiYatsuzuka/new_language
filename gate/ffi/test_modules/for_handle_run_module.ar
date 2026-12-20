@@ -1,7 +1,7 @@
 # for_handle_run_module.ar — examples/interop/for_handle_run.ar が読むモジュール（copy_alloc_speed_plan.md 7-20）
 #
-# コンパイル済みコードの `for x in <リストなど>` は、ループに入るときに要素を全部アリーナへ積み、周ごとにハンドルの並びを
-# 読む（1 周に要素を取るコールバックを呼ばない）。写さない型（集合・ジェネレータ）は今までどおり 1 つずつ取る。
+# コンパイル済みコードの `for x in <リストなど>` は、ループに入るときに要素を全部アリーナへ積み、反復ごとにハンドルの配列を
+# 読む（1 回に要素を取るコールバックを呼ばない）。写さない型（集合・ジェネレータ）は今までどおり 1 つずつ取る。
 
 class V:
     mut x: float
@@ -18,7 +18,7 @@ gen evens(let n: int) -> int:
         yield i * 2
         i += 1
 
-# 本体が値を積まないループ（周の頭にコールバックが無い）でループ変数からポインタで書く: 前の周の要素のポインタを使い回さず、
+# 本体が値を積まないループ（反復の頭にコールバックが無い）でループ変数からポインタで書く: 前の反復の要素のポインタを使い回さず、
 # 要素ごとに書く。2 つ目のループはポインタで読む
 fn shift_all(mut vs: list[V], let d: float) -> float:
     for v in vs:
@@ -59,7 +59,7 @@ fn key_len(let d: dict[str, int]) -> int:
         s += len(k) * d[k]
     return s
 
-# 1 つずつ取る道（集合・ジェネレータ）
+# 1 つずつ取る経路（集合・ジェネレータ）
 fn set_sum(let xs: set[int]) -> int:
     mut s = 0
     for x in xs:
@@ -134,7 +134,7 @@ fn last_x(let vs: list[V]) -> float:
         kept = v
     return kept.x
 
-# ループの途中の例外: `int(..)` が ValueError を投げたら、その周の残りと後の周は何も書かない
+# ループの途中の例外: `int(..)` が ValueError を投げたら、その反復の残りと後の反復は何も書かない
 fn parse_all(mut items: list[Item]) -> int:
     mut s = 0
     for it in items:
@@ -201,7 +201,7 @@ fn tuple_kinds(let t: tuple[int, int, int]) -> str:
         out = out + str(x) + ","
     return out
 
-# 要素はループに入ったときに参照を足してある: 1 周目でリストを空にしても、後の周の文字列は残っている
+# 要素はループに入ったときに参照を足してある: 1 回目でリストを空にしても、後の反復の文字列は残っている
 fn strs_after_clear(mut xs: list[str]) -> str:
     mut out = ""
     for x in xs:

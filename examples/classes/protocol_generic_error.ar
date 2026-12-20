@@ -1,7 +1,7 @@
-# protocol_generic_error.ar — 総称の protocol の誤り（pandas_import_plan.md の 6-5）
+# protocol_generic_error.ar — 総称の protocol のエラー（pandas_import_plan.md の 6-5）
 #
 # - 型引数を置き換えた要求と合わない型は満たさない（`Holder[int]` に `get() -> str` の型）
-# - 型引数の個数は宣言と同じでなければならない。素の名前も誤り（容器の要素型と同じく、何でもよいなら `Holder[Any]`）
+# - 型引数の個数は宣言と同じでなければならない。素の名前もエラー（容器の要素型と同じく、何でもよいなら `Holder[Any]`）
 # - 型引数は実行時に確かめられないので、型テストに書けない（CPython の `isinstance` と同じ）
 #
 # 期待されるエラー（StaticTypeError・実行の前）:

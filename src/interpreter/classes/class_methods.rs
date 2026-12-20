@@ -96,7 +96,7 @@ impl Interpreter {
                 cls.name
             ));
         };
-        // ⚠ アクセス制御（10-6）は実行時には見ない: クラスの外から `private:` の static メソッドを呼ぶ形は型検査の誤り
+        // ⚠ アクセス制御（10-6）は実行時には見ない: クラスの外から `private:` の static メソッドを呼ぶ形は型検査のエラー
         //   （call_speed_plan.md 5-5）、名前が文字列の形は `getattr` などが先に止める（object_memory_plan.md 3-26・D-26）。
 
         if cls.static_method_names.contains(method_name) {
@@ -128,7 +128,7 @@ impl Interpreter {
     /// 静的メソッド・クラスメソッドを**そのクラスの文脈で**呼ぶ（フェーズ10 10-6）。
     ///
     /// 呼ばれた関数が `exec_fn_evaled` の入口で `class_call_ctx` を取り去って自分の文脈にする。
-    /// 取られずに終わった（引数の数の誤りなどで関数に入らなかった）ときのために、戻りで元へ戻す。
+    /// 取られずに終わった（引数の数のエラーなどで関数に入らなかった）ときのために、戻りで元へ戻す。
     fn in_class_ctx(
         &mut self,
         cls: &Rc<ClassValue>,

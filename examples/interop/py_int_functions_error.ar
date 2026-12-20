@@ -1,4 +1,4 @@
-# py_int_functions_error.ar — Python の関数の引数の数と型の誤り（負例・ffi_value_exchange_plan.md 7-30）
+# py_int_functions_error.ar — Python の関数の引数の数と型のエラー（負例・ffi_value_exchange_plan.md 7-30）
 #
 #   - 必要な引数が無い・多すぎる → StaticTypeError
 #   - 注釈のある引数に合わない値（`x: float` へ str）→ StaticTypeError

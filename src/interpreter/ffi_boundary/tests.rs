@@ -195,7 +195,7 @@ fn only_dynamic_languages_are_checked() {
 
 // ── 届いた容器の並び（object_memory_plan.md D-16・2-8） ──
 
-/// 宣言の型で並びを決める: 入れ子の `list[list[float]]`・`dict[str, int]` の値・タプルの中。入らない要素なら `Value` の並びのまま。
+/// 宣言の型で配列を決める: 入れ子の `list[list[float]]`・`dict[str, int]` の値・タプルの中。入らない要素なら `Value` の配列のまま。
 #[test]
 fn adopt_declared_layout_packs_nested_containers() {
     use crate::ast::ListElemKind;

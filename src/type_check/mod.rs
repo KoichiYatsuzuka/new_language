@@ -33,7 +33,7 @@ pub use annotations::{
 };
 #[allow(unused_imports)]
 pub use errors::{StaticTypeError, StaticTypeWarning, TypeErrorKind, TypeWarningKind};
-/// 静的な型から `list` / `dict` の要素の並びの種類（object_memory_plan.md D-16・実行時に外から届いた容器にも使う・2-8）
+/// 静的な型から `list` / `dict` の要素の配列の種類（object_memory_plan.md D-16・実行時に外から届いた容器にも使う・2-8）
 pub(crate) use infer::list_elem_kind;
 use types::VarInfo;
 use diagnostics::Diagnostics;
@@ -47,7 +47,7 @@ use crate::ast::Stmt;
 /// （ffi_value_exchange_plan.md 1-2・2-1）。
 /// C/C++ のスタブは文字列のデコレータ（`parser/imports/cpp.rs`）、C# のスタブはメソッドの本体の先頭の文字列
 /// （`cs_assembly::stub_gen::mark_unsupported`。C# のスタブはクラスとして実行され、デコレータが適用されるため）。
-/// フラグを付ける外部言語の関数・メソッドを、誤りの文で何と呼ぶか（2-1・2-5）。
+/// フラグを付ける外部言語の関数・メソッドを、エラーの文で何と呼ぶか（2-1・2-5）。
 pub(crate) fn ffi_kind(lang: &str, method: bool) -> &'static str {
     match (lang, method) {
         ("cpp-dll" | "cpp-lib", _) => "C function",
@@ -139,11 +139,11 @@ pub struct TypeChecker {
     ///
     /// ⚠ CPython では `a.b` をどこかで読み込めば、`a` の属性として `b` が見える（`sys.modules`）。
     ///   `import a` だけのファイルでも `a.b` が読めることがあるので、型検査は**プログラム全体**の
-    ///   子を名前空間のメンバーに含める（含めないと実行時に通る `a.b` を誤りと言ってしまう）。
+    ///   子を名前空間のメンバーに含める（含めないと実行時に通る `a.b` をエラーと言ってしまう）。
     module_children: HashMap<String, std::collections::BTreeSet<String>>,
     /// 次に推論する属性式（`x.m`）が**呼び出しの呼び先**か（フェーズ10 10-14）。
     ///
-    /// ⚠ 組み込みの受け手（`str` / `list` …）のメソッド呼び出し `s.upper()` は、呼び出しの検査が
+    /// ⚠ 組み込みのレシーバ（`str` / `list` …）のメソッド呼び出し `s.upper()` は、呼び出しの検査が
     ///   呼び先 `s.upper` を**普通の属性の読みとして**推論する（`call_check` の `self.infer(func)`）。
     ///   組み込みの値は読める属性を持たないので、読みとして検査すると正しい呼び出しまで弾いてしまう。
     ///   ⇒ 呼び出しの検査がここを立て、`infer_attr` が**入口で取り去る**（内側の `a.b` は読みのまま）。
@@ -161,7 +161,7 @@ pub struct TypeChecker {
     /// 入口で取り去る。左辺は読みではない（実行時は `__setitem__`）ので、利用者のクラスの `__getitem__` で照らさない
     /// （open_bugs.md の #65）。
     subscript_is_assign_target: bool,
-    /// `Result` の中の値に絞り込んだ変数を、元の `Result` の値として読む（`r.is_OK()` / `r.is_ERR()` の受け手・open_bugs.md #33）。
+    /// `Result` の中の値に絞り込んだ変数を、元の `Result` の値として読む（`r.is_OK()` / `r.is_ERR()` のレシーバ・open_bugs.md #33）。
     /// 立っている間の読みは中の値を取り出すフラグを付けず、型も絞り込む前の `Result`。
     keep_result_read: bool,
     /// 検査中のモジュールの**最上位の束縛**（`names::collect_toplevel_bindings`・name_scope_plan.md の 1-3 / 1-4）。
@@ -169,14 +169,14 @@ pub struct TypeChecker {
     module_toplevel: Vec<std::collections::HashSet<String>>,
     /// 今の Arrow から正しく呼べない C/C++ の関数（ffi_value_exchange_plan.md 1-2）の束縛の綴り。
     /// キー: fp.fp_greet（`import[cpp-dll] h as fp`）/ fp_greet（from h import[cpp-dll] fp_greet）。
-    /// 値: (束縛のスコープの深さ, 表示名, 理由)。使った箇所を誤りにする。
+    /// 値: (束縛のスコープの深さ, 表示名, 理由)。使った箇所をエラーにする。
     ffi_unsupported: HashMap<String, (usize, String, String, &'static str)>,
-    /// 今検査している文の位置（フェーズ10 10-17・`check_stmt` が張り替える）。位置を持たない誤りに付ける
+    /// 今検査している文の位置（フェーズ10 10-17・`check_stmt` が張り替える）。位置を持たないエラーに付ける
     /// （[`Self::expr_anchor`] が無いとき）。
     stmt_pos: Option<crate::token::Span>,
     /// 今推論している式のうち一番内側で**錨**（[`crate::ast::Expr::anchor_span`]）を持つものの錨
     /// （diagnostic_position_plan.md の 2-1）。`infer` が張り替えて戻し、`check_stmt` が空にして戻す
-    /// （式の中の文 ― `if` 式の本体など ― が外側の式を指さないように）。位置を持たない誤りは
+    /// （式の中の文 ― `if` 式の本体など ― が外側の式を指さないように）。位置を持たないエラーは
     /// これ → `stmt_pos` の順で位置を得る（`report_error`）。
     expr_anchor: Option<crate::token::Span>,
 
@@ -195,8 +195,8 @@ pub struct TypeChecker {
     /// 組の名前として先に宣言した `fn` / `gen`（`predeclare_fn_group`・name_scope_plan.md の 3-2）。
     /// 各定義の検査が自分の名前を 1 つ取り除き、宣言を飛ばす。
     group_predeclared: Vec<String>,
-    /// **網羅した `match`**（腕のどれかに必ず入る）の対象の式のポインタ（`check_match_arms` が対象の型を見て記録する・
-    /// open_bugs.md #35）。本体の終わりに届くかの判定（`fallthrough.rs`）が引く。網羅とみなすのは `_` の腕・enum の全部の値・
+    /// **網羅した `match`**（アームのどれかに必ず入る）の対象の式のポインタ（`check_match_arms` が対象の型を見て記録する・
+    /// open_bugs.md #35）。本体の終わりに届くかの判定（`fallthrough.rs`）が引く。網羅とみなすのは `_` のアーム・enum の全部の値・
     /// `True` と `False`。⚠ 検査のあいだ AST は動かないので、ポインタで引いてよい。
     exhaustive_matches: std::collections::HashSet<usize>,
     /// 識別子を使っている位置ごとの結び付き（[`NameUse`]・記録するときだけ）。
@@ -207,7 +207,7 @@ pub struct TypeChecker {
 /// 定義へ移動・name_scope_plan.md の 2-2・D-2 = (b)）。
 ///
 /// - `binding: Some(i)`: [`BindingRecord`] の `i` 番目の束縛（変数）を指す。
-/// - `binding: None`: **ここから見えない名前**（`UndefinedName` / `BareClassMember` の誤りになった）。拡張は
+/// - `binding: None`: **ここから見えない名前**（`UndefinedName` / `BareClassMember` のエラーになった）。拡張は
 ///   同じ名前の別の宣言に結び付けず、hover も定義へ移動も出さない。
 ///
 /// 記録の無い位置（引数・関数・クラスの名前・組み込み・前方参照）は、拡張が従来どおりスコープ木から引く。
@@ -432,14 +432,14 @@ impl TypeChecker {
     /// そのとき import 先で定義された型はレジストリに載らないので、
     /// 「レジストリに無い＝存在しない」と断定できない。
     ///
-    /// - 拡張（`editor`）で読めなかった import（`ImportOrigin::unresolved`・誤りは拡張が診断として出す）
+    /// - 拡張（`editor`）で読めなかった import（`ImportOrigin::unresolved`・エラーは拡張が診断として出す）
     /// - 外部言語で body が空のもの
     ///
     /// ⚠ 拡張も CLI と同じ規則（3-3）。以前は拡張だけ import 先を読まなかったので「import が 1 つでもあれば
     ///   不完全」と答え、未定義名などの検査が拡張だけ止まっていた。
     fn has_unloaded_import(stmts: &[Stmt]) -> bool {
         stmts.iter().any(|s| match s {
-            // ⚠ Arrow / py（変換）のモジュールは読めなければ構文解析の誤り（拡張では `unresolved`）。
+            // ⚠ Arrow / py（変換）のモジュールは読めなければ構文解析のエラー（拡張では `unresolved`）。
             //   本体が空なのは `__init__` の無い**名前空間パッケージ**（CPython 準拠・2026-10-02）か、
             //   本当に空のファイルなので、「読めなかった」とは数えない。数えると `import a.b`
             //   （`a` が名前空間パッケージ）だけで未定義名などの検査が全部止まる（実測）。
@@ -551,15 +551,15 @@ impl TypeChecker {
         (errors, warnings, annotations, records)
     }
 
-    /// **同じ誤りの重複報告をまとめる**（タスク 2-8 段階 2）。
+    /// **同じエラーの重複報告をまとめる**（タスク 2-8 段階 2）。
     ///
     /// テンプレートは本体（型変数のまま）と、単相化した具体化（`Box[int]` / `Box[str]` …）の
-    /// 両方が検査される。型変数に関係しない誤り（`fn label(self) -> str: return 1`）は
-    /// その**全部で**報告され、1 つの誤りが具体化の数＋1 回出てしまう。
+    /// 両方が検査される。型変数に関係しないエラー（`fn label(self) -> str: return 1`）は
+    /// その**全部で**報告され、1 つのエラーが具体化の数＋1 回出てしまう。
     /// ⇒ 具体化の名前をテンプレートの名前に戻したとき**位置と文面が同じ**になる報告は、
     ///   最初の 1 件（ふつうはテンプレートの本体の分）だけ残す。
-    /// ⚠ 具体化ごとに合否が違う誤り（`Box[str]` だけが誤り）は文面が具体化名を含むので残る。
-    /// ⚠⚠ まとめる対象は**具体化の本体で見つかった誤りだけ**。テンプレートと関係の無い本物の
+    /// ⚠ 具体化ごとに合否が違うエラー（`Box[str]` だけがエラー）は文面が具体化名を含むので残る。
+    /// ⚠⚠ まとめる対象は**具体化の本体で見つかったエラーだけ**。テンプレートと関係の無い本物の
     /// 重複（別々の箇所の同じ文面・位置不明）まで消すと、箇所の数が分からなくなる（実測で踏んだ）。
     fn merge_instance_errors(
         errors: Vec<(StaticTypeError, bool)>,
@@ -568,8 +568,8 @@ impl TypeChecker {
         Self::dedup_instance_errors(errors, instance_names).into_iter().map(|(e, _)| e).collect()
     }
 
-    /// [`Self::merge_instance_errors`] の本体。残した誤りを「具体化の本体で見つかったか」のフラグつきで返す
-    /// （`import` 先の本体の誤りから具体化の分だけを拾うのにも使う・タスク 2-15）。
+    /// [`Self::merge_instance_errors`] の本体。残したエラーを「具体化の本体で見つかったか」のフラグつきで返す
+    /// （`import` 先の本体のエラーから具体化の分だけを拾うのにも使う・タスク 2-15）。
     pub(crate) fn dedup_instance_errors(
         errors: Vec<(StaticTypeError, bool)>,
         instance_names: &std::collections::HashSet<String>,

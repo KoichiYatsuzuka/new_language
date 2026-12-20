@@ -102,7 +102,7 @@ pub(super) struct TaskEnv {
     ///   worker が文脈を持たず、本体の `self.secret`（private）が `AccessError` で落ちて
     ///   **結果が黙って `None` になっていた**（実測・フェーズ10 10-6）。
     pub(super) class_ctx: Option<std::rc::Rc<ClassValue>>,
-    /// 環境のディープコピーで作ったクラスのコピー（型記述子ごとに 1 つ・`ClassValue::deep_clone_rc` の会・open_bugs.md #79 / #81）。
+    /// 環境のディープコピーで作ったクラスのコピー（型記述子ごとに 1 つ・`ClassValue::deep_clone_rc` のセッション・open_bugs.md #79 / #81）。
     /// タスクの始めにスレッドの表に入れ、終わりに `static mut` を捨てる（`thread_classes::clear_own_statics`）。
     pub(super) class_copies: Vec<std::rc::Rc<ClassValue>>,
     /// サブモジュールの表（`Interpreter::submodules` の深い複製・CPython 準拠・2026-10-02）。
@@ -182,7 +182,7 @@ pub struct AsyncManagerData {
     /// 非同期タスクへ送った複製（7-19）。使うとエラー（[`ensure_attached`]）。
     detached: bool,
     /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときにフラグを立てたスレッドが
-    /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
+    /// 書く。ほかのスレッドが使うとエラー（object_memory_plan.md 2-10 の ⅳ）。
     pub(crate) owner: u64,
 }
 
@@ -284,7 +284,7 @@ impl AsyncManagerData {
         while i < self.running.len() {
             match self.running[i].rx.try_recv() {
                 Ok(result) => {
-                    // タスクのスレッドが終わるのを待ってから値に触る（スレッドの後始末がクラスのコピーの参照の数を減らすのと重ならない）。
+                    // タスクのスレッドが終わるのを待ってから値に触る（スレッドの後始末がクラスのコピーの参照カウントを減らすのと重ならない）。
                     // 送った直後に本体を抜けるので、待つのはスレッドの後始末だけ
                     let slot = self.running.swap_remove(i);
                     let _ = slot._join.join();
@@ -307,7 +307,7 @@ impl AsyncManagerData {
                     i += 1;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    // 送らずに終わった（本体の外での panic。本体の panic は `guard_task` が誤りにして送る）
+                    // 送らずに終わった（本体の外での panic。本体の panic は `guard_task` がエラーにして送る）
                     let idx = self.running[i].task_idx;
                     self.progress[idx] = AsyncStatus::Done;
                     self.error_list[idx] = Some("AsyncError: thread panicked".to_string());
@@ -353,9 +353,9 @@ impl AsyncManagerData {
 // Thread body
 // ---------------------------------------------------------------------------
 
-/// タスクの本体 `f` を走らせ、本体の中の panic をタスクの誤り（`error_list` の文字列）にする（open_bugs.md #54）。
-/// 以前は panic でスレッドが送らずに終わり、受け手は「`AsyncError: thread panicked`」とだけ記録して、何で止まったか
-/// （`already borrowed` など）が誤りに残らなかった。panic の文はこれまでどおり標準エラーにも出る（panic の既定の出力）。
+/// タスクの本体 `f` を走らせ、本体の中の panic をタスクのエラー（`error_list` の文字列）にする（open_bugs.md #54）。
+/// 以前は panic でスレッドが送らずに終わり、レシーバは「`AsyncError: thread panicked`」とだけ記録して、何で止まったか
+/// （`already borrowed` など）がエラーに残らなかった。panic の文はこれまでどおり標準エラーにも出る（panic の既定の出力）。
 /// ⚠ タスクのインタープリターは本体と一緒に捨てる（panic の後の状態を使わない）ので、捕まえて続けても壊れた状態は残らない。
 fn guard_task(f: impl FnOnce() -> ThreadResult) -> ThreadResult {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|payload| ThreadResult {
@@ -512,7 +512,7 @@ impl AsyncStatus {
 /// インタープリタのスコープスタックから非同期タスク用の環境スナップショットを取得する。
 /// `mut` 変数は Rc クローン（変更が伝播）、`let` 変数はディープクローン（独立コピー）となる。
 ///
-/// ⚠ 環境全体を 1 つのディープコピーの会（`class_copy_session`）で作る: 同じ型記述子のクラスは 1 回だけ写し、送る値のインスタンス・
+/// ⚠ 環境全体を 1 つのディープコピーのセッション（`class_copy_session`）で作る: 同じ型記述子のクラスは 1 回だけ写し、送る値のインスタンス・
 ///   クラスの値・`static mut` の中身が同じコピーを指す（open_bugs.md #81: 以前はインスタンスごとにクラスを写し、`static mut` が
 ///   自分のクラスのインスタンスを持つとコピーが終わらなかった）。
 pub(super) fn capture_env(interp: &Interpreter) -> TaskEnv {
@@ -538,8 +538,8 @@ pub(super) fn capture_env(interp: &Interpreter) -> TaskEnv {
 /// （open_bugs.md #79）。タスクのクラスはメインから送ったコピーで、タスクの終わりにその `static mut` を捨てる。付け替えないと、
 /// 返したインスタンスのメソッドが `self.all` でコピーの（捨てた）`static mut` を読み、メインの `Reg.all` と食い違った。
 ///
-/// ⚠ 呼ぶのはタスクのスレッドを join した後（コピーの参照の数を数えるスレッドがもういない）。中の値をたどって付け替え、
-///   値そのものは作り直さない（返した値の中の同じ物は同じ物のまま）。共有中の値（`mut` で渡したもの）はたどらない
+/// ⚠ 呼ぶのはタスクのスレッドを join した後（コピーの参照カウントを数えるスレッドがもういない）。中の値をたどって付け替え、
+///   値そのものは作り直さない（返した値の中の同じオブジェクトは同じオブジェクトのまま）。共有中の値（`mut` で渡したもの）はたどらない
 ///   （インスタンスのクラスは使うスレッドの表から引く）。付け替え先の無いクラス（このスレッドで定義していない）はそのまま。
 /// ⚠ 関数・クラスの値・束縛メソッドが持つコピーのクラスは付け替えない（作り直さないと替えられない・返す形はまれ）。
 fn rehome_result(v: &Value, seen: &mut std::collections::HashSet<usize>) {
@@ -618,14 +618,14 @@ pub(super) fn clone_for_task(var: &Var) -> Value {
     // ⚠ スレッドに縛られる値は `mut` でも共有しない（7-19）。`mut mng = AsyncManager(..)` が全タスクへ `Rc` を
     //   共有したまま送られ、ワーカーの終了時に別スレッドで参照カウントを減らしていた
     // ⚠ ジェネレータも共有しない（object_memory_plan.md 2-10 の ⅲ・利用者の決定 2026-12-05: 状態を持ち写せないので、`mut` で
-    //   共有しようとすると誤り）。`deep_clone` は止まっている本体を写せないフラグを付け、タスクの中で取り出すと誤りになる
+    //   共有しようとするとエラー）。`deep_clone` は止まっている本体を写せないフラグを付け、タスクの中で取り出すとエラーになる
     //   （作り終えた値の列だけのジェネレータは写せる）。以前は `Rc` を共有したまま送り、数が競合していた
     let thread_bound = matches!(
         value,
         Value::FileObject(_) | Value::AsyncManager(_) | Value::Signal(_) | Value::EventLoop(_) | Value::Generator(_)
     );
     if var.is_mutable() && !thread_bound {
-        // 共有中のフラグを立てる（object_memory_plan.md D-2・2-7）: 以後、この値と届く値の参照の数・借用は原子的に数える
+        // 共有中のフラグを立てる（object_memory_plan.md D-2・2-7）: 以後、この値と届く値の参照カウント・借用は原子的に数える
         value.mark_shared();
         value
     } else {
@@ -634,7 +634,7 @@ pub(super) fn clone_for_task(var: &Var) -> Value {
 }
 
 /// タスクへ送った、スレッドに縛られる値（ファイル・`AsyncManager`・`Signal`・`EventLoop`）の複製を使おうとしたら
-/// 誤り（7-19。`Value::deep_clone` が切り離した複製を作る）。メソッド・属性・`<-`・`on` / `off`・`close()` が呼ぶ。
+/// エラー（7-19。`Value::deep_clone` が切り離した複製を作る）。メソッド・属性・`<-`・`on` / `off`・`close()` が呼ぶ。
 pub(crate) fn ensure_attached(v: &Value) -> Result<(), String> {
     // 共有中の容器に入れた値は、フラグを立てたスレッドだけが使う（object_memory_plan.md 2-10 の ⅳ）。借りる前に見る
     match v {
@@ -675,7 +675,7 @@ fn capture_vars(interp: &Interpreter, cur_globals: &[(String, Value, bool)]) -> 
             }
         }
     }
-    // 今の大域（`scopes[0]`）は、その複製をそのまま使う（同じ名前・同じ並び）
+    // 今の大域（`scopes[0]`）は、その複製をそのまま使う（同じ名前・同じレイアウト）
     for (name, value, is_mutable) in cur_globals {
         if seen.insert(name.clone()) {
             env.push((name.clone(), value.clone(), *is_mutable));
@@ -694,7 +694,7 @@ fn capture_vars(interp: &Interpreter, cur_globals: &[(String, Value, bool)]) -> 
 mod guard_tests {
     use super::*;
 
-    // open_bugs.md #54: タスクの本体の panic は、文を持った誤りになる（結果は無い）
+    // open_bugs.md #54: タスクの本体の panic は、文を持ったエラーになる（結果は無い）
     #[test]
     fn a_panic_in_a_task_becomes_its_error() {
         let r = std::thread::spawn(|| guard_task(|| panic!("already borrowed: the collection is being read or written")))

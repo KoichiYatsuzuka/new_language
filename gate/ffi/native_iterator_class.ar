@@ -1,6 +1,6 @@
 # native_iterator_class.ar — コンパイル済みコードの中で `__next__` を持つ反復子のクラスを回す（open_bugs.md の #46）
 #
-# モジュールは .arc（コンパイル済み）を読む。VM の道は gate/lang/classes/iterator_next_dunder.ar が確かめる。
+# モジュールは .arc（コンパイル済み）を読む。VM の経路は gate/lang/classes/iterator_next_dunder.ar が確かめる。
 #   1. cargo run --release -- --compile gate/ffi/test_modules/native_iterator_class_module.ar
 #   2. cargo run --release -- gate/ffi/native_iterator_class.ar
 # ⚠ 以前は `TypeError: iterator protocol returned 'object', not a generator` だった（生成コードの `for` はジェネレータしか

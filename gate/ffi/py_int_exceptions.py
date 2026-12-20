@@ -46,4 +46,4 @@ def fail_deep() -> int:
 
 
 class Plain:
-    """例外ではないクラス（`except px.Plain:` は静的な誤り・py_int_exceptions_error.ar）。"""
+    """例外ではないクラス（`except px.Plain:` は静的なエラー・py_int_exceptions_error.ar）。"""

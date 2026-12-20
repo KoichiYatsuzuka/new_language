@@ -83,7 +83,7 @@ pub(crate) struct TraitInfo {
     /// 実行時に引き継ぐ先が無く、これが無いと「宣言はできるが呼べない」状態になっていた。
     pub(crate) default_methods: Vec<Stmt>,
     /// 本体に展開で増えるメンバー（`!装飾子`・配置メタ関数の呼び出し）があるか（open_bugs.md #60）。立っていれば、上の 3 つは
-    /// 展開器が trait の本体を展開した後に作り直し（`meta_expand` の `Stmt::TraitDef` の腕）、この trait を継ぐクラスの仕上げも
+    /// 展開器が trait の本体を展開した後に作り直し（`meta_expand` の `Stmt::TraitDef` のアーム）、この trait を継ぐクラスの仕上げも
     /// 展開の後へ回す（[`crate::parser::classes::class_finalize_deferred`]）。
     pub(crate) deferred: bool,
 }
@@ -177,12 +177,12 @@ pub struct Parser {
     /// 通常ビルドではフィールドごと存在しない。
     #[cfg(feature = "editor")]
     editor: editor_index::EditorIndex,
-    /// 読み込めなかった import で止まらず、その文の誤りとして控えて続けるか（`editor` 専用・
+    /// 読み込めなかった import で止まらず、その文のエラーとして控えて続けるか（`editor` 専用・
     /// [`Self::try_import`]）。**解析するドキュメント自身のパーサだけ**が立てる（[`Self::reuse_modules`]）。
     ///
     /// ⚠ import 先のモジュールを読む子パーサは立てない。立てると、import 先の中の未解決の import が
     ///   その子パーサの中で控えられたまま捨てられ、**黙って型情報が落ちる**（D-4 の禁止事項）。
-    ///   子は誤りを返し、ドキュメントの import 文の誤りとして控えられる。
+    ///   子はエラーを返し、ドキュメントの import 文のエラーとして控えられる。
     #[cfg(feature = "editor")]
     recover_imports: bool,
 }

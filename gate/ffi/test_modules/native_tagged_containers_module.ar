@@ -10,7 +10,7 @@ class Bag:
     mut t: tuple[int, str]
     mut n: int
 
-# スロットの値を周ごとに入れ替える（前の値は数・容器・文字列・インスタンス）
+# スロットの値を反復ごとに入れ替える（前の値は数・容器・文字列・インスタンス）
 fn swap(mut b: Bag, let rounds: int) -> int:
     mut hits = 0
     for i in range(rounds):

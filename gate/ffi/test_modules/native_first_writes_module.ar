@@ -1,7 +1,7 @@
 # native_first_writes_module.ar — スロットを持つクラスの `__init__` の最初の数の書き込みをポインタで（object_memory_plan.md 3-24 の ⅷ）。
 # gate/ffi/native_first_writes.ar が読む
 # 生成コードは値・初期化のフラグに加えて、スロットの可変のフラグ（宣言のとおり: `mut` は立てる・`let` は倒す）も書く。インタープリターはそのフラグで
-# 書けるかを決める（`setattr` で `let` のスロットへ書くと誤り・`mut` のスロットへは書ける）
+# 書けるかを決める（`setattr` で `let` のスロットへ書くとエラー・`mut` のスロットへは書ける）
 
 class Acc:
     let id: int
@@ -10,7 +10,7 @@ class Acc:
     let scale: float
     mut tag: str
 
-    # 仮引数はフィールドと同じ並び（違うと合成した `__init__` と重なりコンパイルされない・open_bugs.md #3）
+    # 仮引数はフィールドと同じレイアウト（違うと合成した `__init__` と重なりコンパイルされない・open_bugs.md #3）
     fn __init__(mut self, let id: int, let n: int, let w: float, let scale: float, let tag: str) -> None:
         self.id = id
         self.n = n
@@ -23,7 +23,7 @@ class Acc:
         self.w += 0.5
         return self.n
 
-# 作って読む（生成コードの `__init__` を周ごとに呼ぶ）
+# 作って読む（生成コードの `__init__` を反復ごとに呼ぶ）
 fn churn(let n: int) -> float:
     mut t = 0.0
     for i in range(n):

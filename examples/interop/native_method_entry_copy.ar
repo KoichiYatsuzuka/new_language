@@ -14,7 +14,7 @@ fn check(let label: str, let ok: bool) -> None:
         raise ValueError(label + ": unexpected value")
     print(label + " OK")
 
-# mut の受け手 → let self は複製（書き換えの前の 1 が見える）
+# mut のレシーバ → let self は複製（書き換えの前の 1 が見える）
 mut a = m.Box(m.Inner(1))
 check("mut receiver is copied for let self", a.peek(a) == 1)
 check("the mut argument was written", a.inner.v == 5)
@@ -22,7 +22,7 @@ check("the mut argument was written", a.inner.v == 5)
 mut b = m.Box(m.Inner(2))
 let c = m.Box(m.Inner(0))
 check("mut argument is copied for a let parameter", c.peek_arg(b, b) == 2)
-# let の名前は受け手も引数も共有（同一性は呼び出し元で見る）
+# let の名前はレシーバも引数も共有（同一性は呼び出し元で見る）
 check("let receiver is shared", c.me() === c)
 check("let argument is shared", c.pass_arg(c) === c)
 check("mut receiver is copied", (a.me() === a) == False)

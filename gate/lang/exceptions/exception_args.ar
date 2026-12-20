@@ -1,6 +1,6 @@
 # exception_args.ar — 例外の args と str(e) / repr(e)（python_builtins_plan.md のタスク 4-2）
 #
-# 対になる誤りの例: exception_args_error.ar
+# 対になるエラーの例: exception_args_error.ar
 #
 # 組み込みの例外は CPython と同じく位置引数をいくつでも受け、それを e.args（組）に持つ:
 #   - str(e) / print(e) / e.message: 引数が無ければ ''、1 つならその str、2 つ以上なら args の repr

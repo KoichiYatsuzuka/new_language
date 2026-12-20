@@ -1,8 +1,8 @@
-//! 構文の誤りからの立ち直り（open_bugs.md #68 の ①・`analyze` の `recover_parse`）の回帰テスト。
+//! 構文のエラーからの立ち直り（open_bugs.md #68 の ①・`analyze` の `recover_parse`）の回帰テスト。
 //!
-//! 打っている途中のソースは常に構文の誤りを持つ。以前は誤りがあると宣言・型・スコープを 1 つも返さず（`ok: false`）、
+//! 打っている途中のソースは常に構文のエラーを持つ。以前はエラーがあると宣言・型・スコープを 1 つも返さず（`ok: false`）、
 //! 拡張は直前に通ったテキストの結果を今のテキストに重ねていた（行を足し引きした後はインレイヒント・ホバーが別のコードに
-//! 付き、開いた時点で誤りがあれば何も出ない）。立ち直った解析は**今のテキストの位置**で宣言と型を返す。
+//! 付き、開いた時点でエラーがあれば何も出ない）。立ち直った解析は**今のテキストの位置**で宣言と型を返す。
 //!
 //! ⚠ ルートの `cargo test` では走らない。`cd crates/arrow-frontend && cargo test`（`compare_wasm_frontend.ps1` が走らせる）。
 
@@ -33,7 +33,7 @@ fn find<'a>(ds: &'a [(String, u64, Option<String>)], name: &str) -> Option<&'a (
     ds.iter().find(|d| d.0 == name)
 }
 
-/// 閉じていない呼び出し（`foo(a,`）の後ろの宣言も、今の行で型が付く。誤りの文面と位置は CLI と同じ（最初の誤り）。
+/// 閉じていない呼び出し（`foo(a,`）の後ろの宣言も、今の行で型が付く。エラーの文面と位置は CLI と同じ（最初のエラー）。
 #[test]
 fn an_unclosed_call_keeps_the_rest_of_the_file() {
     let src = concat!(
@@ -60,7 +60,7 @@ fn an_unclosed_call_keeps_the_rest_of_the_file() {
     assert!(!ds.iter().any(|d| d.0 == "b" && d.1 == 3), "{ds:?}");
 }
 
-/// 関数の頭が壊れても（`fn f(let a: int, let b`）、クラスと後ろの宣言は残る。メソッドの本体の中の誤り（`self.v +`）も同じ。
+/// 関数の頭が壊れても（`fn f(let a: int, let b`）、クラスと後ろの宣言は残る。メソッドの本体の中のエラー（`self.v +`）も同じ。
 #[test]
 fn a_broken_header_and_a_broken_body_line() {
     let src = concat!(
@@ -83,7 +83,7 @@ fn a_broken_header_and_a_broken_body_line() {
     assert_eq!(find(&ds, "after"), Some(&("after".to_string(), 9, Some("int".to_string()))));
 }
 
-/// 誤りの無いソースは今までどおり（`ok: true`・`recovered: false`）。
+/// エラーの無いソースは今までどおり（`ok: true`・`recovered: false`）。
 #[test]
 fn a_clean_source_is_not_recovered() {
     let v = analyze("let a = 1\n");

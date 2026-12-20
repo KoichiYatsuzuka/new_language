@@ -1,15 +1,15 @@
 // text_ops.rs — 実行時の表の文字列の操作を機械語にした内部の関数（object_memory_plan.md D-24・3-22）
 //
 // 表を無くす方向（利用者の決定 2026-12-12）で、実行時の表のコールバックが Rust で行っていた操作を、モジュールの中の IR の関数に
-// 移す。コールバックは、IR で扱わない形（数の部分が `float`・ハンドルの部分など）の残りの道としてだけ呼ぶ。
+// 移す。コールバックは、IR で扱わない形（数の部分が `float`・ハンドルの部分など）の残りの経路としてだけ呼ぶ。
 //
 // - [`text_helpers`]: 本体が使う内部の関数の定義（使ったものだけ）
-//   - `@_ar_concat_into(ptr 領域, ptr 部分の並び, i32 数)`: 連結を `str` の領域へ書く（`ar_str_concat_into` と同じ結果・3-22 の ⅰ）
-//   - `@_ar_concat_write(ptr 先, ptr 部分の並び, i64 始め, i64 数)`: 部分の中身を先へ続けて書く
+//   - `@_ar_concat_into(ptr 領域, ptr 部分の配列, i32 数)`: 連結を `str` の領域へ書く（`ar_str_concat_into` と同じ結果・3-22 の ⅰ）
+//   - `@_ar_concat_write(ptr 先, ptr 部分の配列, i64 始め, i64 数)`: 部分の中身を先へ続けて書く
 //   - `@_ar_int_write(ptr 先, i64 数) -> i64`: `str(数)` の文字を先へ書き、書いた長さを返す
 //   - `@_ar_int_of_text(ptr 中身, i64 長さ) -> i64`: `int(<str>)`（`ar_int_of_text` と同じ結果・3-22 の ⅲ）
-//   - `@_ar_text_new(i64 入る長さ) -> ptr`: 空の `str` のボックス（参照の数 1・書いた長さ 0）を exe の確保の関数で作る（3-23 の ⅰ）
-//   - `@_ar_text_drop(ptr ボックス)`: 速い道で減らせなかった `str` のボックスの参照を手放す（最後の参照なら exe の解放の関数で放す・3-23 の ⅰ）
+//   - `@_ar_text_new(i64 入る長さ) -> ptr`: 空の `str` のボックス（参照カウント 1・書いた長さ 0）を exe の確保の関数で作る（3-23 の ⅰ）
+//   - `@_ar_text_drop(ptr ボックス)`: 高速パスで減らせなかった `str` のボックスの参照を手放す（最後の参照なら exe の解放の関数で放す・3-23 の ⅰ）
 // - [`GenCtx::call_concat_into`]: 連結の呼び出しを出す（ハンドルの部分があれば今までのコールバック `CB_STR_CONCAT_INTO_H`）
 // - [`GenCtx::call_int_of_text`]: `int(<str>)` の呼び出しを出す
 
@@ -17,7 +17,7 @@ use super::{cb_gep, GenCtx, CB_INT_OF_TEXT, CB_OBJ_RC_SLOW, CB_STR_CONCAT_INTO, 
 use crate::interpreter::value::owned_addr::HeapKind;
 
 impl<'a> GenCtx<'a> {
-    /// 領域 `slot` へ部分の並び `arr`（`ptr ..` の引数・`n` 個・[`Self::spill_text_parts`]）の連結を書く呼び出しを出す。ハンドルの部分が
+    /// 領域 `slot` へ部分の配列 `arr`（`ptr ..` の引数・`n` 個・[`Self::spill_text_parts`]）の連結を書く呼び出しを出す。ハンドルの部分が
     /// あれば（`has_handles`）今までのコールバック、無ければ `@_ar_concat_into`（[`text_helpers`]）。呼ぶ側から見た扱い（typed の変種・
     /// ポインタで呼ぶ変種を作れないこと・`try` の中の確かめ）は `CB_STR_CONCAT_INTO` のコールバックと同じ。
     ///
@@ -34,7 +34,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `int(<str>)`（中身のポインタ `p` と長さ `len` の `i64` のレジスタ・`str_views.rs` の見るだけの値）の呼び出しを出し、結果のレジスタを返す。
-    /// 呼ぶ側から見た扱いは `CB_INT_OF_TEXT` のコールバックと同じ（誤りを積みうる・アリーナに積まない）。
+    /// 呼ぶ側から見た扱いは `CB_INT_OF_TEXT` のコールバックと同じ（エラーを積みうる・アリーナに積まない）。
     ///
     /// 例: `int(s)` は `%r = call i64 @_ar_int_of_text(ptr %d, i64 %n)`
     pub(super) fn call_int_of_text(&mut self, p: &str, len: &str) -> String {
@@ -71,7 +71,7 @@ pub(super) fn text_helpers(fn_defs: &str) -> String {
     out
 }
 
-/// `@_ar_text_new`（中身が `cap` バイト入る空の `str` のボックス・参照の数 1・書いた長さ 0。`SharedText::alloc_box` と同じボックス）の定義。
+/// `@_ar_text_new`（中身が `cap` バイト入る空の `str` のボックス・参照カウント 1・書いた長さ 0。`SharedText::alloc_box` と同じボックス）の定義。
 /// 確保は `ar_init_runtime` が写した exe の確保の関数（`@_rt_malloc`・mimalloc の `mi_malloc`・object_memory_plan.md D-25・3-23 の ⅰ）を
 /// 直接呼ぶ。関数が空（放したブロックにフラグを書くビルド）か確保できなければ、実行時の表の `CB_TEXT_ALLOC`（数える・確保できなければ止まる）。
 /// ⚠ `cap` は 4 GiB 未満（呼ぶ側が確かめる）。
@@ -108,8 +108,8 @@ table:
     )
 }
 
-/// `@_ar_text_drop`（`str` のボックス `b` の参照を 1 つ手放す・`GenCtx::emit_rc` の速い道で減らせなかったとき）の定義。最後の参照
-/// （管理用の 8 バイトが 1: 共有中の bit が無い）なら exe の解放の関数（`@_rt_free`・`mi_free`・3-23 の ⅰ）で放す。ほか（共有中・放した物のフラグ・
+/// `@_ar_text_drop`（`str` のボックス `b` の参照を 1 つ手放す・`GenCtx::emit_rc` の高速パスで減らせなかったとき）の定義。最後の参照
+/// （管理用の 8 バイトが 1: 共有中の bit が無い）なら exe の解放の関数（`@_rt_free`・`mi_free`・3-23 の ⅰ）で放す。ほか（共有中・放したオブジェクトのフラグ・
 /// 関数が空のビルド）は実行時の表の `CB_OBJ_RC_SLOW`（Rust の参照と同じ規則）。
 fn text_drop_helper() -> String {
     debug_assert_eq!(HeapKind::Str.rc_mask(), u64::MAX, "a string's reference count word has no other bits");
@@ -143,9 +143,9 @@ table:
 /// タスクの数は `ar_init_runtime` が写したポインタ（`@_rt_live_tasks`・3-22 の ⅱ）から読む。
 ///
 /// `@_ar_concat_into` の規則（`ar_str_concat_into` / `SharedText::join_as` と同じ・3-13 の ⅴ）:
-/// - 誤りが積まれていれば何もしない
+/// - エラーが積まれていれば何もしない
 /// - 部分の種類は 1（定数のポインタと長さ）・2（`int`）・4（`str` のスロット・領域のポインタ）だけを扱う。ほか（0 ハンドル・3 `float`）と空のボックスはコールバック
-/// - 先頭が領域そのもの（`s += ..`）なら: 足す長さ 0 は何もしない。ボックスを指す値が領域だけ（参照の数 1・共有中でない）で、タスクが無く、
+/// - 先頭が領域そのもの（`s += ..`）なら: 足す長さ 0 は何もしない。ボックスを指す値が領域だけ（参照カウント 1・共有中でない）で、タスクが無く、
 ///   余白が足りれば、ボックスを伸ばして書き足す
 /// - ほか: 先頭が `str` なら、足す長さ 0 はそのボックスを共有し、ほかは書き足しの余白を持つボックス（`roomy_capacity`）、先頭が `str` でなければ
 ///   ちょうどのボックス（`@_ar_text_new`）に書き、領域の前の値を手放す（最後の参照なら `@_ar_text_drop` が放す）
@@ -421,8 +421,8 @@ done:
 
 /// `@_ar_int_of_text(ptr p, i64 len) -> i64` の定義（object_memory_plan.md 3-22 の ⅲ）: 中身 `[p, p + len)` の前後の ASCII の空白（`\t` `\n`
 /// `\v` `\f` `\r` と空白・Rust の `str::trim` のうち 1 バイトのもの）を除き、符号（`+` / `-`）と 10 進の数字を `i64` として読む（`ar_int_of_text`
-/// の `trim().parse::<i64>()` と同じ）。誤りが積まれていれば 0。読めないもの（空・数字でない文字・桁あふれ）と、空白を除いた端が ASCII で
-/// ないもの（Unicode の空白は Rust が除く）は、誤りの文面を作るコールバック `CB_INT_OF_TEXT` に任せる。
+/// の `trim().parse::<i64>()` と同じ）。エラーが積まれていれば 0。読めないもの（空・数字でない文字・桁あふれ）と、空白を除いた端が ASCII で
+/// ないもの（Unicode の空白は Rust が除く）は、エラーの文面を作るコールバック `CB_INT_OF_TEXT` に任せる。
 fn int_of_text_helper() -> String {
     let (table_ty, _, idx) = cb_gep(CB_INT_OF_TEXT);
     format!(

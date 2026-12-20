@@ -8,7 +8,7 @@ fn empty_instance() -> InstRef {
     InstRef::new(InstanceData::new_empty(class, 0))
 }
 
-/// 複製は参照を 1 つ増やすだけで、同じインスタンスを指す（同一性・参照の数・書いた内容が見える）。
+/// 複製は参照を 1 つ増やすだけで、同じインスタンスを指す（同一性・参照カウント・書いた内容が見える）。
 #[test]
 fn clone_shares_the_instance() {
     let a = empty_instance();
@@ -51,7 +51,7 @@ fn borrows_follow_refcell_rules() {
     assert!(a.try_borrow_mut().is_ok());
 }
 
-/// 参照の数と借用はブロックのバイト 0〜7（D-1）にあり、借用を返すとバイト 0〜7 は参照の数だけに戻る。生成コードが読むバイト 8〜15（クラスの型記述子）・
+/// 参照カウントと借用はブロックのバイト 0〜7（D-1）にあり、借用を返すとバイト 0〜7 は参照カウントだけに戻る。生成コードが読むバイト 8〜15（クラスの型記述子）・
 /// バイト 16〜23（flags）は借用で変わらない。
 #[test]
 fn the_management_word_holds_the_count_and_the_borrows() {
@@ -76,7 +76,7 @@ fn the_management_word_holds_the_count_and_the_borrows() {
     assert_eq!(word0(), 1);
 }
 
-/// 最後の参照を捨てると、接頭部の中身（フィールドの値）も捨てる。
+/// 最後の参照を捨てると、プレフィックスの中身（フィールドの値）も捨てる。
 #[test]
 fn the_last_reference_frees_the_fields() {
     let mut class = ClassValue::synthetic("Holder", ClassPtr::new_user("Holder"));
@@ -142,7 +142,7 @@ fn a_shared_instance_counts_atomically_across_threads() {
     assert!(later.is_shared(), "a value written into a shared instance is marked");
 
     struct SendPtr(*const InstRef);
-    // SAFETY: フラグを立てたインスタンスの参照の数・借用は原子的に数える（このテストが確かめること）。join まで生きている
+    // SAFETY: フラグを立てたインスタンスの参照カウント・借用は原子的に数える（このテストが確かめること）。join まで生きている
     unsafe impl Send for SendPtr {}
     let handles: Vec<_> = (0..4)
         .map(|_| {
@@ -164,8 +164,8 @@ fn a_shared_instance_counts_atomically_across_threads() {
     assert_eq!(later.strong_count(), 2, "this test and the holder's field");
     assert_eq!(mgmt::load(later.block_ptr()) & (mgmt::WRITE | mgmt::READ_MASK), 0);
 }
-/// 接頭部のクラスが空のインスタンス（object_memory_plan.md 3-19 の ⅱ）: クラスは型記述子でこのスレッドの表から引き（作ったクラスと
-/// 同じ `Rc`）、インスタンスはクラスの参照を持たない。スロットの読み書き・捨てるとき・共有中のフラグを立てるときも同じ道で動く。
+/// プレフィックスのクラスが空のインスタンス（object_memory_plan.md 3-19 の ⅱ）: クラスは型記述子でこのスレッドの表から引き（作ったクラスと
+/// 同じ `Rc`）、インスタンスはクラスの参照を持たない。スロットの読み書き・捨てるとき・共有中のフラグを立てるときも同じ経路で動く。
 #[cfg(debug_assertions)]
 #[test]
 fn an_instance_without_its_class_finds_it_by_the_descriptor() {
@@ -200,7 +200,7 @@ fn an_instance_without_its_class_finds_it_by_the_descriptor() {
 }
 
 /// 型記述子だけで作ったインスタンス（object_memory_plan.md 3-19 の ⅳ・`ar_alloc_instance_desc`）は、`new_empty` と同じブロックで、可変のフラグは
-/// 渡した bit になり、クラスは型記述子でこのスレッドの表から引ける（接頭部のクラスは空・クラスの参照の数を増やさない）。
+/// 渡した bit になり、クラスは型記述子でこのスレッドの表から引ける（プレフィックスのクラスは空・クラスの参照カウントを増やさない）。
 #[test]
 fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
     use crate::interpreter::value::{hold_thread_class, SlotDesc, SlotKind};
@@ -228,14 +228,14 @@ fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
     assert_eq!(made.borrow().class_desc(), class.desc);
     let (m, e) = (made.borrow(), empty.borrow());
     assert_eq!((m.words(), m.ext_words()), (e.words(), e.ext_words()));
-    // ブロックの先頭の 8 バイト（管理の 8 バイト・クラスの型記述子・flags と初期化のフラグ）と、接頭部の前の bit の 8 バイト（可変のフラグ・ext_word_ptr）が同じ。
-    // ⚠ スロットの 8 バイト（バイト 24 から）は比べない: どちらも未初期化（初期化のフラグが倒れている）で、中身は確保した領域の残り（以前は比べていて、
+    // ブロックの先頭の 8 バイト（管理の 8 バイト・クラスの型記述子・flags と初期化のフラグ）と、プレフィックスの前の bit の 8 バイト（可変のフラグ・ext_word_ptr）が同じ。
+    // ⚠ スロットの 8 バイト（バイト 24 から）は比べない: どちらも未初期化（初期化のフラグがクリアされている）で、中身は確保した領域の残り（以前は比べていて、
     //   単独では 0 どうしで通り、`cargo test` の全部では前のテストの残りで落ちた）
     let words = |d: &InstanceData| -> (Vec<u64>, Vec<u64>) {
         let ext = d.ext_words();
         let head = crate::interpreter::value::instance::block::HEAD_WORDS;
         assert!(d.words() >= head);
-        // SAFETY: ブロックは 8 × `words()` バイト（先頭の 8 × `HEAD_WORDS` バイトは作るときに書く）、bit の並びは接頭部の直前に 8 × `ext` バイト（`InstRef::alloc`）
+        // SAFETY: ブロックは 8 × `words()` バイト（先頭の 8 × `HEAD_WORDS` バイトは作るときに書く）、ビット列はプレフィックスの直前に 8 × `ext` バイト（`InstRef::alloc`）
         unsafe {
             let bits = (d as *const InstanceData as *const u64).sub(ext);
             ((0..head).map(|i| *d.block_ptr().add(i)).collect(), (0..ext).map(|i| *bits.add(i)).collect())

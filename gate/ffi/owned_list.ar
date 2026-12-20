@@ -1,5 +1,5 @@
 # owned_list.ar — ポインタで持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）
-# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+# 値を確かめる。作ったオブジェクトを手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_list_module as m
 from ..lib.check import check_eq
 
@@ -24,5 +24,5 @@ except IndexError as e:
     errs.append("write")
 check_eq(errs, ["read", "write"], "out-of-range indexes raise IndexError")
 check_eq(m.write_at(1), 1.5 + 9.0, "an in-range write")
-# 周 i: i + 2 + 3
+# 反復 i: i + 2 + 3
 check_eq(m.per_round(4), (0.0 + 1.0 + 2.0 + 3.0) + 4.0 * 5.0, "a list made each round")

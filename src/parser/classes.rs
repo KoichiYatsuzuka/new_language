@@ -154,7 +154,7 @@ impl Parser {
         Ok(Stmt::ClassDef { src: None,
             name,
             template_params,
-            // ⚠ `bases` と**同じ並び**で型引数を載せる（タスク 9.9）。以前はこの情報を
+            // ⚠ `bases` と**同じ順序**で型引数を載せる（タスク 9.9）。以前はこの情報を
             //   自動 `__init__` の引数型に使うだけで捨てており、型検査へ届いていなかった。
             base_args: bases_with_args.iter().map(|(_, args)| args.clone()).collect(),
             bases,
@@ -275,7 +275,7 @@ pub(crate) fn finalize_class_body(
         })
         .collect();
     // 既定の値の無い同じ名前のフィールドを 2 つの trait から継ぐと、合成する `__init__` の仮引数の名前がぶつかる（#43）。
-    // そのときは合成しない。クラスが `__init__` を書いていなければ、作れないクラスになるので誤りにする
+    // そのときは合成しない。クラスが `__init__` を書いていなければ、作れないクラスになるのでエラーにする
     let mut seen: HashMap<&str, &str> = HashMap::new();
     for (tname, fname, _, _) in &trait_required {
         if let Some(prev) = seen.insert(fname.as_str(), tname.as_str()) {
@@ -325,7 +325,7 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
         let mut trait_required = Vec::new();
         // ⚠ 2 つの trait が同じ名前のフィールドを持ってよい（open_bugs.md #43・2026-12-15 の利用者の決定「①」）: 別々のスロット
         //   （`build_field_index`）として持ち、`obj::Creature.hp` / `obj::Item.hp` で書き分ける。無修飾の `obj.hp` だけが
-        //   型検査の曖昧の誤り（`AmbiguousTraitField`）。以前はここで、書き分けていても定義そのものを誤りにしていた
+        //   型検査の曖昧のエラー（`AmbiguousTraitField`）。以前はここで、書き分けていても定義そのものをエラーにしていた
         // クラス本体が自分で宣言したフィールド名（trait フィールドとの衝突検出に使う）。
         let own_field_names: Vec<&str> = body
             .iter()
@@ -606,7 +606,7 @@ impl Parser {
     /// （open_bugs.md #87）。あれば `Stmt::Expr(Expr::Str(..))` を返す。関数の docstring と同じ形で本体の先頭に置くので、
     /// エディタの索引（`docstring_of`）と import 先の宣言（`editor_kinds`）がそのまま読む。
     ///
-    /// ⚠ 先頭だけ。2 つ目以降の文字列の文は、これまでどおり本体の誤り（`unexpected statement in class body`）にする
+    /// ⚠ 先頭だけ。2 つ目以降の文字列の文は、これまでどおり本体のエラー（`unexpected statement in class body`）にする
     ///   （docstring でない式の文は型の本体に書けない）。f-string・bytes は docstring にならない（CPython と同じ）。
     /// ⚠ 本体の後段（型検査・実行・コンパイル）は、メンバーでない文として読み飛ばす（`Stmt::Pass` と同じ）。
     pub(crate) fn parse_type_docstring(&mut self) -> Option<Stmt> {
@@ -859,8 +859,8 @@ impl Parser {
                 Ok(Stmt::Pass)
             }
             // 配置メタ関数の呼び出し（名前か、モジュールの属性を呼ぶ式文・open_bugs.md #29）。展開器が置いたメンバーで
-            // 置き換える。呼び出しの形だけをここで受け、メタ関数か（そうでなければ誤り）は展開器が確かめる
-            // （`meta_expand` の `Stmt::ClassDef` の腕）。⚠ 以前はここで `unexpected statement in class body` だった。
+            // 置き換える。呼び出しの形だけをここで受け、メタ関数か（そうでなければエラー）は展開器が確かめる
+            // （`meta_expand` の `Stmt::ClassDef` のアーム）。⚠ 以前はここで `unexpected statement in class body` だった。
             Token::Ident(ref name) => {
                 let name = name.clone();
                 let span = self.current_span();
@@ -876,7 +876,7 @@ impl Parser {
 
     /// `fn __setattr__` / `fn __delattr__` / `fn __getattr__` / `fn __getattribute__`（属性の操作の上書き）は Python の
     /// モジュール（`import[py]`）のクラスだけが持てる（known_bugs.md の #10 / #11 / #12）。Arrow のクラスのフィールドは
-    /// クラスの本体で決まり、代入はそのまま入り、無い名前の読みは静的な誤り。位置を `fn` に合わせるため、本体を読む前に
+    /// クラスの本体で決まり、代入はそのまま入り、無い名前の読みは静的なエラー。位置を `fn` に合わせるため、本体を読む前に
     /// 名前を見る（今の字句は `fn`）。
     /// ⚠ Python のクラスは CPython が走らせる（このパーサを通らない）。
     fn reject_attr_hook(&self) -> Result<(), String> {
@@ -1029,13 +1029,13 @@ impl Parser {
     /// known_bugs.md #67）。
     /// ⚠ 「見分けられない」は型が同じときに限らない（2026-12-03・利用者の指示）: 実行時のオーバーロードの選び方は容器の外側の種類しか
     ///   見ないので、`list[PeakSet]` と `list[list[float]]` も見分けられない。以前は型が同じときだけ合成を止めていたので、要素の型だけが
-    ///   違う `__init__` を書くと合成した物も並び、`OverloadNotDistinguishable` になった。
+    ///   違う `__init__` を書くと合成したオブジェクトも並び、`OverloadNotDistinguishable` になった。
     /// ⚠ ここは型の表を持たない（クラス・trait の関係を知らない）ので、確かに見分けられない組だけを数える。数え漏らした組は合成され、
     ///   型検査の `OverloadNotDistinguishable` が今までどおり知らせる（黙って候補を消さない）。
-    /// ⚠ 以前は個数と型が完全に一致するときだけだった（既定値つきの仮引数を足した `__init__` と合成した物が並び、型検査の
+    /// ⚠ 以前は個数と型が完全に一致するときだけだった（既定値つきの仮引数を足した `__init__` と合成したオブジェクトが並び、型検査の
     ///   `OverloadNotDistinguishable` になる）。
-    /// ⚠ 型は綴りではなく型で比べる（[`canonical_ann`]: `Union` の並び・`Option[X]` と `Union[X, None]`・空白）。以前は綴りで
-    ///   比べていたので、`mut y: Union[int, str]` のクラスに `let y: Union[str, int]` の `__init__` を書くと合成した物も並び、
+    /// ⚠ 型は綴りではなく型で比べる（[`canonical_ann`]: `Union` のレイアウト・`Option[X]` と `Union[X, None]`・空白）。以前は綴りで
+    ///   比べていたので、`mut y: Union[int, str]` のクラスに `let y: Union[str, int]` の `__init__` を書くと合成したオブジェクトも並び、
     ///   `OverloadNotDistinguishable` になった。
     fn init_sig_matches(required_fields: &[(String, String)], params: &[Param]) -> bool {
         let non_self: Vec<_> = params.iter().filter(|p| p.name != "self" && !p.variadic).collect();

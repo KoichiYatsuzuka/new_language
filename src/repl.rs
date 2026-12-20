@@ -74,10 +74,10 @@ pub fn run_repl() {
 /// ブロックをまたいで持ち越す型検査の環境（open_bugs.md #5・2026-12-15 の利用者の決定「提案の通り」）。
 ///
 /// 型検査は 1 つのプログラムしか見ないので、実行した最上位の文のコピーを新しいブロックの前に並べて検査する（前のブロックの変数・
-/// 関数・クラスを知っている）。誤りは新しいブロックのものだけを出す: ブロックごとにファイル名（`<repl:N>`）を変え、位置で見分ける。
+/// 関数・クラスを知っている）。エラーは新しいブロックのものだけを出す: ブロックごとにファイル名（`<repl:N>`）を変え、位置で見分ける。
 #[derive(Default)]
 struct History {
-    /// 実行し終えた最上位の文のコピー（実行時の誤りで止まった文とその後は入れない: その名前は束縛されていない）。
+    /// 実行し終えた最上位の文のコピー（実行時のエラーで止まった文とその後は入れない: その名前は束縛されていない）。
     stmts: Vec<Stmt>,
     /// 受け取ったブロックの数（ファイル名 `<repl:N>` の `N`）。
     blocks: usize,
@@ -106,7 +106,7 @@ fn declares_any(stmt: &Stmt, names: &std::collections::HashSet<String>) -> bool 
 
 /// 最上位の文が定義する名前のうち、REPL で定義し直してよいもの（関数・クラス・trait・enum・import など）。実行時は上書きする。
 /// 変数（`let` / `mut` / `const`）は入れない: 実行時も宣言し直しは `NameError: variable 'x' is already declared`
-/// （`redeclaration_error`）なので、古い宣言を前置きに残して型検査でも同じ誤りにする。
+/// （`redeclaration_error`）なので、古い宣言を前置きに残して型検査でも同じエラーにする。
 fn redefined_names(stmts: &[Stmt]) -> std::collections::HashSet<String> {
     use crate::decl_names::DeclOrigin as D;
     let mut out = std::collections::HashSet::new();
@@ -123,7 +123,7 @@ fn redefined_names(stmts: &[Stmt]) -> std::collections::HashSet<String> {
 /// 単一のコードブロックを字句解析・構文解析・型検査・実行する。
 ///
 /// 最後の文が式文であり、その評価結果が `None` 以外の場合は標準出力に repr を出力する。
-/// パースエラー・静的な誤り（型検査）があれば実行せずに標準エラー出力に表示する。警告は表示して実行する。実行時エラーは
+/// パースエラー・静的なエラー（型検査）があれば実行せずに標準エラー出力に表示する。警告は表示して実行する。実行時エラーは
 /// 標準エラー出力に（トレースバックつきで）表示してブロックの処理を中断する。
 /// 戻り値は実行したブロックの AST。**呼び出し側が保持し続けること**（上記の不変条件）。
 fn run_block(
@@ -133,7 +133,7 @@ fn run_block(
     node_ids: &std::rc::Rc<std::cell::Cell<u32>>,
     history: &mut History,
 ) -> Option<Vec<Stmt>> {
-    // ブロックごとのファイル名（誤りがどのブロックのものかを位置で見分ける・トレースバックが前のブロックの関数の行を正しく出す）
+    // ブロックごとのファイル名（エラーがどのブロックのものかを位置で見分ける・トレースバックが前のブロックの関数の行を正しく出す）
     history.blocks += 1;
     let file = format!("<repl:{}>", history.blocks);
     let tokens = Lexer::new(code, file.as_str()).tokenize();
@@ -171,7 +171,7 @@ fn run_block(
     // ── 型検査（open_bugs.md #5）──
     // 前のブロックで実行した文のコピーを前に並べて検査する（前のブロックの名前を知っている）。このブロックが定義し直す関数・
     // クラスなどの古い定義は外す（REPL では定義し直してよい・実行時も上書きする）。⚠ 外した定義を読む前のブロックの文の
-    // 誤りは、このブロックの誤りとしては出さない（下のファイル名で見分ける）。
+    // エラーは、このブロックのエラーとしては出さない（下のファイル名で見分ける）。
     let redeclared = redefined_names(&stmts);
     let mut combined: Vec<Stmt> = history.stmts.iter().filter(|s| !declares_any(s, &redeclared)).cloned().collect();
     let prefix_len = combined.len();
@@ -180,7 +180,7 @@ fn run_block(
     let mut stmts = combined.split_off(prefix_len);
     drop(combined);
     // このブロックの診断か: このブロックのファイル、位置の無いもの、ブロック以外のファイル（このブロックが import した
-    // モジュール。前のブロックが import したモジュールは誤りが無かった〔あれば実行していない〕ので出ない）
+    // モジュール。前のブロックが import したモジュールはエラーが無かった〔あれば実行していない〕ので出ない）
     let in_block = |span: Option<&crate::token::Span>| match span {
         None => true,
         Some(s) => s.line == 0 || *s.file == *file || !s.file.starts_with("<repl:"),

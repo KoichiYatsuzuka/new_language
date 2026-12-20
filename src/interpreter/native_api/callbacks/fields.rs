@@ -99,7 +99,7 @@ fn read_attr_ic(obj_h: i64, name: &str, cell: *mut u64) -> IcRead {
     if cell.is_null() {
         return IcRead::Error(format!("NativeError: no inline cache cell for attribute '{name}'"));
     }
-    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
+    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じレイアウト。
     let cell = unsafe { &*(cell as *const AtomicU64) };
     let packed = cell.load(Ordering::Relaxed);
     let probe = with_state(|s| {
@@ -138,7 +138,7 @@ fn read_attr_ic(obj_h: i64, name: &str, cell: *mut u64) -> IcRead {
     }
 }
 
-/// `float` / `int` のフィールドで数値でない値が入っていたときの誤り（`get_float_field` / `get_int_field` と同じ文面）。
+/// `float` / `int` のフィールドで数値でない値が入っていたときのエラー（`get_float_field` / `get_int_field` と同じ文面）。
 fn field_not_number(name: &str, got: &Value, interp_ptr: *mut crate::interpreter::Interpreter) {
     // `interp_ptr` は `read_attr_ic` が値と一緒に返したもの（命中経路でも空ではない: ネイティブ呼び出しの中でしか来ない）
     let got = if interp_ptr.is_null() { "unknown" } else { unsafe { &*interp_ptr }.type_name(got) };
@@ -162,7 +162,7 @@ pub(super) extern "C" fn ar_get_attr_ic(obj_h: i64, name_ptr: *const u8, name_le
 }
 
 /// 数値のフィールドを `float` として読むときの変換（`int` は広げる・`bool` は 0 / 1・ほかは `None` = エラー）。
-/// 命中経路（`read_ic_hit`）と外れた道の両方で使う唯一の規則（native_object_access_plan.md 8-1）。
+/// 命中経路（`read_ic_hit`）と外れたときの経路の両方で使う唯一の規則（native_object_access_plan.md 8-1）。
 fn float_of(v: &Value) -> Option<f64> {
     match v {
         Value::Float(f) => Some(*f),
@@ -195,7 +195,7 @@ pub(super) fn debug_field_name<'a>(ptr: *const u8, len: i32) -> &'a str {
 
 /// IC 付きの読み出しの命中経路（native_object_access_plan.md 8-1・8-2・D-9）。IC が当たれば、アリーナとインスタンスを
 /// 1 回借りたまま取り出したフィールドの値を `take` に渡し（数値へ変換する・アリーナへ積む）、その結果を返す。
-/// それ以外（先に積まれたエラーがある・外れた・未初期化・`take` が受け取らない）は `None` で、呼ぶ側は今までの道
+/// それ以外（先に積まれたエラーがある・外れた・未初期化・`take` が受け取らない）は `None` で、呼ぶ側は従来の経路
 /// （`read_attr_ic`）へ回る（結果もエラーの文面も変わらない）。
 /// ⚠ 属性名はここでは使わない（`ic_slot` のデバッグビルドの検査だけ）。
 /// ⚠ 以前は毎回名前を検査し、値を `Value` → `Result` → `IcRead` に包んで返していた（数値の読み出し 1 回 28.8 ns のうち
@@ -212,7 +212,7 @@ fn read_ic_hit<T>(
     if cell.is_null() || obj_h < 3 {
         return None;
     }
-    // SAFETY: `read_attr_ic` と同じ（生成コードが渡すのは DLL 内の `i64` の大域で、`AtomicU64` と同じ並び）
+    // SAFETY: `read_attr_ic` と同じ（生成コードが渡すのは DLL 内の `i64` の大域で、`AtomicU64` と同じレイアウト）
     let packed = unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed);
     with_state(|s| {
         let mut st = s.borrow_mut();
@@ -236,11 +236,11 @@ fn read_ic_num<T>(obj_h: i64, cell: *mut u64, name_ptr: *const u8, name_len: i32
     if cell.is_null() || obj_h < 3 {
         return None;
     }
-    // SAFETY: `read_attr_ic` と同じ（生成コードが渡すのは DLL 内の `i64` の大域で、`AtomicU64` と同じ並び）
+    // SAFETY: `read_attr_ic` と同じ（生成コードが渡すのは DLL 内の `i64` の大域で、`AtomicU64` と同じレイアウト）
     let packed = unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed);
     with_state(|s| {
         // 状態もインスタンスも借りずに読む（`ar_num_field_read_ptr` と同じ・speed_plan.md 5-1 / call_speed_plan.md 7-4）。可変に
-        // 借りられていれば外れ（呼ぶ側の今までの道が借りて読む）。⚠ `take` は値を数に直すだけ（`float_of` / `int_of`）
+        // 借りられていれば外れ（呼ぶ側の従来の経路が借りて読む）。⚠ `take` は値を数に直すだけ（`float_of` / `int_of`）
         // SAFETY: 読み終わるまで状態もインスタンスも書く者はいない（このコールバックは利用者のコードも、状態を書く関数も呼ばない）
         let st = unsafe { s.try_borrow_unguarded() }.ok()?;
         if st.error.is_some() {
@@ -254,7 +254,7 @@ fn read_ic_num<T>(obj_h: i64, cell: *mut u64, name_ptr: *const u8, name_len: i32
 }
 
 /// IC を持つ箇所の属性名（native_object_access_plan.md 8-2・D-9）。IC のセルが埋まっていれば、その箇所の名前は検査済みと
-/// して検査を省く。セルは 0 から始まり、埋めるのは名前を `native_str` で検査した後の道（`read_attr_ic` の外れ・
+/// して検査を省く。セルは 0 から始まり、埋めるのは名前を `native_str` で検査した後の経路（`read_attr_ic` の外れ・
 /// `attr_assign_ic`）だけで、1 つのセルは 1 つの箇所・1 つの名前の定数にしか使わないため。空なら `native_str` で検査する。
 /// ⚠ 以前は書き込み・ハンドルを返す読み出しのたびに UTF-8 として検査していた（1 回 4〜6 ns）。
 pub(super) fn site_name<'a>(name_ptr: *const u8, name_len: i32, cell: *mut u64, what: &str) -> Option<&'a str> {

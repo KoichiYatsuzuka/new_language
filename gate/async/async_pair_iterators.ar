@@ -1,5 +1,5 @@
 # async_pair_iterators.ar — 非同期タスクへ送った `enumerate`（speed_plan.md 3-7）
-# `let` の `enumerate` は、元の反復子と位置を共有しているので写せない。タスクの中で使うと誤りになる（黙って空にならない）。
+# `let` の `enumerate` は、元の反復子と位置を共有しているので写せない。タスクの中で使うとエラーになる（黙って空にならない）。
 from ..lib.check import check, check_eq
 
 let pairs = enumerate([1, 2])

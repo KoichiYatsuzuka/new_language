@@ -13,7 +13,7 @@
 // ⚠ 元の DLL への参照（`lib`）を持ち、`Ptr` が残っている間は DLL をアンロードしない（解放関数は DLL の中にある）。
 // ⚠ C の側で解放されたとき（`PtrProtocol*` の `address` が 0 に書き戻された・4-5）は `invalidate()` し、以後の使用は
 //   エラーにする（解放関数は呼ばない）。
-// ⚠ NULL の `Ptr` は作らない。NULL は `None`（D-8）なので、アドレス 0 で作ろうとしたら誤り。
+// ⚠ NULL の `Ptr` は作らない。NULL は `None`（D-8）なので、アドレス 0 で作ろうとしたらエラー。
 // ⚠ 作るのはフェーズ 4 のブリッジ（4-3 の生のポインタ・4-5 の `PtrProtocol`）。それまでは単体テストだけが作るので、
 //   使われない項目の警告を止めておく。
 
@@ -32,8 +32,8 @@ pub const PTR_FLAG_NUL_TERMINATED: u32 = 2;
 /// DLL のアンロードまで有効で中身も変わらない。`release` が NULL でよいのはこのときだけ（D-15）。
 pub const PTR_FLAG_STATIC: u32 = 4;
 
-/// `ArPtrProtocol`（`bridge/ptr_protocol/ar_ptr_protocol.h`・4-1）の写し。C / C# と**同じ並び**（64 ビットで 48 バイト）。
-/// ⚠ 並びを変えるときは 3 つ（C のヘッダ・C# のコピー・これ）を同時に直す（単体テスト `protocol_layout_matches_the_header`）。
+/// `ArPtrProtocol`（`bridge/ptr_protocol/ar_ptr_protocol.h`・4-1）の写し。C / C# と**同じレイアウト**（64 ビットで 48 バイト）。
+/// ⚠ レイアウトを変えるときは 3 つ（C のヘッダ・C# のコピー・これ）を同時に直す（単体テスト `protocol_layout_matches_the_header`）。
 /// 受け渡しは 4-4 / 4-5（`Ptr` との変換）。
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -93,7 +93,7 @@ pub struct PtrHandle {
 }
 
 impl PtrHandle {
-    /// 作る。⚠ アドレス 0（NULL）は `None` で表すので誤り（D-8）。
+    /// 作る。⚠ アドレス 0（NULL）は `None` で表すのでエラー（D-8）。
     pub fn new(
         address: u64,
         elem_type: impl Into<String>,
@@ -164,7 +164,7 @@ impl PtrHandle {
     }
 
     /// `p.release()`。所有しているメモリを今すぐ解放する（`Drop` を待たない）。
-    /// 所有していない・もう解放した・C の側で解放されたものは誤り（黙って何もしない、にはしない）。
+    /// 所有していない・もう解放した・C の側で解放されたものはエラー（黙って何もしない、にはしない）。
     pub fn release(&self) -> Result<(), String> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         match (*state, self.owner) {
@@ -198,7 +198,7 @@ impl PtrHandle {
     /// `p.to_list()`（3-3・D-10）。指す先の要素を Arrow の値へコピーする（展開した `list` は元のポインタとつながらない）。
     ///
     /// ⚠ 要素の型は作られたときの型（`elem_type`）で読む。数値だけ（構造体の要素は `classes/ptr_methods.rs` の `to_list` が
-    ///   `read_struct_elements` で読む・4-6・7-14）。`void` は読めない、長さの分からない生のポインタ（D-7）も読めない。どれも誤り。
+    ///   `read_struct_elements` で読む・4-6・7-14）。`void` は読めない、長さの分からない生のポインタ（D-7）も読めない。どれもエラー。
     /// ⚠ 中身を信じる根拠は `PtrProtocol` の規約（D-15: Arrow が参照している間は有効）。
     pub fn read_list(&self) -> Result<Vec<super::Value>, String> {
         let Some(width) = num_width(&self.elem_type) else {
@@ -346,16 +346,16 @@ pub(crate) fn protocol_arg(v: &super::Value, writable: bool) -> Result<PtrProtoc
     protocol_arg_with(v, writable, true)
 }
 
-/// [`protocol_arg`] の、ハンドル経路の中継コード（`ar_protocol_arg`）用。数の並びの `list` を写さずに渡すのは `writable` のときだけ
+/// [`protocol_arg`] の、ハンドル経路の中継コード（`ar_protocol_arg`）用。数の配列の `list` を写さずに渡すのは `writable` のときだけ
 /// （中継コードは `ArPtrProtocol*` の書き込み用ポインタの後でだけ `protocol_done` を呼ぶ。ほかの引数は最外のネイティブ呼び出しが
 /// 終わるまで生きるので、`list` を借りたままにすると、その間の Arrow のコードがその `list` を書けなくなる）。
 pub(crate) fn protocol_arg_handle(v: &super::Value, writable: bool) -> Result<PtrProtocolArg, String> {
     protocol_arg_with(v, writable, writable)
 }
 
-/// [`protocol_arg`] の本体。`direct` は数の並びの `list` を写さずに渡してよいか（呼び出しのすぐ後で捨てられる）。
+/// [`protocol_arg`] の本体。`direct` は数の配列の `list` を写さずに渡してよいか（呼び出しのすぐ後で捨てられる）。
 fn protocol_arg_with(v: &super::Value, writable: bool, direct: bool) -> Result<PtrProtocolArg, String> {
-    // Arrow の `list` / `bytes` は呼び出しの間だけ有効なコピーとして渡す（4-7・D-15）。数の並びの `list` は写さずにポインタを渡す（2-8 の ⅱ）
+    // Arrow の `list` / `bytes` は呼び出しの間だけ有効なコピーとして渡す（4-7・D-15）。数の配列の `list` は写さずにポインタを渡す（2-8 の ⅱ）
     if let super::Value::List(_) | super::Value::Bytes(_) = v {
         return copied_protocol_arg(v, writable, None, direct);
     }
@@ -405,7 +405,7 @@ fn protocol_arg_with(v: &super::Value, writable: bool, direct: bool) -> Result<P
 /// Arrow の `list` / `bytes` を、呼び出しの間だけ有効なコピーの `ArPtrProtocol` にする（4-7・D-15）。
 ///
 /// 要素の型は中身で決める: `int` → `int64`、`float` → `float64`、正確なレイアウトの構造体のインスタンス → 構造体名
-/// （C の sizeof ずつ並べる）、`bytes` → `uint8`。空の `list`・種類の混ざった `list`・それ以外の要素は型が決まらないので誤り。
+/// （C の sizeof ずつ並べる）、`bytes` → `uint8`。空の `list`・種類の混ざった `list`・それ以外の要素は型が決まらないのでエラー。
 /// 解放関数は NULL・STATIC は付けない（C が持ち続けてはいけない）。`writable`（`ArPtrProtocol*`）なら呼び出しの後で、C が
 /// 書いた中身を `list` へ書き戻す（D-14。`bytes` は書き換えられないので渡せない）。
 /// [`protocol_arg`] の、宣言から要素の型が分かる呼び出し用（cs-dll の配列の引数・5-5）。空の list は宣言の要素型で長さ 0 にする
@@ -430,7 +430,7 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
             ("uint8".to_string(), b.to_vec(), b.len(), None)
         }
         Value::List(items_rc) => {
-            // 数の並びの `list` は写さずに要素の領域のポインタを渡す（2-8 の ⅱ）
+            // 数の配列の `list` は写さずに要素の領域のポインタを渡す（2-8 の ⅱ）
             if direct {
                 if let Some(arg) = direct_numeric_arg(items_rc, writable)? {
                     return Ok(arg);
@@ -438,7 +438,7 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
             }
             // 同じ呼び出しの前の引数が書くために借りている（写さずに渡した）`list` は、借りずに読んで写す: C はまだ呼んでおらず、
             // 借りている者（`HeldList`）は中身を変えていない。書き込み用の引数としての重ね渡しは、書き戻しが前の引数の借用と
-            // ぶつかるので誤りにする（以前は `borrow()` がパニックした・2-8 の ⅱ の取りこぼし）
+            // ぶつかるのでエラーにする（以前は `borrow()` がパニックした・2-8 の ⅱ の取りこぼし）
             let guard;
             let items: &super::ListData = match items_rc.try_borrow() {
                 Ok(g) => {
@@ -518,13 +518,13 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
     finish_copied(elem, data, count, writeback, writable)
 }
 
-/// 数の並び（`f64` / `i64`・D-16）の `list` を、写さずに要素の領域のポインタで `ArPtrProtocol` にする（object_memory_plan.md 2-8 の ⅱ）。
-/// 要素の型は `float64` / `int64`（写す道と同じ）。C が `ArPtrProtocol*` へ書いた中身はそのまま `list` の要素になる（書き戻さない）。
+/// 数の配列（`f64` / `i64`・D-16）の `list` を、写さずに要素の領域のポインタで `ArPtrProtocol` にする（object_memory_plan.md 2-8 の ⅱ）。
+/// 要素の型は `float64` / `int64`（写す経路と同じ）。C が `ArPtrProtocol*` へ書いた中身はそのまま `list` の要素になる（書き戻さない）。
 ///
 /// 呼び出しの間は `list` を借りておく（`writable` なら書くため、ほかは読むため）: C がポインタを使っている間に要素の数が変わって
-/// 領域が動かないように（C が呼び返した Arrow のコードが `append` すれば借用の誤りになる）。
+/// 領域が動かないように（C が呼び返した Arrow のコードが `append` すれば借用のエラーになる）。
 ///
-/// 写す道（[`copied_protocol_arg`]）へ回す（`None`）のは: `Value` の並び・空の `list`（宣言の要素の型で長さ 0 にする道がある）・
+/// 写す経路（[`copied_protocol_arg`]）へ回す（`None`）のは: `Value` の配列・空の `list`（宣言の要素の型で長さ 0 にする経路がある）・
 /// 借りられないとき（同じ `list` を書ける引数と別の引数に重ねて渡した: 写せば今までどおり別々の領域になる）。
 fn direct_numeric_arg(list: &super::ListRef, writable: bool) -> Result<Option<PtrProtocolArg>, String> {
     let held = if writable {
@@ -668,7 +668,7 @@ pub struct PtrProtocolArg {
     buf: Vec<u64>,
     /// 呼び出しの後で `list` へ書き戻すもの（`ArPtrProtocol*` に `list` を渡したとき・4-7）。
     writeback: Option<ListWriteBack>,
-    /// 写さずにポインタを渡した数の並びの `list` の借用（2-8 の ⅱ・呼び出しが終わって捨てるときに返す）。
+    /// 写さずにポインタを渡した数の配列の `list` の借用（2-8 の ⅱ・呼び出しが終わって捨てるときに返す）。
     held: Option<HeldList>,
 }
 
@@ -693,8 +693,8 @@ impl PtrProtocolArg {
             }
             let bytes = unsafe { std::slice::from_raw_parts(self.buf.as_ptr() as *const u8, self.buf.len() * 8) };
             let mut items = wb.list.borrow_mut();
-            // 要素の数は変えない（C が書けるのは渡した数だけ）。`set` で書く（数の並びの `list` は写さずにポインタを渡すので
-            // ここへは来ない・2-8 の ⅱ。来るのは `Value` の並びの `list`）
+            // 要素の数は変えない（C が書けるのは渡した数だけ）。`set` で書く（数の配列の `list` は写さずにポインタを渡すので
+            // ここへは来ない・2-8 の ⅱ。来るのは `Value` の配列の `list`）
             for i in 0..items.len() {
                 let word = |i: usize| {
                     let mut b = [0u8; 8];
@@ -760,10 +760,10 @@ pub(crate) fn raw_pointer_ret(address: u64, elem: &str) -> Result<super::Value, 
 
 /// 外部の関数が返した `ArPtrProtocol` を `Ptr` にする（4-5・D-10・D-12・D-15）。アドレス 0（NULL）は `None`。
 ///
-/// - 要素の型名は数値（`int8` … `float64`）・`void`・そのヘッダが宣言した構造体（`known_structs`）だけ。知らない名前は誤り
+/// - 要素の型名は数値（`int8` … `float64`）・`void`・そのヘッダが宣言した構造体（`known_structs`）だけ。知らない名前はエラー
 /// - `length` は 0 以上、または NUL 終端（`AR_PTR_NUL_TERMINATED`）のときだけ -1（数えない）
 /// - 解放関数があれば所有（最後の参照で 1 回だけ呼ぶ）。NULL でよいのは `AR_PTR_STATIC` のときだけ
-/// ⚠ 誤りのとき、メモリは解放しない（解放関数を信じられない形で届いたため。漏れても落ちない側に倒す）。
+/// ⚠ エラーのとき、メモリは解放しない（解放関数を信じられない形で届いたため。漏れても落ちない側に倒す）。
 pub(crate) fn ptr_from_protocol(raw: &PtrProtocolRaw, known_structs: &[Arc<str>]) -> Result<super::Value, String> {
     if raw.address == 0 {
         return Ok(super::Value::None);
@@ -802,10 +802,10 @@ pub(crate) fn ptr_from_protocol(raw: &PtrProtocolRaw, known_structs: &[Arc<str>]
     Ok(super::Value::Ptr(Arc::new(h)))
 }
 
-/// ポインタのフィールドを持つ C の構造体の並び（`Ptr[構造体].to_list()`・ffi_value_exchange_plan.md 7-14）。
+/// ポインタのフィールドを持つ C の構造体のレイアウト（`Ptr[構造体].to_list()`・ffi_value_exchange_plan.md 7-14）。
 ///
 /// 数値だけの構造体は `RawLayout`（C のバイト列をインスタンスへ写す・4-6）を使う。こちらはフィールドごとに Arrow の値へ
-/// 変換する構造体のためのもので、cpp のヘッダから実行時に作る（`CStructDef::c_struct_layout`）。並びは C の規則: 各フィールドを
+/// 変換する構造体のためのもので、cpp のヘッダから実行時に作る（`CStructDef::c_struct_layout`）。レイアウトは C の規則: 各フィールドを
 /// 自分の幅の境界へ揃え、全体の大きさをいちばん大きい境界の倍数へ切り上げる（ポインタはプロセスのポインタの幅）。
 #[derive(Debug, Clone)]
 pub struct CStructLayout {

@@ -12,13 +12,13 @@ use {
 };
 
 impl Interpreter {
-    /// 引数の並びの `Vec` を領域から取る（無ければ新しく作る・6-3）。
+    /// 引数の配列の `Vec` を領域から取る（無ければ新しく作る・6-3）。
     #[inline]
     pub(crate) fn take_evaled_buf(&mut self) -> Vec<(Option<String>, Value, bool)> {
         self.evaled_pool.pop().unwrap_or_default()
     }
 
-    /// 呼び終えた引数の並びを空にして領域へ戻す（6-3）。領域は呼び出しの深さ程度しか要らないので、多すぎる分は捨てる。
+    /// 呼び終えた引数の配列を空にして領域へ戻す（6-3）。領域は呼び出しの深さ程度しか要らないので、多すぎる分は捨てる。
     #[inline]
     pub(crate) fn recycle_evaled(&mut self, mut v: Vec<(Option<String>, Value, bool)>) {
         v.clear();
@@ -27,7 +27,7 @@ impl Interpreter {
         }
     }
 
-    /// 呼び出し名スタックへ push する（#12）。一般の道の呼び出しとジェネレータの再開だけ（コールスタックの段は積まない・
+    /// 呼び出し名スタックへ push する（#12）。汎用の経路の呼び出しとジェネレータの再開だけ（コールスタックの段は積まない・
     /// call_speed_plan.md 1-1）。今の段の数を添える（[`Self::current_call_name`]）。
     /// プールに空きバッファがあれば確保せず詰め直す。
     #[inline]
@@ -51,7 +51,7 @@ impl Interpreter {
         }
     }
 
-    /// いちばん内側の呼び出しの名前（トップレベルなら `None`）。名前のスタック（一般の道）とコールスタックの段の記録
+    /// いちばん内側の呼び出しの名前（トップレベルなら `None`）。名前のスタック（汎用の経路）とコールスタックの段の記録
     /// （[`crate::vm::run::CallFrame::name`]）を合わせて読む（call_speed_plan.md 1-1）。
     /// どちらも積んだ逆の順にしか降ろさないので、名前を積んだ後に積んだ段（段の数が名前に添えた数より多い）があれば、その最上段が
     /// いちばん内側。
@@ -386,15 +386,15 @@ impl Interpreter {
 
     /// 2 つの値の組を作る反復子（[`GeneratorState::pairs`]・speed_plan.md 3-7）なら 1 つ進め、2 つの値を `out` の後ろへ順に足して
     /// `Some(true)`、尽きたら `Some(false)`（何も足さない）。ほかの反復子・先に渡す値がある・実行中・写したものは、何もせずに
-    /// `None`（呼ぶ側が [`Self::gen_next`] で進める。誤りもそちらが出す）。
+    /// `None`（呼ぶ側が [`Self::gen_next`] で進める。エラーもそちらが出す）。
     ///
-    /// 誤りが起きたら反復子は尽きる（ジェネレータの本体が誤りで終わったときと同じ）。
+    /// エラーが起きたら反復子は尽きる（ジェネレータの本体がエラーで終わったときと同じ）。
     pub(crate) fn gen_next_pair(
         &mut self,
         state: &crate::interpreter::value::GenRef,
         out: &mut Vec<Value>,
     ) -> Result<Option<bool>, String> {
-        // ほかのスレッドが持ち主なら何もしない（`gen_next` が誤りにする・2-10 の ⅳ）
+        // ほかのスレッドが持ち主なら何もしない（`gen_next` がエラーにする・2-10 の ⅳ）
         if crate::interpreter::value::check_owner(state, "generator").is_err() {
             return Ok(None);
         }
@@ -481,7 +481,7 @@ impl Interpreter {
             }
         };
         let item = r?.expect("a value was taken above");
-        // 宣言の型と照合する（2-12）。⚠ 借用を落としてから（照合の誤りは例外を作る）
+        // 宣言の型と照合する（2-12）。⚠ 借用を落としてから（照合のエラーは例外を作る）
         match check {
             Some(ty) => self.check_python_read(item, &ty).map(Some),
             None => Ok(Some(item)),
@@ -489,7 +489,7 @@ impl Interpreter {
     }
 
     /// `__next__` を持つ Arrow のインスタンスを 1 つ進める（[`GeneratorState::obj_iter`]・open_bugs.md の #46）。`StopIteration`
-    /// （`EndOfIteration` を含む）で尽き、インスタンスを離す。ほかの誤りならインスタンスを残す（[`Self::py_iter_step`] と同じ）。
+    /// （`EndOfIteration` を含む）で尽き、インスタンスを離す。ほかのエラーならインスタンスを残す（[`Self::py_iter_step`] と同じ）。
     fn obj_iter_step(
         &mut self,
         state: &crate::interpreter::value::GenRef,
@@ -682,7 +682,7 @@ impl Interpreter {
     }
 
     /// 呼ばれる側の入口のクラスの文脈を張り、前の文脈を返す（`run_vm_method`・10-6）。
-    /// インスタンスメソッドは受け手のクラス、それ以外は `owner`（`exec_fn_evaled` が決める）。
+    /// インスタンスメソッドはレシーバのクラス、それ以外は `owner`（`exec_fn_evaled` が決める）。
     /// ⚠ コールスタックに積む段（`vm_push_frame`）は張らない（段から決まる・`class_context`・call_speed_plan.md 5-5）。
     #[inline]
     fn vm_enter_class(
@@ -699,7 +699,7 @@ impl Interpreter {
         }
     }
 
-    /// 呼ばれた関数 `fn_name` が誤り `e` で抜けたとき、トレースバックの枠を足して呼んだ側へ渡す誤りにする（`run_vm_method` と
+    /// 呼ばれた関数 `fn_name` がエラー `e` で抜けたとき、トレースバックの枠を足して呼んだ側へ渡すエラーにする（`run_vm_method` と
     /// コールスタックの段〔`vm::run::pop_frame_err`〕が共有する唯一の実装）。`call_span` は呼んだ位置。
     /// ⚠ 呼び出し名のスタックは呼ばれた側の名前を降ろした後（呼んだ側の枠の名前は `build_caller_frame` が読む）。
     /// ⚠ `build_caller_frame` は**エラー経路でしか使わない**ので遅延させる（#12）。
@@ -747,12 +747,12 @@ impl Interpreter {
     }
 
     /// コールスタックへ関数の段を積む（speed_plan.md 3-1）: `buf[fn_at]` が呼ぶ関数の値、`buf[split..]` が位置引数。近道
-    /// （[`Self::try_call_fn_direct`]）に載らなければ**何も変えずに** `NotTaken`（呼ぶ側は一般の道へ）。積んだら `Entered` で、
+    /// （[`Self::try_call_fn_direct`]）に載らなければ**何も変えずに** `NotTaken`（呼ぶ側は汎用の経路へ）。積んだら `Entered` で、
     /// 呼ぶ側のループが呼ばれる側の 0 番目の命令へ進む（`vm::run::Flow::Enter`）。
-    /// `LOCAL` が偽なら関数の値は積み場の引数のすぐ下（`fn_at == split - 1`・`Op::Call`）で、戻り値はそのスロットに置く。誤りなら呼ぶ側が
+    /// `LOCAL` が偽なら関数の値は積み場の引数のすぐ下（`fn_at == split - 1`・`Op::Call`）で、戻り値はそのスロットに置く。エラーなら呼ぶ側が
     /// 積み場を `split - 1` まで縮める。真なら関数の値は呼んだ側の枠の変数（`Op::CallLocal`・call_speed_plan.md 3-1）で、戻り値は
-    /// 引数の始まり（`split`）に置く。誤りなら `split` まで縮める。⚠ 真のときは並べ直す入口（既定値を省いた呼び出し）へ行かず
-    /// `NotTaken`（呼ぶ側が関数の値を積んでから `Op::Call` と同じ道で呼ぶ）。
+    /// 引数の始まり（`split`）に置く。エラーなら `split` まで縮める。⚠ 真のときは並べ直す入口（既定値を省いた呼び出し）へ行かず
+    /// `NotTaken`（呼ぶ側が関数の値を積んでから `Op::Call` と同じ経路で呼ぶ）。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn vm_enter_fn<const LOCAL: bool>(
         &mut self,
@@ -795,7 +795,7 @@ impl Interpreter {
         call_span: Option<&Span>,
     ) -> Result<crate::vm::run::EnterCall, String> {
         // 名前つき引数を型検査が決めた並びで位置引数にした呼び出し（call_speed_plan.md 7-1）は、release では並びを信じる。debug ビルドは
-        // 並びを決めたときの仮引数の名前と、実際に呼ぶ関数の仮引数の名前を突き合わせる（`trivial_bind_chunk` と同じ扱い）
+        // レイアウトを決めたときの仮引数の名前と、実際に呼ぶ関数の仮引数の名前を突き合わせる（`trivial_bind_chunk` と同じ扱い）
         debug_assert!(
             self.annotations.arg_order(node_id).is_none_or(|(_, names)| {
                 names.len() == fv.params.len() && names.iter().zip(&fv.params).all(|(n, p)| *n == p.name)
@@ -824,7 +824,7 @@ impl Interpreter {
 
     /// `Op::CallGlobal`（大域の関数を積まずに呼ぶ・call_speed_plan.md 3-1）の段を積む: 大域の索引キャッシュ `cache` が当たり、
     /// 値が関数なら積んで `Entered`（戻り値は引数の始まり `split` に置く。既定値を省いた呼び出しは並べ直す入口が `Done` も返す）。
-    /// ほか（キャッシュが外れた・関数でない・近道に載らない）は何も変えずに `NotTaken`（呼ぶ側が `Op::LoadGlobal` と同じ手順で値を引き、`Op::Call` の道で呼ぶ）。
+    /// ほか（キャッシュが外れた・関数でない・近道に載らない）は何も変えずに `NotTaken`（呼ぶ側が `Op::LoadGlobal` と同じ手順で値を引き、`Op::Call` の経路で呼ぶ）。
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn vm_enter_global_fn(
@@ -862,11 +862,11 @@ impl Interpreter {
     }
 
     /// `m.f(..)`（Arrow のモジュールの関数を名前空間から呼ぶ・`Op::CallMethod`）をコールスタックに積む（speed_plan.md 3-10）。
-    /// `buf[split - 1]` が名前空間、`buf[split..]` が引数。一般の道（`call_method_op` → `vm_method_call_other` →
-    /// `eval_method_call_evaled` の名前空間の腕）は、名前空間からメンバーを引き、Arrow の関数なら呼んだ位置なしで
-    /// `call_value_evaled` に渡す。ここでは引いた関数の値を受け手のスロットに置き、ふつうの関数の呼び出し（[`Self::vm_enter_fn`]）として積む。
+    /// `buf[split - 1]` が名前空間、`buf[split..]` が引数。汎用の経路（`call_method_op` → `vm_method_call_other` →
+    /// `eval_method_call_evaled` の名前空間のアーム）は、名前空間からメンバーを引き、Arrow の関数なら呼んだ位置なしで
+    /// `call_value_evaled` に渡す。ここでは引いた関数の値をレシーバのスロットに置き、ふつうの関数の呼び出し（[`Self::vm_enter_fn`]）として積む。
     /// ⚠ Python のモジュール・外部言語の関数（`foreign_call_lang`）・関数でないメンバー・無い名前は何も変えずに `NotTaken`
-    ///   （一般の道が呼ぶ・誤りを出す）。積めなかったら受け手のスロットを名前空間に戻す。
+    ///   （汎用の経路が呼ぶ・エラーを出す）。積めなかったらレシーバのスロットを名前空間に戻す。
     /// 引いた関数は呼び出しの場所に覚える（`cache`・`Chunk::ns_fns`）。名前空間のコピー（`members`）から読む名前は、その名前空間の
     /// 間は変わらない（関数・`let` / `const`）。`mut` の名前（`NsLive::Globals` の集合・読むたびに元から引く）は覚えない。
     #[allow(clippy::too_many_arguments)]
@@ -912,12 +912,12 @@ impl Interpreter {
 
     /// 名前つき引数・既定値を省いた関数の呼び出しを、宣言の順の位置引数に並べ直してコールスタックに積む（speed_plan.md 3-10）。
     /// `buf[split - 1]` が呼ぶ関数、`buf[split..]` が引数（書いた順）、`kw` は名前つき引数の副表（`Op::CallKw`・位置引数だけなら
-    /// `None`）。並べ直しの規則は一般の道（`exec_fn_evaled_recv` → `positional_evaled`）と同じで、外れたら**何も変えずに**
-    /// `NotTaken`（呼ぶ側が一般の道へ。誤りの文言も一般の道が出す）。
-    /// 一般の道と同じ順: クラスの文脈を取る → 大域を差し替える → 省いた引数の既定値を仮引数の順に評価する → 束縛する。
+    /// `None`）。並べ直しの規則は汎用の経路（`exec_fn_evaled_recv` → `positional_evaled`）と同じで、外れたら**何も変えずに**
+    /// `NotTaken`（呼ぶ側が汎用の経路へ。エラーの文言も汎用の経路が出す）。
+    /// 汎用の経路と同じ順: クラスの文脈を取る → 大域を差し替える → 省いた引数の既定値を仮引数の順に評価する → 束縛する。
     /// 並べ直しは [`Self::shape_order`] / [`Self::apply_shape`]、既定値は [`Self::eval_missing_defaults`]（メソッドの
     /// [`Self::vm_enter_method_shaped`] と共有する）。
-    /// ⚠ `__cast__` の要る引数があれば（既定値はもう評価してあるので）、そこからは一般の道と同じ `exec_fn_bound` で呼んで `Done`。
+    /// ⚠ `__cast__` の要る引数があれば（既定値はもう評価してあるので）、そこからは汎用の経路と同じ `exec_fn_bound` で呼んで `Done`。
     // ⚠ 引数の数がちょうどの呼び出し（`vm_enter_fn` / `vm_enter_method`）に展開しない（展開した版は位置引数のメソッドが 153 → 177 ns）
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
@@ -945,7 +945,7 @@ impl Interpreter {
         let fv = Rc::clone(fv.rc());
         // ここから先は引き返さない
         let (mask, missing) = Self::apply_shape(buf, split, argc, fv.params.len(), &order, mut_mask, kw.is_none());
-        // 一般の道（`exec_fn_evaled_recv`）と同じ大域。クラスの文脈は張らない（`vm_enter_fn_owned` と同じ）
+        // 汎用の経路（`exec_fn_evaled_recv`）と同じ大域。クラスの文脈は張らない（`vm_enter_fn_owned` と同じ）
         debug_assert!(self.class_call_ctx.is_none());
         let prev_globals = self.switch_globals(fv.globals);
         if let Err(e) = self.eval_missing_defaults(buf, split, &fv.params, missing, Some(DefaultScope::Fn(&fv))) {
@@ -953,7 +953,7 @@ impl Interpreter {
             buf.truncate(split);
             return Err(e);
         }
-        // `__cast__` が起きうる引数があれば、一般の道（`exec_fn_evaled_inner` の並べ直しの後）と同じ `exec_fn_bound` で呼ぶ
+        // `__cast__` が起きうる引数があれば、汎用の経路（`exec_fn_evaled_inner` の並べ直しの後）と同じ `exec_fn_bound` で呼ぶ
         if fv.params.iter().zip(&buf[split..]).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
             let mut evaled = self.take_evaled_buf();
             evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, crate::vm::op::arg_is_mut(mask, i))));
@@ -972,7 +972,7 @@ impl Interpreter {
     }
 
     /// 並べ直しの表を作る（[`Self::vm_enter_fn_shaped`] / [`Self::vm_enter_method_shaped`]）: `rest` の仮引数 i へ渡す引数の番号
-    /// （書いた順・`KW_MISSING` は省いた＝既定値。`positional_evaled` の `given`）。`rest` は受け手を除く仮引数、`argc` は引数の数。
+    /// （書いた順・`KW_MISSING` は省いた＝既定値。`positional_evaled` の `given`）。`rest` はレシーバを除く仮引数、`argc` は引数の数。
     /// 載らない形（可変長・多すぎる・`*xs` / `**d`・知らない名前・重複・既定値の無い省略）は偽（`order` の中身は使わない）。
     /// 名前つきの表は呼び出しの場所に覚える（`KwCall::plan`・定義サイト `shared` の弱い参照で同じ定義かを確かめる）。
     /// ⚠ 表は呼ぶ側の `order`（`KW_MISSING` で埋めて渡す）に書く。`Option<[u8; 32]>` を返すと、1〜8 バイトずつ書いた表を戻り値へ
@@ -1003,7 +1003,7 @@ impl Interpreter {
                     for (j, name) in kc.arg_names.iter().enumerate() {
                         let at = match name.as_deref() {
                             None => j,
-                            // `*xs` / `**d` は一般の道で広げる
+                            // `*xs` / `**d` は汎用の経路で広げる
                             Some(crate::ast::SPREAD_ARG_KEY) | Some(crate::ast::KW_SPREAD_ARG_KEY) => return false,
                             Some(name) => match rest.iter().position(|p| p.name == name) {
                                 Some(at) => at,
@@ -1019,13 +1019,13 @@ impl Interpreter {
                 }
             }
         }
-        // 省いた仮引数は既定値を持つこと（無ければ一般の道が個数の誤りを出す）
+        // 省いた仮引数は既定値を持つこと（無ければ汎用の経路が個数のエラーを出す）
         !rest.iter().zip(&order[..n]).any(|(p, &o)| o == KW_MISSING && p.default.is_none())
     }
 
     /// 引数を宣言の順に並べ直す（`buf[split..]` の `argc` 個 → `n` 個・省いた所は空き）。値を移すだけで利用者のコードは走らない。
     /// 返すのは（並べ直した引数の `mut` の値かのフラグ, 省いた仮引数のフラグ）。既定値は保守的に `mut`（`positional_evaled` と同じ）。
-    /// ⚠ 重ならない引数のフラグ（4-6）は書いた順のものなので使わない（一般の道でも、並べ直した後の並びにはフラグが当たらない）。
+    /// ⚠ 重ならない引数のフラグ（4-6）は書いた順のものなので使わない（汎用の経路でも、並べ直した後の並びにはフラグが当たらない）。
     fn apply_shape(
         buf: &mut Vec<Value>,
         split: usize,
@@ -1078,7 +1078,7 @@ impl Interpreter {
             if missing & (1 << i) != 0 {
                 let Some(default) = p.default.as_ref() else { unreachable!("shape_order checked the defaults") };
                 // 数・真偽値・`None` の文字どおりの既定値はスロットへ直接書く（`eval` の戻り値〔`Result<Value, String>`〕を受けて置くと、
-                // 書いたばかりの値を読み直して止まる・call_speed_plan.md 5-1。`eval` のその腕と同じ値）
+                // 書いたばかりの値を読み直して止まる・call_speed_plan.md 5-1。`eval` のそのアームと同じ値）
                 let slot = &mut buf[split + i];
                 match default {
                     crate::ast::Expr::Int(n) => *slot = Value::Int(*n),
@@ -1098,8 +1098,8 @@ impl Interpreter {
     }
 
     /// コールスタックへメソッドの段を積む（[`Self::vm_enter_fn`] のメソッド版・判定は [`Self::try_call_method_direct`] と同じ）。
-    /// `recv_at` は受け手の位置（`take_recv` なら積み場から取り出す〔`CallMethod`〕、偽なら枠の変数を写す〔`CallMethodLocal`〕）。
-    /// 誤りなら呼ぶ側が積み場を戻り値の位置（`take_recv` なら `split - 1`、偽なら `split`）まで縮める。
+    /// `recv_at` はレシーバの位置（`take_recv` なら積み場から取り出す〔`CallMethod`〕、偽なら枠の変数を写す〔`CallMethodLocal`〕）。
+    /// エラーなら呼ぶ側が積み場を戻り値の位置（`take_recv` なら `split - 1`、偽なら `split`）まで縮める。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn vm_enter_method(
         &mut self,
@@ -1117,7 +1117,7 @@ impl Interpreter {
         let Some(f) = Self::direct_method_with(&buf[recv_at], method_name, cache, site) else {
             return Ok(crate::vm::run::EnterCall::NotTaken);
         };
-        // 既定値を省いた呼び出し（引数が受け手を除く仮引数より少ない）は、並べ直す入口へ（speed_plan.md 3-10）
+        // 既定値を省いた呼び出し（引数がレシーバを除く仮引数より少ない）は、並べ直す入口へ（speed_plan.md 3-10）
         if f.params.len() != buf.len() - split + 1 {
             return self.vm_enter_method_shaped(buf, recv_at, take_recv, method_name, split, mut_mask, recv_mut, f, None);
         }
@@ -1134,13 +1134,13 @@ impl Interpreter {
         let obj = if take_recv { std::mem::replace(&mut buf[recv_at], Value::None) } else { clone_recv(&buf[recv_at]) };
         let result_at = if take_recv { split - 1 } else { split };
         let at = FrameAt { split, result_at, take_recv, span_idx: crate::vm::run::NO_CALL_SPAN, call_span: None };
-        // インスタンスメソッドのクラスの文脈は受け手から決まる（段の `self_val`・`class_context`）
+        // インスタンスメソッドのクラスの文脈はレシーバから決まる（段の `self_val`・`class_context`）
         let prev_globals = self.switch_globals(f.globals);
         self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mut_mask, node_id, method_name, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
     }
 
-    /// `o.m(x=..)`（`Op::CallMethodKw`）をコールスタックに積む（speed_plan.md 3-10）: 受け手は `buf[split - 1]`（積み場から取り出す）。
+    /// `o.m(x=..)`（`Op::CallMethodKw`）をコールスタックに積む（speed_plan.md 3-10）: レシーバは `buf[split - 1]`（積み場から取り出す）。
     /// 判定は [`Self::vm_enter_method`] と同じ（IC の当たる単一の公開メソッド）、並べ直しは [`Self::vm_enter_method_shaped`]。
     pub(crate) fn vm_enter_method_kw(
         &mut self,
@@ -1154,16 +1154,16 @@ impl Interpreter {
         let Some(f) = Self::direct_method_with(&buf[split - 1], method_name, cache, site) else {
             return Ok(crate::vm::run::EnterCall::NotTaken);
         };
-        // 受け手の可変性は展開前の引数の個数で読む（`Op::CallMethodKw` の一般の道と同じ・6-1）
+        // レシーバの可変性は展開前の引数の個数で読む（`Op::CallMethodKw` の汎用の経路と同じ・6-1）
         let recv_mut = crate::vm::op::recv_is_mut(kc.mut_mask, kc.argc as usize);
         self.vm_enter_method_shaped(buf, split - 1, true, method_name, split, kc.mut_mask, recv_mut, f, Some(kc))
     }
 
     /// 名前つき引数・既定値を省いたメソッドの呼び出しを、宣言の順の位置引数に並べ直してコールスタックに積む（speed_plan.md 3-10）。
-    /// `f` は [`Self::direct_method`] で選んだメソッド、受け手は `buf[recv_at]`（`take_recv` なら積み場から取り出す）。
-    /// 一般の道（`call_instance_method_evaled` → `exec_fn_evaled_recv` → `positional_evaled`）と同じ順: 大域を差し替える → 省いた引数の
-    /// 既定値を評価する → 束縛する（インスタンスメソッドのクラスの文脈は受け手から張る）。載らなければ何も変えずに `NotTaken`。
-    /// ⚠ `__cast__` の要る引数があれば、一般の道と同じ `exec_fn_bound` で呼んで戻り値を受け手の位置に置き `Done`。
+    /// `f` は [`Self::direct_method`] で選んだメソッド、レシーバは `buf[recv_at]`（`take_recv` なら積み場から取り出す）。
+    /// 汎用の経路（`call_instance_method_evaled` → `exec_fn_evaled_recv` → `positional_evaled`）と同じ順: 大域を差し替える → 省いた引数の
+    /// 既定値を評価する → 束縛する（インスタンスメソッドのクラスの文脈はレシーバから張る）。載らなければ何も変えずに `NotTaken`。
+    /// ⚠ `__cast__` の要る引数があれば、汎用の経路と同じ `exec_fn_bound` で呼んで戻り値をレシーバの位置に置き `Done`。
     // ⚠ 引数の数がちょうどの呼び出し（`vm_enter_fn` / `vm_enter_method`）に展開しない（展開した版は位置引数のメソッドが 153 → 177 ns）
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
@@ -1186,7 +1186,7 @@ impl Interpreter {
             return Ok(crate::vm::run::EnterCall::NotTaken);
         }
         let Some(Some(chunk)) = shared.lookup(&self.annotations) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
-        // ここから先は引き返さない。受け手の持ち方は `vm_enter_method` と同じ
+        // ここから先は引き返さない。レシーバの持ち方は `vm_enter_method` と同じ
         let obj = if take_recv { std::mem::replace(&mut buf[recv_at], Value::None) } else { buf[recv_at].clone() };
         let result_at = if take_recv { split - 1 } else { split };
         let (mask, missing) = Self::apply_shape(buf, split, argc, f.params.len() - 1, &order, mut_mask, kw.is_none());
@@ -1214,10 +1214,10 @@ impl Interpreter {
         Ok(crate::vm::run::EnterCall::Entered)
     }
 
-    /// 段を積む本体（関数・メソッド共通）。一般の道の `run_direct`（大域を差し替える → 束縛）→ `run_vm_method`（クラスの文脈 →
+    /// 段を積む本体（関数・メソッド共通）。汎用の経路の `run_direct`（大域を差し替える → 束縛）→ `run_vm_method`（クラスの文脈 →
     /// 呼び出し名）→ `vm::run`（深さの検査 → セル）と**同じ順**で入る。抜けるのは `vm::run::pop_frame_ok` / `pop_frame_err`。
     /// ⚠ 呼び出し名だけは名前のスタックに積まず、段の記録の `name` が持つ（call_speed_plan.md 1-1・`current_call_name`）。
-    /// ⚠ 大域は呼ぶ側が差し替えてから渡す（`prev_globals`。既定値の評価を差し替えた大域で行う入口があるため）。誤りなら戻す。
+    /// ⚠ 大域は呼ぶ側が差し替えてから渡す（`prev_globals`。既定値の評価を差し替えた大域で行う入口があるため）。エラーなら戻す。
     /// ⚠ `#[inline(always)]`: 呼び手（引数の数がちょうどの入口と並べ直す入口）が増えたところでインライン展開が外れ、12 個の引数を渡す
     ///   呼び出しが毎回乗った（関数の呼び出し 92 → 102 ns・speed_plan.md 3-10 の②で実測）。
     #[allow(clippy::too_many_arguments)]
@@ -1236,15 +1236,15 @@ impl Interpreter {
         fn_name: &str,
         prev_globals: u32,
     ) -> Result<(), String> {
-        // 引数がどれも確かめの要らない形なら（`plain`・`plain_chunk`）、引数のコピーの判定は要らない（受け手の規則だけ残す・
+        // 引数がどれも確かめの要らない形なら（`plain`・`plain_chunk`）、引数のコピーの判定は要らない（レシーバの規則だけ残す・
         // `direct_copy_plan` の引数の項はどれも偽になる）
         let (wants_copy, disjoint) = if plain != NOT_PLAIN {
             (HAS_SELF && !fn_val.params[0].mutable && recv_mut, 0)
         } else {
             self.direct_copy_plan(&fn_val, &buf[at.split..], usize::from(HAS_SELF), recv_mut, mut_mask, node_id)
         };
-        // 呼ばれる側の枠は、引数が並んでいる所から始める（引数をその場で束縛する・speed_plan.md 3-1）。受け手は枠の 0 番:
-        // 積み場の受け手（`CallMethod`）はすぐ下のスロット（取り出して空いた所）、枠の変数の受け手（`CallMethodLocal`）は引数の前にスロットを作る
+        // 呼ばれる側の枠は、引数が並んでいる所から始める（引数をその場で束縛する・speed_plan.md 3-1）。レシーバは枠の 0 番:
+        // 積み場のレシーバ（`CallMethod`）はすぐ下のスロット（取り出して空いた所）、枠の変数のレシーバ（`CallMethodLocal`）は引数の前にスロットを作る
         let base = match (HAS_SELF, at.take_recv) {
             (false, _) => at.split,
             (true, true) => at.split - 1,
@@ -1257,10 +1257,10 @@ impl Interpreter {
             self.switch_globals(prev_globals);
             return Err(e);
         }
-        // ⚠ クラスの文脈は張り替えない（積んだ段の受け手か関数から決まる・`class_context`・call_speed_plan.md 5-5）
+        // ⚠ クラスの文脈は張り替えない（積んだ段のレシーバか関数から決まる・`class_context`・call_speed_plan.md 5-5）
         // ⚠ 呼び出し名は名前のスタックに積まない（段の記録の `name` が持つ・call_speed_plan.md 1-1）
         if let Err(e) = crate::vm::run::enter_depth(self) {
-            // `vm::run` の入口で止まったときと同じ（`run_vm_method` の誤りの道）
+            // `vm::run` の入口で止まったときと同じ（`run_vm_method` のエラーの経路）
             let e = self.vm_frame_exit_failed(buf, base, e, fn_name, at.call_span);
             self.switch_globals(prev_globals);
             return Err(e);
@@ -1271,7 +1271,7 @@ impl Interpreter {
             0 => None,
             _ => Some(crate::vm::run::build_cells(&chunk, Some(&fn_val.captured_env))),
         };
-        // ⚠ 受け手の無い呼び出し（`HAS_SELF = false`）の `self_val` はいつも `None`（呼ぶ側が渡す）。定数の `None` と
+        // ⚠ レシーバの無い呼び出し（`HAS_SELF = false`）の `self_val` はいつも `None`（呼ぶ側が渡す）。定数の `None` と
         //   書き直して、`Option<Value>` を一時領域から写す形を消す（call_speed_plan.md 2-4）。メソッドの中で定義した関数だけは、
         //   定義したときのクラスを置く（`class_context` が読む・段の記録は関数の値を持たない・call_speed_plan.md 6-1）
         debug_assert!(HAS_SELF || self_val.is_none());
@@ -1319,8 +1319,8 @@ impl Interpreter {
         }
     }
 
-    /// コールスタックの段が誤り `e` で抜ける（`run_vm_method` の誤りの道と同じ順）: 呼ばれた
-    /// 側の枠を捨て、トレースバックの枠を足した誤りを返す。⚠ 大域は呼ぶ側が戻す（一般の道でも `run_direct` が戻していた）。
+    /// コールスタックの段がエラー `e` で抜ける（`run_vm_method` のエラーの経路と同じ順）: 呼ばれた
+    /// 側の枠を捨て、トレースバックの枠を足したエラーを返す。⚠ 大域は呼ぶ側が戻す（汎用の経路でも `run_direct` が戻していた）。
     /// `fn_name` は抜ける段の呼び出し名。⚠ 段の記録は降ろした後に呼ぶ（呼んだ側の枠の名前は `build_caller_frame` が
     /// [`Self::current_call_name`] から読む・call_speed_plan.md 1-1）。
     #[cold]
@@ -1337,13 +1337,13 @@ impl Interpreter {
         self.vm_call_failed(e, fn_name, call_span)
     }
 
-    /// VM の `Op::Call` の近道（speed_plan.md 3-1）: 関数の値を位置引数だけで呼ぶときは、引数の並び（`evaled`）を作らずに、呼ぶ側の
-    /// 積み場 `args` から呼ばれる側の枠へ直接移して呼ぶ。条件と束縛の規則は一般の道（`call_value_evaled` → `exec_fn_evaled_recv` →
-    /// `try_fast_bind` → `run_vm_method`）の部分集合で、外れたら**何もせずに** `None` を返す（呼ぶ側が一般の道へ回す。`args` も
+    /// VM の `Op::Call` の近道（speed_plan.md 3-1）: 関数の値を位置引数だけで呼ぶときは、引数の配列（`evaled`）を作らずに、呼ぶ側の
+    /// 積み場 `args` から呼ばれる側の枠へ直接移して呼ぶ。条件と束縛の規則は汎用の経路（`call_value_evaled` → `exec_fn_evaled_recv` →
+    /// `try_fast_bind` → `run_vm_method`）の部分集合で、外れたら**何もせずに** `None` を返す（呼ぶ側が汎用の経路へ回す。`args` も
     /// `class_call_ctx` もそのまま）。
-    /// ⚠ 一般の道へ回すもの: 束縛メソッド・可変長・個数の違い・まだコンパイルしていない関数・`__cast__` が起きうる引数。
-    ///   受け手と引数の束縛（コピーの判定を含む）は [`Self::bind_frame`] で、`try_fast_bind` と同じ。
-    /// ⚠ 一般の道の順（クラスの文脈を取る → 大域を差し替える → 束縛 → 実行 → 戻す → 戻り値の昇格）を変えないこと。
+    /// ⚠ 汎用の経路へ回すもの: 束縛メソッド・可変長・個数の違い・まだコンパイルしていない関数・`__cast__` が起きうる引数。
+    ///   レシーバと引数の束縛（コピーの判定を含む）は [`Self::bind_frame`] で、`try_fast_bind` と同じ。
+    /// ⚠ 汎用の経路の順（クラスの文脈を取る → 大域を差し替える → 束縛 → 実行 → 戻す → 戻り値の昇格）を変えないこと。
     /// ⚠ 通常のループ（`run_normal`）は同じ判定でコールスタックに段を積む（[`Self::vm_enter_fn`]）。これを使うのは段を積まない
     ///   ループ（デバッグ中の `run_stepping`・メタ関数の展開中の `run_budgeted`）だけ。
     pub(crate) fn try_call_fn_direct(
@@ -1356,7 +1356,7 @@ impl Interpreter {
         call_span: &Span,
     ) -> Result<Option<Value>, String> {
         let Some(chunk) = self.direct_chunk(fn_val, args, 0) else { return Ok(None) };
-        // ここから先は一般の道と同じ（`exec_fn_evaled_recv` のクラスの文脈・大域）
+        // ここから先は汎用の経路と同じ（`exec_fn_evaled_recv` のクラスの文脈・大域）
         let owner = match self.class_call_ctx.take() {
             Some(c) => Some(c),
             None => fn_val.owner_class.clone(),
@@ -1366,9 +1366,9 @@ impl Interpreter {
     }
 
     /// VM のメソッド呼び出しの近道（speed_plan.md 3-1）: IC が当たった単一のメソッドを位置引数だけで呼ぶときは、[`Self::try_call_fn_direct`]
-    /// と同じく引数の並びを作らずに呼ぶ。外れたら何もせずに `None`（呼ぶ側が `call_instance_method_evaled` へ回す）。
-    /// 一般の道の IC の当たりの道（`call_instance_method_evaled`）と同じ判定: `copy` でない・IC がこのクラスで当たる・単一の候補・
-    /// `mut self` なら受け手が可変。⚠ 非公開のメソッドも載る（アクセスは型検査が確かめた・call_speed_plan.md 5-5）。
+    /// と同じく引数の配列を作らずに呼ぶ。外れたら何もせずに `None`（呼ぶ側が `call_instance_method_evaled` へ回す）。
+    /// 汎用の経路の IC の当たりの経路（`call_instance_method_evaled`）と同じ判定: `copy` でない・IC がこのクラスで当たる・単一の候補・
+    /// `mut self` ならレシーバが可変。⚠ 非公開のメソッドも載る（アクセスは型検査が確かめた・call_speed_plan.md 5-5）。
     /// ⚠ 通常のループは [`Self::vm_enter_method`]（`try_call_fn_direct` と同じ使い分け）。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn try_call_method_direct(
@@ -1384,9 +1384,9 @@ impl Interpreter {
     ) -> Result<Option<Value>, String> {
         let Some(f) = Self::direct_method(recv, method_name, cache) else { return Ok(None) };
         let Some(chunk) = self.direct_chunk(&f, args, 1) else { return Ok(None) };
-        // 受け手の持ち方は一般の道と同じ: 積み場の受け手は取り出し（`CallMethod`）、枠の変数の受け手は写す（`CallMethodLocal`）
+        // レシーバの持ち方は汎用の経路と同じ: 積み場のレシーバは取り出し（`CallMethod`）、枠の変数のレシーバは写す（`CallMethodLocal`）
         let obj = if take_recv { std::mem::replace(recv, Value::None) } else { recv.clone() };
-        // インスタンスメソッドのクラスの文脈は `run_vm_method` が受け手から張る（`exec_fn_evaled_recv` と同じく `class_call_ctx` は取らない）
+        // インスタンスメソッドのクラスの文脈は `run_vm_method` がレシーバから張る（`exec_fn_evaled_recv` と同じく `class_call_ctx` は取らない）
         let out = self.run_direct(&f, &chunk, Some(obj), recv_mut, args, mut_mask, node_id, method_name, None, None);
         Ok(Some(out?))
     }
@@ -1449,16 +1449,16 @@ impl Interpreter {
         Some((chunk, no_bind))
     }
 
-    /// メソッドの近道に載るなら呼ぶメソッド（`try_call_method_direct` と `vm_enter_method` が共有する判定）。一般の道の IC の当たりの道
-    /// （`call_instance_method_evaled`）と同じ: 受け手がインスタンス・`copy` でない・IC がこのクラスで当たる・公開・単一の候補・
-    /// 最初の仮引数が `self`・`mut self` なら受け手が可変。
+    /// メソッドの近道に載るなら呼ぶメソッド（`try_call_method_direct` と `vm_enter_method` が共有する判定）。汎用の経路の IC の当たりの経路
+    /// （`call_instance_method_evaled`）と同じ: レシーバがインスタンス・`copy` でない・IC がこのクラスで当たる・公開・単一の候補・
+    /// 最初の仮引数が `self`・`mut self` ならレシーバが可変。
     fn direct_method(recv: &Value, method_name: &str, cache: &crate::ast::AttrCache) -> Option<Rc<FnValue>> {
         Self::direct_method_with(recv, method_name, cache, None)
     }
 
     /// [`Self::direct_method`] に、呼び出しの場所の覚え書き（`Chunk::method_fns`・speed_plan.md 3-10）を足したもの。同じクラスの値なら
     /// 覚えたメソッドを返し（IC とメソッドの表の名前引きを飛ばす）、外れたら [`Self::direct_method`] と同じ判定で選んで覚える。
-    /// ⚠ `mut self` のメソッドと不変の受け手の組は受け手ごとに変わるので、当たったときも呼ぶたびに見る。
+    /// ⚠ `mut self` のメソッドと不変のレシーバの組はレシーバごとに変わるので、当たったときも呼ぶたびに見る。
     #[inline]
     fn direct_method_with(
         recv: &Value,
@@ -1495,7 +1495,7 @@ impl Interpreter {
         }
         let inst = inst_rc.borrow();
         // ⚠ アクセスレベルは見ない（`private` / `protected` は型検査が確かめた・call_speed_plan.md 5-5。以前は非公開のメソッドを
-        //   検査のある一般の道へ回していた）
+        //   検査のある汎用の経路へ回していた）
         cache.get(inst.class_desc().ic_key())?;
         let overloads = inst.class().methods.get(method_name)?;
         if overloads.len() != 1 {
@@ -1509,7 +1509,7 @@ impl Interpreter {
         Some(Rc::clone(f))
     }
 
-    /// 近道に載るか（形と `__cast__`）を確かめ、載るならコンパイル済みのチャンク。`skip` は受け手の仮引数の数（0 か 1）。
+    /// 近道に載るか（形と `__cast__`）を確かめ、載るならコンパイル済みのチャンク。`skip` はレシーバの仮引数の数（0 か 1）。
     /// ⚠ 外れる呼び出しの費用を小さくするため、引数の確かめをチャンクを引く（`Rc` を 2 つ増やす）より先にする。
     #[inline]
     fn direct_chunk(&self, fn_val: &Rc<FnValue>, args: &[Value], skip: usize) -> Option<Rc<crate::vm::Chunk>> {
@@ -1545,7 +1545,7 @@ impl Interpreter {
         let arg_mut = |i: usize| crate::vm::op::arg_is_mut(mut_mask, i);
         let (wants_copy, disjoint) = self.direct_copy_plan(fn_val, args, skip, recv_mut, mut_mask, node_id);
         let prev_globals = self.switch_globals(fn_val.globals);
-        // ⚠ 値は積み場から**移す**ので、ほかに数えない持ち手は無い（`held` = 0。一般の道は並びとコピーの 2 つで 1）
+        // ⚠ 値は積み場から**移す**ので、ほかに数えない持ち手は無い（`held` = 0。汎用の経路は並びとコピーの 2 つで 1）
         let moved = args.iter_mut().enumerate().map(|(i, v)| (std::mem::replace(v, Value::None), arg_mut(i)));
         let bound = match skip {
             0 => self.bind_frame::<false>(fn_val, chunk, &self_val, recv_mut, moved, wants_copy, disjoint, 0),
@@ -1561,8 +1561,8 @@ impl Interpreter {
         Ok(crate::interpreter::exec::vars::coerce_binding(fn_val.return_type.as_deref(), out?))
     }
 
-    /// 近道（`run_direct`・コールスタック）のコピーの判定: コピーの判定が要る引数・受け手があるか（`try_fast_bind` と同じ）と、重ならない
-    /// 引数のフラグ（一般の道の `note_disjoint_args` が置くものと同じ表から読む）。`skip` は受け手の仮引数の数（0 か 1）。
+    /// 近道（`run_direct`・コールスタック）のコピーの判定: コピーの判定が要る引数・レシーバがあるか（`try_fast_bind` と同じ）と、重ならない
+    /// 引数のフラグ（汎用の経路の `note_disjoint_args` が置くものと同じ表から読む）。`skip` はレシーバの仮引数の数（0 か 1）。
     fn direct_copy_plan(
         &self,
         fn_val: &FnValue,
@@ -1591,7 +1591,7 @@ impl Interpreter {
         (wants_copy, disjoint)
     }
 
-    /// 呼ばれる側の枠を値の積み場の領域（`vm_stack`）に作り、受け手と位置引数を束縛する（`try_fast_bind` と近道〔`run_direct`〕）。
+    /// 呼ばれる側の枠を値の積み場の領域（`vm_stack`）に作り、レシーバと位置引数を束縛する（`try_fast_bind` と近道〔`run_direct`〕）。
     /// 束縛は [`Self::bind_frame_into`]。
     #[allow(clippy::too_many_arguments)]
     fn bind_frame<const HAS_SELF: bool>(
@@ -1610,12 +1610,12 @@ impl Interpreter {
         Ok((buf, base))
     }
 
-    /// 呼ばれる側の枠を `buf` の頂上に作り、受け手と位置引数を束縛して枠の始まりを返す（`try_fast_bind` と近道〔`run_direct`〕）。
-    /// `args` は受け手を除く引数の（値, `mut` の値か）、`wants_copy` はコピーの判定が要る引数・受け手があるか、`disjoint` は
-    /// 重ならない引数のフラグ、`held` は呼ぶ側が各引数の値のほかに持っていて数えない参照の数。
-    /// `HAS_SELF` は受け手を `self` の仮引数へ束縛するか（受け手の無い呼び出しの形を別に作る・関数の近道が速い）。
-    /// 受け手と引数 1 つずつの束縛の規則は [`Self::bind_self_slot`] / [`Self::bind_call_arg`]（コールスタックの
-    /// [`Self::bind_frame_in_place`] と共有する）。⚠ 誤りなら作りかけの枠を捨てる（`buf` は呼ぶ前の長さに戻る）。
+    /// 呼ばれる側の枠を `buf` の頂上に作り、レシーバと位置引数を束縛して枠の始まりを返す（`try_fast_bind` と近道〔`run_direct`〕）。
+    /// `args` はレシーバを除く引数の（値, `mut` の値か）、`wants_copy` はコピーの判定が要る引数・レシーバがあるか、`disjoint` は
+    /// 重ならない引数のフラグ、`held` は呼ぶ側が各引数の値のほかに持っていて数えない参照カウント。
+    /// `HAS_SELF` はレシーバを `self` の仮引数へ束縛するか（レシーバの無い呼び出しの形を別に作る・関数の近道が速い）。
+    /// レシーバと引数 1 つずつの束縛の規則は [`Self::bind_self_slot`] / [`Self::bind_call_arg`]（コールスタックの
+    /// [`Self::bind_frame_in_place`] と共有する）。⚠ エラーなら作りかけの枠を捨てる（`buf` は呼ぶ前の長さに戻る）。
     #[allow(clippy::too_many_arguments)]
     fn bind_frame_into<const HAS_SELF: bool>(
         &mut self,
@@ -1663,12 +1663,12 @@ impl Interpreter {
         Ok(base)
     }
 
-    /// コールスタックの段の枠を、引数が並んでいる所（`buf[base..]`）で作る（speed_plan.md 3-1）: 受け手（`HAS_SELF` なら
+    /// コールスタックの段の枠を、引数が並んでいる所（`buf[base..]`）で作る（speed_plan.md 3-1）: レシーバ（`HAS_SELF` なら
     /// `buf[base]` の空いたスロットへ）と位置引数（`buf[base + HAS_SELF ..]`）を**その場で**束縛し、残りのローカルを `None` で足す。
-    /// 束縛の規則は [`Self::bind_frame_into`] と同じ（受け手は [`Self::bind_self_slot`]、引数は [`Self::bind_call_arg`]。積み場から
+    /// 束縛の規則は [`Self::bind_frame_into`] と同じ（レシーバは [`Self::bind_self_slot`]、引数は [`Self::bind_call_arg`]。積み場から
     /// 取り出すので数えない持ち手は 0）。`mask` の bit i は引数 i が `mut` の値か。
     /// ⚠ 以前は枠を引数の上に作り、引数を 1 つずつ移して `resize` で埋めていた（`resize` だけで関数の呼び出しの 8%）。
-    /// ⚠ 誤りなら作りかけの枠を捨てる（`buf` は `base` まで縮む）。
+    /// ⚠ エラーなら作りかけの枠を捨てる（`buf` は `base` まで縮む）。
     /// ⚠ `#[inline(always)]`（`vm_push_frame` と同じ理由・呼び手が増えて展開が外れ、関数の呼び出しの 5% になった）。
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
@@ -1696,11 +1696,11 @@ impl Interpreter {
         for (k, p) in params[skip..bind_end].iter().enumerate() {
             let at = base + skip + k;
             // コピー・キャスト・検査の要らない仮引数（`Chunk::param_plain`・speed_plan.md 3-10）は、`float` の注釈へ来た `int` を
-            // 昇格するだけ（`bind_param_value` の数・文字列の道・`mut` の仮引数の道と同じ結果）。⚠ `let` の仮引数は値が数・文字列のときだけ
+            // 昇格するだけ（`bind_param_value` の数・文字列の経路・`mut` の仮引数の経路と同じ結果）。⚠ `let` の仮引数は値が数・文字列のときだけ
             // （ほかは下の一般の束縛）。以前は引数ごとに `bind_call_arg` を呼び、値を出し入れしていた（関数の呼び出しの 6.5%）
             let j = skip + k;
             if j < 32 && chunk.param_plain & (1 << j) != 0 && (p.mutable || Self::is_plain_scalar(&buf[at])) {
-                // 診断（`copy_stats`）の数え方も一般の道（`bind_call_arg` → `bind_param_value`）と同じにする
+                // 診断（`copy_stats`）の数え方も汎用の経路（`bind_call_arg` → `bind_param_value`）と同じにする
                 if !p.mutable && crate::vm::op::arg_is_mut(mask, k) {
                     use crate::interpreter::copy_stats::{record, CopyKind};
                     if borrow {
@@ -1741,9 +1741,9 @@ impl Interpreter {
         Ok(())
     }
 
-    /// 受け手を `self` の仮引数（`params[0]`）へ束縛する値（[`Self::bind_frame_into`] と [`Self::bind_frame_in_place`] が共有する）。
-    /// `let self` は `mut` の受け手だけ deep_copy（bind_args と同一の規則・6-1・D-8）。
-    /// 読むだけの関数（4-3）: `mut` の受け手を `let self` で受けても複製しない（`borrow`）。
+    /// レシーバを `self` の仮引数（`params[0]`）へ束縛する値（[`Self::bind_frame_into`] と [`Self::bind_frame_in_place`] が共有する）。
+    /// `let self` は `mut` のレシーバだけ deep_copy（bind_args と同一の規則・6-1・D-8）。
+    /// 読むだけの関数（4-3）: `mut` のレシーバを `let self` で受けても複製しない（`borrow`）。
     #[inline(always)]
     fn bind_self_slot(params: &[crate::ast::Param], sv: &Value, borrow: bool, recv_mut: bool) -> Value {
         if borrow && !params[0].mutable && recv_mut {
@@ -1801,7 +1801,7 @@ impl Interpreter {
         //   （式は保守的に `mut`）呼ぶたびに名前の集合を引き、VM の関数呼び出しの 8.6% だった
         let wants_copy = (has_self && !params[0].mutable && recv_mut)
             || bind_params.iter().zip(evaled.iter()).any(|(p, (_, v, arg_mut))| Self::arg_wants_copy(p, v, *arg_mut));
-        // 「重ならない引数」のフラグ（4-6）。この呼び出しの引数の並びに置かれたものだけを使う
+        // 「重ならない引数」のフラグ（4-6）。この呼び出しの引数の配列に置かれたものだけを使う
         let disjoint = if wants_copy && self.pending_disjoint.0 == evaled.as_ptr() as usize && bind_params.len() < 30 {
             self.pending_disjoint.1
         } else {
@@ -1823,8 +1823,8 @@ impl Interpreter {
     }
 
     /// 位置引数 1 つの束縛（`try_fast_bind` と `run_direct` が共有する・speed_plan.md 3-1）。`borrow` は呼ばれる関数が
-    /// 読むだけで走っているタスクが無いか、`disjoint` はこの引数が受け手・ほかの引数と重ならないと型検査が言えたか、`held` は呼ぶ側が
-    /// `v` のほかに持っていて数えない参照の数（[`Self::copy_value_held`]）。
+    /// 読むだけで走っているタスクが無いか、`disjoint` はこの引数がレシーバ・ほかの引数と重ならないと型検査が言えたか、`held` は呼ぶ側が
+    /// `v` のほかに持っていて数えない参照カウント（[`Self::copy_value_held`]）。
     #[allow(clippy::too_many_arguments)]
     fn bind_call_arg(
         &mut self,
@@ -1839,7 +1839,7 @@ impl Interpreter {
         // 読むだけの関数（4-3）: `mut` の値を `let` 仮引数で受けても複製しない（「可変でない値」として束縛する）。
         // ⚠ `__copy__` を持つクラスの値は今までどおり `__copy__` を呼ぶ（利用者のコードが走る）
         let mut skip_copy = borrow && !p.mutable && arg_mut && !self.has_copy_hook(&v);
-        // 自分の `mut` 仮引数だけを書き換える関数へ、受け手・ほかの引数と重ならない値を渡す（4-6）
+        // 自分の `mut` 仮引数だけを書き換える関数へ、レシーバ・ほかの引数と重ならない値を渡す（4-6）
         if !skip_copy && !p.mutable && arg_mut && disjoint {
             skip_copy = chunk.confined_writer_name && crate::interpreter::async_mgr::no_live_tasks() && !self.has_copy_hook(&v);
         }
@@ -1854,7 +1854,7 @@ impl Interpreter {
     /// 位置引数 1 つを仮引数 `p` に束縛する値（`try_fast_bind` と、合成した `__init__` の直接格納・10-3 が共有する規則）。
     /// `let` 仮引数 ＋ `mut` の値は `copy_value`（一般経路の複製ループと同一）、それ以外は共有。そのあと `float` 注釈の
     /// 仮引数へ来た `int` を昇格する（案 B・0-B2。⚠ 一般経路の `bind_args` の後のループと同じ規則・同じ位置）。
-    /// `held` は呼ぶ側が `v` のほかに持っていて数えない参照の数（並びの要素のコピーを渡すなら 1、積み場から移した値なら 0）。
+    /// `held` は呼ぶ側が `v` のほかに持っていて数えない参照カウント（配列の要素のコピーを渡すなら 1、積み場から移した値なら 0）。
     pub(crate) fn bind_param_value(
         &mut self,
         p: &crate::ast::Param,
@@ -1862,7 +1862,7 @@ impl Interpreter {
         arg_mut: bool,
         held: usize,
     ) -> Result<Value, String> {
-        // 作り直さない値（`is_plain_scalar`）は、下の検査（Python の物か）も複製（`copy_value_held` が同じ値を返す）も
+        // 作り直さない値（`is_plain_scalar`）は、下の検査（Python のオブジェクトか）も複製（`copy_value_held` が同じ値を返す）も
         // 何もしないので、昇格だけを行う（copy_alloc_speed_plan.md 7-10。生成のたびに仮引数の数だけ通る。以前はこの関数の
         // 自己時間が VM の `Vec3` の生成の 18% だった）。診断の数え方は下と同じにする。
         if Self::is_plain_scalar(&v) {
@@ -1872,7 +1872,7 @@ impl Interpreter {
             return Ok(crate::interpreter::exec::vars::coerce_binding(p.type_ann.as_deref(), v));
         }
         Self::check_param_binding(p.mutable, &p.name, &v)?;
-        // ⚠ `try_fast_bind` は**評価済みの引数の並びの要素の写し**を渡す。並びの 1 個は束縛が済むまで誰からも見えないので、数えない
+        // ⚠ `try_fast_bind` は**評価済みの引数の配列の要素の写し**を渡す。配列の 1 個は束縛が済むまで誰からも見えないので、数えない
         //   （`held` = 1・copy_alloc_speed_plan.md 2-2）。積み場から移した値（`run_direct`）は 0。
         let v = if !p.mutable && arg_mut { self.copy_value_held(v, held)? } else { v };
         Ok(crate::interpreter::exec::vars::coerce_binding(p.type_ann.as_deref(), v))
@@ -2001,7 +2001,7 @@ impl Interpreter {
         fn_name: &str,
         call_span: Option<Span>,
     ) -> Result<Value, String> {
-        // 受け手の可変性が分からない呼び出し: `let self` は保守的に複製する（6-1）。
+        // レシーバの可変性が分からない呼び出し: `let self` は保守的に複製する（6-1）。
         self.exec_fn_evaled_recv(fn_val, evaled, self_val, true, fn_name, call_span)
     }
 
@@ -2054,7 +2054,7 @@ impl Interpreter {
                 if skip_copy {
                     crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::LetParam, v, true);
                 }
-                // 評価済みの引数の並び（`evaled`）が持つ 1 個は数えない（`bind_param_value` と同じ・2-2）
+                // 評価済みの引数の配列（`evaled`）が持つ 1 個は数えない（`bind_param_value` と同じ・2-2）
                 out.push(if !p.mutable && *arg_mut && !skip_copy { self.copy_value_held(v.clone(), 1)? } else { v.clone() });
             }
             return Ok(out);
@@ -2078,7 +2078,7 @@ impl Interpreter {
         Ok(out)
     }
 
-    /// [`Self::exec_fn_evaled`] の、受け手が `mut` の値か（`recv_mut`）が分かる版（6-1・D-8）。
+    /// [`Self::exec_fn_evaled`] の、レシーバが `mut` の値か（`recv_mut`）が分かる版（6-1・D-8）。
     /// `let self` は `recv_mut` のときだけ複製する。`self_val` が `None` なら `recv_mut` は使わない。
     pub(crate) fn exec_fn_evaled_recv(
         &mut self,
@@ -2161,7 +2161,7 @@ impl Interpreter {
                 fn_val.name
             ));
         }
-        // キーワード引数・省いた引数を、宣言の順の位置引数にそろえる（2-12。そろえられない形は一般経路が誤りを出す）
+        // キーワード引数・省いた引数を、宣言の順の位置引数にそろえる（2-12。そろえられない形は一般経路がエラーを出す）
         let positional = self.positional_evaled(&fn_val.params, evaled, self_val.is_some(), Some(DefaultScope::Fn(&fn_val)))?;
         let out = self.exec_fn_bound(fn_val, positional.as_deref().unwrap_or(evaled), self_val, recv_mut, fn_name, call_span, owner, chunk_opt);
         if let Some(v) = positional {
@@ -2170,7 +2170,7 @@ impl Interpreter {
         out
     }
 
-    /// キーワード引数・省いた引数（既定値）のある呼び出しの引数を、宣言の順の位置引数の並びにする（2-12）。そろえる必要が無い・
+    /// キーワード引数・省いた引数（既定値）のある呼び出しの引数を、宣言の順の位置引数の配列にする（2-12）。そろえる必要が無い・
     /// そろえられない（可変長・引数の過不足・知らない名前・重複）なら `None`。
     ///
     /// 既定値は**省いた引数の分だけ**、仮引数の順に評価する（今の大域＝関数を定義したモジュールの大域で）。
@@ -2192,7 +2192,7 @@ impl Interpreter {
         // 仮引数の番号 → 引数の番号
         let mut given: Vec<Option<usize>> = vec![None; rest.len()];
         // 位置引数は前から順に仮引数へ（書いた位置ではない。名前つき引数の後の `*xs` の要素が、名前つき引数で埋まった仮引数に
-        // 当たれば重複・open_bugs.md #38。以前は書いた位置で当て、`k(a=1, *[2, 3])` が誤りにならず a=1, b=2, c=3 になった）
+        // 当たれば重複・open_bugs.md #38。以前は書いた位置で当て、`k(a=1, *[2, 3])` がエラーにならず a=1, b=2, c=3 になった）
         let mut next_positional = 0;
         for (i, (key, _, _)) in evaled.iter().enumerate() {
             let at = match key {
@@ -2272,7 +2272,7 @@ impl Interpreter {
         r
     }
 
-    /// 省いた引数の既定値を評価する（`bind_args` に渡す並び）。渡した引数の分は評価せずに領域だけ（使われない・個数の誤りの文言を
+    /// 省いた引数の既定値を評価する（`bind_args` に渡す並び）。渡した引数の分は評価せずに領域だけ（使われない・個数のエラーの文言を
     /// 変えないため `Some`）。
     fn missing_defaults(
         &mut self,
@@ -2423,9 +2423,9 @@ impl Interpreter {
     /// 束縛メソッド（`obj.method` を読んだ値）を呼ぶ（python_builtins_plan.md のタスク 1-8）。
     ///
     /// `obj.method(..)` と同じ判定で同じ実体を走らせる:
-    /// - 受け手が不変（`let` の束縛・`freeze` の後）なら `mut self` のメソッドは呼べない
-    ///   （`eval_method_call` と同じ文言）。⚠ 束縛すること自体は誤りにしない（関数の値が不変であることと、
-    ///   その関数が受け手を書き換えることは両立する。書き換えが起きるのは呼んだときだけ）
+    /// - レシーバが不変（`let` の束縛・`freeze` の後）なら `mut self` のメソッドは呼べない
+    ///   （`eval_method_call` と同じ文言）。⚠ 束縛すること自体はエラーにしない（関数の値が不変であることと、
+    ///   その関数がレシーバを書き換えることは両立する。書き換えが起きるのは呼んだときだけ）
     /// - オーバーロードは `dispatch_overload_evaled`
     /// - ネイティブのメソッド（`--compile` したクラス）はそちらへ
     /// ⚠ アクセス制御は**読んだ時点で**見ている（`get_attr_val`）。呼ぶ時点では見ない — クラスの中で
@@ -2441,7 +2441,7 @@ impl Interpreter {
         let methods = match &bound.target {
             BoundTarget::Methods(m) => m,
             // `gen` メソッドは `obj.gen_m(..)` と同じく不変性で振り分けない（直接呼びも振り分けない）。
-            // 受け手が `mut` の値かは分からないので `let self` は保守的に複製する（`exec_fn_evaled` と同じ `true`・6-1）。
+            // レシーバが `mut` の値かは分からないので `let self` は保守的に複製する（`exec_fn_evaled` と同じ `true`・6-1）。
             BoundTarget::Gen(g) => return self.exec_generator_evaled(g.clone(), evaled.to_vec(), Some(receiver), true),
             // 組み込みの値のメソッドは名前で同じ入口へ（`xs.append(..)` と同じ・タスク 1-10）。
             BoundTarget::Builtin(name) => return self.eval_method_call_full(receiver, name, evaled.to_vec(), None),
@@ -2537,8 +2537,8 @@ impl Interpreter {
 
         // `let` パラメータ（self 除く）に copy() を適用する
         // let param + mutable arg → deepcopy、let param + let arg → スキップ
-        // ⚠ ジェネレータ関数の引数は Python の物でも `let` で受けられる（`gen` の引数は `mut` にできないので・pandas_import_plan.md
-        //   の 2-13・D-3 の例外）。⇒ Python の物の検査（`check_param_binding`）をしない
+        // ⚠ ジェネレータ関数の引数は Python のオブジェクトでも `let` で受けられる（`gen` の引数は `mut` にできないので・pandas_import_plan.md
+        //   の 2-13・D-3 の例外）。⇒ Python のオブジェクトの検査（`check_param_binding`）をしない
         for binding in &mut bindings {
             let (name, val, param_mutable, arg_is_mutable) = binding;
             if !*param_mutable && name != "self" && *arg_is_mutable {
@@ -2572,7 +2572,7 @@ struct FrameAt<'a> {
     split: usize,
     /// 戻り値を置く位置（`vm::run::CallFrame::result_at`）。
     result_at: usize,
-    /// 受け手を積み場から取り出したか（`CallMethod`。枠はそのスロットから始まる）。偽なら枠の変数の受け手（`CallMethodLocal`）か関数。
+    /// レシーバを積み場から取り出したか（`CallMethod`。枠はそのスロットから始まる）。偽なら枠の変数のレシーバ（`CallMethodLocal`）か関数。
     take_recv: bool,
     /// 呼んだ位置（呼ぶ側の `chunk.spans` の番号・無ければ `vm::run::NO_CALL_SPAN`）と、その位置（深さの上限で止まったときの
     /// トレースバック用）。
@@ -2580,14 +2580,14 @@ struct FrameAt<'a> {
     call_span: Option<&'a Span>,
 }
 
-/// 受け手の値のコピー（`v.clone()` と同じ結果）。インスタンスは参照の数を足してスロットごと写す（call_speed_plan.md 5-1）。
+/// レシーバの値のコピー（`v.clone()` と同じ結果）。インスタンスは参照カウントを足してスロットごと写す（call_speed_plan.md 5-1）。
 /// ⚠ `Value::clone` は種類の 1 バイトと `Rc` の 8 バイトを一時領域に別々に書き、段を積む途中でそれを 16 バイトずつ読み直して
 ///   止まっていた（メソッドの呼び出しの 6%）。
 #[inline(always)]
 fn clone_recv(v: &Value) -> Value {
     match v {
         Value::Instance(rc) => {
-            // SAFETY: `rc` は生きている `Rc`。参照の数を 1 足したので、`Rc` のコピーを 1 つ持ってよい（`Rc::clone` と同じ）
+            // SAFETY: `rc` は生きている `Rc`。参照カウントを 1 足したので、`Rc` のコピーを 1 つ持ってよい（`Rc::clone` と同じ）
             unsafe {
                 rc.increment_strong_count();
                 std::ptr::read(v)

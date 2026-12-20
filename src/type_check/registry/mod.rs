@@ -43,7 +43,7 @@ pub(super) struct TypeRegistry {
     /// `dict[str, int]`）を吸収するために、キーは型として読み直した表示形にしてある。
     instance_classes: HashMap<String, String>,
     /// 単相化で作った宣言の名前（クラス・関数・`gen`。`Box[int]` / `ident[str]`）。
-    /// 同じ誤りの重複報告をまとめるのに使う（`TypeChecker::merge_instance_errors`）。
+    /// 同じエラーの重複報告をまとめるのに使う（`TypeChecker::merge_instance_errors`）。
     instance_names: HashSet<String>,
     /// 未展開の `!装飾子` を本体に残しているクラス（タスク 2-4）。
     ///
@@ -83,7 +83,7 @@ pub(super) struct TypeRegistry {
     /// `static fn` で定義されたスタティックメソッド名。
     class_static_methods: HashMap<String, HashSet<String>>,
     /// インスタンスが **CPython のオブジェクト**（実行時の `Value::PyObject`）になるクラス。`import[py]` のモジュール
-    /// （CPython で実行する）で宣言したもの。Python の物は `mut` で受ける（pandas_import_plan.md の D-3・1-2）。
+    /// （CPython で実行する）で宣言したもの。Python のオブジェクトは `mut` で受ける（pandas_import_plan.md の D-3・1-2）。
     cpython_class_names: HashSet<String>,
     /// プロトコル定義。プロトコル名 → `ProtocolInfo`。
     known_protocols: HashMap<String, ProtocolInfo>,
@@ -109,7 +109,7 @@ pub(super) struct TypeRegistry {
     /// テンプレート宣言の**型変数名**（宣言順）。キー: クラス名 / 関数名。
     ///
     /// ⚠ これが無いと `Box[int]("s")` のような**実体化呼び出しの引数型を検査できない**。
-    /// 呼び出し点で `T` → `int` の置換表を作るのに、型変数の**名前と並び**が要る。
+    /// 呼び出し点で `T` → `int` の置換表を作るのに、型変数の**名前と順序**が要る。
     /// 以前は型変数名がレジストリに無く、`Expr::TemplateInstantiate` の呼び出しは
     /// `func_name` が `None` になって検査経路に入らないまま素通りしていた。
     template_params: HashMap<String, Vec<String>>,
@@ -133,7 +133,7 @@ pub(super) struct TypeRegistry {
     ///
     /// ⚠ モジュールの本体からは見えない（実行時もモジュールの大域は組み込みとそのモジュールの名前だけ）。
     ///   以前は `fn_sigs` を名前だけで引いたので、メインで `fn len(xs: list[int])` を宣言すると、import した
-    ///   モジュールの `len(names)` までそのシグネチャで検査され、偽の誤りが出ていた（実測）。
+    ///   モジュールの `len(names)` までそのシグネチャで検査され、偽のエラーが出ていた（実測）。
     main_fn_names: HashSet<String>,
 }
 

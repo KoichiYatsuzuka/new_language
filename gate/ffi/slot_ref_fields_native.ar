@@ -1,15 +1,15 @@
 # slot_ref_fields_native.ar — `list` / `str` のスロットをポインタで受け渡す形（object_memory_plan.md 3-1 の ⅴ の ①）
 #
-# コンパイル済みコードの `x.f.append(v)`・`for e in x.f`（数の並び）・文字列の連結の `x.f`（`f` はスロットを持つクラスの `list` / `str` のスロット）は、
-# スロットの値をアリーナに積まず、スロットのポインタをコールバックへ渡す。次の場合も VM と同じ値・同じ誤りになること:
+# コンパイル済みコードの `x.f.append(v)`・`for e in x.f`（数の配列）・文字列の連結の `x.f`（`f` はスロットを持つクラスの `list` / `str` のスロット）は、
+# スロットの値をアリーナに積まず、スロットのポインタをコールバックへ渡す。次の場合も VM と同じ値・同じエラーになること:
 #   - 数・文字列・作ったばかりの文字列を append し、VM の側から同じリストが見える
-#   - `self` の受け手・型注釈の付いた仮引数の受け手・`list[クラス]` のループ変数の受け手
+#   - `self` のレシーバ・型注釈の付いた仮引数のレシーバ・`list[クラス]` のループ変数のレシーバ
 #   - ループの中で同じリストへ append（反復は入ったときの要素を回る）
 #   - 連結の `self.name` を 2 回・f-string・`s += r.name`
 #   - 連結の後ろでスロットを書き換えるメソッドを呼ぶ（つなぐのは先に読んだ値）
-#   - 初期化していないスロット（今までの読み出しの道で、同じ誤り）
-#   - `for x in self.f`（3-1 の ⅴ の ②）: `list[クラス]`（留め置きのスロットで回る入口）と `list[str]`（要素を積む入口）、ループの中でスロットを
-#     付け替える・同じリストへ足す（入ったときの要素を回る）、仮引数の受け手
+#   - 初期化していないスロット（今までの読み出しの経路で、同じエラー）
+#   - `for x in self.f`（3-1 の ⅴ の ②）: `list[クラス]`（ピン留めのスロットで回る入口）と `list[str]`（要素を積む入口）、ループの中でスロットを
+#     付け替える・同じリストへ足す（入ったときの要素を回る）、仮引数のレシーバ
 # 期待値はモジュールを VM で走らせた結果（.arc を消して走らせたものと同じ）。
 #
 # ⚠ 期待値と違えば check_eq が止める。
@@ -17,7 +17,7 @@ from ..lib.check import check_eq
 
 import test_modules.slot_ref_fields_native_module as m
 
-# ① self の受け手への append と、数の並びの for
+# ① self のレシーバへの append と、数の配列の for
 mut r = m.Rec("a", [0.5], [1], ["s"], 3)
 r.record(1.5)
 r.record_int(4)
@@ -26,7 +26,7 @@ r.tag_built(7)
 check_eq([r.xs, r.ns, r.tags], [[0.5, 1.5], [1, 4], ["s", "u", "t7"]], "appends through slot addresses")
 check_eq([r.total(), r.int_total()], [2.0, 5], "numeric for loops over slot lists")
 
-# ② 仮引数の受け手・ループ変数の受け手
+# ② 仮引数のレシーバ・ループ変数のレシーバ
 m.push_to(r, 3)
 check_eq([r.xs, r.ns], [[0.5, 1.5, 0.0, 1.0, 2.0], [1, 4, 0, 1, 2]], "appends to a parameter's fields")
 check_eq(m.sum_of(r), 5.0, "a for loop over a parameter's field")
@@ -43,7 +43,7 @@ check_eq([r.label(), r.label_twice(), r.label_fmt()], ["a#3", "<a>a", "[a:3]"], 
 check_eq(m.appended(r, "-"), "xa-a", "a slot string after s += and at the end")
 check_eq([r.label_then_rename(), r.name], ["az", "z!"], "a call after the slot string sees the old value")
 
-# ⑤ 初期化していないスロットは今までと同じ誤り
+# ⑤ 初期化していないスロットは今までと同じエラー
 mut full = m.Partial(True)
 full.push(2.0)
 check_eq([full.total(), full.label()], [3.0, "p?"], "initialized fields of a class with __init__")
@@ -68,7 +68,7 @@ mut bag = m.Bag([m.Item(1.0), m.Item(2.0)], ["a", "b"])
 check_eq([bag.total(), bag.joined(), bag.values(), m.bag_sum(bag)], [9.0, "ab", [1.0, 2.0], 3.0], "for loops over slot lists of instances and strings")
 check_eq([bag.total_while_replacing(), bag.values()], [3.0, [100.0]], "replacing the field while iterating it")
 check_eq([bag.grow_names(), bag.names], [2, ["a", "b", "a+", "b+"]], "appending to the iterated field")
-# 空のリスト（留め置きの道に入れず、要素を積む入口で回る）
+# 空のリスト（ピン留めの経路に入れず、要素を積む入口で回る）
 let none = m.Bag([], [])
 check_eq([none.total(), none.joined(), m.bag_sum(none)], [0.0, "", 0.0], "for loops over empty slot lists")
 mut lazy = m.LazyBag(True)

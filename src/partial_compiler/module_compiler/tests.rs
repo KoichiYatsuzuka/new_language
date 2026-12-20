@@ -7,8 +7,8 @@ fn scratch(tag: &str) -> std::path::PathBuf {
     d
 }
 
-/// version 5 は 2 つのコールバックの表の大きさと並びの版を書き、読み込みはこの exe の表より大きいか、並びの版が違えば誤りにする
-/// （known_bugs.md #29・object_memory_plan.md 2-1・3-18）。表と同じ大きさまでは読む。並びの版 0 の DLL（version 1 / 3）と、
+/// version 5 は 2 つのコールバックの表の大きさとレイアウトの版を書き、読み込みはこの exe の表より大きいか、レイアウトの版が違えばエラーにする
+/// （known_bugs.md #29・object_memory_plan.md 2-1・3-18）。表と同じ大きさまでは読む。レイアウトの版 0 の DLL（version 1 / 3）と、
 /// 1 つの表から引く version 4 の DLL は読まない。
 #[test]
 fn load_tlc_refuses_a_dll_needing_more_callbacks() {
@@ -34,7 +34,7 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     assert!(err.contains("compiled by a newer arrow") && err.contains("runtime callbacks"), "{err}");
     assert!(take_native_bytes("newer_rt").is_none(), "a refused DLL must not be registered");
 
-    // 並びの版が違う version 5（新しい・古い）: 作り直すよう知らせて誤り
+    // レイアウトの版が違う version 5（新しい・古い）: 作り直すよう知らせてエラー
     let layout_of = |layout: u32| {
         let p = d.join(format!("layout{layout}.arc"));
         write_tlc_native("", "lay", &exports, b"dll", have, &p).unwrap();
@@ -50,7 +50,7 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     let older_layout = layout_of(crate::arc_format::OBJECT_LAYOUT - 1);
     assert!(older_layout.contains("compiled by an older arrow") && older_layout.contains("--compile"), "{older_layout}");
 
-    // version 1 / 3（並びの版 0 の DLL）: 書いていた形をそのまま作ると、作り直すよう知らせて誤り
+    // version 1 / 3（レイアウトの版 0 の DLL）: 書いていた形をそのまま作ると、作り直すよう知らせてエラー
     let mut v1 = Vec::new();
     v1.extend_from_slice(MAGIC);
     v1.extend_from_slice(&crate::arc_format::VERSION_V1.to_le_bytes());
@@ -70,7 +70,7 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     write_len_prefixed(&mut v3, b"dll");
     let err = crate::arc_format::parse(&v3).err().expect("a version 3 DLL must be refused");
     assert!(err.contains("compiled by an older arrow"), "{err}");
-    // version 4（1 つの表から全部のスロットを引く・今の並びの版でも）: 作り直すよう知らせて誤り。表が大きすぎれば新しい arrow
+    // version 4（1 つの表から全部のスロットを引く・今のレイアウトの版でも）: 作り直すよう知らせてエラー。表が大きすぎれば新しい arrow
     let v4 = |need: u32| {
         let mut v = Vec::new();
         v.extend_from_slice(MAGIC);

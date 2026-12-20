@@ -22,7 +22,7 @@ impl TypeChecker {
         span: &Span,
         node_id: u32,
     ) -> InferredType {
-        // ⚠ 入口で取り去る（受け手の `a.b` は読みとして検査する・`attr_is_callee` の doc）。
+        // ⚠ 入口で取り去る（レシーバの `a.b` は読みとして検査する・`attr_is_callee` の doc）。
         let is_callee = std::mem::take(&mut self.attr_is_callee);
         let is_assign_target = std::mem::take(&mut self.attr_is_assign_target);
         let obj_ty = self.infer(object);
@@ -52,16 +52,16 @@ impl TypeChecker {
         // ⚠⚠ **組み込みの値の属性**（フェーズ10 10-14）。以前は何も見ておらず、`x.name`（`x: int`）が
         //    実行時の `AttributeError` まで通っていた（テンプレートの具体化の本体も同じ）。
         //    - **読み**: 組み込みの値は読める属性を持たない。実行時の属性の読み（`get_attr_val`）は
-        //      インスタンス・クラス・名前空間などにしか腕が無く、`int` も `str` も `list` も必ず
+        //      インスタンス・クラス・名前空間などにしかアームが無く、`int` も `str` も `list` も必ず
         //      `AttributeError` になる（メソッドは呼び出しの形でだけ使える）。
         //    - **呼び出し**: `int` / `float` / `bool` / `None` はメソッドを 1 つも持たない（実行時の
-        //      メソッド呼び出しに腕が無い）。`complex` は `real` / `imag` / `angle` だけ。
+        //      メソッド呼び出しにアームが無い）。`complex` は `real` / `imag` / `angle` だけ。
         //      `str` / `list` などのメソッドの有無はここでは決めない（表を二重に持つとずれる）。
         if let Some(type_name) = Self::builtin_value_type(&obj_ty) {
             // 呼び出しの形は実行時に任せる（従来どおり）。**値として読む**形は、組み込みの値のメソッドの表
             // （`names::BUILTIN_VALUE_METHODS`・実行時が束縛メソッドを作る表と同じ）にある名前だけ（タスク 1-11）。
             let known_method = if let Some(kind) = Self::py_collection_kind(&obj_ty) {
-                // `py_list` などは呼ぶ形も値として読む形も同じ表（中身は CPython の物・D-12・2-7）
+                // `py_list` などは呼ぶ形も値として読む形も同じ表（中身は CPython のオブジェクト・D-12・2-7）
                 crate::type_check::names::is_py_collection_method(kind, attr)
             } else if is_callee {
                 Self::builtin_may_have_method(&obj_ty, attr)
@@ -246,7 +246,7 @@ impl TypeChecker {
         };
         let resolved = field.or(bound).unwrap_or(fallback);
         self.annotations.set_resolved(node_id, resolved.clone());
-        // CPython の物から読む値（Python のモジュールの変数・Python のクラスとインスタンスの属性・property）は、読むたびに宣言の
+        // CPython のオブジェクトから読む値（Python のモジュールの変数・Python のクラスとインスタンスの属性・property）は、読むたびに宣言の
         // 型と照合する（`py_reads`・関数の戻り値と同じ規則・open_bugs.md の #21）。以前は照合せず、`v: int = "text"` や
         // `10 ** 30` が `int` の型のまま Arrow へ入った。呼ぶ形（`pm.f(..)`）は戻り値を照合し、代入の左辺は読みではない。
         if !is_callee && !is_assign_target && self.is_python_value(&obj_ty) {
@@ -273,7 +273,7 @@ impl TypeChecker {
         (traits.len() >= 2).then_some(traits)
     }
 
-    /// CPython の物から読んだ値を照合する意味がある宣言の型か（[`Self::infer_attr`]・open_bugs.md の #21）。
+    /// CPython のオブジェクトから読んだ値を照合する意味がある宣言の型か（[`Self::infer_attr`]・open_bugs.md の #21）。
     /// 関数・クラス・モジュールは照合できない（`ffi_boundary::check_common` が `Unverifiable` を返す）ので、命令を足さない。
     fn is_checkable_python_read(ty: &InferredType) -> bool {
         !matches!(
@@ -382,7 +382,7 @@ impl TypeChecker {
     /// 実体。**スタブが入ったときに「スタブに載っているものだけ許す」へ寄せられる形**に
     /// してある。真偽値ではなく**クラス単位の性質**として持つこと。
     /// `__setattr__` を上書きしたクラスか（known_bugs.md の #10）。持てるのは Python のクラスだけ（Arrow のクラスでは
-    /// パーサの誤り）。基底のものも含む（変換したクラスのメソッドは祖先まで平坦化してある）。
+    /// パーサのエラー）。基底のものも含む（変換したクラスのメソッドは祖先まで平坦化してある）。
     pub(in crate::type_check) fn class_has_setattr_hook(&self, class_name: &str) -> bool {
         self.collect_class_method_sigs(class_name).contains_key("__setattr__")
     }
@@ -490,7 +490,7 @@ impl TypeChecker {
             return true;
         }
         match ty {
-            // 実行時のメソッド呼び出し（`eval_method_call_full`）に腕が無い。
+            // 実行時のメソッド呼び出し（`eval_method_call_full`）にアームが無い。
             T::Int | T::Float | T::Bool | T::None => false,
             T::Complex => matches!(method, "real" | "imag" | "angle"),
             // `str` / 容器のメソッドの表は実行時にしか無いので、ここでは決めない。

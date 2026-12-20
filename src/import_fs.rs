@@ -19,7 +19,7 @@
 //! この形で、Rust 側は区別しなくてよい。
 //!
 //! ⚠ Windows のドライブ（`/D:`）の上には wasm だけに `/` がある。親をたどって探す所は、探す場所の
-//!   一覧が利用者に見える（誤りの文面）なら [`ancestors`] を使う（CLI と同じく `D:\` で止まる）。
+//!   一覧が利用者に見える（エラーの文面）なら [`ancestors`] を使う（CLI と同じく `D:\` で止まる）。
 //!   それ以外の親のループが `/` を覗いても、ホストはドライブの無いパスを「無い」と答える。
 //!
 //! ⚠⚠ **テキストから読んだパス**（`ar_config.json` の `crates_path` / `search_paths` など）は
@@ -82,7 +82,7 @@ mod native {
         std::env::var(name).ok().map(PathBuf::from)
     }
 
-    /// 環境変数 `name` を**パスの並び**（`PATH` と同じ区切り）として読む。無ければ空。
+    /// 環境変数 `name` を**パスの配列**（`PATH` と同じ区切り）として読む。無ければ空。
     pub fn env_paths(name: &str) -> Vec<PathBuf> {
         match std::env::var(name) {
             Ok(v) => std::env::split_paths(&v).collect(),

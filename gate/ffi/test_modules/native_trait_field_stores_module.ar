@@ -10,7 +10,7 @@ trait HasN:
 trait Named:
     let name: str
 
-# 明示した `__init__` とメソッドが修飾した名前で書く（数・小数・`str` の名前・タグ付きのスロット）。⚠ 仮引数をフィールドの並びと
+# 明示した `__init__` とメソッドが修飾した名前で書く（数・小数・`str` の名前・タグ付きのスロット）。⚠ 仮引数をフィールドのレイアウトと
 # 揃える（違うとパーサがフィールドどおりの `__init__` も作り、どちらもコンパイルしない・open_bugs.md #3）
 class Counter(HasN, Named):
     mut extra: int
@@ -38,7 +38,7 @@ class Auto(HasN):
 class Oops(Error):
     mut num: int
 
-# 注釈で決めた受け手
+# 注釈で決めたレシーバ
 fn set_through(mut c: Counter, let s: str, let k: int) -> None:
     c::HasN.label = s
     c::HasN.n = k

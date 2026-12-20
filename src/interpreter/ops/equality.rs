@@ -24,8 +24,8 @@ impl Interpreter {
     /// - 関数・ジェネレータ・ハンドル類は**参照の同一性**で比較
     /// - 異なる型同士（例: int と str）は常に `false`
     ///
-    /// ⚠⚠ **`Result` を返すのは再帰が深くなりうるため**（B2-a）。`List` / `Dict` の腕を
-    /// 足すまでは再帰が必ず底を打っていた（`List` に腕が無く `_ => false` で止まっていた）。
+    /// ⚠⚠ **`Result` を返すのは再帰が深くなりうるため**（B2-a）。`List` / `Dict` のアームを
+    /// 足すまでは再帰が必ず底を打っていた（`List` にアームが無く `_ => false` で止まっていた）。
     ///
     /// ⚠ 元の動機は**循環参照**だったが、格納時にディープコピーする規則（L4）が入って
     /// **循環そのものが作れなくなった**（`a.append(a)` は追加時点のスナップショットを入れる）。
@@ -67,7 +67,7 @@ impl Interpreter {
         let d = depth + 1;
         let eq = match (a, b) {
             // ── プリミティブ（型厳密）─────────────────────────────────────────
-            // ⚠ `(Int, Float)` / `(Float, Int)` の腕は **B2-b で意図的に外した**。
+            // ⚠ `(Int, Float)` / `(Float, Int)` のアームは **B2-b で意図的に外した**。
             //    以前はここで int を f64 へ昇格していたため、
             //    `9007199254740993 == 9007199254740992.0` が真になる（2^53 超で精度が落ちる）
             //    **非可逆な等値**だった。式としての `==` の昇格は `apply_binop` が行う。
@@ -94,9 +94,9 @@ impl Interpreter {
                 }
                 let a_borrow = a.borrow();
                 let b_borrow = b.borrow();
-                // `object()` は同一性で比べる（タスク 6-10・CPython の `object.__eq__` は同じ物だけを等しいとする）。
-                // 同じ物なら上の `ptr_eq` で済んでいるので、どちらかが `object()` なら等しくない。
-                // `Ellipsis` / `NotImplemented` は唯一の値なので、同じ種類なら同じ物（スレッドへ送った複製も・
+                // `object()` は同一性で比べる（タスク 6-10・CPython の `object.__eq__` は同じオブジェクトだけを等しいとする）。
+                // 同じオブジェクトなら上の `ptr_eq` で済んでいるので、どちらかが `object()` なら等しくない。
+                // `Ellipsis` / `NotImplemented` は唯一の値なので、同じ種類なら同じオブジェクト（スレッドへ送った複製も・
                 // タスク 6-11 / 6-12）。
                 // ⚠ `hash_into` の同じ分岐（アドレス・種類でハッシュする）と対になっている。
                 use crate::interpreter::BuiltinClass as B;
@@ -168,7 +168,7 @@ impl Interpreter {
             }
             // リストは長さと各要素を**位置ごとに**再帰比較（B2）。
             //
-            // ⚠ この腕が無く `_ => false` に落ちていたため、`[1,2] == [1,2]` はもちろん
+            // ⚠ このアームが無く `_ => false` に落ちていたため、`[1,2] == [1,2]` はもちろん
             //   **`a == a`（同一オブジェクト）すら false** だった。参照比較になっていたのでは
             //   なく純粋な抜けで、エラーにならないので気付けなかった。
             // ⚠ `===`（[`Interpreter::values_ref_eq`]）とは**別物**。混ぜないこと。
@@ -282,9 +282,9 @@ impl Interpreter {
             }
 
             // ── 参照の同一性で比べる値 ────────────────────────────────────────
-            // ⚠ これらの腕が**丸ごと無かった**ため、`_ => false` に落ちて
+            // ⚠ これらのアームが**丸ごと無かった**ため、`_ => false` に落ちて
             //   **`f == f` すら False** だった（実測）。「あらゆる型を dict のキーに」の前提。
-            // 束縛メソッド（タスク 1-8）は読むたびに作り直すので「同じ受け手の同じメソッド」で比べる。
+            // 束縛メソッド（タスク 1-8）は読むたびに作り直すので「同じレシーバの同じメソッド」で比べる。
             (Value::Function(a), Value::Function(b)) => crate::interpreter::PtRef::ptr_eq(a, b) || crate::interpreter::FnValue::same_binding(a, b),
             (Value::OverloadedFn(a), Value::OverloadedFn(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| Rc::ptr_eq(x, y))
@@ -304,8 +304,8 @@ impl Interpreter {
             (Value::Code(a), Value::Code(b)) => crate::interpreter::value::ShRc::ptr_eq(a, b),
             // ⚠ メタ情報も参照の同一性（`hash.rs` の `ptr_hash` と対）。
             (Value::Meta(a), Value::Meta(b)) => crate::interpreter::value::ShRc::ptr_eq(a, b),
-            // CPython の物どうしは CPython の `==`（同じ物なら真・ほかは `__eq__`。`hash.rs` の CPython の `hash()` と対・
-            // known_bugs.md の #17）。⚠ 以前は同じ物かで比べたので、`[a] == [b]`（`a == b` は真）が偽で、辞書のキーも引けなかった
+            // CPython のオブジェクトどうしは CPython の `==`（同じオブジェクトなら真・ほかは `__eq__`。`hash.rs` の CPython の `hash()` と対・
+            // known_bugs.md の #17）。⚠ 以前は同じオブジェクトかで比べたので、`[a] == [b]`（`a == b` は真）が偽で、辞書のキーも引けなかった
             (Value::PyObject(pa), Value::PyObject(pb)) => {
                 pa.identity() == pb.identity() || crate::interpreter::py_interop::py_eq_bool(a, b)?
             }
@@ -404,8 +404,8 @@ impl Interpreter {
     ///   値の同一性（`values_eq`）は型厳密のまま。数値の昇格と同じく、オペランドの直下だけの規則
     ///   （`[{1}] == [frozenset({1})]` は偽。`[1] == [1.0]` が偽なのと同じ）。
     pub(crate) fn values_eq_expr(&self, a: &Value, b: &Value) -> Result<bool, String> {
-        // CPython の物は CPython の `==` で比べる（`a == b` と同じ答え・`pyobj in xs` / `xs.index(pyobj)` …）。
-        // ⚠ 以前は値の同一性（`values_eq`）に落ちたので、`__eq__` で等しい別の物が `in` で見つからなかった
+        // CPython のオブジェクトは CPython の `==` で比べる（`a == b` と同じ答え・`pyobj in xs` / `xs.index(pyobj)` …）。
+        // ⚠ 以前は値の同一性（`values_eq`）に落ちたので、`__eq__` で等しい別のオブジェクトが `in` で見つからなかった
         //   （`a == b` は真なのに `a in [b]` は偽・known_bugs.md の #8）。
         // ⚠ 容器の中までは見ない（`[a] == [b]` は今も同一性・#17）。`values_eq` は辞書のキーの照合で、ハッシュ（同一性）と
         //   揃える必要がある（`hash_eq_identity.ps1`）。
@@ -549,7 +549,7 @@ impl Interpreter {
     /// - 値型 (`Int`, `Float`, `Str` など) は参照の概念がないため `values_eq` と同じ挙動にする。
     pub(crate) fn values_ref_eq(&self, a: &Value, b: &Value) -> Result<bool, String> {
         Ok(match (a, b) {
-            // 唯一の値（`Ellipsis`・タスク 6-11）は種類が同じなら同じ物（スレッドへ送った複製は別の `Rc` になる）。
+            // 唯一の値（`Ellipsis`・タスク 6-11）は種類が同じなら同じオブジェクト（スレッドへ送った複製は別の `Rc` になる）。
             (Value::Instance(a), Value::Instance(b)) => {
                 crate::interpreter::InstRef::ptr_eq(a, b) || {
                     let (ka, kb) = (a.borrow().class().builtin, b.borrow().class().builtin);
@@ -560,10 +560,10 @@ impl Interpreter {
             (Value::List(a), Value::List(b)) => crate::interpreter::ListRef::ptr_eq(a, b),
             (Value::Dict(a), Value::Dict(b)) => crate::interpreter::DictRef::ptr_eq(a, b),
             (Value::Set(a), Value::Set(b)) => crate::interpreter::SetRef::ptr_eq(a, b),
-            // 別の種類の値は同じ物ではない（`values_eq_expr` は set と frozenset を等しいとする・タスク 3-1）。
+            // 別の種類の値は同じオブジェクトではない（`values_eq_expr` は set と frozenset を等しいとする・タスク 3-1）。
             (Value::Set(_), Value::FrozenSet(_)) | (Value::FrozenSet(_), Value::Set(_)) => false,
-            // CPython の物は同じオブジェクトか（Python の `is`・`__eq__` は呼ばない・pandas_import_plan.md の D-4・5-1）。
-            // 片方だけ CPython の物なら別の物（境界で Arrow の値に変わる `int` / `str` などは Arrow の値どうしで比べる）。
+            // CPython のオブジェクトは同じオブジェクトか（Python の `is`・`__eq__` は呼ばない・pandas_import_plan.md の D-4・5-1）。
+            // 片方だけ CPython のオブジェクトなら別のオブジェクト（境界で Arrow の値に変わる `int` / `str` などは Arrow の値どうしで比べる）。
             (Value::PyObject(a), Value::PyObject(b)) => a.identity() == b.identity(),
             (Value::PyObject(_), _) | (_, Value::PyObject(_)) => false,
             _ => self.values_eq_expr(a, b)?,

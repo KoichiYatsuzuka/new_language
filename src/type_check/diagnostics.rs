@@ -12,15 +12,15 @@ use crate::token::Span;
 #[derive(Default)]
 pub(super) struct Diagnostics {
     errors: Vec<StaticTypeError>,
-    /// `errors` と同じ長さ。その誤りが**単相化した具体化の本体**で見つかったか（タスク 2-8 段階 2）。
+    /// `errors` と同じ長さ。そのエラーが**単相化した具体化の本体**で見つかったか（タスク 2-8 段階 2）。
     ///
     /// ⚠ 重複をまとめる対象はこちらが真のものだけ。テンプレートと関係の無い本物の重複
     /// （別々の箇所の同じ文面）まで消さないように。
     from_instance: Vec<bool>,
-    /// `errors` と同じ長さ。その誤りを報告したときに検査していた**文の位置**（diagnostic_position_plan.md の 2-3）。
+    /// `errors` と同じ長さ。そのエラーを報告したときに検査していた**文の位置**（diagnostic_position_plan.md の 2-3）。
     ///
-    /// 誤りの位置（`span`）は式の錨を指すので、「同じ文で同じ誤りを出したか」は誤りの位置では引けない。
-    /// `rollback` で誤りと一緒に捨てるので、ここに持つ。
+    /// エラーの位置（`span`）は式の錨を指すので、「同じ文で同じエラーを出したか」はエラーの位置では引けない。
+    /// `rollback` でエラーと一緒に捨てるので、ここに持つ。
     stmt_at: Vec<Option<Span>>,
     warnings: Vec<StaticTypeWarning>,
 }
@@ -33,7 +33,7 @@ impl Diagnostics {
         self.stmt_at.push(stmt_at);
     }
 
-    /// これまでに積んだ誤りと、それを報告したときの文の位置（読むだけ。重複を避ける判断は呼び出し側）。
+    /// これまでに積んだエラーと、それを報告したときの文の位置（読むだけ。重複を避ける判断は呼び出し側）。
     pub(super) fn errors_with_stmt(&self) -> impl Iterator<Item = (&StaticTypeError, Option<&Span>)> {
         self.errors.iter().zip(self.stmt_at.iter().map(Option::as_ref))
     }
@@ -61,7 +61,7 @@ impl Diagnostics {
         (self.errors, self.warnings)
     }
 
-    /// [`Diagnostics::into_parts`] と同じだが、誤りごとの「具体化の本体で見つかったか」も返す。
+    /// [`Diagnostics::into_parts`] と同じだが、エラーごとの「具体化の本体で見つかったか」も返す。
     pub(super) fn into_parts_tagged(
         self,
     ) -> (Vec<(StaticTypeError, bool)>, Vec<StaticTypeWarning>) {

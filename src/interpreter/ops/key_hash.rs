@@ -6,13 +6,13 @@
 // ## 衝突への備え（外から与えられる文字列のキー）
 //
 // 種（32 バイト・256 ビット）はプロセスごとに乱数（`RandomState` の SipHash から作る）で、ハッシュの値は外に見えない（辞書は挿入順で
-// 回り、`hash(x)` は別の固定の種の関数）。種を知らずに、同じ桶へ落ちるキーの並びを作るのは難しい。
+// 回り、`hash(x)` は別の固定の種の関数）。種を知らずに、同じ桶へ落ちるキーの配列を作るのは難しい。
 // ⚠ SipHash のような暗号の強さは無い。種を固定にしてはいけない（既知の種なら衝突するキーを作れる）。
 //
 // ## 値の同一性との対応
 //
-// `hash_int` / `hash_str` は、キー 1 つをそのまま渡す速い道と、[`Interpreter::hash_into`]（入れ子の値）の両方が使う入口。
-// **同じ値はどちらの道でも同じハッシュ**になるよう、`default_hash` / `hash_value` / `sub_hash` は先にここを見る
+// `hash_int` / `hash_str` は、キー 1 つをそのまま渡す高速パスと、[`Interpreter::hash_into`]（入れ子の値）の両方が使う入口。
+// **同じ値はどちらの経路でも同じハッシュ**になるよう、`default_hash` / `hash_value` / `sub_hash` は先にここを見る
 // （`Interpreter::simple_hash`）。
 
 use std::hash::{BuildHasher, Hasher};
@@ -68,7 +68,7 @@ pub(crate) fn hash_str(t: &str) -> u64 {
     fold(mix_bytes(s, s[2], t.as_bytes()), s[3])
 }
 
-/// バイトの並びを `acc` に混ぜる。長さも混ぜるので、末尾の 0 の数だけ違う並びも分かれる。
+/// バイトのレイアウトを `acc` に混ぜる。長さも混ぜるので、末尾の 0 の数だけ違う並びも分かれる。
 #[inline]
 fn mix_bytes(s: &[u64; 4], acc: u64, b: &[u8]) -> u64 {
     let n = b.len();
@@ -209,7 +209,7 @@ mod tests {
             spread(&(0..4096).map(|i| hash_str(&format!("{prefix}{i}"))).collect::<Vec<_>>());
             spread(&(0..4096).map(|i| hash_str(&format!("{i:04}{prefix}"))).collect::<Vec<_>>());
         }
-        // 長さだけ違う並び・入れ子の値
+        // 長さだけ違う配列・入れ子の値
         spread(&(0..256).map(|i| hash_str(&"\0".repeat(i))).collect::<Vec<_>>());
         let pairs = (0..64).flat_map(|a| (0..64).map(move |b| (a, b)));
         let of = |a: i64, b: i64| {

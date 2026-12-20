@@ -1,4 +1,4 @@
-// list_data の単体テスト（object_memory_plan.md 2-4 の ②）: 数の並びの読み書き・詰め直し・広げる道・種類を保つ操作。
+// list_data の単体テスト（object_memory_plan.md 2-4 の ②）: 数の配列の読み書き・詰め直し・広げる経路・種類を保つ操作。
 use super::*;
 
 fn floats(xs: &[f64]) -> ListData {
@@ -18,7 +18,7 @@ fn pack_makes_numeric_stores_only_when_every_element_fits() {
     let mut ints = ListData::from(vec![Value::Int(1), Value::Int(2)]);
     ints.pack(ListElemKind::I64);
     assert_eq!(ints.kind(), ListElemKind::I64);
-    // 入らない要素があれば Value の並びのまま（値は変わらない）
+    // 入らない要素があれば Value の配列のまま（値は変わらない）
     let mut mixed = ListData::from(vec![Value::Float(1.0), Value::Int(2)]);
     mixed.pack(ListElemKind::F64);
     assert_eq!(mixed.kind(), ListElemKind::Val);
@@ -50,7 +50,7 @@ fn writes_that_fit_keep_the_store_and_others_widen_it() {
     l.push(Value::Float(4.0));
     assert_eq!(l.kind(), ListElemKind::F64);
     assert_eq!(shown(&l), "[Float(5.0), Float(2.0), Float(4.0)]");
-    // 入らない値は並びを広げて書く（要素の値は変わらない）
+    // 入らない値は配列を広げて書く（要素の値は変わらない）
     l.push(Value::str("s"));
     assert_eq!(l.kind(), ListElemKind::Val);
     assert_eq!(shown(&l), "[Float(5.0), Float(2.0), Float(4.0), Str(\"s\")]");
@@ -100,8 +100,8 @@ impl ShowForTest for Value {
     }
 }
 
-/// 3-1 の ⅲ: 要素が全部インスタンスならポインタの並びに詰め、読み出し・書き込み・コピー・取り出しは同じインスタンスを返す。
-/// インスタンスでない値を書くと `Value` の並びに広がる（参照の数は詰める・広げるで変わらない）。
+/// 3-1 の ⅲ: 要素が全部インスタンスならポインタの配列に詰め、読み出し・書き込み・コピー・取り出しは同じインスタンスを返す。
+/// インスタンスでない値を書くと `Value` の配列に広がる（参照カウントは詰める・広げるで変わらない）。
 #[test]
 fn obj_store_holds_instances_by_address() {
     use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
@@ -113,14 +113,14 @@ fn obj_store_holds_instances_by_address() {
     l.pack(ListElemKind::Obj);
     assert_eq!(l.kind(), ListElemKind::Obj);
     assert!(!l.is_numeric(), "an address store holds instances (freezing must look inside)");
-    // 詰めても参照の数は同じ（`Value` から移す）
+    // 詰めても参照カウントは同じ（`Value` から移す）
     assert_eq!(a.strong_count(), 2);
     assert!(matches!(&*l.get(1).unwrap(), Value::Instance(r) if InstRef::ptr_eq(r, &b)));
-    // 見せるだけの読み出しは参照の数を変えない
+    // 見せるだけの読み出しは参照カウントを変えない
     assert_eq!(l.iter().count(), 2);
     l.with_slice(|xs| assert!(matches!(&xs[0], Value::Instance(r) if InstRef::ptr_eq(r, &a))));
     assert_eq!(a.strong_count(), 2);
-    // 写す・切り出す・選ぶはポインタの並びを保ち、参照を 1 つずつ足す
+    // 写す・切り出す・選ぶはポインタの配列を保ち、参照を 1 つずつ足す
     let c = l.clone();
     assert_eq!((c.kind(), a.strong_count()), (ListElemKind::Obj, 3));
     drop(c);
@@ -145,7 +145,7 @@ fn obj_store_holds_instances_by_address() {
     assert_eq!(mixed.kind(), ListElemKind::Val);
 }
 
-/// 数の並びのブロックの並び（object_memory_plan.md 3-3 の ⅰ）: 生成コードが読む位置（`list_block`）に、タグ・領域のポインタ・長さ・容量があり、
+/// 数の配列のブロックの配列（object_memory_plan.md 3-3 の ⅰ）: 生成コードが読む位置（`list_block`）に、タグ・領域のポインタ・長さ・容量があり、
 /// 容量の内で書いて長さを足せば、`ListData` から同じ値が読める。
 #[test]
 fn numeric_store_layout_matches_the_generated_code_offsets() {
@@ -179,7 +179,7 @@ fn numeric_store_layout_matches_the_generated_code_offsets() {
     assert_eq!(format!("{:?}", &*l.borrow()), "[Float(1.5), Float(2.25)]");
     let b: *mut u8 = unsafe { std::mem::transmute_copy::<ListRef, *mut u8>(&ints) };
     assert_eq!(unsafe { (b.add(list_block::TAG) as *const u64).read() }, LIST_TAG_I64);
-    // 伸ばす道（容量 0 から）と取り除く道は `Vec` の操作に戻して行う
+    // 伸ばす経路（容量 0 から）と取り除く経路は `Vec` の操作に戻して行う
     {
         let mut d = ints.borrow_mut();
         for k in 0..5 {
@@ -206,9 +206,9 @@ fn num_vec_round_trips_through_vec() {
     assert_eq!(&s[..], &[2, 9, 8, 7]);
 }
 
-/// ポインタの並びのブロックの並び（object_memory_plan.md 3-11 の ⅴ）: タグが `LIST_TAG_OBJ` で、タグの次の 8 バイト（`list_block::OBJ_BUF`）が頭 `ObjBuf` の
-/// ポインタ。頭の決まった位置に共有の数・領域のポインタ・長さ・容量があり、領域はブロックのポインタの並び。`for` の入口が共有すると共有の数が増え、
-/// 書く側は並びを写す（共有した並びは変わらない）。
+/// ポインタの配列のブロックの配列（object_memory_plan.md 3-11 の ⅴ）: タグが `LIST_TAG_OBJ` で、タグの次の 8 バイト（`list_block::OBJ_BUF`）が頭 `ObjBuf` の
+/// ポインタ。頭の決まった位置に共有の数・領域のポインタ・長さ・容量があり、領域はブロックのポインタの配列。`for` の入口が共有すると共有の数が増え、
+/// 書く側は配列を写す（共有した配列は変わらない）。
 #[test]
 fn obj_store_layout_matches_the_generated_code_offsets() {
     use crate::interpreter::value::{list_block, ClassPtr, ClassValue, InstanceData, ListRef};
@@ -226,7 +226,7 @@ fn obj_store_layout_matches_the_generated_code_offsets() {
     assert_eq!((rd(buf, OBJ_BUF_SHARES_OFFSET), rd(buf, OBJ_BUF_LEN_OFFSET), rd(buf, OBJ_BUF_CAP_OFFSET)), (1, 2, 4));
     let data = rd(buf, OBJ_BUF_PTR_OFFSET) as *const *mut u64;
     assert_eq!(unsafe { (data.read(), data.add(1).read()) }, (a.block_ptr(), b.block_ptr()));
-    // 共有している間に書くと、書く側が並びを写す（共有した並びの長さは 2 のまま・頭のポインタが変わる）
+    // 共有している間に書くと、書く側が配列を写す（共有した配列の長さは 2 のまま・頭のポインタが変わる）
     let snap = l.borrow().obj_run().expect("an Obj store");
     assert_eq!(rd(buf, OBJ_BUF_SHARES_OFFSET), 2);
     l.borrow_mut().pop();

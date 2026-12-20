@@ -1,7 +1,7 @@
 # builtin_method_table.ar — 組み込みの値のメソッドの戻り値の型は、拡張と同じ表から引く（open_bugs.md の #66）
 #
 # 対になる禁止の形: builtin_method_table_error.ar
-# 表は src/type_check/builtin_method_sigs.rs。型変数（list の T・dict の K / V・Result の T / E）は受け手の型の引数に置き換わる。
+# 表は src/type_check/builtin_method_sigs.rs。型変数（list の T・dict の K / V・Result の T / E）はレシーバの型の引数に置き換わる。
 from ...lib.check import check_eq
 
 fn parse(let s: str) -> Result[int, str]:

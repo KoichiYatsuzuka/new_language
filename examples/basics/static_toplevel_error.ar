@@ -1,4 +1,4 @@
-# static_toplevel_error.ar — `static mut` は関数・クラスの本体の中だけ（モジュールの最上位では静的な誤り）
+# static_toplevel_error.ar — `static mut` は関数・クラスの本体の中だけ（モジュールの最上位では静的なエラー）
 #
 # `static mut` は、関数を何回呼んでも共有される変数（variable.ar の「static mut」）。最上位の変数はもともと
 # 1 つしかないので、最上位では `mut` と書く。

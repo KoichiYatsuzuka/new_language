@@ -1,9 +1,9 @@
 # comprehension_types.ar — 内包表記の型と、`Any` の要素の比較（known_bugs.md の #15）
 #
 # - 内包表記の型は要素の式の型から決まる（`[v * 2 for v in xs]` は `list[int]`）。ジェネレータを回しても同じ。
-#   ⚠ 以前はいつも `list[Any]` で、`let ys: list[int] = [v for v in xs]` が静的な誤りだった。
+#   ⚠ 以前はいつも `list[Any]` で、`let ys: list[int] = [v for v in xs]` が静的なエラーだった。
 # - `list[Any]` と `list[int]` は等しくなりうる（`Any` の要素は何とでも等しくなりうる）。⚠ 以前は「決して真にならない」の
-#   静的な誤りだった。`list[int]` と `list[float]` は今も誤り（容器の等値は要素の型まで見るので `[2] == [2.0]` は偽）。
+#   静的なエラーだった。`list[int]` と `list[float]` は今もエラー（容器の等値は要素の型まで見るので `[2] == [2.0]` は偽）。
 #
 # 期待される出力:
 #   [2, 4] [3, 4, 6, 8]

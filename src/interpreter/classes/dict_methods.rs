@@ -3,9 +3,9 @@
 // `eval_method_call_full` の `Value::Dict` アームを切り出し、CPython の dict のメソッドを足した
 // （python_builtins_plan.md のタスク 3-6）。`set_methods.rs` と同じ「レシーバ 1 種類 = 1 ファイル」の形。
 // キーを引く・入れるのは `dict_get` / `dict_index` / `dict_store_checked`（`__hash__` / `__eq__` を尊重し、型つきの
-// 辞書は `d[k] = v` と同じ規則で型を確かめる）。誤りの文言は CPython 3.12 と同じ。
+// 辞書は `d[k] = v` と同じ規則で型を確かめる）。エラーの文言は CPython 3.12 と同じ。
 //
-// ⚠ 受け手を書き換えるメソッド（`pop` / `popitem` / `setdefault` / `update` / `clear`）は、型検査の
+// ⚠ レシーバを書き換えるメソッド（`pop` / `popitem` / `setdefault` / `update` / `clear`）は、型検査の
 //   `MUTATING_COLLECTION_METHODS` にも載せること（`let` の辞書を書き換えさせない）。
 
 use crate::interpreter::{GeneratorState, Interpreter, Value};

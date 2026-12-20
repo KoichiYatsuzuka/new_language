@@ -4,7 +4,7 @@
 # （`__copy__` があればそれ）で複製し、`let` の名前は共有する。
 # ⚠ 以前のコンパイル済みコードは、モジュール内の呼び出しでもインタープリタからの呼び出しでも、引数が `let` でも
 #   毎回 `deep_copy_value` で複製していた（`__copy__` を呼ばないのでコピーの値が VM と違い、余計に遅い）。
-# `__copy__` は tag に 100 を足すので、どの道で複製したか（しなかったか）が値に出る。
+# `__copy__` は tag に 100 を足すので、どの経路で複製したか（しなかったか）が値に出る。
 #
 # Compile with:
 #   cargo run --release -- --compile examples/interop/test_modules/native_let_param_copy_module.ar

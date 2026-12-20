@@ -1,22 +1,22 @@
 // value/coll_ref.rs — `list` / `dict` / `set` を指す型 `ListRef` / `DictRef` / `SetRef`（object_memory_plan.md 1-2・2-4 の ② ⅳ・
 // 2-10・D-5）。
 //
-// `Value::List` / `Value::Dict` が持つ「中身への参照」を型に包み、参照の数・借用・同一性・生成の操作をすべてこの型の
+// `Value::List` / `Value::Dict` が持つ「中身への参照」を型に包み、参照カウント・借用・同一性・生成の操作をすべてこの型の
 // メソッドに集める（インスタンスの `InstRef`〔`inst_ref.rs`〕と同じ形）。
 //
 // 中身は 1 回の確保のブロックに置く（D-5・2-4 の ② ⅳ）:
 //
 // ```text
-// バイト 0〜7   管理用の 8 バイト（D-1: 参照の数・借用のフラグ・`inst_ref::mgmt` と同じ bit）
+// バイト 0〜7   管理用の 8 バイト（D-1: 参照カウント・借用のフラグ・`inst_ref::mgmt` と同じ bit）
 // バイト 8〜15   組み込みの型記述子のポインタ（D-13・`ClassPtr::builtin("list")` / `("dict")`）
 // バイト 16〜 中身（`ListData` / `DictData`）
 // ```
 //
 // ⚠ 以前（〜2-4 の ② ⅲ）は `Rc<RefCell<..>>` で、ブロックの頭が `Rc` の 16 バイト（強い参照・弱い参照）と `RefCell` の借用の 8 バイトだった。
 //   弱い参照は無くした（D-3）。空の `list` 1 つの確保が 64 → 48 バイト。
-// ⚠ 参照の数・借用の増減は原子的でない命令（`Rc` / `RefCell` と同じ・共有中の bit は 2-7）。⇒ `Send` / `Sync` でない。
+// ⚠ 参照カウント・借用の増減は原子的でない命令（`Rc` / `RefCell` と同じ・共有中の bit は 2-7）。⇒ `Send` / `Sync` でない。
 // ⚠ バイト 0〜7 は**この型だけが読み書きする**（中身への参照はバイト 16 から先だけを覆う）。
-// ⚠ 中身の並び（バイト 16 から先）: `list` の数の並び（`list[float]` / `list[int]`）は、種類のタグ・領域のポインタ・長さ・容量の位置を決めてあり
+// ⚠ 中身のレイアウト（バイト 16 から先）: `list` の数の配列（`list[float]` / `list[int]`）は、種類のタグ・領域のポインタ・長さ・容量の位置を決めてあり
 //   （[`list_block`]・3-3 の ⅰ）、生成コードが容量の内の追加をコールバックなしで行う。ほかの中身はまだ Rust の型の並び。
 
 use std::marker::PhantomData;
@@ -27,7 +27,7 @@ use super::class_ptr::ClassPtr;
 use super::inst_ref::mgmt;
 use super::{DictData, ListData};
 
-/// ブロックの並び（D-5）。⚠ この型への参照は作らない（バイト 0〜7 を覆う参照が借用のフラグの書き換えと重なる）。ポインタからスロットのポインタを求めて使う。
+/// ブロックの配列（D-5）。⚠ この型への参照は作らない（バイト 0〜7 を覆う参照が借用のフラグの書き換えと重なる）。ポインタからスロットのポインタを求めて使う。
 #[repr(C)]
 struct CollBlock<T> {
     /// バイト 0〜7: 管理用の 8 バイト（D-1）
@@ -41,8 +41,8 @@ struct CollBlock<T> {
 /// `list` のブロックの中で生成コードが読み書きする位置（バイト・ブロックの先頭から・object_memory_plan.md 3-3 の ⅰ）。
 ///
 /// - [`list_block::WORD`]: 管理用の 8 バイト（D-1）。[`list_block::BUSY_MIN`] 以上なら、借りている者がいるか共有中（書かない）
-/// - [`list_block::TAG`]: 並びの種類のタグ（`LIST_TAG_F64` / `LIST_TAG_I64` なら数の並び）
-/// - [`list_block::PTR`] / [`list_block::LEN`] / [`list_block::CAP`]: 数の並びの領域のポインタ・要素の数・容量
+/// - [`list_block::TAG`]: 配列の種類のタグ（`LIST_TAG_F64` / `LIST_TAG_I64` なら数の配列）
+/// - [`list_block::PTR`] / [`list_block::LEN`] / [`list_block::CAP`]: 数の配列の領域のポインタ・要素の数・容量
 ///
 /// 例（生成コード）: タグが `LIST_TAG_F64`・管理用の 8 バイトが `BUSY_MIN` 未満・`LEN < CAP` なら、`PTR` の `LEN` 番目へ書いて `LEN` を 1 つ足す。
 pub(crate) mod list_block {
@@ -60,15 +60,15 @@ pub(crate) mod list_block {
     /// ブロックの大きさ（バイト・`Box` が取る大きさ。生成コードが exe の確保の関数で同じ大きさを取る・3-23 の ⅴ）
     pub const SIZE: usize = std::mem::size_of::<CollBlock<ListData>>();
     const _: () = assert!(std::mem::align_of::<CollBlock<ListData>>() == 8);
-    /// 並びの種類のタグの位置
+    /// 配列の種類のタグの位置
     pub const TAG: usize = DATA + LIST_TAG_OFFSET;
-    /// 数の並びの領域のポインタの位置
+    /// 数の配列の領域のポインタの位置
     pub const PTR: usize = DATA + LIST_NUMS_OFFSET + NUM_VEC_PTR_OFFSET;
-    /// 数の並びの要素の数の位置
+    /// 数の配列の要素の数の位置
     pub const LEN: usize = DATA + LIST_NUMS_OFFSET + NUM_VEC_LEN_OFFSET;
-    /// 数の並びの容量の位置
+    /// 数の配列の容量の位置
     pub const CAP: usize = DATA + LIST_NUMS_OFFSET + NUM_VEC_CAP_OFFSET;
-    /// ポインタの並び（タグが `LIST_TAG_OBJ`）の頭（`ObjBuf`）のポインタの位置（3-11 の ⅴ）。`repr(u64)` の enum の変種のスロットは、どの変種もタグの次の 8 バイト
+    /// ポインタの配列（タグが `LIST_TAG_OBJ`）の頭（`ObjBuf`）のポインタの位置（3-11 の ⅴ）。`repr(u64)` の enum の変種のスロットは、どの変種もタグの次の 8 バイト
     pub const OBJ_BUF: usize = DATA + LIST_NUMS_OFFSET;
     /// 管理用の 8 バイトがこれ以上なら書けない（読む借用の数・書く借用のフラグ・共有中のフラグのどれかが立っている）
     pub const BUSY_MIN: u64 = mgmt::READ1;
@@ -92,13 +92,13 @@ pub(crate) mod dict_block {
     const DATA: usize = std::mem::offset_of!(CollBlock<DictData>, data);
     /// 管理用の 8 バイトの位置
     pub const WORD: usize = std::mem::offset_of!(CollBlock<DictData>, word);
-    /// エントリの並びの領域のポインタ・数の位置
+    /// エントリの配列の領域のポインタ・数の位置
     pub const ENTRIES_PTR: usize = DATA + DICT_TABLE_OFFSET + DICT_ENTRIES_OFFSET + NUM_VEC_PTR_OFFSET;
     pub const ENTRIES_LEN: usize = DATA + DICT_TABLE_OFFSET + DICT_ENTRIES_OFFSET + NUM_VEC_LEN_OFFSET;
-    /// 索引（`u32` の並び）の領域のポインタ・大きさの位置（大きさ 0 なら索引なし）
+    /// 索引（`u32` の配列）の領域のポインタ・大きさの位置（大きさ 0 なら索引なし）
     pub const INDEX_PTR: usize = DATA + DICT_TABLE_OFFSET + DICT_INDEX_OFFSET + NUM_VEC_PTR_OFFSET;
     pub const INDEX_LEN: usize = DATA + DICT_TABLE_OFFSET + DICT_INDEX_OFFSET + NUM_VEC_LEN_OFFSET;
-    /// 値の並び（`ListData`）の種類のタグ・数の並びの領域のポインタの位置
+    /// 値の配列（`ListData`）の種類のタグ・数の配列の領域のポインタの位置
     pub const VALS_TAG: usize = DATA + DICT_VALS_OFFSET + LIST_TAG_OFFSET;
     pub const VALS_PTR: usize = DATA + DICT_VALS_OFFSET + LIST_NUMS_OFFSET + NUM_VEC_PTR_OFFSET;
     /// 管理用の 8 バイトがこれ以上なら読まない（借用の数・書く借用のフラグ・共有中のフラグのどれかが立っている）
@@ -191,10 +191,10 @@ impl std::fmt::Display for CollBorrowError {
 /// - `block`（`NonNull<CollBlock<T>>`・private）: ブロック（バイト 0〜7 が管理用の 8 バイト）のポインタ
 ///
 /// 関数:
-/// - `new` / [`Self::from_data`]: 参照の数 1 の参照を作る
+/// - `new` / [`Self::from_data`]: 参照カウント 1 の参照を作る
 /// - `borrow` / `borrow_mut` / `try_borrow` / `try_borrow_mut` / `try_borrow_unguarded`: 中身を読む・書くために借りる
 /// - `replace` / `data_ptr`: 中身を置き換える・中身のポインタ
-/// - `ptr_eq` / `addr`: 同一性　`strong_count`: 参照の数　`increment_strong_count`: 参照を作らずに数だけ足す
+/// - `ptr_eq` / `addr`: 同一性　`strong_count`: 参照カウント　`increment_strong_count`: 参照を作らずに数だけ足す
 /// - `clone`（`Clone`）: 参照を 1 つ増やす（中身は写さない）
 ///
 /// 例:
@@ -208,7 +208,7 @@ pub struct SharedColl<T: CollKind> {
     _not_send: PhantomData<*mut T>,
 }
 
-/// Arrow の `list` の中身（要素の並び・[`ListData`]）への参照（共有・可変）。`Value::List` の中身。
+/// Arrow の `list` の中身（要素の配列・[`ListData`]）への参照（共有・可変）。`Value::List` の中身。
 pub type ListRef = SharedColl<ListData>;
 
 /// Arrow の `dict` の中身（[`DictData`]）への参照（共有・可変）。`Value::Dict` の中身。
@@ -219,7 +219,7 @@ pub type DictRef = SharedColl<DictData>;
 pub type SetRef = SharedColl<super::SetData>;
 
 impl SetRef {
-    /// 中身 `data` から、参照の数 1 の参照を作る。
+    /// 中身 `data` から、参照カウント 1 の参照を作る。
     #[inline]
     pub fn new(data: super::SetData) -> SetRef {
         Self::from_data(data)
@@ -227,7 +227,7 @@ impl SetRef {
 }
 
 impl ListRef {
-    /// 要素の `Vec<Value>`（どの値も入る並び）から、参照の数 1 の参照を作る。
+    /// 要素の `Vec<Value>`（どの値も入る並び）から、参照カウント 1 の参照を作る。
     #[inline]
     pub fn new(items: Vec<super::Value>) -> ListRef {
         Self::from_data(ListData::from(items))
@@ -235,7 +235,7 @@ impl ListRef {
 }
 
 impl DictRef {
-    /// 中身 `data` から、参照の数 1 の参照を作る。
+    /// 中身 `data` から、参照カウント 1 の参照を作る。
     #[inline]
     pub fn new(data: DictData) -> DictRef {
         Self::from_data(data)
@@ -245,7 +245,7 @@ impl DictRef {
 // ⚠ 型によっては使わないメソッドがある（`list` と `dict` で同じ組をそろえておく）。
 #[allow(dead_code)]
 impl<T: CollKind> SharedColl<T> {
-    /// 作った中身 `data` から、参照の数 1 の参照を作る（ブロックを 1 回で確保する）。
+    /// 作った中身 `data` から、参照カウント 1 の参照を作る（ブロックを 1 回で確保する）。
     #[inline]
     pub fn from_data(data: T) -> Self {
         let block = Box::new(CollBlock { word: 1, desc: T::desc().addr(), data });
@@ -286,10 +286,10 @@ impl<T: CollKind> SharedColl<T> {
         self.word() & mgmt::SHARED != 0
     }
 
-    /// 最後の参照を捨てるときの、中身を捨てて確保を返す道。⚠ 呼ぶ所に展開させない（`InstRef::free` と同じ理由）。
+    /// 最後の参照を捨てるときの、中身を捨てて確保を返す経路。⚠ 呼ぶ所に展開させない（`InstRef::free` と同じ理由）。
     ///
     /// # Safety
-    /// `self` が最後の参照であること（参照の数 1）。
+    /// `self` が最後の参照であること（参照カウント 1）。
     #[cold]
     #[inline(never)]
     unsafe fn free(&mut self) {
@@ -383,7 +383,7 @@ impl<T: CollKind> SharedColl<T> {
         self.data_nn().as_ptr()
     }
 
-    /// 参照の数を 1 足す。参照は作らない（呼ぶ側が値をビット単位で写して作る）。数があふれたら止める（`Rc` と同じ）。
+    /// 参照カウントを 1 足す。参照は作らない（呼ぶ側が値をビット単位で写して作る）。数があふれたら止める（`Rc` と同じ）。
     ///
     /// # Safety
     /// 足した 1 つ分の参照を、`std::ptr::read` などで 1 つ作って持つこと（作らなければリーク、2 つ作れば解放済みの
@@ -405,13 +405,13 @@ impl<T: CollKind> SharedColl<T> {
         self.block.as_ptr() as usize
     }
 
-    /// 参照の数。
+    /// 参照カウント。
     #[inline]
     pub fn strong_count(&self) -> usize {
         (self.word() & mgmt::COUNT) as usize
     }
 
-    /// ポインタ `addr`（[`Self::addr`] が返した値）のブロックへの参照を 1 つ作る（参照の数を 1 足す）。
+    /// ポインタ `addr`（[`Self::addr`] が返した値）のブロックへの参照を 1 つ作る（参照カウントを 1 足す）。
     ///
     /// # Safety
     /// `addr` は型 `T` のブロックで、確保を返していないこと（生きているか、捨てずに残したブロック・`CollKind::may_drop_here`）。
@@ -432,7 +432,7 @@ impl<T: CollKind> SharedColl<T> {
         self.word_ptr()
     }
 
-    /// ブロックの先頭へのポインタ `p` の参照の数を 1 足す（`owned_addr::retain`）。
+    /// ブロックの先頭へのポインタ `p` の参照カウントを 1 足す（`owned_addr::retain`）。
     ///
     /// # Safety
     /// `p` は生きている型 `T` のブロックの [`Self::block_ptr`]。
@@ -457,7 +457,7 @@ impl<T: CollKind> SharedColl<T> {
         p
     }
 
-    /// ブロックの先頭へのポインタ `p` のブロックを指す参照を 1 つ作る（参照の数を 1 足す・`owned_addr::to_value`）。
+    /// ブロックの先頭へのポインタ `p` のブロックを指す参照を 1 つ作る（参照カウントを 1 足す・`owned_addr::to_value`）。
     ///
     /// # Safety
     /// `p` は生きている型 `T` のブロックの [`Self::block_ptr`]。
@@ -489,7 +489,7 @@ impl<T: CollKind> Drop for SharedColl<T> {
     #[inline]
     fn drop(&mut self) {
         // 最後の参照ならバイト 0〜7 はちょうど 1（借用の守りは参照を借りて生きるので、最後の参照を捨てるときに借用のフラグは立っていない）。
-        // ⚠ 参照の数の bit だけを取り出して比べない: `Value` を捨てる所すべてに展開される命令を 1 つでも減らす（2-4 の ② ⅳ で、
+        // ⚠ 参照カウントの bit だけを取り出して比べない: `Value` を捨てる所すべてに展開される命令を 1 つでも減らす（2-4 の ② ⅳ で、
         //   この形にする前は VM の k3 で `Value` を捨てる時間が `Rc` の頃の倍近くになった）
         self.release();
     }

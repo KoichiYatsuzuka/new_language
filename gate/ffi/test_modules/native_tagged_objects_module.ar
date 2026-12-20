@@ -19,7 +19,7 @@ class Holder:
     mut any: Any
     mut either: Union[Node, str, None]
 
-# ポインタで受け取る `mut` 仮引数のスロットへ周ごとに書く（前の値はインスタンス・文字列・None）
+# ポインタで受け取る `mut` 仮引数のスロットへ反復ごとに書く（前の値はインスタンス・文字列・None）
 fn churn(mut h: Holder, let n: int) -> int:
     mut total = 0
     for i in range(n):
@@ -61,7 +61,7 @@ fn chain(let n: int) -> list[int]:
         out.append(len(l))
     return out
 
-# list の要素を写したローカル（注釈で決めた受け手）と、メソッドの `self`
+# list の要素を写したローカル（注釈で決めたレシーバ）と、メソッドの `self`
 fn mark_all(mut xs: list[Node]) -> list[str]:
     mut labels: list[str] = []
     for i in range(len(xs)):

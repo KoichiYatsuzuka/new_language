@@ -88,7 +88,7 @@ impl Interpreter {
     /// `__neg__`（`-`）/ `__invert__`（`~`）が定義されていれば呼び出し、なければ `apply_unary` へフォールバック。
     /// `not` 演算子は `__bool__` を持つインスタンスに対応するため `eval_truthy` 経由で処理する。
     pub(crate) fn apply_unary_dyn(&mut self, op: &UnaryOp, val: Value) -> Result<Value, String> {
-        // CPython の物は 3 つとも CPython の演算（`-df` / `~mask` / `not arr`・2-2）。
+        // CPython のオブジェクトは 3 つとも CPython の演算（`-df` / `~mask` / `not arr`・2-2）。
         if let Value::PyObject(ref h) = val {
             return crate::interpreter::py_interop::py_unary(h, op);
         }
@@ -128,8 +128,8 @@ impl Interpreter {
             }
         }
         // `x in c`（`c` がインスタンス）: CPython と同じく `__contains__(x)` の真偽、無ければ `__iter__` で回して `==` で
-        // 探す（open_bugs.md の #45）。⚠ 以前は組み込みの容器の腕しか無く、`TypeError: argument of type 'object' is not
-        // iterable` だった。どちらも無いクラスは下の `apply_binop` の同じ誤り。
+        // 探す（open_bugs.md の #45）。⚠ 以前は組み込みの容器のアームしか無く、`TypeError: argument of type 'object' is not
+        // iterable` だった。どちらも無いクラスは下の `apply_binop` の同じエラー。
         if let (BinOp::In | BinOp::NotIn, Value::Instance(inst)) = (op, &rv) {
             let (has_contains, has_iter) = {
                 let i = inst.borrow();
@@ -156,7 +156,7 @@ impl Interpreter {
             return Ok(r);
         }
         // `str % 値` の `%s` / `%r` は CPython と同じく `str()` / `repr()`（`__str__` / `__repr__` を呼ぶ・コンテナの中も・
-        // known_bugs.md の #4）。⚠ `apply_binop` の同じ腕は呼べない経路用（既定の表示）。
+        // known_bugs.md の #4）。⚠ `apply_binop` の同じアームは呼べない経路用（既定の表示）。
         if let (BinOp::Mod, Value::Str(fmt)) = (op, &lv) {
             let fmt = fmt.clone();
             let args = Self::percent_args(&rv);
@@ -210,7 +210,7 @@ impl Interpreter {
         self.apply_binop(op, lv, rv)
     }
 
-    /// `str % 値` の値の並び（組なら要素、ほかは値 1 つ）。
+    /// `str % 値` の値の配列（組なら要素、ほかは値 1 つ）。
     fn percent_args(rv: &Value) -> Vec<Value> {
         match rv {
             Value::Tuple(t) => t.all_values().to_vec(),
@@ -219,7 +219,7 @@ impl Interpreter {
     }
 
     /// `%` の右辺が写像か（CPython の `PyMapping_Check`: `__getitem__` を持つ。tuple と str は除く）。写像なら余った引数を
-    /// 誤りにしない（CPython の `"x" % [1]` は `'x'`・`percent_format` の `mapping`）。
+    /// エラーにしない（CPython の `"x" % [1]` は `'x'`・`percent_format` の `mapping`）。
     fn percent_rhs_is_mapping(rv: &Value) -> bool {
         match rv {
             Value::List(_) | Value::FrozenList { .. } | Value::Dict(_) | Value::Bytes(_) => true,
@@ -275,7 +275,7 @@ impl Interpreter {
         let l_has = can(&lcls, fwd);
         let r_has = !same && can(&rcls, refl);
         if !l_has && !r_has {
-            // 等値は Arrow の従来の規則（`__eq__` が無ければ中身で比べる）。ほかは CPython と同じ文言の誤り。
+            // 等値は Arrow の従来の規則（`__eq__` が無ければ中身で比べる）。ほかは CPython と同じ文言のエラー。
             return match op {
                 BinOp::Eq | BinOp::NotEq => Ok(None),
                 _ => self.binop_declined(op, lv, rv).map(Some),
@@ -385,7 +385,7 @@ impl Interpreter {
         }))
     }
 
-    /// `in` / `not in` の右辺から**要素の並び**を取り出す。
+    /// `in` / `not in` の右辺から**要素の配列**を取り出す。
     /// 要素を列挙できない容れ物（`str` / `dict` / 非コンテナ）は `None`。
     pub(crate) fn membership_items(&self, container: &Value) -> Option<Vec<Value>> {
         match container {
@@ -403,7 +403,7 @@ impl Interpreter {
 
     /// `__bool__` を持つ `Value::Instance` に対してそのメソッドを呼び出し真偽値を返す。
     /// 定義されていなければ `is_truthy` へフォールバック。
-    /// CPython の物は CPython に尋ねる（`__bool__` / `__len__`・投げた例外は Python の例外・pandas_import_plan.md 2-2）。
+    /// CPython のオブジェクトは CPython に尋ねる（`__bool__` / `__len__`・投げた例外は Python の例外・pandas_import_plan.md 2-2）。
     pub(crate) fn eval_truthy(&mut self, val: &Value) -> Result<bool, String> {
         if let Value::PyObject(h) = val {
             return crate::interpreter::py_interop::py_truthy(h);
@@ -475,7 +475,7 @@ impl Interpreter {
     ///
     /// 戻り値: `Ok(Value)` — 演算結果。`Err(message)` — 型エラーまたはゼロ除算エラー
     pub(crate) fn apply_binop(&self, op: &BinOp, lv: Value, rv: Value) -> Result<Value, String> {
-        // `===`（Python の `is`）は CPython の物でも同一性で、`__eq__` を呼ばない（D-4・5-1）。⚠ Python へ写す前に
+        // `===`（Python の `is`）は CPython のオブジェクトでも同一性で、`__eq__` を呼ばない（D-4・5-1）。⚠ Python へ写す前に
         // 決める（片方が写せない Arrow のインスタンスでも偽）。
         if matches!(op, BinOp::RefEq) && (matches!(lv, Value::PyObject(_)) || matches!(rv, Value::PyObject(_))) {
             return Ok(Value::Bool(self.values_ref_eq(&lv, &rv)?));
@@ -664,7 +664,7 @@ impl Interpreter {
             //    `xs` を共有している別名にまで波及する。
             // ⚠ 要素は `clone`（`Rc` の共有）で運ぶ。`str` の連結と同じで、
             //    連結そのものは要素を複製しない。
-            // ⚠ 結果の並びの種類は左辺と同じ（同じ静的な型どうしの連結・D-16）
+            // ⚠ 結果の配列の種類は左辺と同じ（同じ静的な型どうしの連結・D-16）
             (BinOp::Add, Value::List(a), Value::List(b)) => {
                 let mut out = a.borrow().clone();
                 out.extend(b.borrow().iter_values());
@@ -680,7 +680,7 @@ impl Interpreter {
             | (BinOp::Mul, Value::Int(n), Value::List(l)) => {
                 let src = l.borrow();
                 let times = (*n).max(0) as usize;
-                // ⚠ 結果の並びの種類は元と同じ（D-16）
+                // ⚠ 結果の配列の種類は元と同じ（D-16）
                 let mut out = src.empty_like(src.len() * times);
                 for _ in 0..times {
                     out.extend(src.iter_values());
@@ -772,7 +772,7 @@ impl Interpreter {
             // 比較演算
             // ⚠ `==` / `!=` は**数値の昇格ラティスを先に通す**（B2-b）。`values_eq` 自体は
             //    型厳密なので、ここで昇格しないと `1 == 1.0` が False になる。
-            //    昇格は算術・大小比較が既に `(Int, Float)` の腕で行っているのと同じ規則で、
+            //    昇格は算術・大小比較が既に `(Int, Float)` のアームで行っているのと同じ規則で、
             //    「式としての演算子はキャストする／値の等値は厳密」という二層に分けてある。
             (BinOp::Eq, _, _) => Ok(Value::Bool(self.values_eq_expr(&lv, &rv)?)),
             (BinOp::RefEq, _, _) => Ok(Value::Bool(self.values_ref_eq(&lv, &rv)?)),

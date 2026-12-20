@@ -235,9 +235,9 @@ impl Interpreter {
             Value::Tuple(t) => !t.is_empty(),
             Value::Set(s) => !s.borrow().is_empty(),
             Value::FrozenSet(s) => !s.is_empty(),
-            // ⚠ CPython の物の真偽は CPython に尋ねる（`__bool__` / `__len__`・投げうる）ので `eval_truthy` が先に
-            //   受け持つ（2-2）。ここは誤りを返せないので、届いたら真（`__bool__` の無い物と同じ）。届く呼び手は無い
-            //   （`apply_unary` は `apply_unary_dyn` からだけ呼ばれ、そちらが CPython の物を先に受ける）。
+            // ⚠ CPython のオブジェクトの真偽は CPython に尋ねる（`__bool__` / `__len__`・投げうる）ので `eval_truthy` が先に
+            //   受け持つ（2-2）。ここはエラーを返せないので、届いたら真（`__bool__` の無いオブジェクトと同じ）。届く呼び手は無い
+            //   （`apply_unary` は `apply_unary_dyn` からだけ呼ばれ、そちらが CPython のオブジェクトを先に受ける）。
             Value::PyObject(_) => true,
             // 関数・クラス・インスタンス・ジェネレータ・名前空間等は常に真
             Value::Function(_)
@@ -255,7 +255,7 @@ impl Interpreter {
             | Value::Namespace(_)
             | Value::FileObject(_)
             | Value::NativeFunction(_)
-            // ⚠ NULL の `Ptr` は無い（NULL は `None`・D-8）ので常に真。解放済みでも真（使えば誤り）
+            // ⚠ NULL の `Ptr` は無い（NULL は `None`・D-8）ので常に真。解放済みでも真（使えばエラー）
             | Value::Ptr(_)
             | Value::Slice(_)
             | Value::AsyncManager(_)
@@ -346,7 +346,7 @@ impl Interpreter {
     }
 
     /// 組み込みの値の種類（protocol の型テストが組み込みの表 `builtin_members` を引く・pandas_import_plan.md の 6-6）。
-    /// 組み込みの値でない物（インスタンス・関数・CPython の物など）は `None`。
+    /// 組み込みの値でないオブジェクト（インスタンス・関数・CPython のオブジェクトなど）は `None`。
     ///
     /// ⚠ `match` は網羅（`_` を書かない）。値の種類を足したら、ここで組み込みの値かを決めること（静的な側は
     ///   `builtin_members::shape_of`）。
@@ -423,7 +423,7 @@ impl Interpreter {
                         .iter()
                         .all(|m| inst.class().field_index.contains_key(m.as_str()) || inst.class().methods.contains_key(m))
                 }
-                // CPython の物は CPython 3.12 の `isinstance(x, Protocol)` と同じく、属性を静的に引く（6-6）
+                // CPython のオブジェクトは CPython 3.12 の `isinstance(x, Protocol)` と同じく、属性を静的に引く（6-6）
                 Value::PyObject(h) => {
                     required.iter().all(|m| crate::interpreter::py_interop::py_has_static_attr(h, m))
                 }
@@ -494,7 +494,7 @@ impl Interpreter {
         }
     }
 
-    /// インスタンスのクラスが `type_name` か（`value_is_type` のインスタンスの腕・組み込みの型でも protocol でもない名前）。
+    /// インスタンスのクラスが `type_name` か（`value_is_type` のインスタンスのアーム・組み込みの型でも protocol でもない名前）。
     fn instance_class_is(&self, inst_rc: &crate::interpreter::InstRef, type_name: &str) -> TypeAnswer {
         use TypeAnswer::{Bound, Fixed};
         let inst = inst_rc.borrow();
@@ -504,7 +504,7 @@ impl Interpreter {
         if inst.class().is_a(type_name) || inst.class().instance_name.as_deref() == Some(type_name) {
             // ⚠ 自分の名前で一致したときは、その名前を今の場所で引いたクラスと同じクラスか見る（known_bugs.md #30・
             //   `ar_method_guard` と同じ照合）。実行時のクラスの名前はモジュールで修飾しないので、名前だけだと
-            //   モジュールの `V` と本体の同じ名前の `V` が区別できず、`x is V` / `mustbe V` / `is V:` の腕 /
+            //   モジュールの `V` と本体の同じ名前の `V` が区別できず、`x is V` / `mustbe V` / `is V:` のアーム /
             //   `except V` が別のクラスを通していた。基底（`is LookupError`）・`Exception` での一致は名前のまま。
             let own = inst.class().name == type_name || inst.class().instance_name.as_deref() == Some(type_name);
             if !own || self.defined_here(&inst.class()) {
@@ -681,7 +681,7 @@ impl Interpreter {
             Value::Instance(i) => i.borrow().class().name.clone(),
             Value::CsObject(o) => o.class_name.clone(),
             Value::Slice(_) => "slice".to_string(),
-            // Python のオブジェクトはそのクラスの名前（`mustbe` の誤りに出す・7-27）
+            // Python のオブジェクトはそのクラスの名前（`mustbe` のエラーに出す・7-27）
             #[cfg(feature = "native")]
             Value::PyObject(h) => crate::interpreter::py_interop::py_class_mro(h)
                 .first()

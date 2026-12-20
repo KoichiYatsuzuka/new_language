@@ -1,6 +1,6 @@
 # exception_hierarchy.ar — 組み込みの例外の階層（python_builtins_plan.md のタスク 4-1）
 #
-# 対になる誤りの例: exception_hierarchy_error.ar
+# 対になるエラーの例: exception_hierarchy_error.ar
 #
 # 組み込みの例外は CPython 3.12 と同じ階層を持つ。親で捕まえると子も捕まる:
 #   - LookupError → KeyError / IndexError、ArithmeticError → ZeroDivisionError / OverflowError

@@ -54,7 +54,7 @@ fn overloads() -> list[str]:
 fn variadic() -> int:
     return many(... = 1, 2, 3)
 
-# 引数の評価の順は書いた順（宣言の順と違う並びは今までの道）
+# 引数の評価の順は書いた順（宣言の順と違う順序は従来の経路）
 fn order_of_args() -> int:
     return add(note("x"), b=note("y"), c=note("z"))
 
@@ -90,7 +90,7 @@ class Ci(Shape):
     fn area(let self, let k: float = 10.0) -> float:
         return self.r + k
 
-# 受け手が配列の要素・ローカル（実行時に確かめる受け手）
+# レシーバが配列の要素・ローカル（実行時に確かめるレシーバ）
 fn held_counters(let cs: list[Counter]) -> list[int]:
     mut out: list[int] = []
     for c in cs:
@@ -205,7 +205,7 @@ fn apply_fields(let f: function[let int]->int, let cs: fixed_list[Cell]) -> int:
         t += f(c.k) + f(c.k + 1)
     return t
 
-# `mut` の関数の仮引数はポインタを覚えない（周の途中で差し替える）
+# `mut` の関数の仮引数はポインタを覚えない（反復の途中で差し替える）
 fn apply_swapped(mut f: function[let int]->int, let n: int) -> list[int]:
     mut out: list[int] = []
     mut i = 0

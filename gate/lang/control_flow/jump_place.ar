@@ -3,7 +3,7 @@
 # 対になる禁止の形: jump_place_error.ar
 #
 # ⚠ 以前は置けない場所に書いても型検査を通り、実行時の `VmForceError` / `SyntaxError` になるか、黙って捨てられた
-#   （ループの式の無いブロック式の `loop_yield`・最上位の `return`）。今は静的な誤り `MisplacedJump`。
+#   （ループの式の無いブロック式の `loop_yield`・最上位の `return`）。今は静的なエラー `MisplacedJump`。
 #   ここでは置ける場所（入れ子の文・式を通って行き先へ届く形）を確かめる。
 
 from ...lib.check import check_eq

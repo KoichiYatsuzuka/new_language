@@ -5,7 +5,7 @@
 # ⚠ 4-3 より前、`void*` の引数は int（Arrow 内部の値）を受けていた。
 # 実行には examples/interop/test_modules/ffi_probe.dll が要る（build_ffi_probe.ps1）。
 # 対になる正例: cpp_raw_pointers.ar
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/cpp_ptr_arg_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/cpp_ptr_arg_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[cpp-dll] test_modules.ffi_probe as fp

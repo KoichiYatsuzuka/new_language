@@ -1,6 +1,6 @@
 # template_contexts.ar — テンプレートの具体化をいろいろな場所に書く（フェーズ10 10-5）
 #
-# 対になる誤り: template_contexts_error.ar
+# 対になるエラー: template_contexts_error.ar
 #
 # ⚠ `syntax_cov.ps1` が「例題が一度も書いていない」と報告した文脈を埋める:
 #   入れ子の関数（閉包）の中・クラスの本体（`const` の初期値）・非同期タスクの本体・

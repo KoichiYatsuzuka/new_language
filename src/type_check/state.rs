@@ -103,13 +103,13 @@ pub(super) struct CheckState {
     /// クラスの本体の直下では、メンバー（フィールド・`const`・`static mut`・メソッド）を変数として
     /// **宣言しない**（[`Self::in_class_body`]）。実行時も参照実装も、メンバーは `self.x` / `C.K` でしか
     /// 読めない。以前は宣言していたので、メソッドの中の裸の `font` がフィールドの型の変数として引けた
-    /// （§0 の A3）うえ、同じ名前のローカル（`let n = ..`）が再宣言の誤りになっていた。
+    /// （§0 の A3）うえ、同じ名前のローカル（`let n = ..`）が再宣言のエラーになっていた。
     class_body_depths: Vec<usize>,
     /// **後で実行される本体**（`fn` / `gen` / メソッドの本体）の入れ子の深さ（name_scope_plan.md の 1-4）。
     /// 1 以上なら、まだ束縛していないモジュールの最上位の名前を読んでよい（前方参照・`check_name_defined`）。
     /// 入った本体ごとの、本体の直下のスコープの深さ（内側が末尾）。`static mut` が本体の直下か（[`Self::in_fn_body_top`]・open_bugs.md #59）。
     deferred_scopes: Vec<usize>,
-    /// **入れ子の関数のシグネチャ**（`scope_stack` と同じ並び・name_scope_plan.md の 1-7）。
+    /// **入れ子の関数のシグネチャ**（`scope_stack` と同じ順序・name_scope_plan.md の 1-7）。
     /// 最上位の関数はレジストリの `fn_sigs` が持つ。入れ子の関数はここに、定義したスコープで積む。
     local_fn_sigs: Vec<HashMap<String, Vec<FnSig>>>,
     /// 絞り込みを外したスロットのスコープの深さ（外した順・open_bugs.md #33）。ループの本体の検査の間に、ループの外で絞り込んだ

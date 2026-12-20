@@ -1,7 +1,7 @@
 # direct_field_after_error_module.ar — examples/interop/direct_field_after_error.ar が読むモジュール（known_bugs.md #26）
 #
-# どの関数も、受け手のポインタを覚えてから（最初の書き込み）、誤りになる読み出しをして、同じ受け手へもう一度書く。
-# 誤りの後の書き込みは走らないこと（VM は誤りで例外を投げ、その後の文を実行しない）。
+# どの関数も、レシーバのポインタを覚えてから（最初の書き込み）、エラーになる読み出しをして、同じレシーバへもう一度書く。
+# エラーの後の書き込みは走らないこと（VM はエラーで例外を投げ、その後の文を実行しない）。
 
 class P:
     mut x: float
@@ -10,24 +10,24 @@ class P:
     fn __init__(mut self, let y: float) -> None:
         self.y = y
 
-    # `self.x` はまだ書かれていない: 2 つ目の文の読み出しが誤りになる
+    # `self.x` はまだ書かれていない: 2 つ目の文の読み出しがエラーになる
     fn bump(mut self, let s: float) -> None:
         self.y = self.y + s
         self.y = self.x + s
 
-# 誤りの前に覚えたポインタへは、誤りの後で書かない（仮引数の受け手）
+# エラーの前に覚えたポインタへは、エラーの後で書かない（仮引数のレシーバ）
 fn after_read(mut p: P) -> None:
     p.y = 1.0
     let v = p.x
     p.y = 4.0
 
-# 誤りがフィールドの読み出しでなくても同じ（添字の範囲の外）
+# エラーがフィールドの読み出しでなくても同じ（添字の範囲の外）
 fn after_index(mut p: P, let xs: list[int]) -> None:
     p.y = 1.0
     let k = xs[5]
     p.y = 3.0
 
-# 誤りの後にポインタを取り直す読み出しを挟んでも書かない
+# エラーの後にポインタを取り直す読み出しを挟んでも書かない
 fn after_index_read(mut p: P, let xs: list[int]) -> float:
     p.y = 1.0
     let k = xs[5]
@@ -35,7 +35,7 @@ fn after_index_read(mut p: P, let xs: list[int]) -> float:
     p.y = 5.0
     return w
 
-# 誤りが無ければ、覚えたポインタへの書き込みは今までどおり（コールバックを挟んでも）
+# エラーが無ければ、覚えたポインタへの書き込みは今までどおり（コールバックを挟んでも）
 fn no_error(mut p: P, let xs: list[int]) -> float:
     p.y = 1.0
     let k = xs[1]
@@ -44,7 +44,7 @@ fn no_error(mut p: P, let xs: list[int]) -> float:
     p.y = p.y + p.x
     return p.y
 
-# 誤りを残して戻りうる直接呼び出しの後でも書かない（3-1 の ⅵ の ②: フラグは呼び出しの直後に見て、積まれていれば覚えたポインタを空にする）
+# エラーを残して戻りうる直接呼び出しの後でも書かない（3-1 の ⅵ の ②: フラグは呼び出しの直後に見て、積まれていれば覚えたポインタを空にする）
 fn read_x(let p: P) -> float:
     return p.x
 
@@ -53,7 +53,7 @@ fn after_call(mut p: P) -> None:
     let v = read_x(p)
     p.y = 4.0
 
-# 留め置きのスロットで回るループ: 誤りの出た周の書き込みも、その後の周の書き込みもしない（周の頭で、積まれた誤りを見て空で始める）
+# ピン留めのスロットで回るループ: エラーの出た反復の書き込みも、その後の反復の書き込みもしない（反復の頭で、積まれたエラーを見て空で始める）
 fn loop_after_error(mut ps: list[P]) -> None:
     for q in ps:
         q.y = q.x + 1.0

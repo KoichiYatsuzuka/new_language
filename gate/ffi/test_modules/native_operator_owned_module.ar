@@ -1,9 +1,9 @@
 # native_operator_owned_module.ar — クラスの演算子のメソッドの結果も、持っているポインタで受け取る（object_memory_plan.md 3-24 の ⅹⅹⅳ）。
 # gate/ffi/native_operator_owned.ar が読む。
 #
-# 受け手のクラスが確かな（`self`・注釈の仮引数）`-v` / `~v` / `a + b` / `2 * v` で、メソッドが作りたての値を返すなら、メソッドの `_own` を
+# レシーバのクラスが確かな（`self`・注釈の仮引数）`-v` / `~v` / `a + b` / `2 * v` で、メソッドが作りたての値を返すなら、メソッドの `_own` を
 # 呼び、`let n = -v` の `n` をポインタで持つ（`let p = v.m(..)` と同じ）。ポインタで受け取る仮引数への引数・スロットへの格納・式の文も同じ。
-# 受け手のクラスが確かでない演算（リストの要素など）は今までどおり。
+# レシーバのクラスが確かでない演算（リストの要素など）は今までどおり。
 
 class V:
     mut x: int
@@ -33,7 +33,7 @@ class V:
     fn __ne__(let self, let o: V) -> bool:
         return self.x != o.x
 
-    # `self` を受け手にする演算
+    # `self` をレシーバにする演算
     fn doubled(let self) -> int:
         let d = self + self
         return d.x
@@ -122,7 +122,7 @@ fn loop_sum(let v: V, let n: int) -> int:
         i += 1
     return total
 
-# 受け手のクラスが確かでない演算（リストの要素）は今までどおり
+# レシーバのクラスが確かでない演算（リストの要素）は今までどおり
 fn from_list(let vs: list[V]) -> int:
     mut total = 0
     for v in vs:

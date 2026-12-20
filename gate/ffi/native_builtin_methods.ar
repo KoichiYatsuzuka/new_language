@@ -39,7 +39,7 @@ check_eq(m.splits("aéb日é", "é"), ["a", "b日", ""], "split by a non-ASCII c
 check_eq(m.splits("", ","), [""], "split an empty text")
 check_eq(m.split_words("  a\tbc \n d "), ["a", "bc", "d"], "split by whitespace")
 check_eq(m.split_limit("a,b,c", ",", 1), ["a", "b,c"], "split with a limit")
-# 空の区切りは CPython と同じく ValueError（番号の道は決めず、名前の道が誤りにする・open_bugs.md の #16）
+# 空の区切りは CPython と同じく ValueError（番号の経路は決めず、名前の経路がエラーにする・open_bugs.md の #16）
 fn split_empty() -> Any:
     return m.splits("ab", "")
 fn split_limit_empty() -> Any:

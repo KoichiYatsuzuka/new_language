@@ -27,7 +27,7 @@
 ## キャッシュと循環
 
 - パーサは `module_cache: HashMap<(String, PathBuf), Vec<Stmt>>`（鍵は正規化した絶対パス）で、同じファイルを 1 回だけパースする。
-- `loading: HashSet<PathBuf>` に読み込み中のファイルを入れ、同じファイルが再び来たら循環の誤り。
+- `loading: HashSet<PathBuf>` に読み込み中のファイルを入れ、同じファイルが再び来たら循環のエラー。
 - 実行時も、モジュールの名前ごとに 1 回だけ本体を実行して名前空間を共有する（`exec/modules.rs` の `exec_module`）。
 - `.arc` の埋め込みのソースが隣の `.ar` と違えば、警告を出して `.ar` を使う。
 
@@ -60,10 +60,10 @@
 |---|---|
 | 静的メソッド / インスタンスメソッド / コンストラクタ | `{Class}_{method}` / `{Class}_inst_{method}` / `{Class}_new_{argc}`（か `{Class}_new`） |
 | 文字列の解放 / オブジェクトの解放 | `arrow_bridge_free_str(byte*)` / `arrow_bridge_release(i64)` |
-| 誤りの引き取り（任意） | `arrow_bridge_take_error(byte**, int*)`。呼ぶたびに Arrow が呼び、文字列があれば誤りにする（`TypeError: ` などで始まればその例外） |
+| エラーの引き取り（任意） | `arrow_bridge_take_error(byte**, int*)`。呼ぶたびに Arrow が呼び、文字列があればエラーにする（`TypeError: ` などで始まればその例外） |
 
 - C# の側はオブジェクトを `Dictionary<long, object>` のハンドルの表で持つ（`release` で表から外す）。
-- `object`・`long?` などの nullable な値型・`Option[int]` などの `None` を渡す取り決めは無く、呼ぶ前に誤りにする。
+- `object`・`long?` などの nullable な値型・`Option[int]` などの `None` を渡す取り決めは無く、呼ぶ前にエラーにする。
 
 ## `[cs-proc]` / `[js-proc]` の通信
 
@@ -84,7 +84,7 @@ js-proc  要求: {"id":N,"op":"list"|"call"|"quit","module":"a/b","fn":..,"args"
 | `x` | js-proc の受け取れない値（関数・`Symbol` など）。Arrow は `TypeError` |
 
 - **cs-proc**: ホストは `ArrowPipeHost`。`new` で `Activator.CreateInstance` し、作ったオブジェクトをハンドルの表に入れて `h` を返す。
-  `inst` はハンドルの物にリフレクションでメソッドを呼ぶ。知らないタグ・表に無いハンドルは誤り。
+  `inst` はハンドルのオブジェクトにリフレクションでメソッドを呼ぶ。知らないタグ・表に無いハンドルは誤り。
 - **js-proc**: `node js_bridge.cjs <pipe> <bridge_root>` を起動し、Windows の名前付きパイプでつなぐ（ホストが `READY` を返す）。
   import のときに `list` でモジュールの関数名を受け取り、関数ごとに `Value::JsProcFn` を名前空間に登録する。
 - 戻り値は宣言（`.ars`）の型で読む（JS の数値は宣言で `int` / `float` を決める）。宣言と食い違えば `FfiTypeError`。

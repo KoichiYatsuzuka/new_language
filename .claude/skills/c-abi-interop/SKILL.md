@@ -63,12 +63,12 @@ memcpy（40–80B で ~2–5ns、C→C の同呼び出しと同額 = Arrow 固�
 ### InstanceData raw ブロック（Case C レイアウト）— P1 実装済み
 ```
 Box<[u64]>（8B アラインメント保証）
-slot 0      : 管理用の 8 バイト（object_memory_plan.md D-1・2-2 で参照の数・借用を置く。今は 0）
+slot 0      : 管理用の 8 バイト（object_memory_plan.md D-1・2-2 で参照カウント・借用を置く。今は 0）
 slot 1      : クラスの型記述子へのポインタ（`ClassPtr::addr`・object_memory_plan.md 2-1）
 slot 2      : flags（上位 32 bit）・下位 32 bit は空き
 slot 3..    : フィールド（C ABI レイアウト: 宣言順 + C アラインメント規則）
 ```
-並びの唯一の定義は `interpreter::value::instance::block`（`HEAD_WORDS` / `CLASS_WORD` / `FLAGS_WORD` / `FIELDS_OFFSET`）。
+レイアウトの唯一の定義は `interpreter::value::instance::block`（`HEAD_WORDS` / `CLASS_WORD` / `FLAGS_WORD` / `FIELDS_OFFSET`）。
 - Arrow コンパイル済みコード → slot 1 のクラスのポインタでクラスを確かめる（ガード）
 - 外部ライブラリ → `ptr + block::FIELDS_OFFSET`（`raw_bytes()`）を構造体先頭として使用
 - ⚠ 2-1 より前は slot 0 に `[class_id: u32][flags: u32]`（削除済み）を詰め、フィールドは slot 1 からだった
@@ -206,7 +206,7 @@ mutable 構造体ポインタを持つ関数が正しく write-back パス（→
 
 ### P5 実装詳細（`T*` + let の静的拒否）
 
-書き込み用ポインタ（`T*` / `VECTOR*` 等）へ不変（`let`）変数を渡す誤りを、
+書き込み用ポインタ（`T*` / `VECTOR*` 等）へ不変（`let`）変数を渡すエラーを、
 **実行時 TypeError から型検査時の静的エラーへ前倒し**した。既存の型検査機構
 （`CallMutParamWithImmutableArg` — `mut` パラメータへ不変値を渡した検査）を
 そのまま再利用しており、追加の検査ロジックは不要。
@@ -364,10 +364,10 @@ Arrow → C（4-7・D-14）: `ArPtrProtocol` の引数へ `list` / `bytes` を�
 間だけのコピーを作る（要素の型は中身で決める: int → `int64`・float → `float64`・C の構造体のインスタンス → 構造体名で
 `RawLayout::c_size` ずつ並べる・bytes → `uint8`。空・混在は TypeError。解放関数は NULL）。`ArPtrProtocol*` へ `mut` の list を
 渡すと、`address` が変わっていなければ呼び出しの後で中身を list へ書き戻す（`ListWriteBack`）。ハンドル経路ではコピーを
-`STATE.protocol_args` が最も外側の呼び出しを抜けるまで持つ。⚠ 数の並び（`f64` / `i64`・object_memory_plan.md D-16）の list は
+`STATE.protocol_args` が最も外側の呼び出しを抜けるまで持つ。⚠ 数の配列（`f64` / `i64`・object_memory_plan.md D-16）の list は
 写さずに要素の領域のポインタを渡す（`direct_numeric_arg`・2-8 の ⅱ）: 呼び出しの間は list を借りておき（書き込み用は書く借用）、
 C が書いた中身はそのまま要素になる（書き戻さない）。借りられない（同じ list を書ける引数と重ねて渡した）・空・ハンドル経路の
-読むだけの引数（`protocol_done` が呼ばれず最外まで生きる・`protocol_arg_handle`）はコピーの道。`char*`（非 const）は出力バッファ: `mut` の `bytes` のコピーを
+読むだけの引数（`protocol_done` が呼ばれず最外まで生きる・`protocol_arg_handle`）はコピーの経路。`char*`（非 const）は出力バッファ: `mut` の `bytes` のコピーを
 渡し（`bytes_buf_arg`）、呼び出しの後で同じ長さの `bytes` として変数へ書き戻す（`bytes(n)` で用意する）。どちらも
 型スタブで `mut` を求める（`writable_ref`）ので、`let` を渡すと静的エラー。
 ⚠ 型検査は cpp のスタブの戻り値の型を `InferredType::from_ann` で読む（`collect_module_types`・4-7）。以前はプリミティブしか

@@ -1,6 +1,6 @@
-# native_text_runs_module.ar — 別のループの中で回る `let list[str]` の仮引数の並びを、入口で 1 回だけ作る（object_memory_plan.md 3-24 の ⅹⅶ）
+# native_text_runs_module.ar — 別のループの中で回る `let list[str]` の仮引数の配列を、入口で 1 回だけ作る（object_memory_plan.md 3-24 の ⅹⅶ）
 # 生成コードは並びをイテレータの表のいちばん下に置き、内のループは番号だけ新しくして回る（抜けても捨てない）。どの出口（`return`・
-# `break`・捕まえた例外・外へ出る例外・最後に落ちる道）でも表が崩れず、入ったときの要素を回ること。
+# `break`・捕まえた例外・外へ出る例外・最後に落ちる経路）でも表が崩れず、入ったときの要素を回ること。
 
 fn count_long(let n: int, let xs: list[str]) -> int:
     mut c = 0
@@ -53,7 +53,7 @@ fn escapes(let n: int, let xs: list[str]) -> int:
             total += 1
     return total
 
-# 外のループが 1 周もしない（並びは作って捨てる）
+# 外のループが 1 回もしない（並びは作って捨てる）
 fn never(let n: int, let xs: list[str]) -> int:
     mut c = 0
     while c < n:
@@ -86,7 +86,7 @@ fn calls_inside(let n: int, let xs: list[str]) -> int:
             c += width(xs) + len(x)
     return c
 
-# 式の `for`（`loop_yield`）も同じ並び
+# 式の `for`（`loop_yield`）も同じ順序
 fn lengths(let n: int, let xs: list[str]) -> list[int]:
     mut out: list[int] = []
     for i in range(n):

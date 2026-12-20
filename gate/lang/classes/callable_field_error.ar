@@ -5,8 +5,8 @@
 # 期待されるエラー（静的）:
 #   StaticTypeError: 'int' is not callable
 #
-# ⚠ obj.f(x) は「属性を読んで、その値を呼ぶ」ので、値が呼べなければ値を呼ぶのと同じ誤り。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/callable_field_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ obj.f(x) は「属性を読んで、その値を呼ぶ」ので、値が呼べなければ値を呼ぶのと同じエラー。
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/callable_field_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Box:

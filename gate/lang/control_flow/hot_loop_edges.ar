@@ -1,5 +1,5 @@
 # hot_loop_edges.ar — 軽い命令だけを回す VM の内側のループ（call_speed_plan.md 4-3）の境目が、内側に入らないときと同じ結果に
-# なるか。内側は数・真偽値・`None` だけを扱い、ほかの値・誤り・容量の足りない積み場に来たら命令に触らずに抜ける:
+# なるか。内側は数・真偽値・`None` だけを扱い、ほかの値・エラー・容量の足りない積み場に来たら命令に触らずに抜ける:
 # 何かを持つ値の読み書きと捨てる式・0 除算・`range` の i64 の端・深い再帰（積み場が伸びる）・生成器の中のループ。
 # ⚠ 真偽値でない条件（`JUMP_IF_FALSE` の頂上が数など）は書けない（条件は静的に `bool`）。
 from ...lib.check import check_eq
@@ -33,7 +33,7 @@ fn drop_values(let n: int) -> int:
         k += 1
     return k
 
-# 0 除算は内側を抜けて `exec_op` が誤りにする
+# 0 除算は内側を抜けて `exec_op` がエラーにする
 fn div_by(let d: int) -> str:
     mut acc = 0
     try:

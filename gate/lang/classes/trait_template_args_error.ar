@@ -8,7 +8,7 @@
 #   - タスク 9.7 より前 … 注釈の `[str]` が**パーサで捨てられて** `Holder` になり、
 #     「trait を実装しているか」だけで判定されて**通っていた**。
 #   - 9.7 〜 9.9 の間 … `Holder[str]` は残るが、型検査は `GenericInstance` を
-#     受ける腕を持たず **`Trait[Args]` の注釈を一律に弾いていた**。
+#     受けるアームを持たず **`Trait[Args]` の注釈を一律に弾いていた**。
 #     つまりここは**偶然正しかった**だけで、正常系の `Holder[int]` も同時に落ちていた。
 #   - タスク 9.9 以降 … クラスが渡した型引数（`base_args`）と照合して判定する。
 #     ⇒ `Holder[int]` は通り、`Holder[str]` だけが弾かれる（正常系と対で見ること）。
@@ -18,7 +18,7 @@
 #
 # 期待されるエラー:
 #   StaticTypeError  'bad' is declared 'Holder[str]' but initialized with 'IntBox'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/trait_template_args_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/trait_template_args_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 trait Holder[T]:

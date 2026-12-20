@@ -44,7 +44,7 @@ fn blocks() -> list[int]:
 
 check_eq(blocks(), [1, 2, 0, 10, 7, 30, 40], "if / while / block: / match / try")
 
-# ── ループ変数を捕まえる（周ごとの値・写す） ──
+# ── ループ変数を捕まえる（反復ごとの値・写す） ──
 fn loops() -> list[int]:
     mut out: list[int] = []
     for i in [5, 6]:

@@ -1,4 +1,4 @@
-# py_overload_methods_error.ar — 選んだ `@overload` の形の型と違えば静的な誤り（pandas_import_plan.md の 6-4）
+# py_overload_methods_error.ar — 選んだ `@overload` の形の型と違えば静的なエラー（pandas_import_plan.md の 6-4）
 #
 # 期待されるエラー（StaticTypeError・実行の前）:
 #   'x' is declared 'int' but initialized with 'str'

@@ -1,4 +1,4 @@
-# try_paths.ar — try / except / finally のいろいろな道（speed_plan.md 2-23）。コンパイル済みコードは gate/ffi/native_try.ar が同じ値を確かめる。
+# try_paths.ar — try / except / finally のいろいろな経路（speed_plan.md 2-23）。コンパイル済みコードは gate/ffi/native_try.ar が同じ値を確かめる。
 from ...lib.check import check_eq
 const EMPTY_MAX = "max() iterable argument is empty"
 # 名前で読む形は public のメンバーだけを見る（private は文脈によらず `AttributeError`・object_memory_plan.md 3-26・D-26）
@@ -92,7 +92,7 @@ fn fails(let k: int, let xs: list[int], let d: dict[str, int], let f: function[]
     except Exception as e:
         return "other " + str(e)
 
-# ── 誤りの後の文は走らない ──
+# ── エラーの後の文は走らない ──
 fn after_error(mut xs: list[int], mut p: Point) -> int:
     mut n = 0
     try:
@@ -475,7 +475,7 @@ fn deep(let n: int) -> int:
             return 100
         raise
 
-# ── メソッドの文脈（private）: 誤りで抜けても、呼んだ側の文脈に戻る ──
+# ── メソッドの文脈（private）: エラーで抜けても、呼んだ側の文脈に戻る ──
 fn vault_ctx(let v: Vault, let peek: function[Any]->list[int]) -> list[str]:
     mut out: list[str] = []
     try:
@@ -539,7 +539,7 @@ fn not_caught(let k: int, mut log: list[int]) -> int:
     log.append(4)
     return 9
 
-# try より前の誤りは、その try の except が捕まえない
+# try より前のエラーは、その try の except が捕まえない
 fn before_try(let xs: list[int], mut log: list[str]) -> str:
     let a = xs[5]
     log.append("after")

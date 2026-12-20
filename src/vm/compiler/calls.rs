@@ -438,7 +438,7 @@ impl Compiler {
     /// 大域の名前 `name` の関数を呼ぶ `name(args)`（call_speed_plan.md 3-1）。名前を索引キャッシュで引く形（`emit_callee_load` が
     /// `LoadGlobal` を出す形）で、引数が定数と局所変数の読み出しだけなら関数の値を積まない `CallGlobal` を出す。ほかは今までどおり
     /// `LoadGlobal` / `LoadName` + `Call` / `CallKw`。
-    /// ⚠ `CallGlobal` は関数を引数の**後に**読む。引数を定数と局所変数に限るのは、引数の評価が大域を書き換えず誤りも出さないので、
+    /// ⚠ `CallGlobal` は関数を引数の**後に**読む。引数を定数と局所変数に限るのは、引数の評価が大域を書き換えずエラーも出さないので、
     ///   先に読む `LoadGlobal` と同じ関数を呼び、名前が無いときも同じ `NameError` だけが出るため。
     pub(super) fn compile_global_call(
         &mut self,
@@ -448,7 +448,7 @@ impl Compiler {
         site: u32,
         node_id: u32,
     ) -> Option<()> {
-        // 型検査が関数と見た名前だけ（クラスの生成などは `CallGlobal` の外れの道が `Op::Call` より遅い）。⚠ 型は命令を選ぶ
+        // 型検査が関数と見た名前だけ（クラスの生成などは `CallGlobal` の外れの経路が `Op::Call` より遅い）。⚠ 型は命令を選ぶ
         // 手がかりにだけ使う（`CallGlobal` はどの値が来ても `LoadGlobal` + `Call` と同じ結果）
         let is_fn = matches!(
             self.annotations.resolved_type(callee_node),
@@ -495,7 +495,7 @@ impl Compiler {
         Some(())
     }
 
-    /// 名前つき引数の呼び出しを、型検査が決めた仮引数の順の並び `order`（`AstAnnotations::arg_order`・call_speed_plan.md 7-1）で
+    /// 名前つき引数の呼び出しを、型検査が決めた仮引数の順の配列 `order`（`AstAnnotations::arg_order`・call_speed_plan.md 7-1）で
     /// 位置引数の呼び出しとして出す（[`Self::compile_global_call`] の位置引数の形と同じ命令: `CallGlobal` か `LoadGlobal` + `Call`）。
     /// 引数の式は `order` の順に評価する（型検査が、書いた順と変わらない並びのときだけ載せる）。
     /// ⚠ 重ならない引数のフラグ（4-6）は位置引数だけの呼び出しにしか付かないので、ここでは使わない。
@@ -564,7 +564,7 @@ impl Compiler {
     }
 
     /// 型検査が焼き入れた既定値（`AstAnnotations::baked_defaults`・call_speed_plan.md 5-1）を、書いた引数の後ろに定数として積む。
-    /// 返すのは（積んだ後の引数の数, `mut` の値かのフラグ）。焼き入れた引数は `mut` の値と同じ扱い（一般の道で省いた既定値と同じ・
+    /// 返すのは（積んだ後の引数の数, `mut` の値かのフラグ）。焼き入れた引数は `mut` の値と同じ扱い（汎用の経路で省いた既定値と同じ・
     /// `apply_shape`）。⚠ フラグが `MASK_DISJOINT_INFO` などの上のビットに届く呼び出し（引数 30 個以上）には積まない。
     fn push_baked_defaults(&mut self, node_id: u32, argc: usize, mask: u32) -> (usize, u32) {
         let Some(baked) = self.annotations.baked_defaults(node_id).map(|b| b.to_vec()) else { return (argc, mask) };

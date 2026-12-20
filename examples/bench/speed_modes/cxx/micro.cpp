@@ -1,4 +1,4 @@
-// micro_core.ar / micro.ar を C++ に移したもの（speed_plan.md 1-1）。呼び出しは展開させず（noinline）、読み書きは毎周メモリに対して行う（barrier）。
+// micro_core.ar / micro.ar を C++ に移したもの（speed_plan.md 1-1）。呼び出しは展開させず（noinline）、読み書きは毎回メモリに対して行う（barrier）。
 #include "sim.h"
 #define NI __attribute__((noinline))
 #define CLOBBER() asm volatile("" : : : "memory")

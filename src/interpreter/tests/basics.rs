@@ -443,7 +443,7 @@ fn test_print_keyword_arguments() {
 // ---------------------------------------------------------------------------
 
 /// `open(path, "w", encoding="utf-8")` / `open(path)` / `open(path, "a")` / `"rb"` / `"x"` を受け、
-/// mode・encoding の誤りは CPython と同じ文言で止める。
+/// mode・encoding のエラーは CPython と同じ文言で止める。
 #[test]
 fn test_open_python_form() {
     let p = std::env::temp_dir().join(format!("arrow_py_open_{}.txt", std::process::id()));
@@ -604,7 +604,7 @@ fn test_bytes_basics() {
     assert_eq!(shown("got"), "7");
 }
 
-/// 符号化・復号の誤りの文言は CPython 3.12 と同じ（`ops::codecs`）。
+/// 符号化・復号のエラーの文言は CPython 3.12 と同じ（`ops::codecs`）。
 #[test]
 fn test_codec_errors_match_cpython() {
     use crate::interpreter::ops::codecs::{decode, encode, Codec};

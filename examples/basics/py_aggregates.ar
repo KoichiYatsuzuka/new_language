@@ -1,6 +1,6 @@
 # py_aggregates.ar — 集計の組み込み（python_builtins_plan.md のタスク 3-2）
 #
-# 対になる誤りの例: py_aggregates_error.ar
+# 対になるエラーの例: py_aggregates_error.ar
 #
 # all / any / min / max / sum / sorted（と list.sort）/ reversed / abs / round / divmod / pow。
 # どれも CPython 3.12 と同じ結果（下のコメントは CPython の出力）:

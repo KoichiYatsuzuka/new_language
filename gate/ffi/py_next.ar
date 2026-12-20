@@ -3,7 +3,7 @@
 # 反復子（`__next__` を持つ）なら 1 つ取り出し、要素は `for` と同じく Arrow の値になる。尽きたら `StopIteration`
 # （`default` があればそれ）、`__next__` が出したほかの例外はそのまま、反復子でなければ
 # `TypeError: 'list' object is not an iterator`（`iter()` はしない）。
-# ⚠ 以前は組み込みの `next` に CPython の物の腕が無く、`TypeError: 'object' object is not an iterator` だった
+# ⚠ 以前は組み込みの `next` に CPython のオブジェクトのアームが無く、`TypeError: 'object' object is not an iterator` だった
 #   （`for v in g` は回せた。`Iterator[T]` を宣言した関数の戻り値は open_bugs.md の #21 で Arrow のジェネレータに包むので使えた）。
 from ..lib.check import check, check_eq
 
@@ -37,7 +37,7 @@ except ValueError as e:
     broken = str(e)
 check_eq(broken, "broken next", "an exception from __next__ propagates even with a default")
 
-# 反復子でない物
+# 反復子でないオブジェクト
 mut xs = pm.a_list()
 mut not_iter = ""
 try:
@@ -46,7 +46,7 @@ except TypeError as e:
     not_iter = str(e)
 check_eq(not_iter, "'list' object is not an iterator", "a Python list is not an iterator")
 
-# 関数の中（VM の関数の道）
+# 関数の中（VM の関数の経路）
 fn first_two(mut src: Any) -> list[Any]:
     return [next(src), next(src)]
 

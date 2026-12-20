@@ -92,7 +92,7 @@ impl Interpreter {
         }
         if let Some(crate::interpreter::value::NsLive::Globals(globals, names)) = &ns.live {
             if names.contains(name) {
-                // ⚠ 今の大域は `scopes[0]` にある（領域のその添字は空の置き物・`switch_globals`）。
+                // ⚠ 今の大域は `scopes[0]` にある（領域のその添字は空の置きオブジェクト・`switch_globals`）。
                 let scope = if *globals == self.cur_globals {
                     self.scopes.first()
                 } else {
@@ -143,7 +143,7 @@ impl Interpreter {
     }
 
     /// `desc.__get__(instance, owner)`（クラスから読んだときの `instance` は `None`）。
-    /// ⚠ 引数は写さずに渡す（`let` の仮引数でも受け手の書き換えが元へ届くように。`obj.m()` の `self` と同じ）。
+    /// ⚠ 引数は写さずに渡す（`let` の仮引数でもレシーバの書き換えが元へ届くように。`obj.m()` の `self` と同じ）。
     fn descriptor_get(&mut self, desc: Value, instance: Value, owner: Value) -> Result<Value, String> {
         self.eval_method_call_full(desc, "__get__", vec![(None, instance, false), (None, owner, false)], None)
     }
@@ -258,7 +258,7 @@ impl Interpreter {
                     if let Some((_, &idx)) = trait_matches.next() {
                         if trait_matches.next().is_some() {
                             // 2 つの trait が同名のフィールドを持つ（別々のスロット・open_bugs.md #43）。型検査が `AmbiguousTraitField` で
-                            // 止めるが、型の分からない受け手（`Any`）からの読みはここに来る
+                            // 止めるが、型の分からないレシーバ（`Any`）からの読みはここに来る
                             return Err(format!(
                                 "AttributeError: unqualified access to field '{attr}' on '{}' is \
                                  ambiguous (inherited from multiple traits); \
@@ -345,7 +345,7 @@ impl Interpreter {
                     }
                     return Ok(v);
                 }
-                // C# のスタブのクラスのメソッド（`bridge.Calculator.Sqrt`）を値として読むと、クラスを受け手に束縛した関数。
+                // C# のスタブのクラスのメソッド（`bridge.Calculator.Sqrt`）を値として読むと、クラスをレシーバに束縛した関数。
                 // 呼ぶと `bridge.Calculator.Sqrt(..)` と同じ入口（`eval_class_method`）で C# へ届く（open_bugs.md #50 の ①。
                 // 以前はスタブの空の本体の関数になり、`s on bridge.Calculator.Sqrt` の `emit` が黙って何もしなかった）。
                 if cls.methods.contains_key(attr) && crate::interpreter::cs_values::bridge_path_of(cls.rc()).is_some() {
@@ -477,7 +477,7 @@ impl Interpreter {
                 }
             }
             Value::CsObject(obj_data) => {
-                // 引数を取るインスタンスメソッド（`acc.Accumulate`）を値として読むと、オブジェクトを受け手に束縛した関数
+                // 引数を取るインスタンスメソッド（`acc.Accumulate`）を値として読むと、オブジェクトをレシーバに束縛した関数
                 // （呼ぶと `acc.Accumulate(..)` と同じ入口・open_bugs.md #50 の ①。以前は下のプロパティの読みとして引数なしで
                 // 呼んでいた）。⚠ 引数を取らないメンバーはプロパティの getter とスタブで見分けられないので、読むと呼ぶ（従来どおり）。
                 let takes_args = obj_data.class.methods.get(attr).is_some_and(|ov| {
@@ -514,7 +514,7 @@ impl Interpreter {
                 }
             }
             // ファイルの属性（python_builtins_plan.md のタスク 5-4）。`mode` は Python の形で開いたときのモードの文字列
-            // （Arrow の形には無い）。メソッドを値として読む形（`f.readline`）は下の腕が束縛メソッドにする。
+            // （Arrow の形には無い）。メソッドを値として読む形（`f.readline`）は下のアームが束縛メソッドにする。
             Value::FileObject(fd) if matches!(attr, "closed" | "name" | "mode") => {
                 let fd = fd.borrow();
                 match (attr, &fd.py_mode) {
@@ -536,7 +536,7 @@ impl Interpreter {
                 Ok(self.function_attr(&obj, attr))
             }
             _ => {
-                // 組み込みの値のメソッド（`xs.append` / `s.upper` / `d.items`・タスク 1-10）は受け手を束縛した関数。
+                // 組み込みの値のメソッド（`xs.append` / `s.upper` / `d.items`・タスク 1-10）はレシーバを束縛した関数。
                 // 読める名前は型検査と同じ表（`names::BUILTIN_VALUE_METHODS`）。呼ぶと `eval_method_call_full`。
                 let kind = self.type_name(&obj);
                 if crate::type_check::names::is_builtin_value_method(kind, attr) {
@@ -635,8 +635,8 @@ impl Interpreter {
     /// 命中（`cache` にこのクラスの public なふつうのフィールドが入っている）なら、名前による表引き（定数のクラス変数・
     /// `import[rs]` の setter・`static mut`・アクセスの検査・`field_index`・`field_mutability`）を省く。省けないのは
     /// インスタンスごとの検査（不変のフィールド・不変インスタンスの未初期化 slot）と格納時の型検査で、
-    /// 命中・ミスとも [`Self::store_field_checked`] が行う。外れたら下の道を通り、ふつうのフィールドに格納できたとき
-    /// だけ埋める（`static mut`・setter・クラス変数・public でないフィールドは埋めない＝毎回この道を通る）。
+    /// 命中・ミスとも [`Self::store_field_checked`] が行う。外れたら下の経路を通り、ふつうのフィールドに格納できたとき
+    /// だけ埋める（`static mut`・setter・クラス変数・public でないフィールドは埋めない＝毎回この経路を通る）。
     /// ⚠ 読み出しの IC とセルを共有しない。読みは `import[rs]` の構造体のフィールドでも埋まるが、書きはそこで
     ///   setter を通さなければならない（共有すると命中経路が setter を飛ばす）。
     pub(crate) fn attr_assign_ic(
@@ -759,7 +759,7 @@ impl Interpreter {
             }
             // ⚠⚠ **import したモジュールの `mut` のグローバル変数は外から代入できる**（CPython と同じ・
             //    `implementation_plans/enum_member_type_plan.md` 6-2）。書くのはモジュールの大域そのもの
-            //    （`namespace_member` が今の値を読む所）。以前は名前空間への代入に腕が無く、`mut` でも
+            //    （`namespace_member` が今の値を読む所）。以前は名前空間への代入にアームが無く、`mut` でも
             //    `cannot set attribute on non-instance` になっていた。
             //    `let` / `const`・関数などは型検査が弾く（6-1）。ここは型検査を通らない経路の砦。
             Value::Namespace(ns) => {
@@ -791,7 +791,7 @@ impl Interpreter {
                 }
                 Err(format!("AttributeError: module '{}' has no attribute '{attr}'", ns.name))
             }
-            // CPython の物（`df.columns = [..]`・2-9）。⚠ 以前は腕が無く `cannot set attribute on non-instance` だった
+            // CPython のオブジェクト（`df.columns = [..]`・2-9）。⚠ 以前はアームが無く `cannot set attribute on non-instance` だった
             Value::PyObject(handle) => crate::interpreter::py_interop::py_setattr(&handle, attr, &rhs),
             _ => Err("AttributeError: cannot set attribute on non-instance".to_string()),
         }
@@ -835,9 +835,9 @@ impl Interpreter {
     /// - `rhs`: 代入する値（評価済み）
     ///
     /// 戻り値: `Ok(())` — 成功。`Err(message)` — 型エラー・不変フィールドへの代入エラー等
-    /// `obj.attr op= v` / `obj::Trait.attr op= v` / `obj[k] op= v`（木の評価器・VM・ネイティブと同じ順）: 値 → 受け手（と鍵）を
+    /// `obj.attr op= v` / `obj::Trait.attr op= v` / `obj[k] op= v`（木の評価器・VM・ネイティブと同じ順）: 値 → レシーバ（と鍵）を
     /// **1 回** → 読み → 演算 → 書き（known_bugs.md #71・2026-11-27 の利用者の決定 ②。`obj.attr = v` の #70 と同じく値が先）。
-    /// ⚠ 以前は `attr_assign` で書いたので、受け手と鍵を読みと書きで 2 回ずつ評価していた。
+    /// ⚠ 以前は `attr_assign` で書いたので、レシーバと鍵を読みと書きで 2 回ずつ評価していた。
     pub(crate) fn exec_attr_compound_assign(&mut self, target: &Expr, op: &crate::ast::BinOp, value: &Expr) -> Result<(), String> {
         let rhs = self.eval(value)?;
         match target {
@@ -939,7 +939,7 @@ impl Interpreter {
             }
     }
 
-    /// 宣言していないフィールドへの代入の誤り。`object()` / `Ellipsis` は CPython と同じ文言（属性を持てない・タスク 6-10）。
+    /// 宣言していないフィールドへの代入のエラー。`object()` / `Ellipsis` は CPython と同じ文言（属性を持てない・タスク 6-10）。
     fn no_field_to_assign(class: &crate::interpreter::ClassValue, attr: &str) -> String {
         match class.builtin {
             crate::interpreter::BuiltinClass::Object

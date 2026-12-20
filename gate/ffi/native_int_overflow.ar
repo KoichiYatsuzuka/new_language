@@ -34,7 +34,7 @@ fn stops_after_deep2(let a: int, let b: int) -> int:
 fn stops_after_float2(let a: int, let b: int) -> int:
     return int(m.stops_after_float("t", a))
 
-# あふれでだけ誤りになるメソッドを呼んだ後の続き（記録）は、あふれたら走らない（speed_plan.md 3-15）
+# あふれでだけエラーになるメソッドを呼んだ後の続き（記録）は、あふれたら走らない（speed_plan.md 3-15）
 fn counter_steps(let start: int) -> list[str]:
     mut lg: list[str] = []
     mut c = m.Counter(start, lg)

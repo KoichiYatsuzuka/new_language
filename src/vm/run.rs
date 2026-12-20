@@ -58,12 +58,12 @@ enum Flow {
 
 /// コールスタックへ関数を積もうとした結果（`Interpreter::vm_enter_fn` / `vm_enter_fn_shaped`・speed_plan.md 3-10）。
 pub(crate) enum EnterCall {
-    /// 近道に載らない（何も変えていない・呼ぶ側は一般の道へ）。
+    /// 近道に載らない（何も変えていない・呼ぶ側は汎用の経路へ）。
     NotTaken,
     /// 段を積んだ（呼ぶ側のループが呼ばれる側の 0 番目の命令へ進む）。
     Entered,
     /// 積まずに呼び終えた（`__cast__` の要る呼び出しを一般の束縛で呼んだ）。戻り値は関数の値の位置に置いてある（積み場は
-    /// `split` の長さ）。⚠ 値を持たせないのは、`exec_op` の腕に後始末のコードを展開しないため（vm-pitfalls §2）。
+    /// `split` の長さ）。⚠ 値を持たせないのは、`exec_op` のアームに後始末のコードを展開しないため（vm-pitfalls §2）。
     Done,
 }
 
@@ -71,16 +71,16 @@ pub(crate) enum EnterCall {
 pub(crate) const NO_CALL_SPAN: u32 = u32::MAX;
 
 /// コールスタックの 1 段（speed_plan.md 3-1）: `run_normal` の中で呼んだ Arrow の関数・メソッドの、**呼んだ側の続きの状態**と、
-/// 抜けるときに戻す物。
+/// 抜けるときに戻すオブジェクト。
 ///
 /// 以前は呼び出しのたびに `run_vm_method` → `vm::run` → `run_dispatch` → `run_normal` と Rust の関数を入れ直し、呼ばれる側の
 /// ディスパッチループを新しく始めていた（入口の判定・大きなループ関数のフレーム・値の積み場の出し入れを毎回払う）。今は
 /// `Op::Call` / `Op::CallMethod(Local)` の近道に載る呼び出しは、同じループの中でこの記録を積んで呼ばれる側へ進み、`Return` で
 /// 降ろして呼んだ側の続きへ戻る（CPython 3.11 以降と同じ形）。
 ///
-/// ⚠ 入る・抜ける手順は一般の道（`run_direct` → `run_vm_method` → `vm::run`）と**同じ順**にする（`Interpreter::vm_push_frame`・
+/// ⚠ 入る・抜ける手順は汎用の経路（`run_direct` → `run_vm_method` → `vm::run`）と**同じ順**にする（`Interpreter::vm_push_frame`・
 ///   [`pop_frame_ok`] / [`pop_frame_err`]）。大域の差し替え・クラスの文脈・呼び出し名（デバッガの深さとトレースバック）・
-///   再帰の深さ・戻り値の昇格・誤りのトレースバックの枠。
+///   再帰の深さ・戻り値の昇格・エラーのトレースバックの枠。
 /// ⚠ 呼ばれる側の枠は呼んだ側と**同じ積み場**（`buf`）の上に作る（以前は呼び出しごとに別の `Vec`）。位置は全部 `buf` の
 ///   絶対位置なので（`Handler::stack_len` も）、そのまま成り立つ。
 /// ⚠ 各ループは入口の高さ（`floor`）より上の段だけを扱う。Rust を経由する呼び出し（`sorted(key=)`・`__init__`・特殊メソッド・
@@ -96,9 +96,9 @@ pub(crate) struct CallFrame {
     pub(crate) base: usize,
     /// 呼ばれる側のチャンク（走っている間、生かしておく）。
     pub(crate) callee: Rc<Chunk>,
-    /// 受け手（メソッド）。一般の道と同じく、呼び終えて大域を戻すまで持っている。⚠ この段のクラスの文脈もここから決まる
+    /// レシーバ（メソッド）。汎用の経路と同じく、呼び終えて大域を戻すまで持っている。⚠ この段のクラスの文脈もここから決まる
     /// （`Interpreter::class_context`・call_speed_plan.md 5-5。以前は呼ぶ前の文脈を `prev_class` に覚えて張り替えていた）。
-    /// 受け手の無い呼び出しは `None`、ただしメソッドの中で定義した関数は定義したときのクラス（`Value::Class`・`FnValue::owner_class`）。
+    /// レシーバの無い呼び出しは `None`、ただしメソッドの中で定義した関数は定義したときのクラス（`Value::Class`・`FnValue::owner_class`）。
     /// ⚠ 段の記録は関数の値を持たない（戻り値の昇格は呼ばれる側のチャンクの `Chunk::ret_float`・call_speed_plan.md 6-1）。
     pub(crate) self_val: Option<Value>,
     /// 呼ぶ前の大域。
@@ -107,7 +107,7 @@ pub(crate) struct CallFrame {
     /// 呼んだ側にはどちらも無く、呼ばれる側にもセルが無い（降ろすときハンドラを空にするだけ）。
     /// ⚠ 以前は段の記録が呼んだ側のハンドラとセルの `Vec` を持ち、入る・降ろすたびに入れ替えていた（空でも 48 バイト）。
     pub(crate) saved: bool,
-    /// 戻り値を置く位置（呼んだ側の積み場をここまで縮めてから積む。関数・積み場の受け手は `split - 1`、枠の変数の受け手は `split`）。
+    /// 戻り値を置く位置（呼んだ側の積み場をここまで縮めてから積む。関数・積み場のレシーバは `split - 1`、枠の変数のレシーバは `split`）。
     pub(crate) result_at: usize,
     /// 呼んだ位置（呼んだ側の `chunk.spans` の番号・トレースバックの枠）。無ければ [`NO_CALL_SPAN`]。
     pub(crate) span_idx: u32,
@@ -136,7 +136,7 @@ const OPT_VALUE_NONE_TAG: u8 = {
 const _: () = assert!(std::mem::size_of::<CallFrame>() == 104);
 const _: () = {
     let mut m = std::mem::MaybeUninit::<Option<Value>>::zeroed();
-    // SAFETY: 0 で埋めたスロットの先頭に種類の 1 バイトを書いて `None` として読む（読めなければコンパイルの誤り）
+    // SAFETY: 0 で埋めたスロットの先頭に種類の 1 バイトを書いて `None` として読む（読めなければコンパイルのエラー）
     unsafe {
         *(m.as_mut_ptr() as *mut u8) = OPT_VALUE_NONE_TAG;
         assert!(m.assume_init_ref().is_none());
@@ -163,7 +163,7 @@ impl CallFrame {
     ) {
         frames.reserve(1);
         let len = frames.len();
-        // SAFETY: `reserve(1)` で `len` 番のスロットは確保してある。全部のスロットを 1 回ずつ書いてから長さを伸ばす（途中で抜ける道は無い）
+        // SAFETY: `reserve(1)` で `len` 番のスロットは確保してある。全部のスロットを 1 回ずつ書いてから長さを伸ばす（途中で抜ける経路は無い）
         unsafe {
             let slot = frames.as_mut_ptr().add(len);
             std::ptr::addr_of_mut!((*slot).chunk).write(std::ptr::null());
@@ -220,7 +220,7 @@ pub(crate) fn build_cells(
     cells
 }
 
-/// 例外の処理（`except` の照合と本体・`finally` の例外の道）の中のフラグ。例外を受けたとき（[`unwind_to_handler`]）に積み、
+/// 例外の処理（`except` の照合と本体・`finally` の例外の経路）の中のフラグ。例外を受けたとき（[`unwind_to_handler`]）に積み、
 /// `Op::EndHandling` か巻き戻しで降ろす。降ろすとき `handling::end_handling` で、外側で処理していた例外を戻す（known_bugs.md #63）。
 ///
 /// - `try_id`: 例外を受けた `try` の番号（[`super::chunk::TryRange::id`]）。巻き戻しで、例外の表の範囲より内側のフラグかを決める
@@ -451,7 +451,7 @@ fn unwind_to_handler(
     };
     debug_assert!(stack_len <= buf.len(), "try の入口の深さ {stack_len} が今の積み場 {} より深い", buf.len());
     buf.truncate(stack_len);
-    // 例外の物でない誤り（`IndexError: ..` の文字列）と枠を持たない例外は、失敗した文の位置の枠を持つ例外にする（合う `except` が
+    // 例外のオブジェクトでないエラー（`IndexError: ..` の文字列）と枠を持たない例外は、失敗した文の位置の枠を持つ例外にする（合う `except` が
     // 無くて抜けたときのトレースバック・open_bugs.md #61）。`raise` 文の例外は自分で位置を持つので足さない
     let Some(exc_val) = interp.vm_begin_handling_at(e, stmt_site(chunk, ip)) else {
         handlers.drain(..).rev().for_each(|h| h.leave());
@@ -526,7 +526,7 @@ fn run_normal(
     let mut chunk = chunk;
     let mut base = base;
     // ⚠⚠ 命令列は `chunk` と別に持つ（段を移るときだけ取り直す）。`chunk` は段を移ると変わるので、`chunk.code[ip]` と書くと
-    //   命令のたびに「`chunk` を読む → その命令列の先頭・長さを読む」の 2 段の読み出しが振り分けの道に乗り、呼び出しの無い
+    //   命令のたびに「`chunk` を読む → その命令列の先頭・長さを読む」の 2 段の読み出しが振り分けの経路に乗り、呼び出しの無い
     //   命令まで遅くなった（`field_read` 15 → 18 ns・何もしないループ 6%。生成コードで確かめた）。引数の `chunk` だった
     //   切り出し前は、命令列の先頭・長さをループの外で 1 回だけ読んでいた。
     let mut code: &[Op] = &chunk.code;
@@ -566,7 +566,7 @@ fn run_normal(
             Ok(Flow::Enter) => {
                 enter_frame(interp, &mut chunk, &mut base, &mut ip, &mut handlers, &mut cells);
                 code = &chunk.code;
-                // 束縛の中で利用者のコード（`__copy__`）が `break_point` を呼んだかもしれない（一般の道では呼ばれる側の
+                // 束縛の中で利用者のコード（`__copy__`）が `break_point` を呼んだかもしれない（汎用の経路では呼ばれる側の
                 // `run_normal` の入口が見ていた）
                 if crate::interpreter::debugger::dbg_active() {
                     return run_stepping_frames(interp, floor, chunk, buf, base, ip, handlers, cells);
@@ -578,8 +578,8 @@ fn run_normal(
                 if interp.vm_frames.len() == floor {
                     return Ok(RunOutcome::Suspended(v, suspend(ip + 1, handlers, cells)));
                 }
-                // ⚠ ここには来ない（`yield` は `gen` 本体の直下だけで、`gen` の本体は段に積まない）。一般の道の `vm::run` と
-                //   同じく、呼び出しの誤りとして呼んだ側へ渡す
+                // ⚠ ここには来ない（`yield` は `gen` 本体の直下だけで、`gen` の本体は段に積まない）。汎用の経路の `vm::run` と
+                //   同じく、呼び出しのエラーとして呼んだ側へ渡す
                 drop(v);
                 let r = unwind_frames(interp, floor, buf, std::mem::take(&mut handlers), std::mem::take(&mut cells), base, yield_outside_gen())?;
                 (chunk, base, ip, handlers, cells) = (r.chunk, r.base, r.ip, r.handlers, r.cells);
@@ -606,7 +606,7 @@ fn run_normal(
                 if interp.vm_frames.len() == floor {
                     return Err(e);
                 }
-                // 呼ばれた側を抜けて、呼んだ側のハンドラを探す（一般の道では `run_vm_method` が誤りを返し、呼んだ側の
+                // 呼ばれた側を抜けて、呼んだ側のハンドラを探す（汎用の経路では `run_vm_method` がエラーを返し、呼んだ側の
                 // ループがここへ来ていた）
                 let r = unwind_frames(interp, floor, buf, std::mem::take(&mut handlers), std::mem::take(&mut cells), base, e)?;
                 (chunk, base, ip, handlers, cells) = (r.chunk, r.base, r.ip, r.handlers, r.cells);
@@ -616,13 +616,13 @@ fn run_normal(
     }
 }
 
-/// `yield` が `gen` の本体の外で起きた（内部の誤り・`vm::run` と同じ文言）。
+/// `yield` が `gen` の本体の外で起きた（内部のエラー・`vm::run` と同じ文言）。
 #[cold]
 fn yield_outside_gen() -> String {
     "RuntimeError: internal: yield outside a generator body".to_string()
 }
 
-/// 誤りで段を降ろしたあとに走らせるフレームの状態（[`unwind_frames`] が返す）。
+/// エラーで段を降ろしたあとに走らせるフレームの状態（[`unwind_frames`] が返す）。
 ///
 /// ⚠ インライン展開しない関数（[`unwind_frames`]）へループの変数を `&mut` で渡さず、値で受けて値で返す（ポインタを持った変数は
 ///   レジスタに置けない）。インライン展開する [`enter_frame`] / [`pop_frame_ok`] は `&mut` でよい。
@@ -662,7 +662,7 @@ fn enter_frame<'a>(
 }
 
 /// 降ろす段の呼んだ側のハンドラ・セルを戻す（[`enter_frame`] が退けたなら `vm_saved` から、退けていなければ呼んだ側には
-/// どちらも無かった）。`handlers` / `cells` は呼ばれた側の物（捨てる。ハンドラは `try` の中から戻ったときだけ残っている。
+/// どちらも無かった）。`handlers` / `cells` は呼ばれた側のオブジェクト（捨てる。ハンドラは `try` の中から戻ったときだけ残っている。
 /// 以前と同じく抜けの処理〔`Handler::leave`〕はしない）。
 #[inline(always)]
 fn restore_caller_state(
@@ -681,7 +681,7 @@ fn restore_caller_state(
     }
 }
 
-/// 呼ばれた側が値を返した: 段を降ろして呼んだ側の状態を戻し、呼んだ側へ渡す値を返す（一般の道の `vm::run` → `run_vm_method` →
+/// 呼ばれた側が値を返した: 段を降ろして呼んだ側の状態を戻し、呼んだ側へ渡す値を返す（汎用の経路の `vm::run` → `run_vm_method` →
 /// `run_direct` → `exec_op` の後半と同じ順）。`*ip` は呼び出しの命令の位置になる（続きは呼ぶ側が +1）。
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
@@ -697,11 +697,11 @@ fn pop_frame_ok<'a>(
 ) -> Value {
     // ⚠⚠ `vm_frames.pop()` と書かないこと（call_speed_plan.md 2-3）。記録（104 バイト）を `memcpy` で一時領域へ写す形になり、
     //   積んだとき・`enter_frame` が書いた値を幅の違う読み込みで読み直して止まる（[`CallFrame::push_in_place`] と同じ）。
-    //   スロットごとに読んでから長さを縮める（⚠ 読み終える前に利用者のコードを走らせうる物〔捨てる・`vm_frame_return`〕を呼ばない。
+    //   スロットごとに読んでから長さを縮める（⚠ 読み終える前に利用者のコードを走らせうるオブジェクト〔捨てる・`vm_frame_return`〕を呼ばない。
     //   その中で段を積むと同じスロットに上書きされる）。
     let frames = &mut interp.vm_frames;
     let n = frames.len().checked_sub(1).expect("a frame above the floor");
-    // SAFETY: `n` 番は積んである段。全部のスロットを 1 回ずつ読み出し（所有する物は取り出し）、そのあと長さを `n` にするので、二重に
+    // SAFETY: `n` 番は積んである段。全部のスロットを 1 回ずつ読み出し（所有するオブジェクトは取り出し）、そのあと長さを `n` にするので、二重に
     //   捨てることも捨て漏れも無い
     let (saved, f_base, f_ip, f_chunk, callee, self_val, prev_globals, result_at) = unsafe {
         let slot = frames.as_ptr().add(n);
@@ -721,7 +721,7 @@ fn pop_frame_ok<'a>(
     // SAFETY: 上と同じ（長さを縮めた後だが、まだ何も積んでいないのでスロットはそのまま）
     #[cfg(feature = "prof")]
     let prof = unsafe { std::ptr::read(std::ptr::addr_of!((*frames.as_ptr().add(n))._prof)) };
-    // 呼ばれた側のハンドラ・セルを捨て（一般の道では呼ばれた側のループを抜けたとき）、呼んだ側の物を戻す
+    // 呼ばれた側のハンドラ・セルを捨て（汎用の経路では呼ばれた側のループを抜けたとき）、呼んだ側のオブジェクトを戻す
     restore_caller_state(interp, saved, handlers, cells);
     let callee_base = std::mem::replace(base, f_base);
     *ip = f_ip;
@@ -729,7 +729,7 @@ fn pop_frame_ok<'a>(
     *chunk = unsafe { &*f_chunk };
     interp.call_depth -= 1;
     let v = interp.vm_frame_return(prev_globals, callee.ret_float, buf, callee_base, v);
-    // 受け手は大域を戻してから放す（一般の道の `run_direct` の引数と同じ）
+    // レシーバは大域を戻してから放す（汎用の経路の `run_direct` の引数と同じ）
     drop(self_val);
     // 局所変数の多くは数なので、捨てる関数を呼ばずに縮める（speed_plan.md 3-8）
     truncate_values(buf, result_at);
@@ -740,8 +740,8 @@ fn pop_frame_ok<'a>(
     v
 }
 
-/// 呼ばれた側が誤りで抜けた: 段を降ろし、呼んだ側の状態と、呼んだ側へ渡す誤り（トレースバックの枠を足したもの）を返す
-/// （`run_vm_method` の誤りの道と同じ）。
+/// 呼ばれた側がエラーで抜けた: 段を降ろし、呼んだ側の状態と、呼んだ側へ渡すエラー（トレースバックの枠を足したもの）を返す
+/// （`run_vm_method` のエラーの経路と同じ）。
 fn pop_frame_err<'a>(
     interp: &mut Interpreter,
     buf: &mut Vec<Value>,
@@ -761,15 +761,15 @@ fn pop_frame_err<'a>(
     let name: &'a str = unsafe { &*f.name };
     let e = interp.vm_frame_exit_failed(buf, callee_base, e, name, call_span);
     interp.switch_globals(f.prev_globals);
-    // 受け手は大域を戻してから放す（`pop_frame_ok` と同じ）
+    // レシーバは大域を戻してから放す（`pop_frame_ok` と同じ）
     drop(f.self_val);
     buf.truncate(f.result_at);
     (Resume { chunk: caller, base: f.base, ip: f.ip, handlers, cells }, e)
 }
 
-/// 呼ばれた側で処理されなかった誤りを、段を降ろしながら呼んだ側のハンドラへ渡す。見つかればその段の状態（`ip` は landing pad）、
-/// 入口の高さ（`floor`）まで降りても無ければ `Err`（このループの呼び出し元へ）。`handlers` / `cells` / `callee_base` は抜ける段の物。
-/// ⚠ 呼ぶ前に、抜ける段の誤りの位置（`note_error_site`）は控えてあること（一般の道でも呼ばれた側のループが控えていた）。
+/// 呼ばれた側で処理されなかったエラーを、段を降ろしながら呼んだ側のハンドラへ渡す。見つかればその段の状態（`ip` は landing pad）、
+/// 入口の高さ（`floor`）まで降りても無ければ `Err`（このループの呼び出し元へ）。`handlers` / `cells` / `callee_base` は抜ける段のオブジェクト。
+/// ⚠ 呼ぶ前に、抜ける段のエラーの位置（`note_error_site`）は控えてあること（汎用の経路でも呼ばれた側のループが控えていた）。
 #[cold]
 #[inline(never)]
 fn unwind_frames<'a>(
@@ -801,7 +801,7 @@ fn unwind_frames<'a>(
 
 /// デバッグセッションが始まったときに積んであった段を、上から 1 段ずつステップ判定つきのループで走らせる（#1）。
 ///
-/// 一般の道では、呼ばれた側のループがそれぞれ自分で `run_stepping` へ移り、戻った呼んだ側のループも `NextAfterCall` で
+/// 汎用の経路では、呼ばれた側のループがそれぞれ自分で `run_stepping` へ移り、戻った呼んだ側のループも `NextAfterCall` で
 /// 移っていた。ここではいちばん上の段を `run_stepping` で最後まで走らせ、段を降ろして呼んだ側の続きを同じく走らせる。
 /// ⚠ `run_stepping` は段を積まない（`exec_op::<false>`）ので、デバッグ中の呼び出しは今までどおり Rust の再帰。
 #[inline(never)]
@@ -834,23 +834,23 @@ fn run_stepping_frames(
             }
             // ⚠ ここには来ない（`run_normal` の `Suspend` と同じ）
             Ok(RunOutcome::Suspended(..)) => unwind_frames(interp, floor, buf, Vec::new(), Vec::new(), base, yield_outside_gen())?,
-            // 誤りの位置は `run_stepping` が控えてある
+            // エラーの位置は `run_stepping` が控えてある
             Err(e) => unwind_frames(interp, floor, buf, Vec::new(), Vec::new(), base, e)?,
         };
     }
 }
 
-/// 処理されずにフレームを抜ける誤りについて、**失敗した文の位置**を控える（フェーズ10 10-17）。
+/// 処理されずにフレームを抜けるエラーについて、**失敗した文の位置**を控える（フェーズ10 10-17）。
 ///
-/// ⚠ 以前は関数の中で起きた誤りの traceback の最も内側のフレームが `File "", in f` で、どの行で
+/// ⚠ 以前は関数の中で起きたエラーの traceback の最も内側のフレームが `File "", in f` で、どの行で
 ///   落ちたかが出なかった（呼び出し元の位置しか分からなかった）。`stmt_spans`（文境界の行テーブル・#1）を
 ///   `ip` から遡って文の先頭を探し、`Interpreter::error_site` に置く。関数の呼び出し（`run_vm_method`）が
 ///   最も内側のフレームを作るときに取り去る。
-/// ⚠ 誤りの経路でしか走らない（通常の実行には何も足さない）。`raise` は自分で位置を持つので見送る。
+/// ⚠ エラーの経路でしか走らない（通常の実行には何も足さない）。`raise` は自分で位置を持つので見送る。
 #[cold]
 fn note_error_site(interp: &mut Interpreter, chunk: &Chunk, ip: usize, err: &str) {
     if err == crate::interpreter::RAISE_SENTINEL {
-        // 枠を持たない例外（`raise` 文でなく、送出の場が例外の物にしたもの・FFI の戻り値の照合など）は、ここで失敗した文の枠を
+        // 枠を持たない例外（`raise` 文でなく、送出の場が例外のオブジェクトにしたもの・FFI の戻り値の照合など）は、ここで失敗した文の枠を
         // 足す（open_bugs.md #61）。`raise` 文の例外は自分の枠を持つので触らない
         if let Some(sp) = stmt_site(chunk, ip) {
             interp.add_site_frame_if_bare(sp);

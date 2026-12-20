@@ -20,8 +20,8 @@ pub fn disassemble(chunk: &Chunk, name: &str) -> String {
     out
 }
 
-/// メソッド呼び出しの `mut_mask` を (引数の分, 受け手の注記) に分ける（6-1）。
-/// 受け手が `let` の名前（bit 31）なら ` recv=let` を添え、引数の分からはそのビットを除く。
+/// メソッド呼び出しの `mut_mask` を (引数の分, レシーバの注記) に分ける（6-1）。
+/// レシーバが `let` の名前（bit 31）なら ` recv=let` を添え、引数の分からはそのビットを除く。
 fn split_recv(mask: u32, argc: u16) -> (u32, &'static str) {
     if super::op::recv_is_mut(mask, argc as usize) {
         (mask, "")

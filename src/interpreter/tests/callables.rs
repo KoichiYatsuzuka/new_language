@@ -361,12 +361,12 @@ fn test_closure_chunk_shared_mixed_captures() {
 /// `body.clone()`（＝参照カウント加算）で済ませると、複数スレッドが同じカウンタを
 /// 叩いて壊れる（解放済みメモリの再利用 / 二重解放）— #15 と同じ形。
 ///
-/// ⚠⚠ **この誤りはコンパイルエラーにならない**。`body` の型が `Vec<Stmt>` から
+/// ⚠⚠ **このエラーはコンパイルエラーにならない**。`body` の型が `Vec<Stmt>` から
 /// `Rc<[Stmt]>` に変わった瞬間、`body.clone()` の意味が「中身の複製」から
 /// 「参照カウント加算」へ**黙って**変わる。⇒ 型ではなくテストで固定する。
 ///
 /// ⚠ async の実地ストレス（[async_closure_share.ar](examples/async/async_closure_share.ar)）は
-/// **この誤りを再現しない** — worker は捕捉したクロージャの内側 `Rc` を
+/// **このエラーを再現しない** — worker は捕捉したクロージャの内側 `Rc` を
 /// タスク終了時に 1 回 drop するだけで、競合窓が狭すぎる。
 /// **決定的に押さえるのはこのテストだけ**なので消さないこと。
 #[test]
@@ -726,8 +726,8 @@ fn test_python_exception_is_the_same_arrow_exception() {
     }
 }
 
-/// CPython の物の真偽は CPython の `__len__`（`__bool__` が無いとき）で決まる（pandas_import_plan.md 2-2）。
-/// ⚠ 以前は常に真だった（`is_truthy` が Python の物を見ていなかった）。
+/// CPython のオブジェクトの真偽は CPython の `__len__`（`__bool__` が無いとき）で決まる（pandas_import_plan.md 2-2）。
+/// ⚠ 以前は常に真だった（`is_truthy` が Python のオブジェクトを見ていなかった）。
 // ⚠ `native` 限定（評価コアでは `py_interop` がスタブ・#6）。
 #[cfg(feature = "native")]
 #[test]
@@ -802,7 +802,7 @@ fn test_function_name_qualname_and_doc() {
 }
 
 /// Arrow のインスタンスは写さずに Python へ渡り（pandas_import_plan.md の 2-6）、`mut` の変数から渡せば Python の `setattr` が
-/// Arrow のインスタンスに届く。`let` の変数から渡した物は読むだけ（`setattr` は TypeError）。
+/// Arrow のインスタンスに届く。`let` の変数から渡したオブジェクトは読むだけ（`setattr` は TypeError）。
 // ⚠ `native` 限定（評価コアでは `py_interop` がスタブ・#6）。
 #[cfg(feature = "native")]
 #[test]

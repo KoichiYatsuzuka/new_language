@@ -1,4 +1,4 @@
-# native_list_alloc.ar — 数の並びの `list` を生成コードが exe の確保の関数で作る（object_memory_plan.md 3-23 の ⅴ）
+# native_list_alloc.ar — 数の配列の `list` を生成コードが exe の確保の関数で作る（object_memory_plan.md 3-23 の ⅴ）
 import test_modules.native_list_alloc_module as m
 from ..lib.check import check_eq
 

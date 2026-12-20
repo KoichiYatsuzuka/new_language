@@ -1,6 +1,6 @@
 # direct_field_cache_module.ar — direct_field_cache.ar のコンパイル済みの側（copy_alloc_speed_plan.md 8-5）
 #
-# 受け手がローカル変数・仮引数のとき、コンパイル済みコードはインスタンスのポインタを変数ごとに覚えて使い回す。
+# レシーバがローカル変数・仮引数のとき、コンパイル済みコードはインスタンスのポインタを変数ごとに覚えて使い回す。
 # 変数を別のインスタンスへ差し替えたら、覚えたポインタを使ってはいけない（前のインスタンスは解放されていることがある）。
 
 class P:
@@ -23,7 +23,7 @@ class Holder:
 fn make(let i: int) -> P:
     return P(float(i), i)
 
-# ループの中で変数を差し替える（前のインスタンスはその周で捨てられる）
+# ループの中で変数を差し替える（前のインスタンスはその反復で捨てられる）
 fn swap_in_loop(let n: int) -> float:
     mut p = P(0.0, 0)
     mut s = 0.0
@@ -37,7 +37,7 @@ fn swap_in_loop(let n: int) -> float:
         i += 1
     return s
 
-# ループの前に取った値を、周をまたいで読み書きする
+# ループの前に取った値を、反復をまたいで読み書きする
 fn keep_across_loop(mut p: P, let n: int) -> float:
     mut s = 0.0
     mut i = 0
@@ -67,7 +67,7 @@ fn callee_writes(mut p: P) -> float:
     p.scale(3.0)
     return before + p.x + float(p.n)
 
-# ループ変数（周ごとに別のインスタンス）
+# ループ変数（反復ごとに別のインスタンス）
 fn loop_var(mut ps: list[P]) -> float:
     mut s = 0.0
     for p in ps:
@@ -88,7 +88,7 @@ fn shadow(let c: bool) -> float:
         s += t.x + float(t.n)
     return s
 
-# 値の評価が受け手の変数を差し替える（代入は値が先なので、書く先は差し替えた後のインスタンス・known_bugs.md #70）
+# 値の評価がレシーバの変数を差し替える（代入は値が先なので、書く先は差し替えた後のインスタンス・known_bugs.md #70）
 fn reassign_in_value(mut h: Holder) -> float:
     mut p = h.p
     mut keep = p

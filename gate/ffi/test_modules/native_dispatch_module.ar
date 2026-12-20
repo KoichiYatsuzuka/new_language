@@ -1,8 +1,8 @@
-# native_dispatch_module.ar — trait 型の受け手・演算子のメソッド・enum（speed_plan.md 2-16）。gate/ffi/native_dispatch.ar が読む
+# native_dispatch_module.ar — trait 型のレシーバ・演算子のメソッド・enum（speed_plan.md 2-16）。gate/ffi/native_dispatch.ar が読む
 
 mut trace: list[str] = []
 
-# ── trait 型の受け手 ──
+# ── trait 型のレシーバ ──
 trait Shape:
     fn area(let self) -> float:
         ...
@@ -57,7 +57,7 @@ class Circle(Shape):
     fn fail(let self, let bad: bool) -> float:
         return 2.0
 
-# メソッドをコンパイルしないクラス（`try` を含む）: 名前で呼ぶ道
+# メソッドをコンパイルしないクラス（`try` を含む）: 名前で呼ぶ経路
 class Tri(Shape):
     mut b: float
 

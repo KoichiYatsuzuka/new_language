@@ -1,4 +1,4 @@
-# py_next_mod.py — py_next.ar の補助: 型を宣言していない反復子・反復子でない物（open_bugs.md の #23）
+# py_next_mod.py — py_next.ar の補助: 型を宣言していない反復子・反復子でないオブジェクト（open_bugs.md の #23）
 
 
 def gen():

@@ -1072,7 +1072,7 @@
 /// （pandas_import_plan.md の 1-6）。
 ///
 /// ⚠⚠ 同梱スタブは抽出器だけで読む（`build_py_type_body`）。抽出器は読めない形を黙って飛ばすので、スタブを
-///   作り直したときに宣言が消えても気付けない（以前は「Python から Arrow への変換器を誤り無しで通る」を見ていた）。
+///   作り直したときに宣言が消えても気付けない（以前は「Python から Arrow への変換器をエラー無しで通る」を見ていた）。
 ///   ⇒ ここで名前を突き合わせる。
 #[test]
 fn bundled_stubs_lose_no_declarations() {
@@ -1510,7 +1510,7 @@ fn is_guard_accepts_template_instance() {
     }
 }
 
-/// `match` の `is` 腕も同じ（`is Stack[int]:`）。
+/// `match` の `is` アームも同じ（`is Stack[int]:`）。
 #[test]
 fn match_is_arm_accepts_template_instance() {
     let stmts = parse("match s:\n    is Stack[int]:\n        print(1)\n    is Box:\n        print(2)\n");
@@ -1539,14 +1539,14 @@ fn template_name_bracket_is_instantiation_even_without_call() {
     assert!(matches!(object.as_ref(), Expr::Subscript { .. }));
 }
 
-/// 構文の誤りの位置（フェーズ10 10-17）。CLI が文面に ` at file:line:col` を添える。
+/// 構文のエラーの位置（フェーズ10 10-17）。CLI が文面に ` at file:line:col` を添える。
 #[test]
 fn parse_error_location_points_at_the_failing_token() {
     let tokens = Lexer::new("let a = 1\nlet x = 1 +\n", "m.ar").tokenize();
     let mut p = Parser::new(tokens, None);
     let err = p.parse_program().expect_err("parse error");
     assert_eq!(p.error_location(&err), " at m.ar:2:12", "{err}");
-    // すでに位置で終わっている文面（import 先のファイルの誤り）には足さない。
+    // すでに位置で終わっている文面（import 先のファイルのエラー）には足さない。
     assert_eq!(p.error_location("unexpected token at sub.ar:5:3"), "");
     assert!(Parser::ends_with_location("x at C:/a b/c.ar:10:2"));
     assert!(!Parser::ends_with_location("expected `]`, got `EOF`"));
@@ -1596,7 +1596,7 @@ fn except_accepts_a_dotted_name() {
 }
 
 /// 文が**文の位置**（先頭のトークン）を持つ（フェーズ10 10-17）。以前は `let` / `return` / `if` などが
-/// 位置を持たず、型検査の誤りが `<unknown>`・デバッガが直前の行を出し続けていた。
+/// 位置を持たず、型検査のエラーが `<unknown>`・デバッガが直前の行を出し続けていた。
 #[test]
 fn statements_carry_their_position() {
     let stmts = parse(concat!(
@@ -1634,7 +1634,7 @@ fn statements_carry_their_position() {
 
 
 /// `__setattr__` / `__delattr__` / `__getattr__` は Python のモジュールのクラスだけが持てる。Arrow のクラスでは `fn` の
-/// 位置でパースの誤り（`static fn` / `class_method fn` も・known_bugs.md の #10 / #11）。ほかの dunder はそのまま。
+/// 位置でパースのエラー（`static fn` / `class_method fn` も・known_bugs.md の #10 / #11）。ほかの dunder はそのまま。
 #[test]
 fn arrow_class_cannot_define_attr_hooks() {
     for (src, hook) in [
@@ -1653,7 +1653,7 @@ fn arrow_class_cannot_define_attr_hooks() {
     Parser::new(Lexer::new(ok, "m.ar").tokenize(), None).parse_program().expect("other dunders parse");
 }
 
-/// 識別子・属性名の位置と、型検査の誤りの錨（`Expr::anchor_span`・diagnostic_position_plan.md の 1-1 / 1-3）。
+/// 識別子・属性名の位置と、型検査のエラーの錨（`Expr::anchor_span`・diagnostic_position_plan.md の 1-1 / 1-3）。
 #[test]
 fn expression_anchor_points_at_the_subject_token() {
     let stmts = parse(concat!(
@@ -1737,7 +1737,7 @@ let x = run(1, \"s\")
     assert_eq!(ids.len(), n, "every expression has its own number");
 }
 
-/// 式の文も文の位置（先頭のトークン）を持つ（open_bugs.md #78）。以前は位置が無く、実行時の誤りの列が 1 になっていた。
+/// 式の文も文の位置（先頭のトークン）を持つ（open_bugs.md #78）。以前は位置が無く、実行時のエラーの列が 1 になっていた。
 #[test]
 fn expression_statements_carry_their_position() {
     let stmts = parse(concat!(

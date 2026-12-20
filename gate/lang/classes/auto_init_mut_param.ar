@@ -23,7 +23,7 @@ h.p.x = 5
 h.xs.append(7)
 check_eq([q.x, a, h.p.x, h.xs], [2, [1], 5, [1, 7]], "a let value is copied before it is passed")
 
-# 名前つき引数（合成した `__init__` を呼ぶ道）も同じ
+# 名前つき引数（合成した `__init__` を呼ぶ経路）も同じ
 mut h2 = H(xs=a, p=q)
 h2.p.x = 6
 h2.xs.append(8)

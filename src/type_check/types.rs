@@ -54,7 +54,7 @@ pub const BUILTIN_TYPE_NAMES: &[BuiltinTypeName] = &[
     BuiltinTypeName { name: "py_dict", form: "py_dict[K, V]", arity: 2, doc: "CPython の dict（`=>` で変換）" },
     BuiltinTypeName { name: "py_set", form: "py_set[T]", arity: 1, doc: "CPython の set（`=>` で変換）" },
     BuiltinTypeName { name: "Option", form: "Option[T]", arity: 1, doc: "T か None" },
-    BuiltinTypeName { name: "Result", form: "Result[T, E]", arity: 2, doc: "成功の値か誤り" },
+    BuiltinTypeName { name: "Result", form: "Result[T, E]", arity: 2, doc: "成功の値かエラー" },
     BuiltinTypeName { name: "Union", form: "Union[A, B, ...]", arity: 2, doc: "いずれかの型" },
     BuiltinTypeName { name: "Intersection", form: "Intersection[A, B, ...]", arity: 2, doc: "すべての型を満たす" },
     BuiltinTypeName { name: "type", form: "type[T]", arity: 1, doc: "型そのもの" },
@@ -175,7 +175,7 @@ impl std::fmt::Display for MetaKind {
 ///   プログラムのどこかで import されるサブモジュール（`TypeChecker::module_children`）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClosedModule {
-    /// モジュールの名前（`lib.deep`・誤りの表示用）。
+    /// モジュールの名前（`lib.deep`・エラーの表示用）。
     pub name: String,
 }
 
@@ -216,7 +216,7 @@ impl VarAttr {
 /// （メンバーが確定しているかどうか＝[`ClosedModule`] とは別）。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ModuleVars {
-    /// モジュールの名前（`a.b`・誤りの表示用）。
+    /// モジュールの名前（`a.b`・エラーの表示用）。
     pub name: String,
     /// 名前 → 属性。
     pub attrs: HashMap<String, VarAttr>,
@@ -455,11 +455,11 @@ pub enum InferredType {
         params: Option<Vec<FnTypeParam>>,
         /// 戻り値の型。
         return_type: Box<InferredType>,
-        /// 束縛メソッド（`c.add` を値として読んだもの）が**不変の受け手を書き換える**とき
-        /// `(メソッドの名前, 受け手の根の名前)`（python_builtins_plan.md のタスク 1-11）。
+        /// 束縛メソッド（`c.add` を値として読んだもの）が**不変のレシーバを書き換える**とき
+        /// `(メソッドの名前, レシーバの根の名前)`（python_builtins_plan.md のタスク 1-11）。
         ///
-        /// 呼ぶと `MutatingMethodOnImmutable`（`c.add(1)` を直接書いたのと同じ誤り）。束縛すること
-        /// 自体は誤りにしない（関数の値が不変であることと、その関数が受け手を書き換えることは別の話）。
+        /// 呼ぶと `MutatingMethodOnImmutable`（`c.add(1)` を直接書いたのと同じエラー）。束縛すること
+        /// 自体はエラーにしない（関数の値が不変であることと、その関数がレシーバを書き換えることは別の話）。
         /// それ以外の関数型は `None`。
         mutates_immutable: Option<Box<(String, String)>>,
     },
@@ -558,7 +558,7 @@ impl InferredType {
             || matches!(self, Self::PyList(e) | Self::PySet(e) | Self::PyDict(e, _) if **e == Self::Unresolved)
     }
 
-    /// CPython の物から読んだ値を照合するときの型（pandas_import_plan.md の 2-12）。中の `py_list` などは外側の種類だけ見る
+    /// CPython のオブジェクトから読んだ値を照合するときの型（pandas_import_plan.md の 2-12）。中の `py_list` などは外側の種類だけ見る
     /// （要素は読むときに照合するので、`d["k"]` を読むたびに中の list を全部見ない）。照合しても何も分からない型（`Any` など）は
     /// `None`。
     pub fn python_read_check(&self) -> Option<InferredType> {
@@ -576,7 +576,7 @@ impl InferredType {
         (!matches!(self, Self::Any | Self::Unresolved | Self::Never)).then(|| shallow(self))
     }
 
-    /// 外側が Arrow の list / dict / set（`Optional` / `Union` の選択肢を含む）か。CPython の物の照合の誤りに書き方を添えるのに使う
+    /// 外側が Arrow の list / dict / set（`Optional` / `Union` の選択肢を含む）か。CPython のオブジェクトの照合のエラーに書き方を添えるのに使う
     /// （`Interpreter::check_python_value`・open_bugs.md の #21）。
     pub fn arrow_collection_in_python_place(&self) -> bool {
         match self {
@@ -589,7 +589,7 @@ impl InferredType {
 
     /// 型の中に、CPython の list / dict / set（`py_list` など）の要素に**置けない** Arrow のコレクション
     /// （`list` / `dict` / `set` / `fixed_list`）があれば、その型（D-12・2-7）。`py_list[list[int]]` は `py_list[py_list[int]]` と書く。
-    /// ⚠ 置けるかは Python の物の要素の位置だけで見る（`list[py_list[int]]` の外側は Arrow の list なのでよい）。
+    /// ⚠ 置けるかは Python のオブジェクトの要素の位置だけで見る（`list[py_list[int]]` の外側は Arrow の list なのでよい）。
     pub fn arrow_collection_in_python(&self) -> Option<InferredType> {
         fn arrow_collection(t: &InferredType) -> Option<InferredType> {
             use InferredType as T;
@@ -718,7 +718,7 @@ impl InferredType {
                 None => Self::FrozenSet,
             });
         }
-        // 中身が CPython の物のコレクション（D-12・2-7）。内側が読めなければ素の `py_list` など（`list[..]` と同じ）。
+        // 中身が CPython のオブジェクトのコレクション（D-12・2-7）。内側が読めなければ素の `py_list` など（`list[..]` と同じ）。
         if let Some(inner) = ann.strip_prefix("py_list[").and_then(|s| s.strip_suffix(']')) {
             return Some(Self::PyList(Box::new(InferredType::from_ann(inner.trim()).unwrap_or(Self::Unresolved))));
         }
@@ -1159,7 +1159,7 @@ pub(crate) struct ProtocolInfo {
 #[derive(Clone, Debug)]
 pub(crate) struct FnSig {
     pub(crate) params: Vec<(String, Option<InferredType>)>,
-    /// 各パラメータが `mut` か（`params` と同じ並び・同じ長さ）。
+    /// 各パラメータが `mut` か（`params` と同じ順序・同じ長さ）。
     ///
     /// ⚠ 関数の `let` / `mut` は「**関数内で書き換えるか**」の宣言であって、
     /// 変数束縛の規則とは別。`mut` パラメータに `let` 変数を渡すのは
@@ -1173,7 +1173,7 @@ pub(crate) struct FnSig {
     /// （外部言語のスタブの `*args` / `params` / 残余引数・組み込み）。⚠ Arrow の関数へ余分な位置引数を渡すと実行時の
     /// `TypeError` なので、静的な `CallArgCountMismatch` にする（open_bugs.md の #36）
     pub(crate) variadic_keyword_only: bool,
-    /// 各パラメータの既定値が数・真偽値の文字どおりの値ならその値（`params` と同じ並び。空なら分からない）。呼び出しで省いた既定値を
+    /// 各パラメータの既定値が数・真偽値の文字どおりの値ならその値（`params` と同じ順序。空なら分からない）。呼び出しで省いた既定値を
     /// 呼ぶ側に焼き入れる（`AstAnnotations::baked_defaults`・call_speed_plan.md 5-1）。
     pub(crate) literal_defaults: Vec<Option<crate::ast::ConstLit>>,
 }
@@ -1184,7 +1184,7 @@ impl FnSig {
         self.variadic_type.is_some() && !self.variadic_keyword_only
     }
 
-    /// 可変長を `... = a, b` でしか受けないか（Arrow の関数の可変長・個数の誤りの文面で書き方を案内する）。
+    /// 可変長を `... = a, b` でしか受けないか（Arrow の関数の可変長・個数のエラーの文面で書き方を案内する）。
     pub(crate) fn keyword_variadic(&self) -> bool {
         self.variadic_type.is_some() && self.variadic_keyword_only
     }

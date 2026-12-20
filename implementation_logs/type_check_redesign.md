@@ -319,7 +319,7 @@ print(f("s"))                           # ⛔ int 宣言の引数へ str が渡�
 
 | 種別 | 実測した該当 | 現状 |
 |---|---|---|
-| **名前の存在** | `is NoSuchType`（死んだ腕 ＋ 腕の中のメンバーアクセスが全て無検査になる） | `NONE` |
+| **名前の存在** | `is NoSuchType`（死んだアーム ＋ アームの中のメンバーアクセスが全て無検査になる） | `NONE` |
 | | `c.nope`（メンバー存在。「フィールドは全て宣言必須」なのに） | 実行時のみ |
 | **個数** | 型引数の個数 `Box[int, int]` | `NONE` |
 | | 実引数の個数 | ✅（既存） |
@@ -548,7 +548,7 @@ doc コメントに相互参照を置いた。
 | ~~**2.3**~~ | ~~`enum_item_<name>` に `value: int` を登録し、メンバーを `NamedInstance` にする~~ → **✅ 完了 2026-09-13** | D-4 | `N3` `N4` `K14` → **STATIC** | 下記「2.3 の記録」 |
 | ~~**2.4**~~ | ~~**組み込み関数のシグネチャ表**~~ → **✅ 完了 2026-09-13**（4.2 と同時） | D-6 | `Z9` `Z11` `Z12` → **STATIC**／`Z10` は見送り | 下記「2.4 / 4.2 の記録」 |
 | ~~**2.5**~~ | ~~`and` / `or` の結果型を被演算子型の join にする~~ → **✅ 完了 2026-09-13** | D-10 | `O9` `O10` → **STATIC** | 下記「2.5 の記録」。⚠ **5.5 の前提** |
-| ~~**2.6**~~ | ~~`infer_binop_result` の `Any` / `Union` → `Unresolved` の 2 源を塞ぐ~~ → **❌ 取り下げ**（前提が誤り） | — | — | 下記「2.6 を取り下げた理由」 |
+| ~~**2.6**~~ | ~~`infer_binop_result` の `Any` / `Union` → `Unresolved` の 2 源を塞ぐ~~ → **❌ 取り下げ**（前提がエラー） | — | — | 下記「2.6 を取り下げた理由」 |
 | ~~**2.7**~~ | ~~コレクションリテラルの要素型を**合成**する~~ → **✅ 完了 2026-09-13** | D-3 | `L1` `L3` `L9` `L15` `L16` `L18` `L19` → **STATIC**（**7 件**） | 下記「2.7 の記録」 |
 | ~~**2.8**~~ | ~~`except ... as name` の束縛型を付ける~~ → **✅ 完了 2026-09-13** | D-4 | `E3` → **STATIC** | 下記「2.8 / 2.9 の記録」 |
 | ~~**2.9**~~ | ~~`is` の絞り込みを `match` **式**でも効かせる~~ → **✅ 完了 2026-09-13** | — | `X7` → **STATIC** | 同上 |
@@ -872,7 +872,7 @@ silent な穴ではない。塞ぐ対象ではないので取り下げる。
 | `TypeErrorKind::UnknownGuardType` / `EnumVariantNotInt` | 妥当性検査用のエラー種別（コメントで整合性検査と別系統であることを明記） | — |
 | `TypeRegistry::is_known_trait` | trait 名の判定述語（メンバー 0 個の trait も拾うため 2 つの表を見る） | — |
 
-⚠ `X6` を検査しないと**二重に見逃す**。腕が永久に死ぬうえ、腕の中では対象が存在しない
+⚠ `X6` を検査しないと**二重に見逃す**。アームが永久に死ぬうえ、アームの中では対象が存在しない
 クラスへ絞り込まれるので**メンバーアクセスが全て無検査**になる（実測）。
 
 ⚠ `N1`（最上位の `enum`）は `RUNTIME` → `STATIC` に昇格した。実行時の
@@ -1014,7 +1014,7 @@ Kind 1（同一 or 自明キャスト）か Kind 2（アップキャスト）か
 ⚠ `Aliasing::WriteBack` の例外（`mut` 引数では拡大を許さない）も**実質不要になった**が、
 同じ理由で枠は残してある。
 
-##### ⚠⚠ 廃止して初めて分かったこと — 注釈の誤りが 1 件露見した
+##### ⚠⚠ 廃止して初めて分かったこと — 注釈のエラーが 1 件露見した
 
 `examples/interop/cpp_default_arg_native_call.ar` の
 `fn touch(let _unused: float = norm(v345, m)) -> float:` は**注釈が誤っていた**。
@@ -1023,13 +1023,13 @@ C 側の宣言は `int v3_norm(const V3* v, double* out_len)` で**戻り値は 
 ⇒ `let _unused: int` に直した。
 
 ⇒ 事前の見積り「移行コストは既存例題 1 件の 1 行」は正しかったが、その 1 行は
-「書き換えが必要な正しいコード」ではなく「**隠れていた誤り**」だった。
+「書き換えが必要な正しいコード」ではなく「**隠れていたエラー**」だった。
 
 ##### 移行した例題（9 件）
 
 | 例題 | 対応 |
 |---|---|
-| `interop/cpp_default_arg_native_call.ar` | **注釈の誤りを修正**（`float` → `int`） |
+| `interop/cpp_default_arg_native_call.ar` | **注釈のエラーを修正**（`float` → `int`） |
 | `typing/int_float_widening.ar` | **中身を入れ替えた**。「暗黙拡大の実演」→「明示変換 `float(n)` の実演」 |
 | `typing/int_float_widening_error.ar` | 説明を更新（2 つのエラーは廃止の前後で**変わらず**出るので検体としては有効） |
 | 残り 7 件（`default_value_type` / `field_type` / `field_type_runtime` / `generic_type_ann` / `return_type` / `template_type_param` / `var_annotation`） | 該当箇所を `float(...)` へ |
@@ -1111,7 +1111,7 @@ C 側の宣言は `int v3_norm(const V3* v, double* out_len)` で**戻り値は 
 1 本に寄せた。⚠⚠ **そのため表の取りこぼしが偽陽性に直結する。** 実行時の挙動を
 1 組み合わせずつ実測して表を作り直した:
 
-| 演算子 | 以前の誤り | 実測に基づく修正 |
+| 演算子 | 以前のエラー | 実測に基づく修正 |
 |---|---|---|
 | `Add` | list / tuple の連結を知らない | `[1] + [2]` / `(1,) + (2,)` を追加（要素型は join） |
 | `Mul` | `str * int` / `list * int` を知らない | 追加（`"a" * 1.5` は不可のまま） |
@@ -1373,7 +1373,7 @@ print(x + 1)    # 旧: TypeError: unsupported operand types for `Add`
 
 最初は「`loop_yield` は入れ子のブロック式を貫いて外側のループ式へ届く」と考えて
 `block_return_expected` と `loop_yield_expected` を**別のスタック**にした。
-`scan_examples` が `examples/basics/block_return_typecheck.ar` で落ちて誤りが判った:
+`scan_examples` が `examples/basics/block_return_typecheck.ar` で落ちてエラーが判った:
 
 ```arrow
 let f = for i in range(4) ->list[int]:
@@ -1482,7 +1482,7 @@ let y: int = xs[0:2]        # 旧: 黙って通る。実行時には int 変数�
 ##### 偽陽性 1 件を `scan_examples` が見つけた
 
 `collection.ar` の**スライス代入** `sl_a[Index(1):Index(3)] = [20, 30]` を
-要素型と突き合わせて落ちた。右辺は「要素」ではなく**要素の並び**で、実測では
+要素型と突き合わせて落ちた。右辺は「要素」ではなく**要素の配列**で、実測では
 list / tuple / str のどれでも受け付ける（同じ例題が `(20, 30)` と `"abc"` を渡している）。
 ⇒ 添字がスライスのときは値の照合を**しない**（別の義務なので 5.2b では扱わない）。
 
@@ -1655,12 +1655,12 @@ field 'item' of class 'Holder' is declared 'T' but got 'int'
 | `C.n = "s"`（クラス名経由） | ✅ **黙って通り `s` を出す** |
 
 ⚠ 期待型の計算は**合っていた**。`let x: str = C.n` は以前からちゃんと弾かれる
-（`infer_attr` が `int` を返している）。穴は**受け手の解決**で、
+（`infer_attr` が `int` を返している）。穴は**レシーバの解決**で、
 `class_and_subst` が `NamedInstance` / `GenericInstance` しか知らず、
 クラス名そのものの型（`TypeValOf(NamedInstance(C))`）には `None` を返していた。
 呼び出し側はそこで `return` していたので、**照合に到達する前に抜けていた**。
 
-⇒ 受け手の解決を `receiver_class` に切り出し、`TypeValOf` を剥がす経路と
+⇒ レシーバの解決を `receiver_class` に切り出し、`TypeValOf` を剥がす経路と
 「変数として引けないクラス名」の経路を足した。
 
 ⚠ `static let` は存在しない（`ParseError: expected 'fn' or 'mut' after 'static'`）ので、
@@ -1697,9 +1697,9 @@ field 'item' of class 'Holder' is declared 'T' but got 'int'
 
 | | `a == "s"` | `match a: case "s":` |
 |---|---|---|
-| 結果 | `False` — **意味のある答え** | この腕に**決して入らない** |
+| 結果 | `False` — **意味のある答え** | このアームに**決して入らない** |
 | 書いた人の意図 | 「違うなら偽でいい」 | 「この場合を処理したい」 |
-| 分類 | **仕様**（B2-b が固定） | **腕が死ぬ**（3.4 の `UnknownGuardType` と同系統） |
+| 分類 | **仕様**（B2-b が固定） | **アームが死ぬ**（3.4 の `UnknownGuardType` と同系統） |
 
 ⇒ 弾くのは後者だけ。`==` の検査は入れていない。
 
@@ -1715,7 +1715,7 @@ field 'item' of class 'Holder' is declared 'T' but got 'int'
 | `list[int]` | `[1, 2]` | 一致する |
 
 ⚠ 「静的検査だけ `==` より厳しい」状態を作ってはいけない。`case 1.0` を弾いていたら
-**実行時には一致する腕を殺す**ことになる。
+**実行時には一致するアームを殺す**ことになる。
 
 ⚠ クラス（`__eq__` を定義できる）・enum・`Union`・`Any`・`Unresolved` は**素通し**。
 
@@ -1879,7 +1879,7 @@ c.m(1.5)        # 旧: 素通り。実測では 1.5 を出していた
 5.1 の `binop_result_type` は「オーバーロードがあると実引数で選ぶ必要がある（タスク 5.7）」
 としてシグネチャが 1 本のときだけ戻り値型を使っていた。その絞り込みが手に入ったので、
 `__add__` のオーバーロードにも広げられる。⚠ **ただし今回は広げていない**
-（複合代入の被演算子は 2 つで、この helper は呼び出し引数の並びを前提にしている）。
+（複合代入の被演算子は 2 つで、この helper は呼び出し引数の配列を前提にしている）。
 
 ##### 結果
 
@@ -2112,13 +2112,13 @@ c.m(1.5)        # 旧: 素通り。実測では 1.5 を出していた
 | 検体 | 内容 | 根拠 |
 |---|---|---|
 | `L11` | 注釈なしの空リテラル `let xs = []` | D-11 / U-6。`list[Any]` として legal |
-| `O7` | `and` の被演算子型が違う | D-10。`and` / `or` は join を返す。誤りは**条件位置**で D-12（5.5）が弾く |
+| `O7` | `and` の被演算子型が違う | D-10。`and` / `or` は join を返す。エラーは**条件位置**で D-12（5.5）が弾く |
 
 ⚠ `O4` `O5` `O8`（`==` / `!=` / `in` の異型比較）も長らくここに入れていたが、
 **「仕様」の実体は例題 1 ファイル**（`equality_numeric_promotion.ar`）だと実測で判った。
 異型比較を静的エラーにする案の評価は §9。
 
-#### B. 「判らない」と「誤り」を取り違えている（4 件）— **根本原因①の残り**
+#### B. 「判らない」と「エラー」を取り違えている（4 件）— **根本原因①の残り**
 
 | 検体 | 内容 | 現状 |
 |---|---|---|
@@ -2127,7 +2127,7 @@ c.m(1.5)        # 旧: 素通り。実測では 1.5 を出していた
 | `O6` | `let a: str = "s"` に `-a` | `infer_unaryop` が `Any` / `Union` だけ診断し、他は `Unresolved` を返す |
 | `E2` | `except NotAnError:`（例外クラスでない） | 妥当性検査（3.4 の `UnknownGuardType` と同系統）が無い |
 
-⚠⚠ **4 件とも「型が判らない」ではなく「型が判っていて、それが誤り」**。
+⚠⚠ **4 件とも「型が判らない」ではなく「型が判っていて、それがエラー」**。
 `Unresolved` を返して黙る＝根本原因①（`Unresolved` は万能受容体）がここに残っている。
 ⇒ **最も費用対効果が高い群**。`check_arith`（4.4）と同じ形で「不透明なら素通し・
 判っていて不可なら報告」を書けばよい。
@@ -2163,7 +2163,7 @@ c.m(1.5)        # 旧: 素通り。実測では 1.5 を出していた
 | `T2` | `let a: int = 1` に `a mustbe str` |
 
 ⚠ `cast` / `mustbe` そのものは動的でよい。しかし**成功しうる組み合わせが 1 つも無い**なら
-到達不能で、タスク 5.4（死ぬ `case` 腕）と同じ理屈で弾ける。
+到達不能で、タスク 5.4（死ぬ `case` アーム）と同じ理屈で弾ける。
 ⚠ `T1` はタスク 4.3 で `__cast__` の在処を正確に引けるようになったので**材料が揃っている**。
 
 #### F. メンバーの存在検査（2 件）
@@ -2187,7 +2187,7 @@ c.m(1.5)        # 旧: 素通り。実測では 1.5 を出していた
 | 区分 | 件数 | 塞げるか |
 |---|---|---|
 | A 仕様 | 2 | **閉じてはいけない** |
-| B 判らない/誤りの取り違え | 4 | ✅ 費用対効果が高い |
+| B 判らない/エラーの取り違え | 4 | ✅ 費用対効果が高い |
 | C 組み込みシグネチャ | 2 | ✅ 機構の設計が要る |
 | D 可変性・状態 | 2 | ✅ 既存の道具（`path_is_mutable`）で足りる |
 | E 常に失敗する変換・表明 | 2 | ✅ 5.4 と同じ理屈 |
@@ -2242,7 +2242,7 @@ c.m(1.5)        # 旧: 素通り。実測では 1.5 を出していた
 
 | # | 内容 | 検体 | 依存 | 見積 |
 |---|---|---|---|---|
-| ~~**7.1**~~ | ~~「判らない」と「誤り」の取り違えを直す~~ → **✅ 完了 2026-09-15** | `C13` `K3` `O6` `E2` | — | 下記「7.1 の記録」。4 件**全て STATIC** |
+| ~~**7.1**~~ | ~~「判らない」と「エラー」の取り違えを直す~~ → **✅ 完了 2026-09-15** | `C13` `K3` `O6` `E2` | — | 下記「7.1 の記録」。4 件**全て STATIC** |
 | ~~**7.2**~~ | ~~`let` への書き込み経路の非対称を埋める~~ → **✅ 完了 2026-09-15** | `M5` `Z7` | — | 下記「7.2 の記録」。2 件**とも STATIC** |
 | ~~**7.3**~~ | ~~「常に失敗する」変換・表明を弾く~~ → **✅ 完了 2026-09-15** | `T1` `T2` | 4.3 / 5.4 | 下記「7.3 の記録」。2 件**とも STATIC** |
 | ~~**7.4**~~ | ~~組み込み関数のシグネチャ表~~ → **✅ 完了 2026-09-15** | `Z10` `Z5` | — | 下記「7.4 の記録」。2 件**とも STATIC**。⚠ **機構の新設は不要だった** |
@@ -2253,7 +2253,7 @@ c.m(1.5)        # 旧: 素通り。実測では 1.5 を出していた
 
 ---
 
-#### 7.1 「判らない」と「誤り」の取り違え（`C13` `K3` `O6` `E2`）
+#### 7.1 「判らない」と「エラー」の取り違え（`C13` `K3` `O6` `E2`）
 
 | 検体 | コード | 現状の理由 |
 |---|---|---|
@@ -2262,7 +2262,7 @@ c.m(1.5)        # 旧: 素通り。実測では 1.5 を出していた
 | `O6` | `let a: str = "s"` に `-a` | `infer_unaryop` が `Any` / `Union` だけ診断 |
 | `E2` | `except NotAnError:`（例外クラスでない） | 妥当性検査が無い（3.4 の `UnknownGuardType` と同系統） |
 
-⚠⚠ 4 件とも**型は判っていて、それが誤り**。`Unresolved` を返して黙る＝**根本原因①**
+⚠⚠ 4 件とも**型は判っていて、それがエラー**。`Unresolved` を返して黙る＝**根本原因①**
 （`Unresolved` は万能受容体）がここに残っている。
 ⇒ `check_arith`（4.4）と同じ形：**不透明なら素通し・判っていて不可なら報告**。
 
@@ -2304,7 +2304,7 @@ c.m(1.5)        # 旧: 素通り。実測では 1.5 を出していた
 
 例外クラスの判定は `class_implements_trait(.., "Error")`。組み込み例外は
 `class_bases = ["Error"]` で登録されており、利用者の `class MyErr(Error)` も同じ経路で通る。
-⚠ 未知の名前も弾く（`UnknownGuardType` と同じ「腕が永久に死ぬ」系統）。
+⚠ 未知の名前も弾く（`UnknownGuardType` と同じ「アームが永久に死ぬ」系統）。
 ⚠ trait / protocol 名は `is_known_class` に載らないので先に除外する。
 
 ###### 副産物: `~` の結果型が**無条件 `Int`** だった
@@ -2419,7 +2419,7 @@ c.m(1.5)        # 旧: 素通り。実測では 1.5 を出していた
 | `T2` | `int` の値に `mustbe str` |
 
 ⚠ `cast` / `mustbe` そのものは**動的でよい**。弾くのは「**成功しうる組み合わせが 1 つも無い**」
-場合だけで、これはタスク 5.4（死ぬ `case` 腕）と同じ理屈。
+場合だけで、これはタスク 5.4（死ぬ `case` アーム）と同じ理屈。
 ⚠ `T1` はタスク 4.3 で `__cast__` の在処を正確に引けるようになっており**材料が揃っている**。
 
 ##### 7.3 の記録 【✅ 完了 2026-09-15】
@@ -2501,7 +2501,7 @@ c.m(1.5)        # 旧: 素通り。実測では 1.5 を出していた
 
 ##### 7.4 の記録 【✅ 完了 2026-09-15・⚠ **起票時の前提が誤っていた**】
 
-###### ⚠⚠ 「名前を占有できないから新しい機構が要る」は**誤りだった**
+###### ⚠⚠ 「名前を占有できないから新しい機構が要る」は**エラーだった**
 
 起票時（および タスク 2.4）は次のように書いていた:
 
@@ -2509,7 +2509,7 @@ c.m(1.5)        # 旧: 素通り。実測では 1.5 を出していた
 > （例題が実際に `len` を変数名に使っている・**実測 3 箇所**）。
 > ⇒ **呼び出し点だけで引く表**が要る。1 タスク分の設計。
 
-測り直すと**どちらも誤り**だった:
+測り直すと**どちらもエラー**だった:
 
 | 主張 | 実測 |
 |---|---|
@@ -2581,7 +2581,7 @@ AttributeError: 'Box' has no field 'newattr'; all fields must be declared in the
 |---|---|---|
 | **A. 外部言語クラス**（スタブの無い `import[py]`） | 5 | 下記 |
 | C. `new_type` の合成フィールド `value` が静的側に未登録 | 6 | 基底型で登録（`.value` の型検査も効くようになる） |
-| D. protocol 受け手を普通のクラスとして引いている | 6 | `registry.protocol()` を引く |
+| D. protocol レシーバを普通のクラスとして引いている | 6 | `registry.protocol()` を引く |
 | E. `slice` のメンバー（`begin`/`end`/`step`）表が無い | 1 | 表に足す |
 | F. `Error` にフィールド未登録（サブクラスが継承できない） | 1 | 組み込み例外と同じ 5 フィールドを `Error` にも |
 | G. enum の変種・`.value` | 2 | `enum_item_*` の索引 |
@@ -2679,7 +2679,7 @@ registry.member_set_is_closed(class_name) -> bool
 ⇒ **`RUNTIME` が 0 件になった**（残る 6 件はすべて `NONE`）。
 
 ⚠ 副産物: `new_type` の `.value` と enum の `.value` に**型が付いた**ので、
-`let s: str = Celsius(1.0).value` のような誤りも捕まるようになった。
+`let s: str = Celsius(1.0).value` のようなエラーも捕まるようになった。
 
 **ゲート結果**
 
@@ -2715,7 +2715,7 @@ registry.member_set_is_closed(class_name) -> bool
 ⚠⚠ **タスク 4.4 の撤回判断を覆す。** 4.4 で「既存例題が仕様として固定している」ため撤回したが、
 実測するとその仕様の実体は**1 ファイル**だった。コスト見積もりが過大だった。
 
-##### 新たに捕まる誤り（実測で出た組み合わせ）
+##### 新たに捕まるエラー（実測で出た組み合わせ）
 
 | 組み合わせ | 常に `False` になる理由 |
 |---|---|
@@ -2836,7 +2836,7 @@ Arrow の綴りは **`Option[T]`**（キーワード）で、`from_ann` が `Uni
 | 素の容器型フィールドへの添字 | `mut v: list` フィールド → `c.v[0]` |
 | 可変長 / オーバーロード関数を**値として**参照 | `fn_value_type` が `None` を返す |
 
-⚠⚠ **当初ここに「戻り値注釈の無い関数の呼び出し」を挙げたが誤りだった**（2026-09-15 に訂正）。
+⚠⚠ **当初ここに「戻り値注釈の無い関数の呼び出し」を挙げたがエラーだった**（2026-09-15 に訂正）。
 `fn f(): return 1` は **`function 'f' is missing a return type annotation` という静的エラー**で、
 合法な `Unresolved` の源ではない（引数注釈も必須）。実測で 3 パターンとも合法なのを確かめ直した。
 
@@ -3052,7 +3052,7 @@ let s: str = xs[1]    # zs[0] が str かもしれないので弾いてはいけ
 | 検体 | 内容 | 根拠 |
 |---|---|---|
 | `L11` | 注釈なしの空リテラル `let xs = []` | D-11 / U-6。`list[Any]` として legal |
-| `O7` | `and` の被演算子型が違う | D-10。join を返すので正当な式。誤りは条件位置で D-12 が弾く |
+| `O7` | `and` の被演算子型が違う | D-10。join を返すので正当な式。エラーは条件位置で D-12 が弾く |
 
 ⚠ ⇒ **型義務の網としては上限に到達した。** 以降は
 フェーズ 8（要素型を捨てる経路）・フェーズ 9（campaign 中に見つけた本体側のバグ）が残る。
@@ -3346,7 +3346,7 @@ Python の `list` / `dict` / `set` には要素型が無いので、翻訳時に
 
 | 例題 | 何を実演していたか | 結果 |
 |---|---|---|
-| `classes/attr_access_paths.ar` | 実行時 `AttributeError` の捕捉 | ✅ **受け手を `complex` に変えて残した**（メンバー集合を静的に持たない組み込み型） |
+| `classes/attr_access_paths.ar` | 実行時 `AttributeError` の捕捉 | ✅ **レシーバを `complex` に変えて残した**（メンバー集合を静的に持たない組み込み型） |
 | `exceptions/try_except.ar` | 実行時 `TypeError` の捕捉 | ✅ **`dict` の `NaN` キーへ移して残した**（値によってしか決まらない失敗） |
 | `collections/store_copy_semantics.ar` | 格納時の複製 | ✅ **`list[Any]` ＋ `mustbe` で残した** |
 | `typing/arith_operand_check.ar` ・ `cross_type_equality.ar` ・ `basics/equality_numeric_promotion.ar` | 異型比較の**実行時の答え** | ⛔ **失った** ⇒ 単体テストへ移した（下記） |
@@ -3488,7 +3488,7 @@ None => Self::List          // ← 要素型を捨てて素の `list` にする
 **注釈が無視されて右辺の型がそのまま入る**（実測: 変数の型は `tuple[int, int]` になる）。
 
 ⚠ 実害が見えにくいのは「右辺が正しい型を持っていた」だけで、`Unresolved` は万能受容体なので
-`let t: tuple = 1` のような誤りも通る可能性がある（実装時に確認すること）。
+`let t: tuple = 1` のようなエラーも通る可能性がある（実装時に確認すること）。
 
 ⚠ `Tuple` は `InferredType::Tuple(Vec<InferredType>)` しか無く**要素数が固定**。
 「要素数を問わない tuple」を表す形（`Tuple` の空ベクタ？ 専用の変種？）を決める必要がある。
@@ -3689,21 +3689,21 @@ VmForceError: cannot compile top-level statement `AttrCompoundAssign` to bytecod
 
 **原因は 1 行で言える。** `vm/compiler/stmt_assign.rs` の `compile_attr_compound_assign` が
 `Expr::Subscript` と `Expr::Attr` は扱っていたが **`Expr::TraitAccess` だけ持っていなかった**。
-一方で単純代入側の `compile_attr_assign` には `TraitAccess` の腕があり、
+一方で単純代入側の `compile_attr_assign` には `TraitAccess` のアームがあり、
 `Op::GetTraitAttr` / `Op::SetTraitAttr` は**両方とも既に存在していた**。⇒ 新しい op は不要。
 
 **先にツリーウォークの評価順を実測した**（`interpreter/exec/dispatch.rs`）:
 
 1. `rhs = eval(value)` — **右辺が先**
-2. `lhs = eval(target)` — 受け手を 1 回目の評価
+2. `lhs = eval(target)` — レシーバを 1 回目の評価
 3. `binop(lhs, rhs)`
-4. `attr_assign(target, result)` — 受け手を **2 回目**の評価
+4. `attr_assign(target, result)` — レシーバを **2 回目**の評価
 
-⇒ バイトコードもこの順をそのまま写した（`Subscript` の腕と同じ形）。
-受け手を 2 度評価するのは無駄に見えるが、**ツリーウォークと意味を合わせる方を優先した**
-（受け手が副作用を持つ式のときに差が出る）。
+⇒ バイトコードもこの順をそのまま写した（`Subscript` のアームと同じ形）。
+レシーバを 2 度評価するのは無駄に見えるが、**ツリーウォークと意味を合わせる方を優先した**
+（レシーバが副作用を持つ式のときに差が出る）。
 
-**検証した 4 形**: 関数本体 / `str` の `+=` / 受け手が式 / `-=` `*=` — 全部ツリーウォークと一致。
+**検証した 4 形**: 関数本体 / `str` の `+=` / レシーバが式 / `-=` `*=` — 全部ツリーウォークと一致。
 
 **再発を防ぐ網**: `examples/classes/trait_qualified_compound_assign.ar` を新設。
 `force_gate` は「例題が VM に載るか」を見るので、**例題を置いた時点で網になる**。
@@ -3840,7 +3840,7 @@ basics collections classes typing exceptions async bench apps interop
 
 > 二つとも ungated であることを明記してください
 
-##### ⚠⚠ 起票時の「どのゲートにも掛かっていない」は**誤り**だった
+##### ⚠⚠ 起票時の「どのゲートにも掛かっていない」は**エラー**だった
 
 実測すると、ゲートは**選び方が 2 通り**ある:
 
@@ -3988,7 +3988,7 @@ git に**追跡されている**ので、ゲートを回すたびに `git status
 
 ### 9.7 非テンプレート名の型引数 `[...]` が黙って捨てられる
 
-##### ⚠⚠ 起票時の診断は**誤りだった**（2026-09-17 に訂正）
+##### ⚠⚠ 起票時の診断は**エラーだった**（2026-09-17 に訂正）
 
 最初は「`Optional[T]` が静的に解決されない」と起票し、**タスク 7.6 の前提**とした。
 調べ直すと:
@@ -4085,7 +4085,7 @@ Arrow の型は小文字の `list` で、**`List` という型は存在しない
 
 ##### ⚠⚠ 退行を出した（2026-09-19 報告 → 2026-09-20 修正）
 
-**パーサに判定させたのが誤りだった。**
+**パーサに判定させたのがエラーだった。**
 
 ```arrow
 from tmod import[ar] Box          # tmod.ar に class Box[T]
@@ -4097,10 +4097,10 @@ let b: Box[int] = Box[int](3)     # ⛔ ParseError: type `Box` does not take typ
 ⇒ **モジュールを跨ぐテンプレート注釈が丸ごと書けなくなっていた。**
 
 ⚠ 起票時のコミットメッセージに「import 先のテンプレートもここで弾かれる。
-**これは退行ではない**」と書いたが、**誤りだった**。確かに `[...]` は従来も捨てられて
+**これは退行ではない**」と書いたが、**エラーだった**。確かに `[...]` は従来も捨てられて
 いたが、捨てた結果の `Box` は
 [`type_utils.rs`](../src/type_check/type_utils.rs) の
-`(GenericInstance{name: a, ..}, NamedInstance(e)) if a == e` の腕（タスク 2.1）で
+`(GenericInstance{name: a, ..}, NamedInstance(e)) if a == e` のアーム（タスク 2.1）で
 **通っていた**。⇒ 「捨てられていたから元から壊れていた」まで確かめずに書いた。
 
 ⚠⚠ **パースエラーなのが特に悪い。** プログラムが動かないだけでなく、
@@ -4186,13 +4186,13 @@ declared 'T' but got 'int'`（基準バイナリでも同じ）。**テンプレ
 ところが `Stmt::ClassDef` には `bases: Vec<String>`（名前だけ）しか載せておらず、
 **型引数はそこで消えていた**。⇒ 型検査は最初から情報を持っていなかった。
 
-⇒ `Stmt::ClassDef` に **`base_args: Vec<Vec<String>>`**（`bases` と同じ並び）を足し、
+⇒ `Stmt::ClassDef` に **`base_args: Vec<Vec<String>>`**（`bases` と同じ順序）を足し、
 レジストリが `クラス → 基底 → 型引数` を持つようにした。これで 2 症状が両方消える:
 
 | 症状 | 直し方 |
 |---|---|
 | `field 'v' of class 'IntHolder' is declared 'T' but got 'int'` | `declared_field_type` が trait のフィールド型を読むときに **`T` → 具体型へ置換**する（`subst_trait_params`） |
-| `'h' is declared 'Holder[int]' but initialized with 'IntHolder'` | `type_matches_exact` に **期待型が `GenericInstance` の腕**を足し、クラスが渡した型引数と照合する（`base_args_match`） |
+| `'h' is declared 'Holder[int]' but initialized with 'IntHolder'` | `type_matches_exact` に **期待型が `GenericInstance` のアーム**を足し、クラスが渡した型引数と照合する（`base_args_match`） |
 
 ##### AST を変える判断
 
@@ -4201,7 +4201,7 @@ declared 'T' but got 'int'`（基準バイナリでも同じ）。**テンプレ
 ⇒ **追加フィールドにした**（既存の読み手は無変更）。構築地点 6 箇所と
 網羅パターン 3 箇所だけが追従で、rustc が全部指してくれる。
 
-⚠ 並行ベクタなので `ast.rs` に「**`bases` と同じ並び・同じ長さ**」を不変条件として明記した。
+⚠ 並行ベクタなので `ast.rs` に「**`bases` と同じ順序・同じ長さ**」を不変条件として明記した。
 ⚠ テンプレート実体化（`interpreter/templates.rs`）では **`base_args` も置換する**。
 `class Outer[T](Holder[T])` を `Outer[int]` として実体化したら基底は `Holder[int]`。
 ⚠ 実行時（`exec_class_def`）と `parse_ar`（`ast_value.rs`）は `base_args: _` で受ける。
@@ -4222,7 +4222,7 @@ declared 'T' but got 'int'`（基準バイナリでも同じ）。**テンプレ
 | 時期 | 挙動 |
 |---|---|
 | 9.7 より前 | 注釈の `[str]` がパーサで捨てられ `Holder` になり、**通っていた** |
-| 9.7 〜 9.9 | `Holder[str]` は残るが `GenericInstance` を受ける腕が無く、**`Trait[Args]` を一律に弾いていた**（正常系の `Holder[int]` も落ちていた） |
+| 9.7 〜 9.9 | `Holder[str]` は残るが `GenericInstance` を受けるアームが無く、**`Trait[Args]` を一律に弾いていた**（正常系の `Holder[int]` も落ちていた） |
 | 9.9 以降 | クラスが渡した型引数と照合。`Holder[int]` は通り `Holder[str]` だけ弾く |
 
 ⇒ **エラー例題だけでは直ったことを示せない。** 正常系（`trait_template_args.ar`）が
@@ -4399,7 +4399,7 @@ Arrow には**暗黙の実体化が無い**（型引数なしの呼び出しは 
 | ~~**10-14**~~ | ~~`int` などの属性アクセスを静的に検査しない（重さ: 中）~~ **完了（2026-09-28）** | なし | 小 |
 | ~~**10-15**~~ | ~~`freeze` した変数への `mut self` メソッド呼び出しを静的に検査しない（重さ: 低）~~ **完了（2026-09-27）** | なし | 小 |
 | ~~**10-16**~~ | ~~関数・ブロックの中のクラス定義・`import` が内部エラー（`VmForceError`）（重さ: 中）~~ **完了（2026-09-29）** | なし | 中 |
-| ~~**10-17**~~ | ~~誤りの位置が出ない（重さ: 中）~~ **完了（2026-09-29）** | なし | 大 |
+| ~~**10-17**~~ | ~~エラーの位置が出ない（重さ: 中）~~ **完了（2026-09-29）** | なし | 大 |
 | ~~**10-18**~~ | ~~Python のクラス本体の中のクラス（`class Outer: class Inner:`）が変換で黙って消える（重さ: 低）~~ **完了（2026-09-29）** | なし | 小 |
 | ~~**10-19**~~ | ~~組み込みの例外をまとめて捕まえる手段が無い（`except Exception` が `RuntimeError` などを捕まえない）（重さ: 中・要判断）~~ **完了（2026-09-30）** | なし | 小 |
 
@@ -4461,7 +4461,7 @@ Arrow には**暗黙の実体化が無い**（型引数なしの呼び出しは 
 3. **置換の特例を外す**: テンプレートの呼び出し（`Box[int](..)` / `ident[int](..)`）の引数と結果の型は、**単相化した宣言のシグネチャ**で読む（置換しない）。`class_and_subst` で型引数を置き換えて読むのは **trait のテンプレートだけ**。テンプレートの本体の中（型変数のまま）は、型変数を `Unresolved`（何でも受ける）として読む（具体化した本体は 2-13 で別に検査される）。
 4. **確かめる**: 「具体的な型引数のクラスの具体化に、単相化した具体クラスが無い」を `debug_assert!` にし（エディタで import を読めていないときを除く）、デバッグビルドで全例題の型検査を通して**1 度も鳴らない**ことを確かめた。
 
-⚠ **残した `GenericInstance`**（特例ではないもの）: 型の表現そのもの（`types.rs`）・型の中を辿る再帰（`mentions_type_param` / `resolve_protocols` / 置換）・「クラスのような型か」の判定（演算子・`new_type`・キャスト）・trait のテンプレートの照合（`Holder[int]` を注釈に書いた形・trait は単相化しない）・メソッド呼び出しの受け手と `class_and_subst` で具体クラスを引く所（`instance_class`）。
+⚠ **残した `GenericInstance`**（特例ではないもの）: 型の表現そのもの（`types.rs`）・型の中を辿る再帰（`mentions_type_param` / `resolve_protocols` / 置換）・「クラスのような型か」の判定（演算子・`new_type`・キャスト）・trait のテンプレートの照合（`Holder[int]` を注釈に書いた形・trait は単相化しない）・メソッド呼び出しのレシーバと `class_and_subst` で具体クラスを引く所（`instance_class`）。
 ⚠ 残る置換（`subst_type_params`）は trait のテンプレートと、本体の中の型変数を `Unresolved` へ写す表だけ。
 ⚠ 型注釈の中の具体化も作るので、注釈の型引数の数違い（`let b: Box[int, int] = ..`）は**展開時の** `TemplateError` になった（型義務 K13）。展開時の `TemplateError` は実行時のものと文面が同じなので、`type_obligations.ps1` は CLI に `AR_EXPANSION_MARK` を渡して「展開で止まった（実行の前）」を `STATIC` と数える。
 
@@ -4482,7 +4482,7 @@ call_check.rs 4 / binop.rs 3 / registry/builder.rs 1
 
 **完了（2026-09-27）**: 残りの 2 つを済ませた。①`type_obligations` に**テンプレートの検体 8 件**（K16〜K23: メソッドの引数・戻り値・具体化した本体のフィールド代入・型注釈にしか現れない具体化・テンプレート関数の結果型・protocol 適合・`gen` の yield・制約付きテンプレート）を足した。全件 `STATIC`。②`syntax_cov.ps1` を走らせ、テンプレートの具体化（`TemplateInstantiate`）が**入れ子の関数（NESTED-GAP）・クラスの本体・モジュールの最上位・非同期タスクの本体**に一度も書かれていないことを見つけて、例題 `typing/template_contexts.ar` / `_error.ar` で埋めた（どれも今回の名前空間の分離・D36・ワーカーの登録の組み直しが関わる場所）。
 
-**一部完了（2026-09-26）**: `template_method_error.ar`（メソッド引数・戻り値・具体化した本体）と `template_gen.ar`（`gen f[T]`）を足した。`template_type_param_error.ar` に具体化した本体の誤り（Section 3 / 4）を足した。（メタ関数の設計書の 2-14 / 2-15 で）`template_constrained_error.ar`（制約付き・宣言より前の具体化・protocol 不適合）・`template_protocol.ar`・`template_module.ar` / `template_module_error.ar`（`import` したテンプレート）を足した。**残り**: `type_obligations` の検体の登録・`syntax_cov` のテンプレート関連 `NESTED-GAP` の洗い出し。
+**一部完了（2026-09-26）**: `template_method_error.ar`（メソッド引数・戻り値・具体化した本体）と `template_gen.ar`（`gen f[T]`）を足した。`template_type_param_error.ar` に具体化した本体のエラー（Section 3 / 4）を足した。（メタ関数の設計書の 2-14 / 2-15 で）`template_constrained_error.ar`（制約付き・宣言より前の具体化・protocol 不適合）・`template_protocol.ar`・`template_module.ar` / `template_module_error.ar`（`import` したテンプレート）を足した。**残り**: `type_obligations` の検体の登録・`syntax_cov` のテンプレート関連 `NESTED-GAP` の洗い出し。
 
 ⚠⚠ **このバグ群が長く残ったのは例題が無かったから。** 直す前に網を張る。
 
@@ -4546,7 +4546,7 @@ a.audit(5)
      （`Interpreter::class_call_ctx`・呼ばれた関数が入口で取り去る）。
    - メソッドの中で出した非同期タスクの本体 → タスクへ文脈（クラスの深い複製）を送る。
      ⚠ 以前はここで落ちたタスクの結果が**黙って `None`** になっていた。
-4. **既存の例題・テストが誤りに頼っていた**: `private:` の下に公開のつもりのメソッドを並べていた
+4. **既存の例題・テストがエラーに頼っていた**: `private:` の下に公開のつもりのメソッドを並べていた
    （`public:` の書き忘れ）ものが 4 件（`classes/attr_access_paths.ar` / `classes/class_trait.ar` /
    テスト 2 本）。`public:` を足した。
 5. 網: 例題 `classes/private_method.ar` / `_error.ar`、型検査のテスト 7 本（`type_check_tests/access.rs`）、
@@ -4590,7 +4590,7 @@ for s in each([1, 2]):
    実行時の注釈の表 `primitive_ann_matches`）。要素型を書かない `generator` はどの `generator[T]` も受ける
    （例題が 9 箇所で使う形）。`generator[T]` どうしは要素型で比べる（取り出すだけなので共変）。
    ⚠ 以前は `enumerate(..)` の結果（`generator[tuple[..]]`）を `generator` と注釈した変数・戻り値・仮引数へ
-   渡せなかった（偽の誤り・実測）。これも直った。
+   渡せなかった（偽のエラー・実測）。これも直った。
 4. 型を辿る関数（名前の実在検査・trait の型変数・protocol の解決）が `IteratorOf` の内側も見るようにした
    （`generator[Nope]` を未知の型として報告する・`generator[Named]` に適合クラスの列を渡せる）。
 5. **実行時は変えていない**: この形は型検査で止まるようになったので、実行時の検査は足していない。
@@ -4632,7 +4632,7 @@ print(a, b)
 期待: 通って `main 1` を出す（実行時は正しく区別している）。
 
 ⚠ 原因: 型検査のレジストリがクラス・関数を**素の名前だけ**で集めている
-（`import` の本体の宣言も同じ表に入る）。実行時の名前空間の分離（2026-09-26）の静的な側の対応物。
+（`import` の本体の宣言も同じ表に入る）。実行時の名前空間の分離（2026-09-26）の静的な側の対応オブジェクト。
 テンプレートの具体化（`t.Box[int]` とメインの `Box[int]`）も同じ理由で混ざる。
 
 **完了（2026-09-28）**: 方針（利用者の判断）: **モジュールの型はモジュール名の名前空間で定義する**
@@ -4705,10 +4705,10 @@ a.bump()
 2. **展開器は変えていない**: 具体化の場所の収集（`collect_sites_expr`）は元から `TemplateInstantiate` を
    位置を問わず拾うので、読み方を直すだけで `Stack[int]` / `Counter[int]` の具体クラスが作られる。
    テンプレートの本体の中の `Counter[T].n` も、具体化するとき `Counter[int].n` に置き換わる。
-3. **実行時**: 呼び出し以外の `TemplateInstantiate` は「すぐ呼べ」という誤りだった。単相化した具体クラスは
+3. **実行時**: 呼び出し以外の `TemplateInstantiate` は「すぐ呼べ」というエラーだった。単相化した具体クラスは
    `Stack[int]` という名前で宣言されているので、その名前を普通の識別子として読む（VM の `compile_expr`・
    ツリーウォークの `eval` の両方。宣言した枠が関数ならローカル、最上位なら大域）。
-4. **型検査**: `TypeValOf(Stack[int])`（具体化の型値）の受け手を単相化した具体クラスとして引く
+4. **型検査**: `TypeValOf(Stack[int])`（具体化の型値）のレシーバを単相化した具体クラスとして引く
    （静的メソッドの呼び出し `call_check`・属性の読み `infer_attr`）。以前は `TypeValOf` の中が `NamedInstance` の
    ときしか引いておらず、結果の型が付かなかった。
 5. ⚠ 残した穴: import したモジュールのテンプレート（`m.Stack[int].empty()`）はパーサに分からないので従来どおり
@@ -4732,7 +4732,7 @@ if s is Stack[int]:
 
 **完了（2026-09-27）**:
 
-1. **パーサ**: `is` の後ろ（式の `x is T` と `match` の `is T:` 腕）で、名前の直後が `[` なら型式として読む。
+1. **パーサ**: `is` の後ろ（式の `x is T` と `match` の `is T:` アーム）で、名前の直後が `[` なら型式として読む。
    何を判定できるかは型検査が決める（パーサは import 先のテンプレートを知らない・9.7 の退行と同じ理由）。
 2. **実行時も直した**（パースを通しても常に偽だった）: 単相化したクラスの `name` はテンプレートの名前
    （`Stack`・2-8）なので、`is Stack[int]` を判定する材料が無かった。`ClassValue::instance_name`
@@ -4741,13 +4741,13 @@ if s is Stack[int]:
    `Pair[str,int]` で、そのままだと一致しなかった（実測）。`is Stack`（素のテンプレート名）は従来どおり
    どの具体化にも真。
 3. **型検査**: 絞り込みの型は注釈と同じ（`GenericInstance`）にする。名前のまま `NamedInstance("Stack[int]")`
-   にすると `Stack[int](..)` の値の型と別物になり、腕の中でメンバーが引けない。
+   にすると `Stack[int](..)` の値の型と別物になり、アームの中でメンバーが引けない。
 4. **妥当性検査を `is` の全部で行う**（同じ調査で見つけた穴）: 型名の存在検査（3.4・検体 X6）が
-   **`match` の腕からしか呼ばれておらず**、`if x is NoSuch:` も式の `x is Nope` も黙って通っていた（実測・
+   **`match` のアームからしか呼ばれておらず**、`if x is NoSuch:` も式の `x is Nope` も黙って通っていた（実測・
    分岐が永久に死ぬ）。`Expr::IsType` の推論でも呼ぶ。エディタで import を読めていないときは見送る
    （`check_ann_names_exist` と同じ）。`generator` など実行時の型名も `type_name_exists` で受ける。
-5. **判定できない型は弾く**（新しい誤り `GuardTypeNotTestable`）: `is list[int]` は実行時に「`list` か」しか
-   確かめられないのに腕の中では `list[int]` へ絞り込まれるので、「`is list` と書く」と案内して弾く。
+5. **判定できない型は弾く**（新しいエラー `GuardTypeNotTestable`）: `is list[int]` は実行時に「`list` か」しか
+   確かめられないのにアームの中では `list[int]` へ絞り込まれるので、「`is list` と書く」と案内して弾く。
    `Union[..]` / 関数型など（実行時の `is` では常に偽）も同じ。`[` の無い綴り（`is list` / `is function`）は従来どおり。
    テンプレートでない名前・知らない名前に `[..]` が付いていたら未知の型（`is str[int]`）。
 6. 網: 例題 `typing/is_template_instance.ar` / `_error.ar`、パーサのテスト 2 本、型検査のテスト 6 本
@@ -4783,7 +4783,7 @@ print(c.count)
    `m.x` の読み（`get_attr_val`）と `m.f()` の呼び出しは `Interpreter::namespace_member` を通り、`live` に載った
    名前は**モジュールの大域の今の値**を読む。変わらない名前（関数・`let` / `const`）は従来どおり写しから読む
    （`mut` の無いモジュールは `live` が `None` で、読みの手間は変わらない）。
-2. 今の大域は `scopes[0]` にある（領域のその添字は空の置き物）ので、読む側がどちらかを選ぶ。関数の中から
+2. 今の大域は `scopes[0]` にある（領域のその添字は空の置きオブジェクト）ので、読む側がどちらかを選ぶ。関数の中から
    読んでも・同じモジュールを 2 つの別名で import しても同じ値になる。非同期のワーカーへ送る複製も
    `live` を引き継ぐ（ワーカーにも同じ添字で大域がある）。
 3. ⚠ `from m import x` は import した時点の値を束縛する（Python と同じ・変えていない）。
@@ -4807,13 +4807,13 @@ print(nonexistent(2))
 
 1. 識別子を今のスコープでも関数表でも引けないとき、以前は `Unresolved` に倒して素通しにしていた。
    **どこにも無い名前**を `UndefinedName`（`name 'x' is not defined`）で弾く（`infer` の `Expr::Ident`）。
-2. **判定は保守的**（偽の誤りを出さない側）。次のどれかなら通す:
+2. **判定は保守的**（偽のエラーを出さない側）。次のどれかなら通す:
    - プログラムの**どこかで束縛される名前**（`type_check::names::collect_declared_anywhere`・`import` の本体へは
-     降りない）。前方参照（後で宣言される最上位の名前を関数の中から読む）やスコープの細部の食い違いで偽の誤りを
-     出さないため。取りこぼすのは「同じ名前がどこか別の場所で束縛されている」誤りだけ。
+     降りない）。前方参照（後で宣言される最上位の名前を関数の中から読む）やスコープの細部の食い違いで偽のエラーを
+     出さないため。取りこぼすのは「同じ名前がどこか別の場所で束縛されている」エラーだけ。
    - 実行時が宣言なしで解決する名前（`RUNTIME_BUILTIN_NAMES`）。⚠ **実行時の表の写し**なので、
      `interpreter/tests` の `checker_knows_every_runtime_builtin_name` が**両方向**を突き合わせる（実行時の大域・
-     `VM_BUILTIN_NAMES`・`eval/builtins.rs` の腕がすべて表にあるか／表の名前を実行時がすべて知っているか）。
+     `VM_BUILTIN_NAMES`・`eval/builtins.rs` のアームがすべて表にあるか／表の名前を実行時がすべて知っているか）。
      書いている途中で `Ok` / `Err` と組み込みの列挙の要素のクラス 4 つの漏れをこのテストが見つけた。
    - クラス / trait / protocol / 関数 / テンプレートの名前・今見えている型変数・`Self`・`case _:` の `_`。
    - import 先を読めていない環境（エディタ）では判定しない（`registry_incomplete`）。
@@ -4874,18 +4874,18 @@ print(label(1))
 1. **表を持たずに決められる範囲だけ**を静的エラーにした（表を二重に持つと実行時とずれる）:
    - **属性の読み**: 組み込みの値（`int` / `float` / `complex` / `bool` / `str` / `None` / 容器 / `generator[T]`）は
      読める属性を持たない。実行時の属性の読み（`get_attr_val`）はインスタンス・クラス・名前空間などにしか
-     腕が無く、組み込みの値は必ず `AttributeError` になる（実測で確かめた）。
+     アームが無く、組み込みの値は必ず `AttributeError` になる（実測で確かめた）。
    - **メソッド呼び出し**: `int` / `float` / `bool` / `None` はメソッドを 1 つも持たない（実行時のメソッド
-     呼び出しに腕が無い）。`complex` は `real` / `imag` / `angle` だけ。
-2. ⚠ 呼び出しの検査は、組み込みの受け手のメソッド呼び出し `s.upper()` の呼び先 `s.upper` を**普通の属性の
+     呼び出しにアームが無い）。`complex` は `real` / `imag` / `angle` だけ。
+2. ⚠ 呼び出しの検査は、組み込みのレシーバのメソッド呼び出し `s.upper()` の呼び先 `s.upper` を**普通の属性の
    読みとして**推論していた。そのままだと正しい呼び出しまで弾くので、呼び出しの検査が「呼び先だ」というフラグ
-   （`attr_is_callee`）を立て、`infer_attr` が入口で取り去る（受け手の内側の `a.b` は読みのまま）。
+   （`attr_is_callee`）を立て、`infer_attr` が入口で取り去る（レシーバの内側の `a.b` は読みのまま）。
 3. **残した穴**: `str` / 容器のメソッドの**名前**（`s.nonexistent()`・`xs.foo()`）はまだ静的に見ない。
-   実行時の表（`eval_str_method` などの `match` の腕）しか無いので、静的な側にコピーを持つとずれる。
+   実行時の表（`eval_str_method` などの `match` のアーム）しか無いので、静的な側にコピーを持つとずれる。
    やるなら実行時と型検査が同じ表を引く形にしてから。
 4. 既存の例題の手当て: `classes/attr_access_paths.ar` は「実行時に `AttributeError` を捕まえる」ために
-   `complex` の穴を使っていたので、要素型を書かない `generator` の受け手に替えた（出力は同じ）。
-   `basics/complex_error.ar` は誤りの例のまま（実行時の誤りが静的な誤りに変わった・注記を更新）。
+   `complex` の穴を使っていたので、要素型を書かない `generator` のレシーバに替えた（出力は同じ）。
+   `basics/complex_error.ar` はエラーの例のまま（実行時のエラーが静的なエラーに変わった・注記を更新）。
 5. 網: 例題 `typing/builtin_members.ar` / `_error.ar`、型検査のテスト 4 本（`access.rs`）、
    `type_obligations` の検体 M10（以前は RUNTIME）。
 
@@ -4908,7 +4908,7 @@ b.set(2)
 
 **完了（2026-09-27）**:
 
-1. `freeze` に限らず、**変更できない受け手への `mut self` メソッド**が静的に止まっていなかった。
+1. `freeze` に限らず、**変更できないレシーバへの `mut self` メソッド**が静的に止まっていなかった。
    組み込みコレクションの規則（`check_mutating_method_receiver`・パスの根が `mut` か）のクラス版
    `check_mut_self_method_receiver` を足した。判定はメソッドの**名前ではなく `self` の宣言**
    （多重定義の全部が `mut self` のときだけ・実行時の不変性フィルタと同じ）。
@@ -4945,17 +4945,17 @@ print(f())
 1. **Arrow のソース**: `class` / `trait` / `protocol` / `new_type` と `import` は**モジュールの最上位だけ**。
    関数・ブロック（`if` / `for` …）の中に書くと ParseError（`Parser::block_depth`・`parse_block` が数える）。
    ⚠ メタ関数の本体は展開時に走るコードなので対象外。`enum` は関数の中でも書ける（#68）。
-   ⚠ 付随: `basics/metafn_module_import_error.ar` の誤りが展開器の MetaError から ParseError になった
+   ⚠ 付随: `basics/metafn_module_import_error.ar` のエラーが展開器の MetaError から ParseError になった
    （展開器の検査は AST を組み立てたときの保険として残した）。
 2. **Python の変換**: 関数（メソッド）の中の `import`、モジュール直下のブロックの中の `import` / `class` は
-   変換の誤り（`reject_nested_import` / `reject_class_in_module_block`・以前はどれも実行時の `VmForceError`）。
+   変換のエラー（`reject_nested_import` / `reject_class_in_module_block`・以前はどれも実行時の `VmForceError`）。
    関数の中の `class`（関数の中のブロックの中も）は変換する。
 3. **実行（VM）**: 関数の本体の `class` を `Op::ClassDef` で組み立てる（`ChunkClassDef`・`class_def_op`・
    `Interpreter::vm_class_def`）。関数のローカル（slot・セル）を名前で見える一時スコープに置いて、最上位と同じ
    `exec_class_def` を走らせる。基底・デコレータが関数のローカル（`class Wrapped(cls)` の `cls`）を引け、
    メソッドは関数のローカルを閉包として捕まえる（セルは共有・`defining_nested_class`）。メソッドがクラス自身を
    名前で引ける（`self_cell`）。Python の基底は変数のことがあるので、基底のクラスを先に引いてその**名前**で
-   フィールドの並び・`bases` を引く。slot の採番: 関数の本体直下の `class` は `enum` と同じく base slot
+   フィールドの順序・`bases` を引く。slot の採番: 関数の本体直下の `class` は `enum` と同じく base slot
    （リゾルバの `collect_base_decls` と同順）、ブロックの中の `class` は `declare_stmt_slots` が振る。
    ⚠ クラス自身を名前で引くメソッドがあると循環参照でそのクラスは解放されない（`Rc`）。
 4. **型検査**: 自分で定義したクラスを返す Python の関数（`return <定義したクラス>`・そういう入れ子の関数を返す
@@ -4968,7 +4968,7 @@ print(f())
    `classes/class_in_function_error.ar`、パーサ・変換器のテスト各 1 本。
 6. 起票: Python のクラス本体の中のクラスが変換で黙って消える（以前から・10-18）。
 
-#### 10-17 誤りの位置が出ない
+#### 10-17 エラーの位置が出ない
 
 - 静的エラーの多くが位置を持たない（表の `File` が `<unknown>`、`Line:Col` が `-`）。
   例: 10-8 の偽のエラー、テンプレートのメソッド引数の型違い。
@@ -4978,11 +4978,11 @@ print(f())
 **一部完了（2026-09-28）**:
 
 1. **ParseError の位置**: 止まったトークンの位置を ` at file:line:col` として CLI の文面に添える
-   （`Parser::error_location`・`main.rs` の 3 箇所）。import 先のファイルの誤りは、そのファイルの位置を付けて
+   （`Parser::error_location`・`main.rs` の 3 箇所）。import 先のファイルのエラーは、そのファイルの位置を付けて
    返す（`ar_modules`・外側が付けると `import` 文の位置になる）。⚠ エディタは位置を別に持つ
    （`note_parse_error`）ので文面には足さない。`compare_wasm_frontend` は CLI だけが付ける末尾の位置を落として比べる。
-2. **traceback の最も内側のフレーム**: 誤りが処理されずに VM のフレームを抜けるとき、`stmt_spans`
-   （文境界の行テーブル・#1）を `ip` から遡って**失敗した文の位置**を控え（`note_error_site`・誤りの経路だけ）、
+2. **traceback の最も内側のフレーム**: エラーが処理されずに VM のフレームを抜けるとき、`stmt_spans`
+   （文境界の行テーブル・#1）を `ip` から遡って**失敗した文の位置**を控え（`note_error_site`・エラーの経路だけ）、
    関数の呼び出し（`run_vm_method`）が最も内側のフレームに付ける。
 
 **残り（2026-09-28 時点）**: 位置を持たない**文**が多いことが共通の原因。
@@ -4998,7 +4998,7 @@ print(f())
   ⚠⚠ **この見立ては誤りだった**（2026-09-29 に確かめた）。デバッガは**すでに全部の文で止まっている**
   （停止の判定 `should_pause_now` は位置を見ない。VM も `mark_stmt_start` が全部の文の先頭を行テーブルに
   載せ、位置の無い文は `STMT_NO_SPAN`）。位置の無い文では**直前に表示した行を出し続けていた**
-  （`best_span_for` の `last_span`）だけ。⇒ 文に位置を持たせても止まる場所は変わらず、**表示の誤りが直る**。
+  （`best_span_for` の `last_span`）だけ。⇒ 文に位置を持たせても止まる場所は変わらず、**表示のエラーが直る**。
   ⚠ 通常の実行速度にも影響しない（行テーブルを読むのはデバッグ中の専用ループ `run_stepping` だけ。
   命令列は変わらない）。
 
@@ -5013,7 +5013,7 @@ print(f())
    （自動の `__init__`・`new_type` / `enum` の包み・内包表記の展開・Python から変換した文）は位置なし。
    ⚠ 変更箇所: パターン約 240（`, _` / `span: _` を機械的に足した。`..` にせず全スロットを挙げる walker の強制は
    保った）＋構築約 60（手で位置を決めた）。
-3. **型検査**: `check_stmt` が今の文の位置を控え、位置を持たない誤り・警告に付ける（`report_error`）。
+3. **型検査**: `check_stmt` が今の文の位置を控え、位置を持たないエラー・警告に付ける（`report_error`）。
    式文は式そのものの位置（呼び出しの `(` など・`Expr::own_span`）で代える。例題の `_error` の `<unknown>` が
    **139 件 → 0 件**。
 4. **VM の行テーブル・デバッガ**: `stmt_span_of` / `stmt_location` が文の位置を先に使う。traceback の最も内側の
@@ -5034,12 +5034,12 @@ class Outer:
         return Outer.Inner().get()
 ```
 現状: `AttributeError: class 'Outer' has no method 'Inner'`（変換器がクラス本体の `class` を捨てている。
-10-16 の前から同じ）。期待: 動く、または変換の誤り（黙って消さない）。
+10-16 の前から同じ）。期待: 動く、または変換のエラー（黙って消さない）。
 ⚠ Arrow のクラス本体の `class` は ParseError（`unexpected statement in class body`）。
 
 **完了（2026-09-29）**: 入れ子のクラスを**動くようにした**。あわせて、クラス本体の変換しない文を黙って捨てるのをやめた。
 
-1. **変換（持ち上げ）**: `convert_class` が文の並びを返すようにし、入れ子のクラスを外側のクラスより前へ
+1. **変換（持ち上げ）**: `convert_class` が文の配列を返すようにし、入れ子のクラスを外側のクラスより前へ
    **Python の `__qualname__`（`Outer.Inner`）の名前で**持ち上げる。外側のクラスにはクラス変数
    `Inner = Outer.Inner`（`static mut`・型は `type[Outer.Inner]`）を置く。関数の中のクラスの入れ子は
    関数の中へ持ち上がる（10-16 の `Op::ClassDef` がそのまま扱う）。
@@ -5054,7 +5054,7 @@ class Outer:
    `m.Tree.Node(v).nope()` が静的に止まる。
 4. **黙って捨てない**: クラス本体で変換するのはメソッド・クラス属性（1 つの名前への代入）・入れ子のクラスだけ。
    docstring・`...`・`pass` は読み飛ばし、それ以外（`if` / `for` / `import` / `async def` / 複数の代入先 / `+=` /
-   式文 …）は変換の誤りにした（以前は黙って捨てていた。リポジトリの `.py` のクラス本体にあったのは
+   式文 …）は変換のエラーにした（以前は黙って捨てていた。リポジトリの `.py` のクラス本体にあったのは
    docstring と `...` だけで、既存の例題は変わらない）。
 5. 網: 例題 `interop/py_nested_class.ar`（出力は CPython と一致）/ `interop/py_class_body_error.ar`、
    変換器のテスト 1 本。
@@ -5096,11 +5096,11 @@ except Exception as e:
 2. **型検査**: `class_implements_trait(c, "Exception")` が「`Error` を実装しているか」で答える
    （`let e: Exception = ValueError(..)`・`Exception` の引数に `MyErr(..)`）。⚠ 基底の表に `Error` → `Exception`
    を足さないのは、`Exception` の基底が `Error` なので循環になり、基底をたどる他の walker が止まらなくなるため。
-   `except Error` は「`except Exception` と書く」ことを促す誤り（`ExceptOnErrorTrait`）にした（以前の文面
+   `except Error` は「`except Exception` と書く」ことを促すエラー（`ExceptOnErrorTrait`）にした（以前の文面
    「can never match」は誤りだった。実行時には `Error` を実装したものに当たる）。
 3. **Python のクラスの例外の継承**: 付随して 2 つ直した（以前はどちらも動かなかった）。
    - 組み込みの例外を継承した Python のクラスが作れなかった（`class AppError(Exception)` が
-     `'AppError' has no field 'message'`）。組み込みの例外の名前ごとにフィールドの並びを `py_class_field_order`
+     `'AppError' has no field 'message'`）。組み込みの例外の名前ごとにフィールドのレイアウトを `py_class_field_order`
      へ最初から載せた（一覧は `built_in_types::BUILTIN_EXCEPTION_NAMES` を共有）。
    - Python のクラスの `bases` を**祖先まで平坦化**した（`class B(A)`・`class A(ValueError)` の `B` が
      `except ValueError` で捕まる。照合は推移をたどらない）。

@@ -2,7 +2,7 @@
 #
 # 自動の `__init__` の仮引数はフィールドの `let` / `mut` に合わせるので、`let` のフィールドは `let` の仮引数になり、Python の
 # オブジェクトを受けられない（pandas_import_plan.md D-3。利用者の決定 2026-12-14: フィールドに `mut` を求める決まりはそのまま）。
-# 誤りは利用者が書いていない仮引数ではなく、フィールドの名前で言う:
+# エラーは利用者が書いていない仮引数ではなく、フィールドの名前で言う:
 #   field 'c' holds a Python object, so it must be declared `mut` — Python code can change it through other references
 # 正しい形は py_auto_init_field.ar。
 

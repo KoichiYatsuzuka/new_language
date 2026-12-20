@@ -1,9 +1,9 @@
-# let_self_mut_receiver.ar — `mut` の受け手に `let self` のメソッドを呼ぶと受け手を複製する
+# let_self_mut_receiver.ar — `mut` のレシーバに `let self` のメソッドを呼ぶとレシーバを複製する
 # （native_object_access_plan.md 6-1・D-8）。
 #
-# `let self` は呼び出しの間に受け手が書き換わっても変わらない。同じオブジェクトを `mut` の引数としても渡し、
+# `let self` は呼び出しの間にレシーバが書き換わっても変わらない。同じオブジェクトを `mut` の引数としても渡し、
 # メソッドがその引数を通して書き換えてから `self` を読む。複製していれば書き換え前の値が見える。
-# `let` の受け手が共有されることは `let_self_sharing.ar`。
+# `let` のレシーバが共有されることは `let_self_sharing.ar`。
 #
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 
@@ -39,6 +39,6 @@ local_case()
 
 mut c = Box(Inner(3))
 check("self inside a mut-self method is copied", c.peek_inside(), 3)
-# 名前でない受け手（一時値・属性）は保守的に複製する
+# 名前でないレシーバ（一時値・属性）は保守的に複製する
 mut boxes: list[Box] = [Box(Inner(4))]
 check("non-name receiver is copied", boxes[0].peek(boxes[0]), 4)

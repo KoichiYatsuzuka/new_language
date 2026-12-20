@@ -97,13 +97,13 @@ impl Parser {
 
     /// import 先の読み込み（`load_module` と、パッケージの連鎖・サブモジュールの読み込み）を走らせる。
     ///
-    /// - CLI: 失敗はそのまま誤り（構文解析を止める・`ParseError`）。戻り値は常に `Some`。
-    /// - 拡張（`editor`）で [`Parser::reuse_modules`] したパーサ: 失敗を**この文の誤り**として控え
+    /// - CLI: 失敗はそのままエラー（構文解析を止める・`ParseError`）。戻り値は常に `Some`。
+    /// - 拡張（`editor`）で [`Parser::reuse_modules`] したパーサ: 失敗を**この文のエラー**として控え
     ///   （[`Self::note_import_error`]・拡張は診断として出す）、`None` を返して続ける。止めるとファイル全体が
     ///   構文エラーになり、未解決の import が 1 つあるだけで hover も補完も失われる。
-    ///   ⚠ 誤りは黙って捨てない（editor_import_resolution_plan.md D-4）。
+    ///   ⚠ エラーは黙って捨てない（editor_import_resolution_plan.md D-4）。
     ///   ⚠ 失敗した読み込みが残した循環検出のフラグ（`loading`・`parse_sub_module` の doc）は戻す。残すと、
-    ///   同じモジュールをもう一度 import した文が「循環 import」という別の誤りになる。
+    ///   同じモジュールをもう一度 import した文が「循環 import」という別のエラーになる。
     pub(crate) fn try_import<T>(
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<T, String>,
@@ -343,7 +343,7 @@ impl Parser {
         // `ar_config.json`（`rust.crates_path`）を探すディレクトリ: エントリのディレクトリ
         // （CPython の `sys.path[0]`）から**祖先へ**（`python.search_paths` / `csharp.lib_paths` と同じ方針）。
         // ⚠ 以前は `source_dir` と `root_dir`（エントリのディレクトリ）の 2 箇所だった。
-        // ⚠ `import_fs::ancestors`（探した場所は誤りの文面に並ぶ。拡張でも CLI と同じ一覧にする）。
+        // ⚠ `import_fs::ancestors`（探した場所はエラーの文面に並ぶ。拡張でも CLI と同じ一覧にする）。
         let search_dirs = crate::import_fs::ancestors(&module_path::absolute(&self.root_dir));
 
         let body = Self::load_rs_crate(&module_name, &search_dirs, version)

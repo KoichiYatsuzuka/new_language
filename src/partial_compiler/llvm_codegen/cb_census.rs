@@ -11,9 +11,9 @@
 // 頼り方（[`CbUse`]）:
 // - `Handle`: アリーナのハンドルを受け取るか返す（値をインタープリターの表で受け渡す）
 // - `Arena`: アリーナの保存点・巻き戻し（ハンドルを使うから要る）
-// - `Bridge`: ポインタとハンドルの変換（ポインタで持つ値をハンドルの道へ渡す所）
+// - `Bridge`: ポインタとハンドルの変換（ポインタで持つ値をハンドルの経路へ渡す所）
 // - `Interp`: ハンドルは使わないが、インタープリターの状態（大域・クラスの名前の表・タスク）を引く
-// - `Runtime`: ポインタ・数・誤りのフラグだけを使う（インタープリターなしの実行時の部品として残る見込みのもの）
+// - `Runtime`: ポインタ・数・エラーのフラグだけを使う（インタープリターなしの実行時の部品として残る見込みのもの）
 
 use std::collections::BTreeMap;
 use super::*;
@@ -153,8 +153,8 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_RAISE_AT, "RAISE_AT", Runtime),
     (CB_CATCH_EXCEPTION, "CATCH_EXCEPTION", Handle),
     (CB_EXC_MATCH, "EXC_MATCH", Handle),
-    // `except` の入口・照合・`as e` のポインタ・裸の `raise`（3-20 の ⅸ）: 処理している例外の積みと誤りのスロットだけを使う。インタープリターの
-    // 道の誤り（文字列・CPython の例外）は入口が積んだまま返し、生成コードが CATCH_EXCEPTION へ回る
+    // `except` の入口・照合・`as e` のポインタ・裸の `raise`（3-20 の ⅸ）: 処理している例外の積みとエラーのスロットだけを使う。インタープリターの
+    // 経路のエラー（文字列・CPython の例外）は入口が積んだまま返し、生成コードが CATCH_EXCEPTION へ回る
     (CB_CATCH_PENDING, "CATCH_PENDING", Runtime),
     (CB_HANDLED_IS, "HANDLED_IS", Runtime),
     (CB_HANDLED_ADDR, "HANDLED_ADDR", Runtime),
@@ -194,7 +194,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     // クラスを名前でインタープリターの大域から引く（`site_class`）
     (CB_ALLOC_INSTANCE, "ALLOC_INSTANCE", Interp),
     (CB_ALLOC_INSTANCE_DESC, "ALLOC_INSTANCE_DESC", Runtime),
-    // 残りの引数はハンドルの並び
+    // 残りの引数はハンドルの配列
     (CB_INIT_SLOTS_AT, "INIT_SLOTS_AT", Handle),
     (CB_OBJ_GIVE_HANDLE, "OBJ_GIVE_HANDLE", Bridge),
     // リストはハンドル

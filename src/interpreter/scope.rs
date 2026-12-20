@@ -58,7 +58,7 @@ impl Interpreter {
     }
 
     /// ネイティブのメソッド（DLL の `_tl`）を呼ぶ間の文脈: クラスを定義したモジュールの大域（1-7）と、
-    /// 入口のクラスの文脈を受け手のクラスにする（1-9・インタープリタの `run_vm_method` と同じ・`enter_class`）。
+    /// 入口のクラスの文脈をレシーバのクラスにする（1-9・インタープリタの `run_vm_method` と同じ・`enter_class`）。
     /// 文脈を読むのは `Self`・入れ子の関数とタスクが覚える文脈（`class_context`）。⚠ private / protected の実行時の検査は
     ///   もう文脈を見ない（`getattr` などは public のメンバーだけを見る・object_memory_plan.md 3-26・D-26）。
     /// ⚠ 以前は設定しなかったので、コンパイル済みのメソッドが自分のクラスの private のフィールドを読み書きすると
@@ -154,7 +154,7 @@ impl Interpreter {
         let cur = self.cur_globals as usize;
         let globals = (0..self.global_scopes.len())
             .map(|i| {
-                // ⚠ 今の大域は `scopes[0]` にある（領域のその添字は空の置き物）。
+                // ⚠ 今の大域は `scopes[0]` にある（領域のその添字は空の置きオブジェクト）。
                 let scope = if i == cur { &self.scopes[0] } else { &self.global_scopes[i] };
                 scope
                     .iter()

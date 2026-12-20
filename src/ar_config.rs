@@ -29,15 +29,15 @@
 // - `parser/imports/mod.rs::parse_python_search_paths`（**手書きの文字列走査**・削除済み）
 //
 // #73 で `csharp.lib_paths` の手書き走査（`parse_cs_lib_paths`・削除済み）も同じ形で畳んだ。
-// **そちらはセクション名で絞ってすらいなかった**ので誤りが 1 つ多い（11 ケース中 6 件相違）。
+// **そちらはセクション名で絞ってすらいなかった**のでエラーが 1 つ多い（11 ケース中 6 件相違）。
 //
-// 差分計測（14 ケース）で **5 件食い違い**、うち **3 件は手書き側の誤り**だった:
+// 差分計測（14 ケース）で **5 件食い違い**、うち **3 件は手書き側のエラー**だった:
 //
 // | ケース | 手書き | serde |
 // |---|---|---|
-// | `{"python":{},"rust":{"search_paths":["x"]}}` | `x` を拾う（**誤り**: `python` の外） | 空 |
-// | `{"python":{"search_paths":[1,"a"]}}` | `1` をパス扱い（**誤り**） | `a` のみ |
-// | `{"python":{"search_paths":["a,b"]}}` | `a` と `b` に割る（**誤り**: 区切りと誤認） | `a,b` |
+// | `{"python":{},"rust":{"search_paths":["x"]}}` | `x` を拾う（**エラー**: `python` の外） | 空 |
+// | `{"python":{"search_paths":[1,"a"]}}` | `1` をパス扱い（**エラー**） | `a` のみ |
+// | `{"python":{"search_paths":["a,b"]}}` | `a` と `b` に割る（**エラー**: 区切りと誤認） | `a,b` |
 // | `{"python":{"search_paths":["","a"]}}` | 空要素を捨てる（**こちらが妥当**） | ← 揃えた（下記） |
 // | 壊れた JSON | 拾えるだけ拾う | 空 |
 
@@ -125,7 +125,7 @@ pub(crate) fn read_python_search_paths_from_str(text: &str, base: &Path) -> Vec<
 /// ⚠⚠ **セクション（`csharp`）で必ず絞ること。** #73 以前の手書き走査は
 /// `"lib_paths"` を **JSON 全文から探して**いたので、`cpp.lib_paths` のような
 /// 別セクションの値や、トップレベルの `lib_paths` を**C# の DLL 探索に使ってしまう**状態だった
-/// （差分計測 11 ケース中 6 件相違・うち 5 件が手書き側の誤り）。
+/// （差分計測 11 ケース中 6 件相違・うち 5 件が手書き側のエラー）。
 ///
 /// ⚠ `python` 側と違って**パスを取る版は用意しない** — 呼び出し側
 /// （`Parser::load_cs_lib_paths`）は「存在するが読めない設定ファイル」のとき
@@ -160,7 +160,7 @@ pub(crate) fn read_test_resource_from_str(text: &str, base: &Path, key: &str) ->
 /// （`find_ancestor_config`）。
 /// - 書いていなければ `None` を返し、**そのテストを飛ばしたことと、何を書けば走るか**を出す（資源の無い環境でも
 ///   `cargo test` が通る）
-/// - 書いてあるのに無ければ panic（設定の誤りを黙って飛ばさない）
+/// - 書いてあるのに無ければ panic（設定のエラーを黙って飛ばさない）
 ///
 /// ⚠ 以前は `test_real_dxlib_header_structs` が git の対象外の `examples/DxLib/DxLib.h` を直接読み、DxLib の SDK の無い
 ///   環境では `cargo test` が落ちた。

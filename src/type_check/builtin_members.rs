@@ -86,7 +86,7 @@ impl Member {
         }
     }
 
-    /// `shape` の値のこのメンバーのシグネチャ（オーバーロードの並び・`self` を含まない）。
+    /// `shape` の値のこのメンバーのシグネチャ（オーバーロードの順序・`self` を含まない）。
     pub(crate) fn sigs(self, s: &Shape) -> Vec<FnSig> {
         use InferredType as T;
         let sig = |params: Vec<InferredType>, required: usize, ret: InferredType| FnSig {
@@ -181,7 +181,7 @@ pub(crate) struct Shape {
     value: InferredType,
     /// 値そのものの型（`__abs__` の戻り値）
     this: InferredType,
-    /// 中身が CPython の物か（`py_dict.keys()` は反復子）
+    /// 中身が CPython のオブジェクトか（`py_dict.keys()` は反復子）
     python: bool,
 }
 
@@ -225,7 +225,7 @@ pub(crate) fn shape_of(ty: &InferredType) -> Option<Shape> {
         T::FrozenSetOf(e) => mk(BuiltinKind::FrozenSet, e, &un, &un, false),
         T::FrozenSet => mk(BuiltinKind::FrozenSet, &un, &un, &un, false),
         T::IteratorOf(e) => mk(BuiltinKind::Generator, e, &un, &un, false),
-        // 組み込みの値ではない（クラス・protocol は自分のメンバーで照合する・型の分からない物は判定材料が無い）
+        // 組み込みの値ではない（クラス・protocol は自分のメンバーで照合する・型の分からないオブジェクトは判定材料が無い）
         T::Undefined
         | T::Code
         | T::Meta(_)

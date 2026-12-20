@@ -1,6 +1,6 @@
 # attr_assign_order.ar — 属性への代入 `obj.attr = value` の評価の順（known_bugs.md #70・2026-11-27 の決定）
-# CPython と同じく値を先に、受け手を後に評価する。添字への代入 `obj[i] = value` も値が先。
-# 右辺の中で受け手の変数を束縛し直すと、書く先は束縛し直した後の受け手。`obj::Trait.attr = value` も同じ。
+# CPython と同じく値を先に、レシーバを後に評価する。添字への代入 `obj[i] = value` も値が先。
+# 右辺の中でレシーバの変数を束縛し直すと、書く先は束縛し直した後のレシーバ。`obj::Trait.attr = value` も同じ。
 from ...lib.check import check_eq, emit, check_output
 
 class D:

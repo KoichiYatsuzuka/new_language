@@ -37,7 +37,7 @@ emit([str("errors:"), str(mng.error_list)])        # [None, None, None]
 emit([str("all_done:"), str(mng.all_done())])      # True
 emit([str("progress:"), str(mng.progress_status)]) # [Async.Done, Async.Done, Async.Done]
 
-# ⚠ 写すときに足した: error_list の誤りの文はトレースバック（実行したファイルの絶対パスと行番号）を含むので、
+# ⚠ 写すときに足した: error_list のエラーの文はトレースバック（実行したファイルの絶対パスと行番号）を含むので、
 #   最初と最後の行だけを照らす（パスは環境で、行番号はコピーの見出しで変わる）。
 fn error_heads(let errs: list[Any]) -> list[Any]:
     mut out: list[Any] = []
@@ -69,7 +69,7 @@ try:
 except AsyncError as e:   # `Exception` の子（open_bugs.md の #41。以前は文字列が飛び、裸の `except:` でしか捕まらなかった）
     emit([str("caught: an async task raised an error"), str("SimulatedError" in str(e))])
 
-# ⚠ 写すときに直した: 3 つ目のタスク（block_return 99）は、2 つ目の誤りで止める前に終わるか中断されるかが
+# ⚠ 写すときに直した: 3 つ目のタスク（block_return 99）は、2 つ目のエラーで止める前に終わるか中断されるかが
 #   スレッドの順で決まる（並列のゲートの負荷で実際に揺れた）。決まる 2 つだけを照らし、3 つ目はどちらかであることを見る。
 let heads2 = error_heads(mng2.error_list)
 emit([str("error_list[:2]:"), str([heads2[0], heads2[1]])])

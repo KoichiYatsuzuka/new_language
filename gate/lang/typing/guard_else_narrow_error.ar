@@ -3,7 +3,7 @@
 # 対になる正常系: guard_else_narrow.ar
 #
 # ⚠ 以前は `else:` の中が元の型のままで、`Union` の値を何にも使えなかった（演算は OperationOnUnion）。いまは残りの型なので、
-#   残りに無い型として使うと誤り。
+#   残りに無い型として使うとエラー。
 
 fn a(let x: Union[int, float, str]) -> str:
     if x is str:

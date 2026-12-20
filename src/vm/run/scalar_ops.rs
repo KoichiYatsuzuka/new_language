@@ -3,7 +3,7 @@
 use super::*;
 
 /// 値を捨てる（speed_plan.md 3-8）。数・真偽値・`None` は何も持たないので、`Value` を捨てる関数（`drop_in_place::<Value>`。
-/// 種類が多く大きいので腕に展開されず、数を捨てるだけでも呼び出しになる）を呼ばずに忘れる。ほかの種類は今までどおり捨てる。
+/// 種類が多く大きいのでアームに展開されず、数を捨てるだけでも呼び出しになる）を呼ばずに忘れる。ほかの種類は今までどおり捨てる。
 /// ⚠ 忘れてよいのは何も持たない種類だけ（`Rc` を持つ種類を忘れると漏れる）。種類を足すときは、この並びに入れるか確かめる。
 /// 文字列は `SharedText` だけを捨てる（数を 1 つ減らし、0 になったときだけ放す関数を呼ぶ・小さいのでその場に展開される）。
 #[inline(always)]
@@ -29,7 +29,7 @@ pub(crate) fn pop_drop(buf: &mut Vec<Value>) {
     }
 }
 
-/// 何も持たない種類（数・真偽値・`None`）か。⚠ [`drop_value`] / [`truncate_values`] の忘れてよい種類と同じ並び。
+/// 何も持たない種類（数・真偽値・`None`）か。⚠ [`drop_value`] / [`truncate_values`] の忘れてよい種類と同じ順序。
 #[inline(always)]
 pub(crate) fn is_plain(v: &Value) -> bool {
     matches!(v, Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None)
@@ -82,8 +82,8 @@ pub(crate) fn store_plain_copy(buf: &mut Vec<Value>, i: usize) -> bool {
 
 /// インスタンスのスロット `idx` の値を `dst` に置く（`field_value(idx)` を置くのと同じ結果）。真なら置いた、偽（未初期化）なら何もしない。
 /// ⚠⚠ 値は行き先へ**16 バイトの 1 回の書き込み**で置く。`field_value` の戻り値（`Option<Value>`）や外の関数の `Value::clone` の
-///   結果を受けて置くと、外の関数が一時領域に書いた値を腕がすぐ 16 バイトずつ読み直して止まる（区間の 7〜9%・call_speed_plan.md 4-4）。
-///   何も持たない値はスロットから 16 バイトで写し、生の並び（raw layout）の数は [`ScalarImg`] で、インスタンスは参照の数を足して
+///   結果を受けて置くと、外の関数が一時領域に書いた値をアームがすぐ 16 バイトずつ読み直して止まる（区間の 7〜9%・call_speed_plan.md 4-4）。
+///   何も持たない値はスロットから 16 バイトで写し、生のレイアウト（raw layout）の数は [`ScalarImg`] で、インスタンスは参照カウントを足して
 ///   16 バイトで写す。ほかの種類は今までどおり `clone`。
 /// SAFETY: `dst` は `Value` を置けるスロットで、`inst` の中と重ならない
 #[inline(always)]
@@ -135,7 +135,7 @@ unsafe fn write_slot_value<const LIGHT: bool>(kind: crate::interpreter::value::S
     true
 }
 
-/// [`write_field`] の、外の関数を呼ばない場合だけ（内側のループ・call_speed_plan.md 4-5）: 何も持たない値・インスタンス・生の並びの数。
+/// [`write_field`] の、外の関数を呼ばない場合だけ（内側のループ・call_speed_plan.md 4-5）: 何も持たない値・インスタンス・生の配列の数。
 /// ほかの種類と未初期化のスロットは何もせず偽。
 /// SAFETY: [`write_field`] と同じ
 #[inline(always)]
@@ -159,7 +159,7 @@ pub(crate) unsafe fn write_clone(v: &Value, dst: *mut Value) {
     unsafe {
         match v {
             Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None => copy_plain(v, dst),
-            // `Rc` 1 つ（8 バイト）の種類: 参照の数を足し、種類の番号と `Rc` を前半 16 バイトで写す（`clone` と同じ結果）
+            // `Rc` 1 つ（8 バイト）の種類: 参照カウントを足し、種類の番号と `Rc` を前半 16 バイトで写す（`clone` と同じ結果）
             Value::Instance(rc) => {
                 rc.increment_strong_count();
                 copy_plain(v, dst);
@@ -170,7 +170,7 @@ pub(crate) unsafe fn write_clone(v: &Value, dst: *mut Value) {
     }
 }
 
-/// 生の並び（raw layout）のスロット `idx` の数（未初期化なら `None`）。⚠ `InstanceData::field_value` の raw の腕と同じ変換に保つこと。
+/// 生のレイアウト（raw layout）のスロット `idx` の数（未初期化なら `None`）。⚠ `InstanceData::field_value` の raw のアームと同じ変換に保つこと。
 #[inline(always)]
 fn raw_field_img(inst: &crate::interpreter::value::InstanceData, idx: usize) -> Option<ScalarImg> {
     use crate::interpreter::value::RawWidth;
@@ -202,7 +202,7 @@ const fn head16(v: &std::mem::ManuallyDrop<Value>) -> std::mem::MaybeUninit<Valu
 }
 const _: () = {
     const M: i64 = 0x1234_5678_9abc_def0;
-    // SAFETY: [`img_value`] と同じ（前半 16 バイトだけで読めなければ、コンパイルの誤りになる）
+    // SAFETY: [`img_value`] と同じ（前半 16 バイトだけで読めなければ、コンパイルのエラーになる）
     unsafe {
         assert!(matches!(head16(&std::mem::ManuallyDrop::new(Value::Int(M))).assume_init_ref(), Value::Int(y) if *y == M));
         assert!(matches!(head16(&std::mem::ManuallyDrop::new(Value::Float(-2.5))).assume_init_ref(), Value::Float(y) if *y == -2.5));
@@ -212,7 +212,7 @@ const _: () = {
 };
 
 /// スタックを `len` まで縮める（`buf.truncate(len)` と同じ結果）。
-/// ⚠ 捨てる順も `truncate` と同じ（下から）。Python の物を放すと CPython の後始末（デストラクタ）が走りうるので、順を変えない。
+/// ⚠ 捨てる順も `truncate` と同じ（下から）。Python のオブジェクトを放すと CPython の後始末（デストラクタ）が走りうるので、順を変えない。
 /// ⚠ 値はスロットに置いたまま捨てる（`drain(..).for_each(drop_value)` は値を 1 つずつ一時領域へ写してから種類を読み、書いた
 ///   ばかりの数を幅の違う読み込みで読み直して止まる・call_speed_plan.md 2-4）。忘れてよい種類は [`drop_value`] と同じ。
 /// ⚠ 先に長さを縮める（捨てている途中で後始末が誤っても、捨てたスロットを `Vec` がもう一度捨てない。`truncate` と同じ）。
@@ -262,7 +262,7 @@ pub(crate) struct ScalarImg {
 
 /// `Value` の種類の 1 バイト（先頭）を読む（コンパイルのときだけ使う）。
 const fn tag_byte(v: &std::mem::ManuallyDrop<Value>) -> u8 {
-    // SAFETY: 種類の番号は先頭の 1 バイト（下の `const _` が姿を確かめる。違えば読み出しか照合がコンパイルの誤りになる）
+    // SAFETY: 種類の番号は先頭の 1 バイト（下の `const _` が姿を確かめる。違えば読み出しか照合がコンパイルのエラーになる）
     unsafe { *(v as *const std::mem::ManuallyDrop<Value> as *const u8) }
 }
 const INT_TAG: u64 = tag_byte(&std::mem::ManuallyDrop::new(Value::Int(0))) as u64;
@@ -273,7 +273,7 @@ const BOOL_TAG: u64 = tag_byte(&std::mem::ManuallyDrop::new(Value::Bool(false)))
 const fn img_value(img: ScalarImg) -> std::mem::MaybeUninit<Value> {
     let mut m = std::mem::MaybeUninit::<Value>::uninit();
     // SAFETY: 前半 16 バイトだけ書く。後半は数・真偽値では使わない詰め物（種類の番号か中身が後半にあれば、読み直しが
-    //   初期化していない値を読むコンパイルの誤りになる）
+    //   初期化していない値を読むコンパイルのエラーになる）
     unsafe { std::ptr::write(m.as_mut_ptr() as *mut [u64; 2], [img.lo, img.hi]) };
     m
 }
@@ -365,9 +365,9 @@ pub(super) fn replace_top2(buf: &mut Vec<Value>, v: ScalarImg) {
 }
 
 /// int 型特化二項演算（plan A）。`apply_bin_fast` の (Int,Int) アームと同一意味論。
-/// ゼロ除算・64 bit に入らない結果・負のシフト量は `None`（汎用の `apply_binop` が誤りにする・文言を 1 か所に保つ・
+/// ゼロ除算・64 bit に入らない結果・負のシフト量は `None`（汎用の `apply_binop` がエラーにする・文言を 1 か所に保つ・
 /// open_bugs.md の #22。以前は折り返した）。
-/// ⚠ debug ビルドでは展開しない: 展開した先（`run_normal` の命令の腕ごと）に `?` の一時のスロットが積もり、ループの関数の枠が大きくなって、
+/// ⚠ debug ビルドでは展開しない: 展開した先（`run_normal` の命令のアームごと）に `?` の一時のスロットが積もり、ループの関数の枠が大きくなって、
 ///   入れ子のジェネレータの再帰（`gate/lang/functions/recursion_limit.ar`）が上限 1000 より前にスタックを使い切った。
 #[cfg_attr(not(debug_assertions), inline(always))]
 #[cfg_attr(debug_assertions, inline(never))]
@@ -442,8 +442,8 @@ pub(super) fn float_binop_specialized(x: f64, y: f64, op: &BinOp) -> Option<Scal
 
 /// `Op::StrConcat(n)`（speed_plan.md 3-4）: 積み場の上の `n` 個の文字列を左からつなぐ。どれも文字列なら、先頭の文字列の後ろに残りの長さを
 /// 足した 1 つの文字列を 1 回で作る（先頭のボックスに余白があればそこへ書き足す・`SharedText::join`）。文字列でない値があれば `+` を左から
-/// 順に行う（`apply_binop_dyn`・同じ値・同じ誤り。違うのは、誤りのとき後ろの部分も評価済みであることだけ）。
-/// ⚠ `#[inline(never)]`（`exec_op` の腕に重い本体を置かない）。
+/// 順に行う（`apply_binop_dyn`・同じ値・同じエラー。違うのは、エラーのとき後ろの部分も評価済みであることだけ）。
+/// ⚠ `#[inline(never)]`（`exec_op` のアームに重い本体を置かない）。
 #[inline(never)]
 pub(super) fn str_concat_op(interp: &mut Interpreter, buf: &mut Vec<Value>, n: usize) -> Result<(), String> {
     let at = buf.len() - n;
@@ -470,7 +470,7 @@ pub(super) fn str_concat_op(interp: &mut Interpreter, buf: &mut Vec<Value>, n: u
     str_concat_slow(interp, buf, at)
 }
 
-/// `Op::StrAppendLocal` / `Op::StrAppendGlobal` の腕（`exec_op` に 1 つの腕だけを置き、重い本体はここ・`#[inline(never)]`）。
+/// `Op::StrAppendLocal` / `Op::StrAppendGlobal` のアーム（`exec_op` に 1 つのアームだけを置き、重い本体はここ・`#[inline(never)]`）。
 #[inline(never)]
 pub(super) fn str_append_op(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, base: usize, op: &Op) -> Result<(), String> {
     match *op {
@@ -484,7 +484,7 @@ pub(super) fn str_append_op(interp: &mut Interpreter, chunk: &Chunk, buf: &mut V
 /// 結果で置き換える（[`append_in_place`]・文字列でない値があれば [`append_slow`]）。[`str_append_op`] の中に展開する。
 #[inline(always)]
 pub(super) fn str_append_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize, n: usize) -> Result<(), String> {
-    // 部分が 1 つ（`s += x`・`s = s + x`）: 部分を回さない直接の道（回す形にすると `s += "x"` が 1 回 32 → 38 ns になった）
+    // 部分が 1 つ（`s += x`・`s = s + x`）: 部分を回さない直接の経路（回す形にすると `s += "x"` が 1 回 32 → 38 ns になった）
     if n == 1 {
         let rhs = buf.pop().expect("the right-hand side");
         if let (Value::Str(cur), Value::Str(add)) = (&mut buf[at], &rhs) {
@@ -537,7 +537,7 @@ pub(super) fn str_append_global_op(interp: &mut Interpreter, chunk: &Chunk, buf:
 }
 
 /// 持ち主の値 `cur`（局所変数のスロット・グローバルのセル）も `parts` も文字列なら、`cur` の後ろに `parts` を 1 回でつないで `true`
-/// （`SharedText::push_replacing`: 持ち主の値を積み場へ写していないので、ほかに持ち手が無ければ参照の数は 1 で、ボックスを伸ばす）。
+/// （`SharedText::push_replacing`: 持ち主の値を積み場へ写していないので、ほかに持ち手が無ければ参照カウントは 1 で、ボックスを伸ばす）。
 /// 文字列でない値があれば何もせず `false`。
 #[inline(always)]
 fn append_in_place(cur: &mut Value, parts: &[Value]) -> bool {
@@ -549,7 +549,7 @@ fn append_in_place(cur: &mut Value, parts: &[Value]) -> bool {
             _ => return false,
         }
     }
-    // 部分は積み場の値（参照の数に入っている）で、`head` と同じボックスでも `head` を伸ばさない（参照の数が 2 以上）
+    // 部分は積み場の値（参照カウントに入っている）で、`head` と同じボックスでも `head` を伸ばさない（参照カウントが 2 以上）
     head.push_replacing(added, |w| {
         for p in parts {
             if let Value::Str(t) = p {
@@ -560,7 +560,7 @@ fn append_in_place(cur: &mut Value, parts: &[Value]) -> bool {
     true
 }
 
-/// [`append_in_place`] の文字列でない値があったときの道: `cur` から `parts` を `+` で左から順に（`s = s + a + b` と同じ値・同じ誤り）。
+/// [`append_in_place`] の文字列でない値があったときの経路: `cur` から `parts` を `+` で左から順に（`s = s + a + b` と同じ値・同じエラー）。
 #[cold]
 fn append_slow(interp: &mut Interpreter, cur: Value, parts: &[Value]) -> Result<Value, String> {
     let mut acc = cur;
@@ -570,7 +570,7 @@ fn append_slow(interp: &mut Interpreter, cur: Value, parts: &[Value]) -> Result<
     Ok(acc)
 }
 
-/// [`str_concat_op`] の文字列でない値があったときの道: `buf[at..]` を `+` で左から順に。
+/// [`str_concat_op`] の文字列でない値があったときの経路: `buf[at..]` を `+` で左から順に。
 #[cold]
 fn str_concat_slow(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
     let mut parts = buf.drain(at..);
@@ -594,7 +594,7 @@ pub(super) fn apply_bin_fast(
 ) -> Result<Value, String> {
     use Value::{Float, Int};
     let r = match (op, &a, &b) {
-        // ⚠ int の加減乗は 64 bit に入るときだけ（入らなければ汎用の道が `OverflowError`・open_bugs.md の #22）
+        // ⚠ int の加減乗は 64 bit に入るときだけ（入らなければ汎用の経路が `OverflowError`・open_bugs.md の #22）
         (BinOp::Add, Int(x), Int(y)) if x.checked_add(*y).is_some() => Int(*x + *y),
         (BinOp::Add, Float(x), Float(y)) => Float(*x + *y),
         (BinOp::Add, Int(x), Float(y)) => Float(*x as f64 + *y),
@@ -655,14 +655,14 @@ mod tests {
     use super::*;
 
     /// 連結の連なり（`Op::StrConcat`）と `s += <str>`（`Op::StrAppendLocal`・speed_plan.md 3-4）: 文字列ならつなぎ、文字列でない値が
-    /// 来たら `+` を左から順に行う（型検査を通った Arrow のコードからは届かない道なので、ここで直接確かめる）。
+    /// 来たら `+` を左から順に行う（型検査を通った Arrow のコードからは届かない経路なので、ここで直接確かめる）。
     #[test]
     fn string_concatenation_falls_back_to_plus() {
         let mut interp = Interpreter::new();
         let mut buf = vec![Value::str("x"), Value::str("ü"), Value::str("z")];
         str_concat_op(&mut interp, &mut buf, 3).unwrap();
         assert!(matches!(&buf[..], [Value::Str(t)] if &**t == "xüz"), "{buf:?}");
-        // 文字列でない値: 同じ誤り
+        // 文字列でない値: 同じエラー
         let want = interp.apply_binop_dyn(&BinOp::Add, Value::str("a"), Value::Int(1)).unwrap_err();
         let mut buf = vec![Value::str("a"), Value::Int(1), Value::str("b")];
         assert_eq!(str_concat_op(&mut interp, &mut buf, 3).unwrap_err(), want);
@@ -677,7 +677,7 @@ mod tests {
         let mut buf = vec![Value::Int(1), Value::str("c")];
         let want = interp.apply_binop_dyn(&BinOp::Add, Value::Int(1), Value::str("c")).unwrap_err();
         assert_eq!(str_append_local_op(&mut interp, &mut buf, 0, 1).unwrap_err(), want);
-        // `s = s + a + b`（部分が 2 つ・3-13 の ⅴ）: スロットの値から左から順に。誤りならスロットは元のまま
+        // `s = s + a + b`（部分が 2 つ・3-13 の ⅴ）: スロットの値から左から順に。エラーならスロットは元のまま
         let mut buf = vec![Value::str("a"), Value::str("b"), Value::str("é")];
         str_append_local_op(&mut interp, &mut buf, 0, 2).unwrap();
         assert!(matches!(&buf[..], [Value::Str(t)] if &**t == "abé"), "{buf:?}");

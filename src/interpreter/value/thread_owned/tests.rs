@@ -2,7 +2,7 @@ use super::*;
 use crate::interpreter::tests::run_interp;
 use crate::interpreter::value::ShRc;
 
-/// 共有中の値をほかのスレッドへ渡すための包み（中身は共有中のフラグを持つので、参照の数は原子的に増減する）。
+/// 共有中の値をほかのスレッドへ渡すための包み（中身は共有中のフラグを持つので、参照カウントは原子的に増減する）。
 struct Sent<T>(T);
 // SAFETY: テストの中で、共有中のフラグを立てた値だけを包む
 unsafe impl<T> Send for Sent<T> {}
@@ -13,7 +13,7 @@ fn global(src: &str, name: &str) -> Value {
 }
 
 /// 共有していないジェネレータはどのスレッドの持ち物でもない。フラグを立てると、立てたスレッドが持ち主になり、ほかのスレッドが
-/// 使うと誤り（中身を借りずに判定する）。最後の参照をほかのスレッドで捨てるときは中身を捨てない。
+/// 使うとエラー（中身を借りずに判定する）。最後の参照をほかのスレッドで捨てるときは中身を捨てない。
 #[test]
 fn marking_a_generator_makes_this_thread_its_owner() {
     let g: GenRef = SharedColl::from_data(GeneratorState::materialized(vec![Value::Int(1), Value::Int(2)]));

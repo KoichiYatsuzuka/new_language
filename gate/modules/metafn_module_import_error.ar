@@ -16,7 +16,7 @@
 # ⚠ フェーズ10 10-16 から、関数・ブロックの中の import は**メタ関数を使うかどうかに関係なく**パーサが弾く
 #   （以前は展開器の MetaError: module '...' uses metafunctions, so it must be imported at the top level
 #   だった。その検査は AST を組み立てたときの保険として残っている）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_module_import_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_module_import_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn setup() -> None:

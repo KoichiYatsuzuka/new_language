@@ -1,4 +1,4 @@
-# native_recv_block.ar — VM からコンパイル済みのメソッドを呼ぶとき受け手のブロックのポインタも渡す（object_memory_plan.md 3-24 の ⅰ）
+# native_recv_block.ar — VM からコンパイル済みのメソッドを呼ぶときレシーバのブロックのポインタも渡す（object_memory_plan.md 3-24 の ⅰ）
 import test_modules.native_recv_block_module as m
 from ..lib.check import check_eq
 

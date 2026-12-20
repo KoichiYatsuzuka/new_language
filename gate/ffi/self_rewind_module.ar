@@ -1,10 +1,10 @@
 # self_rewind_module.ar — gate/ffi/self_rewind.ar が読むモジュール（object_memory_plan.md 3-14 の ⅱ）
 #
-# `int` / `float` / `bool` / `None` を返す関数のうち、積まずに戻れる道がある本体は、呼ぶ側が前後で保存点を取らず、本体が戻る前に
-# 自分で巻き戻す（積んだときだけ）。どの道でも積む本体（`always_maker`）は今までどおり呼ぶ側が囲む。
+# `int` / `float` / `bool` / `None` を返す関数のうち、積まずに戻れる経路がある本体は、呼ぶ側が前後で保存点を取らず、本体が戻る前に
+# 自分で巻き戻す（積んだときだけ）。どの経路でも積む本体（`always_maker`）は今までどおり呼ぶ側が囲む。
 # どの `*_maker` も、本体の中で Python の `Tracker` を作って捨てずに持つ（`P.alive_mark(P.make())`）。戻った後は生きている数が
 # 呼ぶ前と同じなら、巻き戻している。`len` は生の `int` を返すので `a` はハンドルにならない。
-# 作るのは分岐の中（テストは作る側の値で呼ぶ）: 分岐の外で作ると、どの道でも積む本体になって自分で巻き戻さない。
+# 作るのは分岐の中（テストは作る側の値で呼ぶ）: 分岐の外で作ると、どの経路でも積む本体になって自分で巻き戻さない。
 
 import[py] ffi_probe.lifetime_py as P
 
@@ -33,17 +33,17 @@ fn none_maker(let k: int) -> None:
     if a < 0:
         raise ValueError("never")
 
-# どの道でも作る（自分で巻き戻さず、呼ぶ側が囲む）
+# どの経路でも作る（自分で巻き戻さず、呼ぶ側が囲む）
 fn always_maker(let k: int) -> int:
     let a = len(P.alive_mark(P.make()))
     return k + a
 
-# どの道でも作り、`let` の `list` のコピーを受ける（呼ぶ側のループはコピーを周の終わりに任せてよいが、この呼び出しは任せない・3-14 の ⅷ）
+# どの経路でも作り、`let` の `list` のコピーを受ける（呼ぶ側のループはコピーを反復の終わりに任せてよいが、この呼び出しは任せない・3-14 の ⅷ）
 fn always_copy(let xs: list[int]) -> int:
     let a = len(P.alive_mark(P.make()))
     return len(xs) + a
 
-# 作ってから raise する（誤りで戻る道も巻き戻す）
+# 作ってから raise する（エラーで戻る経路も巻き戻す）
 fn int_raiser(let k: int) -> int:
     mut a = 0
     if k >= 0:
@@ -79,7 +79,7 @@ fn worst_after_calls(let n: int) -> int:
         i += 1
     return worst * 1000000 + total
 
-# 誤りで戻った呼び出しの後も生きている数は増えない
+# エラーで戻った呼び出しの後も生きている数は増えない
 fn worst_after_raises(let n: int) -> int:
     let base = P.alive()
     mut worst = 0
@@ -96,7 +96,7 @@ fn worst_after_raises(let n: int) -> int:
         i += 1
     return worst * 1000 + caught
 
-# 周をまたいで持つ値（文字列）と並べて呼ぶ
+# 反復をまたいで持つ値（文字列）と並べて呼ぶ
 fn joined(let n: int) -> str:
     mut s = "r"
     mut i = 0

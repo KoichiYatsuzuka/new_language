@@ -53,7 +53,7 @@ use super::*;
         assert!(errs.is_empty(), "{errs:?}");
     }
 
-    /// 取り違えは誤り（モジュールの `Tag` をメインの `Tag` へ）。
+    /// 取り違えはエラー（モジュールの `Tag` をメインの `Tag` へ）。
     #[test]
     fn module_class_into_main_class_err() {
         let errs = check_with_module(TAGS, Some("t"), &format!("{MAIN_TAG}let z: Tag = t.make(1)\n"));
@@ -83,7 +83,7 @@ use super::*;
     //
     // ⚠ フェーズ 2 では「再エクスポートしない」だったが、フェーズ 4 で CPython 準拠に改めた:
     //   モジュールの中の import の束縛もメンバー、`import a.b` は `a` を束縛し、サブモジュールは親の属性。
-    //   無い名前（宣言・再エクスポート・サブモジュールのどれでもない）だけが誤り。
+    //   無い名前（宣言・再エクスポート・サブモジュールのどれでもない）だけがエラー。
 
     fn parse(src: &str) -> Vec<crate::ast::Stmt> {
         Parser::new(Lexer::new(src, "").tokenize(), None).parse_program().expect("parse")
@@ -245,7 +245,7 @@ use super::*;
     // ⚠ 以前は Python のモジュールのクラスを素の名前（`Dog`）で登録していたので、`a.Dog` /
     //   `zoo.Dog` が型の名前として通らなかった（`d is a.Dog` が `unknown type`・`let x: a.Dog` が
     //   `not a known type`）。Arrow のモジュールと同じく `zoo.Dog` の名前で扱う。
-    // ⚠ Python のモジュールの本体は型スタブ（行単位の抽出器・`extract_py_type_stubs`）。インスタンスは CPython の物なので
+    // ⚠ Python のモジュールの本体は型スタブ（行単位の抽出器・`extract_py_type_stubs`）。インスタンスは CPython のオブジェクトなので
     //   `mut` で受ける（D-3）。以前は変換器で変換した本体で確かめていた（3-2 で CPython に切り替えた）。
 
     /// `import[py] zoo as alias`（本体は Python の `py_src` の型スタブ）を先頭に置いたプログラムを検査する。
@@ -327,7 +327,7 @@ use super::*;
     }
 
     /// import 先を読めていない（`ImportOrigin::unresolved`・エディタ）とき、レジストリに無いクラス同士の受け渡しを
-    /// 誤りにしない（基底が分からない・`compare_wasm_frontend` が見つけたエディタだけの偽の誤り）。
+    /// エラーにしない（基底が分からない・`compare_wasm_frontend` が見つけたエディタだけの偽のエラー）。
     /// ⚠ 「読めていない」のフラグは `origin.unresolved`（`TypeChecker::has_unloaded_import`）。`import[py]` の本体が空なのは
     ///   本当に空のファイルなので、それだけでは読めていないことにならない。
     #[test]
@@ -348,7 +348,7 @@ use super::*;
         assert!(errs.is_empty(), "{errs:?}");
     }
 
-    /// 負の対照: 本体を読めていて派生でなければ、従来どおり誤り。
+    /// 負の対照: 本体を読めていて派生でなければ、従来どおりエラー。
     #[test]
     fn unrelated_py_module_classes_are_still_a_mismatch() {
         let zoo = "class Animal:\n    pass\n\nclass Dog:\n    pass\n";

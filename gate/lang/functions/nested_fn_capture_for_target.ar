@@ -1,6 +1,6 @@
 # nested_fn_capture_for_target.ar — 入れ子の関数が `for` のループ変数を捕まえる（open_bugs.md #56）
 #
-# ループ変数は `let` と同じく、定義した時点の値を写して捕まえる（周ごとに別の値）。ループ変数は容器の要素を共有しているので
+# ループ変数は `let` と同じく、定義した時点の値を写して捕まえる（反復ごとに別の値）。ループ変数は容器の要素を共有しているので
 # （`for v in xs`）、捕まえるときに写す（`let b = v` と同じ・known_bugs.md #59）。後で容器の要素を書き換えても、捕まえた値は
 # 変わらない。⚠ 以前は VM がループ変数のスロットを「可変」とみなしてコンパイルを諦め、`VmForceError` で実行できなかった。
 from ...lib.check import check_eq
@@ -8,7 +8,7 @@ from ...lib.check import check_eq
 class V:
     mut n: int
 
-# ── 関数の中・その周で呼ぶ ──
+# ── 関数の中・その反復で呼ぶ ──
 fn each_round() -> int:
     mut t = 0
     for i in [1, 2]:
@@ -19,7 +19,7 @@ fn each_round() -> int:
 
 check_eq(each_round(), 3, "called in the round that defines it")
 
-# ── 取っておいて、ループの後で呼ぶ（周ごとの値） ──
+# ── 取っておいて、ループの後で呼ぶ（反復ごとの値） ──
 fn keep() -> list[int]:
     mut fs: list[function[]->int] = []
     for i in range(3):

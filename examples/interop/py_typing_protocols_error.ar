@@ -1,4 +1,4 @@
-# py_typing_protocols_error.ar — 型スタブの `typing` の型と合わない値は静的な誤り（pandas_import_plan.md の 6-8）
+# py_typing_protocols_error.ar — 型スタブの `typing` の型と合わない値は静的なエラー（pandas_import_plan.md の 6-8）
 #
 # `Sequence[int]` に文字列のタプル、`SupportsIndex` に浮動小数点数、`Iterable[str]` に整数のタプルは渡せない（以前は `Any`
 # なので何も検査されなかった）。

@@ -1,9 +1,9 @@
 # exp_log_builtin.ar — 組み込み関数 exp / log（任意の底）と exp2 / exp10 / log2 / log10（底を決めた版）
 #
-# 対になる誤りの例: exp_log_builtin_error.ar
+# 対になるエラーの例: exp_log_builtin_error.ar
 #
 # - exp(x, base=e) は base ** x、log(x, base=e) は底 base の対数。戻り値は常に float
-# - 誤りは CPython の math と同じ: ValueError（0 以下の対数・0 以下の底）・ZeroDivisionError（底 1）・OverflowError（溢れ）
+# - エラーは CPython の math と同じ: ValueError（0 以下の対数・0 以下の底）・ZeroDivisionError（底 1）・OverflowError（溢れ）
 
 print(exp(1))               # 2.718281828459045（底を省くと e）
 print(exp(3, 2))            # 8.0（2 ** 3）

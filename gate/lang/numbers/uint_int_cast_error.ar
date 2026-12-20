@@ -4,7 +4,7 @@
 #
 # `uint` は `int` を期待する所へは `int` にして入るが、ほかの型（`str` / `float`）へは入らない。容器ごと（`list[uint]` を
 # `list[int]` へ）も入らない（要素を 1 つずつ変換する所が無い）。属性への複合代入の左辺（`c.u += 1`）は読んだ値にフラグを付ける式が
-# 無いので、`uint` のまま演算子の検査が誤りにする（`c.u = c.u + 1` と書く）。
+# 無いので、`uint` のまま演算子の検査がエラーにする（`c.u = c.u + 1` と書く）。
 
 let p = id([1])
 let s: str = p.value  # expect: static VarTypeMismatch

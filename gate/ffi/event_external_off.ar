@@ -2,7 +2,7 @@
 #
 # 対になる禁止の形: gate/async/event_off_type_error.ar（照らせない値の `off` は実行時の `TypeError`）
 #
-# `off` は Python の物を CPython の同一性（`is`）、Rust の関数を同じ関数かで照らす。以前は Arrow の関数の値の同一性でしか
+# `off` は Python のオブジェクトを CPython の同一性（`is`）、Rust の関数を同じ関数かで照らす。以前は Arrow の関数の値の同一性でしか
 # 照らさず、`s off pyev.on_message` は黙って何も外さなかった。
 # 実行には cargo が要る（rs_crates/ffi_probe_rs）。
 from ..lib.check import check_eq

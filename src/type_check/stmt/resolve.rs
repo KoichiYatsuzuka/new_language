@@ -30,15 +30,15 @@ fn is_template_decl(st: &Stmt) -> bool {
 }
 
 impl TypeChecker {
-    /// import 先モジュールの本体を検査して、注釈を付け、誤りを報告する（#16 段階 F・known_bugs.md の #21）。
+    /// import 先モジュールの本体を検査して、注釈を付け、エラーを報告する（#16 段階 F・known_bugs.md の #21）。
     ///
     /// 型検査は従来メインプログラムの文だけを走査しており、`Stmt::Import` の `body` は
     /// `collect_module_types`（署名を読むだけ）しか通らなかった。そのため
     /// **import 先の関数本体には注釈が付かず**、同じコードでもメイン側より最適化が効かなかった
     /// （実測: メインの `v.x*v.x+v.y*v.y` は `FBIN_SS` になるのに、import 先の同じ式は `BIN` のまま）。
     ///
-    /// **誤りは取り込む側の誤りとして報告する**（位置はモジュールのファイル・#21 ①）。同じモジュールは
-    /// 1 回だけ検査する（`annotated_modules`）ので、何か所から import しても誤りは 1 回だけ出る。
+    /// **エラーは取り込む側のエラーとして報告する**（位置はモジュールのファイル・#21 ①）。同じモジュールは
+    /// 1 回だけ検査する（`annotated_modules`）ので、何か所から import してもエラーは 1 回だけ出る。
     ///
     /// 本体は**組み込みの名前だけが見える大域**で検査する（#21 ②・[`CheckState::swap_scopes`]）。
     ///
@@ -71,8 +71,8 @@ impl TypeChecker {
         } else if fresh.is_empty() {
             return; // 収集済み（複数箇所からの import・入れ子 import）
         } else {
-            // テンプレートの宣言も一緒に検査する（下の重複の除去が、テンプレート自身の誤りを
-            // 具体化の誤りから見分けるのに使う）。
+            // テンプレートの宣言も一緒に検査する（下の重複の除去が、テンプレート自身のエラーを
+            // 具体化のエラーから見分けるのに使う）。
             owned = body
                 .iter()
                 .filter(|st| is_template_decl(st))
@@ -103,22 +103,22 @@ impl TypeChecker {
         self.state.restore_scopes(saved_scopes);
         self.registry.leave_module_scope(prev_scope);
         let module_diags = std::mem::replace(&mut self.diags, saved);
-        // ⚠⚠ **モジュールの誤りも取り込む側の誤りとして報告する**（known_bugs.md の #21 ①・2026-11-23 の利用者の
+        // ⚠⚠ **モジュールのエラーも取り込む側のエラーとして報告する**（known_bugs.md の #21 ①・2026-11-23 の利用者の
         //    決定）。位置はモジュールのファイルのまま。import の所で止めず、入口から import をたどって全部を挙げる
-        //    （入れ子の import の誤りは、その本体の検査がここへ持ち上げてある）。
+        //    （入れ子の import のエラーは、その本体の検査がここへ持ち上げてある）。
         //    以前は「モジュールを入口にしたときに報告すべきで、ここで出すと二重に出る」として捨てていたが、
         //    実行時は注釈を確かめないので、`let s: str = 1` のモジュールを import すると `s` に `1` が入ったまま
         //    動いていた。
         //   ⚠ 同じモジュールの 2 回目以降の `import` で検査するのはテンプレートと新しい具体化だけで、テンプレート
-        //     の誤りは 1 回目に報告してある。出すのは**呼び出し側の型引数が原因の誤り**（具体化の本体の誤り・
+        //     のエラーは 1 回目に報告してある。出すのは**呼び出し側の型引数が原因のエラー**（具体化の本体のエラー・
         //     タスク 2-15）だけ。
-        //   ⚠ 具体化の誤りのうち、テンプレートの本体（型変数のまま）でも出る誤りと同じ文面のものは落とす
-        //     （モジュール自身の誤りとしてテンプレートの側で報告する・`dedup_instance_errors`）。
+        //   ⚠ 具体化のエラーのうち、テンプレートの本体（型変数のまま）でも出るエラーと同じ文面のものは落とす
+        //     （モジュール自身のエラーとしてテンプレートの側で報告する・`dedup_instance_errors`）。
         //   ⚠ 外部言語（py / cpp / cs / js / rs）の本体は、そのソースから作ったスタブの宣言で、利用者が書いた
-        //     Arrow のコードではない。位置を持たないので誤りは import の行を指し、スタブの作り方の都合の誤り
+        //     Arrow のコードではない。位置を持たないのでエラーは import の行を指し、スタブの作り方の都合のエラー
         //     （Python の関数の引数が `mut` でない・`timezone: int = None`・スタブが知らない型の名前…・
         //     2026-11-23 に例題で数百件）が出る。外部のコード自身の正しさはその言語が確かめるので、
-        //     具体化の誤り以外は今までどおり出さない（「掬いきれなかった選択肢はエラーにする」の例外）。
+        //     具体化のエラー以外は今までどおり出さない（「掬いきれなかった選択肢はエラーにする」の例外）。
         let report_all = first && crate::module_path::is_arrow_source_lang(lang);
         let (errors, _) = module_diags.into_parts_tagged();
         let instance_names = self.registry.instance_names().clone();
@@ -381,7 +381,7 @@ impl TypeChecker {
     /// プログラムのどこかで import される**サブモジュール**（`module_children`。型はその名前空間）。
     /// `import a.b` が束縛する `a` の型はこれで、`a.b.f` を型でたどれる。
     ///
-    /// ⚠ まだ検査していない（メンバーの分からない）モジュールは開いた名前空間（無いメンバーを誤りにしない）。
+    /// ⚠ まだ検査していない（メンバーの分からない）モジュールは開いた名前空間（無いメンバーをエラーにしない）。
     pub(crate) fn namespace_type(&self, lang: &str, path: &[String]) -> InferredType {
         let key = path.join(".");
         let known = self.module_member_cache.get(&key);
@@ -641,7 +641,7 @@ impl TypeChecker {
                 ts.iter().map(|t| Self::open_never_to_any(t.clone())).collect(),
             ),
             // `Ok(x)` / `Err(x)` の片側（open_bugs.md の #44）は `Unresolved` へ開く（`Any` にすると、注釈の無い
-            // `mut r = Ok(1)` の誤りの側の値を使う式が全部 `OperationOnAny` になる。以前は `Ok(..)` 全体が `Unresolved`）
+            // `mut r = Ok(1)` のエラーの側の値を使う式が全部 `OperationOnAny` になる。以前は `Ok(..)` 全体が `Unresolved`）
             T::Result(a, b) => {
                 let open = |t: &T| Box::new(if *t == T::Never { T::Unresolved } else { Self::open_never_to_any(t.clone()) });
                 T::Result(open(a), open(b))
@@ -861,7 +861,7 @@ impl TypeChecker {
         true
     }
 
-    /// 総称の protocol の型引数の個数が宣言と合うか（6-5）。素の名前（`fn f(x: Holder)`）も誤り: 容器の要素型と同じく、
+    /// 総称の protocol の型引数の個数が宣言と合うか（6-5）。素の名前（`fn f(x: Holder)`）もエラー: 容器の要素型と同じく、
     /// 何でもよいなら `Holder[Any]` と書く（タスク 8.1 の規則）。
     /// ⚠ 型引数を取らない protocol に `[..]` を付けた形は [`Self::check_ann_takes_no_type_args`] が報告する。
     fn check_ann_protocol_args(&mut self, ty: &InferredType, ann: &str, what: &str) {
@@ -1038,7 +1038,7 @@ impl TypeChecker {
         //    構造的に満たしているクラスを**誤って弾いていた**（タスク 1.3 で実測）。
         //    1.3 では手で `resolve_protocols` を 2 行足して直したが、3.3 で述語の中へ
         //    閉じ込めたので**新しい検査地点で同じ忘れ方ができない**。
-        // 不一致は右辺を指す（3-3）。⚠ 上の注釈の誤り（`check_ann_not_bare` など）は注釈が位置を持たないので文の位置。
+        // 不一致は右辺を指す（3-3）。⚠ 上の注釈のエラー（`check_ann_not_bare` など）は注釈が位置を持たないので文の位置。
         // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
         if !self.negative_into_uint(rhs, &declared)
             && !self.types_compatible(&rhs_ty, &declared, crate::type_check::type_utils::Site::Other)
@@ -1053,7 +1053,7 @@ impl TypeChecker {
                 span: None,
             });
         }
-        // 右辺がリストのリテラル・内包なら、作る並びの種類を宣言の型で決める（`mut xs: list[float] = []`・2-4 の ②）
+        // 右辺がリストのリテラル・内包なら、作る配列の種類を宣言の型で決める（`mut xs: list[float] = []`・2-4 の ②）
         crate::type_check::infer::note_list_kind(rhs, &declared);
         // ⚠ **注釈の型で束縛する**（照合を足すだけでは足りない）。
         //    これが右辺の推論型より情報量が多いケースが実在する:

@@ -4,7 +4,7 @@
 #
 # ⚠ 以前は `range` / `len` 以外の組み込みの引数を検査していなかったので、どれも実行時まで通っていた。
 # ⚠ `open(path)`（`open_mode` の既定は `"r"`）と `print(1, sep=" ")` は、組み込みが CPython の形を受けるように
-#   なってから誤りではない（python_builtins_plan.md 5-1 / 5-2）。正常系の builtin_args.ar へ移した（open_bugs.md の #3）。
+#   なってからエラーではない（python_builtins_plan.md 5-1 / 5-2）。正常系の builtin_args.ar へ移した（open_bugs.md の #3）。
 #
 # 期待されるエラー:
 #   StaticTypeError  argument 1 of 'open' expects 'Union[FileOpenMode, str]' but got 'int'

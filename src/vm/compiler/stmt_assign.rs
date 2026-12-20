@@ -3,8 +3,8 @@
 // `x = e` / `x <op>= e` / `obj.attr = e` / `obj[k] = e` / `obj.attr <op>= e` / `obj[k] <op>= e`。
 //
 // ⚠⚠ **この族に共通する不変条件は「ツリーウォーク・ネイティブと同じ評価順・同じ評価回数」**。
-// 代入は値が先（`obj.attr = v` は known_bugs.md #70）。複合代入は 値 → 受け手（と鍵）を **1 回** → 読み → 演算 → 書き
-// （#71・2026-11-27 の利用者の決定 ②。ツリーウォークは `Interpreter::exec_attr_compound_assign`）。以前は受け手と鍵を
+// 代入は値が先（`obj.attr = v` は known_bugs.md #70）。複合代入は 値 → レシーバ（と鍵）を **1 回** → 読み → 演算 → 書き
+// （#71・2026-11-27 の利用者の決定 ②。ツリーウォークは `Interpreter::exec_attr_compound_assign`）。以前はレシーバと鍵を
 // 読みと書きで 2 回ずつ評価していた。
 //
 // ⚠ 変更したら [compare_bytecode.ps1](../../../compare_bytecode.ps1) で全例題 byte-identical を確認すること。
@@ -228,17 +228,17 @@ impl Compiler {
     /// 隠すためのもので、型注釈の無いグローバルが bail する原因だった。
     pub(super) fn compile_attr_assign(&mut self, target: &Expr, value: &Expr) -> Option<()> {
         match target {
-            // `obj.attr = value`。⚠ **値を先に**評価し、受け手を後に評価する（CPython・添字への代入・複合代入と同じ。known_bugs.md #70・
-            //   2026-11-27 の利用者の決定）。以前は受け手を先に積んでいたので、`get_obj().v = side()` の副作用の順が逆になり、右辺で
-            //   受け手の変数を束縛し直すと古い受け手に書いていた。
+            // `obj.attr = value`。⚠ **値を先に**評価し、レシーバを後に評価する（CPython・添字への代入・複合代入と同じ。known_bugs.md #70・
+            //   2026-11-27 の利用者の決定）。以前はレシーバを先に積んでいたので、`get_obj().v = side()` の副作用の順が逆になり、右辺で
+            //   レシーバの変数を束縛し直すと古いレシーバに書いていた。
             Expr::Attr { object, attr, .. } => {
                 self.compile_expr(value)?;
                 let ni = self.add_name(attr);
                 if let Some(slot) = self.as_local(object) {
-                    // 受け手が局所変数なら、積まずに値の後で frame から参照で読む（`SetAttrLocal`・speed_plan.md 3-2）
+                    // レシーバが局所変数なら、積まずに値の後で frame から参照で読む（`SetAttrLocal`・speed_plan.md 3-2）
                     self.emit(Op::SetAttrLocal(slot, ni));
                 } else {
-                    // #34: 受け手の評価中は値が 1 つ積まれている
+                    // #34: レシーバの評価中は値が 1 つ積まれている
                     self.pending = self.stmt_base.map(|d| d + 1);
                     self.compile_expr(object)?;
                     // [value, obj] → [obj, value]
@@ -270,7 +270,7 @@ impl Compiler {
             // `obj::Trait.attr = value`（#27）。`SetAttr` と同じく値を先に評価し（#70）、`[obj, value]` の順にそろえる。
             Expr::TraitAccess { object, trait_name, attr } => {
                 self.compile_expr(value)?;
-                self.pending = self.stmt_base.map(|d| d + 1); // 受け手の評価中は値が 1 つ積まれている（#34）
+                self.pending = self.stmt_base.map(|d| d + 1); // レシーバの評価中は値が 1 つ積まれている（#34）
                 self.compile_expr(object)?;
                 self.emit(Op::Swap);
                 let ti = self.add_name(trait_name);
@@ -302,7 +302,7 @@ impl Compiler {
             //
             // ⚠ 順は 値 → 容器 → 鍵（どちらも **1 回**）→ 読み → 演算 → 書き（known_bugs.md #71・2026-11-27 の利用者の決定 ②。
             //   `obj.attr = v` の #70 と同じく値が先。CPython は容器・鍵が先）。以前は木の評価器の `attr_assign` に合わせて、容器と鍵を
-            //   読みと書きで 2 回ずつ評価していた（`get_xs()[idx()] += v` で副作用が 2 回・違う容器を返せば読みと書きの物が違う）。
+            //   読みと書きで 2 回ずつ評価していた（`get_xs()[idx()] += v` で副作用が 2 回・違う容器を返せば読みと書きのオブジェクトが違う）。
             Expr::Subscript { object, index, .. } => {
                 let rhs_tmp = self.alloc_temp()?;
                 self.compile_expr(value)?; // 1. rhs を先に評価
@@ -354,7 +354,7 @@ impl Compiler {
             // `eval_attr` と同じ `get_attr_val`）、書きは `SetAttr`（`attr_assign` と**同一の**
             // `attr_assign_evaled`）なので、`Value::Class` の `static mut` まで意味論が一致する。
             // 以前あった `object_is_instance` の条件は「2 実装の差」ではなく、下の
-            // **局所 slot 前提の最適化**を守るためのもの。受け手はどちらの道でも 1 回だけ評価する（#71）。
+            // **局所 slot 前提の最適化**を守るためのもの。レシーバはどちらの経路でも 1 回だけ評価する（#71）。
             Expr::Attr { object, attr, node_id, .. } => {
                 let ni = self.add_name(attr);
                 // 型特化（#2b）: フィールドの型は注釈テーブルが `Expr::Attr` の node_id に焼いている。
@@ -366,8 +366,8 @@ impl Compiler {
                     .and_then(|k| Self::gate_bin_kind(k, op));
                 match self.as_local(object) {
                     // レシーバが局所 slot（`self`・ローカル変数）のとき。読みも書きも frame から参照で読む（`GetAttrLocal` /
-                    // `SetAttrLocal`）。⚠ どちらも値の**後に**読むので、値の評価が受け手の変数を束縛し直せば、読みも書きも束縛し直した
-                    // 後の受け手（値 → 受け手の順・#71）。以前は書きのベースだけ値の前に積んでいて、読みと書きで受け手が割れた。
+                    // `SetAttrLocal`）。⚠ どちらも値の**後に**読むので、値の評価がレシーバの変数を束縛し直せば、読みも書きも束縛し直した
+                    // 後のレシーバ（値 → レシーバの順・#71）。以前は書きのベースだけ値の前に積んでいて、読みと書きでレシーバが割れた。
                     Some(obj_slot) => {
                         // value が**副作用を持たない**（局所変数読み or 定数リテラル）なら、先に現在値を読んでも観測結果は同じなので
                         // `Swap` を落とす（#2a）
@@ -391,13 +391,13 @@ impl Compiler {
                     }
                     // 一般レシーバ（グローバル変数・クラス名・属性・呼び出し結果／`CompileMode::DebugRepl`）。
                     //
-                    // 値 → 受け手（**1 回**・`Dup` で読みと書きに使う）→ 読み → 演算 → 書き（#71・利用者の決定 ②）。以前は木の評価器の
-                    // `attr_assign` に合わせて受け手を 2 回評価していた（`pick().n += 5` で `pick` が 2 回呼ばれた）。
+                    // 値 → レシーバ（**1 回**・`Dup` で読みと書きに使う）→ 読み → 演算 → 書き（#71・利用者の決定 ②）。以前は木の評価器の
+                    // `attr_assign` に合わせてレシーバを 2 回評価していた（`pick().n += 5` で `pick` が 2 回呼ばれた）。
                     None => {
                         let rhs_tmp = self.alloc_temp()?;
                         self.compile_expr(value)?; // 1. rhs を先に評価
                         self.emit(Op::StoreLocal(rhs_tmp));
-                        self.compile_expr(object)?; // 2. 受け手（1 回）
+                        self.compile_expr(object)?; // 2. レシーバ（1 回）
                         self.emit(Op::Dup);
                         self.emit(Op::GetAttr(ni, ni)); // 3. 読み → [obj, cur]
                         self.emit(Op::LoadLocal(rhs_tmp));
@@ -417,14 +417,14 @@ impl Compiler {
             //    `cannot compile ... AttrCompoundAssign to bytecode` で実行不能だった
             //    （修飾しない `p.score += 5` は通る）。型検査は通っていたので**実行段だけの穴**。
             //
-            // ⚠ 順は `obj.attr op= v` と同じ: 値 → 受け手（1 回・`Dup`）→ 読み → 演算 → 書き（known_bugs.md #71）。
+            // ⚠ 順は `obj.attr op= v` と同じ: 値 → レシーバ（1 回・`Dup`）→ 読み → 演算 → 書き（known_bugs.md #71）。
             Expr::TraitAccess { object, trait_name, attr } => {
                 let ti = self.add_name(trait_name);
                 let ai = self.add_name(attr);
                 let rhs_tmp = self.alloc_temp()?;
                 self.compile_expr(value)?; // 1. rhs を先に評価
                 self.emit(Op::StoreLocal(rhs_tmp));
-                self.compile_expr(object)?; // 2. 受け手（1 回）
+                self.compile_expr(object)?; // 2. レシーバ（1 回）
                 self.emit(Op::Dup);
                 self.emit(Op::GetTraitAttr(ti, ai)); // 3. 読み → [obj, cur]
                 self.emit(Op::LoadLocal(rhs_tmp));

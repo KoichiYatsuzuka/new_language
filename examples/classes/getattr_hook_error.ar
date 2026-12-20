@@ -2,7 +2,7 @@
 #
 # 読みの上書き（`__getattr__`）は Python のモジュール（`import[py]`）のクラスだけが持てる
 # （`examples/interop/py_getattr_hook.ar`・`__setattr__` / `__delattr__` と同じ規則・`setattr_hook_error.ar`）。
-# Arrow のクラスのメンバーはクラスの本体で決まり、無い名前の読みは静的な誤り。
+# Arrow のクラスのメンバーはクラスの本体で決まり、無い名前の読みは静的なエラー。
 #
 # 期待されるエラー（ParseError・パース時）:
 #   `__getattr__` can only be defined in a class of a Python module (import[py]); the members of an Arrow class are

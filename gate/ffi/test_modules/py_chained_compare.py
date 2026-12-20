@@ -99,7 +99,7 @@ def eval_order():
 
 # --- 9. ★埋め込み位置が動かないこと ---
 def in_while():
-    """`while` の条件 ⇒ **毎周回**評価される（持ち上げていたら 1 回で終わる）。"""
+    """`while` の条件 ⇒ **毎回**評価される（持ち上げていたら 1 回で終わる）。"""
     reset()
     n = 0
     while 0 < v("w", 3) < 100 and n < 3:
@@ -122,7 +122,7 @@ def in_or_rhs():
 
 
 def in_ternary():
-    """三項の**選ばれない腕** ⇒ 評価されない。"""
+    """三項の**選ばれないアーム** ⇒ 評価されない。"""
     reset()
     r = "hit" if True else ("no" if 0 < v("z", 5) < 10 else "no2")
     return (r, len(CALLS))

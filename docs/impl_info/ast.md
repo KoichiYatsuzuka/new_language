@@ -28,7 +28,7 @@ f-string は構文解析が文字列の連結（`"x = " + format(x) + ..`）に�
 | `let` / `mut` / `const` / `static mut` | `Let` / `Mut` / `Const` / `Static` |
 | `fn` / `gen` / `class` / `trait` / `protocol` / `enum` / `new_type` | `FnDef` / `GenDef` / `ClassDef` / `TraitDef` / `ProtocolDef` / `EnumDef` / `NewTypeDef` |
 | クラス本体のフィールド | `Field { name, kind: FieldKind, type_ann, default, access }` |
-| `match` | `Match { subject, arms }`（腕は `MatchPattern::Case(Expr)` か `IsType(String)`） |
+| `match` | `Match { subject, arms }`（アームは `MatchPattern::Case(Expr)` か `IsType(String)`） |
 | `try` | `Try { body, handlers: Vec<ExceptHandler>, finally_body }`（`ExceptHandler { exc_type, name, name_mut, body }`。`exc_type` が `None` は裸の `except`） |
 | `raise` | `Raise { exc: Option<Expr>, .. }` |
 | `mng <- async ->T:` | `AsyncAssign { target, return_type, stmts }` |

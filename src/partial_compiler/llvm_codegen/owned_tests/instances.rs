@@ -1,13 +1,13 @@
 // llvm_codegen/owned_tests/instances.rs — ポインタで持つインスタンスの受け渡しの単体テスト（object_memory_plan.md 3-10・3-12・3-17）。
 //
-// ポインタで受け取る仮引数・持っているポインタで返す戻り値・`list` へ移す生成・子のスロット・`mut` 仮引数・`_blk` の受け手・メソッドのポインタの受け渡し。
-// 道をたどる道具（[`super::slots_live_at_ret`] など）は `owned_tests/mod.rs`。
+// ポインタで受け取る仮引数・持っているポインタで返す戻り値・`list` へ移す生成・子のスロット・`mut` 仮引数・`_blk` のレシーバ・メソッドのポインタの受け渡し。
+// 経路をたどる道具（[`super::slots_live_at_ret`] など）は `owned_tests/mod.rs`。
 
 use super::*;
 
 /// ポインタで受け取る `let` 仮引数（object_memory_plan.md 3-10 の ⅲ）: 数のフィールドを読むだけの `let` 仮引数を持つ関数は `_pre` でポインタも
 /// 受け取り（`_impl` は空のポインタで `_pre` を呼ぶ）、呼ぶ側は生成をアリーナに積まずに作ってポインタを渡し、呼んだ後で放す（呼ばれた側の例外で
-/// 抜ける道でも放す）。`let` のポインタで持つローカルは領域のポインタを渡す。`mut` の変数・値として使う仮引数は今までどおり。
+/// 抜ける経路でも放す）。`let` のポインタで持つローカルは領域のポインタを渡す。`mut` の変数・値として使う仮引数は今までどおり。
 #[test]
 fn addr_params_receive_blocks() {
     const SRC: &str = "\
@@ -50,7 +50,7 @@ fn caller(let n: int) -> float:
 }
 
 /// 戻り値を持っているポインタで返す関数（object_memory_plan.md 3-10 の ⅳ）: `return` が全部 `P(..)` の関数は本体を `@f_own`（`{ ptr, i64 }`）で出し、
-/// `_impl` はポインタをハンドルにする包み。呼ぶ側の `let p = f(..)` とポインタで受け取る仮引数への引数 `f(..)` は `@f_own` を呼び、どの道でも
+/// `_impl` はポインタをハンドルにする包み。呼ぶ側の `let p = f(..)` とポインタで受け取る仮引数への引数 `f(..)` は `@f_own` を呼び、どの経路でも
 /// 領域が空に戻る。共有の値を返しうる関数・`try` を含む関数は今までどおり。
 #[test]
 fn owned_returns_hand_over_blocks() {
@@ -108,8 +108,8 @@ fn caller(let n: int) -> float:
 }
 
 /// `list[C]` へ入れる生成（object_memory_plan.md 3-10 の ⅴ）: `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))`（`f` は持っている
-/// ポインタで返す関数）は、アリーナに積まずに作り、ポインタのままリストへ移す（`CB_LIST_PUSH_OWNED`）。生成の後の誤り（引数の評価・受け手の評価）
-/// で抜ける道を含め、どの道でも `ret` までに領域が空に戻る。要素の型が違うリスト（`list[Any]`）・`__copy__` を持つクラスは今までどおり。
+/// ポインタで返す関数）は、アリーナに積まずに作り、ポインタのままリストへ移す（`CB_LIST_PUSH_OWNED`）。生成の後のエラー（引数の評価・レシーバの評価）
+/// で抜ける経路を含め、どの経路でも `ret` までに領域が空に戻る。要素の型が違うリスト（`list[Any]`）・`__copy__` を持つクラスは今までどおり。
 #[test]
 fn owned_appends_move_blocks_into_lists() {
     const SRC: &str = "\
@@ -171,7 +171,7 @@ fn kept(let n: int) -> int:
 
 /// 子の数のフィールド（object_memory_plan.md 3-10 の ⅵ）: `p.c.f` の読み書き・複合代入だけに使う `let` / `mut` のローカルはポインタで持ち
 /// （`CB_ALLOC_INSTANCE`・名前の領域）、`p.c.f` だけを読む `let` 仮引数はポインタでも受け取る（`_pre` の `%_bpa`）。子を値として使う
-/// ローカル・仮引数は今までどおり。どの道でも `ret` までに領域が空に戻る。
+/// ローカル・仮引数は今までどおり。どの経路でも `ret` までに領域が空に戻る。
 #[test]
 fn child_fields_keep_addresses() {
     const SRC: &str = "\
@@ -220,7 +220,7 @@ fn takes_child(let b: Node) -> V:
 }
 
 /// `mut` の仮引数（object_memory_plan.md 3-10 の ⅶ）: `p.f` / `p.c.f` の読み書きだけに使う `mut` 仮引数はポインタでも受け取り（`_pre` の
-/// `%_bpa`）、読み書きのたびに誤りのフラグを見る（`select`）。呼ぶ側は `mut` のポインタで持つローカルのポインタを渡す（写さない）。値として使う
+/// `%_bpa`）、読み書きのたびにエラーのフラグを見る（`select`）。呼ぶ側は `mut` のポインタで持つローカルのポインタを渡す（写さない）。値として使う
 /// `mut` 仮引数は今までどおり。
 #[test]
 fn mut_params_receive_blocks() {
@@ -261,8 +261,8 @@ fn keep(mut b: B) -> B:
     assert!(!ir.contains("@keep_pre("), "a mut parameter used as a value");
 }
 
-/// メソッドの受け手（object_memory_plan.md 3-10 の ⅷ）: ポインタで呼ぶ変種（`_blk`）を持つメソッドの受け手にだけ使うローカル・仮引数は
-/// ポインタで持ち・受け取り、`_blk` へブロックをそのまま渡す。`_blk` を持たないメソッドの受け手は今までどおり。
+/// メソッドのレシーバ（object_memory_plan.md 3-10 の ⅷ）: ポインタで呼ぶ変種（`_blk`）を持つメソッドのレシーバにだけ使うローカル・仮引数は
+/// ポインタで持ち・受け取り、`_blk` へブロックをそのまま渡す。`_blk` を持たないメソッドのレシーバは今までどおり。
 #[test]
 fn blk_receivers_keep_addresses() {
     const SRC: &str = "\
@@ -344,21 +344,21 @@ fn copied(mut b: B, let v: V) -> None:
     let p = body("put_pre");
     assert!(word_check(&p), "{p:?}");
     assert_eq!(calls(&p, super::super::CB_ALLOC_INSTANCE), 1, "{p:?}");
-    // 古い子を手放す遅い道は `@_ar_inst_drop`（object_memory_plan.md 3-23 の ⅲ）
+    // 古い子を手放す低速パスは `@_ar_inst_drop`（object_memory_plan.md 3-23 の ⅲ）
     let drops = |b: &[String]| b.iter().filter(|l| l.contains("call void @_ar_inst_drop(")).count();
     assert_eq!((drops(&p), calls(&p, super::super::CB_OBJ_RC_SLOW)), (1, 0), "the old child is released: {p:?}");
     assert_eq!(calls(&p, super::super::CB_ASSIGN_ATTR_FRESH), 1, "the slow path stores the handle: {p:?}");
     let l = body("local_impl");
     assert!(word_check(&l), "{l:?}");
     assert_eq!(calls(&l, super::super::CB_ALLOC_INSTANCE), 3, "the local, its first child and the stored child: {l:?}");
-    // 子の領域: 宣言で空・格納で新しい子（速い道）か空・`put` を呼んだ後で空
+    // 子の領域: 宣言で空・格納で新しい子（高速パス）か空・`put` を呼んだ後で空
     let cb: Vec<&String> = l.iter().filter(|x| x.starts_with("store ptr ") && x.contains(", ptr %_cb")).collect();
     assert!(cb.iter().any(|x| !x.starts_with("store ptr null")), "the fast path remembers the new child: {cb:?}");
     let after_put = l.iter().position(|x| x.contains("@put_pre(")).expect("put is called directly");
     assert!(l[after_put..].iter().any(|x| x.starts_with("store ptr null, ptr %_cb")), "the child slot is forgotten after the call");
     let bad = slots_live_at_ret(&l);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
-    // 変数の値の格納（3-10 の ⅺ）: `mut b` はポインタで受け取るが、`let v` は凍ったコピーを作る今までの道（ポインタで受け取らない）
+    // 変数の値の格納（3-10 の ⅺ）: `mut b` はポインタで受け取るが、`let v` は凍ったコピーを作る従来の経路（ポインタで受け取らない）
     // `let v` はブロックだけ受け取る（ハンドルは今までどおり・`%_bpb1`・object_memory_plan.md 3-24 の ⅲ）
     assert!(ir.contains("define internal i64 @copied_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpb1)"), "only the mut parameter by address: {:?}", ir.lines().find(|l| l.contains("@copied_pre(i")));
     assert_eq!(calls(&body("copied_pre"), super::super::CB_COPY_FOR_STORE), 0);
@@ -441,7 +441,7 @@ fn keep(mut b: B, let v: V) -> None:
     assert!(ir.contains("define internal i64 @put_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpa1)"), "both by address");
     let p = body("put_pre");
     assert_eq!(calls(&p, super::super::CB_COPY_FOR_STORE), 1, "{p:?}");
-    // 古い子を手放す遅い道は `@_ar_inst_drop`（object_memory_plan.md 3-23 の ⅲ）
+    // 古い子を手放す低速パスは `@_ar_inst_drop`（object_memory_plan.md 3-23 の ⅲ）
     let drops = p.iter().filter(|l| l.contains("call void @_ar_inst_drop(")).count();
     assert_eq!((drops, calls(&p, super::super::CB_OBJ_RC_SLOW)), (1, 0), "the old child is released: {p:?}");
     let bad = slots_live_at_ret(&p);
@@ -452,8 +452,8 @@ fn keep(mut b: B, let v: V) -> None:
 }
 
 /// 戻り値を持っているポインタで返すメソッド（object_memory_plan.md 3-10 の ⅻ）: `return C(..)` / `return self.m(..)` だけのメソッドは `_own` を
-/// 持ち、受け手のクラスが確かな呼び出し（`self`・注釈の仮引数）のフラグを付けた所（`let p = x.m(..)` など）は `_own` を呼ぶ。ガードつきの
-/// 受け手（注釈から決めたローカル）は今までどおり。
+/// 持ち、レシーバのクラスが確かな呼び出し（`self`・注釈の仮引数）のフラグを付けた所（`let p = x.m(..)` など）は `_own` を呼ぶ。ガードつきの
+/// レシーバ（注釈から決めたローカル）は今までどおり。
 #[test]
 fn methods_hand_over_blocks() {
     const SRC: &str = "\
@@ -502,7 +502,7 @@ fn local(let k: float) -> float:
     }
 }
 
-/// メソッドの引数をポインタで渡す（object_memory_plan.md 3-10 の ⅻ の残り）: 受け手のクラスが確かな呼び出しで、ポインタで受け取る仮引数へ渡す
+/// メソッドの引数をポインタで渡す（object_memory_plan.md 3-10 の ⅻ の残り）: レシーバのクラスが確かな呼び出しで、ポインタで受け取る仮引数へ渡す
 /// `let` のローカルは領域のポインタを `_pre` へ渡す（写さない）。
 #[test]
 fn method_arguments_pass_blocks() {
@@ -526,7 +526,7 @@ fn run(let v: V, let k: float) -> float:
     let b = body(&r);
     let call = b.iter().find(|l| l.contains("@V__add_own(")).unwrap_or_else(|| panic!("add is called by address: {b:?}"));
     assert!(!call.ends_with("ptr null)"), "w's block is passed: {call}");
-    // 呼ぶ前に `w` をハンドルにしない（後の `OBJ_TO_HANDLE` は `s.x` の読み出しの外れた道）
+    // 呼ぶ前に `w` をハンドルにしない（後の `OBJ_TO_HANDLE` は `s.x` の読み出しの外れたときの経路）
     let at = b.iter().position(|l| l.contains("@V__add_own(")).expect("the call");
     assert_eq!(calls(&b[..at], super::super::CB_OBJ_TO_HANDLE), 0, "w is not turned into a handle before the call: {b:?}");
     let bad = slots_live_at_ret(&b);
@@ -571,9 +571,9 @@ fn num(mut b: B, let v: V, let w: V) -> None:
 }
 
 
-/// 持っているポインタで返す本体が自分で巻き戻す（object_memory_plan.md 3-14 の ⅴ）: 誤りの道でだけ積む `make` の `@make_own` は、全部の戻りで
-/// 結果のハンドルを残して巻き戻し（`@_ar_lazy_rewind_own`）、呼ぶ側は保存点を取らず、ループの「この周で積んだ」のフラグをポインタが null のときだけ
-/// 立てる。どの道でも積む `make_text` はやめて、今までどおり呼ぶ前にフラグを立てる。
+/// 持っているポインタで返す本体が自分で巻き戻す（object_memory_plan.md 3-14 の ⅴ）: エラーの経路でだけ積む `make` の `@make_own` は、全部の戻りで
+/// 結果のハンドルを残して巻き戻し（`@_ar_lazy_rewind_own`）、呼ぶ側は保存点を取らず、ループの「この反復で積んだ」のフラグをポインタが null のときだけ
+/// 立てる。どの経路でも積む `make_text` はやめて、今までどおり呼ぶ前にフラグを立てる。
 #[test]
 fn owned_returns_rewind_themselves() {
     const SRC: &str = "\

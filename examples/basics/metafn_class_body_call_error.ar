@@ -8,6 +8,6 @@
 
 class User:
     mut name: str
-    print("x")          # メタ関数ではないので誤り
+    print("x")          # メタ関数ではないのでエラー
 
 print(User("a").name)

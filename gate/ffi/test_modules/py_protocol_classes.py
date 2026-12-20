@@ -6,13 +6,13 @@ _T_co = TypeVar("_T_co", covariant=True)
 
 
 class SupportsRead(Protocol[_T_co]):
-    """`read(n)` で `_T_co` を返す物（型変数つきの protocol）。"""
+    """`read(n)` で `_T_co` を返すオブジェクト（型変数つきの protocol）。"""
 
     def read(self, n: int) -> _T_co: ...
 
 
 class _Closer(Protocol):
-    """`close()` を持つ物（名前が `_` で始まる protocol）。"""
+    """`close()` を持つオブジェクト（名前が `_` で始まる protocol）。"""
 
     def close(self) -> None: ...
 

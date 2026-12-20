@@ -2,7 +2,7 @@
 #
 # str / list / dict / set / frozenset / bytes / fixed_list / generator / Result のメソッドの戻り値の型は 1 つの表
 # （src/type_check/builtin_method_sigs.rs）から引く。VS Code 拡張も同じ表を読むので、`s.` や `r.` の補完と
-# ホバーに引数と戻り値の型が出る。型変数（`list[T]` の `T`・`dict[K, V]` の `K` / `V`）は受け手の型の引数に置き換わる。
+# ホバーに引数と戻り値の型が出る。型変数（`list[T]` の `T`・`dict[K, V]` の `K` / `V`）はレシーバの型の引数に置き換わる。
 
 fn parse(let s: str) -> Result[int, str]:
     if s == "":

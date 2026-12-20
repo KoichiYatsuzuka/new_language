@@ -1,6 +1,6 @@
 # builtin_members.ar — 組み込みの値のメンバー（フェーズ10 10-14）
 #
-# 対になる誤りの例: builtin_members_error.ar
+# 対になるエラーの例: builtin_members_error.ar
 #
 # 組み込みの値（`int` / `float` / `bool` / `str` / `list` / `dict` …）は**読める属性を持たない**。
 # メソッドは呼び出しの形でだけ使える（`s.upper()` は書けるが `s.upper` だけを読むことはできない）。

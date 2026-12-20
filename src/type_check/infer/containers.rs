@@ -228,7 +228,7 @@ impl TypeChecker {
         )
     }
 
-    /// 添字の相手がスライスの境界を自分で決める CPython の物か（`Any` も・pandas_import_plan.md 2-3）。
+    /// 添字の相手がスライスの境界を自分で決める CPython のオブジェクトか（`Any` も・pandas_import_plan.md 2-3）。
     /// pandas の `df.loc["a":"c"]` のように、境界は int とは限らない（CPython と同じ）。
     pub(super) fn takes_foreign_slices(&self, obj_ty: &InferredType) -> bool {
         match obj_ty {
@@ -240,7 +240,7 @@ impl TypeChecker {
         }
     }
 
-    /// CPython の物の添字（[`Self::takes_foreign_slices`]）: スライスの境界は型を問わない（式は推論して中を検査する）。
+    /// CPython のオブジェクトの添字（[`Self::takes_foreign_slices`]）: スライスの境界は型を問わない（式は推論して中を検査する）。
     /// `a[1:, 0]` のようにタプルの項がスライスでも同じ。
     pub(super) fn infer_foreign_index(&mut self, index: &Expr) -> InferredType {
         use crate::ast::SeqEntry;
@@ -265,7 +265,7 @@ impl TypeChecker {
     }
 
     /// 利用者のクラスのインスタンスの添字（`g[i]`）: `g.__getitem__(i)` の呼び出しとして、添字を仮引数で照らし（どの
-    /// オーバーロードにも合わなければ誤り）、戻り値の型を返す（open_bugs.md の #65）。`__getitem__` を持たない型・クラス
+    /// オーバーロードにも合わなければエラー）、戻り値の型を返す（open_bugs.md の #65）。`__getitem__` を持たない型・クラス
     /// でない型は `None`（呼ぶ側が今までの規則で決める）。
     /// ⚠ 以前は `Unresolved` に倒していたので、`let s: str = g[1]`（`-> int`）も添字の型違いも黙って通った。
     /// ⚠ テンプレートの具体化（`Box[int]`）は単相化した具体クラスで引く（メソッド呼び出しと同じ）。
@@ -324,7 +324,7 @@ impl TypeChecker {
     /// |---|---|
     /// | `list` / `fixed_list` / `list_like` / `set` / `frozenset` / `tuple` / `str` / `bytes` | `int` ・ `float` ・ `complex` ・ `bool` ・ `None` |
     /// | `dict`（キーが出る・Python と同じ） | `__iter__` を持たないクラス（実行時 `AttributeError`） |
-    /// | `range(..)` ・ ジェネレータ ・ CPython の物 | |
+    /// | `range(..)` ・ ジェネレータ ・ CPython のオブジェクト | |
     /// | `__iter__` を持つクラス | |
     ///
     /// ⚠ 静的に弾くのは「確実に反復できない」と分かっている型（右の列の組み込みの型と、`__iter__` も `__getitem__` も

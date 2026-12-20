@@ -38,7 +38,7 @@
 #   [generator_nesting.ar](generator_nesting.ar) / [functions.ar](functions.ar) を参照。
 #
 # ⚠ `loop_yield` は**別物**（`for`/`while` 式の値蓄積）なので、この規則の対象外。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/yield_placement_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/yield_placement_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 print("yield placement error demo")

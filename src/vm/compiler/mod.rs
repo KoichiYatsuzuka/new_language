@@ -73,7 +73,7 @@ use diag::{bail, bail_expr, has_named_args, is_vm_builtin, VM_BUILTIN_KW_NAMES};
 
 struct Compiler {
     /// **組み立て中の `Chunk` そのもの**（#66）。`code` / `consts` / `names` / `spans` /
-    /// `stmt_spans` / `n_locals` / `n_cells` / 各副表 …… ＝ **成果物になるフィールドは全部ここ**。
+    /// `stmt_spans` / `n_locals` / `n_cells` / 各副表 …… ＝ **成果オブジェクトになるフィールドは全部ここ**。
     ///
     /// #66 以前は同じ 17 フィールドが `Compiler` にも平坦に並んでいて、`into_chunk` が
     /// 1 対 1 で move するだけの 17 行になっていた。**フィールドを 1 本足すたびに
@@ -174,7 +174,7 @@ struct Compiler {
     ///
     /// ⚠⚠ 枠は本体の宣言を入れ子のブロックまで**先に全部**集めて振る（`collect_nested_decls`）ので、
     /// `slots` に名前があることは「今その名前が見える」ことを意味しない。ブロックを抜けた後・宣言より前の
-    /// 読みが、書かれていない枠（`Value::None`）や前の周回の値を**黙って**読んでいた。
+    /// 読みが、書かれていない枠（`Value::None`）や前の反復の値を**黙って**読んでいた。
     /// ⇒ ここに入っていて `visible_locals` に無い名前の読み書きは `Op::Fail` で `NameError` にする
     /// （[`visibility`] の doc）。引数・キャプチャ・`static mut` は入れない（宣言の前から見える／枠が無い）。
     /// ⚠ **Python のモジュールの関数では空**（関数単位のスコープなので、ブロックの外へ見えるのが正しい）。
@@ -319,7 +319,7 @@ struct LoopCtx {
 ///
 /// - `id`: `try` の番号（`TryRange::id`）
 /// - `depth`: 本体の入口のオペランドの深さ
-/// - `open_at`: 今の範囲の始まり。`None` は閉じている間（本体から抜ける道の `finally` のコピーの間・`emit_unwind_tries`）
+/// - `open_at`: 今の範囲の始まり。`None` は閉じている間（本体から抜ける経路の `finally` のコピーの間・`emit_unwind_tries`）
 /// - `ranges`: 書いた範囲（`Chunk::try_ranges` の添字）。本体を閉じたら `body_last`、landing pad の位置が決まったら `handler` を書く
 #[derive(Clone)]
 struct TryBody {
@@ -335,7 +335,7 @@ enum TryKind {
     Except,
     /// `try/finally` の本体（とその `except`）。`finally` の本体を持つ
     Finally(Vec<Stmt>),
-    /// 例外の処理の中（`except` の照合と本体・`finally` の例外の道・known_bugs.md #63）
+    /// 例外の処理の中（`except` の照合と本体・`finally` の例外の経路・known_bugs.md #63）
     Handling,
 }
 
@@ -651,7 +651,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::DictMerge
             | Op::SeqExtend
             | Op::SeqFinish(_)
-            // `PackElems` の `u8` は並びの種類（`ast::ListElemKind`）＝ slot でも cell でもない
+            // `PackElems` の `u8` は配列の種類（`ast::ListElemKind`）＝ slot でも cell でもない
             | Op::PackElems(_)
             | Op::BuildEmptyListOf(_)
             | Op::NewTypeValue(_)

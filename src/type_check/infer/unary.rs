@@ -12,7 +12,7 @@ impl TypeChecker {
             UnaryOp::BitNot => "~",
         };
         match &ty {
-            // 単項演算の誤りは**対象の式**を指す（3-4。単項演算の式は錨を持たない）。
+            // 単項演算のエラーは**対象の式**を指す（3-4。単項演算の式は錨を持たない）。
             InferredType::Any => {
                 self.report_error_at(operand, StaticTypeError {
                     kind: TypeErrorKind::OperationOnAny {
@@ -36,7 +36,7 @@ impl TypeChecker {
         }
         // ⚠⚠ **可否と結果型を同じ表で決める**（4.4 の `check_arith` と同じ形・タスク 7.1）。
         //    以前は「不可の組み合わせ」でも黙って `Unresolved`（`BitNot` に至っては
-        //    無条件 `Int`）を返しており、**型が判っているのに誤りを報告しない**
+        //    無条件 `Int`）を返しており、**型が判っているのにエラーを報告しない**
         //    ＝根本原因①（`Unresolved` は万能受容体）がここに残っていた。
         //
         // ## 実測した実行時の規則
@@ -54,7 +54,7 @@ impl TypeChecker {
             return InferredType::Bool;
         }
         // `-u` / `~u` の `uint` は `int` にしてから使う（open_bugs.md #1・二項演算の `uint_operand` と同じ）。フラグを付けられない式
-        // （node-id を持たない式）は `uint` のまま下の表が誤りにする
+        // （node-id を持たない式）は `uint` のまま下の表がエラーにする
         let ty = match operand.node_id().filter(|&id| id != 0) {
             Some(id) if ty == InferredType::UInt => {
                 self.annotations.set_uint_to_int(id);

@@ -1,8 +1,8 @@
-# async_return_type_error.ar — 非同期タスクの `block_return` の値が `->T` に合わなければ静的な誤り（open_bugs.md の #42）
+# async_return_type_error.ar — 非同期タスクの `block_return` の値が `->T` に合わなければ静的なエラー（open_bugs.md の #42）
 #
 # 対になる正常系: async_return_type.ar
 #
-# ⚠ 以前はこのタスクが通り、`m.results` が `['s']`、`m.error_list` が `[None]` だった（誤りがどこにも出なかった）。
+# ⚠ 以前はこのタスクが通り、`m.results` が `['s']`、`m.error_list` が `[None]` だった（エラーがどこにも出なかった）。
 
 mut m = AsyncManager(num_thread=1)
 m <- async ->int:

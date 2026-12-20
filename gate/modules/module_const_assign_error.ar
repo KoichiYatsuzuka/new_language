@@ -15,7 +15,7 @@
 #   StaticTypeError  cannot modify the contents of const 'namespace_modules.consts.NAMES'
 #   StaticTypeError  cannot modify the contents of const 'namespace_modules.consts.ORIGIN'
 #   StaticTypeError  cannot assign to immutable variable 'LIMIT'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/module_const_assign_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/module_const_assign_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import namespace_modules.consts as k

@@ -1,4 +1,4 @@
-﻿# check_ptr_protocol.ps1 — PtrProtocol の C ヘッダと C# のコピーが、Arrow（Rust）のコピーと同じ並びかを実際にコンパイルして確かめる
+﻿# check_ptr_protocol.ps1 — PtrProtocol の C ヘッダと C# のコピーが、Arrow（Rust）のコピーと同じレイアウトかを実際にコンパイルして確かめる
 # （ffi_value_exchange_plan.md 4-1）。
 #
 #   - bridge/ptr_protocol/ar_ptr_protocol.h を MSVC で C と C++ の両方としてコンパイルし、大きさ・フィールドの位置・flags を出す

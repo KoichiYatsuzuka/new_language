@@ -1,6 +1,6 @@
 # Arrow の関数を import[py] の Python へ渡して呼んでもらう（pandas_import_plan.md の 2-5・設計は 2.7）
 #
-# - Arrow の関数（`fn`・束縛メソッド・ほかの関数を呼ぶ関数）は Python の呼べる物（`arrow.ArrowFunction`）になる。Python が
+# - Arrow の関数（`fn`・束縛メソッド・ほかの関数を呼ぶ関数）は Python の呼べるオブジェクト（`arrow.ArrowFunction`）になる。Python が
 #   呼ぶと Arrow の本体が走る（Python → Arrow → Python … の入れ子も）。引数・戻り値は境界の変換、キーワード引数も渡る
 # - Python が持ち続けて後で呼んでもよい（`handlers.append(f)`）
 # - 本体で起きた Arrow の例外は Python の例外になる（組み込みの例外は同じ名前・Arrow で定義した例外は `arrow.ArrowError`）。
@@ -38,7 +38,7 @@ fn add(x: int) -> int:
 check("map(add, ..)", str(pc.map_all(add, [1, 2, 3] => py_list[int])) == "[1, 3, 6]")
 check("the body updated a mut global", total == 6)
 
-# ② 束縛メソッド: 受け手は束縛したもの（Python から呼んでも同じ物を書き換える）
+# ② 束縛メソッド: レシーバは束縛したもの（Python から呼んでも同じオブジェクトを書き換える）
 class Tally:
     mut seen: list[int]
     fn __init__(mut self) -> None:

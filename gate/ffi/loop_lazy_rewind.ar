@@ -1,4 +1,4 @@
-# loop_lazy_rewind.ar — 周ごとに巻き戻すループが、積んだ周だけ巻き戻す（object_memory_plan.md 3-14 の ⅳ）。積まない周を挟んでも、周を
+# loop_lazy_rewind.ar — 反復ごとに巻き戻すループが、積んだ反復だけ巻き戻す（object_memory_plan.md 3-14 の ⅳ）。積まない反復を挟んでも、反復を
 # 越えて持つハンドルが同じ値を読めること。
 import test_modules.loop_lazy_rewind_module as m
 from ..lib.check import check_eq

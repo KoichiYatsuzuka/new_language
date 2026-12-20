@@ -69,7 +69,7 @@ class Holder:
     mut tag: str
 
 # `mut` のフィールドは自動の `__init__` が `mut` の仮引数で受ける（open_bugs.md #70）。`mut` の仮引数は呼ぶ側の値を
-# 共有するので `list[Dog]` を `list[HasN]` として受けない ⇒ 宣言した型の並びを渡す
+# 共有するので `list[Dog]` を `list[HasN]` として受けない ⇒ 宣言した型の順序を渡す
 mut ds: list[HasN] = [Dog(5)]
 mut h = Holder(ds, "t")
 h.items = [Dog(6), Dog(7)]

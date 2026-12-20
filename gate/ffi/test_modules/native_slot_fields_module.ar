@@ -19,7 +19,7 @@ class Body:
         return self.mass * 10.0 + float(self.hits) + float(self.id)
 
     fn twice(mut self, mut o: Body) -> float:
-        # `o` が `self` と同じ物でも、書いた値を読み直す
+        # `o` が `self` と同じオブジェクトでも、書いた値を読み直す
         self.mass = 1.0
         o.mass = 5.0
         self.mass += 1.0
@@ -126,7 +126,7 @@ fn rebind_in_loop(let bs: list[Body]) -> float:
         i += 1
     return t
 
-# 同じ物を 2 つの名前で
+# 同じオブジェクトを 2 つの名前で
 fn aliases(mut a: Body, mut b: Body) -> list[float]:
     a.mass = 1.0
     b.mass = 2.0

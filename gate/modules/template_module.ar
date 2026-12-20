@@ -1,6 +1,6 @@
 # template_module.ar — import したモジュールのテンプレートも具体化して型検査する（タスク 2-15）
 #
-# 対になる誤り: template_module_error.ar
+# 対になるエラー: template_module_error.ar
 #
 # ⚠⚠ 以前は、メインが宣言したテンプレートしか単相化しておらず、`c.Box[int]` や
 #   `from ... import Box` の `Box[int]` は、メソッド呼び出し・コンストラクタ・戻り値のどれも

@@ -5,7 +5,7 @@
 #   - クラスの表に無いメンバー → StaticTypeError
 # ⚠ 7-27 より前はインスタンスが Any で、どのメンバーも「Any への操作」の静的エラーだった（型の合う使い方もできなかった）。
 # 対になる正例: py_int_classes.ar
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_classes_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_classes_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] py_int_classes as pc

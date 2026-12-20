@@ -1,6 +1,6 @@
 # template_as_value.ar — テンプレートの具体化を値として使う（フェーズ10 10-9）
 #
-# 対になる誤りの例: template_as_value_error.ar
+# 対になるエラーの例: template_as_value_error.ar
 #
 # ⚠ 以前は `Stack[int].empty()` が添字（`Stack` の `int` 番目）として読まれ、実行時に
 #   `'template' object is not subscriptable` で落ちた。`Counter[T].n` も同じ形で `NameError: 'T'` だった。

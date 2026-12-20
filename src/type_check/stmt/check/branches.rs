@@ -3,14 +3,14 @@
 use super::*;
 
 impl TypeChecker {
-    /// `match` 文を型検査する。`is Type` パターンでは対象変数を各腕スコープ内で絞り込む。
+    /// `match` 文を型検査する。`is Type` パターンでは対象変数を各アームスコープ内で絞り込む。
     pub(super) fn check_match(&mut self, subject: &Expr, arms: &[MatchArm]) {
         self.check_match_arms(subject, arms);
     }
 
     /// 型ガードの型名が存在するかを検査する（**妥当性検査**・タスク 3.4・検体 X6）。
     ///
-    /// ⚠⚠ これが無いと `is NoSuchType:` が**黙って通り、腕が永久に死ぬ**。さらに腕の中では
+    /// ⚠⚠ これが無いと `is NoSuchType:` が**黙って通り、アームが永久に死ぬ**。さらにアームの中では
     /// 対象変数がその存在しないクラスへ絞り込まれるので、**メンバーアクセスが全て無検査**に
     /// なる（`d.totally_missing_field` が通っていた・実測）。
     ///
@@ -18,9 +18,9 @@ impl TypeChecker {
     /// 「名前が在るか」を見る別系統（D-14）。
     /// ⚠ **判らない名前は通さない**が、型変数（`fn f[T]` の `T`）は正当なので除く。
     ///
-    /// ⚠⚠ **`match` の腕だけでなく `x is T` のすべて**で呼ぶ（フェーズ10 10-10）。以前は `match` の
-    ///   腕からしか呼ばれておらず、`if x is NoSuch:` も式の `x is Nope` も黙って通っていた（実測）。
-    /// ⚠ import 先を読めていない環境（エディタ）では、名前が無いことを誤りと言えないので見送る
+    /// ⚠⚠ **`match` のアームだけでなく `x is T` のすべて**で呼ぶ（フェーズ10 10-10）。以前は `match` の
+    ///   アームからしか呼ばれておらず、`if x is NoSuch:` も式の `x is Nope` も黙って通っていた（実測）。
+    /// ⚠ import 先を読めていない環境（エディタ）では、名前が無いことをエラーと言えないので見送る
     ///   （`check_ann_names_exist` と同じ判断）。
     pub(crate) fn check_guard_type_exists(&mut self, type_name: &str) {
         if self.registry_incomplete {
@@ -122,10 +122,10 @@ impl TypeChecker {
         }
     }
 
-    /// `match` の腕を型検査する（**文と式で共有**・タスク 2.9）。
+    /// `match` のアームを型検査する（**文と式で共有**・タスク 2.9）。
     ///
     /// ⚠⚠ **以前は `match` 式がこの絞り込みを持っていなかった。** `Expr::MatchExpr`
-    /// （`infer.rs`）は `Case` の infer と腕本体の検査だけで `IsType` の絞り込みを
+    /// （`infer.rs`）は `Case` の infer とアーム本体の検査だけで `IsType` の絞り込みを
     /// していなかったため、**文と式で意味論が違った**（実測）:
     ///
     /// ```arrow
@@ -138,10 +138,10 @@ impl TypeChecker {
     ///         let s: str = v.n     # ⛔ 通っていた
     /// ```
     ///
-    /// ⇒ 腕の処理を 1 箇所に集約し、文・式の両方から呼ぶ。**別々に書くと再びずれる。**
+    /// ⇒ アームの処理を 1 箇所に集約し、文・式の両方から呼ぶ。**別々に書くと再びずれる。**
     pub(crate) fn check_match_arms(&mut self, subject: &Expr, arms: &[MatchArm]) {
         let subject_ty = self.infer(subject);
-        // 腕のどれかに必ず入るなら控える（本体の終わりに届くかの判定・`fallthrough.rs`・open_bugs.md #35）
+        // アームのどれかに必ず入るなら控える（本体の終わりに届くかの判定・`fallthrough.rs`・open_bugs.md #35）
         if self.match_is_exhaustive(&subject_ty, arms) {
             self.exhaustive_matches.insert(subject as *const Expr as usize);
         }
@@ -155,7 +155,7 @@ impl TypeChecker {
             self.push_scope();
             match &arm.pattern {
                 MatchPattern::Case(expr) => {
-                    // ⚠ パターンの型が subject と決して一致しない＝**腕が死ぬ**（タスク 5.4・検体 X5）。
+                    // ⚠ パターンの型が subject と決して一致しない＝**アームが死ぬ**（タスク 5.4・検体 X5）。
                     let pat_ty = self.infer(expr);
                     self.check_case_pattern_type(&subject_ty, &pat_ty);
                 }
@@ -174,7 +174,7 @@ impl TypeChecker {
 
     /// `except T:` の `T` が例外クラスかを検査する（タスク 7.1・検体 `E2`）。
     ///
-    /// ⚠⚠ これは「型が違う」ではなく「**腕が永久に死ぬ**」という妥当性の指摘
+    /// ⚠⚠ これは「型が違う」ではなく「**アームが永久に死ぬ**」という妥当性の指摘
     /// （3.4 の `UnknownGuardType` と同じ系統）。実測では `except NotAnError:` は
     /// 一致せず、例外がそのまま伝播して実行時 `Traceback` になる。
     ///
@@ -197,9 +197,9 @@ impl TypeChecker {
             if self.registry.is_known_trait(type_name) || self.registry.is_protocol(type_name) {
                 return;
             }
-            // ⚠ import 先を読めていない環境（エディタ）では、名前が無いことを誤りと言えない
+            // ⚠ import 先を読めていない環境（エディタ）では、名前が無いことをエラーと言えない
             //   （`check_guard_type_exists` と同じ判断）。`except m.Err:`（タスク 4-3）の `m` のクラスが
-            //   見えず、正しいプログラムに偽の誤りを出していた（`compare_wasm_frontend` の INVENTED）。
+            //   見えず、正しいプログラムに偽のエラーを出していた（`compare_wasm_frontend` の INVENTED）。
             if self.registry_incomplete {
                 return;
             }
@@ -264,7 +264,7 @@ impl TypeChecker {
 
     /// `case` パターンが subject と**一致しうるか**を検査する（タスク 5.4・検体 `X5`）。
     ///
-    /// ## これは「型の不一致」ではなく「**腕が死ぬ**」という指摘
+    /// ## これは「型の不一致」ではなく「**アームが死ぬ**」という指摘
     ///
     /// ⚠⚠ タスク 4.4 で `==` の異型比較を厳密化しようとして**撤回した**のを混同しないこと。
     /// `1 == "a"` が `False` を返すのは**仕様**（意味のある答えがある）。一方
@@ -572,7 +572,7 @@ impl TypeChecker {
                     (Some((var_name, narrowed_ty, is_mut)), None)
                 }
                 InferredType::Unresolved => (None, None),
-                // 早期 return などで絞り込んだ変数への確かめ直し（`if v is None: return` の後の `if v is not None:`）は誤りにしない
+                // 早期 return などで絞り込んだ変数への確かめ直し（`if v is None: return` の後の `if v is not None:`）はエラーにしない
                 // （open_bugs.md #33）。型は絞り込んだまま
                 _ if narrowed => (None, None),
                 _ => (None, Some((var_name, var_ty.clone(), span))),

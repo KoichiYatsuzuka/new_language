@@ -438,7 +438,7 @@ pub unsafe extern "C" fn {n}_tl(argv: *const i64, _argc: i32) -> i64 {{
                 // 冒頭の `CFnSig::unsupported_reason` で、C と同じレイアウトの分かる構造体だけが来る
                 let def = struct_defs[type_name.as_str()];
                 // Read each field from the Arrow instance via get_attr and build the C struct (by value).
-                // ポインタのフィールドは D-7 の規則（4-6・`field_from_handle`）。誤りは下の `pending_error` で拾う
+                // ポインタのフィールドは D-7 の規則（4-6・`field_from_handle`）。エラーは下の `pending_error` で拾う
                 for (fname, ftype) in &def.fields {
                     let attr_h = format!("((*CB).get_attr)({h}, b\"{fname}\\0\".as_ptr(), {})", fname.len());
                     if let CType::PtrProtocol { by_pointer: false, .. } = ftype {

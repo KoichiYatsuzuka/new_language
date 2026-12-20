@@ -17,7 +17,7 @@ class Point:
 
 - **クラスは継承できません。** 継承できるのは trait だけです（`class Foo(TraitA, TraitB):`・下の「trait」）。
 - `class` はモジュールの最上位にだけ書けます（関数やブロックの中は `ParseError`）。
-- メンバー（フィールド・メソッド）はクラスの本体の宣言で決まり、後から足せません。存在しないメンバーは静的な誤り `NoSuchMember` です。
+- メンバー（フィールド・メソッド）はクラスの本体の宣言で決まり、後から足せません。存在しないメンバーは静的なエラー `NoSuchMember` です。
 - `__eq__` を持たないクラスどうしの `==` は、フィールドの中身で比べます（下の「演算子メソッドの手順」）。
 - メソッドの本体は次の行から書きます（`fn f(self) -> int: return 1` のような 1 行の本体は `ParseError`）。
 
@@ -102,7 +102,7 @@ Config.call_count += 1
 - 同じ理由で、メンバーと**同じ名前のローカル・引数・最上位の変数はメンバーとぶつからない**
   （メソッドの中の `let font = ..` は通る。裸の `font` はそのローカル・引数・最上位の変数を指す）。
   ⚠ 以前は型検査がメンバーをクラスのスコープの変数として扱っていたので、メソッドの中の裸の `font` が
-  フィールドの型の変数として通り、`let font = ..` は再宣言の誤りになっていた（参照実装の `impl_python` は今も後者）。
+  フィールドの型の変数として通り、`let font = ..` は再宣言のエラーになっていた（参照実装の `impl_python` は今も後者）。
 
 ```ar
 class EditorConfig:
@@ -151,12 +151,12 @@ let v = Vec3(1.0, 2.0, 3.0)
 
 **`mut` のフィールドの引数**（open_bugs.md #70・2026-12-14 の決定）:
 - Python のオブジェクト（`import[py]`）は `mut` でしか持てないので、`mut` のフィールドに持てる（`mut c: pm.Counter`）。
-  `let` のフィールドは 静的な誤り（「field 'c' holds a Python object, so it must be declared mut」）。
+  `let` のフィールドは 静的なエラー（「field 'c' holds a Python object, so it must be declared mut」）。
 - `mut` の引数へ `let` の値（`let` / `const` の名前）を渡すと、**写してから渡す**（`__copy__` を呼び、コピーは書ける）。元の
   `let` の値は変わらない。手で書いた `__init__` の `mut` の引数も同じ。
 - `mut` の値は格納（`self.f = f`）で写す（`__copy__` は呼ばない）。作りたての値（式）は写さずに入る。
 - `mut` の引数は呼ぶ側の値を共有するので、型を広げて受けない: `mut dogs: list[HasN]` へ `[Dog(5)]`（`list[Dog]`）、
-  `mut length: float` へ new_type の `Meter` の値は静的な誤り（`CallArgTypeMismatch`）。宣言した型の値を渡すか、`let` の
+  `mut length: float` へ new_type の `Meter` の値は静的なエラー（`CallArgTypeMismatch`）。宣言した型の値を渡すか、`let` の
   フィールドにする（`let` の引数は今までどおり広げて受ける）。
 
 ---
@@ -189,7 +189,7 @@ a.deposit(2.0)
 | `protected` | その trait を実装したクラスのメソッドの中 | **trait だけ**（クラスに書くと `ParseError`） |
 
 - ⚠ 区切りの後のメンバーはすべてその区切りに入ります（メソッドも）。`private:` の後に公開したいメソッドを書くときは、もう一度 `public:` を書きます。
-- **検査**: 書いたアクセス（`obj.x`・`obj.m()`）は型検査が確かめます（違反は静的な誤り `PrivateAccessError` / `ProtectedAccessError`）。
+- **検査**: 書いたアクセス（`obj.x`・`obj.m()`）は型検査が確かめます（違反は静的なエラー `PrivateAccessError` / `ProtectedAccessError`）。
   名前を文字列で渡す `getattr` / `hasattr` / `setattr` は、どこから呼んでも public のメンバーだけを見ます（クラスの中からでも
   private / protected は `AttributeError`。呼び出しの文脈を実行時に持たないため・object_memory_plan.md D-26）。
 
@@ -219,7 +219,7 @@ trait Named:
 - trait のフィールドは、実装するクラスのフィールドになります（自動の `__init__` の引数にも、trait のフィールドが先に並ぶ）。
   クラスが trait のフィールドを同じ名前で宣言し直すことはできません（`ParseError`）。
 - 2 つの trait が同じ名前のフィールドを持つとき、両方を実装するクラスは**別々のフィールド**として持ちます。どちらかを
-  `obj::Creature.hp` / `obj::Item.hp` で書き分けて読み書きし、無修飾の `obj.hp` は静的な誤り `AmbiguousTraitField` です
+  `obj::Creature.hp` / `obj::Item.hp` で書き分けて読み書きし、無修飾の `obj.hp` は静的なエラー `AmbiguousTraitField` です
   （open_bugs.md の #43）。自動の `__init__` は同じ名前の仮引数を 2 つ持てないので、両方とも既定の値の無い（必須の）
   フィールドなら、クラスが `__init__` を書きます（書かなければ `ParseError`）。
 
@@ -333,7 +333,7 @@ CPython の組み込みの型と同じ特殊メソッドを持つとして照合
 - 表のメンバーは直接も呼べる（`[1, 2].__len__()` / `(5).__index__()` / `(1, 2, 1).count(1)`）。中身は組み込み関数・演算子と同じ
   （`len` / `obj[k]` / `in` / `hash` …）。⚠ 以前は特殊メソッドのほとんどと `list` / `tuple` の `count` / `index` が実行時に無かった
   （`[1, 2].count(1)` は型検査を通るのに `AttributeError`）。
-- 実行時の `x is P` も同じ表で見る。CPython の物は CPython 3.12 の `isinstance(x, Protocol)` と同じく属性を静的に引く
+- 実行時の `x is P` も同じ表で見る。CPython のオブジェクトは CPython 3.12 の `isinstance(x, Protocol)` と同じく属性を静的に引く
   （`inspect.getattr_static`・`__getattr__` などは走らない・`examples/interop/py_protocol_values.ar`）。
 
 ---
@@ -410,7 +410,7 @@ let b: Holder[str] = IntBox()     # StaticTypeError: ... does not satisfy protoc
 - 自分を参照する protocol（`protocol Node[T]: fn next(self) -> Option[Node[T]]`）も書ける。照合中の組に戻ってきたら
   満たすと仮定して止める。
 - 型引数に制約（`protocol P[T: Trait]`）は書けない（`ParseError`・照合で使わないので、黙って捨てない）。
-- 型テストは素の名前だけ（`x is Holder`・メンバーの有無を見る）。`x is Holder[int]` は静的な誤り（型引数は実行時に確かめられない・
+- 型テストは素の名前だけ（`x is Holder`・メンバーの有無を見る）。`x is Holder[int]` は静的なエラー（型引数は実行時に確かめられない・
   CPython の `isinstance` と同じ）。
 
 ### 組み込みの protocol
@@ -435,7 +435,7 @@ CPython の `typing` / `collections.abc` と同じ名前の protocol を、impor
 - 組み込みの値がどれを満たすかは上の「組み込みの値も適合する」の表で決まる（`list[int]` は `Sequence[int]`・`dict[str, int]` は
   `Mapping[str, int]`・`int` は `SupportsIndex`）。同じメンバーを持つクラスも満たす（`__iter__` を持てば `Iterable`）。
 - 値の型が protocol なら、`for` の要素（`__iter__` の反復子の要素）・添字（`__getitem__`）・メソッドの型は要求から決まる。
-  要求に無い操作は誤り（`Sized` の値は回せず、添字も取れない）。
+  要求に無い操作はエラー（`Sized` の値は回せず、添字も取れない）。
 - メソッドの引数は位置だけで渡す（CPython の組み込みと同じ・照合で名前を見ない）。
 - 利用者が同じ名前のクラス・trait・enum・protocol・new_type を宣言したら、そちらが勝つ（組み込みの enum・関数と同じ・
   `examples/typing/builtin_protocol_shadow.ar`）。同じ名前の**変数**は宣言できない（`let Sized = 1` は `VariableRedeclaration`・
@@ -454,7 +454,7 @@ if c is Drawable:
 
 **静的型チェック**: 条件分岐内で変数型を `Protocol(name)` に絞り込みます。
 **実行時**: 値が protocol の全必須メンバー名を持っているか確認します（インスタンスはクラスのメンバー、組み込みの値は上の表、
-CPython の物は `inspect.getattr_static`）。
+CPython のオブジェクトは `inspect.getattr_static`）。
 
 ---
 
@@ -584,7 +584,7 @@ let uid: UserId = UserId(42)
 - 基本型（`int` / `float` / `str` など）から作ると、`value` フィールドを 1 つ持つクラスになります。クラスから作ると、
   フィールドとメソッドを写した別のクラスになります。
 - 元の型とは別の型（元の型の**サブクラス**）です。子の値は親の型の所へ入れられますが（次の「親の型の所へ入れる」）、逆はできません。
-  ⚠ 元の型との演算は、今は静的な誤りにならず実行時の `TypeError` になります。
+  ⚠ 元の型との演算は、今は静的なエラーにならず実行時の `TypeError` になります。
 - `new_type` の名前は再束縛できません（`ParseError`）。
 
 **親の型の所へ入れる**: `new_type` は、メンバーとデータの並びが
@@ -604,7 +604,7 @@ new_type Pos: Vec2
 let v: Vec2 = Pos(3.0, 4.0)         # 同じフィールドの Vec2（v is Pos は False）
 ```
 
-- 子の型の所へ親の値は入れられません（`let c: Celsius = 1.0` は静的な誤り）。基の型が違う所（`let i: int = temp`）も誤り。
+- 子の型の所へ親の値は入れられません（`let c: Celsius = 1.0` は静的なエラー）。基の型が違う所（`let i: int = temp`）もエラー。
 - 呼び出し元と値を共有する `mut` 仮引数へは渡せません（値の部分を渡すと、呼ばれた側の書き換えが元の値に届かないため）。
 - `new_type` の容器（`list[Celsius]`）は `list[float]` の所へは入れられません（入れるのは要素の値ごと）。
 - 注釈の無い束縛（`let t = temp`）・`new_type` 自身の所・`list[Any]` では `new_type` のままです。
@@ -683,29 +683,29 @@ match c:
 
 ## メソッドを値として読む（束縛メソッド）
 
-`obj.method` を呼ばずに値として読むと、**受け手（`self`）を束縛した関数**になります（CPython の束縛メソッドと同じ）。
+`obj.method` を呼ばずに値として読むと、**レシーバ（`self`）を束縛した関数**になります（CPython の束縛メソッドと同じ）。
 
 ```ar
 mut c = Counter(1)
-let add = c.add                      # 受け手 c を束縛した関数
+let add = c.add                      # レシーバ c を束縛した関数
 print(add(10))                       # c.add(10) と同じ
 print(list(map(c.add, [1, 2])))      # コールバックにも渡せる（sorted(key=obj.m) / シグナルの on も）
-print(c.get == c.get)                # True（同じ受け手の同じメソッドは等しい）
+print(c.get == c.get)                # True（同じレシーバの同じメソッドは等しい）
 ```
 
 - 呼ぶと `obj.method(..)` と**同じ実体が同じ判定で**走ります（オーバーロードの選択・ネイティブのメソッドも）。
-- **受け手の不変は呼ぶ時点で**見ます: `let c` / `freeze` した受け手の `mut self` のメソッドは、束縛はできますが
+- **レシーバの不変は呼ぶ時点で**見ます: `let c` / `freeze` したレシーバの `mut self` のメソッドは、束縛はできますが
   呼ぶと `TypeError: cannot call mutable method '..' on immutable instance of '..'`（直接呼ぶのと同じ）。
-  束縛した関数の値が不変（`let add = ..`）であることと、それが受け手を書き換えることは別の話です。
+  束縛した関数の値が不変（`let add = ..`）であることと、それがレシーバを書き換えることは別の話です。
 - アクセス制御は**読んだ時点で**見ます（クラスの中で `self._key` を取り出してコールバックに渡せば、外で呼ばれても通る）。
 - 表示は `<bound method Counter.add of <Counter object at 0x..>>`。シグナルの `off` も同じ照合で外れます。
 - クラスから読む `C.method` は従来どおり束縛しない関数です（`C.method(obj, ..)` で呼ぶ）。
 - `gen` メソッドも読めます（呼ぶとジェネレータ）。組み込みの値のメソッドも読めます（`push = out.append` /
   `"s".upper` / `d.items` / `seen.add`。同じ値を書き換えます。`complex` の `real` のような値の属性は読めません）。表示は `<built-in method append of list object at 0x..>`。
 - **型**: `c.add` は `self` を除いたシグネチャの関数型（`function{let k: int}->int`）で、引数・戻り値を静的に検査します
-  （多重定義・可変長のメソッドは型引数なしの `function`）。⚠ 異なる関数型どうしの `==` は静的な誤りです。
-- **不変の受け手**: 型検査は「不変の受け手を書き換える」フラグを関数型に付け、**呼んだ行**を
-  `cannot call 'add' on 'c' — it is immutable`（`c.add(1)` と同じ誤り）にします。束縛した行は誤りにしません。
+  （多重定義・可変長のメソッドは型引数なしの `function`）。⚠ 異なる関数型どうしの `==` は静的なエラーです。
+- **不変のレシーバ**: 型検査は「不変のレシーバを書き換える」フラグを関数型に付け、**呼んだ行**を
+  `cannot call 'add' on 'c' — it is immutable`（`c.add(1)` と同じエラー）にします。束縛した行はエラーにしません。
   型検査が追えない渡し方（関数の引数に渡して中で呼ぶ）でも、インスタンスは実行時に止まります。⚠ list / dict / set は
   実行時の不変のフラグを持たないので、そこは止まりません。
 
@@ -733,7 +733,7 @@ print(h.f(4))                         # 8
 - 同じ名前のメソッドがあればメソッドが先です（下の「メソッドの検索順序」）。
 - 読みは `obj.f` と同じ経路なので、アクセス制御・ディスクリプタ（次節）も同じに働きます。
 - **型**: フィールドの関数型で引数・戻り値を検査します。呼べない値（`let n: int` の `b.n(1)`）は
-  `'int' is not callable`（値を呼ぶのと同じ誤り）。
+  `'int' is not callable`（値を呼ぶのと同じエラー）。
 
 ---
 
@@ -832,7 +832,7 @@ print(Calc().op(21))          # 42
 
 - **型**: 読んだ値は `__get__` の戻り値の型、インスタンス経由の代入は `__set__` の `value` の型、クラス経由の代入は
   メンバーの宣言型（ディスクリプタのクラス）と照合します（[08_type_system.md](08_type_system.md) の「属性の型」）。
-  `const` に置いたデータディスクリプタへの代入は `__set__` を呼ぶので不変の誤りにはなりません。
+  `const` に置いたデータディスクリプタへの代入は `__set__` を呼ぶので不変のエラーにはなりません。
   ```ar
   t.fahrenheit = "hot"      # StaticTypeError: field 'fahrenheit' of class 'Thermo' is declared 'float' but got 'str'
   ```
@@ -857,11 +857,11 @@ CPython の `property` です（[09_imports.md](09_imports.md) の「Python モ�
 |---|---|
 | `property(fget=None, fset=None, fdel=None, doc=None)` | 作る。フィールド `fget` / `fset` / `fdel` / `__doc__` で読める |
 | `p.getter(f)` / `p.setter(f)` / `p.deleter(f)` | その関数だけを差し替えた**新しい** property を返す（名前も写す） |
-| `p.__set_name__(owner, name)` | 誤りの文言に使う名前を入れる（CPython ではクラスを作るときに呼ばれる） |
+| `p.__set_name__(owner, name)` | エラーの文言に使う名前を入れる（CPython ではクラスを作るときに呼ばれる） |
 | `obj.x` / `obj.x = v` | `fget(obj)` / `fset(obj, v)`。無ければ CPython と同じ `AttributeError` |
 | `C.x` | property そのもの（`C.x is C.x` は真・`type(C.x).__name__` は `property`） |
 
-誤りの文言は CPython と同じです:
+エラーの文言は CPython と同じです:
 
 ```text
 AttributeError: property 'value' of 'ReadOnly' object has no setter
@@ -906,7 +906,7 @@ AttributeError: property of 'ReadOnly' object has no getter      # 名前を入�
 | `__set__(self, mut obj, value)` | インスタンス経由で代入したとき（データディスクリプタ） |
 | `__delete__(self, mut obj)` | 持っているとデータディスクリプタになる（⚠ Arrow のソースには `del` の構文が無い） |
 | `__set_name__(mut self, owner, name)` | 名前を受け取る（CPython ではクラスを作るときに呼ばれる。Arrow では呼ぶ側が呼ぶ） |
-| ⚠ `__setattr__` / `__delattr__` / `__getattr__` / `__getattribute__` | **Arrow のクラスでは定義できない**（パースの誤り）。属性の操作の上書きは Python のモジュール（`import[py]`）のクラスだけ（[09_imports.md](09_imports.md) の「`__setattr__` / `__delattr__`」「`__getattr__`」「`__getattribute__`」） |
+| ⚠ `__setattr__` / `__delattr__` / `__getattr__` / `__getattribute__` | **Arrow のクラスでは定義できない**（パースのエラー）。属性の操作の上書きは Python のモジュール（`import[py]`）のクラスだけ（[09_imports.md](09_imports.md) の「`__setattr__` / `__delattr__`」「`__getattr__`」「`__getattribute__`」） |
 
 ### 演算子メソッドの手順
 

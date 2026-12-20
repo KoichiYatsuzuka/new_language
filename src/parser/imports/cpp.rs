@@ -84,7 +84,7 @@ impl Parser {
             })
         })?;
         // エディタ索引: 定義の場所はヘッダ（スタブは合成した文で位置を持たない）。読めたときだけ
-        // （読めなければ誤りが出ていて、飛び先も無い）。
+        // （読めなければエラーが出ていて、飛び先も無い）。
         #[cfg(feature = "editor")]
         if raw.is_some() {
             let def = crate::parser::editor_index::DefLoc { file: file_path.clone(), line: 1, col: 1 };
@@ -208,9 +208,9 @@ impl Parser {
                         .map(|(i, (pname, ct))| {
                             // 書き込み用ポインタ引数（`T*` / `VECTOR*` 等）は `mut` 扱いにする。
                             // これにより型チェッカーの `CallMutParamWithImmutableArg` 検査が
-                            // 「不変（`let`）変数を出力ポインタへ渡す」誤りを静的に捕捉する
+                            // 「不変（`let`）変数を出力ポインタへ渡す」エラーを静的に捕捉する
                             // （P5 — .claude/skills/c-abi-interop/SKILL.md。従来は実行時 TypeError のみ）。
-                            // ⚠ 未対応の関数には求めない（呼ぶこと自体が誤りなので、エラーを重ねない）。
+                            // ⚠ 未対応の関数には求めない（呼ぶこと自体がエラーなので、エラーを重ねない）。
                             // ⚠ 構造体ポインタは、インスタンスを渡して書き戻す（正確なレイアウトの）ものだけ。レイアウトの
                             //   分からない構造体ポインタは `Ptr` を渡し、何も書き戻さない（4-3）。
                             let exact = |name: &str| struct_defs.iter().any(|d| d.name == name && d.has_exact_layout());

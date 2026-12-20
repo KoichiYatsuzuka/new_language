@@ -1,8 +1,8 @@
 // type_check/overload_groups.rs — 同じブロックの同名の `fn`（オーバーロードの組）を、実引数で見分けられるか（known_bugs.md #67）。
 //
 // 呼び出しは、引数の個数と型が合う候補のうち**書いた順で最初の**ものを選ぶ（型検査の `narrow_overloads_by_arg_types`・実行時の
-// `Interpreter::dispatch_overload_evaled`）。ある実引数の並びが 2 つの候補の両方に合いうるなら、後の候補はその実引数では選ばれない
-// （Python なら後の定義で上書きされる書き方なので気づきにくい）。そうした組を、後の定義の位置で静的な誤りにする。
+// `Interpreter::dispatch_overload_evaled`）。ある実引数の配列が 2 つの候補の両方に合いうるなら、後の候補はその実引数では選ばれない
+// （Python なら後の定義で上書きされる書き方なので気づきにくい）。そうした組を、後の定義の位置で静的なエラーにする。
 //
 // - 候補の比べ方: 実引数の個数の範囲（必須の数 〜 固定の仮引数の数・`self` は除く）が重なり、重なった最小の個数のどの位置でも、
 //   仮引数の型が「1 つの値が両方に合いうる」（[`TypeChecker::param_types_overlap`]）なら重なる。個数を増やすと比べる位置が増える
@@ -11,8 +11,8 @@
 //   両方を満たすクラスがある（2 つの trait を実装する・2 つの protocol を満たす）、実行時の照合で同じ種類になる組み込みの型。
 //   ⚠ 実行時の照合（`Interpreter::overload_param_matches`）は容器の外側の種類しか見ない（値に要素の型は無い）。空の容器は
 //   どの要素型にも合うので、`list[int]` と `list[str]` は重なる（実行時に見分けられない）。
-// - 組: 同じブロック（文の並び・クラスの本体）の同名の `fn`。実行時の `ChunkFnDef::merge`（#42）と同じ。`gen` は組にならない。
-//   テンプレート（`fn f[T]`）と装飾子つきの定義は対象外（具体化・装飾子が呼ばれる物を変える）。
+// - 組: 同じブロック（文の配列・クラスの本体）の同名の `fn`。実行時の `ChunkFnDef::merge`（#42）と同じ。`gen` は組にならない。
+//   テンプレート（`fn f[T]`）と装飾子つきの定義は対象外（具体化・装飾子が呼ばれるオブジェクトを変える）。
 // - ⚠ `import[py]` のスタブの `@overload` は Python の決まり（書いた順）なので対象外（`select_py_overload`）。
 
 use crate::ast::Stmt;
@@ -22,7 +22,7 @@ use super::types::FnSig;
 use super::{InferredType, StaticTypeError, TypeChecker, TypeErrorKind};
 
 impl TypeChecker {
-    /// `stmts`（1 つのブロック）のオーバーロードの組を比べ、前の候補と重なる定義を誤りにする（[モジュールの doc](self)）。
+    /// `stmts`（1 つのブロック）のオーバーロードの組を比べ、前の候補と重なる定義をエラーにする（[モジュールの doc](self)）。
     pub(super) fn check_overload_groups(&mut self, stmts: &[Stmt]) {
         // (名前, シグネチャ, 定義の位置・合成した `__init__` は `None`)
         let mut seen: Vec<(&str, FnSig, Option<&crate::token::Span>)> = Vec::new();
@@ -54,7 +54,7 @@ impl TypeChecker {
         }
     }
 
-    /// 2 つの候補の両方に合う実引数の並びがありうるか。
+    /// 2 つの候補の両方に合う実引数の配列がありうるか。
     fn overloads_overlap(&self, a: &FnSig, b: &FnSig) -> bool {
         let (a_params, a_req) = positional(a);
         let (b_params, b_req) = positional(b);

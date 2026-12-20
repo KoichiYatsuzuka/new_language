@@ -15,7 +15,7 @@ class Box:
             raise ValueError("boom-m")
         return 0
 
-    # 直接呼んだメソッドが raise したら、受け手へ書かずに戻る
+    # 直接呼んだメソッドが raise したら、レシーバへ書かずに戻る
     fn after_m(mut self, let n: int) -> None:
         let k = self.fail_m(n)
         self.v = 99 + k

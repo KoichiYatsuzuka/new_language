@@ -24,6 +24,6 @@ mut c = m.Counter(0, 0.0)
 check("after bump(c)", m.via_param(c) == 10)
 check("the caller sees the write", c.n == 10)
 
-# let の受け手は今までどおり先読みする（値は同じ）
+# let のレシーバは今までどおり先読みする（値は同じ）
 let d = m.Counter(3, 1.25)
 check("let receiver / let self", m.let_sum(d) == 5.5)

@@ -206,7 +206,7 @@ import[py] os
 try:
     os.remove("_tmp_built_in_new.txt")
 except Exception as e:
-    pass   # ⚠ gate/ への写し: 前の実行の残り物の有無で出力が変わらないよう、ここでは何も出さない（4-7 の worktree で揺れた）
+    pass   # ⚠ gate/ への写し: 前の実行の残りオブジェクトの有無で出力が変わらないよう、ここでは何も出さない（4-7 の worktree で揺れた）
 
 let nf = open("_tmp_built_in_new.txt", FileOpenMode.make_and_write)
 nf.write("Created fresh!")

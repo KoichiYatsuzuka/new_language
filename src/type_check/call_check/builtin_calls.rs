@@ -101,7 +101,7 @@ impl TypeChecker {
             }
             // 真偽を返す Python の組み込み（python_builtins_plan.md のフェーズ 2）。
             "isinstance" | "hasattr" | "issubclass" | "callable" | "all" | "any" => Some(T::Bool),
-            // 集計（タスク 3-2）。⚠ 要素の型が分からないときは `None`（`Any` にすると下流が静的な誤りになる）。
+            // 集計（タスク 3-2）。⚠ 要素の型が分からないときは `None`（`Any` にすると下流が静的なエラーになる）。
             "sorted" | "reversed" | "min" | "max" | "sum" => {
                 let positional: Vec<&T> =
                     arg_data.iter().filter(|(k, _)| k.is_none()).map(|(_, t)| t).collect();
@@ -188,7 +188,7 @@ impl TypeChecker {
                 _ => None,
             },
             // `list()` は `[]` と同じ（要素型 `Never`）、`list(xs)` は要素の list（タスク 1-7）。
-            // ⚠ 要素型が分からない（Python 由来の値など）ときは `None`（`list[Any]` にすると要素の操作が静的な誤りになる）。
+            // ⚠ 要素型が分からない（Python 由来の値など）ときは `None`（`list[Any]` にすると要素の操作が静的なエラーになる）。
             "list" => match arg_data {
                 [] => Some(T::ListOf(Box::new(T::Never))),
                 [(None, t)] => match self.iter_element_type(t) {
@@ -197,7 +197,7 @@ impl TypeChecker {
                 },
                 _ => None,
             },
-            // `bytes(..)`（タスク 3-1）。どの形でも bytes（失敗は実行時の誤り）。
+            // `bytes(..)`（タスク 3-1）。どの形でも bytes（失敗は実行時のエラー）。
             "bytes" => Some(T::Bytes),
             // `frozenset()` / `frozenset(xs)`（タスク 3-1）。`list(..)` と同じ考え方。
             "frozenset" => match arg_data {
@@ -242,9 +242,9 @@ impl TypeChecker {
         if let Some(r) = Self::py_collection_method_return(recv_ty, method, args) {
             return r;
         }
-        // 表（`builtin_method_sigs`）では書けない形（引数で結果が変わる・受け手の型そのもの・嘘の型になる）を先に決める。
+        // 表（`builtin_method_sigs`）では書けない形（引数で結果が変わる・レシーバの型そのもの・嘘の型になる）を先に決める。
         match (recv_ty, method) {
-            // 結果が受け手の部分集合になるもの（`copy` / `intersection` / `difference`）は受け手と同じ型（素の `set` / `dict` も）
+            // 結果がレシーバの部分集合になるもの（`copy` / `intersection` / `difference`）はレシーバと同じ型（素の `set` / `dict` も）
             (T::SetOf(_) | T::FrozenSetOf(_) | T::Set | T::FrozenSet, "copy" | "intersection" | "difference")
             | (T::DictOf(..) | T::Dict, "copy") => return Some(recv_ty.clone()),
             // ⚠ `union` / `symmetric_difference` は引数の要素が混ざる（引数は任意のイテラブル・個数も可変）ので
@@ -314,7 +314,7 @@ impl TypeChecker {
     }
 
     /// 組み込みの値のメソッドの戻り値の型を表（`builtin_method_sigs`・VS Code 拡張と同じ表・open_bugs.md #66）から引く。
-    /// 表の型変数（`list` の `T`・`dict` の `K` / `V`・`Result` の `T` / `E`）は受け手の型の引数に置き換える。
+    /// 表の型変数（`list` の `T`・`dict` の `K` / `V`・`Result` の `T` / `E`）はレシーバの型の引数に置き換える。
     /// 表に無い種類・名前は `None`。
     pub(crate) fn table_method_return(recv_ty: &InferredType, method: &str) -> Option<InferredType> {
         use InferredType as T;
@@ -404,7 +404,7 @@ impl TypeChecker {
     ///   （実行時も通らない）。キーワード引数は、宣言で `let ...` と並べた**固定の仮引数**（既定値つき・
     ///   キーワード専用・`min(xs, key = f)` / `print(x, end = "")`）の名前と型で検査し、ほかは弾く。
     ///   ⚠ 固定の仮引数を `let ...` の**前**に書くのは、Arrow の構文が `...` を最後の仮引数に限るため
-    ///   （CPython の `min(*args, key=None)` の並びは書けない）。位置引数は固定の仮引数へ入らない
+    ///   （CPython の `min(*args, key=None)` の列は書けない）。位置引数は固定の仮引数へ入らない
     ///   （`builtins.ars` の規則・単体テスト `variadic_builtins_fixed_params_are_keyword_only` が守る）。
     /// ⚠ 型の変換（`int(x)` …）は検査しない（`builtins::call_decl`）。
     /// ⚠ 呼ぶのは同じ名前の利用者の関数・変数が無いときだけ（呼ぶ側 `infer_call_inner`）。

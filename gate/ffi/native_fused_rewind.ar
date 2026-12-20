@@ -1,4 +1,4 @@
-# native_fused_rewind.ar — 並びを読む `for` の見出しは、積んだ周だけ巻き戻す（object_memory_plan.md 3-14 の ⅵ）
+# native_fused_rewind.ar — レイアウトを読む `for` の見出しは、積んだ反復だけ巻き戻す（object_memory_plan.md 3-14 の ⅵ）
 import test_modules.native_fused_rewind_module as m
 from ..lib.check import check_eq
 

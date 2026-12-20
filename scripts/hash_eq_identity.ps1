@@ -71,7 +71,7 @@ foreach ($p in @($hashPath, $eqPath)) {
     }
 }
 
-# ── ① ハッシュ側: `Value::X(y) => ptr_hash(` の腕 ────────────────────────────
+# ── ① ハッシュ側: `Value::X(y) => ptr_hash(` のアーム ────────────────────────────
 $hashBody = Get-FnBody -Path $hashPath -FnName 'hash_into'
 if ($null -eq $hashBody) {
     Write-Host "hash.rs に fn hash_into が見つからない（改名した？）" -ForegroundColor Red
@@ -83,7 +83,7 @@ foreach ($l in $hashBody) {
     if ($m.Success) { $null = $hashSet.Add($m.Groups[1].Value) }
 }
 
-# ── ② 等値側: `(Value::X(a), Value::X(b)) => Rc/Arc::ptr_eq(` の腕 ───────────
+# ── ② 等値側: `(Value::X(a), Value::X(b)) => Rc/Arc::ptr_eq(` のアーム ───────────
 # ⚠ `Value::PyObject` は `a.identity() == b.identity()`（CPython のオブジェクトのポインタ・pandas_import_plan.md の 1-1）。
 #   写しごとに包みが別物になったので、包みのポインタ（`Arc::ptr_eq`）ではなく中身のポインタで比べる。これも同一性として数える。
 # ⚠ 関数・クラスの値（`PtRef`・object_memory_plan.md 2-10 の ⅲ）は `PtRef::ptr_eq`（持ち主の値のポインタ）。
@@ -108,7 +108,7 @@ foreach ($l in $eqBody) {
 $MIN = 8
 if ($hashSet.Count -lt $MIN -or $eqSet.Count -lt $MIN) {
     Write-Host "検査が空回りしている疑い: hash=$($hashSet.Count) eq=$($eqSet.Count)（下限 $MIN）" -ForegroundColor Red
-    Write-Host "  腕の書き方が変わって正規表現が当たらなくなった可能性がある。**緑を信じないこと**。" -ForegroundColor Yellow
+    Write-Host "  アームの書き方が変わって正規表現が当たらなくなった可能性がある。**緑を信じないこと**。" -ForegroundColor Yellow
     exit 2
 }
 
@@ -144,7 +144,7 @@ if ($onlyEq.Count -gt 0) {
     Write-Host "    ⇒ **等しいのにハッシュが違う** ⇒ 入れたのに引けない辞書になる。" -ForegroundColor Yellow
 }
 Write-Host ""
-Write-Host "直し方: どちらの扱いが正しいかを決めて、両方の腕を揃える。" -ForegroundColor Cyan
+Write-Host "直し方: どちらの扱いが正しいかを決めて、両方のアームを揃える。" -ForegroundColor Cyan
 Write-Host "  hash.rs    : src/interpreter/ops/hash.rs    の fn hash_into" -ForegroundColor Cyan
 Write-Host "  equality.rs: src/interpreter/ops/equality.rs の fn values_eq_at" -ForegroundColor Cyan
 Write-Host "HASH-EQ-IDENTITY: FAILED" -ForegroundColor Red

@@ -1,6 +1,6 @@
 # native_store_copy_of_let.ar — コンパイル済みのモジュールの中で `let` の値を格納したコピー（open_bugs.md #73）
 #
-# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。VM の道は gate/lang/variables/store_copy_of_let.ar が確かめる。
+# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。VM の経路は gate/lang/variables/store_copy_of_let.ar が確かめる。
 import test_modules.native_store_copy_of_let_module as m
 from ..lib.check import check_eq
 

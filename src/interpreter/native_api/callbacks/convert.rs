@@ -86,7 +86,7 @@ pub(super) extern "C" fn ar_pending_error() -> i32 {
 
 /// `const char*` の引数（4-3・D-13）。`bytes` は NUL を付けたコピー（最外のネイティブ呼び出しが終わるまで有効）、
 /// `None` は NULL（D-8）。`str` は文字コードを書かせるためにエラー（黙って UTF-8 にしない）。NUL を含む `bytes` は
-/// C の側で途中で切れるのでエラー。誤りは `pending_error` で拾われ、C の関数は呼ばれない（7-12）。
+/// C の側で途中で切れるのでエラー。エラーは `pending_error` で拾われ、C の関数は呼ばれない（7-12）。
 pub(super) extern "C" fn ar_bytes_arg(h: i64) -> *const u8 {
     // 規則は型つき経路と共有（`value::c_string_arg`）
     match crate::interpreter::value::c_string_arg(&clone_value_at(h)) {
@@ -119,7 +119,7 @@ pub(super) extern "C" fn ar_ptr_arg(h: i64, elem: *const u8, elem_len: i32) -> u
 pub(super) extern "C" fn ar_protocol_arg(h: i64, out: *mut u8, writable: i32) {
     match crate::interpreter::value::protocol_arg_handle(&clone_value_at(h), writable != 0) {
         Ok(arg) => {
-            // SAFETY: `out` は中継コードの `_ArPtrProtocol`（`PtrProtocolRaw` と同じ並び・単体テストが守る）を指す
+            // SAFETY: `out` は中継コードの `_ArPtrProtocol`（`PtrProtocolRaw` と同じレイアウト・単体テストが守る）を指す
             unsafe { *(out as *mut crate::interpreter::value::PtrProtocolRaw) = *arg.raw };
             with_state(|s| s.borrow_mut().protocol_args.push((h, arg)));
         }
@@ -177,7 +177,7 @@ pub(super) extern "C" fn ar_protocol_ret(raw: *const u8, structs: *const u8, str
         Some(s) => s.split(',').filter(|n| !n.is_empty()).map(std::sync::Arc::from).collect(),
         None => return TL_NONE,
     };
-    // SAFETY: `raw` は中継コードの `_ArPtrProtocol`（`PtrProtocolRaw` と同じ並び）を指す
+    // SAFETY: `raw` は中継コードの `_ArPtrProtocol`（`PtrProtocolRaw` と同じレイアウト）を指す
     let raw = unsafe { &*(raw as *const crate::interpreter::value::PtrProtocolRaw) };
     match crate::interpreter::value::ptr_from_protocol(raw, &names) {
         Ok(v) => push_handle(v),
@@ -217,7 +217,7 @@ pub(super) extern "C" fn ar_make_raw_instance(cls_h: i64, ptr: *const u8, len: i
 }
 
 /// 値返しの構造体（ポインタのフィールドあり・4-6）: 変換済みのフィールドの値（宣言順）を入れたインスタンス。
-/// コンストラクタは呼ばない。フィールドの変換で誤りが出ていたら（`pending_error`）何も作らない。
+/// コンストラクタは呼ばない。フィールドの変換でエラーが出ていたら（`pending_error`）何も作らない。
 pub(super) extern "C" fn ar_make_instance(cls_h: i64, handles: *const i64, n: i32) -> i64 {
     if ar_pending_error() != 0 {
         return TL_NONE;
@@ -281,7 +281,7 @@ pub(super) fn num_mismatch(kind: i32, got: &str) -> String {
     format!("TypeError: expected '{want}' (the static type of the value), but got '{got}' at run time")
 }
 
-/// field 90（speed_plan.md 2-10）: 静的な型が数の値のハンドルを取り出す。⚠ 先に積まれた誤り・例外があれば 0。
+/// field 90（speed_plan.md 2-10）: 静的な型が数の値のハンドルを取り出す。⚠ 先に積まれたエラー・例外があれば 0。
 pub(super) extern "C" fn ar_expect_num(h: i64, kind: i32) -> i64 {
     if kind == 0 && h >= 3 && (h as usize) < INT_CACHE_BASE {
         return h - 3;
@@ -302,7 +302,7 @@ pub(super) extern "C" fn ar_expect_num(h: i64, kind: i32) -> i64 {
     })
 }
 
-/// 引数の変換の誤りを設定する。⚠ **最初の誤りを残す**（2 つ目の引数の誤りで 1 つ目を上書きしない）。
+/// 引数の変換のエラーを設定する。⚠ **最初のエラーを残す**（2 つ目の引数のエラーで 1 つ目を上書きしない）。
 pub(super) fn set_argument_error(msg: String) {
     with_state(|s| {
         let mut st = s.borrow_mut();

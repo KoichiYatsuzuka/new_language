@@ -6,7 +6,7 @@
 #   TypeError: ValueError() takes no keyword arguments
 #
 # ⚠ 文言は CPython と同じ。位置引数ならいくつでも受ける（ValueError("a", 1)）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/exceptions/exception_args_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/exceptions/exception_args_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let e = ValueError(message="bad")                         # ⛔ キーワード引数  # expect: runtime TypeError "ValueError() takes no keyword arguments"

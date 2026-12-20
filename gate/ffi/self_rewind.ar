@@ -4,12 +4,12 @@
 #   1. cargo run --release -- --compile gate/ffi/self_rewind_module.ar
 #   2. cargo run --release -- gate/ffi/self_rewind.ar
 #
-# `int` / `float` / `bool` / `None` を返す関数を呼ぶ側は保存点を取らず、本体が戻る前に自分で巻き戻す（積まずに戻れる道がある本体。
-# どの道でも積む本体は呼ぶ側が囲む）。確かめること:
+# `int` / `float` / `bool` / `None` を返す関数を呼ぶ側は保存点を取らず、本体が戻る前に自分で巻き戻す（積まずに戻れる経路がある本体。
+# どの経路でも積む本体は呼ぶ側が囲む）。確かめること:
 #   - コンパイル済みのループから呼んでも、呼んだ後の生きている数（Python の `Tracker`）は呼ぶ前と同じ（`int` / `float` / `bool` / `None`・入れ子）
-#   - 誤りで戻った呼び出しの後も同じ
+#   - エラーで戻った呼び出しの後も同じ
 #   - VM から呼んだとき（本体は巻き戻さず、インタープリターが呼び出しを抜けるときに巻き戻す）も同じ
-#   - 周をまたいで持つ文字列と並べても値が変わらない
+#   - 反復をまたいで持つ文字列と並べても値が変わらない
 # ⚠ 期待値と違えば raise する。出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

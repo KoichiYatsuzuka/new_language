@@ -88,7 +88,7 @@ fn fails(let k: int, let xs: list[int], let d: dict[str, int], let f: function[]
     except Exception as e:
         return "other " + str(e)
 
-# ── 誤りの後の文は走らない ──
+# ── エラーの後の文は走らない ──
 fn after_error(mut xs: list[int], mut p: Point) -> int:
     mut n = 0
     try:
@@ -471,7 +471,7 @@ fn deep(let n: int) -> int:
             return 100
         raise
 
-# ── メソッドの文脈（private）: 誤りで抜けても、呼んだ側の文脈に戻る ──
+# ── メソッドの文脈（private）: エラーで抜けても、呼んだ側の文脈に戻る ──
 fn vault_ctx(let v: Vault, let peek: function[Any]->list[int]) -> list[str]:
     mut out: list[str] = []
     try:
@@ -535,7 +535,7 @@ fn not_caught(let k: int, mut log: list[int]) -> int:
     log.append(4)
     return 9
 
-# try より前の誤りは、その try の except が捕まえない
+# try より前のエラーは、その try の except が捕まえない
 fn before_try(let xs: list[int], mut log: list[str]) -> str:
     let a = xs[5]
     log.append("after")
@@ -556,7 +556,7 @@ fn method_try(let n: int) -> list[str]:
     return out
 
 # ── 実行時が作る組み込みの例外（object_memory_plan.md 3-20 の ⅸ） ──
-# 実行時の誤り（ゼロ除算）を捕まえた物を送出し直しても、外側は同じ文言・引数の物を受け取る
+# 実行時のエラー（ゼロ除算）を捕まえたオブジェクトを送出し直しても、外側は同じ文言・引数のオブジェクトを受け取る
 fn rethrow_builtin(let b: int) -> list[Any]:
     try:
         try:

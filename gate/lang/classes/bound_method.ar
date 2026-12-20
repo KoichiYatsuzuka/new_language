@@ -1,12 +1,12 @@
 # bound_method.ar — メソッドを値として取り出す（束縛メソッド・python_builtins_plan.md のタスク 1-8）
 #
-# 対になる誤りの例: bound_method_error.ar
+# 対になるエラーの例: bound_method_error.ar
 #
-# obj.method を値として読むと、受け手（self）を束縛した関数になる。呼ぶと obj.method(..) と同じ実体が
+# obj.method を値として読むと、レシーバ（self）を束縛した関数になる。呼ぶと obj.method(..) と同じ実体が
 # 同じ判定で走る（CPython の束縛メソッドと同じ）。コールバック（map / sorted(key=) / シグナル）にも渡せる。
-#   - 同じ受け手の同じメソッドは等しい（c.get == c.get）。シグナルの off も同じ照合で外れる
-#   - 不変の束縛（let a = c.add）が可変の受け手を書き換えてよい（関数の値が不変であることとは別の話）
-#   - 受け手そのものが不変（let c / freeze の後）なら、mut self のメソッドは呼んだ時点で誤り（直接呼ぶのと同じ）
+#   - 同じレシーバの同じメソッドは等しい（c.get == c.get）。シグナルの off も同じ照合で外れる
+#   - 不変の束縛（let a = c.add）が可変のレシーバを書き換えてよい（関数の値が不変であることとは別の話）
+#   - レシーバそのものが不変（let c / freeze の後）なら、mut self のメソッドは呼んだ時点でエラー（直接呼ぶのと同じ）
 # ⚠ 以前は束縛しない関数が返り、呼ぶと `function takes 1 argument(s), got 0` だった。
 # ⚠ クラスから読む C.method は従来どおり束縛しない関数（C.method(obj, ..) で呼ぶ）。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/classes/bound_method.ar。print は emit に置き換え、
@@ -29,7 +29,7 @@ let get = c.get
 let add = c.add
 emit([str(get())])                                    # 1
 emit([str(add(10))])                                  # 11
-emit([str(c.n), str(get())])                               # 11 11（同じ受け手）
+emit([str(c.n), str(get())])                               # 11 11（同じレシーバ）
 
 emit([str("=== pass it as a callback ===")])
 let xs: list[int] = [3, 1, 2]
@@ -45,7 +45,7 @@ let byweight = Weight(-1)
 emit([str(sorted(["bb", "a", "ccc"], key=byweight.score))])   # ['ccc', 'bb', 'a']
 
 emit([str("=== equality ===")])
-emit([str(c.get == c.get), str(c.add == c.add)])           # True True（異なる関数型どうしの == は静的な誤り）
+emit([str(c.get == c.get), str(c.add == c.add)])           # True True（異なる関数型どうしの == は静的なエラー）
 
 # ── 出力を照らす ──
 check_output([

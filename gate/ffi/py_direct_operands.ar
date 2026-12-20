@@ -1,5 +1,5 @@
-# py_direct_operands.ar — Python の物・Python のモジュールの属性を使う `==` / `in` / `is T`（speed_plan.md 3-14）
-# 借りて比べる速い道を通らず、今までの入口（CPython の `__eq__` など）で、左から順に比べる。`is T` は覚えずに毎回判定する。
+# py_direct_operands.ar — Python のオブジェクト・Python のモジュールの属性を使う `==` / `in` / `is T`（speed_plan.md 3-14）
+# 借りて比べる高速パスを通らず、今までの入口（CPython の `__eq__` など）で、左から順に比べる。`is T` は覚えずに毎回判定する。
 from ..lib.check import check, check_eq
 
 import[py] py_direct_operands_mod as pm

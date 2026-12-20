@@ -15,7 +15,7 @@
 #   MetaError: decorator '!answer(...)' did not produce something callable (got 'int');
 #              a decorator must be a metafunction, or an expression that returns one
 #     while expanding '!answer(...)' at ...metafn_decorator_callable_error.ar:22:1
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_decorator_callable_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_decorator_callable_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: decorator '!answer(...)' did not produce somethin"
 

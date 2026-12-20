@@ -2,8 +2,8 @@
 # gate/ffi/owned_append.ar が読む
 #
 # `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))`（`f` は作りたての `C` を返す関数）の `C` は、コンパイル済みのコードが
-# アリーナに積まずに作り、持っているポインタの参照をリストへ移す。作った後・移す前に誤りで抜ける道（受け手の評価の `IndexError`）では、
-# 作った物を放す（scripts/obj_census.ps1 が生きている物の数で確かめる）。
+# アリーナに積まずに作り、持っているポインタの参照をリストへ移す。作った後・移す前にエラーで抜ける経路（レシーバの評価の `IndexError`）では、
+# 作ったオブジェクトを放す（scripts/obj_census.ps1 が生きているオブジェクトの数で確かめる）。
 
 class P:
     mut x: float
@@ -51,7 +51,7 @@ fn fill(mut b: Bag, let n: int) -> int:
         i += 1
     return len(b.items)
 
-# 受け手の評価（`xss[n]`）が作った後で誤りになる
+# レシーバの評価（`xss[n]`）が作った後でエラーになる
 fn put_at(mut xss: list[list[P]], let n: int) -> int:
     xss[n].append(P(float(n), 3.0))
     return len(xss[n])

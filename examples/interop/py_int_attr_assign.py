@@ -1,6 +1,6 @@
 """import[py] の属性への代入の試験（examples/interop/py_int_attr_assign.ar・pandas_import_plan.md の 2-9）。
 
-Arrow の `o.x = v` は CPython の `setattr` を呼ぶ。`__setattr__` の中から見える参照の数を、同じ形を CPython で
+Arrow の `o.x = v` は CPython の `setattr` を呼ぶ。`__setattr__` の中から見える参照カウントを、同じ形を CPython で
 書いたときの数（`expected`）と比べる（数そのものは CPython の版で変わるので決め打ちしない・D-5）。
 """
 import sys
@@ -42,7 +42,7 @@ def last_seen() -> list[int]:
 
 
 def expected() -> dict[str, list[int]]:
-    """examples/interop/py_int_attr_assign.ar と同じ形を CPython で書いたときの数（受け手, 値）。"""
+    """examples/interop/py_int_attr_assign.ar と同じ形を CPython で書いたときの数（レシーバ, 値）。"""
     out = {}
     p = make()
     v = Payload()

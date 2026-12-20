@@ -1,5 +1,5 @@
 # owned_locals.ar — ポインタで持つローカルのコンパイル済みの関数（object_memory_plan.md 3-10 の ⅱ）
-# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+# 値を確かめる。作ったオブジェクトを手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_locals_module as m
 from ..lib.check import check_eq
 

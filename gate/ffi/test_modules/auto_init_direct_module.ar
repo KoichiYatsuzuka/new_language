@@ -27,7 +27,7 @@ class Pair:
     mut a: Tagged
     mut b: Tagged
 
-# 返り値を 1 つの文字列にまとめる（本体の検査と同じ並び）
+# 返り値を 1 つの文字列にまとめる（本体の検査と同じ順序）
 fn run_checks() -> str:
     mut out = ""
     mut src = [1]

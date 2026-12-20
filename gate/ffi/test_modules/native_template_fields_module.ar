@@ -1,5 +1,5 @@
 # native_template_fields_module.ar — 具体化したテンプレートのクラス（`Pair[int]`）も、生成コードがポインタで直接読み書きし、メソッドも
-# コンパイルする（object_memory_plan.md 3-25 の ⅲ）。具体化したクラスのスロットの並びは型引数を入れた宣言だけで決まる。
+# コンパイルする（object_memory_plan.md 3-25 の ⅲ）。具体化したクラスのスロットのレイアウトは型引数を入れた宣言だけで決まる。
 class Pair[T]:
     mut a: T
     mut b: T

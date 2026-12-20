@@ -196,7 +196,7 @@ pub(crate) fn py_type_vars(source: &str) -> std::collections::HashSet<String> {
 
 /// モジュールの型の別名（最上位の `X = 型の式` / `X: TypeAlias = 型の式`。複数行の `Union[...]` も読む・6-10）。
 ///
-/// 型の式と見なすのは、識別子で始まり、括弧の外に呼び出し（`(`）・代入の並び（`,`）が無いもの。値の代入（`MAX = 10` /
+/// 型の式と見なすのは、識別子で始まり、括弧の外に呼び出し（`(`）・代入の順序（`,`）が無いもの。値の代入（`MAX = 10` /
 /// `x = f()` / `__all__ = [..]`）は拾わない。型変数（[`py_type_vars`]）を中身に現れた順に別名の型引数にする（PEP 484）。
 pub(crate) fn py_type_aliases(source: &str) -> std::collections::HashMap<String, PyTypeAlias> {
     let type_vars = py_type_vars(source);
@@ -383,7 +383,7 @@ pub(crate) fn is_py_overload_variant(st: &crate::ast::Stmt) -> bool {
         if decorators.iter().any(|d| matches!(d, crate::ast::Expr::Str(s) if &**s == PY_OVERLOAD_MARK)))
 }
 
-/// 宣言 `f` に `@overload` の形のフラグと、`Literal[..]` の引数の値を付ける（`params_text` は引数の並びの字句）。
+/// 宣言 `f` に `@overload` の形のフラグと、`Literal[..]` の引数の値を付ける（`params_text` は引数の配列の字句）。
 fn py_mark_overload(f: &mut crate::ast::Stmt, params_text: &str) {
     if let crate::ast::Stmt::FnDef { decorators, .. } = f {
         decorators.push(crate::ast::Expr::Str(PY_OVERLOAD_MARK.into()));
@@ -396,7 +396,7 @@ fn py_mark_overload(f: &mut crate::ast::Stmt, params_text: &str) {
 /// `@overload` の形の `Literal[..]` の引数のフラグ（`py-literal:iterator=True`）。値の 1 つだけの `Literal` だけを書く。
 pub(crate) const PY_LITERAL_MARK: &str = "py-literal:";
 
-/// 引数の並び（`def f(` と `)` の間）から、`Literal[X]`（値が 1 つ）と注釈した引数の（名前, 値の綴り）。
+/// 引数の配列（`def f(` と `)` の間）から、`Literal[X]`（値が 1 つ）と注釈した引数の（名前, 値の綴り）。
 fn py_literal_params(text: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for part in split_top_level(text, ',') {
@@ -499,7 +499,7 @@ pub(crate) fn py_unknown_types_to_any(
     let fix =
         |t: &mut String| *t = py_type_names_to_any(&py_expand_aliases(t, aliases, 0), &known, &protocols, &numeric);
     /// 関数の注釈に `fix` を当てる。⚠ 本体の中の `@overload` の各形も同じ（以前は本体の宣言だけで、`np.argmax(a)` が形の
-    /// `a: ArrayLike` と照合されて偽の誤りになった・pandas_import_plan.md の 6-2）。
+    /// `a: ArrayLike` と照合されて偽のエラーになった・pandas_import_plan.md の 6-2）。
     fn fix_fn(st: &mut Stmt, fix: &dyn Fn(&mut String)) {
         let Stmt::FnDef { params, return_type, body, .. } = st else { return };
         for p in params.iter_mut() {
@@ -661,10 +661,10 @@ fn py_type_names_to_any(
 /// メンバーを写したクラスの本体。
 ///
 /// - 容器でない（`__len__` を持たない）クラスで `__index__` を持つもの（numpy の `int64` の型スタブのクラス）は `int`: 長さを持たず
-///   `__index__` が成功する物は必ず Arrow の `int` になる（`py_to_tl` と同じ規則。numpy の数は `__getitem__` を持つが `__len__` は
+///   `__index__` が成功するオブジェクトは必ず Arrow の `int` になる（`py_to_tl` と同じ規則。numpy の数は `__getitem__` を持つが `__len__` は
 ///   持たない）。
 /// - そうでなく `__float__` / `__complex__` / `__int__` を持つもの（numpy の浮動小数点数・真偽のクラス）は `Any`: Python の `float` の派生
-///   （`float64`）は Arrow の `float` になるが、ほか（`float32`）は Python の物のまま届き、型スタブからは分からない。
+///   （`float64`）は Arrow の `float` になるが、ほか（`float32`）は Python のオブジェクトのまま届き、型スタブからは分からない。
 /// - 容器（numpy の `ndarray`。0 次元の配列のために `__index__` も持つ）とそれ以外は読み替えない（クラスの型）。
 fn py_numeric_class(body: &[crate::ast::Stmt]) -> Option<&'static str> {
     let has = |n: &str| body.iter().any(|m| matches!(m, crate::ast::Stmt::FnDef { name, .. } if name == n));
@@ -767,7 +767,7 @@ type PySiblings = std::collections::HashMap<String, (usize, String)>;
 ///
 /// 入れ子のクラス（クラス本体の `class`・pandas_import_plan.md 3-1）は `Outer.Inner` の名前で外へ持ち上げ、外側のクラスには
 /// その型の値の属性（`Inner: type[Outer.Inner]`）を置く（`m.Tree.Node(v)` / `t.Leaf(w)` が引ける・削除した変換器と同じ形）。
-/// ⚠ 以前は入れ子のクラスを読み飛ばしていたので、`m.Tree.Node` が `has no member 'Node'` の静的な誤りだった。
+/// ⚠ 以前は入れ子のクラスを読み飛ばしていたので、`m.Tree.Node` が `has no member 'Node'` の静的なエラーだった。
 fn py_class_stub_named(
     lines: &[&str],
     start: usize,
@@ -984,7 +984,7 @@ fn py_class_members(lines: &[&str], start: usize, end: usize) -> PyClassMembers 
         .map(|l| py_line_indent(l))
         .unwrap_or(4);
     let mut decos: Vec<String> = Vec::new();
-    // メソッドの（名前, 戻り値の注釈, 引数の並び）。`name = staticmethod(f)` の `f` を引く（下の `py_method_wrapper`）
+    // メソッドの（名前, 戻り値の注釈, 引数の配列）。`name = staticmethod(f)` の `f` を引く（下の `py_method_wrapper`）
     let mut defs: Vec<(String, Option<String>, String)> = Vec::new();
     // 本体を待っている `@overload` の各形（名前ごと・書いた順）
     let mut variants: Vec<(String, Vec<crate::ast::Stmt>)> = Vec::new();
@@ -1027,7 +1027,7 @@ fn py_class_members(lines: &[&str], start: usize, end: usize) -> PyClassMembers 
                 let ret_ty = ret.as_deref().map(|r| py_type_to_arrow(py_unquote(r)));
                 let is_static = decos.iter().any(|d| d == "staticmethod" || d == "classmethod");
                 // `@classmethod` の先頭の引数（`cls`）は呼び出しで渡さない。`@staticmethod` は先頭も本物の引数。
-                // ⚠ 以前は両方とも先頭を残していたので、`Box.of(v)` が `takes 2 argument(s)` の偽の誤りだった。
+                // ⚠ 以前は両方とも先頭を残していたので、`Box.of(v)` が `takes 2 argument(s)` の偽のエラーだった。
                 let drops_first = !decos.iter().any(|d| d == "staticmethod");
                 if decos.iter().any(|d| d == "property" || d == "functools.cached_property" || d == "cached_property") {
                     py_add_field(&mut out.fields, mname, ret_ty.unwrap_or_else(|| "Any".to_string()));
@@ -1066,7 +1066,7 @@ fn py_class_members(lines: &[&str], start: usize, end: usize) -> PyClassMembers 
             i = py_block_end(lines, i + 1, body_indent);
             continue;
         }
-        // 宣言でない文（`if debug: level = 10`）: その中の名前は読まないので、クラスを開いておく（無い名前を誤りにしない）
+        // 宣言でない文（`if debug: level = 10`）: その中の名前は読まないので、クラスを開いておく（無い名前をエラーにしない）
         if ["if ", "for ", "while ", "try:", "with ", "match ", "async for ", "async with "].iter().any(|k| t.starts_with(k)) {
             out.open_body = true;
             decos.clear();
@@ -1225,7 +1225,7 @@ fn py_open_params() -> Vec<crate::ast::Param> {
     ]
 }
 
-/// Python の引数の並び（`(` と `)` の間）を Arrow の仮引数にする。`with_self` なら先頭（`self` / `cls`）を外す。
+/// Python の引数の配列（`(` と `)` の間）を Arrow の仮引数にする。`with_self` なら先頭（`self` / `cls`）を外す。
 /// 注釈の無い引数は `Any`、既定値のある引数は省略できる。`*args` は可変長（末尾）、`**kwargs` は `PY_KWARGS_PARAM`。
 /// 読めない形なら `None`（呼び出し側は引数を問わないシグネチャにする）。
 fn py_params(text: &str, with_self: bool) -> Option<Vec<crate::ast::Param>> {
@@ -1269,7 +1269,7 @@ fn py_params(text: &str, with_self: bool) -> Option<Vec<crate::ast::Param>> {
             return None;
         }
         // ⚠ `*args` の後の引数はキーワード専用だが、Arrow の仮引数にはフラグが無く、位置引数が先に束縛される。`a.resize(5)`（`*new_shape,
-        // refcheck: bool = ...`）の `5` を `bool` と照合して偽の誤りになったので、型を見ない（pandas_import_plan.md の 6-3）
+        // refcheck: bool = ...`）の `5` を `bool` と照合して偽のエラーになったので、型を見ない（pandas_import_plan.md の 6-3）
         let ty = if varargs.is_some() {
             "Any".to_string()
         } else {
@@ -1354,7 +1354,7 @@ fn py_parse_class_name(trimmed: &str) -> Option<String> {
     if name.is_empty() { None } else { Some(name.to_string()) }
 }
 
-/// `def` / `async def` をパースして `(名前, 戻り値アノテーション, 引数の並び, body_start_idx, func_indent)` を返す。
+/// `def` / `async def` をパースして `(名前, 戻り値アノテーション, 引数の配列, body_start_idx, func_indent)` を返す。
 /// 複数行シグネチャはブラケット深さを追跡して結合する（最大 40 行）。
 fn py_parse_func_def(
     lines: &[&str],
@@ -1488,13 +1488,13 @@ fn py_type_to_arrow(ann: &str) -> String {
             // 大域変数・クラスの属性のフラグ（PEP 591 / PEP 526）: 型は中身
             ("Final" | "ClassVar", [t]) => t.clone(),
             ("Union", ts) if !ts.is_empty() => union_of(ts.to_vec()),
-            // list / dict / set は写さずに CPython の物のまま届く（`py_to_tl`・pandas_import_plan.md の D-8・D-12・2-7）
+            // list / dict / set は写さずに CPython のオブジェクトのまま届く（`py_to_tl`・pandas_import_plan.md の D-8・D-12・2-7）
             ("List" | "list", [t]) => format!("py_list[{t}]"),
             ("Set" | "set", [t]) => format!("py_set[{t}]"),
             ("Dict" | "dict", [k, v]) => format!("py_dict[{k}, {v}]"),
             // frozenset は不変なので、実行時は Arrow の set に写して届く（`py_to_tl`・2-6）
             ("FrozenSet" | "frozenset", [t]) => format!("set[{t}]"),
-            // 可変長（`tuple[int, ...]`）と空（`tuple[()]`）は要素の並びを Arrow で書けないので素の `tuple`（形だけ照合）
+            // 可変長（`tuple[int, ...]`）と空（`tuple[()]`）は要素の配列を Arrow で書けないので素の `tuple`（形だけ照合）
             ("Tuple" | "tuple", _) if raw_args.iter().any(|t| matches!(t.trim(), "..." | "()")) => "tuple".to_string(),
             ("Tuple" | "tuple", ts) if !ts.is_empty() => format!("tuple[{}]", ts.join(", ")),
             // `typing` / `collections.abc` の `Sequence[int]` などは組み込みの protocol（構造で照合する・

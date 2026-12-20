@@ -1,4 +1,4 @@
-# py_type_alias_error.ar — 型スタブの別名を展開した型と合わない値は静的な誤り（pandas_import_plan.md の 6-10）
+# py_type_alias_error.ar — 型スタブの別名を展開した型と合わない値は静的なエラー（pandas_import_plan.md の 6-10）
 #
 # `Couple[str]` は `tuple[str, str]`、`Count` は `int`、`type Name = str` は `str`。以前は別名を書いた引数が `Any` だったので
 # 何も検査されなかった。
@@ -7,7 +7,7 @@
 #   argument 0 of 'test_modules.py_type_alias.swap' expects 'tuple[str, str]' but got 'tuple[int, int]'
 #   argument 0 of 'test_modules.py_type_alias.tally' expects 'int' but got 'str'
 #   argument 0 of 'test_modules.py_type_alias.greet' expects 'str' but got 'int'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_type_alias_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_type_alias_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] test_modules.py_type_alias as m

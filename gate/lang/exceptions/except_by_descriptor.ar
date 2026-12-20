@@ -1,6 +1,6 @@
 # except_by_descriptor.ar — `except E` はクラスの型記述子で照らす（object_memory_plan.md 3-20 の ⅳ・D-22）
 #
-# `except E` の `E` は、今の大域で名前を引いたクラス・trait・protocol の型記述子。例外のクラスの型記述子が `E` か、型記述子の先祖の並び（基に書いた
+# `except E` の `E` は、今の大域で名前を引いたクラス・trait・protocol の型記述子。例外のクラスの型記述子が `E` か、型記述子の先祖の配列（基に書いた
 # trait・組み込みの例外の階層・`Error` を実装した例外の `Exception` / `BaseException`・`object`）に `E` が載れば捕まえる。
 # ⚠ 以前は名前で照らしていた。組み込みと同じ名前のクラス（下の `LookupError`）を定義すると、その `except LookupError:` が組み込みの
 #   `KeyError`（基に組み込みの `LookupError` を持つ）を捕まえていた（CPython では捕まえない）。

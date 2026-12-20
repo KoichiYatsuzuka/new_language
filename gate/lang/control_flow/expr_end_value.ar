@@ -2,9 +2,9 @@
 #
 # 対になる禁止の形: expr_end_value_error.ar
 #
-# ⚠ for / while の式の本体に直接 `block_return` は書けない（別の誤り）ので、`loop_yield` の無い for / while の式は値を渡せない。
+# ⚠ for / while の式の本体に直接 `block_return` は書けない（別のエラー）ので、`loop_yield` の無い for / while の式は値を渡せない。
 # ⚠ 以前は `let x = if c ->int: block_return 1` が型検査を通り、`c` が偽のとき `x` は None になった（注釈の `int` と食い違う）。
-#   今は値を渡さずに終わりうるなら静的な誤り。ここでは必ず値を渡す形と、None を受ける注釈（終わってよい）を確かめる。
+#   今は値を渡さずに終わりうるなら静的なエラー。ここでは必ず値を渡す形と、None を受ける注釈（終わってよい）を確かめる。
 #   `loop_yield` を持つ for / while の式と内包表記は、要素が無くても空のリスト `[]` を返す（以前の VM は None だった）。
 
 from ...lib.check import check_eq
@@ -23,7 +23,7 @@ fn sign(x: int) -> int:
         block_return 0
     return s
 
-# 分岐が raise で抜けても、値を渡さずに終わる道は無い
+# 分岐が raise で抜けても、値を渡さずに終わる経路は無い
 fn positive(x: int) -> int:
     let v = if x > 0 ->int:
         block_return x
@@ -31,7 +31,7 @@ fn positive(x: int) -> int:
         raise ValueError("not positive")
     return v
 
-# enum の値を全部並べた match・`_` の腕・Union の型を全部 `is` で分けた match
+# enum の値を全部並べた match・`_` のアーム・Union の型を全部 `is` で分けた match
 fn color_name(c: Color) -> str:
     let n = match c ->str:
         case Color.RED:

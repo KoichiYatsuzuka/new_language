@@ -1,5 +1,5 @@
 # dict_inline.ar — 生成コードが `dict` の表を引く（object_memory_plan.md 3-3 の ⅳ）。`d[k]`・`k in d`・`len(d)`・既にあるキーへの
-# `d[k] = v` が、コールバックの道と同じ値・同じ誤りになること。
+# `d[k] = v` が、コールバックの経路と同じ値・同じエラーになること。
 import test_modules.dict_inline_module as m
 from ..lib.check import check_eq
 

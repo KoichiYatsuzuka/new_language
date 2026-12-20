@@ -16,12 +16,12 @@ class Named:
     mut name: str
     mut size: int
 
-    # 利用者の `__init__`（スロットの初期化のフラグが立つ前の書き込みは今までの道）
+    # 利用者の `__init__`（スロットの初期化のフラグが立つ前の書き込みは従来の経路）
     fn __init__(mut self, let base: str, let k: int) -> None:
         self.name = base + "#" + str(k)
         self.size = k
 
-# `t.f = t.f + <動かない葉>` を周ごとに（書き足し）
+# `t.f = t.f + <動かない葉>` を反復ごとに（書き足し）
 fn grow(mut t: Tag, let n: int) -> int:
     mut i = 0
     while i < n:
@@ -75,7 +75,7 @@ fn named(let n: int) -> list[str]:
         out.append(x.name)
     return out
 
-# 数のスロットを持たないクラスの仮引数（受け手のクラスは注釈で決め、ブロックを取るときに確かめる・3-21 の ⅴ）。同じ物を 2 つの仮引数で受けてもよい
+# 数のスロットを持たないクラスの仮引数（レシーバのクラスは注釈で決め、ブロックを取るときに確かめる・3-21 の ⅴ）。同じオブジェクトを 2 つの仮引数で受けてもよい
 class Note:
     mut text: str
     mut tags: list[str]

@@ -1,6 +1,6 @@
 # slot_class_direct_module.ar — slot_class_direct.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅰ）
 #
-# 数でないフィールド（str・list・インスタンス）を混ぜたクラス（スロットの並びのクラス）の数のフィールドを、コンパイル済み
+# 数でないフィールド（str・list・インスタンス）を混ぜたクラス（スロットのレイアウトのクラス）の数のフィールドを、コンパイル済み
 # コードがポインタから読み書きする。インスタンスのフィールド（先に定義したクラス）の子は、親のスロットから直接たどる。
 
 class Vec:
@@ -24,7 +24,7 @@ class Body:
     fn weight(mut self) -> float:
         return self.mass * float(self.count) + self.pos.x
 
-# Body より後に定義したクラス（Body の中では Val のスロット・直接の道に入らない）
+# Body より後に定義したクラス（Body の中では Val のスロット・直接の経路に入らない）
 class Later:
     mut v: float
 

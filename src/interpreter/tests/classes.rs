@@ -81,7 +81,7 @@ fn test_access_public_field_ok() {
 }
 
 /// private のフィールドを名前（文字列）で読むと `AttributeError`（public のメンバーだけを見る・object_memory_plan.md D-26）。
-/// ⚠ `obj.secret` と書いた形は型検査の誤り（`PrivateAccessError`・`type_check_tests/access.rs`）で、実行時は見ない
+/// ⚠ `obj.secret` と書いた形は型検査のエラー（`PrivateAccessError`・`type_check_tests/access.rs`）で、実行時は見ない
 ///   （call_speed_plan.md 5-5）。実行時に見るのは名前が文字列の `getattr` / `hasattr` / `setattr` だけ。
 #[test]
 fn test_access_private_field_from_outside_errors() {
@@ -366,7 +366,7 @@ fn test_trait_only_required_fields_no_class_fields() {
 // ⚠ 以前はメソッド呼び出しだけアクセス指定を見ておらず、クラスの外から private メソッドを
 //   呼べた。ここは**実行時の**検査を見る（`run` は型エラーを無視する・静的な検査は
 //   `type_check_tests/access.rs`）。
-// ⚠ 実行時に見るのは名前が文字列の `getattr` / `hasattr` / `setattr` だけ（`a.audit(5)` と書いた形は型検査の誤りで、
+// ⚠ 実行時に見るのは名前が文字列の `getattr` / `hasattr` / `setattr` だけ（`a.audit(5)` と書いた形は型検査のエラーで、
 //   実行時は見ない・call_speed_plan.md 5-5）。⇒ 外からの形は `getattr` で、中からの形（文脈が要る）は書いたとおりに確かめる。
 
 const ACCOUNT_RT: &str = concat!(
@@ -389,7 +389,7 @@ const ACCOUNT_RT: &str = concat!(
     "        yield self.balance\n",
 );
 
-/// 最初の誤りを「クラス名: 中身」で返す。関数の中で出た誤りは例外として伝播する
+/// 最初のエラーを「クラス名: 中身」で返す。関数の中で出たエラーは例外として伝播する
 /// （`run_err_msg` には `__raise__` しか返らない）ので、例外の中身を取り出す。
 fn first_error(src: &str) -> String {
     match run_exc(src) {
@@ -438,7 +438,7 @@ fn test_static_method_reaches_private_members() {
     assert_int(run_get(&src, "r"), 0);
 }
 
-/// private の静的メソッドをクラス経由で外から呼ぶ形は型検査の誤り（実行時は見ない・call_speed_plan.md 5-5）。
+/// private の静的メソッドをクラス経由で外から呼ぶ形は型検査のエラー（実行時は見ない・call_speed_plan.md 5-5）。
 #[test]
 fn test_private_static_method_from_outside_errors() {
     let errs = static_errors(&format!("{ACCOUNT_RT}let r = Account.start()\n"));
@@ -460,7 +460,7 @@ fn test_private_gen_method_from_outside_errors() {
 
 /// クラスの中からでも、名前で読む形は public のメンバーだけを見る（呼び出しの文脈を見ない・object_memory_plan.md 3-26・D-26）。
 /// `hasattr` は偽、既定値つきの `getattr` は既定値。
-/// ⚠ 以前は今のメソッドの受け手のクラスを文脈として読めた（生成コードがメソッドの呼び出しごとに文脈を切り替えていた）。
+/// ⚠ 以前は今のメソッドのレシーバのクラスを文脈として読めた（生成コードがメソッドの呼び出しごとに文脈を切り替えていた）。
 #[test]
 fn test_private_getattr_from_inside_sees_only_public() {
     let src = concat!(
@@ -684,9 +684,9 @@ fn test_template_instance_as_value() {
 // 束縛メソッド（python_builtins_plan.md のタスク 1-8）
 // ---------------------------------------------------------------------------
 
-/// `obj.method` を値として読むと受け手を束縛した関数になり、`obj.method(..)` と同じ実体が走る。
-/// コールバック（`map` / `sorted(key=)`）に渡せ、同じ受け手の同じメソッドは等しい。
-/// 不変の受け手の `mut self` のメソッドは、束縛はできるが呼ぶと誤り（直接呼ぶのと同じ判定）。
+/// `obj.method` を値として読むとレシーバを束縛した関数になり、`obj.method(..)` と同じ実体が走る。
+/// コールバック（`map` / `sorted(key=)`）に渡せ、同じレシーバの同じメソッドは等しい。
+/// 不変のレシーバの `mut self` のメソッドは、束縛はできるが呼ぶとエラー（直接呼ぶのと同じ判定）。
 #[test]
 fn test_bound_methods() {
     let src = concat!(
@@ -728,7 +728,7 @@ fn test_bound_methods() {
 }
 
 /// `gen` メソッドと組み込みの値のメソッドも束縛できる（タスク 1-10）。組み込みの値のメソッドは同じ値を書き換え、
-/// 同じ受け手の同じ名前は等しい。
+/// 同じレシーバの同じ名前は等しい。
 #[test]
 fn test_bound_gen_and_builtin_methods() {
     let src = concat!(
@@ -758,7 +758,7 @@ fn test_bound_gen_and_builtin_methods() {
 }
 
 /// 組み込みの値のメソッドの表（`names::BUILTIN_VALUE_METHODS`）の名前は、実行時のメソッドの入口が
-/// **知っている**（「無いメソッド」の誤りにならない）。表だけに足して実行時に無い名前を作らないための検査。
+/// **知っている**（「無いメソッド」のエラーにならない）。表だけに足して実行時に無い名前を作らないための検査。
 /// ⚠ 逆向き（実行時にあるのに表に無い）は見ない。足し忘れは値として読めないだけで、黙って壊れはしない。
 #[test]
 fn builtin_value_methods_are_dispatched() {
@@ -977,8 +977,8 @@ fn test_str_falls_back_to_repr_and_containers_use_repr() {
 
 /// `object` のインスタンスは写さずに共有し、同一性で比べる（python_builtins_plan.md のタスク 6-10）。
 /// ⚠ 等値（`values_eq`）とハッシュ（`default_hash`）が同じ規則であること（ずれると「入れたのに引けない辞書」）と、
-///   格納で写す関数（`deep_copy_value` / `deep_copy_unfrozen`）が同じ物を返すことを固定する。
-/// ⚠ Arrow のコードからは作れない（Python のコードの `object()` は CPython の物）ので、インスタンスを直に組み立てる
+///   格納で写す関数（`deep_copy_value` / `deep_copy_unfrozen`）が同じオブジェクトを返すことを固定する。
+/// ⚠ Arrow のコードからは作れない（Python のコードの `object()` は CPython のオブジェクト）ので、インスタンスを直に組み立てる
 ///   （以前は Python から変換したコードの `object()` が作った・pandas_import_plan.md の 3-3 で変換器ごと削除）。
 #[test]
 fn object_instances_are_shared_and_compared_by_identity() {
@@ -1009,7 +1009,7 @@ fn object_instances_are_shared_and_compared_by_identity() {
 }
 
 /// `Ellipsis` は唯一の値（python_builtins_plan.md のタスク 6-11）。スレッドへ送る複製（`deep_clone`・別の `Rc`）も
-/// 同じ物として扱う（`is` / `==` / `hash` が種類で決まる）。格納では写さない。
+/// 同じオブジェクトとして扱う（`is` / `==` / `hash` が種類で決まる）。格納では写さない。
 #[test]
 fn ellipsis_is_one_value_even_across_thread_copies() {
     use crate::interpreter::{BuiltinClass, Interpreter, Value};

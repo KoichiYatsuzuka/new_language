@@ -12,7 +12,7 @@ check_eq(a.label, "v2", "the call rewrote the field")
 mut b = node("a", "leaf")
 check_eq(m.snap_len(b, 3), 2 + 3 + 3, "the copied value outlives the rewrite")
 
-# 後ろの葉が誤りを投げる
+# 後ろの葉がエラーを投げる
 mut c = node("a", "leaf")
 mut caught = ""
 try:
@@ -26,7 +26,7 @@ check_eq(c.label, "lost", "the field was rewritten before the error")
 check_eq(m.eqs(node("a", "leaf"), 2), 2 * (1 + 100), "equal label and name")
 check_eq(m.eqs(node("b", "x"), 2), 2 * (10 + 1000), "other label and name")
 
-# 子のインスタンスのスロットを受け手にする
+# 子のインスタンスのスロットをレシーバにする
 mut d = node("a", "leaf")
 check_eq(m.nested(d, 3), 5 + 6 + 7, "len of the child's str and list fields")
 check_eq(d.leaf.xs, [0, 1, 2], "append through the child")

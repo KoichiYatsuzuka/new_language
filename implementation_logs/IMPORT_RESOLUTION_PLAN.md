@@ -28,9 +28,9 @@
 | `import a.b`（`as` 無し）の束縛 | `b` | **`a`**（`a.b.f()` と呼ぶ）。`as m` なら `m = a.b` |
 | パッケージ | `a/__init__.ar` は単独のモジュール | `import a.b` は `a` → `a.b` の順に読み込み、**サブモジュールが親の属性になる**（どこで import されても付く・`sys.modules` と同じ）。`__init__` の無いディレクトリは空の名前空間パッケージ |
 | `from a import b` | `b` は a の名前だけ | a の名前に無ければ**サブモジュール a.b を読み込んで束縛** |
-| 再エクスポート | しない（`ModuleHasNoMember` / `CannotImportName`） | **する**（モジュールの中の import 束縛も名前空間のメンバー）。本当に無い名前だけが誤り |
+| 再エクスポート | しない（`ModuleHasNoMember` / `CannotImportName`） | **する**（モジュールの中の import 束縛も名前空間のメンバー）。本当に無い名前だけがエラー |
 | 相対 import | `import ..x` / `from ..m import y` | 加えて **`from . import x` / `from .. import x`**。`import ..x` も残す（Arrow の拡張）。エントリのファイルからも、エントリより上へも使える（CPython は不可・不具合 1 の修正を保つため） |
-| import していないモジュールの型名 | 誤り | 誤りのまま（CPython でも束縛されていない名前は `NameError`） |
+| import していないモジュールの型名 | エラー | エラーのまま（CPython でも束縛されていない名前は `NameError`） |
 
 ⚠ 外部言語（cpp / cs / js / rs）のドット区切りはヘッダ・DLL・JS・クレートの**ファイルの場所**であって
 パッケージ階層ではないので、束縛（別名か末尾・cpp はヘッダの stem）は変えない。探索先の規則だけ揃える。
@@ -94,7 +94,7 @@
 - 4-2: 型レジストリは修飾名の再エクスポートをたどる（`chase_reexport`）。`from wrapper import Item`
   （wrapper が core から取り込んだ Item）が存在しないクラス `wrapper.Item` にならないように。
 - 4-2: 読み込み中のパッケージ（その `__init__` の中からの import）は連鎖に足さない。CPython と同じく
-  初期化中のパッケージから自分のサブモジュールを読めるように（足すと循環 import の誤り）。
+  初期化中のパッケージから自分のサブモジュールを読めるように（足すと循環 import のエラー）。
 - 4-3: `__init__` の無い名前空間パッケージは本体が空なので、型検査の「読み込めていない import」
   （`has_unloaded_import`）に Arrow / py の空の本体を数えないようにした（数えると未定義名などの検査が止まる）。
 - 1-6: `impl_python` の py import は `importlib` が失敗すると空の名前空間へ落ちる作りで、

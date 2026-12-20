@@ -398,7 +398,7 @@ fn run_program(
     #[cfg(feature = "prof")]
     let _p_parse = prof::Timer::new(prof::Phase::Parse);
     let mut parser = Parser::new(tokens, source_dir.clone());
-    // ⚠ 誤りに位置を添える（`Parser::error_location`・フェーズ10 10-17）。
+    // ⚠ エラーに位置を添える（`Parser::error_location`・フェーズ10 10-17）。
     let mut stmts = match parser.parse_program() {
         Ok(s) => s,
         Err(e) => {
@@ -474,7 +474,7 @@ fn run_program(
     }
 
     // 診断フック: `AR_CHECK_ONLY=1` で**静的検査まで**で終わる（実行しない）。`compare_wasm_frontend.ps1` が
-    // 全例題の静的な誤りを拡張と突き合わせるのに使う（GUI・FFI・待ちを起こさずに・3-3）。
+    // 全例題の静的なエラーを拡張と突き合わせるのに使う（GUI・FFI・待ちを起こさずに・3-3）。
     if std::env::var_os("AR_CHECK_ONLY").is_some() {
         return Ok(());
     }
@@ -563,7 +563,7 @@ fn run_program(
         }
     }
     let _tw_dump = TwStatsDump;
-    // 終わるとき（正常に終わったときも、誤りで止まったときも）に、クラスの `static mut` の値を捨てる（open_bugs.md #53 ①）。
+    // 終わるとき（正常に終わったときも、エラーで止まったときも）に、クラスの `static mut` の値を捨てる（open_bugs.md #53 ①）。
     // 自分のクラスのインスタンスを持つと参照が輪になり、輪の中のインスタンスが持つファイルが閉じられず、書いた内容が出なかった。
     // ⚠ `interp` より後に宣言する（先に drop される）。`close_all_generators` の後に走る（ジェネレータの `finally` が読める）
     struct ClearClassStatics;
@@ -671,7 +671,7 @@ fn main() {
         std::process::exit(101);
     }
     // 診断（object_memory_plan.md 3-8）: インタープリタのスレッドが終わり、スレッドごとの表（アリーナ・キャッシュ）も捨てた後に
-    // 作った数と放した数を出す。⚠ 誤りで `process::exit` した実行は出さない（`obj_census.ps1` は正常に終わったテストだけ比べる）
+    // 作った数と放した数を出す。⚠ エラーで `process::exit` した実行は出さない（`obj_census.ps1` は正常に終わったテストだけ比べる）
     if obj_census::enabled() {
         obj_census::dump();
     }
@@ -699,7 +699,7 @@ fn interpreter_main() {
                 (read_file(&path), path)
             };
             let result = run_program(&source, &filename, cli_args);
-            // ⚠ CPython の出力の残り（改行で終わらない分）は、誤りの文言より前に出す（CPython を後始末しないので、出さないと消える）
+            // ⚠ CPython の出力の残り（改行で終わらない分）は、エラーの文言より前に出す（CPython を後始末しないので、出さないと消える）
             interpreter::flush_python_stdio();
             if let Err(e) = result {
                 #[cfg(feature = "prof")]

@@ -140,7 +140,7 @@ const NON_PRINTABLE: &[(u32, u32)] = &[
 /// 変えるかどうかもこれで決まる（`unicode_repr`）。
 pub(crate) fn is_printable(c: char) -> bool {
     let cp = c as u32;
-    // ASCII の速い道（表の先頭 2 つの範囲と同じ: 0x00..=0x1F と 0x7F..）。
+    // ASCII の高速パス（表の先頭 2 つの範囲と同じ: 0x00..=0x1F と 0x7F..）。
     if cp < 0x7F {
         return cp >= 0x20;
     }

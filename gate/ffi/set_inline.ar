@@ -1,5 +1,5 @@
 # set_inline.ar — 生成コードが `set` の要素のキーのコピーを引く（object_memory_plan.md 3-3 の ⅴ）。`x in s`・`x not in s`・`len(s)` が、
-# コールバックの道と同じ答えになること（小さい set・索引のある set・整数と文字列・書き換えの後）。
+# コールバックの経路と同じ答えになること（小さい set・索引のある set・整数と文字列・書き換えの後）。
 import test_modules.set_inline_module as m
 from ..lib.check import check_eq
 

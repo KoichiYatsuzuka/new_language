@@ -89,7 +89,7 @@ fn an_alias_keeps_the_buffer_as_it_is() {
     assert!(&*u == "xyz!" && u.head != t.head && &*t == "xyz");
 }
 
-/// 同じボックスは同じ値（束縛メソッドの受け手の比較）。`From<&str>` はいつも新しいボックス。
+/// 同じボックスは同じ値（束縛メソッドのレシーバの比較）。`From<&str>` はいつも新しいボックス。
 #[test]
 fn one_buffer_is_one_object() {
     let a = replace_add(&SharedText::from("abc"), "d");

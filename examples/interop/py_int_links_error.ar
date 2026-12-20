@@ -1,4 +1,4 @@
-# import[py] の、import をたどって付けた型で静的に誤りを見つける（pandas_import_plan.md の D-2・タスク 1-3）
+# import[py] の、import をたどって付けた型で静的にエラーを見つける（pandas_import_plan.md の D-2・タスク 1-3）
 #
 # 正しい形は py_int_links.ar。以前はどれも型が `Any` で、実行するまで分からなかった:
 #   - 再エクスポートしたクラスのメソッドの戻り値（`width` は `int`）

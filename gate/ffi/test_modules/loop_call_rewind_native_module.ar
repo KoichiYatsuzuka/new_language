@@ -1,8 +1,8 @@
 # loop_call_rewind_native_module.ar — loop_call_rewind_native.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅴ の ③）
 #
-# 周ごとに巻き戻すループの本体では、値を積む関数の直接呼び出し（ハンドルを返すもの）の後の巻き戻しを省き、ループの巻き戻し
-# （周の終わりか次の周の頭）に任せる。`let self` で受けるメソッドへ `mut` の値を渡すときのコピーも同じ。次の場合も VM と同じ値に
-# なること: 結果をループの外の変数へ書いて次の周や後で読む・`break` / `continue` / `return` / `block_return` で抜ける・
+# 反復ごとに巻き戻すループの本体では、値を積む関数の直接呼び出し（ハンドルを返すもの）の後の巻き戻しを省き、ループの巻き戻し
+# （反復の終わりか次の反復の頭）に任せる。`let self` で受けるメソッドへ `mut` の値を渡すときのコピーも同じ。次の場合も VM と同じ値に
+# なること: 結果をループの外の変数へ書いて次の反復や後で読む・`break` / `continue` / `return` / `block_return` で抜ける・
 # `try` の中で例外を受ける・入れ子のループ・`while` のループ・結果を入れ物へ足す・ループ式の `loop_yield`。
 
 class Tag:
@@ -29,7 +29,7 @@ fn tag_of(let i: int) -> Tag:
 fn word(let i: int) -> str:
     return "w" + str(i)
 
-# 結果をループの外の変数へ書き、次の周で読む
+# 結果をループの外の変数へ書き、次の反復で読む
 fn last_label(mut tags: list[Tag]) -> str:
     mut prev = ""
     mut joined = ""
@@ -38,7 +38,7 @@ fn last_label(mut tags: list[Tag]) -> str:
         prev = t.label()
     return joined + "|" + prev
 
-# `break` で抜ける（最後の周の値をループの後で使う）
+# `break` で抜ける（最後の反復の値をループの後で使う）
 fn first_long(let tags: list[Tag], let at_least: int) -> str:
     mut found = "none"
     for t in tags:
@@ -102,7 +102,7 @@ fn find_word(let n: int, let want: str) -> str:
         block_return "none"
     return r
 
-# 多くの周（ループが周ごとに巻き戻すこと・結果は最後の周のもの）
+# 多くの反復（ループが反復ごとに巻き戻すこと・結果は最後の反復のもの）
 fn many(let n: int) -> str:
     mut keep = ""
     mut total = 0

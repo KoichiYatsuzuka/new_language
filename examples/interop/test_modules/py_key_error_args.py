@@ -37,7 +37,7 @@ def run():
     show("6 popitem:", lambda: {}.popitem())
     show("6 set pop:", lambda: set().pop())
 
-    # 7 キーは同じ物（`is`）
+    # 7 キーは同じオブジェクト（`is`）
     k = K()
     try:
         {}[k]
@@ -53,7 +53,7 @@ def run():
     except KeyError as e:
         print("8 reraise:", e.args)
 
-    # 9 呼び出した関数の中の誤りも（関数の境界で例外になる）
+    # 9 呼び出した関数の中のエラーも（関数の境界で例外になる）
     def inner():
         return d["deep"]
 

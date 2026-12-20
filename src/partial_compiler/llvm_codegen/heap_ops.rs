@@ -5,18 +5,18 @@
 // 文字列のボックスは `text_ops.rs`（`@_ar_text_new` / `@_ar_text_drop`）。
 //
 // - [`heap_helpers`]: 本体が使う内部の関数の定義（使ったものだけ）
-//   - `@_ar_inst_new(ptr 型記述子, ptr 照合のセル, i64 可変のフラグ, i64 8 バイト単位の大きさ, i64 スロットの数, i64 bit の並びの 8 バイト単位の数, i64 flags の 8 バイト, ptr スロットの並び) -> ptr`:
+//   - `@_ar_inst_new(ptr 型記述子, ptr 照合のセル, i64 可変のフラグ, i64 8 バイト単位の大きさ, i64 スロットの数, i64 ビット列の 8 バイト単位の数, i64 flags の 8 バイト, ptr スロットのレイアウト) -> ptr`:
 //     型記述子だけで作るインスタンス（実行時の表のエントリ 15 `ar_alloc_instance_desc` と同じ結果・3-23 の ⅱ）
-//   - `@_ar_inst_drop(ptr ブロック)`: 速い道で減らせなかったインスタンスの参照を手放す（最後の参照で、接頭部のクラスが空で、スロットが放せる種類だけなら
+//   - `@_ar_inst_drop(ptr ブロック)`: 高速パスで減らせなかったインスタンスの参照を手放す（最後の参照で、プレフィックスのクラスが空で、スロットが放せる種類だけなら
 //     スロットの参照を手放して exe の解放の関数で放す・ほかは表のエントリ 5・3-23 の ⅲ）
-//   - `@_ar_inst_release(ptr ブロック)` / `@_ar_text_release(ptr ボックス)`: スロットの子の参照を 1 つ手放す（速い道の命令か、`@_ar_inst_drop` / `@_ar_text_drop`）
-//   - `@_ar_list_drop(ptr ブロック)`: 速い道で減らせなかった `list` の参照を手放す（最後の参照で数の並びなら領域とブロックを exe の解放の関数で放す・
+//   - `@_ar_inst_release(ptr ブロック)` / `@_ar_text_release(ptr ボックス)`: スロットの子の参照を 1 つ手放す（高速パスの命令か、`@_ar_inst_drop` / `@_ar_text_drop`）
+//   - `@_ar_list_drop(ptr ブロック)`: 高速パスで減らせなかった `list` の参照を手放す（最後の参照で数の配列なら領域とブロックを exe の解放の関数で放す・
 //     ほかは表のエントリ 5・3-23 の ⅳ）。`@_ar_list_release(ptr ブロック)` / `@_ar_dict_release(ptr ブロック)` は子の参照を 1 つ手放す（`dict` の最後の参照は表）
-//   - `@_ar_list_new(i64 並びのタグ, i64 容量, ptr 誤りのフラグ) -> ptr`: 数の並びの空の `list` を作る（実行時の表のエントリ 6 `ar_alloc_list` と同じ
+//   - `@_ar_list_new(i64 配列のタグ, i64 容量, ptr エラーのフラグ) -> ptr`: 数の配列の空の `list` を作る（実行時の表のエントリ 6 `ar_alloc_list` と同じ
 //     結果・関数が空か確保できなければスロット 6・3-23 の ⅴ）
 //   - `@_ar_tagged_drop(i64 タグ, i64 中身)`: タグ付きのスロットから外した前の値の参照を手放す（`str` とインスタンスは上の 2 つ・ほかは表のエントリ 23
 //     `CB_DROP_TAGGED`・3-22 の ⅳ）
-//   - `@_ar_str_lit_into(ptr 領域, ptr 箇所のセル, ptr 中身, i32 長さ, ptr 誤りのフラグ)`: 文字列のリテラルを新しいボックスに写して `str` の領域へ
+//   - `@_ar_str_lit_into(ptr 領域, ptr 箇所のセル, ptr 中身, i32 長さ, ptr エラーのフラグ)`: 文字列のリテラルを新しいボックスに写して `str` の領域へ
 //     書く（前の値は `@_ar_text_release`・確保の関数が空なら表のエントリ 24 `CB_STR_LIT_INTO`・3-22 の ⅴ）
 // - [`GenCtx::call_inst_new`] / [`GenCtx::call_list_new`] / [`GenCtx::emit_drop_tagged`]: その呼び出しを出す
 
@@ -28,7 +28,7 @@ use crate::interpreter::value::{block, prefix_layout, tagged_tag, SlotKind, Stat
 impl<'a> GenCtx<'a> {
     /// 型記述子 `@{g}`（`d`・既定値の無いクラス）だけでインスタンスを作る呼び出しを出し、結果のレジスタ（持っているポインタか null）を返す。
     /// `checked` は照合のセルの引数（`ptr ..`）、`mut_bits` は可変のフラグのバイト 0〜7。呼ぶ側から見た扱いは実行時の表のエントリ 15 と同じ（null なら
-    /// 箇所のクラスを確かめる道へ回る・誤りを積まない）。
+    /// 箇所のクラスを確かめる経路へ回る・エラーを積まない）。
     ///
     /// 例: `%p = call ptr @_ar_inst_new(ptr @_cd0, ptr @_chk3, i64 1, i64 5, i64 2, i64 1, i64 0, ptr @_cds0)`
     pub(super) fn call_inst_new(&mut self, g: &str, d: &StaticClassDesc, checked: &str, mut_bits: u64) -> String {
@@ -38,7 +38,7 @@ impl<'a> GenCtx<'a> {
         assert!(s.slots == 0 || s.ext >= 1, "a class with fields has the mutability words");
         assert!(s.words >= block::HEAD_WORDS, "an instance block has at least the head words");
         let fl = (s.inst_flags >> block::FLAGS_DOWN) as u64;
-        // スロットの並びの定数は、型記述子が並びを持つときだけ（`class_descs_ir` と同じ条件。持たなければ型記述子のスロットの並びも null）
+        // スロットのレイアウトの定数は、型記述子がレイアウトを持つときだけ（`class_descs_ir` と同じ条件。持たなければ型記述子のスロットのレイアウトも null）
         let descs = match g.strip_prefix("_cd") {
             Some(i) if s.slots > 0 && !d.slots.is_empty() => format!("ptr @_cds{i}"),
             _ => "ptr null".to_string(),
@@ -52,9 +52,9 @@ impl<'a> GenCtx<'a> {
         r
     }
 
-    /// 並びの種類 `elem`（`list[float]` / `list[int]`）の空の `list` を、要素 `cap` 個分の領域を先に取って作る呼び出しを出し、結果のレジスタ
-    /// （持っているポインタ・誤りが積まれていれば null）を返す。呼ぶ側から見た扱いは実行時の表のエントリ 6（`CB_ALLOC_LIST`）と同じ（3-23 の ⅴ）。
-    /// 数でない並びの種類はスロット 6 を直接呼ぶ（中身の並びを生成コードが決めていない）。
+    /// 配列の種類 `elem`（`list[float]` / `list[int]`）の空の `list` を、要素 `cap` 個分の領域を先に取って作る呼び出しを出し、結果のレジスタ
+    /// （持っているポインタ・エラーが積まれていれば null）を返す。呼ぶ側から見た扱いは実行時の表のエントリ 6（`CB_ALLOC_LIST`）と同じ（3-23 の ⅴ）。
+    /// 数でない配列の種類はスロット 6 を直接呼ぶ（中身の並びを生成コードが決めていない）。
     ///
     /// 例: `%l = call ptr @_ar_list_new(i64 1, i64 4, ptr %_pfv)`
     pub(super) fn call_list_new(&mut self, elem: crate::ast::ListElemKind, cap: usize) -> String {
@@ -65,7 +65,7 @@ impl<'a> GenCtx<'a> {
         let pf = self.pending_flag_ptr();
         self.note_cb_use(CB_ALLOC_LIST);
         let r = self.fresh_reg();
-        // `ListElemKind` の番号は数の並びのタグ（`LIST_TAG_F64` / `LIST_TAG_I64`）と同じ
+        // `ListElemKind` の番号は数の配列のタグ（`LIST_TAG_F64` / `LIST_TAG_I64`）と同じ
         self.ec(&format!("{r} = call ptr @_ar_list_new(i64 {}, i64 {cap}, ptr {pf})", elem as u8));
         r
     }
@@ -114,9 +114,9 @@ pub(super) fn heap_helpers(fn_defs: &str) -> String {
 /// `@_ar_list_drop` / `@_ar_list_release` / `@_ar_dict_release` の定義（3-23 の ⅳ）。
 ///
 /// `@_ar_list_drop` の規則（`SharedColl::free` と同じ結果）: 管理用の 8 バイトがちょうど 1（最後の参照・借用も共有中の bit も無い）で、解放の関数があり、
-/// 並びのタグが数の並び（`list[float]` / `list[int]`）なら、容量が 0 でなければ領域を、それからブロックを放す（要素は数なので手放す物が無い）。
-/// ほか（値の並び・ポインタの並び・共有中・関数が空のビルド）は何も変えずに実行時の表の `CB_OBJ_RC_SLOW`。
-/// `@_ar_list_release` / `@_ar_dict_release` は `GenCtx::emit_rc` の手放す道と同じ（速い道の命令か、`@_ar_list_drop` / 表）。
+/// 配列のタグが数の配列（`list[float]` / `list[int]`）なら、容量が 0 でなければ領域を、それからブロックを放す（要素は数なので手放すオブジェクトが無い）。
+/// ほか（値の配列・ポインタの配列・共有中・関数が空のビルド）は何も変えずに実行時の表の `CB_OBJ_RC_SLOW`。
+/// `@_ar_list_release` / `@_ar_dict_release` は `GenCtx::emit_rc` の手放す経路と同じ（高速パスの命令か、`@_ar_list_drop` / 表）。
 fn list_drop_helpers() -> String {
     use crate::interpreter::value::list_block;
     use crate::interpreter::value::{LIST_TAG_F64, LIST_TAG_I64};
@@ -130,7 +130,7 @@ fn list_drop_helpers() -> String {
     let (tag, ptr, cap) = (list_block::TAG, list_block::PTR, list_block::CAP);
     format!(
         "
-; `list` の参照を手放す（最後の参照で数の並びなら exe の解放の関数で放す・object_memory_plan.md 3-23 の ⅳ）
+; `list` の参照を手放す（最後の参照で数の配列なら exe の解放の関数で放す・object_memory_plan.md 3-23 の ⅳ）
 define internal void @_ar_list_drop(ptr %blk) {{
 entry:
   %w = load atomic i64, ptr %blk monotonic, align 8
@@ -164,7 +164,7 @@ table:
   ret void
 }}
 
-; `list` の子の参照を 1 つ手放す（`GenCtx::emit_rc` の手放す道と同じ・3-23 の ⅳ）
+; `list` の子の参照を 1 つ手放す（`GenCtx::emit_rc` の手放す経路と同じ・3-23 の ⅳ）
 define internal void @_ar_list_release(ptr %c) {{
 entry:
   %w = load atomic i64, ptr %c monotonic, align 8
@@ -201,9 +201,9 @@ slow:
     )
 }
 
-/// `@_ar_list_new` の定義（3-23 の ⅴ）。実行時の表のエントリ 6（`ar_alloc_list`）と同じ結果: 誤りが積まれていれば null（表が返す）。ほかは
+/// `@_ar_list_new` の定義（3-23 の ⅴ）。実行時の表のエントリ 6（`ar_alloc_list`）と同じ結果: エラーが積まれていれば null（表が返す）。ほかは
 /// ブロック（`list_block::SIZE` バイト）と、容量が 0 でなければ領域（容量 × 8 バイト）を exe の確保の関数で取り、`SharedColl::from_data` と
-/// `NumVec::with_capacity` が書くもの（バイト 8〜15・`list` の型記述子・並びのタグ・領域のポインタ・長さ 0・容量）を書く。容量 0 の領域のポインタは `Vec` と同じ
+/// `NumVec::with_capacity` が書くもの（バイト 8〜15・`list` の型記述子・レイアウトのタグ・領域のポインタ・長さ 0・容量）を書く。容量 0 の領域のポインタは `Vec` と同じ
 /// 指さないポインタ（境界の 8）。ブロックと領域は exe が `Box` / `Vec` で放してよい（同じ mimalloc の入口・`alloc.rs`）。
 /// 確保の関数が空のビルド（debug・`obj_census`）と確保できなかったときは表のエントリ 6。
 fn list_new_helper() -> String {
@@ -213,7 +213,7 @@ fn list_new_helper() -> String {
         (list_block::SIZE, list_block::DESC, list_block::TAG, list_block::PTR, list_block::LEN, list_block::CAP);
     format!(
         "
-; 数の並びの空の `list` を exe の確保の関数で作る（object_memory_plan.md 3-23 の ⅴ）
+; 数の配列の空の `list` を exe の確保の関数で作る（object_memory_plan.md 3-23 の ⅴ）
 define internal ptr @_ar_list_new(i64 %tag, i64 %cap, ptr %pf) {{
 entry:
   %pv = load atomic i32, ptr %pf monotonic, align 4
@@ -265,10 +265,10 @@ table:
     )
 }
 
-/// `@_ar_str_lit_into` の定義（3-22 の ⅴ）。実行時の表のエントリ 24（`ar_str_lit_into`）と同じ結果: 誤りが積まれていれば何もしない（領域は
-/// そのまま）。ほかは中身 `len` バイトを新しいボックス（参照の数 1・書いた長さと入る長さは `len`・`SharedText` の並び）に写して領域へ置き、
+/// `@_ar_str_lit_into` の定義（3-22 の ⅴ）。実行時の表のエントリ 24（`ar_str_lit_into`）と同じ結果: エラーが積まれていれば何もしない（領域は
+/// そのまま）。ほかは中身 `len` バイトを新しいボックス（参照カウント 1・書いた長さと入る長さは `len`・`SharedText` のレイアウト）に写して領域へ置き、
 /// 前の値（空でなければ）の参照を手放す（新しい値を置いてから・`std::ptr::replace` と同じ順）。表の版は箇所ごとのボックスを使い回すが、
-/// 生成コードのボックスはスレッドをまたげない参照の数を持つので、毎回作る（`str` の同一性は値に出ない: `id()` は中身のハッシュ）。
+/// 生成コードのボックスはスレッドをまたげない参照カウントを持つので、毎回作る（`str` の同一性は値に出ない: `id()` は中身のハッシュ）。
 /// 確保の関数が空のビルド（debug・`obj_census`）と確保できなかったときは表のエントリ 24（箇所のセル `cell` を使う）。
 /// `declare_memcpy` が真なら `@llvm.memcpy` の宣言も出す。
 fn str_lit_helper(declare_memcpy: bool) -> String {
@@ -368,10 +368,10 @@ table:
 /// 定義する（呼ぶ側は `text_helpers` に、この文字列も含めて渡すこと）。
 ///
 /// `@_ar_inst_drop` の規則（`InstRef::free` と同じ結果）: 管理用の 8 バイトがちょうど 1（最後の参照・借用も共有中の bit も無い）で、解放の関数があり、
-/// 接頭部のクラスが空（型記述子だけで作ったインスタンス）なら、初期化済みのスロットの子の参照を手放して（宣言の順・`InstanceData` の `Drop` と同じ）
+/// プレフィックスのクラスが空（型記述子だけで作ったインスタンス）なら、初期化済みのスロットの子の参照を手放して（宣言の順・`InstanceData` の `Drop` と同じ）
 /// ブロックを放す。子は `str`・インスタンス・`list`（`@_ar_list_release`）・`dict`（`@_ar_dict_release`）を生成コードが、ボックスのタグは実行時の表の
 /// `CB_DROP_TAGGED` が 1 つずつ手放す（3-23 の ⅳ・どれも子だけの後始末なので、親を表へ回す必要は無い）。ほか（知らないスロットの種類・タグ・
-/// 接頭部のクラスを持つ・共有中など）は何も変えずに実行時の表の `CB_OBJ_RC_SLOW`。
+/// プレフィックスのクラスを持つ・共有中など）は何も変えずに実行時の表の `CB_OBJ_RC_SLOW`。
 fn inst_drop_helpers() -> String {
     let rc = {
         let (table_ty, _, idx) = cb_gep(CB_OBJ_RC_SLOW);
@@ -578,7 +578,7 @@ table:
   ret void
 }}
 
-; インスタンスの子の参照を 1 つ手放す（`GenCtx::emit_rc` の手放す道と同じ・3-23 の ⅲ）
+; インスタンスの子の参照を 1 つ手放す（`GenCtx::emit_rc` の手放す経路と同じ・3-23 の ⅲ）
 define internal void @_ar_inst_release(ptr %c) {{
 entry:
   %w = load atomic i64, ptr %c monotonic, align 8
@@ -595,7 +595,7 @@ slow:
   ret void
 }}
 
-; `str` のボックスの参照を 1 つ手放す（`GenCtx::emit_rc` の手放す道と同じ・3-23 の ⅲ）
+; `str` のボックスの参照を 1 つ手放す（`GenCtx::emit_rc` の手放す経路と同じ・3-23 の ⅲ）
 define internal void @_ar_text_release(ptr %b) {{
 entry:
   %w = load atomic i64, ptr %b monotonic, align 8
@@ -614,10 +614,10 @@ slow:
     )
 }
 
-/// `@_ar_inst_new` の定義。`InstanceData::new_from_desc`（`InstRef::alloc` に接頭部のクラス空で渡す形）と同じブロックを作る:
-/// [bit の並び（8 × `ext` バイト・0、スロットがあればバイト 0〜7 を可変のフラグ）][接頭部（クラス空・ブロック・大きさ・スロットの並び）][ブロック（バイト 0〜7 は参照の数 1・バイト 8〜15 は型記述子・
+/// `@_ar_inst_new` の定義。`InstanceData::new_from_desc`（`InstRef::alloc` にプレフィックスのクラス空で渡す形）と同じブロックを作る:
+/// [ビット列（8 × `ext` バイト・0、スロットがあればバイト 0〜7 を可変のフラグ）][プレフィックス（クラス空・ブロック・大きさ・スロットのレイアウト）][ブロック（バイト 0〜7 は参照カウント 1・バイト 8〜15 は型記述子・
 /// バイト 16〜23 は flags・スロットの無いクラスは残りの 8 バイトも 0・スロットの 8 バイトは書かない）]。
-/// 照合のセルが型記述子を覚えていない・誤りが積まれていれば null（表のエントリ 15 と同じ条件・型記述子のフラグは呼ぶ側がコンパイル時に確かめた）。
+/// 照合のセルが型記述子を覚えていない・エラーが積まれていれば null（表のエントリ 15 と同じ条件・型記述子のフラグは呼ぶ側がコンパイル時に確かめた）。
 /// 確保の関数が空か確保できなければ表のエントリ 15。
 fn inst_new_helper() -> String {
     let alloc = {

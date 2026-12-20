@@ -7,7 +7,7 @@
 // ここの規則:
 // - 型の根拠は型検査の注釈（`AstAnnotations`）。ただし**実行時の値がその型だと言える出どころだけ**を使う（[`GenCtx::sound_num`]）。
 //   注釈は最適化のヒントで、組み込み関数の中には宣言の型と違う値を返すものがある（`2 ** -1` は `int` と推論されて `0.5`・
-//   known_bugs.md #44）。出どころを絞らないと、今まで動いていた式が誤りになる
+//   known_bugs.md #44）。出どころを絞らないと、今まで動いていた式がエラーになる
 // - 取り出すとき（`CB_EXPECT_NUM` / `CB_SUBSCRIPT_NUM` / `CB_ITER_BEGIN_NUM`）に実行時の型を確かめ、違えば `TypeError`
 //   （黙って変換しない・7-5 の利用者の決定 2026-11-17 と同じ）。違いうるのは `mustbe list[float]`（要素を確かめない・警告が出る）
 //   のように静的な型が外れている値だけで、そのとき VM は実際の型のまま続ける
@@ -21,9 +21,9 @@ use crate::type_check::InferredType;
 pub(super) struct MatchSubject {
     num: Option<(String, Ty)>,
     handle_al: Option<String>,
-    /// 対象が、クラスの静的に決まる仮引数ならそのクラス（`is T` の腕を畳む・[`GenCtx::static_is_type`]）。
+    /// 対象が、クラスの静的に決まる仮引数ならそのクラス（`is T` のアームを畳む・[`GenCtx::static_is_type`]）。
     class: Option<String>,
-    /// 対象の文字列の中身（ポインタ・長さ）: 腕が全部文字列のリテラルか `_` のとき（3-24 の ⅹⅹⅰ・`text_cmp.rs`）
+    /// 対象の文字列の中身（ポインタ・長さ）: アームが全部文字列のリテラルか `_` のとき（3-24 の ⅹⅹⅰ・`text_cmp.rs`）
     text: Option<(String, String)>,
 }
 
@@ -64,7 +64,7 @@ pub(super) fn kind_of(t: Ty) -> i32 {
 }
 
 /// 数どうしの演算 `op` を `specialize_binop` がネイティブの命令に落とせるか（型区分は `a` と `b`）。
-/// `**` は VM と丸めが違いうる（`float ** int` は `powi`）・`in` などは数の演算ではないので今までの道。
+/// `**` は VM と丸めが違いうる（`float ** int` は `powi`）・`in` などは数の演算ではないので従来の経路。
 fn lowers_natively(op: &BinOp, a: Ty, b: Ty) -> bool {
     use BinOp::*;
     match op {
@@ -74,8 +74,8 @@ fn lowers_natively(op: &BinOp, a: Ty, b: Ty) -> bool {
     }
 }
 
-/// 文の並びが必ず `block_return`（か `return` / `raise`）で終わるか。終わらない道があると、式の値は `None` になる
-/// （静的な誤りではない）ので、結果を数の領域に持てない。
+/// 文の配列が必ず `block_return`（か `return` / `raise`）で終わるか。終わらない経路があると、式の値は `None` になる
+/// （静的なエラーではない）ので、結果を数の領域に持てない。
 fn always_yields(body: &[Stmt]) -> bool {
     match body.last() {
         Some(Stmt::BlockReturn(..) | Stmt::Return(..) | Stmt::Raise { .. }) => true,
@@ -149,7 +149,7 @@ impl<'a> GenCtx<'a> {
     /// 式（添字・呼び出し）の実行時の値が、静的な型どおりと言える出どころか。
     fn sound_source(&self, e: &Expr) -> bool {
         match e {
-            // 要素の型を持つコンテナの添字。CPython の物（`py_list` など）は読むたびに照合・変換する決まりなので対象外
+            // 要素の型を持つコンテナの添字。CPython のオブジェクト（`py_list` など）は読むたびに照合・変換する決まりなので対象外
             Expr::Subscript { object, node_id, .. } => {
                 if self.annotations.py_read(*node_id).is_some() {
                     return false;
@@ -179,7 +179,7 @@ impl<'a> GenCtx<'a> {
                     let is_fn_value = matches!(self.static_type(f), Some(InferredType::Function { .. }));
                     is_fn_value && (self.locals.contains_key(name) || self.fn_sigs.contains_key(name))
                 }
-                // Arrow のクラス・trait のメソッド、組み込みのコンテナ・文字列のメソッド（外部言語の受け手は対象外）
+                // Arrow のクラス・trait のメソッド、組み込みのコンテナ・文字列のメソッド（外部言語のレシーバは対象外）
                 Expr::Attr { object, .. } => self.builtin_receiver(object) || self.arrow_receiver(object),
                 _ => false,
             },
@@ -187,7 +187,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 受け手が組み込みのコンテナ・文字列か（メソッドはインタープリタが実行し、結果を新しいスロットに積んで返す）。
+    /// レシーバが組み込みのコンテナ・文字列か（メソッドはインタープリタが実行し、結果を新しいスロットに積んで返す）。
     pub(super) fn builtin_receiver(&self, object: &Expr) -> bool {
         matches!(
             self.value_ty(object),
@@ -195,7 +195,7 @@ impl<'a> GenCtx<'a> {
         )
     }
 
-    /// 受け手が Arrow のクラス・trait のインスタンスか。
+    /// レシーバが Arrow のクラス・trait のインスタンスか。
     fn arrow_receiver(&self, object: &Expr) -> bool {
         match self.static_type(object) {
             Some(InferredType::NamedInstance(n)) => self.annotations.is_arrow_class(n),
@@ -237,7 +237,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 反復対象が `list[int]` / `list[float]` なら要素の型区分（数の並びをまとめて読む `for`・[`Self::emit_num_for_begin`]）。
+    /// 反復対象が `list[int]` / `list[float]` なら要素の型区分（数の配列をまとめて読む `for`・[`Self::emit_num_for_begin`]）。
     pub(super) fn num_list_iter(&self, iter: &Expr) -> Option<Ty> {
         if self.typed_mode || self.blk_mode {
             return None;
@@ -305,7 +305,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 宣言（`let` / `mut` / `const`）の値: 数と言えるハンドルなら取り出し、変数を数の領域にする（束縛のコールバックと、
-    /// 周の終わりに残す値が無くなる）。注釈が数の型でなければそのまま。
+    /// 反復の終わりに残す値が無くなる）。注釈が数の型でなければそのまま。
     pub(super) fn unbox_decl(&mut self, v: String, vt: Ty, ann: &Option<String>) -> (String, Ty) {
         match self.usable_num(&v, vt) {
             Some(t) if vt == Ty::Handle && decl_allows(ann, t) => self.unbox_num(&v, vt),
@@ -314,7 +314,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `obj[index]` の要素が数と言えるなら、ボックスを作らずに 1 回のコールバックで読む（`CB_SUBSCRIPT_NUM`）。
-    /// 範囲外・キーなしなどの誤りは今までの添字（`eval_subscript`）と同じ。
+    /// 範囲外・キーなしなどのエラーは今までの添字（`eval_subscript`）と同じ。
     pub(super) fn emit_subscript_num(&mut self, e: &Expr) -> Option<(String, Ty)> {
         if self.typed_mode || self.blk_mode {
             return None;
@@ -383,7 +383,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `if` / `block` / `match` 式の結果の領域の型区分: `->int` / `->float` で、どの道も必ず `block_return` で終わるなら数。
+    /// `if` / `block` / `match` 式の結果の領域の型区分: `->int` / `->float` で、どの経路も必ず `block_return` で終わるなら数。
     pub(super) fn block_result_ty(&self, return_type: Option<&str>, bodies: &[&[Stmt]], complete: bool) -> Ty {
         let t = match return_type.map(str::trim) {
             Some("int") => Ty::Int,
@@ -417,7 +417,7 @@ impl<'a> GenCtx<'a> {
 
     /// `match` の対象を評価する。数と言えるなら生の値のまま比べる（[`Self::emit_match_arm`]）。
     pub(super) fn begin_match(&mut self, subject: &Expr, arms: &[crate::ast::MatchArm]) -> MatchSubject {
-        // 文字列のリテラルの腕だけ（3-24 の ⅹⅹⅰ・`text_cmp.rs`）: 対象の中身を 1 回読み、腕ごとに中身で比べる
+        // 文字列のリテラルのアームだけ（3-24 の ⅹⅹⅰ・`text_cmp.rs`）: 対象の中身を 1 回読み、アームごとに中身で比べる
         if let Some(text) = self.match_text_subject(subject, arms) {
             return MatchSubject { num: None, handle_al: None, class: None, text: Some(text) };
         }
@@ -450,7 +450,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `match` の腕の条件を出し、合えば `body_blk`、合わなければ `next_blk` へ飛ぶ（文と式の `match` が共有）。
+    /// `match` のアームの条件を出し、合えば `body_blk`、合わなければ `next_blk` へ飛ぶ（文と式の `match` が共有）。
     pub(super) fn emit_match_arm(&mut self, s: &MatchSubject, pattern: &MatchPattern, body_blk: &str, next_blk: &str) {
         match pattern {
             MatchPattern::Case(e) if ident_name(e) == Some("_") => self.br(body_blk),
@@ -465,7 +465,7 @@ impl<'a> GenCtx<'a> {
                 if let Some((sv, st)) = &s.num {
                     let (sv, st) = (sv.clone(), *st);
                     let (pv, pt) = self.gen_expr(pat);
-                    // 数どうしはネイティブの `==`（汎用の演算と同じ昇格）。ほかの型の腕はボックスに入れて今までの比較
+                    // 数どうしはネイティブの `==`（汎用の演算と同じ昇格）。ほかの型のアームはボックスに入れて今までの比較
                     let (cv, ct) = self.specialize_binop(&BinOp::Eq, &sv, st, &pv, pt);
                     let cond = self.to_cond(&cv, ct);
                     self.br_cond(&cond, body_blk, next_blk);
@@ -497,7 +497,7 @@ impl<'a> GenCtx<'a> {
 
     /// 演算 `expr`（`left op right`）の結果が必ず真偽値と言えるか（speed_plan.md 2-11）: 比較・`in` で、両辺が組み込みの値。`===` は常に。
     /// ⚠ 型検査は `==` を常に `bool` と推論するが、クラスの `__eq__` が `bool` でない値を返せばその値になる（numpy の配列の `==`
-    ///   は配列）。値として使う所では今までの道にし、条件の中（[`Self::gen_cond`]）でだけ真偽に畳む。
+    ///   は配列）。値として使う所では従来の経路にし、条件の中（[`Self::gen_cond`]）でだけ真偽に畳む。
     pub(super) fn bool_result_is_sound(&self, expr: &Expr, op: &BinOp, left: &Expr, right: &Expr) -> bool {
         use BinOp::*;
         if self.typed_mode || self.blk_mode || !matches!(self.static_type(expr), Some(InferredType::Bool)) {
@@ -506,7 +506,7 @@ impl<'a> GenCtx<'a> {
         match op {
             RefEq => true,
             Eq | NotEq | Lt | LtEq | Gt | GtEq => self.plain_operand(left) && self.plain_operand(right),
-            // 右辺が組み込みのコンテナ・文字列（クラスの `__contains__` の戻り値は今までの道で受ける）
+            // 右辺が組み込みのコンテナ・文字列（クラスの `__contains__` の戻り値は従来の経路で受ける）
             In | NotIn => {
                 self.builtin_receiver(right) || matches!(right, Expr::Str(_) | Expr::List(..) | Expr::Dict(..) | Expr::Tuple(_))
             }
@@ -790,7 +790,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `e`（`x.f` / `x.c.f`）を評価すると先読みした領域（`preread_fields`）の数を読むなら、その型区分（`gen_expr` の `Expr::Attr` が
-    /// 先読みより前に見る道 — CPython の物の属性・ポインタで受けた `self` の読み — は除く）。
+    /// 先読みより前に見る経路 — CPython のオブジェクトの属性・ポインタで受けた `self` の読み — は除く）。
     fn preread_num_ty(&self, e: &Expr) -> Option<Ty> {
         let Expr::Attr { object, node_id, .. } = e else { return None };
         if self.annotations.py_read(*node_id).is_some() || (self.blk_self.is_some() && ident_name(object) == Some("self")) {
@@ -836,7 +836,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `for x in <list[str]>` の入口（object_memory_plan.md 3-21 の ⅳ・`str_views.rs` の `emit_str_elem_loop`）: field 92（スロットのポインタ `slot_addr` で
-    /// 入るなら 136）の種類 [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR) で、要素の文字列のボックスのポインタの並びと個数を受け取る。
+    /// 入るなら 136）の種類 [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR) で、要素の文字列のボックスのポインタの配列と個数を受け取る。
     pub(super) fn emit_text_for_begin(&mut self, ih: &str, slot_addr: Option<&str>) -> NumForLoop {
         let kind = format!("i32 {}", crate::interpreter::value::ITER_KIND_STR);
         match slot_addr {
@@ -852,7 +852,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// [`Self::emit_num_for_begin_at`] の、本体が何も動かさない（`GenCtx::inert_num_body`）ループの版（object_memory_plan.md 3-3 の ⅱ）:
-    /// スロットのリストが書けて（借用・共有中のフラグが無い）タグが `t` の数の並びなら、その領域のポインタと長さをそのまま使い（写さない・イテレータを
+    /// スロットのリストが書けて（借用・共有中のフラグが無い）タグが `t` の数の配列なら、その領域のポインタと長さをそのまま使い（写さない・イテレータを
     /// 作らず [`super::VIEW_ITER`] を置く）、ほかは `CB_ITER_BEGIN_NUM_AT`。本体がリストに触れないので、入ったときの要素を回る意味は同じ。
     pub(super) fn emit_num_for_view_at(&mut self, a: &str, ih: &str, t: Ty) -> NumForLoop {
         let args = [format!("ptr {a}"), format!("i64 {ih}"), format!("i32 {}", kind_of(t))];
@@ -937,12 +937,12 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `for` の見出し（[`Self::emit_num_for_begin`]）: 次の要素を数の領域 `tgt_al` へ書き、本体の最初のブロックで終わる。
-    /// `fuse` は周ごとの巻き戻しの保存点（`emit_for_next` と同じ・7-15 / 7-20）。
+    /// `fuse` は反復ごとの巻き戻しの保存点（`emit_for_next` と同じ・7-15 / 7-20）。
     pub(super) fn emit_num_for_next(&mut self, fl: &NumForLoop, fuse: &str, tgt_al: &str, t: Ty, exit: &str) {
         self.emit_run_next(fl, fuse, &[(tgt_al, t)], exit);
     }
 
-    /// [`Self::emit_num_for_next`] の、1 周に `targets.len()` 個ずつ取る版。
+    /// [`Self::emit_num_for_next`] の、1 回に `targets.len()` 個ずつ取る版。
     pub(super) fn emit_run_next(&mut self, fl: &NumForLoop, fuse: &str, targets: &[(&str, Ty)], exit: &str) {
         let (b_check, b_get) = (self.fresh_blk(), self.fresh_blk());
         self.emit_fused_rewind(fuse);

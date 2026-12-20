@@ -1,9 +1,9 @@
 # native_math_module.ar — 数学の組み込み関数（abs / sqrt / cbrt / exp / log …）をネイティブで行う
 #
 # 引数が int / float と分かる呼び出しは LLVM の命令（intrinsic・libm）へ直接落ちる（`gen_math_builtin`）。
-# - 全引数が `let int/float` の関数は **typed 変種**も作られる（コールバックを使わない）。定義域の誤りは ErrSlot へ。
-# - リストの要素などハンドルを使う関数は、ハンドル ABI の道で同じ誤りを出す（インタープリタに例外を作らせる）。
-# - 型が分からない引数・底つきの 2 引数形は今までの道（`CB_CALL_BUILTIN`）。
+# - 全引数が `let int/float` の関数は **typed 変種**も作られる（コールバックを使わない）。定義域のエラーは ErrSlot へ。
+# - リストの要素などハンドルを使う関数は、ハンドル ABI の経路で同じエラーを出す（インタープリタに例外を作らせる）。
+# - 型が分からない引数・底つきの 2 引数形は従来の経路（`CB_CALL_BUILTIN`）。
 #
 # Compile with:
 #   cargo run --release -- --compile gate/ffi/test_modules/native_math_module.ar
@@ -41,7 +41,7 @@ fn ex(let x: float) -> float:
 fn ex10(let x: float) -> float:
     return exp10(x)
 
-# --- ハンドルの道（リストの要素を回す） ---
+# --- ハンドルの経路（リストの要素を回す） ---
 fn root_sum(let xs: list[float]) -> float:
     mut s = 0.0
     for x in xs:
@@ -54,7 +54,7 @@ fn log_sum(let xs: list[float]) -> float:
         s += log(x)
     return s
 
-# --- 型が分からない引数・底つき（今までの道） ---
+# --- 型が分からない引数・底つき（従来の経路） ---
 fn untyped(let v: Any) -> float:
     return sqrt(v)
 

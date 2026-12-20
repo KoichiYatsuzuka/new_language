@@ -2,7 +2,7 @@
 //
 // ⚠ **脱出制御はオペランドスタックとハンドラスタックの両方を戻す**（#34）。以前は `try` の本体もハンドラのスタックに積んでいて、
 // 跳ぶと `PopTry` を通らず**ハンドラが残り、ループを抜けた後の無関係な例外を横取りした**。今は本体を例外の表の範囲で表し
-// （speed_plan.md 3-12）、スタックに積むのは例外の処理の中のフラグだけ（跳ぶ道は `EndHandling` を出す）。
+// （speed_plan.md 3-12）、スタックに積むのは例外の処理の中のフラグだけ（跳ぶ経路は `EndHandling` を出す）。
 
 
 use crate::ast::{
@@ -90,8 +90,8 @@ impl Compiler {
         self.loops[upto.min(self.loops.len())..].iter().try_fold(base, |d, l| Some(d + l.entry_base?))
     }
 
-    /// 例外の処理の中（`except` の照合と本体・`finally` の例外の道）を 1 つ開く。実行時のハンドラのスタックにフラグが 1 つ積まれている
-    /// 間なので、抜ける道は `EndHandling` を出す（#34・known_bugs.md #63）。
+    /// 例外の処理の中（`except` の照合と本体・`finally` の例外の経路）を 1 つ開く。実行時のハンドラのスタックにフラグが 1 つ積まれている
+    /// 間なので、抜ける経路は `EndHandling` を出す（#34・known_bugs.md #63）。
     fn push_handling(&mut self) {
         self.try_stack.push(TryEntry { kind: TryKind::Handling, loops: self.loops.len(), blocks: self.block_ctxs.len(), body: None });
     }
@@ -324,7 +324,7 @@ impl Compiler {
             if h.name_mut {
                 self.emit(Op::StoreLocal(slot)); // exc を束縛（消費）
             } else {
-                // `as mut` と書かなければ、Python で定義した例外（CPython の物）は受けられない（D-11・2-10）
+                // `as mut` と書かなければ、Python で定義した例外（CPython のオブジェクト）は受けられない（D-11・2-10）
                 let n = self.add_name(&format!("except:{alias}"));
                 self.emit(Op::StoreLocalImplicit(slot, n));
             }

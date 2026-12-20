@@ -26,7 +26,7 @@ fn freeze_local(let k: int) -> int:
     freeze m
     return m.n
 
-# ループの中で毎周宣言するローカルを凍らせる（フックは周ごとに 1 回）
+# ループの中で毎回宣言するローカルを凍らせる（フックは反復ごとに 1 回）
 fn freeze_in_loop(let k: int) -> int:
     mut s = 0
     for i in range(k):

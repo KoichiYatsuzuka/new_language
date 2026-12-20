@@ -41,13 +41,13 @@ fn fib(let n: int) -> int:
         return n
     return fib(n - 1) + fib(n - 2)
 
-# 値を積まない・引数のハンドルをそのまま返す（`mut` の仮引数は呼ぶ側と同じ物）
+# 値を積まない・引数のハンドルをそのまま返す（`mut` の仮引数は呼ぶ側と同じオブジェクト）
 fn pick(mut a: V, mut b: V, let first: bool) -> V:
     if first:
         return a
     return b
 
-# `let` で受ける: `mut` の値を渡すときは、複製しうる道（読むだけと分かっていない初回など）でだけ保存点を取り、
+# `let` で受ける: `mut` の値を渡すときは、複製しうる経路（読むだけと分かっていない初回など）でだけ保存点を取り、
 # 取ったときだけ呼んだ後で巻き戻す（値を積まない関数なので、読むだけと分かれば前後で何もしない）
 fn keep(let a: V) -> V:
     return a
@@ -81,7 +81,7 @@ fn run(let k: int) -> str:
     let picked = pick(a, b, False).x
     mut c = keep(a)
     c.n = -1
-    # 同じ箇所を何度も呼ぶ（初回は複製しうる道・2 回目からは読むだけと分かった道）
+    # 同じ箇所を何度も呼ぶ（初回は複製しうる経路・2 回目からは読むだけと分かった経路）
     mut kept = 0
     mut xs = 0.0
     mut j = 0

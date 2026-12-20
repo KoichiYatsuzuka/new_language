@@ -1,6 +1,6 @@
 # native_uint_cast.ar — コンパイル済みのモジュールの中で `uint` を `int` として使う（open_bugs.md の #1）
 #
-# モジュールは .arc（コンパイル済み）を読む。VM の道は gate/lang/numbers/uint_int_cast.ar が確かめる。
+# モジュールは .arc（コンパイル済み）を読む。VM の経路は gate/lang/numbers/uint_int_cast.ar が確かめる。
 #   1. cargo run --release -- --compile gate/ffi/test_modules/native_uint_cast_module.ar
 #   2. cargo run --release -- gate/ffi/native_uint_cast.ar
 # `uint` を `int` にする式を含む関数（`plus` / `bumped`）は VM で動く。ほかの関数（`square`）はコンパイルされる。

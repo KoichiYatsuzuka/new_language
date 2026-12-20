@@ -1,5 +1,5 @@
 # py_int_arrow_objects.py — py_int_arrow_objects.ar から CPython で使うモジュール（pandas_import_plan.md の 2-6）。
-# Arrow のインスタンス・クラス・ジェネレータを、Python の物と同じように扱う。
+# Arrow のインスタンス・クラス・ジェネレータを、Python のオブジェクトと同じように扱う。
 
 
 def describe(p):

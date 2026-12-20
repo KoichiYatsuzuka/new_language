@@ -1,6 +1,6 @@
 # py_subscript.ar — Python の添字・キーへの代入（`d[k] = v` / `xs[i] += v` / 入れ子の `box["k"][0] = v`）を使う関数を Arrow から呼ぶ
 #
-# 代入は CPython が実行する。Arrow から CPython の物の添字へ書くのは `py_int_values.ar`。
+# 代入は CPython が実行する。Arrow から CPython のオブジェクトの添字へ書くのは `py_int_values.ar`。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_subscript.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output

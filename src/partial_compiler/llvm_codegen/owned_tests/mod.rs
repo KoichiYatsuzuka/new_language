@@ -1,12 +1,12 @@
-// llvm_codegen/owned_tests/mod.rs — 持っているポインタの後始末の道の単体テスト（object_memory_plan.md 3-9・`owned.rs`）。
+// llvm_codegen/owned_tests/mod.rs — 持っているポインタの後始末の経路の単体テスト（object_memory_plan.md 3-9・`owned.rs`）。
 //
 // 試験用のフラグつきで生成した IR の制御の流れを、関数ごとにたどって確かめる（[`slots_live_at_ret`]）: 領域（`%_owN`）へポインタを
-// 入れた後、`ret` に着くまでのどの道でも、領域が空（`store ptr null`）に戻っていること。道ごとの手放し忘れはここで落ちる。
+// 入れた後、`ret` に着くまでのどの経路でも、領域が空（`store ptr null`）に戻っていること。経路ごとの手放し忘れはここで落ちる。
 // 実行して数が合うか（2 回の手放し・数え違い）は `scripts/obj_census.ps1 -OwnedTest` が見る。
 //
 // ファイル（2026-12-09 に 1 つのファイルから分けた）:
 // - このファイル: IR をたどる道具（`ir_of` / `functions` / `blocks` / `successors` / `slots_live_at_ret` / `slot_count`）と、
-//   後始末の道そのもののテスト（抜ける道・例外・子・ポインタで持つローカル）
+//   後始末の経路そのもののテスト（抜ける経路・例外・子・ポインタで持つローカル）
 // - `instances.rs`: ポインタで持つインスタンスの受け渡し（仮引数・戻り値・`list` へ移す・子のスロット・メソッド）
 // - `lists_strs.rs`: ポインタで持つ `list` と `str`（ローカル・仮引数・スロット・借用・生成の引数）
 
@@ -46,7 +46,7 @@ fn functions(ir: &str) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// 本体の区画: 名前 → 命令の並び（最初の区画は `entry`）。
+/// 本体の区画: 名前 → 命令の配列（最初の区画は `entry`）。
 fn blocks(body: &[String]) -> (Vec<String>, HashMap<String, Vec<String>>) {
     let mut order = Vec::new();
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
@@ -72,8 +72,8 @@ fn successors(term: &str) -> Vec<String> {
     term.split("label %").skip(1).map(|s| s.split([',', ' ']).next().unwrap_or("").to_string()).collect()
 }
 
-/// 関数の本体で、領域にポインタを入れたまま `ret` に着く道があれば、その `ret` の区画と領域（無ければ空）。
-/// 道は区画と「ポインタを入れている領域の集まり」の組でたどる（条件は見ない＝どちらへも進める）。
+/// 関数の本体で、領域にポインタを入れたまま `ret` に着く経路があれば、その `ret` の区画と領域（無ければ空）。
+/// 経路は区画と「ポインタを入れている領域の集まり」の組でたどる（条件は見ない＝どちらへも進める）。
 fn slots_live_at_ret(body: &[String]) -> Vec<(String, Vec<String>)> {
     let (order, map) = blocks(body);
     let Some(first) = order.first() else { return Vec::new() };
@@ -122,7 +122,7 @@ fn slot_count(body: &[String]) -> usize {
     body.iter().filter(|l| l.starts_with("%_ow") && l.contains("= alloca ptr")).count()
 }
 
-/// いろいろな道で抜ける関数（gate/ffi/test_modules/owned_exit_paths_module.ar と同じ形）。
+/// いろいろな経路で抜ける関数（gate/ffi/test_modules/owned_exit_paths_module.ar と同じ形）。
 const EXITS: &str = "\
 class Cell:
     mut v: int
@@ -250,7 +250,7 @@ fn match_exit(let n: int) -> str:
 #[test]
 fn no_owned_slots_without_the_test_flag() {
     // フラグなしの領域は、アリーナに積まずに作る生成（`CB_ALLOC_INSTANCE`）か、戻り値を持っているポインタで返す関数の呼び出し（`@f_own`）を
-    // 持つ関数（3-10）にだけ現れる。試験用のフラグは、そのほかの関数にも領域と参照の数のコールバックを足す
+    // 持つ関数（3-10）にだけ現れる。試験用のフラグは、そのほかの関数にも領域と参照カウントのコールバックを足す
     let plain = ir_of(EXITS, false);
     let alloc = format!("i32 0, i32 {}", super::CB_ALLOC_INSTANCE);
     let mut plain_slots = 0;
@@ -269,7 +269,7 @@ fn no_owned_slots_without_the_test_flag() {
         assert!(flagged.contains(&format!("i32 0, i32 {f}
 ")), "callback {f} with the flag");
     }
-    // 参照を借りて数を足す試験用の道（`CB_HANDLE_OBJ`）はフラグなしでは出ない（出るのは `dict` のブロックのポインタを取る所・3-3 の ⅳ と、
+    // 参照を借りて数を足す試験用の経路（`CB_HANDLE_OBJ`）はフラグなしでは出ない（出るのは `dict` のブロックのポインタを取る所・3-3 の ⅳ と、
     // `raise <値>` が例外のインスタンスのポインタを実行時の表へ渡す所〔送出の箇所の定数 1 つごと〕・3-20 の ⅷ だけ）
     let dict_addrs = plain.lines().filter(|l| l.trim_start().starts_with("%_dp") && l.contains("= alloca ptr")).count();
     let raise_sites = plain.matches("constant { ptr, i64, i64, i64, ptr, i64 } {").count();
@@ -277,8 +277,8 @@ fn no_owned_slots_without_the_test_flag() {
 ", super::CB_HANDLE_OBJ)).count(), dict_addrs + raise_sites, "borrowing a handle without the flag");
 }
 
-/// フラグつきの IR で、どの関数のどの道でも、ポインタを入れた領域は `ret` までに空に戻る（文の並びの終わり・`return`・`break` /
-/// `continue`・`block_return`・`finally`・`except` への飛び・誤りで戻る道）。
+/// フラグつきの IR で、どの関数のどの経路でも、ポインタを入れた領域は `ret` までに空に戻る（文の配列の終わり・`return`・`break` /
+/// `continue`・`block_return`・`finally`・`except` への飛び・エラーで戻る経路）。
 #[test]
 fn every_path_to_ret_releases_owned_slots() {
     let ir = ir_of(EXITS, true);
@@ -297,7 +297,7 @@ fn every_path_to_ret_releases_owned_slots() {
     }
 }
 
-/// たどり方そのものの確かめ: 手放さずに戻る道を入れた本体は見つける。
+/// たどり方そのものの確かめ: 手放さずに戻る経路を入れた本体は見つける。
 #[test]
 fn the_path_check_finds_a_missing_release() {
     let body: Vec<String> = [
@@ -317,22 +317,22 @@ fn the_path_check_finds_a_missing_release() {
     assert_eq!(slots_live_at_ret(&body), vec![("_bb2".to_string(), vec!["%_ow1".to_string()])]);
 }
 
-/// 参照の数の増減は 1 か所（`emit_rc`）が出す形: 速い道は管理用の 8 バイトを読んで 1 足す / 引く、遅い道はコールバック 140。手放す道の速い道は
+/// 参照カウントの増減は 1 か所（`emit_rc`）が出す形: 高速パスは管理用の 8 バイトを読んで 1 足す / 引く、低速パスはコールバック 140。手放す経路の高速パスは
 /// 数が 2 以上のときだけ（最後の参照はコールバックで放す）。
 #[test]
 fn reference_counts_change_in_one_shape() {
     let ir = ir_of(EXITS, true);
     let slow = format!("i32 0, i32 {}\n", super::CB_OBJ_RC_SLOW);
     assert!(ir.contains(&slow));
-    // 足す道（数 1 以上）と手放す道（数 2 以上）の比べ方
+    // 足す経路（数 1 以上）と手放す経路（数 2 以上）の比べ方
     assert!(ir.lines().any(|l| l.trim().ends_with(", 1") && l.contains("= sub i64")), "the retain check subtracts 1");
     assert!(ir.lines().any(|l| l.trim().ends_with(", 2") && l.contains("= sub i64")), "the release check subtracts 2");
     assert!(ir.contains("monotonic, align 8"), "the count word is read and written as a relaxed atomic");
 }
 
 /// スロットへ移す子の生成（object_memory_plan.md 3-10 の ⅰ）: フラグなしで、子はアリーナに積まずに作り（`CB_ALLOC_INSTANCE`）、持っているポインタを
-/// 一時領域に持つ。子を作った後・スロットへ移す前の誤りで抜ける道（0 除算・呼んだ関数の例外）を含め、どの道でも `ret` までに領域が
-/// 空に戻る。アリーナへ移すのは今までの道だけ（`CB_OBJ_GIVE_HANDLE`）。値として使う生成（`len([P(..)])`）は今までどおり。
+/// 一時領域に持つ。子を作った後・スロットへ移す前のエラーで抜ける経路（0 除算・呼んだ関数の例外）を含め、どの経路でも `ret` までに領域が
+/// 空に戻る。アリーナへ移すのは従来の経路だけ（`CB_OBJ_GIVE_HANDLE`）。値として使う生成（`len([P(..)])`）は今までどおり。
 #[test]
 fn owned_children_are_released_on_every_path() {
     const SRC: &str = "\
@@ -385,8 +385,8 @@ fn plain(let n: int) -> int:
 }
 
 /// ポインタで持つローカル（object_memory_plan.md 3-10 の ⅱ）: フラグなしで、`let p = P(..)` / `mut p = P(..)` のうち数のフィールドの読み書き
-/// だけに使う変数は、アリーナに積まずに作って名前の領域に持ち、どの道（文の並びの終わり・`return`・`break` / `continue`・
-/// 例外で抜ける道）でも `ret` までに領域が空に戻る。作りたての値での束縛し直しもポインタで作る（3-17）。ほかの形で使う変数（値として
+/// だけに使う変数は、アリーナに積まずに作って名前の領域に持ち、どの経路（文の配列の終わり・`return`・`break` / `continue`・
+/// 例外で抜ける経路）でも `ret` までに領域が空に戻る。作りたての値での束縛し直しもポインタで作る（3-17）。ほかの形で使う変数（値として
 /// 渡す・入れ子の関数が捕まえる・`let` で `__freeze__` を持つクラス）は今までどおりハンドルで持つ。
 #[test]
 fn addr_locals_are_released_on_every_path() {

@@ -6,10 +6,10 @@
 # 期待されるエラー（静的・呼んだ行）:
 #   StaticTypeError: cannot call 'append' on 'ys' — it is immutable
 #
-# ⚠ 束縛すること（let p = ys.append）は誤りにしない。呼べば ys.append(3) を直接書いたのと同じ誤り。
+# ⚠ 束縛すること（let p = ys.append）はエラーにしない。呼べば ys.append(3) を直接書いたのと同じエラー。
 # ⚠ list には実行時の不変のフラグが無いので、ここは型検査だけが守る（インスタンスの mut self のメソッドは
 #   実行時にも止まる・bound_method_error.ar）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/bound_method_more_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/bound_method_more_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let ys: list[int] = [1, 2]

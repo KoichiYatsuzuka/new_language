@@ -1,7 +1,7 @@
-# import[py] の物とモジュールの属性への代入を、型スタブの型で静的に検査する（pandas_import_plan.md の 2-9）
+# import[py] のオブジェクトとモジュールの属性への代入を、型スタブの型で静的に検査する（pandas_import_plan.md の 2-9）
 #
 # 正しい形は py_int_attr_assign.ar。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_attr_assign_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_attr_assign_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] py_int_attr_assign as aa

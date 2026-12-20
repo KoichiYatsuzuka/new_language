@@ -81,7 +81,7 @@ cpp の設定（`cpp.*` と最上位の `"os"`）だけは、**ヘッダのデ�
 > ディレクトリ → エントリのディレクトリ」の順で、サブディレクトリのファイルをエントリにすると
 > 上の階層を指す手段がありませんでした。
 
-**型の出所が見つからない import はエラー**です（言語によらず・構文解析の誤り）。
+**型の出所が見つからない import はエラー**です（言語によらず・構文解析のエラー）。
 黙って（または警告だけ出して）型なしで続けることはしません。
 
 | 言語 | 型の出所 | 見つからないとき |
@@ -118,11 +118,11 @@ import ...lib.helper as h      # proj/lib/helper.ar（2 つ上）
 - `from . import x` の `x` は、このディレクトリのモジュール `x`（`x.ar` など）です。モジュールが無ければ、
   このディレクトリのパッケージ（`__init__.ar`）の中の名前 `x` を取り込みます。
 - ドットの後にモジュール名の無い書き方は `from` の形だけです（`import .` は誤り）。
-- `import[rs]` はクレート名を取るので、相対の書き方は誤りです。
+- `import[rs]` はクレート名を取るので、相対の書き方はエラーです。
 - **CPython との差（Arrow の拡張）**:
   - `import .x` / `import ..x.y` も書けます（束縛は `import x.y` と同じく先頭の `x`）。
   - 相対 import は**エントリのファイルからも**使え、**エントリのディレクトリより上へも**遡れます
-    （CPython ではどちらも誤り）。サブディレクトリのファイルをエントリにして上の階層を読むためです。
+    （CPython ではどちらもエラー）。サブディレクトリのファイルをエントリにして上の階層を読むためです。
 
 ```ar
 # proj/app/entry.ar をエントリにして実行する
@@ -180,7 +180,7 @@ from geometry import point    # point が __init__.ar の名前でなければ�
 - パッケージの `__init__.ar` の中から、そのパッケージのサブモジュールを読めます
   （`from . import core` / `from pkg.core import X`）。
   - ⚠ ただし `__init__.ar` の中の `import pkg.core`（`pkg` 自身を束縛する形）は、実行時に
-    「パッケージが読み込まれていない」という誤りになります（CPython は初期化途中のパッケージを
+    「パッケージが読み込まれていない」というエラーになります（CPython は初期化途中のパッケージを
     束縛しますが、そこまでは再現していません）。
 
 ---
@@ -210,7 +210,7 @@ print(pkg.core.LABEL)                # サブモジュール（wrapper が読み
 
 これらのどれでもない名前は**静的エラー**です（実行まで進めば `AttributeError` / `ImportError` / `NameError`）。
 
-| 書き方 | 誤り |
+| 書き方 | エラー |
 |---|---|
 | `m.nothing` | `module 'm' has no member 'nothing'`（`ModuleHasNoMember`） |
 | `from m import nothing` | `cannot import 'nothing' from 'm'`（`CannotImportName`） |
@@ -219,16 +219,16 @@ print(pkg.core.LABEL)                # サブモジュール（wrapper が読み
 - モジュールで宣言した型は `モジュール名.型名` の型です（`tags.ar` の `Tag` は `tags.Tag`）。
   注釈には束縛した名前を通して書きます（`import tags as t` → `let x: t.Tag`、`import a.b` → `let x: a.b.Tag`）。
   `from tags import Tag` した `Tag` も同じ型です。再エクスポートで取り込んだ型は、元の宣言の型に解決されます。
-- 実行時の型の照合（`x is Tag` / `isinstance(x, Tag)` / `match` の `is Tag:` の腕 / `x mustbe Tag` / `except Tag:`）も、
+- 実行時の型の照合（`x is Tag` / `isinstance(x, Tag)` / `match` の `is Tag:` のアーム / `x mustbe Tag` / `except Tag:`）も、
   名前をそのファイルの大域で引いたクラスと**同じクラスか**で決まります。本体の `Tag` は `tags.Tag` を通しません
   （known_bugs.md #30。以前は名前の文字列で比べていたので通っていました）。クラスの名前の表示は修飾しません
-  （`type(x)` は `Tag` のまま。`mustbe` の誤りには ``(another class of the same name, defined in module `tags`)`` と添えます）。
+  （`type(x)` は `Tag` のまま。`mustbe` のエラーには ``(another class of the same name, defined in module `tags`)`` と添えます）。
   組み込みのクラス（`ValueError` など）は、どのモジュールでも同じクラスです。
   テンプレートは名前だけで書くとどの具体化にも当たり、別名を通しても同じです（`x is t.Box` は `t.Box[int]` にも
   `t.Box[str]` にも真・known_bugs.md #39）。別のモジュールの同じ名前のテンプレートの具体化には当たりません。
 - 型の表はプログラム全体で 1 つですが、**このファイルが束縛していないモジュールの型名は書けません**
   （CPython でも束縛していない名前は `NameError`）。別名で束縛していれば、使うべき綴りを案内します。
-- ⚠ 外部言語のスタブ（cpp / cs / js / rs）では、無いメンバーを誤りにしません。
+- ⚠ 外部言語のスタブ（cpp / cs / js / rs）では、無いメンバーをエラーにしません。
 
 ### グローバル変数の型と属性
 
@@ -266,20 +266,20 @@ import した後も、モジュールのグローバル変数の**型と属性**
 
 ---
 
-## import 先の静的な誤り
+## import 先の静的なエラー
 
-import した Arrow のモジュール（`.ar` / `.arc`）の本体の静的な誤りは、**import した側の誤りとしても出ます**
+import した Arrow のモジュール（`.ar` / `.arc`）の本体の静的なエラーは、**import した側のエラーとしても出ます**
 （known_bugs.md の #21・2026-11-23）。
 
 - 位置はモジュールのファイルのままです。import の所で止まらず、入口から import をたどって（入れ子の import も）
-  **全部**を挙げ、入口の残りの誤りも続けて挙げます。誤りがあれば実行しません。
-- 同じモジュールを何か所から import しても、その誤りは 1 回だけ出ます（検査は 1 回）。
+  **全部**を挙げ、入口の残りのエラーも続けて挙げます。エラーがあれば実行しません。
+- 同じモジュールを何か所から import しても、そのエラーは 1 回だけ出ます（検査は 1 回）。
 - モジュールの本体は**組み込みの名前だけが見える大域**で検査します。import した側の名前（入口の `let X`）は
   モジュールから見えません（実行時もモジュールの大域は別）。
-- VS Code 拡張では、モジュールの誤りはそのモジュールへたどり着く**このファイルの import 文**に出ます
+- VS Code 拡張では、モジュールのエラーはそのモジュールへたどり着く**このファイルの import 文**に出ます
   （文面は `in imported module <file>:<行>:<列>: ..`）。
 - ⚠ 外部言語（`[py]` / `[cpp-*]` / `[cs-*]` / `[js-proc]` / `[rs]`）の本体は、そのソースから作ったスタブで、
-  Arrow のコードではないので、その誤りは出しません（テンプレートの具体化の誤りを除く）。
+  Arrow のコードではないので、そのエラーは出しません（テンプレートの具体化のエラーを除く）。
 
 例題は `examples/basics/module_errors_error.ar`。
 
@@ -288,7 +288,7 @@ import した Arrow のモジュール（`.ar` / `.arc`）の本体の静的な�
 ## 1 回だけ読み込む・循環 import
 
 - 同じモジュールは、何度 import しても 1 回だけ読み込み、本体を 1 回だけ実行して名前空間を共有します。
-- 読み込み中のモジュールをもう一度読み込もうとしたら（循環 import）誤りです。
+- 読み込み中のモジュールをもう一度読み込もうとしたら（循環 import）エラーです。
 
 ---
 
@@ -320,7 +320,7 @@ let mean = np.mean(arr)
 
 ⚠ 2026-11-06（pandas_import_plan.md の 3-2）に読み方を 1 つにしました。以前の `import[py]` は Python のソースを Arrow の
 文へ変換して Arrow が実行し（C 拡張・標準ライブラリ・動的な仕掛けを扱えなかった）、CPython で実行する読み方は
-`import[py]` でした。今は `import[py]` が CPython で実行する読み方で、**`import[py]` は構文解析の誤り**です
+`import[py]` でした。今は `import[py]` が CPython で実行する読み方で、**`import[py]` は構文解析のエラー**です
 （`import[py]` に書き換える・`examples/interop/import_py_int_removed_error.ar`）。
 
 **特徴**:
@@ -331,12 +331,12 @@ let mean = np.mean(arr)
     （`implementation_plans/ffi_value_exchange_plan.md` 7-8。以前は `dict[K, V]` → `dict`・`frozenset[T]` → `Any` と要素型を落としていました）
   - `typing` / `collections.abc` の `Iterable[T]` / `Sequence[T]` / `Mapping[K, V]` / `Iterator[T]` / `Sized` / `SupportsIndex` …は
     Arrow の**組み込みの protocol**（pandas_import_plan.md の 6-8・`examples/interop/py_typing_protocols.ar`・`_error`）。構造で照合
-    するので、タプル・`py_list` / `py_dict`・それを満たす Python の物を渡せ、要素の型も静的に検査される。型引数を書かない
+    するので、タプル・`py_list` / `py_dict`・それを満たす Python のオブジェクトを渡せ、要素の型も静的に検査される。型引数を書かない
     `Sequence` は `Sequence[Any]`。抽象クラスを基底に書いた Python のクラス（`class Bag(Sequence)`）は名目でも満たす
     （⚠ 型引数は照合しない）。⚠ 以前は `typing.py` の `class SupportsIndex(Protocol)` をただのクラスとして写したので、
-    `def at(i: SupportsIndex)` に `1` を渡すと偽の静的な誤りで、`Sequence[int]` などは `Any`（何も検査しない）だった
+    `def at(i: SupportsIndex)` に `1` を渡すと偽の静的なエラーで、`Sequence[int]` などは `Any`（何も検査しない）だった
   - `class X(Protocol)` / `class X(Protocol[T])` は Arrow の **protocol**（6-9・`examples/interop/py_protocol_classes.ar`・`_error`）。
-    構造で照合するので、継承しない物も同じメンバーを持てば渡せる。型変数（`TypeVar`）は protocol の型引数（`SupportsRead[str]`）。
+    構造で照合するので、継承しないオブジェクトも同じメンバーを持てば渡せる。型変数（`TypeVar`）は protocol の型引数（`SupportsRead[str]`）。
     自分を参照する protocol（numpy の `_NestedSequence`）も書ける。名前が `_` で始まるクラス・protocol も型になる（以前は `Any`）。
     ⚠ そのファイル（とたどって足した宣言）に無い名前は型引数ごと `Any`。Python の総称のクラス（`Box[int]`）は型引数を落として
     `Box`（6-11 で扱う）。メンバーの顔ぶれが分からないクラス（よそのファイルを継承する・デコレータの付いたもの）は、protocol の
@@ -351,12 +351,12 @@ let mean = np.mean(arr)
     クラスの型（Python の総称のクラスは Arrow のテンプレートではない）。⇒ `np.arange(3)` / `np.zeros(..)` / `a.reshape(..)` は
     `np.ndarray`（以前は `Any`）。境界で Arrow の数になるクラスは境界と同じ型で読む: 長さ（`__len__`）を持たず `__index__` を持つ
     クラス（numpy の `int64` = `signedinteger`）は `int`、`__float__` / `__complex__` / `__int__` だけを持つクラス（`floating`）は `Any`
-    （`float64` は Arrow の `float`、`float32` は Python の物のまま届く）、長さを持つクラス（`ndarray`）はクラスの型。
-    ⚠ 境界（`py_to_tl`）も同じ規則にした: 長さを持つ物は `__index__` が成功しても int にしない（以前は 0 次元の配列が int になった）。
+    （`float64` は Arrow の `float`、`float32` は Python のオブジェクトのまま届く）、長さを持つクラス（`ndarray`）はクラスの型。
+    ⚠ 境界（`py_to_tl`）も同じ規則にした: 長さを持つオブジェクトは `__index__` が成功しても int にしない（以前は 0 次元の配列が int になった）。
   - **よそのモジュールのクラスは同じ型**（6-12・`examples/interop/py_home_classes.ar`・`_error`）: 注釈に書いたよそのモジュールの
     クラスは自分の型スタブに写すが、宣言したモジュール（家）のフラグを付け、同じ家のクラスは 1 つの型にする（pandas の
     `df.to_numpy()` は numpy を import していれば `np.ndarray`）。⚠ 以前は写した先のモジュールの別の型になり（`pandas.ndarray`・
-    `b.Point`）、混ぜると偽の静的な誤りだった（小文字のクラスはよそから写さず `Any` だった）。誤りの文の型の名前は写した先の
+    `b.Point`）、混ぜると偽の静的なエラーだった（小文字のクラスはよそから写さず `Any` だった）。エラーの文の型の名前は写した先の
     名前のことがある
 - **型を付けるのは注釈・スタブファイル（`.pyi`）があるものと、クラスのコンストラクタの戻り値だけ**。それ以外は `Any`
   （使うには明示のダウンキャストが要る）。注釈の無い関数の戻り値も `Any`（7-27。以前は `return` のリテラルから推し量っていた）
@@ -382,14 +382,14 @@ let mean = np.mean(arr)
     Python と同じくインスタンスからも呼べる。**入れ子のクラス**は `Tree.Node` の名前の型で、`m.Tree.Node(..)` /
     `t.Leaf(..)` と引ける（`examples/interop/py_nested_class.ar`）。本体に宣言でない文（`if debug: level = 10`）のある
     クラスはメンバーの顔ぶれが分からないので開いておく
-  - Arrow の `isinstance(x, m.C)` / `issubclass(m.D, m.C)` / `type(x)` は CPython のクラス・物を受ける（CPython の `isinstance` /
+  - Arrow の `isinstance(x, m.C)` / `issubclass(m.D, m.C)` / `type(x)` は CPython のクラス・オブジェクトを受ける（CPython の `isinstance` /
     `issubclass` / `type`）（`examples/interop/py_isinstance.ar`・`py_introspect.ar`）
 - **import をたどって型を付ける**（`implementation_plans/pandas_import_plan.md` の 1-3）: モジュールが import した名前
   （`from pandas.core.api import DataFrame` のような**再エクスポート**）は定義元の宣言の型、注釈に書いたよそのモジュールの
   クラス（`if TYPE_CHECKING:` の中で import した名前も）はそのクラスの型、ほかのファイルの基底のメンバーは派生のメンバー
   として型が付く。`-> Self` はメソッドを持つクラス（基底から受け継いだものは派生）。`@overload` は、`m.f(..)` と Python のクラスの
   メソッドの呼び出しで CPython の型の検査器と同じく最初に当てはまる形を選ぶ（位置引数の数・キーワードの名前・省略できない引数・
-  `Literal[X]` の値・`None`・**引数の型**（6-10。型で当てはまる形が無ければ、数などで当てはまる最初の形で検査して誤りを出す）。`pd.read_csv(path)` は `DataFrame`、`chunksize=..` を渡すと `TextFileReader`・
+  `Literal[X]` の値・`None`・**引数の型**（6-10。型で当てはまる形が無ければ、数などで当てはまる最初の形で検査してエラーを出す）。`pd.read_csv(path)` は `DataFrame`、`chunksize=..` を渡すと `TextFileReader`・
   `examples/interop/py_overload_methods.ar`・`_error`）。たどれない名前（型の出所の無い
   C 拡張・`from x import *`）は `Any`。`x is m.C` は、`m.C` が CPython のクラスなら CPython の `isinstance` で判定する
   （再エクスポートしたクラスも真）（`examples/interop/py_int_links.ar`・`py_int_links_error.ar`）。⚠ 以前は 1 つのファイルの
@@ -400,7 +400,7 @@ let mean = np.mean(arr)
   typeshed の型で、戻り値も型つき（`sys.getrecursionlimit()` は `int`・1-6。typeshed は Apache License 2.0 で、ライセンスは
   `stubs/generated/LICENSE-typeshed.txt`・VSIX と配布先の `third_party/` にも入る）。typeshed に無い 28 本（`_collections` など）は
   CPython の内省で、引数の名前と数（`__text_signature__`）と大域変数の型だけ・戻り値は `Any`（`mustbe` で確かめる）。import を
-  たどる先にもなる（`collections.deque` は `_collections` の物）。利用者の `.pyi` が先に読まれる。⚠ 作った CPython（3.12・
+  たどる先にもなる（`collections.deque` は `_collections` のオブジェクト）。利用者の `.pyi` が先に読まれる。⚠ 作った CPython（3.12・
   Windows）のもの。Linux だけのモジュール（`posix` など）は `.pyi` を置く（`examples/interop/py_int_builtin_modules.ar`・`_error`）。
   以前は `math` / `time` 以外は `cannot find its types` だった。⚠ typeshed のスタブを同梱するのは `.py` の無いモジュールだけ
   （D-10）。`.py` のあるモジュール（標準ライブラリ・site-packages）は、その `.py` から型を読む
@@ -411,23 +411,23 @@ let mean = np.mean(arr)
 - **属性への代入**（pandas_import_plan.md の 2-9）: `o.x = v` は CPython の `setattr`（`__setattr__`・`@property` の setter・
   pandas の `df.columns = [..]`）。モジュールの大域（`m.count = 5`）も、Python と同じくどれも外から代入できる（Arrow の
   モジュールの「`mut` だけ」の規則は Python のモジュールには無い）。型スタブに型のある属性・大域変数はその型で静的に検査する。
-  `__setattr__` の中から見える参照の数は CPython と同じ（`examples/interop/py_int_attr_assign.ar`・`_error`）。⚠ 以前は
-  CPython の物への代入が `cannot set attribute on non-instance`、モジュールの大域への代入が `TypeError` だった
+  `__setattr__` の中から見える参照カウントは CPython と同じ（`examples/interop/py_int_attr_assign.ar`・`_error`）。⚠ 以前は
+  CPython のオブジェクトへの代入が `cannot set attribute on non-instance`、モジュールの大域への代入が `TypeError` だった
 - **真偽と単項演算子**（pandas_import_plan.md の 2-2）: `bool(x)`・`not x`・`and` / `or`・型の分からない値を書いた `if` /
   `while` の条件は CPython の真偽（`__bool__`、無ければ `__len__`、どちらも無ければ真）。`__bool__` が投げた例外（numpy の
   配列の「真偽が曖昧」・bool 以外を返したときの `TypeError`）は Python の例外として届く（2-1）。`-x` / `~x` は CPython の
   `__neg__` / `__invert__`。⚠ `if` / `while` の条件は bool でなければならないのは同じで、型が CPython のクラスと分かる値を
-  `if df:` と書くのは静的な誤り（`ConditionNotBool`）。`if bool(df):` と書く（`examples/interop/py_int_truthiness.ar`・`_error`・
-  `_runtime_error`）。⚠ 以前は CPython の物が常に真で、`-x` / `~x` は `bad operand type`（`TypeError`）だった
-- **二項演算子**（known_bugs.md の #8）: 片方が CPython の物なら、もう片方を Python へ写して CPython の手順で決める
+  `if df:` と書くのは静的なエラー（`ConditionNotBool`）。`if bool(df):` と書く（`examples/interop/py_int_truthiness.ar`・`_error`・
+  `_runtime_error`）。⚠ 以前は CPython のオブジェクトが常に真で、`-x` / `~x` は `bad operand type`（`TypeError`）だった
+- **二項演算子**（known_bugs.md の #8）: 片方が CPython のオブジェクトなら、もう片方を Python へ写して CPython の手順で決める
   （`1 + m` は左の `int.__add__` → 右の `__radd__` → どちらも答えなければ `TypeError: unsupported operand type(s)`。比較も
   左から）。`x in obj` は CPython の `in`（`__contains__`、無ければ要素を回す）。Arrow の容器の `pyobj in xs` / `xs.index(pyobj)`
   は要素を CPython の `==` で比べる（`a == b` が真なら `a in [b]` も真）。容器の**中**の比較（`[a] == [b]`）と辞書のキー・集合の要素も
   CPython の `==` / `hash()`（#17・`examples/interop/py_container_equality.ar`・`_error`。`__hash__` を持たない `py_list` などはキーに
-  できない: `TypeError: unhashable type`）。⚠ CPython の物と Arrow の値は混ぜて比べない（容器の等値は型まで見る）。`examples/interop/py_reflected_ops.ar`・`_error`。⚠ 以前は右の `__radd__` を直接呼んだので
-  `NotImplemented` が値として出てきて、`__radd__` の無い物は `AttributeError` だった
+  できない: `TypeError: unhashable type`）。⚠ CPython のオブジェクトと Arrow の値は混ぜて比べない（容器の等値は型まで見る）。`examples/interop/py_reflected_ops.ar`・`_error`。⚠ 以前は右の `__radd__` を直接呼んだので
+  `NotImplemented` が値として出てきて、`__radd__` の無いオブジェクトは `AttributeError` だった
 - **Arrow の関数を渡す**（pandas_import_plan.md の 2-5・設計は 2.7）: Arrow の関数（`fn`・束縛メソッド・多重定義・
-  ネイティブの関数）を Python へ渡すと、Python の呼べる物（`arrow.ArrowFunction`・`__name__` は関数名）になる。Python が呼ぶと
+  ネイティブの関数）を Python へ渡すと、Python の呼べるオブジェクト（`arrow.ArrowFunction`・`__name__` は関数名）になる。Python が呼ぶと
   Arrow の本体が走る（`sorted(xs, key=f)`・`map(f, xs)`・`df.apply(f)`・持ち続けて後で呼ぶのも・Python → Arrow → Python の
   入れ子も）。引数・戻り値は境界の変換、キーワード引数も渡る。本体で起きた Arrow の例外は Python の例外（組み込みの例外は
   同じ名前で `args` も、Arrow で定義した例外は `arrow.ArrowError`）。Python が捕まえずに Arrow へ戻った例外は**元の Arrow の
@@ -435,28 +435,28 @@ let mean = np.mean(arr)
   スレッド以外（Python の `threading`）から呼ばれたら Python の `RuntimeError`（`examples/interop/py_int_callbacks.ar`・
   `_runtime_error`）。⚠ 以前は関数も `TypeError`
 - **Arrow のインスタンス・クラス・ジェネレータを渡す**（pandas_import_plan.md の 2-6・D-9）: インスタンスは**写さずに共有**する
-  （CPython と同じ。同じインスタンスを 2 回渡せば同じ物・Python から戻せば同じインスタンス・Python が持ち続けても同じ物）。Python
+  （CPython と同じ。同じインスタンスを 2 回渡せば同じオブジェクト・Python から戻せば同じインスタンス・Python が持ち続けても同じオブジェクト）。Python
   からは Arrow のクラスと同じ名前の型（`arrow.ArrowObject` の派生）に見え、属性・メソッドは Arrow のインスタンスを読み、
   `str` / `repr` / `==` / `<` / `hash` は Arrow の意味（`__str__` / `__eq__` … を持てばそれ）。Python が型から引く特殊メソッドは
   **Arrow のクラスが持つものだけ**（`__len__` / `__getitem__` / `__iter__` / `__add__` …。持たない `__iter__` を見せると pandas など
-  が「list のような物」と見なすため）。書けるのは呼び出しの引数に `mut` の変数（と式）を渡したときと、書ける物から読んだ物・Arrow
-  の関数が Python へ返した物だけで、`let` の変数・Python の物への格納・演算子の相手・キャストの要素は**読むだけ**（属性への代入と
+  が「list のようなオブジェクト」と見なすため）。書けるのは呼び出しの引数に `mut` の変数（と式）を渡したときと、書けるオブジェクトから読んだオブジェクト・Arrow
+  の関数が Python へ返したオブジェクトだけで、`let` の変数・Python のオブジェクトへの格納・演算子の相手・キャストの要素は**読むだけ**（属性への代入と
   `mut self` のメソッドは Python の `TypeError`）。`private` / `protected` のフィールド・メソッドは、Python から読めず書けず呼べず
   （Python の `AttributeError`・`hasattr` は偽）、`dir` にも出ない。Python のコードはクラスの外なので、Arrow のメソッドの中から
-  Python を呼んだときも同じ（open_bugs.md の #24。⚠ 以前は読み書きできた）。クラス・ジェネレータ関数は呼べる物（クラスを呼ぶとインスタンス）、ジェネレータは
+  Python を呼んだときも同じ（open_bugs.md の #24。⚠ 以前は読み書きできた）。クラス・ジェネレータ関数は呼べるオブジェクト（クラスを呼ぶとインスタンス）、ジェネレータは
   Python の反復子。作ったスレッド以外（Python の `threading`）から触ると Python の `RuntimeError`
   （`examples/interop/py_int_arrow_objects.ar`・`py_int_instance_arg_error.ar`）。⚠ インスタンスの list / dict / set のフィールドを Python から
   読むと、ほかの Arrow のコレクションと同じく `TypeError`（フィールドを `py_list` などにする・2-11）。⚠ 以前はインスタンス・クラス・
   ジェネレータは `TypeError` で渡せなかった
-- **同一性**（pandas_import_plan.md の D-4・5-1）: CPython の物どうしの `===`（Python の `is`）は同じオブジェクトなら真で、
-  `__eq__` は呼ばない（`==` は `__eq__`）。片方だけ CPython の物なら偽。Arrow の束縛・リストの要素・`mut` の引数を通しても
+- **同一性**（pandas_import_plan.md の D-4・5-1）: CPython のオブジェクトどうしの `===`（Python の `is`）は同じオブジェクトなら真で、
+  `__eq__` は呼ばない（`==` は `__eq__`）。片方だけ CPython のオブジェクトなら偽。Arrow の束縛・リストの要素・`mut` の引数を通しても
   同じオブジェクトを指す（`examples/interop/py_int_identity.ar`）。⚠ 以前は `===` が `__eq__` を呼んでいた
 - **切り出し・多次元の添字**（pandas_import_plan.md の 2-3）: スライスは Python の `slice`、項を並べた添字は Python の
   タプル（`a[1:, 0]` は `(slice(1, None, None), 0)`）、`...` は Python の `Ellipsis` として渡る（`a[..., 0]`・代入の
   `a[:, 0] = 0` も）。境界は int でなくてよい（`df.loc["b":"d"]`）。`Ellipsis` / `NotImplemented` は CPython の同じ値になる
-  （`examples/interop/py_int_slices.ar`・`_error`・`_runtime_error`）。⚠ 以前は CPython の物の切り出しが `does not support
-  slicing`、スライスを含む添字・`...` は構文の誤りだった
-- **`for` で回す**（pandas_import_plan.md の 2-4）: CPython の物を `for` で回すと、CPython の `for` と同じく `iter(obj)` の
+  （`examples/interop/py_int_slices.ar`・`_error`・`_runtime_error`）。⚠ 以前は CPython のオブジェクトの切り出しが `does not support
+  slicing`、スライスを含む添字・`...` は構文のエラーだった
+- **`for` で回す**（pandas_import_plan.md の 2-4）: CPython のオブジェクトを `for` で回すと、CPython の `for` と同じく `iter(obj)` の
   反復子から**取り出すたびに 1 つ**取る。生成器の処理とループの本体が交互に進み、`break` すればそれより先は取り出さない
   （無限の生成器も回せる）。途中で投げられた例外は、そこまでの本体を走らせたあとで届く。内包・`list()`・`any()` / `all()`・
   分解も同じ（`examples/interop/py_int_lazy_for.ar`）。⚠ 以前は回す前に全部を取り出していた。⚠ 1 つ取り出すたびに CPython へ
@@ -469,33 +469,33 @@ let mean = np.mean(arr)
   list・`g => list[py_list[int]]` は外側だけ）、写しながら要素を照合する（違えば `TypeError`）。`py_*` から `py_*` へは写さずに
   照合だけする。操作は Python の意味（添字・切り出し・`len`・`for`・`in`・`+` / `*`・比較・`|` / `&`・表示は `['a']`・メソッドは
   CPython の list / dict / set のものだけ）で、Arrow の list などとは混ぜられない（`pl + [1]` は誤り）。要素に Arrow の list は
-  置けない（`py_list[list[int]]` は誤り・`py_list[py_list[int]]` と書く）。Python の物なので `mut` で受ける（D-3）。戻り値の
+  置けない（`py_list[list[int]]` はエラー・`py_list[py_list[int]]` と書く）。Python のオブジェクトなので `mut` で受ける（D-3）。戻り値の
   境界検査は要素まで照合する（`float` には int も入る・PEP 484）（`examples/interop/py_int_collections.ar`・`_error`・
   `_runtime_error`）。**要素は読むたびにも照合する**（2-12）: 共有されるので、受け取ったときに正しくても後で Python が別の型の
   要素を入れうる。添字（`xs[i]` / `d[k]`）・`for` / 内包で取り出した要素・メソッドの戻り値（`xs.pop()`）を宣言の型と照合し、
   違えば `FfiTypeError`（`float` と宣言した所の int は float に寄せる）（`examples/interop/py_int_element_reads.ar`・
   `_runtime_error`）。⚠ ネイティブにコンパイルした関数の中の読みは照合しない。⚠ 以前は Python の
-  list / dict / set を Arrow の list などに写していた（Python の書き換えが戻らず、同じ物でなくなった）
-- **numpy の配列**（pandas_import_plan.md の 4-3）: 配列は写さずに Python の物のまま届く。Arrow のリストにするときは
-  `a => list[float]` と書く。意味は `a.tolist() => list[float]` と同じで（要素の照合も誤りも同じ）、数値のバッファを直接読むので
-  要素ごとに Python の物を作らない（`tolist()` を通すより 1 桁速い）。2 次元は `list[list[float]]` で、リストの深さは次元の数と
-  同じ。`float` には整数の配列も入る。数値のバッファを持つ物（`array.array` など）と、`tolist()` を持つ物（pandas の `Series`・
-  `float16` の配列など・こちらは `tolist()` を呼ぶ）も同じ書き方。`=> list[T]` のほかの形は無い（`=> dict[..]` は静的な誤り）
+  list / dict / set を Arrow の list などに写していた（Python の書き換えが戻らず、同じオブジェクトでなくなった）
+- **numpy の配列**（pandas_import_plan.md の 4-3）: 配列は写さずに Python のオブジェクトのまま届く。Arrow のリストにするときは
+  `a => list[float]` と書く。意味は `a.tolist() => list[float]` と同じで（要素の照合もエラーも同じ）、数値のバッファを直接読むので
+  要素ごとに Python のオブジェクトを作らない（`tolist()` を通すより 1 桁速い）。2 次元は `list[list[float]]` で、リストの深さは次元の数と
+  同じ。`float` には整数の配列も入る。数値のバッファを持つオブジェクト（`array.array` など）と、`tolist()` を持つオブジェクト（pandas の `Series`・
+  `float16` の配列など・こちらは `tolist()` を呼ぶ）も同じ書き方。`=> list[T]` のほかの形は無い（`=> dict[..]` は静的なエラー）
   （`examples/interop/py_array_cast.ar`・`_error`）
 - **Arrow のコレクションを渡すにはキャストが要る**（D-12・2-11）: Arrow の list / dict / set（とそれを持つ tuple）を**キャスト
   せずに** Python へ渡すのは誤り。**リテラルも同じ**で、`np.array([1, 2, 3] => py_list[int])`・
   `pd.DataFrame({"a": [1, 2]} => py_dict[str, py_list[int]])`・`df[["a", "b"] => py_list[str]]` と書く。対象は関数・メソッド・
-  クラスの引数（キーワード引数・`*xs` / `**d` で並べた物も）・添字・要素や属性への代入・演算子の相手。型で分かれば静的な誤り
+  クラスの引数（キーワード引数・`*xs` / `**d` で並べたオブジェクトも）・添字・要素や属性への代入・演算子の相手。型で分かれば静的なエラー
   （`ArrowCollectionToPython`・写す先の型を示す）、分からなければ（`from m import f` した `f(xs)`・Arrow の関数が Python へ返す値）
   実行時の `TypeError`。写して渡すと Python の書き換えが戻らず（`heapq.heappush(h, 0)` の後も `h` は元のまま）、包んで渡すと
   pandas などが壊れる（計画書 6.8）ので、どちらも黙って行わない。`pyobj in xs`（右が Arrow のコレクション）は渡さずに Arrow の
   側で比べる（`examples/interop/py_int_cast_required_error.ar`・`_runtime_error`）。⚠ 例外の `args` は写して渡す（投げたときの値の
   記録・Arrow へ戻れば元の Arrow の例外）。⚠ 以前は深く写して渡していた
-- **`async` のタスク**（pandas_import_plan.md の 2-8）: Python の物は `mut` の値と同じくタスクと共有する（写さない）。タスクの中の
+- **`async` のタスク**（pandas_import_plan.md の 2-8）: Python のオブジェクトは `mut` の値と同じくタスクと共有する（写さない）。タスクの中の
   Python の操作は GIL で 1 つずつ走る（並列には速くならない・提出のときに警告が出る）。タスクを待つ間（`wait_for_finish`・
   `EventLoop.run`）は GIL を手放すので、Python が呼んだ Arrow の関数の中でタスクを待っても止まらない。Arrow が Python へ渡した包み
   （インスタンス・関数）は作ったスレッドでだけ使え、タスクから触ると Python の `RuntimeError`
-  （`examples/async/async_py_objects.ar`）。⚠ 以前は、Python から呼ばれた Arrow の関数の中で Python の物を使うタスクを待つと、
+  （`examples/async/async_py_objects.ar`）。⚠ 以前は、Python から呼ばれた Arrow の関数の中で Python のオブジェクトを使うタスクを待つと、
   待つ側が GIL を持ったまま止まった
 - 実行時は Python インタープリタを呼び出す。このとき import 文の探索先（ドット無しはエントリの
   ディレクトリと `python.search_paths`、相対は起点ディレクトリ）を `sys.path` の先頭に足す
@@ -504,7 +504,7 @@ let mean = np.mean(arr)
   溜めたまま終わり、Python の `print` が黙って消えた
 - `import[py] os.path`（`as` 無し）は CPython と同じく `os` を束縛する
 - GIL (Global Interpreter Lock) により並列化は不可
-- **CPython から見える参照の数は、CPython で同じ形を書いたときと同じ**です（`implementation_plans/pandas_import_plan.md` の
+- **CPython から見える参照カウントは、CPython で同じ形を書いたときと同じ**です（`implementation_plans/pandas_import_plan.md` の
   D-5・1-1）。Arrow の束縛・フィールド・要素・評価中の値がそれぞれ参照を 1 つ持ち、メソッド・関数の呼び出しは評価中の参照を
   呼ばれた側へ引き渡します。pandas の連鎖代入の警告（変数への `df["c"] = ..` は出ず、`df["a"][0] = ..` は出る）や
   numpy の `a.resize(n)` は CPython と同じに振る舞います（`examples/interop/py_int_refcount.ar`）。⚠ 以前は Arrow の束縛が
@@ -530,13 +530,13 @@ bytes（Python の `bytes` / `bytearray` と、要素が 1 バイトの `memoryv
 「Arrow のインスタンス・クラス・ジェネレータを渡す」）。
 
 **Python のオブジェクトは `mut` で受けます**（`implementation_plans/pandas_import_plan.md` の D-3・1-2）。Python のオブジェクトの
-まま届く物（インスタンス・関数・配列・大きな整数など）は写さずに参照を共有するので、ほかの参照から中身が変わりえます。
+まま届くオブジェクト（インスタンス・関数・配列・大きな整数など）は写さずに参照を共有するので、ほかの参照から中身が変わりえます。
 `let` / `const` / `freeze` と、`mut` でない関数の引数では受けられません（`fn f(mut d: pd.DataFrame)` と書く）。型から
-Python のクラスのインスタンス（とそれを持つ list など）と分かれば静的な誤り（`ImmutablePythonObject`）、分からなければ
-束縛するときに実行時の `TypeError` です。`py_list` / `py_dict` / `py_set` も Python の物です。境界で Arrow の値に変わる物（`int`・`str`・
-`tuple`・`=> list[int]` で写した物など）は `let` で受けられます
+Python のクラスのインスタンス（とそれを持つ list など）と分かれば静的なエラー（`ImmutablePythonObject`）、分からなければ
+束縛するときに実行時の `TypeError` です。`py_list` / `py_dict` / `py_set` も Python のオブジェクトです。境界で Arrow の値に変わるオブジェクト（`int`・`str`・
+`tuple`・`=> list[int]` で写したオブジェクトなど）は `let` で受けられます
 （`examples/interop/py_int_mut_binding.ar`・`py_int_mut_binding_error.ar`・`py_int_mut_binding_runtime_error.ar`）。
-⚠ ジェネレータ関数の引数だけは例外で、`let` でも Python の物を受けられます（`gen` の引数は `mut` にできないため・
+⚠ ジェネレータ関数の引数だけは例外で、`let` でも Python のオブジェクトを受けられます（`gen` の引数は `mut` にできないため・
 pandas_import_plan.md の 2-13・`examples/interop/py_int_generator_params.ar`）。
 暗黙の束縛も同じで、`for mut f in ..`・`[.. for mut f in ..]`・`except E as mut e` と書きます（D-11・2-10。外の束縛が `mut`
 でも要る。`examples/interop/py_int_implicit_bindings.ar`・`_error`・`_runtime_error`）。`match` は新しい名前を束縛しません。
@@ -546,7 +546,7 @@ pandas_import_plan.md の 2-13・`examples/interop/py_int_generator_params.ar`�
 
 `ar_config.json` で `rust.crates_path` を設定すると Rust crate を直接読み込めます。
 `ar_config.json` はエントリのディレクトリから祖先へ遡って探します（見つからなければカレントディレクトリ）。
-`import[rs]` はクレート名を取るので、相対の書き方（`import[rs] ..x`）は誤りです。
+`import[rs]` はクレート名を取るので、相対の書き方（`import[rs] ..x`）はエラーです。
 
 ```json
 {
@@ -636,7 +636,7 @@ import[cpp-lib] .test_modules.vec_math as vm   # 相対（このファイルの�
 - **OS**（7-32）: C の `long` と `wchar_t` の幅は OS で決まる（Windows は 4 / 2 バイト、Linux / macOS は 8 / 4 バイト）。
   `ar_config.json` の最上位の `"os"`（`"windows"` / `"linux"` / `"macos"`）で決め、書いていなければ動いている OS を使う
   （エディタもホストの OS を使うので CLI と同じ型になる）。書いた OS が動いている OS と違えば、その OS の C のライブラリは
-  読めないので import の誤り（`examples/interop/cpp_os_mismatch_error.ar`）。設定は祖先のディレクトリから重ねて読むので、
+  読めないので import のエラー（`examples/interop/cpp_os_mismatch_error.ar`）。設定は祖先のディレクトリから重ねて読むので、
   ヘッダの隣の `ar_config.json` で上書きできる。`wchar_t*` はどの OS でも UTF-16LE の `bytes` で受け取る（UTF-32 の OS では
   符号化し直す）。⚠ 以前は Arrow を作ったときの OS で決めていて、エディタ（wasm）では常に Windows 以外の幅だった
 - **システムヘッダの型**（7-13）: `ar_config.json` の `cpp.system_headers`（Windows SDK の `Windows.h` など）から typedef
@@ -649,8 +649,8 @@ import[cpp-lib] .test_modules.vec_math as vm   # 相対（このファイルの�
   付きます（`examples/interop/cpp_lib_included_header.ar`）。⚠ 以前は実行時だけが読み、型スタブには無かった（型が付かず検査されなかった）
 - **中継 DLL に入らなかった関数**（7-28）: cpp-lib の C++ シムのコンパイルで外れた関数（Windows の同名のマクロと衝突する
   `SetWindowText` など）は、呼ぶと理由つきの `RuntimeError` になります（シムを作るまで分からないので静的には検査できない）。
-  外すのは、コンパイラの誤りが名指しした名前のうちシムに入れた関数だけです（誤りの文面に出る型名・名前空間は外さない）。
-  関数を 1 つも名指ししない誤りは、外しても直らないので import の誤りになります（7-29）
+  外すのは、コンパイラのエラーが名指しした名前のうちシムに入れた関数だけです（エラーの文面に出る型名・名前空間は外さない）。
+  関数を 1 つも名指ししないエラーは、外しても直らないので import のエラーになります（7-29）
 - 配列・文字データ・所有権のあるメモリは `PtrProtocol` で受け渡します（[ptr_protocol.md](../ptr_protocol.md)。
   共有ヘッダ `bridge/ptr_protocol/ar_ptr_protocol.h`）
 - 今の Arrow から正しく受け渡せない関数は、使った箇所が理由つきの静的エラーになります（判定は `CFnSig::unsupported_reason`
@@ -992,7 +992,7 @@ let err: str = math.renderSVGToFile("\\frac{1}{2}", True, "out/frac.svg", 1.5, "
 
 まず探索の起点（ドット無しはエントリのディレクトリ、相対は書いたファイルから数えた場所）に
 `a/b.js` / `a/b.cjs` / `a/b/` があれば、その**絶対パス**をブリッジへ渡します。
-無ければ、ドット無しの書き方に限りブリッジ側の解決に任せます（相対の書き方で見つからなければ誤り）。
+無ければ、ドット無しの書き方に限りブリッジ側の解決に任せます（相対の書き方で見つからなければエラー）。
 型検査用の `.ars` スタブは探索の起点の `a/b.ars` を読みます。
 
 ブリッジスクリプト (`js_bridge.cjs`) は次の順でモジュールを探します:

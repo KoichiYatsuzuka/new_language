@@ -3,10 +3,10 @@
 `scripts/speed_vs_python.ps1`（speed_plan.md 1-2）の結果。exe は 0.12.0 の直前（`e0e62452`・call_speed_plan.md 6-1 まで）の release を
 **ループの先頭を 64 バイトに揃えて**作ったもの（`RUSTFLAGS='-C llvm-args=-align-loops=64'`・配置の揺れを抑えるため。揃えない exe でも
 速さは同じだが、ビルドごとに内側のループの単価が最大 25% 揺れる・vm-pitfalls §1）。Ryzen 5 5600X・CPython 3.12.2・
-区間と単価は 5 回の中央値（1 周目は捨てる・交互に実行・`CHECK` は全モードで一致）。読み方は [speed_vs_python_2026-11-25.md](speed_vs_python_2026-11-25.md) と同じ。
+区間と単価は 5 回の中央値（1 回目は捨てる・交互に実行・`CHECK` は全モードで一致）。読み方は [speed_vs_python_2026-11-25.md](speed_vs_python_2026-11-25.md) と同じ。
 
 - 分類: `P1` コンパイル済みが Python より遅い・`P2` VM が Python より遅い・`P3` コンパイル済みが VM より遅い（比が 1.1 を超え、単価の差が 3 ns を超えるもの）。
-- 単価（micro・ops）は「空の `while` のループとの差」（空のループは 1 周 コンパイル済み 0.75 ns・VM 14 ns・Python 40 ns）。`_loop` で終わるものは
+- 単価（micro・ops）は「空の `while` のループとの差」（空のループは 1 反復 コンパイル済み 0.75 ns・VM 14 ns・Python 40 ns）。`_loop` で終わるものは
   ループ込みの 1 要素あたり。比の分母は 3 ns を下限にしている。
 - `*` はコンパイルの対象外の関数（コンパイル済みのモードでも VM で動く）。
 - 2026-11-25（0.11.0）との違いの大きいもの: VM の関数の呼び出し（[call_speed_plan.md](../implementation_plans/call_speed_plan.md)）と、VM の空のループ（37 → 14 ns・同 4-3）。

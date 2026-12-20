@@ -1,6 +1,6 @@
-# py_reflected_ops_error.ar — 右の Python の物が演算子を扱わなければ CPython と同じ `TypeError`（known_bugs.md の #8 の ②）
+# py_reflected_ops_error.ar — 右の Python のオブジェクトが演算子を扱わなければ CPython と同じ `TypeError`（known_bugs.md の #8 の ②）
 #
-# `1 + d` は左の `int.__add__` が扱えず、右の `__radd__` も `NotImplemented` を返すので、CPython と同じ誤り。
+# `1 + d` は左の `int.__add__` が扱えず、右の `__radd__` も `NotImplemented` を返すので、CPython と同じエラー。
 # ⚠ 以前は `NotImplemented` が値として出てきた（`print` が `NotImplemented` と表示した）。
 #
 # 期待されるエラー（実行時）:

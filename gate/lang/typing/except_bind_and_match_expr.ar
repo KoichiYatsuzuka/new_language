@@ -18,7 +18,7 @@
 #
 # `is Type` の絞り込みは `match` **文**では効くのに **式**では効いていなかった
 # （`Expr::MatchExpr` が独自の走査を持ち、`check_match` の絞り込みを持たなかった）。
-# ⇒ 腕の処理を `check_match_arms` に集約して**文・式の両方から呼ぶ**ようにした。
+# ⇒ アームの処理を `check_match_arms` に集約して**文・式の両方から呼ぶ**ようにした。
 #   別々に書くと再びずれるため。
 #
 # 弾かれる例は except_bind_and_match_expr_error.ar
@@ -65,10 +65,10 @@ mut xs: list[Any] = [Dog(3, "a"), 2]
 let v = xs[0]
 
 # ⚠ `v` は `list[Any]` 由来なので元の型は `Any`。
-#   `is Dog` の腕の中では `Dog` に絞り込まれるので `v.n` は `int` になる。
+#   `is Dog` のアームの中では `Dog` に絞り込まれるので `v.n` は `int` になる。
 #   ⚠ 絞り込みが**明示ダウンキャストの役割**を果たしている（`Any` のままでは
 #     メンバーアクセスは静的エラー）。
-# ⚠ `Any` の対象は `is Dog` の腕だけでは網羅しないので、どの腕にも入らない None を受ける注釈にする（open_bugs.md #32）。
+# ⚠ `Any` の対象は `is Dog` のアームだけでは網羅しないので、どのアームにも入らない None を受ける注釈にする（open_bugs.md #32）。
 let r = match v ->Option[int]:
     is Dog:
         let n: int = v.n

@@ -12,7 +12,7 @@ fn rec() -> CStructDef {
 }
 
 /// 不完全な構造体（配列などのフィールドを読み飛ばした）。値で受け渡せない
-/// 配列のフィールドを読み飛ばした構造体（`float m[4]` の `Mat2` など）。フィールドの並びが C と同じでない
+/// 配列のフィールドを読み飛ばした構造体（`float m[4]` の `Mat2` など）。フィールドのレイアウトが C と同じでない
 fn incomplete() -> CStructDef {
     CStructDef { name: "Mat2".to_string(), fields: vec![], complete: false }
 }

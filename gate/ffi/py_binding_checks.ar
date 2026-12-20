@@ -1,6 +1,6 @@
-# py_binding_checks.ar — Python の物を含む値は `let` で受けられない（pandas_import_plan.md D-3・speed_plan.md 3-3）
-# 束縛の判定（Python の物・共有・フリーズ）を 1 度の走査にまとめても、Python の物はどこに入っていても見つかる。
-# 型が `int` の値に CPython の物が届く入り口（Python の変数・属性・property・コールバックの引数・ジェネレータの要素）は、
+# py_binding_checks.ar — Python のオブジェクトを含む値は `let` で受けられない（pandas_import_plan.md D-3・speed_plan.md 3-3）
+# 束縛の判定（Python のオブジェクト・共有・フリーズ）を 1 度の走査にまとめても、Python のオブジェクトはどこに入っていても見つかる。
+# 型が `int` の値に CPython のオブジェクトが届く入り口（Python の変数・属性・property・コールバックの引数・ジェネレータの要素）は、
 # 読むときに宣言の型と照合して止める（open_bugs.md の #21）。`let` の検査は型が `Any` の値などのために残る。
 from ..lib.check import check, check_eq
 
@@ -60,7 +60,7 @@ fn inside() -> None:
     except TypeError as err:
         note("function", str(err))
 
-# ── `mut` なら受けられる（中身は同じ物を指す）・インスタンスのスロットの中は見ない ──
+# ── `mut` なら受けられる（中身は同じオブジェクトを指す）・インスタンスのスロットの中は見ない ──
 fn allowed() -> None:
     mut obj = pm.box()
     mut xs: list[Any] = [1, obj]

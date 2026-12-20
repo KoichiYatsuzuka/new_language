@@ -353,7 +353,7 @@ fn python_reads_are_annotated_only_for_python_collections() {
     assert_eq!((read, iter), (None, None));
 }
 
-/// 2-4 の ②: 型検査が、作る `list` の並びの種類をリテラル・内包のノードに書くこと（`ElemKindCell`）。
+/// 2-4 の ②: 型検査が、作る `list` の配列の種類をリテラル・内包のノードに書くこと（`ElemKindCell`）。
 /// 最上位の `let` / `mut` の右辺のリテラルの種類を順に返す（内包は `ForExpr` の種類）。
 fn list_kinds(src: &str) -> Vec<crate::ast::ListElemKind> {
     let tokens = Lexer::new(src, "").tokenize();
@@ -391,7 +391,7 @@ fn empty_list_kind_comes_from_the_declared_type() {
 #[test]
 fn declared_type_overrides_the_literal_kind() {
     use crate::ast::ListElemKind::{F64, Val};
-    // `list[Any]` / Union の宣言は `Value` の並び（D-16）・内包は要素の式の型
+    // `list[Any]` / Union の宣言は `Value` の配列（D-16）・内包は要素の式の型
     let src = "let a: list[Any] = [1.0]\nlet b: list[Union[float, None]] = [1.0]\nlet xs: list[float] = [1.0]\nlet c = [x * 2.0 for x in xs]\n";
     assert_eq!(list_kinds(src), vec![Val, Val, F64, F64]);
 }
@@ -399,7 +399,7 @@ fn declared_type_overrides_the_literal_kind() {
 #[test]
 fn class_element_lists_hold_addresses() {
     use crate::ast::ListElemKind::{Obj, Val};
-    // 3-1 の ⅲ: 要素の型がクラス（trait も）の `list` と `dict` の値はポインタの並び。`list[Any]` は `Value` の並び
+    // 3-1 の ⅲ: 要素の型がクラス（trait も）の `list` と `dict` の値はポインタの配列。`list[Any]` は `Value` の配列
     let src = "class P:\n    let x: int\nlet a = [P(1)]\nmut b: list[P] = []\nlet c: list[Any] = [P(2)]\nlet d = {\"k\": P(3)}\n";
     assert_eq!(list_kinds(src), vec![Obj, Obj, Val, Obj]);
 }
@@ -407,7 +407,7 @@ fn class_element_lists_hold_addresses() {
 #[test]
 fn dict_value_kinds_follow_the_static_value_type() {
     use crate::ast::ListElemKind::{F64, I64, Val};
-    // 2-4 の ③: `dict` の値の並び（リテラルは自分の型・空の `{}` と広い宣言は受ける所の型）
+    // 2-4 の ③: `dict` の値の配列（リテラルは自分の型・空の `{}` と広い宣言は受ける所の型）
     let src = "let a = {\"k\": 1.0}\nmut b: dict[str, int] = {}\nlet c: dict[str, Any] = {\"k\": 1.0}\nlet d = {\"k\": \"s\"}\n";
     assert_eq!(list_kinds(src), vec![F64, I64, Val, Val]);
 }

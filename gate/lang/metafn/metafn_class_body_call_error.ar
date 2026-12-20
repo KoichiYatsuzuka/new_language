@@ -3,7 +3,7 @@
 # 対になる正常系: metafn_class_body_call.ar
 #
 # パーサはクラス本体の呼び出しの形を受け、メタ関数かは展開器が確かめる。メタ関数でない呼び出し（`print(..)`）は
-# 展開の誤り。
+# 展開のエラー。
 # expect-file: expand MetaError "unexpected statement in the body of 'User': `print(..)` is not a placing metafunction"
 
 class User:

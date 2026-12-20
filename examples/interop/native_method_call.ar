@@ -1,4 +1,4 @@
-# native_method_call.ar — コンパイル済みコードの名前によるメソッド呼び出しを VM と同じ道で行う
+# native_method_call.ar — コンパイル済みコードの名前によるメソッド呼び出しを VM と同じ経路で行う
 # （native_object_access_plan.md 11-3・D-12）
 #
 # モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。

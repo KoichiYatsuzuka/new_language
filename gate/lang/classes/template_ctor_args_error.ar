@@ -1,4 +1,4 @@
-# template_ctor_args_error.ar — テンプレートクラス・テンプレート関数の呼び出しの引数の個数の誤り（open_bugs.md の #47）
+# template_ctor_args_error.ar — テンプレートクラス・テンプレート関数の呼び出しの引数の個数のエラー（open_bugs.md の #47）
 #
 # 対になる正常系: template_ctor_args.ar
 #
@@ -6,7 +6,7 @@
 #   StaticTypeError: 'Box[int].__init__' takes 1 argument(s) but 0 were given
 #
 # ⚠ 以前は静的には通り、実行時の `TypeError: function takes 1 argument(s), got 0` だった。既定値を省いた呼び出しの
-#   型の誤り（`Pt[int](1, "s")` の 2 つ目は照らしたが、`Pt[int]("s")` は照らさなかった）も今は静的に止まる。
+#   型のエラー（`Pt[int](1, "s")` の 2 つ目は照らしたが、`Pt[int]("s")` は照らさなかった）も今は静的に止まる。
 
 class Box[T]:
     mut v: T

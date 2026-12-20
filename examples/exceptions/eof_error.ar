@@ -4,7 +4,7 @@
 # 逆向き（`backward=True`）で先頭に着くと `BOFError: BOF` を出す。
 #   - `EOFError` は CPython と同じ組み込みの例外（`Exception` の子）。`BOFError` は Arrow 独自（`Exception` の子）
 #   - `except EOFError` / `except Exception` / 素の `except:` で捕まえられる。`raise EOFError("..")` も書ける
-# ⚠ 以前は表に無い名前だったので、`except EOFError` は静的な誤り、`except Exception` も素の `except:` も
+# ⚠ 以前は表に無い名前だったので、`except EOFError` は静的なエラー、`except Exception` も素の `except:` も
 #   捕まえず、プログラムが止まった。
 
 let fname = "examples/exceptions/_tmp_eof_error.txt"

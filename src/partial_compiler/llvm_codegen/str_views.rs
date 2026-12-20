@@ -1,14 +1,14 @@
 // llvm_codegen/str_views.rs — 文字列の中身をポインタで読む: 文字を回るループ・リテラルとの比べ・`int(..)`（object_memory_plan.md 3-13 の ⅳ）。
 //
 // 文字列の中身（UTF-8 のバイトのポインタ・長さ）を「見るだけの値」として読む:
-// - `for c in <str の式>`: 式の値を一時の `str` の領域（`str_locals.rs` と同じ並び）に持ち、中身のバイトを先頭から読んで 1 文字ずつ進む
+// - `for c in <str の式>`: 式の値を一時の `str` の領域（`str_locals.rs` と同じレイアウト）に持ち、中身のバイトを先頭から読んで 1 文字ずつ進む
 //   （先頭のバイトから 1〜4 バイト）。ループ変数 `c` は文字の見るだけの値（ポインタ・長さの領域）で、文字列を作らない。今までは入口で全部の
-//   文字を文字列にしてアリーナへ積んでいた（`CB_ITER_BEGIN`）。領域はループを抜けると手放す（抜ける道は 3-9 の後始末）
+//   文字を文字列にしてアリーナへ積んでいた（`CB_ITER_BEGIN`）。領域はループを抜けると手放す（抜ける経路は 3-9 の後始末）
 // - `c == "x"` / `c != "x"`（リテラルとの比べ）: `@_ar_bytes_eq`（`coll_inline.rs`）で中身を比べる。ポインタで持つ `str` のローカルも同じ
 // - `len(c)` は 1（Python の文字列を回ると 1 文字の文字列）・`int(c)` は field 152 `int_of_text`（VM の `int(<str>)` と同じ規則）
 // - 連結の葉の `c`: 部分の種類 1（ポインタ・長さ）
 // - ほかの形で読む所（安全網）: `CB_MAKE_STR` で文字列を作ってハンドルにする
-// ループの形にするのは、本体での `c` の現れ方が全部上の形のときだけ（[`GenCtx::str_view_loop_ok`]・ほかの形が多いと周ごとに文字列を作る）。
+// ループの形にするのは、本体での `c` の現れ方が全部上の形のときだけ（[`GenCtx::str_view_loop_ok`]・ほかの形が多いと反復ごとに文字列を作る）。
 
 use crate::ast::{BinOp, CallArg, Expr, Stmt};
 use crate::expr_walk::SubPart;
@@ -20,7 +20,7 @@ use super::*;
 
 impl GenCtx<'_> {
     /// `e` が文字の見るだけの値 `c`（[`Self::emit_str_view_loop`] のループ変数）かポインタで持つ `str` のローカルなら、中身の (ポインタ `ptr`, バイトの長さ
-    /// `i64`) を読むコードを出す。領域のボックスが空（誤りが積まれている）なら長さ -1（どのリテラルとも同じでない）。
+    /// `i64`) を読むコードを出す。領域のボックスが空（エラーが積まれている）なら長さ -1（どのリテラルとも同じでない）。
     pub(super) fn text_view_of(&mut self, e: &Expr) -> Option<(String, String)> {
         if let Some((pv, lv)) = ident_name(e).and_then(|n| self.char_views.get(n)).cloned() {
             let (p, l) = (self.fresh_reg(), self.fresh_reg());
@@ -165,7 +165,7 @@ impl GenCtx<'_> {
         ident_name(e).is_some_and(|n| self.char_views.contains_key(n)) || self.str_slot_of(e).is_some()
     }
 
-    /// `int(a)`（`a` は [`Self::text_view_of`] の値）なら `@_ar_int_of_text` で数にする（読めなければ実行時の表のエントリ 11 が誤りにする・3-22 の ⅲ）。
+    /// `int(a)`（`a` は [`Self::text_view_of`] の値）なら `@_ar_int_of_text` で数にする（読めなければ実行時の表のエントリ 11 がエラーにする・3-22 の ⅲ）。
     pub(super) fn gen_int_of_text(&mut self, a: &Expr) -> Option<String> {
         if !self.is_text_view(a) {
             return None;
@@ -213,7 +213,7 @@ impl GenCtx<'_> {
     }
 
     /// `exempt`: ここの `raise e` / `return e` はループに入るごとに高々 1 回しか走らない（本体の中の `try` の内でない）。その式で `t` を値として
-    /// 読むのは安全網（文字列・ハンドルを作る）で、回数が周の数に比例しないので許す（3-21 の ⅳ）。
+    /// 読むのは安全網（文字列・ハンドルを作る）で、回数が反復の数に比例しないので許す（3-21 の ⅳ）。
     pub(super) fn vscan_stmts(&self, body: &[Stmt], t: &str, nested: bool, exempt: bool, ok: &mut bool) {
         for st in body {
             if !*ok {
@@ -235,9 +235,9 @@ impl GenCtx<'_> {
                 return;
             }
         }
-        // `try` の内の `raise` は同じ周の `except` が受けうる（周ごとに走りうる）
+        // `try` の内の `raise` は同じ反復の `except` が受けうる（反復ごとに走りうる）
         let exempt = exempt && !matches!(stmt, Stmt::Try { .. });
-        // 文字列のリテラルの腕だけの `match t:`（3-24 の ⅹⅹⅰ）: 対象は中身を読む
+        // 文字列のリテラルのアームだけの `match t:`（3-24 の ⅹⅹⅰ）: 対象は中身を読む
         if let Stmt::Match { subject, arms, .. } = stmt {
             if !nested && ident_name(subject) == Some(t) && self.text_match_arms(subject, arms).is_some() {
                 for a in arms {
@@ -246,7 +246,7 @@ impl GenCtx<'_> {
                 return;
             }
         }
-        // `s += c`: 連結の葉 1 つ（`s` が文字列でなければ、連結の遅い道が部分から値を作って今までの演算をする）
+        // `s += c`: 連結の葉 1 つ（`s` が文字列でなければ、連結の低速パスが部分から値を作って今までの演算をする）
         if let Stmt::CompoundAssign { name, op: BinOp::Add, value, .. } = stmt {
             if !nested && name != t && ident_name(value) == Some(t) {
                 return;
@@ -292,7 +292,7 @@ impl GenCtx<'_> {
                     }
                     return;
                 }
-                // 文字列のリテラルの腕だけの `match t ->T:`（3-24 の ⅹⅹⅰ）
+                // 文字列のリテラルのアームだけの `match t ->T:`（3-24 の ⅹⅹⅰ）
                 Expr::MatchExpr { subject, arms, .. } if is_t(subject) && self.text_match_arms(subject, arms).is_some() => {
                     for a in arms {
                         self.vscan_stmts(&a.body, t, nested, false, ok);
@@ -365,7 +365,7 @@ impl GenCtx<'_> {
         self.ec(&format!("{headp} = load ptr, ptr {tmp}"));
         let (data, n) = (self.fresh_reg(), self.fresh_reg());
         self.ec(&format!("{data} = getelementptr inbounds i8, ptr {headp}, i64 {TEXT_DATA_OFFSET}"));
-        // ボックスが空（誤りが積まれている）なら回らない
+        // ボックスが空（エラーが積まれている）なら回らない
         self.ec(&format!("{n} = call i64 @_ar_text_box_len(ptr {headp}, i64 0)"));
         let k = self.reg;
         self.reg += 1;
@@ -423,7 +423,7 @@ impl GenCtx<'_> {
         if !matches!(self.static_type(iter), Some(T::ListOf(e)) if **e == T::Str) {
             return false;
         }
-        // 同じ名前の外の変数（前の `for` の変数など）があれば今までの道（名前の引き方を混ぜない）
+        // 同じ名前の外の変数（前の `for` の変数など）があれば従来の経路（名前の引き方を混ぜない）
         if self.locals.contains_key(target) || self.str_slots.contains_key(target) || self.char_views.contains_key(target) {
             return false;
         }
@@ -434,7 +434,7 @@ impl GenCtx<'_> {
 
     /// `for target in <list[str]>` を、ループ変数を借りた `str` の領域で回る（3-21 の ⅳ）。入口（field 92 / 136 の種類
     /// [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)）が要素の文字列の参照を足してボックスのポインタを並べ（アリーナに積まない）、
-    /// 周ごとに次のボックスのポインタを領域へ写す（参照の数は足さない・並びはループを抜けて `drop_iter_scope` が捨てるまで要素を生かす）。
+    /// 反復ごとに次のボックスのポインタを領域へ写す（参照カウントは足さない・並びはループを抜けて `drop_iter_scope` が捨てるまで要素を生かす）。
     /// 領域はポインタで受け取る `str` の仮引数と同じく [`GenCtx::str_slots`] に載せるので、`len(x)`・リテラルとの比べ・`int(x)`・連結の葉は
     /// 中身を読み、ほかの所（安全網）は field 151 でハンドルにする。`ih` は反復対象のハンドル、`slot_addr` はスロットのポインタで入るときのスロット。
     #[allow(clippy::too_many_arguments)]

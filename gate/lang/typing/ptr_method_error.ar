@@ -4,7 +4,7 @@
 # - `to_bytes()` は文字データ（int8 / uint8 / uint16）の Ptr だけ
 # - `Ptr[void]` は要素型が分からないので展開できない（`p mustbe Ptr[T]` で変換してから）
 # 対になる正例: ptr_types.ar
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/ptr_method_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/ptr_method_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn f(let p: Ptr[int32]) -> None:

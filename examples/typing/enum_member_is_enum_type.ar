@@ -48,7 +48,7 @@ print(m in [Color.PLANE, Color.BLUE])   # True
 let k = Color.BLUE                      # 注釈なしでも型は Color
 print(k == m)                           # True
 
-print("=== 型テスト: is / is の腕 / mustbe ===")
+print("=== 型テスト: is / is のアーム / mustbe ===")
 
 print(m is Color)                       # True
 

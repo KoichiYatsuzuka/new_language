@@ -2,9 +2,9 @@
 #
 # 対になる正常系: jump_place.ar
 #
-# 行き先が無い（関数の本体の仕切りまでに無い）跳ぶ文は静的な誤り `MisplacedJump`。以前は実行時の `VmForceError` /
+# 行き先が無い（関数の本体の仕切りまでに無い）跳ぶ文は静的なエラー `MisplacedJump`。以前は実行時の `VmForceError` /
 # `SyntaxError` か、黙って捨てられた。
-# `break` / `continue` の誤りはその文を指す（以前は位置を持たず、囲む文を指した・open_bugs.md の #63）。
+# `break` / `continue` のエラーはその文を指す（以前は位置を持たず、囲む文を指した・open_bugs.md の #63）。
 
 # block_return: 囲むブロック式も `block:` 文も無い
 fn stray_block_return(x: int) -> int:

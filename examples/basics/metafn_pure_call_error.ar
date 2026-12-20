@@ -16,7 +16,7 @@
 #
 # ⚠ ここでは**束縛しない**呼び出し文にしてある。`let s = greeting()` と束縛すると、展開しない
 #   エディタでは型検査の「`Code` の持ち出し」（1-5 / 1-6）になり、CLI（展開時エラーで止まる）と
-#   診断の種類が食い違う（`compare_wasm_frontend` の INVENTED）。どちらも誤りを捕まえてはいる。
+#   診断の種類が食い違う（`compare_wasm_frontend` の INVENTED）。どちらもエラーを捕まえてはいる。
 #
 # 期待されるエラー:
 #   MetaError: pure metafunction 'greeting' cannot be called from ordinary code — it

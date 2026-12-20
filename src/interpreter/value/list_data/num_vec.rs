@@ -1,6 +1,6 @@
-// value/list_data/num_vec.rs — `list[float]` / `list[int]` の数の並び `NumVec`（object_memory_plan.md 3-3 の ⅰ）。
+// value/list_data/num_vec.rs — `list[float]` / `list[int]` の数の配列 `NumVec`（object_memory_plan.md 3-3 の ⅰ）。
 //
-// 中身は `Vec<T>` と同じ（大域の確保器で取った領域・長さ・容量）だが、24 バイトの並びを `repr(C)` で決めてある（`Vec` のスロットの並びは
+// 中身は `Vec<T>` と同じ（大域の確保器で取った領域・長さ・容量）だが、24 バイトのレイアウトを `repr(C)` で決めてある（`Vec` のスロットのレイアウトは
 // 決まっていない）。生成コードが決まった位置から長さ・容量・領域のポインタを読み、容量の内なら要素を書いて長さを 1 つ足す
 // （`llvm_codegen/coll_inline.rs`）。容量を超える追加・挿入・取り除きなどは、いったん `Vec` に戻して `Vec` のメソッドで行う
 // （[`NumVec::with_vec`]）。
@@ -10,7 +10,7 @@
 
 use std::ptr::NonNull;
 
-/// 数の並び（要素は `f64` か `i64`・`Copy` で捨てる処理が要らない）。
+/// 数の配列（要素は `f64` か `i64`・`Copy` で捨てる処理が要らない）。
 ///
 /// メンバー:
 /// - `ptr`（`NonNull<T>`）: 領域の先頭のポインタ（容量 0 なら領域を指さないポインタ。`Vec` と同じ）
@@ -48,7 +48,7 @@ unsafe impl<T: Copy + Send> Send for NumVec<T> {}
 unsafe impl<T: Copy + Sync> Sync for NumVec<T> {}
 
 impl<T: Copy> NumVec<T> {
-    /// 空の並び（要素 `n` 個分の領域を先に取る）。
+    /// 空の配列（要素 `n` 個分の領域を先に取る）。
     pub(crate) fn with_capacity(n: usize) -> Self {
         Self::from_vec(Vec::with_capacity(n))
     }
@@ -62,7 +62,7 @@ impl<T: Copy> NumVec<T> {
         NumVec { ptr, len, cap }
     }
 
-    /// 領域を `Vec` として `f` に渡す（容量を変える操作の道）。`f` が戻ったら（パニックでも）`Vec` の今の領域を引き取り直す。
+    /// 領域を `Vec` として `f` に渡す（容量を変える操作の経路）。`f` が戻ったら（パニックでも）`Vec` の今の領域を引き取り直す。
     ///
     /// 例: `xs.with_vec(|v| v.remove(0))`
     pub(crate) fn with_vec<R>(&mut self, f: impl FnOnce(&mut Vec<T>) -> R) -> R {
@@ -79,7 +79,7 @@ impl<T: Copy> NumVec<T> {
                 self.owner.ptr = unsafe { NonNull::new_unchecked(self.v.as_mut_ptr()) };
             }
         }
-        // SAFETY: `ptr` / `len` / `cap` は `Vec` から引き取ったもの（大域の確保器・`T` の並び）。`Back` が書き戻すまで `self` は
+        // SAFETY: `ptr` / `len` / `cap` は `Vec` から引き取ったもの（大域の確保器・`T` のレイアウト）。`Back` が書き戻すまで `self` は
         //         この `Vec` の領域を捨てない
         let v = unsafe { Vec::from_raw_parts(self.ptr.as_ptr(), self.len, self.cap) };
         let mut back = Back { owner: self, v: std::mem::ManuallyDrop::new(v) };

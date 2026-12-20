@@ -1,6 +1,6 @@
-# import[py] の、`.py` の無いモジュールの同梱のスタブで静的に誤りを見つける（pandas_import_plan.md の 1-4）
+# import[py] の、`.py` の無いモジュールの同梱のスタブで静的にエラーを見つける（pandas_import_plan.md の 1-4）
 #
-# 正しい形は py_int_builtin_modules.ar。以前は `import[py] sys` そのものが「型が見つからない」構文解析の誤りだった。
+# 正しい形は py_int_builtin_modules.ar。以前は `import[py] sys` そのものが「型が見つからない」構文解析のエラーだった。
 #   - 大域変数の型（`sys.maxsize` は `int`・`sys.platform` は `str`）
 #   - 引数の数（`sys.intern` は 1 つ・`zlib.crc32` は 1〜2 つ）
 #   - 戻り値の型（typeshed の `zlib.compress` は `bytes`・1-6）

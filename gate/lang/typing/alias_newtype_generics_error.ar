@@ -10,7 +10,7 @@
 #
 # 期待されるエラー（実行時）:
 #   NameError: type 'Nonexistent' is not defined
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/alias_newtype_generics_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/alias_newtype_generics_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: runtime NameError "type 'Nonexistent' is not defined"
 

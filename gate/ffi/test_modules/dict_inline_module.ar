@@ -65,7 +65,7 @@ fn changes(mut d: dict[int, int]) -> list[int]:
         still = 1
     return [before, after, v, len(d), still]
 
-# 束縛し直す名前は今までの道
+# 束縛し直す名前は従来の経路
 fn rebound(let n: int) -> int:
     mut d: dict[int, int] = {1: 10}
     mut total = d[1]
@@ -73,10 +73,10 @@ fn rebound(let n: int) -> int:
     total += d[1] + d[2] + len(d)
     return total
 
-# 値の型が数でない・キーの型が違う（今までの道）
+# 値の型が数でない・キーの型が違う（従来の経路）
 fn others(let d: dict[str, str], let e: dict[float, int]) -> str:
     return d["k"] + str(e[1.5])
 
-# 型の穴: 宣言は `dict[int, float]` だが値の並びが `float` でない（今までの道）
+# 型の穴: 宣言は `dict[int, float]` だが値の配列が `float` でない（従来の経路）
 fn holes(let d: dict[int, float]) -> float:
     return d[1]

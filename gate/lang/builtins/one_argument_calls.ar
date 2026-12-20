@@ -1,5 +1,5 @@
 # one_argument_calls.ar — 引数が局所変数かリテラル 1 つの組み込みと、リストへの append（speed_plan.md 3-3）
-# 値を積まずに計算する形が、積んで呼ぶ形と同じ答え・同じ誤りになることを確かめる（特殊メソッドも）。
+# 値を積まずに計算する形が、積んで呼ぶ形と同じ答え・同じエラーになることを確かめる（特殊メソッドも）。
 from ...lib.check import check, check_eq
 
 class Sized3:

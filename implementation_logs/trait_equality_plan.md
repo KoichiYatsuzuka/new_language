@@ -59,7 +59,7 @@ print(b == c)      # StaticTypeError: '==' between 'Sq' and 'Circ' can never be 
 （クラス → それが実装する trait、trait → それが継承する trait。推移的にたどる）。
 互いに部分型の関係に無い別のクラス同士（上の `b == c`）は、今までどおり弾く。
 
-⚠ trait の継承（`trait Sub(Shape)`）は書けない（構文解析の誤り）ので、「trait が継承する trait」の形は無い（2026-11-25）。
+⚠ trait の継承（`trait Sub(Shape)`）は書けない（構文解析のエラー）ので、「trait が継承する trait」の形は無い（2026-11-25）。
 
 ⚠ 既存の `types_compatible` を両方向に呼ぶのが手軽だが、決定 D-15 が**意図して弾いている比較**
 （`x == True`（`x: int`）・`1 == None` など）を通してしまわないか、例題で確かめてから採ること。
@@ -73,7 +73,7 @@ print(b == c)      # StaticTypeError: '==' between 'Sq' and 'Circ' can never be 
 | ~~#1~~ | ✅ **済**（2026-11-25）`check_equality` に「同じインスタンスが両方の型になりうるなら通す」規則（`instances_may_coincide`）を足し、容器の要素（`containers_may_equal`）からも使う。protocol の名前は先に `Protocol` へ寄せる。trait が宣言した `__eq__` を見る（`eq_overload_accepts`）。テストは `gate/lang/typing/trait_equality{,_error}.ar`・`gate/ffi/py_class_equality{,_error}.ar`、例題は `examples/typing/trait_equality{,_error}.ar` | なし | 小 |
 | ~~#2~~ | ✅ **済**（2026-11-25）`type-checking` スキルに等値の節を足した。VSIX を作り直した | #1 | 小 |
 | ~~#3~~ | ✅ **済**（2026-11-25・#1 の調査で見つけた）テンプレートの本体の型変数（`x: T` の `x == 1`）を `T` という名のクラスとして比べていた。`types_compatible` と同じく型変数を含む比較は見ず、具体化した本体で検査する | なし | 小 |
-| ~~#4~~ | ✅ **今のままを採用**（2026-11-25・利用者の決定・案 1）: trait 型の値と、trait を実装する**一部のクラスの `__eq__` だけ**が受ける型の比較は、静的な誤りのまま（5 節） | #1 | — |
+| ~~#4~~ | ✅ **今のままを採用**（2026-11-25・利用者の決定・案 1）: trait 型の値と、trait を実装する**一部のクラスの `__eq__` だけ**が受ける型の比較は、静的なエラーのまま（5 節） | #1 | — |
 
 **ゲート**: `gates_every_time` / `type_obligations` / `compare_wasm_frontend`（`compare_python_impl` は凍結中）
 
@@ -89,8 +89,8 @@ print(b == c)      # StaticTypeError: '==' between 'Sq' and 'Circ' can never be 
 | trait 型と実装クラス（`==` / `!=` / `in` / `not in`・両向き・`dict` のキー・絞った `Option[Shape]`・別モジュールの trait） | 真になりうる | 通る |
 | 型引数つきの trait（`Box[int]` と `IntBox`） | 真になりうる | 通る（`Box[int]` と `StrBox` は弾く） |
 | 別の trait どうし（`Shape` と `Other`） | 両方を実装するクラスなら真 | 通る |
-| 例外の階層（`Exception` と `ValueError`・`LookupError` と `KeyError`・`Error` と実装クラス） | 同じ物なら真 | 通る |
-| Python のクラスの階層（`z.Animal` と `z.Puppy`） | 同じ物なら真 | 通る（互いに派生でなければ弾く） |
+| 例外の階層（`Exception` と `ValueError`・`LookupError` と `KeyError`・`Error` と実装クラス） | 同じオブジェクトなら真 | 通る |
+| Python のクラスの階層（`z.Animal` と `z.Puppy`） | 同じオブジェクトなら真 | 通る（互いに派生でなければ弾く） |
 | 容器の要素（`list[Shape] == list[Sq]`・tuple・dict） | 真になりうる | 通る |
 | protocol 型の**仮引数**（`let h: HasArea` は前から通る） | 真になりうる | 通る |
 | trait が宣言した `__eq__` が相手を受ける（`z: Num` の `z == 1`） | 真になりうる | 通る |
@@ -120,9 +120,9 @@ trait の宣言には `__eq__(int)` が無いので静的には弾くが、実�
 
 | 案 | 内容 | 利点 | 欠点 |
 |---|---|---|---|
-| **1（採用）** | 今のまま。trait 型の値に使えるのは trait が宣言したものだけ、という規則（メソッド呼び出し `z.only_in_ev()` が誤りなのと同じ）と読む | 検査がモジュールの中で閉じる。`Shape == 1`・`Shape == None`・`Shape == Plain` の書き間違いを捕まえ続ける | 「can never be true」の文面は、この形では正確でない |
+| **1（採用）** | 今のまま。trait 型の値に使えるのは trait が宣言したものだけ、という規則（メソッド呼び出し `z.only_in_ev()` がエラーなのと同じ）と読む | 検査がモジュールの中で閉じる。`Shape == 1`・`Shape == None`・`Shape == Plain` の書き間違いを捕まえ続ける | 「can never be true」の文面は、この形では正確でない |
 | 2 | trait を protocol と同じ不透明にする | 誤検出が無くなる。`HasArea == 1` が通る protocol と揃う | `Shape == 1` などの書き間違いを捕まえなくなる（`trait_equality_error.ar` の 6 行） |
-| 3 | 型の表にある実装クラスを全部たどり、相手を受ける `__eq__` があれば通す | 今のプログラムについては正確 | 別のモジュールに実装クラスを足すだけで、ここの誤りの有無が変わる。単独で検査したモジュールと、import した側の検査で結果が食い違いうる |
+| 3 | 型の表にある実装クラスを全部たどり、相手を受ける `__eq__` があれば通す | 今のプログラムについては正確 | 別のモジュールに実装クラスを足すだけで、ここのエラーの有無が変わる。単独で検査したモジュールと、import した側の検査で結果が食い違いうる |
 
 書き方（どれも測った）:
 

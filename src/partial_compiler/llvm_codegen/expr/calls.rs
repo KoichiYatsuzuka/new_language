@@ -52,13 +52,13 @@ impl<'a> GenCtx<'a> {
         let n = order.len();
         let table = self.direct_class_desc(class)?;
         let ord = format!("{table}_ord");
-        // セルは今までの道（`CB_CONSTRUCT_IC`）と共有する（どちらもクラスの型記述子のポインタを入れる）。照合のセルは別（確かめた
+        // セルは従来の経路（`CB_CONSTRUCT_IC`）と共有する（どちらもクラスの型記述子のポインタを入れる）。照合のセルは別（確かめた
         // クラスを覚える）
         let cell = self.ic_cell();
         let checked = self.ic_cell();
         let name = self.str_const(class.as_bytes());
         let len = class.len();
-        // ⚠ 番号（レジスタ・区画）を振る順は今までと同じに保つ（アリーナに積む道の生成 IR を変えない・`compare_native_ir.ps1`）
+        // ⚠ 番号（レジスタ・区画）を振る順は今までと同じに保つ（アリーナに積む経路の生成 IR を変えない・`compare_native_ir.ps1`）
         let (bfast, bslow, bdone, h, p, slot);
         if owned {
             let al = self.new_temp_owned_slot(super::super::owned::ObjTy::Instance(class.to_string()));
@@ -124,7 +124,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bdone);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = phi i64 [ {h}, %{bfast_end} ], [ {h2}, %{bslow} ]"));
-        // ブロックのポインタ（今までの道を通ったら null・外の生成がポインタのスロットへ移す・3-1 の ⅳ の ②）
+        // ブロックのポインタ（従来の経路を通ったら null・外の生成がポインタのスロットへ移す・3-1 の ⅳ の ②）
         let blk = self.fresh_reg();
         self.ec(&format!("{blk} = phi ptr [ {p}, %{bfast_end} ], [ null, %{bslow} ]"));
         self.built_blocks.insert(r.clone(), (blk.clone(), class.to_string()));
@@ -134,7 +134,7 @@ impl<'a> GenCtx<'a> {
                 self.owned_built.insert(r.clone(), (blk, slot));
             }
             None => {
-                // どちらの道も作りたての値を新しいスロットに積む（`CB_CONSTRUCT_IC` と同じ・12-1）。生成の結果（3-1 の ⅳ の ①）
+                // どちらの経路も作りたての値を新しいスロットに積む（`CB_CONSTRUCT_IC` と同じ・12-1）。生成の結果（3-1 の ⅳ の ①）
                 self.fresh_regs.insert(r.clone());
                 self.built_regs.insert(r.clone());
             }
@@ -150,7 +150,7 @@ impl<'a> GenCtx<'a> {
     /// 仮引数と同じで、少なくとも 1 つの引数をポインタへ書けるとき。引数ごとに:
     /// - `float` / `int` のスロットへ同じ種類の数: ポインタへ書く（`store_auto_init` の `fill_empty_field` と同じ結果）
     /// - ポインタのスロット（`SlotKind::Inst`）へ、宣言の型と同じクラスをポインタへ書いて作ったばかりの値（`built_blocks`・`__copy__` を持たない
-    ///   クラス）: 子のブロックのポインタをスロットへ書く。子がアリーナに積んだ値なら子の参照の数を 1 足す（アリーナのスロットの参照は後の片付けで減る）。
+    ///   クラス）: 子のブロックのポインタをスロットへ書く。子がアリーナに積んだ値なら子の参照カウントを 1 足す（アリーナのスロットの参照は後の片付けで減る）。
     ///   アリーナに積まずに作った子（`owned_built`・3-10 の ⅰ）は、子の持っているポインタの参照をスロットへ移す（足さない・一時領域を空にする）。
     ///   `store_auto_init` の格納（束縛は共有していない値なので写さない・フリーズの解除は作ったばかりなので何もしない・格納も写さない）と
     ///   同じ結果
@@ -163,7 +163,7 @@ impl<'a> GenCtx<'a> {
     /// `owned`（この生成も外の生成がスロットへ移す子・3-10 の ⅰ）なら `CB_ALLOC_INSTANCE` / `CB_INIT_SLOTS_AT` でアリーナに積まずに作る
     /// （[`Self::emit_direct_construct`] と同じ）。
     /// 合成した `__init__` で作るインスタンスを、格納する前の状態で持っているポインタとして作る（`CB_ALLOC_INSTANCE` の引数 `args`: セル・
-    /// 照合のセル・名前・長さ・表・順・数）。結果はブロックのポインタか null（外れ: 呼ぶ側は今までの道へ）。
+    /// 照合のセル・名前・長さ・表・順・数）。結果はブロックのポインタか null（外れ: 呼ぶ側は従来の経路へ）。
     /// クラスの型記述子を DLL に出し（3-19 の ⅲ）既定値の無いクラスなら、先に `@_ar_inst_new`（`heap_ops`・3-23 の ⅱ）で型記述子だけから作り
     /// （照合のセルがその型記述子を覚えていれば・3-19 の ⅳ）、作れなければ `CB_ALLOC_INSTANCE`（箇所のクラスを確かめてセルに覚える）。
     /// 可変のフラグの bit は、合成した `__init__` の格納の順のスロットのうち `mut` のスロット（`new_direct_instance` の計画と同じ: 照合が確かめる）。
@@ -228,7 +228,7 @@ impl<'a> GenCtx<'a> {
             let put = match (d.kind, vt) {
                 (SlotKind::F64, Ty::Float) => Put::Num("double", d.word),
                 (SlotKind::I64, Ty::Int) => Put::Num("i64", d.word),
-                // 昇格・型の違う数は今までの道（`store_auto_init` の変換と誤り）
+                // 昇格・型の違う数は従来の経路（`store_auto_init` の変換とエラー）
                 (SlotKind::F64 | SlotKind::I64, Ty::Int | Ty::Float) => return None,
                 (SlotKind::Inst, Ty::Handle) => match (self.built_blocks.get(v), sc.inst_types[idx].as_ref()) {
                     (Some((blk, c)), Some(t)) if c == t && !self.copy_hook_classes.contains(c) => {
@@ -287,7 +287,7 @@ impl<'a> GenCtx<'a> {
         let has_rest = puts.iter().any(|p| matches!(p, Put::Rest));
         let n = order.len();
         let ord = format!("{table}_ord");
-        // セルは今までの道（`CB_CONSTRUCT_ARGS(_BUILT)`）と共有する（どちらもクラスの型記述子のポインタを入れる）。照合のセルは別
+        // セルは従来の経路（`CB_CONSTRUCT_ARGS(_BUILT)`）と共有する（どちらもクラスの型記述子のポインタを入れる）。照合のセルは別
         let cell = self.ic_cell();
         let checked = self.ic_cell();
         let name = self.str_const(class.as_bytes());
@@ -300,7 +300,7 @@ impl<'a> GenCtx<'a> {
             out
         });
         let (btry, bfill, binl, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        // 移す子のブロックがどれも取れていること（子が今までの道で作られたら null）。領域へ作った `str` はボックスがあること（空なら誤りが積まれて
+        // 移す子のブロックがどれも取れていること（子が従来の経路で作られたら null）。領域へ作った `str` はボックスがあること（空ならエラーが積まれて
         // いる）。数の `list` はコピーを作って一時領域に持ち、作れたこと（3-14 の ⅲ）
         let mut all_blocks: Option<String> = None;
         for p in puts.iter_mut() {
@@ -340,7 +340,7 @@ impl<'a> GenCtx<'a> {
 
         self.start_block(&btry);
         // (アリーナのハンドル〔持っているポインタなら 0〕, ブロックのポインタ, 持っているポインタの一時領域)
-        // ブロックのポインタは、アリーナに積む道ではポインタへ書く区画の頭で読む（今までと同じ位置）
+        // ブロックのポインタは、アリーナに積む経路ではポインタへ書く区画の頭で読む（今までと同じ位置）
         let (h, p_owned, slot) = if let Some(out) = &out {
             let h = self.call_cb(CB_NEW_INSTANCE, &[
                 cell.clone(), checked, name, format!("i32 {len}"), table, ord, format!("i32 {n}"), format!("ptr {out}"),
@@ -376,7 +376,7 @@ impl<'a> GenCtx<'a> {
             let ok = self.fresh_reg();
             self.ec(&format!("{ok} = icmp ne i32 {done}, 0"));
             match (&slot, &p_owned) {
-                // 何も格納しなかった: アリーナに積まずに作ったインスタンスを放してから今までの道へ
+                // 何も格納しなかった: アリーナに積まずに作ったインスタンスを放してから従来の経路へ
                 (Some(slot), Some(p)) => {
                     let bundo = self.fresh_blk();
                     self.br_cond(&ok, &binl, &bundo);
@@ -435,7 +435,7 @@ impl<'a> GenCtx<'a> {
                     self.ec(&format!("store ptr null, ptr {child_slot}"))
                 }
                 Put::Move(b, _, None) => {
-                    // 子の参照の数を 1 足す（バイト 0〜7 の下位・作ったばかりで共有中でも借用中でもない）
+                    // 子の参照カウントを 1 足す（バイト 0〜7 の下位・作ったばかりで共有中でも借用中でもない）
                     let (w, w1) = (self.fresh_reg(), self.fresh_reg());
                     self.ec(&format!("{w} = load i64, ptr {b}, align 8"));
                     self.ec(&format!("{w1} = add i64 {w}, 1"));
@@ -454,13 +454,13 @@ impl<'a> GenCtx<'a> {
         self.br(&bdone);
 
         self.start_block(&bslow);
-        // 数の `list` のコピーは放す（今までの道が名前の値から写す）
+        // 数の `list` のコピーは放す（従来の経路が名前の値から写す）
         for p in &puts {
             if let Put::ListCopy(_, _, _, Some((_, tmp))) = p {
                 self.drop_temp_owned(tmp);
             }
         }
-        // アリーナに積まずに作った子・領域へ作った `str` は、ここでアリーナへ移す（今までの道はハンドルで受ける）
+        // アリーナに積まずに作った子・領域へ作った `str` は、ここでアリーナへ移す（従来の経路はハンドルで受ける）
         let slow_args: Vec<(String, Ty)> = args.iter().map(|(v, t)| (self.settle_owned(v, false), *t)).collect();
         let h2 = self.emit_construct_args(cell, class, &slow_args, mask);
         let bslow_end = self.cur_blk.clone();
@@ -471,7 +471,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{r} = phi i64 [ {h}, %{binl_end} ], [ {h2}, %{bslow_end} ]"));
         let blk = self.fresh_reg();
         self.ec(&format!("{blk} = phi ptr [ {p}, %{binl_end} ], [ null, %{bslow_end} ]"));
-        // スロットへ移した子（どの道でも一時領域は空になった）を表から外す
+        // スロットへ移した子（どの経路でも一時領域は空になった）を表から外す
         for put in &puts {
             if let Put::Move(_, _, Some(child_slot)) | Put::StrMove(child_slot, _) | Put::ListCopy(_, _, _, Some((_, child_slot))) = put {
                 self.forget_owned_slot(child_slot);
@@ -504,7 +504,7 @@ impl<'a> GenCtx<'a> {
     /// もの（ハンドルではない）で、生成（[`Self::emit_slot_construct`]）がスロットへ移すか、[`Self::settle_owned`] がアリーナへ移す。
     ///
     /// ポインタで持つ `str` の名前（`str_locals.rs`）の引数（3-24 の ⅹⅲ）は、ボックスの参照を 1 つ足して一時領域へ写す（`emit_str_slot_copy`・
-    /// コールバックを呼ばない。名前の領域が空なら一時領域も空で、生成は今までの道へ回る）。
+    /// コールバックを呼ばない。名前の領域が空なら一時領域も空で、生成は従来の経路へ回る）。
     ///
     /// 例: `Body("s" + str(i), ..)`（`Body` の最初のフィールドが `name: str`）の `"s" + str(i)`・`Node(i, None, s)` の `s`
     pub(super) fn str_construct_arg(&mut self, func: &Expr, i: usize, n: usize, e: &Expr) -> Option<(String, Ty)> {
@@ -545,7 +545,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 生成の引数 `v` が、クラス `class` の `idx` 番目のフィールド（`list` のスロット）へコピーをポインタで入れられる、ポインタで持つ数の `list` のローカル
-    /// （`addr_list_vals`・3-7 の ③）か（3-14 の ⅲ）: 並びが数で、フィールドの宣言の型が同じ要素の `list[float]` / `list[int]` のとき。
+    /// （`addr_list_vals`・3-7 の ③）か（3-14 の ⅲ）: 配列が数で、フィールドの宣言の型が同じ要素の `list[float]` / `list[int]` のとき。
     fn num_list_field_arg(&self, class: &str, idx: usize, v: &str) -> Option<super::super::owned_lists::AddrList> {
         let l = self.addr_list_vals.get(v).filter(|l| l.obj.is_none())?;
         let sc = self.slot_classes.get(class)?;
@@ -722,7 +722,7 @@ impl<'a> GenCtx<'a> {
                 return self.gen_module_fn_call(&name, args);
             }
         }
-        // ── ポインタで呼ぶ変種（7-14）: 受け手と引数のポインタが確かめられたときだけ。外れたら下の今までの呼び出し ──
+        // ── ポインタで呼ぶ変種（7-14）: レシーバと引数のポインタが確かめられたときだけ。外れたら下の今までの呼び出し ──
         if let Expr::Attr { object, attr, .. } = func {
             if let Some(r) = self.emit_blk_method_call(func, object, attr, args, site) {
                 return r;
@@ -731,7 +731,7 @@ impl<'a> GenCtx<'a> {
         if let Some(r) = self.gen_method_call_expr(func, args, site) {
             return r;
         }
-        // trait 型の受け手: このモジュールの実装を確かめて直接呼ぶ（2-16）
+        // trait 型のレシーバ: このモジュールの実装を確かめて直接呼ぶ（2-16）
         if let Some(r) = self.emit_trait_method_call(func, args, site) {
             return r;
         }
@@ -875,7 +875,7 @@ impl<'a> GenCtx<'a> {
         SLOT.to_string()
     }
 
-    /// `obj.m(args)` を、このモジュールのメソッドの直接呼び出しで呼ぶ（受け手のクラスが分かり、呼べるメソッドのとき）。
+    /// `obj.m(args)` を、このモジュールのメソッドの直接呼び出しで呼ぶ（レシーバのクラスが分かり、呼べるメソッドのとき）。
     /// 当てはまらなければ何も出さずに `None`（呼ぶ側がハンドル ABI の [`Self::gen_call`] を使う）。
     pub(in crate::partial_compiler::llvm_codegen) fn gen_method_call_expr(&mut self, func: &Expr, args: &[CallArg], site: CallSite<'_>) -> Option<(String, Ty)> {
         // ── Typed intra-module method calls on known class instances ──
@@ -886,7 +886,7 @@ impl<'a> GenCtx<'a> {
                 if self.direct_callee(&sym, args.len(), true) {
                     let ret_ty = self.fn_sigs.get(&sym).map(|s| s.ret).unwrap_or(Ty::Handle);
 
-                    // ガード付き（注釈で決めた受け手）は生値を返す道を使わず、ハンドル ABI の
+                    // ガード付き（注釈で決めたレシーバ）は生値を返す経路を使わず、ハンドル ABI の
                     // ガード付き呼び出し（`gen_call`）で呼ぶ（外れたときの名前による呼び出しはハンドルを返す）。
                     if matches!(ret_ty, Ty::Float | Ty::Int) && !*guarded {
                         // Preferred: _fast variant — passes pre-read field values as
@@ -922,7 +922,7 @@ impl<'a> GenCtx<'a> {
                         return Some(self.emit_direct_method_call_typed(&sym, &cls, object, &oh, ot, args, &arg_exprs, None));
                     }
 
-                    // ガード付きの受け手で `int` / `float` を返すメソッド: 当たりの道の生の値のまま合流する（7-5）
+                    // ガード付きのレシーバで `int` / `float` を返すメソッド: 当たりの経路の生の値のまま合流する（7-5）
                     if matches!(ret_ty, Ty::Float | Ty::Int) {
                         let arg_exprs: Vec<(String, Ty)> = args.iter()
                             .map(|a| self.gen_expr(a.expr())).collect();
@@ -949,7 +949,7 @@ impl<'a> GenCtx<'a> {
         if let Some(r) = self.gen_push_text(func, args, site) {
             return r;
         }
-        // ポインタで受け取る仮引数を持つ自由関数の直接呼び出し（3-10 の ⅲ）: 引数の評価から（下の道と同じ順）
+        // ポインタで受け取る仮引数を持つ自由関数の直接呼び出し（3-10 の ⅲ）: 引数の評価から（下の経路と同じ順）
         // 仮引数を具体化した変種があればそれを呼ぶ（3-4 の ⅴ・`spec.rs`）
         let spec_name = ident_name(func).and_then(|n| self.direct_callee(n, args.len(), false).then(|| self.spec_callee(func)).flatten());
         if let Some(name) = spec_name.as_deref().or(ident_name(func)).filter(|n| self.addr_params.contains_key(*n)) {
@@ -959,7 +959,7 @@ impl<'a> GenCtx<'a> {
                 return self.to_handle(&v, t);
             }
         }
-        // ポインタで受け取る仮引数を持つメソッドの、受け手のクラスが確かな直接呼び出し（3-10 の ⅻ）: 引数の評価から（下の道と同じ順）
+        // ポインタで受け取る仮引数を持つメソッドの、レシーバのクラスが確かな直接呼び出し（3-10 の ⅻ）: 引数の評価から（下の経路と同じ順）
         if let Some(r) = self.gen_addr_method_call(func, args) {
             return r;
         }
@@ -983,7 +983,7 @@ impl<'a> GenCtx<'a> {
         for k in marks.into_iter().chain(append_mark) {
             self.owned_build_for.remove(&k);
         }
-        // `append` の道がポインタのまま移す（下の `settle_owned_args` でアリーナへ移さない）
+        // `append` の経路がポインタのまま移す（下の `settle_owned_args` でアリーナへ移さない）
         let held = append_mark.and_then(|_| {
             let v = arg_exprs.first()?.0.clone();
             self.owned_built.remove(&v).map(|h| (v, h))
@@ -993,7 +993,7 @@ impl<'a> GenCtx<'a> {
                 && !self.locals.contains_key(*name)
                 && args.iter().all(|a| matches!(a, CallArg::Positional(_)))
         });
-        // ポインタのまま渡す引数は、生成の道（下の `construct`）だけが受ける
+        // ポインタのまま渡す引数は、生成の経路（下の `construct`）だけが受ける
         debug_assert!(!by_addr || construct.is_some());
         if construct.is_none() {
             self.settle_owned_args(&mut arg_exprs);
@@ -1094,7 +1094,7 @@ impl<'a> GenCtx<'a> {
         }
 
         // モジュール内のクラスの生成（5-1・D-4）: 値として引かず、VM の `Call` と同じ `instantiate_evaled` を直接呼ぶ。
-        // ローカルに同名があればそちら（`is_module_fn` と同じ理由）。キーワード引数は今までどおり汎用の道。
+        // ローカルに同名があればそちら（`is_module_fn` と同じ理由）。キーワード引数は今までどおり汎用の経路。
         if let Some(name) = construct {
             return self.gen_construct_call(name, func, args, arg_exprs);
         }
@@ -1149,7 +1149,7 @@ impl<'a> GenCtx<'a> {
 pub(in crate::partial_compiler::llvm_codegen) struct CallSite<'s> {
     pub(in crate::partial_compiler::llvm_codegen) node_id: u32,
     pub(in crate::partial_compiler::llvm_codegen) span: &'s crate::token::Span,
-    /// ソースに書かれた引数の数。メソッドの呼び出しで省いた既定値を埋めたとき（2-12）、名前による呼び出し（ガードが外れた道）には
+    /// ソースに書かれた引数の数。メソッドの呼び出しで省いた既定値を埋めたとき（2-12）、名前による呼び出し（ガードが外れたときの経路）には
     /// 書かれた分だけを渡す（既定値は実際のクラスのもの）。
     pub(in crate::partial_compiler::llvm_codegen) written: usize,
 }

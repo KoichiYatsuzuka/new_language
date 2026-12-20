@@ -1,7 +1,7 @@
 // cb_count.rs — 診断 `AR_CB_COUNT=1`: コンパイル済みのコードがコールバックを呼んだ回数をスロットごとに数える（object_memory_plan.md 3-15）。
 //
 // 目標（利用者の方針 2026-12-07）はコンパイル済みのコードをインタープリターなしで動く形にすること。静的な呼び出し箇所の数
-// （`scripts/handle_census.ps1`）は外れた道の箇所も数えるので、実行時に本当に呼んだ回数をここで数える:
+// （`scripts/handle_census.ps1`）は外れたときの経路の箇所も数えるので、実行時に本当に呼んだ回数をここで数える:
 // - `AR_CB_COUNT` を付けて `--compile` すると、生成 IR のコールバックを引くたびに DLL の表 `_cb_counts`（スロットごとの `u64`）へ 1 を足す
 //   （`llvm_codegen::cb_count_instrument`）
 // - `AR_CB_COUNT` を付けて走らせると、`.arc` を読み込んだときにその表を覚え（[`register`]）、終わったときに全部の表を足して標準エラーへ
@@ -9,7 +9,7 @@
 // - 関数ごとの回数も出す（object_memory_plan.md 3-14 の ⅰ）: 箇所ごとの表 `_cb_sites` と、箇所の `関数\tスロット` の表 `_cb_site_map` を読み、
 //   `CB-SITE\t<.arc の名前>\t<関数>\t<スロット>\t<名前>\t<頼り方>\t<回数>` を出す（.arc・関数・スロットごとに足す・回数が 0 のものは出さない）
 // ⚠ 表を読むのはインタープリターのスレッドが終わった後なので、DLL を読み込み直して参照を残し（`forget`）、解放されないようにする。
-// ⚠ 誤りで `process::exit` した実行は出さない（`obj_census` と同じ）。
+// ⚠ エラーで `process::exit` した実行は出さない（`obj_census` と同じ）。
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -25,7 +25,7 @@ struct SiteTable {
     sites: Vec<(String, usize)>,
 }
 
-/// `_cb_site_map` の文字列（`関数<TAB>スロット<改行>` の行）を (関数, スロット) の並びにする。読めない行も捨てずにスロット `usize::MAX` にする
+/// `_cb_site_map` の文字列（`関数<TAB>スロット<改行>` の行）を (関数, スロット) のレイアウトにする。読めない行も捨てずにスロット `usize::MAX` にする
 /// （箇所の番号をずらさない）。例: `"f_impl\t19\n"` → `[("f_impl", 19)]`
 fn parse_site_map(text: &str) -> Vec<(String, usize)> {
     text.lines()
@@ -47,7 +47,7 @@ pub(crate) fn register(lib_path: &std::path::Path) {
     if !enabled() {
         return;
     }
-    // 終わりまで解放させない参照（読み込み直すと参照の数が増えるだけ・同じポインタに載る）
+    // 終わりまで解放させない参照（読み込み直すと参照カウントが増えるだけ・同じポインタに載る）
     // SAFETY: 既に読み込んだ DLL をもう一度読み込むだけ（初期化は走り終えている）
     let Ok(lib) = (unsafe { libloading::Library::new(lib_path) }) else { return };
     // SAFETY: 表は生成コードが `[N x i64]` の大域として出す。ポインタだけを覚える

@@ -8,7 +8,7 @@ class Tag:
     mut label: str
     mut n: int
 
-    # 仮引数はフィールドと同じ並び（違うと合成した `__init__` と重なりコンパイルされない・open_bugs.md #3）
+    # 仮引数はフィールドと同じレイアウト（違うと合成した `__init__` と重なりコンパイルされない・open_bugs.md #3）
     fn __init__(mut self, let key: str, let label: str, let n: int) -> None:
         self.key = key
         self.label = label
@@ -27,11 +27,11 @@ class Pair:
     mut name: str
     mut other: str
 
-# 受け手が注釈で決まる仮引数
+# レシーバが注釈で決まる仮引数
 fn put(mut t: Tag, let s: str) -> None:
     t.label = s
 
-# 値が `str` のローカル（連結で束縛）・受け手は作ったローカル
+# 値が `str` のローカル（連結で束縛）・レシーバは作ったローカル
 fn churn_local(let n: int) -> int:
     mut t = Tag("k", "a", 0)
     mut total = 0
@@ -50,7 +50,7 @@ fn churn_calls(let n: int) -> int:
         total += len(t.label)
     return total
 
-# 作って捨てる（`__init__` の最初の書き込みを周ごとに）
+# 作って捨てる（`__init__` の最初の書き込みを反復ごとに）
 fn churn_make(let n: int) -> int:
     mut total = 0
     for i in range(n):

@@ -2,8 +2,8 @@
 # （native_object_access_plan.md 1-1・D-7）
 #
 # ネイティブコードは、本体で書き換えないクラス型の仮引数のフィールドを入口で 1 回だけ読む
-# （先読み）。⚠ 以前は `mut` の受け手も先読みしていたので、メソッド・関数経由で書き換わると
-# 古い値を読んでいた（`after_inc` が非コンパイル 1・コンパイル済み 0）。今は `let` の受け手だけ。
+# （先読み）。⚠ 以前は `mut` のレシーバも先読みしていたので、メソッド・関数経由で書き換わると
+# 古い値を読んでいた（`after_inc` が非コンパイル 1・コンパイル済み 0）。今は `let` のレシーバだけ。
 #
 # Compile with:
 #   cargo run --release -- --compile examples/interop/test_modules/native_preread_module.ar

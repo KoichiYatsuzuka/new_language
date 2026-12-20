@@ -185,7 +185,7 @@ pub(crate) fn local_crate_src(source: &CrateSource) -> Option<(PathBuf, String)>
     }
 }
 
-/// 互換な `pub fn` / `pub struct` が 1 つも無いときの誤り（`rs_loader::load` と共有）。
+/// 互換な `pub fn` / `pub struct` が 1 つも無いときのエラー（`rs_loader::load` と共有）。
 pub(crate) fn no_compatible_items(module_name: &str) -> String {
     format!(
         "import[rs] `{module_name}`: no compatible pub fn or pub struct found \

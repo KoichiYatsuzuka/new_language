@@ -89,7 +89,7 @@ def value_type(v):
 
 
 def params_text(fn, drop_first):
-    """`inspect.signature` から引数の並び（型は `Any`・既定値は `...`）。読めなければ `None`。"""
+    """`inspect.signature` から引数の配列（型は `Any`・既定値は `...`）。読めなければ `None`。"""
     try:
         sig = inspect.signature(fn)
     except (ValueError, TypeError):
@@ -171,7 +171,7 @@ def class_lines(name, cls):
             seen.add(mname)
             if isinstance(attr, (staticmethod, types.BuiltinFunctionType)) or isinstance(attr, classmethod) \
                     or isinstance(attr, types.ClassMethodDescriptorType):
-                # 静的メソッド・クラスメソッド（`dict.fromkeys`）: 型スタブでは受け手を書かない
+                # 静的メソッド・クラスメソッド（`dict.fromkeys`）: 型スタブではレシーバを書かない
                 fn = getattr(cls, mname, attr)
                 lines.append("    @staticmethod")
                 lines.append(def_line(mname, fn, "    ", True, static=True))
@@ -188,7 +188,7 @@ def class_lines(name, cls):
 
 
 def module_stub(modname):
-    """モジュール 1 つのスタブ（行の並び）。import できなければ `None`。"""
+    """モジュール 1 つのスタブ（行の配列）。import できなければ `None`。"""
     try:
         mod = importlib.import_module(modname)
     except Exception:
@@ -225,7 +225,7 @@ def default_typeshed():
 
 
 def typeshed_stub(root, commit, modname):
-    """typeshed の `stdlib` にあるモジュールのスタブ（行の並び）。無ければ `None`。"""
+    """typeshed の `stdlib` にあるモジュールのスタブ（行の配列）。無ければ `None`。"""
     stdlib = os.path.join(root, "stdlib")
     for path in (os.path.join(stdlib, f"{modname}.pyi"), os.path.join(stdlib, modname, "__init__.pyi")):
         if os.path.exists(path):

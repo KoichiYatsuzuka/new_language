@@ -108,7 +108,7 @@ pub(crate) fn render_cs_ars_text(pa: &ParsedAssembly, docs: &HashMap<String, Str
 // ---------------------------------------------------------------------------
 
 /// C# の `ref`/`out`（ELEMENT_TYPE_BYREF）パラメータは `mutable=true` で渡すこと。
-/// Arrow の `mut` パラメータとして型検査され、`let` 変数を渡す誤りを静的に捕捉する
+/// Arrow の `mut` パラメータとして型検査され、`let` 変数を渡すエラーを静的に捕捉する
 /// （`Param::bridge` 参照 — VS Code 拡張の cs_assembly.ts `isByRef → mut` と同じ規則）。
 /// 制限: C# の `in`（読み取り専用参照）もシグネチャ上は BYREF のため `mut` 扱いになる
 /// （過剰に厳しい側へ倒れる — `mut` 変数を渡せば通る）。
@@ -202,7 +202,7 @@ pub(crate) fn generate_stubs(pa: &ParsedAssembly, bridge: CsBridge) -> Result<Ve
                 name: c.name,
                 template_params,
                 // ⚠ C# スタブの基底は型引数を持たせていない（タスク 9.9）。
-                //   持たせるなら `bases` と同じ並びで詰めること。
+                //   持たせるなら `bases` と同じ順序で詰めること。
                 base_args: vec![Vec::new(); c.interface_names.len()],
                 bases: c.interface_names,
                 decorators: vec![],

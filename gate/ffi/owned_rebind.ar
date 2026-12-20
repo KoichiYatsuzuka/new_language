@@ -1,9 +1,9 @@
 # owned_rebind.ar — ポインタで持つローカルの束縛し直し（object_memory_plan.md 3-17）
-# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+# 値を確かめる。作ったオブジェクトを手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_rebind_module as m
 from ..lib.check import check_eq
 
-# n = 4: 周ごとに前の x（0, 0, 1, 2）+ 1 + 11、最後に x = 3
+# n = 4: 反復ごとに前の x（0, 0, 1, 2）+ 1 + 11、最後に x = 3
 check_eq(m.rebind_ctor(4), (0.0 + 0.0 + 1.0 + 2.0) + 12.0 * 4.0 + 3.0, "rebound by a constructor in a loop")
 check_eq(m.rebind_ctor(0), 0.0, "never rebound")
 # (i, 2i) を i = 1..4 で

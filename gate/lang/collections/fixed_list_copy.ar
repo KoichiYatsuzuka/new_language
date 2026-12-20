@@ -2,9 +2,9 @@
 #
 # `let b = a`・`mut c = a`（`a` は `mut`）はコピーを持つので、後の `a.append(..)` で `b` / `c` は変わらない。`mut` の仮引数へ
 # 渡した値を関数が伸ばせば呼んだ側の変数は伸びるが、その前に取った `let` のコピーは変わらない。
-# ⚠ 以前は `Interpreter::deep_copy_value` に `fixed_list` の腕が無く（`state` の `Rc` を共有）、`is_unshared` も
+# ⚠ 以前は `Interpreter::deep_copy_value` に `fixed_list` のアームが無く（`state` の `Rc` を共有）、`is_unshared` も
 #   いつも「共有していない」とみなしたので、3 つとも長さ 2 になった。
-# コンパイル済みの道は gate/ffi/native_fixed_list_copy.ar が確かめる。
+# コンパイル済みの経路は gate/ffi/native_fixed_list_copy.ar が確かめる。
 from ...lib.check import check_eq
 
 class V:

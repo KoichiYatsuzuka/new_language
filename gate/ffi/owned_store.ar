@@ -1,12 +1,12 @@
 # owned_store.ar — 作りたての子をフィールドへポインタのまま移す格納 `p.c = C(..)`（object_memory_plan.md 3-10 の ⅸ）
-# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+# 値を確かめる。作ったオブジェクトを手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_store_module as m
 from ..lib.check import check_eq
 
-# 周 i: 前の子の x（0, 0, 1, 2）+ 新しい子の x * 10（0, 10, 20, 30）、最後の y = 1 + 1
+# 反復 i: 前の子の x（0, 0, 1, 2）+ 新しい子の x * 10（0, 10, 20, 30）、最後の y = 1 + 1
 check_eq(m.run_local(4), (0.0 + 0.0 + 1.0 + 2.0) + (0.0 + 10.0 + 20.0 + 30.0) + 2.0, "a mut local's child replaced each round")
 check_eq(m.run_ret(4), 0.0 + 2.0 + 4.0 + 6.0, "the result of a function returning a fresh value")
-# 周 i: 前の子の x（0, 1, 2）+ 新しい子の x * 100（100, 200, 300）、hits 3
+# 反復 i: 前の子の x（0, 1, 2）+ 新しい子の x * 100（100, 200, 300）、hits 3
 check_eq(m.run_pass(3), (0.0 + 1.0 + 2.0) + (100.0 + 200.0 + 300.0) + 3.0, "a mut local passed to a parameter that replaces its child")
 
 # VM から呼ぶ（ポインタは渡らない・呼ぶ側の変数と共有する）
@@ -35,7 +35,7 @@ check_eq(m.fill_lazy(z, 4.0), 4.0, "a store into a field __init__ left empty")
 check_eq(z.pos.x, 4.0, "the stored child is seen by the VM")
 check_eq(m.fill_lazy(z, 6.0), 6.0, "a second store into the now filled field")
 
-# 変数の値の格納（3-10 の ⅺ）: 周 i で b.pos.x = 1 + i → 1 + 2 + 3、q.y = 2、b.pos.y = 2 + 10
+# 変数の値の格納（3-10 の ⅺ）: 反復 i で b.pos.x = 1 + i → 1 + 2 + 3、q.y = 2、b.pos.y = 2 + 10
 check_eq(m.store_var(3), 6.0 + 2.0 + 12.0, "a mut local's value is copied into the field")
 mut pb = m.Body("pm", m.V(0.0, 0.0), m.V(0.0, 0.0), 0)
 mut pv = m.V(7.0, 8.0)

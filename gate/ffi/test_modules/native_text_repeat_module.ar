@@ -40,6 +40,6 @@ fn grow(let n: int) -> list[int]:
     lens.append(len(s))
     return lens
 
-# 誤りの順: `count_of(..) * checked(..)` は数が先
+# エラーの順: `count_of(..) * checked(..)` は数が先
 fn order(let a: int, let b: int) -> str:
     return count_of(a) * checked(b) + "!"

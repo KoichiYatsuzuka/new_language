@@ -160,7 +160,7 @@ impl Interpreter {
             Value::Instance(_) => self.apply_freeze_to_value(val, true),
             // 中身を写すのは、`__freeze__` を呼ぶときだけ（`freeze_elements`・speed_plan.md 3-3。以前はインスタンスがあれば写した）
             Value::List(rc) => {
-                // 数の並びは中に凍らせるものを持たない（2-4 の ②）
+                // 数の配列は中に凍らせるものを持たない（2-4 の ②）
                 if rc.borrow().is_numeric() || rc.borrow().with_slice(|xs| Self::freeze_elements(xs.iter())) {
                     return Ok(());
                 }
@@ -175,7 +175,7 @@ impl Interpreter {
                 items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true))
             }
             Value::Dict(rc) => {
-                // 値の並び（2-4 の ③）: 数の並びは中に凍らせるものを持たない
+                // 値の配列（2-4 の ③）: 数の配列は中に凍らせるものを持たない
                 let vals_done = {
                     let d = rc.borrow();
                     let vals = d.value_list();

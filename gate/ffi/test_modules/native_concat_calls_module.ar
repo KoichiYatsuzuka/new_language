@@ -2,7 +2,7 @@
 # gate/ffi/native_concat_calls.ar が読む。
 #
 # `str` を返す関数（`str_returns.rs` が領域へ書かせる形）を連結の部分で呼ぶと、結果を一時領域へ書かせ、領域をスロットのポインタとして
-# 連結へ渡す（アリーナに積まない）。部分は左から評価し、誤りで抜けたら一時領域は空のまま放す。
+# 連結へ渡す（アリーナに積まない）。部分は左から評価し、エラーで抜けたら一時領域は空のまま放す。
 
 class Holder:
     mut name: str
@@ -60,7 +60,7 @@ fn quoted(let i: int) -> str:
 fn nested(let i: int) -> str:
     return wrap(word(i) + "x") + "!"
 
-# 連結の途中で誤り（一時領域は空のまま）
+# 連結の途中でエラー（一時領域は空のまま）
 fn fails_inside(let i: int) -> str:
     return "a" + checked(i) + "b"
 
@@ -77,7 +77,7 @@ fn caught(let n: int) -> list[str]:
 fn before_and_after(mut o: Holder) -> str:
     return o.name + bump(o) + o.name
 
-# 長さだけを数える道（今までどおり）
+# 長さだけを数える経路（今までどおり）
 fn lens(let n: int) -> int:
     mut acc = 0
     for i in range(n):

@@ -12,7 +12,7 @@ fn build(let n: int) -> float:
         s += e
     return s + xs[0] + xs[-1] + float(len(xs))
 
-# 要素つきのリテラル・整数の並び・複合代入・負の添字への書き込み
+# 要素つきのリテラル・整数の配列・複合代入・負の添字への書き込み
 fn ints(let n: int) -> int:
     mut xs: list[int] = [1, 2, n]
     xs[0] += 10
@@ -40,7 +40,7 @@ fn give(let n: int) -> list[float]:
         xs.append(float(i))
     return xs
 
-# 範囲の外の添字（今までの道の `IndexError`）
+# 範囲の外の添字（従来の経路の `IndexError`）
 fn read_at(let n: int) -> float:
     mut xs: list[float] = [1.5, 2.5]
     return xs[n]
@@ -50,7 +50,7 @@ fn write_at(let n: int) -> float:
     xs[n] = 9.0
     return xs[0] + xs[1]
 
-# ループの中で周ごとに作る（周の終わりに放す）
+# ループの中で反復ごとに作る（反復の終わりに放す）
 fn per_round(let n: int) -> float:
     mut s = 0.0
     for i in range(n):

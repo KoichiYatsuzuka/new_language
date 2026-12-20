@@ -21,12 +21,12 @@
 #   * 例題を %TEMP% の作業場所へ exe ごと・モードごとに写して走らせる（リポジトリを汚さない）。コンパイル済みのモードは
 #     **測る exe 自身で** sim_core / micro_core を --compile する（.arc は作った exe の codegen を埋め込むので、
 #     片方の .arc を他方が読むと比較にならない）
-#   * 参照のモード（exe によらないので 1 周に 1 回だけ走らせる・表の exe は `ref`）: `python` は python/*.py を PATH の python で、
+#   * 参照のモード（exe によらないので 1 回に 1 回だけ走らせる・表の exe は `ref`）: `python` は python/*.py を PATH の python で、
 #     `cxx_val` / `cxx_heap` は cxx/*.cpp を clang++ -O2（ar_config.json の llvm.path）で。値で持つ形と 1 個ずつヒープに置く形
 #     （speed_plan.md 1-1）。Python を測ると、最後の exe の interp / native と並べた `vs python` の表（比）も出す
 #   * C++ の DLL のモード（cpp）は sim_kernels.dll を MSVC で作る（ar_config.json の cpp.msvc）。作れなければそのモードを
 #     `SKIPPED cpp: <理由>` と出して飛ばす
-#   * モードと exe を交互に走らせ、1 周目は捨てる（新しいファイルの読み込み・Defender の検査）
+#   * モードと exe を交互に走らせ、1 回目は捨てる（新しいファイルの読み込み・Defender の検査）
 #   * CHECK（区間の結果）がモード間・exe 間で一致するかを見る（速くなったのではなく計算をしていないだけ、を見逃さない）
 #   * 1 回の実行は -TimeoutSec で打ち切り、プロセスの木ごと止めて ABNORMAL TERMINATION を出す
 #
@@ -257,7 +257,7 @@ foreach ($mode in $Modes) {
 }
 if ($runModes.Count -eq 0 -and $refCmd.Count -eq 0) { throw 'no mode to run' }
 
-# ── 計測（モードと exe を交互に・1 周目は捨てる） ───────────────────────────────────
+# ── 計測（モードと exe を交互に・1 回目は捨てる） ───────────────────────────────────
 $acc = @{}
 $checks = @{}
 for ($r = 0; $r -le $Reps; $r++) {

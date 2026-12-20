@@ -212,7 +212,7 @@ fn find_first(let xs: list[float], let limit: float) -> list[float]:
         loop_yield y + 0.5
     return r
 
-# 内包表記の入れ子・match の腕の中の loop_yield（open_bugs.md #32: 以前のコンパイル済みコードは None を返した）
+# 内包表記の入れ子・match のアームの中の loop_yield（open_bugs.md #32: 以前のコンパイル済みコードは None を返した）
 fn flatten(let xss: list[list[float]]) -> list[float]:
     return [x + 0.5 for xs in xss for x in xs]
 

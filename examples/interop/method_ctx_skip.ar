@@ -23,9 +23,9 @@ fn make(let k: int) -> pub.Pair:
 
 # ── 前半: private のメンバーを持つクラスはまだ無い ──
 mut ps: list[pub.Pair] = [make(0), make(10)]
-# 1 周目: (1, 1) と (11, 11) -> 101 + 1111
+# 1 回目: (1, 1) と (11, 11) -> 101 + 1111
 check("before: one round", pub.run_pairs(ps, 1), 101 + 1111)
-# 2〜4 周目: (2, 3) (12, 23) / (3, 6) (13, 36) / (4, 10) (14, 50)
+# 2〜4 回目: (2, 3) (12, 23) / (3, 6) (13, 36) / (4, 10) (14, 50)
 check("before: three rounds", pub.run_pairs(ps, 3), (203 + 1223) + (306 + 1336) + (410 + 1450))
 check("before: state", ps[0].a.n * 1000 + ps[0].b.n, 4010)
 

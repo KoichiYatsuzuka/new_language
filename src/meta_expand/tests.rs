@@ -970,7 +970,7 @@ fn an_instantiation_where_the_body_fits_is_accepted() {
 }
 
 /// ⚠⚠ **テンプレートクラスのメソッド呼び出しが丸ごと検査されていなかった**（フェーズ10 の発端）。
-/// 受け手のクラスを引く所が `GenericInstance` を見ておらず、検査が飛ばされていた。
+/// レシーバのクラスを引く所が `GenericInstance` を見ておらず、検査が飛ばされていた。
 #[test]
 fn method_calls_on_a_template_instance_are_checked() {
     let errs = expand_and_check(concat!(
@@ -1022,8 +1022,8 @@ fn a_list_field_of_a_type_parameter_is_accepted_and_checked() {
     assert!(!errs.iter().any(|m| m.contains("list[unknown]")), "出てはいけない: {errs:?}");
 }
 
-/// ⚠ 型変数に関係しない誤りは、テンプレートの本体と各具体化の**全部で**見つかる。
-/// 同じ誤りを具体化の数＋1 回出さないよう、1 件にまとめる（タスク 2-8 段階 2）。
+/// ⚠ 型変数に関係しないエラーは、テンプレートの本体と各具体化の**全部で**見つかる。
+/// 同じエラーを具体化の数＋1 回出さないよう、1 件にまとめる（タスク 2-8 段階 2）。
 #[test]
 fn the_same_error_is_not_repeated_for_every_instantiation() {
     let errs = expand_and_check(concat!(
@@ -1138,9 +1138,9 @@ fn a_module_s_own_instantiation_is_placed_before_its_use() {
     assert!(at < use_at, "使う文より前に置く");
 }
 
-/// ⚠⚠ `import` 先の具体化の型の誤りも出る（タスク 2-15）。具体化の本体で見つかった誤り（型引数を選んだ側の
-/// 誤り）と、テンプレートの本体の誤り（モジュール自身の誤り・known_bugs.md の #21 で import 側にも出す）の
-/// 両方が出る。テンプレートの本体でも出る誤りは、具体化の分を落として 1 回だけ出す。
+/// ⚠⚠ `import` 先の具体化の型のエラーも出る（タスク 2-15）。具体化の本体で見つかったエラー（型引数を選んだ側の
+/// エラー）と、テンプレートの本体のエラー（モジュール自身のエラー・known_bugs.md の #21 で import 側にも出す）の
+/// 両方が出る。テンプレートの本体でも出るエラーは、具体化の分を落として 1 回だけ出す。
 #[test]
 fn a_type_error_in_an_imported_instantiation_is_reported() {
     let out = expand_with_module(
@@ -1159,11 +1159,11 @@ fn a_type_error_in_an_imported_instantiation_is_reported() {
     let (errors, _, _) = crate::type_check::TypeChecker::check_program(&out);
     let msgs: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
     assert!(msgs.iter().any(|m| m.contains("Box[str]") && m.contains("declared")), "出ていない: {msgs:?}");
-    // テンプレートの本体の誤り（`label`）はモジュール自身の誤りとして 1 回だけ出す（具体化の同じ誤りは落とす）。
+    // テンプレートの本体のエラー（`label`）はモジュール自身のエラーとして 1 回だけ出す（具体化の同じエラーは落とす）。
     assert_eq!(msgs.iter().filter(|m| m.contains("label")).count(), 1, "1 回だけ出す: {msgs:?}");
 }
 
-/// ⚠⚠ **import したモジュールの本体の誤りは import した側の誤りとしても出る**（known_bugs.md の #21 ①）。
+/// ⚠⚠ **import したモジュールの本体のエラーは import した側のエラーとしても出る**（known_bugs.md の #21 ①）。
 /// 何か所から import しても 1 回だけ。以前は捨てていたので、`str` の変数に `1` が入ったまま動いた。
 #[test]
 fn a_module_s_own_errors_are_reported_to_the_importer() {
@@ -1268,7 +1268,7 @@ fn forbidden_builtins_are_rejected_while_expanding() {
     }
 }
 
-/// ⚠ 受け手の型で止める（メソッド名で並べると後から足したメソッドが素通りする）。
+/// ⚠ レシーバの型で止める（メソッド名で並べると後から足したメソッドが素通りする）。
 /// `EventLoop` は大域の単一値なので、生成を止めるだけでは足りない。
 #[test]
 fn the_event_loop_cannot_be_touched_while_expanding() {

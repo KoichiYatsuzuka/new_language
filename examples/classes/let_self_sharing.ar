@@ -1,20 +1,20 @@
-# let_self_sharing.ar — `let` の受け手に `let self` のメソッドを呼ぶと受け手を共有する
+# let_self_sharing.ar — `let` のレシーバに `let self` のメソッドを呼ぶとレシーバを共有する
 # （native_object_access_plan.md 6-1・D-8）。
 #
 # 値渡しの規則（`docs/spec.md`）: 複製するのは `mut` の値を `let` で受けるときだけ。`let self` も
-# 引数と同じ規則で、受け手が `let` の名前なら共有し、`mut` の名前・名前でない式なら複製する。
+# 引数と同じ規則で、レシーバが `let` の名前なら共有し、`mut` の名前・名前でない式なら複製する。
 # 共有しても、どちらの側からも書き換えられない（両方 `let`）ので結果は変わらない — `===` で同一性を見る
 # この形が唯一の網（`let_arg_sharing.ar` と同じ）。
-# ⚠ 以前の VM はメソッド呼び出しの命令が受け手の可変性を運ばず、`let self` を毎回 deep copy していた
+# ⚠ 以前の VM はメソッド呼び出しの命令がレシーバの可変性を運ばず、`let self` を毎回 deep copy していた
 #   （以下の True がすべて False になる。結果は同じで遅いだけ）。
-# `mut` の受け手が今までどおり複製されることは `let_self_mut_receiver.ar`。
+# `mut` のレシーバが今までどおり複製されることは `let_self_mut_receiver.ar`。
 #
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 
 class Box:
     mut v: int
 
-    # 受け手と引数が同じオブジェクトか（`let` の引数は `let` の名前なら共有される）
+    # レシーバと引数が同じオブジェクトか（`let` の引数は `let` の名前なら共有される）
     fn same(let self, let other: Box) -> bool:
         return self === other
 
@@ -52,6 +52,6 @@ for r in top.same_gen(top):
     results.append(r)
 check("let receiver of a generator method is shared", results[0], True)
 
-# 5. mut の受け手: let の引数（mut の名前から）が複製されるので、どちらにしても別のオブジェクト
+# 5. mut のレシーバ: let の引数（mut の名前から）が複製されるので、どちらにしても別のオブジェクト
 mut m = Box(3)
 check("mut receiver and mut argument are different objects", m.same(m), False)

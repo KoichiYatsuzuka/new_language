@@ -1,7 +1,7 @@
-# native_fused_rewind_module.ar — 並びを読む `for` の見出しは、積んだ周だけ巻き戻す（object_memory_plan.md 3-14 の ⅵ）
-# どのループも、ある周（誤りの道・`str(..)` を作る枝）でだけアリーナへ積む
+# native_fused_rewind_module.ar — レイアウトを読む `for` の見出しは、積んだ反復だけ巻き戻す（object_memory_plan.md 3-14 の ⅵ）
+# どのループも、ある反復（エラーの経路・`str(..)` を作る枝）でだけアリーナへ積む
 
-# `list[str]` を回る内側のループが、ときどき誤りを送る
+# `list[str]` を回る内側のループが、ときどきエラーを送る
 fn rare_raise(let n: int, let xs: list[str]) -> int:
     mut total = 0
     for i in range(n):
@@ -14,7 +14,7 @@ fn rare_raise(let n: int, let xs: list[str]) -> int:
             total += len(str(e)) * 10
     return total
 
-# 数の並びを回り、ある周だけ文字列を作る
+# 数の配列を回り、ある反復だけ文字列を作る
 fn rare_text(let xs: list[int]) -> int:
     mut total = 0
     for v in xs:
@@ -24,7 +24,7 @@ fn rare_text(let xs: list[int]) -> int:
             total += 1
     return total
 
-# ハンドルの並び（`list[list[int]]`）を回り、ある周だけ文字列を作る
+# ハンドルの配列（`list[list[int]]`）を回り、ある反復だけ文字列を作る
 fn rare_rows(let rows: list[list[int]]) -> int:
     mut total = 0
     for row in rows:
@@ -34,7 +34,7 @@ fn rare_rows(let rows: list[list[int]]) -> int:
             total += len(row)
     return total
 
-# 2 つずつ取る `for a, b in zip(..)` 相当（`enumerate` の数の並び）
+# 2 つずつ取る `for a, b in zip(..)` 相当（`enumerate` の数の配列）
 fn rare_pairs(let xs: list[int]) -> int:
     mut total = 0
     for i, v in enumerate(xs):

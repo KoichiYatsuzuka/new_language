@@ -1,6 +1,6 @@
 # guarded_numeric_ret_module.ar — guarded_numeric_ret.ar のコンパイル済みの側（copy_alloc_speed_plan.md 7-5）
 #
-# 受け手のクラスを型検査の注釈で決めたメソッド呼び出し（リストの要素・フィールドの受け手）は、実行時のガードを通ったときだけ
+# レシーバのクラスを型検査の注釈で決めたメソッド呼び出し（リストの要素・フィールドのレシーバ）は、実行時のガードを通ったときだけ
 # 直接呼ぶ。`int` / `float` を返すメソッドの結果は、ボックスに入れずに生の値のまま使う。
 
 class V:
@@ -53,7 +53,7 @@ fn count_fast(let bs: list[Body], let lim: float) -> int:
             n += 1
     return n
 
-# `mut self` のメソッド（受け手は書き換えられる要素）
+# `mut self` のメソッド（レシーバは書き換えられる要素）
 fn rescale(mut bs: list[Body], let k: float) -> float:
     mut t = 0.0
     for b in bs:

@@ -1,10 +1,10 @@
 # exp_log_builtin.ar — 組み込み関数 exp / log（任意の底の汎用関数）と exp2 / exp10 / log2 / log10（底を決めた版）
 #
-# 対になる誤りの例: exp_log_builtin_error.ar
+# 対になるエラーの例: exp_log_builtin_error.ar
 #
 # - exp(x, base=e) は base ** x、log(x, base=e) は底 base の対数。戻り値は常に float
 # - 底が 2 / 10 の log は log2 / log10 と同じ本体（log(1000, 10) は 3.0 ちょうど）
-# - 誤りは CPython の math と同じ: ValueError（定義域）・ZeroDivisionError（底 1）・OverflowError（溢れ）
+# - エラーは CPython の math と同じ: ValueError（定義域）・ZeroDivisionError（底 1）・OverflowError（溢れ）
 from ...lib.check import emit, check_output
 
 fn close(a: float, b: float) -> bool:
@@ -33,7 +33,7 @@ let nan: float = inf - inf
 emit([str(exp(inf)), str(exp(-inf)), str(exp(nan) != exp(nan))])     # inf 0.0 True
 emit([str(exp(-2000)), str(log(True))])                              # 0.0（下溢れは 0.0） 0.0
 
-# --- 誤り（CPython の math と同じ種類） ---
+# --- エラー（CPython の math と同じ種類） ---
 mut got: list[str] = []
 try:
     log(0)

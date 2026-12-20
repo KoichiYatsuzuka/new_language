@@ -1,5 +1,5 @@
-# py_pair_iteration.ar — 2 つの値を受ける `for` が Python の物を受けるとき（speed_plan.md 3-7）
-# `for mut a, b in ..` なら受けられ、`mut` と書かなければ束縛で誤りになる（pandas_import_plan.md D-11）。
+# py_pair_iteration.ar — 2 つの値を受ける `for` が Python のオブジェクトを受けるとき（speed_plan.md 3-7）
+# `for mut a, b in ..` なら受けられ、`mut` と書かなければ束縛でエラーになる（pandas_import_plan.md D-11）。
 from ..lib.check import check, check_eq
 
 import[py] fractions as fr

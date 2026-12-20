@@ -1,6 +1,6 @@
 # field_read_paths.ar — 局所変数の属性の読み出し（`GET_ATTR_LOCAL`）と、その先の属性（`GET_ATTR_LOCAL2`）が、スロットの種類ごとに
-# 同じ値を読むか（call_speed_plan.md 4-4: 値を積み場のスロットへ直接写す道）。生の並び（C ABI の型のスロット）の各幅・符号、値のボックスの数・
-# 文字列・list・インスタンスのスロット、読んだ値と元のスロットが別の値になること、未初期化のスロットの誤り、何度も読んでも壊れないこと。
+# 同じ値を読むか（call_speed_plan.md 4-4: 値を積み場のスロットへ直接写す経路）。生のレイアウト（C ABI の型のスロット）の各幅・符号、値のボックスの数・
+# 文字列・list・インスタンスのスロット、読んだ値と元のスロットが別の値になること、未初期化のスロットのエラー、何度も読んでも壊れないこと。
 from ...lib.check import check_eq
 
 class Raw:
@@ -38,7 +38,7 @@ fn nested(let h: Holder) -> str:
 fn boxed(let h: Holder) -> str:
     return h.name + ":" + str(len(h.xs)) + ":" + str(h.n) + ":" + str(h.f) + ":" + str(h.ok)
 
-# 何度も読む（インスタンスのスロットは参照の数を足して写す。足し損ねると読んだ値を捨てるたびに数が減って壊れる）
+# 何度も読む（インスタンスのスロットは参照カウントを足して写す。足し損ねると読んだ値を捨てるたびに数が減って壊れる）
 fn many_reads(let h: Holder, let k: int) -> int:
     mut t = 0
     for i in range(k):

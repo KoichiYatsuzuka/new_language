@@ -59,7 +59,7 @@ let b = open("out.txt", mode="rb")   # バイト列
 ```
 
 - mode は CPython と同じ: `r` / `w`（作り直す）/ `x`（あれば `FileExistsError`）/ `a`（無ければ作って末尾へ）と
-  `b` / `t` / `+`。誤りの文言も CPython と同じ（`invalid mode: 'q'` …）
+  `b` / `t` / `+`。エラーの文言も CPython と同じ（`invalid mode: 'q'` …）
 - `encoding=` は UTF-8 / UTF-8-SIG / ASCII、`errors="strict"`、`newline=None / "" / "\n"`、`buffering` は受けて無視
 - ⚠ `"r+"` は明示の `NotImplementedError`（Arrow の `write` は位置へ**挿入**する。CPython は上書き）
 - ⚠ 改行は変換しない（CPython は Windows の既定で、書くときに改行を CR LF にする）
@@ -73,7 +73,7 @@ let b = open("out.txt", mode="rb")   # バイト列
 
 | 名前 | 意味 |
 |---|---|
-| `readline(size=-1)` | 1 行（`\n` を含む）。終わりでは `""`（誤りにしない）。`size` はテキストなら文字の数 |
+| `readline(size=-1)` | 1 行（`\n` を含む）。終わりでは `""`（エラーにしない）。`size` はテキストなら文字の数 |
 | `readlines(hint=-1)` / `writelines(xs)` | 残りの行の list ／ 順に書く（改行は足さない） |
 | `for line in f` | 取り出すたびに `readline()` を呼ぶ（途中で抜けて続きを読める）。`iter(f.readline, "")` も同じ |
 | `close()` / `flush()` / `tell()` | 閉じる（何度でも）／閉じずにディスクへ書き戻す／位置（バイト） |
@@ -111,7 +111,7 @@ let b = open("out.txt", mode="rb")   # バイト列
 
 ### `bytes`
 
-不変のバイト列（python_builtins_plan.md のタスク 3-1）。結果・誤りの文言は CPython 3.12 と同じです。
+不変のバイト列（python_builtins_plan.md のタスク 3-1）。結果・エラーの文言は CPython 3.12 と同じです。
 
 ```ar
 let b: bytes = "héllo".encode()          # b'h\xc3\xa9llo'（encode の既定は utf-8）
@@ -123,12 +123,12 @@ print(bytes(3), bytes("abc", "ascii"))   # b'\x00\x00\x00' b'abc'
 - 作る: `bytes()` / `bytes(n)`（0 が n 個）/ `bytes(iterable)`（0〜255 の int）/ `bytes(s, encoding[, errors])` /
   `s.encode(encoding="utf-8", errors="strict")`。⚠ Arrow のソースに `b".."` のリテラルは無い（Python から返った
   `bytes` は Arrow の `bytes` になる）
-- 符号化は `utf-8` / `ascii` / `latin-1`（別名も・誤りの文言まで CPython と同じ）、`utf-16-le` / `utf-16-be`
-  （BOM は付けも読みもしない。`utf-16` はバイト順が決まらないので誤り）、`shift_jis`（`cp932`）とそのほかの WHATWG の名前
+- 符号化は `utf-8` / `ascii` / `latin-1`（別名も・エラーの文言まで CPython と同じ）、`utf-16-le` / `utf-16-be`
+  （BOM は付けも読みもしない。`utf-16` はバイト順が決まらないのでエラー）、`shift_jis`（`cp932`）とそのほかの WHATWG の名前
   （`euc-jp` / `gbk` …）。`errors` は `strict` / `ignore` / `replace`（どの符号化でも）。失敗は
   `UnicodeDecodeError` / `UnicodeEncodeError`（`'utf-8' codec can't decode byte 0xff in position 0: invalid start byte`）。
   知らない符号化は `LookupError: unknown encoding: ..`
-- 演算子: `+`（bytes どうし。`b + "x"` は静的な誤り）/ `*` int / `in`（int か部分列の bytes）/ 大小は辞書順 / `==`
+- 演算子: `+`（bytes どうし。`b + "x"` は静的なエラー）/ `*` int / `in`（int か部分列の bytes）/ 大小は辞書順 / `==`
 - メソッド: `decode` / `hex` / `count` / `find` / `rfind` / `index` / `rindex` / `startswith` / `endswith` / `replace` /
   `split` / `join` / `strip` / `lstrip` / `rstrip` / `upper` / `lower` / `isdigit` / `isalpha` / `isalnum` / `isspace` /
   `isascii` / `isupper` / `islower`
@@ -142,7 +142,7 @@ print(bytes(3), bytes("abc", "ascii"))   # b'\x00\x00\x00' b'abc'
 
 ## Python 互換の組み込み
 
-結果・誤りの文言は CPython 3.12 と同じです。
+結果・エラーの文言は CPython 3.12 と同じです。
 
 | 名前 | メモ |
 |---|---|
@@ -162,13 +162,13 @@ print(bytes(3), bytes("abc", "ascii"))   # b'\x00\x00\x00' b'abc'
 | `hex` / `oct` / `bin` / `ascii` | 接頭辞つき（`-0b101`）／非 ASCII を `\x..` に |
 | `property(fget=None, fset=None, fdel=None, doc=None)` | クラス。`getter` / `setter` / `deleter` は写した property を返す。クラス側に置くとディスクリプタとして働く（[06_classes_traits.md](06_classes_traits.md) の「ディスクリプタ」） |
 | `format(value, format_spec='')` | 書式指定の小言語（下の節）。`str` を返す |
-| `object` | クラス（すべての値の基底・タスク 6-10）。`isinstance(x, object)` / `x is object` は何でも真（型の判定だけの特例）。注釈の `object` は静的には `Any` と同じ。⚠ **`object()` は Arrow のソースでは呼べない**（静的な誤り・クラスの値を呼ぶのは実行時の誤り）。Python のモジュール（`import[py]`）の `object()` は CPython の物で、Arrow の束縛を通しても写さずに共有される（番兵として使える・`examples/interop/py_object.ar`） |
+| `object` | クラス（すべての値の基底・タスク 6-10）。`isinstance(x, object)` / `x is object` は何でも真（型の判定だけの特例）。注釈の `object` は静的には `Any` と同じ。⚠ **`object()` は Arrow のソースでは呼べない**（静的なエラー・クラスの値を呼ぶのは実行時のエラー）。Python のモジュール（`import[py]`）の `object()` は CPython のオブジェクトで、Arrow の束縛を通しても写さずに共有される（番兵として使える・`examples/interop/py_object.ar`） |
 | `Ellipsis` | 唯一の値（クラス `ellipsis`・タスク 6-11）。Python の値の `...` はこれ。表示は `Ellipsis`。写さずに共有し、`is` / `==` / `hash` は種類で決まる（1 つしか無い）。`type(...)()` は `Ellipsis` を返す（CPython と同じ） |
 | `NotImplemented` | 唯一の値（クラス `NotImplementedType`・タスク 6-12）。演算子メソッドがこれを返すと、二項演算子は反対側のメソッドを試す（[06_classes_traits.md](06_classes_traits.md) の「演算子メソッドの手順」）。表示は `NotImplemented` |
 
 ### `format` と書式指定の小言語
 
-`format(v, spec)` / f-string の `{v:spec}` / `"{:spec}".format(v)` は同じ解釈です（python_builtins_plan.md のタスク 3-4）。CPython 3.12 と同じ規則・同じ誤りの文言:
+`format(v, spec)` / f-string の `{v:spec}` / `"{:spec}".format(v)` は同じ解釈です（python_builtins_plan.md のタスク 3-4）。CPython 3.12 と同じ規則・同じエラーの文言:
 
 ```text
 [[fill]align][sign][z][#][0][width][grouping][.precision][type]

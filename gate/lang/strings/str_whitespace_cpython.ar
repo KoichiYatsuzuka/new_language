@@ -29,7 +29,7 @@ check_eq(crlf.splitlines(True), ["x" + chr(13) + chr(10), "y" + chr(13), "z" + c
 check_eq(crlf.splitlines(keepends=True), ["x" + chr(13) + chr(10), "y" + chr(13), "z" + chr(10)], "keepends by name")
 check_eq([crlf.splitlines(False), "".splitlines(), "a\n\nb".splitlines()], [["x", "y", "z"], [], ["a", "", "b"]], "splitlines without keepends")
 
-# 関数の中（VM の番号の道・`split()` / `strip()` は引数なしで番号の道に載る）
+# 関数の中（VM の番号の経路・`split()` / `strip()` は引数なしで番号の経路に載る）
 fn parts(let s: str) -> list[Any]:
     return [s.split(), s.strip(), s.lstrip(), s.rstrip()]
 

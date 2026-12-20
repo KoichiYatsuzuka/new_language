@@ -1,9 +1,9 @@
-# import[py] の物とモジュールの属性へ代入する（pandas_import_plan.md の 2-9）
+# import[py] のオブジェクトとモジュールの属性へ代入する（pandas_import_plan.md の 2-9）
 #
 # `o.x = v` は CPython の `setattr` を呼ぶ（`__setattr__`・`@property` の setter・pandas の `df.columns = [..]` も）。
 # モジュールの大域（`m.count = 5`）も Python では外から書き換えられるので代入できる。型スタブに型のある属性・大域変数は
-# その型で静的に検査する（誤りの形は py_int_attr_assign_error.ar）。
-# ⚠ 以前は CPython の物への代入に腕が無く `cannot set attribute on non-instance`、モジュールの大域は
+# その型で静的に検査する（エラーの形は py_int_attr_assign_error.ar）。
+# ⚠ 以前は CPython のオブジェクトへの代入にアームが無く `cannot set attribute on non-instance`、モジュールの大域は
 #   「`mut` のモジュールの変数だけ代入できる」の TypeError だった。
 
 import[py] py_int_attr_assign as aa
@@ -25,7 +25,7 @@ mut b = aa.Box()
 b.value = 10
 check("instance attribute", b.value == 10 and b.doubled == 20)
 
-# `__setattr__` の中から見える参照の数が CPython と同じ（受け手, 値）
+# `__setattr__` の中から見える参照カウントが CPython と同じ（レシーバ, 値）
 let want = aa.expected() => dict[str, list[int]]
 mut p = aa.make()
 mut v = aa.Payload()

@@ -94,7 +94,7 @@ expect("energy after record", b.energy(), 20)
 b.pos_of().x = 50
 expect("returned field is a copy", b.pos.x, 1)
 
-# 同一性: `mut` の受け手と `mut` の引数は別の物
+# 同一性: `mut` のレシーバと `mut` の引数は別のオブジェクト
 mut same = 0
 if b.is_same(b):
     same = 1

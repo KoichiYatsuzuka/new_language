@@ -324,7 +324,7 @@ impl Compiler {
         };
         let for_cells = self.take_for_cells(targets, &cell_slots, mut_targets, body)?;
         let yield_slot = self.alloc_temp()?;
-        // 型検査が決めた並びの種類（`[x * 2.0 for x in xs]` は `f64` の並び・2-4 の ②）
+        // 型検査が決めた配列の種類（`[x * 2.0 for x in xs]` は `f64` の配列・2-4 の ②）
         match elem_kind {
             crate::ast::ListElemKind::Val => self.emit(Op::BuildEmptyList),
             k => self.emit(Op::BuildEmptyListOf(k as u8)),

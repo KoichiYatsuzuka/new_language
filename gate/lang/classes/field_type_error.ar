@@ -10,7 +10,7 @@
 # Section 1 — StaticTypeError: クラス外からの誤った代入
 #   Expected error (StaticTypeError):
 #     field 'x' of class 'P' is declared 'int' but got 'str'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/field_type_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/field_type_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class P:

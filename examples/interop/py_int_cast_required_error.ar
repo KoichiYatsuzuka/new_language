@@ -1,8 +1,8 @@
-# py_int_cast_required_error.ar — Arrow の list / dict / set をキャストせずに Python へ渡すのは静的な誤り
+# py_int_cast_required_error.ar — Arrow の list / dict / set をキャストせずに Python へ渡すのは静的なエラー
 # （pandas_import_plan.md の D-12・2-11）。リテラルも同じで、`=> py_list[int]` などで写して渡す。
 #
 # 写して渡すと Python の書き換えが戻らず（`heapq.heappush(h, 0)` の後も `h` は元のまま）、包んで渡すと pandas などが
-# 壊れる（計画書 6.8）。どちらも黙って違う結果になるので、書いた所で誤りにする。
+# 壊れる（計画書 6.8）。どちらも黙って違う結果になるので、書いた所でエラーにする。
 import[py] heapq
 import[py] py_int_collections as pc
 
@@ -18,4 +18,4 @@ scores["c"] = [5]                             # 要素への代入（py_dict[str
 mut loose = pc.untyped_list() mustbe py_list[Any]
 loose.append([1])                             # 要素が Any でも Arrow の list は置けない
 reg.kept = [[1] => py_list[int]]              # 属性への代入
-let ok = 3 in ([1, 2, 3] => py_list[int])     # 写せば渡せる（誤りではない）
+let ok = 3 in ([1, 2, 3] => py_list[int])     # 写せば渡せる（エラーではない）

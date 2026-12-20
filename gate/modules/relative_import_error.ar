@@ -12,7 +12,7 @@
 #
 # ⚠ 2026-10-02 午前の版（フェーズ 1）では逆に「ドット無しも書いたファイルのディレクトリから・
 #   エントリのディレクトリは探さない」だった。利用者の決定で CPython 準拠へ改めた（フェーズ 4）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/relative_import_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/relative_import_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: parse - "cannot find module 'util' (looked at '"
 

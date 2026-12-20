@@ -1,6 +1,6 @@
-# missing_return.ar — 戻り値の型を宣言した関数は、どの道を通っても return で終わる
+# missing_return.ar — 戻り値の型を宣言した関数は、どの経路を通っても return で終わる
 #
-# 戻り値の型が None を許さない関数（-> int など）の本体が return に届かずに終わりうると静的な誤り（MissingReturn）。
+# 戻り値の型が None を許さない関数（-> int など）の本体が return に届かずに終わりうると静的なエラー（MissingReturn）。
 # -> Option[T] / -> None の関数は終わりに届いてよく、None を返す。
 
 fn sign(x: int) -> int:

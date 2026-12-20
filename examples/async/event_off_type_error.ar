@@ -4,7 +4,7 @@
 #   TypeError: 'off' cannot find a handler of type 'int' (only functions, methods, classes, callable instances,
 #   Python objects and Rust / C functions can be removed)
 #
-# off が外せるのは、on で登録できる呼べる値（関数・メソッド・クラス・呼べるインスタンス・Python の物・Rust / C の関数）。
+# off が外せるのは、on で登録できる呼べる値（関数・メソッド・クラス・呼べるインスタンス・Python のオブジェクト・Rust / C の関数）。
 # 以前は照らせない値を渡しても黙って何もしなかった。
 
 fn on_count(n: int) -> None:

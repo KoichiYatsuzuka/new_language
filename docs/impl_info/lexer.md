@@ -27,4 +27,4 @@ src/lexer/
 ## 位置
 
 トークンはすべて `Spanned { token: Token, span: Span }`。`Span` は `file: Arc<str>`・`line`・`col`（どちらも 1 から。`line` 0 は
-位置不明）。`Unknown(char)` は知らない文字（構文解析が誤りにする）。
+位置不明）。`Unknown(char)` は知らない文字（構文解析がエラーにする）。

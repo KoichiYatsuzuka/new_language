@@ -175,7 +175,7 @@ impl Parser {
         // ar_config.json の python.search_paths を追加する。
         //
         // ⚠ #72: JSON の読み取りは [`crate::ar_config`] へ委譲した（以前はここ専用の
-        // 手書き文字列走査で、`python` の外の `search_paths` を拾う等の誤りが 3 件あった）。
+        // 手書き文字列走査で、`python` の外の `search_paths` を拾う等のエラーが 3 件あった）。
         //
         // ⚠⚠ #74: **探索方針を祖先ウォークへ揃えた**（以前は `source_dir` と `root_dir` の
         // 2 箇所だけ）。揃える前は、`examples/interop/py_subdir/` のように**自分の設定を

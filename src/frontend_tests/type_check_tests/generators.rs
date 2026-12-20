@@ -12,7 +12,7 @@ use super::*;
         "        yield x\n",
     );
 
-    /// 最上位の `gen` の要素を別の型の変数へ入れると誤り（10-7 の再現）。
+    /// 最上位の `gen` の要素を別の型の変数へ入れるとエラー（10-7 の再現）。
     #[test]
     fn gen_element_mismatch_err() {
         let src = format!("{EACH}for s in each([1, 2]):\n    let z: str = s\n    print(z)\n");
@@ -69,7 +69,7 @@ use super::*;
         )));
     }
 
-    /// 注釈 `generator[T]` を書ける。要素型が違えば誤り。
+    /// 注釈 `generator[T]` を書ける。要素型が違えばエラー。
     #[test]
     fn generator_annotation_element_mismatch_err() {
         let src = format!("{EACH}fn f() -> generator[str]:\n    return each([1])\n");
@@ -161,7 +161,7 @@ use super::*;
         )));
     }
 
-    /// 要素の型が違えば誤り（以前は `__iter__` の結果に型が無く素通りしていた）。
+    /// 要素の型が違えばエラー（以前は `__iter__` の結果に型が無く素通りしていた）。
     #[test]
     fn dunder_iter_types_err() {
         assert!(err("let d: dict[str, int] = {\"a\": 1}\nlet k: generator[int] = d.__iter__()\n"));

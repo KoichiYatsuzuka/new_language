@@ -64,7 +64,7 @@ pub(crate) trait BoundaryChecker {
 /// 静的型付け言語（C/C++・C#・Rust）は向こう側が型を守るため対象外。
 /// また C/C++ の `void*` は Arrow の `int` に落ちるので、型タグでの動的検査では何も言えない
 /// （出所・生存期間の追跡が要る別軸の課題）。
-/// Python の境界検査の判定（`=> list[int]` で CPython の物の要素を照合する・pandas_import_plan.md の 2-7）。
+/// Python の境界検査の判定（`=> list[int]` で CPython のオブジェクトの要素を照合する・pandas_import_plan.md の 2-7）。
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
 pub(crate) fn python_verdict(value: &Value, declared: &InferredType) -> Verdict {
     PythonChecker.check(value, declared)
@@ -80,13 +80,13 @@ pub(crate) fn checker_for(lang: &str) -> Option<&'static dyn BoundaryChecker> {
 
 // ── 外から届いた容器の並び ───────────────────────────────────────────────────
 
-/// 外部言語から届いた `list` / `dict`（とその入れ子）の要素の並びを、宣言の型で決まる並びにする（object_memory_plan.md D-16・2-8）。
-/// `list[float]` と宣言した戻り値は `f64` の並び、`dict[str, int]` の値は `i64` の並び。宣言と照合した後に呼ぶ。
+/// 外部言語から届いた `list` / `dict`（とその入れ子）の要素の配列を、宣言の型で決まる配列にする（object_memory_plan.md D-16・2-8）。
+/// `list[float]` と宣言した戻り値は `f64` の配列、`dict[str, int]` の値は `i64` の配列。宣言と照合した後に呼ぶ。
 ///
-/// ⚠ 並びの種類は値の意味を変えない（`ListData`: 入らない値を書けば `Value` の並びに広げる）。⇒ 要素が並びに入らない
+/// ⚠ 配列の種類は値の意味を変えない（`ListData`: 入らない値を書けば `Value` の配列に広げる）。⇒ 要素が配列に入らない
 ///   （`list[float]` に `int` が混ざる宣言の外の値）・借りられない（誰かが借りている）ときは、そのままの並びで残す（遅いだけ）。
 ///
-/// 例: JS の関数 `-> list[float]` の結果を `f64` の並びにする（`Interpreter::check_ffi_return_declared`）。
+/// 例: JS の関数 `-> list[float]` の結果を `f64` の配列にする（`Interpreter::check_ffi_return_declared`）。
 pub(crate) fn adopt_declared_layout(value: &Value, declared: &InferredType) {
     use crate::type_check::list_elem_kind;
     match (declared, value) {
@@ -113,12 +113,12 @@ pub(crate) fn adopt_declared_layout(value: &Value, declared: &InferredType) {
                 adopt_declared_layout(v, ty);
             }
         }
-        // ほかの宣言（数・文字列・Union・Any……）の並びは要素の型で決まらない（D-16: `Value` の並び）
+        // ほかの宣言（数・文字列・Union・Any……）の配列は要素の型で決まらない（D-16: `Value` の配列）
         _ => {}
     }
 }
 
-/// 型 `ty` の値が、並びを決める容器を中に持ちうるか（[`adopt_declared_layout`] が要素をたどるか）。
+/// 型 `ty` の値が、レイアウトを決める容器を中に持ちうるか（[`adopt_declared_layout`] が要素をたどるか）。
 fn holds_containers(ty: &InferredType) -> bool {
     matches!(ty, InferredType::ListOf(_) | InferredType::DictOf(..) | InferredType::Tuple(_))
 }
@@ -246,10 +246,10 @@ pub(crate) fn check_common(value: &Value, declared: &InferredType) -> Verdict {
         // ⚠ 素の `tuple` は**要素数も要素型も判らない**ので外側の形だけ見る
         //    （`Dict` / `Set` と同じ扱い・タスク 8.3）。
         InferredType::TupleAny => prim(matches!(value, Value::Tuple(_)), value),
-        // 中身が CPython の物のコレクション（pandas_import_plan.md の D-12・2-7）: 外側の形（CPython の list / dict / set か）と要素。
+        // 中身が CPython のオブジェクトのコレクション（pandas_import_plan.md の D-12・2-7）: 外側の形（CPython の list / dict / set か）と要素。
         // ⚠ ここは受け取るときの照合。共有されるので後で Python が別の型の要素を入れうる ⇒ 要素を読むたびにも照合する
         //   （`Interpreter::check_python_read`・2-12）。
-        // ⚠ 要素の `float` には int も入る（PEP 484 の数の塔）。CPython の物なので、Arrow の list のように float へ寄せられない。
+        // ⚠ 要素の `float` には int も入る（PEP 484 の数の塔）。CPython のオブジェクトなので、Arrow の list のように float へ寄せられない。
         InferredType::PyList(elem) | InferredType::PySet(elem) => {
             let want = if matches!(declared, InferredType::PyList(_)) { "list" } else { "set" };
             if py_kind(value) != Some(want) {
@@ -288,7 +288,7 @@ pub(crate) fn check_common(value: &Value, declared: &InferredType) -> Verdict {
     }
 }
 
-/// CPython の物のコレクションの要素 `v` が宣言 `elem` に合うか（`float` には int も入る・PEP 484）。
+/// CPython のオブジェクトのコレクションの要素 `v` が宣言 `elem` に合うか（`float` には int も入る・PEP 484）。
 fn py_elem_ok(v: &Value, elem: &InferredType) -> bool {
     if matches!(elem, InferredType::Float) && matches!(v, Value::Int(_)) {
         return true;
@@ -313,7 +313,7 @@ fn prim(ok: bool, value: &Value) -> Verdict {
 }
 
 fn mismatch(value: &Value) -> Verdict {
-    // CPython の物は Python の型の名前（`dict`・`pandas.core.frame.DataFrame`）。⚠ `py_list` などの中身も CPython の物なので
+    // CPython のオブジェクトは Python の型の名前（`dict`・`pandas.core.frame.DataFrame`）。⚠ `py_list` などの中身も CPython のオブジェクトなので
     //   「python object」では何が届いたか分からない（pandas_import_plan.md の 2-7）
     let actual = match value {
         Value::PyObject(h) => crate::interpreter::py_interop::py_type_name(h),
@@ -403,10 +403,10 @@ fn iterator_elem(declared: &InferredType) -> Option<&InferredType> {
     }
 }
 
-/// `Iterator[T]` を宣言した場所に来た CPython の物（ジェネレータなど）: 要素を取り出すたびに `T` と照合する Arrow のジェネレータへ
+/// `Iterator[T]` を宣言した場所に来た CPython のオブジェクト（ジェネレータなど）: 要素を取り出すたびに `T` と照合する Arrow のジェネレータへ
 /// 包む（open_bugs.md の #21）。以前は照合せず、`Iterator[int]` のジェネレータの `10 ** 30` が `int` の型のまま Arrow へ入った。
 /// `for` / `list(..)` / `next(..)` のどれで取り出しても照合する（`GeneratorState::py_check`・`Interpreter::gen_next`）。
-/// ⚠ 包むと Python のジェネレータの `send` / `throw` などは使えない（宣言が約束するのは反復だけ）。回せない物は不一致。
+/// ⚠ 包むと Python のジェネレータの `send` / `throw` などは使えない（宣言が約束するのは反復だけ）。回せないオブジェクトは不一致。
 fn python_iterator(handle: &crate::interpreter::value::PyObjHandle, elem: &InferredType, value: &Value) -> Verdict {
     let Some(check) = elem.python_read_check() else {
         return Verdict::Ok;
@@ -459,7 +459,7 @@ fn oversized_int(value: &Value, declared: &InferredType, oversized: &dyn Fn(&Val
             Value::Tuple(td) => td.all_values().iter().zip(types).find_map(|(v, t)| oversized_int(v, t, oversized)),
             _ => None,
         },
-        // CPython の物のコレクション（D-12・2-7）
+        // CPython のオブジェクトのコレクション（D-12・2-7）
         InferredType::PyList(elem) | InferredType::PySet(elem) => match value {
             Value::PyObject(h) => crate::interpreter::py_interop::py_collection_items(h)?
                 .iter()

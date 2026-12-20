@@ -9,7 +9,7 @@
 #   StaticTypeError  'str' has no member 'length'
 #
 # ⚠ 以前はどれも静的に通り、実行時の AttributeError になっていた（テンプレートの具体化の本体も同じ）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/builtin_members_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/builtin_members_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn label(let x: int) -> str:

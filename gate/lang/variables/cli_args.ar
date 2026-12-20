@@ -2,7 +2,7 @@
 #
 # 対になる禁止の形: cli_args_error.ar
 #
-# ⚠ 以前は型検査が `args` を知らず、`args["key"]` が `name 'args' is not defined` の静的な誤りで実行できなかった（実行時は
+# ⚠ 以前は型検査が `args` を知らず、`args["key"]` が `name 'args' is not defined` の静的なエラーで実行できなかった（実行時は
 #   エントリのファイルの最上位に `dict[str, str]` を置いていた）。今は型検査も、エントリのファイルの中のどのスコープにも無い
 #   `args` を `dict[str, str]` として読む。
 # ⚠ ゲートは引数を渡さずに走らせるので、ここでの `args` は空の dict（`--key value` を渡した形は手で確かめた）。

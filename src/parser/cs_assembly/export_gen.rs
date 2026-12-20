@@ -11,7 +11,7 @@
 //     `ArPtrProtocol*`（引数は Arrow が組み立てる・戻り値はアンマネージドへ複製して解放関数をつける・D-16）、
 //     `List<T>` / `string[]` など → cs-proc と同じタグつきの JSON を文字列で（`ArrowJson`）。数値の配列には
 //     `bridge/ptr_protocol/ArPtrProtocol.cs` をプロジェクトに入れること（`<Compile Include=… Link=… />`）
-//   - エラー: C# の例外と引数の誤り（整数の幅・死んだハンドル）を捕まえて `arrow_bridge_take_error` に預ける。
+//   - エラー: C# の例外と引数のエラー（整数の幅・死んだハンドル）を捕まえて `arrow_bridge_take_error` に預ける。
 //     Arrow は呼び出しのたびに引き取って例外にする。⚠ `[UnmanagedCallersOnly]` から例外が漏れるとプロセスが落ちる
 //     （手書きの export は捕まえていなかった）
 //
@@ -339,7 +339,7 @@ fn ret_abi(ty: &CsTy, classes: &HashMap<String, String>) -> Result<RetAbi, Strin
             None => return Err(format!("`{name}`, not a public class of this assembly")),
         },
         CsTy::Generic { base, args, .. } if is_task(base) && args.len() == 1 => ret_abi(&args[0], classes)?,
-        // `int?` などは null を返す取り決めがブリッジに無い（Arrow は呼ぶ前に TypeError にする）。null が来たら誤り
+        // `int?` などは null を返す取り決めがブリッジに無い（Arrow は呼ぶ前に TypeError にする）。null が来たらエラー
         CsTy::Generic { base, args, .. } if base == "System.Nullable" && args.len() == 1 => match ret_abi(&args[0], classes)? {
             RetAbi::Long(conv) => RetAbi::Long(format!(
                 "$r is null ? throw new ArrowBridgeError(\"TypeError: C# method '\" + what + \"' returned null\") : {}",

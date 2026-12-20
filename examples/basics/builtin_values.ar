@@ -1,6 +1,6 @@
 # builtin_values.ar — 組み込みの名前を値として使う・list(it) / tuple(it)（python_builtins_plan.md のタスク 1-7）
 #
-# 対になる誤りの例: builtin_values_error.ar
+# 対になるエラーの例: builtin_values_error.ar
 #
 # 束縛されていない名前が組み込みの名前なら、名前の探索の最後の段で組み込みの値になる（CPython の builtins と同じ位置）。
 # 値は呼べ、関数へ渡せる。束縛した名前が勝つ。`list(it)` / `tuple(it)` はどのイテラブルも最後まで回す。

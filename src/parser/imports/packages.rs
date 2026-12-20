@@ -110,7 +110,7 @@ impl Parser {
             let prefix = &module[..i];
             // ⚠ **読み込み中のパッケージ**（その `__init__` の中からの import）はもう一度読まない。
             //   CPython ではパッケージの `__init__` が自分のサブモジュールを読める（初期化中の
-            //   パッケージがそのまま使われる）。読みに行くと循環 import の誤りになる（実測）。
+            //   パッケージがそのまま使われる）。読みに行くと循環 import のエラーになる（実測）。
             if self.package_in_progress(lang, prefix, loaded) {
                 continue;
             }
@@ -226,7 +226,7 @@ impl Parser {
     ///   （`import <dots>x as x` と同じ）
     /// - それ以外は、起点のディレクトリのパッケージ（`__init__`）の名前から取り込む
     ///
-    /// 戻り値は文の並び（最後の 1 つを `parse_stmt` が返し、残りは `pending_stmts` へ）。
+    /// 戻り値は文の配列（最後の 1 つを `parse_stmt` が返し、残りは `pending_stmts` へ）。
     pub(crate) fn from_dots_import(
         &mut self,
         lang: &str,

@@ -3,7 +3,7 @@
 # `split` / `rsplit` / `partition` / `rpartition` に空の文字列を渡すと `ValueError: empty separator`。
 # 文字ごとに分けたいときは `list(s)` か `for c in s` を使う。
 # 区切りを省く（`None`）と空白で分ける。
-# 対になる誤りの例: str_empty_separator_error.ar
+# 対になるエラーの例: str_empty_separator_error.ar
 
 let s = "a b-c"
 print(s.split("-"))       # ['a b', 'c']

@@ -1,4 +1,4 @@
-# native_self_copy_zero.ar — 写した `let self` の受け手をハンドル 0 とコピーのブロックで渡す（object_memory_plan.md 3-24 の ⅹⅵ）
+# native_self_copy_zero.ar — 写した `let self` のレシーバをハンドル 0 とコピーのブロックで渡す（object_memory_plan.md 3-24 の ⅹⅵ）
 import test_modules.native_self_copy_zero_module as m
 from ..lib.check import check_eq
 
@@ -6,7 +6,7 @@ fn box(let n: int) -> m.Box:
     return m.Box(n, [1, 2], 7, m.Inner(5), "x")
 
 mut b1 = box(1)
-# 周 i のコピーは n = 1 + i・長さ 2 + i
+# 反復 i のコピーは n = 1 + i・長さ 2 + i
 check_eq(m.run_counts(b1, 3), [1002 + 2003 + 3004, 4, 5], "the copied receiver does not see writes through the other argument")
 mut b2 = box(1)
 check_eq(m.run_counts(b2, 2000), [1000 * 2001000 + 2 * 2000 + 1999000, 2001, 2002], "many copies in a loop")
@@ -18,12 +18,12 @@ check_eq(m.run_items(b4, 100), [101, 1, -1, 102], "a list taken from the copy ou
 mut b5 = box(1)
 check_eq(m.run_inners(b5, 30), [295, 305], "a child taken from the copy outlives it")
 mut b6 = box(1)
-# 周 i のコピーの子は v = 5 + i
+# 反復 i のコピーの子は v = 5 + i
 check_eq(m.run_twice(b6, 100), 2 * (5 * 100 + 4950), "a method of the copy's child")
 mut b7 = box(1)
 check_eq(m.run_fails(b7, 5), ["bad x1", "bad x2", "6"], "an exception after the copy")
 mut b8 = box(1)
-# 周 i のコピーは n = 1 + i・長さ 2
+# 反復 i のコピーは n = 1 + i・長さ 2
 check_eq(m.run_leaks(b8, 10), 10 * 3 + 45, "self passed as a value (not by handle 0)")
 mut b9 = box(3)
 check_eq(b9.count_after(b9), 3002, "called from the VM")

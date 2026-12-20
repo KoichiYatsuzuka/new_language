@@ -2,7 +2,7 @@
 
 // ⚠ #58 で `Stmt::Import` の本体（210 行）を `exec/modules.rs` へ移したので、
 // このファイルは**もう import 関連の型を一切知らない**（`PathBuf` / `ModuleState` /
-// `Value` / `use super::*` はそこでだけ要るものだった）。**ディスパッチ表に必要な物だけ**を残す。
+// `Value` / `use super::*` はそこでだけ要るものだった）。**ディスパッチ表に必要なオブジェクトだけ**を残す。
 use {
     crate::ast::Stmt,
     crate::interpreter::{

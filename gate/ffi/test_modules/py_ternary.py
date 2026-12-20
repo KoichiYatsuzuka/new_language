@@ -47,12 +47,12 @@ def in_cond(n):
     return total
 
 
-# --- 8. 腕の型が違ってもよい（Python は動的） ---
+# --- 8. アームの型が違ってもよい（Python は動的） ---
 def mixed(c):
     return 1 if c else "one"
 
 
-# --- 9. ★遅延評価: 選ばれた腕しか評価されない ---
+# --- 9. ★遅延評価: 選ばれたアームしか評価されない ---
 def side(tag):
     CALLS.append(tag)
     return tag

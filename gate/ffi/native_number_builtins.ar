@@ -1,4 +1,4 @@
-# native_number_builtins.ar — コンパイル済みコードが、数の変換・len・f-string などの組み込みを番号で呼んでも VM と同じ結果・誤り
+# native_number_builtins.ar — コンパイル済みコードが、数の変換・len・f-string などの組み込みを番号で呼んでも VM と同じ結果・エラー
 # （speed_plan.md 2-13）。VM 側は gate/lang/builtins/number_builtins.ar が同じ値を確かめる。
 import test_modules.native_number_builtins_module as m
 import test_modules.native_shadowed_builtins_module as s

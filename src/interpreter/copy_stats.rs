@@ -26,7 +26,7 @@ use crate::interpreter::{Interpreter, Value};
 /// 複製の入口の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CopyKind {
-    /// `let self` で受ける `mut` の受け手（`bind_self_value`・コンパイル済みコードの `ar_deep_copy`）。
+    /// `let self` で受ける `mut` のレシーバ（`bind_self_value`・コンパイル済みコードの `ar_deep_copy`）。
     LetSelf,
     /// `let` 仮引数で受ける `mut` の値（`copy_value`）。
     LetParam,
@@ -39,7 +39,7 @@ pub(crate) enum CopyKind {
     /// 利用者が書いた複製（`x.copy()`・`d.copy()`）。
     Explicit,
     /// `LetSelf` のうち、呼ばれた関数が読むだけだったもの（`crate::readonly_fns`・copy_alloc_speed_plan.md 4-1）。
-    /// ⚠ VM の速い束縛の道（`try_fast_bind`）だけを数える。`LetSelf` と重ねて数える（内訳）。
+    /// ⚠ VM の速い束縛の経路（`try_fast_bind`）だけを数える。`LetSelf` と重ねて数える（内訳）。
     LetSelfReadonly,
     /// `LetParam` のうち、呼ばれた関数が読むだけだったもの（同上）。
     LetParamReadonly,
@@ -151,7 +151,7 @@ fn measure(val: &Value, nodes: &mut u64, elems: &mut u64) {
             *elems += items.len() as u64;
             items.iter().for_each(|v| measure(v, nodes, elems));
         }
-        // 作り直さない値（数値・文字列・関数・クラス・CPython の物など）
+        // 作り直さない値（数値・文字列・関数・クラス・CPython のオブジェクトなど）
         _ => {}
     }
 }

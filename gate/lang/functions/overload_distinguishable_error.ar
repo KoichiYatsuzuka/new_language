@@ -1,6 +1,6 @@
-# overload_distinguishable_error.ar — 実引数で見分けられないオーバーロードは静的な誤り（known_bugs.md #67・`OverloadNotDistinguishable`）
-# 呼び出しは書いた順で先の候補を選ぶので、ある実引数の並びが 2 つの候補の両方に合いうるなら、後の候補は選ばれない。誤りは後の定義の行。
-# 型が部分型で重なる組（⑦: `Sized` と `list[int]`）も誤り（2026-11-27 の利用者の決定）。容器は要素の型だけが違っても重なる（空の容器が
+# overload_distinguishable_error.ar — 実引数で見分けられないオーバーロードは静的なエラー（known_bugs.md #67・`OverloadNotDistinguishable`）
+# 呼び出しは書いた順で先の候補を選ぶので、ある実引数の配列が 2 つの候補の両方に合いうるなら、後の候補は選ばれない。エラーは後の定義の行。
+# 型が部分型で重なる組（⑦: `Sized` と `list[int]`）もエラー（2026-11-27 の利用者の決定）。容器は要素の型だけが違っても重なる（空の容器が
 # 両方に合い、実行時の照合は外側しか見ない）。
 
 trait Shape:
@@ -84,7 +84,7 @@ fn unions(let x: Union[int, str]) -> int:
 fn unions(let x: str) -> int:  # expect: static OverloadNotDistinguishable
     return 2
 
-# 利用者の `__init__` が、フィールドから合成する `__init__(xs: list[int])` と部分型で重なる（誤りは利用者の定義の行）
+# 利用者の `__init__` が、フィールドから合成する `__init__(xs: list[int])` と部分型で重なる（エラーは利用者の定義の行）
 class Bag:
     mut xs: list[int]
 

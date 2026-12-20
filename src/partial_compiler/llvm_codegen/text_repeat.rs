@@ -55,7 +55,7 @@ impl GenCtx<'_> {
         let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(&ok, &b_done, &b_slow);
         self.start_block(&b_slow);
-        // 大きすぎる結果: 今までの演算（同じ誤り）
+        // 大きすぎる結果: 今までの演算（同じエラー）
         let l32 = self.fresh_reg();
         self.ec(&format!("{l32} = trunc i64 {len} to i32"));
         let th = self.call_cb(CB_MAKE_STR, &[format!("ptr {p}"), format!("i32 {l32}")]);
@@ -75,7 +75,7 @@ impl GenCtx<'_> {
 /// 本体 `fn_defs` が `@_ar_str_repeat_into` を使えばその定義（`@_ar_text_new` を使う・[`super::text_ops`] より先に足すこと）。
 ///
 /// `@_ar_str_repeat_into(ptr 領域, ptr 中身, i64 長さ, i64 回数) -> i1`: 中身を回数だけ並べた新しいボックスを空の領域へ置いて真。長さが負（空の
-/// 領域・誤りが積まれている）なら何もせず真。結果が 4 GiB 以上なら何もせず偽（呼ぶ側が今までの演算で作る）。
+/// 領域・エラーが積まれている）なら何もせず真。結果が 4 GiB 以上なら何もせず偽（呼ぶ側が今までの演算で作る）。
 pub(super) fn repeat_helper(fn_defs: &str) -> String {
     use crate::shared_text::{TEXT_DATA_OFFSET, TEXT_HEAD_OFFSET, TEXT_USED_OFFSET};
     if !fn_defs.contains("@_ar_str_repeat_into(") {

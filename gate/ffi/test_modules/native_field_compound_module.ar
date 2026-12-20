@@ -3,9 +3,9 @@
 #
 # 型の分かっている `int` / `float` のフィールドの複合代入（`self.hits += n`）は、型付きで読み → ネイティブの演算 →
 # 型付きで書く（値をボックスに入れない）。ふつうの代入も `int` / `float` の値はボックスに入れずに書く。
-# ⚠ 以前のコンパイル済みコードは複合代入の受け手を先に読み、右辺を後に評価していたので、右辺が同じフィールドを
+# ⚠ 以前のコンパイル済みコードは複合代入のレシーバを先に読み、右辺を後に評価していたので、右辺が同じフィールドを
 #   書き換えると（`self.n += self.bump()`）その書き換えが消えた（非コンパイル 11・コンパイル済み 1）。
-#   今はツリーウォーク・VM と同じく 右辺 → 受け手（1 回）→ 読み → 演算 → 書きの順（known_bugs.md #71）。
+#   今はツリーウォーク・VM と同じく 右辺 → レシーバ（1 回）→ 読み → 演算 → 書きの順（known_bugs.md #71）。
 #
 # Compile with:
 #   cargo run --release -- --compile examples/interop/test_modules/native_field_compound_module.ar
@@ -32,7 +32,7 @@ class Meter:
         self.picks = self.picks + 1
         return self.inner
 
-    # 受け手が名前でない（呼び出し）: 1 回だけ評価し、読みと書きに使う（ツリーウォーク・VM と同じ・known_bugs.md #71）
+    # レシーバが名前でない（呼び出し）: 1 回だけ評価し、読みと書きに使う（ツリーウォーク・VM と同じ・known_bugs.md #71）
     fn via_call(mut self) -> int:
         self.pick().n += 5
         return self.picks * 100 + self.inner.n

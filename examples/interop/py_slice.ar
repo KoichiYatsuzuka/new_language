@@ -1,7 +1,7 @@
 # py_slice.ar — Python のスライス（負のインデックス・負のステップ・範囲外・逆転した境界・スライス代入）を使う関数を Arrow から呼ぶ
 #
 # スライスは CPython が実行する。Arrow の list は `=> py_list[int]` で写して渡す（⑧ のスライス代入は Python の中の list）。
-# Arrow の値のスライスは `examples/collections/` の例題、CPython の物のスライスは `py_int_slices.ar`。
+# Arrow の値のスライスは `examples/collections/` の例題、CPython のオブジェクトのスライスは `py_int_slices.ar`。
 
 import[py] test_modules.py_slice as m
 

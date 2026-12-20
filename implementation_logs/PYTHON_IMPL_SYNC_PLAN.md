@@ -101,7 +101,7 @@ PYTHON-DIFF: clean
 | `lexer/math.rs` | #78 | `render_math_str` のリファクタ（意味論不変） | py は `m"..."` **自体が未実装**（P2）。移植は #78 後の形を写せばよい |
 | `interpreter/classes/string_methods.rs` | #65 | `ljust` が文字列内の空白まで置換／`rjust`・`center` がバイト長判定でマルチバイト非対応、と判明 | py はこの 3 メソッドを持たないので**現時点では無風**。実装するときに #65 の指摘を織り込む |
 
-### Class C — ツーリング（移植ではなく py 側の同等物を検討）
+### Class C — ツーリング（移植ではなく py 側の同等オブジェクトを検討）
 
 `scripts/compare_python_impl.ps1`（#31 で新設・本計画の土台）、`syntax_cov.ps1`、`stale_doc_refs.ps1`。
 

@@ -6,7 +6,7 @@
 # ⚠ 各行がそれぞれ 1 つの静的エラーになる（型検査は最後まで走って全部報告する）。
 # 実行には examples/interop/cs_interop_test/ArrowBridge.dll が要る（型スタブの元。build_bridge.ps1）。
 # 対になる正例: cs_dll_collections.ar
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/cs_dll_array_arg_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/cs_dll_array_arg_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[cs-dll] cs_interop_test.ArrowBridge as bridge

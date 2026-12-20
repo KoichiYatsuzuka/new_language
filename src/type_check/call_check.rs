@@ -54,14 +54,14 @@ impl TypeChecker {
         // double-evaluating the object and duplicating error reports.
         // 組み込みコレクションのレシーバ（型・メソッド名・位置）。`arg_data` が揃ってから使う。
         let mut builtin_recv: Option<(InferredType, String, crate::token::Span)> = None;
-        // 受け手の型が protocol（`h: Holder[int]`）なら、その名前と型引数。メソッドの引数と戻り値は protocol の要求の
+        // レシーバの型が protocol（`h: Holder[int]`）なら、その名前と型引数。メソッドの引数と戻り値は protocol の要求の
         // シグネチャで検査する（pandas_import_plan.md の 6-5・`check_protocol_method_call`）。
         let mut protocol_recv: Option<(String, Vec<InferredType>)> = None;
-        // 受け手がインスタンス（クラスの値でない）か。trait の宣言のシグネチャで検査するのはインスタンスの呼び出しだけ（U-3）
+        // レシーバがインスタンス（クラスの値でない）か。trait の宣言のシグネチャで検査するのはインスタンスの呼び出しだけ（U-3）
         let mut recv_is_instance = false;
         let method_call_info: Option<(String, String)> =
             if let Expr::Attr { object, attr, span, attr_span, .. } = func {
-                // 属性の誤りは**属性名**を指す（`.` ではない・diagnostic_position_plan.md の 3-5）。合成した属性参照（位置 0）は `.`。
+                // 属性のエラーは**属性名**を指す（`.` ではない・diagnostic_position_plan.md の 3-5）。合成した属性参照（位置 0）は `.`。
                 let span = if attr_span.line != 0 { attr_span } else { span };
                 // `Result` の中の値に絞り込んだ変数（早期 return の後ろ）の `r.is_OK()` / `r.is_ERR()` は、元の `Result` の値を読んで
                 // 確かめ直す（中の値を取り出さない・open_bugs.md #33）
@@ -97,7 +97,7 @@ impl TypeChecker {
                     }
                 }
 
-                // ⚠⚠ **テンプレートの具体化（`Box[int]`）も受け手として解決する**（タスク 2-8 段階 2）。
+                // ⚠⚠ **テンプレートの具体化（`Box[int]`）もレシーバとして解決する**（タスク 2-8 段階 2）。
                 //   以前は `GenericInstance` が下の `_ => None` に落ち、メソッド呼び出しの検査が
                 //   **丸ごと飛ばされていた**（型違いの引数・戻り値・存在しないメソッド・アクセス制御・
                 //   `static` の誤用がすべて通った。フェーズ10 の発端）。単相化したクラスがあれば
@@ -140,7 +140,7 @@ impl TypeChecker {
                     // アクセス制御（`infer` の属性の読みと同じ）。⚠ クラス経由の呼び出し
                     // （`Cls.m()`・静的メソッド）も同じく見る（10-6）。
                     self.check_member_access_static(&cls_name, attr, Some(span.clone()));
-                    // 変更できない受け手への `mut self` メソッド（10-15）。
+                    // 変更できないレシーバへの `mut self` メソッド（10-15）。
                     if is_instance {
                         self.check_mut_self_method_receiver(object, &cls_name, attr, span);
                     }
@@ -173,7 +173,7 @@ impl TypeChecker {
             Expr::Ident { name, .. } => Some(name.clone()),
             // ⚠ モジュールの名前空間のメンバー（`t.Tag(1)` / `t.make(1)`）は修飾名で引く
             //   （フェーズ10 10-8）。素の `Tag` で引くとメインの同名クラスを見てしまう（実測）。
-            // ⚠ 呼び先の受け手がモジュールの連鎖（`a.b.f(..)`・`import a.b` は `a` を束縛する）なら、
+            // ⚠ 呼び先のレシーバがモジュールの連鎖（`a.b.f(..)`・`import a.b` は `a` を束縛する）なら、
             //   修飾名 `a.b.f` で引く（CPython 準拠・2026-10-02）。
             Expr::Attr { object, attr, .. } if self.module_path_of_expr(object).is_some() => {
                 self.module_path_of_expr(object).map(|p| format!("{p}.{attr}"))
@@ -186,9 +186,9 @@ impl TypeChecker {
                         // ⚠ 外部言語のモジュール（cpp / cs …）は素の名前で登録したまま。
                         Some(self.registry.module_member(name, attr).unwrap_or_else(|| attr.clone()))
                     }
-                    // ⚠ 型の分からない受け手（エディタで読めていない `import` の別名など）の `x.f(..)` を、
+                    // ⚠ 型の分からないレシーバ（エディタで読めていない `import` の別名など）の `x.f(..)` を、
                     //   素の名前 `f` でレジストリから引かない（10-8）。引くとメインの同名クラス・関数を
-                    //   見てしまう（エディタだけが偽の誤りを出した・`compare_wasm_frontend` で実測）。
+                    //   見てしまう（エディタだけが偽のエラーを出した・`compare_wasm_frontend` で実測）。
                     None | Some(InferredType::Unresolved) => None,
                     _ => Some(attr.clone()),
                 },
@@ -197,7 +197,7 @@ impl TypeChecker {
             _ => None,
         };
 
-        // 値のメソッド `x.f(..)`（受け手がモジュールでも型が分からない名前でもない）の `f` は関数の名前ではない。表示には使うが、
+        // 値のメソッド `x.f(..)`（レシーバがモジュールでも型が分からない名前でもない）の `f` は関数の名前ではない。表示には使うが、
         // 関数の表を引かない（pandas_import_plan.md の 6-1）。⚠ 以前は引いていたので、numpy を import すると pandas の
         // `.mean()` が numpy の同じ名前の関数として検査された。Arrow の `fn upper` があると `"a".upper()` も同じ。
         let method_of_value = match func {
@@ -238,7 +238,7 @@ impl TypeChecker {
                 // ★ `f(*xs)` / `f(**d)` — **展開後の個数は実行時に決まる**ので、
                 //   ここでは「型は推論するが引数列には積まない」。個数検査は
                 //   `has_spread_arg` を見て降りる（下記）。
-                //   ⚠ 推論だけは必ず行う（式の中の誤りを見逃さないため）。
+                //   ⚠ 推論だけは必ず行う（式の中のエラーを見逃さないため）。
                 CallArg::Spread(e) => {
                     let ty = self.infer(e);
                     self.check_spread_arg(&ty, false, e);
@@ -293,7 +293,7 @@ impl TypeChecker {
                     Some(k) => format!("keyword argument `{k}` of `{callee}`"),
                     None => format!("argument {i} of `{callee}`"),
                 };
-                // 誤りはその引数を指す（diagnostic_position_plan.md の 3-2）
+                // エラーはその引数を指す（diagnostic_position_plan.md の 3-2）
                 let at = Self::arg_expr(args, i).and_then(|e| e.anchor_span()).cloned();
                 self.with_anchor(at, |c| c.check_no_arrow_collection_to_python(ty, context));
             }
@@ -307,7 +307,7 @@ impl TypeChecker {
             if name == "len" && self.lookup("len").is_some() {
                 self.check_len_argument(&arg_data, args);
             }
-            // `uint(-1)` は負の数で `uint` を作る（open_bugs.md #62・静的な誤り。定数でなければ実行時の `OverflowError`）
+            // `uint(-1)` は負の数で `uint` を作る（open_bugs.md #62・静的なエラー。定数でなければ実行時の `OverflowError`）
             if name == "uint" && self.lookup("uint").is_some() && args.len() == 1 {
                 if let Some(arg) = Self::arg_expr(args, 0) {
                     self.negative_into_uint(arg, &InferredType::UInt);
@@ -449,8 +449,8 @@ impl TypeChecker {
                 .as_deref()
                 .is_some_and(|n| self.visible_fn_sigs(n).is_some());
         if !direct_fn_call {
-        // 束縛メソッドが不変の受け手を書き換える（`let c` の `let add = c.add` の後の `add(1)`・タスク 1-11）。
-        // `c.add(1)` を直接書いたのと同じ誤り。束縛すること自体は誤りにしない。
+        // 束縛メソッドが不変のレシーバを書き換える（`let c` の `let add = c.add` の後の `add(1)`・タスク 1-11）。
+        // `c.add(1)` を直接書いたのと同じエラー。束縛すること自体はエラーにしない。
         if let InferredType::Function { mutates_immutable: Some(m), .. } = &func_type {
             let (method, root_name) = (**m).clone();
             self.report_error(StaticTypeError {
@@ -535,7 +535,7 @@ impl TypeChecker {
                         }
                         return *return_type;
                     }
-                    // 呼べない値を入れたフィールド（`self.n(1)` の `n: int`）は値を呼ぶのと同じ誤り。
+                    // 呼べない値を入れたフィールド（`self.n(1)` の `n: int`）は値を呼ぶのと同じエラー。
                     Some(ty) => self.check_callable(&ty),
                     None => {}
                 }
@@ -616,12 +616,12 @@ impl TypeChecker {
                 // 外部言語のクラスも、スタブの `__init__` で検査する（ffi_value_exchange_plan.md 7-31・利用者の決定: 分かる範囲で
                 // 検査し、静的に分からない部分は `Any`）。各ブリッジのスタブは実際のコンストラクタを書く: C# は公開の
                 // コンストラクタごと（5-1）、Rust の構造体は `new` / 構造体リテラル、Python は `__init__`（7-27。基底が分からない
-                // クラスは引数を問わない `*args, **kwargs`）、cpp の構造体はフィールドの並び（7-31）、js-proc は利用者の `.ars`。
+                // クラスは引数を問わない `*args, **kwargs`）、cpp の構造体はフィールドのレイアウト（7-31）、js-proc は利用者の `.ars`。
                 // 引数の型が分からないところはスタブが `Any` と書く。`__init__` の無いスタブは検査しない（何も分からない）。
                 // ⚠ 以前は外部言語のクラスをすべて除外していた（#27-a。当時の C# のスタブが `__init__` を引数 0 個で
                 //   持っていたため。5-1 で公開のコンストラクタごとに書くようになっていた）。
                 // Arrow から構築できない外部言語のクラス（private フィールドで `new` の無い Rust の構造体・2-5、中身の見えない
-                // cpp の構造体・4-3）は、引数の数ではなく構築できないことを誤りにする。
+                // cpp の構造体・4-3）は、引数の数ではなく構築できないことをエラーにする。
                 if let Some((what, reason)) = self.registry.ffi_unsupported_method(fname, "__init__") {
                     let (what, reason) = (what.replace(" method", " constructor"), reason.to_string());
                     self.report_error(StaticTypeError {

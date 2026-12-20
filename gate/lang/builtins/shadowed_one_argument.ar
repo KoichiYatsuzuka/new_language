@@ -1,5 +1,5 @@
 # shadowed_one_argument.ar — 組み込みと同じ名前の関数を定義したときの、引数 1 つの呼び出し（speed_plan.md 3-3）
-# 引数を積まずに計算する形も、利用者の関数があればそちらを呼ぶ（誤りも利用者の関数のもの）。
+# 引数を積まずに計算する形も、利用者の関数があればそちらを呼ぶ（エラーも利用者の関数のもの）。
 from ...lib.check import check, check_eq
 import shadowed_one_argument_mods.shadow as m
 

@@ -1,4 +1,4 @@
-# trait_method_access_error.ar — 本体が ... の trait のメソッドを obj::Trait.method() で呼ぶ（静的な誤り NoSuchMember）
+# trait_method_access_error.ar — 本体が ... の trait のメソッドを obj::Trait.method() で呼ぶ（静的なエラー NoSuchMember）
 #
 # 本体が ... のメソッドには既定の実装が無いので、trait 修飾では呼べない（クラスの実装は d.legs() で呼ぶ）。
 

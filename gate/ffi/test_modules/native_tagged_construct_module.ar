@@ -16,7 +16,7 @@ class Mixed:
     let either: Union[Node, str, None]
     mut pair: Any
 
-# 数・`None`・真偽値・リテラル・連結・作りたての子を周ごとに作って捨てる
+# 数・`None`・真偽値・リテラル・連結・作りたての子を反復ごとに作って捨てる
 fn churn(let n: int) -> int:
     mut total = 0
     for i in range(n):
@@ -48,7 +48,7 @@ fn mixed(let k: int) -> list[Mixed]:
     out.append(Mixed(2.5, "lit", True))
     return out
 
-# 引数の評価の途中で誤り（作った子と連結の結果を放す）
+# 引数の評価の途中でエラー（作った子と連結の結果を放す）
 fn fail_midway(let z: int) -> int:
     let a = Node(1, Node(2, None, "c" + str(z), None), "p" + str(10 // z), None)
     return a.value

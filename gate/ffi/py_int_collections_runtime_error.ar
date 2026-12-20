@@ -2,7 +2,7 @@
 #
 # 型の分からない Python の list（`untyped_list()` は注釈が無いので `Any`）を `=> list[int]` で写すと、写しながら要素を照合する。
 # `[1, "two", 3]` の "two" は int ではないので TypeError になる（黙って Arrow の list に入れない）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_collections_runtime_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_collections_runtime_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 import[py] py_int_collections as pc
 

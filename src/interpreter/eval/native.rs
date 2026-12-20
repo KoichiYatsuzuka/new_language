@@ -232,7 +232,7 @@ impl Interpreter {
                 Err(e)
             }
             Ok(result_h) => {
-                // 誤りも `raise` した例外も、戻り値のフラグ（`TL_EXCEPTION`）ではなくスレッドの状態で見る（known_bugs.md #28・
+                // エラーも `raise` した例外も、戻り値のフラグ（`TL_EXCEPTION`）ではなくスレッドの状態で見る（known_bugs.md #28・
                 // 1 回の参照で取り出す）。⚠ 以前は例外をフラグのときだけ見ていて、`int` を返す関数（`_tl` の包みが生の `-2` を
                 // 整数としてボックスに入れる）の例外が消え、`-2` が値として返っていた。メソッドの入口
                 // （`native_api::try_dispatch_native_method`）は元から状態を見ている
@@ -289,7 +289,7 @@ impl Interpreter {
         }
 
         let named_mut = self.named_mut_from_args(args);
-        // ⚠ OutPtr へ名前付き `let` を渡す誤りは、ハンドル経路（`call_native_function` の
+        // ⚠ OutPtr へ名前付き `let` を渡すエラーは、ハンドル経路（`call_native_function` の
         // MutPtr 事前チェック）と同じ規則でここでも拒否する
         //（`AbiTy::OutPtr` は必ず `PtrParam::MutPtr`。どちらも `CType::Ptr{mutable:true}` 由来）。
         for (i, ty) in sig.params.iter().enumerate() {
@@ -564,7 +564,7 @@ impl Interpreter {
                 Err(e)
             }
             Ok(result_h) => {
-                // 誤りも `raise` した例外も、戻り値のフラグ（`TL_EXCEPTION`）ではなくスレッドの状態で見る（known_bugs.md #28・
+                // エラーも `raise` した例外も、戻り値のフラグ（`TL_EXCEPTION`）ではなくスレッドの状態で見る（known_bugs.md #28・
                 // 1 回の参照で取り出す）。⚠ 以前は例外をフラグのときだけ見ていて、`int` を返す関数（`_tl` の包みが生の `-2` を
                 // 整数としてボックスに入れる）の例外が消え、`-2` が値として返っていた。メソッドの入口
                 // （`native_api::try_dispatch_native_method`）は元から状態を見ている

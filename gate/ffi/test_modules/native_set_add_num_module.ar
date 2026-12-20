@@ -16,7 +16,7 @@ fn fill(mut s: set[int], let k: int) -> None:
         s.add(i % 3)
         i += 1
 
-# 周をまたいで持つ文字列と並べて足す
+# 反復をまたいで持つ文字列と並べて足す
 fn tagged(let n: int) -> str:
     mut s: set[int] = set()
     mut tag = "none"

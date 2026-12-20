@@ -66,17 +66,17 @@ impl<'a> GenCtx<'a> {
 
     /// 数学の組み込み関数（`abs` / `sqrt` / `cbrt` / `exp` / `exp2` / `exp10` / `log` / `log2` / `log10`）の 1 引数の呼び出しを、
     /// 引数が `int` / `float` / `bool` と分かるときだけ LLVM の命令（intrinsic・libm）へ直接落とす。
-    /// 当てはまらなければ（`None`）何も評価せず、呼ぶ側が今までの道（`CB_CALL_BUILTIN`）へ進む。
+    /// 当てはまらなければ（`None`）何も評価せず、呼ぶ側が従来の経路（`CB_CALL_BUILTIN`）へ進む。
     ///
     /// - 名前が組み込みそのものであること（同名のローカル・最上位の名前があれば対象外・[`Self::plain_builtin`]）。
     /// - 引数が `Ty::Handle`（型が分からない）のときは、評価済みの引数をそのまま `CB_CALL_BUILTIN` へ渡す
     ///   （typed モードでは typed 変種を破棄する）。引数は 1 度しか評価しない。
-    /// - 誤りはインタープリタ（`py_sqrt` / `py_exp_log`）と同じ: 定義域（`sqrt` の負数・`log` の 0 以下）は `ValueError`、
-    ///   `exp` 系の溢れは `OverflowError`。インライン化した道の外れ側は、typed モードなら ErrSlot へ書いて `ret i32 1`、
+    /// - エラーはインタープリタ（`py_sqrt` / `py_exp_log`）と同じ: 定義域（`sqrt` の負数・`log` の 0 以下）は `ValueError`、
+    ///   `exp` 系の溢れは `OverflowError`。インライン化した経路の外れ側は、typed モードなら ErrSlot へ書いて `ret i32 1`、
     ///   そうでなければ同じ引数で組み込み関数を呼び直して**インタープリタに例外を作らせる**（文言を 1 か所に保つ）。
     /// - `abs`: `int` は `llvm.abs.i64`（`i64::MIN` は 64 bit に入らないので `OverflowError`・open_bugs.md の #22）、`float` は
     ///   `llvm.fabs.f64`。
-    /// - 底つきの 2 引数形（`exp(x, base)` / `log(x, base)`）は対象外（今までの道）。
+    /// - 底つきの 2 引数形（`exp(x, base)` / `log(x, base)`）は対象外（従来の経路）。
     pub(super) fn gen_math_builtin(&mut self, func: &Expr, args: &[CallArg]) -> Option<(String, Ty)> {
         const MATH_BUILTINS: &[&str] = &["abs", "sqrt", "cbrt", "exp", "exp2", "exp10", "log", "log2", "log10"];
         let [CallArg::Positional(a)] = args else { return None };
@@ -104,7 +104,7 @@ impl<'a> GenCtx<'a> {
             let x = self.to_f64(&v, vt);
             return Some((self.emit_math_float(name, &x), Ty::Float));
         }
-        // 型が分からない引数: 今までの道（評価済みの値を渡す）
+        // 型が分からない引数: 従来の経路（評価済みの値を渡す）
         if self.typed_mode {
             self.typed_failed = true;
             return Some(("0".to_string(), Ty::Handle));
@@ -133,7 +133,7 @@ impl<'a> GenCtx<'a> {
             "log10" => ("llvm.log10.f64", Some(("ole", "ValueError", "math domain error"))),
             "exp" => ("llvm.exp.f64", Some(("ovf", "OverflowError", "math range error"))),
             "exp2" => ("llvm.exp2.f64", Some(("ovf", "OverflowError", "math range error"))),
-            // `cbrt` は負の数にも実数で定まり、誤りは無い
+            // `cbrt` は負の数にも実数で定まり、エラーは無い
             "cbrt" => ("cbrt", None),
             // `exp10(x)` は `10 ** x`（インタープリタの `powf` と同じ）
             _ => ("llvm.pow.f64", Some(("ovf", "OverflowError", "math range error"))),
@@ -153,7 +153,7 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{c2} = fcmp une double {x}, {INF}"));
             self.ec(&format!("{bad_c} = and i1 {c1}, {c2}"));
         } else {
-            // `sqrt` は負（-0.0 と NaN は誤りでない）、`log` は 0 以下（NaN は誤りでない）
+            // `sqrt` は負（-0.0 と NaN はエラーでない）、`log` は 0 以下（NaN はエラーでない）
             self.ec(&format!("{bad_c} = fcmp {kind} double {x}, 0.0"));
         }
         let slot = format!("%_math{}", self.reg);
@@ -170,7 +170,7 @@ impl<'a> GenCtx<'a> {
         if self.typed_mode {
             self.emit_typed_error_return(exc, msg);
         } else {
-            // インタープリタに同じ引数で呼び直させ、例外（保留中の誤り）を作らせる。結果は使われない。
+            // インタープリタに同じ引数で呼び直させ、例外（保留中のエラー）を作らせる。結果は使われない。
             let h = self.to_handle(x, Ty::Float);
             self.emit_builtin_call(name, &[h]);
             self.ec(&format!("store double 0.0, ptr {slot}"));

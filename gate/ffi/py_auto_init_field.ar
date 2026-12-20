@@ -2,7 +2,7 @@
 #
 # 自動の `__init__` の仮引数はフィールドの `let` / `mut` に合わせる（利用者の決定 2026-12-14）。`mut` のフィールドは `mut` の
 # 仮引数で受けるので、Python のオブジェクト（`mut` でしか受けられない・pandas_import_plan.md D-3）を渡せる。
-# Python のオブジェクトは写さずに共有する（Python のコードと同じ物）。`let` のフィールドは py_auto_init_field_error.ar。
+# Python のオブジェクトは写さずに共有する（Python のコードと同じオブジェクト）。`let` のフィールドは py_auto_init_field_error.ar。
 from ..lib.check import check_eq
 
 import[py] py_auto_init_field_mod as pm

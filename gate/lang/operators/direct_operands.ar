@@ -161,7 +161,7 @@ fn containers() -> None:
     check_eq([b"a" in b"cat", 99 in b"cat", 100 in b"cat"], [True, True, False], "bytes")
     check_eq([3 in range(5), 5 in range(5), TOP in [6, 7], TOP == 7], [True, False, True, True], "range and a const")
 
-# ── `match` の腕（整数・小数のリテラルは専用の命令・ほかは借りて比べる）──
+# ── `match` のアーム（整数・小数のリテラルは専用の命令・ほかは借りて比べる）──
 fn arm_of_int(let v: int) -> str:
     match v:
         case 0:

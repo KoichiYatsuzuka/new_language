@@ -23,7 +23,7 @@
 #   True NotImplemented NotImplemented NotImplementedType
 #   True True True
 #
-# ⚠ Python の `NotImplemented` は Arrow の `NotImplemented` と同じ値（境界を越えても同じ物）。
+# ⚠ Python の `NotImplemented` は Arrow の `NotImplemented` と同じ値（境界を越えても同じオブジェクト）。
 
 import[py] test_modules.py_not_implemented as pn
 

@@ -7,7 +7,7 @@ class P:
     mut x: float
     mut n: int
 
-    # `mut self` の受け手（`let self` は入口で先読みするので、こちらが直接の読み出しになる）
+    # `mut self` のレシーバ（`let self` は入口で先読みするので、こちらが直接の読み出しになる）
     fn total(mut self) -> float:
         return self.x + float(self.n)
 
@@ -27,7 +27,7 @@ class Widths:
     mut h: float32
     mut i: float
 
-# private のフィールドを持つクラス: 並びは同じでも直接の道に入らない（アクセスの検査は今までの道で行う）
+# private のフィールドを持つクラス: レイアウトは同じでも直接の経路に入らない（アクセスの検査は従来の経路で行う）
 class Secret:
     mut shown: int
     private:

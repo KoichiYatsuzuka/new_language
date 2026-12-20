@@ -38,7 +38,7 @@ Arrow（LLVM IR ターゲットのスクリプト言語, Rust 実装 `src/`）�
 ⚠ **exec の中の速度は打ち止め**（#24/#46 を実測して却下）。#69/#70 は「exec の外／載り方」だった。
 
 ⚠⚠ **保守性のつもりで始めた 5 タスクから実バグが出た** — #65 `ljust` ほか／#68 関数本体の `enum`／
-#71 `import[py]` の関数が 1 つも呼べない／#75 クロージャの捕捉／**#84 は 3 件**（`match` 腕・
+#71 `import[py]` の関数が 1 つも呼べない／#75 クロージャの捕捉／**#84 は 3 件**（`match` アーム・
 ブロック式・`static` 初期化式の中の宣言）。**どれも「例題が 1 本も無かった」形**。
 ⇒ **#85 でその「例題が書いている形」自体を数える手段を作った**（[syntax_cov.ps1](../scripts/syntax_cov.ps1)）。
 
@@ -58,7 +58,7 @@ Arrow（LLVM IR ターゲットのスクリプト言語, Rust 実装 `src/`）�
 | 81 | **`Expr` 再帰骨格の 4 本を [expr_walk.rs](../src/expr_walk.rs) へ 1 本化**（#75 の恒久対策）。#59 と同じ **2 段の強制**（`Expr` に variant を足すと `each_subpart` が止まる／`SubPart` に種類を足すと**全 walker が止まる**）。⚠⚠ **仕掛けが実際に働いた** — `MatchPattern` を足した瞬間に消費者 4 本が停止し、#75 の「`case` パターンも参照」が消えるのを止めた。⚠ ただし**止めてくれるのは 2 段目だけ**（列挙し忘れは人間が読むしかない）。⚠ `Slice`/`TemplateInstantiate` へ**新たに降りる**ようになったが bytecode 114/114 で不変。例題 +1 ケース（負の対照つき） |
 | 82 | **`generate_llvm_module` の適格関数収集 4 ブロックを `eligible_fn` へ**（48→18 行）。**4 つで違うのはシンボルをクラス修飾するかだけ**（`fn`/`gen` の差は適格判定・`is_abstract`・戻り値注釈の 3 点）。⚠ **`Stmt` を歩く 5 本目の walker という穴は畳んでも消えない**ので既知の穴として明記。⚠⚠ 収集順＝emit 順なので [dump_native_ir.ps1](../scripts/dump_native_ir.ps1) の **IR byte-identical** が主検査 |
 | 83 | `ar_call_fn` の**ガードの入れ子**を平坦化（typed 高速パスを `try_typed_fast_call` ＋ 2 段へ切り出して早期 return へ反転）。**196 行/ネスト 8 → 96 行/ネスト 5**・切り出し先は最大ネスト 2。src の**ネスト ≥7 は 2 本 → 1 本**。⚠⚠ **`#[inline(always)]` は速度目的ではなく「生成コードを変えないため」**（外すと **cdll が 0.94x**。⚠ **cdll は `ar_call_fn` を通らない**ので配置の話 — 属性を戻すだけで 1.04x に振れた）。⚠ **ノイズ帯は測るたび違う**（±1%〜±3.5%）ので**対照は同じセッションで取る** |
-| 84 | **`Stmt` 再帰骨格の 7 本を [stmt_walk.rs](../src/stmt_walk.rs) へ 1 本化**（#59 の名前・#81 の式に続く**3 つ目の半分**。両者が doc で「範囲外」と書いていた所）。⚠⚠ **畳む前に 8 walker × 40 variant の表を機械生成したら実バグ 3 件**（`collect_declared_names` が `match` 腕と部分式へ降りない ／ `collect_nested_decls` が `Stmt::Static` の初期化式へ降りない）＝ **すべて `VmForceError` で停止する形**で、**3 件とも例題が 0 本**（#56/#68/#71/#75 に続く **5 度目**）。⚠ **2 段目が本番で発火**（`TargetName` 追加で消費者 6 本が停止）。負の対照で `StmtPart` +1 → **7 本ちょうど**停止。walker **45→39**・`_ => {}` **35→29**。**bytecode 114/114 byte-identical**（＝例題が無かったことの裏取り）。⚠ `collect_base_decls` は**対象外**（そもそも降りない・既定が安全側）。例題 +1（負の対照つき） |
+| 84 | **`Stmt` 再帰骨格の 7 本を [stmt_walk.rs](../src/stmt_walk.rs) へ 1 本化**（#59 の名前・#81 の式に続く**3 つ目の半分**。両者が doc で「範囲外」と書いていた所）。⚠⚠ **畳む前に 8 walker × 40 variant の表を機械生成したら実バグ 3 件**（`collect_declared_names` が `match` アームと部分式へ降りない ／ `collect_nested_decls` が `Stmt::Static` の初期化式へ降りない）＝ **すべて `VmForceError` で停止する形**で、**3 件とも例題が 0 本**（#56/#68/#71/#75 に続く **5 度目**）。⚠ **2 段目が本番で発火**（`TargetName` 追加で消費者 6 本が停止）。負の対照で `StmtPart` +1 → **7 本ちょうど**停止。walker **45→39**・`_ => {}` **35→29**。**bytecode 114/114 byte-identical**（＝例題が無かったことの裏取り）。⚠ `collect_base_decls` は**対象外**（そもそも降りない・既定が安全側）。例題 +1（負の対照つき） |
 | 85 | **例題スイートの構文カバレッジを機械で数える**（[syntax_cov.rs](../src/syntax_cov.rs) ＋ [syntax_cov.ps1](../scripts/syntax_cov.ps1) 新設）。プランが自認していた「未カバー構文を数える手段が無い」を塞いだ。⚠⚠ **実行せず・パース直後の AST を歩く**（`AR_SYNTAX_COV=1` は実行前に終了）＝ GUI もタイムアウトも無く**決定的**。走査は自前で持たず **#59/#81/#84 の 3 点セットに乗せた**ので**黙って古くならない**（母集団も Rust 側が出し、観測種別が一覧に無ければ落とす）。実測: `Stmt` **39/40**・`Expr` **29/30**（未カバーは debugger 専用の 2 つ）／⚠⚠ **最上位 fn には書かれているが入れ子 fn には 1 度も無い構文が 24 件**（歴史的バグ 5 件中 4 件がこの文脈）。⚠ **検出力は #84 の実バグで確認** — 例題を外すと `Static>Block`・`Match>Let` が**ちょうど 2 件**消える。例題 +1 で **24→10 件**。⚠ 副産物で**壊れたまま全ゲートを素通りしていた例題 2 本**を発見 |
 | 86 | **VM の slot 採番に不変条件の検査**（#84 で「採番側の `debug_assert` が 0 件」と判明した穴）。⚠⚠ **壊れ方は 2 通り**あるので網も 2 本 — ①**別の変数を読む**は `Resolution::Local` の消費 5 箇所を `local_slot` に 1 本化して**コンパイル時にリゾルバと突き合わせ**（それまで `slot` を検証せず流していた）／②**範囲外を読む**は `into_chunk` で**全命令の記憶域索引**を検査（ローカル slot と**セル索引は別**）。⚠ 誤検知しないことを**先に**確認（`for` シャドウ名はリゾルバが `base` から除外／`local_names.len() == n_locals` は**不変条件ではない**＝ temp を含まない）。⚠⚠ **負の対照 3 本で検出力を確認** — `static` を飛ばす／`alloc_temp` が `n_locals` を伸ばさない／`Op` +1 で **3 箇所停止**（`peephole::code_target_mut` は**止まらない**＝ #87 の穴が可視化）。**release には 1 命令も足していない**（bytecode 115/115・出力 98/98 で裏づけ）。⚠⚠ **自分で 2 回踏んだ** — op 分類を**名前で作って 5 件取りこぼし**（doc から機械抽出する assert を追加）／`rindex` 置換が **`mode_tests` を丸ごと消した**（`cargo test` 750→748 だけが気づかせた） |
 | 87 | **`peephole::code_target_mut` を exhaustive 化**（プランが唯一「忘れてもテストは通ってしまう」と名指ししていた穴。#86 の負の対照で**ここだけ止まらない**と実証済みだった）。全 89 variant を列挙し、**`Op` を足すと止まる箇所が 3 → 4** に。⚠ 分類は #86 の手本どおり **op の doc から機械抽出して突き合わせ**（⚠ `Fail` が**偽陽性**で挙がった — doc が「飛び先を持たない」と**明記している**ため。⇒ `NOT_TARGET`＋理由を設けて assert）。⚠⚠ **exhaustive 化が守るのは「新しい op」側だけ**と気づき、「**既存の登録を外す**」側を実測 ⇒ **`StaticInit` を外しても 750 テスト全部通っていた**（#27-d の再演が可能な状態）⇒ 単体テストへ `StaticInit` を追加し **3 種とも FAIL する**ことを確認。**bytecode 115/115 byte-identical**。⚠ `stale_doc_refs` が**自分の新しい doc**（実在しない `remap`）を捕捉 |
@@ -111,7 +111,7 @@ Arrow（LLVM IR ターゲットのスクリプト言語, Rust 実装 `src/`）�
 **4 度目（#68）**: 関数本体の `enum`。**またしても「例題が 1 本も無かった」**。
 **5 度目（#71）**: **`import[py]` の関数が 1 つも呼べなかった**
 （`vm_eligible = !is_python` が「ツリーウォークで実行」から「**死ぬ**」に化けていた）。
-**6 度目（#84）**: **入れ子 `fn` の `match` 腕／ブロック式／`static` 初期化式の中の宣言**（3 件）。
+**6 度目（#84）**: **入れ子 `fn` の `match` アーム／ブロック式／`static` 初期化式の中の宣言**（3 件）。
 ⇒ 根本は **「bail＝ツリーウォークへ落とす」という前提が #33 で消えた**こと。
 ⇒ **`force_gate` 0 件・全例題 緑は「0 である」ことの証明ではない**。
 ⇒ **#85 で「例題側から数える手段」を作った**（[syntax_cov.ps1](../scripts/syntax_cov.ps1)。`Stmt` 39/40・
@@ -178,8 +178,8 @@ clippy は **`cargo clippy` 50 件**・**`--all-targets` 65 件**（差は `benc
 |---|---|
 | [gates_every_time.ps1](../scripts/gates_every_time.ps1) | **「毎回」のゲートの入口**（2026-11-23・gate_speed_plan.md 5-3）。`test_build_gate` → `gate/` のテストを 1 回だけ走らせる（共通ランナー・並列）→ 期待との照合・`VmForceError`・`gate_kinds` を判定。落ちたら exit 1。結果は `target/gate_results/` に残り、同じ exe・同じ `gate/` なら読むだけ |
 | [gate_run.ps1](../scripts/gate_run.ps1) / [gate_judge.ps1](../scripts/gate_judge.ps1) | 共通ランナーと判定（dot-source して使う）。ランナーはファイルの一覧を並列（既定は論理コアの半分・cpp-lib を使うものは先に 1 本ずつ）で走らせ、exit / stdout / stderr / 診断（`AR_DIAG_OUT`）を exe のハッシュと木の指紋のキーで保存する。`Invoke-GateSuite` が `gate/` を決まった引数で走らせるので、`gate/` を見るゲートは結果を共有する。⚠ 子は `CreateNoWindow`・stdin は NUL・ファイルは共有モードで読む（cs-proc の孫が握る） |
-| [gate_expect.ps1](../scripts/gate_expect.ps1) | `gate/` のテストを照らす: 正常系は exit 0 で診断 0 件、禁止の形（`_error`）は期待した行・段階・種類の誤りが出てほかの誤りが出ない、警告だけの `_warning` は最後まで走る（`gate/README.md` 3 節） |
-| [gate_kinds.ps1](../scripts/gate_kinds.ps1) | 静的な誤りと警告の全部の種類（`errors.rs` の `name()` から読む）に `gate/` の期待があるか。届かない種類は理由つきの一覧。`MISSING` / `STALE` / `UNKNOWN` で exit 1 |
+| [gate_expect.ps1](../scripts/gate_expect.ps1) | `gate/` のテストを照らす: 正常系は exit 0 で診断 0 件、禁止の形（`_error`）は期待した行・段階・種類のエラーが出てほかのエラーが出ない、警告だけの `_warning` は最後まで走る（`gate/README.md` 3 節） |
+| [gate_kinds.ps1](../scripts/gate_kinds.ps1) | 静的なエラーと警告の全部の種類（`errors.rs` の `name()` から読む）に `gate/` の期待があるか。届かない種類は理由つきの一覧。`MISSING` / `STALE` / `UNKNOWN` で exit 1 |
 | [check_examples.ps1](../scripts/check_examples.ps1) | 利用者向けの例題（`examples/` の 9 カテゴリ）が壊れていないか: 正常は exit 0、`_error` は非 0。**リリースのとき**（`release.ps1` が版を上げる前に呼ぶ）。`-Allow` で環境のせいで落ちるものを許す |
 | [scan_examples.ps1](../scripts/scan_examples.ps1) | `gate/` の正常系（既定・2026-11-23 から）か、`-Root examples` で例題を、タイムアウト付きで実行し、失敗のみ理由付きで列挙。落ちたら exit 1。**前段で `test_build_gate.ps1` を呼ぶ**（`-SkipTestBuild` で飛ばせる） |
 | [test_build_gate.ps1](../scripts/test_build_gate.ps1) | **`cargo test`（debug）がビルドできるか**だけを見る（`cargo test --no-run`・合否は見ない）。2026-09-20 新設。⚠⚠ `vm/compiler/mod.rs` の `storage_operands` は `cfg(debug_assertions)` なので **release には存在せず**、他のゲートは全部 `target/release` を見る ⇒ **`Op` の登録を忘れても全ゲートが緑のまま `cargo test` だけがビルド不能**になる（`15aa677` で 73 コミット・`c06254f`/`8c61d07` で 8 コミット見逃した）。⚠ **`cargo test --release` は網にならない**（強制点がコンパイルされない）。`scan_examples` / `force_gate` が前段で自動実行する。2026-10-15 から**評価コア**（`cargo check --no-default-features`・`target/nodefault`・警告は抑える）も見る（ffi_value_exchange_plan.md 7-7。`native` 限定のモジュールを条件なしで参照すると、ここだけ壊れて誰も気づかなかった） |
@@ -194,7 +194,7 @@ clippy は **`cargo clippy` 50 件**・**`--all-targets` 65 件**（差は `benc
 | [repl_session.ps1](../scripts/repl_session.ps1) | **対話 REPL の回帰検知**（#36 で新設）。`gate/repl/` の `<name>.{in,out}` の対を全部 golden 比較（2026-11-23 から。以前は `examples/repl/repl_session` の 1 本・`-Dir` で指せる）。⚠ `compare_vm_modes` は stdin を与えず、`compare_debug_modes` はデバッガ REPL（別物）を見るので、**対話 REPL はこれだけが検査している**。更新は `-Update`（差分は必ず目で見る） |
 | [debug_session.ps1](../scripts/debug_session.ps1) | **対話デバッガのステッピングの回帰検知**（#1 で新設・#33 で golden 化）。`gate/debugger/<name>.{ar,in,out}` の期待値比較（2026-11-23 から。`-Dir examples/debugger` で以前の場所）。⚠ 他のどのゲートも stdin を与えないので、**ステッピングはこれだけが検査している**。更新は `-Update`（**#44 以降は書き換える行を必ず表示する**＝黙って上書きできない）。⚠ **このゲートは 2 度、黙って赤くなった**: ①`6bf039c`〜`7aea0e5`（golden が BOM 修正前のまま・#44 で録り直し）②#44〜#49（**環境側**＝コンソールのコードページで `Process.Start` が stdin に BOM を書いていた。**src も golden も無関係**なので遡っても原因が出ない／**別のマシンでは緑のまま通る**）。#49 で解消 |
 | [compare_python_impl.ps1](../scripts/compare_python_impl.ps1) | **参照実装（`impl_python`）との stdout 差分検査**（#31 で新設）。「**両実装が同じ間違いをする形**」以外を覆う唯一の網で、`compare_vm_modes` を失った後の代替。既知差分は理由つきで `$knownDiff` に列挙（`-ShowSkipped`）。⚠ `impl_python` は 100 コミット前に同期。⚠⚠ **2026-11-23 から凍結中**（gate_speed_plan.md D-9。`gate/` の正常系がコードの中で結果を確かめる形に置き換えた） |
-| [stale_doc_refs.ps1](../scripts/stale_doc_refs.ps1) | **コメント内の `` `識別子` `` が src に実在するか**の検査（#51 で新設）。#33 で消した関数を指す記述が 61 箇所あり、うち 2 件は**指示が真逆に矛盾**していた（コンパイラは何も言わない）。⚠ 履歴として正しい言及は落とす — 同じ行に「削除／廃止／撤去／以前／旧／移設／だった／していた」があれば履歴扱い。⇒ **消えたものに言及するときはマーカー語を書く**。外部成果物（`.ps1` 名・METRIC 名）は `$whitelist`。`-All` で除外分も表示。⚠⚠ **#51 で 0 にした直後、#52/#53/#56 が走らせずに 14 件へ戻した**（#57 で再び 0）＝ **改名・削除をしたら走らせること**。⚠ マーカー語は**行単位**なので、足すと同じ行の他の識別子も検査から外れる |
+| [stale_doc_refs.ps1](../scripts/stale_doc_refs.ps1) | **コメント内の `` `識別子` `` が src に実在するか**の検査（#51 で新設）。#33 で消した関数を指す記述が 61 箇所あり、うち 2 件は**指示が真逆に矛盾**していた（コンパイラは何も言わない）。⚠ 履歴として正しい言及は落とす — 同じ行に「削除／廃止／撤去／以前／旧／移設／だった／していた」があれば履歴扱い。⇒ **消えたものに言及するときはマーカー語を書く**。外部成果オブジェクト（`.ps1` 名・METRIC 名）は `$whitelist`。`-All` で除外分も表示。⚠⚠ **#51 で 0 にした直後、#52/#53/#56 が走らせずに 14 件へ戻した**（#57 で再び 0）＝ **改名・削除をしたら走らせること**。⚠ マーカー語は**行単位**なので、足すと同じ行の他の識別子も検査から外れる |
 | [compare_bytecode.ps1](../scripts/compare_bytecode.ps1) | **2 つの `arrow.exe` のバイトコードが同一か**を全例題で突き合わせる（#52 の手順を #68 で .ps1 化）。「挙動不変」を exit code より強く裏付ける唯一の手段で、#62/#63/#66 が要る。⚠ **async は対象外**（同一バイナリでも dump が揺れる）。⚠ **使う前に同一 exe 同士で負の対照を取る**。⚠ 生成する .ps1 のパス区切りはスラッシュにすること（バックスラッシュがエスケープに化けて壊した実績あり）。⚠ **2026-11-23 から対象は `gate/` の全テスト**で、実行は `compare_outputs` と共有の 1 回（`gate_ab.ps1`）。async も比べる: 揺れていたのは**チャンクの出る順**（worker スレッドのコンパイル）だけだったので、チャンクを並べ替えて比べる（gate_speed_plan.md 6-4） |
 | [compare_import_paths.ps1](../scripts/compare_import_paths.ps1) | **import 系例題の stdout/stderr/exit が 2 バイナリで同一か**（#58 で新設）。cs-dll・**cs-proc**・js-proc・cpp-dll/lib の **13 例題**。⚠⚠ **子の出力はパイプで受けず `Start-Process -RedirectStandard*` でファイルへ落とす** — `import[js-proc]` の **node ブリッジが孫として生き残ってパイプを握る**ので `ReadToEndAsync` でも返らない（#38 のデッドロックとは別原因・skill `vm-pitfalls` §4）。⚠ `cs_proc_app.ar` は **`import[cs-proc]` を踏む唯一の非 GUI 例題**で、#58 以前は**どの差分ゲートにも入っていなかった**。⚠ **2026-11-23 から対象は `gate/ffi/` の写し**（窓を出す `cs_proc_app` の代わりに `cs_proc_values`）で、仕組みは `compare_outputs` と同じ（`gate_ab.ps1`・gate_speed_plan.md 6-3） |
 | [compare_outputs.ps1](../scripts/compare_outputs.ps1) | **全例題の stdout/stderr/exit が 2 バイナリで同一か**（#63 で新設・**98 例題**）。⚠⚠ **解釈側（`eval_*`/`exec_*`）だけを触った変更は [compare_bytecode.ps1](../scripts/compare_bytecode.ps1) が自明に一致してしまう**ので、挙動不変はこちらで主張する。⚠ `bench` 分類は**経過時間そのものが出力**なので丸ごと対象外（`interop/bench_ab_cdll.ar` は名指しで除外）。⚠ アドレス（`0x…`・`id()`）は**除外せず正規化**する — `collection.ar` を落とすと set メソッドを見る網が消える。⚠ cpp-lib の中継 DLL のキャッシュは exe ごとに分けて比べ、終わったら戻す（`cpp_cache_isolation.ps1`・ffi_value_exchange_plan.md 7-34。以前は交互に作り直した表示が偽の差分になった）。⚠ **2026-11-23 から対象は `gate/` の全テスト**（ベンチは偽の時計なので含む・async も含む）で、実行は `compare_bytecode` と共有の 1 回（`gate_ab.ps1`・`AR_VM_DUMP=1`）。比べるのは exit / stdout / ダンプを除いた stderr / 機械向けの診断（gate_speed_plan.md 6-1） |
@@ -351,7 +351,7 @@ Arrow へ渡す（`__type__` 等）。`python_converter` / converter.ar が依�
 ### 2.3 デバッガが文単位 Span に依存 — `debugger.rs` 【✅ 行テーブル(トレースバック)・デバッグ名テーブル・REPL バイトコード実行】
 `exec()` 冒頭で `should_pause_at(stmt)` を Span で判定（[dispatch.rs:19-23](../src/interpreter/exec/dispatch.rs#L19)）。
 デバッガ REPL は**生スコープに対して式を評価**し `let dbg::name = …` で一時変数宣言。
-→ **必須成果物**: ① バイトコードオフセット→Span の**行テーブル**、② slot→変数名の**デバッグ名テーブル**。
+→ **必須成果オブジェクト**: ① バイトコードオフセット→Span の**行テーブル**、② slot→変数名の**デバッグ名テーブル**。
    **後付け不可。Chunk の初期設計に入れる**。（V-E で ①②とも実装・REPL は `LoadName`/`compile_debug` で名前引きバイトコード実行。
    **VM 関数内のステートメント単位ブレークも #1 で完了**（`stmt_spans` 行テーブル＋`run_stepping`）。）
 
@@ -482,7 +482,7 @@ cargo run -- <file.ar>              # フォールバックは無い。載らな
 | 70 | 最上位ループの融合（`IntBinGG`/`IntBinGC` ＋ **グローバル読みの clone 回避**）。最上位/fn 比 **2.30→1.19・2.50→1.34**（絶対 1.8x）。⚠⚠ **効いたのは命令数ではなく `Value` の clone**（融合だけなら 1.05〜1.16x）。⚠ 3 者比較で op 追加の摂動 1〜2% と分離。`Op` は 20 バイト維持 |
 | 71 | **`import[py]` の関数が 1 つも呼べなかった実バグを修正**（`vm_eligible` の `!is_python` が #33 で `VmForceError` に化けていた）。本体は `python_converter` が作る**普通の Arrow AST**なので載る。⚠ `try_fast_bind` も塞ぐ（copy 規則が 2 経路でずれる）。**CPython と 1 行ずつ突き合わせ**。差分は bytecode 109/110・outputs 92/93 の**修正 1 件だけ** |
 | 72 | `python.search_paths` の**読み取り**を [ar_config.rs](../src/ar_config.rs) へ 1 本化（手書きの文字列走査を削除）。⚠⚠ 調べたら読み手は **5 つ・探索方針は 4 通り**で**どれにも理由がある**ので**方針は畳まない**（地図をモジュール doc に記載）。⚠ 差分計測 14 ケース中 **5 件相違・うち 3 件は手書き側の実バグ**（セクション外の拾い上げ等） |
-| 73 | `csharp.lib_paths` の手書き走査も [ar_config.rs](../src/ar_config.rs) へ委譲。⚠⚠ 実測 11 ケース中 **6 件相違・うち 5 件が手書き側の誤り** — 最悪は **`cpp.lib_paths` と併存すると C++ 用のパスを C# の DLL 探索に使う**（潜在）。⚠ 踏む例題が作れない（DLL とブリッジを既定外に置く必要）ので**単体テスト 2 種**で担保 |
+| 73 | `csharp.lib_paths` の手書き走査も [ar_config.rs](../src/ar_config.rs) へ委譲。⚠⚠ 実測 11 ケース中 **6 件相違・うち 5 件が手書き側のエラー** — 最悪は **`cpp.lib_paths` と併存すると C++ 用のパスを C# の DLL 探索に使う**（潜在）。⚠ 踏む例題が作れない（DLL とブリッジを既定外に置く必要）ので**単体テスト 2 種**で担保 |
 | 74 | `python.search_paths` の**探索方針を祖先ウォークへ統一**（本系列で初の**意図的な挙動変更**）。⚠⚠ 揃える前は**同じ設定が `import[py-int]` からは見えて `import[py]` からは ParseError** だった（実証済み）。根拠は「読み手 5 つのうち **4 つが既にウォーク**」。差分は**意図した 1 件だけ**（outputs 93/93・bytecode 110/110 は同一） |
 
 ## 4. Phase R — AST 解決層 ＋ フレーム/slot ランタイム（**共有基盤・本命**）　【✅ R1/R3/R4/codegen 消費 完了。R2-c は**ブロック中**（消費者不在）・R0-A(#12b) は**保留**】
@@ -490,7 +490,7 @@ cargo run -- <file.ar>              # フォールバックは無い。載らな
 「AST 展開時に、静的に決まる参照を slot / オフセット / 解決済みターゲットへ落とし、決まらない所は `Dynamic` フラグ」。
 解釈経路・ネイティブ codegen の**両方**がこの解決結果を消費する。
 
-### 4.1 成果物の表現
+### 4.1 成果オブジェクトの表現
 AST を破壊的に書き換えず、**ノードに解決結果を持たせる**（既存 `SlotCache`（[ast.rs:73](../src/ast.rs#L73)）と同じ
 「ノード埋め込み `Cell` / 付随フィールド」方式。§9-1 で最終確認）。決まらなければ `Dynamic` を保持し実行時に従来経路。
 
@@ -565,7 +565,7 @@ src/vm/
 素案との差分: 例外は静的テーブルではなく実行時ハンドラスタック（`SETUP_TRY`/`POP_TRY`）。
 純粋組み込みは `CALL_BUILTIN`。デバッガは `LOAD_NAME`/`DECLARE_NAME`。`STORE_GLOBAL` は #10-b で追加。
 
-### 5.3 制御フローのジャンプ化（TLS/センチネル除去がこのフェーズの成果物）
+### 5.3 制御フローのジャンプ化（TLS/センチネル除去がこのフェーズの成果オブジェクト）
 `block_return`/`loop_yield`/`break`/`continue` は**「どのブロックまで抜けるか」をコンパイル時に決定できる**ので、
 `ExecResult` 伝播と `LOOP_DEPTH`/`BLOCK_YIELDS` スレッドローカル（§1.4）が**丸ごと消える**。
 Arrow 特有の「`break` が入れ子の if/match/block を貫通して外側ループへ届く」規則も、コンパイル時のジャンプ先計算で自然に表現でき、
@@ -603,7 +603,7 @@ Arrow 特有の「`break` が入れ子の if/match/block を貫通して外側�
 | 15-3 | 文字列インターン（§7.4-3） | 属性名・メソッド名を `Rc<str>` + ポインタ比較 | — | 保留（**消費者 0 件と実測**・R3 IC が名前引きを既に潰済） |
 | 2c | V-F R0-A エスケープ解析 | 非エスケープフレームのフラット確保 | **← 12b** | **保留**（12b が作るコストを取り消すだけのタスク。VM 経路は既にフラット） |
 | 10-d | 定義文のオペコード化・import モジュール本体 | — | — | **保留**（計測で**両半分とも #3 に寄与しない**と判明: モジュール本体は 20 文・定義文は制御フローも TLS も持たない。詳細は実装ログ） |
-| 28 | `Op::Rare` への畳み込み | 稀な 7 op を 1 アームに集約 | — | **却下**（実装して A/B した結果**何も回復せず** 1 件は悪化。**前提だった「op 1 個あたり ~1〜1.5%」というモデル自体が誤り**だった。詳細は実装ログ） |
+| 28 | `Op::Rare` への畳み込み | 稀な 7 op を 1 アームに集約 | — | **却下**（実装して A/B した結果**何も回復せず** 1 件は悪化。**前提だった「op 1 個あたり ~1〜1.5%」というモデル自体がエラー**だった。詳細は実装ログ） |
 | 24 | peephole パターンの追加 | 到達不能コード除去・`Const;Pop` 消去 | — | **却下**（実測で**実行時効果 0%**: 到達不能コードは原理的に速度へ効かず、`Const;Pop` は全例題 16838 命令中 **4 件**。詳細は実装ログ） |
 | 46 | ループ反転（後方 JUMP の除去） | `L: cond; JUMP_IF_FALSE exit; body; JUMP L` を `JUMP L; body; L: cond; JUMP_IF_TRUE body` へ。**実行命令の 10〜12%** が無条件 `Jump`（`bench_arith` は `Jump` 18,000,000 : `JumpIfFalse` 18,000,006 ＝ **1:1**）。最内ループが **5 命令→4 命令**になる。⚠ **`JumpIfTrue` op の新設が要る**（#27: op を足すだけでベンチが 0.88〜0.94x 動く）。⚠ `code_target_mut` への登録を忘れない（#27-d で踏んだ） | — | **却下**（実装・テスト全緑まで行って A/B。**最大効果ケース（空ループ・命令数 -20%）でも 1.003x**＝無条件 `Jump` はこの VM ではほぼ無料。外れた前提は「**実行命令の割合 ≒ 時間の割合**」。詳細は実装ログ） |
 

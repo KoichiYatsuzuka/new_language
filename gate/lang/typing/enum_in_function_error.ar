@@ -13,7 +13,7 @@
 # ⚠ #68 以前は、この行に到達する前に関数ごと `VmForceError` で止まっていた
 #    ＝ **本来のエラー文言が出ないという別のバグ**にもなっていた
 #    （「必ず失敗する文は bail せず同じ文言を出す」という #34 の原則が破れていた）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/enum_in_function_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/enum_in_function_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn f()->int:

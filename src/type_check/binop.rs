@@ -14,7 +14,7 @@ impl TypeChecker {
         rt: &InferredType,
         span: Span,
     ) {
-        // CPython の物との演算に Arrow の list / dict / set をキャストせずに使わない（`arr + [1, 2]`・D-12・2-11）。`===` は
+        // CPython のオブジェクトとの演算に Arrow の list / dict / set をキャストせずに使わない（`arr + [1, 2]`・D-12・2-11）。`===` は
         // Python へ渡さない（同一性・5-1）。⚠ `py_list + list` などは下の規則（同じ種類どうしだけ）が別に止める
         if !matches!(op, BinOp::RefEq | BinOp::And | BinOp::Or) {
             for (python, other) in [(lt, rt), (rt, lt)] {
@@ -120,13 +120,13 @@ impl TypeChecker {
     ///
     /// テンプレートの本体の型変数（`T`）を含む比較は見ない（具体化した本体で検査する）。
     /// protocol の名前は先に `Protocol` へ寄せる（規則 1 に当たる）。⚠ 仮引数の注釈は `NamedInstance` のまま届くので、
-    /// 寄せないと `fn f(x: HasArea)` の `x == b` だけが誤りになる（`let h: HasArea` は通る）。
+    /// 寄せないと `fn f(x: HasArea)` の `x == b` だけがエラーになる（`let h: HasArea` は通る）。
     ///
     /// ## ⚠⚠ `<` と違って「弾く理由」が別
     ///
     /// 順序比較（`<`）は「異型に**意味のある答えが無い**」から弾く。
     /// 等値は `False` という答えがあるが、**その `False` は常に真**＝書いた人の意図と
-    /// 食い違う。タスク 5.4（死ぬ `case` 腕）と同じ「到達不能」系統。
+    /// 食い違う。タスク 5.4（死ぬ `case` アーム）と同じ「到達不能」系統。
     ///
     /// ## ⚠ 数値族を許すのは必須
     ///
@@ -147,7 +147,7 @@ impl TypeChecker {
     ) {
         use InferredType as T;
         // テンプレートの型変数は突き合わせない（`types_compatible` と同じ）。`T` が何になるかは具体化ごとに決まり、
-        // 具体化した本体は別に検査される。⚠ 以前は `T` という名のクラスとして比べ、`x: T` の `x == 1` が誤りだった。
+        // 具体化した本体は別に検査される。⚠ 以前は `T` という名のクラスとして比べ、`x: T` の `x == 1` がエラーだった。
         if self.mentions_type_param(lt) || self.mentions_type_param(rt) {
             return;
         }
@@ -280,7 +280,7 @@ impl TypeChecker {
     }
 
     /// 同じ種類の容器どうしで、要素どうしが等しくなりうるか（等値は要素で比べる）。⚠ 以前は型が完全に同じでなければ
-    /// 「決して真にならない」にしたので、`mut c: list[Any] = [1]` の `c == [1]` が誤りだった（`Any` の要素は何とでも
+    /// 「決して真にならない」にしたので、`mut c: list[Any] = [1]` の `c == [1]` がエラーだった（`Any` の要素は何とでも
     /// 等しくなりうる・known_bugs.md の #15）。
     /// ⚠ 要素の `__eq__` は見ない。容器の中の比較は同じクラスで中身が等しいかだけを見る（`values_eq`）ので、要素は
     ///   [`Self::instances_may_coincide`] で足りる（`list[Shape] == list[Sq]`・trait_equality_plan.md）。
@@ -474,7 +474,7 @@ impl TypeChecker {
     /// ⚠ 以前はクラスが片側にあると素通しだった（`check_arith` の doc）ので、
     ///   `Money(100) + 5`（`fn __add__(self, let other: Money)`）が静的に通り、
     ///   `__add__` の中の `other.cents` で実行時の `AttributeError` になっていた（実測）。
-    /// ⚠ 実行時は**左辺の**演算子メソッドを先に呼ぶ（`apply_binop_dyn`・仮引数の型が合わなければそこで誤り）ので、
+    /// ⚠ 実行時は**左辺の**演算子メソッドを先に呼ぶ（`apply_binop_dyn`・仮引数の型が合わなければそこでエラー）ので、
     ///   左辺のメソッドの仮引数で検査する。右辺の反対側のメソッド（`__radd__` など）は、左辺に無いか左辺が
     ///   `NotImplemented` を返したときに実行時に試す（python_builtins_plan.md のタスク 6-12）。左辺に無い形はここでは
     ///   検査しない（クラスは素通し・`check_arith`）。
@@ -489,7 +489,7 @@ impl TypeChecker {
         span: Span,
     ) -> bool {
         use InferredType as T;
-        // `x in c` は右辺 `c` の `__contains__(x)`（受け手と引数が入れ替わる・open_bugs.md の #45）
+        // `x in c` は右辺 `c` の `__contains__(x)`（レシーバと引数が入れ替わる・open_bugs.md の #45）
         let (written_l, written_r) = (lt, rt);
         let (lt, rt) = if matches!(op, BinOp::In | BinOp::NotIn) { (rt, lt) } else { (lt, rt) };
         let method = match op {
@@ -638,7 +638,7 @@ impl TypeChecker {
         span: Option<Span>,
     ) {
         // 右辺の `uint` は `int` にしてから使う（open_bugs.md #1）。⚠ 左辺の変数（`u += 1`）は呼ぶ側（`Stmt::CompoundAssign`）が
-        // 文にフラグを付けて `int` にして渡す。属性・添字の左辺（`c.u += 1`）は `uint` のまま届き、下の検査 1 が誤りにする
+        // 文にフラグを付けて `int` にして渡す。属性・添字の左辺（`c.u += 1`）は `uint` のまま届き、下の検査 1 がエラーにする
         let rt = &match value {
             Some(v) => self.uint_operand(op, v, rt.clone()),
             None => rt.clone(),
@@ -758,8 +758,8 @@ impl TypeChecker {
         }
     }
 
-    /// `py_list` / `py_dict` / `py_set`（中身は CPython の物・pandas_import_plan.md の D-12・2-7）の演算の結果の型。どちらの辺も
-    /// それらでなければ `None`。演算は Python の意味で、**同じ種類どうし**だけ（`py_list + list` は `Unresolved`＝誤り。Arrow の
+    /// `py_list` / `py_dict` / `py_set`（中身は CPython のオブジェクト・pandas_import_plan.md の D-12・2-7）の演算の結果の型。どちらの辺も
+    /// それらでなければ `None`。演算は Python の意味で、**同じ種類どうし**だけ（`py_list + list` は `Unresolved`＝エラー。Arrow の
     /// list は `=>` で写す）。
     /// - `py_list`: `+`（連結）・`*` int・比較（要素ごと）
     /// - `py_set`: `|` `^`（要素は join）・`&` `-`（左の要素）・比較（包含関係）

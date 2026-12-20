@@ -1,7 +1,7 @@
-# async_error_catch.ar — `raise_immediately=True` の `wait_for_finish()` が送出する誤りは `AsyncError`（`Exception` の子・open_bugs.md の #41）
+# async_error_catch.ar — `raise_immediately=True` の `wait_for_finish()` が送出するエラーは `AsyncError`（`Exception` の子・open_bugs.md の #41）
 #
-# ⚠ 以前は誤りの文字列そのものを送出していたので、`except Exception` でも `except AsyncError` でも捕まらず、裸の `except:` で
-#   しか捕まらなかった（Arrow では `Exception` がすべての例外の基底）。文言はタスクの最初の誤り（例外の名前と文言）。
+# ⚠ 以前はエラーの文字列そのものを送出していたので、`except Exception` でも `except AsyncError` でも捕まらず、裸の `except:` で
+#   しか捕まらなかった（Arrow では `Exception` がすべての例外の基底）。文言はタスクの最初のエラー（例外の名前と文言）。
 
 from ..lib.check import check_eq
 

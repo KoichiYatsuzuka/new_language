@@ -1,10 +1,10 @@
 # direct_field_cache.ar — コンパイル済みコードがインスタンスのポインタを変数ごとに使い回す（copy_alloc_speed_plan.md 8-5）
 #
-# 受け手がローカル変数・仮引数のとき、ポインタは関数の中で 1 回だけ取る。変数へ代入したら取り直すこと:
+# レシーバがローカル変数・仮引数のとき、ポインタは関数の中で 1 回だけ取る。変数へ代入したら取り直すこと:
 #   - ループの中で変数を別のインスタンスへ差し替える（前のインスタンスは捨てられる）
 #   - 片方の枝でだけ差し替える・並んだブロックで同じ名前を別のクラスとして宣言する
-#   - 受け手を読んだ後で、値の評価が変数を差し替える
-#   - ループの前に取った値を周をまたいで使う・ループ変数・呼ばれた側が書き換える
+#   - レシーバを読んだ後で、値の評価が変数を差し替える
+#   - ループの前に取った値を反復をまたいで使う・ループ変数・呼ばれた側が書き換える
 # 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/direct_field_cache_module.ar
 #   2. cargo run --release -- examples/interop/direct_field_cache.ar
@@ -36,7 +36,7 @@ class Holder:
 fn make(let i: int) -> P:
     return P(float(i), i)
 
-# ループの中で変数を差し替える（前のインスタンスはその周で捨てられる）
+# ループの中で変数を差し替える（前のインスタンスはその反復で捨てられる）
 fn swap_in_loop(let n: int) -> float:
     mut p = P(0.0, 0)
     mut s = 0.0
@@ -50,7 +50,7 @@ fn swap_in_loop(let n: int) -> float:
         i += 1
     return s
 
-# ループの前に取った値を、周をまたいで読み書きする
+# ループの前に取った値を、反復をまたいで読み書きする
 fn keep_across_loop(mut p: P, let n: int) -> float:
     mut s = 0.0
     mut i = 0
@@ -80,7 +80,7 @@ fn callee_writes(mut p: P) -> float:
     p.scale(3.0)
     return before + p.x + float(p.n)
 
-# ループ変数（周ごとに別のインスタンス）
+# ループ変数（反復ごとに別のインスタンス）
 fn loop_var(mut ps: list[P]) -> float:
     mut s = 0.0
     for p in ps:
@@ -101,7 +101,7 @@ fn shadow(let c: bool) -> float:
         s += t.x + float(t.n)
     return s
 
-# 値の評価が受け手の変数を差し替える（代入は値が先なので、書く先は差し替えた後のインスタンス・known_bugs.md #70）
+# 値の評価がレシーバの変数を差し替える（代入は値が先なので、書く先は差し替えた後のインスタンス・known_bugs.md #70）
 fn reassign_in_value(mut h: Holder) -> float:
     mut p = h.p
     mut keep = p
@@ -138,7 +138,7 @@ mut ta = P(1.0, 1)
 mut tb = P(5.0, 5)
 let v_two = two_vars(ta, tb)
 
-# 手で数えた値（VM の結果がこれと違えば、例題か VM が誤り）
+# 手で数えた値（VM の結果がこれと違えば、例題か VM がエラー）
 expect("vm keep", v_keep, 670.0)
 expect("vm branch", v_branch, 57000.0 + 9.0)
 expect("vm result", v_result, 9.0)

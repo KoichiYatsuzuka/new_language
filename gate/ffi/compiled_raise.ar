@@ -2,7 +2,7 @@
 #
 # 以前は、`--compile` したモジュールで:
 #   - `int` を返す関数（typed の入口を持たないもの・`fail_mi`）の `raise` が例外にならず `-2` が返った（#28 ①）
-#   - 直接呼んだ関数が `raise` しても、呼ぶ側が続き（`log.append(..)`・受け手への書き込み）を走らせ、呼ぶ側が普通に
+#   - 直接呼んだ関数が `raise` しても、呼ぶ側が続き（`log.append(..)`・レシーバへの書き込み）を走らせ、呼ぶ側が普通に
 #     戻ると例外が消えた（`after_i` が `-1` を返す・`after_s` が `None` を返す・`after_m` が `v = 99` を書く・#28 ②）
 #   - `float` を返す関数に `raise` があると clang が落ち、モジュール全体の DLL が作られなかった（#27）
 # 今は `raise` が例外をスレッドの状態に積み、インタープリタの入口と、直接呼んだ後の生成コードが状態を見る。
@@ -27,7 +27,7 @@ class Box:
             raise ValueError("boom-m")
         return 0
 
-    # 直接呼んだメソッドが raise したら、受け手へ書かずに戻る
+    # 直接呼んだメソッドが raise したら、レシーバへ書かずに戻る
     fn after_m(mut self, let n: int) -> None:
         let k = self.fail_m(n)
         self.v = 99 + k

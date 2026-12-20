@@ -1,16 +1,16 @@
-// value/list_data/obj_run.rs — `list[クラス]` のポインタの並び `ObjRun`（object_memory_plan.md 3-1 の ⅲ の ④・3-11 の ⅴ）。
+// value/list_data/obj_run.rs — `list[クラス]` のポインタの配列 `ObjRun`（object_memory_plan.md 3-1 の ⅲ の ④・3-11 の ⅴ）。
 //
-// ポインタの並び（`InstRef` の並び）を、共有の数を持つ頭 [`ObjBuf`] に置き、生成コードの `for` の入口（`native_api` の
-// `iter_begin_pinned`）が要素を写さずに並びごと共有できるようにする（書き込みの前に共有していれば並びを写す・写して書く）。
+// ポインタの配列（`InstRef` のレイアウト）を、共有の数を持つ頭 [`ObjBuf`] に置き、生成コードの `for` の入口（`native_api` の
+// `iter_begin_pinned`）が要素を写さずに配列ごと共有できるようにする（書き込みの前に共有していれば配列を写す・写して書く）。
 //
-// 頭は `repr(C)` で並びを決めてある（共有の数・領域のポインタ・長さ・容量）。生成コードは `list` のブロックのタグ（`Store::Obj` = 3）の次の 8 バイトから
+// 頭は `repr(C)` でレイアウトを決めてある（共有の数・領域のポインタ・長さ・容量）。生成コードは `list` のブロックのタグ（`Store::Obj` = 3）の次の 8 バイトから
 // 頭のポインタを読み、決まった位置から長さ・領域のポインタを読む（[`OBJ_BUF_PTR_OFFSET`] / [`OBJ_BUF_LEN_OFFSET`]・3-11 の ⅴ）。
-// ⚠ 以前（〜3-11 の ⅳ）は `Arc<Vec<InstRef>>` で、`Vec` のスロットの並びも `Arc` の頭の並びも決まっていないので生成コードから読めなかった。
+// ⚠ 以前（〜3-11 の ⅳ）は `Arc<Vec<InstRef>>` で、`Vec` のスロットのレイアウトも `Arc` の頭の並びも決まっていないので生成コードから読めなかった。
 //
-// ⚠ 共有するのは `for` の入口の写しだけ。`list` のコピー（`Clone`）は今までどおり要素の参照を 1 つずつ足した別の並びにする:
-//   インスタンスの参照の数を見てコピーを省く判定（`is_unshared` など）は、並びを共有すると数が減って見え、誤って省く。`for` の入口の
-//   コピーはループ変数を属性の読み書きと受け手にしか使わない（値として外へ出ない）ので、参照の数が見えるのは並びの参照だけで足りる。
-// ⚠ 共有の数は原子的: 共有中の `list`（非同期タスクへ `mut` で渡した物）は、2 つのスレッドが同時に `for` の入口を通りうる。書く側の
+// ⚠ 共有するのは `for` の入口の写しだけ。`list` のコピー（`Clone`）は今までどおり要素の参照を 1 つずつ足した別の配列にする:
+//   インスタンスの参照カウントを見てコピーを省く判定（`is_unshared` など）は、並びを共有すると数が減って見え、誤って省く。`for` の入口の
+//   コピーはループ変数を属性の読み書きとレシーバにしか使わない（値として外へ出ない）ので、参照カウントが見えるのは並びの参照だけで足りる。
+// ⚠ 共有の数は原子的: 共有中の `list`（非同期タスクへ `mut` で渡したオブジェクト）は、2 つのスレッドが同時に `for` の入口を通りうる。書く側の
 //   確かめは原子的な読み 1 回で、書くたびに原子的な書き換えはしない（`Arc` のときと同じ）。
 
 use std::ptr::NonNull;
@@ -18,7 +18,7 @@ use std::sync::atomic::{fence, AtomicUsize, Ordering};
 
 use super::super::InstRef;
 
-/// ポインタの並びの頭（[`ObjRun`] / [`ObjShare`] が指す・`repr(C)`）。
+/// ポインタの配列の頭（[`ObjRun`] / [`ObjShare`] が指す・`repr(C)`）。
 ///
 /// メンバー:
 /// - `shares`: 持ち主の数（`ObjRun` 1 つと、`for` の入口が共有した [`ObjShare`] の数）。0 になったら要素と領域を捨てる
@@ -68,7 +68,7 @@ impl ObjBuf {
         drop(unsafe { Vec::from_raw_parts(b.ptr.as_ptr(), b.len, b.cap) });
     }
 
-    /// 要素の並び（先頭の `len` 個）。
+    /// 要素の配列（先頭の `len` 個）。
     #[inline(always)]
     fn items(&self) -> &[InstRef] {
         // SAFETY: 先頭の `len` 個は書いてある
@@ -76,7 +76,7 @@ impl ObjBuf {
     }
 }
 
-/// `list[クラス]` のポインタの並び（[`ObjBuf`] を指す・持ち主の 1 つ）。
+/// `list[クラス]` のポインタの配列（[`ObjBuf`] を指す・持ち主の 1 つ）。
 ///
 /// 読むのは `Deref`（`&[InstRef]`）、書くのは [`ObjRun::with_vec`] / [`ObjRun::push`] / [`ObjRun::pop`] / [`ObjRun::slice_mut`]、
 /// `for` の入口が共有するのは [`ObjRun::share`]。
@@ -85,13 +85,13 @@ impl ObjBuf {
 /// ```ignore
 /// let mut run = ObjRun::with_capacity(2);
 /// run.push(inst);
-/// let snap = run.share();        // 並びを写さずに共有する
-/// run.pop();                     // 共有しているので、先に並びを写してから書く（共有した並びは変わらない）
+/// let snap = run.share();        // 配列を写さずに共有する
+/// run.pop();                     // 共有しているので、先に配列を写してから書く（共有した配列は変わらない）
 /// ```
 pub(super) struct ObjRun(NonNull<ObjBuf>);
 
 impl ObjRun {
-    /// 空の並び（要素 `n` 個分の領域を先に取る）。
+    /// 空の配列（要素 `n` 個分の領域を先に取る）。
     pub(super) fn with_capacity(n: usize) -> Self {
         Self::from_vec(Vec::with_capacity(n))
     }
@@ -107,7 +107,7 @@ impl ObjRun {
         unsafe { self.0.as_ref() }
     }
 
-    /// 書く前に: `for` の入口と共有していれば、先に並びを写して自分の並びにする（要素の参照を 1 つずつ足す）。戻ったら持ち主は
+    /// 書く前に: `for` の入口と共有していれば、先に配列を写して自分の配列にする（要素の参照を 1 つずつ足す）。戻ったら持ち主は
     /// `self` だけ。
     #[inline(always)]
     fn unique(&mut self) -> &mut ObjBuf {
@@ -118,7 +118,7 @@ impl ObjRun {
         unsafe { self.0.as_mut() }
     }
 
-    /// 共有している並びを写して自分の並びにする（[`Self::unique`] の遅い道）。
+    /// 共有している配列を写して自分の並びにする（[`Self::unique`] の低速パス）。
     #[cold]
     #[inline(never)]
     fn unshare(&mut self) {
@@ -128,7 +128,7 @@ impl ObjRun {
         unsafe { ObjBuf::release(old) };
     }
 
-    /// 領域を `Vec` として `f` に渡す（容量を変える操作の道）。共有していれば先に写す。`f` が戻ったら（パニックでも）`Vec` の今の
+    /// 領域を `Vec` として `f` に渡す（容量を変える操作の経路）。共有していれば先に写す。`f` が戻ったら（パニックでも）`Vec` の今の
     /// 領域を引き取り直す。
     ///
     /// 例: `run.with_vec(|v| v.remove(0))`
@@ -153,7 +153,7 @@ impl ObjRun {
         f(&mut back.v)
     }
 
-    /// 書くための要素の並び（共有していれば先に写す）。
+    /// 書くための要素の配列（共有していれば先に写す）。
     #[inline]
     pub(super) fn slice_mut(&mut self) -> &mut [InstRef] {
         let b = self.unique();
@@ -186,14 +186,14 @@ impl ObjRun {
         Some(unsafe { b.ptr.as_ptr().add(b.len).read() })
     }
 
-    /// 並びの中身を取り出す（共有していれば写す）。`Value` の並びに広げる道が使う。
+    /// 並びの中身を取り出す（共有していれば写す）。`Value` の配列に広げる経路が使う。
     pub(super) fn into_vec(mut self) -> Vec<InstRef> {
         let v = self.with_vec(std::mem::take);
         drop(self);
         v
     }
 
-    /// 並びを写さずに共有する（`for` の入口のコピー・要素の参照の数は変えない）。
+    /// 配列を写さずに共有する（`for` の入口のコピー・要素の参照カウントは変えない）。
     #[inline]
     pub(super) fn share(&self) -> ObjShare {
         self.buf().shares.fetch_add(1, Ordering::Relaxed);
@@ -209,7 +209,7 @@ impl Drop for ObjRun {
 }
 
 impl Clone for ObjRun {
-    /// 別の並び（要素の参照を 1 つずつ足す・モジュールの頭の説明）。
+    /// 別の配列（要素の参照を 1 つずつ足す・モジュールの頭の説明）。
     fn clone(&self) -> Self {
         Self::from_vec(self.buf().items().to_vec())
     }
@@ -223,7 +223,7 @@ impl std::ops::Deref for ObjRun {
     }
 }
 
-/// `for` の入口が共有したポインタの並び（[`ObjRun::share`] か、`Value` の並びから写した [`ObjShare::from_vec`]）。共有している間、`list` の
+/// `for` の入口が共有したポインタの配列（[`ObjRun::share`] か、`Value` の配列から写した [`ObjShare::from_vec`]）。共有している間、`list` の
 /// 側は並びを書かない（書く前に写す）ので、要素のポインタは動かない。読むのは `Deref`（`&[InstRef]`）。
 pub struct ObjShare(NonNull<ObjBuf>);
 

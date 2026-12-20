@@ -252,7 +252,7 @@ mod a_axis_invariants {
 
     /// 型検査の「実行時が宣言なしで解決する名前」の表（`type_check::names::RUNTIME_BUILTIN_NAMES`）が
     /// 実行時とずれていないか（フェーズ10 10-12）。**両方向**を見る。
-    /// ⚠ 表に無い組み込みがあると、正しいプログラムが静的に「未定義」になる（偽の誤り）。
+    /// ⚠ 表に無い組み込みがあると、正しいプログラムが静的に「未定義」になる（偽のエラー）。
     /// ⚠ 表に実行時に無い名前が残ると、未定義の名前を見逃す。
     #[test]
     fn checker_knows_every_runtime_builtin_name() {
@@ -268,7 +268,7 @@ mod a_axis_invariants {
         for name in crate::vm::compiler::VM_BUILTIN_NAMES {
             assert!(is_runtime_builtin_name(name), "組み込み関数 '{name}' が型検査の表に無い");
         }
-        // ③ 組み込み関数の表（`eval/builtins.rs` の `"name" =>` の腕）
+        // ③ 組み込み関数の表（`eval/builtins.rs` の `"name" =>` のアーム）
         for line in include_str!("../eval/builtins.rs").lines() {
             let t = line.trim_start();
             let Some(head) = t.strip_prefix('"').and_then(|_| t.split("=>").next()) else {
@@ -338,7 +338,7 @@ mod a_axis_invariants {
                 };
             assert!(known, "builtins.ars の '{name}' を実行時が知らない（実在しない関数を宣言している）");
         }
-        // ② 実行時の組み込み関数の表（`eval/builtins.rs` の `"name" =>` の腕）は全部宣言されている
+        // ② 実行時の組み込み関数の表（`eval/builtins.rs` の `"name" =>` のアーム）は全部宣言されている
         for line in include_str!("../eval/builtins.rs").lines() {
             let t = line.trim_start();
             let Some(head) = t.strip_prefix('"').and_then(|_| t.split("=>").next()) else {
@@ -393,7 +393,7 @@ mod a_axis_invariants {
         // ⚠ 判定が 1 件も当たらないと④は空回りで緑になる。宣言の数と揃うことも見る。
         assert_eq!(runtime_enums, enums.len(), "実行時の組み込みの enum の数が builtins.ars と違う（判定の空回り？）");
 
-        // ⑤ `FileObject` のメソッド: 宣言したものは実行時にある／実行時のもの（`exec_file_method` の腕）は宣言されている
+        // ⑤ `FileObject` のメソッド: 宣言したものは実行時にある／実行時のもの（`exec_file_method` のアーム）は宣言されている
         let methods: Vec<String> = crate::type_check::builtins::declared_methods("FileObject")
             .into_iter()
             .filter(|m| !m.starts_with("__"))

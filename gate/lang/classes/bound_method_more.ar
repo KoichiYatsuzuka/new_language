@@ -1,13 +1,13 @@
 # bound_method_more.ar — gen メソッド・組み込みの値のメソッドの束縛と、束縛メソッドの型
 # （python_builtins_plan.md のタスク 1-10）
 #
-# 対になる誤りの例: bound_method_more_error.ar
+# 対になるエラーの例: bound_method_more_error.ar
 #
 # - gen メソッドも値として読める（呼ぶとジェネレータ）
 # - 組み込みの値のメソッドも読める（xs.append / s.upper / d.items / st.add）。同じ値を書き換える
 #   （push = out.append の後の push(1) は out を変える）。読める名前は型検査と実行時が同じ表で決める
 # - 束縛メソッドには型が付く（self を除いたシグネチャの関数型）。引数・戻り値は静的に検査される
-# ⚠ 以前は gen メソッド・組み込みの値のメソッドを値として読むと AttributeError / 静的な誤りだった。
+# ⚠ 以前は gen メソッド・組み込みの値のメソッドを値として読むと AttributeError / 静的なエラーだった。
 #   束縛メソッドの型は無く、g() の引数・戻り値は検査されなかった。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/classes/bound_method_more.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。

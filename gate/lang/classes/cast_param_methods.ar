@@ -4,7 +4,7 @@
 # 対になる禁止の形: cast_param_methods_error.ar
 #
 # ⚠ 以前は自由な関数（`twice(Wrapper(4))`）だけを型検査が通し、同じ形のメソッド（`a.twice(Wrapper(4))`）は
-#   `CallArgTypeMismatch` だった（実行時は関数もメソッドも同じ道 `exec_fn_bound` でキャストする）。
+#   `CallArgTypeMismatch` だった（実行時は関数もメソッドも同じ経路 `exec_fn_bound` でキャストする）。
 
 from ...lib.check import check_eq
 

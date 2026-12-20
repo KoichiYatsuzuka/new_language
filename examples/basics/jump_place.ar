@@ -4,7 +4,7 @@
 # - loop_yield: for / while 式の中（中の for 文・if 式を通ってよい）
 # - break / continue: for / while の文か式の中（ブロック式を通ってよい・入れ子の関数からは届かない）
 # - return: 関数の中で、制御構文の式の中でない（block: 文の中は書ける）
-# 置けない場所に書くと静的な誤り（MisplacedJump）。
+# 置けない場所に書くと静的なエラー（MisplacedJump）。
 
 fn over(xs: list[int], limit: int) -> int:
     let v = block ->int:

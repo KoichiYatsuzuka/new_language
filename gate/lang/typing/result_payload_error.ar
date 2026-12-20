@@ -1,4 +1,4 @@
-# result_payload_error.ar — `Ok(x)` / `Err(x)` の中身が `Result[T, E]` に合わなければ静的な誤り（open_bugs.md の #44）
+# result_payload_error.ar — `Ok(x)` / `Err(x)` の中身が `Result[T, E]` に合わなければ静的なエラー（open_bugs.md の #44）
 #
 # 対になる正常系: result_payload.ar
 #

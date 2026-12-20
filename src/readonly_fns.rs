@@ -12,7 +12,7 @@
 //   1. `fn`（`gen`・`meta`・抽象・本体の無い宣言・デコレータつきは除く）
 //   2. `mut` の仮引数（`mut self` を含む）が無い — 書き換えうる別の経路を持たない（`a.peek(a)` の形を除く）
 //   3. 戻り値の型が `int` / `float` / `bool` / `str` / `None` — 受けた値の中身をそのまま返さない。または**数だけのクラス**
-//      （[`is_scalar_class`]・speed_plan.md 2-6）で、`return` が全部そのような生成 `C(..)` — 新しい物で、中身は数・文字列だけ
+//      （[`is_scalar_class`]・speed_plan.md 2-6）で、`return` が全部そのような生成 `C(..)` — 新しいオブジェクトで、中身は数・文字列だけ
 //   4. 本体の文が、宣言・ローカルへの代入・制御構文・`return` / `raise` / `break` / `continue` だけ
 //      （属性・添字への代入、`static`、`freeze`、`yield`、入れ子の定義、非同期の投入、イベントの購読は除く）
 //   5. 本体の呼び出しが、読むだけの名前・書き換えない組み込み関数・書き換えない組み込み型のメソッドだけ
@@ -207,7 +207,7 @@ fn signature_ok(d: &Def<'_>, classes: &HashSet<&str>) -> bool {
 
 /// 「数だけのクラス」: 基底もデコレータもテンプレートも無く、インスタンスのフィールドが全部数・真偽値・文字列で、`__init__` が
 /// パーサの合成したもの 1 つだけ（`crate::interpreter::value::synthesized_init_fields`）。生成は利用者のコードを走らせず
-/// （仮引数への `__cast__` は特殊メソッドの条件が見る）、できた物は受けた値の中身を指さない。
+/// （仮引数への `__cast__` は特殊メソッドの条件が見る）、できたオブジェクトは受けた値の中身を指さない。
 fn is_scalar_class(body: &[Stmt]) -> bool {
     use crate::ast::FieldKind;
     const SCALARS: &[&str] = &["int", "float", "bool", "str"];
@@ -303,7 +303,7 @@ fn collect_defs<'a>(stmts: &'a [Stmt], out: &mut Vec<Def<'a>>, blocked: &mut Has
     }
 }
 
-/// 文の並びの中（制御構文・入れ子の関数の本体を含む）にある関数の定義の名前を集める。
+/// 文の配列の中（制御構文・入れ子の関数の本体を含む）にある関数の定義の名前を集める。
 fn nested_def_names(stmts: &[Stmt], out: &mut HashSet<String>) {
     for s in stmts {
         if let Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } = s {
@@ -471,7 +471,7 @@ impl Ctx<'_> {
             }
             Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } => self.expr_ok(object),
             Expr::Subscript { object, index, .. } => self.expr_ok(object) && self.expr_ok(index),
-            // `===`（同一性）は、受けた値が写しかどうかを見分けられる（写せば別の物・写さなければ同じ物）
+            // `===`（同一性）は、受けた値が写しかどうかを見分けられる（写せば別のオブジェクト・写さなければ同じオブジェクト）
             Expr::BinOp { op: crate::ast::BinOp::RefEq, .. } => false,
             Expr::BinOp { .. } | Expr::UnaryOp { .. } | Expr::Slice { .. } | Expr::Cast { .. } | Expr::IsType { .. }
             | Expr::MustBe { .. } => self.subparts_ok(e),
@@ -528,7 +528,7 @@ impl Ctx<'_> {
 }
 
 /// 書き換えない組み込み型のメソッドの名前か: 組み込みの値のメソッド（[`crate::type_check::names::BUILTIN_VALUE_METHODS`]）で、
-/// 受け手を書き換えるもの（`append`・`pop`・`sort`・`add`・`clear`…）と反復を作るもの（`__iter__`）を除く。
+/// レシーバを書き換えるもの（`append`・`pop`・`sort`・`add`・`clear`…）と反復を作るもの（`__iter__`）を除く。
 fn is_readonly_builtin_method(name: &str) -> bool {
     const MUTATING: &[&str] = &[
         "append", "pop", "add", "clear", "discard", "remove", "sort", "popitem", "setdefault", "update", "extend",

@@ -27,7 +27,7 @@ pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
         };
         (tn, m)
     });
-    // 先に積まれた誤りがあれば、それが先
+    // 先に積まれたエラーがあれば、それが先
     with_state(|s| {
         let mut st = s.borrow_mut();
         if st.error.is_none() {
@@ -37,10 +37,10 @@ pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
     TL_EXCEPTION
 }
 
-/// field 121（known_bugs.md #62）: `raise <値>`。送出した値と位置を誤りのスロットに積む（3-20 の ⅱ）。インタープリターへ渡すとき
+/// field 121（known_bugs.md #62）: `raise <値>`。送出した値と位置をエラーのスロットに積む（3-20 の ⅱ）。インタープリターへ渡すとき
 /// （`take_error`）に VM の `raise` と同じ `vm_raise`（位置のフィールドを入れ、`current_exception` に置く）が例外にし、VM の `except` が
 /// 元の値を受け取る。`line` が 0 なら裸の `raise`（今処理している例外の送出し直し・`vm_reraise`・処理中の例外の積みはまだ
-/// インタープリターが持つ・3-20 の ⅳ）。先に積まれた誤りがあれば何もしない。
+/// インタープリターが持つ・3-20 の ⅳ）。先に積まれたエラーがあれば何もしない。
 /// ⚠ 以前は送出する場で `vm_raise` を呼んでいた（`PendingError` の説明）。位置のフィールドを書くのは渡すときになったが、その間に
 ///   動くのは生成コードの後始末だけ（`finally` と `except` は `CATCH_EXCEPTION` で受け取ってから走る）なので、見える違いは無い。
 pub(super) extern "C" fn ar_raise_value(h: i64, file_ptr: *const u8, file_len: i32, line: i32, col: i32) {
@@ -67,7 +67,7 @@ pub(super) extern "C" fn ar_raise_value(h: i64, file_ptr: *const u8, file_len: i
 
 /// 実行時のエントリ 17（object_memory_plan.md 3-20 の ⅷ）: インスタンスの `raise <値>`（`p` は借りたポインタ）。送出した場で、VM の `raise` と同じ `raise_site::build_raised_error`
 /// で位置のフィールドを書き、送出の箇所の枠を持つ例外を組んで積む（`PendingError::Thrown`）。関数の名前は `site` のもの（コンパイル時に
-/// 決めた関数の名前）。先に積まれた誤りがあれば何もしない。インタープリターを引かない。
+/// 決めた関数の名前）。先に積まれたエラーがあれば何もしない。インタープリターを引かない。
 /// ⚠ 以前（field 121・3-20 の ⅱ〜ⅶ）は値と位置だけを積み、組むのはインタープリターへ渡すとき（`vm_raise`）だった。位置のフィールドは
 ///   同じインスタンスを持つほかの変数からも見える（`let err = ..; raise err` の後の `err.line`）ので、組むのを遅らせられない。関数の
 ///   名前は、そのときのインタープリターの呼び出しの名前（コンパイル済みの関数は名前を積まないので、呼んだ側の名前か `<module>`）だった。
@@ -79,7 +79,7 @@ pub(super) extern "C" fn ar_raise_at(p: *mut u64, site: *const ArRaiseSite) {
     // SAFETY: 生成コードは、ハンドルのスロットが持っている例外のインスタンスの借りたポインタを渡す（`CB_HANDLE_OBJ`・参照を 1 つ足して作る）。
     // インスタンスのポインタは必ず値になる（`None` は文字列のポインタだけ）
     let value = unsafe { to_value(p, HeapKind::Instance) }.expect("an instance address always makes a value");
-    // SAFETY: 生成コードが DLL の定数のポインタを渡す（`ArRaiseSite` の並び・プロセスの終わりまで動かない）
+    // SAFETY: 生成コードが DLL の定数のポインタを渡す（`ArRaiseSite` のレイアウト・プロセスの終わりまで動かない）
     let site = unsafe { &*site };
     let file = native_str(site.file, site.file_len as i32, "file name").unwrap_or("<compiled>");
     let Some(fn_name) = native_str(site.fn_name, site.fn_len as i32, "function name") else { return };
@@ -88,7 +88,7 @@ pub(super) extern "C" fn ar_raise_at(p: *mut u64, site: *const ArRaiseSite) {
     crate::interpreter::native_api::set_thrown_error(raised);
 }
 
-/// 実行時のエントリ 18（object_memory_plan.md 3-20 の ⅸ）: `except` の入口。積まれた誤りがインタープリターを引かずに例外にできる形
+/// 実行時のエントリ 18（object_memory_plan.md 3-20 の ⅸ）: `except` の入口。積まれたエラーがインタープリターを引かずに例外にできる形
 /// （送出した場で組んだインスタンスの例外・組み込みの例外の型記述子と文面）なら、今処理している例外にして 0。ほかは積んだまま 1
 /// （生成コードは field 122 へ回る）。
 pub(super) extern "C" fn ar_catch_pending() -> i32 {
@@ -116,7 +116,7 @@ pub(super) extern "C" fn ar_handled_is(entry: u64) -> i32 {
 }
 
 /// 実行時のエントリ 20（3-20 の ⅸ）: 今処理している例外のインスタンスの借りたポインタ（処理を抜けるまで使える）。生成コードはエントリ 18 で処理に
-/// 入ったときだけ呼ぶので、例外は必ずインスタンス（そうでなければ生成コードの誤りなので止める）。
+/// 入ったときだけ呼ぶので、例外は必ずインスタンス（そうでなければ生成コードのエラーなので止める）。
 pub(super) extern "C" fn ar_handled_addr() -> *mut u64 {
     use crate::interpreter::owned_addr::{of_value, HeapKind};
     let addr = crate::interpreter::handling::with_handled(|r| r.and_then(|r| of_value(&r.exception, HeapKind::Instance)));
@@ -127,7 +127,7 @@ pub(super) extern "C" fn ar_handled_addr() -> *mut u64 {
 }
 
 /// 実行時のエントリ 21（3-20 の ⅸ）: 裸の `raise`（どの `except` にも合わなかったとき・`finally` の後の送出し直しも）。今処理している例外を
-/// 積み直す（VM の `vm_reraise` と同じ例外・枠）。無ければ `RuntimeError`。先に積まれた誤りがあれば何もしない。
+/// 積み直す（VM の `vm_reraise` と同じ例外・枠）。無ければ `RuntimeError`。先に積まれたエラーがあれば何もしない。
 /// ⚠ 以前（field 121 の行 0）は `vm_reraise` でインタープリターの `current_exception` に置き、フラグの文字列を積んでいた。
 pub(super) extern "C" fn ar_reraise() {
     if with_state(|s| s.borrow().error.is_some()) {
@@ -139,7 +139,7 @@ pub(super) extern "C" fn ar_reraise() {
     }
 }
 
-/// field 122（speed_plan.md 2-23）: 積まれた誤りを取り出し、VM の `except` と同じ `vm_begin_handling` で例外の値にする。
+/// field 122（speed_plan.md 2-23）: 積まれたエラーを取り出し、VM の `except` と同じ `vm_begin_handling` で例外の値にする。
 /// 外側で処理していた例外は、`ar_end_handling` が戻す。
 pub(super) extern "C" fn ar_catch_exception() -> i64 {
     let interp_ptr = with_state(|s| s.borrow().interp_ptr);
@@ -158,20 +158,20 @@ pub(super) extern "C" fn ar_catch_exception() -> i64 {
 }
 
 /// 実行時のエントリ 16（もとはインタープリターの表の field 124・speed_plan.md 2-23）: 例外の処理を抜ける（VM の `EndHandling` と同じ
-/// `handling::end_handling`）。誤りが積まれていても戻す。処理している例外の積みはスレッドの状態で、インタープリターを引かない
+/// `handling::end_handling`）。エラーが積まれていても戻す。処理している例外の積みはスレッドの状態で、インタープリターを引かない
 /// （object_memory_plan.md 3-20 の ⅶ）。
 pub(super) extern "C" fn ar_end_handling() {
     crate::interpreter::handling::end_handling();
 }
 
-/// field 125（speed_plan.md 2-23）: このスレッドの「誤りが積まれている」フラグのポインタ。
+/// field 125（speed_plan.md 2-23）: このスレッドの「エラーが積まれている」フラグのポインタ。
 pub(super) extern "C" fn ar_pending_flag() -> *const std::sync::atomic::AtomicU32 {
     // SAFETY: ポインタを作るだけ。`STATE` はスレッドが終わるまで動かない（`with_state`）
     with_state(|s| unsafe { &raw const (*s.as_ptr()).error.flag })
 }
 
-/// field 127（open_bugs.md の #21）: CPython の物から読んだ属性の値を宣言の型と照合する（VM の `CheckPyAttr` と同じ
-/// `check_python_attr_value`）。`info` は `属性の名前 \x1f 宣言型`。照合した値を積んで返す。合わなければ誤りを積む。
+/// field 127（open_bugs.md の #21）: CPython のオブジェクトから読んだ属性の値を宣言の型と照合する（VM の `CheckPyAttr` と同じ
+/// `check_python_attr_value`）。`info` は `属性の名前 \x1f 宣言型`。照合した値を積んで返す。合わなければエラーを積む。
 pub(super) extern "C" fn ar_check_py_attr(h: i64, info_ptr: *const u8, info_len: i32) -> i64 {
     let (value, interp_ptr) = with_state(|s| {
         let st = s.borrow();
@@ -226,11 +226,11 @@ pub(super) extern "C" fn ar_exc_match(h: i64, name_ptr: *const u8, name_len: i32
 }
 
 /// field 161（object_memory_plan.md 3-20 の ⅴ・D-23）: `except E` を、コンパイル時に決めた `E` の型記述子で照らす。`entry` は `E` の
-/// 先祖の並びの 1 つの形（[`crate::interpreter::value::ancestor_entry`]: モジュールのクラス・trait なら DLL の型記述子のポインタ、組み込みなら
+/// 先祖の配列の 1 つの形（[`crate::interpreter::value::ancestor_entry`]: モジュールのクラス・trait なら DLL の型記述子のポインタ、組み込みなら
 /// `(番号 << 1) | 1`）。合えば 1、合わなければ 0。ここで決めないとき（例外が Arrow のインスタンスでない〔Python の例外〕・DLL の型記述子を
 /// `class` の定義が使わなかった）は 2 を返し、生成コードは名前で照らす field 123（[`ar_exc_match`]）へ回る。
-/// ⚠ インタープリターを引かない（名前を大域で引くのは field 123 の道だけ）。Arrow のインスタンスなら `as e` の束縛の検査も要らない
-///   （`implicit_py_binding_error` は Python の物にだけ誤りを出す）。
+/// ⚠ インタープリターを引かない（名前を大域で引くのは field 123 の経路だけ）。Arrow のインスタンスなら `as e` の束縛の検査も要らない
+///   （`implicit_py_binding_error` は Python のオブジェクトにだけエラーを出す）。
 pub(super) extern "C" fn ar_exc_is(h: i64, entry: u64) -> i32 {
     use crate::interpreter::value::{is_claimed, ANCESTOR_BUILTIN};
     let desc = with_state(|s| match s.borrow().arena.get(h as usize) {
@@ -291,7 +291,7 @@ pub(super) extern "C" fn ar_set_cell(cell_h: i64, val_h: i64) {
 
 /// field 89（known_bugs.md #43）: 割る数が 0 だったときの `ZeroDivisionError` を積む。値は積まない。
 /// 組み込みの例外の型記述子と静的な文面で積む（object_memory_plan.md 3-20 の ⅰ・文字列にするのはインタープリターへ渡すとき）。
-/// ⚠ 先に積まれた誤りがあれば上書きしない。
+/// ⚠ 先に積まれたエラーがあれば上書きしない。
 pub(super) extern "C" fn ar_zero_div(kind: i32) {
     let msg = usize::try_from(kind)
         .ok()
@@ -302,7 +302,7 @@ pub(super) extern "C" fn ar_zero_div(kind: i32) {
 }
 
 /// field 128（open_bugs.md の #22）: int の演算の結果が 64 bit に入らなかった（`OverflowError`・VM の `apply_binop` と同じ文言）。
-/// `ar_zero_div` と同じく記述と静的な文面で積む（3-20 の ⅰ）。先に積まれた誤りがあれば上書きしない。
+/// `ar_zero_div` と同じく記述と静的な文面で積む（3-20 の ⅰ）。先に積まれたエラーがあれば上書きしない。
 pub(super) extern "C" fn ar_int_overflow(kind: i32) {
     let msg = usize::try_from(kind)
         .ok()
@@ -312,7 +312,7 @@ pub(super) extern "C" fn ar_int_overflow(kind: i32) {
     crate::interpreter::native_api::set_builtin_error("OverflowError", msg.into());
 }
 
-/// field 88（known_bugs.md #28）: このスレッドに誤りか `raise` した例外が積まれていれば 1。生成コードが、例外を出しうる
+/// field 88（known_bugs.md #28）: このスレッドにエラーか `raise` した例外が積まれていれば 1。生成コードが、例外を出しうる
 /// モジュールの関数を直接呼んだ後に呼び、1 ならその関数からすぐ戻る（積まれたものは入口〔`eval/native.rs`〕が取り出す）。
 pub(super) extern "C" fn ar_exc_pending() -> i32 {
     with_state(|s| {

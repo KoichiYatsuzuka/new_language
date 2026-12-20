@@ -8,7 +8,7 @@
 # 期待されるエラー（どれも静的な `name '..' is not defined`）:
 #   ① second  間に `let` を挟んだ後の関数を呼ぶ
 #   ② helper  間に `print(..)` を挟んだ後の関数を呼ぶ
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/nested_fn_recursion_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/nested_fn_recursion_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn split_by_let() -> int:

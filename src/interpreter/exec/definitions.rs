@@ -588,7 +588,7 @@ impl Interpreter {
         Rc::from(format!("{}.{method}", crate::template_subst::display_name(class_name)))
     }
 
-    /// クラス `name` の基の名前 `bases` から、型記述子の先祖の並び（[`crate::interpreter::value::ancestor_entry`] の形・3-20 の ⅳ・D-22）を作る。
+    /// クラス `name` の基の名前 `bases` から、型記述子の先祖の配列（[`crate::interpreter::value::ancestor_entry`] の形・3-20 の ⅳ・D-22）を作る。
     ///
     /// 載せるのは `ClassValue::is_a` が名前で認めるものと同じ: 基に書いた名前（今の大域で引いたクラス・trait・protocol）、基に
     /// `Error` / `Exception` があれば `Exception` と `BaseException`（利用者の例外）、`object`。基のクラスの先祖はたどらない（`is_a` と同じ）。
@@ -826,11 +826,11 @@ impl Interpreter {
         // raw ブロックレイアウト（.claude/skills/c-abi-interop/SKILL.md P1）:
         // trait 継承なし・全フィールドがプリミティブ（int/float/C ABI 型）・24 フィールド以下の
         // クラスはフィールドを InstanceData.raw の C ABI レイアウト領域に格納する。
-        // ⚠ 判定は `RawLayout::for_class` の 1 つ（コンパイル済みコードの静的な並びと同じ関数・copy_alloc_speed_plan.md 8-2）。
+        // ⚠ 判定は `RawLayout::for_class` の 1 つ（コンパイル済みコードの静的なレイアウトと同じ関数・copy_alloc_speed_plan.md 8-2）。
         let raw_layout =
             crate::interpreter::value::RawLayout::for_class(bases.is_empty(), &own_field_types, field_count).map(Rc::new);
-        // スロットの並び（raw レイアウトを持たないクラスだけ・object_memory_plan.md 2-6 の ⅲ）。ポインタのスロットにするのは、宣言の型が Arrow の
-        // 利用者のクラス（例外・組み込みのクラスでない）のフィールドだけ（ほかのクラス名のスロットは Python の物などが入りうる）
+        // スロットのレイアウト（raw レイアウトを持たないクラスだけ・object_memory_plan.md 2-6 の ⅲ）。ポインタのスロットにするのは、宣言の型が Arrow の
+        // 利用者のクラス（例外・組み込みのクラスでない）のフィールドだけ（ほかのクラス名のスロットは Python のオブジェクトなどが入りうる）
         let slot_descs: Rc<[crate::interpreter::value::SlotDesc]> = if raw_layout.is_some() {
             Rc::from(Vec::new())
         } else {
@@ -888,16 +888,16 @@ impl Interpreter {
                 crate::interpreter::value::ClassPtr::placeholder(),
             )
         };
-        // 型記述子は並びを埋め終えたクラスから作る（インスタンスの並びを持つ・object_memory_plan.md 3-19 の ⅰ）。`.arc` のモジュールでは、
-        // DLL が出した並びの同じ型記述子を使う（生成コードが型記述子のポインタでこのクラスを指せる・3-19 の ⅲ）
-        // 型記述子は先祖の並び（基の trait・組み込みの例外の階層・`object`）も持つ（`except E` を型記述子で照らす・3-20 の ⅳ）
+        // 型記述子はレイアウトを埋め終えたクラスから作る（インスタンスのレイアウトを持つ・object_memory_plan.md 3-19 の ⅰ）。`.arc` のモジュールでは、
+        // DLL が出したレイアウトの同じ型記述子を使う（生成コードが型記述子のポインタでこのクラスを指せる・3-19 の ⅲ）
+        // 型記述子は先祖の配列（基の trait・組み込みの例外の階層・`object`）も持つ（`except E` を型記述子で照らす・3-20 の ⅳ）
         let ancestors = self.class_ancestors(name, bases)?;
         let dll_desc = crate::interpreter::value::module_desc_for(self.cur_globals, name, &class_value, &ancestors);
         class_value.desc =
             dll_desc.unwrap_or_else(|| crate::interpreter::value::ClassPtr::new_class(name, &class_value, &ancestors));
         let cls = Rc::new(class_value);
         // このスレッドの表にクラスを入れておく（タスクのスレッドは、送られてきた大域のクラスを始めに入れる・`register_task_classes`）:
-        // - 生成コードは DLL の型記述子だけでインスタンスを作る（接頭部のクラスは空・3-19 の ⅳ）
+        // - 生成コードは DLL の型記述子だけでインスタンスを作る（プレフィックスのクラスは空・3-19 の ⅳ）
         // - 非同期タスクが返したインスタンスを、型記述子でこのクラスに付け替える（`async_mgr::rehome_result`・open_bugs.md #79）
         // ⚠ 表はクラスを生かすが、クラスはもともとプロセスの終わりまで放さない（D-12）
         crate::interpreter::value::hold_thread_class(&cls);

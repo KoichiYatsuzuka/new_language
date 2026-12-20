@@ -4,14 +4,14 @@
 # インスタンスのポインタへ書く（ポインタはコールバックで 1 回取る）。次の場合も今までと同じ値になること:
 #   - `float` のフィールドへの `int` の加算・幅の違う整数（切り詰め）・float32（丸め）
 #   - `__init__` の中の最初の書き込み（初期化のフラグを立てる）
-#   - 入れ子の受け手・ループ変数・メソッドの中の `self`
+#   - 入れ子のレシーバ・ループ変数・メソッドの中の `self`
 #   - 書いた値が呼ぶ側から見える・`let` で受けたコピーは変わらない
 # 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/direct_field_write_module.ar
 #   2. cargo run --release -- examples/interop/direct_field_write.ar
 #
 # ⚠ 不変のインスタンス・`let` のフィールドへの書き込みは型検査が止めるので、ここからは作れない（コンパイル済みコードは
-#   今までのコールバックへ回す。単体テスト `direct_access_matches_field_value` が直接の道に入らないことを見ている）。
+#   今までのコールバックへ回す。単体テスト `direct_access_matches_field_value` が直接の経路に入らないことを見ている）。
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 
 import test_modules.direct_field_write_module as m

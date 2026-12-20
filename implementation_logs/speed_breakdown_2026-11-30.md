@@ -7,8 +7,8 @@ Python より遅かった操作（コンパイル済み 13・VM 68・VM の区�
 
 - 名前は短くした（型引数を落とし、最後の 1〜2 段だけ）。`drop<Value>` は `Value` を捨てる関数、`to_vec` / `from_iter` / `Vec::extend_trusted` は `Vec` の組み立て、
   `Rc::drop_slow` は `Rc` の中身の解放、`text::*` / `item_fast::*` は組み込みの値の操作の本体。
-- ⚠ `run_normal` は VM のディスパッチループで、展開された `exec_op` の腕（軽い命令の本体・段の出入り）を全部含む。`run_normal` 100% の操作
-  （`try_noraise`・`field_read`・`if_expr`）は、命令の振り分けと腕の中の仕事だけでできている。
+- ⚠ `run_normal` は VM のディスパッチループで、展開された `exec_op` のアーム（軽い命令の本体・段の出入り）を全部含む。`run_normal` 100% の操作
+  （`try_noraise`・`field_read`・`if_expr`）は、命令の振り分けとアームの中の仕事だけでできている。
 
 ## コンパイル済み（Python より遅い操作）
 

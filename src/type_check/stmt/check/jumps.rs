@@ -4,7 +4,7 @@ use super::*;
 use crate::type_check::state::JumpFrame;
 
 impl TypeChecker {
-    /// 跳ぶ文 `stmt` の行き先が、関数の本体の仕切りまでにあるか。無ければ静的な誤り `MisplacedJump`。
+    /// 跳ぶ文 `stmt` の行き先が、関数の本体の仕切りまでにあるか。無ければ静的なエラー `MisplacedJump`。
     ///
     /// - `block_return`: `if` / `match` / `block` の式か `block:` 文の中（`for` / `while` 式の直下は `BlockReturnInLoopExpr`）
     /// - `loop_yield`: `for` / `while` 式の中（入れ子の `for` 文・`if` 式を通ってよい）

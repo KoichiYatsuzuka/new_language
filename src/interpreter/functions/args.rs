@@ -143,7 +143,7 @@ impl Interpreter {
         Ok(result)
     }
 
-    /// `self` の束縛: `let self` は `mut` の受け手だけ deep copy して元のオブジェクトの変更を防ぎ、`let` の受け手は
+    /// `self` の束縛: `let self` は `mut` のレシーバだけ deep copy して元のオブジェクトの変更を防ぎ、`let` のレシーバは
     /// 共有する（6-1・D-8）。`mut self` は共有。`bind_args`・`try_fast_bind`・`bind_native_args` の唯一の規則。
     pub(crate) fn bind_self_value(self_param_mutable: bool, sv: Value, recv_mut: bool) -> Value {
         if self_param_mutable || !recv_mut {
@@ -166,7 +166,7 @@ impl Interpreter {
     /// - キーワード引数: パラメータ名で検索してスロットに割り当てる
     /// - 未割り当てスロットでデフォルト値がある場合はデフォルト値を使用する
     /// - 引数数が範囲外の場合や重複キーワードは `TypeError` を返す
-    /// - `recv_mut`: 受け手が `mut` の値か（`let self` を複製するか・6-1）。分からなければ `true`
+    /// - `recv_mut`: レシーバが `mut` の値か（`let self` を複製するか・6-1）。分からなければ `true`
     pub(crate) fn bind_args(
         params: &[Param],
         evaled: &[(Option<String>, Value, bool)],

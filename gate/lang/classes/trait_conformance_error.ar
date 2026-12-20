@@ -10,7 +10,7 @@
 #
 # ⚠ フィールドの再宣言は**パース時に**弾かれ、そこで全体が中断するので
 #   この例題には置けない（→ trait_field_redeclare_error.ar）。ここはメソッド側だけを見る。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/trait_conformance_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/trait_conformance_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 trait Creature:

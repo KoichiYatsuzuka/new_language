@@ -1,8 +1,8 @@
 # event_cs_handler.ar — C# メソッドを Signal 発火で実行する例
 #
 # C# のメソッドは、Arrow のラッパー関数から呼んでも、値として読んで直接購読してもよい。
-# `bridge.Calculator.Sqrt` / `acc.Accumulate`（引数を取るメソッド）を値として読むと、受け手を束縛した関数になり、
-# 呼ぶと `bridge.Calculator.Sqrt(x)` と同じく C# へ届く。`off` は同じ受け手の同じメソッドを外す。
+# `bridge.Calculator.Sqrt` / `acc.Accumulate`（引数を取るメソッド）を値として読むと、レシーバを束縛した関数になり、
+# 呼ぶと `bridge.Calculator.Sqrt(x)` と同じく C# へ届く。`off` は同じレシーバの同じメソッドを外す。
 
 import[cs-dll] cs_interop_test.ArrowBridge as bridge
 

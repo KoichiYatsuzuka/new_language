@@ -178,7 +178,7 @@ pub struct GeneratorState {
     /// **フラグを付けておいて最初の取り出しで落とす**。フラグが無いと「黙って枯渇したジェネレータ」に
     /// なり、🔴 サイレントに空の結果を返す。
     pub(crate) poisoned: bool,
-    /// CPython の反復子（`for x in <CPython の物>`・pandas_import_plan.md 2-4）。取り出すたびに `PyIter_Next` で
+    /// CPython の反復子（`for x in <CPython のオブジェクト>`・pandas_import_plan.md 2-4）。取り出すたびに `PyIter_Next` で
     /// 1 つ取る（CPython の `for` と同じ）。**尽きたら `None`**（参照を離す）。
     /// ⚠ 以前は回す前に全部を取り出していた（無限の生成器が終わらない・副作用の順が CPython と違う）。
     pub(crate) py_iter: Option<PyObjHandle>,
@@ -194,7 +194,7 @@ pub struct GeneratorState {
     /// #46）。⚠ 以前は `for` が `__iter__` の結果の `next()` メソッドを探して `AttributeError` だった。
     pub(crate) obj_iter: Option<Value>,
     /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときにフラグを立てたスレッドが
-    /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
+    /// 書く。ほかのスレッドが使うとエラー（object_memory_plan.md 2-10 の ⅳ）。
     pub(crate) owner: u64,
 }
 
@@ -216,7 +216,7 @@ pub(crate) enum PairSource {
 
 impl PairSource {
     /// 手元に並んでいる値だけで 1 つ進められるなら（利用者のコードも CPython も呼ばない）、2 つの値を `out` の後ろへ足して真。
-    /// 偽なら何も進めていない（呼ぶ側が `Interpreter::gen_next_pair` の一般の道で進める。尽きたときもこちら）。
+    /// 偽なら何も進めていない（呼ぶ側が `Interpreter::gen_next_pair` の汎用の経路で進める。尽きたときもこちら）。
     #[inline]
     pub(crate) fn step_ready(&mut self, out: &mut Vec<Value>) -> bool {
         match self {
@@ -243,7 +243,7 @@ impl GeneratorState {
     /// 手元に並んでいる次の値（あれば位置を進める）。⚠ 並んでいる値を先に渡す規則はここだけ（`Interpreter::gen_next` も使う）。
     #[inline]
     pub(crate) fn take_ready(&mut self) -> Option<&Value> {
-        // 写せなかったコピーと、ほかのスレッドが持ち主の共有中のジェネレータ（`Interpreter::gen_next` が誤りにする・2-10 の ⅳ）
+        // 写せなかったコピーと、ほかのスレッドが持ち主の共有中のジェネレータ（`Interpreter::gen_next` がエラーにする・2-10 の ⅳ）
         if self.poisoned || super::owned_elsewhere(self.owner) {
             return None;
         }
@@ -349,8 +349,8 @@ pub struct FnValue {
     /// **束縛メソッド**（`obj.method` を値として読んだもの・python_builtins_plan.md のタスク 1-8）。
     ///
     /// `Some` のときこの関数は**包み**で本体を持たない。呼ぶと `exec_fn_evaled` の入口で
-    /// `Interpreter::call_bound_method` へ回り、受け手を `self` にしてメソッドの実体を走らせる。
-    /// ⚠ `Value` に腕を足さず関数の値に持たせた（網羅の `match` を増やさない・呼び出しの経路は
+    /// `Interpreter::call_bound_method` へ回り、レシーバを `self` にしてメソッドの実体を走らせる。
+    /// ⚠ `Value` にアームを足さず関数の値に持たせた（網羅の `match` を増やさない・呼び出しの経路は
     ///   ツリーウォークも VM も `exec_fn_evaled` の 1 本なので入口 1 箇所で全部に効く）。
     pub bound: Option<Rc<BoundMethod>>,
     /// `__qualname__`（python_builtins_plan.md のタスク 1-14）。`None` は名前と同じ（最上位の関数）。
@@ -404,7 +404,7 @@ impl Value {
 }
 /// 捕捉した変数を枠へ置く表（[`FnValue::capture_plan`]）。呼ぶたびに `captured_env`（`HashMap<String, _>`）を名前で引くと、
 /// 文字列の SipHash だけでクロージャの呼び出しの約 25% だった（call_speed_plan.md 5-1）。
-/// 項目は `Chunk::captured_slots` と同じ並びで、作ったときのチャンクの名前のポインタを持つ（違うチャンクには使わない）。
+/// 項目は `Chunk::captured_slots` と同じレイアウトで、作ったときのチャンクの名前のポインタを持つ（違うチャンクには使わない）。
 /// ⚠ 表は 2 回目の呼び出しで作る（1 回目は `warm` の無い空のフラグだけを置き、名前で引く）。作るたびに 1 度呼ぶだけのクロージャ
 ///   （速度の調査のベンチの 60 操作の make_closure_loop）で、表の確保が 1 回の名前引きより重かった（+20 ns）。
 #[derive(Debug, Clone)]
@@ -438,11 +438,11 @@ impl CapturePlan {
 
 /// 束縛メソッドの中身（`obj.method` を値として読んだもの・python_builtins_plan.md のタスク 1-8 / 1-10）。
 ///
-/// `FnValue::bound` が持つ。受け手と呼び先を**読んだ時点で**決めて持つ（CPython の束縛メソッドが
+/// `FnValue::bound` が持つ。レシーバと呼び先を**読んだ時点で**決めて持つ（CPython の束縛メソッドが
 /// `__self__` と `__func__` を持つのと同じ）。
 #[derive(Debug)]
 pub struct BoundMethod {
-    /// 受け手（`self` になるインスタンス・組み込みの値）。
+    /// レシーバ（`self` になるインスタンス・組み込みの値）。
     pub receiver: Value,
     /// 呼び先。
     pub target: BoundTarget,
@@ -471,7 +471,7 @@ impl BoundTarget {
     }
 }
 
-/// 受け手の同一性のポインタ（参照で持つ値だけ。値で持つものは `None`）。
+/// レシーバの同一性のポインタ（参照で持つ値だけ。値で持つものは `None`）。
 fn receiver_ptr(v: &Value) -> Option<*const ()> {
     match v {
         Value::Instance(r) => Some(r.addr() as *const ()),
@@ -531,7 +531,7 @@ impl FnValue {
             .collect()
     }
 
-    /// 等値・ハッシュに使う**同一性のポインタ**。束縛メソッドは呼び先（組み込みのメソッドは受け手）、
+    /// 等値・ハッシュに使う**同一性のポインタ**。束縛メソッドは呼び先（組み込みのメソッドはレシーバ）、
     /// それ以外は自分自身。
     ///
     /// ⚠ 束縛メソッドは読むたびに作り直すので、自分自身のポインタでは `c.get == c.get` が偽になる
@@ -544,7 +544,7 @@ impl FnValue {
         }
     }
 
-    /// 2 つの束縛メソッドが**同じ受け手の同じメソッド**か（`c.get == c.get`・シグナルの `off` の照合）。
+    /// 2 つの束縛メソッドが**同じレシーバの同じメソッド**か（`c.get == c.get`・シグナルの `off` の照合）。
     pub(crate) fn same_binding(a: &FnValue, b: &FnValue) -> bool {
         let (Some(x), Some(y)) = (&a.bound, &b.bound) else {
             return false;
@@ -601,7 +601,7 @@ impl FieldCheck {
     }
 }
 
-/// 組み込みのクラスのうち、インスタンスを**値ではなく物として**扱うもの（python_builtins_plan.md のタスク 6-10）。
+/// 組み込みのクラスのうち、インスタンスを**値ではなくオブジェクトとして**扱うもの（python_builtins_plan.md のタスク 6-10）。
 ///
 /// 普通のクラスのインスタンスは Arrow の値の規則に従う: 格納のたびにコピー（`deep_copy_value`）、`__eq__` が無ければ
 /// 中身で比べる。CPython の `object()` は**同一性そのもの**が意味（番兵）なので、この規則に乗せると働かない
@@ -613,11 +613,11 @@ impl FieldCheck {
 pub enum BuiltinClass {
     /// 普通のクラス（Arrow / Python で書いたクラス・組み込みの例外など）。
     Ordinary,
-    /// `object`。Arrow のコードからはインスタンスを作れない（Python のコードの `object()` は CPython の物）。
-    /// 同一性はアドレス（`is` / `==` / `hash` / `id`）。⚠ スレッドへ送る複製（`deep_clone`）では別の物になる。
+    /// `object`。Arrow のコードからはインスタンスを作れない（Python のコードの `object()` は CPython のオブジェクト）。
+    /// 同一性はアドレス（`is` / `==` / `hash` / `id`）。⚠ スレッドへ送る複製（`deep_clone`）では別のオブジェクトになる。
     Object,
     /// `ellipsis`（タスク 6-11）。唯一のインスタンスが `Ellipsis`（Python の `...`）。表示は `Ellipsis`。
-    /// 同じ種類なら同じ物（スレッドへ送った複製も `is` / `==` で同じ）。
+    /// 同じ種類なら同じオブジェクト（スレッドへ送った複製も `is` / `==` で同じ）。
     Ellipsis,
     /// `NotImplementedType`（タスク 6-12）。唯一のインスタンスが `NotImplemented`。表示は `NotImplemented`。
     /// 演算子メソッドがこれを返すと、二項演算子は反対側のメソッドを試す（`apply_binop_dyn`）。
@@ -637,19 +637,19 @@ pub struct NewTypeParent {
     pub name: String,
 }
 
-/// 1 回のディープコピー（[`class_copy_session`]）の間に作ったクラスのコピー（型記述子のポインタ → コピー）と、作った順の並び。
+/// 1 回のディープコピー（[`class_copy_session`]）の間に作ったクラスのコピー（型記述子のポインタ → コピー）と、作った順の配列。
 struct ClassCopies {
     copies: std::collections::HashMap<usize, Rc<ClassValue>>,
     made: Vec<Rc<ClassValue>>,
 }
 
 thread_local! {
-    /// 今開いているディープコピーの会（[`class_copy_session`]・open_bugs.md #79 / #81）。
+    /// 今開いているディープコピーのセッション（[`class_copy_session`]・open_bugs.md #79 / #81）。
     static CLASS_COPIES: RefCell<Option<ClassCopies>> = const { RefCell::new(None) };
 }
 
-/// `f` の間に行うディープコピー（[`ClassValue::deep_clone_rc`]）で、同じ型記述子のクラスを 1 回だけ写す。いちばん外の会なら、会の中で
-/// 作ったクラスのコピーを作った順に返す（入れ子の会は空の並び）。非同期タスクへ送る環境（`async_mgr::capture_env`）は 1 つの会で
+/// `f` の間に行うディープコピー（[`ClassValue::deep_clone_rc`]）で、同じ型記述子のクラスを 1 回だけ写す。いちばん外のセッションなら、会の中で
+/// 作ったクラスのコピーを作った順に返す（入れ子のセッションは空の配列）。非同期タスクへ送る環境（`async_mgr::capture_env`）は 1 つのセッションで
 /// 作り、コピーをタスクのスレッドの表に入れる（タスクのインスタンスと `static mut` が 1 つのクラスを指す）。
 ///
 /// 例: `let (env, classes) = class_copy_session(|| build_env());`
@@ -684,11 +684,11 @@ pub(crate) fn class_copy_session<R>(f: impl FnOnce() -> R) -> (R, Vec<Rc<ClassVa
     (r, made)
 }
 
-/// 今開いている会（[`class_copy_session`]）の外で、新しい会として `f` を走らせる（終わったら元の会に戻す）。共有中のインスタンスの
-/// クラスの予備とそのコピー（`thread_classes`）は、タスクへ送る環境の会の中で作ることがあり、その会のコピーを引いてはいけない
+/// 今開いている会（[`class_copy_session`]）の外で、新しい会として `f` を走らせる（終わったら元のセッションに戻す）。共有中のインスタンスの
+/// クラスの予備とそのコピー（`thread_classes`）は、タスクへ送る環境のセッションの中で作ることがあり、そのセッションのコピーを引いてはいけない
 /// （予備がタスクのクラスと同じ `Rc` を持ってしまう）。
 pub(crate) fn isolated_class_copy_session<R>(f: impl FnOnce() -> R) -> (R, Vec<Rc<ClassValue>>) {
-    /// パニックで抜けても元の会に戻す。
+    /// パニックで抜けても元のセッションに戻す。
     struct Restore(Option<ClassCopies>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -716,9 +716,9 @@ pub fn register_class_static_cell(cell: &Rc<RefCell<Value>>) {
 /// プログラムの終わりに、このスレッドで定義したクラスの `static mut` の値を全部捨てる（open_bugs.md #53 ①）。
 ///
 /// クラス → `static mut` のスロット → 自分のクラスのインスタンス → インスタンスの持つクラス、と参照が輪になると、
-/// 輪の中の物は誰も放さない（弱い参照は持たない・object_memory_plan.md D-3）。輪の中のインスタンスが持つファイルは閉じられず、
+/// 輪の中のオブジェクトは誰も放さない（弱い参照は持たない・object_memory_plan.md D-3）。輪の中のインスタンスが持つファイルは閉じられず、
 /// 書いた内容が出ないまま終わった（CPython は終わるときに循環を集めて閉じる）。Arrow は格納のたびに値を写すので、
-/// インスタンス同士は輪にならず、輪ができる道はクラスの `static mut` を通るものだけ ⇒ ここを空にすれば全部放される。
+/// インスタンス同士は輪にならず、輪ができる経路はクラスの `static mut` を通るものだけ ⇒ ここを空にすれば全部放される。
 /// CPython が終わるときにモジュールのグローバルを片付けるのと同じ考え。
 ///
 /// ⚠ Arrow のコードは呼ばない（値を捨てるだけ）。終わった後に呼ぶので、`static mut` を読む者はもういない。
@@ -830,7 +830,7 @@ pub struct ClassValue {
     /// Some のときインスタンスは `INST_HAS_RAW_LAYOUT` で生成され、フィールドは
     /// `InstanceData.raw` の C ABI レイアウト領域に格納される。
     pub raw_layout: Option<Rc<RawLayout>>,
-    /// raw レイアウトを持たないクラスのスロットの並び（フィールドごとの種類と位置・object_memory_plan.md 2-6 の ⅲ）。宣言の型が数・`str`・
+    /// raw レイアウトを持たないクラスのスロットのレイアウト（フィールドごとの種類と位置・object_memory_plan.md 2-6 の ⅲ）。宣言の型が数・`str`・
     /// `list` / `dict`・Arrow のクラスのフィールドは型ごとの大きさのスロット（8 / 16 バイト）、ほかは `Value`（32 バイト）。
     /// 空なら全部のフィールドが `Value` のスロット（組み込みのクラスなど・`SlotDesc::value_at`）。
     pub slot_descs: Rc<[super::SlotDesc]>,
@@ -860,7 +860,7 @@ pub struct ClassValue {
     /// ⚠ 等値（`values_eq_at`）とハッシュ（`hash_into`）は**同じ判定**を使うこと。
     ///   ずれると「入れたのに引けない辞書」になる。
     pub enum_of: Option<String>,
-    /// インスタンスを物として扱う組み込みのクラスか（[`BuiltinClass`]・タスク 6-10）。普通のクラスは `Ordinary`。
+    /// インスタンスをオブジェクトとして扱う組み込みのクラスか（[`BuiltinClass`]・タスク 6-10）。普通のクラスは `Ordinary`。
     pub builtin: BuiltinClass,
     /// `__copy__` / `__freeze__` / 演算子のメソッドを持つかの覚え（[`Self::has_copy_method`] / [`Self::has_freeze_method`] /
     /// [`Self::has_operator_method`]・copy_alloc_speed_plan.md 7-1・speed_plan.md 2-16）。`0` は「まだ調べていない」で、初めて聞かれたときに `methods` から求める。

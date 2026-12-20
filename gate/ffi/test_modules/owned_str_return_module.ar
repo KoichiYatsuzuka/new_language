@@ -8,7 +8,7 @@
 fn word(let i: int) -> str:
     return "w" + str(i)
 
-# `return g(..)`（呼ぶ側の領域をそのまま渡す）と、誤りで抜ける道
+# `return g(..)`（呼ぶ側の領域をそのまま渡す）と、エラーで抜ける経路
 fn tagged(let i: int) -> str:
     if i < 0:
         raise ValueError("negative: " + str(i))
@@ -18,7 +18,7 @@ fn tagged(let i: int) -> str:
 fn wrap(let s: str) -> str:
     return "[" + s + "]"
 
-# ループの中で束縛し直す（周ごとに `k` の領域へ書かせる）
+# ループの中で束縛し直す（反復ごとに `k` の領域へ書かせる）
 fn last_word(let n: int) -> str:
     mut k = "none"
     for i in range(n):
@@ -57,7 +57,7 @@ fn odd_name(let n: int) -> str:
         return "odd"
     return even_name(n - 1)
 
-# 呼ばれた側が誤りで抜けると、領域は前の値のまま（`try` があるので、この関数そのものは領域へ書かない）
+# 呼ばれた側がエラーで抜けると、領域は前の値のまま（`try` があるので、この関数そのものは領域へ書かない）
 fn keeps_old(let i: int) -> str:
     mut k = "start"
     try:
@@ -66,7 +66,7 @@ fn keeps_old(let i: int) -> str:
         return k + "|" + str(e)
     return k
 
-# 外す形: 最後の文が `return` でない（`if` / `else` の両方で返す。終わりに届く本体は静的な誤り・open_bugs.md #35）
+# 外す形: 最後の文が `return` でない（`if` / `else` の両方で返す。終わりに届く本体は静的なエラー・open_bugs.md #35）
 fn maybe(let b: bool) -> str:
     if b:
         return "yes"

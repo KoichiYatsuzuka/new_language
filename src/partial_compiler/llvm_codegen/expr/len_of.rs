@@ -1,4 +1,4 @@
-// llvm_codegen/expr/len_of.rs — `len(..)` を、文字列を作らずに数える道（object_memory_plan.md 3-1 の ⅴ の ⑤）。
+// llvm_codegen/expr/len_of.rs — `len(..)` を、文字列を作らずに数える経路（object_memory_plan.md 3-1 の ⅴ の ⑤）。
 //
 // - `len(a + "#" + str(n))`（文字列の連結の連なり）: 部分ごとの文字数を足す（リテラルはコンパイル時・`str(n)` の `int` は桁数・
 //   `str` のスロットはスロットの中身を数える）。連結の文字列は作らない
@@ -43,7 +43,7 @@ impl<'a> GenCtx<'a> {
             if let Some(r) = self.gen_slot_list_len(a) {
                 return r;
             }
-            // インスタンスの並びのスロット（3-11 の ⅴ）
+            // インスタンスのレイアウトのスロット（3-11 の ⅴ）
             if let Some(r) = self.gen_slot_obj_list_len(a) {
                 return r;
             }
@@ -135,7 +135,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `len(f(..))` / `len(x.m(..))` で、呼ぶ先が `$len` の変種（`len_variant.rs`）を持つなら、変種を呼んで文字数を返す。
-    /// 引数は位置引数だけ（名前つき引数・既定値を省いた呼び出しは今までの道）。評価の順は今までと同じ（引数 → 受け手）。
+    /// 引数は位置引数だけ（名前つき引数・既定値を省いた呼び出しは従来の経路）。評価の順は今までと同じ（引数 → レシーバ）。
     /// 当てはまらなければ何も出さずに `None`。
     fn gen_len_call(&mut self, a: &Expr) -> Option<String> {
         let Expr::Call { func, args, node_id, span, .. } = a else { return None };
@@ -173,14 +173,14 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `len(x)` で、`x` の受け手のクラス（[`Self::receiver_class`]）がこのモジュールのクラスで、その `__len__` が直接呼べる
+    /// `len(x)` で、`x` のレシーバのクラス（[`Self::receiver_class`]）がこのモジュールのクラスで、その `__len__` が直接呼べる
     /// （コンパイルした・`let self`・`int` を返す）なら、`__len__` を直接呼んで結果を返す（object_memory_plan.md 3-21 の ⅶ）。
     /// 組み込みの `len` はインスタンスの `__len__` を呼んで `int` か確かめるだけ（`Interpreter::len_of`）なので、同じ値になる。
-    /// 注釈で決めた受け手は、クラスのガードを通れば直接、外れたら今までどおり `CB_LEN`（インタープリターの `len`）。
-    /// ⚠ `mut self` の `__len__` は選ばない（`let` の受け手を渡すときの誤りはインタープリターの道に任せる）。
+    /// 注釈で決めたレシーバは、クラスのガードを通れば直接、外れたら今までどおり `CB_LEN`（インタープリターの `len`）。
+    /// ⚠ `mut self` の `__len__` は選ばない（`let` のレシーバを渡すときのエラーはインタープリターの経路に任せる）。
     /// 当てはまらなければ何も出さずに `None`。
     /// 例: `fn size_of(let b: Bag) -> float: return float(len(b))` は `@Bag____len___impl` を呼び、`CB_LEN` も
-    /// 呼ばれる側の受け手のブロックを取り直す `CB_INST_BLOCK` も（ブロックを渡せるとき）呼ばない。
+    /// 呼ばれる側のレシーバのブロックを取り直す `CB_INST_BLOCK` も（ブロックを渡せるとき）呼ばない。
     fn gen_dunder_len(&mut self, a: &Expr) -> Option<String> {
         let Receiver { class: cls, guarded } = self.receiver_class(a)?;
         let sym = method_symbol(&cls, "__len__");
@@ -217,8 +217,8 @@ impl<'a> GenCtx<'a> {
         Some(r)
     }
 
-    /// 注釈で決めた受け手の `len(x.m(..))`（[`Self::emit_guarded_method_call_typed`] の `$len` 版）: ガード（`sym` のクラス）を
-    /// 通れば `$len` の変種 `lsym` を直接呼び、外れたら名前で `m` を呼んで `CB_LEN` で数える（道の中で積む値は巻き戻す）。
+    /// 注釈で決めたレシーバの `len(x.m(..))`（[`Self::emit_guarded_method_call_typed`] の `$len` 版）: ガード（`sym` のクラス）を
+    /// 通れば `$len` の変種 `lsym` を直接呼び、外れたら名前で `m` を呼んで `CB_LEN` で数える（経路の中で積む値は巻き戻す）。
     #[allow(clippy::too_many_arguments)]
     fn emit_guarded_len_call(
         &mut self,

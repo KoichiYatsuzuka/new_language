@@ -1,9 +1,9 @@
 # py_declared_types.ar — Python から届く値は注釈（宣言の型）と照合してから Arrow へ入る（open_bugs.md の #21）
 #
-# 照合する入り口: Python のモジュールの変数・Python の物の属性と property・Python が呼んだ Arrow の関数の引数・
-# `Iterator[T]` の要素・Python が Arrow の物のフィールドへ書いた値。合わなければ FfiTypeError、`int` に入らない整数は
+# 照合する入り口: Python のモジュールの変数・Python のオブジェクトの属性と property・Python が呼んだ Arrow の関数の引数・
+# `Iterator[T]` の要素・Python が Arrow のオブジェクトのフィールドへ書いた値。合わなければ FfiTypeError、`int` に入らない整数は
 # OverflowError（Python の関数の戻り値と同じ）。`float` の注釈の int は float になる。
-# 対になる誤りの例: py_declared_types_error.ar
+# 対になるエラーの例: py_declared_types_error.ar
 import[py] py_declared_types as pd
 
 print(pd.count + 1)                        # 4

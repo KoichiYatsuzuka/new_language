@@ -11,7 +11,7 @@
 #
 # 期待されるエラー:
 #   StaticTypeError  'xs' is declared 'list[int]' but initialized with 'list[Union[int, str]]'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/collection_elem_synthesis_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/collection_elem_synthesis_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let xs: list[int] = [1, "s"]        # ⛔ 混在しているので list[int] ではない   # expect: static VarTypeMismatch

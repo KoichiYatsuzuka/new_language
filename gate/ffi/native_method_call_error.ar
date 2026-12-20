@@ -8,7 +8,7 @@
 #   python function `L.get_int` is declared to return `int` but returned `str`
 #
 # ⚠ 以前のコンパイル済みコードは照合せず、`['I am a string']` を黙って返していた（非コンパイルは FfiTypeError）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/native_method_call_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/native_method_call_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import native_method_call_module as m

@@ -15,7 +15,7 @@ pub(super) extern "C" fn ar_arena_save() -> u64 {
 pub(super) extern "C" fn ar_arena_compact(h: i64, saved: u64) -> i64 {
     let saved = saved as usize;
     // Special handles (None/True/False): just truncate — no arena slot.
-    // 留め置きのスロット（ループ変数・`arena_store.rs`）も巻き戻しで消えない
+    // ピン留めのスロット（ループ変数・`arena_store.rs`）も巻き戻しで消えない
     if h < 3 || crate::interpreter::native_api::is_pinned(h) {
         with_state(|s| s.borrow_mut().arena.truncate(saved));
         return h;
@@ -47,15 +47,15 @@ pub(super) extern "C" fn ar_compact_many(handles_in: *const i64, n: i32, save: u
 /// アリーナを保存点 `save` まで巻き戻し、`ins` の持ち手の値だけを残す（新しい持ち手を `outs` の同じ位置に書く）。
 ///
 /// 保存点より上の残す値は、**写さずに**番号の小さい順に保存点から詰める（speed_plan.md 2-30）。⚠ 以前は残す値を全部写して `Vec` に
-/// 集め（参照の数を増やす・確保）、縮めて（写した元を捨てる）から積み直していた。
+/// 集め（参照カウントを増やす・確保）、縮めて（写した元を捨てる）から積み直していた。
 /// 返す持ち手と捨てる順は以前と同じ:
 /// - 決まった持ち手（`None`・真偽値・小さい整数）の値は決まった持ち手。範囲の外・負の数は `None`（以前の `clone_value` と同じ）。
 ///   保存点より下のスロットはそのまま（巻き戻しで消えない）
-/// - 捨てる値（一時的な値）はスロットの番号の小さい順に捨てる（以前の `truncate` と同じ順。CPython の物の `__del__` が見える）
+/// - 捨てる値（一時的な値）はスロットの番号の小さい順に捨てる（以前の `truncate` と同じ順。CPython のオブジェクトの `__del__` が見える）
 /// - 同じ持ち手が 2 度あれば同じ新しい持ち手（スロットはその場で書き換えないので、コピーを 2 つ持つのと同じ）
 pub(super) fn compact_kept(arena: &mut Vec<Value>, ins: &[i64], outs: &mut [i64], save: usize) {
     let n = ins.len();
-    // 持ち手の小さい順の並び（数は少ないので、多くなければスタックに置く）
+    // 持ち手の小さい順の配列（数は少ないので、多くなければスタックに置く）
     let mut small = [0u32; 16];
     let mut large = Vec::new();
     let order: &mut [u32] = if n <= small.len() {
@@ -86,7 +86,7 @@ pub(super) fn compact_kept(arena: &mut Vec<Value>, ins: &[i64], outs: &mut [i64]
             continue;
         }
         let out = match usize::try_from(h) {
-            // 留め置きのスロット（ループ変数・`arena_store.rs`）は巻き戻しで消えず動かない
+            // ピン留めのスロット（ループ変数・`arena_store.rs`）は巻き戻しで消えず動かない
             Ok(_) if h < 3 || crate::interpreter::native_api::is_pinned(h) => h,
             // SAFETY: `u < len`。持ち手の小さい順に見るので `next <= u`（まだ捨てていないスロット）
             Ok(u) if u < len => match fixed_handle(unsafe { &*base.add(u) }) {
@@ -205,7 +205,7 @@ pub(super) extern "C" fn ar_bind_value(mode: i32, h: i64) -> i64 {
 /// 再代入 `x = e` のコピー（field 164・open_bugs.md #75）: `x` の今の値 `old_h` と照らして、写さずに入れてよければ `new_h` のまま、
 /// 共有していれば写して積む（VM の `StoreLocalDeepCopy` と同じ `Interpreter::reassign_keeps` / `bind_copy`）。
 /// ⚠ 生成コードが呼ぶのは、`new_h` がどの変数のスロットでもないとき（作りたての値・属性の読み）だけ。変数のスロットそのもの（`x = y`）だと、
-///   参照の数がスロット 1 つ分で、`y` と共有しているのを見抜けない（`ar_bind_value` の ⚠ と同じ）。参照の数は、スロットと、ここで取り出したコピーの
+///   参照カウントがスロット 1 つ分で、`y` と共有しているのを見抜けない（`ar_bind_value` の ⚠ と同じ）。参照カウントは、スロットと、ここで取り出したコピーの
 ///   2 つずつを除いて数える。
 pub(super) extern "C" fn ar_reassign_value(new_h: i64, old_h: i64) -> i64 {
     let (has_err, new, old, interp_ptr) = with_state(|s| {

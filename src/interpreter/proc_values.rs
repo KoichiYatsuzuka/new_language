@@ -175,7 +175,7 @@ pub(crate) fn base64_encode(data: &[u8]) -> String {
     out
 }
 
-/// base64 を読む。⚠ 表に無い文字・長さの誤りは黙って読み飛ばさずにエラー。
+/// base64 を読む。⚠ 表に無い文字・長さのエラーは黙って読み飛ばさずにエラー。
 pub(crate) fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
     let bytes = s.as_bytes();
     if bytes.len() % 4 != 0 {

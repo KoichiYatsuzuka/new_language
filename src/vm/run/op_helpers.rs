@@ -43,8 +43,8 @@ pub(super) fn declared_slots(chunk: &Chunk, ip: usize) -> Vec<bool> {
     declared
 }
 
-/// `Op::ForIter` の要素が Python の物のとき: このループが `mut` でない 1 つの変数の `for` なら誤り（D-11・2-10）。
-/// ⚠ `#[inline(never)]`（`exec_op` は `#[inline(always)]`・遅い道を本体に入れない）。
+/// `Op::ForIter` の要素が Python のオブジェクトのとき: このループが `mut` でない 1 つの変数の `for` ならエラー（D-11・2-10）。
+/// ⚠ `#[inline(never)]`（`exec_op` は `#[inline(always)]`・低速パスを本体に入れない）。
 #[inline(never)]
 pub(super) fn for_target_check(interp: &Interpreter, chunk: &Chunk, ip: usize, value: &Value) -> Result<(), String> {
     if chunk.builtin_prelude {
@@ -56,7 +56,7 @@ pub(super) fn for_target_check(interp: &Interpreter, chunk: &Chunk, ip: usize, v
     }
 }
 
-/// `mut` と書かない暗黙の束縛（`binding` は `for:x` / `except:e`）が Python の物 `value` を受けた誤り（D-11・2-10・
+/// `mut` と書かない暗黙の束縛（`binding` は `for:x` / `except:e`）が Python のオブジェクト `value` を受けたエラー（D-11・2-10・
 /// 本体は `Interpreter::implicit_py_binding_error`）。
 #[inline(never)]
 pub(super) fn implicit_binding_check(interp: &Interpreter, binding: &str, value: &Value) -> Result<(), String> {
@@ -386,7 +386,7 @@ pub(super) fn let_tuple(
     v: Value,
 ) -> Result<(), String> {
     let decl = &chunk.tuple_decls[idx as usize];
-    // 数・文字列などだけの組で数も合えば、写しても同じ値で凍らせる物も無いので、そのまま束縛する（3-7・値の並びを作らない）
+    // 数・文字列などだけの組で数も合えば、写しても同じ値で凍らせるオブジェクトも無いので、そのまま束縛する（3-7・値の配列を作らない）
     if let (true, Value::Tuple(t)) = (decl.exact, &v) {
         let values = t.all_values();
         if values.len() == decl.targets.len() && values.iter().all(Interpreter::is_plain_scalar) {

@@ -1,6 +1,6 @@
-# expr_end_value.ar — `->T` を付けた if / match / block の式は、どの道を通っても block_return で値を渡す
+# expr_end_value.ar — `->T` を付けた if / match / block の式は、どの経路を通っても block_return で値を渡す
 #
-# `T` が None を受けない（->int など）のに値を渡さずに終わりうると静的な誤り（ExprMayEndWithoutValue）。
+# `T` が None を受けない（->int など）のに値を渡さずに終わりうると静的なエラー（ExprMayEndWithoutValue）。
 # ->Option[T] なら終わってよく、値は None。loop_yield の for / while の式は、要素が無くても空のリスト [] を返す。
 
 enum Color:

@@ -16,7 +16,7 @@ class Machine:
             self.state = "done"
         self.count += 1
 
-# スロットへリテラルを周ごとに書く（前の値はリテラルのボックス・連結の結果・None）
+# スロットへリテラルを反復ごとに書く（前の値はリテラルのボックス・連結の結果・None）
 fn run(mut m: Machine, let n: int) -> int:
     mut busy = 0
     for i in range(n):
@@ -32,7 +32,7 @@ fn run(mut m: Machine, let n: int) -> int:
             m.any = i
     return busy
 
-# 同じ箇所のリテラルを束縛した領域へ書き足しても、次の周の束縛は元の中身（ボックスは共有なので書き足さない）
+# 同じ箇所のリテラルを束縛した領域へ書き足しても、次の反復の束縛は元の中身（ボックスは共有なので書き足さない）
 fn grow(let n: int) -> list[str]:
     mut out: list[str] = []
     for i in range(n):
@@ -48,7 +48,7 @@ fn append_after(mut a: Machine, mut b: Machine) -> list[str]:
     a.state += "y"
     return [a.state, b.state]
 
-# ポインタで持つローカルのインスタンスのスロット（今までの道）とリテラルの束縛し直し
+# ポインタで持つローカルのインスタンスのスロット（従来の経路）とリテラルの束縛し直し
 fn rebind(let n: int) -> str:
     mut s = "start"
     for i in range(n):

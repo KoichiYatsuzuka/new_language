@@ -8,7 +8,7 @@ fn list(items: Vec<Value>) -> Value {
     Value::List(crate::interpreter::ListRef::new(items))
 }
 
-/// 速い道の有無で答えが割れやすい値（数の種類違い・同じ大きさの数・文字列・容器）。
+/// 高速パスの有無で答えが割れやすい値（数の種類違い・同じ大きさの数・文字列・容器）。
 fn values() -> Vec<Value> {
     vec![
         Value::Int(0),
@@ -37,7 +37,7 @@ fn values() -> Vec<Value> {
     ]
 }
 
-/// `==` の速い道は、今までの入口（`apply_binop_dyn`）と同じ答え（speed_plan.md 3-14）: 値の種類の総当たりと、インスタンス
+/// `==` の高速パスは、今までの入口（`apply_binop_dyn`）と同じ答え（speed_plan.md 3-14）: 値の種類の総当たりと、インスタンス
 /// （演算子のメソッドなし・あり）・enum のメンバー（同じ enum の同じ値・違う値、違う enum）。
 #[test]
 fn eq_fast_agrees_with_the_entry() {
@@ -83,7 +83,7 @@ let e = Eq(1)
     }
 }
 
-/// `in` の速い道は、要素を順に比べた答え（`contains_eq`）・辞書の一般の道と同じ。
+/// `in` の高速パスは、要素を順に比べた答え（`contains_eq`）・辞書の汎用の経路と同じ。
 #[test]
 fn contains_fast_agrees_with_the_entry() {
     let interp = Interpreter::new();
@@ -229,7 +229,7 @@ fn simple_keys_are_found_strictly_in_dicts_of_every_size() {
         d.borrow_mut().remove_at(0);
         assert_eq!(d.borrow().find_simple(KeyRef::of(&all[1])).flatten(), matches!(all[1], Value::Int(_) | Value::Str(_)).then_some(0));
     }
-    // 1 つのハッシュの入口（`simple_hash`）を、全部の道が使う
+    // 1 つのハッシュの入口（`simple_hash`）を、全部の経路が使う
     let mut interp = Interpreter::new();
     for k in [Value::Int(5), Value::str("k")] {
         let h = Interpreter::simple_hash(&k).unwrap();
@@ -238,7 +238,7 @@ fn simple_keys_are_found_strictly_in_dicts_of_every_size() {
     }
 }
 
-/// 添字の読み・書きの速い道は `eval_subscript` / `eval_setitem` と同じ。決めない形は何もしない。
+/// 添字の読み・書きの高速パスは `eval_subscript` / `eval_setitem` と同じ。決めない形は何もしない。
 #[test]
 fn items_agree_with_the_entry() {
     let mut interp = Interpreter::new();
@@ -324,7 +324,7 @@ fn operator_methods_cover_every_operator() {
     assert_eq!(names, listed);
 }
 
-/// enum のメンバーの比較・クラスの `const` の読みの速い道は、今までの入口と同じ。
+/// enum のメンバーの比較・クラスの `const` の読みの高速パスは、今までの入口と同じ。
 #[test]
 fn enum_members_and_class_constants_agree_with_the_entry() {
     let src = "enum Color:\n    RED = 1\n    BLUE = 3\n    AGAIN = 3\n\

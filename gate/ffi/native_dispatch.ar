@@ -1,4 +1,4 @@
-# native_dispatch.ar — コンパイル済みコードの trait 型の受け手・演算子のメソッド・enum が VM と同じ（speed_plan.md 2-16）
+# native_dispatch.ar — コンパイル済みコードの trait 型のレシーバ・演算子のメソッド・enum が VM と同じ（speed_plan.md 2-16）
 # VM 側は gate/lang/classes/dispatch.ar が同じ値を確かめる。
 import test_modules.native_dispatch_module as m
 from ..lib.check import check_eq

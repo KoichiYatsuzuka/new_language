@@ -1,7 +1,7 @@
 # trait_equality.ar — trait / protocol 型の値の等値比較（trait_equality_plan.md）
 #
 # trait 型の値は実行時にはそれを実装するクラスのインスタンスなので、`Shape` と `Sq` の比較は真になりうる。
-# ⚠ 以前は部分型の関係を見ず、「can never be true」の偽の静的な誤りになった。
+# ⚠ 以前は部分型の関係を見ず、「can never be true」の偽の静的なエラーになった。
 # 弾かれる例は trait_equality_error.ar
 from ...lib.check import check_eq
 import trait_equality_mods.shapes as m
@@ -105,7 +105,7 @@ check_eq(num == 1, True, "trait __eq__ accepts int")
 check_eq(2 == num, False, "trait __eq__ accepts int (right operand)")
 check_eq(num in [2, 1], True, "trait __eq__ in list[int]")
 
-# ── protocol 型の仮引数（以前は仮引数だけ誤りになった）──
+# ── protocol 型の仮引数（以前は仮引数だけエラーになった）──
 fn same(x: HasArea, ys: list[HasArea]) -> list[bool]:
     return [x == b, b == x, x in [b], b in ys, x == c, ys == [b]]
 check_eq(same(b, [b]), [True, True, True, True, False, True], "protocol parameter")

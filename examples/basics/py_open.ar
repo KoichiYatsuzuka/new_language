@@ -1,6 +1,6 @@
 # py_open.ar — open を Python の形で呼ぶ（python_builtins_plan.md のタスク 5-2）
 #
-# 対になる誤りの例: py_open_error.ar
+# 対になるエラーの例: py_open_error.ar
 #
 # open(fname) / open(fname, "w") / open(fname, mode="rb", encoding="utf-8") の形も受ける（Arrow の
 # open(fname, FileOpenMode.read) はそのまま）。mode は CPython と同じ: r / w / x / a と b / t / +。

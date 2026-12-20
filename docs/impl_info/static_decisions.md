@@ -33,9 +33,9 @@ AST を書き換えて表すのは、展開（メタ関数・装飾子・テン�
 
 | 順 | 段階 | 決めること | 場所 |
 |---|---|---|---|
-| 1 | 構文解析 | `node_id` を振る。f-string を連結に、`import a.b.c` をパッケージを読み込む文の並びに展開する | `src/parser/` |
+| 1 | 構文解析 | `node_id` を振る。f-string を連結に、`import a.b.c` をパッケージを読み込む文の配列に展開する | `src/parser/` |
 | 2 | 展開 | メタ関数・装飾子を消す。テンプレートの具体化を普通の宣言 `Box[int]` として、使う文の直前に置く。クラスの本体を確定し、必要なら `__init__` を合成する（`parser::classes::finalize_class_body`） | `src/meta_expand/` |
-| 3 | 型検査 `TypeChecker::check_program` | 誤りを出し、注釈の表を作り、`konst` を書く。import 先の本体も検査して注釈を付ける（`annotate_module_body`） | `src/type_check/` |
+| 3 | 型検査 `TypeChecker::check_program` | エラーを出し、注釈の表を作り、`konst` を書く。import 先の本体も検査して注釈を付ける（`annotate_module_body`） | `src/type_check/` |
 | 4 | 名前の解決 `resolve_program` | `res` を書く | `src/interpreter/resolver.rs` |
 | 5 | 読むだけの関数の解析 `readonly_fns::analyze` | 関数の名前ごとに、引数を書き換えないかを決める | `src/readonly_fns.rs` |
 | 6 | VM のコンパイル（関数を初めて呼んだとき・最上位は文ごと） | 1〜5 を読んで命令を選ぶ | `src/vm/compiler/` |
@@ -53,7 +53,7 @@ Arrow の値どうしの受け渡しは、型検査が通した時点で正し�
 | 書き方 | 実行時にすること |
 |---|---|
 | `let x: T = e` / `mut x: T = e` | 型は見ない。`T` が `float` で値が `int` なら `float` に変える（`Op::CoerceFloat` / `exec::vars::coerce_binding`） |
-| 仮引数の型注釈 | 型は見ない。複製・`float` への変換・Python の物を `let` で受けていないかの確かめ（`bind_param_value`）だけ |
+| 仮引数の型注釈 | 型は見ない。複製・`float` への変換・Python のオブジェクトを `let` で受けていないかの確かめ（`bind_param_value`）だけ |
 | 戻り値の型注釈 | 見ない |
 | 書いたアクセス `obj.x` / `obj.m()` の `private` / `protected` | 見ない（インラインキャッシュも、アクセスレベルを問わず当てる）。名前を文字列で渡す `getattr` / `hasattr` / `setattr` だけ見る |
 
@@ -64,10 +64,10 @@ Arrow の値どうしの受け渡しは、型検査が通した時点で正し�
 | `x mustbe T` / `x => T` | `Op::MustBe` / `Op::Cast` | 書いた型（必ず照合する） |
 | `block_return v` / `loop_yield v` | `Op::CheckBlockReturn` / `Op::CheckLoopYield` | `->T` の注釈の文字列から決めた `TypeTag`（推論の結果は使わない） |
 | フィールドへの格納 | `store_field_checked` | クラスを定義したときに決めた `field_tags` / `field_checks`（数・文字列・真偽値のタグと、クラス・trait・protocol の判定） |
-| Python の物から読んだ値 | `Op::CheckPyRead` / `Op::CheckPyAttr` / `Op::GetIterChecked` | 型検査が `py_reads` / `py_iters` に載せた宣言の型 |
+| Python のオブジェクトから読んだ値 | `Op::CheckPyRead` / `Op::CheckPyAttr` / `Op::GetIterChecked` | 型検査が `py_reads` / `py_iters` に載せた宣言の型 |
 | 他言語の関数の戻り値 | `check_ffi_return` | 型検査が呼び出しのノードに載せた型（`resolved`） |
 | 多重定義の選択 | `overload_param_matches` | 仮引数の注釈（6 節） |
-| `let` の受け手への `mut self` のメソッド | インスタンスの `INST_IMMUTABLE` のフラグ | — |
+| `let` のレシーバへの `mut self` のメソッド | インスタンスの `INST_IMMUTABLE` のフラグ | — |
 
 ### 型で命令を選ぶ
 
@@ -120,11 +120,11 @@ VM は命令の `mut_mask` に `MASK_TRIVIAL_BIND` を立て、実行時は引�
 2. 自分のフィールドを宣言の順に続ける。trait のフィールドを宣言し直したら、同じ位置を使い、可変性は自分の宣言に従う
 3. 位置ごとの可変性・型のタグ・型の判定（`field_mutability_vec` / `field_tags` / `field_checks`）を同じ順に並べる
 
-### インスタンスの並び（`InstanceData`・`src/interpreter/value/instance.rs`）
+### インスタンスのレイアウト（`InstanceData`・`src/interpreter/value/instance.rs`）
 
 ```text
 raw[0]       : bit 0〜31 = class_id、bit 32〜63 = flags（不変・raw レイアウト・例外・new_type・初期化済みのフラグ）
-raw[1..]     : raw レイアウトのクラスのフィールド（C の並び・宣言の順）
+raw[1..]     : raw レイアウトのクラスのフィールド（C のレイアウト・宣言の順）
 boxed_fields : それ以外のクラスのフィールド（Box<[Option<(Value, 可変か)>]>）
 ```
 
@@ -143,9 +143,9 @@ VM はフィールドの位置を、コンパイルのときには決めませ�
 3. 次からは、インスタンスの `class_id` が枠と同じなら、位置をそのまま使う（`InstanceData::ic_slot` → `field_value`）
 4. 別のクラスのインスタンスが来れば外れて、2 をやり直す（枠は 1 クラス分だけ覚える）
 
-- 局所変数の受け手は、写さずに読む超命令になります（`GetAttrLocal` / `GetAttrLocal2`（`a.b.c`）/ `SetAttrLocal`）。
-- 書き込みの当たりの道も、フィールドの可変性と型のタグを確かめます（`set_attr_fast` → `store_field_checked`）。
-- メソッドの呼び出しも、同じ枠に受け手の `class_id` を覚えます。多重定義でなく、ネイティブのメソッドでもない
+- 局所変数のレシーバは、写さずに読む超命令になります（`GetAttrLocal` / `GetAttrLocal2`（`a.b.c`）/ `SetAttrLocal`）。
+- 書き込みの当たりの経路も、フィールドの可変性と型のタグを確かめます（`set_attr_fast` → `store_field_checked`）。
+- メソッドの呼び出しも、同じ枠にレシーバの `class_id` を覚えます。多重定義でなく、ネイティブのメソッドでもない
   インスタンスメソッドだけです（`fill_method_ic`）。
 - ツリーウォーク（定義文の中の式）は `Expr::Attr` のノードの `cache` を使い、仕組みは同じです。
 
@@ -162,15 +162,15 @@ VM はフィールドの位置を、コンパイルのときには決めませ�
    定数として出す
 2. 実行時、箇所ごとに 1 回だけ、実際のクラスが表のとおりかを確かめる（`ClassValue::matches_direct_desc`。名前だけでなく
    位置・幅・可変性まで）
-3. 合えばポインタから読む。合わなければ、DLL の中のセル（`i64`）を枠にした、VM と同じキャッシュの道（`CB_GET_INT_FIELD_IC` / `CB_GET_FLOAT_FIELD_IC` / `CB_GET_ATTR_IC`）を使う
+3. 合えばポインタから読む。合わなければ、DLL の中のセル（`i64`）を枠にした、VM と同じキャッシュの経路（`CB_GET_INT_FIELD_IC` / `CB_GET_FLOAT_FIELD_IC` / `CB_GET_ATTR_IC`）を使う
 
 ## 6. 多重定義
 
-同じブロック（文の並び・クラスの本体）にある同じ名前の `fn` が多重定義の組です。
+同じブロック（文の配列・クラスの本体）にある同じ名前の `fn` が多重定義の組です。
 
 ### 型検査
 
-- **組の検査**（`check_overload_groups`）: 1 つの実引数の並びが 2 つの候補の両方に合いうるなら、後の定義を
+- **組の検査**（`check_overload_groups`）: 1 つの実引数の配列が 2 つの候補の両方に合いうるなら、後の定義を
   `OverloadNotDistinguishable` にします。このため、実行時に合う候補はふつう 1 つです。
 - **呼び出しの検査**（`narrow_overloads_by_arg_types`）: 引数の数で候補を絞り、さらに型で絞ります。
 
@@ -186,7 +186,7 @@ VM はフィールドの位置を、コンパイルのときには決めませ�
 
 ### 実行
 
-定義を実行すると、同じ名前の関数を候補の並びにまとめます（`merge_fn_overload`・メソッドは
+定義を実行すると、同じ名前の関数を候補の配列にまとめます（`merge_fn_overload`・メソッドは
 `ClassValue::methods: 名前 → Vec<FnValue>`）。呼び出しのたびに `dispatch_overload_evaled` が選びます。
 
 1. 引数の数（必須の数〜固定の仮引数の数・`self` を除く）が合う候補に絞る。無ければ `TypeError`
@@ -236,18 +236,18 @@ Arrow は値を格納するときに複製します。`let` の値が、ほか�
 `mut` の宣言は `StoreLocalDeepCopy` です（クロージャが書き換える名前は `StoreCellDeepCopy`）。
 
 **引数のフラグ**（`Compiler::arg_is_mutable` → 命令の `mut_mask`）: 引数ごとに「`mut` の値か」の bit を立てます。
-名前なら、その変数の可変性を見ます。それ以外の式は、迷ったら「可変」（複製する側）にします。受け手の可変性は bit 31
+名前なら、その変数の可変性を見ます。それ以外の式は、迷ったら「可変」（複製する側）にします。レシーバの可変性は bit 31
 （`MASK_RECV_LET`）です。
 
 **型検査が載せる情報**:
 
-- **`immutable_paths`**（`proven_immutable_path`）: 呼び出しの受け手・引数のうち、次をすべて満たす式です。
+- **`immutable_paths`**（`proven_immutable_path`）: 呼び出しのレシーバ・引数のうち、次をすべて満たす式です。
   - 名前・属性・添字だけの経路で、経路の途中に書き換えられる束縛が無い
   - 途中の段が全部、Arrow のクラスのフィールドか組み込みのコンテナの要素
   - 根が `for` のループ変数なら、回した対象も同じ条件を満たす
 
   載った式は「`mut` の値」の bit を立てません。
-- **`disjoint_args`**（`annotations::arg_is_disjoint`）: 引数ごとに、受け手・ほかの引数と重ならないかのフラグです。重ならない
+- **`disjoint_args`**（`annotations::arg_is_disjoint`）: 引数ごとに、レシーバ・ほかの引数と重ならないかのフラグです。重ならない
   のは、同じ変数を根にした属性だけの経路で、途中で別のフィールドへ分かれるときです（`self.pos.mix(self.vel)` の
   `self.vel`）。
 

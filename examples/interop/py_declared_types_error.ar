@@ -5,7 +5,7 @@
 # 期待されるエラー（実行時）:
 #   FfiTypeError: python attribute `label` is declared `str` but is `int`
 #
-# ⚠ 以前は照合せず、`str` の型のまま int が入った（後の `upper()` で別の誤りになった）。
+# ⚠ 以前は照合せず、`str` の型のまま int が入った（後の `upper()` で別のエラーになった）。
 import[py] py_declared_types as pd
 
 mut name: str = pd.label                   # ⛔ 注釈は str・値は int

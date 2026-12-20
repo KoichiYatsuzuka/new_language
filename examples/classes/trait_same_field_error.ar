@@ -1,6 +1,6 @@
-# trait_same_field_error.ar — 2 つの trait から継いだ同じ名前のフィールドを無修飾で読むのは静的な誤り
+# trait_same_field_error.ar — 2 つの trait から継いだ同じ名前のフィールドを無修飾で読むのは静的なエラー
 #
-# 期待する誤り（StaticTypeError）:
+# 期待するエラー（StaticTypeError）:
 #   unqualified access to field 'hp' of 'Golem' is ambiguous: it is inherited from `Creature` and `Item`;
 #   write `obj::Creature.hp` or `obj::Item.hp`
 #

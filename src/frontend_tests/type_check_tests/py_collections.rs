@@ -1,6 +1,6 @@
 // type_check_tests/py_collections.rs — `py_list` / `py_dict` / `py_set` の型検査（pandas_import_plan.md の D-12・2-7）。
 //
-// 中身が CPython の物の組み込みの型。Arrow の list / dict / set とは別の型で、キャスト `=>` で写す。
+// 中身が CPython のオブジェクトの組み込みの型。Arrow の list / dict / set とは別の型で、キャスト `=>` で写す。
 
 use super::*;
 
@@ -66,7 +66,7 @@ fn casts_convert_to_the_depth_of_the_target() {
     assert!(ok("mut d = {\"a\": [1]} => py_dict[str, py_list[int]]\n"));
     assert!(err("mut g = [1, 2] => py_list[str]\n"));
     assert!(err("mut g = {\"a\": 1} => py_list[int]\n"));
-    // Arrow の list は CPython の物の要素に置けない
+    // Arrow の list は CPython のオブジェクトの要素に置けない
     assert!(kinds("mut g = [[1]] => py_list[list[int]]\n")
         .iter()
         .any(|k| matches!(k, TypeErrorKind::ArrowCollectionInPython { .. })));
@@ -83,7 +83,7 @@ fn bare_python_collections_only_in_type_tests() {
 
 #[test]
 fn arrow_collections_need_a_cast_to_reach_python() {
-    // `py_list` のメソッド・CPython の物の演算は、Arrow の list をキャストせずに受けない（2-11）
+    // `py_list` のメソッド・CPython のオブジェクトの演算は、Arrow の list をキャストせずに受けない（2-11）
     let to_python = |src: &str| {
         kinds(src).iter().any(|k| matches!(k, TypeErrorKind::ArrowCollectionToPython { .. }))
     };
@@ -91,7 +91,7 @@ fn arrow_collections_need_a_cast_to_reach_python() {
     assert!(to_python("mut h = [1] => py_list[Any]\nh.extend([2])\n"));
     assert!(to_python("mut d = {\"a\": 1} => py_dict[str, Any]\nd[\"b\"] = {\"c\": 1}\n"));
     assert!(to_python("mut h = [1] => py_list[Any]\nh[0] = (1, [2])\n"));
-    // 写せば渡せる。Arrow の list の中の Python の物を `in` で探すのは Arrow の側で比べる
+    // 写せば渡せる。Arrow の list の中の Python のオブジェクトを `in` で探すのは Arrow の側で比べる
     assert!(ok("mut h = [1] => py_list[Any]\nh.append([1] => py_list[int])\n"));
     assert!(ok("mut h = [1] => py_list[int]\nmut hs = [h]\nlet b: bool = h in hs\n"));
 }
@@ -109,7 +109,7 @@ fn the_suggested_conversion_names_python_collections() {
 
 #[test]
 fn generator_parameters_may_hold_python_objects() {
-    // `gen` の引数は `let` / `const` だけなので、Python の物も `let` で受けられる（2-13・D-3 の例外）
+    // `gen` の引数は `let` / `const` だけなので、Python のオブジェクトも `let` で受けられる（2-13・D-3 の例外）
     assert!(ok("gen each(let xs: py_list[int]) -> int:\n    for x in xs:\n        yield x\n"));
     assert!(ok("gen each(xs: py_list[int]) -> int:\n    for x in xs:\n        yield x\n"));
     // ふつうの関数の引数は今までどおり `mut`

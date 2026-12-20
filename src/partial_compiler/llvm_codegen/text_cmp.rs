@@ -4,7 +4,7 @@
 // `in` / `not in` を、汎用の演算のコールバック（`CB_COND_BINOP`）を呼ばずに行う:
 // - 辺の中身（UTF-8 のバイトのポインタ・長さ）を読む（[`GenCtx::text_operand`]）: 文字列のリテラル・文字の見るだけの値・ポインタで持つ `str` の
 //   ローカルと仮引数（`str_views.rs` の [`GenCtx::text_view_of`]）・`str` を呼ぶ側の領域へ書く関数の呼び出し（一時領域へ書かせる）。
-//   ほかの式（ハンドル）は field 153 `str_borrow` で参照の数を足さずに領域へ写して読む（ハンドルのスロットが値を生かす）
+//   ほかの式（ハンドル）は field 153 `str_borrow` で参照カウントを足さずに領域へ写して読む（ハンドルのスロットが値を生かす）
 // - 比べは `@_ar_bytes_eq` / `@_ar_bytes_cmp`（バイトの辞書順。UTF-8 のバイト順は文字の番号の順と同じなので CPython の比べと同じ）、
 //   `a in b` は `@_ar_bytes_find`（`coll_inline.rs`）
 // - 右辺が容器の `in`: 中身をキーの種類 2（ポインタ・長さ）で `CB_CONTAINS_KEY` へ渡す（文字列を作らない）。ブロックのポインタを持つ `dict` / `set` は
@@ -73,7 +73,7 @@ impl GenCtx<'_> {
             TextBin::Container => {
                 let (r, rt) = self.gen_expr(right);
                 let rh = self.to_handle(&r, rt);
-                // 空の領域（誤りが積まれている）の長さ -1 は 0 にして渡す（コールバックは誤りを見て何もしない）
+                // 空の領域（エラーが積まれている）の長さ -1 は 0 にして渡す（コールバックはエラーを見て何もしない）
                 let (pi, neg, len) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
                 self.ec(&format!("{pi} = ptrtoint ptr {lp} to i64"));
                 self.ec(&format!("{neg} = icmp slt i64 {ll}, 0"));
@@ -127,7 +127,7 @@ impl GenCtx<'_> {
         Some(c)
     }
 
-    /// `match subject:` の腕が全部文字列のリテラルか `_` で（リテラルが 1 つ以上）、対象の静的な型が `str` なら、リテラルの腕の数
+    /// `match subject:` のアームが全部文字列のリテラルか `_` で（リテラルが 1 つ以上）、対象の静的な型が `str` なら、リテラルのアームの数
     /// （コードは出さない・3-24 の ⅹⅹⅰ）。
     pub(super) fn text_match_arms(&self, subject: &Expr, arms: &[crate::ast::MatchArm]) -> Option<usize> {
         use crate::ast::MatchPattern;
@@ -146,7 +146,7 @@ impl GenCtx<'_> {
     }
 
     /// `match subject:`（[`Self::text_match_arms`] の形）の対象の中身を読む: 見るだけの値・ポインタで持つ領域ならそのまま、ほかは評価した
-    /// ハンドルを field 153 で借りる（リテラルの腕が 2 つ以上のときだけ・1 つなら今までの比べ 1 回と同じ）。当てはまらなければ何も出さずに
+    /// ハンドルを field 153 で借りる（リテラルのアームが 2 つ以上のときだけ・1 つなら今までの比べ 1 回と同じ）。当てはまらなければ何も出さずに
     /// `None`。
     pub(super) fn match_text_subject(&mut self, subject: &Expr, arms: &[crate::ast::MatchArm]) -> Option<(String, String)> {
         if self.terminated {
@@ -164,7 +164,7 @@ impl GenCtx<'_> {
         Some(self.borrow_text(&h))
     }
 
-    /// ハンドル `h`（静的な型が `str`）の文字列を参照の数を足さずに領域へ写して（field 153）中身を読む。
+    /// ハンドル `h`（静的な型が `str`）の文字列を参照カウントを足さずに領域へ写して（field 153）中身を読む。
     fn borrow_text(&mut self, h: &str) -> (String, String) {
         let slot = format!("%_tcb{}", self.reg);
         self.reg += 1;
@@ -174,7 +174,7 @@ impl GenCtx<'_> {
     }
 
     /// 辺 `e`（静的な型が `str`）の中身の (ポインタ `ptr`, バイトの長さ `i64`) を読むコードを出す（このファイルの先頭）。一時領域を作ったら
-    /// `temps` に積む（呼ぶ側が比べた後で手放す）。空の領域（誤りが積まれている）は長さ -1。
+    /// `temps` に積む（呼ぶ側が比べた後で手放す）。空の領域（エラーが積まれている）は長さ -1。
     pub(super) fn text_operand(&mut self, e: &Expr, temps: &mut Vec<String>) -> (String, String) {
         if let Expr::Str(s) = e {
             let lp = self.str_const(s.as_bytes());
@@ -193,7 +193,7 @@ impl GenCtx<'_> {
             }
             self.release_temp_owned(&tmp);
         }
-        // ハンドル: 参照の数を足さずに領域へ写して読む（field 153）
+        // ハンドル: 参照カウントを足さずに領域へ写して読む（field 153）
         let (v, vt) = self.gen_expr(e);
         let h = self.to_handle(&v, vt);
         self.borrow_text(&h)

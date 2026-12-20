@@ -1,6 +1,6 @@
 # module_class_identity.ar — モジュールのクラスと、本体の同じ名前のクラスは別のクラス（known_bugs.md #30）
 #
-# 実行時の `x is V` / `isinstance(x, V)` / `match` の `is V:` の腕 / `x mustbe V` / `except E:` は、その名前を
+# 実行時の `x is V` / `isinstance(x, V)` / `match` の `is V:` のアーム / `x mustbe V` / `except E:` は、その名前を
 # 今の場所で引いたクラスと同じクラスかで決まる（クラスの型記述子 `ClassValue::desc` で比べる・`ar_method_guard` と同じ）。
 # ⚠ 以前は名前の文字列で比べていたので、モジュールの中の照合が本体の `V` を通し、本体の `except E:` がモジュールの
 #   `E` を捕まえていた。組み込みのクラス（`ValueError`・enum）はどのモジュールでも同じクラスのまま。
@@ -37,7 +37,7 @@ match (mv):
         arm = "is V arm"
 check_eq(arm, "other arm", "match is V with the module's V")
 
-# mustbe の誤りは、どこで定義したクラスかを添える（クラスの名前は修飾しない）
+# mustbe のエラーは、どこで定義したクラスかを添える（クラスの名前は修飾しない）
 mut msg = ""
 try:
     let v = mv mustbe V

@@ -3,8 +3,8 @@
 # 対になる禁止の形: trait_same_field_error.ar（無修飾のアクセス）・trait_same_field_init_error.ar（自動の __init__）。
 # コンパイル済みコード: gate/ffi/native_trait_same_field.ar
 #
-# ⚠ 以前は書き分けていてもクラスの定義が ParseError だった（誤りの文面は `obj::Trait.field` を案内していた）。今は trait ごとに
-#   別々のフィールド（別々のスロット）で、`obj::Creature.hp` / `obj::Item.hp` で読み書きする。無修飾の `obj.hp` だけが静的な誤り。
+# ⚠ 以前は書き分けていてもクラスの定義が ParseError だった（エラーの文面は `obj::Trait.field` を案内していた）。今は trait ごとに
+#   別々のフィールド（別々のスロット）で、`obj::Creature.hp` / `obj::Item.hp` で読み書きする。無修飾の `obj.hp` だけが静的なエラー。
 
 from ...lib.check import check_eq
 
@@ -57,12 +57,12 @@ fn bump(mut x: Golem) -> None:
 bump(g)
 check_eq(g::Item.hp, 7, "a mut parameter")
 
-# 要素が全部数のインスタンスの凍ったリスト（平らな並びにする道）でも、両方のスロットを持つ
+# 要素が全部数のインスタンスの凍ったリスト（平らな並びにする経路）でも、両方のスロットを持つ
 mut gs = [Golem(1, 2, "a"), Golem(3, 4, "b")]
 freeze gs
 check_eq([gs[1]::Creature.hp, gs[1]::Item.hp, gs[0]::Item.hp], [3, 4, 2], "a frozen list of instances")
 
-# 名前で引く形（`getattr` / `setattr`）は、型の分からない読みと同じく実行時の誤り
+# 名前で引く形（`getattr` / `setattr`）は、型の分からない読みと同じく実行時のエラー
 mut caught = ""
 try:
     print(getattr(g, "hp"))

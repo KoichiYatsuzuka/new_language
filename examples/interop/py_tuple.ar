@@ -1,6 +1,6 @@
 # py_tuple.ar — Python のタプル（リテラル・入れ子・アンパック・比較）を使う関数を Arrow から呼ぶ
 #
-# タプルは不変なので境界で Arrow のタプルに写す（要素の list などは CPython の物のまま `py_list`）。
+# タプルは不変なので境界で Arrow のタプルに写す（要素の list などは CPython のオブジェクトのまま `py_list`）。
 # ⚠ py 関数の引数は型注釈が無いので `Any` の値を受ける。
 
 import[py] test_modules.py_tuple as m

@@ -22,7 +22,7 @@
   `Err(RAISE_SENTINEL)` と `Interpreter::current_exception` で伝える。最上位まで来たら `Interpreter::format_error_report` が
   トレースバックを作る。
 - **`try`**: VM は `try` の本体の命令の範囲を例外の表（`Chunk::try_ranges`）に持ち、例外が起きたら landing pad へ跳ぶ。
-  本体に命令を足さないので、例外が起きなければ費用は 0。腕の照合は `Op::ExcMatch`。
+  本体に命令を足さないので、例外が起きなければ費用は 0。アームの照合は `Op::ExcMatch`。
 - **照合**: `ClassValue::is_a`。例外のクラスの名前が一致するか、`bases` に載っていれば当たる。組み込みの例外は祖先を `bases` に
   平らに並べて持つ（親で捕まえると子も捕まる）。`Error` を実装した利用者の例外は `Exception` の子として扱う。
 - 組み込みの例外は `__init__` を持たず、作るときの位置引数を `instantiate_evaled` が `args` に入れる（CPython の `__new__` と同じ位置）。
@@ -39,5 +39,5 @@
 | 書式指定の小言語 | `src/interpreter/ops/format_spec.rs` |
 | 文字コード | `src/interpreter/ops/codecs.rs` |
 | 表示できる文字の判定（`isprintable`・`repr`） | `src/interpreter/ops/unicode_printable.rs`（CPython 3.12.2 から生成） |
-| 静的な誤りと警告の種類 | `src/type_check/errors.rs` の `TypeErrorKind` / `TypeWarningKind` |
+| 静的なエラーと警告の種類 | `src/type_check/errors.rs` の `TypeErrorKind` / `TypeWarningKind` |
 | メタ関数の射影 | `src/interpreter/value/meta_projection.rs` の `Projection` |

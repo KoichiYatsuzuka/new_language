@@ -25,7 +25,7 @@
 # ⚠⚠ **深さで打ち切って `false` を返してはいけない。** 等しいものを「等しくない」と
 #   答える＝サイレントな誤答になり、B2 で消したはずのバグがそのまま戻る。打ち切りは必ずエラー。
 # ⚠ 対して `default_hash` は**打ち切ってよい**（衝突は正しさを壊さない）。この非対称は意図的。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/collections/equality_depth_limit_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/collections/equality_depth_limit_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 print("=== 循環は作れない ===")

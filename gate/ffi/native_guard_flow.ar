@@ -1,6 +1,6 @@
 # native_guard_flow.ar — コンパイル済みのモジュールの中の早期 return・`while` の型ガードの絞り込み（open_bugs.md の #33）
 #
-# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。VM の道は gate/lang/typing/guard_flow_narrow.ar が確かめる。
+# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。VM の経路は gate/lang/typing/guard_flow_narrow.ar が確かめる。
 import test_modules.native_guard_flow_module as m
 from ..lib.check import check_eq, check_compiled
 

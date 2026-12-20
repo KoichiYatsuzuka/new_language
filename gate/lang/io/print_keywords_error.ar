@@ -7,7 +7,7 @@
 #
 # ⚠ 型が静的に分からない値（Python のモジュールから来た値など）は実行時に止まる:
 #   TypeError: end must be None or a string, not int（文言は CPython と同じ）
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/print_keywords_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/print_keywords_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let n: int = 5

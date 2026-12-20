@@ -3,10 +3,10 @@
 # モジュールは .arc（コンパイル済み・gate/arc_modules.txt）を読む。非コンパイル（.ar）でも同じ値になること。
 # 確かめること:
 #   - `let self` をポインタで受けたメソッド・子（`self.v`）をたどるメソッド・本体の中の呼び出しが、今までと同じ値を返す
-#   - 子へ書くメソッド（`self.v.x += d`・`self.v.scale(k)`）が呼ぶ側の物を書き換える
+#   - 子へ書くメソッド（`self.v.x += d`・`self.v.scale(k)`）が呼ぶ側のオブジェクトを書き換える
 #   - 呼ぶたびに子を差し替えても、新しい子を読む
 #   - 子の未初期化のフィールドを読むメソッド（`self` のメソッドを通して読むものも）は、今までどおりのエラーになる
-#   - ポインタで呼ぶ変種を作らないメソッド（文字列のスロットを読む）・受け手が属性のときは今までの呼び出しで同じ値
+#   - ポインタで呼ぶ変種を作らないメソッド（文字列のスロットを読む）・レシーバが属性のときは今までの呼び出しで同じ値
 # ⚠ 期待値と違えば raise する。出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 
@@ -20,7 +20,7 @@ fn check(let label: str, let got: float, let want: float) -> None:
 fn fresh() -> m.B:
     return m.B("body", m.V(1.0, 2.0), m.V(0.5, 0.25), 4.0)
 
-# 3 周する（2 周目からは呼び出しごとのセルが埋まっている）
+# 3 回する（2 回目からは呼び出しごとのセルが埋まっている）
 for r in range(3):
     emit([str("round " + str(r))])
     let bs = [fresh(), fresh(), fresh()]

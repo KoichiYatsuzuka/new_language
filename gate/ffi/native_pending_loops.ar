@@ -1,5 +1,5 @@
-# native_pending_loops.ar — コンパイル済みコードのループ・再帰の中で誤りが起きたら、VM と同じ例外になる（known_bugs.md #53）
-# 以前は誤りの後も続きを走らせ、誤りの値（0）のままループが終わらなかった。
+# native_pending_loops.ar — コンパイル済みコードのループ・再帰の中でエラーが起きたら、VM と同じ例外になる（known_bugs.md #53）
+# 以前はエラーの後も続きを走らせ、エラーの値（0）のままループが終わらなかった。
 import test_modules.native_pending_loops_module as m
 from ..lib.check import check_eq
 

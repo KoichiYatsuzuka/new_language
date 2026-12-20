@@ -1,11 +1,11 @@
-# slot_class_direct.ar — スロットの並びのクラスの数のフィールドをポインタから読み書きする（object_memory_plan.md 3-1 の ⅰ）
+# slot_class_direct.ar — スロットのレイアウトのクラスの数のフィールドをポインタから読み書きする（object_memory_plan.md 3-1 の ⅰ）
 #
 # 数でないフィールド（str・list・インスタンス）を混ぜたクラスでも、コンパイル済みコードは数のフィールドをポインタから読み書きし、
 # 先に定義したクラスのフィールドの子は親のスロットから直接たどる。次の場合も VM と同じ値・同じエラーになること:
 #   - `let` のフィールドを読む・float のフィールドへ int を複合代入する・複合代入・メソッドの中の `self.mass`
 #   - 後に定義したクラスのフィールド（Val のスロット）・3 段の経路・ループ変数の先・親のフィールドを差し替えた後
-#   - `__init__` の途中で、まだ書かれていないフィールドを書く（遅い道へ）・読む（同じエラー）
-#   - `let` のコピー・不変の受け手・非同期タスクのワーカー
+#   - `__init__` の途中で、まだ書かれていないフィールドを書く（低速パスへ）・読む（同じエラー）
+#   - `let` のコピー・不変のレシーバ・非同期タスクのワーカー
 # 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #
 # ⚠ 期待値と違えば check_eq が止める。出力は最後の check_output で照らす（gate/README.md 2.2）。
@@ -34,7 +34,7 @@ class Body:
     fn weight(mut self) -> float:
         return self.mass * float(self.count) + self.pos.x
 
-# Body より後に定義したクラス（Body の中では Val のスロット・直接の道に入らない）
+# Body より後に定義したクラス（Body の中では Val のスロット・直接の経路に入らない）
 class Later:
     mut v: float
 
@@ -213,7 +213,7 @@ let want: list[str] = [
 ]
 check_eq(run_vm(), want, "slot_class_direct: vm")
 check_eq(run_compiled(), want, "slot_class_direct: compiled")
-# 同じ箇所をもう一度（1 回目は表の照合のセルを埋める道・2 回目からポインタを取る道）
+# 同じ箇所をもう一度（1 回目は表の照合のセルを埋める経路・2 回目からポインタを取る経路）
 check_eq(run_compiled(), want, "slot_class_direct: compiled again")
 
 # ── 非同期タスクのワーカーが同じ箇所を読み書きする ────────────────────────────

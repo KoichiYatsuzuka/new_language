@@ -1,4 +1,4 @@
-# py_reflected_ops.py — Arrow の値が左・Python の物が右の演算子（examples/interop/py_reflected_ops.ar）
+# py_reflected_ops.py — Arrow の値が左・Python のオブジェクトが右の演算子（examples/interop/py_reflected_ops.ar）
 
 
 class Money:

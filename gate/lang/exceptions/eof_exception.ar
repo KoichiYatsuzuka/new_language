@@ -4,7 +4,7 @@
 # 逆向き（`backward=True`）で先頭に着くと `BOFError: BOF` を出す。
 #   - `EOFError` は CPython と同じ組み込みの例外（`Exception` の子）。`BOFError` は Arrow 独自（`Exception` の子）
 #   - `except EOFError` / `except Exception` / 素の `except:` で捕まえられる。`raise EOFError("..")` も書ける
-# ⚠ 以前は表に無い名前だったので、`except EOFError` は静的な誤り、`except Exception` も素の `except:` も
+# ⚠ 以前は表に無い名前だったので、`except EOFError` は静的なエラー、`except Exception` も素の `except:` も
 #   捕まえず、プログラムが止まった。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/exceptions/eof_error.ar（名前は _error だが正常に終わる例題・README 1 節）。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。

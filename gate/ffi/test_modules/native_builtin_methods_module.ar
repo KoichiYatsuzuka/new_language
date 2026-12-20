@@ -3,7 +3,7 @@
 class Point:
     mut x: int
 
-# 同じ名前のメソッドを持つクラス（番号の道に入らない）
+# 同じ名前のメソッドを持つクラス（番号の経路に入らない）
 class Bag:
     mut log: list[str]
 
@@ -166,7 +166,7 @@ fn bytes_methods(let b: bytes) -> list[Any]:
 fn literal_args(let s: str) -> list[Any]:
     return [s.replace(",", ";"), s.split(","), s.startswith("a"), s.endswith("é"), s.find("é"), s.replace(",", "")]
 
-# 番号の道で決まらない形（引数のある strip・空の古い文字列）は名前の道へ渡す
+# 番号の経路で決まらない形（引数のある strip・空の古い文字列）は名前の経路へ渡す
 fn literal_undecided(let s: str) -> list[str]:
     return [s.strip("-"), s.replace("", "_"), s.rstrip("é")]
 

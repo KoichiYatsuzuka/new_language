@@ -35,7 +35,7 @@ impl<'a> GenCtx<'a> {
     /// [`Self::emit_direct_method_call`] の本体: 結果を内部 ABI の型のまま返す（`float` → `double`・`int` → 生の i64）。
     /// ⚠⚠ `float` / `int` を返すメソッドの `_impl` はハンドルを返さない（4-1）。ハンドルとして読むと
     ///   整数レジスタのごみ・生の整数をハンドルとして扱う（3-2 で `float * None` になったのがこれ）。
-    /// `recv_block`: 呼ぶ側が表で確かめた受け手 `oh` のブロック（ガードの道・空でありうる）。受け手のブロックを受け取るメソッド
+    /// `recv_block`: 呼ぶ側が表で確かめたレシーバ `oh` のブロック（ガードの経路・空でありうる）。レシーバのブロックを受け取るメソッド
     /// （`self_block_fns`・object_memory_plan.md 3-1 の ⅱ）へ渡す。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_direct_method_call_typed(
@@ -55,7 +55,7 @@ impl<'a> GenCtx<'a> {
         // ポインタで受け取る仮引数へ渡すポインタ（3-10 の ⅻ・引数の位置ごと）
         let arg_blocks = self.method_arg_blocks.take().unwrap_or_default();
         let plain = !self.typed_mode && !self.blk_mode;
-        // 受け手のブロック（3-1 の ⅱ）: ガードの道が確かめたブロックがあればそれ、受け手がローカル変数なら覚えたブロック（無ければここで取る）、ほかは空。
+        // レシーバのブロック（3-1 の ⅱ）: ガードの経路が確かめたブロックがあればそれ、レシーバがローカル変数なら覚えたブロック（無ければここで取る）、ほかは空。
         // `let self` の写しより前に取る（コピーをポインタで作るのに使う・3-24 の ⅱ）
         let recv_blk = (plain && self.self_block_fns.contains(sym) && ot == Ty::Handle)
             .then(|| match recv_block {
@@ -69,24 +69,24 @@ impl<'a> GenCtx<'a> {
         // 0 のハンドルで渡した `let self` のコピー（3-24 の ⅹⅵ）: 呼んだ後で放す
         let copy_tmp = self.self_copy_tmp.take();
         let save = self.finish_call_save(outer);
-        // ブロックも受け取る仮引数（3-24 の ⅲ）へ渡すブロック（仮引数の位置ごと・受け手が 0）
+        // ブロックも受け取る仮引数（3-24 の ⅲ）へ渡すブロック（仮引数の位置ごと・レシーバが 0）
         let arg_blks = self.arg_blk_operands(sym, 1, arg_exprs, &explicit);
         let all_params = std::iter::once(format!("i64 {oh}"))
             .chain(explicit).collect::<Vec<_>>().join(", ");
         let ret = self.fn_sigs[sym].ret;
-        // ポインタを受け取る変種（7-19）へ `self` の入れ子の受け手を渡すのは、受け手がこの関数の `self` の今の値そのもので（`mut self`
+        // ポインタを受け取る変種（7-19）へ `self` の入れ子のレシーバを渡すのは、レシーバがこの関数の `self` の今の値そのもので（`mut self`
         // なので写さない）、呼ばれる側が `mut self` のメソッドのとき。同じクラスの `self.m(..)` だけ（Arrow のクラスは継承しないので、
-        // `self` のクラスは呼ばれる側のクラス）。ほかの受け手でも、呼ばれる側が `_pre` を持てば空のポインタで `_pre` を呼ぶ
+        // `self` のクラスは呼ばれる側のクラス）。ほかのレシーバでも、呼ばれる側が `_pre` を持てば空のポインタで `_pre` を呼ぶ
         let children = (plain && self.fn_sigs[sym].param_mutabilities.first().copied() == Some(true))
             .then(|| self.pre_lists.get(sym).cloned())
             .flatten()
             .filter(|l| !l.is_empty());
         let children_from_self = ident_name(object) == Some("self") && self.fresh_var_of(&oh).as_deref() == Some("%_al_self");
-        // 受け手のブロック（3-1 の ⅱ）: 写さずに渡す受け手だけ（`let self` へ `mut` の値を渡すとコピーを渡すので、元のブロックは渡さない）。
+        // レシーバのブロック（3-1 の ⅱ）: 写さずに渡すレシーバだけ（`let self` へ `mut` の値を渡すとコピーを渡すので、元のブロックは渡さない）。
         // `let self` へ `mut` の値を渡す（`copy_for_let` が写しうる）ときは、実行時に写さなかった（読むだけと分かって同じハンドルを
         // 渡す）ときだけ元のブロックを渡す（3-1 の ⅴ の ④）: コピーは新しいスロットに積むので、ハンドルが同じなら同じインスタンス。ポインタで写した
         // ときはコピーのブロックを渡す（`copy_blk`・3-24 の ⅱ）。
-        // ⚠ 以前は写しうる受け手には必ず空を渡し、呼ばれる側が `CB_INST_BLOCK` で取り直した（k4 の 1 周に 2 回）。
+        // ⚠ 以前は写しうるレシーバには必ず空を渡し、呼ばれる側が `CB_INST_BLOCK` で取り直した（k4 の 1 回に 2 回）。
         let self_block = (plain && self.self_block_fns.contains(sym)).then(|| {
             if ot != Ty::Handle {
                 return "null".to_string();
@@ -124,10 +124,10 @@ impl<'a> GenCtx<'a> {
         r
     }
 
-    /// 注釈で決めた受け手 `oh` のメソッド呼び出しのガード: 受け手が本当に `cls`（今のモジュールの大域のその名前のクラス）の
+    /// 注釈で決めたレシーバ `oh` のメソッド呼び出しのガード: レシーバが本当に `cls`（今のモジュールの大域のその名前のクラス）の
     /// インスタンスで、`need_mut` なら不変でないとき `b_direct` へ、ほかは `b_name` へ飛ぶ（3-2・D-2）。
     ///
-    /// 受け手のブロックを受け取るメソッド（`self_block_fns`）で受け手がローカル変数なら、先にブロックで確かめる（object_memory_plan.md 3-1 の
+    /// レシーバのブロックを受け取るメソッド（`self_block_fns`）でレシーバがローカル変数なら、先にブロックで確かめる（object_memory_plan.md 3-1 の
     /// ⅱ）: 覚えたブロック（無ければ取る・[`Self::emit_block_ptr`]）が空でなく、ブロックのバイト 8〜15（クラスの型記述子のポインタ）がガードのセル（名前で
     /// 引いたクラスの型記述子のポインタ・0 はまだ）と同じで、`need_mut` なら不変のフラグが立っていなければ `b_direct`。外れたら
     /// `CB_METHOD_GUARD`（セルを埋める）で決める。戻り値はそのブロック（空でありうる・`b_direct` で呼ばれる側へ渡す）。
@@ -187,9 +187,9 @@ impl<'a> GenCtx<'a> {
         block
     }
 
-    /// 注釈で決めた受け手のメソッド呼び出し（3-2・D-2）: ガード（`CB_METHOD_GUARD`）を通ったときだけ直接呼び、
-    /// 外れたら名前で呼ぶ。両方の道の結果は entry の alloca に置いて合流する（道の中でブロックが増えても正しい・
-    /// mem2reg が phi にする）。引数と受け手は分岐の前に 1 回だけ評価してある。
+    /// 注釈で決めたレシーバのメソッド呼び出し（3-2・D-2）: ガード（`CB_METHOD_GUARD`）を通ったときだけ直接呼び、
+    /// 外れたら名前で呼ぶ。両方の経路の結果は entry の alloca に置いて合流する（経路の中でブロックが増えても正しい・
+    /// mem2reg が phi にする）。引数とレシーバは分岐の前に 1 回だけ評価してある。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_guarded_method_call(
         &mut self,
@@ -216,7 +216,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("store i64 {rd}, ptr {slot}"));
         self.br(&b_join);
         self.start_block(&b_name);
-        // 値を使わない呼び出し（式の文）なら、名前による呼び出しが積む値（引数のボックス・結果）を道の中で巻き戻す（7-17）
+        // 値を使わない呼び出し（式の文）なら、名前による呼び出しが積む値（引数のボックス・結果）を経路の中で巻き戻す（7-17）
         let region = discarded.then(|| self.begin_fallback_region()).flatten();
         let rn = self.emit_method_call_by_name(key, object, oh, args, arg_exprs, site);
         self.ec(&format!("store i64 {rn}, ptr {slot}"));
@@ -228,10 +228,10 @@ impl<'a> GenCtx<'a> {
         r
     }
 
-    /// [`Self::emit_guarded_method_call`] の、`int` / `float` を返すメソッドの版（copy_alloc_speed_plan.md 7-5）: 両方の道の結果を
-    /// **生の値**（`i64` / `double`）で合流する。以前はハンドルで合流していたので、当たりの道でも `_impl` の `double` を
-    /// ボックスに詰め直し、結果を使う演算も型の無い道（`binop` のコールバック）になっていた（`e += b.kinetic()` で 1 回 4 コールバック）。
-    /// 外れた道（名前による呼び出し）の結果は `CB_EXPECT_RET` で宣言の型どおりに開け、違う型なら `TypeError`
+    /// [`Self::emit_guarded_method_call`] の、`int` / `float` を返すメソッドの版（copy_alloc_speed_plan.md 7-5）: 両方の経路の結果を
+    /// **生の値**（`i64` / `double`）で合流する。以前はハンドルで合流していたので、当たりの経路でも `_impl` の `double` を
+    /// ボックスに詰め直し、結果を使う演算も型の無い経路（`binop` のコールバック）になっていた（`e += b.kinetic()` で 1 回 4 コールバック）。
+    /// 外れたときの経路（名前による呼び出し）の結果は `CB_EXPECT_RET` で宣言の型どおりに開け、違う型なら `TypeError`
     /// （黙って変換しない・利用者の決定 2026-11-17・旧 known_problems.md #1）。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_guarded_method_call_typed(
@@ -260,7 +260,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("store {t} {rd}, ptr {slot}"));
         self.br(&b_join);
         self.start_block(&b_name);
-        // 結果は宣言の型どおりに開けた生の数なので、名前による呼び出しが積む値は道の中で巻き戻す（7-17）
+        // 結果は宣言の型どおりに開けた生の数なので、名前による呼び出しが積む値は経路の中で巻き戻す（7-17）
         let region = self.begin_fallback_region();
         let rn = self.emit_method_call_by_name(key, object, oh, args, arg_exprs, site);
         let shown = format!("{cls}.{key}");
@@ -283,7 +283,7 @@ impl<'a> GenCtx<'a> {
         (r, ret)
     }
 
-    /// 番号で呼ぶメソッドの呼び出しなら、その番号（受け手の静的な型が組み込みの値で、位置引数だけ・speed_plan.md 2-4）。
+    /// 番号で呼ぶメソッドの呼び出しなら、その番号（レシーバの静的な型が組み込みの値で、位置引数だけ・speed_plan.md 2-4）。
     /// [`Self::emit_fast_method`] と [`Self::gen_fast_method_lit`] が同じ判定を使う。
     fn fast_method_id(&self, key: &str, object: &Expr, args: &[CallArg]) -> Option<crate::interpreter::FastMethod> {
         use crate::interpreter::FastMethod as M;
@@ -294,7 +294,7 @@ impl<'a> GenCtx<'a> {
 
     /// 番号で呼ぶメソッドの**文字列のリテラルの引数を評価せずに**渡す（`s.replace(",", ";")`・`CB_CALL_METHOD_FAST_LIT`・
     /// speed_plan.md 2-29）。リテラルは箇所ごとの `{ セル, ポインタ, 長さ }` の大域（`ArStrLit`）のポインタで渡し、コールバックがスレッドの
-    /// 定数表から借りる（周ごとにアリーナへ積まない）。評価の順は今までと同じ（引数 → 受け手。リテラルの評価に副作用は無い）。
+    /// 定数表から借りる（反復ごとにアリーナへ積まない）。評価の順は今までと同じ（引数 → レシーバ。リテラルの評価に副作用は無い）。
     /// 当てはまらなければ何も評価せずに `None`（`gen_call` が今までどおり評価する）。
     pub(in crate::partial_compiler::llvm_codegen) fn gen_fast_method_lit(
         &mut self,
@@ -305,8 +305,8 @@ impl<'a> GenCtx<'a> {
         use crate::interpreter::FastMethod as M;
         let Expr::Attr { object, attr, .. } = func else { return None };
         let id = self.fast_method_id(attr, object, args)?;
-        // `append` はリストへの専用の道（`emit_fast_method`）・既定値を埋めた呼び出しは名前の道へ渡す分が違う・
-        // 受け手のクラスが分かるなら直接呼ぶ道（`gen_call`）
+        // `append` はリストへの専用の経路（`emit_fast_method`）・既定値を埋めた呼び出しは名前の経路へ渡す分が違う・
+        // レシーバのクラスが分かるなら直接呼ぶ経路（`gen_call`）
         let has_lit = args.iter().any(|a| matches!(a.expr(), Expr::Str(_)));
         if id == M::Append || args.len() > 2 || !has_lit || site.written != args.len() || self.receiver_class(object).is_some() {
             return None;
@@ -339,9 +339,9 @@ impl<'a> GenCtx<'a> {
     /// `s.add(<文字列>)`（`s` は `set[str]` のローカル）・`xs.append(<文字列>)`（`xs` は `list[str]` のローカル）で、引数が領域へ書ける
     /// 文字列（連結・数の `str(..)` など・[`Self::str_slot_friendly`]）なら、引数を一時の `str` の領域へ書き（`STR_CONCAT_INTO`）、
     /// `CB_PUSH_TEXT` が領域から取り出して足す（object_memory_plan.md 3-14 の ⅹ）。文字列も結果の `None` もアリーナに積まないので、
-    /// 足すだけのループは周ごとに巻き戻さない。評価の順は今までと同じ（引数 → 受け手）。
-    /// 当てはまらなければ何も評価せずに `None`。リテラルの引数は [`Self::gen_fast_method_lit`]、スロットの `list` はスロットの道に任せる
-    /// （受け手は名前だけ）。
+    /// 足すだけのループは反復ごとに巻き戻さない。評価の順は今までと同じ（引数 → レシーバ）。
+    /// 当てはまらなければ何も評価せずに `None`。リテラルの引数は [`Self::gen_fast_method_lit`]、スロットの `list` はスロットの経路に任せる
+    /// （レシーバは名前だけ）。
     ///
     /// 例: `words.add("w" + str(i % 50))`
     pub(in crate::partial_compiler::llvm_codegen) fn gen_push_text(
@@ -364,7 +364,7 @@ impl<'a> GenCtx<'a> {
         };
         // ポインタで持つ `str` のローカル・仮引数（3-24 の ⅸ）: ボックスの参照を 1 つ足して一時領域へ写し、`CB_PUSH_TEXT` がそれを取り出す
         let held = self.str_slot_of(arg);
-        // リテラルは今までの道（`gen_fast_method_lit`）。ポインタを持つ `set[str]` の名前（3-24 の ⅹⅴ）へはリテラルも領域から足す
+        // リテラルは従来の経路（`gen_fast_method_lit`）。ポインタを持つ `set[str]` の名前（3-24 の ⅹⅴ）へはリテラルも領域から足す
         let lit_ok = kind == 0 && self.set_addr_slot(object, false).is_some();
         if held.is_none() && ((matches!(arg, Expr::Str(_)) && !lit_ok) || !self.str_slot_friendly(arg)) {
             return None;
@@ -379,7 +379,7 @@ impl<'a> GenCtx<'a> {
         }
         let (ov, ot) = self.gen_expr(object);
         let oh = self.to_handle(&ov, ot);
-        // ブロックの借りたポインタを持つ `set[str]` の名前（3-24 の ⅹⅴ）: 実行時の表で足し、決まらなければ今までの道
+        // ブロックの借りたポインタを持つ `set[str]` の名前（3-24 の ⅹⅴ）: 実行時の表で足し、決まらなければ従来の経路
         if let Some(dp) = (kind == 0).then(|| self.set_addr_slot(object, false)).flatten() {
             let r = self.call_cb(CB_SET_ADD_TEXT_AT, &[format!("ptr {dp}"), format!("ptr {slot}")]);
             let ok = self.fresh_reg();
@@ -410,7 +410,7 @@ impl<'a> GenCtx<'a> {
 
     /// `x.f.append(v)`（`f` は `x` のクラスのスロットの `list`・[`Self::gen_ref_slot_read`]）を、リストをアリーナに積まずにスロットのポインタで入れる
     /// （`CB_LIST_PUSH_NUM_AT` / `CB_LIST_PUSH_AT`・object_memory_plan.md 3-1 の ⅴ の ①）。引数 `arg_exprs` は評価済み（評価の順は今までと
-    /// 同じく引数 → 受け手）。スロットが使えなければコールバックが今までの読み出しのハンドルで field 101 / 102 と同じことをする。
+    /// 同じく引数 → レシーバ）。スロットが使えなければコールバックが今までの読み出しのハンドルで field 101 / 102 と同じことをする。
     /// 当てはまらなければ何も出さずに `None`。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_slot_list_append(
         &mut self,
@@ -428,7 +428,7 @@ impl<'a> GenCtx<'a> {
         if !matches!(self.value_ty(object), Some(crate::type_check::InferredType::ListOf(_))) {
             return None;
         }
-        // スロットが空だった道で読んだリストのハンドルは、追加した後で巻き戻す（3-1 の ⅴ の ⑥）
+        // スロットが空だった経路で読んだリストのハンドルは、追加した後で巻き戻す（3-1 の ⅴ の ⑥）
         let (a, lh, miss) = self.gen_ref_slot_read_saving(object, crate::interpreter::value::SlotKind::List)?;
         match vt {
             // 容量の内ならその場で書く（object_memory_plan.md 3-3 の ⅰ・`coll_inline.rs`）
@@ -440,7 +440,7 @@ impl<'a> GenCtx<'a> {
             }
             // アリーナに積まずに作ったインスタンスはポインタのまま移す（object_memory_plan.md 3-10 の ⅴ）
             Ty::Handle if self.owned_built.contains_key(v) => {
-                // 作りたての値が何も共有しないクラスなら、容量の内で並びへ直接書く（3-11 の ⅵ）
+                // 作りたての値が何も共有しないクラスなら、容量の内で配列へ直接書く（3-11 の ⅵ）
                 let inline = matches!(self.value_ty(object), Some(crate::type_check::InferredType::ListOf(e))
                     if matches!(&*e, crate::type_check::InferredType::NamedInstance(c) if self.fresh_unshared_classes.contains(c)));
                 self.emit_list_push_owned(Some(&a), &lh, v, inline)
@@ -458,7 +458,7 @@ impl<'a> GenCtx<'a> {
 
     /// `xs.append(C(..))` / `xs.append(f(..))`（`xs` の静的な型が `list[C]`・`C` は `__copy__` を持たないこのモジュールのクラス・`f` は `C` を
     /// 持っているポインタで返す関数）なら、引数の呼び出しにフラグを付ける（`owned_build_for`・object_memory_plan.md 3-10 の ⅴ）。生成はアリーナに
-    /// 積まずに作り（当てはまれば `owned_built`）、`append` の道（[`Self::emit_slot_list_append`] / [`Self::emit_fast_method`]）が
+    /// 積まずに作り（当てはまれば `owned_built`）、`append` の経路（[`Self::emit_slot_list_append`] / [`Self::emit_fast_method`]）が
     /// [`Self::emit_list_push_owned`] でポインタのままリストへ移す。付けたフラグ（呼ぶ側が引数を評価した後で外す）。
     ///
     /// 例: `mut xs: list[P] = []; xs.append(P(1.0, 2.0))` の `P` の式のポインタ
@@ -492,7 +492,7 @@ impl<'a> GenCtx<'a> {
         if self.typed_mode || self.blk_mode || self.terminated || self.copy_hook_classes.contains(class) {
             return None;
         }
-        // 名前の呼び出しは、ローカルの名前（関数の値）でなく、クラスの生成か持っているポインタで返す関数。メソッドの呼び出しは受け手のクラスが
+        // 名前の呼び出しは、ローカルの名前（関数の値）でなく、クラスの生成か持っているポインタで返す関数。メソッドの呼び出しはレシーバのクラスが
         // 確かで持っているポインタで返すもの（3-10 の ⅻ・[`Self::owned_call_of`]）
         if let Some(callee) = ident_name(cf) {
             if self.locals.contains_key(callee) || (callee == class && !self.all_class_fields.contains_key(callee)) {
@@ -504,8 +504,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// アリーナに積まずに作った生成の結果 `v`（`owned_built`）を、リストの末尾へポインタのまま移す（`CB_LIST_PUSH_OWNED`・3-10 の ⅴ）。
-    /// `slot` はスロットのポインタ（`x.f.append`・空なら `lh` のリスト）。今までの道で作った（ポインタが null）ならそのハンドルを生成の結果（2）として
-    /// `CB_LIST_PUSH_AT` / `CB_LIST_PUSH` で入れる。どちらの道でも、呼ぶ前に一時領域を空にする（コールバックが参照を受け取る）。
+    /// `slot` はスロットのポインタ（`x.f.append`・空なら `lh` のリスト）。従来の経路で作った（ポインタが null）ならそのハンドルを生成の結果（2）として
+    /// `CB_LIST_PUSH_AT` / `CB_LIST_PUSH` で入れる。どちらの経路でも、呼ぶ前に一時領域を空にする（コールバックが参照を受け取る）。
     /// `inline`（スロットのポインタがあり、作りたての値が何も共有しないクラス・3-11 の ⅵ）なら、まず `@_ar_list_push_obj` で容量の内に直接書き、
     /// 書けなかったときだけ field 146（コールバックと同じく写さずに入れる）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_list_push_owned(&mut self, slot: Option<&str>, lh: &str, v: &str, inline: bool) {
@@ -541,7 +541,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_join);
     }
 
-    /// 受け手の静的な型が組み込みの値で、番号を持つメソッドの呼び出し（位置引数だけ）なら、番号で呼ぶ（speed_plan.md 2-4）。
+    /// レシーバの静的な型が組み込みの値で、番号を持つメソッドの呼び出し（位置引数だけ）なら、番号で呼ぶ（speed_plan.md 2-4）。
     /// リストへの `append` は何も積まない専用のコールバック（数はボックスに入れない）。当てはまらなければ何も出さずに `None`。
     fn emit_fast_method(
         &mut self,
@@ -576,10 +576,10 @@ impl<'a> GenCtx<'a> {
             return Some("0".to_string()); // `None`
         }
         // `set[int]` への整数の追加は、数をボックスに入れずに足す（何も積まない・object_memory_plan.md 3-14 の ⅸ）。要素の型が `int` でない
-        // `set` は今までどおり（`set[float]` へ整数を足す形の値は VM の道に任せる）
+        // `set` は今までどおり（`set[float]` へ整数を足す形の値は VM の経路に任せる）
         let is_set = matches!(self.value_ty(object), Some(crate::type_check::InferredType::SetOf(t)) if *t == crate::type_check::InferredType::Int);
         if let (M::Add, true, [(v, Ty::Int)]) = (id, is_set, arg_exprs) {
-            // ブロックの借りたポインタを持つ名前（3-24 の ⅹⅴ）: 実行時の表で足し、決まらなければ今までの道
+            // ブロックの借りたポインタを持つ名前（3-24 の ⅹⅴ）: 実行時の表で足し、決まらなければ従来の経路
             let Some(dp) = self.set_addr_slot(object, true) else {
                 self.call_cb(CB_SET_ADD_NUM, &[format!("i64 {oh}"), format!("i64 {v}")]);
                 return Some("0".to_string()); // `None`
@@ -610,7 +610,7 @@ impl<'a> GenCtx<'a> {
     /// 名前によるメソッド呼び出し（`CB_CALL_METHOD_IC`・外のメソッド・コンパイルしていないメソッド・ガードが外れたとき）。
     /// 呼ばれる側の仮引数の `let` / `mut` はここでは分からないので、渡す値が `mut` かを `mut_mask` で渡し、
     /// 複製は `ar_call_method_ic` が呼ばれる側の宣言を見て行う（D-8・1-5）。箇所ごとのセル（名前の検査を 1 回にする）と、
-    /// 受け手が外部言語だったときの戻り値の検査の情報（`ffi_call_info`）も渡す（11-3・D-12）。
+    /// レシーバが外部言語だったときの戻り値の検査の情報（`ffi_call_info`）も渡す（11-3・D-12）。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_method_call_by_name(
         &mut self,
@@ -639,7 +639,7 @@ impl<'a> GenCtx<'a> {
             let n = handles.len();
             (format!("ptr {}", self.spill_handle_array(&handles, "margs")), n)
         };
-        // `Trait::attr` の形（`TraitAccess`）は VM も表示情報を記録しない（外部言語の受け手にならない）
+        // `Trait::attr` の形（`TraitAccess`）は VM も表示情報を記録しない（外部言語のレシーバにならない）
         let info = (!key.contains("::"))
             .then(|| crate::partial_compiler::llvm_codegen::ffi_call_info(self.annotations, site.node_id, site.span, object, key))
             .flatten();

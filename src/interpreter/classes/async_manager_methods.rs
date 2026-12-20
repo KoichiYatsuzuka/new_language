@@ -11,7 +11,7 @@ use crate::interpreter::{
     };
 
 impl Interpreter {
-    /// タスクを待つ間の眠り。GIL を持っていれば手放す（Python の物を使うタスクが止まらないように・pandas_import_plan.md の 2-8）。
+    /// タスクを待つ間の眠り。GIL を持っていれば手放す（Python のオブジェクトを使うタスクが止まらないように・pandas_import_plan.md の 2-8）。
     pub(crate) fn wait_without_gil(ms: u64) {
         crate::interpreter::py_interop::without_gil(|| std::thread::sleep(std::time::Duration::from_millis(ms)));
     }
@@ -85,7 +85,7 @@ impl Interpreter {
                         None
                     }
                 };
-                // ⚠ 送出するのは `AsyncError`（`Exception` の子）の例外で、文言はタスクの最初の誤り（例外の名前と文言・
+                // ⚠ 送出するのは `AsyncError`（`Exception` の子）の例外で、文言はタスクの最初のエラー（例外の名前と文言・
                 //   トレースバック）。以前は文字列そのものを送出していたので `except Exception` で捕まらなかった（open_bugs.md #41）。
                 //   取り消し（`AsyncError: task cancelled ..`）など、もともと `AsyncError` の文言はそのまま。
                 if let Some(e) = first_err {

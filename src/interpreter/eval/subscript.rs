@@ -195,7 +195,7 @@ impl Interpreter {
             Value::Instance(_) => {
                 return self.eval_method_call_evaled(obj, "__getitem__", vec![(None, Value::Slice(s), true)])
             }
-            // CPython の物: Python の `slice` にして `__getitem__`（`a[1:]`・`df.loc["a":"c"]`）
+            // CPython のオブジェクト: Python の `slice` にして `__getitem__`（`a[1:]`・`df.loc["a":"c"]`）
             Value::PyObject(ref handle) => {
                 return crate::interpreter::py_interop::py_getitem(handle, &Value::Slice(s))
             }
@@ -232,7 +232,7 @@ impl Interpreter {
                 )?;
                 return Ok(());
             }
-            // CPython の物: Python の `slice` にして `__setitem__`（`a[1:] = 0`・`df.loc[:, "a"] = ..`）
+            // CPython のオブジェクト: Python の `slice` にして `__setitem__`（`a[1:] = 0`・`df.loc[:, "a"] = ..`）
             Value::PyObject(ref handle) => {
                 return crate::interpreter::py_interop::py_setitem(handle, &Value::Slice(s), &rhs)
             }
@@ -247,8 +247,8 @@ impl Interpreter {
 
         match obj {
             Value::List(items) => {
-                // 入れる要素は `xs[i] = v` と同じく写す（open_bugs.md #75）。以前は右辺の要素をそのまま入れ、`let` の並びの要素と共有した
-                // （書くと `cannot assign to immutable field`・`mut` の並びからなら元の要素が書き換わった）。⚠ 借用の外で写す（`a[0:1] = a`）
+                // 入れる要素は `xs[i] = v` と同じく写す（open_bugs.md #75）。以前は右辺の要素をそのまま入れ、`let` の配列の要素と共有した
+                // （書くと `cannot assign to immutable field`・`mut` の配列からなら元の要素が書き換わった）。⚠ 借用の外で写す（`a[0:1] = a`）
                 let new_vals: Vec<Value> =
                     self.drain_iterable(rhs)?.into_iter().map(|v| self.copy_for_store(v)).collect();
                 let mut borrowed = items.borrow_mut();

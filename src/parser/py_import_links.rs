@@ -26,7 +26,7 @@ pub(crate) struct PyRawStub {
     pub(crate) aliases: std::collections::HashMap<String, crate::parser::py_stub_extract::PyTypeAlias>,
 }
 
-/// このモジュールの名前 `local` が指す物。
+/// このモジュールの名前 `local` が指すオブジェクト。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PyImportLink {
     /// このモジュールで束縛される名前（`as` の別名があればそれ）。

@@ -1,10 +1,10 @@
 # py_object.ar — CPython の `object()` の番兵を Arrow で持つ
 #
 # CPython の `object()` は同一性そのものが意味の値（番兵: `MISSING = object()`）。境界では写さずに共有するので、Arrow の
-# 変数・list を通って Python へ戻っても同じ物（`x is MISSING` が真）。すべての値は `object` の派生
+# 変数・list を通って Python へ戻っても同じオブジェクト（`x is MISSING` が真）。すべての値は `object` の派生
 # （`isinstance(x, object)` / `x is object` は何でも真）。
-# ⚠ 番兵は CPython の物なので `mut` で受ける（D-3）。型は `Any`（注釈が無い）なので、比べるのは Python の関数に任せる。
-# ⚠ Arrow のソースで `object()` を呼ぶのは静的な誤り（py_object_error.ar）。
+# ⚠ 番兵は CPython のオブジェクトなので `mut` で受ける（D-3）。型は `Any`（注釈が無い）なので、比べるのは Python の関数に任せる。
+# ⚠ Arrow のソースで `object()` を呼ぶのは静的なエラー（py_object_error.ar）。
 #
 # po.run() の出力（CPython）:
 #   True True False True
@@ -32,7 +32,7 @@ fn check(let ok: bool, let what: str) -> None:
     if not ok:
         raise ValueError(f"failed: {what}")
 
-# Arrow の変数・list を通っても同じ物（Python の `is` で比べる）
+# Arrow の変数・list を通っても同じオブジェクト（Python の `is` で比べる）
 mut m = po.MISSING
 check(po.is_missing(m), "the sentinel keeps its identity through an Arrow variable")
 mut ms = [m, po.OTHER]

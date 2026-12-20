@@ -1,7 +1,7 @@
 # async_mut_share_tuples.ar — タスクと呼び出し元が、タプル・set・frozenset・bytes を持つ同じ `mut` の値を読み続ける
 #                            （object_memory_plan.md 2-10・D-2）
 #
-# `mut` の値は参照のまま非同期タスクへ渡る（ffi_value_exchange_plan.md 7-20）。要素のタプルなどを読むたびに参照の数が増減する。
+# `mut` の値は参照のまま非同期タスクへ渡る（ffi_value_exchange_plan.md 7-20）。要素のタプルなどを読むたびに参照カウントが増減する。
 # 2-7 で list / dict / インスタンス / str には共有中のフラグを立てたが、タプル・set・frozenset・bytes は `Rc` で数えていたのでフラグを
 # 持てず、2 つのスレッドから同時に増減すると数が壊れた（2-7 の後も、このテストはスタックのあふれ・解放済みのメモリで落ちた）。
 # 2-10 で、これらも管理用の 8 バイトで数える型にした。
@@ -49,7 +49,7 @@ let mine = read_pairs(pairs, tags, frozen, blobs, REPS)
 
 mng.wait_for_finish()
 
-# 20 回で 1 周: k の和 (1+2+3+4)×5 = 50、名前の長さ (5+3+5+4)×5 = 85、bytes の長さ (3+2)×10 = 50、
+# 20 回で 1 反復: k の和 (1+2+3+4)×5 = 50、名前の長さ (5+3+5+4)×5 = 85、bytes の長さ (3+2)×10 = 50、
 # tags に入る名前（alice・carol）10 回、frozen に入る i % 20（偶数）10 回 ⇒ 50+85+50+10+10 = 205
 let expected = 205 * (REPS // 20)
 check_eq(mine, expected, "caller total")

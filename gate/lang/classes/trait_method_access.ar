@@ -4,7 +4,7 @@
 #
 # ⚠ 以前は型検査を通り、実行時に `AttributeError: trait field 'A::hello' not found on 'C'` になった（読めたのは trait の
 #   フィールドだけ）。今は、クラスが継いだ trait の既定の実装を、クラスが上書きしていても、2 つの trait が同名の既定の実装を
-#   持っていても呼べる（上書きした側から元の実装を呼ぶ手段）。`self` は受け手のまま（trait の実装の中の `self.m()` は
+#   持っていても呼べる（上書きした側から元の実装を呼ぶ手段）。`self` はレシーバのまま（trait の実装の中の `self.m()` は
 #   クラスのメソッドを呼ぶ）。値として読むと束縛メソッド。
 
 from ...lib.check import check_eq

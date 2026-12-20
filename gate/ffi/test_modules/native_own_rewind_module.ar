@@ -1,5 +1,5 @@
 # native_own_rewind_module.ar — 持っているポインタで返す関数の本体が自分で巻き戻す（object_memory_plan.md 3-14 の ⅴ）
-# `make` は誤りの道でだけ積む。ポインタで返す道は何も残さず、呼ぶ側のループは周ごとに巻き戻さない
+# `make` はエラーの経路でだけ積む。ポインタで返す経路は何も残さず、呼ぶ側のループは反復ごとに巻き戻さない
 class P:
     mut x: float
     mut n: int
@@ -9,7 +9,7 @@ fn make(let i: int) -> P:
         raise ValueError("neg " + str(i))
     return P(float(i), i % 7)
 
-# どの道でも一時の値を積む（`str(i)`）: 自分で巻き戻すのをやめ、呼ぶ側が巻き戻す
+# どの経路でも一時の値を積む（`str(i)`）: 自分で巻き戻すのをやめ、呼ぶ側が巻き戻す
 fn make_text(let i: int) -> P:
     return P(float(i), len(str(i)))
 
@@ -26,7 +26,7 @@ fn swap(let n: int) -> float:
         s += p.x + float(p.n)
     return s
 
-# 呼んだ関数の誤りを周の中で捕まえる
+# 呼んだ関数のエラーを反復の中で捕まえる
 fn swap_err(let n: int) -> int:
     mut caught = 0
     for i in range(n):

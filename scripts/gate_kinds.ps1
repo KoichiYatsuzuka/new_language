@@ -1,4 +1,4 @@
-﻿# gate_kinds.ps1 — 静的な誤りと警告の種類（TypeErrorKind / TypeWarningKind）の全部に、gate/ の中で期待を持つテストが
+﻿# gate_kinds.ps1 — 静的なエラーと警告の種類（TypeErrorKind / TypeWarningKind）の全部に、gate/ の中で期待を持つテストが
 # 1 件以上あるかを数える網（gate_speed_plan.md 5-2。type_obligations と同じ形）。
 #
 # - 種類の一覧は src/type_check/errors.rs の `fn name()`（網羅の match・種類を足すとコンパイルが通らない）から読む。
@@ -21,7 +21,7 @@ if (-not $Root) { $Root = Join-Path $repo 'gate' }
 $unreachable = [ordered]@{
     'ProtocolInheritance'      = '宣言と表示（Display）だけがあり、作る場所が src に無い（2026-11-23 に grep で確かめた）'
     'ProtocolSkippedCompile'   = '警告。宣言と表示だけがあり、作る場所が src に無い（同上）'
-    'CodeEscapesMetafunction'  = '純粋メタ関数の Code を通常のコードへ持ち出す形は、型検査より前に展開が MetaError（pure metafunction cannot be called from ordinary code）で止める。code: そのものはメタ関数の外では構文の誤り。型検査の側は展開が漏れたときの守り'
+    'CodeEscapesMetafunction'  = '純粋メタ関数の Code を通常のコードへ持ち出す形は、型検査より前に展開が MetaError（pure metafunction cannot be called from ordinary code）で止める。code: そのものはメタ関数の外では構文のエラー。型検査の側は展開が漏れたときの守り'
     'UnexpandedMemberDecorator' = 'メンバーに残った !装飾子 は展開が先に処理する。型検査で出会うのは展開が漏れたときだけの守り（src/type_check/stmt/check.rs のコメント）'
 }
 
@@ -29,7 +29,7 @@ $unreachable = [ordered]@{
 $src = [IO.File]::ReadAllText((Join-Path $repo 'src\type_check\errors.rs'), [Text.Encoding]::UTF8)
 $kinds = New-Object System.Collections.Generic.SortedSet[string]
 foreach ($m in [regex]::Matches($src, 'Self::([A-Za-z]+)(?: \{ \.\. \})? => "([A-Za-z]+)"')) {
-    if ($m.Groups[1].Value -ne $m.Groups[2].Value) { throw "name() の腕が種類の名前と違う: $($m.Value)" }
+    if ($m.Groups[1].Value -ne $m.Groups[2].Value) { throw "name() のアームが種類の名前と違う: $($m.Value)" }
     [void]$kinds.Add($m.Groups[1].Value)
 }
 if ($kinds.Count -lt 50) { throw "errors.rs から種類を読めなかった（$($kinds.Count) 件）。name() の形が変わったか" }

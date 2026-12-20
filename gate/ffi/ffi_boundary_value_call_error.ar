@@ -12,7 +12,7 @@
 #   FfiTypeError: python function `f` is declared to return `int` but returned `str`
 #
 # 素材: ffi_probe/lying_py.py（注釈と実装が食い違う Python モジュール）
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/ffi_boundary_value_call_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/ffi_boundary_value_call_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] ffi_probe.lying_py as L

@@ -1,6 +1,6 @@
 # py_identity.ar — Python の `is` / `is not` を使う関数を Arrow から呼ぶ
 #
-# `is` は CPython の同一性（Arrow の `===`・`x is int` の `is` は型の判定で別物）。`None` / `True` の判定、別名・別の物、
+# `is` は CPython の同一性（Arrow の `===`・`x is int` の `is` は型の判定で別物）。`None` / `True` の判定、別名・別のオブジェクト、
 # 計算で作った文字列や大きな int（インターンされないので `is` は偽・⑤）も CPython と同じ。
 # ⚠ py 関数の引数は型注釈が無いので `Any` の値を受ける。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_identity.ar。print は emit に置き換え、
@@ -43,7 +43,7 @@ emit([str(m.is_true(t))])
 emit([str(m.combined(n, v))])
 # True
 
-# ── ⑤ 計算で作った str / 256 を超える int は別の物（インターンされない） ──────
+# ── ⑤ 計算で作った str / 256 を超える int は別のオブジェクト（インターンされない） ──────
 #     CPython 自身が `SyntaxWarning: "is" with a literal` で警告する使い方の系列で、本来は `==` を使う場面。
 mut h = "h"
 mut i = "i"

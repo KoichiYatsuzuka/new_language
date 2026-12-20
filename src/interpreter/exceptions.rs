@@ -24,8 +24,8 @@ impl Interpreter {
 
 /// 組み込みの例外のクラス `cls` の新しいインスタンスのデータ: 既定のスロット（`make_error_class` の `field_defaults`・`OSError` の系統は
 /// `errno` … が `None`）を入れてから、文言 `message` と `args`（組）を入れる。フィールドレイアウト: message=0, code_context=1,
-/// file=2, line=3, col=4, args=5。インタープリターの誤りを例外にするとき（`make_internal_raised_error`）と、生成コードが捕まえた
-/// 実行時の誤り（[`super::raise_site::builtin_exception_value`]・object_memory_plan.md 3-20 の ⅸ）が使う。
+/// file=2, line=3, col=4, args=5。インタープリターのエラーを例外にするとき（`make_internal_raised_error`）と、生成コードが捕まえた
+/// 実行時のエラー（[`super::raise_site::builtin_exception_value`]・object_memory_plan.md 3-20 の ⅸ）が使う。
 ///
 /// 例: `new_exception_data(&cls, "division by zero".into(), args)`
 pub(super) fn new_exception_data(cls: &super::PtRef<ClassValue>, message: String, args: Value) -> super::NewInstance {
@@ -54,8 +54,8 @@ struct OsErrorArgs {
 }
 
 impl Interpreter {
-    /// 実行時の誤りの文言 `msg` に、例外にしたときの `args` を添えて `msg` を返す（known_bugs.md の #9）。
-    /// 誤りは今までどおり文字列で運ぶ（位置・トレースバックは変わらない）。`make_internal_raised_error` が文言の
+    /// 実行時のエラーの文言 `msg` に、例外にしたときの `args` を添えて `msg` を返す（known_bugs.md の #9）。
+    /// エラーは今までどおり文字列で運ぶ（位置・トレースバックは変わらない）。`make_internal_raised_error` が文言の
     /// 一致を確かめてから使う（[`Interpreter::error_args`]）。
     pub(crate) fn error_with_args(&mut self, msg: String, args: Vec<Value>) -> String {
         self.error_args = Some((msg.clone(), args));
@@ -81,7 +81,7 @@ impl Interpreter {
         self.error_site = None;
     }
 
-    /// 最上位まで捕まえられなかった誤り `e` の報告（[`Self::uncaught_error`] をトレースバックの文にしたもの・文言のままのものは文言）。
+    /// 最上位まで捕まえられなかったエラー `e` の報告（[`Self::uncaught_error`] をトレースバックの文にしたもの・文言のままのものは文言）。
     pub fn uncaught_error_report(&mut self, e: String) -> String {
         match self.uncaught_error(e) {
             Ok(raised) => Self::format_error_report(&raised),
@@ -89,13 +89,13 @@ impl Interpreter {
         }
     }
 
-    /// 最上位の文から捕まえられずに出た誤り `e`（例外の物でなく文字列のもの）を、報告する例外にする。
+    /// 最上位の文から捕まえられずに出たエラー `e`（例外のオブジェクトでなく文字列のもの）を、報告する例外にする。
     /// - Arrow の関数（pandas_import_plan.md 2-5）が投げて Python の中を通って戻ってきた Arrow の例外なら、元の例外（枠つき）。
     /// - 組み込みの例外の文言（`ZeroDivisionError: ..`）で、失敗した文の位置（`note_error_site`）があれば、`<module>` の枠を 1 つ
     ///   持つ例外（open_bugs.md #61）。以前は位置の無い文言だけで、トレースバックも `AR_DIAG_OUT` の `line` / `col` / `file`
     ///   も無かった（関数の中で起きたときは `vm_call_failed` が同じように枠を足していた）。
     /// - ほかは文言のまま（`Err`）。
-    /// ⚠ 最上位の文を走らせる前に [`Self::forget_error_site`] で控えを消しておくこと（前の文で捕まえた誤りの位置を拾わない）。
+    /// ⚠ 最上位の文を走らせる前に [`Self::forget_error_site`] で控えを消しておくこと（前の文で捕まえたエラーの位置を拾わない）。
     pub fn uncaught_error(&mut self, e: String) -> Result<RaisedError, String> {
         if let Some(raised) = super::py_interop::take_arrow_exception(&e) {
             return Ok(raised);
@@ -145,12 +145,12 @@ impl Interpreter {
         // `args` は送出の場が添えた値（`error_with_args`・known_bugs.md の #9）。`KeyError` ならキーそのもの、`OSError`
         // の系統なら `(errno, strerror, filename)` を `OSError(..)` と同じに読む（`args` は `(errno, strerror)`・属性も
         // 入れる）。添えていなければ文言 1 つの組（空なら空の組・タスク 4-2）。⚠ 控えは文言が完全に一致するときだけ
-        // 使い、どちらでも取り去る（別の誤りの控えを拾わない）。`str(e)`（`message`）はどちらでも文言のまま。
+        // 使い、どちらでも取り去る（別のエラーの控えを拾わない）。`str(e)`（`message`）はどちらでも文言のまま。
         let given = match self.error_args.take() {
             Some((m, args)) if m == msg => Some(args),
             _ => None,
         };
-        // ⚠ 控えの `OSError` の引数は `(errno, strerror, filename)` だけ（`os_error`）なので、読み方の誤り
+        // ⚠ 控えの `OSError` の引数は `(errno, strerror, filename)` だけ（`os_error`）なので、読み方のエラー
         //   （`winerror`）は起きない。
         let os = match &given {
             Some(args) => Self::os_error_args(&cls, args).ok().flatten(),

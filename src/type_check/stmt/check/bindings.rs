@@ -1,4 +1,4 @@
-// stmt/check/bindings.rs — 変数の束縛の検査: 変数宣言・組の分解・Python の物の `mut`。
+// stmt/check/bindings.rs — 変数の束縛の検査: 変数宣言・組の分解・Python のオブジェクトの `mut`。
 
 use super::*;
 use crate::ast::{BinOp, ConstLit, UnaryOp};
@@ -118,7 +118,7 @@ impl TypeChecker {
         mutable: bool,
     ) {
         let rhs_ty = self.infer(expr);
-        // 値の誤りは**右辺**を指す（diagnostic_position_plan.md の 3-3）。錨が無ければ文の位置。
+        // 値のエラーは**右辺**を指す（diagnostic_position_plan.md の 3-3）。錨が無ければ文の位置。
         if rhs_ty == InferredType::Undefined {
             self.report_error_at(expr, StaticTypeError {
                 kind: TypeErrorKind::AssignUndefined,
@@ -183,7 +183,7 @@ impl TypeChecker {
             | InferredType::FrozenSetOf(e)
             | InferredType::IteratorOf(e) => self.holds_cpython_object(e),
             InferredType::DictOf(k, v) => self.holds_cpython_object(k) || self.holds_cpython_object(v),
-            // 中身が CPython の物（D-12・2-7）
+            // 中身が CPython のオブジェクト（D-12・2-7）
             InferredType::PyList(_) | InferredType::PyDict(..) | InferredType::PySet(_) => true,
             InferredType::Tuple(items) | InferredType::Union(items) => {
                 items.iter().any(|t| self.holds_cpython_object(t))
@@ -192,7 +192,7 @@ impl TypeChecker {
         }
     }
 
-    /// 不変の束縛（`binding`）が Python のオブジェクトを受けるなら誤り（D-3・1-2）。
+    /// 不変の束縛（`binding`）が Python のオブジェクトを受けるならエラー（D-3・1-2）。
     pub(crate) fn require_mut_for_python_object(&mut self, name: &str, binding: &'static str, ty: &InferredType) {
         if self.holds_cpython_object(ty) {
             self.report_error(StaticTypeError {

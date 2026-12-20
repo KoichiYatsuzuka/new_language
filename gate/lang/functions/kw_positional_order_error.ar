@@ -2,7 +2,7 @@
 #
 # 対になる正常系: kw_positional_order.ar
 #
-# Python と同じく ParseError（`positional argument follows keyword argument`）。以前は誤りにならず、`b=1` が黙って捨てられた。
+# Python と同じく ParseError（`positional argument follows keyword argument`）。以前はエラーにならず、`b=1` が黙って捨てられた。
 
 fn k(a: int, b: int, c: int = 9) -> str:
     return f"{a},{b},{c}"

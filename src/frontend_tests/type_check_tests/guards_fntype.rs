@@ -372,7 +372,7 @@ use super::*;
         assert!(errs.is_empty(), "{errs:?}");
     }
 
-    /// `if x is NoSuch:` も存在しない型として弾く（以前は `match` の腕でしか見ていなかった）。
+    /// `if x is NoSuch:` も存在しない型として弾く（以前は `match` のアームでしか見ていなかった）。
     #[test]
     fn is_unknown_type_in_if_err() {
         let errs = check("let x: int = 1\nif x is NoSuch:\n    print(1)\n");

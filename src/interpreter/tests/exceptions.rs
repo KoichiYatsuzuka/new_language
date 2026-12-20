@@ -327,7 +327,7 @@ fn test_finally_runs_after_internal_error() {
 }
 
 
-/// 関数の中で起きた誤りの traceback の最も内側のフレームに、失敗した文の位置が付く（フェーズ10 10-17）。
+/// 関数の中で起きたエラーの traceback の最も内側のフレームに、失敗した文の位置が付く（フェーズ10 10-17）。
 /// ⚠ 以前は `File "", in inner` で、どの行で落ちたかが出なかった。
 #[test]
 fn test_innermost_frame_has_failing_statement_location() {
@@ -345,7 +345,7 @@ fn test_innermost_frame_has_failing_statement_location() {
 }
 
 
-/// `return` の式で起きた誤りも最も内側のフレームに行が付く（フェーズ10 10-17）。
+/// `return` の式で起きたエラーも最も内側のフレームに行が付く（フェーズ10 10-17）。
 /// ⚠ 以前は `return` が位置を持たず、行テーブルに載らないので `File "", in inner` だった。
 #[test]
 fn test_innermost_frame_location_for_return_statement() {
@@ -479,7 +479,7 @@ fn test_os_error_errno_picks_subclass() {
 }
 
 /// 送出の場が添えた `args`（`error_with_args`・known_bugs.md の #9）は、文言が完全に一致するときだけ使う。
-/// 一致しない誤り（Rust の中で捨てた誤りの控えが残っていた）は文言の `args` のままで、控えはどちらでも取り去る。
+/// 一致しないエラー（Rust の中で捨てたエラーの控えが残っていた）は文言の `args` のままで、控えはどちらでも取り去る。
 #[test]
 fn test_error_args_are_used_only_for_the_same_message() {
     let mut interp = run_interp("let x = 1\n");
@@ -495,7 +495,7 @@ fn test_error_args_are_used_only_for_the_same_message() {
     assert_eq!(args_of(&mut interp, &msg), "(7,)", "the key itself");
     // 控えは取り去られている（同じ文言でも、もう一度は使わない）
     assert_eq!(args_of(&mut interp, &msg), "('7',)");
-    // 別の文言の誤りは控えを使わず、控えも残さない
+    // 別の文言のエラーは控えを使わず、控えも残さない
     let _ = interp.key_error(&Value::str("a"));
     assert_eq!(args_of(&mut interp, "KeyError: 'b'"), "(\"'b'\",)");
     assert!(interp.error_args.is_none());
@@ -603,8 +603,8 @@ fn test_file_eof_and_bof_are_catchable() {
     assert!(matches!(interp.get_val("generic"), Some(Value::Bool(true))));
     let _ = std::fs::remove_file(path);
 }
-/// 捕まえない誤りの、いちばん内側のフレームの (行, 列)（`main.rs` と同じ流れ: 文ごとに `forget_error_site`、
-/// 内部の誤りは `uncaught_error` でトレースバックにする）。
+/// 捕まえないエラーの、いちばん内側のフレームの (行, 列)（`main.rs` と同じ流れ: 文ごとに `forget_error_site`、
+/// 内部のエラーは `uncaught_error` でトレースバックにする）。
 fn innermost_frame(src: &str) -> (usize, usize) {
     let (stmts, mut interp) = prepare(src).unwrap();
     for stmt in &stmts {
@@ -621,7 +621,7 @@ fn innermost_frame(src: &str) -> (usize, usize) {
     panic!("no error was raised");
 }
 
-/// 式の文（`print(xs[5])`・`xs[5]`）で起きた実行時の誤りは、その文の先頭の列を指す（open_bugs.md #78）。
+/// 式の文（`print(xs[5])`・`xs[5]`）で起きた実行時のエラーは、その文の先頭の列を指す（open_bugs.md #78）。
 /// ⚠ 以前は式の文が位置を持たず、行だけを式から推定して列を 1 にしていた（`let y = xs[5]` なら正しい列）。
 #[test]
 fn an_expression_statement_error_points_at_its_column() {

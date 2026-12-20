@@ -20,6 +20,6 @@ mut h = m.Holder("x")
 check_eq(m.before_and_after(h), "xbx+", "an earlier part keeps its value")
 check_eq(h.name, "x+", "the callee changed the field")
 check_eq(m.lens(12), 12 * 4 + 2, "lengths only")
-# 長いループ（周ごとに一時領域を放す）
+# 長いループ（反復ごとに一時領域を放す）
 check_eq(len(m.bang_all(5000)), 5000, "a long loop")
 check_eq(m.bang_all(5000)[4999], "w4999!", "the last element")

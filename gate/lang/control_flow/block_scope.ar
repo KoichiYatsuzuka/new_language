@@ -4,7 +4,7 @@
 # そのブロックを抜けると見えない。宣言より前からも見えない（docs/grammar/02_variables.md）。
 # 外から読むと静的エラー（name_scope_plan.md の 1-4）。
 # ⚠ 以前は**関数の中でだけ漏れていた**（ブロックの後で中の値が読めた・一度も実行されなかった `let` が
-#   `None`・ループで宣言より前の読みが前の周回の値）。誤りの形は
+#   `None`・ループで宣言より前の読みが前の反復の値）。エラーの形は
 #   → [block_scope_error.ar](block_scope_error.ar)
 #
 # ここは「正しいコードは今までどおり動く」ことの確かめ（どれも関数の中）。
@@ -34,7 +34,7 @@ fn siblings(let c: bool) -> str:
 emit([str(siblings(True))])             # then
 emit([str(siblings(False))])            # else
 
-emit([str("=== 3. ループの本体は周回ごとに新しいブロック ===")])
+emit([str("=== 3. ループの本体は反復ごとに新しいブロック ===")])
 fn per_iteration() -> int:
     mut total = 0
     for i in range(3):
@@ -60,7 +60,7 @@ fn nested() -> int:
     return r
 emit([str(nested())])                   # 102
 
-emit([str("=== 5. match の腕・block: 文・ブロック式 ===")])
+emit([str("=== 5. match のアーム・block: 文・ブロック式 ===")])
 fn arms(let k: int) -> int:
     mut r = 0
     match k:
@@ -105,11 +105,11 @@ check_output([
     "=== 2. 兄弟のブロックで同じ名前を使い回せる ===",
     "then",
     "else",
-    "=== 3. ループの本体は周回ごとに新しいブロック ===",
+    "=== 3. ループの本体は反復ごとに新しいブロック ===",
     "26",
     "=== 4. 外側のブロックの名前は内側から読める ===",
     "102",
-    "=== 5. match の腕・block: 文・ブロック式 ===",
+    "=== 5. match のアーム・block: 文・ブロック式 ===",
     "24",
     "200",
     "=== 6. except の別名はハンドラの中で読める ===",

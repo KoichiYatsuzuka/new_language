@@ -101,7 +101,7 @@ use super::*;
     // --- Private / protected methods（フェーズ10 10-6）---
     // ⚠ 以前はメソッドだけアクセス指定を見ておらず、`private:` の下のメソッドをクラスの外から呼べた。
 
-    /// 呼び出しの誤りの種類だけを取り出す（メソッドの検査は `PrivateAccessError` で出る）。
+    /// 呼び出しのエラーの種類だけを取り出す（メソッドの検査は `PrivateAccessError` で出る）。
     fn private_errors(source: &str) -> usize {
         check(source)
             .iter()
@@ -124,7 +124,7 @@ use super::*;
         "        return 0\n",
     );
 
-    /// private メソッドをクラスの外から呼ぶと誤り。
+    /// private メソッドをクラスの外から呼ぶとエラー。
     #[test]
     fn private_method_call_outside_err() {
         let src = format!("{ACCOUNT}mut a = Account(0)\na.audit(5)\n");
@@ -138,21 +138,21 @@ use super::*;
         assert!(ok(&src));
     }
 
-    /// private メソッドを値として読むのも誤り（呼び出しと同じ規則）。
+    /// private メソッドを値として読むのもエラー（呼び出しと同じ規則）。
     #[test]
     fn private_method_read_outside_err() {
         let src = format!("{ACCOUNT}let a = Account(0)\nlet f = a.audit\n");
         assert_eq!(private_errors(&src), 1);
     }
 
-    /// private の静的メソッドをクラス経由で外から呼ぶのも誤り。
+    /// private の静的メソッドをクラス経由で外から呼ぶのもエラー。
     #[test]
     fn private_static_method_call_outside_err() {
         let src = format!("{ACCOUNT}print(Account.start())\n");
         assert_eq!(private_errors(&src), 1);
     }
 
-    /// 別のクラスのメソッドから呼ぶのも誤り（「外」はクラスの外全部）。
+    /// 別のクラスのメソッドから呼ぶのもエラー（「外」はクラスの外全部）。
     #[test]
     fn private_method_call_from_other_class_err() {
         let src = format!(

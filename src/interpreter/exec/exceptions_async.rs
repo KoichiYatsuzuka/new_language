@@ -116,7 +116,7 @@ impl Interpreter {
     }
 
     /// 送出中の例外（`current_exception`）が枠を 1 つも持たなければ、失敗した文 `sp` の枠を足す（VM が段を抜けるとき・open_bugs.md #61）。
-    /// 送出の場が例外の物にして `RAISE_SENTINEL` で送った誤り（FFI の戻り値の照合・`mustbe` など）は枠を持たないので、以前は
+    /// 送出の場が例外のオブジェクトにして `RAISE_SENTINEL` で送ったエラー（FFI の戻り値の照合・`mustbe` など）は枠を持たないので、以前は
     /// トレースバックに位置が出なかった（文言の末尾の `at ..` だけ）。`raise` 文の例外は枠を持つので触らない。
     pub(crate) fn add_site_frame_if_bare(&mut self, sp: crate::token::Span) {
         if self.current_exception.as_ref().is_some_and(|r| r.frames.is_empty()) {
@@ -131,12 +131,12 @@ impl Interpreter {
     /// RaisedError へ変換したものを「今処理している例外」にして、その値を返す（外側で処理していた例外は積んでおき、
     /// `handling::end_handling` で戻す）。例外にできなければ `None`（＝伝播）。
     /// ⚠ 処理している例外の積みはスレッドの実行時の状態（`handling::begin_handling`・object_memory_plan.md 3-20 の ⅶ）。ここが
-    ///   インタープリターに頼るのは、誤りを例外の物にするところだけ。
+    ///   インタープリターに頼るのは、エラーを例外のオブジェクトにするところだけ。
     pub(crate) fn vm_begin_handling(&mut self, err: &str) -> Option<Value> {
         self.vm_begin_handling_at(err, None)
     }
 
-    /// [`Self::vm_begin_handling`] に、失敗した文の位置 `site` を添えたもの（VM の `try`）。例外の物でない誤りを例外にするとき、
+    /// [`Self::vm_begin_handling`] に、失敗した文の位置 `site` を添えたもの（VM の `try`）。例外のオブジェクトでないエラーを例外にするとき、
     /// `site` の枠（今の関数の名前）を 1 つ足す。合う `except` が無くて抜けると、この枠がトレースバックのいちばん内側になる
     /// （open_bugs.md #61。以前は枠が無く、最上位では位置が、関数の中では失敗した行が出なかった）。
     pub(crate) fn vm_begin_handling_at(&mut self, err: &str, site: Option<crate::token::Span>) -> Option<Value> {
@@ -167,7 +167,7 @@ impl Interpreter {
             return crate::interpreter::py_interop::py_exception_is(h, type_name);
         }
         if let Value::Instance(inst_rc) = exc {
-            // 修飾名（`except m.Err:`）も、引いた値がクラス・trait・protocol なら型記述子で照らす。⚠ 以前は `x is m.Err` と同じ名前の道で、
+            // 修飾名（`except m.Err:`）も、引いた値がクラス・trait・protocol なら型記述子で照らす。⚠ 以前は `x is m.Err` と同じ名前の経路で、
             // モジュールの trait（`except m.Retryable:`）はどの例外も捕まえなかった
             if type_name.contains('.') {
                 return match self.qualified_except_target(type_name) {
@@ -175,7 +175,7 @@ impl Interpreter {
                     None => self.value_is_type(exc, type_name),
                 };
             }
-            // 名前を今の大域で引いたクラス・trait・protocol の型記述子と、例外のクラスの型記述子の先祖の並びで照らす（object_memory_plan.md
+            // 名前を今の大域で引いたクラス・trait・protocol の型記述子と、例外のクラスの型記述子の先祖の配列で照らす（object_memory_plan.md
             // 3-20 の ⅳ・D-22）。⚠ 以前は名前で照らし（`ClassValue::is_a`）、自分の名前で一致したときだけ今の場所で引いたクラスと
             // 同じか見ていた（known_bugs.md #30）。基は名前のままだったので、モジュールが組み込みと同じ名前のクラス
             // （`class LookupError(Error)`）を定義すると、その `except LookupError:` が組み込みの `KeyError` を捕まえていた。
@@ -365,7 +365,7 @@ impl Interpreter {
         crate::interpreter::async_mgr::ensure_attached(&source_val)?;
         match source_val {
             Value::Signal(sig_rc) => {
-                // 照らせない種類のハンドラは黙って何もしないのではなく誤り（open_bugs.md #50 の ②）
+                // 照らせない種類のハンドラは黙って何もしないのではなくエラー（open_bugs.md #50 の ②）
                 if !sig_rc.borrow_mut().unsubscribe_by_value(&handler_val) {
                     return Err(format!(
                         "TypeError: 'off' cannot find a handler of type '{}' (only functions, methods, classes, callable \

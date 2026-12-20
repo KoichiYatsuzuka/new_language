@@ -2,12 +2,12 @@
 # `ValueError: empty separator` にする（open_bugs.md の #16）
 #
 # ⚠ 以前は黙って通り、`"ab".split("")` が `['', 'a', 'b', '']`（Rust の `split("")` が文字ごとに切って両端に空を足す）、
-#   `"ab".partition("")` が `('', '', 'ab')` だった。`bytes.split(b"")` は前から誤り。
-# 区切りを省く（`None`）形は空白で分ける別の意味で、誤りにならない。
-# コンパイル済みの道は gate/ffi/native_builtin_methods.ar が確かめる。
+#   `"ab".partition("")` が `('', '', 'ab')` だった。`bytes.split(b"")` は前からエラー。
+# 区切りを省く（`None`）形は空白で分ける別の意味で、エラーにならない。
+# コンパイル済みの経路は gate/ffi/native_builtin_methods.ar が確かめる。
 from ...lib.check import check, check_eq
 
-# 空の区切りで止まれば誤りの文面を、止まらなければ "no error" を返す
+# 空の区切りで止まればエラーの文面を、止まらなければ "no error" を返す
 fn split_by(let s: str, let sep: str) -> str:
     try:
         let parts = s.split(sep)
@@ -71,7 +71,7 @@ except ValueError as e:
     raised += 1
 check_eq(raised, 5, "every empty separator raises ValueError")
 
-# 区切りを省く・None は空白で分ける（誤りではない）
+# 区切りを省く・None は空白で分ける（エラーではない）
 check_eq(" a  b ".split(), ["a", "b"], "split by whitespace")
 check_eq(" a  b ".split(None), ["a", "b"], "split by None")
 check_eq("a,b,c".rsplit(",", 1), ["a,b", "c"], "rsplit by a text with a limit")

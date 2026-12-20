@@ -1,7 +1,7 @@
 # trait_equality.ar — trait / protocol 型の値の等値比較
 #
 # trait 型の値は実行時にはそれを実装するクラスのインスタンスなので、`Shape` と `Sq` は `==` / `!=` / `in` で比べられる。
-# 決して真にならない比較は静的な誤り（trait_equality_error.ar）。
+# 決して真にならない比較は静的なエラー（trait_equality_error.ar）。
 
 trait Shape:
     fn area(self) -> int:
@@ -53,7 +53,7 @@ let b = Sq(2)
 print(a == b)                       # True
 print(b != a)                       # False
 print(a in [b])                     # True
-print(a == Circ(1))                 # False（Circ のインスタンスでもありえたので、誤りではない）
+print(a == Circ(1))                 # False（Circ のインスタンスでもありえたので、エラーではない）
 
 # 別の trait どうし（両方を実装するクラスがありうる）
 let t1: Shape = Tile(1)

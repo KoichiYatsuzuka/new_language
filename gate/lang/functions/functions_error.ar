@@ -11,7 +11,7 @@
 
 # --- Section 1: ParseError ---
 # A required parameter may not follow an optional one.
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/functions_errors.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/functions_errors.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn my_func(let param1: int = 0, let param2: int) -> int:   # expect: parse - "ParseError: non-default parameter 'param2' follows a paramet"

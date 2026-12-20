@@ -23,7 +23,7 @@ impl TypeChecker {
     }
 
     /// インスタンスのメソッド呼び出し（`obj.m(..)`）の引数を検査し、戻り値の型を返す。クラスのメソッドの表に無ければ、trait の宣言の
-    /// シグネチャで検査する: 受け手の型が trait（`s: Shape`）のときと、クラスが trait の既定の実装を使うとき（speed_plan.md の U-3・D-11）。
+    /// シグネチャで検査する: レシーバの型が trait（`s: Shape`）のときと、クラスが trait の既定の実装を使うとき（speed_plan.md の U-3・D-11）。
     /// 実装の戻り値の型が trait の宣言と同じことは、クラスの定義の検査が確かめている。
     /// ⚠ 以前は trait の表を引かず、戻り値が `Unresolved`（`let q: str = s.area()` が黙って通った）で、引数も検査していなかった。
     /// ⚠ 型引数を持つ trait は引かない（宣言の型変数を具体化する表を持っていない）。
@@ -131,9 +131,9 @@ impl TypeChecker {
         }
     }
 
-    /// メソッドの呼び出しの引数を、シグネチャ（オーバーロードの並び）で検査して戻り値の型を返す
-    /// （[`Self::check_self_type_params`] と protocol の受け手の共通の本体）。`is_static` は `self` を数えないか。
-    /// `args` は誤りを指す実引数の式（無ければ今の錨・diagnostic_position_plan.md の 3-2）。
+    /// メソッドの呼び出しの引数を、シグネチャ（オーバーロードの順序）で検査して戻り値の型を返す
+    /// （[`Self::check_self_type_params`] と protocol のレシーバの共通の本体）。`is_static` は `self` を数えないか。
+    /// `args` はエラーを指す実引数の式（無ければ今の錨・diagnostic_position_plan.md の 3-2）。
     pub(in crate::type_check) fn check_method_sigs(
         &mut self,
         cls_name: &str,
@@ -291,9 +291,9 @@ impl TypeChecker {
                 }
             }
         }
-        // 戻り値の `Self`（`-> Self` / `-> Option[Self]` …）は受け手のクラスの型。⚠ 以前は `Self` のまま外へ出たので、
+        // 戻り値の `Self`（`-> Self` / `-> Option[Self]` …）はレシーバのクラスの型。⚠ 以前は `Self` のまま外へ出たので、
         //   `let n: M = M.make()`（`class_method fn make(cls: type[Self]) -> Self`）・`let b: M = a.dup()` が
-        //   `initialized with 'Self'` の静的な誤りだった（open_bugs.md の #37）
+        //   `initialized with 'Self'` の静的なエラーだった（open_bugs.md の #37）
         let map = std::collections::HashMap::from([("Self".to_string(), Self::instance_type_of(cls_name))]);
         sig.return_type.as_ref().map(|t| Self::subst_type_params(t, &map))
     }

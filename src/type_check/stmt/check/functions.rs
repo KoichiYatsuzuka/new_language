@@ -24,7 +24,7 @@ impl TypeChecker {
                 continue;
             }
             let ctx = format!("default value of `{}` of `{func_name}`", p.name);
-            // 既定値がリストのリテラル・内包なら、作る並びの種類を仮引数の型で決める（2-4 の ②）
+            // 既定値がリストのリテラル・内包なら、作る配列の種類を仮引数の型で決める（2-4 の ②）
             crate::type_check::infer::note_list_kind(expr, &declared);
             // ⚠ `mut` 引数でも既定値は**呼び元の記憶域ではない**ので拡大を許してよい
             //    （write-back の相手が居ない）。
@@ -63,7 +63,7 @@ impl TypeChecker {
         }
         let func_name = self.state.current_fn().unwrap_or("<fn>").to_string();
         // ⚠ 単相化したクラス（`Box[int]`）のメソッドは**どの具体化か**を名乗る（タスク 2-8 段階 2）。
-        //   同じテンプレートの具体化ごとに合否が違う（`Box[int].half` だけが誤り）ので、
+        //   同じテンプレートの具体化ごとに合否が違う（`Box[int].half` だけがエラー）ので、
         //   メソッド名だけでは直す場所が分からない。⚠ `current_fn` そのものは変えない
         //   （`__init__` の判定に使われている）。
         let func_name = match self.state.current_class() {
@@ -148,7 +148,7 @@ impl TypeChecker {
         // `return` の抜け（#35）は本体を検査した後で報告するので、関数の定義の位置を控える
         let return_span = self.fallback_span();
         for dec in decorators {
-            // 装飾子の誤りは装飾子の式を指す（diagnostic_position_plan.md の 3-4）。
+            // 装飾子のエラーは装飾子の式を指す（diagnostic_position_plan.md の 3-4）。
             self.with_anchor_at(dec, |c| c.check_decorator(dec, true, name));
         }
         for param in params.iter() {
@@ -203,7 +203,7 @@ impl TypeChecker {
         //    が黙って通っていた。引数・戻り値は `fn_sigs` に揃っている。
         //    ⚠ `fn_value_type` が `None` を返す場合（オーバーロード・テンプレート関数）は
         //    従来どおり `Unresolved`。関数値としての型が 1 つに決まらないため。
-        // ⚠ メソッド（クラス・trait の本体の直下）は宣言しない（1-3・`Stmt::Field` の腕と同じ理由）。
+        // ⚠ メソッド（クラス・trait の本体の直下）は宣言しない（1-3・`Stmt::Field` のアームと同じ理由）。
         if let Some(i) = self.group_predeclared.iter().position(|n| n == name) {
             // 組の名前として先に宣言済み（`predeclare_fn_group`・3-2）。
             self.group_predeclared.remove(i);
@@ -244,7 +244,7 @@ impl TypeChecker {
         self.check_param_defaults(name, params);
         // パーサが合成した `__init__`（本体が位置を持たない `self.f = f` だけ・`generate_auto_init_if_needed`）の仮引数は
         // フィールドの `let` / `mut` に合わせてある（open_bugs.md #70）。Python のオブジェクトを `let` のフィールドに
-        // 持とうとした誤りは、利用者が書いていない仮引数ではなくフィールドの名前で言う。
+        // 持とうとしたエラーは、利用者が書いていない仮引数ではなくフィールドの名前で言う。
         let synthesized_init = name == "__init__"
             && !body.is_empty()
             && body.iter().all(|st| matches!(st, Stmt::AttrAssign { span, .. } if span.line == 0));
@@ -317,7 +317,7 @@ impl TypeChecker {
         // ⚠ `gen` の名前も関数値としての型で宣言する（`check_fn_def` と同じ・フェーズ10 10-7）。
         //   結果の型は `generator[T]`。以前は `Unresolved` だったので、入れ子の `gen` を呼んだ結果に
         //   型が付かなかった。
-        // ⚠ メソッド（クラス・trait の本体の直下）は宣言しない（1-3・`Stmt::Field` の腕と同じ理由）。
+        // ⚠ メソッド（クラス・trait の本体の直下）は宣言しない（1-3・`Stmt::Field` のアームと同じ理由）。
         if let Some(i) = self.group_predeclared.iter().position(|n| n == name) {
             // 組の名前として先に宣言済み（`predeclare_fn_group`・3-2）。
             self.group_predeclared.remove(i);
@@ -335,7 +335,7 @@ impl TypeChecker {
         }
         self.push_scope();
         // ⚠⚠ **`gen` 自身の型変数（`gen take[T]`）を積んでから注釈を検査する**（フェーズ10 10-1）。
-        //    以前は「`gen` には型変数の投入が無いので、ここで検査してよい」と書いてあったが誤りで、
+        //    以前は「`gen` には型変数の投入が無いので、ここで検査してよい」と書いてあったがエラーで、
         //    **投入が漏れていた**（タスク 8.5 の退行）。`gen take[T](xs: list[T])` が
         //    「`T` は知らない型」と誤って弾かれた。囲みクラスの型変数は `ClassDef` 側が積んでいる。
         let saved_tp =
@@ -377,9 +377,9 @@ impl TypeChecker {
     }
 
     /// 関数パラメータ1つをスコープに束縛する（`self`・可変長・通常引数を区別）。`in_gen` はジェネレータ関数の引数か。`binding` は Python のオブジェクトを
-    /// `let` で受けたときの誤りの言い方（`"parameter"`、合成した `__init__` なら `"field"`）。
+    /// `let` で受けたときのエラーの言い方（`"parameter"`、合成した `__init__` なら `"field"`）。
     ///
-    /// ⚠ ジェネレータ関数の引数は Python の物でも `let` で受けられる（`mut` にできない・`gen` の引数は `let` / `const` だけ。
+    /// ⚠ ジェネレータ関数の引数は Python のオブジェクトでも `let` で受けられる（`mut` にできない・`gen` の引数は `let` / `const` だけ。
     ///   pandas_import_plan.md の 2-13・D-3 の例外・2026-11-05 の決定）。ほかの引数は `mut` で受ける（D-3）。
     fn declare_param_in(&mut self, param: &Param, in_gen: bool, binding: &'static str) {
         if param.variadic {
@@ -408,7 +408,7 @@ impl TypeChecker {
                 .and_then(InferredType::from_ann)
                 .unwrap_or(InferredType::Unresolved)
         };
-        // Python のオブジェクトを受ける引数は `mut` で書く（D-3・1-2）。⚠ `self` は対象外（受け手の可変性は別の規則）。
+        // Python のオブジェクトを受ける引数は `mut` で書く（D-3・1-2）。⚠ `self` は対象外（レシーバの可変性は別の規則）。
         if !param.mutable && param.name != "self" && !in_gen {
             self.require_mut_for_python_object(&param.name, binding, &ty);
         }

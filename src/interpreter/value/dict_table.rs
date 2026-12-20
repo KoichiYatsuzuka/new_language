@@ -1,12 +1,12 @@
 // value/dict_table.rs — 辞書のキーの表（object_memory_plan.md 3-3 の ⅲ）。
 //
-// 以前は `IndexMap<HKey, ()>`（中は hashbrown）で、生成コードからは引けなかった。ここではキーを挿入順のエントリの並び（`repr(C)` の
+// 以前は `IndexMap<HKey, ()>`（中は hashbrown）で、生成コードからは引けなかった。ここではキーを挿入順のエントリの配列（`repr(C)` の
 // [`DictEntry`]: 保存したハッシュ・タグ付きの 16 バイトのキー〔D-13・`tagged_slot.rs`〕）に置き、要素が [`SMALL`] 個を超えたら開ポインタ法の
 // 索引（位置 + 1 の `u32`・0 は空き・大きさは 2 のべきで要素の数の 2 倍以上・線形に探す）を持つ。整数のキーはタグの中身が数そのもの、文字列
 // のキーはボックスのポインタなので、生成コードが決まった位置から読んで比べられる（3-3 の ⅳ）。値は `DictData::vals`（同じ位置）。
 //
 // ⚠ キーの参照（文字列のボックス・インスタンスなど）は表が持ち、取り除く・空にする・捨てるときに手で捨てる（エントリは `Copy`）。
-// ⚠ 生成コードが読む位置は [`DICT_ENTRIES_OFFSET`] などの定数。並びを変えたら `arc_format::OBJECT_LAYOUT` を上げること。
+// ⚠ 生成コードが読む位置は [`DICT_ENTRIES_OFFSET`] などの定数。レイアウトを変えたら `arc_format::OBJECT_LAYOUT` を上げること。
 
 use super::list_data::NumVec;
 use super::tagged_slot;
@@ -41,7 +41,7 @@ pub(crate) struct DictTable {
     index: NumVec<u32>,
 }
 
-/// [`DictTable`] の中の、エントリの並び（`NumVec`）の位置（バイト）。
+/// [`DictTable`] の中の、エントリの配列（`NumVec`）の位置（バイト）。
 #[allow(dead_code)]
 pub(crate) const DICT_ENTRIES_OFFSET: usize = std::mem::offset_of!(DictTable, entries);
 /// [`DictTable`] の中の、索引（`NumVec<u32>`）の位置（バイト）。

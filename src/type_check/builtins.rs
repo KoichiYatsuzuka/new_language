@@ -39,7 +39,7 @@ use crate::ast::Stmt;
 pub const SOURCE: &str = include_str!("../built_in_stab/builtins.ars");
 
 /// 大域の名前を**占有する**組み込み関数。型検査器はこの名前を大域の変数（関数型）として登録するので、
-/// 利用者が同じ名前を `let` すると再宣言の誤りになる（実行時も既に占有している名前だけ・`TypeChecker::new`）。
+/// 利用者が同じ名前を `let` すると再宣言のエラーになる（実行時も既に占有している名前だけ・`TypeChecker::new`）。
 pub(super) const GLOBAL_FNS: [&str; 2] = ["range", "len"];
 
 /// 1 つの組み込み関数の宣言。

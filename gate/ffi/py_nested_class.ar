@@ -4,7 +4,7 @@
 # （`Node: type[Tree.Node]`）を置く（pandas_import_plan.md 3-1）。⇒ `m.Tree.Node(..)` / `t.Leaf(..)`（インスタンスから）/
 # `m.Config.Section.Entry(..)`（入れ子の入れ子）が引ける。最上位の `Node` や別のクラスの同名の入れ子（`Graph.Node`）とは
 # 別の型。入れ子のクラスの基底は同じ本体の兄弟を先に引く（`class Leaf(Node):` の `Node` は `Tree.Node`・Python と同じ）。
-# ⚠ インスタンスは CPython の物なので `mut` で持つ（D-3）。
+# ⚠ インスタンスは CPython のオブジェクトなので `mut` で持つ（D-3）。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_nested_class.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output

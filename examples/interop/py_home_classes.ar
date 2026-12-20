@@ -4,7 +4,7 @@
 # 型スタブに写すが、写したクラスには宣言したモジュール（家）のフラグを付け、同じ家のクラスは 1 つの型にする。⇒ `sh.origin()` の
 # 結果を `pt.Point` の変数に入れられ、`pt.Point(..)` を `sh.shift(..)` に渡せる。小文字のクラス（numpy の `ndarray` の役の `vector`）
 # も同じ（pandas の `df.to_numpy()` は numpy を import していれば `np.ndarray`）。
-# ⚠ 以前は写した先のモジュールの別の型（`test_modules.py_home_shapes.Point`）になり、`pt.Point` と混ぜると偽の静的な誤りだった。
+# ⚠ 以前は写した先のモジュールの別の型（`test_modules.py_home_shapes.Point`）になり、`pt.Point` と混ぜると偽の静的なエラーだった。
 #   小文字のクラスはよそから写さず `Any` だった（6-11）。
 #
 # 期待される出力:

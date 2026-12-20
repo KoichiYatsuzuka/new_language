@@ -1,7 +1,7 @@
-# pandas / numpy が参照の数で決める振る舞いが、CPython で書いたときと同じになる（pandas_import_plan.md の D-5・タスク 1-1）
+# pandas / numpy が参照カウントで決める振る舞いが、CPython で書いたときと同じになる（pandas_import_plan.md の D-5・タスク 1-1）
 #
-# ⚠ ゲート対象外（pandas と numpy が要る）。参照の数そのものの試験は examples/interop/py_int_refcount.ar（ゲート対象）。
-# pandas は `sys.getrefcount(self)` で、一時的な物への代入（連鎖代入）を見分けて警告する。numpy の `resize` は参照が多いと誤り。
+# ⚠ ゲート対象外（pandas と numpy が要る）。参照カウントそのものの試験は examples/interop/py_int_refcount.ar（ゲート対象）。
+# pandas は `sys.getrefcount(self)` で、一時的なオブジェクトへの代入（連鎖代入）を見分けて警告する。numpy の `resize` は参照が多いとエラー。
 # 期待する結果は、同じ形を CPython で書いて得る（refcount_helper.py の `expected`）。
 # ⚠ 以前は Arrow の束縛がいくつあっても CPython の参照は 1 つで、変数への `df["c"] = ..` まで連鎖代入の警告が出ていた。
 

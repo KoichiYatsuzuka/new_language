@@ -1,4 +1,4 @@
-# owned_receiver_module.ar — ポインタで持つローカル・ポインタで受け取る仮引数を、ポインタで呼ぶ変種（`_blk`）を持つメソッドの受け手にする
+# owned_receiver_module.ar — ポインタで持つローカル・ポインタで受け取る仮引数を、ポインタで呼ぶ変種（`_blk`）を持つメソッドのレシーバにする
 # （object_memory_plan.md 3-10 の ⅷ）。gate/ffi/owned_receiver.ar が読む
 
 class V:
@@ -24,7 +24,7 @@ class Node:
         self.w += d
         self.at.x += d
 
-# 周ごとに作ったローカルを受け手にする（`let self` を平たく・`mut self`・スロットを持つクラスの子をたどる）
+# 反復ごとに作ったローカルをレシーバにする（`let self` を平たく・`mut self`・スロットを持つクラスの子をたどる）
 fn local_calls(let n: int) -> float:
     mut s = 0.0
     mut i = 0
@@ -44,7 +44,7 @@ class C:
     fn per(let self, let d: int) -> int:
         return self.n // d
 
-# ポインタで受け取る `let` / `mut` 仮引数を受け手にする
+# ポインタで受け取る `let` / `mut` 仮引数をレシーバにする
 fn let_param_call(let v: V, let k: float) -> float:
     return v.dot(k)
 
@@ -57,7 +57,7 @@ fn pass_calls(let n: int) -> float:
     mut b = Node("p", V(0.0, 0.0), 1.0)
     return let_param_call(v, 2.0) + mut_param_call(b, 1.5) + b.w
 
-# 呼んだ先が誤りを積む（0 除算）
+# 呼んだ先がエラーを積む（0 除算）
 fn per_of(let d: int) -> int:
     let c = C(10)
     return c.per(d)

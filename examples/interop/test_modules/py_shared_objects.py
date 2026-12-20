@@ -39,7 +39,7 @@ def run():
     d = {"k": a}
     a.x = 3
     print("1 dict alias:", d["k"].x)
-    # 2. 受け取った物を書き換えて呼び出し元に見える
+    # 2. 受け取ったオブジェクトを書き換えて呼び出し元に見える
     reg = Registry()
     item = reg.register(P(10))
     item.x = 11

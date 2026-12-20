@@ -473,7 +473,7 @@ impl Parser {
                         if matches!(arg, CallArg::Positional(_))
                             && args.iter().any(|a| matches!(a, CallArg::Keyword { .. } | CallArg::KwSpread(_)))
                         {
-                            self.pos = arg_start; // 誤りは位置引数の先頭を指す
+                            self.pos = arg_start; // エラーは位置引数の先頭を指す
                             return Err("positional argument follows keyword argument".to_string());
                         }
                         args.push(arg);
@@ -764,7 +764,7 @@ impl Parser {
     /// - `{x=}` → `"x=" + repr(x)`（書式指定があれば `format`・式の文字と空白はそのまま出す）
     ///
     /// ⚠ 以前は `:` / `!` から後ろを**黙って捨てていた**（`f"{x:.2f}"` が `3.14159`）。式の後ろに
-    ///   読めない字句が残れば誤りにする。
+    ///   読めない字句が残ればエラーにする。
     ///
     /// `at` は f-string のトークンの位置。置換フィールドの式はこの位置を持つ（[`Self::parse_fstring_expr`]）。
     fn desugar_fstring(&mut self, parts: Vec<FStrPart>, at: &Span) -> Result<Expr, String> {
@@ -832,13 +832,13 @@ impl Parser {
         Ok(result)
     }
 
-    /// f-string の置換フィールドの式を読む。式の後ろに字句が残れば誤り（以前は黙って捨てていた）。
+    /// f-string の置換フィールドの式を読む。式の後ろに字句が残ればエラー（以前は黙って捨てていた）。
     ///
     /// ⚠ 式は別に字句解析するので、トークンの位置は `<fstring>` という名前の別のファイルの 1 行目になる。
     ///   **全部を f-string のトークンの位置 `at` に置き換える**（diagnostic_position_plan.md の 2-5）。字句は
     ///   置換フィールドの文字列上の位置を持たない（`{{` や逃がし文字で列がずれる）ので、フィールドの中の
-    ///   列までは指せない。置き換えないと、型検査の誤りは文の位置に戻り（錨のファイルが違う）、
-    ///   実行時の誤りは `<fstring>:1:2` を指していた。
+    ///   列までは指せない。置き換えないと、型検査のエラーは文の位置に戻り（錨のファイルが違う）、
+    ///   実行時のエラーは `<fstring>:1:2` を指していた。
     fn parse_fstring_expr(&mut self, src: &str, at: &Span) -> Result<Expr, String> {
         let mut tokens = lexer::Lexer::new(src, "<fstring>").tokenize();
         if at.line != 0 {
@@ -960,11 +960,11 @@ impl Parser {
                 self.advance();
                 Ok(Expr::Str(SharedText::from(s.as_str())))
             }
-            // 不正なエスケープ（open_bugs.md の #26）。進めずに止まるので、誤りの位置は文字列の始まり（文面はエスケープの行と列を持つ）
+            // 不正なエスケープ（open_bugs.md の #26）。進めずに止まるので、エラーの位置は文字列の始まり（文面はエスケープの行と列を持つ）
             Token::InvalidStr(e) => Err(e),
             // `b"..."` は組み込みの `bytes([..])` の呼び出し（f-string の脱糖と同じ形・known_bugs.md の #18）
             Token::Bytes(bytes) => {
-                // 誤りは進める前に返す（位置がリテラルの始まりになる・文字列の `InvalidStr` と同じ）
+                // エラーは進める前に返す（位置がリテラルの始まりになる・文字列の `InvalidStr` と同じ）
                 let bytes = bytes.map_err(|e| format!("invalid bytes literal: {e}"))?;
                 self.advance();
                 let items = bytes.into_iter().map(|b| crate::ast::SeqEntry::Item(Expr::Int(i64::from(b)))).collect();

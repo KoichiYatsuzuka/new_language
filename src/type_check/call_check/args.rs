@@ -44,7 +44,7 @@ impl TypeChecker {
             .any(|a| matches!(a, CallArg::Spread(_) | CallArg::KwSpread(_)))
     }
 
-    /// `arg_data` の `i` 番目に当たる実引数の式。引数の誤りをその引数に指させる（diagnostic_position_plan.md の 3-2）。
+    /// `arg_data` の `i` 番目に当たる実引数の式。引数のエラーをその引数に指させる（diagnostic_position_plan.md の 3-2）。
     ///
     /// ⚠ `arg_data` は展開（`*xs` / `**d`）を積まないので、展開を飛ばして数える。可変長引数（`... = a, b`）は
     ///   引数列の最後にしか書けないので、それを除いた並び（各検査の `normal_args`）の添字もそのまま使える。
@@ -61,7 +61,7 @@ impl TypeChecker {
         args.iter().find(|a| matches!(a, CallArg::Variadic(_))).map(CallArg::expr)
     }
 
-    /// 誤りを式 `at` の錨で報告する。`at` が無い（対応する実引数が見つからない）ときは今の錨のまま。
+    /// エラーを式 `at` の錨で報告する。`at` が無い（対応する実引数が見つからない）ときは今の錨のまま。
     pub(super) fn report_error_at_opt(&mut self, at: Option<&Expr>, err: StaticTypeError) {
         match at {
             Some(e) => self.report_error_at(e, err),
@@ -75,7 +75,7 @@ impl TypeChecker {
     /// 実行時（`expand_spread_into`）と同じ意味の検査を静的に行う。
     /// ⚠ `Unresolved` / `Any` はエラーにしない（注釈が供給されない経路があるため）。
     ///
-    /// `at` は展開する式（誤りはそこを指す・diagnostic_position_plan.md の 3-2）。
+    /// `at` は展開する式（エラーはそこを指す・diagnostic_position_plan.md の 3-2）。
     pub(super) fn check_spread_arg(&mut self, ty: &InferredType, kw: bool, at: &Expr) {
         use InferredType as IT;
         if matches!(ty, IT::Any | IT::Unresolved) {
@@ -136,13 +136,13 @@ impl TypeChecker {
         self.annotations.set_baked_defaults(node_id, values);
     }
 
-    /// 名前つき引数の呼び出しの、仮引数の順の並びを記録する（`AstAnnotations::arg_order`・call_speed_plan.md 7-1）。VM はこれを
+    /// 名前つき引数の呼び出しの、仮引数の順の配列を記録する（`AstAnnotations::arg_order`・call_speed_plan.md 7-1）。VM はこれを
     /// 位置引数の呼び出しとして出す（実行時に名前を照らし合わせて並べ直さない）。呼び先の条件は [`Self::bake_literal_defaults`] と
     /// 同じ（実行時に別の関数が来ない）。載せるのは:
     /// - 名前つき引数が 1 つ以上あり、`*xs` / `**d` / 可変長の引数が無い。仮引数は 30 未満（`mut` のフラグのビットに収まる）。
-    /// - どの仮引数にもちょうど 1 つの引数か、文字どおりの既定値が渡る（知らない名前・重複・既定値の無い省略は型検査の誤りなので載せない）。
+    /// - どの仮引数にもちょうど 1 つの引数か、文字どおりの既定値が渡る（知らない名前・重複・既定値の無い省略は型検査のエラーなので載せない）。
     /// - 並べ直しても引数の式を評価する順が変わらない。⚠ 引数は書いた順に評価する（CPython と同じ）。仮引数の順に並べると順が
-    ///   入れ替わる 2 つの引数は、片方が文字どおりの値か、両方とも名前の読みのときだけ許す（どちらも何も書き換えず、誤りも出さない。
+    ///   入れ替わる 2 つの引数は、片方が文字どおりの値か、両方とも名前の読みのときだけ許す（どちらも何も書き換えず、エラーも出さない。
     ///   呼び出しを含む式は、ほかの引数の名前の値を書き換えうる）。
     ///
     /// 束縛で何もしない呼び出し（[`Self::mark_trivial_fn_bind`] と同じ判定を、並べ直した順で）なら、それも記録する。
@@ -277,8 +277,8 @@ impl TypeChecker {
     }
 
     /// 束縛で何もしないインスタンスメソッドの呼び出しなら記録する（[`Self::mark_trivial_fn_bind`] のメソッド版）。クラスのメソッドが
-    /// 1 つに決まり（多重定義・静的メソッド・trait の既定のメソッドでない）、引数が位置引数だけで数がちょうどのとき。⚠ 受け手のコピーの
-    /// 規則（`let self` と `mut` の受け手）は今までどおり実行時に見る（読むだけの関数かと非同期のタスクの有無で決まる）。
+    /// 1 つに決まり（多重定義・静的メソッド・trait の既定のメソッドでない）、引数が位置引数だけで数がちょうどのとき。⚠ レシーバのコピーの
+    /// 規則（`let self` と `mut` のレシーバ）は今までどおり実行時に見る（読むだけの関数かと非同期のタスクの有無で決まる）。
     pub(in crate::type_check) fn mark_trivial_method_bind(
         &mut self,
         cls_name: &str,
@@ -332,7 +332,7 @@ impl TypeChecker {
         // 可変長引数エントリを分離
         let variadic_entry = arg_data.iter().find(|(k, _)| k.as_deref() == Some("..."));
         // ⚠ 引数の**式**も同じ絞り込みで並べる（B11 の可変性検査に要る）。
-        //   `arg_data` と `args` は同じ並びなので、zip してから同じ条件で filter する。
+        //   `arg_data` と `args` は同じ順序なので、zip してから同じ条件で filter する。
         let normal_args: Vec<_> = arg_data
             .iter()
             .zip(args.iter())

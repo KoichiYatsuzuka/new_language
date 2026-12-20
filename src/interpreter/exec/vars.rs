@@ -77,15 +77,15 @@ impl BindCopy {
     }
 }
 
-/// Python のオブジェクトを不変の束縛にしたときの誤り（pandas_import_plan.md の D-3・1-2・静的な `ImmutablePythonObject` と対）。
+/// Python のオブジェクトを不変の束縛にしたときのエラー（pandas_import_plan.md の D-3・1-2・静的な `ImmutablePythonObject` と対）。
 pub(crate) const IMMUTABLE_PYTHON_OBJECT: &str = "TypeError: a Python object cannot be bound with `let` / `const` / `freeze` \
      or to a parameter that is not `mut` — Python code can change it through other references; bind it with `mut`";
 
 impl Interpreter {
-    /// `mut` と書かない暗黙の束縛（`binding` は `for:x` / `except:e`）が Python の物 `value` を受けたときの誤りの文言
+    /// `mut` と書かない暗黙の束縛（`binding` は `for:x` / `except:e`）が Python のオブジェクト `value` を受けたときのエラーの文言
     /// （pandas_import_plan.md の D-11・2-10・静的な `ImmutablePythonObject` と対。型が分からない値のときに実行時に止める）。
-    /// 誤りでなければ `None`。
-    /// ⚠ `except` の文言には元の例外を含める（この誤りが捕まえた例外に取って代わるので、元の誤りが分かるように）。
+    /// エラーでなければ `None`。
+    /// ⚠ `except` の文言には元の例外を含める（このエラーが捕まえた例外に取って代わるので、元のエラーが分かるように）。
     pub(crate) fn implicit_py_binding_error(&self, binding: &str, value: &Value) -> Option<String> {
         let Value::PyObject(h) = value else { return None };
         let (kind, name) = binding.split_once(':').unwrap_or(("for", binding));
@@ -103,10 +103,10 @@ impl Interpreter {
         })
     }
 
-    /// `mut` でない仮引数 `name` が Python のオブジェクトを受けたら誤り（D-3・1-2・静的な `ImmutablePythonObject` と対）。
+    /// `mut` でない仮引数 `name` が Python のオブジェクトを受けたらエラー（D-3・1-2・静的な `ImmutablePythonObject` と対）。
     ///
     /// ⚠ 値そのものだけを見る（コレクションの中は見ない）。呼び出しのたびに要素の数だけ走ると遅くなるため。中に
-    ///   Python の物を持つ Arrow の list などは、型が分かれば型検査が止める。
+    ///   Python のオブジェクトを持つ Arrow の list などは、型が分かれば型検査が止める。
     /// ⚠ 呼ぶ側は、前置き（`py_lazy_prelude` の生成器・`GLOBALS_OF_CALLER`）を除く。組み込みの実装で、何でも受ける。
     pub(crate) fn check_param_binding(param_mutable: bool, name: &str, value: &Value) -> Result<(), String> {
         if !param_mutable && name != "self" && matches!(value, Value::PyObject(_)) {
@@ -140,11 +140,11 @@ impl Interpreter {
         }
     }
 
-    /// 今のスコープで `name` を宣言すると誤りになるなら、その文言（`already declared` の**唯一の判定**）。
+    /// 今のスコープで `name` を宣言するとエラーになるなら、その文言（`already declared` の**唯一の判定**）。
     ///
     /// 呼び出し元は宣言の 4 か所（`exec_let` / `Const` / `Mut` / 最上位の VM の `vm_declare_global`）と
     /// タプル分解の宣言（`exec_let_tuple_evaled`）。
-    /// ⚠ Arrow のソースの最上位では組み込みの名前も誤り（`let len = 3`・規則として残すかは別に要判断）。以前は Python から
+    /// ⚠ Arrow のソースの最上位では組み込みの名前もエラー（`let len = 3`・規則として残すかは別に要判断）。以前は Python から
     ///   変換したモジュールの本体だけ組み込みの名前を束縛し直せた（python_builtins_plan.md のタスク 1-6・変換器は
     ///   pandas_import_plan.md の 3-3 で消した。Python のモジュールは CPython が走らせる）。
     pub(crate) fn redeclaration_error(&self, name: &str) -> Option<String> {
@@ -163,7 +163,7 @@ impl Interpreter {
         self.bind_copy_held(mode, value, Some(0))
     }
 
-    /// [`Self::bind_copy`] の本体。`held` は、呼ぶ側が `value` のほかに持っていて数えない参照の数（ネイティブの
+    /// [`Self::bind_copy`] の本体。`held` は、呼ぶ側が `value` のほかに持っていて数えない参照カウント（ネイティブの
     /// アリーナの、作りたての値を積んだスロット 1 つなど）。`None` なら共有かどうかを見ずに必ず複製する。
     ///
     /// `CopyFreeze` は `let x = <mut 変数>` / `let x = <式>`（ツリーウォーク・最上位・関数の中の slot・ネイティブ）と
@@ -174,7 +174,7 @@ impl Interpreter {
     ///   不変になる）、`let` はコピーしたがコレクションの中のインスタンスは不変にせず、関数の中の
     ///   `let x = <式>` はインスタンスのときしかコピーしなかった（`let item = xs[0]` が `xs[0]` と共有）。
     pub(crate) fn bind_copy_held(&mut self, mode: BindCopy, value: Value, held: Option<usize>) -> Result<Value, String> {
-        // 共有していない値（作りたてのリテラル・スライス・関数の結果など）は写さない。Python の物・共有・フリーズするインスタンスの
+        // 共有していない値（作りたてのリテラル・スライス・関数の結果など）は写さない。Python のオブジェクト・共有・フリーズするインスタンスの
         // 有無を 1 度の走査で決める（speed_plan.md 3-3）。数・文字列だけのリストは、もっと短い走査で先に決める（2-33。下の走査
         // だけにすると `let ys = [1, 2, 3]` が 60 → 67 ns になった）
         if let (Some(h), Value::List(rc)) = (held, &value) {
@@ -197,14 +197,14 @@ impl Interpreter {
                 }
                 // `mut` は不変のフラグを外す（open_bugs.md #51・利用者の決定 2026-12-15: `copy()` と同じ）。`let` の関数が返した
                 // 凍らせた値（`return p`）は誰とも共有していなくてもフラグを持つ。凍らせたものを見たときだけ（作りたての
-                // `mut v = V(..)` の道を重くしない）
+                // `mut v = V(..)` の経路を重くしない）
                 if mode == BindCopy::DeepCopy && has_frozen {
                     Self::unfreeze_in_place(&value);
                 }
                 return Ok(value);
             }
         }
-        // Python のオブジェクトは不変の束縛にできない（pandas_import_plan.md の D-3・1-2）。CPython の物は写せず、ほかの
+        // Python のオブジェクトは不変の束縛にできない（pandas_import_plan.md の D-3・1-2）。CPython のオブジェクトは写せず、ほかの
         // 参照から書き換えられるので、`let` / `const` / `freeze` の「変わらない」が成り立たない。静的に分かるもの
         // （CPython のクラスのインスタンス）は型検査が止めるので、ここに来るのは型が `Any` / 関数などの値。
         if mode == BindCopy::CopyFreeze && Self::contains_python_object(&value) {
@@ -224,7 +224,7 @@ impl Interpreter {
         Ok(copied)
     }
 
-    /// [`Self::bind_copy_held`] の最初の道: `rc` が `held` 個のほかに参照されず、要素が数・文字列だけか。
+    /// [`Self::bind_copy_held`] の最初の経路: `rc` が `held` 個のほかに参照されず、要素が数・文字列だけか。
     #[inline(never)]
     fn plain_list_alone(rc: &crate::interpreter::ListRef, held: usize) -> bool {
         // ⚠ `list` に弱い参照は無い（D-3・2-4 の ② ⅳ）
@@ -234,7 +234,7 @@ impl Interpreter {
 
     /// 作りたての値（持ち手が 1 つ）を、写さずにその場で束縛できるなら行って真（[`Self::bind_copy_held`] と同じ結果・speed_plan.md 2-6）。
     /// 偽なら何もしない。対象は、中に共有された値が無いインスタンス（`let` は `__freeze__` の無いクラスだけ・その場でフリーズする）と、
-    /// 数・文字列だけのリスト。Python の物・Python の物を含みうる容器・フックを呼ぶものは対象外。
+    /// 数・文字列だけのリスト。Python のオブジェクト・Python のオブジェクトを含みうる容器・フックを呼ぶものは対象外。
     pub(crate) fn bind_fresh_in_place(mode: BindCopy, value: &Value) -> bool {
         let freezes = mode == BindCopy::CopyFreeze;
         match value {
@@ -246,7 +246,7 @@ impl Interpreter {
                     Self::freeze_instance(rc);
                 } else if rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
                     // `mut` は不変のフラグを外す（`bind_copy_held` と同じ・open_bugs.md #51）。作りたての値（生成の結果）はフラグを
-                    // 持たないので、フラグのあるとき（`let` の値を返した関数の結果）だけ外す（`mut v = V(..)` の道を重くしない）
+                    // 持たないので、フラグのあるとき（`let` の値を返した関数の結果）だけ外す（`mut v = V(..)` の経路を重くしない）
                     Self::unfreeze_in_place(value);
                 }
             }
@@ -365,8 +365,8 @@ impl Interpreter {
         val: Value,
         share: bool,
     ) -> Result<Vec<(usize, Value)>, String> {
-        // 数・文字列だけの組は写しても同じ値で、凍らせる物も無い（`is_plain_scalar`）ので、共有する道を通す。
-        // ⚠ 写す道と共有する道は別の関数にしておく（`COPY`）: 1 つの関数に両方あると、写す道を一度も通らない数の組の分解
+        // 数・文字列だけの組は写しても同じ値で、凍らせるオブジェクトも無い（`is_plain_scalar`）ので、共有する経路を通す。
+        // ⚠ 写す経路と共有する経路は別の関数にしておく（`COPY`）: 1 つの関数に両方あると、写す経路を一度も通らない数の組の分解
         //   `let p, let q = (i, 1)` まで 107 → 131 ns になった（known_bugs.md #59 で写すようにしたとき）
         let share = share || matches!(&val, Value::Tuple(t) if t.all_values().iter().all(Self::is_plain_scalar));
         match share {

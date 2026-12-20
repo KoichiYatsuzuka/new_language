@@ -23,14 +23,14 @@
 
 | # | 内容 | 前提 | 状態 |
 |---|---|---|---|
-| 1-1 | `let` フィールドの中身の書き換えを静的エラーにする（`readonly_on_path` に `let` フィールドを足す・誤りの種類 `ModifyLetField`）。`gate/lang/classes/let_field_contents_error.ar` / `let_field_contents.ar`・`examples/classes/` の同じ名前・`docs/grammar/06_classes_traits.md` | − | 済（採用） |
-| 2-1〜2-3 | 直接置く実行時の表現・VM の速い道・コンパイル済みのポインタ（D-2） | 1-1 | 見送り（ブランチ `embedded_let` の `1fd0ec22`） |
+| 1-1 | `let` フィールドの中身の書き換えを静的エラーにする（`readonly_on_path` に `let` フィールドを足す・エラーの種類 `ModifyLetField`）。`gate/lang/classes/let_field_contents_error.ar` / `let_field_contents.ar`・`examples/classes/` の同じ名前・`docs/grammar/06_classes_traits.md` | − | 済（採用） |
+| 2-1〜2-3 | 直接置く実行時の表現・VM の高速パス・コンパイル済みのポインタ（D-2） | 1-1 | 見送り（ブランチ `embedded_let` の `1fd0ec22`） |
 | 3-1 | 生成とアクセスの効果を測る | 2-3 | 済（下の「測定」） |
 | 3-2 | 実行時にも D-1 を守る: `let` フィールドに入れたインスタンスを、入れるときにフリーズする。今は `Any` を通した `p.a.x = ..`（静的検査を通らない）が親の子を書き換える。⚠ 写さずに入れた値（作りたての値）だけをその場でフリーズし、共有している値は写してから（`let` の束縛の `CopyFreeze` と同じ規則）。`__freeze__` を持つクラスはフックを呼ぶ | 1-1 | − |
 
 ## 測定（3-1・2026-12-03・7730U・既定のビルド）
 
-同じ形のクラス（`let a: V3` / `let b: V3` と `mut a` / `mut b`。ほかに `str` と `int` のスロット）の k 個の並びの各要素への操作の
+同じ形のクラス（`let a: V3` / `let b: V3` と `mut a` / `mut b`。ほかに `str` と `int` のスロット）の k 個のレイアウトの各要素への操作の
 1 個あたりの時間（ns）を、直接置く exe と同じ exe の `AR_NO_EMBED=1`（直接置かない）で 7 回ずつ交互に測った中央値（直接置く →
 置かない・`mut` のクラスと同じ exe のコピーの対照は ±5% の中）。ベンチは `%LOCALAPPDATA%\arrow-dev\tools\embed_bench` と `embed_ab.py`。
 

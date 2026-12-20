@@ -13,7 +13,7 @@
 // ここは束縛した文の種類を宣言表の種類へ写すだけ。推し量らない。
 //
 // ⚠ 引けなかった名前は `DeclKind::Unresolved`（黙って `Module` などにしない）。import が読めなかった・
-//   `X` に `Y` が無い、のどちらも誤りは診断が別に出している。
+//   `X` に `Y` が無い、のどちらもエラーは診断が別に出している。
 
 use crate::ast::Stmt;
 use crate::decl_names::{each_declared_name, DeclOrigin};

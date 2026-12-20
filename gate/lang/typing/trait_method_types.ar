@@ -1,4 +1,4 @@
-# trait_method_types.ar — trait の型の受け手のメソッドの結果は、trait の宣言の型（speed_plan.md の U-3・D-11）
+# trait_method_types.ar — trait の型のレシーバのメソッドの結果は、trait の宣言の型（speed_plan.md の U-3・D-11）
 #
 # 実装の戻り値の型が trait の宣言と同じことは型検査が確かめているので、宣言の型を付ける。クラスが trait の既定の実装を
 # 使う呼び出しも同じ。⚠ 以前は結果に型が無く（どの使い方も黙って通った）、引数も検査していなかった。

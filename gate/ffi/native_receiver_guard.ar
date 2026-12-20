@@ -1,4 +1,4 @@
-# native_receiver_guard.ar — 型検査の注釈で受け手のクラスを決めて直接呼ぶ（native_object_access_plan.md 3-1・3-2）
+# native_receiver_guard.ar — 型検査の注釈でレシーバのクラスを決めて直接呼ぶ（native_object_access_plan.md 3-1・3-2）
 #
 # モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/native_receiver_guard_module.ar

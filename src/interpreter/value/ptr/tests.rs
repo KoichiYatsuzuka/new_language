@@ -153,7 +153,7 @@ fn protocol_files_agree() {
     assert_eq!(cs_const("Const"), PTR_FLAG_CONST);
     assert_eq!(cs_const("NulTerminated"), PTR_FLAG_NUL_TERMINATED);
     assert_eq!(cs_const("Static"), PTR_FLAG_STATIC);
-    // スロットの並び（名前の順）も同じ
+    // スロットのレイアウト（名前の順）も同じ
     let order = |text: &str, names: &[&str]| -> Vec<usize> { names.iter().map(|n| text.find(n).expect(n)).collect() };
     let c = order(header, &["uint64_t     address;", "elem_type;", "flags;", "_reserved;", "length;", "release;", "release_ctx;"]);
     let k = order(cs, &["ulong Address;", "ElemType;", "uint Flags;", "uint Reserved;", "long Length;", "> Release;", "ReleaseCtx;"]);
@@ -161,7 +161,7 @@ fn protocol_files_agree() {
     assert!(k.windows(2).all(|w| w[0] < w[1]), "C# field order");
 }
 
-/// コピーの並びが C のヘッダと同じ（64 ビットで 48 バイト・スロットの位置）。
+/// コピーのレイアウトが C のヘッダと同じ（64 ビットで 48 バイト・スロットの位置）。
 #[test]
 fn protocol_layout_matches_the_header() {
     use std::mem::{offset_of, size_of};
@@ -305,13 +305,13 @@ fn reads_c_struct_fields_with_pointers() {
     );
     assert!(matches!(v[3], Value::None), "NULL is None: {:?}", v[3]);
     assert!(matches!(v[4], Value::Bool(true)), "{:?}", v[4]);
-    // 足りないバイト列は誤り（読み越さない）
+    // 足りないバイト列はエラー（読み越さない）
     assert!(unsafe { read_c_struct_fields(&bytes[..8], &layout) }.is_err());
 }
 
-/// 数の並び（`f64` / `i64`）の `list` は写さずに要素の領域のポインタを渡し、呼び出しが終わるまで借りておく（object_memory_plan.md
+/// 数の配列（`f64` / `i64`）の `list` は写さずに要素の領域のポインタを渡し、呼び出しが終わるまで借りておく（object_memory_plan.md
 /// 2-8 の ⅱ）。C が書いた中身はそのまま要素になる。同じ `list` を書ける引数と重ねて渡したとき・ハンドル経路の読むだけの引数は
-/// 写す道へ回す。
+/// 写す経路へ回す。
 #[test]
 fn numeric_lists_are_passed_without_copying() {
     use super::super::Value;
@@ -340,7 +340,7 @@ fn numeric_lists_are_passed_without_copying() {
     let first = protocol_arg(&Value::List(ints.clone()), true).unwrap();
     let second = protocol_arg(&Value::List(ints.clone()), false).unwrap();
     assert_ne!(first.raw.address, second.raw.address);
-    // C が書きうる引数として 2 度渡すのは誤り（書き戻しが前の引数の借用とぶつかる）
+    // C が書きうる引数として 2 度渡すのはエラー（書き戻しが前の引数の借用とぶつかる）
     let twice = protocol_arg(&Value::List(ints.clone()), true);
     assert!(twice.as_ref().is_err_and(|e| e.contains("two `ArPtrProtocol*` arguments")), "{:?}", twice.err());
     drop((first, second));

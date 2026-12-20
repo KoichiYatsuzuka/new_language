@@ -1,8 +1,8 @@
 # blk_method_call_module.ar — examples/interop/blk_method_call.ar が読むモジュール（copy_alloc_speed_plan.md 7-14）
 #
-# raw レイアウトのクラス（`V`・`N`・`P`・`C`）のメソッドは、受け手と `let` のクラスの引数をポインタから取って、コールバックを
+# raw レイアウトのクラス（`V`・`N`・`P`・`C`）のメソッドは、レシーバと `let` のクラスの引数をポインタから取って、コールバックを
 # 持たない変種（`@X_blk`）で呼ぶ。呼ぶ側はクラス（ガードのセルのクラスの型記述子のポインタ）・全フィールドの初期化・不変でないこと・
-# `__copy__` を持つクラスが無いことを確かめ、外れたら今までの呼び出しへ回る。どの関数もループで何周も呼ぶ（1 周目は
+# `__copy__` を持つクラスが無いことを確かめ、外れたら今までの呼び出しへ回る。どの関数もループで何回も呼ぶ（1 回目は
 # 読み出しの IC のセルとガードのセルが空なので必ず外れる）。
 
 class V:
@@ -92,7 +92,7 @@ fn adds(mut h: H, let k: int) -> float:
         i += 1
     return h.v.x * 1000.0 + h.v.y
 
-# 受け手と引数が同じ物: 引数は呼んだときのコピー
+# レシーバと引数が同じオブジェクト: 引数は呼んだときのコピー
 fn self_adds(mut h: H, let k: int) -> float:
     mut i = 0
     while i < k:
@@ -141,7 +141,7 @@ fn copy_gets(mut h: H, let k: int) -> float:
         i += 1
     return s
 
-# ローカル変数が受け手と引数
+# ローカル変数がレシーバと引数
 fn locals(let k: int) -> float:
     mut v = V(1.0, 2.0)
     mut w = V(0.5, 0.25)

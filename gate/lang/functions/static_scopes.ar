@@ -31,7 +31,7 @@ c.bump()
 check_eq(c.bump(), 2, "method: shared across calls")
 check_eq(C.total, 0, "class body")
 
-# 入れ子の関数の本体の直下にも書ける（関数の中の入れ子のブロックの中は誤り: static_nested_block_error.ar・open_bugs.md の #59）
+# 入れ子の関数の本体の直下にも書ける（関数の中の入れ子のブロックの中はエラー: static_nested_block_error.ar・open_bugs.md の #59）
 fn outer() -> int:
     fn inner() -> int:
         static mut z = 0

@@ -15,7 +15,7 @@ impl TypeChecker {
         let rec = |t: &T| Box::new(Self::subst_type_params(t, map));
         match ty {
             T::NamedInstance(n) => map.get(n).cloned().unwrap_or_else(|| ty.clone()),
-            // `Self` は表の "Self" で置き換える（メソッドの呼び出しの結果を受け手のクラスで読む・open_bugs.md の #37）
+            // `Self` は表の "Self" で置き換える（メソッドの呼び出しの結果をレシーバのクラスで読む・open_bugs.md の #37）
             T::SelfType => map.get("Self").cloned().unwrap_or_else(|| ty.clone()),
             T::GenericInstance { name, args } => T::GenericInstance {
                 name: name.clone(),
@@ -199,7 +199,7 @@ impl TypeChecker {
         //   具体化が無い（テンプレートの本体の中・型変数のまま、型引数の個数違い）なら見送る
         //   （具体化した本体の側で検査される・個数違いは展開時のエラー）。
         let inst = crate::template_subst::instance_name(base_name, type_args);
-        // ⚠ 実引数の個数（名前つき引数を含む・可変長の `... = ..` を除く）が合わないときは、型の対応付けをせず個数の誤りにする。
+        // ⚠ 実引数の個数（名前つき引数を含む・可変長の `... = ..` を除く）が合わないときは、型の対応付けをせず個数のエラーにする。
         let normal: Vec<_> = arg_data
             .iter()
             .filter(|(k, _)| k.as_deref() != Some("..."))

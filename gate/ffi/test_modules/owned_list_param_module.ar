@@ -1,7 +1,7 @@
 # owned_list_param_module.ar — ポインタで受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ）。gate/ffi/owned_list_param.ar が読む
 #
 # `list[float]` / `list[int]` の仮引数で、本体が `append`・`len`・添字の読み書き・`for` だけで使うものは、入口でブロックのポインタを 1 回だけ取り、
-# 操作はコールバックなしで行う（外れた道は仮引数のハンドルで今までどおり）。
+# 操作はコールバックなしで行う（外れたときの経路は仮引数のハンドルで今までどおり）。
 
 # 回って足す（`let`）
 fn total(let xs: list[float]) -> float:
@@ -41,7 +41,7 @@ fn echo(mut xs: list[int]) -> int:
         c += 1
     return c
 
-# 範囲の外（今までの道の `IndexError`）
+# 範囲の外（従来の経路の `IndexError`）
 fn read_at(let xs: list[float], let i: int) -> float:
     return xs[i]
 
@@ -60,7 +60,7 @@ fn same(let xs: list[int]) -> list[int]:
         return xs
     return xs
 
-# 例外の後の操作（誤りを積んだ後は今までの道が何もしない）
+# 例外の後の操作（エラーを積んだ後は従来の経路が何もしない）
 fn fail_after(mut xs: list[float], let n: int) -> float:
     for i in range(n):
         xs.append(float(i))
@@ -102,7 +102,7 @@ fn pass_twice(let n: int) -> int:
     let r = into_both(ys, ys)
     return r * 100 + len(ys)
 
-# 呼ばれた側の範囲の外の書き込み（ポインタで渡された仮引数の外れた道はポインタからハンドルを作る）
+# 呼ばれた側の範囲の外の書き込み（ポインタで渡された仮引数の外れたときの経路はポインタからハンドルを作る）
 fn poke(mut xs: list[int], let i: int) -> None:
     xs[i] = 1
 

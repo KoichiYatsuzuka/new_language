@@ -1,16 +1,16 @@
 // value/list_data.rs — Arrow の `list` の中身 `ListData`（object_memory_plan.md 2-4 の ②・D-16）。
 //
-// 要素の並びは静的な型で決める（D-16）: `list[float]` は `f64` の並び、`list[int]` は `i64` の並び、要素の型がクラス・trait などの
-// `list` はインスタンスのブロックのポインタの並び（D-5・3-1 の ⅲ）、ほかは `Value` の並び。
+// 要素の配列は静的な型で決める（D-16）: `list[float]` は `f64` の配列、`list[int]` は `i64` の配列、要素の型がクラス・trait などの
+// `list` はインスタンスのブロックのポインタの配列（D-5・3-1 の ⅲ）、ほかは `Value` の配列。
 // 作る所（リテラル・内包・型の付いた空の `[]`）で型検査が書いた種類（`ast::ElemKindCell`）を見て [`ListData::pack`] する。
-// 連結・繰り返し・切り出し・コピーは元の並びの種類を保つ。
+// 連結・繰り返し・切り出し・コピーは元の配列の種類を保つ。
 // ⚠ 中身の並び（`Vec<Value>` など）はこの型の外へ出さない。要素はこの型のメソッド越しに読み書きする（並びを替えても
 //   呼ぶ側を変えずに済むように・2-2 の `InstanceData` と同じ考え）。
 //   - 読む: `get` / `iter` は [`ElemRef`]（`Value` の参照か、数から作った `Value`。`Deref` で `&Value` として使える）
-//   - 書く: `push` / `set` / `insert` / `extend` / `splice` / `replace_all`。数の並びに入らない値を書くと、並びを `Value` の並びに
+//   - 書く: `push` / `set` / `insert` / `extend` / `splice` / `replace_all`。数の配列に入らない値を書くと、並びを `Value` の配列に
 //     広げてから書く（[`ListData::widen`]）。
 //
-// ⚠ 広げるのは値を置き換えることではない（要素の値はそのまま・並びの表現だけが変わる）ので、regulations.md の「黙って置き換えない」
+// ⚠ 広げるのは値を置き換えることではない（要素の値はそのまま・配列の表現だけが変わる）ので、regulations.md の「黙って置き換えない」
 //   には当たらない。広がるのは、静的な型が広いコピー（`let a: list[float]` を `mut e: list[Any] = a` で写すと、コピーは `list[Any]` に
 //   なり `str` を入れてよい・D-16 の共変）に、その型の値を入れたときだけ。共有する `mut` 仮引数へは要素の型が同じ容器しか渡せない
 //   （2-4 の ①）ので、`list[float]` として共有している並びが広がることは無い。
@@ -33,19 +33,19 @@ pub(crate) use num_vec::{NUM_VEC_CAP_OFFSET, NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFF
 /// object_memory_plan.md 3-21 の ⅳ）。
 pub(crate) const ITER_KIND_STR: i32 = 2;
 
-/// 並びの種類のタグ（[`ListData`] の先頭の 8 バイト・object_memory_plan.md 3-3 の ⅰ）: `list[float]` の数の並び。生成コードが読んで比べる。
+/// 配列の種類のタグ（[`ListData`] の先頭の 8 バイト・object_memory_plan.md 3-3 の ⅰ）: `list[float]` の数の配列。生成コードが読んで比べる。
 pub(crate) const LIST_TAG_F64: u64 = 1;
-/// 並びの種類のタグ: `list[int]` の数の並び。
+/// 配列の種類のタグ: `list[int]` の数の配列。
 pub(crate) const LIST_TAG_I64: u64 = 2;
-/// 並びの種類のタグ: インスタンスのポインタの並び（`list[クラス]`・タグの次の 8 バイトが [`ObjShare`] と同じ頭のポインタ・3-11 の ⅴ）。
+/// 配列の種類のタグ: インスタンスのポインタの配列（`list[クラス]`・タグの次の 8 バイトが [`ObjShare`] と同じ頭のポインタ・3-11 の ⅴ）。
 pub(crate) const LIST_TAG_OBJ: u64 = 3;
-/// [`ListData`] の中の、並びの種類のタグの位置（バイト・`Store` は `repr(u64)` なので先頭）。
+/// [`ListData`] の中の、配列の種類のタグの位置（バイト・`Store` は `repr(u64)` なので先頭）。
 pub(crate) const LIST_TAG_OFFSET: usize = 0;
-/// [`ListData`] の中の、数の並び（[`NumVec`]）の位置（バイト）。`repr(u64)` の enum の変種は「タグ・スロット」の `repr(C)` の構造体と
-/// 同じ並びなので、タグの次の 8 バイト（[`NumLayout`] で求める）。
+/// [`ListData`] の中の、数の配列（[`NumVec`]）の位置（バイト）。`repr(u64)` の enum の変種は「タグ・スロット」の `repr(C)` の構造体と
+/// 同じレイアウトなので、タグの次の 8 バイト（[`NumLayout`] で求める）。
 pub(crate) const LIST_NUMS_OFFSET: usize = std::mem::offset_of!(NumLayout, nums);
 
-/// `Store::F64` / `Store::I64` の並び（`repr(u64)` の enum の変種の並びの定義どおり）。位置を求めるためだけの型（作らない）。
+/// `Store::F64` / `Store::I64` のレイアウト（`repr(u64)` の enum の変種の配列の定義どおり）。位置を求めるためだけの型（作らない）。
 #[allow(dead_code)]
 #[repr(C)]
 struct NumLayout {
@@ -53,10 +53,10 @@ struct NumLayout {
     nums: NumVec<f64>,
 }
 
-/// `list` の中身（要素の並び）。
+/// `list` の中身（要素の配列）。
 ///
 /// メンバー:
-/// - `store`（[`Store`]・private）: 要素の並び（種類ごと）
+/// - `store`（[`Store`]・private）: 要素の配列（種類ごと）
 ///
 /// 例:
 /// ```ignore
@@ -67,7 +67,7 @@ struct NumLayout {
 /// assert!(matches!(*xs.get(1).unwrap(), Value::Float(f) if f == 2.0));
 /// ```
 ///
-/// ⚠ 並びは決めてある（`repr(C)`・3-3 の ⅰ）: 先頭の 8 バイトが種類のタグ（[`LIST_TAG_OFFSET`]）、数の並びなら続いて [`NumVec`]
+/// ⚠ レイアウトは決めてある（`repr(C)`・3-3 の ⅰ）: 先頭の 8 バイトが種類のタグ（[`LIST_TAG_OFFSET`]）、数の配列なら続いて [`NumVec`]
 ///   （[`LIST_NUMS_OFFSET`]）。生成コードが `list[float]` / `list[int]` のスロットへ容量の内で追加するときに読み書きする。
 #[derive(Default, Clone)]
 #[repr(C)]
@@ -75,18 +75,18 @@ pub struct ListData {
     store: Store,
 }
 
-/// 要素の並びの種類（D-16）。⚠ `repr(u64)`（タグの値は決めてある・[`LIST_TAG_F64`] / [`LIST_TAG_I64`]）。生成コードがタグを読む。
+/// 要素の配列の種類（D-16）。⚠ `repr(u64)`（タグの値は決めてある・[`LIST_TAG_F64`] / [`LIST_TAG_I64`]）。生成コードがタグを読む。
 #[derive(Clone)]
 #[repr(u64)]
 enum Store {
-    /// どの値も入る並び（要素の型が `Any` / trait / Union / Protocol・クラス・`str` など）
+    /// どの値も入る配列（要素の型が `Any` / trait / Union / Protocol・クラス・`str` など）
     Val(Vec<Value>) = 0,
-    /// `list[float]` の並び
+    /// `list[float]` の配列
     F64(NumVec<f64>) = LIST_TAG_F64,
-    /// `list[int]` の並び
+    /// `list[int]` の配列
     I64(NumVec<i64>) = LIST_TAG_I64,
-    /// インスタンスのブロックのポインタの並び（要素の型がクラス・trait などの `list`・D-5・object_memory_plan.md 3-1 の ⅲ）。`InstRef` は
-    /// `repr(transparent)` なので、中身はブロックのポインタの並び。クラスは揃えない（trait の `list` は別のクラスが混ざる）。並びは `for` の
+    /// インスタンスのブロックのポインタの配列（要素の型がクラス・trait などの `list`・D-5・object_memory_plan.md 3-1 の ⅲ）。`InstRef` は
+    /// `repr(transparent)` なので、中身はブロックのポインタの配列。クラスは揃えない（trait の `list` は別のクラスが混ざる）。並びは `for` の
     /// 入口と共有できる（[`ObjRun`]・3-1 の ⅲ の ④）
     Obj(ObjRun) = LIST_TAG_OBJ,
 }
@@ -97,14 +97,14 @@ impl Default for Store {
     }
 }
 
-/// 要素 1 つの読み出し: 並びの中の `Value` の参照か、数の並びから作った `Value`。`&Value` として使う（`Deref`）。
+/// 要素 1 つの読み出し: 配列の中の `Value` の参照か、数の配列から作った `Value`。`&Value` として使う（`Deref`）。
 ///
 /// 例: `if let Some(v) = xs.get(0) { print(&*v) }`
 pub enum ElemRef<'a> {
     Ref(&'a Value),
-    /// 並びの中の数から作った値（`int` / `float`・[`ElemRef::num`]）か、スロットの値を参照の数を足さずに見せる値（インスタンスの型ごとの
+    /// 並びの中の数から作った値（`int` / `float`・[`ElemRef::num`]）か、スロットの値を参照カウントを足さずに見せる値（インスタンスの型ごとの
     /// スロット・[`ElemRef::view`]・object_memory_plan.md 2-6 の ⅲ）。⚠ どちらも捨てない（`ManuallyDrop`）: 数は何も持たず、見せる値の参照は
-    /// スロットが持っている。`ElemRef` を捨てるたびに `Value` を捨てる呼び出しが残ると、辞書・リストの速い道の 1 割を食った。
+    /// スロットが持っている。`ElemRef` を捨てるたびに `Value` を捨てる呼び出しが残ると、辞書・リストの高速パスの 1 割を食った。
     Own(std::mem::ManuallyDrop<Value>),
 }
 
@@ -120,14 +120,14 @@ impl std::ops::Deref for ElemRef<'_> {
 }
 
 impl<'a> ElemRef<'a> {
-    /// 数の並びから作った値の `ElemRef`（`v` は `int` か `float`）。
+    /// 数の配列から作った値の `ElemRef`（`v` は `int` か `float`）。
     #[inline(always)]
     pub(crate) fn num(v: Value) -> Self {
         debug_assert!(matches!(v, Value::Int(_) | Value::Float(_)));
         ElemRef::Own(std::mem::ManuallyDrop::new(v))
     }
 
-    /// スロットが持つ値を、参照の数を足さずに見せる `ElemRef`（捨てない）。
+    /// スロットが持つ値を、参照カウントを足さずに見せる `ElemRef`（捨てない）。
     ///
     /// # Safety
     /// `v` の中の参照（ポインタ）は、`ElemRef` を使い終わるまでスロットが持ち続けること（`v` はそのスロットの値をビットのまま写したもの）。
@@ -142,7 +142,7 @@ impl<'a> ElemRef<'a> {
         (**self).clone()
     }
 
-    /// ポインタの並びの要素を、参照の数を足さずに `Value::Instance` として見せる（捨てない）。
+    /// ポインタの配列の要素を、参照カウントを足さずに `Value::Instance` として見せる（捨てない）。
     #[inline(always)]
     fn obj(r: &'a InstRef) -> Self {
         // SAFETY: `r` は並びが持ち、`ElemRef` の寿命（並びの借用）の間は捨てられない
@@ -226,7 +226,7 @@ impl FromIterator<Value> for ListData {
 }
 
 impl std::fmt::Debug for ListData {
-    /// 要素の並び（`Vec<Value>` の `Debug` と同じ形）。
+    /// 要素の配列（`Vec<Value>` の `Debug` と同じ形）。
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list().entries(self.iter()).finish()
     }
@@ -244,7 +244,7 @@ fn fits_kind(store: &Store, v: &Value) -> bool {
 }
 
 impl ListData {
-    /// 種類 `kind` の空の並び（要素 `n` 個分の領域を先に取る）。
+    /// 種類 `kind` の空の配列（要素 `n` 個分の領域を先に取る）。
     ///
     /// 例: `let xs = ListData::with_kind(ListElemKind::F64, 4);`
     pub fn with_kind(kind: ListElemKind, n: usize) -> Self {
@@ -257,7 +257,7 @@ impl ListData {
         ListData { store }
     }
 
-    /// 値の列 `items` を種類 `kind` の並びにした `list`（入らない値があれば `Value` の並びのまま・[`Self::pack`]）。
+    /// 値の列 `items` を種類 `kind` の並びにした `list`（入らない値があれば `Value` の配列のまま・[`Self::pack`]）。
     ///
     /// 例: `ListData::packed(vec![Value::Float(1.0)], ListElemKind::F64)`
     pub fn packed(items: Vec<Value>, kind: ListElemKind) -> Self {
@@ -266,7 +266,7 @@ impl ListData {
         data
     }
 
-    /// 並びの種類。
+    /// 配列の種類。
     #[inline]
     pub fn kind(&self) -> ListElemKind {
         match &self.store {
@@ -277,9 +277,9 @@ impl ListData {
         }
     }
 
-    /// `Value` の並びを種類 `kind` の並びに詰め直す（作る所が、型検査の書いた種類で呼ぶ・D-16）。要素が全部その種類に入るときだけ
-    /// 詰め、入らない要素があれば `Value` の並びのまま（静的な型が `list[float]` なら全部入る。入らないのは型検査を通らない合成した
-    /// AST だけで、並びの種類は値の意味を変えないので、遅いだけで結果は同じ）。数の並びは何もしない。
+    /// `Value` の配列を種類 `kind` の配列に詰め直す（作る所が、型検査の書いた種類で呼ぶ・D-16）。要素が全部その種類に入るときだけ
+    /// 詰め、入らない要素があれば `Value` の配列のまま（静的な型が `list[float]` なら全部入る。入らないのは型検査を通らない合成した
+    /// AST だけで、配列の種類は値の意味を変えないので、遅いだけで結果は同じ）。数の配列は何もしない。
     ///
     /// 例: `xs.pack(ListElemKind::F64)`
     pub fn pack(&mut self, kind: ListElemKind) {
@@ -310,7 +310,7 @@ impl ListData {
         self.store = packed;
     }
 
-    /// [`Self::pack`] のポインタの並び: 要素が全部インスタンスなら、参照を `Value` から移してポインタの並びにする（参照の数は変えない）。
+    /// [`Self::pack`] のポインタの配列: 要素が全部インスタンスなら、参照を `Value` から移してポインタの配列にする（参照カウントは変えない）。
     fn pack_obj(&mut self) {
         let Store::Val(items) = &self.store else { return };
         if !items.iter().all(|v| matches!(v, Value::Instance(_))) {
@@ -327,7 +327,7 @@ impl ListData {
         self.store = Store::Obj(ObjRun::from_vec(refs));
     }
 
-    /// 数・ポインタの並びを `Value` の並びに広げる（入らない値を書く前・モジュールの頭の説明）。
+    /// 数・ポインタの配列を `Value` の配列に広げる（入らない値を書く前・モジュールの頭の説明）。
     #[cold]
     #[inline(never)]
     fn widen(&mut self) {
@@ -349,7 +349,7 @@ impl ListData {
         }
     }
 
-    /// 同じ種類の並びの、空の `list`（要素 `n` 個分の領域を先に取る）。連結・繰り返しの結果が元の並びの種類を保つ（D-16）。
+    /// 同じ種類の配列の、空の `list`（要素 `n` 個分の領域を先に取る）。連結・繰り返しの結果が元の配列の種類を保つ（D-16）。
     pub fn empty_like(&self, n: usize) -> Self {
         Self::with_kind(self.kind(), n)
     }
@@ -416,9 +416,9 @@ impl ListData {
         }
     }
 
-    /// 要素の並びを `&[Value]` として `f` に渡す。`Value` の並びはそのまま、数の並びは写した並び、ポインタの並びは参照の数を足さずに
-    /// 見せる並びを渡す（読むだけの関数へ渡す道。
-    /// 速さが要る道は [`Self::iter`] / [`Self::get`] で読むこと）。
+    /// 要素の配列を `&[Value]` として `f` に渡す。`Value` の配列はそのまま、数の配列は写した並び、ポインタの配列は参照カウントを足さずに
+    /// 見せる並びを渡す（読むだけの関数へ渡す経路。
+    /// 速さが要る経路は [`Self::iter`] / [`Self::get`] で読むこと）。
     ///
     /// 例: `let n = xs.with_slice(|s| count_plain(s));`
     pub fn with_slice<R>(&self, f: impl FnOnce(&[Value]) -> R) -> R {
@@ -426,19 +426,19 @@ impl ListData {
             Store::Val(items) => f(items),
             Store::F64(_) | Store::I64(_) => f(&self.to_vec()),
             Store::Obj(items) => {
-                // 参照の数を足さずに見せる並び（`ManuallyDrop` なので、並びを捨てても要素の参照は減らない）
+                // 参照カウントを足さずに見せる並び（`ManuallyDrop` なので、配列を捨てても要素の参照は減らない）
                 let view: Vec<std::mem::ManuallyDrop<Value>> = items
                     .iter()
                     // SAFETY: 要素は `self`（この呼び出しの間は借りている）が持つ
                     .map(|r| std::mem::ManuallyDrop::new(Value::Instance(std::mem::ManuallyDrop::into_inner(unsafe { r.alias_unowned() }))))
                     .collect();
-                // SAFETY: `ManuallyDrop<Value>` は `Value` と同じ並び（`repr(transparent)`）
+                // SAFETY: `ManuallyDrop<Value>` は `Value` と同じレイアウト（`repr(transparent)`）
                 f(unsafe { std::slice::from_raw_parts(view.as_ptr().cast::<Value>(), view.len()) })
             }
         }
     }
 
-    /// 要素ごとに `f` で写した、同じ種類の並びの `list`（ディープコピー）。数の並びは数をそのまま写す（数のコピーは同じ数なので `f` を
+    /// 要素ごとに `f` で写した、同じ種類の配列の `list`（ディープコピー）。数の配列は数をそのまま写す（数のコピーは同じ数なので `f` を
     /// 呼ばない）。
     ///
     /// 例: `let copy = xs.map_copy(Interpreter::deep_copy_value);`
@@ -460,7 +460,7 @@ impl ListData {
         matches!(self.store, Store::F64(_) | Store::I64(_))
     }
 
-    /// 要素を全部 `vals` に替える（並びの種類は保つ。入らない値があれば広げる）。並べ替えた結果を戻す道（`sort`）が使う。
+    /// 要素を全部 `vals` に替える（配列の種類は保つ。入らない値があれば広げる）。並べ替えた結果を戻す経路（`sort`）が使う。
     pub fn replace_all(&mut self, vals: Vec<Value>) {
         let kind = self.kind();
         self.store = Store::Val(vals);
@@ -476,7 +476,7 @@ impl ListData {
         usize::try_from(i).ok().filter(|&i| i < self.len())
     }
 
-    /// 範囲 `range` の要素を写した、同じ種類の並びの `list`（切り出し・範囲は呼ぶ側が確かめる・D-16）。
+    /// 範囲 `range` の要素を写した、同じ種類の配列の `list`（切り出し・範囲は呼ぶ側が確かめる・D-16）。
     pub fn slice_range(&self, range: std::ops::Range<usize>) -> ListData {
         let store = match &self.store {
             Store::Val(v) => Store::Val(v[range].to_vec()),
@@ -487,7 +487,7 @@ impl ListData {
         ListData { store }
     }
 
-    /// 添字の並び `idx` の要素を写した、同じ種類の並びの `list`（飛び飛びの切り出し・添字は呼ぶ側が確かめる・D-16）。
+    /// 添字の配列 `idx` の要素を写した、同じ種類の配列の `list`（飛び飛びの切り出し・添字は呼ぶ側が確かめる・D-16）。
     pub fn select(&self, idx: impl IntoIterator<Item = usize>) -> ListData {
         let store = match &self.store {
             Store::Val(v) => Store::Val(idx.into_iter().map(|i| v[i].clone()).collect()),
@@ -498,17 +498,17 @@ impl ListData {
         ListData { store }
     }
 
-    /// 値 `v` が今の並びに（広げずに）入るか。
+    /// 値 `v` が今の配列に（広げずに）入るか。
     #[inline]
     pub fn fits(&self, v: &Value) -> bool {
         fits_kind(&self.store, v)
     }
 
-    /// 要素 `i`（範囲の内）を `v` に替え、前の値を返す。今の並びに入らない値なら替えずに `v` を返す（速い道が今までの入口へ回す・
+    /// 要素 `i`（範囲の内）を `v` に替え、前の値を返す。今の配列に入らない値なら替えずに `v` を返す（高速パスが今までの入口へ回す・
     /// 入口が広げて書く）。
     #[inline]
     pub fn replace_at(&mut self, i: usize, v: Value) -> Result<Value, Value> {
-        // ⚠ 並びの種類で先に分ける（値と組にして照らすと、`Value` の並びの道でも値を余計に動かす）
+        // ⚠ 配列の種類で先に分ける（値と組にして照らすと、`Value` の配列の経路でも値を余計に動かす）
         match &mut self.store {
             Store::Val(items) => Ok(std::mem::replace(&mut items[i], v)),
             Store::F64(items) => match v {
@@ -526,7 +526,7 @@ impl ListData {
         }
     }
 
-    /// [`Self::replace_at`] の、範囲の外も `v` を返す形（辞書の速い道が使う・範囲の確かめを 1 回で済ませる）。
+    /// [`Self::replace_at`] の、範囲の外も `v` を返す形（辞書の高速パスが使う・範囲の確かめを 1 回で済ませる）。
     #[inline]
     pub fn try_replace_at(&mut self, i: usize, v: Value) -> Result<Value, Value> {
         match &mut self.store {
@@ -559,7 +559,7 @@ impl ListData {
         }
     }
 
-    /// 末尾に足す（入らない値なら並びを広げてから）。
+    /// 末尾に足す（入らない値なら配列を広げてから）。
     #[inline]
     pub fn push(&mut self, v: Value) {
         if let Err(v) = self.try_push(v) {
@@ -568,10 +568,10 @@ impl ListData {
         }
     }
 
-    /// 末尾に足す。今の並びに入らない値なら足さずに `v` を返す（速い道が今までの入口へ回す・入口が広げて足す）。
+    /// 末尾に足す。今の配列に入らない値なら足さずに `v` を返す（高速パスが今までの入口へ回す・入口が広げて足す）。
     #[inline]
     pub fn try_push(&mut self, v: Value) -> Result<(), Value> {
-        // ⚠ 並びの種類で先に分ける（`replace_at` と同じ理由）
+        // ⚠ 配列の種類で先に分ける（`replace_at` と同じ理由）
         match &mut self.store {
             Store::Val(items) => items.push(v),
             Store::F64(items) => match v {
@@ -590,7 +590,7 @@ impl ListData {
         Ok(())
     }
 
-    /// 要素 `i`（範囲の内）を `v` に替え、前の値を返す（入らない値なら並びを広げてから）。
+    /// 要素 `i`（範囲の内）を `v` に替え、前の値を返す（入らない値なら配列を広げてから）。
     pub fn set(&mut self, i: usize, v: Value) -> Value {
         self.make_room_for(&v);
         match self.replace_at(i, v) {
@@ -599,14 +599,14 @@ impl ListData {
         }
     }
 
-    /// 末尾に並べて足す（入らない値があれば並びを広げてから）。
+    /// 末尾に並べて足す（入らない値があれば配列を広げてから）。
     pub fn extend(&mut self, vals: impl IntoIterator<Item = Value>) {
         for v in vals {
             self.push(v);
         }
     }
 
-    /// 範囲 `range` を `vals` に置き換える（範囲は呼ぶ側が確かめる・入らない値があれば並びを広げてから）。
+    /// 範囲 `range` を `vals` に置き換える（範囲は呼ぶ側が確かめる・入らない値があれば配列を広げてから）。
     pub fn splice(&mut self, range: std::ops::Range<usize>, vals: Vec<Value>) {
         if vals.iter().any(|v| !self.fits(v)) {
             self.widen();
@@ -658,7 +658,7 @@ impl ListData {
     }
 
     /// 要素 `i`（範囲の内）が種類どおりの数（`float` なら `float`・偽なら `int`）なら、その数のポインタ。⚠ ポインタは、次に並びに触るまで。
-    /// 生成コードがその場で数を読み書きする道（`ops::item_fast::num_item_ptr`）が使う。
+    /// 生成コードがその場で数を読み書きする経路（`ops::item_fast::num_item_ptr`）が使う。
     #[inline]
     pub fn num_slot_ptr(&mut self, i: usize, float: bool) -> Option<*mut u64> {
         match &mut self.store {
@@ -673,8 +673,8 @@ impl ListData {
         }
     }
 
-    /// 数の並び（`f64` / `i64`）なら、要素の領域の先頭のポインタ（8 バイトの要素が `len()` 個続く）。`Value`・ポインタの並びは `None`。
-    /// C の関数へ写さずに渡す道（`ArPtrProtocol`・object_memory_plan.md 2-8 の ⅱ）が使う。書くなら [`Self::num_data_ptr_mut`]。
+    /// 数の配列（`f64` / `i64`）なら、要素の領域の先頭のポインタ（8 バイトの要素が `len()` 個続く）。`Value`・ポインタの配列は `None`。
+    /// C の関数へ写さずに渡す経路（`ArPtrProtocol`・object_memory_plan.md 2-8 の ⅱ）が使う。書くなら [`Self::num_data_ptr_mut`]。
     #[inline]
     pub fn num_data_ptr(&self) -> Option<*const u64> {
         match &self.store {
@@ -694,7 +694,7 @@ impl ListData {
         }
     }
 
-    /// `Value` の並びなら、その要素の並び（数の並びは `None`）。ポインタで要素を読む速い道（VM の `xs[i]`）が使う。
+    /// `Value` の配列なら、その要素の配列（数の配列は `None`）。ポインタで要素を読む高速パス（VM の `xs[i]`）が使う。
     #[inline]
     pub fn values(&self) -> Option<&[Value]> {
         match &self.store {
@@ -703,9 +703,9 @@ impl ListData {
         }
     }
 
-    /// ポインタの並びなら、その並びを写さずに共有したもの（要素の参照の数は変えない・この `list` に書くと書く側が並びを写す）。
-    /// 生成コードの `for` の入口（`iter_begin_pinned`・3-1 の ⅲ の ④）が使う。⚠ 共有した並びの要素を値として外へ出さないこと
-    /// （参照の数が並び 1 つ分しか無い・`obj_run.rs` の頭）。
+    /// ポインタの配列なら、その配列を写さずに共有したもの（要素の参照カウントは変えない・この `list` に書くと書く側が配列を写す）。
+    /// 生成コードの `for` の入口（`iter_begin_pinned`・3-1 の ⅲ の ④）が使う。⚠ 共有した配列の要素を値として外へ出さないこと
+    /// （参照カウントが並び 1 つ分しか無い・`obj_run.rs` の頭）。
     #[inline]
     pub fn obj_run(&self) -> Option<ObjShare> {
         match &self.store {
@@ -714,7 +714,7 @@ impl ListData {
         }
     }
 
-    /// `Value` の並びなら、その要素の並びを書くために（数の並びは `None`）。
+    /// `Value` の配列なら、その要素の配列を書くために（数の配列は `None`）。
     #[inline]
     pub fn values_mut(&mut self) -> Option<&mut [Value]> {
         match &mut self.store {

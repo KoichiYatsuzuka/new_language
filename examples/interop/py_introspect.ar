@@ -1,6 +1,6 @@
 # py_introspect.ar — issubclass / callable / getattr / hasattr / setattr を使う Python のコードと、Arrow から CPython のクラスを調べる
 #
-# 対になる誤りの例: py_introspect_error.ar
+# 対になるエラーの例: py_introspect_error.ar
 #
 # Arrow の `issubclass(m.Puppy, m.Animal)` / `callable(m.Dog)` は CPython のクラスを受ける（CPython の `issubclass`・
 # pandas_import_plan.md 3-1）。片方だけ CPython のクラスなら偽（Arrow のクラスと継承でつながらない）。

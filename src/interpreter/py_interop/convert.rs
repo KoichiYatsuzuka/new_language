@@ -1,4 +1,4 @@
-// interpreter/py_interop/convert.rs — Arrow の値と Python の物の変換（`ar_to_py` / `py_to_tl`）。
+// interpreter/py_interop/convert.rs — Arrow の値と Python のオブジェクトの変換（`ar_to_py` / `py_to_tl`）。
 
 use super::*;
 
@@ -15,7 +15,7 @@ pub fn ar_to_py(py: Python<'_>, val: &Value) -> PyResult<PyObject> {
         Value::Bool(b) => Ok(b.to_object(py)),
         Value::None => Ok(py.None()),
         // ⚠⚠ Arrow の list / dict / set は**キャストせずには渡さない**（pandas_import_plan.md の D-12・2-11）。写して渡すと Python の
-        //   書き換えが戻らず、包んで渡すと pandas などが壊れる（6.8）。`=> py_list[T]` で CPython の物にする（`cast_to_python`）。
+        //   書き換えが戻らず、包んで渡すと pandas などが壊れる（6.8）。`=> py_list[T]` で CPython のオブジェクトにする（`cast_to_python`）。
         //   以前はここで深く写していた
         Value::List(_) | Value::FrozenList { .. } => Err(arrow_collection_to_python("list")),
         Value::Dict(_) => Err(arrow_collection_to_python("dict")),
@@ -33,7 +33,7 @@ pub fn ar_to_py(py: Python<'_>, val: &Value) -> PyResult<PyObject> {
         Value::Bytes(b) => Ok(PyBytes::new_bound(py, b).into()),
         Value::PyObject(h) => Ok(h.to_py(py)),
         // スライス → Python の `slice`（境界は何でも・省略は None・pandas_import_plan.md 2-3）。`a[1:, 0]` の添字は
-        // スライスを持つタプルなので、上のタプルの腕からここへ来る。
+        // スライスを持つタプルなので、上のタプルのアームからここへ来る。
         Value::Slice(s) => {
             let part = |v: &Option<Value>| v.as_ref().map_or_else(|| Ok(py.None()), |v| ar_to_py(py, v));
             let (begin, end, step) = (part(&s.begin)?, part(&s.end)?, part(&s.step)?);
@@ -77,8 +77,8 @@ fn arrow_collection_to_python(kind: &str) -> PyErr {
     ))
 }
 
-/// 例外の `args` を CPython の物にする（[`stash_arrow_raised`]）。Arrow の list などは**写す**。
-/// ⚠ ここだけ写すのは、例外の `args` が投げたときの値の記録で、Python が書き換えて Arrow へ戻す物ではないから（Arrow へ戻った
+/// 例外の `args` を CPython のオブジェクトにする（[`stash_arrow_raised`]）。Arrow の list などは**写す**。
+/// ⚠ ここだけ写すのは、例外の `args` が投げたときの値の記録で、Python が書き換えて Arrow へ戻すオブジェクトではないから（Arrow へ戻った
 ///   例外は元の Arrow の例外に戻る・2-5）。ほかの場所で写すのはキャスト（`=> py_list[T]`）だけ（D-12）。
 pub(super) fn exception_arg_to_py(py: Python<'_>, val: &Value) -> PyResult<PyObject> {
     let items = |vs: &[Value]| vs.iter().map(|v| exception_arg_to_py(py, v)).collect::<PyResult<Vec<_>>>();
@@ -104,27 +104,27 @@ pub(super) fn exception_arg_to_py(py: Python<'_>, val: &Value) -> PyResult<PyObj
 /// 組み込みの型**そのもの**（派生は含まない）の `int` / `float` / `str` / `bool` / `None` を写す（[`py_to_tl`] の先頭）。
 /// どれでもなければ `None`。
 ///
-/// ⚠ 要素を 1 つずつ写す所（`=> list[T]`・`for x in pl`）の大半はこれらで、[`py_to_tl`] の下の道は 1 つにつき型の名前の文字列を
-///   作り、float / str は整数の取り出しを失敗させて例外の物まで作っていた（pandas_import_plan.md の 4-1）。型のポインタを比べるだけ
-///   なら Python のコードは走らないので、下の道と結果は変わらない（派生は `__index__` などを上書きできるので下の道を通す）。
+/// ⚠ 要素を 1 つずつ写す所（`=> list[T]`・`for x in pl`）の大半はこれらで、[`py_to_tl`] の下の経路は 1 つにつき型の名前の文字列を
+///   作り、float / str は整数の取り出しを失敗させて例外のオブジェクトまで作っていた（pandas_import_plan.md の 4-1）。型のポインタを比べるだけ
+///   なら Python のコードは走らないので、下の経路と結果は変わらない（派生は `__index__` などを上書きできるので下の経路を通す）。
 #[inline]
 fn py_to_tl_exact(obj: &Bound<'_, PyAny>) -> Option<Value> {
     use std::ptr::addr_of_mut;
     let p = obj.as_ptr();
-    // SAFETY: `obj` は GIL の下で生きている物。組み込みの型の静的な型オブジェクトと比べて、中身を読むだけ。
+    // SAFETY: `obj` は GIL の下で生きているオブジェクト。組み込みの型の静的な型オブジェクトと比べて、中身を読むだけ。
     unsafe {
         let ty = ffi::Py_TYPE(p);
         if ty == addr_of_mut!(ffi::PyLong_Type) {
             let mut overflow = 0;
             let n = ffi::PyLong_AsLongLongAndOverflow(p, &mut overflow);
-            // ⚠ i64 に入らない int は Python のオブジェクトのまま（下の道の 2-6 と同じ）
+            // ⚠ i64 に入らない int は Python のオブジェクトのまま（下の経路の 2-6 と同じ）
             return Some(if overflow == 0 { Value::Int(n) } else { Value::PyObject(PyObjHandle::from_bound(obj)) });
         }
         if ty == addr_of_mut!(ffi::PyFloat_Type) {
             return Some(Value::Float(ffi::PyFloat_AS_DOUBLE(p)));
         }
         if ty == addr_of_mut!(ffi::PyUnicode_Type) {
-            // ⚠ UTF-8 にできない str（孤立サロゲート）は `None` で下の道へ（Python のオブジェクトのまま）
+            // ⚠ UTF-8 にできない str（孤立サロゲート）は `None` で下の経路へ（Python のオブジェクトのまま）
             return obj.downcast::<PyString>().ok()?.to_str().ok().map(Value::str);
         }
         if ty == addr_of_mut!(ffi::PyBool_Type) {
@@ -161,7 +161,7 @@ pub fn py_to_tl(py: Python<'_>, obj: &Bound<'_, PyAny>) -> Value {
         return v;
     }
     // 唯一の値（`...`・`NotImplemented`）は Arrow の同じ値（`ar_to_py` の逆・pandas_import_plan.md 3-1）。
-    // ⚠ 以前は CPython の物のまま届いたので、`pe.pick() === Ellipsis` が偽で、`let` でも受けられなかった。
+    // ⚠ 以前は CPython のオブジェクトのまま届いたので、`pe.pick() === Ellipsis` が偽で、`let` でも受けられなかった。
     for (single, kind) in [
         (py.Ellipsis(), crate::interpreter::BuiltinClass::Ellipsis),
         (py.NotImplemented(), crate::interpreter::BuiltinClass::NotImplemented),
@@ -178,8 +178,8 @@ pub fn py_to_tl(py: Python<'_>, obj: &Bound<'_, PyAny>) -> Value {
             return Value::Bool(b);
         }
     }
-    // ⚠ `__index__` が無い物は整数の取り出しが必ず失敗する。先に見て、失敗のたびに例外の物を作らない（4-1）。
-    // ⚠ 長さを持つ物（容器・numpy の `ndarray`。0 次元の配列は `__index__` が成功する）は整数にしない（Python の物のまま）。
+    // ⚠ `__index__` が無いオブジェクトは整数の取り出しが必ず失敗する。先に見て、失敗のたびに例外のオブジェクトを作らない（4-1）。
+    // ⚠ 長さを持つオブジェクト（容器・numpy の `ndarray`。0 次元の配列は `__index__` が成功する）は整数にしない（Python のオブジェクトのまま）。
     //   型スタブも容器はクラスの型で読む（`py_numeric_class`・pandas_import_plan.md の 6-11）。以前は 0 次元の配列や
     //   `__index__` を持つ容器が黙って int になり、型スタブの型（クラス）と食い違った
     if unsafe { ffi::PyIndex_Check(obj.as_ptr()) } != 0 && !py_type_has_len(obj) {
@@ -229,9 +229,9 @@ pub fn py_to_tl(py: Python<'_>, obj: &Bound<'_, PyAny>) -> Value {
         use pyo3::types::PyBytesMethods;
         return Value::Bytes(b.as_bytes().into());
     }
-    // ⚠⚠ list / dict / set は**写さずに CPython の物のまま**（`py_list` / `py_dict` / `py_set`・pandas_import_plan.md の D-8・D-12・
+    // ⚠⚠ list / dict / set は**写さずに CPython のオブジェクトのまま**（`py_list` / `py_dict` / `py_set`・pandas_import_plan.md の D-8・D-12・
     //   2-7）。Python の書き換えが Arrow から見え、Arrow の書き換えも Python から見える（CPython と同じ）。Arrow の list などにするには
-    //   `=> list[T]`。以前はここで Arrow の list / dict / set に写していた（Python の書き換えが戻らない・同じ物でなくなる）。
+    //   `=> list[T]`。以前はここで Arrow の list / dict / set に写していた（Python の書き換えが戻らない・同じオブジェクトでなくなる）。
     if obj.is_instance_of::<PyList>() || obj.is_instance_of::<PyDict>() || obj.is_instance_of::<PySet>() {
         return Value::PyObject(PyObjHandle::from_bound(obj));
     }

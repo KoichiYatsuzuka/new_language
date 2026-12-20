@@ -1,8 +1,8 @@
 # py_array_cast.ar — numpy の配列を Arrow のリストにする（pandas_import_plan.md の 4-3）
 #
-# `a => list[float]` は `a.tolist() => list[float]` と同じ意味。数値の配列はバッファを直接読むので、要素ごとに Python の物を作らない。
-# 読めない形（`float16`・逆のバイト順）は `tolist()` の道を通るので、値は同じ。
-# ここでは、どの形も `tolist()` の道と同じ値になることを確かめる。
+# `a => list[float]` は `a.tolist() => list[float]` と同じ意味。数値の配列はバッファを直接読むので、要素ごとに Python のオブジェクトを作らない。
+# 読めない形（`float16`・逆のバイト順）は `tolist()` の経路を通るので、値は同じ。
+# ここでは、どの形も `tolist()` の経路と同じ値になることを確かめる。
 #
 # 期待される出力:
 #   float64: [1.5, 2.5, -0.5]
@@ -70,17 +70,17 @@ print("Fortran order:", fortran => list[list[int]])
 mut none = np.zeros(0) mustbe np.ndarray
 print("empty:", none => list[float])
 
-# numpy のほかにも、数値のバッファを持つ物は同じ
+# numpy のほかにも、数値のバッファを持つオブジェクトは同じ
 mut raw = ar.array("d", [0.5, 1.5] => py_list[float])
 check("array.array", (raw => list[float]) == [0.5, 1.5])
 
-# ── `tolist()` の道を通る形（値は同じ）──────────────────────────────────────
+# ── `tolist()` の経路を通る形（値は同じ）──────────────────────────────────────
 mut half = f64.astype("float16") mustbe np.ndarray
 check("float16", (half => list[float]) == [1.5, 2.5, -0.5])
 mut swapped = f64.astype(">f8") mustbe np.ndarray
 check("big-endian", (swapped => list[float]) == [1.5, 2.5, -0.5])
 
-# `uint64` の i64 に入らない値は OverflowError（`tolist()` の道と同じ）
+# `uint64` の i64 に入らない値は OverflowError（`tolist()` の経路と同じ）
 mut minus = np.array([-1] => py_list[int]) mustbe np.ndarray
 mut huge = minus.astype("uint64") mustbe np.ndarray
 try:

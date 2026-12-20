@@ -43,7 +43,7 @@ pub enum DeclKind {
     /// `from X import Y` の `Y` で、正体が分からないもの（import が読めなかった・`X` に `Y` が無い）。
     ///
     /// ⚠ 以前は `from X import Y` の `Y` を一律に `Module` にしていた（関数もクラスもモジュール色・
-    ///   VSIX_update_plan.md B）。分からないものを別の種類に見せない。誤りは診断が別に出している。
+    ///   VSIX_update_plan.md B）。分からないものを別の種類に見せない。エラーは診断が別に出している。
     Unresolved,
 }
 
@@ -201,12 +201,12 @@ pub struct EditorIndex {
     /// 構文エラーで止まったときの、**いちばん内側の読みかけの文の先頭の行**（1 始まり）と、そのときのトークンの添字。
     ///
     /// 拡張の立ち直り（`crates/arrow-frontend` の `analyze` の `recover_parse`・open_bugs.md #68）が、どの行を
-    /// 差し替えて読み直すかを決めるのに使う。誤りが外側の文へ伝わる間は、同じトークンで止まった誤りなので上書きしない
+    /// 差し替えて読み直すかを決めるのに使う。エラーが外側の文へ伝わる間は、同じトークンで止まったエラーなので上書きしない
     /// （`Parser::note_failed_stmt`）。
     pub failed_stmt: Option<(usize, usize)>,
-    /// 読み込めなかった import（位置と誤りの文面）。
+    /// 読み込めなかった import（位置とエラーの文面）。
     ///
-    /// CLI は import 先を読めなければ構文解析を止める（`ParseError`）。拡張は止めずに、その文の誤りとして
+    /// CLI は import 先を読めなければ構文解析を止める（`ParseError`）。拡張は止めずに、その文のエラーとして
     /// 控えて**空の body で続ける**（ファイルの残りの解析を生かす・`Parser::try_import`）。
     /// 位置は CLI が止まる位置（そのときのトークン・[`Self::parse_error_pos`] と同じ規則）。
     pub import_errors: Vec<(Pos, String)>,

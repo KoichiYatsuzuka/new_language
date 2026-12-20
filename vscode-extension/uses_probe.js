@@ -2,7 +2,7 @@
 //
 //   ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" uses_probe.js <out.tsv>
 //
-// stress.js は宣言の位置しか調べないので、「使っている位置が別の宣言に結び付く」誤り（§0 の A1〜A3・A12）は
+// stress.js は宣言の位置しか調べないので、「使っている位置が別の宣言に結び付く」エラー（§0 の A1〜A3・A12）は
 // そちらでは数えられない。変更の前後で出力を比べ、hover / 定義が消えた・変わった位置を全部見るための道具。
 // out_debug/ を使うので、事前に `npx tsc -p tsconfig.debug.json` を通しておくこと。
 'use strict';

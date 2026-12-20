@@ -2,7 +2,7 @@
 #
 # モジュールの本体が見るのは組み込みとそのモジュールの名前だけ（実行時と同じ）。以前は関数のシグネチャの表を
 # 名前だけで引いたので、メインの `fn len(xs: list[int])` で counter.ar の `len(xs)`（xs: list[str]）まで検査され、
-# 偽の静的な誤り（argument 0 of 'len' expects 'list[int]'）が出ていた。
+# 偽の静的なエラー（argument 0 of 'len' expects 'list[int]'）が出ていた。
 from ..lib.check import check_eq
 
 import main_fn_mods.counter as c

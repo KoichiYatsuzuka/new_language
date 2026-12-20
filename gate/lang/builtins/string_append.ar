@@ -118,7 +118,7 @@ let long = long_text(50000)
 check_eq(long[0], 150000, "the length of a long text")
 check(long[1] == long[2] and long[1] == 225000, "the digits of a long text")
 
-# 束縛メソッドの受け手: 同じボックスを指す長さの違う文字列は別の受け手
+# 束縛メソッドのレシーバ: 同じボックスを指す長さの違う文字列は別のレシーバ
 mut grown = "ab"
 grown += "c"
 let upper_before = grown.upper

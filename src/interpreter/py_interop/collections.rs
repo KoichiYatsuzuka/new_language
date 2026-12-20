@@ -8,7 +8,7 @@ use super::*;
 //
 // 中身が CPython の list / dict / set の組み込みの型。Arrow の list / dict / set とはキャスト `=>` で写す。写すのは
 // **キャスト先の型の深さまで**（`[[1]] => py_list[py_list[int]]` は中も CPython の list・`pl => list[py_list[int]]` は外側だけ）で、
-// 写しながら要素を宣言の型と照合する（違えば `TypeError`）。`py_*` から `py_*` へは写さずに照合だけする（同じ物を返す）。
+// 写しながら要素を宣言の型と照合する（違えば `TypeError`）。`py_*` から `py_*` へは写さずに照合だけする（同じオブジェクトを返す）。
 
 /// CPython の list / dict / set（派生も・`isinstance`）なら `"list"` / `"dict"` / `"set"`。
 pub fn py_collection_kind(h: &PyObjHandle) -> Option<&'static str> {
@@ -47,8 +47,8 @@ pub fn py_dict_pairs(h: &PyObjHandle) -> Option<Vec<(Value, Value)>> {
     })
 }
 
-/// `val => target`（`target` は `py_list[T]` / `py_dict[K, V]` / `py_set[T]`）。Arrow のコレクションは写し、CPython の物は
-/// 照合して同じ物を返す。
+/// `val => target`（`target` は `py_list[T]` / `py_dict[K, V]` / `py_set[T]`）。Arrow のコレクションは写し、CPython のオブジェクトは
+/// 照合して同じオブジェクトを返す。
 pub fn cast_to_python(val: &Value, target: &crate::type_check::InferredType) -> Result<Value, String> {
     with_py(|py| {
         let obj = to_python_as(py, val, target).map_err(|e| cast_error(target, e))?;
@@ -61,7 +61,7 @@ pub fn cast_from_python(h: &PyObjHandle, target: &crate::type_check::InferredTyp
     with_py(|py| from_python_as(py, &h.bind(py), target).map_err(|e| cast_error(target, e)))
 }
 
-/// キャストの誤り。⚠ `int` に入らない整数は `OverflowError` のまま（ほかの境界と同じ・ffi_value_exchange_plan.md の 7-9）。
+/// キャストのエラー。⚠ `int` に入らない整数は `OverflowError` のまま（ほかの境界と同じ・ffi_value_exchange_plan.md の 7-9）。
 fn cast_error(target: &crate::type_check::InferredType, e: String) -> String {
     if e.starts_with("OverflowError:") {
         e
@@ -75,7 +75,7 @@ fn element_mismatch(got: &str, want: &crate::type_check::InferredType) -> String
     format!("found an element of type '{got}' where '{want}' was expected")
 }
 
-/// Arrow の値 `val` を、型 `ty` の CPython の物にする（`=> py_list[..]` の要素ごとの処理）。
+/// Arrow の値 `val` を、型 `ty` の CPython のオブジェクトにする（`=> py_list[..]` の要素ごとの処理）。
 fn to_python_as(py: Python<'_>, val: &Value, ty: &crate::type_check::InferredType) -> Result<PyObject, String> {
     use crate::type_check::InferredType as T;
     let items_of = |v: &Value| -> Option<Vec<Value>> {
@@ -89,7 +89,7 @@ fn to_python_as(py: Python<'_>, val: &Value, ty: &crate::type_check::InferredTyp
         }
     };
     match (ty, val) {
-        // CPython の物は照合だけして同じ物（`py_list[Any]` → `py_list[int]`）
+        // CPython のオブジェクトは照合だけして同じオブジェクト（`py_list[Any]` → `py_list[int]`）
         (T::PyList(_) | T::PyDict(..) | T::PySet(_), Value::PyObject(h)) => {
             let obj = h.bind(py);
             check_python_as(py, &obj, ty)?;
@@ -124,7 +124,7 @@ fn to_python_as(py: Python<'_>, val: &Value, ty: &crate::type_check::InferredTyp
             .find_map(|t| to_python_as(py, v, t).ok())
             .ok_or_else(|| element_mismatch(&type_name_of(v), ty)),
         // ⚠ Arrow のコレクションは、キャスト先の型が CPython のコレクションを指すときだけ写す（D-12）。`py_list[Any]` の要素の
-        //   Arrow の list を黙って写さない（どの深さまで CPython の物にするかが型に書かれていない）
+        //   Arrow の list を黙って写さない（どの深さまで CPython のオブジェクトにするかが型に書かれていない）
         (_, Value::List(_) | Value::FrozenList { .. } | Value::Dict(_) | Value::Set(_)) => Err(format!(
             "{} (an Arrow {} can only become a py_list / py_dict / py_set; write it in the element type)",
             element_mismatch(&type_name_of(val), ty),
@@ -140,7 +140,7 @@ fn to_python_as(py: Python<'_>, val: &Value, ty: &crate::type_check::InferredTyp
     }
 }
 
-/// CPython の物 `obj` を型 `ty` の Arrow の値にする（`=> list[..]` の要素ごとの処理）。`ty` が `py_*` なら照合だけして同じ物。
+/// CPython のオブジェクト `obj` を型 `ty` の Arrow の値にする（`=> list[..]` の要素ごとの処理）。`ty` が `py_*` なら照合だけして同じオブジェクト。
 fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check::InferredType) -> Result<Value, String> {
     use crate::type_check::InferredType as T;
     let kind_err = || element_mismatch(&py_type_name_of(obj), ty);
@@ -153,7 +153,7 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
             let Ok(list) = obj.downcast::<PyList>() else {
                 // 数値の配列（numpy の配列など）は `a.tolist() => list[T]` と同じ意味（pandas_import_plan.md の 4-3）。⚠ 読めない形
                 // （float16・逆のバイト順・`uint64` のあふれ・バッファを持たない pandas の Series）は本当に `tolist()` を呼ぶので、
-                // 値と誤りは同じになる
+                // 値とエラーは同じになる
                 if let Some(v) = read_numeric_buffer(py, obj, ty) {
                     return Ok(v);
                 }
@@ -167,7 +167,7 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
             for x in list.iter() {
                 items.push(from_python_as(py, &x, e)?);
             }
-            // 並びは宣言の型で決める（`list[float]` は `f64` の並び・object_memory_plan.md D-16・2-8）
+            // 配列は宣言の型で決める（`list[float]` は `f64` の配列・object_memory_plan.md D-16・2-8）
             Ok(Value::List(crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(items, crate::type_check::list_elem_kind(ty)))))
         }
         T::SetOf(e) => {
@@ -191,7 +191,7 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
                 let (k, v) = (from_python_as(py, &k, kt)?, from_python_as(py, &v, vt)?);
                 crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v)?;
             }
-            // 値の並びは宣言の型で決める（上の `list` と同じ）
+            // 値の配列は宣言の型で決める（上の `list` と同じ）
             dict.pack_values(crate::type_check::list_elem_kind(ty));
             Ok(Value::Dict(crate::interpreter::DictRef::new(dict)))
         }
@@ -211,7 +211,7 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
                 Verdict::Ok | Verdict::Unverifiable => Ok(v),
                 Verdict::Coerce(c) => Ok(c),
                 Verdict::Mismatch { actual } => Err(element_mismatch(&actual, ty)),
-                // ⚠ 以前は `_ =>` で通していたので、`pl => list[int]` の結果に Python の物（i64 に入らない int）が混ざった
+                // ⚠ 以前は `_ =>` で通していたので、`pl => list[int]` の結果に Python のオブジェクト（i64 に入らない int）が混ざった
                 Verdict::Overflow { value } => Err(format!(
                     "OverflowError: an element read from Python is {value}, which does not fit in `int` (64-bit; declared `{ty}`)"
                 )),
@@ -284,12 +284,12 @@ struct BufferRead {
     elem: BufferElem,
     /// 整数を `float` にする（宣言の要素が `float` のとき）。
     int_as_float: bool,
-    /// 宣言の要素が `int`（`i64` の並びで作る）。
+    /// 宣言の要素が `int`（`i64` の配列で作る）。
     int_target: bool,
 }
 
 /// `dim` 次元目から下を Arrow のリストにする（`start` はこの次元の先頭）。`i64` に入らない `uint64` があれば `None`。
-/// 最も内側のリストは宣言の要素の型の並びで作る（`list[float]` は `f64` の並び・`list[int]` は `i64` の並び・object_memory_plan.md
+/// 最も内側のリストは宣言の要素の型の配列で作る（`list[float]` は `f64` の配列・`list[int]` は `i64` の配列・object_memory_plan.md
 /// D-16・2-8）。
 ///
 /// # Safety
@@ -306,7 +306,7 @@ unsafe fn read_buffer_dim(view: &ffi::Py_buffer, dim: usize, start: *const u8, h
         }
         return Some(out);
     }
-    // 宣言の要素が `float` なら `f64` の並び（整数も float にする）、`int` なら `i64` の並び。`bool` と `Any` は `Value` の並び
+    // 宣言の要素が `float` なら `f64` の配列（整数も float にする）、`int` なら `i64` の配列。`bool` と `Any` は `Value` の配列
     let kind = match how.elem {
         _ if how.int_as_float => ListElemKind::F64,
         BufferElem::F64 | BufferElem::F32 => ListElemKind::Val,
@@ -346,18 +346,18 @@ unsafe fn read_buffer_dim(view: &ffi::Py_buffer, dim: usize, start: *const u8, h
     Some(out)
 }
 
-/// `obj` の数値のバッファ（numpy の配列など）を、型 `ty`（`list[float]`・`list[list[int]]` など）の Arrow のリストにする。CPython の物を
-/// 1 つも作らずに読む（pandas_import_plan.md の 4-3）。読めない形なら `None`（呼び出し側が `tolist()` の道へ回す）。
+/// `obj` の数値のバッファ（numpy の配列など）を、型 `ty`（`list[float]`・`list[list[int]]` など）の Arrow のリストにする。CPython のオブジェクトを
+/// 1 つも作らずに読む（pandas_import_plan.md の 4-3）。読めない形なら `None`（呼び出し側が `tolist()` の経路へ回す）。
 ///
-/// ⚠ `tolist()` を照合したときに通る組だけを読む（[`BufferElem::fits`]）。通らない組はここで誤りにせず `None` を返し、同じ誤りを `tolist()` の
-///   道に出させる。⚠ 次元の数は `ty` のリストの深さと同じでなければ読まない。
+/// ⚠ `tolist()` を照合したときに通る組だけを読む（[`BufferElem::fits`]）。通らない組はここでエラーにせず `None` を返し、同じエラーを `tolist()` の
+///   経路に出させる。⚠ 次元の数は `ty` のリストの深さと同じでなければ読まない。
 fn read_numeric_buffer(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check::InferredType) -> Option<Value> {
     use crate::type_check::InferredType as T;
     /// ⚠ `Py_buffer` は動かせない（中のポインタが自分のスロットを指すことがある）ので、その場に置いて指す。
     struct Release(*mut ffi::Py_buffer);
     impl Drop for Release {
         fn drop(&mut self) {
-            // SAFETY: `PyObject_GetBuffer` が成功した物を、GIL の下で 1 度だけ手放す
+            // SAFETY: `PyObject_GetBuffer` が成功したオブジェクトを、GIL の下で 1 度だけ手放す
             unsafe { ffi::PyBuffer_Release(self.0) }
         }
     }
@@ -392,7 +392,7 @@ fn read_numeric_buffer(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_
     }
 }
 
-/// CPython の物 `obj` が型 `ty`（`py_list[T]` など）に合うか、要素まで照合する（写さない）。
+/// CPython のオブジェクト `obj` が型 `ty`（`py_list[T]` など）に合うか、要素まで照合する（写さない）。
 fn check_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check::InferredType) -> Result<(), String> {
     use crate::type_check::InferredType as T;
     let want = match ty {
@@ -422,7 +422,7 @@ fn check_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_chec
     }
 }
 
-/// CPython の物の型の名前（組み込みの型はモジュールを付けない）。
+/// CPython のオブジェクトの型の名前（組み込みの型はモジュールを付けない）。
 pub(super) fn py_type_name_of(obj: &Bound<'_, PyAny>) -> String {
     let ty = obj.get_type();
     let name = ty.qualname().map(|s| s.to_string()).unwrap_or_else(|_| "object".to_string());

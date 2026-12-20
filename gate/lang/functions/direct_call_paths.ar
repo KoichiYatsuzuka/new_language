@@ -1,6 +1,6 @@
-# direct_call_paths.ar — VM の関数呼び出しの近道（speed_plan.md 3-1）が一般の道と同じ結果になること
-# 関数の値と、IC の当たる単一のメソッドを位置引数だけで呼ぶと、引数の並びを作らずに呼ばれる側の枠へ直接移す。近道は関数をコンパイルした後（2 回目から）に
-# 通るので、どれもループで何度か呼ぶ。`__cast__` が起きうる引数・可変長・名前つき引数・既定値は一般の道。
+# direct_call_paths.ar — VM の関数呼び出しの近道（speed_plan.md 3-1）が汎用の経路と同じ結果になること
+# 関数の値と、IC の当たる単一のメソッドを位置引数だけで呼ぶと、引数の配列を作らずに呼ばれる側の枠へ直接移す。近道は関数をコンパイルした後（2 回目から）に
+# 通るので、どれもループで何度か呼ぶ。`__cast__` が起きうる引数・可変長・名前つき引数・既定値は汎用の経路。
 from ...lib.check import check_eq
 
 class Wrapper:
@@ -81,7 +81,7 @@ fn positional() -> list[int]:
         out.append(sum3(i, i + 1, i + 2))
     return out
 
-# 呼ぶ物を値として持つ（関数の値の呼び出しも同じ道）
+# 呼ぶオブジェクトを値として持つ（関数の値の呼び出しも同じ経路）
 fn through_value() -> list[int]:
     let f = double
     mut out: list[int] = []
@@ -100,7 +100,7 @@ fn method_copies() -> list[int]:
         out.append(k.n)
     return out + acc.items
 
-# `let self` に `mut` の受け手は写す（`self` を返すので読むだけではない）
+# `let self` に `mut` のレシーバは写す（`self` を返すので読むだけではない）
 fn let_self_copies() -> list[int]:
     mut acc = Acc([1])
     mut out: list[int] = []
@@ -110,7 +110,7 @@ fn let_self_copies() -> list[int]:
         out.append(len(m.items))
     return out
 
-# 式の受け手（積み場から取り出す）
+# 式のレシーバ（積み場から取り出す）
 fn temp_receiver() -> list[int]:
     mut out: list[int] = []
     for i in range(3):

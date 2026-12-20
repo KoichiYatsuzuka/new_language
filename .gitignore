@@ -39,14 +39,14 @@ crates/arrow-frontend/target
 examples/**/_tmp_*.txt
 gate/**/_tmp_*.txt
 
-# ffi_value_exchange_plan.md 1-1 の C# フィクスチャ（ビルド成果物はプロジェクト直下へコピーされたものだけ追跡する）
+# ffi_value_exchange_plan.md 1-1 の C# フィクスチャ（ビルド成果オブジェクトはプロジェクト直下へコピーされたものだけ追跡する）
 examples/interop/cs_probe/bin
 examples/interop/cs_probe/obj
 # NativeAOT publish writes a new hash-named list each time (cs_interop_test build_bridge.ps1)
 examples/interop/cs_interop_test/obj/**/PublishOutputs.*.txt
 
 # コンパイル済みモジュール（.arc）は追跡しない（object_memory_plan.md 2-1 の後・利用者の決定 2026-12-04）。作った exe の
-# 生成コードと並びの版を埋め込むので、並びを変えるたびに全部変わる。使う前に scripts/compile_arcs.ps1 で作る（一覧は
+# 生成コードとレイアウトの版を埋め込むので、レイアウトを変えるたびに全部変わる。使う前に scripts/compile_arcs.ps1 で作る（一覧は
 # gate/arc_modules.txt・examples/arc_modules.txt）。下の例外は元の .ar が無い .arc（わざと版の違う .arc・archived）。
 *.arc
 !gate/ffi/newer_arc/newer.arc

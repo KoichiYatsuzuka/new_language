@@ -6,7 +6,7 @@
 #   ValueError: dictionary update sequence element #1 has length 3; 2 is required
 #
 # ⚠ 文言は CPython と同じ（何番目の要素かも同じく 0 から数える）。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/collections/dict_constructor_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/collections/dict_constructor_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let rows: list[list[int]] = [[1, 2], [3, 4, 5]]

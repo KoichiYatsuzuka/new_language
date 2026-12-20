@@ -6,13 +6,13 @@
 # それを `Vec` 変数へ書き戻すことはできない。
 #
 # ⚠⚠ **右辺 `Vec(2)` は正しい**（`__add__` の仮引数は `Vec`）。右辺だけを見る検査では
-#   この誤りは**絶対に見つからない**。これが D-8 で二段にした理由そのもの。
+#   このエラーは**絶対に見つからない**。これが D-8 で二段にした理由そのもの。
 #
 # ⚠ 以前は無検査だったので `print(v)` が `oops` を出していた（`Vec` 変数に `str` が居座る）。
 #
 # 期待されるエラー:
 #   StaticTypeError  '+' on 'v' produces 'str' but 'v' is declared 'Vec'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/compound_assign_two_stage_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/compound_assign_two_stage_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Vec:

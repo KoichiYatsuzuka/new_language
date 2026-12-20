@@ -6,8 +6,8 @@
 
 use crate::interpreter::{GeneratorState, Interpreter, Value};
 
-/// set と frozenset に共通の、受け手を書き換えないメソッド（`eval_set_query` が受ける）。
-/// ⚠ `type_check::names::BUILTIN_VALUE_METHODS` の `frozenset` の行と同じ並び（片方だけ足さないこと）。
+/// set と frozenset に共通の、レシーバを書き換えないメソッド（`eval_set_query` が受ける）。
+/// ⚠ `type_check::names::BUILTIN_VALUE_METHODS` の `frozenset` の行と同じ順序（片方だけ足さないこと）。
 const SET_QUERY_METHODS: &[&str] = &[
     "__iter__", "copy", "union", "intersection", "difference", "symmetric_difference",
     "issubset", "issuperset", "isdisjoint",
@@ -124,7 +124,7 @@ impl Interpreter {
         Err(format!("AttributeError: 'frozenset' object has no attribute '{method_name}'"))
     }
 
-    /// set / frozenset に共通の、受け手を書き換えないメソッド。結果の集合は受け手と同じ種類（`frozen`）。
+    /// set / frozenset に共通の、レシーバを書き換えないメソッド。結果の集合はレシーバと同じ種類（`frozen`）。
     ///
     /// - `union` / `intersection` / `difference` は引数をいくつでも取り、どの引数も**任意のイテラブル**
     ///   （CPython と同じ。以前は set か list を 1 つだけ受けた）

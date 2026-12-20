@@ -1,4 +1,4 @@
-# pre_blocks.ar — コンパイル済みコードは `self.m(..)` で直接呼ぶメソッドへ、覚えている入れ子の受け手のポインタを渡す（copy_alloc_speed_plan.md 7-19）
+# pre_blocks.ar — コンパイル済みコードは `self.m(..)` で直接呼ぶメソッドへ、覚えている入れ子のレシーバのポインタを渡す（copy_alloc_speed_plan.md 7-19）
 #
 # モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/pre_blocks_module.ar
@@ -8,7 +8,7 @@
 #   - 渡したポインタで読み書きする（2 つのポインタを受け取るメソッド）
 #   - 引数の評価が `self.v` を差し替えたら、呼ばれる側は新しい子を使う
 #   - 呼ばれる側が `self.v` を差し替えたら、呼ぶ側はその後で新しい子を読む
-#   - 受け手が `self` でない呼び出し・本体から呼ぶ（境界を通る）呼び出しはポインタを渡さない
+#   - レシーバが `self` でない呼び出し・本体から呼ぶ（境界を通る）呼び出しはポインタを渡さない
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 9-1）: もとは examples/interop/pre_blocks.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
@@ -21,7 +21,7 @@ fn check(let label: str, let got: float, let want: float) -> None:
         raise ValueError(label + ": expected " + str(want) + ", got " + str(got))
     emit([str(label + " OK")])
 
-# 3 周する（関数の中のループと合わせて、2 周目からは IC のセルが埋まっている）
+# 3 回する（関数の中のループと合わせて、2 回目からは IC のセルが埋まっている）
 for r in range(3):
     emit([str("round " + str(r))])
     mut k = m.fresh()

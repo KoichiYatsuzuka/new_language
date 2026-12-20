@@ -44,7 +44,7 @@ fn ref_grow(let n: int) -> list[int]:
     lens.append(len(s))
     return lens
 
-# 誤りの順: `ref_count_of(..) * ref_checked(..)` は数が先
+# エラーの順: `ref_count_of(..) * ref_checked(..)` は数が先
 fn ref_order(let a: int, let b: int) -> str:
     return ref_count_of(a) * ref_checked(b) + "!"
 
@@ -62,7 +62,7 @@ for a, b in [(-1, -2), (1, -2)]:
     except ValueError as e:
         errs.append(str(e))
 check_eq(errs, ["count: -1", "text: -2"], "the number is evaluated first")
-# 長いループ（周ごとの一時領域を放す）
+# 長いループ（反復ごとの一時領域を放す）
 check_eq(len(m.rows(["ab", "c"], 3000)), 3000, "a long loop")
 check_eq(m.rows(["ab", "c"], 3000)[2999], ref_rows(["ab", "c"], 3000)[2999], "the last row")
 check_eq(m.grow(300), ref_grow(300), "a long append")

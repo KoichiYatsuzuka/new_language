@@ -1,14 +1,14 @@
 // classes/bytes_methods.rs — バイト列(bytes)メソッドのディスパッチ: eval_bytes_method（python_builtins_plan.md のタスク 3-1）。
 //
 // `string_methods.rs` / `set_methods.rs` と同じ「レシーバ 1 種類 = 1 ファイル」の形。
-// 結果・誤りの文言は CPython 3.12 と同じ。⚠ 書き換えるメソッドは無い（bytes は不変）。
+// 結果・エラーの文言は CPython 3.12 と同じ。⚠ 書き換えるメソッドは無い（bytes は不変）。
 
 use crate::interpreter::{GeneratorState, Interpreter, Value};
 
 /// ASCII の空白（`bytes.split()` / `strip()` の既定・CPython の `Py_ISSPACE`）。
 const ASCII_WHITESPACE: &[u8] = b" \t\n\r\x0b\x0c";
 
-/// 評価済み引数を、仮引数の名前の並び `names` に沿って位置・キーワードから取り出す。
+/// 評価済み引数を、仮引数の名前の順序 `names` に沿って位置・キーワードから取り出す。
 fn bind_args(
     evaled: Vec<(Option<String>, Value, bool)>,
     names: &[&str],

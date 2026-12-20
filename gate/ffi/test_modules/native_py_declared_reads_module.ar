@@ -1,7 +1,7 @@
 # native_py_declared_reads_module.ar — コンパイル済みコードが Python から読む値の照合（open_bugs.md の #21）。gate/ffi/native_py_declared_reads.ar が読む
 import[py] .native_py_declared_reads_mod as pm
 
-# 誤りの種類と文の一部（誤りが出なければ "none"）
+# エラーの種類と文の一部（エラーが出なければ "none"）
 fn caught(let e: Exception) -> str:
     return str(type(e)) + " " + str(e)
 

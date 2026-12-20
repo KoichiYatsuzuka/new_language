@@ -43,7 +43,7 @@ class Circle(Shape):
     fn fail(let self, let bad: bool) -> float:
         return 2.0
 
-# メソッドをコンパイルしないクラス（`try` を含む）: 名前で呼ぶ道
+# メソッドをコンパイルしないクラス（`try` を含む）: 名前で呼ぶ経路
 class Tri(Shape):
     mut b: float
 
@@ -229,7 +229,7 @@ fn run_dbl() -> list[float]:
     let x = Dbl(1.5)
     return [dbl(x), x.quad(), dbl(Dbl(2.0))]
 
-# フィールドを持つ trait の実装クラス（スロットの並びを静的に決めない・今までの道）
+# フィールドを持つ trait の実装クラス（スロットのレイアウトを静的に決めない・従来の経路）
 trait HasId:
     mut id: int
     fn ident(let self) -> int:
@@ -328,7 +328,7 @@ fn run_mut_params() -> list[float]:
     let v = grow_in_nested(b3)
     return [x, b.len, y, d.rad, z, b2.len, w, d2.rad, v, b3.len]
 
-# メソッドの仮引数（3-4 の ⅳ の ③）: 受け手のクラスが分かる呼び出し（ローカル・`self`・具体化した仮引数）は、仮引数を具体化した
+# メソッドの仮引数（3-4 の ⅳ の ③）: レシーバのクラスが分かる呼び出し（ローカル・`self`・具体化した仮引数）は、仮引数を具体化した
 # メソッドの変種を呼ぶ。VM からの呼び出しと、引数の型が trait のままの呼び出しは元のメソッド
 class Ball:
     mut hits: int

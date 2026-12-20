@@ -32,7 +32,7 @@ emit([str(total), str(list(ab)), str(names[bytes([97, 98])]), str(isinstance(ab,
 # 表示（引用符の選び方・エスケープは CPython と同じ）
 emit([str(bytes([105, 116, 39, 115])), str(bytes([0, 9, 10, 255]))])
 
-# 符号化・復号の誤りは CPython と同じ文言
+# 符号化・復号のエラーは CPython と同じ文言
 try:
     let s = bytes([255]).decode()
 except UnicodeDecodeError as e:

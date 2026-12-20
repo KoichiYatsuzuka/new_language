@@ -2,7 +2,7 @@
 #
 # `str` として使う前に `None` でないことを確かめる必要がある（function_attrs.ar の `if doc is str:`）。
 # 期待: 静的型エラー（`Option[str]` を `str` の変数へ束縛できない）
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/function_attrs_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/function_attrs_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn area(let w: int, let h: int) -> int:

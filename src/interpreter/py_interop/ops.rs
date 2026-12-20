@@ -1,8 +1,8 @@
-// interpreter/py_interop/ops.rs — Python の物の操作: 属性・添字・反復・演算子・比較。
+// interpreter/py_interop/ops.rs — Python のオブジェクトの操作: 属性・添字・反復・演算子・比較。
 
 use super::*;
 
-/// 添字の鍵・代入する値（Arrow の値）を CPython の物にする。CPython の物は**借りるだけ**（CPython の `x[k] = v` も、
+/// 添字の鍵・代入する値（Arrow の値）を CPython のオブジェクトにする。CPython のオブジェクトは**借りるだけ**（CPython の `x[k] = v` も、
 /// 評価のスタックの参照のほかに参照を増やさない・D-5）。
 enum PyOperand<'a, 'py> {
     Borrowed(Borrowed<'a, 'py, PyAny>),
@@ -36,7 +36,7 @@ pub fn py_getattr(handle: &PyObjHandle, attr: &str) -> Result<Value, String> {
 
 /// `obj[key]`: Python の `__getitem__` を呼び出す。
 ///
-/// ⚠ 受け手と鍵は借りるだけ（`PyObject_GetItem` を直接呼ぶ・[`py_operand`]）。PyO3 の get_item（`PyAnyMethods`）は鍵を写す。
+/// ⚠ レシーバと鍵は借りるだけ（`PyObject_GetItem` を直接呼ぶ・[`py_operand`]）。PyO3 の get_item（`PyAnyMethods`）は鍵を写す。
 pub fn py_getitem(handle: &PyObjHandle, key: &Value) -> Result<Value, String> {
     with_py(|py| -> Result<Value, String> {
         let obj = handle.bind(py);
@@ -49,8 +49,8 @@ pub fn py_getitem(handle: &PyObjHandle, key: &Value) -> Result<Value, String> {
 
 /// `obj[key] = val`: Python の `__setitem__` を呼び出す。
 ///
-/// ⚠ 受け手・鍵・値は借りるだけ（`PyObject_SetItem` を直接呼ぶ）。CPython の `obj[key] = val` と同じ参照の数で
-///   `__setitem__` が走る（pandas はここで `self` の参照の数から連鎖代入を見分ける・D-5）。
+/// ⚠ レシーバ・鍵・値は借りるだけ（`PyObject_SetItem` を直接呼ぶ）。CPython の `obj[key] = val` と同じ参照カウントで
+///   `__setitem__` が走る（pandas はここで `self` の参照カウントから連鎖代入を見分ける・D-5）。
 pub fn py_setitem(handle: &PyObjHandle, key: &Value, val: &Value) -> Result<(), String> {
     with_py(|py| -> Result<(), String> {
         let obj = handle.bind(py);
@@ -66,7 +66,7 @@ pub fn py_setitem(handle: &PyObjHandle, key: &Value, val: &Value) -> Result<(), 
 /// `obj.attr = val`: CPython の `setattr`（`PyObject_SetAttr`・pandas_import_plan.md の 2-9）。モジュールの大域への代入
 /// （`gm.count = 5`）もここ（Python ではモジュールの大域は外から書き換えられる）。
 ///
-/// ⚠ 受け手と値は借りるだけ（[`py_setitem`] と同じ。PyO3 の `setattr` は値を写す）。CPython の `o.x = v` と同じ参照の数で
+/// ⚠ レシーバと値は借りるだけ（[`py_setitem`] と同じ。PyO3 の `setattr` は値を写す）。CPython の `o.x = v` と同じ参照カウントで
 ///   `__setattr__` / データディスクリプタの `__set__`（pandas の `df.columns = ..`）が走る（D-5）。
 pub fn py_setattr(handle: &PyObjHandle, attr: &str, val: &Value) -> Result<(), String> {
     with_py(|py| -> Result<(), String> {
@@ -132,7 +132,7 @@ pub fn py_is_callable(handle: &PyObjHandle) -> bool {
     with_py(|py| handle.bind(py).is_callable())
 }
 
-/// `for x in obj` の反復子: CPython の `iter(obj)`（`PyObject_GetIter`・pandas_import_plan.md 2-4）。回せない物は
+/// `for x in obj` の反復子: CPython の `iter(obj)`（`PyObject_GetIter`・pandas_import_plan.md 2-4）。回せないオブジェクトは
 /// CPython の `TypeError`（`'X' object is not iterable`）。
 pub fn py_get_iter(handle: &PyObjHandle) -> Result<PyObjHandle, String> {
     with_py(|py| -> Result<PyObjHandle, String> {
@@ -158,10 +158,10 @@ pub fn py_iter_next(handle: &PyObjHandle) -> Result<Option<Value>, String> {
     })
 }
 
-/// `next(obj)` の CPython の物（open_bugs.md の #23）: 反復子（`__next__` を持つ・`PyIter_Check`）なら [`py_iter_next`] で 1 つ
+/// `next(obj)` の CPython のオブジェクト（open_bugs.md の #23）: 反復子（`__next__` を持つ・`PyIter_Check`）なら [`py_iter_next`] で 1 つ
 /// 取り出す（尽きたら `None`・`__next__` が出した `StopIteration` も尽きた扱い・CPython の `next` と同じ）。反復子でなければ
 /// CPython と同じ `TypeError: 'list' object is not an iterator`（`iter()` はしない）。
-/// ⚠ 以前は組み込みの `next` に CPython の物の腕が無く、`'object' object is not an iterator` になった（`for v in g` は回せた）。
+/// ⚠ 以前は組み込みの `next` に CPython のオブジェクトのアームが無く、`'object' object is not an iterator` になった（`for v in g` は回せた）。
 pub fn py_next_item(handle: &PyObjHandle) -> Result<Option<Value>, String> {
     let is_iterator = with_py(|py| unsafe { ffi::PyIter_Check(handle.bind(py).as_ptr()) } != 0);
     if !is_iterator {
@@ -170,7 +170,7 @@ pub fn py_next_item(handle: &PyObjHandle) -> Result<Option<Value>, String> {
     py_iter_next(handle)
 }
 
-/// `and` / `or` は Python の演算子メソッドに写せない（Arrow 側の誤り）。
+/// `and` / `or` は Python の演算子メソッドに写せない（Arrow 側のエラー）。
 const NO_LOGICAL_BINOP: &str = "TypeError: cannot apply 'and'/'or' to Python objects via binop";
 
 /// lhs が `PyObject` のときの二項演算。`op` を Python の演算子メソッドにマップする。
@@ -215,11 +215,11 @@ pub fn py_binop(handle: &PyObjHandle, op: &BinOp, rhs: &Value) -> Result<Value, 
     })
 }
 
-/// rhs が `PyObject` のときの二項演算。lhs を Python へ写し、**左を受け手にして** CPython の演算子の手順に任せる
+/// rhs が `PyObject` のときの二項演算。lhs を Python へ写し、**左をレシーバにして** CPython の演算子の手順に任せる
 /// （`PyNumber_Add` / `PyObject_RichCompare`: 左の `__add__` → `NotImplemented` なら右の `__radd__` → どちらも
 /// `NotImplemented` なら `TypeError`）。
 /// ⚠ 以前は右の反射メソッド（`__radd__`）を直接呼んだので、`NotImplemented` が値として出てきて、反射メソッドの
-///   無い物は `AttributeError` になった（CPython はどちらも `TypeError: unsupported operand type(s)`）。比較は左右を
+///   無いオブジェクトは `AttributeError` になった（CPython はどちらも `TypeError: unsupported operand type(s)`）。比較は左右を
 ///   入れ替えて右の `__gt__` などを先に呼んでいた（known_bugs.md の #8 の ②）。
 pub fn py_rbinop(handle: &PyObjHandle, op: &BinOp, lhs: &Value) -> Result<Value, String> {
     with_py(|py| -> Result<Value, String> {
@@ -261,7 +261,7 @@ pub fn py_rbinop(handle: &PyObjHandle, op: &BinOp, lhs: &Value) -> Result<Value,
     })
 }
 
-/// CPython の物が名前 `attr` の属性を持つか（protocol の型テスト `x is P`・pandas_import_plan.md の 6-6）。CPython 3.12 の
+/// CPython のオブジェクトが名前 `attr` の属性を持つか（protocol の型テスト `x is P`・pandas_import_plan.md の 6-6）。CPython 3.12 の
 /// `isinstance(x, Protocol)` と同じく `inspect.getattr_static` で引くので、利用者のコード（`__getattr__` / 記述子）を走らせない。
 /// ⚠ `getattr_static` が例外を投げるのは CPython の内部の失敗だけ（属性が無ければ番兵を返す）。そのときは持たないとする
 ///   （型テストは真偽を返すだけで例外を伝えられない）。
@@ -288,13 +288,13 @@ pub(super) fn py_type_has_len(obj: &Bound<'_, PyAny>) -> bool {
     }
 }
 
-/// CPython の `hash(obj)`（辞書のキー・集合の要素・known_bugs.md の #17）。ハッシュにできない物（`py_list` など）は CPython と同じ
+/// CPython の `hash(obj)`（辞書のキー・集合の要素・known_bugs.md の #17）。ハッシュにできないオブジェクト（`py_list` など）は CPython と同じ
 /// `TypeError: unhashable type: ..`。
 pub fn py_hash(handle: &PyObjHandle) -> Result<i64, String> {
     with_py(|py| handle.bind(py).hash().map(|n| n as i64).map_err(python_raised))
 }
 
-/// 片方が CPython の物の `a == b` の真偽（CPython の `PyObject_RichCompareBool`: 同じ物なら真、ほかは `__eq__` の
+/// 片方が CPython のオブジェクトの `a == b` の真偽（CPython の `PyObject_RichCompareBool`: 同じオブジェクトなら真、ほかは `__eq__` の
 /// 答えの真偽）。容器の要素との比較（`pyobj in xs`・`xs.index(pyobj)`）が使う（`Interpreter::values_eq_expr`・
 /// known_bugs.md の #8）。Python へ渡せない Arrow の値（容器）は `a == b` と同じ `TypeError`。
 pub fn py_eq_bool(a: &Value, b: &Value) -> Result<bool, String> {

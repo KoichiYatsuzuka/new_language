@@ -1,10 +1,10 @@
 # direct_field_preread.ar — 関数の入口の先読みをポインタから読む（copy_alloc_speed_plan.md 8-9）
 #
-# `let self` / `let` 仮引数で、本体が書き換えない受け手のフィールドは、関数の入口でまとめて読む。受け手が全フィールド数値の
+# `let self` / `let` 仮引数で、本体が書き換えないレシーバのフィールドは、関数の入口でまとめて読む。レシーバが全フィールド数値の
 # クラスなら、コンパイル済みコードはポインタを 1 回だけ取って読む（以前はフィールド 1 つにつきコールバック 1 回）。
 # 次の場合も今までと同じ値・同じエラーになること:
-#   - 幅の違う整数・float32・使うフィールドが一部だけ・受け手と引数が同じ値
-#   - 受け手を書き換えた後でもう一度呼ぶ（入口で読み直す）
+#   - 幅の違う整数・float32・使うフィールドが一部だけ・レシーバと引数が同じ値
+#   - レシーバを書き換えた後でもう一度呼ぶ（入口で読み直す）
 #   - まだ書いていないフィールドを持つ値を渡す・private のフィールドを持つクラス・数値でないフィールドも持つクラス
 # 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/direct_field_preread_module.ar
@@ -40,7 +40,7 @@ class Widths:
     fn total(let self) -> float:
         return float(self.a + self.b + self.c + self.d) + self.e + self.f
 
-# private のフィールドを持つクラス（直接の道に入らない・今までのコールバックで読む）
+# private のフィールドを持つクラス（直接の経路に入らない・今までのコールバックで読む）
 class Secret:
     mut shown: int
     private:
@@ -88,7 +88,7 @@ fn loop_dot(mut vs: list[V], let w: V) -> float:
         s += v.dot(w) + v.norm1() + v.only_y()
     return s
 
-# 受け手を書き換えた後で呼ぶと、入口で読み直した値になる
+# レシーバを書き換えた後で呼ぶと、入口で読み直した値になる
 fn after_write(mut v: V) -> float:
     let before = v.norm1()
     v.x = v.x + 10.0

@@ -1,6 +1,6 @@
 // ArPtrProtocol.cs — Arrow とポインタを受け渡す約束 PtrProtocol の C# のコピー（ffi_value_exchange_plan.md 4-1・D-1）
 //
-// C の ar_ptr_protocol.h と同じ並び（[StructLayout(Sequential)]・64 ビットで 48 バイト）。値・並びを変えるときは
+// C の ar_ptr_protocol.h と同じレイアウト（[StructLayout(Sequential)]・64 ビットで 48 バイト）。値・レイアウトを変えるときは
 // 3 つ（C のヘッダ・このコピー・src/interpreter/value/ptr.rs）を同時に直すこと。仕様: docs/ptr_protocol.md
 //
 // ⚠ bool は使わない（UnmanagedCallersOnly の引数・戻り値に載らず、Arrow の C 互換レイアウトにも無い）。
@@ -26,7 +26,7 @@ public unsafe struct ArPtrProtocol
     public byte* ElemType;
     /// <summary>Const / NulTerminated / Static の組み合わせ。</summary>
     public uint Flags;
-    /// <summary>0 にする（C と並びを揃えるための明示の詰め物）。</summary>
+    /// <summary>0 にする（C とレイアウトを揃えるための明示の詰め物）。</summary>
     public uint Reserved;
     /// <summary>要素の数（単体は 1。NUL 終端で数えない場合は -1）。</summary>
     public long Length;

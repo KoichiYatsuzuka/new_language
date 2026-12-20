@@ -267,7 +267,7 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     set_add_text_at: calls::ar_set_add_text_at,
 };
 
-/// 実行時の表のエントリ 27・28（生成コードが直接呼ぶボックスの確保と解放・object_memory_plan.md D-25）。mimalloc を使わないビルドは空（表の道）。
+/// 実行時の表のエントリ 27・28（生成コードが直接呼ぶボックスの確保と解放・object_memory_plan.md D-25）。mimalloc を使わないビルドは空（表の経路）。
 #[cfg(feature = "fast_alloc")]
 const OBJ_ALLOC_FNS: (Option<crate::alloc::ObjMalloc>, Option<crate::alloc::ObjFree>) = crate::alloc::OBJ_ALLOC_FNS;
 #[cfg(not(feature = "fast_alloc"))]

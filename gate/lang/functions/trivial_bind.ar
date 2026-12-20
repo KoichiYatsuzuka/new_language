@@ -1,8 +1,8 @@
 # trivial_bind.ar — 型検査が「束縛で何もしない」と決めた呼び出し（`AstAnnotations::trivial_binds`・`MASK_TRIVIAL_BIND`・
 # call_speed_plan.md 5-4）と、決めない呼び出しが同じ結果になるか。数・真偽値・文字列を同じ型の仮引数へ渡す形（フラグあり）、
 # 注釈の無い仮引数、`mut` の仮引数、list を渡す形（コピーの規則が要るのでフラグなし）、
-# メソッド（`let self` / `mut self`・`let` / `mut` の受け手）。
-# ⚠ `float` の仮引数へ `int` を渡す形は静的な誤り（ArgTypeMismatch）なので、ここには無い。
+# メソッド（`let self` / `mut self`・`let` / `mut` のレシーバ）。
+# ⚠ `float` の仮引数へ `int` を渡す形は静的なエラー（ArgTypeMismatch）なので、ここには無い。
 from ...lib.check import check_eq
 
 fn mix(let a: int, let b: float, let c: bool, let d: str) -> str:

@@ -2,7 +2,7 @@
 //
 // ⚠⚠ **設計規則はただ 1 つ**: [`Interpreter::values_eq`] と 1:1 に対応させること。
 //    `values_eq(a, b) == true` ⇒ `default_hash(a) == default_hash(b)` が破れた瞬間に
-//    辞書は壊れる（入れたのに引けない）。`equality.rs` の腕を足したら**必ずここも足す**。
+//    辞書は壊れる（入れたのに引けない）。`equality.rs` のアームを足したら**必ずここも足す**。
 //
 // ## なぜ Python の mod (2^61 - 1) 準同型が要らないのか
 //
@@ -104,7 +104,7 @@ pub(crate) enum HashError {
 }
 
 impl HashError {
-    /// 誤りの文（インタプリタを持たない経路で `__hash__` に当たったときは、呼べないことを言う）。
+    /// エラーの文（インタプリタを持たない経路で `__hash__` に当たったときは、呼べないことを言う）。
     pub(crate) fn message(self) -> String {
         match self {
             HashError::NeedsDispatch => "TypeError: __hash__ cannot be called from this context".to_string(),
@@ -204,7 +204,7 @@ impl Interpreter {
             //   「複製経路は保存済みハッシュをそのままコピーしてよい」根拠になる（B1-c）。
             Value::Instance(rc) => {
                 // `object()` はアドレスでハッシュする（タスク 6-10）。`values_eq` が同一性で比べる（写さずに共有するので
-                // 同じ物はいつも同じ `Rc`）のと対。⚠ スレッドへ送る複製は別の物になる（`dict_copy_with` が取り直す）。
+                // 同じオブジェクトはいつも同じ `Rc`）のと対。⚠ スレッドへ送る複製は別のオブジェクトになる（`dict_copy_with` が取り直す）。
                 match rc.borrow().class().builtin {
                     crate::interpreter::BuiltinClass::Ordinary => {}
                     crate::interpreter::BuiltinClass::Object => {
@@ -413,8 +413,8 @@ impl Interpreter {
             Value::AsyncManager(rc) => ptr_hash(h, rc.addr() as *const ()),
             Value::Signal(rc) => ptr_hash(h, rc.addr() as *const ()),
             Value::EventLoop(rc) => ptr_hash(h, rc.addr() as *const ()),
-            // CPython の物は CPython の `hash()`（`__hash__`・定義しないクラスは同じ物かで・`values_eq` の `==` と対・
-            // known_bugs.md の #17）。⚠ 以前は同じ物かでハッシュしたので、`__eq__` / `__hash__` で等しい別の物が辞書で引けなかった
+            // CPython のオブジェクトは CPython の `hash()`（`__hash__`・定義しないクラスは同じオブジェクトかで・`values_eq` の `==` と対・
+            // known_bugs.md の #17）。⚠ 以前は同じオブジェクトかでハッシュしたので、`__eq__` / `__hash__` で等しい別のオブジェクトが辞書で引けなかった
             Value::PyObject(a) => match crate::interpreter::py_interop::py_hash(a) {
                 Ok(n) => {
                     h.write_u8(Tag::Python as u8);
@@ -680,7 +680,7 @@ impl Interpreter {
     /// 呼べない）ので、保存済みハッシュを引き継ぐ。`__hash__` はフィールドから計算する
     /// ユーザーコードで、複製は構造を保つので実用上は同じ値になる。
     pub(crate) fn dict_copy_with(src: &DictData, mut f: impl FnMut(Value) -> Value) -> DictData {
-        // 値の並びの種類を保つ（2-4 の ③）
+        // 値の配列の種類を保つ（2-4 の ③）
         let mut out = DictData::empty_like(src);
         for (hk, v) in src.iter() {
             let new_key = f(hk.key.clone());

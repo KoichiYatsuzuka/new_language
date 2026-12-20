@@ -41,7 +41,7 @@ fn with_finally() -> list[str]:
         out.append("finally")
     return out
 
-# ループの中で、毎周ループの後に同じ名前で捕まえる
+# ループの中で、毎回ループの後に同じ名前で捕まえる
 fn in_a_loop() -> list[str]:
     mut out: list[str] = []
     for i in [0, 1]:

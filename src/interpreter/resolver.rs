@@ -180,7 +180,7 @@ fn toplevel_visible_globals_with(
 
 /// **直下宣言以外**で束縛される名前を集める（#21-b）。
 ///
-/// 「その文の並びを囲むスコープの名前を覆いうる名前」＝ for ターゲット・入れ子ブロックの
+/// 「その文の配列を囲むスコープの名前を覆いうる名前」＝ for ターゲット・入れ子ブロックの
 /// 宣言・`except ... as` の別名など。`collect_bound_names` をそのまま使うと**直下宣言まで
 /// 拾ってしまい**、差し引いた結果が空になる（＝何も解決されない）ので、直下宣言だけを除く。
 ///
@@ -377,7 +377,7 @@ fn resolve_function(params: &[Param], body: &mut [Stmt], globals: &HashMap<Strin
     // Rust が 400 を返していた（最上位では正しく 6 で、関数内だけずれていた）。
     //
     // 判定は最上位のグローバル側と**同じ関数**を使う（同じ判断をする 2 実装を作らない）。
-    // slot 番号は `order` の並びで決まるので、**採番後に**除外する（番号はずらさない）。
+    // slot 番号は `order` の順序で決まるので、**採番後に**除外する（番号はずらさない）。
     let mut shadowing: HashSet<String> = HashSet::new();
     collect_shadowing_binders(body, &mut shadowing);
 

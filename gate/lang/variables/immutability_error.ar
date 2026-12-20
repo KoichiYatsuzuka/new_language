@@ -1,4 +1,4 @@
-# immutability_error.ar — let / const / freeze の束縛に書き込む形は静的な誤り（主題ごとにまとめた禁止の形・README 3.3）。
+# immutability_error.ar — let / const / freeze の束縛に書き込む形は静的なエラー（主題ごとにまとめた禁止の形・README 3.3）。
 # 各々を別の関数に入れて、互いに影響しないようにする。
 
 fn rebind_let() -> None:

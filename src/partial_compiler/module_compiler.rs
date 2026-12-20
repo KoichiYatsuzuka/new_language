@@ -272,7 +272,7 @@ fn sweep_stale_private_dirs(root: &Path, prefix: &str) {
 ///   `crate::arc_format::read` で行う（`parser/imports/ar_modules.rs`）。
 ///
 /// ⚠ DLL がこの exe の表より大きいコールバックの表を前提にする（この exe より新しい arrow でコンパイルした）`.arc` は
-///   読み取り（`arc_format::parse`）が誤りにするので、ここへは来ない（known_bugs.md #29）。以前は照らさず、DLL が
+///   読み取り（`arc_format::parse`）がエラーにするので、ここへは来ない（known_bugs.md #29）。以前は照らさず、DLL が
 ///   表の外のポインタを呼んでアクセス違反で落ちた。
 pub fn load_tlc(path: &Path) -> std::io::Result<(String, String)> {
     let arc = crate::arc_format::read(path)?;
@@ -419,7 +419,7 @@ fn write_tlc_v0(source: &str, module_name: &str, path: &Path) -> std::io::Result
 
 /// ネイティブペイロード(DLL バイト列)付きの `.arc`（version 5）を書き出す。`callbacks` は DLL が前提にする
 /// コールバックの表の大きさの (インタープリターの表, 実行時の表)（[`codegen::callbacks_required`]・known_bugs.md #29・
-/// object_memory_plan.md 3-18）。並びの版は [`OBJECT_LAYOUT`]（2-1）。
+/// object_memory_plan.md 3-18）。レイアウトの版は [`OBJECT_LAYOUT`]（2-1）。
 fn write_tlc_native(
     source: &str,
     module_name: &str,

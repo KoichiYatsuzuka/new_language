@@ -5,14 +5,14 @@
 // 以前は戻り値の型が型検査のコードの分岐にしか無く、拡張には組み込みの値のメソッドが 1 つも出なかった。
 //
 // 書き方: `(名前, "(仮引数, ..) -> 戻り値の型")`。仮引数は `名前: 型`（既定値があれば `= 既定値`）、可変長は `...: 型`。
-// 型変数は種類ごとの `params`（`list` は `T`、`dict` は `K` / `V`、`Result` は `T` / `E`）で、受け手の型の引数に置き換える。
-// ⚠ 名前は実行時のメソッドの腕と同じにする（`names::BUILTIN_VALUE_METHODS`・テスト `every_builtin_value_method_has_a_signature`）。
+// 型変数は種類ごとの `params`（`list` は `T`、`dict` は `K` / `V`、`Result` は `T` / `E`）で、レシーバの型の引数に置き換える。
+// ⚠ 名前は実行時のメソッドのアームと同じにする（`names::BUILTIN_VALUE_METHODS`・テスト `every_builtin_value_method_has_a_signature`）。
 // ⚠ 仮引数の型は表示用（引数の検査は今までどおり `check_builtin_collection_method_args` の範囲だけ）。戻り値の型は型検査が使う。
 
 /// 組み込みの値の種類 1 つ分の表。`kind` は実行時の型の名前（`runtime_type_name`）と同じ。
 pub(crate) struct BuiltinMethodTable {
     pub(crate) kind: &'static str,
-    /// 型変数（受け手の型の引数の順）
+    /// 型変数（レシーバの型の引数の順）
     pub(crate) params: &'static [&'static str],
     pub(crate) methods: &'static [(&'static str, &'static str)],
 }
@@ -217,7 +217,7 @@ pub(crate) struct SigParam {
     pub(crate) variadic: bool,
 }
 
-/// シグネチャ `"(a: int, b: str = \"x\") -> R"` を（仮引数の並び, 戻り値の型の綴り）に分ける。
+/// シグネチャ `"(a: int, b: str = \"x\") -> R"` を（仮引数の配列, 戻り値の型の綴り）に分ける。
 pub(crate) fn split_sig(sig: &str) -> (Vec<SigParam>, &str) {
     let (params, ret) = sig.rsplit_once(" -> ").unwrap_or((sig, "None"));
     let inner = params.trim().trim_start_matches('(').trim_end_matches(')');

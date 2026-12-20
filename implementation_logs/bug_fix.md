@@ -139,7 +139,7 @@
   `K: Hash + Eq` の境界が無いので `Cargo.toml` の変更も不要だった。
 - 既定ハッシュは [`src/interpreter/ops/hash.rs`](../src/interpreter/ops/hash.rs)。
   ⚠ **設計規則はただ 1 つ: `values_eq` と 1:1 に対応させること。**
-  `equality.rs` に腕を足したら**必ずここにも足す**。破れると「入れたのに引けない」壊れ方をし、
+  `equality.rs` にアームを足したら**必ずここにも足す**。破れると「入れたのに引けない」壊れ方をし、
   しかもエラーにならない。
 - ⚠ Python の mod (2⁶¹−1) 環準同型は**不要**。あれは `1 == 1.0 == True` を同じスロットに
   落とすためだけの仕組みで、Arrow は B2 で値の同一性を型厳密にしたので判別子 + ビットで足りる。
@@ -191,9 +191,9 @@ uint ──> int ──> float          bool は独立（昇格しない）
 ### 比較できる型が増えた
 
 - `list` / `dict` を構造比較（B2 本体）。`fixed_list` も `list` と同じ規則。
-- **参照の同一性**で比べる腕を追加: 関数 / ジェネレータ / `Namespace` / `FileObject` /
+- **参照の同一性**で比べるアームを追加: 関数 / ジェネレータ / `Namespace` / `FileObject` /
   `PyObject` / `NativeFunction` / `AsyncManager` / `Signal` / `EventLoop` ほか。
-  ⚠ 腕が無く `_ => false` に落ちていたため、**`f == f` すら False** だった。
+  ⚠ アームが無く `_ => false` に落ちていたため、**`f == f` すら False** だった。
 - ⚠ **クラスの同一性は `class_id`**（`Rc::ptr_eq` ではない）。`ClassValue::deep_clone` が
   クラスを複製するので、async の share-nothing 経路で**スレッドを跨いだ瞬間に `C == C` が
   False になっていた**（実測で再現）。`class_id` は `deep_clone` が引き継ぐので安定する。
@@ -208,7 +208,7 @@ uint ──> int ──> float          bool は独立（昇格しない）
 
 ### 循環参照
 
-- `list` / `dict` の腕を足したことで、**両方が循環している 2 値**の比較が無限再帰しうる。
+- `list` / `dict` のアームを足したことで、**両方が循環している 2 値**の比較が無限再帰しうる。
   ⇒ ①同一性の高速パス（`Rc::ptr_eq`）②深さ上限 → **`RecursionError`**。
 - ⚠ Python も同じ構図（`hash()` に循環検出は無く、hashable ⇒ immutable ⇒ 循環を作れない。
   `==` は同一性の高速パス + 再帰上限）。Arrow は可変コンテナが循環しうるので②が要る。
@@ -423,7 +423,7 @@ def g(xs):
 破壊的な `extend` を足すかどうかは、**`let` の不変性（B8）を決めてから**。
 今の状態で足すと「`let` のリストを `extend` で書き換えられる」穴が 1 つ増えるだけになる。
 
-⚠ `fixed_list` の連結・繰り返しは未対応（`Value::FrozenList` の腕は足していない）。
+⚠ `fixed_list` の連結・繰り返しは未対応（`Value::FrozenList` のアームは足していない）。
 
 例題: [list_concat_repeat.ar](../examples/collections/list_concat_repeat.ar) /
 [list_concat_repeat_error.ar](../examples/collections/list_concat_repeat_error.ar)
@@ -583,7 +583,7 @@ a.append(9)
 
 ### 原因（特定済み）
 
-`deep_copy_value` / `deep_copy_unfrozen` に **`Set` と `Tuple` の腕が無く**、既定に落ちて
+`deep_copy_value` / `deep_copy_unfrozen` に **`Set` と `Tuple` のアームが無く**、既定に落ちて
 `Rc` を clone ＝ 共有していた。
 
 ⚠ `Tuple` には「`TupleData` は不変なので共有で問題なし」というコメントまであったが、

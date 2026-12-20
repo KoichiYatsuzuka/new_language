@@ -5,7 +5,7 @@
 # Section 1 — StaticTypeError: `let` の注釈と初期化子が違う
 #   Expected error (StaticTypeError):
 #     'a' is declared 'int' but initialized with 'str'
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/var_annotation_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/var_annotation_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let a: int = "s"        # StaticTypeError   # expect: static VarTypeMismatch

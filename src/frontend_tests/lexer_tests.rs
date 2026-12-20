@@ -147,7 +147,7 @@
     }
 
     /// `int`（i64）に入らない整数リテラルと桁の無い `0x` は `InvalidInt`（綴りのまま・known_bugs.md の #16）。以前は黙って `0`。
-    /// `b"..."` はバイト列のリテラル（Python と同じエスケープ・`rb"..."` は生）。ASCII でない字と壊れた `\x` は誤りの文
+    /// `b"..."` はバイト列のリテラル（Python と同じエスケープ・`rb"..."` は生）。ASCII でない字と壊れた `\x` はエラーの文
     /// （known_bugs.md の #18。以前は `b` を読み捨てて `str` だった）。
     #[test]
     fn test_bytes_literals() {
@@ -369,7 +369,7 @@
         assert!(lex("x = 1 + \\# c\n2\n").contains(&Token::Unknown('\\')));
     }
 
-    /// 文字列・f-string の読めないエスケープは `Token::InvalidStr`（パーサが誤りにする・open_bugs.md の #26）。文面はエスケープの行と列、
+    /// 文字列・f-string の読めないエスケープは `Token::InvalidStr`（パーサがエラーにする・open_bugs.md の #26）。文面はエスケープの行と列、
     /// トークンの位置は文字列の始まり。文字列は閉じる引用符まで読むので、後ろのトークンは壊れない。生の文字列は読まない。
     #[test]
     fn test_invalid_escapes_are_errors() {
@@ -389,7 +389,7 @@
         assert_eq!(lex("\"\\n\\t\\r\\\\\\'\\\"\\0\"")[0], Token::Str("\n\t\r\\'\"\0".to_string()));
         assert_eq!(lex("r\"\\d\\q\"")[0], Token::Str("\\d\\q".to_string()));
         assert_eq!(lex("f\"\\{x\\}\"")[0], Token::FStr(vec![crate::token::FStrPart::Lit("{x}".to_string())]));
-        // バイト列は CPython のエスケープを読み、ほかは誤り
+        // バイト列は CPython のエスケープを読み、ほかはエラー
         assert_eq!(lex("b\"\\x41\\101\"")[0], Token::Bytes(Ok(vec![65, 65])));
         assert!(matches!(&lex("b\"\\q\"")[0], Token::Bytes(Err(e)) if e.contains("'\\q'")));
     }

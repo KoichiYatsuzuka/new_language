@@ -409,7 +409,7 @@ pub fn compile_tl_dll(
 /// ⚠ MSVC のエラー行は引用符で型名（`HWND`）や名前空間（`DxLib`）も挙げるので、集めた名前は関数名とは限らない
 /// （ffi_value_exchange_plan.md 7-29）。以前は集めた名前をそのまま「外した関数」としてログに出していた（外した数と
 /// 名前の数が合わない）。関数と同じ名前の型（C の `struct stat` と `stat()`）が挙がればその関数も外れるが、
-/// 外れた関数は呼ぶと理由つきの誤りになる（`load_cpp_wrapper_dll` の `unavailable`・7-28）ので黙っては消えない。
+/// 外れた関数は呼ぶと理由つきのエラーになる（`load_cpp_wrapper_dll` の `unavailable`・7-28）ので黙っては消えない。
 fn failed_fn_names(quoted: &std::collections::HashSet<String>, sigs: &[CFnSig]) -> Vec<String> {
     sigs.iter().filter(|s| quoted.contains(&s.name)).map(|s| s.name.clone()).collect()
 }
@@ -511,7 +511,7 @@ fn compile_msvc_shim(
     // 出力（`out_dll`）は作業ディレクトリの外に書くので、作業ディレクトリは丸ごと消せる
     let _ = std::fs::remove_dir_all(&temp_dir);
     result?;
-    // 記録は省くためのフラグでしかないので、書けなくても（別のプロセスが同時に書いている）誤りにしない（次の回が作り直すだけ）
+    // 記録は省くためのフラグでしかないので、書けなくても（別のプロセスが同時に書いている）エラーにしない（次の回が作り直すだけ）
     if std::fs::create_dir_all(&record_dir).is_ok() {
         let _ = std::fs::write(&record_file, cpp_src);
     }

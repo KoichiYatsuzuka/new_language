@@ -24,7 +24,7 @@ mng.wait_for_finish()
 emit([str(mng.results)])
 emit([str(mng.error_list)])
 
-# 型が違えば、メインのスレッドと同じく実行時の誤り（`mustbe` の検査が走っている）
+# 型が違えば、メインのスレッドと同じく実行時のエラー（`mustbe` の検査が走っている）
 mut bad = AsyncManager(num_thread=1)
 bad <- async->int:
     block_return s mustbe int

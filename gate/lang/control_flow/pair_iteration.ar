@@ -1,6 +1,6 @@
 # pair_iteration.ar — 2 つの値を受ける `for` と分解（speed_plan.md 3-7）
 # `enumerate` / 2 つの列の `zip` / `for k, v in d.items()` は組を作らずに 2 つの値を受け、`let a, let b = (x, y)` は数・文字列なら
-# 組を作らない。遅延・元の反復子との位置の共有・辞書のコピー・コピーの回数・誤りが、組を作る形と同じことを確かめる。
+# 組を作らない。遅延・元の反復子との位置の共有・辞書のコピー・コピーの回数・エラーが、組を作る形と同じことを確かめる。
 from ...lib.check import check, check_eq
 
 gen count(let n: int) -> int:
@@ -73,7 +73,7 @@ fn kinds() -> None:
             nested.append(i + j + x * y)
     check_eq(nested, [10, 21], "nested loops")
 
-# ── 誤り ──
+# ── エラー ──
 fn errors() -> None:
     mut texts: list[str] = []
     mut e = enumerate(failing())

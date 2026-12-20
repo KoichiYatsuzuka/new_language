@@ -30,7 +30,7 @@ function Write-GateScanReport($Results) {
 }
 
 # force: stderr に `VmForceError: …` があるもの（1 ファイル最初の 1 件）。時間切れで止めたものも stderr を読む
-# （止めた時点までに force の誤りが出ていないことは分かる・force_gate.ps1 の「サンプル判定」）。
+# （止めた時点までに force のエラーが出ていないことは分かる・force_gate.ps1 の「サンプル判定」）。
 function Get-GateForceHits($Results, [string]$RelBase) {
     $hits = @()
     foreach ($r in $Results) {
@@ -78,7 +78,7 @@ $script:GateExampleSkip = @(
 $script:GateExampleCategories = @('basics','collections','classes','typing','exceptions','async','bench','apps','interop')
 
 # gate/ のテストを**決まった引数で**走らせる（gate_speed_plan.md 5-3）。gate_expect / scan_examples / force_gate /
-# gates_every_time はどれもこれを呼ぶので、保存のキー（ファイルの並び・作業ディレクトリ・時間切れ・猶予・指紋）が揃い、
+# gates_every_time はどれもこれを呼ぶので、保存のキー（ファイルの配列・作業ディレクトリ・時間切れ・猶予・指紋）が揃い、
 # 1 回走らせれば残りは保存した結果を読むだけになる。⚠ 引数を変えるとキーが変わる（別々に走る）。
 #   gate/ には窓を出すテストが無い（D-10）ので猶予（GraceSec）は 0、時間切れは 60 秒。gate_run.ps1 を先に dot-source すること。
 #   ⚠ **VM のダンプ（`AR_VM_DUMP=1`）を付けて走らせる**（6-1）。A/B 系（compare_outputs / compare_bytecode）が同じ結果を
@@ -130,7 +130,7 @@ function Read-GateExpectations([string]$File) {
 }
 
 # 診断の行を「テストのファイルの中の行」に直す。別のファイル（import 先）なら $null（expect-file とだけ照らす）。
-# 実行時の誤りは、テストのファイル自身のいちばん内側のフレームの行（README 3.1）。
+# 実行時のエラーは、テストのファイル自身のいちばん内側のフレームの行（README 3.1）。
 function Get-GateDiagLine($Diag, [string]$TestFile) {
     $dir = Split-Path -Parent $TestFile
     $same = {

@@ -1,12 +1,12 @@
 // llvm_codegen/owned_locals.rs — ポインタで持つローカル（object_memory_plan.md 3-10 の ⅱ）。
 //
 // `let p = C(..)` / `mut p = C(..)` の `p` を、アリーナに積まずに作ったインスタンスの持っているポインタで持つ:
-// - 生成は 3-10 の ⅰ の道（`CB_ALLOC_INSTANCE`・`owned_built`）。結果のポインタを `p` の名前の領域（`owned.rs` の `%_owN`）へ移す。
-//   領域は文の並びの終わりと、そこを抜ける全部の道で手放す（3-9 の骨組み）
-// - 変数の領域（`alloca i64`）には、速い道なら 0（`None`）、今までの道を通ったら（ポインタが null）そのハンドルを入れる
-// - `p.f`（数のフィールド）の読み書きは領域のポインタから直接（`BlockSrc::Owned`）。外れた道（未初期化・ポインタが null）だけハンドルを使う
+// - 生成は 3-10 の ⅰ の経路（`CB_ALLOC_INSTANCE`・`owned_built`）。結果のポインタを `p` の名前の領域（`owned.rs` の `%_owN`）へ移す。
+//   領域は文の配列の終わりと、そこを抜ける全部の経路で手放す（3-9 の骨組み）
+// - 変数の領域（`alloca i64`）には、高速パスなら 0（`None`）、従来の経路を通ったら（ポインタが null）そのハンドルを入れる
+// - `p.f`（数のフィールド）の読み書きは領域のポインタから直接（`BlockSrc::Owned`）。外れたときの経路（未初期化・ポインタが null）だけハンドルを使う
 //   （ポインタが null でなければ `CB_OBJ_TO_HANDLE` でアリーナへ積む）
-// - ほかの形で `p` を読む所（安全網）は、同じくハンドルにしてから今までの道を使う（[`GenCtx::addr_local_handle`]）
+// - ほかの形で `p` を読む所（安全網）は、同じくハンドルにしてから従来の経路を使う（[`GenCtx::addr_local_handle`]）
 //
 // 当てはまる変数（[`GenCtx::addr_local_candidates`]）: 関数の中で宣言が 1 つだけ（仮引数・`for` の変数・`except` の別名・入れ子の
 // 関数の中の宣言も数える）で、初期化式が位置引数だけのこのモジュールのクラスの生成で、ほかに現れるのが全部 `p.f` / `p.f = v` /
@@ -14,23 +14,23 @@
 // 代入（`p = ..`・`p += ..`）・`freeze p` も外す。ただし `mut` の変数の、宣言と同じクラスの作りたての値（`p = C(..)`・持っている
 // ポインタで返す関数やメソッドの呼び出し）での束縛し直しは外さない（3-17・[`GenCtx::gen_addr_local_rebind`]: 新しいポインタを領域へ移し、
 // 前のポインタを手放す）。`let` は束縛でインスタンスを凍らせる（`bind_fresh_in_place`）が、数のフィールドを
-// 読むだけ（`let` のフィールドへの書き込みは静的な誤り）なので見分けられず、凍らせない。⚠ `__freeze__` を持ちうるクラスは `let` では
+// 読むだけ（`let` のフィールドへの書き込みは静的なエラー）なので見分けられず、凍らせない。⚠ `__freeze__` を持ちうるクラスは `let` では
 // 外す（フックが動くのは見える）。
 //
 // ポインタで受け取る `let` 仮引数（3-10 の ⅲ・[`GenCtx::addr_param_class`]）: 本体が `p.f`（ポインタから読める数のフィールド）の読みでしか使わない
 // クラスの `let` 仮引数は、`_pre` の追加の仮引数 `ptr %_bpa{i}` でも受け取る（入口の先読みが、空でなければそのポインタから読み、空なら今までどおり
-// `CB_INST_BLOCK` で取る。外れた道は `BlockSrc::Owned`）。呼ぶ側（[`GenCtx::gen_module_fn_args`]・自由関数の直接呼び出し）は、引数が
+// `CB_INST_BLOCK` で取る。外れたときの経路は `BlockSrc::Owned`）。呼ぶ側（[`GenCtx::gen_module_fn_args`]・自由関数の直接呼び出し）は、引数が
 // 生成 `C(..)` ならアリーナに積まずに作ってポインタを渡し（呼んだ後で放す）、`let` のポインタで持つローカルなら領域のポインタを渡す（変数の
-// ハンドルは速い道なら 0）。どちらも束縛のコピー（`copy_for_let`）をしない: 作りたての値・`let` の値は写さずに束縛し、凍らせるのは数の
+// ハンドルは高速パスなら 0）。どちらも束縛のコピー（`copy_for_let`）をしない: 作りたての値・`let` の値は写さずに束縛し、凍らせるのは数の
 // フィールドを読むだけの本体からは見分けられない。ポインタで持つローカルを引数に渡すのは、この形の呼び出しの `let` 仮引数へ渡すときだけ
 // （走査の `args`）と、`mut` の変数をポインタで受け取る `mut` 仮引数へ渡すとき（共有・3-10 の ⅶ）。
 //
 // ポインタで受け取る `mut` 仮引数（3-10 の ⅶ・[`GenCtx::addr_param_class`]）: 本体が `p.f` / `p.c.f` の読み書きでしか使わない `mut` 仮引数。
-// 入口でブロックを取り（渡されたポインタか `CB_INST_BLOCK`）、読み書きのたびに誤りのフラグを見て、積まれていれば今までの道へ回す（呼ぶ側と共有する
-// 物へ、誤りの後に書かない・[`BlockSrc::Gated`]）。子のポインタは入れ子の受け手の領域（`ap_vars`）に覚え、ほかの呼び出しの後で捨てる。
+// 入口でブロックを取り（渡されたポインタか `CB_INST_BLOCK`）、読み書きのたびにエラーのフラグを見て、積まれていれば従来の経路へ回す（呼ぶ側と共有する
+// オブジェクトへ、エラーの後に書かない・[`BlockSrc::Gated`]）。子のポインタは入れ子のレシーバの領域（`ap_vars`）に覚え、ほかの呼び出しの後で捨てる。
 //
-// メソッドの受け手（3-10 の ⅷ）: `p.m(..)` は、`m` がポインタで呼ぶ変種（`_blk`）を持ち受け手をポインタか平たい読みで受けるなら
-// （[`GenCtx::blk_receiver_ok`]）、上の候補の条件を満たす使い方として数える。`_blk` の呼び出しは受け手のブロックをそのまま渡す
+// メソッドのレシーバ（3-10 の ⅷ）: `p.m(..)` は、`m` がポインタで呼ぶ変種（`_blk`）を持ちレシーバをポインタか平たい読みで受けるなら
+// （[`GenCtx::blk_receiver_ok`]）、上の候補の条件を満たす使い方として数える。`_blk` の呼び出しはレシーバのブロックをそのまま渡す
 // （[`GenCtx::owned_receiver_block`]）。
 //
 // 作りたての子の格納（3-10 の ⅸ・`owned_stores.rs`）: `mut` の変数・`mut` 仮引数の `p.c = C(..)` も、上の候補の条件を満たす使い方として
@@ -49,8 +49,8 @@ use super::blk::BlkOp;
 
 /// ポインタで持つローカル 1 つ（[`GenCtx::addr_locals`] の値）。
 ///
-/// - `al`: 持っているポインタの領域（`%_owN`・`alloca ptr`。今までの道を通ったら null）
-/// - `var`: 変数の領域（`alloca i64`。速い道なら 0、今までの道ならそのハンドル）
+/// - `al`: 持っているポインタの領域（`%_owN`・`alloca ptr`。従来の経路を通ったら null）
+/// - `var`: 変数の領域（`alloca i64`。高速パスなら 0、従来の経路ならそのハンドル）
 /// - `class`: インスタンスのクラス（生成したクラスそのもの）
 /// - `is_let`: `let` で宣言したか（ポインタで受け取る仮引数へ写さずに渡せる）
 /// - `cursor`: カーソル（`cursor_locals.rs`・3-24 の ⅻ）なら、宣言で写したブロックのクラスの 8 バイトの領域（`%_cwN`・`alloca i64`）
@@ -76,11 +76,11 @@ pub(super) struct AddrLocal {
 struct Scan {
     decls: HashMap<String, usize>,
     ctors: HashMap<String, (String, usize, bool)>,
-    /// 初期化式が受け手の名前のメソッドの呼び出し `x.m(..)`（位置引数だけ）の `let` / `mut` → (受け手の名前, メソッド, `func` の式のポインタ,
-    /// `let` か)。受け手が `self` か注釈の仮引数で、`m` が持っているポインタで返すなら候補（3-10 の ⅻ）
+    /// 初期化式がレシーバの名前のメソッドの呼び出し `x.m(..)`（位置引数だけ）の `let` / `mut` → (レシーバの名前, メソッド, `func` の式のポインタ,
+    /// `let` か)。レシーバが `self` か注釈の仮引数で、`m` が持っているポインタで返すなら候補（3-10 の ⅻ）
     method_ctors: HashMap<String, (String, String, usize, bool)>,
     uses: Vec<(String, String, Option<String>)>,
-    /// `名前.メソッド(..)`（位置引数だけ）の呼び出し → (名前, メソッド, 引数の数, 引数が全部数の項の形か)。受け手をポインタのまま `_blk` へ
+    /// `名前.メソッド(..)`（位置引数だけ）の呼び出し → (名前, メソッド, 引数の数, 引数が全部数の項の形か)。レシーバをポインタのまま `_blk` へ
     /// 渡せるか（3-10 の ⅷ・`_blk` の呼び出しは引数が数の項であることを求める〔`numeric_leaf`〕）
     calls: Vec<(String, String, usize, bool)>,
     /// `名前.属性 = C(..)`（位置引数だけの生成か関数の呼び出し）→ (名前, 属性, `C`)。作りたての子をスロットへ移す格納（3-10 の ⅸ・
@@ -89,24 +89,24 @@ struct Scan {
     /// `名前.属性 = 変数`（右辺が素の名前）→ (名前, 属性, 変数)。変数の値のコピーをポインタで作ってスロットへ移す格納（3-10 の ⅺ）。右辺の変数は
     /// この形では外さない（ポインタで持たないなら安全網がハンドルにする）
     var_stores: Vec<(String, String, String)>,
-    /// `名前.属性 = x.m(..)`（位置引数だけ・受け手は名前）→ (名前, 属性, 受け手, メソッド, 引数の数)（3-10 の ⅻ）
+    /// `名前.属性 = x.m(..)`（位置引数だけ・レシーバは名前）→ (名前, 属性, レシーバ, メソッド, 引数の数)（3-10 の ⅻ）
     mstores: Vec<(String, String, String, String, usize)>,
     /// 仮引数を宣言として数えたか（[`GenCtx::addr_local_candidates`] は数え、仮引数の判定の走査は数えない）
     params_declared: bool,
     /// 名前の呼び出し `f(.., x, ..)` の素の名前の引数 → (名前, 呼ぶ名前, 位置, `func` の式のポインタ)。式のポインタは、呼び出しが trait の仮引数を
     /// 具体化した変種を呼ぶか（`GenCtx::spec_callee_at`・3-4 の ⅱ）を引くのに使う
     args: Vec<(String, String, usize, usize)>,
-    /// メソッドの呼び出し `x.m(.., w, ..)`（位置引数だけ）の素の名前の引数 → (名前, 受け手の名前, メソッド, 位置)。ポインタで受け取る仮引数への
+    /// メソッドの呼び出し `x.m(.., w, ..)`（位置引数だけ）の素の名前の引数 → (名前, レシーバの名前, メソッド, 位置)。ポインタで受け取る仮引数への
     /// 引数なら外さない（3-10 の ⅻ）
     margs: Vec<(String, String, String, usize)>,
     /// 束縛し直しを候補の使い方として数えるか（[`GenCtx::addr_local_candidates`] だけ。仮引数の判定の走査は、今までどおり代入された名前を
     /// `bad` にする）
     allow_rebinds: bool,
-    /// `名前 = C(..)` / `名前 = x.m(..)`（位置引数だけ）の束縛し直し → (名前, 生成か関数の名前, (受け手, メソッド))（3-17）
+    /// `名前 = C(..)` / `名前 = x.m(..)`（位置引数だけ）の束縛し直し → (名前, 生成か関数の名前, (レシーバ, メソッド))（3-17）
     #[allow(clippy::type_complexity)]
     rebinds: Vec<(String, Option<String>, Option<(String, String)>)>,
     bad: HashSet<String>,
-    /// 代入の先になった名前（`x = ..`・`x op= ..`・入れ子の本体の中も・3-24 の ⅹⅹⅳ）。演算子の受け手（`-x` の `x`・素の読みなので `bad`）の
+    /// 代入の先になった名前（`x = ..`・`x op= ..`・入れ子の本体の中も・3-24 の ⅹⅹⅳ）。演算子のレシーバ（`-x` の `x`・素の読みなので `bad`）の
     /// クラスが注釈のままかを見るのに使う
     assigned: HashSet<String>,
 }
@@ -116,7 +116,7 @@ impl Scan {
         *self.decls.entry(name.to_string()).or_default() += 1;
     }
 
-    /// 受け手の名前 `recv` のメソッド `m` の呼び出しの引数の数（全部の呼び出しで同じときだけ）。
+    /// レシーバの名前 `recv` のメソッド `m` の呼び出しの引数の数（全部の呼び出しで同じときだけ）。
     /// 名前 `r` を本体で束縛し直していないか（仮引数の宣言の分を除いて 0 回）。
     fn not_rebound(&self, r: &str) -> bool {
         self.decls.get(r).copied().unwrap_or(0) == usize::from(self.params_declared) && !self.rebinds.iter().any(|(n, ..)| n == r)
@@ -142,7 +142,7 @@ pub(super) fn ctor_call(expr: &Expr) -> Option<(String, usize)> {
 
 /// `expr` が位置引数だけの `x.m(..)`（`x` は名前）なら (`x`, `m`, `func` の式のポインタ)（3-10 の ⅻ）。
 /// クラスの演算子のメソッドを呼ぶ形（3-24 の ⅹⅹⅳ）も同じに数える: `-x` / `~x` は (`x`, `__neg__` / `__invert__`, 式のポインタ)、`x op y` は
-/// (`x`, 左のメソッド, 式のポインタ)、`2 * x`（左が数・文字列・真偽値のリテラル）は (`x`, 反対側のメソッド, 式のポインタ)。当てはまるか（受け手の
+/// (`x`, 左のメソッド, 式のポインタ)、`2 * x`（左が数・文字列・真偽値のリテラル）は (`x`, 反対側のメソッド, 式のポインタ)。当てはまるか（レシーバの
 /// クラス・右の型）は生成のとき [`GenCtx::owned_call_of`] が決め、外れれば今までどおり。
 fn method_ctor_call(expr: &Expr) -> Option<(String, String, usize)> {
     let key = expr as *const Expr as usize;
@@ -202,7 +202,7 @@ fn child_of_name(e: &Expr) -> Option<(&str, &str)> {
     Some((ident_name(object)?, attr.as_str()))
 }
 
-/// 文の並びを走査する。`nested` は入れ子の関数（別のフレーム）の中か（そこでの出現は全部 `bad`）。
+/// 文の配列を走査する。`nested` は入れ子の関数（別のフレーム）の中か（そこでの出現は全部 `bad`）。
 fn scan_stmts(body: &[Stmt], nested: bool, s: &mut Scan) {
     for st in body {
         scan_stmt(st, nested, s);
@@ -238,7 +238,7 @@ fn scan_stmt(stmt: &Stmt, nested: bool, s: &mut Scan) {
             scan_expr(value, nested, s);
             return;
         }
-        // `p.c = x.m(..)`（3-10 の ⅻ）: 格納として覚え、値（受け手と引数）は走査する
+        // `p.c = x.m(..)`（3-10 の ⅻ）: 格納として覚え、値（レシーバと引数）は走査する
         Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value, .. }
             if !nested && ident_name(object).is_some_and(|n| n != "self") && method_ctor_call(value).is_some() =>
         {
@@ -253,8 +253,8 @@ fn scan_stmt(stmt: &Stmt, nested: bool, s: &mut Scan) {
             scan_expr(value, nested, s);
             return;
         }
-        // `p.c = q`（3-10 の ⅺ）。受け手が `self`（ポインタで持たない）なら、`q` をポインタで持っても安全網がハンドルへ戻すだけなので、今までどおり
-        // 値として使う形（下の道で `q` を外す）
+        // `p.c = q`（3-10 の ⅺ）。レシーバが `self`（ポインタで持たない）なら、`q` をポインタで持っても安全網がハンドルへ戻すだけなので、今までどおり
+        // 値として使う形（下の経路で `q` を外す）
         Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value, .. }
             if !nested && ident_name(object).is_some_and(|n| n != "self") && ident_name(value).is_some() =>
         {
@@ -310,7 +310,7 @@ fn scan_expr(expr: &Expr, nested: bool, s: &mut Scan) {
             s.uses.push((ident_name(object).unwrap_or_default().to_string(), attr.clone(), None));
             return;
         }
-        // `p.m(..)`（位置引数だけ・3-10 の ⅷ）: 受け手は記録し、引数は走査する
+        // `p.m(..)`（位置引数だけ・3-10 の ⅷ）: レシーバは記録し、引数は走査する
         Expr::Call { func, args, .. }
             if !nested
                 && child_of_name(func).is_some()
@@ -412,14 +412,14 @@ impl<'a> GenCtx<'a> {
             Some(c) if !s.decls.contains_key(ctor) => c.clone(),
             _ => ctor.clone(),
         };
-        // 持っているポインタで返すメソッドの呼び出し `recv.m(..)` の結果のクラス（3-10 の ⅻ）: 受け手のクラスが確かなもの（ガードの要らない
+        // 持っているポインタで返すメソッドの呼び出し `recv.m(..)` の結果のクラス（3-10 の ⅻ）: レシーバのクラスが確かなもの（ガードの要らない
         // `self`・注釈の仮引数で、本体で束縛し直さない）
         let method_class = |recv: &String, m: &String| -> Option<String> {
             let rc = match recv.as_str() {
                 "self" => self.current_class.clone(),
                 r => params.iter().find(|p| p.name == r).and_then(|p| p.type_ann.clone()),
             };
-            // 演算子の形（`-x` / `x + y`・メソッドの名前が `__..__`・3-24 の ⅹⅹⅳ）の受け手は素の読みなので `bad` に入る。代入の先でなければよい
+            // 演算子の形（`-x` / `x + y`・メソッドの名前が `__..__`・3-24 の ⅹⅹⅳ）のレシーバは素の読みなので `bad` に入る。代入の先でなければよい
             let op_form = m.starts_with("__") && m.ends_with("__");
             let unassigned = if op_form { !s.assigned.contains(recv) } else { !s.bad.contains(recv) };
             let rc = rc.filter(|_| recv == "self" || s.decls.get(recv) == Some(&1) && unassigned && s.not_rebound(recv))?;
@@ -472,11 +472,11 @@ impl<'a> GenCtx<'a> {
                     && !s.decls.contains_key(callee)
                     && self.addr_params.get(&sym).and_then(|v| v.get(*i)).is_some_and(|c| c.as_deref() == Some(class.as_str()))
             });
-            // メソッドの引数は、受け手のクラスが確かな呼び出しの、同じクラスをポインタで受け取る仮引数（同じ種類）へ渡すときだけ（3-10 の ⅻ）
+            // メソッドの引数は、レシーバのクラスが確かな呼び出しの、同じクラスをポインタで受け取る仮引数（同じ種類）へ渡すときだけ（3-10 の ⅻ）
             let margs_ok = s.margs.iter().filter(|(w, _, _, _)| w == name).all(|(_, recv, m, i)| {
                 self.method_arg_class(recv, m, *i, params, &s).is_some_and(|(c, mutable)| c == *class && mutable != *is_let)
             });
-            // `p.m(..)` は、受け手をポインタのまま `_blk` へ渡せるメソッドだけ（3-10 の ⅷ）
+            // `p.m(..)` は、レシーバをポインタのまま `_blk` へ渡せるメソッドだけ（3-10 の ⅷ）
             let calls_ok = s
                 .calls
                 .iter()
@@ -529,8 +529,8 @@ impl<'a> GenCtx<'a> {
             && self.owned_ret_fns.get(&sym).is_some_and(|r| *r == cc)
     }
 
-    /// メソッドの呼び出し `recv.m(.., 引数 i, ..)` の引数 `i` をポインタで受け取る仮引数の (クラス, `mut` か)（3-10 の ⅻ）。受け手のクラスが確かな
-    /// （`self`・本体で束縛し直さない注釈の仮引数）呼び出しで、`m` がハンドルを返し（数を返すメソッドは `_fast` などの別の道）、その位置の
+    /// メソッドの呼び出し `recv.m(.., 引数 i, ..)` の引数 `i` をポインタで受け取る仮引数の (クラス, `mut` か)（3-10 の ⅻ）。レシーバのクラスが確かな
+    /// （`self`・本体で束縛し直さない注釈の仮引数）呼び出しで、`m` がハンドルを返し（数を返すメソッドは `_fast` などの別の経路）、その位置の
     /// 仮引数をポインタで受け取るときだけ。
     fn method_arg_class(&self, recv: &str, m: &str, i: usize, params: &[Param], s: &Scan) -> Option<(String, bool)> {
         let rc = match recv {
@@ -574,15 +574,15 @@ impl<'a> GenCtx<'a> {
         self.owned_build_for.remove(&key);
         let Some((blk, tmp)) = self.owned_built.remove(&v) else { return Some((v, vt)) };
         let class = self.built_blocks.get(&v).map(|(_, c)| c.clone()).expect("an owned result is a built instance");
-        // 一時領域から名前の領域へ移す（足さない）。名前の領域はこの宣言が初めに入れる（並びの終わりで空にしてある）
+        // 一時領域から名前の領域へ移す（足さない）。名前の領域はこの宣言が初めに入れる（順序の終わりで空にしてある）
         self.forget_owned_slot(&tmp);
         let al = self.new_owned_slot(name, super::owned::ObjTy::Instance(class.clone()));
         self.ec(&format!("store ptr {blk}, ptr {al}"));
         self.ec(&format!("store ptr null, ptr {tmp}"));
-        // 変数には、速い道なら 0、今までの道ならそのハンドル（ポインタは null）
+        // 変数には、高速パスなら 0、従来の経路ならそのハンドル（ポインタは null）
         let var = self.alloca_var(name, Ty::Handle);
         self.store_val(Ty::Handle, &v, &var);
-        // 子のポインタの領域を空にする（ループの中の宣言は周ごとに別のインスタンス・3-10 の ⅵ）
+        // 子のポインタの領域を空にする（ループの中の宣言は反復ごとに別のインスタンス・3-10 の ⅵ）
         for c in self.addr_local_children.get(name).cloned().unwrap_or_default() {
             let slot = self.child_block_slot(name, &c);
             self.ec(&format!("store ptr null, ptr {slot}"));
@@ -595,7 +595,7 @@ impl<'a> GenCtx<'a> {
     /// 何も出さずに `false`（呼ぶ側が今までどおり代入する）。
     ///
     /// 値を先に評価し（値が `name` を読んでもよい）、アリーナに積まずに作れたら、そのポインタを名前の領域へ移して前のポインタを手放す（変数は 0）。
-    /// 今までの道を通ったら（ポインタが null）、領域を空にして前のポインタを手放し、変数にそのハンドルを入れる。子のポインタの領域も空にする
+    /// 従来の経路を通ったら（ポインタが null）、領域を空にして前のポインタを手放し、変数にそのハンドルを入れる。子のポインタの領域も空にする
     /// （別のインスタンス・3-10 の ⅵ）。
     pub(super) fn gen_addr_local_rebind(&mut self, name: &str, value: &Expr) -> bool {
         let Some(al) = self.addr_locals.get(name).cloned() else { return false };
@@ -614,7 +614,7 @@ impl<'a> GenCtx<'a> {
                 self.ec(&format!("store ptr null, ptr {tmp}"));
                 blk
             }
-            // ポインタで作らなかった（呼ぶ先の形が変わった・生成の道が当てはまらない）: ハンドルで持つ
+            // ポインタで作らなかった（呼ぶ先の形が変わった・生成の経路が当てはまらない）: ハンドルで持つ
             None => "null".to_string(),
         };
         let h = self.to_handle(&v, vt);
@@ -658,7 +658,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `p.c.attr`（`object` は `p.c`・[`Self::addr_local_child`]・`known_ty` は数）を、`p` のブロックのスロットから子のポインタを読んで読む（3-10 の ⅵ）。
-    /// ポインタから読めない形なら何も出さずに `None`（呼ぶ側が今までの道を使う。`p` の評価はハンドルにする）。
+    /// ポインタから読めない形なら何も出さずに `None`（呼ぶ側が従来の経路を使う。`p` の評価はハンドルにする）。
     pub(super) fn emit_addr_local_child_read(&mut self, object: &Expr, attr: &str, known_ty: Option<Ty>) -> Option<(String, Ty)> {
         let ty = known_ty.filter(|t| matches!(t, Ty::Int | Ty::Float))?;
         let (al, c, cc) = self.addr_local_child(object)?;
@@ -702,7 +702,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `x.attr`（`x` はポインタで持つローカル・`known_ty` は数）をポインタから読む。ポインタから読めない形なら何も出さずに `None`（呼ぶ側が
-    /// `x` を評価して今までの道を使う。`x` の評価はハンドルにする）。
+    /// `x` を評価して従来の経路を使う。`x` の評価はハンドルにする）。
     pub(super) fn emit_addr_local_read(&mut self, object: &Expr, attr: &str, known_ty: Option<Ty>) -> Option<(String, Ty)> {
         let al = self.addr_local_of(object)?;
         let ty = self.addr_local_field_ty(&al, attr, known_ty).filter(|t| matches!(t, Ty::Int | Ty::Float))?;
@@ -742,7 +742,7 @@ impl<'a> GenCtx<'a> {
     /// （[`Self::direct_read_plan`]）。
     ///
     /// 例: `fn use_p(let p: P) -> float: return p.x * p.y` の `p` は `Some("P")`
-    /// `params` は関数の仮引数の並び、`cls` はメソッドのクラス（スロットへの格納の右辺のメソッドの受け手のクラスを決める・3-10 の ⅻ）。
+    /// `params` は関数の仮引数の配列、`cls` はメソッドのクラス（スロットへの格納の右辺のメソッドのレシーバのクラスを決める・3-10 の ⅻ）。
     pub(super) fn addr_param_class(&self, p: &Param, params: &[Param], body: &[Stmt], cls: Option<&str>) -> Option<String> {
         if p.name == "self" {
             return None;
@@ -757,8 +757,8 @@ impl<'a> GenCtx<'a> {
         if !super::param_prereadable(p, body) {
             return None;
         }
-        // `p.f` の読みだけの本体。ほかの使い方（受け手 `p.m(..)` など）があれば下の `param_paths_readable` で見る（3-4 の ⅱ: 以前は
-        // ここで諦め、受け手にしか使わない仮引数〔trait の仮引数を具体化した変種の `s.area()`〕をポインタで受け取らなかった）
+        // `p.f` の読みだけの本体。ほかの使い方（レシーバ `p.m(..)` など）があれば下の `param_paths_readable` で見る（3-4 の ⅱ: 以前は
+        // ここで諦め、レシーバにしか使わない仮引数〔trait の仮引数を具体化した変種の `s.area()`〕をポインタで受け取らなかった）
         let ok = super::param_field_uses(body, &p.name).filter(|f| !f.is_empty()).is_some_and(|fields| {
             fields.iter().all(|f| {
                 self.class_fields
@@ -767,7 +767,7 @@ impl<'a> GenCtx<'a> {
                     .is_some_and(|&t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(class, f, t).is_some())
             })
         });
-        // 子の数のフィールド `p.c.f` も読む本体（3-10 の ⅵ）: 出現を道ごとに見る（`param_field_uses` は `p.c` の `c` しか返さない）
+        // 子の数のフィールド `p.c.f` も読む本体（3-10 の ⅵ）: 出現を経路ごとに見る（`param_field_uses` は `p.c` の `c` しか返さない）
         (ok || self.param_paths_readable(class, &p.name, body, false, params, cls)).then(|| class.to_string())
     }
 
@@ -795,7 +795,7 @@ impl<'a> GenCtx<'a> {
         !s.decls.contains_key(name)
             && !s.bad.contains(name)
             && !s.args.iter().any(|(n, ..)| n == name)
-            // メソッドの引数に使う仮引数は今までどおり（受け手のクラスを決めるのに仮引数の並びが要る）
+            // メソッドの引数に使う仮引数は今までどおり（レシーバのクラスを決めるのに仮引数の配列が要る）
             && !s.margs.iter().any(|(w, _, _, _)| w == name)
             && s.uses.iter().filter(|(n, _, _)| n == name).all(|(_, attr, sub)| match sub {
                 None => self.num_field_readable(class, attr),
@@ -810,8 +810,8 @@ impl<'a> GenCtx<'a> {
             && (mutable || !s.var_stores.iter().any(|(_, _, q)| q == name))
     }
 
-    /// `class` の受け手 `x.method(..)`（引数 `nargs` 個）を、受け手のポインタのまま `@X_blk` へ渡せるか（3-10 の ⅷ）: ポインタで呼ぶ変種を
-    /// 持ち（この周回の `blk_ok`）、受け手の受け方がそのクラスのポインタか平たい読み（`let` の受け手は `mut self` のメソッドを呼べない）、
+    /// `class` のレシーバ `x.method(..)`（引数 `nargs` 個）を、レシーバのポインタのまま `@X_blk` へ渡せるか（3-10 の ⅷ）: ポインタで呼ぶ変種を
+    /// 持ち（この反復の `blk_ok`）、レシーバの受け方がそのクラスのポインタか平たい読み（`let` のレシーバは `mut self` のメソッドを呼べない）、
     /// ほかの仮引数が数だけ。
     ///
     /// 例: `class V: fn dot(let self, let k: float) -> float` の `blk_receiver_ok("V", "dot", 1, true)` は（`_blk` があれば）真
@@ -835,7 +835,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 本体が `name.c.f` の形か受け手 `name.m(..)` で仮引数 `name` を使うか（入口でブロックを取って [`Self::addr_param_blocks`] に覚えるか・
+    /// 本体が `name.c.f` の形かレシーバ `name.m(..)` で仮引数 `name` を使うか（入口でブロックを取って [`Self::addr_param_blocks`] に覚えるか・
     /// 3-10 の ⅵ・ⅷ）。
     pub(super) fn param_has_child_uses(name: &str, body: &[Stmt]) -> bool {
         let mut s = Scan::default();
@@ -846,8 +846,8 @@ impl<'a> GenCtx<'a> {
             || s.var_stores.iter().any(|(n, _, q)| n == name || q == name)
     }
 
-    /// `e` がポインタで持つローカルか、ブロックを覚えたポインタで受け取る仮引数の名前なら、(速い道のブロック〔今までの道で作った・誤りが積まれた後なら空〕,
-    /// ハンドルを作る本当のブロック, ハンドル) を読むコードを出す（3-10 の ⅷ: `_blk` へ受け手をポインタのまま渡す。外れた道は
+    /// `e` がポインタで持つローカルか、ブロックを覚えたポインタで受け取る仮引数の名前なら、(高速パスのブロック〔従来の経路で作った・エラーが積まれた後なら空〕,
+    /// ハンドルを作る本当のブロック, ハンドル) を読むコードを出す（3-10 の ⅷ: `_blk` へレシーバをポインタのまま渡す。外れたときの経路は
     /// `owned_inst_handle(本当のブロック, ハンドル)` でハンドルにする）。
     pub(super) fn owned_receiver_block(&mut self, e: &Expr) -> Option<(String, String, String)> {
         if let Some(al) = self.addr_local_of(e) {
@@ -867,9 +867,9 @@ impl<'a> GenCtx<'a> {
         Some((name.to_string(), class, attr.clone(), cc))
     }
 
-    /// ポインタで受け取る仮引数 `name` の (速い道のポインタ, 本当のブロック, ハンドル) を出す（[`BlockSrc::Gated`]）。`mut` の仮引数（3-10 の ⅶ）は、
-    /// 変数のブロックの領域（`%_ip_p`・入口でブロックを入れる）から読む: 誤りを積みうる呼び出しの後で、積まれていれば空になる
-    /// （[`Self::finish_block_cache`]）ので、誤りの後は今までの道へ回る。`let` の仮引数は入口のブロックのまま。
+    /// ポインタで受け取る仮引数 `name` の (高速パスのポインタ, 本当のブロック, ハンドル) を出す（[`BlockSrc::Gated`]）。`mut` の仮引数（3-10 の ⅶ）は、
+    /// 変数のブロックの領域（`%_ip_p`・入口でブロックを入れる）から読む: エラーを積みうる呼び出しの後で、積まれていれば空になる
+    /// （[`Self::finish_block_cache`]）ので、エラーの後は従来の経路へ回る。`let` の仮引数は入口のブロックのまま。
     pub(super) fn addr_param_src(&mut self, name: &str) -> Option<(String, String, String)> {
         let (blk, h, class) = self.addr_param_blocks.get(name)?.clone();
         if !self.mut_param_blocks.contains(name) {
@@ -884,7 +884,7 @@ impl<'a> GenCtx<'a> {
         Some((g, blk, h))
     }
 
-    /// `mut` の仮引数 `name` の子 `c`（クラス `cc`）のポインタを覚える領域（入れ子の受け手の領域 `ap_vars`・3-10 の ⅶ）。ほかの呼び出しの
+    /// `mut` の仮引数 `name` の子 `c`（クラス `cc`）のポインタを覚える領域（入れ子のレシーバの領域 `ap_vars`・3-10 の ⅶ）。ほかの呼び出しの
     /// 後で捨てる（呼び出しが親のフィールドを差し替えうる）。同じ（変数, スロット）を別のクラスとして覚えていれば `None`（覚えない）。
     pub(super) fn mut_param_child_slot(&mut self, name: &str, c: &str, cc: &str) -> Option<String> {
         let key = (format!("%_al_{name}"), c.to_string());
@@ -927,12 +927,12 @@ impl<'a> GenCtx<'a> {
         self.emit_direct_write(&cc, src, attr, v, vt)
     }
 
-    /// `p.c` がポインタで受け取る仮引数の子（[`Self::addr_param_child`]）なら、子のクラス（書き込みの道の判定）。
+    /// `p.c` がポインタで受け取る仮引数の子（[`Self::addr_param_child`]）なら、子のクラス（書き込みの経路の判定）。
     pub(super) fn addr_param_child_class(&self, object: &Expr) -> Option<String> {
         self.addr_param_child(object).map(|(_, _, _, cc)| cc)
     }
 
-    /// `p.c`（[`Self::addr_param_child`]）のハンドル（書けない値を今までの道で書くため）。
+    /// `p.c`（[`Self::addr_param_child`]）のハンドル（書けない値を従来の経路で書くため）。
     pub(super) fn addr_param_child_handle(&mut self, object: &Expr) -> Option<String> {
         let (name, _, c, _) = self.addr_param_child(object)?;
         let h = self.addr_param_handle(&name)?;
@@ -950,7 +950,7 @@ impl<'a> GenCtx<'a> {
         self.emit_direct_read(&class, BlockSrc::Gated { p: &p, real: &real, h: &h }, attr, ty)
     }
 
-    /// `p` がポインタで受け取る `mut` 仮引数なら、そのクラス（読み書きの道の判定）。
+    /// `p` がポインタで受け取る `mut` 仮引数なら、そのクラス（読み書きの経路の判定）。
     pub(super) fn mut_addr_param_of(&self, object: &Expr) -> Option<String> {
         let name = ident_name(object)?;
         self.mut_param_blocks.contains(name).then(|| self.addr_param_blocks.get(name).map(|e| e.2.clone())).flatten()
@@ -1008,7 +1008,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// [`Self::gen_module_fn_args`] の本体。`offset` は引数の位置から仮引数の位置へのずれ（メソッドは `self` の分の 1・3-10 の ⅻ）。
-    /// 返すポインタの並びは引数の位置ごと。
+    /// 返すポインタの配列は引数の位置ごと。
     #[allow(clippy::type_complexity)]
     pub(super) fn gen_addr_call_args(
         &mut self,

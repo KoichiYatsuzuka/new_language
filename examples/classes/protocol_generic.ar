@@ -103,7 +103,7 @@ fn total(n: Node[int]) -> int:
 
 print(total(Link(1, Link(2, Link(3, None)))))
 
-# 実行時の型テストは素の名前で、メンバーの有無を見る（型引数は確かめられない・`is Holder[int]` は静的な誤り）
+# 実行時の型テストは素の名前で、メンバーの有無を見る（型引数は確かめられない・`is Holder[int]` は静的なエラー）
 let n = 5
 print(a is Holder, b is Holder, n is Holder)
 print("ok")

@@ -4,7 +4,7 @@
 #
 # ⚠ `/` は int 同士でも **float** を返す（`6 / 3` → `2.0`）。int を返したいなら `//`。
 #   この検査を入れたとき、既存例題 3 本が `-> int` と宣言して `a / b` を返していた
-#   （実際の誤りだったので例題側を直した）。
+#   （実際のエラーだったので例題側を直した）。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/return_type.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output

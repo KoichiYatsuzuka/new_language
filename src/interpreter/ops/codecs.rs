@@ -2,20 +2,20 @@
 // python_builtins_plan.md のタスク 3-1・ffi_value_exchange_plan.md 3-1・D-9・D-13）。
 //
 // 名前は CPython と同じ綴りを受け付ける（大文字小文字と `-` / ` ` / `_` を区別しない・別名も受ける）:
-//   - `utf-8` / `ascii` / `latin-1` は自前で、誤りの文言・位置（文字の番号・バイトの番号）まで CPython 3.12 と同じ
+//   - `utf-8` / `ascii` / `latin-1` は自前で、エラーの文言・位置（文字の番号・バイトの番号）まで CPython 3.12 と同じ
 //     （⚠ WHATWG の `latin1` / `ascii` は windows-1252 なので encoding_rs には渡さない）
-//   - `utf-16-le` / `utf-16-be` は自前（BOM は付けも読みもしない・Windows の `wchar_t*` と同じ並び）。
-//     `utf-16` はバイト順が決まらないので誤り
+//   - `utf-16-le` / `utf-16-be` は自前（BOM は付けも読みもしない・Windows の `wchar_t*` と同じ順序）。
+//     `utf-16` はバイト順が決まらないのでエラー
 //   - `shift_jis` / `cp932` / `sjis` / `windows-31j` は encoding_rs の Shift_JIS（Windows の CP932 と同じ表）
 //   - それ以外は WHATWG Encoding Standard の名前（`euc-jp` / `gbk` / `euc-kr` / `windows-1252` …）
-// 誤りの扱い（`errors=`）は `strict` / `ignore` / `replace`（どの符号化でも）。`strict` の誤りは
+// エラーの扱い（`errors=`）は `strict` / `ignore` / `replace`（どの符号化でも）。`strict` のエラーは
 // `UnicodeEncodeError` / `UnicodeDecodeError`（どちらも `ValueError` の派生）。
 // ⚠ U+FFFD・`?` に置き換えるのは `errors="replace"` と書いたときだけ。`&#…;`（encoding_rs の既定）にはしない
 //   （黙って置き換えない・`.claude/rules/regulations.md`）。
-// ⚠ 知らない符号化は `LookupError: unknown encoding: ..`、知らない誤りの扱いは誤りが起きたときだけ
-//   `LookupError: unknown error handler name '..'`（CPython も誤りが起きるまで名前を見ない）。
+// ⚠ 知らない符号化は `LookupError: unknown encoding: ..`、知らないエラーの扱いはエラーが起きたときだけ
+//   `LookupError: unknown error handler name '..'`（CPython もエラーが起きるまで名前を見ない）。
 // ⚠ 以前は `interpreter/encoding.rs` にも別の実装があり（FFI のための文字コード）、`utf-8` などの
-//   誤りの種類（`ValueError`）と文言がこちらと食い違っていた。
+//   エラーの種類（`ValueError`）と文言がこちらと食い違っていた。
 
 /// 対応する符号化。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,7 +63,7 @@ impl Codec {
         })
     }
 
-    /// 誤りの文言に出す名前（CPython の正式名）。
+    /// エラーの文言に出す名前（CPython の正式名）。
     fn name(self) -> String {
         match self {
             Codec::Utf8 => "utf-8".to_string(),
@@ -76,14 +76,14 @@ impl Codec {
     }
 }
 
-/// 誤りの扱い（`errors=`）。
+/// エラーの扱い（`errors=`）。
 enum Handler {
     Strict,
     Ignore,
     Replace,
 }
 
-/// 誤りの扱いの名前を引く。⚠ 呼ぶのは誤りが起きたときだけ（上の doc）。
+/// エラーの扱いの名前を引く。⚠ 呼ぶのはエラーが起きたときだけ（上の doc）。
 fn handler(errors: &str) -> Result<Handler, String> {
     match errors {
         "strict" => Ok(Handler::Strict),
@@ -93,7 +93,7 @@ fn handler(errors: &str) -> Result<Handler, String> {
     }
 }
 
-/// 誤りの文言の中の 1 文字（CPython は表示できる文字でも `\x..` / `\u....` / `\U........` で出す）。
+/// エラーの文言の中の 1 文字（CPython は表示できる文字でも `\x..` / `\u....` / `\U........` で出す）。
 fn escaped_char(c: char) -> String {
     let cp = c as u32;
     if cp <= 0xFF {
@@ -130,7 +130,7 @@ pub(crate) fn encode(s: &str, codec: Codec, errors: &str) -> Result<Vec<u8>, Str
             i += 1;
             continue;
         }
-        // 符号化できない文字の連なりを 1 つの誤りにまとめる（CPython の strict と同じ範囲）。
+        // 符号化できない文字の連なりを 1 つのエラーにまとめる（CPython の strict と同じ範囲）。
         let start = i;
         while i < chars.len() && chars[i] as u32 >= limit {
             i += 1;
@@ -185,7 +185,7 @@ pub(crate) fn decode(b: &[u8], codec: Codec, errors: &str) -> Result<String, Str
 }
 
 /// encoding_rs の符号化。⚠ encoding_rs は表に無い文字を `&#…;` にする（WHATWG の規則）ので、そうなったときは
-/// 1 文字ずつ確かめて CPython と同じ扱いにする（`strict` は誤り・`ignore` は落とす・`replace` は `?`）。
+/// 1 文字ずつ確かめて CPython と同じ扱いにする（`strict` はエラー・`ignore` は落とす・`replace` は `?`）。
 fn encode_whatwg(s: &str, enc: &'static encoding_rs::Encoding, errors: &str) -> Result<Vec<u8>, String> {
     let (whole, _, unmappable) = enc.encode(s);
     if !unmappable {
@@ -205,7 +205,7 @@ fn encode_whatwg(s: &str, enc: &'static encoding_rs::Encoding, errors: &str) -> 
             i += 1;
             continue;
         }
-        // 符号化できない文字の連なりを 1 つの誤りにまとめる（`encode` と同じ）。
+        // 符号化できない文字の連なりを 1 つのエラーにまとめる（`encode` と同じ）。
         let start = i;
         while i < chars.len() && maps(chars[i]).is_none() {
             i += 1;
@@ -229,7 +229,7 @@ fn encode_whatwg(s: &str, enc: &'static encoding_rs::Encoding, errors: &str) -> 
     Ok(out)
 }
 
-/// UTF-16 の復号。対になっていないサロゲートと、奇数長の末尾の 1 バイトが誤り（CPython と同じ文言）。
+/// UTF-16 の復号。対になっていないサロゲートと、奇数長の末尾の 1 バイトがエラー（CPython と同じ文言）。
 fn decode_utf16(b: &[u8], little_endian: bool, errors: &str) -> Result<String, String> {
     let name = Codec::Utf16 { little_endian }.name();
     let units = b.chunks_exact(2).map(|p| {
@@ -275,7 +275,7 @@ fn decode_utf16(b: &[u8], little_endian: bool, errors: &str) -> Result<String, S
     Ok(out)
 }
 
-/// encoding_rs の符号化の復号。不正な並びの位置は encoding_rs の復号器が返す範囲（`DecoderResult::Malformed`）。
+/// encoding_rs の符号化の復号。不正なバイト列の位置は encoding_rs の復号器が返す範囲（`DecoderResult::Malformed`）。
 fn decode_whatwg(b: &[u8], enc: &'static encoding_rs::Encoding, errors: &str) -> Result<String, String> {
     use encoding_rs::DecoderResult;
     let mut decoder = enc.new_decoder_without_bom_handling();
@@ -312,8 +312,8 @@ fn decode_whatwg(b: &[u8], enc: &'static encoding_rs::Encoding, errors: &str) ->
     }
 }
 
-/// UTF-8 の復号。誤りの範囲は Rust の `Utf8Error`（`valid_up_to` / `error_len`）が CPython と同じ切り方をする
-/// （不正な並びの最長の正しい接頭辞を 1 つの誤りにする。`replace` もその単位で U+FFFD 1 つ）。
+/// UTF-8 の復号。エラーの範囲は Rust の `Utf8Error`（`valid_up_to` / `error_len`）が CPython と同じ切り方をする
+/// （不正なバイト列の最長の正しい接頭辞を 1 つのエラーにする。`replace` もその単位で U+FFFD 1 つ）。
 fn decode_utf8(b: &[u8], errors: &str) -> Result<String, String> {
     let mut out = String::with_capacity(b.len());
     let mut pos = 0;
@@ -377,7 +377,7 @@ mod tests {
         );
     }
 
-    /// UTF-16 は C の `wchar_t*`（Windows）と同じ並び。BOM は付けも読みもしない（ffi_value_exchange_plan.md D-13）。
+    /// UTF-16 は C の `wchar_t*`（Windows）と同じ順序。BOM は付けも読みもしない（ffi_value_exchange_plan.md D-13）。
     #[test]
     fn utf16_matches_wchar_t() {
         assert_eq!(enc("aé", "utf-16-le").unwrap(), vec![0x61, 0x00, 0xe9, 0x00]);
@@ -401,7 +401,7 @@ mod tests {
         assert!(enc("€", "latin1").is_err());
     }
 
-    /// Shift_JIS に無い文字・不正な並びは `&#…;` や U+FFFD にせず誤り（`errors=` を書いたときだけ落とす・置き換える）。
+    /// Shift_JIS に無い文字・不正なバイト列は `&#…;` や U+FFFD にせずエラー（`errors=` を書いたときだけ落とす・置き換える）。
     #[test]
     fn shift_jis_is_strict_unless_told() {
         let sjis = enc("日本語", "shift_jis").unwrap();

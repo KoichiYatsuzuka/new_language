@@ -3,9 +3,9 @@
 # 手順: test_build_gate（cargo test がビルドできるか）→ gate/ の .arc を今の exe で作る（compile_arcs.ps1・古い / 無いものだけ）→
 #       gate/ のテストを 1 回だけ走らせる（共通ランナー・並列）→
 #       その結果から判定する。判定は次の 3 つ（どれも実行し直さない）:
-#   1. 期待との照合（gate_expect と同じ・Test-GateResult）: 正常系は exit 0 で診断 0 件、禁止の形は期待した誤りで止まる
+#   1. 期待との照合（gate_expect と同じ・Test-GateResult）: 正常系は exit 0 で診断 0 件、禁止の形は期待したエラーで止まる
 #   2. VM に載らない構文が無いか（force_gate と同じ・stderr の VmForceError）
-#   3. 静的な誤りと警告の全部の種類に期待を持つテストがあるか（gate_kinds.ps1）
+#   3. 静的なエラーと警告の全部の種類に期待を持つテストがあるか（gate_kinds.ps1）
 # 1 つでも落ちたら exit 1。最後の行は `GATES-EVERY-TIME: OK` か `GATES-EVERY-TIME: FAILED (…)`。
 #
 # - examples/ は対象にしない（利用者向けの見本・D-13 / D-16。リリースのときに scripts/release.ps1 が確かめる）。

@@ -1,5 +1,5 @@
 # native_loop_bind_module.ar — gate/ffi/native_loop_bind.ar のコンパイル済みモジュール（speed_plan.md 2-1）
-# ループの中の束縛と、周の終わりに残す値。
+# ループの中の束縛と、反復の終わりに残す値。
 
 class Box:
     mut n: int
@@ -18,7 +18,7 @@ class Hooked:
             i += 1
         self.frozen += len(acc)
 
-# ── 本体で宣言した変数は次の周に残らない・外の変数は残る ──
+# ── 本体で宣言した変数は次の反復に残らない・外の変数は残る ──
 fn strings(let n: int) -> list[str]:
     mut out: list[str] = []
     mut final = "none"
@@ -70,7 +70,7 @@ fn nested(let n: int) -> str:
         i += 1
     return acc
 
-# 前の周の値を外の変数で次の周へ運ぶ
+# 前の反復の値を外の変数で次の反復へ運ぶ
 fn carry(let n: int) -> str:
     mut prev = "start"
     mut i = 0
@@ -229,7 +229,7 @@ fn fields(mut h: Holder) -> list[str]:
         i += 1
     return out
 
-# 周の終わりの巻き戻しの形（speed_plan.md 2-30: 残す値は写さずに保存点から詰める）
+# 反復の終わりの巻き戻しの形（speed_plan.md 2-30: 残す値は写さずに保存点から詰める）
 fn kept_shapes(let n: int) -> list[str]:
     let before = "outer" + str(n)
     mut a = "a"

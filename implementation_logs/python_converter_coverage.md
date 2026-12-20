@@ -408,19 +408,19 @@ Python の `self.count = 99` は**クラス属性を隠すインスタンス属�
 - 検証: ✔実機（`if c -> int: block_return 1 else: block_return 2` および注釈なし版の双方が動作）。
 
 **実装結果**: 計画どおり `convert_expr` の `py::Expr::IfExp` アームで Arrow の `if` 式へ写す。
-Arrow の `if` 式は分岐本体が**文の列**なので、各腕を `BlockReturn(<値>)` 1 文だけのブロックにする。
+Arrow の `if` 式は分岐本体が**文の列**なので、各アームを `BlockReturn(<値>)` 1 文だけのブロックにする。
 `return_type: None`（`-> T` 注釈なし）でも式として評価できることを実機で確認済み。
 
 **確認した位置（17 ケース・すべて CPython と出力一致）**: 素朴／入れ子（括弧つき）／
 括弧なしの連鎖（右結合＝ elif 相当）／代入の右辺／呼び出し引数／リスト要素／dict の値／
-`while` の条件式の中／腕の型が違う場合。
+`while` の条件式の中／アームの型が違う場合。
 
-**⚠ 遅延評価が一致する**のが要点: Python の三項式は選ばれた腕しか評価しない。Arrow の `if` 式も
-同じなので、副作用のある呼び出しを腕に置いたときの**評価回数まで揃う**（例題 ⑨ で固定）。
+**⚠ 遅延評価が一致する**のが要点: Python の三項式は選ばれたアームしか評価しない。Arrow の `if` 式も
+同じなので、副作用のある呼び出しをアームに置いたときの**評価回数まで揃う**（例題 ⑨ で固定）。
 
 **例題**: [`examples/interop/py_ternary.ar`](../examples/interop/py_ternary.ar) +
 [`test_modules/py_ternary.py`](../examples/interop/test_modules/py_ternary.py)。
-新しいエラー経路が無いため `_error` 例は無し（腕の式が未対応構文ならその構文自身のエラーが出る）。
+新しいエラー経路が無いため `_error` 例は無し（アームの式が未対応構文ならその構文自身のエラーが出る）。
 
 ### [x] 12. `in` / `not in`（メンバシップ）【実装済 2026-08-28】
 
@@ -495,7 +495,7 @@ Arrow の `===` は str / int を**値で**比べるが、CPython の `is` は�
 - 方針（ユーザー指示）: **警告を出したうえで無視**（ローカルスタックの破棄に任せる）。`del <name>` は変数束縛の削除であり、Arrow ではスコープ終了時に破棄されるため無視でおおむね許容。
 - 実装: `Delete { targets }` の各ターゲットについて警告を出して `Ok(None)` を返す。変換器に警告チャネルが無いため、当面 `eprintln!("Warning: ...")`（main.rs の型検査警告と同じ stderr 出力）で対応。将来は警告収集ベクタの導入を検討。
 - 難易度: 低。
-- 懸念（要判断）: `del d[k]`（Subscript）・`del obj.attr`（Attribute）は**意味のある削除**であり、無視すると挙動が失われる（警告があっても誤り）。→ **Name ターゲットのみ警告付き無視、Subscript/Attribute は明示エラー**を推奨（あるいは `d.pop(k)` 等への変換を別途検討）。
+- 懸念（要判断）: `del d[k]`（Subscript）・`del obj.attr`（Attribute）は**意味のある削除**であり、無視すると挙動が失われる（警告があってもエラー）。→ **Name ターゲットのみ警告付き無視、Subscript/Attribute は明示エラー**を推奨（あるいは `d.pop(k)` 等への変換を別途検討）。
 
 ### [x] 15. 複数代入 `a = b = c` ✅ **実装済み（2026-09-19・D2）**
 
@@ -702,7 +702,7 @@ f-string を多用する実在モジュールを読むうえで、これが現�
 
 **✅ 追記（2026-10-12・python_builtins_plan.md のタスク 3-4）**: 書式指定と `!a` も対応した。`{x:spec}` は組み込みの
 `format(x, spec)`（書式指定の小言語を CPython と同じに実装）、`!a` は `ascii()`、書式のない `{x}` は `format(x)`
-（`__format__` を持つクラスはそれが呼ばれる）へ写す。上の「未対応」は解消。変換の誤りにする形が無くなったので
+（`__format__` を持つクラスはそれが呼ばれる）へ写す。上の「未対応」は解消。変換のエラーにする形が無くなったので
 `py_fstring_error.ar` は削除した。通る形は [`examples/interop/py_format.ar`](../examples/interop/py_format.ar)。
 
 ### [x] 20. デコレータ `@decorator`【実装済 2026-08-27】
@@ -887,7 +887,7 @@ Arrow に `Ellipsis` 値が無いため。⇒ **そこだけ CPython と表示�
   `load_python_module` の `fill_python_imports` が**再帰呼び出しで body を充填**する。
   `module_cache` / `self.loading`（循環検出）はそのまま再利用。
 - **stdlib は明示エラー**（ユーザー判断・2026-09-19）。`py-int` フォールバックはしない。
-  ⚠ 「stdlib は `.py` が無いから自然に見つからない」は**誤りだった**:
+  ⚠ 「stdlib は `.py` が無いから自然に見つからない」は**エラーだった**:
   `python_search_dirs()` は `sysconfig.get_path('stdlib')` を含むので `os.py` は**見つかり**、
   翻訳を試みて **stdlib のソースを指すエラー**を出していた。⇒ `is_python_stdlib_path` で
   解決先を見て先に止める。site-packages（purelib）は対象外（純 Python なら翻訳し得る）。

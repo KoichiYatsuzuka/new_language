@@ -10,13 +10,13 @@ use pyo3::PyTypeInfo;
 //
 // Python へ渡した Arrow の値は**写さずに共有する**（CPython と同じ。同じインスタンスを 2 回渡せば同じ包み）。中身の `Value` は
 // スレッドごとの表（[`ARROW_VALUES`]）に置き、包みは番号と作ったスレッドだけを持つ（`Rc` を Python のスレッドへ持ち出さない）。
-// - 関数・クラス・ジェネレータ関数 → [`ArrowFunction`]（呼べる物。クラスを呼ぶとインスタンスの包みが返る）
+// - 関数・クラス・ジェネレータ関数 → [`ArrowFunction`]（呼べるオブジェクト。クラスを呼ぶとインスタンスの包みが返る）
 // - インスタンス → [`ArrowObject`] の派生（Arrow のクラスごとに 1 つ。Arrow のクラスが持つ特殊メソッドだけを持つ・[`proxy_type`]）
 // - ジェネレータ → [`ArrowIterator`]
 // Python から Arrow へ戻ってきた包みは元の値に戻る（[`unwrap_arrow_value`]・同じインスタンス）。
 // ⚠ インスタンスの包みは**書けるか**を持つ（2.6 の ⑤）。書けるのは Arrow の側で書ける経路から渡したときだけ: 呼び出しの引数の
-//   `mut` の変数・式（[`ar_to_py_arg`]）、書ける包みから読んだ物、Arrow の関数・ジェネレータが Python へ返した物。それ以外
-//   （`let` の変数・Python の物への格納・演算子の相手・キャストの要素）は読むだけで、属性への代入と `mut self` のメソッドは `TypeError`。
+//   `mut` の変数・式（[`ar_to_py_arg`]）、書ける包みから読んだオブジェクト、Arrow の関数・ジェネレータが Python へ返したオブジェクト。それ以外
+//   （`let` の変数・Python のオブジェクトへの格納・演算子の相手・キャストの要素）は読むだけで、属性への代入と `mut self` のメソッドは `TypeError`。
 // ⚠ 作ったスレッド以外から触られたら Python の `RuntimeError`（Arrow の値はスレッドをまたげない・2.6 の ⑥）。
 
 thread_local! {
@@ -41,7 +41,7 @@ static NEXT_VALUE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 /// 作ったスレッドとは別のスレッドで捨てられた包み（作ったスレッド, 番号）。作ったスレッドで次に表を使うときに消す。
 static DROPPED_ELSEWHERE: Mutex<Vec<(std::thread::ThreadId, u64)>> = Mutex::new(Vec::new());
 
-/// Arrow で定義した例外と、例外にならない Arrow の誤りが Python の中を通るときの型（`arrow.ArrowError`・`Exception` の子）。
+/// Arrow で定義した例外と、例外にならない Arrow のエラーが Python の中を通るときの型（`arrow.ArrowError`・`Exception` の子）。
 /// ⚠ PyO3 0.22 の `create_exception!` は自分の crate に無い `cfg(feature = "gil-refs")` を書くので、その警告だけ止める。
 #[allow(unexpected_cfgs)]
 pub(super) mod arrow_error {
@@ -89,7 +89,7 @@ fn release_arrow_value(id: u64, thread: std::thread::ThreadId) {
     }
 }
 
-/// 包みの中身（`what` は誤りの文言に出す名前）。作ったスレッド以外からは Python の `RuntimeError`。
+/// 包みの中身（`what` はエラーの文言に出す名前）。作ったスレッド以外からは Python の `RuntimeError`。
 fn arrow_value(id: u64, thread: std::thread::ThreadId, what: &str) -> PyResult<Value> {
     if std::thread::current().id() != thread {
         return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
@@ -115,7 +115,7 @@ pub(super) fn running_interpreter<'a>(what: &str) -> PyResult<&'a mut crate::int
     Ok(unsafe { &mut *interp })
 }
 
-/// Arrow が Python へ渡した包みなら、元の Arrow の値（同じスレッドのときだけ）。インスタンスは同じ物（同一性を保つ・2-6）。
+/// Arrow が Python へ渡した包みなら、元の Arrow の値（同じスレッドのときだけ）。インスタンスは同じオブジェクト（同一性を保つ・2-6）。
 /// ⚠ 読むだけの包みから読んだ `mut self` のメソッド（`blocked`）は戻さない（Arrow から呼べば書き換えられてしまう）。
 pub(super) fn unwrap_arrow_value(obj: &Bound<'_, PyAny>) -> Option<Value> {
     let (id, thread) = if let Ok(o) = obj.downcast::<ArrowObject>() {
@@ -139,7 +139,7 @@ pub(super) fn unwrap_arrow_value(obj: &Bound<'_, PyAny>) -> Option<Value> {
     ARROW_VALUES.with(|t| t.borrow().get(&id).cloned())
 }
 
-/// 呼び出しの引数を CPython の物にする（[`call_shaped`]）。CPython の物は自分の参照を手放して渡し（写さない・D-5）、Arrow の
+/// 呼び出しの引数を CPython のオブジェクトにする（[`call_shaped`]）。CPython のオブジェクトは自分の参照を手放して渡し（写さない・D-5）、Arrow の
 /// インスタンスは `writable`（引数が `mut` の変数・式か）の包み（2-6）。
 pub(super) fn ar_to_py_arg(py: Python<'_>, val: Value, writable: bool) -> PyResult<PyObject> {
     match val {
@@ -149,7 +149,7 @@ pub(super) fn ar_to_py_arg(py: Python<'_>, val: Value, writable: bool) -> PyResu
     }
 }
 
-/// インスタンスを写さずに `writable` の包みにする（ほかは [`ar_to_py`]）。包みから読んだ物・Arrow が Python へ返した物（2-6）。
+/// インスタンスを写さずに `writable` の包みにする（ほかは [`ar_to_py`]）。包みから読んだオブジェクト・Arrow が Python へ返したオブジェクト（2-6）。
 fn to_py_shared(py: Python<'_>, val: &Value, writable: bool) -> PyResult<PyObject> {
     match val {
         Value::Instance(_) if !is_singleton(val) => wrap_arrow_object(py, val, writable),
@@ -263,7 +263,7 @@ fn call_arrow_function(
 }
 
 /// Arrow のクラスのメソッドのうち、包みの型（[`proxy_type`]）に写す特殊メソッド。Python は特殊メソッドを型から引くので、
-/// Arrow のクラスが持つものだけを持つ派生を作る（持たない `__iter__` を持つと pandas などが「list のような物」と見なす）。
+/// Arrow のクラスが持つものだけを持つ派生を作る（持たない `__iter__` を持つと pandas などが「list のようなオブジェクト」と見なす）。
 /// ⚠ 比較（`__eq__` / `__lt__` …）・`__hash__`・`__str__` / `__repr__` は [`ArrowObject`] 自身が持ち、Arrow の意味で答える。
 const SPECIAL_METHODS: &[&str] = &[
     "__len__", "__iter__", "__next__", "__getitem__", "__setitem__", "__delitem__", "__contains__", "__call__", "__bool__",
@@ -411,7 +411,7 @@ impl ArrowObject {
         Ok((v, running_interpreter(&what)?))
     }
 
-    /// 読むだけの包みから `mut self` のメソッド `method` を呼ぼうとしたときの誤りの文言（呼べるなら `None`）。
+    /// 読むだけの包みから `mut self` のメソッド `method` を呼ぼうとしたときのエラーの文言（呼べるなら `None`）。
     fn blocked(&self, obj: &Value, method: &str) -> Option<String> {
         (!self.writable && method_mutates_self(obj, method)).then(|| {
             format!(
@@ -597,9 +597,9 @@ fn python_caller_frame(py: Python<'_>) -> Option<(String, usize, String)> {
     ))
 }
 
-/// Arrow の例外（誤りの文言）を Python の例外にする（2-5）。
-/// - Python の物の例外（Python から Arrow を通って戻ってきた）は同じ物を投げ直す
-/// - Arrow の組み込みの例外は同じ名前の Python の例外（`args` も渡す）、Arrow で定義した例外と例外にならない誤りは
+/// Arrow の例外（エラーの文言）を Python の例外にする（2-5）。
+/// - Python のオブジェクトの例外（Python から Arrow を通って戻ってきた）は同じオブジェクトを投げ直す
+/// - Arrow の組み込みの例外は同じ名前の Python の例外（`args` も渡す）、Arrow で定義した例外と例外にならないエラーは
 ///   `arrow.ArrowError`（文言は Arrow のトレースバックの最後の行）
 /// どちらも [`ARROW_RAISED`] に控え、Arrow へ戻ったら元の例外に戻す。
 fn arrow_error_to_py(py: Python<'_>, interp: &mut crate::interpreter::Interpreter, err: String) -> PyErr {

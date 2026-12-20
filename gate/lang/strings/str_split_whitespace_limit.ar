@@ -1,6 +1,6 @@
 # str_split_whitespace_limit.ar — 区切りを省いて maxsplit を付けた `split` / `rsplit` は CPython と同じ（open_bugs.md の #25）
 #
-# 空白の並びを 1 つの区切りとし、両端の空白は部分に入れない。maxsplit 回切ったら、残りは切り始めた側の空白だけを除いて
+# 空白の連続を 1 つの区切りとし、両端の空白は部分に入れない。maxsplit 回切ったら、残りは切り始めた側の空白だけを除いて
 # 最後の部分にする（反対の端の空白は残る）。期待はどれも CPython 3.12 の結果。
 # ⚠ 以前は空白 1 文字ずつで切り、`" a  b ".split(None, 1)` が `['a  b ']`、`"   ".rsplit(None, 1)` が `['  ', '']` だった。
 from ...lib.check import check_eq
@@ -26,7 +26,7 @@ check_eq(("\ta\n" + ideo + "b c").rsplit(None, 2), ["\ta", "b", "c"], "rsplit: o
 check_eq(("日本 語" + ideo + " é ").split(None, 1), ["日本", "語" + ideo + " é "], "split: non-ASCII")
 check_eq(("日本 語" + ideo + " é ").rsplit(None, 1), ["日本 語", "é"], "rsplit: non-ASCII")
 
-# 関数の中（VM の関数の道）・変数の maxsplit
+# 関数の中（VM の関数の経路）・変数の maxsplit
 fn halves(let s: str, let n: int) -> list[list[str]]:
     return [s.split(None, n), s.rsplit(None, n)]
 check_eq(halves("  k  v  w  ", 1), [["k", "v  w  "], ["  k  v", "w"]], "in a function")

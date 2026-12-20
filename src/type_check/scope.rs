@@ -74,7 +74,7 @@ impl TypeChecker {
         let (binding, from) = self.lookup(&name).map(|i| (i.binding, Some(i.ty.clone()))).unwrap_or((None, None));
         self.state.declare_with_contents(name.clone(), ty, false, false);
         self.state.set_result_inner(&name, is_ok);
-        // 元の `Result` の型（`r.is_OK()` の受け手として読むとき・`keep_result_read`・open_bugs.md #33）
+        // 元の `Result` の型（`r.is_OK()` のレシーバとして読むとき・`keep_result_read`・open_bugs.md #33）
         if let Some(from) = from {
             self.state.set_narrowed_from(&name, from);
         }
@@ -85,7 +85,7 @@ impl TypeChecker {
 
     /// ループの本体を検査する `f`（`while` の条件も含めて渡す）。検査の間に**ループの外で絞り込んだ**変数の絞り込みが外れたら
     /// （本体で違う型の値を代入した）、その検査の診断と記録を捨てて、外れた型のまま本体を検査し直す（open_bugs.md #33）。
-    /// 2 周目以降は代入の後の型で読むので、1 周目の検査（代入の前の読みは絞り込んだ型）だけでは足りない。
+    /// 2 回目以降は代入の後の型で読むので、1 回目の検査（代入の前の読みは絞り込んだ型）だけでは足りない。
     /// 外れるものが無くなるまで繰り返す（外れるたびに絞り込みが減るので終わる）。
     pub(super) fn with_loop_recheck(&mut self, mut f: impl FnMut(&mut Self)) {
         let depth = self.state.scope_depth();
@@ -220,10 +220,10 @@ impl TypeChecker {
 
     /// 静的型エラーをエラーリストに追加する。
     ///
-    /// ⚠ 位置を持たない誤りには、**推論中の式の錨**（`expr_anchor`・diagnostic_position_plan.md の 2-2）、
+    /// ⚠ 位置を持たないエラーには、**推論中の式の錨**（`expr_anchor`・diagnostic_position_plan.md の 2-2）、
     ///   それが無ければ**今検査している文の位置**（フェーズ10 10-17・`check_stmt`）を付ける
     ///   （[`Self::fallback_span`]）。10-17 より前は表の `File` が `<unknown>` に、2-2 より前は
-    ///   誤りが全部文の先頭（`while running:` の未定義の `running` が `while`）を指していた。
+    ///   エラーが全部文の先頭（`while running:` の未定義の `running` が `while`）を指していた。
     pub(super) fn report_error(&mut self, mut err: StaticTypeError) {
         if err.span.is_none() {
             err.span = self.fallback_span();
@@ -232,9 +232,9 @@ impl TypeChecker {
         self.diags.report_error(err, from_instance, self.stmt_pos.clone());
     }
 
-    /// 誤りを**式 `at` の錨**で報告する（diagnostic_position_plan.md のフェーズ 3）。
+    /// エラーを**式 `at` の錨**で報告する（diagnostic_position_plan.md のフェーズ 3）。
     ///
-    /// 推論が終わってから出す誤り（引数の型・`let x: T = e` の不一致など）は、錨が外側に戻った後に出るので、
+    /// 推論が終わってから出すエラー（引数の型・`let x: T = e` の不一致など）は、錨が外側に戻った後に出るので、
     /// 主語の式を渡して指させる。`at` が錨を持たない（リテラル・表示）ときは今の錨か文の位置のまま
     /// （[`Self::report_error`] と同じ）。錨を張り替えて報告するだけなので、ファイルの検査
     /// （[`Self::fallback_span`] の alias の注記）もそのまま効く。
@@ -244,8 +244,8 @@ impl TypeChecker {
 
     /// `f` の間だけ錨を**式 `at` の錨**にする（`at` が錨を持たなければ張り替えない）。
     ///
-    /// 値を期待型と照合する検査（`check_expected` は protocol の適合検査の誤りも中で出す）を丸ごと包み、
-    /// 照合で出る誤りを全部その値に指させる（diagnostic_position_plan.md の 3-3）。
+    /// 値を期待型と照合する検査（`check_expected` は protocol の適合検査のエラーも中で出す）を丸ごと包み、
+    /// 照合で出るエラーを全部その値に指させる（diagnostic_position_plan.md の 3-3）。
     pub(super) fn with_anchor_at<R>(&mut self, at: &Expr, f: impl FnOnce(&mut Self) -> R) -> R {
         self.with_anchor(at.anchor_span().cloned(), f)
     }
@@ -276,11 +276,11 @@ impl TypeChecker {
         self.diags.report_warning(w);
     }
 
-    /// 位置を持たない誤り・警告に付ける位置（diagnostic_position_plan.md の 2-2）: 推論中の式の錨、無ければ文の位置。
+    /// 位置を持たないエラー・警告に付ける位置（diagnostic_position_plan.md の 2-2）: 推論中の式の錨、無ければ文の位置。
     ///
     /// ⚠ 錨の**ファイルが文と違えば**文の位置を使う。式位置の `alias` は定義した右辺の AST に置き換わる
     ///   （パーサの `parse_primary`）ので、その中の識別子は alias を定義したファイルの位置を持つ。
-    ///   エディタは開いているファイルの誤りしか出さないので、別のファイルを指すと誤りが消えてしまう。
+    ///   エディタは開いているファイルのエラーしか出さないので、別のファイルを指すとエラーが消えてしまう。
     pub(super) fn fallback_span(&self) -> Option<crate::token::Span> {
         match (&self.expr_anchor, &self.stmt_pos) {
             (Some(a), Some(s)) if a.file != s.file => Some(s.clone()),
@@ -346,7 +346,7 @@ impl TypeChecker {
     /// 1. 名前・属性・添字だけの経路で、[`Self::path_is_mutable`] が `Some(false)`（根の束縛が書き換えられない）
     /// 2. 根が `for` のループ変数なら、その反復対象も証明できた経路だった（一時値を回したループ変数は除く）
     /// 3. 途中の段を全部、Arrow のクラスのインスタンスのフィールドか組み込みのコンテナの要素と解決できた
-    ///    （型の値・モジュール・Python の物・解決できない型が途中にあれば `false`）
+    ///    （型の値・モジュール・Python のオブジェクト・解決できない型が途中にあれば `false`）
     /// ⚠ `false` は「複製する」側。迷ったら `false` を返す。
     pub(super) fn proven_immutable_path(&mut self, expr: &Expr) -> bool {
         if !matches!(expr, Expr::Ident { .. } | Expr::Attr { .. } | Expr::Subscript { .. }) {
@@ -364,7 +364,7 @@ impl TypeChecker {
         self.path_steps_resolved(expr)
     }
 
-    /// 経路の途中の段（属性・添字の受け手）の型が、インスタンスのフィールド / コンテナの要素と分かるものか。
+    /// 経路の途中の段（属性・添字のレシーバ）の型が、インスタンスのフィールド / コンテナの要素と分かるものか。
     fn path_steps_resolved(&mut self, expr: &Expr) -> bool {
         match expr {
             Expr::Ident { .. } => true,
@@ -389,7 +389,7 @@ impl TypeChecker {
         }
     }
 
-    /// 呼び出しの受け手・引数の式を、証明できれば注釈表に記録する（3-1）。
+    /// 呼び出しのレシーバ・引数の式を、証明できれば注釈表に記録する（3-1）。
     pub(super) fn note_immutable_path(&mut self, expr: &Expr) {
         if let Some(id) = expr.node_id() {
             if id != 0 && self.proven_immutable_path(expr) {
@@ -401,7 +401,7 @@ impl TypeChecker {
     /// 型だけが欲しい推論（**診断を出さない**）。
     ///
     /// ⚠ 書き込み先の経路（`C.L` の `C`）を調べるために、本来の検査とは別にもう一度推論する。
-    ///   診断をそのまま残すと、同じ誤り（未定義の名前など）が二重に出る。
+    ///   診断をそのまま残すと、同じエラー（未定義の名前など）が二重に出る。
     pub(super) fn infer_quietly(&mut self, expr: &Expr) -> InferredType {
         let mark = self.diags.mark();
         let ty = self.infer(expr);
@@ -604,7 +604,7 @@ impl TypeChecker {
         });
     }
 
-    /// メソッドの多重定義が**すべて `mut self`**（受け手を書き換える）か。`gen` メソッドは数えない
+    /// メソッドの多重定義が**すべて `mut self`**（レシーバを書き換える）か。`gen` メソッドは数えない
     /// （実行時の `gen` メソッドの呼び出しは不変性で振り分けない）。
     /// [`Self::check_mut_self_method_receiver`] と束縛メソッドの型（タスク 1-11）が使う。
     pub(super) fn all_sigs_mutate_self(sigs: &[super::types::FnSig]) -> bool {
@@ -687,7 +687,7 @@ impl TypeChecker {
     pub(super) fn check_immutable_field_assign(&mut self, target: &Expr) {
         // ⚠ 添字（`Expr::Subscript`）は位置を持たないので、文の位置で知らせる（`report_error` が補う）。
         let (object, attr, span): (&Expr, Option<&str>, Option<Span>) = match target {
-            // 属性の誤りは**属性名**を指す（`.` ではない・diagnostic_position_plan.md の 3-5）。合成した属性参照（位置 0）は `.`。
+            // 属性のエラーは**属性名**を指す（`.` ではない・diagnostic_position_plan.md の 3-5）。合成した属性参照（位置 0）は `.`。
             Expr::Attr { object, attr, span, attr_span, .. } => {
                 let at = if attr_span.line != 0 { attr_span } else { span };
                 (object.as_ref(), Some(attr.as_str()), Some(at.clone()))
@@ -700,7 +700,7 @@ impl TypeChecker {
             None => None,
         };
         // インスタンス経由のデータディスクリプタへの代入は `__set__` を呼ぶだけでメンバーを書き換えない
-        // （python_builtins_plan.md のタスク 1-12）。`const` に置いたディスクリプタでも誤りにしない。
+        // （python_builtins_plan.md のタスク 1-12）。`const` に置いたディスクリプタでもエラーにしない。
         // ⚠ 経路の途中の `const`（`readonly_on_path`）と、クラス経由の `C.x = ..`（メンバーの代入）は従来どおり。
         let data_descriptor = match (&owner, attr) {
             (Some((MemberOwner::Class(c), false)), Some(a)) => self.class_descriptor(c, a).is_some_and(|d| d.is_data),
@@ -819,7 +819,7 @@ pub(super) enum ReadOnly {
 }
 
 impl ReadOnly {
-    /// 経路の途中のこれを書き換えようとしたときの誤り。
+    /// 経路の途中のこれを書き換えようとしたときのエラー。
     pub(super) fn modify_error(self) -> TypeErrorKind {
         match self {
             ReadOnly::Const { owner, member } => TypeErrorKind::ModifyConst { owner, member },

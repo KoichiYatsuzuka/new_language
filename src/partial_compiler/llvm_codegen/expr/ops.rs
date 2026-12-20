@@ -71,7 +71,7 @@ impl<'a> GenCtx<'a> {
     /// `first` があれば `first + e`（`s += e`。`first` の型は実行時に見る）。
     ///
     /// - 部分は左から評価する（今までと同じ順）。リテラルはアリーナに積まずポインタと長さで、`str(n)` / `format(n)` の数は数のまま渡す
-    /// - 静的な型が外れていて文字列でない値が来たら、今までの演算と同じ順で計算する（同じ値・同じ誤り）。違うのは、誤りになるときに
+    /// - 静的な型が外れていて文字列でない値が来たら、今までの演算と同じ順で計算する（同じ値・同じエラー）。違うのは、エラーになるときに
     ///   後ろの部分が先に評価されていることだけ
     pub(in crate::partial_compiler::llvm_codegen) fn gen_concat(&mut self, first: Option<&str>, e: &Expr) -> String {
         let cp = self.concat_parts_ir_with(e, false);
@@ -87,9 +87,9 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `str` のスロットのポインタ `a`（空でありうる）の値を、一時領域へ写す（参照の数を 1 足す・object_memory_plan.md 3-24 の ⅶ）。戻り値は
+    /// `str` のスロットのポインタ `a`（空でありうる）の値を、一時領域へ写す（参照カウントを 1 足す・object_memory_plan.md 3-24 の ⅶ）。戻り値は
     /// 領域のポインタ（`a` が空なら空）で、部分の種類 4 として渡せる。後ろの葉の評価が利用者のコードを動かしてスロットを書き換えても、領域は
-    /// 読んだ時の値を持つ。領域は `temps` に積み、呼ぶ側が使い終えたら手放す（抜ける道はほかの領域と同じく手放す）。
+    /// 読んだ時の値を持つ。領域は `temps` に積み、呼ぶ側が使い終えたら手放す（抜ける経路はほかの領域と同じく手放す）。
     fn snapshot_str_slot(&mut self, a: &str, temps: &mut Vec<String>) -> String {
         let tmp = self.new_temp_owned_slot(super::super::owned::ObjTy::Str);
         temps.push(tmp.clone());
@@ -150,7 +150,7 @@ impl<'a> GenCtx<'a> {
                 continue;
             }
             // 領域へ書く `str` の関数の呼び出し（3-24 の ⅹⅷ・`str_returns.rs`）: 一時領域へ書かせて（`@f_str`）、領域をスロットのポインタとして
-            // 渡す（アリーナに積まない）。領域は呼び出しの結果だけが持つので、後ろの葉の評価で変わらない。誤りで抜けたら領域は空のまま
+            // 渡す（アリーナに積まない）。領域は呼び出しの結果だけが持つので、後ろの葉の評価で変わらない。エラーで抜けたら領域は空のまま
             // `str * int`（3-24 の ⅹⅹⅱ・`text_repeat.rs`）も同じく一時領域へ書く
             if !for_len && !self.terminated && (self.str_ret_call(leaf).is_some() || self.str_repeat_of(leaf).is_some()) {
                 let tmp = self.new_temp_owned_slot(super::super::owned::ObjTy::Str);
@@ -177,7 +177,7 @@ impl<'a> GenCtx<'a> {
                 _ => leaf,
             };
             let slot = match (inert_after(), for_len) {
-                // 後ろの葉が利用者のコードを動かす: スロットの値を一時領域へ写して、領域を渡す（3-24 の ⅶ）。長さだけを数える道は今までどおり
+                // 後ろの葉が利用者のコードを動かす: スロットの値を一時領域へ写して、領域を渡す（3-24 の ⅶ）。長さだけを数える経路は今までどおり
                 (false, false) => self
                     .gen_ref_slot_read(target, crate::interpreter::value::SlotKind::Str)
                     .map(|(a, h)| (self.snapshot_str_slot(&a, &mut temps), h, None)),
@@ -246,7 +246,7 @@ impl<'a> GenCtx<'a> {
         self.call_cb(cb, &[format!("i64 {}", first.unwrap_or("-1")), arr, format!("i32 {n}")])
     }
 
-    /// 連結の部分 `cp` を並べた領域（`ArTextPart` の並び）の `ptr` の引数（部分が無ければ `ptr null`）。
+    /// 連結の部分 `cp` を並べた領域（`ArTextPart` のレイアウト）の `ptr` の引数（部分が無ければ `ptr null`）。
     pub(in crate::partial_compiler::llvm_codegen) fn spill_text_parts(&mut self, cp: &ConcatParts) -> String {
         let parts = &cp.parts;
         let n = parts.len();
@@ -378,7 +378,7 @@ impl<'a> GenCtx<'a> {
 
     /// 割る数 `r` が 0 なら `ZeroDivisionError` を出して戻る検査（known_bugs.md #43）。0 でないリテラルなら何も出さない。
     ///
-    /// 0 だったら、typed 変種は `ErrSlot` へ書いて `ret i32 1`、ほかは `CB_ZERO_DIV` で誤りを積み、`raise` と同じくすぐ戻る
+    /// 0 だったら、typed 変種は `ErrSlot` へ書いて `ret i32 1`、ほかは `CB_ZERO_DIV` でエラーを積み、`raise` と同じくすぐ戻る
     /// （`fail_sites` を数えるので、直接呼んだ側も `check_exc_after_call` で戻る）。ポインタで呼ぶ変種（`blk_mode`）は
     /// コールバックを持てないので捨てられる。
     /// ⚠ 以前は検査が無く、`int` の `//` / `%` は CPU の例外で**プロセスごと落ち**、`int / int` は `inf`、`float` の `//` / `%` は `nan` になった。
@@ -411,8 +411,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// int の結果があふれたら（`bad` が真なら）`OverflowError` を出して戻る（open_bugs.md の #22）。`kind` は
-    /// `ops::INT_OVERFLOW_MESSAGES` の番号。typed 変種は ErrSlot へ書いて `ret i32 1`、ほかは `CB_INT_OVERFLOW` で誤りを積んで戻る
-    /// （[`Self::emit_zero_guard`] と同じ形。ポインタで呼ぶ変種も同じ道で、フラグを返して戻る・object_memory_plan.md 3-1 の ⅵ の ④ の ②）。
+    /// `ops::INT_OVERFLOW_MESSAGES` の番号。typed 変種は ErrSlot へ書いて `ret i32 1`、ほかは `CB_INT_OVERFLOW` でエラーを積んで戻る
+    /// （[`Self::emit_zero_guard`] と同じ形。ポインタで呼ぶ変種も同じ経路で、フラグを返して戻る・object_memory_plan.md 3-1 の ⅵ の ④ の ②）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_overflow_guard(&mut self, bad: &str, kind: usize) {
         let (bad_blk, ok) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(bad, &bad_blk, &ok);
@@ -421,7 +421,7 @@ impl<'a> GenCtx<'a> {
             self.emit_typed_error_return("OverflowError", crate::interpreter::ops::INT_OVERFLOW_MESSAGES[kind]);
         } else {
             self.call_cb(CB_INT_OVERFLOW, &[format!("i32 {kind}")]);
-            // 誤りのフラグを返してすぐ戻るので、呼ぶ側は戻り値で見分ける（speed_plan.md 3-15・`overflow_fns`）
+            // エラーのフラグを返してすぐ戻るので、呼ぶ側は戻り値で見分ける（speed_plan.md 3-15・`overflow_fns`）
             self.note_overflow_site();
             self.emit_exception_return();
         }
@@ -570,10 +570,10 @@ impl<'a> GenCtx<'a> {
     }
 }
 
-/// 連結の部分の並び（[`GenCtx::concat_parts_ir_with`]）。
+/// 連結の部分の配列（[`GenCtx::concat_parts_ir_with`]）。
 ///
 /// - `parts`（`Vec<[String; 3]>`）: `ArTextPart` の 24 バイト（`i64 <種類>`・`i64 <a>`・`i64 <b>`）
-/// - `lens`（`Vec<PartLen>`）: 部分ごとの長さ（文字数）の決め方（`parts` と同じ並び）
+/// - `lens`（`Vec<PartLen>`）: 部分ごとの長さ（文字数）の決め方（`parts` と同じ順序）
 /// - `slot_parts`（`bool`）: スロットのポインタの部分（種類 4）があるか
 pub(in crate::partial_compiler::llvm_codegen) struct ConcatParts {
     pub(in crate::partial_compiler::llvm_codegen) parts: Vec<[String; 3]>,

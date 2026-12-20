@@ -161,7 +161,7 @@ def run():
     del g.x
     print("8 delattr:", g.seen, g.x)
 
-    # 9 別名から消しても同じ物（Python のコードの中は共有・known_bugs.md の #1）
+    # 9 別名から消しても同じオブジェクト（Python のコードの中は共有・known_bugs.md の #1）
     s2 = Series("b")
     s2.set_cacher("r")
     alias = s2

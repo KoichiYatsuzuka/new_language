@@ -77,7 +77,7 @@ fn checked(let x: Option[int]) -> int:
         raise ValueError("none")
     return x - 1
 
-# 絞り込んだ後に同じ型ガードを書き直してもよい（`Result` は元の値で確かめる・Union / Option の `is not` は誤りにしない）
+# 絞り込んだ後に同じ型ガードを書き直してもよい（`Result` は元の値で確かめる・Union / Option の `is not` はエラーにしない）
 fn recheck_result(let r: Result[int, str]) -> int:
     if r.is_ERR():
         return -1

@@ -1,6 +1,6 @@
 // llvm_codegen/str_locals.rs — ポインタで持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）。
 //
-// `str` のローカル `s` を、インスタンスの `str` のスロットと同じ並び（`SharedText`: ボックスのポインタだけの 8 バイト・長さはボックス・3-6）の領域 `%_osN` に持つ
+// `str` のローカル `s` を、インスタンスの `str` のスロットと同じレイアウト（`SharedText`: ボックスのポインタだけの 8 バイト・長さはボックス・3-6）の領域 `%_osN` に持つ
 // （3-9 の後始末に載せる）。値は領域が持つ参照 1 つで、アリーナに積まない:
 // - 束縛・束縛し直し（`mut s = <str の式>`・`s = <str の式>`）と `s += <str の式>`: 式を連結の部分（`ArTextPart`）に分けて、
 //   field 149 / 150 `str_concat_into` が結果を領域へ書く（前の値は手放す・`s += ..` / `s = s + ..` は先頭の部分が領域そのもので、ボックスに
@@ -11,10 +11,10 @@
 // - `obj.f = s`（`str` のスロット・`str` を受けるタグ付きのスロット）: ボックスの参照を足してスロットへ置く（3-24 の ⅸ・`str_fields.rs`）。`xs.append(s)` /
 //   `st.add(s)`（`list[str]` / `set[str]` の名前）: ボックスを一時領域へ写して field 163 `push_text`（足すだけの名前は外す・`prune_pushed`）
 // - `return s`・`for c in s`（ほかの形で読む所・安全網）: field 151 `str_slot_handle` でアリーナへ積んだハンドル
-// ボックスのポインタが空の領域（束縛で誤りが積まれていた）は値を持たない。読む道は空なら今までの道（誤りが積まれているので何もしない）。
+// ボックスのポインタが空の領域（束縛でエラーが積まれていた）は値を持たない。読む経路は空なら従来の経路（エラーが積まれているので何もしない）。
 //
 // ポインタで受け取る `str` の仮引数（3-13 の ⅱ・[`GenCtx::bind_str_params`]）: 注釈が `str` で書き換えない仮引数（`let` も `mut` も）は、入口で
-// field 153 `str_borrow` が仮引数のハンドルの文字列を参照の数を足さずに領域へコピー（借りた値・手放さない）、上と同じ道で読む。自由関数の
+// field 153 `str_borrow` が仮引数のハンドルの文字列を参照カウントを足さずに領域へコピー（借りた値・手放さない）、上と同じ経路で読む。自由関数の
 // その仮引数は `GenCtx::addr_params` に `str` として載り、`_pre` の `ptr %_bpa{i}` で呼ぶ側の領域のポインタも受け取る（空でなければボックスのポインタを
 // 写すだけでコールバックを呼ばない）。呼ぶ側（`gen_addr_call_args`）はポインタで持つ `str` のローカル・仮引数をハンドル 0 と領域のポインタで渡す
 // （文字列は書き換わらないので共有してよい）。
@@ -22,7 +22,7 @@
 // 当てはまるローカル（[`GenCtx::str_local_candidates`]）: 関数の中で宣言が 1 つだけ（仮引数とも重ならない）の `let` / `mut` で、型が `str`、
 // ほかに現れるのが上の形だけの名前。入れ子の関数・`gen`・`async` の本体に現れたら外す（写して捕まえるので領域を共有できない）。
 // 比べ・呼び出しの引数・ほかの変数への束縛などに現れる名前は今までどおり（領域から毎回ハンドルを作ると遅くなる）。ループの中で連結でない値
-// （呼び出しの結果など・ハンドル）を束縛する名前も今までどおり（ハンドルをそのまま持てば何も呼ばないが、領域へ写すと周ごとに 1 回呼ぶ）。
+// （呼び出しの結果など・ハンドル）を束縛する名前も今までどおり（ハンドルをそのまま持てば何も呼ばないが、領域へ写すと反復ごとに 1 回呼ぶ）。
 
 use std::collections::HashSet;
 
@@ -51,7 +51,7 @@ struct SScan {
     /// 上の引数 → (名前, 呼ぶ名前, 位置, 引数の数, 引数の式)。ポインタで受け取る `str` の仮引数への引数と、このモジュールのクラスの生成で
     /// `str` のスロットへ入る引数（3-24 の ⅹⅲ）なら外さない
     args: Vec<(String, String, usize, usize, Expr)>,
-    /// 走査する関数のクラス（メソッドの `self.f = s` の受け手・[`GenCtx::str_slot_store_target`]・3-24 の ⅸ）
+    /// 走査する関数のクラス（メソッドの `self.f = s` のレシーバ・[`GenCtx::str_slot_store_target`]・3-24 の ⅸ）
     cls: Option<String>,
     /// スロットへポインタで書く名前（`obj.f = s`・3-24 の ⅸ）
     stored: HashSet<String>,
@@ -95,7 +95,7 @@ impl GenCtx<'_> {
     /// 関数（仮引数 `params`・本体 `body`）の中でポインタで持てる `str` のローカル（このファイルの先頭の条件）。
     ///
     /// 例: `mut s = ""; while ..: s += "x"; return s` の `s`
-    /// `cls` は関数のクラス（メソッドなら・`self.f = s` の受け手）。
+    /// `cls` は関数のクラス（メソッドなら・`self.f = s` のレシーバ）。
     pub(super) fn str_local_candidates(&self, params: &[Param], body: &[Stmt], cls: Option<&str>) -> HashSet<String> {
         let mut s = SScan { allow_pass: true, cls: cls.map(str::to_string), ..SScan::default() };
         for p in params {
@@ -120,7 +120,7 @@ impl GenCtx<'_> {
             })
             .collect();
         // 名前から名前へのコピー（3-13 の ⅲ）: 写す先がハンドルなら写す元は値として読まれる（外す）。ループの中で写す元がハンドルなら、写す先へ
-        // 周ごとに写すことになる（外す）。決まるまで繰り返す
+        // 反復ごとに写すことになる（外す）。決まるまで繰り返す
         loop {
             let mut changed = false;
             for (dst, src, in_loop) in &copies {
@@ -303,7 +303,7 @@ impl GenCtx<'_> {
                 s.loops -= 1;
                 return;
             }
-            // 文字列のリテラルの腕だけの `match s:`（3-24 の ⅹⅹⅰ）: 対象の名前は中身を読む（腕ごとに比べる・重みはリテラルの腕の数）
+            // 文字列のリテラルのアームだけの `match s:`（3-24 の ⅹⅹⅰ）: 対象の名前は中身を読む（アームごとに比べる・重みはリテラルのアームの数）
             Stmt::Match { subject, arms, .. } if !nested && ident_name(subject).is_some() && self.text_match_arms(subject, arms).is_some() => {
                 let lits = self.text_match_arms(subject, arms).unwrap_or_default();
                 let w = if s.loops > 0 { 2 * lits } else { lits };
@@ -314,7 +314,7 @@ impl GenCtx<'_> {
                 return;
             }
             Stmt::While { cond, body, .. } => {
-                // 条件は周ごとに評価する（ループの中として数える）
+                // 条件は反復ごとに評価する（ループの中として数える）
                 s.loops += 1;
                 self.sscan_expr(cond, nested, s);
                 self.sscan_stmts(body, nested, s);
@@ -377,7 +377,7 @@ impl GenCtx<'_> {
                 }
                 return;
             }
-            // `xs.append(s)`（`list[str]`）・`st.add(s)`（`set[str]`）の名前の受け手（3-24 の ⅸ・`gen_push_text` が領域のボックスを写して足す）
+            // `xs.append(s)`（`list[str]`）・`st.add(s)`（`set[str]`）の名前のレシーバ（3-24 の ⅸ・`gen_push_text` が領域のボックスを写して足す）
             Expr::Call { func, args, .. }
                 if !nested
                     && matches!(args.as_slice(), [CallArg::Positional(a)] if ident_name(a).is_some())
@@ -409,7 +409,7 @@ impl GenCtx<'_> {
                 }
                 return;
             }
-            // 文字列のリテラルの腕だけの `match s ->T:`（3-24 の ⅹⅹⅰ）: 上の文の形と同じ。本体は今までどおりループとして数える
+            // 文字列のリテラルのアームだけの `match s ->T:`（3-24 の ⅹⅹⅰ）: 上の文の形と同じ。本体は今までどおりループとして数える
             Expr::MatchExpr { subject, arms, .. } if !nested && ident_name(subject).is_some() && self.text_match_arms(subject, arms).is_some() => {
                 let lits = self.text_match_arms(subject, arms).unwrap_or_default();
                 let w = if s.loops > 0 { 2 * lits } else { lits };
@@ -435,7 +435,7 @@ impl GenCtx<'_> {
         }
         crate::expr_walk::each_subpart(expr, &mut |part| match part {
             SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => self.sscan_expr(e, nested, s),
-            // 式の本体（`for` / `while` 式もある）はループとして数える（迷ったら今までの道）
+            // 式の本体（`for` / `while` 式もある）はループとして数える（迷ったら従来の経路）
             SubPart::Body(b) => {
                 s.loops += 1;
                 self.sscan_stmts(b, nested, s);
@@ -445,7 +445,7 @@ impl GenCtx<'_> {
         });
     }
 
-    /// `func` が `xs.append` / `st.add`（受け手は名前で、静的な型が `list[str]` / `set[str]`）か（[`Self::sscan_expr`]・3-24 の ⅸ）。
+    /// `func` が `xs.append` / `st.add`（レシーバは名前で、静的な型が `list[str]` / `set[str]`）か（[`Self::sscan_expr`]・3-24 の ⅸ）。
     fn str_push_target(&self, func: &Expr) -> bool {
         let Expr::Attr { object, attr, .. } = func else { return false };
         if ident_name(object).is_none() {

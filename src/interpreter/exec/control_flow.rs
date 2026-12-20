@@ -12,7 +12,7 @@ use {
 impl Interpreter {
     /// イテラブルな値を `for` 反復用のイテレータ（多くは `Value::Generator`）へ変換する。
     /// 消費者は VM の `Op::GetIter` **だけ**（ツリーウォークの `exec_for_stmt` は #33 で削除）。
-    /// [`Self::make_for_iterator`] に、CPython の物から取り出す要素の宣言の型（型検査が回す式に載せた注釈 `py_iters`）を付ける
+    /// [`Self::make_for_iterator`] に、CPython のオブジェクトから取り出す要素の宣言の型（型検査が回す式に載せた注釈 `py_iters`）を付ける
     /// （`for x in pl` で読むたびに照合する・pandas_import_plan.md の 2-12）。注釈が無ければ付けない。
     pub(crate) fn make_for_iterator_checked(&mut self, iter_val: Value, node_id: Option<u32>) -> Result<Value, String> {
         let check = node_id.and_then(|n| self.annotations.py_iter(n).cloned());
@@ -70,7 +70,7 @@ impl Interpreter {
                 ),
                 other => other,
             },
-            // CPython の物は CPython の反復子から取り出すたびに 1 つ取る（`iter(obj)` と `PyIter_Next`・
+            // CPython のオブジェクトは CPython の反復子から取り出すたびに 1 つ取る（`iter(obj)` と `PyIter_Next`・
             // pandas_import_plan.md 2-4）。⚠ 以前は先に全部を取り出していた。
             Value::PyObject(ref handle) => {
                 let it = crate::interpreter::py_interop::py_get_iter(handle)?;

@@ -1,6 +1,6 @@
 # str_append_owner.ar — 変数の文字列へ足して置き換える `s = s + a + ..` / `s += ..`（object_memory_plan.md 3-13 の ⅴ）
 # 局所変数の `s = s + ..`（左端が代入先と同じ変数）と、最上位のグローバルの `s += ..` / `s = s + ..`（部分がリテラルか名前）は、変数の値を
-# 積み場へ写さずに足す（`StrAppendLocal` / `StrAppendGlobal`）。値・誤り・ほかの持ち主から見える値・評価の順は今までと同じ。
+# 積み場へ写さずに足す（`StrAppendLocal` / `StrAppendGlobal`）。値・エラー・ほかの持ち主から見える値・評価の順は今までと同じ。
 from ...lib.check import check_eq
 
 fn side_raise(let x: int) -> str:
@@ -37,7 +37,7 @@ fn raising() -> list[str]:
 
 check_eq(raising(), ["caught sr0.r1.", "caught sr0.r1.", "sr0.r1."], "an exception in a part")
 
-# 部分のブロック式が変数を束縛し直す: 変数は部分より先に読む（今までの道）
+# 部分のブロック式が変数を束縛し直す: 変数は部分より先に読む（従来の経路）
 fn rebinding() -> str:
     mut s = "a"
     s = s + block ->str:
@@ -65,7 +65,7 @@ fn extend(mut s: str) -> str:
 mut original = "hey"
 check_eq([extend(original), original], ["hey!?", "hey"], "a mut parameter")
 
-# 入れ子の関数が持つ変数（セル）は今までの道
+# 入れ子の関数が持つ変数（セル）は従来の経路
 fn captured() -> str:
     mut s = "c"
     fn add(let x: str) -> None:
@@ -96,7 +96,7 @@ for w in ["a", "b"]:
     note(w)
 check_eq(log, "a,ab,b", "a global from a function")
 
-# 部分が呼び出し: グローバルは部分より先に読む（今までの道・呼び出しがグローバルを束縛し直しても読んだ値に足す）
+# 部分が呼び出し: グローバルは部分より先に読む（従来の経路・呼び出しがグローバルを束縛し直しても読んだ値に足す）
 mut h = "h"
 fn reset() -> str:
     h = "RESET"

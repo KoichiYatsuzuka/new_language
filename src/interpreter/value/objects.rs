@@ -11,7 +11,7 @@ use super::*;
 /// CPython のオブジェクトへの参照 **1 つ**（pandas_import_plan.md の D-5・タスク 1-1）。
 ///
 /// ⚠⚠ **コピー 1 つが CPython の参照 1 つを持つ。** `Clone` で参照を増やし、`Drop` で減らす（実装は `py_interop`）。
-///   CPython のコードは参照の数で振る舞いを変える（pandas の連鎖代入の警告・numpy の `resize` / 一時配列の再利用）ので、
+///   CPython のコードは参照カウントで振る舞いを変える（pandas の連鎖代入の警告・numpy の `resize` / 一時配列の再利用）ので、
 ///   Arrow の束縛・スロット・要素・VM のスタックの値がそれぞれ 1 つずつ持ち、CPython で同じ形を書いたときと同じ数にする。
 ///   以前は `Arc<PyObjHandle>` で 1 つの参照を共有していたため、束縛がいくつあっても CPython からは 1 つに見え、
 ///   変数への `df["c"] = ..` が連鎖代入と誤判定されていた。
@@ -45,7 +45,7 @@ pub struct PyObjHandle {
 impl PyObjHandle {
     /// 指している CPython のオブジェクトのポインタ。等しさ（`values_eq`）とハッシュはこれで決める（同一性）。
     ///
-    /// ⚠ 写しごとに包みが別物になった（D-5）ので、包みのポインタではなくオブジェクトのポインタを見る。これで同じ物を 2 回
+    /// ⚠ 写しごとに包みが別物になった（D-5）ので、包みのポインタではなくオブジェクトのポインタを見る。これで同じオブジェクトを 2 回
     ///   受け取っても同じ値になる（以前は `Arc` のポインタで、受け取るたびに別のキーだった）。
     pub(crate) fn identity(&self) -> *const () {
         #[cfg(feature = "native")]
@@ -198,7 +198,7 @@ pub struct FileData {
     /// 非同期タスクへ送った複製（7-19）。使うとエラー（`async_mgr::ensure_attached`）。
     pub detached: bool,
     /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときにフラグを立てたスレッドが
-    /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
+    /// 書く。ほかのスレッドが使うとエラー（object_memory_plan.md 2-10 の ⅳ）。
     pub(crate) owner: u64,
     /// Python の形（`open(path, "w")`）で開いたときのモードの文字列（python_builtins_plan.md のタスク 5-4）。
     ///

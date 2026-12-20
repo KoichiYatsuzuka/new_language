@@ -1,7 +1,7 @@
 use super::*;
 use crate::interpreter::Value;
 
-/// 複製は参照を 1 つ増やすだけで、同じ `list` を指す（同一性・参照の数・書いた内容が見える）。
+/// 複製は参照を 1 つ増やすだけで、同じ `list` を指す（同一性・参照カウント・書いた内容が見える）。
 #[test]
 fn list_clone_shares_the_items() {
     let a = ListRef::new(vec![Value::Int(1)]);
@@ -17,7 +17,7 @@ fn list_clone_shares_the_items() {
     assert!(!ListRef::ptr_eq(&a, &ListRef::new(vec![Value::Int(1), Value::Int(2)])));
 }
 
-/// `dict` も同じ（中身が同じでも別に作った物は別）。
+/// `dict` も同じ（中身が同じでも別に作ったオブジェクトは別）。
 #[test]
 fn dict_clone_shares_the_entries() {
     let a = DictRef::new(DictData::new("str".to_string(), "int".to_string()));
@@ -60,7 +60,7 @@ fn coll_block_head_is_the_word_and_the_type_descriptor() {
     assert_eq!(std::mem::size_of::<CollBlock<ListData>>(), 48, "an empty list is one 48-byte allocation");
 }
 
-/// 最後の参照を捨てると中身を捨てる（要素の参照の数が減る）。
+/// 最後の参照を捨てると中身を捨てる（要素の参照カウントが減る）。
 #[test]
 fn dropping_the_last_reference_drops_the_items() {
     let inner = ListRef::new(vec![Value::Int(1)]);
@@ -148,7 +148,7 @@ fn a_shared_list_counts_atomically_across_threads() {
     let list = ListRef::new(vec![Value::Int(1)]);
     Value::List(list.clone()).mark_shared();
     struct SendPtr(*const ListRef);
-    // SAFETY: フラグを立てた list の参照の数・借用は原子的に数える（このテストが確かめること）。`list` は join まで生きている
+    // SAFETY: フラグを立てた list の参照カウント・借用は原子的に数える（このテストが確かめること）。`list` は join まで生きている
     unsafe impl Send for SendPtr {}
     let handles: Vec<_> = (0..4)
         .map(|_| {

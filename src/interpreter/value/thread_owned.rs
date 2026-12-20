@@ -6,10 +6,10 @@
 //
 // 値の種類ごとの扱い:
 // - **持ち主のスレッドだけが使う値**（ジェネレータ・ファイル・`AsyncManager`・`Signal`・`EventLoop`）: `SharedColl` に置く
-//   （参照の数と借用のフラグが原子的になる）。フラグを立てたスレッドを持ち主として中身に書き（`ThreadOwned`・`mark_owned`）、ほかの
-//   スレッドが使うと誤り（スレッドに縛られる値の規則・ffi_value_exchange_plan.md 7-19、ジェネレータは利用者の決定 2026-12-05）。
+//   （参照カウントと借用のフラグが原子的になる）。フラグを立てたスレッドを持ち主として中身に書き（`ThreadOwned`・`mark_owned`）、ほかの
+//   スレッドが使うとエラー（スレッドに縛られる値の規則・ffi_value_exchange_plan.md 7-19、ジェネレータは利用者の決定 2026-12-05）。
 //   中身（止まっている本体・ハンドラ・結果など）は持ち主だけが触るので、中にフラグは立てない。最後の参照をほかのスレッドで
-//   捨てたときは中身を捨てずに残す（`CollKind::may_drop_here`: 中身の参照の数が持ち主のスレッドの値と競合するため）。
+//   捨てたときは中身を捨てずに残す（`CollKind::may_drop_here`: 中身の参照カウントが持ち主のスレッドの値と競合するため）。
 // - **どのスレッドでも読める値**: `FrozenList` の中身（平らなバイト列・`SharedColl`）とレイアウト記述子（`ShRc`・再構成用のクラスは
 //   `PtRef`）、名前空間（`ShRc`・メンバーにフラグを立てる。`mut` の名前の集合は `Arc`）、C# のオブジェクト（`ShRc`・スタブの
 //   クラスは `PtRef`）、`Code`（`ShRc`・中は AST だけ）、`Meta`（`ShRc`・宣言の AST の `Rc` をほかと共有するので、共有中なら
@@ -20,7 +20,7 @@
 // - [`ThreadOwned`]: 持ち主のスレッドを書くスロット（中身の型ごと）
 // - [`mark_owned`]: フラグを立て、新しく立てたら持ち主をこのスレッドにする（`share_mark` から呼ぶ）
 // - [`owned_elsewhere`]: 持ち主がほかのスレッドか　[`thread_token`]: このスレッドの番号（0 でない）
-// - [`foreign_use_error`]: ほかのスレッドが使ったときの誤りの文
+// - [`foreign_use_error`]: ほかのスレッドが使ったときのエラーの文
 //
 // 例:
 // ```ignore
@@ -69,7 +69,7 @@ pub(crate) fn owned_elsewhere(owner: u64) -> bool {
     owner != 0 && owner != thread_token()
 }
 
-/// ほかのスレッドが持ち主の値を使ったときの誤りの文（`kind` は値の種類の名前）。
+/// ほかのスレッドが持ち主の値を使ったときのエラーの文（`kind` は値の種類の名前）。
 pub(crate) fn foreign_use_error(kind: &str) -> String {
     format!(
         "RuntimeError: this {kind} belongs to the thread that put it into a shared value and cannot be used from another thread \
@@ -97,8 +97,8 @@ pub(crate) fn mark_owned<T: ThreadOwned>(r: &SharedColl<T>) {
     }
 }
 
-/// `r` をこのスレッドで使ってよいか: 共有中で、持ち主がほかのスレッドなら誤り（`kind` は誤りの文に使う値の種類の名前）。
-/// ⚠ 中身を借りずに持ち主のスロットを読む（持ち主が書くために借りていても、ほかのスレッドを借用の誤りで落とさない）。
+/// `r` をこのスレッドで使ってよいか: 共有中で、持ち主がほかのスレッドならエラー（`kind` はエラーの文に使う値の種類の名前）。
+/// ⚠ 中身を借りずに持ち主のスロットを読む（持ち主が書くために借りていても、ほかのスレッドを借用のエラーで落とさない）。
 ///
 /// 例: `check_owner(state, "generator")?;`（`Interpreter::gen_next` の入口）
 #[inline]
@@ -126,7 +126,7 @@ macro_rules! thread_owned_kind {
             }
             /// 中身は持ち主だけが触るのでフラグを立てない。
             fn mark_contents(&self) {}
-            /// ほかのスレッドでは中身を捨てない（中身の参照の数が持ち主のスレッドの値と競合する）。
+            /// ほかのスレッドでは中身を捨てない（中身の参照カウントが持ち主のスレッドの値と競合する）。
             fn may_drop_here(&self) -> bool {
                 !owned_elsewhere(self.owner)
             }
@@ -165,7 +165,7 @@ impl ShKind for FlatLayout {
     }
     fn mark_contents(&self) {
         self.class.mark_shared();
-        // 入れ子の構造体のスロットの並び
+        // 入れ子の構造体のスロットのレイアウト
         for (_, ty) in &self.fields {
             if let super::FlatFieldTy::Struct(sub) = ty {
                 sub.mark_shared();
@@ -198,7 +198,7 @@ impl ShKind for CsObjectData {
     }
 }
 
-/// `Code` の行の並び（AST だけで、`Value` も `Rc` も持たない）。
+/// `Code` の行の配列（AST だけで、`Value` も `Rc` も持たない）。
 impl ShKind for Vec<crate::ast::CodeLine> {
     #[inline]
     fn desc() -> ClassPtr {

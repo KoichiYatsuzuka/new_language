@@ -1,5 +1,5 @@
-# owned_receiver.ar — ポインタで持つ値をメソッドの受け手にするコンパイル済みの関数（object_memory_plan.md 3-10 の ⅷ）
-# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+# owned_receiver.ar — ポインタで持つ値をメソッドのレシーバにするコンパイル済みの関数（object_memory_plan.md 3-10 の ⅷ）
+# 値を確かめる。作ったオブジェクトを手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_receiver_module as m
 from ..lib.check import check_eq
 

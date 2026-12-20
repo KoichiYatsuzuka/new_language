@@ -1,6 +1,6 @@
 # set_tuple_copy_semantics.ar — `Set` / `Tuple` の代入は複製される（bug_fix.md B9）。
 #
-# ⚠⚠ 以前は `deep_copy_value` / `deep_copy_unfrozen` に **`Set` と `Tuple` の腕が無く**、
+# ⚠⚠ 以前は `deep_copy_value` / `deep_copy_unfrozen` に **`Set` と `Tuple` のアームが無く**、
 #   既定に落ちて `Rc` を clone ＝ **共有**していた。
 #   - `Tuple` には「`TupleData` は不変なので共有で問題なし」というコメントまであったが、
 #     **不変なのは容れ物だけで要素は可変**。

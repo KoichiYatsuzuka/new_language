@@ -1,9 +1,9 @@
-// stmt/check/fallthrough.rs — 文の並びの終わりに届きうるか（open_bugs.md #35: 戻り値の型を宣言した関数の `return` の抜け）。
+// stmt/check/fallthrough.rs — 文の配列の終わりに届きうるか（open_bugs.md #35: 戻り値の型を宣言した関数の `return` の抜け）。
 
 use super::*;
 
 impl TypeChecker {
-    /// 文の並び `stmts` を上から実行して、**終わりに届きうるか**（どの文も「必ず抜ける」でない）。
+    /// 文の配列 `stmts` を上から実行して、**終わりに届きうるか**（どの文も「必ず抜ける」でない）。
     ///
     /// 「必ず抜ける」文: `return` / `raise` / `break` / `continue`、全部の分岐が必ず抜ける `if`（`else` あり）と網羅した `match`、
     /// `break` の無い `while True:`、本体と全部の `except` が必ず抜ける `try`（`finally` が必ず抜けるときも）。
@@ -37,7 +37,7 @@ impl TypeChecker {
     }
 
     /// `->T` を付けた制御構文の式（`keyword`）が値を渡さずに終わりうる（`may_end_without_value`）のに、`T`（注釈 `return_type`）が
-    /// `None` を受けないなら誤り `ExprMayEndWithoutValue`（open_bugs.md #32）。`at` は式の位置（式を検査する前に控えたもの）。
+    /// `None` を受けないならエラー `ExprMayEndWithoutValue`（open_bugs.md #32）。`at` は式の位置（式を検査する前に控えたもの）。
     pub(in crate::type_check) fn check_expr_ends_with_value(
         &mut self,
         keyword: &str,
@@ -57,7 +57,7 @@ impl TypeChecker {
         }
     }
 
-    /// `match` の式・文が、網羅していて全部の腕が抜けるか（`check_match_arms` が網羅を控えた後で呼ぶ）。
+    /// `match` の式・文が、網羅していて全部のアームが抜けるか（`check_match_arms` が網羅を控えた後で呼ぶ）。
     pub(in crate::type_check) fn match_may_fall_through(&self, subject: &Expr, arms: &[MatchArm]) -> bool {
         !self.exhaustive_matches.contains(&(subject as *const Expr as usize))
             || arms.iter().any(|a| self.can_fall_through(&a.body))
@@ -69,12 +69,12 @@ impl TypeChecker {
         !crate::ast::body_has_loop_yield(body) && (!matches!(cond, Expr::Bool(true)) || breaks_loop(body))
     }
 
-    /// `match` の腕のどれかに必ず入るか（対象の型 `subject_ty`）。`_` の腕があるか、対象が enum で全部の値の腕があるか、対象が
-    /// `bool` で `True` と `False` の腕があるか、対象の型（`Union` なら全部の型）がどれも `is` の腕の型と同じか。
-    /// ⚠ `is` の腕は型が同じときだけ数える（親クラス・trait で受ける腕は届きうる側に倒す）。
+    /// `match` のアームのどれかに必ず入るか（対象の型 `subject_ty`）。`_` のアームがあるか、対象が enum で全部の値のアームがあるか、対象が
+    /// `bool` で `True` と `False` のアームがあるか、対象の型（`Union` なら全部の型）がどれも `is` のアームの型と同じか。
+    /// ⚠ `is` のアームは型が同じときだけ数える（親クラス・trait で受けるアームは届きうる側に倒す）。
     ///
     /// 例: `Color` の値 `RED` / `GREEN` の両方の `case Color.RED:` / `case Color.GREEN:` があれば網羅。
-    /// `Union[int, str]` の対象に `is int:` と `is str:` の腕があれば網羅。
+    /// `Union[int, str]` の対象に `is int:` と `is str:` のアームがあれば網羅。
     pub(in crate::type_check) fn match_is_exhaustive(&self, subject_ty: &InferredType, arms: &[MatchArm]) -> bool {
         let cases: Vec<&Expr> = arms
             .iter()

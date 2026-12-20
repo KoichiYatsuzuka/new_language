@@ -3,7 +3,7 @@
 # 対になる禁止の形: missing_return_error.ar
 #
 # ⚠ 以前は `fn f(x: int) -> int:` の本体が `if x > 0: return x` だけでも型検査を通り、`f(-1)` が `None` を返して、後の
-#   `y + 1` が実行時の `TypeError` になった。今は本体の終わりに届きうるなら静的な誤り（mypy の `Missing return statement`）。
+#   `y + 1` が実行時の `TypeError` になった。今は本体の終わりに届きうるなら静的なエラー（mypy の `Missing return statement`）。
 #   ここでは終わりに届かない形と、`None` を受ける戻り値の型（終わりに届いてよい）を確かめる。
 
 from ...lib.check import check_eq
@@ -42,7 +42,7 @@ fn parse(s: str) -> int:
     except ValueError:
         return -1
 
-# 網羅した match（`_` の腕・enum の全部の値・True と False）
+# 網羅した match（`_` のアーム・enum の全部の値・True と False）
 fn by_wildcard(n: int) -> str:
     match n:
         case 1:

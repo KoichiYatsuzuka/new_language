@@ -6,7 +6,7 @@
 #   ValueError: must have exactly one of create/read/write/append mode
 #
 # ⚠ 文言は CPython と同じ。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/py_open_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/py_open_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let f = open("_tmp_py_open_error.txt", "rw")   # ⛔ r と w を同時には書けない  # expect: runtime ValueError "must have exactly one of create/read/write/append mode"

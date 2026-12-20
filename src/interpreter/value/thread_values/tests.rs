@@ -2,7 +2,7 @@ use super::*;
 use crate::interpreter::tests::run_interp;
 use crate::interpreter::value::{ClassValue, FnValue, Value};
 
-/// 共有中の値をほかのスレッドへ渡すための包み（中身は共有中のフラグを持つので、参照の数は原子的に増減する）。
+/// 共有中の値をほかのスレッドへ渡すための包み（中身は共有中のフラグを持つので、参照カウントは原子的に増減する）。
 struct Sent<T>(T);
 // SAFETY: テストの中で、共有中のフラグを立てた値だけを包む
 unsafe impl<T> Send for Sent<T> {}

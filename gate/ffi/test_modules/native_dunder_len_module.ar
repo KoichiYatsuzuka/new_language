@@ -1,7 +1,7 @@
 # native_dunder_len_module.ar — `len(x)` は、`x` のクラスがコンパイルした `__len__` を直接呼ぶ（object_memory_plan.md 3-21 の ⅶ）
 # gate/ffi/native_dunder_len.ar が読む
 
-# 数のスロットを持つクラス（受け手のブロックを渡す）
+# 数のスロットを持つクラス（レシーバのブロックを渡す）
 class Bag:
     mut n: int
     mut items: list[int]
@@ -9,14 +9,14 @@ class Bag:
     fn __len__(let self) -> int:
         return self.n + len(self.items)
 
-# 数のスロットを持たないクラス（受け手は注釈で決める・ガードの道）
+# 数のスロットを持たないクラス（レシーバは注釈で決める・ガードの経路）
 class Names:
     mut names: list[str]
 
     fn __len__(let self) -> int:
         return len(self.names)
 
-# 誤りを送る `__len__`
+# エラーを送る `__len__`
 class Broken:
     mut n: int
 
@@ -33,7 +33,7 @@ class Text:
         let s = "x" * self.k + str(self.k)
         return len(s)
 
-# `mut self` の `__len__`（直接は呼ばない・今までの道）
+# `mut self` の `__len__`（直接は呼ばない・従来の経路）
 class Counter:
     mut calls: int
 

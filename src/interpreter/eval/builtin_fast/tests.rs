@@ -24,7 +24,7 @@ fn builtin_numbers_are_stable() {
     for b in FastBuiltin::ALL {
         assert_eq!(FastBuiltin::from_name(b.name()), b);
         assert_eq!(FastBuiltin::from_code(b as i32), Some(b));
-        // 名前の入口が扱う名前であること（番号の道が `None` を返したら必ずそちらへ行く）
+        // 名前の入口が扱う名前であること（番号の経路が `None` を返したら必ずそちらへ行く）
         assert!(
             b.is_type() || crate::vm::compiler::VM_BUILTIN_NAMES.contains(&b.name()),
             "{} has no entry by name",
@@ -130,7 +130,7 @@ fn float_text_is_the_python_repr() {
     assert_eq!(crate::interpreter::ops::py_float_fmt(2.0, false), "2");
 }
 
-/// `min` / `max` の速い道は `py_min_max`（速い道を通らない）と同じ値。NaN・同じ値・混ざった型も。
+/// `min` / `max` の高速パスは `py_min_max`（高速パスを通らない）と同じ値。NaN・同じ値・混ざった型も。
 #[test]
 fn fast_min_max_agrees_with_the_general_one() {
     let mut interp = Interpreter::new();
@@ -181,7 +181,7 @@ fn fast_min_max_agrees_with_the_general_one() {
     }
 }
 
-/// 変換の結果と、誤りになる値（速い道は決めない）。
+/// 変換の結果と、エラーになる値（高速パスは決めない）。
 #[test]
 fn conversions() {
     let interp = Interpreter::new();

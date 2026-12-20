@@ -3,22 +3,22 @@
 // `let nx = b.next` / `let lb = b.label`（`b` は `let` のローカルか仮引数）の `nx` / `lb` を、`b` のブロックのスロットから読んだ値で持つ:
 // - インスタンス（スロットの宣言の型が `C` か `Option[C]`・`C` はブロックをポインタで読めるこのモジュールのクラス〔スロットを持つか raw レイアウト〕）:
 //   ポインタで持つローカル（`owned_locals.rs` の
-//   [`AddrLocal`]・`nullable`）。速い道は子のブロックの参照を 1 つ足して持ち（`var` は 0）、`None` ならポインタは空で `var` も 0。
-// - `str`（スロットの宣言の型が `str` か `Option[str]`）: [`StrView`]。速い道はボックスの参照を 1 つ足して領域に持ち、`None` なら領域は空で
+//   [`AddrLocal`]・`nullable`）。高速パスは子のブロックの参照を 1 つ足して持ち（`var` は 0）、`None` ならポインタは空で `var` も 0。
+// - `str`（スロットの宣言の型が `str` か `Option[str]`）: [`StrView`]。高速パスはボックスの参照を 1 つ足して領域に持ち、`None` なら領域は空で
 //   `var` も 0。
 // スロットが読めなければ（ブロックが無い・スロットが初期化されていない・書くために借りている者がいる・タグが `None` / `STR` / インスタンスでない・子のクラスが
 // 違う）今までの読み（`CB_GET_ATTR_IC`）と束縛（`CB_BIND_VALUE`）でハンドルを `var` に入れ、ポインタ（領域）は空にする。子のクラスは
-// 箇所ごとのセルと照らし、外れたら `CB_ATTR_BLOCK` が照合してセルを埋める（属性の IC のセルは外れた道の読みと同じ・最初の 1 回で埋まる）。
+// 箇所ごとのセルと照らし、外れたら `CB_ATTR_BLOCK` が照合してセルを埋める（属性の IC のセルは外れたときの経路の読みと同じ・最初の 1 回で埋まる）。
 //
-// ⚠ VM の `let nx = b.next` は式からの束縛で、写して凍らせる（`LetBind::CopyFreezeExpr`）。ポインタの道は写さずに `b` の子を借りる。
-//   見分けられないのは次の理由: `b` は `let` なので、`b` のスロットにも子にも誰も書けない（静的な誤り・`let` の値はほかの持ち主から
+// ⚠ VM の `let nx = b.next` は式からの束縛で、写して凍らせる（`LetBind::CopyFreezeExpr`）。ポインタの経路は写さずに `b` の子を借りる。
+//   見分けられないのは次の理由: `b` は `let` なので、`b` のスロットにも子にも誰も書けない（静的なエラー・`let` の値はほかの持ち主から
 //   変わらない）。`nx` を読む形は数のフィールドの読みと `is` の判定・`len` だけで（走査が確かめる）、同一性も書き込みも見ない。
 //   コピーで動く利用者のコードを持ちうるクラス（`__copy__` / `__freeze__`）は外す。
 // - `nx.f`（数のフィールド）: ポインタで持つローカルと同じ（`BlockSrc::Owned`）
 // - `nx is None` / `nx is C`（`not` も）: ポインタが空でなければ `C`、ポインタが空で `var` が 0 なら `None`、ほかは今までの `CB_IS_TYPE_IC`
 //   （カーソルの `is None` と同じ・`cursor_locals.rs`）
 // - `lb is None` / `lb is str`（`not` も）・`len(lb)`: 領域が空でなければ `str`（長さは `@_ar_text_len`）、空で `var` が 0 なら `None`、
-//   ほかは `var` のハンドルで今までの道
+//   ほかは `var` のハンドルで従来の経路
 //
 // 当てはまる変数（[`GenCtx::field_view_candidates`]）: 宣言が 1 つだけ（仮引数・`for` の変数・入れ子の関数の中も数える）の
 // `let x = r.f`（注釈は無いかスロットと同じ型）で、`r` は `self` でない名前・宣言が 1 つだけの `let`（`binding_mut` が `false`）・型検査の
@@ -61,8 +61,8 @@ pub(super) struct ViewCand {
 
 /// ポインタで持つ `str` の束縛（宣言の後・[`GenCtx::str_views`] の値）。
 ///
-/// - `slot`: ボックスのポインタの領域（`%_osN`・空なら `None` か今までの道）
-/// - `var`: 変数の領域（`alloca i64`・速い道なら 0、今までの道ならそのハンドル）
+/// - `slot`: ボックスのポインタの領域（`%_osN`・空なら `None` か従来の経路）
+/// - `var`: 変数の領域（`alloca i64`・高速パスなら 0、従来の経路ならそのハンドル）
 #[derive(Clone, Debug)]
 pub(super) struct StrView {
     pub(super) slot: String,
@@ -93,7 +93,7 @@ impl VScan {
     }
 }
 
-/// 文の並びを走査する。`nested` は入れ子の関数（別のフレーム）の中か（そこでの出現は全部 `bad`）。
+/// 文の配列を走査する。`nested` は入れ子の関数（別のフレーム）の中か（そこでの出現は全部 `bad`）。
 fn scan_stmts(body: &[Stmt], nested: bool, s: &mut VScan) {
     for st in body {
         scan_stmt(st, nested, s);
@@ -277,7 +277,7 @@ impl<'a> GenCtx<'a> {
         };
         let (rv, rt) = self.gen_expr(object);
         let rh = self.to_handle(&rv, rt);
-        // 属性の IC のセル: 外れた道の読み（`CB_GET_ATTR_IC`）が埋め、`CB_ATTR_BLOCK` が読む（同じセル・`block_src_handle` と同じ）
+        // 属性の IC のセル: 外れたときの経路の読み（`CB_GET_ATTR_IC`）が埋め、`CB_ATTR_BLOCK` が読む（同じセル・`block_src_handle` と同じ）
         let attr_ic = self.ic_cell();
         let pp = self.emit_block_ptr(&cand.root_class, &rh).expect("the class has a table");
         let var = self.alloca_var(name, Ty::Handle);
@@ -355,7 +355,7 @@ impl<'a> GenCtx<'a> {
                 let b_cell = self.fresh_blk();
                 let have_end = self.cur_blk.clone();
                 self.br_cond(&same, &b_fast, &b_cell);
-                // 外れたら `CB_ATTR_BLOCK` が照合してセルを埋め、子のポインタを返す（空なら今までの道）
+                // 外れたら `CB_ATTR_BLOCK` が照合してセルを埋め、子のポインタを返す（空なら従来の経路）
                 self.start_block(&b_cell);
                 let nm = self.str_const(attr.as_bytes());
                 let p2 = self.call_cb(CB_ATTR_BLOCK, &[
@@ -374,7 +374,7 @@ impl<'a> GenCtx<'a> {
         if child_table.is_none() {
             self.start_block(&b_fast);
         }
-        // 速い道: 参照を 1 つ足して持つ（変数は 0）
+        // 高速パス: 参照を 1 つ足して持つ（変数は 0）
         self.emit_rc(&got, heap, 1);
         self.ec(&format!("store ptr {got}, ptr {al}"));
         self.store_val(Ty::Handle, "0", &var);
@@ -385,7 +385,7 @@ impl<'a> GenCtx<'a> {
         self.store_val(Ty::Handle, "0", &var);
         self.br(&b_done);
 
-        // 外れた道: 今までの読みと束縛。ポインタは空のまま
+        // 外れたときの経路: 今までの読みと束縛。ポインタは空のまま
         self.start_block(&b_slow);
         let nm = self.str_const(attr.as_bytes());
         let h = self.call_cb(CB_GET_ATTR_IC, &[format!("i64 {rh}"), nm, format!("i32 {}", attr.len()), attr_ic]);

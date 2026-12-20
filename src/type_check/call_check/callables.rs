@@ -17,7 +17,7 @@ impl TypeChecker {
     /// （持たない場合は実行時 `AttributeError: 'D' has no method '__call__'`）。
     /// ⚠⚠ ここで報告するのは「**確実に呼べない**」と分かっている型だけ。
     /// `Unresolved` / `Any` / `Namespace` などは判定材料が無いので触らない
-    /// （根本原因① の教訓: 「判らない」と「誤り」を取り違えない）。
+    /// （根本原因① の教訓: 「判らない」と「エラー」を取り違えない）。
     pub(super) fn check_callable(&mut self, func_type: &InferredType) {
         use InferredType as T;
         let not_callable = matches!(

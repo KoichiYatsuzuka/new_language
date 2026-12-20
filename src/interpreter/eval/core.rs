@@ -242,7 +242,7 @@ impl Interpreter {
         match expr {
             // ⚠ メタ関数の外の `code:` はパースで弾く（1-6）ので、ここへ来るのは
             //   展開されなかったメタ関数の中身だけ。黙って無視せず明示エラーにする。
-            //   ⚠ 以前の文面は行継続が壊れて改行と空白の並びが混ざっていた（3-9）。
+            //   ⚠ 以前の文面は行継続が壊れて改行と空白の連続が混ざっていた（3-9）。
             Expr::CodeBlock(_) => Err(
                 "MetaError: a `code:` block reached run time (it is only valid inside a \
                  metafunction, which the expander removes before the program runs)"
@@ -308,12 +308,12 @@ impl Interpreter {
             }
             Expr::Attr { object, attr, cache, node_id, .. } => {
                 let v = self.eval_attr(object, attr, cache)?;
-                // CPython の物から読んだ値は宣言の型と照合する（型検査が載せた注釈・open_bugs.md の #21）
+                // CPython のオブジェクトから読んだ値は宣言の型と照合する（型検査が載せた注釈・open_bugs.md の #21）
                 self.check_python_attr_at(v, *node_id, attr)
             }
             Expr::List(items, elem_kind) => {
                 let vals = self.eval_seq_entries(items)?;
-                // 型検査が決めた並びの種類（`list[float]` は `f64` の並び・VM の `PackElems` と同じ・2-4 の ②）
+                // 型検査が決めた配列の種類（`list[float]` は `f64` の配列・VM の `PackElems` と同じ・2-4 の ②）
                 let mut data = crate::interpreter::ListData::from(vals);
                 data.pack(elem_kind.get());
                 Ok(Value::List(crate::interpreter::ListRef::from_data(data)))
@@ -323,7 +323,7 @@ impl Interpreter {
                 Ok(Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(values))))
             }
             Expr::Dict(entries, elem_kind) => {
-                // 値の並びの種類は型検査が決めた種類（`dict[str, float]` は `f64` の並び・VM の `PackElems` と同じ・2-4 の ③）
+                // 値の配列の種類は型検査が決めた種類（`dict[str, float]` は `f64` の配列・VM の `PackElems` と同じ・2-4 の ③）
                 let mut data = DictData::new("Any".to_string(), "Any".to_string());
                 data.pack_values(elem_kind.get());
                 let d = crate::interpreter::DictRef::new(data);
@@ -378,7 +378,7 @@ impl Interpreter {
             }
             Expr::BinOp { op, left, right, .. } => self.eval_binop_expr(op, left, right),
             // 具体化を値として使う形（フェーズ10 10-9）: 単相化した具体クラスの名前を引く
-            // （VM の `compile_expr` の同じ腕と同じ）。
+            // （VM の `compile_expr` の同じアームと同じ）。
             Expr::TemplateInstantiate { base, type_args } if matches!(**base, Expr::Ident { .. }) => {
                 let Expr::Ident { name, .. } = &**base else {
                     unreachable!("checked by the guard")

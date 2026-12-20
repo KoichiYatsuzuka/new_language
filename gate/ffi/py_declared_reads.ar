@@ -1,6 +1,6 @@
 # py_declared_reads.ar — Python から届く値は、注釈（宣言の型）と照合してから Arrow へ入る（open_bugs.md の #21）
-# 入り口: ① Python のモジュールの変数 ② Python の物の属性・property・クラスの属性 ③ Python が呼んだ Arrow の関数・メソッド・
-# クラスの引数 ④ Python のジェネレータ（`Iterator[T]`）の要素 ⑤ Python が Arrow の物のフィールドへ書いた値。
+# 入り口: ① Python のモジュールの変数 ② Python のオブジェクトの属性・property・クラスの属性 ③ Python が呼んだ Arrow の関数・メソッド・
+# クラスの引数 ④ Python のジェネレータ（`Iterator[T]`）の要素 ⑤ Python が Arrow のオブジェクトのフィールドへ書いた値。
 # 合わなければ FfiTypeError、`int` に入らない整数は OverflowError（Python の関数の戻り値と同じ規則）。`float` には int も入る。
 # 以前は照合せず、`int` の型のまま str や 10 ** 30 が入った。コンパイル済みコードは native_py_declared_reads.ar が同じ値を確かめる。
 from ..lib.check import check, check_eq
@@ -33,7 +33,7 @@ fn module_variables() -> None:
         seen.append("wrong_object: not stopped")
     except FfiTypeError as e:
         note("wrong_object", "FfiTypeError", str(e), "declared `str` but is `py_declared_reads_mod.Box`")
-    # 比較の被演算子（大域の名前の属性を直接読む道）も照合する
+    # 比較の被演算子（大域の名前の属性を直接読む経路）も照合する
     try:
         if pm.big_value == 3:
             seen.append("compare: equal")
@@ -177,7 +177,7 @@ elements()
 check_eq(seen, ["big element:OverflowError", "wrong element:FfiTypeError"], "elements")
 seen = []
 
-# ── ⑤ Python が Arrow の物のフィールドへ書いた値 ──
+# ── ⑤ Python が Arrow のオブジェクトのフィールドへ書いた値 ──
 class Slots:
     mut n: int
     mut r: float

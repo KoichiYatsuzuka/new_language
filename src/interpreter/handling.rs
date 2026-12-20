@@ -1,6 +1,6 @@
 // handling.rs — 処理している例外の積み（object_memory_plan.md D-20・3-20 の ⅶ）。
 //
-// `except` の本体・`finally` の例外の道の中で「今処理している例外」と、その外側で処理していた例外の積み。裸の `raise` と、
+// `except` の本体・`finally` の例外の経路の中で「今処理している例外」と、その外側で処理していた例外の積み。裸の `raise` と、
 // どの `except` にも合わなかったとき・`finally` の後の送出し直しがこれを使う（known_bugs.md #63・CPython の例外の状態の積み重ね）。
 // VM のフレーム・ツリーウォーク・コンパイル済みコード（field 122 / 実行時のエントリ 16 `ar_end_handling`）が同じ積みを使う。
 // 評価コア（`native` なし）でも VM が使うので、`native_api` の外に置く。
@@ -48,7 +48,7 @@ pub(crate) fn begin_handling(raised: RaisedError) {
 }
 
 /// 例外の処理を抜ける: 外側で処理していた例外を戻す。[`begin_handling`] と 1 対 1 で呼ぶ（積みが空なら何もしない）。
-/// 捨てる例外は積みを借りていないところで落とす（例外の物を落とすと CPython の物の後始末などが走りうる）。
+/// 捨てる例外は積みを借りていないところで落とす（例外のオブジェクトを落とすと CPython のオブジェクトの後始末などが走りうる）。
 pub(crate) fn end_handling() {
     let dropped = HANDLING.with(|h| {
         let mut st = h.borrow_mut();

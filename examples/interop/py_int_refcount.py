@@ -1,8 +1,8 @@
-"""import[py] の参照の数の試験（examples/interop/py_int_refcount.ar・pandas_import_plan.md の D-5・タスク 1-1）。
+"""import[py] の参照カウントの試験（examples/interop/py_int_refcount.ar・pandas_import_plan.md の D-5・タスク 1-1）。
 
-Arrow で書いた形で CPython から見える参照の数を、同じ形を CPython で書いたときの数（`expected`）と比べる。
+Arrow で書いた形で CPython から見える参照カウントを、同じ形を CPython で書いたときの数（`expected`）と比べる。
 数そのものは CPython の版で変わるので、決め打ちの数とは比べない。
-pandas は `sys.getrefcount(self)` で連鎖代入を見分け、numpy の `resize` は参照が多いと誤りにするので、
+pandas は `sys.getrefcount(self)` で連鎖代入を見分け、numpy の `resize` は参照が多いとエラーにするので、
 この数が CPython と違うと、Arrow から使ったときだけ振る舞いが変わる。
 """
 import sys

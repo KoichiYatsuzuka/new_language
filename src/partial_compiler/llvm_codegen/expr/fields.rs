@@ -1,15 +1,15 @@
-// llvm_codegen/expr/fields.rs — 受け手のクラスの決定とフィールドの読み書き。
+// llvm_codegen/expr/fields.rs — レシーバのクラスの決定とフィールドの読み書き。
 
 use super::*;
 
-/// メソッド呼び出しの受け手のクラス（[`GenCtx::receiver_class`] の答え・3-1）。
+/// メソッド呼び出しのレシーバのクラス（[`GenCtx::receiver_class`] の答え・3-1）。
 pub(in crate::partial_compiler::llvm_codegen) struct Receiver {
     pub(in crate::partial_compiler::llvm_codegen) class: String,
     /// 型検査の注釈で決めた（実行時にクラスの型記述子を確かめてから直接呼ぶ・3-2・D-2）
     pub(in crate::partial_compiler::llvm_codegen) guarded: bool,
 }
 
-/// 型検査が型を記録する式の node-id（受け手の注釈を引くため・3-1）。0 は未採番（合成 AST）。
+/// 型検査が型を記録する式の node-id（レシーバの注釈を引くため・3-1）。0 は未採番（合成 AST）。
 pub(in crate::partial_compiler::llvm_codegen) fn expr_node_id(e: &Expr) -> Option<u32> {
     match e {
         Expr::Ident { node_id, .. }
@@ -54,9 +54,9 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `obj.attr` の読み出し（受け手は評価済みのハンドル `h`）。数値のフィールドで、受け手のクラスがこのモジュールの
+    /// `obj.attr` の読み出し（レシーバは評価済みのハンドル `h`）。数値のフィールドで、レシーバのクラスがこのモジュールの
     /// raw レイアウトのクラスと分かるならポインタから直接読む（copy_alloc_speed_plan.md 8-3）。ほかは IC 付きのコールバック。
-    /// ⚠ 受け手のクラスは注釈・仮引数の型から決めたヒントで、実行時に合っているかはポインタを返すコールバックが確かめる。
+    /// ⚠ レシーバのクラスは注釈・仮引数の型から決めたヒントで、実行時に合っているかはポインタを返すコールバックが確かめる。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_field_read(&mut self, object: &Expr, h: &str, attr: &str, known_ty: Option<Ty>) -> (String, Ty) {
         if let Some(ty @ (Ty::Int | Ty::Float)) = known_ty {
             if let Some(recv) = self.receiver_class(object) {
@@ -72,9 +72,9 @@ impl<'a> GenCtx<'a> {
         self.emit_attr_read(h, attr, known_ty)
     }
 
-    /// `a.b.x` の読み出し（受け手 `object` が属性 `a.b` で、まだ評価していない）: `a.b` のクラスがこのモジュールの raw レイアウトの
+    /// `a.b.x` の読み出し（レシーバ `object` が属性 `a.b` で、まだ評価していない）: `a.b` のクラスがこのモジュールの raw レイアウトの
     /// クラスで `x` が数値のフィールドなら、`a.b` をアリーナに積まず、1 回のコールバックでポインタを取って読む
-    /// （copy_alloc_speed_plan.md 8-7）。当てはまらなければ何も出さずに `None`（呼ぶ側が受け手を評価して今までの道を使う）。
+    /// （copy_alloc_speed_plan.md 8-7）。当てはまらなければ何も出さずに `None`（呼ぶ側がレシーバを評価して従来の経路を使う）。
     /// ⚠ 判定はコードを出す前に済ませる（親を評価した後で引き返すと、親を 2 回評価することになる）。
     pub(super) fn emit_nested_field_read(&mut self, object: &Expr, attr: &str, known_ty: Option<Ty>) -> Option<(String, Ty)> {
         let ty = known_ty.filter(|t| matches!(t, Ty::Int | Ty::Float))?;
@@ -90,10 +90,10 @@ impl<'a> GenCtx<'a> {
     /// `e` が `x.f`（`x` は名前・`f` は `x` のクラスの、種類が `kind` のスロット [`Self::ref_slot_field`]）なら、`x` を評価してスロットのポインタを得る
     /// コードを出す（object_memory_plan.md 3-1 の ⅴ の ①・[`Self::emit_ref_slot_addr`]）。戻り値は (ポインタか空 `ptr`, 空のときの `x.f` の
     /// ハンドル)。当てはまらなければ何も出さずに `None`（呼ぶ側が `e` を今までどおり評価する）。
-    /// 受け手が `x.c`（`c` は `x` のクラスの子のインスタンスのスロット・object_memory_plan.md 3-24 の ⅶ）でもよい: 子のブロックは親のブロックのスロットから読み
-    /// （[`BlockSrc::Field`]）、子をアリーナに積まない。外れた道は `x.c` と `x.c.f` を今までどおり読む。
-    /// ⚠ 受け手は名前とその子だけ（評価で利用者のコードを動かさず、値がアリーナにあってスロットを生かす。子は親のスロットが生かす）。ポインタで呼ぶ変種の
-    ///   本体（`self` はポインタ）と、Python の物から読む属性は今までの道。
+    /// レシーバが `x.c`（`c` は `x` のクラスの子のインスタンスのスロット・object_memory_plan.md 3-24 の ⅶ）でもよい: 子のブロックは親のブロックのスロットから読み
+    /// （[`BlockSrc::Field`]）、子をアリーナに積まない。外れたときの経路は `x.c` と `x.c.f` を今までどおり読む。
+    /// ⚠ レシーバは名前とその子だけ（評価で利用者のコードを動かさず、値がアリーナにあってスロットを生かす。子は親のスロットが生かす）。ポインタで呼ぶ変種の
+    ///   本体（`self` はポインタ）と、Python のオブジェクトから読む属性は従来の経路。
     pub(in crate::partial_compiler::llvm_codegen) fn gen_ref_slot_read(
         &mut self,
         e: &Expr,
@@ -130,7 +130,7 @@ impl<'a> GenCtx<'a> {
         }))
     }
 
-    /// [`Self::gen_ref_slot_read`] が受け手として取れる式か（クラス `class` の受け手・コードは出さない）: 名前か、`x.c`（`x` は名前で、`c` は
+    /// [`Self::gen_ref_slot_read`] がレシーバとして取れる式か（クラス `class` のレシーバ・コードは出さない）: 名前か、`x.c`（`x` は名前で、`c` は
     /// `x` のクラスの子のインスタンスのスロット・宣言の型が `class`・3-24 の ⅶ）。
     pub(in crate::partial_compiler::llvm_codegen) fn slot_read_receiver(&self, object: &Expr, class: &str) -> bool {
         if ident_name(object).is_some() {
@@ -144,7 +144,7 @@ impl<'a> GenCtx<'a> {
 
     /// [`Self::gen_ref_slot_read`] の、スロットが空だったら読む前に保存点を取る版（object_memory_plan.md 3-1 の ⅴ の ⑤・⑥）。スロットの値（ハンドル）を
     /// すぐに使い終える呼ぶ側が使う: 使い終えたら [`Self::rewind_slot_miss`] で保存点まで巻き戻し、読みで数えた積む箇所を数えなかった
-    /// ことにする（関数が値を積む関数にならず、呼ぶループが周ごとに巻き戻さない）。戻り値の 3 つ目はスロットを読んだときの [`SlotMiss`]。
+    /// ことにする（関数が値を積む関数にならず、呼ぶループが反復ごとに巻き戻さない）。戻り値の 3 つ目はスロットを読んだときの [`SlotMiss`]。
     pub(in crate::partial_compiler::llvm_codegen) fn gen_ref_slot_read_saving(
         &mut self,
         e: &Expr,
@@ -156,7 +156,7 @@ impl<'a> GenCtx<'a> {
         r.map(|(a, h)| (a, h, miss))
     }
 
-    /// [`Self::gen_ref_slot_read_saving`] で読んだスロットの値を使い終えた所: スロットが空だった（ポインタ `addr` が空の）道だけ、読む前の保存点まで
+    /// [`Self::gen_ref_slot_read_saving`] で読んだスロットの値を使い終えた所: スロットが空だった（ポインタ `addr` が空の）経路だけ、読む前の保存点まで
     /// 巻き戻す。⚠ 保存点の後に積んだ値は全部捨てるので、呼ぶ側はその後に積んだ値を使わないこと。
     pub(in crate::partial_compiler::llvm_codegen) fn rewind_slot_miss(&mut self, addr: &str, miss: Option<SlotMiss>) {
         let Some(m) = miss else { return };
@@ -175,7 +175,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 読んでも利用者のコードを動かさない文字列の連結の葉か（[`Self::gen_concat`] が、`str` のスロットをポインタで渡してよいかを決める・3-1 の ⅴ の ①）:
-    /// リテラル・名前・型の決まった受け手（`self` と型注釈の付いた仮引数）の宣言したフィールド、それらの組み込みの `str(..)` /
+    /// リテラル・名前・型の決まったレシーバ（`self` と型注釈の付いた仮引数）の宣言したフィールド、それらの組み込みの `str(..)` /
     /// `format(..)`（値の型が `int` / `float` / `str`）。
     pub(in crate::partial_compiler::llvm_codegen) fn concat_leaf_inert(&self, leaf: &Expr) -> bool {
         use crate::type_check::InferredType as T;
@@ -199,7 +199,7 @@ impl<'a> GenCtx<'a> {
             .is_some_and(|(_, a)| plain(a) && matches!(self.value_ty(a), Some(T::Int | T::Float | T::Str)))
     }
 
-    /// `obj.attr = v` の書き込み（受け手は評価済みのハンドル `oh`・値は評価済み）。`int` / `float` の値を、このモジュールの
+    /// `obj.attr = v` の書き込み（レシーバは評価済みのハンドル `oh`・値は評価済み）。`int` / `float` の値を、このモジュールの
     /// raw レイアウトのクラスの `mut` の数値のフィールドへ書くならポインタへ直接書く（copy_alloc_speed_plan.md 8-4）。
     /// ほかは今までのコールバック（[`Self::emit_attr_assign_typed`]）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_field_assign(&mut self, object: &Expr, oh: &str, attr: &str, v: &str, vt: Ty) {
@@ -230,10 +230,10 @@ impl<'a> GenCtx<'a> {
             .is_some_and(|sc| sc.trait_fields.iter().any(|(t, f)| t == trait_name && f == attr))
     }
 
-    /// `object::T.attr = value`（trait `T` で宣言したフィールド・object_memory_plan.md 3-24 の ⅹ）を、受け手のクラスがスロットを持ち `T` を基に
-    /// 持つとき（[`Self::trait_slot_field`]）、修飾しない `object.attr = value` と同じポインタの道で書く: ポインタで持つ `str` の名前は
-    /// [`Self::gen_str_slot_field_store`]、ほかは値と受け手を評価して [`Self::emit_field_assign`]（数・タグ付きのスロット）。外れた道は
-    /// [`GenCtx::trait_fallback`] で今までの `CB_ASSIGN_TRAIT_ATTR`（誤りの文面を保つ）。当てはまらなければ何も出さずに `false`。
+    /// `object::T.attr = value`（trait `T` で宣言したフィールド・object_memory_plan.md 3-24 の ⅹ）を、レシーバのクラスがスロットを持ち `T` を基に
+    /// 持つとき（[`Self::trait_slot_field`]）、修飾しない `object.attr = value` と同じポインタの経路で書く: ポインタで持つ `str` の名前は
+    /// [`Self::gen_str_slot_field_store`]、ほかは値とレシーバを評価して [`Self::emit_field_assign`]（数・タグ付きのスロット）。外れたときの経路は
+    /// [`GenCtx::trait_fallback`] で今までの `CB_ASSIGN_TRAIT_ATTR`（エラーの文面を保つ）。当てはまらなければ何も出さずに `false`。
     /// ⚠ `trait_fallback` を立てるのは書き込みの間だけ（値の評価の中の `block:` などの書き込みは修飾しない名前のまま）。
     ///
     /// 例: 合成した `__init__` の `self::Error.message = message`（例外のクラスの `message`）
@@ -251,14 +251,14 @@ impl<'a> GenCtx<'a> {
         if !by_name && !by_class {
             return false;
         }
-        // 値は名前（評価は何も起こさない）・受け手は名前なので、書き込みの間だけ立てる
+        // 値は名前（評価は何も起こさない）・レシーバは名前なので、書き込みの間だけ立てる
         self.trait_fallback = Some(trait_name.to_string());
         let stored = by_name && self.gen_str_slot_field_store(object, attr, value, Some(trait_name));
         self.trait_fallback = None;
         if stored {
             return true;
         }
-        // 値を先に評価し、受け手を後に（今までの道と同じ順）
+        // 値を先に評価し、レシーバを後に（従来の経路と同じ順）
         let (val, vt) = self.gen_expr(value);
         let (obj, ot) = self.gen_expr(object);
         let oh = self.to_handle(&obj, ot);

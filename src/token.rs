@@ -154,8 +154,8 @@ pub enum FStrPart {
 ///
 /// ## その他
 /// - `Unknown(char)` — 未知の文字（エラー回復用）
-/// - `InvalidInt(String)` — `int`（64 ビット）に入らない・桁の無い整数リテラル（書いた綴り）。パーサが誤りにする
-/// - `InvalidStr(String)` — 不正なエスケープを含む文字列・f-string のリテラル（誤りの文面）。パーサが誤りにする
+/// - `InvalidInt(String)` — `int`（64 ビット）に入らない・桁の無い整数リテラル（書いた綴り）。パーサがエラーにする
+/// - `InvalidStr(String)` — 不正なエスケープを含む文字列・f-string のリテラル（エラーの文面）。パーサがエラーにする
 /// - `Eof`           — 入力終端
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
@@ -366,7 +366,7 @@ pub enum Token {
     ImaginaryFloat(f64),
     Str(String),
     /// バイト列のリテラル `b"..."` / `rb"..."`（Python と同じ・known_bugs.md の #18）。エスケープを読んだバイト列。
-    /// 書けない字（ASCII でない字・`\x` の後の 16 進でない字）は誤りの文（`Err`）。パーサが `bytes([..])` にする。
+    /// 書けない字（ASCII でない字・`\x` の後の 16 進でない字）はエラーの文（`Err`）。パーサが `bytes([..])` にする。
     Bytes(Result<Vec<u8>, String>),
     /// f-string: セグメントのリスト（リテラル文字列 + 補間式ソーステキスト）
     FStr(Vec<FStrPart>),
@@ -384,7 +384,7 @@ pub enum Token {
     /// `int`（i64）に入らない整数リテラル（`18446744073709551615`・`0xFFFF_FFFF_FFFF_FFFF`）と桁の無い `0x`。綴りのまま。
     /// ⚠ 以前は黙って `0` になっていた（known_bugs.md の #16）。
     InvalidInt(String),
-    /// 不正なエスケープ（`\q` / `\x41` …）を含む文字列・f-string のリテラル。誤りの文面（最初の 1 つ・位置つき）を持ち、パーサが誤りに
+    /// 不正なエスケープ（`\q` / `\x41` …）を含む文字列・f-string のリテラル。エラーの文面（最初の 1 つ・位置つき）を持ち、パーサがエラーに
     /// する。字句解析は文字列を閉じる引用符まで読むので、後ろのトークンは壊れない（open_bugs.md の #26）。
     /// ⚠ 以前は知らないエスケープを黙って `\` と文字のまま残した（`len("\x41")` が 4）。
     InvalidStr(String),
@@ -449,7 +449,7 @@ impl Token {
             Token::Class => Some("class"),
             Token::Enum => Some("enum"),
             Token::Trait => Some("trait"),
-            // ⚠ 以前ここに無く、`protocol` を表示する誤り（`let protocol = 1`）が `Display` の `unreachable!` で落ち、拡張は
+            // ⚠ 以前ここに無く、`protocol` を表示するエラー（`let protocol = 1`）が `Display` の `unreachable!` で落ち、拡張は
             //   この語を演算子として色付けしていた（open_bugs.md #86・`lexer_tests::keyword_list_matches_lex_word` が守る）。
             Token::Protocol => Some("protocol"),
             Token::Lambda => Some("lambda"),

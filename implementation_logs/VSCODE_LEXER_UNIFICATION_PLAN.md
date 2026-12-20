@@ -84,7 +84,7 @@ VS Code はセマンティックトークンを TextMate より優先するた�
 | `r"a\"` | raw でも `\` は次の 1 文字を巻き込むので閉じない | 同じく `\` の次を読み飛ばす | ズレない |
 | `f"{x + 1}"` | f-string 全体で 1 トークン（補間内に別トークンは出ない） | 丸ごと空白化 | ズレない |
 
-⚠ 下 2 行は**当初ズレると書いていたが誤り**。raw 文字列の `\` は
+⚠ 下 2 行は**当初ズレると書いていたがエラー**。raw 文字列の `\` は
 `src/lexer/literal.rs` の raw 分岐でも次の 1 文字を消費する（Python と同じ）ので
 `maskLine()` と同じ結果になる。f-string も lexer 側が 1 トークンにするので、
 どちらも補間内にコードトークンは出ない。3 件のテストでこの挙動を固定してある
@@ -157,7 +157,7 @@ VS Code はセマンティックトークンを TextMate より優先するた�
   | `maskLine()` (L370) | 文字列・コメントを潰す | 不要（トークンが分離済み） |
   | 識別子スキャン `/[A-Za-z_]\w*/g` (L403) | 識別子列挙 | `Ident` トークンを走る |
   | `wordAt()` (L190) | カーソル下の語 | 位置を含むトークンを二分探索 |
-  | `receiverTypeAt()` (L446) | `x.` の受け手 | 末尾から `Dot` ← `Ident` |
+  | `receiverTypeAt()` (L446) | `x.` のレシーバ | 末尾から `Dot` ← `Ident` |
   | `callContext()` (L525) | 呼び出し名と引数 index | トークンで括弧深さを数える |
   | `provideDefinition` の `/\.\s*$/` (L591) | 同上 | 同上 |
   | `toDiagnostic()` の語長取得 (L687) | 波線の長さ | そのトークンの実長 |
@@ -167,7 +167,7 @@ VS Code はセマンティックトークンを TextMate より優先するた�
   - `callContext()` / `receiverTypeAt()` は `document.lineAt(position.line)` で
     **1 行しか見ていない** → 複数行にまたがる関数呼び出しでシグネチャヘルプが出ない。
   - `receiverTypeAt()` の `/([A-Za-z_]\w*)\s*\.\s*$/` は**直前の 1 識別子しか見ない**
-    → `a.b.c.` の連鎖で受け手を誤る。
+    → `a.b.c.` の連鎖でレシーバを誤る。
 
 - **手法**:
   1. `#[cfg(feature = "editor")]` な `Lexer::tokenize_spans()` を lexer 側に足す

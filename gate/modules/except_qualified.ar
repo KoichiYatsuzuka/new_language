@@ -1,6 +1,6 @@
 # except_qualified.ar — モジュールを通した名前の例外を捕まえる except m.Err:（python_builtins_plan.md のタスク 4-3）
 #
-# 対になる誤りの例: except_qualified_error.ar
+# 対になるエラーの例: except_qualified_error.ar
 #
 # except の型にはモジュールの別名を通した名前（ae.AppError）も、import したときの名前
 # （exc_modules.app_errors.AppError）も書ける。照合は `x is ae.AppError` と同じ（同じクラスか・その派生か）。

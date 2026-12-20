@@ -11,7 +11,7 @@
 #     -> `**` in a dict literal expects a `dict`, not 'list[int]'
 #
 # ⚠ **通る形**は `dict_spread.ar`。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/collections/dict_spread_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/collections/dict_spread_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let b = {"a": 1}

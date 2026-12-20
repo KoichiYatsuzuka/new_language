@@ -1,5 +1,5 @@
 # owned_list_field.ar — 数の `list` のスロットをスロットのポインタで読み書きする（object_memory_plan.md 3-11 の ⅳ）
-# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+# 値を確かめる。作ったオブジェクトを手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_list_field_module as m
 from ..lib.check import check_eq
 
@@ -27,7 +27,7 @@ mut e = m.Track([], [], "e")
 check_eq([e.size(), m.sum_ns(e), m.fill(e, 2)], [0, 0, 2], "empty fields")
 check_eq(e.ns, [1, 2], "an empty field after appends")
 
-# 範囲の外（今までの道の `IndexError`・文面も今までどおり）
+# 範囲の外（従来の経路の `IndexError`・文面も今までどおり）
 mut errs: list[str] = []
 try:
     check_eq(m.out_read(t, 3), -1.0, "unreachable")

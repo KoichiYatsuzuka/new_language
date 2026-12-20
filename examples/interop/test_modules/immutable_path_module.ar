@@ -17,7 +17,7 @@ class Body:
     mut vel: V
     mut n: int
 
-    # `let self` の中: 受け手も引数も `let` が根の経路
+    # `let self` の中: レシーバも引数も `let` が根の経路
     fn energy(let self) -> int:
         return self.pos.add(self.vel) + self.n
 
@@ -28,7 +28,7 @@ class Body:
 class World:
     mut bodies: list[Body]
 
-    # `let` のリストのループ変数を受け手にする
+    # `let` のリストのループ変数をレシーバにする
     fn total(let self) -> int:
         mut s = 0
         for b in self.bodies:

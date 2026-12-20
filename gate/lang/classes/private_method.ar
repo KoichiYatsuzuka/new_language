@@ -1,6 +1,6 @@
 # private_method.ar — private / protected のメソッドはクラスの中からだけ呼べる（フェーズ10 10-6）
 #
-# 対になる誤りの例: private_method_error.ar
+# 対になるエラーの例: private_method_error.ar
 #
 # ⚠ 以前はメソッドだけアクセス指定を見ておらず、`private:` の下のメソッドを
 #   クラスの外から**呼べた**（静的にも実行時にも止まらなかった）。

@@ -1,6 +1,6 @@
 // eval/py_builtins.rs — Python のコードを動かすために足した組み込み（python_builtins_plan.md のフェーズ 2〜）。
 //
-// 振り分けは `eval/builtins.rs` の `eval_builtin_evaled` の腕。ここには本体だけを置く。
+// 振り分けは `eval/builtins.rs` の `eval_builtin_evaled` のアーム。ここには本体だけを置く。
 // 名前は 3 つの表に載せること（`BUILTIN_VALUE_NAMES`・`VM_BUILTIN_NAMES`・型検査の `RUNTIME_BUILTIN_NAMES`）。
 
 use crate::interpreter::InstRef;
@@ -47,11 +47,11 @@ impl Interpreter {
     ///
     /// 返した値はそのまま使える: 呼ぶと作り直せる（`type(x)(...)`）、`__name__` で名前、`===` / `==` で比べられる
     /// （`type(x) is C`・クラスは同一性、組み込みの型は名前で比べる）、`isinstance` の第 2 引数にできる。
-    /// ⚠ 3 引数の `type(name, bases, dict)`（実行時にクラスを作る）は対象外（`call_type_by_name_evaled` が誤りにする）。
+    /// ⚠ 3 引数の `type(name, bases, dict)`（実行時にクラスを作る）は対象外（`call_type_by_name_evaled` がエラーにする）。
     pub(crate) fn py_type_of(&self, x: &Value) -> Value {
         let name = match x {
             Value::Instance(inst) => return Value::Class(crate::interpreter::PtRef::new(inst.borrow().class().clone())),
-            // CPython の物は CPython の `type(x)`（そのクラスの値・`type(df).__name__` は `DataFrame`・pandas_import_plan.md 3-1）。
+            // CPython のオブジェクトは CPython の `type(x)`（そのクラスの値・`type(df).__name__` は `DataFrame`・pandas_import_plan.md 3-1）。
             // ⚠ 以前は Arrow の型の名前で `<class 'object'>` だった
             Value::PyObject(_) => {
                 return crate::interpreter::py_interop::call_py_builtin("type", std::slice::from_ref(x))
@@ -94,7 +94,7 @@ impl Interpreter {
         }
     }
 
-    /// `hasattr(o, name)`（タスク 2-3）。読めれば真、`AttributeError` なら偽、ほかの誤りはそのまま上げる
+    /// `hasattr(o, name)`（タスク 2-3）。読めれば真、`AttributeError` なら偽、ほかのエラーはそのまま上げる
     /// （CPython も `AttributeError` だけを飲み込む）。private / protected のメンバーは偽（[`Self::by_name_access`]）。
     pub(crate) fn py_hasattr(&mut self, args: Vec<Value>) -> Result<Value, String> {
         let [obj, name]: [Value; 2] = args
@@ -111,7 +111,7 @@ impl Interpreter {
     /// `setattr(o, name, v)`（タスク 2-3）。書きは `o.name = v` と同じ経路（`set_attr_val`）なので、
     /// クラス変数（`const`）への代入の禁止・値の複製の規則がそのまま効く。private / protected のメンバーは `AttributeError`
     /// （[`Self::by_name_access`]）。
-    /// ⚠ Arrow のクラスはフィールドを本体で宣言するので、宣言していない名前は作れない（`o.name = v` と同じ誤り）。
+    /// ⚠ Arrow のクラスはフィールドを本体で宣言するので、宣言していない名前は作れない（`o.name = v` と同じエラー）。
     pub(crate) fn py_setattr(&mut self, args: Vec<Value>) -> Result<Value, String> {
         let [obj, name, val]: [Value; 3] = args
             .try_into()
@@ -151,7 +151,7 @@ impl Interpreter {
     /// ⚠ 第 1 引数がクラス（型）でなければ CPython と同じ `TypeError`。
     pub(crate) fn py_issubclass(&self, c: &Value, spec: &Value) -> Result<bool, String> {
         // CPython のクラスどうし（`issubclass(m.Puppy, m.Animal)`）は CPython の `issubclass`（3-1）。片方だけが CPython の
-        // クラスなら偽（Arrow のクラスと CPython のクラスは継承でつながらない）。組は要素ごと（下の腕）。
+        // クラスなら偽（Arrow のクラスと CPython のクラスは継承でつながらない）。組は要素ごと（下のアーム）。
         match (c, spec) {
             (Value::PyObject(_), Value::PyObject(_)) => return Self::py_builtin_bool("issubclass", c, spec),
             (Value::PyObject(_), Value::Tuple(_)) => {}
@@ -213,7 +213,7 @@ impl Interpreter {
     /// `dict(...)`（タスク 3-1）。CPython の `dict` の作り方と同じ:
     /// - `dict()` は空、`dict(mapping)` は辞書の写し、`dict(pairs)` は 2 要素の組（list / tuple）の列から
     /// - キーワード引数（`dict(a=1)`）は文字列のキーで足す（位置引数の後に上書き）
-    /// ⚠ キーの格納は `dict_set`（`__hash__` / `__eq__` を尊重する）。誤りの文言は CPython と同じ。
+    /// ⚠ キーの格納は `dict_set`（`__hash__` / `__eq__` を尊重する）。エラーの文言は CPython と同じ。
     pub(crate) fn py_dict_ctor(&mut self, evaled: Vec<(Option<String>, Value, bool)>) -> Result<Value, String> {
         let d = crate::interpreter::DictRef::new(crate::interpreter::DictData::new("Any".to_string(), "Any".to_string()));
         self.dict_update_from(&d, evaled, "dict")?;
@@ -460,7 +460,7 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: abs() takes exactly one argument ({} given)", a.len()))?;
         match &x {
-            // 速い道に乗らなかった int は `abs(i64::MIN)`（open_bugs.md の #22）
+            // 高速パスに乗らなかった int は `abs(i64::MIN)`（open_bugs.md の #22）
             Value::Int(n) => n.checked_abs().map(Value::Int).ok_or_else(|| crate::interpreter::ops::int_overflow(7)),
             Value::UInt(n) => Ok(Value::UInt(*n)),
             Value::Bool(b) => Ok(Value::Int(*b as i64)),
@@ -474,7 +474,7 @@ impl Interpreter {
 
     /// `sqrt(x)`。int / uint / bool / float を受け、常に float を返す（CPU の平方根命令 = `f64::sqrt`・IEEE 754 で正確に丸める）。
     /// - 負の数は `ValueError: math domain error`（CPython の `math.sqrt` と同じ。Rust の `NaN` で黙って返さない）。
-    /// - `NaN` は `NaN`、`+inf` は `+inf`、`-0.0` は `-0.0`（`-0.0 < 0.0` は偽なので誤りにならない）。
+    /// - `NaN` は `NaN`、`+inf` は `+inf`、`-0.0` は `-0.0`（`-0.0 < 0.0` は偽なのでエラーにならない）。
     /// - int は f64 へ丸めてから取る（`i64` / `u64` の範囲は f64 に必ず収まるので溢れない）。
     pub(crate) fn py_sqrt(&mut self, args: Vec<Value>) -> Result<Value, String> {
         let [x]: [Value; 1] = args
@@ -488,7 +488,7 @@ impl Interpreter {
     }
 
     /// `cbrt(x)`。int / uint / bool / float を受け、常に float を返す（`f64::cbrt`）。
-    /// 立方根は負の数にも実数で定まるので、`sqrt` と違い定義域の誤りはない（`cbrt(-8)` は `-2.0`・CPython の `math.cbrt` と同じ）。
+    /// 立方根は負の数にも実数で定まるので、`sqrt` と違い定義域のエラーはない（`cbrt(-8)` は `-2.0`・CPython の `math.cbrt` と同じ）。
     /// `NaN` / 無限大 / `-0.0` はそのまま返す。
     pub(crate) fn py_cbrt(&mut self, args: Vec<Value>) -> Result<Value, String> {
         let [x]: [Value; 1] = args
@@ -500,7 +500,7 @@ impl Interpreter {
     /// `exp(x, base=e)` / `log(x, base=e)`（任意の底の指数・対数の**汎用関数**）。
     /// - `exp(x, base)` は `base ** x`、`log(x, base)` は底 `base` の対数。底を省くと自然対数の底 e。
     /// - `x` / `base` は int / uint / bool / float（位置でもキーワードでも渡せる）。戻り値は常に float。
-    /// - 誤りは CPython の `math` と同じ文言: `ValueError: math domain error`（`log` の `x <= 0`・底が 0 以下）、
+    /// - エラーは CPython の `math` と同じ文言: `ValueError: math domain error`（`log` の `x <= 0`・底が 0 以下）、
     ///   `ZeroDivisionError`（`log` の底が 1）、`OverflowError: math range error`（有限の入力で結果が溢れた）。
     /// - 本体は [`exp_with_base`] / [`log_with_base`]（`exp2` / `exp10` / `log2` / `log10` も同じ関数を通る）。
     pub(crate) fn py_exp_log(
@@ -557,7 +557,7 @@ impl Interpreter {
     }
 
     /// `round(x, ndigits=None)`。CPython と同じく**偶数への丸め**:
-    /// - 桁が無ければ int（float は `round_ties_even`・NaN / 無限大は CPython と同じ誤り）
+    /// - 桁が無ければ int（float は `round_ties_even`・NaN / 無限大は CPython と同じエラー）
     /// - 桁があれば同じ型。float は**正確な 10 進の値**で丸める（CPython の `_Py_dg_dtoa` の mode 3 と同じ）ので、
     ///   `round(2.675, 2)` は `2.67`（2.675 の実際の値は 2.67499999…）
     /// - `__round__` を持つインスタンスはそれを呼ぶ
@@ -776,7 +776,7 @@ impl Interpreter {
             None => false,
         };
         reject_extra_kw("sorted", &kw)?;
-        // 数だけ・文字列だけの列は、並びを写さずに鍵だけを並べる（`builtin_fast` の `sorted` と同じ）
+        // 数だけ・文字列だけの列は、配列を写さずに鍵だけを並べる（`builtin_fast` の `sorted` と同じ）
         if key.is_none() {
             let fast = match &it {
                 Value::List(l) => l.borrow().with_slice(|xs| sort_plain_copy(xs, reverse)),
@@ -787,9 +787,9 @@ impl Interpreter {
                 return Ok(Value::List(packed_list(out, list_kind(&it))));
             }
         }
-        // 並べた `list` は元の並びの種類を保つ（2-4 の ②）
+        // 並べた `list` は元の配列の種類を保つ（2-4 の ②）
         let kind = list_kind(&it);
-        // 組み込みの列は、要素の並びをそのまま写す（イテレータで 1 つずつ取り出さない）
+        // 組み込みの列は、要素の配列をそのまま写す（イテレータで 1 つずつ取り出さない）
         let items = match it {
             Value::List(l) => l.borrow().to_vec(),
             Value::Tuple(t) => t.all_values().to_vec(),
@@ -873,7 +873,7 @@ impl Interpreter {
         }
     }
 
-    /// 誤りが `StopIteration`（その子の `EndOfIteration` を含む）か。送出した例外（`raise StopIteration`）なら
+    /// エラーが `StopIteration`（その子の `EndOfIteration` を含む）か。送出した例外（`raise StopIteration`）なら
     /// それを取り除く（`next(it, default)` が受け止めるので）。
     pub(crate) fn is_stop_iteration(&mut self, e: &str) -> bool {
         if e == crate::interpreter::RAISE_SENTINEL {
@@ -889,7 +889,7 @@ impl Interpreter {
         e.starts_with("EndOfIteration") || e.starts_with("StopIteration")
     }
 
-    /// 誤りが `AttributeError`（その派生を含む）か。送出した例外（Python の `raise AttributeError(..)`）なら
+    /// エラーが `AttributeError`（その派生を含む）か。送出した例外（Python の `raise AttributeError(..)`）なら
     /// それを取り除く（受け止めて既定値・`__getattr__` へ進むので・[`Self::is_stop_iteration`] と同じ形）。
     /// `getattr(o, k, d)` / `hasattr` / `__getattr__` への切り替え（known_bugs.md の #11）が使う。
     /// ⚠ 以前は文言の頭だけを見ていたので、`__getattr__` や property の getter が `raise` した `AttributeError` を
@@ -957,7 +957,7 @@ impl Interpreter {
 
     /// `for line in f`（ファイルの行・python_builtins_plan.md のタスク 5-4）。取り出すたびに `f.readline()` を呼ぶ
     /// **遅延**のイテレータ（CPython と同じく位置が 1 行ずつ進むので、途中で抜けて `readline()` を続けられる）。
-    /// 閉じたファイルは回す前に誤り（Python の形は CPython の文言）。
+    /// 閉じたファイルは回す前にエラー（Python の形は CPython の文言）。
     pub(crate) fn py_file_lines(&mut self, file: Value) -> Result<Value, String> {
         if let Value::FileObject(fd) = &file {
             let fd = fd.borrow();
@@ -1400,7 +1400,7 @@ impl Interpreter {
     /// - `int` / `bool` / `float` / `str` は書式指定の小言語（`bool` は空の指定なら `True`、それ以外は整数として書く）
     /// - それ以外（`__format__` の無いインスタンス・`None`・list …）は、空の指定なら `str(x)`、そうでなければ
     ///   CPython の `object.__format__` と同じ `TypeError`
-    /// - ⚠ `complex` の書式指定は未対応（明示の誤り）
+    /// - ⚠ `complex` の書式指定は未対応（明示のエラー）
     pub(crate) fn format_value(&mut self, v: &Value, spec: &str) -> Result<String, String> {
         use crate::interpreter::ops::format_spec as fs;
         let type_name = match v {
@@ -1581,7 +1581,7 @@ impl Interpreter {
     /// フィールドもメソッドも持たないクラス（`ClassValue::synthetic` にフラグを付けたもの）の唯一のインスタンス。
     /// 表示は `display`（`Ellipsis` / `NotImplemented`）、比べるのは種類（`values_eq` / `values_ref_eq`）。写さない
     /// （`deep_copy_value`）。
-    /// ⚠ `kind` が唯一の値の種類でなければ内部の誤り（呼び出し側の取り違え）。
+    /// ⚠ `kind` が唯一の値の種類でなければ内部のエラー（呼び出し側の取り違え）。
     pub(crate) fn builtin_singleton(&mut self, kind: crate::interpreter::BuiltinClass) -> Value {
         use crate::interpreter::BuiltinClass as B;
         let (slot, class_name) = match kind {
@@ -1835,17 +1835,17 @@ pub(crate) fn py_open_form(
 }
 
 // ---------------------------------------------------------------------------
-// 並べ替えの速い道（speed_plan.md 2-15）
+// 並べ替えの高速パス（speed_plan.md 2-15）
 // ---------------------------------------------------------------------------
 
-/// `vals` を並びの種類 `kind` に詰めた `list`（元の `list` の種類を保つ結果・object_memory_plan.md 2-4 の ②）。
+/// `vals` を配列の種類 `kind` に詰めた `list`（元の `list` の種類を保つ結果・object_memory_plan.md 2-4 の ②）。
 ///
 /// 例: `packed_list(vec![Value::Float(1.0)], ListElemKind::F64)`
 pub(crate) fn packed_list(vals: Vec<Value>, kind: crate::ast::ListElemKind) -> crate::interpreter::ListRef {
     crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(vals, kind))
 }
 
-/// `v` が `list` ならその並びの種類（ほかは `Val`）。
+/// `v` が `list` ならその配列の種類（ほかは `Val`）。
 fn list_kind(v: &Value) -> crate::ast::ListElemKind {
     match v {
         Value::List(l) => l.borrow().kind(),
@@ -1857,11 +1857,11 @@ fn list_kind(v: &Value) -> crate::ast::ListElemKind {
 ///
 /// 比べる型を 1 回だけ決めるので、比較のたびに `apply_binop_dyn`（値のコピー・演算子の振り分け）を通らない。安定な並べ替えで、
 /// `reverse` でも等しいものの順は元のまま（CPython と同じ）。⚠ NaN は全順序でないので対象外（マージソートの比べる順で結果が決まる）。
-/// 数だけ・文字列だけの並び（`key` なし）を並べた新しい並び。ほかの並び（混ざった型・NaN・容器）は `None`（[`sort_plain`] と同じ対象・
+/// 数だけ・文字列だけの並び（`key` なし）を並べた新しい順序。ほかの順序（混ざった型・NaN・容器）は `None`（[`sort_plain`] と同じ対象・
 /// 同じ結果）。
 ///
-/// 値の並びを写して 32 バイトの値ごと並べ替えず、鍵（`i64` / `f64` / 文字列への参照）だけを取り出して並べ、値を作り直す
-/// （speed_plan.md 2-33）。⚠ 以前は `sorted(xs)` が並びを写してから値ごと並べていた（16 個の `int` で、コピーと並べ替えの本体が 4 割）。
+/// 値の配列を写して 32 バイトの値ごと並べ替えず、鍵（`i64` / `f64` / 文字列への参照）だけを取り出して並べ、値を作り直す
+/// （speed_plan.md 2-33）。⚠ 以前は `sorted(xs)` が配列を写してから値ごと並べていた（16 個の `int` で、コピーと並べ替えの本体が 4 割）。
 /// `int` は等しい値どうしを区別できないので安定でない並べ替え、`float`（`0.0` と `-0.0`）と文字列は安定な並べ替え（`reverse` も
 /// 等しいものの順を保つ: `sort_plain` と同じ）。
 pub(crate) fn sort_plain_copy(items: &[Value], reverse: bool) -> Option<Vec<Value>> {
@@ -1947,7 +1947,7 @@ fn sort_plain<T>(items: &mut [T], key_of: impl Fn(&T) -> &Value, reverse: bool) 
 mod sort_tests {
     use super::*;
 
-    /// 速い道は、1 つずつ比べる安定な並べ替え（番号つきの参照実装）と同じ。混ざった型・NaN は対象外で、並びを変えない。
+    /// 高速パスは、1 つずつ比べる安定な並べ替え（番号つきの参照実装）と同じ。混ざった型・NaN は対象外で、順序を変えない。
     #[test]
     fn plain_sort_is_stable_both_ways() {
         let mut seed = 12345u64;
@@ -2000,7 +2000,7 @@ mod sort_tests {
         }
     }
 
-    /// 鍵だけを並べる道（speed_plan.md 2-33）は、安定な挿入法と同じ並び（`float` は `0.0` / `-0.0` の順まで・ビットで比べる）。
+    /// 鍵だけを並べる経路（speed_plan.md 2-33）は、安定な挿入法と同じレイアウト（`float` は `0.0` / `-0.0` の順まで・ビットで比べる）。
     /// 混ざった型・NaN・ほかの種類は `None`。
     #[test]
     fn plain_sort_copy_agrees_with_the_stable_order() {

@@ -129,7 +129,7 @@ for (const f of files) {
   }
 }
 
-// 外れる・誤って当たる数の上限（2026-12-18 の測定: 開く行 19,947 のうち 19,308 に当たる・誤り 28・outdent の外れ 4）。
+// 外れる・誤って当たる数の上限（2026-12-18 の測定: 開く行 19,947 のうち 19,308 に当たる・エラー 28・outdent の外れ 4）。
 // ⚠ 増えたら規則か例題を見直す（下の一覧に行が出る）。
 const LIMITS = { minIndentRatio: 0.96, maxIndentFalse: 40, maxOutdentWrong: 10 };
 const ratio = indentHit / openers;

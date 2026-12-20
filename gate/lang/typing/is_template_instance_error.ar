@@ -7,11 +7,11 @@
 #   StaticTypeError  unknown type 'NoSuch' in type guard; the branch can never match
 #   StaticTypeError  unknown type 'str[int]' in type guard; the branch can never match
 #
-# ⚠ `if x is NoSuch:` は以前**黙って通っていた**（存在検査が `match` の腕でしか走っていなかった）。
-#   腕は永久に死に、腕の中では `x` が存在しないクラスへ絞り込まれてメンバーが無検査になる。
-# ⚠ `is list[int]` は以前 ParseError だった。実行時は「`list` か」しか確かめられないのに腕の中では
+# ⚠ `if x is NoSuch:` は以前**黙って通っていた**（存在検査が `match` のアームでしか走っていなかった）。
+#   アームは永久に死に、アームの中では `x` が存在しないクラスへ絞り込まれてメンバーが無検査になる。
+# ⚠ `is list[int]` は以前 ParseError だった。実行時は「`list` か」しか確かめられないのにアームの中では
 #   `list[int]` へ絞り込まれる（要素が `str` でも通る）ので、型引数つきの組み込みの容器は弾く。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/is_template_instance_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/is_template_instance_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn check(let x: Union[list[str], int]) -> None:

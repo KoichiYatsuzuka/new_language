@@ -16,8 +16,8 @@
 // - [`add_source`]: ファイルのソースを登録する（同じ名前は置き換え、覚えを捨てる）
 // - [`site_texts`]: 箇所のファイル名の値と前後の 5 行（ファイル・行ごとに 1 度だけ作って共有する）
 // - [`build_raised_error`]: 例外の値に位置を書き、`RaisedError` を組む
-// - [`register_builtin_exception`] / [`builtin_exception_value`]: 組み込みの例外のクラスを覚え、実行時の誤り（ゼロ除算・int の溢れ・
-//   typed 変種の誤り）を生成コードが捕まえたときに、インタープリターを引かずに例外の物を作る（3-20 の ⅸ）
+// - [`register_builtin_exception`] / [`builtin_exception_value`]: 組み込みの例外のクラスを覚え、実行時のエラー（ゼロ除算・int の溢れ・
+//   typed 変種のエラー）を生成コードが捕まえたときに、インタープリターを引かずに例外のオブジェクトを作る（3-20 の ⅸ）
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -52,10 +52,10 @@ pub(crate) fn register_builtin_exception(name: &'static str, cls: &PtRef<ClassVa
     });
 }
 
-/// 組み込みの例外 `name` の新しい物（文言 `message`・`args` は文言 1 つの組〔空なら空の組〕・位置のフィールドは既定・タスク 4-2）。
-/// インタープリターの誤りを例外にするとき（`make_internal_raised_error`）の、送出の場が `args` を添えなかったときと同じ物。
+/// 組み込みの例外 `name` の新しいオブジェクト（文言 `message`・`args` は文言 1 つの組〔空なら空の組〕・位置のフィールドは既定・タスク 4-2）。
+/// インタープリターのエラーを例外にするとき（`make_internal_raised_error`）の、送出の場が `args` を添えなかったときと同じオブジェクト。
 /// 例外にしない名前（`SyntaxError` の系統・`builtin_exception_of`）と、このスレッドが覚えていない名前は `None`（呼ぶ側はインタープリターの
-/// 道へ回す）。
+/// 経路へ回す）。
 ///
 /// 例: `builtin_exception_value("ZeroDivisionError", "division by zero")`
 pub(crate) fn builtin_exception_value(name: &str, message: &str) -> Option<Value> {

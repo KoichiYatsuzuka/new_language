@@ -1,10 +1,10 @@
 // diag_out.rs — 機械向けの診断の出力（`AR_DIAG_OUT=<ファイル>`・gate_speed_plan.md 3-1）。
 //
-// ゲートが `gate/` の禁止の形のテストを「期待した場所で、期待した段階・種類の誤りが出たか」で照らすために、
-// 誤りを 1 行に 1 件の JSON で**別のファイルへ**書く。stdout / stderr は変えない（今のゲート・A/B の出力が変わらない）。
+// ゲートが `gate/` の禁止の形のテストを「期待した場所で、期待した段階・種類のエラーが出たか」で照らすために、
+// エラーを 1 行に 1 件の JSON で**別のファイルへ**書く。stdout / stderr は変えない（今のゲート・A/B の出力が変わらない）。
 //
-// ⚠ 今の stderr では照らせない理由（gate_speed_plan.md 0.3）: 静的な誤りは表で、種類のスロットが常に `StaticTypeError`
-//   （`TypeErrorKind` が出ない）・文面が端末の幅で折り返す・ファイルに落としても色の符号が付く。実行時の誤りは
+// ⚠ 今の stderr では照らせない理由（gate_speed_plan.md 0.3）: 静的なエラーは表で、種類のスロットが常に `StaticTypeError`
+//   （`TypeErrorKind` が出ない）・文面が端末の幅で折り返す・ファイルに落としても色の符号が付く。実行時のエラーは
 //   位置が無いものがある。
 //
 // 1 行の形（スロットが無いものは `null`。⚠ 位置が無いときに 0 や空文字列で埋めない）:
@@ -14,9 +14,9 @@
 //            expand は `MetaError` などの接頭辞。parse は種類を持たないので null。
 //   - frames: runtime だけ。外側から内側の順（トレースバックの表示と同じ）。各 {"file","line","col","fn"}。
 //
-// ⚠ 環境変数が立っていれば、起動時にファイルを**空で作る**（`init`）。誤りが無ければ空のまま。ファイルが無い・
+// ⚠ 環境変数が立っていれば、起動時にファイルを**空で作る**（`init`）。エラーが無ければ空のまま。ファイルが無い・
 //   exit が 0 でないのに 1 件も無い、は「arrow.exe が診断を書く前に止まった」と判定側が区別できる。
-// ⚠ 書けなければ止める（黙って書かずに続けると、判定側は「誤りが無かった」と読む）。
+// ⚠ 書けなければ止める（黙って書かずに続けると、判定側は「エラーが無かった」と読む）。
 
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
@@ -72,7 +72,7 @@ pub fn strip_ansi(s: &str) -> String {
     out
 }
 
-/// 文面の末尾の ` at <file>:<line>:<col>` を分ける（構文の誤り・展開の誤りの形・`Parser::error_location`）。
+/// 文面の末尾の ` at <file>:<line>:<col>` を分ける（構文のエラー・展開のエラーの形・`Parser::error_location`）。
 /// 位置が無ければ `(文面, None)`。
 pub fn split_location(text: &str) -> (String, Option<(String, usize, usize)>) {
     if let Some((head, tail)) = text.rsplit_once(" at ") {
@@ -94,7 +94,7 @@ fn loc_json(loc: &Option<(String, usize, usize)>) -> (Json, Json, Json) {
     }
 }
 
-/// 構文の誤り（`ParseError: ` を除いた文面。位置は末尾の ` at …`）。
+/// 構文のエラー（`ParseError: ` を除いた文面。位置は末尾の ` at …`）。
 pub fn parse_error(full: &str) {
     if !enabled() {
         return;
@@ -106,7 +106,7 @@ pub fn parse_error(full: &str) {
         "message": strip_ansi(&msg), "frames": []}));
 }
 
-/// 展開の誤り（`MetaError: …` など。種類は先頭の名前、位置は 1 行目の末尾の ` at …`）。
+/// 展開のエラー（`MetaError: …` など。種類は先頭の名前、位置は 1 行目の末尾の ` at …`）。
 pub fn expand_error(full: &str) {
     if !enabled() {
         return;
@@ -120,7 +120,7 @@ pub fn expand_error(full: &str) {
         "message": plain, "frames": []}));
 }
 
-/// 静的な誤り・警告。
+/// 静的なエラー・警告。
 pub fn static_diag(stage: &str, kind: &str, span: Option<&crate::token::Span>, message: &str) {
     if !enabled() {
         return;
@@ -131,7 +131,7 @@ pub fn static_diag(stage: &str, kind: &str, span: Option<&crate::token::Span>, m
         "message": strip_ansi(message), "frames": []}));
 }
 
-/// 実行時の誤り（例外を持っているとき）。
+/// 実行時のエラー（例外を持っているとき）。
 pub fn runtime_raised(raised: &crate::interpreter::RaisedError) {
     if !enabled() {
         return;
@@ -151,7 +151,7 @@ pub fn runtime_raised(raised: &crate::interpreter::RaisedError) {
             }
         })
         .collect();
-    // 誤りの位置はいちばん内側の位置のあるフレーム
+    // エラーの位置はいちばん内側の位置のあるフレーム
     let inner = raised.frames.iter().find(|f| f.line != 0 && !f.file.is_empty());
     let (file, line, col) = match inner {
         Some(f) => (json!(&*f.file), json!(f.line), json!(f.col)),
@@ -161,7 +161,7 @@ pub fn runtime_raised(raised: &crate::interpreter::RaisedError) {
         "message": message_after_name(&line_text), "frames": frames}));
 }
 
-/// 実行時の誤り（文字列だけのとき。`<file>:<line>:<col>: Name: msg` か `Name: msg`、またはトレースバックの文字列）。
+/// 実行時のエラー（文字列だけのとき。`<file>:<line>:<col>: Name: msg` か `Name: msg`、またはトレースバックの文字列）。
 pub fn runtime_text(report: &str) {
     if !enabled() {
         return;

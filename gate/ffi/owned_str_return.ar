@@ -10,7 +10,7 @@ check_eq([m.last_word(5), m.last_word(0)], ["w4", "none"], "rebinding in a loop"
 check_eq(m.joined(3), "w0.2w1.2w2.2", "bound in a loop body and copied")
 check_eq(m.grow(3), "[[[a]]]", "the slot written is also the argument")
 check_eq([m.even_name(4), m.even_name(5), m.odd_name(2)], ["even", "odd", "odd"], "mutual recursion")
-# 呼ばれた側の誤り: 領域は前の値のまま
+# 呼ばれた側のエラー: 領域は前の値のまま
 check_eq([m.keeps_old(2), m.keeps_old(-1)], ["w2", "start|negative: -1"], "an error keeps the old value")
 mut errs: list[str] = []
 try:

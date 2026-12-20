@@ -28,11 +28,11 @@ impl Parser {
         result
     }
 
-    /// 構文の誤りが起きた位置（` at file:line:col`）。CLI が誤りの文面に添える（フェーズ10 10-17）。
+    /// 構文のエラーが起きた位置（` at file:line:col`）。CLI がエラーの文面に添える（フェーズ10 10-17）。
     ///
     /// ⚠ 以前は `ParseError: unexpected token: `NEWLINE`` のように**位置が無く**、どこで止まったか
     ///   分からなかった。止まったトークンの位置を返す（EOF で止まったら直前のトークン）。
-    /// ⚠ 文面がすでに位置で終わっていれば（import 先のファイルの誤り・`ar_modules`）空を返す。
+    /// ⚠ 文面がすでに位置で終わっていれば（import 先のファイルのエラー・`ar_modules`）空を返す。
     /// ⚠ エディタは位置を別に持つ（`note_parse_error`）ので、文面には足さない（呼ぶのは CLI だけ）。
     pub(crate) fn error_location(&self, msg: &str) -> String {
         if Self::ends_with_location(msg) {

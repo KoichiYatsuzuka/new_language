@@ -4,7 +4,7 @@
 # `apply(f, x)` は注釈の無い Python の関数で、Arrow の関数 `pair` を呼ぶ。`pair` が返す Arrow の list は Python へ渡る値だが、
 # 呼ばれるのは Python の中なので静的には分からない。境界で TypeError（`=> py_list[int]` で返せと言う）になる。
 # 対になる正例: `pair_ok` は `=> py_list[int]` で返すので通る。
-# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_cast_required_runtime_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_cast_required_runtime_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 import[py] py_int_callbacks as pc
 

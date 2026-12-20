@@ -58,7 +58,7 @@ impl Interpreter {
         mut evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
         // 組み込みの例外（メソッドもクラス変数も無い・`OSError` の系統を除く）は、引数を `args` と `message` にするだけ（speed_plan.md 2-28。
-        // 下の道と同じ結果: `__init__` もブリッジも無い。キーワード引数は下の道が `TypeError` にする）
+        // 下の経路と同じ結果: `__init__` もブリッジも無い。キーワード引数は下の経路が `TypeError` にする）
         let slots = class.slots();
         if slots.plain_exception && evaled.iter().all(|(k, _, _)| k.is_none()) {
             // 既定値は覚えたスロットの番号へ（組み込みの例外の既定値はスロットの型そのもの・`defaults_trusted`）
@@ -171,14 +171,14 @@ impl Interpreter {
             })));
         }
 
-        // ⚠ 引数の並びは使い終えたら領域へ戻す（copy_alloc_speed_plan.md 7-10。VM の `Call` も `ar_construct_ic` も
+        // ⚠ 引数の配列は使い終えたら領域へ戻す（copy_alloc_speed_plan.md 7-10。VM の `Call` も `ar_construct_ic` も
         //   領域から取った並びを渡すので、戻さないと生成のたびに並びを 1 つ確保していた）
         // 合成した `__init__` の例外クラス（ふつうのクラスは入口で済ませた）
         if let (Some(plan), Value::Instance(rc)) = (Self::auto_init_plan(&class), &inst_val) {
             if Self::auto_init_accepts(plan, &evaled) {
                 // ⚠ 束縛は利用者の `__copy__` を呼びうる。インスタンスは作ったばかりで、利用者のコードからは届かないので、
                 //   書くために借りたまま回してよい（以前は `RefCell::replace` で中身を取り出していた。2-2 で中身は確保の中に
-                //   置いたので取り出せない。万一届けば、借用の誤りになる〔黙って壊れない〕）
+                //   置いたので取り出せない。万一届けば、借用のエラーになる〔黙って壊れない〕）
                 let r = {
                     let mut inst = rc.borrow_mut();
                     self.store_auto_init(&plan.slots, &mut inst, |i| take_arg(&mut evaled, i), 0, 0)
@@ -194,7 +194,7 @@ impl Interpreter {
         self.copy_let_args_for_mut_init(&class, &mut evaled)?;
 
         // Native __init__ dispatch
-        // 引数は宣言どおりに束縛し、`let` 仮引数は VM と同じ規則で複製する（6-3）。受け手は作ったばかりの値。
+        // 引数は宣言どおりに束縛し、`let` 仮引数は VM と同じ規則で複製する（6-3）。レシーバは作ったばかりの値。
         // 表に無ければ `None`（表を引くのは 1 回だけ）。
         if let Some(result) = crate::interpreter::native_api::try_dispatch_native_method_evaled(
             self, inst_val.clone(), "__init__", &evaled, true,
@@ -227,7 +227,7 @@ impl Interpreter {
 }
 
 /// パーサが合成した `__init__` の直接格納の計画の 1 項目（native_object_access_plan.md 10-3）: 仮引数（`self` を除く）と、
-/// 格納するフィールドの番号・可変性（`attr_assign_ic` の外れた道と同じく名前の表 `field_mutability` から取る）。
+/// 格納するフィールドの番号・可変性（`attr_assign_ic` の外れたときの経路と同じく名前の表 `field_mutability` から取る）。
 #[derive(Debug)]
 pub(crate) struct AutoInitSlot {
     param: crate::ast::Param,
@@ -248,7 +248,7 @@ pub(crate) struct AutoInitPlan {
     direct: bool,
     /// 作ったばかりのインスタンスが、入れ子の値まで誰とも共有していないと言えるクラスか（3-1 の ⅳ の ①・
     /// [`Interpreter::is_fresh_construct_unshared`]）: `direct` で、フィールドの既定値がどれも数・文字列などの写さない値
-    /// （既定値の `list` などはクラスの既定値と共有して入る・`new_instance_data`）。合成した `__init__` の格納は、どの道
+    /// （既定値の `list` などはクラスの既定値と共有して入る・`new_instance_data`）。合成した `__init__` の格納は、どの経路
     /// （直接格納・VM の `self.f = f`・`__cast__` の後）でも「共有していなければ写さない、共有していれば写す」なので、
     /// 作り終えた時点でフィールドの値を持つのはこのインスタンスだけ。
     fresh_unshared: bool,
@@ -258,7 +258,7 @@ pub(crate) struct AutoInitPlan {
 }
 
 impl Interpreter {
-    /// `class` の `__init__` がパーサの合成したもの（`classes.rs` の `self.f = f` の並び・位置を持たない）で、どのフィールドも
+    /// `class` の `__init__` がパーサの合成したもの（`classes.rs` の `self.f = f` の列・位置を持たない）で、どのフィールドも
     /// ふつうのインスタンスのフィールドなら、その直接格納の計画（クラスの番号ごとに 1 回だけ作る）。
     /// ⚠ 合成したものに限る（U-4 案 1）: 利用者が書いた同じ形の `__init__` は今までどおり呼ぶ（トレースバック・デバッガに出る）。
     ///   目印は文の位置: 合成した文はすべて `Span::unknown()`（行 0）で、パーサが読んだ文は必ず位置を持つ。
@@ -273,7 +273,7 @@ impl Interpreter {
     pub(crate) fn build_auto_init_plan(class: &ClassValue) -> Option<Box<AutoInitPlan>> {
         let ov = class.methods.get("__init__")?;
         let [f] = ov.as_slice() else { return None };
-        // `import[rs]` の構造体のフィールドは setter を通す（`attr_assign_ic` の外れた道）
+        // `import[rs]` の構造体のフィールドは setter を通す（`attr_assign_ic` の外れたときの経路）
         if class.field_index.contains_key("__rs_handle__") {
             return None;
         }
@@ -281,7 +281,7 @@ impl Interpreter {
         let names = crate::interpreter::value::synthesized_init_fields(&f.params, &f.body)?;
         let mut slots = Vec::with_capacity(names.len());
         for (attr, p) in names.into_iter().zip(&f.params[1..]) {
-            // `static mut`・クラス変数への代入は格納ではない（外れた道が扱う）
+            // `static mut`・クラス変数への代入は格納ではない（外れたときの経路が扱う）
             if class.static_vars.contains_key(attr) || class.class_vars.contains_key(attr) {
                 return None;
             }
@@ -357,7 +357,7 @@ impl Interpreter {
     }
 
     /// コンパイル済みコードの生成（field 112・speed_plan.md 2-6）: ふつうのクラスを合成した `__init__` の直接格納で作れるなら作る。
-    /// 引数の並びを組み立てない（`take` が 1 つずつ取り出す。値の種類を先に見る `casts` は、`__cast__` が起きうるか）。作れないなら
+    /// 引数の配列を組み立てない（`take` が 1 つずつ取り出す。値の種類を先に見る `casts` は、`__cast__` が起きうるか）。作れないなら
     /// 何も取り出さずに `None`。
     /// `built` の bit i は、引数 i が生成の式の結果だと生成コードが知らせたもの（3-1 の ⅳ の ①・[`Self::store_auto_init`]）。
     pub(crate) fn construct_direct(
@@ -378,7 +378,7 @@ impl Interpreter {
 
     /// コンパイル済みコードが合成した `__init__` の格納を自分で行うインスタンス（field 83 `ar_new_instance`・copy_alloc_speed_plan.md 7-11・
     /// object_memory_plan.md 3-1 の ⅳ の ②）: [`Self::new_instance_data`] に加えて、スロットを持つクラスなら計画のスロットの可変のフラグを立てておく
-    /// （生成コードはポインタへ値を書いて初期化のフラグを立てるが、可変のフラグは接頭部の前にあって書かない。`store_auto_init` がスロットごとに書くフラグと同じ）。
+    /// （生成コードはポインタへ値を書いて初期化のフラグを立てるが、可変のフラグはプレフィックスの前にあって書かない。`store_auto_init` がスロットごとに書くフラグと同じ）。
     /// ⚠ フラグは計画が8 バイトごとにまとめた bit（[`AutoInitPlan::mut_words`]）で書く（3-7。以前は計画のスロットを 1 つずつ書き、k5 の 3〜4% だった:
     ///   スロットの計画は仮引数を写して持つので大きく、スロットごとに別のキャッシュの行を読む）。
     pub(crate) fn new_direct_instance(class: &Rc<ClassValue>) -> crate::interpreter::NewInstance {
@@ -394,7 +394,7 @@ impl Interpreter {
     /// コンパイル済みコードの生成の残り（field 133 `ar_init_slots`・3-1 の ⅳ の ②）: [`Self::new_direct_instance`] で作ったインスタンス
     /// `inst` に、生成コードがポインタへ書かなかった引数（`skip` の bit が 0 の引数）を、合成した `__init__` と同じ規則で格納する
     /// （[`Self::store_auto_init`]）。直接格納で作れないクラス・引数の数の違い・`__cast__` が起きうる引数（`casts`）があれば、何も取り出さず
-    /// 何も書かずに `None`（呼ぶ側は今までの生成の道へ回る）。`built` は [`Self::construct_direct`] と同じ。
+    /// 何も書かずに `None`（呼ぶ側は今までの生成の経路へ回る）。`built` は [`Self::construct_direct`] と同じ。
     pub(crate) fn store_auto_rest(
         &mut self,
         inst: &mut InstanceData,
@@ -416,11 +416,11 @@ impl Interpreter {
         Some(self.store_auto_init(&plan.slots, inst, take, built, skip))
     }
 
-    /// VM の呼び出し（呼ぶ物がクラス・位置引数だけ・speed_plan.md 3-5）: 合成した `__init__` の直接格納で作れるなら、積み場の引数 `args`
-    /// から 1 つずつ取り出して作る（引数の並び `evaled` を組み立てない。取り出したスロットには `None` が残る）。`mut_mask` の bit i は引数 i が
-    /// `mut` の値か（VM の `Call` の並びと同じ）。作れないなら何も取り出さずに `None`。
-    /// ⚠ [`Self::instantiate_evaled`] の入口の道（`call_value_evaled` から来る）と同じ計画・同じ [`Self::store_auto_init`] なので、同じ値・
-    ///   同じ誤り。
+    /// VM の呼び出し（呼ぶオブジェクトがクラス・位置引数だけ・speed_plan.md 3-5）: 合成した `__init__` の直接格納で作れるなら、積み場の引数 `args`
+    /// から 1 つずつ取り出して作る（引数の配列 `evaled` を組み立てない。取り出したスロットには `None` が残る）。`mut_mask` の bit i は引数 i が
+    /// `mut` の値か（VM の `Call` のレイアウトと同じ）。作れないなら何も取り出さずに `None`。
+    /// ⚠ [`Self::instantiate_evaled`] の入口の経路（`call_value_evaled` から来る）と同じ計画・同じ [`Self::store_auto_init`] なので、同じ値・
+    ///   同じエラー。
     pub(crate) fn construct_from_stack(
         &mut self,
         class: &Rc<ClassValue>,
@@ -436,7 +436,7 @@ impl Interpreter {
         Some(self.store_auto_init(&plan.slots, &mut inst, take, 0, 0).map(|()| Value::Instance(InstRef::new(inst))))
     }
 
-    /// 合成した `__init__` の直接格納で作れる引数か。偽は `__init__` を呼ぶ道へ回す: 名前つき引数・個数の違い・`__cast__` が
+    /// 合成した `__init__` の直接格納で作れる引数か。偽は `__init__` を呼ぶ経路へ回す: 名前つき引数・個数の違い・`__cast__` が
     /// 起きうる引数（`may_cast_on_bind`）。
     fn auto_init_accepts(plan: &AutoInitPlan, evaled: &[(Option<String>, Value, bool)]) -> bool {
         evaled.len() == plan.slots.len()
@@ -445,7 +445,7 @@ impl Interpreter {
 
     /// 合成した `__init__` を呼ぶ代わりに、VM と同じ規則で引数をフィールドへ格納する（[`Self::auto_init_accepts`] の後）。引数は
     /// 1 回ずつ `take` で取り出す（呼ぶ側は手放す）。
-    /// - 束縛は `try_fast_bind` と同じ規則（`let` で受ける `mut` の値の複製・`float` への昇格・Python の物の検査）
+    /// - 束縛は `try_fast_bind` と同じ規則（`let` で受ける `mut` の値の複製・`float` への昇格・Python のオブジェクトの検査）
     /// - 格納は VM の `self.f = f` と同じ（`attr_assign_ic`: 深いコピー＋`store_field_checked`）。合成した `__init__` は
     ///   自分のクラスの中で走るのでアクセスの検査は常に通る
     /// - ⚠ 束縛で複製した値も格納でもう一度深いコピーをする（VM と同じ手順）。2 度目を省くと、束縛の複製
@@ -493,7 +493,7 @@ impl Interpreter {
                         | (TypeTag::Any | TypeTag::Other, _)
                 );
                 // raw レイアウトのまだ空のスロット（作りたてで不変でない）: `store_field_checked` の 2 つの確かめは必ず通るので、格納の
-                // 型の確かめだけ（同じ誤り・speed_plan.md 3-5）
+                // 型の確かめだけ（同じエラー・speed_plan.md 3-5）
                 if !boxed && !inst.slot_initialized(s.idx) && inst.flags() & crate::interpreter::value::INST_IMMUTABLE == 0 {
                     if !inst.store_field(s.idx, v, s.is_mutable) {
                         return Err(format!("TypeError: value does not match declared type of field '{}'", s.param.name));
@@ -565,7 +565,7 @@ impl Interpreter {
     }
 }
 
-/// 評価済みの引数の並びから `i` 番目を取り出す（`None` が残る）。
+/// 評価済みの引数の配列から `i` 番目を取り出す（`None` が残る）。
 fn take_arg(evaled: &mut [(Option<String>, Value, bool)], i: usize) -> (Value, bool) {
     let (_, v, arg_mut) = &mut evaled[i];
     (std::mem::replace(v, Value::None), *arg_mut)

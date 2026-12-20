@@ -54,7 +54,7 @@ fn copying_cases() -> int:
     # pos.x は 1 のまま・peek は書き換える前の 4・n は 100 → 1 * 10000 + 4 * 1000 + 100
     return b.pos.x * 10000 + r * 1000 + b.n
 
-# リストの要素を受け手にする（ガード付きの呼び出し）
+# リストの要素をレシーバにする（ガード付きの呼び出し）
 fn list_cases() -> int:
     mut bs = [Body(V(1), [], 2), Body(V(3), [], 4)]
     mut s = 0
