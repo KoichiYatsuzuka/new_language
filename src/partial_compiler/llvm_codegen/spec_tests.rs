@@ -163,7 +163,7 @@ fn at_most_sixteen_variants_per_function() {
     }
     src.push_str("    return t\n");
     let (ir, _) = ir_and_exports(&src);
-    let variants: Vec<&str> = ir.lines().filter(|l| l.starts_with("define internal i64 @mix$as.") && l.contains("_impl(")).collect();
+    let variants: Vec<&str> = ir.lines().filter(|l| l.starts_with("define internal { i64, i64 } @mix$as.") && l.contains("_impl(")).collect();
     assert_eq!(variants.len(), 16, "{variants:?}");
     let drive = body_of(&ir, "drive_impl");
     assert_eq!(drive.matches("@mix$as.").count(), 16, "{drive}");
@@ -211,7 +211,7 @@ fn drive() -> float:
     let (ir, _) = ir_and_exports(&src);
     assert!(ir.contains("@Square__area_blk(") && ir.contains("@Tagged__ident_blk("), "{ir}");
     let spec = body_of(&ir, "total$as.Square_pre");
-    assert!(spec.contains("ptr %_bpa0") && spec.contains("call double @Square__area_blk("), "{spec}");
+    assert!(spec.contains("ptr %_bpa0") && spec.contains("call { i64, double } @Square__area_blk("), "{spec}");
     let field_ics = |body: &str| {
         [super::CB_GET_FLOAT_FIELD_IC, super::CB_GET_INT_FIELD_IC]
             .iter()

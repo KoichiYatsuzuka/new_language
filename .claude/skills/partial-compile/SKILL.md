@@ -1753,9 +1753,14 @@ otherwise). Receivers look at the **state**, never at the return value:
 - **Interpreter entries** (`eval/native.rs`, both function paths, and the method entry `call_native_method_at`) call
   `take_error()` after every native call (one state read; the taking path is `#[cold]`). ⚠ Before #28 the function entries looked at the pending
   raise only when the result was `-2`, so an `int`-returning function (its `_tl` boxes the raw `-2`) returned `-2`.
-- **Direct calls between compiled functions** (`call_impl` / `_pre` / `_fast`): if the callee may raise, the caller
-  calls `CB_EXC_PENDING` (field 88) right after the call (after `rewind_after_call`, so the rewind's `phi` keeps its
-  blocks) and returns at once when it is set (`check_exc_after_call`). "May raise" (`failing_fns`) is a fixpoint in
+- **Direct calls between compiled functions** (`call_impl` / `_pre` / `_fast` / `_blk` / `_own` / `_str` / `_tup`): every internal
+  variant returns `{ i64 status, T }` (T = its old return type; object_memory_plan.md 4-1 ⅰ, `llvm_codegen/status_ret.rs`):
+  status 1 marks an exception exit (the body's `ret` lines carry `; exc-ret`, `wrap_status_rets` turns them into the pair),
+  and the payload keeps the old flag value (`-2` / `0.0` / (null, -2)) so the `_tl` entries, which ignore the status, behave as
+  before. If the callee may raise, the caller compares the status with 0 right after the call (after `rewind_after_call`,
+  so the rewind's `phi` keeps its blocks) and returns at once when it is set (`check_exc_after_call`; before 4-1 it read the
+  thread's pending flag). Inside a `try`, a call of a function whose callbacks may store an error (`cb_fns`) still reads the
+  flag (callback errors do not show in the status until 4-3). "May raise" (`failing_fns`) is a fixpoint in
   `generate_llvm_module`, next to `pushing_fns`: a function whose body has `raise`, or that directly calls a may-raise
   function. `_fast` bodies are tracked separately (key `<sym>#fast`). Functions with no `raise` reachable through
   direct calls get no check (the `speed_modes` kernels' IR is byte-identical).

@@ -38,12 +38,12 @@ fn caller(let n: int) -> float:
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     assert!(fns.iter().any(|(s, _)| s == "area_pre"), "area receives blocks");
     // 値として使う仮引数はポインタで受け取らない（入口の先読みのためのブロックは受け取る: `%_bpb0`・object_memory_plan.md 3-24 の ⅲ）
-    assert!(ir.contains("define internal i64 @keep_pre(i64 %_h0, ptr %_bpb0)"), "a parameter used as a value is a handle");
+    assert!(ir.contains("define internal { i64, i64 } @keep_pre(i64 %_h0, ptr %_bpb0)"), "a parameter used as a value is a handle");
     let impl_body = body("area_impl").join("\n");
-    assert!(impl_body.contains("call double @area_pre(") && impl_body.contains("ptr null"), "{impl_body}");
+    assert!(impl_body.contains("call { i64, double } @area_pre(") && impl_body.contains("ptr null"), "{impl_body}");
     let c = body("caller_impl");
-    let pre_calls = c.iter().filter(|l| l.contains("call double @area_pre(")).count();
-    let impl_calls = c.iter().filter(|l| l.contains("call double @area_impl(")).count();
+    let pre_calls = c.iter().filter(|l| l.contains("call { i64, double } @area_pre(")).count();
+    let impl_calls = c.iter().filter(|l| l.contains("call { i64, double } @area_impl(")).count();
     assert_eq!((pre_calls, impl_calls), (2, 1), "a construction and a let local by address, the mut variable by handle");
     let bad = slots_live_at_ret(&c);
     assert!(bad.is_empty(), "caller: slots still hold an address at ret: {bad:?}");
@@ -97,9 +97,9 @@ fn caller(let n: int) -> float:
         assert!(!fns.iter().any(|(s, _)| s == f), "{f}: may return a shared value / has try");
     }
     let impl_body = body("mk_impl").join("\n");
-    assert!(impl_body.contains("call { ptr, i64 } @mk_own("), "{impl_body}");
+    assert!(impl_body.contains("call { i64, { ptr, i64 } } @mk_own("), "{impl_body}");
     let c = body("caller_impl");
-    let own_calls = c.iter().filter(|l| l.contains("call { ptr, i64 } @mk_own(")).count();
+    let own_calls = c.iter().filter(|l| l.contains("call { i64, { ptr, i64 } } @mk_own(")).count();
     assert_eq!(own_calls, 2, "a let local and an argument by address");
     for f in ["caller_impl", "mk_own"] {
         let bad = slots_live_at_ret(&body(f));
@@ -214,7 +214,7 @@ fn takes_child(let b: Node) -> V:
     assert_eq!(calls(&l, super::super::CB_ALLOC_INSTANCE), 2, "the local and its child are built without the arena");
     let bad = slots_live_at_ret(&l);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
-    assert!(ir.contains("define internal double @reads_pre(i64 %_h0, ptr %_bpa0)"), "a parameter read through its child");
+    assert!(ir.contains("define internal { i64, double } @reads_pre(i64 %_h0, ptr %_bpa0)"), "a parameter read through its child");
     assert_eq!(calls(&body("as_value_impl"), super::super::CB_ALLOC_INSTANCE), 1, "only the child moved into the slot is built owned");
     assert!(!ir.contains("@takes_child_pre("), "a parameter whose child is used as a value");
 }
@@ -249,7 +249,7 @@ fn keep(mut b: B) -> B:
     let ir = ir_of(SRC, false);
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
-    assert!(ir.contains("define internal i64 @bump_pre(i64 %_h0, double %_h1, ptr %_bpa0)"), "a mut parameter by address");
+    assert!(ir.contains("define internal { i64, i64 } @bump_pre(i64 %_h0, double %_h1, ptr %_bpa0)"), "a mut parameter by address");
     let b = body("bump_pre");
     assert!(b.iter().any(|l| l.contains("select i1") && l.ends_with("ptr null")), "writes look at the pending flag:\n{b:?}");
     let r = body("run_impl");
@@ -302,7 +302,7 @@ fn shown(let n: int) -> int:
     assert!(l.iter().any(|x| x.contains("@V__scale_blk(")) && l.iter().any(|x| x.contains("@V__dot_blk(")), "{l:?}");
     let bad = slots_live_at_ret(&l);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
-    assert!(ir.contains("define internal double @param_pre(i64 %_h0, double %_h1, ptr %_bpa0)"), "a receiver parameter by address");
+    assert!(ir.contains("define internal { i64, double } @param_pre(i64 %_h0, double %_h1, ptr %_bpa0)"), "a receiver parameter by address");
     assert_eq!(calls(&body("shown_impl"), super::super::CB_ALLOC_INSTANCE), 0, "a method without `_blk` keeps the handle");
 }
 
@@ -340,7 +340,7 @@ fn copied(mut b: B, let v: V) -> None:
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
     // 管理用の 8 バイトの借用・共有中のフラグを見て、古い子を手放す
     let word_check = |b: &[String]| b.iter().any(|l| l.contains("and i64") && l.ends_with(", -281474976710656"));
-    assert!(ir.contains("define internal i64 @put_pre(i64 %_h0, double %_h1, ptr %_bpa0)"), "a mut parameter that stores a child");
+    assert!(ir.contains("define internal { i64, i64 } @put_pre(i64 %_h0, double %_h1, ptr %_bpa0)"), "a mut parameter that stores a child");
     let p = body("put_pre");
     assert!(word_check(&p), "{p:?}");
     assert_eq!(calls(&p, super::super::CB_ALLOC_INSTANCE), 1, "{p:?}");
@@ -360,7 +360,7 @@ fn copied(mut b: B, let v: V) -> None:
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     // 変数の値の格納（3-10 の ⅺ）: `mut b` はポインタで受け取るが、`let v` は凍ったコピーを作る従来の経路（ポインタで受け取らない）
     // `let v` はブロックだけ受け取る（ハンドルは今までどおり・`%_bpb1`・object_memory_plan.md 3-24 の ⅲ）
-    assert!(ir.contains("define internal i64 @copied_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpb1)"), "only the mut parameter by address: {:?}", ir.lines().find(|l| l.contains("@copied_pre(i")));
+    assert!(ir.contains("define internal { i64, i64 } @copied_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpb1)"), "only the mut parameter by address: {:?}", ir.lines().find(|l| l.contains("@copied_pre(i")));
     assert_eq!(calls(&body("copied_pre"), super::super::CB_COPY_FOR_STORE), 0);
 }
 
@@ -406,10 +406,10 @@ fn local(let i: int) -> P:
         assert!(!fns.iter().any(|(s, _)| s == f), "{f}: may return a shared value");
     }
     let a = body("again_own");
-    assert!(a.iter().any(|l| l.contains("call { ptr, i64 } @mk_own(")), "{a:?}");
+    assert!(a.iter().any(|l| l.contains("call { i64, { ptr, i64 } } @mk_own(")), "{a:?}");
     assert!(!a.iter().any(|l| l.ends_with(&format!("i32 0, i32 {}", super::super::CB_OBJ_GIVE_HANDLE))), "the address is moved, not given to the arena: {a:?}");
     let r = body("rec_own");
-    assert!(r.iter().any(|l| l.contains("call { ptr, i64 } @rec_own(")), "{r:?}");
+    assert!(r.iter().any(|l| l.contains("call { i64, { ptr, i64 } } @rec_own(")), "{r:?}");
     for f in ["again_own", "rec_own"] {
         let bad = slots_live_at_ret(&body(f));
         assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
@@ -438,7 +438,7 @@ fn keep(mut b: B, let v: V) -> None:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
-    assert!(ir.contains("define internal i64 @put_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpa1)"), "both by address");
+    assert!(ir.contains("define internal { i64, i64 } @put_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpa1)"), "both by address");
     let p = body("put_pre");
     assert_eq!(calls(&p, super::super::CB_COPY_FOR_STORE), 1, "{p:?}");
     // 古い子を手放す低速パスは `@_ar_inst_drop`（object_memory_plan.md 3-23 の ⅲ）
@@ -447,7 +447,7 @@ fn keep(mut b: B, let v: V) -> None:
     let bad = slots_live_at_ret(&p);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     // `let v` はブロックだけ受け取る（`%_bpb1`・3-24 の ⅲ）
-    assert!(ir.contains("define internal i64 @keep_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpb1)"), "the let value is not taken by address: {:?}", ir.lines().find(|l| l.contains("@keep_pre(i")));
+    assert!(ir.contains("define internal { i64, i64 } @keep_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpb1)"), "the let value is not taken by address: {:?}", ir.lines().find(|l| l.contains("@keep_pre(i")));
     assert_eq!(calls(&body("keep_pre"), super::super::CB_COPY_FOR_STORE), 0);
 }
 
@@ -489,7 +489,7 @@ fn local(let k: float) -> float:
         assert!(fns.iter().any(|(s, _)| s == f), "{f}: returns by address");
     }
     assert!(!fns.iter().any(|(s, _)| s == "V__kept_own"), "returns self: not fresh");
-    let own_calls = |f: &str| body(f).iter().filter(|l| l.contains("call { ptr, i64 } @V__scaled_own(")).count();
+    let own_calls = |f: &str| body(f).iter().filter(|l| l.contains("call { i64, { ptr, i64 } } @V__scaled_own(")).count();
     assert_eq!(own_calls("V__twice_own"), 1, "return self.m(..) moves the address on");
     let sum = fns.iter().find(|(s, _)| s.starts_with("V__sum_") && !s.ends_with("_tl")).map(|(s, _)| s.clone()).expect("sum");
     assert_eq!(own_calls(&sum), 1, "a self call held by a let local");
@@ -561,13 +561,13 @@ fn num(mut b: B, let v: V, let w: V) -> None:
     let ir = ir_of(SRC, false);
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
-    assert!(ir.contains("define internal i64 @put_pre("), "b by address");
+    assert!(ir.contains("define internal { i64, i64 } @put_pre("), "b by address");
     let p = body("put_pre");
-    assert!(p.iter().any(|l| l.contains("call { ptr, i64 } @V__add_own(")), "{p:?}");
+    assert!(p.iter().any(|l| l.contains("call { i64, { ptr, i64 } } @V__add_own(")), "{p:?}");
     assert!(p.iter().any(|l| l.contains("and i64") && l.ends_with(", -281474976710656")), "the fast store path: {p:?}");
     let bad = slots_live_at_ret(&p);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
-    assert!(ir.contains("define internal i64 @num_pre("), "a number field written from a method result keeps b by address");
+    assert!(ir.contains("define internal { i64, i64 } @num_pre("), "a number field written from a method result keeps b by address");
 }
 
 
@@ -603,7 +603,7 @@ fn swap(let n: int) -> float:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let mk = body("make_own");
-    let rets = mk.iter().filter(|l| l.starts_with("ret { ptr, i64 } ")).count();
+    let rets = mk.iter().filter(|l| l.starts_with("ret { i64, { ptr, i64 } } ")).count();
     let kept = mk.iter().filter(|l| l.contains("call { ptr, i64 } @_ar_lazy_rewind_own(ptr %_fsr, ")).count();
     assert!(rets > 0 && kept == rets, "every return rewinds keeping the result: {mk:?}");
     assert!(!body("make_text_own").iter().any(|l| l.contains("%_fsr")), "a body pushing on every path gives up");

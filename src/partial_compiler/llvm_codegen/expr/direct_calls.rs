@@ -220,10 +220,9 @@ impl<'a> GenCtx<'a> {
             } else {
                 ps.push_str(&format!(", ptr {slot}"));
             }
-            let r = self.fresh_reg();
-            self.ec(&format!("{r} = call i64 @{sym}_str({ps})"));
+            let (st, r) = self.call_status("i64", &format!("@{sym}_str({ps})"));
             self.rewind_after_call(save, None);
-            self.check_exc_after_call(sym, (&r, Ty::Handle));
+            self.check_exc_after_call(sym, &st);
             return (r, Ty::Int);
         }
         // 数の `tuple` を呼ぶ側の領域へ書かせる呼び出し（3-27 の ⅹ・`tup_returns.rs`）: `@{sym}_tup` に `_pre` の引数と領域を渡す（`str` と同じ形）
@@ -245,10 +244,9 @@ impl<'a> GenCtx<'a> {
             } else {
                 ps.push_str(&format!(", ptr {out}"));
             }
-            let r = self.fresh_reg();
-            self.ec(&format!("{r} = call i64 @{sym}_tup({ps})"));
+            let (st, r) = self.call_status("i64", &format!("@{sym}_tup({ps})"));
             self.rewind_after_call(save, None);
-            self.check_exc_after_call(sym, (&r, Ty::Handle));
+            self.check_exc_after_call(sym, &st);
             return (r, Ty::Int);
         }
         // フラグを付けたメソッドの呼び出し（3-10 の ⅻ）: `@{sym}_own` を `_pre` / `_impl` と同じ引数で呼ぶ
@@ -260,20 +258,18 @@ impl<'a> GenCtx<'a> {
         }
         match ret {
             Ty::Float | Ty::Int => {
-                let r = self.fresh_reg();
                 let t = if ret == Ty::Float { "double" } else { "i64" };
-                self.ec(&format!("{r} = call {t} {callee}({params})"));
+                let (st, r) = self.call_status(t, &format!("{callee}({params})"));
                 // 生値なので残すハンドルは無い（TL_NONE を渡して巻き戻すだけ）
                 self.rewind_after_call(save, None);
-                // 呼ばれた側が例外を積んだらすぐ戻る（巻き戻しの後・known_bugs.md #28）
-                self.check_exc_after_call(sym, (&r, ret));
+                // 呼ばれた側が例外を出したらすぐ戻る（巻き戻しの後・known_bugs.md #28）
+                self.check_exc_after_call(sym, &st);
                 (r, ret)
             }
             _ => {
-                let raw = self.fresh_reg();
-                self.ec(&format!("{raw} = call i64 {callee}({params})"));
+                let (st, raw) = self.call_status("i64", &format!("{callee}({params})"));
                 let h = self.rewind_after_call(save, Some(&raw));
-                self.check_exc_after_call(sym, (&raw, Ty::Handle));
+                self.check_exc_after_call(sym, &st);
                 // 呼ばれた側が作りたての値を返したなら、結果のスロットを指すのはこのハンドルだけ（2-6）
                 if self.fresh_fns.contains(sym) {
                     self.fresh_regs.insert(h.clone());
@@ -304,8 +300,7 @@ impl<'a> GenCtx<'a> {
                 ps.push_str(", ptr null");
             }
         }
-        let pair = self.fresh_reg();
-        self.ec(&format!("{pair} = call {{ ptr, i64 }} @{sym}_own({ps})"));
+        let (st, pair) = self.call_status("{ ptr, i64 }", &format!("@{sym}_own({ps})"));
         let blk = self.fresh_reg();
         self.ec(&format!("{blk} = extractvalue {{ ptr, i64 }} {pair}, 0"));
         let raw = self.fresh_reg();
@@ -315,7 +310,7 @@ impl<'a> GenCtx<'a> {
         }
         let h = self.rewind_after_call(save, Some(&raw));
         // 例外ならポインタは null（呼ばれた側が放した）
-        self.check_exc_after_call(sym, (&raw, Ty::Handle));
+        self.check_exc_after_call(sym, &st);
         let al = self.new_temp_owned_slot(super::super::owned::ObjTy::Instance(class.to_string()));
         self.ec(&format!("store ptr {blk}, ptr {al}"));
         self.built_blocks.insert(h.clone(), (blk.clone(), class.to_string()));

@@ -184,7 +184,9 @@ fn copies(mut v: V) -> str:
         }
         // 呼び出しの直後に差し込むエラーのフラグの確かめ（`%_pfk` など・object_memory_plan.md 3-1 の ⅵ の ②）は数えない
         let t = l.trim_start();
-        let inserted = t.starts_with("%_pf") || (t.starts_with("store ptr %_pfs") && t.contains(", ptr %_ip_"));
+        // 呼び出しの状態と中身の取り出し（object_memory_plan.md 4-1 の ⅰ）も数えない
+        let status = ["= extractvalue { i64, i64 } ", "= extractvalue { i64, double } ", "= extractvalue { i64, { ptr"].iter().any(|p| t.contains(p));
+        let inserted = status || t.starts_with("%_pf") || (t.starts_with("store ptr %_pfs") && t.contains(", ptr %_ip_"));
         if inside && !inserted {
             lines.push(l);
         }
@@ -229,7 +231,7 @@ fn copies(mut v: V) -> str:
         assert!(r.iter().all(|x| *x == want), "a call of {callee} must rewind {want:?}: {r:?}");
     }
     // `label` の本体には領域が残らない（自分で巻き戻すのをやめて、領域の行を消した）
-    let label = ir.split("define internal i64 @label_impl(").nth(1).and_then(|b| b.split("\n}\n").next()).expect("label_impl");
+    let label = ir.split("define internal { i64, i64 } @label_impl(").nth(1).and_then(|b| b.split("\n}\n").next()).expect("label_impl");
     assert!(!label.contains("%_fsr") && !label.contains("@_ar_lazy_"), "{label}");
 }
 
@@ -262,7 +264,7 @@ fn remembered_blocks_are_checked_for_errors_after_other_calls() {
     assert_eq!(cb_field_of_call("%fz = load ptr, ptr %gz", &mut regs), None);
     assert_eq!(classify("%p = call ptr (ptr, ptr, i64) %fz(ptr @_cd0, ptr @_ic1, i64 0)", &mut regs), Some(CallKind::Other));
     assert_eq!(classify("%v = call double @llvm.sqrt.f64(double %x)", &mut regs), Some(CallKind::KeepsBlocks));
-    assert_eq!(classify("%v = call i64 @step_impl(i64 %h)", &mut regs), Some(CallKind::Other));
+    assert_eq!(classify("%v = call { i64, i64 } @step_impl(i64 %h)", &mut regs), Some(CallKind::Other));
     assert_eq!(classify("call void %unknown(i64 %h)", &mut regs), Some(CallKind::Other));
     assert_eq!(classify("store ptr null, ptr %_ip_p", &mut regs), None);
 
@@ -521,22 +523,22 @@ fn drive(mut c: C) -> int:
         Some(ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("
 "))
     };
-    let bump = body_of("define internal i64 @C__bump_blk(ptr %_bp_self, i64 %_fph1)").expect("bump has a block variant");
+    let bump = body_of("define internal { i64, i64 } @C__bump_blk(ptr %_bp_self, i64 %_fph1)").expect("bump has a block variant");
     assert!(bump.contains(&format!("i32 0, i32 {}
 ", super::CB_INT_OVERFLOW)), "bump raises through the overflow callback:
 {bump}");
-    let twice = body_of("define internal i64 @C__twice_blk(ptr %_bp_self, i64 %_fph1)").expect("twice has a block variant");
-    let at = twice.find("= call i64 @C__bump_blk(").unwrap_or_else(|| panic!("{twice}"));
-    assert!(twice[at..].lines().nth(1).is_some_and(|l| l.ends_with(", -2")), "twice checks the marker after bump:
+    let twice = body_of("define internal { i64, i64 } @C__twice_blk(ptr %_bp_self, i64 %_fph1)").expect("twice has a block variant");
+    let at = twice.find("= call { i64, i64 } @C__bump_blk(").unwrap_or_else(|| panic!("{twice}"));
+    assert!(twice[at..].lines().take(5).any(|l| l.contains("= icmp ne i64 ") && l.ends_with(", 0")), "twice checks the status after bump:
 {twice}");
-    assert!(ir.contains("define internal i64 @C__ratio_blk("), "the floor division helper is allowed");
+    assert!(ir.contains("define internal { i64, i64 } @C__ratio_blk("), "the floor division helper is allowed");
     assert!(!ir.contains("@C__loud_blk"), "print is still a callback that drops the variant");
     // `c` はポインタで呼ぶ変種のレシーバにだけ使う `mut` 仮引数なので、本体は `_pre`（object_memory_plan.md 3-10 の ⅷ）
     let drive = body_of("@drive_pre(").or_else(|| body_of("@drive_impl(")).expect("drive is compiled");
-    let at = drive.find("= call i64 @C__twice_blk(").unwrap_or_else(|| panic!("{drive}"));
-    assert!(drive[at..].lines().nth(1).is_some_and(|l| l.ends_with(", -2")), "drive checks the marker after twice:
+    let at = drive.find("= call { i64, i64 } @C__twice_blk(").unwrap_or_else(|| panic!("{drive}"));
+    assert!(drive[at..].lines().take(5).any(|l| l.contains("= icmp ne i64 ") && l.ends_with(", 0")), "drive checks the status after twice:
 {drive}");
-    assert!(drive.contains("call i64 @C__ratio_blk("), "{drive}");
+    assert!(drive.contains("call { i64, i64 } @C__ratio_blk("), "{drive}");
 }
 
 /// スロットを持つクラス（文字列のスロットがあり raw レイアウトでない）のメソッドもポインタで呼ぶ変種を持つ（object_memory_plan.md 3-1 の ⅵ の ④）。
@@ -586,13 +588,13 @@ fn drive(mut b: B, mut h: Holder) -> float:
         Some(ir[start..].lines().take_while(|l| *l != "}").map(str::to_string).collect())
     };
     // 呼ばれる側: `let self` もポインタで受け、本体はほかのポインタで呼ぶ変種だけを呼ぶ
-    let energy = body_of("define internal double @B__energy_blk(ptr %_bp_self)").expect("energy has a block variant").join("
+    let energy = body_of("define internal { i64, double } @B__energy_blk(ptr %_bp_self)").expect("energy has a block variant").join("
 ");
-    assert!(energy.contains("call double @V__dot_blk(double "), "{energy}");
-    let twice = body_of("define internal double @B__twice_blk(ptr %_bp_self)").expect("twice has a block variant").join("
+    assert!(energy.contains("call { i64, double } @V__dot_blk(double "), "{energy}");
+    let twice = body_of("define internal { i64, double } @B__twice_blk(ptr %_bp_self)").expect("twice has a block variant").join("
 ");
-    assert!(twice.contains("call double @B__energy_blk(ptr %_bp_self)"), "{twice}");
-    let push = body_of("define internal i64 @B__push_blk(ptr %_bp_self, double %_fph1)").expect("push has a block variant").join("
+    assert!(twice.contains("call { i64, double } @B__energy_blk(ptr %_bp_self)"), "{twice}");
+    let push = body_of("define internal { i64, i64 } @B__push_blk(ptr %_bp_self, double %_fph1)").expect("push has a block variant").join("
 ");
     for b in [&energy, &twice, &push] {
         assert!(b.lines().filter(|l| l.contains(" call ")).all(|l| l.contains("_blk(")), "only block variants are called:
@@ -602,8 +604,8 @@ fn drive(mut b: B, mut h: Holder) -> float:
     // レシーバはポインタで呼ぶ変種のレシーバにだけ使う `mut` 仮引数なので、本体は `_pre`（object_memory_plan.md 3-10 の ⅷ）
     let drive = body_of("@drive_pre(").or_else(|| body_of("@drive_impl(")).expect("drive is compiled").join("
 ");
-    assert!(drive.contains("call i64 @B__push_blk(ptr "), "{drive}");
-    assert!(drive.contains("call double @B__twice_blk(ptr "), "{drive}");
+    assert!(drive.contains("call { i64, i64 } @B__push_blk(ptr "), "{drive}");
+    assert!(drive.contains("call { i64, double } @B__twice_blk(ptr "), "{drive}");
     let child_init = (block::init_bit(0) | block::init_bit(1)) as i64;
     let child_imm = (block::init_bit(0) | block::init_bit(1) | block::IMMUTABLE) as i64;
     assert!(drive.contains(&format!(", {child_imm}
@@ -661,8 +663,8 @@ fn drive(mut h: H) -> float:
         Some(ir[start..].lines().take_while(|l| *l != "}").map(str::to_string).collect())
     };
     // 呼ばれる側: 並びのとおりの変種があり、本体は何も呼ばない
-    let bump = body_of("define internal i64 @V__bump_blk(ptr %_bp_self, double %_fph1)").expect("bump has a block variant");
-    let dot = body_of("define internal double @V__dot_blk(double %_fp_self__x, double %_fp_self__y, double %_fp_o__x, double %_fp_o__y)")
+    let bump = body_of("define internal { i64, i64 } @V__bump_blk(ptr %_bp_self, double %_fph1)").expect("bump has a block variant");
+    let dot = body_of("define internal { i64, double } @V__dot_blk(double %_fp_self__x, double %_fp_self__y, double %_fp_o__x, double %_fp_o__y)")
         .expect("dot has a block variant");
     for b in [&bump, &dot] {
         assert!(!b.iter().any(|l| l.contains(" call ")), "a block variant calls nothing:\n{}", b.join("\n"));
@@ -676,8 +678,8 @@ fn drive(mut h: H) -> float:
     // 呼ぶ側: 高速パスで `_blk` を呼び、低速パスに今までの `_impl` を残す
     // `v` はブロックも受け取る仮引数なので本体は `_pre`（object_memory_plan.md 3-24 の ⅲ）
     let drive = body_of("@drive_pre(").expect("drive is compiled").join("\n");
-    assert!(drive.contains("call i64 @V__bump_blk(ptr "), "{drive}");
-    assert!(drive.contains("call double @V__dot_blk(double "), "{drive}");
+    assert!(drive.contains("call { i64, i64 } @V__bump_blk(ptr "), "{drive}");
+    assert!(drive.contains("call { i64, double } @V__dot_blk(double "), "{drive}");
     assert!(drive.contains("@V__bump_pre(") && drive.contains("@V__dot_pre("), "the slow paths remain:\n{drive}");
     // 検査: 全フィールドの初期化のフラグ（2 つ）・`mut self` は不変のフラグも（flags の 8 バイト）・ガード付きのレシーバのクラスの型記述子（バイト 8〜15）
     let init = (block::init_bit(0) | block::init_bit(1)) as i64;
@@ -1485,7 +1487,7 @@ fn call_labels(mut k: K) -> int:
     assert_eq!(saves("call_flips_named"), 1, "flips_named pushes h.v:\n{}", body_of("call_flips_named"));
     assert!(!body_of("flips_named").contains("%_fsr"), "{}", body_of("flips_named"));
     // 低速パスだけが積む `reads` などは自分で巻き戻す
-    assert!(body_of("reads").contains("call void @_ar_lazy_rewind(ptr %_fsr)\n  ret "), "{}", body_of("reads"));
+    assert!(body_of("reads").contains("call void @_ar_lazy_rewind(ptr %_fsr)\n  %_stw"), "{}", body_of("reads"));
 
     // ② 高速パス: 書き込み先（不変のフラグ・読む x の初期化のフラグ）と読み出し先（y の初期化のフラグは書き込み先と同じポインタ）を確かめる。
     // ポインタで受け取る `mut` 仮引数（`flips` の `h`・object_memory_plan.md 3-10 の ⅶ）は別の経路なので、同じ文を `self` で書いたメソッドで見る
@@ -1580,7 +1582,7 @@ fn f(mut o: Outer, let k: int) -> None:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    let start = ir.find("define internal i64 @f_pre(").or_else(|| ir.find("define internal i64 @f_impl(")).unwrap_or_else(|| panic!("{ir}"));
+    let start = ir.find("define internal { i64, i64 } @f_pre(").or_else(|| ir.find("define internal { i64, i64 } @f_impl(")).unwrap_or_else(|| panic!("{ir}"));
     let body: String = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     let sites = |cb: usize| body.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
     assert_eq!(sites(super::CB_INST_BLOCK), 1, "only the parent's block is fetched from a handle:\n{body}");
@@ -1646,8 +1648,8 @@ fn elems(mut xs: list[Outer], let n: int) -> None:
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |name: &str| -> String {
         let start = ir
-            .find(&format!("define internal i64 @{name}_pre("))
-            .or_else(|| ir.find(&format!("define internal i64 @{name}_impl(")))
+            .find(&format!("define internal {{ i64, i64 }} @{name}_pre("))
+            .or_else(|| ir.find(&format!("define internal {{ i64, i64 }} @{name}_impl(")))
             .unwrap_or_else(|| panic!("no {name}:\n{ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
@@ -1753,7 +1755,7 @@ fn plain(x: int) -> int:
     assert_eq!(to_num(&init_tl), 2, "{init_tl}");
     // スロットを持たないクラス: レシーバのブロックを読まずに `_impl`
     let half = def("i64 @P__half_tlv(ptr %args, i32 %_n, ptr %bps)");
-    assert!(half.contains("call double @P__half_impl(i64 %_v0, double %_u1)") && !half.contains("%bps,"), "{half}");
+    assert!(half.contains("call { i64, double } @P__half_impl(i64 %_v0, double %_u1)") && !half.contains("%bps,"), "{half}");
     // 数の仮引数の無いメソッド・自由関数は持たない
     assert!(!ir.contains("@A__name_tlv") && !ir.contains("@A__name_tlk"), "{ir}");
     assert!(!ir.contains("@plain_tlv") && !ir.contains("@plain_tlk"), "{ir}");
@@ -2362,8 +2364,8 @@ fn sum_mixed(let n: int) -> float:
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let calls = |b: &str, n: usize| b.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
-    assert!(ir.contains("define internal i64 @qr_tup(i64 %_h0, i64 %_h1, ptr %_rt)"), "{ir}");
-    assert!(ir.contains("define internal i64 @mixed_tup(i64 %_h0, ptr %_rt)"), "{ir}");
+    assert!(ir.contains("define internal { i64, i64 } @qr_tup(i64 %_h0, i64 %_h1, ptr %_rt)"), "{ir}");
+    assert!(ir.contains("define internal { i64, i64 } @mixed_tup(i64 %_h0, ptr %_rt)"), "{ir}");
     assert!(!ir.contains("@other_tup("), "a return that is not a literal keeps the usual body: {ir}");
     for f in ["sum_qr", "sum_mixed"] {
         let b = body(f);
@@ -2589,40 +2591,40 @@ class K:
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     // 先頭の `ptr %_bps` はレシーバそのもののブロック（3-1 の ⅱ）、続く 2 つが覚えた子のブロック
-    let flip = def("define internal i64 @K__flip_pre(i64 %_h0, ptr %_bps, ptr %_pb0, ptr %_pb1)");
+    let flip = def("define internal { i64, i64 } @K__flip_pre(i64 %_h0, ptr %_bps, ptr %_pb0, ptr %_pb1)");
     assert!(flip.contains("store ptr %_pb0, ptr %_ap") && flip.contains("store ptr %_pb1, ptr %_ap"), "{flip}");
     assert!(flip.contains("store ptr %_bps, ptr %_ip_self"), "the receiver's block starts the self slot:\n{flip}");
-    let flip_impl = def("define internal i64 @K__flip_impl(i64 %_h0)");
-    assert!(flip_impl.contains("call i64 @K__flip_pre(i64 %_h0, ptr null, ptr null, ptr null)"), "{flip_impl}");
+    let flip_impl = def("define internal { i64, i64 } @K__flip_impl(i64 %_h0)");
+    assert!(flip_impl.contains("call { i64, i64 } @K__flip_pre(i64 %_h0, ptr null, ptr null, ptr null)"), "{flip_impl}");
     // VM・コールバックとの境界の入口 `_tlb` は、exe が渡したレシーバのブロックを、クラスの型記述子がセルと同じなら `_pre` へ渡す（違えば
     // `CB_INST_BLOCK` で取り直す・object_memory_plan.md 3-24 の ⅰ）。子のブロックは空
     let flip_tlb = def("i64 @K__flip_tlb(ptr %args, i32 %_n, ptr %bps)");
     assert!(flip_tlb.contains(&format!("%_cwp = getelementptr inbounds i8, ptr %bps, i64 {}", crate::interpreter::value::block::CLASS_OFFSET)), "{flip_tlb}");
     let inst_blocks = flip_tlb.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_INST_BLOCK))).count();
     assert_eq!(inst_blocks, 1, "only the slow path takes the block from the handle:\n{flip_tlb}");
-    assert!(flip_tlb.contains("%_raw = call i64 @K__flip_pre(i64 %_v0, ptr %_blk, ptr null, ptr null)"), "{flip_tlb}");
+    assert!(flip_tlb.contains("%_raw_p = call { i64, i64 } @K__flip_pre(i64 %_v0, ptr %_blk, ptr null, ptr null)"), "{flip_tlb}");
     // `let self` のメソッドもレシーバのブロックだけは受け取る（子のブロックは受け取らない）
-    def("define internal double @K__look_pre(i64 %_h0, ptr %_bps)");
-    let step = def("define internal i64 @K__step_pre(");
-    let call = step.lines().find(|l| l.contains("call i64 @K__flip_pre(")).unwrap_or_else(|| panic!("{step}"));
+    def("define internal { i64, double } @K__look_pre(i64 %_h0, ptr %_bps)");
+    let step = def("define internal { i64, i64 } @K__step_pre(");
+    let call = step.lines().find(|l| l.contains("call { i64, i64 } @K__flip_pre(")).unwrap_or_else(|| panic!("{step}"));
     assert!(!call.contains("ptr null"), "step hands over its remembered blocks: {call}");
     // `self.v.bump(..)`（ポインタで呼ぶ変種）の後も、覚えたポインタはそのまま（空にしない）
-    let blk_at = step.lines().position(|l| l.contains("call i64 @V__bump_blk(")).unwrap_or_else(|| panic!("{step}"));
+    let blk_at = step.lines().position(|l| l.contains("call { i64, i64 } @V__bump_blk(")).unwrap_or_else(|| panic!("{step}"));
     let next = step.lines().nth(blk_at + 1).unwrap_or("");
     assert!(!next.contains("store ptr null"), "the blocks survive a `_blk` call:\n{step}");
-    let other = def("define internal i64 @K__other_pre(");
+    let other = def("define internal { i64, i64 } @K__other_pre(");
     // `o` はポインタで呼ぶ変種のレシーバにだけ使う `mut` 仮引数なのでポインタでも受け取り（object_memory_plan.md 3-10 の ⅷ）、高速パスは `o` のブロックを
     // `@K__flip_blk` へそのまま渡す（以前は `@K__flip_pre` に `o` のブロックを渡していた）
     assert!(other.contains("ptr %_bpa1)"), "o is received by address:
 {other}");
-    assert!(other.contains("call i64 @K__flip_blk(ptr "), "o's block goes to the block variant:
+    assert!(other.contains("call { i64, i64 } @K__flip_blk(ptr "), "o's block goes to the block variant:
 {other}");
 }
 
-/// 例外を出しうる関数（コールバックを呼ぶ関数・`raise` を持つ関数）を直接呼んだ後だけ、例外が積まれているかを
-/// エラーのフラグ（`%_pfv`）で見て、積まれていればすぐ戻る（known_bugs.md #28）。コールバックを呼ばない数値だけの関数の
-/// 呼び出しには何も足さない（不動点で決める・呼ぶ側を呼ばれる側より先に生成しても同じ）。`float` を返す関数の
-/// `raise` は `ret double` で戻る（#27・以前は `ret i64 -2` で clang が落ちた）。
+/// 例外を出しうる関数（`raise` を持つ関数）を直接呼んだ後だけ、呼び出しの状態（object_memory_plan.md 4-1 の ⅰ）を見て、0 でなければすぐ
+/// 戻る（known_bugs.md #28）。コールバックを呼ばない数値だけの関数の呼び出しには何も足さない（不動点で決める・呼ぶ側を呼ばれる側より先に
+/// 生成しても同じ）。`float` を返す関数の `raise` は `{ i64, double }` の状態 1 で戻る（#27・以前は `ret i64 -2` で clang が落ちた）。
+/// ⚠ 4-1 の ⅰ より前は、状態の代わりにエラーのフラグ（`%_pfv`）を読んでいた。
 #[test]
 fn direct_calls_check_pending_exceptions_only_after_failing_callees() {
     let src = "\
@@ -2658,28 +2660,41 @@ fn fail_f(let n: int) -> float:
         let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
-    // 確かめはエラーのフラグのポインタ（`%_pfv`）から読む（object_memory_plan.md 3-1 の ⅱ・以前は `CB_EXC_PENDING` を呼んでいた）
+    // フラグはもう読まない（状態を見る）
     let pending = "load atomic i32, ptr %_pfv monotonic";
     // 数値だけの関数の呼び出しには足さない（float だけ。int の加減乗はあふれてエラーになりうる・open_bugs.md の #22）
     let pure = body_of("caller_pure");
     assert!(pure.contains("@sq_impl("), "{pure}");
-    assert!(!pure.contains(&pending), "{pure}");
-    // raise する関数の呼び出しの後で見て、積まれていればすぐ戻る（呼ぶ側も例外を出しうるので、その呼ぶ側も見る）
+    assert_eq!(status_checks(&pure), 0, "{pure}");
+    assert!(!pure.contains("{ i64 1,"), "{pure}");
+    // raise する関数の呼び出しの後で状態を見て、0 でなければすぐ戻る（呼ぶ側も例外を出しうるので、その呼ぶ側も見る）
     for f in ["caller_fail", "deep"] {
         let body = body_of(f);
-        assert_eq!(body.matches(&pending).count(), 1, "{f}:\n{body}");
-        assert!(body.contains("ret i64 -2"), "{f} returns at once:\n{body}");
+        assert_eq!(status_checks(&body), 1, "{f}:\n{body}");
+        assert!(!body.contains(pending), "{f}:\n{body}");
+        assert!(body.contains("{ i64 1, i64 undef }, i64 -2, 1"), "{f} returns at once:\n{body}");
     }
-    // float を返す関数の raise は double で戻る
+    // float を返す関数の raise は `{ i64, double }` の状態 1 で戻る
     let ff = body_of("fail_f");
-    assert!(ff.contains("ret double 0.0"), "{ff}");
+    assert!(ff.contains("{ i64 1, double undef }, double 0.0, 1"), "{ff}");
     assert!(!ff.contains("ret i64"), "{ff}");
 }
 
-/// int のあふれでだけエラーになる関数（`overflow_fns`・speed_plan.md 3-15）を直接呼んだ後は、戻り値がエラーのフラグ（`-2` / `0.0`）のときだけ
-/// エラーのフラグ（`%_pfv`）で確かめる。`raise` もする関数・`try` の中の呼び出しは、今までどおり毎回確かめる。
+/// 直接呼び出しの後の状態の確かめ（`check_exc_after_call`・4-1 の ⅰ）の数: 状態（`call` の組の 0 番目）を 0 と比べる行。
+fn status_checks(body: &str) -> usize {
+    let lines: Vec<&str> = body.lines().collect();
+    let statuses: Vec<String> = lines
+        .iter()
+        .filter(|l| l.contains("= extractvalue { i64, ") && l.ends_with(", 0") && l.contains("%_r"))
+        .filter_map(|l| l.trim().split(' ').next().map(str::to_string))
+        .collect();
+    lines.iter().filter(|l| l.contains("= icmp ne i64 ") && statuses.iter().any(|s| l.ends_with(&format!(" {s}, 0")))).count()
+}
+
+/// int のあふれでだけエラーになる関数（`overflow_fns`・speed_plan.md 3-15）を直接呼んだ後も、`raise` する関数と同じく呼び出しの状態で確かめる
+/// （object_memory_plan.md 4-1 の ⅰ）。⚠ 4-1 の ⅰ より前は、戻り値がエラーのフラグ（`-2` / `0.0`）のときだけエラーのフラグ（`%_pfv`）を読んでいた。
 #[test]
-fn overflow_only_callees_are_checked_by_the_returned_mark() {
+fn overflow_only_callees_are_checked_by_the_status() {
     let src = "\
 fn add1(let n: int) -> int:
     return n + 1
@@ -2720,31 +2735,28 @@ fn in_try(let n: int) -> int:
         let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
-    // 確かめはエラーのフラグのポインタ（`%_pfv`）から読む（object_memory_plan.md 3-1 の ⅱ・以前は `CB_EXC_PENDING` を呼んでいた）
     let pending = "load atomic i32, ptr %_pfv monotonic";
     let int_marks = |body: &str| body.lines().filter(|l| l.contains("= icmp eq i64 %") && l.ends_with(", -2")).count();
-    // フラグのときだけ確かめる: 呼び出しごとにフラグの比較が 1 つ、確かめはその枝の中に 1 つ（フラグを見た後でしか読まない）
+    // 呼び出しごとに状態の確かめが 1 つ。フラグも戻り値のフラグも見ない
     for f in ["use_int", "use_twice"] {
         let body = body_of(f);
-        let calls = body.matches("call i64 @").count();
+        let calls = body.matches("call { i64, i64 } @").count();
         assert!(calls >= 1, "{f}:\n{body}");
-        assert_eq!(int_marks(&body), calls, "{f}:\n{body}");
-        assert_eq!(body.matches(&pending).count(), calls, "{f}:\n{body}");
-        assert!(body.contains("ret i64 -2"), "{f} returns at once:\n{body}");
+        assert_eq!(status_checks(&body), calls, "{f}:\n{body}");
+        assert_eq!(int_marks(&body), 0, "{f}:\n{body}");
+        assert!(!body.contains(pending), "{f}:\n{body}");
+        assert!(body.contains("{ i64 1, i64 undef }, i64 -2, 1"), "{f} returns at once:\n{body}");
     }
-    // float を返す関数のフラグは 0.0
     let uf = body_of("use_float");
-    assert!(uf.contains("= fcmp oeq double %") && uf.contains(", 0.0\n"), "{uf}");
-    assert_eq!(uf.matches(&pending).count(), 1, "{uf}");
-    // raise もする関数の呼び出しは毎回確かめる（コールバックが積んだエラーと同じく、戻り値では見分けない）
+    assert!(!uf.contains("= fcmp oeq double %"), "{uf}");
+    assert_eq!(status_checks(&uf), 1, "{uf}");
     let um = body_of("use_mixed");
-    assert_eq!(int_marks(&um), 0, "{um}");
-    assert_eq!(um.matches(&pending).count(), 1, "{um}");
-    // `try` の中の呼び出しも毎回確かめる（`try` を持つ関数はフラグのポインタを読む・`ensure_pend_flag`）
+    assert_eq!(status_checks(&um), 1, "{um}");
+    assert!(!um.contains(pending), "{um}");
+    // `try` の中の呼び出しも状態で確かめる（コールバックがエラーを積みうる関数ではないので、フラグは読まない）
     let it = body_of("in_try");
+    assert_eq!(status_checks(&it), 1, "{it}");
     assert_eq!(int_marks(&it), 0, "{it}");
-    let after_call = it.split("call i64 @add1_impl(").nth(1).expect("add1 is called directly");
-    assert!(after_call.lines().nth(1).is_some_and(|l| l.contains("load atomic i32, ptr")), "{it}");
 }
 
 /// 名前つき引数・既定値を省いた呼び出しは、宣言の順の位置引数にそろえて直接呼ぶ（speed_plan.md 2-12）。そろえられない形（大域を読む
@@ -3278,7 +3290,7 @@ fn add(let a: P, let b: P) -> float:
     let body = |f: &str| -> Vec<&str> {
         // 本体（戻り値を持っているポインタで返す関数は `@f_own`・3-10 の ⅳ。`_impl` はその包み）
         let start = ir
-            .find(&format!("define internal {{ ptr, i64 }} @{f}_own("))
+            .find(&format!("define internal {{ i64, {{ ptr, i64 }} }} @{f}_own("))
             .or_else(|| body_start(&ir, f))
             .unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
@@ -3328,11 +3340,11 @@ fn add(let a: P, let b: P) -> float:
     // `both(..)` は `return` が持っているポインタで返す関数の呼び出しだけなので、それも持っているポインタで返し（3-10 の ⅹ）、`mut p = both(i)` は
     // ポインタで持つローカル（束縛のコールバックを通らない）。`either(..)` の結果は作りたてでない
     assert_eq!(binds("bind"), [false]);
-    assert!(body("bind").iter().any(|l| l.contains("call { ptr, i64 } @both_own(")), "{:?}", body("bind"));
+    assert!(body("bind").iter().any(|l| l.contains("call { i64, { ptr, i64 } } @both_own(")), "{:?}", body("bind"));
     // `mut c = a + b` は `__add__` が作りたての `P` を返すのでポインタで持つローカル（3-24 の ⅹⅹⅳ・以前は作りたてのフラグの束縛）。`a - b` は
     // `self` を返すので作りたてでない
     assert_eq!(binds("add"), [false]);
-    assert!(body("add").iter().any(|l| l.contains("call { ptr, i64 } @P____add___own(")), "{:?}", body("add"));
+    assert!(body("add").iter().any(|l| l.contains("call { i64, { ptr, i64 } } @P____add___own(")), "{:?}", body("add"));
 }
 
 /// エラーを積みうるループの反復の終わりと、自分に戻る関数の入口で、エラーが積まれていないかを見る（known_bugs.md #53）。数だけのループ・
@@ -3396,11 +3408,12 @@ fn outer(let xs: list[int]) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |f: &str| -> String {
-        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = ir.find(&format!("define internal {{ i64, i64 }} @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("
 ")
     };
-    let checks = |f: &str| body(f).matches("load atomic i32, ptr %_pfv monotonic").count();
+    // 確かめ: エラーのフラグの読み（ループ・入口）と、直接呼び出しの状態の確かめ（object_memory_plan.md 4-1 の ⅰ・以前はこれもフラグの読み）
+    let checks = |f: &str| body(f).matches("load atomic i32, ptr %_pfv monotonic").count() + status_checks(&body(f));
     let at_entry = |f: &str| body(f).matches("@_rec_chk monotonic").count() / 2;
     let got: Vec<(&str, usize, usize)> = ["scan", "numbers", "read", "calls", "calls_numbers", "down", "ping", "pong", "fact", "outer"]
         .into_iter()
@@ -3784,7 +3797,7 @@ fn nested(let n: int) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |f: &str| -> Vec<&str> {
-        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = ir.find(&format!("define internal {{ i64, i64 }} @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
@@ -3878,17 +3891,17 @@ fn mut_capture(let n: int) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, exports) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     // 捕まえた値（`k`）は数のまま足した仮引数で渡る
-    assert!(ir.contains("define internal double @outer$addk_impl(double %_h0, double %_h1)"), "{ir}");
-    assert!(ir.contains("call double @outer$addk_impl(double 1.0, double"), "{ir}");
+    assert!(ir.contains("define internal { i64, double } @outer$addk_impl(double %_h0, double %_h1)"), "{ir}");
+    assert!(ir.contains("call { i64, double } @outer$addk_impl(double 1.0, double"), "{ir}");
     // モジュールの同じ名前の関数でなく、入れ子の方を呼ぶ（どの変種でも）
-    let shadow: Vec<&str> = ir.lines().skip_while(|l| !l.starts_with("define internal i64 @shadow_impl(")).take_while(|l| *l != "}").collect();
+    let shadow: Vec<&str> = ir.lines().skip_while(|l| !l.starts_with("define internal { i64, i64 } @shadow_impl(")).take_while(|l| *l != "}").collect();
     assert!(shadow.iter().any(|l| l.contains("@shadow$add_")) && !shadow.iter().any(|l| l.contains("@add_impl(")), "{shadow:?}");
     if let Some(i) = ir.find("@shadow_typed(") {
         let typed: Vec<&str> = ir[i..].lines().take_while(|l| *l != "}").collect();
         assert!(!typed.iter().any(|l| l.contains("@add_typed(")), "{typed:?}");
     }
     // 再帰は捕まえた値を渡し続ける
-    assert!(ir.contains("define internal i64 @rec$go_impl(i64 %_h0, i64 %_h1)"));
+    assert!(ir.contains("define internal { i64, i64 } @rec$go_impl(i64 %_h0, i64 %_h1)"));
     // 値として使う・`mut` を捕まえる形は、外の関数ごと対象外
     assert!(!ir.contains("@as_value_impl(") && !ir.contains("@mut_capture_impl("));
     // 持ち上げた関数は公開の表に載らない
@@ -3925,7 +3938,7 @@ gen same(let s: str, let n: int) -> str:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |f: &str| -> Vec<&str> {
-        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = ir.find(&format!("define internal {{ i64, i64 }} @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
@@ -3988,7 +4001,7 @@ fn run(mut ps: list[P]) -> float:
     assert!(before.iter().any(|l| l.contains("getelementptr inbounds i8, ptr ") && l.ends_with(&flags_word)), "{text}");
     assert!(before.iter().any(|l| l.ends_with(&format!(", {}", block::IMMUTABLE))), "mut self checks the immutable flag:\n{text}");
     // 直接呼ぶ変種へ確かめたブロックを渡す（空ではない）
-    let call = run.iter().find(|l| l.contains("call i64 @P__push_pre(")).unwrap_or_else(|| panic!("{text}"));
+    let call = run.iter().find(|l| l.contains("call { i64, i64 } @P__push_pre(")).unwrap_or_else(|| panic!("{text}"));
     assert!(!call.ends_with("ptr null)"), "the checked block is handed over: {call}");
 }
 
@@ -4611,12 +4624,12 @@ fn run(mut a: A, mut b: A, let k: int) -> int:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    assert!(ir.contains("define internal i64 @A__absorb_pre(i64 %_h0, i64 %_h1, ptr %_bps, ptr %_bpb1)"), "{ir}");
-    assert!(ir.contains("define internal i64 @add_twice_pre(i64 %_h0, i64 %_h1, ptr %_bpb0, ptr %_bpb1)"), "{ir}");
+    assert!(ir.contains("define internal { i64, i64 } @A__absorb_pre(i64 %_h0, i64 %_h1, ptr %_bps, ptr %_bpb1)"), "{ir}");
+    assert!(ir.contains("define internal { i64, i64 } @add_twice_pre(i64 %_h0, i64 %_h1, ptr %_bpb0, ptr %_bpb1)"), "{ir}");
     // 呼ばれる側: 領域を受け取ったブロックで始める（エラーのフラグを見る）
     assert!(ir.contains("%_bpbs1 = select i1 %_bpbc1, ptr %_bpb1, ptr null\n  store ptr %_bpbs1, ptr %_ip_other"), "{ir}");
     // `_impl` は空を渡す
-    assert!(ir.contains("call i64 @add_twice_pre(i64 %_h0, i64 %_h1, ptr null, ptr null)"), "{ir}");
+    assert!(ir.contains("call { i64, i64 } @add_twice_pre(i64 %_h0, i64 %_h1, ptr null, ptr null)"), "{ir}");
     let start = body_start(&ir, "run").unwrap_or_else(|| panic!("run is compiled:\n{ir}"));
     let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     let call = |f: &str| {
@@ -4666,7 +4679,7 @@ fn floats(let t: Tag) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, exports) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("define internal i64 @{f}(")).unwrap_or_else(|| panic!("{f} is defined:
+        let start = ir.find(&format!("define internal {{ i64, i64 }} @{f}(")).unwrap_or_else(|| panic!("{f} is defined:
 {ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("
 ")
@@ -4682,7 +4695,7 @@ fn floats(let t: Tag) -> int:
     // ループは変種を呼び、連結を出さない（`CB_LEN` はガードが外れたときの経路の名前による呼び出しの後だけ）
     // `list[Tag]` の仮引数をポインタで受け取るので本体は `_pre`（object_memory_plan.md 3-11 の ⅹ）
     let lp = body_of("loop_lens_pre");
-    assert!(lp.contains("call i64 @Tag__label$len_pre("), "{lp}");
+    assert!(lp.contains("call { i64, i64 } @Tag__label$len_pre("), "{lp}");
     assert_eq!((concat(&lp), uses(&lp, super::CB_LEN), uses(&lp, super::CB_CALL_METHOD_IC)), (0, 1, 1), "{lp}");
     // `len(連結)` と `len(スロット)`: 連結を作らない（スロットが空のときだけ `CB_LEN`）
     let direct = body_of("direct_pre");
@@ -4719,7 +4732,7 @@ fn rec_all(mut rs: list[R]) -> None:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("define internal i64 @{f}(")).unwrap_or_else(|| panic!("{f} is defined:\n{ir}"));
+        let start = ir.find(&format!("define internal {{ i64, i64 }} @{f}(")).unwrap_or_else(|| panic!("{f} is defined:\n{ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let uses = |body: &str, n: usize| {
@@ -4754,7 +4767,7 @@ class R:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    let start = ir.find("define internal i64 @R__rec_pre(").unwrap_or_else(|| panic!("R.rec is defined:\n{ir}"));
+    let start = ir.find("define internal { i64, i64 } @R__rec_pre(").unwrap_or_else(|| panic!("R.rec is defined:\n{ir}"));
     let rec = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     let tries: Vec<&str> = rec.lines().filter(|l| l.contains("call i1 @_ar_list_push_num(")).collect();
     assert_eq!(tries.len(), 2, "{rec}");
@@ -4801,7 +4814,7 @@ class R:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("define internal double @{f}(")).unwrap_or_else(|| panic!("{f} is defined:\n{ir}"));
+        let start = ir.find(&format!("define internal {{ i64, double }} @{f}(")).unwrap_or_else(|| panic!("{f} is defined:\n{ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let uses = |body: &str, n: usize| {
@@ -4879,7 +4892,7 @@ fn outside(let n: int) -> list[H]:
     let body = |f: &str| -> String {
         // 本体（戻り値を持っているポインタで返す関数は `@f_own`・3-10 の ⅳ。`_impl` はその包み）
         let start = ir
-            .find(&format!("define internal {{ ptr, i64 }} @{f}_own("))
+            .find(&format!("define internal {{ i64, {{ ptr, i64 }} }} @{f}_own("))
             .or_else(|| body_start(&ir, f))
             .unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
@@ -5222,7 +5235,7 @@ fn pick(let k: int) -> int:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    let start = ir.find("define internal i64 @pick_impl(").expect("pick_impl is defined");
+    let start = ir.find("define internal { i64, i64 } @pick_impl(").expect("pick_impl is defined");
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let fields = |n: usize| body.iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
     // 決めた型記述子（照らす順・今処理している例外を照らす実行時のエントリ 19・3-20 の ⅸ）
@@ -5292,7 +5305,7 @@ fn texts(let n: int) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |f: &str| -> Vec<&str> {
-        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = ir.find(&format!("define internal {{ i64, i64 }} @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     // 写すだけのループは巻き戻さないので、領域とフラグに触る行は無い（宣言だけ）
@@ -5347,7 +5360,7 @@ fn counted(mut xs: list[int], let n: int) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |f: &str| -> Vec<&str> {
-        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = ir.find(&format!("define internal {{ i64, i64 }} @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
@@ -5388,7 +5401,7 @@ fn floats(let n: int) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |f: &str| -> Vec<&str> {
-        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = ir.find(&format!("define internal {{ i64, i64 }} @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
@@ -5433,7 +5446,7 @@ fn fields(mut b: Bag, let n: int) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |f: &str| -> Vec<&str> {
-        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = ir.find(&format!("define internal {{ i64, i64 }} @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
@@ -5473,9 +5486,9 @@ fn fill(mut b: Box) -> None:
     assert!(super::CB_RESTRICTED_MEMBERS >= super::RT_BASE);
     assert!(!ir.contains("= load ptr, ptr @_rt_restricted, align 8"), "{ir}");
     // `b.add(1)` は `Box.add` の本体を直接呼ぶ（包まない）
-    let start = ir.find("define internal i64 @fill_pre(").expect("fill_pre is defined");
+    let start = ir.find("define internal { i64, i64 } @fill_pre(").expect("fill_pre is defined");
     let fill: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
-    assert!(fill.iter().any(|l| l.contains("call i64 @Box__add_pre(")), "{ir}");
+    assert!(fill.iter().any(|l| l.contains("call { i64, i64 } @Box__add_pre(")), "{ir}");
     // 関数の本体の表引き（`%_r`）。`ar_init_runtime` がエントリ 22 を大域へ写す（`%rt`）のは古い形のまま残る
     let gep = "getelementptr inbounds %ArCallbacks, ptr %_r";
     for n in [super::CB_ENTER_METHOD_CTX, super::CB_LEAVE_METHOD_CTX, super::CB_RESTRICTED_MEMBERS, 129] {
@@ -5710,7 +5723,7 @@ fn count(mut c: Counter) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |name: &str| -> String {
-        let start = ir.find(&format!("define internal i64 @{name}(")).unwrap_or_else(|| panic!("{name}: {ir}"));
+        let start = ir.find(&format!("define internal {{ i64, i64 }} @{name}(")).unwrap_or_else(|| panic!("{name}: {ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let len_gep = format!("i32 0, i32 {}", super::CB_LEN);
@@ -5872,7 +5885,7 @@ fn bang_all(let n: int) -> str:
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let calls = |cb: usize| body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
     let text = body.join("\n");
-    assert_eq!(text.matches("call i64 @word_str(").count(), 1, "{text}");
+    assert_eq!(text.matches("call { i64, i64 } @word_str(").count(), 1, "{text}");
     assert!(!text.contains("@word_impl("), "{text}");
     assert_eq!(calls(super::CB_STR_CONCAT_INTO_H), 1, "{text}");
     assert_eq!(calls(super::CB_STR_SLOT_GIVE), 0, "{text}");

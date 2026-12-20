@@ -180,15 +180,17 @@ pub(super) fn owned_ret_fixpoint(
     cands.into_iter().map(|(k, (c, _))| (k, c)).collect()
 }
 
-/// `@{name}_{wrap}({sig})`（`i64` を返す）: `@{name}_own` を同じ引数で呼び、ポインタが null でなければ `CB_OBJ_GIVE_HANDLE` でアリーナへ移した
+/// `@{name}_{wrap}({sig})`（状態と `i64` の組を返す・4-1 の ⅰ）: `@{name}_own` を同じ引数で呼び、ポインタが null でなければ `CB_OBJ_GIVE_HANDLE` でアリーナへ移した
 /// ハンドル、null ならハンドルを返す。`sig` は仮引数の配列（`i64 %_h0, ptr %_bpa0` など。呼び出しの引数にもそのまま使う）。
 ///
-/// 例: `own_settle_wrapper("mk", "impl", "i64 %_h0")` は `define internal i64 @mk_impl(i64 %_h0)` を返す。
+/// 例: `own_settle_wrapper("mk", "impl", "i64 %_h0")` は `define internal { i64, i64 } @mk_impl(i64 %_h0)` を返す。
 pub(super) fn own_settle_wrapper(name: &str, wrap: &str, sig: &str) -> String {
     use crate::interpreter::value::owned_addr::HeapKind;
     format!(
-        "\ndefine internal i64 @{name}_{wrap}({sig}) {{\nentry:\n\
-         \x20 %_o = call {{ ptr, i64 }} @{name}_own({sig})\n\
+        "\ndefine internal {{ i64, i64 }} @{name}_{wrap}({sig}) {{\nentry:\n\
+         \x20 %_os2 = call {{ i64, {{ ptr, i64 }} }} @{name}_own({sig})\n\
+         \x20 %_os = extractvalue {{ i64, {{ ptr, i64 }} }} %_os2, 0\n\
+         \x20 %_o = extractvalue {{ i64, {{ ptr, i64 }} }} %_os2, 1\n\
          \x20 %_ob = extractvalue {{ ptr, i64 }} %_o, 0\n\
          \x20 %_oh = extractvalue {{ ptr, i64 }} %_o, 1\n\
          \x20 %_on = icmp eq ptr %_ob, null\n\
@@ -201,8 +203,9 @@ pub(super) fn own_settle_wrapper(name: &str, wrap: &str, sig: &str) -> String {
          \x20 br label %done\n\
          \ndone:\n\
          \x20 %_r = phi i64 [ %_oh, %entry ], [ %_g, %give ]\n\
-         \x20 ret i64 %_r\n}}\n",
-        HeapKind::Instance.code()
+         {}}}\n",
+        HeapKind::Instance.code(),
+        super::status_ret::status_ret_lines("%_os", "i64", "%_r")
     )
 }
 
@@ -334,8 +337,7 @@ impl<'a> GenCtx<'a> {
         }
         // ブロックも受け取る仮引数のブロック（3-24 の ⅲ）
         ps.extend(self.arg_blk_tail(sym, arg_blocks));
-        let pair = self.fresh_reg();
-        self.ec(&format!("{pair} = call {{ ptr, i64 }} @{sym}_own({})", ps.join(", ")));
+        let (st, pair) = self.call_status("{ ptr, i64 }", &format!("@{sym}_own({})", ps.join(", ")));
         let blk = self.fresh_reg();
         self.ec(&format!("{blk} = extractvalue {{ ptr, i64 }} {pair}, 0"));
         let raw = self.fresh_reg();
@@ -345,7 +347,7 @@ impl<'a> GenCtx<'a> {
         }
         let h = self.rewind_after_call(save, Some(&raw));
         // 例外ならポインタは null（呼ばれた側が放した）
-        self.check_exc_after_call(sym, (&raw, Ty::Handle));
+        self.check_exc_after_call(sym, &st);
         let al = self.new_temp_owned_slot(super::owned::ObjTy::Instance(class.to_string()));
         self.ec(&format!("store ptr {blk}, ptr {al}"));
         self.built_blocks.insert(h.clone(), (blk.clone(), class.to_string()));

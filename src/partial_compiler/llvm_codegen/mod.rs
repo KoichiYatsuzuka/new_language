@@ -3244,6 +3244,7 @@ mod str_locals;
 mod str_views;
 mod str_returns;
 mod tup_returns;
+mod status_ret;
 mod str_fields;
 mod tagged_stores;
 mod tagged_views;

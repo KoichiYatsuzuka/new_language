@@ -258,7 +258,7 @@ fn no_owned_slots_without_the_test_flag() {
         let n = slot_count(&body);
         plain_slots += n;
         if n > 0 {
-            let owned = body.iter().any(|l| l.ends_with(&alloc) || l.contains("{ ptr, i64 } @"));
+            let owned = body.iter().any(|l| l.ends_with(&alloc) || l.contains("{ ptr, i64 } } @"));
             assert!(owned, "{sym}: a slot without the flag outside the owned constructions");
         }
     }

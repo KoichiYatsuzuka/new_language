@@ -904,14 +904,13 @@ impl<'a> GenCtx<'a> {
                             let fast_args = self.build_fast_call_args(&sym, object, args);
                             let save = self.finish_call_save(outer);
                             if let Some(fast_args) = fast_args {
-                                let r = self.fresh_reg();
                                 // 呼ばれた側がハンドルを作りうるなら前後で巻き戻す（9-2・`call_impl` と同じ）
                                 let save = self.save_before_call(&sym, save);
-                                self.ec(&format!("{r} = call double @{sym}_fast({fast_args})"));
+                                let (st, r) = self.call_status("double", &format!("@{sym}_fast({fast_args})"));
                                 // 被演算子を複製したとき（1-15・7-12）・呼ばれた側が積むとき（9-2）に巻き戻す
                                 self.rewind_after_call(save, None);
                                 // `_fast` の本体が例外を出しうるなら確かめる（`_impl` とは別に決める・#28）
-                                self.check_exc_after_call(&fast_fail_key(&sym), (&r, Ty::Float));
+                                self.check_exc_after_call(&fast_fail_key(&sym), &st);
                                 return Some((r, Ty::Float));
                             }
                             // `build_fast_call_args` は被演算子を作る前にしか `None` を返さない（作った複製は無い）

@@ -89,9 +89,11 @@ fn kind_of(t: Ty) -> i64 {
 pub(super) fn tup_settle_wrapper(name: &str, wrap: &str, sig: &str, n: usize) -> String {
     let args = if sig.is_empty() { "ptr %_rt".to_string() } else { format!("{sig}, ptr %_rt") };
     format!(
-        "\ndefine internal i64 @{name}_{wrap}({sig}) {{\nentry:\n\
+        "\ndefine internal {{ i64, i64 }} @{name}_{wrap}({sig}) {{\nentry:\n\
          \x20 %_rt = alloca [{n} x {{ i64, i64 }}], align 8\n\
-         \x20 %_o = call i64 @{name}_tup({args})\n\
+         \x20 %_os2 = call {{ i64, i64 }} @{name}_tup({args})\n\
+         \x20 %_os = extractvalue {{ i64, i64 }} %_os2, 0\n\
+         \x20 %_o = extractvalue {{ i64, i64 }} %_os2, 1\n\
          \x20 %_w = icmp eq i64 %_o, {TUP_WRITTEN}\n\
          \x20 br i1 %_w, label %make, label %done\n\
          \nmake:\n\
@@ -102,7 +104,8 @@ pub(super) fn tup_settle_wrapper(name: &str, wrap: &str, sig: &str, n: usize) ->
          \x20 br label %done\n\
          \ndone:\n\
          \x20 %_r = phi i64 [ %_o, %entry ], [ %_g, %make ]\n\
-         \x20 ret i64 %_r\n}}\n"
+         {}}}\n",
+        super::status_ret::status_ret_lines("%_os", "i64", "%_r")
     )
 }
 

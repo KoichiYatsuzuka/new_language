@@ -89,10 +89,12 @@ fn sret_expr(expr: &Expr, s: &mut SRet, f: Classify<'_>) {
 pub(super) fn str_settle_wrapper(name: &str, wrap: &str, sig: &str) -> String {
     let args = if sig.is_empty() { "ptr %_rs".to_string() } else { format!("{sig}, ptr %_rs") };
     format!(
-        "\ndefine internal i64 @{name}_{wrap}({sig}) {{\nentry:\n\
+        "\ndefine internal {{ i64, i64 }} @{name}_{wrap}({sig}) {{\nentry:\n\
          \x20 %_rs = alloca ptr, align 8\n\
          \x20 store ptr null, ptr %_rs\n\
-         \x20 %_o = call i64 @{name}_str({args})\n\
+         \x20 %_os2 = call {{ i64, i64 }} @{name}_str({args})\n\
+         \x20 %_os = extractvalue {{ i64, i64 }} %_os2, 0\n\
+         \x20 %_o = extractvalue {{ i64, i64 }} %_os2, 1\n\
          \x20 %_w = icmp eq i64 %_o, {STR_WRITTEN}\n\
          \x20 br i1 %_w, label %give, label %done\n\
          \ngive:\n\
@@ -103,7 +105,8 @@ pub(super) fn str_settle_wrapper(name: &str, wrap: &str, sig: &str) -> String {
          \x20 br label %done\n\
          \ndone:\n\
          \x20 %_r = phi i64 [ %_o, %entry ], [ %_g, %give ]\n\
-         \x20 ret i64 %_r\n}}\n"
+         {}}}\n",
+        super::status_ret::status_ret_lines("%_os", "i64", "%_r")
     )
 }
 

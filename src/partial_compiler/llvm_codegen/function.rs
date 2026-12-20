@@ -2,6 +2,7 @@
 
 use crate::ast::{Param, Stmt};
 use super::*;
+use super::status_ret::{st_ty, status_call_lines, wrap_status_rets};
 
 impl<'a> GenCtx<'a> {
     pub(super) fn emit_fn(&mut self, name: &str, params: &[Param], ret_ann: Option<&str>, body: &[Stmt]) {
@@ -394,9 +395,11 @@ impl<'a> GenCtx<'a> {
                 } else {
                     full.clone()
                 };
+                // 戻り値は状態との組（4-1 の ⅰ・`status_ret.rs`）
+                let code = wrap_status_rets(&self.code_buf, body_ret);
                 self.fn_defs.push_str(&format!(
-                    "\ndefine internal {body_ret} @{name}_{body_name}({body_sig}) {{\nentry:\n{}{}}}\n",
-                    self.alloca_buf, self.code_buf
+                    "\ndefine internal {} @{name}_{body_name}({body_sig}) {{\nentry:\n{}{code}}}\n",
+                    st_ty(body_ret), self.alloca_buf
                 ));
                 if own {
                     self.fn_defs.push_str(&super::owned_returns::own_settle_wrapper(name, "pre", &full));
@@ -410,8 +413,9 @@ impl<'a> GenCtx<'a> {
                 // `_impl`（`_tl`・ポインタを渡さない呼び出し）は空のポインタで `_pre` を呼ぶ
                 let nulls = std::iter::repeat_n("ptr null".to_string(), list.len() + usize::from(self_blk) + addr_extra.len() + arg_extra.len());
                 let args = param_sigs.iter().cloned().chain(nulls).collect::<Vec<_>>().join(", ");
+                let st = st_ty(impl_ret);
                 self.fn_defs.push_str(&format!(
-                    "\ndefine internal {impl_ret} @{name}_impl({sig}) {{\nentry:\n  %_r = call {impl_ret} @{name}_pre({args})\n  ret {impl_ret} %_r\n}}\n"
+                    "\ndefine internal {st} @{name}_impl({sig}) {{\nentry:\n  %_r = call {st} @{name}_pre({args})\n  ret {st} %_r\n}}\n"
                 ));
             }
             None => {
@@ -422,9 +426,10 @@ impl<'a> GenCtx<'a> {
                     (Some(x), false) => format!("{sig}, {x}"),
                     (None, _) => sig.clone(),
                 };
+                let code = wrap_status_rets(&self.code_buf, body_ret);
                 self.fn_defs.push_str(&format!(
-                    "\ndefine internal {body_ret} @{name}_{body_name}({body_sig}) {{\nentry:\n{}{}}}\n",
-                    self.alloca_buf, self.code_buf
+                    "\ndefine internal {} @{name}_{body_name}({body_sig}) {{\nentry:\n{}{code}}}\n",
+                    st_ty(body_ret), self.alloca_buf
                 ));
                 if own {
                     self.fn_defs.push_str(&super::owned_returns::own_settle_wrapper(name, "impl", &sig));
@@ -468,7 +473,8 @@ impl<'a> GenCtx<'a> {
         let call_args_str = load_args.join(", ");
         // 引数を読む部分（`_tlb` も同じものを使う）
         let loads = wrapper.split_once('\n').map(|(_, rest)| rest.split_once('\n').map_or("", |(_, r)| r).to_string()).unwrap_or_default();
-        wrapper.push_str(&format!("  %_raw = call {impl_ret_str} @{name}_impl({call_args_str})\n"));
+        // 状態は見ない: インタープリターは呼んだ後にスレッドの状態を見る（例外のときの中身は今までのフラグの値・4-1 の ⅰ）
+        wrapper.push_str(&status_call_lines("%_raw", impl_ret_str, &format!("@{name}_impl({call_args_str})")));
         let tail_at = wrapper.len();
         match ret_ty {
             Ty::Float => cb_call(&mut wrapper, "res", CB_MAKE_FLOAT, "i64", "double", "%_raw"),
@@ -528,7 +534,8 @@ impl<'a> GenCtx<'a> {
                         _ => format!("@{name}_impl({rargs})"),
                     };
                     self.fn_defs.push_str(&format!(
-                        "\ndefine {vis}i64 @{name}_tlv(ptr %args, i32 %_n, ptr %bps) {{\nentry:\n{rloads}  %_raw = call {impl_ret_str} {callee}\n{tail}"
+                        "\ndefine {vis}i64 @{name}_tlv(ptr %args, i32 %_n, ptr %bps) {{\nentry:\n{rloads}{}{tail}",
+                        status_call_lines("%_raw", impl_ret_str, &callee)
                     ));
                 }
                 self.fn_defs.push_str(&format!("\n@{name}_tlk = {vis}constant i64 {mask}, align 8\n"));
@@ -648,8 +655,8 @@ slow:
   br label %call
 call:
   %_blk = phi ptr [ %bps, %chk ], [ %_ib, %slow ]
-  %_raw = call {impl_ret} @{name}_pre({call_args}{extra})
-{tail}"
+{}{tail}",
+            status_call_lines("%_raw", impl_ret, &format!("@{name}_pre({call_args}{extra})"))
         ))
     }
 
@@ -838,9 +845,10 @@ call:
             self.finish_block_cache();
             // やめない: 呼ぶ側は `_impl` の `pushing_fns` を見るので、`_impl` が自分で巻き戻すなら `_fast` も巻き戻す
             self.finish_self_rewind(false);
+            let code = wrap_status_rets(&self.code_buf, impl_ret);
             self.fn_defs.push_str(&format!(
-                "\ndefine internal {impl_ret} @{name}_fast({sig}) {{\nentry:\n{}{}}}\n",
-                self.alloca_buf, self.code_buf
+                "\ndefine internal {} @{name}_fast({sig}) {{\nentry:\n{}{code}}}\n",
+                st_ty(impl_ret), self.alloca_buf
             ));
         }
         self.fast_mode = false;
@@ -1084,9 +1092,10 @@ call:
         let vis = if attr.is_empty() { "" } else { attr };
         let sig = param_sigs.join(", ");
         self.finish_block_cache();
+        let code = wrap_status_rets(&self.code_buf, "i64");
         self.fn_defs.push_str(&format!(
-            "\ndefine internal i64 @{name}_impl({sig}) {{\nentry:\n{}{}}}\n",
-            self.alloca_buf, self.code_buf
+            "\ndefine internal {} @{name}_impl({sig}) {{\nentry:\n{}{code}}}\n",
+            st_ty("i64"), self.alloca_buf
         ));
 
         // Public wrapper: fname_tl(ptr %args, i32 %n) -> i64
@@ -1099,7 +1108,7 @@ call:
             load_args.push(format!("i64 %_v{i}"));
         }
         let call_args = load_args.join(", ");
-        wrapper.push_str(&format!("  %_res = call i64 @{name}_impl({call_args})\n"));
+        wrapper.push_str(&status_call_lines("%_res", "i64", &format!("@{name}_impl({call_args})")));
         wrapper.push_str("  ret i64 %_res\n}\n");
         self.fn_defs.push_str(&wrapper);
     }

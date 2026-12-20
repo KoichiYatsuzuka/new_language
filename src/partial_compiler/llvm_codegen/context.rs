@@ -1119,29 +1119,24 @@ impl<'a> GenCtx<'a> {
             self.br(&label);
             return;
         }
-        if self.current_fn_ret == Ty::Float {
-            self.ec("ret double 0.0");
-            self.terminated = true;
-        } else {
-            self.ret_handle("-2");
-        }
+        self.ret_exc();
     }
 
-    /// モジュールの関数 `sym` を直接（`@{sym}_impl` / `_pre` / `_fast`）呼んだ直後に置く（known_bugs.md #28）: 呼ばれた側が
-    /// 例外を出しうる（`failing_fns`）なら、例外が積まれているかを `CB_EXC_PENDING` で見て、積まれていればこの関数からも
-    /// すぐ戻る（[`Self::emit_exception_return`]）。⚠ 以前は見ずに続きを走らせ（後の `print` もレシーバへの書き込みも走る）、
-    /// 呼ぶ側が普通に戻ると、戻り値のフラグ `-2` を持たない限り例外が消えていた。
+    /// モジュールの関数 `sym` を直接（`@{sym}_impl` / `_pre` / `_fast` / `_blk` / `_own` / `_str` / `_tup`）呼んだ直後に置く（known_bugs.md #28）:
+    /// 呼ばれた側が例外を出しうる（`failing_fns`・あふれでだけエラーになる `overflow_fns`）なら、呼び出しの状態 `status`（[`Self::call_status`]・
+    /// object_memory_plan.md 4-1 の ⅰ）が 0 でなければこの関数からもすぐ戻る（[`Self::emit_exception_return`]）。⚠ 以前は見ずに続きを走らせ
+    /// （後の `print` もレシーバへの書き込みも走る）、呼ぶ側が普通に戻ると、戻り値のフラグ `-2` を持たない限り例外が消えていた。
+    /// ⚠ 4-1 の ⅰ より前は、状態の代わりにスレッドの「エラーが積まれている」フラグを読み、あふれでだけエラーになる関数は戻り値がフラグ
+    ///   （`-2` / `0.0`）のときだけ読んでいた。
+    /// `try` の中でコールバックがエラーを積みうる関数（`cb_fns`）を呼んだときは、今までどおりフラグを読む（コールバックが積んだエラーは状態に出ない・
+    /// known_bugs.md #38。フラグは `raise` でも立つので、状態は見なくてよい）。
     /// ⚠ アリーナの巻き戻し（`rewind_after_call`）の**後**に置く。巻き戻しの経路は `phi` で合流するので、その前で区切ると
     ///   `phi` の入り口の区画の名前がずれる。
     /// typed 変種（zero-TLS）は `_impl` を呼ばず、`_typed` どうしの呼び出しが例外を `ErrSlot` の status で伝える
     /// （`gen_typed_call`）ので何も足さない。ポインタで呼ぶ変種（`blk_mode`）の本体では、ほかのポインタで呼ぶ変種（`sym` は
-    /// `blk_fail_key`）の後にだけ出し、フラグを返して戻る（object_memory_plan.md 3-1 の ⅵ の ④ の ②。ほかの直接の呼び出しは
+    /// `blk_fail_key`）の後にだけ出し、状態 1 を返して戻る（object_memory_plan.md 3-1 の ⅵ の ④ の ②。ほかの直接の呼び出しは
     /// `calls_only_intrinsics` がその変種を捨てる）。
-    ///
-    /// `result` は呼び出しの結果（レジスタと型・ハンドルは巻き戻す前の値）。呼ばれた側があふれでだけエラーになる（`overflow_fns`）なら、
-    /// 結果がエラーのフラグ（`int` / ハンドルは `-2`・`float` は `0.0`）のときだけ確かめる（speed_plan.md 3-15。フラグでない値はエラーでない。
-    /// フラグと同じ値を正しく返したときは、確かめて積まれていないので続ける）。
-    pub(super) fn check_exc_after_call(&mut self, sym: &str, result: (&str, Ty)) {
+    pub(super) fn check_exc_after_call(&mut self, sym: &str, status: &str) {
         // 直接の呼び出しの記録（#53）
         if !self.typed_mode {
             self.fn_calls.entry(self.cur_fn.clone()).or_default().insert(sym.to_string());
@@ -1149,32 +1144,31 @@ impl<'a> GenCtx<'a> {
                 self.cb_sites += 1;
             }
         }
-        // `try` の中では、エラーを積みうる関数も全部確かめる（2-23）
-        let in_try = self.in_try_body();
+        let raises = self.failing_fns.contains(sym);
         let overflows = self.overflow_fns.contains(sym);
-        let may_fail = self.failing_fns.contains(sym) || ((self.cb_fns.contains(sym) || overflows) && in_try);
-        if self.typed_mode || self.terminated || !(may_fail || overflows) {
+        // `try` の中では、コールバックがエラーを積みうる関数も確かめる（2-23）
+        let cb_in_try = self.cb_fns.contains(sym) && self.in_try_body();
+        if self.typed_mode || self.terminated || !(raises || overflows || cb_in_try) {
             return;
         }
-        if may_fail {
-            // 確かめて戻る経路を持つので、この関数も `raise` しうる関数になる（呼ぶ側も確かめる）
+        if cb_in_try {
             self.note_fail_site();
             self.emit_pending_now();
             return;
         }
-        // あふれでだけエラーになる関数: 戻り値がフラグのときだけ確かめる。この関数もフラグを返して戻るので、あふれうる関数のまま
-        let (r, ty) = result;
-        let marked = self.fresh_reg();
-        match ty {
-            Ty::Float => self.ec(&format!("{marked} = fcmp oeq double {r}, 0.0")),
-            _ => self.ec(&format!("{marked} = icmp eq i64 {r}, -2")),
+        let bad = self.fresh_reg();
+        self.ec(&format!("{bad} = icmp ne i64 {status}, 0"));
+        let (exc, cont) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&bad, &exc, &cont);
+        self.start_block(&exc);
+        // 確かめて戻る経路を持つので、この関数も例外を出しうる関数になる（呼ぶ側も確かめる）。あふれでだけエラーになる関数を呼んだなら、
+        // この関数もあふれでだけエラーになる関数のまま
+        if raises {
+            self.note_fail_site();
+        } else {
+            self.note_overflow_site();
         }
-        let (check, cont) = (self.fresh_blk(), self.fresh_blk());
-        self.br_cond(&marked, &check, &cont);
-        self.start_block(&check);
-        self.note_overflow_site();
-        self.emit_pending_now();
-        self.br(&cont);
+        self.emit_exception_return();
         self.start_block(&cont);
     }
 
@@ -2413,12 +2407,7 @@ impl<'a> GenCtx<'a> {
         for (al, label) in std::mem::take(&mut self.err_exits) {
             self.start_block(&label);
             self.drop_iters_from_al(&al);
-            if self.current_fn_ret == Ty::Float {
-                self.ec("ret double 0.0");
-                self.terminated = true;
-            } else {
-                self.ret_handle("-2");
-            }
+            self.ret_exc();
         }
         let for_mark = format!("  {} ", super::stmt::FOR_BLOCK_MARK);
         if self.ip_vars.is_empty() && self.ap_vars.is_empty() && self.fp_vars.is_empty() {

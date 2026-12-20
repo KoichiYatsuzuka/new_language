@@ -97,7 +97,7 @@ fn not_fresh(let n: int) -> float:
     assert_eq!(calls(&c, super::super::CB_ALLOC_INSTANCE), 2, "both the declaration and the rebinding build by address: {c:?}");
     assert_eq!(calls(&c, super::super::CB_OBJ_GIVE_HANDLE), 0, "{c:?}");
     let l = body("loop_call_impl");
-    assert_eq!(l.iter().filter(|x| x.contains("call { ptr, i64 } @mk_own(")).count(), 2, "{l:?}");
+    assert_eq!(l.iter().filter(|x| x.contains("call { i64, { ptr, i64 } } @mk_own(")).count(), 2, "{l:?}");
     assert_eq!((calls(&l, super::super::CB_OBJ_GIVE_HANDLE), calls(&l, super::super::CB_INST_BLOCK)), (0, 0), "{l:?}");
     for f in ["loop_ctor_impl", "loop_call_impl"] {
         let bad = slots_live_at_ret(&body(f));
@@ -173,7 +173,7 @@ fn read(let n: int) -> float:
     return total(xs)
 ";
     let ir = ir_of(SRC, false);
-    assert!(ir.contains("define internal i64 @grow_pre(i64 %_h0, i64 %_h1, ptr %_bpa0)"), "a mut list parameter by address");
+    assert!(ir.contains("define internal { i64, i64 } @grow_pre(i64 %_h0, i64 %_h1, ptr %_bpa0)"), "a mut list parameter by address");
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
@@ -372,7 +372,7 @@ class S:
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let g = body("S__go_pre");
     assert_eq!(g.iter().filter(|l| l.contains("@_ar_list_get_obj(")).count(), 1, "{g:?}");
-    assert!(g.iter().any(|l| l.contains("call i64 @C__bump_blk(")), "{g:?}");
+    assert!(g.iter().any(|l| l.contains("call { i64, i64 } @C__bump_blk(")), "{g:?}");
 }
 
 /// ポインタで受け取るインスタンスの配列の仮引数（object_memory_plan.md 3-11 の ⅹ）: `list[C]` の仮引数は入口でブロックを 1 回だけ取り（`CB_HANDLE_OBJ`）、
@@ -396,7 +396,7 @@ fn make(let n: int) -> int:
     return grow(xs, n)
 ";
     let ir = ir_of(SRC, false);
-    assert!(ir.contains("define internal i64 @grow_pre(i64 %_h0, i64 %_h1, ptr %_bpa0)"), "a mut list[C] parameter by address");
+    assert!(ir.contains("define internal { i64, i64 } @grow_pre(i64 %_h0, i64 %_h1, ptr %_bpa0)"), "a mut list[C] parameter by address");
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
@@ -486,7 +486,7 @@ fn keep(let n: int) -> str:
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     // `k = word(i)` は `word` が領域へ書く関数なので、`k` の領域を `@word_str` に渡す（3-13 の ⅲ）
     let k = body("keep_str");
-    assert!(k.iter().any(|l| l.contains("call i64 @word_str(i64 ") && l.contains(", ptr %_os")), "{k:?}");
+    assert!(k.iter().any(|l| l.contains("call { i64, i64 } @word_str(i64 ") && l.contains(", ptr %_os")), "{k:?}");
     assert_eq!(calls(&k, super::super::CB_STR_CONCAT), 0, "{k:?}");
 }
 
@@ -540,7 +540,7 @@ fn caller(let n: int) -> int:
     return size(s)
 ";
     let ir = ir_of(SRC, false);
-    assert!(ir.contains("define internal i64 @size_pre(i64 %_h0, ptr %_bpa0)"), "a str parameter by address");
+    assert!(ir.contains("define internal { i64, i64 } @size_pre(i64 %_h0, ptr %_bpa0)"), "a str parameter by address");
     assert!(!ir.contains("@same_pre("), "a returned parameter keeps the handle");
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
@@ -590,7 +590,7 @@ fn guarded(let i: int) -> str:
 ";
     let ir = ir_of(SRC, false);
     for f in ["word", "pick", "last"] {
-        assert!(ir.contains(&format!("define internal i64 @{f}_str(i64 %_h0, ptr %_rs)")), "{f} writes to the caller's slot");
+        assert!(ir.contains(&format!("define internal {{ i64, i64 }} @{f}_str(i64 %_h0, ptr %_rs)")), "{f} writes to the caller's slot");
     }
     for f in ["maybe", "bare", "guarded"] {
         assert!(!ir.contains(&format!("@{f}_str(")), "{f} keeps the handle");
@@ -600,14 +600,14 @@ fn guarded(let i: int) -> str:
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
     let w = body("word_str");
     assert_eq!((w.iter().filter(|l| l.contains("call void @_ar_concat_into(")).count(), calls(&w, super::super::CB_STR_CONCAT)), (1, 0), "{w:?}");
-    assert!(w.iter().any(|l| l.contains("(ptr %_rs, ptr %_text")) && w.iter().any(|l| l == "ret i64 -7"), "{w:?}");
+    assert!(w.iter().any(|l| l.contains("(ptr %_rs, ptr %_text")) && w.iter().any(|l| l.ends_with(", i64 -7, 1")), "{w:?}");
     let wi = body("word_impl");
-    assert!(wi.iter().any(|l| l.contains("call i64 @word_str(i64 %_h0, ptr %_rs)")), "{wi:?}");
+    assert!(wi.iter().any(|l| l.contains("call { i64, i64 } @word_str(i64 %_h0, ptr %_rs)")), "{wi:?}");
     assert_eq!(calls(&wi, super::super::CB_STR_SLOT_GIVE), 1, "the wrapper moves the value to the arena: {wi:?}");
     let p = body("pick_str");
-    assert!(p.iter().any(|l| l.contains("call i64 @word_str(i64 ") && l.ends_with(", ptr %_rs)")), "delegated: {p:?}");
+    assert!(p.iter().any(|l| l.contains("call { i64, i64 } @word_str(i64 ") && l.ends_with(", ptr %_rs)")), "delegated: {p:?}");
     let l = body("last_str");
-    assert!(l.iter().any(|x| x.contains("call i64 @word_str(i64 ") && x.contains(", ptr %_os")), "the local's slot: {l:?}");
+    assert!(l.iter().any(|x| x.contains("call { i64, i64 } @word_str(i64 ") && x.contains(", ptr %_os")), "the local's slot: {l:?}");
     assert_eq!(calls(&l, super::super::CB_COMPACT_MANY), 0, "nothing is kept at the latch: {l:?}");
     let bad = slots_live_at_ret(&l);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");

@@ -442,10 +442,9 @@ impl<'a> GenCtx<'a> {
             }
         }
         let rt = if sig.ret == Ty::Float { "double" } else { "i64" };
-        let r = self.fresh_reg();
-        self.ec(&format!("{r} = call {rt} @{sym}_blk({})", parts.join(", ")));
-        // 呼ぶ先がエラーを積みうるなら、戻り値のフラグとエラーのフラグを見て、この本体からもフラグを返して戻る（④ の ②）
-        self.check_exc_after_call(&blk_fail_key(&sym), (&r, sig.ret));
+        let (st, r) = self.call_status(rt, &format!("@{sym}_blk({})", parts.join(", ")));
+        // 呼ぶ先が例外を出しうるなら、状態を見て、この本体からも状態 1 を返して戻る（④ の ②・4-1 の ⅰ）
+        self.check_exc_after_call(&blk_fail_key(&sym), &st);
         Some((r, sig.ret))
     }
 
@@ -711,11 +710,10 @@ impl<'a> GenCtx<'a> {
                 _ => unreachable!("class operands always have a block"),
             }
         }
-        let r = self.fresh_reg();
-        self.ec(&format!("{r} = call {rt} @{sym}_blk({})", parts.join(", ")));
-        // 呼ぶ先がエラーを積みうるなら、戻り値のフラグとエラーのフラグを見て抜ける（④ の ②）。エラーが積まれたら関数から戻るか `except` へ
+        let (st, r) = self.call_status(rt, &format!("@{sym}_blk({})", parts.join(", ")));
+        // 呼ぶ先が例外を出しうるなら、状態を見て抜ける（④ の ②・4-1 の ⅰ）。エラーが積まれたら関数から戻るか `except` へ
         // 飛ぶので、覚えたブロックの領域を使う前に抜ける（`try` の中では、捕まえてフラグが下りてから使う。ブロックは差し替わっていない）
-        self.check_exc_after_call(&blk_fail_key(&sym), (&r, ret));
+        self.check_exc_after_call(&blk_fail_key(&sym), &st);
         self.ec(&format!("store {rt} {r}, ptr {slot}"));
         self.br(&b_join);
 
@@ -945,11 +943,13 @@ impl<'a> GenCtx<'a> {
             // フラグのポインタを取る命令（`@_pf_get`）はエラーを積まず、子も差し替えない（呼ぶ側の覚えたポインタはそのまま使える）
             self.emit_pf_prelude();
             let impl_ret = if ret_ty == Ty::Float { "double" } else { "i64" };
+            // 戻り値は状態との組（4-1 の ⅰ・`status_ret.rs`）
+            let code = super::status_ret::wrap_status_rets(&self.code_buf, impl_ret);
             self.fn_defs.push_str(&format!(
-                "\ndefine internal {impl_ret} @{name}_blk({}) {{\nentry:\n{}{}}}\n",
+                "\ndefine internal {} @{name}_blk({}) {{\nentry:\n{}{code}}}\n",
+                super::status_ret::st_ty(impl_ret),
                 sig_parts.join(", "),
                 self.alloca_buf,
-                self.code_buf
             ));
         }
         self.blk_mode = false;

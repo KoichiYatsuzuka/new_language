@@ -202,9 +202,14 @@ fn insert_rewinds(body: &str) -> String {
     let mut kept = 0usize;
     for line in body.split_inclusive('\n') {
         if let Some(v) = line.strip_prefix(PAIR_RET) {
+            // 例外で抜ける戻りの印（`status_ret.rs`）は書き換えた `ret` の行に残す
             let v = v.trim_end();
+            let (v, mark) = match v.strip_suffix(super::status_ret::EXC_RET_MARK) {
+                Some(v) => (v.trim_end(), super::status_ret::EXC_RET_MARK),
+                None => (v, ""),
+            };
             out.push_str(&format!(
-                "  %_srk{kept} = call {{ ptr, i64 }} @_ar_lazy_rewind_own(ptr {SR_SLOT}, {{ ptr, i64 }} {v})\n{PAIR_RET}%_srk{kept}\n"
+                "  %_srk{kept} = call {{ ptr, i64 }} @_ar_lazy_rewind_own(ptr {SR_SLOT}, {{ ptr, i64 }} {v})\n{PAIR_RET}%_srk{kept}{mark}\n"
             ));
             kept += 1;
             continue;
