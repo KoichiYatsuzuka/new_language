@@ -1123,7 +1123,8 @@ fn odd(let a: D, let b: D) -> str:
     let uses = |body: &str, n: usize| {
         body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
     };
-    for (f, cond, is_type) in [("texts", 3, 0), ("kinds", 1, 1)] {
+    // 文字列どうしの比べ（`texts`）は中身で行う（3-24 の ⅹⅹ・`text_cmp.rs`）
+    for (f, cond, is_type) in [("texts", 0, 0), ("kinds", 1, 1)] {
         let body = body_of(f);
         assert_eq!(uses(&body, super::CB_COND_BINOP), cond, "{body}");
         assert_eq!(uses(&body, super::CB_IS_TYPE_IC), is_type, "{body}");
@@ -5129,6 +5130,68 @@ fn neg_first(let vs: list[V]) -> V:
         let text = b.join("\n");
         let n = usize::from(guarded);
         assert_eq!((calls(&b, callee), count(&b, super::CB_METHOD_GUARD), count(&b, cb)), (1, n, n), "{f}:\n{text}");
+    }
+}
+
+/// 文字列どうしの比べ・`in` は中身で行い、`CB_COND_BINOP` を呼ばない（object_memory_plan.md 3-24 の ⅹⅹ・`text_cmp.rs`）: 仮引数・
+/// `list[str]` の要素・文字・リテラルの辺を `@_ar_bytes_eq` / `@_ar_bytes_cmp` / `@_ar_bytes_find` で。ループの外で 1 回だけ比べる仮引数と、
+/// 容器の `in` のキーにしか使わない仮引数は、置き場にしても呼ぶ回数が減らないので今までどおり（ハンドルで比べる）。
+#[test]
+fn text_comparisons_read_the_contents() {
+    let src = "\
+fn ops(let a: str, let b: str) -> list[bool]:
+    return [a == b, a < b, a >= b, a in b, a not in b]
+
+fn pairs(let xs: list[str]) -> int:
+    mut c = 0
+    for x in xs:
+        for y in xs:
+            if x < y:
+                c += 1
+    return c
+
+fn chars(let s: str, let ch: str) -> int:
+    mut n = 0
+    for c in s:
+        if c == ch or c in \"aeiou\":
+            n += 1
+    return n
+
+fn single(let a: str, let b: str) -> bool:
+    return a == b
+
+fn keys(let k: str, let d: dict[str, int]) -> bool:
+    return k in d
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> String {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is defined:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let count = |b: &str, cb: usize| b.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
+    let calls = |b: &str, helper: &str| b.matches(&format!("@{helper}(")).count();
+    // (関数, `CB_COND_BINOP`, `CB_STR_BORROW`, (eq, cmp, find))
+    for (f, cond, borrow, helpers) in [
+        ("ops", 0, 2, (1, 2, 2)),
+        ("pairs", 0, 0, (0, 1, 0)),
+        ("chars", 0, 2, (1, 0, 1)),
+        ("single", 1, 0, (0, 0, 0)),
+        ("keys", 1, 0, (0, 0, 0)),
+    ] {
+        let b = body(f);
+        let got = (
+            count(&b, super::CB_COND_BINOP) + count(&b, super::CB_CONTAINS_KEY),
+            count(&b, super::CB_STR_BORROW),
+            (calls(&b, "_ar_bytes_eq"), calls(&b, "_ar_bytes_cmp"), calls(&b, "_ar_bytes_find")),
+        );
+        assert_eq!(got, (cond, borrow, helpers), "{f}:\n{b}");
+    }
+    for helper in ["_ar_bytes_cmp", "_ar_bytes_find", "_ar_bytes_eq"] {
+        assert!(ir.contains(&format!("define internal {} @{helper}(", if helper == "_ar_bytes_cmp" { "i64" } else { "i1" })), "{helper}");
     }
 }
 

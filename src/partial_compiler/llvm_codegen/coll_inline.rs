@@ -220,7 +220,88 @@ no:
 "
         ));
     }
-    if fn_defs.contains("@_ar_bytes_eq(") || fn_defs.contains("@_ar_dict_find(") || fn_defs.contains("@_ar_set_find(") || fn_defs.contains("@_ar_text_char_at(") {
+    // 文字列の中身の辞書順（3-24 の ⅹⅹ・`text_cmp.rs`）: 符号なしのバイトで比べ、短い方が先。-1 / 0 / 1。長さ -1（空の置き場）は 0 と読む
+    if fn_defs.contains("@_ar_bytes_cmp(") {
+        out.push_str(
+            "
+define internal i64 @_ar_bytes_cmp(ptr %a, i64 %alen0, ptr %b, i64 %blen0) {
+entry:
+  %an = icmp slt i64 %alen0, 0
+  %alen = select i1 %an, i64 0, i64 %alen0
+  %bn = icmp slt i64 %blen0, 0
+  %blen = select i1 %bn, i64 0, i64 %blen0
+  %ashort = icmp slt i64 %alen, %blen
+  %n = select i1 %ashort, i64 %alen, i64 %blen
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %i1, %next ]
+  %done = icmp sge i64 %i, %n
+  br i1 %done, label %tail, label %cmp
+cmp:
+  %pa = getelementptr inbounds i8, ptr %a, i64 %i
+  %pb = getelementptr inbounds i8, ptr %b, i64 %i
+  %x = load i8, ptr %pa, align 1
+  %y = load i8, ptr %pb, align 1
+  %eq = icmp eq i8 %x, %y
+  %i1 = add i64 %i, 1
+  br i1 %eq, label %next, label %diff
+next:
+  br label %loop
+diff:
+  %lt = icmp ult i8 %x, %y
+  %r = select i1 %lt, i64 -1, i64 1
+  ret i64 %r
+tail:
+  %l = icmp slt i64 %alen, %blen
+  %g = icmp sgt i64 %alen, %blen
+  %lv = select i1 %l, i64 -1, i64 0
+  %rv = select i1 %g, i64 1, i64 %lv
+  ret i64 %rv
+}
+",
+        );
+    }
+    // `needle in hay`（3-24 の ⅹⅹ）: 先頭から 1 バイトずつずらして `@_ar_bytes_eq`（UTF-8 は文字の途中から一致しない）。空の `needle` は
+    // 常に真。長さ -1（空の置き場）は偽
+    if fn_defs.contains("@_ar_bytes_find(") {
+        out.push_str(
+            "
+define internal i1 @_ar_bytes_find(ptr %h, i64 %hl, ptr %n, i64 %nl) {
+entry:
+  %nneg = icmp slt i64 %nl, 0
+  %hneg = icmp slt i64 %hl, 0
+  %bad = or i1 %nneg, %hneg
+  br i1 %bad, label %no, label %chk
+chk:
+  %empty = icmp eq i64 %nl, 0
+  br i1 %empty, label %yes, label %fit
+fit:
+  %last = sub i64 %hl, %nl
+  %over = icmp slt i64 %last, 0
+  br i1 %over, label %no, label %outer
+outer:
+  %s = phi i64 [ 0, %fit ], [ %s1, %onext ]
+  %hp = getelementptr inbounds i8, ptr %h, i64 %s
+  %m = call i1 @_ar_bytes_eq(ptr %hp, i64 %nl, ptr %n, i64 %nl)
+  br i1 %m, label %yes, label %onext
+onext:
+  %s1 = add i64 %s, 1
+  %more = icmp sle i64 %s1, %last
+  br i1 %more, label %outer, label %no
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+",
+        );
+    }
+    if fn_defs.contains("@_ar_bytes_eq(")
+        || fn_defs.contains("@_ar_bytes_find(")
+        || fn_defs.contains("@_ar_dict_find(")
+        || fn_defs.contains("@_ar_set_find(")
+        || fn_defs.contains("@_ar_text_char_at(")
+    {
         out.push_str(
             "
 define internal i1 @_ar_bytes_eq(ptr %a, i64 %alen, ptr %b, i64 %blen) alwaysinline {

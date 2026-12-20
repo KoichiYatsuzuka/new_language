@@ -3188,6 +3188,7 @@ mod obj_lists;
 mod self_rewind;
 mod self_zero;
 mod text_runs;
+mod text_cmp;
 mod cb_census;
 pub(crate) use cb_census::{cb_census_tsv, cb_count_instrument, cb_name_kind};
 mod expr;

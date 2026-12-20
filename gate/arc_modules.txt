@@ -203,3 +203,4 @@ native gate/ffi/test_modules/native_self_copy_zero_module.ar
 native gate/ffi/test_modules/native_text_runs_module.ar
 native gate/ffi/test_modules/native_concat_calls_module.ar
 native gate/ffi/test_modules/native_operator_forms_module.ar
+native gate/ffi/test_modules/native_text_compare_module.ar

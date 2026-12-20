@@ -65,6 +65,19 @@ struct SScan {
     as_value: HashSet<String>,
     /// 名前から名前への写し `t = s` / `let t = s`（写す先, 写す元, ループの中か）。両方を置き場で持てるなら置き場から置き場へ写す（3-13 の ⅲ）
     copies: Vec<(String, String, bool)>,
+    /// 文字列どうしの比べ・`in` の辺の名前（3-24 の ⅹⅹ・`text_cmp.rs`）→ 現れた重み（ループの中は 2・外は 1・容器の `in` のキーは 0）。[`prune_compared`] が見る
+    compared: HashMap<String, usize>,
+}
+
+/// 文字列どうしの比べ・`in` の辺に現れる名前のうち、ループの外で 1 回だけ現れる名前を外す（3-24 の ⅹⅹ）: 置き場で持つと入口・束縛で
+/// 1 回呼ぶ（仮引数を借りる field 153・ハンドルの値を置き場へ写す）ので、汎用の比べの 1 回と変わらない。ほかに得のある形（`len(s)` など）が
+/// あっても、今までどおり外す（今まではこの形が名前を外していた）。
+fn prune_compared(s: &mut SScan) {
+    for (n, w) in &s.compared {
+        if *w < 2 {
+            s.bad.insert(n.clone());
+        }
+    }
 }
 
 /// `xs.append(s)` / `st.add(s)` だけでは置き場で持つ得が無い（置き場からの `CB_PUSH_TEXT` もハンドルからの `CB_LIST_PUSH` も 1 回）ので、
@@ -90,6 +103,7 @@ impl GenCtx<'_> {
         }
         self.sscan_stmts(body, false, &mut s);
         prune_pushed(&mut s, false);
+        prune_compared(&mut s);
         let SScan { decls, cands, bad, args, copies, .. } = s;
         let mut out: HashSet<String> = cands
             .into_iter()
@@ -140,6 +154,7 @@ impl GenCtx<'_> {
         }
         self.sscan_stmts(body, false, &mut s);
         prune_pushed(&mut s, true);
+        prune_compared(&mut s);
         params
             .iter()
             .filter(|p| p.name != "self" && p.type_ann.as_deref().map(str::trim) == Some("str"))
@@ -289,8 +304,9 @@ impl GenCtx<'_> {
                 return;
             }
             Stmt::While { cond, body, .. } => {
-                self.sscan_expr(cond, nested, s);
+                // 条件は周ごとに評価する（ループの中として数える）
                 s.loops += 1;
+                self.sscan_expr(cond, nested, s);
                 self.sscan_stmts(body, nested, s);
                 s.loops -= 1;
                 return;
@@ -366,6 +382,21 @@ impl GenCtx<'_> {
                     && ((ident_name(left).is_some() && matches!(**right, Expr::Str(_)))
                         || (ident_name(right).is_some() && matches!(**left, Expr::Str(_)))) =>
             {
+                return;
+            }
+            // 文字列どうしの比べ・`in`（3-24 の ⅹⅹ・`text_cmp.rs`）: 辺の名前は中身を読む。重みは [`prune_compared`] が見る。容器の `in` の
+            // キーは置き場で持っても `CB_CONTAINS_KEY` の 1 回が残るので重みを足さない（ほかの比べで置き場になった名前なら中身で渡す）
+            Expr::BinOp { op, left, right, .. } if !nested && self.text_binop_shape(op, left, right).is_some() => {
+                let container = self.text_binop_shape(op, left, right) == Some(super::text_cmp::TextBin::Container);
+                for (i, side) in [left, right].into_iter().enumerate() {
+                    match ident_name(side) {
+                        Some(n) if !(container && i == 1) => {
+                            let w = if container { 0 } else if s.loops > 0 { 2 } else { 1 };
+                            *s.compared.entry(n.to_string()).or_default() += w;
+                        }
+                        _ => self.sscan_expr(side, nested, s),
+                    }
+                }
                 return;
             }
             // `s[i]`（整数の添字・3-3 の ⅵ）: 置き場から 1 文字を読む（値として・置き場へ・リテラルとの比べ）

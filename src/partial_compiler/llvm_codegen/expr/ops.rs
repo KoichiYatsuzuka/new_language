@@ -24,6 +24,10 @@ impl<'a> GenCtx<'a> {
         if let Some(r) = self.gen_text_eq_lit(op, left, right) {
             return r;
         }
+        // 文字列どうしの比べ・`in`（3-24 の ⅹⅹ・`text_cmp.rs`）
+        if let Some(c) = self.gen_text_binop(op, left, right) {
+            return (c, Ty::Bool);
+        }
         // クラスの演算子のメソッド・enum のメンバーとの比較（2-16）
         if let Some(r) = self.emit_operator_call(op, left, right) {
             return r;

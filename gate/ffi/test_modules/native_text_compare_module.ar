@@ -1,0 +1,107 @@
+# native_text_compare_module.ar — 文字列どうしの比べ・`in` を中身で行う形（object_memory_plan.md 3-24 の ⅹⅹ）。
+# gate/ffi/native_text_compare.ar が読む（同じ関数を VM で動かした値と比べる）。
+#
+# 辺は番地で持つ `str` の仮引数・ローカル・回るループの変数（`list[str]` の要素・文字）・`str` を返す関数の呼び出し・ハンドルの式。
+
+fn word(let i: int) -> str:
+    return "w" + str(i)
+
+fn checked(let i: int) -> str:
+    if i < 0:
+        raise ValueError("negative: " + str(i))
+    return "c" + str(i)
+
+# 仮引数どうし（全部の演算子）
+fn all_ops(let a: str, let b: str) -> list[bool]:
+    return [a == b, a != b, a < b, a <= b, a > b, a >= b, a in b, a not in b, b in a]
+
+# 条件の中（`while` の条件も）
+fn branches(let a: str, let b: str) -> int:
+    mut r = 0
+    if a < b:
+        r += 1
+    if not a >= b:
+        r += 2
+    if a in b and b != a:
+        r += 4
+    mut n = 0
+    while n < 3 and a != b:
+        n += 1
+    return r * 10 + n
+
+# `list[str]` の要素どうし
+fn ordered_pairs(let xs: list[str]) -> int:
+    mut c = 0
+    for x in xs:
+        for y in xs:
+            if x < y:
+                c += 1
+            if x == y:
+                c += 100
+    return c
+
+# 文字と仮引数・リテラル
+fn char_hits(let s: str, let ch: str, let pool: str) -> list[int]:
+    mut eq = 0
+    mut lt = 0
+    mut inpool = 0
+    for c in s:
+        if c == ch:
+            eq += 1
+        if c < "m":
+            lt += 1
+        if c in pool:
+            inpool += 1
+    return [eq, lt, inpool]
+
+# 要素と仮引数の部分文字列
+fn containing(let needle: str, let hay: list[str]) -> list[str]:
+    mut out: list[str] = []
+    for h in hay:
+        if needle in h:
+            out.append(h + "!")
+        if h in needle:
+            out.append("<" + h)
+    return out
+
+# `str` を返す関数の呼び出し（一時の置き場）とハンドルの式
+fn calls_and_handles(let n: int, let key: str, let up: str, let xs: list[str]) -> list[int]:
+    mut by_call = 0
+    mut by_handle = 0
+    for i in range(n):
+        if word(i) == key:
+            by_call += 1
+        if key < word(i):
+            by_call += 10
+        if xs[i % len(xs)] == key:
+            by_handle += 1
+        if up > xs[i % len(xs)]:
+            by_handle += 10
+    return [by_call, by_handle]
+
+# 呼び出しの誤りは比べの前に送る
+fn call_raises(let i: int, let key: str) -> bool:
+    return checked(i) == key
+
+# 容器の `in`（比べで置き場になった名前のキー）
+fn seen_twice(let ws: list[str], let st: set[str], let d: dict[str, int]) -> list[int]:
+    mut a = 0
+    mut b = 0
+    for w in ws:
+        if w > "b" and w in st:
+            a += 1
+        if w not in d and w != "":
+            b += 1
+    return [a, b]
+
+# ローカルの文字列
+fn local_cmp(let n: int) -> int:
+    let base = "m" + str(n)
+    mut hits = 0
+    for i in range(n):
+        let probe = "m" + str(i)
+        if probe < base:
+            hits += 1
+        if probe in base:
+            hits += 100
+    return hits

@@ -918,6 +918,20 @@ annotations (`emit_operator_guard`): `self` and annotated parameters (`Receiver:
 method calls do; others use `emit_method_guard` (the receiver block's class word, then `CB_METHOD_GUARD`) and fall back to
 `CB_BINOP` / `CB_UNOP`. Before, every operator call checked with `CB_METHOD_GUARD`.
 
+**String comparisons and `in` read the contents (object_memory_plan.md 3-24 ⅹⅹ, `text_cmp.rs`).** `gen_text_binop` (called after
+`gen_text_eq_lit` in `gen_binop` and `gen_cond`) handles `==` / `!=` / `<` / `<=` / `>` / `>=` / `in` / `not in` when both sides
+are statically `str` (`text_binop_shape` -> `TextBin::Text`), and `in` / `not in` with a `str` left and a `list` / `set` / `dict`
+right (`TextBin::Container`). Each side's bytes come from `text_operand`: a literal, a text view (`text_view_of`: a char view or a
+`str` slot — local, parameter, `list[str]` loop variable), a `str_ret_call` written into a temp slot, or else the handle borrowed
+into a plain slot with `CB_STR_BORROW` (field 153, no refcount). It only applies when at least one side (for containers: the
+left) is not a handle, so two handles stay one `CB_COND_BINOP`. Text sides use the module's IR helpers: `@_ar_bytes_eq`,
+`@_ar_bytes_cmp` (unsigned byte order = code point order, -1/0/1) and `@_ar_bytes_find` (shifts `@_ar_bytes_eq`, an empty
+needle is true; length -1 = empty slot). A container `in` passes the bytes as key kind 2 to `CB_CONTAINS_KEY`, or looks them up
+in an address-held `dict` / `set` (`gen_dict_contains`). The name scans keep these sides as slots or views: `sscan_expr`
+(`str_locals.rs`) counts each comparison side in `SScan::compared` (2 inside a loop or `while` condition, 1 outside, 0 for a
+container key) and `prune_compared` drops names with weight < 2 (making them slots costs a borrow or a store, no better than
+one `CB_COND_BINOP`); `vscan_expr` (`str_views.rs`) lets loop variables appear on either side.
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

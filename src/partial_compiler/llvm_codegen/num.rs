@@ -535,6 +535,10 @@ impl<'a> GenCtx<'a> {
                 if let Some((c, _)) = self.gen_text_eq_lit(op, left, right) {
                     return c;
                 }
+                // 文字列どうしの比べ・`in`（3-24 の ⅹⅹ・`text_cmp.rs`）
+                if let Some(c) = self.gen_text_binop(op, left, right) {
+                    return c;
+                }
                 // クラスの演算子のメソッド（2-16）
                 if let Some((v, vt)) = self.emit_operator_call(op, left, right) {
                     return match vt {

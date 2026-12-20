@@ -22,7 +22,6 @@ impl GenCtx<'_> {
     /// `e` が文字の見るだけの値 `c`（[`Self::emit_str_view_loop`] のループ変数）か番地で持つ `str` のローカルなら、中身の (番地 `ptr`, バイトの長さ
     /// `i64`) を読むコードを出す。置き場の箱が空（誤りが積まれている）なら長さ -1（どのリテラルとも同じでない）。
     pub(super) fn text_view_of(&mut self, e: &Expr) -> Option<(String, String)> {
-        use crate::shared_text::TEXT_DATA_OFFSET;
         if let Some((pv, lv)) = ident_name(e).and_then(|n| self.char_views.get(n)).cloned() {
             let (p, l) = (self.fresh_reg(), self.fresh_reg());
             self.ec(&format!("{p} = load ptr, ptr {pv}"));
@@ -30,12 +29,18 @@ impl GenCtx<'_> {
             return Some((p, l));
         }
         let slot = self.str_slot_of(e)?;
+        Some(self.slot_text_view(&slot))
+    }
+
+    /// `str` の置き場 `slot` の中身の (番地 `ptr`, バイトの長さ `i64`)。箱が空なら長さ -1。
+    pub(super) fn slot_text_view(&mut self, slot: &str) -> (String, String) {
+        use crate::shared_text::TEXT_DATA_OFFSET;
         let head = self.fresh_reg();
         self.ec(&format!("{head} = load ptr, ptr {slot}"));
         let (data, l) = (self.fresh_reg(), self.fresh_reg());
         self.ec(&format!("{data} = getelementptr inbounds i8, ptr {head}, i64 {TEXT_DATA_OFFSET}"));
         self.ec(&format!("{l} = call i64 @_ar_text_box_len(ptr {head}, i64 -1)"));
-        Some((data, l))
+        (data, l)
     }
 
     /// `a == "lit"` / `a != "lit"`（どちらの順でも・`a` は [`Self::text_view_of`] の値）を中身で比べる。当てはまらなければ何も出さずに `None`。
@@ -156,7 +161,7 @@ impl GenCtx<'_> {
     }
 
     /// `e` が [`Self::text_view_of`] で読める名前か（コードは出さない）。
-    fn is_text_view(&self, e: &Expr) -> bool {
+    pub(super) fn is_text_view(&self, e: &Expr) -> bool {
         ident_name(e).is_some_and(|n| self.char_views.contains_key(n)) || self.str_slot_of(e).is_some()
     }
 
@@ -275,6 +280,17 @@ impl GenCtx<'_> {
                         if !is_t(leaf) {
                             self.vscan_expr(leaf, t, nested, ok);
                         }
+                    }
+                    return;
+                }
+                // 文字列どうしの比べ・`in`（3-24 の ⅹⅹ・`text_cmp.rs`）: `t` の辺は中身を読む（容器の `in` は左辺だけ）
+                Expr::BinOp { op, left, right, .. } if self.text_binop_shape(op, left, right).is_some() => {
+                    let container = self.text_binop_shape(op, left, right) == Some(super::text_cmp::TextBin::Container);
+                    if !is_t(left) {
+                        self.vscan_expr(left, t, nested, ok);
+                    }
+                    if container || !is_t(right) {
+                        self.vscan_expr(right, t, nested, ok);
                     }
                     return;
                 }
