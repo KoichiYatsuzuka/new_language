@@ -1687,6 +1687,17 @@ pub struct ArRuntime {
     /// (`set[str]` のブロックの借りたポインタを持つ領域, `str` の領域) → 足したか（足したら `str` の領域は空）。偽なら今までの `CB_PUSH_TEXT`。
     /// （実行時のエントリ 34・object_memory_plan.md 3-24 の ⅹⅴ）
     pub set_add_text_at: extern "C" fn(*const u8, *mut u8) -> i32,
+    /// (種類 0 = `dict`・1 = `set`, `dict` の値の配列の種類) → 空のブロックの持っているポインタ（エラーが積まれていれば空）。
+    /// （実行時のエントリ 35・object_memory_plan.md 3-27 の ⅴ）
+    pub alloc_coll: extern "C" fn(i32, i32) -> *mut u64,
+    /// (ポインタで持つ `dict` の領域, 生のキーの種類, a, n, 値の種類, ビット) → 書く（無いキーは足す）。（実行時のエントリ 36）
+    pub dict_put_at: extern "C" fn(*const u8, i32, i64, i64, i32, i64),
+    /// (ポインタで持つ `dict` / `set` の領域, `set` か, 生のキーの種類, a, n) → 位置・-1（無い）・-2（決まらない）。（実行時のエントリ 37）
+    pub coll_find_at: extern "C" fn(*const u8, i32, i32, i64, i64) -> i64,
+    /// (ポインタで持つ `set` の領域, 生のキーの種類, a, n) → 足す。（実行時のエントリ 38）
+    pub set_add_at: extern "C" fn(*const u8, i32, i64, i64),
+    /// (ポインタで持つ `dict` / `set` の領域, `set` か) → 要素の数。（実行時のエントリ 39）
+    pub coll_len_at: extern "C" fn(*const u8, i32) -> i64,
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時のエントリ 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

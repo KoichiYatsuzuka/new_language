@@ -153,6 +153,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(l) = self.addr_list_of(e) {
                     return (self.addr_list_handle(&l), Ty::Handle);
                 }
+                // ポインタで持つ `dict` / `set`（3-27 の ⅴ）を上の形のほかで読む（`return d`・安全網）: ハンドルにする
+                if let Some(h) = self.owned_dict_handle(e) {
+                    return (h, Ty::Handle);
+                }
                 // ポインタで持つローカル（3-10 の ⅱ）を `p.f` のほかの形で読む（安全網）: ハンドルにする
                 if let Some(al) = self.addr_local_of(e) {
                     return (self.addr_local_handle(&al), Ty::Handle);
@@ -233,6 +237,10 @@ impl<'a> GenCtx<'a> {
             Expr::Call { func, args, node_id, span, .. } => {
                 // ポインタで持つ数の `list` の `append`（3-11 の ⅰ）
                 if let Some(r) = self.gen_addr_list_append(func, args) {
+                    return (r, Ty::Handle);
+                }
+                // ポインタで持つ `set` の `add`（3-27 の ⅴ）
+                if let Some(r) = self.gen_owned_set_add(func, args) {
                     return (r, Ty::Handle);
                 }
                 // 持ち上げた入れ子の `fn`（2-24）: 捕まえた名前を引数に足して直接呼ぶ
@@ -351,6 +359,10 @@ impl<'a> GenCtx<'a> {
             Expr::Subscript { object, index, .. } => {
                 // ポインタで持つ数の `list`（3-11 の ⅰ）
                 if let Some(r) = self.gen_addr_list_get(expr) {
+                    return r;
+                }
+                // ポインタで持つ `dict`（3-27 の ⅴ）
+                if let Some(r) = self.gen_owned_dict_get(expr) {
                     return r;
                 }
                 // ポインタで持つ `str` のローカルの `s[i]`（3-3 の ⅵ）

@@ -747,6 +747,175 @@ pub(super) extern "C" fn ar_set_add_text_at(slot: *const u8, text: *mut u8) -> i
     0
 }
 
+/// 生成コードが渡す生のキー（種類 0 = 整数 `a`・2 = UTF-8 の文字列のポインタ `a` と長さ `n`）の借りた形。ほかの種類は `None`。
+/// 文字列は呼び出しの間だけ使う（生成コードの定数か、呼ぶ側が生かしている `str` の中身）。
+fn raw_key<'a>(kind: i32, a: i64, n: i64) -> Option<crate::interpreter::KeyRef<'a>> {
+    match kind {
+        0 => Some(crate::interpreter::KeyRef::Int(a)),
+        // SAFETY: 生成コードは `str` の中身（UTF-8）のポインタと長さだけを渡す（上の約束）
+        2 => Some(crate::interpreter::KeyRef::Str(unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(a as *const u8, n as usize)) })),
+        _ => None,
+    }
+}
+
+/// 生のキーの値（足すときに使う）。
+fn raw_key_value(kind: i32, a: i64, n: i64) -> Option<Value> {
+    Some(match raw_key(kind, a, n)? {
+        crate::interpreter::KeyRef::Int(i) => Value::Int(i),
+        crate::interpreter::KeyRef::Str(s) => Value::str(s),
+        crate::interpreter::KeyRef::Val(_) => unreachable!("raw_key makes only ints and strings"),
+    })
+}
+
+/// 実行時のエントリ 35（object_memory_plan.md 3-27 の ⅴ）: 空の `dict`（`kind` 0・値の配列の種類 `elem`〔`ListElemKind` の番号〕で詰める）か
+/// `set`（`kind` 1 は要素のキーのコピーを作っておく〔生成コードが `@_ar_set_find` で引く〕・2 は作らない〔足すたびにコピーを保つ手間を省く〕）を作り、
+/// 持っているポインタ（参照を 1 つ持つ）を返す。インタープリターの状態はエラーのフラグだけを見る。エラーが積まれていれば何もせずに空。
+pub(super) extern "C" fn ar_alloc_coll(kind: i32, elem: i32) -> *mut u64 {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return std::ptr::null_mut();
+    }
+    match kind {
+        0 => {
+            let mut d = crate::interpreter::DictData::new("Any".to_string(), "Any".to_string());
+            let elem = u8::try_from(elem).map_or(crate::ast::ListElemKind::Val, crate::ast::ListElemKind::from_u8);
+            if elem != crate::ast::ListElemKind::Val {
+                d.pack_values(elem);
+            }
+            crate::interpreter::DictRef::new(d).into_block()
+        }
+        1 | 2 => {
+            let s = crate::interpreter::SetRef::new(crate::interpreter::SetData::default());
+            if kind == 1 {
+                s.borrow().ensure_keys();
+            }
+            s.into_block()
+        }
+        other => {
+            set_native_error(format!("NativeError: unknown collection kind {other}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// 実行時のエントリ 36（object_memory_plan.md 3-27 の ⅴ）: ポインタで持つ `dict` の領域 `slot`（ブロックのポインタを 8 バイトで持つ）へ、生のキー
+/// （[`raw_key`]）で数（`val_kind` 1 = 整数・2 = `float` のビット）を書く（無いキーは足す）。エラーが積まれていれば何もしない。
+/// ⚠ ポインタで持つ `dict` はほかの誰も持たない（引数に渡さず、`for` で回らない）ので、領域が空（作る所でエラーが積まれたときだけ）・借用中は
+///   起こらない。起これば黙って捨てずにエラーを積む。
+pub(super) extern "C" fn ar_dict_put_at(slot: *const u8, key_kind: i32, a: i64, n: i64, val_kind: i32, bits: i64) {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return;
+    }
+    // SAFETY: 領域は生成コードの `ptr` 8 バイト（ブロックの持っているポインタか空）
+    if unsafe { *(slot as *const *const u8) }.is_null() {
+        set_native_error("NativeError: the dict is missing".to_string());
+        return;
+    }
+    // SAFETY: 空でない領域は、領域が生かしている `dict` のブロックのポインタ（`DictRef` はブロックのポインタ 8 バイト）
+    let d = unsafe { &*(slot as *const crate::interpreter::DictRef) };
+    let value = match val_kind {
+        1 => Value::Int(bits),
+        2 => Value::Float(f64::from_bits(bits as u64)),
+        other => {
+            set_native_error(format!("NativeError: unknown value kind {other}"));
+            return;
+        }
+    };
+    let Some(key) = raw_key_value(key_kind, a, n) else {
+        set_native_error(format!("NativeError: unknown key kind {key_kind}"));
+        return;
+    };
+    let Ok(mut data) = d.try_borrow_mut() else {
+        set_native_error("NativeError: the dict is in use".to_string());
+        return;
+    };
+    let r = crate::interpreter::Interpreter::dict_set_pure(&mut data, key, value);
+    drop(data);
+    if let Err(e) = r {
+        set_native_error(e);
+    }
+}
+
+/// 実行時のエントリ 37（object_memory_plan.md 3-27 の ⅴ）: ポインタで持つ `dict`（`set` が 0）/ `set`（1）の領域 `slot` で、生のキーを引く。
+/// `dict` は位置（無ければ -1）、`set` は有れば 0・無ければ -1。領域が空・借用中・エラーが積まれている・ほかの種類のキーなら -2（生成コードは
+/// 今までの経路へ回る）。インタープリターの状態はエラーのフラグだけを見る。
+pub(super) extern "C" fn ar_coll_find_at(slot: *const u8, set: i32, key_kind: i32, a: i64, n: i64) -> i64 {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return -2;
+    }
+    // SAFETY: 上の `ar_dict_put_at` と同じ
+    if unsafe { *(slot as *const *const u8) }.is_null() {
+        return -2;
+    }
+    let Some(key) = raw_key(key_kind, a, n) else { return -2 };
+    if set != 0 {
+        // SAFETY: 上と同じ（`SetRef` もブロックのポインタ 8 バイト）
+        let s = unsafe { &*(slot as *const crate::interpreter::SetRef) };
+        let Ok(items) = s.try_borrow() else { return -2 };
+        return match crate::interpreter::ops::item_fast::set_any_equal(&items, key) {
+            Some(true) => 0,
+            Some(false) => -1,
+            None => -2,
+        };
+    }
+    // SAFETY: 上と同じ
+    let d = unsafe { &*(slot as *const crate::interpreter::DictRef) };
+    let Ok(d) = d.try_borrow() else { return -2 };
+    match d.find_simple(key) {
+        Some(Some(i)) => i as i64,
+        Some(None) => -1,
+        None => -2,
+    }
+}
+
+/// 実行時のエントリ 39（object_memory_plan.md 3-27 の ⅴ）: ポインタで持つ `dict` / `set` の領域 `slot` の要素の数（生成コードが表から読めない
+/// とき: 要素のキーのコピーを作らない `set`）。領域が空（作る所でエラーが積まれたとき）なら 0。
+pub(super) extern "C" fn ar_coll_len_at(slot: *const u8, set: i32) -> i64 {
+    // SAFETY: 上の `ar_dict_put_at` と同じ
+    if unsafe { *(slot as *const *const u8) }.is_null() {
+        return 0;
+    }
+    let n = if set != 0 {
+        // SAFETY: 上と同じ（`SetRef` もブロックのポインタ 8 バイト）
+        let s = unsafe { &*(slot as *const crate::interpreter::SetRef) };
+        s.try_borrow().map(|s| s.len())
+    } else {
+        // SAFETY: 上と同じ
+        let d = unsafe { &*(slot as *const crate::interpreter::DictRef) };
+        d.try_borrow().map(|d| d.len())
+    };
+    match n {
+        Ok(n) => n as i64,
+        Err(_) => {
+            set_native_error("NativeError: the collection is in use".to_string());
+            0
+        }
+    }
+}
+
+/// 実行時のエントリ 38（object_memory_plan.md 3-27 の ⅴ）: ポインタで持つ `set` の領域 `slot` へ生のキーを足す（`s.add(k)`）。エラーが積まれていれば
+/// 何もしない。⚠ 上の `ar_dict_put_at` と同じく、領域が空・借用中は起こらない（起これば黙って捨てずにエラーを積む）。
+pub(super) extern "C" fn ar_set_add_at(slot: *const u8, key_kind: i32, a: i64, n: i64) {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return;
+    }
+    // SAFETY: 上の `ar_dict_put_at` と同じ
+    if unsafe { *(slot as *const *const u8) }.is_null() {
+        set_native_error("NativeError: the set is missing".to_string());
+        return;
+    }
+    // SAFETY: 上と同じ（`SetRef` もブロックのポインタ 8 バイト）
+    let items = unsafe { &*(slot as *const crate::interpreter::SetRef) };
+    let Some(v) = raw_key_value(key_kind, a, n) else {
+        set_native_error(format!("NativeError: unknown key kind {key_kind}"));
+        return;
+    };
+    // 整数・文字列は借りたまま比べて足せる（決まらないのは借用中だけ）。要素のキーのコピーを作る所（エントリ 35 の種類 1）で作れば、足す所
+    // （`SetData::push_new`）が保つので、生成コードは次も `@_ar_set_find` / `@_ar_set_len` で読める
+    if !crate::interpreter::set_add_borrowed(items, &v) {
+        set_native_error("NativeError: the set is in use".to_string());
+    }
+}
+
 pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mut u64) {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
     // SAFETY: 生成コードは持っているポインタだけを渡し、以後使わない

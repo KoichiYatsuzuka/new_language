@@ -1,0 +1,22 @@
+# native_owned_dict.ar — `dict` / `set` のローカルをポインタで持つ（object_memory_plan.md 3-27 の ⅴ）。
+# 答えは VM で同じモジュールを走らせて得た値（コンパイルしない実行と同じ）。
+import test_modules.native_owned_dict_module as m
+from ..lib.check import check_eq
+
+mut words: list[str] = []
+for i in range(40):
+    words.append("w" + str(i % 13))
+
+# 20 個のキーに i % 20 ごとの和（5k + 200 の総和 4950）・無いキー 5 個は 1000 ずつ・len は 20
+check_eq(m.int_counts(100), 9970, "int keys: add, read, +=, in, len")
+check_eq(m.word_weights(words), 190.75, "str keys from variables and literals, float values")
+check_eq(m.built(3), {"a": 3, "b": 6, "c": 9}, "built from a literal and returned")
+check_eq(m.distinct_mods(100, 7), 7007, "set[int]: add, in, len")
+check_eq(m.seen_words(words), 27015, "set[str]: literal items, add, in, len")
+mut caught = ""
+try:
+    m.missing("z")
+except KeyError as e:
+    caught = str(e)
+check_eq(caught, "'z'", "a missing key is KeyError")
+print("ok")

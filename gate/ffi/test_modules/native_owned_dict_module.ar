@@ -1,0 +1,66 @@
+# native_owned_dict_module.ar — `dict` / `set` のローカルをポインタで持つ（object_memory_plan.md 3-27 の ⅴ）。
+# gate/ffi/native_owned_dict.ar がコンパイル済みと VM の両方で使う。
+
+# 整数のキー: 足す・読む・`+=`・`in`・`len`（要素が 8 個を超えると表に索引ができる）
+fn int_counts(let n: int) -> int:
+    mut d: dict[int, int] = {}
+    for i in range(n):
+        let k = i % 20
+        if k in d:
+            d[k] += i
+        else:
+            d[k] = i
+    mut t = 0
+    for k in range(25):
+        if k not in d:
+            t += 1000
+        else:
+            t += d[k]
+    return t + len(d)
+
+# 文字列のキー（変数のキー・リテラルのキー）と `float` の値
+fn word_weights(let words: list[str]) -> float:
+    mut d: dict[str, float] = {"start": 0.5}
+    for w in words:
+        if w in d:
+            d[w] *= 2.0
+        else:
+            d[w] = 1.0
+    d["start"] += 0.25
+    mut t = d["start"]
+    for w in words:
+        t += d[w]
+    return t + float(len(d))
+
+# リテラルのエントリから作る・作った `dict` を返す（安全網: ポインタからハンドル）
+fn built(let n: int) -> dict[str, int]:
+    mut d: dict[str, int] = {"a": n, "b": n * 2}
+    d["c"] = d["a"] + d["b"]
+    return d
+
+# 無いキーは今までどおり `KeyError`
+fn missing(let k: str) -> int:
+    mut d: dict[str, int] = {"x": 1}
+    d["y"] = 2
+    return d[k]
+
+# `set[int]`: `add`・`in`・`len`
+fn distinct_mods(let n: int, let m: int) -> int:
+    mut s: set[int] = set()
+    for i in range(n):
+        s.add(i % m)
+    mut hits = 0
+    for i in range(m + 5):
+        if i in s:
+            hits += 1
+    return hits * 1000 + len(s)
+
+# `set[str]`: リテラルの要素から作る・変数の要素を足す
+fn seen_words(let words: list[str]) -> int:
+    mut s: set[str] = {"start", "end"}
+    mut dup = 0
+    for w in words:
+        if w in s:
+            dup += 1
+        s.add(w)
+    return dup * 1000 + len(s)

@@ -544,6 +544,10 @@ impl<'a> GenCtx<'a> {
             Expr::BinOp { op: op @ (Eq | NotEq | Lt | LtEq | Gt | GtEq | In | NotIn | RefEq), left, right, .. }
                 if !self.typed_mode && !self.blk_mode =>
             {
+                // ポインタで持つ `dict` / `set` の `k in d`（3-27 の ⅴ・`owned_dicts.rs`）
+                if let Some(c) = self.gen_owned_dict_in(op, left, right) {
+                    return c;
+                }
                 // 文字列の中身とリテラルの比べ（3-13 の ⅳ・`str_views.rs`）
                 if let Some((c, _)) = self.gen_text_eq_lit(op, left, right) {
                     return c;

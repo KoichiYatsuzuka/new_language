@@ -20,6 +20,10 @@ impl<'a> GenCtx<'a> {
             }
             _ => {}
         }
+        // ポインタで持つ `dict` / `set` の `k in d`（3-27 の ⅴ・`owned_dicts.rs`）
+        if let Some(c) = self.gen_owned_dict_in(op, left, right) {
+            return (c, Ty::Bool);
+        }
         // 文字列の中身とリテラルの比べ（3-13 の ⅳ・`str_views.rs`）
         if let Some(r) = self.gen_text_eq_lit(op, left, right) {
             return r;

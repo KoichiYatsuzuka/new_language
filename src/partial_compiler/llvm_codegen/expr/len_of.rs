@@ -31,6 +31,10 @@ impl<'a> GenCtx<'a> {
             if let Some(r) = self.gen_str_view_len(a) {
                 return r;
             }
+            // ポインタで持つ `dict` / `set`（3-27 の ⅴ）
+            if let Some(r) = self.gen_owned_dict_len(a) {
+                return r;
+            }
             // ブロックのポインタを持つ `dict`（3-3 の ⅳ）
             if let Some(r) = self.gen_dict_len(a) {
                 return r;

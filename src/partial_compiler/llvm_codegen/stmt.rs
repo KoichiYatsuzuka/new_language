@@ -20,6 +20,10 @@ impl<'a> GenCtx<'a> {
                 if matches!(stmt, Stmt::Mut(..)) && self.gen_addr_list_decl(name, expr) {
                     return;
                 }
+                // ポインタで持つ `dict` / `set`（3-27 の ⅴ）なら束縛まで済む
+                if matches!(stmt, Stmt::Mut(..)) && self.gen_owned_dict_decl(name, ann, expr) {
+                    return;
+                }
                 // フィールドの値をポインタで持つ `let`（3-24 の ⅹⅲ・`field_views.rs`）なら束縛まで済む
                 if matches!(stmt, Stmt::Let(..)) && self.gen_view_decl(name, expr) {
                     return;
@@ -174,6 +178,10 @@ impl<'a> GenCtx<'a> {
                 if self.gen_addr_list_assign(object, index, value) {
                     return;
                 }
+                // ポインタで持つ `dict`（3-27 の ⅴ）
+                if self.gen_owned_dict_put(object, index, value) {
+                    return;
+                }
                 let (v, vt) = self.gen_expr(value);
                 // 数の `list` のスロット（3-11 の ⅳ）
                 if self.gen_slot_list_set(object, index, &v, vt) {
@@ -205,6 +213,10 @@ impl<'a> GenCtx<'a> {
             Stmt::AttrCompoundAssign { target: target @ Expr::Subscript { object, index, .. }, op, value, span: _ } => {
                 // ポインタで持つ数の `list`（3-11 の ⅰ）
                 if self.gen_addr_list_compound(object, index, op, value) {
+                    return;
+                }
+                // ポインタで持つ `dict`（3-27 の ⅴ）
+                if self.gen_owned_dict_compound(object, index, op, value) {
                     return;
                 }
                 self.gen_item_compound(target, object, index, op, value);

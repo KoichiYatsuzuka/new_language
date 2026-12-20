@@ -401,6 +401,9 @@ impl<'a> GenCtx<'a> {
         self.tagged_views.clear();
         // ポインタで持つ数の `list`（3-11 の ⅰ）
         self.addr_list_cands = self.addr_list_candidates(params, body);
+        // ポインタで持つ `dict` / `set`（3-27 の ⅴ）
+        self.owned_dict_cands = self.owned_dict_candidates(params, body);
+        self.owned_dicts.clear();
         // ポインタで持つ `str` のローカル（3-13 の ⅰ）
         let cls = self.current_class.clone();
         self.str_local_cands = self.str_local_candidates(params, body, cls.as_deref());

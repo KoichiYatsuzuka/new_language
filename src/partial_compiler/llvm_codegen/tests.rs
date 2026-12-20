@@ -2059,6 +2059,62 @@ fn total(let xs: list[Any]) -> float:
     assert_eq!((calls(super::CB_ITER_BEGIN), calls(super::CB_ITER_NEXT)), (0, 0), "{total}");
 }
 
+/// `dict` / `set` のローカル（object_memory_plan.md 3-27 の ⅴ・`owned_dicts.rs`）: 実行時の表の `CB_ALLOC_COLL` が作ったブロックの持っているポインタで持ち、
+/// 足す・引く・書く・`in`・`len`・`add` はブロックと実行時の表で行う。辞書を作るコールバック（`CB_MAKE_DICT_OF`）・ハンドルからポインタを取るコールバック
+/// （`CB_HANDLE_OBJ`）・汎用の格納（`CB_SET_ITEM`）は呼ばない。ハンドルを作るのは外れたときの経路（無いキー・`len` が読めない）と `return d` だけ。
+/// 名前を引数に渡す `dict` は候補にしない（今までの経路）。
+#[test]
+fn owned_dicts_are_held_by_pointer() {
+    let src = "\
+fn counts(let words: list[str], let n: int) -> int:
+    mut d: dict[str, int] = {\"start\": 1}
+    for w in words:
+        if w in d:
+            d[w] += 1
+        else:
+            d[w] = 1
+    mut s: set[int] = set()
+    for i in range(n):
+        s.add(i % 7)
+    return d[\"start\"] + len(d) + len(s)
+
+fn keep(let n: int) -> dict[int, float]:
+    mut d: dict[int, float] = {}
+    d[n] = 1.5
+    return d
+
+fn passed(let n: int) -> int:
+    mut d: dict[int, int] = {}
+    d[n] = 1
+    return len(str(d))
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> String {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |b: &str, n: usize| b.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    let counts = body("counts");
+    assert_eq!(calls(&counts, super::CB_ALLOC_COLL), 2, "{counts}");
+    assert_eq!(
+        (calls(&counts, super::CB_MAKE_DICT_OF), calls(&counts, super::CB_HANDLE_OBJ), calls(&counts, super::CB_SET_ITEM)),
+        (0, 0, 0),
+        "{counts}"
+    );
+    assert_eq!(calls(&counts, super::CB_SET_ADD_AT), 1, "{counts}");
+    assert!(counts.contains("@_ar_dict_find("), "{counts}");
+    // `return d` だけがハンドルを作る
+    let keep = body("keep");
+    assert_eq!((calls(&keep, super::CB_ALLOC_COLL), calls(&keep, super::CB_OBJ_TO_HANDLE)), (1, 1), "{keep}");
+    // 名前を引数に渡す `dict` は今までの経路
+    let passed = body("passed");
+    assert_eq!(calls(&passed, super::CB_ALLOC_COLL), 0, "{passed}");
+}
+
 
 /// フィールドの値を束縛した `let` のローカル（object_memory_plan.md 3-24 の ⅹⅲ・`field_views.rs`）: `let nx = b.next`（`b` は `let`）は
 /// `b` のブロックのスロットから子を読んで持ち、`nx is Node` / `nx.value` はポインタで行う。`let lb = b.label` はボックスを領域に持ち、`lb is str` / `len(lb)` は
@@ -2190,7 +2246,8 @@ fn indexed(let n: int) -> str:
 
 /// `set[int]` / `set[str]` の名前の `s.add(v)` は、名前のブロックの借りたポインタ（`dict_inline.rs` の `%_dpN`）を実行時の表の `CB_SET_ADD_NUM_AT` /
 /// `CB_SET_ADD_TEXT_AT` へ渡して足す（object_memory_plan.md 3-24 の ⅹⅴ）。今までの `CB_SET_ADD_NUM` / `CB_PUSH_TEXT` は外れたときの経路だけ。
-/// ブロックは入口・宣言で `CB_HANDLE_OBJ` 1 回で取る。リテラルの `add` も領域から足す（`CB_CALL_METHOD_FAST_LIT` を使わない）。
+/// ブロックは入口で `CB_HANDLE_OBJ` 1 回で取る。`set` のローカルはポインタで持つ（3-27 の ⅴ）ので、実行時の表の `CB_SET_ADD_AT` で足す（借りる
+/// コールバックも外れたときの経路も無い・連結は領域へ書いて読む）。リテラルの `add` も同じ（`CB_CALL_METHOD_FAST_LIT` を使わない）。
 #[test]
 fn set_adds_use_the_borrowed_block() {
     let src = "\
@@ -2221,13 +2278,12 @@ fn fill(mut s: set[int], let k: int) -> None:
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let calls = |body: &str, n: usize| body.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
-    for f in ["ints", "fill"] {
-        let b = body_of(f);
-        assert_eq!((calls(&b, super::CB_SET_ADD_NUM_AT), calls(&b, super::CB_SET_ADD_NUM), calls(&b, super::CB_HANDLE_OBJ)), (1, 1, 1), "{b}");
-    }
+    let fill = body_of("fill");
+    assert_eq!((calls(&fill, super::CB_SET_ADD_NUM_AT), calls(&fill, super::CB_SET_ADD_NUM), calls(&fill, super::CB_HANDLE_OBJ)), (1, 1, 1), "{fill}");
+    let ints = body_of("ints");
+    assert_eq!((calls(&ints, super::CB_SET_ADD_AT), calls(&ints, super::CB_SET_ADD_NUM), calls(&ints, super::CB_HANDLE_OBJ)), (2, 0, 0), "{ints}");
     let words = body_of("words");
-    assert_eq!(calls(&words, super::CB_SET_ADD_TEXT_AT), 2, "{words}");
-    assert_eq!(calls(&words, super::CB_PUSH_TEXT), 2, "{words}");
+    assert_eq!((calls(&words, super::CB_SET_ADD_AT), calls(&words, super::CB_PUSH_TEXT), calls(&words, super::CB_STR_CONCAT)), (3, 0, 0), "{words}");
     assert_eq!(calls(&words, super::CB_CALL_METHOD_FAST_LIT), 0, "{words}");
 }
 
@@ -5051,8 +5107,9 @@ fn counted(mut xs: list[int], let n: int) -> int:
     assert_eq!((count("counted", super::CB_ARENA_SAVE), count("counted", super::CB_ARENA_COMPACT)), (1, 1));
 }
 
-/// `set[int]` へ整数を足す `s.add(n)` は `CB_SET_ADD_NUM`（数をボックスに入れず何も積まない・object_memory_plan.md 3-14 の ⅸ）。ループの反復ごとの
-/// 巻き戻しも要らない。要素の型が `int` でない `set` は今までどおり番号で呼ぶ（`CB_CALL_METHOD_FAST`）。
+/// `set[int]` へ整数を足す `s.add(n)` は数をボックスに入れず何も積まない（object_memory_plan.md 3-14 の ⅸ）。ループの反復ごとの巻き戻しも要らない。
+/// ポインタで持つ `set` のローカル（3-27 の ⅴ）は実行時の表の `CB_SET_ADD_AT` で足す（`CB_SET_ADD_NUM` は使わない）。要素の型が `int` でない
+/// `set` は今までどおり番号で呼ぶ（`CB_CALL_METHOD_FAST`）。
 #[test]
 fn set_adds_of_ints_push_nothing() {
     let src = "\
@@ -5078,9 +5135,10 @@ fn floats(let n: int) -> int:
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    let rt = |f: &str, n: usize| body(f).iter().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, x)| x == Some(n))).count();
     assert_eq!(
-        (count("ints", super::CB_SET_ADD_NUM), count("ints", super::CB_MAKE_INT), count("ints", super::CB_CALL_METHOD_FAST), count("ints", super::CB_COMPACT_MANY)),
-        (1, 0, 0, 0)
+        (rt("ints", super::CB_SET_ADD_AT), count("ints", super::CB_SET_ADD_NUM), count("ints", super::CB_MAKE_INT), count("ints", super::CB_CALL_METHOD_FAST), count("ints", super::CB_COMPACT_MANY)),
+        (2, 0, 0, 0, 0)
     );
     assert_eq!((count("floats", super::CB_SET_ADD_NUM), count("floats", super::CB_CALL_METHOD_FAST)), (0, 1));
 }
@@ -5122,9 +5180,10 @@ fn fields(mut b: Bag, let n: int) -> int:
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    // `set[str]` のローカルはポインタで持つ（3-27 の ⅴ）: 連結は領域へ書いて実行時の表の `CB_SET_ADD_AT` で足す
     assert_eq!(
         (count("words", super::CB_PUSH_TEXT), count("words", super::CB_STR_CONCAT), count("words", super::CB_CALL_METHOD_FAST), count("words", super::CB_COMPACT_MANY)),
-        (1, 0, 0, 0)
+        (0, 0, 0, 0)
     );
     // `list[str]` のローカルはポインタで持つ（3-24 の ⅹⅳ）: `str(i)` もリテラルも領域へ書いて実行時の表で足す（`CB_PUSH_TEXT` は外れたときの経路だけ）
     assert_eq!((count("texts", super::CB_PUSH_TEXT), count("texts", super::CB_LIST_PUSH)), (2, 0));

@@ -557,6 +557,8 @@ fn cb_can_fail(field: usize) -> bool {
             | CB_LIST_PUSH_TEXT | CB_LIST_LEN
             // `set` へ数・文字列を足すだけ（3-24 の ⅹⅴ・足せなければ呼ぶ側が従来の経路へ回る）
             | CB_SET_ADD_NUM_AT | CB_SET_ADD_TEXT_AT
+            // ポインタで持つ `dict` / `set` を作る・引くだけ（3-27 の ⅴ）
+            | CB_ALLOC_COLL | CB_COLL_FIND_AT
     )
 }
 
@@ -773,6 +775,16 @@ const CB_LIST_LEN: usize = RT_BASE + 32; // 実行時の表
 const CB_SET_ADD_NUM_AT: usize = RT_BASE + 33; // 実行時の表
 /// (`set[str]` のブロックの借りたポインタを持つ領域, `str` の領域) → 足したか（3-24 の ⅹⅴ）
 const CB_SET_ADD_TEXT_AT: usize = RT_BASE + 34; // 実行時の表
+/// (種類 0 = `dict`・1 = `set`, 値の配列の種類) → 空のブロックの持っているポインタ（3-27 の ⅴ・`owned_dicts.rs`）
+const CB_ALLOC_COLL: usize = RT_BASE + 35; // 実行時の表
+/// (ポインタで持つ `dict` の領域, 生のキー, 値の種類, ビット) → 書く（無いキーは足す・3-27 の ⅴ）
+const CB_DICT_PUT_AT: usize = RT_BASE + 36; // 実行時の表
+/// (ポインタで持つ `dict` / `set` の領域, `set` か, 生のキー) → 位置・-1・-2（3-27 の ⅴ）
+const CB_COLL_FIND_AT: usize = RT_BASE + 37; // 実行時の表
+/// (ポインタで持つ `set` の領域, 生のキー) → 足す（3-27 の ⅴ）
+const CB_SET_ADD_AT: usize = RT_BASE + 38; // 実行時の表
+/// (ポインタで持つ `dict` / `set` の領域, `set` か) → 要素の数（3-27 の ⅴ）
+const CB_COLL_LEN_AT: usize = RT_BASE + 39; // 実行時の表
 /// `for x in <list[クラス]>` を要素を積まずに回る入口（object_memory_plan.md 3-1 の ⅱ の ⑤・`iter_begin_pinned`）
 const CB_ITER_BEGIN_PINNED: usize = 130;
 const CB_MAKE_SEQ_OF:       usize = 131;
@@ -1043,6 +1055,11 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_LIST_LEN         => ("i64",    "ptr"),
         CB_SET_ADD_NUM_AT   => ("i32",    "ptr, i64"),
         CB_SET_ADD_TEXT_AT  => ("i32",    "ptr, ptr"),
+        CB_ALLOC_COLL       => ("ptr",    "i32, i32"),
+        CB_DICT_PUT_AT      => ("void",   "ptr, i32, i64, i64, i32, i64"),
+        CB_COLL_FIND_AT     => ("i64",    "ptr, i32, i32, i64, i64"),
+        CB_SET_ADD_AT       => ("void",   "ptr, i32, i64, i64"),
+        CB_COLL_LEN_AT      => ("i64",    "ptr, i32"),
         CB_END_HANDLING     => ("void",   ""),
         CB_PENDING_FLAG     => ("ptr",    ""),
         CB_CALL_METHOD_FAST_LIT => ("i64", "i32, i64, ptr, i32, i32, i32"),
@@ -1065,7 +1082,7 @@ fn module_header() -> &'static str {
 
 ; ArRuntime: 27 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
 ; fields 13, 14 and 22 are data pointers)
-%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @RT = internal global ptr null
 
@@ -1546,6 +1563,9 @@ struct GenCtx<'a> {
     addr_locals: HashMap<String, owned_locals::AddrLocal>,
     /// この関数でポインタで持てる数の `list` のローカル → (初期化式のポインタ, 要素の型)（object_memory_plan.md 3-11 の ⅰ・`owned_lists.rs`）。
     addr_list_cands: HashMap<String, (usize, Ty, Option<String>)>,
+    /// この関数でポインタで持てる `dict` / `set` のローカル → 初期化式のポインタと、作った名前（3-27 の ⅴ・`owned_dicts.rs`）
+    owned_dict_cands: HashMap<String, (usize, bool)>,
+    owned_dicts: HashMap<String, owned_dicts::OwnedDict>,
     /// ポインタで持つ `str` のローカルの候補（3-13 の ⅰ・`str_locals.rs`）と、作った領域（名前 → `%_osN`）
     str_local_cands: HashSet<String>,
     str_slots: HashMap<String, String>,
@@ -3183,6 +3203,7 @@ mod cursor_locals;
 mod field_views;
 mod owned_returns;
 mod owned_stores;
+mod owned_dicts;
 mod owned_lists;
 mod str_locals;
 mod str_views;

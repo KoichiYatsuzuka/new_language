@@ -98,6 +98,8 @@ impl<'a> GenCtx<'a> {
             str_views:             HashMap::new(),
             tagged_views:          HashMap::new(),
             addr_list_cands:       HashMap::new(),
+            owned_dict_cands:      HashMap::new(),
+            owned_dicts:           HashMap::new(),
             str_local_cands:       HashSet::new(),
             str_slots:             HashMap::new(),
             dict_addr_cands:       HashSet::new(),
