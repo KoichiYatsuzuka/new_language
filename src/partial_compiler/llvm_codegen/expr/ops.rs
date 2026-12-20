@@ -42,6 +42,13 @@ impl<'a> GenCtx<'a> {
 
         let (l, lt) = self.gen_expr(left);
         let (r, rt) = self.gen_expr(right);
+        // 生の整数の `k in 容器`: 条件の中（`gen_cond`）と同じく、キーを箱に入れずに `CB_CONTAINS_KEY` へ渡す（3-24 の ⅹⅹⅲ）
+        if let (BinOp::In | BinOp::NotIn, Ty::Int, Ty::Handle) = (op, lt, rt) {
+            if self.bool_result_is_sound(expr, op, left, right) {
+                let key = self.raw_key(left, Some((&l, lt))).expect("an integer");
+                return (self.emit_contains_key(op, &r, key), Ty::Bool);
+            }
+        }
         // 片方でもハンドルで、数の演算に落ちない比較・`in` は、真偽を箱で受けない（2-11）
         if (lt == Ty::Handle || rt == Ty::Handle) && self.bool_result_is_sound(expr, op, left, right) {
             if let Some([(l, lt), (r, rt)]) = self.unbox_operands(op, &l, lt, &r, rt) {

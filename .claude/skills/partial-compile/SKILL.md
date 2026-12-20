@@ -943,6 +943,8 @@ bytes repeated, negative counts give "", length -1 = empty slot does nothing) an
 concatenation has no handle part (`@_ar_concat_into` instead of `CB_STR_CONCAT_INTO_H`). A result of 4 GiB or more (or a
 multiplication overflow) returns false and takes the old operation: `CB_MAKE_STR` of the text, `CB_BINOP`, then
 `emit_handle_into_slot`. A standalone `s * k` outside a concatenation is still `CB_BINOP` (one call either way).
+In value context (`gen_binop`), `k in c` / `k not in c` with a native `int` `k` and a built-in container passes the raw key to
+`CB_CONTAINS_KEY` as `gen_cond` already did (3-24 ⅹⅹⅲ), instead of `CB_MAKE_INT` + `CB_COND_BINOP`.
 
 ### Bindings in Loops (speed_plan.md 2-1)
 

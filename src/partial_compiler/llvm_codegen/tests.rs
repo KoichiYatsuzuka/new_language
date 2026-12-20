@@ -5240,6 +5240,25 @@ fn framed(let s: str, let k: int) -> str:
     }
 }
 
+/// 値として使う `k in 容器`（`k` は生の整数）は、条件の中と同じくキーを箱に入れずに `CB_CONTAINS_KEY` へ渡す（object_memory_plan.md 3-24 の
+/// ⅹⅹⅲ）。`CB_MAKE_INT` も `CB_COND_BINOP` も呼ばない。
+#[test]
+fn integer_keys_in_values_are_not_boxed() {
+    let src = "\
+fn has(let k: int, let xs: list[int], let s: set[Any]) -> list[bool]:
+    return [k in xs, k not in s]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = body_start(&ir, "has").unwrap_or_else(|| panic!("{ir}"));
+    let b = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    let count = |cb: usize| b.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {cb}"))).count();
+    assert_eq!((count(super::CB_CONTAINS_KEY), count(super::CB_COND_BINOP), count(super::CB_MAKE_INT)), (2, 0, 0), "{b}");
+}
+
 #[test]
 fn len_calls_the_compiled_dunder_len_directly() {
     let src = "\
