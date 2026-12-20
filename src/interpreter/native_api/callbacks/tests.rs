@@ -1790,7 +1790,7 @@ fn typed_variant_of_a_function_value() {
     assert_eq!(ar_fn_typed_ptr(h, ii_i), 0x40);
 
     let (kind, msg) = ("ValueError", "negative");
-    let err = ErrSlot { type_ptr: kind.as_ptr(), type_len: kind.len() as u64, msg_ptr: msg.as_ptr(), msg_len: msg.len() as u64 };
+    let err = ErrSlot { type_ptr: kind.as_ptr(), type_len: kind.len() as u64, msg_ptr: msg.as_ptr(), msg_len: msg.len() as u64, ..ErrSlot::default() };
     ar_typed_error(&err);
     assert_eq!(ar_fn_typed_ptr(h, ii_i), 0, "a pending error");
     let again = ErrSlot { msg_len: 3, ..err };
@@ -1821,6 +1821,7 @@ fn runtime_errors_are_builtin_descriptors_with_the_old_text() {
         type_len: kind.len() as u64,
         msg_ptr: msg.as_ptr(),
         msg_len: msg.len() as u64,
+        ..ErrSlot::default()
     };
     ar_typed_error(&slot("ValueError", "negative"));
     assert_eq!(crate::interpreter::native_api::pending_builtin_class(), Some(ClassPtr::builtin("ValueError")));
@@ -1914,6 +1915,51 @@ fn compiled_frames_are_added_to_the_pending_error() {
     let raised = crate::interpreter::native_api::take_runtime_catchable().expect("a catchable exception");
     assert_eq!(names(&raised), [("h".to_string(), 2), ("g".to_string(), 6)]);
     with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}
+
+/// typed の入口の `ErrSlot`（object_memory_plan.md 4-2 の ⅱ）: 箇所が無ければ以前と同じ文字列、あれば例外を組んで箇所の枠をつなぐ。
+/// `raise` なら最初の箇所が送出の位置、演算のエラーなら枠だけ。`ERR_SLOT_SITES` を超えた分は省いた数の枠 1 つ。生成コードが書くオフセット。
+#[test]
+fn typed_err_slot_carries_sites() {
+    use crate::interpreter::native_api::{ArRaiseSite, ErrSlot, TypedAbiError};
+    // 組み込みの例外のクラス（`raise_site::BUILTIN_EXCEPTIONS`）はインタープリターが登録する
+    let _interp = crate::interpreter::Interpreter::new();
+    assert_eq!(std::mem::offset_of!(ErrSlot, n_sites), 32);
+    assert_eq!(std::mem::offset_of!(ErrSlot, raised), 40);
+    assert_eq!(std::mem::offset_of!(ErrSlot, sites), 48);
+    let max = crate::arc_format::ERR_SLOT_SITES;
+    let names: Vec<String> = (0..max + 4).map(|i| format!("f{i}")).collect();
+    let sites: Vec<ArRaiseSite> = names
+        .iter()
+        .enumerate()
+        .map(|(i, f)| ArRaiseSite { file: "<compiled:m>".as_ptr(), file_len: 12, line: 10 + i as i64, col: 5, fn_name: f.as_ptr(), fn_len: f.len() as i64 })
+        .collect();
+    let slot = |ty: &'static str, msg: &'static str, n: usize, raised: u64| {
+        let mut e = ErrSlot { type_ptr: ty.as_ptr(), type_len: ty.len() as u64, msg_ptr: msg.as_ptr(), msg_len: msg.len() as u64, ..ErrSlot::default() };
+        for (i, s) in sites.iter().take(n.min(max)).enumerate() {
+            e.sites[i] = std::mem::MaybeUninit::new(s as *const ArRaiseSite);
+        }
+        e.n_sites = n as u64;
+        e.raised = raised;
+        e
+    };
+    let frames = |r: &crate::interpreter::RaisedError| r.frames.iter().map(|f| (f.fn_name.clone(), f.line)).collect::<Vec<_>>();
+    // 箇所が無い（cpp の中継）: 文字列
+    assert!(matches!(slot("ValueError", "x", 0, 0).into_typed_error(), TypedAbiError::Text(t) if t == "ValueError: x"));
+    // 組み込みでない名前: 文字列のまま（黙って別の例外にしない）
+    assert!(matches!(slot("NoSuchError", "x", 1, 1).into_typed_error(), TypedAbiError::Text(t) if t == "NoSuchError: x"));
+    // `raise`: 送出の箇所の枠のあとに呼び出しの箇所
+    let TypedAbiError::Raised(r) = slot("ValueError", "boom", 3, 1).into_typed_error() else { panic!("raised") };
+    assert_eq!(frames(&r), [("f0".to_string(), 10), ("f1".to_string(), 11), ("f2".to_string(), 12)]);
+    assert_eq!(&*r.frames[0].file, "<compiled:m>");
+    // 演算のエラー: 枠だけ
+    let TypedAbiError::Raised(r) = slot("ZeroDivisionError", "integer division by zero", 2, 0).into_typed_error() else { panic!("raised") };
+    assert_eq!(frames(&r), [("f0".to_string(), 10), ("f1".to_string(), 11)]);
+    // 箇所の列を超えた: 16 個の枠と、省いた数の枠
+    let TypedAbiError::Raised(r) = slot("ValueError", "deep", max + 4, 1).into_typed_error() else { panic!("raised") };
+    assert_eq!(r.frames.len(), max + 1);
+    assert_eq!(r.frames[max].fn_name, "<4 compiled frames omitted>");
+    assert_eq!(r.frames[max - 1].fn_name, format!("f{}", max - 1));
 }
 
 /// field 91・106・107・108（speed_plan.md 2-15）: ボックスを作らないキーの添字と `in` は、値のキーの経路（field 14・93）と同じ答え・エラー。

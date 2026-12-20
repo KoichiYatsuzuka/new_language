@@ -1,0 +1,10 @@
+# compiled_frames_typed_error.ar — typed の入口（`_typed`・TLS に触れない）を通る `raise` を捕まえないと、トレースバックが VM と同じ枠を持つこと
+# （object_memory_plan.md 4-2 の ⅱ・open_bugs.md #10）。以前は `ErrSlot` が例外の名前と文面しか運ばず、モジュールの中の枠が 1 つも無かった。
+# expect-frames: <module>:10 w:8 tf:48 tg:44 th:40
+import test_modules.compiled_frames_module as m
+
+fn w(let n: int) -> int:
+    let k = n + 1
+    return m.tf(n)      # expect: runtime ValueError "typed too big"
+
+let r = w(5)

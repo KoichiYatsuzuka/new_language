@@ -570,6 +570,16 @@ define [dllexport] i32 @f_typed(ptr %_args, ptr %_ret, ptr %_err) {
 | +8  | `type_len: i64` | |
 | +16 | `msg_ptr: ptr`  | メッセージ（DLL 内静的文字列） |
 | +24 | `msg_len: i64`  | |
+| +32 | `n_sites: i64`  | 書いた箇所の数（0 = 箇所なし・cpp の中継は +31 までしか書かないので、呼ぶ側が 0 にしておく） |
+| +40 | `raised: i64`   | 1 = 箇所 0 が `raise` 文（例外に位置のフィールドを書く）・0 = 演算のエラー |
+| +48 | `sites: [ERR_SLOT_SITES=16 x ptr]` | `ArRaiseSite` の定数 `@_fsN`。0 が送出・エラーの箇所、続きが typed の呼び出しの位置（4-2 ⅱ） |
+
+⚠ `OBJECT_LAYOUT` 10（object_memory_plan.md 4-2 ⅱ）で +32〜 を足した。呼ぶ側の生成コードは関数の入口で
+`{ ptr, i64, ptr, i64, i64, i64, [16 x ptr] }` を alloca し `n_sites` を 0 にする（`err_slot()`）。
+送出・演算のエラーは `n_sites = 1` と箇所 0 を書き（`emit_typed_error_return`）、`_typed` を呼んで失敗を
+受けた側は自分の呼び出しの位置を `sites[n]` に足して数を増やす（`typed_append_call_site`・16 を超えたら数だけ増やす）。
+受け取り側（`ErrSlot::into_typed_error`）は、箇所があり組み込みの例外の名前なら例外を組んで枠をつなぐ
+（16 を超えた分は `<N compiled frames omitted>` の枠 1 つ）。箇所の無いもの・組み込みでない名前は以前の `"<型>: <文>"`。
 
 **特性**:
 - TLS・アリーナ・ハンドルを一切通らない。`GenCtx.typed_mode` 中に `call_cb` が呼ばれたら
@@ -590,8 +600,8 @@ define [dllexport] i32 @f_typed(ptr %_args, ptr %_ret, ptr %_err) {
 **インタープリタ側ディスパッチ**（`eval.rs dispatch_native_evaled` 冒頭）:
 モジュールロード時に `{name}_typed` シンボルを解決して `NativeFnRef.typed_fn_ptr` に
 キャッシュ。呼び出し時は引数を u64 スロット配列（スタック上 `[0u64; 16]`）に詰めて
-直接呼び出し、status != 0 なら `ErrSlot::to_error_string()`（`"TypeName: msg"` 形式）で
-既存の raise 経路へ合流する。実行時型が合わなければハンドル経路へフォールバック。
+直接呼び出し、status != 0 なら `ErrSlot::into_typed_error()` で例外（箇所あり・`vm_raise_built` で送出し、
+`native_frame_due` を立てる）か `"TypeName: msg"` 形式の文字列にして既存の raise 経路へ合流する。実行時型が合わなければハンドル経路へフォールバック。
 
 **AST インラインキャッシュ（関数ポインタ焼き込み）**:
 `Expr::Call` は `cache: NativeCallCache`（`ast.rs`、`RefCell<Option<Arc<dyn Any>>>`）を持つ。
@@ -1767,7 +1777,8 @@ error (`take_error` → `PendingError::into_text_with_frames`, `take_runtime_cat
 (strings and built-in errors become exceptions first) and sets `Interpreter::native_frame_due`, so the VM frame that called
 the compiled function adds its failing statement's frame when it unwinds or catches (`add_site_frame_if_bare` /
 `vm_begin_handling_at`). Gate tests check whole tracebacks with `# expect-frames: fn:line ..` (`gate/ffi/compiled_frames*.ar`).
-⚠ Not yet: typed entries (`_typed`, 4-2 ⅱ) and callback errors outside `try` (#38, 4-3).
+Typed entries (`_typed`, zero-TLS, 4-2 ⅱ) carry the same sites in the `ErrSlot` itself (`n_sites` / `raised` / `sites`, see
+the ErrSlot table). ⚠ Not yet: callback errors outside `try` (#38, 4-3).
 
 - **Interpreter entries** (`eval/native.rs`, both function paths, and the method entry `call_native_method_at`) call
   `take_error()` after every native call (one state read; the taking path is `#[cold]`). ⚠ Before #28 the function entries looked at the pending

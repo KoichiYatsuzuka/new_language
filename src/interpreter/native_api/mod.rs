@@ -36,12 +36,20 @@ pub const TL_EXCEPTION: i64 = -2;
 ///   +8:  type_len (i64)
 ///   +16: msg_ptr  (ptr)   — メッセージ文字列
 ///   +24: msg_len  (i64)
+///   +32: n_sites  (i64)   — 生成コードが書いた箇所の数（object_memory_plan.md 4-2 の ⅱ。[`ERR_SLOT_SITES`](crate::arc_format::ERR_SLOT_SITES) を超えても数える）
+///   +40: raised   (i64)   — 1 = 最初の箇所が `raise` 文（例外に位置のフィールドを書く）・0 = 演算のエラー
+///   +48: sites    (ptr × ERR_SLOT_SITES) — 箇所（`ArRaiseSite`・DLL の定数）。0 が送出・エラーの箇所、続きが呼んだ側の typed 変種の呼び出しの位置
+/// cpp の中継は +0〜+31 だけを書く（`n_sites` は呼ぶ側が 0 にしておく）。
 #[repr(C)]
 pub struct ErrSlot {
     pub type_ptr: *const u8,
     pub type_len: u64,
     pub msg_ptr: *const u8,
     pub msg_len: u64,
+    pub n_sites: u64,
+    pub raised: u64,
+    /// `n_sites` 個（`ERR_SLOT_SITES` まで）だけ書かれる。ほかは読まない（呼ぶたびに 0 で埋めない）。
+    pub sites: [std::mem::MaybeUninit<*const ArRaiseSite>; crate::arc_format::ERR_SLOT_SITES],
 }
 
 impl Default for ErrSlot {
@@ -51,8 +59,19 @@ impl Default for ErrSlot {
             type_len: 0,
             msg_ptr: std::ptr::null(),
             msg_len: 0,
+            n_sites: 0,
+            raised: 0,
+            sites: [std::mem::MaybeUninit::uninit(); crate::arc_format::ERR_SLOT_SITES],
         }
     }
+}
+
+/// typed の入口の失敗（[`ErrSlot::into_typed_error`]・`value::invoke_typed_abi`）。
+pub enum TypedAbiError {
+    /// `"<型>: <文>"` の文字列（箇所の無いエラー・cpp の中継・戻り値の読み取りのエラー）
+    Text(String),
+    /// 箇所を持つエラーから組んだ例外（位置のフィールドと枠・object_memory_plan.md 4-2 の ⅱ）
+    Raised(crate::interpreter::RaisedError),
 }
 
 impl ErrSlot {
@@ -72,6 +91,60 @@ impl ErrSlot {
     pub fn message(&self) -> String {
         read_slot_text(self.msg_ptr, self.msg_len)
     }
+
+    /// 生成コードが書いた箇所の枠（0 がいちばん内側・object_memory_plan.md 4-2 の ⅱ）。`ERR_SLOT_SITES` を超えた分は、省いた数を名前にした
+    /// 位置の無い枠 1 つにする（黙って捨てない）。
+    pub fn site_frames(&self) -> Vec<crate::interpreter::StackFrame> {
+        let max = crate::arc_format::ERR_SLOT_SITES;
+        let n = self.n_sites as usize;
+        let mut frames: Vec<_> = self.sites[..n.min(max)]
+            .iter()
+            // SAFETY: 生成コードは `n_sites` 個（`ERR_SLOT_SITES` まで）の箇所を書き終えてから数を書く
+            .map(|s| site_frame(unsafe { &*s.assume_init() }))
+            .collect();
+        if n > max {
+            frames.push(crate::interpreter::StackFrame {
+                file: "".into(),
+                line: 0,
+                col: 0,
+                fn_name: format!("<{} compiled frames omitted>", n - max),
+                context: "".into(),
+            });
+        }
+        frames
+    }
+
+    /// 失敗を、渡せる形にする（object_memory_plan.md 4-2 の ⅱ）。箇所を持ち、名前が組み込みの例外なら、例外を組んで（`raise` なら送出の箇所の
+    /// 位置のフィールドを書いて・`raise_site::build_raised_error`）箇所の枠をつなぐ。ほかは以前と同じ `"<型>: <文>"`。
+    pub fn into_typed_error(&self) -> TypedAbiError {
+        if self.n_sites == 0 {
+            return TypedAbiError::Text(self.to_error_string());
+        }
+        let name = self.type_name().unwrap_or_default();
+        let Some(exc) = crate::interpreter::raise_site::builtin_exception_value(&name, &self.message()) else {
+            return TypedAbiError::Text(self.to_error_string());
+        };
+        let mut frames = self.site_frames();
+        let raised = if self.raised != 0 {
+            let first = frames.remove(0);
+            let span = crate::token::Span { file: first.file.clone(), line: first.line, col: first.col };
+            let mut r = crate::interpreter::raise_site::build_raised_error(exc, &span, &first.fn_name);
+            r.frames.extend(frames);
+            r
+        } else {
+            crate::interpreter::RaisedError { exception: exc, frames }
+        };
+        TypedAbiError::Raised(raised)
+    }
+}
+
+/// 箇所の定数 `site` の枠（文脈の行は送出の箇所と同じ `raise_site::site_texts`）。
+fn site_frame(site: &ArRaiseSite) -> crate::interpreter::StackFrame {
+    let text = |p: *const u8, n: i64| Some(read_slot_text(p, n.max(0) as u64)).filter(|t| !t.is_empty()).unwrap_or_else(|| "<compiled>".to_string());
+    let (file, fn_name) = (text(site.file, site.file_len), text(site.fn_name, site.fn_len));
+    let span = crate::token::Span { file: file.as_str().into(), line: site.line as usize, col: site.col as usize };
+    let context = crate::interpreter::raise_site::site_texts(&span).1;
+    crate::interpreter::StackFrame { file: span.file, line: span.line, col: span.col, fn_name, context }
 }
 
 /// `ErrSlot` の文字列のスロット（null か長さ 0 なら空・UTF-8 でないバイトは置き換える）。

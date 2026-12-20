@@ -2937,7 +2937,7 @@ fn anything(let f: function[let int]->int, let xs: list[Any]) -> int:
     };
     let body = body_of("floats");
     assert_eq!(typed(&body), 2, "{body}");
-    assert_eq!(body.matches("= alloca { ptr, i64, ptr, i64 }").count(), 1, "one error slot:\n{body}");
+    assert_eq!(body.matches("= alloca { ptr, i64, ptr, i64, i64, i64, [16 x ptr] }").count(), 1, "one error slot:\n{body}");
     assert!(body.contains(", i64 10)"), "shape float -> float:\n{body}");
     // 例外ならすぐ戻る（後ろの計算・ループを続けない）
     let lines: Vec<&str> = body.lines().collect();

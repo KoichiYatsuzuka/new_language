@@ -1,5 +1,5 @@
 # compiled_frames_module.ar — コンパイル済みの関数の例外が、伝わる途中のフレームの位置を持つこと（object_memory_plan.md 4-2 の ⅰ・open_bugs.md #10）。
-# 使うテスト: gate/ffi/compiled_frames.ar・compiled_frames_error.ar・compiled_frames_op_error.ar・compiled_frames_rethrow_error.ar
+# 使うテスト: gate/ffi/compiled_frames.ar・compiled_frames_error.ar・compiled_frames_op_error.ar・compiled_frames_rethrow_error.ar・compiled_frames_typed_error.ar・compiled_frames_typed_op_error.ar
 # ⚠ 行の番号をテストの `# expect-frames:` が使う。行を足し引きしたらテストも直す。`str` の引数は typed の入口（`_typed`）を作らないため。
 
 fn h(x: int, s: str) -> int:
@@ -33,3 +33,24 @@ fn catch_here(x: int, s: str) -> int:
         return f(x, s)
     except ValueError as e:
         return e.line
+
+# 数だけを受け渡す関数は typed の入口（`_typed`・TLS に触れない）を持つ。箇所は `ErrSlot` が運ぶ（4-2 の ⅱ）
+fn th(x: int) -> int:
+    if x > 2:
+        raise ValueError("typed too big")
+    return x
+
+fn tg(x: int) -> int:
+    let y = th(x + 1)
+    return y * 2
+
+fn tf(x: int) -> int:
+    return tg(x + 1) + 1
+
+fn td(x: int) -> int:
+    return 10 // (x - 5)
+
+fn tdeep(n: int) -> int:
+    if n == 0:
+        raise ValueError("deep")
+    return tdeep(n - 1) + 1

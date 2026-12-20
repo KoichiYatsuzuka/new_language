@@ -177,7 +177,8 @@ pub unsafe fn invoke_typed_abi(
     slots: &[u64],
     cleanups: Vec<PtrArgCleanup>,
     ret_ty: &AbiTy,
-) -> Result<Value, String> {
+) -> Result<Value, crate::interpreter::native_api::TypedAbiError> {
+    use crate::interpreter::native_api::TypedAbiError;
     let mut ret: u64 = 0;
     // `ArPtrProtocol` の値返し（4-5）: 中継コードが構造体を書く領域。`ret` にそのアドレスを入れて渡す
     let mut proto_ret = super::PtrProtocolRaw {
@@ -209,9 +210,9 @@ pub unsafe fn invoke_typed_abi(
         crate::interpreter::value::finish_ptr_arg_cleanup(c);
     }
     match value {
-        Some(v) => v,
-        // 既存の raise 経路と同じ "TypeName: msg" 形式で伝播
-        None => Err(err.to_error_string()),
+        Some(v) => v.map_err(TypedAbiError::Text),
+        // 箇所を持つエラーは例外にして（位置と枠・object_memory_plan.md 4-2 の ⅱ）、ほかは既存の raise 経路と同じ "TypeName: msg" 形式で伝播
+        None => Err(err.into_typed_error()),
     }
 }
 

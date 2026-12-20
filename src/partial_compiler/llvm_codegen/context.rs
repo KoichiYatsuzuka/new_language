@@ -1074,8 +1074,15 @@ impl<'a> GenCtx<'a> {
         if self.terminated || self.typed_mode {
             return;
         }
+        let Some(site) = self.frame_site(at_call) else { return };
+        self.call_cb(CB_PUSH_FRAME, &[format!("ptr @{site}")]);
+    }
+
+    /// 今のフレームの位置（`at_call` なら呼び出しの位置・無ければ文の位置）の箇所の定数 `@_fsN` の名前（同じ箇所は 1 つ・4-2 の ⅰ / ⅱ）。
+    /// 位置が分からなければ `None`。
+    pub(super) fn frame_site(&mut self, at_call: bool) -> Option<String> {
         let span = if at_call { self.cur_call_span.clone().or_else(|| self.cur_stmt_span.clone()) } else { self.cur_stmt_span.clone() };
-        let Some(span) = span.filter(|s| s.line > 0) else { return };
+        let span = span.filter(|s| s.line > 0)?;
         let key = (self.cur_src_fn.clone(), span.line, span.col);
         let site = match self.frame_sites.get(&key) {
             Some(site) => site.clone(),
@@ -1095,7 +1102,7 @@ impl<'a> GenCtx<'a> {
                 site
             }
         };
-        self.call_cb(CB_PUSH_FRAME, &[format!("ptr @{site}")]);
+        Some(site)
     }
 
     /// 例外でこの関数から戻る（`try` の中ならその `except` / `finally` へ飛ぶ）。枠は足さない: `raise`（送出の箇所の枠を持つ）・送出し直し
@@ -1365,15 +1372,18 @@ impl<'a> GenCtx<'a> {
             };
             if let (Some(name), Some(msg)) = (name, msg) {
                 let name = name.to_string();
-                return self.emit_typed_error_return(&name, &msg);
+                return self.emit_typed_error_return(&name, &msg, true);
             }
         }
         self.typed_failed = true;
     }
 
     /// typed モードで、静的な例外名・メッセージを ErrSlot へ書いて `ret i32 1` する（`raise` と数学の組み込み関数の定義域のエラーが共有）。
-    pub(super) fn emit_typed_error_return(&mut self, type_name: &str, msg: &str) {
+    /// 文の位置の箇所（`@_fsN`）を 1 つ目の箇所として書き、`raised`（`raise` 文か）を書く（呼んだ側が例外の位置のフィールドと枠にする・
+    /// object_memory_plan.md 4-2 の ⅱ）。TLS には触れない。
+    pub(super) fn emit_typed_error_return(&mut self, type_name: &str, msg: &str, raised: bool) {
         if self.terminated { return; }
+        let site = self.frame_site(false);
         let tp = self.str_const(type_name.as_bytes());
         let mp = self.str_const(msg.as_bytes());
         let tlen = type_name.len();
@@ -1389,8 +1399,41 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("store {mp}, ptr {e2}"));
         self.ec(&format!("{e3} = getelementptr inbounds i8, ptr %_err, i64 24"));
         self.ec(&format!("store i64 {mlen}, ptr {e3}"));
+        // +32 箇所の数・+40 `raise` か・+48 箇所（4-2 の ⅱ）
+        let (e4, e5, e6) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{e4} = getelementptr inbounds i8, ptr %_err, i64 32"));
+        self.ec(&format!("store i64 {}, ptr {e4}", u8::from(site.is_some())));
+        self.ec(&format!("{e5} = getelementptr inbounds i8, ptr %_err, i64 40"));
+        self.ec(&format!("store i64 {}, ptr {e5}", u8::from(raised)));
+        if let Some(site) = site {
+            self.ec(&format!("{e6} = getelementptr inbounds i8, ptr %_err, i64 48"));
+            self.ec(&format!("store ptr @{site}, ptr {e6}"));
+        }
         self.ec("ret i32 1");
         self.terminated = true;
+    }
+
+    /// typed 変種の呼び出しが失敗したとき、`ErrSlot`（`err`）の箇所の列の後ろへ呼び出しの位置を足す（object_memory_plan.md 4-2 の ⅱ・
+    /// [`ERR_SLOT_SITES`](crate::arc_format::ERR_SLOT_SITES) を超えたら数だけ足す）。TLS には触れない。
+    pub(super) fn typed_append_call_site(&mut self, err: &str) {
+        let Some(site) = self.frame_site(true) else { return };
+        let (np, n, full, i, at, n1) =
+            (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        let (put, skip) = (self.fresh_blk(), self.fresh_blk());
+        self.ec(&format!("{np} = getelementptr inbounds i8, ptr {err}, i64 32"));
+        self.ec(&format!("{n} = load i64, ptr {np}"));
+        self.ec(&format!("{full} = icmp uge i64 {n}, {}", crate::arc_format::ERR_SLOT_SITES));
+        self.br_cond(&full, &skip, &put);
+        self.start_block(&put);
+        self.ec(&format!("{i} = shl i64 {n}, 3"));
+        self.ec(&format!("{at} = getelementptr inbounds i8, ptr {err}, i64 48"));
+        let slot = self.fresh_reg();
+        self.ec(&format!("{slot} = getelementptr inbounds i8, ptr {at}, i64 {i}"));
+        self.ec(&format!("store ptr @{site}, ptr {slot}"));
+        self.br(&skip);
+        self.start_block(&skip);
+        self.ec(&format!("{n1} = add i64 {n}, 1"));
+        self.ec(&format!("store i64 {n1}, ptr {np}"));
     }
 
     /// typed モードのモジュール内呼び出し: `@{name}_typed(args*, ret*, err*)` を発行し、
@@ -1439,6 +1482,8 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{ok} = icmp eq i32 {st}, 0"));
         self.br_cond(&ok, &cont, &eprop);
         self.start_block(&eprop);
+        // 呼び出しの位置を箇所の列へ足して伝える（4-2 の ⅱ）
+        self.typed_append_call_site("%_err");
         self.ec(&format!("ret i32 {st}"));
         self.terminated = true;
         self.start_block(&cont);

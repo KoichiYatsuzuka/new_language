@@ -168,7 +168,7 @@ impl<'a> GenCtx<'a> {
         self.br(&merge);
         self.start_block(&bad_blk);
         if self.typed_mode {
-            self.emit_typed_error_return(exc, msg);
+            self.emit_typed_error_return(exc, msg, false);
         } else {
             // インタープリタに同じ引数で呼び直させ、例外（保留中のエラー）を作らせる。結果は使われない。
             let h = self.to_handle(x, Ty::Float);

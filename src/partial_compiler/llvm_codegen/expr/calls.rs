@@ -874,7 +874,14 @@ impl<'a> GenCtx<'a> {
     fn err_slot(&mut self) -> String {
         const SLOT: &str = "%_fverr";
         if !self.alloca_buf.contains(&format!("  {SLOT} = alloca")) {
-            self.ea(&format!("{SLOT} = alloca {{ ptr, i64, ptr, i64 }}, align 8"));
+            // `ErrSlot` の形（+32 箇所の数・+40 `raise` か・+48 箇所の列・object_memory_plan.md 4-2 の ⅱ）。箇所の数は 0 にしておく（cpp の中継は書かない）。
+            // 失敗したら戻るので、使い回しても数は 0 のまま
+            self.ea(&format!(
+                "{SLOT} = alloca {{ ptr, i64, ptr, i64, i64, i64, [{} x ptr] }}, align 8",
+                crate::arc_format::ERR_SLOT_SITES
+            ));
+            self.ea(&format!("%_fverrn = getelementptr inbounds i8, ptr {SLOT}, i64 32"));
+            self.ea("store i64 0, ptr %_fverrn");
         }
         SLOT.to_string()
     }

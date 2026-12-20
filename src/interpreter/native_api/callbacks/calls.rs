@@ -122,8 +122,13 @@ fn try_typed_fast_call(fn_val: &Value, args_ptr: *const i64, n_args: i32) -> Opt
     } {
         // 小整数はキャッシュ済みハンドル（`push_handle` が STATE を触らない）・`None` は TL_NONE
         Ok(v) => Some(push_handle(v)),
-        Err(e) => {
+        Err(crate::interpreter::native_api::TypedAbiError::Text(e)) => {
             with_state(|s| s.borrow_mut().error.set(e));
+            Some(TL_NONE)
+        }
+        // 箇所を持つ例外（object_memory_plan.md 4-2 の ⅱ）は組んだまま積む（呼んだ生成コードが自分の枠を足す）
+        Err(crate::interpreter::native_api::TypedAbiError::Raised(raised)) => {
+            crate::interpreter::native_api::set_thrown_error(raised);
             Some(TL_NONE)
         }
     }
@@ -317,6 +322,13 @@ pub(super) extern "C" fn ar_fn_typed_ptr(fn_h: i64, shape: i64) -> usize {
 pub(super) extern "C" fn ar_typed_error(err: *const ErrSlot) {
     // SAFETY: 生成コードのスタックの `ErrSlot`（文字列は DLL の定数）。
     let slot = unsafe { &*err };
+    // 箇所を持つエラー（typed 変種の送出・演算のエラー）は、例外にして枠ごと積む（object_memory_plan.md 4-2 の ⅱ）
+    if slot.n_sites != 0 {
+        if let crate::interpreter::native_api::TypedAbiError::Raised(raised) = slot.into_typed_error() {
+            crate::interpreter::native_api::set_thrown_error(raised);
+            return;
+        }
+    }
     let builtin = slot.type_name().filter(|n| {
         crate::type_check::names::BUILTIN_EXCEPTIONS.iter().any(|(b, _)| b == n)
     });

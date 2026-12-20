@@ -14,7 +14,7 @@
 use super::value::Value;
 use super::Interpreter;
 
-/// `native_api::ErrSlot` と同じレイアウト。typed ABI 呼び出しの失敗を受け取る枠。
+/// `native_api::ErrSlot` の先頭の 4 つ（箇所の列は持たない）。typed ABI 呼び出しの失敗を受け取る枠。
 /// 評価コアでは呼び出し自体が起きないので、既定値のまま使われることしかない。
 #[repr(C)]
 pub struct ErrSlot {
@@ -41,6 +41,18 @@ impl ErrSlot {
         "NativeCallError: typed ABI call is not available in the evaluation core build"
             .to_string()
     }
+
+    /// 本体と同じ面（object_memory_plan.md 4-2 の ⅱ）。評価コアでは到達しない。
+    pub fn into_typed_error(&self) -> TypedAbiError {
+        TypedAbiError::Text(self.to_error_string())
+    }
+}
+
+/// 本体と同じ面（`native_api::TypedAbiError`）。評価コアでは `Text` しか作らない。
+pub enum TypedAbiError {
+    Text(String),
+    #[allow(dead_code)]
+    Raised(crate::interpreter::RaisedError),
 }
 
 /// 評価コアにはネイティブメソッドが 1 つも登録されないので、常に `None`。

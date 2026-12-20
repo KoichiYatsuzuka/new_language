@@ -1,7 +1,8 @@
 # compiled_frames.ar — コンパイル済みの関数の例外を捕まえる形（object_memory_plan.md 4-2 の ⅰ）。伝わる途中のフレームが位置の枠を
 # 足しても（エラースタック・実行時のエントリ 40）、捕まえた例外の値・文面・送出の位置は変わらないこと。モジュールの中で捕まえる・
 # 合わない `except` を抜けて呼んだ側で捕まえる・同じ呼び出しを繰り返す（前の例外の枠を持ち越さない）。
-# 捕まえない形のトレースバックの枠は compiled_frames_error.ar / compiled_frames_op_error.ar / compiled_frames_rethrow_error.ar。
+# 捕まえない形のトレースバックの枠は compiled_frames_error.ar / compiled_frames_op_error.ar / compiled_frames_rethrow_error.ar /
+# compiled_frames_typed_error.ar / compiled_frames_typed_op_error.ar。typed の入口（`_typed`）は 4-2 の ⅱ。
 from ..lib.check import check_eq
 
 import test_modules.compiled_frames_module as m
@@ -22,5 +23,22 @@ while i < 3:
         let r = m.e2(5, "d")
     except ZeroDivisionError as e:
         check_eq(str(e), "integer division by zero", "an operator error")
+    # typed の入口（4-2 の ⅱ）: 送出の位置のフィールドも `ErrSlot` が運ぶ
+    try:
+        let r = m.tf(5)
+    except ValueError as e:
+        check_eq(str(e), "typed too big", "a typed entry's raise")
+        check_eq(e.line, 40, "the typed raise site's line")
+    try:
+        let r = m.td(5)
+    except ZeroDivisionError as e:
+        check_eq(str(e), "integer division by zero", "a typed entry's operator error")
+    # 箇所の列（16 個）を超える深さ: 例外は同じ
+    try:
+        let r = m.tdeep(30)
+    except ValueError as e:
+        check_eq(str(e), "deep", "deeper than the site list")
+        check_eq(e.line, 55, "the raise site of the deepest call")
     i += 1
 check_eq(m.f(0, "e"), 5, "no error")
+check_eq(m.tf(0), 5, "no error (typed)")

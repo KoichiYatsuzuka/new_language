@@ -114,7 +114,13 @@ pub const VERSION_V5: u32 = 5;
 ///   型記述子の表〔`value::builtin_desc_names`〕の番号で指す。⚠ 組み込みの型記述子の表のレイアウトを変えたら上げる）
 /// - 9: 4-1 の ⅱ（公開の入口 `_tl` / `_tlb` / `_tlv` が状態を戻り値〔`i32`〕、値を出力の引数で返す・D-7。古い exe は値を戻り値として読むので、
 ///   レイアウトは変えないが版を上げた）
-pub const OBJECT_LAYOUT: u32 = 9;
+/// - 10: 4-2 の ⅱ（typed の入口の `ErrSlot` が送出の箇所と呼んだ位置の列〔[`ERR_SLOT_SITES`] 個まで〕を持つ。古い exe は 32 バイトの `ErrSlot` を
+///   渡すので、新しい typed 変種が後ろへ書くと壊れる）
+pub const OBJECT_LAYOUT: u32 = 10;
+
+/// typed の入口の `ErrSlot`（`interpreter::native_api::ErrSlot`）が持つ箇所の数（object_memory_plan.md 4-2 の ⅱ）。超えた分は数だけ数え、
+/// トレースバックには省いた数の枠を出す。⚠ 変えたら [`OBJECT_LAYOUT`] を上げる（生成コードと exe の `ErrSlot` の大きさ）。
+pub const ERR_SLOT_SITES: usize = 16;
 
 /// この arrow のコールバックの表のエントリの数（`interpreter::native_api::ArCallbacks` のエントリの数）。version 3 の `.arc` の
 /// DLL がこれより大きい表を前提にすれば、読み取りがエラーにする（known_bugs.md #29）。

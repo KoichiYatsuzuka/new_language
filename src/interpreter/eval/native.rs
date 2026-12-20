@@ -50,6 +50,19 @@ impl Interpreter {
         })
     }
 
+    /// typed の入口の失敗を、呼んだ側へ渡すエラーにする（object_memory_plan.md 4-2 の ⅱ）。組んだ例外は `current_exception` に置き、呼んだ
+    /// VM のフレームの枠がまだ無いと知らせる（`native_frame_due`・ⅰ と同じ）。
+    fn typed_abi_error(&mut self, e: crate::interpreter::native_api::TypedAbiError) -> String {
+        match e {
+            crate::interpreter::native_api::TypedAbiError::Text(s) => s,
+            crate::interpreter::native_api::TypedAbiError::Raised(raised) => {
+                let s = self.vm_raise_built(raised);
+                self.native_frame_due = true;
+                s
+            }
+        }
+    }
+
     pub(crate) fn call_native_function(
         &mut self,
         fn_ref: &Arc<NativeFnRef>,
@@ -125,7 +138,7 @@ impl Interpreter {
                 ) {
                     // SAFETY: `typed_ptr` は typed_sig 付き（`build_cpp_typed_sig` 検証済み）の関数。
                     let ret = unsafe {
-                        invoke_typed_abi(typed_ptr, &ta.slots, std::mem::take(&mut ta.cleanups), &sig.ret)?
+                        invoke_typed_abi(typed_ptr, &ta.slots, std::mem::take(&mut ta.cleanups), &sig.ret).map_err(|e| self.typed_abi_error(e))?
                     };
                     // ⚠ **4 経路で違ってよいのはここだけ**（#76）。こちらは**自分で変数へ代入**する。
                     // ⚠ `out_wb` は `named_mut == Some(true)` のときだけ積まれる ＝ 必ず名前がある。
@@ -319,7 +332,7 @@ impl Interpreter {
         // SAFETY: この経路はインラインキャッシュ命中時のみで、キャッシュには typed_sig 付きの
         // `NativeFnRef` しか入らない（`eval_call` の充填条件）。
         let ret = unsafe {
-            invoke_typed_abi(typed_ptr, &ta.slots, std::mem::take(&mut ta.cleanups), &sig.ret)?
+            invoke_typed_abi(typed_ptr, &ta.slots, std::mem::take(&mut ta.cleanups), &sig.ret).map_err(|e| self.typed_abi_error(e))?
         };
         // ⚠ **4 経路で違ってよいのはここだけ**（#76）。こちらは**自分で変数へ代入**する。
         for (i, width) in std::mem::take(&mut ta.out_wb) {
@@ -467,7 +480,7 @@ impl Interpreter {
                 ) {
                     // SAFETY: `typed_ptr` は typed_sig 付き（`build_cpp_typed_sig` 検証済み）の関数。
                     let ret = unsafe {
-                        invoke_typed_abi(typed_ptr, &ta.slots, std::mem::take(&mut ta.cleanups), &sig.ret)?
+                        invoke_typed_abi(typed_ptr, &ta.slots, std::mem::take(&mut ta.cleanups), &sig.ret).map_err(|e| self.typed_abi_error(e))?
                     };
                     // ⚠ **4 経路で違ってよいのはここだけ**（#76）。こちらは**呼び出し元へ返す**
                     // （VM のローカルは `vm_stack` の slot にあり、ここからは触れない・#48）。

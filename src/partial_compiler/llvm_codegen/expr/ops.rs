@@ -405,7 +405,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bad);
         if self.typed_mode {
             let msg = crate::interpreter::ops::ZERO_DIV_MESSAGES[kind as usize];
-            self.emit_typed_error_return("ZeroDivisionError", msg);
+            self.emit_typed_error_return("ZeroDivisionError", msg, false);
         } else {
             self.call_cb(CB_ZERO_DIV, &[format!("i32 {kind}")]);
             self.note_fail_site();
@@ -422,7 +422,7 @@ impl<'a> GenCtx<'a> {
         self.br_cond(bad, &bad_blk, &ok);
         self.start_block(&bad_blk);
         if self.typed_mode {
-            self.emit_typed_error_return("OverflowError", crate::interpreter::ops::INT_OVERFLOW_MESSAGES[kind]);
+            self.emit_typed_error_return("OverflowError", crate::interpreter::ops::INT_OVERFLOW_MESSAGES[kind], false);
         } else {
             self.call_cb(CB_INT_OVERFLOW, &[format!("i32 {kind}")]);
             // エラーのフラグを返してすぐ戻るので、呼ぶ側は戻り値で見分ける（speed_plan.md 3-15・`overflow_fns`）
