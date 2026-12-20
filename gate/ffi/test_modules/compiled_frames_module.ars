@@ -33,3 +33,26 @@ fn td(x: int) -> int:
 
 fn tdeep(n: int) -> int:
     ...
+
+fn fin_cb(cb: function[let param1:int]->int, x: int, mut log: list[str]) -> int:
+    ...
+
+fn reraise_cb(cb: function[let param1:int]->int, x: int) -> int:
+    ...
+
+fn raise_in_except(x: int, s: str) -> int:
+    ...
+
+class Box:
+    let v: int
+    fn __init__(mut self, v: int) -> None:
+        ...
+    fn get(self, x: int) -> int:
+        ...
+
+
+fn meth(b: Box, x: int) -> int:
+    ...
+
+fn py_through(x: int, s: str) -> int:
+    ...

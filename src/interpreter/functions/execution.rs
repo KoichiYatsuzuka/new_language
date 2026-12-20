@@ -11,6 +11,9 @@ use {
     },
 };
 
+/// 呼び出し名のスタックで、生成コードの呼び出しを表す名前（[`Interpreter::call_from_compiled`]）。識別子にならない名前なので利用者の関数と重ならない。
+pub(crate) const COMPILED_CALLER: &str = "<compiled>";
+
 impl Interpreter {
     /// 引数の配列の `Vec` を領域から取る（無ければ新しく作る・6-3）。
     #[inline]
@@ -25,6 +28,19 @@ impl Interpreter {
         if self.evaled_pool.len() < 32 && v.capacity() <= 16 {
             self.evaled_pool.push(v);
         }
+    }
+
+    /// 生成コードのコールバック（関数の値・メソッド・コンストラクタ）から Arrow のコードを `f` で呼ぶ（object_memory_plan.md 4-2 の ⅲ）。
+    /// 呼び出し名のスタックに [`COMPILED_CALLER`] を積んでおき、呼ばれた側が例外で抜けるとき `vm_call_failed` が呼んだ側の枠を足さない
+    /// ようにする（呼んだ生成コードが位置の分かる自分の枠を足す・4-2 の ⅰ）。⚠ 以前は位置の無い `File "", in <今の VM の関数>` が
+    /// 生成コードの枠の内側に入っていた。
+    pub(crate) fn call_from_compiled<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let depth = self.call_stack.len();
+        self.push_call_name(COMPILED_CALLER);
+        let r = f(self);
+        debug_assert_eq!(self.call_stack.len(), depth + 1, "the callee left the call-name stack balanced");
+        self.pop_call_name();
+        r
     }
 
     /// 呼び出し名スタックへ push する（#12）。汎用の経路の呼び出しとジェネレータの再開だけ（コールスタックの段は積まない・
@@ -709,8 +725,10 @@ impl Interpreter {
     #[cold]
     #[inline(never)]
     fn vm_call_failed(&mut self, e: String, fn_name: &str, call_span: Option<&Span>) -> String {
+        // 呼んだのが生成コードなら、呼んだ側の枠は生成コードが足す（`call_from_compiled`・4-2 の ⅲ）
+        let caller_adds_frame = self.current_call_name() == Some(COMPILED_CALLER);
         if e.as_str() == RAISE_SENTINEL {
-            if self.current_exception.is_some() {
+            if self.current_exception.is_some() && !caller_adds_frame {
                 let caller_frame = self.build_caller_frame(call_span);
                 if let Some(raised) = self.current_exception.as_mut() {
                     raised.frames.push(caller_frame);
@@ -738,7 +756,9 @@ impl Interpreter {
                     context: "".into(),
                 },
             });
-            raised.frames.push(self.build_caller_frame(call_span));
+            if !caller_adds_frame {
+                raised.frames.push(self.build_caller_frame(call_span));
+            }
             self.current_exception = Some(raised);
             RAISE_SENTINEL.to_string()
         } else {

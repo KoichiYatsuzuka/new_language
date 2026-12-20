@@ -1,7 +1,7 @@
 # compiled_frames_module.ar — コンパイル済みの関数の例外が、伝わる途中のフレームの位置を持つこと（object_memory_plan.md 4-2 の ⅰ・open_bugs.md #10）。
-# 使うテスト: gate/ffi/compiled_frames.ar・compiled_frames_error.ar・compiled_frames_op_error.ar・compiled_frames_rethrow_error.ar・compiled_frames_typed_error.ar・compiled_frames_typed_op_error.ar
+# 使うテスト: gate/ffi/compiled_frames.ar・compiled_frames_error.ar・compiled_frames_op_error.ar・compiled_frames_rethrow_error.ar・compiled_frames_typed_error.ar・compiled_frames_typed_op_error.ar・compiled_frames_callback_error.ar・compiled_frames_method_error.ar・compiled_frames_py_error.ar
 # ⚠ 行の番号をテストの `# expect-frames:` が使う。行を足し引きしたらテストも直す。`str` の引数は typed の入口（`_typed`）を作らないため。
-
+import[py] .native_try_py as pm
 fn h(x: int, s: str) -> int:
     if x > 2:
         raise ValueError("too big " + s)
@@ -54,3 +54,46 @@ fn tdeep(n: int) -> int:
     if n == 0:
         raise ValueError("deep")
     return tdeep(n - 1) + 1
+
+# VM の関数・メソッド・コンストラクタ・Python をコールバックで呼ぶ（4-2 の ⅲ）。呼んだ生成コードの枠は自分が足し、VM は位置の無い呼んだ側の枠を足さない
+fn fin_cb(cb: function[let int]->int, x: int, mut log: list[str]) -> int:
+    try:
+        return cb(x)
+    finally:
+        log.append("fin")
+
+fn reraise_cb(cb: function[let int]->int, x: int) -> int:
+    try:
+        return cb(x)
+    except ValueError:
+        raise
+
+fn raise_in_except(x: int, s: str) -> int:
+    try:
+        if x > 1:
+            raise KeyError("k " + s)
+        return x
+    except KeyError:
+        raise ValueError("from except " + s)
+
+class Box:
+    let v: int
+    fn __init__(mut self, v: int) -> None:
+        if v > 2:
+            raise ValueError("box " + str(v))
+        self.v = v
+    fn get(self, x: int) -> int:
+        if x > 2:
+            raise IndexError("get " + str(x))
+        return self.v
+
+fn meth(b: Box, x: int) -> int:
+    let r = b.get(x)
+    return r
+
+fn py_through(x: int, s: str) -> int:
+    try:
+        let r = pm.fail_value()
+        return 0
+    except KeyError:
+        return -1

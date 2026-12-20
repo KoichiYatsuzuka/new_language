@@ -1,0 +1,10 @@
+# compiled_frames_method_error.ar — コンパイル済みの関数が呼んだコンパイル済みのメソッドの `raise` を捕まえないと、トレースバックが
+# w → meth → get の枠を持つこと（object_memory_plan.md 4-2 の ⅲ）。
+# expect-frames: <module>:10 w:8 meth:91 get:87
+import test_modules.compiled_frames_module as m
+
+fn w(n: int) -> int:
+    let b = m.Box(1)
+    return m.meth(b, n)      # expect: runtime IndexError "get 5"
+
+let r = w(5)

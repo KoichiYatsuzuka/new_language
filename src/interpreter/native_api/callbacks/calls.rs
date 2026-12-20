@@ -137,7 +137,7 @@ fn try_typed_fast_call(fn_val: &Value, args_ptr: *const i64, n_args: i32) -> Opt
 /// 関数ハンドルと引数ハンドル配列を受け取り関数を呼び出す C コールバック。
 ///
 /// Fast path: `Value::NativeFunction` はインタープリタを経由せず直接 DLL 関数を呼び出す。
-/// Slow path: クロージャ・ユーザー定義関数などは `call_value_with_args` に委譲する。
+/// Slow path: クロージャ・ユーザー定義関数などは `call_value_from_compiled` に委譲する。
 pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32) -> i64 {
     use std::sync::atomic::Ordering;
 
@@ -267,7 +267,7 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
-    match interp.call_value_with_args(fn_val, args) {
+    match interp.call_value_from_compiled(fn_val, args) {
         Ok(v) => push_handle(v),
         Err(e) => {
             with_state(|s| s.borrow_mut().error.set(e));
@@ -1208,12 +1208,12 @@ pub(super) fn call_method_common(
     // `let self` は `mut` のレシーバだけ複製する。mask の無い古い生成コードは保守的に `mut`。
     let r = if matches!(obj, Value::Instance(_)) {
         let recv_mut = mut_mask.is_none_or(|m| m & 1 != 0);
-        interp.call_instance_method_evaled(obj, name, evaled, None, None, recv_mut)
+        interp.call_from_compiled(|me| me.call_instance_method_evaled(obj, name, evaled, None, None, recv_mut))
     } else {
         // VM の `vm_method_call_other` と同じ手順: 呼ぶ前に外部言語かを見て、戻り値を宣言型と照合する（11-3）。
         // 情報が無い（型検査が戻り値の型を付けていない・古い `.arc` の field 55）ときは VM の未採番と同じく照合しない
         let lang = crate::interpreter::Interpreter::foreign_call_lang(&obj, name);
-        let r = interp.eval_method_call_evaled(obj, name, evaled);
+        let r = interp.call_from_compiled(|me| me.eval_method_call_evaled(obj, name, evaled));
         match (r, lang, ffi) {
             (Ok(v), Some(l), Some(info)) => check_native_ffi_return(interp, l, v, info),
             (r, _, _) => r,

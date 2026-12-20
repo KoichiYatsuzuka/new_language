@@ -2,10 +2,17 @@
 # 足しても（エラースタック・実行時のエントリ 40）、捕まえた例外の値・文面・送出の位置は変わらないこと。モジュールの中で捕まえる・
 # 合わない `except` を抜けて呼んだ側で捕まえる・同じ呼び出しを繰り返す（前の例外の枠を持ち越さない）。
 # 捕まえない形のトレースバックの枠は compiled_frames_error.ar / compiled_frames_op_error.ar / compiled_frames_rethrow_error.ar /
-# compiled_frames_typed_error.ar / compiled_frames_typed_op_error.ar。typed の入口（`_typed`）は 4-2 の ⅱ。
+# compiled_frames_typed_error.ar / compiled_frames_typed_op_error.ar / compiled_frames_callback_error.ar / compiled_frames_method_error.ar /
+# compiled_frames_py_error.ar。typed の入口（`_typed`）は 4-2 の ⅱ、捕まえる側（VM・CPython の例外が生成コードを通る）は ⅲ。
 from ..lib.check import check_eq
 
 import test_modules.compiled_frames_module as m
+
+# コールバックで呼ばれる VM の関数（4-2 の ⅲ）
+fn vmf(x: int) -> int:
+    if x > 2:
+        raise ValueError("vm " + str(x))
+    return x
 
 mut i = 0
 while i < 3:
@@ -39,6 +46,38 @@ while i < 3:
     except ValueError as e:
         check_eq(str(e), "deep", "deeper than the site list")
         check_eq(e.line, 55, "the raise site of the deepest call")
+    # 捕まえる側（4-2 の ⅲ）: VM の関数の例外が生成コードの `finally` / `except` を通る・`except` の中の送出・メソッドとコンストラクタ
+    mut log: list[str] = []
+    try:
+        let r = m.fin_cb(vmf, 5, log)
+    except ValueError as e:
+        check_eq(str(e), "vm 5", "a VM exception through finally")
+        check_eq(e.line, 14, "the VM raise site's line")
+        check_eq(log, ["fin"], "finally ran")
+    try:
+        let r = m.reraise_cb(vmf, 5)
+    except ValueError as e:
+        check_eq(e.line, 14, "a bare raise keeps the VM raise site")
+    try:
+        let r = m.raise_in_except(5, "a")
+    except ValueError as e:
+        check_eq(str(e), "from except a", "raised in an except")
+        check_eq(e.line, 77, "the raise site inside the except")
+    try:
+        let b = m.Box(5)
+    except ValueError as e:
+        check_eq(e.line, 83, "a compiled __init__")
+    try:
+        let r = m.meth(m.Box(1), 5)
+    except IndexError as e:
+        check_eq(e.line, 87, "a compiled method")
+    try:
+        let r = m.py_through(5, "a")
+    except ValueError as e:
+        check_eq(str(e), "from python", "a Python exception through an except that does not match")
     i += 1
 check_eq(m.f(0, "e"), 5, "no error")
+mut log0: list[str] = []
+check_eq(m.fin_cb(vmf, 1, log0), 1, "no error (callback)")
+check_eq(log0, ["fin"], "finally ran without an error")
 check_eq(m.tf(0), 5, "no error (typed)")

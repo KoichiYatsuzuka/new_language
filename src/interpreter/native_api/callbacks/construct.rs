@@ -111,7 +111,7 @@ pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class
 /// ⚠ 以前の生成コードはクラスを `CB_GET_GLOBAL` で値として引き、`CB_CALL_FN` の低速パス（`call_value_with_args`）で
 ///   呼んでいた（呼び出しのたびにコールバック 2 回と値の振り分け）。
 /// クラスは名前で引く（`CB_GET_GLOBAL` と同じ `get_var`。1-7 でモジュールの大域にいる）。クラスでない値に
-/// 束縛されていたら（型検査が通さないはずだが）値として呼ぶ（`call_value_with_args`）。
+/// 束縛されていたら（型検査が通さないはずだが）値として呼ぶ（`call_value_from_compiled`）。
 pub(super) extern "C" fn ar_construct(name_ptr: *const u8, name_len: i32, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
     construct_by_name(std::ptr::null_mut(), name_ptr, name_len, args_ptr, n_args, mut_mask, 0)
 }
@@ -476,7 +476,7 @@ fn construct_by_name(
         }
         Some(other) => {
             let args: Vec<Value> = (0..n_args as usize).map(|i| clone_value_at(unsafe { *args_ptr.add(i) })).collect();
-            finish_construct(interp.call_value_with_args(other, args))
+            finish_construct(interp.call_value_from_compiled(other, args))
         }
         None => finish_construct(Err(format!("NameError: '{name}' is not defined"))),
     }
@@ -500,7 +500,7 @@ fn construct_class(
             (0..n_args.max(0) as usize).map(|i| (None, arg_value_in(&mut st, args_ptr, i, fresh), mask_arg_is_mut(mut_mask, i))),
         );
     });
-    finish_construct(interp.instantiate_evaled(cls, evaled))
+    finish_construct(interp.call_from_compiled(|me| me.instantiate_evaled(cls, evaled)))
 }
 
 fn finish_construct(r: Result<Value, String>) -> i64 {

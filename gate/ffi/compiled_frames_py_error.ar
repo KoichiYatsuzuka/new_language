@@ -1,0 +1,9 @@
+# compiled_frames_py_error.ar — コンパイル済みの関数が呼んだ Python の関数の例外が、合わない `except` を抜けて捕まえられないと、
+# トレースバックが w → py_through の枠を持つこと（object_memory_plan.md 4-2 の ⅲ・Python の中の枠は VM と同じく出ない）。
+# expect-frames: <module>:9 w:7 py_through:96
+import test_modules.compiled_frames_module as m
+
+fn w(n: int) -> int:
+    return m.py_through(n, "a")      # expect: runtime ValueError "from python"
+
+let r = w(5)

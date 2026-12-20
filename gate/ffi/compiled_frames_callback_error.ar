@@ -1,0 +1,16 @@
+# compiled_frames_callback_error.ar — コンパイル済みの関数がコールバックで呼んだ VM の関数の `raise` を捕まえないと、トレースバックが
+# 呼んだ順の枠（w → fin_cb → vmf）を持つこと（object_memory_plan.md 4-2 の ⅲ）。以前は fin_cb と vmf の間に位置の無い `File "", in w` が入り、
+# vmf の枠の名前が `<fn>` だった。
+# expect-frames: <module>:16 w:14 fin_cb:61 vmf:9
+import test_modules.compiled_frames_module as m
+
+fn vmf(x: int) -> int:
+    if x > 2:
+        raise ValueError("vm " + str(x))      # expect: runtime ValueError "vm 5"
+    return x
+
+fn w(n: int) -> int:
+    mut log: list[str] = []
+    return m.fin_cb(vmf, n, log)
+
+let r = w(5)

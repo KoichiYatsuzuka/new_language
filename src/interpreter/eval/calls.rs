@@ -968,8 +968,8 @@ impl Interpreter {
 
     // --- ネイティブ関数呼び出し ---
 
-    /// 任意の呼び出し可能な `Value` を評価済み引数リストで呼び出す。
-    /// ネイティブコールバック `ar_call_fn` から呼ばれる。
+    /// 任意の呼び出し可能な `Value` を評価済み引数リストで呼び出す（シグナルのハンドラ・`EventLoop` の `post`）。
+    /// 生成コードのコールバックは [`Self::call_value_from_compiled`]。
     pub(crate) fn call_value_with_args(
         &mut self,
         callee: Value,
@@ -979,6 +979,20 @@ impl Interpreter {
         let evaled: Vec<(Option<String>, Value, bool)> =
             args.into_iter().map(|v| (None, v, true)).collect();
         self.call_value_evaled(callee, evaled, "<fn>", None, 0)
+    }
+
+    /// 生成コードのコールバック（`ar_call_fn` の汎用の経路・コンストラクタの名前がクラスでないとき）から呼ぶ（object_memory_plan.md 4-2 の ⅲ）。
+    /// [`Self::call_value_with_args`] と同じだが、呼んだ側の枠を生成コードに任せ（`call_from_compiled`）、関数の枠の名前を関数自身の名前にする
+    /// （以前は `<fn>`）。
+    pub(crate) fn call_value_from_compiled(&mut self, callee: Value, args: Vec<Value>) -> Result<Value, String> {
+        let evaled: Vec<(Option<String>, Value, bool)> = args.into_iter().map(|v| (None, v, true)).collect();
+        // 名前は関数の値から借りる（`Rc` を 1 つ持っておく・文字列を写さない）
+        let named = match &callee {
+            Value::Function(f) => Some(f.rc().clone()),
+            _ => None,
+        };
+        let fn_name = named.as_ref().map_or("<fn>", |f| f.name.as_str());
+        self.call_from_compiled(|me| me.call_value_evaled(callee, evaled, fn_name, None, 0))
     }
 
     /// 評価済み引数（`is_mutable` フラグ込み）で任意の呼び出し可能値をディスパッチする。

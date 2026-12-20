@@ -1778,7 +1778,10 @@ error (`take_error` → `PendingError::into_text_with_frames`, `take_runtime_cat
 the compiled function adds its failing statement's frame when it unwinds or catches (`add_site_frame_if_bare` /
 `vm_begin_handling_at`). Gate tests check whole tracebacks with `# expect-frames: fn:line ..` (`gate/ffi/compiled_frames*.ar`).
 Typed entries (`_typed`, zero-TLS, 4-2 ⅱ) carry the same sites in the `ErrSlot` itself (`n_sites` / `raised` / `sites`, see
-the ErrSlot table). ⚠ Not yet: callback errors outside `try` (#38, 4-3).
+the ErrSlot table). Callbacks that run Arrow code (`ar_call_fn`'s slow path, method calls, constructors) go through
+`Interpreter::call_from_compiled` (4-2 ⅲ): it pushes `COMPILED_CALLER` on the call-name stack, so `vm_call_failed` does not
+add the caller's (positionless) frame — the calling generated code adds its own. `call_value_from_compiled` also names the
+callee's frame after the function. ⚠ Not yet: callback errors outside `try` (#38, 4-3).
 
 - **Interpreter entries** (`eval/native.rs`, both function paths, and the method entry `call_native_method_at`) call
   `take_error()` after every native call (one state read; the taking path is `#[cold]`). ⚠ Before #28 the function entries looked at the pending
