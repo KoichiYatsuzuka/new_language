@@ -157,6 +157,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(h) = self.owned_dict_handle(e) {
                     return (h, Ty::Handle);
                 }
+                // 要素ごとの変数で持つ数の `tuple` のローカル（3-27 の ⅵ）を上の形のほかで読む（安全網）: 組を作る
+                if let Some(h) = self.tuple_local_handle(e) {
+                    return (h, Ty::Handle);
+                }
                 // ポインタで持つローカル（3-10 の ⅱ）を `p.f` のほかの形で読む（安全網）: ハンドルにする
                 if let Some(al) = self.addr_local_of(e) {
                     return (self.addr_local_handle(&al), Ty::Handle);
@@ -363,6 +367,14 @@ impl<'a> GenCtx<'a> {
                 }
                 // ポインタで持つ `dict`（3-27 の ⅴ）
                 if let Some(r) = self.gen_owned_dict_get(expr) {
+                    return r;
+                }
+                // 要素ごとの変数で持つ数の `tuple` の `t[c]`（3-27 の ⅵ）
+                if let Some(r) = self.gen_tuple_local_get(expr) {
+                    return r;
+                }
+                // 中身をポインタで読む `bytes` の `b[i]`（3-27 の ⅵ）
+                if let Some(r) = self.gen_bytes_view_get(expr) {
                     return r;
                 }
                 // ポインタで持つ `str` のローカルの `s[i]`（3-3 の ⅵ）

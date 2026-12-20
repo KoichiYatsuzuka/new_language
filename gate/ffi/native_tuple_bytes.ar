@@ -1,0 +1,25 @@
+# native_tuple_bytes.ar — 数の `tuple` を要素ごとの変数で持ち、`bytes` の中身をポインタで読む（object_memory_plan.md 3-27 の ⅵ）。
+# 答えは VM で同じモジュールを走らせて得た値（コンパイルしない実行と同じ）。
+import test_modules.native_tuple_bytes_module as m
+from ..lib.check import check_eq
+
+check_eq(m.literal_pairs(100), 30000.0, "literal tuple: index, negative index, len, unpack")
+check_eq(m.call_pairs(100), 328550, "tuple from a call: index, len, unpack with _")
+check_eq(m.scaled((3, 0.25), 50), 3687.5, "tuple parameter")
+check_eq(m.passed_on(20), 310, "a tuple passed on keeps the usual path")
+check_eq(m.byte_sum(b"abcxyz"), 2529, "bytes parameter: index, negative index, len")
+check_eq(m.local_bytes(30), 2962, "bytes locals: literal and bytes(..)")
+check_eq(m.byte_at(b"xyz", -3), 120, "negative index at the start")
+mut caught = ""
+try:
+    m.byte_at(b"xyz", 3)
+except IndexError as e:
+    caught = str(e)
+check_eq(caught, "index out of range", "out of range is IndexError")
+caught = ""
+try:
+    m.byte_at(b"xyz", -4)
+except IndexError as e:
+    caught = str(e)
+check_eq(caught, "index out of range", "negative out of range is IndexError")
+print("ok")

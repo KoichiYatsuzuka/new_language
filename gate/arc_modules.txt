@@ -211,3 +211,4 @@ native gate/ffi/test_modules/native_pointer_is_type_module.ar
 native gate/ffi/test_modules/native_tagged_view_module.ar
 native gate/ffi/test_modules/native_tagged_loop_module.ar
 native gate/ffi/test_modules/native_owned_dict_module.ar
+native gate/ffi/test_modules/native_tuple_bytes_module.ar

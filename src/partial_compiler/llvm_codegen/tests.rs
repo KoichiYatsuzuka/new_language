@@ -2116,6 +2116,79 @@ fn passed(let n: int) -> int:
 }
 
 
+/// 数の `tuple` を要素ごとの変数で持ち、`bytes` の中身をポインタで読む（object_memory_plan.md 3-27 の ⅵ・`tuple_locals.rs` / `bytes_views.rs`）:
+/// リテラルの組は組を作らず（`CB_MAKE_SEQ` も `CB_SUBSCRIPT_NUM` も呼ばない）、呼び出しの結果と仮引数の組は 1 回だけ分解する（`CB_UNPACK`）。
+/// `bytes` の仮引数は入口で 1 回だけブロックを借りて（`CB_HANDLE_OBJ`）、中身のポインタ（バイト 16）と長さ（バイト 24）を読む。`CB_SUBSCRIPT_NUM` は
+/// 範囲の外の経路にだけ残る。名前をほかへ渡す組は候補にしない（今までの経路）。
+#[test]
+fn tuple_locals_and_bytes_views() {
+    let src = "\
+fn lit(let n: int) -> float:
+    mut acc = 0.0
+    for i in range(n):
+        let t = (i, 0.5)
+        let a, let b = t
+        acc += t[0] + t[-1] * len(t) + a + b
+    return acc
+
+fn mk(let i: int) -> tuple[int, int]:
+    return (i, i + 1)
+
+fn from_call(let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        let t = mk(i)
+        acc += t[0] * t[1]
+    return acc
+
+fn param(let p: tuple[int, int], let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        acc += p[0] * i + p[1]
+    return acc
+
+fn take(let t: tuple[int, int]) -> int:
+    return 1
+
+fn passed(let n: int) -> int:
+    let t = (n, 1)
+    return take(t) + t[0]
+
+fn byte_sum(let b: bytes) -> int:
+    mut acc = 0
+    for i in range(len(b)):
+        acc += b[i]
+    return acc
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> String {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |b: &str, n: usize| b.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    let lit = body("lit");
+    assert_eq!(
+        (calls(&lit, super::CB_MAKE_SEQ), calls(&lit, super::CB_SUBSCRIPT_NUM), calls(&lit, super::CB_UNPACK), calls(&lit, super::CB_LEN)),
+        (0, 0, 0, 0),
+        "{lit}"
+    );
+    let from_call = body("from_call");
+    assert_eq!((calls(&from_call, super::CB_UNPACK), calls(&from_call, super::CB_SUBSCRIPT_NUM), calls(&from_call, super::CB_BIND_VALUE)), (1, 0, 0), "{from_call}");
+    let param = body("param");
+    assert_eq!((calls(&param, super::CB_UNPACK), calls(&param, super::CB_SUBSCRIPT_NUM)), (1, 0), "{param}");
+    // 名前をほかへ渡す組は今までの経路（組を作って束縛する）
+    let passed = body("passed");
+    assert_eq!((calls(&passed, super::CB_MAKE_SEQ), calls(&passed, super::CB_UNPACK)), (1, 0), "{passed}");
+    let byte_sum = body("byte_sum");
+    assert_eq!((calls(&byte_sum, super::CB_HANDLE_OBJ), calls(&byte_sum, super::CB_SUBSCRIPT_NUM)), (1, 1), "{byte_sum}");
+    assert!(byte_sum.contains("i64 16") && byte_sum.contains("i64 24") && byte_sum.contains("load i8"), "{byte_sum}");
+}
+
+
 /// フィールドの値を束縛した `let` のローカル（object_memory_plan.md 3-24 の ⅹⅲ・`field_views.rs`）: `let nx = b.next`（`b` は `let`）は
 /// `b` のブロックのスロットから子を読んで持ち、`nx is Node` / `nx.value` はポインタで行う。`let lb = b.label` はボックスを領域に持ち、`lb is str` / `len(lb)` は
 /// 領域で行う。コールバックは外れたときの経路にだけ残る（読み・`None` でありうるハンドルの判定・長さ・子のクラスの照合）。根が `mut` の束縛と、
@@ -3424,7 +3497,8 @@ fn sets(let n: int) -> bool:
     // 型の付いたリストは配列の種類つきの field 131（3-1 の ⅲ の ②）。どちらも同じ作り方
     let seqs = |f: &str| count(f, super::CB_MAKE_SEQ) + count(f, super::CB_MAKE_SEQ_OF);
     let all = |f: &str| (seqs(f), count(f, super::CB_BIND_VALUE), count(f, super::CB_MAKE_INT) + count(f, super::CB_MAKE_FLOAT));
-    assert_eq!(all("constants"), (3, 0, 0));
+    // 数だけの組 `let t = (1, 2)` は要素ごとの変数で持つので作らない（object_memory_plan.md 3-27 の ⅵ・`tuple_locals.rs`）
+    assert_eq!(all("constants"), (2, 0, 0));
     assert!(!body("constants").iter().any(|l| l.contains("%_cargs")), "the elements are a constant");
     assert!(ir.contains("= private unnamed_addr constant [3 x { i64, i64 }]"));
     assert_eq!(all("values"), (3, 0, 0));

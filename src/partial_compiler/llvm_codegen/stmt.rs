@@ -24,6 +24,10 @@ impl<'a> GenCtx<'a> {
                 if matches!(stmt, Stmt::Mut(..)) && self.gen_owned_dict_decl(name, ann, expr) {
                     return;
                 }
+                // 要素ごとの変数で持つ数の `tuple`（3-27 の ⅵ）なら束縛まで済む
+                if matches!(stmt, Stmt::Let(..)) && self.gen_tuple_local_decl(name, expr) {
+                    return;
+                }
                 // フィールドの値をポインタで持つ `let`（3-24 の ⅹⅲ・`field_views.rs`）なら束縛まで済む
                 if matches!(stmt, Stmt::Let(..)) && self.gen_view_decl(name, expr) {
                     return;
@@ -72,6 +76,10 @@ impl<'a> GenCtx<'a> {
                 // ブロックのポインタを持つ `dict`（3-3 の ⅳ）
                 if st == Ty::Handle {
                     self.after_dict_decl(name, ann, expr, &ptr);
+                    // 中身をポインタで読む `bytes`（3-27 の ⅵ）
+                    if matches!(stmt, Stmt::Let(..)) {
+                        self.after_bytes_bind(name, &coerced);
+                    }
                     // 作りたての値のブロックを変数のブロックの領域へ（3-24 の ⅵ）
                     self.seed_built_block(&ptr, &coerced);
                 }
@@ -1103,6 +1111,10 @@ impl<'a> GenCtx<'a> {
     /// `let a, mut b = t`（speed_plan.md 2-20）。右辺が組のリテラルで、要素が全部数・文字列などなら、組を作らずに束縛する。
     fn gen_let_tuple(&mut self, targets: &[crate::ast::TupleTarget], value: &Expr) {
         use crate::ast::TupleTarget as T;
+        // 要素ごとの変数で持つ数の `tuple`（3-27 の ⅵ）は変数を写す
+        if self.gen_tuple_local_unpack(targets, value) {
+            return;
+        }
         // `let` の要素を共有するか写すか（VM と同じ `let_bind`・known_bugs.md #59 の ②）: 書き換えられない名前の組だけ共有する（`l`）、ほかは
         // 写して凍らせる（`c`）
         let local_mut = |e: &Expr| ident_name(e).and_then(|n| self.binding_mut.get(n).copied());

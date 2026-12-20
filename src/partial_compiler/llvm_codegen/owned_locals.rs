@@ -404,6 +404,12 @@ impl<'a> GenCtx<'a> {
         // ポインタで持つ `dict` / `set`（3-27 の ⅴ）
         self.owned_dict_cands = self.owned_dict_candidates(params, body);
         self.owned_dicts.clear();
+        // 要素ごとの変数で持つ数の `tuple`（3-27 の ⅵ）
+        self.tuple_local_cands = self.tuple_local_candidates(params, body);
+        self.tuple_locals.clear();
+        // 中身をポインタで読む `bytes`（3-27 の ⅵ）
+        self.bytes_view_cands = self.bytes_view_candidates(params, body);
+        self.bytes_views.clear();
         // ポインタで持つ `str` のローカル（3-13 の ⅰ）
         let cls = self.current_class.clone();
         self.str_local_cands = self.str_local_candidates(params, body, cls.as_deref());

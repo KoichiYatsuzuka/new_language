@@ -1566,6 +1566,12 @@ struct GenCtx<'a> {
     /// この関数でポインタで持てる `dict` / `set` のローカル → 初期化式のポインタと、作った名前（3-27 の ⅴ・`owned_dicts.rs`）
     owned_dict_cands: HashMap<String, (usize, bool)>,
     owned_dicts: HashMap<String, owned_dicts::OwnedDict>,
+    /// この関数で要素ごとの変数で持てる数の `tuple` → (ローカルなら初期化式のポインタ・仮引数なら 0, 要素の型区分) と、持った名前（3-27 の ⅵ・`tuple_locals.rs`）
+    tuple_local_cands: HashMap<String, (usize, Vec<Ty>)>,
+    tuple_locals: HashMap<String, tuple_locals::TupleLocal>,
+    /// この関数で中身をポインタで読む `bytes` の `let` の名前と、写した名前（3-27 の ⅵ・`bytes_views.rs`）
+    bytes_view_cands: HashSet<String>,
+    bytes_views: HashMap<String, bytes_views::BytesView>,
     /// ポインタで持つ `str` のローカルの候補（3-13 の ⅰ・`str_locals.rs`）と、作った領域（名前 → `%_osN`）
     str_local_cands: HashSet<String>,
     str_slots: HashMap<String, String>,
@@ -3204,6 +3210,8 @@ mod field_views;
 mod owned_returns;
 mod owned_stores;
 mod owned_dicts;
+mod tuple_locals;
+mod bytes_views;
 mod owned_lists;
 mod str_locals;
 mod str_views;

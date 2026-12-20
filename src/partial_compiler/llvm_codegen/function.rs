@@ -269,6 +269,10 @@ impl<'a> GenCtx<'a> {
         self.bind_str_params(params, body);
         // ブロックのポインタを持つ `dict` の仮引数と候補（3-3 の ⅳ・`dict_inline.rs`）
         self.bind_dict_addrs(params, body);
+        // 要素ごとの変数で持つ数の `tuple` の仮引数（3-27 の ⅵ・`tuple_locals.rs`）
+        self.bind_tuple_params(params);
+        // 中身をポインタで読む `bytes` の仮引数（3-27 の ⅵ・`bytes_views.rs`）
+        self.bind_bytes_params(params);
         // 別のループの中で回る `let list[str]` の仮引数の配列（3-24 の ⅹⅶ・`text_runs.rs`）
         self.begin_hoisted_text_runs(params, body);
 

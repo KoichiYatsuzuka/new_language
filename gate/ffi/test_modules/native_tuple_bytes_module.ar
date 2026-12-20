@@ -1,0 +1,62 @@
+# native_tuple_bytes_module.ar — 数の `tuple` を要素ごとの変数で持ち、`bytes` の中身をポインタで読む（object_memory_plan.md 3-27 の ⅵ）。
+# gate/ffi/native_tuple_bytes.ar がコンパイル済みで使う。
+
+# リテラルの組: `t[c]`（負の添字も）・`len(t)`・分解（`mut` の左辺も）
+fn literal_pairs(let n: int) -> float:
+    mut acc = 0.0
+    for i in range(n):
+        let t = (i, i * 2, 0.5)
+        let a, mut b, let c = t
+        b += 1
+        acc += t[0] + t[-2] + t[2] * len(t) + a + b + c
+    return acc
+
+fn mk(let i: int) -> tuple[int, int]:
+    return (i, i + 1)
+
+# 呼び出しの結果の組（1 回だけ分解する）と、`_` で残りを捨てる分解
+fn call_pairs(let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        let t: tuple[int, int] = mk(i)
+        let x, _ = t
+        acc += t[0] * t[1] - x + len(t)
+    return acc
+
+# 仮引数の組（入口で 1 回だけ分解する）
+fn scaled(let p: tuple[int, float], let n: int) -> float:
+    mut acc = 0.0
+    for i in range(n):
+        acc += p[0] * i + p[1]
+    return acc
+
+fn pair_sum(let t: tuple[int, int]) -> int:
+    return t[0] + t[1]
+
+# 名前をほかへ渡す組は今までの経路
+fn passed_on(let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        let t = (i, 3)
+        acc += pair_sum(t) + t[1]
+    return acc
+
+# `bytes` の仮引数: 添字（負も）と `len`
+fn byte_sum(let b: bytes) -> int:
+    mut acc = 0
+    for i in range(len(b)):
+        acc += b[i] * (i + 1)
+    return acc + b[-1]
+
+# `bytes` のローカル（リテラルと `bytes(..)`）
+fn local_bytes(let n: int) -> int:
+    let b = b"hello, arrow"
+    let c = bytes([1, 2, 3])
+    mut acc = 0
+    for i in range(n):
+        acc += b[i % len(b)] + c[i % 3]
+    return acc
+
+# 範囲の外は `IndexError`（今までの経路と同じ文面）
+fn byte_at(let b: bytes, let i: int) -> int:
+    return b[i]

@@ -35,6 +35,14 @@ impl<'a> GenCtx<'a> {
             if let Some(r) = self.gen_owned_dict_len(a) {
                 return r;
             }
+            // 要素ごとの変数で持つ数の `tuple`（3-27 の ⅵ）は定数
+            if let Some(r) = self.gen_tuple_local_len(a) {
+                return r;
+            }
+            // 中身をポインタで読む `bytes`（3-27 の ⅵ）
+            if let Some(r) = self.gen_bytes_view_len(a) {
+                return r;
+            }
             // ブロックのポインタを持つ `dict`（3-3 の ⅳ）
             if let Some(r) = self.gen_dict_len(a) {
                 return r;

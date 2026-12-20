@@ -221,8 +221,55 @@ impl<T: ShKind> From<T> for ShRc<T> {
 // ---------------------------------------------------------------------------
 
 /// `bytes` の中身（作った後に変えないバイト列）。[`SharedBytes`] が指す。
-#[derive(Debug)]
-pub struct BytesData(Box<[u8]>);
+///
+/// ⚠ レイアウトは決めてある（`repr(C)`・object_memory_plan.md 3-27 の ⅵ）: 先頭の 8 バイトがバイト列の先頭のポインタ、続く 8 バイトが長さ。
+/// 生成コードはブロックのバイト 16〜23（[`BYTES_PTR_OFFSET`]）と 24〜31（[`BYTES_LEN_OFFSET`]）を読む。中身は `Box<[u8]>` から分けた 2 つで、
+/// 捨てるときに `Box` へ戻す。
+#[repr(C)]
+pub struct BytesData {
+    ptr: NonNull<u8>,
+    len: usize,
+}
+
+/// ブロックの先頭から、バイト列の先頭のポインタと長さまでのバイト数（生成コードが読む・ブロックの頭は 16 バイト）。
+#[allow(dead_code)]
+pub(crate) const BYTES_PTR_OFFSET: usize = 16 + std::mem::offset_of!(BytesData, ptr);
+#[allow(dead_code)]
+pub(crate) const BYTES_LEN_OFFSET: usize = 16 + std::mem::offset_of!(BytesData, len);
+const _: () = assert!(BYTES_PTR_OFFSET == 16 && BYTES_LEN_OFFSET == 24);
+
+// SAFETY: 中身は作った後に変えないバイト列で、`BytesData` だけが持つ（`Box<[u8]>` と同じ）
+unsafe impl Send for BytesData {}
+// SAFETY: 同上（読むだけ）
+unsafe impl Sync for BytesData {}
+
+impl BytesData {
+    fn new(b: Box<[u8]>) -> Self {
+        let len = b.len();
+        // SAFETY: `Box::into_raw` は null でない（空でも並びのぶら下がりのポインタ）
+        let ptr = unsafe { NonNull::new_unchecked(Box::into_raw(b) as *mut u8) };
+        BytesData { ptr, len }
+    }
+
+    #[inline(always)]
+    fn as_slice(&self) -> &[u8] {
+        // SAFETY: `new` が分けた `Box<[u8]>` の先頭と長さ（捨てるまで生きている）
+        unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
+    }
+}
+
+impl Drop for BytesData {
+    fn drop(&mut self) {
+        // SAFETY: `new` が `Box::into_raw` で分けたものを 1 回だけ戻す
+        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(self.ptr.as_ptr(), self.len)) });
+    }
+}
+
+impl std::fmt::Debug for BytesData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("BytesData").field(&self.as_slice()).finish()
+    }
+}
 
 impl ShKind for BytesData {
     #[inline]
@@ -289,7 +336,7 @@ impl std::ops::Deref for SharedBytes {
     type Target = [u8];
     #[inline(always)]
     fn deref(&self) -> &[u8] {
-        &self.0 .0
+        self.0.as_slice()
     }
 }
 
@@ -334,7 +381,7 @@ impl AsRef<[u8]> for SharedBytes {
 impl From<Box<[u8]>> for SharedBytes {
     #[inline]
     fn from(b: Box<[u8]>) -> Self {
-        SharedBytes(ShRc::new(BytesData(b)))
+        SharedBytes(ShRc::new(BytesData::new(b)))
     }
 }
 
