@@ -135,6 +135,22 @@ impl<T: ShKind> ShRc<T> {
         (mgmt::load(this.word_ptr()) & mgmt::COUNT) as usize
     }
 
+    /// ブロックのバイト 0〜7（管理用の 8 バイト）のポインタ（生成コードの持つポインタ・タグ付きのスロットの中身・object_memory_plan.md 3-27 の ⅰ）。
+    #[inline]
+    pub(crate) fn block_ptr(&self) -> *mut u64 {
+        self.word_ptr()
+    }
+
+    /// ブロックの先頭へのポインタ `p` が持つ参照を 1 つ受け取って参照にする（参照カウントは変えない）。
+    ///
+    /// # Safety
+    /// `p` は生きている型 `T` のブロックの [`Self::block_ptr`] で、呼ぶ側が参照を 1 つ持っていること（その参照は返す値が持つ）。
+    #[inline]
+    pub(crate) unsafe fn adopt_block(p: *mut u64) -> Self {
+        // SAFETY: 呼ぶ側の約束。バイト 0〜7 はブロックの先頭（`repr(C)`）
+        ShRc { block: unsafe { NonNull::new_unchecked(p.cast::<ShBlock<T>>()) }, _not_send: PhantomData }
+    }
+
     /// 最後の参照を捨てるときの、中身を捨てて確保を返す経路。
     ///
     /// # Safety
@@ -250,6 +266,22 @@ impl SharedBytes {
     #[inline]
     pub fn addr(&self) -> usize {
         self.0.addr()
+    }
+
+    /// ブロックのバイト 0〜7 のポインタ（[`ShRc::block_ptr`]）。
+    #[inline]
+    pub(crate) fn block_ptr(&self) -> *mut u64 {
+        self.0.block_ptr()
+    }
+
+    /// ポインタが持つ参照を受け取る（[`ShRc::adopt_block`]）。
+    ///
+    /// # Safety
+    /// [`ShRc::adopt_block`] と同じ。
+    #[inline]
+    pub(crate) unsafe fn adopt_block(p: *mut u64) -> Self {
+        // SAFETY: 呼ぶ側の約束
+        SharedBytes(unsafe { ShRc::adopt_block(p) })
     }
 }
 

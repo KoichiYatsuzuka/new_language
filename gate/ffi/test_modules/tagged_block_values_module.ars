@@ -1,0 +1,35 @@
+class Leaf:
+    mut v: int
+    fn get(self) -> int:
+        ...
+    fn __init__(mut self, mut v: int) -> None:
+        ...
+
+
+class Bag:
+    mut a: Any
+    mut u: Union[int,tuple[int,str],None]
+    fn __init__(mut self, mut a: Any, mut u: Union[int,tuple[int,str],None]) -> None:
+        ...
+
+
+fn twice(x: int) -> int:
+    ...
+
+gen upto(n: int) -> int:
+    ...
+
+fn adder(k: int) -> Any:
+    ...
+
+fn kind_of(v: Any) -> str:
+    ...
+
+fn swap_kinds(mut b: Bag, rounds: int) -> list[str]:
+    ...
+
+fn use_each(mut b: Bag) -> list[str]:
+    ...
+
+fn tuple_keys(n: int) -> int:
+    ...

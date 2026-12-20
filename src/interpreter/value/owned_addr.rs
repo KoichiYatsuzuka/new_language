@@ -10,10 +10,15 @@
 // ポインタの位置（どれもバイト 0〜7 = 参照カウントの 8 バイトのポインタ）:
 // - インスタンス: `InstRef::block_ptr`（プレフィックスの後ろのブロックのバイト 0〜7・`inst_ref::mgmt` の bit）
 // - `list` / `dict` / `set`: `SharedColl::block_ptr`（`CollBlock` のバイト 0〜7・同じ bit）
+// - `tuple` / `frozenset` / `bytes`・関数・オーバーロード・生成器関数・クラス・生成器（3-27 の ⅰ）: `ShRc` / `PtRef` / `SharedColl` の
+//   `block_ptr`（ブロックのバイト 0〜7・同じ bit・バイト 8〜15 は組み込みの型記述子のポインタ）
 // - 文字列: `SharedText::head_ptr`（ボックスの頭の `refs`・最上位の bit が共有中・残りが参照カウント）。⚠ 文字列の値は（ボックス, 長さ）なので、
 //   ポインタだけからは値に戻せない（[`to_value`] は `None`）。長さをボックスに持つ形（D-11・3-6）の後に戻せるようにする
 
-use super::{DictData, InstRef, ListData, SetData, SharedColl, Value};
+use super::{
+    ClassValue, DictData, FnValue, GenRef, GeneratorFnValue, InstRef, ListData, OverloadSet, PtRef, SetData, SharedBytes, SharedColl, ShRc,
+    TupleData, Value,
+};
 use crate::shared_text::SharedText;
 
 /// 生成コードが持つポインタの指すオブジェクトの種類（コールバックへ渡す番号・`llvm_codegen/owned.rs` の `ObjTy::heap_kind` が使う）。
@@ -32,11 +37,41 @@ pub enum HeapKind {
     Set = 3,
     /// 文字列のボックス
     Str = 4,
+    /// `tuple` のブロック（3-27 の ⅰ・ここから後も同じ）
+    Tuple = 5,
+    /// `frozenset` のブロック
+    FrozenSet = 6,
+    /// `bytes` のブロック
+    Bytes = 7,
+    /// 関数（クロージャ・バインドメソッドを含む）のブロック
+    Function = 8,
+    /// オーバーロードした関数のブロック
+    OverloadedFn = 9,
+    /// 生成器関数のブロック
+    GeneratorFn = 10,
+    /// クラスのブロック
+    Class = 11,
+    /// 生成器のブロック
+    Generator = 12,
 }
 
 impl HeapKind {
     /// 全部の種類（番号の順）。
-    pub const ALL: [HeapKind; 5] = [HeapKind::Instance, HeapKind::List, HeapKind::Dict, HeapKind::Set, HeapKind::Str];
+    pub const ALL: [HeapKind; 13] = [
+        HeapKind::Instance,
+        HeapKind::List,
+        HeapKind::Dict,
+        HeapKind::Set,
+        HeapKind::Str,
+        HeapKind::Tuple,
+        HeapKind::FrozenSet,
+        HeapKind::Bytes,
+        HeapKind::Function,
+        HeapKind::OverloadedFn,
+        HeapKind::GeneratorFn,
+        HeapKind::Class,
+        HeapKind::Generator,
+    ];
 
     /// コールバックへ渡す番号。
     pub const fn code(self) -> i32 {
@@ -79,6 +114,15 @@ pub unsafe fn retain(p: *mut u64, kind: HeapKind) {
             HeapKind::Dict => SharedColl::<DictData>::retain_block(p),
             HeapKind::Set => SharedColl::<SetData>::retain_block(p),
             HeapKind::Str => SharedText::retain_head(p.cast()),
+            // どれも同じ管理用の 8 バイト（D-1）
+            HeapKind::Tuple
+            | HeapKind::FrozenSet
+            | HeapKind::Bytes
+            | HeapKind::Function
+            | HeapKind::OverloadedFn
+            | HeapKind::GeneratorFn
+            | HeapKind::Class
+            | HeapKind::Generator => super::mgmt::inc(p),
         }
     }
 }
@@ -96,6 +140,8 @@ pub unsafe fn release(p: *mut u64, kind: HeapKind) {
             HeapKind::Dict => SharedColl::<DictData>::release_block(p),
             HeapKind::Set => SharedColl::<SetData>::release_block(p),
             HeapKind::Str => SharedText::release_head(p.cast()),
+            // ほかは値にして捨てる（中身の型ごとの後始末）
+            _ => drop(take_value(p, kind)),
         }
     }
 }
@@ -110,6 +156,14 @@ pub fn of_value(v: &Value, kind: HeapKind) -> Option<*mut u64> {
         (HeapKind::Dict, Value::Dict(d)) => Some(d.block_ptr()),
         (HeapKind::Set, Value::Set(s)) => Some(s.block_ptr()),
         (HeapKind::Str, Value::Str(t)) => Some(t.head_ptr().cast()),
+        (HeapKind::Tuple, Value::Tuple(t)) => Some(t.block_ptr()),
+        (HeapKind::FrozenSet, Value::FrozenSet(t)) => Some(t.block_ptr()),
+        (HeapKind::Bytes, Value::Bytes(b)) => Some(b.block_ptr()),
+        (HeapKind::Function, Value::Function(f)) => Some(f.block_ptr()),
+        (HeapKind::OverloadedFn, Value::OverloadedFn(f)) => Some(f.block_ptr()),
+        (HeapKind::GeneratorFn, Value::GeneratorFn(f)) => Some(f.block_ptr()),
+        (HeapKind::Class, Value::Class(c)) => Some(c.block_ptr()),
+        (HeapKind::Generator, Value::Generator(g)) => Some(g.block_ptr()),
         _ => None,
     }
 }
@@ -127,12 +181,16 @@ pub unsafe fn to_value(p: *mut u64, kind: HeapKind) -> Option<Value> {
             HeapKind::Dict => Value::Dict(SharedColl::<DictData>::clone_from_block(p)),
             HeapKind::Set => Value::Set(SharedColl::<SetData>::clone_from_block(p)),
             HeapKind::Str => return None,
+            _ => {
+                super::mgmt::inc(p);
+                return take_value(p, kind);
+            }
         })
     }
 }
 
 /// 持っているポインタ `p`（種類 `kind`）の参照を受け取って値にする（参照カウントは変えない・生成コードの持っているポインタをアリーナへ
-/// 移す・object_memory_plan.md 3-10）。今はインスタンスだけ（ほかの種類は `None` で、何も受け取らない）。
+/// 移す・object_memory_plan.md 3-10）。インスタンスと 3-27 の ⅰ で足した種類だけ（`list` / `dict` / `set`・文字列は `None` で、何も受け取らない）。
 ///
 /// # Safety
 /// `p` は `kind` のオブジェクトの先頭へのポインタで、呼ぶ側が参照を 1 つ持っていること（`Some` なら、その参照は返す値が持つ）。
@@ -141,6 +199,15 @@ pub unsafe fn take_value(p: *mut u64, kind: HeapKind) -> Option<Value> {
         // SAFETY: 呼ぶ側が守る
         HeapKind::Instance => Some(Value::Instance(unsafe { InstRef::adopt_block(p) })),
         HeapKind::List | HeapKind::Dict | HeapKind::Set | HeapKind::Str => None,
+        // SAFETY: 呼ぶ側が守る（`p` はその種類のブロック）
+        HeapKind::Tuple => Some(Value::Tuple(unsafe { ShRc::<TupleData>::adopt_block(p) })),
+        HeapKind::FrozenSet => Some(Value::FrozenSet(unsafe { ShRc::<SetData>::adopt_block(p) })),
+        HeapKind::Bytes => Some(Value::Bytes(unsafe { SharedBytes::adopt_block(p) })),
+        HeapKind::Function => Some(Value::Function(unsafe { PtRef::<FnValue>::adopt_block(p) })),
+        HeapKind::OverloadedFn => Some(Value::OverloadedFn(unsafe { PtRef::<OverloadSet>::adopt_block(p) })),
+        HeapKind::GeneratorFn => Some(Value::GeneratorFn(unsafe { PtRef::<GeneratorFnValue>::adopt_block(p) })),
+        HeapKind::Class => Some(Value::Class(unsafe { PtRef::<ClassValue>::adopt_block(p) })),
+        HeapKind::Generator => Some(Value::Generator(unsafe { GenRef::adopt_block(p) })),
     }
 }
 
@@ -152,9 +219,10 @@ mod tests {
     #[test]
     fn heap_kind_codes_are_fixed() {
         let codes: Vec<i32> = HeapKind::ALL.iter().map(|k| k.code()).collect();
-        assert_eq!(codes, vec![0, 1, 2, 3, 4]);
+        assert_eq!(codes, (0..13).collect::<Vec<i32>>());
         assert_eq!(HeapKind::from_code(4), Some(HeapKind::Str));
-        assert_eq!(HeapKind::from_code(5), None);
+        assert_eq!(HeapKind::from_code(12), Some(HeapKind::Generator));
+        assert_eq!(HeapKind::from_code(13), None);
     }
 
     /// ポインタで足した参照・減らした参照が、Rust の参照カウントと同じ 8 バイトを数える。
@@ -177,6 +245,31 @@ mod tests {
         drop(v);
         assert_eq!(l.strong_count(), 1);
         assert!(of_value(&Value::Int(1), HeapKind::List).is_none());
+    }
+
+    /// 3-27 の ⅰ で足した種類（`tuple` / `bytes` / `frozenset`）も、ポインタと値を行き来し、足した参照・減らした参照が Rust の参照カウントと同じ。
+    #[test]
+    fn block_kinds_round_trip() {
+        use super::super::ShRc;
+        let t = ShRc::new(TupleData::new(vec![Value::Int(1)]));
+        let cases = [
+            (Value::Tuple(t.clone()), HeapKind::Tuple),
+            (Value::bytes(vec![7u8]), HeapKind::Bytes),
+            (Value::FrozenSet(ShRc::new(SetData::from(vec![Value::Int(2)]))), HeapKind::FrozenSet),
+        ];
+        for (v, kind) in cases {
+            let p = of_value(&v, kind).expect("a block");
+            assert!(of_value(&v, HeapKind::List).is_none());
+            // SAFETY: `v` が生かしている。足した 1 つを値にして捨てる・足して手放す
+            unsafe {
+                let w = to_value(p, kind).expect("a value");
+                assert!(crate::interpreter::Interpreter::values_eq_pure(&w, &v).unwrap_or(false));
+                drop(w);
+                retain(p, kind);
+                release(p, kind);
+            }
+        }
+        assert_eq!(ShRc::strong_count(&t), 1);
     }
 
     /// 持っているポインタにしたインスタンスを、参照カウントを変えずに値へ戻せる（3-10 の生成の結果をアリーナへ移す経路）。

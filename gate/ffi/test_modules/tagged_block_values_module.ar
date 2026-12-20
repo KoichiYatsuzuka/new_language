@@ -1,0 +1,98 @@
+# tagged_block_values_module.ar — 型の決まらないフィールド（タグ付きのスロット）に、ブロックで持つ値（set・tuple・frozenset・bytes・関数・
+# クロージャ・バインドメソッド・クラス・生成器）を置く（object_memory_plan.md 3-27 の ⅰ: ボックスに入れずブロックのポインタを置く）。
+# gate/ffi/tagged_block_values.ar がコンパイル済みと VM の両方で使う。
+
+class Leaf:
+    mut v: int
+
+    fn get(let self) -> int:
+        return self.v
+
+class Bag:
+    mut a: Any
+    mut u: Union[int, tuple[int, str], None]
+
+fn twice(let x: int) -> int:
+    return x * 2
+
+gen upto(let n: int) -> int:
+    for i in range(n):
+        yield i
+
+fn adder(let k: int) -> Any:
+    fn add(let x: int) -> int:
+        return x + k
+    return add
+
+# 値の種類の名前（`Any` から読み戻す）
+fn kind_of(let v: Any) -> str:
+    if v is tuple:
+        return "tuple"
+    if v is frozenset:
+        return "frozenset"
+    if v is set:
+        return "set"
+    if v is bytes:
+        return "bytes"
+    if v is Leaf:
+        return "Leaf"
+    return "other"
+
+# 種類を反復ごとに入れ替える（前の値を捨てる経路を全部通る）。最後に置いた値の種類の並びを返す
+fn swap_kinds(mut b: Bag, let rounds: int) -> list[str]:
+    mut seen: list[str] = []
+    for i in range(rounds):
+        b.a = {i, i + 1}
+        b.a = (i, "p")
+        b.a = frozenset([i])
+        b.a = bytes([i % 256])
+        b.a = twice
+        b.a = adder(i)
+        b.a = Leaf(i).get
+        b.a = Leaf
+        b.a = upto(3)
+        b.u = (i, "u")
+        b.u = i
+    seen.append(kind_of(b.u))
+    b.a = (rounds, "end")
+    seen.append(kind_of(b.a))
+    return seen
+
+# 置いた値をそれぞれ使う
+fn use_each(mut b: Bag) -> list[str]:
+    mut out: list[str] = []
+    b.a = {3, 1, 2}
+    out.append(str(len(b.a)))
+    b.a = (7, "seven")
+    out.append(str(b.a[0]) + b.a[1])
+    b.a = frozenset([5, 5, 6])
+    out.append(str(len(b.a)))
+    b.a = bytes([65, 66])
+    out.append(str(b.a[1]))
+    b.a = twice
+    out.append(str(b.a(21)))
+    b.a = adder(10)
+    out.append(str(b.a(5)))
+    b.a = Leaf(9).get
+    out.append(str(b.a()))
+    b.a = Leaf
+    out.append(str(b.a(4).v))
+    b.a = upto(4)
+    mut total = 0
+    for x in b.a:
+        total += x
+    out.append(str(total))
+    b.u = (1, "one")
+    out.append(str(b.u))
+    return out
+
+# タプルを辞書のキーにする（辞書の表のキーもタグ付きの 16 バイト）
+fn tuple_keys(let n: int) -> int:
+    mut d: dict[tuple[int, int], int] = {}
+    for i in range(n):
+        d[(i, i + 1)] = i
+    mut hit = 0
+    for i in range(n):
+        if (i, i + 1) in d:
+            hit += d[(i, i + 1)]
+    return hit

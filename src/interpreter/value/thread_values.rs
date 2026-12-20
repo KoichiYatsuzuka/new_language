@@ -165,6 +165,22 @@ impl<T: PerThread> PtRef<T> {
         let holder = ShRc::get_mut(&mut this.0).expect("a fresh reference has no other holder");
         Rc::make_mut(&mut holder.owner)
     }
+
+    /// ブロックのバイト 0〜7（管理用の 8 バイト）のポインタ（[`ShRc::block_ptr`]・object_memory_plan.md 3-27 の ⅰ）。
+    #[inline]
+    pub(crate) fn block_ptr(&self) -> *mut u64 {
+        self.0.block_ptr()
+    }
+
+    /// ポインタが持つ参照を受け取る（[`ShRc::adopt_block`]）。
+    ///
+    /// # Safety
+    /// [`ShRc::adopt_block`] と同じ（`p` はこの `T` の値の [`Self::block_ptr`]）。
+    #[inline]
+    pub(crate) unsafe fn adopt_block(p: *mut u64) -> Self {
+        // SAFETY: 呼ぶ側の約束
+        PtRef(unsafe { ShRc::adopt_block(p) })
+    }
 }
 
 impl PtRef<super::FnValue> {

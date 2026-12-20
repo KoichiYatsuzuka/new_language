@@ -19,7 +19,10 @@ fn values_round_trip() {
         (Value::str("héllo"), tag::STR),
         (list, tag::LIST),
         (Value::Complex(1.0, 2.0), tag::BOXED),
-        (Value::Tuple(ShRc::new(TupleData::new(vec![Value::Int(1), Value::str("t")]))), tag::BOXED),
+        (Value::Tuple(ShRc::new(TupleData::new(vec![Value::Int(1), Value::str("t")]))), tag::TUPLE),
+        (Value::Set(SetRef::new(SetData::from(vec![Value::Int(3)]))), tag::SET),
+        (Value::FrozenSet(ShRc::new(SetData::from(vec![Value::str("f")]))), tag::FROZENSET),
+        (Value::bytes(vec![1, 2, 3]), tag::BYTES),
     ];
     for (v, want) in cases {
         let mut s = slot();
@@ -55,6 +58,27 @@ fn the_slot_holds_one_reference() {
         drop_at(p);
     }
     assert_eq!(crate::shared_text::SharedText::ref_count(&t), 1);
+}
+
+/// ブロックで持つ値（3-27 の ⅰ）はボックスに入れずブロックの先頭へのポインタを置き、スロットが参照を 1 つ持つ。
+#[test]
+fn block_values_are_held_by_pointer() {
+    let t = ShRc::new(TupleData::new(vec![Value::Int(1)]));
+    let mut s = slot();
+    let p = s.as_mut_ptr();
+    // SAFETY: 空のスロットに書き、読み、捨てる
+    unsafe {
+        write(p, Value::Tuple(t.clone()));
+        assert_eq!((*p, *p.add(1)), (tag::TUPLE, t.block_ptr() as u64));
+        assert_eq!(ShRc::strong_count(&t), 2);
+        {
+            let seen = view(p);
+            assert!(matches!(&*seen, Value::Tuple(x) if ShRc::ptr_eq(x, &t)));
+        }
+        assert_eq!(ShRc::strong_count(&t), 2);
+        drop_at(p);
+    }
+    assert_eq!(ShRc::strong_count(&t), 1);
 }
 
 /// 数のポインタは種類が合うときだけ。同じ種類の何も持たない値だけを上書きする。外の関数を呼ばずに写せる種類。

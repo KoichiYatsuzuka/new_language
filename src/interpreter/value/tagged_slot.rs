@@ -1,15 +1,17 @@
-// value/tagged_slot.rs — 型の決まらないスロットの、タグ付きの 16 バイト（object_memory_plan.md D-13・3-6 の ⅱ）。
+// value/tagged_slot.rs — 型の決まらないスロットの、タグ付きの 16 バイト（object_memory_plan.md D-13・3-6 の ⅱ・3-27 の ⅰ）。
 //
 // インスタンスのスロットのうち、宣言の型から種類が決まらないもの（`Any`・Union・`tuple` など・`SlotKind::Val`）は、`Value`（32 バイト）ではなく
 // バイト 0〜7 のタグとバイト 8〜15 の中身の 16 バイトに置く（C で書くと `struct { uint64_t tag; union { int64_t i; double f; uint64_t b; void *p; }; }`）:
 // - `None`・`int`・`float`・`bool` は中身に値そのもの
-// - `str` / `list` / `dict` / Arrow のインスタンスは中身にポインタ（`SharedText` / `ListRef` / `DictRef` / `InstRef` のビット・スロットが参照を 1 つ持つ）
-// - ほかの珍しい値（`complex`・`tuple`・関数の値・Python のオブジェクトなど）は `Value` を入れた別のボックス（`Box<Value>`）のポインタ
-// D-13 の「オブジェクト」のタグは、`str` / `list` / `dict` / インスタンスに分けた（全種類のオブジェクトのバイト 8〜15 を型記述子へのポインタに
-// そろえるのは別の段で、それまではポインタから種類が分からない）。
-// ⚠ タグの番号は `.arc` の生成コードが読みうるので、変えたら `arc_format::OBJECT_LAYOUT` を上げ、足すときは末尾に足す。
+// - `str` は中身にボックスのポインタ（`SharedText` のビット）
+// - ブロックで持つ値（`list` / `dict` / `set`・インスタンス・`tuple` / `frozenset` / `bytes`・関数〔クロージャ・バインドメソッドを含む〕・
+//   オーバーロード・生成器関数・クラス・生成器）は中身にブロックの先頭へのポインタ（参照のビット・スロットが参照を 1 つ持つ）。タグは
+//   `Value` の種類ごと。ブロックのバイト 8〜15 は型記述子のポインタ（D-4・D-13）なので、生成コードはポインタから型を読める
+// - ほかの珍しい値（`complex`・Python のオブジェクト・スライスなど）は `Value` を入れた別のボックス（`Box<Value>`）のポインタ（タグ `BOXED`）
+// ⚠ タグの番号は `.arc` の生成コードが読みうるので、変えたら `arc_format::OBJECT_LAYOUT` を上げ、足すときは末尾に足す。古い生成コードは
+//   知らないタグ（`BOXED` より大きい）を実行時の表へ回す（`@_ar_tagged_drop`・`@_ar_inst_drop` の走査・3-27 の ⅰ で `SET` から後を足した）。
 //
-// 読み書きは `instance.rs` のスロットの関数（`write_slot` / `drop_slot` / `view_slot` など）だけが呼ぶ。
+// 読み書きは `instance.rs` のスロットの関数（`write_slot` / `drop_slot` / `view_slot` など）と `dict_table.rs` のキーだけが呼ぶ。
 
 use super::*;
 
@@ -25,7 +27,25 @@ pub(crate) mod tag {
     pub const INST: u64 = 7;
     /// `Value` を入れた別のボックス（`Box<Value>`）のポインタ
     pub const BOXED: u64 = 8;
+    // 3-27 の ⅰ: ブロックの先頭へのポインタ（それまでは `BOXED`）
+    pub const SET: u64 = 9;
+    pub const TUPLE: u64 = 10;
+    pub const FROZENSET: u64 = 11;
+    pub const BYTES: u64 = 12;
+    pub const FUNCTION: u64 = 13;
+    pub const OVERLOADED_FN: u64 = 14;
+    pub const GENERATOR_FN: u64 = 15;
+    pub const CLASS: u64 = 16;
+    pub const GENERATOR: u64 = 17;
 }
+
+// 中身に置く参照は、どれもブロックのポインタ 1 つ（ビットのまま置く・読む）
+const _: () = {
+    use std::mem::size_of;
+    assert!(size_of::<SetRef>() == 8 && size_of::<ShRc<TupleData>>() == 8 && size_of::<ShRc<SetData>>() == 8);
+    assert!(size_of::<SharedBytes>() == 8 && size_of::<PtRef<FnValue>>() == 8 && size_of::<PtRef<OverloadSet>>() == 8);
+    assert!(size_of::<PtRef<GeneratorFnValue>>() == 8 && size_of::<PtRef<ClassValue>>() == 8 && size_of::<GenRef>() == 8);
+};
 
 /// 空のスロット `p`（16 バイト）に `v` を置く（スロットが参照を持つ）。
 ///
@@ -69,6 +89,42 @@ pub(crate) unsafe fn write(p: *mut u64, v: Value) {
                 std::ptr::write(body as *mut InstRef, r);
                 tag::INST
             }
+            Value::Set(r) => {
+                std::ptr::write(body as *mut SetRef, r);
+                tag::SET
+            }
+            Value::Tuple(r) => {
+                std::ptr::write(body as *mut ShRc<TupleData>, r);
+                tag::TUPLE
+            }
+            Value::FrozenSet(r) => {
+                std::ptr::write(body as *mut ShRc<SetData>, r);
+                tag::FROZENSET
+            }
+            Value::Bytes(r) => {
+                std::ptr::write(body as *mut SharedBytes, r);
+                tag::BYTES
+            }
+            Value::Function(r) => {
+                std::ptr::write(body as *mut PtRef<FnValue>, r);
+                tag::FUNCTION
+            }
+            Value::OverloadedFn(r) => {
+                std::ptr::write(body as *mut PtRef<OverloadSet>, r);
+                tag::OVERLOADED_FN
+            }
+            Value::GeneratorFn(r) => {
+                std::ptr::write(body as *mut PtRef<GeneratorFnValue>, r);
+                tag::GENERATOR_FN
+            }
+            Value::Class(r) => {
+                std::ptr::write(body as *mut PtRef<ClassValue>, r);
+                tag::CLASS
+            }
+            Value::Generator(r) => {
+                std::ptr::write(body as *mut GenRef, r);
+                tag::GENERATOR
+            }
             v => {
                 *body = Box::into_raw(Box::new(v)) as u64;
                 tag::BOXED
@@ -93,6 +149,15 @@ pub(super) unsafe fn drop_at(p: *mut u64) {
             tag::DICT => std::ptr::drop_in_place(body as *mut DictRef),
             tag::INST => std::ptr::drop_in_place(body as *mut InstRef),
             tag::BOXED => drop(Box::from_raw(*body as *mut Value)),
+            tag::SET => std::ptr::drop_in_place(body as *mut SetRef),
+            tag::TUPLE => std::ptr::drop_in_place(body as *mut ShRc<TupleData>),
+            tag::FROZENSET => std::ptr::drop_in_place(body as *mut ShRc<SetData>),
+            tag::BYTES => std::ptr::drop_in_place(body as *mut SharedBytes),
+            tag::FUNCTION => std::ptr::drop_in_place(body as *mut PtRef<FnValue>),
+            tag::OVERLOADED_FN => std::ptr::drop_in_place(body as *mut PtRef<OverloadSet>),
+            tag::GENERATOR_FN => std::ptr::drop_in_place(body as *mut PtRef<GeneratorFnValue>),
+            tag::CLASS => std::ptr::drop_in_place(body as *mut PtRef<ClassValue>),
+            tag::GENERATOR => std::ptr::drop_in_place(body as *mut GenRef),
             _ => {}
         }
     }
@@ -128,7 +193,17 @@ pub(crate) unsafe fn view<'a>(p: *mut u64) -> ElemRef<'a> {
             tag::LIST => ElemRef::view(Value::List(std::ptr::read(body as *const ListRef))),
             tag::DICT => ElemRef::view(Value::Dict(std::ptr::read(body as *const DictRef))),
             tag::INST => ElemRef::view(Value::Instance(std::ptr::read(body as *const InstRef))),
-            _ => ElemRef::Ref(&*(*body as *const Value)),
+            tag::SET => ElemRef::view(Value::Set(std::ptr::read(body as *const SetRef))),
+            tag::TUPLE => ElemRef::view(Value::Tuple(std::ptr::read(body as *const ShRc<TupleData>))),
+            tag::FROZENSET => ElemRef::view(Value::FrozenSet(std::ptr::read(body as *const ShRc<SetData>))),
+            tag::BYTES => ElemRef::view(Value::Bytes(std::ptr::read(body as *const SharedBytes))),
+            tag::FUNCTION => ElemRef::view(Value::Function(std::ptr::read(body as *const PtRef<FnValue>))),
+            tag::OVERLOADED_FN => ElemRef::view(Value::OverloadedFn(std::ptr::read(body as *const PtRef<OverloadSet>))),
+            tag::GENERATOR_FN => ElemRef::view(Value::GeneratorFn(std::ptr::read(body as *const PtRef<GeneratorFnValue>))),
+            tag::CLASS => ElemRef::view(Value::Class(std::ptr::read(body as *const PtRef<ClassValue>))),
+            tag::GENERATOR => ElemRef::view(Value::Generator(std::ptr::read(body as *const GenRef))),
+            tag::BOXED => ElemRef::Ref(&*(*body as *const Value)),
+            t => unreachable!("unknown tagged slot tag {t}"),
         }
     }
 }

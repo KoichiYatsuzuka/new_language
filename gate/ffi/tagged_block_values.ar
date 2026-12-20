@@ -1,0 +1,20 @@
+# tagged_block_values.ar — 型の決まらないフィールド（タグ付きのスロット）に、ブロックで持つ値（set・tuple・frozenset・bytes・関数・
+# クロージャ・バインドメソッド・クラス・生成器）を置いて読み書きする（object_memory_plan.md 3-27 の ⅰ）。
+# 作ったオブジェクトを手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.tagged_block_values_module as m
+from ..lib.check import check_eq
+
+mut b = m.Bag(None, None)
+check_eq(m.swap_kinds(b, 300), ["other", "tuple"], "every kind replaced 300 times")
+check_eq(m.use_each(b), ["3", "7seven", "2", "66", "42", "15", "9", "4", "6", "(1, 'one')"], "each kind is used from the slot")
+check_eq(m.tuple_keys(200), 19900, "tuple keys in a dict")
+
+# VM の側でも同じスロットを読み書きする
+b.a = (1, 2)
+check_eq(b.a, (1, 2), "a tuple written by the VM")
+b.a = m.twice
+check_eq(b.a(4), 8, "a function written by the VM")
+mut c = m.Bag(m.Leaf, (2, "x"))
+check_eq(c.a(3).v, 3, "a class passed to the constructor")
+check_eq(c.u, (2, "x"), "a tuple in a Union slot")
+print("ok")

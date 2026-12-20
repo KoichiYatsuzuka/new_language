@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (432 files, 197395 lines)
+src/  (432 files, 197645 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (243)
@@ -352,7 +352,7 @@ src/  (432 files, 197395 lines)
     value/
       callables.rs (1244)
       class_ptr.rs (461)
-      coll_ref.rs (679)
+      coll_ref.rs (689)
       collections.rs (759)
       core.rs (683)
       dict_table.rs (269)
@@ -366,14 +366,14 @@ src/  (432 files, 197395 lines)
       mod.rs (53)
       native.rs (616)
       objects.rs (284)
-      owned_addr.rs (218)
+      owned_addr.rs (311)
       ptr.rs (960)
-      sh_rc.rs (332)
+      sh_rc.rs (364)
       share_mark.rs (201)
-      tagged_slot.rs (213)
+      tagged_slot.rs (288)
       thread_classes.rs (189)
       thread_owned.rs (223)
-      thread_values.rs (354)
+      thread_values.rs (370)
       class_ptr/
         tests.rs (123)
       coll_ref/
@@ -399,7 +399,7 @@ src/  (432 files, 197395 lines)
       sh_rc/
         tests.rs (117)
       tagged_slot/
-        tests.rs (84)
+        tests.rs (108)
       thread_classes/
         tests.rs (78)
       thread_owned/
@@ -789,7 +789,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   native_object_access_plan.md (634)
   native_slowdown_analysis.md (230)
   object_memory_1_3_upper_bound.md (98)
-  object_memory_log.md (362)
+  object_memory_log.md (364)
   pandas_import_plan.md (492)
   PHASE_R1_RESULTS.md (741)
   PHASE5_PLAN.md (427)
