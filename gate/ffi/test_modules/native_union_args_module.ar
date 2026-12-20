@@ -1,0 +1,109 @@
+# native_union_args_module.ar — 引数の静的な型が Union の呼び出しを、呼ぶ側でタグを分けて具体化した変種へ（object_memory_plan.md 3-27 の ⅸ）。
+# gate/ffi/native_union_args.ar が読む。コンパイルした実行と VM が同じ値を返すことを確かめる。
+
+class Pt:
+    mut x: int
+    mut y: int
+
+fn inc(let v: Union[int, None]) -> int:
+    if v is None:
+        return 0
+    return v + 1
+
+fn half(let v: Union[int, float]) -> float:
+    if v is int:
+        return float(v) * 2.0
+    return v / 2.0
+
+fn area(let s: Union[Pt, None]) -> int:
+    if s is Pt:
+        return s.x * s.y
+    return -1
+
+fn grow(mut s: Union[Pt, None]) -> int:
+    if s is Pt:
+        s.x += 1
+        return s.x
+    return 0
+
+fn keep(let v: Union[int, None]) -> Union[int, None]:
+    if v is None:
+        return None
+    return v * 10
+
+fn kind(let v: Union[int, float, Pt, str, None]) -> int:
+    if v is int:
+        return 1
+    if v is float:
+        return 2
+    if v is Pt:
+        return 3
+    if v is str:
+        return len(v) + 4
+    return 4
+
+# `for` の変数（タグ付きのローカル）を渡す
+fn sum_loop(let xs: list[Union[int, None]]) -> int:
+    mut acc = 0
+    for x in xs:
+        acc += inc(x)
+    return acc
+
+# 添字の読み（ハンドル）を渡す
+fn sum_index(let xs: list[Union[int, None]]) -> int:
+    mut acc = 0
+    for i in range(len(xs)):
+        acc += inc(xs[i])
+    return acc
+
+fn halves(let xs: list[Union[int, float]]) -> float:
+    mut acc = 0.0
+    for x in xs:
+        acc += half(x)
+    for i in range(len(xs)):
+        acc += half(xs[i])
+    return acc
+
+fn areas(let ps: list[Union[Pt, None]]) -> int:
+    mut acc = 0
+    for p in ps:
+        acc += area(p)
+    for i in range(len(ps)):
+        acc += area(ps[i])
+    return acc
+
+# `mut` の仮引数はインスタンスを共有する（呼んだ後の値が見える）
+fn grow_all(mut ps: list[Union[Pt, None]]) -> int:
+    mut acc = 0
+    for i in range(len(ps)):
+        acc += grow(ps[i])
+    return acc
+
+fn keeps(let xs: list[Union[int, None]]) -> int:
+    mut acc = 0
+    for x in xs:
+        let r = keep(x)
+        if r is int:
+            acc += r
+        else:
+            acc += 1000
+    return acc
+
+# 要素が 5 つの Union（`str` / `None` は元の関数）
+fn kinds(let xs: list[Union[int, float, Pt, str, None]]) -> int:
+    mut acc = 0
+    for x in xs:
+        acc = acc * 5 + kind(x)
+    return acc
+
+fn pick(let i: int) -> Union[int, None]:
+    if i % 3 == 0:
+        return None
+    return i
+
+# 呼び出しの結果を渡す
+fn from_calls(let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        acc += inc(pick(i))
+    return acc

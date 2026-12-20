@@ -1,0 +1,20 @@
+# native_union_args.ar — 引数の静的な型が Union の呼び出しを、呼ぶ側でタグを分けて具体化した変種へ（object_memory_plan.md 3-27 の ⅸ）。
+# 答えは VM で同じモジュールを走らせて得た値（コンパイルしない実行と同じ）。
+import test_modules.native_union_args_module as m
+from ..lib.check import check_eq
+
+let xs: list[Union[int, None]] = [1, None, 5, None, 9]
+check_eq(m.sum_loop(xs), 18, "loop variable: int calls the variant, None the generic function")
+check_eq(m.sum_index(xs), 18, "subscript value by its tag")
+let fs: list[Union[int, float]] = [3, 1.5, 4, 2.0]
+check_eq(m.halves(fs), 31.5, "int and float variants")
+let ps: list[Union[m.Pt, None]] = [m.Pt(2, 3), None, m.Pt(4, 5)]
+check_eq(m.areas(ps), 50, "class variant by the type descriptor")
+mut gs: list[Union[m.Pt, None]] = [m.Pt(1, 1), None, m.Pt(7, 1)]
+check_eq(m.grow_all(gs), 10, "mut parameter of a variant")
+check_eq(m.grow_all(gs), 12, "the instances were changed in place")
+check_eq(m.keeps(xs), 2150, "Union result from both paths")
+let ks: list[Union[int, float, m.Pt, str, None]] = [1, 2.5, m.Pt(1, 2), None, "s", 7]
+check_eq(m.kinds(ks), 4876, "five members: str and None take the generic function")
+check_eq(m.from_calls(10), 33, "call result passed by its tag")
+print("ok")

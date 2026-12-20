@@ -1523,6 +1523,11 @@ pub struct ArCallbacks {
     /// (タグ付きの 16 バイトのポインタ) → その値をアリーナへ積んだハンドル（参照を 1 つ足す・16 バイトはそのまま）。生成コードがタグ付きのローカルを
     /// ハンドルを受けるコールバックへ渡すときの変換（field 141 `obj_to_handle` はブロックの種類だけで、`str` / `list` / ボックス入りを戻せない）
     pub tagged_handle: extern "C" fn(*mut u64) -> i64,
+    // ── ハンドルの値のタグと中身（field 166・object_memory_plan.md 3-27 の ⅸ） ──
+    /// (ハンドル, 16 バイトの書き先) → 値のタグと中身を書く（参照は足さない・借りる）。`None` / `int` / `float` / `bool` / インスタンス（中身はブロックの
+    /// ポインタ）だけをそのタグで書き、ほかはタグ `BOXED`（呼ぶ側はその値を今までどおりハンドルで扱う）。生成コードが Union / `Any` の引数を具体化した変種へ
+    /// 分けるときに使う（`spec.rs` の `SpecPlan::dispatch`）
+    pub handle_tagged: extern "C" fn(i64, *mut u64),
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

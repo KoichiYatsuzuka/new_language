@@ -107,6 +107,11 @@ impl<'a> GenCtx<'a> {
         self.tagged_views.get(ident_name(e)?).cloned()
     }
 
+    /// `e` がタグ付きの束縛の名前なら、そのタグと中身の領域（`[2 x i64]`・読めなかったらタグは [`NO_TAG`]・3-27 の ⅸ）。
+    pub(super) fn tagged_view_slot(&self, e: &Expr) -> Option<String> {
+        self.tagged_view_of(e).map(|v| v.slot)
+    }
+
     /// 束縛 `v` の (タグ, 中身のポインタ) を読むコードを出す。
     fn load_tagged_view(&mut self, v: &TaggedView) -> (String, String) {
         let tag = self.fresh_reg();
@@ -222,8 +227,18 @@ impl<'a> GenCtx<'a> {
         if self.locals.contains_key(target) || self.tagged_views.contains_key(target) {
             return false;
         }
+        // タグで分ける呼び出し（3-27 の ⅸ）の引数には渡してよい: `func` の式のポインタ → 分ける引数の位置。分ける先が数だけの呼び出しに限る
+        // （クラスの変種へはハンドルで渡すので、ループ変数を 16 バイトで持つと呼ぶたびに `CB_TAGGED_HANDLE` で積むことになり、今までの反復より遅い）
+        let mut pass = HashMap::new();
+        loop_dispatch_calls(body, &mut |func| {
+            if let Some((pos, arms)) = self.spec_dispatch_at(func as *const Expr as usize) {
+                if arms.iter().all(|(m, _)| m == "int" || m == "float") {
+                    pass.insert(func as *const Expr as usize, pos);
+                }
+            }
+        });
         let mut ok = true;
-        loop_scan_stmts(body, target, false, &mut ok);
+        loop_scan_stmts(body, target, false, &pass, &mut ok);
         ok
     }
 
@@ -290,16 +305,16 @@ impl<'a> GenCtx<'a> {
 }
 
 /// ループの本体を走査する（[`GenCtx::tagged_elem_loop_ok`]）: `t` が `t is T` と `t.f`（読み）のほかに現れたら `ok` を偽にする。
-fn loop_scan_stmts(body: &[Stmt], t: &str, nested: bool, ok: &mut bool) {
+fn loop_scan_stmts(body: &[Stmt], t: &str, nested: bool, pass: &HashMap<usize, usize>, ok: &mut bool) {
     for st in body {
         if !*ok {
             return;
         }
-        loop_scan_stmt(st, t, nested, ok);
+        loop_scan_stmt(st, t, nested, pass, ok);
     }
 }
 
-fn loop_scan_stmt(stmt: &Stmt, t: &str, nested: bool, ok: &mut bool) {
+fn loop_scan_stmt(stmt: &Stmt, t: &str, nested: bool, pass: &HashMap<usize, usize>, ok: &mut bool) {
     crate::decl_names::each_declared_name(stmt, &mut |n, _, _| {
         if n == t {
             *ok = false;
@@ -313,23 +328,23 @@ fn loop_scan_stmt(stmt: &Stmt, t: &str, nested: bool, ok: &mut bool) {
         }
     }
     crate::stmt_walk::each_subpart(stmt, &mut |part| match part {
-        StmtPart::Expr(e) | StmtPart::MatchPattern(e) => loop_scan_expr(e, t, nested, ok),
-        StmtPart::Control(b) => loop_scan_stmts(b, t, nested, ok),
+        StmtPart::Expr(e) | StmtPart::MatchPattern(e) => loop_scan_expr(e, t, nested, pass, ok),
+        StmtPart::Control(b) => loop_scan_stmts(b, t, nested, pass, ok),
         StmtPart::ForTarget(n) | StmtPart::ExceptAlias(n) | StmtPart::TargetName(n) => {
             if n == t {
                 *ok = false;
             }
         }
-        StmtPart::FnBody { body, .. } => loop_scan_stmts(body, t, true, ok),
+        StmtPart::FnBody { body, .. } => loop_scan_stmts(body, t, true, pass, ok),
         StmtPart::GenBody(b) | StmtPart::AsyncBody(b) | StmtPart::TypeBody(b) | StmtPart::ProtocolBody(b) => {
-            loop_scan_stmts(b, t, true, ok)
+            loop_scan_stmts(b, t, true, pass, ok)
         }
         // 別のモジュールの本体（このフレームの名前とは無関係）
         StmtPart::ModuleBody(_) => {}
     });
 }
 
-fn loop_scan_expr(expr: &Expr, t: &str, nested: bool, ok: &mut bool) {
+fn loop_scan_expr(expr: &Expr, t: &str, nested: bool, pass: &HashMap<usize, usize>, ok: &mut bool) {
     if !nested {
         match expr {
             Expr::IsType { expr: e, .. } if ident_name(e) == Some(t) => return,
@@ -339,6 +354,18 @@ fn loop_scan_expr(expr: &Expr, t: &str, nested: bool, ok: &mut bool) {
                 return;
             }
             Expr::Attr { object, .. } if ident_name(object) == Some(t) => return,
+            // タグで分ける呼び出しの、分ける位置の引数（ほかの引数と `func` は続けて見る・3-27 の ⅸ）
+            Expr::Call { func, args, .. }
+                if pass.get(&(&**func as *const Expr as usize)).is_some_and(|&p| args.get(p).is_some_and(|a| ident_name(a.expr()) == Some(t))) =>
+            {
+                let p = pass[&(&**func as *const Expr as usize)];
+                for (i, a) in args.iter().enumerate() {
+                    if i != p {
+                        loop_scan_expr(a.expr(), t, nested, pass, ok);
+                    }
+                }
+                return;
+            }
             _ => {}
         }
     }
@@ -347,12 +374,36 @@ fn loop_scan_expr(expr: &Expr, t: &str, nested: bool, ok: &mut bool) {
         return;
     }
     crate::expr_walk::each_subpart(expr, &mut |part| match part {
-        SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => loop_scan_expr(e, t, nested, ok),
-        SubPart::Body(b) => loop_scan_stmts(b, t, nested, ok),
+        SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => loop_scan_expr(e, t, nested, pass, ok),
+        SubPart::Body(b) => loop_scan_stmts(b, t, nested, pass, ok),
         SubPart::ForTarget(n) => {
             if n == t {
                 *ok = false;
             }
         }
+    });
+}
+
+/// `body`（同じフレーム・入れ子の関数は見ない）の中の、名前を呼ぶ呼び出し `f(..)` の `func` ごとに `out` を呼ぶ（[`GenCtx::tagged_elem_loop_ok`]）。
+fn loop_dispatch_calls(body: &[Stmt], out: &mut dyn FnMut(&Expr)) {
+    for st in body {
+        crate::stmt_walk::each_subpart(st, &mut |part| match part {
+            StmtPart::Expr(e) | StmtPart::MatchPattern(e) => loop_dispatch_calls_expr(e, out),
+            StmtPart::Control(b) => loop_dispatch_calls(b, out),
+            _ => {}
+        });
+    }
+}
+
+fn loop_dispatch_calls_expr(e: &Expr, out: &mut dyn FnMut(&Expr)) {
+    if let Expr::Call { func, .. } = e {
+        if ident_name(func).is_some() {
+            out(func);
+        }
+    }
+    crate::expr_walk::each_subpart(e, &mut |part| match part {
+        SubPart::Plain(x) | SubPart::Control(x) | SubPart::MatchPattern(x) => loop_dispatch_calls_expr(x, out),
+        SubPart::Body(b) => loop_dispatch_calls(b, out),
+        SubPart::ForTarget(_) => {}
     });
 }

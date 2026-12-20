@@ -544,7 +544,7 @@ fn cb_can_fail(field: usize) -> bool {
             | CB_COMPACT_MANY | CB_MAKE_CELL | CB_GET_CELL | CB_SET_CELL | CB_ENTER_METHOD_CTX | CB_LEAVE_METHOD_CTX | CB_METHOD_GUARD
             | CB_SET_FRESH | CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_NEW_INSTANCE
             | CB_ELEM_NUM_PTR | CB_ITER_DROP | CB_EXC_PENDING | CB_CATCH_EXCEPTION | CB_EXC_MATCH | CB_CATCH_PENDING | CB_HANDLED_IS | CB_HANDLED_ADDR | CB_END_HANDLING | CB_PENDING_FLAG | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_FN_TYPED_PTR | CB_LIST_APPEND
-            | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_TAGGED_HANDLE | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
+            | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_TAGGED_HANDLE | CB_HANDLE_TAGGED | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
             // 部分が定数・数・`str` のスロットや領域だけの連結（3-13 の ⅰ・文字列でない値が来ない）
             | CB_STR_CONCAT_INTO
             // 前の値を捨てるだけ（3-21 の ⅷ）
@@ -852,6 +852,8 @@ const CB_PUSH_TEXT: usize = 163;
 const CB_REASSIGN_VALUE: usize = 164;
 /// タグ付きの 16 バイトの値をアリーナへ積む（ハンドル・object_memory_plan.md 3-27 の ⅳ・`tagged_handle`）
 const CB_TAGGED_HANDLE: usize = 165;
+/// ハンドルの値のタグと中身を 16 バイトへ書く（借りる・object_memory_plan.md 3-27 の ⅸ・`handle_tagged`）
+const CB_HANDLE_TAGGED: usize = 166;
 /// 生成の引数の数の `list` のローカルのコピーをポインタで作る（3-14 の ⅲ・`expr/calls.rs` の `emit_slot_construct`）
 const CB_COPY_NUM_LIST: usize = RT_BASE + 8; // 実行時の表（もとは field 160）
 /// `except` の入口: 積まれたエラーを今処理している例外にする（0）か、インタープリターの経路（field 122）へ回す（1）（`catch_pending`）
@@ -1003,6 +1005,7 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_PUSH_TEXT        => ("void",   "i64, ptr, i32"),
         CB_REASSIGN_VALUE   => ("i64",    "i64, i64"),
         CB_TAGGED_HANDLE    => ("i64",    "ptr"),
+        CB_HANDLE_TAGGED    => ("void",   "i64, ptr"),
         CB_COPY_NUM_LIST    => ("ptr",    "ptr"),
         CB_EXC_PENDING      => ("i32",    ""),
         CB_ZERO_DIV         => ("void",   "i32"),
@@ -1076,7 +1079,7 @@ fn module_header() -> &'static str {
 
 ; ArCallbacks: 164 fields (the interpreter table: function pointers; field 129 is a data pointer; fields moved to ArRuntime are
 ; empty; opaque ptr, LLVM 15+)
-%ArCallbacks = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArCallbacks = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @CB = internal global ptr null
 
@@ -1500,6 +1503,13 @@ struct GenCtx<'a> {
     /// trait / protocol の仮引数を具体化した変種を呼ぶ呼び出し（object_memory_plan.md 3-4 の ⅰ・`spec.rs`）:
     /// (呼ぶ関数のシンボル, `func` の式のポインタ) → 変種のシンボル。
     spec_calls: std::rc::Rc<HashMap<(String, usize), String>>,
+    /// 呼ぶ側でタグを分けて具体化した変種を呼ぶ呼び出し（object_memory_plan.md 3-27 の ⅸ・`spec.rs` の `SpecPlan::dispatch`）
+    spec_dispatch: std::rc::Rc<HashMap<(String, usize), spec::Dispatch>>,
+    /// 引数の評価（`gen_addr_call_args`）が評価せずに `0` を置く引数の式のポインタ（0 は無し・タグで分ける呼び出しのタグ付きのローカル・3-27 の ⅸ）
+    deferred_arg: usize,
+    /// タグで分けた呼び出し（3-27 の ⅸ）が、クラスの変種のブロックも受け取る仮引数へ渡すブロック: (引数の位置, 型記述子で確かめたブロックのポインタ)。
+    /// [`GenCtx::arg_blk_operands`] が、変数を読んだばかりの値の代わりに使う
+    dispatch_blk: Option<(usize, String)>,
 
     // Class field type information for type-specialised field reads.
     // class_name → field_name → Ty (Int | Float only; Handle fields are excluded)
@@ -2730,6 +2740,7 @@ fn generate_llvm_module_with(
     let spec_fns = spec_plan.eligible_fns(&eligible);
     eligible.extend(spec_fns);
     let spec_calls = std::rc::Rc::new(spec_plan.calls.clone());
+    let spec_dispatch = std::rc::Rc::new(spec_plan.dispatch.clone());
 
     // Collect typed field information for all classes in the module.
     // class_fields_ord: declaration-order Vec (used for _fast ABI signatures)
@@ -2904,6 +2915,7 @@ fn generate_llvm_module_with(
         ctx.dispatch = dispatch.clone();
         ctx.lifted_calls = std::rc::Rc::new(lifted_calls.clone());
         ctx.spec_calls = spec_calls.clone();
+        ctx.spec_dispatch = spec_dispatch.clone();
         ctx.blk_sigs = blk_sigs.clone();
         ctx.blk_ok = blk_ok.clone();
         ctx.blk_reqs = blk_reqs.clone();
@@ -3216,6 +3228,7 @@ mod field_views;
 mod owned_returns;
 mod owned_stores;
 mod owned_dicts;
+mod tag_dispatch;
 mod tuple_locals;
 mod bytes_views;
 mod fn_aliases;

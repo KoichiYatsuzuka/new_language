@@ -213,3 +213,4 @@ native gate/ffi/test_modules/native_tagged_loop_module.ar
 native gate/ffi/test_modules/native_owned_dict_module.ar
 native gate/ffi/test_modules/native_tuple_bytes_module.ar
 native gate/ffi/test_modules/native_fn_aliases_module.ar
+native gate/ffi/test_modules/native_union_args_module.ar

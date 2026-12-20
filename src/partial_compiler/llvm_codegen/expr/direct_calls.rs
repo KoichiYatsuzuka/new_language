@@ -437,11 +437,13 @@ impl<'a> GenCtx<'a> {
             let Some(class) = c else { continue };
             let Some(k) = pos.checked_sub(first) else { continue };
             let (Some((v, vt)), Some(op)) = (vals.get(k), ops.get(k)) else { continue };
-            if *vt != Ty::Handle || self.fresh_var_of(v).is_none() {
+            // タグで分けた呼び出しの引数（3-27 の ⅸ）: 型記述子で確かめたブロック
+            let given = self.dispatch_blk.as_ref().filter(|(at, _)| *at == k).map(|(_, b)| b.clone());
+            if *vt != Ty::Handle || (given.is_none() && self.fresh_var_of(v).is_none()) {
                 continue;
             }
             let Some(op_h) = op.strip_prefix("i64 ").map(str::to_string) else { continue };
-            let Some(b) = self.emit_block_ptr(class, v) else { continue };
+            let Some(b) = given.or_else(|| self.emit_block_ptr(class, v)) else { continue };
             out[pos] = Some(if op_h == *v {
                 b
             } else {

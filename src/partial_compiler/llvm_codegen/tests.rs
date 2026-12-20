@@ -2264,6 +2264,62 @@ fn passed(let x: int) -> int:
 }
 
 
+/// 呼ぶ側でタグを分ける（object_memory_plan.md 3-27 の ⅸ・`tag_dispatch.rs`）: 引数の静的な型が Union の呼び出しは、要素の `int` / `float` /
+/// クラスの変種を直接呼び、ほかのタグは元の関数を呼ぶ。`for` の変数（タグ付きのローカル）はスロットのタグを読み（`CB_HANDLE_TAGGED` を呼ばない）、
+/// ハンドルの引数は `CB_HANDLE_TAGGED` でタグを取る（クラスの変種へはそのブロックも渡す）。静的な型が要素に決まった呼び出しは今までどおり変種だけ（分けない）。
+#[test]
+fn union_args_dispatch_by_tag() {
+    let src = "\
+class Pt:
+    mut x: int
+    mut y: int
+
+fn inc(let v: Union[int, None]) -> int:
+    if v is None:
+        return 0
+    return v + 1
+
+fn area(let s: Union[Pt, None]) -> int:
+    if s is Pt:
+        return s.x * s.y
+    return 0
+
+fn sum_loop(let xs: list[Union[int, None]]) -> int:
+    mut acc = 0
+    for x in xs:
+        acc += inc(x)
+    return acc
+
+fn areas(let ps: list[Union[Pt, None]]) -> int:
+    mut acc = 0
+    for i in range(len(ps)):
+        acc += area(ps[i])
+    return acc
+
+fn known(let n: int) -> int:
+    return inc(n)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> String {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |b: &str, n: usize| b.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    let sum_loop = body("sum_loop");
+    assert!(sum_loop.contains("@inc$as.int_impl(") && sum_loop.contains("@inc_impl("), "{sum_loop}");
+    assert_eq!(calls(&sum_loop, super::CB_HANDLE_TAGGED), 0, "the loop variable's slot holds the tag: {sum_loop}");
+    let areas = body("areas");
+    // クラスの変種へは、型記述子で確かめたブロックも渡す（`_pre`）
+    assert!(areas.contains("@area$as.Pt_pre(") && areas.contains("@area_impl("), "{areas}");
+    assert_eq!(calls(&areas, super::CB_HANDLE_TAGGED), 1, "{areas}");
+    let known = body("known");
+    assert!(known.contains("@inc$as.int_impl(") && !known.contains("@inc_impl("), "{known}");
+}
+
 /// フィールドの値を束縛した `let` のローカル（object_memory_plan.md 3-24 の ⅹⅲ・`field_views.rs`）: `let nx = b.next`（`b` は `let`）は
 /// `b` のブロックのスロットから子を読んで持ち、`nx is Node` / `nx.value` はポインタで行う。`let lb = b.label` はボックスを領域に持ち、`lb is str` / `len(lb)` は
 /// 領域で行う。コールバックは外れたときの経路にだけ残る（読み・`None` でありうるハンドルの判定・長さ・子のクラスの照合）。根が `mut` の束縛と、

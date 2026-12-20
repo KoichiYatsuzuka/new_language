@@ -441,6 +441,32 @@ pub(super) extern "C" fn ar_tagged_handle(p: *mut u64) -> i64 {
     with_state(|s| s.borrow_mut().push_value(v))
 }
 
+/// field 166（object_memory_plan.md 3-27 の ⅸ）: ハンドル `h` の値のタグと中身を `out`（16 バイト）へ書く。参照は足さない（呼ぶ側は `h` が生きている間だけ
+/// 使う）。`None` / `int` / `float` / `bool` / インスタンス（中身はブロックのポインタ）のほかはタグ `BOXED` と中身 0 で、呼ぶ側はハンドルのまま
+/// 今までの経路で扱う（分けるための判定で、値を取り違えない）。
+pub(super) extern "C" fn ar_handle_tagged(h: i64, out: *mut u64) {
+    use crate::interpreter::value::{owned_addr::{self, HeapKind}, tagged_tag as tg};
+    let (t, body) = with_state_once(|s| {
+        let st = s.borrow();
+        match st.arena.get(h as usize) {
+            Some(Value::None) => (tg::NONE, 0),
+            Some(Value::Bool(b)) => (tg::BOOL, *b as u64),
+            Some(Value::Int(n)) => (tg::INT, *n as u64),
+            Some(Value::Float(f)) => (tg::FLOAT, f.to_bits()),
+            Some(v @ Value::Instance(_)) => match owned_addr::of_value(v, HeapKind::Instance) {
+                Some(p) => (tg::INST, p as u64),
+                None => (tg::BOXED, 0),
+            },
+            _ => (tg::BOXED, 0),
+        }
+    });
+    // SAFETY: 生成コードは関数の入口に取った 8 バイト境界の 16 バイトを渡す
+    unsafe {
+        *out = t;
+        *out.add(1) = body;
+    }
+}
+
 pub(super) extern "C" fn ar_drop_tagged(tag: u64, body: u64) {
     // SAFETY: 生成コードはスロットから読み出した 16 バイトを渡し、スロットには新しい値を書いてある（前の値の参照はここへ移った）
     unsafe { crate::interpreter::value::drop_tagged_parts(tag, body) }

@@ -718,6 +718,10 @@ impl<'a> GenCtx<'a> {
                         return self.gen_module_fn_call_owned(&name, args, &class);
                     }
                 }
+                // 引数の静的な型が Union なら、呼ぶ側でタグを分けて具体化した変種を呼ぶ（3-27 の ⅸ・`tag_dispatch.rs`）
+                if let Some(r) = self.gen_tag_dispatch_call(&name, func, args) {
+                    return r;
+                }
                 // ポインタで受け取る仮引数へはポインタを渡す（3-10 の ⅲ）
                 return self.gen_module_fn_call(&name, args);
             }

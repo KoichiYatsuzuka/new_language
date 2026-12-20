@@ -21,6 +21,9 @@
 // - Union / `Optional`（3-4 の ⅴ）: 仮引数の注釈が Union で、呼び出しの引数の静的な型がその要素の `int` / `float` / このモジュールの
 //   クラスなら、注釈をその要素にした変種を作る（`f$as.int`）。数は生の値で受け取り、クラスは具象のクラスの仮引数の経路を通る。引数の静的な
 //   型が Union のままの呼び出しは元の関数（ハンドル）
+// - 呼ぶ側でタグを分ける（object_memory_plan.md 3-27 の ⅸ）: 引数の静的な型が Union の自由関数の呼び出しは、その要素のうち仮引数が受け付ける
+//   `int` / `float` / このモジュールのクラスごとに変種を作り（`SpecPlan::dispatch`）、生成コードが実行時のタグで分けて変種を呼ぶ。ほかのタグ
+//   （`None`・`str` など）は元の関数
 
 use std::collections::{HashMap, HashSet};
 
@@ -55,11 +58,17 @@ pub(super) fn base_symbol(sym: &str) -> &str {
 /// - `calls`: (呼ぶ関数のシンボル, 呼び出しの `func` の式のポインタ（メソッドの呼び出しは引数の配列のポインタ）) → 呼ぶ変種のシンボル。呼ぶ関数が変種なら、元の関数のシンボルの行は
 ///   本体の引数の静的な型で決めたもの、変種のシンボルの行は具体化した仮引数を渡す呼び出し（先に変種のシンボルで引く・
 ///   `GenCtx::spec_callee_at`）
+/// - `dispatch`: (呼ぶ関数のシンボル, `func` の式のポインタ) → (引数の位置, [(要素の型, その型で具体化した変種のシンボル)])。引数の静的な型が Union
+///   の呼び出しを、生成コードが実行時のタグで分けて変種を呼ぶ（3-27 の ⅸ）。表は元の関数の本体の呼び出しだけ（変種の本体は元の関数のシンボルで引く）
 #[derive(Default)]
 pub(super) struct SpecPlan {
     pub(super) variants: Vec<(usize, String, Vec<Param>)>,
     pub(super) calls: HashMap<(String, usize), String>,
+    pub(super) dispatch: HashMap<(String, usize), Dispatch>,
 }
+
+/// タグで分ける呼び出し 1 つ（[`SpecPlan::dispatch`] の値）: 分ける引数の位置と、(要素の型, 変種のシンボル) の並び（判定の順）。
+pub(super) type Dispatch = (usize, Vec<(String, String)>);
 
 impl SpecPlan {
     /// 変種を [`EligibleFn`] にする（`eligible` の後ろに足す）。本体・戻り値の注釈は元の関数のもの。
@@ -208,33 +217,37 @@ pub(super) fn plan(
     // 元の関数の本体の呼び出し: (呼ぶ関数のシンボル, `func` の式のポインタ, 呼ばれる関数, 具体化する位置の引数のクラス)（見つけた順）
     let no_params = HashMap::new();
     let mut sites: Vec<(String, usize, usize, Vec<String>)> = Vec::new();
+    // タグで分ける呼び出し（3-27 の ⅸ）: (呼ぶ関数のシンボル, `func` の式のポインタ, 呼ばれる関数, 引数の位置, 要素の型)
+    let mut tag_sites: Vec<(String, usize, usize, usize, Vec<String>)> = Vec::new();
     for caller in eligible {
         let ctx = Caller { symbol: caller.symbol.clone(), class: caller.class_name.as_deref(), known: &no_params };
         sites.extend(sites_in(&ctx, caller.body, &callees, &classes, annotations));
+        tag_sites.extend(tag_sites_in(&caller.symbol, caller.body, &callees, &classes, annotations));
     }
 
     let mut plan = SpecPlan::default();
     // 関数ごとに見つけた組（順）
     let mut combos: HashMap<usize, Vec<Vec<String>>> = HashMap::new();
+    for (caller, addr, index, pos, members) in tag_sites {
+        let arms: Vec<(String, String)> = members
+            .into_iter()
+            .filter(|m| add_variant(&mut plan, &mut combos, eligible, &callees, index, vec![m.clone()]))
+            .map(|m| {
+                let sym = spec_symbol(&eligible[index].symbol, std::slice::from_ref(&m));
+                (m, sym)
+            })
+            .collect();
+        if !arms.is_empty() {
+            plan.dispatch.insert((caller, addr), (pos, arms));
+        }
+    }
     // 作った変種の本体をさらに歩く（具体化した仮引数を渡す呼び出し）。変種は関数ごとに 16 個までなので終わる
     let mut walked = 0;
     loop {
         for (caller, addr, index, combo) in std::mem::take(&mut sites) {
-            let found = combos.entry(index).or_default();
-            if !found.contains(&combo) {
-                if found.len() >= MAX_SPECS {
-                    continue;
-                }
-                found.push(combo.clone());
-                let base = &eligible[index];
-                let mut params = base.params.to_vec();
-                let positions = &callees[&callee_key(base)].positions;
-                for (&i, c) in positions.iter().zip(&combo) {
-                    params[i].type_ann = Some(c.clone());
-                }
-                plan.variants.push((index, spec_symbol(&base.symbol, &combo), params));
+            if add_variant(&mut plan, &mut combos, eligible, &callees, index, combo.clone()) {
+                plan.calls.insert((caller, addr), spec_symbol(&eligible[index].symbol, &combo));
             }
-            plan.calls.insert((caller, addr), spec_symbol(&eligible[index].symbol, &combo));
         }
         if walked == plan.variants.len() {
             break;
@@ -251,6 +264,78 @@ pub(super) fn plan(
         walked = plan.variants.len();
     }
     plan
+}
+
+/// 関数 `index` を組 `combo` で具体化した変種が計画にあるようにする（無ければ足す）。関数ごとの上限（[`MAX_SPECS`]）を超えるなら足さずに偽。
+fn add_variant(
+    plan: &mut SpecPlan,
+    combos: &mut HashMap<usize, Vec<Vec<String>>>,
+    eligible: &[EligibleFn],
+    callees: &HashMap<String, Callee>,
+    index: usize,
+    combo: Vec<String>,
+) -> bool {
+    let found = combos.entry(index).or_default();
+    if found.contains(&combo) {
+        return true;
+    }
+    if found.len() >= MAX_SPECS {
+        return false;
+    }
+    let base = &eligible[index];
+    let mut params = base.params.to_vec();
+    let positions = &callees[&callee_key(base)].positions;
+    for (&i, c) in positions.iter().zip(&combo) {
+        params[i].type_ann = Some(c.clone());
+    }
+    plan.variants.push((index, spec_symbol(&base.symbol, &combo), params));
+    found.push(combo);
+    true
+}
+
+/// `body`（`caller` の本体）の中の、タグで分ける自由関数の呼び出し（3-27 の ⅸ）: 具体化する位置が 1 つの関数を位置引数だけで呼び、その位置の引数の
+/// 静的な型が Union で、要素のうち仮引数が受け付ける `int` / `float` / このモジュールのクラスがあるもの（`Any` の値は Union の仮引数へ渡せない・静的なエラー）。
+/// 戻り値は (呼ぶ関数のシンボル, `func` の式のポインタ, 呼ばれる関数, 引数の位置, 要素の型)。
+///
+/// 例: `for x in xs: acc += inc(x)`（`xs: list[Union[int, None]]`・`inc(let v: Union[int, None])`）は要素の型 `["int"]`
+fn tag_sites_in(
+    caller: &str,
+    body: &[Stmt],
+    callees: &HashMap<String, Callee>,
+    classes: &HashSet<&str>,
+    annotations: &AstAnnotations,
+) -> Vec<(String, usize, usize, usize, Vec<String>)> {
+    let mut out = Vec::new();
+    calls_in(body, &mut |func, args| {
+        let Some(callee) = ident_name(func).and_then(|n| callees.get(n)) else { return };
+        let ([pos], [accept]) = (callee.positions.as_slice(), callee.accepts.as_slice()) else { return };
+        if args.len() != callee.n_params || !args.iter().all(|a| matches!(a, CallArg::Positional(_))) {
+            return;
+        }
+        let arg = args[*pos].expr();
+        let ty = annotatable_node_id(arg).filter(|n| *n != 0).and_then(|n| annotations.resolved_type(n));
+        let takes = |m: &str| match accept {
+            None => classes.contains(m),
+            Some(ms) => ms.iter().any(|x| x == m),
+        };
+        let members: Vec<String> = match ty {
+            Some(InferredType::Union(ms)) => ms
+                .iter()
+                .filter_map(|m| match m {
+                    InferredType::Int => Some("int".to_string()),
+                    InferredType::Float => Some("float".to_string()),
+                    InferredType::NamedInstance(c) => Some(c.clone()),
+                    _ => None,
+                })
+                .filter(|m| takes(m))
+                .collect(),
+            _ => return,
+        };
+        if !members.is_empty() {
+            out.push((caller.to_string(), func as *const Expr as usize, callee.index, *pos, members));
+        }
+    });
+    out
 }
 
 /// [`plan`] の表で関数を引く名前: 自由関数は名前、メソッドはシンボル。

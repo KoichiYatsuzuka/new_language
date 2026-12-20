@@ -1058,6 +1058,12 @@ impl<'a> GenCtx<'a> {
         for (i, a) in args.iter().enumerate() {
             let class = classes.get(i + offset).cloned().flatten();
             let e = a.expr();
+            // 呼ぶ側が後で埋める引数（タグで分ける呼び出しのタグ付きのローカル・3-27 の ⅸ）
+            if self.deferred_arg != 0 && e as *const Expr as usize == self.deferred_arg {
+                vals.push(("0".to_string(), Ty::Handle));
+                blocks.push(None);
+                continue;
+            }
             // ポインタで持つ `str` のローカル・仮引数を、ポインタで受け取る `str` の仮引数へ（3-13 の ⅱ）: 領域のポインタとハンドル 0
             if classes.get(i + offset).cloned().flatten().as_deref() == Some("str") && matches!(a, CallArg::Positional(_)) {
                 if let Some(slot) = self.str_slot_of(e) {
