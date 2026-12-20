@@ -762,7 +762,7 @@ impl<'a> GenCtx<'a> {
             }
 
             Stmt::Match { subject, arms, .. } => {
-                let subj  = self.begin_match(subject);
+                let subj  = self.begin_match(subject, arms);
                 let merge = self.fresh_blk();
                 for (i, arm) in arms.iter().enumerate() {
                     let is_last  = i == arms.len() - 1;

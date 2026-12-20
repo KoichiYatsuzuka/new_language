@@ -237,6 +237,15 @@ impl GenCtx<'_> {
         }
         // `try` の内の `raise` は同じ周の `except` が受けうる（周ごとに走りうる）
         let exempt = exempt && !matches!(stmt, Stmt::Try { .. });
+        // 文字列のリテラルの腕だけの `match t:`（3-24 の ⅹⅹⅰ）: 対象は中身を読む
+        if let Stmt::Match { subject, arms, .. } = stmt {
+            if !nested && ident_name(subject) == Some(t) && self.text_match_arms(subject, arms).is_some() {
+                for a in arms {
+                    self.vscan_stmts(&a.body, t, nested, exempt, ok);
+                }
+                return;
+            }
+        }
         // `s += c`: 連結の葉 1 つ（`s` が文字列でなければ、連結の遅い道が部分から値を作って今までの演算をする）
         if let Stmt::CompoundAssign { name, op: BinOp::Add, value, .. } = stmt {
             if !nested && name != t && ident_name(value) == Some(t) {
@@ -280,6 +289,13 @@ impl GenCtx<'_> {
                         if !is_t(leaf) {
                             self.vscan_expr(leaf, t, nested, ok);
                         }
+                    }
+                    return;
+                }
+                // 文字列のリテラルの腕だけの `match t ->T:`（3-24 の ⅹⅹⅰ）
+                Expr::MatchExpr { subject, arms, .. } if is_t(subject) && self.text_match_arms(subject, arms).is_some() => {
+                    for a in arms {
+                        self.vscan_stmts(&a.body, t, nested, false, ok);
                     }
                     return;
                 }

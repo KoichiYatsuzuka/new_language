@@ -5135,7 +5135,8 @@ fn neg_first(let vs: list[V]) -> V:
 
 /// 文字列どうしの比べ・`in` は中身で行い、`CB_COND_BINOP` を呼ばない（object_memory_plan.md 3-24 の ⅹⅹ・`text_cmp.rs`）: 仮引数・
 /// `list[str]` の要素・文字・リテラルの辺を `@_ar_bytes_eq` / `@_ar_bytes_cmp` / `@_ar_bytes_find` で。ループの外で 1 回だけ比べる仮引数と、
-/// 容器の `in` のキーにしか使わない仮引数は、置き場にしても呼ぶ回数が減らないので今までどおり（ハンドルで比べる）。
+/// 容器の `in` のキーにしか使わない仮引数は、置き場にしても呼ぶ回数が減らないので今までどおり（ハンドルで比べる）。文字列のリテラルの腕
+/// だけの `match` も中身で比べる（3-24 の ⅹⅹⅰ）。
 #[test]
 fn text_comparisons_read_the_contents() {
     let src = "\
@@ -5162,6 +5163,15 @@ fn single(let a: str, let b: str) -> bool:
 
 fn keys(let k: str, let d: dict[str, int]) -> bool:
     return k in d
+
+fn tag(let s: str) -> int:
+    match s:
+        case \"a\":
+            return 1
+        case \"b\":
+            return 2
+        case _:
+            return 3
 ";
     let tokens = Lexer::new(src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
@@ -5181,6 +5191,8 @@ fn keys(let k: str, let d: dict[str, int]) -> bool:
         ("chars", 0, 2, (1, 0, 1)),
         ("single", 1, 0, (0, 0, 0)),
         ("keys", 1, 0, (0, 0, 0)),
+        // 文字列のリテラルの腕だけの `match`（3-24 の ⅹⅹⅰ）: 対象を 1 回借りて腕ごとに中身で比べる
+        ("tag", 0, 1, (2, 0, 0)),
     ] {
         let b = body(f);
         let got = (

@@ -931,6 +931,9 @@ in an address-held `dict` / `set` (`gen_dict_contains`). The name scans keep the
 (`str_locals.rs`) counts each comparison side in `SScan::compared` (2 inside a loop or `while` condition, 1 outside, 0 for a
 container key) and `prune_compared` drops names with weight < 2 (making them slots costs a borrow or a store, no better than
 one `CB_COND_BINOP`); `vscan_expr` (`str_views.rs`) lets loop variables appear on either side.
+`match s:` / `match s ->T:` whose arms are all string literals or `_` (`text_match_arms`, 3-24 ⅹⅹⅰ) reads the subject once
+(`match_text_subject`: a text view as is, otherwise the handle borrowed — only with 2+ literal arms) into `MatchSubject::text`,
+and each `case "lit":` is one `@_ar_bytes_eq`. The scans count the subject name with weight = literal arms (x2 in a loop).
 
 ### Bindings in Loops (speed_plan.md 2-1)
 

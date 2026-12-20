@@ -303,6 +303,16 @@ impl GenCtx<'_> {
                 s.loops -= 1;
                 return;
             }
+            // 文字列のリテラルの腕だけの `match s:`（3-24 の ⅹⅹⅰ）: 対象の名前は中身を読む（腕ごとに比べる・重みはリテラルの腕の数）
+            Stmt::Match { subject, arms, .. } if !nested && ident_name(subject).is_some() && self.text_match_arms(subject, arms).is_some() => {
+                let lits = self.text_match_arms(subject, arms).unwrap_or_default();
+                let w = if s.loops > 0 { 2 * lits } else { lits };
+                *s.compared.entry(ident_name(subject).unwrap_or_default().to_string()).or_default() += w;
+                for a in arms {
+                    self.sscan_stmts(&a.body, nested, s);
+                }
+                return;
+            }
             Stmt::While { cond, body, .. } => {
                 // 条件は周ごとに評価する（ループの中として数える）
                 s.loops += 1;
@@ -397,6 +407,18 @@ impl GenCtx<'_> {
                         _ => self.sscan_expr(side, nested, s),
                     }
                 }
+                return;
+            }
+            // 文字列のリテラルの腕だけの `match s ->T:`（3-24 の ⅹⅹⅰ）: 上の文の形と同じ。本体は今までどおりループとして数える
+            Expr::MatchExpr { subject, arms, .. } if !nested && ident_name(subject).is_some() && self.text_match_arms(subject, arms).is_some() => {
+                let lits = self.text_match_arms(subject, arms).unwrap_or_default();
+                let w = if s.loops > 0 { 2 * lits } else { lits };
+                *s.compared.entry(ident_name(subject).unwrap_or_default().to_string()).or_default() += w;
+                s.loops += 1;
+                for a in arms {
+                    self.sscan_stmts(&a.body, nested, s);
+                }
+                s.loops -= 1;
                 return;
             }
             // `s[i]`（整数の添字・3-3 の ⅵ）: 置き場から 1 文字を読む（値として・置き場へ・リテラルとの比べ）

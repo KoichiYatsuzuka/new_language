@@ -127,6 +127,52 @@ impl GenCtx<'_> {
         Some(c)
     }
 
+    /// `match subject:` の腕が全部文字列のリテラルか `_` で（リテラルが 1 つ以上）、対象の静的な型が `str` なら、リテラルの腕の数
+    /// （コードは出さない・3-24 の ⅹⅹⅰ）。
+    pub(super) fn text_match_arms(&self, subject: &Expr, arms: &[crate::ast::MatchArm]) -> Option<usize> {
+        use crate::ast::MatchPattern;
+        if self.typed_mode || self.blk_mode || self.value_ty(subject) != Some(T::Str) {
+            return None;
+        }
+        let mut lits = 0;
+        for a in arms {
+            match &a.pattern {
+                MatchPattern::Case(Expr::Str(_)) => lits += 1,
+                MatchPattern::Case(e) if ident_name(e) == Some("_") => {}
+                _ => return None,
+            }
+        }
+        (lits > 0).then_some(lits)
+    }
+
+    /// `match subject:`（[`Self::text_match_arms`] の形）の対象の中身を読む: 見るだけの値・番地で持つ置き場ならそのまま、ほかは評価した
+    /// ハンドルを field 153 で借りる（リテラルの腕が 2 つ以上のときだけ・1 つなら今までの比べ 1 回と同じ）。当てはまらなければ何も出さずに
+    /// `None`。
+    pub(super) fn match_text_subject(&mut self, subject: &Expr, arms: &[crate::ast::MatchArm]) -> Option<(String, String)> {
+        if self.terminated {
+            return None;
+        }
+        let lits = self.text_match_arms(subject, arms)?;
+        if self.is_text_view(subject) {
+            return self.text_view_of(subject);
+        }
+        if lits < 2 {
+            return None;
+        }
+        let (v, vt) = self.gen_expr(subject);
+        let h = self.to_handle(&v, vt);
+        Some(self.borrow_text(&h))
+    }
+
+    /// ハンドル `h`（静的な型が `str`）の文字列を参照の数を足さずに置き場へ写して（field 153）中身を読む。
+    fn borrow_text(&mut self, h: &str) -> (String, String) {
+        let slot = format!("%_tcb{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca ptr, align 8"));
+        self.call_cb(CB_STR_BORROW, &[format!("ptr {slot}"), format!("i64 {h}")]);
+        self.slot_text_view(&slot)
+    }
+
     /// 辺 `e`（静的な型が `str`）の中身の (番地 `ptr`, バイトの長さ `i64`) を読むコードを出す（このファイルの先頭）。一時の置き場を作ったら
     /// `temps` に積む（呼ぶ側が比べた後で手放す）。空の置き場（誤りが積まれている）は長さ -1。
     fn text_operand(&mut self, e: &Expr, temps: &mut Vec<String>) -> (String, String) {
@@ -150,10 +196,6 @@ impl GenCtx<'_> {
         // ハンドル: 参照の数を足さずに置き場へ写して読む（field 153）
         let (v, vt) = self.gen_expr(e);
         let h = self.to_handle(&v, vt);
-        let slot = format!("%_tcb{}", self.reg);
-        self.reg += 1;
-        self.ea(&format!("{slot} = alloca ptr, align 8"));
-        self.call_cb(CB_STR_BORROW, &[format!("ptr {slot}"), format!("i64 {h}")]);
-        self.slot_text_view(&slot)
+        self.borrow_text(&h)
     }
 }

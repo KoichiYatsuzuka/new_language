@@ -105,3 +105,47 @@ fn local_cmp(let n: int) -> int:
         if probe in base:
             hits += 100
     return hits
+
+# 文字列のリテラルの腕だけの `match`（3-24 の ⅹⅹⅰ）: 仮引数・要素・文字・呼び出しの結果（ハンドルを借りる）
+fn classify(let s: str) -> int:
+    match s:
+        case "a":
+            return 1
+        case "été":
+            return 2
+        case "":
+            return 3
+        case _:
+            return 4
+
+fn classify_all(let xs: list[str]) -> list[str]:
+    mut out: list[str] = []
+    for x in xs:
+        let r = match x ->str:
+            case "a":
+                block_return "A"
+            case "b":
+                block_return "B"
+            case _:
+                block_return "?"
+        out.append(r)
+    return out
+
+fn char_kinds(let s: str) -> int:
+    mut n = 0
+    for c in s:
+        match c:
+            case "a":
+                n += 1
+            case "é":
+                n += 10
+    return n
+
+fn match_call(let i: int) -> int:
+    match word(i):
+        case "w1":
+            return 1
+        case "w2":
+            return 2
+        case _:
+            return 0

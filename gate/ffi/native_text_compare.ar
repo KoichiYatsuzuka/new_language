@@ -108,6 +108,50 @@ fn ref_local_cmp(let n: int) -> int:
             hits += 100
     return hits
 
+# 文字列のリテラルの腕だけの `match`（3-24 の ⅹⅹⅰ）: 仮引数・要素・文字・呼び出しの結果（ハンドルを借りる）
+fn ref_classify(let s: str) -> int:
+    match s:
+        case "a":
+            return 1
+        case "été":
+            return 2
+        case "":
+            return 3
+        case _:
+            return 4
+
+fn ref_classify_all(let xs: list[str]) -> list[str]:
+    mut out: list[str] = []
+    for x in xs:
+        let r = match x ->str:
+            case "a":
+                block_return "A"
+            case "b":
+                block_return "B"
+            case _:
+                block_return "?"
+        out.append(r)
+    return out
+
+fn ref_char_kinds(let s: str) -> int:
+    mut n = 0
+    for c in s:
+        match c:
+            case "a":
+                n += 1
+            case "é":
+                n += 10
+    return n
+
+fn ref_match_call(let i: int) -> int:
+    match ref_word(i):
+        case "w1":
+            return 1
+        case "w2":
+            return 2
+        case _:
+            return 0
+
 # ── 比べる ──
 let words = ["", "a", "ab", "abc", "b", "é", "z", "zz", "été"]
 for a in words:
@@ -136,3 +180,7 @@ check_eq(m.local_cmp(12), ref_local_cmp(12), "locals")
 let many = ["k" + str(i % 17) for i in range(300)]
 check_eq(m.ordered_pairs(many), ref_ordered_pairs(many), "a long loop")
 check_eq(m.calls_and_handles(3000, "w77", "W77", many), ref_calls_and_handles(3000, "w77", "W77", many), "a long loop of calls")
+check_eq([m.classify(w) for w in words], [ref_classify(w) for w in words], "match on a parameter")
+check_eq(m.classify_all(words), ref_classify_all(words), "match expression on elements")
+check_eq(m.char_kinds("abétéa"), ref_char_kinds("abétéa"), "match on characters")
+check_eq([m.match_call(i) for i in range(4)], [ref_match_call(i) for i in range(4)], "match on a call")

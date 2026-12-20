@@ -582,7 +582,7 @@ impl<'a> GenCtx<'a> {
                 let result_ty = self.block_result_ty(return_type.as_deref(), &bodies, has_default);
                 self.alloca_block_result(&result_al, result_ty);
                 let merge = self.fresh_blk();
-                let subj = self.begin_match(subject);
+                let subj = self.begin_match(subject, arms);
                 self.block_stack.push(BlockCtx { try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len() });
                 for (i, arm) in arms.iter().enumerate() {
                     let is_last = i == arms.len() - 1;

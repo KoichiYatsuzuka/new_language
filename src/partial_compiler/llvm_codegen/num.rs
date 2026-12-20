@@ -23,6 +23,8 @@ pub(super) struct MatchSubject {
     handle_al: Option<String>,
     /// 対象が、クラスの静的に決まる仮引数ならそのクラス（`is T` の腕を畳む・[`GenCtx::static_is_type`]）。
     class: Option<String>,
+    /// 対象の文字列の中身（番地・長さ）: 腕が全部文字列のリテラルか `_` のとき（3-24 の ⅹⅹⅰ・`text_cmp.rs`）
+    text: Option<(String, String)>,
 }
 
 /// 注釈の型が数なら、その型区分。
@@ -414,18 +416,22 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `match` の対象を評価する。数と言えるなら生の値のまま比べる（[`Self::emit_match_arm`]）。
-    pub(super) fn begin_match(&mut self, subject: &Expr) -> MatchSubject {
+    pub(super) fn begin_match(&mut self, subject: &Expr, arms: &[crate::ast::MatchArm]) -> MatchSubject {
+        // 文字列のリテラルの腕だけ（3-24 の ⅹⅹⅰ・`text_cmp.rs`）: 対象の中身を 1 回読み、腕ごとに中身で比べる
+        if let Some(text) = self.match_text_subject(subject, arms) {
+            return MatchSubject { num: None, handle_al: None, class: None, text: Some(text) };
+        }
         let class = self.static_param_class(subject);
         let (v, vt) = self.gen_expr(subject);
         if self.usable_num(&v, vt).is_some() && !self.typed_mode {
-            return MatchSubject { num: Some(self.unbox_num(&v, vt)), handle_al: None, class };
+            return MatchSubject { num: Some(self.unbox_num(&v, vt)), handle_al: None, class, text: None };
         }
         let h = self.to_handle(&v, vt);
         let al = format!("%_subj{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{al} = alloca i64, align 8"));
         self.ec(&format!("store i64 {h}, ptr {al}"));
-        MatchSubject { num: None, handle_al: Some(al), class }
+        MatchSubject { num: None, handle_al: Some(al), class, text: None }
     }
 
     /// `match` の対象のハンドル。
@@ -448,6 +454,13 @@ impl<'a> GenCtx<'a> {
     pub(super) fn emit_match_arm(&mut self, s: &MatchSubject, pattern: &MatchPattern, body_blk: &str, next_blk: &str) {
         match pattern {
             MatchPattern::Case(e) if ident_name(e) == Some("_") => self.br(body_blk),
+            MatchPattern::Case(Expr::Str(lit)) if s.text.is_some() => {
+                let (p, l) = s.text.clone().expect("checked");
+                let lp = self.str_const(lit.as_bytes());
+                let eq = self.fresh_reg();
+                self.ec(&format!("{eq} = call i1 @_ar_bytes_eq(ptr {p}, i64 {l}, {lp}, i64 {})", lit.len()));
+                self.br_cond(&eq, body_blk, next_blk);
+            }
             MatchPattern::Case(pat) => {
                 if let Some((sv, st)) = &s.num {
                     let (sv, st) = (sv.clone(), *st);
