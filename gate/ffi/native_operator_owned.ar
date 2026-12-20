@@ -1,0 +1,21 @@
+# native_operator_owned.ar — クラスの演算子のメソッドの結果を持っている番地で受け取る（object_memory_plan.md 3-24 の ⅹⅹⅳ）
+import test_modules.native_operator_owned_module as m
+from ..lib.check import check_eq
+
+let a = m.V(5, "ab")
+let b = m.V(3, "c")
+check_eq([m.neg_x(a), m.neg_tag(a)], [-5, "ab"], "a unary operator")
+check_eq(m.inv_both(a), [-6, 3], "an inverted value")
+check_eq(m.plus(a, b), [108, 3, 5, 3], "a binary operator, then a compound assignment")
+check_eq(m.times(b), 9, "a reflected method")
+check_eq(m.product(a, b), 15, "a method returning another class")
+check_eq([m.differs(a, b), m.differs(a, m.V(5, ""))], [True, False], "a comparison is not held")
+check_eq(m.minus_or(a, b), "2", "a method that may raise")
+check_eq(m.minus_or(a, m.V(-1, "")), "negative -1", "the method raised")
+check_eq(m.passes(m.Q(1, 2), m.Q(2, 3)), 35 - 12, "results passed to parameters")
+check_eq(m.stores(a, b), [8, -5], "results stored into fields")
+check_eq(m.discards(a), 5, "results discarded")
+check_eq(a.doubled(), 10, "self as the receiver")
+check_eq(m.loop_sum(b, 1000), 3000, "a loop")
+check_eq(m.from_list([a, b]), -8, "receivers from a list")
+check_eq([a.x, a.tag, b.x, b.tag], [5, "ab", 3, "c"], "the operands are unchanged")

@@ -140,10 +140,24 @@ impl<'a> GenCtx<'a> {
             None => !matches!(ret, Ty::Float | Ty::Int) && self.loop_rewinds_calls(sym),
             Some(_) => false,
         };
-        let save = if deferred { None } else { self.save_before_call(sym, save) };
+        // 印を付けたメソッドの呼び出し（`_own`）で、呼ばれた側が自分で巻き戻すなら（3-14 の ⅴ）、自由関数の [`Self::call_own`] と同じく
+        // 保存点を取らず、番地が null のときだけ積んだと数える（3-24 の ⅹⅹⅳ）
+        let own_rewinds = self.own_call.as_deref() == Some(sym)
+            && !matches!(ret, Ty::Float | Ty::Int)
+            && self.owned_ret_fns.contains_key(sym)
+            && self.own_rewinding_fns.contains(sym);
+        let save = if deferred {
+            None
+        } else if own_rewinds {
+            save
+        } else {
+            self.save_before_call(sym, save)
+        };
         // 巻き戻しを省いても、呼ばれた側が積んだものは残るので、積む箇所に数える（ループが巻き戻す・この関数も積む関数の
         // まま。省かない道の `CB_ARENA_COMPACT`（残す値あり）も 1 箇所に数えていた）
-        if deferred && self.pushing_fns.contains(sym) {
+        if own_rewinds {
+            self.note_own_call_before();
+        } else if deferred && self.pushing_fns.contains(sym) {
             self.note_push();
         }
         // 置き場は呼ぶ直前に読む: 間にほかの呼び出しがあれば `finish_block_cache` がその後で空にしているので、読んだ値は
@@ -216,7 +230,7 @@ impl<'a> GenCtx<'a> {
         if self.own_call.as_deref() == Some(sym) && !matches!(ret, Ty::Float | Ty::Int) {
             self.own_call = None;
             if let Some(class) = self.owned_ret_fns.get(sym).cloned() {
-                return self.call_own_with(sym, &callee, &params, save, &class);
+                return self.call_own_with(sym, &callee, &params, save, &class, own_rewinds);
             }
         }
         match ret {
@@ -247,7 +261,8 @@ impl<'a> GenCtx<'a> {
     /// [`Self::call_impl`] の、戻り値を持っている番地で返すメソッドの版（3-10 の ⅻ）。`callee` / `params` は `_pre` か `_impl` を呼ぶ形で、
     /// `_own` は `_pre` があればそれと同じ仮引数、無ければ `_impl` と同じ（`_impl` を呼ぶ形で `_pre` の番地の仮引数があれば空を足す）。
     /// 結果は [`Self::call_own`] と同じく生成の形（`owned_built`）。
-    fn call_own_with(&mut self, sym: &str, callee: &str, params: &str, save: Option<CallSave>, class: &str) -> (String, Ty) {
+    /// `rewinds_itself`: 呼ばれた側が自分で巻き戻す（呼ぶ側は保存点を取っていない・[`Self::note_own_call_after`] で数える）。
+    fn call_own_with(&mut self, sym: &str, callee: &str, params: &str, save: Option<CallSave>, class: &str, rewinds_itself: bool) -> (String, Ty) {
         let mut ps = params.to_string();
         if callee.ends_with("_impl") {
             let extras = self.addr_params.get(sym).map_or(0, |v| v.iter().filter(|c| c.is_some()).count())
@@ -270,6 +285,9 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{blk} = extractvalue {{ ptr, i64 }} {pair}, 0"));
         let raw = self.fresh_reg();
         self.ec(&format!("{raw} = extractvalue {{ ptr, i64 }} {pair}, 1"));
+        if rewinds_itself {
+            self.note_own_call_after(&blk);
+        }
         let h = self.rewind_after_call(save, Some(&raw));
         // 例外なら番地は null（呼ばれた側が放した）
         self.check_exc_after_call(sym, (&raw, Ty::Handle));

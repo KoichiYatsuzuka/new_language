@@ -29,7 +29,7 @@ impl<'a> GenCtx<'a> {
             return (c, Ty::Bool);
         }
         // クラスの演算子のメソッド・enum のメンバーとの比較（2-16）
-        if let Some(r) = self.emit_operator_call(op, left, right) {
+        if let Some(r) = self.emit_operator_call(op, left, right, Some(expr as *const Expr as usize)) {
             return r;
         }
         if let Some(c) = self.emit_enum_eq(op, left, right, true) {

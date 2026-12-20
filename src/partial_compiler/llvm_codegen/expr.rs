@@ -201,7 +201,7 @@ impl<'a> GenCtx<'a> {
 
             Expr::UnaryOp { op, operand } => {
                 // クラスの `__neg__` / `__invert__`（3-24 の ⅹⅸ）
-                if let Some(r) = self.emit_unary_operator_call(op, operand) {
+                if let Some(r) = self.emit_unary_operator_call(op, operand, Some(expr as *const Expr as usize)) {
                     return r;
                 }
                 let op_code = match op { UnaryOp::Neg => 0i32, UnaryOp::Not => 1, UnaryOp::BitNot => 2 };

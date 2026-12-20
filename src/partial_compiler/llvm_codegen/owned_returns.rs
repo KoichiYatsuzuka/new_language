@@ -82,6 +82,9 @@ impl<'a> GenCtx<'a> {
     /// 受け手のクラスが確かな（ガードの要らない: `self`・注釈の仮引数）`x.m(..)` で `m` が持っている番地で返すメソッド。
     /// ⚠ ガードつきの受け手は外す: 外れた道（名前による呼び出し）の結果は作りたてとは限らず、写さずに持つと誤る。
     pub(super) fn owned_call_of(&self, e: &Expr) -> Option<(String, usize)> {
+        if let Some(sym) = self.owned_operator_of(e) {
+            return Some((self.owned_ret_fns[&sym].clone(), e as *const Expr as usize));
+        }
         let Expr::Call { func, args, .. } = e else { return None };
         if !args.iter().all(|a| matches!(a, crate::ast::CallArg::Positional(_))) {
             return None;
@@ -97,6 +100,21 @@ impl<'a> GenCtx<'a> {
             return None;
         }
         self.owned_ret_fns.get(&sym).map(|rc| (rc.clone(), key))
+    }
+
+    /// `e` が、受け手のクラスが確かな（ガードの要らない）クラスの演算子のメソッドの直接呼び出しになる `-x` / `~x` / `x op y` / `2 * x` で、
+    /// そのメソッドが持っている番地で返すなら、メソッドの記号（3-24 の ⅹⅹⅳ・[`GenCtx::emit_operator_call`] /
+    /// [`GenCtx::emit_unary_operator_call`] と同じ決め方）。印の鍵は式そのものの番地。
+    pub(in crate::partial_compiler::llvm_codegen) fn owned_operator_of(&self, e: &Expr) -> Option<String> {
+        let (sym, recv) = match e {
+            Expr::UnaryOp { op, operand, .. } => (self.unary_operator_callee(op, operand)?.0, &**operand),
+            Expr::BinOp { op, left, right, .. } => {
+                let (sym, reflected) = self.binary_operator_callee(op, left, right)?;
+                (sym, if reflected { &**right } else { &**left })
+            }
+            _ => return None,
+        };
+        (self.receiver_class(recv).is_some_and(|r| !r.guarded) && self.owned_ret_fns.contains_key(&sym)).then_some(sym)
     }
 
     /// `x.m(..)`（位置引数だけ・受け手のクラスが確かな直接呼び出し）で `m` が番地で受け取る仮引数を持つなら、引数を自由関数と同じく
@@ -358,6 +376,10 @@ impl<'a> GenCtx<'a> {
     fn discarded_owned_key(&self, e: &Expr) -> Option<usize> {
         if self.typed_mode || self.blk_mode || self.terminated {
             return None;
+        }
+        // クラスの演算子のメソッドを呼ぶ演算（`-v` / `a + b`・3-24 の ⅹⅹⅳ）
+        if matches!(e, Expr::UnaryOp { .. } | Expr::BinOp { .. }) {
+            return self.owned_call_of(e).map(|(_, k)| k);
         }
         let Expr::Call { func, .. } = e else { return None };
         if let Some(callee) = ident_name(func) {

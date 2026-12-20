@@ -1,0 +1,131 @@
+# native_operator_owned_module.ar — クラスの演算子のメソッドの結果も、持っている番地で受け取る（object_memory_plan.md 3-24 の ⅹⅹⅳ）。
+# gate/ffi/native_operator_owned.ar が読む。
+#
+# 受け手のクラスが確かな（`self`・注釈の仮引数）`-v` / `~v` / `a + b` / `2 * v` で、メソッドが作りたての値を返すなら、メソッドの `_own` を
+# 呼び、`let n = -v` の `n` を番地で持つ（`let p = v.m(..)` と同じ）。番地で受け取る仮引数への引数・欄への格納・式の文も同じ。
+# 受け手のクラスが確かでない演算（リストの要素など）は今までどおり。
+
+class V:
+    mut x: int
+    mut tag: str
+
+    fn __neg__(let self) -> V:
+        return V(0 - self.x, self.tag)
+
+    fn __invert__(let self) -> V:
+        return V(-1 - self.x, "~" + self.tag)
+
+    fn __add__(let self, let o: V) -> V:
+        return V(self.x + o.x, self.tag + o.tag)
+
+    fn __sub__(let self, let o: V) -> V:
+        if o.x < 0:
+            raise ValueError("negative " + str(o.x))
+        return V(self.x - o.x, self.tag)
+
+    fn __rmul__(let self, let k: int) -> V:
+        return V(self.x * k, self.tag)
+
+    # ほかのクラスを返す演算子のメソッド
+    fn __mul__(let self, let o: V) -> W:
+        return W(self.x * o.x)
+
+    fn __ne__(let self, let o: V) -> bool:
+        return self.x != o.x
+
+    # `self` を受け手にする演算
+    fn doubled(let self) -> int:
+        let d = self + self
+        return d.x
+
+class W:
+    mut y: int
+
+class Pair:
+    mut a: V
+    mut b: V
+
+# 数だけのクラス（番地で受け取る仮引数を持てる）
+class Q:
+    mut x: int
+    mut y: int
+
+    fn __add__(let self, let o: Q) -> Q:
+        return Q(self.x + o.x, self.y + o.y)
+
+    fn __neg__(let self) -> Q:
+        return Q(0 - self.x, 0 - self.y)
+
+fn neg_x(let v: V) -> int:
+    let n = -v
+    return n.x
+
+fn neg_tag(let v: V) -> str:
+    let n = -v
+    return n.tag
+
+fn inv_both(let v: V) -> list[int]:
+    let n = ~v
+    return [n.x, len(n.tag)]
+
+fn plus(let a: V, let b: V) -> list[int]:
+    mut c = a + b
+    c.x += 100
+    return [c.x, len(c.tag), a.x, b.x]
+
+fn times(let v: V) -> int:
+    let r = 3 * v
+    return r.x
+
+fn product(let a: V, let b: V) -> int:
+    let w = a * b
+    return w.y
+
+fn differs(let a: V, let b: V) -> bool:
+    return a != b
+
+fn minus_or(let a: V, let b: V) -> str:
+    try:
+        let d = a - b
+        return str(d.x)
+    except ValueError as e:
+        return str(e)
+
+# 番地で受け取る仮引数へ演算の結果を渡す
+fn width(let p: Q) -> int:
+    return p.x * 10 + p.y
+
+fn passes(let a: Q, let b: Q) -> int:
+    return width(a + b) + width(-a)
+
+# 欄への格納
+fn stores(let a: V, let b: V) -> list[int]:
+    mut p = Pair(V(0, ""), V(0, ""))
+    p.a = a + b
+    p.b = -a
+    return [p.a.x, p.b.x]
+
+# 式の文（結果を使わない）
+fn discards(let a: V) -> int:
+    -a
+    a + a
+    return a.x
+
+# ループの中で毎回作る
+fn loop_sum(let v: V, let n: int) -> int:
+    mut total = 0
+    mut i = 0
+    while i < n:
+        let t = -v
+        let u = v + v
+        total += t.x + u.x
+        i += 1
+    return total
+
+# 受け手のクラスが確かでない演算（リストの要素）は今までどおり
+fn from_list(let vs: list[V]) -> int:
+    mut total = 0
+    for v in vs:
+        let n = -v
+        total += n.x
+    return total

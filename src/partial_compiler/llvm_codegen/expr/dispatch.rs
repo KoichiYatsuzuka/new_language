@@ -229,7 +229,14 @@ impl<'a> GenCtx<'a> {
     /// 当てはまるのは、左の静的な型がこのモジュールのクラスで、そのメソッドをコンパイルしてあり、`NotImplemented` を返さず
     /// （[`DispatchTables::new`]）、右の静的な型が数・文字列・真偽値・このモジュールのクラスと分かっているとき。左のクラスが
     /// 演算子のメソッドを持てば必ず左が先（Arrow のクラスは継承しないので、右の派生クラスが先に試されることは無い）。
-    pub(in crate::partial_compiler::llvm_codegen) fn emit_operator_call(&mut self, op: &BinOp, left: &Expr, right: &Expr) -> Option<(String, Ty)> {
+    /// `own_key`（演算の式の番地）に印が付いていれば（[`Self::owned_operator_of`]）、メソッドの `_own` を呼んで生成の形で返す（3-24 の ⅹⅹⅳ）。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_operator_call(
+        &mut self,
+        op: &BinOp,
+        left: &Expr,
+        right: &Expr,
+        own_key: Option<usize>,
+    ) -> Option<(String, Ty)> {
         let callee = self.operator_callee(op, left, right)?;
         let OperatorCallee { class, key, sym, negate, reflected } = callee;
         let ret = self.fn_sigs[&sym].ret;
@@ -237,18 +244,23 @@ impl<'a> GenCtx<'a> {
         let (lv, lt) = self.gen_expr(left);
         let lh = (!reflected).then(|| self.to_handle(&lv, lt));
         let (rv, rt) = self.gen_expr(right);
-        let t = llvm_ty(ret);
-        let slot = format!("%_opres{}", self.reg);
-        self.reg += 1;
-        self.ea(&format!("{slot} = alloca {t}, align 8"));
-        let b_join = self.fresh_blk();
         // 受け手と引数（反対側のメソッドは右が受け手）
         let (recv, recv_h, recv_t, arg, arg_v) = match &lh {
             Some(lh) => (left, lh.clone(), lt, right, (rv.clone(), rt)),
             None => (right, self.to_handle(&rv, rt), rt, left, (lv.clone(), lt)),
         };
-        let guard = self.emit_operator_guard(recv, &sym, &class, &recv_h);
         let args = [CallArg::Positional(arg.clone())];
+        if !negate {
+            if let Some(r) = self.emit_own_operator(own_key, &sym, &class, recv, &recv_h, recv_t, &args, &[arg_v.clone()]) {
+                return Some(r);
+            }
+        }
+        let t = llvm_ty(ret);
+        let slot = format!("%_opres{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca {t}, align 8"));
+        let b_join = self.fresh_blk();
+        let guard = self.emit_operator_guard(recv, &sym, &class, &recv_h);
         let blk = guard.as_ref().and_then(|g| g.1.clone());
         let (rd, rdt) = self.emit_direct_method_call_typed(&sym, &class, recv, &recv_h, recv_t, &args, &[arg_v], blk.as_deref());
         self.store_result(&slot, ret, &rd, rdt);
@@ -337,6 +349,40 @@ impl<'a> GenCtx<'a> {
         c
     }
 
+    /// 印を付けた演算（`own_key` が `owned_build_for` にある）で、受け手のクラスが確かで、メソッドが持っている番地で返すなら、`_own` を呼んで
+    /// 生成の形（`owned_built`）で返す（3-24 の ⅹⅹⅳ・`x.m(..)` の [`Self::gen_call`] と同じ）。ほかは何も出さずに `None`。
+    #[allow(clippy::too_many_arguments)]
+    fn emit_own_operator(
+        &mut self,
+        own_key: Option<usize>,
+        sym: &str,
+        class: &str,
+        recv: &Expr,
+        recv_h: &str,
+        recv_t: Ty,
+        args: &[CallArg],
+        arg_v: &[(String, Ty)],
+    ) -> Option<(String, Ty)> {
+        let k = own_key?;
+        if !self.owned_build_for.contains(&k)
+            || !self.owned_ret_fns.contains_key(sym)
+            || !self.receiver_class(recv).is_some_and(|r| !r.guarded)
+        {
+            return None;
+        }
+        self.owned_build_for.remove(&k);
+        self.own_call = Some(sym.to_string());
+        let r = self.emit_direct_method_call_typed(sym, class, recv, recv_h, recv_t, args, arg_v, None);
+        self.own_call = None;
+        Some(r)
+    }
+
+    /// 二項演算 `left op right` が呼ぶクラスの演算子のメソッドの (記号, 反対側のメソッドか)。`!=` を `__eq__` の反対で答える形は外す
+    /// （[`Self::owned_operator_of`] が使う）。
+    pub(in crate::partial_compiler::llvm_codegen) fn binary_operator_callee(&self, op: &BinOp, left: &Expr, right: &Expr) -> Option<(String, bool)> {
+        self.operator_callee(op, left, right).filter(|c| !c.negate).map(|c| (c.sym, c.reflected))
+    }
+
     fn operator_callee(&self, op: &BinOp, left: &Expr, right: &Expr) -> Option<OperatorCallee> {
         if self.typed_mode || self.blk_mode {
             return None;
@@ -412,9 +458,12 @@ impl<'a> GenCtx<'a> {
         (known && fits).then_some(OperatorCallee { class, key, sym, negate, reflected: false })
     }
 
-    /// クラスの値の単項演算子 `-x` / `~x` を、そのクラスの `__neg__` / `__invert__` の直接呼び出しにする（3-24 の ⅹⅸ）。当てはまらなければ
-    /// 何も出さずに `None`（呼ぶ側が今までの `CB_UNOP` を出す）。確かめが外れたら `CB_UNOP`。
-    pub(in crate::partial_compiler::llvm_codegen) fn emit_unary_operator_call(&mut self, op: &crate::ast::UnaryOp, operand: &Expr) -> Option<(String, Ty)> {
+    /// 単項演算子 `-x` / `~x` が呼ぶクラスのメソッドの (記号, クラス, メソッドの名前, `CB_UNOP` の演算子の番号)。当てはまらなければ `None`。
+    pub(in crate::partial_compiler::llvm_codegen) fn unary_operator_callee(
+        &self,
+        op: &crate::ast::UnaryOp,
+        operand: &Expr,
+    ) -> Option<(String, String, &'static str, i32)> {
         use crate::ast::UnaryOp;
         if self.typed_mode || self.blk_mode {
             return None;
@@ -429,9 +478,25 @@ impl<'a> GenCtx<'a> {
         if !self.dispatch.unary_ops.contains_key(&sym) || !self.direct_callee(&sym, 0, true) {
             return None;
         }
+        Some((sym, class, key, op_code))
+    }
+
+    /// クラスの値の単項演算子 `-x` / `~x` を、そのクラスの `__neg__` / `__invert__` の直接呼び出しにする（3-24 の ⅹⅸ）。当てはまらなければ
+    /// 何も出さずに `None`（呼ぶ側が今までの `CB_UNOP` を出す）。確かめが外れたら `CB_UNOP`。
+    /// `own_key` は [`Self::emit_operator_call`] と同じ（3-24 の ⅹⅹⅳ）。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_unary_operator_call(
+        &mut self,
+        op: &crate::ast::UnaryOp,
+        operand: &Expr,
+        own_key: Option<usize>,
+    ) -> Option<(String, Ty)> {
+        let (sym, class, key, op_code) = self.unary_operator_callee(op, operand)?;
         let ret = self.fn_sigs[&sym].ret;
         let (v, vt) = self.gen_expr(operand);
         let h = self.to_handle(&v, vt);
+        if let Some(r) = self.emit_own_operator(own_key, &sym, &class, operand, &h, vt, &[], &[]) {
+            return Some(r);
+        }
         let t = llvm_ty(ret);
         let slot = format!("%_opres{}", self.reg);
         self.reg += 1;
@@ -482,7 +547,7 @@ impl<'a> GenCtx<'a> {
         // 左の型がクラスのときだけ（左が数の `x += v` の反対側のメソッドは扱わない）
         self.receiver_class(&left)?;
         self.forward_callee(op, &left, value)?;
-        self.emit_operator_call(op, &left, value)
+        self.emit_operator_call(op, &left, value, None)
     }
 
     /// このモジュールのクラスか（本体にメソッドを書いた・合成した `__init__` を持つ）。

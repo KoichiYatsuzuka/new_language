@@ -946,6 +946,17 @@ multiplication overflow) returns false and takes the old operation: `CB_MAKE_STR
 In value context (`gen_binop`), `k in c` / `k not in c` with a native `int` `k` and a built-in container passes the raw key to
 `CB_CONTAINS_KEY` as `gen_cond` already did (3-24 ⅹⅹⅲ), instead of `CB_MAKE_INT` + `CB_COND_BINOP`.
 
+**Operator results are received by address (object_memory_plan.md 3-24 ⅹⅹⅳ).** `owned_call_of` also accepts `-v` / `~v` /
+`a op b` / `2 * v` whose dunder (`owned_operator_of`: `unary_operator_callee` / `binary_operator_callee`, `!=`-as-`not __eq__`
+excluded) is in `owned_ret_fns` with an unguarded receiver; the mark key is the operator expression's own address.
+`emit_operator_call` / `emit_unary_operator_call` take that key (`own_key`, `None` from `gen_cond` and compound assignment) and,
+when it is marked, `emit_own_operator` calls the method's `_own` (no slot/join, no guard) so every owned consumer
+(`let n = -v`, address parameters, field stores, discarded statements) takes the result. The address-local scan
+(`method_ctor_call`) counts operator forms as `x.m(..)`; an operator receiver is a bare read (`bad`), so it only has to be
+unassigned (`Scan::assigned`). Field reads of an address local fall back to the class's declared field type
+(`addr_local_field_ty`) because the checker leaves class operator results `Unresolved` (open_bugs.md #8). A marked method
+`_own` call skips the caller's save point when the callee rewinds itself (`own_rewinding_fns`, like `call_own`).
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

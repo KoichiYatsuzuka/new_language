@@ -328,6 +328,7 @@ impl<'a> GenCtx<'a> {
                 // 番地で持つローカルの数のフィールド（3-10 の ⅱ）: 右辺 → 番地から読む → 演算 → 番地へ書く（下と同じ順）
                 if let (None, Some(al), Expr::Attr { node_id, .. }) = (trait_name, self.addr_local_of(object), target) {
                     let known = self.field_ty_resolved(object, attr, *node_id);
+                    let known = self.addr_local_field_ty(&al, attr, known);
                     let readable = known
                         .is_some_and(|t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(&al.class, attr, t).is_some());
                     if readable && self.addr_local_writable(&al, attr) {

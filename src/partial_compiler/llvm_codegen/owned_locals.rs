@@ -106,6 +106,9 @@ struct Scan {
     #[allow(clippy::type_complexity)]
     rebinds: Vec<(String, Option<String>, Option<(String, String)>)>,
     bad: HashSet<String>,
+    /// 代入の先になった名前（`x = ..`・`x op= ..`・入れ子の本体の中も・3-24 の ⅹⅹⅳ）。演算子の受け手（`-x` の `x`・素の読みなので `bad`）の
+    /// クラスが注釈のままかを見るのに使う
+    assigned: HashSet<String>,
 }
 
 impl Scan {
@@ -138,7 +141,32 @@ pub(super) fn ctor_call(expr: &Expr) -> Option<(String, usize)> {
 }
 
 /// `expr` が位置引数だけの `x.m(..)`（`x` は名前）なら (`x`, `m`, `func` の式の番地)（3-10 の ⅻ）。
+/// クラスの演算子のメソッドを呼ぶ形（3-24 の ⅹⅹⅳ）も同じに数える: `-x` / `~x` は (`x`, `__neg__` / `__invert__`, 式の番地)、`x op y` は
+/// (`x`, 左のメソッド, 式の番地)、`2 * x`（左が数・文字列・真偽値のリテラル）は (`x`, 反対側のメソッド, 式の番地)。当てはまるか（受け手の
+/// クラス・右の型）は生成のとき [`GenCtx::owned_call_of`] が決め、外れれば今までどおり。
 fn method_ctor_call(expr: &Expr) -> Option<(String, String, usize)> {
+    let key = expr as *const Expr as usize;
+    match expr {
+        Expr::UnaryOp { op, operand, .. } => {
+            let m = match op {
+                crate::ast::UnaryOp::Neg => "__neg__",
+                crate::ast::UnaryOp::BitNot => "__invert__",
+                crate::ast::UnaryOp::Not => return None,
+            };
+            return Some((ident_name(operand)?.to_string(), m.to_string(), key));
+        }
+        Expr::BinOp { op, left, right, .. } => {
+            let (fwd, refl) = crate::interpreter::ops::dunder_pair(op)?;
+            return match (ident_name(left), &**left) {
+                (Some(l), _) => Some((l.to_string(), fwd.to_string(), key)),
+                (None, Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::Str(_)) => {
+                    Some((ident_name(right)?.to_string(), refl.to_string(), key))
+                }
+                _ => None,
+            };
+        }
+        _ => {}
+    }
     let Expr::Call { func, args, .. } = expr else { return None };
     let Expr::Attr { object, attr, .. } = &**func else { return None };
     let recv = ident_name(object)?;
@@ -215,8 +243,10 @@ fn scan_stmt(stmt: &Stmt, nested: bool, s: &mut Scan) {
             if !nested && ident_name(object).is_some_and(|n| n != "self") && method_ctor_call(value).is_some() =>
         {
             let (recv, m, _) = method_ctor_call(value).unwrap_or_default();
+            // 引数の数（`x op y` は 1・`-x` は 0）
             let k = match value {
                 Expr::Call { args, .. } => args.len(),
+                Expr::BinOp { .. } => 1,
                 _ => 0,
             };
             s.mstores.push((ident_name(object).unwrap_or_default().to_string(), attr.clone(), recv, m, k));
@@ -258,6 +288,7 @@ fn scan_stmt(stmt: &Stmt, nested: bool, s: &mut Scan) {
         StmtPart::ForTarget(n) | StmtPart::ExceptAlias(n) => s.declare(n),
         StmtPart::TargetName(n) => {
             s.bad.insert(n.to_string());
+            s.assigned.insert(n.to_string());
         }
         StmtPart::FnBody { params, body } => {
             for p in params {
@@ -388,7 +419,10 @@ impl<'a> GenCtx<'a> {
                 "self" => self.current_class.clone(),
                 r => params.iter().find(|p| p.name == r).and_then(|p| p.type_ann.clone()),
             };
-            let rc = rc.filter(|_| recv == "self" || s.decls.get(recv) == Some(&1) && !s.bad.contains(recv) && s.not_rebound(recv))?;
+            // 演算子の形（`-x` / `x + y`・メソッドの名前が `__..__`・3-24 の ⅹⅹⅳ）の受け手は素の読みなので `bad` に入る。代入の先でなければよい
+            let op_form = m.starts_with("__") && m.ends_with("__");
+            let unassigned = if op_form { !s.assigned.contains(recv) } else { !s.bad.contains(recv) };
+            let rc = rc.filter(|_| recv == "self" || s.decls.get(recv) == Some(&1) && unassigned && s.not_rebound(recv))?;
             self.owned_ret_fns.get(&super::method_symbol(&rc, m)).cloned()
         };
         // 生成・関数の呼び出しの宣言と、持っている番地で返すメソッドの呼び出しの宣言（3-10 の ⅻ）を、(名前, クラス, 式の番地, `let` か) に
@@ -671,10 +705,17 @@ impl<'a> GenCtx<'a> {
     /// `x` を評価して今までの道を使う。`x` の評価はハンドルにする）。
     pub(super) fn emit_addr_local_read(&mut self, object: &Expr, attr: &str, known_ty: Option<Ty>) -> Option<(String, Ty)> {
         let al = self.addr_local_of(object)?;
-        let ty = known_ty.filter(|t| matches!(t, Ty::Int | Ty::Float))?;
+        let ty = self.addr_local_field_ty(&al, attr, known_ty).filter(|t| matches!(t, Ty::Int | Ty::Float))?;
         self.direct_read_plan(&al.class, attr, ty)?;
         let (p, h) = self.load_addr_local(&al);
         self.emit_direct_read(&al.class, BlockSrc::Owned { p: &p, h: &h }, attr, ty)
+    }
+
+    /// 番地で持つローカル `al` のフィールド `attr` の型: 注釈の型（`known`）、無ければ `al` のクラスの宣言の型（3-24 の ⅹⅹⅳ）。番地の塊は
+    /// 必ず `al.class` のインスタンス（作りたての値）なので、宣言の型で読んでよい。型検査がクラスの演算の結果（`let n = -v`）の型を
+    /// 決めない（open_bugs.md の #8）ので、注釈が無くても読めるようにする。
+    pub(super) fn addr_local_field_ty(&self, al: &AddrLocal, attr: &str, known: Option<Ty>) -> Option<Ty> {
+        known.or_else(|| self.class_fields.get(&al.class)?.get(attr).copied())
     }
 
     /// 番地で持つローカル `al` の `attr` を番地から読み書きできるか（数のフィールド。書けるかは値の型で [`Self::emit_addr_local_write`] が

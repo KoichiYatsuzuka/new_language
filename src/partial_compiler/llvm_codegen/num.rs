@@ -553,7 +553,7 @@ impl<'a> GenCtx<'a> {
                     return c;
                 }
                 // クラスの演算子のメソッド（2-16）
-                if let Some((v, vt)) = self.emit_operator_call(op, left, right) {
+                if let Some((v, vt)) = self.emit_operator_call(op, left, right, None) {
                     return match vt {
                         Ty::Handle => self.emit_bool_handle_cond(&v),
                         vt => self.to_cond(&v, vt),

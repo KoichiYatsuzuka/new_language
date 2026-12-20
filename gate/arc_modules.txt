@@ -205,3 +205,4 @@ native gate/ffi/test_modules/native_concat_calls_module.ar
 native gate/ffi/test_modules/native_operator_forms_module.ar
 native gate/ffi/test_modules/native_text_compare_module.ar
 native gate/ffi/test_modules/native_text_repeat_module.ar
+native gate/ffi/test_modules/native_operator_owned_module.ar

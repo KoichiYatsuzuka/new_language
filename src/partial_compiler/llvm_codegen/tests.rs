@@ -2914,7 +2914,10 @@ fn add(let a: P, let b: P) -> float:
     // 番地で持つローカル（束縛のコールバックを通らない）。`either(..)` の結果は作りたてでない
     assert_eq!(binds("bind"), [false]);
     assert!(body("bind").iter().any(|l| l.contains("call { ptr, i64 } @both_own(")), "{:?}", body("bind"));
-    assert_eq!(binds("add"), [true, false]);
+    // `mut c = a + b` は `__add__` が作りたての `P` を返すので番地で持つローカル（3-24 の ⅹⅹⅳ・以前は作りたての印の束縛）。`a - b` は
+    // `self` を返すので作りたてでない
+    assert_eq!(binds("add"), [false]);
+    assert!(body("add").iter().any(|l| l.contains("call { ptr, i64 } @P____add___own(")), "{:?}", body("add"));
 }
 
 /// 誤りを積みうるループの周の終わりと、自分に戻る関数の入口で、誤りが積まれていないかを見る（known_bugs.md #53）。数だけのループ・
@@ -5808,4 +5811,53 @@ fn use_box(let n: int) -> int:
     assert!(ir.contains("define dllexport i64 @Box.5bint.5d__get_tl("), "{ir}");
     assert!(ir.contains("define dllexport i64 @.e4.b8.89.e5.80.8d_tl("), "{ir}");
     assert!(!ir.contains("@Box[int]") && !ir.contains("@三倍"), "{ir}");
+}
+
+#[test]
+fn operator_results_are_held_by_address() {
+    // `let n = -v` / `let c = a + b`（受け手のクラスが確かな演算）はメソッドの `_own` を呼び、結果を番地で持つ（3-24 の ⅹⅹⅳ）。
+    // 束縛（`CB_BIND_VALUE`）を出さず、フィールドは番地から読む（`CB_GET_ATTR_IC` を出さない。塊を読めないときの道は残る）
+    let src = "\
+class V:
+    mut x: int
+
+    fn __neg__(let self) -> V:
+        return V(0 - self.x)
+
+    fn __add__(let self, let o: V) -> V:
+        return V(self.x + o.x)
+
+fn neg(let v: V) -> int:
+    let n = -v
+    return n.x
+
+fn plus(let a: V, let b: V) -> int:
+    let c = a + b
+    return c.x
+
+fn listed(let vs: list[V]) -> int:
+    let n = -vs[0]
+    return n.x
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> String {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}: {ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let count = |b: &str, cb: usize| {
+        b.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {cb}"))).count()
+    };
+    for (f, m) in [("neg", "V____neg__"), ("plus", "V____add__")] {
+        let b = body(f);
+        assert!(b.contains(&format!("@{m}_own(")), "{f}: {b}");
+        let cbs = [super::CB_BIND_VALUE, super::CB_GET_ATTR_IC].map(|cb| count(&b, cb));
+        assert_eq!(cbs, [0, 0], "{f}: {b}");
+    }
+    // 受け手のクラスが確かでない（リストの要素）演算は今までどおり
+    let b = body("listed");
+    assert!(!b.contains("_own("), "{b}");
 }
