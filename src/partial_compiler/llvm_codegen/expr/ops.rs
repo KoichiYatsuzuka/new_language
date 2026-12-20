@@ -144,9 +144,10 @@ impl<'a> GenCtx<'a> {
             }
             // 置き場へ書く `str` の関数の呼び出し（3-24 の ⅹⅷ・`str_returns.rs`）: 一時の置き場へ書かせて（`@f_str`）、置き場を欄の番地として
             // 渡す（アリーナに積まない）。置き場は呼び出しの結果だけが持つので、後ろの葉の評価で変わらない。誤りで抜けたら置き場は空のまま
-            if !for_len && !self.terminated && self.str_ret_call(leaf).is_some() {
+            // `str * int`（3-24 の ⅹⅹⅱ・`text_repeat.rs`）も同じく一時の置き場へ書く
+            if !for_len && !self.terminated && (self.str_ret_call(leaf).is_some() || self.str_repeat_of(leaf).is_some()) {
                 let tmp = self.new_temp_owned_slot(super::super::owned::ObjTy::Str);
-                if self.emit_str_call_into(&tmp, leaf) {
+                if self.emit_str_call_into(&tmp, leaf) || self.emit_str_repeat_into(&tmp, leaf) {
                     temps.push(tmp.clone());
                     let (a, isnull) = self.str_slot_addr(&tmp);
                     let k = self.fresh_reg();

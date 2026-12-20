@@ -935,6 +935,15 @@ one `CB_COND_BINOP`); `vscan_expr` (`str_views.rs`) lets loop variables appear o
 (`match_text_subject`: a text view as is, otherwise the handle borrowed — only with 2+ literal arms) into `MatchSubject::text`,
 and each `case "lit":` is one `@_ar_bytes_eq`. The scans count the subject name with weight = literal arms (x2 in a loop).
 
+**`str * int` in a concatenation is written into a temp slot (object_memory_plan.md 3-24 ⅹⅹⅱ, `text_repeat.rs`).** A concat leaf
+`"x" * k` / `k * s` (`str_repeat_of`: text side statically `str`, count side `int`) is handled like a `str_ret_call` leaf in
+`concat_parts_ir_with`: `emit_str_repeat_into` evaluates the sides in source order (the text side through `text_operand`), calls
+`@_ar_str_repeat_into(slot, ptr, len, k)` (`repeat_helper`, added by `text_helpers` before `@_ar_text_new`: a new box with the
+bytes repeated, negative counts give "", length -1 = empty slot does nothing) and passes the slot as part kind 4, so the
+concatenation has no handle part (`@_ar_concat_into` instead of `CB_STR_CONCAT_INTO_H`). A result of 4 GiB or more (or a
+multiplication overflow) returns false and takes the old operation: `CB_MAKE_STR` of the text, `CB_BINOP`, then
+`emit_handle_into_slot`. A standalone `s * k` outside a concatenation is still `CB_BINOP` (one call either way).
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

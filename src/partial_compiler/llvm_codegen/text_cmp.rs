@@ -175,7 +175,7 @@ impl GenCtx<'_> {
 
     /// 辺 `e`（静的な型が `str`）の中身の (番地 `ptr`, バイトの長さ `i64`) を読むコードを出す（このファイルの先頭）。一時の置き場を作ったら
     /// `temps` に積む（呼ぶ側が比べた後で手放す）。空の置き場（誤りが積まれている）は長さ -1。
-    fn text_operand(&mut self, e: &Expr, temps: &mut Vec<String>) -> (String, String) {
+    pub(super) fn text_operand(&mut self, e: &Expr, temps: &mut Vec<String>) -> (String, String) {
         if let Expr::Str(s) = e {
             let lp = self.str_const(s.as_bytes());
             let p = self.fresh_reg();

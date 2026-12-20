@@ -59,6 +59,8 @@ pub(super) fn text_helpers(fn_defs: &str) -> String {
     if fn_defs.contains("@_ar_int_of_text(") {
         out.push_str(&int_of_text_helper());
     }
+    // `str * int`（3-24 の ⅹⅹⅱ・`text_repeat.rs`）: `@_ar_text_new` を使う
+    out.push_str(&super::text_repeat::repeat_helper(fn_defs));
     let used = format!("{fn_defs}{out}");
     if used.contains("@_ar_text_new(") {
         out.push_str(&text_new_helper());

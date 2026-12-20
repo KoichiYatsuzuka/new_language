@@ -1,0 +1,68 @@
+# native_text_repeat.ar — 連結の葉の `str * int` を一時の置き場へ書く形（object_memory_plan.md 3-24 の ⅹⅹⅱ）。
+# コンパイルした関数（test_modules/native_text_repeat_module.ar）の値を、同じ関数を VM で動かした値（下の `ref_*`）と比べる。
+# 一時の置き場を手放さないこと・2 回放さないことは scripts/obj_census.ps1 が数で見る。
+import test_modules.native_text_repeat_module as m
+from ..lib.check import check_eq
+
+# ── VM で動かす写し（test_modules/native_text_repeat_module.ar と同じ本体） ──
+fn ref_word(let i: int) -> str:
+    return "w" + str(i)
+
+fn ref_checked(let i: int) -> str:
+    if i < 0:
+        raise ValueError("text: " + str(i))
+    return "c" + str(i)
+
+fn ref_count_of(let i: int) -> int:
+    if i < 0:
+        raise ValueError("count: " + str(i))
+    return i
+
+# リテラル * 数（負・0 も）
+fn ref_bar(let k: int) -> str:
+    return "x" * k + str(k)
+
+# 数 * 仮引数（非 ASCII も）
+fn ref_framed(let s: str, let k: int) -> str:
+    return "[" + k * s + "]"
+
+# 要素（ハンドル）・呼び出しの結果・ループ
+fn ref_rows(let xs: list[str], let n: int) -> list[str]:
+    mut out: list[str] = []
+    for i in range(n):
+        out.append(xs[i % len(xs)] * (i % 3) + "|" + ref_word(i) * 2)
+    return out
+
+# ローカルへの束縛と書き足し・長さ
+fn ref_grow(let n: int) -> list[int]:
+    mut s = ""
+    mut lens: list[int] = []
+    for i in range(n):
+        s += "ab" * i + "."
+        let t = "-" * i + "+"
+        lens.append(len(t))
+    lens.append(len(s))
+    return lens
+
+# 誤りの順: `ref_count_of(..) * ref_checked(..)` は数が先
+fn ref_order(let a: int, let b: int) -> str:
+    return ref_count_of(a) * ref_checked(b) + "!"
+
+# ── 比べる ──
+check_eq([m.bar(k) for k in [-2, 0, 1, 3]], [ref_bar(k) for k in [-2, 0, 1, 3]], "a literal times a number")
+check_eq(m.bar(3), "xxx3", "the value")
+check_eq([m.framed(s, k) for s in ["", "a", "é", "ab"] for k in [-1, 0, 2]], [ref_framed(s, k) for s in ["", "a", "é", "ab"] for k in [-1, 0, 2]], "a number times a parameter")
+check_eq(m.rows(["p", "qq", ""], 7), ref_rows(["p", "qq", ""], 7), "elements and calls")
+check_eq(m.grow(6), ref_grow(6), "bindings and appends")
+check_eq(m.order(2, 3), "c3c3!", "no error")
+mut errs: list[str] = []
+for a, b in [(-1, -2), (1, -2)]:
+    try:
+        check_eq(m.order(a, b), "unreachable", "unreachable")
+    except ValueError as e:
+        errs.append(str(e))
+check_eq(errs, ["count: -1", "text: -2"], "the number is evaluated first")
+# 長いループ（周ごとの一時の置き場を放す）
+check_eq(len(m.rows(["ab", "c"], 3000)), 3000, "a long loop")
+check_eq(m.rows(["ab", "c"], 3000)[2999], ref_rows(["ab", "c"], 3000)[2999], "the last row")
+check_eq(m.grow(300), ref_grow(300), "a long append")

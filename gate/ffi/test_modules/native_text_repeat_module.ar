@@ -1,0 +1,45 @@
+# native_text_repeat_module.ar — 連結の葉の `str * int` を一時の置き場へ書く形（object_memory_plan.md 3-24 の ⅹⅹⅱ）。
+# gate/ffi/native_text_repeat.ar が読む（同じ関数を VM で動かした値と比べる）。
+
+fn word(let i: int) -> str:
+    return "w" + str(i)
+
+fn checked(let i: int) -> str:
+    if i < 0:
+        raise ValueError("text: " + str(i))
+    return "c" + str(i)
+
+fn count_of(let i: int) -> int:
+    if i < 0:
+        raise ValueError("count: " + str(i))
+    return i
+
+# リテラル * 数（負・0 も）
+fn bar(let k: int) -> str:
+    return "x" * k + str(k)
+
+# 数 * 仮引数（非 ASCII も）
+fn framed(let s: str, let k: int) -> str:
+    return "[" + k * s + "]"
+
+# 要素（ハンドル）・呼び出しの結果・ループ
+fn rows(let xs: list[str], let n: int) -> list[str]:
+    mut out: list[str] = []
+    for i in range(n):
+        out.append(xs[i % len(xs)] * (i % 3) + "|" + word(i) * 2)
+    return out
+
+# ローカルへの束縛と書き足し・長さ
+fn grow(let n: int) -> list[int]:
+    mut s = ""
+    mut lens: list[int] = []
+    for i in range(n):
+        s += "ab" * i + "."
+        let t = "-" * i + "+"
+        lens.append(len(t))
+    lens.append(len(s))
+    return lens
+
+# 誤りの順: `count_of(..) * checked(..)` は数が先
+fn order(let a: int, let b: int) -> str:
+    return count_of(a) * checked(b) + "!"

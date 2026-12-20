@@ -5207,6 +5207,39 @@ fn tag(let s: str) -> int:
     }
 }
 
+/// 連結の葉の `str * int` / `int * str` は、結果を一時の置き場へ書き（`@_ar_str_repeat_into`）、連結へ置き場の番地で渡す
+/// （object_memory_plan.md 3-24 の ⅹⅹⅱ・`text_repeat.rs`）。連結はハンドルの部分を持たないので `@_ar_concat_into`。汎用の演算（`CB_BINOP`）と
+/// ハンドルを置き場へ書くコールバック（`CB_STR_CONCAT_INTO_H`）は、結果が大きすぎるときの道の 1 箇所ずつ。
+#[test]
+fn text_repeats_in_concatenations_write_into_temp_slots() {
+    let src = "\
+fn bar(let k: int) -> str:
+    return \"x\" * k + str(k)
+
+fn framed(let s: str, let k: int) -> str:
+    return \"[\" + k * s + \"]\"
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    assert!(ir.contains("define internal i1 @_ar_str_repeat_into("), "{ir}");
+    for f in ["bar", "framed"] {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is defined:\n{ir}"));
+        let b = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+        let count = |cb: usize| b.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
+        let got = (
+            b.matches("call i1 @_ar_str_repeat_into(").count(),
+            b.matches("call void @_ar_concat_into(").count(),
+            count(super::CB_BINOP),
+            count(super::CB_STR_CONCAT_INTO_H),
+            count(super::CB_STR_CONCAT),
+        );
+        assert_eq!(got, (1, 1, 1, 1, 0), "{f}:\n{b}");
+    }
+}
+
 #[test]
 fn len_calls_the_compiled_dunder_len_directly() {
     let src = "\

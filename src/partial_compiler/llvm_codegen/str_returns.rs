@@ -204,7 +204,7 @@ impl GenCtx<'_> {
     }
 
     /// ハンドル `h` の文字列を置き場へ書く（field 150 に部分 1 つ・文字列でなければ `TypeError`・誤りが積まれていれば何もしない）。
-    fn emit_handle_into_slot(&mut self, slot: &str, h: &str) {
+    pub(super) fn emit_handle_into_slot(&mut self, slot: &str, h: &str) {
         let arr = format!("%_text{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{arr} = alloca [1 x {{ i64, i64, i64 }}], align 8"));
