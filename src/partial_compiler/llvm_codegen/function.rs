@@ -73,6 +73,8 @@ impl<'a> GenCtx<'a> {
         self.own_ret = self.owned_ret_fns.get(name).cloned();
         // `str` を呼ぶ側の領域へ書くなら、本体は `@{name}_str`（3-13 の ⅲ・`str_returns.rs`）
         self.str_ret = self.str_ret_fns.contains(name);
+        // 数の `tuple` を呼ぶ側の領域へ書くなら、本体は `@{name}_tup`（3-27 の ⅹ・`tup_returns.rs`）
+        self.tup_ret = self.tup_ret_fns.get(name).cloned();
         // この関数の `_impl` がアリーナへ積むかを数え始める（入口の先読みを含む・9-2）
         let pushes_at_start = self.push_sites;
         // 結果がアリーナのスロットにならない関数は、本体が自分で巻き戻す（3-14 の ⅱ・`self_rewind.rs`）
@@ -347,6 +349,7 @@ impl<'a> GenCtx<'a> {
             self.fn_own_rewinds.insert(name.to_string());
         }
         let strr = std::mem::take(&mut self.str_ret);
+        let tupr = self.tup_ret.take().map(|t| t.len());
         let body_ret = if own { "{ ptr, i64 }" } else { impl_ret };
         let pre = match pre {
             Some(list) => Some(list),
@@ -383,8 +386,14 @@ impl<'a> GenCtx<'a> {
                     .chain(addr_extra.iter().cloned())
                     .chain(arg_extra.iter().cloned());
                 let full = param_sigs.iter().cloned().chain(extra).collect::<Vec<_>>().join(", ");
-                let body_name = if own { "own" } else if strr { "str" } else { "pre" };
-                let body_sig = if strr { format!("{full}, ptr %_rs") } else { full.clone() };
+                let body_name = if own { "own" } else if strr { "str" } else if tupr.is_some() { "tup" } else { "pre" };
+                let body_sig = if strr {
+                    format!("{full}, ptr %_rs")
+                } else if tupr.is_some() {
+                    format!("{full}, ptr %_rt")
+                } else {
+                    full.clone()
+                };
                 self.fn_defs.push_str(&format!(
                     "\ndefine internal {body_ret} @{name}_{body_name}({body_sig}) {{\nentry:\n{}{}}}\n",
                     self.alloca_buf, self.code_buf
@@ -395,6 +404,9 @@ impl<'a> GenCtx<'a> {
                 if strr {
                     self.fn_defs.push_str(&super::str_returns::str_settle_wrapper(name, "pre", &full));
                 }
+                if let Some(n) = tupr {
+                    self.fn_defs.push_str(&super::tup_returns::tup_settle_wrapper(name, "pre", &full, n));
+                }
                 // `_impl`（`_tl`・ポインタを渡さない呼び出し）は空のポインタで `_pre` を呼ぶ
                 let nulls = std::iter::repeat_n("ptr null".to_string(), list.len() + usize::from(self_blk) + addr_extra.len() + arg_extra.len());
                 let args = param_sigs.iter().cloned().chain(nulls).collect::<Vec<_>>().join(", ");
@@ -403,11 +415,12 @@ impl<'a> GenCtx<'a> {
                 ));
             }
             None => {
-                let body_name = if own { "own" } else if strr { "str" } else { "impl" };
-                let body_sig = match (strr, sig.is_empty()) {
-                    (true, true) => "ptr %_rs".to_string(),
-                    (true, false) => format!("{sig}, ptr %_rs"),
-                    (false, _) => sig.clone(),
+                let body_name = if own { "own" } else if strr { "str" } else if tupr.is_some() { "tup" } else { "impl" };
+                let extra = if strr { Some("ptr %_rs") } else if tupr.is_some() { Some("ptr %_rt") } else { None };
+                let body_sig = match (extra, sig.is_empty()) {
+                    (Some(x), true) => x.to_string(),
+                    (Some(x), false) => format!("{sig}, {x}"),
+                    (None, _) => sig.clone(),
                 };
                 self.fn_defs.push_str(&format!(
                     "\ndefine internal {body_ret} @{name}_{body_name}({body_sig}) {{\nentry:\n{}{}}}\n",
@@ -418,6 +431,9 @@ impl<'a> GenCtx<'a> {
                 }
                 if strr {
                     self.fn_defs.push_str(&super::str_returns::str_settle_wrapper(name, "impl", &sig));
+                }
+                if let Some(n) = tupr {
+                    self.fn_defs.push_str(&super::tup_returns::tup_settle_wrapper(name, "impl", &sig, n));
                 }
             }
         }

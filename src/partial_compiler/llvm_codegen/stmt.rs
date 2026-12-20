@@ -484,6 +484,11 @@ impl<'a> GenCtx<'a> {
                     self.gen_str_return(expr);
                     return;
                 }
+                // 数の `tuple` を呼ぶ側の領域へ書く本体（3-27 の ⅹ・`tup_returns.rs`）
+                if let (Some(tys), false) = (self.tup_ret.clone(), self.len_ret || self.typed_mode) {
+                    self.gen_tup_return(&tys, expr);
+                    return;
+                }
                 // 戻り値を持っているポインタで返す本体（3-10 の ⅳ・`owned_returns.rs`）
                 if let (Some(class), false) = (self.own_ret.clone(), self.len_ret || self.typed_mode) {
                     self.gen_owned_return(&class, expr);
@@ -1117,6 +1122,10 @@ impl<'a> GenCtx<'a> {
         use crate::ast::TupleTarget as T;
         // 要素ごとの変数で持つ数の `tuple`（3-27 の ⅵ）は変数を写す
         if self.gen_tuple_local_unpack(targets, value) {
+            return;
+        }
+        // 数の `tuple` を領域へ書く関数の呼び出し（3-27 の ⅹ）は組を作らずに要素を読む
+        if self.gen_tup_call_unpack(targets, value) {
             return;
         }
         // `let` の要素を共有するか写すか（VM と同じ `let_bind`・known_bugs.md #59 の ②）: 書き換えられない名前の組だけ共有する（`l`）、ほかは

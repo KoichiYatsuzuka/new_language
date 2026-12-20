@@ -1601,6 +1601,11 @@ struct GenCtx<'a> {
     str_ret_fns: HashSet<String>,
     str_ret: bool,
     str_call_slot: Option<(String, String)>,
+    /// 数の `tuple` を呼ぶ側の領域へ書く自由関数 → 要素の型区分（3-27 の ⅹ・`tup_returns.rs`）・今の本体がその `@f_tup` なら要素の型区分・
+    /// 次の直接呼び出しに渡す領域（シンボル, 領域）
+    tup_ret_fns: HashMap<String, Vec<Ty>>,
+    tup_ret: Option<Vec<Ty>>,
+    tup_call_out: Option<(String, String)>,
     /// ポインタで持つことにした数の `list`（宣言を出した所で入れる）。
     addr_lists: HashMap<String, owned_lists::AddrList>,
     /// 生成の引数へポインタで渡す、ポインタで持つ `list` のローカルのブロックのポインタのレジスタ（3-7 の ③・`GenCtx::spill_args_by_addr`）→ その `list`。
@@ -2995,6 +3000,8 @@ fn generate_llvm_module_with(
             }
             ctx.str_ret_fns = next;
         }
+        // 数の `tuple` を呼ぶ側の領域へ書く自由関数（3-27 の ⅹ）
+        ctx.tup_ret_fns = ctx.tup_ret_candidates(&str_fns);
         // そのうち `mut` の仮引数（3-10 の ⅶ・呼ぶ側は `mut` のポインタで持つローカルを写さずに渡す）
         ctx.mut_addr_params = eligible
             .iter()
@@ -3236,6 +3243,7 @@ mod owned_lists;
 mod str_locals;
 mod str_views;
 mod str_returns;
+mod tup_returns;
 mod str_fields;
 mod tagged_stores;
 mod tagged_views;

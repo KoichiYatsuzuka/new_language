@@ -1,0 +1,21 @@
+# native_tuple_returns.ar — 数の `tuple` を返す関数が、組を作らずに呼ぶ側の領域へ要素を書く（object_memory_plan.md 3-27 の ⅹ）。
+# 答えは VM で同じモジュールを走らせて得た値（コンパイルしない実行と同じ）。
+import test_modules.native_tuple_returns_module as m
+from ..lib.check import check_eq
+
+check_eq(m.sum_qr(50), 64687, "let a, let b = f(..)")
+check_eq(m.sum_mixed(20), 657.5, "let t = f(..) with t[0], t[-1], len(t)")
+check_eq(m.sum_polar(10), 86.5, "float elements from several returns")
+check_eq(m.guarded(2.0), "4.0 0.5", "written elements")
+check_eq(m.guarded(-1.0), "caught negative x", "exception from the callee caught by the caller")
+check_eq(m.sum_coords(10), 330, "a callee that receives an instance")
+check_eq(m.fib_at(30), 832040, "recursion through the written elements")
+check_eq(m.qr(17, 5), (3, 2), "the tuple built for the VM")
+check_eq(m.mixed(2), (6, 0.5), "mixed elements built for the VM")
+mut caught = ""
+try:
+    m.overflow_at(3000000)
+except OverflowError as e:
+    caught = "overflow"
+check_eq(caught, "overflow", "overflow inside the callee")
+print("ok")

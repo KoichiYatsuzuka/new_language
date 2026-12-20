@@ -258,11 +258,22 @@ impl GenCtx<'_> {
                 }
                 elems
             }
-            _ => {
-                let (v, vt) = self.gen_expr(expr);
-                let h = self.to_handle(&v, vt);
-                self.unpack_tuple_elems(&h, name, &tys)
-            }
+            _ => match self.gen_tup_call(expr) {
+                // 数の `tuple` を領域へ書く関数の呼び出し（3-27 の ⅹ）: 組を作らずに要素を読む
+                Some(vals) => {
+                    let elems = self.tuple_elem_vars(name, &tys);
+                    for ((al, t), (v, vt)) in elems.iter().zip(&vals) {
+                        let v = if *t == Ty::Float { self.to_f64(v, *vt) } else { self.to_i64(v, *vt) };
+                        self.store_val(*t, &v, al);
+                    }
+                    elems
+                }
+                None => {
+                    let (v, vt) = self.gen_expr(expr);
+                    let h = self.to_handle(&v, vt);
+                    self.unpack_tuple_elems(&h, name, &tys)
+                }
+            },
         };
         self.tuple_locals.insert(name.to_string(), TupleLocal { elems, param: false });
         true

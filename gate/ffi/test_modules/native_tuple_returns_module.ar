@@ -1,0 +1,79 @@
+# native_tuple_returns_module.ar — 数の `tuple` を返す関数が、組を作らずに呼ぶ側の領域へ要素を書く（object_memory_plan.md 3-27 の ⅹ）。
+# gate/ffi/native_tuple_returns.ar が読む。コンパイルした実行と VM が同じ値を返すことを確かめる。
+
+class Pt:
+    mut x: int
+    mut y: int
+
+fn qr(let a: int, let b: int) -> tuple[int, int]:
+    return (a // b, a % b)
+
+fn polar(let x: float, let y: float) -> tuple[float, float]:
+    if x < 0.0:
+        raise ValueError("negative x")
+    if y == 0.0:
+        return (x, 0.0)
+    return (x * 2.0, y / 2.0)
+
+fn mixed(let n: int) -> tuple[int, float]:
+    return (n * 3, float(n) / 4.0)
+
+fn coords(let p: Pt) -> tuple[int, int]:
+    return (p.x, p.y)
+
+fn fib2(let n: int) -> tuple[int, int]:
+    if n == 0:
+        return (0, 1)
+    let a, let b = fib2(n - 1)
+    return (b, a + b)
+
+fn big(let n: int) -> tuple[int, int]:
+    return (n, n * n * n)
+
+# `let a, let b = f(..)`
+fn sum_qr(let n: int) -> int:
+    mut acc = 0
+    for i in range(1, n):
+        let q, let r = qr(i * 37, 7)
+        acc += q * 10 + r
+    return acc
+
+# `let t = f(..)`（要素ごとの変数で持つ組）
+fn sum_mixed(let n: int) -> float:
+    mut acc = 0.0
+    for i in range(n):
+        let t = mixed(i)
+        acc += float(t[0]) + t[-1] + float(len(t))
+    return acc
+
+fn sum_polar(let n: int) -> float:
+    mut acc = 0.0
+    for i in range(n):
+        let a, mut b = polar(float(i), float(i % 3))
+        b += 1.0
+        acc += a + b
+    return acc
+
+# 呼ばれた側の例外を呼ぶ側の `try` で捕まえる
+fn guarded(let x: float) -> str:
+    try:
+        let a, let b = polar(x, 1.0)
+        return f"{a} {b}"
+    except ValueError as e:
+        return f"caught {e}"
+
+fn sum_coords(let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        let p = Pt(i, i + 1)
+        let a, let b = coords(p)
+        acc += a * b
+    return acc
+
+fn fib_at(let n: int) -> int:
+    let a, let b = fib2(n)
+    return a
+
+fn overflow_at(let n: int) -> int:
+    let a, let b = big(n)
+    return b

@@ -226,6 +226,31 @@ impl<'a> GenCtx<'a> {
             self.check_exc_after_call(sym, (&r, Ty::Handle));
             return (r, Ty::Int);
         }
+        // 数の `tuple` を呼ぶ側の領域へ書かせる呼び出し（3-27 の ⅹ・`tup_returns.rs`）: `@{sym}_tup` に `_pre` の引数と領域を渡す（`str` と同じ形）
+        if self.tup_call_out.as_ref().is_some_and(|(s, _)| s == sym) && ret == Ty::Handle {
+            let (_, out) = self.tup_call_out.take().expect("checked");
+            let mut ps = params.clone();
+            if callee.ends_with("_impl") {
+                for c in self.addr_params.get(sym).cloned().unwrap_or_default() {
+                    if c.is_some() {
+                        ps.push_str(", ptr null");
+                    }
+                }
+                for x in self.arg_blk_tail(sym, &[]) {
+                    ps.push_str(&format!(", {x}"));
+                }
+            }
+            if ps.is_empty() {
+                ps = format!("ptr {out}");
+            } else {
+                ps.push_str(&format!(", ptr {out}"));
+            }
+            let r = self.fresh_reg();
+            self.ec(&format!("{r} = call i64 @{sym}_tup({ps})"));
+            self.rewind_after_call(save, None);
+            self.check_exc_after_call(sym, (&r, Ty::Handle));
+            return (r, Ty::Int);
+        }
         // フラグを付けたメソッドの呼び出し（3-10 の ⅻ）: `@{sym}_own` を `_pre` / `_impl` と同じ引数で呼ぶ
         if self.own_call.as_deref() == Some(sym) && !matches!(ret, Ty::Float | Ty::Int) {
             self.own_call = None;
