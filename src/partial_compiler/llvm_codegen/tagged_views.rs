@@ -18,7 +18,10 @@
 //
 // 当てはまる変数は `field_views.rs` の [`GenCtx::field_view_candidates`] が決める（スロットの宣言の型が `C` / `Option[C]` / `str` でないタグ付きのスロット）。
 
-use crate::ast::Expr;
+use crate::ast::{Expr, Stmt};
+use crate::expr_walk::SubPart;
+use crate::stmt_walk::StmtPart;
+use crate::type_check::InferredType as T;
 
 use super::type_tests::NO_TAG;
 use super::*;
@@ -27,12 +30,12 @@ use super::*;
 ///
 /// - `slot`: タグと中身の領域（`alloca [2 x i64]`・読めなかったらタグは [`NO_TAG`]）
 /// - `var`: 変数の領域（`alloca i64`・高速パスなら 0、読めなかったらそのハンドル）
-/// - `read`: 束縛の右辺 `r.f`（安全網が読み直す）
+/// - `read`: 束縛の右辺 `r.f`（安全網が読み直す）。ループ変数（3-27 の ⅳ）は `None` で、安全網は 16 バイトをハンドルにする（`CB_TAGGED_HANDLE`）
 #[derive(Clone, Debug)]
 pub(super) struct TaggedView {
     slot: String,
     var: String,
-    read: Expr,
+    read: Option<Expr>,
 }
 
 impl<'a> GenCtx<'a> {
@@ -95,7 +98,7 @@ impl<'a> GenCtx<'a> {
         self.br(&b_done);
 
         self.start_block(&b_done);
-        self.tagged_views.insert(name.to_string(), TaggedView { slot, var, read: expr.clone() });
+        self.tagged_views.insert(name.to_string(), TaggedView { slot, var, read: Some(expr.clone()) });
         true
     }
 
@@ -130,8 +133,13 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{hv} = load i64, ptr {}", v.var));
         self.br(&b_done);
         self.start_block(&b_re);
-        let (rv, rt) = self.gen_expr(&v.read);
-        let hr = self.to_handle(&rv, rt);
+        let hr = match &v.read {
+            Some(read) => {
+                let (rv, rt) = self.gen_expr(read);
+                self.to_handle(&rv, rt)
+            }
+            None => self.call_cb(CB_TAGGED_HANDLE, &[format!("ptr {}", v.slot)]),
+        };
         let re_end = self.cur_blk.clone();
         self.br(&b_done);
         self.start_block(&b_done);
@@ -200,4 +208,151 @@ impl<'a> GenCtx<'a> {
     pub(super) fn num_field_somewhere(&self, f: &str) -> bool {
         self.class_fields.keys().any(|c| self.num_field_readable(c, f))
     }
+
+    /// `for target in iter` のループ変数をタグ付きの 16 バイトで受けられるか（3-27 の ⅳ）: 反復対象の静的な型が `list[Any]` か共用体の要素の
+    /// `list` で、本体がループ変数を `target is T` と `target.f`（読み・呼び出しのレシーバでない）にしか使わない。
+    pub(super) fn tagged_elem_loop_ok(&self, target: &str, iter: &Expr, body: &[Stmt]) -> bool {
+        if self.typed_mode || self.blk_mode || self.terminated || target == "_" {
+            return false;
+        }
+        if !matches!(self.static_type(iter), Some(T::ListOf(e)) if matches!(**e, T::Any | T::Union(_))) {
+            return false;
+        }
+        // 同じ名前の外の変数（前の `for` の変数など）があれば従来の経路（名前の引き方を混ぜない）
+        if self.locals.contains_key(target) || self.tagged_views.contains_key(target) {
+            return false;
+        }
+        let mut ok = true;
+        loop_scan_stmts(body, target, false, &mut ok);
+        ok
+    }
+
+    /// `for target in <list[Any]>` を、ループ変数をタグ付きの 16 バイトの借りた領域で回る（3-27 の ⅳ）。入口（field 92 / 136 の種類
+    /// [`ITER_KIND_TAGGED`](crate::interpreter::value::ITER_KIND_TAGGED)）が要素の参照を足してタグと中身を並べ（アリーナに積まない）、反復ごとに
+    /// 次の 16 バイトを領域へ写す（参照は足さない・並びはループを抜けて `drop_iter_scope` が捨てるまで要素を生かす）。`mut` でないループ変数は
+    /// Python のオブジェクトを受けないので、ボックス入り（`BOXED`）の要素だけハンドルにして今までどおり確かめる（`CB_UNPACK` の `S`）。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_tagged_elem_loop(
+        &mut self,
+        target: &str,
+        ih: &str,
+        slot_addr: Option<&str>,
+        body: &[Stmt],
+        header: &str,
+        exit: &str,
+        ctx: &Option<BlockCtx>,
+        head: &mut dyn FnMut(&mut Self),
+    ) {
+        use crate::interpreter::value::tagged_tag as tg;
+        let kind = format!("i32 {}", crate::interpreter::value::ITER_KIND_TAGGED);
+        let fl = match slot_addr {
+            Some(a) => self.emit_run_begin(CB_ITER_BEGIN_NUM_AT, &[format!("ptr {a}"), format!("i64 {ih}"), kind]),
+            None => self.emit_run_begin(CB_ITER_BEGIN_NUM, &[format!("i64 {ih}"), kind]),
+        };
+        let slot = format!("%_tv{}", self.reg);
+        let var = format!("%_tvv{}", self.reg);
+        let w1 = format!("%_tvb{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca [2 x i64], align 8"));
+        self.ea(&format!("{var} = alloca i64, align 8"));
+        self.ea(&format!("store i64 0, ptr {var}"));
+        self.ea(&format!("{w1} = getelementptr inbounds i8, ptr {slot}, i64 8"));
+        let fuse = self.new_loop_fuse_slot();
+        let pre_pos = self.loop_pre_pos();
+        self.br(header);
+        self.start_block(header);
+        self.emit_run_next(&fl, &fuse, &[(&slot, Ty::Int), (&w1, Ty::Int)], exit);
+        self.tagged_views.insert(target.to_string(), TaggedView { slot: slot.clone(), var, read: None });
+        self.push_for_ctx(ctx);
+        self.loop_fuse_slot = Some(fuse);
+        let tname = target.to_string();
+        let mut head = |s: &mut Self| {
+            // ボックス入りの要素（Python のオブジェクトでありうる）: ハンドルにして確かめる
+            let tag = s.fresh_reg();
+            s.ec(&format!("{tag} = load i64, ptr {slot}, align 8"));
+            let boxed = s.fresh_reg();
+            s.ec(&format!("{boxed} = icmp eq i64 {tag}, {}", tg::BOXED));
+            let (b_chk, b_go) = (s.fresh_blk(), s.fresh_blk());
+            s.br_cond(&boxed, &b_chk, &b_go);
+            s.start_block(&b_chk);
+            let h = s.call_cb(CB_TAGGED_HANDLE, &[format!("ptr {slot}")]);
+            s.emit_unpack(&h, b'S', &[(Some(&tname), b'_')], Some(exit));
+            s.br(&b_go);
+            s.start_block(&b_go);
+            head(s);
+        };
+        self.gen_loop_body(body, header, exit, pre_pos, &mut head, |_| {});
+        self.pop_for_ctx(ctx);
+        self.start_block(exit);
+        self.tagged_views.remove(target);
+        self.drop_iter_scope(&fl.iter_al);
+    }
+}
+
+/// ループの本体を走査する（[`GenCtx::tagged_elem_loop_ok`]）: `t` が `t is T` と `t.f`（読み）のほかに現れたら `ok` を偽にする。
+fn loop_scan_stmts(body: &[Stmt], t: &str, nested: bool, ok: &mut bool) {
+    for st in body {
+        if !*ok {
+            return;
+        }
+        loop_scan_stmt(st, t, nested, ok);
+    }
+}
+
+fn loop_scan_stmt(stmt: &Stmt, t: &str, nested: bool, ok: &mut bool) {
+    crate::decl_names::each_declared_name(stmt, &mut |n, _, _| {
+        if n == t {
+            *ok = false;
+        }
+    });
+    // `t.f = v` / `t.f op= v`（書き込み）
+    if let Stmt::AttrAssign { target: Expr::Attr { object, .. }, .. } | Stmt::AttrCompoundAssign { target: Expr::Attr { object, .. }, .. } = stmt {
+        if ident_name(object) == Some(t) {
+            *ok = false;
+            return;
+        }
+    }
+    crate::stmt_walk::each_subpart(stmt, &mut |part| match part {
+        StmtPart::Expr(e) | StmtPart::MatchPattern(e) => loop_scan_expr(e, t, nested, ok),
+        StmtPart::Control(b) => loop_scan_stmts(b, t, nested, ok),
+        StmtPart::ForTarget(n) | StmtPart::ExceptAlias(n) | StmtPart::TargetName(n) => {
+            if n == t {
+                *ok = false;
+            }
+        }
+        StmtPart::FnBody { body, .. } => loop_scan_stmts(body, t, true, ok),
+        StmtPart::GenBody(b) | StmtPart::AsyncBody(b) | StmtPart::TypeBody(b) | StmtPart::ProtocolBody(b) => {
+            loop_scan_stmts(b, t, true, ok)
+        }
+        // 別のモジュールの本体（このフレームの名前とは無関係）
+        StmtPart::ModuleBody(_) => {}
+    });
+}
+
+fn loop_scan_expr(expr: &Expr, t: &str, nested: bool, ok: &mut bool) {
+    if !nested {
+        match expr {
+            Expr::IsType { expr: e, .. } if ident_name(e) == Some(t) => return,
+            // `t.m(..)` の `t.m` は呼び出しのレシーバ（安全網のハンドルを毎回作る）なので外す
+            Expr::Call { func, .. } if matches!(&**func, Expr::Attr { object, .. } if ident_name(object) == Some(t)) => {
+                *ok = false;
+                return;
+            }
+            Expr::Attr { object, .. } if ident_name(object) == Some(t) => return,
+            _ => {}
+        }
+    }
+    if ident_name(expr) == Some(t) {
+        *ok = false;
+        return;
+    }
+    crate::expr_walk::each_subpart(expr, &mut |part| match part {
+        SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => loop_scan_expr(e, t, nested, ok),
+        SubPart::Body(b) => loop_scan_stmts(b, t, nested, ok),
+        SubPart::ForTarget(n) => {
+            if n == t {
+                *ok = false;
+            }
+        }
+    });
 }

@@ -33,6 +33,9 @@ pub(crate) use num_vec::{NUM_VEC_CAP_OFFSET, NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFF
 /// object_memory_plan.md 3-21 の ⅳ）。
 pub(crate) const ITER_KIND_STR: i32 = 2;
 
+/// field 92 / 136 の種類: 要素をタグ付きの 16 バイト（タグと中身・参照を 1 つ足す）で並べる（`for x in <list[Any]>`・object_memory_plan.md 3-27 の ⅳ）。
+pub(crate) const ITER_KIND_TAGGED: i32 = 3;
+
 /// 配列の種類のタグ（[`ListData`] の先頭の 8 バイト・object_memory_plan.md 3-3 の ⅰ）: `list[float]` の数の配列。生成コードが読んで比べる。
 pub(crate) const LIST_TAG_F64: u64 = 1;
 /// 配列の種類のタグ: `list[int]` の数の配列。

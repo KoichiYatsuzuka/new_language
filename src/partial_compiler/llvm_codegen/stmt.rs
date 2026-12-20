@@ -1046,7 +1046,7 @@ impl<'a> GenCtx<'a> {
 
     /// 組 `h` を分解して変数に束縛する（`CB_UNPACK`）。`spec` は変数ごとの（名前・指定の 1 字）。`on_error` があれば、できないとき
     /// そこへ飛ぶ。
-    fn emit_unpack(&mut self, h: &str, mode: u8, spec: &[(Option<&str>, u8)], on_error: Option<&str>) {
+    pub(super) fn emit_unpack(&mut self, h: &str, mode: u8, spec: &[(Option<&str>, u8)], on_error: Option<&str>) {
         let n = spec.len();
         let out = format!("%_unp{}", self.reg);
         self.reg += 1;
@@ -1235,6 +1235,11 @@ impl<'a> GenCtx<'a> {
         // 2'. `str` の配列（3-21 の ⅳ・`str_views.rs`）: ループ変数を借りた `str` の領域にして、要素をアリーナへ積まない
         if self.str_elem_loop_ok(target, iter, body) {
             self.emit_str_elem_loop(target, &ih, slot_addr.as_deref(), body, loop_blk, exit_blk, &ctx, head, None);
+            return;
+        }
+        // 2''. `list[Any]` / 共用体の要素の配列（3-27 の ⅳ・`tagged_views.rs`）: ループ変数をタグ付きの 16 バイトの借りた領域にして、要素をアリーナへ積まない
+        if self.tagged_elem_loop_ok(target, iter, body) {
+            self.emit_tagged_elem_loop(target, &ih, slot_addr.as_deref(), body, loop_blk, exit_blk, &ctx, head);
             return;
         }
         // 3. 要素の配列（`CB_ITER_BEGIN`）か 1 つずつ（`CB_ITER_NEXT_AT`）の経路（7-20）

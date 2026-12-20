@@ -1,0 +1,35 @@
+class Circle:
+    mut r: float
+    fn __init__(mut self, mut r: float) -> None:
+        ...
+
+
+class Square:
+    mut side: float
+    fn __init__(mut self, mut side: float) -> None:
+        ...
+
+
+class Bag:
+    mut items: list[Any]
+    fn __init__(mut self, mut items: list[Any]) -> None:
+        ...
+
+
+fn mixed(n: int) -> list[Any]:
+    ...
+
+fn total(xs: list[Any]) -> float:
+    ...
+
+fn first_square(xs: list[Any]) -> float:
+    ...
+
+fn count_until_none(xs: list[Any]) -> int:
+    ...
+
+fn bag_total(b: Bag) -> float:
+    ...
+
+fn present(ys: list[Union[Circle,Square,None]]) -> int:
+    ...

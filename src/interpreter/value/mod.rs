@@ -43,6 +43,7 @@ pub(crate) use thread_classes::hold as hold_thread_class;
 pub(crate) use thread_classes::{clear_own_statics, own_class, register_classes};
 pub use class_ptr::*;
 pub use list_data::*;
+pub(crate) use tagged_slot::TaggedRun;
 pub(crate) use tagged_slot::{
     drop_parts as drop_tagged_parts, tag as tagged_tag, view as view_tagged, write as write_tagged, write_light as write_light_tagged,
 };

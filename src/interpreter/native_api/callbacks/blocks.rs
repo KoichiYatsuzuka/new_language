@@ -434,6 +434,13 @@ pub(super) extern "C" fn ar_inst_block(h: i64, desc: *const crate::interpreter::
 /// `None` をポインタで書いた後、スロットから読み出しておいた前の値（タグ `tag` と中身 `body`）を捨てる。前の値がポインタ（`str` / `list` / `dict` /
 /// インスタンス）かボックスのときだけ呼ばれる（数などは捨てるオブジェクトが無い）。インタープリターにもアリーナにも触らない。
 /// ⚠ 新しい値をスロットに置いてから捨てる（捨てることで動くコード〔Python のオブジェクトの後始末など〕がスロットを読んでも、前の値は見えない）。
+/// field 165（object_memory_plan.md 3-27 の ⅳ）: タグ付きの 16 バイト `p` の値をアリーナへ積み、ハンドルを返す（参照を 1 つ足す）。
+pub(super) extern "C" fn ar_tagged_handle(p: *mut u64) -> i64 {
+    // SAFETY: 生成コードは初期化済みのタグ付きの 16 バイト（ループの並びが持つ値を写した借りた領域など）だけを渡し、読む間は書き換えない
+    let v = unsafe { (*crate::interpreter::value::view_tagged(p)).clone() };
+    with_state(|s| s.borrow_mut().push_value(v))
+}
+
 pub(super) extern "C" fn ar_drop_tagged(tag: u64, body: u64) {
     // SAFETY: 生成コードはスロットから読み出した 16 バイトを渡し、スロットには新しい値を書いてある（前の値の参照はここへ移った）
     unsafe { crate::interpreter::value::drop_tagged_parts(tag, body) }

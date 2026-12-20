@@ -2030,6 +2030,35 @@ fn area(let h: Holder) -> float:
     assert_eq!(calls(super::CB_IS_TYPE_IC), 1, "{area}");
 }
 
+/// `for x in <list[Any]>`（object_memory_plan.md 3-27 の ⅳ・`tagged_views.rs`）: 入口が要素をタグ付きの 16 バイトで並べ（`CB_ITER_BEGIN_NUM` の種類
+/// `ITER_KIND_TAGGED`）、反復ごとに 16 バイトを領域へ写す。要素を 1 つずつ取るコールバック（`CB_ITER_NEXT`）もアリーナへ積む入口（`CB_ITER_BEGIN`）も呼ばない。
+#[test]
+fn tagged_loop_variables_by_run() {
+    let src = "\
+class Circle:
+    mut r: float
+
+fn total(let xs: list[Any]) -> float:
+    mut t = 0.0
+    for x in xs:
+        if x is Circle:
+            t += x.r
+    return t
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = body_start(&ir, "total").unwrap_or_else(|| panic!("total is compiled:\n{ir}"));
+    let total = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    let calls = |n: usize| total.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    assert!(total.contains("alloca [2 x i64]") && total.contains("@_ist"), "{total}");
+    assert_eq!(calls(super::CB_ITER_BEGIN_NUM), 1, "{total}");
+    assert!(total.contains(&format!("i32 {}, ptr", crate::interpreter::value::ITER_KIND_TAGGED)), "{total}");
+    assert_eq!((calls(super::CB_ITER_BEGIN), calls(super::CB_ITER_NEXT)), (0, 0), "{total}");
+}
+
 
 /// フィールドの値を束縛した `let` のローカル（object_memory_plan.md 3-24 の ⅹⅲ・`field_views.rs`）: `let nx = b.next`（`b` は `let`）は
 /// `b` のブロックのスロットから子を読んで持ち、`nx is Node` / `nx.value` はポインタで行う。`let lb = b.label` はボックスを領域に持ち、`lb is str` / `len(lb)` は
@@ -3244,8 +3273,9 @@ fn copies(let vs: list[V]) -> list[float]:
     assert_eq!((all("enumerated"), count("enumerated", super::CB_ITER_BEGIN_NUM)), ((0, 0, 0, 0), 2));
     assert_eq!(all("items"), (0, 0, 0, 1));
     assert_eq!(all("pairs"), (0, 1, 1, 0));
-    // `for x in xs` の検査・`d.items()` と `enumerate(xs)` と組の分解（どれも `CB_UNPACK`）
-    assert_eq!(all("untyped"), (0, 4, 4, 0));
+    // `d.items()` と `enumerate(xs)` と組の分解（どれも `CB_UNPACK`）。`for x in xs`（`list[Any]`）はタグと中身の組を並べる入口
+    // （`CB_ITER_BEGIN_NUM` の種類 `ITER_KIND_TAGGED`・object_memory_plan.md 3-27 の ⅳ）。ボックスのタグの要素だけ `CB_UNPACK` で照らす
+    assert_eq!((all("untyped"), count("untyped", super::CB_ITER_BEGIN_NUM)), ((0, 4, 3, 0), 1));
     // `for v in vs`（`list[V]`・`v` を使わない）は要素を積まない入口（3-1 の ⅱ の ⑤）。`list[V]` の仮引数はポインタで受け取るのでスロットのポインタで入る
     // （object_memory_plan.md 3-11 の ⅹ）。`for c in s`（`str`）は中身のバイトを読んで回るので入口のコールバックが無い（3-13 の ⅳ）
     assert_eq!((all("typed"), count("typed", super::CB_ITER_BEGIN_PINNED_AT)), ((0, 0, 0, 0), 1));

@@ -201,6 +201,10 @@ pub(crate) enum NativeIter {
     /// [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)・object_memory_plan.md 3-21 の ⅳ）。`SharedText` はボックスのポインタだけ（`repr(C)`）なので、中身はボックスのポインタの配列で、
     /// 生成コードが反復ごとに読んでループ変数の借りた領域へ写す。`Run` と同じく `iter_next` では進めず、捨てるまで書き換えない。
     Texts(#[allow(dead_code)] Vec<crate::shared_text::SharedText>),
+    /// `for x in <list[Any]>` の入口で取った要素のタグ付きの 16 バイト（参照を 1 つずつ足した値・field 92 の種類
+    /// [`ITER_KIND_TAGGED`](crate::interpreter::value::ITER_KIND_TAGGED)・object_memory_plan.md 3-27 の ⅳ）。生成コードが反復ごとに 16 バイトずつ読んで
+    /// ループ変数の借りた領域へ写す。`Run` と同じく `iter_next` では進めず、捨てるまで書き換えない。
+    Tagged(#[allow(dead_code)] crate::interpreter::value::TaggedRun),
     /// インタープリタの反復プロトコル: `make_for_iterator` が作ったジェネレータを `gen_next` で進める
     /// （VM の `GetIter` / `ForIter` と同じ。`set`・`bytes`・`enumerate` / `zip`・ジェネレータ・`__iter__` を持つ
     /// インスタンスなど・native_object_access_plan.md 1-3）。⚠ 以前はこれらが「not iterable in native context」だった。
@@ -1515,6 +1519,10 @@ pub struct ArCallbacks {
     /// (新しい値のハンドル, 代入先の今の値のハンドル) → 束縛するハンドル（`Interpreter::reassign_copy`: 写さなければ新しい値のハンドルの
     /// まま）。生成コードが、新しい値が作りたてのスロットか代入先の属性の読み（`cur = cur.next`）のときだけ使う
     pub reassign_value: extern "C" fn(i64, i64) -> i64,
+    // ── タグ付きの 16 バイトからハンドルへ（field 165・object_memory_plan.md 3-27 の ⅳ） ──
+    /// (タグ付きの 16 バイトのポインタ) → その値をアリーナへ積んだハンドル（参照を 1 つ足す・16 バイトはそのまま）。生成コードがタグ付きのローカルを
+    /// ハンドルを受けるコールバックへ渡すときの変換（field 141 `obj_to_handle` はブロックの種類だけで、`str` / `list` / ボックス入りを戻せない）
+    pub tagged_handle: extern "C" fn(*mut u64) -> i64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

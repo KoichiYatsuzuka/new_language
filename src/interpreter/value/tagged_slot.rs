@@ -163,6 +163,43 @@ pub(super) unsafe fn drop_at(p: *mut u64) {
     }
 }
 
+/// タグ付きの 16 バイトの並び（`for x in <list[Any]>` の入口が作る・object_memory_plan.md 3-27 の ⅳ）。要素ごとに値の参照を 1 つ持ち、捨てるときに
+/// 全部手放す。生成コードは並びの先頭のポインタから反復ごとに 16 バイトずつ読む（並びは捨てるまで動かない）。
+pub(crate) struct TaggedRun(Vec<[u64; 2]>);
+
+impl TaggedRun {
+    /// 値（並びが参照を持つ・呼ぶ側が写したもの）を順に並べる。
+    pub(crate) fn of(vals: impl Iterator<Item = Value>) -> TaggedRun {
+        let mut run = Vec::new();
+        for v in vals {
+            let mut w = [0u64; 2];
+            // SAFETY: `w` は 8 バイト境界の空の 16 バイト
+            unsafe { write(w.as_mut_ptr(), v) };
+            run.push(w);
+        }
+        TaggedRun(run)
+    }
+
+    /// 並びの先頭のポインタ（`u64` で 2 × 要素の数）。
+    pub(crate) fn as_ptr(&self) -> *const u64 {
+        self.0.as_ptr() as *const u64
+    }
+
+    /// 要素の数。
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl Drop for TaggedRun {
+    fn drop(&mut self) {
+        for w in &mut self.0 {
+            // SAFETY: `of` が書いた 16 バイトで、ほかで捨てない
+            unsafe { drop_at(w.as_mut_ptr()) };
+        }
+    }
+}
+
 /// タグ `tag` と中身 `body`（スロットから読み出した 16 バイト・スロットにはもう別の値を置いた）の値を捨てる（生成コードがタグ付きのスロットへ数などを
 /// 書いた後、前の値がポインタかボックスだったとき・実行時の表のエントリ 23・object_memory_plan.md 3-21 の ⅷ）。
 ///

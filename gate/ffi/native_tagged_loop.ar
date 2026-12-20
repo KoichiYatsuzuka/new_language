@@ -1,0 +1,28 @@
+# native_tagged_loop.ar — `for x in <list[Any]>` のループ変数をタグ付きの 16 バイトで受ける（object_memory_plan.md 3-27 の ⅳ）。
+# 同じ計算を VM でも行い、答えが同じかを見る。
+import test_modules.native_tagged_loop_module as m
+from ..lib.check import check_eq
+
+let xs = m.mixed(12)
+# 6 個ごとに Circle 3 + Square 4 + int 1 + complex 100
+check_eq(m.total(xs), 216.0, "type tests and field reads of tagged loop variables")
+check_eq(m.first_square(xs), 2.0, "return from the loop")
+check_eq(m.count_until_none(xs), 4, "break out of the loop")
+check_eq(m.bag_total(m.Bag(m.mixed(12))), 2.0, "a list in a slot")
+let ys: list[Union[m.Circle, m.Square, None]] = [m.Circle(1.0), None, m.Square(1.0), None]
+check_eq(m.present(ys), 2, "a list of a union")
+check_eq(m.total(m.mixed(0)), 0.0, "an empty list")
+
+# VM の側の同じ計算
+mut t = 0.0
+for x in xs:
+    if x is m.Circle:
+        t += x.r * 3.0
+    if x is m.Square:
+        t += x.side * x.side
+    if x is int:
+        t += 1.0
+    if x is complex:
+        t += 100.0
+check_eq(t, m.total(xs), "the same total on the VM")
+print("ok")

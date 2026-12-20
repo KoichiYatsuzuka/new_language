@@ -183,6 +183,13 @@ fn num_run_of(l: &crate::interpreter::value::ListRef, kind: i32, out: &mut [i64]
     if kind == crate::interpreter::value::ITER_KIND_STR {
         return text_run_of(&l, out);
     }
+    if kind == crate::interpreter::value::ITER_KIND_TAGGED {
+        // 要素をタグ付きの 16 バイトで並べる（3-27 の ⅳ）。`out[1]` は `u64` の数（要素の 2 倍）
+        let run = crate::interpreter::value::TaggedRun::of(l.iter().map(|v| (*v).clone()));
+        out[0] = run.as_ptr() as i64;
+        out[1] = (run.len() * 2) as i64;
+        return push_iter(NativeIter::Tagged(run));
+    }
     let mut bits: Vec<i64> = Vec::with_capacity(l.len());
     for v in l.iter() {
         match num_bits(&v, kind) {
@@ -511,7 +518,7 @@ fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
             },
             Some(NativeIter::Gen(g)) => Next::Gen(g.clone()),
             // 並び（`ar_iter_begin`）は生成コードがポインタから読む。ここで進めると生成コードの添字とずれるので止める
-            Some(NativeIter::Run(_) | NativeIter::Pinned(_) | NativeIter::Texts(_)) => {
+            Some(NativeIter::Run(_) | NativeIter::Pinned(_) | NativeIter::Texts(_) | NativeIter::Tagged(_)) => {
                 st.error.set(format!("NativeError: iter handle {iter_h} is a handle run (iter_begin); read it directly"));
                 return (Step::Done(TL_STOP_ITER), ip);
             }

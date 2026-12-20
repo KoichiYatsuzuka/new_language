@@ -1,0 +1,75 @@
+# native_tagged_loop_module.ar — `for x in <list[Any]>` のループ変数をタグ付きの 16 バイトで受ける（object_memory_plan.md 3-27 の ⅳ）。
+# gate/ffi/native_tagged_loop.ar がコンパイル済みと VM の両方で使う。
+
+class Circle:
+    mut r: float
+
+class Square:
+    mut side: float
+
+class Bag:
+    mut items: list[Any]
+
+# 6 種類の値を順に（`complex` はタグ付きの 16 バイトではボックスに入る）
+fn mixed(let n: int) -> list[Any]:
+    mut xs: list[Any] = []
+    for i in range(n):
+        let k = i % 6
+        if k == 0:
+            xs.append(Circle(1.0))
+        elif k == 1:
+            xs.append(Square(2.0))
+        elif k == 2:
+            xs.append(i)
+        elif k == 3:
+            xs.append("s")
+        elif k == 4:
+            xs.append(None)
+        else:
+            xs.append(complex(1.0, 2.0))
+    return xs
+
+fn total(let xs: list[Any]) -> float:
+    mut t = 0.0
+    for x in xs:
+        if x is Circle:
+            t += x.r * 3.0
+        if x is Square:
+            t += x.side * x.side
+        if x is int:
+            t += 1.0
+        if x is complex:
+            t += 100.0
+    return t
+
+# ループの中から `return`
+fn first_square(let xs: list[Any]) -> float:
+    for x in xs:
+        if x is Square:
+            return x.side
+    return -1.0
+
+# `break`
+fn count_until_none(let xs: list[Any]) -> int:
+    mut c = 0
+    for x in xs:
+        if x is None:
+            break
+        c += 1
+    return c
+
+# スロットの `list[Any]`
+fn bag_total(let b: Bag) -> float:
+    mut t = 0.0
+    for x in b.items:
+        if x is Circle:
+            t += x.r
+    return t
+
+# 共用体の要素の `list`
+fn present(let ys: list[Union[Circle, Square, None]]) -> int:
+    mut c = 0
+    for y in ys:
+        if y is not None:
+            c += 1
+    return c

@@ -544,7 +544,7 @@ fn cb_can_fail(field: usize) -> bool {
             | CB_COMPACT_MANY | CB_MAKE_CELL | CB_GET_CELL | CB_SET_CELL | CB_ENTER_METHOD_CTX | CB_LEAVE_METHOD_CTX | CB_METHOD_GUARD
             | CB_SET_FRESH | CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_NEW_INSTANCE
             | CB_ELEM_NUM_PTR | CB_ITER_DROP | CB_EXC_PENDING | CB_CATCH_EXCEPTION | CB_EXC_MATCH | CB_CATCH_PENDING | CB_HANDLED_IS | CB_HANDLED_ADDR | CB_END_HANDLING | CB_PENDING_FLAG | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_FN_TYPED_PTR | CB_LIST_APPEND
-            | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
+            | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_TAGGED_HANDLE | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
             // 部分が定数・数・`str` のスロットや領域だけの連結（3-13 の ⅰ・文字列でない値が来ない）
             | CB_STR_CONCAT_INTO
             // 前の値を捨てるだけ（3-21 の ⅷ）
@@ -838,6 +838,8 @@ const CB_SET_ADD_NUM: usize = 162;
 const CB_PUSH_TEXT: usize = 163;
 /// 再代入のコピー（新しい値・代入先の今の値 → 束縛するハンドル・open_bugs.md #75・`reassign_value`）
 const CB_REASSIGN_VALUE: usize = 164;
+/// タグ付きの 16 バイトの値をアリーナへ積む（ハンドル・object_memory_plan.md 3-27 の ⅳ・`tagged_handle`）
+const CB_TAGGED_HANDLE: usize = 165;
 /// 生成の引数の数の `list` のローカルのコピーをポインタで作る（3-14 の ⅲ・`expr/calls.rs` の `emit_slot_construct`）
 const CB_COPY_NUM_LIST: usize = RT_BASE + 8; // 実行時の表（もとは field 160）
 /// `except` の入口: 積まれたエラーを今処理している例外にする（0）か、インタープリターの経路（field 122）へ回す（1）（`catch_pending`）
@@ -988,6 +990,7 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_SET_ADD_NUM      => ("void",   "i64, i64"),
         CB_PUSH_TEXT        => ("void",   "i64, ptr, i32"),
         CB_REASSIGN_VALUE   => ("i64",    "i64, i64"),
+        CB_TAGGED_HANDLE    => ("i64",    "ptr"),
         CB_COPY_NUM_LIST    => ("ptr",    "ptr"),
         CB_EXC_PENDING      => ("i32",    ""),
         CB_ZERO_DIV         => ("void",   "i32"),
@@ -1056,7 +1059,7 @@ fn module_header() -> &'static str {
 
 ; ArCallbacks: 164 fields (the interpreter table: function pointers; field 129 is a data pointer; fields moved to ArRuntime are
 ; empty; opaque ptr, LLVM 15+)
-%ArCallbacks = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArCallbacks = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @CB = internal global ptr null
 

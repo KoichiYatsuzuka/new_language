@@ -870,7 +870,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 並び（ポインタと個数）を返す入口のコールバックを呼び、領域を作る。
-    fn emit_run_begin(&mut self, cb: usize, args: &[String]) -> NumForLoop {
+    pub(super) fn emit_run_begin(&mut self, cb: usize, args: &[String]) -> NumForLoop {
         self.emit_run_begin_with(cb, args, None)
     }
 
