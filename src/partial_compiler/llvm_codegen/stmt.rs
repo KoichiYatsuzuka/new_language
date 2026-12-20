@@ -24,6 +24,10 @@ impl<'a> GenCtx<'a> {
                 if matches!(stmt, Stmt::Mut(..)) && self.gen_owned_dict_decl(name, ann, expr) {
                     return;
                 }
+                // 呼び先へ直接呼ぶ関数・クラス・バインドメソッド（3-27 の ⅶ）なら何も出さない
+                if matches!(stmt, Stmt::Let(..)) && self.gen_fn_alias_decl(name, expr) {
+                    return;
+                }
                 // 要素ごとの変数で持つ数の `tuple`（3-27 の ⅵ）なら束縛まで済む
                 if matches!(stmt, Stmt::Let(..)) && self.gen_tuple_local_decl(name, expr) {
                     return;

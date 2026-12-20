@@ -239,6 +239,10 @@ impl<'a> GenCtx<'a> {
             }
 
             Expr::Call { func, args, node_id, span, .. } => {
+                // 呼び先へ直接呼ぶ関数・クラス・バインドメソッドの名前（3-27 の ⅶ・`fn_aliases.rs`）
+                if let Some(t) = self.fn_alias_target(func) {
+                    return self.gen_call_expr(&t, args, CallSite { node_id: *node_id, span, written: args.len() });
+                }
                 // ポインタで持つ数の `list` の `append`（3-11 の ⅰ）
                 if let Some(r) = self.gen_addr_list_append(func, args) {
                     return (r, Ty::Handle);

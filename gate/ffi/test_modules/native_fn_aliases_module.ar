@@ -1,0 +1,69 @@
+# native_fn_aliases_module.ar — 関数・クラス・バインドメソッドの値の `let` を、呼び先へ直接呼ぶ（object_memory_plan.md 3-27 の ⅶ）。
+# gate/ffi/native_fn_aliases.ar がコンパイル済みで使う。
+
+class Counter:
+    mut n: int
+    fn bump(mut self, let k: int) -> int:
+        self.n += k
+        return self.n
+    fn scaled(let self, let f: float) -> float:
+        return self.n * f
+
+fn sq(let x: int) -> int:
+    return x * x
+
+fn cube(let x: int) -> int:
+    return x * x * x
+
+# 関数の名前の `let`
+fn sum_sq(let n: int) -> int:
+    let f = sq
+    mut acc = 0
+    for i in range(n):
+        acc += f(i) + f(1)
+    return acc
+
+# クラスの名前の `let`
+fn build(let n: int) -> int:
+    let C = Counter
+    mut acc = 0
+    for i in range(n):
+        acc += C(i).n
+    return acc
+
+# `mut self` のメソッドのバインドメソッド: 同じインスタンスを書き換える
+fn bumps(let n: int) -> int:
+    mut c = Counter(0)
+    let inc = c.bump
+    for i in range(n):
+        inc(i)
+    return c.n
+
+# 仮引数のメソッド
+fn scale_all(let c: Counter, let n: int) -> float:
+    let s = c.scaled
+    mut acc = 0.0
+    for i in range(n):
+        acc += s(0.5)
+    return acc
+
+fn pick(let k: int) -> function[int]->int:
+    if k == 2:
+        return sq
+    return cube
+
+# 呼び出しの結果の関数の値（本体の直下の `let`・typed 変種のポインタを覚える）
+fn via_value(let k: int, let n: int) -> int:
+    let g = pick(k)
+    mut acc = 0
+    for i in range(n):
+        acc += g(i)
+    return acc
+
+fn apply(let f: function[int]->int, let x: int) -> int:
+    return f(x)
+
+# 値として渡す名前は今までの経路
+fn passed(let x: int) -> int:
+    let f = cube
+    return apply(f, x) + f(x)

@@ -1,0 +1,13 @@
+# native_fn_aliases.ar — 関数・クラス・バインドメソッドの値の `let` を、呼び先へ直接呼ぶ（object_memory_plan.md 3-27 の ⅶ）。
+# 答えは VM で同じモジュールを走らせて得た値（コンパイルしない実行と同じ）。
+import test_modules.native_fn_aliases_module as m
+from ..lib.check import check_eq
+
+check_eq(m.sum_sq(10), 295, "alias of a module function")
+check_eq(m.build(10), 45, "alias of a class")
+check_eq(m.bumps(10), 45, "bound mut-self method changes the same instance")
+check_eq(m.scale_all(m.Counter(4), 3), 6.0, "bound method of a parameter")
+check_eq(m.via_value(2, 5), 30, "function value from a call")
+check_eq(m.via_value(3, 5), 100, "another function value from a call")
+check_eq(m.passed(3), 54, "a name passed as a value keeps the usual path")
+print("ok")

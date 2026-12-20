@@ -2189,6 +2189,81 @@ fn byte_sum(let b: bytes) -> int:
 }
 
 
+/// 関数・クラス・バインドメソッドの値の `let` を呼び先へ直接呼ぶ（object_memory_plan.md 3-27 の ⅶ・`fn_aliases.rs`）: `let f = sq` の `f(i)` は
+/// `@sq_impl` の直接の呼び出しで、名前を読む（`CB_GET_GLOBAL_IC` / `CB_LET_FROM_NAME`）ことも typed 変種のポインタを取る（`CB_FN_TYPED_PTR`）ことも
+/// しない。`let m = c.bump` の `m(i)` はバインドメソッドを作らず（`CB_GET_ATTR_IC` / `CB_CALL_FN` を呼ばない）メソッドを呼ぶ。呼び出しの結果を
+/// 束縛した本体の直下の `let` は、typed 変種のポインタを 1 回だけ取って覚える。値として渡す名前は今までの経路。
+#[test]
+fn fn_aliases_call_targets_directly() {
+    let src = "\
+class Counter:
+    mut n: int
+    fn bump(mut self, let k: int) -> int:
+        self.n += k
+        return self.n
+
+fn sq(let x: int) -> int:
+    return x * x
+
+fn sum_sq(let n: int) -> int:
+    let f = sq
+    mut acc = 0
+    for i in range(n):
+        acc += f(i)
+    return acc
+
+fn bumps(let n: int) -> int:
+    mut c = Counter(0)
+    let inc = c.bump
+    for i in range(n):
+        inc(i)
+    return c.n
+
+fn pick(let k: int) -> function[int]->int:
+    return sq
+
+fn via_value(let n: int) -> int:
+    let g = pick(n)
+    mut acc = 0
+    for i in range(n):
+        acc += g(i)
+    return acc
+
+fn apply(let f: function[int]->int, let x: int) -> int:
+    return f(x)
+
+fn passed(let x: int) -> int:
+    let f = sq
+    return apply(f, x)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> String {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |b: &str, n: usize| b.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    let sum_sq = body("sum_sq");
+    assert_eq!(
+        (calls(&sum_sq, super::CB_FN_TYPED_PTR), calls(&sum_sq, super::CB_GET_GLOBAL_IC), calls(&sum_sq, super::CB_LET_FROM_NAME), calls(&sum_sq, super::CB_CALL_FN)),
+        (0, 0, 0, 0),
+        "{sum_sq}"
+    );
+    assert!(sum_sq.contains("@sq_"), "{sum_sq}");
+    let bumps = body("bumps");
+    assert_eq!((calls(&bumps, super::CB_GET_ATTR_IC), calls(&bumps, super::CB_CALL_FN)), (0, 0), "{bumps}");
+    let via = body("via_value");
+    assert_eq!(calls(&via, super::CB_FN_TYPED_PTR), 1, "{via}");
+    assert!(via.contains("%_ftk"), "the typed pointer is kept: {via}");
+    // 値として渡す名前は束縛する
+    let passed = body("passed");
+    assert_eq!(calls(&passed, super::CB_GET_GLOBAL_IC) + calls(&passed, super::CB_LET_FROM_NAME), 2, "{passed}");
+}
+
+
 /// フィールドの値を束縛した `let` のローカル（object_memory_plan.md 3-24 の ⅹⅲ・`field_views.rs`）: `let nx = b.next`（`b` は `let`）は
 /// `b` のブロックのスロットから子を読んで持ち、`nx is Node` / `nx.value` はポインタで行う。`let lb = b.label` はボックスを領域に持ち、`lb is str` / `len(lb)` は
 /// 領域で行う。コールバックは外れたときの経路にだけ残る（読み・`None` でありうるハンドルの判定・長さ・子のクラスの照合）。根が `mut` の束縛と、

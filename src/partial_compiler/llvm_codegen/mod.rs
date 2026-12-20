@@ -1572,6 +1572,12 @@ struct GenCtx<'a> {
     /// この関数で中身をポインタで読む `bytes` の `let` の名前と、写した名前（3-27 の ⅵ・`bytes_views.rs`）
     bytes_view_cands: HashSet<String>,
     bytes_views: HashMap<String, bytes_views::BytesView>,
+    /// この関数で呼び先へ直接呼ぶ関数・クラス・バインドメソッドの `let` → 右辺のポインタ、typed 変種のポインタを覚える関数の値の `let`、
+    /// 束縛した名前 → 呼び先の式（3-27 の ⅶ・`fn_aliases.rs`）。呼び先の式はモジュールを出し終えるまで `fn_alias_keep` が持つ
+    fn_alias_cands: HashMap<String, usize>,
+    fn_cached_lets: HashSet<String>,
+    fn_aliases: HashMap<String, std::rc::Rc<Expr>>,
+    fn_alias_keep: Vec<std::rc::Rc<Expr>>,
     /// ポインタで持つ `str` のローカルの候補（3-13 の ⅰ・`str_locals.rs`）と、作った領域（名前 → `%_osN`）
     str_local_cands: HashSet<String>,
     str_slots: HashMap<String, String>,
@@ -3212,6 +3218,7 @@ mod owned_stores;
 mod owned_dicts;
 mod tuple_locals;
 mod bytes_views;
+mod fn_aliases;
 mod owned_lists;
 mod str_locals;
 mod str_views;

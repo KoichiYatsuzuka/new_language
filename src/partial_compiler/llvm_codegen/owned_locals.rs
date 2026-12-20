@@ -410,6 +410,12 @@ impl<'a> GenCtx<'a> {
         // 中身をポインタで読む `bytes`（3-27 の ⅵ）
         self.bytes_view_cands = self.bytes_view_candidates(params, body);
         self.bytes_views.clear();
+        // 呼び先へ直接呼ぶ関数・クラス・バインドメソッドの `let`（3-27 の ⅶ）。前の関数の印は外す（仮引数の印はこの後で付く）
+        for n in std::mem::take(&mut self.fn_cached_lets) {
+            self.let_fn_params.remove(&n);
+        }
+        (self.fn_alias_cands, self.fn_cached_lets) = self.fn_alias_candidates(params, body);
+        self.fn_aliases.clear();
         // ポインタで持つ `str` のローカル（3-13 の ⅰ）
         let cls = self.current_class.clone();
         self.str_local_cands = self.str_local_candidates(params, body, cls.as_deref());
