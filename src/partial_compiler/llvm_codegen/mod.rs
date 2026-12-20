@@ -3184,6 +3184,7 @@ mod str_views;
 mod str_returns;
 mod str_fields;
 mod tagged_stores;
+mod type_tests;
 mod obj_lists;
 mod self_rewind;
 mod self_zero;

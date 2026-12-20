@@ -389,9 +389,15 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.gen_view_is_type(expr, type_name, *negated) {
                     return r;
                 }
-                let (v, vt) = self.gen_expr(expr);
-                let h = self.to_handle(&v, vt);
-                let r = self.emit_is_type(&h, type_name);
+                // タグ付きのスロットの `r.f is T`（3-27 の ⅱ・`type_tests.rs`）
+                let r = match self.gen_tagged_is_type(expr, type_name) {
+                    Some(r) => r,
+                    None => {
+                        let (v, vt) = self.gen_expr(expr);
+                        let h = self.to_handle(&v, vt);
+                        self.emit_is_type(&h, type_name)
+                    }
+                };
                 if *negated {
                     let nr = self.fresh_reg();
                     self.ec(&format!("{nr} = xor i1 {r}, true"));

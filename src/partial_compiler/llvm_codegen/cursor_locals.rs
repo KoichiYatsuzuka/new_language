@@ -7,8 +7,8 @@
 //   クラスの 8 バイトを領域 `%_cwN` に覚える。ブロックが取れなければ（`None`・別のクラス・エラーが積まれた）今までの束縛（`CB_BIND_VALUE`）で
 //   ハンドルを `var` に入れ、ポインタは null
 // - `cur.f`（数のフィールド）の読み書き: ポインタで持つローカルと同じ（`BlockSrc::Owned`）
-// - `cur is None` / `cur is not None`: ポインタが空でなければ `None` でない、ポインタが空で `var` が 0 なら `None`、ほかは今までの `CB_IS_TYPE_IC`
-//   （`field_views.rs` の [`GenCtx::gen_view_is_type`]・`AddrLocal` の `nullable`）
+// - `cur is T` / `cur is not T`: ポインタが空でなければブロックの型記述子で（名前だけで決まれば定数・ほかは箇所ごとの IC・3-27 の ⅱ・`type_tests.rs`）、
+//   ポインタが空で `var` が 0 なら `None`、ほかは今までの `CB_IS_TYPE_IC`（`field_views.rs` の [`GenCtx::gen_view_is_type`]・`AddrLocal` の `nullable`）
 // - `cur = cur.g`（`g` は `Option[C]` などのタグ付きのスロットか、`C` の子のインスタンスのスロット）: VM の再代入（`reassign_keeps` の (a)）が写さない
 //   形だけをポインタで行う。今のブロックの参照カウントがちょうど 1（このローカルだけが持つ）でスロットが初期化済み・読みの借用が無く、スロットの値が `None` なら
 //   今のブロックを手放してポインタを空にする。子のインスタンスで、クラスの 8 バイトが覚えた値と同じで参照カウントがちょうど 1（今のブロックのスロットだけが持つ）なら、
@@ -18,7 +18,7 @@
 //
 // 当てはまる変数（[`GenCtx::cursor_local_candidates`]）: 宣言が 1 つだけ（仮引数・`for` の変数・入れ子の関数の中も数える）の
 // `mut x: T = 名前` で、`T` が `C` か `Option[C]`（`C` はスロットを持つこのモジュールのクラスで `__copy__` を持たない）、ほかに現れるのが全部
-// `x.f` / `x.f = v` / `x.f op= v`（`f` はポインタから読める数のフィールド）・`x is None` / `x is not None`・`x = x.g` のもの。入れ子の関数・`gen`・
+// `x.f` / `x.f = v` / `x.f op= v`（`f` はポインタから読める数のフィールド）・`x is T` / `x is not T`・`x = x.g` のもの。入れ子の関数・`gen`・
 // `async` の本体に現れたら外す。
 
 use crate::ast::{Expr, Param, Stmt};
@@ -114,8 +114,8 @@ fn scan_expr(expr: &Expr, nested: bool, s: &mut CurScan) {
                 s.fields.push((ident_name(object).unwrap_or_default().to_string(), attr.clone()));
                 return;
             }
-            // `x is None` / `x is not None`
-            Expr::IsType { expr: e, type_name, .. } if type_name.trim() == "None" && ident_name(e).is_some() => return,
+            // `x is T` / `x is not T`（3-27 の ⅱ: `T` は何でもよい・`type_tests.rs`）
+            Expr::IsType { expr: e, .. } if ident_name(e).is_some() => return,
             _ => {}
         }
     }

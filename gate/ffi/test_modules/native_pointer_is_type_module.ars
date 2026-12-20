@@ -1,0 +1,70 @@
+trait Shaped:
+    mut side: float
+
+
+class Circle(Shaped):
+    fn __init__(mut self, side: float) -> None:
+        ...
+    fn area(self) -> float:
+        ...
+
+
+class Square(Shaped):
+    fn __init__(mut self, side: float) -> None:
+        ...
+    fn area(self) -> float:
+        ...
+
+
+class Tri:
+    mut side: float
+    fn __init__(mut self, mut side: float) -> None:
+        ...
+
+
+class Pent:
+    mut side: float
+    fn __init__(mut self, mut side: float) -> None:
+        ...
+
+
+class Hex:
+    mut side: float
+    fn __init__(mut self, mut side: float) -> None:
+        ...
+
+
+class Node:
+    mut val: int
+    mut next: Option[Node]
+    fn __init__(mut self, mut val: int, mut next: Option[Node]) -> None:
+        ...
+
+
+class Holder:
+    mut s: Any
+    mut o: Option[Circle]
+    fn __init__(mut self, mut s: Any, mut o: Option[Circle]) -> None:
+        ...
+
+
+fn make(i: int) -> Any:
+    ...
+
+fn count_slots(n: int) -> list[int]:
+    ...
+
+fn code_of(h: Holder) -> int:
+    ...
+
+fn codes(n: int) -> list[int]:
+    ...
+
+fn local_tests(side: float) -> list[bool]:
+    ...
+
+fn view_tests(hb: Holder) -> list[bool]:
+    ...
+
+fn walk(head: Node) -> list[int]:
+    ...

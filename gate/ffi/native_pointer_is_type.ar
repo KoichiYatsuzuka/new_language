@@ -1,0 +1,24 @@
+# native_pointer_is_type.ar — ポインタで持つ値とタグ付きのスロットの `x is T` を、型記述子の IC とタグで機械語で判定する（object_memory_plan.md 3-27 の ⅱ）。
+# 同じ判定を VM でも行い、答えが同じかを見る。
+import test_modules.native_pointer_is_type_module as m
+from ..lib.check import check_eq
+
+# 10 種類の値を 10 個ずつ（インスタンスは 5 クラスで、箇所ごとの IC の 4 組を超える）
+check_eq(m.count_slots(100), [10, 10, 20, 20, 10, 10, 10, 10, 90, 100], "type tests of a tagged slot of a pointer-held local")
+check_eq(m.codes(10), [1, 2, 0, 0, 0, 6, 0, 7, 0, 5], "type tests of a tagged slot of a parameter")
+check_eq(m.local_tests(2.0), [True, True, True, True, False, False, True, True], "type tests of pointer-held locals")
+check_eq(m.view_tests(m.Holder(None, m.Circle(1.0))), [False, True, True, True], "type tests of a bound field value")
+check_eq(m.view_tests(m.Holder(None, None)), [True, False, False, True], "type tests of a bound None field")
+let n3 = m.Node(3, None)
+let n2 = m.Node(2, n3)
+check_eq(m.walk(m.Node(1, n2)), [6, 3], "type tests of a cursor")
+
+# VM の側の同じ判定
+mut vm: list[int] = []
+for i in range(10):
+    let h = m.Holder(m.make(i), None)
+    vm.append(m.code_of(h))
+check_eq(vm, m.codes(10), "the same codes")
+let h = m.Holder(m.Pent(1.0), None)
+check_eq([h.s is m.Shaped, h.s is m.HasArea, h.s is m.Pent, h.s is object], [False, False, True, True], "VM type tests")
+print("ok")

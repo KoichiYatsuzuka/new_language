@@ -1956,6 +1956,49 @@ fn second(mut head: Node) -> Option[Node]:
     assert_eq!(calls(&second, super::CB_BIND_VALUE), 1, "{second}");
 }
 
+/// ポインタで持つ値とタグ付きのスロットの `x is T`（object_memory_plan.md 3-27 の ⅱ・`type_tests.rs`）: タグ付きのスロット `h.s` のインスタンスは
+/// 型記述子を箇所ごとの IC（`@_istN`）で照らし、`None` などのタグと名前だけで決まる答えは定数。`CB_IS_TYPE_IC` は外れたときの経路にだけ残る。
+/// ポインタで持つローカルの `c is object` は IC も使わない（ポインタが空のときの経路だけ）。
+#[test]
+fn type_tests_by_descriptor_ic() {
+    let src = "\
+class Circle:
+    mut r: float
+
+class Holder:
+    mut s: Any
+
+fn kind(let h: Holder) -> int:
+    if h.s is Circle:
+        return 1
+    if h.s is None:
+        return 2
+    return 0
+
+fn local(let r: float) -> bool:
+    let c = Circle(r)
+    return c is object
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, n: usize| body.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    let code = body_of("kind");
+    // `h.s is Circle` だけが IC を使う（4 組の読み・外れたときの 3 つのずらしと先頭への書き込み）
+    let ics: std::collections::HashSet<&str> = code.match_indices("@_ist").map(|(i, _)| &code[i..i + code[i..].find(',').unwrap()]).collect();
+    assert_eq!(ics.len(), 1, "{code}");
+    assert_eq!(calls(&code, super::CB_IS_TYPE_IC), 2, "{code}");
+    let local = body_of("local");
+    assert!(!local.contains("@_ist"), "{local}");
+    assert_eq!(calls(&local, super::CB_IS_TYPE_IC), 1, "{local}");
+}
+
 
 /// フィールドの値を束縛した `let` のローカル（object_memory_plan.md 3-24 の ⅹⅲ・`field_views.rs`）: `let nx = b.next`（`b` は `let`）は
 /// `b` のブロックのスロットから子を読んで持ち、`nx is Node` / `nx.value` はポインタで行う。`let lb = b.label` はボックスを領域に持ち、`lb is str` / `len(lb)` は

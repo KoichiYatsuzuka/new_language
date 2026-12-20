@@ -15,10 +15,10 @@
 //   変わらない）。`nx` を読む形は数のフィールドの読みと `is` の判定・`len` だけで（走査が確かめる）、同一性も書き込みも見ない。
 //   コピーで動く利用者のコードを持ちうるクラス（`__copy__` / `__freeze__`）は外す。
 // - `nx.f`（数のフィールド）: ポインタで持つローカルと同じ（`BlockSrc::Owned`）
-// - `nx is None` / `nx is C`（`not` も）: ポインタが空でなければ `C`、ポインタが空で `var` が 0 なら `None`、ほかは今までの `CB_IS_TYPE_IC`
-//   （カーソルの `is None` と同じ・`cursor_locals.rs`）
-// - `lb is None` / `lb is str`（`not` も）・`len(lb)`: 領域が空でなければ `str`（長さは `@_ar_text_len`）、空で `var` が 0 なら `None`、
-//   ほかは `var` のハンドルで従来の経路
+// - `nx is T`（`not` も）: ポインタが空でなければ `C` のブロックの型記述子で（3-27 の ⅱ・`type_tests.rs`）、ポインタが空で `var` が 0 なら `None`、
+//   ほかは今までの `CB_IS_TYPE_IC`（カーソルと同じ・`cursor_locals.rs`）
+// - `lb is T`（`T` は答えが名前だけで決まる `None` / `str` / `int` など・`not` も）・`len(lb)`: 領域が空でなければ `str`（長さは `@_ar_text_len`）、
+//   空で `var` が 0 なら `None`、ほかは `var` のハンドルで従来の経路
 //
 // 当てはまる変数（[`GenCtx::field_view_candidates`]）: 宣言が 1 つだけ（仮引数・`for` の変数・入れ子の関数の中も数える）の
 // `let x = r.f`（注釈は無いかスロットと同じ型）で、`r` は `self` でない名前・宣言が 1 つだけの `let`（`binding_mut` が `false`）・型検査の
@@ -242,10 +242,13 @@ impl<'a> GenCtx<'a> {
                         && !self.freeze_hook_classes.contains(c)
                         && !s.lens.contains(name)
                         && s.fields.iter().filter(|(n, _)| n == name).all(|(_, f)| self.num_field_readable(c, f))
-                        && tests.clone().all(|(_, t)| t == "None" || t == c)
                 }
                 ViewKind::Str => {
-                    !s.fields.iter().any(|(n, _)| n == name) && tests.clone().all(|(_, t)| t == "None" || t == "str")
+                    !s.fields.iter().any(|(n, _)| n == name)
+                        && tests.clone().all(|(_, t)| {
+                            use crate::interpreter::value::tagged_tag;
+                            super::type_tests::tag_answer(tagged_tag::STR, t).is_some() && super::type_tests::tag_answer(tagged_tag::NONE, t).is_some()
+                        })
                 }
             };
             if ok {
@@ -406,53 +409,45 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// `x is T`（`negated` なら `x is not T`）で、`x` が `None` でありうるポインタのローカル（カーソル・インスタンスの束縛）か `str` の束縛で、
-    /// `T` が `None` か値の型（クラス・`str`）なら、その真偽を出す。当てはまらなければ何も出さずに `None`。
+    /// `x is T`（`negated` なら `x is not T`）で、`x` がポインタで持つローカル（`owned_locals.rs` の [`AddrLocal`]・カーソル・インスタンスの束縛）か
+    /// `str` の束縛なら、その真偽を出す（ローカルは型記述子で・`type_tests.rs`・3-27 の ⅱ）。`str` の束縛は、答えが名前だけで決まる `T`
+    /// （`None` / `str` / `int` など・[`super::type_tests::tag_answer`]）だけ。当てはまらなければ何も出さずに `None`。
     pub(super) fn gen_view_is_type(&mut self, x: &Expr, type_name: &str, negated: bool) -> Option<(String, Ty)> {
+        use crate::interpreter::value::tagged_tag;
+        use super::type_tests::tag_answer;
         let t = type_name.trim();
-        // (ポインタ, ハンドル, ポインタがあるときの答え)
-        let (p, h, have) = if let Some(al) = self.addr_local_of(x).filter(|al| al.nullable) {
-            let have = match t {
-                "None" => false,
-                c if c == al.class => true,
-                _ => return None,
-            };
-            let (p, h) = self.load_addr_local(&al);
-            (p, h, have)
+        let res = if self.addr_local_of(x).is_some() {
+            self.gen_addr_local_is_type(x, t)?
         } else {
             let v = self.str_view_of(x)?;
-            let have = match t {
-                "None" => false,
-                "str" => true,
-                _ => return None,
-            };
+            let have = tag_answer(tagged_tag::STR, t)?;
+            let none_ans = tag_answer(tagged_tag::NONE, t)?;
             let p = self.fresh_reg();
             self.ec(&format!("{p} = load ptr, ptr {}", v.slot));
             let h = self.fresh_reg();
             self.ec(&format!("{h} = load i64, ptr {}", v.var));
-            (p, h, have)
+            let (b_h, b_slow, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+            let pnull = self.fresh_reg();
+            self.ec(&format!("{pnull} = icmp eq ptr {p}, null"));
+            let from = self.cur_blk.clone();
+            self.br_cond(&pnull, &b_h, &b_done);
+
+            // 領域が空: 変数が 0 なら `None`
+            self.start_block(&b_h);
+            let hz = self.fresh_reg();
+            self.ec(&format!("{hz} = icmp eq i64 {h}, 0"));
+            self.br_cond(&hz, &b_done, &b_slow);
+
+            self.start_block(&b_slow);
+            let r = self.emit_is_type(&h, t);
+            let slow_end = self.cur_blk.clone();
+            self.br(&b_done);
+
+            self.start_block(&b_done);
+            let res = self.fresh_reg();
+            self.ec(&format!("{res} = phi i1 [ {have}, %{from} ], [ {none_ans}, %{b_h} ], [ {r}, %{slow_end} ]"));
+            res
         };
-        let (b_h, b_slow, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        let pnull = self.fresh_reg();
-        self.ec(&format!("{pnull} = icmp eq ptr {p}, null"));
-        let from = self.cur_blk.clone();
-        self.br_cond(&pnull, &b_h, &b_done);
-
-        // ポインタが空: 変数が 0 なら `None`
-        self.start_block(&b_h);
-        let hz = self.fresh_reg();
-        self.ec(&format!("{hz} = icmp eq i64 {h}, 0"));
-        self.br_cond(&hz, &b_done, &b_slow);
-
-        self.start_block(&b_slow);
-        let r = self.emit_is_type(&h, t);
-        let slow_end = self.cur_blk.clone();
-        self.br(&b_done);
-
-        self.start_block(&b_done);
-        let res = self.fresh_reg();
-        let none_ans = !have;
-        self.ec(&format!("{res} = phi i1 [ {have}, %{from} ], [ {none_ans}, %{b_h} ], [ {r}, %{slow_end} ]"));
         if !negated {
             return Some((res, Ty::Bool));
         }

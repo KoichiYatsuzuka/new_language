@@ -1,0 +1,138 @@
+# native_pointer_is_type_module.ar — ポインタで持つ値とタグ付きのスロットの `x is T` を機械語で判定する（object_memory_plan.md 3-27 の ⅱ）。
+# gate/ffi/native_pointer_is_type.ar がコンパイル済みと VM の両方で使う。
+
+trait Shaped:
+    mut side: float
+
+protocol HasArea:
+    fn area(self) -> float:
+        ...
+
+class Circle(Shaped):
+    fn __init__(mut self, let side: float) -> None:
+        self.side = side
+
+    fn area(let self) -> float:
+        return self.side * self.side * 3.0
+
+class Square(Shaped):
+    fn __init__(mut self, let side: float) -> None:
+        self.side = side
+
+    fn area(let self) -> float:
+        return self.side * self.side
+
+class Tri:
+    mut side: float
+
+class Pent:
+    mut side: float
+
+class Hex:
+    mut side: float
+
+class Node:
+    mut val: int
+    mut next: Option[Node]
+
+class Holder:
+    mut s: Any
+    mut o: Option[Circle]
+
+# 10 種類の値を順に（インスタンスは 5 クラス: 箇所ごとの IC の 4 組より多い）
+fn make(let i: int) -> Any:
+    let k = i % 10
+    if k == 0:
+        return Circle(1.0)
+    if k == 1:
+        return Square(2.0)
+    if k == 2:
+        return Tri(1.0)
+    if k == 3:
+        return Pent(1.0)
+    if k == 4:
+        return Hex(1.0)
+    if k == 5:
+        return i
+    if k == 6:
+        return str(i)
+    if k == 7:
+        return None
+    if k == 8:
+        return float(i)
+    return True
+
+# タグ付きのスロット `h.s`（`h` はポインタで持つローカル）
+fn count_slots(let n: int) -> list[int]:
+    mut c = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in range(n):
+        let h = Holder(make(i), None)
+        if h.s is Circle:
+            c[0] += 1
+        if h.s is Square:
+            c[1] += 1
+        if h.s is Shaped:
+            c[2] += 1
+        if h.s is HasArea:
+            c[3] += 1
+        if h.s is Hex:
+            c[4] += 1
+        if h.s is int:
+            c[5] += 1
+        if h.s is str:
+            c[6] += 1
+        if h.s is None:
+            c[7] += 1
+        if h.s is not float:
+            c[8] += 1
+        if h.s is object:
+            c[9] += 1
+    return c
+
+# タグ付きのスロット `h.s`（`h` は仮引数）
+fn code_of(let h: Holder) -> int:
+    if h.s is Circle:
+        return 1
+    if h.s is Square:
+        return 2
+    if h.s is HasArea:
+        return 3
+    if h.s is Shaped:
+        return 4
+    if h.s is bool:
+        return 5
+    if h.s is int:
+        return 6
+    if h.s is None:
+        return 7
+    return 0
+
+fn codes(let n: int) -> list[int]:
+    mut out: list[int] = []
+    for i in range(n):
+        out.append(code_of(Holder(make(i), None)))
+    return out
+
+# ポインタで持つローカルそのものの `x is T`
+fn local_tests(let side: float) -> list[bool]:
+    let c = Circle(side)
+    let t = Tri(side)
+    return [c is Shaped, c is HasArea, c is object, c is not None, t is HasArea, t is Shaped, t is object, c.side == t.side]
+
+# フィールドの値の束縛（`None` でありうる）の `x is T`
+fn view_tests(let hb: Holder) -> list[bool]:
+    let o = hb.o
+    return [o is None, o is HasArea, o is Shaped, o is object]
+
+# カーソル（`None` でありうる `mut` のローカル）の `x is T`
+fn walk(let head: Node) -> list[int]:
+    mut cur: Option[Node] = head
+    mut total = 0
+    mut objs = 0
+    while cur is not None:
+        if cur is object:
+            objs += 1
+        if cur is Node:
+            total += cur.val
+        cur = cur.next
+    return [total, objs]

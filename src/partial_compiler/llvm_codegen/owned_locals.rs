@@ -10,7 +10,8 @@
 //
 // 当てはまる変数（[`GenCtx::addr_local_candidates`]）: 関数の中で宣言が 1 つだけ（仮引数・`for` の変数・`except` の別名・入れ子の
 // 関数の中の宣言も数える）で、初期化式が位置引数だけのこのモジュールのクラスの生成で、ほかに現れるのが全部 `p.f` / `p.f = v` /
-// `p.f op= v`（`f` はポインタから読める数のフィールド）のもの。入れ子の関数・`gen`・`async` の本体に現れたら外す（捕まえる）。
+// `p.f op= v`（`f` はポインタから読める数のフィールド）・`p is T`・`p.g is T`（`g` はタグ付きのスロット・3-27 の ⅱ・`type_tests.rs`）のもの。
+// 入れ子の関数・`gen`・`async` の本体に現れたら外す（捕まえる）。
 // 代入（`p = ..`・`p += ..`）・`freeze p` も外す。ただし `mut` の変数の、宣言と同じクラスの作りたての値（`p = C(..)`・持っている
 // ポインタで返す関数やメソッドの呼び出し）での束縛し直しは外さない（3-17・[`GenCtx::gen_addr_local_rebind`]: 新しいポインタを領域へ移し、
 // 前のポインタを手放す）。`let` は束縛でインスタンスを凍らせる（`bind_fresh_in_place`）が、数のフィールドを
@@ -109,6 +110,10 @@ struct Scan {
     /// 代入の先になった名前（`x = ..`・`x op= ..`・入れ子の本体の中も・3-24 の ⅹⅹⅳ）。演算子のレシーバ（`-x` の `x`・素の読みなので `bad`）の
     /// クラスが注釈のままかを見るのに使う
     assigned: HashSet<String>,
+    /// `x is T` を候補の使い方として数えるか（[`GenCtx::addr_local_candidates`] だけ・3-27 の ⅱ。ポインタで持つローカルの判定は `type_tests.rs`）
+    allow_tests: bool,
+    /// `名前.属性 is T`（`not` も）→ (名前, 属性)。属性がタグ付きのスロットなら外さない（3-27 の ⅱ・[`GenCtx::tagged_test_ok`]）
+    tag_tests: Vec<(String, String)>,
 }
 
 impl Scan {
@@ -306,6 +311,17 @@ fn scan_stmt(stmt: &Stmt, nested: bool, s: &mut Scan) {
 
 fn scan_expr(expr: &Expr, nested: bool, s: &mut Scan) {
     match expr {
+        // `x is T`（3-27 の ⅱ）: ポインタが空でなければ型記述子で答える
+        Expr::IsType { expr: e, .. } if !nested && s.allow_tests && ident_name(e).is_some() => return,
+        // `x.f is T`（3-27 の ⅱ）: `f` がタグ付きのスロットならタグと中身で答える
+        Expr::IsType { expr: e, .. }
+            if !nested && s.allow_tests && matches!(&**e, Expr::Attr { object, .. } if ident_name(object).is_some()) =>
+        {
+            if let Expr::Attr { object, attr, .. } = &**e {
+                s.tag_tests.push((ident_name(object).unwrap_or_default().to_string(), attr.clone()));
+            }
+            return;
+        }
         Expr::Attr { object, attr, .. } if !nested && ident_name(object).is_some() => {
             s.uses.push((ident_name(object).unwrap_or_default().to_string(), attr.clone(), None));
             return;
@@ -399,7 +415,7 @@ impl<'a> GenCtx<'a> {
     /// 例: `fn f(n: int) -> float: let p = P(1.0, 2.0); return p.x * p.y` なら `({"p": (<P の式のポインタ>, true)}, {})`（`true` は `let` か）
     #[allow(clippy::type_complexity)]
     pub(super) fn addr_local_candidates(&self, params: &[Param], body: &[Stmt]) -> (HashMap<String, (usize, bool)>, HashMap<String, Vec<String>>) {
-        let mut s = Scan { params_declared: true, allow_rebinds: true, ..Scan::default() };
+        let mut s = Scan { params_declared: true, allow_rebinds: true, allow_tests: true, ..Scan::default() };
         for p in params {
             s.declare(&p.name);
         }
@@ -496,7 +512,9 @@ impl<'a> GenCtx<'a> {
                 // 数のフィールドへメソッドの結果を書く形（`p.x = v.dot(w)`）は今までどおり
                 self.num_field_readable(class, c) || (!*is_let && self.method_store_ok(class, c, recv, m, *k, params, cur.as_deref(), &s))
             });
-            if fields_ok && args_ok && calls_ok && stores_ok && var_ok && margs_ok && mstores_ok {
+            // `p.f is T` は `f` がタグ付きのスロットのときだけ（3-27 の ⅱ）
+            let tests_ok = s.tag_tests.iter().filter(|(n, _)| n == name).all(|(_, f)| self.tagged_test_ok(class, f));
+            if fields_ok && args_ok && calls_ok && stores_ok && var_ok && margs_ok && mstores_ok && tests_ok {
                 out.insert(name.clone(), (*key, *is_let));
                 let mut cs: Vec<String> = Vec::new();
                 for (_, c, _) in s.uses.iter().filter(|(n, _, sub)| n == name && sub.is_some()) {
