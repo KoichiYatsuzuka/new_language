@@ -1,14 +1,14 @@
-# pre_blocks.ar — コンパイル済みコードは `self.m(..)` で直接呼ぶメソッドへ、覚えている入れ子の受け手の番地を渡す（copy_alloc_speed_plan.md 7-19）
+# pre_blocks.ar — コンパイル済みコードは `self.m(..)` で直接呼ぶメソッドへ、覚えている入れ子の受け手のポインタを渡す（copy_alloc_speed_plan.md 7-19）
 #
 # モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/pre_blocks_module.ar
 #   2. cargo run --release -- examples/interop/pre_blocks.ar
 #
-# 呼ばれる側は、渡された番地で `self.v` / `self.w` の置き場を始める。確かめること:
-#   - 渡した番地で読み書きする（2 つの番地を受け取るメソッド）
+# 呼ばれる側は、渡されたポインタで `self.v` / `self.w` の置き場を始める。確かめること:
+#   - 渡したポインタで読み書きする（2 つのポインタを受け取るメソッド）
 #   - 引数の評価が `self.v` を差し替えたら、呼ばれる側は新しい子を使う
 #   - 呼ばれる側が `self.v` を差し替えたら、呼ぶ側はその後で新しい子を読む
-#   - 受け手が `self` でない呼び出し・本体から呼ぶ（境界を通る）呼び出しは番地を渡さない
+#   - 受け手が `self` でない呼び出し・本体から呼ぶ（境界を通る）呼び出しはポインタを渡さない
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 
 import test_modules.pre_blocks_module as m

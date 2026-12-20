@@ -1,7 +1,7 @@
-# owned_list_field_module.ar — 数の `list` の欄を欄の番地で読み書きする（object_memory_plan.md 3-11 の ⅳ）。gate/ffi/owned_list_field.ar が読む
+# owned_list_field_module.ar — 数の `list` の欄を欄のポインタで読み書きする（object_memory_plan.md 3-11 の ⅳ）。gate/ffi/owned_list_field.ar が読む
 #
 # `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v`（`x` は名前・`f` は `list[float]` / `list[int]` の欄・添字は何も起こさない `int` の式）は、
-# 欄の番地からインラインの関数で行う（`x.f` をアリーナへ積まない）。外れた道（札が違う・借用中・範囲の外・欄が空）は今までどおり。
+# 欄のポインタからインラインの関数で行う（`x.f` をアリーナへ積まない）。外れた道（札が違う・借用中・範囲の外・欄が空）は今までどおり。
 
 class Track:
     mut xs: list[float]

@@ -93,7 +93,7 @@ C/C++（`import[cpp-dll]` / `import[cpp-lib]`）では、ヘッダの `ArPtrProt
 呼び出しの間だけ有効なコピーの `ArPtrProtocol` になります（4-7・`cpp_list_to_c.ar`。要素の型は int → `"int64"`・float →
 `"float64"`・C の構造体 → 構造体名・bytes → `"uint8"`、解放関数は NULL）。`list[float]` / `list[int]` は要素を数のまま並べて持つので、
 コピーせずにその領域を渡します（C が書き込み用の `ArPtrProtocol*` へ書いた中身はそのまま要素になる。どちらの場合も C は
-呼び出しの後で番地を持ち続けてはいけません）。
+呼び出しの後でポインタを持ち続けてはいけません）。
 
 C#（`import[cs-dll]`）の数値の配列（`int[]` / `double[]` …）もこの形で受け渡します（5-5）。ブリッジが配列をアンマネージドの
 メモリへ複製し、解放関数つきの `ArPtrProtocol` を書くので、Arrow では所有の `Ptr[int32]` などになります（引数は同じ要素型の

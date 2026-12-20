@@ -125,7 +125,7 @@ pub struct GenProducer {
 }
 
 /// 生きているジェネレータの表（`Interpreter::live_generators`）の 1 行と本体を結ぶ印（object_memory_plan.md 2-10 の ⅳ）。
-/// 行は塊の番地（[`super::GenRef::addr`]）を持ち、本体（[`GenProducer`]）を捨てると 0 にする。
+/// 行はブロックのポインタ（[`super::GenRef::addr`]）を持ち、本体（[`GenProducer`]）を捨てると 0 にする。
 ///
 /// ⚠ 以前は表が `Weak<RefCell<GeneratorState>>` を持っていた。ジェネレータの状態を印を持てる参照（`GenRef`・弱い参照なし）に
 ///   したので、本体の側から行を消す形にした。ほかのスレッドで最後の参照を捨てた（中身を残した・`CollKind::may_drop_here`）
@@ -404,7 +404,7 @@ impl Value {
 }
 /// 捕捉した変数を枠へ置く表（[`FnValue::capture_plan`]）。呼ぶたびに `captured_env`（`HashMap<String, _>`）を名前で引くと、
 /// 文字列の SipHash だけでクロージャの呼び出しの約 25% だった（call_speed_plan.md 5-1）。
-/// 項目は `Chunk::captured_slots` と同じ並びで、作ったときのチャンクの名前の番地を持つ（違うチャンクには使わない）。
+/// 項目は `Chunk::captured_slots` と同じ並びで、作ったときのチャンクの名前のポインタを持つ（違うチャンクには使わない）。
 /// ⚠ 表は 2 回目の呼び出しで作る（1 回目は `warm` の無い空の印だけを置き、名前で引く）。作るたびに 1 度呼ぶだけのクロージャ
 ///   （速度の調査のベンチの 60 操作の make_closure_loop）で、表の確保が 1 回の名前引きより重かった（+20 ns）。
 #[derive(Debug, Clone)]
@@ -428,7 +428,7 @@ pub enum CaptureSource {
 }
 
 impl CapturePlan {
-    /// この表が `slots`（チャンクの `captured_slots`）から作ったものか（欄の番号と名前の番地が全部同じ）。
+    /// この表が `slots`（チャンクの `captured_slots`）から作ったものか（欄の番号と名前のポインタが全部同じ）。
     pub fn matches(&self, slots: &[(String, u16)]) -> bool {
         self.warm
             && self.items.len() == slots.len()
@@ -637,7 +637,7 @@ pub struct NewTypeParent {
     pub name: String,
 }
 
-/// 1 回の深い写し（[`class_copy_session`]）の間に作ったクラスの写し（記述の番地 → 写し）と、作った順の並び。
+/// 1 回の深い写し（[`class_copy_session`]）の間に作ったクラスの写し（型記述子のポインタ → 写し）と、作った順の並び。
 struct ClassCopies {
     copies: std::collections::HashMap<usize, Rc<ClassValue>>,
     made: Vec<Rc<ClassValue>>,
@@ -648,7 +648,7 @@ thread_local! {
     static CLASS_COPIES: RefCell<Option<ClassCopies>> = const { RefCell::new(None) };
 }
 
-/// `f` の間に行う深い写し（[`ClassValue::deep_clone_rc`]）で、同じ記述のクラスを 1 回だけ写す。いちばん外の会なら、会の中で
+/// `f` の間に行う深い写し（[`ClassValue::deep_clone_rc`]）で、同じ型記述子のクラスを 1 回だけ写す。いちばん外の会なら、会の中で
 /// 作ったクラスの写しを作った順に返す（入れ子の会は空の並び）。非同期タスクへ送る環境（`async_mgr::capture_env`）は 1 つの会で
 /// 作り、写しをタスクのスレッドの表に入れる（タスクのインスタンスと `static mut` が 1 つのクラスを指す）。
 ///
@@ -752,9 +752,9 @@ pub fn clear_class_statics() {
 #[derive(Debug)]
 pub struct ClassValue {
     pub name: String,
-    /// クラスの型の記述への番地（object_memory_plan.md 2-1）。**クラスの同一性はこれで決まる**（`is` / `except` の照合・
-    /// IC のセル・`.arc` のガード）。インスタンスの先頭の塊の語 1 にも置く（`instance::block`）。
-    /// ⚠ 非同期タスクへ送る写し（[`Self::deep_clone`]）も同じ記述を指す（同じクラス）。
+    /// クラスの型記述子へのポインタ（object_memory_plan.md 2-1）。**クラスの同一性はこれで決まる**（`is` / `except` の照合・
+    /// IC のセル・`.arc` のガード）。インスタンスの先頭のブロックのバイト 8〜15 にも置く（`instance::block`）。
+    /// ⚠ 非同期タスクへ送る写し（[`Self::deep_clone`]）も同じ型記述子を指す（同じクラス）。
     pub desc: super::ClassPtr,
     pub bases: Vec<String>,
     /// メソッド名 → オーバーロード候補リスト のマップ。
@@ -929,7 +929,7 @@ impl ClassValue {
 
     /// 合成クラス（組み込み型・`enum` の実体型・`new_type` ラッパー等）の**土台**（#80）。
     ///
-    /// `name` とクラスの記述（`desc`）だけを受け取り、残りは「空」の既定値で埋める。
+    /// `name` とクラスの型記述子（`desc`）だけを受け取り、残りは「空」の既定値で埋める。
     /// 呼び出し側は `ClassValue { field_index, .., ..ClassValue::synthetic(name, id) }` の形で
     /// **既定と違うところだけ**を書く。
     ///
@@ -942,7 +942,7 @@ impl ClassValue {
     /// ここは「**合成クラスの既定値は何か**」、[`Self::deep_clone`] は
     /// 「**そのフィールドはどう深いコピーを作るか**」。フィールドを足すと両方が止まる。
     ///
-    /// ⚠ 記述を**引数で受ける**のは、組み込みのクラス（`ClassPtr::builtin`・鍵ごとに 1 つ）と利用者のクラス
+    /// ⚠ 型記述子を**引数で受ける**のは、組み込みのクラス（`ClassPtr::builtin`・鍵ごとに 1 つ）と利用者のクラス
     /// （`ClassPtr::new_user`・定義ごとに新しい）を呼ぶ側が選ぶため。
     pub fn synthetic(name: impl Into<String>, desc: super::ClassPtr) -> ClassValue {
         ClassValue {
@@ -1100,7 +1100,7 @@ impl ClassValue {
         .0
     }
 
-    /// スレッドへ送る深い写し（open_bugs.md #79 / #81）。同じ [`class_copy_session`] の中では、同じ記述のクラスは 1 回だけ写し、
+    /// スレッドへ送る深い写し（open_bugs.md #79 / #81）。同じ [`class_copy_session`] の中では、同じ型記述子のクラスは 1 回だけ写し、
     /// 2 回目からは同じ写しを返す。⚠ 以前はインスタンスを 1 つ写すたびにクラス（と `static mut` の中身）を写していたので、
     /// `static mut` が自分のクラスのインスタンスを持つと、クラス → `static mut` → インスタンス → クラス .. と写しが終わらず、
     /// タスクを出すだけでスタックがあふれた（#81）。写しは `static mut` を空にして作り、表に入れてから中身を写す
@@ -1205,7 +1205,7 @@ impl ClassValue {
 
         ClassValue {
             name: self.name.clone(),
-            // 写しも同じクラス（記述は作った後は変えず、スレッドをまたいで共有できる）
+            // 写しも同じクラス（型記述子は作った後は変えず、スレッドをまたいで共有できる）
             desc: self.desc,
             bases: self.bases.clone(),
             methods,

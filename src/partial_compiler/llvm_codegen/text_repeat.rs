@@ -2,8 +2,8 @@
 //
 // 連結の葉の `"x" * k` / `k * s`（文字列の辺の静的な型が `str`・数の辺が `int`）は、今まで汎用の演算（`CB_BINOP`）でハンドルを作り、連結が
 // ハンドルの部分として受けていた（`CB_STR_CONCAT_INTO_H` / `CB_STR_CONCAT`）。ここでは結果を一時の置き場へ書き（[`repeat_helper`] の
-// `@_ar_str_repeat_into`・箱は `@_ar_text_new`）、連結へ置き場の番地の部分（種類 4）として渡す（`expr/ops.rs` の `concat_parts_ir_with`）。
-// - 文字列の辺の中身は `text_cmp.rs` の [`GenCtx::text_operand`]（リテラル・見るだけの値・番地で持つ置き場・ハンドルは借りる）
+// `@_ar_str_repeat_into`・箱は `@_ar_text_new`）、連結へ置き場のポインタの部分（種類 4）として渡す（`expr/ops.rs` の `concat_parts_ir_with`）。
+// - 文字列の辺の中身は `text_cmp.rs` の [`GenCtx::text_operand`]（リテラル・見るだけの値・ポインタで持つ置き場・ハンドルは借りる）
 // - 評価の順は書いた順（`k * s` は数が先）
 // - 結果が 4 GiB 以上（掛け算のあふれも）なら今までの演算（`CB_MAKE_STR` で文字列の辺を作り直して `CB_BINOP`）で作り、置き場へ書く
 //   （field 150）。負の回数は空の文字列（CPython と同じ）

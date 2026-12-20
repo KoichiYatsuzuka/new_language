@@ -273,7 +273,7 @@ fn sweep_stale_private_dirs(root: &Path, prefix: &str) {
 ///
 /// ⚠ DLL がこの exe の表より大きいコールバックの表を前提にする（この exe より新しい arrow でコンパイルした）`.arc` は
 ///   読み取り（`arc_format::parse`）が誤りにするので、ここへは来ない（known_bugs.md #29）。以前は照らさず、DLL が
-///   表の外の番地を呼んでアクセス違反で落ちた。
+///   表の外のポインタを呼んでアクセス違反で落ちた。
 pub fn load_tlc(path: &Path) -> std::io::Result<(String, String)> {
     let arc = crate::arc_format::read(path)?;
     let name = arc.module_name;

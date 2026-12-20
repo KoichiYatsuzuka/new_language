@@ -29,11 +29,11 @@ fn get_mut_only_when_alone() {
     assert!(ShRc::get_mut(&mut t).is_none(), "a shared tuple is never written");
 }
 
-/// 塊の頭は管理用の語と組み込みの型の記述（D-13）。参照は 1 語。
+/// ブロックの頭は管理用の 8 バイトと組み込みの型記述子（D-13）。参照は 8 バイト。
 #[test]
 fn block_head_is_the_word_and_the_type_descriptor() {
     let t = ShRc::new(TupleData::new(vec![]));
-    // SAFETY: 塊の語 1 を読むだけ
+    // SAFETY: ブロックのバイト 8〜15 を読むだけ
     let desc = unsafe { (t.addr() as *const usize).add(1).read() };
     assert_eq!(desc, ClassPtr::builtin("tuple").addr());
     assert_eq!(std::mem::size_of::<ShRc<TupleData>>(), std::mem::size_of::<usize>());

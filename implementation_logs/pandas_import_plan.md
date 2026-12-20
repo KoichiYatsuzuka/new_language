@@ -91,7 +91,7 @@ pandas を `import[py-int]`（組み込みの CPython）で読めば、`read_csv
   ソースに書けない名前（予約語のキーワードなど）のときだけ肩代わりを使わない（そのときは 1 つ多い）。
 - **添字の読み書き**は C の API（`PyObject_GetItem` / `PyObject_SetItem`）を直接呼び、受け手・鍵・値を借りるだけにする
   （CPython の `x[k] = v` も C の入口を通るので、これで同じ数になる）。
-- 等しさとハッシュは CPython のオブジェクトの番地で決める（写しごとに包みが別物になったため）。同じ物を 2 回受け取っても
+- 等しさとハッシュは CPython のオブジェクトのポインタで決める（写しごとに包みが別物になったため）。同じ物を 2 回受け取っても
   同じ値になる。
 - ⚠⚠ インタプリタの内部（Rust のコード）で余分に写すと、その数だけ増える。本物の連鎖代入が変数に見えて警告が消え、
   `resize` が誤りになる。⇒ 次の形の参照の数・振る舞いが CPython と同じことを**試験で守る**（ゲート）:
@@ -232,7 +232,7 @@ src のファイルを作ったら codebase map を再生成し、型検査・�
 
 | # | 内容 | 前提 | 重さ |
 |---|---|---|---|
-| ~~1-1~~ | ✅ **済**（2026-11-02・2.1）参照の数（D-5）。`Value::PyObject` の写し 1 つが CPython の参照 1 つ（GIL が無ければ待ち行列で `with_py` が反映）。呼び出しは肩代わりの関数、添字は C の API で借りるだけ。等しさ・ハッシュはオブジェクトの番地。試験は `py_int_refcount.ar`（ゲート）・`refcount_pandas.ar` | なし | 中 |
+| ~~1-1~~ | ✅ **済**（2026-11-02・2.1）参照の数（D-5）。`Value::PyObject` の写し 1 つが CPython の参照 1 つ（GIL が無ければ待ち行列で `with_py` が反映）。呼び出しは肩代わりの関数、添字は C の API で借りるだけ。等しさ・ハッシュはオブジェクトのポインタ。試験は `py_int_refcount.ar`（ゲート）・`refcount_pandas.ar` | なし | 中 |
 | ~~1-2~~ | ✅ **済**（2026-11-02・2.2）Python の物を `let` / `const` / `freeze` / `mut` でない関数の引数で受けたら誤り（D-3）。静的: CPython のクラスのインスタンス（とそれを持つ list など）なら `ImmutablePythonObject`（`TypeRegistry::cpython_class_names`）。実行時: `bind_copy_held` の `CopyFreeze`（コレクションの中も見る）と引数の束縛（値そのものだけ・前置きの生成器を除く）で `TypeError`。例題は `py_int_mut_binding.ar`・`_error`・`_runtime_error`。既存の例題 8 本を `mut` に直した。暗黙の束縛は 4 節の 6 | なし | 中 |
 | ~~1-3~~ | ✅ **済**（2026-11-03・2.3）import をたどって型を付ける: ① 再エクスポート ② 注釈のよそのクラス（`TYPE_CHECKING` の中も） ③ ほかのファイルの基底のメンバー（`Self` は派生）④ `@overload` は呼び出しで最初に当てはまる形を選ぶ。import の表は行単位で読む（`py_import_links`）。`x is m.C` は CPython の `isinstance`。ついでに: 引数の多い関数（約 40 行を超えるシグネチャ）が型スタブから落ちていた件を直した。例題は `py_int_links.ar`・`_error`。速さは 6.7 | なし | 大 |
 | ~~1-4~~ | ✅ **済**（2026-11-03・2.3）`.py` の無いモジュール（built-in 67 本と標準ライブラリの拡張モジュール。手で書いた `math` / `time` を除く 84 本）のスタブを CPython の内省で作って同梱した（`scripts/gen_builtin_py_stubs.ps1` → `stubs/generated/`・`src/py_stubs_generated.rs`）。引数は `__text_signature__`、大域変数は値の型、ほかは `Any`。import をたどる先（`_collections` の `deque`）にもなる。ついでに: 注釈のある大域変数（`count: int`）を型スタブに入れた（以前はどれも `Any`）。モジュールの大域を import の時点の写し（Python のオブジェクトのまま）で返していたのを、読むたびに `getattr` して Arrow の値にするよう直した（`NsLive::Python`）。例題は `py_int_builtin_modules.ar`・`py_int_module_globals.ar`・各 `_error`。⚠ 型を書いたスタブ（typeshed）を使うかは 4 節の 7 | なし | 中 |

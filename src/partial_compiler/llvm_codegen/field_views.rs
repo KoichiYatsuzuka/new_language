@@ -1,21 +1,21 @@
-// llvm_codegen/field_views.rs — フィールドの値を束縛した `let` のローカル（`let nx = b.next`）を番地で持つ（object_memory_plan.md 3-24 の ⅹⅲ）。
+// llvm_codegen/field_views.rs — フィールドの値を束縛した `let` のローカル（`let nx = b.next`）をポインタで持つ（object_memory_plan.md 3-24 の ⅹⅲ）。
 //
-// `let nx = b.next` / `let lb = b.label`（`b` は `let` のローカルか仮引数）の `nx` / `lb` を、`b` の塊の欄から読んだ値で持つ:
-// - インスタンス（欄の宣言の型が `C` か `Option[C]`・`C` は塊を番地で読めるこのモジュールのクラス〔欄を持つか raw レイアウト〕）:
-//   番地で持つローカル（`owned_locals.rs` の
-//   [`AddrLocal`]・`nullable`）。速い道は子の塊の参照を 1 つ足して持ち（`var` は 0）、`None` なら番地は空で `var` も 0。
+// `let nx = b.next` / `let lb = b.label`（`b` は `let` のローカルか仮引数）の `nx` / `lb` を、`b` のブロックの欄から読んだ値で持つ:
+// - インスタンス（欄の宣言の型が `C` か `Option[C]`・`C` はブロックをポインタで読めるこのモジュールのクラス〔欄を持つか raw レイアウト〕）:
+//   ポインタで持つローカル（`owned_locals.rs` の
+//   [`AddrLocal`]・`nullable`）。速い道は子のブロックの参照を 1 つ足して持ち（`var` は 0）、`None` ならポインタは空で `var` も 0。
 // - `str`（欄の宣言の型が `str` か `Option[str]`）: [`StrView`]。速い道は箱の参照を 1 つ足して置き場に持ち、`None` なら置き場は空で
 //   `var` も 0。
-// 欄が読めなければ（塊が無い・欄が初期化されていない・書くために借りている者がいる・札が `None` / `STR` / インスタンスでない・子のクラスが
-// 違う）今までの読み（`CB_GET_ATTR_IC`）と束縛（`CB_BIND_VALUE`）でハンドルを `var` に入れ、番地（置き場）は空にする。子のクラスは
+// 欄が読めなければ（ブロックが無い・欄が初期化されていない・書くために借りている者がいる・札が `None` / `STR` / インスタンスでない・子のクラスが
+// 違う）今までの読み（`CB_GET_ATTR_IC`）と束縛（`CB_BIND_VALUE`）でハンドルを `var` に入れ、ポインタ（置き場）は空にする。子のクラスは
 // 箇所ごとのセルと照らし、外れたら `CB_ATTR_BLOCK` が照合してセルを埋める（属性の IC のセルは外れた道の読みと同じ・最初の 1 回で埋まる）。
 //
-// ⚠ VM の `let nx = b.next` は式からの束縛で、写して凍らせる（`LetBind::CopyFreezeExpr`）。番地の道は写さずに `b` の子を借りる。
+// ⚠ VM の `let nx = b.next` は式からの束縛で、写して凍らせる（`LetBind::CopyFreezeExpr`）。ポインタの道は写さずに `b` の子を借りる。
 //   見分けられないのは次の理由: `b` は `let` なので、`b` の欄にも子にも誰も書けない（静的な誤り・`let` の値はほかの持ち主から
 //   変わらない）。`nx` を読む形は数のフィールドの読みと `is` の判定・`len` だけで（走査が確かめる）、同一性も書き込みも見ない。
 //   写しで動く利用者のコードを持ちうるクラス（`__copy__` / `__freeze__`）は外す。
-// - `nx.f`（数のフィールド）: 番地で持つローカルと同じ（`BlockSrc::Owned`）
-// - `nx is None` / `nx is C`（`not` も）: 番地が空でなければ `C`、番地が空で `var` が 0 なら `None`、ほかは今までの `CB_IS_TYPE_IC`
+// - `nx.f`（数のフィールド）: ポインタで持つローカルと同じ（`BlockSrc::Owned`）
+// - `nx is None` / `nx is C`（`not` も）: ポインタが空でなければ `C`、ポインタが空で `var` が 0 なら `None`、ほかは今までの `CB_IS_TYPE_IC`
 //   （カーソルの `is None` と同じ・`cursor_locals.rs`）
 // - `lb is None` / `lb is str`（`not` も）・`len(lb)`: 置き場が空でなければ `str`（長さは `@_ar_text_len`）、空で `var` が 0 なら `None`、
 //   ほかは `var` のハンドルで今までの道
@@ -48,7 +48,7 @@ pub(super) enum ViewKind {
 ///
 /// - `root_class`: `r` のクラス（欄を持つクラス）
 /// - `kind`: 値の種類
-/// - `idx` / `off`: `f` の欄の番号と塊の先頭からの位置（バイト）
+/// - `idx` / `off`: `f` の欄の番号とブロックの先頭からの位置（バイト）
 /// - `tagged`: 札つきの欄か（ほかは子のインスタンスの欄か `str` の欄）
 #[derive(Clone, Debug)]
 pub(super) struct ViewCand {
@@ -59,9 +59,9 @@ pub(super) struct ViewCand {
     tagged: bool,
 }
 
-/// 番地で持つ `str` の束縛（宣言の後・[`GenCtx::str_views`] の値）。
+/// ポインタで持つ `str` の束縛（宣言の後・[`GenCtx::str_views`] の値）。
 ///
-/// - `slot`: 箱の番地の置き場（`%_osN`・空なら `None` か今までの道）
+/// - `slot`: 箱のポインタの置き場（`%_osN`・空なら `None` か今までの道）
 /// - `var`: 変数の置き場（`alloca i64`・速い道なら 0、今までの道ならそのハンドル）
 #[derive(Clone, Debug)]
 pub(super) struct StrView {
@@ -189,7 +189,7 @@ fn str_or_none(t: &T) -> bool {
 }
 
 impl<'a> GenCtx<'a> {
-    /// 関数（仮引数 `params`・本体 `body`）の中で、フィールドの値を番地で持つ `let` のローカル → 候補（このファイルの先頭の条件）。
+    /// 関数（仮引数 `params`・本体 `body`）の中で、フィールドの値をポインタで持つ `let` のローカル → 候補（このファイルの先頭の条件）。
     ///
     /// 例: `let b = Node(..); let nx = b.next; if nx is Node: total += nx.value` なら `{"nx": Inst("Node")}`
     pub(super) fn field_view_candidates(&self, params: &[Param], body: &[Stmt]) -> HashMap<String, ViewCand> {
@@ -313,7 +313,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{ok} = and i1 {inited}, {free}"));
         self.br_cond(&ok, &b_read, &b_slow);
 
-        // 欄を読む: 札つきなら札で分け（`None` / 値の種類の札 / ほか）、ほかは番地（箱）そのもの
+        // 欄を読む: 札つきなら札で分け（`None` / 値の種類の札 / ほか）、ほかはポインタ（箱）そのもの
         self.start_block(&b_read);
         let fp = self.fresh_reg();
         self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {pp}, i64 {}", cand.off));
@@ -338,7 +338,7 @@ impl<'a> GenCtx<'a> {
             self.br(&b_have);
         }
 
-        // 値: `str` はそのまま。インスタンスはクラスの語がセルと同じとき（セルは `CB_ATTR_BLOCK` が子のクラスを表と照合して埋める）
+        // 値: `str` はそのまま。インスタンスはクラスの 8 バイトがセルと同じとき（セルは `CB_ATTR_BLOCK` が子のクラスを表と照合して埋める）
         self.start_block(&b_have);
         let got = match &child_table {
             None => {
@@ -355,7 +355,7 @@ impl<'a> GenCtx<'a> {
                 let b_cell = self.fresh_blk();
                 let have_end = self.cur_blk.clone();
                 self.br_cond(&same, &b_fast, &b_cell);
-                // 外れたら `CB_ATTR_BLOCK` が照合してセルを埋め、子の番地を返す（空なら今までの道）
+                // 外れたら `CB_ATTR_BLOCK` が照合してセルを埋め、子のポインタを返す（空なら今までの道）
                 self.start_block(&b_cell);
                 let nm = self.str_const(attr.as_bytes());
                 let p2 = self.call_cb(CB_ATTR_BLOCK, &[
@@ -380,12 +380,12 @@ impl<'a> GenCtx<'a> {
         self.store_val(Ty::Handle, "0", &var);
         self.br(&b_done);
 
-        // `None`: 番地は空のまま（変数は 0 = `None`）
+        // `None`: ポインタは空のまま（変数は 0 = `None`）
         self.start_block(&b_none);
         self.store_val(Ty::Handle, "0", &var);
         self.br(&b_done);
 
-        // 外れた道: 今までの読みと束縛。番地は空のまま
+        // 外れた道: 今までの読みと束縛。ポインタは空のまま
         self.start_block(&b_slow);
         let nm = self.str_const(attr.as_bytes());
         let h = self.call_cb(CB_GET_ATTR_IC, &[format!("i64 {rh}"), nm, format!("i32 {}", attr.len()), attr_ic]);
@@ -406,11 +406,11 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// `x is T`（`negated` なら `x is not T`）で、`x` が `None` でありうる番地のローカル（カーソル・インスタンスの束縛）か `str` の束縛で、
+    /// `x is T`（`negated` なら `x is not T`）で、`x` が `None` でありうるポインタのローカル（カーソル・インスタンスの束縛）か `str` の束縛で、
     /// `T` が `None` か値の型（クラス・`str`）なら、その真偽を出す。当てはまらなければ何も出さずに `None`。
     pub(super) fn gen_view_is_type(&mut self, x: &Expr, type_name: &str, negated: bool) -> Option<(String, Ty)> {
         let t = type_name.trim();
-        // (番地, ハンドル, 番地があるときの答え)
+        // (ポインタ, ハンドル, ポインタがあるときの答え)
         let (p, h, have) = if let Some(al) = self.addr_local_of(x).filter(|al| al.nullable) {
             let have = match t {
                 "None" => false,
@@ -438,7 +438,7 @@ impl<'a> GenCtx<'a> {
         let from = self.cur_blk.clone();
         self.br_cond(&pnull, &b_h, &b_done);
 
-        // 番地が空: 変数が 0 なら `None`
+        // ポインタが空: 変数が 0 なら `None`
         self.start_block(&b_h);
         let hz = self.fresh_reg();
         self.ec(&format!("{hz} = icmp eq i64 {h}, 0"));

@@ -1,4 +1,4 @@
-# owned_method_module.ar — 戻り値を持っている番地で返すメソッド（object_memory_plan.md 3-10 の ⅻ）。gate/ffi/owned_method.ar が読む
+# owned_method_module.ar — 戻り値を持っているポインタで返すメソッド（object_memory_plan.md 3-10 の ⅻ）。gate/ffi/owned_method.ar が読む
 
 class V:
     mut x: float
@@ -81,7 +81,7 @@ fn local_recv(let n: int) -> float:
     let c = a.add(V(float(n), 0.0))
     return c.x + c.y
 
-# メソッドの引数を番地で渡す（3-10 の ⅻ の残り）: `let` のローカルを `let` の仮引数へ・`mut` のローカルを `mut` の仮引数へ（共有）
+# メソッドの引数をポインタで渡す（3-10 の ⅻ の残り）: `let` のローカルを `let` の仮引数へ・`mut` のローカルを `mut` の仮引数へ（共有）
 fn passes(let v: V, let n: int) -> float:
     mut q = V(0.0, 5.0)
     mut acc = 0.0

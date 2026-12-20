@@ -1,4 +1,4 @@
-# native_arg_blk.ar — 受け手以外のインスタンスの引数も、呼ぶ側の塊を呼ばれる側へ渡す（object_memory_plan.md 3-24 の ⅲ）
+# native_arg_blk.ar — 受け手以外のインスタンスの引数も、呼ぶ側のブロックを呼ばれる側へ渡す（object_memory_plan.md 3-24 の ⅲ）
 import test_modules.native_arg_blk_module as m
 from ..lib.check import check_eq
 

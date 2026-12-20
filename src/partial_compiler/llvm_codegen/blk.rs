@@ -1,4 +1,4 @@
-// llvm_codegen/blk.rs — 番地で呼ぶ変種（`@X_blk`・copy_alloc_speed_plan.md 7-14・object_memory_plan.md 3-1 の ⅵ の ④）:
+// llvm_codegen/blk.rs — ポインタで呼ぶ変種（`@X_blk`・copy_alloc_speed_plan.md 7-14・object_memory_plan.md 3-1 の ⅵ の ④）:
 // 候補の並び（`blk_sig_of`）、本体の出力（`emit_fn_blk`）、本体の中の `self.f` / `self.c.f` の読み書きと呼び出し、
 // 呼ぶ側の確かめと呼び出し（`emit_blk_method_call`）。
 
@@ -6,25 +6,25 @@ use crate::ast::{CallArg, Expr, Param, Stmt};
 use super::*;
 use super::expr::CallSite;
 
-/// 番地で呼ぶ変種（`@X_blk`・copy_alloc_speed_plan.md 7-14）の仮引数 1 つの受け方。
+/// ポインタで呼ぶ変種（`@X_blk`・copy_alloc_speed_plan.md 7-14）の仮引数 1 つの受け方。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum BlkOp {
-    /// `mut self`: 受け手の先頭の塊の番地（`ptr`）。呼ぶ側がクラス・全フィールドの初期化・不変でないことを確かめてある
+    /// `mut self`: 受け手の先頭のブロックのポインタ（`ptr`）。呼ぶ側がクラス・全フィールドの初期化・不変でないことを確かめてある
     Ptr(String),
     /// `let self` / `let` のクラスの仮引数: そのクラスの数値のフィールドを宣言の順に生値で（呼んだときの写し・`_fast` と同じ）
     Flat(String),
     /// `let` の `int` / `float`: 生値
     Num(Ty),
-    /// 欄を持つクラス（`GenCtx::slot_classes`）の `let self`: 受け手の先頭の塊の番地（`ptr`）。呼ぶ側がクラス・全フィールドの
-    /// 初期化を確かめてある。本体はコールバックを呼ばず書きもしないので、塊を読むのは呼んだときの写しを読むのと同じ
+    /// 欄を持つクラス（`GenCtx::slot_classes`）の `let self`: 受け手の先頭のブロックのポインタ（`ptr`）。呼ぶ側がクラス・全フィールドの
+    /// 初期化を確かめてある。本体はコールバックを呼ばず書きもしないので、ブロックを読むのは呼んだときの写しを読むのと同じ
     /// （object_memory_plan.md 3-1 の ⅵ の ④）
     Ref(String),
 }
 
-/// 番地で呼ぶ変種の本体が `self.c`（欄を持つクラスの子のインスタンスの欄）をたどるときに、呼ぶ側が確かめておくこと
-/// （object_memory_plan.md 3-1 の ⅵ の ④）。呼ぶ側は受け手の塊の欄から子の番地を読み、子の語 1（クラスの記述）がその呼び出しの
+/// ポインタで呼ぶ変種の本体が `self.c`（欄を持つクラスの子のインスタンスの欄）をたどるときに、呼ぶ側が確かめておくこと
+/// （object_memory_plan.md 3-1 の ⅵ の ④）。呼ぶ側は受け手のブロックの欄から子のポインタを読み、子のバイト 8〜15（クラスの型記述子）がその呼び出しの
 /// セル（`CB_INST_BLOCK` が表と照合して埋める）と同じこと・子の全フィールドの初期化の印・`writes` なら不変の印が立っていないことを
-/// 確かめる。本体は子の番地を確かめずに読み書きする。
+/// 確かめる。本体は子のポインタを確かめずに読み書きする。
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct BlkChildReq {
     /// 受け手のフィールドの名前（`self.c` の `c`）
@@ -46,7 +46,7 @@ pub(super) fn merge_blk_reqs(reqs: &mut Vec<BlkChildReq>, add: &[BlkChildReq]) {
     reqs.sort();
 }
 
-/// 番地で呼ぶ変種の並び（受け手を含む仮引数の順・戻り値）。[`blk_sig_of`] が作る。
+/// ポインタで呼ぶ変種の並び（受け手を含む仮引数の順・戻り値）。[`blk_sig_of`] が作る。
 #[derive(Clone, Debug)]
 pub(super) struct BlkSig {
     pub(super) params: Vec<BlkOp>,
@@ -54,10 +54,10 @@ pub(super) struct BlkSig {
     pub(super) ret: Ty,
 }
 
-/// このメソッドに番地で呼ぶ変種を作る候補なら、その並び（7-14）。候補は、このモジュールの raw レイアウトのクラスか欄を持つ
+/// このメソッドにポインタで呼ぶ変種を作る候補なら、その並び（7-14）。候補は、このモジュールの raw レイアウトのクラスか欄を持つ
 /// クラス（欄を持つクラスは object_memory_plan.md 3-1 の ⅵ の ④）のメソッドで、仮引数が `self`・
 /// `let` の `int` / `float`・`let` の raw レイアウトのクラス（本体が書き換えない）だけ、既定値なし、戻り値が `None` / `int` /
-/// `float` のもの。欄を持つクラスの `let self` は番地で受ける（[`BlkOp::Ref`]）。本体がコールバックを要するかは生成してから
+/// `float` のもの。欄を持つクラスの `let self` はポインタで受ける（[`BlkOp::Ref`]）。本体がコールバックを要するかは生成してから
 /// 決める（[`GenCtx::emit_fn_blk`]）。
 pub(super) fn blk_sig_of(
     f: &EligibleFn<'_>,
@@ -105,7 +105,7 @@ pub(super) fn blk_sig_of(
     matches!(params.first(), Some(BlkOp::Ptr(_) | BlkOp::Flat(_) | BlkOp::Ref(_))).then_some(BlkSig { params, ret })
 }
 
-/// 番地で呼ぶ変種の本体が呼んでよいコールバック（object_memory_plan.md 3-1 の ⅵ の ④ の ②）: 誤りを積むだけのもの。int のあふれ
+/// ポインタで呼ぶ変種の本体が呼んでよいコールバック（object_memory_plan.md 3-1 の ⅵ の ④ の ②）: 誤りを積むだけのもの。int のあふれ
 /// （`CB_INT_OVERFLOW`）と 0 での割り算（`CB_ZERO_DIV`）は、誤りの文面を作ってスレッドの状態に積むだけで、利用者のコードを走らせず、
 /// アリーナにもインスタンスにも触れない。本体は呼んだらすぐ誤りの印を返して戻り（`emit_exception_return`）、呼ぶ側が戻り値の印と
 /// 誤りの印を見て抜ける（`check_exc_after_call` と [`blk_fail_key`]）。
@@ -113,27 +113,27 @@ pub(super) fn blk_allowed_cb(field: usize) -> bool {
     matches!(field, CB_INT_OVERFLOW | CB_ZERO_DIV)
 }
 
-/// 番地で呼ぶ変種の本体が誤りを積みうるかを `failing_fns` / `overflow_fns` に入れるときの名前（3-1 の ⅵ の ④ の ②・
+/// ポインタで呼ぶ変種の本体が誤りを積みうるかを `failing_fns` / `overflow_fns` に入れるときの名前（3-1 の ⅵ の ④ の ②・
 /// [`fast_fail_key`] と同じ形。`#` は識別子に現れない）。
 pub(super) fn blk_fail_key(sym: &str) -> String {
     format!("{sym}#blk")
 }
 
-/// モジュールの頭に置く、数だけを計算する内部の関数（Python の `//` / `%`・何も呼ばず何にも書かない）。番地で呼ぶ変種の本体から
+/// モジュールの頭に置く、数だけを計算する内部の関数（Python の `//` / `%`・何も呼ばず何にも書かない）。ポインタで呼ぶ変種の本体から
 /// 呼んでよい（object_memory_plan.md 3-1 の ⅵ の ④ の ②）。
 const BLK_PURE_HELPERS: [&str; 4] = ["@_tl_idiv", "@_tl_imod", "@_tl_fmod", "@_tl_ffloordiv"];
 
-/// 本体の文面の `call` が LLVM の組み込み（`@llvm.*`）・数だけの内部の関数（[`BLK_PURE_HELPERS`]）・ほかの番地で呼ぶ変種（`@X_blk`・本体の中の呼び出し・
+/// 本体の文面の `call` が LLVM の組み込み（`@llvm.*`）・数だけの内部の関数（[`BLK_PURE_HELPERS`]）・ほかのポインタで呼ぶ変種（`@X_blk`・本体の中の呼び出し・
 /// object_memory_plan.md 3-1 の ⅵ の ④）・誤りを積むだけのコールバック（[`blk_allowed_cb`]・④ の ②）だけか（7-14）。
 /// コールバックは `call_cb` が `blk_failed` を立てるが、直接呼び出し（`@X_impl` など）・関数の値の呼び出しはここで見る。
-/// コールバックは表の欄の番地（`getelementptr inbounds %ArCallbacks` / `%ArRuntime`）から読んだレジスタを呼ぶので、その欄の番号をたどる。
+/// コールバックは表の欄のポインタ（`getelementptr inbounds %ArCallbacks` / `%ArRuntime`）から読んだレジスタを呼ぶので、その欄の番号をたどる。
 /// ⚠ 呼ぶ先を読めない `call` は「組み込みでない」に倒す。
 pub(super) fn calls_only_intrinsics(code: &str) -> bool {
-    // レジスタ → コールバックの欄の番号（欄の番地と、そこから読んだ関数の番地）
+    // レジスタ → コールバックの欄の番号（欄のポインタと、そこから読んだ関数のポインタ）
     let mut cb_regs: HashMap<&str, usize> = HashMap::new();
     code.lines().all(|line| {
         let body = line.trim_start();
-        // 欄の番地（実行時の表の欄も・`cb_field_of_gep`）
+        // 欄のポインタ（実行時の表の欄も・`cb_field_of_gep`）
         if let Some((dst, n)) = super::cb_field_of_gep(body) {
             if let Some(n) = n {
                 cb_regs.insert(dst, n);
@@ -162,7 +162,7 @@ pub(super) fn calls_only_intrinsics(code: &str) -> bool {
 }
 
 impl<'a> GenCtx<'a> {
-    /// 番地で呼ぶ変種の呼ぶ側が初期化の印を確かめる、`class` のフィールドの数（raw レイアウトのクラスか、
+    /// ポインタで呼ぶ変種の呼ぶ側が初期化の印を確かめる、`class` のフィールドの数（raw レイアウトのクラスか、
     /// 欄を持つクラス。ほかは `None`・7-14・object_memory_plan.md 3-1 の ⅵ の ④）。
     pub(super) fn blk_block_fields(&self, class: &str) -> Option<usize> {
         match self.raw_classes.get(class) {
@@ -171,8 +171,8 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 確かめ済みの番地 `p`（クラスが `class` の表のとおりで、全フィールドが初期化済み）から `attr` を検査なしで読む
-    /// （番地で呼ぶ変種・7-14）。読めない型・幅なら何も出さずに `None`。
+    /// 確かめ済みのポインタ `p`（クラスが `class` の表のとおりで、全フィールドが初期化済み）から `attr` を検査なしで読む
+    /// （ポインタで呼ぶ変種・7-14）。読めない型・幅なら何も出さずに `None`。
     pub(super) fn emit_trusted_read(&mut self, class: &str, p: &str, attr: &str, ty: Ty) -> Option<(String, Ty)> {
         use crate::interpreter::value::block;
         let (_, desc, (ity, ext)) = self.direct_read_plan(class, attr, ty)?;
@@ -191,7 +191,7 @@ impl<'a> GenCtx<'a> {
         })
     }
 
-    /// 確かめ済みの番地 `p`（全フィールドが初期化済みで、不変でない）へ `attr` を検査なしで書く（7-14）。書けない
+    /// 確かめ済みのポインタ `p`（全フィールドが初期化済みで、不変でない）へ `attr` を検査なしで書く（7-14）。書けない
     /// （`let` のフィールド・値の型が入らない）なら何も出さずに `false`。初期化の印は立っているので触らない。
     pub(super) fn emit_trusted_write(&mut self, class: &str, p: &str, attr: &str, v: &str, vt: Ty) -> bool {
         use crate::interpreter::value::block;
@@ -211,7 +211,7 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// 番地で呼ぶ変種の本体の `self.attr`（`mut self` を番地で受けた・7-14）。読めなければ変種を捨てる（`blk_failed`）。
+    /// ポインタで呼ぶ変種の本体の `self.attr`（`mut self` をポインタで受けた・7-14）。読めなければ変種を捨てる（`blk_failed`）。
     pub(super) fn emit_blk_self_read(&mut self, attr: &str) -> (String, Ty) {
         let p = self.blk_self.clone().expect("only inside a `_blk` body with a `mut self` block");
         let class = self.current_class.clone();
@@ -225,7 +225,7 @@ impl<'a> GenCtx<'a> {
         ("0".to_string(), Ty::Int)
     }
 
-    /// 番地で呼ぶ変種の本体の `self.attr = v`（7-14）。書けなければ変種を捨てる（`blk_failed`）。`let self` を番地で受けた
+    /// ポインタで呼ぶ変種の本体の `self.attr = v`（7-14）。書けなければ変種を捨てる（`blk_failed`）。`let self` をポインタで受けた
     /// 本体（[`BlkOp::Ref`]）は書かない（型検査が止める形だが、来たら変種を捨てる）。
     pub(super) fn emit_blk_self_write(&mut self, attr: &str, v: &str, vt: Ty) {
         let p = self.blk_self.clone().expect("only inside a `_blk` body with a `mut self` block");
@@ -238,8 +238,8 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 番地で呼ぶ変種の本体の `self.attr`（`self` は欄を持つクラスで、`attr` は子のインスタンスの欄）の子の先頭の塊の番地を、
-    /// 受け手の塊の欄から検査なしで読む（object_memory_plan.md 3-1 の ⅵ の ④）。戻り値は (番地, 子のクラス)。子を
+    /// ポインタで呼ぶ変種の本体の `self.attr`（`self` は欄を持つクラスで、`attr` は子のインスタンスの欄）の子の先頭のブロックのポインタを、
+    /// 受け手のブロックの欄から検査なしで読む（object_memory_plan.md 3-1 の ⅵ の ④）。戻り値は (ポインタ, 子のクラス)。子を
     /// 呼ぶ側が確かめる物（[`BlkChildReq`]）に足す（`writes` は本体が子へ書くか）。たどれなければ何も出さずに `None`。
     /// ⚠ 呼ぶ側（[`Self::emit_blk_method_call`]）は、受け手の全フィールドの初期化・子のクラス・子の全フィールドの初期化
     ///   （`writes` なら不変でないこと）を確かめてから呼ぶ。本体はコールバックを呼ばないので、呼んでいる間に子は差し替わらない。
@@ -261,7 +261,7 @@ impl<'a> GenCtx<'a> {
         Some((child, class))
     }
 
-    /// 番地で呼ぶ変種の本体の `self.c.attr`（3-1 の ⅵ の ④）。読めなければ変種を捨てる（`blk_failed`）。
+    /// ポインタで呼ぶ変種の本体の `self.c.attr`（3-1 の ⅵ の ④）。読めなければ変種を捨てる（`blk_failed`）。
     pub(super) fn emit_blk_child_read(&mut self, child_attr: &str, attr: &str) -> (String, Ty) {
         if let Some((cp, class)) = self.emit_blk_child_ptr(child_attr, false) {
             let ty = self.class_fields.get(&class).and_then(|f| f.get(attr)).copied();
@@ -273,7 +273,7 @@ impl<'a> GenCtx<'a> {
         ("0".to_string(), Ty::Int)
     }
 
-    /// 番地で呼ぶ変種の本体の `self.c.attr = v`（3-1 の ⅵ の ④）。書けなければ変種を捨てる（`blk_failed`）。
+    /// ポインタで呼ぶ変種の本体の `self.c.attr = v`（3-1 の ⅵ の ④）。書けなければ変種を捨てる（`blk_failed`）。
     pub(super) fn emit_blk_child_write(&mut self, child_attr: &str, attr: &str, v: &str, vt: Ty) {
         let ok = matches!(vt, Ty::Int | Ty::Float)
             && match self.emit_blk_child_ptr(child_attr, true) {
@@ -285,7 +285,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 番地で呼ぶ変種の本体の中で、`e` が `self.c`（`self` を番地で受けた）なら `c`（object_memory_plan.md 3-1 の ⅵ の ④）。
+    /// ポインタで呼ぶ変種の本体の中で、`e` が `self.c`（`self` をポインタで受けた）なら `c`（object_memory_plan.md 3-1 の ⅵ の ④）。
     pub(super) fn blk_self_child<'e>(&self, e: &'e Expr) -> Option<&'e str> {
         match e {
             Expr::Attr { object, attr, .. } if self.blk_self.is_some() && ident_name(object) == Some("self") => Some(attr),
@@ -293,21 +293,21 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 番地で呼ぶ変種の本体の中のメソッド呼び出しを、呼ぶ先の番地で呼ぶ変種で呼ぶ（object_memory_plan.md 3-1 の ⅵ の ④）。
+    /// ポインタで呼ぶ変種の本体の中のメソッド呼び出しを、呼ぶ先のポインタで呼ぶ変種で呼ぶ（object_memory_plan.md 3-1 の ⅵ の ④）。
     /// 当てはまらなければ何も出さずに `None`（呼ぶ側が今までの呼び出しを出し、コールバックを使ったので変種は捨てられる）。
     ///
-    /// 受け手は `self`（番地で受けた・同じクラス）か `self.c`（子のインスタンスの欄）。仮引数ごとに:
-    /// - `mut self`（[`BlkOp::Ptr`]）: `mut self` の番地か、`mut self` の子の番地
-    /// - 欄を持つクラスの `let self`（[`BlkOp::Ref`]）: `self` か子の番地
-    /// - 平たくする仮引数（[`BlkOp::Flat`]）: `self` / 子の番地から数値のフィールドを読むか、この本体が平たく受けた仮引数
+    /// 受け手は `self`（ポインタで受けた・同じクラス）か `self.c`（子のインスタンスの欄）。仮引数ごとに:
+    /// - `mut self`（[`BlkOp::Ptr`]）: `mut self` のポインタか、`mut self` の子のポインタ
+    /// - 欄を持つクラスの `let self`（[`BlkOp::Ref`]）: `self` か子のポインタ
+    /// - 平たくする仮引数（[`BlkOp::Flat`]）: `self` / 子のポインタから数値のフィールドを読むか、この本体が平たく受けた仮引数
     ///   （`p.f` の先読み）
     /// - `int` / `float`（[`BlkOp::Num`]）: 式をそのまま評価（本体の中の評価は何も起こさないか、起こすなら変種が捨てられる）
     ///
     /// 呼ぶ先がたどる子（[`BlkChildReq`]）は、受け手が `self` ならこの本体の確かめる物に足す（この本体を呼ぶ側が確かめる）。受け手が
-    /// 子なら、呼ぶ先は子をたどらないこと（確かめるのは 1 段まで）。数の引数を先に全部評価し、その後で番地・フィールドを読む
-    /// （受ける側の写しは引数を全部評価した後で取る。番地とフィールドの読みは何も起こさない）。
+    /// 子なら、呼ぶ先は子をたどらないこと（確かめるのは 1 段まで）。数の引数を先に全部評価し、その後でポインタ・フィールドを読む
+    /// （受ける側の写しは引数を全部評価した後で取る。ポインタとフィールドの読みは何も起こさない）。
     pub(super) fn emit_blk_inner_call(&mut self, object: &Expr, attr: &str, args: &[CallArg]) -> Option<(String, Ty)> {
-        /// 番地の取り方: 受けた `self` か、その子の欄
+        /// ポインタの取り方: 受けた `self` か、その子の欄
         #[derive(Clone, Copy)]
         enum Src<'e> {
             SelfBlock,
@@ -372,7 +372,7 @@ impl<'a> GenCtx<'a> {
                         return None;
                     }
                     match (&src, want) {
-                        // `mut self` の番地は書ける番地からだけ（`let self` の子へは書かない）
+                        // `mut self` のポインタは書けるポインタからだけ（`let self` の子へは書かない）
                         (Src::SelfBlock | Src::Child(_), _) if writes && !self.blk_self_mut => return None,
                         (Src::SelfBlock | Src::Child(_), BlkOp::Flat(_)) => {
                             let fields = self.class_fields_ord.get(c)?.clone();
@@ -407,7 +407,7 @@ impl<'a> GenCtx<'a> {
                 nums[i] = Some(format!("{} {v}", llvm_ty(*t)));
             }
         }
-        // ── 番地とフィールドを読み、呼ぶ ──
+        // ── ポインタとフィールドを読み、呼ぶ ──
         let mut parts: Vec<String> = Vec::new();
         for (i, (src, want)) in plan.iter().zip(&sig.params).enumerate() {
             if let Some(n) = nums[i].take() {
@@ -449,15 +449,15 @@ impl<'a> GenCtx<'a> {
         Some((r, sig.ret))
     }
 
-    /// 番地で呼ぶ変種（`@X_blk`・copy_alloc_speed_plan.md 7-14）でメソッドを呼ぶ。当てはまらなければ何も出さずに `None`
+    /// ポインタで呼ぶ変種（`@X_blk`・copy_alloc_speed_plan.md 7-14）でメソッドを呼ぶ。当てはまらなければ何も出さずに `None`
     /// （呼ぶ側が今までの呼び出しを使う）。
     ///
-    /// 当てはまるのは、呼ぶメソッドに番地で呼ぶ変種があり（`blk_ok`）、受け手と `let` のクラスの引数が「ローカル変数」か
+    /// 当てはまるのは、呼ぶメソッドにポインタで呼ぶ変種があり（`blk_ok`）、受け手と `let` のクラスの引数が「ローカル変数」か
     /// 「ローカル変数の属性」（`a.b`）、数値の引数が `int` / `float` と分かっている項（[`Self::numeric_leaf`]・値の評価が
     /// 何も起こさない）のとき。出すコード:
-    /// 1. 受け手と引数の番地を取る（覚えた番地 `%_ip_x` / `%_apN`・8-5 / 7-13）
-    /// 2. 番地ごとに: 空でない・全フィールドの初期化の印が立っている・`mut self` なら不変の印が立っていない。ガード付きの
-    ///    受け手は塊の語 1（クラスの記述の番地）がガードのセル（名前で引いたクラスの記述の番地・0 はまだ）と同じ（番地を返すコールバックの表の
+    /// 1. 受け手と引数のポインタを取る（覚えたポインタ `%_ip_x` / `%_apN`・8-5 / 7-13）
+    /// 2. ポインタごとに: 空でない・全フィールドの初期化の印が立っている・`mut self` なら不変の印が立っていない。ガード付きの
+    ///    受け手はブロックのバイト 8〜15（クラスの型記述子のポインタ）がガードのセル（名前で引いたクラスの型記述子のポインタ・0 はまだ）と同じ（ポインタを返すコールバックの表の
     ///    照合は名前と並びだけで、本体とモジュールの同じ名前・同じ並びのクラスを区別しない）
     /// 3. 平たくして渡す引数（受け手を除く）が `mut` の値なら、`__copy__` を持つクラスが無い（`let` で受ける写しが呼ぶ）
     /// 4. そろえば平たくするフィールドを読み（呼んだときの写し）、`@X_blk` を呼ぶ。外れたら今までの呼び出し
@@ -489,7 +489,7 @@ impl<'a> GenCtx<'a> {
             return None;
         }
         let operands: Vec<&Expr> = std::iter::once(object).chain(args.iter().map(|a| a.expr())).collect();
-        // 受け手がインスタンスの並びの要素 `xs[i]`（3-11 の ⅸ）: 要素の塊をそのまま渡す。外れた道で取った値を呼んだ後で巻き戻すので、結果が
+        // 受け手がインスタンスの並びの要素 `xs[i]`（3-11 の ⅸ）: 要素のブロックをそのまま渡す。外れた道で取った値を呼んだ後で巻き戻すので、結果が
         // 生の数か使わない値のときだけ
         let elem_recv = matches!(sig.params.first(), Some(BlkOp::Ptr(_) | BlkOp::Ref(_) | BlkOp::Flat(_)))
             && self.elem_receiver_class(object).as_ref() == Some(&recv.class)
@@ -499,7 +499,7 @@ impl<'a> GenCtx<'a> {
         for (i, (op, want)) in operands.iter().zip(&sig.params).enumerate() {
             match want {
                 BlkOp::Ptr(c) | BlkOp::Flat(c) | BlkOp::Ref(c) => {
-                    // 要素の受け手はクラスと塊を `elem_receiver_class` が確かめた
+                    // 要素の受け手はクラスとブロックを `elem_receiver_class` が確かめた
                     if !(i == 0 && elem_recv) {
                         if self.receiver_class(op).map(|r| r.class).as_ref() != Some(c) {
                             return None;
@@ -542,12 +542,12 @@ impl<'a> GenCtx<'a> {
         let ret = sig.ret;
         let rt = if ret == Ty::Float { "double" } else { "i64" };
 
-        // ── 2) 受け手と引数の番地を取る: (親か変数のハンドル, 入れ子なら属性, 番地, 入れ子なら IC のセル) ──
-        // 根（ローカル変数）を先に全部読んでから番地を取る: 同じ親の入れ子の受け手（`self.pos.add_scaled(self.vel, dt)`）は
+        // ── 2) 受け手と引数のポインタを取る: (親か変数のハンドル, 入れ子なら属性, ポインタ, 入れ子なら IC のセル) ──
+        // 根（ローカル変数）を先に全部読んでからポインタを取る: 同じ親の入れ子の受け手（`self.pos.add_scaled(self.vel, dt)`）は
         // `CB_ATTR_BLOCKS` の 1 回でまとめて取る（7-18）。根を読むのは何も起こさないので、順を変えても見分けられない
         type Got = (String, Option<String>, String, Option<String>);
         let mut srcs: Vec<(usize, String, String, Option<String>, Option<String>)> = Vec::new();
-        // 番地で持つローカル・番地で受け取る仮引数の受け手は、塊をそのまま使う（ハンドルにしない・3-10 の ⅷ）
+        // ポインタで持つローカル・ポインタで受け取る仮引数の受け手は、ブロックをそのまま使う（ハンドルにしない・3-10 の ⅷ）
         let mut direct: Vec<(usize, String, String, String)> = Vec::new();
         let mut elem_block = None;
         for (i, (op, want)) in operands.iter().zip(&sig.params).enumerate() {
@@ -576,14 +576,14 @@ impl<'a> GenCtx<'a> {
         }
         let items: Vec<BlockItem> =
             srcs.iter().map(|(_, c, h, a, pc)| (c.clone(), h.clone(), a.clone(), pc.clone())).collect();
-        // クラスは raw レイアウトか欄を持つクラス（`blk_sig_of` で確かめた）なので表があり、必ず番地のコードを出す
+        // クラスは raw レイアウトか欄を持つクラス（`blk_sig_of` で確かめた）なので表があり、必ずポインタのコードを出す
         let blocks = self.emit_block_srcs(&items).expect("a raw-layout or slot class has a direct class table");
         let mut got: Vec<Option<Got>> = vec![None; operands.len()];
         for ((i, _, h, a, _), (p, ic)) in srcs.into_iter().zip(blocks) {
             got[i] = Some((h, a, p, ic));
         }
         for (i, p, _, _) in &direct {
-            // ハンドルは外れた道の頭で本当の塊から作る（下の 5）
+            // ハンドルは外れた道の頭で本当のブロックから作る（下の 5）
             got[*i] = Some(("0".to_string(), None, p.clone(), None));
         }
 
@@ -612,14 +612,14 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{masked} = and i64 {head}, {}", mask as i64));
             let inited = self.fresh_reg();
             self.ec(&format!("{inited} = icmp eq i64 {masked}, {}", init as i64));
-            // 借用の確かめ（3-12・1-3 の L1）: `mut self` と番地で渡す `mut` の引数は誰も借りていない、平たくして渡す（`let`）なら書く
+            // 借用の確かめ（3-12・1-3 の L1）: `mut self` とポインタで渡す `mut` の引数は誰も借りていない、平たくして渡す（`let`）なら書く
             // ために借りている者がいない。呼ぶ先の本体は何も呼ばないので、印を立てずに入口で 1 回だけ見る
             let free = self.emit_borrow_ok(p, !matches!(want, BlkOp::Flat(_)));
             let mut ok = self.fresh_reg();
             self.ec(&format!("{ok} = and i1 {inited}, {free}"));
             if let (0, Some(cell)) = (i, &guard_cell) {
                 let cell_ref = cell.trim_start_matches("ptr ").to_string();
-                // 塊の語 1（クラスの記述の番地）をガードのセル（名前で引いたクラスの記述の番地）と比べる（2-1）
+                // ブロックのバイト 8〜15（クラスの型記述子のポインタ）をガードのセル（名前で引いたクラスの型記述子のポインタ）と比べる（2-1）
                 let cid = self.load_block_class(p);
                 let want_id = self.fresh_reg();
                 self.ec(&format!("{want_id} = load atomic i64, ptr {cell_ref} monotonic, align 8"));
@@ -637,7 +637,7 @@ impl<'a> GenCtx<'a> {
             self.br_cond(&ok, &b_next, &b_slow);
             self.start_block(&b_next);
         }
-        // 呼ぶ先がたどる子: 受け手の欄の子の語 1 がこの呼び出しのセル（0 は「まだ」）と同じ・子の全フィールドが初期化済み・
+        // 呼ぶ先がたどる子: 受け手の欄の子のバイト 8〜15 がこの呼び出しのセル（0 は「まだ」）と同じ・子の全フィールドが初期化済み・
         // 書くなら不変でない（受け手の欄の初期化は上の受け手の印が確かめた・3-1 の ⅵ の ④）
         let recv_p = got.first().cloned().flatten().map(|(_, _, p, _)| p);
         let mut req_cells: Vec<(BlkChildReq, String)> = Vec::with_capacity(req_locs.len());
@@ -714,7 +714,7 @@ impl<'a> GenCtx<'a> {
         let r = self.fresh_reg();
         self.ec(&format!("{r} = call {rt} @{sym}_blk({})", parts.join(", ")));
         // 呼ぶ先が誤りを積みうるなら、戻り値の印と誤りの印を見て抜ける（④ の ②）。誤りが積まれたら関数から戻るか `except` へ
-        // 飛ぶので、覚えた塊の置き場を使う前に抜ける（`try` の中では、捕まえて印が下りてから使う。塊は差し替わっていない）
+        // 飛ぶので、覚えたブロックの置き場を使う前に抜ける（`try` の中では、捕まえて印が下りてから使う。ブロックは差し替わっていない）
         self.check_exc_after_call(&blk_fail_key(&sym), (&r, ret));
         self.ec(&format!("store {rt} {r}, ptr {slot}"));
         self.br(&b_join);
@@ -725,16 +725,16 @@ impl<'a> GenCtx<'a> {
         let region = (matches!(ret, Ty::Float | Ty::Int) || self.call_value_discarded(func))
             .then(|| self.begin_fallback_region())
             .flatten();
-        // 番地のまま渡した受け手（3-10 の ⅷ）: セルを埋める読み出しに使うハンドルを、本当の塊から作る
+        // ポインタのまま渡した受け手（3-10 の ⅷ）: セルを埋める読み出しに使うハンドルを、本当のブロックから作る
         for (i, _, real, h) in &direct {
             let hh = self.owned_inst_handle(real, h);
             if let Some(g) = got[*i].as_mut() {
                 g.0 = hh;
             }
         }
-        // 次から速い道を通れるように、空だった入れ子の受け手・引数の番地の読み出しの IC のセルを埋める（`CB_ATTR_BLOCK` は
+        // 次から速い道を通れるように、空だった入れ子の受け手・引数のポインタの読み出しの IC のセルを埋める（`CB_ATTR_BLOCK` は
         // セルが空のうちは空を返す）。ガード付きの受け手は、ガードのセルが空なら埋める（結果は今までの呼び出しのガードが
-        // もう一度決める）。番地が取れてほかの検査で外れたとき（`__copy__` を持つクラスがある など）は何も足さない。
+        // もう一度決める）。ポインタが取れてほかの検査で外れたとき（`__copy__` を持つクラスがある など）は何も足さない。
         // ⚠ 以前は受け手のセルしか埋めず、`self.pos.add_scaled(self.vel, dt)` の `self.vel` がいつも空で、毎回この道を通った。
         for (h, a, p, ic) in got.iter().flatten().cloned().collect::<Vec<_>>() {
             let Some(a) = a else { continue };
@@ -813,12 +813,12 @@ impl<'a> GenCtx<'a> {
         Some((out, ret))
     }
 
-    /// `@{name}_blk(...)` — 番地で呼ぶ変種（copy_alloc_speed_plan.md 7-14）。仮引数は `sig` のとおり: `mut self` は先頭の
-    /// 塊の番地（`ptr %_bp_self`）、`let self` / `let` のクラスの仮引数は数値のフィールドの生値（宣言の順・`_fast` と同じ）、
+    /// `@{name}_blk(...)` — ポインタで呼ぶ変種（copy_alloc_speed_plan.md 7-14）。仮引数は `sig` のとおり: `mut self` は先頭の
+    /// ブロックのポインタ（`ptr %_bp_self`）、`let self` / `let` のクラスの仮引数は数値のフィールドの生値（宣言の順・`_fast` と同じ）、
     /// `int` / `float` は生値。戻り値は `_impl` と同じ内部 ABI。
     ///
-    /// 呼ぶ側は、受け手のクラス（ガード付きならクラスの記述）・全フィールドの初期化の印・不変の印を確かめてから呼ぶので、
-    /// `self.f` の読み書きは番地への検査なしの `load` / `store` にする（[`Self::emit_blk_self_read`] /
+    /// 呼ぶ側は、受け手のクラス（ガード付きならクラスの型記述子）・全フィールドの初期化の印・不変の印を確かめてから呼ぶので、
+    /// `self.f` の読み書きはポインタへの検査なしの `load` / `store` にする（[`Self::emit_blk_self_read`] /
     /// [`Self::emit_blk_self_write`]）。本体がコールバック（`blk_failed`）・LLVM の組み込みのほかの関数を呼ぶか、平たくした
     /// 仮引数・`mut self` を値として使う（`fast_failed`）なら作らずに `false` を返す。
     pub(super) fn emit_fn_blk(&mut self, name: &str, params: &[Param], ret_ty: Ty, body: &[Stmt], sig: &BlkSig) -> bool {
@@ -883,7 +883,7 @@ impl<'a> GenCtx<'a> {
         self.blk_cur_reqs.clear();
         // 本体が誤りを積みうるか（④ の ②）は、この本体の中で数えた分で決める（数は `_impl` の判定の後なので、終わったら戻す）
         let counts_at_start = (self.fail_sites, self.overflow_sites, self.cb_sites, self.escape_sites);
-        // 平たくした仮引数と番地で受けた `self` は値として表せない（使ったら `fast_failed`・`_fast` と同じ仕組み）
+        // 平たくした仮引数とポインタで受けた `self` は値として表せない（使ったら `fast_failed`・`_fast` と同じ仕組み）
         self.fast_mode = true;
         self.fast_failed = false;
         self.fast_flattened.clear();
@@ -942,7 +942,7 @@ impl<'a> GenCtx<'a> {
             if !reqs.is_empty() {
                 self.blk_reqs_found.insert(name.to_string(), reqs);
             }
-            // 印の番地を取る命令（`@_pf_get`）は誤りを積まず、子も差し替えない（呼ぶ側の覚えた番地はそのまま使える）
+            // 印のポインタを取る命令（`@_pf_get`）は誤りを積まず、子も差し替えない（呼ぶ側の覚えたポインタはそのまま使える）
             self.emit_pf_prelude();
             let impl_ret = if ret_ty == Ty::Float { "double" } else { "i64" };
             self.fn_defs.push_str(&format!(

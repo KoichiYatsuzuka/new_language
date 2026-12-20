@@ -659,10 +659,10 @@
     `gates_every_time` が残した結果をそのまま読む。付ける前に測った: `gate/` の 762 件を `-Fresh` で、付けないと 33.0 / 26.1 秒・
     付けると 27.9 / 26.1 秒（2 回ずつ・差はノイズ）。stderr は計 0.6 MB → 5.2 MB。
     stderr を読む判定（scan の FAIL 行の末尾 3 行）はダンプを除いてから読む（`Split-GateVmDump`・gate_run.ps1）。
-  - ダンプの切り出し: 1 つの塊は `== chunk … ==` の行・命令の行・終わりの空行 1 つで、1 回の `eprintln!` で出る
-    （`src/vm/compiler/entry.rs`）。stderr の lock があるので別のスレッドの出力が塊の途中に入らない。
+  - ダンプの切り出し: 1 つのチャンクは `== chunk … ==` の行・命令の行・終わりの空行 1 つで、1 回の `eprintln!` で出る
+    （`src/vm/compiler/entry.rs`）。stderr の lock があるので別のスレッドの出力がブロックの途中に入らない。
   - `compare_outputs` が比べるもの: exit・stdout・ダンプを除いた stderr・**機械向けの診断（3-1）**（以前は無かった）。
-    アドレスの正規化は前と同じ。`compare_bytecode` は塊だけ（並びは見ない・6-4）。
+    アドレスの正規化は前と同じ。`compare_bytecode` はチャンクだけ（並びは見ない・6-4）。
   - 以前の除外（`bench` 全部・`async` 全部・外部プロセス・GUI）は無くなった: `gate/` のベンチは偽の時計、async は揃う
     書き方、外部プロセスは共通ランナーがファイルへ落とす、GUI は `gate/` に無い（D-10）。
   - `examples/` を A/B する形は残していない（D-13。`gate/` が `examples/` の範囲を覆う・D-12）。
@@ -692,8 +692,8 @@
     - `compare_outputs` 762 / 762。
     - `compare_bytecode` は**初め 756 / 762** だった。違ったのは async を使う 6 件（`async/async_closure_share` /
       `async_demo` / `async_string_share`・`bench/async_bench`・`ffi/async_cs_calls` / `async_native_call`）で、行の数も
-      行の集まりも同じで**塊の出る順だけ**が違った（worker スレッドがタスクをそれぞれコンパイルする）。1-1 の
-      `examples/interop/async_cs_calls`（713 / 714）も同じ原因。⇒ 塊を並べ替えて比べるようにした。並びはコンパイルの順
+      行の集まりも同じで**ブロックの出る順だけ**が違った（worker スレッドがタスクをそれぞれコンパイルする）。1-1 の
+      `examples/interop/async_cs_calls`（713 / 714）も同じ原因。⇒ ブロックを並べ替えて比べるようにした。並びはコンパイルの順
       ＝実行の順で、実行の順が変われば出力が変わるので `compare_outputs` が見る。直した後は 2 回とも 762 / 762。
     - `compare_import_paths` 13 / 13。
     - 同じソースから 2 回作った exe（ハッシュが違う）どうし: 762 / 762（出力・バイトコード）、13 / 13。

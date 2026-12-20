@@ -1,6 +1,6 @@
-# native_str_slot_stores_module.ar — 番地で持つ `str` の名前を `str` の欄へ番地で書く（object_memory_plan.md 3-24 の ⅸ）。
+# native_str_slot_stores_module.ar — ポインタで持つ `str` の名前を `str` の欄へポインタで書く（object_memory_plan.md 3-24 の ⅸ）。
 # gate/ffi/native_str_slot_stores.ar が読む
-# 値はメソッド・関数の `str` の仮引数（VM から呼ぶ入口 `_tlv` は箱の番地を渡す）と `str` のローカル。欄が初期化されていなければ
+# 値はメソッド・関数の `str` の仮引数（VM から呼ぶ入口 `_tlv` は箱のポインタを渡す）と `str` のローカル。欄が初期化されていなければ
 # （`__init__`）可変の印も書き、初期化済みなら前の値を手放す
 
 class Tag:
@@ -41,7 +41,7 @@ fn churn_local(let n: int) -> int:
         total += len(t.label)
     return total
 
-# 生成コードからメソッドを呼ぶ（番地で持つローカルを渡す）
+# 生成コードからメソッドを呼ぶ（ポインタで持つローカルを渡す）
 fn churn_calls(let n: int) -> int:
     mut t = Tag("k", "a", 0)
     mut total = 0

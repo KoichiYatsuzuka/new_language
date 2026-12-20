@@ -53,7 +53,7 @@ fn grow(mut d: dict[int, int]) -> None:
     for i in range(100, 120):
         d[i] = i
 
-# 関数の中で表が変わる（呼んだ先で足す・取り除く）: 番地は同じ塊で、引くたびに今の表を読む
+# 関数の中で表が変わる（呼んだ先で足す・取り除く）: ポインタは同じブロックで、引くたびに今の表を読む
 fn changes(mut d: dict[int, int]) -> list[int]:
     let before = len(d)
     grow(d)

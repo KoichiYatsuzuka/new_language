@@ -57,7 +57,7 @@ impl SharedFnChunk {
     }
 
     /// 定義サイトを指す弱い参照（呼び出しの場所の照合の結果が、どの定義のものかを覚える・speed_plan.md 3-10）。
-    /// ⚠ `Weak` は確保した領域を手放さないので、覚えている間は同じ番地が別の定義に使い回されない。
+    /// ⚠ `Weak` は確保した領域を手放さないので、覚えている間は同じポインタが別の定義に使い回されない。
     pub fn downgrade(&self) -> WeakFnChunk {
         WeakFnChunk(std::rc::Rc::downgrade(&self.0))
     }
@@ -182,7 +182,7 @@ impl LetShare {
 ///
 /// - `global`: 大域の名前（`Chunk::global_refs` の番号・欄の番号も覚える）
 /// - `attr`: 属性の名前（`Chunk::names` の番号）
-/// - `class_addr` / `at`: 大域の値がクラスで、属性が `const` のクラス変数・enum のメンバーだったときの、クラスの記述の番地（`ClassPtr::addr`・0 なら空）と
+/// - `class_addr` / `at`: 大域の値がクラスで、属性が `const` のクラス変数・enum のメンバーだったときの、クラスの型記述子のポインタ（`ClassPtr::addr`・0 なら空）と
 ///   `ClassValue::class_vars` の番号。大域の欄が同じクラスを指す間だけ使う（`Interpreter::class_member_at`）
 pub struct GlobalMember {
     pub global: u32,
@@ -315,7 +315,7 @@ pub struct Chunk {
     /// 属性アクセスのインラインキャッシュ（R3 と同じ機構を VM 内でも使う）。
     pub attr_caches: Vec<AttrCache>,
     /// `m.f(..)`（名前空間から関数を呼ぶ）の呼び出しの場所に覚えた関数（`names` と同じ並び・speed_plan.md 3-10）:
-    /// どの名前空間で引いたかと、引いた関数。どちらも弱い参照（番地の使い回しを防ぐ・関数とチャンクの循環を作らない）。
+    /// どの名前空間で引いたかと、引いた関数。どちらも弱い参照（ポインタの使い回しを防ぐ・関数とチャンクの循環を作らない）。
     /// ⚠ 覚えるのは名前空間の写し（`NamespaceData::members`）から読む名前だけ。`mut` の名前（読むたびに元から引く）は覚えない。
     pub ns_fns: Vec<NsFnCache>,
     /// メソッドの呼び出しの場所に覚えたメソッド（`names` と同じ並び・speed_plan.md 3-10）: 受け手のクラスの値と、そのクラスで選んだ

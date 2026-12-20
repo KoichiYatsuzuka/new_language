@@ -100,7 +100,7 @@ impl ShowForTest for Value {
     }
 }
 
-/// 3-1 の ⅲ: 要素が全部インスタンスなら番地の並びに詰め、読み出し・書き込み・写し・取り出しは同じインスタンスを返す。
+/// 3-1 の ⅲ: 要素が全部インスタンスならポインタの並びに詰め、読み出し・書き込み・写し・取り出しは同じインスタンスを返す。
 /// インスタンスでない値を書くと `Value` の並びに広がる（参照の数は詰める・広げるで変わらない）。
 #[test]
 fn obj_store_holds_instances_by_address() {
@@ -120,7 +120,7 @@ fn obj_store_holds_instances_by_address() {
     assert_eq!(l.iter().count(), 2);
     l.with_slice(|xs| assert!(matches!(&xs[0], Value::Instance(r) if InstRef::ptr_eq(r, &a))));
     assert_eq!(a.strong_count(), 2);
-    // 写す・切り出す・選ぶは番地の並びを保ち、参照を 1 つずつ足す
+    // 写す・切り出す・選ぶはポインタの並びを保ち、参照を 1 つずつ足す
     let c = l.clone();
     assert_eq!((c.kind(), a.strong_count()), (ListElemKind::Obj, 3));
     drop(c);
@@ -145,18 +145,18 @@ fn obj_store_holds_instances_by_address() {
     assert_eq!(mixed.kind(), ListElemKind::Val);
 }
 
-/// 数の並びの塊の並び（object_memory_plan.md 3-3 の ⅰ）: 生成コードが読む位置（`list_block`）に、札・領域の番地・長さ・容量があり、
+/// 数の並びのブロックの並び（object_memory_plan.md 3-3 の ⅰ）: 生成コードが読む位置（`list_block`）に、札・領域のポインタ・長さ・容量があり、
 /// 容量の内で書いて長さを足せば、`ListData` から同じ値が読める。
 #[test]
 fn numeric_store_layout_matches_the_generated_code_offsets() {
     use crate::interpreter::value::{list_block, ListRef};
-    // 札の語の分は以前から持っていた（空の `list` の確保は 48 バイトのまま・2-4 の ② ⅳ）
+    // 札の 8 バイトの分は以前から持っていた（空の `list` の確保は 48 バイトのまま・2-4 の ② ⅳ）
     assert_eq!(std::mem::size_of::<ListData>(), 32);
     let l = ListRef::from_data(ListData::with_kind(ListElemKind::F64, 4));
     l.borrow_mut().push(Value::Float(1.5));
     let ints = ListRef::from_data(ListData::with_kind(ListElemKind::I64, 0));
     let floats_lens = {
-        // `ListRef` は塊の番地 1 語（生成コードが欄から読む値）
+        // `ListRef` はブロックのポインタ 8 バイト（生成コードが欄から読む値）
         let b: *mut u8 = unsafe { std::mem::transmute_copy::<ListRef, *mut u8>(&l) };
         let rd = |off: usize| unsafe { (b.add(off) as *const u64).read() };
         assert_eq!(rd(list_block::TAG), LIST_TAG_F64);
@@ -206,8 +206,8 @@ fn num_vec_round_trips_through_vec() {
     assert_eq!(&s[..], &[2, 9, 8, 7]);
 }
 
-/// 番地の並びの塊の並び（object_memory_plan.md 3-11 の ⅴ）: 札が `LIST_TAG_OBJ` で、札の次の語（`list_block::OBJ_BUF`）が頭 `ObjBuf` の
-/// 番地。頭の決まった位置に共有の数・領域の番地・長さ・容量があり、領域は塊の番地の並び。`for` の入口が共有すると共有の数が増え、
+/// ポインタの並びのブロックの並び（object_memory_plan.md 3-11 の ⅴ）: 札が `LIST_TAG_OBJ` で、札の次の 8 バイト（`list_block::OBJ_BUF`）が頭 `ObjBuf` の
+/// ポインタ。頭の決まった位置に共有の数・領域のポインタ・長さ・容量があり、領域はブロックのポインタの並び。`for` の入口が共有すると共有の数が増え、
 /// 書く側は並びを写す（共有した並びは変わらない）。
 #[test]
 fn obj_store_layout_matches_the_generated_code_offsets() {
@@ -226,7 +226,7 @@ fn obj_store_layout_matches_the_generated_code_offsets() {
     assert_eq!((rd(buf, OBJ_BUF_SHARES_OFFSET), rd(buf, OBJ_BUF_LEN_OFFSET), rd(buf, OBJ_BUF_CAP_OFFSET)), (1, 2, 4));
     let data = rd(buf, OBJ_BUF_PTR_OFFSET) as *const *mut u64;
     assert_eq!(unsafe { (data.read(), data.add(1).read()) }, (a.block_ptr(), b.block_ptr()));
-    // 共有している間に書くと、書く側が並びを写す（共有した並びの長さは 2 のまま・頭の番地が変わる）
+    // 共有している間に書くと、書く側が並びを写す（共有した並びの長さは 2 のまま・頭のポインタが変わる）
     let snap = l.borrow().obj_run().expect("an Obj store");
     assert_eq!(rd(buf, OBJ_BUF_SHARES_OFFSET), 2);
     l.borrow_mut().pop();

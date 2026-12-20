@@ -1,4 +1,4 @@
-# owned_list.ar — 番地で持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）
+# owned_list.ar — ポインタで持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）
 # 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_list_module as m
 from ..lib.check import check_eq

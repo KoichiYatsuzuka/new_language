@@ -4,7 +4,7 @@
 #   1. cargo run --release -- --compile examples/interop/test_modules/num_field_compound_module.ar
 #   2. cargo run --release -- examples/interop/num_field_compound.ar
 #
-# raw レイアウトでないクラスの `self.hits += v` は、フィールドの値の番地を 1 回で取って書く。確かめること:
+# raw レイアウトでないクラスの `self.hits += v` は、フィールドの値のポインタを 1 回で取って書く。確かめること:
 #   - `int` / `float` のフィールドの `+=` `-=` `*=` `/=`（`float` のフィールドへ `int` を足す）・受け手がローカル
 #   - 右辺は先に評価する（右辺が同じフィールドを書き換えたら、その後の値に足す）
 #   - 未初期化のフィールドは今までどおりの誤り・private のフィールド・raw レイアウトのクラスは今までの道

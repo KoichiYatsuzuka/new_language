@@ -18,20 +18,20 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `Class(args)` を、数値の引数を箱に入れずに作ったばかりのインスタンスの番地へ直接書いて作る（copy_alloc_speed_plan.md
+    /// `Class(args)` を、数値の引数を箱に入れずに作ったばかりのインスタンスのポインタへ直接書いて作る（copy_alloc_speed_plan.md
     /// 7-11）。出せなければ何も出さずに `None`（呼ぶ側が今の `CB_CONSTRUCT_IC` を使う）。
     ///
     /// 出せるのは、`class` がこのモジュールの raw レイアウトのクラスで、`__init__` がパーサの合成したもの
     /// （`StaticRawClass::auto_init`）、引数（位置引数・評価済みの `arg_exprs`）の数がその仮引数と同じで、どの引数も格納先の
     /// フィールドに同じ種類の数として入るとき（[`raw_store_conv`]。`int` を `float` のフィールドへ渡す形は型検査が止めるので
     /// 出さない）。出すコード:
-    /// 1. `CB_NEW_INSTANCE`: インスタンスを作ってアリーナに積み、先頭の塊の番地を返す。クラスが表のとおりでない・合成した
+    /// 1. `CB_NEW_INSTANCE`: インスタンスを作ってアリーナに積み、先頭のブロックのポインタを返す。クラスが表のとおりでない・合成した
     ///    `__init__` の格納の順が違うときは 0（何も作らない）。`owned`（外の生成が欄へ移す子・object_memory_plan.md 3-10 の ⅰ）なら
-    ///    `CB_ALLOC_INSTANCE` でアリーナに積まずに作り、持っている番地を一時の置き場に持つ（結果は `owned_built`・[`Self::settle_owned`]）
-    /// 2. 作れたら、引数を幅に合わせて（切り詰め・丸め）番地へ書き、初期化の印をまとめて立てる。`store_auto_init` の格納
+    ///    `CB_ALLOC_INSTANCE` でアリーナに積まずに作り、持っているポインタを一時の置き場に持つ（結果は `owned_built`・[`Self::settle_owned`]）
+    /// 2. 作れたら、引数を幅に合わせて（切り詰め・丸め）ポインタへ書き、初期化の印をまとめて立てる。`store_auto_init` の格納
     ///    （束縛は数なのでそのまま・格納の検査は作ったばかりのインスタンスなので通る）と同じ結果
     /// 3. 作れなければ、引数を箱に入れて今までの `CB_CONSTRUCT_IC` を呼ぶ（**同じセル**を渡す。結果もエラーも今までと同じ）
-    /// ⚠ 引数は呼ぶ前に評価してある（評価の順は今までと同じ）。番地は 2 の間だけ使う（間にコールバックを挟まない）。
+    /// ⚠ 引数は呼ぶ前に評価してある（評価の順は今までと同じ）。ポインタは 2 の間だけ使う（間にコールバックを挟まない）。
     fn emit_direct_construct(&mut self, class: &str, arg_exprs: &[(String, Ty)], mask: u32, owned: bool) -> Option<String> {
         use crate::interpreter::value::block;
         if self.terminated {
@@ -52,7 +52,7 @@ impl<'a> GenCtx<'a> {
         let n = order.len();
         let table = self.direct_class_desc(class)?;
         let ord = format!("{table}_ord");
-        // セルは今までの道（`CB_CONSTRUCT_IC`）と共有する（どちらもクラスの記述の番地を入れる）。照合のセルは別（確かめた
+        // セルは今までの道（`CB_CONSTRUCT_IC`）と共有する（どちらもクラスの型記述子のポインタを入れる）。照合のセルは別（確かめた
         // クラスを覚える）
         let cell = self.ic_cell();
         let checked = self.ic_cell();
@@ -124,12 +124,12 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bdone);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = phi i64 [ {h}, %{bfast_end} ], [ {h2}, %{bslow} ]"));
-        // 塊の番地（今までの道を通ったら null・外の生成が番地の欄へ移す・3-1 の ⅳ の ②）
+        // ブロックのポインタ（今までの道を通ったら null・外の生成がポインタの欄へ移す・3-1 の ⅳ の ②）
         let blk = self.fresh_reg();
         self.ec(&format!("{blk} = phi ptr [ {p}, %{bfast_end} ], [ null, %{bslow} ]"));
         self.built_blocks.insert(r.clone(), (blk.clone(), class.to_string()));
         match slot {
-            // アリーナに積んでいない（番地が null でなければ `r` は 0）。外の生成が欄へ移すか、`settle_owned` でアリーナへ移す
+            // アリーナに積んでいない（ポインタが null でなければ `r` は 0）。外の生成が欄へ移すか、`settle_owned` でアリーナへ移す
             Some(slot) => {
                 self.owned_built.insert(r.clone(), (blk, slot));
             }
@@ -147,25 +147,25 @@ impl<'a> GenCtx<'a> {
     /// 触っていない・呼ぶ側が [`Self::settle_owned`] する）。
     ///
     /// 出せるのは、`class` が欄を持つクラスで、`__init__` がパーサの合成したもの（`StaticSlotClass::auto_init`）、引数の数がその
-    /// 仮引数と同じで、少なくとも 1 つの引数を番地へ書けるとき。引数ごとに:
-    /// - `float` / `int` の欄へ同じ種類の数: 番地へ書く（`store_auto_init` の `fill_empty_field` と同じ結果）
-    /// - 番地の欄（`SlotKind::Inst`）へ、宣言の型と同じクラスを番地へ書いて作ったばかりの値（`built_blocks`・`__copy__` を持たない
-    ///   クラス）: 子の塊の番地を欄へ書く。子がアリーナに積んだ値なら子の参照の数を 1 足す（アリーナの欄の参照は後の片付けで減る）。
-    ///   アリーナに積まずに作った子（`owned_built`・3-10 の ⅰ）は、子の持っている番地の参照を欄へ移す（足さない・一時の置き場を空にする）。
+    /// 仮引数と同じで、少なくとも 1 つの引数をポインタへ書けるとき。引数ごとに:
+    /// - `float` / `int` の欄へ同じ種類の数: ポインタへ書く（`store_auto_init` の `fill_empty_field` と同じ結果）
+    /// - ポインタの欄（`SlotKind::Inst`）へ、宣言の型と同じクラスをポインタへ書いて作ったばかりの値（`built_blocks`・`__copy__` を持たない
+    ///   クラス）: 子のブロックのポインタを欄へ書く。子がアリーナに積んだ値なら子の参照の数を 1 足す（アリーナの欄の参照は後の片付けで減る）。
+    ///   アリーナに積まずに作った子（`owned_built`・3-10 の ⅰ）は、子の持っているポインタの参照を欄へ移す（足さない・一時の置き場を空にする）。
     ///   `store_auto_init` の格納（束縛は共有していない値なので写さない・フリーズの解除は作ったばかりなので何もしない・格納も写さない）と
     ///   同じ結果
     /// - ほか（文字列・`list`・真偽値・変数のインスタンスなど）: `CB_INIT_SLOTS` が合成した `__init__` と同じ規則で格納する
     ///
-    /// 出すコード: 移す子の塊がどれも null でなければ `CB_NEW_INSTANCE`（計画の欄の可変の印も立てる）→ 残りの引数があれば
-    /// `CB_INIT_SLOTS` → 番地へ書いて初期化の印を立てる。どこかで外れたら（クラスが表のとおりでない・`__cast__` が起きうる引数）今までの
+    /// 出すコード: 移す子のブロックがどれも null でなければ `CB_NEW_INSTANCE`（計画の欄の可変の印も立てる）→ 残りの引数があれば
+    /// `CB_INIT_SLOTS` → ポインタへ書いて初期化の印を立てる。どこかで外れたら（クラスが表のとおりでない・`__cast__` が起きうる引数）今までの
     /// `CB_CONSTRUCT_ARGS(_BUILT)`（**同じセル**。作りかけのインスタンスは捨てる。アリーナに積まずに作った子はそこでアリーナへ移す）。
     /// ⚠ `CB_INIT_SLOTS` が格納した後は戻らない（利用者の `__copy__` を 2 度呼ばない）。
     /// `owned`（この生成も外の生成が欄へ移す子・3-10 の ⅰ）なら `CB_ALLOC_INSTANCE` / `CB_INIT_SLOTS_AT` でアリーナに積まずに作る
     /// （[`Self::emit_direct_construct`] と同じ）。
-    /// 合成した `__init__` で作るインスタンスを、格納する前の状態で持っている番地として作る（`CB_ALLOC_INSTANCE` の引数 `args`: セル・
-    /// 照合のセル・名前・長さ・表・順・数）。結果は塊の番地か null（外れ: 呼ぶ側は今までの道へ）。
-    /// クラスの記述を DLL に出し（3-19 の ⅲ）既定値の無いクラスなら、先に `@_ar_inst_new`（`heap_ops`・3-23 の ⅱ）で記述だけから作り
-    /// （照合のセルがその記述を覚えていれば・3-19 の ⅳ）、作れなければ `CB_ALLOC_INSTANCE`（箇所のクラスを確かめてセルに覚える）。
+    /// 合成した `__init__` で作るインスタンスを、格納する前の状態で持っているポインタとして作る（`CB_ALLOC_INSTANCE` の引数 `args`: セル・
+    /// 照合のセル・名前・長さ・表・順・数）。結果はブロックのポインタか null（外れ: 呼ぶ側は今までの道へ）。
+    /// クラスの型記述子を DLL に出し（3-19 の ⅲ）既定値の無いクラスなら、先に `@_ar_inst_new`（`heap_ops`・3-23 の ⅱ）で型記述子だけから作り
+    /// （照合のセルがその型記述子を覚えていれば・3-19 の ⅳ）、作れなければ `CB_ALLOC_INSTANCE`（箇所のクラスを確かめてセルに覚える）。
     /// 可変の印の bit は、合成した `__init__` の格納の順の欄のうち `mut` の欄（`new_direct_instance` の計画と同じ: 照合が確かめる）。
     fn emit_alloc_instance(&mut self, class: &str, args: &[String]) -> String {
         use crate::interpreter::value::DESC_NO_DEFAULTS;
@@ -180,7 +180,7 @@ impl<'a> GenCtx<'a> {
                 .fold(0, |b, &i| b | 1u64 << i),
             None => 0,
         };
-        // 記述だけで作るのは生成コード（`heap_ops` の `@_ar_inst_new`・exe の確保の関数を直接呼ぶ・3-23 の ⅱ）
+        // 型記述子だけで作るのは生成コード（`heap_ops` の `@_ar_inst_new`・exe の確保の関数を直接呼ぶ・3-23 の ⅱ）
         let p1 = self.call_inst_new(&g, &d, &args[1], mut_bits);
         let miss = self.fresh_reg();
         self.ec(&format!("{miss} = icmp eq ptr {p1}, null"));
@@ -203,13 +203,13 @@ impl<'a> GenCtx<'a> {
         use crate::interpreter::value::owned_addr::HeapKind;
         enum Put {
             Num(&'static str, u32),
-            /// (子の塊, 語, アリーナに積まずに作った子の一時の置き場)
+            /// (子のブロック, 8 バイトの値, アリーナに積まずに作った子の一時の置き場)
             Move(String, u32, Option<String>),
-            /// (置き場へ作った `str` の一時の置き場, 語)（3-14 の ⅲ）
+            /// (置き場へ作った `str` の一時の置き場, 8 バイトの値)（3-14 の ⅲ）
             StrMove(String, u32),
-            /// (番地で持つ数の `list` のローカルの塊, 語, 要素の型, 写しの〔番地, 一時の置き場〕・作ってから入れる)（3-14 の ⅲ）
+            /// (ポインタで持つ数の `list` のローカルのブロック, 8 バイトの値, 要素の型, 写しの〔ポインタ, 一時の置き場〕・作ってから入れる)（3-14 の ⅲ）
             ListCopy(String, u32, Ty, Option<(String, String)>),
-            /// 数・真偽値・`None` を札つきの欄へ（語・3-21 の ⅺ）
+            /// 数・真偽値・`None` を札つきの欄へ（8 バイトの値・3-21 の ⅺ）
             Tagged(u32),
             Rest,
         }
@@ -241,8 +241,8 @@ impl<'a> GenCtx<'a> {
                     Some(l) => Put::ListCopy(v.clone(), d.word, l.elem, None),
                     None => Put::Rest,
                 },
-                // 札つきの欄（`Any`・Union・3-21 の ⅺ）: 宣言の型が値の型そのものを受けるとき、数・真偽値・`None` は中身の語で、
-                // 置き場へ作った `str` と作りたてのインスタンスは番地で（`store_auto_init` は札つきの欄の値を変えずに置く）
+                // 札つきの欄（`Any`・Union・3-21 の ⅺ）: 宣言の型が値の型そのものを受けるとき、数・真偽値・`None` は中身の 8 バイトで、
+                // 置き場へ作った `str` と作りたてのインスタンスはポインタで（`store_auto_init` は札つきの欄の値を変えずに置く）
                 (SlotKind::Val, _) => {
                     use crate::interpreter::value::tagged_tag as tag;
                     use crate::type_check::InferredType as T;
@@ -287,7 +287,7 @@ impl<'a> GenCtx<'a> {
         let has_rest = puts.iter().any(|p| matches!(p, Put::Rest));
         let n = order.len();
         let ord = format!("{table}_ord");
-        // セルは今までの道（`CB_CONSTRUCT_ARGS(_BUILT)`）と共有する（どちらもクラスの記述の番地を入れる）。照合のセルは別
+        // セルは今までの道（`CB_CONSTRUCT_ARGS(_BUILT)`）と共有する（どちらもクラスの型記述子のポインタを入れる）。照合のセルは別
         let cell = self.ic_cell();
         let checked = self.ic_cell();
         let name = self.str_const(class.as_bytes());
@@ -300,7 +300,7 @@ impl<'a> GenCtx<'a> {
             out
         });
         let (btry, bfill, binl, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        // 移す子の塊がどれも取れていること（子が今までの道で作られたら null）。置き場へ作った `str` は箱があること（空なら誤りが積まれて
+        // 移す子のブロックがどれも取れていること（子が今までの道で作られたら null）。置き場へ作った `str` は箱があること（空なら誤りが積まれて
         // いる）。数の `list` は写しを作って一時の置き場に持ち、作れたこと（3-14 の ⅲ）
         let mut all_blocks: Option<String> = None;
         for p in puts.iter_mut() {
@@ -339,8 +339,8 @@ impl<'a> GenCtx<'a> {
         }
 
         self.start_block(&btry);
-        // (アリーナのハンドル〔持っている番地なら 0〕, 塊の番地, 持っている番地の一時の置き場)
-        // 塊の番地は、アリーナに積む道では番地へ書く区画の頭で読む（今までと同じ位置）
+        // (アリーナのハンドル〔持っているポインタなら 0〕, ブロックのポインタ, 持っているポインタの一時の置き場)
+        // ブロックのポインタは、アリーナに積む道ではポインタへ書く区画の頭で読む（今までと同じ位置）
         let (h, p_owned, slot) = if let Some(out) = &out {
             let h = self.call_cb(CB_NEW_INSTANCE, &[
                 cell.clone(), checked, name, format!("i32 {len}"), table, ord, format!("i32 {n}"), format!("ptr {out}"),
@@ -363,7 +363,7 @@ impl<'a> GenCtx<'a> {
             ("0".to_string(), Some(p), Some(slot))
         };
         if has_rest {
-            // 番地で持つ `list` のローカルは塊の番地のまま（種類 3・3-7 の ③）
+            // ポインタで持つ `list` のローカルはブロックのポインタのまま（種類 3・3-7 の ③）
             let (arr, fresh, built) = self.spill_args_by_addr(&args);
             let tail = [
                 arr, format!("i32 {n}"), format!("i32 {}", mask as i32), format!("i32 {}", fresh as i32),
@@ -418,7 +418,7 @@ impl<'a> GenCtx<'a> {
                 Put::ListCopy(_, word, _, copy) => ("ptr", *word, copy.as_ref().expect("made above").0.clone(), None),
                 Put::Rest => continue,
             };
-            // 札つきの欄は札の語の次が中身の語（まだ空の欄なので前の値は無い）
+            // 札つきの欄は札の 8 バイトの次が中身の 8 バイト（まだ空の欄なので前の値は無い）
             let mut off = block::field_offset(word as usize * 8);
             if let Some(t) = tg {
                 let tp = self.fresh_reg();
@@ -430,12 +430,12 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {off}"));
             self.ec(&format!("store {ity} {val}, ptr {fp}, align 8"));
             match put {
-                // 子の持っている番地の参照を欄へ移す（一時の置き場は空に・数は変えない）
+                // 子の持っているポインタの参照を欄へ移す（一時の置き場は空に・数は変えない）
                 Put::Move(_, _, Some(child_slot)) | Put::StrMove(child_slot, _) | Put::ListCopy(_, _, _, Some((_, child_slot))) => {
                     self.ec(&format!("store ptr null, ptr {child_slot}"))
                 }
                 Put::Move(b, _, None) => {
-                    // 子の参照の数を 1 足す（語 0 の下位・作ったばかりで共有中でも借用中でもない）
+                    // 子の参照の数を 1 足す（バイト 0〜7 の下位・作ったばかりで共有中でも借用中でもない）
                     let (w, w1) = (self.fresh_reg(), self.fresh_reg());
                     self.ec(&format!("{w} = load i64, ptr {b}, align 8"));
                     self.ec(&format!("{w1} = add i64 {w}, 1"));
@@ -500,10 +500,10 @@ impl<'a> GenCtx<'a> {
     /// 当てはまるのは、`func` が欄を持つクラス（`__init__` がパーサの合成したもの・引数の数が仮引数と同じ）で、引数が
     /// 入る欄が `str` の欄（[`SlotKind::Str`]）か宣言の型が `str` を受ける札つきの欄（3-21 の ⅺ）、`e` が置き場へハンドルを作らずに書ける式
     /// （[`Self::str_slot_friendly`]・リテラル〔箇所ごとの箱・3-21 の ⅹ〕・連結・数の `str(..)`・`s[i]`・置き場へ書く関数の呼び出し）のとき。
-    /// 値は [`Self::emit_str_into`] が置き場へ書き（アリーナに積まない）、置き場は `str_built` に載る。返すレジスタは箱の番地を整数にした
+    /// 値は [`Self::emit_str_into`] が置き場へ書き（アリーナに積まない）、置き場は `str_built` に載る。返すレジスタは箱のポインタを整数にした
     /// もの（ハンドルではない）で、生成（[`Self::emit_slot_construct`]）が欄へ移すか、[`Self::settle_owned`] がアリーナへ移す。
     ///
-    /// 番地で持つ `str` の名前（`str_locals.rs`）の引数（3-24 の ⅹⅲ）は、箱の参照を 1 つ足して一時の置き場へ写す（`emit_str_slot_copy`・
+    /// ポインタで持つ `str` の名前（`str_locals.rs`）の引数（3-24 の ⅹⅲ）は、箱の参照を 1 つ足して一時の置き場へ写す（`emit_str_slot_copy`・
     /// コールバックを呼ばない。名前の置き場が空なら一時の置き場も空で、生成は今までの道へ回る）。
     ///
     /// 例: `Body("s" + str(i), ..)`（`Body` の最初のフィールドが `name: str`）の `"s" + str(i)`・`Node(i, None, s)` の `s`
@@ -529,7 +529,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// クラス `class` の生成（位置引数 `n` 個）の `i` 番目の引数 `e` が入る欄が、`str` の欄（[`SlotKind::Str`]）か宣言の型が `str` を受ける
-    /// 札つきの欄（3-21 の ⅺ）か（[`Self::str_construct_arg`] と、番地で持つ `str` の名前を引数に渡してよいかの走査・`str_locals.rs`）。
+    /// 札つきの欄（3-21 の ⅺ）か（[`Self::str_construct_arg`] と、ポインタで持つ `str` の名前を引数に渡してよいかの走査・`str_locals.rs`）。
     /// `class` は欄を持つクラスで `__init__` がパーサの合成したもの（引数の数が仮引数と同じ）。
     pub(in crate::partial_compiler::llvm_codegen) fn str_construct_slot_fits(&self, class: &str, i: usize, n: usize, e: &Expr) -> bool {
         use crate::interpreter::value::SlotKind;
@@ -544,7 +544,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 生成の引数 `v` が、クラス `class` の `idx` 番目のフィールド（`list` の欄）へ写しを番地で入れられる、番地で持つ数の `list` のローカル
+    /// 生成の引数 `v` が、クラス `class` の `idx` 番目のフィールド（`list` の欄）へ写しをポインタで入れられる、ポインタで持つ数の `list` のローカル
     /// （`addr_list_vals`・3-7 の ③）か（3-14 の ⅲ）: 並びが数で、フィールドの宣言の型が同じ要素の `list[float]` / `list[int]` のとき。
     fn num_list_field_arg(&self, class: &str, idx: usize, v: &str) -> Option<super::super::owned_lists::AddrList> {
         let l = self.addr_list_vals.get(v).filter(|l| l.obj.is_none())?;
@@ -560,7 +560,7 @@ impl<'a> GenCtx<'a> {
         (ann == want).then(|| l.clone())
     }
 
-    /// クラス `func`（このモジュールの欄を持つクラス）の生成の引数のうち、番地の欄へ移す子の生成（宣言の型と同じクラスの `C(..)`）の
+    /// クラス `func`（このモジュールの欄を持つクラス）の生成の引数のうち、ポインタの欄へ移す子の生成（宣言の型と同じクラスの `C(..)`）の
     /// 呼び出しに印を付ける（`owned_build_for`・object_memory_plan.md 3-10 の ⅰ）。子はアリーナに積まずに作る（当てはまれば）。
     /// 付けた印（呼ぶ側が引数を評価した後で外す）。
     fn mark_owned_children(&mut self, func: &Expr, args: &[CallArg]) -> Vec<usize> {
@@ -578,7 +578,7 @@ impl<'a> GenCtx<'a> {
         for (&idx, a) in order.iter().zip(args) {
             let CallArg::Positional(Expr::Call { func: cf, args: cargs, .. }) = a else { continue };
             let Some(cn) = ident_name(cf) else { continue };
-            // 番地の欄は宣言の型と同じクラス、札つきの欄は宣言の型がそのクラスを受けるとき（3-21 の ⅺ・表を持つクラス）
+            // ポインタの欄は宣言の型と同じクラス、札つきの欄は宣言の型がそのクラスを受けるとき（3-21 の ⅺ・表を持つクラス）
             let fits = match sc.slots[idx].kind {
                 SlotKind::Inst => sc.inst_types[idx].as_deref() == Some(cn),
                 SlotKind::Val => {
@@ -701,7 +701,7 @@ impl<'a> GenCtx<'a> {
             self.typed_failed = true;
             return ("0".to_string(), Ty::Handle);
         }
-        // ── 関数の値（`function[float]->float`）: コンパイル済みなら typed 変種を番地で呼ぶ（2-12） ──
+        // ── 関数の値（`function[float]->float`）: コンパイル済みなら typed 変種をポインタで呼ぶ（2-12） ──
         if let Some(r) = self.gen_fn_value_call(func, args) {
             return r;
         }
@@ -711,18 +711,18 @@ impl<'a> GenCtx<'a> {
                 // 内部 ABI（4-1）: `int` / `float` は生値で渡し、生値で受ける（箱詰めしない）。
                 // trait / protocol の仮引数を具体化した変種があればそれを呼ぶ（3-4 の ⅰ・`spec.rs`）
                 let name = self.spec_callee(func).unwrap_or_else(|| name.to_string());
-                // 戻り値を持っている番地で返す関数の、印を付けた呼び出し（3-10 の ⅳ・`let p = f(..)` など）は `@f_own` を呼ぶ
+                // 戻り値を持っているポインタで返す関数の、印を付けた呼び出し（3-10 の ⅳ・`let p = f(..)` など）は `@f_own` を呼ぶ
                 if self.owned_build_for.remove(&(func as *const Expr as usize)) {
                     let own = self.owned_ret_fns.get(&name).cloned();
                     if let (Some(class), false) = (own, self.typed_mode || self.blk_mode) {
                         return self.gen_module_fn_call_owned(&name, args, &class);
                     }
                 }
-                // 番地で受け取る仮引数へは番地を渡す（3-10 の ⅲ）
+                // ポインタで受け取る仮引数へはポインタを渡す（3-10 の ⅲ）
                 return self.gen_module_fn_call(&name, args);
             }
         }
-        // ── 番地で呼ぶ変種（7-14）: 受け手と引数の番地が確かめられたときだけ。外れたら下の今までの呼び出し ──
+        // ── ポインタで呼ぶ変種（7-14）: 受け手と引数のポインタが確かめられたときだけ。外れたら下の今までの呼び出し ──
         if let Expr::Attr { object, attr, .. } = func {
             if let Some(r) = self.emit_blk_method_call(func, object, attr, args, site) {
                 return r;
@@ -738,10 +738,10 @@ impl<'a> GenCtx<'a> {
         (self.gen_call(func, args, site), Ty::Handle)
     }
 
-    /// ローカルの関数の値の呼び出しで、型検査の型が「数の仮引数・数の戻り値」なら、値の typed 変種（zero-TLS）の番地を取って呼ぶ
-    /// （speed_plan.md 2-12）。番地が取れない値（VM の関数・クロージャ・形の違う関数）は今までの `CB_CALL_FN`。当てはまらなければ
+    /// ローカルの関数の値の呼び出しで、型検査の型が「数の仮引数・数の戻り値」なら、値の typed 変種（zero-TLS）のポインタを取って呼ぶ
+    /// （speed_plan.md 2-12）。ポインタが取れない値（VM の関数・クロージャ・形の違う関数）は今までの `CB_CALL_FN`。当てはまらなければ
     /// 何も評価せずに `None`。
-    /// ⚠ 番地は呼ぶたびに取る（値は変わりうる。`let` の関数の仮引数だけ初めの 1 回で覚える・`fn_typed_ptr`）。型検査の型は「数で渡して数で受ける」ためのヒントで、実際の形はコールバックが
+    /// ⚠ ポインタは呼ぶたびに取る（値は変わりうる。`let` の関数の仮引数だけ初めの 1 回で覚える・`fn_typed_ptr`）。型検査の型は「数で渡して数で受ける」ためのヒントで、実際の形はコールバックが
     ///   確かめる。
     fn gen_fn_value_call(&mut self, func: &Expr, args: &[CallArg]) -> Option<(String, Ty)> {
         use crate::type_check::InferredType as T;
@@ -792,7 +792,7 @@ impl<'a> GenCtx<'a> {
             (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         self.br_cond(&has, &b_fast, &b_slow);
 
-        // 番地で呼ぶ
+        // ポインタで呼ぶ
         self.start_block(&b_fast);
         for (i, (v, t)) in vals.iter().zip(&tys).enumerate() {
             let slot = self.fresh_reg();
@@ -827,11 +827,11 @@ impl<'a> GenCtx<'a> {
         Some((r, ret))
     }
 
-    /// 関数の値 `fn_h`（式 `func`）の形 `shape` の typed 変種の番地（無ければ null・`CB_FN_TYPED_PTR`）。`func` が `let` の関数の仮引数
+    /// 関数の値 `fn_h`（式 `func`）の形 `shape` の typed 変種のポインタ（無ければ null・`CB_FN_TYPED_PTR`）。`func` が `let` の関数の仮引数
     /// （`let_fn_params`・値は呼び出しの間変わらず、呼んだ側が持っている）なら、初めの呼び出しで取って置き場に覚え、2 回目からは読むだけ
     /// （3-21 の ⅱ）。
     ///
-    /// 例: `fn apply(let f: function{let x: int}->int, ..)` のループの中の `f(i)` は、番地を取るのが呼び出しごとから 1 回になる
+    /// 例: `fn apply(let f: function{let x: int}->int, ..)` のループの中の `f(i)` は、ポインタを取るのが呼び出しごとから 1 回になる
     fn fn_typed_ptr(&mut self, func: &Expr, fn_h: &str, shape: i64) -> String {
         let Some(name) = ident_name(func).filter(|n| self.let_fn_params.contains(*n)).map(str::to_string) else {
             return self.call_cb(CB_FN_TYPED_PTR, &[format!("i64 {fn_h}"), format!("i64 {shape}")]);
@@ -949,7 +949,7 @@ impl<'a> GenCtx<'a> {
         if let Some(r) = self.gen_push_text(func, args, site) {
             return r;
         }
-        // 番地で受け取る仮引数を持つ自由関数の直接呼び出し（3-10 の ⅲ）: 引数の評価から（下の道と同じ順）
+        // ポインタで受け取る仮引数を持つ自由関数の直接呼び出し（3-10 の ⅲ）: 引数の評価から（下の道と同じ順）
         // 仮引数を具体化した変種があればそれを呼ぶ（3-4 の ⅴ・`spec.rs`）
         let spec_name = ident_name(func).and_then(|n| self.direct_callee(n, args.len(), false).then(|| self.spec_callee(func)).flatten());
         if let Some(name) = spec_name.as_deref().or(ident_name(func)).filter(|n| self.addr_params.contains_key(*n)) {
@@ -959,14 +959,14 @@ impl<'a> GenCtx<'a> {
                 return self.to_handle(&v, t);
             }
         }
-        // 番地で受け取る仮引数を持つメソッドの、受け手のクラスが確かな直接呼び出し（3-10 の ⅻ）: 引数の評価から（下の道と同じ順）
+        // ポインタで受け取る仮引数を持つメソッドの、受け手のクラスが確かな直接呼び出し（3-10 の ⅻ）: 引数の評価から（下の道と同じ順）
         if let Some(r) = self.gen_addr_method_call(func, args) {
             return r;
         }
-        // 番地の欄へ移す子の生成・`list[C]` へ入れる生成はアリーナに積まずに作る（object_memory_plan.md 3-10 の ⅰ・ⅴ）
+        // ポインタの欄へ移す子の生成・`list[C]` へ入れる生成はアリーナに積まずに作る（object_memory_plan.md 3-10 の ⅰ・ⅴ）
         let append_mark = self.mark_owned_append(func, args, site);
         let marks = self.mark_owned_children(func, args);
-        // 生成の引数の番地で持つ `list` のローカルは、塊の番地のまま渡す（3-7 の ③・ハンドルを作らない）
+        // 生成の引数のポインタで持つ `list` のローカルは、ブロックのポインタのまま渡す（3-7 の ③・ハンドルを作らない）
         let by_addr = ident_name(func).is_some_and(|n| self.is_module_construct(n))
             && args.iter().all(|a| matches!(a, CallArg::Positional(_)));
         // `str` の欄へ入る連結などは、一時の置き場へ作って欄へ移す（3-14 の ⅲ・アリーナに積まない）
@@ -983,7 +983,7 @@ impl<'a> GenCtx<'a> {
         for k in marks.into_iter().chain(append_mark) {
             self.owned_build_for.remove(&k);
         }
-        // `append` の道が番地のまま移す（下の `settle_owned_args` でアリーナへ移さない）
+        // `append` の道がポインタのまま移す（下の `settle_owned_args` でアリーナへ移さない）
         let held = append_mark.and_then(|_| {
             let v = arg_exprs.first()?.0.clone();
             self.owned_built.remove(&v).map(|h| (v, h))
@@ -993,7 +993,7 @@ impl<'a> GenCtx<'a> {
                 && !self.locals.contains_key(*name)
                 && args.iter().all(|a| matches!(a, CallArg::Positional(_)))
         });
-        // 番地のまま渡す引数は、生成の道（下の `construct`）だけが受ける
+        // ポインタのまま渡す引数は、生成の道（下の `construct`）だけが受ける
         debug_assert!(!by_addr || construct.is_some());
         if construct.is_none() {
             self.settle_owned_args(&mut arg_exprs);
@@ -1009,7 +1009,7 @@ impl<'a> GenCtx<'a> {
             } else {
                 attr.clone()
             };
-            // `x.f.append(v)` の `list` の欄は番地で（object_memory_plan.md 3-1 の ⅴ の ①）
+            // `x.f.append(v)` の `list` の欄はポインタで（object_memory_plan.md 3-1 の ⅴ の ①）
             if let Some(r) = self.emit_slot_list_append(func, args, &arg_exprs, site) {
                 return r;
             }
@@ -1114,7 +1114,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// モジュール内のクラスの生成 `func(args)`（`name` はクラス・評価済みの引数 `arg_exprs`）。番地のまま渡した `list` のローカル
+    /// モジュール内のクラスの生成 `func(args)`（`name` はクラス・評価済みの引数 `arg_exprs`）。ポインタのまま渡した `list` のローカル
     /// （`addr_list_vals`・3-7 の ③）は、終わったら表から外す。
     fn gen_construct_call(&mut self, name: &str, func: &Expr, args: &[CallArg], arg_exprs: Vec<(String, Ty)>) -> String {
         let by_addr: Vec<String> = arg_exprs.iter().map(|(v, _)| v.clone()).filter(|v| self.addr_list_vals.contains_key(v)).collect();
@@ -1129,11 +1129,11 @@ impl<'a> GenCtx<'a> {
         let mask = self.method_mut_mask_args(args);
         // 外の生成が欄へ移す子なら、アリーナに積まずに作る（3-10 の ⅰ・`mark_owned_children`）
         let owned = self.owned_build_for.remove(&(func as *const Expr as usize));
-        // 全フィールドが数値のクラスを合成した `__init__` で作るなら、数値の引数を番地へ直接書く（7-11）
+        // 全フィールドが数値のクラスを合成した `__init__` で作るなら、数値の引数をポインタへ直接書く（7-11）
         if let Some(r) = self.emit_direct_construct(name, &arg_exprs, mask, owned) {
             return r;
         }
-        // 欄を持つクラスは、番地へ書ける引数を生成コードが書く（3-1 の ⅳ の ②）
+        // 欄を持つクラスは、ポインタへ書ける引数を生成コードが書く（3-1 の ⅳ の ②）
         if let Some(r) = self.emit_slot_construct(name, &arg_exprs, mask, owned) {
             return r;
         }

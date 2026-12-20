@@ -1,8 +1,8 @@
 use super::*;
 use std::rc::Rc;
 
-/// field 85（copy_alloc_speed_plan.md 7-16）: 数値のフィールドの値の番地。返すのは IC が当たり（public）、スロットが
-/// 初期化済みで可変の印が立ち、種類どおりの `Int` / `Float` を持つときだけ。番地へ書いた値はフィールドの値になる。
+/// field 85（copy_alloc_speed_plan.md 7-16）: 数値のフィールドの値のポインタ。返すのは IC が当たり（public）、スロットが
+/// 初期化済みで可変の印が立ち、種類どおりの `Int` / `Float` を持つときだけ。ポインタへ書いた値はフィールドの値になる。
 /// `let` のフィールド・凍ったインスタンス・未初期化・種類の違い・private・空のセル・インスタンスでない・先に積まれた
 /// 誤りは空（生成コードは今までの道へ回る）。
 #[test]
@@ -35,7 +35,7 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
     let b = push_handle(Value::Instance(rc.clone()));
     let (mut hits, mut mass, mut id, mut unset) = (cell(0, 0), cell(1, 0), cell(2, 0), cell(3, 0));
 
-    // `int` / `float`: 番地へ書いた値がフィールドの値になる
+    // `int` / `float`: ポインタへ書いた値がフィールドの値になる
     let p = ptr(b, "hits", &mut hits, 0);
     assert!(!p.is_null());
     unsafe { *p.cast::<i64>() += 5 };
@@ -49,7 +49,7 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
     assert!(ptr(b, "mass", &mut mass, 0).is_null());
     assert!(ptr(b, "id", &mut id, 0).is_null());
     assert!(ptr(b, "unset", &mut unset, 0).is_null());
-    // private のフィールド（IC の access が public でない）も同じ番地（アクセスは型検査が確かめた・call_speed_plan.md 5-5。
+    // private のフィールド（IC の access が public でない）も同じポインタ（アクセスは型検査が確かめた・call_speed_plan.md 5-5。
     // 以前は空を返して今までの道へ回していた）。空のセル・インスタンスでない
     let mut private = cell(0, 1);
     assert_eq!(ptr(b, "hits", &mut private, 0), ptr(b, "hits", &mut hits, 0));
@@ -61,7 +61,7 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
     crate::interpreter::Interpreter::freeze_instance(&frozen);
     let fh = push_handle(Value::Instance(frozen.clone()));
     assert!(ptr(fh, "hits", &mut hits, 0).is_null());
-    // 読み出しの番地（field 111・speed_plan.md 2-5）: 可変の印を見ない（`let` のフィールド・凍ったインスタンスも返す）。
+    // 読み出しのポインタ（field 111・speed_plan.md 2-5）: 可変の印を見ない（`let` のフィールド・凍ったインスタンスも返す）。
     // ほかの条件は同じ
     let read = |h: i64, name: &str, c: &mut u64, kind: i32| ar_num_field_read_ptr(h, name.as_ptr(), name.len() as i32, c, kind);
     assert_eq!(read(b, "hits", &mut hits, 0), ptr(b, "hits", &mut hits, 0));
@@ -128,7 +128,7 @@ fn iter_next_at_rewinds_and_takes_elements_from_the_copy() {
     assert!(take_error().is_none());
 }
 
-/// field 87（copy_alloc_speed_plan.md 7-20）: 写す型は要素を全部アリーナへ積み、ハンドルの並び（番地と個数）を返す。
+/// field 87（copy_alloc_speed_plan.md 7-20）: 写す型は要素を全部アリーナへ積み、ハンドルの並び（ポインタと個数）を返す。
 /// 並びのハンドルは `push_value` と同じ（`None`・真偽値・小さい整数は決まったハンドル、ほかは順に新しい欄）で、要素は
 /// 入口のときのもの（後でリストを変えても並びの値は変わらない）。並びを field 84 で進めるのはエラー。写さない型（集合）は
 /// 個数 -1 で、field 84 が 1 つずつ取る。先に積まれた誤りがあれば `TL_NONE` と 0 個の並び。
@@ -534,7 +534,7 @@ fn methods_by_number_answer_like_the_ones_by_name() {
     with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
 }
 
-/// field 126（speed_plan.md 2-29）: 文字列のリテラルの引数を `ArStrLit` の番地で受けても、ハンドルで受ける field 100 と同じ値・
+/// field 126（speed_plan.md 2-29）: 文字列のリテラルの引数を `ArStrLit` のポインタで受けても、ハンドルで受ける field 100 と同じ値・
 /// 同じ誤り。箇所を初めて通るとき（定数表に作る）と 2 回目（表から借りる）の両方。2 回目からは結果のほかに何も積まない。
 #[test]
 fn literal_method_arguments_answer_like_handles() {
@@ -974,7 +974,7 @@ fn method_guard_reads_the_class_name_only_to_fill_the_cell() {
 }
 
 /// 合成した `__init__` の生成（field 83・7-11）: 宣言から静的に求めた格納の順（`static_class_layout`）が実行時の計画と
-/// 同じクラスにだけ、引数を格納する前のインスタンスを作って番地を返す。利用者が書いた `__init__`・違う順・違う表・
+/// 同じクラスにだけ、引数を格納する前のインスタンスを作ってポインタを返す。利用者が書いた `__init__`・違う順・違う表・
 /// クラスでない名前・先に積まれたエラーは 0（何も作らない・エラーを積まない）。
 #[test]
 fn new_instance_makes_only_instances_of_the_described_synthesized_init() {
@@ -1021,7 +1021,7 @@ fn new_instance_makes_only_instances_of_the_described_synthesized_init() {
         ar_new_instance(cell, checked, name.as_ptr(), name.len() as i32, &t.0, order.as_ptr(), order.len() as i32, out)
     };
 
-    // 表と順のとおり: インスタンスを積み、セルにクラスを覚え、先頭の塊の番地を返す。フィールドはまだ書いていない
+    // 表と順のとおり: インスタンスを積み、セルにクラスを覚え、先頭のブロックのポインタを返す。フィールドはまだ書いていない
     let (mut cells, mut out) = ((0u64, 0u64), std::ptr::null_mut());
     let h = call("V2", &tv, &[0, 1], &mut cells, &mut out);
     assert!(h >= 3 && !out.is_null());
@@ -1029,7 +1029,7 @@ fn new_instance_makes_only_instances_of_the_described_synthesized_init() {
     let id1 = rc.borrow().class_desc().addr() as u64;
     assert_eq!(cells, (id1, id1));
     assert_eq!(rc.block_ptr(), out);
-    // 塊の語 1 はクラスの記述の番地、語 2 は flags（object_memory_plan.md 2-1）
+    // ブロックのバイト 8〜15 はクラスの型記述子のポインタ、バイト 16〜23 は flags（object_memory_plan.md 2-1）
     assert_eq!(unsafe { *out.add(block::CLASS_WORD) }, id1);
     let head = unsafe { *out.add(block::FLAGS_WORD) };
     assert_eq!(head & (block::init_bit(0) | block::init_bit(1)), 0);
@@ -1063,9 +1063,9 @@ fn new_instance_makes_only_instances_of_the_described_synthesized_init() {
     super::abort_native_call(outermost);
 }
 
-/// 同じ親の入れ子の受け手の番地をまとめて取るコールバック（field 86・copy_alloc_speed_plan.md 7-18）: 1 件ごとの結果は
+/// 同じ親の入れ子の受け手のポインタをまとめて取るコールバック（field 86・copy_alloc_speed_plan.md 7-18）: 1 件ごとの結果は
 /// field 79（`ar_attr_block`）を同じ引数で呼んだのと同じ。表と違うクラスの子・インスタンスでない値・空の IC のセルの件だけ
-/// 空で、ほかの件は番地。親がインスタンスでない・先に積まれた誤りがあれば全部空（誤りはそのまま）。
+/// 空で、ほかの件はポインタ。親がインスタンスでない・先に積まれた誤りがあれば全部空（誤りはそのまま）。
 #[test]
 fn attr_blocks_match_attr_block_for_each_request() {
     use crate::interpreter::value::{
@@ -1189,7 +1189,7 @@ fn attr_blocks_match_attr_block_for_each_request() {
     assert!(take_error().is_some_and(|e| e.contains("earlier")));
 }
 
-/// 番地を返すコールバック（field 78・8-2）: クラスが生成コードの表のとおりのときだけ番地を返し、セルに覚える。
+/// ポインタを返すコールバック（field 78・8-2）: クラスが生成コードの表のとおりのときだけポインタを返し、セルに覚える。
 /// 表と 1 つでも違うクラス・インスタンスでない値・先に積まれたエラーがあるときは空。
 #[test]
 fn inst_block_returns_the_block_only_for_the_described_class() {
@@ -1210,7 +1210,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     };
     let new_inst = |cls: &Rc<ClassValue>| {
         let mut inst = InstanceData::new_empty(cls.clone(), 0);
-        // 並びの違うクラスでは型が合わず入らないものがある（番地が返らないことだけを見るので構わない）
+        // 並びの違うクラスでは型が合わず入らないものがある（ポインタが返らないことだけを見るので構わない）
         let _ = inst.store_field(0, Value::Float(1.5), true);
         let _ = inst.store_field(1, Value::Int(7), true);
         push_handle(Value::Instance(crate::interpreter::InstRef::new(inst)))
@@ -1230,7 +1230,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     let desc = &table.0 as *const DirectClassDesc;
     let mut cell = 0u64;
 
-    // 表のとおりのクラス: 番地が返り、セルが埋まる。塊の語 1 はクラスの記述の番地、フィールドは表の位置にある
+    // 表のとおりのクラス: ポインタが返り、セルが埋まる。ブロックのバイト 8〜15 はクラスの型記述子のポインタ、フィールドは表の位置にある
     let h = new_inst(&vec2);
     let p = ar_inst_block(h, desc, &mut cell);
     assert!(!p.is_null());
@@ -1240,7 +1240,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     assert_ne!(head & block::init_bit(0), 0);
     let x_at = (table.1[0].info & 0xFFFF) as usize;
     assert_eq!(unsafe { (p as *const u8).add(x_at).cast::<f64>().read_unaligned() }, 1.5);
-    // 2 回目は同じ番地（セルが当たる）
+    // 2 回目は同じポインタ（セルが当たる）
     assert_eq!(ar_inst_block(h, desc, &mut cell), p);
 
     // 同じ名前で並びの違うクラス（フィールドの順・幅・`let`）は空。セルは変わらない
@@ -1255,7 +1255,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
         assert!(ar_inst_block(h, desc, &mut cell).is_null(), "class {:?} must not match", other.field_index);
         assert_eq!(cell, direct_cell_value(vec2.desc));
     }
-    // private のフィールドを持つ同じ並びのクラスは番地が返る（アクセスは型検査が確かめる・object_memory_plan.md 3-25 の ⅰ）
+    // private のフィールドを持つ同じ並びのクラスはポインタが返る（アクセスは型検査が確かめる・object_memory_plan.md 3-25 の ⅰ）
     let mut private = make_class("Vec2", &[("x", "float", true), ("n", "int32", true)]);
     Rc::get_mut(&mut private).unwrap().field_access.insert("n".to_string(), crate::ast::Accessibility::Private);
     let mut private_cell = 0u64;
@@ -1266,7 +1266,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     assert!(ar_inst_block(TL_NONE, desc, &mut cell).is_null());
     assert!(ar_inst_block(h, std::ptr::null(), &mut cell).is_null());
     assert!(ar_inst_block(h, desc, std::ptr::null_mut()).is_null());
-    // 可変に借りられているインスタンスは空で、panic しない（借りずに読む・7-22）。借用を返せば同じ番地
+    // 可変に借りられているインスタンスは空で、panic しない（借りずに読む・7-22）。借用を返せば同じポインタ
     let rc = match clone_value_at(h) {
         Value::Instance(rc) => rc,
         other => panic!("not an instance: {other:?}"),
@@ -1356,7 +1356,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
         assert!(matches!(field(b, 1), Some(Value::Float(f)) if f == 3.0));
     }
 
-    // ── 入れ子の受け手（field 79・8-7）: 親のフィールドが持っているインスタンスの番地。積まない ──
+    // ── 入れ子の受け手（field 79・8-7）: 親のフィールドが持っているインスタンスのポインタ。積まない ──
     let holder = Rc::new(ClassValue {
         field_index: [("p".to_string(), 0usize), ("tag".to_string(), 1)].into_iter().collect(),
         field_count: 2,
@@ -1391,7 +1391,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
 }
 
 /// field 130（object_memory_plan.md 3-1 の ⅱ の ⑤）: `list[クラス]` の要素が全部表のとおりなら、要素をアリーナへ積まずに
-/// 塊の番地の並びと留め置きの欄を返す。欄の値は周ごとに番地を書いた要素になり、巻き戻し・詰め直しで消えない。要素は入口の写しが
+/// ブロックのポインタの並びと留め置きの欄を返す。欄の値は周ごとにポインタを書いた要素になり、巻き戻し・詰め直しで消えない。要素は入口の写しが
 /// 生かし、イテレータを捨てると参照の数が戻る。入れないとき（ほかの値が混ざる・空・欄が足りない・先に積まれた誤り）は field 87 と同じ。
 #[test]
 fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
@@ -1430,17 +1430,17 @@ fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
     assert_eq!((out[1], out[3]), (3, PINNED_BASE), "the first pinned slot");
     assert_ne!(out[2], 0);
     assert_eq!(len(), before, "nothing is pushed");
-    // 並びは要素の塊の番地。要素は写しが 1 つずつ生かす
+    // 並びは要素のブロックのポインタ。要素は写しが 1 つずつ生かす
     // SAFETY: 並びは `iter_drop` まで動かない
     let ptrs = unsafe { std::slice::from_raw_parts(out[0] as *const *mut u64, 3) }.to_vec();
     for (p, e) in ptrs.iter().zip(&elems) {
         assert_eq!(*p, e.block_ptr());
         assert_eq!(e.strong_count(), 3, "this test, the list and the snapshot");
     }
-    // 欄の値は書いた番地の要素（周ごとに替わる）。欄から写すと参照が 1 つ増え、捨てると戻る
+    // 欄の値は書いたポインタの要素（周ごとに替わる）。欄から写すと参照が 1 つ増え、捨てると戻る
     let pinned = out[3];
     for (k, p) in ptrs.iter().enumerate() {
-        // SAFETY: 生成コードと同じく、欄の値の中の `InstRef` の欄へ要素の塊の番地を書く
+        // SAFETY: 生成コードと同じく、欄の値の中の `InstRef` の欄へ要素のブロックのポインタを書く
         unsafe { *(out[2] as *mut *mut u64) = *p };
         match clone_value_at(pinned) {
             Value::Instance(r) => {
@@ -1513,7 +1513,7 @@ fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
     assert!(take_error().is_some_and(|e| e.contains("earlier")));
 }
 
-/// 3-1 の ⅲ の ③・④: 番地の並び（`list[クラス]`）は、留め置きの入口が並びを写さずに共有し（要素の参照の数は変えない）、入口の後で
+/// 3-1 の ⅲ の ③・④: ポインタの並び（`list[クラス]`）は、留め置きの入口が並びを写さずに共有し（要素の参照の数は変えない）、入口の後で
 /// リストに書くと書く側が並びを写す（共有した並びは変わらない）。今までの入口（field 87）も要素を積む。数の並びも今までの入口で数を
 /// 積む（写しの並びを作らない）。
 #[test]
@@ -1549,7 +1549,7 @@ fn iter_begin_reads_address_and_numeric_stores() {
     assert_eq!(data.kind(), ListElemKind::Obj);
     let list = crate::interpreter::ListRef::from_data(data);
     let lh = push_handle(Value::List(list.clone()));
-    // 留め置きの入口: 並びは要素の塊の番地（リストの並びそのもの）。照合のセルは先頭の要素で埋まる
+    // 留め置きの入口: 並びは要素のブロックのポインタ（リストの並びそのもの）。照合のセルは先頭の要素で埋まる
     let mut out = [7i64; 4];
     let it = ar_iter_begin_pinned(lh, out.as_mut_ptr(), desc, &mut cell);
     assert!(it <= -2, "an iterator handle: {it}");
@@ -1732,7 +1732,7 @@ fn name_callbacks_reject_invalid_utf8() {
     assert!(take_error().is_some_and(|e| e.contains("global name") && e.contains("not valid UTF-8")));
 }
 
-/// field 104・105（speed_plan.md 2-12）: 関数の値の typed 変種の番地は、`.arc` の関数で形が合うときだけ返す。関数の値に付いた入口
+/// field 104・105（speed_plan.md 2-12）: 関数の値の typed 変種のポインタは、`.arc` の関数で形が合うときだけ返す。関数の値に付いた入口
 /// （`FnValue::native`）からも返す。typed 変種の例外は誤りとして積む（先の誤りを上書きしない）。
 #[test]
 fn typed_variant_of_a_function_value() {
@@ -1797,7 +1797,7 @@ fn typed_variant_of_a_function_value() {
     assert_eq!(take_error().as_deref(), Some("ValueError: negative"), "the first error stays");
 }
 
-/// 実行時の誤りの欄（object_memory_plan.md 3-20 の ⅰ）: ゼロ除算・int の溢れ・typed 変種の誤りは、組み込みの例外の記述と文面で
+/// 実行時の誤りの欄（object_memory_plan.md 3-20 の ⅰ）: ゼロ除算・int の溢れ・typed 変種の誤りは、組み込みの例外の型記述子と文面で
 /// 積み、インタープリターへ渡す文字列は以前と同じ。先に積まれた誤りは残る。組み込みの例外でない名前は文字列のまま積む。
 #[test]
 fn runtime_errors_are_builtin_descriptors_with_the_old_text() {
@@ -2165,7 +2165,7 @@ fn assign_attr_fresh_takes_the_value() {
     let before = len();
     assign("xs", TL_NONE);
     assert_eq!(len(), before);
-    // `None` は `list[int]` の欄に入らない（2-6 の ⅲ で番地の欄にした・静的にも誤り）
+    // `None` は `list[int]` の欄に入らない（2-6 の ⅲ でポインタの欄にした・静的にも誤り）
     assert!(take_error().is_some());
     assign("xs", new_list());
     assert!(take_error().is_none());
@@ -2269,7 +2269,7 @@ fn binding_a_fresh_instance_in_place() {
 }
 
 /// field 114・115（speed_plan.md 2-7）: 添字への代入は VM の `SetIndex` と同じ結果・同じ誤り（キーと値の渡し方に依らない）。作りたての値は
-/// 写さず、ほかの持ち手のある値は写す。番地が返るのは種類どおりの数の要素だけ。
+/// 写さず、ほかの持ち手のある値は写す。ポインタが返るのは種類どおりの数の要素だけ。
 #[test]
 fn item_assignment_agrees_with_the_interpreter() {
     let mut interp = crate::interpreter::Interpreter::new();
@@ -2349,7 +2349,7 @@ fn item_assignment_agrees_with_the_interpreter() {
         assert_eq!(matches!(clone_value_at(v), Value::None), vk == 3);
         drop(keep);
     }
-    // 番地: 種類どおりの数だけ
+    // ポインタ: 種類どおりの数だけ
     let obj = typed_list();
     let h = push_handle(obj.clone());
     let p = ar_elem_num_ptr(h, 0, 0, 0, 0);

@@ -1,8 +1,8 @@
-# native_field_views.ar — コンパイル済みのモジュールの中で、フィールドの値を束縛した `let` のローカルを番地で持ち、生成の引数に番地で持つ `str` の
+# native_field_views.ar — コンパイル済みのモジュールの中で、フィールドの値を束縛した `let` のローカルをポインタで持ち、生成の引数にポインタで持つ `str` の
 # 名前を渡す（object_memory_plan.md 3-24 の ⅹⅲ）
 #
 # モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。`let nx = b.next` は `b` の子を写さずに借りる（`b` は `let` なので変わらない）。
-# 最初の周は今までの道、2 周目でクラスのセルが埋まり、以後は番地で読む。どの道でも結果は VM と同じ。
+# 最初の周は今までの道、2 周目でクラスのセルが埋まり、以後はポインタで読む。どの道でも結果は VM と同じ。
 import test_modules.native_field_views_module as m
 from ..lib.check import check_eq
 

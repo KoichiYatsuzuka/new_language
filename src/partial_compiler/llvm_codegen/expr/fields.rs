@@ -5,7 +5,7 @@ use super::*;
 /// メソッド呼び出しの受け手のクラス（[`GenCtx::receiver_class`] の答え・3-1）。
 pub(in crate::partial_compiler::llvm_codegen) struct Receiver {
     pub(in crate::partial_compiler::llvm_codegen) class: String,
-    /// 型検査の注釈で決めた（実行時にクラスの記述を確かめてから直接呼ぶ・3-2・D-2）
+    /// 型検査の注釈で決めた（実行時にクラスの型記述子を確かめてから直接呼ぶ・3-2・D-2）
     pub(in crate::partial_compiler::llvm_codegen) guarded: bool,
 }
 
@@ -55,15 +55,15 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `obj.attr` の読み出し（受け手は評価済みのハンドル `h`）。数値のフィールドで、受け手のクラスがこのモジュールの
-    /// raw レイアウトのクラスと分かるなら番地から直接読む（copy_alloc_speed_plan.md 8-3）。ほかは IC 付きのコールバック。
-    /// ⚠ 受け手のクラスは注釈・仮引数の型から決めたヒントで、実行時に合っているかは番地を返すコールバックが確かめる。
+    /// raw レイアウトのクラスと分かるならポインタから直接読む（copy_alloc_speed_plan.md 8-3）。ほかは IC 付きのコールバック。
+    /// ⚠ 受け手のクラスは注釈・仮引数の型から決めたヒントで、実行時に合っているかはポインタを返すコールバックが確かめる。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_field_read(&mut self, object: &Expr, h: &str, attr: &str, known_ty: Option<Ty>) -> (String, Ty) {
         if let Some(ty @ (Ty::Int | Ty::Float)) = known_ty {
             if let Some(recv) = self.receiver_class(object) {
                 if let Some(r) = self.emit_direct_read(&recv.class, BlockSrc::Handle(h), attr, ty) {
                     return r;
                 }
-                // raw レイアウトでないクラス: 欄の番地を覚える（2-5）
+                // raw レイアウトでないクラス: 欄のポインタを覚える（2-5）
                 if let Some(r) = self.emit_slot_read(&recv.class, h, attr, ty) {
                     return r;
                 }
@@ -73,7 +73,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `a.b.x` の読み出し（受け手 `object` が属性 `a.b` で、まだ評価していない）: `a.b` のクラスがこのモジュールの raw レイアウトの
-    /// クラスで `x` が数値のフィールドなら、`a.b` をアリーナに積まず、1 回のコールバックで番地を取って読む
+    /// クラスで `x` が数値のフィールドなら、`a.b` をアリーナに積まず、1 回のコールバックでポインタを取って読む
     /// （copy_alloc_speed_plan.md 8-7）。当てはまらなければ何も出さずに `None`（呼ぶ側が受け手を評価して今までの道を使う）。
     /// ⚠ 判定はコードを出す前に済ませる（親を評価した後で引き返すと、親を 2 回評価することになる）。
     pub(super) fn emit_nested_field_read(&mut self, object: &Expr, attr: &str, known_ty: Option<Ty>) -> Option<(String, Ty)> {
@@ -87,13 +87,13 @@ impl<'a> GenCtx<'a> {
         self.emit_direct_read(&class, BlockSrc::Field { parent_h: &ph, attr: pattr, pclass: pclass.as_deref() }, attr, ty)
     }
 
-    /// `e` が `x.f`（`x` は名前・`f` は `x` のクラスの、種類が `kind` の欄 [`Self::ref_slot_field`]）なら、`x` を評価して欄の番地を得る
-    /// コードを出す（object_memory_plan.md 3-1 の ⅴ の ①・[`Self::emit_ref_slot_addr`]）。戻り値は (番地か空 `ptr`, 空のときの `x.f` の
+    /// `e` が `x.f`（`x` は名前・`f` は `x` のクラスの、種類が `kind` の欄 [`Self::ref_slot_field`]）なら、`x` を評価して欄のポインタを得る
+    /// コードを出す（object_memory_plan.md 3-1 の ⅴ の ①・[`Self::emit_ref_slot_addr`]）。戻り値は (ポインタか空 `ptr`, 空のときの `x.f` の
     /// ハンドル)。当てはまらなければ何も出さずに `None`（呼ぶ側が `e` を今までどおり評価する）。
-    /// 受け手が `x.c`（`c` は `x` のクラスの子のインスタンスの欄・object_memory_plan.md 3-24 の ⅶ）でもよい: 子の塊は親の塊の欄から読み
+    /// 受け手が `x.c`（`c` は `x` のクラスの子のインスタンスの欄・object_memory_plan.md 3-24 の ⅶ）でもよい: 子のブロックは親のブロックの欄から読み
     /// （[`BlockSrc::Field`]）、子をアリーナに積まない。外れた道は `x.c` と `x.c.f` を今までどおり読む。
-    /// ⚠ 受け手は名前とその子だけ（評価で利用者のコードを動かさず、値がアリーナにあって欄を生かす。子は親の欄が生かす）。番地で呼ぶ変種の
-    ///   本体（`self` は番地）と、Python の物から読む属性は今までの道。
+    /// ⚠ 受け手は名前とその子だけ（評価で利用者のコードを動かさず、値がアリーナにあって欄を生かす。子は親の欄が生かす）。ポインタで呼ぶ変種の
+    ///   本体（`self` はポインタ）と、Python の物から読む属性は今までの道。
     pub(in crate::partial_compiler::llvm_codegen) fn gen_ref_slot_read(
         &mut self,
         e: &Expr,
@@ -115,7 +115,7 @@ impl<'a> GenCtx<'a> {
             let h = self.to_handle(&ov, ot);
             return Some(self.emit_ref_slot_addr(&class, &h, attr, idx, offset));
         }
-        // `x.c.f`: 子の塊を親の塊の欄から読む（3-24 の ⅶ）
+        // `x.c.f`: 子のブロックを親のブロックの欄から読む（3-24 の ⅶ）
         let Expr::Attr { object: parent, attr: pattr, .. } = &**object else { unreachable!("checked by `slot_read_receiver`") };
         let pclass = self.receiver_class(parent).expect("checked by `slot_read_receiver`").class;
         self.direct_class_desc(&pclass)?;
@@ -156,7 +156,7 @@ impl<'a> GenCtx<'a> {
         r.map(|(a, h)| (a, h, miss))
     }
 
-    /// [`Self::gen_ref_slot_read_saving`] で読んだ欄の値を使い終えた所: 欄が空だった（番地 `addr` が空の）道だけ、読む前の保存点まで
+    /// [`Self::gen_ref_slot_read_saving`] で読んだ欄の値を使い終えた所: 欄が空だった（ポインタ `addr` が空の）道だけ、読む前の保存点まで
     /// 巻き戻す。⚠ 保存点の後に積んだ値は全部捨てるので、呼ぶ側はその後に積んだ値を使わないこと。
     pub(in crate::partial_compiler::llvm_codegen) fn rewind_slot_miss(&mut self, addr: &str, miss: Option<SlotMiss>) {
         let Some(m) = miss else { return };
@@ -174,7 +174,7 @@ impl<'a> GenCtx<'a> {
         self.push_sites -= m.pushes;
     }
 
-    /// 読んでも利用者のコードを動かさない文字列の連結の葉か（[`Self::gen_concat`] が、`str` の欄を番地で渡してよいかを決める・3-1 の ⅴ の ①）:
+    /// 読んでも利用者のコードを動かさない文字列の連結の葉か（[`Self::gen_concat`] が、`str` の欄をポインタで渡してよいかを決める・3-1 の ⅴ の ①）:
     /// リテラル・名前・型の決まった受け手（`self` と型注釈の付いた仮引数）の宣言したフィールド、それらの組み込みの `str(..)` /
     /// `format(..)`（値の型が `int` / `float` / `str`）。
     pub(in crate::partial_compiler::llvm_codegen) fn concat_leaf_inert(&self, leaf: &Expr) -> bool {
@@ -200,7 +200,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `obj.attr = v` の書き込み（受け手は評価済みのハンドル `oh`・値は評価済み）。`int` / `float` の値を、このモジュールの
-    /// raw レイアウトのクラスの `mut` の数値のフィールドへ書くなら番地へ直接書く（copy_alloc_speed_plan.md 8-4）。
+    /// raw レイアウトのクラスの `mut` の数値のフィールドへ書くならポインタへ直接書く（copy_alloc_speed_plan.md 8-4）。
     /// ほかは今までのコールバック（[`Self::emit_attr_assign_typed`]）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_field_assign(&mut self, object: &Expr, oh: &str, attr: &str, v: &str, vt: Ty) {
         if matches!(vt, Ty::Int | Ty::Float) {
@@ -213,7 +213,7 @@ impl<'a> GenCtx<'a> {
                 }
             }
         }
-        // 札つきの欄（`Any`・Union などのフィールド）へ数・真偽値・`None` を番地で書く（object_memory_plan.md 3-21 の ⅷ）
+        // 札つきの欄（`Any`・Union などのフィールド）へ数・真偽値・`None` をポインタで書く（object_memory_plan.md 3-21 の ⅷ）
         if let Some(recv) = self.receiver_class(object) {
             if self.emit_tagged_write(&recv.class, BlockSrc::Handle(oh), attr, v, vt) {
                 return;
@@ -231,7 +231,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `object::T.attr = value`（trait `T` で宣言したフィールド・object_memory_plan.md 3-24 の ⅹ）を、受け手のクラスが欄を持ち `T` を基に
-    /// 持つとき（[`Self::trait_slot_field`]）、修飾しない `object.attr = value` と同じ番地の道で書く: 番地で持つ `str` の名前は
+    /// 持つとき（[`Self::trait_slot_field`]）、修飾しない `object.attr = value` と同じポインタの道で書く: ポインタで持つ `str` の名前は
     /// [`Self::gen_str_slot_field_store`]、ほかは値と受け手を評価して [`Self::emit_field_assign`]（数・札つきの欄）。外れた道は
     /// [`GenCtx::trait_fallback`] で今までの `CB_ASSIGN_TRAIT_ATTR`（誤りの文面を保つ）。当てはまらなければ何も出さずに `false`。
     /// ⚠ `trait_fallback` を立てるのは書き込みの間だけ（値の評価の中の `block:` などの書き込みは修飾しない名前のまま）。

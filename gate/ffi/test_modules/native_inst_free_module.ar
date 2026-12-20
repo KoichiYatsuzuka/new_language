@@ -1,6 +1,6 @@
 # native_inst_free_module.ar — native_inst_free.ar のコンパイル済みの側（object_memory_plan.md 3-23 の ⅲ）
 #
-# 記述だけで作ったインスタンス（`@_ar_inst_new`）の最後の参照を、生成コードが欄の子（`str`・インスタンス・札つきの欄の `str` /
+# 型記述子だけで作ったインスタンス（`@_ar_inst_new`）の最後の参照を、生成コードが欄の子（`str`・インスタンス・札つきの欄の `str` /
 # インスタンス・`list` / `dict` の欄・3-23 の ⅳ）を手放してから exe の解放の関数で放す（`@_ar_inst_drop`）。
 # ⚠ 48 番から先の欄（初期化の印が bit の並びにある）は試していない: 49 個の引数の生成を VM が扱えない（open_bugs.md #64）。
 

@@ -72,12 +72,12 @@ function Read-GateDiag([string]$Path) {
 }
 
 # stderr を VM のダンプ（`AR_VM_DUMP=1`）とそれ以外に分ける（6-1）。戻り値: @{ Dump; Rest }（どちらも LF の文字列）。
-#   ダンプの 1 つの塊 = `== chunk <名前> (n_locals=N) ==` の行・命令の行（`   0  CONST …`）・例外の表の行（`  try [3, 8) -> 9 …`・
+#   ダンプの 1 つのチャンク = `== chunk <名前> (n_locals=N) ==` の行・命令の行（`   0  CONST …`）・例外の表の行（`  try [3, 8) -> 9 …`・
 #   speed_plan.md 3-12）・終わりの空行 1 つ
 #   （src/vm/disasm.rs の `disassemble` を `eprintln!` で 1 回に出す）。
-#   ⚠ 塊は 1 回の `eprintln!` で出るので、別のスレッドの出力が塊の途中に入ることはない（stderr の lock）。
+#   ⚠ チャンクは 1 回の `eprintln!` で出るので、別のスレッドの出力がチャンクの途中に入ることはない（stderr の lock）。
 #   ⚠ 命令の行に生の改行は入らない（定数は Rust の Debug 表示なので `\n` はエスケープされる）。この前提が崩れると、
-#     塊の残りが Rest に漏れて compare_outputs が差を出す（黙って緩むのではなく赤になる）。
+#     チャンクの残りが Rest に漏れて compare_outputs が差を出す（黙って緩むのではなく赤になる）。
 function Split-GateVmDump([string]$Text) {
     $dump = New-Object System.Text.StringBuilder
     $rest = New-Object System.Text.StringBuilder
@@ -87,7 +87,7 @@ function Split-GateVmDump([string]$Text) {
         if ($inDump) {
             if ($line -match '^\s*\d+\s+[A-Z_]' -or $line -match '^  try \[\d+, \d+\) -> \d+ ') { $null = $dump.Append($line).Append("`n"); continue }
             $inDump = $false
-            if ($line -eq '') { continue }   # 塊の終わりの空行
+            if ($line -eq '') { continue }   # チャンクの終わりの空行
         }
         $null = $rest.Append($line).Append("`n")
     }

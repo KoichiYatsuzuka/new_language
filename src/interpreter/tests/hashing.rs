@@ -386,8 +386,8 @@ fn test_dict_rejects_too_deep_key() {
     assert!(err.contains("deeply nested"), "実際のエラー: {err}");
 }
 
-/// trait と protocol の値は記述（object_memory_plan.md 3-20 の ⅲ）: 同じ定義の値どうしは等しく、定義し直すと（別のインタープリター・別の
-/// モジュールの同じ名前）別物。組み込みの `Error` と protocol はどのインタープリターでも同じ記述。等値とハッシュは記述で揃う。
+/// trait と protocol の値は型記述子（object_memory_plan.md 3-20 の ⅲ）: 同じ定義の値どうしは等しく、定義し直すと（別のインタープリター・別の
+/// モジュールの同じ名前）別物。組み込みの `Error` と protocol はどのインタープリターでも同じ型記述子。等値とハッシュは型記述子で揃う。
 #[test]
 fn trait_values_are_their_descriptors() {
     use crate::interpreter::value::{DESC_BUILTIN, DESC_PROTOCOL, DESC_TRAIT};

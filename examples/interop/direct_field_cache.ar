@@ -1,6 +1,6 @@
-# direct_field_cache.ar — コンパイル済みコードがインスタンスの番地を変数ごとに使い回す（copy_alloc_speed_plan.md 8-5）
+# direct_field_cache.ar — コンパイル済みコードがインスタンスのポインタを変数ごとに使い回す（copy_alloc_speed_plan.md 8-5）
 #
-# 受け手がローカル変数・仮引数のとき、番地は関数の中で 1 回だけ取る。変数へ代入したら取り直すこと:
+# 受け手がローカル変数・仮引数のとき、ポインタは関数の中で 1 回だけ取る。変数へ代入したら取り直すこと:
 #   - ループの中で変数を別のインスタンスへ差し替える（前のインスタンスは捨てられる）
 #   - 片方の枝でだけ差し替える・並んだブロックで同じ名前を別のクラスとして宣言する
 #   - 受け手を読んだ後で、値の評価が変数を差し替える
@@ -71,7 +71,7 @@ fn swap_in_branch(mut p: P, let other: bool) -> float:
 fn read_result(let i: int) -> float:
     return make(i).x + float(make(i + 1).n)
 
-# 呼ばれた側がフィールドを書き換える（番地は同じ・値は読み直す）
+# 呼ばれた側がフィールドを書き換える（ポインタは同じ・値は読み直す）
 fn callee_writes(mut p: P) -> float:
     let before = p.x
     p.scale(3.0)
@@ -162,6 +162,6 @@ expect("compiled reassign", m.reassign_in_value(mhh), v_reassign)
 mut mta = m.P(1.0, 1)
 mut mtb = m.P(5.0, 5)
 expect("compiled two vars", m.two_vars(mta, mtb), v_two)
-# 大きい回数で繰り返す（解放された番地を読むと、値が変わるか落ちる）
+# 大きい回数で繰り返す（解放されたポインタを読むと、値が変わるか落ちる）
 expect("compiled swap in loop (long)", m.swap_in_loop(20000), swap_in_loop(20000))
 print("direct_field_cache: ok")

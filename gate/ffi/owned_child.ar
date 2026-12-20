@@ -1,4 +1,4 @@
-# owned_child.ar — 番地で持つ値の子の数のフィールド `p.c.f` を番地から読み書きするコンパイル済みの関数（object_memory_plan.md 3-10 の ⅵ）
+# owned_child.ar — ポインタで持つ値の子の数のフィールド `p.c.f` をポインタから読み書きするコンパイル済みの関数（object_memory_plan.md 3-10 の ⅵ）
 # 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_child_module as m
 from ..lib.check import check_eq
@@ -14,7 +14,7 @@ except ValueError as e:
     errs.append(str(e))
 check_eq(errs, ["seven"], "an error while computing the value written into a child")
 check_eq(m.pass_param(3), 7.5 + 2.0, "children of a let parameter passed by address")
-# VM から呼ぶ（番地は渡らず、ハンドルから塊を取る）
+# VM から呼ぶ（ポインタは渡らず、ハンドルからブロックを取る）
 check_eq(m.energy(m.Node("d", m.V(0.0, 0.0), m.V(2.0, 0.0), 1.0), 2.0), 9.0, "children of a parameter called from the VM")
 mut lazy: list[str] = []
 for f in [m.read_lazy, m.write_lazy]:

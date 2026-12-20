@@ -1,7 +1,7 @@
 # direct_field_cache_module.ar — direct_field_cache.ar のコンパイル済みの側（copy_alloc_speed_plan.md 8-5）
 #
-# 受け手がローカル変数・仮引数のとき、コンパイル済みコードはインスタンスの番地を変数ごとに覚えて使い回す。
-# 変数を別のインスタンスへ差し替えたら、覚えた番地を使ってはいけない（前のインスタンスは解放されていることがある）。
+# 受け手がローカル変数・仮引数のとき、コンパイル済みコードはインスタンスのポインタを変数ごとに覚えて使い回す。
+# 変数を別のインスタンスへ差し替えたら、覚えたポインタを使ってはいけない（前のインスタンスは解放されていることがある）。
 
 class P:
     mut x: float
@@ -61,7 +61,7 @@ fn swap_in_branch(mut p: P, let other: bool) -> float:
 fn read_result(let i: int) -> float:
     return make(i).x + float(make(i + 1).n)
 
-# 呼ばれた側がフィールドを書き換える（番地は同じ・値は読み直す）
+# 呼ばれた側がフィールドを書き換える（ポインタは同じ・値は読み直す）
 fn callee_writes(mut p: P) -> float:
     let before = p.x
     p.scale(3.0)

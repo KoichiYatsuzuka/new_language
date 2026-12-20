@@ -7,11 +7,11 @@
 // 対象の標準出力・標準エラーは <out.folded>.stdout へ。timeoutSec を超えたらプロセスの木ごと止めて 3 を返す。
 // 集計は scripts/stack_prof/analyze.py。
 //
-// 環境変数 STACK_PROF_DETAIL=1 を付けると、記号を細かくする（調べる用・集計の名前が番地ごとに分かれる。call_speed_plan.md 2-3）:
-//   * 対象の exe の外（PDB の無い DLL）の番地は「モジュール!近い名前+0x<モジュールの中の位置>」。記号の無い DLL では近くの公開名に
+// 環境変数 STACK_PROF_DETAIL=1 を付けると、記号を細かくする（調べる用・集計の名前がアドレスごとに分かれる。call_speed_plan.md 2-3）:
+//   * 対象の exe の外（PDB の無い DLL）のアドレスは「モジュール!近い名前+0x<モジュールの中の位置>」。記号の無い DLL では近くの公開名に
 //     化けるので（`vcruntime140!_NLG_Return2` が実は `memcpy` など）、位置を `dumpbin /exports` と突き合わせて正体を決める
-//   * 対象の exe の中の番地は「関数名@ファイル:行+0x<exe の中の位置>」（行は行の表から。インライン展開の呼び出し元の行に
-//     まとまることがあるので、命令ごとに分けたいときは位置を `dumpbin /disasm` の番地〔0x140000000 + 位置〕と突き合わせる）
+//   * 対象の exe の中のアドレスは「関数名@ファイル:行+0x<exe の中の位置>」（行は行の表から。インライン展開の呼び出し元の行に
+//     まとまることがあるので、命令ごとに分けたいときは位置を `dumpbin /disasm` のアドレス〔0x140000000 + 位置〕と突き合わせる）
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -175,7 +175,7 @@ unsafe static class Sampler
                 if (GetThreadContext(th, ctx))
                 {
                     ulong rip = *(ulong*)((byte*)ctx + 0xF8);
-                    // 待っているスレッドは同じ番地に居続ける: 歩き直さず前回のスタックを数える
+                    // 待っているスレッドは同じアドレスに居続ける: 歩き直さず前回のスタックを数える
                     if (lastRip.TryGetValue(kv.Key, out var lr) && lr.rip == rip) reuse = lr.key;
                     else lastRip[kv.Key] = (rip, null);
                     if (reuse == null) {
@@ -200,7 +200,7 @@ unsafe static class Sampler
                 sb.Clear();
                 for (int i = addrs.Count - 1; i >= 0; i--)
                 {
-                    // 戻り番地は呼び出しの次の命令を指すので、葉以外は 1 引いて呼び出し元の関数に入れる
+                    // 戻りアドレスは呼び出しの次の命令を指すので、葉以外は 1 引いて呼び出し元の関数に入れる
                     ulong a = i == 0 ? addrs[i] : addrs[i] - 1;
                     if (sb.Length > 0) sb.Append(';');
                     sb.Append(Symbolize(a));

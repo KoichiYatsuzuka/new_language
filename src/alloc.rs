@@ -2,10 +2,10 @@
 //
 // `mimalloc` クレートの `GlobalAlloc` は、全部の確保を境界を指定する入口（`mi_malloc_aligned`）で行う。今の版（mimalloc 3.3）のこの入口は、
 // 大きさの区分が 2 のべきでないとき（48・80・96 バイトなど）、その区分の空きが無ければ、境界の分だけ余分に足した**1 つ大きい区分**から
-// 確保する。確保と解放を繰り返すだけの使い方（リストを作って捨てる）では、返ってきた塊が大きい区分に入るので、もとの区分の空きはいつまでも
-// できず、毎回この遅い道（と大きい塊）を使い続けた。
-// 境界が 16 バイト以下なら、ふつうの入口（`mi_malloc`）が境界を保証する（mimalloc は、大きさが 16 バイト以上の塊を 16 バイトの境界に、
-// 8 バイト以上の塊を 8 バイトの境界に置く）。`Layout` の境界はほとんど 8 なので、こちらを使う。
+// 確保する。確保と解放を繰り返すだけの使い方（リストを作って捨てる）では、返ってきたブロックが大きい区分に入るので、もとの区分の空きはいつまでも
+// できず、毎回この遅い道（と大きいブロック）を使い続けた。
+// 境界が 16 バイト以下なら、ふつうの入口（`mi_malloc`）が境界を保証する（mimalloc は、大きさが 16 バイト以上のブロックを 16 バイトの境界に、
+// 8 バイト以上のブロックを 8 バイトの境界に置く）。`Layout` の境界はほとんど 8 なので、こちらを使う。
 
 use std::alloc::{GlobalAlloc, Layout};
 use std::ffi::c_void;
@@ -23,9 +23,9 @@ pub(crate) type ObjMalloc = unsafe extern "C" fn(usize) -> *mut c_void;
 pub(crate) type ObjFree = unsafe extern "C" fn(*mut c_void);
 
 /// コンパイル済みモジュールの生成コードが直接呼ぶ、mimalloc の確保と解放の入口（実行時の表の欄 27・28・object_memory_plan.md D-25・
-/// 3-23）。exe の箱（文字列の箱・インスタンスの塊）は [`Alloc`] がふつうの入口（`mi_malloc`）で取り、`mi_free` で返すので、生成コードが
+/// 3-23）。exe の箱（文字列の箱・インスタンスのブロック）は [`Alloc`] がふつうの入口（`mi_malloc`）で取り、`mi_free` で返すので、生成コードが
 /// 同じ入口で作った箱を exe が放してよく、逆もよい。
-/// ⚠ 放した塊に印を書くビルド（debug・feature `obj_census`: `obj_census::POISON_ON`）では空にして、生成コードに表の道（数える・印を書く・
+/// ⚠ 放したブロックに印を書くビルド（debug・feature `obj_census`: `obj_census::POISON_ON`）では空にして、生成コードに表の道（数える・印を書く・
 ///   返さない）を通させる。
 pub(crate) const OBJ_ALLOC_FNS: (Option<ObjMalloc>, Option<ObjFree>) = match crate::obj_census::POISON_ON {
     true => (None, None),
@@ -44,7 +44,7 @@ const fn natural(size: usize, align: usize) -> bool {
 /// mimalloc（モジュールの doc）。
 pub struct Alloc;
 
-// SAFETY: 確保・解放はどれも mimalloc の関数で、`Layout` の境界は `natural` の条件かクレートの入口が保証する。解放はどちらの入口の塊でも
+// SAFETY: 確保・解放はどれも mimalloc の関数で、`Layout` の境界は `natural` の条件かクレートの入口が保証する。解放はどちらの入口のブロックでも
 // `mi_free` でよい（mimalloc の約束）。
 unsafe impl GlobalAlloc for Alloc {
     #[inline]

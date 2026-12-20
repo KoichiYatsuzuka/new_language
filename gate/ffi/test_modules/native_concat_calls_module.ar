@@ -1,7 +1,7 @@
 # native_concat_calls_module.ar — 連結の部分にある、置き場へ書く `str` の関数の呼び出し（object_memory_plan.md 3-24 の ⅹⅷ）。
 # gate/ffi/native_concat_calls.ar が読む。
 #
-# `str` を返す関数（`str_returns.rs` が置き場へ書かせる形）を連結の部分で呼ぶと、結果を一時の置き場へ書かせ、置き場を欄の番地として
+# `str` を返す関数（`str_returns.rs` が置き場へ書かせる形）を連結の部分で呼ぶと、結果を一時の置き場へ書かせ、置き場を欄のポインタとして
 # 連結へ渡す（アリーナに積まない）。部分は左から評価し、誤りで抜けたら一時の置き場は空のまま放す。
 
 class Holder:

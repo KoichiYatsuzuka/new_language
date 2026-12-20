@@ -1,4 +1,4 @@
-// llvm_codegen/owned_tests/lists_strs.rs — 番地で持つ `list` と `str` の単体テスト（object_memory_plan.md 3-7・3-11・3-13）。
+// llvm_codegen/owned_tests/lists_strs.rs — ポインタで持つ `list` と `str` の単体テスト（object_memory_plan.md 3-7・3-11・3-13）。
 //
 // 数の `list` とインスタンスの `list` のローカル・仮引数・欄、借用の確かめ、`str` のローカル・ループ・仮引数・戻り値、生成の引数へ渡す `list`。
 // 道をたどる道具（[`super::slots_live_at_ret`] など）は `owned_tests/mod.rs`。
@@ -11,8 +11,8 @@ fn list_news(b: &[String]) -> usize {
     b.iter().filter(|l| l.contains("call ptr @_ar_list_new(i64 ")).count()
 }
 
-/// 番地で持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）: `mut xs: list[float] = []` は `CB_ALLOC_LIST` で番地として作り、
-/// `append`・`len`・添字・`for` は置き場を欄の番地として 3-3 の道とインラインの関数で行う（ハンドルの道は外れた道だけ）。どの道でも置き場を
+/// ポインタで持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）: `mut xs: list[float] = []` は `CB_ALLOC_LIST` でポインタとして作り、
+/// `append`・`len`・添字・`for` は置き場を欄のポインタとして 3-3 の道とインラインの関数で行う（ハンドルの道は外れた道だけ）。どの道でも置き場を
 /// 手放す。値として使う形（`f(xs)`）は今までどおり。
 #[test]
 fn number_lists_are_held_by_address() {
@@ -51,8 +51,8 @@ fn passed(let n: int) -> int:
     assert_eq!((calls(&p, super::super::CB_ALLOC_LIST) + list_news(&p)), 0, "a list used as a value keeps the handle: {p:?}");
 }
 
-/// 番地で持つローカルの束縛し直し（object_memory_plan.md 3-17）: `p = C(..)` / `p = f(..)`（作りたてを返す関数）は、`p` を番地で持つ
-/// ローカルのまま、新しい番地を置き場へ移して前の番地を手放す（ハンドルの生成・番地からハンドルへの変換をしない）。作りたてでない値で
+/// ポインタで持つローカルの束縛し直し（object_memory_plan.md 3-17）: `p = C(..)` / `p = f(..)`（作りたてを返す関数）は、`p` をポインタで持つ
+/// ローカルのまま、新しいポインタを置き場へ移して前のポインタを手放す（ハンドルの生成・ポインタからハンドルへの変換をしない）。作りたてでない値で
 /// 束縛し直す名前は今までどおり。
 #[test]
 fn addr_locals_are_rebound_by_address() {
@@ -107,8 +107,8 @@ fn not_fresh(let n: int) -> float:
     assert_eq!(calls(&n, super::super::CB_ALLOC_INSTANCE), 0, "a name rebound to a shared value keeps the handle: {n:?}");
 }
 
-/// 番地で受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ）: `append`・`len`・添字・`for` だけで使う `list[float]` / `list[int]` の
-/// 仮引数は、入口で `CB_HANDLE_OBJ` を 1 回だけ呼んで塊の番地を取り、操作はインラインの関数で行う。値として使う仮引数は今までどおり。
+/// ポインタで受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ）: `append`・`len`・添字・`for` だけで使う `list[float]` / `list[int]` の
+/// 仮引数は、入口で `CB_HANDLE_OBJ` を 1 回だけ呼んでブロックのポインタを取り、操作はインラインの関数で行う。値として使う仮引数は今までどおり。
 #[test]
 fn number_list_params_are_used_by_address() {
     const SRC: &str = "\
@@ -133,7 +133,7 @@ fn passes(let ys: list[float]) -> int:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
-    // `mut` の仮引数は呼ぶ側が番地で渡しうるので、本体は `_pre`（3-11 の ⅲ）
+    // `mut` の仮引数は呼ぶ側がポインタで渡しうるので、本体は `_pre`（3-11 の ⅲ）
     let s = body("scale_pre");
     assert_eq!(calls(&s, super::super::CB_HANDLE_OBJ), 1, "the block is taken once at the entry: {s:?}");
     for f in ["@_ar_list_push_num(", "@_ar_list_get_num(", "@_ar_list_set_num(", "@_ar_list_len_num("] {
@@ -146,8 +146,8 @@ fn passes(let ys: list[float]) -> int:
     assert_eq!(calls(&p, super::super::CB_HANDLE_OBJ), 0, "a parameter used as a value keeps the handle: {p:?}");
 }
 
-/// 番地で持つ数の `list` のローカルを `mut` の仮引数へ渡す（object_memory_plan.md 3-11 の ⅲ）: 番地で受け取る `mut` の `list` の仮引数を持つ
-/// 自由関数は `_pre` で塊の番地も受け取り（空でなければ `CB_HANDLE_OBJ` を呼ばない）、呼ぶ側は番地で持つローカルの塊とハンドル 0 を渡す
+/// ポインタで持つ数の `list` のローカルを `mut` の仮引数へ渡す（object_memory_plan.md 3-11 の ⅲ）: ポインタで受け取る `mut` の `list` の仮引数を持つ
+/// 自由関数は `_pre` でブロックのポインタも受け取り（空でなければ `CB_HANDLE_OBJ` を呼ばない）、呼ぶ側はポインタで持つローカルのブロックとハンドル 0 を渡す
 /// （写さない・共有）。`let` の仮引数へ渡すローカルは今までどおりハンドルで持つ。
 #[test]
 fn number_lists_are_passed_by_address() {
@@ -186,8 +186,8 @@ fn read(let n: int) -> float:
     assert_eq!((calls(&r, super::super::CB_ALLOC_LIST) + list_news(&r)), 0, "a local passed to a let parameter keeps the handle: {r:?}");
 }
 
-/// 数の `list` の欄を欄の番地で読み書きする（object_memory_plan.md 3-11 の ⅳ）: `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v` は欄の番地から
-/// インラインの関数で行う。添字が何かを起こしうる（呼び出し）なら今までの道。インラインの関数の後では、変数の塊の置き場を空にする確かめを
+/// 数の `list` の欄を欄のポインタで読み書きする（object_memory_plan.md 3-11 の ⅳ）: `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v` は欄のポインタから
+/// インラインの関数で行う。添字が何かを起こしうる（呼び出し）なら今までの道。インラインの関数の後では、変数のブロックの置き場を空にする確かめを
 /// 出さない（何も呼ばず誤りも積まない）。
 #[test]
 fn number_list_fields_are_used_by_address() {
@@ -234,8 +234,8 @@ class T:
     }
 }
 
-/// インスタンスの並び（`list[C]`）の欄を番地で読み書きする（object_memory_plan.md 3-11 の ⅴ）: `len(x.f)` は `@_ar_list_len_obj`、
-/// `x.f[i].a` / `x.f[i].a = v` は `@_ar_list_get_obj` で要素の塊を取って直接読み書きする。添字に呼び出しがあれば今までの道。
+/// インスタンスの並び（`list[C]`）の欄をポインタで読み書きする（object_memory_plan.md 3-11 の ⅴ）: `len(x.f)` は `@_ar_list_len_obj`、
+/// `x.f[i].a` / `x.f[i].a = v` は `@_ar_list_get_obj` で要素のブロックを取って直接読み書きする。添字に呼び出しがあれば今までの道。
 #[test]
 fn instance_list_fields_are_used_by_address() {
     const SRC: &str = "\
@@ -305,8 +305,8 @@ class Pile:
     assert_eq!(count(&r, "@_ar_list_push_obj("), 0, "{r:?}");
 }
 
-/// 番地で持つインスタンスの並びのローカル（object_memory_plan.md 3-11 の ⅶ）: `mut xs: list[C] = []` は `CB_ALLOC_LIST` で作って名前の置き場に
-/// 持ち、`append(C(..))` は容量の内なら直接書き、`len` / `xs[i].a` / `for` は置き場を欄の番地として使う。ほかの関数へ渡すローカルは今までどおり。
+/// ポインタで持つインスタンスの並びのローカル（object_memory_plan.md 3-11 の ⅶ）: `mut xs: list[C] = []` は `CB_ALLOC_LIST` で作って名前の置き場に
+/// 持ち、`append(C(..))` は容量の内なら直接書き、`len` / `xs[i].a` / `for` は置き場を欄のポインタとして使う。ほかの関数へ渡すローカルは今までどおり。
 #[test]
 fn instance_list_locals_are_held_by_address() {
     const SRC: &str = "\
@@ -349,8 +349,8 @@ fn passes(let n: int) -> int:
     assert_eq!(calls(&p, super::super::CB_ALLOC_LIST), 0, "a local passed to a let parameter keeps the handle: {p:?}");
 }
 
-/// 要素のメソッドを要素の塊で呼ぶ（object_memory_plan.md 3-11 の ⅸ）: `x.f[i].m(..)` の `m` が番地で呼ぶ変種を持ち、結果が数か使わない値なら、
-/// `@_ar_list_get_obj` で取った要素の塊を `@C__m_blk` へ渡す。結果がハンドルのメソッドは今までの道。
+/// 要素のメソッドを要素のブロックで呼ぶ（object_memory_plan.md 3-11 の ⅸ）: `x.f[i].m(..)` の `m` がポインタで呼ぶ変種を持ち、結果が数か使わない値なら、
+/// `@_ar_list_get_obj` で取った要素のブロックを `@C__m_blk` へ渡す。結果がハンドルのメソッドは今までの道。
 #[test]
 fn element_methods_are_called_by_address() {
     const SRC: &str = "\
@@ -375,8 +375,8 @@ class S:
     assert!(g.iter().any(|l| l.contains("call i64 @C__bump_blk(")), "{g:?}");
 }
 
-/// 番地で受け取るインスタンスの並びの仮引数（object_memory_plan.md 3-11 の ⅹ）: `list[C]` の仮引数は入口で塊を 1 回だけ取り（`CB_HANDLE_OBJ`）、
-/// `mut` の仮引数は `_pre` の `%_bpa{i}` でも受け取る。呼ぶ側は番地で持つ `list[C]` のローカルを塊とハンドル 0 で渡す。
+/// ポインタで受け取るインスタンスの並びの仮引数（object_memory_plan.md 3-11 の ⅹ）: `list[C]` の仮引数は入口でブロックを 1 回だけ取り（`CB_HANDLE_OBJ`）、
+/// `mut` の仮引数は `_pre` の `%_bpa{i}` でも受け取る。呼ぶ側はポインタで持つ `list[C]` のローカルをブロックとハンドル 0 で渡す。
 #[test]
 fn instance_list_params_are_used_by_address() {
     const SRC: &str = "\
@@ -409,8 +409,8 @@ fn make(let n: int) -> int:
     assert!(m.iter().any(|l| l.contains("@grow_pre(i64 0, ")), "the local is passed by address: {m:?}");
 }
 
-/// 借用の確かめを命令で行う（object_memory_plan.md 3-12・D-1・1-3 の L1）: 直接の読み書きと番地で呼ぶ変種の入口は、塊の語 0（管理用の語）を
-/// 読む。書く所（直接の書き込み・`mut self` の受け手）は借用の印（`block::BORROW_BITS`）が倒れていること、読む所は語が負でないことを見て、
+/// 借用の確かめを命令で行う（object_memory_plan.md 3-12・D-1・1-3 の L1）: 直接の読み書きとポインタで呼ぶ変種の入口は、ブロックのバイト 0〜7（管理用の 8 バイト）を
+/// 読む。書く所（直接の書き込み・`mut self` の受け手）は借用の印（`block::BORROW_BITS`）が倒れていること、読む所は管理用の 8 バイトが負でないことを見て、
 /// 外れたら今までのコールバックへ回る。
 #[test]
 fn borrows_are_checked_inline() {
@@ -444,7 +444,7 @@ fn call(mut v: V, let d: float) -> None:
     assert!(writes(&c) >= 1, "a mut self receiver is checked before the _blk call: {c:?}");
 }
 
-/// 番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）: 置き場（16 バイト）を作り、`s += ..` / `s = s + ..` は連結を置き場へ書く
+/// ポインタで持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）: 置き場（16 バイト）を作り、`s += ..` / `s = s + ..` は連結を置き場へ書く
 /// field 149（部分が定数・数・置き場だけ）で、アリーナに積まない。`len(s)` は `@_ar_text_len`、`return s` は field 151。抜ける所で置き場を
 /// 手放す。ループの中で呼び出しの結果を束縛する名前は今までどおりハンドル。
 #[test]
@@ -512,7 +512,7 @@ fn values(let s: str) -> list[str]:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
-    // `s` は番地で受け取る `str` の仮引数（3-13 の ⅱ）なので本体は `_pre`
+    // `s` はポインタで受け取る `str` の仮引数（3-13 の ⅱ）なので本体は `_pre`
     let s = body("scan_pre");
     assert_eq!((calls(&s, super::super::CB_ITER_BEGIN), calls(&s, super::super::CB_MAKE_STR_IC), calls(&s, super::super::CB_COND_BINOP)), (0, 0, 0), "{s:?}");
     assert!(s.iter().any(|l| l.contains("call i1 @_ar_bytes_eq(")), "{s:?}");
@@ -522,8 +522,8 @@ fn values(let s: str) -> list[str]:
     assert_eq!(calls(&v, super::super::CB_ITER_BEGIN), 1, "a loop using the character as a value keeps the old entry: {v:?}");
 }
 
-/// 番地で受け取る `str` の仮引数（object_memory_plan.md 3-13 の ⅱ）: 書き換えない `str` の仮引数は `_pre` で置き場の番地も受け取り、空なら
-/// field 153 で借りる。番地で持つ `str` のローカルを渡す呼び出しは置き場の番地とハンドル 0 を渡す。返す・ほかの関数へ渡す仮引数は今までどおり。
+/// ポインタで受け取る `str` の仮引数（object_memory_plan.md 3-13 の ⅱ）: 書き換えない `str` の仮引数は `_pre` で置き場のポインタも受け取り、空なら
+/// field 153 で借りる。ポインタで持つ `str` のローカルを渡す呼び出しは置き場のポインタとハンドル 0 を渡す。返す・ほかの関数へ渡す仮引数は今までどおり。
 #[test]
 fn str_params_are_used_by_address() {
     const SRC: &str = "\
@@ -554,8 +554,8 @@ fn caller(let n: int) -> int:
 }
 
 /// `str` を呼ぶ側の置き場へ書く関数（object_memory_plan.md 3-13 の ⅲ）: 本体は `@f_str(.., ptr %_rs)` で、`return` の値を `%_rs` へ書いて
-/// 印 -7 を返す。`@f_impl` は一時の置き場へ書かせて field 154 でアリーナへ移す包み。番地で持つローカルの束縛し直し `k = word(i)` と
-/// `return word(i)` は置き場の番地をそのまま渡す。終わりまで来うる関数・値の無い `return`・`try` を持つ関数は外す。
+/// 印 -7 を返す。`@f_impl` は一時の置き場へ書かせて field 154 でアリーナへ移す包み。ポインタで持つローカルの束縛し直し `k = word(i)` と
+/// `return word(i)` は置き場のポインタをそのまま渡す。終わりまで来うる関数・値の無い `return`・`try` を持つ関数は外す。
 #[test]
 fn str_returns_write_to_the_callers_slot() {
     const SRC: &str = "\
@@ -613,11 +613,11 @@ fn guarded(let i: int) -> str:
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
 }
 
-/// 生成の引数へ番地で渡す `list` のローカル（object_memory_plan.md 3-7 の ③・3-14 の ⅲ）: このモジュールのクラスの生成の引数にしか使わない
-/// `mut tr: list[float] = []` は `CB_ALLOC_LIST` で番地として作り、同じ要素の `list` の欄へは `CB_COPY_NUM_LIST` で塊の番地から写しを作って
+/// 生成の引数へポインタで渡す `list` のローカル（object_memory_plan.md 3-7 の ③・3-14 の ⅲ）: このモジュールのクラスの生成の引数にしか使わない
+/// `mut tr: list[float] = []` は `CB_ALLOC_LIST` でポインタとして作り、同じ要素の `list` の欄へは `CB_COPY_NUM_LIST` でブロックのポインタから写しを作って
 /// 欄へ入れる（`CB_MAKE_SEQ_OF` も `CB_OBJ_TO_HANDLE` も呼ばない）。`str` の欄へ入る連結は一時の置き場へ作って欄へ移す（`CB_STR_CONCAT` を
 /// 呼ばない）。ほかの引数（リテラルの `str`）は `CB_INIT_SLOTS_AT` が入れる（`list` は種類 3 のまま並べ、写した欄は飛ばす）。外れた道
-/// （今までの道）だけ、塊の番地からハンドルを作り、置き場の `str` をアリーナへ移す。
+/// （今までの道）だけ、ブロックのポインタからハンドルを作り、置き場の `str` をアリーナへ移す。
 #[test]
 fn list_locals_are_passed_to_constructions_by_address() {
     const SRC: &str = "class T:
@@ -665,12 +665,12 @@ fn any_field(let n: int) -> int:
     let list_handles = |b: &[String]| b.iter().filter(|l| l.starts_with("%_r") && l.contains("call i64 (ptr, i32)") && l.ends_with(&format!(", i32 {list_kind})"))).count();
     let s = body("slot_impl");
     assert_eq!((list_news(&s), calls(&s, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{s:?}");
-    // `let t` は番地で持つローカル（アリーナに積まずに作る）。リテラルの `str` は箇所ごとの箱を置き場へ置いて欄へ（3-21 の ⅺ）、`list` は
-    // 写して番地へ
+    // `let t` はポインタで持つローカル（アリーナに積まずに作る）。リテラルの `str` は箇所ごとの箱を置き場へ置いて欄へ（3-21 の ⅺ）、`list` は
+    // 写してポインタへ
     assert_eq!((init_slots(&s), calls(&s, super::super::CB_COPY_NUM_LIST), s.iter().filter(|l| l.contains("call void @_ar_str_lit_into(")).count()), (0, 1, 1), "{s:?}");
     // `list` のハンドルを作るのは外れた道（`CB_CONSTRUCT_ARGS`）の 1 か所だけ
     assert_eq!(list_handles(&s), 1, "{s:?}");
-    // 札つきの欄（`Any`）へ入る `list` は残りの引数で、`CB_INIT_SLOTS` へ塊の番地のまま渡す（種類 3）
+    // 札つきの欄（`Any`）へ入る `list` は残りの引数で、`CB_INIT_SLOTS` へブロックのポインタのまま渡す（種類 3）
     let a = body("any_field_impl");
     assert_eq!((init_slots(&a), calls(&a, super::super::CB_COPY_NUM_LIST)), (1, 0), "{a:?}");
     assert!(a.iter().any(|l| l.contains("store i64 3, ptr")), "the block is passed as kind 3: {a:?}");

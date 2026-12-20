@@ -229,7 +229,7 @@ impl<'a> GenCtx<'a> {
     /// 当てはまるのは、左の静的な型がこのモジュールのクラスで、そのメソッドをコンパイルしてあり、`NotImplemented` を返さず
     /// （[`DispatchTables::new`]）、右の静的な型が数・文字列・真偽値・このモジュールのクラスと分かっているとき。左のクラスが
     /// 演算子のメソッドを持てば必ず左が先（Arrow のクラスは継承しないので、右の派生クラスが先に試されることは無い）。
-    /// `own_key`（演算の式の番地）に印が付いていれば（[`Self::owned_operator_of`]）、メソッドの `_own` を呼んで生成の形で返す（3-24 の ⅹⅹⅳ）。
+    /// `own_key`（演算の式のポインタ）に印が付いていれば（[`Self::owned_operator_of`]）、メソッドの `_own` を呼んで生成の形で返す（3-24 の ⅹⅹⅳ）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_operator_call(
         &mut self,
         op: &BinOp,
@@ -349,7 +349,7 @@ impl<'a> GenCtx<'a> {
         c
     }
 
-    /// 印を付けた演算（`own_key` が `owned_build_for` にある）で、受け手のクラスが確かで、メソッドが持っている番地で返すなら、`_own` を呼んで
+    /// 印を付けた演算（`own_key` が `owned_build_for` にある）で、受け手のクラスが確かで、メソッドが持っているポインタで返すなら、`_own` を呼んで
     /// 生成の形（`owned_built`）で返す（3-24 の ⅹⅹⅳ・`x.m(..)` の [`Self::gen_call`] と同じ）。ほかは何も出さずに `None`。
     #[allow(clippy::too_many_arguments)]
     fn emit_own_operator(
@@ -557,8 +557,8 @@ impl<'a> GenCtx<'a> {
 
     /// 演算子のメソッドを直接呼ぶ前の受け手 `h`（式 `recv`）の確かめ（3-24 の ⅹⅸ）。メソッドの呼び出しと同じく、`self` と型注釈の付いた
     /// 仮引数（[`Self::receiver_class`] の `guarded` が偽）は確かめずに `None`（型検査が呼び出しで確かめる・外れた道も出さない）。
-    /// ほかは [`Self::emit_method_guard`]（受け手の塊を覚えていれば塊の語 1 で確かめ、外れたら `CB_METHOD_GUARD`）で分岐して当たりの塊に
-    /// 入り、外れの塊の名前と、当たりの道で呼ばれる側へ渡す受け手の塊（空でありうる）を返す。
+    /// ほかは [`Self::emit_method_guard`]（受け手のブロックを覚えていればブロックのバイト 8〜15 で確かめ、外れたら `CB_METHOD_GUARD`）で分岐して当たりのブロックに
+    /// 入り、外れのブロックの名前と、当たりの道で呼ばれる側へ渡す受け手のブロック（空でありうる）を返す。
     /// ⚠ 以前は演算子だけ、どの受け手でも毎回 `CB_METHOD_GUARD` を呼んでいた。
     fn emit_operator_guard(&mut self, recv: &Expr, sym: &str, class: &str, h: &str) -> Option<(String, Option<String>)> {
         if self.receiver_class(recv).is_some_and(|r| !r.guarded) {
@@ -570,7 +570,7 @@ impl<'a> GenCtx<'a> {
         Some((b_miss, blk))
     }
 
-    /// 受け手 `h` のクラスがこのモジュールの `class` かを確かめて分岐する。当たりの塊に入り、外れの塊の名前を返す。
+    /// 受け手 `h` のクラスがこのモジュールの `class` かを確かめて分岐する。当たりのブロックに入り、外れのブロックの名前を返す。
     fn emit_class_guard(&mut self, h: &str, class: &str, need_mut: bool) -> String {
         let cell = self.ic_cell();
         let cptr = self.str_const(class.as_bytes());

@@ -1,6 +1,6 @@
 // shared_text.rs — 文字列の値（`Value::Str`・`Expr::Str`）の中身（speed_plan.md 2-32・object_memory_plan.md D-11 / 3-6）。
 //
-// `Rc<str>` と同じく、16 バイトの頭（参照の数・書いた長さ・入る長さ）の後ろに中身を置く、参照を数える文字列。値は箱の番地だけ
+// `Rc<str>` と同じく、16 バイトの頭（参照の数・書いた長さ・入る長さ）の後ろに中身を置く、参照を数える文字列。値は箱のポインタだけ
 // （8 バイト）で、長さは箱の頭の書いた長さ（`used`）。違うのは**中身の後ろに余白を持てる**こと: 持ち主が自分の値を結果で置き換える
 // 連結（`s += x` / `s = s + x`・[`SharedText::push_replacing`]・[`SharedText::join_as`]）は、箱を指す値がその持ち主の 1 つだけ（参照の数が 1）で余白が足りれば、
 // 余白へ書き足して箱の長さを伸ばす（確保も写しも無い・CPython の形）。ほかの連結（[`SharedText::join`]）はいつも新しい箱に作る
@@ -8,7 +8,7 @@
 //
 // ⚠ 参照の数に入らない写しが箱を見ている間は、その箱を伸ばしてはいけない（見る値の長さまで変わる）。参照の数に入らない写しは、生成コードが
 //   アリーナの同じ欄をハンドルで共有する形（`let t = s`・引数・`sound_plain`）、仮引数の置き場が借りる形（field 153・`%_bpa`）、
-//   `ElemRef::view`、連結の部分の種類 4（欄・置き場の番地）だけで、どれも置き換える連結の先頭（伸ばす箱）にならない
+//   `ElemRef::view`、連結の部分の種類 4（欄・置き場のポインタ）だけで、どれも置き換える連結の先頭（伸ばす箱）にならない
 //   （object_memory_plan.md 3-13 の ⅴ）。2-5 の試作は、ハンドルを共有したまま参照の数で伸ばしたので `s += "d"` で `t` まで変わった。
 //
 // ⚠ 参照の数は、共有中の bit（[`TEXT_SHARED`]）が立った箱だけ原子的。印の無い値はスレッドへ送るとき作り直す（`Value::deep_clone`・
@@ -81,8 +81,8 @@ struct TextHead {
 
 const HEAD_BYTES: usize = std::mem::size_of::<TextHead>();
 
-/// 生成コード（ネイティブ codegen の `@_ar_text_len` など）が `str` の欄・置き場（`SharedText` の番地）から長さと中身を読むための並び
-/// （object_memory_plan.md 3-1 の ⅴ の ⑤・3-6）: 箱の番地の位置（`SharedText` の先頭から）、書いた長さ（`u32`）の位置と中身の位置
+/// 生成コード（ネイティブ codegen の `@_ar_text_len` など）が `str` の欄・置き場（`SharedText` のポインタ）から長さと中身を読むための並び
+/// （object_memory_plan.md 3-1 の ⅴ の ⑤・3-6）: 箱のポインタの位置（`SharedText` の先頭から）、書いた長さ（`u32`）の位置と中身の位置
 /// （どちらも箱の先頭から）。⚠ 並びを変えたら `arc_format::OBJECT_LAYOUT` を上げること（古い `.arc` は数を埋め込んでいる）。
 #[allow(dead_code)] // VS Code 拡張の解析器（`crates/arrow-frontend`）はネイティブ codegen を持たない
 pub(crate) const TEXT_HEAD_OFFSET: usize = std::mem::offset_of!(SharedText, head);
@@ -99,12 +99,12 @@ const MAX_CAPACITY: usize = if usize::BITS == 64 { u32::MAX as usize } else { (1
 
 /// 参照を数える文字列（このファイルの先頭）。`&str` として読む（`Deref`）。複製は参照の数を足すだけ。
 ///
-/// - `head`（`NonNull<TextHead>`）: 中身と長さを持つ箱（値は箱の番地だけの 8 バイト・object_memory_plan.md D-11）
+/// - `head`（`NonNull<TextHead>`）: 中身と長さを持つ箱（値は箱のポインタだけの 8 バイト・object_memory_plan.md D-11）
 /// - 関数: `build`・`append`・`join`・`join_as`・`push_replacing`・`identity_ptr`・（テスト用）`ptr_eq`・`ref_count`。`&str` / `String` などからは `From`
 ///   （必ず作り直す）
 ///
-/// ⚠ 並びは決めてある（`repr(C)`・箱の番地だけ・object_memory_plan.md 3-13・3-6）: 生成コードは `str` のローカルの置き場・インスタンスの
-///   `str` の欄をこの並びで持ち、持っている番地の後始末（`owned.rs`）が語を箱の番地として読んで参照の数を引く。箱の番地が空の置き場は
+/// ⚠ 並びは決めてある（`repr(C)`・箱のポインタだけ・object_memory_plan.md 3-13・3-6）: 生成コードは `str` のローカルの置き場・インスタンスの
+///   `str` の欄をこの並びで持ち、持っているポインタの後始末（`owned.rs`）がその 8 バイトを箱のポインタとして読んで参照の数を引く。箱のポインタが空の置き場は
 ///   値を持たない（`Option<SharedText>` の `None` と同じ並び）。
 #[repr(C)]
 pub struct SharedText {
@@ -236,7 +236,7 @@ impl SharedText {
         Self::build(self.len(), roomy_capacity(self.len() + add), |w| w.push(self))
     }
 
-    /// 値の同一性の番地（束縛メソッドの受け手の比較）: 箱の番地（D-11 では 1 つの箱は 1 つの値）。
+    /// 値の同一性のポインタ（束縛メソッドの受け手の比較）: 箱のポインタ（D-11 では 1 つの箱は 1 つの値）。
     pub(crate) fn identity_ptr(&self) -> *const () {
         self.head.as_ptr() as *const ()
     }
@@ -293,11 +293,11 @@ fn release(head: NonNull<TextHead>) {
     }
 }
 
-/// 参照の数の語の、共有中の bit（非同期タスクへ渡した文字列・object_memory_plan.md D-2・2-7）。立っていれば数を原子的な命令で
+/// 参照の数の 8 バイトの、共有中の bit（非同期タスクへ渡した文字列・object_memory_plan.md D-2・2-7）。立っていれば数を原子的な命令で
 /// 増減する（`interpreter::value::inst_ref::mgmt` と同じ考え）。一度立てたら下ろさない。
 pub(crate) const TEXT_SHARED: usize = 1 << (usize::BITS - 1);
 
-/// 参照の数の増減の前に、語 `w` が放した箱（参照の数 0）のものでないかを確かめる（object_memory_plan.md 3-8・
+/// 参照の数の増減の前に、参照の数の 8 バイト `w` が放した箱（参照の数 0）のものでないかを確かめる（object_memory_plan.md 3-8・
 /// `crate::obj_census::POISON_ON` のビルドだけ・定数で消える）。
 #[inline(always)]
 fn check_live(w: usize) {
@@ -307,7 +307,7 @@ fn check_live(w: usize) {
 }
 
 impl SharedText {
-    /// 参照の数の語（`AtomicUsize` として読み書きする: 共有中の文字列は別のスレッドが同時に増減しうる）。
+    /// 参照の数の 8 バイト（`AtomicUsize` として読み書きする: 共有中の文字列は別のスレッドが同時に増減しうる）。
     #[inline(always)]
     fn refs(&self) -> &std::sync::atomic::AtomicUsize {
         // SAFETY: `self` が箱を生かしている。`AtomicUsize` は `usize` と同じ並び
@@ -327,8 +327,8 @@ impl SharedText {
 // ⚠ 拡張の wasm（`crates/arrow-frontend`）は使わない（exe のインタープリタの `value::owned_addr` だけが使う）
 #[allow(dead_code)]
 impl SharedText {
-    /// 中身が `capacity` バイト入る空の箱（参照の数 1・書いた長さ 0）を作り、頭の番地を返す（生成コードが中身と書いた長さを書く・
-    /// 実行時の表の `text_alloc`・object_memory_plan.md 3-22 の ⅰ）。返した番地は呼ぶ側の持つ 1 つの参照。例: `SharedText::alloc_box(16)`。
+    /// 中身が `capacity` バイト入る空の箱（参照の数 1・書いた長さ 0）を作り、頭のポインタを返す（生成コードが中身と書いた長さを書く・
+    /// 実行時の表の `text_alloc`・object_memory_plan.md 3-22 の ⅰ）。返したポインタは呼ぶ側の持つ 1 つの参照。例: `SharedText::alloc_box(16)`。
     pub(crate) fn alloc_box(capacity: usize) -> *mut u8 {
         let text = Self::build(0, capacity, |_| {});
         let p = text.head_ptr();
@@ -336,12 +336,12 @@ impl SharedText {
         p
     }
 
-    /// 箱の頭（参照の数の語 `refs`）の番地（生成コードの持つ番地・object_memory_plan.md 3-9・`owned_addr`）。
+    /// 箱の頭（参照の数の 8 バイト `refs`）のポインタ（生成コードの持つポインタ・object_memory_plan.md 3-9・`owned_addr`）。
     pub(crate) fn head_ptr(&self) -> *mut u8 {
         self.head.as_ptr().cast()
     }
 
-    /// 箱の頭の番地 `p` の参照の数を 1 足す（`owned_addr::retain`・[`Clone`] と同じ確かめ）。
+    /// 箱の頭のポインタ `p` の参照の数を 1 足す（`owned_addr::retain`・[`Clone`] と同じ確かめ）。
     ///
     /// # Safety
     /// `p` は生きている箱の [`Self::head_ptr`]。
@@ -351,7 +351,7 @@ impl SharedText {
         std::mem::forget((*t).clone());
     }
 
-    /// 箱の頭の番地 `p` の参照を 1 つ手放す（0 になったら放す・`owned_addr::release`・[`Drop`] と同じ）。
+    /// 箱の頭のポインタ `p` の参照を 1 つ手放す（0 になったら放す・`owned_addr::release`・[`Drop`] と同じ）。
     ///
     /// # Safety
     /// `p` は生きている箱の [`Self::head_ptr`] で、呼ぶ側が参照を 1 つ持っていること。

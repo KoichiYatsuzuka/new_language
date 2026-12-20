@@ -1,31 +1,31 @@
-// llvm_codegen/owned.rs — 持っている番地・借りた番地（object_memory_plan.md 3-9・D-8 / D-9 の包む段）。
+// llvm_codegen/owned.rs — 持っているポインタ・借りたポインタ（object_memory_plan.md 3-9・D-8 / D-9 の包む段）。
 //
-// 生成コードが物（インスタンス・`list` / `dict` / `set`・文字列の箱）を塊の語 0 の番地で持つための骨組み:
-// - 値の種類: [`Addr`]（番地のレジスタ・持っているか借りたか〔[`Own`]〕・静的な型〔[`ObjTy`]〕）
-// - 参照の数の増減: [`GenCtx::emit_rc`] の 1 か所だけが出す（共有中でなく生きていて上限に届かない語は命令で、ほかはコールバック
+// 生成コードが物（インスタンス・`list` / `dict` / `set`・文字列の箱）をブロックの先頭へのポインタで持つための骨組み:
+// - 値の種類: [`Addr`]（ポインタのレジスタ・持っているか借りたか〔[`Own`]〕・静的な型〔[`ObjTy`]〕）
+// - 参照の数の増減: [`GenCtx::emit_rc`] の 1 か所だけが出す（共有中でなく生きていて上限に届かない管理用の 8 バイトは命令で、ほかはコールバック
 //   `CB_OBJ_RC_SLOW`。最後の参照を手放すのも遅い道で、そこで放す）
-// - 持っている番地を入れたローカル: 置き場（[`OwnedSlot`]・入口で null）に置き、文の並びの終わり（`gen_stmts`）と、そこを抜ける
+// - 持っているポインタを入れたローカル: 置き場（[`OwnedSlot`]・入口で null）に置き、文の並びの終わり（`gen_stmts`）と、そこを抜ける
 //   全部の道で手放す: `return`・`break` / `continue`（`loop_owned_depth`）・`block_return`（`BlockCtx::owned_depth`）・`finally` を
 //   走らせて抜ける道（`emit_finallys`）・`except` への飛び（`TryCtx::owned`）・誤りを積んで戻る道（`emit_fn_return_after_error`）。
 //   手放した置き場は null に戻す（同じ置き場をもう一度手放す道があっても 2 回減らさない）
 // - ハンドルとの行き来: ハンドルを期待する所へは [`GenCtx::addr_to_handle`]（アリーナへ積む・`CB_OBJ_TO_HANDLE`）、ハンドルからは
-//   [`GenCtx::borrow_from_handle`]（借りた番地・`CB_HANDLE_OBJ`）
+//   [`GenCtx::borrow_from_handle`]（借りたポインタ・`CB_HANDLE_OBJ`）
 //
-// ⚠ この段（3-9）では番地を作る所は試験用の印（[`owned_test_from_env`]・`AR_OWNED_ADDR_TEST=1` で `--compile`）でだけ有効にする:
-//   `let` / `mut` で束縛した物を、変数のハンドルとは別に持っている番地でも持ち（[`GenCtx::owned_test_decl`]）、番地からハンドルへ
+// ⚠ この段（3-9）ではポインタを作る所は試験用の印（[`owned_test_from_env`]・`AR_OWNED_ADDR_TEST=1` で `--compile`）でだけ有効にする:
+//   `let` / `mut` で束縛した物を、変数のハンドルとは別に持っているポインタでも持ち（[`GenCtx::owned_test_decl`]）、ポインタからハンドルへ
 //   戻した値を変数に入れる。動作は変えず（同じ物を指す）、後始末の道を `scripts/obj_census.ps1 -OwnedTest` で確かめる。印が無いとき
-//   置き場は 1 つも作られず、生成 IR は変わらない（`scripts/compare_native_ir.ps1`）。番地を値として流すのは 3-10 から。
+//   置き場は 1 つも作られず、生成 IR は変わらない（`scripts/compare_native_ir.ps1`）。ポインタを値として流すのは 3-10 から。
 
 use crate::interpreter::value::owned_addr::HeapKind;
 use crate::type_check::InferredType;
 use super::*;
 
-/// 番地の指す物の静的な型。
+/// ポインタの指す物の静的な型。
 ///
 /// - `Instance(クラス)`: インスタンス
 /// - `List(要素の型)`: `list[T]`（`list` は `Any`）
 /// - `Dict` / `Set`: `dict` / `set`
-/// - `Str`: 文字列の箱（⚠ 番地だけからはハンドルに戻せない・`value::owned_addr` の先頭）
+/// - `Str`: 文字列の箱（⚠ ポインタだけからはハンドルに戻せない・`value::owned_addr` の先頭）
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum ObjTy {
     Instance(String),
@@ -47,7 +47,7 @@ impl ObjTy {
         }
     }
 
-    /// 静的な型が番地で持てる物なら、その型。ほか（数・タプル・共用体・Python の物など）は `None`（ハンドルのまま）。
+    /// 静的な型がポインタで持てる物なら、その型。ほか（数・タプル・共用体・Python の物など）は `None`（ハンドルのまま）。
     ///
     /// 例: `ObjTy::of(&InferredType::ListOf(Box::new(InferredType::Int)))` は `Some(ObjTy::List(Int))`
     pub(super) fn of(t: &InferredType) -> Option<ObjTy> {
@@ -63,25 +63,25 @@ impl ObjTy {
         })
     }
 
-    /// 番地からハンドルへ戻せるか（文字列は長さが要る・D-11 の後）。
+    /// ポインタからハンドルへ戻せるか（文字列は長さが要る・D-11 の後）。
     fn has_handle(&self) -> bool {
         !matches!(self, ObjTy::Str)
     }
 }
 
-/// 番地を持っているか（参照の数を 1 つ持つ・手放すときに減らす）、借りたか（数えない・ほかの持ち主が生かしている間だけ使う）。
+/// ポインタを持っているか（参照の数を 1 つ持つ・手放すときに減らす）、借りたか（数えない・ほかの持ち主が生かしている間だけ使う）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Own {
     Owned,
     Borrowed,
 }
 
-/// 生成コードの番地の値。
+/// 生成コードのポインタの値。
 ///
-/// - `reg`: 番地のレジスタ（LLVM の `ptr`）
+/// - `reg`: ポインタのレジスタ（LLVM の `ptr`）
 /// - `own`: 持っているか借りたか
 /// - `obj`: 指す物の静的な型
-/// - `nullable`: 空でありうるか（ハンドルから借りた番地は、値がその種類の物でなければ空）
+/// - `nullable`: 空でありうるか（ハンドルから借りたポインタは、値がその種類の物でなければ空）
 #[derive(Clone, Debug)]
 pub(super) struct Addr {
     pub(super) reg: String,
@@ -90,7 +90,7 @@ pub(super) struct Addr {
     pub(super) nullable: bool,
 }
 
-/// 持っている番地を入れたローカルの置き場（入口で null・`GenCtx::owned_scopes` に宣言の順に積む）。
+/// 持っているポインタを入れたローカルの置き場（入口で null・`GenCtx::owned_scopes` に宣言の順に積む）。
 ///
 /// - `name`: 変数の名前（代入で引く）
 /// - `al`: 置き場（`alloca ptr`）のレジスタ
@@ -109,9 +109,9 @@ pub(super) fn owned_test_from_env() -> bool {
 
 impl<'a> GenCtx<'a> {
     /// 参照の数を 1 足す（`delta` = 1）か、参照を 1 つ手放す（`delta` = -1・0 になったら放す）命令を出す。参照の数を増減する
-    /// 命令はここだけが出す（3-9）。`p` は空でない番地のレジスタ。
+    /// 命令はここだけが出す（3-9）。`p` は空でないポインタのレジスタ。
     ///
-    /// 速い道は、共有中でなく生きていて上限に届かない語（足すときは数が 1 以上、手放すときは 2 以上）で、語をふつうに増減する
+    /// 速い道は、共有中でなく生きていて上限に届かない管理用の 8 バイト（足すときは数が 1 以上、手放すときは 2 以上）で、それをふつうに増減する
     /// （`Relaxed` の読み書き・Rust の `inst_ref::mgmt` と同じ）。ほか（共有中・最後の参照・放した物の印・上限）は
     /// `CB_OBJ_RC_SLOW` がRust の参照と同じ規則で行う（共有中は原子的な命令・最後の参照なら放す・印なら止める）。ただし `str` の箱を
     /// 手放す遅い道は `@_ar_text_drop`（最後の参照なら exe の解放の関数で放す・3-23 の ⅰ）、インスタンスは `@_ar_inst_drop`（3-23 の ⅲ）。
@@ -148,7 +148,7 @@ impl<'a> GenCtx<'a> {
             self.note_cb_use(CB_OBJ_RC_SLOW);
             self.ec(&format!("call void @_ar_text_drop(ptr {p})"));
         } else if kind == HeapKind::List && delta < 0 {
-            // `list` は、最後の参照で数の並びなら生成コードが領域と塊を放す（`heap_ops` の `@_ar_list_drop`・3-23 の ⅳ）
+            // `list` は、最後の参照で数の並びなら生成コードが領域とブロックを放す（`heap_ops` の `@_ar_list_drop`・3-23 の ⅳ）
             self.note_cb_use(CB_OBJ_RC_SLOW);
             self.ec(&format!("call void @_ar_list_drop(ptr {p})"));
         } else if kind == HeapKind::Instance && delta < 0 {
@@ -162,7 +162,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_done);
     }
 
-    /// 番地 `p` が空でなければ [`Self::emit_rc`] する。
+    /// ポインタ `p` が空でなければ [`Self::emit_rc`] する。
     fn emit_rc_nullable(&mut self, p: &str, kind: HeapKind, delta: i32) {
         if self.terminated {
             return;
@@ -177,7 +177,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_done);
     }
 
-    /// 借りた番地を持っている番地にする（参照の数を 1 足す）。
+    /// 借りたポインタを持っているポインタにする（参照の数を 1 足す）。
     pub(super) fn retain(&mut self, a: Addr) -> Addr {
         debug_assert_eq!(a.own, Own::Borrowed, "only a borrowed address is retained");
         let kind = a.obj.heap_kind();
@@ -188,7 +188,7 @@ impl<'a> GenCtx<'a> {
         Addr { own: Own::Owned, ..a }
     }
 
-    /// 持っている番地を手放す（参照の数を 1 減らし、0 なら放す）。
+    /// 持っているポインタを手放す（参照の数を 1 減らし、0 なら放す）。
     pub(super) fn release(&mut self, a: Addr) {
         debug_assert_eq!(a.own, Own::Owned, "only an owned address is released");
         let kind = a.obj.heap_kind();
@@ -198,15 +198,15 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// ハンドル `h` の値が `obj` の種類の物なら、その借りた番地（でなければ空・`CB_HANDLE_OBJ`）。番地は、そのハンドルの欄が値を
+    /// ハンドル `h` の値が `obj` の種類の物なら、その借りたポインタ（でなければ空・`CB_HANDLE_OBJ`）。ポインタは、そのハンドルの欄が値を
     /// 持っている間だけ使える。
     pub(super) fn borrow_from_handle(&mut self, h: &str, obj: ObjTy) -> Addr {
         let r = self.call_cb(CB_HANDLE_OBJ, &[format!("i64 {h}"), format!("i32 {}", obj.heap_kind().code())]);
         Addr { reg: r, own: Own::Borrowed, obj, nullable: true }
     }
 
-    /// 番地をハンドルにする（アリーナへ積む・参照の数を 1 足す・`CB_OBJ_TO_HANDLE`）。番地は変わらない（持っていれば持ったまま）。
-    /// 空でありうる番地は、空なら `fallback` のハンドル。文字列の番地は渡さない（[`ObjTy::has_handle`]）。
+    /// ポインタをハンドルにする（アリーナへ積む・参照の数を 1 足す・`CB_OBJ_TO_HANDLE`）。ポインタは変わらない（持っていれば持ったまま）。
+    /// 空でありうるポインタは、空なら `fallback` のハンドル。文字列のポインタは渡さない（[`ObjTy::has_handle`]）。
     pub(super) fn addr_to_handle(&mut self, a: &Addr, fallback: &str) -> String {
         assert!(a.obj.has_handle(), "a str address has no handle until D-11 (object_memory_plan.md 3-6)");
         let kind = a.obj.heap_kind().code();
@@ -228,7 +228,7 @@ impl<'a> GenCtx<'a> {
         r
     }
 
-    /// インスタンスの持っている番地 `p`（空でありうる）をハンドルにする（空なら `fallback`・[`Self::addr_to_handle`]）。番地で持つ
+    /// インスタンスの持っているポインタ `p`（空でありうる）をハンドルにする（空なら `fallback`・[`Self::addr_to_handle`]）。ポインタで持つ
     /// ローカル（3-10 の ⅱ・`owned_locals.rs`）の外れた道と安全網が使う。
     pub(super) fn owned_inst_handle(&mut self, p: &str, fallback: &str) -> String {
         // クラスの名前は種類の番号にしか使わない
@@ -236,9 +236,9 @@ impl<'a> GenCtx<'a> {
         self.addr_to_handle(&a, fallback)
     }
 
-    /// 名前 `name` の持っている番地の置き場を作り（入口で null）、スコープの表に積む。
+    /// 名前 `name` の持っているポインタの置き場を作り（入口で null）、スコープの表に積む。
     pub(super) fn new_owned_slot(&mut self, name: &str, obj: ObjTy) -> String {
-        // `str` の置き場は `%_osN`（`SharedText` の並び: 箱の番地だけの 8 バイト・3-13・3-6。後始末は語を箱の番地として読む）、ほかは `%_owN`
+        // `str` の置き場は `%_osN`（`SharedText` の並び: 箱のポインタだけの 8 バイト・3-13・3-6。後始末はその 8 バイトを箱のポインタとして読む）、ほかは `%_owN`
         let al = format!("{}{}", if obj == ObjTy::Str { "%_os" } else { "%_ow" }, self.reg);
         self.reg += 1;
         self.ea(&format!("{al} = alloca ptr, align 8"));
@@ -247,7 +247,7 @@ impl<'a> GenCtx<'a> {
         al
     }
 
-    /// 置き場 `slot` へ持っている番地 `a` を入れ（置き場が持つ）、前に持っていた番地を手放す。
+    /// 置き場 `slot` へ持っているポインタ `a` を入れ（置き場が持つ）、前に持っていたポインタを手放す。
     fn put_owned(&mut self, slot: &OwnedSlot, a: Addr) {
         debug_assert_eq!(a.own, Own::Owned, "a slot holds owned addresses");
         let old = self.fresh_reg();
@@ -290,13 +290,13 @@ impl<'a> GenCtx<'a> {
         self.new_owned_slot("", obj)
     }
 
-    /// 一時の置き場 `al` の番地を手放して空にし、表から外す（3-10 の ⅲ: 番地で渡した生成の結果を、呼んだ後で放す）。
+    /// 一時の置き場 `al` のポインタを手放して空にし、表から外す（3-10 の ⅲ: ポインタで渡した生成の結果を、呼んだ後で放す）。
     pub(super) fn release_temp_owned(&mut self, al: &str) {
         self.drop_temp_owned(al);
         self.forget_owned_slot(al);
     }
 
-    /// 一時の置き場 `al` の番地をこの位置で手放して空にする（表には残す・ほかの道で移す呼ぶ側が、全部の道を出した後で外す）。
+    /// 一時の置き場 `al` のポインタをこの位置で手放して空にする（表には残す・ほかの道で移す呼ぶ側が、全部の道を出した後で外す）。
     pub(super) fn drop_temp_owned(&mut self, al: &str) {
         if let Some(d) = self.owned_scopes.iter().position(|s| s.al == al) {
             self.drop_owned_range(d, d + 1);
@@ -308,9 +308,9 @@ impl<'a> GenCtx<'a> {
         self.owned_scopes.retain(|s| s.al != al);
     }
 
-    /// `r` がアリーナに積まずに作った生成の結果（`owned_built`）なら、番地の参照をアリーナへ移したハンドル（今までの道を通ったなら
+    /// `r` がアリーナに積まずに作った生成の結果（`owned_built`）なら、ポインタの参照をアリーナへ移したハンドル（今までの道を通ったなら
     /// その結果のハンドル）にして返す（`CB_OBJ_GIVE_HANDLE`・一時の置き場は空にする）。ほかの値は `r` のまま。返したハンドルは
-    /// 今までの生成の結果と同じ扱い（作りたて・生成の結果・塊の番地）。`forget` なら一時の置き場を表から外す（ほかの道で欄へ移す
+    /// 今までの生成の結果と同じ扱い（作りたて・生成の結果・ブロックのポインタ）。`forget` なら一時の置き場を表から外す（ほかの道で欄へ移す
     /// 呼ぶ側は、全部の道を出した後で外す）。
     pub(super) fn settle_owned(&mut self, r: &str, forget: bool) -> String {
         // 置き場へ作った生成の引数の `str`（3-14 の ⅲ）: 置き場の値をアリーナへ移す（置き場は空になる・空なら誤りが積まれていて `None`）
@@ -345,7 +345,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_done);
         let nr = self.fresh_reg();
         self.ec(&format!("{nr} = phi i64 [ {h}, %{give_end} ], [ {r}, %{from} ]"));
-        // どちらの道でも置き場は空（番地が null なら置き場は初めから空。道によらず書くので、後始末の道のたどり〔単体テスト〕と合う）
+        // どちらの道でも置き場は空（ポインタが null なら置き場は初めから空。道によらず書くので、後始末の道のたどり〔単体テスト〕と合う）
         self.ec(&format!("store ptr null, ptr {al}"));
         self.fresh_regs.insert(nr.clone());
         self.built_regs.insert(nr.clone());
@@ -361,14 +361,14 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 試験用の印で番地を作るか（typed の変種と番地で呼ぶ変種はコールバックを持たないので作らない）。
+    /// 試験用の印でポインタを作るか（typed の変種とポインタで呼ぶ変種はコールバックを持たないので作らない）。
     fn owned_test_active(&self) -> bool {
         self.owned_test && !self.typed_mode && !self.blk_mode
     }
 
-    /// 試験用の印（3-9）: `let` / `mut` の `name` に束縛するハンドル `h`（式 `expr` の値）が番地で持てる型なら、その物を借りて
-    /// 参照の数を足し、新しい置き場に持つ。変数へは、番地からハンドルへ戻した値（同じ物）を返す（行き来の変換を通す）。
-    /// 印が無い・番地で持てない型なら `h` のまま。
+    /// 試験用の印（3-9）: `let` / `mut` の `name` に束縛するハンドル `h`（式 `expr` の値）がポインタで持てる型なら、その物を借りて
+    /// 参照の数を足し、新しい置き場に持つ。変数へは、ポインタからハンドルへ戻した値（同じ物）を返す（行き来の変換を通す）。
+    /// 印が無い・ポインタで持てない型なら `h` のまま。
     pub(super) fn owned_test_decl(&mut self, name: &str, h: &str, expr: &Expr) -> String {
         if !self.owned_test_active() || self.terminated {
             return h.to_string();
@@ -387,7 +387,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 試験用の印（3-9）: 置き場のある変数 `name` へハンドル `h` を代入した。同じ種類の物なら新しく持ち、前に持っていた番地を
+    /// 試験用の印（3-9）: 置き場のある変数 `name` へハンドル `h` を代入した。同じ種類の物なら新しく持ち、前に持っていたポインタを
     /// 手放す（違う種類の値なら置き場は空になる）。
     pub(super) fn owned_test_assign(&mut self, name: &str, h: &str) {
         if !self.owned_test_active() || self.terminated {

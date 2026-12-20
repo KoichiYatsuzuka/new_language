@@ -1,4 +1,4 @@
-# native_tagged_objects_module.ar — 札つきの欄（`Any`・Union などのフィールド）へ作りたてのインスタンスと連結の `str` を番地のまま移す
+# native_tagged_objects_module.ar — 札つきの欄（`Any`・Union などのフィールド）へ作りたてのインスタンスと連結の `str` をポインタのまま移す
 # （object_memory_plan.md 3-21 の ⅸ）。gate/ffi/native_tagged_objects.ar が読む
 
 class Node:
@@ -19,7 +19,7 @@ class Holder:
     mut any: Any
     mut either: Union[Node, str, None]
 
-# 番地で受け取る `mut` 仮引数の欄へ周ごとに書く（前の値はインスタンス・文字列・None）
+# ポインタで受け取る `mut` 仮引数の欄へ周ごとに書く（前の値はインスタンス・文字列・None）
 fn churn(mut h: Holder, let n: int) -> int:
     mut total = 0
     for i in range(n):
@@ -41,7 +41,7 @@ fn leaf_value(mut h: Holder, let v: int) -> int:
         return a.v
     return -1
 
-# 番地で持つローカルの欄に鎖をつなぐ（後ろから作る・鎖の長さを数える）
+# ポインタで持つローカルの欄に鎖をつなぐ（後ろから作る・鎖の長さを数える）
 fn chain(let n: int) -> list[int]:
     mut head = Node(0, None, "head")
     for i in range(n):

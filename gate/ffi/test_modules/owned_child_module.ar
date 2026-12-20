@@ -1,4 +1,4 @@
-# owned_child_module.ar — 番地で持つローカル・番地で受け取る仮引数の子の数のフィールド `p.c.f` を、親の塊の欄から子の番地を読んで
+# owned_child_module.ar — ポインタで持つローカル・ポインタで受け取る仮引数の子の数のフィールド `p.c.f` を、親のブロックの欄から子のポインタを読んで
 # 読み書きする（object_memory_plan.md 3-10 の ⅵ）。gate/ffi/owned_child.ar が読む
 
 class V:
@@ -39,11 +39,11 @@ fn child_err(let n: int) -> float:
     b.at.x = fail_if(n)
     return b.at.x + b.vel.y
 
-# 番地で受け取る `let` 仮引数の子を読む
+# ポインタで受け取る `let` 仮引数の子を読む
 fn energy(let b: Node, let k: float) -> float:
     return k * (b.vel.x * b.vel.x + b.vel.y * b.vel.y) + b.w
 
-# 生成と `let` のローカルを番地で渡す
+# 生成と `let` のローカルをポインタで渡す
 fn pass_param(let n: int) -> float:
     let b = Node("p", V(0.0, 0.0), V(float(n), 2.0), 1.0)
     return energy(b, 0.5) + energy(Node("q", V(0.0, 0.0), V(1.0, 1.0), 0.0), 1.0)

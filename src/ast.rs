@@ -242,7 +242,7 @@ impl ConstCell {
 }
 
 /// `list` の要素の並びの種類（object_memory_plan.md D-16・2-4 の ②）。`list[float]` は `f64` の並び、`list[int]` は `i64` の
-/// 並び、要素の型がクラス・trait などの `list` はインスタンスの塊の番地の並び（D-5・3-1 の ⅲ）、ほかは `Value` の並び。
+/// 並び、要素の型がクラス・trait などの `list` はインスタンスのブロックのポインタの並び（D-5・3-1 の ⅲ）、ほかは `Value` の並び。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum ListElemKind {
@@ -253,7 +253,7 @@ pub enum ListElemKind {
     F64 = 1,
     /// `i64` の並び（`list[int]`）
     I64 = 2,
-    /// インスタンスの塊の番地の並び（`list[クラス]`・`list[trait]` など。インスタンスでない値を入れると `Value` の並びに広がる）
+    /// インスタンスのブロックのポインタの並び（`list[クラス]`・`list[trait]` など。インスタンスでない値を入れると `Value` の並びに広がる）
     Obj = 3,
 }
 
@@ -342,14 +342,14 @@ impl std::fmt::Debug for SlotCache {
 /// 多相な呼び出し点（毎回別クラス）ではクラスの鍵の不一致でミスし、その都度再解決＋更新する
 /// （単相 IC）。
 ///
-/// クラスの鍵は、クラスの型の記述の番地を 64 で割ったもの（`ClassPtr::ic_key`・object_memory_plan.md 2-1）。
+/// クラスの鍵は、クラスの型記述子のポインタを 64 で割ったもの（`ClassPtr::ic_key`・object_memory_plan.md 2-1）。
 /// ⚠ このファイルは VS Code 拡張の wasm にも入るので、インタープリタの型（`ClassPtr`）を受けず、鍵（`u64`）を受ける。
 ///
 /// パック形式: bit 23〜63 = クラスの鍵（[`Self::KEY_BITS`] bit・0 = 未解決）、bit 21〜22 = アクセスレベル
 /// （0=Public / 1=Private / 2=Protected）、bit 0〜20 = slot インデックス（[`Self::IDX_BITS`] bit）。
 /// 1 つの `u64` に詰めるのは、ネイティブの生成コードが DLL の中の `AtomicU64` に同じ形で持ち、スレッドから読むため
-/// （2 語に分けると、別のクラスの鍵と slot を組み合わせて読みうる）。
-/// ⚠ 鍵が 0 か [`Self::KEY_BITS`] bit に収まらない（記述の番地が 2^47 以上）か、slot が収まらなければ**埋めない**（毎回遅い道で
+/// （16 バイトに分けると、別のクラスの鍵と slot を組み合わせて読みうる）。
+/// ⚠ 鍵が 0 か [`Self::KEY_BITS`] bit に収まらない（型記述子のポインタが 2^47 以上）か、slot が収まらなければ**埋めない**（毎回遅い道で
 ///   正しく引く）。収まらない鍵は、詰めた値の鍵の部分（`KEY_BITS` bit）とどれも一致しないので、照合でも当たらない。
 /// `Clone` は空キャッシュを返す（AST コピーごとに再解決）。
 #[derive(Default)]
@@ -358,7 +358,7 @@ pub struct AttrCache(pub std::cell::Cell<u64>);
 impl AttrCache {
     /// アクセスレベル定数。
     pub const PUBLIC: u8 = 0;
-    /// クラスの鍵の bit 数（番地 2^47 未満・64 バイト境界の記述なら収まる）。
+    /// クラスの鍵の bit 数（ポインタ 2^47 未満・64 バイト境界の型記述子なら収まる）。
     pub const KEY_BITS: u32 = 41;
     /// slot の bit 数。
     pub const IDX_BITS: u32 = 21;

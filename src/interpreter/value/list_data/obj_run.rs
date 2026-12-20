@@ -1,10 +1,10 @@
-// value/list_data/obj_run.rs — `list[クラス]` の番地の並び `ObjRun`（object_memory_plan.md 3-1 の ⅲ の ④・3-11 の ⅴ）。
+// value/list_data/obj_run.rs — `list[クラス]` のポインタの並び `ObjRun`（object_memory_plan.md 3-1 の ⅲ の ④・3-11 の ⅴ）。
 //
-// 番地の並び（`InstRef` の並び）を、共有の数を持つ頭 [`ObjBuf`] に置き、生成コードの `for` の入口（`native_api` の
+// ポインタの並び（`InstRef` の並び）を、共有の数を持つ頭 [`ObjBuf`] に置き、生成コードの `for` の入口（`native_api` の
 // `iter_begin_pinned`）が要素を写さずに並びごと共有できるようにする（書き込みの前に共有していれば並びを写す・写して書く）。
 //
-// 頭は `repr(C)` で並びを決めてある（共有の数・領域の番地・長さ・容量）。生成コードは `list` の塊の札（`Store::Obj` = 3）の次の語から
-// 頭の番地を読み、決まった位置から長さ・領域の番地を読む（[`OBJ_BUF_PTR_OFFSET`] / [`OBJ_BUF_LEN_OFFSET`]・3-11 の ⅴ）。
+// 頭は `repr(C)` で並びを決めてある（共有の数・領域のポインタ・長さ・容量）。生成コードは `list` のブロックの札（`Store::Obj` = 3）の次の 8 バイトから
+// 頭のポインタを読み、決まった位置から長さ・領域のポインタを読む（[`OBJ_BUF_PTR_OFFSET`] / [`OBJ_BUF_LEN_OFFSET`]・3-11 の ⅴ）。
 // ⚠ 以前（〜3-11 の ⅳ）は `Arc<Vec<InstRef>>` で、`Vec` の欄の並びも `Arc` の頭の並びも決まっていないので生成コードから読めなかった。
 //
 // ⚠ 共有するのは `for` の入口の写しだけ。`list` の写し（`Clone`）は今までどおり要素の参照を 1 つずつ足した別の並びにする:
@@ -18,11 +18,11 @@ use std::sync::atomic::{fence, AtomicUsize, Ordering};
 
 use super::super::InstRef;
 
-/// 番地の並びの頭（[`ObjRun`] / [`ObjShare`] が指す・`repr(C)`）。
+/// ポインタの並びの頭（[`ObjRun`] / [`ObjShare`] が指す・`repr(C)`）。
 ///
 /// メンバー:
 /// - `shares`: 持ち主の数（`ObjRun` 1 つと、`for` の入口が共有した [`ObjShare`] の数）。0 になったら要素と領域を捨てる
-/// - `ptr` / `len` / `cap`: 要素の領域（`Vec<InstRef>` から引き取った番地・要素の数・容量）
+/// - `ptr` / `len` / `cap`: 要素の領域（`Vec<InstRef>` から引き取ったポインタ・要素の数・容量）
 #[repr(C)]
 pub(crate) struct ObjBuf {
     shares: AtomicUsize,
@@ -33,7 +33,7 @@ pub(crate) struct ObjBuf {
 
 /// [`ObjBuf`] の中の、共有の数の位置（バイト）。
 pub(crate) const OBJ_BUF_SHARES_OFFSET: usize = std::mem::offset_of!(ObjBuf, shares);
-/// [`ObjBuf`] の中の、領域の先頭の番地の位置（バイト）。
+/// [`ObjBuf`] の中の、領域の先頭のポインタの位置（バイト）。
 pub(crate) const OBJ_BUF_PTR_OFFSET: usize = std::mem::offset_of!(ObjBuf, ptr);
 /// [`ObjBuf`] の中の、要素の数の位置（バイト）。
 pub(crate) const OBJ_BUF_LEN_OFFSET: usize = std::mem::offset_of!(ObjBuf, len);
@@ -76,7 +76,7 @@ impl ObjBuf {
     }
 }
 
-/// `list[クラス]` の番地の並び（[`ObjBuf`] を指す・持ち主の 1 つ）。
+/// `list[クラス]` のポインタの並び（[`ObjBuf`] を指す・持ち主の 1 つ）。
 ///
 /// 読むのは `Deref`（`&[InstRef]`）、書くのは [`ObjRun::with_vec`] / [`ObjRun::push`] / [`ObjRun::pop`] / [`ObjRun::slice_mut`]、
 /// `for` の入口が共有するのは [`ObjRun::share`]。
@@ -223,8 +223,8 @@ impl std::ops::Deref for ObjRun {
     }
 }
 
-/// `for` の入口が共有した番地の並び（[`ObjRun::share`] か、`Value` の並びから写した [`ObjShare::from_vec`]）。共有している間、`list` の
-/// 側は並びを書かない（書く前に写す）ので、要素の番地は動かない。読むのは `Deref`（`&[InstRef]`）。
+/// `for` の入口が共有したポインタの並び（[`ObjRun::share`] か、`Value` の並びから写した [`ObjShare::from_vec`]）。共有している間、`list` の
+/// 側は並びを書かない（書く前に写す）ので、要素のポインタは動かない。読むのは `Deref`（`&[InstRef]`）。
 pub struct ObjShare(NonNull<ObjBuf>);
 
 impl ObjShare {

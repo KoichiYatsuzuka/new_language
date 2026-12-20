@@ -1,7 +1,7 @@
 use super::*;
 
-/// 生成コードが出すのと同じ手順の読み出し（8-3 の IR はこの順）: flags の語（`block::FLAGS_WORD`）の初期化の印を見て、立っていれば
-/// 塊の先頭から `info` の位置を幅どおりに読む。立っていなければ `None`（生成コードは今までのコールバックへ回す）。
+/// 生成コードが出すのと同じ手順の読み出し（8-3 の IR はこの順）: flags の 8 バイト（`block::FLAGS_WORD`）の初期化の印を見て、立っていれば
+/// ブロックの先頭から `info` の位置を幅どおりに読む。立っていなければ `None`（生成コードは今までのコールバックへ回す）。
 fn direct_read(blk: *const u64, idx: usize, info: u64) -> Option<Value> {
     let head = unsafe { *blk.add(block::FLAGS_WORD) };
     if head & block::init_bit(idx) == 0 {
@@ -80,8 +80,8 @@ fn all_widths_class() -> Rc<ClassValue> {
     })
 }
 
-/// 生成コードと同じ手順（塊の番地・`block` の定数・`direct_field_info`）の読み書きが、`field_value` / `store_field` と
-/// 同じ値になる（8-2）: 幅ごと・未初期化・不変のインスタンス。⚠ 塊の並びか詰め方を変えるとここが落ちる。
+/// 生成コードと同じ手順（ブロックのポインタ・`block` の定数・`direct_field_info`）の読み書きが、`field_value` / `store_field` と
+/// 同じ値になる（8-2）: 幅ごと・未初期化・不変のインスタンス。⚠ ブロックの並びか詰め方を変えるとここが落ちる。
 #[test]
 fn direct_access_matches_field_value() {
     let cls = all_widths_class();

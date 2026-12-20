@@ -84,10 +84,10 @@ foreach ($l in $hashBody) {
 }
 
 # ── ② 等値側: `(Value::X(a), Value::X(b)) => Rc/Arc::ptr_eq(` の腕 ───────────
-# ⚠ `Value::PyObject` は `a.identity() == b.identity()`（CPython のオブジェクトの番地・pandas_import_plan.md の 1-1）。
-#   写しごとに包みが別物になったので、包みの番地（`Arc::ptr_eq`）ではなく中身の番地で比べる。これも同一性として数える。
-# ⚠ 関数・クラスの値（`PtRef`・object_memory_plan.md 2-10 の ⅲ）は `PtRef::ptr_eq`（持ち主の値の番地）。
-# ⚠ ジェネレータ・ファイル・名前空間など（object_memory_plan.md 2-10 の ⅳ）は `SharedColl::ptr_eq` / `ShRc::ptr_eq`（塊の番地）。
+# ⚠ `Value::PyObject` は `a.identity() == b.identity()`（CPython のオブジェクトのポインタ・pandas_import_plan.md の 1-1）。
+#   写しごとに包みが別物になったので、包みのポインタ（`Arc::ptr_eq`）ではなく中身のポインタで比べる。これも同一性として数える。
+# ⚠ 関数・クラスの値（`PtRef`・object_memory_plan.md 2-10 の ⅲ）は `PtRef::ptr_eq`（持ち主の値のポインタ）。
+# ⚠ ジェネレータ・ファイル・名前空間など（object_memory_plan.md 2-10 の ⅳ）は `SharedColl::ptr_eq` / `ShRc::ptr_eq`（ブロックのポインタ）。
 $eqBody = Get-FnBody -Path $eqPath -FnName 'values_eq_at'
 if ($null -eq $eqBody) {
     Write-Host "equality.rs に fn values_eq_at が見つからない（改名した？）" -ForegroundColor Red

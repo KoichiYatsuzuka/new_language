@@ -1,7 +1,7 @@
 use super::*;
 use crate::interpreter::value::{ClassPtr, InstRef, InstanceData};
 
-/// テスト用のクラス（記述はテストごとに新しく作る: `SPARES` はプロセスで 1 つなので、テストどうしで混ざらない）。
+/// テスト用のクラス（型記述子はテストごとに新しく作る: `SPARES` はプロセスで 1 つなので、テストどうしで混ざらない）。
 fn probe_class(name: &str) -> Rc<ClassValue> {
     Rc::new(ClassValue::synthetic(name, ClassPtr::new_user(name)))
 }
@@ -16,7 +16,7 @@ struct SentClass(ClassValue);
 // SAFETY: `ClassValue::deep_clone` の写しは、ほかの値と `Rc` / `Cell` を共有しない
 unsafe impl Send for SentClass {}
 
-/// 作ったスレッドは自分のクラスを引き、ほかのスレッドは同じ記述を持つ自分の写しを引く（何度引いても同じ写し）。
+/// 作ったスレッドは自分のクラスを引き、ほかのスレッドは同じ型記述子を持つ自分の写しを引く（何度引いても同じ写し）。
 #[test]
 fn another_thread_gets_its_own_copy_of_the_class() {
     let class = probe_class("ThreadClassProbeA");

@@ -1,6 +1,6 @@
-# owned_rebind_module.ar — 番地で持つローカルの束縛し直し（object_memory_plan.md 3-17）。gate/ffi/owned_rebind.ar が読む
+# owned_rebind_module.ar — ポインタで持つローカルの束縛し直し（object_memory_plan.md 3-17）。gate/ffi/owned_rebind.ar が読む
 #
-# `mut p = C(..)` を番地で持つローカルにしたまま、`p = C(..)` / `p = f(..)`（作りたてを返す関数）/ `p = x.m(..)`（作りたてを返す
+# `mut p = C(..)` をポインタで持つローカルにしたまま、`p = C(..)` / `p = f(..)`（作りたてを返す関数）/ `p = x.m(..)`（作りたてを返す
 # メソッド）で束縛し直す。新しい値を名前の置き場へ移し、前の値を手放す（scripts/obj_census.ps1 が生きている物の数で確かめる）。
 
 class V:
@@ -80,7 +80,7 @@ fn rebind_branch(let c: bool) -> float:
         p = V(5.0, 6.0)
     return p.x + p.y
 
-# 子の番地を覚えた後で束縛し直す（覚えた子の番地は前のインスタンスのもの）
+# 子のポインタを覚えた後で束縛し直す（覚えた子のポインタは前のインスタンスのもの）
 fn rebind_child(let n: int) -> float:
     mut b = Body(1, V(1.0, 2.0))
     mut s = b.pos.x
@@ -90,7 +90,7 @@ fn rebind_child(let n: int) -> float:
     b = Body(n + 1, V(30.0, 40.0))
     return s + b.pos.x + float(b.n)
 
-# 束縛し直した値を番地で受け取る `mut` 仮引数へ渡す
+# 束縛し直した値をポインタで受け取る `mut` 仮引数へ渡す
 fn rebind_pass(let n: int) -> float:
     mut p = V(0.0, 0.0)
     mut s = 0.0

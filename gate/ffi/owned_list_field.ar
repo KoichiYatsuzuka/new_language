@@ -1,4 +1,4 @@
-# owned_list_field.ar — 数の `list` の欄を欄の番地で読み書きする（object_memory_plan.md 3-11 の ⅳ）
+# owned_list_field.ar — 数の `list` の欄を欄のポインタで読み書きする（object_memory_plan.md 3-11 の ⅳ）
 # 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_list_field_module as m
 from ..lib.check import check_eq

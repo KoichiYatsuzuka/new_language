@@ -195,9 +195,9 @@ pub struct TypeChecker {
     /// 組の名前として先に宣言した `fn` / `gen`（`predeclare_fn_group`・name_scope_plan.md の 3-2）。
     /// 各定義の検査が自分の名前を 1 つ取り除き、宣言を飛ばす。
     group_predeclared: Vec<String>,
-    /// **網羅した `match`**（腕のどれかに必ず入る）の対象の式の番地（`check_match_arms` が対象の型を見て記録する・
+    /// **網羅した `match`**（腕のどれかに必ず入る）の対象の式のポインタ（`check_match_arms` が対象の型を見て記録する・
     /// open_bugs.md #35）。本体の終わりに届くかの判定（`fallthrough.rs`）が引く。網羅とみなすのは `_` の腕・enum の全部の値・
-    /// `True` と `False`。⚠ 検査のあいだ AST は動かないので、番地で引いてよい。
+    /// `True` と `False`。⚠ 検査のあいだ AST は動かないので、ポインタで引いてよい。
     exhaustive_matches: std::collections::HashSet<usize>,
     /// 識別子を使っている位置ごとの結び付き（[`NameUse`]・記録するときだけ）。
     uses: Option<Vec<NameUse>>,

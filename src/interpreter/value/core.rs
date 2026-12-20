@@ -24,7 +24,7 @@ use crate::shared_text::SharedText;
 /// ⚠ 文脈を読む所はほかに、ネストした関数の `owner_class`・タスクのクラスの文脈・`Self`（`LoadSelfClass`）があるが、
 ///   どれもコンパイル済みコードの中には現れない（クロージャ・`async`・`Self` は適格でない）。VM の関数・メソッドの文脈は
 ///   入口（`run_vm_method`）が張るか、コールスタックの段から決まる（`class_context`・call_speed_plan.md 5-5）。
-/// ⚠ コンパイル済みコードも番地から読む（`ArRuntime::restricted_members`・speed_plan.md 5-2・object_memory_plan.md 3-21 の ⅵ）。
+/// ⚠ コンパイル済みコードもポインタから読む（`ArRuntime::restricted_members`・speed_plan.md 5-2・object_memory_plan.md 3-21 の ⅵ）。
 pub static RESTRICTED_MEMBERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// private / protected のメンバーを持つクラスが定義されたことがあるか（[`RESTRICTED_MEMBERS`]）。
@@ -47,7 +47,7 @@ pub fn note_class_access(field_access_empty: bool, method_access_empty: bool) ->
 /// 読むだけの関数の `let` 仮引数へ `mut` の値を写さずに渡せるのは、値のクラスが `__copy__` を持たないとき
 /// （`Interpreter::has_copy_hook`・持つなら今までどおり `__copy__` を呼ぶ）。コンパイル済みコードはこの印が立っていない
 /// 間だけ、値を見ずに写さないと決める（印が立っていればコールバックが値ごとに確かめる）。
-/// ⚠ 立てるのはクラスの定義（`exec_class_def`）の 1 か所。一度立てたら戻さない。生成コードは番地を
+/// ⚠ 立てるのはクラスの定義（`exec_class_def`）の 1 か所。一度立てたら戻さない。生成コードはポインタを
 ///   `ArCallbacks::copy_hooks` から読む。
 pub static COPY_HOOKS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
@@ -84,7 +84,7 @@ pub fn note_class_copy_hook(has_copy: bool) {
 /// ⚠ 並びは種類の 1 バイトを先頭に置き、中身を 8 バイト目からにする（`#[repr(u8)]`・32 バイト）。VM（`ScalarImg`・`CallFrame` の
 ///   積み方・`Option<Value>` の空の印）と欄の大きさはこの並びに頼る（`vm/run/scalar_ops.rs` と `value/instance.rs` の大きさの照合）。
 ///   以前は既定の並びで、`String` を持つ種類が 3 つ（`Type` / `Trait` / `Protocol`）あったので偶然この形だった。`Trait` / `Protocol` を
-///   記述にしたら（object_memory_plan.md 3-20 の ⅲ）`String` が 1 つになり、rustc が `String` の空きの値に種類を詰める 24 バイトの並びに
+///   型記述子にしたら（object_memory_plan.md 3-20 の ⅲ）`String` が 1 つになり、rustc が `String` の空きの値に種類を詰める 24 バイトの並びに
 ///   変えた（照合がコンパイルの誤りで止めた）。⇒ 偶然に頼らず固定する。
 #[derive(Debug)]
 #[repr(u8)]
@@ -553,8 +553,8 @@ impl Value {
             })),
             Value::Instance(rc) => {
                 let b = rc.borrow();
-                // raw ブロックは POD なので写すだけ（クラスの記述・flags・raw フィールドすべて保持。写したクラスも同じ記述）
-                // クラスは記述ごとに 1 回だけ写す（同じ深い写しの会の中では同じ写し・open_bugs.md #81）
+                // raw ブロックは POD なので写すだけ（クラスの型記述子・flags・raw フィールドすべて保持。写したクラスも同じ型記述子）
+                // クラスは型記述子ごとに 1 回だけ写す（同じ深い写しの会の中では同じ写し・open_bugs.md #81）
                 Value::Instance(InstRef::new(InstanceData::copy_mapped(&b, b.class().deep_clone_rc(), |v| v.deep_clone())))
             }
             // ⚠ **`Rc` を clone してはいけない**（#45 / #15）。中身を複製して独立した `Rc` を作る（`copy_fn_value`）。

@@ -150,7 +150,7 @@ AST で位置を持つ式は 6 種類だけで、指しているトークンは�
   `type_obligations` 退行なし・`stale_doc_refs` OK・`compare_wasm_frontend` 777 / 777 一致。
   `compare_outputs -A`（フェーズ 1 の exe）は **56 件が違い、56 件とも位置だけ**（位置の数字と表の桁揃えの空白を
   伏せると一致）。動いた位置 125 個は**全部が識別子の先頭**（未定義の名前・呼ばれる側・メソッド名）。
-  `compare_bytecode -A` は `async_cs_calls.ar` の 1 件が違うが、`<async>` の塊の**並び順**だけで、
+  `compare_bytecode -A` は `async_cs_calls.ar` の 1 件が違うが、`<async>` のチャンクの**並び順**だけで、
   基準の exe でも 6 回中 2 通りの出力になる（非同期のタスクのコンパイル順。本書の変更とは関係ない）。
 
 ### フェーズ 3: 推論が終わった後に出す誤りに位置を渡す

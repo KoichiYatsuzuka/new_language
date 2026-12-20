@@ -1,5 +1,5 @@
 # owned_exit_paths.ar — 物を変数に持ったまま、いろいろな道で抜けるコンパイル済みの関数（object_memory_plan.md 3-9）
-# 印なしでは値を確かめるだけ。scripts/obj_census.ps1 -OwnedTest は、印つきでコンパイルした同じ関数で、持っている番地の
+# 印なしでは値を確かめるだけ。scripts/obj_census.ps1 -OwnedTest は、印つきでコンパイルした同じ関数で、持っているポインタの
 # 手放し忘れ・2 回の手放しがないことを、終わったときに生きている物の数で確かめる。
 import test_modules.owned_exit_paths_module as m
 from ..lib.check import check_eq

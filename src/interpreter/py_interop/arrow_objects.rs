@@ -30,7 +30,7 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
     /// Arrow のクラスごとの包みの型（鍵は `ClassValue::desc`）。
     static PROXY_TYPES: RefCell<HashMap<crate::interpreter::ClassPtr, Py<PyAny>>> = RefCell::new(HashMap::new());
-    /// 包みの同一性: (インスタンスの番地, 書けるか) → 包みの弱参照。⚠ 包みが生きている間は表がインスタンスを持つので、番地は
+    /// 包みの同一性: (インスタンスのポインタ, 書けるか) → 包みの弱参照。⚠ 包みが生きている間は表がインスタンスを持つので、ポインタは
     /// 使い回されない（死んだ弱参照の項は [`wrap_arrow_object`] が掃除する）。
     static PROXIES: RefCell<HashMap<(usize, bool), Py<PyAny>>> = RefCell::new(HashMap::new());
 }

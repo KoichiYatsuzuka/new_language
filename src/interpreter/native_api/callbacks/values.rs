@@ -487,7 +487,7 @@ pub(super) fn cond_binop_slow(op: i32, a: i64, b: i64) -> i32 {
 ///
 /// 値がクラスのインスタンスなら、クラスごとの答えを箇所のセルに覚える（答えはクラスと型の名前だけで決まる: 名前は
 /// このモジュールの大域のクラス・trait・protocol で、実行中に別のものへ束縛し直せない。[`ar_method_guard`] と同じ）。セルの
-/// 下位 1 bit が答え、残りがクラスの記述の番地（64 バイト境界なので下位 bit は 0・object_memory_plan.md 2-1）。⚠ インスタンスでない値は覚えない（組み込みの型は値の種類を見るだけ、CPython の
+/// 下位 1 bit が答え、残りがクラスの型記述子のポインタ（64 バイト境界なので下位 bit は 0・object_memory_plan.md 2-1）。⚠ インスタンスでない値は覚えない（組み込みの型は値の種類を見るだけ、CPython の
 /// 物は物ごとに違う）。
 pub(super) extern "C" fn ar_is_type_ic(cell: *mut u64, obj_h: i64, name_ptr: *const u8, name_len: i32) -> i32 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -652,7 +652,7 @@ fn num_of_slow(h: i64, id: crate::interpreter::FastBuiltin) -> i64 {
 /// field 103（speed_plan.md 2-2・2-32）: 文字列の連結を 1 回で。状態を 1 回だけ借りて、長さを先に数えてから値を 1 つ作る。
 /// 先頭の文字列の箱に余白があれば書き足す（[`SharedText::join`]。`s += ..` も `s = s + ..` も）。
 /// 文字列でない値があれば（静的な型と違う・`s += ..` の `s` がほかの型）、今までの演算と同じ順で計算する。
-/// field 137（`str_concat_at`・object_memory_plan.md 3-1 の ⅴ の ①）も同じ関数で、部分の種類 4（欄を持つクラスの `str` の欄の番地）を
+/// field 137（`str_concat_at`・object_memory_plan.md 3-1 の ⅴ の ①）も同じ関数で、部分の種類 4（欄を持つクラスの `str` の欄のポインタ）を
 /// 使う生成コードはこちらを呼ぶ（種類 4 を知らない前の exe が、表の大きさで `.arc` を断るように）。
 pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: i32) -> i64 {
     // SAFETY: 生成コードがスタックに並べた `n` 個。
@@ -672,10 +672,10 @@ pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: 
     }
 }
 
-/// 生成コードの `str` の置き場（`SharedText` の並び・箱の番地が空なら値を持たない・object_memory_plan.md 3-13）を読み書きする型。
+/// 生成コードの `str` の置き場（`SharedText` の並び・箱のポインタが空なら値を持たない・object_memory_plan.md 3-13）を読み書きする型。
 type StrSlot = Option<SharedText>;
 
-/// field 149 / 150（object_memory_plan.md 3-13 の ⅰ）: 連結 `parts`（`ArTextPart`・種類 4 は `str` の欄か置き場の番地）の結果を、生成コードの
+/// field 149 / 150（object_memory_plan.md 3-13 の ⅰ）: 連結 `parts`（`ArTextPart`・種類 4 は `str` の欄か置き場のポインタ）の結果を、生成コードの
 /// `str` の置き場 `slot` へ書く（前の値は手放す・アリーナに積まない）。`s += x` は先頭の部分が置き場そのもので、箱に余白があれば書き足す
 /// （[`SharedText::join`]）。誤りが積まれていれば何もしない（置き場はそのまま）。文字列でない値が来たら（型の穴）今までの演算で連結し、
 /// 結果が文字列でなければ `TypeError`（置き場は `str` しか持てない・黙って置き換えない）。
@@ -712,7 +712,7 @@ pub(super) extern "C" fn ar_str_concat_into(slot: *mut u8, parts: *const ArTextP
     drop(unsafe { std::ptr::replace(slot.cast::<StrSlot>(), Some(text)) });
 }
 
-/// 実行時の欄 26（object_memory_plan.md 3-22 の ⅰ）: 中身が `capacity` バイト入る空の `str` の箱の頭の番地（[`SharedText::alloc_box`]）。
+/// 実行時の欄 26（object_memory_plan.md 3-22 の ⅰ）: 中身が `capacity` バイト入る空の `str` の箱の頭のポインタ（[`SharedText::alloc_box`]）。
 /// 生成コードの連結（`@_ar_concat_into`）が中身と書いた長さを書き、置き場へ置く。⚠ 4 GiB 以上はパニックする（生成コードは呼ぶ前に
 /// 確かめ、超えるならこの表の連結 `ar_str_concat_into` に任せる）。
 pub(super) extern "C" fn ar_text_alloc(capacity: i64) -> *mut u8 {
@@ -733,7 +733,7 @@ pub(super) extern "C" fn ar_str_slot_handle(slot: *const u8) -> i64 {
     })
 }
 
-/// field 152（object_memory_plan.md 3-13 の ⅳ）: 文字列の中身（UTF-8 のバイトの番地 `ptr`・長さ `len`）の `int(..)`。VM の `int(<str>)` と同じ規則
+/// field 152（object_memory_plan.md 3-13 の ⅳ）: 文字列の中身（UTF-8 のバイトのポインタ `ptr`・長さ `len`）の `int(..)`。VM の `int(<str>)` と同じ規則
 /// （前後の空白を除いて 10 進の `i64` として読む・読めなければ `ValueError: invalid literal for int(): '..'`）。誤りが積まれていれば 0。
 pub(super) extern "C" fn ar_int_of_text(ptr: *const u8, len: i64) -> i64 {
     if with_state(|s| s.borrow().error.is_some()) {
@@ -757,7 +757,7 @@ thread_local! {
     static STR_LITS: std::cell::RefCell<Vec<Option<SharedText>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// 実行時の表の欄 24（object_memory_plan.md 3-21 の ⅹ）: 文字列のリテラル（UTF-8 のバイトの番地 `ptr`・長さ `len`）を、生成コードの `str` の
+/// 実行時の表の欄 24（object_memory_plan.md 3-21 の ⅹ）: 文字列のリテラル（UTF-8 のバイトのポインタ `ptr`・長さ `len`）を、生成コードの `str` の
 /// 置き場 `slot` へ書く（前の値は手放す）。箱は呼び出し箇所 `cell` ごとにスレッドで 1 つだけ作り、以後は参照の数を足して置く（VM の定数表・
 /// field 72 `make_str_ic` と同じく使い回す。アリーナにもインタープリターの状態にも触らない）。誤りが積まれていれば何もしない（置き場は
 /// そのまま・field 149 と同じ）。
@@ -784,8 +784,8 @@ pub(super) extern "C" fn ar_str_lit_into(slot: *mut u8, cell: *mut u64, ptr: *co
 }
 
 /// 実行時の表の欄 25（object_memory_plan.md 3-21 の ⅻ）: 部分の並び `parts`（`n` 個）から `list`（`kind` 0・並びの種類 `elem`）・タプル（1）・
-/// `dict`（2・キーと値が交互・値の並びの種類 `elem`）を作り、札つきの 2 語 `out` へ置く（`out` が参照を持つ）。部分の種類は 1 = `int`・
-/// 2 = `float`（ビット）・3 = `bool`（0 / 1）・4 = `None`・5 = `str` の置き場の番地（箱を取り出して置き場を空にする）。作った値はハンドルの値と同じ
+/// `dict`（2・キーと値が交互・値の並びの種類 `elem`）を作り、札つきの 16 バイト `out` へ置く（`out` が参照を持つ）。部分の種類は 1 = `int`・
+/// 2 = `float`（ビット）・3 = `bool`（0 / 1）・4 = `None`・5 = `str` の置き場のポインタ（箱を取り出して置き場を空にする）。作った値はハンドルの値と同じ
 /// （`ar_make_seq_of` / `ar_make_dict_of` と同じ並びの種類で詰める）。アリーナにもインタープリターの状態にも触らない。誤りが積まれていれば
 /// 何も置かずに 0（受け取った箱は捨てる）、置いたら 1。
 pub(super) extern "C" fn ar_tagged_of(out: *mut u64, kind: i32, parts: *const ArArg, n: i32, elem: i32) -> i32 {
@@ -833,13 +833,13 @@ pub(super) extern "C" fn ar_tagged_of(out: *mut u64, kind: i32, parts: *const Ar
         }
         k => unreachable!("tagged_of: unknown container kind {k}"),
     };
-    // SAFETY: 生成コードの 2 語の一時の置き場（8 バイト境界・空）
+    // SAFETY: 生成コードの 16 バイトの一時の置き場（8 バイト境界・空）
     unsafe { crate::interpreter::value::write_tagged(out, v) };
     1
 }
 
 /// field 153（object_memory_plan.md 3-13 の ⅱ）: ハンドル `h` の文字列を、参照の数を足さずに生成コードの `str` の置き場 `slot` へ写す（借りた値・
-/// 置き場は手放さない・ハンドルの欄が関数の終わりまで生かす）。誤りが積まれていれば空の置き場（箱の番地が空）。文字列でなければ `TypeError`
+/// 置き場は手放さない・ハンドルの欄が関数の終わりまで生かす）。誤りが積まれていれば空の置き場（箱のポインタが空）。文字列でなければ `TypeError`
 /// と空の置き場（静的な型は `str`・黙って置き換えない）。
 pub(super) extern "C" fn ar_str_borrow(slot: *mut u8, h: i64) {
     // SAFETY: 生成コードの `str` の置き場（16 バイト・8 バイト境界）。空にしてから、文字列なら同じビットを写す（捨てない）
@@ -939,7 +939,7 @@ pub(super) extern "C" fn ar_str_char_at(src: *const u8, i: i64) -> i64 {
     }
 }
 
-/// field 155（object_memory_plan.md 3-3 の ⅳ）: 辞書のキーのハッシュの種（4 語・プロセスの終わりまで変わらない）の番地。生成コードは
+/// field 155（object_memory_plan.md 3-3 の ⅳ）: 辞書のキーのハッシュの種（32 バイト・プロセスの終わりまで変わらない）のポインタ。生成コードは
 /// 初めに 1 回だけ呼んで DLL の大域に覚え、整数のキーのハッシュを自分で計算して表を引く（`@_ar_dict_find`）。
 pub(super) extern "C" fn ar_key_seeds() -> *const u64 {
     crate::interpreter::ops::key_hash::seeds_ptr()
@@ -1002,9 +1002,9 @@ fn concat_parts(
         Some(Value::Str(t)) => Some(t),
         _ => None,
     };
-    // 文字列の部分（種類 0 = ハンドル・4 = 欄の番地）
+    // 文字列の部分（種類 0 = ハンドル・4 = 欄のポインタ）
     let part_text = |p: &ArTextPart| match p.kind {
-        // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `str` の欄だけを渡す（受け手のハンドルがアリーナにあり、
+        // SAFETY: 生成コードは表で確かめたブロックの、初期化の印が立った `str` の欄だけを渡す（受け手のハンドルがアリーナにあり、
         // 呼び出しの間は利用者のコードが動かないので、欄は書き換わらない）
         4 => Some(unsafe { &*(p.a as *const SharedText) }),
         _ => text_at(p.a),
@@ -1053,7 +1053,7 @@ fn concat_parts(
 #[inline(always)]
 fn with_part_text<R>(p: &ArTextPart, f: impl FnOnce(&str) -> R) -> R {
     match p.kind {
-        // SAFETY: 生成コードの定数（コンパイラが書いた UTF-8）の番地と長さ。
+        // SAFETY: 生成コードの定数（コンパイラが書いた UTF-8）のポインタと長さ。
         1 => f(unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p.a as *const u8, p.b as usize)) }),
         2 => f(crate::interpreter::eval::int_digits(p.a, &mut [0u8; 20])),
         _ => {
@@ -1074,7 +1074,7 @@ fn str_concat_slow(first: i64, parts: &[ArTextPart]) -> i64 {
     let add = |interp: &mut crate::interpreter::Interpreter, l: Value, r: Value| interp.apply_binop_dyn(&crate::ast::BinOp::Add, l, r);
     let mut acc: Option<Value> = None;
     let mut result = Ok(Value::None);
-    // 部分の値は演算（利用者の `__add__` を動かしうる）より先に全部取る（欄の番地の部分は、その後に欄が書き換わっても読んだときの値）
+    // 部分の値は演算（利用者の `__add__` を動かしうる）より先に全部取る（欄のポインタの部分は、その後に欄が書き換わっても読んだときの値）
     let values: Vec<Value> = parts
         .iter()
         .map(|p| match p.kind {

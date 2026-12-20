@@ -1,4 +1,4 @@
-# native_private_fields.ar — private のフィールドを持つクラスも、生成コードが番地で直接読み書きする
+# native_private_fields.ar — private のフィールドを持つクラスも、生成コードがポインタで直接読み書きする
 # （object_memory_plan.md 3-25 の ⅰ）
 import test_modules.native_private_fields_module as m
 from ..lib.check import check_eq

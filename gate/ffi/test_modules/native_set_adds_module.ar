@@ -1,4 +1,4 @@
-# native_set_adds_module.ar — `set[int]` / `set[str]` の名前の `s.add(v)` を、塊の借りた番地で実行時の表から足す
+# native_set_adds_module.ar — `set[int]` / `set[str]` の名前の `s.add(v)` を、ブロックの借りたポインタで実行時の表から足す
 # （object_memory_plan.md 3-24 の ⅹⅴ）。gate/ffi/native_set_adds.ar が読む
 
 fn tag(let i: int) -> str:

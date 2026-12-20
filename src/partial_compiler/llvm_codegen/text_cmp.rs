@@ -2,17 +2,17 @@
 //
 // 両辺の静的な型が `str` の `==` / `!=` / `<` / `<=` / `>` / `>=` / `in` / `not in` と、左辺が `str` で右辺が `list` / `set` / `dict` の
 // `in` / `not in` を、汎用の演算のコールバック（`CB_COND_BINOP`）を呼ばずに行う:
-// - 辺の中身（UTF-8 のバイトの番地・長さ）を読む（[`GenCtx::text_operand`]）: 文字列のリテラル・文字の見るだけの値・番地で持つ `str` の
+// - 辺の中身（UTF-8 のバイトのポインタ・長さ）を読む（[`GenCtx::text_operand`]）: 文字列のリテラル・文字の見るだけの値・ポインタで持つ `str` の
 //   ローカルと仮引数（`str_views.rs` の [`GenCtx::text_view_of`]）・`str` を呼ぶ側の置き場へ書く関数の呼び出し（一時の置き場へ書かせる）。
 //   ほかの式（ハンドル）は field 153 `str_borrow` で参照の数を足さずに置き場へ写して読む（ハンドルの欄が値を生かす）
 // - 比べは `@_ar_bytes_eq` / `@_ar_bytes_cmp`（バイトの辞書順。UTF-8 のバイト順は文字の番号の順と同じなので CPython の比べと同じ）、
 //   `a in b` は `@_ar_bytes_find`（`coll_inline.rs`）
-// - 右辺が容器の `in`: 中身をキーの種類 2（番地・長さ）で `CB_CONTAINS_KEY` へ渡す（文字列を作らない）。塊の番地を持つ `dict` / `set` は
+// - 右辺が容器の `in`: 中身をキーの種類 2（ポインタ・長さ）で `CB_CONTAINS_KEY` へ渡す（文字列を作らない）。ブロックのポインタを持つ `dict` / `set` は
 //   表で引く（`dict_inline.rs`）
 // 当てはまるのは、少なくとも片方の辺（容器の `in` は左辺）が上のハンドルでない形のときだけ（両方ハンドルなら `str_borrow` が 2 回になるので
 // 今までの 1 回のコールバック）。
 //
-// 番地で持つ名前の走査（`str_locals.rs` の `sscan_expr`・`str_views.rs` の `vscan_expr`）は、この形の辺に現れる名前を外さない（[`GenCtx::text_binop_shape`]
+// ポインタで持つ名前の走査（`str_locals.rs` の `sscan_expr`・`str_views.rs` の `vscan_expr`）は、この形の辺に現れる名前を外さない（[`GenCtx::text_binop_shape`]
 // を同じく使う）。
 
 use crate::ast::{BinOp, Expr};
@@ -145,7 +145,7 @@ impl GenCtx<'_> {
         (lits > 0).then_some(lits)
     }
 
-    /// `match subject:`（[`Self::text_match_arms`] の形）の対象の中身を読む: 見るだけの値・番地で持つ置き場ならそのまま、ほかは評価した
+    /// `match subject:`（[`Self::text_match_arms`] の形）の対象の中身を読む: 見るだけの値・ポインタで持つ置き場ならそのまま、ほかは評価した
     /// ハンドルを field 153 で借りる（リテラルの腕が 2 つ以上のときだけ・1 つなら今までの比べ 1 回と同じ）。当てはまらなければ何も出さずに
     /// `None`。
     pub(super) fn match_text_subject(&mut self, subject: &Expr, arms: &[crate::ast::MatchArm]) -> Option<(String, String)> {
@@ -173,7 +173,7 @@ impl GenCtx<'_> {
         self.slot_text_view(&slot)
     }
 
-    /// 辺 `e`（静的な型が `str`）の中身の (番地 `ptr`, バイトの長さ `i64`) を読むコードを出す（このファイルの先頭）。一時の置き場を作ったら
+    /// 辺 `e`（静的な型が `str`）の中身の (ポインタ `ptr`, バイトの長さ `i64`) を読むコードを出す（このファイルの先頭）。一時の置き場を作ったら
     /// `temps` に積む（呼ぶ側が比べた後で手放す）。空の置き場（誤りが積まれている）は長さ -1。
     pub(super) fn text_operand(&mut self, e: &Expr, temps: &mut Vec<String>) -> (String, String) {
         if let Expr::Str(s) = e {

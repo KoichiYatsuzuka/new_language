@@ -15,7 +15,7 @@ impl<'a> GenCtx<'a> {
     /// - 名前が組み込みそのものであること（[`Self::plain_builtin`]）。
     /// - `int(float)` は範囲の外を端に、NaN を 0 にする（VM の Rust の `as` と同じ・`llvm.fptosi.sat`）。
     /// - 結果は `int` / `float` / `bool` ならネイティブの値（箱を作らない）。
-    /// - コールバックを要する形は typed 変種・番地で呼ぶ変種を破棄する（`call_cb` が印を立てる）。
+    /// - コールバックを要する形は typed 変種・ポインタで呼ぶ変種を破棄する（`call_cb` が印を立てる）。
     pub(super) fn gen_conversion(&mut self, func: &Expr, args: &[CallArg]) -> Option<(String, Ty)> {
         use crate::interpreter::FastBuiltin as B;
         let [CallArg::Positional(a)] = args else { return None };

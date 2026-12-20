@@ -1,4 +1,4 @@
-# native_tagged_containers.ar — 札つきの欄へ容器のリテラルを番地で置く（object_memory_plan.md 3-21 の ⅻ）
+# native_tagged_containers.ar — 札つきの欄へ容器のリテラルをポインタで置く（object_memory_plan.md 3-21 の ⅻ）
 import test_modules.native_tagged_containers_module as m
 from ..lib.check import check_eq
 

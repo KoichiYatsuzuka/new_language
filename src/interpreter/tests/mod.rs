@@ -229,8 +229,8 @@ mod modules;
 mod a_axis_invariants {
     use crate::interpreter::Interpreter;
 
-    /// 大域を作り直しても（メインと各モジュールの大域）、組み込みのクラスは同じクラスの記述（known_bugs.md #30）。
-    /// ⚠ 型の照合はクラスを記述（`ClassValue::desc`）で比べるので、ずれるとモジュールの中で出た `ValueError` を本体の
+    /// 大域を作り直しても（メインと各モジュールの大域）、組み込みのクラスは同じクラスの型記述子（known_bugs.md #30）。
+    /// ⚠ 型の照合はクラスを型記述子（`ClassValue::desc`）で比べるので、ずれるとモジュールの中で出た `ValueError` を本体の
     ///   `e is ValueError` が偽にする。
     #[test]
     fn builtin_classes_keep_their_class_desc_across_global_scopes() {

@@ -1,14 +1,14 @@
-// llvm_codegen/owned_tests/mod.rs — 持っている番地の後始末の道の単体テスト（object_memory_plan.md 3-9・`owned.rs`）。
+// llvm_codegen/owned_tests/mod.rs — 持っているポインタの後始末の道の単体テスト（object_memory_plan.md 3-9・`owned.rs`）。
 //
-// 試験用の印つきで生成した IR の制御の流れを、関数ごとにたどって確かめる（[`slots_live_at_ret`]）: 置き場（`%_owN`）へ番地を
+// 試験用の印つきで生成した IR の制御の流れを、関数ごとにたどって確かめる（[`slots_live_at_ret`]）: 置き場（`%_owN`）へポインタを
 // 入れた後、`ret` に着くまでのどの道でも、置き場が空（`store ptr null`）に戻っていること。道ごとの手放し忘れはここで落ちる。
 // 実行して数が合うか（2 回の手放し・数え違い）は `scripts/obj_census.ps1 -OwnedTest` が見る。
 //
 // ファイル（2026-12-09 に 1 つのファイルから分けた）:
 // - このファイル: IR をたどる道具（`ir_of` / `functions` / `blocks` / `successors` / `slots_live_at_ret` / `slot_count`）と、
-//   後始末の道そのもののテスト（抜ける道・例外・子・番地で持つローカル）
-// - `instances.rs`: 番地で持つインスタンスの受け渡し（仮引数・戻り値・`list` へ移す・子の欄・メソッド）
-// - `lists_strs.rs`: 番地で持つ `list` と `str`（ローカル・仮引数・欄・借用・生成の引数）
+//   後始末の道そのもののテスト（抜ける道・例外・子・ポインタで持つローカル）
+// - `instances.rs`: ポインタで持つインスタンスの受け渡し（仮引数・戻り値・`list` へ移す・子の欄・メソッド）
+// - `lists_strs.rs`: ポインタで持つ `list` と `str`（ローカル・仮引数・欄・借用・生成の引数）
 
 mod instances;
 mod lists_strs;
@@ -72,8 +72,8 @@ fn successors(term: &str) -> Vec<String> {
     term.split("label %").skip(1).map(|s| s.split([',', ' ']).next().unwrap_or("").to_string()).collect()
 }
 
-/// 関数の本体で、置き場に番地を入れたまま `ret` に着く道があれば、その `ret` の区画と置き場（無ければ空）。
-/// 道は区画と「番地を入れている置き場の集まり」の組でたどる（条件は見ない＝どちらへも進める）。
+/// 関数の本体で、置き場にポインタを入れたまま `ret` に着く道があれば、その `ret` の区画と置き場（無ければ空）。
+/// 道は区画と「ポインタを入れている置き場の集まり」の組でたどる（条件は見ない＝どちらへも進める）。
 fn slots_live_at_ret(body: &[String]) -> Vec<(String, Vec<String>)> {
     let (order, map) = blocks(body);
     let Some(first) = order.first() else { return Vec::new() };
@@ -249,7 +249,7 @@ fn match_exit(let n: int) -> str:
 /// 印なしでは置き場もコールバック（fields 140〜142）も出さない（生成 IR は印を入れる前と同じ・`compare_native_ir.ps1`）。
 #[test]
 fn no_owned_slots_without_the_test_flag() {
-    // 印なしの置き場は、アリーナに積まずに作る生成（`CB_ALLOC_INSTANCE`）か、戻り値を持っている番地で返す関数の呼び出し（`@f_own`）を
+    // 印なしの置き場は、アリーナに積まずに作る生成（`CB_ALLOC_INSTANCE`）か、戻り値を持っているポインタで返す関数の呼び出し（`@f_own`）を
     // 持つ関数（3-10）にだけ現れる。試験用の印は、そのほかの関数にも置き場と参照の数のコールバックを足す
     let plain = ir_of(EXITS, false);
     let alloc = format!("i32 0, i32 {}", super::CB_ALLOC_INSTANCE);
@@ -269,15 +269,15 @@ fn no_owned_slots_without_the_test_flag() {
         assert!(flagged.contains(&format!("i32 0, i32 {f}
 ")), "callback {f} with the flag");
     }
-    // 参照を借りて数を足す試験用の道（`CB_HANDLE_OBJ`）は印なしでは出ない（出るのは `dict` の塊の番地を取る所・3-3 の ⅳ と、
-    // `raise <値>` が例外のインスタンスの番地を実行時の表へ渡す所〔送出の箇所の定数 1 つごと〕・3-20 の ⅷ だけ）
+    // 参照を借りて数を足す試験用の道（`CB_HANDLE_OBJ`）は印なしでは出ない（出るのは `dict` のブロックのポインタを取る所・3-3 の ⅳ と、
+    // `raise <値>` が例外のインスタンスのポインタを実行時の表へ渡す所〔送出の箇所の定数 1 つごと〕・3-20 の ⅷ だけ）
     let dict_addrs = plain.lines().filter(|l| l.trim_start().starts_with("%_dp") && l.contains("= alloca ptr")).count();
     let raise_sites = plain.matches("constant { ptr, i64, i64, i64, ptr, i64 } {").count();
     assert_eq!(plain.matches(&format!("i32 0, i32 {}
 ", super::CB_HANDLE_OBJ)).count(), dict_addrs + raise_sites, "borrowing a handle without the flag");
 }
 
-/// 印つきの IR で、どの関数のどの道でも、番地を入れた置き場は `ret` までに空に戻る（文の並びの終わり・`return`・`break` /
+/// 印つきの IR で、どの関数のどの道でも、ポインタを入れた置き場は `ret` までに空に戻る（文の並びの終わり・`return`・`break` /
 /// `continue`・`block_return`・`finally`・`except` への飛び・誤りで戻る道）。
 #[test]
 fn every_path_to_ret_releases_owned_slots() {
@@ -291,7 +291,7 @@ fn every_path_to_ret_releases_owned_slots() {
         let bad = slots_live_at_ret(&body);
         assert!(bad.is_empty(), "{sym}: slots still hold an address at ret: {bad:?}");
     }
-    // 番地を持つ変数のある関数は全部、本体（`_impl`）に置き場がある
+    // ポインタを持つ変数のある関数は全部、本体（`_impl`）に置き場がある
     for f in ["fall_through", "loop_exits", "expr_exits", "try_exits", "raise_out", "finally_break", "counted", "match_exit"] {
         assert!(with_slots.iter().any(|s| s == &format!("{f}_impl")), "{f}_impl has slots: {with_slots:?}");
     }
@@ -317,7 +317,7 @@ fn the_path_check_finds_a_missing_release() {
     assert_eq!(slots_live_at_ret(&body), vec![("_bb2".to_string(), vec!["%_ow1".to_string()])]);
 }
 
-/// 参照の数の増減は 1 か所（`emit_rc`）が出す形: 速い道は語を読んで 1 足す / 引く、遅い道はコールバック 140。手放す道の速い道は
+/// 参照の数の増減は 1 か所（`emit_rc`）が出す形: 速い道は管理用の 8 バイトを読んで 1 足す / 引く、遅い道はコールバック 140。手放す道の速い道は
 /// 数が 2 以上のときだけ（最後の参照はコールバックで放す）。
 #[test]
 fn reference_counts_change_in_one_shape() {
@@ -330,7 +330,7 @@ fn reference_counts_change_in_one_shape() {
     assert!(ir.contains("monotonic, align 8"), "the count word is read and written as a relaxed atomic");
 }
 
-/// 欄へ移す子の生成（object_memory_plan.md 3-10 の ⅰ）: 印なしで、子はアリーナに積まずに作り（`CB_ALLOC_INSTANCE`）、持っている番地を
+/// 欄へ移す子の生成（object_memory_plan.md 3-10 の ⅰ）: 印なしで、子はアリーナに積まずに作り（`CB_ALLOC_INSTANCE`）、持っているポインタを
 /// 一時の置き場に持つ。子を作った後・欄へ移す前の誤りで抜ける道（0 除算・呼んだ関数の例外）を含め、どの道でも `ret` までに置き場が
 /// 空に戻る。アリーナへ移すのは今までの道だけ（`CB_OBJ_GIVE_HANDLE`）。値として使う生成（`len([P(..)])`）は今までどおり。
 #[test]
@@ -377,16 +377,16 @@ fn plain(let n: int) -> int:
         let bad = slots_live_at_ret(&b);
         assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
     }
-    // 外の生成（`Wrap`）が欄へ移す `Seg` は、子とリテラルの `str`（箇所ごとの箱・3-21 の ⅺ）を番地で書き、残りの欄は無い
+    // 外の生成（`Wrap`）が欄へ移す `Seg` は、子とリテラルの `str`（箇所ごとの箱・3-21 の ⅺ）をポインタで書き、残りの欄は無い
     assert_eq!(calls(&body("make_wrap_own"), super::CB_INIT_SLOTS_AT), 0);
     assert_eq!(body("make_wrap_own").iter().filter(|l| l.contains("call void @_ar_str_lit_into(")).count(), 1);
     let p = body("plain_impl");
     assert_eq!((calls(&p, super::CB_ALLOC_INSTANCE), slot_count(&p)), (0, 0), "a construction kept as a handle");
 }
 
-/// 番地で持つローカル（object_memory_plan.md 3-10 の ⅱ）: 印なしで、`let p = P(..)` / `mut p = P(..)` のうち数のフィールドの読み書き
+/// ポインタで持つローカル（object_memory_plan.md 3-10 の ⅱ）: 印なしで、`let p = P(..)` / `mut p = P(..)` のうち数のフィールドの読み書き
 /// だけに使う変数は、アリーナに積まずに作って名前の置き場に持ち、どの道（文の並びの終わり・`return`・`break` / `continue`・
-/// 例外で抜ける道）でも `ret` までに置き場が空に戻る。作りたての値での束縛し直しも番地で作る（3-17）。ほかの形で使う変数（値として
+/// 例外で抜ける道）でも `ret` までに置き場が空に戻る。作りたての値での束縛し直しもポインタで作る（3-17）。ほかの形で使う変数（値として
 /// 渡す・入れ子の関数が捕まえる・`let` で `__freeze__` を持つクラス）は今までどおりハンドルで持つ。
 #[test]
 fn addr_locals_are_released_on_every_path() {
@@ -452,7 +452,7 @@ fn hooked(let n: int) -> float:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
-    // `rebound` は束縛し直しも番地で作る（3-17）
+    // `rebound` は束縛し直しもポインタで作る（3-17）
     for (f, allocs) in [("in_loop_impl", 1), ("bump_impl", 1), ("caught_impl", 1), ("hooked_impl", 1), ("rebound_impl", 2)] {
         let b = body(f);
         assert_eq!(calls(&b, super::CB_ALLOC_INSTANCE), allocs, "{f}: locals built without the arena");

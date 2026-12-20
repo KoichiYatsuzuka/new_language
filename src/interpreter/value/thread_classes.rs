@@ -5,7 +5,7 @@
 // 非同期タスクと `mut` で共有したインスタンス（共有中の印・D-2）を別のスレッドが使うと、接頭部のクラスの参照の数を増減し、
 // そのクラスのメソッドを呼んで、作ったスレッドと同時にこれらを書き換えていた（2-7 の行の「残り」）。
 //
-// ⇒ 共有中のインスタンスのクラスは、使うスレッドが**自分の写し**を引く（`InstanceData::class`）。写しは同じ記述（`ClassPtr`・
+// ⇒ 共有中のインスタンスのクラスは、使うスレッドが**自分の写し**を引く（`InstanceData::class`）。写しは同じ型記述子（`ClassPtr`・
 //   `ClassValue::desc`）を持つので、型の判定・IC のセル・欄の位置は同じ。どのスレッドも接頭部のクラスの参照の数に触らない
 //   （共有中のインスタンスを捨てるとき、接頭部のクラスの参照は返さない・`InstanceData` の `Drop`）。
 //
@@ -16,7 +16,7 @@
 // 表に無いとき（ほかのスレッドが作ったインスタンスで、このスレッドがそのクラスを持たない）は、印を立てたスレッドが置いた
 // 予備（`SPARES`・そのクラスの深い写し・誰も使わない）を、錠を持ったままこのスレッドで深く写して表に入れる。
 //
-// ⚠ 表の項目は消さない（スレッドが終わるまで生かす）。[`class_ptr_for_desc`] が返す項目の番地は、`InstanceData::class` が参照にして、引いたインスタンスの借用の間
+// ⚠ 表の項目は消さない（スレッドが終わるまで生かす）。[`class_ptr_for_desc`] が返す項目のポインタは、`InstanceData::class` が参照にして、引いたインスタンスの借用の間
 //   返すため。非同期タスクはタスクごとに新しいスレッドで走るので、表はタスクと一緒に捨てる。
 // ⚠ 予備から写したクラスの `static mut` は、作ったスレッドのものと別になる（タスクへ送るクラスの写しと同じ規則）。メインの
 //   スレッドでは、自分が作ったインスタンスに印を立てたクラスは自分のクラスを使う。
@@ -29,12 +29,12 @@ use std::sync::{Mutex, OnceLock};
 use super::{isolated_class_copy_session, ClassValue, Value};
 
 thread_local! {
-    /// このスレッドのクラスの写し（記述の番地 → クラス）。`Box` なので項目の番地は表が伸びても動かない。
+    /// このスレッドのクラスの写し（型記述子のポインタ → クラス）。`Box` なので項目のポインタは表が伸びても動かない。
     static OWN: RefCell<HashMap<usize, Box<Rc<ClassValue>>>> = RefCell::new(HashMap::new());
-    /// このスレッドが [`prepare_for_sharing`] で予備があることを確かめた記述の番地（2 回目からは錠を取らない）。
+    /// このスレッドが [`prepare_for_sharing`] で予備があることを確かめた型記述子のポインタ（2 回目からは錠を取らない）。
     /// ⚠ `OWN` に入っていても予備があるとは限らない（タスクの始めに入れたクラス）。
     static READY: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
-    /// 予備から写したときに一緒に写したクラス（`static mut` の中のインスタンスのクラス）のうち、`OWN` に同じ記述があって入れられ
+    /// 予備から写したときに一緒に写したクラス（`static mut` の中のインスタンスのクラス）のうち、`OWN` に同じ型記述子があって入れられ
     /// なかったもの。[`clear_own_statics`] が `OWN` と同じく `static mut` を捨てる（open_bugs.md #79）。
     static ADOPTED: RefCell<Vec<Rc<ClassValue>>> = const { RefCell::new(Vec::new()) };
 }
@@ -46,22 +46,22 @@ struct Spare(Rc<ClassValue>);
 // SAFETY: 中の `Rc` / `Cell` は予備だけのもの（ほかの値と共有しない深い写し）で、`SPARES` の錠を持つスレッドだけが触る
 unsafe impl Send for Spare {}
 
-/// 共有中のインスタンスを作ったスレッドが置く予備（記述の番地 → 予備）。
+/// 共有中のインスタンスを作ったスレッドが置く予備（型記述子のポインタ → 予備）。
 static SPARES: OnceLock<Mutex<HashMap<usize, Spare>>> = OnceLock::new();
 
 fn spares() -> std::sync::MutexGuard<'static, HashMap<usize, Spare>> {
     SPARES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// このスレッドの表に `class` を入れる（同じ記述が既にあれば何もしない）。
+/// このスレッドの表に `class` を入れる（同じ型記述子が既にあれば何もしない）。
 fn register(class: &Rc<ClassValue>) {
     OWN.with(|own| {
         own.borrow_mut().entry(class.desc.addr()).or_insert_with(|| Box::new(class.clone()));
     });
 }
 
-/// `class` をこのスレッドの表に入れ（同じ記述が無ければ）、表の項目が `class` そのものなら真。接頭部のクラスを空にした
-/// インスタンスは、記述でこの項目を引く（object_memory_plan.md 3-19 の ⅱ）。DLL の記述を使った `class` の定義も入れる（その記述だけで
+/// `class` をこのスレッドの表に入れ（同じ型記述子が無ければ）、表の項目が `class` そのものなら真。接頭部のクラスを空にした
+/// インスタンスは、型記述子でこの項目を引く（object_memory_plan.md 3-19 の ⅱ）。DLL の型記述子を使った `class` の定義も入れる（その型記述子だけで
 /// 作ったインスタンス・3-19 の ⅳ）。
 pub(crate) fn hold(class: &Rc<ClassValue>) -> bool {
     OWN.with(|own| Rc::ptr_eq(own.borrow_mut().entry(class.desc.addr()).or_insert_with(|| Box::new(class.clone())), class))
@@ -92,7 +92,7 @@ pub(crate) fn register_task_classes<'a>(values: impl Iterator<Item = &'a Value>)
     }
 }
 
-/// 記述の番地 `desc` のクラスの、このスレッドの写しの番地（表の項目・スレッドが終わるまで動かない）。共有中のインスタンスと
+/// 型記述子のポインタ `desc` のクラスの、このスレッドの写しのポインタ（表の項目・スレッドが終わるまで動かない）。共有中のインスタンスと
 /// 共有中のクラスの値（`Value::Class`・`thread_values`）、接頭部のクラスが空のインスタンス（[`hold`]・3-19 の ⅱ）が引く。
 ///
 /// # Panics
@@ -105,7 +105,7 @@ pub(crate) fn class_ptr_for_desc(desc: usize) -> *const Rc<ClassValue> {
     }
 }
 
-/// 予備をこのスレッドで深く写して表に入れ、その項目の番地を返す。
+/// 予備をこのスレッドで深く写して表に入れ、その項目のポインタを返す。
 #[cold]
 #[inline(never)]
 fn adopt_spare(desc: usize) -> *const Rc<ClassValue> {
@@ -116,7 +116,7 @@ fn adopt_spare(desc: usize) -> *const Rc<ClassValue> {
             .unwrap_or_else(|| panic!("internal error: the class of a shared instance was not prepared for other threads"));
         isolated_class_copy_session(|| spare.0.deep_clone_rc())
     };
-    // 一緒に写したクラスも表に入れる（同じ記述が既にあれば、`static mut` を捨てるためだけに別に持つ）
+    // 一緒に写したクラスも表に入れる（同じ型記述子が既にあれば、`static mut` を捨てるためだけに別に持つ）
     for c in &made {
         if !Rc::ptr_eq(c, &copy) && !hold(c) {
             ADOPTED.with(|a| a.borrow_mut().push(c.clone()));
@@ -129,7 +129,7 @@ fn adopt_spare(desc: usize) -> *const Rc<ClassValue> {
     })
 }
 
-/// このスレッドの表の、記述の番地 `desc` のクラス（無ければ `None`・予備は写さない）。非同期タスクが返した値のインスタンスを、
+/// このスレッドの表の、型記述子のポインタ `desc` のクラス（無ければ `None`・予備は写さない）。非同期タスクが返した値のインスタンスを、
 /// 受け取ったスレッドのクラスに付け替えるときに引く（`async_mgr::rehome_result`・open_bugs.md #79）。
 pub(crate) fn own_class(desc: usize) -> Option<Rc<ClassValue>> {
     OWN.with(|own| own.borrow().get(&desc).map(|b| (**b).clone()))

@@ -75,14 +75,14 @@ fn push_iter(entry: NativeIter) -> i64 {
 const RUN_SLACK: usize = 1024;
 
 /// field 87（copy_alloc_speed_plan.md 7-20）: `for` の入口。[`ar_iter_from`] と同じくイテレータのハンドルを返し、写す型なら
-/// 要素を**全部アリーナへ積んで**、そのハンドルの並びの番地を `out[0]`・個数を `out[1]` へ書く。生成コードは周ごとに並びを
+/// 要素を**全部アリーナへ積んで**、そのハンドルの並びのポインタを `out[0]`・個数を `out[1]` へ書く。生成コードは周ごとに並びを
 /// 読むだけで、要素を取るコールバックを呼ばない。写さない型は `out[1] = -1`（field 84 で 1 つずつ）。
 /// 失敗したら `TL_NONE`（エラーは積んである）と 0 個の並び（生成コードのループは 1 周もしない）。
 /// - 要素は `iter_from` の写しと同じ値（リストの要素の参照を 1 つずつ足す）で、ハンドルは `push_value` と同じ（`None`・
 ///   真偽値・小さい整数は決まったハンドル）。積み方は [`push_run`]（7-21）。⚠ 積んだ欄はループの保存点より下にある
 ///   （生成コードは保存点をこの呼び出しの後に取る）ので、周ごとの巻き戻しでは消えない。消えるのはループの外の巻き戻し
 ///   （呼ぶ側の生成コード・呼び出しの出口）
-/// - 並びは表の `NativeIter::Run` が持ち、`iter_drop` まで書き換えない（表が伸びても並びの番地は動かない）
+/// - 並びは表の `NativeIter::Run` が持ち、`iter_drop` まで書き換えない（表が伸びても並びのポインタは動かない）
 /// - ⚠ 以前（7-15）は入口で要素を `Vec` へ写し、周ごとに `iter_next_at` が写しから取り出して積んでいた（1 周に 1 回の
 ///   コールバック・k1 の約 2 割）
 pub(super) extern "C" fn ar_iter_begin(obj_h: i64, out: *mut i64) -> i64 {
@@ -99,7 +99,7 @@ pub(super) extern "C" fn ar_iter_begin(obj_h: i64, out: *mut i64) -> i64 {
 }
 
 /// field 139（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` は欄を持つクラスの `list` の欄・数の並びでない）の入口。
-/// `slot` が空でなければ欄の番地で、リストをアリーナに積まずに入る（要素の積み方は field 87 と同じ）。空なら `obj_h`（今までの読み出しで
+/// `slot` が空でなければ欄のポインタで、リストをアリーナに積まずに入る（要素の積み方は field 87 と同じ）。空なら `obj_h`（今までの読み出しで
 /// 得た `<obj>.<f>` のハンドル）で field 87 と同じ。
 pub(super) extern "C" fn ar_iter_begin_at(slot: *const u8, obj_h: i64, out: *mut i64) -> i64 {
     if slot.is_null() {
@@ -112,7 +112,7 @@ pub(super) extern "C" fn ar_iter_begin_at(slot: *const u8, obj_h: i64, out: *mut
     if with_state(|s| s.borrow().error.is_some()) {
         return TL_NONE;
     }
-    // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す
+    // SAFETY: 生成コードは表で確かめたブロックの、初期化の印が立った `list` の欄だけを渡す
     let l = unsafe { (*(slot as *const crate::interpreter::value::ListRef)).clone() };
     iter_begin_of(Value::List(l), out)
 }
@@ -125,7 +125,7 @@ fn iter_begin_of(obj: Value, out: &mut [i64]) -> i64 {
             let l = l.borrow();
             with_state(|s| match l.values() {
                 Some(xs) => push_run(&mut s.borrow_mut(), xs.len(), xs.iter(), write_clone),
-                // 数・番地の並び: 要素を `ElemRef` で読む（`with_slice` は写しか見せるだけの並びを確保する・3-1 の ⅲ の ③）
+                // 数・ポインタの並び: 要素を `ElemRef` で読む（`with_slice` は写しか見せるだけの並びを確保する・3-1 の ⅲ の ③）
                 None => push_run(&mut s.borrow_mut(), l.len(), l.iter(), |e, slot| write_clone(&e, slot)),
             })
         }
@@ -146,13 +146,13 @@ fn iter_begin_of(obj: Value, out: &mut [i64]) -> i64 {
             }
         },
     };
-    // 並びの番地は `Vec` を表へ移しても変わらない（中身の確保は動かない）
+    // 並びのポインタは `Vec` を表へ移しても変わらない（中身の確保は動かない）
     out[0] = hs.as_ptr() as i64;
     out[1] = hs.len() as i64;
     push_iter(NativeIter::Run(hs))
 }
 
-/// field 92（speed_plan.md 2-10）: `for x in <list[int] / list[float]>` の入口。要素の数を全部並べ、番地を `out[0]`・個数を
+/// field 92（speed_plan.md 2-10）: `for x in <list[int] / list[float]>` の入口。要素の数を全部並べ、ポインタを `out[0]`・個数を
 /// `out[1]` へ書く。[`ar_iter_begin`] と同じく、並びは表の `NativeIter::Run` が持ち、`iter_drop` まで動かない。アリーナには
 /// 何も積まない（数なので、ハンドルも参照の数も要らない）。
 /// 要素の型が違う・リストでない（静的な型が外れている値）なら `TypeError` を積み、0 個の並び（ループは 1 周もしない）。
@@ -176,7 +176,7 @@ pub(super) extern "C" fn ar_iter_begin_num(obj_h: i64, kind: i32, out: *mut i64)
     num_run_of(l, kind, out)
 }
 
-/// [`ar_iter_begin_num`] の本体: リスト `l` の要素の数を全部並べ、番地を `out[0]`・個数を `out[1]` へ書いて、並びを持つイテレータの
+/// [`ar_iter_begin_num`] の本体: リスト `l` の要素の数を全部並べ、ポインタを `out[0]`・個数を `out[1]` へ書いて、並びを持つイテレータの
 /// ハンドルを返す。要素の型が違えば `TypeError` を積み、`out` は 0 のまま。
 fn num_run_of(l: &crate::interpreter::value::ListRef, kind: i32, out: &mut [i64]) -> i64 {
     let l = l.borrow();
@@ -199,7 +199,7 @@ fn num_run_of(l: &crate::interpreter::value::ListRef, kind: i32, out: &mut [i64]
 }
 
 /// [`num_run_of`] の種類 [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)（`for x in <list[str]>`・object_memory_plan.md 3-21 の ⅳ）: 要素の文字列の参照を 1 つずつ足して
-/// 並べ、箱の番地の並びを `out[0]`・個数を `out[1]` へ書く。アリーナには何も積まない。要素が `str` でない（静的な型が外れている値）なら
+/// 並べ、箱のポインタの並びを `out[0]`・個数を `out[1]` へ書く。アリーナには何も積まない。要素が `str` でない（静的な型が外れている値）なら
 /// `TypeError` を積み、`out` は 0 のまま（数の並びと同じ）。
 fn text_run_of(l: &crate::interpreter::value::ListData, out: &mut [i64]) -> i64 {
     let mut texts: Vec<crate::shared_text::SharedText> = Vec::with_capacity(l.len());
@@ -221,7 +221,7 @@ fn text_run_of(l: &crate::interpreter::value::ListData, out: &mut [i64]) -> i64 
 }
 
 /// field 136（object_memory_plan.md 3-1 の ⅴ の ①）: `for x in <obj>.<f>`（`f` は欄を持つクラスの `list[int]` / `list[float]` の欄）の入口。
-/// `slot` が空でなければ欄の番地で、リストをアリーナに積まずに読む（並べ方は field 92 と同じ）。空なら `obj_h`（今までの読み出しで
+/// `slot` が空でなければ欄のポインタで、リストをアリーナに積まずに読む（並べ方は field 92 と同じ）。空なら `obj_h`（今までの読み出しで
 /// 得た `<obj>.<f>` のハンドル）で field 92 と同じ。
 pub(super) extern "C" fn ar_iter_begin_num_at(slot: *const u8, obj_h: i64, kind: i32, out: *mut i64) -> i64 {
     if slot.is_null() {
@@ -234,7 +234,7 @@ pub(super) extern "C" fn ar_iter_begin_num_at(slot: *const u8, obj_h: i64, kind:
     if with_state(|s| s.borrow().error.is_some()) {
         return TL_NONE;
     }
-    // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す。数を写すだけで利用者のコードは動かない
+    // SAFETY: 生成コードは表で確かめたブロックの、初期化の印が立った `list` の欄だけを渡す。数を写すだけで利用者のコードは動かない
     let l = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
     num_run_of(l, kind, out)
 }
@@ -484,7 +484,7 @@ pub(super) extern "C" fn ar_iter_next_at(iter_h: i64, save: i64) -> i64 {
 /// [`ar_iter_next`] / [`ar_iter_next_at`] の本体。リストなどの写し（`NativeIter::Items`）の要素は、複製せずに写しから
 /// **取り出して**積む（写しの要素は 1 回しか使わない・7-15）。巻き戻し・取り出し・積むのを 1 回の借用で行う。
 /// ⚠ 以前は要素を複製して積み（写しにも残る）、`push_handle` でもう 1 回状態を借りていた。要素はインスタンスの `Rc` で、
-///   参照の数はばらばらの塊にあるので、触るたびに離れたメモリを読む（`Value::clone` が k2 の自己時間の 14%）。
+///   参照の数はばらばらのブロックにあるので、触るたびに離れたメモリを読む（`Value::clone` が k2 の自己時間の 14%）。
 /// ⚠ 巻き戻しはエラーがあってもする（周の終わりの `compact_many` と同じ）。
 fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
     enum Step { Done(i64), Gen(crate::interpreter::value::GenRef) }
@@ -510,7 +510,7 @@ fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
                 None => Next::Stop,
             },
             Some(NativeIter::Gen(g)) => Next::Gen(g.clone()),
-            // 並び（`ar_iter_begin`）は生成コードが番地から読む。ここで進めると生成コードの添字とずれるので止める
+            // 並び（`ar_iter_begin`）は生成コードがポインタから読む。ここで進めると生成コードの添字とずれるので止める
             Some(NativeIter::Run(_) | NativeIter::Pinned(_) | NativeIter::Texts(_)) => {
                 st.error.set(format!("NativeError: iter handle {iter_h} is a handle run (iter_begin); read it directly"));
                 return (Step::Done(TL_STOP_ITER), ip);

@@ -641,7 +641,7 @@ impl Interpreter {
         });
         link.set(rc.addr());
         // ⚠ プログラム終了時に `finally` を走らせるため登録する（B13 段階 D）。
-        //   行は番地だけを持つので寿命は延びない（本体を捨てると 0 になる・`GenLink`）。⚠ 伸長する前に空の行を掃いて、
+        //   行はポインタだけを持つので寿命は延びない（本体を捨てると 0 になる・`GenLink`）。⚠ 伸長する前に空の行を掃いて、
         //   ジェネレータを大量に作るプログラムで表が無限に伸びないようにする。
         if self.live_generators.len() == self.live_generators.capacity() {
             self.live_generators.retain(|w| w.get() != 0);

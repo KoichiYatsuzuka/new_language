@@ -1,4 +1,4 @@
-# native_field_views_module.ar — フィールドの値を束縛した `let` のローカル（`let nx = b.next`）を番地で持ち、生成の引数に番地で持つ `str` の
+# native_field_views_module.ar — フィールドの値を束縛した `let` のローカル（`let nx = b.next`）をポインタで持ち、生成の引数にポインタで持つ `str` の
 # 名前を渡す（object_memory_plan.md 3-24 の ⅹⅲ）。gate/ffi/native_field_views.ar が読む
 
 class Leaf:
@@ -67,7 +67,7 @@ fn count_labels(let xs: list[Node]) -> int:
         k += len(lb)
     return k
 
-# 生成の引数に番地で持つ `str` の名前を渡す（箱を共有する）。後で名前に書き足しても、作った値の欄は変わらない
+# 生成の引数にポインタで持つ `str` の名前を渡す（箱を共有する）。後で名前に書き足しても、作った値の欄は変わらない
 fn names_into_fields(let n: int) -> list[str]:
     mut out: list[str] = []
     mut s = "a"

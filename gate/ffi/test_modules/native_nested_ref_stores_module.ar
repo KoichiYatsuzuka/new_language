@@ -1,5 +1,5 @@
 # native_nested_ref_stores_module.ar — 入れ子の受け手 `a.b.f = v` の `str` のリテラルと子のインスタンスの格納を、`a.b` を積まずに、
-# 親の欄から読んだ子の塊へ番地で書く（object_memory_plan.md 3-24 の ⅺ）。
+# 親の欄から読んだ子のブロックへポインタで書く（object_memory_plan.md 3-24 の ⅺ）。
 class Tag:
     mut k: int
 

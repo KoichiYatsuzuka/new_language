@@ -48,7 +48,7 @@ fn append_after(mut a: Machine, mut b: Machine) -> list[str]:
     a.state += "y"
     return [a.state, b.state]
 
-# 番地で持つローカルのインスタンスの欄（今までの道）とリテラルの束縛し直し
+# ポインタで持つローカルのインスタンスの欄（今までの道）とリテラルの束縛し直し
 fn rebind(let n: int) -> str:
     mut s = "start"
     for i in range(n):

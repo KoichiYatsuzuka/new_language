@@ -102,7 +102,7 @@ pub(super) struct TaskEnv {
     ///   worker が文脈を持たず、本体の `self.secret`（private）が `AccessError` で落ちて
     ///   **結果が黙って `None` になっていた**（実測・フェーズ10 10-6）。
     pub(super) class_ctx: Option<std::rc::Rc<ClassValue>>,
-    /// 環境の深い写しで作ったクラスの写し（記述ごとに 1 つ・`ClassValue::deep_clone_rc` の会・open_bugs.md #79 / #81）。
+    /// 環境の深い写しで作ったクラスの写し（型記述子ごとに 1 つ・`ClassValue::deep_clone_rc` の会・open_bugs.md #79 / #81）。
     /// タスクの始めにスレッドの表に入れ、終わりに `static mut` を捨てる（`thread_classes::clear_own_statics`）。
     pub(super) class_copies: Vec<std::rc::Rc<ClassValue>>,
     /// サブモジュールの表（`Interpreter::submodules` の深い複製・CPython 準拠・2026-10-02）。
@@ -512,7 +512,7 @@ impl AsyncStatus {
 /// インタープリタのスコープスタックから非同期タスク用の環境スナップショットを取得する。
 /// `mut` 変数は Rc クローン（変更が伝播）、`let` 変数はディープクローン（独立コピー）となる。
 ///
-/// ⚠ 環境全体を 1 つの深い写しの会（`class_copy_session`）で作る: 同じ記述のクラスは 1 回だけ写し、送る値のインスタンス・
+/// ⚠ 環境全体を 1 つの深い写しの会（`class_copy_session`）で作る: 同じ型記述子のクラスは 1 回だけ写し、送る値のインスタンス・
 ///   クラスの値・`static mut` の中身が同じ写しを指す（open_bugs.md #81: 以前はインスタンスごとにクラスを写し、`static mut` が
 ///   自分のクラスのインスタンスを持つと写しが終わらなかった）。
 pub(super) fn capture_env(interp: &Interpreter) -> TaskEnv {
@@ -534,7 +534,7 @@ pub(super) fn capture_env(interp: &Interpreter) -> TaskEnv {
     env
 }
 
-/// 非同期タスクが返した値のインスタンスを、受け取ったスレッドのクラス（同じ記述・`thread_classes` の表）に付け替える
+/// 非同期タスクが返した値のインスタンスを、受け取ったスレッドのクラス（同じ型記述子・`thread_classes` の表）に付け替える
 /// （open_bugs.md #79）。タスクのクラスはメインから送った写しで、タスクの終わりにその `static mut` を捨てる。付け替えないと、
 /// 返したインスタンスのメソッドが `self.all` で写しの（捨てた）`static mut` を読み、メインの `Reg.all` と食い違った。
 ///

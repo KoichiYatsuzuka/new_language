@@ -159,7 +159,7 @@ impl TypeChecker {
                     }
                     supplied.insert(name.as_str(), value);
                 }
-                // `*xs` / `**d` / 可変長の塊は形を決められない
+                // `*xs` / `**d` / 可変長のまとまりは形を決められない
                 _ => return false,
             }
         }

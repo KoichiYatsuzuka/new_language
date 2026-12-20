@@ -1,7 +1,7 @@
 // llvm_codegen/self_rewind.rs — 自分で巻き戻す関数（object_memory_plan.md 3-14 の ⅱ）。
 //
 // 呼ばれた側がアリーナへ積みうる（`pushing_fns`）と、呼ぶ側は呼び出しの前後で保存点を取って巻き戻す（2 つのコールバック）。
-// 積む箇所が遅い道（番地の取れないとき・生成の確保に失敗したとき）にしか無い関数でも、呼ぶたびにこれを払っていた（gate の
+// 積む箇所が遅い道（ポインタの取れないとき・生成の確保に失敗したとき）にしか無い関数でも、呼ぶたびにこれを払っていた（gate の
 // 生成した値の欄を読む関数を呼ぶループ・`World.trail_total` の `b.trail_sum()`）。
 //
 // 結果がアリーナの欄にならない関数（`int` / `float` / `bool` / `None` を返す関数・真偽値と `None` は決まった持ち手）は、本体が
@@ -31,9 +31,9 @@
 // self.bodies` の `World.total_energy`・速度の調査のベンチの k2 が数 % 遅くなった）。置き場の行には `; sr` を付けて、やめるときに
 // 消す。⚠ `_fast` の変種はやめない（呼ぶ側は `_impl` の `pushing_fns` を見るので、`_impl` が自分で巻き戻すなら `_fast` も巻き戻す）。
 //
-// 戻り値を持っている番地で返す関数の本体（`@f_own`・`owned_returns.rs`）も自分で巻き戻す（3-14 の ⅴ）: 戻る前に、置き場が保存点なら
-// 結果のハンドル（番地で返す道は 0）だけを残して巻き戻す（`@_ar_lazy_rewind_own`）。番地で返す道は何も残さないので、呼ぶ側は
-// 番地が null のときだけ積んだと数える（周ごとに巻き戻すループの「この周で積んだ」の印も、そのときだけ立てる）。⚠ 以前は呼ぶ側が
+// 戻り値を持っているポインタで返す関数の本体（`@f_own`・`owned_returns.rs`）も自分で巻き戻す（3-14 の ⅴ）: 戻る前に、置き場が保存点なら
+// 結果のハンドル（ポインタで返す道は 0）だけを残して巻き戻す（`@_ar_lazy_rewind_own`）。ポインタで返す道は何も残さないので、呼ぶ側は
+// ポインタが null のときだけ積んだと数える（周ごとに巻き戻すループの「この周で積んだ」の印も、そのときだけ立てる）。⚠ 以前は呼ぶ側が
 // 呼ぶたびに印を立て、速い道しか通らない `p = make(i + 1)` のループでも周ごとに `CB_COMPACT_MANY` を払っていた。
 //
 // 関数:
@@ -194,7 +194,7 @@ entry:
 /// `body` の全部の `ret` の行の前に `@_ar_lazy_rewind` の呼び出しを差し込む（[`GenCtx::finish_self_rewind`]）。
 ///
 /// 例: `"  %_r1 = add i64 1, 2\n  ret i64 %_r1\n"` → `"  %_r1 = add i64 1, 2\n  call void @_ar_lazy_rewind(ptr %_fsr)\n  ret i64 %_r1\n"`
-/// 持っている番地で返す本体（`ret { ptr, i64 } %x`）では、結果のハンドルを残して巻き戻した組を返す（`@_ar_lazy_rewind_own`・3-14 の ⅴ）:
+/// 持っているポインタで返す本体（`ret { ptr, i64 } %x`）では、結果のハンドルを残して巻き戻した組を返す（`@_ar_lazy_rewind_own`・3-14 の ⅴ）:
 /// `"  ret { ptr, i64 } %_r3\n"` → `"  %_srk0 = call { ptr, i64 } @_ar_lazy_rewind_own(ptr %_fsr, { ptr, i64 } %_r3)\n  ret { ptr, i64 } %_srk0\n"`
 fn insert_rewinds(body: &str) -> String {
     const PAIR_RET: &str = "  ret { ptr, i64 } ";
@@ -232,7 +232,7 @@ fn entry_lines() -> String {
 impl<'a> GenCtx<'a> {
     /// 本体を出し始めるときに呼ぶ: 戻り値の注釈 `ret_ann` が [`self_rewind_ret`] なら、この本体を自分で巻き戻す本体にする。
     /// typed の変種はコールバックを持たないので対象にしない。
-    /// 戻り値を持っている番地で返す本体（`own_ret`・3-14 の ⅴ）も対象にする。
+    /// 戻り値を持っているポインタで返す本体（`own_ret`・3-14 の ⅴ）も対象にする。
     pub(super) fn begin_self_rewind(&mut self, ret_ann: Option<&str>) {
         self.self_rewind = !self.typed_mode && (self_rewind_ret(ret_ann) || self.own_ret.is_some());
         self.sr_used = false;
@@ -296,9 +296,9 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 持っている番地で返す自分で巻き戻す関数（`own_rewinding_fns`）の呼び出しの積む箇所を数える（3-14 の ⅴ）。呼ぶ前に
-    /// [`Self::note_own_call_before`]、呼んだ後に [`Self::note_own_call_after`]（`blk`: 返った番地）を呼ぶ。積むのはハンドルで返した
-    /// 道（番地が null）の結果の欄だけなので、ループの「この周で積んだ」の印はそのときだけ立てる（印に null かを `or` する）。
+    /// 持っているポインタで返す自分で巻き戻す関数（`own_rewinding_fns`）の呼び出しの積む箇所を数える（3-14 の ⅴ）。呼ぶ前に
+    /// [`Self::note_own_call_before`]、呼んだ後に [`Self::note_own_call_after`]（`blk`: 返ったポインタ）を呼ぶ。積むのはハンドルで返した
+    /// 道（ポインタが null）の結果の欄だけなので、ループの「この周で積んだ」の印はそのときだけ立てる（印に null かを `or` する）。
     pub(super) fn note_own_call_before(&mut self) {
         self.push_sites += 1;
         self.sr_lazy_save();

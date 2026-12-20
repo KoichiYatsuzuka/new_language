@@ -29,7 +29,7 @@ fn an_unshared_reference_uses_the_owner() {
 }
 
 /// 共有中の関数は、印を立てたスレッドでは持ち主の値を、ほかのスレッドでは同じ中身の自分の写しを使う（何度引いても同じ写し）。
-/// 同一性（番地・等値）はスレッドによらず持ち主の値。
+/// 同一性（ポインタ・等値）はスレッドによらず持ち主の値。
 #[test]
 fn another_thread_calls_its_own_copy_of_a_function() {
     let f = function_named("fn inc(let x: int) -> int:\n    return x + 1\n", "inc");
@@ -74,7 +74,7 @@ fn dropping_a_shared_function_drops_its_spare() {
     assert!(!by_key::has_spare(key), "the last reference dropped the spare");
 }
 
-/// 共有中のクラスの値は、ほかのスレッドでは記述で引く写し（共有中のインスタンスのクラスと同じ表）を使う。
+/// 共有中のクラスの値は、ほかのスレッドでは型記述子で引く写し（共有中のインスタンスのクラスと同じ表）を使う。
 #[test]
 fn another_thread_uses_its_own_copy_of_a_class() {
     let c = match run_interp("class P:\n    let n: int\n").get_val("P") {

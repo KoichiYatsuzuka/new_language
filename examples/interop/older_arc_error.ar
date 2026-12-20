@@ -1,7 +1,7 @@
 # older_arc_error.ar — オブジェクトの並びを変える前の arrow でコンパイルした `.arc` を読むと誤りになる（object_memory_plan.md 2-1）
 #
-# コンパイル済みのコードはインスタンスの先頭の塊を番地で読み書きするので、並び（どの語にクラス・flags・フィールドを置くか）の
-# 違う arrow が作った DLL を呼ぶと、別の語を読んでしまう。`.arc` の version 4 は並びの版を持ち、読み取り（`arc_format::parse`）が
+# コンパイル済みのコードはインスタンスの先頭のブロックをポインタで読み書きするので、並び（どの 8 バイトにクラス・flags・フィールドを置くか）の
+# 違う arrow が作った DLL を呼ぶと、別の 8 バイトを読んでしまう。`.arc` の version 4 は並びの版を持ち、読み取り（`arc_format::parse`）が
 # この arrow の版と照らして、違えば import の静的な誤り（ParseError）にする（何も実行しない・VS Code 拡張も同じ）:
 #   cannot load compiled module 'older_arc.older': it was compiled by an older arrow
 #   (its native code uses object layout 0, this arrow uses 3); recompile it with `arrow --compile`

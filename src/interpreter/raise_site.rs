@@ -44,8 +44,8 @@ thread_local! {
 }
 
 /// 組み込みの例外のクラス `cls`（名前 `name`・`type_check::names::BUILTIN_EXCEPTIONS` の 1 つ）を覚える。インタープリターが大域に
-/// 登録するとき（`built_in_types.rs`）に呼ぶ。同じ名前を覚えていれば何もしない（入れ子のインタープリターも同じクラスの記述を持つので、
-/// `except` / `is` は記述で照らし、どのインタープリターのものでも同じに扱われる）。
+/// 登録するとき（`built_in_types.rs`）に呼ぶ。同じ名前を覚えていれば何もしない（入れ子のインタープリターも同じクラスの型記述子を持つので、
+/// `except` / `is` は型記述子で照らし、どのインタープリターのものでも同じに扱われる）。
 pub(crate) fn register_builtin_exception(name: &'static str, cls: &PtRef<ClassValue>) {
     BUILTIN_EXCEPTIONS.with(|b| {
         b.borrow_mut().entry(name).or_insert_with(|| cls.clone());

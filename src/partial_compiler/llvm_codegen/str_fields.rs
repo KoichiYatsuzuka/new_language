@@ -1,9 +1,9 @@
-// llvm_codegen/str_fields.rs — `str` の欄へ番地で書く（object_memory_plan.md 3-21 の ⅲ）。
+// llvm_codegen/str_fields.rs — `str` の欄へポインタで書く（object_memory_plan.md 3-21 の ⅲ）。
 //
 // `obj.f = <連結>` と `obj.f += <str の式>`（`obj` は名前・`f` は欄を持つクラスの `mut` の `str` の欄・`SlotKind::Str`）を、値のハンドルを
 // 作らずに欄へ書く:
 // 1. 値の連結の部分（`ArTextPart`）を左から評価する（`concat_parts_ir_with`・利用者のコードはここで全部動く）
-// 2. 受け手のハンドルから塊の番地を得て（`emit_block_ptr`）、書いてよいか確かめる（塊が表のとおり・不変の印が倒れている・欄の初期化の印が
+// 2. 受け手のハンドルからブロックのポインタを得て（`emit_block_ptr`）、書いてよいか確かめる（ブロックが表のとおり・不変の印が倒れている・欄の初期化の印が
 //    立っている・誰も借りていない。`emit_direct_write` と同じ）
 // 3. 速い道: 欄そのものを置き場として field 149 / 150 `str_concat_into` が結果を書く（前の値は手放す）。`obj.f += r` と
 //    `obj.f = obj.f + <動かない葉>` は先頭の部分が欄そのもので、箱を持つのが欄だけで余白があれば書き足す（D-11）
@@ -13,14 +13,14 @@
 // コールバックが行うのは、後ろの葉が利用者のコードを動かさないときだけ（`concat_parts_ir_with` の決まり）。
 // リテラルの値 `obj.f = "lit"`（3-21 の ⅹ）は、速い道で欄を置き場として `@_ar_str_lit_into` が箱を作って置く（3-22 の ⅴ・
 // 外れた道は今までの `CB_MAKE_STR_IC` と書き込みの IC）。
-// 外す形: 連結でもリテラルでもない値（呼び出しの結果などはハンドルで、部分にしても書くたびにコールバックが増えるだけ）・番地で持つローカルの
+// 外す形: 連結でもリテラルでもない値（呼び出しの結果などはハンドルで、部分にしても書くたびにコールバックが増えるだけ）・ポインタで持つローカルの
 // 受け手（3-10 の ⅱ・受け手を評価するとハンドルにする）。
 //
-// 番地で持つ `str` の名前の値 `obj.f = s`（3-24 の ⅸ・[`GenCtx::gen_str_slot_field_store`]）: `s` は番地で持つ `str` のローカルか仮引数
-// （`str_locals.rs`・メソッドの仮引数は VM から呼ぶ入口 `_tlv` が箱の番地を渡す）。速い道は箱の参照の数を 1 足して欄へ置き、前の値（欄が
+// ポインタで持つ `str` の名前の値 `obj.f = s`（3-24 の ⅸ・[`GenCtx::gen_str_slot_field_store`]）: `s` はポインタで持つ `str` のローカルか仮引数
+// （`str_locals.rs`・メソッドの仮引数は VM から呼ぶ入口 `_tlv` が箱のポインタを渡す）。速い道は箱の参照の数を 1 足して欄へ置き、前の値（欄が
 // 初期化済みなら）を手放す。欄が初期化されていなければ（`__init__` の最初の書き込み）可変の印を宣言のとおりに書き、初期化の印を立てる
 // （数の欄の `emit_direct_write` と同じ・`let` の欄へは最初の書き込みだけ）。`str` を受ける `mut` の札つきの欄（`Any`・`str` を含む Union）へは
-// 札 `STR` と箱の番地を置き、前の値は `@_ar_tagged_drop`（初期化済みの欄だけ）。外れた道は置き場のハンドル（field 151）と書き込みの IC。
+// 札 `STR` と箱のポインタを置き、前の値は `@_ar_tagged_drop`（初期化済みの欄だけ）。外れた道は置き場のハンドル（field 151）と書き込みの IC。
 
 use crate::ast::{BinOp, Expr};
 use crate::interpreter::value::SlotKind;
@@ -31,14 +31,14 @@ use super::*;
 /// [`GenCtx::gen_str_slot_field_store`] が書く欄の種類（3-24 の ⅸ）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum StrStore {
-    /// `str` の欄（`SlotKind::Str`・箱の番地 1 語）。`mutable` は `mut` の欄か（`let` の欄は最初の書き込みだけ）
+    /// `str` の欄（`SlotKind::Str`・箱のポインタ 8 バイト）。`mutable` は `mut` の欄か（`let` の欄は最初の書き込みだけ）
     Slot { mutable: bool },
-    /// `str` を受ける札つきの欄（札 `STR` と箱の番地の 2 語・初期化済みの `mut` の欄だけ）
+    /// `str` を受ける札つきの欄（札 `STR` と箱のポインタの 16 バイト・初期化済みの `mut` の欄だけ）
     Tagged,
 }
 
 impl<'a> GenCtx<'a> {
-    /// `object.attr = value`（`aug` なら `object.attr += value`）を `str` の欄へ番地で書く。出したら `true`、当てはまらなければ何も出さずに
+    /// `object.attr = value`（`aug` なら `object.attr += value`）を `str` の欄へポインタで書く。出したら `true`、当てはまらなければ何も出さずに
     /// `false`（呼ぶ側が今までの道を使う）。
     ///
     /// 例: `b.label = b.label + "!"`・`self.log += "x" + str(i)`
@@ -85,7 +85,7 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// `object.attr = "<リテラル>"`（[`Self::gen_str_field_assign`] の形・中身 `bytes`）: 受け手の塊を確かめ、速い道は欄を置き場として
+    /// `object.attr = "<リテラル>"`（[`Self::gen_str_field_assign`] の形・中身 `bytes`）: 受け手のブロックを確かめ、速い道は欄を置き場として
     /// `@_ar_str_lit_into` が箱を作って置く（[`Self::emit_str_lit_into`]）。外れた道は今までのリテラルのハンドル（`CB_MAKE_STR_IC`）と書き込みの IC。
     fn gen_str_field_lit(&mut self, object: &Expr, class: &str, offset: usize, attr: &str, bytes: &[u8]) {
         let (ov, ot) = self.gen_expr(object);
@@ -110,7 +110,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `a.b.f = "<リテラル>"`（受け手 `object` が属性 `a.b`・`f` は `a.b` のクラスの `mut` の `str` の欄・object_memory_plan.md 3-24 の ⅺ）を、
-    /// `a.b` をアリーナに積まず、親の欄から読んだ子の塊（[`BlockSrc::Field`]・数の [`Self::emit_direct_write`] と同じ）の欄へ
+    /// `a.b` をアリーナに積まず、親の欄から読んだ子のブロック（[`BlockSrc::Field`]・数の [`Self::emit_direct_write`] と同じ）の欄へ
     /// [`Self::gen_str_field_lit`] と同じ速い道で書く。外れた道は `a.b` を読んで今までのリテラルのハンドルと書き込みの IC（道の中で巻き戻す）。
     /// 出したら `true`、当てはまらなければ何も出さずに `false`（呼ぶ側の今までの道は `CB_ASSIGN_PATH_IC`）。評価の順は `a` → `a.b` → 書き込みで、
     /// 値は何も起こさない（VM は値を先に評価するが見分けられない）。
@@ -153,7 +153,7 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// `object.attr = value`（`value` は番地で持つ `str` の名前）を `str` の欄へ番地で書く（このファイルの先頭・3-24 の ⅸ）。出したら `true`、
+    /// `object.attr = value`（`value` はポインタで持つ `str` の名前）を `str` の欄へポインタで書く（このファイルの先頭・3-24 の ⅸ）。出したら `true`、
     /// 当てはまらなければ何も出さずに `false`（呼ぶ側が今までの道を使う）。
     ///
     /// trait `T` で宣言したフィールドを修飾した名前で書く `object::T.attr = value` は `trait_name` が `Some(T)`（3-24 の ⅹ・
@@ -168,7 +168,7 @@ impl<'a> GenCtx<'a> {
         let Some(slot) = self.str_slot_of(value) else { return false };
         let cls = self.current_class.clone();
         let Some((class, idx, offset, store)) = self.str_slot_store_target(object, attr, cls.as_deref(), trait_name) else { return false };
-        // 番地で持つローカルの受け手（3-10 の ⅱ）は、その番地（外れた道はハンドルにする）
+        // ポインタで持つローカルの受け手（3-10 の ⅱ）は、そのポインタ（外れた道はハンドルにする）
         let al = self.addr_local_of(object);
         if al.as_ref().is_some_and(|al| al.class != class) {
             return false;
@@ -185,7 +185,7 @@ impl<'a> GenCtx<'a> {
         let b = self.fresh_reg();
         self.ec(&format!("{b} = load ptr, ptr {slot}, align 8"));
         let (bchk, bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        // 塊がある（表のとおり）・置き場が値を持つ（空なら束縛で誤りが積まれている）
+        // ブロックがある（表のとおり）・置き場が値を持つ（空なら束縛で誤りが積まれている）
         let (pn, bn, either) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
         self.ec(&format!("{pn} = icmp eq ptr {p}, null"));
         self.ec(&format!("{bn} = icmp eq ptr {b}, null"));
@@ -220,7 +220,7 @@ impl<'a> GenCtx<'a> {
         let fp = self.fresh_reg();
         self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
         if store == StrStore::Tagged {
-            // 札つきの欄: 前の 2 語を読み、札 `STR` と箱の番地を置いてから、前の値が番地か箱なら捨てる（`emit_tagged_write` と同じ）
+            // 札つきの欄: 前の 16 バイトを読み、札 `STR` と箱のポインタを置いてから、前の値がポインタか箱なら捨てる（`emit_tagged_write` と同じ）
             use crate::interpreter::value::tagged_tag as tag;
             let bp = self.fresh_reg();
             self.ec(&format!("{bp} = getelementptr inbounds i8, ptr {p}, i64 {}", offset + 8));
@@ -257,7 +257,7 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// `str` の欄（番地 `fp`・欄の番号 `idx`・塊 `p` の語 2 を読んだ値が `head`・その番地が `flp`）へ、参照を足した箱 `b` を置く
+    /// `str` の欄（ポインタ `fp`・欄の番号 `idx`・ブロック `p` のバイト 16〜23 を読んだ値が `head`・そのポインタが `flp`）へ、参照を足した箱 `b` を置く
     /// （[`Self::gen_str_slot_field_store`] の速い道）。初期化済みなら前の箱を手放し、初期化されていなければ可変の印（`mutable`）と
     /// 初期化の印を書く。
     #[allow(clippy::too_many_arguments)]
@@ -306,9 +306,9 @@ impl<'a> GenCtx<'a> {
     }
 
     /// [`Self::gen_str_slot_field_store`] が出せる形なら (受け手のクラス, 欄の番号, 欄の位置〔バイト〕, 欄の種類)。受け手は名前で、
-    /// `self`（`cls` は関数のクラス）か、型検査の注釈が Arrow のクラスの名前（実行時は塊を取るコールバックがクラスの記述を確かめる）。
+    /// `self`（`cls` は関数のクラス）か、型検査の注釈が Arrow のクラスの名前（実行時はブロックを取るコールバックがクラスの型記述子を確かめる）。
     /// 欄を持つクラスの `str` の欄（`SlotKind::Str`）か、`str` を受ける `mut` の札つきの欄（`Any`・`str` を含む Union・
-    /// `tagged_slot_accepting`）。⚠ 番地で受け取る `str` の仮引数の判定（`str_locals.rs`）が、呼ぶ側の形を決める所と本体の入口で同じ答えを
+    /// `tagged_slot_accepting`）。⚠ ポインタで受け取る `str` の仮引数の判定（`str_locals.rs`）が、呼ぶ側の形を決める所と本体の入口で同じ答えを
     /// 出すよう、関数の外の状態を見ない。修飾した名前 `object::T.attr`（`trait_name` が `Some(T)`・3-24 の ⅹ）は、クラスが `T` を基に持ち
     /// `attr` が `T` のフィールドのときだけ（[`Self::trait_slot_field`]）。
     pub(super) fn str_slot_store_target(
@@ -356,7 +356,7 @@ impl<'a> GenCtx<'a> {
         if !aug && !concat {
             return None;
         }
-        // 注釈で決めた受け手（`guarded`）も同じ: 塊を取るコールバック（`CB_INST_BLOCK`）がクラスの記述を確かめ、外れたら空を返して外れた道へ
+        // 注釈で決めた受け手（`guarded`）も同じ: ブロックを取るコールバック（`CB_INST_BLOCK`）がクラスの型記述子を確かめ、外れたら空を返して外れた道へ
         // 回る（3-21 の ⅴ・以前は外していた）
         let recv = self.receiver_class(object)?;
         let sc = self.slot_classes.get(&recv.class)?;
@@ -367,7 +367,7 @@ impl<'a> GenCtx<'a> {
         self.has_direct_table(&recv.class).then_some((recv.class, offset))
     }
 
-    /// 塊 `p`（空なら表のとおりでない）の `idx` 番目の欄へ書いてよいかの `i1`: 塊があり、不変の印が倒れ、欄の初期化の印が立ち、誰も
+    /// ブロック `p`（空なら表のとおりでない）の `idx` 番目の欄へ書いてよいかの `i1`: ブロックがあり、不変の印が倒れ、欄の初期化の印が立ち、誰も
     /// 借りておらず、共有中でない（共有中のインスタンスへ入れる値には共有中の印を立てる必要があり、それは今までの道の
     /// `InstWriteGuard` が立てる・3-21 の ⅸ で直した。以前は数の欄と同じ確かめで、共有中の親へ印の無い `str` を書いていた）。
     fn str_field_writable(&mut self, p: &str, idx: usize) -> String {

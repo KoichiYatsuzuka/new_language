@@ -156,7 +156,7 @@ fn str_contains_agrees_with_std() {
     assert!(checked > 5000, "{checked}");
 }
 
-/// 短い文字列の等しさ（speed_plan.md 2-35・16 バイトまでは語で比べる）は `==` と同じ答え: 長さ 0〜24 のすべての長さで、同じ文字列・
+/// 短い文字列の等しさ（speed_plan.md 2-35・16 バイトまでは 8 バイトずつ比べる）は `==` と同じ答え: 長さ 0〜24 のすべての長さで、同じ文字列・
 /// 1 バイトずつ違う文字列（どの位置も）・長さの違う文字列・非 ASCII。
 #[test]
 fn text_eq_agrees_with_std() {
@@ -180,7 +180,7 @@ fn text_eq_agrees_with_std() {
         assert_eq!(text_eq(a, b), a == b, "{a:?} / {b:?}");
     }
     assert!(checked > 250, "{checked}");
-    // 辞書のキーの照合（小さい辞書は前から比べる）: 長さの同じキーが並ぶ。引く文字列は別の領域（番地では一致しない）
+    // 辞書のキーの照合（小さい辞書は前から比べる）: 長さの同じキーが並ぶ。引く文字列は別の領域（ポインタでは一致しない）
     for n in [1usize, 3, 4, 7, 8, 9, 16, 17] {
         let names: Vec<String> = (0..n).map(|i| format!("{}{}", &base[..n - 1], (b'A' + i as u8) as char)).collect();
         let keys: Vec<Value> = names.iter().map(|s| Value::str(s.clone())).collect();

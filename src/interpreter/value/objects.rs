@@ -43,10 +43,10 @@ pub struct PyObjHandle {
 }
 
 impl PyObjHandle {
-    /// 指している CPython のオブジェクトの番地。等しさ（`values_eq`）とハッシュはこれで決める（同一性）。
+    /// 指している CPython のオブジェクトのポインタ。等しさ（`values_eq`）とハッシュはこれで決める（同一性）。
     ///
-    /// ⚠ 写しごとに包みが別物になった（D-5）ので、包みの番地ではなくオブジェクトの番地を見る。これで同じ物を 2 回
-    ///   受け取っても同じ値になる（以前は `Arc` の番地で、受け取るたびに別のキーだった）。
+    /// ⚠ 写しごとに包みが別物になった（D-5）ので、包みのポインタではなくオブジェクトのポインタを見る。これで同じ物を 2 回
+    ///   受け取っても同じ値になる（以前は `Arc` のポインタで、受け取るたびに別のキーだった）。
     pub(crate) fn identity(&self) -> *const () {
         #[cfg(feature = "native")]
         {
@@ -72,7 +72,7 @@ impl std::fmt::Debug for PyObjHandle {
 #[derive(Debug, Clone)]
 pub struct NamespaceData {
     /// 名前空間ごとに振る番号（呼び出しの場所・型の名前の束縛の覚え〔`Chunk::ns_fns`・`type_test::Binding`〕の鍵）。
-    /// ⚠ 以前は覚えに `Weak<NamespaceData>` を持ち、番地の使い回しを防いでいた。名前空間を印を持てる参照（`ShRc`・弱い参照
+    /// ⚠ 以前は覚えに `Weak<NamespaceData>` を持ち、ポインタの使い回しを防いでいた。名前空間を印を持てる参照（`ShRc`・弱い参照
     ///   なし）にしたので番号にした（object_memory_plan.md 2-10 の ⅳ）。
     pub id: NsId,
     /// モジュール名（エラーメッセージに使用）

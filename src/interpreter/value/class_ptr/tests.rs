@@ -24,7 +24,7 @@ fn builtin_classes_are_one_per_key() {
     assert_ne!(here, ClassPtr::builtin("TypeError#class_ptr_test"));
 }
 
-/// 記述は 64 バイト境界で、IC の鍵は番地を 64 で割ったもの（0 にならない）。番地から記述に戻せる。
+/// 型記述子は 64 バイト境界で、IC の鍵はポインタを 64 で割ったもの（0 にならない）。ポインタから型記述子に戻せる。
 #[test]
 fn ic_key_and_addr_round_trip() {
     let a = ClassPtr::new_user("K");
@@ -43,8 +43,8 @@ fn ic_key_and_addr_round_trip() {
     assert_eq!(unsafe { ClassPtr::from_addr(0) }, None);
 }
 
-/// `class` の定義で作る記述は、インスタンスの並び（`instance_shape`）と欄の並びを持つ（object_memory_plan.md 3-19 の ⅰ）。
-/// 名前だけの記述は並びを持たない。記述は 88 バイトの C の並びで 64 バイト境界（大きさは 128・DLL も同じ並びを出す・3-20 の ⅳ で先祖の
+/// `class` の定義で作る型記述子は、インスタンスの並び（`instance_shape`）と欄の並びを持つ（object_memory_plan.md 3-19 の ⅰ）。
+/// 名前だけの型記述子は並びを持たない。型記述子は 88 バイトの C の並びで 64 バイト境界（大きさは 128・DLL も同じ並びを出す・3-20 の ⅳ で先祖の
 /// 並びと組み込みの番号を足した）。
 #[test]
 fn class_descriptors_carry_the_instance_shape() {
@@ -80,7 +80,7 @@ fn class_descriptors_carry_the_instance_shape() {
     assert_eq!(ClassPtr::builtin("KeyError#class_ptr_shape").desc().flags, DESC_BUILTIN);
 }
 
-/// DLL のクラスの記述を `class` の定義に使う条件（object_memory_plan.md 3-19 の ⅲ）: 名前・印・並び・欄の並びが、定義が作る記述と
+/// DLL のクラスの型記述子を `class` の定義に使う条件（object_memory_plan.md 3-19 の ⅲ）: 名前・印・並び・欄の並びが、定義が作る型記述子と
 /// 全部同じで（[`ClassDesc::agrees_with`]）、まだどの定義も使っていないこと。読み込み中のモジュールの大域の番号が違えば引かない。
 #[test]
 fn a_dll_descriptor_is_adopted_once_and_only_when_it_agrees() {
@@ -95,7 +95,7 @@ fn a_dll_descriptor_is_adopted_once_and_only_when_it_agrees() {
         slot_descs: Rc::from(slots),
         ..super::super::ClassValue::synthetic("Adopt", ClassPtr::placeholder())
     };
-    // DLL の記述の代わり（同じ並びの記述・解放しない）
+    // DLL の型記述子の代わり（同じ並びの型記述子・解放しない）
     let good = ClassPtr::new_class("Adopt", &cv, &[]);
     assert!(good.desc().agrees_with("Adopt", &cv, &[]));
     assert!(!good.desc().agrees_with("Other", &cv, &[]), "the name must agree");

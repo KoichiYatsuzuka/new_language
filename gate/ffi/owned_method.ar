@@ -1,4 +1,4 @@
-# owned_method.ar — 戻り値を持っている番地で返すメソッド（object_memory_plan.md 3-10 の ⅻ）
+# owned_method.ar — 戻り値を持っているポインタで返すメソッド（object_memory_plan.md 3-10 の ⅻ）
 # 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_method_module as m
 from ..lib.check import check_eq

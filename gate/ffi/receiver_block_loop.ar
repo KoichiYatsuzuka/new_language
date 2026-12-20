@@ -1,7 +1,7 @@
-# receiver_block_loop.ar — 受け手の塊を覚え・ガードに使い・呼ばれる側へ渡す（object_memory_plan.md 3-1 の ⅱ）
+# receiver_block_loop.ar — 受け手のブロックを覚え・ガードに使い・呼ばれる側へ渡す（object_memory_plan.md 3-1 の ⅱ）
 #
-# コンパイル済みコードは、変数の値の塊を呼び出しの後も覚え（使うたびに誤りの印を見る）、ガード付きのメソッド呼び出しを塊の語 1 と
-# ガードのセルの比較で済ませ、呼ばれる側へ受け手の塊を渡す。次の場合も VM と同じ値・同じ誤りになること:
+# コンパイル済みコードは、変数の値のブロックを呼び出しの後も覚え（使うたびに誤りの印を見る）、ガード付きのメソッド呼び出しをブロックのバイト 8〜15 と
+# ガードのセルの比較で済ませ、呼ばれる側へ受け手のブロックを渡す。次の場合も VM と同じ値・同じ誤りになること:
 #   - ループの中で `mut self` / `let self` のメソッドを呼ぶ・メソッドの中から self のメソッドを呼ぶ
 #   - ループ変数を別のインスタンスへ付け替える・ループの中でリストに足す・ループの途中で誤りが積まれる
 #   - 同じ名前のループ変数で別のクラスのリストを回る・1 つずつ取る反復（`iter(..)`）
@@ -25,12 +25,12 @@ class P:
     fn get(let self) -> float:
         return self.x + float(self.n)
 
-    # 受け手の塊を受け取ったメソッドが、さらに self のメソッドを呼ぶ
+    # 受け手のブロックを受け取ったメソッドが、さらに self のメソッドを呼ぶ
     fn push_twice(mut self, let k: float) -> None:
         self.push(k)
         self.push(k)
 
-    # `limit` を超えたら誤り（ループの途中で誤りが積まれた後に、覚えた塊へ書かないこと）
+    # `limit` を超えたら誤り（ループの途中で誤りが積まれた後に、覚えたブロックへ書かないこと）
     fn push_checked(mut self, let k: float, let limit: float) -> None:
         if self.x + k > limit:
             raise ValueError("over: " + self.name)
@@ -101,14 +101,14 @@ fn loop_iter(mut ps: list[P]) -> float:
         acc += p.get() + p.x
     return acc
 
-# 受け手は仮引数（受け手の塊を渡す）
+# 受け手は仮引数（受け手のブロックを渡す）
 fn call_on_param(mut p: P, mut q: P) -> float:
     p.push(1.0)
     q.push_twice(2.0)
     p.push_twice(1.0)
     return p.get() + q.get()
 
-# `let self` のメソッドは `mut` の受け手を写して呼ぶ（写した受け手には塊を渡さない）
+# `let self` のメソッドは `mut` の受け手を写して呼ぶ（写した受け手にはブロックを渡さない）
 fn let_self_on_mut(mut p: P) -> float:
     let a = p.get()
     p.push(1.0)
@@ -187,7 +187,7 @@ let WANT: list[str] = [
 
 let vm_out = run_vm()
 check_eq(run_compiled(), vm_out, "receiver_block_loop: compiled")
-# 同じ箇所をもう一度（1 回目はセルを埋める道・2 回目から塊を使う道）
+# 同じ箇所をもう一度（1 回目はセルを埋める道・2 回目からブロックを使う道）
 check_eq(run_compiled(), vm_out, "receiver_block_loop: compiled again")
 check_eq(vm_out, WANT, "receiver_block_loop: vm")
 

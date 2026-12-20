@@ -65,7 +65,7 @@ pub(super) extern "C" fn ar_raise_value(h: i64, file_ptr: *const u8, file_len: i
     set_native_error(unsafe { &mut *interp_ptr }.vm_reraise());
 }
 
-/// 実行時の欄 17（object_memory_plan.md 3-20 の ⅷ）: インスタンスの `raise <値>`（`p` は借りた番地）。送出した場で、VM の `raise` と同じ `raise_site::build_raised_error`
+/// 実行時の欄 17（object_memory_plan.md 3-20 の ⅷ）: インスタンスの `raise <値>`（`p` は借りたポインタ）。送出した場で、VM の `raise` と同じ `raise_site::build_raised_error`
 /// で位置のフィールドを書き、送出の箇所の枠を持つ例外を組んで積む（`PendingError::Thrown`）。関数の名前は `site` のもの（コンパイル時に
 /// 決めた関数の名前）。先に積まれた誤りがあれば何もしない。インタープリターを引かない。
 /// ⚠ 以前（field 121・3-20 の ⅱ〜ⅶ）は値と位置だけを積み、組むのはインタープリターへ渡すとき（`vm_raise`）だった。位置のフィールドは
@@ -76,10 +76,10 @@ pub(super) extern "C" fn ar_raise_at(p: *mut u64, site: *const ArRaiseSite) {
         return;
     }
     use crate::interpreter::owned_addr::{to_value, HeapKind};
-    // SAFETY: 生成コードは、ハンドルの欄が持っている例外のインスタンスの借りた番地を渡す（`CB_HANDLE_OBJ`・参照を 1 つ足して作る）。
-    // インスタンスの番地は必ず値になる（`None` は文字列の番地だけ）
+    // SAFETY: 生成コードは、ハンドルの欄が持っている例外のインスタンスの借りたポインタを渡す（`CB_HANDLE_OBJ`・参照を 1 つ足して作る）。
+    // インスタンスのポインタは必ず値になる（`None` は文字列のポインタだけ）
     let value = unsafe { to_value(p, HeapKind::Instance) }.expect("an instance address always makes a value");
-    // SAFETY: 生成コードが DLL の定数の番地を渡す（`ArRaiseSite` の並び・プロセスの終わりまで動かない）
+    // SAFETY: 生成コードが DLL の定数のポインタを渡す（`ArRaiseSite` の並び・プロセスの終わりまで動かない）
     let site = unsafe { &*site };
     let file = native_str(site.file, site.file_len as i32, "file name").unwrap_or("<compiled>");
     let Some(fn_name) = native_str(site.fn_name, site.fn_len as i32, "function name") else { return };
@@ -89,7 +89,7 @@ pub(super) extern "C" fn ar_raise_at(p: *mut u64, site: *const ArRaiseSite) {
 }
 
 /// 実行時の欄 18（object_memory_plan.md 3-20 の ⅸ）: `except` の入口。積まれた誤りがインタープリターを引かずに例外にできる形
-/// （送出した場で組んだインスタンスの例外・組み込みの例外の記述と文面）なら、今処理している例外にして 0。ほかは積んだまま 1
+/// （送出した場で組んだインスタンスの例外・組み込みの例外の型記述子と文面）なら、今処理している例外にして 0。ほかは積んだまま 1
 /// （生成コードは field 122 へ回る）。
 pub(super) extern "C" fn ar_catch_pending() -> i32 {
     match crate::interpreter::native_api::take_runtime_catchable() {
@@ -101,8 +101,8 @@ pub(super) extern "C" fn ar_catch_pending() -> i32 {
     }
 }
 
-/// 実行時の欄 19（3-20 の ⅸ）: `except E` を、今処理している例外の記述で照らす（`entry` は field 161 と同じ形）。合えば 1、合わなければ
-/// 0、ここで決めないとき（例外が Arrow のインスタンスでない・DLL の記述を `class` の定義が使わなかった・処理している例外が無い）は 2。
+/// 実行時の欄 19（3-20 の ⅸ）: `except E` を、今処理している例外の型記述子で照らす（`entry` は field 161 と同じ形）。合えば 1、合わなければ
+/// 0、ここで決めないとき（例外が Arrow のインスタンスでない・DLL の型記述子を `class` の定義が使わなかった・処理している例外が無い）は 2。
 /// ⚠ field 161（[`ar_exc_is`]）はアリーナのハンドルの値を照らしていた。
 pub(super) extern "C" fn ar_handled_is(entry: u64) -> i32 {
     use crate::interpreter::value::{is_claimed, ANCESTOR_BUILTIN};
@@ -115,7 +115,7 @@ pub(super) extern "C" fn ar_handled_is(entry: u64) -> i32 {
     })
 }
 
-/// 実行時の欄 20（3-20 の ⅸ）: 今処理している例外のインスタンスの借りた番地（処理を抜けるまで使える）。生成コードは欄 18 で処理に
+/// 実行時の欄 20（3-20 の ⅸ）: 今処理している例外のインスタンスの借りたポインタ（処理を抜けるまで使える）。生成コードは欄 18 で処理に
 /// 入ったときだけ呼ぶので、例外は必ずインスタンス（そうでなければ生成コードの誤りなので止める）。
 pub(super) extern "C" fn ar_handled_addr() -> *mut u64 {
     use crate::interpreter::owned_addr::{of_value, HeapKind};
@@ -164,9 +164,9 @@ pub(super) extern "C" fn ar_end_handling() {
     crate::interpreter::handling::end_handling();
 }
 
-/// field 125（speed_plan.md 2-23）: このスレッドの「誤りが積まれている」印の番地。
+/// field 125（speed_plan.md 2-23）: このスレッドの「誤りが積まれている」印のポインタ。
 pub(super) extern "C" fn ar_pending_flag() -> *const std::sync::atomic::AtomicU32 {
-    // SAFETY: 番地を作るだけ。`STATE` はスレッドが終わるまで動かない（`with_state`）
+    // SAFETY: ポインタを作るだけ。`STATE` はスレッドが終わるまで動かない（`with_state`）
     with_state(|s| unsafe { &raw const (*s.as_ptr()).error.flag })
 }
 
@@ -225,9 +225,9 @@ pub(super) extern "C" fn ar_exc_match(h: i64, name_ptr: *const u8, name_len: i32
     1
 }
 
-/// field 161（object_memory_plan.md 3-20 の ⅴ・D-23）: `except E` を、コンパイル時に決めた `E` の記述で照らす。`entry` は `E` の
-/// 先祖の並びの 1 つの形（[`crate::interpreter::value::ancestor_entry`]: モジュールのクラス・trait なら DLL の記述の番地、組み込みなら
-/// `(番号 << 1) | 1`）。合えば 1、合わなければ 0。ここで決めないとき（例外が Arrow のインスタンスでない〔Python の例外〕・DLL の記述を
+/// field 161（object_memory_plan.md 3-20 の ⅴ・D-23）: `except E` を、コンパイル時に決めた `E` の型記述子で照らす。`entry` は `E` の
+/// 先祖の並びの 1 つの形（[`crate::interpreter::value::ancestor_entry`]: モジュールのクラス・trait なら DLL の型記述子のポインタ、組み込みなら
+/// `(番号 << 1) | 1`）。合えば 1、合わなければ 0。ここで決めないとき（例外が Arrow のインスタンスでない〔Python の例外〕・DLL の型記述子を
 /// `class` の定義が使わなかった）は 2 を返し、生成コードは名前で照らす field 123（[`ar_exc_match`]）へ回る。
 /// ⚠ インタープリターを引かない（名前を大域で引くのは field 123 の道だけ）。Arrow のインスタンスなら `as e` の束縛の検査も要らない
 ///   （`implicit_py_binding_error` は Python の物にだけ誤りを出す）。
@@ -290,7 +290,7 @@ pub(super) extern "C" fn ar_set_cell(cell_h: i64, val_h: i64) {
 }
 
 /// field 89（known_bugs.md #43）: 割る数が 0 だったときの `ZeroDivisionError` を積む。値は積まない。
-/// 組み込みの例外の記述と静的な文面で積む（object_memory_plan.md 3-20 の ⅰ・文字列にするのはインタープリターへ渡すとき）。
+/// 組み込みの例外の型記述子と静的な文面で積む（object_memory_plan.md 3-20 の ⅰ・文字列にするのはインタープリターへ渡すとき）。
 /// ⚠ 先に積まれた誤りがあれば上書きしない。
 pub(super) extern "C" fn ar_zero_div(kind: i32) {
     let msg = usize::try_from(kind)

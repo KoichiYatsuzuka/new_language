@@ -167,7 +167,7 @@ impl Interpreter {
             return crate::interpreter::py_interop::py_exception_is(h, type_name);
         }
         if let Value::Instance(inst_rc) = exc {
-            // 修飾名（`except m.Err:`）も、引いた値がクラス・trait・protocol なら記述で照らす。⚠ 以前は `x is m.Err` と同じ名前の道で、
+            // 修飾名（`except m.Err:`）も、引いた値がクラス・trait・protocol なら型記述子で照らす。⚠ 以前は `x is m.Err` と同じ名前の道で、
             // モジュールの trait（`except m.Retryable:`）はどの例外も捕まえなかった
             if type_name.contains('.') {
                 return match self.qualified_except_target(type_name) {
@@ -175,7 +175,7 @@ impl Interpreter {
                     None => self.value_is_type(exc, type_name),
                 };
             }
-            // 名前を今の大域で引いたクラス・trait・protocol の記述と、例外のクラスの記述の先祖の並びで照らす（object_memory_plan.md
+            // 名前を今の大域で引いたクラス・trait・protocol の型記述子と、例外のクラスの型記述子の先祖の並びで照らす（object_memory_plan.md
             // 3-20 の ⅳ・D-22）。⚠ 以前は名前で照らし（`ClassValue::is_a`）、自分の名前で一致したときだけ今の場所で引いたクラスと
             // 同じか見ていた（known_bugs.md #30）。基は名前のままだったので、モジュールが組み込みと同じ名前のクラス
             // （`class LookupError(Error)`）を定義すると、その `except LookupError:` が組み込みの `KeyError` を捕まえていた。
@@ -197,7 +197,7 @@ impl Interpreter {
         }
     }
 
-    /// `except E` の `E`（修飾のない名前）を今の大域で引いた記述（クラス・trait・protocol・`object`）。ほかの値なら `None`。
+    /// `except E` の `E`（修飾のない名前）を今の大域で引いた型記述子（クラス・trait・protocol・`object`）。ほかの値なら `None`。
     /// ⚠ 今の大域（`scopes[0]`）だけを引く（`names_another_class` と同じ理由: クラスとその `import` は最上位にしか書けない）。
     fn except_target(&self, name: &str) -> Option<crate::interpreter::ClassPtr> {
         self.scopes[0].get(name)?.with_value(|v| match v {
@@ -208,7 +208,7 @@ impl Interpreter {
         })
     }
 
-    /// `except m.E` の `m.E`（修飾名）を引いた記述（クラス・trait・protocol）。ほかの値（Python のクラスなど）なら `None`。
+    /// `except m.E` の `m.E`（修飾名）を引いた型記述子（クラス・trait・protocol）。ほかの値（Python のクラスなど）なら `None`。
     fn qualified_except_target(&self, name: &str) -> Option<crate::interpreter::ClassPtr> {
         match self.dotted_value(name)? {
             Value::Class(c) => Some(c.desc),

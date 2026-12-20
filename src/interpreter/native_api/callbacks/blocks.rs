@@ -1,10 +1,10 @@
-// native_api/callbacks/blocks.rs — フィールドの塊の番地を返すコールバックと、番地から直接読み書きする道。
+// native_api/callbacks/blocks.rs — フィールドのブロックのポインタを返すコールバックと、ポインタから直接読み書きする道。
 
 use super::*;
 
-/// field 86（copy_alloc_speed_plan.md 7-18）: 同じ親の `n` 個のフィールドが持つインスタンスの先頭の塊の番地を、親を 1 回だけ
+/// field 86（copy_alloc_speed_plan.md 7-18）: 同じ親の `n` 個のフィールドが持つインスタンスの先頭のブロックのポインタを、親を 1 回だけ
 /// たどって `out[i]` へ書く。1 件ごとの結果は field 79 を `reqs[i]` で呼んだのと同じ（読み出しの IC が当たり、slot が今持って
-/// いる値が表のとおりのクラスのインスタンスのときだけ番地・ほかは空）。先に積まれた誤りがある・親がインスタンスでないなら
+/// いる値が表のとおりのクラスのインスタンスのときだけポインタ・ほかは空）。先に積まれた誤りがある・親がインスタンスでないなら
 /// 全部空。アリーナには積まない。
 /// ⚠ 外れた件をここで読み直さない（field 79 と同じ理由）。生成コードがその件の IC のセルで field 58 を呼んで埋める。
 /// ⚠ 親も子も借りずに読む（`try_borrow_unguarded`・7-22）。可変に借りられているインスタンスはその件を空にする（今までの道へ）。
@@ -65,19 +65,19 @@ pub(super) extern "C" fn ar_attr_blocks(parent_h: i64, n: i32, reqs: *const Attr
 }
 
 /// field 85（copy_alloc_speed_plan.md 7-16）: `x.f op= v`（数値のフィールド）を生成コードが 1 回で行うための、フィールドの
-/// 値の番地。返すのは、受け手が raw レイアウトでないクラスのインスタンスで、読み出しの IC が当たり（アクセスレベルは問わない・
+/// 値のポインタ。返すのは、受け手が raw レイアウトでないクラスのインスタンスで、読み出しの IC が当たり（アクセスレベルは問わない・
 /// 型検査が確かめた・call_speed_plan.md 5-5）、
 /// スロットが初期化済みで可変の印が立ち（`let` のフィールド・凍ったインスタンスは印が倒れている）、`kind` どおりの
 /// `Value::Int`（0）/ `Value::Float`（1）を持つときだけ。生成コードはそこへ `old op v` を直接書く: 値の型は変わらず（宣言の
 /// 型の検査 `store_field` を通る値と同じ）、可変の印もそのまま。ほかは空を返し、生成コードは今までの道（同じ IC のセルで
 /// 読む・`attr_assign_ic` で書く）へ回る。先に積まれた誤りがあれば空（今までの道が何もしない）。
-/// ⚠ 番地は、次にコールバックを呼ぶまでの間だけ使える（スロットを差し替えるのはコールバックだけ）。
+/// ⚠ ポインタは、次にコールバックを呼ぶまでの間だけ使える（スロットを差し替えるのはコールバックだけ）。
 /// ⚠ 借りられない（誰かが借りたまま）なら空。
 pub(super) extern "C" fn ar_num_field_ptr(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64, kind: i32) -> *mut u64 {
     num_field_ptr::<true>(obj_h, name_ptr, name_len, cell, kind)
 }
 
-/// field 111（speed_plan.md 2-5）: 読み出しのための番地。[`ar_num_field_ptr`] と同じ条件で、欄の可変の印は見ない。
+/// field 111（speed_plan.md 2-5）: 読み出しのためのポインタ。[`ar_num_field_ptr`] と同じ条件で、欄の可変の印は見ない。
 pub(super) extern "C" fn ar_num_field_read_ptr(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64, kind: i32) -> *mut u64 {
     num_field_ptr::<false>(obj_h, name_ptr, name_len, cell, kind)
 }
@@ -94,7 +94,7 @@ fn num_field_ptr<const WRITE: bool>(obj_h: i64, name_ptr: *const u8, name_len: i
         return std::ptr::null_mut();
     }
     with_state_once(|s| {
-        // 状態も借りずに読む（speed_plan.md 5-1）。可変に借りられていれば空。⚠ インスタンスは借りる（書き込む番地を返すので、
+        // 状態も借りずに読む（speed_plan.md 5-1）。可変に借りられていれば空。⚠ インスタンスは借りる（書き込むポインタを返すので、
         // 誰も借りていないことを `try_borrow_mut` で確かめる）
         // SAFETY: 読み終わるまで状態を書く者はいない（このコールバックは利用者のコードも、状態を書く関数も呼ばない）
         let Ok(st) = (unsafe { s.try_borrow_unguarded() }) else { return std::ptr::null_mut() };
@@ -117,7 +117,7 @@ fn num_field_ptr<const WRITE: bool>(obj_h: i64, name_ptr: *const u8, name_len: i
         if !WRITE {
             return p;
         }
-        // 格納の入口の数え方は今までの道（`assign_number_ic_hit`）と同じにする（数値は写さない・番地を返すときだけ数える）
+        // 格納の入口の数え方は今までの道（`assign_number_ic_hit`）と同じにする（数値は写さない・ポインタを返すときだけ数える）
         if cfg!(feature = "copy_stats") {
             if let Some(v) = inst.field_ref(idx) {
                 crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &v, true);
@@ -171,11 +171,11 @@ pub(super) extern "C" fn ar_expect_ret(h: i64, kind: i32, name_ptr: *const u8, n
     0
 }
 
-/// field 79（8-7）: 親の `name` のフィールドが持っているインスタンスの先頭の塊の番地。アリーナには積まない。
+/// field 79（8-7）: 親の `name` のフィールドが持っているインスタンスの先頭のブロックのポインタ。アリーナには積まない。
 ///
 /// 返すのは、読み出しの IC が当たり（セルが空・クラスが違う・public でないなら当たらない）、その slot が**今持っている値**が
 /// 表のとおりのクラスのインスタンスのときだけ。外れたときにここで読み直さない: 外れた道（`get_attr_val`）は一時値を返すことが
-/// あり（ディスクリプタ・`import[rs]` のフィールド）、積まずに番地だけ返すと、持ち主のいない塊を指す。外れたら空を返し、
+/// あり（ディスクリプタ・`import[rs]` のフィールド）、積まずにポインタだけ返すと、持ち主のいないブロックを指す。外れたら空を返し、
 /// 生成コードが同じセルで field 58（`ar_get_attr_ic`）を呼ぶ（そちらがセルを埋め、値をアリーナに積む）。
 pub(super) extern "C" fn ar_attr_block(
     parent_h: i64,
@@ -210,9 +210,9 @@ pub(super) extern "C" fn ar_attr_block(
     })
 }
 
-// ── 番地から直接読み書きする道（field 78・copy_alloc_speed_plan.md 8-2・D-13） ──────────────
+// ── ポインタから直接読み書きする道（field 78・copy_alloc_speed_plan.md 8-2・D-13） ──────────────
 
-/// セルに覚える値: 確かめたクラスの記述の番地（0 にならないので、0 の「まだ」と区別できる・object_memory_plan.md 2-1）。
+/// セルに覚える値: 確かめたクラスの型記述子のポインタ（0 にならないので、0 の「まだ」と区別できる・object_memory_plan.md 2-1）。
 pub(super) fn direct_cell_value(desc: crate::interpreter::ClassPtr) -> u64 {
     desc.addr() as u64
 }
@@ -234,7 +234,7 @@ pub(super) unsafe fn read_direct_desc<'a>(
     };
     // SAFETY: 関数の契約
     let head: &DirectClassDesc = unsafe { &*desc };
-    // raw レイアウトは 24 フィールドまで（`RawLayout::from_fields`）、欄を持つクラスは初期化の印が語 2 にある数まで
+    // raw レイアウトは 24 フィールドまで（`RawLayout::from_fields`）、欄を持つクラスは初期化の印がバイト 16〜23 にある数まで
     // （`DIRECT_SLOT_FIELDS_MAX`・object_memory_plan.md 3-1 の ⅰ）。それを超える表は読まない
     if !(1..crate::interpreter::value::DIRECT_SLOT_FIELDS_MAX as i64).contains(&head.n_fields) {
         return None;
@@ -246,7 +246,7 @@ pub(super) unsafe fn read_direct_desc<'a>(
     Some((name, fields))
 }
 
-/// field 78 の本体: インスタンスのクラスが生成コードの表のとおりなら、先頭の塊の番地。
+/// field 78 の本体: インスタンスのクラスが生成コードの表のとおりなら、先頭のブロックのポインタ。
 #[inline(always)]
 fn instance_block(
     rc: &crate::interpreter::value::InstRef,
@@ -258,14 +258,14 @@ fn instance_block(
     let cell = unsafe { &*(cell as *const AtomicU64) };
     // SAFETY: 読むだけで、読み終わるまで誰も可変に借りない
     let Ok(inst) = (unsafe { rc.try_borrow_unguarded() }) else { return std::ptr::null_mut() };
-    // ⚠ クラスは `inst.class` の記述で見る。塊の先頭の語の番号で見る形を試すと k1 が 0.94x になった（`class` は
-    //   どのインスタンスでも同じで速い記憶にあるが、塊はインスタンスごとの行で、ここでその行を待つことになる・7-22）
+    // ⚠ クラスは `inst.class` の型記述子で見る。ブロックの先頭の 8 バイトの番号で見る形を試すと k1 が 0.94x になった（`class` は
+    //   どのインスタンスでも同じで速い記憶にあるが、ブロックはインスタンスごとの行で、ここでその行を待つことになる・7-22）
     let want = direct_cell_value(inst.class_desc());
     if cell.load(Ordering::Relaxed) != want && !fill_direct_cell(inst, desc, cell, want) {
         return std::ptr::null_mut();
     }
-    // 塊はインスタンスが生きている間動かない（接頭部と同じ確保・2-2）。
-    // 生成コードは、この番地を使う間そのインスタンスを借りている者がいない所でだけ読み書きする（D-13 ④）。
+    // ブロックはインスタンスが生きている間動かない（接頭部と同じ確保・2-2）。
+    // 生成コードは、このポインタを使う間そのインスタンスを借りている者がいない所でだけ読み書きする（D-13 ④）。
     rc.block_ptr()
 }
 
@@ -290,11 +290,11 @@ fn fill_direct_cell(
 /// field 130（object_memory_plan.md 3-1 の ⅱ の ⑤）: `for x in <list[クラス]>` の入口で、要素をアリーナへ積まずに回る道。
 ///
 /// - `obj_h`: 反復対象（静的な型が `list[クラス]`）
-/// - `out`: 4 個の `i64` の置き場。留め置きの道に入れたら `out[0]` = 要素の塊の番地の並び（`NativeIter::Pinned` の写し）、
-///   `out[1]` = 個数、`out[2]` = 留め置きの欄の値の中の `InstRef` の欄の番地（生成コードが周ごとに要素の塊の番地を書く）、
+/// - `out`: 4 個の `i64` の置き場。留め置きの道に入れたら `out[0]` = 要素のブロックのポインタの並び（`NativeIter::Pinned` の写し）、
+///   `out[1]` = 個数、`out[2]` = 留め置きの欄の値の中の `InstRef` の欄のポインタ（生成コードが周ごとに要素のブロックのポインタを書く）、
 ///   `out[3]` = 留め置きの欄のハンドル（ループ変数のハンドル）。入れなければ [`ar_iter_begin`] と同じ（`out[0]` / `out[1]`）で
 ///   `out[2]` = 0
-/// - `desc` / `cell`: field 78（`inst_block`）と同じ、クラスの記述の表と箇所ごとのセル
+/// - `desc` / `cell`: field 78（`inst_block`）と同じ、クラスの型記述子の表と箇所ごとのセル
 ///
 /// 留め置きの道に入れるのは、エラーが積まれておらず、リストの要素が 1 個以上で、全部の要素のクラスが表のとおり（[`instance_block`]）で、
 /// 空いた留め置きの欄があるときだけ。要素は入口で参照の数を 1 つずつ足して写す（ループの中でリストを変えても入口の要素を回る・
@@ -330,7 +330,7 @@ pub(super) extern "C" fn ar_iter_begin_pinned(
 }
 
 /// field 138（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` は欄を持つクラスの `list[クラス]` の欄）を留め置きの欄で回る
-/// 入口。`slot` が空でなければ欄の番地で、リストをアリーナに積まずに入る（入れなければ field 139 と同じ道）。空なら `obj_h`（今までの
+/// 入口。`slot` が空でなければ欄のポインタで、リストをアリーナに積まずに入る（入れなければ field 139 と同じ道）。空なら `obj_h`（今までの
 /// 読み出しで得た `<obj>.<f>` のハンドル）で field 130 と同じ。`out` / `desc` / `cell` は field 130 と同じ。
 pub(super) extern "C" fn ar_iter_begin_pinned_at(
     slot: *const u8,
@@ -347,7 +347,7 @@ pub(super) extern "C" fn ar_iter_begin_pinned_at(
     out_all[2] = 0;
     out_all[3] = 0;
     if !desc.is_null() && !cell.is_null() {
-        // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す。入口は利用者のコードを動かさない
+        // SAFETY: 生成コードは表で確かめたブロックの、初期化の印が立った `list` の欄だけを渡す。入口は利用者のコードを動かさない
         let l = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
         if let Some(iter_h) = with_state(|s| begin_pinned(&mut s.borrow_mut(), l, out_all, desc, cell)) {
             return iter_h;
@@ -374,9 +374,9 @@ fn begin_pinned(
     // 要素を読む間だけ借りる（書いている途中のリスト〔借用中〕は今までの道へ）
     let l = l.try_borrow().ok()?;
     let refs = match l.obj_run() {
-        // 番地の並び（`list[クラス]`・3-1 の ⅲ の ④）: 並びを写さずに共有する（この `list` に書く側が並びを写す・`ObjRun`）。
-        // 要素ごとの確かめ（クラスが表のとおりか・書くために借りていないか）は、生成コードが周ごとに塊の語 1・語 0 で行う（外れた周は
-        // 変数の塊の置き場を空にして今までのコールバックの道・`emit_for_next`）。ここでは先頭の要素で照合のセルを埋める
+        // ポインタの並び（`list[クラス]`・3-1 の ⅲ の ④）: 並びを写さずに共有する（この `list` に書く側が並びを写す・`ObjRun`）。
+        // 要素ごとの確かめ（クラスが表のとおりか・書くために借りていないか）は、生成コードが周ごとにブロックのバイト 8〜15・バイト 0〜7 で行う（外れた周は
+        // 変数のブロックの置き場を空にして今までのコールバックの道・`emit_for_next`）。ここでは先頭の要素で照合のセルを埋める
         // ⚠ 以前（③）は要素ごとに表と照らして参照を足して写し、ループの後で捨てていた（k1 の 15%・k2 の 3 割）
         Some(run) => {
             if instance_block(run.first()?, desc, cell).is_null() {
@@ -408,7 +408,7 @@ fn begin_pinned(
     out[2] = payload as i64;
     out[3] = crate::interpreter::native_api::PINNED_BASE + slot as i64;
     let idx = st.iter_table.len();
-    // 並びの番地は表へ移しても変わらない（中身の確保は動かない・共有している間は誰も書かない）
+    // 並びのポインタは表へ移しても変わらない（中身の確保は動かない・共有している間は誰も書かない）
     st.iter_table.push(NativeIter::Pinned(refs));
     Some(-((idx as i64) + 2))
 }
@@ -431,10 +431,10 @@ pub(super) extern "C" fn ar_inst_block(h: i64, desc: *const crate::interpreter::
 }
 
 /// 実行時の表の欄 23（object_memory_plan.md 3-21 の ⅷ）: 生成コードが札つきの欄（`Any`・Union などのフィールド・D-13）へ数・真偽値・
-/// `None` を番地で書いた後、欄から読み出しておいた前の値（札 `tag` と中身 `body`）を捨てる。前の値が番地（`str` / `list` / `dict` /
+/// `None` をポインタで書いた後、欄から読み出しておいた前の値（札 `tag` と中身 `body`）を捨てる。前の値がポインタ（`str` / `list` / `dict` /
 /// インスタンス）か箱のときだけ呼ばれる（数などは捨てる物が無い）。インタープリターにもアリーナにも触らない。
 /// ⚠ 新しい値を欄に置いてから捨てる（捨てることで動くコード〔Python の物の後始末など〕が欄を読んでも、前の値は見えない）。
 pub(super) extern "C" fn ar_drop_tagged(tag: u64, body: u64) {
-    // SAFETY: 生成コードは欄から読み出した 2 語を渡し、欄には新しい値を書いてある（前の値の参照はここへ移った）
+    // SAFETY: 生成コードは欄から読み出した 16 バイトを渡し、欄には新しい値を書いてある（前の値の参照はここへ移った）
     unsafe { crate::interpreter::value::drop_tagged_parts(tag, body) }
 }

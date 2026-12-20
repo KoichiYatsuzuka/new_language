@@ -1,4 +1,4 @@
-# owned_receiver_module.ar — 番地で持つローカル・番地で受け取る仮引数を、番地で呼ぶ変種（`_blk`）を持つメソッドの受け手にする
+# owned_receiver_module.ar — ポインタで持つローカル・ポインタで受け取る仮引数を、ポインタで呼ぶ変種（`_blk`）を持つメソッドの受け手にする
 # （object_memory_plan.md 3-10 の ⅷ）。gate/ffi/owned_receiver.ar が読む
 
 class V:
@@ -44,7 +44,7 @@ class C:
     fn per(let self, let d: int) -> int:
         return self.n // d
 
-# 番地で受け取る `let` / `mut` 仮引数を受け手にする
+# ポインタで受け取る `let` / `mut` 仮引数を受け手にする
 fn let_param_call(let v: V, let k: float) -> float:
     return v.dot(k)
 

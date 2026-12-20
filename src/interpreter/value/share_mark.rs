@@ -148,7 +148,7 @@ pub(crate) fn mark_set_contents(d: &SetData) {
     d.prepare_shared_reads();
 }
 
-/// 組み込みの型の記述を 1 度だけ作る（`ShKind::desc` / `CollKind::desc`）。
+/// 組み込みの型記述子を 1 度だけ作る（`ShKind::desc` / `CollKind::desc`）。
 fn builtin_desc(cell: &'static OnceLock<ClassPtr>, key: &str) -> ClassPtr {
     *cell.get_or_init(|| ClassPtr::builtin(key))
 }
@@ -164,7 +164,7 @@ impl ShKind for TupleData {
     }
 }
 
-/// `frozenset`（`Value::FrozenSet` の中身）。⚠ `set`（`Value::Set`・下の `CollKind`）とは型の記述が別。
+/// `frozenset`（`Value::FrozenSet` の中身）。⚠ `set`（`Value::Set`・下の `CollKind`）とは型記述子が別。
 impl ShKind for SetData {
     #[inline]
     fn desc() -> ClassPtr {

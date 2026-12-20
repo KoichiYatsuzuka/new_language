@@ -1,7 +1,7 @@
 # native_dunder_len_module.ar — `len(x)` は、`x` のクラスがコンパイルした `__len__` を直接呼ぶ（object_memory_plan.md 3-21 の ⅶ）
 # gate/ffi/native_dunder_len.ar が読む
 
-# 数の欄を持つクラス（受け手の塊を渡す）
+# 数の欄を持つクラス（受け手のブロックを渡す）
 class Bag:
     mut n: int
     mut items: list[int]

@@ -1,13 +1,13 @@
 // llvm_codegen/self_zero.rs — `self` のハンドルが 0 でありうる `let self` のメソッド（object_memory_plan.md 3-24 の ⅹⅵ）。
 //
-// `mut` の受け手を `let self` のメソッドへ渡すと、受け手は写される。3-24 の ⅱ から、写しは番地のまま作る（`CB_COPY_LET_SELF`）が、
+// `mut` の受け手を `let self` のメソッドへ渡すと、受け手は写される。3-24 の ⅱ から、写しはポインタのまま作る（`CB_COPY_LET_SELF`）が、
 // 呼ばれる側の外れた道がハンドルを要るので、写しをアリーナへ移して（`CB_OBJ_GIVE_HANDLE`）ハンドルを渡し、ループは周の終わりに
 // 巻き戻していた（`CB_COMPACT_MANY`）。ここでは、本体が `self` のハンドルをコールバックの引数にしか使わないメソッド
-// （`GenCtx::zero_self_fns`）へ、ハンドル 0 と写しの塊（`%_bps`）を渡し、呼んだ後で写しを放す（アリーナを使わない）。
+// （`GenCtx::zero_self_fns`）へ、ハンドル 0 と写しのブロック（`%_bps`）を渡し、呼んだ後で写しを放す（アリーナを使わない）。
 //
 // 呼ばれる側（`_pre` の本体）は、`self` のハンドルを持つレジスタ（`%_h0` と、変数 `self` から読んだ値・`self_h_regs`）が
-// コールバックの引数に来たら、0 のときだけ塊からハンドルを作って渡す（`CB_OBJ_TO_HANDLE`・外れた道でだけ通る）。`CB_INST_BLOCK` は
-// 0 なら塊そのもの。本体を出し終えたら、そのレジスタがほかの所（直接の呼び出しの引数・格納・`ret`・`phi` など）に出ていないかを
+// コールバックの引数に来たら、0 のときだけブロックからハンドルを作って渡す（`CB_OBJ_TO_HANDLE`・外れた道でだけ通る）。`CB_INST_BLOCK` は
+// 0 ならブロックそのもの。本体を出し終えたら、そのレジスタがほかの所（直接の呼び出しの引数・格納・`ret`・`phi` など）に出ていないかを
 // 確かめ、出ていれば外して作り直す（`zero_self_evicted`）。
 // 候補は、`self` を属性の読み書き（`self.f`・`self.f.g(..)`）にしか使わないメソッド（`pinned::uses_only_members`・`self.m(..)` も
 // 除く）。
@@ -22,7 +22,7 @@ use super::{GenCtx, CB_INST_BLOCK, CB_OBJ_TO_HANDLE};
 /// 変換の命令に付ける印（[`GenCtx::self_zero_ok`] が飛ばす行）。
 const SZ_TAG: &str = " ; sz";
 
-/// `self` のハンドルが 0 でありうるメソッドの候補か（呼ぶ側と呼ばれる側が同じ集合を見る）: 受け手の塊を受け取る（`self_block`）、
+/// `self` のハンドルが 0 でありうるメソッドの候補か（呼ぶ側と呼ばれる側が同じ集合を見る）: 受け手のブロックを受け取る（`self_block`）、
 /// `let self` のメソッドで、本体が `self` を属性の読み書きにしか使わない。
 ///
 /// 例: `fn n_after(let self, mut o: B) -> int: o.n += 1; return self.n` は候補、`return self` を含めば候補でない
@@ -66,7 +66,7 @@ impl<'a> GenCtx<'a> {
         if !selfs.iter().any(|s| *s) {
             return None;
         }
-        // 受け手の塊: 0 なら渡された塊そのもの（写しのクラスは呼ぶ側が確かめた）
+        // 受け手のブロック: 0 なら渡されたブロックそのもの（写しのクラスは呼ぶ側が確かめた）
         if field == CB_INST_BLOCK && selfs[0] {
             let h = args[0]["i64 ".len()..].to_string();
             let (b_zero, b_call, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
@@ -177,7 +177,7 @@ mod tests {
         }
     }
 
-    /// 候補は `let self` のメソッドで、`self` を属性の読み書きにしか使わないもの（受け手の塊を受け取ること）。
+    /// 候補は `let self` のメソッドで、`self` を属性の読み書きにしか使わないもの（受け手のブロックを受け取ること）。
     #[test]
     fn candidates_use_self_only_through_attributes() {
         let parse = |src: &str| {

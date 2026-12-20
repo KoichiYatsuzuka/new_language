@@ -581,8 +581,8 @@ impl Interpreter {
     /// `class` がテンプレート `tmpl` の具体化か（known_bugs.md #39）: 具体化のクラス（`instance_name` を持つ）で、名前と
     /// 定義したモジュールが同じ。具体化は展開のときにテンプレートと同じモジュールの最上位で作る（`register_mono_instance`）。
     /// 1 つのモジュールに同じ名前のテンプレートは 1 つなので、別のモジュールの同じ名前のテンプレートとは区別できる。
-    /// ⚠ テンプレートの番地（`template_class_cache` の鍵）では比べない。非同期タスクのワーカーでは名前空間の値と大域が
-    ///   別々に写されるので、別名で引いたテンプレートと大域のテンプレートの番地が違う（実測）。
+    /// ⚠ テンプレートのポインタ（`template_class_cache` の鍵）では比べない。非同期タスクのワーカーでは名前空間の値と大域が
+    ///   別々に写されるので、別名で引いたテンプレートと大域のテンプレートのポインタが違う（実測）。
     pub(crate) fn is_instantiation_of(
         &self,
         class: &crate::interpreter::ClassValue,
@@ -593,7 +593,7 @@ impl Interpreter {
             && class.module_name.as_deref() == tmpl.module_name.as_deref()
     }
 
-    /// 今の大域（`scopes[0]`）で `name` に束縛されたクラスの記述（クラスでなければ `None`）。
+    /// 今の大域（`scopes[0]`）で `name` に束縛されたクラスの型記述子（クラスでなければ `None`）。
     /// コンパイル済みコードのガード（`ar_method_guard`）が使う。⚠ ローカルの枠は見ない（`names_another_class` と同じ理由）。
     pub(crate) fn global_class_desc(&self, name: &str) -> Option<crate::interpreter::ClassPtr> {
         self.scopes[0].get(name).and_then(|var| {
@@ -604,8 +604,8 @@ impl Interpreter {
         })
     }
 
-    /// `class` が、名前で引いたクラス `target` と同じクラスか: クラスの記述が同じか、`class` が enum のメンバーの
-    /// クラスで `target` がその enum（`build_enum_classes` はメンバーごとに別のクラスを作るので記述が違う。
+    /// `class` が、名前で引いたクラス `target` と同じクラスか: クラスの型記述子が同じか、`class` が enum のメンバーの
+    /// クラスで `target` がその enum（`build_enum_classes` はメンバーごとに別のクラスを作るので型記述子が違う。
     /// 同じモジュールの同じ名前の enum かで見る）。
     pub(crate) fn same_class(class: &crate::interpreter::ClassValue, target: &crate::interpreter::ClassValue) -> bool {
         target.desc == class.desc

@@ -106,11 +106,11 @@ function Get-GateAbOutputRecord($R) {
     return (ConvertTo-GateAbStable ("EXIT=$($R.Exit)`n--- STDOUT ---`n$out`n--- STDERR ---`n$err`n--- DIAG ---`n$diag"))
 }
 
-# バイトコードの比較に使う 1 件の文字列（ダンプの塊を**並べ替えて**つないだもの）。時間切れなら $null。
-#   ⚠ 塊の並びは比べない。async のタスクは worker スレッドがそれぞれコンパイルするので、同じ exe でも塊の出る順が変わる
+# バイトコードの比較に使う 1 件の文字列（ダンプのチャンクを**並べ替えて**つないだもの）。時間切れなら $null。
+#   ⚠ チャンクの並びは比べない。async のタスクは worker スレッドがそれぞれコンパイルするので、同じ exe でもチャンクの出る順が変わる
 #     （6-4 の負の対照で gate/ の async を使う 6 件が、行の集まりは同じで並びだけ違った。examples の 1-1 で
 #     `interop/async_cs_calls` が 713 / 714 になったのも同じ）。並びはコンパイルの順＝実行の順で、実行の順が変われば
-#     出力が変わるので compare_outputs が見る。塊の中身（命令の列）と塊の数は比べる。
+#     出力が変わるので compare_outputs が見る。チャンクの中身（命令の列）とチャンクの数は比べる。
 function Get-GateAbDumpRecord($R) {
     if ($R.TimedOut) { return $null }
     $chunks = New-Object System.Collections.Generic.List[string]

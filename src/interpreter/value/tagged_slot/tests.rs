@@ -1,6 +1,6 @@
 use super::*;
 
-/// 欄 1 つ（2 語・8 バイト境界）。
+/// 欄 1 つ（16 バイト・8 バイト境界）。
 fn slot() -> [u64; 2] {
     [0, 0]
 }
@@ -37,7 +37,7 @@ fn values_round_trip() {
     }
 }
 
-/// 番地の値は欄が参照を 1 つ持ち、見せても数は変わらず、捨てると返す。
+/// ポインタの値は欄が参照を 1 つ持ち、見せても数は変わらず、捨てると返す。
 #[test]
 fn the_slot_holds_one_reference() {
     let t = crate::shared_text::SharedText::from("counted");
@@ -57,7 +57,7 @@ fn the_slot_holds_one_reference() {
     assert_eq!(crate::shared_text::SharedText::ref_count(&t), 1);
 }
 
-/// 数の番地は種類が合うときだけ。同じ種類の何も持たない値だけを上書きする。外の関数を呼ばずに写せる種類。
+/// 数のポインタは種類が合うときだけ。同じ種類の何も持たない値だけを上書きする。外の関数を呼ばずに写せる種類。
 #[test]
 fn numbers_and_plain_values() {
     let mut s = slot();

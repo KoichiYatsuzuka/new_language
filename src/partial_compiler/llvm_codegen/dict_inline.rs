@@ -1,15 +1,15 @@
 // llvm_codegen/dict_inline.rs — `dict` の表を生成コードが引く（object_memory_plan.md 3-3 の ⅳ）。
 //
 // `dict[int | str, int | float]` の、関数の中で束縛し直さない名前（仮引数・宣言が 1 つだけのローカル・入れ子の関数に現れない）は、
-// 束縛した所（仮引数は入口）で `CB_HANDLE_OBJ`（3-15 の Bridge）を 1 回呼んで塊の番地を置き場 `%_dpN` に持つ（借りた番地: 名前のハンドルが
-// 生かす・手放さない）。次の形はその番地から表を読み（`value::dict_block` の位置・`dict_table.rs` の並び）、コールバックを呼ばない:
+// 束縛した所（仮引数は入口）で `CB_HANDLE_OBJ`（3-15 の Bridge）を 1 回呼んでブロックのポインタを置き場 `%_dpN` に持つ（借りたポインタ: 名前のハンドルが
+// 生かす・手放さない）。次の形はそのポインタから表を読み（`value::dict_block` の位置・`dict_table.rs` の並び）、コールバックを呼ばない:
 // - `d[k]`（数の値）・`k in d` / `k not in d`・`len(d)`・既にあるキーへの `d[k] = v`（数の値）
 // キーは生の整数の式か、文字列のリテラル（`raw_key` の種類 0 / 2）。整数のキーは要素が 8 個を超えた表の索引も引く（ハッシュの種は
 // field 155 で 1 回だけ受け取って DLL の大域に覚える）。文字列のキーは 8 個以下の表だけ（前から比べる）。
-// 外れた道（番地が空・借用中・共有中・誤りが積まれている・値の並びの種類が違う・キーが無い・大きな表の文字列のキー）は、今までの
+// 外れた道（ポインタが空・借用中・共有中・誤りが積まれている・値の並びの種類が違う・キーが無い・大きな表の文字列のキー）は、今までの
 // コールバック（`CB_SUBSCRIPT_NUM` など）を名前のハンドルで呼ぶ（キーが無いときの `KeyError` などは今までどおり）。
-// `set[int]` / `set[str]` の名前の `s.add(v)`（3-24 の ⅹⅴ・[`GenCtx::set_addr_slot`]）も番地を取る形に数え、整数・置き場へ書いた文字列を
-// 番地の置き場ごと実行時の表の欄 33 / 34 へ渡して足す（決まらなければ今までの `CB_SET_ADD_NUM` / `CB_PUSH_TEXT`）。
+// `set[int]` / `set[str]` の名前の `s.add(v)`（3-24 の ⅹⅴ・[`GenCtx::set_addr_slot`]）もポインタを取る形に数え、整数・置き場へ書いた文字列を
+// ポインタの置き場ごと実行時の表の欄 33 / 34 へ渡して足す（決まらなければ今までの `CB_SET_ADD_NUM` / `CB_PUSH_TEXT`）。
 
 use std::collections::HashSet;
 
@@ -20,7 +20,7 @@ use crate::type_check::InferredType as T;
 
 use super::*;
 
-/// 番地を持つ `dict` / `set` の名前の置き場と、値の型区分（`Ty::Int` / `Ty::Float`・`set` は `Ty::Bool`）・キーが整数か・`set` か。
+/// ポインタを持つ `dict` / `set` の名前の置き場と、値の型区分（`Ty::Int` / `Ty::Float`・`set` は `Ty::Bool`）・キーが整数か・`set` か。
 #[derive(Clone)]
 pub(super) struct DictAddr {
     al: String,
@@ -31,8 +31,8 @@ pub(super) struct DictAddr {
 
 /// 生成コードが `dict` を引く関数（`fn_defs` が使うものだけ・`coll_inline::coll_helpers` が呼ぶ）。
 ///
-/// - `@_ar_dict_find(ptr b, i32 kind, i64 a, i64 n, ptr pf) -> i64`: 塊 `b`（空なら外れ）の表で、キー（種類 0 = 整数 `a`・2 = 文字列の
-///   番地 `a`・長さ `n`）の位置。無ければ -1、外れ（借用・共有中・誤りが積まれている・ほかの種類・大きな表の文字列のキー）は -2
+/// - `@_ar_dict_find(ptr b, i32 kind, i64 a, i64 n, ptr pf) -> i64`: ブロック `b`（空なら外れ）の表で、キー（種類 0 = 整数 `a`・2 = 文字列の
+///   ポインタ `a`・長さ `n`）の位置。無ければ -1、外れ（借用・共有中・誤りが積まれている・ほかの種類・大きな表の文字列のキー）は -2
 /// - `@_ar_dict_val(ptr b, i64 pos, i64 tag, ptr out) -> i1`: 位置が 0 以上で値の並びの札が `tag` なら、その数のビットを `out` へ
 /// - `@_ar_dict_put(ptr b, i64 pos, i64 tag, i64 bits) -> i1`: 同じ確かめで、その位置へ書く
 /// - `@_ar_dict_len(ptr b) -> i64`: エントリの数（空なら -1）
@@ -281,8 +281,8 @@ no:
     out
 }
 
-/// `@_ar_set_find(ptr b, i32 kind, i64 a, i64 n, ptr pf) -> i64`: `set` の塊 `b` の要素のキーの写し（`SetKeys`・3-3 の ⅴ）で、キー（種類 0 =
-/// 整数 `a`・2 = 文字列の番地 `a`・長さ `n`）と等しい要素の位置。比べ方は set の規則（整数は同じ大きさの `float` の要素とも等しい）。
+/// `@_ar_set_find(ptr b, i32 kind, i64 a, i64 n, ptr pf) -> i64`: `set` のブロック `b` の要素のキーの写し（`SetKeys`・3-3 の ⅴ）で、キー（種類 0 =
+/// 整数 `a`・2 = 文字列のポインタ `a`・長さ `n`）と等しい要素の位置。比べ方は set の規則（整数は同じ大きさの `float` の要素とも等しい）。
 /// 無ければ -1、外れ（写しが無い・借用・共有中・誤りが積まれている・ほかの種類）は -2。ハッシュは `value::set_hash` と同じ計算。
 fn set_find_helper() -> String {
     use crate::interpreter::value::set_block::{BUSY_MIN, ENTRIES_LEN, ENTRIES_PTR, INDEX_LEN, INDEX_PTR, STATE, WORD};
@@ -521,7 +521,7 @@ fn dict_num_types(t: &T) -> Option<(bool, Ty, bool)> {
 }
 
 /// 名前の走査: 宣言の数・束縛し直す名前（代入先）・入れ子の関数の本体に現れる名前・表を引ける形（`d[..]`・`.. in d`・`len(d)`）に
-/// 現れる名前（現れない名前は番地を取らない: 入口のコールバックが無駄になる）。
+/// 現れる名前（現れない名前はポインタを取らない: 入口のコールバックが無駄になる）。
 #[derive(Default)]
 struct DScan {
     decls: std::collections::HashMap<String, usize>,
@@ -559,7 +559,7 @@ fn dscan_expr(e: &Expr, nested: bool, s: &mut DScan) {
             Expr::Subscript { object, index, .. } if !matches!(**index, Expr::Slice { .. }) => ident_name(object).map(|n| (n, key_use(index))),
             Expr::BinOp { op: BinOp::In | BinOp::NotIn, left, right, .. } => ident_name(right).map(|n| (n, key_use(left))),
             Expr::Call { func, args, .. } if ident_name(func) == Some("len") && args.len() == 1 => ident_name(args[0].expr()).map(|n| (n, (true, true))),
-            // `s.add(v)`（3-24 の ⅹⅴ・`set` だけが番地で足す）
+            // `s.add(v)`（3-24 の ⅹⅴ・`set` だけがポインタで足す）
             Expr::Call { func, args, .. } if args.len() == 1 => match &**func {
                 Expr::Attr { object, attr, .. } if attr == "add" => ident_name(object).map(|n| (n, (true, true))),
                 _ => None,
@@ -586,7 +586,7 @@ fn dscan_expr(e: &Expr, nested: bool, s: &mut DScan) {
 }
 
 impl GenCtx<'_> {
-    /// 関数の入口: 番地を持てる `dict` の名前の候補を決め、候補の仮引数の塊の番地をハンドルから 1 回だけ取る。
+    /// 関数の入口: ポインタを持てる `dict` の名前の候補を決め、候補の仮引数のブロックのポインタをハンドルから 1 回だけ取る。
     pub(super) fn bind_dict_addrs(&mut self, params: &[Param], body: &[Stmt]) {
         self.dict_addr_cands.clear();
         if self.typed_mode || self.blk_mode {
@@ -611,7 +611,7 @@ impl GenCtx<'_> {
         }
     }
 
-    /// 宣言 `let d = ..` / `mut d = ..` の後（`var` は名前のハンドルの置き場）: 候補の `dict` なら塊の番地を取る。
+    /// 宣言 `let d = ..` / `mut d = ..` の後（`var` は名前のハンドルの置き場）: 候補の `dict` ならブロックのポインタを取る。
     pub(super) fn after_dict_decl(&mut self, name: &str, ann: &Option<String>, expr: &Expr, var: &str) {
         if self.typed_mode || self.blk_mode || self.terminated || !self.dict_addr_cands.contains(name) {
             return;
@@ -624,7 +624,7 @@ impl GenCtx<'_> {
         self.take_dict_addr(name, var, int_key, val, set);
     }
 
-    /// 名前のハンドル（置き場 `var`）の `dict` の塊の番地を置き場 `%_dpN` に入れる（`dict` でなければ空）。置き場は入口で空にする。
+    /// 名前のハンドル（置き場 `var`）の `dict` のブロックのポインタを置き場 `%_dpN` に入れる（`dict` でなければ空）。置き場は入口で空にする。
     /// キーの種類の形で表を引く所が無ければ何もしない。
     fn take_dict_addr(&mut self, name: &str, var: &str, int_key: bool, val: Ty, set: bool) {
         let (int_use, str_use) = self.dict_addr_uses.get(name).copied().unwrap_or_default();
@@ -649,18 +649,18 @@ impl GenCtx<'_> {
         self.dict_addrs.insert(name.to_string(), DictAddr { al, val, int_key, set });
     }
 
-    /// `e` が番地を持つ `set` の名前で、要素が整数か（`int_key`）文字列なら、塊の借りた番地を持つ置き場（`%_dpN`・中身は空でありうる）。
+    /// `e` がポインタを持つ `set` の名前で、要素が整数か（`int_key`）文字列なら、ブロックの借りたポインタを持つ置き場（`%_dpN`・中身は空でありうる）。
     /// `s.add(v)` を実行時の表で足す所（3-24 の ⅹⅴ）が使う。コードは出さない。
     pub(super) fn set_addr_slot(&self, e: &Expr, int_key: bool) -> Option<String> {
         self.dict_addr_of(e).filter(|d| d.set && d.int_key == int_key).map(|d| d.al)
     }
 
-    /// 番地を持つ `dict` の名前が 1 つでもあるか（無ければ呼ぶ側は生のキーを作らない）。
+    /// ポインタを持つ `dict` の名前が 1 つでもあるか（無ければ呼ぶ側は生のキーを作らない）。
     pub(super) fn dict_addrs_any(&self) -> bool {
         !self.dict_addrs.is_empty()
     }
 
-    /// `e` が番地を持つ `dict` の名前なら、その記録。
+    /// `e` がポインタを持つ `dict` の名前なら、その記録。
     fn dict_addr_of(&self, e: &Expr) -> Option<DictAddr> {
         if self.typed_mode || self.blk_mode {
             return None;
@@ -668,7 +668,7 @@ impl GenCtx<'_> {
         self.dict_addrs.get(ident_name(e)?).cloned()
     }
 
-    /// 塊の番地を読む。
+    /// ブロックのポインタを読む。
     fn load_dict_block(&mut self, d: &DictAddr) -> String {
         let b = self.fresh_reg();
         self.ec(&format!("{b} = load ptr, ptr {}", d.al));
@@ -718,7 +718,7 @@ impl GenCtx<'_> {
         Some(self.num_from_bits(&bits, t))
     }
 
-    /// `k in d` / `k not in d`（`d` は番地を持つ `dict`・容器とキーは評価済みで、`key` は生のキー）を表で決める。外れたら `slow`（今までの
+    /// `k in d` / `k not in d`（`d` はポインタを持つ `dict`・容器とキーは評価済みで、`key` は生のキー）を表で決める。外れたら `slow`（今までの
     /// コールバック）。当てはまらなければ `None`（何も出さない）。
     pub(super) fn gen_dict_contains(&mut self, op: &BinOp, right: &Expr, key: &[String; 3], slow: impl FnOnce(&mut Self) -> String) -> Option<String> {
         let d = self.dict_addr_of(right)?;
@@ -750,7 +750,7 @@ impl GenCtx<'_> {
         Some(r)
     }
 
-    /// 式の中の `k in d` / `k not in d`（`d` は番地を持つ `dict`・キーは整数の式か文字列のリテラル）: 左辺 → 右辺の順に評価して表で決める
+    /// 式の中の `k in d` / `k not in d`（`d` はポインタを持つ `dict`・キーは整数の式か文字列のリテラル）: 左辺 → 右辺の順に評価して表で決める
     /// （文字列のリテラルは文字列を作らない）。外れたら今までの `CB_CONTAINS_KEY`。当てはまらなければ何も出さずに `None`。
     pub(super) fn gen_dict_in_expr(&mut self, op: &BinOp, left: &Expr, right: &Expr) -> Option<String> {
         use crate::type_check::InferredType as T;
@@ -785,7 +785,7 @@ impl GenCtx<'_> {
         self.gen_dict_contains(op, right, &key, move |s| s.emit_contains_key(&op2, &rh, key2))
     }
 
-    /// `len(d)`（`d` は番地を持つ `dict`）。外れたら今までの `CB_LEN`。当てはまらなければ `None`。
+    /// `len(d)`（`d` はポインタを持つ `dict`）。外れたら今までの `CB_LEN`。当てはまらなければ `None`。
     pub(super) fn gen_dict_len(&mut self, a: &Expr) -> Option<String> {
         let d = self.dict_addr_of(a)?;
         let (v, vt) = self.gen_expr(a);

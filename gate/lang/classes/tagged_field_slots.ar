@@ -1,6 +1,6 @@
 # tagged_field_slots.ar — 型の決まらないフィールドの札つきの 16 バイトの欄（object_memory_plan.md D-13・3-6 の ⅱ）
 # `Any`・Union・タプルなどのフィールドは、札（`None` / `int` / `float` / `bool` / `str` / `list` / `dict` / インスタンス / 箱入り）と中身の
-# 2 語に置く。どの種類の値も入れ替えながら読み書き・写し・凍らせ・比べられ、タスクへ送った写しも読めること。
+# 16 バイトに置く。どの種類の値も入れ替えながら読み書き・写し・凍らせ・比べられ、タスクへ送った写しも読めること。
 from ...lib.check import check_eq
 
 class Leaf:

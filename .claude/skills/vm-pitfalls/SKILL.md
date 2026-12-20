@@ -94,8 +94,8 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   （LLVM が一時の置き場へ 1〜8 バイトずつ写して 16 バイトで読み直した・k1 の 11%）。
   ⇒ 熱い繰り返しでは `Value` を**行き先へ直接**書く（種類ごとの腕で `slot.write(Value::Instance(rc.clone()))`）。
   調べ方: サンプラーの葉の記号に `SymFromAddr` の変位（関数の中の位置）を付けて数え、
-  `llvm-objdump -d --start-address=<0x140001000 + PDB の addr>` で逆アセンブルする（関数の番地は
-  `llvm-pdbutil dump -symbols <pdb>` の `S_GPROC32` の `addr = 0001:<オフセット>`）。標本の番地は
+  `llvm-objdump -d --start-address=<0x140001000 + PDB の addr>` で逆アセンブルする（関数のポインタは
+  `llvm-pdbutil dump -symbols <pdb>` の `S_GPROC32` の `addr = 0001:<オフセット>`）。標本のポインタは
   待っている命令の**次**を指すことが多い。
   ⚠ 標本が 1 命令に集まらず読み込みごとに散るなら、命令ではなく**たどる確保の行**の待ち（7-22）。
   ⚠ VM の腕でも同じ（call_speed_plan.md 4-4）: `GET_ATTR_L` が外の関数 `field_value` の戻り値を積む形で区間の 7%、
@@ -104,7 +104,7 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   16 バイトの 1 回の書き込みで置く（`scalar_ops.rs` の `write_field` / `write_clone`・`ScalarImg`）。外の関数に出す本体は、
   値を返さずに積むところまで受け持つ（`get_attr_local2_op`）。⚠ `prof_dist.ps1` の命令ごとの時間はこの調べに使えない
   （prof ビルドの `GetAttrLocal` が区間の 57〜76% と出たが、標本では 1 割前後。prof ビルドは内側のループも通らない）。
-  ⚠ 「どうせ後で読む行だから先に読んでも同じ」は成り立たない: 子のクラスを塊の先頭の語で見る形は
+  ⚠ 「どうせ後で読む行だから先に読んでも同じ」は成り立たない: 子のクラスをブロックの先頭の 8 バイトで見る形は
   k1 0.94x（後で生成コードの読みと重なっていた待ちが、コールバックの中へ出てきた）。
 - **⚠ op ごとに時計を読む方式でプロファイルしない**（#50）。安い op ほど相対誤差が大きくなり、
   「命令には値段の差がある」という**肝心の量が歪む**。**別スレッドからの統計サンプリング**なら
@@ -429,7 +429,7 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   後ろへ動かす**。`class_id` は**インスタンスヘッダとネイティブ dispatch の GEP に焼かれる**ので、
   採番がずれても stdout は同じまま壊れうる。⇒ **`class_id` を引数で受けて呼び出し側に順序を残し**、
   [dump_native_ir.ps1](../../../scripts/dump_native_ir.ps1) の **IR byte-identical** で確認した。
-  （`class_id` と `alloc_class_id` は object_memory_plan.md 2-1 で削除済み。今は番号ではなく型の記述の番地 `ClassPtr` なので
+  （`class_id` と `alloc_class_id` は object_memory_plan.md 2-1 で削除済み。今は番号ではなく型記述子のポインタ `ClassPtr` なので
   採番の順序の問題は無いが、「stdout が同じでも焼き込んだ値で壊れうる」という教訓は残る。）
   ⚠ 「codegen を触ったら IR が主検査」は、**codegen を触っていなくても**効くことがある。
 

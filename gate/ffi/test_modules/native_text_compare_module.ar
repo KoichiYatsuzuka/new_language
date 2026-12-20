@@ -1,7 +1,7 @@
 # native_text_compare_module.ar — 文字列どうしの比べ・`in` を中身で行う形（object_memory_plan.md 3-24 の ⅹⅹ）。
 # gate/ffi/native_text_compare.ar が読む（同じ関数を VM で動かした値と比べる）。
 #
-# 辺は番地で持つ `str` の仮引数・ローカル・回るループの変数（`list[str]` の要素・文字）・`str` を返す関数の呼び出し・ハンドルの式。
+# 辺はポインタで持つ `str` の仮引数・ローカル・回るループの変数（`list[str]` の要素・文字）・`str` を返す関数の呼び出し・ハンドルの式。
 
 fn word(let i: int) -> str:
     return "w" + str(i)

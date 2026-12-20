@@ -1,8 +1,8 @@
-# native_slot_reads_module.ar — 数でないフィールドを欄から番地で読む（object_memory_plan.md 3-24 の ⅶ）。
+# native_slot_reads_module.ar — 数でないフィールドを欄からポインタで読む（object_memory_plan.md 3-24 の ⅶ）。
 # gate/ffi/native_slot_reads.ar が読む
 # - 連結の後ろに利用者のコードがあっても、`str` の欄の値を一時の置き場へ写して渡す（後ろのコードが欄を書き換えても読んだ時の値）
 # - `x.f == "lit"`（`str` の欄とリテラルの比べ）は欄の箱の中身で比べる
-# - 受け手が `x.c`（子のインスタンスの欄）でも欄の番地で読む: `len(x.c.name)`・`x.c.name + ..`・`x.c.xs.append(..)`
+# - 受け手が `x.c`（子のインスタンスの欄）でも欄のポインタで読む: `len(x.c.name)`・`x.c.name + ..`・`x.c.xs.append(..)`
 
 class Leaf:
     mut v: int
@@ -55,7 +55,7 @@ fn eqs(let n: Node, let k: int) -> int:
             hits += 1000
     return hits
 
-# 子のインスタンスの欄を受け手にして、`str` / `list` の欄を番地で読む
+# 子のインスタンスの欄を受け手にして、`str` / `list` の欄をポインタで読む
 fn nested(mut n: Node, let k: int) -> int:
     mut total = 0
     for i in range(k):
@@ -69,7 +69,7 @@ fn nested_concat(let n: Node, let k: int) -> list[str]:
         out.append(n.leaf.name + ":" + str(i))
     return out
 
-# 作った値を束縛した変数の子（塊は束縛のときに分かる・3-24 の ⅵ）
+# 作った値を束縛した変数の子（ブロックは束縛のときに分かる・3-24 の ⅵ）
 fn built(let k: int) -> int:
     mut total = 0
     for i in range(k):

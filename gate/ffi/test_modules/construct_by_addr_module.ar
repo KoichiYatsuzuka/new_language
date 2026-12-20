@@ -1,4 +1,4 @@
-# construct_by_addr_module.ar — 生成の引数の `str` と数の `list` を番地で欄へ入れる（object_memory_plan.md 3-14 の ⅲ・gate/ffi/construct_by_addr.ar）
+# construct_by_addr_module.ar — 生成の引数の `str` と数の `list` をポインタで欄へ入れる（object_memory_plan.md 3-14 の ⅲ・gate/ffi/construct_by_addr.ar）
 
 class Vec3:
     mut x: float

@@ -187,18 +187,18 @@ If a `let` parameter has a type annotation and the argument is an instance of a 
 ### InstanceData layout
 
 ```rust
-// 1 回の確保（object_memory_plan.md 2-2・D-14・2-6 の ⅱ）: [bit の並び][接頭部 InstanceData][塊]
+// 1 回の確保（object_memory_plan.md 2-2・D-14・2-6 の ⅱ）: [bit の並び][接頭部 InstanceData][ブロック]
 pub struct InstanceData {          // 接頭部（インタープリタだけが使う・32 バイト）
     pub class: Rc<ClassValue>,
-    block: NonNull<u64>,            // 直後の塊の語 0
-    words: usize,                   // 塊の語の数
-    counts: usize,                  // 欄の数（下位 32 bit・raw レイアウトのクラスは 0）・bit の並びの語の数（上位 32 bit）
+    block: NonNull<u64>,            // 直後のブロックのバイト 0〜7
+    words: usize,                   // ブロックの8 バイト単位の数
+    counts: usize,                  // 欄の数（下位 32 bit・raw レイアウトのクラスは 0）・bit の並びの8 バイト単位の数（上位 32 bit）
 }
 // bit の並び: 欄ごとの可変の印・48 番目から先の初期化の印（インタープリタだけが使う）
-// 塊: 語 0 管理用の語（参照の数・借用の印・`InstRef` だけが触る）・語 1 クラスの記述の番地・語 2 = flags（下位 16 bit）と
-// フィールド 0〜47 の初期化の印（上位 48 bit・`block::init_bit`）・語 3〜 フィールド（raw レイアウトなら C の並びの数、ほかはクラスの
-// `slot_descs`〔`SlotDesc`〕の並びの型ごとの欄: `float` / `int` / `bool` は 8 バイトの生の値・`str` は 8 バイトの箱の番地（長さは箱・object_memory_plan.md 3-6）・`list` / `dict` / Arrow の
-// クラスは 8 バイトの番地・ほかは札つきの 16 バイト〔語 0 が札・語 1 が中身・珍しい値は `Box<Value>`・`value/tagged_slot.rs`・
+// ブロック: バイト 0〜7 管理用の 8 バイト（参照の数・借用の印・`InstRef` だけが触る）・バイト 8〜15 クラスの型記述子のポインタ・バイト 16〜23 = flags（下位 16 bit）と
+// フィールド 0〜47 の初期化の印（上位 48 bit・`block::init_bit`）・バイト 24〜 フィールド（raw レイアウトなら C の並びの数、ほかはクラスの
+// `slot_descs`〔`SlotDesc`〕の並びの型ごとの欄: `float` / `int` / `bool` は 8 バイトの生の値・`str` は 8 バイトの箱のポインタ（長さは箱・object_memory_plan.md 3-6）・`list` / `dict` / Arrow の
+// クラスは 8 バイトのポインタ・ほかは札つきの 16 バイト〔バイト 0〜7 が札・バイト 8〜15 が中身・珍しい値は `Box<Value>`・`value/tagged_slot.rs`・
 // object_memory_plan.md D-13・3-6 の ⅱ〕。未初期化の欄は 0 のまま読まない）。フィールドは `field_ref` / `held_values` / `store_field` などのメソッドだけで読み書きする（2-6 の ⅰ）
 ```
 値として作らない: `InstanceData::new_empty` / `from_c_bytes` / `copy_of` は作りたての `NewInstance`（借用の印なしで読み書きできる）を返し、
@@ -206,7 +206,7 @@ pub struct InstanceData {          // 接頭部（インタープリタだけが
 
 **flags ビット定数** (`src/interpreter/value.rs`):
 
-`flags()` は u32 で返す（下の bit）。語 2 にはこの u32 を 16 bit 下げて下位 16 bit に置く（`block::FLAGS_DOWN`・2-6 の ⅱ）。
+`flags()` は u32 で返す（下の bit）。バイト 16〜23 にはこの u32 を 16 bit 下げて下位 16 bit に置く（`block::FLAGS_DOWN`・2-6 の ⅱ）。
 
 | 定数 | ビット | 意味 |
 |---|---|---|
@@ -216,24 +216,24 @@ pub struct InstanceData {          // 接頭部（インタープリタだけが
 | `INST_IS_NEW_TYPE` | 28 | `new_type` ラッパー |
 
 **ポインタレイアウト（外部ライブラリ向け）**:
-- Arrow コンパイル済みコード → 語 1（`block::CLASS_OFFSET`）でクラスの記述の番地を読む・語 2（`block::FLAGS_OFFSET`）で flags
+- Arrow コンパイル済みコード → バイト 8〜15（`block::CLASS_OFFSET`）でクラスの型記述子のポインタを読む・バイト 16〜23（`block::FLAGS_OFFSET`）で flags
 - 外部 C/Rust ライブラリ → `ptr + block::FIELDS_OFFSET` をフィールド先頭として渡す（`raw_bytes()`・ヘッダをスキップ）
 
 For the full raw-block / C ABI layout design, see the `c-abi-interop` skill.
 
-### ClassValue のクラスの記述（`desc: ClassPtr`）
+### ClassValue のクラスの型記述子（`desc: ClassPtr`）
 
-クラスの同一性は `ClassValue::desc`（`value::ClassPtr` = 解放しない型の記述 `ClassDesc` への番地・object_memory_plan.md 2-1）で決まる。
-`ClassPtr::new_user` はクラス宣言・テンプレート実体化・`new_type`・enum のたびに新しい記述を作り、`ClassPtr::builtin(key)` は
-組み込みのクラスに鍵ごとに 1 つの記述を返す。`deep_clone`（非同期タスクへ送る写し）は同じ記述を持つ。
-属性の IC のセル（`ast::AttrCache`）は記述の番地を 64 で割った鍵（`ClassPtr::ic_key`）を詰め、クラスごとの表（`ClassMap`）は
+クラスの同一性は `ClassValue::desc`（`value::ClassPtr` = 解放しない型記述子 `ClassDesc` へのポインタ・object_memory_plan.md 2-1）で決まる。
+`ClassPtr::new_user` はクラス宣言・テンプレート実体化・`new_type`・enum のたびに新しい型記述子を作り、`ClassPtr::builtin(key)` は
+組み込みのクラスに鍵ごとに 1 つの型記述子を返す。`deep_clone`（非同期タスクへ送る写し）は同じ型記述子を持つ。
+属性の IC のセル（`ast::AttrCache`）は型記述子のポインタを 64 で割った鍵（`ClassPtr::ic_key`）を詰め、クラスごとの表（`ClassMap`）は
 `ClassPtr` を鍵にする。以前の通し番号 `class_id`（`alloc_class_id` / `builtin_class_id`）は削除済み。
 
 ### Instantiation (`instantiate`)
 
 1. `class_val.field_defaults` の初期値を評価してフィールド Vec を構築
 2. 初期 `flags` を計算（`is_exception` → `INST_IS_EXCEPTION`、`new_type_base.is_some()` → `INST_IS_NEW_TYPE`）
-3. `InstanceData::new_empty(class, flags)`（塊にクラスの記述の番地と flags を書く）を `InstRef` で生成
+3. `InstanceData::new_empty(class, flags)`（ブロックにクラスの型記述子のポインタと flags を書く）を `InstRef` で生成
 4. `__init__` を検索して実行
 5. `Value::Instance(...)` を返す
 

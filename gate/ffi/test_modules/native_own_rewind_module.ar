@@ -1,5 +1,5 @@
-# native_own_rewind_module.ar — 持っている番地で返す関数の本体が自分で巻き戻す（object_memory_plan.md 3-14 の ⅴ）
-# `make` は誤りの道でだけ積む。番地で返す道は何も残さず、呼ぶ側のループは周ごとに巻き戻さない
+# native_own_rewind_module.ar — 持っているポインタで返す関数の本体が自分で巻き戻す（object_memory_plan.md 3-14 の ⅴ）
+# `make` は誤りの道でだけ積む。ポインタで返す道は何も残さず、呼ぶ側のループは周ごとに巻き戻さない
 class P:
     mut x: float
     mut n: int
@@ -13,7 +13,7 @@ fn make(let i: int) -> P:
 fn make_text(let i: int) -> P:
     return P(float(i), len(str(i)))
 
-# 同じクラスを番地で返す関数を返す（呼ぶ先も自分で巻き戻す）
+# 同じクラスをポインタで返す関数を返す（呼ぶ先も自分で巻き戻す）
 fn chain(let i: int) -> P:
     return make(i * 2)
 

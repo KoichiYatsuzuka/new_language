@@ -23,7 +23,7 @@ pub(super) struct MatchSubject {
     handle_al: Option<String>,
     /// 対象が、クラスの静的に決まる仮引数ならそのクラス（`is T` の腕を畳む・[`GenCtx::static_is_type`]）。
     class: Option<String>,
-    /// 対象の文字列の中身（番地・長さ）: 腕が全部文字列のリテラルか `_` のとき（3-24 の ⅹⅹⅰ・`text_cmp.rs`）
+    /// 対象の文字列の中身（ポインタ・長さ）: 腕が全部文字列のリテラルか `_` のとき（3-24 の ⅹⅹⅰ・`text_cmp.rs`）
     text: Option<(String, String)>,
 }
 
@@ -331,7 +331,7 @@ impl<'a> GenCtx<'a> {
                     format!("i64 {h}"), ptr, format!("i32 {}", s.len()), format!("i32 {}", kind_of(t)),
                 ])
             };
-            // 塊の番地を持つ `dict`（3-3 の ⅳ）
+            // ブロックのポインタを持つ `dict`（3-3 の ⅳ）
             if let Some(raw) = self.dict_addrs_any().then(|| self.raw_key(index, None)).flatten() {
                 if let Some(r) = self.gen_dict_get_num(object, &raw, t, lit) {
                     return Some(r);
@@ -345,7 +345,7 @@ impl<'a> GenCtx<'a> {
         }
         let (idx, it) = self.gen_expr(index);
         let h = self.to_handle(&obj, ot);
-        // 塊の番地を持つ `dict` の整数のキー（3-3 の ⅳ）
+        // ブロックのポインタを持つ `dict` の整数のキー（3-3 の ⅳ）
         if it == Ty::Int && self.dict_addrs_any() {
             let raw = ["i32 0".to_string(), format!("i64 {idx}"), "i64 0".to_string()];
             let (h2, idx2) = (h.clone(), idx.clone());
@@ -567,7 +567,7 @@ impl<'a> GenCtx<'a> {
                     let (r, rt) = self.gen_expr(right);
                     let rh = self.to_handle(&r, rt);
                     let key = self.raw_key(left, None).expect("a literal string");
-                    // 塊の番地を持つ `dict`（3-3 の ⅳ・外れたら今までの `CB_CONTAINS_KEY`）
+                    // ブロックのポインタを持つ `dict`（3-3 の ⅳ・外れたら今までの `CB_CONTAINS_KEY`）
                     let (rh2, key2) = (rh.clone(), key.clone());
                     if let Some(c) = self.gen_dict_contains(op, right, &key, move |s| s.emit_contains_key(op, &rh2, key2)) {
                         return c;
@@ -790,7 +790,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `e`（`x.f` / `x.c.f`）を評価すると先読みした置き場（`preread_fields`）の数を読むなら、その型区分（`gen_expr` の `Expr::Attr` が
-    /// 先読みより前に見る道 — CPython の物の属性・番地で受けた `self` の読み — は除く）。
+    /// 先読みより前に見る道 — CPython の物の属性・ポインタで受けた `self` の読み — は除く）。
     fn preread_num_ty(&self, e: &Expr) -> Option<Ty> {
         let Expr::Attr { object, node_id, .. } = e else { return None };
         if self.annotations.py_read(*node_id).is_some() || (self.blk_self.is_some() && ident_name(object) == Some("self")) {
@@ -828,15 +828,15 @@ impl<'a> GenCtx<'a> {
         self.num_from_bits(&bits, t)
     }
 
-    /// `for x in <list[int] / list[float]>` の入口（speed_plan.md 2-10）: 要素の数を全部並べた番地と個数を受け取る。
+    /// `for x in <list[int] / list[float]>` の入口（speed_plan.md 2-10）: 要素の数を全部並べたポインタと個数を受け取る。
     /// 並びはイテレータの表が持つ（出口の `drop_iter_scope` まで）。反復の意味は今までと同じ（入ったときの要素を回る）。
     /// 要素の型が違えば `TypeError` を積んで 0 個。
     pub(super) fn emit_num_for_begin(&mut self, ih: &str, t: Ty) -> NumForLoop {
         self.emit_run_begin(CB_ITER_BEGIN_NUM, &[format!("i64 {ih}"), format!("i32 {}", kind_of(t))])
     }
 
-    /// `for x in <list[str]>` の入口（object_memory_plan.md 3-21 の ⅳ・`str_views.rs` の `emit_str_elem_loop`）: field 92（欄の番地 `slot_addr` で
-    /// 入るなら 136）の種類 [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR) で、要素の文字列の箱の番地の並びと個数を受け取る。
+    /// `for x in <list[str]>` の入口（object_memory_plan.md 3-21 の ⅳ・`str_views.rs` の `emit_str_elem_loop`）: field 92（欄のポインタ `slot_addr` で
+    /// 入るなら 136）の種類 [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR) で、要素の文字列の箱のポインタの並びと個数を受け取る。
     pub(super) fn emit_text_for_begin(&mut self, ih: &str, slot_addr: Option<&str>) -> NumForLoop {
         let kind = format!("i32 {}", crate::interpreter::value::ITER_KIND_STR);
         match slot_addr {
@@ -845,14 +845,14 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// [`Self::emit_num_for_begin`] の、欄の番地 `a`（空なら今までの読み出しのハンドル `ih`）で入る版（`CB_ITER_BEGIN_NUM_AT`・
+    /// [`Self::emit_num_for_begin`] の、欄のポインタ `a`（空なら今までの読み出しのハンドル `ih`）で入る版（`CB_ITER_BEGIN_NUM_AT`・
     /// object_memory_plan.md 3-1 の ⅴ の ①）。
     pub(super) fn emit_num_for_begin_at(&mut self, a: &str, ih: &str, t: Ty) -> NumForLoop {
         self.emit_run_begin(CB_ITER_BEGIN_NUM_AT, &[format!("ptr {a}"), format!("i64 {ih}"), format!("i32 {}", kind_of(t))])
     }
 
     /// [`Self::emit_num_for_begin_at`] の、本体が何も動かさない（`GenCtx::inert_num_body`）ループの版（object_memory_plan.md 3-3 の ⅱ）:
-    /// 欄のリストが書けて（借用・共有中の印が無い）札が `t` の数の並びなら、その領域の番地と長さをそのまま使い（写さない・イテレータを
+    /// 欄のリストが書けて（借用・共有中の印が無い）札が `t` の数の並びなら、その領域のポインタと長さをそのまま使い（写さない・イテレータを
     /// 作らず [`super::VIEW_ITER`] を置く）、ほかは `CB_ITER_BEGIN_NUM_AT`。本体がリストに触れないので、入ったときの要素を回る意味は同じ。
     pub(super) fn emit_num_for_view_at(&mut self, a: &str, ih: &str, t: Ty) -> NumForLoop {
         let args = [format!("ptr {a}"), format!("i64 {ih}"), format!("i32 {}", kind_of(t))];
@@ -869,12 +869,12 @@ impl<'a> GenCtx<'a> {
         self.emit_run_begin(CB_ITER_BEGIN_ITEMS, &[format!("i64 {dh}"), format!("i32 {}", code(kinds[0])), format!("i32 {}", code(kinds[1]))])
     }
 
-    /// 並び（番地と個数）を返す入口のコールバックを呼び、置き場を作る。
+    /// 並び（ポインタと個数）を返す入口のコールバックを呼び、置き場を作る。
     fn emit_run_begin(&mut self, cb: usize, args: &[String]) -> NumForLoop {
         self.emit_run_begin_with(cb, args, None)
     }
 
-    /// [`Self::emit_run_begin`] の本体。`view` が `Some((欄の番地, float か))` なら、先に `@_ar_list_view_num` で写さずに回れるかを見る。
+    /// [`Self::emit_run_begin`] の本体。`view` が `Some((欄のポインタ, float か))` なら、先に `@_ar_list_view_num` で写さずに回れるかを見る。
     fn emit_run_begin_with(&mut self, cb: usize, args: &[String], view: Option<(&str, bool)>) -> NumForLoop {
         let n = self.reg;
         self.reg += 1;
@@ -926,7 +926,7 @@ impl<'a> GenCtx<'a> {
         fl
     }
 
-    /// 入口で作った並び `fl`（`text_runs.rs`・3-24 の ⅹⅶ）をもう一度回る置き場: イテレータ・番地・個数は同じで、番号の置き場だけ新しく
+    /// 入口で作った並び `fl`（`text_runs.rs`・3-24 の ⅹⅶ）をもう一度回る置き場: イテレータ・ポインタ・個数は同じで、番号の置き場だけ新しく
     /// 作って 0 にする（表には積まない・抜けても捨てない）。
     pub(super) fn reuse_run(&mut self, fl: &NumForLoop) -> NumForLoop {
         let idx_al = format!("%_nidx{}", self.reg);

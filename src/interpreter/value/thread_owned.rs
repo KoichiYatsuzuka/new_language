@@ -10,7 +10,7 @@
 //   スレッドが使うと誤り（スレッドに縛られる値の規則・ffi_value_exchange_plan.md 7-19、ジェネレータは利用者の決定 2026-12-05）。
 //   中身（止まっている本体・ハンドラ・結果など）は持ち主だけが触るので、中に印は立てない。最後の参照をほかのスレッドで
 //   捨てたときは中身を捨てずに残す（`CollKind::may_drop_here`: 中身の参照の数が持ち主のスレッドの値と競合するため）。
-// - **どのスレッドでも読める値**: `FrozenList` の中身（平らなバイト列・`SharedColl`）と並びの記述（`ShRc`・再構成用のクラスは
+// - **どのスレッドでも読める値**: `FrozenList` の中身（平らなバイト列・`SharedColl`）とレイアウト記述子（`ShRc`・再構成用のクラスは
 //   `PtRef`）、名前空間（`ShRc`・メンバーに印を立てる。`mut` の名前の集合は `Arc`）、C# のオブジェクト（`ShRc`・スタブの
 //   クラスは `PtRef`）、`Code`（`ShRc`・中は AST だけ）、`Meta`（`ShRc`・宣言の AST の `Rc` をほかと共有するので、共有中なら
 //   捨てない・`ShKind::KEEP_WHEN_SHARED`）。
@@ -77,9 +77,9 @@ pub(crate) fn foreign_use_error(kind: &str) -> String {
     )
 }
 
-/// 持ち主のスレッドだけが使う値の中身の型。持ち主を書く欄の番地を返す。
+/// 持ち主のスレッドだけが使う値の中身の型。持ち主を書く欄のポインタを返す。
 pub trait ThreadOwned: CollKind {
-    /// 中身 `data` の持ち主の欄（0 なら共有していない）の番地。⚠ 参照を作らない（借用中の中身と重ならないように）。
+    /// 中身 `data` の持ち主の欄（0 なら共有していない）のポインタ。⚠ 参照を作らない（借用中の中身と重ならないように）。
     ///
     /// # Safety
     /// `data` は生きている中身を指すこと。
@@ -110,7 +110,7 @@ pub(crate) fn check_owner<T: ThreadOwned>(r: &SharedColl<T>, kind: &str) -> Resu
     Ok(())
 }
 
-/// 組み込みの型の記述を 1 度だけ作る（`ShKind::desc` / `CollKind::desc`）。
+/// 組み込みの型記述子を 1 度だけ作る（`ShKind::desc` / `CollKind::desc`）。
 fn builtin_desc(cell: &'static OnceLock<ClassPtr>, key: &str) -> ClassPtr {
     *cell.get_or_init(|| ClassPtr::builtin(key))
 }
@@ -133,7 +133,7 @@ macro_rules! thread_owned_kind {
         }
         impl ThreadOwned for $ty {
             unsafe fn owner_slot(data: *mut Self) -> *mut u64 {
-                // SAFETY: 呼ぶ側が `data` の生存を守る。欄の番地を求めるだけ
+                // SAFETY: 呼ぶ側が `data` の生存を守る。欄のポインタを求めるだけ
                 unsafe { std::ptr::addr_of_mut!((*data).owner) }
             }
         }
@@ -156,7 +156,7 @@ impl CollKind for FlatListData {
     fn mark_contents(&self) {}
 }
 
-/// `FrozenList` の並びの記述（再構成用のクラスは `PtRef`）。
+/// `FrozenList` のレイアウト記述子（再構成用のクラスは `PtRef`）。
 impl ShKind for FlatLayout {
     #[inline]
     fn desc() -> ClassPtr {

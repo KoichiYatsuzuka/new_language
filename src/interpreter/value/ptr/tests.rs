@@ -309,7 +309,7 @@ fn reads_c_struct_fields_with_pointers() {
     assert!(unsafe { read_c_struct_fields(&bytes[..8], &layout) }.is_err());
 }
 
-/// 数の並び（`f64` / `i64`）の `list` は写さずに要素の領域の番地を渡し、呼び出しが終わるまで借りておく（object_memory_plan.md
+/// 数の並び（`f64` / `i64`）の `list` は写さずに要素の領域のポインタを渡し、呼び出しが終わるまで借りておく（object_memory_plan.md
 /// 2-8 の ⅱ）。C が書いた中身はそのまま要素になる。同じ `list` を書ける引数と重ねて渡したとき・ハンドル経路の読むだけの引数は
 /// 写す道へ回す。
 #[test]

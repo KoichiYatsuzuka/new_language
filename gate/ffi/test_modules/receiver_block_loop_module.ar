@@ -1,7 +1,7 @@
 # receiver_block_loop_module.ar — receiver_block_loop.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅱ）
 #
-# コンパイル済みコードは、変数の値の塊を呼び出しの後も覚え、ガード付きのメソッド呼び出しを塊の語 1 で済ませ、呼ばれる側へ受け手の
-# 塊を渡す。ループ変数・仮引数を受け手にした場合も、VM と同じ値・同じ誤りになること。
+# コンパイル済みコードは、変数の値のブロックを呼び出しの後も覚え、ガード付きのメソッド呼び出しをブロックのバイト 8〜15 で済ませ、呼ばれる側へ受け手の
+# ブロックを渡す。ループ変数・仮引数を受け手にした場合も、VM と同じ値・同じ誤りになること。
 
 class P:
     mut name: str
@@ -15,12 +15,12 @@ class P:
     fn get(let self) -> float:
         return self.x + float(self.n)
 
-    # 受け手の塊を受け取ったメソッドが、さらに self のメソッドを呼ぶ
+    # 受け手のブロックを受け取ったメソッドが、さらに self のメソッドを呼ぶ
     fn push_twice(mut self, let k: float) -> None:
         self.push(k)
         self.push(k)
 
-    # `limit` を超えたら誤り（ループの途中で誤りが積まれた後に、覚えた塊へ書かないこと）
+    # `limit` を超えたら誤り（ループの途中で誤りが積まれた後に、覚えたブロックへ書かないこと）
     fn push_checked(mut self, let k: float, let limit: float) -> None:
         if self.x + k > limit:
             raise ValueError("over: " + self.name)
@@ -91,14 +91,14 @@ fn loop_iter(mut ps: list[P]) -> float:
         acc += p.get() + p.x
     return acc
 
-# 受け手は仮引数（受け手の塊を渡す）
+# 受け手は仮引数（受け手のブロックを渡す）
 fn call_on_param(mut p: P, mut q: P) -> float:
     p.push(1.0)
     q.push_twice(2.0)
     p.push_twice(1.0)
     return p.get() + q.get()
 
-# `let self` のメソッドは `mut` の受け手を写して呼ぶ（写した受け手には塊を渡さない）
+# `let self` のメソッドは `mut` の受け手を写して呼ぶ（写した受け手にはブロックを渡さない）
 fn let_self_on_mut(mut p: P) -> float:
     let a = p.get()
     p.push(1.0)

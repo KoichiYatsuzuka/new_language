@@ -1,8 +1,8 @@
-# owned_obj_list_module.ar — インスタンスの並び（`list[C]`）の欄を番地で読み書きする（object_memory_plan.md 3-11 の ⅴ）。
+# owned_obj_list_module.ar — インスタンスの並び（`list[C]`）の欄をポインタで読み書きする（object_memory_plan.md 3-11 の ⅴ）。
 # gate/ffi/owned_obj_list.ar が読む
 #
-# `len(x.f)` と `x.f[i].a` / `x.f[i].a = v`（`a` は要素のクラスの数のフィールド・添字は何も起こさない `int` の式）は、欄の番地から並びの頭を
-# 読み、要素の塊から直接読み書きする。外れた道（範囲の外・欄が空・要素を借りている）は今までどおり。
+# `len(x.f)` と `x.f[i].a` / `x.f[i].a = v`（`a` は要素のクラスの数のフィールド・添字は何も起こさない `int` の式）は、欄のポインタから並びの頭を
+# 読み、要素のブロックから直接読み書きする。外れた道（範囲の外・欄が空・要素を借りている）は今までどおり。
 
 class P:
     mut x: float
@@ -153,7 +153,7 @@ class Pile:
             i += 1
         return len(self.qs)
 
-# 番地で持つインスタンスの並びのローカル（3-11 の ⅶ）: 作って足す・回る・長さ・要素の数のフィールドの読み書き
+# ポインタで持つインスタンスの並びのローカル（3-11 の ⅶ）: 作って足す・回る・長さ・要素の数のフィールドの読み書き
 fn local_build(let n: int) -> float:
     mut xs: list[P] = []
     mut i = 0
@@ -180,7 +180,7 @@ fn local_mixed(mut p: P) -> int:
     xs[1].bump()
     return p.n * 10000 + xs[0].n * 100 + q.n + xs[1].n
 
-# 返す（番地からハンドル）
+# 返す（ポインタからハンドル）
 fn local_give(let n: int) -> list[P]:
     mut xs: list[P] = []
     for i in range(n):
@@ -205,7 +205,7 @@ fn local_fail(let n: int) -> int:
     return -1
 
 # 型の付かない空の `[]` を型の付いた欄へ入れると、宣言の要素の型の並びに詰める（3-11 の ⅷ）。enum の値はインスタンスでないので、
-# 番地の並びに詰めた後で足すと `Value` の並びに広がる
+# ポインタの並びに詰めた後で足すと `Value` の並びに広がる
 enum Color:
     RED
     GREEN
@@ -220,7 +220,7 @@ class Palette:
         self.ws.append(0.5)
         return len(self.cs) * 10 + len(self.ws)
 
-# 要素のメソッドを要素の塊で呼ぶ（3-11 の ⅸ・番地で呼ぶ変種）
+# 要素のメソッドを要素のブロックで呼ぶ（3-11 の ⅸ・ポインタで呼ぶ変種）
 class C3:
     mut x: float
     mut n: int
@@ -276,7 +276,7 @@ fn local_calls(let n: int) -> float:
         i += 1
     return s + float(xs[0].n)
 
-# 番地で受け取るインスタンスの並びの仮引数（3-11 の ⅹ）
+# ポインタで受け取るインスタンスの並びの仮引数（3-11 の ⅹ）
 fn total_x(let ps: list[P]) -> float:
     mut s = 0.0
     for p in ps:
@@ -308,7 +308,7 @@ fn poke_n(mut ps: list[P], let i: int) -> int:
     ps[i].n = 1
     return 0
 
-# 番地で持つローカルを `mut` の仮引数へ渡す（写さず共有）
+# ポインタで持つローカルを `mut` の仮引数へ渡す（写さず共有）
 fn pass_obj(let n: int) -> int:
     mut xs: list[P] = []
     add_n(xs, n)

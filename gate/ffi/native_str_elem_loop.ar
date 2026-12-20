@@ -1,4 +1,4 @@
-# native_str_elem_loop.ar — コンパイル済みのコードが `list[str]` を回るとき、要素を文字列の箱の番地で読む（object_memory_plan.md 3-21 の ⅳ）
+# native_str_elem_loop.ar — コンパイル済みのコードが `list[str]` を回るとき、要素を文字列の箱のポインタで読む（object_memory_plan.md 3-21 の ⅳ）
 import test_modules.native_str_elem_loop_module as m
 from ..lib.check import check_eq
 

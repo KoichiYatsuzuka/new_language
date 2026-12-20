@@ -1,4 +1,4 @@
-# owned_rebind.ar — 番地で持つローカルの束縛し直し（object_memory_plan.md 3-17）
+# owned_rebind.ar — ポインタで持つローカルの束縛し直し（object_memory_plan.md 3-17）
 # 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_rebind_module as m
 from ..lib.check import check_eq

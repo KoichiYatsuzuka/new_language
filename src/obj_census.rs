@@ -1,10 +1,10 @@
 // obj_census.rs — 診断 `AR_OBJ_CENSUS=1`: オブジェクトを作った数と放した数を種類ごとに数える（object_memory_plan.md 3-8）。
 //
-// D-8（生成コードが番地を持ち、参照の数をその場で増減する）の安全網。生成コードが参照の数を数え違えると、VM だけで走らせたときと
+// D-8（生成コードがポインタを持ち、参照の数をその場で増減する）の安全網。生成コードが参照の数を数え違えると、VM だけで走らせたときと
 // コンパイル済みで走らせたときで、終わったときに生きているオブジェクトの数が食い違う（多ければ漏れ、少なければ二重の解放か
 // 早すぎる解放）。`scripts/obj_census.ps1` が `gate/` の全部のテストを両方で走らせて、この数を突き合わせる。
 //
-// 数えるもの（[`ObjKind`]）: インスタンスの塊（`InstRef`）・`list` / `dict` / `set` の塊（`SharedColl`）・文字列の箱（`SharedText`）。
+// 数えるもの（[`ObjKind`]）: インスタンスのブロック（`InstRef`）・`list` / `dict` / `set` のブロック（`SharedColl`）・文字列の箱（`SharedText`）。
 // 数えるのは確保と解放の 1 か所ずつ（`InstRef::alloc` / `free`・`SharedColl::from_data` / `free`・`SharedText::build` / `release`）。
 //
 // **既定ではコンパイルされない**（`cfg!(feature = "obj_census")` が定数 `false` になり、呼ぶ側ごと消える）。
@@ -13,17 +13,17 @@
 //   `OBJ-CENSUS inst=<作った数>/<放した数> list=.. dict=.. set=.. str=..`
 // 出すのは**インタープリタのスレッドが終わった後**（スレッドごとの表〔アリーナ・キャッシュ〕も捨てた後・`main`）。
 //
-// 放した塊の印（[`POISON_ON`]）: debug ビルドと feature のビルドでは、放した塊の管理用の語に印を書き、参照の数の増減が
-// 放した塊（参照の数 0）に触れたら止める（[`freed_touched`]）。⚠ debug ビルドは確保を返すので、返した領域をアロケータが
-// 使い直すと見逃す（`list` / `dict` / `set` / 文字列は管理用の語が塊の先頭にあり、アロケータが空きの鎖を書く）。feature の
+// 放したブロックの印（[`POISON_ON`]）: debug ビルドと feature のビルドでは、放したブロックの管理用の 8 バイトに印を書き、参照の数の増減が
+// 放したブロック（参照の数 0）に触れたら止める（[`freed_touched`]）。⚠ debug ビルドは確保を返すので、返した領域をアロケータが
+// 使い直すと見逃す（`list` / `dict` / `set` / 文字列は管理用の 8 バイトがブロックの先頭にあり、アロケータが空きの鎖を書く）。feature の
 // ビルドは確保を返さない（[`QUARANTINE`]・中身だけ捨てる）ので、印が必ず残る。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 数えるオブジェクトの種類。
 ///
-/// - `Instance`: インスタンスの塊（`InstRef`）
-/// - `List` / `Dict` / `Set`: コンテナの塊（`SharedColl<ListData>` など）
+/// - `Instance`: インスタンスのブロック（`InstRef`）
+/// - `List` / `Dict` / `Set`: コンテナのブロック（`SharedColl<ListData>` など）
 /// - `Str`: 文字列の箱（`SharedText`。AST の文字列リテラルも含む）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ObjKind {
@@ -47,11 +47,11 @@ static FREED: [AtomicU64; 5] = [ZERO; 5];
 /// 数えるか（feature のビルドだけ真・定数）。
 pub(crate) const COUNTING: bool = cfg!(feature = "obj_census");
 
-/// 放した塊に印を書き、参照の数の増減で確かめるか（debug ビルドと feature のビルドで真・定数）。
+/// 放したブロックに印を書き、参照の数の増減で確かめるか（debug ビルドと feature のビルドで真・定数）。
 pub(crate) const POISON_ON: bool = cfg!(debug_assertions) || cfg!(feature = "obj_census");
 
-/// 放した塊の確保を返さずに残すか（feature のビルドだけ真）。返さなければ、放した塊の印をアロケータが上書きしない。
-/// ⚠ 走らせる間に作った塊の分だけメモリが増える（`gate/` のテストは小さいので構わない）。
+/// 放したブロックの確保を返さずに残すか（feature のビルドだけ真）。返さなければ、放したブロックの印をアロケータが上書きしない。
+/// ⚠ 走らせる間に作ったブロックの分だけメモリが増える（`gate/` のテストは小さいので構わない）。
 pub(crate) const QUARANTINE: bool = cfg!(feature = "obj_census");
 
 /// `kind` のオブジェクトを 1 つ作った。
@@ -72,9 +72,9 @@ pub(crate) fn freed(kind: ObjKind) {
     }
 }
 
-/// 参照の数の増減が、放した塊（参照の数 0）に触れた。止める（続けると、使い直した領域を壊す）。
+/// 参照の数の増減が、放したブロック（参照の数 0）に触れた。止める（続けると、使い直した領域を壊す）。
 ///
-/// - `what`: どの種類の塊か（`"instance"` / `"collection"` / `"str"`）
+/// - `what`: どの種類のブロックか（`"instance"` / `"collection"` / `"str"`）
 #[cold]
 #[inline(never)]
 pub(crate) fn freed_touched(what: &str) -> ! {

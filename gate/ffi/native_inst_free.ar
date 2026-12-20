@@ -1,4 +1,4 @@
-# native_inst_free.ar — 記述だけで作ったインスタンスを生成コードが放す（object_memory_plan.md 3-23 の ⅲ）
+# native_inst_free.ar — 型記述子だけで作ったインスタンスを生成コードが放す（object_memory_plan.md 3-23 の ⅲ）
 import test_modules.native_inst_free_module as m
 from ..lib.check import check_eq
 

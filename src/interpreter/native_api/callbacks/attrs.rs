@@ -487,7 +487,7 @@ fn set_item_slow(obj_h: i64, key: NativeKey, value: Option<Value>, v: i64, fresh
     }
 }
 
-/// field 115（speed_plan.md 2-7）: `xs[i] op= <数>` が読んで書く、数の要素の番地（[`num_item_ptr`]）。誤りが積まれていれば空。
+/// field 115（speed_plan.md 2-7）: `xs[i] op= <数>` が読んで書く、数の要素のポインタ（[`num_item_ptr`]）。誤りが積まれていれば空。
 pub(super) extern "C" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i64, kind: i32) -> *mut u64 {
     let Some(key) = NativeKey::of(key_kind, a, b) else { return std::ptr::null_mut() };
     with_state(|s| {

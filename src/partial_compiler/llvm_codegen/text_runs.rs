@@ -1,6 +1,6 @@
 // llvm_codegen/text_runs.rs — `let list[str]` の仮引数を回るループの並びを、関数の入口で 1 回だけ作る（object_memory_plan.md 3-24 の ⅹⅶ）。
 //
-// `for x in xs`（`xs` は `list[str]`）は、入るたびに要素の文字列の箱の番地を並べ（`CB_ITER_BEGIN_NUM` の種類 `ITER_KIND_STR`）、
+// `for x in xs`（`xs` は `list[str]`）は、入るたびに要素の文字列の箱のポインタを並べ（`CB_ITER_BEGIN_NUM` の種類 `ITER_KIND_STR`）、
 // 抜けるときに捨てる（`CB_ITER_DROP`）。別のループの中で回ると、外の周ごとに 2 回のコールバックになる。`let` の仮引数は関数の中で
 // 変わらない（呼ぶ側は `mut` の値を写して渡すか、呼ばれる側が読むだけのときだけ写さずに渡す・`let` の値は誰も書けない）ので、
 // 入ったときの要素を回る意味は、入口で作った並びを回っても同じ。そこで、本体が別のループの中で `for x in xs` と回る `let list[str]`

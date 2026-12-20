@@ -162,7 +162,7 @@ fn concat(let a: str, let b: str, let n: int) -> list[str]:
 fn bytes_methods(let b: bytes) -> list[Any]:
     return [b.upper(), b.split(b"-"), b.find(b"b")]
 
-# ── 文字列のリテラルの引数（評価せずに番地で渡し、定数表から借りる・speed_plan.md 2-29） ──
+# ── 文字列のリテラルの引数（評価せずにポインタで渡し、定数表から借りる・speed_plan.md 2-29） ──
 fn literal_args(let s: str) -> list[Any]:
     return [s.replace(",", ";"), s.split(","), s.startswith("a"), s.endswith("é"), s.find("é"), s.replace(",", "")]
 

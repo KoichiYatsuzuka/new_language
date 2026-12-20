@@ -1,5 +1,5 @@
 # except_desc_module.ar — コンパイル済みのモジュールの `except E`（gate/ffi/except_by_descriptor_native.ar が使う・object_memory_plan.md
-# 3-20 の ⅳ）。trait と例外のクラスの記述は DLL が出し、クラスの記述の先祖の並びは trait を DLL の記述の番地で、組み込みを番号で指す。
+# 3-20 の ⅳ）。trait と例外のクラスの型記述子は DLL が出し、クラスの型記述子の先祖の並びは trait を DLL の型記述子のポインタで、組み込みを番号で指す。
 
 trait Retryable:
     fn retry_limit(self) -> int:

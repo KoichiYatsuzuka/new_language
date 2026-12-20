@@ -3,14 +3,14 @@
 // インスタンスは 1 回の確保に置く（2-2・D-14）:
 //
 // ```text
-// [接頭部 InstanceData（インタープリタだけが使う: Rc<ClassValue>・塊の番地・語の数・欄の数）]
-// [塊: 語 0 = 管理用の語（D-1）・語 1 = クラスの記述の番地・語 2 = flags・語 3〜 = フィールド（instance::block）]
+// [接頭部 InstanceData（インタープリタだけが使う: Rc<ClassValue>・ブロックのポインタ・8 バイト単位の数・欄の数）]
+// [ブロック: バイト 0〜7 = 管理用の 8 バイト（D-1）・バイト 8〜15 = クラスの型記述子のポインタ・バイト 16〜23 = flags・バイト 24〜 = フィールド（instance::block）]
 //
 // フィールドは、raw レイアウトのクラスなら C の並びの数、ほかのクラスなら欄（`FieldSlot` = `Option<(Value, bool)>`・40 バイト）の
 // 並び（2-3。型ごとに縮めるのは 2-6）。
 // ```
 //
-// `InstRef` は塊の語 0 の番地を持つ。参照の数と借用の印は語 0（D-1）:
+// `InstRef` はブロックの先頭へのポインタを持つ。参照の数と借用の印はバイト 0〜7（D-1）:
 //
 // ```text
 // bit 63      書くために借りている
@@ -19,10 +19,10 @@
 // bit 0〜47   参照の数
 // ```
 //
-// ⚠ 以前（1-1〜2-1）は `Rc<RefCell<InstanceData>>` で、確保が 2 回（`Rc` の箱と塊）だった。弱い参照は無い（D-3）。
+// ⚠ 以前（1-1〜2-1）は `Rc<RefCell<InstanceData>>` で、確保が 2 回（`Rc` の箱とブロック）だった。弱い参照は無い（D-3）。
 // ⚠ 参照の数・借用の増減は原子的でない命令（`Rc` / `RefCell` と同じ）。非同期タスクと `mut` の値を共有すると競合しうるのは
 //   以前からの不具合で、共有中の bit（2-7）で直す。⇒ `InstRef` は `Send` / `Sync` でない（中の生のポインタ）。
-// ⚠ 語 0 は**この型だけが読み書きする**。`InstanceData` のメソッドは語 1 から先しか触らない（語 0 を覆う参照を作らない:
+// ⚠ バイト 0〜7 は**この型だけが読み書きする**。`InstanceData` のメソッドはバイト 8 から先しか触らない（バイト 0〜7 を覆う参照を作らない:
 //   借用の印の書き換えと重なる）。
 
 use std::marker::PhantomData;
@@ -30,10 +30,10 @@ use std::ptr::NonNull;
 
 use super::InstanceData;
 
-/// 管理用の語の bit と、語を増減する手続き（D-1・D-2・インスタンス・`list` / `dict` で共通）。
+/// 管理用の 8 バイトの bit と、この 8 バイトを増減する手続き（D-1・D-2・インスタンス・`list` / `dict` で共通）。
 ///
-/// 共有中の bit（D-2・object_memory_plan.md 2-7）が立った語は、非同期タスクのスレッドと呼び出し元のスレッドが同時に増減しうるので、
-/// 原子的な命令で増減する。立っていない語は 1 つのスレッドしか触らないので、ふつうの命令で増減する。⚠ どちらの場合も語は
+/// 共有中の bit（D-2・object_memory_plan.md 2-7）が立った管理用の 8 バイトは、非同期タスクのスレッドと呼び出し元のスレッドが同時に増減しうるので、
+/// 原子的な命令で増減する。立っていないものは 1 つのスレッドしか触らないので、ふつうの命令で増減する。⚠ どちらの場合もこの 8 バイトは
 /// `AtomicU64` として読み書きする（x86 では `Relaxed` の読み書きはふつうの命令と同じ）: 立っているかを見る読みが、別のスレッドの
 /// 原子的な書き込みと重なりうるため。⚠ bit は一度立てたら下ろさない（[`mark`]）。
 pub(crate) mod mgmt {
@@ -49,12 +49,12 @@ pub(crate) mod mgmt {
     pub const READ_MASK: u64 = 0x3FFF << 48;
     /// 参照の数の bit。
     pub const COUNT: u64 = (1 << 48) - 1;
-    /// 放した塊の管理用の語に書く印（object_memory_plan.md 3-8・`crate::obj_census::POISON_ON` のビルドだけ）。参照の数が 0 なので、
-    /// 生きている塊の語とは重ならない（[`inc`] / [`dec_is_last`] が参照の数 0 を見たら止める）。
+    /// 放したブロックの管理用の 8 バイトに書く印（object_memory_plan.md 3-8・`crate::obj_census::POISON_ON` のビルドだけ）。参照の数が 0 なので、
+    /// 生きているブロックの 8 バイトとは重ならない（[`inc`] / [`dec_is_last`] が参照の数 0 を見たら止める）。
     pub const POISON: u64 = 0x0BAD << 48;
     const _: () = assert!(POISON & COUNT == 0 && POISON & (WRITE | SHARED) == 0, "the poison word has no count and no flag");
 
-    /// 参照の数の増減の前に、語 `w` が放した塊（参照の数 0）のものでないかを確かめる（`POISON_ON` のビルドだけ・定数で消える）。
+    /// 参照の数の増減の前に、管理用の 8 バイト `w` が放したブロック（参照の数 0）のものでないかを確かめる（`POISON_ON` のビルドだけ・定数で消える）。
     #[inline(always)]
     fn check_live(w: u64) {
         if crate::obj_census::POISON_ON && w & COUNT == 0 {
@@ -64,11 +64,11 @@ pub(crate) mod mgmt {
 
     #[inline(always)]
     fn atom<'a>(p: *mut u64) -> &'a AtomicU64 {
-        // SAFETY: 呼ぶ側が生きている語（8 バイト境界）を渡す。`AtomicU64` は `u64` と同じ並び
+        // SAFETY: 呼ぶ側が生きている管理用の 8 バイト（8 バイト境界）を渡す。`AtomicU64` は `u64` と同じ並び
         unsafe { AtomicU64::from_ptr(p) }
     }
 
-    /// 語を読む。
+    /// 管理用の 8 バイトを読む。
     #[inline(always)]
     pub fn load(p: *mut u64) -> u64 {
         atom(p).load(Ordering::Relaxed)
@@ -204,7 +204,7 @@ pub(crate) mod mgmt {
         }
     }
 
-    /// 共有中でない語 `w`（[`load`] で読んだもの）の書く借用を返す（読み直さない）。
+    /// 共有中でない管理用の 8 バイト `w`（[`load`] で読んだもの）の書く借用を返す（読み直さない）。
     #[inline(always)]
     pub fn end_write_unshared(p: *mut u64, w: u64) {
         debug_assert_eq!(w & SHARED, 0);
@@ -218,12 +218,12 @@ pub(crate) mod mgmt {
     }
 }
 
-/// 接頭部の大きさ（塊はこの直後・8 バイト境界）。
+/// 接頭部の大きさ（ブロックはこの直後・8 バイト境界）。
 const PREFIX: usize = std::mem::size_of::<InstanceData>();
 const _: () = assert!(PREFIX % 8 == 0 && std::mem::align_of::<InstanceData>() <= 8);
 
-/// 接頭部のクラスを空にして作る試験（object_memory_plan.md 3-19 の ⅱ）。クラスの記述だけで作るインスタンス（3-19 の ⅳ）の前に、
-/// 空の接頭部からクラスを引く道（`InstanceData::class` が記述でこのスレッドの表を引く）を、全部のインスタンスで通す。
+/// 接頭部のクラスを空にして作る試験（object_memory_plan.md 3-19 の ⅱ）。クラスの型記述子だけで作るインスタンス（3-19 の ⅳ）の前に、
+/// 空の接頭部からクラスを引く道（`InstanceData::class` が型記述子でこのスレッドの表を引く）を、全部のインスタンスで通す。
 /// debug ビルドで `AR_EMPTY_PREFIX_TEST=1` のとき（とテストが [`empty_prefix_test::force`] で頼んだとき）だけ。release では常に偽。
 pub(crate) mod empty_prefix_test {
     use std::rc::Rc;
@@ -241,7 +241,7 @@ pub(crate) mod empty_prefix_test {
         FORCE.with(|f| f.set(on));
     }
 
-    /// `class` のインスタンスの接頭部のクラスを空にするか。空にするなら、`class` をこのスレッドの表に入れる（同じ記述の別の
+    /// `class` のインスタンスの接頭部のクラスを空にするか。空にするなら、`class` をこのスレッドの表に入れる（同じ型記述子の別の
     /// クラスが既に入っていれば空にしない: 引いたクラスが作ったクラスと違ってはいけない）。
     #[cfg(debug_assertions)]
     pub(crate) fn wanted(class: &Rc<ClassValue>) -> bool {
@@ -280,14 +280,14 @@ impl std::fmt::Display for InstBorrowError {
 /// インスタンスへの参照（共有・可変）。`Value::Instance` の中身。
 ///
 /// メンバー:
-/// - `block`（`NonNull<u64>`・private）: 塊の語 0（管理用の語）の番地。接頭部 [`InstanceData`] はその直前
+/// - `block`（`NonNull<u64>`・private）: ブロックのバイト 0〜7（管理用の 8 バイト）のポインタ。接頭部 [`InstanceData`] はその直前
 ///
 /// 関数:
 /// - [`Self::new`]: 作りたてのインスタンス（[`NewInstance`]）を共有できる参照にする
 /// - `borrow` / `borrow_mut` / `try_borrow` / `try_borrow_mut` / `try_borrow_unguarded`: 中身を読む・書くために借りる
 /// - `ptr_eq` / `addr`: 同一性（同じインスタンスか・同一性の鍵）
 /// - `strong_count`: 参照の数（写しを省けるかの判定 `is_unshared` が使う）
-/// - [`Self::block_ptr`]: 塊の番地（生成コードへ渡す）
+/// - [`Self::block_ptr`]: ブロックのポインタ（生成コードへ渡す）
 /// - `clone`（`Clone`）: 参照を 1 つ増やす（インスタンスは写さない）
 ///
 /// 例:
@@ -298,8 +298,8 @@ impl std::fmt::Display for InstBorrowError {
 /// r.borrow_mut().set_flags(0);
 /// ```
 ///
-/// ⚠ `repr(transparent)`: 並びは塊の番地 1 語（`*mut u64`）と同じ。`Vec<InstRef>` の中身は塊の番地の並びとして生成コードへ
-/// 渡し、`Value::Instance` の中の `InstRef` の欄へ生成コードが塊の番地を書く（ループ変数の留め置きの欄・object_memory_plan.md
+/// ⚠ `repr(transparent)`: 並びはブロックのポインタ 8 バイト（`*mut u64`）と同じ。`Vec<InstRef>` の中身はブロックのポインタの並びとして生成コードへ
+/// 渡し、`Value::Instance` の中の `InstRef` の欄へ生成コードがブロックのポインタを書く（ループ変数の留め置きの欄・object_memory_plan.md
 /// 3-1 の ⅱ の ⑤）。
 #[repr(transparent)]
 pub struct InstRef {
@@ -322,14 +322,14 @@ pub struct InstRef {
 pub struct NewInstance(InstRef);
 
 impl InstRef {
-    /// 接頭部と塊を 1 回で確保して、参照の数 1 の参照を作る（`instance.rs` の作る関数が使う）。
+    /// 接頭部とブロックを 1 回で確保して、参照の数 1 の参照を作る（`instance.rs` の作る関数が使う）。
     ///
     /// - `class`: 接頭部のクラス
-    /// - `words`: 塊の語の数（`block::HEAD_WORDS` 以上）
-    /// - `slots`: 塊の中の欄（`Value`）の数（raw レイアウトのクラスは 0）
-    /// - `ext`: 接頭部の前に置く bit の並びの語の数（可変の印・48 番目から先の初期化の印・2-6 の ⅱ。0 で埋めてある）
-    /// - `init`: 塊の語 0 の番地を受け取り、語 1 から先を書く。先頭の語（と、欄の無いクラスの raw フィールド）は 0 で埋めてある。
-    ///   ⚠ 欄の語は埋めない（object_memory_plan.md 3-7）: 初期化の印の無い欄は誰も読まない（捨てる・写す・読むのはどれも印のある欄
+    /// - `words`: ブロックの8 バイト単位の数（`block::HEAD_WORDS` 以上）
+    /// - `slots`: ブロックの中の欄（`Value`）の数（raw レイアウトのクラスは 0）
+    /// - `ext`: 接頭部の前に置く bit の並びの8 バイト単位の数（可変の印・48 番目から先の初期化の印・2-6 の ⅱ。0 で埋めてある）
+    /// - `init`: ブロックの先頭へのポインタを受け取り、バイト 8 から先を書く。先頭の 8 バイト（と、欄の無いクラスの raw フィールド）は 0 で埋めてある。
+    ///   ⚠ 欄の 8 バイトは埋めない（object_memory_plan.md 3-7）: 初期化の印の無い欄は誰も読まない（捨てる・写す・読むのはどれも印のある欄
     ///   だけ）。値を置いた欄は、初期化の印も立てること
     pub(super) fn alloc(
         class: Option<std::rc::Rc<super::ClassValue>>,
@@ -342,22 +342,22 @@ impl InstRef {
         assert!(words >= super::block::HEAD_WORDS, "an instance block has at least the head words");
         let layout = Self::layout(ext, words);
         // SAFETY: 大きさは 0 でない（接頭部がある）
-        // ⚠ 0 で埋める確保（`alloc_zeroed`）にしない: 欄の語まで埋めると、k5（インスタンスを作るだけの区間）が 3% 遅い（3-7）
+        // ⚠ 0 で埋める確保（`alloc_zeroed`）にしない: 欄の 8 バイトまで埋めると、k5（インスタンスを作るだけの区間）が 3% 遅い（3-7）
         let base = unsafe { std::alloc::alloc(layout) };
         if base.is_null() {
             std::alloc::handle_alloc_error(layout);
         }
         // SAFETY: 確保した領域の中（bit の並び・接頭部の直後・8 バイト境界）
         let block = unsafe { NonNull::new_unchecked(base.add(ext * 8 + PREFIX).cast::<u64>()) };
-        // bit の並びと先頭の語は 0 から。欄の無いクラス（raw レイアウト）は raw フィールドも 0 から（C の構造体の読まれていない
-        // フィールドも 0 で渡す）。欄の語は埋めない（上の doc）
+        // bit の並びと先頭の 8 バイトは 0 から。欄の無いクラス（raw レイアウト）は raw フィールドも 0 から（C の構造体の読まれていない
+        // フィールドも 0 で渡す）。欄の 8 バイトは埋めない（上の doc）
         let zeroed_words = if slots > 0 { super::block::HEAD_WORDS } else { words };
         // SAFETY: どちらも確保した領域の中
         unsafe {
             std::ptr::write_bytes(base, 0, ext * 8);
             std::ptr::write_bytes(block.as_ptr(), 0, zeroed_words);
         }
-        // SAFETY: 塊は `words` 語。語 0 は参照の数 1、語 1 から先は呼ぶ側が書く
+        // SAFETY: ブロックは 8 × `words` バイト。バイト 0〜7 は参照の数 1、バイト 8 から先は呼ぶ側が書く
         unsafe {
             block.as_ptr().write(1);
             init(block.as_ptr());
@@ -387,7 +387,7 @@ impl InstRef {
             let (words, ext) = ((*prefix).words(), (*prefix).ext_words());
             std::ptr::drop_in_place(prefix);
             crate::obj_census::freed(crate::obj_census::ObjKind::Instance);
-            // 放した塊の印（3-8）。feature のビルドは確保を返さない（印をアロケータに上書きさせない・`QUARANTINE`）
+            // 放したブロックの印（3-8）。feature のビルドは確保を返さない（印をアロケータに上書きさせない・`QUARANTINE`）
             if crate::obj_census::POISON_ON {
                 self.block.as_ptr().write(mgmt::POISON);
             }
@@ -438,13 +438,13 @@ impl InstRef {
 
     #[inline(always)]
     fn prefix_nn(&self) -> NonNull<InstanceData> {
-        // SAFETY: 接頭部は塊の直前（`alloc`）で、null でない
+        // SAFETY: 接頭部はブロックの直前（`alloc`）で、null でない
         unsafe { NonNull::new_unchecked(self.prefix()) }
     }
 
     #[inline(always)]
     fn prefix(&self) -> *mut InstanceData {
-        // SAFETY: 接頭部は塊の直前（`alloc`）
+        // SAFETY: 接頭部はブロックの直前（`alloc`）
         unsafe { self.block.as_ptr().cast::<u8>().sub(PREFIX).cast::<InstanceData>() }
     }
 
@@ -510,10 +510,10 @@ impl InstRef {
         Ok(unsafe { &*self.prefix() })
     }
 
-    /// 塊の語 0（管理用の語）の番地。生成コードはここから決まった位置（`block`）を読み書きする。
+    /// ブロックのバイト 0〜7（管理用の 8 バイト）のポインタ。生成コードはここから決まった位置（`block`）を読み書きする。
     ///
-    /// 番地を作るだけなら安全だが、読み書きするときは、その間に誰もこのインスタンスを借りないことを呼ぶ側が保証する
-    /// （生成コードへ塊の番地を渡す道・copy_alloc_speed_plan.md D-13 ④）。⚠ 語 0 は書かないこと。
+    /// ポインタを作るだけなら安全だが、読み書きするときは、その間に誰もこのインスタンスを借りないことを呼ぶ側が保証する
+    /// （生成コードへブロックのポインタを渡す道・copy_alloc_speed_plan.md D-13 ④）。⚠ バイト 0〜7 は書かないこと。
     ///
     /// 例: `let block = rc.block_ptr();`
     // 使うのはネイティブのコールバックだけ（評価コアのビルドでは使わない）
@@ -536,7 +536,7 @@ impl InstRef {
         mgmt::inc(self.block.as_ptr());
     }
 
-    /// 塊の語 0 の番地 `p` のインスタンスの参照の数を 1 足す（生成コードの持っている番地・object_memory_plan.md 3-9・
+    /// ブロックの先頭へのポインタ `p` のインスタンスの参照の数を 1 足す（生成コードの持っているポインタ・object_memory_plan.md 3-9・
     /// `owned_addr::retain`）。
     ///
     /// # Safety
@@ -545,7 +545,7 @@ impl InstRef {
         mgmt::inc(p);
     }
 
-    /// 塊の語 0 の番地 `p` のインスタンスの参照を 1 つ手放す（0 になったら放す・`owned_addr::release`）。
+    /// ブロックの先頭へのポインタ `p` のインスタンスの参照を 1 つ手放す（0 になったら放す・`owned_addr::release`）。
     ///
     /// # Safety
     /// `p` は生きているインスタンスの [`Self::block_ptr`] で、呼ぶ側が参照を 1 つ持っていること。
@@ -554,7 +554,7 @@ impl InstRef {
         drop(InstRef { block: unsafe { NonNull::new_unchecked(p) }, _not_send: PhantomData });
     }
 
-    /// 塊の語 0 の番地 `p` のインスタンスを指す参照を 1 つ作る（参照の数を 1 足す・`owned_addr::to_value`）。
+    /// ブロックの先頭へのポインタ `p` のインスタンスを指す参照を 1 つ作る（参照の数を 1 足す・`owned_addr::to_value`）。
     ///
     /// # Safety
     /// `p` は生きているインスタンスの [`Self::block_ptr`]。
@@ -564,8 +564,8 @@ impl InstRef {
         InstRef { block: unsafe { NonNull::new_unchecked(p) }, _not_send: PhantomData }
     }
 
-    /// 塊の語 0 の番地 `p` のインスタンスの参照を、呼ぶ側の持つ 1 つから受け取って作る（参照の数は変えない・生成コードの持っている
-    /// 番地をアリーナへ移す `owned_addr::take_value`・object_memory_plan.md 3-10）。[`Self::into_block`] の逆。
+    /// ブロックの先頭へのポインタ `p` のインスタンスの参照を、呼ぶ側の持つ 1 つから受け取って作る（参照の数は変えない・生成コードの持っている
+    /// ポインタをアリーナへ移す `owned_addr::take_value`・object_memory_plan.md 3-10）。[`Self::into_block`] の逆。
     ///
     /// # Safety
     /// `p` は生きているインスタンスの [`Self::block_ptr`] で、呼ぶ側が参照を 1 つ持っていること（その参照は返す値が持つ）。
@@ -574,7 +574,7 @@ impl InstRef {
         InstRef { block: unsafe { NonNull::new_unchecked(p) }, _not_send: PhantomData }
     }
 
-    /// 参照を 1 つ持ったまま、塊の語 0 の番地にする（参照の数は変えない・生成コードの持っている番地になる・3-10）。
+    /// 参照を 1 つ持ったまま、ブロックの先頭へのポインタにする（参照の数は変えない・生成コードの持っているポインタになる・3-10）。
     /// [`Self::adopt_block`] か `owned_addr::release` で戻すこと（戻さなければリーク）。
     ///
     /// 例: `let p = InstRef::new(data).into_block();`
@@ -584,7 +584,7 @@ impl InstRef {
         p
     }
 
-    /// 参照の数を数えない写し（同じ塊を指す）。捨てても参照の数を減らさない（`ManuallyDrop`）。
+    /// 参照の数を数えない写し（同じブロックを指す）。捨てても参照の数を減らさない（`ManuallyDrop`）。
     /// ネイティブのループ変数の留め置きの欄（`native_api::arena_store`・object_memory_plan.md 3-1 の ⅱ の ⑤）が、要素を
     /// 持つ並びに生かしてもらいながら要素を指すのに使う。
     ///
@@ -607,7 +607,7 @@ impl InstRef {
         a.block == b.block
     }
 
-    /// 同一性の鍵（インスタンスの塊の番地）。同じインスタンスを指す参照は同じ値を返し、生きている別のインスタンスとは
+    /// 同一性の鍵（インスタンスのブロックのポインタ）。同じインスタンスを指す参照は同じ値を返し、生きている別のインスタンスとは
     /// 違う値になる。⚠ 解放した後は別のインスタンスが同じ値を使いうるので、生かしている間だけ鍵にすること。
     ///
     /// 例: `seen.insert(r.addr())`
@@ -681,7 +681,7 @@ impl std::fmt::Debug for NewInstance {
 }
 
 /// 読むための借用（`std::cell::Ref` に当たる）。捨てると読みの数を 1 減らす。
-/// ⚠ 接頭部と塊の番地をそのまま持つ（`Ref` と同じ形）。`&InstRef` を持って毎回番地を求めると、読みが 1 段深くなる
+/// ⚠ 接頭部とブロックのポインタをそのまま持つ（`Ref` と同じ形）。`&InstRef` を持って毎回ポインタを求めると、読みが 1 段深くなる
 ///   （2-2 の初めの形で、VM の k2 が 7% 遅くなった）。
 pub struct InstReadGuard<'a> {
     data: NonNull<InstanceData>,
@@ -705,7 +705,7 @@ impl Drop for InstReadGuard<'_> {
     }
 }
 
-/// 書くための借用（`std::cell::RefMut` に当たる）。捨てると書きの印を下ろす。番地を持つ理由は [`InstReadGuard`] と同じ。
+/// 書くための借用（`std::cell::RefMut` に当たる）。捨てると書きの印を下ろす。ポインタを持つ理由は [`InstReadGuard`] と同じ。
 pub struct InstWriteGuard<'a> {
     data: NonNull<InstanceData>,
     block: NonNull<u64>,

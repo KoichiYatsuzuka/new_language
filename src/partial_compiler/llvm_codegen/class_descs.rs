@@ -1,20 +1,20 @@
-// llvm_codegen/class_descs.rs — モジュールのクラスと trait の記述を DLL の定数として出す（object_memory_plan.md D-19・3-19 の ⅲ・3-20 の ⅳ）。
+// llvm_codegen/class_descs.rs — モジュールのクラスと trait の型記述子を DLL の定数として出す（object_memory_plan.md D-19・3-19 の ⅲ・3-20 の ⅳ）。
 //
 // `.arc` の DLL は、モジュールのクラスのうち並びを静的に決められるもの（raw レイアウトのクラス・欄の並びのクラス・`GenCtx::raw_classes` /
-// `GenCtx::slot_classes`）ごとに、実行時の `ClassDesc`（`interpreter::value::class_ptr`）と同じ並びの定数を出し、その番地の並びを
+// `GenCtx::slot_classes`）ごとに、実行時の `ClassDesc`（`interpreter::value::class_ptr`）と同じ並びの定数を出し、そのポインタの並びを
 // `ar_class_descs`（`{ i64 数, [数 x ptr] }`）として外へ出す。読み込み（`try_load_native_module` → `dll_class_descs`）がこれを読み、
-// モジュールの本体の `class` の定義が、並びの同じ記述をそのクラスの記述に使う（`value::module_desc_for`）。⇒ 生成コードは記述の番地で
-// クラスを指せる（記述だけでインスタンスを作る 3-19 の ⅳ の前提）。
-// モジュールの trait と protocol（テンプレートでないもの）の記述も出し、`trait` / `protocol` の定義が使う（`value::module_trait_desc_for`・
-// 3-20 の ⅳ）。クラスの記述の先祖の並び（D-22）は、モジュールの trait をその記述の番地で、組み込み（`Error`・組み込みの例外・`object`・
-// 組み込みの protocol）を組み込みの記述の表の番号で指す（D-23・`value::ancestor_entry` と同じ形）。
-// 組み込みの `Error` を実装する例外のクラス（基は `Error` とフィールドの無いこのモジュールの trait だけ）にも記述を出す（3-20 の ⅵ・
-// `value::static_exception_desc`）。例外のクラスのフィールドは番地で読み書きする（`GenCtx::slot_classes` に入る・3-25 の ⅱ）が、記述だけでは
+// モジュールの本体の `class` の定義が、並びの同じ型記述子をそのクラスの型記述子に使う（`value::module_desc_for`）。⇒ 生成コードは型記述子のポインタで
+// クラスを指せる（型記述子だけでインスタンスを作る 3-19 の ⅳ の前提）。
+// モジュールの trait と protocol（テンプレートでないもの）の型記述子も出し、`trait` / `protocol` の定義が使う（`value::module_trait_desc_for`・
+// 3-20 の ⅳ）。クラスの型記述子の先祖の並び（D-22）は、モジュールの trait をその型記述子のポインタで、組み込み（`Error`・組み込みの例外・`object`・
+// 組み込みの protocol）を組み込みの型記述子の表の番号で指す（D-23・`value::ancestor_entry` と同じ形）。
+// 組み込みの `Error` を実装する例外のクラス（基は `Error` とフィールドの無いこのモジュールの trait だけ）にも型記述子を出す（3-20 の ⅵ・
+// `value::static_exception_desc`）。例外のクラスのフィールドはポインタで読み書きする（`GenCtx::slot_classes` に入る・3-25 の ⅱ）が、型記述子だけでは
 // 作らない（`DllDesc::Class` の `constructible` が偽・`GenCtx::class_desc_global` は返さない・`Error` のフィールドは送出のときに書く）。
 //
 // ⚠ 中身は `value::static_class_desc` と、実行時の `Interpreter::class_ancestors` と同じ規則で作る。実行時のクラスと 1 つでも違えば、その
-//   定義は DLL の記述を使わない（照らすのは `ClassDesc::agrees_with`）。
-// ⚠ 基に、DLL が記述で指せない名前（別のモジュールから import した trait・モジュールのクラス・組み込みでない名前）があるクラスは記述を
+//   定義は DLL の型記述子を使わない（照らすのは `ClassDesc::agrees_with`）。
+// ⚠ 基に、DLL が型記述子で指せない名前（別のモジュールから import した trait・モジュールのクラス・組み込みでない名前）があるクラスは型記述子を
 //   出さない（実行時が自分で作る）。
 // ⚠ 並び: `ClassDesc` は `{ ptr 名前, i64 名前の長さ, i64 flags, i64 inst_flags, i64 words, i64 slots, i64 ext, ptr 欄の並び,
 //   ptr 先祖の並び, i64 先祖の数, i64 組み込みの番号 }`（88 バイト・64 バイト境界）、`SlotDesc` は `{ i32 word, i8 kind, i8 elem }`
@@ -27,9 +27,9 @@ use crate::interpreter::value::{FieldTypeName, StaticClassDesc};
 
 use super::GenCtx;
 
-/// DLL に出す記述 1 つ。
+/// DLL に出す型記述子 1 つ。
 pub(super) enum DllDesc {
-    /// クラス（並びと先祖の並び）。`constructible` は生成コードが記述だけで作ってよいクラスか（例外のクラスは照らすためだけ・3-20 の ⅵ）
+    /// クラス（並びと先祖の並び）。`constructible` は生成コードが型記述子だけで作ってよいクラスか（例外のクラスは照らすためだけ・3-20 の ⅵ）
     Class { desc: StaticClassDesc, ancestors: Vec<Ancestor>, constructible: bool },
     /// trait（`protocol` なら protocol）
     Trait { protocol: bool },
@@ -38,16 +38,16 @@ pub(super) enum DllDesc {
 /// 先祖の並びの 1 つ（`value::ancestor_entry` の形になる）。
 #[derive(Clone, PartialEq)]
 pub(super) enum Ancestor {
-    /// このモジュールの trait / protocol（DLL に記述を出したもの・その名前）
+    /// このモジュールの trait / protocol（DLL に型記述子を出したもの・その名前）
     Local(String),
-    /// 組み込みの記述の表の番号（`value::builtin_desc_names`）
+    /// 組み込みの型記述子の表の番号（`value::builtin_desc_names`）
     Builtin(usize),
 }
 
-/// モジュール `stmts` の、DLL に記述を出すクラスと trait（宣言の順・`@_cdN` の N は並びの位置）。
+/// モジュール `stmts` の、DLL に型記述子を出すクラスと trait（宣言の順・`@_cdN` の N は並びの位置）。
 ///
 /// クラスは並びを静的に決められるもの（`raw` / `slot`・組み込みの `Error` を実装する例外のクラス〔3-20 の ⅵ〕）で、テンプレートでも装飾子つきでもなく（装飾子は束縛する値を取り替えうる: 生成
-/// コードが記述の番地で指すクラスが、名前に束縛した値と違ってはいけない）、先祖を全部指せるもの。trait / protocol はテンプレートでないもの。
+/// コードが型記述子のポインタで指すクラスが、名前に束縛した値と違ってはいけない）、先祖を全部指せるもの。trait / protocol はテンプレートでないもの。
 pub(super) fn module_class_descs(
     stmts: &[Stmt],
     raw: &HashMap<String, crate::interpreter::value::StaticRawClass>,
@@ -70,7 +70,7 @@ pub(super) fn module_class_descs(
         }
     }
     // `bound`: モジュールが束縛する名前（組み込みの名前を定義し直したもの・import した名前は組み込みの番号で指さない）
-    // 例外のクラスの欄の種類は `static_slot_classes`（`super`）と同じく、前に定義したこのモジュールのクラスの名前を番地の欄とみなす
+    // 例外のクラスの欄の種類は `static_slot_classes`（`super`）と同じく、前に定義したこのモジュールのクラスの名前をポインタの欄とみなす
     let field_less = super::field_less_traits(stmts);
     let mut defined: HashSet<&str> = HashSet::new();
     for s in stmts {
@@ -83,7 +83,7 @@ pub(super) fn module_class_descs(
         if !decorators.is_empty() {
             continue;
         }
-        // 例外のクラスを先に見る: 欄の並びのクラス（`slot`）にも入る（3-25 の ⅱ）が、記述だけでは作らない
+        // 例外のクラスを先に見る: 欄の並びのクラス（`slot`）にも入る（3-25 の ⅱ）が、型記述子だけでは作らない
         let name_of = |n: &str| {
             if earlier.contains(n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
         };
@@ -131,11 +131,11 @@ fn class_ancestors(bases: &[String], local_traits: &HashSet<&str>, bound: &HashS
 
 impl GenCtx<'_> {
     /// `except E` の `E`（修飾のない名前）を、コンパイル時に先祖の並びの 1 つ（`value::ancestor_entry` の形・IR の `i64` の値）に決める
-    /// （object_memory_plan.md 3-20 の ⅴ・D-23）: DLL に記述を出したモジュールのクラス・trait・protocol なら `ptrtoint (ptr @_cdN to i64)`、
+    /// （object_memory_plan.md 3-20 の ⅴ・D-23）: DLL に型記述子を出したモジュールのクラス・trait・protocol なら `ptrtoint (ptr @_cdN to i64)`、
     /// モジュールが束縛しない組み込みの名前（組み込みの例外・`object`・組み込みの protocol）なら `(番号 << 1) | 1`。
-    /// 決められないもの（修飾名・import した名前・記述を出さないクラス〔例外のクラスなど〕・モジュールの大域の値）は `None`
+    /// 決められないもの（修飾名・import した名前・型記述子を出さないクラス〔例外のクラスなど〕・モジュールの大域の値）は `None`
     /// （名前で照らす field 123 の道）。
-    /// ⚠ 実行時の `Interpreter::except_target`（名前をモジュールの大域で引く）と同じものを指すこと。DLL の記述を定義が使わなかった
+    /// ⚠ 実行時の `Interpreter::except_target`（名前をモジュールの大域で引く）と同じものを指すこと。DLL の型記述子を定義が使わなかった
     ///   ときは、照らすコールバック（field 161）が「決めない」を返す。
     pub(super) fn except_entry(&self, name: &str) -> Option<String> {
         if let Some(i) = self.class_descs.iter().position(|(n, _)| n == name) {
@@ -148,8 +148,8 @@ impl GenCtx<'_> {
         Some((((i as u64) << 1) | crate::interpreter::value::ANCESTOR_BUILTIN).to_string())
     }
 
-    /// クラス `class` の記述を DLL に出し、生成コードが記述だけで作ってよいなら、その大域の名前（`_cdN`）と記述（例外のクラスは
-    /// 照らすためだけの記述なので返さない・3-20 の ⅵ）。
+    /// クラス `class` の型記述子を DLL に出し、生成コードが型記述子だけで作ってよいなら、その大域の名前（`_cdN`）と型記述子（例外のクラスは
+    /// 照らすためだけの型記述子なので返さない・3-20 の ⅵ）。
     pub(super) fn class_desc_global(&self, class: &str) -> Option<(String, &StaticClassDesc)> {
         self.class_descs.iter().enumerate().find_map(|(i, (n, d))| match d {
             DllDesc::Class { desc, constructible: true, .. } if n == class => Some((format!("_cd{i}"), desc)),
@@ -158,7 +158,7 @@ impl GenCtx<'_> {
     }
 }
 
-/// [`GenCtx::class_descs`] の記述と `ar_class_descs` の IR（大域の定義だけ）。出す記述が無ければ空。`windows` なら
+/// [`GenCtx::class_descs`] の型記述子と `ar_class_descs` の IR（大域の定義だけ）。出す型記述子が無ければ空。`windows` なら
 /// `ar_class_descs` に `dllexport` を付ける。文字列は `ctx` の定数（`str_const`）を使う。
 pub(super) fn class_descs_ir(ctx: &mut GenCtx, windows: bool) -> String {
     use crate::interpreter::value::{ANCESTOR_BUILTIN, DESC_PROTOCOL, DESC_TRAIT};

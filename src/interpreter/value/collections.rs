@@ -63,7 +63,7 @@ impl TupleData {
 }
 
 
-/// 辞書値の内部ストレージ。キーは自前の表（[`super::dict_table::DictTable`]・挿入順のエントリと開番地法の索引・3-3 の ⅲ）に置く。
+/// 辞書値の内部ストレージ。キーは自前の表（[`super::dict_table::DictTable`]・挿入順のエントリと開ポインタ法の索引・3-3 の ⅲ）に置く。
 ///
 /// ## なぜハッシュと等値判定を外から渡すのか（B1-c）
 ///
@@ -145,7 +145,7 @@ impl DictData {
     ///
     /// ⚠ 照合は**型厳密**（`Interpreter::values_eq_key` と同じ）: 整数のキーは整数とだけ、文字列は文字列とだけ等しい。ハッシュの
     ///   手がかりが偶然一致した別の種類のキー（`3.0`・`__eq__` を持つインスタンス）と等しいとは言わない。
-    /// ⚠ 文字列のキーは展開しない [`Self::find_str`]（speed_plan.md 2-35: 短い文字列を語で比べる照合をその場に置くと、整数のキーで
+    /// ⚠ 文字列のキーは展開しない [`Self::find_str`]（speed_plan.md 2-35: 短い文字列を 8 バイトずつ比べる照合をその場に置くと、整数のキーで
     ///   引く呼ぶ側〔`d[k]` のコールバック〕の枠まで大きくなり 1 ns 遅くなった）。`in` は全部を展開する [`Self::find_simple_inline`]。
     #[inline]
     pub(crate) fn find_simple(&self, key: KeyRef<'_>) -> Option<Option<usize>> {
@@ -410,13 +410,13 @@ impl DictData {
         self.vals.try_replace_at(idx, value)
     }
 
-    /// 索引の値が種類どおりの数（`float` なら `float`・偽なら `int`）で、値の型名（`item_type`）の確かめを通るなら、その数の番地
-    /// （[`ListData::num_slot_ptr`]・⚠ 番地は次に辞書に触るまで）。同じ種類の数を書くなら型名の確かめも同じ答えなので、今の値で確かめる。
+    /// 索引の値が種類どおりの数（`float` なら `float`・偽なら `int`）で、値の型名（`item_type`）の確かめを通るなら、その数のポインタ
+    /// （[`ListData::num_slot_ptr`]・⚠ ポインタは次に辞書に触るまで）。同じ種類の数を書くなら型名の確かめも同じ答えなので、今の値で確かめる。
     #[inline]
     pub(crate) fn num_slot_ptr(&mut self, idx: usize, float: bool) -> Option<*mut u64> {
         let item_type = &self.item_type;
         let p = self.vals.num_slot_ptr(idx, float)?;
-        // SAFETY: `num_slot_ptr` は種類どおりの数の番地を返す（`float` なら f64・偽なら i64）
+        // SAFETY: `num_slot_ptr` は種類どおりの数のポインタを返す（`float` なら f64・偽なら i64）
         // ⚠ 数の値は何も持たないので捨てない（`Value` を捨てる呼び出しが残ると、この速い道の 1 割を食った）
         let now = std::mem::ManuallyDrop::new(unsafe {
             if float { Value::Float(*(p as *const f64)) } else { Value::Int(*(p as *const i64)) }
@@ -461,11 +461,11 @@ impl DictData {
 /// set / frozenset の要素。並びは挿入順の `Vec` のまま（表示・反復の順は変わらない）。
 ///
 /// 全部が数か文字列なら、初めて引いたときに要素のキーの写し（[`SetKeys`]: 要素ごとのハッシュ・札・中身と、要素が [`SET_INDEX_MIN`] 個を
-/// 超えたら開番地法の索引）を作り、`in` / `add` を要素の数に比例させない。ハッシュは set の比べ方（式としての `==`: `1` と `1.0` は同じ
+/// 超えたら開ポインタ法の索引）を作り、`in` / `add` を要素の数に比例させない。ハッシュは set の比べ方（式としての `==`: `1` と `1.0` は同じ
 /// 要素）と同じ規則（[`set_hash`]）。生成コードも写しを読む（object_memory_plan.md 3-3 の ⅴ・`llvm_codegen/dict_inline.rs` の `@_ar_set_find`）。
 /// ⚠ `Vec` として書き換える（`DerefMut`: `remove` / `retain` / `clear` …）と写しを捨てる（次に引くとき作り直す）。写しを保ったまま
 ///   足すのは [`SetData::push_new`] だけ。⚠ 以前は 1 万個の set の `in` が 1 万回の比較、`set(xs)` が 2 乗だった。
-/// ⚠ 写しの文字列の中身は箱の番地をビットのまま写したもの（参照の数に入らない・`items` が持つ）。`items` を書き換えたら必ず捨てる。
+/// ⚠ 写しの文字列の中身は箱のポインタをビットのまま写したもの（参照の数に入らない・`items` が持つ）。`items` を書き換えたら必ず捨てる。
 #[derive(Default)]
 pub struct SetData {
     items: Vec<Value>,
@@ -487,7 +487,7 @@ pub(crate) const SET_KEYS_NONE: u64 = 0;
 pub(crate) const SET_KEYS_READY: u64 = 1;
 pub(crate) const SET_KEYS_OTHER: u64 = 2;
 
-/// 要素 1 つのキーの写し（24 バイト）: [`set_hash`]・札（`tagged_slot::tag` の `INT` / `FLOAT` / `STR`）・中身（整数・`f64` のビット・箱の番地）。
+/// 要素 1 つのキーの写し（24 バイト）: [`set_hash`]・札（`tagged_slot::tag` の `INT` / `FLOAT` / `STR`）・中身（整数・`f64` のビット・箱のポインタ）。
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SetEntry {
@@ -501,7 +501,7 @@ pub(crate) struct SetEntry {
 /// メンバー:
 /// - `state`（`u64`）: [`SET_KEYS_NONE`] / [`SET_KEYS_READY`] / [`SET_KEYS_OTHER`]
 /// - `entries`（`NumVec<SetEntry>`）: 要素と同じ並び（`READY` のときだけ）
-/// - `index`（`NumVec<u32>`）: 開番地法の表（位置 + 1・0 は空き・大きさは 2 のべきで要素の数の 2 倍以上。要素が `SET_INDEX_MIN` 個以下なら空）
+/// - `index`（`NumVec<u32>`）: 開ポインタ法の表（位置 + 1・0 は空き・大きさは 2 のべきで要素の数の 2 倍以上。要素が `SET_INDEX_MIN` 個以下なら空）
 #[repr(C)]
 pub(crate) struct SetKeys {
     state: u64,

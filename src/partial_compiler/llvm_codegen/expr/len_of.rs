@@ -19,11 +19,11 @@ impl<'a> GenCtx<'a> {
     /// 例: `len(self.name + "#" + str(self.hits))` は `@_ar_text_len` と `@_ar_int_len` と定数の和になり、コールバックを呼ばない。
     pub(in crate::partial_compiler::llvm_codegen) fn gen_len_of(&mut self, a: &Expr) -> String {
         if !self.typed_mode && !self.blk_mode && !self.terminated {
-            // 番地で持つ数の `list`（3-11 の ⅰ）
+            // ポインタで持つ数の `list`（3-11 の ⅰ）
             if let Some(r) = self.gen_addr_list_len(a) {
                 return r;
             }
-            // 番地で持つ `str` のローカル（3-13 の ⅰ）
+            // ポインタで持つ `str` のローカル（3-13 の ⅰ）
             if let Some(r) = self.gen_str_local_len(a) {
                 return r;
             }
@@ -31,7 +31,7 @@ impl<'a> GenCtx<'a> {
             if let Some(r) = self.gen_str_view_len(a) {
                 return r;
             }
-            // 塊の番地を持つ `dict`（3-3 の ⅳ）
+            // ブロックのポインタを持つ `dict`（3-3 の ⅳ）
             if let Some(r) = self.gen_dict_len(a) {
                 return r;
             }
@@ -180,7 +180,7 @@ impl<'a> GenCtx<'a> {
     /// ⚠ `mut self` の `__len__` は選ばない（`let` の受け手を渡すときの誤りはインタープリターの道に任せる）。
     /// 当てはまらなければ何も出さずに `None`。
     /// 例: `fn size_of(let b: Bag) -> float: return float(len(b))` は `@Bag____len___impl` を呼び、`CB_LEN` も
-    /// 呼ばれる側の受け手の塊を取り直す `CB_INST_BLOCK` も（塊を渡せるとき）呼ばない。
+    /// 呼ばれる側の受け手のブロックを取り直す `CB_INST_BLOCK` も（ブロックを渡せるとき）呼ばない。
     fn gen_dunder_len(&mut self, a: &Expr) -> Option<String> {
         let Receiver { class: cls, guarded } = self.receiver_class(a)?;
         let sym = method_symbol(&cls, "__len__");

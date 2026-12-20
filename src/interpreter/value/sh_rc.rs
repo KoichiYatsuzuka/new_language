@@ -2,15 +2,15 @@
 //
 // タプル・`frozenset`・`bytes`・スライスは作った後に中身を変えないので、借用の印は要らず、参照の数だけを持つ。以前は `Rc` で
 // 数えていたため共有中の印（D-2）を立てられず、非同期タスクと `mut` の値を共有すると、要素のタプルなどを 2 つのスレッドが同時に
-// 増減して数が壊れた（2-7 の行の「残り」）。⇒ `list` / `dict`（`coll_ref.rs`）と同じ塊にし、管理用の語で数える:
+// 増減して数が壊れた（2-7 の行の「残り」）。⇒ `list` / `dict`（`coll_ref.rs`）と同じブロックにし、管理用の 8 バイトで数える:
 //
 // ```text
-// 語 0   管理用の語（D-1・`inst_ref::mgmt` と同じ bit。借用の bit は使わない）
-// 語 1   組み込みの型の記述の番地（D-13・`ClassPtr::builtin("tuple")` など）
-// 語 2〜 中身（`T`）
+// バイト 0〜7   管理用の 8 バイト（D-1・`inst_ref::mgmt` と同じ bit。借用の bit は使わない）
+// バイト 8〜15   組み込みの型記述子のポインタ（D-13・`ClassPtr::builtin("tuple")` など）
+// バイト 16〜 中身（`T`）
 // ```
 //
-// ⚠ 弱い参照は無い（D-3）。`Rc` と同じ 8 バイトで、塊の頭も `Rc` と同じ 16 バイト。
+// ⚠ 弱い参照は無い（D-3）。`Rc` と同じ 8 バイトで、ブロックの頭も `Rc` と同じ 16 バイト。
 // ⚠ 参照の数の増減は、共有中の bit が立っていなければ原子的でない命令（`Rc` と同じ）。⇒ `Send` / `Sync` でない。
 // ⚠ 中身を書き換える道は無い（`get_mut` は参照の数が 1 で共有中でないときだけ）。
 
@@ -20,20 +20,20 @@ use std::ptr::NonNull;
 use super::class_ptr::ClassPtr;
 use super::inst_ref::mgmt;
 
-/// 塊の並び。⚠ この型への参照は作らない（語 0 を覆う参照が、ほかのスレッドの原子的な書き込みと重なる）。
+/// ブロックの並び。⚠ この型への参照は作らない（バイト 0〜7 を覆う参照が、ほかのスレッドの原子的な書き込みと重なる）。
 #[repr(C)]
 struct ShBlock<T> {
-    /// 語 0: 管理用の語（D-1）
+    /// バイト 0〜7: 管理用の 8 バイト（D-1）
     word: u64,
-    /// 語 1: 組み込みの型の記述の番地（D-13）
+    /// バイト 8〜15: 組み込みの型記述子のポインタ（D-13）
     desc: usize,
-    /// 語 2〜: 中身
+    /// バイト 16〜: 中身
     data: T,
 }
 
-/// 中身の型ごとの組み込みの型の記述（D-13）と、共有中の印をたどる走査（D-2）。
+/// 中身の型ごとの組み込みの型記述子（D-13）と、共有中の印をたどる走査（D-2）。
 pub trait ShKind {
-    /// 組み込みの型の記述（プロセスで 1 つ）。
+    /// 組み込みの型記述子（プロセスで 1 つ）。
     fn desc() -> ClassPtr;
     /// 中の値すべてに共有中の印を立てる（`super::share_mark`）。印を新しく立てたときに 1 回だけ呼ぶ。
     fn mark_contents(&self);
@@ -45,7 +45,7 @@ pub trait ShKind {
 /// 不変の値 `T` への参照（共有）。`Value::Tuple` / `Value::FrozenSet` / `Value::Bytes` / `Value::Slice` の中身。
 ///
 /// メンバー:
-/// - `block`（`NonNull<ShBlock<T>>`・private）: 塊（語 0 が管理用の語）の番地
+/// - `block`（`NonNull<ShBlock<T>>`・private）: ブロック（バイト 0〜7 が管理用の 8 バイト）のポインタ
 ///
 /// 関数:
 /// - [`Self::new`]: 参照の数 1 の参照を作る　`clone`（`Clone`）: 参照を 1 つ増やす（中身は写さない）
@@ -65,7 +65,7 @@ pub struct ShRc<T: ShKind> {
 }
 
 impl<T: ShKind> ShRc<T> {
-    /// 作った中身 `data` から、参照の数 1 の参照を作る（塊を 1 回で確保する）。
+    /// 作った中身 `data` から、参照の数 1 の参照を作る（ブロックを 1 回で確保する）。
     #[inline]
     pub fn new(data: T) -> Self {
         let block = Box::new(ShBlock { word: 1, desc: T::desc().addr(), data });
@@ -76,7 +76,7 @@ impl<T: ShKind> ShRc<T> {
 
     #[inline(always)]
     fn word_ptr(&self) -> *mut u64 {
-        // SAFETY: 塊は生きている確保。欄の番地を求めるだけ（参照は作らない）
+        // SAFETY: ブロックは生きている確保。欄のポインタを求めるだけ（参照は作らない）
         unsafe { std::ptr::addr_of_mut!((*self.block.as_ptr()).word) }
     }
 
@@ -122,7 +122,7 @@ impl<T: ShKind> ShRc<T> {
         a.block == b.block
     }
 
-    /// 同一性の鍵（塊の番地）。⚠ 解放した後は別の値が同じ値を使いうるので、生かしている間だけ鍵にすること。
+    /// 同一性の鍵（ブロックのポインタ）。⚠ 解放した後は別の値が同じ値を使いうるので、生かしている間だけ鍵にすること。
     #[inline]
     pub fn addr(&self) -> usize {
         self.block.as_ptr() as usize
@@ -145,7 +145,7 @@ impl<T: ShKind> ShRc<T> {
         if T::KEEP_WHEN_SHARED && mgmt::load(self.word_ptr()) & mgmt::SHARED != 0 {
             return;
         }
-        // SAFETY: 最後の参照。塊は `new` が `Box` で確保した
+        // SAFETY: 最後の参照。ブロックは `new` が `Box` で確保した
         drop(unsafe { Box::from_raw(self.block.as_ptr()) });
     }
 }
@@ -246,7 +246,7 @@ impl SharedBytes {
         self.0.is_shared()
     }
 
-    /// 同一性の鍵（塊の番地）。
+    /// 同一性の鍵（ブロックのポインタ）。
     #[inline]
     pub fn addr(&self) -> usize {
         self.0.addr()

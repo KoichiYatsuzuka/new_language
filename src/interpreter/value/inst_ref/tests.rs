@@ -51,8 +51,8 @@ fn borrows_follow_refcell_rules() {
     assert!(a.try_borrow_mut().is_ok());
 }
 
-/// 参照の数と借用は塊の語 0（D-1）にあり、借用を返すと語 0 は参照の数だけに戻る。生成コードが読む語 1（クラスの記述）・
-/// 語 2（flags）は借用で変わらない。
+/// 参照の数と借用はブロックのバイト 0〜7（D-1）にあり、借用を返すとバイト 0〜7 は参照の数だけに戻る。生成コードが読むバイト 8〜15（クラスの型記述子）・
+/// バイト 16〜23（flags）は借用で変わらない。
 #[test]
 fn the_management_word_holds_the_count_and_the_borrows() {
     let a = empty_instance();
@@ -100,7 +100,7 @@ fn the_last_reference_frees_the_fields() {
     assert_eq!(inner.strong_count(), 1, "freeing the holder dropped its field");
 }
 
-/// `Debug` は包む前（`Rc<RefCell<InstanceData>>`）と同じ形で、語 0 は 0 と出す。
+/// `Debug` は包む前（`Rc<RefCell<InstanceData>>`）と同じ形で、バイト 0〜7 は 0 と出す。
 #[test]
 fn debug_keeps_the_refcell_shape() {
     let a = empty_instance();
@@ -164,7 +164,7 @@ fn a_shared_instance_counts_atomically_across_threads() {
     assert_eq!(later.strong_count(), 2, "this test and the holder's field");
     assert_eq!(mgmt::load(later.block_ptr()) & (mgmt::WRITE | mgmt::READ_MASK), 0);
 }
-/// 接頭部のクラスが空のインスタンス（object_memory_plan.md 3-19 の ⅱ）: クラスは記述でこのスレッドの表から引き（作ったクラスと
+/// 接頭部のクラスが空のインスタンス（object_memory_plan.md 3-19 の ⅱ）: クラスは型記述子でこのスレッドの表から引き（作ったクラスと
 /// 同じ `Rc`）、インスタンスはクラスの参照を持たない。欄の読み書き・捨てるとき・共有中の印を立てるときも同じ道で動く。
 #[cfg(debug_assertions)]
 #[test]
@@ -199,8 +199,8 @@ fn an_instance_without_its_class_finds_it_by_the_descriptor() {
     assert_eq!(Rc::strong_count(&class), 2, "freeing it did not touch the class");
 }
 
-/// 記述だけで作ったインスタンス（object_memory_plan.md 3-19 の ⅳ・`ar_alloc_instance_desc`）は、`new_empty` と同じ塊で、可変の印は
-/// 渡した bit になり、クラスは記述でこのスレッドの表から引ける（接頭部のクラスは空・クラスの参照の数を増やさない）。
+/// 型記述子だけで作ったインスタンス（object_memory_plan.md 3-19 の ⅳ・`ar_alloc_instance_desc`）は、`new_empty` と同じブロックで、可変の印は
+/// 渡した bit になり、クラスは型記述子でこのスレッドの表から引ける（接頭部のクラスは空・クラスの参照の数を増やさない）。
 #[test]
 fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
     use crate::interpreter::value::{hold_thread_class, SlotDesc, SlotKind};
@@ -228,14 +228,14 @@ fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
     assert_eq!(made.borrow().class_desc(), class.desc);
     let (m, e) = (made.borrow(), empty.borrow());
     assert_eq!((m.words(), m.ext_words()), (e.words(), e.ext_words()));
-    // 塊の先頭の語（管理の語・クラスの記述・flags と初期化の印）と、接頭部の前の bit の語（可変の印・ext_word_ptr）が同じ。
-    // ⚠ 欄の語（語 3 から）は比べない: どちらも未初期化（初期化の印が倒れている）で、中身は確保した領域の残り（以前は比べていて、
+    // ブロックの先頭の 8 バイト（管理の 8 バイト・クラスの型記述子・flags と初期化の印）と、接頭部の前の bit の 8 バイト（可変の印・ext_word_ptr）が同じ。
+    // ⚠ 欄の 8 バイト（バイト 24 から）は比べない: どちらも未初期化（初期化の印が倒れている）で、中身は確保した領域の残り（以前は比べていて、
     //   単独では 0 どうしで通り、`cargo test` の全部では前のテストの残りで落ちた）
     let words = |d: &InstanceData| -> (Vec<u64>, Vec<u64>) {
         let ext = d.ext_words();
         let head = crate::interpreter::value::instance::block::HEAD_WORDS;
         assert!(d.words() >= head);
-        // SAFETY: 塊は `words()` 語（先頭の `HEAD_WORDS` 語は作るときに書く）、bit の並びは接頭部の直前に `ext` 語（`InstRef::alloc`）
+        // SAFETY: ブロックは 8 × `words()` バイト（先頭の 8 × `HEAD_WORDS` バイトは作るときに書く）、bit の並びは接頭部の直前に 8 × `ext` バイト（`InstRef::alloc`）
         unsafe {
             let bits = (d as *const InstanceData as *const u64).sub(ext);
             ((0..head).map(|i| *d.block_ptr().add(i)).collect(), (0..ext).map(|i| *bits.add(i)).collect())
@@ -246,8 +246,8 @@ fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
     assert!(m.field_value(0).is_none() && m.field_value(1).is_none(), "no field is initialised yet");
 }
 
-/// `prefix_layout::mut_word_offset` は、インタープリターが欄へ最初に書くとき（`put_slot`）に書く可変の印の語を指す（生成コードが
-/// `__init__` の最初の書き込みで同じ語を書く・object_memory_plan.md 3-24 の ⅷ）。
+/// `prefix_layout::mut_word_offset` は、インタープリターが欄へ最初に書くとき（`put_slot`）に書く可変の印の 8 バイトを指す（生成コードが
+/// `__init__` の最初の書き込みで同じ 8 バイトを書く・object_memory_plan.md 3-24 の ⅷ）。
 #[test]
 fn the_mutability_word_offset_reaches_the_interpreters_bits() {
     use crate::interpreter::value::{prefix_layout, SlotDesc, SlotKind};
@@ -267,7 +267,7 @@ fn the_mutability_word_offset_reaches_the_interpreters_bits() {
     let mut e = InstanceData::new_empty(class.clone(), 0);
     assert!(e.store_field(0, Value::Int(1), false) && e.store_field(1, Value::Int(2), true));
     let word = |d: &InstanceData| -> u64 {
-        // SAFETY: 欄 0 の印の語は確保の中（塊の番地から負の位置）
+        // SAFETY: 欄 0 の印の 8 バイトは確保の中（ブロックのポインタから負の位置）
         unsafe { *(d.block_ptr() as *const u8).offset(prefix_layout::mut_word_offset(3, 0) as isize).cast::<u64>() }
     };
     assert_eq!(word(&e), 0b10, "a is let, b is mut, c is not written yet");

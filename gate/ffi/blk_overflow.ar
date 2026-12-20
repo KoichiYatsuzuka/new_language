@@ -1,4 +1,4 @@
-# blk_overflow.ar — 番地で呼ぶ変種の本体の int のあふれ・0 での割り算（object_memory_plan.md 3-1 の ⅵ の ④ の ②）
+# blk_overflow.ar — ポインタで呼ぶ変種の本体の int のあふれ・0 での割り算（object_memory_plan.md 3-1 の ⅵ の ④ の ②）
 #
 # モジュールは .arc（コンパイル済み・gate/arc_modules.txt）を読む。非コンパイル（.ar）でも同じ値・同じ誤りになること。
 # 確かめること:

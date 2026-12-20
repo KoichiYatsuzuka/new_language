@@ -58,7 +58,7 @@ for x in made:
     wt += x.w
 check_eq([tot, wt], [499 * 500 // 2 * 1000, 499.0 * 500.0 / 4.0], "constructions with raw arguments")
 
-# 欄を持たないクラス（受け手の塊を受け取らない入口）
+# 欄を持たないクラス（受け手のブロックを受け取らない入口）
 let pu = m.Pure()
 mut tr = 0
 for i in range(100):

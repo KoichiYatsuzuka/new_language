@@ -1,12 +1,12 @@
-// llvm_codegen/str_views.rs — 文字列の中身を番地で読む: 文字を回るループ・リテラルとの比べ・`int(..)`（object_memory_plan.md 3-13 の ⅳ）。
+// llvm_codegen/str_views.rs — 文字列の中身をポインタで読む: 文字を回るループ・リテラルとの比べ・`int(..)`（object_memory_plan.md 3-13 の ⅳ）。
 //
-// 文字列の中身（UTF-8 のバイトの番地・長さ）を「見るだけの値」として読む:
+// 文字列の中身（UTF-8 のバイトのポインタ・長さ）を「見るだけの値」として読む:
 // - `for c in <str の式>`: 式の値を一時の `str` の置き場（`str_locals.rs` と同じ並び）に持ち、中身のバイトを先頭から読んで 1 文字ずつ進む
-//   （先頭のバイトから 1〜4 バイト）。ループ変数 `c` は文字の見るだけの値（番地・長さの置き場）で、文字列を作らない。今までは入口で全部の
+//   （先頭のバイトから 1〜4 バイト）。ループ変数 `c` は文字の見るだけの値（ポインタ・長さの置き場）で、文字列を作らない。今までは入口で全部の
 //   文字を文字列にしてアリーナへ積んでいた（`CB_ITER_BEGIN`）。置き場はループを抜けると手放す（抜ける道は 3-9 の後始末）
-// - `c == "x"` / `c != "x"`（リテラルとの比べ）: `@_ar_bytes_eq`（`coll_inline.rs`）で中身を比べる。番地で持つ `str` のローカルも同じ
+// - `c == "x"` / `c != "x"`（リテラルとの比べ）: `@_ar_bytes_eq`（`coll_inline.rs`）で中身を比べる。ポインタで持つ `str` のローカルも同じ
 // - `len(c)` は 1（Python の文字列を回ると 1 文字の文字列）・`int(c)` は field 152 `int_of_text`（VM の `int(<str>)` と同じ規則）
-// - 連結の葉の `c`: 部分の種類 1（番地・長さ）
+// - 連結の葉の `c`: 部分の種類 1（ポインタ・長さ）
 // - ほかの形で読む所（安全網）: `CB_MAKE_STR` で文字列を作ってハンドルにする
 // ループの形にするのは、本体での `c` の現れ方が全部上の形のときだけ（[`GenCtx::str_view_loop_ok`]・ほかの形が多いと周ごとに文字列を作る）。
 
@@ -19,7 +19,7 @@ use super::owned::ObjTy;
 use super::*;
 
 impl GenCtx<'_> {
-    /// `e` が文字の見るだけの値 `c`（[`Self::emit_str_view_loop`] のループ変数）か番地で持つ `str` のローカルなら、中身の (番地 `ptr`, バイトの長さ
+    /// `e` が文字の見るだけの値 `c`（[`Self::emit_str_view_loop`] のループ変数）かポインタで持つ `str` のローカルなら、中身の (ポインタ `ptr`, バイトの長さ
     /// `i64`) を読むコードを出す。置き場の箱が空（誤りが積まれている）なら長さ -1（どのリテラルとも同じでない）。
     pub(super) fn text_view_of(&mut self, e: &Expr) -> Option<(String, String)> {
         if let Some((pv, lv)) = ident_name(e).and_then(|n| self.char_views.get(n)).cloned() {
@@ -32,7 +32,7 @@ impl GenCtx<'_> {
         Some(self.slot_text_view(&slot))
     }
 
-    /// `str` の置き場 `slot` の中身の (番地 `ptr`, バイトの長さ `i64`)。箱が空なら長さ -1。
+    /// `str` の置き場 `slot` の中身の (ポインタ `ptr`, バイトの長さ `i64`)。箱が空なら長さ -1。
     pub(super) fn slot_text_view(&mut self, slot: &str) -> (String, String) {
         use crate::shared_text::TEXT_DATA_OFFSET;
         let head = self.fresh_reg();
@@ -48,7 +48,7 @@ impl GenCtx<'_> {
         if !matches!(op, BinOp::Eq | BinOp::NotEq) || self.typed_mode || self.blk_mode {
             return None;
         }
-        // `s[i] == "x"`（`s` は番地で持つ `str` のローカル・3-3 の ⅵ）
+        // `s[i] == "x"`（`s` はポインタで持つ `str` のローカル・3-3 の ⅵ）
         match (left, right) {
             (v, Expr::Str(s)) | (Expr::Str(s), v) if self.str_index_of(v).is_some_and(|(o, _)| self.str_slot_of(o).is_some()) => {
                 return Some(self.gen_char_index_eq_lit(op, v, s));
@@ -56,7 +56,7 @@ impl GenCtx<'_> {
             _ => {}
         }
         // `x.f == "lit"`（`f` は `x` のクラスの `str` の欄・object_memory_plan.md 3-24 の ⅶ）: 欄の箱の中身で比べる。リテラルは利用者のコードを
-        // 動かさないので、欄の番地を得てから比べるまでに欄は変わらない
+        // 動かさないので、欄のポインタを得てから比べるまでに欄は変わらない
         if let (v @ Expr::Attr { .. }, Expr::Str(s)) | (Expr::Str(s), v @ Expr::Attr { .. }) = (left, right) {
             if let Some((a, h)) = self.gen_ref_slot_read(v, crate::interpreter::value::SlotKind::Str) {
                 return Some(self.gen_field_eq_lit(op, &a, &h, s));
@@ -79,7 +79,7 @@ impl GenCtx<'_> {
         Some((ne, Ty::Bool))
     }
 
-    /// `x.f == lit` / `!=`（[`Self::gen_ref_slot_read`] の欄の番地 `a`・空なら読んだ値のハンドル `h`）: 欄があれば箱の中身とリテラルを
+    /// `x.f == lit` / `!=`（[`Self::gen_ref_slot_read`] の欄のポインタ `a`・空なら読んだ値のハンドル `h`）: 欄があれば箱の中身とリテラルを
     /// `@_ar_bytes_eq` で比べる。空なら読んだ値とリテラルを今までどおり比べる。
     fn gen_field_eq_lit(&mut self, op: &BinOp, a: &str, h: &str, lit: &crate::shared_text::SharedText) -> (String, Ty) {
         use crate::shared_text::TEXT_DATA_OFFSET;
@@ -115,7 +115,7 @@ impl GenCtx<'_> {
         (r, Ty::Bool)
     }
 
-    /// `s[i] == lit` / `!=`（`v` は `s[i]`・`s` は番地で持つ `str` のローカル）: 先頭から添字の文字までが ASCII で範囲の内なら、その 1 バイトと
+    /// `s[i] == lit` / `!=`（`v` は `s[i]`・`s` はポインタで持つ `str` のローカル）: 先頭から添字の文字までが ASCII で範囲の内なら、その 1 バイトと
     /// リテラルを比べる（文字列を作らない・`@_ar_text_char_at`）。外れたら（負の添字・ASCII でない・範囲の外）field 159 で 1 文字のハンドルを
     /// 作って今までの比べ（範囲の外の `IndexError` も今までどおり）。
     fn gen_char_index_eq_lit(&mut self, op: &BinOp, v: &Expr, lit: &crate::shared_text::SharedText) -> (String, Ty) {
@@ -179,7 +179,7 @@ impl GenCtx<'_> {
         ident_name(a).filter(|n| self.char_views.contains_key(*n)).map(|_| "1".to_string())
     }
 
-    /// 連結の葉の文字の見るだけの値: 部分の種類 1（番地・長さ）の 3 語。
+    /// 連結の葉の文字の見るだけの値: 部分の種類 1（ポインタ・長さ）の 24 バイト。
     pub(super) fn char_view_part(&mut self, e: &Expr) -> Option<[String; 3]> {
         if !ident_name(e).is_some_and(|n| self.char_views.contains_key(n)) {
             return None;
@@ -433,10 +433,10 @@ impl GenCtx<'_> {
     }
 
     /// `for target in <list[str]>` を、ループ変数を借りた `str` の置き場で回る（3-21 の ⅳ）。入口（field 92 / 136 の種類
-    /// [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)）が要素の文字列の参照を足して箱の番地を並べ（アリーナに積まない）、
-    /// 周ごとに次の箱の番地を置き場へ写す（参照の数は足さない・並びはループを抜けて `drop_iter_scope` が捨てるまで要素を生かす）。
-    /// 置き場は番地で受け取る `str` の仮引数と同じく [`GenCtx::str_slots`] に載せるので、`len(x)`・リテラルとの比べ・`int(x)`・連結の葉は
-    /// 中身を読み、ほかの所（安全網）は field 151 でハンドルにする。`ih` は反復対象のハンドル、`slot_addr` は欄の番地で入るときの欄。
+    /// [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)）が要素の文字列の参照を足して箱のポインタを並べ（アリーナに積まない）、
+    /// 周ごとに次の箱のポインタを置き場へ写す（参照の数は足さない・並びはループを抜けて `drop_iter_scope` が捨てるまで要素を生かす）。
+    /// 置き場はポインタで受け取る `str` の仮引数と同じく [`GenCtx::str_slots`] に載せるので、`len(x)`・リテラルとの比べ・`int(x)`・連結の葉は
+    /// 中身を読み、ほかの所（安全網）は field 151 でハンドルにする。`ih` は反復対象のハンドル、`slot_addr` は欄のポインタで入るときの欄。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_str_elem_loop(
         &mut self,
@@ -462,7 +462,7 @@ impl GenCtx<'_> {
         let pre_pos = self.loop_pre_pos();
         self.br(header);
         self.start_block(header);
-        // 箱の番地を `i64` として読み、置き場へそのまま写す
+        // 箱のポインタを `i64` として読み、置き場へそのまま写す
         self.emit_run_next(&fl, &fuse, &[(&slot, Ty::Int)], exit);
         self.str_slots.insert(target.to_string(), slot);
         self.push_for_ctx(ctx);

@@ -104,7 +104,7 @@ fn every_namespace_gets_its_own_id() {
     assert_ne!(b.id.get(), c.id.get());
 }
 
-/// `FrozenList` の並びの記述に印を立てると、再構成用のクラスも共有中になる（ほかのスレッドは写しのクラスを使う）。
+/// `FrozenList` のレイアウト記述子に印を立てると、再構成用のクラスも共有中になる（ほかのスレッドは写しのクラスを使う）。
 #[test]
 fn a_shared_frozen_list_marks_its_layout_class() {
     let items = match global("class P:\n    let x: int\n    let y: float\nlet ps = [P(1, 2.0), P(3, 4.0)]\n", "ps") {

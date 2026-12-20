@@ -1,8 +1,8 @@
 # blk_slot_class_module.ar — gate/ffi/blk_slot_class.ar が読むモジュール（object_memory_plan.md 3-1 の ⅵ の ④）
 #
-# 欄を持つクラス（`B`・`Bp`。文字列の欄があるので raw レイアウトでない）のメソッドも番地で呼ぶ変種（`@X_blk`）を持つ。
-# `let self` は受け手の塊の番地で受け、`self.v`（子のインスタンスの欄）は欄から子の番地を読んでたどる。本体の中のメソッドの
-# 呼び出し（`self.v.dot(self.v)`・`self.energy()`・`self.v.scale(k)`）も番地で呼ぶ変種を呼ぶ。呼ぶ側は受け手のクラス・全フィールドの
+# 欄を持つクラス（`B`・`Bp`。文字列の欄があるので raw レイアウトでない）のメソッドもポインタで呼ぶ変種（`@X_blk`）を持つ。
+# `let self` は受け手のブロックのポインタで受け、`self.v`（子のインスタンスの欄）は欄から子のポインタを読んでたどる。本体の中のメソッドの
+# 呼び出し（`self.v.dot(self.v)`・`self.energy()`・`self.v.scale(k)`）もポインタで呼ぶ変種を呼ぶ。呼ぶ側は受け手のクラス・全フィールドの
 # 初期化に加え、本体がたどる子のクラス（呼び出しごとのセル）・子の全フィールドの初期化・書くなら不変でないことを確かめ、
 # 外れたら今までの呼び出しへ回る。どの関数もループで何周も呼ぶ（1 周目はセルが空なので必ず外れる）。
 
@@ -45,7 +45,7 @@ class B:
     fn shrink(mut self, let k: float) -> None:
         self.v.scale(k)
 
-    # 文字列の欄を読む: コールバックを使うので番地で呼ぶ変種は作らない（今までの呼び出し）
+    # 文字列の欄を読む: コールバックを使うのでポインタで呼ぶ変種は作らない（今までの呼び出し）
     fn label_len(let self) -> int:
         return len(self.name)
 
@@ -112,7 +112,7 @@ fn shrinks(mut b: B, let k: int) -> float:
         i += 1
     return b.v.x * 1000.0 + b.v.y
 
-# 呼ぶたびに子を差し替える: 呼ぶ側は子の番地を毎回受け手の欄から読む
+# 呼ぶたびに子を差し替える: 呼ぶ側は子のポインタを毎回受け手の欄から読む
 fn swaps(mut b: B, let k: int) -> float:
     mut s = 0.0
     mut i = 0
@@ -146,7 +146,7 @@ fn tot_twices(mut c: Bp, let k: int) -> float:
         i += 1
     return s
 
-# 受け手が属性（`h.b`）で呼ぶ先が子をたどる: 番地で呼ぶ変種は使わない（今までの呼び出し）
+# 受け手が属性（`h.b`）で呼ぶ先が子をたどる: ポインタで呼ぶ変種は使わない（今までの呼び出し）
 fn holder_energies(mut h: Holder, let k: int) -> float:
     mut s = 0.0
     mut i = 0

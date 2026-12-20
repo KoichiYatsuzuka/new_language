@@ -1,4 +1,4 @@
-# owned_store.ar — 作りたての子をフィールドへ番地のまま移す格納 `p.c = C(..)`（object_memory_plan.md 3-10 の ⅸ）
+# owned_store.ar — 作りたての子をフィールドへポインタのまま移す格納 `p.c = C(..)`（object_memory_plan.md 3-10 の ⅸ）
 # 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_store_module as m
 from ..lib.check import check_eq
@@ -9,7 +9,7 @@ check_eq(m.run_ret(4), 0.0 + 2.0 + 4.0 + 6.0, "the result of a function returnin
 # 周 i: 前の子の x（0, 1, 2）+ 新しい子の x * 100（100, 200, 300）、hits 3
 check_eq(m.run_pass(3), (0.0 + 1.0 + 2.0) + (100.0 + 200.0 + 300.0) + 3.0, "a mut local passed to a parameter that replaces its child")
 
-# VM から呼ぶ（番地は渡らない・呼ぶ側の変数と共有する）
+# VM から呼ぶ（ポインタは渡らない・呼ぶ側の変数と共有する）
 mut b = m.Body("vm", m.V(1.0, 1.0), m.V(2.0, 4.0), 0)
 m.reset(b, 3.0)
 check_eq([b.pos.x, b.pos.y, float(b.hits)], [3.0, 4.5, 1.0], "a mut parameter's child replaced")

@@ -1,24 +1,24 @@
-// llvm_codegen/cursor_locals.rs — 連結をたどる `mut` のローカル（カーソル）を番地で持つ（object_memory_plan.md 3-24 の ⅻ）。
+// llvm_codegen/cursor_locals.rs — 連結をたどる `mut` のローカル（カーソル）をポインタで持つ（object_memory_plan.md 3-24 の ⅻ）。
 //
-// `mut cur: Option[Node] = head` と `while cur is not None: total += cur.val; cur = cur.next` の `cur` を、番地で持つローカル
-// （`owned_locals.rs` の [`AddrLocal`]・`al` は持っている番地か null・`var` は速い道なら 0）で持つ:
-// - 宣言: 初期化式（素の名前）を評価して塊を借り（`CB_INST_BLOCK`・クラスが表のとおりなら）、`CB_COPY_FOR_STORE` で写した塊を持つ
+// `mut cur: Option[Node] = head` と `while cur is not None: total += cur.val; cur = cur.next` の `cur` を、ポインタで持つローカル
+// （`owned_locals.rs` の [`AddrLocal`]・`al` は持っているポインタか null・`var` は速い道なら 0）で持つ:
+// - 宣言: 初期化式（素の名前）を評価してブロックを借り（`CB_INST_BLOCK`・クラスが表のとおりなら）、`CB_COPY_FOR_STORE` で写したブロックを持つ
 //   （`mut` の束縛は写す。名前の値は名前が持つので、格納の写しもいつも写す。どちらも `deep_copy_unfrozen`・不変の印を外す）。写しの
-//   クラスの語を置き場 `%_cwN` に覚える。塊が取れなければ（`None`・別のクラス・誤りが積まれた）今までの束縛（`CB_BIND_VALUE`）で
-//   ハンドルを `var` に入れ、番地は null
-// - `cur.f`（数のフィールド）の読み書き: 番地で持つローカルと同じ（`BlockSrc::Owned`）
-// - `cur is None` / `cur is not None`: 番地が空でなければ `None` でない、番地が空で `var` が 0 なら `None`、ほかは今までの `CB_IS_TYPE_IC`
+//   クラスの 8 バイトを置き場 `%_cwN` に覚える。ブロックが取れなければ（`None`・別のクラス・誤りが積まれた）今までの束縛（`CB_BIND_VALUE`）で
+//   ハンドルを `var` に入れ、ポインタは null
+// - `cur.f`（数のフィールド）の読み書き: ポインタで持つローカルと同じ（`BlockSrc::Owned`）
+// - `cur is None` / `cur is not None`: ポインタが空でなければ `None` でない、ポインタが空で `var` が 0 なら `None`、ほかは今までの `CB_IS_TYPE_IC`
 //   （`field_views.rs` の [`GenCtx::gen_view_is_type`]・`AddrLocal` の `nullable`）
 // - `cur = cur.g`（`g` は `Option[C]` などの札つきの欄か、`C` の子のインスタンスの欄）: VM の再代入（`reassign_keeps` の (a)）が写さない
-//   形だけを番地で行う。今の塊の参照の数がちょうど 1（このローカルだけが持つ）で欄が初期化済み・読みの借用が無く、欄の値が `None` なら
-//   今の塊を手放して番地を空にする。子のインスタンスで、クラスの語が覚えた語と同じで参照の数がちょうど 1（今の塊の欄だけが持つ）なら、
-//   子の参照を 1 つ足して置き場へ入れ、今の塊を手放す（欄が子を手放すので子の数は 1 に戻る）。ほかは今の塊をアリーナへ移し
+//   形だけをポインタで行う。今のブロックの参照の数がちょうど 1（このローカルだけが持つ）で欄が初期化済み・読みの借用が無く、欄の値が `None` なら
+//   今のブロックを手放してポインタを空にする。子のインスタンスで、クラスの 8 バイトが覚えた値と同じで参照の数がちょうど 1（今のブロックの欄だけが持つ）なら、
+//   子の参照を 1 つ足して置き場へ入れ、今のブロックを手放す（欄が子を手放すので子の数は 1 に戻る）。ほかは今のブロックをアリーナへ移し
 //   （`CB_OBJ_GIVE_HANDLE`）、`var` にそのハンドルを入れて今までの再代入（`CB_GET_ATTR_IC` → `CB_REASSIGN_VALUE`）。以後このローカルは
-//   ハンドルで持つ（番地は空のまま）
+//   ハンドルで持つ（ポインタは空のまま）
 //
 // 当てはまる変数（[`GenCtx::cursor_local_candidates`]）: 宣言が 1 つだけ（仮引数・`for` の変数・入れ子の関数の中も数える）の
 // `mut x: T = 名前` で、`T` が `C` か `Option[C]`（`C` は欄を持つこのモジュールのクラスで `__copy__` を持たない）、ほかに現れるのが全部
-// `x.f` / `x.f = v` / `x.f op= v`（`f` は番地から読める数のフィールド）・`x is None` / `x is not None`・`x = x.g` のもの。入れ子の関数・`gen`・
+// `x.f` / `x.f = v` / `x.f op= v`（`f` はポインタから読める数のフィールド）・`x is None` / `x is not None`・`x = x.g` のもの。入れ子の関数・`gen`・
 // `async` の本体に現れたら外す。
 
 use crate::ast::{Expr, Param, Stmt};
@@ -145,7 +145,7 @@ fn cursor_ann_class(ann: &str) -> Option<String> {
 }
 
 impl<'a> GenCtx<'a> {
-    /// 関数（仮引数 `params`・本体 `body`）の中でカーソルとして番地で持つローカル → クラス（このファイルの先頭の条件）。
+    /// 関数（仮引数 `params`・本体 `body`）の中でカーソルとしてポインタで持つローカル → クラス（このファイルの先頭の条件）。
     ///
     /// 例: `fn walk(mut head: Node) -> int: mut cur: Option[Node] = head; while cur is not None: ..; cur = cur.next` なら
     /// `{"cur": "Node"}`
@@ -173,7 +173,7 @@ impl<'a> GenCtx<'a> {
         out
     }
 
-    /// クラス `class` のフィールド `g` が、`x = x.g` を番地でたどれる欄なら (slot, 塊の先頭からの位置, 札つきの欄か): `class` の子の
+    /// クラス `class` のフィールド `g` が、`x = x.g` をポインタでたどれる欄なら (slot, ブロックの先頭からの位置, 札つきの欄か): `class` の子の
     /// インスタンスの欄（`SlotKind::Inst`）か、宣言の型が `class` のインスタンスを受ける札つきの欄（`Option[C]`・`Any` など・値は実行時に札で見る）。
     ///
     /// 例: `class Node: mut next: Option[Node]` の `cursor_step_slot("Node", "next")` は `Some((1, <位置>, true))`
@@ -189,7 +189,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// カーソルの候補 `name`（クラス `class`）の宣言 `mut name: T = expr` を出す（このファイルの先頭）。表を出せないクラスなら何も出さずに
-    /// 値を評価して返す（呼ぶ側が今までどおり束縛する）。番地で持ったなら `None`（束縛まで済んだ）。
+    /// 値を評価して返す（呼ぶ側が今までどおり束縛する）。ポインタで持ったなら `None`（束縛まで済んだ）。
     pub(super) fn gen_cursor_decl(&mut self, name: &str, class: &str, expr: &Expr) -> Option<(String, Ty)> {
         if self.direct_class_desc(class).is_none() {
             return Some(self.gen_expr(expr));
@@ -214,7 +214,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{cnull} = icmp eq ptr {c}, null"));
         self.br_cond(&cnull, &b_slow, &b_fast);
 
-        // 写しを置き場へ（変数は 0）。クラスの語を覚える（`x = x.g` の子と照らす）
+        // 写しを置き場へ（変数は 0）。クラスの 8 バイトを覚える（`x = x.g` の子と照らす）
         self.start_block(&b_fast);
         self.ec(&format!("store ptr {c}, ptr {al}"));
         self.store_val(Ty::Handle, "0", &var);
@@ -222,7 +222,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("store i64 {cls}, ptr {cw}"));
         self.br(&b_done);
 
-        // 今までの束縛（`mut` は写す）。番地は空のまま
+        // 今までの束縛（`mut` は写す）。ポインタは空のまま
         self.start_block(&b_slow);
         let b = self.bind_decl(&h, vt, true, expr);
         self.store_val(Ty::Handle, &b, &var);
@@ -263,7 +263,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{onull} = icmp eq ptr {old}, null"));
         self.br_cond(&onull, &b_slow, &b_chk);
 
-        // 今の塊: 欄が初期化済み・読みの借用が無い・参照の数がちょうど 1（共有中の印も無い）
+        // 今のブロック: 欄が初期化済み・読みの借用が無い・参照の数がちょうど 1（共有中の印も無い）
         self.start_block(&b_chk);
         let flp = self.block_flags_ptr(&old);
         let fl = self.fresh_reg();
@@ -286,7 +286,7 @@ impl<'a> GenCtx<'a> {
         let b_read = self.fresh_blk();
         self.br_cond(&ok, &b_read, &b_slow);
 
-        // 欄を読む: 札つきなら札で分け（`None` / インスタンス / ほか）、子のインスタンスの欄なら番地
+        // 欄を読む: 札つきなら札で分け（`None` / インスタンス / ほか）、子のインスタンスの欄ならポインタ
         self.start_block(&b_read);
         let fp = self.fresh_reg();
         self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {old}, i64 {off}"));
@@ -310,7 +310,7 @@ impl<'a> GenCtx<'a> {
             self.br(&b_inst);
         }
 
-        // 子: クラスの語が覚えた語と同じで、参照の数がちょうど 1（今の塊の欄だけが持つ）
+        // 子: クラスの 8 バイトが覚えた値と同じで、参照の数がちょうど 1（今のブロックの欄だけが持つ）
         self.start_block(&b_inst);
         let cls = self.load_block_class(&child);
         let want = self.fresh_reg();
@@ -327,21 +327,21 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{cok} = and i1 {same}, {cone}"));
         self.br_cond(&cok, &b_fast, &b_slow);
 
-        // 子を持ち、今の塊を手放す（欄が子を手放し、子の数は 1 に戻る）
+        // 子を持ち、今のブロックを手放す（欄が子を手放し、子の数は 1 に戻る）
         self.start_block(&b_fast);
         self.emit_rc(&child, HeapKind::Instance, 1);
         self.ec(&format!("store ptr {child}, ptr {}", al.al));
         self.release(Addr { reg: old.clone(), own: Own::Owned, obj: obj.clone(), nullable: false });
         self.br(&b_done);
 
-        // `None`: 今の塊を手放して番地を空にする（変数は 0 = `None`）
+        // `None`: 今のブロックを手放してポインタを空にする（変数は 0 = `None`）
         self.start_block(&b_none);
         self.ec(&format!("store ptr null, ptr {}", al.al));
         self.release(Addr { reg: old.clone(), own: Own::Owned, obj, nullable: false });
         self.store_val(Ty::Handle, "0", &al.var);
         self.br(&b_done);
 
-        // 外れた道: 今の塊をアリーナへ移し（番地が空なら変数がもうハンドルを持つ）、今までの再代入
+        // 外れた道: 今のブロックをアリーナへ移し（ポインタが空なら変数がもうハンドルを持つ）、今までの再代入
         self.start_block(&b_slow);
         self.br_cond(&onull, &b_assign, &b_give);
         self.start_block(&b_give);

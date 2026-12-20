@@ -1,7 +1,7 @@
 # owned_str_return_module.ar — `str` を呼ぶ側の置き場へ書く関数（object_memory_plan.md 3-13 の ⅲ）。gate/ffi/owned_str_return.ar が読む
 #
 # 戻り値の注釈が `str` で、最後の文が値を返す `return` か `raise` の関数は、`return` の値を呼ぶ側の置き場へ直接書く（アリーナに積まない）。
-# 番地で持つ `str` のローカルの束縛・束縛し直しの値がその呼び出しそのものなら、ローカルの置き場の番地を渡す。インタープリターからの呼び出しは
+# ポインタで持つ `str` のローカルの束縛・束縛し直しの値がその呼び出しそのものなら、ローカルの置き場のポインタを渡す。インタープリターからの呼び出しは
 # 一時の置き場へ書かせてからアリーナへ移す包みを通る。
 
 # 連結を返す
@@ -14,7 +14,7 @@ fn tagged(let i: int) -> str:
         raise ValueError("negative: " + str(i))
     return word(i)
 
-# 番地で受け取る `str` の仮引数を持つ（本体は `_pre` の引数と置き場を受け取る）
+# ポインタで受け取る `str` の仮引数を持つ（本体は `_pre` の引数と置き場を受け取る）
 fn wrap(let s: str) -> str:
     return "[" + s + "]"
 
@@ -42,7 +42,7 @@ fn grow(let n: int) -> str:
         k = wrap(k)
     return k
 
-# 仮引数を番地で受け取る関数へ、`return` で任せる
+# 仮引数をポインタで受け取る関数へ、`return` で任せる
 fn deleg(let s: str) -> str:
     return wrap(s)
 

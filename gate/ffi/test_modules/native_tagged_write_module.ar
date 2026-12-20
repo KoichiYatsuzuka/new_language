@@ -1,4 +1,4 @@
-# native_tagged_write_module.ar — 札つきの欄（`Any`・Union などのフィールド）へ数・真偽値・`None` を番地で書く
+# native_tagged_write_module.ar — 札つきの欄（`Any`・Union などのフィールド）へ数・真偽値・`None` をポインタで書く
 # （object_memory_plan.md 3-21 の ⅷ）。gate/ffi/native_tagged_write.ar が読む
 
 class Leaf:
@@ -25,7 +25,7 @@ fn track(mut s: Slot, let n: int) -> int:
         s.count += 1
     return hits
 
-# 前の値が番地（文字列・リスト・インスタンス）のときに数で上書きする（前の値は捨てる）
+# 前の値がポインタ（文字列・リスト・インスタンス）のときに数で上書きする（前の値は捨てる）
 fn replace_objects(mut s: Slot, let n: int) -> list[Any]:
     for i in range(n):
         s.any = "text" + str(i)

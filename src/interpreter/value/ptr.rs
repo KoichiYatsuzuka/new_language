@@ -355,7 +355,7 @@ pub(crate) fn protocol_arg_handle(v: &super::Value, writable: bool) -> Result<Pt
 
 /// [`protocol_arg`] の本体。`direct` は数の並びの `list` を写さずに渡してよいか（呼び出しのすぐ後で捨てられる）。
 fn protocol_arg_with(v: &super::Value, writable: bool, direct: bool) -> Result<PtrProtocolArg, String> {
-    // Arrow の `list` / `bytes` は呼び出しの間だけ有効なコピーとして渡す（4-7・D-15）。数の並びの `list` は写さずに番地を渡す（2-8 の ⅱ）
+    // Arrow の `list` / `bytes` は呼び出しの間だけ有効なコピーとして渡す（4-7・D-15）。数の並びの `list` は写さずにポインタを渡す（2-8 の ⅱ）
     if let super::Value::List(_) | super::Value::Bytes(_) = v {
         return copied_protocol_arg(v, writable, None, direct);
     }
@@ -430,7 +430,7 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
             ("uint8".to_string(), b.to_vec(), b.len(), None)
         }
         Value::List(items_rc) => {
-            // 数の並びの `list` は写さずに要素の領域の番地を渡す（2-8 の ⅱ）
+            // 数の並びの `list` は写さずに要素の領域のポインタを渡す（2-8 の ⅱ）
             if direct {
                 if let Some(arg) = direct_numeric_arg(items_rc, writable)? {
                     return Ok(arg);
@@ -518,10 +518,10 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
     finish_copied(elem, data, count, writeback, writable)
 }
 
-/// 数の並び（`f64` / `i64`・D-16）の `list` を、写さずに要素の領域の番地で `ArPtrProtocol` にする（object_memory_plan.md 2-8 の ⅱ）。
+/// 数の並び（`f64` / `i64`・D-16）の `list` を、写さずに要素の領域のポインタで `ArPtrProtocol` にする（object_memory_plan.md 2-8 の ⅱ）。
 /// 要素の型は `float64` / `int64`（写す道と同じ）。C が `ArPtrProtocol*` へ書いた中身はそのまま `list` の要素になる（書き戻さない）。
 ///
-/// 呼び出しの間は `list` を借りておく（`writable` なら書くため、ほかは読むため）: C が番地を使っている間に要素の数が変わって
+/// 呼び出しの間は `list` を借りておく（`writable` なら書くため、ほかは読むため）: C がポインタを使っている間に要素の数が変わって
 /// 領域が動かないように（C が呼び返した Arrow のコードが `append` すれば借用の誤りになる）。
 ///
 /// 写す道（[`copied_protocol_arg`]）へ回す（`None`）のは: `Value` の並び・空の `list`（宣言の要素の型で長さ 0 にする道がある）・
@@ -533,7 +533,7 @@ fn direct_numeric_arg(list: &super::ListRef, writable: bool) -> Result<Option<Pt
             return Ok(None);
         }
         let Some(address) = g.num_data_ptr_mut() else { return Ok(None) };
-        // SAFETY: 守りは塊の番地だけを持ち、`HeldList::_list` が塊を生かす（`HeldList` の doc）
+        // SAFETY: 守りはブロックのポインタだけを持ち、`HeldList::_list` がブロックを生かす（`HeldList` の doc）
         (HeldGuard::Write(unsafe { std::mem::transmute::<super::CollWriteGuard<'_, super::ListData>, super::CollWriteGuard<'static, super::ListData>>(g) }), address as u64)
     } else {
         let Ok(g) = list.try_borrow() else { return Ok(None) };
@@ -580,7 +580,7 @@ fn direct_numeric_arg(list: &super::ListRef, writable: bool) -> Result<Option<Pt
 /// 写さずに渡した `list` の借用（[`direct_numeric_arg`]・呼び出しが終わるまで生かす）。
 ///
 /// ⚠ 欄の順が意味を持つ: 守り（`guard`）を先に捨て、そのあとで `list` の参照（`_list`）を捨てる（Rust は宣言の順に捨てる）。守りの
-///   寿命は `'static` に書き換えてあるが、実際に指すのは `_list` が生かす塊なので、`_list` より先に捨てなければならない。
+///   寿命は `'static` に書き換えてあるが、実際に指すのは `_list` が生かすブロックなので、`_list` より先に捨てなければならない。
 struct HeldList {
     guard: HeldGuard,
     _list: super::ListRef,
@@ -601,7 +601,7 @@ impl Drop for HeldList {
 }
 
 thread_local! {
-    /// 写さずに渡し、C が書くために借りている `list` の塊の番地（[`direct_numeric_arg`] が足し、[`HeldList`] の `Drop` が除く）。
+    /// 写さずに渡し、C が書くために借りている `list` のブロックのポインタ（[`direct_numeric_arg`] が足し、[`HeldList`] の `Drop` が除く）。
     static HELD_FOR_WRITING: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -668,7 +668,7 @@ pub struct PtrProtocolArg {
     buf: Vec<u64>,
     /// 呼び出しの後で `list` へ書き戻すもの（`ArPtrProtocol*` に `list` を渡したとき・4-7）。
     writeback: Option<ListWriteBack>,
-    /// 写さずに番地を渡した数の並びの `list` の借用（2-8 の ⅱ・呼び出しが終わって捨てるときに返す）。
+    /// 写さずにポインタを渡した数の並びの `list` の借用（2-8 の ⅱ・呼び出しが終わって捨てるときに返す）。
     held: Option<HeldList>,
 }
 
@@ -693,7 +693,7 @@ impl PtrProtocolArg {
             }
             let bytes = unsafe { std::slice::from_raw_parts(self.buf.as_ptr() as *const u8, self.buf.len() * 8) };
             let mut items = wb.list.borrow_mut();
-            // 要素の数は変えない（C が書けるのは渡した数だけ）。`set` で書く（数の並びの `list` は写さずに番地を渡すので
+            // 要素の数は変えない（C が書けるのは渡した数だけ）。`set` で書く（数の並びの `list` は写さずにポインタを渡すので
             // ここへは来ない・2-8 の ⅱ。来るのは `Value` の並びの `list`）
             for i in 0..items.len() {
                 let word = |i: usize| {

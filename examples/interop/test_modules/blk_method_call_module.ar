@@ -1,6 +1,6 @@
 # blk_method_call_module.ar — examples/interop/blk_method_call.ar が読むモジュール（copy_alloc_speed_plan.md 7-14）
 #
-# raw レイアウトのクラス（`V`・`N`・`P`・`C`）のメソッドは、受け手と `let` のクラスの引数を番地から取って、コールバックを
+# raw レイアウトのクラス（`V`・`N`・`P`・`C`）のメソッドは、受け手と `let` のクラスの引数をポインタから取って、コールバックを
 # 持たない変種（`@X_blk`）で呼ぶ。呼ぶ側はクラス（ガードのセルの `class_id`）・全フィールドの初期化・不変でないこと・
 # `__copy__` を持つクラスが無いことを確かめ、外れたら今までの呼び出しへ回る。どの関数もループで何周も呼ぶ（1 周目は
 # 読み出しの IC のセルとガードのセルが空なので必ず外れる）。
@@ -22,7 +22,7 @@ class V:
     fn dot(let self, let o: V) -> float:
         return self.x * o.x + self.y * o.y
 
-    # コールバック（`print`）を使うので番地で呼ぶ変種は作らない（今までの呼び出し）
+    # コールバック（`print`）を使うのでポインタで呼ぶ変種は作らない（今までの呼び出し）
     fn shout(let self) -> float:
         print("shout " + str(self.x))
         return self.x

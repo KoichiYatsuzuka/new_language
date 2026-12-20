@@ -1,11 +1,11 @@
-// native_api/callbacks/owned.rs — 生成コードが持つ番地（object_memory_plan.md 3-9・D-8）のコールバック（fields 140〜142）:
-// 参照の数の遅い道、番地からハンドルへ（アリーナへ積む）、ハンドルから番地へ（借りる）。
-// 種類の番号と番地の位置は `interpreter::value::owned_addr`。
+// native_api/callbacks/owned.rs — 生成コードが持つポインタ（object_memory_plan.md 3-9・D-8）のコールバック（fields 140〜142）:
+// 参照の数の遅い道、ポインタからハンドルへ（アリーナへ積む）、ハンドルからポインタへ（借りる）。
+// 種類の番号とポインタの位置は `interpreter::value::owned_addr`。
 
 use super::*;
 use crate::interpreter::value::owned_addr::{self, HeapKind};
 
-/// 生成コードが知らない種類の番号を渡した（生成コードとこの exe の食い違い・続けると別の物の語を書き換える）。
+/// 生成コードが知らない種類の番号を渡した（生成コードとこの exe の食い違い・続けると別の物の 8 バイトを書き換える）。
 #[cold]
 #[inline(never)]
 fn unknown_kind(kind: i32) -> ! {
@@ -13,11 +13,11 @@ fn unknown_kind(kind: i32) -> ! {
     std::process::abort();
 }
 
-/// field 140: 参照の数の遅い道。生成コードは、共有中でなく生きていて上限に届かない語なら命令で増減し、ほか（共有中・
+/// field 140: 参照の数の遅い道。生成コードは、共有中でなく生きていて上限に届かない管理用の 8 バイトなら命令で増減し、ほか（共有中・
 /// 最後の参照を手放す・放した物の印）ではここを呼ぶ。`delta` は 1（足す）か -1（手放す・0 になったら放す）。
 pub(super) extern "C" fn ar_obj_rc_slow(p: *mut u64, kind: i32, delta: i32) {
     let Some(kind) = HeapKind::from_code(kind) else { unknown_kind(kind) };
-    // SAFETY: 生成コードは、持っている番地（手放す）か生きている物の番地（足す）だけを渡す
+    // SAFETY: 生成コードは、持っているポインタ（手放す）か生きている物のポインタ（足す）だけを渡す
     unsafe {
         match delta {
             1 => owned_addr::retain(p, kind),
@@ -30,11 +30,11 @@ pub(super) extern "C" fn ar_obj_rc_slow(p: *mut u64, kind: i32, delta: i32) {
     }
 }
 
-/// field 141: 持っている番地か借りた番地 `p`（種類 `kind`）の物をアリーナへ積み、ハンドルを返す（参照の数を 1 足す。生成コードの
-/// 番地はそのまま）。ハンドルを受けるコールバックへ渡すときの変換。文字列は番地だけからは値に戻せないので、生成コードは呼ばない。
+/// field 141: 持っているポインタか借りたポインタ `p`（種類 `kind`）の物をアリーナへ積み、ハンドルを返す（参照の数を 1 足す。生成コードの
+/// ポインタはそのまま）。ハンドルを受けるコールバックへ渡すときの変換。文字列はポインタだけからは値に戻せないので、生成コードは呼ばない。
 pub(super) extern "C" fn ar_obj_to_handle(p: *mut u64, kind: i32) -> i64 {
     let Some(kind) = HeapKind::from_code(kind) else { unknown_kind(kind) };
-    // SAFETY: 生成コードは生きている物の番地だけを渡す
+    // SAFETY: 生成コードは生きている物のポインタだけを渡す
     let Some(v) = (unsafe { owned_addr::to_value(p, kind) }) else {
         eprintln!("internal error: generated code asked for a handle of a {kind:?} address (object_memory_plan.md 3-9)");
         std::process::abort();
@@ -42,7 +42,7 @@ pub(super) extern "C" fn ar_obj_to_handle(p: *mut u64, kind: i32) -> i64 {
     with_state(|s| s.borrow_mut().push_value(v))
 }
 
-/// field 142: ハンドル `h` の値が種類 `kind` の物なら、その番地（借りた番地・参照の数は足さない）。ほかの値なら空。番地は、
+/// field 142: ハンドル `h` の値が種類 `kind` の物なら、そのポインタ（借りたポインタ・参照の数は足さない）。ほかの値なら空。ポインタは、
 /// そのハンドルの欄が値を持っている間だけ使える。
 pub(super) extern "C" fn ar_handle_obj(h: i64, kind: i32) -> *mut u64 {
     let Some(kind) = HeapKind::from_code(kind) else { unknown_kind(kind) };
@@ -55,11 +55,11 @@ pub(super) extern "C" fn ar_handle_obj(h: i64, kind: i32) -> *mut u64 {
     })
 }
 
-/// field 145: 持っている番地 `p`（種類 `kind`）の参照をアリーナの新しい欄へ移し、ハンドルを返す（参照の数は変えない。生成コードは
-/// 以後その番地を持たない・object_memory_plan.md 3-10 の ⅰ）。今はインスタンスだけ（`owned_addr::take_value`）。
+/// field 145: 持っているポインタ `p`（種類 `kind`）の参照をアリーナの新しい欄へ移し、ハンドルを返す（参照の数は変えない。生成コードは
+/// 以後そのポインタを持たない・object_memory_plan.md 3-10 の ⅰ）。今はインスタンスだけ（`owned_addr::take_value`）。
 pub(super) extern "C" fn ar_obj_give_handle(p: *mut u64, kind: i32) -> i64 {
     let Some(kind) = HeapKind::from_code(kind) else { unknown_kind(kind) };
-    // SAFETY: 生成コードは持っている番地だけを渡し、以後使わない
+    // SAFETY: 生成コードは持っているポインタだけを渡し、以後使わない
     let Some(v) = (unsafe { owned_addr::take_value(p, kind) }) else {
         eprintln!("internal error: generated code gave a {kind:?} address to the arena (object_memory_plan.md 3-10)");
         std::process::abort();

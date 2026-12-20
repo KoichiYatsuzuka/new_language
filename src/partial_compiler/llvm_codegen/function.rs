@@ -69,7 +69,7 @@ impl<'a> GenCtx<'a> {
         self.len_ret = len_variant::is_len_variant(name);
         self.ret_counts = (0, 0);
         self.current_fn_ret = ret_ty;
-        // 戻り値を持っている番地で返すなら、本体は `@{name}_own`（3-10 の ⅳ・`owned_returns.rs`）。入口の確かめの戻りから効かせる
+        // 戻り値を持っているポインタで返すなら、本体は `@{name}_own`（3-10 の ⅳ・`owned_returns.rs`）。入口の確かめの戻りから効かせる
         self.own_ret = self.owned_ret_fns.get(name).cloned();
         // `str` を呼ぶ側の置き場へ書くなら、本体は `@{name}_str`（3-13 の ⅲ・`str_returns.rs`）
         self.str_ret = self.str_ret_fns.contains(name);
@@ -115,23 +115,23 @@ impl<'a> GenCtx<'a> {
             let ptr = self.alloca_var(&p.name, st);
             self.store_val(pt, &format!("%_h{i}"), &ptr.clone());
         }
-        // 番地を受け取る変種（copy_alloc_speed_plan.md 7-19）: `mut self` のメソッドで、前の周回で `self.属性` の番地を覚えたなら、
-        // 本体は `@{name}_pre(.., ptr ..)` として出し、その置き場を仮引数の番地で始める（置き場は本体を出すまで決まらないので、
+        // ポインタを受け取る変種（copy_alloc_speed_plan.md 7-19）: `mut self` のメソッドで、前の周回で `self.属性` のポインタを覚えたなら、
+        // 本体は `@{name}_pre(.., ptr ..)` として出し、その置き場を仮引数のポインタで始める（置き場は本体を出すまで決まらないので、
         // ここに印を置いて後で差し替える。仮引数を変数へ書いた後なので、`finish_block_cache` が足す「空にする」の後になる）
         let is_mut_method = self.current_class.is_some() && params.first().is_some_and(|p| p.name == "self" && p.mutable);
         let pre = if is_mut_method { self.pre_lists.get(name).cloned().filter(|l| !l.is_empty()) } else { None };
-        // 受け手の塊を受け取るメソッド（object_memory_plan.md 3-1 の ⅱ）: `_pre` の追加の仮引数の先頭が `ptr %_bps`（呼ぶ側が
-        // 確かめた `self` の塊・無ければ空）。本体は `self` の塊の置き場をそれで始め、入口の先読みも取り直さない
+        // 受け手のブロックを受け取るメソッド（object_memory_plan.md 3-1 の ⅱ）: `_pre` の追加の仮引数の先頭が `ptr %_bps`（呼ぶ側が
+        // 確かめた `self` のブロック・無ければ空）。本体は `self` のブロックの置き場をそれで始め、入口の先読みも取り直さない
         let self_blk = self.self_block_fns.contains(name);
         // `self` のハンドルが 0 でありうる本体（3-24 の ⅹⅵ・`self_zero.rs`）
         self.begin_self_zero(name, self_blk);
-        // 番地で受け取る `let` 仮引数（3-10 の ⅲ）: `_pre` の追加の仮引数の最後に `ptr %_bpa{i}`
+        // ポインタで受け取る `let` 仮引数（3-10 の ⅲ）: `_pre` の追加の仮引数の最後に `ptr %_bpa{i}`
         let addr_ps: Vec<Option<String>> = self.addr_params.get(name).cloned().unwrap_or_default();
         let has_addr_ps = addr_ps.iter().any(Option::is_some);
-        // 塊も受け取る仮引数（object_memory_plan.md 3-24 の ⅲ）: `_pre` の追加の仮引数の最後（`%_bpa{i}` の後）に `ptr %_bpb{i}`
+        // ブロックも受け取る仮引数（object_memory_plan.md 3-24 の ⅲ）: `_pre` の追加の仮引数の最後（`%_bpa{i}` の後）に `ptr %_bpb{i}`
         let arg_blk: Vec<Option<String>> = self.arg_blk_params.get(name).cloned().unwrap_or_default();
         let has_arg_blk = arg_blk.iter().any(Option::is_some);
-        // 入口の先読みが、呼ぶ側の塊で始めた仮引数（下で置き場を始め直さない）
+        // 入口の先読みが、呼ぶ側のブロックで始めた仮引数（下で置き場を始め直さない）
         let mut arg_seeded: HashSet<usize> = HashSet::new();
         if pre.is_some() || self_blk || has_addr_ps || has_arg_blk {
             self.ec(PRE_BLOCKS_MARK);
@@ -142,7 +142,7 @@ impl<'a> GenCtx<'a> {
         // callback per field.  gen_expr then converts Expr::Attr accesses on these
         // params into plain loads (zero callbacks in the hot path).
         let mut has_preread = false;
-        // 呼ぶ側が番地で渡しうる仮引数の、入口で得た塊（3-10 の ⅵ で入れ子の読みに使う）
+        // 呼ぶ側がポインタで渡しうる仮引数の、入口で得たブロック（3-10 の ⅵ で入れ子の読みに使う）
         let mut passed_blocks: HashMap<usize, String> = HashMap::new();
         for (i, p) in params.iter().enumerate() {
             // self param in methods has type_ann = None; use current_class instead.
@@ -171,8 +171,8 @@ impl<'a> GenCtx<'a> {
                 .iter()
                 .filter(|(n, t)| matches!(t, Ty::Float | Ty::Int) && !uses.as_ref().is_some_and(|u| !u.contains(n)))
                 .collect();
-            // 8-9: 受け手が raw レイアウトのクラスなら、番地を 1 回だけ取ってフィールドは生成コードが読む
-            // （以前はフィールド 1 つにつきコールバック 1 回。`dot(let self, let o)` は 6 回）。番地が空・未初期化・
+            // 8-9: 受け手が raw レイアウトのクラスなら、ポインタを 1 回だけ取ってフィールドは生成コードが読む
+            // （以前はフィールド 1 つにつきコールバック 1 回。`dot(let self, let o)` は 6 回）。ポインタが空・未初期化・
             // 幅の合わないフィールドは今までのコールバック（`emit_direct_read` の外れの道・`emit_attr_read`）。
             let handle = format!("%_h{i}");
             let passed = addr_ps.get(i).is_some_and(Option::is_some);
@@ -183,13 +183,13 @@ impl<'a> GenCtx<'a> {
             } else if passed {
                 self.emit_passed_param_block(&class_name, &handle, &format!("%_bpa{i}"))
             } else if arg_blk.get(i).is_some_and(|c| c.as_deref() == Some(class_name.as_str())) {
-                // 呼ぶ側が渡した塊（3-24 の ⅲ）。空なら今までどおり取る
+                // 呼ぶ側が渡したブロック（3-24 の ⅲ）。空なら今までどおり取る
                 arg_seeded.insert(i);
                 self.emit_passed_block(&class_name, &handle, &format!("%_bpb{i}"))
             } else {
                 self.emit_inst_block_once(&class_name, &handle)
             };
-            // 本体が同じ仮引数の番地をまた取らないように、変数ごとの置き場に入れておく（object_memory_plan.md 3-1 の ⅰ）
+            // 本体が同じ仮引数のポインタをまた取らないように、変数ごとの置き場に入れておく（object_memory_plan.md 3-1 の ⅰ）
             if let Some(b) = &block {
                 self.seed_block_cache(&format!("%_al_{}", p.name), &class_name, b);
                 if passed {
@@ -197,7 +197,7 @@ impl<'a> GenCtx<'a> {
                 }
             }
             for (field_name, field_ty) in wanted {
-                // 呼ぶ側が番地で渡した仮引数は、ハンドルが 0 でありうる（外れた道は番地をハンドルにする・`BlockSrc::Owned`）
+                // 呼ぶ側がポインタで渡した仮引数は、ハンドルが 0 でありうる（外れた道はポインタをハンドルにする・`BlockSrc::Owned`）
                 let direct = block.as_deref().and_then(|p| {
                     let src = if passed { BlockSrc::Owned { p, h: &handle } } else { BlockSrc::Block { p, h: &handle } };
                     self.emit_direct_read(&class_name, src, field_name, *field_ty)
@@ -214,9 +214,9 @@ impl<'a> GenCtx<'a> {
             }
         }
 
-        // 番地で受け取る仮引数で本体が `p.c.f` を読むもの（3-10 の ⅵ）: 入口で塊を取り（先読みで取ってあればそれ）、入れ子の読みと
+        // ポインタで受け取る仮引数で本体が `p.c.f` を読むもの（3-10 の ⅵ）: 入口でブロックを取り（先読みで取ってあればそれ）、入れ子の読みと
         // ほかの形の読み（安全網）に使う
-        // `mut` の仮引数（3-10 の ⅶ）は全部: 読み書きのたびに塊を使い、誤りが積まれていれば今までの道へ回す
+        // `mut` の仮引数（3-10 の ⅶ）は全部: 読み書きのたびにブロックを使い、誤りが積まれていれば今までの道へ回す
         for (i, p) in params.iter().enumerate() {
             let Some(class) = addr_ps.get(i).cloned().flatten() else { continue };
             // 数の `list` の仮引数（3-11 の ⅲ）は `bind_addr_list_params`、`str` の仮引数（3-13 の ⅱ）は `bind_str_params` が受け取る
@@ -233,7 +233,7 @@ impl<'a> GenCtx<'a> {
             };
             if let Some(b) = block {
                 if p.mutable {
-                    // 変数の塊の置き場を塊で始める（誤りが積まれた後に呼ばれたら空: 今までの道が何もしない・known_bugs.md #38）
+                    // 変数のブロックの置き場をブロックで始める（誤りが積まれた後に呼ばれたら空: 今までの道が何もしない・known_bugs.md #38）
                     let pf = self.pending_flag_ptr();
                     let flag = self.fresh_reg();
                     self.ec(&format!("{flag} = load atomic i32, ptr {pf} monotonic, align 4"));
@@ -263,11 +263,11 @@ impl<'a> GenCtx<'a> {
             }
         }
 
-        // 番地で受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ・`owned_lists.rs`）
+        // ポインタで受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ・`owned_lists.rs`）
         self.bind_addr_list_params(params, body);
-        // 番地で受け取る `str` の仮引数（3-13 の ⅱ・`str_locals.rs`）
+        // ポインタで受け取る `str` の仮引数（3-13 の ⅱ・`str_locals.rs`）
         self.bind_str_params(params, body);
-        // 塊の番地を持つ `dict` の仮引数と候補（3-3 の ⅳ・`dict_inline.rs`）
+        // ブロックのポインタを持つ `dict` の仮引数と候補（3-3 の ⅳ・`dict_inline.rs`）
         self.bind_dict_addrs(params, body);
         // 別のループの中で回る `let list[str]` の仮引数の並び（3-24 の ⅹⅶ・`text_runs.rs`）
         self.begin_hoisted_text_runs(params, body);
@@ -305,7 +305,7 @@ impl<'a> GenCtx<'a> {
         // Float-returning functions use double ABI in _impl; others use i64 handle ABI.
         let impl_ret     = if ret_ty == Ty::Float { "double" } else { "i64" };
         let impl_ret_str = impl_ret;
-        // 本体が `self.属性` の番地を覚えた置き場: (属性, 子のクラス, 置き場)。次の周回の並び（`pre_found`）と、この周回の
+        // 本体が `self.属性` のポインタを覚えた置き場: (属性, 子のクラス, 置き場)。次の周回の並び（`pre_found`）と、この周回の
         // 置き場の始め方に使う（`finish_block_cache` が `ap_vars` を空にする前に取る）
         let mut self_slots: Vec<(String, String, String)> = Vec::new();
         if is_mut_method {
@@ -320,13 +320,13 @@ impl<'a> GenCtx<'a> {
                 self.pre_found.insert(name.to_string(), self_slots.iter().map(|(a, c, _)| (a.clone(), c.clone())).collect());
             }
         }
-        // `self` の塊の置き場（受け手の塊を受け取るメソッドなら、仮引数 `%_bps` で始める）
+        // `self` のブロックの置き場（受け手のブロックを受け取るメソッドなら、仮引数 `%_bps` で始める）
         let self_ip = self
             .ip_vars
             .get("%_al_self")
             .filter(|(_, c)| self.current_class.as_deref() == Some(c.as_str()))
             .map(|(ip, _)| ip.clone());
-        // 塊も受け取る仮引数（3-24 の ⅲ）: 置き場を持った仮引数を覚え、受け取った塊で置き場を始める命令を作る（置き場を捨てる前に）
+        // ブロックも受け取る仮引数（3-24 の ⅲ）: 置き場を持った仮引数を覚え、受け取ったブロックで置き場を始める命令を作る（置き場を捨てる前に）
         let arg_seed = self.arg_block_slots(name, params, &addr_ps, &arg_blk, &arg_seeded);
         self.finish_block_cache();
         // 自分で巻き戻す本体は `fn_pushes` に入れない（呼ぶ側は保存点を取らない）。どの道でも積む本体は自分で巻き戻すのを
@@ -334,8 +334,8 @@ impl<'a> GenCtx<'a> {
         let self_rewinds = self.finish_self_rewind(true) == Some(true);
         // 本体の戻りを出し終えた（後の変種〔`_fast` など〕は今までどおりハンドルを返す）
         let own = self.own_ret.take().is_some();
-        // 持っている番地で返す本体は、自分で巻き戻しても結果の欄（ハンドルで返す道）を残すので積む関数のまま。呼ぶ側は
-        // `own_rewinding_fns` を見て、番地が null のときだけ積んだと数える（3-14 の ⅴ）
+        // 持っているポインタで返す本体は、自分で巻き戻しても結果の欄（ハンドルで返す道）を残すので積む関数のまま。呼ぶ側は
+        // `own_rewinding_fns` を見て、ポインタが null のときだけ積んだと数える（3-14 の ⅴ）
         if pushes_here && (!self_rewinds || own) {
             self.fn_pushes.insert(name.to_string());
         }
@@ -360,7 +360,7 @@ impl<'a> GenCtx<'a> {
         self.end_self_zero();
         match &pre {
             Some(list) => {
-                // 並びの k 番目の番地で、同じ（属性, クラス）の置き場を始める。並びに無い置き場は空のまま
+                // 並びの k 番目のポインタで、同じ（属性, クラス）の置き場を始める。並びに無い置き場は空のまま
                 let mut init = String::new();
                 if let (true, Some(ip)) = (self_blk, &self_ip) {
                     init.push_str(&format!("  store ptr %_bps, ptr {ip}\n"));
@@ -391,7 +391,7 @@ impl<'a> GenCtx<'a> {
                 if strr {
                     self.fn_defs.push_str(&super::str_returns::str_settle_wrapper(name, "pre", &full));
                 }
-                // `_impl`（`_tl`・番地を渡さない呼び出し）は空の番地で `_pre` を呼ぶ
+                // `_impl`（`_tl`・ポインタを渡さない呼び出し）は空のポインタで `_pre` を呼ぶ
                 let nulls = std::iter::repeat_n("ptr null".to_string(), list.len() + usize::from(self_blk) + addr_extra.len() + arg_extra.len());
                 let args = param_sigs.iter().cloned().chain(nulls).collect::<Vec<_>>().join(", ");
                 self.fn_defs.push_str(&format!(
@@ -460,14 +460,14 @@ impl<'a> GenCtx<'a> {
         if !len_variant::is_len_variant(name) && !spec::is_spec_variant(name) {
             let tail = wrapper[tail_at..].to_string();
             // 数の仮引数を数のまま受け取る入口 `_tlv` と、どの仮引数が数かの印 `_tlk`（3-24 の ⅳ・`raw_arg_kinds`）
-            // 番地で受け取る `str` の仮引数（3-24 の ⅸ）: `_tlv` は引数の配列のその語（箱の番地）を置き場の番地 `%_bpa{i}` として渡す
+            // ポインタで受け取る `str` の仮引数（3-24 の ⅸ）: `_tlv` は引数の配列のその 8 バイト（箱のポインタ）を置き場のポインタ `%_bpa{i}` として渡す
             let strs: Vec<bool> = (0..n).map(|i| addr_ps.get(i).is_some_and(|c| c.as_deref() == Some("str"))).collect();
             let kinds = (self.current_class.is_some() && params.first().is_some_and(|p| p.name == "self"))
                 .then(|| raw_arg_kinds(&ptys[..n], &strs))
                 .flatten();
             let raw = kinds.map(|mask| (mask, raw_arg_loads(&ptys[..n], &strs)));
-            // `_pre` の追加の仮引数のうち `%_bps` の後ろ（子の番地・番地で受け取る仮引数・塊も受け取る仮引数）: `_tlb` は全部空、`_tlv`
-            // （`raw_str`）は番地で受け取る `str` の仮引数だけ引数の配列の語の番地
+            // `_pre` の追加の仮引数のうち `%_bps` の後ろ（子のポインタ・ポインタで受け取る仮引数・ブロックも受け取る仮引数）: `_tlb` は全部空、`_tlv`
+            // （`raw_str`）はポインタで受け取る `str` の仮引数だけ引数の配列の 8 バイトのポインタ
             let pb_nulls = pre.as_ref().map_or(0, Vec::len);
             let pre_tail = |raw_str: bool| -> Vec<String> {
                 std::iter::repeat_n("ptr null".to_string(), pb_nulls)
@@ -478,7 +478,7 @@ impl<'a> GenCtx<'a> {
                     .chain(std::iter::repeat_n("ptr null".to_string(), arg_extra.len()))
                     .collect()
             };
-            // 受け手の塊を受け取るメソッドは、受け手の塊の番地も受け取る入口 `_tlb` も持つ（object_memory_plan.md 3-24 の ⅰ）
+            // 受け手のブロックを受け取るメソッドは、受け手のブロックのポインタも受け取る入口 `_tlb` も持つ（object_memory_plan.md 3-24 の ⅰ）
             let mut blk_entry = false;
             if let (true, Some(_), Some(class)) = (self_blk, &pre, self.current_class.clone()) {
                 if let Some(tlb) = self.tlb_wrapper(name, "tlb", vis, &class, &loads, impl_ret_str, &call_args_str, &pre_tail(false), &tail) {
@@ -492,8 +492,8 @@ impl<'a> GenCtx<'a> {
                 }
             }
             if let Some((mask, (rloads, rargs))) = &raw {
-                // 受け手の塊を使わないメソッドの `_tlv` は `%bps` を読まず、`_tl` と同じに `_impl` を呼ぶ。番地で受け取る `str` の仮引数が
-                // あれば `_pre` を、受け手の塊を空で呼ぶ（3-24 の ⅸ）
+                // 受け手のブロックを使わないメソッドの `_tlv` は `%bps` を読まず、`_tl` と同じに `_impl` を呼ぶ。ポインタで受け取る `str` の仮引数が
+                // あれば `_pre` を、受け手のブロックを空で呼ぶ（3-24 の ⅸ）
                 if !blk_entry {
                     let callee = match (strs.contains(&true), &pre) {
                         (true, Some(_)) => {
@@ -524,7 +524,7 @@ impl<'a> GenCtx<'a> {
             self.emit_fn_fast(name, params, ret_ty, ret_ann, body);
         }
 
-        // 番地で呼ぶ変種（7-14）: 作れなければ `blk_evicted` に入れ、`generate_llvm_module` が呼ぶ側ごと作り直す
+        // ポインタで呼ぶ変種（7-14）: 作れなければ `blk_evicted` に入れ、`generate_llvm_module` が呼ぶ側ごと作り直す
         if self.blk_ok.contains(name) {
             if let Some(sig) = self.blk_sigs.get(name).cloned() {
                 if !self.emit_fn_blk(name, params, ret_ty, body, &sig) {
@@ -537,13 +537,13 @@ impl<'a> GenCtx<'a> {
         self.preread_fields.clear();
     }
 
-    /// 塊も受け取る仮引数（object_memory_plan.md 3-24 の ⅲ）の、本体を出し終えた後（置き場を捨てる前）の始末。
-    /// - 本体が変数の塊の置き場（`%_ip_x`）を同じクラスで持った仮引数を [`GenCtx::arg_blk_found`] に入れる（次の周回の `_pre` の形）。
-    ///   受け手・番地で受け取る仮引数（`addr_ps`）・塊を読めないクラスの仮引数は外す。`$len` の変種は外す（`len_of.rs` が呼ぶ）
-    /// - この周回の `_pre` が受け取る仮引数（`arg_blk`）の置き場を、呼ぶ側の塊 `%_bpb{i}` で始める命令を返す（`PRE_BLOCKS_MARK` に入れる・
+    /// ブロックも受け取る仮引数（object_memory_plan.md 3-24 の ⅲ）の、本体を出し終えた後（置き場を捨てる前）の始末。
+    /// - 本体が変数のブロックの置き場（`%_ip_x`）を同じクラスで持った仮引数を [`GenCtx::arg_blk_found`] に入れる（次の周回の `_pre` の形）。
+    ///   受け手・ポインタで受け取る仮引数（`addr_ps`）・ブロックを読めないクラスの仮引数は外す。`$len` の変種は外す（`len_of.rs` が呼ぶ）
+    /// - この周回の `_pre` が受け取る仮引数（`arg_blk`）の置き場を、呼ぶ側のブロック `%_bpb{i}` で始める命令を返す（`PRE_BLOCKS_MARK` に入れる・
     ///   誤りが積まれていれば空・入口の先読みが始めたもの〔`seeded`〕は除く）。置き場が無ければ何もしない。
     ///
-    /// 例: `fn grow(let self, mut other: Box)` の本体が `other.items` を塊から読むなら、`other`（位置 1）を覚え、`%_ip_other` を
+    /// 例: `fn grow(let self, mut other: Box)` の本体が `other.items` をブロックから読むなら、`other`（位置 1）を覚え、`%_ip_other` を
     /// `%_bpb1` で始める
     fn arg_block_slots(
         &mut self,
@@ -582,16 +582,16 @@ impl<'a> GenCtx<'a> {
         init
     }
 
-    /// 受け手の塊を受け取るメソッド `name`（クラス `class`）の、VM・コールバックとの境界の入口
+    /// 受け手のブロックを受け取るメソッド `name`（クラス `class`）の、VM・コールバックとの境界の入口
     /// `@{name}_tlb(ptr %args, i32 %_n, ptr %bps)` の定義（object_memory_plan.md 3-24 の ⅰ）。`_tl` と同じに引数を読み（`loads`）、
-    /// 呼ぶ側（exe）が渡した受け手の塊の番地 `%bps`（借りている者がいないと確かめた番地か空）を、クラスの記述（語 1）が箇所のセルと
-    /// 同じなら確かめた塊として `_pre` へ渡す。空かセルと違えば（初めての呼び出し・ほかのクラス）`CB_INST_BLOCK` が受け手のハンドルから
+    /// 呼ぶ側（exe）が渡した受け手のブロックのポインタ `%bps`（借りている者がいないと確かめたポインタか空）を、クラスの型記述子（バイト 8〜15）が箇所のセルと
+    /// 同じなら確かめたブロックとして `_pre` へ渡す。空かセルと違えば（初めての呼び出し・ほかのクラス）`CB_INST_BLOCK` が受け手のハンドルから
     /// 取り直してセルを埋める（`_tl` から `_pre` を空で呼んだときに本体の入口がすることと同じ）。`tail` は戻り値を箱に入れる部分。
     /// 表を出せないクラスなら `None`。
     ///
     /// `suffix` は入口の名前の末尾: `tlb` は引数を全部ハンドルで読み、`tlv`（3-24 の ⅳ）は数の仮引数を数のまま読む（`loads` /
-    /// `call_args` を [`raw_arg_loads`] で作る）。受け手の塊の扱いは同じ。`pre_tail` は `_pre` の追加の仮引数のうち受け手の塊の後ろ
-    /// （`_tlb` は全部空・`_tlv` は番地で受け取る `str` の仮引数の位置に引数の配列の語の番地・3-24 の ⅸ）。
+    /// `call_args` を [`raw_arg_loads`] で作る）。受け手のブロックの扱いは同じ。`pre_tail` は `_pre` の追加の仮引数のうち受け手のブロックの後ろ
+    /// （`_tlb` は全部空・`_tlv` はポインタで受け取る `str` の仮引数の位置に引数の配列の 8 バイトのポインタ・3-24 の ⅸ）。
     ///
     /// 例: `define dllexport i64 @P__norm_tlb(ptr %args, i32 %_n, ptr %bps) { .. call double @P__norm_pre(i64 %_v0, ptr %_blk) .. }`
     #[allow(clippy::too_many_arguments)]
@@ -1086,15 +1086,15 @@ call:
 
 }
 
-/// [`GenCtx::emit_fn`] が本体の頭に置く印（copy_alloc_speed_plan.md 7-19）。本体を出した後で、`self.属性` の番地の置き場を
-/// 仮引数の番地で始める `store` に差し替える（LLVM の注釈の行なので、差し替え忘れても意味は変わらない）。
+/// [`GenCtx::emit_fn`] が本体の頭に置く印（copy_alloc_speed_plan.md 7-19）。本体を出した後で、`self.属性` のポインタの置き場を
+/// 仮引数のポインタで始める `store` に差し替える（LLVM の注釈の行なので、差し替え忘れても意味は変わらない）。
 const PRE_BLOCKS_MARK: &str = "; @pre-blocks";
 
 /// 仮引数の種類 `ptys` から、数を数のまま受け取る入口 `_tlv` の印（object_memory_plan.md 3-24 の ⅳ）: 仮引数 `i` の 2 bit が `int` なら
-/// [`RAW_ARG_INT`]、`float` なら [`RAW_ARG_FLOAT`]、番地で受け取る `str` の仮引数（`strs`・3-24 の ⅸ）なら [`RAW_ARG_STR`]、ほかは 0
+/// [`RAW_ARG_INT`]、`float` なら [`RAW_ARG_FLOAT`]、ポインタで受け取る `str` の仮引数（`strs`・3-24 の ⅸ）なら [`RAW_ARG_STR`]、ほかは 0
 /// （ハンドル）。数と `str` の仮引数が無いか、[`RAW_ARG_MAX`] を超えれば `None`（入口を作らない）。
 ///
-/// 例: `fn __init__(mut self, x: int, w: float, s: str)` → `Some(0b00_10_01_00)`（`s` を番地で受け取るなら `Some(0b11_10_01_00)`）
+/// 例: `fn __init__(mut self, x: int, w: float, s: str)` → `Some(0b00_10_01_00)`（`s` をポインタで受け取るなら `Some(0b11_10_01_00)`）
 fn raw_arg_kinds(ptys: &[Ty], strs: &[bool]) -> Option<u64> {
     if ptys.len() > RAW_ARG_MAX {
         return None;
@@ -1109,10 +1109,10 @@ fn raw_arg_kinds(ptys: &[Ty], strs: &[bool]) -> Option<u64> {
 }
 
 /// `_tlv` の引数を読む部分と、`_impl` / `_pre` へ渡す引数の並び（3-24 の ⅳ）。`_tl` と同じ名前（`%_cb_tl`・`%_v{i}`）を作るので、
-/// 受け手の塊を取り直す道（`%_v0`）と戻り値を箱に入れる部分（`%_cb_tl`）をそのまま使える。`int` は読んだ語そのもの、`float` は
+/// 受け手のブロックを取り直す道（`%_v0`）と戻り値を箱に入れる部分（`%_cb_tl`）をそのまま使える。`int` は読んだ 8 バイトそのもの、`float` は
 /// その bit を `double` に読み替える（`_tl` の `CB_TO_INT` / `CB_TO_FLOAT` の代わり・値を確かめたのは exe）。
 ///
-/// 番地で受け取る `str` の仮引数（`strs`）は、ハンドルの代わりに 0 を渡す（置き場の番地 `%_a{i}` は呼ぶ側が `_pre` の追加の仮引数に渡す・3-24 の ⅸ）。
+/// ポインタで受け取る `str` の仮引数（`strs`）は、ハンドルの代わりに 0 を渡す（置き場のポインタ `%_a{i}` は呼ぶ側が `_pre` の追加の仮引数に渡す・3-24 の ⅸ）。
 ///
 /// 例: `[Handle, Int, Float]` → `.. %_v1 = load i64 ..  %_u2 = bitcast i64 %_v2 to double` と `"i64 %_v0, i64 %_v1, double %_u2"`
 fn raw_arg_loads(ptys: &[Ty], strs: &[bool]) -> (String, String) {

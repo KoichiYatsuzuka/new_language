@@ -1,7 +1,7 @@
 # direct_field_preread_module.ar — direct_field_preread.ar のコンパイル済みの側（copy_alloc_speed_plan.md 8-9）
 #
 # `let self` / `let` 仮引数で、本体が書き換えない受け手は、関数の入口でフィールドをまとめて読む（先読み）。
-# 受け手が全フィールド数値のクラスなら、番地を 1 回だけ取って生成コードが読む。
+# 受け手が全フィールド数値のクラスなら、ポインタを 1 回だけ取って生成コードが読む。
 
 class V:
     mut x: float

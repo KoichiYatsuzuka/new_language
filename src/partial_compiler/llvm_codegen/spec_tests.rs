@@ -72,7 +72,7 @@ fn drive() -> float:
         assert!(ir.contains(&format!("@{sym}(")), "{sym}:\n{ir}");
     }
     let drive = body_of(&ir, "drive_impl");
-    // 変種は番地を渡せれば `_pre`、渡せなければ `_impl`（3-4 の ⅱ）
+    // 変種はポインタを渡せれば `_pre`、渡せなければ `_impl`（3-4 の ⅱ）
     for (callee, n) in [("total$as.Square_", 1), ("total$as.Circle_", 1), ("total_impl", 1), ("twice$as.Square_", 1)] {
         assert_eq!(drive.matches(&format!("@{callee}")).count(), n, "{callee}:\n{drive}");
     }
@@ -172,9 +172,9 @@ fn at_most_sixteen_variants_per_function() {
     assert!(ir.contains("@mix$as.T1.T1_impl(") && ir.contains("@mix$as.T4.T1_impl(") && !ir.contains("@mix$as.T5.T5_impl("), "{ir}");
 }
 
-/// 変種の仮引数を番地で受け取る（object_memory_plan.md 3-4 の ⅱ）: フィールドを持たない trait だけを実装するクラスは欄の並びを持つ
-/// （メソッドに `_blk` ができる）ので、受け手にしか使わない仮引数も番地で受け取り（`_pre`）、`s.area()` は `_blk` を呼ぶ。呼ぶ側は `let` の
-/// ローカルの番地を渡し、入口でフィールドをコールバックで先読みしない。フィールドを持つ trait を実装するクラスも欄の並びを持つ（trait の
+/// 変種の仮引数をポインタで受け取る（object_memory_plan.md 3-4 の ⅱ）: フィールドを持たない trait だけを実装するクラスは欄の並びを持つ
+/// （メソッドに `_blk` ができる）ので、受け手にしか使わない仮引数もポインタで受け取り（`_pre`）、`s.area()` は `_blk` を呼ぶ。呼ぶ側は `let` の
+/// ローカルのポインタを渡し、入口でフィールドをコールバックで先読みしない。フィールドを持つ trait を実装するクラスも欄の並びを持つ（trait の
 /// フィールドが先頭・object_memory_plan.md 3-25 の ⅱ）ので同じ。
 #[test]
 fn specialized_receivers_take_block_addresses() {
@@ -222,7 +222,7 @@ fn drive() -> float:
     let drive = body_of(&ir, "drive_impl");
     let call = drive.lines().find(|l| l.contains("@total$as.Square_pre(")).unwrap_or_else(|| panic!("{drive}"));
     assert!(!call.contains("ptr null"), "{call}");
-    // フィールドを持つ trait の実装クラスも番地で受け取る（3-25 の ⅱ・以前は受け取らなかった）
+    // フィールドを持つ trait の実装クラスもポインタで受け取る（3-25 の ⅱ・以前は受け取らなかった）
     assert!(ir.contains("@ids$as.Tagged_pre("), "{ir}");
 }
 
@@ -260,7 +260,7 @@ fn drive() -> int:
             .map(|n| body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count())
             .sum::<usize>()
     };
-    // 具体化した変種の仮引数（`Square`）は塊も受け取るので本体は `_pre`（object_memory_plan.md 3-24 の ⅲ）
+    // 具体化した変種の仮引数（`Square`）はブロックも受け取るので本体は `_pre`（object_memory_plan.md 3-24 の ⅲ）
     assert_eq!(type_tests(&body_of(&ir, "kind$as.Square_pre")), 1, "only the protocol stays");
     assert_eq!(type_tests(&body_of(&ir, "kind_impl")), 5, "the original tests every type at run time");
 }

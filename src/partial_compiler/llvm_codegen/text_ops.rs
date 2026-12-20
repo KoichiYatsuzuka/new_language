@@ -19,7 +19,7 @@ use crate::interpreter::value::owned_addr::HeapKind;
 impl<'a> GenCtx<'a> {
     /// 置き場 `slot` へ部分の並び `arr`（`ptr ..` の引数・`n` 個・[`Self::spill_text_parts`]）の連結を書く呼び出しを出す。ハンドルの部分が
     /// あれば（`has_handles`）今までのコールバック、無ければ `@_ar_concat_into`（[`text_helpers`]）。呼ぶ側から見た扱い（typed の変種・
-    /// 番地で呼ぶ変種を作れないこと・`try` の中の確かめ）は `CB_STR_CONCAT_INTO` のコールバックと同じ。
+    /// ポインタで呼ぶ変種を作れないこと・`try` の中の確かめ）は `CB_STR_CONCAT_INTO` のコールバックと同じ。
     ///
     /// 例: `s += "#" + str(i)` は `call void @_ar_concat_into(ptr %s, ptr %_text3, i32 3)`
     pub(super) fn call_concat_into(&mut self, slot: &str, arr: &str, n: usize, has_handles: bool) {
@@ -33,7 +33,7 @@ impl<'a> GenCtx<'a> {
         self.check_in_try(CB_STR_CONCAT_INTO);
     }
 
-    /// `int(<str>)`（中身の番地 `p` と長さ `len` の `i64` のレジスタ・`str_views.rs` の見るだけの値）の呼び出しを出し、結果のレジスタを返す。
+    /// `int(<str>)`（中身のポインタ `p` と長さ `len` の `i64` のレジスタ・`str_views.rs` の見るだけの値）の呼び出しを出し、結果のレジスタを返す。
     /// 呼ぶ側から見た扱いは `CB_INT_OF_TEXT` のコールバックと同じ（誤りを積みうる・アリーナに積まない）。
     ///
     /// 例: `int(s)` は `%r = call i64 @_ar_int_of_text(ptr %d, i64 %n)`
@@ -46,7 +46,7 @@ impl<'a> GenCtx<'a> {
     }
 }
 
-/// 実行時の表の欄 `field` の番地を `reg` に引く 2 行（`%rt` を使う関数の中で使う）。
+/// 実行時の表の欄 `field` のポインタを `reg` に引く 2 行（`%rt` を使う関数の中で使う）。
 fn rt_field(reg: &str, field: usize) -> String {
     let (table_ty, _, idx) = cb_gep(field);
     format!("  {reg}a = getelementptr inbounds {table_ty}, ptr %rt, i32 0, i32 {idx}\n  {reg} = load ptr, ptr {reg}a\n")
@@ -73,7 +73,7 @@ pub(super) fn text_helpers(fn_defs: &str) -> String {
 
 /// `@_ar_text_new`（中身が `cap` バイト入る空の `str` の箱・参照の数 1・書いた長さ 0。`SharedText::alloc_box` と同じ箱）の定義。
 /// 確保は `ar_init_runtime` が写した exe の確保の関数（`@_rt_malloc`・mimalloc の `mi_malloc`・object_memory_plan.md D-25・3-23 の ⅰ）を
-/// 直接呼ぶ。関数が空（放した塊に印を書くビルド）か確保できなければ、実行時の表の `CB_TEXT_ALLOC`（数える・確保できなければ止まる）。
+/// 直接呼ぶ。関数が空（放したブロックに印を書くビルド）か確保できなければ、実行時の表の `CB_TEXT_ALLOC`（数える・確保できなければ止まる）。
 /// ⚠ `cap` は 4 GiB 未満（呼ぶ側が確かめる）。
 fn text_new_helper() -> String {
     use crate::shared_text::{TEXT_CAPACITY_OFFSET, TEXT_DATA_OFFSET, TEXT_USED_OFFSET};
@@ -109,7 +109,7 @@ table:
 }
 
 /// `@_ar_text_drop`（`str` の箱 `b` の参照を 1 つ手放す・`GenCtx::emit_rc` の速い道で減らせなかったとき）の定義。最後の参照
-/// （語が 1: 共有中の bit が無い）なら exe の解放の関数（`@_rt_free`・`mi_free`・3-23 の ⅰ）で放す。ほか（共有中・放した物の印・
+/// （管理用の 8 バイトが 1: 共有中の bit が無い）なら exe の解放の関数（`@_rt_free`・`mi_free`・3-23 の ⅰ）で放す。ほか（共有中・放した物の印・
 /// 関数が空のビルド）は実行時の表の `CB_OBJ_RC_SLOW`（Rust の参照と同じ規則）。
 fn text_drop_helper() -> String {
     debug_assert_eq!(HeapKind::Str.rc_mask(), u64::MAX, "a string's reference count word has no other bits");
@@ -140,11 +140,11 @@ table:
 
 /// 連結の関数（`@_ar_concat_into` とそれが使うもの）の定義。使わなければ空。
 ///
-/// タスクの数は `ar_init_runtime` が写した番地（`@_rt_live_tasks`・3-22 の ⅱ）から読む。
+/// タスクの数は `ar_init_runtime` が写したポインタ（`@_rt_live_tasks`・3-22 の ⅱ）から読む。
 ///
 /// `@_ar_concat_into` の規則（`ar_str_concat_into` / `SharedText::join_as` と同じ・3-13 の ⅴ）:
 /// - 誤りが積まれていれば何もしない
-/// - 部分の種類は 1（定数の番地と長さ）・2（`int`）・4（`str` の欄・置き場の番地）だけを扱う。ほか（0 ハンドル・3 `float`）と空の箱はコールバック
+/// - 部分の種類は 1（定数のポインタと長さ）・2（`int`）・4（`str` の欄・置き場のポインタ）だけを扱う。ほか（0 ハンドル・3 `float`）と空の箱はコールバック
 /// - 先頭が置き場そのもの（`s += ..`）なら: 足す長さ 0 は何もしない。箱を指す値が置き場だけ（参照の数 1・共有中でない）で、タスクが無く、
 ///   余白が足りれば、箱を伸ばして書き足す
 /// - ほか: 先頭が `str` なら、足す長さ 0 はその箱を共有し、ほかは書き足しの余白を持つ箱（`roomy_capacity`）、先頭が `str` でなければ

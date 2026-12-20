@@ -1,6 +1,6 @@
-# owned_list_param_module.ar — 番地で受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ）。gate/ffi/owned_list_param.ar が読む
+# owned_list_param_module.ar — ポインタで受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ）。gate/ffi/owned_list_param.ar が読む
 #
-# `list[float]` / `list[int]` の仮引数で、本体が `append`・`len`・添字の読み書き・`for` だけで使うものは、入口で塊の番地を 1 回だけ取り、
+# `list[float]` / `list[int]` の仮引数で、本体が `append`・`len`・添字の読み書き・`for` だけで使うものは、入口でブロックのポインタを 1 回だけ取り、
 # 操作はコールバックなしで行う（外れた道は仮引数のハンドルで今までどおり）。
 
 # 回って足す（`let`）
@@ -68,7 +68,7 @@ fn fail_after(mut xs: list[float], let n: int) -> float:
             raise ValueError("stop")
     return float(len(xs))
 
-# 番地で持つ数の `list` のローカルを、番地で受け取る `mut` の仮引数へ渡す（3-11 の ⅲ・共有）
+# ポインタで持つ数の `list` のローカルを、ポインタで受け取る `mut` の仮引数へ渡す（3-11 の ⅲ・共有）
 fn grow(mut xs: list[float], let n: int) -> None:
     for i in range(n):
         xs.append(float(i))
@@ -102,7 +102,7 @@ fn pass_twice(let n: int) -> int:
     let r = into_both(ys, ys)
     return r * 100 + len(ys)
 
-# 呼ばれた側の範囲の外の書き込み（番地で渡された仮引数の外れた道は番地からハンドルを作る）
+# 呼ばれた側の範囲の外の書き込み（ポインタで渡された仮引数の外れた道はポインタからハンドルを作る）
 fn poke(mut xs: list[int], let i: int) -> None:
     xs[i] = 1
 

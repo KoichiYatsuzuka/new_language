@@ -1,10 +1,10 @@
-# blk_method_call.ar — コンパイル済みコードが raw レイアウトのクラスのメソッドを番地で呼ぶ（copy_alloc_speed_plan.md 7-14）
+# blk_method_call.ar — コンパイル済みコードが raw レイアウトのクラスのメソッドをポインタで呼ぶ（copy_alloc_speed_plan.md 7-14）
 #
 # モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/blk_method_call_module.ar
 #   2. cargo run --release -- examples/interop/blk_method_call.ar
 #
-# 受け手（`h.v` など）と `let` のクラスの引数を番地から取り、コールバックを持たない変種（`@X_blk`）で呼ぶ。呼ぶ前に
+# 受け手（`h.v` など）と `let` のクラスの引数をポインタから取り、コールバックを持たない変種（`@X_blk`）で呼ぶ。呼ぶ前に
 # 生成コードが確かめること（外れたら今までの呼び出し）:
 #   - 受け手のクラス: 本体の同じ名前・同じ並びのクラス（`V`）が入っていたら、本体のメソッドが走る
 #   ⚠ 本体の同じ名前のクラスを入れる件は、known_bugs.md #30 の後は作れない（モジュールの `mustbe` が本体のクラスを

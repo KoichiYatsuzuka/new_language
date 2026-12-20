@@ -22,7 +22,7 @@ thread_local! {
     pub(super) static ARG_SPARE: Cell<Vec<PyObject>> = const { Cell::new(Vec::new()) };
 }
 
-/// GIL を持たずに写した・捨てた `PyObjHandle` の参照の増減（オブジェクトの番地, 増やすなら真）。
+/// GIL を持たずに写した・捨てた `PyObjHandle` の参照の増減（オブジェクトのポインタ, 増やすなら真）。
 /// ⚠ `async` のタスク（別のスレッド）も写すので、プロセスで 1 つ。
 static PENDING: Mutex<Vec<(usize, bool)>> = Mutex::new(Vec::new());
 

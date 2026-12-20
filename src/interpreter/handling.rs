@@ -15,7 +15,7 @@
 // - [`HandlingStack`]: 今処理している例外 `handled` と、外側の処理の積み `outer`
 // - [`begin_handling`] / [`end_handling`]: 処理に入る・抜ける（対で呼ぶ）
 // - [`handled_exception`]: 今処理している例外の写し（送出し直し用）
-// - [`with_handled`]: 今処理している例外を写さずに見る（生成コードの `except E` の照合・`as e` の番地・3-20 の ⅸ）
+// - [`with_handled`]: 今処理している例外を写さずに見る（生成コードの `except E` の照合・`as e` のポインタ・3-20 の ⅸ）
 // - [`take_handling`] / [`put_handling`]: ジェネレータの中断・再開で、フレームの中で入った処理を外す・戻す
 
 use std::cell::RefCell;

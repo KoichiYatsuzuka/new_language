@@ -24,7 +24,7 @@ impl Interpreter {
         Self::store_copy(val)
     }
 
-    /// [`Self::copy_for_store`] の本体（インタープリターの状態を使わない・生成コードが番地で写すコールバック field 147 も呼ぶ・
+    /// [`Self::copy_for_store`] の本体（インタープリターの状態を使わない・生成コードがポインタで写すコールバック field 147 も呼ぶ・
     /// object_memory_plan.md 3-10 の ⅺ）。
     ///
     /// 格納した値は、元が `let` / 凍らせた値でも書ける（不変の印を外す・`mut` の束縛〔#51〕・`copy()` と同じ。open_bugs.md #73）。
@@ -180,7 +180,7 @@ impl Interpreter {
             Value::Instance(inst_rc) if Self::shares_instance(&inst_rc) => Value::Instance(inst_rc),
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                // raw ブロックは POD なので写すだけ（flags・raw フィールドすべて保持）。欄は写しながら新しい塊へ置く
+                // raw ブロックは POD なので写すだけ（flags・raw フィールドすべて保持）。欄は写しながら新しいブロックへ置く
                 Value::Instance(InstRef::new(InstanceData::copy_mapped(&inst, inst.class().clone(), Self::deep_copy_elem)))
             }
             Value::Dict(d) => {

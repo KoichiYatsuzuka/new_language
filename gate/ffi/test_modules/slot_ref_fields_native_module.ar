@@ -1,9 +1,9 @@
 # slot_ref_fields_native_module.ar — slot_ref_fields_native.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅴ の ①）
 #
-# 欄を持つクラスの `list` / `str` の欄を、生成コードが欄の番地のままコールバックへ渡す形: `x.f.append(v)`・`for e in x.f`（数の並び）・
+# 欄を持つクラスの `list` / `str` の欄を、生成コードが欄のポインタのままコールバックへ渡す形: `x.f.append(v)`・`for e in x.f`（数の並び）・
 # 文字列の連結の部分 `x.f`。値をアリーナに積まずに読んでも、VM と同じ値・同じ誤りになること。連結の後ろの部分が利用者のコードを
 # 動かすとき（`self.name + self.rename(..)`）は、今までどおり先に読む（読んだ後で欄が書き換わっても、つなぐのは読んだときの値）。
-# 3-1 の ⅴ の ②: `for x in self.f`（`list[クラス]` の欄は留め置きの欄で回る入口・ほかの `list` は要素を積む入口）も欄の番地で入る。
+# 3-1 の ⅴ の ②: `for x in self.f`（`list[クラス]` の欄は留め置きの欄で回る入口・ほかの `list` は要素を積む入口）も欄のポインタで入る。
 
 class Rec:
     mut name: str

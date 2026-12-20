@@ -1,4 +1,4 @@
-# native_str_fields_module.ar — コンパイル済みのコードが `str` の欄へ番地で書く（object_memory_plan.md 3-21 の ⅲ・gate/ffi/native_str_fields.ar）
+# native_str_fields_module.ar — コンパイル済みのコードが `str` の欄へポインタで書く（object_memory_plan.md 3-21 の ⅲ・gate/ffi/native_str_fields.ar）
 #
 # `obj.f = <連結>` と `obj.f += <str の式>` は、値のハンドルを作らずに欄へ書く。`obj.f = obj.f + ..` / `obj.f += ..` は、箱を持つのが欄だけ
 # なら箱の余白へ書き足す。同じ箱を指すほかの変数・要素の中身は変わらない。
@@ -75,7 +75,7 @@ fn named(let n: int) -> list[str]:
         out.append(x.name)
     return out
 
-# 数の欄を持たないクラスの仮引数（受け手のクラスは注釈で決め、塊を取るときに確かめる・3-21 の ⅴ）。同じ物を 2 つの仮引数で受けてもよい
+# 数の欄を持たないクラスの仮引数（受け手のクラスは注釈で決め、ブロックを取るときに確かめる・3-21 の ⅴ）。同じ物を 2 つの仮引数で受けてもよい
 class Note:
     mut text: str
     mut tags: list[str]

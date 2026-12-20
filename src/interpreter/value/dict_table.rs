@@ -1,9 +1,9 @@
 // value/dict_table.rs — 辞書のキーの表（object_memory_plan.md 3-3 の ⅲ）。
 //
 // 以前は `IndexMap<HKey, ()>`（中は hashbrown）で、生成コードからは引けなかった。ここではキーを挿入順のエントリの並び（`repr(C)` の
-// [`DictEntry`]: 保存したハッシュ・札つきの 16 バイトのキー〔D-13・`tagged_slot.rs`〕）に置き、要素が [`SMALL`] 個を超えたら開番地法の
+// [`DictEntry`]: 保存したハッシュ・札つきの 16 バイトのキー〔D-13・`tagged_slot.rs`〕）に置き、要素が [`SMALL`] 個を超えたら開ポインタ法の
 // 索引（位置 + 1 の `u32`・0 は空き・大きさは 2 のべきで要素の数の 2 倍以上・線形に探す）を持つ。整数のキーは札の中身が数そのもの、文字列
-// のキーは箱の番地なので、生成コードが決まった位置から読んで比べられる（3-3 の ⅳ）。値は `DictData::vals`（同じ位置）。
+// のキーは箱のポインタなので、生成コードが決まった位置から読んで比べられる（3-3 の ⅳ）。値は `DictData::vals`（同じ位置）。
 //
 // ⚠ キーの参照（文字列の箱・インスタンスなど）は表が持ち、取り除く・空にする・捨てるときに手で捨てる（エントリは `Copy`）。
 // ⚠ 生成コードが読む位置は [`DICT_ENTRIES_OFFSET`] などの定数。並びを変えたら `arc_format::OBJECT_LAYOUT` を上げること。
@@ -15,7 +15,7 @@ use super::*;
 /// この数までの表は索引を作らず前から探す（整数・文字列のキーはハッシュも取らない）。
 pub(crate) const SMALL: usize = 8;
 
-/// エントリ 1 つ（24 バイト）: 保存したハッシュと、札つきのキー（語 0 が札・語 1 が中身）。
+/// エントリ 1 つ（24 バイト）: 保存したハッシュと、札つきのキー（バイト 0〜7 が札・バイト 8〜15 が中身）。
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DictEntry {
@@ -23,7 +23,7 @@ pub(crate) struct DictEntry {
     key: [u64; 2],
 }
 
-/// [`DictEntry`] の中のキーの札の位置（バイト）。中身は次の語。
+/// [`DictEntry`] の中のキーの札の位置（バイト）。中身は次の 8 バイト。
 #[allow(dead_code)] // VS Code 拡張の解析器はネイティブ codegen を持たない
 pub(crate) const DICT_ENTRY_KEY_OFFSET: usize = std::mem::offset_of!(DictEntry, key);
 /// [`DictEntry`] の大きさ（バイト）。
@@ -34,7 +34,7 @@ pub(crate) const DICT_ENTRY_SIZE: usize = std::mem::size_of::<DictEntry>();
 ///
 /// メンバー:
 /// - `entries`（`NumVec<DictEntry>`）: 挿入順のエントリ
-/// - `index`（`NumVec<u32>`）: 開番地法の索引（要素が [`SMALL`] 個以下なら空）
+/// - `index`（`NumVec<u32>`）: 開ポインタ法の索引（要素が [`SMALL`] 個以下なら空）
 #[repr(C)]
 pub(crate) struct DictTable {
     entries: NumVec<DictEntry>,
@@ -227,7 +227,7 @@ impl DictTable {
         self.index[i] = pos as u32 + 1;
     }
 
-    /// 索引から位置 `pos` を抜き、続く塊を詰める（線形に探す表の、墓標を残さない消し方）。
+    /// 索引から位置 `pos` を抜き、続くブロックを詰める（線形に探す表の、墓標を残さない消し方）。
     fn index_remove(&mut self, hash: u64, pos: usize) {
         let mask = self.index.len() - 1;
         let mut i = hash as usize & mask;

@@ -62,8 +62,8 @@ impl<'a> GenCtx<'a> {
     /// 呼ばれる側が `let` で受ける仮引数・`let self` には、`mut` の値を複製して渡す（D-8・1-5）。
     /// ⚠ 以前はどちらの直接呼び出しも複製せず、`mut` の値を `let` で受けたメソッドが返した値が
     /// 呼び出し元のその後の書き換えで一緒に変わった（§0.3 ⑤）。
-    /// `recv_blk`: 呼ぶ側が表で確かめた受け手 `oh` の塊（受け手の塊を受け取るメソッドだけ）。あれば `let self` の写しを番地で作りうる
-    /// （[`GenCtx::copy_for_let_with_block`]・3-24 の ⅱ）。戻り値の 3 つ目は、そのとき呼ばれる側へ渡す塊。
+    /// `recv_blk`: 呼ぶ側が表で確かめた受け手 `oh` のブロック（受け手のブロックを受け取るメソッドだけ）。あれば `let self` の写しをポインタで作りうる
+    /// （[`GenCtx::copy_for_let_with_block`]・3-24 の ⅱ）。戻り値の 3 つ目は、そのとき呼ばれる側へ渡すブロック。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn method_call_operands(
         &mut self,
@@ -84,7 +84,7 @@ impl<'a> GenCtx<'a> {
         let (recv, recv_copy_blk) = self.copy_for_let_with_block(oh, ot, object, callee_mut(0), true, sym, false, recv_blk);
         let mut out = Vec::new();
         for (i, ((v, vt), a)) in arg_exprs.iter().zip(args).enumerate() {
-            // 番地で渡す引数は写さない（`let` の変数・作りたての値。ハンドルは速い道なら 0・3-10 の ⅻ）
+            // ポインタで渡す引数は写さない（`let` の変数・作りたての値。ハンドルは速い道なら 0・3-10 の ⅻ）
             if arg_blocks.get(i).is_some_and(Option::is_some) {
                 out.push(format!("i64 {v}"));
                 continue;
@@ -128,7 +128,7 @@ impl<'a> GenCtx<'a> {
     /// ⚠ 「積まない」は呼ばれた側の本体が積む箇所（`push_sites`）を出さないこと。積む箇所に数えないコールバックが
     ///   走らせた利用者のコードの入れ子のネイティブ呼び出しは、その呼び出しが抜けるときに自分で巻き戻す（known_bugs.md #25）。
     ///
-    /// `pre`: 番地を受け取る変種（`@{sym}_pre`・copy_alloc_speed_plan.md 7-19）へ渡すもの（[`PreArgs`]）。
+    /// `pre`: ポインタを受け取る変種（`@{sym}_pre`・copy_alloc_speed_plan.md 7-19）へ渡すもの（[`PreArgs`]）。
     /// `self` の入れ子の受け手は、呼ぶ直前に、この関数が覚えている同じ（属性, クラス）の置き場を読んで渡す（覚えていなければ空）。
     ///
     /// 周ごとに巻き戻すループの本体では、ハンドルを返す呼び出しの後の巻き戻しを省き、ループの巻き戻しに任せる
@@ -141,7 +141,7 @@ impl<'a> GenCtx<'a> {
             Some(_) => false,
         };
         // 印を付けたメソッドの呼び出し（`_own`）で、呼ばれた側が自分で巻き戻すなら（3-14 の ⅴ）、自由関数の [`Self::call_own`] と同じく
-        // 保存点を取らず、番地が null のときだけ積んだと数える（3-24 の ⅹⅹⅳ）
+        // 保存点を取らず、ポインタが null のときだけ積んだと数える（3-24 の ⅹⅹⅳ）
         let own_rewinds = self.own_call.as_deref() == Some(sym)
             && !matches!(ret, Ty::Float | Ty::Int)
             && self.owned_ret_fns.contains_key(sym)
@@ -185,14 +185,14 @@ impl<'a> GenCtx<'a> {
                     };
                     ps.push_str(&format!(", ptr {v}"));
                 }
-                // 番地で受け取る仮引数の番地（3-10 の ⅲ・`_pre` の追加の仮引数の最後）
+                // ポインタで受け取る仮引数のポインタ（3-10 の ⅲ・`_pre` の追加の仮引数の最後）
                 for (i, c) in self.addr_params.get(sym).cloned().unwrap_or_default().iter().enumerate() {
                     if c.is_some() {
                         let b = pre.param_blocks.get(i).cloned().flatten().unwrap_or_else(|| "null".to_string());
                         ps.push_str(&format!(", ptr {b}"));
                     }
                 }
-                // 塊も受け取る仮引数の塊（3-24 の ⅲ・番地で受け取る仮引数の後）
+                // ブロックも受け取る仮引数のブロック（3-24 の ⅲ・ポインタで受け取る仮引数の後）
                 for x in self.arg_blk_tail(sym, &pre.arg_blocks) {
                     ps.push_str(&format!(", {x}"));
                 }
@@ -200,7 +200,7 @@ impl<'a> GenCtx<'a> {
             }
             None => (format!("@{sym}_impl"), params.to_string()),
         };
-        // 呼ぶ側の置き場へ書かせる呼び出し（3-13 の ⅲ・`str_returns.rs`）: `@{sym}_str` に `_pre` の引数（番地を渡さない呼び出しは空の番地）と
+        // 呼ぶ側の置き場へ書かせる呼び出し（3-13 の ⅲ・`str_returns.rs`）: `@{sym}_str` に `_pre` の引数（ポインタを渡さない呼び出しは空のポインタ）と
         // 置き場を渡す。戻り値は書いた印かハンドル（誤り）で、呼ぶ側が見る
         if self.str_call_slot.as_ref().is_some_and(|(s, _)| s == sym) && ret == Ty::Handle {
             let (_, slot) = self.str_call_slot.take().expect("checked");
@@ -258,8 +258,8 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// [`Self::call_impl`] の、戻り値を持っている番地で返すメソッドの版（3-10 の ⅻ）。`callee` / `params` は `_pre` か `_impl` を呼ぶ形で、
-    /// `_own` は `_pre` があればそれと同じ仮引数、無ければ `_impl` と同じ（`_impl` を呼ぶ形で `_pre` の番地の仮引数があれば空を足す）。
+    /// [`Self::call_impl`] の、戻り値を持っているポインタで返すメソッドの版（3-10 の ⅻ）。`callee` / `params` は `_pre` か `_impl` を呼ぶ形で、
+    /// `_own` は `_pre` があればそれと同じ仮引数、無ければ `_impl` と同じ（`_impl` を呼ぶ形で `_pre` のポインタの仮引数があれば空を足す）。
     /// 結果は [`Self::call_own`] と同じく生成の形（`owned_built`）。
     /// `rewinds_itself`: 呼ばれた側が自分で巻き戻す（呼ぶ側は保存点を取っていない・[`Self::note_own_call_after`] で数える）。
     fn call_own_with(&mut self, sym: &str, callee: &str, params: &str, save: Option<CallSave>, class: &str, rewinds_itself: bool) -> (String, Ty) {
@@ -267,13 +267,13 @@ impl<'a> GenCtx<'a> {
         if callee.ends_with("_impl") {
             let extras = self.addr_params.get(sym).map_or(0, |v| v.iter().filter(|c| c.is_some()).count())
                 + usize::from(self.self_block_fns.contains(sym))
-                // 子の番地の仮引数は `mut self` のメソッドだけ（`function.rs`）
+                // 子のポインタの仮引数は `mut self` のメソッドだけ（`function.rs`）
                 + if self.fn_sigs.get(sym).and_then(|s| s.param_mutabilities.first().copied()) == Some(true) {
                     self.pre_lists.get(sym).map_or(0, Vec::len)
                 } else {
                     0
                 }
-                // 塊も受け取る仮引数（3-24 の ⅲ）
+                // ブロックも受け取る仮引数（3-24 の ⅲ）
                 + self.arg_blk_tail(sym, &[]).len();
             for _ in 0..extras {
                 ps.push_str(", ptr null");
@@ -289,7 +289,7 @@ impl<'a> GenCtx<'a> {
             self.note_own_call_after(&blk);
         }
         let h = self.rewind_after_call(save, Some(&raw));
-        // 例外なら番地は null（呼ばれた側が放した）
+        // 例外ならポインタは null（呼ばれた側が放した）
         self.check_exc_after_call(sym, (&raw, Ty::Handle));
         let al = self.new_temp_owned_slot(super::super::owned::ObjTy::Instance(class.to_string()));
         self.ec(&format!("store ptr {blk}, ptr {al}"));
@@ -306,7 +306,7 @@ impl<'a> GenCtx<'a> {
     ///   ループの戻り口）まで残る。周ごとに増えはしない。
     /// ⚠ 生値（`int` / `float`）を返す呼び出しは任せない: 今までの巻き戻し（残す値 0）は積む箇所に数えないので、任せると
     ///   この関数が積む関数（`pushing_fns`）に変わり、呼ぶ側の巻き戻しが増える。
-    /// ⚠ typed 変種・番地で呼ぶ変種はコールバックを使えないので、ここでは変えない（`call_cb` が作れなかった印を付ける）。
+    /// ⚠ typed 変種・ポインタで呼ぶ変種はコールバックを使えないので、ここでは変えない（`call_cb` が作れなかった印を付ける）。
     ///
     /// 例: `for b in w.bodies: total += len(b.label())`（速度の調査のベンチの k4）の `label` の呼び出しは `CB_ARENA_SAVE` / `CB_ARENA_COMPACT` を出さない。
     pub(in crate::partial_compiler::llvm_codegen) fn loop_rewinds_calls(&self, sym: &str) -> bool {
@@ -325,7 +325,7 @@ impl<'a> GenCtx<'a> {
         self.pushing_fns.contains(&self.cur_fn) && self.loop_rewinds_here()
     }
 
-    /// いちばん内側のループが周ごとに巻き戻し、ここでコールバックを使える（typed・番地で呼ぶ変種・届かない位置でない）か。
+    /// いちばん内側のループが周ごとに巻き戻し、ここでコールバックを使える（typed・ポインタで呼ぶ変種・届かない位置でない）か。
     fn loop_rewinds_here(&self) -> bool {
         !self.typed_mode
             && !self.blk_mode
@@ -341,9 +341,9 @@ impl<'a> GenCtx<'a> {
         self.emit_module_fn_call_with(name, args, arg_exprs, &[], None)
     }
 
-    /// [`Self::emit_module_fn_call`] の、番地で受け取る仮引数（3-10 の ⅲ）へ番地を渡す版。`blocks[i]` が `Some` の引数は、その番地を
+    /// [`Self::emit_module_fn_call`] の、ポインタで受け取る仮引数（3-10 の ⅲ）へポインタを渡す版。`blocks[i]` が `Some` の引数は、そのポインタを
     /// `_pre` の `ptr %_bpa{i}` へ渡し、ハンドル（`0` でありうる）は写さずに渡す（`owned_locals.rs` の先頭）。
-    /// `own` が `Some(クラス)` なら、戻り値を持っている番地で返す変種 `@{name}_own` を呼ぶ（3-10 の ⅳ・[`Self::call_own`]）。
+    /// `own` が `Some(クラス)` なら、戻り値を持っているポインタで返す変種 `@{name}_own` を呼ぶ（3-10 の ⅳ・[`Self::call_own`]）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_module_fn_call_with(
         &mut self,
         name: &str,
@@ -368,7 +368,7 @@ impl<'a> GenCtx<'a> {
             })
             .collect();
         let save = self.finish_call_save(outer);
-        // 塊も受け取る仮引数（3-24 の ⅲ）へ渡す塊（自由関数は引数の位置が仮引数の位置）
+        // ブロックも受け取る仮引数（3-24 の ⅲ）へ渡すブロック（自由関数は引数の位置が仮引数の位置）
         let arg_blocks = self.arg_blk_operands(name, 0, arg_exprs, &ops);
         if let Some(class) = own {
             return self.call_own(name, &ops.join(", "), save, blocks, &arg_blocks, class);
@@ -384,24 +384,24 @@ impl<'a> GenCtx<'a> {
     }
 }
 
-/// 番地を受け取る変種（`@{sym}_pre`）の追加の引数（[`GenCtx::call_impl`]）。並びは呼ばれる側の `_pre` の仮引数と同じ:
-/// 受け手の塊（[`GenCtx::self_block_fns`] のメソッドだけ・object_memory_plan.md 3-1 の ⅱ）、`self` の入れ子の受け手（7-19）。
+/// ポインタを受け取る変種（`@{sym}_pre`）の追加の引数（[`GenCtx::call_impl`]）。並びは呼ばれる側の `_pre` の仮引数と同じ:
+/// 受け手のブロック（[`GenCtx::self_block_fns`] のメソッドだけ・object_memory_plan.md 3-1 の ⅱ）、`self` の入れ子の受け手（7-19）。
 pub(in crate::partial_compiler::llvm_codegen) struct PreArgs {
-    /// 受け手の塊（`ptr` の値・空なら `null`）。呼ばれる側が受け手の塊を受け取らないなら `None`
+    /// 受け手のブロック（`ptr` の値・空なら `null`）。呼ばれる側が受け手のブロックを受け取らないなら `None`
     pub self_block: Option<String>,
     /// 呼ばれる側の `pre_lists` の並び（属性, 子のクラス）
     pub children: Vec<(String, String)>,
-    /// 受け手がこの関数の `self` の今の値そのものなら真（子の塊をこの関数の置き場から渡す）。偽なら全部空
+    /// 受け手がこの関数の `self` の今の値そのものなら真（子のブロックをこの関数の置き場から渡す）。偽なら全部空
     pub children_from_self: bool,
-    /// 番地で受け取る仮引数（`GenCtx::addr_params`・3-10 の ⅲ）へ渡す番地（仮引数の位置ごと。自由関数は引数の位置。無ければ空を渡す）
+    /// ポインタで受け取る仮引数（`GenCtx::addr_params`・3-10 の ⅲ）へ渡すポインタ（仮引数の位置ごと。自由関数は引数の位置。無ければ空を渡す）
     pub param_blocks: Vec<Option<String>>,
-    /// 塊も受け取る仮引数（`GenCtx::arg_blk_params`・3-24 の ⅲ）へ渡す塊（仮引数の位置ごと。無ければ空を渡す・[`GenCtx::arg_blk_operands`]）
+    /// ブロックも受け取る仮引数（`GenCtx::arg_blk_params`・3-24 の ⅲ）へ渡すブロック（仮引数の位置ごと。無ければ空を渡す・[`GenCtx::arg_blk_operands`]）
     pub arg_blocks: Vec<Option<String>>,
 }
 
 impl<'a> GenCtx<'a> {
-    /// 塊も受け取る仮引数（[`GenCtx::arg_blk_params`]・object_memory_plan.md 3-24 の ⅲ）へ渡す `_pre` の追加の引数（`ptr ..`・仮引数の
-    /// 位置の順・番地で受け取る仮引数の後に並べる）。`blocks` は仮引数の位置ごとの塊（無い位置は空を渡す）。
+    /// ブロックも受け取る仮引数（[`GenCtx::arg_blk_params`]・object_memory_plan.md 3-24 の ⅲ）へ渡す `_pre` の追加の引数（`ptr ..`・仮引数の
+    /// 位置の順・ポインタで受け取る仮引数の後に並べる）。`blocks` は仮引数の位置ごとのブロック（無い位置は空を渡す）。
     ///
     /// 例: `grow(let self, mut other: Box)` で `other` が受け取るなら、`blocks` が `[None, Some("%_r9")]` のとき `["ptr %_r9"]`
     pub(in crate::partial_compiler::llvm_codegen) fn arg_blk_tail(&self, sym: &str, blocks: &[Option<String>]) -> Vec<String> {
@@ -414,13 +414,13 @@ impl<'a> GenCtx<'a> {
             .collect()
     }
 
-    /// 呼ばれる側 `sym` の塊も受け取る仮引数（3-24 の ⅲ）へ渡す塊を、仮引数の位置ごとに作る。`first` は `vals[0]` の仮引数の位置
+    /// 呼ばれる側 `sym` のブロックも受け取る仮引数（3-24 の ⅲ）へ渡すブロックを、仮引数の位置ごとに作る。`first` は `vals[0]` の仮引数の位置
     /// （自由関数は 0・メソッドは受け手の次の 1）。`vals[k]` は評価した引数、`ops[k]` はその被演算子（`let` 仮引数へ写したなら写し）。
-    /// 引数がローカル変数を読んだばかりの値（[`GenCtx::fresh_var_of`]）なら、その変数の覚えた塊（無ければここで取って覚える・
-    /// [`GenCtx::emit_block_ptr`]: 表で確かめた、そのハンドルの塊）を渡す。被演算子が写しうる値なら、実行時に同じハンドルだった（写さなかった）
-    /// ときだけ渡す（写しは新しい欄に積むので、ハンドルが同じなら同じインスタンス）。ほかの引数と typed・番地で呼ぶ変種の中では渡さない（空）。
+    /// 引数がローカル変数を読んだばかりの値（[`GenCtx::fresh_var_of`]）なら、その変数の覚えたブロック（無ければここで取って覚える・
+    /// [`GenCtx::emit_block_ptr`]: 表で確かめた、そのハンドルのブロック）を渡す。被演算子が写しうる値なら、実行時に同じハンドルだった（写さなかった）
+    /// ときだけ渡す（写しは新しい欄に積むので、ハンドルが同じなら同じインスタンス）。ほかの引数と typed・ポインタで呼ぶ変種の中では渡さない（空）。
     ///
-    /// 例: ループの中の `b.grow(b)` は、受け手の塊と同じ `b` の置き場の塊を `other` へ渡す（呼ばれた側は `CB_INST_BLOCK` を呼ばない）
+    /// 例: ループの中の `b.grow(b)` は、受け手のブロックと同じ `b` の置き場のブロックを `other` へ渡す（呼ばれた側は `CB_INST_BLOCK` を呼ばない）
     pub(in crate::partial_compiler::llvm_codegen) fn arg_blk_operands(
         &mut self,
         sym: &str,
@@ -476,7 +476,7 @@ impl<'a> GenCtx<'a> {
         self.spec_callee_at(func as *const Expr as usize)
     }
 
-    /// [`Self::spec_callee`] の、`func` の式の番地で引く版（走査が覚えた呼び出し・3-4 の ⅱ）。
+    /// [`Self::spec_callee`] の、`func` の式のポインタで引く版（走査が覚えた呼び出し・3-4 の ⅱ）。
     pub(in crate::partial_compiler::llvm_codegen) fn spec_callee_at(&self, func_addr: usize) -> Option<String> {
         let own = self.spec_calls.get(&(self.lift_fn.clone(), func_addr));
         let base = || self.spec_calls.get(&(spec::base_symbol(&self.lift_fn).to_string(), func_addr));
@@ -484,7 +484,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 受け手のクラスが `class` のメソッドの呼び出し `x.method(args)` で呼ぶシンボル: 仮引数を具体化したメソッドの変種があればそれ
-    /// （object_memory_plan.md 3-4 の ⅳ の ③・表は引数の並びの番地で引く）、無ければ `C__method`。変種は受け手のクラスが表を作ったときと
+    /// （object_memory_plan.md 3-4 の ⅳ の ③・表は引数の並びのポインタで引く）、無ければ `C__method`。変種は受け手のクラスが表を作ったときと
     /// 同じときだけ使う。
     ///
     /// 例: `b.hit(sq)`（`b: Ball`・`hit(let self, let s: Shape)`・`sq: Square`）は `"Ball__hit$as.Square"`

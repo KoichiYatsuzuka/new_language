@@ -1,4 +1,4 @@
-# native_operator_owned.ar — クラスの演算子のメソッドの結果を持っている番地で受け取る（object_memory_plan.md 3-24 の ⅹⅹⅳ）
+# native_operator_owned.ar — クラスの演算子のメソッドの結果を持っているポインタで受け取る（object_memory_plan.md 3-24 の ⅹⅹⅳ）
 import test_modules.native_operator_owned_module as m
 from ..lib.check import check_eq
 

@@ -49,7 +49,7 @@ fn borrows_and_replace_follow_refcell_rules() {
     assert_eq!(a.borrow().len(), 2);
 }
 
-/// 塊の頭は 2 語（管理用の語・型の記述）で、語 1 は組み込みの型の記述（D-5・D-13・2-4 の ② ⅳ）。
+/// ブロックの頭は 16 バイト（管理用の 8 バイト・型記述子）で、バイト 8〜15 は組み込みの型記述子（D-5・D-13・2-4 の ② ⅳ）。
 #[test]
 fn coll_block_head_is_the_word_and_the_type_descriptor() {
     let a = ListRef::new(vec![]);

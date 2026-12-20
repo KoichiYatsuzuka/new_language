@@ -1,5 +1,5 @@
-# except_exc_class_desc.ar — コンパイル済みのモジュールの例外のクラスの記述（object_memory_plan.md 3-20 の ⅵ）: 組み込みの `Error` を
-# 実装するクラスにも DLL が記述を出し、`except E` は記述の番地で照らす。結果は名前で照らしていたときと同じ。
+# except_exc_class_desc.ar — コンパイル済みのモジュールの例外のクラスの型記述子（object_memory_plan.md 3-20 の ⅵ）: 組み込みの `Error` を
+# 実装するクラスにも DLL が型記述子を出し、`except E` は型記述子のポインタで照らす。結果は名前で照らしていたときと同じ。
 import test_modules.except_exc_desc_module as m
 from ..lib.check import check_eq
 

@@ -1,4 +1,4 @@
-# native_slot_reads.ar — 数でないフィールドを欄から番地で読む（object_memory_plan.md 3-24 の ⅶ）
+# native_slot_reads.ar — 数でないフィールドを欄からポインタで読む（object_memory_plan.md 3-24 の ⅶ）
 import test_modules.native_slot_reads_module as m
 from ..lib.check import check_eq
 

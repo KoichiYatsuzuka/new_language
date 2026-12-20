@@ -11,9 +11,9 @@
 // 頼り方（[`CbUse`]）:
 // - `Handle`: アリーナのハンドルを受け取るか返す（値をインタープリターの表で受け渡す）
 // - `Arena`: アリーナの保存点・巻き戻し（ハンドルを使うから要る）
-// - `Bridge`: 番地とハンドルの変換（番地で持つ値をハンドルの道へ渡す所）
+// - `Bridge`: ポインタとハンドルの変換（ポインタで持つ値をハンドルの道へ渡す所）
 // - `Interp`: ハンドルは使わないが、インタープリターの状態（大域・クラスの名前の表・タスク）を引く
-// - `Runtime`: 番地・数・誤りの印だけを使う（インタープリターなしの実行時の部品として残る見込みのもの）
+// - `Runtime`: ポインタ・数・誤りの印だけを使う（インタープリターなしの実行時の部品として残る見込みのもの）
 
 use std::collections::BTreeMap;
 use super::*;
@@ -149,11 +149,11 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_SET_SLICE, "SET_SLICE", Handle),
     (CB_MAKE_SEQ, "MAKE_SEQ", Handle),
     (CB_RAISE_VALUE, "RAISE_VALUE", Handle),
-    // インスタンスの `raise <値>`: 借りた番地を受け取り、例外を組むのにインタープリターを引かない（3-20 の ⅷ）
+    // インスタンスの `raise <値>`: 借りたポインタを受け取り、例外を組むのにインタープリターを引かない（3-20 の ⅷ）
     (CB_RAISE_AT, "RAISE_AT", Runtime),
     (CB_CATCH_EXCEPTION, "CATCH_EXCEPTION", Handle),
     (CB_EXC_MATCH, "EXC_MATCH", Handle),
-    // `except` の入口・照合・`as e` の番地・裸の `raise`（3-20 の ⅸ）: 処理している例外の積みと誤りの欄だけを使う。インタープリターの
+    // `except` の入口・照合・`as e` のポインタ・裸の `raise`（3-20 の ⅸ）: 処理している例外の積みと誤りの欄だけを使う。インタープリターの
     // 道の誤り（文字列・CPython の例外）は入口が積んだまま返し、生成コードが CATCH_EXCEPTION へ回る
     (CB_CATCH_PENDING, "CATCH_PENDING", Runtime),
     (CB_HANDLED_IS, "HANDLED_IS", Runtime),
@@ -203,12 +203,12 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_COPY_FOR_STORE, "COPY_FOR_STORE", Runtime),
     // インタープリターの状態を使わない確保
     (CB_ALLOC_LIST, "ALLOC_LIST", Runtime),
-    // `str` の置き場へ連結を書く: 部分が定数・数・欄や置き場の番地だけならインタープリターなしで動く（149）、ハンドルを含めばハンドル（150）
+    // `str` の置き場へ連結を書く: 部分が定数・数・欄や置き場のポインタだけならインタープリターなしで動く（149）、ハンドルを含めばハンドル（150）
     (CB_STR_CONCAT_INTO, "STR_CONCAT_INTO", Runtime),
     (CB_STR_CONCAT_INTO_H, "STR_CONCAT_INTO_H", Handle),
     // 置き場の値をハンドルにする
     (CB_STR_SLOT_HANDLE, "STR_SLOT_HANDLE", Bridge),
-    // 文字列の中身（番地・長さ）を数にする
+    // 文字列の中身（ポインタ・長さ）を数にする
     (CB_INT_OF_TEXT, "INT_OF_TEXT", Runtime),
     // ハンドルから文字列を借りる
     (CB_STR_BORROW, "STR_BORROW", Bridge),

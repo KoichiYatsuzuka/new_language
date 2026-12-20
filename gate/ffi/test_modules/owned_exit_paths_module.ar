@@ -1,7 +1,7 @@
-# owned_exit_paths_module.ar — 持っている番地の後始末の道（object_memory_plan.md 3-9）。gate/ffi/owned_exit_paths.ar が読む
+# owned_exit_paths_module.ar — 持っているポインタの後始末の道（object_memory_plan.md 3-9）。gate/ffi/owned_exit_paths.ar が読む
 #
 # どの関数も、物（インスタンス・list・dict・set・str）を `let` / `mut` の変数に持ったまま、いろいろな道で抜ける。
-# 印つき（AR_OWNED_ADDR_TEST=1）でコンパイルすると、変数の物を持っている番地でも持ち、抜ける道ごとに手放す
+# 印つき（AR_OWNED_ADDR_TEST=1）でコンパイルすると、変数の物を持っているポインタでも持ち、抜ける道ごとに手放す
 # （scripts/obj_census.ps1 -OwnedTest が、手放し忘れ・2 回の手放しを数で見つける）。印なしでは今までの生成コード。
 
 class Cell:

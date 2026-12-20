@@ -1,7 +1,7 @@
 // value/list_data/num_vec.rs — `list[float]` / `list[int]` の数の並び `NumVec`（object_memory_plan.md 3-3 の ⅰ）。
 //
-// 中身は `Vec<T>` と同じ（大域の確保器で取った領域・長さ・容量）だが、3 語の並びを `repr(C)` で決めてある（`Vec` の欄の並びは
-// 決まっていない）。生成コードが決まった位置から長さ・容量・領域の番地を読み、容量の内なら要素を書いて長さを 1 つ足す
+// 中身は `Vec<T>` と同じ（大域の確保器で取った領域・長さ・容量）だが、24 バイトの並びを `repr(C)` で決めてある（`Vec` の欄の並びは
+// 決まっていない）。生成コードが決まった位置から長さ・容量・領域のポインタを読み、容量の内なら要素を書いて長さを 1 つ足す
 // （`llvm_codegen/coll_inline.rs`）。容量を超える追加・挿入・取り除きなどは、いったん `Vec` に戻して `Vec` のメソッドで行う
 // （[`NumVec::with_vec`]）。
 //
@@ -13,7 +13,7 @@ use std::ptr::NonNull;
 /// 数の並び（要素は `f64` か `i64`・`Copy` で捨てる処理が要らない）。
 ///
 /// メンバー:
-/// - `ptr`（`NonNull<T>`）: 領域の先頭の番地（容量 0 なら領域を指さない番地。`Vec` と同じ）
+/// - `ptr`（`NonNull<T>`）: 領域の先頭のポインタ（容量 0 なら領域を指さないポインタ。`Vec` と同じ）
 /// - `len`（`usize`）: 要素の数
 /// - `cap`（`usize`）: 領域に入る要素の数
 ///
@@ -35,7 +35,7 @@ pub(crate) struct NumVec<T: Copy> {
     cap: usize,
 }
 
-/// [`NumVec`] の中の、領域の先頭の番地の位置（バイト）。
+/// [`NumVec`] の中の、領域の先頭のポインタの位置（バイト）。
 pub(crate) const NUM_VEC_PTR_OFFSET: usize = std::mem::offset_of!(NumVec<f64>, ptr);
 /// [`NumVec`] の中の、要素の数の位置（バイト）。
 pub(crate) const NUM_VEC_LEN_OFFSET: usize = std::mem::offset_of!(NumVec<f64>, len);

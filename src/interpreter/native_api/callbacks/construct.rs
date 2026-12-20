@@ -54,9 +54,9 @@ pub(super) extern "C" fn ar_leave_method_ctx(token: i64) {
 /// 型検査の注釈で受け手のクラスを決めた直接呼び出しの前のガード（field 64・native_object_access_plan.md 3-2・D-2）。
 ///
 /// 注釈はヒントであって意味論の根拠ではない（`list[T]` の要素・`new_type` など、実行時に保証されない型がある）
-/// ので、受け手が本当にそのクラスのインスタンスか（クラスの記述）と、`mut self` のメソッドなら不変インスタンスでないかを
+/// ので、受け手が本当にそのクラスのインスタンスか（クラスの型記述子）と、`mut self` のメソッドなら不変インスタンスでないかを
 /// 確かめる。外れたら 0 を返し、生成コードは名前による呼び出し（`ar_call_method_m`）へ回る（そちらが正しく
-/// 振り分け、必要ならエラーを出す）。クラスの記述の番地は箇所ごとのセルに 1 回だけ名前で引いて覚える（0 = まだ）。
+/// 振り分け、必要ならエラーを出す）。クラスの型記述子のポインタは箇所ごとのセルに 1 回だけ名前で引いて覚える（0 = まだ）。
 /// 名前で引けなければ（シャドウなど）0 のまま返す＝毎回名前による呼び出し（遅いが正しい）。
 pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class_len: i32, cell: *mut u64, need_mutable: i32) -> i32 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -117,7 +117,7 @@ pub(super) extern "C" fn ar_construct(name_ptr: *const u8, name_len: i32, args_p
 }
 
 /// `Class(args)` の呼び出し箇所ごとのセルつき版（field 70・native_object_access_plan.md 10-2・D-11）。セルに前回の
-/// クラスの記述の番地（`ClassPtr::addr`）が入っていて、インタープリタの表（`native_classes`）にあれば、名前の検査も名前で引くことも
+/// クラスの型記述子のポインタ（`ClassPtr::addr`）が入っていて、インタープリタの表（`native_classes`）にあれば、名前の検査も名前で引くことも
 /// しない。無ければ（最初の 1 回・ワーカーの最初の 1 回）`ar_construct` と同じく名前で引き、表とセルを埋める。
 /// ⚠ 以前（field 67）は生成のたびに名前を UTF-8 として検査し、`get_var` で引いていた（1 回 約 80 ns）。
 /// 同じ箇所の名前はいつも同じクラスを指す（モジュールの最上位のクラスは束縛し直せない・ローカルに同名があれば
@@ -223,7 +223,7 @@ pub(super) extern "C" fn ar_construct_args_built(
     ar_construct_ic(cell, name_ptr, name_len, handles.as_ptr(), n_args, mut_mask)
 }
 
-/// field 133（object_memory_plan.md 3-1 の ⅳ の ②）: `ar_new_instance`（field 83）で作ったインスタンス `h` に、生成コードが番地へ
+/// field 133（object_memory_plan.md 3-1 の ⅳ の ②）: `ar_new_instance`（field 83）で作ったインスタンス `h` に、生成コードがポインタへ
 /// 書かない引数（`skip` の bit i が 0 の引数 i）を、合成した `__init__` と同じ規則で格納する（`Interpreter::store_auto_rest`）。
 /// 引数の並び・`mut_mask`・`fresh`・`built` は field 132（`ar_construct_args_built`）と同じ。
 /// 戻り値: 1 = 格納した（誤りが起きたら積んである）・0 = 何もしなかった（直接格納で作れないクラス・`__cast__` が起きうる引数。生成コードは
@@ -245,8 +245,8 @@ pub(super) extern "C" fn ar_init_slots(
     init_slots_of(inst, args, n_args, mut_mask, fresh, built, skip)
 }
 
-/// field 144: [`ar_init_slots`] と同じ格納を、アリーナに積んでいないインスタンス（[`ar_alloc_instance`] が返した持っている番地 `p`）へ
-/// 行う（object_memory_plan.md 3-10 の ⅰ）。番地の参照は生成コードが持ったまま（ここでは借りるだけ）。戻り値も同じ。
+/// field 144: [`ar_init_slots`] と同じ格納を、アリーナに積んでいないインスタンス（[`ar_alloc_instance`] が返した持っているポインタ `p`）へ
+/// 行う（object_memory_plan.md 3-10 の ⅰ）。ポインタの参照は生成コードが持ったまま（ここでは借りるだけ）。戻り値も同じ。
 pub(super) extern "C" fn ar_init_slots_at(
     p: *mut u64,
     args: *const ArArg,
@@ -256,7 +256,7 @@ pub(super) extern "C" fn ar_init_slots_at(
     built: u32,
     skip: u32,
 ) -> i32 {
-    // SAFETY: 生成コードが持っている番地（生きているインスタンス）。作った参照は格納の後に捨てる（数は戻る）
+    // SAFETY: 生成コードが持っているポインタ（生きているインスタンス）。作った参照は格納の後に捨てる（数は戻る）
     let inst = (!p.is_null()).then(|| unsafe { crate::interpreter::InstRef::clone_from_block(p) });
     init_slots_of(inst, args, n_args, mut_mask, fresh, built, skip)
 }
@@ -306,7 +306,7 @@ fn init_slots_of(
 }
 
 /// 生成の引数 1 つ（`ArArg`）の値。ハンドルは作りたての印 `fresh` があれば欄から取り出す（[`take_handle`]）。種類 3（`list` の借りた
-/// 塊の番地・object_memory_plan.md 3-7 の ③）は参照を 1 つ足した値にする（番地は生成コードが持ったまま）。
+/// ブロックのポインタ・object_memory_plan.md 3-7 の ③）は参照を 1 つ足した値にする（ポインタは生成コードが持ったまま）。
 fn ar_arg_value(a: &ArArg, fresh: bool) -> Value {
     match a.kind {
         1 => Value::Int(a.a),
@@ -314,8 +314,8 @@ fn ar_arg_value(a: &ArArg, fresh: bool) -> Value {
         3 => {
             use crate::interpreter::value::owned_addr::{self, HeapKind};
             let p = a.a as *mut u64;
-            // 塊が空なのは作る所で誤りが積まれていたときだけで、そのときは格納まで来ない
-            // SAFETY: 空でなければ、生成コードが持っている生きている `list` の塊の番地
+            // ブロックが空なのは作る所で誤りが積まれていたときだけで、そのときは格納まで来ない
+            // SAFETY: 空でなければ、生成コードが持っている生きている `list` のブロックのポインタ
             match (!p.is_null()).then(|| unsafe { owned_addr::to_value(p, HeapKind::List) }).flatten() {
                 Some(v) => v,
                 None => {
@@ -518,7 +518,7 @@ fn cell_class(
     interp: &crate::interpreter::Interpreter,
     packed: u64,
 ) -> Option<&std::rc::Rc<crate::interpreter::ClassValue>> {
-    // SAFETY: セルに入れるのは [`remember_site_class`] が書いた `ClassPtr::addr` だけ（記述は解放しない）
+    // SAFETY: セルに入れるのは [`remember_site_class`] が書いた `ClassPtr::addr` だけ（型記述子は解放しない）
     let desc = unsafe { crate::interpreter::ClassPtr::from_addr(packed as usize) }?;
     interp.native_classes.get(&desc)
 }
@@ -564,13 +564,13 @@ fn site_class(
 }
 
 /// 合成した `__init__` で作るインスタンスを、引数を格納する前の状態で作ってアリーナに積む（field 83・
-/// copy_alloc_speed_plan.md 7-11）。生成コードはこのあと数値の引数を番地 `*out` へ直接書き、初期化の印を立てる。これは
+/// copy_alloc_speed_plan.md 7-11）。生成コードはこのあと数値の引数をポインタ `*out` へ直接書き、初期化の印を立てる。これは
 /// `store_auto_init` が `store_field_checked` で行う格納と同じ結果になる: 作ったばかりのインスタンスは不変でなく、どの slot も
 /// まだ初期化されていないので格納の検査は通り、値の変換（幅への切り詰め・`float32` への丸め）は生成コードが
 /// `InstanceData::store_field` と同じ規則で行う。
 /// クラスは `ar_construct_ic` と同じセル・同じ引き方（[`site_class`]）で決め、生成コードの表（`DirectClassDesc`）のとおりか
 /// （並び・幅・`mut`）と、合成した `__init__` の格納の順が `slots` と同じか（`Interpreter::auto_init_direct_ok`）を
-/// 確かめる。確かめたクラスは照合のセル `checked` に記述の番地で覚え、2 回目からは照合しない（答えはクラスと、箇所ごとに
+/// 確かめる。確かめたクラスは照合のセル `checked` に型記述子のポインタで覚え、2 回目からは照合しない（答えはクラスと、箇所ごとに
 /// 決まった表と順だけで決まる。`ar_inst_block` のセルと同じ考え）。外れ・先に積まれたエラーは 0 を返して何もしない
 /// （生成コードは今までの `ar_construct_ic` へ回り、結果もエラーも今までどおり）。
 #[allow(clippy::too_many_arguments)]
@@ -588,7 +588,7 @@ pub(super) extern "C" fn ar_new_instance(
         return 0;
     }
     let Some(rc) = new_checked_instance(cell, checked, name_ptr, name_len, desc, slots, n) else { return 0 };
-    // 塊はインスタンスが生きている間動かない（接頭部と同じ確保・2-2）。インスタンスはすぐ下でアリーナの欄に置き、生成コードは
+    // ブロックはインスタンスが生きている間動かない（接頭部と同じ確保・2-2）。インスタンスはすぐ下でアリーナの欄に置き、生成コードは
     // 次にコールバックを呼ぶ前に書き終える（その間インスタンスを借りている者はいない・D-13 ④）。
     let block = rc.block_ptr();
     let h = push_built(|| Value::Instance(rc));
@@ -597,8 +597,8 @@ pub(super) extern "C" fn ar_new_instance(
 }
 
 /// field 143: [`ar_new_instance`] と同じ確かめで、合成した `__init__` で作るインスタンスを引数を格納する前の状態で作り、アリーナに
-/// 積まずに**持っている番地**（塊の語 0・参照を 1 つ持つ）を返す（object_memory_plan.md 3-10 の ⅰ）。外れ・先に積まれたエラーは
-/// null（何も作らない）。生成コードは数の引数を番地へ書いてから、残りを [`ar_init_slots_at`] で格納し、親の欄へ移すか
+/// 積まずに**持っているポインタ**（ブロックのバイト 0〜7・参照を 1 つ持つ）を返す（object_memory_plan.md 3-10 の ⅰ）。外れ・先に積まれたエラーは
+/// null（何も作らない）。生成コードは数の引数をポインタへ書いてから、残りを [`ar_init_slots_at`] で格納し、親の欄へ移すか
 /// `ar_obj_give_handle`（field 145）でアリーナへ移す。
 #[allow(clippy::too_many_arguments)]
 pub(super) extern "C" fn ar_alloc_instance(
@@ -616,12 +616,12 @@ pub(super) extern "C" fn ar_alloc_instance(
     }
 }
 
-/// 実行時の表の欄 15（object_memory_plan.md 3-19 の ⅳ）: クラスの記述 `desc`（DLL の定数・`class` の定義がそのクラスの記述に使った
-/// もの・3-19 の ⅲ）だけで、[`ar_alloc_instance`] と同じインスタンス（格納する前・持っている番地）を作る。インタープリターに触らない:
-/// 接頭部のクラスは空で（クラスは記述でこのスレッドの表から引く・3-19 の ⅱ）、可変の印は生成コードが渡す `mut_bits`（合成した
+/// 実行時の表の欄 15（object_memory_plan.md 3-19 の ⅳ）: クラスの型記述子 `desc`（DLL の定数・`class` の定義がそのクラスの型記述子に使った
+/// もの・3-19 の ⅲ）だけで、[`ar_alloc_instance`] と同じインスタンス（格納する前・持っているポインタ）を作る。インタープリターに触らない:
+/// 接頭部のクラスは空で（クラスは型記述子でこのスレッドの表から引く・3-19 の ⅱ）、可変の印は生成コードが渡す `mut_bits`（合成した
 /// `__init__` の格納の順の欄のうち `mut` の欄の bit）。
 /// 作るのは、照合のセル `checked` が `desc` を覚えているとき（[`new_checked_instance`] が箇所のクラス・表・格納の順を確かめた: クラスの
-/// 記述が `desc` なら、印の bit も field 143 の計画と同じ）で、記述が既定値の無いクラスのもので、誤りが積まれていないときだけ。ほかは
+/// 型記述子が `desc` なら、印の bit も field 143 の計画と同じ）で、型記述子が既定値の無いクラスのもので、誤りが積まれていないときだけ。ほかは
 /// null を返して何もしない（生成コードは field 143 の今までの道へ回る）。
 pub(super) extern "C" fn ar_alloc_instance_desc(
     desc: *const crate::interpreter::value::ClassDesc,
@@ -637,11 +637,11 @@ pub(super) extern "C" fn ar_alloc_instance_desc(
     if unsafe { &*(checked as *const AtomicU64) }.load(Ordering::Relaxed) != desc as u64 {
         return std::ptr::null_mut();
     }
-    // SAFETY: 番地を読むだけ（`ar_pending_flag` と同じ）
+    // SAFETY: ポインタを読むだけ（`ar_pending_flag` と同じ）
     if unsafe { &*ar_pending_flag() }.load(Ordering::Relaxed) != 0 {
         return std::ptr::null_mut();
     }
-    // SAFETY: セルが覚えている番地は、`class` の定義がクラスの記述に使った（解放しない）記述
+    // SAFETY: セルが覚えているポインタは、`class` の定義がクラスの型記述子に使った（解放しない）型記述子
     let Some(p) = (unsafe { ClassPtr::from_addr(desc as usize) }) else { return std::ptr::null_mut() };
     let want = DESC_LAYOUT | DESC_NO_DEFAULTS;
     if p.desc().flags & want != want {

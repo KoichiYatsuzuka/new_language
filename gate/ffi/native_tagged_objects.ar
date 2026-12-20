@@ -1,4 +1,4 @@
-# native_tagged_objects.ar — 札つきの欄へ作りたてのインスタンスと連結の `str` を番地のまま移す（object_memory_plan.md 3-21 の ⅸ）
+# native_tagged_objects.ar — 札つきの欄へ作りたてのインスタンスと連結の `str` をポインタのまま移す（object_memory_plan.md 3-21 の ⅸ）
 import test_modules.native_tagged_objects_module as m
 from ..lib.check import check_eq
 

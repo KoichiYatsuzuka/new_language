@@ -1,7 +1,7 @@
-# native_self_copy_zero_module.ar — 写した `let self` の受け手をハンドル 0 と写しの塊で渡す（object_memory_plan.md 3-24 の ⅹⅵ）
+# native_self_copy_zero_module.ar — 写した `let self` の受け手をハンドル 0 と写しのブロックで渡す（object_memory_plan.md 3-24 の ⅹⅵ）
 # `self` を属性の読み書きにしか使わない `let self` のメソッドへ `mut` の受け手を渡すと、生成コードは写しをアリーナへ移さずに
-# 一時の置き場で持ち、ハンドル 0 と写しの塊を渡して、呼んだ後で放す。呼ばれる側の外れた道（`Union` のフィールドの読みなど）は、
-# ハンドルが 0 なら塊からハンドルを作る。写しから取り出した値（リスト・子のインスタンス）は、写しを放した後も残ること。
+# 一時の置き場で持ち、ハンドル 0 と写しのブロックを渡して、呼んだ後で放す。呼ばれる側の外れた道（`Union` のフィールドの読みなど）は、
+# ハンドルが 0 ならブロックからハンドルを作る。写しから取り出した値（リスト・子のインスタンス）は、写しを放した後も残ること。
 class Inner:
     mut v: int
 
@@ -21,7 +21,7 @@ class Box:
         other.items.append(other.n)
         return self.n * 1000 + len(self.items)
 
-    # 外れた道（`Union` のフィールドの読み）: ハンドルが 0 なら塊からハンドルを作る
+    # 外れた道（`Union` のフィールドの読み）: ハンドルが 0 ならブロックからハンドルを作る
     fn tag_after(let self, mut other: Box) -> str:
         other.tag = "s" + str(other.n)
         other.n += 1

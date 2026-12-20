@@ -1,7 +1,7 @@
-# owned_str_local_module.ar — 番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）。gate/ffi/owned_str_local.ar が読む
+# owned_str_local_module.ar — ポインタで持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）。gate/ffi/owned_str_local.ar が読む
 #
 # `str` のローカルを `SharedText` の並びの置き場に持ち、`s += ..` / `s = s + ..` / 束縛し直しは連結を置き場へ書く（アリーナに積まない）。
-# `len(s)` と連結の葉は置き場を欄の番地として読み、`return s` と `for c in s` はハンドルにする。
+# `len(s)` と連結の葉は置き場を欄のポインタとして読み、`return s` と `for c in s` はハンドルにする。
 
 # 足して伸ばす（定数・数・f 文字列・自分自身）
 fn build(let n: int) -> str:
@@ -172,7 +172,7 @@ fn char_while_growing(let n: int) -> int:
         k += 1
     return k * 100 + len(s)
 
-# 番地で持つローカルとリテラルの比べ・int(s)
+# ポインタで持つローカルとリテラルの比べ・int(s)
 fn slot_compare(let n: int) -> int:
     mut s = ""
     mut hits = 0

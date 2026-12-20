@@ -1,4 +1,4 @@
-# native_own_rewind.ar — 持っている番地で返す関数の本体が自分で巻き戻す（object_memory_plan.md 3-14 の ⅴ）
+# native_own_rewind.ar — 持っているポインタで返す関数の本体が自分で巻き戻す（object_memory_plan.md 3-14 の ⅴ）
 import test_modules.native_own_rewind_module as m
 from ..lib.check import check_eq
 

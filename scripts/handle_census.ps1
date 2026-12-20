@@ -13,9 +13,9 @@
 #   （src/partial_compiler/llvm_codegen/cb_census.rs）。頼り方:
 #     Handle  … アリーナのハンドルを受け取るか返す
 #     Arena   … アリーナの保存点・巻き戻し
-#     Bridge  … 番地とハンドルの変換
+#     Bridge  … ポインタとハンドルの変換
 #     Interp  … ハンドルは使わないがインタープリターの状態（大域・クラスの名前の表）を引く
-#     Runtime … 番地・数・誤りの印だけ（インタープリターなしの実行時の部品に残る見込み）
+#     Runtime … ポインタ・数・誤りの印だけ（インタープリターなしの実行時の部品に残る見込み）
 #   表に無い欄（UNCLASSIFIED）があれば exit 1（cb_census.rs の CB_TABLE に足す）。
 #
 # 実行時の回数（-Dynamic）: 静的な箇所の数は外れた道の箇所も数えるので、本当に呼んだ回数も数える。gate の .arc を AR_CB_COUNT つきで作り直し

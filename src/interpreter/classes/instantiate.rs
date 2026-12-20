@@ -252,7 +252,7 @@ pub(crate) struct AutoInitPlan {
     /// （直接格納・VM の `self.f = f`・`__cast__` の後）でも「共有していなければ写さない、共有していれば写す」なので、
     /// 作り終えた時点でフィールドの値を持つのはこのインスタンスだけ。
     fresh_unshared: bool,
-    /// 欄を持つクラスの可変の印の語ごとの `(計画の欄の bit, そのうち可変の欄の bit)`（object_memory_plan.md 3-7・
+    /// 欄を持つクラスの可変の印の8 バイトごとの `(計画の欄の bit, そのうち可変の欄の bit)`（object_memory_plan.md 3-7・
     /// [`Interpreter::new_direct_instance`] がまとめて書く）。raw レイアウトのクラスは空。
     mut_words: Box<[(u64, u64)]>,
 }
@@ -323,7 +323,7 @@ impl Interpreter {
         }
     }
 
-    /// `class` のインスタンスを、コンパイル済みコードが [`Self::new_instance_data`] で作ってから数値の引数を番地へ直接書いて
+    /// `class` のインスタンスを、コンパイル済みコードが [`Self::new_instance_data`] で作ってから数値の引数をポインタへ直接書いて
     /// よいか（copy_alloc_speed_plan.md 7-11・field 83 の `ar_new_instance`）。よいのは、[`Self::instantiate_evaled`] が
     /// `new_instance_data` の後で合成した `__init__` の直接格納だけを行うクラス（ふつうのクラスで、例外の階層でも C# の
     /// ブリッジでもない）で、その格納の順（フィールドの番号）が `slots`（生成コードが宣言から静的に求めた順）と同じとき。
@@ -378,8 +378,8 @@ impl Interpreter {
 
     /// コンパイル済みコードが合成した `__init__` の格納を自分で行うインスタンス（field 83 `ar_new_instance`・copy_alloc_speed_plan.md 7-11・
     /// object_memory_plan.md 3-1 の ⅳ の ②）: [`Self::new_instance_data`] に加えて、欄を持つクラスなら計画の欄の可変の印を立てておく
-    /// （生成コードは番地へ値を書いて初期化の印を立てるが、可変の印は接頭部の前にあって書かない。`store_auto_init` が欄ごとに書く印と同じ）。
-    /// ⚠ 印は計画が語ごとにまとめた bit（[`AutoInitPlan::mut_words`]）で書く（3-7。以前は計画の欄を 1 つずつ書き、k5 の 3〜4% だった:
+    /// （生成コードはポインタへ値を書いて初期化の印を立てるが、可変の印は接頭部の前にあって書かない。`store_auto_init` が欄ごとに書く印と同じ）。
+    /// ⚠ 印は計画が8 バイトごとにまとめた bit（[`AutoInitPlan::mut_words`]）で書く（3-7。以前は計画の欄を 1 つずつ書き、k5 の 3〜4% だった:
     ///   欄の計画は仮引数を写して持つので大きく、欄ごとに別のキャッシュの行を読む）。
     pub(crate) fn new_direct_instance(class: &Rc<ClassValue>) -> crate::interpreter::NewInstance {
         let mut inst = Self::new_instance_data(class);
@@ -392,7 +392,7 @@ impl Interpreter {
     }
 
     /// コンパイル済みコードの生成の残り（field 133 `ar_init_slots`・3-1 の ⅳ の ②）: [`Self::new_direct_instance`] で作ったインスタンス
-    /// `inst` に、生成コードが番地へ書かなかった引数（`skip` の bit が 0 の引数）を、合成した `__init__` と同じ規則で格納する
+    /// `inst` に、生成コードがポインタへ書かなかった引数（`skip` の bit が 0 の引数）を、合成した `__init__` と同じ規則で格納する
     /// （[`Self::store_auto_init`]）。直接格納で作れないクラス・引数の数の違い・`__cast__` が起きうる引数（`casts`）があれば、何も取り出さず
     /// 何も書かずに `None`（呼ぶ側は今までの生成の道へ回る）。`built` は [`Self::construct_direct`] と同じ。
     pub(crate) fn store_auto_rest(
@@ -453,7 +453,7 @@ impl Interpreter {
     ///   省いても生成は 1.3% しか速くならない
     /// - `built` の bit i（i < 32）: 引数 i は生成の式の結果（3-1 の ⅳ の ①）。[`Self::is_fresh_construct_unshared`] が真なら、
     ///   束縛と格納の「共有していないか」の入れ子の走査を省く（答えは同じ「共有していない」。`__copy__` とフリーズの解除は今までどおり）
-    /// - `skip` の bit i（i < 32）: 引数 i は生成コードが番地へ書いた（3-1 の ⅳ の ②・[`Self::store_auto_rest`]）。取り出さず、格納もしない
+    /// - `skip` の bit i（i < 32）: 引数 i は生成コードがポインタへ書いた（3-1 の ⅳ の ②・[`Self::store_auto_rest`]）。取り出さず、格納もしない
     fn store_auto_init(
         &mut self,
         slots: &[AutoInitSlot],

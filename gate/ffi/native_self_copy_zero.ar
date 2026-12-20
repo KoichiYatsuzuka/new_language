@@ -1,4 +1,4 @@
-# native_self_copy_zero.ar — 写した `let self` の受け手をハンドル 0 と写しの塊で渡す（object_memory_plan.md 3-24 の ⅹⅵ）
+# native_self_copy_zero.ar — 写した `let self` の受け手をハンドル 0 と写しのブロックで渡す（object_memory_plan.md 3-24 の ⅹⅵ）
 import test_modules.native_self_copy_zero_module as m
 from ..lib.check import check_eq
 

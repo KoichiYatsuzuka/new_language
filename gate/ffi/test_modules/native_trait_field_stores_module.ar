@@ -1,5 +1,5 @@
 # native_trait_field_stores_module.ar — trait で宣言したフィールドへの修飾した書き込み `x::T.f = v` を、修飾しない `x.f` と同じ欄へ
-# 生成コードが番地で書く（object_memory_plan.md 3-24 の ⅹ）。合成した `__init__` の `self::T.f = f`・例外のクラスの
+# 生成コードがポインタで書く（object_memory_plan.md 3-24 の ⅹ）。合成した `__init__` の `self::T.f = f`・例外のクラスの
 # `self::Error.message = message` もこの形。
 trait HasN:
     mut n: int

@@ -112,7 +112,7 @@ pub(crate) struct CallFrame {
     /// 呼んだ位置（呼んだ側の `chunk.spans` の番号・トレースバックの枠）。無ければ [`NO_CALL_SPAN`]。
     pub(crate) span_idx: u32,
     /// 呼び出し名（呼んだ式の名前・トレースバックの枠と `Interpreter::current_call_name`）。段に積む呼び出しは名前のスタック
-    /// （`Interpreter::call_stack`）に名前を写さず、ここに番地だけを持つ（呼ぶたびの文字列の写しが 9 ns だった・call_speed_plan.md 1-1）。
+    /// （`Interpreter::call_stack`）に名前を写さず、ここにポインタだけを持つ（呼ぶたびの文字列の写しが 9 ns だった・call_speed_plan.md 1-1）。
     /// ⚠ 生ポインタ: 呼んだ側のチャンクの `names`（`Op::Call` などの名前の欄）を指す。呼んだ側のチャンクは [`Self::chunk`] と同じ
     ///   理由で段より長く生き、チャンクは作った後に変わらない。⚠ `fn_val.name` で代えない（別名・`m.f` で呼ぶと違う）。
     pub(crate) name: *const str,
@@ -624,7 +624,7 @@ fn yield_outside_gen() -> String {
 
 /// 誤りで段を降ろしたあとに走らせるフレームの状態（[`unwind_frames`] が返す）。
 ///
-/// ⚠ インライン展開しない関数（[`unwind_frames`]）へループの変数を `&mut` で渡さず、値で受けて値で返す（番地を持った変数は
+/// ⚠ インライン展開しない関数（[`unwind_frames`]）へループの変数を `&mut` で渡さず、値で受けて値で返す（ポインタを持った変数は
 ///   レジスタに置けない）。インライン展開する [`enter_frame`] / [`pop_frame_ok`] は `&mut` でよい。
 struct Resume<'a> {
     chunk: &'a Chunk,

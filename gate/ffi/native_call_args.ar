@@ -76,7 +76,7 @@ class Noted:
 let noted = Noted(1, 2)
 check_eq([noted.get(2), noted.get(k=3), len(m.trace)], [6, 9, 3], "given arguments of methods")
 check_eq([noted.get(), Noted(a=1).a, m.trace[3:]], [12, 6, ["get", "init"]], "omitted arguments of methods")
-# 呼ぶ側の関数の例外（番地で呼べない値）
+# 呼ぶ側の関数の例外（ポインタで呼べない値）
 m.trace = []
 fn picky(let x: float) -> float:
     if x < 0.0:
@@ -86,7 +86,7 @@ fn neg_outer() -> Any:
     return m.guard(picky, [1.0, -1.0, 2.0])
 check_eq([fails(neg_outer), m.trace], ["ValueError: picky", ["step"]], "exceptions of other functions")
 check_eq([m.safe_divide(m.divide, 7, 2), m.guard(m.positive, [1.0, 2.0])], [3, 3.0], "no exception")
-# 関数の値の番地を覚える呼び出し（object_memory_plan.md 3-21 の ⅱ）: コンパイル済みの関数・取り込み側の関数・クロージャ・`mut` の仮引数
+# 関数の値のポインタを覚える呼び出し（object_memory_plan.md 3-21 の ⅱ）: コンパイル済みの関数・取り込み側の関数・クロージャ・`mut` の仮引数
 fn tenfold(let n: int) -> int:
     return n * 10
 fn shift(let k: int) -> function[let int]->int:

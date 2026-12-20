@@ -273,7 +273,7 @@ class Noted:
 let noted = Noted(1, 2)
 check_eq([noted.get(2), noted.get(k=3), len(trace)], [6, 9, 3], "given arguments of methods")
 check_eq([noted.get(), Noted(a=1).a, trace[3:]], [12, 6, ["get", "init"]], "omitted arguments of methods")
-# 呼ぶ側の関数の例外（番地で呼べない値）
+# 呼ぶ側の関数の例外（ポインタで呼べない値）
 trace = []
 fn picky(let x: float) -> float:
     if x < 0.0:

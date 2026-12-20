@@ -155,10 +155,10 @@ pub(crate) fn replace_item_fast(obj: &Value, key: KeyRef<'_>, value: Value) -> R
     stored
 }
 
-/// リスト・辞書の今ある要素が、種類どおりの数（`int` / `float`）なら、その値の番地。書けるのは同じ種類の数だけ（辞書の値の型の検査は、
-/// 今の値と同じ種類なら通る）。⚠ 番地は、次に容器に触るまで。
+/// リスト・辞書の今ある要素が、種類どおりの数（`int` / `float`）なら、その値のポインタ。書けるのは同じ種類の数だけ（辞書の値の型の検査は、
+/// 今の値と同じ種類なら通る）。⚠ ポインタは、次に容器に触るまで。
 pub(crate) fn num_item_ptr(obj: &Value, key: KeyRef<'_>, float: bool) -> Option<*mut u64> {
-    // 格納の入口の数え方は今までの道と同じ（数は写さない・番地を返すときだけ数える）
+    // 格納の入口の数え方は今までの道と同じ（数は写さない・ポインタを返すときだけ数える）
     // ⚠ 計測の無いビルドでは値を作らない（作った `Value` を捨てる呼び出しが残る）
     #[inline(always)]
     fn record(float: bool) {
@@ -171,7 +171,7 @@ pub(crate) fn num_item_ptr(obj: &Value, key: KeyRef<'_>, float: bool) -> Option<
         (Value::List(items), KeyRef::Int(i)) => {
             let mut items = items.try_borrow_mut().ok()?;
             let at = items.index_of(i)?;
-            // 数の並び（2-4 の ②）でも `Value` の並びでも、種類どおりの数の番地
+            // 数の並び（2-4 の ②）でも `Value` の並びでも、種類どおりの数のポインタ
             let p = items.num_slot_ptr(at, float)?;
             record(float);
             Some(p)
@@ -179,7 +179,7 @@ pub(crate) fn num_item_ptr(obj: &Value, key: KeyRef<'_>, float: bool) -> Option<
         (Value::Dict(d), key) => {
             let mut d = d.try_borrow_mut().ok()?;
             let i = d.find_simple(key)??;
-            // 値の並び（2-4 の ③）の種類どおりの数の番地（今の値で値の型名を確かめる）
+            // 値の並び（2-4 の ③）の種類どおりの数のポインタ（今の値で値の型名を確かめる）
             let p = d.num_slot_ptr(i, float)?;
             record(float);
             Some(p)
@@ -412,7 +412,7 @@ fn scan(items: &[Value], eq: impl Fn(&Value) -> Option<bool>) -> Option<bool> {
     Some(false)
 }
 
-/// 文字列の等しさ（`a == b` と同じ答え）。16 バイトまでは C の memcmp を呼ばずに、先頭と末尾の語（重なってよい）を比べる
+/// 文字列の等しさ（`a == b` と同じ答え）。16 バイトまでは C の memcmp を呼ばずに、先頭と末尾の 8 バイト（重なってよい）を比べる
 /// （speed_plan.md 2-35: 小さい辞書のキーの照合と `in` の走査で、長さの同じキーごとに C の memcmp の呼び出しが 2〜3 ns かかっていた）。
 #[inline(always)]
 pub(crate) fn text_eq(a: &str, b: &str) -> bool {

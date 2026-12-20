@@ -5,8 +5,8 @@
 //   - `PINNED_BASE <= h < PINNED_BASE + PINNED_SLOTS` … 留め置きの欄 `pinned[h - PINNED_BASE]`
 //
 // 留め置きの欄は `for x in <list[クラス]>` のループ変数のための欄（field 130 `iter_begin_pinned`）。欄の値は要素を
-// **参照の数を数えずに**指す `Value::Instance`（`InstRef::alias_unowned`）で、生成コードが周ごとに欄の `InstRef` へ要素の塊の
-// 番地を書く。要素は入口で取った写しの並び（`NativeIter::Pinned`）が生かす。欄は巻き戻し・詰め直しで消えず動かないので、
+// **参照の数を数えずに**指す `Value::Instance`（`InstRef::alias_unowned`）で、生成コードが周ごとに欄の `InstRef` へ要素のブロックの
+// ポインタを書く。要素は入口で取った写しの並び（`NativeIter::Pinned`）が生かす。欄は巻き戻し・詰め直しで消えず動かないので、
 // 周ごとに要素をアリーナへ積まずに、ハンドル（欄の番号）を今までの道（コールバック）へそのまま渡せる。
 // ⚠ 欄は捨てない（`ManuallyDrop`）。ループが終わった後の欄の値は解放済みのインスタンスを指しうるので、生成コードはループ変数の
 //   ハンドルをループの外へ出さない形でだけ使う（`llvm_codegen` の `pinned_loop_class`・`pinned.rs`）。
@@ -38,7 +38,7 @@ pub(crate) fn is_pinned(h: i64) -> bool {
 /// 関数:
 /// - [`Self::with_capacity`]: 空の表（留め置きの欄は `None`）
 /// - [`Self::get`] / [`Self::get_mut`]: ハンドルで引く（`get_mut` は留め置きの欄を返さない）
-/// - [`Self::pin_alias`]: 留め置きの欄に要素を指す値を書き、生成コードが書き換える `InstRef` の欄の番地を返す
+/// - [`Self::pin_alias`]: 留め置きの欄に要素を指す値を書き、生成コードが書き換える `InstRef` の欄のポインタを返す
 ///
 /// 例:
 /// ```ignore
@@ -89,11 +89,11 @@ impl Arena {
         self.vals.get_mut(i)
     }
 
-    /// 留め置きの欄 `slot` に `first` を指す値（参照の数を数えない写し）を書き、その値の中の `InstRef` の欄の番地を返す。
-    /// 生成コードはその番地へ要素の塊の番地を書いて、欄の値を周ごとの要素に替える（`InstRef` は塊の番地 1 語・`repr(transparent)`）。
+    /// 留め置きの欄 `slot` に `first` を指す値（参照の数を数えない写し）を書き、その値の中の `InstRef` の欄のポインタを返す。
+    /// 生成コードはそのポインタへ要素のブロックのポインタを書いて、欄の値を周ごとの要素に替える（`InstRef` はブロックのポインタ 8 バイト・`repr(transparent)`）。
     ///
     /// # Safety
-    /// 欄の値を読む間、欄が指すインスタンス（`first` と、後で番地に書かれる要素）をほかの参照が生かしていること。
+    /// 欄の値を読む間、欄が指すインスタンス（`first` と、後でポインタに書かれる要素）をほかの参照が生かしていること。
     ///
     /// 例: `let addr = unsafe { st.arena.pin_alias(k, &refs[0]) };`
     pub(crate) unsafe fn pin_alias(&mut self, slot: usize, first: &crate::interpreter::value::InstRef) -> *mut *mut u64 {

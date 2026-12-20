@@ -1,4 +1,4 @@
-# native_str_fields.ar — コンパイル済みのコードが `str` の欄へ番地で書く（object_memory_plan.md 3-21 の ⅲ）
+# native_str_fields.ar — コンパイル済みのコードが `str` の欄へポインタで書く（object_memory_plan.md 3-21 の ⅲ）
 import test_modules.native_str_fields_module as m
 from ..lib.check import check_eq
 

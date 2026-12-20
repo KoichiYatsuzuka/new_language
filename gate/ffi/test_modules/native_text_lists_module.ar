@@ -1,4 +1,4 @@
-# native_text_lists_module.ar — `mut xs: list[str] = [..]` のローカルを番地で持ち、`append` と `len` をアリーナに積まずに行う
+# native_text_lists_module.ar — `mut xs: list[str] = [..]` のローカルをポインタで持ち、`append` と `len` をアリーナに積まずに行う
 # （object_memory_plan.md 3-24 の ⅹⅳ）。gate/ffi/native_text_lists.ar が読む
 
 fn tag(let i: int) -> str:

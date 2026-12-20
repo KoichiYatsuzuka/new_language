@@ -1,5 +1,5 @@
 # native_cursor_locals_module.ar — native_cursor_locals.ar が読むモジュール（コンパイル済み・gate/arc_modules.txt）
-# 連結をたどる `mut` のローカル（`mut cur: Option[Node] = head` と `cur = cur.next`）を番地で持つ（object_memory_plan.md 3-24 の ⅻ）。
+# 連結をたどる `mut` のローカル（`mut cur: Option[Node] = head` と `cur = cur.next`）をポインタで持つ（object_memory_plan.md 3-24 の ⅻ）。
 
 class Node:
     mut val: int

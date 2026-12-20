@@ -1,4 +1,4 @@
-# owned_mut_param_module.ar — `mut` の仮引数を番地で受け取り、呼ぶ側と共有したまま数のフィールドと子の数のフィールドを読み書きする
+# owned_mut_param_module.ar — `mut` の仮引数をポインタで受け取り、呼ぶ側と共有したまま数のフィールドと子の数のフィールドを読み書きする
 # （object_memory_plan.md 3-10 の ⅶ）。gate/ffi/owned_mut_param.ar が読む
 
 class V:
@@ -24,7 +24,7 @@ fn clamp(mut v: V, let lim: float) -> int:
         return 1
     return 0
 
-# `mut` の番地で持つローカルを写さずに渡す（呼ばれた側の書き込みが見える）
+# `mut` のポインタで持つローカルを写さずに渡す（呼ばれた側の書き込みが見える）
 fn run_local(let n: int) -> float:
     mut b = Body("b", V(0.0, 0.0), V(1.0, 2.0), 1.0, 0)
     mut i = 0

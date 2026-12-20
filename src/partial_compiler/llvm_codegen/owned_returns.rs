@@ -1,22 +1,22 @@
-// llvm_codegen/owned_returns.rs — 持っている番地で返す戻り値（object_memory_plan.md 3-10 の ⅳ）。
+// llvm_codegen/owned_returns.rs — 持っているポインタで返す戻り値（object_memory_plan.md 3-10 の ⅳ）。
 //
-// 戻り値の注釈が塊を読めるクラス `C`（[`GenCtx::block_readable_class`]）の自由関数で、`return` が全部 `return C(..)`（位置引数だけ）の
-// ものは、本体を `@f_own` として出し、`{ ptr, i64 }`（持っている番地, ハンドル）を返す:
+// 戻り値の注釈がブロックを読めるクラス `C`（[`GenCtx::block_readable_class`]）の自由関数で、`return` が全部 `return C(..)`（位置引数だけ）の
+// ものは、本体を `@f_own` として出し、`{ ptr, i64 }`（持っているポインタ, ハンドル）を返す:
 // - `return C(..)` は 3-10 の ⅰ の道（`CB_ALLOC_INSTANCE`・`owned_built`）で作り、一時の置き場から呼ぶ側へ移す（足さない）。速い道なら
-//   (番地, 0)、今までの道を通ったら (null, ハンドル)
+//   (ポインタ, 0)、今までの道を通ったら (null, ハンドル)
 // - ほかの戻り方（関数の終わり・例外で抜ける道〔`TL_EXCEPTION`〕）は (null, ハンドル)。[`GenCtx::ret_handle`] が組む
-// - `@f_impl`（`_tl`・VM・印の無い呼び出し）と `@f_pre`（番地で受け取る仮引数を持つとき）は `@f_own` を呼んで、番地が null でなければ
+// - `@f_impl`（`_tl`・VM・印の無い呼び出し）と `@f_pre`（ポインタで受け取る仮引数を持つとき）は `@f_own` を呼んで、ポインタが null でなければ
 //   `CB_OBJ_GIVE_HANDLE` でアリーナへ移したハンドルを返す包み（[`own_settle_wrapper`]）
 //
-// 呼ぶ側（[`GenCtx::call_own`]）: 印を付けた呼び出し（`owned_build_for`・ⅱ の `let p = f(..)` / ⅲ の番地で受け取る仮引数への引数）は
-// `@f_own` を呼び、番地を一時の置き場に持ち、結果を生成と同じ形（`owned_built` / `built_blocks`）で返す。印を付けた側が受け取る。
+// 呼ぶ側（[`GenCtx::call_own`]）: 印を付けた呼び出し（`owned_build_for`・ⅱ の `let p = f(..)` / ⅲ のポインタで受け取る仮引数への引数）は
+// `@f_own` を呼び、ポインタを一時の置き場に持ち、結果を生成と同じ形（`owned_built` / `built_blocks`）で返す。印を付けた側が受け取る。
 //
 // 条件: `return` が全部この形（どの戻り値も作りたての `C`。共有の値を返しうる関数の結果を `mut p` へ写さずに持つと誤る）・少なくとも 1 つ。
-// `try` を含む関数は外す（値を決めた後で `finally` が誤りを出すと、移した番地を放す者がいない）。メソッド・`gen` も外す。
-// `return g(..)`（位置引数だけ・`g` も同じクラスを持っている番地で返す自由関数）も作りたての `C` を返す形に数える（3-10 の ⅹ）。どの関数が
+// `try` を含む関数は外す（値を決めた後で `finally` が誤りを出すと、移したポインタを放す者がいない）。メソッド・`gen` も外す。
+// `return g(..)`（位置引数だけ・`g` も同じクラスを持っているポインタで返す自由関数）も作りたての `C` を返す形に数える（3-10 の ⅹ）。どの関数が
 // 当てはまるかは、候補（`return` が全部 `C(..)` か名前の呼び出し）から始め、呼ぶ先が当てはまらない関数を外していく（最大の不動点・
 // 再帰も残る: どの戻り値も、作りたての `C` か、作りたての `C` を返す関数の結果）。本体で宣言する名前（仮引数・ローカル）を呼ぶ `return` は
-// 外す（関数の値は共有の値を返しうる）。`return g(..)` の本体は `@g_own` を呼び、受け取った番地をそのまま呼ぶ側へ移す。
+// 外す（関数の値は共有の値を返しうる）。`return g(..)` の本体は `@g_own` を呼び、受け取ったポインタをそのまま呼ぶ側へ移す。
 
 use crate::ast::{Expr, Stmt};
 use crate::expr_walk::SubPart;
@@ -77,9 +77,9 @@ fn scan_ret_expr(expr: &Expr, s: &mut RetScan) {
 }
 
 impl<'a> GenCtx<'a> {
-    /// `e` が作りたての値を作る呼び出しなら (作る値のクラス, 呼び出しの `func` の式の番地)（印を付ける所が共通に使う・3-10 の ⅻ）:
-    /// 位置引数だけの `C(..)`（クラス `C`。クラスかは呼ぶ側が自分の欲しいクラスと比べて決める）・持っている番地で返す自由関数 `f(..)`・
-    /// 受け手のクラスが確かな（ガードの要らない: `self`・注釈の仮引数）`x.m(..)` で `m` が持っている番地で返すメソッド。
+    /// `e` が作りたての値を作る呼び出しなら (作る値のクラス, 呼び出しの `func` の式のポインタ)（印を付ける所が共通に使う・3-10 の ⅻ）:
+    /// 位置引数だけの `C(..)`（クラス `C`。クラスかは呼ぶ側が自分の欲しいクラスと比べて決める）・持っているポインタで返す自由関数 `f(..)`・
+    /// 受け手のクラスが確かな（ガードの要らない: `self`・注釈の仮引数）`x.m(..)` で `m` が持っているポインタで返すメソッド。
     /// ⚠ ガードつきの受け手は外す: 外れた道（名前による呼び出し）の結果は作りたてとは限らず、写さずに持つと誤る。
     pub(super) fn owned_call_of(&self, e: &Expr) -> Option<(String, usize)> {
         if let Some(sym) = self.owned_operator_of(e) {
@@ -103,8 +103,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `e` が、受け手のクラスが確かな（ガードの要らない）クラスの演算子のメソッドの直接呼び出しになる `-x` / `~x` / `x op y` / `2 * x` で、
-    /// そのメソッドが持っている番地で返すなら、メソッドの記号（3-24 の ⅹⅹⅳ・[`GenCtx::emit_operator_call`] /
-    /// [`GenCtx::emit_unary_operator_call`] と同じ決め方）。印の鍵は式そのものの番地。
+    /// そのメソッドが持っているポインタで返すなら、メソッドの記号（3-24 の ⅹⅹⅳ・[`GenCtx::emit_operator_call`] /
+    /// [`GenCtx::emit_unary_operator_call`] と同じ決め方）。印の鍵は式そのもののポインタ。
     pub(in crate::partial_compiler::llvm_codegen) fn owned_operator_of(&self, e: &Expr) -> Option<String> {
         let (sym, recv) = match e {
             Expr::UnaryOp { op, operand, .. } => (self.unary_operator_callee(op, operand)?.0, &**operand),
@@ -117,9 +117,9 @@ impl<'a> GenCtx<'a> {
         (self.receiver_class(recv).is_some_and(|r| !r.guarded) && self.owned_ret_fns.contains_key(&sym)).then_some(sym)
     }
 
-    /// `x.m(..)`（位置引数だけ・受け手のクラスが確かな直接呼び出し）で `m` が番地で受け取る仮引数を持つなら、引数を自由関数と同じく
-    /// 評価して（[`GenCtx::gen_addr_call_args`]・番地で持つローカル・作りたての値の番地を集める）`_pre` へ番地を渡す（3-10 の ⅻ）。結果は
-    /// ハンドル（印を付けた呼び出しで `m` が持っている番地で返すなら生成の形）。当てはまらなければ何も出さずに `None`。
+    /// `x.m(..)`（位置引数だけ・受け手のクラスが確かな直接呼び出し）で `m` がポインタで受け取る仮引数を持つなら、引数を自由関数と同じく
+    /// 評価して（[`GenCtx::gen_addr_call_args`]・ポインタで持つローカル・作りたての値のポインタを集める）`_pre` へポインタを渡す（3-10 の ⅻ）。結果は
+    /// ハンドル（印を付けた呼び出しで `m` が持っているポインタで返すなら生成の形）。当てはまらなければ何も出さずに `None`。
     pub(in crate::partial_compiler::llvm_codegen) fn gen_addr_method_call(&mut self, func: &Expr, args: &[crate::ast::CallArg]) -> Option<String> {
         if self.typed_mode || self.blk_mode || self.terminated {
             return None;
@@ -180,7 +180,7 @@ pub(super) fn owned_ret_fixpoint(
     cands.into_iter().map(|(k, (c, _))| (k, c)).collect()
 }
 
-/// `@{name}_{wrap}({sig})`（`i64` を返す）: `@{name}_own` を同じ引数で呼び、番地が null でなければ `CB_OBJ_GIVE_HANDLE` でアリーナへ移した
+/// `@{name}_{wrap}({sig})`（`i64` を返す）: `@{name}_own` を同じ引数で呼び、ポインタが null でなければ `CB_OBJ_GIVE_HANDLE` でアリーナへ移した
 /// ハンドル、null ならハンドルを返す。`sig` は仮引数の並び（`i64 %_h0, ptr %_bpa0` など。呼び出しの引数にもそのまま使う）。
 ///
 /// 例: `own_settle_wrapper("mk", "impl", "i64 %_h0")` は `define internal i64 @mk_impl(i64 %_h0)` を返す。
@@ -207,7 +207,7 @@ pub(super) fn own_settle_wrapper(name: &str, wrap: &str, sig: &str) -> String {
 }
 
 impl<'a> GenCtx<'a> {
-    /// 自由関数（戻り値の注釈 `ret_ann`・仮引数 `params`・本体 `body`）が戻り値を持っている番地で返す候補なら、(クラス, `return` が呼ぶ
+    /// 自由関数（戻り値の注釈 `ret_ann`・仮引数 `params`・本体 `body`）が戻り値を持っているポインタで返す候補なら、(クラス, `return` が呼ぶ
     /// 名前の並び)（このファイルの先頭の条件。名前がクラスそのものでない呼び出しは、呼ぶ先も当てはまるかを [`owned_ret_fixpoint`] が見る）。
     ///
     /// 例: `fn mk(let i: int) -> P: return P(float(i), 2.0)` なら `Some(("P", ["P"]))`。`return G`（グローバル）を含めば `None`。
@@ -246,7 +246,7 @@ impl<'a> GenCtx<'a> {
         Some((class.to_string(), out))
     }
 
-    /// `@{name}_own` の本体の戻り: (番地, ハンドル) の組を返す。
+    /// `@{name}_own` の本体の戻り: (ポインタ, ハンドル) の組を返す。
     pub(super) fn ret_pair(&mut self, blk: &str, h: &str) {
         if self.terminated {
             return;
@@ -259,10 +259,10 @@ impl<'a> GenCtx<'a> {
         self.terminated = true;
     }
 
-    /// `@{name}_own` の本体の `return expr`（[`Self::own_ret`] がある間）: `expr` が `C(..)` ならアリーナに積まずに作り、番地を一時の置き場から
+    /// `@{name}_own` の本体の `return expr`（[`Self::own_ret`] がある間）: `expr` が `C(..)` ならアリーナに積まずに作り、ポインタを一時の置き場から
     /// 呼ぶ側へ移して返す（ほかの値・作れなかった生成は (null, ハンドル)）。
     pub(super) fn gen_owned_return(&mut self, class: &str, expr: &Expr) {
-        // `C(..)` か、同じクラスを持っている番地で返す関数・メソッドの呼び出し（3-10 の ⅹ・ⅻ）
+        // `C(..)` か、同じクラスを持っているポインタで返す関数・メソッドの呼び出し（3-10 の ⅹ・ⅻ）
         let key = self.owned_call_of(expr).filter(|(c, _)| c == class).map(|(_, k)| k);
         if let Some(k) = key {
             self.owned_build_for.insert(k);
@@ -286,15 +286,15 @@ impl<'a> GenCtx<'a> {
         };
         self.ret_counts.0 += 1;
         self.ret_counts.1 += usize::from(fresh);
-        // 囲む `for` のイテレータと、ほかの持っている番地を放してから戻る（`try` は無い）
+        // 囲む `for` のイテレータと、ほかの持っているポインタを放してから戻る（`try` は無い）
         self.emit_finallys(0, 0, 0);
         self.ret_pair(&blk, &h);
     }
 
-    /// 戻り値を持っている番地で返す関数 `sym`（クラス `class`）を `@{sym}_own` で呼ぶ（[`Self::call_impl`] のハンドルを返す道と同じ巻き戻しと
-    /// 例外の確かめ）。`params` は内部 ABI の引数、`blocks` は番地で受け取る仮引数へ渡す番地（3-10 の ⅲ）、`arg_blocks` は塊も受け取る
-    /// 仮引数へ渡す塊（3-24 の ⅲ・どちらも仮引数の位置ごと）。結果は生成と同じ形で返す:
-    /// ハンドル（速い道なら 0）を返し、`owned_built` に (番地, 一時の置き場)、`built_blocks` に (番地, クラス) を入れる。受け取る側が
+    /// 戻り値を持っているポインタで返す関数 `sym`（クラス `class`）を `@{sym}_own` で呼ぶ（[`Self::call_impl`] のハンドルを返す道と同じ巻き戻しと
+    /// 例外の確かめ）。`params` は内部 ABI の引数、`blocks` はポインタで受け取る仮引数へ渡すポインタ（3-10 の ⅲ）、`arg_blocks` はブロックも受け取る
+    /// 仮引数へ渡すブロック（3-24 の ⅲ・どちらも仮引数の位置ごと）。結果は生成と同じ形で返す:
+    /// ハンドル（速い道なら 0）を返し、`owned_built` に (ポインタ, 一時の置き場)、`built_blocks` に (ポインタ, クラス) を入れる。受け取る側が
     /// `owned_built` から外して持つ。
     pub(in crate::partial_compiler::llvm_codegen) fn call_own(
         &mut self,
@@ -310,7 +310,7 @@ impl<'a> GenCtx<'a> {
             None => self.loop_rewinds_calls(sym),
             Some(_) => false,
         };
-        // 呼ばれた側が自分で巻き戻すなら（3-14 の ⅴ）、残すのはハンドルで返した道の結果の欄だけ: 保存点を取らず、番地が null の
+        // 呼ばれた側が自分で巻き戻すなら（3-14 の ⅴ）、残すのはハンドルで返した道の結果の欄だけ: 保存点を取らず、ポインタが null の
         // ときだけ積んだと数える（引数の複製の保存点 `save` はそのまま巻き戻す）
         let rewinds_itself = self.own_rewinding_fns.contains(sym);
         let save = if deferred {
@@ -332,7 +332,7 @@ impl<'a> GenCtx<'a> {
                 ps.push(format!("ptr {b}"));
             }
         }
-        // 塊も受け取る仮引数の塊（3-24 の ⅲ）
+        // ブロックも受け取る仮引数のブロック（3-24 の ⅲ）
         ps.extend(self.arg_blk_tail(sym, arg_blocks));
         let pair = self.fresh_reg();
         self.ec(&format!("{pair} = call {{ ptr, i64 }} @{sym}_own({})", ps.join(", ")));
@@ -344,7 +344,7 @@ impl<'a> GenCtx<'a> {
             self.note_own_call_after(&blk);
         }
         let h = self.rewind_after_call(save, Some(&raw));
-        // 例外なら番地は null（呼ばれた側が放した）
+        // 例外ならポインタは null（呼ばれた側が放した）
         self.check_exc_after_call(sym, (&raw, Ty::Handle));
         let al = self.new_temp_owned_slot(super::owned::ObjTy::Instance(class.to_string()));
         self.ec(&format!("store ptr {blk}, ptr {al}"));
@@ -354,7 +354,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 式の文 `e`（値を使わない）を出す。`e` が作りたての値を作る呼び出し（[`Self::owned_call_of`]・名前の呼び出しはこのモジュールの
-    /// クラスの生成か持っている番地で返す自由関数）なら、印を付けてアリーナに積まずに作り（当てはまれば `owned_built`）、文の終わりで
+    /// クラスの生成か持っているポインタで返す自由関数）なら、印を付けてアリーナに積まずに作り（当てはまれば `owned_built`）、文の終わりで
     /// 手放す（object_memory_plan.md 3-21 の ⅰ）。外れた道（今までの生成・名前による呼び出し）の結果はハンドルのまま（今までどおり）。
     ///
     /// 例: ループの中の `Item(i)`（作って捨てる）は `CB_NEW_INSTANCE` でなく実行時の表の生成を呼び、周ごとの巻き戻しも要らない

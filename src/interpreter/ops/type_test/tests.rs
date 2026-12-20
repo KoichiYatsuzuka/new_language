@@ -48,7 +48,7 @@ let vs: list[Any] = [A(1, 1), B(1, 1), C(1), D(1), E(), Color.RED, Box[int](1), 
     assert!(remembered > 900, "most answers are remembered ({remembered})");
 }
 
-/// 覚える場所: 同じクラス → 空き → 番地で決まる 1 つ。溢れたクラスの後も、残りの答えは変わらない。
+/// 覚える場所: 同じクラス → 空き → ポインタで決まる 1 つ。溢れたクラスの後も、残りの答えは変わらない。
 #[test]
 fn class_answers_are_kept_per_class() {
     let cls: Vec<crate::interpreter::ClassPtr> =
@@ -63,7 +63,7 @@ fn class_answers_are_kept_per_class() {
     t.remember_class(first[1], TypeTest::BOUND);
     let codes = |t: &TypeTest| first.iter().map(|&c| t.class_code(c)).collect::<Vec<_>>();
     assert_eq!(codes(&t), [Some(0), Some(TypeTest::BOUND), Some(0), Some(1)]);
-    // 空きが無ければ、番地で決まる 1 つを追い出す（ほかの答えは変わらない）
+    // 空きが無ければ、ポインタで決まる 1 つを追い出す（ほかの答えは変わらない）
     t.remember_class(extra, TypeTest::YES);
     assert_eq!(t.class_code(extra), Some(TypeTest::YES));
     let after = codes(&t);

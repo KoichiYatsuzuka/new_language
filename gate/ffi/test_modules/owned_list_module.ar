@@ -1,4 +1,4 @@
-# owned_list_module.ar — 番地で持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）。gate/ffi/owned_list.ar が読む
+# owned_list_module.ar — ポインタで持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）。gate/ffi/owned_list.ar が読む
 
 # 空から足し、回り、添字と長さで読む
 fn build(let n: int) -> float:

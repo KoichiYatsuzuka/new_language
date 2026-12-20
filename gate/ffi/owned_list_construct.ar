@@ -1,4 +1,4 @@
-# owned_list_construct.ar — 番地で持つ `list` のローカルを生成の引数へ番地のまま渡す（object_memory_plan.md 3-7 の ③）
+# owned_list_construct.ar — ポインタで持つ `list` のローカルを生成の引数へポインタのまま渡す（object_memory_plan.md 3-7 の ③）
 # 値を確かめる（欄は写し・ローカルと欄は互いに変わらない）。作った物を手放し忘れていないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_list_construct_module as m
 from ..lib.check import check_eq

@@ -1,4 +1,4 @@
-# native_str_slot_stores.ar — 番地で持つ `str` の名前を `str` の欄へ番地で書く（object_memory_plan.md 3-24 の ⅸ）
+# native_str_slot_stores.ar — ポインタで持つ `str` の名前を `str` の欄へポインタで書く（object_memory_plan.md 3-24 の ⅸ）
 import test_modules.native_str_slot_stores_module as m
 from ..lib.check import check_eq
 
@@ -10,7 +10,7 @@ fn set_error(mut target: m.Tag, let name: str, let v: str) -> str:
         msg = str(e)
     return msg
 
-# VM から `__init__` を呼ぶ（`str` の引数は箱の番地で渡る）
+# VM から `__init__` を呼ぶ（`str` の引数は箱のポインタで渡る）
 mut t = m.Tag("key", "first", 1)
 check_eq([t.key, t.label, t.n], ["key", "first", 1], "fields written by the compiled __init__")
 # 初期化済みの欄へ書く: 前の値をほかでも持っていれば、そちらは変わらない

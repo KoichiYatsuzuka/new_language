@@ -1,8 +1,8 @@
-# native_operator_owned_module.ar — クラスの演算子のメソッドの結果も、持っている番地で受け取る（object_memory_plan.md 3-24 の ⅹⅹⅳ）。
+# native_operator_owned_module.ar — クラスの演算子のメソッドの結果も、持っているポインタで受け取る（object_memory_plan.md 3-24 の ⅹⅹⅳ）。
 # gate/ffi/native_operator_owned.ar が読む。
 #
 # 受け手のクラスが確かな（`self`・注釈の仮引数）`-v` / `~v` / `a + b` / `2 * v` で、メソッドが作りたての値を返すなら、メソッドの `_own` を
-# 呼び、`let n = -v` の `n` を番地で持つ（`let p = v.m(..)` と同じ）。番地で受け取る仮引数への引数・欄への格納・式の文も同じ。
+# 呼び、`let n = -v` の `n` をポインタで持つ（`let p = v.m(..)` と同じ）。ポインタで受け取る仮引数への引数・欄への格納・式の文も同じ。
 # 受け手のクラスが確かでない演算（リストの要素など）は今までどおり。
 
 class V:
@@ -45,7 +45,7 @@ class Pair:
     mut a: V
     mut b: V
 
-# 数だけのクラス（番地で受け取る仮引数を持てる）
+# 数だけのクラス（ポインタで受け取る仮引数を持てる）
 class Q:
     mut x: int
     mut y: int
@@ -91,7 +91,7 @@ fn minus_or(let a: V, let b: V) -> str:
     except ValueError as e:
         return str(e)
 
-# 番地で受け取る仮引数へ演算の結果を渡す
+# ポインタで受け取る仮引数へ演算の結果を渡す
 fn width(let p: Q) -> int:
     return p.x * 10 + p.y
 

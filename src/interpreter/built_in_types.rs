@@ -151,7 +151,7 @@ pub(super) fn make_error_class(class_name: &str, bases: Vec<String>) -> Rc<Class
         field_index,
         field_mutability_vec,
         is_exception: true,
-        // ⚠ クラスの記述は名前ごとに 1 つ（どの大域の `ValueError` も同じクラス・known_bugs.md #30）
+        // ⚠ クラスの型記述子は名前ごとに 1 つ（どの大域の `ValueError` も同じクラス・known_bugs.md #30）
         ..ClassValue::synthetic(class_name.to_string(), crate::interpreter::value::ClassPtr::builtin(class_name))
     })
 }
@@ -233,7 +233,7 @@ pub(super) fn make_primitive_wrapper_class(name: &str, prim_type: &str) -> Rc<Cl
         field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
         field_count: 1,
         field_mutability_vec: vec![true],
-        // ⚠ クラスの記述は名前ごとに 1 つ（known_bugs.md #30・`ClassPtr::builtin`）
+        // ⚠ クラスの型記述子は名前ごとに 1 つ（known_bugs.md #30・`ClassPtr::builtin`）
         ..ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::builtin(name))
     })
 }
@@ -248,7 +248,7 @@ pub(super) fn make_primitive_wrapper_class(name: &str, prim_type: &str) -> Rc<Cl
 /// （`enum_item_Name` は廃止した名前・`implementation_plans/enum_member_type_plan.md` 1-2）。
 pub(super) fn make_builtin_enum_class(name: &str, variants: &[(&str, i64)]) -> Rc<ClassValue> {
     // メンバーのクラス: value フィールドを持つだけ。⚠ `value` は不変（メンバーは値・`build_enum_classes`）
-    // ⚠ クラスの記述は名前ごとに 1 つ（known_bugs.md #30・`ClassPtr::builtin`）。メンバーのクラスは enum と同じ名前なので鍵を分ける
+    // ⚠ クラスの型記述子は名前ごとに 1 つ（known_bugs.md #30・`ClassPtr::builtin`）。メンバーのクラスは enum と同じ名前なので鍵を分ける
     let item_cls_desc = crate::interpreter::value::ClassPtr::builtin(format!("{name}.<member>").as_str());
     let item_cls = Rc::new(ClassValue {
         field_mutability: NameMap::from_iter([("value".to_string(), false)]),

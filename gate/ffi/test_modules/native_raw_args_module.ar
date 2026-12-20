@@ -40,7 +40,7 @@ class Acc:
     fn peek(let self, let k: int) -> int:
         return self.n + k
 
-# 欄を読まないメソッド（欄を持つクラスなので `_tlv` も受け手の塊を受け取る）
+# 欄を読まないメソッド（欄を持つクラスなので `_tlv` も受け手のブロックを受け取る）
 class Calc:
     mut unused: int
 
@@ -50,7 +50,7 @@ class Calc:
     fn avg(let self, let a: float, let b: float) -> float:
         return (a + b) / 2.0
 
-# 欄を持たないクラスのメソッドは受け手の塊を受け取らない（`_tlb` が無く、`_tlv` は `_impl` を呼ぶ）
+# 欄を持たないクラスのメソッドは受け手のブロックを受け取らない（`_tlb` が無く、`_tlv` は `_impl` を呼ぶ）
 class Pure:
     fn triple(let self, let x: int) -> int:
         return x * 3

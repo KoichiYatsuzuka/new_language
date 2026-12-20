@@ -1,4 +1,4 @@
-# owned_list_construct_module.ar — 番地で持つ `list` のローカルを生成の引数へ番地のまま渡す（object_memory_plan.md 3-7 の ③）。
+# owned_list_construct_module.ar — ポインタで持つ `list` のローカルを生成の引数へポインタのまま渡す（object_memory_plan.md 3-7 の ③）。
 # gate/ffi/owned_list_construct.ar が読む
 
 class Track:
@@ -13,7 +13,7 @@ class Bag:
     mut items: list[Item]
     mut k: int
 
-# 番地へ書く欄が無いクラス（生成コードは今までの生成の道・引数はハンドルへ直す）
+# ポインタへ書く欄が無いクラス（生成コードは今までの生成の道・引数はハンドルへ直す）
 class OnlyList:
     mut ns: list[int]
 
@@ -43,7 +43,7 @@ fn per_round(let n: int) -> float:
         i += 1
     return total
 
-# 要素つきのリテラル・整数の並び・番地へ書く欄の無いクラス
+# 要素つきのリテラル・整数の並び・ポインタへ書く欄の無いクラス
 fn only_list(let n: int) -> int:
     mut ns: list[int] = [n, n + 1]
     let o = OnlyList(ns)

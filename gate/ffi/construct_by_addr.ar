@@ -1,4 +1,4 @@
-# construct_by_addr.ar — 生成の引数の `str`（連結など）を置き場へ作って欄へ移し、数の `list` のローカルを番地で写して欄へ入れる
+# construct_by_addr.ar — 生成の引数の `str`（連結など）を置き場へ作って欄へ移し、数の `list` のローカルをポインタで写して欄へ入れる
 # （object_memory_plan.md 3-14 の ⅲ）。今までの合成した `__init__` の格納と同じ値・同じ誤りになること。
 import test_modules.construct_by_addr_module as m
 from ..lib.check import check_eq

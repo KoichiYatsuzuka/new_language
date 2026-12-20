@@ -247,8 +247,8 @@ impl std::hash::BuildHasher for FxBuildHasher {
     }
 }
 
-/// クラス（型の記述の番地・`value::ClassPtr`・object_memory_plan.md 2-1）で引く表（copy_alloc_speed_plan.md 7-10）。
-/// キーは処理系が作る番地で利用者の入力ではないので、既定の SipHash の代わりに FxHash を使う。以前は生成のたびに
+/// クラス（型記述子のポインタ・`value::ClassPtr`・object_memory_plan.md 2-1）で引く表（copy_alloc_speed_plan.md 7-10）。
+/// キーは処理系が作るポインタで利用者の入力ではないので、既定の SipHash の代わりに FxHash を使う。以前は生成のたびに
 /// 2 つの表（合成した `__init__` の計画・コンパイル済みコードが作るクラス）を SipHash で引いていて、ハッシュの計算が
 /// コンパイル済みの `Vec3` の生成の 5% だった。
 pub(crate) type ClassMap<V> = HashMap<value::ClassPtr, V, FxBuildHasher>;
@@ -599,8 +599,8 @@ pub struct Interpreter {
     pub(self) call_name_pool: Vec<String>,
     /// VM の呼び出し命令が引数の並び（`evaled`）に使う `Vec` の置き場（copy_alloc_speed_plan.md 6-3）。
     /// 呼び出しのたびに確保して捨てていた並びを、呼び終えたら空にして戻し、次の呼び出しが使い回す。
-    /// ⚠ 戻すのは呼び出しを抜けた後だけ（`note_disjoint_args` は並びの番地で呼び出しを見分ける。使っている間の並びは
-    ///   置き場に無いので、ほかの呼び出しが同じ番地を使うことは無い）。
+    /// ⚠ 戻すのは呼び出しを抜けた後だけ（`note_disjoint_args` は並びのポインタで呼び出しを見分ける。使っている間の並びは
+    ///   置き場に無いので、ほかの呼び出しが同じポインタを使うことは無い）。
     pub(crate) evaled_pool: Vec<Vec<(Option<String>, Value, bool)>>,
     /// `except` ブロック内で処理中の例外（裸の `raise` で再 raise するために保持）。
     pub(self) current_exception: Option<RaisedError>,
@@ -611,8 +611,8 @@ pub struct Interpreter {
     /// プログラム終了時に残っているものを `close()` して `finally` を走らせるために持つ。
     /// ⚠⚠ **`Drop` からは閉じられない**（`&mut Interpreter` を持てず、エラーも返せず、
     /// VM が借用中に再入する危険がある）ので、明示的な掃除口が要る。
-    /// ⚠ 行は番地だけなので寿命を延ばさない。既に捨てたものは 0 になる。伸長のたびに空の行を掃く。
-    /// ⚠ 行は塊の番地（`GenLink` が本体を捨てると 0 にする・object_memory_plan.md 2-10 の ⅳ）。以前は `Weak`。
+    /// ⚠ 行はポインタだけなので寿命を延ばさない。既に捨てたものは 0 になる。伸長のたびに空の行を掃く。
+    /// ⚠ 行はブロックのポインタ（`GenLink` が本体を捨てると 0 にする・object_memory_plan.md 2-10 の ⅳ）。以前は `Weak`。
     pub(self) live_generators: Vec<Rc<std::cell::Cell<usize>>>,
     /// モジュールキャッシュ: (lang, 解決済みパス) → ロード状態。
     /// 循環 import 検出と重複ロード防止に使用する。
@@ -713,16 +713,16 @@ pub struct Interpreter {
     /// 読み込んだ DLL。⚠ `Arc` なのは、DLL の中のメモリを指す `Ptr`（3-2）が DLL を生かしておくため
     /// （`PtrHandle` の `lib`。インタプリタより長く残った `Ptr` が解放関数を呼ぶ）。
     pub(self) native_libs: HashMap<PathBuf, std::sync::Arc<NativeLibWrapper>>,
-    /// コンパイル済みコードが生成したクラス（記述の番地 → クラス）。生成の呼び出し箇所ごとのセル（DLL の中・プロセスに
-    /// 1 つ）には記述の番地（`ClassPtr::addr`）だけを入れ、クラスはインタープリタごとのこの表から引く（native_object_access_plan.md 10-2）。
-    /// ⚠ セルに表の添字を入れないのは、非同期タスクのワーカーが別のインタープリタで同じ DLL を使うため（記述は
-    ///   プロセス全体で一意で、ワーカーへの複製も同じ記述を指す）。ワーカーの表は空から始まり、最初は名前で引いて埋める。
+    /// コンパイル済みコードが生成したクラス（型記述子のポインタ → クラス）。生成の呼び出し箇所ごとのセル（DLL の中・プロセスに
+    /// 1 つ）には型記述子のポインタ（`ClassPtr::addr`）だけを入れ、クラスはインタープリタごとのこの表から引く（native_object_access_plan.md 10-2）。
+    /// ⚠ セルに表の添字を入れないのは、非同期タスクのワーカーが別のインタープリタで同じ DLL を使うため（型記述子は
+    ///   プロセス全体で一意で、ワーカーへの複製も同じ型記述子を指す）。ワーカーの表は空から始まり、最初は名前で引いて埋める。
     pub(self) native_classes: ClassMap<Rc<ClassValue>>,
     /// 読むだけの関数の名前（`crate::readonly_fns`・copy_alloc_speed_plan.md 4-1）。型検査のあとで `main` が入れる。
     /// 入れていなければ空（どの関数も読むだけとみなさない＝今までどおり複製する）。
     pub(crate) readonly_fns: Rc<crate::readonly_fns::ReadonlyFns>,
-    /// 今の呼び出しの「受け手・ほかの引数と重ならない引数」の印（評価済みの引数の並びの番地, bit i = 引数 i・
-    /// copy_alloc_speed_plan.md 4-6）。VM の呼び出し命令が置き、束縛（`try_fast_bind`）が**並びの番地が同じときだけ**使う。
+    /// 今の呼び出しの「受け手・ほかの引数と重ならない引数」の印（評価済みの引数の並びのポインタ, bit i = 引数 i・
+    /// copy_alloc_speed_plan.md 4-6）。VM の呼び出し命令が置き、束縛（`try_fast_bind`）が**並びのポインタが同じときだけ**使う。
     /// 呼び出しを抜けると (0, 0) に戻る。
     pub(crate) pending_disjoint: (usize, u32),
     /// デバッガの状態 2 本（#67 で `debugger::DebugState` へ束ねた）。
@@ -836,7 +836,7 @@ impl Interpreter {
             trait_field_access: HashMap::new(),
             trait_field_order: {
                 // Error trait のフィールド順序を登録: サブクラス定義時に build_field_index が参照する
-                // ⚠ 並びは `value::ERROR_TRAIT_FIELDS`（生成コードが例外のクラスの記述を静的に求めるのと同じ・object_memory_plan.md 3-20 の ⅵ）
+                // ⚠ 並びは `value::ERROR_TRAIT_FIELDS`（生成コードが例外のクラスの型記述子を静的に求めるのと同じ・object_memory_plan.md 3-20 の ⅵ）
                 let mut m = HashMap::new();
                 m.insert(
                     "Error".to_string(),
@@ -1093,7 +1093,7 @@ impl Interpreter {
             if addr == 0 {
                 continue;
             }
-            // SAFETY: 行が 0 でないのは本体を捨てていない塊（生きているか、ほかのスレッドで最後の参照を捨てて中身を残した塊）
+            // SAFETY: 行が 0 でないのは本体を捨てていないブロック（生きているか、ほかのスレッドで最後の参照を捨てて中身を残したブロック）
             let rc = unsafe { crate::interpreter::value::GenRef::from_addr(addr) };
             // 既に枯渇しているものは `gen_close` が何もしない。
             if let Err(e) = self.gen_close(&rc) {

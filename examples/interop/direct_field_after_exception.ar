@@ -1,13 +1,13 @@
-# direct_field_after_exception.ar — コンパイル済みコードは、誤りの後で、覚えたインスタンスの番地へ書かない（known_bugs.md #26）
+# direct_field_after_exception.ar — コンパイル済みコードは、誤りの後で、覚えたインスタンスのポインタへ書かない（known_bugs.md #26）
 #
 # モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/direct_field_after_error_module.ar
 #   2. cargo run --release -- examples/interop/direct_field_after_exception.ar
 #
-# コンパイル済みコードは、受け手の番地を変数ごとに覚えて使い回す（copy_alloc_speed_plan.md 8-5）。番地を取り直す
+# コンパイル済みコードは、受け手のポインタを変数ごとに覚えて使い回す（copy_alloc_speed_plan.md 8-5）。ポインタを取り直す
 # コールバックは、先に積まれた誤りがあれば空を返して今までの道（誤りがあれば何もしない）へ回す。
-# ⚠ 以前は覚えた番地を変数へ書いたときにしか捨てず、誤り（まだ書かれていないフィールドの読み出し・添字の範囲の外）の後の
-#   書き込みが、その守りを通らずに番地へ書いた（`after_read` で y が 4.0 になった。VM は 1.0）。
+# ⚠ 以前は覚えたポインタを変数へ書いたときにしか捨てず、誤り（まだ書かれていないフィールドの読み出し・添字の範囲の外）の後の
+#   書き込みが、その守りを通らずにポインタへ書いた（`after_read` で y が 4.0 になった。VM は 1.0）。
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 
 import test_modules.direct_field_after_error_module as m

@@ -133,7 +133,7 @@ impl<'a> GenCtx<'a> {
 
             e if ident_name(e).is_some() => {
                 let name = ident_name(e).unwrap();
-                // 番地で持つ `str` のローカル（3-13 の ⅰ）を値として読む（`return s`・安全網）: ハンドルにする
+                // ポインタで持つ `str` のローカル（3-13 の ⅰ）を値として読む（`return s`・安全網）: ハンドルにする
                 if let Some(h) = self.str_local_handle(e) {
                     return (h, Ty::Handle);
                 }
@@ -145,15 +145,15 @@ impl<'a> GenCtx<'a> {
                 if let Some(h) = self.char_view_handle(e) {
                     return (h, Ty::Handle);
                 }
-                // 番地で持つ数の `list`（3-11 の ⅰ）を上の形のほかで読む（`return xs`・安全網）: ハンドルにする
+                // ポインタで持つ数の `list`（3-11 の ⅰ）を上の形のほかで読む（`return xs`・安全網）: ハンドルにする
                 if let Some(l) = self.addr_list_of(e) {
                     return (self.addr_list_handle(&l), Ty::Handle);
                 }
-                // 番地で持つローカル（3-10 の ⅱ）を `p.f` のほかの形で読む（安全網）: ハンドルにする
+                // ポインタで持つローカル（3-10 の ⅱ）を `p.f` のほかの形で読む（安全網）: ハンドルにする
                 if let Some(al) = self.addr_local_of(e) {
                     return (self.addr_local_handle(&al), Ty::Handle);
                 }
-                // 番地で受け取る仮引数（3-10 の ⅵ）も同じ（ハンドルが 0 でありうる）
+                // ポインタで受け取る仮引数（3-10 の ⅵ）も同じ（ハンドルが 0 でありうる）
                 if let Some(h) = self.addr_param_handle(name) {
                     return (h, Ty::Handle);
                 }
@@ -227,7 +227,7 @@ impl<'a> GenCtx<'a> {
             }
 
             Expr::Call { func, args, node_id, span, .. } => {
-                // 番地で持つ数の `list` の `append`（3-11 の ⅰ）
+                // ポインタで持つ数の `list` の `append`（3-11 の ⅰ）
                 if let Some(r) = self.gen_addr_list_append(func, args) {
                     return (r, Ty::Handle);
                 }
@@ -259,11 +259,11 @@ impl<'a> GenCtx<'a> {
                     let r = self.call_cb(CB_CHECK_PY_ATTR, &[format!("i64 {v}"), ptr, format!("i32 {}", info.len())]);
                     return (r, Ty::Handle);
                 }
-                // 番地で呼ぶ変種の本体の `self.f`（`mut self` を番地で受けた・7-14）: 検査なしで読む
+                // ポインタで呼ぶ変種の本体の `self.f`（`mut self` をポインタで受けた・7-14）: 検査なしで読む
                 if self.blk_self.is_some() && ident_name(object) == Some("self") {
                     return self.emit_blk_self_read(attr);
                 }
-                // 同じく `self.c.f`（`c` は子のインスタンスの欄・3-1 の ⅵ の ④）: 子の番地を欄から読み、検査なしで読む
+                // 同じく `self.c.f`（`c` は子のインスタンスの欄・3-1 の ⅵ の ④）: 子のポインタを欄から読み、検査なしで読む
                 if let Some(c) = self.blk_self_child(object) {
                     return self.emit_blk_child_read(c, attr);
                 }
@@ -298,18 +298,18 @@ impl<'a> GenCtx<'a> {
                 // Callback path: typed single-callback read for known typed fields, a handle otherwise —
                 // both with a per-site inline cache shared with the VM's `GetAttr` (2-2).
                 let known_ty = self.field_ty_resolved(object, attr, *node_id);
-                // 番地で持つローカルの数のフィールド（3-10 の ⅱ）
+                // ポインタで持つローカルの数のフィールド（3-10 の ⅱ）
                 if let Some(r) = self.emit_addr_local_read(object, attr, known_ty) {
                     return r;
                 }
-                // 番地で持つローカルの子の数のフィールド `p.c.f`（3-10 の ⅵ）
+                // ポインタで持つローカルの子の数のフィールド `p.c.f`（3-10 の ⅵ）
                 if let Some(r) = self.emit_addr_local_child_read(object, attr, known_ty) {
                     return r;
                 }
                 if let Some(r) = self.emit_addr_param_child_read(object, attr, known_ty) {
                     return r;
                 }
-                // 番地で受け取る `mut` 仮引数の数のフィールド（3-10 の ⅶ）
+                // ポインタで受け取る `mut` 仮引数の数のフィールド（3-10 の ⅶ）
                 if let Some(r) = self.emit_addr_param_read(object, attr, known_ty) {
                     return r;
                 }
@@ -341,11 +341,11 @@ impl<'a> GenCtx<'a> {
             }
 
             Expr::Subscript { object, index, .. } => {
-                // 番地で持つ数の `list`（3-11 の ⅰ）
+                // ポインタで持つ数の `list`（3-11 の ⅰ）
                 if let Some(r) = self.gen_addr_list_get(expr) {
                     return r;
                 }
-                // 番地で持つ `str` のローカルの `s[i]`（3-3 の ⅵ）
+                // ポインタで持つ `str` のローカルの `s[i]`（3-3 の ⅵ）
                 if let Some(r) = self.gen_str_slot_index(expr) {
                     return r;
                 }

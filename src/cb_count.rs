@@ -14,11 +14,11 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-/// 覚えた表の (`.arc` の番地〔表示用〕, 欄ごとの表の先頭の番地, 箇所ごとの表〔古い `.arc` には無い〕)。
+/// 覚えた表の (`.arc` のポインタ〔表示用〕, 欄ごとの表の先頭のポインタ, 箇所ごとの表〔古い `.arc` には無い〕)。
 static TABLES: Mutex<Vec<(String, usize, Option<SiteTable>)>> = Mutex::new(Vec::new());
 
 /// 箇所ごとの回数の表。
-/// - `counts`: `_cb_sites`（箇所の数の `u64`）の先頭の番地
+/// - `counts`: `_cb_sites`（箇所の数の `u64`）の先頭のポインタ
 /// - `sites`: 箇所 k の (関数, 欄の番号)（`_cb_site_map` の k 行目）
 struct SiteTable {
     counts: usize,
@@ -47,10 +47,10 @@ pub(crate) fn register(lib_path: &std::path::Path) {
     if !enabled() {
         return;
     }
-    // 終わりまで解放させない参照（読み込み直すと参照の数が増えるだけ・同じ番地に載る）
+    // 終わりまで解放させない参照（読み込み直すと参照の数が増えるだけ・同じポインタに載る）
     // SAFETY: 既に読み込んだ DLL をもう一度読み込むだけ（初期化は走り終えている）
     let Ok(lib) = (unsafe { libloading::Library::new(lib_path) }) else { return };
-    // SAFETY: 表は生成コードが `[N x i64]` の大域として出す。番地だけを覚える
+    // SAFETY: 表は生成コードが `[N x i64]` の大域として出す。ポインタだけを覚える
     let table = unsafe { lib.get::<*mut u64>(b"_cb_counts\0") }.ok().map(|s| *s as usize);
     // SAFETY: 箇所の表は `[K x i64]` の大域、箇所の対応は 0 で終わる `[L x i8]` の定数（`cb_count_instrument`）
     let sites = unsafe {

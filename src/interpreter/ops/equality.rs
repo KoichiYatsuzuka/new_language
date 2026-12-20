@@ -19,7 +19,7 @@ impl Interpreter {
     ///   [`Interpreter::values_eq_expr`] がそれを担う（`==` / `in` などはそちらを通る）。
     ///   ここを厳密にしておかないと、辞書のキーやハッシュと規則が食い違う。
     /// - `Instance` は参照が同一なら真、違えば同じクラス名＋全フィールドを再帰比較
-    /// - `Class` は**クラスの記述**（`ClassValue::desc`）で判定（下記の警告を参照）
+    /// - `Class` は**クラスの型記述子**（`ClassValue::desc`）で判定（下記の警告を参照）
     /// - `Tuple` / `List` / `Set` / `Dict` / `FrozenList` は要素を再帰的に比較
     /// - 関数・ジェネレータ・ハンドル類は**参照の同一性**で比較
     /// - 異なる型同士（例: int と str）は常に `false`
@@ -141,7 +141,7 @@ impl Interpreter {
 
             // ── 型・トレイト・クラス ──────────────────────────────────────────
             (Value::Type(a), Value::Type(b)) => a == b,
-            // trait / protocol は記述で比べる（定義ごとに 1 つ・別のモジュールの同じ名前の trait は別物・3-20 の ⅲ）。
+            // trait / protocol は型記述子で比べる（定義ごとに 1 つ・別のモジュールの同じ名前の trait は別物・3-20 の ⅲ）。
             // ⚠ 以前は名前で比べていた
             (Value::Trait(a), Value::Trait(b)) => a == b,
             (Value::Protocol(a), Value::Protocol(b)) => a == b,
@@ -149,7 +149,7 @@ impl Interpreter {
             //    クラスを複製する経路が実在し（async は share-nothing で全値を `deep_clone`
             //    する）、**スレッドを跨いだ瞬間に `C == C` が False になる**。実測で確認済み:
             //    同一スレッドでは True、`mng <- async->bool: block_return C == K` では False。
-            //    クラスの記述（`ClassPtr`）はクラスの定義ごとに 1 つで、`deep_clone` が
+            //    クラスの型記述子（`ClassPtr`）はクラスの定義ごとに 1 つで、`deep_clone` が
             //    そのまま引き継ぐ（`ClassValue::deep_clone` を参照）ので、複製を跨いで安定する。
             (Value::Class(a), Value::Class(b)) => a.desc == b.desc,
 

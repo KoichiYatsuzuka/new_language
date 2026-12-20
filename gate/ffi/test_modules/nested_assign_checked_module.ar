@@ -1,7 +1,7 @@
 # nested_assign_checked_module.ar — examples/interop/nested_assign_checked.ar が読むモジュール（copy_alloc_speed_plan.md 7-17）
 #
 # `a.b.x = <数の式>` で、式が raw レイアウトのクラスの数値のフィールド（`a.c.f` / ローカル変数の `v.f`）を読むとき、生成コードは
-# 書き込み先と読み出し先の番地を先に取って確かめ（空でない・読むフィールドの初期化の印・書き込み先が不変でない）、
+# 書き込み先と読み出し先のポインタを先に取って確かめ（空でない・読むフィールドの初期化の印・書き込み先が不変でない）、
 # 速い道は検査なしで読んで書く。外れたら今までの道（`a.b` を積んで書く）で、積んだ値は道の中で巻き戻す。
 # どの関数もループで何周も回す（1 周目は読み出しの IC のセルが空で必ず外れる）。
 #
@@ -53,7 +53,7 @@ fn fresh() -> H:
 fn put_k(mut h: H, let x: Any) -> None:
     h.k = x mustbe K
 
-# 跳ね返りの枝の形（同じ番地を読んで書く・`sim_core` の `bounce`）
+# 跳ね返りの枝の形（同じポインタを読んで書く・`sim_core` の `bounce`）
 fn flips(mut h: H, let k: int) -> float:
     mut s = 0.0
     mut i = 0

@@ -1083,7 +1083,7 @@ impl Interpreter {
         self.scopes[0].slot(idx).map(|v| v.get_value())
     }
 
-    /// 大域の欄 `slot` が記述の番地 `class_addr` のクラス（`ClassPtr::addr`）なら、その `at` 番の `const` のクラス変数・enum のメンバー（借りて返す・
+    /// 大域の欄 `slot` が型記述子のポインタ `class_addr` のクラス（`ClassPtr::addr`）なら、その `at` 番の `const` のクラス変数・enum のメンバー（借りて返す・
     /// `class_member_fast` と同じ値・speed_plan.md 3-14）。`at` は `class_member_fast` で引けた名前の番号（`class_vars` の入れた順）。
     #[inline(always)]
     pub(crate) fn class_member_at(&self, slot: usize, class_addr: usize, at: usize) -> Option<&Value> {

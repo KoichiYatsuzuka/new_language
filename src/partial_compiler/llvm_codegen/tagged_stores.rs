@@ -1,20 +1,20 @@
-// llvm_codegen/tagged_stores.rs — 札つきの欄へ、作りたてのインスタンスと連結の `str` を番地のまま移す（object_memory_plan.md 3-21 の ⅸ）。
+// llvm_codegen/tagged_stores.rs — 札つきの欄へ、作りたてのインスタンスと連結の `str` をポインタのまま移す（object_memory_plan.md 3-21 の ⅸ）。
 //
-// 札つきの欄（`Any`・Union などのフィールド・`SlotKind::Val`・D-13）は札の語と中身の語の 2 語で、インスタンスと `str` は中身に番地を持つ
-// （`tagged_slot.rs`）。数・真偽値・`None` は 3-21 の ⅷ（`GenCtx::emit_tagged_write`）が書く。ここは番地を持つ値の 2 つの形:
-// - `obj.f = C(..)`（位置引数だけの生成か、`C` を持っている番地で返す関数・メソッドの呼び出し・[`GenCtx::owned_call_of`]）: 子をアリーナに
-//   積まずに作り（3-10 の ⅰ）、札 `INST` と塊の番地を書く
-// - `obj.f = <連結>`: 連結の結果を一時の `str` の置き場に作り（`CB_STR_CONCAT_INTO(_H)`・アリーナに積まない）、札 `STR` と箱の番地を書く。
+// 札つきの欄（`Any`・Union などのフィールド・`SlotKind::Val`・D-13）は札の 8 バイトと中身の 8 バイトの 16 バイトで、インスタンスと `str` は中身にポインタを持つ
+// （`tagged_slot.rs`）。数・真偽値・`None` は 3-21 の ⅷ（`GenCtx::emit_tagged_write`）が書く。ここはポインタを持つ値の 2 つの形:
+// - `obj.f = C(..)`（位置引数だけの生成か、`C` を持っているポインタで返す関数・メソッドの呼び出し・[`GenCtx::owned_call_of`]）: 子をアリーナに
+//   積まずに作り（3-10 の ⅰ）、札 `INST` とブロックのポインタを書く
+// - `obj.f = <連結>`: 連結の結果を一時の `str` の置き場に作り（`CB_STR_CONCAT_INTO(_H)`・アリーナに積まない）、札 `STR` と箱のポインタを書く。
 //   リテラル `obj.f = "lit"` は箱を作って置き場へ置く（`@_ar_str_lit_into`・3-21 の ⅹ・3-22 の ⅴ）
 // どちらも、欄の宣言の型が値の型そのものを受けるとき（`Any` か、その型を含む Union・[`GenCtx::tagged_slot_accepting`]）で、`f` は `mut`、
 // `C` は `__copy__` を持たない（作りたての値は VM の格納も写さない）。
 //
-// 受け手: 番地で持つ `mut` のローカル（3-10 の ⅱ）・番地で受け取る `mut` 仮引数（3-10 の ⅶ）・ほかの名前（`self` を含む・ハンドルから
-// `CB_INST_BLOCK` で塊を取る。注釈で決めた受け手はクラスが違えば空 → 外れた道）。番地で呼ぶ変種の本体（`blk_mode`）と typed の変種は外す。
+// 受け手: ポインタで持つ `mut` のローカル（3-10 の ⅱ）・ポインタで受け取る `mut` 仮引数（3-10 の ⅶ）・ほかの名前（`self` を含む・ハンドルから
+// `CB_INST_BLOCK` でブロックを取る。注釈で決めた受け手はクラスが違えば空 → 外れた道）。ポインタで呼ぶ変種の本体（`blk_mode`）と typed の変種は外す。
 //
 // 評価の順は VM と同じ: 値（連結は結果まで）→ 受け手 → 書き込み。速い道の条件は 3-10 の ⅸ の子の欄と同じ（[`GenCtx::emit_child_move_paths`]:
-// 親の塊と値の番地が空でない・不変の印が倒れて欄の初期化の印が立つ・書き・読みの借用と共有中の印が無い。共有中の親は、入れる値に
-// 共有中の印を立てる今までの道）。速い道は前の札と中身を読み、新しい札と中身を書き、前の値が番地か箱なら
+// 親のブロックと値のポインタが空でない・不変の印が倒れて欄の初期化の印が立つ・書き・読みの借用と共有中の印が無い。共有中の親は、入れる値に
+// 共有中の印を立てる今までの道）。速い道は前の札と中身を読み、新しい札と中身を書き、前の値がポインタか箱なら
 // `@_ar_tagged_drop` で捨てる（`str` とインスタンスは機械語・ほかは表の `CB_DROP_TAGGED`・3-22 の ⅳ）。外れた道は値をアリーナへ移したハンドルを今までの格納（`CB_ASSIGN_ATTR_FRESH` / `_IC`）で入れる。
 
 use crate::ast::{BinOp, Expr};
@@ -26,17 +26,17 @@ use super::owned_locals::AddrLocal;
 use super::owned_stores::MoveInto;
 use super::*;
 
-/// 受け手の塊の取り方。
+/// 受け手のブロックの取り方。
 enum Parent {
-    /// 番地で持つ `mut` のローカル
+    /// ポインタで持つ `mut` のローカル
     Local(AddrLocal),
-    /// 番地で受け取る `mut` 仮引数
+    /// ポインタで受け取る `mut` 仮引数
     Param,
-    /// ほかの名前（ハンドルから塊を取る）
+    /// ほかの名前（ハンドルからブロックを取る）
     Handle,
 }
 
-/// 受け手の塊を読んだ結果: (速い道の塊〔空なら外れる〕, 外れた道で親のハンドルを作る塊, そのハンドル)。`Parent::Handle` は塊の 2 つ目が空で、
+/// 受け手のブロックを読んだ結果: (速い道のブロック〔空なら外れる〕, 外れた道で親のハンドルを作るブロック, そのハンドル)。`Parent::Handle` はブロックの 2 つ目が空で、
 /// ハンドルをそのまま使う。
 struct ParentBlock {
     p: String,
@@ -45,7 +45,7 @@ struct ParentBlock {
 }
 
 impl<'a> GenCtx<'a> {
-    /// `object.attr = value` を札つきの欄へ番地のまま移す格納として出す（このファイルの先頭）。当てはまらなければ何も出さずに `false`
+    /// `object.attr = value` を札つきの欄へポインタのまま移す格納として出す（このファイルの先頭）。当てはまらなければ何も出さずに `false`
     /// （呼ぶ側が今までの道を使う）。
     ///
     /// 例: `n.next = Node(v)`（`mut next: Union[Node, None]`）・`self.label = "#" + str(i)`（`mut label: Union[str, None]`）
@@ -55,7 +55,7 @@ impl<'a> GenCtx<'a> {
         }
         let Some((pclass, parent)) = self.tagged_parent(object) else { return false };
         if let Some((cc, key)) = self.owned_call_of(value) {
-            // 値のクラスは表を持つ（欄を持つクラスか raw レイアウトのクラス・どちらも番地で作れる）
+            // 値のクラスは表を持つ（欄を持つクラスか raw レイアウトのクラス・どちらもポインタで作れる）
             if !self.has_direct_table(&cc) || self.copy_hook_classes.contains(&cc) {
                 return false;
             }
@@ -84,7 +84,7 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// 受け手 `object` の (クラス, 塊の取り方)。番地で持つ `let` のローカルと、欄を持たない・表の無いクラスは `None`。
+    /// 受け手 `object` の (クラス, ブロックの取り方)。ポインタで持つ `let` のローカルと、欄を持たない・表の無いクラスは `None`。
     fn tagged_parent(&self, object: &Expr) -> Option<(String, Parent)> {
         ident_name(object)?;
         let (class, parent) = match self.addr_local_of(object) {
@@ -98,7 +98,7 @@ impl<'a> GenCtx<'a> {
         (self.slot_classes.contains_key(&class) && self.has_direct_table(&class)).then_some((class, parent))
     }
 
-    /// 受け手の塊を読むコードを出す（値を評価した後で呼ぶ）。
+    /// 受け手のブロックを読むコードを出す（値を評価した後で呼ぶ）。
     fn load_tagged_parent(&mut self, object: &Expr, class: &str, parent: &Parent) -> ParentBlock {
         match parent {
             Parent::Local(al) => {
@@ -148,7 +148,7 @@ impl<'a> GenCtx<'a> {
         }
         let pb = self.load_tagged_parent(object, pclass, &parent);
         let Some((blk, tmp)) = self.owned_built.get(&v).cloned() else {
-            // 値を今までの道で作った（番地で作らない生成・持っている番地で返さなかった）: 親のハンドルへ今までの格納
+            // 値を今までの道で作った（ポインタで作らない生成・持っているポインタで返さなかった）: 親のハンドルへ今までの格納
             if !self.terminated {
                 let ph = self.tagged_parent_handle(&pb);
                 self.emit_attr_assign_typed(&ph, attr, &v, vt);
@@ -257,7 +257,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `object.attr = <容器のリテラル>`（[`Self::tagged_container_parts`]・object_memory_plan.md 3-21 の ⅻ）。部分を先に評価し（VM と同じく
-    /// 受け手より前）、親の欄へ書けるなら、実行時の表の `CB_TAGGED_OF` が部分から容器を作って一時の 2 語へ置き、生成コードが欄の前の値と
+    /// 受け手より前）、親の欄へ書けるなら、実行時の表の `CB_TAGGED_OF` が部分から容器を作って一時の 16 バイトへ置き、生成コードが欄の前の値と
     /// 入れ替える（前の値は `@_ar_tagged_drop` で捨てる）。リテラルの `str` は `@_ar_str_lit_into` で一時の置き場へ置いて渡す（容器へ移る）。
     /// 部分が全部数の `list[float]` / `list[int]` は、表の代わりに生成コードが `@_ar_list_new` で作って書く（3-23 の ⅴ）。
     /// 書けなければ今までの道（評価済みの部分からハンドルの容器を作り、今までの格納）。
@@ -318,7 +318,7 @@ impl<'a> GenCtx<'a> {
             self.emit_tagged_of(&out, (kind, elem), &kas, &bput, &bdone);
         }
 
-        // 作った値と欄の前の値を入れ替える（2 語は札どおりの参照を欄へ移す）
+        // 作った値と欄の前の値を入れ替える（16 バイトは札どおりの参照を欄へ移す）
         self.start_block(&bput);
         let (ob, t, b, tp, bp, old_t, old_b, held) = (
             self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg(),
@@ -356,7 +356,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bdone);
     }
 
-    /// 部分 `kas`（(種類, 語)）から実行時の表の `CB_TAGGED_OF` で容器（`kind`・並びの種類 `elem`）を作って 2 語 `out` へ置き、置いたら `bput`、
+    /// 部分 `kas`（(種類, 8 バイトの値)）から実行時の表の `CB_TAGGED_OF` で容器（`kind`・並びの種類 `elem`）を作って 16 バイト `out` へ置き、置いたら `bput`、
     /// 置かなければ（誤りが積まれている）`bdone` へ進む（[`Self::gen_tagged_container_store`]）。
     fn emit_tagged_of(&mut self, out: &str, (kind, elem): (i32, crate::ast::ListElemKind), kas: &[(i64, String)], bput: &str, bdone: &str) {
         let n = kas.len();
@@ -383,8 +383,8 @@ impl<'a> GenCtx<'a> {
         self.br_cond(&put, bput, bdone);
     }
 
-    /// 数の部分 `kas`（語は `i64` か `double` のビット・全部が並びの種類 `elem` の数）から、数の並びの `list` を `@_ar_list_new`（容量は
-    /// 部分の数）で作って要素と長さを書き、札 `LIST` と番地を 2 語 `out` へ置いて `bput` へ進む。作れなければ（誤りが積まれている）`bdone`
+    /// 数の部分 `kas`（値は `i64` か `double` のビット・全部が並びの種類 `elem` の数）から、数の並びの `list` を `@_ar_list_new`（容量は
+    /// 部分の数）で作って要素と長さを書き、札 `LIST` とポインタを 16 バイト `out` へ置いて `bput` へ進む。作れなければ（誤りが積まれている）`bdone`
     /// （3-23 の ⅴ・`CB_TAGGED_OF` の `ListData::packed` と同じ値: 要素が全部入るので数の並び・容量は部分の数）。
     fn emit_num_list_into(&mut self, out: &str, elem: crate::ast::ListElemKind, kas: &[(i64, String)], bput: &str, bdone: &str) {
         use crate::interpreter::value::list_block;
@@ -413,7 +413,7 @@ impl<'a> GenCtx<'a> {
         self.br(bput);
     }
 
-    /// 容器の部分 `e`（評価済みの値 `v`・`vt`）の (種類, 語)（[`GenCtx::gen_tagged_container_store`] の `CB_TAGGED_OF` の部分）。
+    /// 容器の部分 `e`（評価済みの値 `v`・`vt`）の (種類, 8 バイトの値)（[`GenCtx::gen_tagged_container_store`] の `CB_TAGGED_OF` の部分）。
     fn tagged_part(&mut self, e: &Expr, v: &str, vt: Ty) -> (i64, String) {
         match (vt, e) {
             (Ty::Int, _) => (1, v.to_string()),
@@ -448,8 +448,8 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 速い道の書き込み（[`Self::emit_child_move_paths`] の札つきの欄）: 塊 `p` の `offset` の札つきの欄の前の札と中身を読み、札 `t` と
-    /// 番地 `blk` を書き、一時の置き場 `tmp` を空にし（参照は欄へ移した）、前の値が番地か箱（札が `BOOL` より大きい）なら
+    /// 速い道の書き込み（[`Self::emit_child_move_paths`] の札つきの欄）: ブロック `p` の `offset` の札つきの欄の前の札と中身を読み、札 `t` と
+    /// ポインタ `blk` を書き、一時の置き場 `tmp` を空にし（参照は欄へ移した）、前の値がポインタか箱（札が `BOOL` より大きい）なら
     /// `@_ar_tagged_drop` で捨てる（新しい値を置いてから捨てる・3-21 の ⅷ と同じ）。
     pub(super) fn emit_tagged_swap(&mut self, p: &str, offset: usize, blk: &str, t: u64, tmp: &str) {
         let (tp, bp, old_t, old_b, bi, held) =

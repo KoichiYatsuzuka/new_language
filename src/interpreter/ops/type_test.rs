@@ -38,7 +38,7 @@ pub struct TypeTest {
     protocols: Cell<usize>,
 }
 
-/// 型の名前の束縛（弱い参照: 番地の使い回しを防ぎ、クラス → メソッド → チャンクの循環を作らない）。
+/// 型の名前の束縛（弱い参照: ポインタの使い回しを防ぎ、クラス → メソッド → チャンクの循環を作らない）。
 enum Binding {
     Class(Weak<ClassValue>),
     Template(Weak<TemplateClassValue>),
@@ -64,7 +64,7 @@ impl TypeTest {
     const WAYS: usize = 4;
     const YES: u32 = 1;
     const BOUND: u32 = 2;
-    /// 覚えた値のうち答えの bit（記述の番地の下位 6 bit・いつも 0）。
+    /// 覚えた値のうち答えの bit（型記述子のポインタの下位 6 bit・いつも 0）。
     const CODE_MASK: u64 = 63;
 
     /// まだ何も覚えていない 1 つ。
@@ -81,14 +81,14 @@ impl TypeTest {
     }
 
     /// クラス `desc` の答え（`YES` / `BOUND` の組）。覚えていなければ `None`。
-    /// 覚えた値は「記述の番地 | 答え」（記述は 64 バイト境界なので、下位 6 bit に答えを詰められる・object_memory_plan.md 2-1）。
+    /// 覚えた値は「型記述子のポインタ | 答え」（型記述子は 64 バイト境界なので、下位 6 bit に答えを詰められる・object_memory_plan.md 2-1）。
     #[inline(always)]
     fn class_code(&self, desc: crate::interpreter::ClassPtr) -> Option<u32> {
         let addr = desc.addr() as u64;
         self.classes.iter().map(Cell::get).find(|c| c & !Self::CODE_MASK == addr).map(|c| (c & Self::CODE_MASK) as u32)
     }
 
-    /// クラス `desc` の答えを覚える（同じクラス → 空き → 番地で決まる 1 つ、の順に場所を選ぶ）。
+    /// クラス `desc` の答えを覚える（同じクラス → 空き → ポインタで決まる 1 つ、の順に場所を選ぶ）。
     fn remember_class(&self, desc: crate::interpreter::ClassPtr, code: u32) {
         let addr = desc.addr() as u64;
         let holder = |a: u64| self.classes.iter().find(|c| c.get() & !Self::CODE_MASK == a);
