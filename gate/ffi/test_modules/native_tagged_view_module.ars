@@ -1,0 +1,34 @@
+class Circle:
+    mut r: float
+    fn __init__(mut self, mut r: float) -> None:
+        ...
+
+
+class Square:
+    mut side: float
+    mut n: int
+    fn __init__(mut self, mut side: float, mut n: int) -> None:
+        ...
+
+
+class Holder:
+    mut shape: Any
+    mut u: Union[Circle,Square,int,None]
+    fn __init__(mut self, mut shape: Any, mut u: Union[Circle,Square,int,None]) -> None:
+        ...
+
+
+fn make(i: int) -> Any:
+    ...
+
+fn make_u(i: int) -> Union[Circle,Square,int,None]:
+    ...
+
+fn area_of(h: Holder) -> float:
+    ...
+
+fn sum_areas(n: int) -> float:
+    ...
+
+fn kinds(n: int) -> list[int]:
+    ...

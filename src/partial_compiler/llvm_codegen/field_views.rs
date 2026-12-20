@@ -42,6 +42,8 @@ pub(super) enum ViewKind {
     Inst(String),
     /// `str`（か `None`）
     Str,
+    /// どの値でもよいタグ付きのスロット（`Any` / Union など・16 バイトで持つ・3-27 の ⅲ・`tagged_views.rs`）
+    Tagged,
 }
 
 /// `let x = r.f` の候補 1 つ（[`GenCtx::field_view_candidates`] の答え）。
@@ -230,7 +232,7 @@ impl<'a> GenCtx<'a> {
                 SlotKind::Val => match inst_or_none(&ft) {
                     Some(c) if self.tagged_field_accepts(&rclass, idx, &T::NamedInstance(c.clone())) => (ViewKind::Inst(c), true),
                     None if str_or_none(&ft) && self.tagged_field_accepts(&rclass, idx, &T::Str) => (ViewKind::Str, true),
-                    _ => continue,
+                    _ => (ViewKind::Tagged, true),
                 },
                 _ => continue,
             };
@@ -242,6 +244,10 @@ impl<'a> GenCtx<'a> {
                         && !self.freeze_hook_classes.contains(c)
                         && !s.lens.contains(name)
                         && s.fields.iter().filter(|(n, _)| n == name).all(|(_, f)| self.num_field_readable(c, f))
+                }
+                // `s.f` はどれかのクラスでポインタから読める数のフィールドだけ（3-27 の ⅲ）
+                ViewKind::Tagged => {
+                    !s.lens.contains(name) && s.fields.iter().filter(|(n, _)| n == name).all(|(_, f)| self.num_field_somewhere(f))
                 }
                 ViewKind::Str => {
                     !s.fields.iter().any(|(n, _)| n == name)
@@ -271,7 +277,11 @@ impl<'a> GenCtx<'a> {
         if self.direct_class_desc(&cand.root_class).is_none() {
             return false;
         }
+        if cand.kind == ViewKind::Tagged {
+            return self.gen_tagged_view_decl(name, expr, &cand.root_class, cand.idx, cand.off);
+        }
         let child_table = match &cand.kind {
+            ViewKind::Tagged => unreachable!("handled above"),
             ViewKind::Inst(c) => match self.direct_class_desc(c) {
                 Some(t) => Some(t),
                 None => return false,
@@ -287,6 +297,7 @@ impl<'a> GenCtx<'a> {
         let (obj, heap) = match &cand.kind {
             ViewKind::Inst(c) => (ObjTy::Instance(c.clone()), HeapKind::Instance),
             ViewKind::Str => (ObjTy::Str, HeapKind::Str),
+            ViewKind::Tagged => unreachable!("handled above"),
         };
         let al = self.new_owned_slot(name, obj);
         let (b_chk, b_read, b_have, b_fast, b_none, b_slow, b_done) = (
@@ -405,6 +416,7 @@ impl<'a> GenCtx<'a> {
             ViewKind::Str => {
                 self.str_views.insert(name.to_string(), StrView { slot: al, var });
             }
+            ViewKind::Tagged => unreachable!("handled above"),
         }
         true
     }
@@ -418,6 +430,8 @@ impl<'a> GenCtx<'a> {
         let t = type_name.trim();
         let res = if self.addr_local_of(x).is_some() {
             self.gen_addr_local_is_type(x, t)?
+        } else if let Some(r) = self.gen_tagged_view_is_type(x, t) {
+            r
         } else {
             let v = self.str_view_of(x)?;
             let have = tag_answer(tagged_tag::STR, t)?;

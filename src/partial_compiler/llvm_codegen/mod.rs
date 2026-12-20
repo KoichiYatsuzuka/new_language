@@ -1537,6 +1537,8 @@ struct GenCtx<'a> {
     view_cands: HashMap<String, field_views::ViewCand>,
     /// ポインタで持つことにした `str` の束縛（`let lb = b.label`・宣言を出した所で入れる・`field_views::StrView`）。
     str_views: HashMap<String, field_views::StrView>,
+    /// タグ付きのスロットの値を 16 バイトで持つ `let` のローカル（宣言の後・3-27 の ⅲ・`tagged_views.rs`）
+    tagged_views: HashMap<String, tagged_views::TaggedView>,
     /// ポインタで持つことにしたローカル（宣言を出した所で入れる・`owned_locals::AddrLocal`）。
     addr_locals: HashMap<String, owned_locals::AddrLocal>,
     /// この関数でポインタで持てる数の `list` のローカル → (初期化式のポインタ, 要素の型)（object_memory_plan.md 3-11 の ⅰ・`owned_lists.rs`）。
@@ -3184,6 +3186,7 @@ mod str_views;
 mod str_returns;
 mod str_fields;
 mod tagged_stores;
+mod tagged_views;
 mod type_tests;
 mod obj_lists;
 mod self_rewind;

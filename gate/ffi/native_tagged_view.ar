@@ -1,0 +1,34 @@
+# native_tagged_view.ar — タグ付きのスロットの値を束縛した `let` のローカル（`let s = h.shape`）を、タグと中身の 16 バイトで持つ
+# （object_memory_plan.md 3-27 の ⅲ）。同じ計算を VM でも行い、答えが同じかを見る。
+import test_modules.native_tagged_view_module as m
+from ..lib.check import check_eq
+
+# 20 個: 面積は 5 個ごとに 3 + 4 + 1 + 0 - 1 = 7、`u` は 4 個ごとに Square の 5 と None でない 3 つの 0.5
+check_eq(m.sum_areas(20), 28.0 + 25.0 + 7.5, "areas through tagged views")
+check_eq(m.kinds(50), [10, 10, 10, 10, 10], "type tests of tagged views")
+check_eq(m.area_of(m.Holder(m.Square(3.0, 1), None)), 9.0, "a square")
+
+# VM の側の同じ計算
+fn vm_area(let h: m.Holder) -> float:
+    let s = h.shape
+    if s is m.Circle:
+        return s.r * s.r * 3.0
+    if s is m.Square:
+        return s.side * s.side
+    if s is int:
+        return 1.0
+    if s is None:
+        return 0.0
+    return -1.0
+
+mut total = 0.0
+for i in range(20):
+    let h = m.Holder(m.make(i), m.make_u(i))
+    total += vm_area(h)
+    let u = h.u
+    if u is m.Square:
+        total += float(u.n)
+    if u is not None:
+        total += 0.5
+check_eq(total, m.sum_areas(20), "the same total on the VM")
+print("ok")

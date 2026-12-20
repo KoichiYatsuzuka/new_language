@@ -141,6 +141,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(h) = self.str_view_handle(e) {
                     return (h, Ty::Handle);
                 }
+                // タグ付きのスロットの値の束縛（3-27 の ⅲ）を値として読む（安全網）: ハンドルにする
+                if let Some(h) = self.tagged_view_handle(e) {
+                    return (h, Ty::Handle);
+                }
                 // 文字の見るだけの値（3-13 の ⅳ）を値として読む（安全網）: 文字列を作る
                 if let Some(h) = self.char_view_handle(e) {
                     return (h, Ty::Handle);
@@ -300,6 +304,10 @@ impl<'a> GenCtx<'a> {
                 let known_ty = self.field_ty_resolved(object, attr, *node_id);
                 // ポインタで持つローカルの数のフィールド（3-10 の ⅱ）
                 if let Some(r) = self.emit_addr_local_read(object, attr, known_ty) {
+                    return r;
+                }
+                // タグ付きのスロットの値の束縛の数のフィールド（3-27 の ⅲ）
+                if let Some(r) = self.emit_tagged_view_read(object, attr, known_ty) {
                     return r;
                 }
                 // ポインタで持つローカルの子の数のフィールド `p.c.f`（3-10 の ⅵ）

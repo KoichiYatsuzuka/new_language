@@ -96,6 +96,7 @@ impl<'a> GenCtx<'a> {
             cursor_cands:          HashMap::new(),
             view_cands:            HashMap::new(),
             str_views:             HashMap::new(),
+            tagged_views:          HashMap::new(),
             addr_list_cands:       HashMap::new(),
             str_local_cands:       HashSet::new(),
             str_slots:             HashMap::new(),

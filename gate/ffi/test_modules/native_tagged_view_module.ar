@@ -1,0 +1,78 @@
+# native_tagged_view_module.ar — タグ付きのスロット（`Any` / Union のフィールド）の値を束縛した `let` のローカルを、タグと中身の 16 バイトで持つ
+# （object_memory_plan.md 3-27 の ⅲ）。gate/ffi/native_tagged_view.ar がコンパイル済みと VM の両方で使う。
+
+class Circle:
+    mut r: float
+
+class Square:
+    mut side: float
+    mut n: int
+
+class Holder:
+    mut shape: Any
+    mut u: Union[Circle, Square, int, None]
+
+fn make(let i: int) -> Any:
+    let k = i % 5
+    if k == 0:
+        return Circle(1.0)
+    if k == 1:
+        return Square(2.0, 3)
+    if k == 2:
+        return 7
+    if k == 3:
+        return None
+    return "s" + str(i)
+
+fn make_u(let i: int) -> Union[Circle, Square, int, None]:
+    let k = i % 4
+    if k == 0:
+        return Circle(1.0)
+    if k == 1:
+        return Square(1.0, 5)
+    if k == 2:
+        return 2
+    return None
+
+# `let s = h.shape` を 16 バイトで持ち、`is` で絞り込んでから数のフィールドを読む
+fn area_of(let h: Holder) -> float:
+    let s = h.shape
+    if s is Circle:
+        return s.r * s.r * 3.0
+    if s is Square:
+        return s.side * s.side
+    if s is int:
+        return 1.0
+    if s is None:
+        return 0.0
+    return -1.0
+
+fn sum_areas(let n: int) -> float:
+    mut total = 0.0
+    for i in range(n):
+        let h = Holder(make(i), make_u(i))
+        total += area_of(h)
+        let u = h.u
+        if u is Square:
+            total += float(u.n)
+        if u is not None:
+            total += 0.5
+    return total
+
+# 種類ごとの数（判定だけ）
+fn kinds(let n: int) -> list[int]:
+    mut c = [0, 0, 0, 0, 0]
+    for i in range(n):
+        let h = Holder(make(i), None)
+        let s = h.shape
+        if s is Circle:
+            c[0] += 1
+        if s is Square:
+            c[1] += 1
+        if s is int:
+            c[2] += 1
+        if s is None:
+            c[3] += 1
+        if s is str:
+            c[4] += 1
+    return c

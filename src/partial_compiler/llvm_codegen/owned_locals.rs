@@ -398,6 +398,7 @@ impl<'a> GenCtx<'a> {
         // フィールドの値をポインタで持つ `let` のローカル（3-24 の ⅹⅲ）
         self.view_cands = self.field_view_candidates(params, body);
         self.str_views.clear();
+        self.tagged_views.clear();
         // ポインタで持つ数の `list`（3-11 の ⅰ）
         self.addr_list_cands = self.addr_list_candidates(params, body);
         // ポインタで持つ `str` のローカル（3-13 の ⅰ）

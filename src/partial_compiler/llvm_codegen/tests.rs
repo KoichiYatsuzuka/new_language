@@ -1999,6 +1999,37 @@ fn local(let r: float) -> bool:
     assert_eq!(calls(&local, super::CB_IS_TYPE_IC), 1, "{local}");
 }
 
+/// タグ付きのスロットの値を束縛した `let` のローカル（object_memory_plan.md 3-27 の ⅲ・`tagged_views.rs`）: `let s = h.shape`（`shape` は `Any`）は
+/// タグと中身を 16 バイトの領域へ写して持ち（束縛の `CB_BIND_VALUE` は外れたときの経路にだけ残る）、`s is C` はタグと型記述子の IC で、絞り込んだ後の
+/// `s.r` は中身のブロックから読む。
+#[test]
+fn tagged_views_hold_slot_values() {
+    let src = "\
+class Circle:
+    mut r: float
+
+class Holder:
+    mut shape: Any
+
+fn area(let h: Holder) -> float:
+    let s = h.shape
+    if s is Circle:
+        return s.r * 2.0
+    return 0.0
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = body_start(&ir, "area").unwrap_or_else(|| panic!("area is compiled:\n{ir}"));
+    let area = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    let calls = |n: usize| area.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    assert!(area.contains("alloca [2 x i64]") && area.contains("@_ist"), "{area}");
+    assert_eq!(calls(super::CB_BIND_VALUE), 1, "{area}");
+    assert_eq!(calls(super::CB_IS_TYPE_IC), 1, "{area}");
+}
+
 
 /// フィールドの値を束縛した `let` のローカル（object_memory_plan.md 3-24 の ⅹⅲ・`field_views.rs`）: `let nx = b.next`（`b` は `let`）は
 /// `b` のブロックのスロットから子を読んで持ち、`nx is Node` / `nx.value` はポインタで行う。`let lb = b.label` はボックスを領域に持ち、`lb is str` / `len(lb)` は

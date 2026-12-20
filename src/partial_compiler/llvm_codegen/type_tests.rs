@@ -18,6 +18,9 @@ use super::*;
 /// IC の組の数。
 const IC_WAYS: usize = 4;
 
+/// 値を読めていないタグ（どのタグの番号とも重ならない）。タグ付きの値の判定（[`GenCtx::emit_tag_is`]）は今までの経路で答える。
+pub(super) const NO_TAG: i64 = -1;
+
 /// タグ `tag` の値についての `x is t` の答えが名前だけで決まるなら（`None` / `int` / `float` / `bool` / `str` のタグだけ）。実行時の判定
 /// （`value_is_type`）が最初に引く表 `primitive_ann_matches` を見本の値で引く: 表が答えれば、名前がどう束縛されていても同じ答え。
 ///
@@ -205,7 +208,7 @@ impl<'a> GenCtx<'a> {
     /// `r.f is t`（`r` は名前・`f` は `r` のクラスのタグ付きのスロット）をスロットのタグと中身で判定する（このファイルの先頭）。当てはまらなければ
     /// 何も出さずに `None`（呼ぶ側が今までどおり `r.f` を評価する）。
     pub(super) fn gen_tagged_is_type(&mut self, x: &Expr, t: &str) -> Option<String> {
-        use crate::interpreter::value::{block, tagged_tag as tg, SlotKind};
+        use crate::interpreter::value::{block, SlotKind};
         if self.typed_mode || self.blk_mode || self.terminated {
             return None;
         }
@@ -236,11 +239,10 @@ impl<'a> GenCtx<'a> {
             }
         };
         let from = self.cur_blk.clone();
-        let (b_chk, b_read, b_inst, b_scal, b_slow, b_done) =
-            (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let (b_chk, b_read, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         let pnull = self.fresh_reg();
         self.ec(&format!("{pnull} = icmp eq ptr {p}, null"));
-        self.br_cond(&pnull, &b_slow, &b_chk);
+        self.br_cond(&pnull, &b_join, &b_chk);
 
         // スロットが初期化済みで、書くために借りている者がいない
         self.start_block(&b_chk);
@@ -255,14 +257,43 @@ impl<'a> GenCtx<'a> {
         let ok = self.fresh_reg();
         self.ec(&format!("{ok} = and i1 {inited}, {free}"));
         let chk_end = self.cur_blk.clone();
-        self.br_cond(&ok, &b_read, &b_slow);
+        self.br_cond(&ok, &b_read, &b_join);
 
-        // タグと中身を読む
+        // タグと中身を読む（読めなければタグは [`NO_TAG`]・今までの経路）
         self.start_block(&b_read);
         let fp = self.fresh_reg();
         self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {off}"));
+        let tag0 = self.fresh_reg();
+        self.ec(&format!("{tag0} = load i64, ptr {fp}, align 8"));
+        let bp = self.fresh_reg();
+        self.ec(&format!("{bp} = getelementptr inbounds i8, ptr {fp}, i64 8"));
+        let body0 = self.fresh_reg();
+        self.ec(&format!("{body0} = load ptr, ptr {bp}, align 8"));
+        self.br(&b_join);
+
+        self.start_block(&b_join);
         let tag = self.fresh_reg();
-        self.ec(&format!("{tag} = load i64, ptr {fp}, align 8"));
+        self.ec(&format!("{tag} = phi i64 [ {NO_TAG}, %{from} ], [ {NO_TAG}, %{chk_end} ], [ {tag0}, %{b_read} ]"));
+        let body = self.fresh_reg();
+        self.ec(&format!("{body} = phi ptr [ null, %{from} ], [ null, %{chk_end} ], [ {body0}, %{b_read} ]"));
+        // 今までの経路: `r.f` をハンドルにして `CB_IS_TYPE_IC`（ハンドルは経路の中で巻き戻す）
+        Some(self.emit_tag_is(&tag, &body, t, &mut |s: &mut Self| {
+            let region = s.begin_fallback_region();
+            let (v, vt) = s.gen_expr(x);
+            let h = s.to_handle(&v, vt);
+            let r = s.emit_is_type(&h, t);
+            s.end_fallback_region(region);
+            r
+        }))
+    }
+
+    /// タグ付きの値（タグ `tag`・`i64`、中身 `body`・`ptr`）についての `x is t`（`i1`）。タグが [`NO_TAG`] なら値は読めていない。
+    /// - インスタンス: 答えが名前だけで決まれば定数（[`inst_answer`]）、ほかは型記述子の IC（外れたら `slow` で答え、IC へ入れる）
+    /// - `None` / `int` / `float` / `bool` / `str`: 答えが名前だけで決まれば定数（[`tag_answer`]）
+    /// - ほか（ほかのタグ・[`NO_TAG`]）: `slow`（今のブロックにコードを出し、答えの `i1` を返す）
+    pub(super) fn emit_tag_is(&mut self, tag: &str, body: &str, t: &str, slow: &mut dyn FnMut(&mut Self) -> String) -> String {
+        use crate::interpreter::value::{block, tagged_tag as tg};
+        let (b_inst, b_scal, b_slow, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         let is_inst = self.fresh_reg();
         self.ec(&format!("{is_inst} = icmp eq i64 {tag}, {}", tg::INST));
         self.br_cond(&is_inst, &b_inst, &b_scal);
@@ -273,12 +304,8 @@ impl<'a> GenCtx<'a> {
         let (key, hit, ians, ic) = match inst_answer(t) {
             Some(b) => ("0".to_string(), "true".to_string(), b.to_string(), None),
             None => {
-                let bp = self.fresh_reg();
-                self.ec(&format!("{bp} = getelementptr inbounds i8, ptr {fp}, i64 8"));
-                let cp = self.fresh_reg();
-                self.ec(&format!("{cp} = load ptr, ptr {bp}, align 8"));
                 let kp = self.fresh_reg();
-                self.ec(&format!("{kp} = getelementptr inbounds i8, ptr {cp}, i64 {}", block::CLASS_OFFSET));
+                self.ec(&format!("{kp} = getelementptr inbounds i8, ptr {body}, i64 {}", block::CLASS_OFFSET));
                 let key = self.fresh_reg();
                 self.ec(&format!("{key} = load i64, ptr {kp}, align 8"));
                 let ic = self.type_ic();
@@ -308,17 +335,11 @@ impl<'a> GenCtx<'a> {
         let scal_end = self.cur_blk.clone();
         self.br_cond(&known, &b_done, &b_slow);
 
-        // 今までの経路: `r.f` をハンドルにして `CB_IS_TYPE_IC`（ハンドルは経路の中で巻き戻す）。インスタンスで IC が外れたなら答えを IC へ入れる
+        // 今までの経路。インスタンスで IC が外れたなら答えを IC へ入れる
         self.start_block(&b_slow);
         let k = self.fresh_reg();
-        self.ec(&format!(
-            "{k} = phi i64 [ 0, %{from} ], [ 0, %{chk_end} ], [ {key}, %{inst_end} ], [ 0, %{scal_end} ]"
-        ));
-        let region = self.begin_fallback_region();
-        let (v, vt) = self.gen_expr(x);
-        let h = self.to_handle(&v, vt);
-        let r = self.emit_is_type(&h, t);
-        self.end_fallback_region(region);
+        self.ec(&format!("{k} = phi i64 [ {key}, %{inst_end} ], [ 0, %{scal_end} ]"));
+        let r = slow(self);
         if let Some(ic) = &ic {
             let (b_ins, b_after) = (self.fresh_blk(), self.fresh_blk());
             let knz = self.fresh_reg();
@@ -334,10 +355,8 @@ impl<'a> GenCtx<'a> {
 
         self.start_block(&b_done);
         let res = self.fresh_reg();
-        self.ec(&format!(
-            "{res} = phi i1 [ {ians}, %{inst_end} ], [ {sans}, %{scal_end} ], [ {r}, %{slow_end} ]"
-        ));
-        Some(res)
+        self.ec(&format!("{res} = phi i1 [ {ians}, %{inst_end} ], [ {sans}, %{scal_end} ], [ {r}, %{slow_end} ]"));
+        res
     }
 
     /// `r.f is t` で、`r` がポインタで持つローカルの候補になれるか: `f` が `class` のタグ付きのスロット（[`Self::gen_tagged_is_type`]）。
