@@ -1,0 +1,26 @@
+# compiled_frames.ar — コンパイル済みの関数の例外を捕まえる形（object_memory_plan.md 4-2 の ⅰ）。伝わる途中のフレームが位置の枠を
+# 足しても（エラースタック・実行時のエントリ 40）、捕まえた例外の値・文面・送出の位置は変わらないこと。モジュールの中で捕まえる・
+# 合わない `except` を抜けて呼んだ側で捕まえる・同じ呼び出しを繰り返す（前の例外の枠を持ち越さない）。
+# 捕まえない形のトレースバックの枠は compiled_frames_error.ar / compiled_frames_op_error.ar / compiled_frames_rethrow_error.ar。
+from ..lib.check import check_eq
+
+import test_modules.compiled_frames_module as m
+
+mut i = 0
+while i < 3:
+    check_eq(m.catch_here(5, "a"), 7, "caught inside the module: the raise site's line")
+    try:
+        let r = m.f(5, "b")
+    except ValueError as e:
+        check_eq(str(e), "too big b", "caught by the caller")
+        check_eq(e.line, 7, "the raise site's line")
+    try:
+        let r = m.rethrow(5, "c")
+    except ValueError as e:
+        check_eq(str(e), "too big c", "passed through an except that does not match")
+    try:
+        let r = m.e2(5, "d")
+    except ZeroDivisionError as e:
+        check_eq(str(e), "integer division by zero", "an operator error")
+    i += 1
+check_eq(m.f(0, "e"), 5, "no error")

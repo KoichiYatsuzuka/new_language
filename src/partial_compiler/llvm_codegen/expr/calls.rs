@@ -812,7 +812,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_err);
         self.call_cb(CB_TYPED_ERROR, &[format!("ptr {err}")]);
         self.note_fail_site();
-        self.emit_exception_return();
+        self.emit_exception_return_at_call();
         self.start_block(&b_ok);
         self.br(&b_done);
 

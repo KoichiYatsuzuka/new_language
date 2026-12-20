@@ -1758,6 +1758,17 @@ errors (`ZERO_DIV` / `INT_OVERFLOW` / `TYPED_ERROR`) are stored as a built-in ex
 then returns at once in its own return type (`emit_exception_return`: `ret double 0.0` for `float`, `ret i64 -2`
 otherwise). Receivers look at the **state**, never at the return value:
 
+**Error stack frames** (object_memory_plan.md 4-2 ⅰ, D-7): `ErrorSlot` also holds `frames`, the positions the generated frames
+added while the exception travelled. Where an exception leaves (or is caught in) a compiled frame, the code calls
+`CB_PUSH_FRAME` (runtime entry 40) with a DLL constant `@_fsN` (`ArRaiseSite` layout, one per site): the call's position
+(`Expr::Call` span, `emit_exception_return_at_call`) after a failing callee, the statement's position (`Stmt::position`,
+`emit_exception_return`) after an operator error. `raise` and re-raise do not add one (`emit_exception_exit`). Taking the
+error (`take_error` → `PendingError::into_text_with_frames`, `take_runtime_catchable`) appends them to the exception's frames
+(strings and built-in errors become exceptions first) and sets `Interpreter::native_frame_due`, so the VM frame that called
+the compiled function adds its failing statement's frame when it unwinds or catches (`add_site_frame_if_bare` /
+`vm_begin_handling_at`). Gate tests check whole tracebacks with `# expect-frames: fn:line ..` (`gate/ffi/compiled_frames*.ar`).
+⚠ Not yet: typed entries (`_typed`, 4-2 ⅱ) and callback errors outside `try` (#38, 4-3).
+
 - **Interpreter entries** (`eval/native.rs`, both function paths, and the method entry `call_native_method_at`) call
   `take_error()` after every native call (one state read; the taking path is `#[cold]`). ⚠ Before #28 the function entries looked at the pending
   raise only when the result was `-2`, so an `int`-returning function (its `_tl` boxes the raw `-2`) returned `-2`.

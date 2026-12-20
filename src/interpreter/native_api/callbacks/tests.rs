@@ -1867,6 +1867,55 @@ fn a_compiled_raise_becomes_the_exception_when_handed_over() {
     assert_eq!(take_error().as_deref(), Some("NativeError: interpreter not set for raise"));
 }
 
+/// 実行時のエントリ 40（object_memory_plan.md 4-2 の ⅰ・D-7 のエラースタック）: 積まれたエラーへ生成コードのフレームの枠を足し、渡すときに
+/// 例外の枠の後ろへつなぐ（文字列・組み込みの例外は例外にしてから）。渡した例外は「呼んだ側の枠がまだ無い」印を持つ。何も積まれていなければ
+/// 捨てる。積み直すと前の枠は消える。
+#[test]
+fn compiled_frames_are_added_to_the_pending_error() {
+    let mut interp = crate::interpreter::Interpreter::new();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let site = |line: i64, f: &'static str| crate::interpreter::native_api::ArRaiseSite {
+        file: "<compiled:m>".as_ptr(),
+        file_len: 12,
+        line,
+        col: 5,
+        fn_name: f.as_ptr(),
+        fn_len: f.len() as i64,
+    };
+    let names = |r: &crate::interpreter::RaisedError| r.frames.iter().map(|f| (f.fn_name.clone(), f.line)).collect::<Vec<_>>();
+    // 何も積まれていない: 捨てる
+    ar_push_frame(&site(1, "lost"));
+    assert!(take_error().is_none());
+    // 組み込みの例外（ゼロ除算）: 例外にして枠をつなぐ
+    ar_zero_div(0);
+    ar_push_frame(&site(3, "d"));
+    ar_push_frame(&site(9, "e"));
+    assert_eq!(take_error().as_deref(), Some(crate::interpreter::RAISE_SENTINEL));
+    assert!(std::mem::take(&mut interp.native_frame_due), "the caller's frame is due");
+    let raised = interp.take_current_exception().expect("the exception");
+    assert_eq!(names(&raised), [("d".to_string(), 3), ("e".to_string(), 9)]);
+    assert_eq!(&*raised.frames[0].file, "<compiled:m>");
+    // 枠の無いエラーは以前と同じ文字列
+    ar_zero_div(0);
+    assert!(take_error().is_some_and(|e| e.starts_with("ZeroDivisionError: ")));
+    assert!(!std::mem::take(&mut interp.native_frame_due));
+    // 積み直すと前の枠は消える
+    set_argument_error("ValueError: first".to_string());
+    ar_push_frame(&site(4, "old"));
+    let _ = take_error();
+    let _ = interp.take_current_exception();
+    interp.native_frame_due = false;
+    // 送出した場で組んだ例外（`Thrown`）: 送出の箇所の枠の後ろへ
+    let exc = interp.make_internal_raised_error("ValueError: boom").expect("a built-in exception").exception;
+    let span = crate::token::Span { file: "<compiled:m>".into(), line: 2, col: 9 };
+    crate::interpreter::native_api::set_thrown_error(crate::interpreter::raise_site::build_raised_error(exc, &span, "h"));
+    ar_push_frame(&site(6, "g"));
+    // `except` の入口（実行時のエントリ 18）が取り出しても同じ枠
+    let raised = crate::interpreter::native_api::take_runtime_catchable().expect("a catchable exception");
+    assert_eq!(names(&raised), [("h".to_string(), 2), ("g".to_string(), 6)]);
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}
+
 /// field 91・106・107・108（speed_plan.md 2-15）: ボックスを作らないキーの添字と `in` は、値のキーの経路（field 14・93）と同じ答え・エラー。
 /// エラーが積まれていれば何もしない。知らないキーの種類は誤り。
 #[test]

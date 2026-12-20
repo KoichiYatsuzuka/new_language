@@ -272,7 +272,8 @@ fn no_owned_slots_without_the_test_flag() {
     // 参照を借りて数を足す試験用の経路（`CB_HANDLE_OBJ`）はフラグなしでは出ない（出るのは `dict` のブロックのポインタを取る所・3-3 の ⅳ と、
     // `raise <値>` が例外のインスタンスのポインタを実行時の表へ渡す所〔送出の箇所の定数 1 つごと〕・3-20 の ⅷ だけ）
     let dict_addrs = plain.lines().filter(|l| l.trim_start().starts_with("%_dp") && l.contains("= alloca ptr")).count();
-    let raise_sites = plain.matches("constant { ptr, i64, i64, i64, ptr, i64 } {").count();
+    // 送出の箇所（`@_rsN`）だけ。エラースタックの枠の箇所（`@_fsN`・4-2 の ⅰ）は同じ形の定数だがポインタを借りない
+    let raise_sites = plain.lines().filter(|l| l.starts_with("@_rs") && l.contains("constant { ptr, i64, i64, i64, ptr, i64 } {")).count();
     assert_eq!(plain.matches(&format!("i32 0, i32 {}
 ", super::CB_HANDLE_OBJ)).count(), dict_addrs + raise_sites, "borrowing a handle without the flag");
 }

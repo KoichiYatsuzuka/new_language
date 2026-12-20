@@ -88,6 +88,24 @@ pub(super) extern "C" fn ar_raise_at(p: *mut u64, site: *const ArRaiseSite) {
     crate::interpreter::native_api::set_thrown_error(raised);
 }
 
+/// 実行時のエントリ 40（object_memory_plan.md 4-2 の ⅰ・D-7 のエラースタック）: 積まれたエラーが生成コードのフレームを伝わるとき、そのフレームの
+/// 位置（`site`: ファイル名・行・列・関数の名前）を枠にして足す（`ErrorSlot::frames`）。VM がフレームを抜けるときに呼んだ側の枠を足す
+/// （`vm_call_failed`）のと同じ。枠の文脈の行は送出の箇所と同じ `raise_site::site_texts`。何も積まれていなければ何もしない
+/// （生成コードは積まれたときだけ呼ぶ）。インタープリターを引かない。
+pub(super) extern "C" fn ar_push_frame(site: *const ArRaiseSite) {
+    if with_state(|s| s.borrow().error.is_none()) {
+        return;
+    }
+    // SAFETY: 生成コードが DLL の定数のポインタを渡す（`ArRaiseSite` のレイアウト・プロセスの終わりまで動かない）
+    let site = unsafe { &*site };
+    let file = native_str(site.file, site.file_len as i32, "file name").unwrap_or("<compiled>");
+    let fn_name = native_str(site.fn_name, site.fn_len as i32, "function name").unwrap_or("<compiled>");
+    let span = crate::token::Span { file: file.into(), line: site.line as usize, col: site.col as usize };
+    let context = crate::interpreter::raise_site::site_texts(&span).1;
+    let frame = crate::interpreter::StackFrame { file: span.file, line: span.line, col: span.col, fn_name: fn_name.to_string(), context };
+    crate::interpreter::native_api::push_error_frame(frame);
+}
+
 /// 実行時のエントリ 18（object_memory_plan.md 3-20 の ⅸ）: `except` の入口。積まれたエラーがインタープリターを引かずに例外にできる形
 /// （送出した場で組んだインスタンスの例外・組み込みの例外の型記述子と文面）なら、今処理している例外にして 0。ほかは積んだまま 1
 /// （生成コードは field 122 へ回る）。

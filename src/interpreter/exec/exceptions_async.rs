@@ -78,6 +78,8 @@ impl Interpreter {
     /// フレーム付き `RaisedError` を `current_exception` に設定して `RAISE_SENTINEL` を返す
     /// （呼び出し側が Err で伝播）。⚠ **2 経路で違うのはこの 2 行だけ**。
     pub(crate) fn vm_raise(&mut self, exc_val: Value, span: &Span) -> String {
+        // 新しい例外は送出の箇所の枠を持つ（前の例外の「呼んだ側の枠が要る」を持ち越さない・4-2 の ⅰ）
+        self.native_frame_due = false;
         let raised = self.build_raised_error(exc_val, span);
         self.vm_raise_built(raised)
     }
@@ -118,8 +120,11 @@ impl Interpreter {
     /// 送出中の例外（`current_exception`）が枠を 1 つも持たなければ、失敗した文 `sp` の枠を足す（VM が段を抜けるとき・open_bugs.md #61）。
     /// 送出の場が例外のオブジェクトにして `RAISE_SENTINEL` で送ったエラー（FFI の戻り値の照合・`mustbe` など）は枠を持たないので、以前は
     /// トレースバックに位置が出なかった（文言の末尾の `at ..` だけ）。`raise` 文の例外は枠を持つので触らない。
+    /// コンパイル済みの関数から戻ってきたばかりの例外（`native_frame_due`・object_memory_plan.md 4-2 の ⅰ）も、呼んだこのフレームの枠を
+    /// まだ持たないので足す。
     pub(crate) fn add_site_frame_if_bare(&mut self, sp: crate::token::Span) {
-        if self.current_exception.as_ref().is_some_and(|r| r.frames.is_empty()) {
+        let due = std::mem::take(&mut self.native_frame_due);
+        if self.current_exception.as_ref().is_some_and(|r| due || r.frames.is_empty()) {
             let frame = self.site_frame(&sp);
             if let Some(r) = self.current_exception.as_mut() {
                 r.frames.push(frame);
@@ -140,12 +145,13 @@ impl Interpreter {
     /// `site` の枠（今の関数の名前）を 1 つ足す。合う `except` が無くて抜けると、この枠がトレースバックのいちばん内側になる
     /// （open_bugs.md #61。以前は枠が無く、最上位では位置が、関数の中では失敗した行が出なかった）。
     pub(crate) fn vm_begin_handling_at(&mut self, err: &str, site: Option<crate::token::Span>) -> Option<Value> {
+        let due = std::mem::take(&mut self.native_frame_due);
         let mut raised = if err == RAISE_SENTINEL {
             self.current_exception.take()
         } else {
             self.make_internal_raised_error(err)
         }?;
-        if let Some(sp) = site.filter(|_| raised.frames.is_empty()) {
+        if let Some(sp) = site.filter(|_| due || raised.frames.is_empty()) {
             raised.frames.push(self.site_frame(&sp));
         }
         let v = raised.exception.clone();

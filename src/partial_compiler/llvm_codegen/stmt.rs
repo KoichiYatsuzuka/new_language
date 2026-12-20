@@ -12,6 +12,19 @@ impl<'a> GenCtx<'a> {
     }
 
     pub(super) fn gen_stmt(&mut self, stmt: &Stmt) {
+        // 例外がこのフレームを伝わるときの枠の位置（4-2 の ⅰ）。入れ子の文を抜けたら戻す（`while` の条件のエラーは `while` の位置）
+        let pos = stmt.position().filter(|s| s.line > 0).cloned();
+        if pos.is_none() {
+            return self.gen_stmt_at(stmt);
+        }
+        let prev = std::mem::replace(&mut self.cur_stmt_span, pos);
+        let prev_call = self.cur_call_span.take();
+        self.gen_stmt_at(stmt);
+        self.cur_stmt_span = prev;
+        self.cur_call_span = prev_call;
+    }
+
+    fn gen_stmt_at(&mut self, stmt: &Stmt) {
         match stmt {
             // 宣言の複製は VM と同じ（`let` / `mut` は `bind_decl`・`const` はそのまま・1-6）。
             // ⚠ 以前は 3 つとも単なる格納で、`mut q = o.inner` が `o.inner` と共有されていた。
@@ -639,8 +652,8 @@ impl<'a> GenCtx<'a> {
                 self.emit_raise_value(&h, span);
                 // この関数は `raise` しうる（直接呼ぶ側が確かめる・#28）
                 self.note_fail_site();
-                // 例外はスレッドの状態に積んだので、戻り値の型どおりに戻る（`float` は `ret double`・known_bugs.md #27）
-                self.emit_exception_return();
+                // 例外はスレッドの状態に積んだので、戻り値の型どおりに戻る（`float` は `ret double`・known_bugs.md #27）。枠は送出の箇所が持つ
+                self.emit_exception_exit();
             }
             Stmt::Raise { exc: None, .. } => {
                 // 今処理している例外の再送出（VM の `Reraise` と同じ `vm_reraise`）
@@ -1642,7 +1655,8 @@ impl<'a> GenCtx<'a> {
         }
         self.call_cb(CB_RERAISE, &[]);
         self.note_fail_site();
-        self.emit_exception_return();
+        // 伝わってきた枠を持つ例外なので、枠は足さない
+        self.emit_exception_exit();
     }
 
     /// `try` / `except` / `finally`（speed_plan.md 2-23）。本体の中では、エラーを積みうるコールバック・直接の呼び出しの直後に確かめて
@@ -1658,7 +1672,7 @@ impl<'a> GenCtx<'a> {
         self.ensure_pend_flag();
         // `try` の前のエラー（#38 で続きを走っている）を、この `except` が捕まえないように
         if !self.in_try_body() {
-            self.emit_pending_now();
+            self.emit_pending_now(false);
         }
         let Some(fin) = finally else { return self.gen_try_except(body, handlers) };
         let (land, done) = (self.fresh_blk(), self.fresh_blk());

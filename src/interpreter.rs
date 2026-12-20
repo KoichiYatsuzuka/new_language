@@ -667,6 +667,11 @@ pub struct Interpreter {
     /// 処理されずに VM のフレームを抜けたエラーの**失敗した文の位置**（フェーズ10 10-17）。
     /// `vm::run` の `note_error_site` が置き、`run_vm_method` が最も内側のフレームを作るときに取り去る。
     pub(crate) error_site: Option<crate::token::Span>,
+    /// 送出中の例外（`current_exception`）が、コンパイル済みの関数から戻ってきたばかりで、それを呼んだ VM のフレームの枠をまだ持たないか
+    /// （object_memory_plan.md 4-2 の ⅰ）。`native_api` がエラーを例外にして渡すときに立て、VM のフレームが例外で抜けるとき
+    /// （`add_site_frame_if_bare`）か `try` が捕まえるとき（`vm_begin_handling_at`）に失敗した文の枠を足して下ろす。
+    /// ⚠ 以前は「枠を 1 つも持たない例外」だけに文の枠を足していたので、コンパイル済みのフレームが枠を足すと呼んだ側の枠が出なかった。
+    pub(crate) native_frame_due: bool,
     /// トレイト名 → (フィールド名 → アクセス可能性) のマップ（TraitDef 実行時に収集）。
     /// クラスが継承したトレイトフィールドのアクセス制御に使用する。
     pub(self) trait_field_access: HashMap<String, HashMap<String, Accessibility>>,
@@ -833,6 +838,7 @@ impl Interpreter {
             entry_class_floor: 0,
             class_call_ctx: None,
             error_site: None,
+            native_frame_due: false,
             trait_field_access: HashMap::new(),
             trait_field_order: {
                 // Error trait のフィールド順序を登録: サブクラス定義時に build_field_index が参照する

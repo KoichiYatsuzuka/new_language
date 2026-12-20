@@ -1,0 +1,35 @@
+# compiled_frames_module.ar — コンパイル済みの関数の例外が、伝わる途中のフレームの位置を持つこと（object_memory_plan.md 4-2 の ⅰ・open_bugs.md #10）。
+# 使うテスト: gate/ffi/compiled_frames.ar・compiled_frames_error.ar・compiled_frames_op_error.ar・compiled_frames_rethrow_error.ar
+# ⚠ 行の番号をテストの `# expect-frames:` が使う。行を足し引きしたらテストも直す。`str` の引数は typed の入口（`_typed`）を作らないため。
+
+fn h(x: int, s: str) -> int:
+    if x > 2:
+        raise ValueError("too big " + s)
+    return x
+
+fn g(x: int, s: str) -> int:
+    let y = h(x + 1, s)
+    return y * 2
+
+fn f(x: int, s: str) -> int:
+    let z = g(x + 1, s)
+    return z + 1
+
+fn d(x: int, s: str) -> int:
+    let q = 3 + 10 // (x - 5)
+    return q
+
+fn e2(x: int, s: str) -> int:
+    return d(x, s) + 1
+
+fn rethrow(x: int, s: str) -> int:
+    try:
+        return f(x, s)
+    except KeyError:
+        return -1
+
+fn catch_here(x: int, s: str) -> int:
+    try:
+        return f(x, s)
+    except ValueError as e:
+        return e.line

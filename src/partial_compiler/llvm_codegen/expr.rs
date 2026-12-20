@@ -51,7 +51,16 @@ impl<'a> GenCtx<'a> {
     }
 
     pub fn gen_expr(&mut self, expr: &Expr) -> (String, Ty) {
-        let out = self.gen_expr_inner(expr);
+        // 呼んだ関数が失敗したときに足す枠の位置（4-2 の ⅰ・`push_frame_at`）。引数の中の呼び出しを抜けたら戻す
+        let out = match expr {
+            Expr::Call { span, .. } if span.line > 0 => {
+                let prev = self.cur_call_span.replace(span.clone());
+                let out = self.gen_expr_inner(expr);
+                self.cur_call_span = prev;
+                out
+            }
+            _ => self.gen_expr_inner(expr),
+        };
         self.note_known_num(expr, &out.0, out.1);
         // #15b の消費者判定: 識別子読みが実際に型を落としているか。
         // 下の `expr_stats` 集計は `annotatable_node_id` でゲートされており、同関数は

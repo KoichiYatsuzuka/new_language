@@ -109,9 +109,18 @@ $script:GateStages = @('parse', 'expand', 'static', 'warning', 'runtime')
 #   `# expect: <段階> <種類> ["断片"]`（`;` で複数）をその行の期待、`# expect-file: …` を位置の無い期待にする。
 #   ⚠ 書式は厳しく読む（種類の後に置けるのは `"断片"` だけ）。読めない期待を黙って捨てると、禁止が通っても気づかない。
 function Read-GateExpectations([string]$File) {
-    $items = @(); $errors = @()
+    $items = @(); $errors = @(); $frames = $null
     $lines = [IO.File]::ReadAllLines($File, [Text.Encoding]::UTF8)
     for ($n = 0; $n -lt $lines.Count; $n++) {
+        # 捕まえない実行時のエラーのトレースバックの枠（外側から順に `関数の名前:行`・README 3.1・object_memory_plan.md 4-2）
+        $fm = [regex]::Match($lines[$n], '^#\s*expect-frames:\s*(.*)$')
+        if ($fm.Success) {
+            $frames = @($fm.Groups[1].Value.Trim() -split '\s+' | Where-Object { $_ })
+            if ($frames | Where-Object { $_ -notmatch '^\S+:\d+$' }) {
+                $errors += ("line {0}: cannot read expect-frames (write: <fn>:<line> ..., outermost first)" -f ($n + 1))
+            }
+            continue
+        }
         $m = [regex]::Match($lines[$n], '#\s*expect(-file)?:\s*(.*)$')
         if (-not $m.Success) { continue }
         $line = if ($m.Groups[1].Success -and $m.Groups[1].Value) { $null } else { $n + 1 }
@@ -126,7 +135,7 @@ function Read-GateExpectations([string]$File) {
             $items += [pscustomobject]@{ Stage = $q.Groups[1].Value; Kind = $kind; Line = $line; Fragment = $frag; Src = $n + 1 }
         }
     }
-    return [pscustomobject]@{ Items = $items; Errors = $errors }
+    return [pscustomobject]@{ Items = $items; Errors = $errors; Frames = $frames }
 }
 
 # 診断の行を「テストのファイルの中の行」に直す。別のファイル（import 先）なら $null（expect-file とだけ照らす）。
@@ -136,8 +145,11 @@ function Get-GateDiagLine($Diag, [string]$TestFile) {
     $same = {
         param($f)
         if (-not $f) { return $false }
-        $full = if ([IO.Path]::IsPathRooted($f)) { $f } else { Join-Path $dir $f }
-        try { return ([IO.Path]::GetFullPath($full) -eq [IO.Path]::GetFullPath($TestFile)) } catch { return $false }
+        # ⚠ `<compiled:m>`（コンパイル済みのモジュールの枠）は PS 5.1 の `IsPathRooted` が例外にするので、try の中で調べる
+        try {
+            $full = if ([IO.Path]::IsPathRooted($f)) { $f } else { Join-Path $dir $f }
+            return ([IO.Path]::GetFullPath($full) -eq [IO.Path]::GetFullPath($TestFile))
+        } catch { return $false }
     }
     if ($Diag.stage -eq 'runtime') {
         $frames = @($Diag.frames)
@@ -212,6 +224,17 @@ function Test-GateResult($Result) {
     foreach ($c in $left) {
         $where = if ($null -eq $c.Line) { 'the file' } else { "line $($c.Line)" }
         $reasons += ("unexpected: {0} {1} at {2}: {3}" -f $c.D.stage, $(if ($c.D.kind) { $c.D.kind } else { '-' }), $where, $c.D.message)
+    }
+    # トレースバックの枠（`# expect-frames:`）: 実行時のエラーの枠を、外側から `関数の名前:行` で照らす（ファイルは見ない）
+    if ($null -ne $exp.Frames) {
+        $rt = @($diags | Where-Object { $_.stage -eq 'runtime' })
+        if ($rt.Count -ne 1) { $reasons += "expect-frames needs exactly one runtime error (got $($rt.Count))" }
+        else {
+            $got = @(@($rt[0].frames) | ForEach-Object { "$($_.fn):$($_.line)" })
+            if (($got -join ' ') -ne ($exp.Frames -join ' ')) {
+                $reasons += ("frames differ: expected [{0}], got [{1}]" -f ($exp.Frames -join ' '), ($got -join ' '))
+            }
+        }
     }
     return [pscustomobject]@{ Pass = ($reasons.Count -eq 0); Status = $(if ($reasons.Count -eq 0) { 'PASS' } else { 'EXPECT-MISMATCH' }); Reasons = $reasons }
 }

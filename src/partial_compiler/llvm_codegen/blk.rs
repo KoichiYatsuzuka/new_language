@@ -110,7 +110,7 @@ pub(super) fn blk_sig_of(
 /// アリーナにもインスタンスにも触れない。本体は呼んだらすぐエラーのフラグを返して戻り（`emit_exception_return`）、呼ぶ側が戻り値のフラグと
 /// エラーのフラグを見て抜ける（`check_exc_after_call` と [`blk_fail_key`]）。
 pub(super) fn blk_allowed_cb(field: usize) -> bool {
-    matches!(field, CB_INT_OVERFLOW | CB_ZERO_DIV)
+    matches!(field, CB_INT_OVERFLOW | CB_ZERO_DIV | CB_PUSH_FRAME)
 }
 
 /// ポインタで呼ぶ変種の本体がエラーを積みうるかを `failing_fns` / `overflow_fns` に入れるときの名前（3-1 の ⅵ の ④ の ②・

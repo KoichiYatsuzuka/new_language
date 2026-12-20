@@ -984,7 +984,12 @@ fn hidden(let K: int) -> int:
     let body = body_of("consts");
     let other_callbacks = |body: &str| {
         body.lines()
-            .filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && !l.ends_with(&format!(", i32 {}", super::CB_INT_OVERFLOW)))
+            .filter(|l| {
+                l.contains("getelementptr inbounds %ArCallbacks")
+                    && !l.ends_with(&format!(", i32 {}", super::CB_INT_OVERFLOW))
+                    // エラースタックへ枠を足す（あふれの外れ側の経路・object_memory_plan.md 4-2 の ⅰ）
+                    && !l.ends_with(&format!(", i32 {}", super::CB_PUSH_FRAME))
+            })
             .count()
     };
     assert_eq!(other_callbacks(&body), 0, "{body}");
@@ -1051,7 +1056,12 @@ fn local(let s: Any) -> Any:
     assert!(body.contains("@llvm.fptosi.sat.i64.f64"), "{body}");
     let other_callbacks = body
         .lines()
-        .filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && !l.ends_with(&format!(", i32 {}", super::CB_INT_OVERFLOW)))
+        .filter(|l| {
+                l.contains("getelementptr inbounds %ArCallbacks")
+                    && !l.ends_with(&format!(", i32 {}", super::CB_INT_OVERFLOW))
+                    // エラースタックへ枠を足す（あふれの外れ側の経路・object_memory_plan.md 4-2 の ⅰ）
+                    && !l.ends_with(&format!(", i32 {}", super::CB_PUSH_FRAME))
+            })
         .count();
     assert_eq!(other_callbacks, 0, "{body}");
     // 文字列: 数を返す版と、番号
@@ -2691,6 +2701,45 @@ fn status_checks(body: &str) -> usize {
     lines.iter().filter(|l| l.contains("= icmp ne i64 ") && statuses.iter().any(|s| l.ends_with(&format!(" {s}, 0")))).count()
 }
 
+/// 例外がコンパイル済みのフレームを伝わるとき、エラースタックへそのフレームの位置の枠を足す（object_memory_plan.md 4-2 の ⅰ・open_bugs.md #10）:
+/// 呼んだ関数の失敗は呼び出しの位置、演算のエラーは文の位置（VM の枠と同じ）。`raise` は送出の箇所が枠を持つので足さない。同じ箇所の
+/// 定数は 1 つ。
+#[test]
+fn failing_paths_push_a_frame_of_their_site() {
+    let src = "\
+fn h(x: int, s: str) -> int:
+    if x > 2:
+        raise ValueError(s)
+    return x
+
+fn g(x: int, s: str) -> int:
+    let y = 3 + h(x, s)
+    return 10 // y
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let pushes = |body: &str| body.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_PUSH_FRAME))).count();
+    let h = body_of("h");
+    assert_eq!(pushes(&h), 0, "a raise carries its own frame:\n{h}");
+    let g = body_of("g");
+    // 失敗した呼び出し・`3 + ..` のあふれ・`10 // y` のあふれと 0
+    assert_eq!(pushes(&g), 4, "{g}");
+    let sites: Vec<&str> = ir.lines().filter(|l| l.starts_with("@_fs")).collect();
+    assert_eq!(sites.len(), 3, "one constant per site: {sites:?}");
+    // `{ ファイル名, 長さ, 行, 列, 関数の名前, 長さ }`: 呼び出しは `h(` の位置（7 行・列は `Expr::Call` の位置）、演算のエラーは文の位置（7 行 5 列・8 行 5 列）
+    assert!(sites.iter().any(|l| l.contains(", i64 7, i64 ") && !l.contains(", i64 7, i64 5, ")), "{sites:?}");
+    assert!(sites.iter().any(|l| l.contains(", i64 7, i64 5, ")), "{sites:?}");
+    assert!(sites.iter().any(|l| l.contains(", i64 8, i64 5, ")), "{sites:?}");
+    assert!(ir.contains("c\"<compiled:>\\00\""), "the file name is the embedded source's name");
+}
+
 /// int のあふれでだけエラーになる関数（`overflow_fns`・speed_plan.md 3-15）を直接呼んだ後も、`raise` する関数と同じく呼び出しの状態で確かめる
 /// （object_memory_plan.md 4-1 の ⅰ）。⚠ 4-1 の ⅰ より前は、戻り値がエラーのフラグ（`-2` / `0.0`）のときだけエラーのフラグ（`%_pfv`）を読んでいた。
 #[test]
@@ -2896,7 +2945,8 @@ fn anything(let f: function[let int]->int, let xs: list[Any]) -> int:
     let errors: Vec<usize> = (0..lines.len()).filter(|&i| is_error(lines[i])).collect();
     assert_eq!(errors.len(), 2, "{body}");
     for i in errors {
-        assert!(lines[i..].iter().take(6).any(|l| l.trim_start().starts_with("ret ")), "returns at once:\n{body}");
+        // エラースタックへ枠を足す呼び出し（4 行・4-2 の ⅰ）の後に戻る
+        assert!(lines[i..].iter().take(10).any(|l| l.trim_start().starts_with("ret ")), "returns at once:\n{body}");
     }
     let body = body_of("mixed");
     assert!(body.contains(&format!(", i64 {})", 1 | 2 << 2 | 1 << 4)), "shape (float, int) -> int:\n{body}");
@@ -2998,8 +3048,8 @@ fn name_in(let d: dict[str, int], let k: str) -> int:
             .take_while(|l| *l != "}")
             .filter(|l| l.contains("getelementptr inbounds %ArCallbacks"))
             .map(|l| l.rsplit(' ').next().unwrap().parse().unwrap())
-            // int のあふれの外れ側（open_bugs.md の #22）は数えない
-            .filter(|&n: &usize| n != super::CB_INT_OVERFLOW)
+            // int のあふれの外れ側（open_bugs.md の #22）と、その経路でエラースタックへ枠を足すもの（4-2 の ⅰ）は数えない
+            .filter(|&n: &usize| n != super::CB_INT_OVERFLOW && n != super::CB_PUSH_FRAME)
             .collect()
     };
     // ブロックのポインタを持つ `dict`（object_memory_plan.md 3-3 の ⅳ）: 入口でポインタを取り、表を引く。コールバックは外れたときの経路だけ

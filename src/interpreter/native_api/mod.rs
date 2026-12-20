@@ -352,6 +352,11 @@ impl Drop for NativeCallState {
 struct ErrorSlot {
     flag: std::sync::atomic::AtomicU32,
     pending: Option<PendingError>,
+    /// エラースタックの枠（object_memory_plan.md D-7・4-2 の ⅰ）: 例外が生成コードのフレームを伝わる途中で、各フレームが足した位置
+    /// （実行時のエントリ 40 `push_frame`・[`RaisedError::frames`](crate::interpreter::RaisedError) と同じ順で、0 がいちばん内側）。
+    /// 取り出すとき（[`Self::take`]）に例外の枠の後ろへつなぐ。積み直す（`put`）と空にする（前のエラーの枠を残さない）。
+    /// ⚠ 以前は生成コードのフレームが位置を残さず、トレースバックに送出の箇所と VM のフレームしか出なかった（open_bugs.md #10）。
+    frames: Vec<crate::interpreter::StackFrame>,
 }
 
 /// 積まれたエラーの中身（object_memory_plan.md D-20・3-20 の ⅰ）。
@@ -394,6 +399,59 @@ impl PendingError {
     }
 }
 
+impl PendingError {
+    /// [`Self::into_text`] に、生成コードのフレームが足した枠 `frames`（[`ErrorSlot::frames`]）をつなぐもの（object_memory_plan.md 4-2 の ⅰ）。
+    /// 枠が無ければ `into_text` と同じ。あれば、例外（`Thrown` は組んだ例外・`Raised` と `raise` の伝播は `vm_raise` が置いた
+    /// `current_exception`・文字列と組み込みの例外は `make_internal_raised_error` で作った例外）の枠の後ろへつなぎ、`RAISE_SENTINEL` を返す。
+    /// 例外にできない文字列（`NativeError: ..` など）は枠を捨てて文字列のまま（以前と同じ）。
+    /// `RAISE_SENTINEL` を返すときは、インタープリターに「呼んだ側の枠がまだ無い」と知らせる（`Interpreter::native_frame_due`・VM の
+    /// フレームが抜けるときに失敗した文の枠を足す）。
+    fn into_text_with_frames(self, interp: *mut Interpreter, frames: Vec<crate::interpreter::StackFrame>) -> String {
+        use crate::interpreter::RAISE_SENTINEL;
+        if interp.is_null() {
+            return self.into_text(interp);
+        }
+        // SAFETY: 呼び出しの間の `interp_ptr`（ほかのコールバックと同じ）。状態は借りていない（`into_text` の説明）
+        let it = unsafe { &mut *interp };
+        let text = match self {
+            PendingError::Thrown(mut raised) => {
+                raised.frames.extend(frames);
+                it.vm_raise_built(*raised)
+            }
+            PendingError::Text(s) if s != RAISE_SENTINEL && !frames.is_empty() => match it.make_internal_raised_error(&s) {
+                Some(mut raised) => {
+                    raised.frames = frames;
+                    it.vm_raise_built(raised)
+                }
+                None => s,
+            },
+            e @ PendingError::Builtin { .. } if !frames.is_empty() => {
+                let s = e.into_text(interp);
+                match it.make_internal_raised_error(&s) {
+                    Some(mut raised) => {
+                        raised.frames = frames;
+                        it.vm_raise_built(raised)
+                    }
+                    None => s,
+                }
+            }
+            e => {
+                let s = e.into_text(interp);
+                if s == RAISE_SENTINEL {
+                    if let Some(r) = it.current_exception.as_mut() {
+                        r.frames.extend(frames);
+                    }
+                }
+                s
+            }
+        };
+        if text == RAISE_SENTINEL {
+            it.native_frame_due = true;
+        }
+        text
+    }
+}
+
 impl ErrorSlot {
     fn set(&mut self, e: String) {
         self.put(PendingError::Text(e));
@@ -417,14 +475,15 @@ impl ErrorSlot {
 
     fn put(&mut self, e: PendingError) {
         self.pending = Some(e);
+        self.frames.clear();
         self.flag.store(1, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// 積まれたものを取り出す（文字列にするのは呼ぶ側・[`PendingError::into_text`]）。
-    fn take(&mut self) -> Option<PendingError> {
+    /// 積まれたものと、伝わる途中で足した枠（[`Self::frames`]）を取り出す（文字列にするのは呼ぶ側・[`PendingError::into_text`]）。
+    fn take(&mut self) -> Option<(PendingError, Vec<crate::interpreter::StackFrame>)> {
         let e = self.pending.take()?;
         self.flag.store(0, std::sync::atomic::Ordering::Relaxed);
-        Some(e)
+        Some((e, std::mem::take(&mut self.frames)))
     }
 
     fn is_some(&self) -> bool {
@@ -479,6 +538,16 @@ pub(crate) fn set_thrown_error(raised: crate::interpreter::RaisedError) {
     });
 }
 
+/// 積まれたエラーのエラースタックへ枠 `frame` を足す（実行時のエントリ 40 `push_frame`・object_memory_plan.md 4-2 の ⅰ）。何も積まれていなければ捨てる。
+pub(crate) fn push_error_frame(frame: crate::interpreter::StackFrame) {
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_some() {
+            st.error.frames.push(frame);
+        }
+    });
+}
+
 /// 生成コードの `except` の入口（実行時のエントリ 18・object_memory_plan.md 3-20 の ⅸ）: 積まれたエラーが、インタープリターを引かずに例外に
 /// できる形なら取り出して例外にする。送出した場で組み終えた例外（`Thrown`・値がインスタンスのとき）はそのまま、組み込みの例外の
 /// 型記述子と文面（`Builtin`）は `raise_site::builtin_exception_value` でオブジェクトを作る。ほかの形（インタープリターの経路の文字列・`raise` した
@@ -493,12 +562,20 @@ pub(crate) fn take_runtime_catchable() -> Option<crate::interpreter::RaisedError
         };
         if runtime_form { st.error.take() } else { None }
     })?;
+    let (pending, frames) = pending;
     match pending {
-        PendingError::Thrown(raised) => Some(*raised),
+        PendingError::Thrown(mut raised) => {
+            raised.frames.extend(frames);
+            Some(*raised)
+        }
         PendingError::Builtin { class, text } => match crate::interpreter::raise_site::builtin_exception_value(class.name(), text.trim()) {
-            Some(exception) => Some(crate::interpreter::RaisedError { exception, frames: Vec::new() }),
+            Some(exception) => Some(crate::interpreter::RaisedError { exception, frames }),
             None => {
-                with_state(|s| s.borrow_mut().error.put(PendingError::Builtin { class, text }));
+                with_state(|s| {
+                    let mut st = s.borrow_mut();
+                    st.error.put(PendingError::Builtin { class, text });
+                    st.error.frames = frames;
+                });
                 None
             }
         },
@@ -677,7 +754,8 @@ fn take_error_slow() -> Option<String> {
         let interp = st.interp_ptr;
         st.error.take().map(|e| (e, interp))
     })?;
-    Some(e.into_text(interp))
+    let (e, frames) = e;
+    Some(e.into_text_with_frames(interp, frames))
 }
 
 
@@ -1735,6 +1813,11 @@ pub struct ArRuntime {
     pub set_add_at: extern "C" fn(*const u8, i32, i64, i64),
     /// (ポインタで持つ `dict` / `set` の領域, `set` か) → 要素の数。（実行時のエントリ 39）
     pub coll_len_at: extern "C" fn(*const u8, i32) -> i64,
+    /// 積まれたエラーのエラースタックへ、生成コードのフレームの位置（`ArRaiseSite`: ファイル名・行・列・関数の名前）を足す。
+    /// 例外がこのフレームを伝わるとき（直接呼んだ関数が状態 1 を返した・演算のエラーを積んだ）に、戻る前か `except` へ飛ぶ前に 1 度呼ぶ
+    /// （VM がフレームを抜けるときに呼んだ側の枠を足すのと同じ・object_memory_plan.md 4-2 の ⅰ）。何も積まれていなければ何もしない。
+    /// （実行時のエントリ 40）
+    pub push_frame: extern "C" fn(*const ArRaiseSite),
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時のエントリ 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

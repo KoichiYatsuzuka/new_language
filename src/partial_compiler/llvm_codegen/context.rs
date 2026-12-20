@@ -61,6 +61,9 @@ impl<'a> GenCtx<'a> {
             fn_calls:        HashMap::new(),
             cur_fn:          String::new(),
             cur_src_fn:      String::new(),
+            cur_stmt_span:   None,
+            cur_call_span:   None,
+            frame_sites:     HashMap::new(),
             fn_fails:        HashSet::new(),
             fail_sites:      0,
             overflow_fns:    HashSet::new(),
@@ -1049,7 +1052,55 @@ impl<'a> GenCtx<'a> {
     /// ほかは `TL_EXCEPTION`（`-2`・`int` を返す関数では値として読まれうるが、読む側が先に状態を見る）。
     /// ⚠ 以前の `raise` は型を見ずに `ret i64 -2` を出し、`float` を返す関数で clang が落ちてモジュール全体の DLL が
     ///   作られなかった（#27）。
+    /// ⚠ 戻る前か `except` へ飛ぶ前に、エラースタックへこのフレームの文の位置の枠を足す（object_memory_plan.md 4-2 の ⅰ）。呼んだ関数の
+    /// 失敗は [`Self::emit_exception_return_at_call`]（呼び出しの位置）、`raise` と送出し直しは [`Self::emit_exception_exit`]（足さない）。
     pub(super) fn emit_exception_return(&mut self) {
+        self.push_frame_at(false);
+        self.emit_exception_exit();
+    }
+
+    /// [`Self::emit_exception_return`] の、呼んだ関数（コールバックを含む）の失敗の版: 枠の位置は呼び出しの位置（VM が呼ばれた側のフレームを
+    /// 抜けるときに足す呼んだ側の枠と同じ・`vm_call_failed`）。
+    pub(super) fn emit_exception_return_at_call(&mut self) {
+        self.push_frame_at(true);
+        self.emit_exception_exit();
+    }
+
+    /// 例外がこのフレームを伝わるとき、エラースタックへこのフレームの位置（今の関数の名前・文か呼び出しの位置）の枠を足す（実行時のエントリ 40
+    /// `CB_PUSH_FRAME`・箇所は DLL の定数 `ArRaiseSite`・object_memory_plan.md 4-2 の ⅰ）。エラーの経路でだけ通る。位置が分からなければ
+    /// 足さない。typed の変種は TLS に触れないので足さない（4-2 の ⅱ）。
+    /// ⚠ 以前は生成コードのフレームが枠を足さず、トレースバックに送出の箇所と VM のフレームしか出なかった（open_bugs.md #10）。
+    pub(super) fn push_frame_at(&mut self, at_call: bool) {
+        if self.terminated || self.typed_mode {
+            return;
+        }
+        let span = if at_call { self.cur_call_span.clone().or_else(|| self.cur_stmt_span.clone()) } else { self.cur_stmt_span.clone() };
+        let Some(span) = span.filter(|s| s.line > 0) else { return };
+        let key = (self.cur_src_fn.clone(), span.line, span.col);
+        let site = match self.frame_sites.get(&key) {
+            Some(site) => site.clone(),
+            None => {
+                let stem = std::path::Path::new(&*span.file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                // ファイル名は送出の箇所（`emit_raise_value`）と同じ、埋め込みのソースを VM が読むときの名前
+                let file = format!("<compiled:{stem}>");
+                let fn_name = self.cur_src_fn.clone();
+                let (file_ptr, fn_ptr) = (self.str_const(file.as_bytes()), self.str_const(fn_name.as_bytes()));
+                let site = format!("_fs{}", self.str_ctr);
+                self.str_ctr += 1;
+                self.str_globals.push_str(&format!(
+                    "@{site} = private unnamed_addr constant {{ ptr, i64, i64, i64, ptr, i64 }} {{ {file_ptr}, i64 {}, i64 {}, i64 {}, {fn_ptr}, i64 {} }}, align 8\n",
+                    file.len(), span.line, span.col, fn_name.len(),
+                ));
+                self.frame_sites.insert(key, site.clone());
+                site
+            }
+        };
+        self.call_cb(CB_PUSH_FRAME, &[format!("ptr @{site}")]);
+    }
+
+    /// 例外でこの関数から戻る（`try` の中ならその `except` / `finally` へ飛ぶ）。枠は足さない: `raise`（送出の箇所の枠を持つ）・送出し直し
+    /// （伝わってきた枠を持つ）・すでに枠を足した経路が使う。
+    pub(super) fn emit_exception_exit(&mut self) {
         if self.terminated {
             return;
         }
@@ -1153,7 +1204,7 @@ impl<'a> GenCtx<'a> {
         }
         if cb_in_try {
             self.note_fail_site();
-            self.emit_pending_now();
+            self.emit_pending_now(true);
             return;
         }
         let bad = self.fresh_reg();
@@ -1168,7 +1219,7 @@ impl<'a> GenCtx<'a> {
         } else {
             self.note_overflow_site();
         }
-        self.emit_exception_return();
+        self.emit_exception_return_at_call();
         self.start_block(&cont);
     }
 
@@ -1204,7 +1255,7 @@ impl<'a> GenCtx<'a> {
         {
             return;
         }
-        self.emit_pending_now();
+        self.emit_pending_now(false);
     }
 
     /// エラーが積まれているか（`i1`）。フラグのポインタ（[`Self::pending_flag_ptr`]）から読む。
@@ -1244,12 +1295,17 @@ impl<'a> GenCtx<'a> {
     }
 
     /// エラーが積まれていたら、すぐ抜ける（`try` の中ならその `except` / `finally` へ、外なら関数から戻る）。
-    pub(super) fn emit_pending_now(&mut self) {
+    /// `at_call` は呼んだ関数の失敗か（エラースタックへ足す枠の位置・[`Self::emit_exception_return_at_call`]）。
+    pub(super) fn emit_pending_now(&mut self, at_call: bool) {
         let is_set = self.load_pending();
         let (exc, cont) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(&is_set, &exc, &cont);
         self.start_block(&exc);
-        self.emit_exception_return();
+        if at_call {
+            self.emit_exception_return_at_call();
+        } else {
+            self.emit_exception_return();
+        }
         self.start_block(&cont);
     }
 

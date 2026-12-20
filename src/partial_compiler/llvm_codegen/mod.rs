@@ -549,6 +549,8 @@ fn cb_can_fail(field: usize) -> bool {
             | CB_STR_CONCAT_INTO
             // 前の値を捨てるだけ（3-21 の ⅷ）
             | CB_DROP_TAGGED
+            // 積まれたエラーへ枠を足すだけ（4-2 の ⅰ）
+            | CB_PUSH_FRAME
             // 文字列のリテラルを領域へ書くだけ（3-21 の ⅹ）
             | CB_STR_LIT_INTO
             // 空のボックスを作るだけ（3-22 の ⅰ）
@@ -785,6 +787,8 @@ const CB_COLL_FIND_AT: usize = RT_BASE + 37; // 実行時の表
 const CB_SET_ADD_AT: usize = RT_BASE + 38; // 実行時の表
 /// (ポインタで持つ `dict` / `set` の領域, `set` か) → 要素の数（3-27 の ⅴ）
 const CB_COLL_LEN_AT: usize = RT_BASE + 39; // 実行時の表
+/// (枠の箇所 `ArRaiseSite`) → 積まれたエラーのエラースタックへ枠を足す（object_memory_plan.md 4-2 の ⅰ・[`GenCtx::push_frame_at`]）
+const CB_PUSH_FRAME: usize = RT_BASE + 40; // 実行時の表
 /// `for x in <list[クラス]>` を要素を積まずに回る入口（object_memory_plan.md 3-1 の ⅱ の ⑤・`iter_begin_pinned`）
 const CB_ITER_BEGIN_PINNED: usize = 130;
 const CB_MAKE_SEQ_OF:       usize = 131;
@@ -1063,6 +1067,7 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_COLL_FIND_AT     => ("i64",    "ptr, i32, i32, i64, i64"),
         CB_SET_ADD_AT       => ("void",   "ptr, i32, i64, i64"),
         CB_COLL_LEN_AT      => ("i64",    "ptr, i32"),
+        CB_PUSH_FRAME       => ("void",   "ptr"),
         CB_END_HANDLING     => ("void",   ""),
         CB_PENDING_FLAG     => ("ptr",    ""),
         CB_CALL_METHOD_FAST_LIT => ("i64", "i32, i64, ptr, i32, i32, i32"),
@@ -1085,7 +1090,7 @@ fn module_header() -> &'static str {
 
 ; ArRuntime: 27 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
 ; fields 13, 14 and 22 are data pointers)
-%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @RT = internal global ptr null
 
@@ -1490,6 +1495,13 @@ struct GenCtx<'a> {
     /// 今の関数の、ソースの名前（メソッドならメソッドの名前・持ち上げた入れ子の `fn` ならその名前）。`raise` の箇所の関数の名前
     /// （VM の枠と同じ・object_memory_plan.md 3-20 の ⅷ）。
     cur_src_fn: String,
+    /// 今の文の位置（`Stmt::position`）と、いちばん内側の呼び出しの位置（`Expr::Call` の `span`）。例外がこのフレームを伝わるとき、
+    /// エラースタックへ足す枠の位置（[`GenCtx::push_frame_at`]・object_memory_plan.md 4-2 の ⅰ）。演算のエラーは文の位置、呼んだ関数の
+    /// 失敗は呼び出しの位置（VM の枠と同じ）。
+    cur_stmt_span: Option<crate::token::Span>,
+    cur_call_span: Option<crate::token::Span>,
+    /// 枠の箇所の定数（`(関数の名前, 行, 列)` → `@_fsN`・同じ箇所は 1 つ）。
+    frame_sites: HashMap<(String, usize, usize), String>,
     /// モジュールの最上位で束縛される名前（関数・クラス・変数・import・5-2）。組み込み関数を隠しうるのは
     /// これとローカルだけ（1-7 以降、生成コードはモジュール自身の大域で走る）。
     top_names: HashSet<String>,

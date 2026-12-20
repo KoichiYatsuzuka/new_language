@@ -1,0 +1,6 @@
+# compiled_frames_op_error.ar — コンパイル済みの関数の演算のエラー（`//` の 0）を捕まえないと、エラーの文の枠と、呼んだ関数の枠を
+# 持つこと（object_memory_plan.md 4-2 の ⅰ・open_bugs.md #10）。最上位から直接呼ぶ（呼んだ側の枠は <module> の文）。
+# expect-frames: <module>:6 e2:23 d:19
+import test_modules.compiled_frames_module as m
+
+let r = m.e2(5, "a")      # expect: runtime ZeroDivisionError
