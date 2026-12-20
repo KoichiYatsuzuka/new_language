@@ -443,10 +443,12 @@ impl<'a> GenCtx<'a> {
             }
         }
 
-        // Public wrapper: {name}_tl(ptr %args, i32 %n) -> i64 (handle for interpreter)
+        // Public wrapper: {name}_tl(ptr %args, i32 %n, ptr %out) -> i32 status (the handle goes to %out)
         // インタープリタとの境界（4-1）: `int` / `float` の仮引数はここでボックスを開け、戻り値はここでボックスに入れる。
         let n = params.len();
-        let mut wrapper = format!("\ndefine {vis}i64 @{name}_tl(ptr %args, i32 %_n) {{\n");
+        // 公開の入口は状態を戻り値、値を出力の引数 `%out` で返す（object_memory_plan.md D-7・4-1 の ⅱ。Windows の C ABI は 16 バイトの組の戻り値を
+        // メモリ経由にするので、組では返さない）。⚠ 以前は `i64 @{name}_tl(ptr %args, i32 %_n)` で値だけを返していた
+        let mut wrapper = format!("\ndefine {vis}i32 @{name}_tl(ptr %args, i32 %_n, ptr %out) {{\n");
         wrapper.push_str("  %_cb_tl = load ptr, ptr @CB\n");
         // 境界のコールバック 1 つ分（`%_cb_tl` から関数ポインタを引いて呼ぶ）
         let cb_call = |w: &mut String, tag: &str, cb: usize, ret: &str, arg_ty: &str, arg: &str| {
@@ -481,7 +483,7 @@ impl<'a> GenCtx<'a> {
             Ty::Int => cb_call(&mut wrapper, "res", CB_MAKE_INT, "i64", "i64", "%_raw"),
             _ => wrapper.push_str("  %_res = add i64 %_raw, 0\n"),
         }
-        wrapper.push_str("  ret i64 %_res\n}\n");
+        wrapper.push_str(ENTRY_TAIL);
         // `$len` の変種（len_variant.rs）・具体化した変種（spec.rs）は生成コードからしか呼ばない（VM との境界の入口は要らない）
         if !len_variant::is_len_variant(name) && !spec::is_spec_variant(name) {
             let tail = wrapper[tail_at..].to_string();
@@ -534,7 +536,7 @@ impl<'a> GenCtx<'a> {
                         _ => format!("@{name}_impl({rargs})"),
                     };
                     self.fn_defs.push_str(&format!(
-                        "\ndefine {vis}i64 @{name}_tlv(ptr %args, i32 %_n, ptr %bps) {{\nentry:\n{rloads}{}{tail}",
+                        "\ndefine {vis}i32 @{name}_tlv(ptr %args, i32 %_n, ptr %bps, ptr %out) {{\nentry:\n{rloads}{}{tail}",
                         status_call_lines("%_raw", impl_ret_str, &callee)
                     ));
                 }
@@ -620,7 +622,7 @@ impl<'a> GenCtx<'a> {
     /// `call_args` を [`raw_arg_loads`] で作る）。レシーバのブロックの扱いは同じ。`pre_tail` は `_pre` の追加の仮引数のうちレシーバのブロックの後ろ
     /// （`_tlb` は全部空・`_tlv` はポインタで受け取る `str` の仮引数の位置に引数の配列の 8 バイトのポインタ・3-24 の ⅸ）。
     ///
-    /// 例: `define dllexport i64 @P__norm_tlb(ptr %args, i32 %_n, ptr %bps) { .. call double @P__norm_pre(i64 %_v0, ptr %_blk) .. }`
+    /// 例: `define dllexport i32 @P__norm_tlb(ptr %args, i32 %_n, ptr %bps, ptr %out) { .. call { i64, double } @P__norm_pre(i64 %_v0, ptr %_blk) .. }`
     #[allow(clippy::too_many_arguments)]
     fn tlb_wrapper(
         &mut self,
@@ -640,7 +642,7 @@ impl<'a> GenCtx<'a> {
         let class_off = crate::interpreter::value::block::CLASS_OFFSET;
         let extra: String = std::iter::once(", ptr %_blk".to_string()).chain(pre_tail.iter().map(|x| format!(", {x}"))).collect();
         Some(format!(
-            "\ndefine {vis}i64 @{name}_{suffix}(ptr %args, i32 %_n, ptr %bps) {{\nentry:\n{loads}  %_bnz = icmp ne ptr %bps, null
+            "\ndefine {vis}i32 @{name}_{suffix}(ptr %args, i32 %_n, ptr %bps, ptr %out) {{\nentry:\n{loads}  %_bnz = icmp ne ptr %bps, null
   br i1 %_bnz, label %chk, label %slow
 chk:
   %_cwp = getelementptr inbounds i8, ptr %bps, i64 {class_off}
@@ -1098,9 +1100,9 @@ call:
             st_ty("i64"), self.alloca_buf
         ));
 
-        // Public wrapper: fname_tl(ptr %args, i32 %n) -> i64
+        // Public wrapper: fname_tl(ptr %args, i32 %n, ptr %out) -> i32 status
         let n = params.len();
-        let mut wrapper = format!("\ndefine {vis}i64 @{name}_tl(ptr %args, i32 %_n) {{\n");
+        let mut wrapper = format!("\ndefine {vis}i32 @{name}_tl(ptr %args, i32 %_n, ptr %out) {{\n");
         let mut load_args: Vec<String> = Vec::new();
         for i in 0..n {
             wrapper.push_str(&format!("  %_a{i} = getelementptr inbounds i64, ptr %args, i32 {i}\n"));
@@ -1108,12 +1110,17 @@ call:
             load_args.push(format!("i64 %_v{i}"));
         }
         let call_args = load_args.join(", ");
-        wrapper.push_str(&status_call_lines("%_res", "i64", &format!("@{name}_impl({call_args})")));
-        wrapper.push_str("  ret i64 %_res\n}\n");
+        wrapper.push_str(&status_call_lines("%_raw", "i64", &format!("@{name}_impl({call_args})")));
+        wrapper.push_str("  %_res = add i64 %_raw, 0\n");
+        wrapper.push_str(ENTRY_TAIL);
         self.fn_defs.push_str(&wrapper);
     }
 
 }
+
+/// 公開の入口（`_tl` / `_tlb` / `_tlv`）の終わり: 値 `%_res`（ハンドル）を出力の引数 `%out` へ書き、内部の変種の状態 `%_raw_s` を返す
+/// （object_memory_plan.md 4-1 の ⅱ）。例外のときの値は今までのフラグの値をボックスに入れたもの（読む側は状態か、スレッドの状態を先に見る）。
+const ENTRY_TAIL: &str = "  store i64 %_res, ptr %out\n  %_st = trunc i64 %_raw_s to i32\n  ret i32 %_st\n}\n";
 
 /// [`GenCtx::emit_fn`] が本体の頭に置くフラグ（copy_alloc_speed_plan.md 7-19）。本体を出した後で、`self.属性` のポインタの領域を
 /// 仮引数のポインタで始める `store` に差し替える（LLVM の注釈の行なので、差し替え忘れても意味は変わらない）。

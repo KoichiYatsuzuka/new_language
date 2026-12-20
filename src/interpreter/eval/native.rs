@@ -218,10 +218,8 @@ impl Interpreter {
             // コンパイル済みモジュールの関数はそのモジュールの大域で走る（1-7）。typed ABI の経路は
             // インタープリタへ呼び戻さない（名前を引かない）ので差し替えない。
             let globals = self.enter_native_globals(fn_ref.globals);
-            let r = unsafe {
-                let func: unsafe extern "C" fn(*const i64, i32) -> i64 = std::mem::transmute(fn_ptr);
-                func(handles.as_ptr(), handles.len() as i32)
-            };
+            // SAFETY: `fn_ptr` は `fn_ref` の `_tl`（`.arc` の入口は状態を返す形・C / C++ / Rust の中継は値を返す形・4-1 の ⅱ）
+            let r = unsafe { fn_ref.call_tl(fn_ptr, handles.as_ptr(), handles.len() as i32) };
             self.leave_native_globals(globals);
             Ok(r)
         };
@@ -550,10 +548,8 @@ impl Interpreter {
             // コンパイル済みモジュールの関数はそのモジュールの大域で走る（1-7）。typed ABI の経路は
             // インタープリタへ呼び戻さない（名前を引かない）ので差し替えない。
             let globals = self.enter_native_globals(fn_ref.globals);
-            let r = unsafe {
-                let func: unsafe extern "C" fn(*const i64, i32) -> i64 = std::mem::transmute(fn_ptr);
-                func(handles.as_ptr(), handles.len() as i32)
-            };
+            // SAFETY: `fn_ptr` は `fn_ref` の `_tl`（`.arc` の入口は状態を返す形・C / C++ / Rust の中継は値を返す形・4-1 の ⅱ）
+            let r = unsafe { fn_ref.call_tl(fn_ptr, handles.as_ptr(), handles.len() as i32) };
             self.leave_native_globals(globals);
             Ok(r)
         };

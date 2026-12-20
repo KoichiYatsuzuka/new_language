@@ -1752,6 +1752,7 @@ fn typed_variant_of_a_function_value() {
             typed_sig: (ptr != 0).then_some(TypedSig { params, ret }),
             unavailable: None,
             globals,
+            status_entry: false,
         })
     };
     // 形: 下位から 2 ビットずつ、戻り値・仮引数の順（1 = int・2 = float）

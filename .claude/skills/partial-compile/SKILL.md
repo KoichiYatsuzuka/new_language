@@ -445,13 +445,21 @@ entry:
 Wrapper with the uniform calling convention expected by `exec.rs`:
 
 ```llvm
-define [dllexport] i64 @f_tl(ptr %args, i32 %_n) {
+define [dllexport] i32 @f_tl(ptr %args, i32 %_n, ptr %out) {
   ; GEP each arg slot from %args
-  ; call @f_impl(...)
+  ; %_raw_p = call { i64, T } @f_impl(...)   ; {status, value}
   ; for float return: box via CB_MAKE_FLOAT
-  ; ret i64 result
+  ; store i64 %_res, ptr %out
+  ; ret i32 status                            ; 0 = ok, 1 = exception (value in %out is meaningless)
 }
 ```
+
+The status ABI (object_memory_plan.md 4-1 ⅱ, `ENTRY_TAIL` in `function.rs`) covers `_tl` / `_tlb` / `_tlv` (those take
+`ptr %bps, ptr %out`). The module exports the marker `@ar_entry_status = constant i32 1` (`ENTRY_STATUS_SYMBOL`); the exe
+reads it when loading and calls through `call_arc_entry` (`NativeFnRef::status_entry` / `NativeMethod::status` /
+`NativeFnRef::call_tl`). ⚠ `import[rs]` and cpp relays go through the same loader with the old `i64 (ptr, i32)` entries
+and no marker, so the marker — not `globals` — decides the ABI (until 4-3 moves them over). A status of 1 with no pending
+error is a `NativeError`.
 
 #### `@f_fast` (internal — emitted when class params are present)
 
@@ -1106,14 +1114,14 @@ through `select i1 (icmp eq i64 %passed, %orig), ptr %blk, ptr null` (3-1 ⅴ �
 handle, so an equal handle means the read-only path passed the same instance. ⚠ Before ④ such calls always passed null
 and the callee refetched the block (`CB_INST_BLOCK`), twice per round in k4. Children are still passed only for
 `self.m(..)` of a `mut self` method (`PreArgs::children_from_self`).
-Such a method also exports `@X_tlb(ptr %args, i32 %_n, ptr %bps)` (3-24 ⅰ, `GenCtx::tlb_wrapper`): the `_tl` argument
+Such a method also exports `i32 @X_tlb(ptr %args, i32 %_n, ptr %bps, ptr %out)` (3-24 ⅰ, `GenCtx::tlb_wrapper`): the `_tl` argument
 loads, then `%bps` goes to `_pre` as the receiver block when it is non-null and its class word (`block::CLASS_OFFSET`)
 equals the entry's own cell; otherwise `CB_INST_BLOCK` takes the block from the receiver handle and fills that cell.
 The exe registers `_tlb` beside `_tl` (`NativeMethod::tlb`, looked up when the `.arc` is loaded; old `.arc` files lack it)
 and `call_native_entry` uses it with `recv_block` (the receiver's block when nobody holds a write borrow, else null) for
 methods called by the VM (`call_native_method_at`, constructions with a compiled `__init__` included) and by
 `call_method_common` (the copy's block when a `let self` receiver is copied).
-A method with an `int` / `float` parameter also exports `@X_tlv(ptr %args, i32 %_n, ptr %bps)` and the constant
+A method with an `int` / `float` parameter also exports `i32 @X_tlv(ptr %args, i32 %_n, ptr %bps, ptr %out)` and the constant
 `@X_tlk` (`i64`, 2 bits per parameter: `RAW_ARG_INT` / `RAW_ARG_FLOAT`, else 0 = handle; at most `RAW_ARG_MAX` parameters;
 3-24 ⅳ, `raw_arg_kinds` / `raw_arg_loads` in `function.rs`): the same entry as `_tlb` (or, with no receiver block, `_impl`
 directly), except that those parameters arrive as the number itself (`f64` bits for `float`), so there is no `CB_TO_INT` /

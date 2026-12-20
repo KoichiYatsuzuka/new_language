@@ -729,6 +729,9 @@ impl Interpreter {
         crate::cb_count::register(lib_path);
 
         let lib_path_buf = lib_path.to_path_buf();
+        // 公開の入口が状態を返す形の DLL か（いまの `.arc`・object_memory_plan.md 4-1 の ⅱ）。`import[rs]` の中継は記号を持たず、値を返す形のまま
+        let entry_sym = format!("{}\0", crate::partial_compiler::llvm_codegen::ENTRY_STATUS_SYMBOL);
+        let status_entry = unsafe { lib.get::<*const i32>(entry_sym.as_bytes()) }.is_ok();
 
         // #42: ネイティブモジュールのスタブ本体も同じ経路で実行する。
         // ⚠ 自分の大域で走らせる（`exec_module` と同じ・名前空間の分離）。
@@ -791,6 +794,7 @@ impl Interpreter {
                             typed_sig: if typed_ptr != 0 { typed_sig } else { None },
                             unavailable: None,
                             globals: Some(globals_id),
+                            status_entry,
                         });
                         // モジュールの大域にある関数の値にも入口を付ける（コンパイル済みコードが値として呼ぶとき・2-12）
                         if let Some(Value::Function(f)) = members.get(name.as_str()) {
@@ -818,6 +822,7 @@ impl Interpreter {
                             typed_sig: None,
                             unavailable: None,
                             globals: Some(globals_id),
+                            status_entry,
                         });
                         members.insert(name.clone(), Value::NativeFunction(fn_ref));
                     }
@@ -861,7 +866,7 @@ impl Interpreter {
                                     _ => (0, 0),
                                 }
                             };
-                            crate::interpreter::native_api::register_native_method(class_desc, mname, fn_ptr, globals_id, tlb, raw);
+                            crate::interpreter::native_api::register_native_method(class_desc, mname, fn_ptr, globals_id, tlb, raw, status_entry);
                             eprintln!("NativeMethod: {class_name}.{mname} ({} param(s)) → native", params.len());
                         }
                     }
@@ -1237,6 +1242,8 @@ impl Interpreter {
                     // C++ の関数は Arrow の名前を引かない（中継コードの `get_global` は下で取り込み側へ写した
                     // 名前を引く・1-7 の対象外）
                     globals: None,
+                    // C++ の中継は値だけを返す（4-1 の ⅱ）
+                    status_entry: false,
                 });
                 members.insert(sig.name.clone(), Value::NativeFunction(fn_ref));
             } else {
@@ -1260,6 +1267,8 @@ impl Interpreter {
                     typed_sig: None,
                     unavailable: Some(why),
                     globals: None,
+                    // C++ の中継は値だけを返す（4-1 の ⅱ）
+                    status_entry: false,
                 });
                 members.insert(sig.name.clone(), Value::NativeFunction(fn_ref));
             }

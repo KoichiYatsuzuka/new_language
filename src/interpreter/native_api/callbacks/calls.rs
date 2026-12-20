@@ -227,14 +227,17 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
             }
             // コンパイル済みモジュールの関数はそのモジュールの大域で走る（1-7）
             let prev = unsafe { &mut *interp_ptr }.enter_native_globals(fn_ref.globals);
-            let result_h = unsafe {
-                let f: unsafe extern "C" fn(*const i64, i32) -> i64 =
-                    std::mem::transmute(fn_ptr);
-                f(owned.as_ptr(), n_args)
-            };
+            // SAFETY: `fn_ptr` は `fn_ref` の `_tl`（4-1 の ⅱ・[`NativeFnRef::call_tl`]）
+            let result_h = unsafe { fn_ref.call_tl(fn_ptr, owned.as_ptr(), n_args) };
             unsafe { &mut *interp_ptr }.leave_native_globals(prev);
 
             if with_state(|s| s.borrow().error.is_some()) {
+                abort_native_call(is_outermost);
+                return TL_NONE;
+            }
+            // 状態が例外なのにエラーが積まれていない（生成コードの誤り）。フラグの値を値として返さない
+            if result_h == TL_EXCEPTION {
+                with_state(|s| s.borrow_mut().error.set("NativeError: a compiled function reported an exception but none is pending".to_string()));
                 abort_native_call(is_outermost);
                 return TL_NONE;
             }

@@ -112,7 +112,9 @@ pub const VERSION_V5: u32 = 5;
 ///   読み違えるので、スロットの数を変えないが版を上げた）
 /// - 8: 3-20 の ⅳ（クラスの型記述子 `ClassDesc` に先祖の配列と組み込みの番号を足した・88 バイト。DLL は trait の型記述子も出し、先祖は組み込みの
 ///   型記述子の表〔`value::builtin_desc_names`〕の番号で指す。⚠ 組み込みの型記述子の表のレイアウトを変えたら上げる）
-pub const OBJECT_LAYOUT: u32 = 8;
+/// - 9: 4-1 の ⅱ（公開の入口 `_tl` / `_tlb` / `_tlv` が状態を戻り値〔`i32`〕、値を出力の引数で返す・D-7。古い exe は値を戻り値として読むので、
+///   レイアウトは変えないが版を上げた）
+pub const OBJECT_LAYOUT: u32 = 9;
 
 /// この arrow のコールバックの表のエントリの数（`interpreter::native_api::ArCallbacks` のエントリの数）。version 3 の `.arc` の
 /// DLL がこれより大きい表を前提にすれば、読み取りがエラーにする（known_bugs.md #29）。

@@ -697,12 +697,16 @@ pub(crate) struct NativeMethod {
     pub tlb: usize,
     pub tlv: usize,
     pub tlk: u64,
+    /// 入口が状態を戻り値・値を出力の引数で返す形か（いまの `.arc`・4-1 の ⅱ・[`crate::interpreter::NativeFnRef::status_entry`]）。
+    /// `import[rs]` の中継のメソッドは偽
+    pub status: bool,
 }
 
 /// Register a natively compiled class method so `ar_call_method` can dispatch to it.
 /// `class` はモジュールが定義したクラスの型記述子（同じ名前の別のクラスと混ざらない・11-4）。
 /// `globals` はクラスを定義したモジュールの大域の番号（呼ぶ間だけそこへ差し替える・1-7）。`tlb` はレシーバのブロックも受け取る入口か 0
-/// （[`NativeMethod::tlb`]）。`raw` は数を数のまま受け取る入口とそのフラグ（[`NativeMethod::tlv`]・無ければ `(0, 0)`）。
+/// （[`NativeMethod::tlb`]）。`raw` は数を数のまま受け取る入口とそのフラグ（[`NativeMethod::tlv`]・無ければ `(0, 0)`）。`status` は入口が状態を返す形か
+/// （[`NativeMethod::status`]）。
 pub fn register_native_method(
     class: crate::interpreter::ClassPtr,
     method_name: &str,
@@ -710,6 +714,7 @@ pub fn register_native_method(
     globals: u32,
     tlb: usize,
     raw: (usize, u64),
+    status: bool,
 ) {
     let (tlv, tlk) = raw;
     with_state(|s| {
@@ -717,7 +722,7 @@ pub fn register_native_method(
             .native_methods
             .entry(class)
             .or_default()
-            .insert(method_name.to_string(), NativeMethod { fn_ptr, globals, tlb, tlv, tlk });
+            .insert(method_name.to_string(), NativeMethod { fn_ptr, globals, tlb, tlv, tlk, status });
     });
 }
 
@@ -741,18 +746,41 @@ pub(crate) fn recv_block(v: &Value) -> Option<*mut u64> {
 /// # Safety
 /// `args[0]` は `blk` のレシーバのハンドルで、呼び出しの間アリーナのスロットがレシーバを生かしていること。`m` は `.arc` が出した入口。
 pub(crate) unsafe fn call_native_entry(m: NativeMethod, args: &[i64], blk: Option<*mut u64>) -> i64 {
-    match (m.tlb, blk) {
-        (0, _) | (_, None) => {
-            // SAFETY: `fn_ptr` は `.arc` の `_tl`
+    match (m.tlb, blk, m.status) {
+        // SAFETY: `fn_ptr` は `.arc` の `_tl`
+        (0, _, true) | (_, None, true) => unsafe { call_arc_entry(m.fn_ptr, args.as_ptr(), args.len() as i32, None) },
+        // SAFETY: `tlb` は `.arc` の `_tlb`
+        (tlb, Some(blk), true) => unsafe { call_arc_entry(tlb, args.as_ptr(), args.len() as i32, Some(blk)) },
+        // 値だけを返す中継（`import[rs]`・`_tlb` は出さない）
+        (_, _, false) => {
+            // SAFETY: `fn_ptr` は中継の `_tl`
             let func: unsafe extern "C" fn(*const i64, i32) -> i64 = unsafe { std::mem::transmute(m.fn_ptr) };
             unsafe { func(args.as_ptr(), args.len() as i32) }
         }
-        (tlb, Some(blk)) => {
-            // SAFETY: `tlb` は `.arc` の `_tlb`
-            let func: unsafe extern "C" fn(*const i64, i32, *mut u64) -> i64 = unsafe { std::mem::transmute(tlb) };
-            unsafe { func(args.as_ptr(), args.len() as i32, blk) }
-        }
     }
+}
+
+/// `.arc` の公開の入口（`_tl` / `_tlb` / `_tlv`）を呼ぶ（object_memory_plan.md D-7・4-1 の ⅱ）: 入口は状態を戻り値（0 = 成功）、値（ハンドル）を出力の引数で返す。
+/// 状態が 0 でなければ [`TL_EXCEPTION`] を返す（例外はスレッドの状態に積まれている。呼ぶ側は今までどおり先にそれを見る）。`bps` は `_tlb` / `_tlv` の
+/// レシーバのブロックのポインタ（空でもよい）。`_tl` は `None`。
+/// ⚠ 4-1 の ⅱ より前の入口は `i64 (ptr, i32[, ptr])` で値だけを返していた（その `.arc` は版で断る）。C / C++ / Rust の中継の `_tl` は今も値だけを返す
+/// （[`crate::interpreter::NativeFnRef::globals`] が `None` のもの・4-3 で合わせる）。
+///
+/// # Safety
+/// `fp` は `.arc` が出した入口で、`bps` の有無が入口の種類と合うこと。`args` は `n` 個の引数（数を数のまま受け取る入口ではフラグのとおり）。
+pub(crate) unsafe fn call_arc_entry(fp: usize, args: *const i64, n: i32, bps: Option<*mut u64>) -> i64 {
+    let mut out: i64 = TL_NONE;
+    let status = match bps {
+        None => {
+            let f: unsafe extern "C" fn(*const i64, i32, *mut i64) -> i32 = unsafe { std::mem::transmute(fp) };
+            unsafe { f(args, n, &mut out) }
+        }
+        Some(b) => {
+            let f: unsafe extern "C" fn(*const i64, i32, *mut u64, *mut i64) -> i32 = unsafe { std::mem::transmute(fp) };
+            unsafe { f(args, n, b, &mut out) }
+        }
+    };
+    if status != 0 { TL_EXCEPTION } else { out }
 }
 
 /// フラグ `tlk`（[`NativeMethod::tlk`]）の仮引数 `i`（0 がレシーバ）の種類: 0 はハンドル、`RAW_ARG_INT` / `RAW_ARG_FLOAT` は数（3-24 の ⅳ）、
@@ -842,15 +870,14 @@ fn call_native_method_at(
     // レシーバのブロック（`obj` はアリーナのスロットが呼び出しの間生かす）
     let blk = recv_block(&obj);
     // 数の仮引数を数のまま受け取る入口（3-24 の ⅳ）。値が数でなければ今までの入口
-    let raw = m.tlv != 0 && raw_entry_ok(m.tlk, arg_vals);
+    let raw = m.tlv != 0 && m.status && raw_entry_ok(m.tlk, arg_vals);
     let all_args = entry_args(obj, arg_vals, raw.then_some(m.tlk));
 
     // メソッドはクラスを定義したモジュールの大域で、レシーバのクラスの文脈で走る（1-7・1-9）
     let prev = interp.enter_native_method(m.globals, class);
     let result_h = if raw {
         // SAFETY: `tlv` は `.arc` の `_tlv`。`all_args[0]` はレシーバのハンドル（アリーナのスロットが呼び出しの間生かす）、数の位置はフラグのとおり
-        let func: unsafe extern "C" fn(*const i64, i32, *mut u64) -> i64 = unsafe { std::mem::transmute(m.tlv) };
-        unsafe { func(all_args.as_ptr(), all_args.len() as i32, blk.unwrap_or(std::ptr::null_mut())) }
+        unsafe { call_arc_entry(m.tlv, all_args.as_ptr(), all_args.len() as i32, Some(blk.unwrap_or(std::ptr::null_mut()))) }
     } else {
         // SAFETY: `all_args[0]` はレシーバのハンドルで、アリーナのスロットが呼び出しの間生かす
         unsafe { call_native_entry(m, &all_args, blk) }
@@ -860,6 +887,11 @@ fn call_native_method_at(
     if let Some(err) = take_error() {
         abort_native_call(is_outermost);
         return Err(err);
+    }
+    // 状態が例外なのにエラーが積まれていない（生成コードの誤り）。フラグの値を値として返さない
+    if result_h == TL_EXCEPTION {
+        abort_native_call(is_outermost);
+        return Err("NativeError: a compiled method reported an exception but none is pending".to_string());
     }
 
     Ok(exit_native_call(result_h, is_outermost))

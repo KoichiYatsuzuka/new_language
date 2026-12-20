@@ -524,10 +524,29 @@ pub struct NativeFnRef {
     /// モジュールのものになる・`Interpreter::enter_native_globals`）。C / C++ の関数は Arrow の名前を引かないので `None`。
     /// ⚠ 以前は大域を差し替えずに呼び、名前を引けるよう取り込み側の大域へモジュールの名前を `let` で写していた。
     pub globals: Option<u32>,
+    /// `_tl` の入口が状態を戻り値・値を出力の引数で返す形か（object_memory_plan.md D-7・4-1 の ⅱ）。いまの `.arc` の DLL（記号
+    /// `ar_entry_status` を出す）だけが真。C / C++ / Rust の中継（`import[rs]` も `.arc` と同じ読み込みを通る）は偽で、値だけを返す（4-3 で合わせる）。
+    pub status_entry: bool,
 }
 
 
 impl NativeFnRef {
+    /// `_tl` の入口 `fp`（[`Self::cached_fn_ptr`]）を、ハンドルの配列 `args`（`n` 個）で呼んで結果のハンドルを返す。コンパイル済み Arrow モジュール
+    /// （[`Self::status_entry`]）の入口は状態を戻り値・値を出力の引数で返す形（object_memory_plan.md 4-1 の ⅱ・状態が 0 でなければ `TL_EXCEPTION`・
+    /// [`crate::interpreter::native_api::call_arc_entry`]）、C / C++ / Rust の中継は値だけを返す形（4-3 で合わせる）。
+    ///
+    /// # Safety
+    /// `fp` はこの関数の `_tl` の入口で、`args` は `n` 個のハンドル。
+    #[cfg(feature = "native")]
+    pub unsafe fn call_tl(&self, fp: usize, args: *const i64, n: i32) -> i64 {
+        if self.status_entry {
+            unsafe { crate::interpreter::native_api::call_arc_entry(fp, args, n, None) }
+        } else {
+            let f: unsafe extern "C" fn(*const i64, i32) -> i64 = unsafe { std::mem::transmute(fp) };
+            unsafe { f(args, n) }
+        }
+    }
+
     /// `mut` ポインタ引数（＝呼び出し元へ書き戻す引数）を持つか（#48）。
     ///
     /// ツリーウォークの `call_native_function` が「書き戻し経路へ入るか」を決めるのと
@@ -582,6 +601,7 @@ impl Clone for NativeFnRef {
             ),
             typed_sig: self.typed_sig.clone(),
             unavailable: self.unavailable.clone(),
+            status_entry: self.status_entry,
             globals: self.globals,
         }
     }

@@ -1740,7 +1740,7 @@ fn plain(x: int) -> int:
     assert_eq!(mark("A____init__"), (RAW_ARG_INT << 2) | (RAW_ARG_FLOAT << 4) | (RAW_ARG_STR << 6));
     assert_eq!(mark("A__add"), RAW_ARG_INT << 2);
     assert_eq!(mark("P__half"), RAW_ARG_FLOAT << 2);
-    let init = def("i64 @A____init___tlv(ptr %args, i32 %_n, ptr %bps)");
+    let init = def("i32 @A____init___tlv(ptr %args, i32 %_n, ptr %bps, ptr %out)");
     assert_eq!(to_num(&init), 0, "{init}");
     assert!(init.contains("%_u2 = bitcast i64 %_v2 to double"), "{init}");
     assert!(init.contains("%_blk = phi ptr [ %bps, %chk ]"), "the receiver's block is checked as in _tlb:\n{init}");
@@ -1751,11 +1751,11 @@ fn plain(x: int) -> int:
     let slot_handle = pre.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_STR_SLOT_HANDLE))).count();
     assert_eq!(slot_handle, 1, "the store from the slot has one fallback:\n{pre}");
     // ハンドルで受け取る入口は今までどおり
-    let init_tl = def("i64 @A____init___tl(ptr %args, i32 %_n)");
+    let init_tl = def("i32 @A____init___tl(ptr %args, i32 %_n, ptr %out)");
     assert_eq!(to_num(&init_tl), 2, "{init_tl}");
     // スロットを持たないクラス: レシーバのブロックを読まずに `_impl`
-    let half = def("i64 @P__half_tlv(ptr %args, i32 %_n, ptr %bps)");
-    assert!(half.contains("call { i64, double } @P__half_impl(i64 %_v0, double %_u1)") && !half.contains("%bps,"), "{half}");
+    let half = def("i32 @P__half_tlv(ptr %args, i32 %_n, ptr %bps, ptr %out)");
+    assert!(half.contains("call { i64, double } @P__half_impl(i64 %_v0, double %_u1)") && !half.lines().skip(1).any(|l| l.contains("%bps,")), "{half}");
     // 数の仮引数の無いメソッド・自由関数は持たない
     assert!(!ir.contains("@A__name_tlv") && !ir.contains("@A__name_tlk"), "{ir}");
     assert!(!ir.contains("@plain_tlv") && !ir.contains("@plain_tlk"), "{ir}");
@@ -2598,7 +2598,7 @@ class K:
     assert!(flip_impl.contains("call { i64, i64 } @K__flip_pre(i64 %_h0, ptr null, ptr null, ptr null)"), "{flip_impl}");
     // VM・コールバックとの境界の入口 `_tlb` は、exe が渡したレシーバのブロックを、クラスの型記述子がセルと同じなら `_pre` へ渡す（違えば
     // `CB_INST_BLOCK` で取り直す・object_memory_plan.md 3-24 の ⅰ）。子のブロックは空
-    let flip_tlb = def("i64 @K__flip_tlb(ptr %args, i32 %_n, ptr %bps)");
+    let flip_tlb = def("i32 @K__flip_tlb(ptr %args, i32 %_n, ptr %bps, ptr %out)");
     assert!(flip_tlb.contains(&format!("%_cwp = getelementptr inbounds i8, ptr %bps, i64 {}", crate::interpreter::value::block::CLASS_OFFSET)), "{flip_tlb}");
     let inst_blocks = flip_tlb.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_INST_BLOCK))).count();
     assert_eq!(inst_blocks, 1, "only the slow path takes the block from the handle:\n{flip_tlb}");
@@ -6241,8 +6241,8 @@ fn use_box(let n: int) -> int:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    assert!(ir.contains("define dllexport i64 @Box.5bint.5d__get_tl("), "{ir}");
-    assert!(ir.contains("define dllexport i64 @.e4.b8.89.e5.80.8d_tl("), "{ir}");
+    assert!(ir.contains("define dllexport i32 @Box.5bint.5d__get_tl("), "{ir}");
+    assert!(ir.contains("define dllexport i32 @.e4.b8.89.e5.80.8d_tl("), "{ir}");
     assert!(!ir.contains("@Box[int]") && !ir.contains("@三倍"), "{ir}");
 }
 

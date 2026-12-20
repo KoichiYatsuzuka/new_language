@@ -1254,6 +1254,10 @@ declare double @cbrt(double)
 }
 
 /// dllexport attribute on Windows, empty on other platforms.
+/// 公開の入口が状態を返す形（object_memory_plan.md 4-1 の ⅱ）の DLL が出す記号の名前（`i32` の定数 1）。exe の読み込み（`exec/modules.rs`）が
+/// これの有無で `_tl` の呼び方を決める。
+pub const ENTRY_STATUS_SYMBOL: &str = "ar_entry_status";
+
 fn export_attr() -> &'static str {
     if cfg!(target_os = "windows") { "dllexport " } else { "" }
 }
@@ -3184,6 +3188,9 @@ fn generate_llvm_module_with(
 
     let mut module = String::new();
     module.push_str(&header);
+    // 公開の入口が状態を返す形の印（object_memory_plan.md 4-1 の ⅱ）。exe はこの記号のある DLL の `_tl` / `_tlb` / `_tlv` を状態を返す形で呼ぶ
+    // （C / C++ / Rust の中継の DLL は持たない・値を返す形のまま）
+    module.push_str(&format!("\n@{ENTRY_STATUS_SYMBOL} = {}constant i32 1, align 4\n", export_attr()));
     module.push_str(&ctx.str_globals);
     module.push_str(&class_descs);
     module.push_str(&ctx.fn_defs);
