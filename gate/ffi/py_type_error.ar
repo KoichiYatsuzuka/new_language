@@ -6,7 +6,7 @@
 #   TypeError: type() with 3 arguments (creating a class at run time) is not supported
 #
 # ⚠ CPython では実行時にクラスを作る形。Arrow のクラスは最上位の宣言だけ（10-16）なので対応しない。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_type_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_type_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let d: dict[str, int] = {}

@@ -1,5 +1,5 @@
 # native_mut_copy_of_let_module.ar — native_mut_copy_of_let.ar が読むモジュール（コンパイル済み・gate/arc_modules.txt）
-# `let` / 凍らせた値の `mut` の写しは書ける（open_bugs.md #51）。
+# `let` / 凍らせた値の `mut` のコピーは書ける（open_bugs.md #51）。
 
 class P:
     mut x: int

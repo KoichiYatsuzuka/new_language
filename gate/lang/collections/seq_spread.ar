@@ -14,7 +14,7 @@
 #   「蓄積リスト ＋ `SeqExtend`」→ `SeqFinish` に切り替える。
 # ⚠ タプルは位置ごとの型を持つが、展開があると長さが実行時決定になるので
 #   `tuple`（`TupleAny`）に倒す。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/seq_spread.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/seq_spread.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

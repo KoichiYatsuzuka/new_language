@@ -10,7 +10,7 @@
 #   ok
 
 # 組み込みの `Sized`（`__len__` を要求する protocol）ではなく、このクラス
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/builtin_protocol_shadow.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/builtin_protocol_shadow.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

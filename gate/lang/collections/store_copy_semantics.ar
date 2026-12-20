@@ -17,7 +17,7 @@
 #   `list[int]` も `list[N]` も入れて「格納時に複製される」ことを見せるので、
 #   要素型を `Any` と**明示する**。素の `list` と違い、`Any` は「何でも入る」ことを
 #   綴りで宣言する（要素へ演算を掛けた瞬間に静的エラーになるので黙って通らない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/store_copy_semantics.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/store_copy_semantics.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

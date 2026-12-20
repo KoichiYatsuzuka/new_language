@@ -6,7 +6,7 @@
 #   `t[t.find("a")]` が別の文字を指した。開始位置が文字の途中を指すと（`"日本".find("本", 1)`）インタプリタがパニックした。
 #
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/str_char_units.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/str_char_units.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

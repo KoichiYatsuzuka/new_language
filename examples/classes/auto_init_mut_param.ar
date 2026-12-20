@@ -13,7 +13,7 @@ class H:
 let q = P(2)
 let a = [1]
 mut h = H(q, a)
-h.p.x = 5               # 写しが入ったフィールドは書ける
+h.p.x = 5               # コピーが入ったフィールドは書ける
 h.xs.append(7)
 print(q.x, a)           # 2 [1]
 print(h.p.x, h.xs)      # 5 [1, 7]

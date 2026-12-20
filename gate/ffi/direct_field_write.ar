@@ -3,17 +3,17 @@
 # 全フィールドが数値のクラスの `mut` の数値のフィールドへの代入・複合代入は、コンパイル済みコードがコールバックを呼ばずに
 # インスタンスのポインタへ書く（ポインタはコールバックで 1 回取る）。次の場合も今までと同じ値になること:
 #   - `float` のフィールドへの `int` の加算・幅の違う整数（切り詰め）・float32（丸め）
-#   - `__init__` の中の最初の書き込み（初期化の印を立てる）
+#   - `__init__` の中の最初の書き込み（初期化のフラグを立てる）
 #   - 入れ子の受け手・ループ変数・メソッドの中の `self`
-#   - 書いた値が呼ぶ側から見える・`let` で受けた写しは変わらない
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+#   - 書いた値が呼ぶ側から見える・`let` で受けたコピーは変わらない
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/direct_field_write_module.ar
 #   2. cargo run --release -- examples/interop/direct_field_write.ar
 #
 # ⚠ 不変のインスタンス・`let` のフィールドへの書き込みは型検査が止めるので、ここからは作れない（コンパイル済みコードは
 #   今までのコールバックへ回す。単体テスト `direct_access_matches_field_value` が直接の道に入らないことを見ている）。
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 9-1）: もとは examples/interop/direct_field_write.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 9-1）: もとは examples/interop/direct_field_write.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 
@@ -44,7 +44,7 @@ class Widths:
     mut h: float32
     mut i: float
 
-# `__init__` の中の最初の書き込み（まだ初期化の印が無い）。書くのはコンパイル済みの補助関数
+# `__init__` の中の最初の書き込み（まだ初期化のフラグが無い）。書くのはコンパイル済みの補助関数
 class Late:
     mut x: float
     mut n: int
@@ -100,7 +100,7 @@ fn late_sum(let v: float) -> float:
     mut t = Late(v)
     return t.x + float(t.n)
 
-# 書いた後で不変にした写しは変わらない（`let` の束縛は複製して凍らせる）
+# 書いた後で不変にしたコピーは変わらない（`let` の束縛は複製して凍らせる）
 fn frozen_copy(mut p: P) -> float:
     let q = p
     p.x = 100.0

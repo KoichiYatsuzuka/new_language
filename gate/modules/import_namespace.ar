@@ -9,7 +9,7 @@
 #   - 修飾なしの `scaled(2)` や、モジュールが import した名前が呼び出し側から見えた
 #   - 逆に、モジュールの関数が呼び出し側の名前を引けた
 # ⚠ 今は関数が**定義したモジュールの大域で**名前を引く（Python の `__globals__` と同じ）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/import_namespace.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/import_namespace.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

@@ -14,7 +14,7 @@
 #   'Sized' is not subscriptable
 #   parameter `xs` of `count_all` is annotated 'Iterable' but protocol 'Iterable' takes 1 type argument(s); write 'Iterable[...]' (e.g. 'Iterable[Any]')
 #   type guard cannot test 'Iterable[int]' at runtime (element types are not checked); write `is Iterable`
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/builtin_protocols_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/builtin_protocols_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let a: Iterable[int] = ["x"]   # expect: static ProtocolConformanceFailed

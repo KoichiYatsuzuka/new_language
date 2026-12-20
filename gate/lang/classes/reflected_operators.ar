@@ -8,7 +8,7 @@
 # `!=` は `__ne__` が無ければ `__eq__` の結果の反対。左が組み込みの値（`2 * v`）でも右の反対側を試す。
 #
 # ⚠ 以前は左の演算子メソッドだけを呼び、`2 * v` は `__rmul__` があっても `TypeError` だった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/classes/reflected_operators.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/classes/reflected_operators.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

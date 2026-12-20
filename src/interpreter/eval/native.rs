@@ -143,7 +143,7 @@ impl Interpreter {
 
         // `let` 仮引数は、渡す値が `mut` のときだけ `copy_value`（`__copy__` があればそれ）で複製する（VM の束縛と
         // 同じ・native_object_access_plan.md 6-2・D-8）。引数の式が名前なら変数の可変性、ほかは保守的に `mut`。
-        // ⚠ 以前は引数が `let` でも毎回 `deep_copy_value` で複製しており、`__copy__` を持つクラスで写しが VM と違った。
+        // ⚠ 以前は引数が `let` でも毎回 `deep_copy_value` で複製しており、`__copy__` を持つクラスでコピーが VM と違った。
         for i in 0..vals.len() {
             if fn_ref.ptr_params.get(i).copied().unwrap_or(PtrParam::None) == PtrParam::MutPtr {
                 continue;
@@ -232,9 +232,9 @@ impl Interpreter {
                 Err(e)
             }
             Ok(result_h) => {
-                // 誤りも `raise` した例外も、戻り値の印（`TL_EXCEPTION`）ではなくスレッドの状態で見る（known_bugs.md #28・
-                // 1 回の参照で取り出す）。⚠ 以前は例外を印のときだけ見ていて、`int` を返す関数（`_tl` の包みが生の `-2` を
-                // 整数として箱に入れる）の例外が消え、`-2` が値として返っていた。メソッドの入口
+                // 誤りも `raise` した例外も、戻り値のフラグ（`TL_EXCEPTION`）ではなくスレッドの状態で見る（known_bugs.md #28・
+                // 1 回の参照で取り出す）。⚠ 以前は例外をフラグのときだけ見ていて、`int` を返す関数（`_tl` の包みが生の `-2` を
+                // 整数としてボックスに入れる）の例外が消え、`-2` が値として返っていた。メソッドの入口
                 // （`native_api::try_dispatch_native_method`）は元から状態を見ている
                 if let Some(err) = crate::interpreter::native_api::take_error() {
                     crate::interpreter::native_api::abort_native_call(is_outermost);
@@ -564,9 +564,9 @@ impl Interpreter {
                 Err(e)
             }
             Ok(result_h) => {
-                // 誤りも `raise` した例外も、戻り値の印（`TL_EXCEPTION`）ではなくスレッドの状態で見る（known_bugs.md #28・
-                // 1 回の参照で取り出す）。⚠ 以前は例外を印のときだけ見ていて、`int` を返す関数（`_tl` の包みが生の `-2` を
-                // 整数として箱に入れる）の例外が消え、`-2` が値として返っていた。メソッドの入口
+                // 誤りも `raise` した例外も、戻り値のフラグ（`TL_EXCEPTION`）ではなくスレッドの状態で見る（known_bugs.md #28・
+                // 1 回の参照で取り出す）。⚠ 以前は例外をフラグのときだけ見ていて、`int` を返す関数（`_tl` の包みが生の `-2` を
+                // 整数としてボックスに入れる）の例外が消え、`-2` が値として返っていた。メソッドの入口
                 // （`native_api::try_dispatch_native_method`）は元から状態を見ている
                 if let Some(err) = crate::interpreter::native_api::take_error() {
                     crate::interpreter::native_api::abort_native_call(is_outermost);

@@ -15,7 +15,7 @@
 #   （`StaticTypeError  name 'byte' is not defined`）。CLI ではここで止まる。
 #   実行時の経路（`NameError` が出て `VmForceError` にならないこと）は、型エラーを無視して走る REPL で
 #   まだ意味を持つ。コンパイルできること自体は `force_gate` が見ている。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/unregistered_type_call_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/unregistered_type_call_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 print("before")

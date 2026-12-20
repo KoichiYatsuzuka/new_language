@@ -1,7 +1,7 @@
 # loop_call_rewind_native_module.ar — loop_call_rewind_native.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅴ の ③）
 #
 # 周ごとに巻き戻すループの本体では、値を積む関数の直接呼び出し（ハンドルを返すもの）の後の巻き戻しを省き、ループの巻き戻し
-# （周の終わりか次の周の頭）に任せる。`let self` で受けるメソッドへ `mut` の値を渡すときの写しも同じ。次の場合も VM と同じ値に
+# （周の終わりか次の周の頭）に任せる。`let self` で受けるメソッドへ `mut` の値を渡すときのコピーも同じ。次の場合も VM と同じ値に
 # なること: 結果をループの外の変数へ書いて次の周や後で読む・`break` / `continue` / `return` / `block_return` で抜ける・
 # `try` の中で例外を受ける・入れ子のループ・`while` のループ・結果を入れ物へ足す・ループ式の `loop_yield`。
 
@@ -80,7 +80,7 @@ fn grid(let n: int) -> list[str]:
         i += 1
     return out
 
-# `mut` のループ変数を `let self` のメソッドへ渡す（写しもループが捨てる）・書き換えも見える
+# `mut` のループ変数を `let self` のメソッドへ渡す（コピーもループが捨てる）・書き換えも見える
 fn bump_then_label(mut tags: list[Tag]) -> list[str]:
     mut out: list[str] = []
     for t in tags:

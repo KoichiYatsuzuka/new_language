@@ -10,7 +10,7 @@
 # Arrow の代入の規則（この例題が固定するもの）:
 #   **参照を共有するのは `let → let` のときだけ。** それ以外は必ずディープコピーする。
 #   ⇒ 共有している 2 つの束縛は必ず両方 `let` ＝ どちらからも変更できない。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/set_tuple_copy_semantics.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/set_tuple_copy_semantics.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

@@ -5,7 +5,7 @@
 # （1-6）・C# の `ulong`（2-1）と同じ扱い。
 #
 # 実行には cargo が要る（rs_crates/ffi_probe_rs）。対になる正例: rs_values.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/rs_u64_overflow_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/rs_u64_overflow_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[rs] ffi_probe_rs as fp

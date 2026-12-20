@@ -16,10 +16,10 @@ impl Interpreter {
     ///
     /// 誰とも共有していない値（[`Self::is_unshared`]・作りたての `Vec3(...)` など）は写さずにそのまま格納する
     /// （copy_alloc_speed_plan.md 2-1）。元を指す者がいないので、写しても違いは観測できない（`deep_copy_value` は
-    /// フリーズの印も写すので、印も同じ）。
-    /// ⚠ **値を渡し切って呼ぶこと**（`val` のほかに呼ぶ側が写しを持たない）。持ったまま呼ぶと参照が 2 個になり、
+    /// フリーズのフラグも写すので、フラグも同じ）。
+    /// ⚠ **値を渡し切って呼ぶこと**（`val` のほかに呼ぶ側がコピーを持たない）。持ったまま呼ぶと参照が 2 個になり、
     ///   共有とみなして写す（遅いだけで結果は同じ）。逆に、持ち主がいる値を「共有していない」と誤ることは無い。
-    /// ⚠ コンパイル済みコードのコールバックから来る値は、アリーナの欄が 1 個持つので必ず写す（2-4 で扱う）。
+    /// ⚠ コンパイル済みコードのコールバックから来る値は、アリーナのスロットが 1 個持つので必ず写す（2-4 で扱う）。
     pub(crate) fn copy_for_store(&self, val: Value) -> Value {
         Self::store_copy(val)
     }
@@ -27,8 +27,8 @@ impl Interpreter {
     /// [`Self::copy_for_store`] の本体（インタープリターの状態を使わない・生成コードがポインタで写すコールバック field 147 も呼ぶ・
     /// object_memory_plan.md 3-10 の ⅺ）。
     ///
-    /// 格納した値は、元が `let` / 凍らせた値でも書ける（不変の印を外す・`mut` の束縛〔#51〕・`copy()` と同じ。open_bugs.md #73）。
-    /// 印を外すのは凍らせたインスタンスを見たときだけ（印は共有の判定と 1 回の走査で取る）。⚠ それでも格納だけを回すループは
+    /// 格納した値は、元が `let` / 凍らせた値でも書ける（不変のフラグを外す・`mut` の束縛〔#51〕・`copy()` と同じ。open_bugs.md #73）。
+    /// フラグを外すのは凍らせたインスタンスを見たときだけ（フラグは共有の判定と 1 回の走査で取る）。⚠ それでも格納だけを回すループは
     /// 2〜3.5% 遅くなった（1 回の格納あたり 3〜6 ns・#73 の測定）。
     pub(crate) fn store_copy(val: Value) -> Value {
         let mut has_frozen = false;
@@ -36,7 +36,7 @@ impl Interpreter {
         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &val, unshared);
         if unshared {
             // 誰とも共有していない凍らせた値（`let` のローカルを返した関数の結果など）はその場で解く。
-            // ⚠ 外す道は cold の別関数に出す（ここに書くと、印の無い値の格納まで 5〜14% 遅くなった・#73 の測定）
+            // ⚠ 外す道は cold の別関数に出す（ここに書くと、フラグの無い値の格納まで 5〜14% 遅くなった・#73 の測定）
             if has_frozen {
                 Self::unfreeze_stored(&val);
             }
@@ -46,8 +46,8 @@ impl Interpreter {
         }
     }
 
-    /// 再代入（`x = e` / `x <op>= e`）の写し（open_bugs.md #75・利用者の決定 2026-12-15）: `mut x = e` と同じく、共有している値は写す
-    /// （写しは不変の印を外す）。`old` は代入先の今の値で、次のどちらかなら写さない（[`Self::reassign_keeps`]）。
+    /// 再代入（`x = e` / `x <op>= e`）のコピー（open_bugs.md #75・利用者の決定 2026-12-15）: `mut x = e` と同じく、共有している値は写す
+    /// （コピーは不変のフラグを外す）。`old` は代入先の今の値で、次のどちらかなら写さない（[`Self::reassign_keeps`]）。
     /// - 新しい値が古い値の中にある（`cur = cur.next`）
     /// - 新しい値が古い値を中に持つ（`head = Node(i, head)`）
     /// `new_held` / `old_held` は、呼ぶ側が `new` / `old` のほかに持っていて数えない参照の数（`old` は代入先の 1 つを除いて数える）。
@@ -60,16 +60,16 @@ impl Interpreter {
     }
 
     /// [`Self::reassign_copy`] が写さずに入れてよいか。代入先だけが持つ古い値の中身は、もともとその変数のものなので:
-    /// - (a) 新しい値が古い値の中（インスタンスの欄を 4 段まで・途中の欄は親だけが持つ）にあり、ほかに持ち主がいなければ、古い値を
+    /// - (a) 新しい値が古い値の中（インスタンスのスロットを 4 段まで・途中のスロットは親だけが持つ）にあり、ほかに持ち主がいなければ、古い値を
     ///   放すと誰とも共有しない（`cur = cur.next`・`node = node.left`）。
     /// - (b) 共有の判定（[`Self::walk_unshared`] と同じ）で古い値に出会ったら、古い値を持つのが代入先と新しい値の 1 か所だけなら中を
     ///   たどらない（`head = Node(i, head)`）。たどると、つなぐたびに全体を見て O(n²) になる。
-    /// 凍らせた印を見たら、その場で外す（格納・`mut` の束縛と同じ）。
+    /// 凍らせたフラグを見たら、その場で外す（格納・`mut` の束縛と同じ）。
     /// ⚠ 古い値を先に放してから判定する形は、放した後の判定が残り全体をたどる（`cur = cur.next` で O(n²)・#75 で測った）ので使わない。
     pub(crate) fn reassign_keeps(new: &Value, new_held: usize, old: &Value, old_held: usize) -> bool {
         let old_count = Self::heap_count(old);
-        // (a)。古い値の欄にあるなら、新しい値の参照の数はちょうど 2 + new_held（値そのもの・持ち主・欄）。作りたての値（数が
-        // 1 + new_held）は欄を探さない
+        // (a)。古い値のスロットにあるなら、新しい値の参照の数はちょうど 2 + new_held（値そのもの・持ち主・スロット）。作りたての値（数が
+        // 1 + new_held）はスロットを探さない
         if Self::heap_count(new) == Some(2 + new_held)
             && old_count.is_some_and(|c| c <= 1 + old_held)
             && Self::owned_field_path(old, new, 4)
@@ -102,7 +102,7 @@ impl Interpreter {
         }
     }
 
-    /// `target` が `parent` のインスタンスの欄（`depth` 段まで）にあるか。途中の欄の値は親だけが持つこと（参照の数 1）。
+    /// `target` が `parent` のインスタンスのスロット（`depth` 段まで）にあるか。途中のスロットの値は親だけが持つこと（参照の数 1）。
     /// ⚠ 容器（リスト・辞書）の要素は見ない（大きな並びを代入のたびに走査しない）。
     fn owned_field_path(parent: &Value, target: &Value, depth: u32) -> bool {
         let Value::Instance(rc) = parent else { return false };
@@ -153,8 +153,8 @@ impl Interpreter {
         }
     }
 
-    /// クロージャが `let` の変数を取り込む写し。格納（[`Self::store_copy`]）と違い、不変の印を**保つ**（取り込んだ名前は
-    /// `let` のままなので、中身も元と同じく書けない・open_bugs.md #73 で格納だけ印を外した）。共有していない値は写さない。
+    /// クロージャが `let` の変数を取り込む写し。格納（[`Self::store_copy`]）と違い、不変のフラグを**保つ**（取り込んだ名前は
+    /// `let` のままなので、中身も元と同じく書けない・open_bugs.md #73 で格納だけフラグを外した）。共有していない値は写さない。
     pub(crate) fn capture_copy(val: Value) -> Value {
         let unshared = Self::is_unshared(&val, 1);
         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &val, unshared);
@@ -180,7 +180,7 @@ impl Interpreter {
             Value::Instance(inst_rc) if Self::shares_instance(&inst_rc) => Value::Instance(inst_rc),
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                // raw ブロックは POD なので写すだけ（flags・raw フィールドすべて保持）。欄は写しながら新しいブロックへ置く
+                // raw ブロックは POD なので写すだけ（flags・raw フィールドすべて保持）。スロットは写しながら新しいブロックへ置く
                 Value::Instance(InstRef::new(InstanceData::copy_mapped(&inst, inst.class().clone(), Self::deep_copy_elem)))
             }
             Value::Dict(d) => {
@@ -217,7 +217,7 @@ impl Interpreter {
     }
 
     /// `fixed_list` の写し: 中身（数を詰めたバイト列・`FlatListData`）を写し、並び（`FlatLayout`・不変）は共有する。
-    /// 要素は数だけなので、入れ子の値を写す必要は無い（フリーズの印も無い）。
+    /// 要素は数だけなので、入れ子の値を写す必要は無い（フリーズのフラグも無い）。
     /// ⚠ 以前は写さず `state` の参照を共有したので、`let b = a`（`a` は `mut`）の後の `a.append(..)` で `let` の `b` も
     ///   伸び、`let` の仮引数へ渡した `mut` の値を関数が伸ばすと呼んだ側の `let` の写しまで変わった（open_bugs.md の #20）。
     fn copy_fixed_list(
@@ -234,7 +234,7 @@ impl Interpreter {
         if Self::is_plain_scalar(v) { v.clone() } else { Self::deep_copy_value(v.clone()) }
     }
 
-    /// 写しも束縛の検査も要らない値か: 数値・真偽値・`None`・文字列（copy_alloc_speed_plan.md 7-10）。どれも
+    /// コピーも束縛の検査も要らない値か: 数値・真偽値・`None`・文字列（copy_alloc_speed_plan.md 7-10）。どれも
     /// [`Self::deep_copy_value`] が同じ値を返し（[`Self::is_unshared`] は真）、`__copy__` を持たず、Python の物でもない。
     /// 束縛（`bind_param_value`）と合成した `__init__` の格納（`store_auto_init`）が、この値の重い道を飛ばすのに使う。
     #[inline]
@@ -253,8 +253,8 @@ impl Interpreter {
     /// [`Self::is_unshared`] の本体。1 度の走査で、束縛（`bind_copy_held`）が要る 3 つを一緒に決める（speed_plan.md 3-3）:
     /// 共有していないか（戻り値）・インスタンスを含むか（`has_instance` に真を書く。含まなければフリーズは何もしない）・
     /// `NO_PYTHON` なら、CPython の物があれば偽（どこまで見るかは `contains_python_object` と同じ: コレクションの中は見るが、
-    /// インスタンスの欄の中は見ない）。
-    /// 凍らせたインスタンス（不変の印）を見たら `has_frozen` に真を書く（`mut` の束縛が印を外すかを決める・open_bugs.md #51）。
+    /// インスタンスのスロットの中は見ない）。
+    /// 凍らせたインスタンス（不変のフラグ）を見たら `has_frozen` に真を書く（`mut` の束縛がフラグを外すかを決める・open_bugs.md #51）。
     /// ⚠ 偽を返したとき、`has_instance` / `has_frozen` は途中までの値（使わない）。
     pub(crate) fn walk_unshared<const NO_PYTHON: bool>(
         val: &Value,
@@ -319,11 +319,11 @@ impl Interpreter {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
                 let class = inst.class().clone();
-                // フリーズを解除した新鮮なコピー: INST_IMMUTABLE を除いた既存フラグを継承し、フィールドの可変の印をクラスの
+                // フリーズを解除した新鮮なコピー: INST_IMMUTABLE を除いた既存フラグを継承し、フィールドの可変のフラグをクラスの
                 // 宣言から戻す（raw クラスの可変性は field_mutability_vec + フラグで表すので、フラグを下ろすだけで戻る）
                 let mut new_inst = InstanceData::copy_mapped(&inst, class, Self::deep_copy_unfrozen_elem);
-                // 凍らせていない値の欄の可変の印はクラスの宣言どおり（凍らせると必ず不変の印が立つ・`freeze_fields`）なので、
-                // 戻すのは凍らせた値だけ（`mut w = <mut の値>` の写しを重くしない・open_bugs.md #51）
+                // 凍らせていない値のスロットの可変のフラグはクラスの宣言どおり（凍らせると必ず不変のフラグが立つ・`freeze_fields`）なので、
+                // 戻すのは凍らせた値だけ（`mut w = <mut の値>` のコピーを重くしない・open_bugs.md #51）
                 if inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
                     new_inst.unfreeze_fields();
                 }
@@ -356,7 +356,7 @@ impl Interpreter {
     }
 
     /// 容器の要素の [`Self::deep_copy_unfrozen`]。数・文字列はその場で写す（[`Self::deep_copy_elem`] と同じ近道。`mut x = <let の値>`
-    /// の写しが通る・open_bugs.md #51）。
+    /// のコピーが通る・open_bugs.md #51）。
     #[inline]
     fn deep_copy_unfrozen_elem(v: &Value) -> Value {
         if Self::is_plain_scalar(v) { v.clone() } else { Self::deep_copy_unfrozen(v.clone()) }
@@ -379,15 +379,15 @@ impl Interpreter {
         }
     }
 
-    /// [`Self::store_copy`] の、誰とも共有していない凍らせた値の印を外す道（まれ）。
+    /// [`Self::store_copy`] の、誰とも共有していない凍らせた値のフラグを外す道（まれ）。
     #[cold]
     #[inline(never)]
     fn unfreeze_stored(val: &Value) {
         Self::unfreeze_in_place(val);
     }
 
-    /// 誰とも共有していない値のフリーズを**その場で**解く（[`Self::deep_copy_unfrozen`] が作る写しと同じ印にする・
-    /// copy_alloc_speed_plan.md 2-2）。インスタンスは不変の印を落とし、フィールドの可変性をクラスの定義に戻す。
+    /// 誰とも共有していない値のフリーズを**その場で**解く（[`Self::deep_copy_unfrozen`] が作るコピーと同じフラグにする・
+    /// copy_alloc_speed_plan.md 2-2）。インスタンスは不変のフラグを落とし、フィールドの可変性をクラスの定義に戻す。
     /// ⚠ 呼ぶのは [`Self::is_unshared`] が真の値だけ（ほかに持ち主がいる値に呼ぶと、相手の値まで解ける）。
     ///   辞書もキーと値の両方を見る（`deep_copy_unfrozen` は両方を写す・speed_plan.md 3-3）。
     pub(crate) fn unfreeze_in_place(val: &Value) {

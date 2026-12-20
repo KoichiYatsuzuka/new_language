@@ -7,7 +7,7 @@
 #
 # ⚠ setattr は `o.v = 5` と同じ経路なので、`let` のインスタンスへの書き込みはここでも止まる
 #   （静的には名前が文字列なので見えない。実行時の検査が最後の網）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_getattr_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_getattr_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Box:

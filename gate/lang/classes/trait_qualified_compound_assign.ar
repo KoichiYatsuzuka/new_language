@@ -19,7 +19,7 @@
 # `rhs = eval(value)` → `lhs = eval(target)` → 二項演算 → `attr_assign(target, result)`。
 # ⇒ **rhs が先**で、**レシーバは 2 回評価される**（読みで 1 回・書きで 1 回）。
 # 添字の複合代入と同じ形にしてある。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/classes/trait_qualified_compound_assign.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/classes/trait_qualified_compound_assign.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

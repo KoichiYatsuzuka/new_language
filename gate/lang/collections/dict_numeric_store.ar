@@ -2,12 +2,12 @@
 # （object_memory_plan.md D-16・2-4 の ③）
 #
 # 2-4 の ③ で `dict` の値をキーと別の並びに置き、`dict[K, float]` は値を `f64` の並び、`dict[K, int]` は `i64` の並びで持つように
-# した。並びは作る所（リテラル・型の付いた空の `{}`）で型検査が決め、写し（`let` / `mut` の束縛）は種類を保つ。静的な型が広い写し
+# した。並びは作る所（リテラル・型の付いた空の `{}`）で型検査が決め、コピー（`let` / `mut` の束縛）は種類を保つ。静的な型が広いコピー
 # （`dict[str, Any]`）に別の型の値を入れると、値の並びを `Value` の並びに広げて書く。このテストは:
 # ① リテラル・型の付いた空の `{}`・関数の局所変数の辞書を読み書きする（`d[k]`・`d[k] = v`・`d[k] += v`・`get`・`pop`・`popitem`・`clear`）
 # ② `values()` / `items()` / `for`・`==`・`in`
-# ③ `dict[str, float]` を `dict[str, Any]` へ写して別の型を入れる（写しは広がり、元は変わらない）
-# ④ 写す道（`let` の束縛・非同期タスクへ送る写し）と、写さない道（`mut` の引数）
+# ③ `dict[str, float]` を `dict[str, Any]` へ写して別の型を入れる（コピーは広がり、元は変わらない）
+# ④ 写す道（`let` の束縛・非同期タスクへ送るコピー）と、写さない道（`mut` の引数）
 from ...lib.check import check_eq
 
 fn tally(let words: list[str]) -> dict[str, int]:
@@ -52,7 +52,7 @@ check_eq(prices == {"apple": 1.5, "pear": 2.0}, True, "equality")
 check_eq("pear" in prices, True, "in")
 check_eq(str(prices), "{'apple': 1.5, 'pear': 2.0}", "display keeps the float form")
 
-# ③ 広い型の写しに別の型の値を入れる
+# ③ 広い型のコピーに別の型の値を入れる
 mut wide: dict[str, Any] = prices
 wide["note"] = "fresh"
 wide["none"] = None

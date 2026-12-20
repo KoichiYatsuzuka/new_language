@@ -5,7 +5,7 @@
 # 呼ぶと `bridge.Calculator.Sqrt(x)` と同じ入口で C# へ届く。`off` は同じ受け手の同じメソッドを外す。
 # ⚠ 以前（open_bugs.md の #50 の ①）は値として読むと「空ボディの型スタブ関数」になり、直接購読しても発火時に
 #   C# へは届かなかった（黙って None を返すだけ）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/event_cs_handler.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/event_cs_handler.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

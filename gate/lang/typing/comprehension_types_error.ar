@@ -5,7 +5,7 @@
 #
 # 期待されるエラー（StaticTypeError・実行の前）:
 #   'names' is declared 'list[str]' but initialized with 'list[int]'
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/comprehension_types_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/comprehension_types_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let names: list[str] = [len(w) for w in ["a", "bb"]]   # expect: static VarTypeMismatch

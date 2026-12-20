@@ -14,7 +14,7 @@ fn unknown_kind(kind: i32) -> ! {
 }
 
 /// field 140: 参照の数の遅い道。生成コードは、共有中でなく生きていて上限に届かない管理用の 8 バイトなら命令で増減し、ほか（共有中・
-/// 最後の参照を手放す・放した物の印）ではここを呼ぶ。`delta` は 1（足す）か -1（手放す・0 になったら放す）。
+/// 最後の参照を手放す・放した物のフラグ）ではここを呼ぶ。`delta` は 1（足す）か -1（手放す・0 になったら放す）。
 pub(super) extern "C" fn ar_obj_rc_slow(p: *mut u64, kind: i32, delta: i32) {
     let Some(kind) = HeapKind::from_code(kind) else { unknown_kind(kind) };
     // SAFETY: 生成コードは、持っているポインタ（手放す）か生きている物のポインタ（足す）だけを渡す
@@ -43,7 +43,7 @@ pub(super) extern "C" fn ar_obj_to_handle(p: *mut u64, kind: i32) -> i64 {
 }
 
 /// field 142: ハンドル `h` の値が種類 `kind` の物なら、そのポインタ（借りたポインタ・参照の数は足さない）。ほかの値なら空。ポインタは、
-/// そのハンドルの欄が値を持っている間だけ使える。
+/// そのハンドルのスロットが値を持っている間だけ使える。
 pub(super) extern "C" fn ar_handle_obj(h: i64, kind: i32) -> *mut u64 {
     let Some(kind) = HeapKind::from_code(kind) else { unknown_kind(kind) };
     if h < 3 {
@@ -55,7 +55,7 @@ pub(super) extern "C" fn ar_handle_obj(h: i64, kind: i32) -> *mut u64 {
     })
 }
 
-/// field 145: 持っているポインタ `p`（種類 `kind`）の参照をアリーナの新しい欄へ移し、ハンドルを返す（参照の数は変えない。生成コードは
+/// field 145: 持っているポインタ `p`（種類 `kind`）の参照をアリーナの新しいスロットへ移し、ハンドルを返す（参照の数は変えない。生成コードは
 /// 以後そのポインタを持たない・object_memory_plan.md 3-10 の ⅰ）。今はインスタンスだけ（`owned_addr::take_value`）。
 pub(super) extern "C" fn ar_obj_give_handle(p: *mut u64, kind: i32) -> i64 {
     let Some(kind) = HeapKind::from_code(kind) else { unknown_kind(kind) };

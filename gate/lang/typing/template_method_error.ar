@@ -26,7 +26,7 @@
 # Section 4 — StaticTypeError: 具体化すると本体の型が合わない（int / 2 は float）
 #   Expected error (StaticTypeError):
 #     'Box[int].half' is declared to return 'int' but returns 'float'
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/template_method_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/template_method_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Box[T]:

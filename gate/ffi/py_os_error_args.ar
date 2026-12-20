@@ -28,7 +28,7 @@
 # ⚠ CPython と違う所: 作った後で `e.errno = ..` と書き換えても `str(e)` は変わらない（作るときに決める）。Windows の
 #   CPython は 5 つの形（filename2）で `[WinError None] ..` と出す（Arrow は `[Errno ..] ..: 'a' -> 'b'`・Linux の CPython と同じ）。
 #   4 つ目の `winerror` は持たないので、`None` 以外を渡すと TypeError（`py_os_error_args_error.ar`）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_os_error_args.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_os_error_args.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.pycap import py_output   # ⚠ いちばん初めの import（Python の print を貯める・README 2.3）
 from ..lib.check import emit, check_output, check_text

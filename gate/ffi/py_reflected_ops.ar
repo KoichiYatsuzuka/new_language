@@ -18,7 +18,7 @@
 #   alias: True True
 #   elements: True False True True
 #   ok
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_reflected_ops.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_reflected_ops.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

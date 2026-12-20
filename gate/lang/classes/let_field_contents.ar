@@ -1,4 +1,4 @@
-# let_field_contents.ar — `let` フィールドの中身は書き換えられないが、読む・写しを作る・`let` の仮引数に渡すのは通る
+# let_field_contents.ar — `let` フィールドの中身は書き換えられないが、読む・コピーを作る・`let` の仮引数に渡すのは通る
 # （embedded_let_plan.md D-1）
 #
 # 禁止の形（中身の書き換え）は let_field_contents_error.ar
@@ -31,7 +31,7 @@ fn vsum(let v: V) -> float:
 mut p = P(V(1.0, 2.0), [1, 2, 3], V(3.0, 4.0))
 check_eq([p.a.x, p.a.y, p.items[1], p.total()], [1.0, 2.0, 2, 6.0], "reads")
 check_eq([vsum(p.a), p.a.dot(p.b)], [3.0, 11.0], "let arguments and let-self methods")
-# 写しは書き換えられる（親の中身は変わらない）
+# コピーは書き換えられる（親の中身は変わらない）
 mut w = p.a
 w.bump()
 mut xs = p.items

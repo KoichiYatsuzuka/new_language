@@ -8,7 +8,7 @@
 # Section 1 — StaticTypeError: テンプレートクラスの中の**具体型**フィールド
 #   Expected error (StaticTypeError):
 #     field 'count' of class 'Mixed' is declared 'int' but got 'str'
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/template_type_param_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/template_type_param_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Mixed[T]:

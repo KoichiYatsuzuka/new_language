@@ -68,7 +68,7 @@ impl DispatchTables {
                 }
             }
         }
-        // `__copy__` があると、演算子の引数の写し（VM はいつも写す）で利用者のコードが走る回数が変わる
+        // `__copy__` があると、演算子の引数のコピー（VM はいつも写す）で利用者のコードが走る回数が変わる
         let mut copies = false;
         for s in stmts {
             let Stmt::ClassDef { name: class, bases, body, template_params, .. } = s else { continue };
@@ -229,7 +229,7 @@ impl<'a> GenCtx<'a> {
     /// 当てはまるのは、左の静的な型がこのモジュールのクラスで、そのメソッドをコンパイルしてあり、`NotImplemented` を返さず
     /// （[`DispatchTables::new`]）、右の静的な型が数・文字列・真偽値・このモジュールのクラスと分かっているとき。左のクラスが
     /// 演算子のメソッドを持てば必ず左が先（Arrow のクラスは継承しないので、右の派生クラスが先に試されることは無い）。
-    /// `own_key`（演算の式のポインタ）に印が付いていれば（[`Self::owned_operator_of`]）、メソッドの `_own` を呼んで生成の形で返す（3-24 の ⅹⅹⅳ）。
+    /// `own_key`（演算の式のポインタ）にフラグが付いていれば（[`Self::owned_operator_of`]）、メソッドの `_own` を呼んで生成の形で返す（3-24 の ⅹⅹⅳ）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_operator_call(
         &mut self,
         op: &BinOp,
@@ -288,7 +288,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_join);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = load {t}, ptr {slot}"));
-        // どちらの道も作りたての値（`CB_BINOP` の結果は新しい欄）
+        // どちらの道も作りたての値（`CB_BINOP` の結果は新しいスロット）
         if ret == Ty::Handle && self.fresh_fns.contains(&sym) {
             self.fresh_regs.insert(r.clone());
         }
@@ -349,7 +349,7 @@ impl<'a> GenCtx<'a> {
         c
     }
 
-    /// 印を付けた演算（`own_key` が `owned_build_for` にある）で、受け手のクラスが確かで、メソッドが持っているポインタで返すなら、`_own` を呼んで
+    /// フラグを付けた演算（`own_key` が `owned_build_for` にある）で、受け手のクラスが確かで、メソッドが持っているポインタで返すなら、`_own` を呼んで
     /// 生成の形（`owned_built`）で返す（3-24 の ⅹⅹⅳ・`x.m(..)` の [`Self::gen_call`] と同じ）。ほかは何も出さずに `None`。
     #[allow(clippy::too_many_arguments)]
     fn emit_own_operator(
@@ -585,7 +585,7 @@ impl<'a> GenCtx<'a> {
         b_miss
     }
 
-    /// 直接呼んだ結果を置き場へ。
+    /// 直接呼んだ結果を領域へ。
     fn store_result(&mut self, slot: &str, ret: Ty, v: &str, vt: Ty) {
         if self.terminated {
             return;
@@ -598,7 +598,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("store {} {v}, ptr {slot}", llvm_ty(ret)));
     }
 
-    /// 名前・演算のコールバックの結果のハンドル `h` を置き場へ（`int` / `float` は宣言の型どおりに開け、違えば `TypeError`）。
+    /// 名前・演算のコールバックの結果のハンドル `h` を領域へ（`int` / `float` は宣言の型どおりに開け、違えば `TypeError`）。
     fn store_expected(&mut self, slot: &str, ret: Ty, h: &str, shown: &str) {
         if matches!(ret, Ty::Handle | Ty::Bool) {
             self.ec(&format!("store i64 {h}, ptr {slot}"));

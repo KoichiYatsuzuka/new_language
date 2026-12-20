@@ -70,7 +70,7 @@ Config.call_count += 1
 代入（`p.a.x = ..`・`p.items[0] = ..`・複合代入）と書き換えるメソッド（`p.items.append(..)`・`mut self` のメソッド
 `p.a.bump()`）は静的エラー `cannot modify the contents of immutable field 'a' of class 'P'`（`ModifyLetField`）、`mut` の
 仮引数に渡すのは `CallMutParamWithImmutableArg`。メソッドの中（`self.a.x = ..`）と、`__init__` の中で最初に代入した後も同じ。
-読む・写しを作る（`mut w = p.a`）・`let` の仮引数に渡すのは通る（`gate/lang/classes/let_field_contents.ar`）。
+読む・コピーを作る（`mut w = p.a`）・`let` の仮引数に渡すのは通る（`gate/lang/classes/let_field_contents.ar`）。
 ⚠ 実行時はまだ見ない（`Any` を通した書き換えは通る・embedded_let_plan.md 3-2）。
 
 **`const` は値ごと不変**（クラス・trait・enum のメンバー・モジュールの `const` のどれでも同じ）。
@@ -85,7 +85,7 @@ Config.call_count += 1
   `c.NAMES.append(..)` / `c.ORIGIN.x = ..` / メソッドの中の `self.NAMES.append(..)` / `m.NAMES[0] = ..`）も
   静的エラー `cannot modify the contents of const 'Counter.NAMES'`（`ModifyConst`）。経路のどこに
   `const` があっても同じで、根の変数が `mut` でも書き換えられない。`mut` の仮引数にも渡せない
-- 読む・写しを作る（`mut copy = Counter.NAMES` の後の `copy.append(..)`）・`let` の仮引数に渡すのは通る
+- 読む・コピーを作る（`mut copy = Counter.NAMES` の後の `copy.append(..)`）・`let` の仮引数に渡すのは通る
 - `static mut` はどの経路でも代入でき、中身も書き換えられる（`Counter.items.append(..)`）
 
 **初期値の規則**:
@@ -152,7 +152,7 @@ let v = Vec3(1.0, 2.0, 3.0)
 **`mut` のフィールドの引数**（open_bugs.md #70・2026-12-14 の決定）:
 - Python のオブジェクト（`import[py]`）は `mut` でしか持てないので、`mut` のフィールドに持てる（`mut c: pm.Counter`）。
   `let` のフィールドは 静的な誤り（「field 'c' holds a Python object, so it must be declared mut」）。
-- `mut` の引数へ `let` の値（`let` / `const` の名前）を渡すと、**写してから渡す**（`__copy__` を呼び、写しは書ける）。元の
+- `mut` の引数へ `let` の値（`let` / `const` の名前）を渡すと、**写してから渡す**（`__copy__` を呼び、コピーは書ける）。元の
   `let` の値は変わらない。手で書いた `__init__` の `mut` の引数も同じ。
 - `mut` の値は格納（`self.f = f`）で写す（`__copy__` は呼ばない）。作りたての値（式）は写さずに入る。
 - `mut` の引数は呼ぶ側の値を共有するので、型を広げて受けない: `mut dogs: list[HasN]` へ `[Dog(5)]`（`list[Dog]`）、
@@ -652,7 +652,7 @@ enum Status:
 - 別の enum のメンバーとは比較も代入もできない（`Color.Red == Shape.Square` は静的エラー）
 - メンバーは**値**で、変数ではない。メンバーは**暗黙に `const`** で、メンバーへの代入
   （`Color.Red = Color.Green` / `Color.Red += 1`）はクラスの `const` と同じ `AssignToConst`、
-  メンバーの中身の書き換え（`Color.Red.value = 5`）は `ModifyConst`。変数に入れた写しの
+  メンバーの中身の書き換え（`Color.Red.value = 5`）は `ModifyConst`。変数に入れたコピーの
   `m.value = 5` も静的エラー（`value` は不変のフィールド。実行時も不変）。
   メンバーを入れた変数の付け替え（`mut c = Color.Red` の後の `c = Color.Green`）は通る
 - ⚠ 以前の内部名 `enum_item_Color` は廃止した（書くと静的エラー。
@@ -704,10 +704,10 @@ print(c.get == c.get)                # True（同じ受け手の同じメソッ�
   `"s".upper` / `d.items` / `seen.add`。同じ値を書き換えます。`complex` の `real` のような値の属性は読めません）。表示は `<built-in method append of list object at 0x..>`。
 - **型**: `c.add` は `self` を除いたシグネチャの関数型（`function{let k: int}->int`）で、引数・戻り値を静的に検査します
   （多重定義・可変長のメソッドは型引数なしの `function`）。⚠ 異なる関数型どうしの `==` は静的な誤りです。
-- **不変の受け手**: 型検査は「不変の受け手を書き換える」印を関数型に付け、**呼んだ行**を
+- **不変の受け手**: 型検査は「不変の受け手を書き換える」フラグを関数型に付け、**呼んだ行**を
   `cannot call 'add' on 'c' — it is immutable`（`c.add(1)` と同じ誤り）にします。束縛した行は誤りにしません。
   型検査が追えない渡し方（関数の引数に渡して中で呼ぶ）でも、インスタンスは実行時に止まります。⚠ list / dict / set は
-  実行時の不変の印を持たないので、そこは止まりません。
+  実行時の不変のフラグを持たないので、そこは止まりません。
 
 ---
 
@@ -840,7 +840,7 @@ print(Calc().op(21))          # 42
 - ⚠ `obj` を書き換える `__set__` / `__get__` は仮引数を `mut obj` にしてください（`let` の仮引数は `mut` の実引数を写すので、
   書き換えが元に届かない呼び方があります）。
 - ⚠ `__get__` が `self` を返すとき（クラスから読んだら自分自身を返す形）は `mut self` にしてください。`self` のままだと
-  `return self` は写しを返します（Arrow の値の規則）。組み込みの `property` はそうしています。
+  `return self` はコピーを返します（Arrow の値の規則）。組み込みの `property` はそうしています。
 - ⚠ インスタンスのフィールド（`mut f: D`）に入れた値はディスクリプタとして働きません（CPython と同じ）。
 - ⚠ Arrow のソースに `del obj.x` の構文はありません。`__delete__` を呼ぶのは Python のモジュール（`import[py]`）の
   `del obj.x` です（[09_imports.md](09_imports.md) の「`del`」）。
@@ -855,7 +855,7 @@ CPython の `property` です（[09_imports.md](09_imports.md) の「Python モ�
 
 | 書き方 | 働き |
 |---|---|
-| `property(fget=None, fset=None, fdel=None, doc=None)` | 作る。欄 `fget` / `fset` / `fdel` / `__doc__` で読める |
+| `property(fget=None, fset=None, fdel=None, doc=None)` | 作る。フィールド `fget` / `fset` / `fdel` / `__doc__` で読める |
 | `p.getter(f)` / `p.setter(f)` / `p.deleter(f)` | その関数だけを差し替えた**新しい** property を返す（名前も写す） |
 | `p.__set_name__(owner, name)` | 誤りの文言に使う名前を入れる（CPython ではクラスを作るときに呼ばれる） |
 | `obj.x` / `obj.x = v` | `fget(obj)` / `fset(obj, v)`。無ければ CPython と同じ `AttributeError` |
@@ -891,7 +891,7 @@ AttributeError: property of 'ReadOnly' object has no getter      # 名前を入�
 | `__bool__(self) -> bool` | `bool(obj)`（⚠ `if obj:` は書けない。条件は `bool` だけ） |
 | `__hash__(self) -> int` | `dict` のキー・`set` の要素にしたとき（`hash(obj)` の値はこれを元にした値で、そのものではない） |
 | `gen __iter__(self) -> T` | `for x in obj` / `list(obj)` / `x in obj`（`__contains__` が無いとき）。`gen` で書くか、`__next__` を持つインスタンスを返す（下） |
-| `__iter__(mut self) -> It` ＋ `__next__(mut self) -> T` | CPython の反復子の形。取り出すたびに `__next__()` を呼び、`StopIteration` で尽きる。⚠ `return self` は `mut self` で書く（`let` の `self` は写しを返すので、同じ変数を 2 度回すと 2 度目も最初から回る）。⚠ 要素の型はまだ静的に決まらない |
+| `__iter__(mut self) -> It` ＋ `__next__(mut self) -> T` | CPython の反復子の形。取り出すたびに `__next__()` を呼び、`StopIteration` で尽きる。⚠ `return self` は `mut self` で書く（`let` の `self` はコピーを返すので、同じ変数を 2 度回すと 2 度目も最初から回る）。⚠ 要素の型はまだ静的に決まらない |
 | `__getitem__(self, key)` | `obj[key]` |
 | `__setitem__(mut self, key, val)` | `obj[key] = val` |
 | `__contains__(self, x) -> bool` | `x in obj` / `x not in obj`（結果の真偽。`x` は仮引数の型と静的に照らす）。無ければ CPython と同じく `__iter__` で回して `==` で探す |

@@ -21,7 +21,7 @@
 #   powershell -File examples/interop/test_modules/build_vec_math.ps1
 #
 # 対になる例: examples/interop/cpp_struct_ptr.ar（構造体ポインタ `V3*` の書き戻し）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/cpp_out_param_writeback.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/cpp_out_param_writeback.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

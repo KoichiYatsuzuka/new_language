@@ -117,7 +117,7 @@ fn method_calls(mut b: Body) -> float:
     b.bump(2)
     return b.weight()
 
-# `let` の写しは変わらない
+# `let` のコピーは変わらない
 fn frozen_copy(mut b: Body) -> float:
     let c = b
     b.mass = 100.0

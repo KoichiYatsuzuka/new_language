@@ -72,7 +72,7 @@ slot 3..    : フィールド（C ABI レイアウト: 宣言順 + C アライ�
 - Arrow コンパイル済みコード → slot 1 のクラスのポインタでクラスを確かめる（ガード）
 - 外部ライブラリ → `ptr + block::FIELDS_OFFSET`（`raw_bytes()`）を構造体先頭として使用
 - ⚠ 2-1 より前は slot 0 に `[class_id: u32][flags: u32]`（削除済み）を詰め、フィールドは slot 1 からだった
-- `INST_HAS_RAW_LAYOUT` フラグ + 初期化の印（バイト 16〜23 の bit 16〜・`block::init_bit`・raw レイアウトは最大 24 スロット・
+- `INST_HAS_RAW_LAYOUT` フラグ + 初期化のフラグ（バイト 16〜23 の bit 16〜・`block::init_bit`・raw レイアウトは最大 24 スロット・
   object_memory_plan.md 2-6 の ⅱ で flags をバイト 16〜23 の下位 16 bit へ移した）
 - アラインメント ≥16 の C 構造体（SSE 型）は対象外（フィールドの始まりは 8B 境界まで）
 
@@ -257,7 +257,7 @@ libloading で解決）ため、スタブの mutability 変更は実行時挙動
 |---|---|---|
 | C/C++ | 非 const `T*` / `VECTOR*` | `src/parser/imports/cpp.rs`（P5 から継続） |
 | C# | `ref`/`out`（ELEMENT_TYPE_BYREF） | `src/parser/cs_assembly/stub_gen.rs`（従来は byref 情報を破棄し常に不変扱いだった） |
-| Rust | `&mut self` レシーバのみ | `src/partial_compiler/rs_loader/stubs.rs`。`&mut T` 値引数は `is_param_type` が拒否し、その関数は未対応として印付きで載る（ffi_value_exchange_plan.md 2-5。将来対応時は writable_ref=true 必須） |
+| Rust | `&mut self` レシーバのみ | `src/partial_compiler/rs_loader/stubs.rs`。`&mut T` 値引数は `is_param_type` が拒否し、その関数は未対応としてフラグ付きで載る（ffi_value_exchange_plan.md 2-5。将来対応時は writable_ref=true 必須） |
 
 **C# の制限**: `in`（読み取り専用参照）もシグネチャ上 BYREF のため `mut` 扱い
 （過剰に厳しい側 — `mut` 変数を渡せば通る）。VS Code 拡張 `cs_assembly.ts` の

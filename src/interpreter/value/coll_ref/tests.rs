@@ -81,7 +81,7 @@ fn coll_refs_have_the_size_of_a_pointer() {
     assert_eq!(std::mem::size_of::<Option<ListRef>>(), std::mem::size_of::<usize>());
 }
 
-/// 共有中の印（object_memory_plan.md 2-7）: `Value::mark_shared` は list・dict・文字列の入れ子をたどって印を立てる。
+/// 共有中のフラグ（object_memory_plan.md 2-7）: `Value::mark_shared` は list・dict・文字列の入れ子をたどってフラグを立てる。
 #[test]
 fn mark_shared_reaches_nested_values() {
     use crate::shared_text::SharedText;
@@ -101,7 +101,7 @@ fn mark_shared_reaches_nested_values() {
     assert!(SharedText::is_shared(&key));
 }
 
-/// 共有中の容器へ入れた値にも印が立つ: 格納のメソッド（`push` / `set`）は入れる値に、ほかの書き方（`&mut` で触った）は借用を
+/// 共有中の容器へ入れた値にもフラグが立つ: 格納のメソッド（`push` / `set`）は入れる値に、ほかの書き方（`&mut` で触った）は借用を
 /// 返すときの走査で。
 #[test]
 fn values_stored_into_a_shared_list_are_marked() {
@@ -128,7 +128,7 @@ fn values_stored_into_a_shared_list_are_marked() {
     assert!(!plain.is_shared() && !other.is_shared());
 }
 
-/// 書くために借りている間に共有中になった容器は、借用を返すときに中をたどる（印を立てた側は借りられない）。
+/// 書くために借りている間に共有中になった容器は、借用を返すときに中をたどる（フラグを立てた側は借りられない）。
 #[test]
 fn a_list_marked_while_written_is_scanned_when_released() {
     let elem = ListRef::new(vec![]);
@@ -142,13 +142,13 @@ fn a_list_marked_while_written_is_scanned_when_released() {
     assert_eq!(list.word() & (mgmt::WRITE | mgmt::READ_MASK), 0);
 }
 
-/// 印を立てた list は 2 つのスレッドから同時に複製・解放・読む借用をしても数と借用の印が合う。
+/// フラグを立てた list は 2 つのスレッドから同時に複製・解放・読む借用をしても数と借用のフラグが合う。
 #[test]
 fn a_shared_list_counts_atomically_across_threads() {
     let list = ListRef::new(vec![Value::Int(1)]);
     Value::List(list.clone()).mark_shared();
     struct SendPtr(*const ListRef);
-    // SAFETY: 印を立てた list の参照の数・借用は原子的に数える（このテストが確かめること）。`list` は join まで生きている
+    // SAFETY: フラグを立てた list の参照の数・借用は原子的に数える（このテストが確かめること）。`list` は join まで生きている
     unsafe impl Send for SendPtr {}
     let handles: Vec<_> = (0..4)
         .map(|_| {

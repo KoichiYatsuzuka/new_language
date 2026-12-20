@@ -8,7 +8,7 @@
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 # 実行には Python（py_int_probe.py）が要る。
 # 対になる負例: py_int_element_type_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_element_types.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_element_types.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

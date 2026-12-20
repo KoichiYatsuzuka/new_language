@@ -3,7 +3,7 @@
 # Python のジェネレータ（関数・入れ子・メソッド）は CPython の反復子のまま届き、`for` は取り出すたびに 1 つ取る
 # （pandas_import_plan.md 2-4）。⇒ ④ の無限ジェネレータ + `break` は先を取り出さない。
 # Arrow の側の `gen` メソッドは `examples/collections/gen_method.ar`。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_generator.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_generator.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

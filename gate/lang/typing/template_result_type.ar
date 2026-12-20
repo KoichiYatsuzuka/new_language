@@ -17,7 +17,7 @@
 #   組んで返すだけでよかった。「決定できない」のではなく**決定を試みていなかった**。
 #
 # 弾かれる例は template_result_type_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/template_result_type.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/template_result_type.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

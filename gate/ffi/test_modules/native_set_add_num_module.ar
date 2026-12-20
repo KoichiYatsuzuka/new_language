@@ -1,4 +1,4 @@
-# native_set_add_num_module.ar — `set[int]` へ整数を足す `s.add(n)` は、数を箱に入れず何も積まない（object_memory_plan.md 3-14 の ⅸ）
+# native_set_add_num_module.ar — `set[int]` へ整数を足す `s.add(n)` は、数をボックスに入れず何も積まない（object_memory_plan.md 3-14 の ⅸ）
 # gate/ffi/native_set_add_num.ar が読む
 
 # ループで足す（重なる値・負の数・大きな数）

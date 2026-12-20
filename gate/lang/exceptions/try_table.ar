@@ -1,5 +1,5 @@
 # try_table.ar — 例外の表（try の本体を命令の範囲で表す・speed_plan.md 3-12）の境目: 本体の入口の深さ、本体から抜ける道の
-# finally の写しで切れる範囲、例外の処理の中の印と範囲の順、ジェネレータの中断点。どれも変更前の exe でも同じ結果になる。
+# finally のコピーで切れる範囲、例外の処理の中のフラグと範囲の順、ジェネレータの中断点。どれも変更前の exe でも同じ結果になる。
 from ...lib.check import check_eq
 
 fn boom(let x: int) -> int:
@@ -19,7 +19,7 @@ fn in_block(let x: int) -> int:
 check_eq(in_block(5), 105, "1. block, no raise")
 check_eq(in_block(-5), 99, "1. block, raised in the callee")
 
-# 2. for の式の本体の try（入口の深さはコンパイルのときに分からない・積み場の長さを欄に書く）。積んであった [100] は残る
+# 2. for の式の本体の try（入口の深さはコンパイルのときに分からない・積み場の長さをスロットに書く）。積んであった [100] は残る
 fn in_loop_expr(let xs: list[int]) -> list[int]:
     let out = [100] + for x in xs ->list[int]:
         try:
@@ -30,7 +30,7 @@ fn in_loop_expr(let xs: list[int]) -> list[int]:
 
 check_eq(in_loop_expr([1, -1, 3]), [100, 2, -1, 6], "2. for expression")
 
-# 3. break の道の finally の写しは、その try の外: 写しの中の例外は外側の try が受ける（内側の finally は 2 度走らない）
+# 3. break の道の finally のコピーは、その try の外: コピーの中の例外は外側の try が受ける（内側の finally は 2 度走らない）
 fn finally_copy_raises(let n: int) -> list[str]:
     mut log: list[str] = []
     try:
@@ -49,7 +49,7 @@ fn finally_copy_raises(let n: int) -> list[str]:
 
 check_eq(finally_copy_raises(3), ["body0", "fin0", "fin1", "outer caught"], "3. finally copy on the break path")
 
-# 4. continue の道の写しの後も、本体の続きは両方の try の中（範囲が開き直る）
+# 4. continue の道のコピーの後も、本体の続きは両方の try の中（範囲が開き直る）
 fn reopen_after_escape(let xs: list[int]) -> list[str]:
     mut log: list[str] = []
     for x in xs:
@@ -66,7 +66,7 @@ fn reopen_after_escape(let xs: list[int]) -> list[str]:
 
 check_eq(reopen_after_escape([0, 1, -1]), ["f", "v1", "f", "f", "caught"], "4. body after a continue")
 
-# 5. return の道の写しの例外: 外側の try が受け、内側の try/except は受けない
+# 5. return の道のコピーの例外: 外側の try が受け、内側の try/except は受けない
 fn return_copy_raises() -> str:
     try:
         try:

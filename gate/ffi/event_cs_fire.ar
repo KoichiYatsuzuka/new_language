@@ -12,7 +12,7 @@
 #
 # 注意: タイムアウトなしの EventLoop.run() は外部イベントを待たずに
 #       即終了するため、必ず run(timeout) を使うこと。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/event_cs_fire.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/event_cs_fire.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

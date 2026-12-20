@@ -172,7 +172,7 @@ fn loop_calls(mut b: Body, let n: int) -> list[float]:
     return out
 
 fn in_expr(mut t: Trick) -> float:
-    # 左辺を読んだ後で、右辺が同じ欄を書く
+    # 左辺を読んだ後で、右辺が同じスロットを書く
     return t.v + (t + 1.0) + t.v
 
 fn raises_between(mut b: Body, let xs: list[float]) -> float:

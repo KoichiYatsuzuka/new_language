@@ -218,7 +218,7 @@ fn class_method_overloads_are_nested() {
     assert_eq!(return_type.as_deref(), Some("Union[int, str]"));
 }
 
-/// `*args` の後のキーワード専用引数は型を見ない。Arrow の仮引数には印が無く、位置引数が先に束縛される（6-3）。
+/// `*args` の後のキーワード専用引数は型を見ない。Arrow の仮引数にはフラグが無く、位置引数が先に束縛される（6-3）。
 #[test]
 fn keyword_only_after_varargs_is_any() {
     let params = py_params("*shape: int, refcheck: bool = ...", false).expect("params");

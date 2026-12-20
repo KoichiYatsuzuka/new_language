@@ -5,7 +5,7 @@
 # ほかのモジュールから import した別名もたどる。引数は展開した型で静的に検査される（`py_type_alias_error.ar`）。
 # ⚠ 以前は型スタブが別名を読まず、別名を書いた引数・戻り値の型は `Any`（何も検査しない）だった。
 # Arrow の list は `=> py_list[int]` で写して渡す。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_type_alias.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_type_alias.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

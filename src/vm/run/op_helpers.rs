@@ -305,7 +305,7 @@ pub(super) fn make_fn(
     }
 }
 
-/// 作ったばかりの入れ子の関数の値の `captured_env` に、自分・組の相手の印を足す（name_scope_plan.md の 3-3）。
+/// 作ったばかりの入れ子の関数の値の `captured_env` に、自分・組の相手のフラグを足す（name_scope_plan.md の 3-3）。
 ///
 /// ⚠ 作ったばかりで他に持ち主がいない（`Rc::get_mut` が通る）。同じ名前の関数と合成されて多重定義
 ///   （`OverloadedFn`）になった値には足さない（組の相手・自己再帰は今までどおり見えない）。
@@ -408,7 +408,7 @@ pub(super) fn let_tuple(
     Ok(())
 }
 
-/// 分解した `i` 番目の値を束縛先（欄かセル・`_` なら捨てる）へ入れる。
+/// 分解した `i` 番目の値を束縛先（スロットかセル・`_` なら捨てる）へ入れる。
 #[inline(always)]
 fn store_tuple_part(decl: &TupleDecl, buf: &mut [Value], base: usize, cells: &[Rc<RefCell<Value>>], i: usize, val: Value) {
     if let Some(slot) = decl.slots[i] {

@@ -72,13 +72,13 @@ enum Tag {
     JsProcFn,
     CsObject,
     Pointer,
-    /// CPython の `hash()` を混ぜた印（known_bugs.md の #17）。
+    /// CPython の `hash()` を混ぜたフラグ（known_bugs.md の #17）。
     Python,
-    /// `__hash__` が返した値を混ぜた印。
+    /// `__hash__` が返した値を混ぜたフラグ。
     DunderHash,
-    /// 深さ上限に達して降下をやめた印。
+    /// 深さ上限に達して降下をやめたフラグ。
     Truncated,
-    /// `Slice` の `None` 要素など「無い」ことの印。
+    /// `Slice` の `None` 要素など「無い」ことのフラグ。
     Absent,
 }
 

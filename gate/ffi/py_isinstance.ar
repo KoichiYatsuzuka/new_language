@@ -7,7 +7,7 @@
 #   - 組み込みの型は値の種類。`bool` は `int` の派生（`isinstance(True, int)` は真）
 #   - 第 2 引数は値なので、変数に入れたクラスでも書ける
 # ⚠ Arrow のコードでは `x is C` が同じ判定で、型の絞り込みも効く。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_isinstance.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_isinstance.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

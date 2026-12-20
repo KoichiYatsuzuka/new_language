@@ -8,7 +8,7 @@
 # - `Ellipsis` / `NotImplemented` は CPython の同じ値として渡る
 # ⚠ Arrow の list・str などを切り出すときの境界は今までどおり int（静的な誤り・py_int_slices_error.ar、型の分からない値は
 #   実行時の誤り・py_int_slices_runtime_error.ar）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_slices.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_slices.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

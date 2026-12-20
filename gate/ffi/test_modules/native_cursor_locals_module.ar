@@ -11,7 +11,7 @@ fn chain(n: int) -> Node:
         head = Node(i, head)
     return head
 
-# 足しながら値を書き換える（写しに書くので元は変わらない）
+# 足しながら値を書き換える（コピーに書くので元は変わらない）
 fn walk(mut head: Node) -> int:
     mut total = 0
     mut cur: Option[Node] = head

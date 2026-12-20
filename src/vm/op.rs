@@ -11,24 +11,24 @@ use crate::interpreter::{FastBuiltin, FastMethod};
 /// 受け手が `let` の名前であること（`arg_is_mutable` が偽・native_object_access_plan.md 6-1・D-8）。
 /// 立っていれば `let self` は受け手を共有し、立っていなければ（`mut` の名前・名前でない式）複製する。
 /// ⚠ 「立っていない＝複製」の向きにしてある（ビットを知らない作り手は保守的に複製になる）。
-/// ⚠ 引数が 32 個以上の呼び出しでは立てず、読む側も見ない（[`recv_is_mut`]。以前 bit 31 が引数 31 の印だった名残・[`MUT_ARG_BITS`]）。
+/// ⚠ 引数が 32 個以上の呼び出しでは立てず、読む側も見ない（[`recv_is_mut`]。以前 bit 31 が引数 31 のフラグだった名残・[`MUT_ARG_BITS`]）。
 pub(crate) const MASK_RECV_LET: u32 = 1 << 31;
 
-/// この呼び出しに「受け手・ほかの引数と重ならない引数」の印がある（型検査の注釈 `AstAnnotations::disjoint_args`・
-/// copy_alloc_speed_plan.md 4-6）。立っていれば、実行時に呼び出しの `node_id` で印を引く（立っていない呼び出しは
-/// 表を引かない）。⚠ 引数が 30 個以上の呼び出しでは立てない（以前 bit 30 が引数の印だった名残・[`MUT_ARG_BITS`]）。
-/// 引数が [`DISJOINT_PACK_MAX`] 個以下の呼び出しは、印そのものを `mut_mask` のビット [`DISJOINT_SHIFT`] から上に詰めて運び、
+/// この呼び出しに「受け手・ほかの引数と重ならない引数」のフラグがある（型検査の注釈 `AstAnnotations::disjoint_args`・
+/// copy_alloc_speed_plan.md 4-6）。立っていれば、実行時に呼び出しの `node_id` でフラグを引く（立っていない呼び出しは
+/// 表を引かない）。⚠ 引数が 30 個以上の呼び出しでは立てない（以前 bit 30 が引数のフラグだった名残・[`MUT_ARG_BITS`]）。
+/// 引数が [`DISJOINT_PACK_MAX`] 個以下の呼び出しは、フラグそのものを `mut_mask` のビット [`DISJOINT_SHIFT`] から上に詰めて運び、
 /// 表を引かない（[`packed_disjoint`]・call_speed_plan.md 7-2）。
 pub(crate) const MASK_DISJOINT_INFO: u32 = 1 << 30;
 
-/// 重ならない引数の印を `mut_mask` に詰める位置（ビット 14〜27・call_speed_plan.md 7-2）。引数ごとの `mut` の値かの印（ビット 0〜）は
-/// 引数が [`DISJOINT_PACK_MAX`] 個以下なら 13 までしか使わず、旗（ビット 29〜31）とも重ならない。
+/// 重ならない引数のフラグを `mut_mask` に詰める位置（ビット 14〜27・call_speed_plan.md 7-2）。引数ごとの `mut` の値かのフラグ（ビット 0〜）は
+/// 引数が [`DISJOINT_PACK_MAX`] 個以下なら 13 までしか使わず、フラグ（ビット 29〜31）とも重ならない。
 pub(crate) const DISJOINT_SHIFT: u32 = 14;
 
-/// 重ならない引数の印を `mut_mask` に詰める呼び出しの引数の数の上限（[`DISJOINT_SHIFT`]）。⚠ 引数の数は命令の数（焼き入れた既定値を含む）。
+/// 重ならない引数のフラグを `mut_mask` に詰める呼び出しの引数の数の上限（[`DISJOINT_SHIFT`]）。⚠ 引数の数は命令の数（焼き入れた既定値を含む）。
 pub(crate) const DISJOINT_PACK_MAX: usize = 14;
 
-/// `mut_mask` に詰めた重ならない引数の印（[`MASK_DISJOINT_INFO`] が立ち、引数が [`DISJOINT_PACK_MAX`] 個以下の呼び出し）。
+/// `mut_mask` に詰めた重ならない引数のフラグ（[`MASK_DISJOINT_INFO`] が立ち、引数が [`DISJOINT_PACK_MAX`] 個以下の呼び出し）。
 /// 詰めていない呼び出し（引数が多い）は `None` で、呼ぶ側が今までどおり `AstAnnotations::disjoint_args` を引く。
 #[inline(always)]
 pub(crate) fn packed_disjoint(mut_mask: u32, argc: usize) -> Option<u32> {
@@ -37,16 +37,16 @@ pub(crate) fn packed_disjoint(mut_mask: u32, argc: usize) -> Option<u32> {
 
 /// この呼び出しは束縛で何もしない（型検査の注釈 `AstAnnotations::trivial_binds`・call_speed_plan.md 5-4）: 呼び先が静的に決まり、
 /// どの引数も数・真偽値・文字列で仮引数の型と同じ。立っていれば、段を積むとき引数の走査と仮引数ごとの束縛を飛ばす（debug ビルドは
-/// 今までの確かめと突き合わせる）。⚠ 引数が 29 個以上の呼び出しでは立てない（以前 bit 29 が引数の印だった名残・[`MUT_ARG_BITS`]）。
+/// 今までの確かめと突き合わせる）。⚠ 引数が 29 個以上の呼び出しでは立てない（以前 bit 29 が引数のフラグだった名残・[`MUT_ARG_BITS`]）。
 pub(crate) const MASK_TRIVIAL_BIND: u32 = 1 << 29;
 
-/// `mut_mask` に引数ごとの「`mut` の値か」の印を持てる引数の数（ビット 0〜28。ビット 29〜31 は旗）。これより後ろの引数
-/// （30 個目から）は印を持たず、保守的に「`mut` の値」（`let` の仮引数へは写す・名前でない式の引数と同じ扱い）と読む
-/// （open_bugs.md #64）。⚠ 以前は引数 29〜31 の印が旗のビットに入り（`mut` の引数 29 が [`MASK_TRIVIAL_BIND`] に読めた）、
+/// `mut_mask` に引数ごとの「`mut` の値か」のフラグを持てる引数の数（ビット 0〜28。ビット 29〜31 はフラグ）。これより後ろの引数
+/// （30 個目から）はフラグを持たず、保守的に「`mut` の値」（`let` の仮引数へは写す・名前でない式の引数と同じ扱い）と読む
+/// （open_bugs.md #64）。⚠ 以前は引数 29〜31 のフラグがフラグのビットに入り（`mut` の引数 29 が [`MASK_TRIVIAL_BIND`] に読めた）、
 /// 引数 33 個以上の呼び出しは VM に載らなかった（`too-many-args`）。
 pub(crate) const MUT_ARG_BITS: usize = 29;
 
-/// 引数 `i` の印（[`MUT_ARG_BITS`] より後ろは 0）。`mut_mask` を作る側（コンパイラ）が使う。
+/// 引数 `i` のフラグ（[`MUT_ARG_BITS`] より後ろは 0）。`mut_mask` を作る側（コンパイラ）が使う。
 #[inline(always)]
 pub(crate) const fn mut_arg_bit(i: usize) -> u32 {
     if i < MUT_ARG_BITS {
@@ -56,7 +56,7 @@ pub(crate) const fn mut_arg_bit(i: usize) -> u32 {
     }
 }
 
-/// 引数ごとの印だけ（旗を除く）のビット。
+/// 引数ごとのフラグだけ（フラグを除く）のビット。
 pub(crate) const MUT_ARG_MASK: u32 = (1 << MUT_ARG_BITS) - 1;
 
 /// 引数 `i` が `mut` の値か（[`MUT_ARG_BITS`] より後ろは保守的に真）。`mut_mask` を読む側が使う。
@@ -146,7 +146,7 @@ pub enum Operand {
 }
 
 impl Operand {
-    /// 局所変数の欄の番号（ほかの場所なら `None`）。debug ビルドの欄の検査（`storage_operands`）が使う。
+    /// 局所変数のスロットの番号（ほかの場所なら `None`）。debug ビルドのスロットの検査（`storage_operands`）が使う。
     #[cfg(debug_assertions)]
     pub fn slot(self) -> Option<u16> {
         match self {
@@ -177,8 +177,8 @@ pub enum Op {
     Nil,
     /// locals[slot] を push する（Resolution::Local / パラメータ / base ローカル読み）。
     LoadLocal(u16),
-    /// locals[slot] の値を**取り出して** push する（欄には `None` が残る・speed_plan.md 3-3）。ブロック式・内包の結果を入れた一時の欄の、
-    /// 最後の読みにだけ出す。`LoadLocal` だと欄が参照を 1 つ持ち続け、束縛が「共有している」とみなして結果を丸ごと写した
+    /// locals[slot] の値を**取り出して** push する（スロットには `None` が残る・speed_plan.md 3-3）。ブロック式・内包の結果を入れた一時のスロットの、
+    /// 最後の読みにだけ出す。`LoadLocal` だとスロットが参照を 1 つ持ち続け、束縛が「共有している」とみなして結果を丸ごと写した
     /// （`let ys = [f(x) for x in xs]` の 2 割）。
     TakeLocal(u16),
     /// グローバル変数/関数の読み出し（呼び先の解決・#11 索引化）。未定義なら NameError。フィールド (name_idx, cache_idx)。
@@ -352,7 +352,7 @@ pub enum Op {
     /// 観測されるレシーバは同一。
     /// (slot, name_idx, argc, mut_mask, node_id)。`node_id` は FFI 境界検査のキー（#27-b）。
     /// `mut_mask` の bit 31 は受け手の可変性（[`MASK_RECV_LET`]・6-1）。
-    /// 最後の欄は番号で呼ぶ組み込みの値のメソッド（[`FastMethod`]・speed_plan.md 2-4）: 番号があれば、名前の入口より先に試す。
+    /// 最後のスロットは番号で呼ぶ組み込みの値のメソッド（[`FastMethod`]・speed_plan.md 2-4）: 番号があれば、名前の入口より先に試す。
     CallMethodLocal(u16, u32, u16, u32, u32, FastMethod),
     /// 超命令（#16 段階(b)(i)）: `local[slot].attr` を融合。`LoadLocal(slot); GetAttr(..)` と同一意味論。
     /// **レシーバをスタックへ clone せず frame から参照で読む**ので `Rc` の refcount 増減が消える。
@@ -366,7 +366,7 @@ pub enum Op {
     /// が T の名前・否定・覚えた答えを持つ（speed_plan.md 3-14・`value_is_type` と同じ答え）。
     IsType(Operand, u32),
     // ── 動的型検査（#16 段階(b)(ii)・`CheckBefore` 指示の消費）──
-    // 型検査が「使用前に動的検査が要る」と印を付けたノードに対応する op。
+    // 型検査が「使用前に動的検査が要る」とフラグを付けたノードに対応する op。
     // これらが無い間は `mustbe`/`=>` を含む関数が**丸ごとツリーウォークへ bail** していた。
     /// `expr mustbe T`: pop v。`names[type_idx]` の外側型に一致すれば push し直し、
     /// 不一致なら `spans[span_idx]` 付きの TypeError を送出（`eval` の MustBe と同一）。
@@ -404,7 +404,7 @@ pub enum Op {
     ForIterPair(u16, u16, u32),
     /// `for k, v in <式>.items()` の入口（speed_plan.md 3-7）: スタックの頂上（受け手）が辞書なら、キーと値の組を 1 つずつ作る
     /// 反復子に置き換えて、飛び先へジャンプ（飛び越えるのは `CallMethod` と `GetIter`）。辞書でなければ何もしない（受け手を残す）。
-    /// ⚠ `d.items()` はその時点の写しのリストを返す。このリストはほかから見えないので、反復子に置き換えても同じ。
+    /// ⚠ `d.items()` はその時点のコピーのリストを返す。このリストはほかから見えないので、反復子に置き換えても同じ。
     DictItems(u32),
     /// `for t in range(..)` の入口（speed_plan.md 3-8・リストを作らない）: 引数 `argc` 個（1〜3）を pop し、組み込みの `range` で
     /// 引数が数なら `locals[slot] = start`・`locals[slot + 1] = stop`・`locals[slot + 2] = step`（どれも `Int`・規則は
@@ -455,10 +455,10 @@ pub enum Op {
     ReturnNil,
     // ── 例外処理（Phase V-C） ──
     /// `try` の本体の入口のオペランドの深さがコンパイルのときに分からないとき（`for` / `while` の式の本体の中）だけ、本体の入口で
-    /// 積み場の長さを局所変数の欄 `slot` に書く（[`super::chunk::TryDepth::Slot`]・speed_plan.md 3-12）。
+    /// 積み場の長さを局所変数のスロット `slot` に書く（[`super::chunk::TryDepth::Slot`]・speed_plan.md 3-12）。
     /// ⚠ `try` の本体そのものは命令を持たない（例外の表 `Chunk::try_ranges`）。以前の `SetupTry` / `PopTry` は無くした。
     SaveStackLen(u16),
-    /// 例外の処理（`except` の照合と本体・`finally` の例外の道）を終える: ハンドラのスタックの印を 1 つ降ろし、外側で処理していた
+    /// 例外の処理（`except` の照合と本体・`finally` の例外の道）を終える: ハンドラのスタックのフラグを 1 つ降ろし、外側で処理していた
     /// 例外を戻す（`handling::end_handling`・known_bugs.md #63）。
     EndHandling,
     /// `raise expr`: pop した例外値に `spans[idx]` を焼き、current_exception を設定して伝播する。
@@ -613,9 +613,9 @@ pub enum Op {
     /// 文字列にする。どれも文字列なら長さを先に足して 1 回の確保で作る（途中の文字列を作らない）。文字列でない値があれば、`+` を左から
     /// 順に行う（同じ値・同じ誤り）。⚠ コンパイラは、部分がどれも静的に `str` の連なりにだけ出す。
     StrConcat(u16),
-    /// `s += <右辺>` / `s = s + a + b ..`（`s` は局所変数の欄 `slot`・部分は静的に `str`・speed_plan.md 3-4・object_memory_plan.md 3-13 の ⅴ）:
-    /// 積み場の上の `n` 個の部分を欄の文字列の後ろへ足し、欄の値を結果で置き換える（変数の値を積み場へ写さないので、ほかに持ち手が
-    /// 無ければ参照の数は 1 で箱を伸ばす・`SharedText::push_replacing`）。どれかが文字列でなければ、欄の値から `+` を左から順に（同じ値・同じ誤り）。
+    /// `s += <右辺>` / `s = s + a + b ..`（`s` は局所変数のスロット `slot`・部分は静的に `str`・speed_plan.md 3-4・object_memory_plan.md 3-13 の ⅴ）:
+    /// 積み場の上の `n` 個の部分をスロットの文字列の後ろへ足し、スロットの値を結果で置き換える（変数の値を積み場へ写さないので、ほかに持ち手が
+    /// 無ければ参照の数は 1 でボックスを伸ばす・`SharedText::push_replacing`）。どれかが文字列でなければ、スロットの値から `+` を左から順に（同じ値・同じ誤り）。
     StrAppendLocal(u16, u16),
     /// 切り出し `obj[b:e:s]`（speed_plan.md 2-21）: スタックは `[obj, begin, end, step]`（省略は `Nil`）。4 つを pop して結果を push する。
     /// `BuildSlice; Subscript` と同じ結果で、組み込みの値ならスライスの値を作らない。
@@ -668,14 +668,14 @@ pub enum Op {
     /// 種類 `u8`（`ast::ListElemKind` の数）の並びの空の `list` を push する（型の付いた空の `[]`・内包の蓄積先・2-4 の ②）。
     /// `BuildList(0)` / `BuildEmptyList` ＋ `PackElems` の 1 命令版（空の `list` を作るたびに 2 命令を回さない）。
     BuildEmptyListOf(u8),
-    /// 頂上の `new_type` の値を、`u8` 段上の親の型の値に替える（`0` は根の組み込みの型の値・型検査の `as_base` の印・
+    /// 頂上の `new_type` の値を、`u8` 段上の親の型の値に替える（`0` は根の組み込みの型の値・型検査の `as_base` のフラグ・
     /// object_memory_plan.md D-17・2-9・`Interpreter::new_type_value`）。
     NewTypeValue(u8),
     /// 頂上の `Ok(..)`（`true`）/ `Err(..)`（`false`）を中の値に替える。`if r.is_OK():` / `if r.is_ERR():` で絞り込んだ変数の読み
-    /// （識別子の `ConstCell::result_inner` の印・open_bugs.md #31・`Interpreter::result_inner`）。違う側の値は `TypeError`。
+    /// （識別子の `ConstCell::result_inner` のフラグ・open_bugs.md #31・`Interpreter::result_inner`）。違う側の値は `TypeError`。
     ResultInner(bool),
     /// 頂上の `uint` の値を `int` の値に替える（`i64` に収まらなければ `OverflowError`）。`int` を期待する所に置いた `uint` の式と
-    /// 算術の `uint` の被演算子（型検査の `uint_to_int` の印・open_bugs.md #1・`Interpreter::uint_to_int`）。
+    /// 算術の `uint` の被演算子（型検査の `uint_to_int` のフラグ・open_bugs.md #1・`Interpreter::uint_to_int`）。
     UIntToInt,
     /// [.., 新しい値, 代入先の今の値] から古い値を降ろし、新しい値を再代入の規則で写す（`Interpreter::reassign_copy`・`mut x = e` と同じく
     /// 共有している値は写す・数・文字列はそのまま）。グローバル・モジュールの名前・`static mut` への再代入（`x = e` / `x <op>= e`）が

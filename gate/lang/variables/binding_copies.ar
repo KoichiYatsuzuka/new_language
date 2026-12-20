@@ -1,6 +1,6 @@
 # binding_copies.ar — 束縛で写すか、写さずにそのまま使うか（speed_plan.md 3-3）
-# 誰とも共有していない値は写さない。辞書も同じ判定に入れ、ブロック式・内包の結果は一時の欄から取り出すようにした。
-# どちらも、写したときと見分けがつかない: 元を持つ者がいれば、後の書き換えが互いに見えない。フリーズの印・フックも同じ。
+# 誰とも共有していない値は写さない。辞書も同じ判定に入れ、ブロック式・内包の結果は一時のスロットから取り出すようにした。
+# どちらも、写したときと見分けがつかない: 元を持つ者がいれば、後の書き換えが互いに見えない。フリーズのフラグ・フックも同じ。
 from ...lib.check import check, check_eq
 
 class P:
@@ -89,7 +89,7 @@ fn fresh_dicts() -> None:
     check_eq([takes(h), h["a"].x], [43, 3], "an argument with another holder")
     check_eq([can_write(P(1)), can_write(make(1)["a"])], [True, True], "instances of a fresh dict")
 
-# 関数の引数で写すときは、不変の印を解く（作りたての値も写しと同じ印になる）
+# 関数の引数で写すときは、不変のフラグを解く（作りたての値もコピーと同じフラグになる）
 fn unfrozen_copy(let d: dict[str, P]) -> list[bool]:
     mut out: list[bool] = []
     mut c = d

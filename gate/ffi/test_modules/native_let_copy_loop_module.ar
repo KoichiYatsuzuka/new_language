@@ -1,5 +1,5 @@
 # native_let_copy_loop_module.ar — `let` で受ける値を写す道を、ループの中で通るコンパイル済みコード（call_speed_plan.md 7-4）。
-# gate/ffi/native_let_copy_loop.ar が読む。写しのコールバックはアリーナへ積む箇所に数えない（呼び出しの後の巻き戻しが必ず捨てる）ので、
+# gate/ffi/native_let_copy_loop.ar が読む。コピーのコールバックはアリーナへ積む箇所に数えない（呼び出しの後の巻き戻しが必ず捨てる）ので、
 # これらのループは周の終わりに巻き戻さない。写した値が呼び出しの後も残ったり、写すべき値を写さなかったりしないこと。
 
 class Box:

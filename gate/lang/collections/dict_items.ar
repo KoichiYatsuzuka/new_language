@@ -8,7 +8,7 @@
 #   （CPython は走査中の変更を `RuntimeError` にする）。
 # ⚠ 別名は無い。`keys()` には `key()`、`values()` には `item()` という別名があるが、
 #   `items()` は `item()` が既に `values()` の別名として埋まっているため 1 つだけ。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/dict_items.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/dict_items.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

@@ -1,21 +1,21 @@
-// llvm_codegen/owned_lists.rs — ポインタで持つ数の `list` のローカルと仮引数、数の `list` の欄（object_memory_plan.md 3-11 の ⅰ〜ⅳ）。
+// llvm_codegen/owned_lists.rs — ポインタで持つ数の `list` のローカルと仮引数、数の `list` のスロット（object_memory_plan.md 3-11 の ⅰ〜ⅳ）。
 //
 // `mut xs: list[float] = [..]` / `mut xs: list[int] = [..]`（要素は展開の無い式・並びの種類は型検査が決めた `F64` / `I64`）の `xs` を、
-// アリーナに積まずに作った `list` の持っているポインタで持つ（名前の置き場 `%_owN`・3-9 の後始末に載せる）。置き場はブロックのポインタを 8 バイトで持つので、
-// インスタンスの `list` の欄と同じ形（欄のポインタ）として 3-3 の道（`@_ar_list_push_num` / field 134・136）にそのまま渡せる:
+// アリーナに積まずに作った `list` の持っているポインタで持つ（名前の領域 `%_owN`・3-9 の後始末に載せる）。領域はブロックのポインタを 8 バイトで持つので、
+// インスタンスの `list` のスロットと同じ形（スロットのポインタ）として 3-3 の道（`@_ar_list_push_num` / field 134・136）にそのまま渡せる:
 // - 作る: field 148 `alloc_list`（並びの種類・要素の数で空の `list` を確保・インタープリターの状態を使わない）→ 要素を末尾に書く
 // - `xs.append(<数>)`: `emit_inline_list_push_num`（容量の内ならその場で書き、外れたら field 134）
-// - `len(xs)` / `xs[i]` / `xs[i] = v` / `xs[i] op= v`: `@_ar_list_len_num` / `@_ar_list_get_num` / `@_ar_list_set_num`（`coll_inline.rs`）。札が
+// - `len(xs)` / `xs[i]` / `xs[i] = v` / `xs[i] op= v`: `@_ar_list_len_num` / `@_ar_list_get_num` / `@_ar_list_set_num`（`coll_inline.rs`）。タグが
 //   違う・借用中・共有中・範囲の外・誤りが積まれていれば、ポインタからハンドルを作って今までの道（誤りの文面も今までどおり）
-// - `for e in xs`: 欄のポインタで入る道（`emit_num_for_view_at` / `emit_num_for_begin_at`）
+// - `for e in xs`: スロットのポインタで入る道（`emit_num_for_view_at` / `emit_num_for_begin_at`）
 // - `return xs` とほかの形で読む所（安全網）: ポインタからハンドル（`CB_OBJ_TO_HANDLE`）
-// ポインタが空（作る所で誤りが積まれていた）なら欄のポインタも空として渡し、今までの道（誤りが積まれていれば何もしない）へ回る。
+// ポインタが空（作る所で誤りが積まれていた）ならスロットのポインタも空として渡し、今までの道（誤りが積まれていれば何もしない）へ回る。
 //
 // 当てはまる変数（[`GenCtx::addr_list_candidates`]）: 関数の中で宣言が 1 つだけの `mut` で、ほかに現れるのが全部上の形のもの。入れ子の
 // 関数・`gen`・`async` の本体に現れたら外す。`let` は束縛で凍らせる（書けない・返した値も凍っている）ので外す。
 //
 // ポインタで受け取る数の `list` の仮引数（3-11 の ⅱ・[`GenCtx::bind_addr_list_params`]）: 注釈が `list[float]` / `list[int]` で、本体に現れるのが
-// 全部上の形の仮引数（`let` も `mut` も）は、入口で `CB_HANDLE_OBJ` を 1 回呼んでブロックの借りたポインタを置き場 `%_lpN` に入れ、上と同じ道で操作する。
+// 全部上の形の仮引数（`let` も `mut` も）は、入口で `CB_HANDLE_OBJ` を 1 回呼んでブロックの借りたポインタを領域 `%_lpN` に入れ、上と同じ道で操作する。
 // ポインタは仮引数のハンドルが関数の終わりまで生かす（手放さない）。外れた道はポインタからハンドルを作らず、仮引数のハンドルをそのまま使う。
 // `mut` の仮引数は呼ぶ側と共有するので、呼ぶ側も書き込みと伸びた長さを見る（長さ・領域のポインタは操作のたびにブロックから読む）。
 //
@@ -23,24 +23,24 @@
 // `_pre` の `ptr %_bpa{i}` でも受け取る（空でなければ `CB_HANDLE_OBJ` を呼ばない・[`GenCtx::list_param_at`]）。呼ぶ側
 // （`gen_addr_call_args`）は、ポインタで持つ `mut` の数の `list` のローカルを、同じ要素の型のその仮引数へ、ブロックのポインタとハンドル 0 で渡す（写さない・
 // 共有）。走査（`LScan::allow_pass`）はその形の引数を候補の使い方として数える。ポインタで渡された仮引数はハンドルが 0 なので、読み・書き・長さの
-// 外れた道はポインタからハンドルを作り（`AddrList::passed`・道の中で巻き戻す）、`append` と `for` の入口は欄のポインタが空でなければそれを使うので
+// 外れた道はポインタからハンドルを作り（`AddrList::passed`・道の中で巻き戻す）、`append` と `for` の入口はスロットのポインタが空でなければそれを使うので
 // 仮引数のハンドルのまま（`addr_list_raw_handle`）。
 //
-// 文字列の `list` のローカル `mut xs: list[str] = [<文字列のリテラル>..]`（3-24 の ⅹⅳ・[`AddrList::is_text`]）も同じ置き場で持つ:
+// 文字列の `list` のローカル `mut xs: list[str] = [<文字列のリテラル>..]`（3-24 の ⅹⅳ・[`AddrList::is_text`]）も同じ領域で持つ:
 // - 作る: 実行時の表の `CB_ALLOC_LIST`（値の並び）→ リテラルを末尾に足す
-// - `xs.append(s)`: 置き場へ書ける文字列（連結・`str(..)`・ポインタで持つ `str` の名前など）は一時の `str` の置き場へ書き、実行時の表の
-//   `CB_LIST_PUSH_TEXT` が箱を `list` へ移す（書けなければ今までの `CB_PUSH_TEXT`）。ほかの値はハンドルで field 135
+// - `xs.append(s)`: 領域へ書ける文字列（連結・`str(..)`・ポインタで持つ `str` の名前など）は一時の `str` の領域へ書き、実行時の表の
+//   `CB_LIST_PUSH_TEXT` がボックスを `list` へ移す（書けなければ今までの `CB_PUSH_TEXT`）。ほかの値はハンドルで field 135
 // - `len(xs)`: 実行時の表の `CB_LIST_LEN`（読めなければ今までの `CB_LEN`）
-// - `for s in xs`: 欄のポインタで入る道（数の `list` と同じ）。添字・引数に渡す形は候補にしない
+// - `for s in xs`: スロットのポインタで入る道（数の `list` と同じ）。添字・引数に渡す形は候補にしない
 //
-// インスタンスのポインタの並びの空の `list` のローカル `mut xs: list[C] = []`（3-11 の ⅶ・[`AddrList::obj`]）も同じ置き場で持つ（操作は
-// `obj_lists.rs`）。`list[C]` の仮引数（3-11 の ⅹ）も ⅱ・ⅲ と同じく入口でブロックを取り、`mut` の仮引数はポインタで渡される（`list_param_elem`）。数の並びの道（添字の読み書き）は通らず、`xs[i]` をそのまま読む形は今までの道（置き場のブロックからハンドルを作る）。
+// インスタンスのポインタの並びの空の `list` のローカル `mut xs: list[C] = []`（3-11 の ⅶ・[`AddrList::obj`]）も同じ領域で持つ（操作は
+// `obj_lists.rs`）。`list[C]` の仮引数（3-11 の ⅹ）も ⅱ・ⅲ と同じく入口でブロックを取り、`mut` の仮引数はポインタで渡される（`list_param_elem`）。数の並びの道（添字の読み書き）は通らず、`xs[i]` をそのまま読む形は今までの道（領域のブロックからハンドルを作る）。
 //
-// 数の `list` の欄（3-11 の ⅳ・[`ListAt::Field`]）: `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v`（`x` は名前・`f` は型の決まった欄を持つ
-// クラスの `list[float]` / `list[int]` の欄・添字は何も起こさない `int` の式・書く値は要素と同じ種類の数）は、欄のポインタ（3-1 の ⅴ の ①・
-// `gen_ref_slot_read_saving`）を上と同じインラインの関数へ渡す。欄が空（初期化の印が無い・ブロックが取れない）なら今までの読み出しの `x.f` の
-// ハンドルで今までの道（読んだ値は使い終えたら巻き戻す）、ほかの外れた道は欄のブロックのポインタからハンドルを作る（借りたポインタ）。添字の評価は
-// 欄のポインタを得た後なので、何かを起こしうる添字（呼び出し）は今までの道（`slot_list_index_ok`）。
+// 数の `list` のスロット（3-11 の ⅳ・[`ListAt::Field`]）: `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v`（`x` は名前・`f` は型の決まったスロットを持つ
+// クラスの `list[float]` / `list[int]` のスロット・添字は何も起こさない `int` の式・書く値は要素と同じ種類の数）は、スロットのポインタ（3-1 の ⅴ の ①・
+// `gen_ref_slot_read_saving`）を上と同じインラインの関数へ渡す。スロットが空（初期化のフラグが無い・ブロックが取れない）なら今までの読み出しの `x.f` の
+// ハンドルで今までの道（読んだ値は使い終えたら巻き戻す）、ほかの外れた道はスロットのブロックのポインタからハンドルを作る（借りたポインタ）。添字の評価は
+// スロットのポインタを得た後なので、何かを起こしうる添字（呼び出し）は今までの道（`slot_list_index_ok`）。
 
 use crate::ast::{CallArg, Expr, Param, SeqEntry, Stmt};
 use crate::expr_walk::SubPart;
@@ -51,9 +51,9 @@ use super::owned::ObjTy;
 
 /// ポインタで持つ数の `list` 1 つ（[`GenCtx::addr_lists`] の値）。
 ///
-/// - `al`: ブロックのポインタの置き場（ローカルは持っているポインタの `%_owN`、仮引数は借りたポインタの `%_lpN`）
+/// - `al`: ブロックのポインタの領域（ローカルは持っているポインタの `%_owN`、仮引数は借りたポインタの `%_lpN`）
 /// - `elem`: 要素の型（`Int` / `Float`）
-/// - `param`: 仮引数なら、そのハンドルを入れた変数の置き場（外れた道はこのハンドルを使う・3-11 の ⅱ）。ローカルは `None`（外れた道は
+/// - `param`: 仮引数なら、そのハンドルを入れた変数の領域（外れた道はこのハンドルを使う・3-11 の ⅱ）。ローカルは `None`（外れた道は
 ///   ポインタからハンドルを作る）
 #[derive(Clone, Debug)]
 pub(super) struct AddrList {
@@ -90,10 +90,10 @@ impl AddrList {
     }
 }
 
-/// 長さ・読み・書きの相手の `list`（欄のポインタと外れた道のハンドルの出どころ）。
+/// 長さ・読み・書きの相手の `list`（スロットのポインタと外れた道のハンドルの出どころ）。
 ///
-/// - `Local`: ポインタで持つ数の `list` のローカル・仮引数（3-11 の ⅰ〜ⅲ）。欄のポインタは置き場（ブロックが空なら空）
-/// - `Field`: インスタンスの数の `list` の欄 `x.f`（3-11 の ⅳ）。`slot` は欄のポインタ（空なら今までの読み出しの `x.f` のハンドル `lh`）
+/// - `Local`: ポインタで持つ数の `list` のローカル・仮引数（3-11 の ⅰ〜ⅲ）。スロットのポインタは領域（ブロックが空なら空）
+/// - `Field`: インスタンスの数の `list` のスロット `x.f`（3-11 の ⅳ）。`slot` はスロットのポインタ（空なら今までの読み出しの `x.f` のハンドル `lh`）
 #[derive(Clone, Debug)]
 pub(super) enum ListAt {
     Local(AddrList),
@@ -356,7 +356,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// ポインタで持つ `list` の置き場 `al` を、3-3 の道へ渡す欄のポインタにする: ブロックのポインタが空なら空（今までの道へ回る）、ほかは置き場そのもの。
+    /// ポインタで持つ `list` の領域 `al` を、3-3 の道へ渡すスロットのポインタにする: ブロックのポインタが空なら空（今までの道へ回る）、ほかは領域そのもの。
     pub(super) fn addr_list_slot(&mut self, al: &str) -> String {
         let (b, isnull, sel) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
         self.ec(&format!("{b} = load ptr, ptr {al}"));
@@ -435,7 +435,7 @@ impl<'a> GenCtx<'a> {
         let (v, vt) = self.gen_expr(a);
         let bits = self.num_bits(&v, vt, l.elem);
         let slot = self.addr_list_slot(&l.al);
-        // 欄のポインタが空なら、仮引数はそのハンドルで今までの道（ローカルは誤りが積まれているので何もしない）
+        // スロットのポインタが空なら、仮引数はそのハンドルで今までの道（ローカルは誤りが積まれているので何もしない）
         let h = self.addr_list_raw_handle(&l);
         self.emit_inline_list_push_num(&slot, &h, &bits, l.elem == Ty::Float);
         Some("0".to_string())
@@ -454,10 +454,10 @@ impl<'a> GenCtx<'a> {
         Some(self.emit_list_len_at(&ListAt::Local(l)))
     }
 
-    /// `xs.append(a)`（`xs` はポインタで持つ文字列の `list` のローカル `l`・3-24 の ⅹⅳ）。置き場へ書ける文字列（[`Self::str_slot_friendly`]）か
-    /// ポインタで持つ `str` の名前なら、一時の `str` の置き場へ書いて（名前は参照を 1 つ足して写す）実行時の表の `CB_LIST_PUSH_TEXT` で箱を移す。
+    /// `xs.append(a)`（`xs` はポインタで持つ文字列の `list` のローカル `l`・3-24 の ⅹⅳ）。領域へ書ける文字列（[`Self::str_slot_friendly`]）か
+    /// ポインタで持つ `str` の名前なら、一時の `str` の領域へ書いて（名前は参照を 1 つ足して写す）実行時の表の `CB_LIST_PUSH_TEXT` でボックスを移す。
     /// ブロックが空（作る所で誤りが積まれていた）か `list` を書けなければ、今までの `CB_PUSH_TEXT`（`list` のハンドルはブロックから作る）。ほかの値は
-    /// ハンドルにして、置き場を欄のポインタとして field 135。
+    /// ハンドルにして、領域をスロットのポインタとして field 135。
     pub(super) fn gen_addr_text_list_append(&mut self, l: &AddrList, a: &Expr) {
         let held = self.str_slot_of(a);
         if held.is_none() && !self.str_slot_friendly(a) {
@@ -518,7 +518,7 @@ impl<'a> GenCtx<'a> {
         r
     }
 
-    /// `len(x.f)`（`x.f` は数の `list` の欄・[`Self::slot_num_list`]）なら、欄のポインタで長さ（`i64`）を出す（3-11 の ⅳ）。
+    /// `len(x.f)`（`x.f` は数の `list` のスロット・[`Self::slot_num_list`]）なら、スロットのポインタで長さ（`i64`）を出す（3-11 の ⅳ）。
     pub(super) fn gen_slot_list_len(&mut self, a: &Expr) -> Option<String> {
         let elem = self.slot_num_list(a)?;
         let (slot, lh, miss) = self.gen_ref_slot_read_saving(a, crate::interpreter::value::SlotKind::List)?;
@@ -527,7 +527,7 @@ impl<'a> GenCtx<'a> {
         Some(r)
     }
 
-    /// `at` の長さ。札が違う・欄のポインタが空なら、外れた道のハンドルで `CB_LEN`。
+    /// `at` の長さ。タグが違う・スロットのポインタが空なら、外れた道のハンドルで `CB_LEN`。
     fn emit_list_len_at(&mut self, at: &ListAt) -> String {
         let tag = list_tag(at.elem());
         let slot = self.list_at_slot(at);
@@ -563,7 +563,7 @@ impl<'a> GenCtx<'a> {
         Some(self.emit_list_get_at(&ListAt::Local(l), &idx))
     }
 
-    /// `x.f[i]`（`x.f` は数の `list` の欄・`i` は何も起こさない `int` の式）を欄のポインタで読む（3-11 の ⅳ）。VM と同じ順: 容器 → 添字。
+    /// `x.f[i]`（`x.f` は数の `list` のスロット・`i` は何も起こさない `int` の式）をスロットのポインタで読む（3-11 の ⅳ）。VM と同じ順: 容器 → 添字。
     pub(super) fn gen_slot_list_get(&mut self, e: &Expr) -> Option<(String, Ty)> {
         let Expr::Subscript { object, index, .. } = e else { return None };
         let elem = self.slot_num_list(object)?;
@@ -643,7 +643,7 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// `x.f[i] = v`（値 `v` は評価済みで、型 `vt` が要素の型と同じ数・`x.f` は数の `list` の欄・`i` は何も起こさない `int` の式）を欄のポインタで
+    /// `x.f[i] = v`（値 `v` は評価済みで、型 `vt` が要素の型と同じ数・`x.f` は数の `list` のスロット・`i` は何も起こさない `int` の式）をスロットのポインタで
     /// 書く（3-11 の ⅳ）。VM と同じ順: 値 → 容器 → 添字。当てはまらなければ何も出さずに `false`。
     pub(super) fn gen_slot_list_set(&mut self, object: &Expr, index: &Expr, v: &str, vt: Ty) -> bool {
         let Some(elem) = self.slot_num_list(object).filter(|&t| t == vt) else { return false };
@@ -676,7 +676,7 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// `x.f[i] op= v`（右辺 `rv` は評価済み・`x.f` は数の `list` の欄・`i` は何も起こさない `int` の式・演算の結果が要素と同じ種類）を欄の
+    /// `x.f[i] op= v`（右辺 `rv` は評価済み・`x.f` は数の `list` のスロット・`i` は何も起こさない `int` の式・演算の結果が要素と同じ種類）をスロットの
     /// ポインタで読んで書く（3-11 の ⅳ）。VM と同じ順: 右辺 → 容器・添字を 1 回 → 読み → 演算 → 書き。当てはまらなければ何も出さずに `false`。
     pub(super) fn gen_slot_list_compound(&mut self, object: &Expr, index: &Expr, op: &crate::ast::BinOp, rv: &str, rt: Ty) -> bool {
         use crate::ast::BinOp as B;
@@ -703,7 +703,7 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// `x.f` が数の `list` の欄（3-11 の ⅳ）なら要素の型: `x` は名前で、型の決まったこのモジュールの欄を持つクラスの `list` の欄 `f`
+    /// `x.f` が数の `list` のスロット（3-11 の ⅳ）なら要素の型: `x` は名前で、型の決まったこのモジュールのスロットを持つクラスの `list` のスロット `f`
     /// （[`Self::ref_slot_field`]）、静的な型が `list[float]` / `list[int]`。[`Self::gen_ref_slot_read`] と同じ前提（ポインタで呼ぶ変種の本体・
     /// Python の物の属性は外す）。コードは出さない。
     ///
@@ -717,7 +717,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `x.f` が `list` の欄（`x` は名前か `y.c` で、型の決まった欄を持つクラス・[`Self::ref_slot_field`]）なら、静的な要素の型。
+    /// `x.f` が `list` のスロット（`x` は名前か `y.c` で、型の決まったスロットを持つクラス・[`Self::ref_slot_field`]）なら、静的な要素の型。
     /// [`Self::gen_ref_slot_read`] と同じ前提（ポインタで呼ぶ変種の本体・Python の物の属性は外す）。コードは出さない。
     pub(super) fn slot_list_elem(&self, e: &Expr) -> Option<crate::type_check::InferredType> {
         use crate::type_check::InferredType as T;
@@ -730,7 +730,7 @@ impl<'a> GenCtx<'a> {
         }
         let class = self.receiver_class(object)?.class;
         self.ref_slot_field(&class, attr, crate::interpreter::value::SlotKind::List)?;
-        // 受け手は名前か、その子のインスタンスの欄（3-24 の ⅶ）
+        // 受け手は名前か、その子のインスタンスのスロット（3-24 の ⅶ）
         if !self.slot_read_receiver(object, &class) {
             return None;
         }
@@ -738,7 +738,7 @@ impl<'a> GenCtx<'a> {
         Some((**t).clone())
     }
 
-    /// 欄の `list` の添字として、欄のポインタを得た後で評価してよいか: 何も起こさず（利用者のコードを動かさず欄が変わらない）、静的な型が `int`。
+    /// スロットの `list` の添字として、スロットのポインタを得た後で評価してよいか: 何も起こさず（利用者のコードを動かさずスロットが変わらない）、静的な型が `int`。
     pub(super) fn slot_list_index_ok(&self, index: &Expr) -> bool {
         !matches!(index, Expr::Slice { .. }) && self.effect_free_value(index) && self.int_index(index)
     }
@@ -755,7 +755,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `at` の欄のポインタ（空なら今までの道へ回る）。
+    /// `at` のスロットのポインタ（空なら今までの道へ回る）。
     fn list_at_slot(&mut self, at: &ListAt) -> String {
         match at {
             ListAt::Local(l) => self.addr_list_slot(&l.al),
@@ -763,8 +763,8 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `at` の外れた道のハンドル: ローカルは [`Self::addr_list_handle`]。欄は、欄のポインタが空なら今までの読み出しのハンドル、ほかは欄の
-    /// ブロックのポインタからハンドルを作る（借りたポインタ・欄が生かす）。
+    /// `at` の外れた道のハンドル: ローカルは [`Self::addr_list_handle`]。スロットは、スロットのポインタが空なら今までの読み出しのハンドル、ほかはスロットの
+    /// ブロックのポインタからハンドルを作る（借りたポインタ・スロットが生かす）。
     fn list_at_handle(&mut self, at: &ListAt) -> String {
         match at {
             ListAt::Local(l) => self.addr_list_handle(l),
@@ -776,7 +776,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `list` の欄のポインタ `slot`（空なら `lh` を使う）の `list` のハンドル: 欄のブロックのポインタからハンドルを作る（借りたポインタ・欄が生かす）。
+    /// `list` のスロットのポインタ `slot`（空なら `lh` を使う）の `list` のハンドル: スロットのブロックのポインタからハンドルを作る（借りたポインタ・スロットが生かす）。
     /// `elem` は要素の型（ポインタの種類の番号にしか使わない）。外れた道で今までのコールバックへ渡す。
     pub(super) fn field_list_handle(&mut self, slot: &str, lh: &str, elem: crate::type_check::InferredType) -> String {
         let (b_load, b_join) = (self.fresh_blk(), self.fresh_blk());
@@ -795,7 +795,7 @@ impl<'a> GenCtx<'a> {
         self.addr_to_handle(&a, lh)
     }
 
-    /// `for e in xs`（`xs` はポインタで持つ数の `list`）の (欄のポインタ, ハンドル)。ハンドルは欄のポインタが空のときだけ使われる: 仮引数はその
+    /// `for e in xs`（`xs` はポインタで持つ数の `list`）の (スロットのポインタ, ハンドル)。ハンドルはスロットのポインタが空のときだけ使われる: 仮引数はその
     /// ハンドル、ローカルは 0（誤りが積まれている）。
     pub(super) fn addr_list_iter(&mut self, iter: &Expr) -> Option<(String, String)> {
         let l = self.addr_list_of(iter)?;
@@ -804,7 +804,7 @@ impl<'a> GenCtx<'a> {
         Some((slot, h))
     }
 
-    /// 欄のポインタが空のときだけ使うハンドル（`append` の field 134・`for` の入口は、欄のポインタが空でなければそれを使う）: 仮引数はそのハンドル
+    /// スロットのポインタが空のときだけ使うハンドル（`append` の field 134・`for` の入口は、スロットのポインタが空でなければそれを使う）: 仮引数はそのハンドル
     /// （ポインタで渡されたなら 0 だが、そのときブロックが空なのは呼ぶ側に誤りが積まれていたときだけで、今までの道は何もしない）、ローカルは 0
     /// （誤りが積まれている）。ポインタからハンドルを作らないので、アリーナへ積む箇所にならない。
     pub(super) fn addr_list_raw_handle(&mut self, l: &AddrList) -> String {
@@ -819,7 +819,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// ポインタで受け取る数の `list` の仮引数（3-11 の ⅱ）→ 要素の型: 注釈が `list[float]` / `list[int]` で、本体に現れるのが全部このファイルの
-    /// 先頭の形（`append`・`len`・添字の読み書き・`for`・`return`）の仮引数。`let` も `mut` も（`let` の仮引数は書かないので凍った印は
+    /// 先頭の形（`append`・`len`・添字の読み書き・`for`・`return`）の仮引数。`let` も `mut` も（`let` の仮引数は書かないので凍ったフラグは
     /// 見えない）。
     ///
     /// 例: `fn total(let xs: list[float]) -> float: for e in xs: ..` の `xs` は `Float`
@@ -837,7 +837,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 関数の入口: ポインタで受け取る数の `list` の仮引数（[`Self::addr_list_param_candidates`]）のブロックのポインタをハンドルから 1 回だけ取り
-    /// （`CB_HANDLE_OBJ`・借りたポインタ。仮引数のハンドルが関数の終わりまで生かす）、置き場 `%_lpN` に入れて [`Self::addr_lists`] に登録する。
+    /// （`CB_HANDLE_OBJ`・借りたポインタ。仮引数のハンドルが関数の終わりまで生かす）、領域 `%_lpN` に入れて [`Self::addr_lists`] に登録する。
     /// 値が数の `list` でなければポインタは空で、どの操作も今までの道（仮引数のハンドル）を通る。
     pub(super) fn bind_addr_list_params(&mut self, params: &[Param], body: &[Stmt]) {
         if self.typed_mode || self.blk_mode {
@@ -882,7 +882,7 @@ impl<'a> GenCtx<'a> {
     }
 }
 
-/// 要素の型の並びの札。
+/// 要素の型の並びのタグ。
 pub(super) fn list_tag(elem: Ty) -> u64 {
     use crate::interpreter::value::{LIST_TAG_F64, LIST_TAG_I64};
     if elem == Ty::Float { LIST_TAG_F64 } else { LIST_TAG_I64 }

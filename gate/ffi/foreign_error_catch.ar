@@ -12,7 +12,7 @@
 # 実行には examples/interop/cs_interop_test/ArrowBridge_native.dll（build_bridge.ps1）と
 # examples/interop/cs_probe/cs_probe.exe・cs_probe.dll（build_cs_probe.ps1）と Node.js が要る。
 # 対になる負例: cs_dll_exception_error.ar（捕まえない ForeignError）・js_proc_container_return_error.ar（捕まえない FfiTypeError）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/foreign_error_catch.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/foreign_error_catch.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

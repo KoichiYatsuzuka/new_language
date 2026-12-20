@@ -8,10 +8,10 @@
 # 静的な型: `d.get(k)` は `Option[V]`、`d.get(k, 0)`（既定値が値と同じ型）は `V`、`d.pop(k)` は `V`、
 # `d.popitem()` は `tuple[K, V]`。書き換えるメソッドは `let` の辞書には呼べない（dict_methods_error.ar）。
 #
-# ⚠ `copy()` は Arrow では深い写し（`mut e = d` と同じ・CPython は浅い写し）。
+# ⚠ `copy()` は Arrow ではディープコピー（`mut e = d` と同じ・CPython は浅いコピー）。
 # ⚠ `del d[k]` は無い（別の判断待ち）。取り除くのは `d.pop(k)`。
 # ⚠ 以前は get / pop などが静的には通り、実行時に `AttributeError: 'dict' object has no method 'get'` だった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/dict_methods.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/dict_methods.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

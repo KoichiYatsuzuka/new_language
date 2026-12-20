@@ -17,15 +17,15 @@ extern "C" {
     fn mi_free(p: *mut c_void);
 }
 
-/// オブジェクトの箱を確保する関数（`size` バイト・8 バイト境界）。
+/// オブジェクトのボックスを確保する関数（`size` バイト・8 バイト境界）。
 pub(crate) type ObjMalloc = unsafe extern "C" fn(usize) -> *mut c_void;
-/// オブジェクトの箱を放す関数。
+/// オブジェクトのボックスを放す関数。
 pub(crate) type ObjFree = unsafe extern "C" fn(*mut c_void);
 
-/// コンパイル済みモジュールの生成コードが直接呼ぶ、mimalloc の確保と解放の入口（実行時の表の欄 27・28・object_memory_plan.md D-25・
-/// 3-23）。exe の箱（文字列の箱・インスタンスのブロック）は [`Alloc`] がふつうの入口（`mi_malloc`）で取り、`mi_free` で返すので、生成コードが
-/// 同じ入口で作った箱を exe が放してよく、逆もよい。
-/// ⚠ 放したブロックに印を書くビルド（debug・feature `obj_census`: `obj_census::POISON_ON`）では空にして、生成コードに表の道（数える・印を書く・
+/// コンパイル済みモジュールの生成コードが直接呼ぶ、mimalloc の確保と解放の入口（実行時の表のエントリ 27・28・object_memory_plan.md D-25・
+/// 3-23）。exe のボックス（文字列のボックス・インスタンスのブロック）は [`Alloc`] がふつうの入口（`mi_malloc`）で取り、`mi_free` で返すので、生成コードが
+/// 同じ入口で作ったボックスを exe が放してよく、逆もよい。
+/// ⚠ 放したブロックにフラグを書くビルド（debug・feature `obj_census`: `obj_census::POISON_ON`）では空にして、生成コードに表の道（数える・フラグを書く・
 ///   返さない）を通させる。
 pub(crate) const OBJ_ALLOC_FNS: (Option<ObjMalloc>, Option<ObjFree>) = match crate::obj_census::POISON_ON {
     true => (None, None),

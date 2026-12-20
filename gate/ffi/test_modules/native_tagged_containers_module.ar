@@ -1,4 +1,4 @@
-# native_tagged_containers_module.ar — 札つきの欄（`Any`・Union・`tuple[..]`）へ、数・真偽値・`None`・リテラルの `str` だけの `list` / タプル /
+# native_tagged_containers_module.ar — タグ付きのスロット（`Any`・Union・`tuple[..]`）へ、数・真偽値・`None`・リテラルの `str` だけの `list` / タプル /
 # `dict` のリテラルを、実行時の表で作ってポインタで置く（object_memory_plan.md 3-21 の ⅻ）。gate/ffi/native_tagged_containers.ar が読む
 
 class Leaf:
@@ -10,7 +10,7 @@ class Bag:
     mut t: tuple[int, str]
     mut n: int
 
-# 欄の値を周ごとに入れ替える（前の値は数・容器・文字列・インスタンス）
+# スロットの値を周ごとに入れ替える（前の値は数・容器・文字列・インスタンス）
 fn swap(mut b: Bag, let rounds: int) -> int:
     mut hits = 0
     for i in range(rounds):
@@ -33,7 +33,7 @@ fn edges(mut b: Bag, let k: int) -> None:
     b.a = (k > 2, k == 0, False)
     b.u = []
 
-# 持っているポインタのローカルの欄へ
+# 持っているポインタのローカルのスロットへ
 fn local_bag(let k: int) -> Bag:
     mut b = Bag(None, None, (0, ""), 0)
     b.a = {"x": k}

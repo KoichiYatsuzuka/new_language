@@ -10,7 +10,7 @@
 # ⚠ tuple は短い方の長さまでのすべての位置が比べられることを求める。実行時は最初に違う位置しか比べない
 #   （CPython の `(1, "a") < (2, 3)` は真）が、どの位置で決まるかは値次第なので静的に弾く。
 # ⚠ list と tuple は比べない（CPython も `TypeError`）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/collections/seq_ordering_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/collections/seq_ordering_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let a: list[int] = [1]

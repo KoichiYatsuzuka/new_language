@@ -87,7 +87,7 @@ impl Compiler {
         node_id: u32,
     ) -> Option<()> {
         use crate::type_check::BinOperandKind as K;
-        // `uint` の変数への複合代入（`u += 1`・型検査が文に `uint_to_int` の印を付けた・open_bugs.md #1）: 読んだ値を `int` にしてから
+        // `uint` の変数への複合代入（`u += 1`・型検査が文に `uint_to_int` のフラグを付けた・open_bugs.md #1）: 読んだ値を `int` にしてから
         // 演算する。融合・型特化は使わない（`読み; UIntToInt; <右辺>; Bin; 書き`）
         if self.annotations.is_uint_to_int(node_id) {
             let store = match self.store_target(name)? {
@@ -119,7 +119,7 @@ impl Compiler {
             return Some(());
         }
         match self.store_target(name)? {
-            // 文字列を足す `s += <str>`: 欄の文字列へ直接書き足す（speed_plan.md 3-4）。⚠ 右辺は変数を読む前に評価する（今までどおり・木の
+            // 文字列を足す `s += <str>`: スロットの文字列へ直接書き足す（speed_plan.md 3-4）。⚠ 右辺は変数を読む前に評価する（今までどおり・木の
             // 評価器の `exec_compound_assign` と同じ）。⚠ 右辺の連結を部分に分けない: 代入先が `str` とは限らず（`__add__` を持つクラス）、
             // `log + ("n" + s)` を `(log + "n") + s` にしてしまう
             StoreTarget::Local(slot) if matches!(op, BinOp::Add) && self.static_str(value) => {
@@ -308,7 +308,7 @@ impl Compiler {
                 self.compile_expr(value)?; // 1. rhs を先に評価
                 self.emit(Op::StoreLocal(rhs_tmp));
                 // 容器が局所変数なら、容器は積まずに frame から読み書きする（`SubscriptLocal` / `SetIndexLocal`・speed_plan.md 3-8）。
-                // ほかは評価した容器を一時の欄に置き、同じ命令で読み書きする
+                // ほかは評価した容器を一時のスロットに置き、同じ命令で読み書きする
                 let (cont, cont_tmp) = match self.as_local(object).filter(|_| !Self::may_rebind_locals(index)) {
                     Some(slot) => (slot, false),
                     None => {
@@ -318,7 +318,7 @@ impl Compiler {
                         (o, true)
                     }
                 };
-                // 3. 鍵（1 回）。局所変数・定数なら読み直しても同じ値なので一時の欄に置かない
+                // 3. 鍵（1 回）。局所変数・定数なら読み直しても同じ値なので一時のスロットに置かない
                 let key_pure = self.as_local(index).is_some() || Self::as_const_lit(index).is_some();
                 let key_tmp = if key_pure { None } else { Some(self.alloc_temp()?) };
                 self.compile_expr(index)?;
@@ -451,7 +451,7 @@ impl Compiler {
             return None;
         }
         match owner {
-            // 読みが同じ欄の `LoadLocal` になること（セルに移した欄は `store_target` が `Cell` を返すので来ない）
+            // 読みが同じスロットの `LoadLocal` になること（セルに移したスロットは `store_target` が `Cell` を返すので来ない）
             StrOwner::Local(slot) => {
                 let read = match res {
                     crate::ast::Resolution::Local(s) => self.local_slot(name, *s)?,

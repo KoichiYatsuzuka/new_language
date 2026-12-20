@@ -50,7 +50,7 @@ pub struct SignalData {
     pub external_id: Option<u64>,
     /// 非同期タスクへ送った複製（7-19）。使うとエラー（`async_mgr::ensure_attached`）。
     pub detached: bool,
-    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
+    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときにフラグを立てたスレッドが
     /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
     pub(crate) owner: u64,
 }
@@ -164,7 +164,7 @@ pub struct EventLoopData {
     /// 非同期タスクへ送った複製（7-19）。ワーカーのトップレベルの値は自分のものに差し替えるので、残るのは
     /// コンテナの中に入っていたものだけ。使うとエラー（`async_mgr::ensure_attached`）。
     pub detached: bool,
-    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
+    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときにフラグを立てたスレッドが
     /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
     pub(crate) owner: u64,
 }

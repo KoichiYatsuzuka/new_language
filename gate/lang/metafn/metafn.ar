@@ -10,7 +10,7 @@
 #
 # ⚠ 展開は**ファイル先頭から逐次**（設計書 §1.7）。メタ関数は**自分より前に宣言された
 #   ものだけ**を見られる。繰り返し（不動点）はしない。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/metafn.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/metafn.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

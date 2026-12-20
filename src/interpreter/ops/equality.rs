@@ -109,7 +109,7 @@ impl Interpreter {
                 if a_borrow.class().enum_of.is_some() && a_borrow.class().enum_of == b_borrow.class().enum_of {
                     let slot = |inst: &crate::interpreter::InstanceData| inst.class().field_index.get("value").copied();
                     let a_slot = slot(&a_borrow);
-                    // 同じクラスなら同じ欄（2-16）
+                    // 同じクラスなら同じスロット（2-16）
                     let b_slot = if a_borrow.class_desc() == b_borrow.class_desc() { a_slot } else { slot(&b_borrow) };
                     let value = |inst: &crate::interpreter::InstanceData, slot: Option<usize>| slot.and_then(|i| inst.field_value(i));
                     match (value(&a_borrow, a_slot), value(&b_borrow, b_slot)) {

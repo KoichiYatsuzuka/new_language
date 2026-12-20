@@ -76,7 +76,7 @@ impl Interpreter {
         }
     }
 
-    /// 名前空間のメンバーを読む（フェーズ10 10-11）。モジュールの `mut` 変数は、写しではなく
+    /// 名前空間のメンバーを読む（フェーズ10 10-11）。モジュールの `mut` 変数は、コピーではなく
     /// **モジュールの大域の今の値**を返す（`NamespaceData::live` の doc）。
     pub(crate) fn namespace_member(
         &self,
@@ -92,7 +92,7 @@ impl Interpreter {
         }
         if let Some(crate::interpreter::value::NsLive::Globals(globals, names)) = &ns.live {
             if names.contains(name) {
-                // ⚠ 今の大域は `scopes[0]` にある（置き場のその添字は空の置き物・`switch_globals`）。
+                // ⚠ 今の大域は `scopes[0]` にある（領域のその添字は空の置き物・`switch_globals`）。
                 let scope = if *globals == self.cur_globals {
                     self.scopes.first()
                 } else {
@@ -257,7 +257,7 @@ impl Interpreter {
                         .filter(|(k, _)| k.ends_with(suffix.as_str()));
                     if let Some((_, &idx)) = trait_matches.next() {
                         if trait_matches.next().is_some() {
-                            // 2 つの trait が同名のフィールドを持つ（別々の欄・open_bugs.md #43）。型検査が `AmbiguousTraitField` で
+                            // 2 つの trait が同名のフィールドを持つ（別々のスロット・open_bugs.md #43）。型検査が `AmbiguousTraitField` で
                             // 止めるが、型の分からない受け手（`Any`）からの読みはここに来る
                             return Err(format!(
                                 "AttributeError: unqualified access to field '{attr}' on '{}' is \
@@ -552,9 +552,9 @@ impl Interpreter {
 
     /// インスタンスの属性に値をセットする。
     /// ネイティブコールバック `ar_set_attr` から呼ばれる。⚠ 使うのは `import[rs]` の中継コードが
-    /// Arrow 側の写しを更新するときだけ（`attr_assign_evaled` だと rs の setter へ再入する）。
+    /// Arrow 側のコピーを更新するときだけ（`attr_assign_evaled` だと rs の setter へ再入する）。
     /// コンパイル済み Arrow コードの代入は `attr_assign_evaled`（`ar_assign_attr`・native_object_access_plan.md 1-4）。
-    /// ⚠ `static mut` への代入・不変インスタンスの判定は `attr_assign_evaled` と違う（写しの更新には要らない）。
+    /// ⚠ `static mut` への代入・不変インスタンスの判定は `attr_assign_evaled` と違う（コピーの更新には要らない）。
     /// ⚠⚠ **格納する値は関数の入口で複製する**（L4）。「共有するのは `let → let` の
     /// ときだけ」という規則をフィールドへの格納にも通す。共有したままだと
     /// `mut o = N([]); o.f = src` のあと `src.append(9)` で `o.f` が変わり、
@@ -698,7 +698,7 @@ impl Interpreter {
                 // `import[rs]` の構造体のフィールド: Rust の値そのものを書き換える（生成した `set_{field}` が
                 // 構造体と、Arrow 側に写したフィールドの両方を更新する・ffi_value_exchange_plan.md 2-5）。
                 // ⚠ 以前は Arrow 側の写しだけが変わり、Rust のメソッドは古い値を見ていた。
-                // ⚠ ネイティブ側からの `set_attr`（写しの更新）は `set_attr_val` を通るので、ここへは来ない（再入しない）。
+                // ⚠ ネイティブ側からの `set_attr`（コピーの更新）は `set_attr_val` を通るので、ここへは来ない（再入しない）。
                 if inst_class.field_index.contains_key("__rs_handle__") && attr != "__rs_handle__" {
                     let setter = format!("set_{attr}");
                     if crate::interpreter::native_api::lookup_native_method_ptr(inst_class.desc, &setter).is_some() {
@@ -947,7 +947,7 @@ impl Interpreter {
             | crate::interpreter::BuiltinClass::NotImplemented => {
                 format!("AttributeError: '{}' object has no attribute '{attr}'", class.name)
             }
-            // 2 つの trait が持つ名前は無修飾では書けない（別々の欄・open_bugs.md #43。読みの文言と同じ）
+            // 2 つの trait が持つ名前は無修飾では書けない（別々のスロット・open_bugs.md #43。読みの文言と同じ）
             crate::interpreter::BuiltinClass::Ordinary
                 if !class.bases.is_empty()
                     && class.field_index.keys().filter(|k| k.strip_suffix(attr).is_some_and(|p| p.ends_with("::"))).count() >= 2 =>

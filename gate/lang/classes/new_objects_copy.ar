@@ -38,7 +38,7 @@ fn copies() -> list[Any]:
     mut h = Holds("h", c)
     c.n = 5
     mut h2 = Holds("h2", Copied("d", 2))
-    # `mut` のフィールドは `mut` の仮引数で受ける（open_bugs.md #70）: `mut` の値（`c`）は格納で写し（`__copy__` は呼ばない）、
+    # `mut` のフィールドは `mut` の仮引数で受ける（open_bugs.md #70）: `mut` の値（`c`）は格納でコピー（`__copy__` は呼ばない）、
     # 一時値は写さない。`let` の値は写してから渡す（`__copy__` を呼ぶ）
     let e = Copied("e", 3)
     mut h3 = Holds("h3", e)

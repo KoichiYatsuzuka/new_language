@@ -1,5 +1,5 @@
 # for_range_shadowed.ar — 大域に利用者の `range` があれば、`for t in range(..)` はそれを呼ぶ（speed_plan.md 3-8 の `ForRangePrep` が
-# 実行時に見る・`CallBuiltin` と同じ）。数の欄でなく、返した値の反復子で回す。
+# 実行時に見る・`CallBuiltin` と同じ）。数のスロットでなく、返した値の反復子で回す。
 from ...lib.check import check_eq
 
 fn range(let n: int) -> list[str]:

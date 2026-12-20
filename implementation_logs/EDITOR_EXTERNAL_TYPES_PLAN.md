@@ -155,7 +155,7 @@ TS 側の [`wasm_providers.ts:623`](../vscode-extension/src/wasm_providers.ts#L6
 `compare_wasm_frontend.ps1` の不変条件「**wasm は少なく報告してよいが、多く報告してはならない**」を破る。
 
 ⇒ **本計画の変更は加算のみ**とする：型は付くようになるが、診断は 1 件も増えない。
-そのために「読み込めた body」と「スタブ由来の body」を型検査が区別できる印が要る（#2 の手法）。
+そのために「読み込めた body」と「スタブ由来の body」を型検査が区別できるフラグが要る（#2 の手法）。
 
 ### D-2. 解決規則を TypeScript に置かない
 
@@ -233,9 +233,9 @@ JSON 化した AST を第 2 の表現として持つと、AST に variant を足
      （`parse_import_stmt` / `parse_from_import_stmt` / `parse_cpp_import_syntax`）が
      すべてそこを通るようにした。優先順は **ホスト由来 → 同梱 py → 空**で、CLI と逆にならない。
      スタブ本文は**同じ Arrow パーサ**で読む（D-3）。`node_counter` は親と共有する。
-  4. **D-1 の印は「editor では import が 1 つでもあれば不完全」**という形にした
+  4. **D-1 のフラグは「editor では import が 1 つでもあれば不完全」**という形にした
      （`has_unloaded_import` に `#[cfg(feature = "editor")]` のアームを足す）。
-     AST にもスタブ表にも印を持たせずに済み、しかも**正確**: editor の body は
+     AST にもスタブ表にもフラグを持たせずに済み、しかも**正確**: editor の body は
      「空」か「スタブ由来」のどちらかで、実読み込みは決して起きない。
      import が無いファイルは従来どおり `false` なので検査範囲は狭まらない。
      ⚠ これは #7 が入れてしまった潜在的なずれの修正でもある（`import[py-int] math`
@@ -275,7 +275,7 @@ JSON 化した AST を第 2 の表現として持つと、AST に variant を足
 - **前提**: なし。
 - **手法** ✅ **実装済（2026-09-20）**:
   1. `--emit-stubs <file.ar>` を追加（`--compile` と同じ体裁）。パースだけで実行も型検査もしない。
-  2. 契約（鍵の形・置き場・マニフェスト）を `src/stub_manifest.rs` に置き、
+  2. 契約（鍵の形・領域・マニフェスト）を `src/stub_manifest.rs` に置き、
      **`--emit-stubs` と `stub_registry` が同じ定義を使う**（`crates/arrow-frontend` も `#[path]` で取り込む）。
      出力は `<source_dir>/.arrow-stubs/`。
   3. 書き出す前に `arrow_writable()` で **Arrow として書ける形**に整える。外部言語のスタブ AST は
@@ -289,7 +289,7 @@ JSON 化した AST を第 2 の表現として持つと、AST に variant を足
 
   | 症状 | 原因 | 直し方 |
   |---|---|---|
-  | `expected :, got ->` | `class X->X:` を書いていた。`->X` は**旧・正規表現版拡張**にコンストラクタの戻り値型を伝える印で Arrow の構文ではない | 両生成器（`partial_compiler` / `cs_assembly`）から落とした。現行拡張に読み手は 1 つも無い |
+  | `expected :, got ->` | `class X->X:` を書いていた。`->X` は**旧・正規表現版拡張**にコンストラクタの戻り値型を伝えるフラグで Arrow の構文ではない | 両生成器（`partial_compiler` / `cs_assembly`）から落とした。現行拡張に読み手は 1 つも無い |
   | `only traits are allowed as bases` | C# はインタフェースをクラス基底に並べるが Arrow は trait しか許さない | `--emit-stubs` 側で**同じスタブが trait 宣言していない基底を落とす**（読み手はどのみち辿れない） |
   | `expected :, got .` | .NET の**他アセンブリ参照型**だけが完全修飾名（`System.Windows.Controls.Orientation`） | `--emit-stubs` 側で最終セグメントへ平坦化。どちらの綴りでも不透明な名前なので意味は落ちない |
   | `'WpfApp.show' takes 0 argument(s) but 1 were given` | `generate_stub` が **`static` を落として**いた。`self` を取らないメソッドがインスタンスメソッドとして読み直され、先頭仮引数が `self` の席に吸収されて**引数の数が 1 つずれる** | `fn_stub` に `is_static` を通し `static fn` を書く |
@@ -445,11 +445,11 @@ JSON 化した AST を第 2 の表現として持つと、AST に variant を足
     CLI は「検索ディレクトリを全部見て空振りしたときだけ」同梱スタブを引く。
     エディタは検索ができないので**同梱スタブしか引けない**が、#2 でホストからスタブが来たら
     **そちらを優先する**（CLI と順序が逆にならないようにする）。
-  - **D-1 の印は #7 では不要**と判断した（起票時は「必要」と書いていた）。エディタの body は
+  - **D-1 のフラグは #7 では不要**と判断した（起票時は「必要」と書いていた）。エディタの body は
     **CLI の body の部分集合にしかならない**（CLI = `python_converter` ＋ 抽出器の補完、
     エディタ = 抽出器のみ）。`has_unloaded_import` が false に倒れる条件も
     「全 import の body が非空」で、エディタは CLI より空 body が多いので**先に倒れることはない**。
-    ⇒ ホストから任意のスタブが来る **#2 で初めて印が要る**。
+    ⇒ ホストから任意のスタブが来る **#2 で初めてフラグが要る**。
   - ⚠ 埋まるのは **`time` / `math` の 2 つだけ**。他の py モジュールは従来どおり型が付かない。
     「py が直った」と言わないこと。
   - ⚠ 対象はトップレベル 1 要素のモジュールのみ（`builtin_stub` の doc）。`os.path` は入らない。

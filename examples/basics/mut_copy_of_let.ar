@@ -1,6 +1,6 @@
-# mut_copy_of_let.ar — `let` の値を `mut` の変数へ写すと、写しは書ける
+# mut_copy_of_let.ar — `let` の値を `mut` の変数へ写すと、コピーは書ける
 #
-# `mut x = <let の値>` は深いコピーで、写しは不変の印を持たない（`copy()` と同じ）。元の `let` の値は変わらない。
+# `mut x = <let の値>` は深いコピーで、コピーは不変のフラグを持たない（`copy()` と同じ）。元の `let` の値は変わらない。
 
 class P:
     mut x: float

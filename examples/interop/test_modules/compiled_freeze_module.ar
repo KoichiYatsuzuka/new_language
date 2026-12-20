@@ -1,7 +1,7 @@
 # compiled_freeze_module.ar — compiled_freeze.ar のコンパイル済みの側（known_bugs.md #24）
 #
-# 関数の中の `freeze x` は `let x = x` と同じ結果（深い写しを不変にして `x` を束縛し直す）。生成コードも VM と同じ
-# `ar_bind_value`（`CopyFreeze`）を呼ぶので、`__freeze__` が写しで 1 回呼ばれ、呼んだ側の `mut` の値は凍らない。
+# 関数の中の `freeze x` は `let x = x` と同じ結果（ディープコピーを不変にして `x` を束縛し直す）。生成コードも VM と同じ
+# `ar_bind_value`（`CopyFreeze`）を呼ぶので、`__freeze__` がコピーで 1 回呼ばれ、呼んだ側の `mut` の値は凍らない。
 # ⚠ 以前の生成コードは `freeze` で何も出さず、`__freeze__` が呼ばれなかった（`freeze_hook(Mark(1))` が 1001 でなく 1）。
 
 class Mark:
@@ -10,12 +10,12 @@ class Mark:
     fn __freeze__(mut self) -> None:
         self.n = self.n + 1000
 
-# 仮引数を凍らせる: フックは写しで走り、呼んだ側の値は変わらない
+# 仮引数を凍らせる: フックはコピーで走り、呼んだ側の値は変わらない
 fn freeze_hook(mut m: Mark) -> int:
     freeze m
     return m.n
 
-# 凍らせた写しを返す: 呼んだ側の値と別の実体
+# 凍らせたコピーを返す: 呼んだ側の値と別の実体
 fn freeze_returns(mut m: Mark) -> Mark:
     freeze m
     return m

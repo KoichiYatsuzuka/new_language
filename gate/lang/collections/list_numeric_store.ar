@@ -2,12 +2,12 @@
 # （object_memory_plan.md D-16・2-4 の ②）
 #
 # 2-4 の ② で `list[float]` は `f64` の並び、`list[int]` は `i64` の並びで持つようにした。並びは作る所（リテラル・内包・型の
-# 付いた空の `[]`・戻り値・フィールド）で型検査が決め、連結・繰り返し・切り出し・写し・`sorted` は元の並びの種類を保つ。
-# 静的な型が広い写し（`list[Any]` / Union）に別の型の値を入れると、並びを `Value` の並びに広げて書く。このテストは:
+# 付いた空の `[]`・戻り値・フィールド）で型検査が決め、連結・繰り返し・切り出し・コピー・`sorted` は元の並びの種類を保つ。
+# 静的な型が広いコピー（`list[Any]` / Union）に別の型の値を入れると、並びを `Value` の並びに広げて書く。このテストは:
 # ① リテラル・型の付いた空の `[]`・内包・`return []`・フィールドの `list` を読み書きする（添字・`+=`・負の添字・`append`・`pop`）
 # ② 連結・繰り返し・切り出し・`sorted`・`in`・`==`・`sum` / `min` / `max`・`for`
-# ③ `list[float]` を `list[Any]` / Union の変数へ写して別の型を入れる（写しは広がり、元は変わらない）
-# ④ 写す道（`let` の束縛・`freeze`・凍らせた値の `mut` の写し・非同期タスクへ送る写し）と、写さない道（`mut` の引数）
+# ③ `list[float]` を `list[Any]` / Union の変数へ写して別の型を入れる（コピーは広がり、元は変わらない）
+# ④ 写す道（`let` の束縛・`freeze`・凍らせた値の `mut` のコピー・非同期タスクへ送るコピー）と、写さない道（`mut` の引数）
 # ⑤ 関数の局所変数の添字の読み書き（VM の速い道）と、広い型の写しへの添字代入（並びを広げる）
 # ⑥ 入れ子の `list[list[float]]`・`list[int]` の `[i] = ..`
 from ...lib.check import check_eq
@@ -68,7 +68,7 @@ let ints: list[int] = [3, 1, 2]
 check_eq(sorted(ints) + [9], [1, 2, 3, 9], "int lists sort and concatenate")
 check_eq(str(ints), "[3, 1, 2]", "display keeps the int form")
 
-# ③ 広い型の写しに別の型の値を入れる
+# ③ 広い型のコピーに別の型の値を入れる
 mut wide: list[Any] = f
 wide.append("s")
 wide.append(None)

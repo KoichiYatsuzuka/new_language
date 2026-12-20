@@ -11,7 +11,7 @@ mut q = m.Pair[float](0.0, 1.0, "q")
 check_eq(m.loop_float(q, 4), 8.0, "float fields of Pair[float]")
 mut h = m.Holder[str]("ab", 0, [])
 check_eq(m.loop_holder(h, 3), [3, 3, 2], "a str item, an int and a list[str] of Holder[str]")
-# VM から読むと同じ欄・コンパイル済みのメソッドを VM から呼ぶ
+# VM から読むと同じスロット・コンパイル済みのメソッドを VM から呼ぶ
 check_eq([p.a, p.b, p.name], [11, 5, "p"], "the VM reads the same fields")
 check_eq(h.tags, ["ab", "ab", "ab"], "the list field")
 check_eq(p.step(1), 7, "a compiled method called from the VM")

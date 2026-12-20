@@ -1,6 +1,6 @@
-# native_str_literals_async.ar — 非同期タスクの中で、コンパイル済みの関数が文字列のリテラルを置き場・欄へ書く（object_memory_plan.md 3-22 の ⅴ:
-# 箱は書くたびに作り、別のスレッドが作った箱も放す）。結果はタスクの後にメインスレッドで同じ関数を走らせて照らす。
-# ⚠ タスクより先にメインスレッドで同じメソッドを走らせると、VM でも文字列の箱が残る（open_bugs.md #53 の ②）ので、メインスレッドでは後で走らせる。
+# native_str_literals_async.ar — 非同期タスクの中で、コンパイル済みの関数が文字列のリテラルを領域・スロットへ書く（object_memory_plan.md 3-22 の ⅴ:
+# ボックスは書くたびに作り、別のスレッドが作ったボックスも放す）。結果はタスクの後にメインスレッドで同じ関数を走らせて照らす。
+# ⚠ タスクより先にメインスレッドで同じメソッドを走らせると、VM でも文字列のボックスが残る（open_bugs.md #53 の ②）ので、メインスレッドでは後で走らせる。
 import test_modules.native_str_literals_module as m
 from ..lib.check import check_eq
 

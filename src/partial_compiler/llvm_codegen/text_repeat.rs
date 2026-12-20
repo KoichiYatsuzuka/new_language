@@ -1,11 +1,11 @@
-// llvm_codegen/text_repeat.rs — `str * int` を一時の `str` の置き場へ書く（object_memory_plan.md 3-24 の ⅹⅹⅱ）。
+// llvm_codegen/text_repeat.rs — `str * int` を一時の `str` の領域へ書く（object_memory_plan.md 3-24 の ⅹⅹⅱ）。
 //
 // 連結の葉の `"x" * k` / `k * s`（文字列の辺の静的な型が `str`・数の辺が `int`）は、今まで汎用の演算（`CB_BINOP`）でハンドルを作り、連結が
-// ハンドルの部分として受けていた（`CB_STR_CONCAT_INTO_H` / `CB_STR_CONCAT`）。ここでは結果を一時の置き場へ書き（[`repeat_helper`] の
-// `@_ar_str_repeat_into`・箱は `@_ar_text_new`）、連結へ置き場のポインタの部分（種類 4）として渡す（`expr/ops.rs` の `concat_parts_ir_with`）。
-// - 文字列の辺の中身は `text_cmp.rs` の [`GenCtx::text_operand`]（リテラル・見るだけの値・ポインタで持つ置き場・ハンドルは借りる）
+// ハンドルの部分として受けていた（`CB_STR_CONCAT_INTO_H` / `CB_STR_CONCAT`）。ここでは結果を一時領域へ書き（[`repeat_helper`] の
+// `@_ar_str_repeat_into`・ボックスは `@_ar_text_new`）、連結へ領域のポインタの部分（種類 4）として渡す（`expr/ops.rs` の `concat_parts_ir_with`）。
+// - 文字列の辺の中身は `text_cmp.rs` の [`GenCtx::text_operand`]（リテラル・見るだけの値・ポインタで持つ領域・ハンドルは借りる）
 // - 評価の順は書いた順（`k * s` は数が先）
-// - 結果が 4 GiB 以上（掛け算のあふれも）なら今までの演算（`CB_MAKE_STR` で文字列の辺を作り直して `CB_BINOP`）で作り、置き場へ書く
+// - 結果が 4 GiB 以上（掛け算のあふれも）なら今までの演算（`CB_MAKE_STR` で文字列の辺を作り直して `CB_BINOP`）で作り、領域へ書く
 //   （field 150）。負の回数は空の文字列（CPython と同じ）
 
 use crate::ast::{BinOp, Expr};
@@ -31,7 +31,7 @@ impl GenCtx<'_> {
         None
     }
 
-    /// 一時の置き場 `slot`（空）へ `e`（[`Self::str_repeat_of`] の形）の結果を書く。当てはまらなければ何も出さずに `false`。
+    /// 一時領域 `slot`（空）へ `e`（[`Self::str_repeat_of`] の形）の結果を書く。当てはまらなければ何も出さずに `false`。
     pub(super) fn emit_str_repeat_into(&mut self, slot: &str, e: &Expr) -> bool {
         if self.terminated {
             return false;
@@ -74,8 +74,8 @@ impl GenCtx<'_> {
 
 /// 本体 `fn_defs` が `@_ar_str_repeat_into` を使えばその定義（`@_ar_text_new` を使う・[`super::text_ops`] より先に足すこと）。
 ///
-/// `@_ar_str_repeat_into(ptr 置き場, ptr 中身, i64 長さ, i64 回数) -> i1`: 中身を回数だけ並べた新しい箱を空の置き場へ置いて真。長さが負（空の
-/// 置き場・誤りが積まれている）なら何もせず真。結果が 4 GiB 以上なら何もせず偽（呼ぶ側が今までの演算で作る）。
+/// `@_ar_str_repeat_into(ptr 領域, ptr 中身, i64 長さ, i64 回数) -> i1`: 中身を回数だけ並べた新しいボックスを空の領域へ置いて真。長さが負（空の
+/// 領域・誤りが積まれている）なら何もせず真。結果が 4 GiB 以上なら何もせず偽（呼ぶ側が今までの演算で作る）。
 pub(super) fn repeat_helper(fn_defs: &str) -> String {
     use crate::shared_text::{TEXT_DATA_OFFSET, TEXT_HEAD_OFFSET, TEXT_USED_OFFSET};
     if !fn_defs.contains("@_ar_str_repeat_into(") {
@@ -86,7 +86,7 @@ pub(super) fn repeat_helper(fn_defs: &str) -> String {
         "
 declare {{ i64, i1 }} @llvm.umul.with.overflow.i64(i64, i64)
 
-; `str * int` を空の `str` の置き場へ書く（object_memory_plan.md 3-24 の ⅹⅹⅱ）
+; `str * int` を空の `str` の領域へ書く（object_memory_plan.md 3-24 の ⅹⅹⅱ）
 define internal i1 @_ar_str_repeat_into(ptr %slot, ptr %src, i64 %len, i64 %k) {{
 entry:
   %lneg = icmp slt i64 %len, 0

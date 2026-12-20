@@ -8,7 +8,7 @@
 #                  等値判定をクロージャで渡す方式にした。⇒ 型の制限が無くなった。
 #
 # ⚠ 禁止が残っているものは [dict_key_types_error.ar](dict_key_types_error.ar) を参照。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/dict_key_types.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/dict_key_types.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

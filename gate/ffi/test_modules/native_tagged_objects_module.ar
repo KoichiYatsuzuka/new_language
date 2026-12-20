@@ -1,4 +1,4 @@
-# native_tagged_objects_module.ar — 札つきの欄（`Any`・Union などのフィールド）へ作りたてのインスタンスと連結の `str` をポインタのまま移す
+# native_tagged_objects_module.ar — タグ付きのスロット（`Any`・Union などのフィールド）へ作りたてのインスタンスと連結の `str` をポインタのまま移す
 # （object_memory_plan.md 3-21 の ⅸ）。gate/ffi/native_tagged_objects.ar が読む
 
 class Node:
@@ -6,7 +6,7 @@ class Node:
     mut next: Union[Node, None]
     mut label: Union[str, None]
 
-    # `self` の札つきの欄へ書く
+    # `self` のタグ付きのスロットへ書く
     fn relabel(mut self, let k: int) -> None:
         self.label = "n" + str(self.v) + "-" + str(k)
         self.next = Node(k, None, None)
@@ -19,7 +19,7 @@ class Holder:
     mut any: Any
     mut either: Union[Node, str, None]
 
-# ポインタで受け取る `mut` 仮引数の欄へ周ごとに書く（前の値はインスタンス・文字列・None）
+# ポインタで受け取る `mut` 仮引数のスロットへ周ごとに書く（前の値はインスタンス・文字列・None）
 fn churn(mut h: Holder, let n: int) -> int:
     mut total = 0
     for i in range(n):
@@ -41,7 +41,7 @@ fn leaf_value(mut h: Holder, let v: int) -> int:
         return a.v
     return -1
 
-# ポインタで持つローカルの欄に鎖をつなぐ（後ろから作る・鎖の長さを数える）
+# ポインタで持つローカルのスロットに鎖をつなぐ（後ろから作る・鎖の長さを数える）
 fn chain(let n: int) -> list[int]:
     mut head = Node(0, None, "head")
     for i in range(n):
@@ -74,7 +74,7 @@ fn mark_all(mut xs: list[Node]) -> list[str]:
             labels.append(l)
     return labels
 
-# 連結の途中で例外が起きたら、欄は前の値のまま
+# 連結の途中で例外が起きたら、スロットは前の値のまま
 fn fail_midway(mut h: Holder, let xs: list[int]) -> Any:
     h.any = "before"
     try:
@@ -94,7 +94,7 @@ fn from_function(mut h: Holder) -> int:
         return e.v
     return -1
 
-# 欄から外す前の値をほかでも持っているとき（文字列は写さないので、参照を 1 つ手放すだけ・3-22 の ⅳ）
+# スロットから外す前の値をほかでも持っているとき（文字列は写さないので、参照を 1 つ手放すだけ・3-22 の ⅳ）
 fn shared_old(mut h: Holder, let n: int) -> list[str]:
     mut names: list[str] = []
     for i in range(n):

@@ -6,7 +6,7 @@
 # `except ForeignError` で捕まえられる（foreign_error_catch.ar）。⚠ 7-4 より前は `CsDll: …` の文字列で捕まえられなかった。
 # 実行には examples/interop/cs_interop_test/ArrowBridge_native.dll が要る（build_bridge.ps1）。
 # 対になる正例: cs_dll_generated.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/cs_dll_exception_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/cs_dll_exception_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[cs-dll] cs_interop_test.ArrowBridge as bridge

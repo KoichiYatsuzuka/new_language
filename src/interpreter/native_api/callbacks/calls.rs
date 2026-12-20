@@ -359,7 +359,7 @@ pub(super) extern "C" fn ar_call_method_m(
 ///
 /// VM の `CallMethodLocal` と同じく、名前は `&str` のまま振り分けへ渡し（検査はセルが空のときだけ・8-2 の `site_name`）、
 /// 組み込み型の受け手は `vm_method_call_other` と同じ手順（外部言語なら戻り値を宣言型と照合）で呼ぶ。
-/// セルの値は「名前を検査した」印（1）だけ。
+/// セルの値は「名前を検査した」フラグ（1）だけ。
 pub(super) extern "C" fn ar_call_method_ic(
     cell: *mut u64,
     obj_h: i64,
@@ -402,7 +402,7 @@ pub(super) extern "C" fn ar_call_method_fast(code: i32, obj_h: i64, args_ptr: *c
         let st = s.borrow();
         (st.clone_value(obj_h), st.interp_ptr)
     });
-    // `append`（受け手が静的にはリストと分からないとき）。⚠ 引数の値を取り出すが、ここで写した値なので欄は変わらない
+    // `append`（受け手が静的にはリストと分からないとき）。⚠ 引数の値を取り出すが、ここで写した値なのでスロットは変わらない
     if id == FastMethod::Append && n_args == 1 && !interp_ptr.is_null() {
         let interp = unsafe { &*interp_ptr };
         if let Some(v) = interp.method_fast(id, &obj, &mut [clone_value_at(unsafe { *args_ptr })]) {
@@ -503,8 +503,8 @@ fn arena_arg(st: &NativeCallState, raw: i64, lit: bool) -> Option<&Value> {
 }
 
 /// field 101（speed_plan.md 2-4）: `xs.append(v)`。受け手が `list` でなければ（静的な型と違う値）名前の入口へ渡す。
-/// 値の複製は VM と同じ（`copy_for_store`）。作りたての欄（`fresh`）の値は取り出すので、誰とも共有していなければ写さない。
-/// `fresh`: 0 = ふつうの値、1 = 作りたての値（欄から取り出す）、2 = 生成の式の結果（作りたてで、入れ子の値まで共有していなければ
+/// 値の複製は VM と同じ（`copy_for_store`）。作りたてのスロット（`fresh`）の値は取り出すので、誰とも共有していなければ写さない。
+/// `fresh`: 0 = ふつうの値、1 = 作りたての値（スロットから取り出す）、2 = 生成の式の結果（作りたてで、入れ子の値まで共有していなければ
 /// 格納の走査を省く・3-1 の ⅳ の ①。前の exe は 1 と同じに扱う）。
 pub(super) extern "C" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
     let (has_err, list, interp_ptr) = with_state(|s| {
@@ -549,20 +549,20 @@ fn push_value_into(
     items.borrow_mut().push(copied);
 }
 
-/// 生成コードが渡す欄のポインタ（`slot`・空でない）が持つ `list` の参照を足した写し（`Value::List`）。
+/// 生成コードが渡すスロットのポインタ（`slot`・空でない）が持つ `list` の参照を足したコピー（`Value::List`）。
 ///
 /// # Safety
-/// `slot` は、表で確かめた欄を持つクラスのインスタンスの、初期化済みの `list` の欄のポインタ（[`crate::interpreter::value::SlotKind::List`]）で、
+/// `slot` は、表で確かめたスロットを持つクラスのインスタンスの、初期化済みの `list` のスロットのポインタ（[`crate::interpreter::value::SlotKind::List`]）で、
 /// インスタンスは呼び出しの間生きていること（受け手のハンドルがアリーナにある）。
 unsafe fn list_at(slot: *const u8) -> crate::interpreter::value::ListRef {
     // SAFETY: 呼ぶ側の約束
     unsafe { (*(slot as *const crate::interpreter::value::ListRef)).clone() }
 }
 
-/// field 135（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(v)`（`f` は欄を持つクラスの `list` の欄）。`slot` が空でなければ
-/// 欄のポインタで、リストをアリーナに積まずに入れる（値の扱いは field 101 と同じ）。空なら `list_h`（生成コードが今までの読み出しで得た
-/// `<obj>.<f>` のハンドル）で field 101 と同じ。⚠ 写しの `__copy__` が利用者のコードを動かしうるので、欄のリストは参照を足して持つ
-/// （その間に欄が書き換えられても、入れる先は読んだときのリスト）。
+/// field 135（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(v)`（`f` はスロットを持つクラスの `list` のスロット）。`slot` が空でなければ
+/// スロットのポインタで、リストをアリーナに積まずに入れる（値の扱いは field 101 と同じ）。空なら `list_h`（生成コードが今までの読み出しで得た
+/// `<obj>.<f>` のハンドル）で field 101 と同じ。⚠ コピーの `__copy__` が利用者のコードを動かしうるので、スロットのリストは参照を足して持つ
+/// （その間にスロットが書き換えられても、入れる先は読んだときのリスト）。
 pub(super) extern "C" fn ar_list_push_at(slot: *const u8, list_h: i64, item_h: i64, fresh: i32) {
     if slot.is_null() {
         return ar_list_push(list_h, item_h, fresh);
@@ -572,7 +572,7 @@ pub(super) extern "C" fn ar_list_push_at(slot: *const u8, list_h: i64, item_h: i
         (st.error.is_some(), st.interp_ptr)
     });
     if has_err { return; }
-    // SAFETY: 生成コードは表で確かめたブロックの、初期化の印が立った `list` の欄だけを渡す
+    // SAFETY: 生成コードは表で確かめたブロックの、初期化のフラグが立った `list` のスロットだけを渡す
     let items = unsafe { list_at(slot) };
     if interp_ptr.is_null() {
         let lh = push_handle(Value::List(items));
@@ -585,10 +585,10 @@ pub(super) extern "C" fn ar_list_push_at(slot: *const u8, list_h: i64, item_h: i
 
 /// field 146（object_memory_plan.md 3-10 の ⅴ）: `xs.append(C(..))` / `x.f.append(C(..))`（`xs` は `list[C]`）で、生成コードがアリーナに
 /// 積まずに作ったインスタンスの持っているポインタ `p` の参照を受け取って入れる（参照の数は変えない・生成コードは以後 `p` を持たない）。
-/// 値の扱いは field 101 / 135 に生成の結果（2）を渡したときと同じ。`slot` が空でなければ欄のポインタ（field 135）、空なら `list_h`（field 101）。
+/// 値の扱いは field 101 / 135 に生成の結果（2）を渡したときと同じ。`slot` が空でなければスロットのポインタ（field 135）、空なら `list_h`（field 101）。
 /// 誤りが積まれていれば何もせずに参照を放す。
 /// field 147（object_memory_plan.md 3-10 の ⅺ）: インスタンスのポインタ `p`（生きている物・参照は受け取らない）の値を、VM のフィールドへの
-/// 格納と同じ規則で写し（`Interpreter::store_copy`・変数の値は誰かが持つので写す）、写しの持っているポインタを返す。インタープリターの状態は
+/// 格納と同じ規則でコピー（`Interpreter::store_copy`・変数の値は誰かが持つので写す）、コピーの持っているポインタを返す。インタープリターの状態は
 /// 使わない。誤りが積まれていれば何もせずに空（生成コードは今までの道へ回り、そこで何もしない）。
 pub(super) extern "C" fn ar_copy_for_store(p: *mut u64) -> *mut u64 {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
@@ -606,9 +606,9 @@ pub(super) extern "C" fn ar_copy_for_store(p: *mut u64) -> *mut u64 {
 }
 
 /// field 160（object_memory_plan.md 3-14 の ⅲ）: 生成の引数の、ポインタで持つ数の `list` のローカルのブロックのポインタ `p`（生きている物・参照は受け取らない）
-/// の写しを作り、持っているポインタを返す。合成した `__init__` がその引数を `list` の欄へ格納するときの値と同じ: 名前の値は誰かが持つので、束縛
-/// （`let` の仮引数へ `mut` の値）か格納（共有している値）のどちらかが写す（`Interpreter::store_auto_init`）。数の並びは `__copy__` も凍った印も
-/// 持たないので、写しは `deep_copy_unfrozen`（`copy_value_uncounted` の既定の道）と同じ。インタープリターの状態は使わない。誤りが積まれていれば
+/// のコピーを作り、持っているポインタを返す。合成した `__init__` がその引数を `list` のスロットへ格納するときの値と同じ: 名前の値は誰かが持つので、束縛
+/// （`let` の仮引数へ `mut` の値）か格納（共有している値）のどちらかが写す（`Interpreter::store_auto_init`）。数の並びは `__copy__` も凍ったフラグも
+/// 持たないので、コピーは `deep_copy_unfrozen`（`copy_value_uncounted` の既定の道）と同じ。インタープリターの状態は使わない。誤りが積まれていれば
 /// 何もせずに空（生成コードは今までの道へ回り、そこで何もしない）。写しきれなければ（メモリ不足）同じ文面の誤りを積んで空。
 pub(super) extern "C" fn ar_copy_num_list(p: *mut u64) -> *mut u64 {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
@@ -641,14 +641,14 @@ pub(super) extern "C" fn ar_alloc_list(elem: i32, cap: i64) -> *mut u64 {
     crate::interpreter::value::ListRef::from_data(data).into_block()
 }
 
-/// 実行時の欄 29（object_memory_plan.md 3-23 の ⅴ）: 組み込みの `list` の型記述子のポインタ（`SharedColl::from_data` がブロックのバイト 8〜15 へ書くもの）。
+/// 実行時のエントリ 29（object_memory_plan.md 3-23 の ⅴ）: 組み込みの `list` の型記述子のポインタ（`SharedColl::from_data` がブロックのバイト 8〜15 へ書くもの）。
 /// 生成コードの `ar_init_runtime` が 1 度だけ呼ぶ。インタープリターの状態は使わない。
 pub(super) extern "C" fn ar_list_desc() -> usize {
     crate::interpreter::value::list_block::desc_addr()
 }
 
-/// 実行時の欄 30（object_memory_plan.md 3-24 の ⅱ）: インスタンスのポインタ `p`（生きている物・参照は受け取らない）を `let self` の受け手として
-/// 写し（`ar_deep_copy` と同じ `Interpreter::deep_copy_value`・共有している物は写さずに参照を 1 つ足す）、持っているポインタを返す。インタープリターの
+/// 実行時のエントリ 30（object_memory_plan.md 3-24 の ⅱ）: インスタンスのポインタ `p`（生きている物・参照は受け取らない）を `let self` の受け手として
+/// コピー（`ar_deep_copy` と同じ `Interpreter::deep_copy_value`・共有している物は写さずに参照を 1 つ足す）、持っているポインタを返す。インタープリターの
 /// 状態は使わない。誤りが積まれていれば何もせずに空（生成コードは今までの `CB_BORROW_OR_COPY` へ回る）。
 pub(super) extern "C" fn ar_copy_let_self(p: *mut u64) -> *mut u64 {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
@@ -666,21 +666,21 @@ pub(super) extern "C" fn ar_copy_let_self(p: *mut u64) -> *mut u64 {
     }
 }
 
-/// 実行時の欄 31（object_memory_plan.md 3-24 の ⅹⅳ）: ポインタで持つ `list[str]` のローカルの置き場 `slot`（ブロックのポインタを 8 バイトで持つ）へ、`str` の
-/// 置き場 `text` の文字列を足す（`text` は空にする・参照は `list` へ移る）。足したら（誤りが積まれていて捨てたときも）真。`list` を
+/// 実行時のエントリ 31（object_memory_plan.md 3-24 の ⅹⅳ）: ポインタで持つ `list[str]` のローカルの領域 `slot`（ブロックのポインタを 8 バイトで持つ）へ、`str` の
+/// 領域 `text` の文字列を足す（`text` は空にする・参照は `list` へ移る）。足したら（誤りが積まれていて捨てたときも）真。`list` を
 /// 書けない（借用中）・値の並びでないなら何もせずに偽（`text` はそのまま・生成コードは今までの `CB_PUSH_TEXT` へ回る）。インタープリターの
-/// 状態は誤りの印だけを見る。
+/// 状態は誤りのフラグだけを見る。
 pub(super) extern "C" fn ar_list_push_text(slot: *const u8, text: *mut u8) -> i32 {
     type StrSlot = Option<crate::shared_text::SharedText>;
     if with_state(|s| s.borrow().error.is_some()) {
-        // SAFETY: 生成コードの `str` の置き場。誤りが積まれていれば今までの `CB_PUSH_TEXT` と同じく捨てる
+        // SAFETY: 生成コードの `str` の領域。誤りが積まれていれば今までの `CB_PUSH_TEXT` と同じく捨てる
         drop(unsafe { std::ptr::replace(text.cast::<StrSlot>(), None) });
         return 1;
     }
-    // SAFETY: 生成コードはブロックのポインタが空でない置き場だけを渡す（`ListRef` はブロックのポインタ 8 バイト）
+    // SAFETY: 生成コードはブロックのポインタが空でない領域だけを渡す（`ListRef` はブロックのポインタ 8 バイト）
     let items = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
     let Ok(mut w) = items.try_borrow_mut() else { return 0 };
-    // SAFETY: 上と同じ `str` の置き場
+    // SAFETY: 上と同じ `str` の領域
     let Some(t) = (unsafe { std::ptr::replace(text.cast::<StrSlot>(), None) }) else { return 1 };
     match w.try_push(Value::Str(t)) {
         Ok(()) => 1,
@@ -693,39 +693,39 @@ pub(super) extern "C" fn ar_list_push_text(slot: *const u8, text: *mut u8) -> i3
     }
 }
 
-/// 実行時の欄 32（object_memory_plan.md 3-24 の ⅹⅳ）: ポインタで持つ `list` の置き場 `slot` の長さ。置き場が空・`list` を読めない（書くために
+/// 実行時のエントリ 32（object_memory_plan.md 3-24 の ⅹⅳ）: ポインタで持つ `list` の領域 `slot` の長さ。領域が空・`list` を読めない（書くために
 /// 借りられている）なら -1（生成コードは今までの `CB_LEN` へ回る）。インタープリターの状態は使わない。
 pub(super) extern "C" fn ar_list_len(slot: *const u8) -> i64 {
     if slot.is_null() {
         return -1;
     }
-    // SAFETY: 生成コードはブロックのポインタを持つ置き場だけを渡す（`ListRef` はブロックのポインタ 8 バイト）
+    // SAFETY: 生成コードはブロックのポインタを持つ領域だけを渡す（`ListRef` はブロックのポインタ 8 バイト）
     let items = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
     items.try_borrow().map_or(-1, |r| r.len() as i64)
 }
 
-/// 実行時の欄 33（object_memory_plan.md 3-24 の ⅹⅴ）: `set[int]` の名前のブロックの借りたポインタを持つ置き場 `slot`（`dict_inline.rs` の `%_dpN`）
+/// 実行時のエントリ 33（object_memory_plan.md 3-24 の ⅹⅴ）: `set[int]` の名前のブロックの借りたポインタを持つ領域 `slot`（`dict_inline.rs` の `%_dpN`）
 /// の `set` へ整数 `n` を足す（`set_add_borrowed`・field 162 `set_add_num` と同じ道）。足したら（誤りが積まれていて何もしないときも）真。
-/// 置き場が空・決まらないなら偽（生成コードは今までの `CB_SET_ADD_NUM` へ回る）。インタープリターの状態は誤りの印だけを見る。
+/// 領域が空・決まらないなら偽（生成コードは今までの `CB_SET_ADD_NUM` へ回る）。インタープリターの状態は誤りのフラグだけを見る。
 pub(super) extern "C" fn ar_set_add_num_at(slot: *const u8, n: i64) -> i32 {
     if with_state(|s| s.borrow().error.is_some()) {
         return 1;
     }
-    // SAFETY: 置き場は生成コードの `ptr` 8 バイト（ブロックの借りたポインタか空）
+    // SAFETY: 領域は生成コードの `ptr` 8 バイト（ブロックの借りたポインタか空）
     if unsafe { *(slot as *const *const u8) }.is_null() {
         return 0;
     }
-    // SAFETY: 空でない置き場は、名前のハンドルが生かしている `set` のブロックのポインタ（`SetRef` はブロックのポインタ 8 バイト）
+    // SAFETY: 空でない領域は、名前のハンドルが生かしている `set` のブロックのポインタ（`SetRef` はブロックのポインタ 8 バイト）
     let items = unsafe { &*(slot as *const crate::interpreter::SetRef) };
     i32::from(crate::interpreter::set_add_borrowed(items, &Value::Int(n)))
 }
 
-/// 実行時の欄 34（object_memory_plan.md 3-24 の ⅹⅴ）: 上の置き場の `set[str]` へ、`str` の置き場 `text` の文字列を足す（`text` は空にする）。
-/// 足したら（誤りが積まれていて捨てたときも）真。置き場が空・決まらないなら偽（`text` はそのまま・生成コードは今までの `CB_PUSH_TEXT` へ回る）。
+/// 実行時のエントリ 34（object_memory_plan.md 3-24 の ⅹⅴ）: 上の領域の `set[str]` へ、`str` の領域 `text` の文字列を足す（`text` は空にする）。
+/// 足したら（誤りが積まれていて捨てたときも）真。領域が空・決まらないなら偽（`text` はそのまま・生成コードは今までの `CB_PUSH_TEXT` へ回る）。
 pub(super) extern "C" fn ar_set_add_text_at(slot: *const u8, text: *mut u8) -> i32 {
     type StrSlot = Option<crate::shared_text::SharedText>;
     if with_state(|s| s.borrow().error.is_some()) {
-        // SAFETY: 生成コードの `str` の置き場。誤りが積まれていれば今までの `CB_PUSH_TEXT` と同じく捨てる
+        // SAFETY: 生成コードの `str` の領域。誤りが積まれていれば今までの `CB_PUSH_TEXT` と同じく捨てる
         drop(unsafe { std::ptr::replace(text.cast::<StrSlot>(), None) });
         return 1;
     }
@@ -735,7 +735,7 @@ pub(super) extern "C" fn ar_set_add_text_at(slot: *const u8, text: *mut u8) -> i
     }
     // SAFETY: 上と同じ
     let items = unsafe { &*(slot as *const crate::interpreter::SetRef) };
-    // SAFETY: 上と同じ `str` の置き場
+    // SAFETY: 上と同じ `str` の領域
     let Some(t) = (unsafe { std::ptr::replace(text.cast::<StrSlot>(), None) }) else { return 1 };
     let v = Value::Str(t);
     if crate::interpreter::set_add_borrowed(items, &v) {
@@ -760,7 +760,7 @@ pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mu
                 Some(Value::List(rc)) => Some(rc.clone()),
                 _ => None,
             },
-            // SAFETY: 生成コードは表で確かめたブロックの、初期化の印が立った `list` の欄だけを渡す
+            // SAFETY: 生成コードは表で確かめたブロックの、初期化のフラグが立った `list` のスロットだけを渡す
             false => Some(unsafe { list_at(slot) }),
         };
         (st.error.is_some(), list, st.interp_ptr)
@@ -782,7 +782,7 @@ pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mu
     }
 }
 
-/// field 102（speed_plan.md 2-4）: `xs.append(<数>)`。数を箱に入れずに受け、何も積まない。
+/// field 102（speed_plan.md 2-4）: `xs.append(<数>)`。数をボックスに入れずに受け、何も積まない。
 pub(super) extern "C" fn ar_list_push_num(list_h: i64, bits: i64, kind: i32) {
     let v = || if kind == 1 { Value::Float(f64::from_bits(bits as u64)) } else { Value::Int(bits) };
     let done = with_state(|s| {
@@ -802,8 +802,8 @@ pub(super) extern "C" fn ar_list_push_num(list_h: i64, bits: i64, kind: i32) {
     }
 }
 
-/// field 162（object_memory_plan.md 3-14 の ⅸ）: `s.add(<int>)`（受け手が静的に `set`）。数を箱に入れずに足し、アリーナに何も積まない
-/// （`CALL_METHOD_FAST` は数の箱と、結果の `None` を返すので積む箇所に数えられ、ループの周ごとの巻き戻しを呼んでいた）。
+/// field 162（object_memory_plan.md 3-14 の ⅸ）: `s.add(<int>)`（受け手が静的に `set`）。数をボックスに入れずに足し、アリーナに何も積まない
+/// （`CALL_METHOD_FAST` は数のボックスと、結果の `None` を返すので積む箇所に数えられ、ループの周ごとの巻き戻しを呼んでいた）。
 /// 足し方は VM の `s.add(v)` の速い道（`method_fast_borrowed`）と同じ。決まらなければ（受け手が `set` でない・借りられない）
 /// 数を積んで名前の呼び出しへ（field 102 の遅い道と同じ）。
 pub(super) extern "C" fn ar_set_add_num(set_h: i64, n: i64) {
@@ -824,8 +824,8 @@ pub(super) extern "C" fn ar_set_add_num(set_h: i64, n: i64) {
     }
 }
 
-/// field 134（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(<数>)`（`f` は欄を持つクラスの `list` の欄）。`slot` が空でなければ
-/// 欄のポインタで、リストをアリーナに積まずに数を入れる。空なら `list_h`（今までの読み出しで得たハンドル）で field 102 と同じ。
+/// field 134（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(<数>)`（`f` はスロットを持つクラスの `list` のスロット）。`slot` が空でなければ
+/// スロットのポインタで、リストをアリーナに積まずに数を入れる。空なら `list_h`（今までの読み出しで得たハンドル）で field 102 と同じ。
 /// 並びに入らない数（型の穴）は、リストを積んで名前の呼び出しへ（field 102 と同じく、そちらが誤りにする）。
 pub(super) extern "C" fn ar_list_push_num_at(slot: *const u8, list_h: i64, bits: i64, kind: i32) {
     if slot.is_null() {
@@ -836,7 +836,7 @@ pub(super) extern "C" fn ar_list_push_num_at(slot: *const u8, list_h: i64, bits:
         if s.borrow().error.is_some() {
             return true;
         }
-        // SAFETY: 生成コードは表で確かめたブロックの、初期化の印が立った `list` の欄だけを渡す。数を入れるだけで利用者のコードは動かない
+        // SAFETY: 生成コードは表で確かめたブロックの、初期化のフラグが立った `list` のスロットだけを渡す。数を入れるだけで利用者のコードは動かない
         let items = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
         items.borrow_mut().try_push(v()).is_ok()
     });
@@ -955,7 +955,7 @@ pub(super) fn call_method_common(
                             all_args.push(h);
                         } else if param_let && mask_arg_is_mut(mask, i) {
                             copied_from.get_or_insert_with(arena_len);
-                            // 作りたての印の付いた引数は、欄の 1 個を数えずに共有を判定する（2-4。写さなければ同じ欄を渡す）
+                            // 作りたてのフラグの付いた引数は、スロットの 1 個を数えずに共有を判定する（2-4。写さなければ同じスロットを渡す）
                             let is_fresh = i < 31 && fresh & (1 << (i + 1)) != 0 && h >= crate::interpreter::native_api::INT_CACHE_BASE as i64;
                             let val = clone_value_at(h);
                             let copied = if is_fresh {
@@ -992,7 +992,7 @@ pub(super) fn call_method_common(
             let Some(m) = native.filter(|m| m.fn_ptr == ptr) else { unreachable!("`ptr` comes from `native`") };
             let class = inst_rc.borrow().class().clone();
             let prev = unsafe { &mut *interp_ptr }.enter_native_method(m.globals, class);
-            // SAFETY: `all_args[0]` は `blk` の受け手のハンドルで、アリーナの欄が呼び出しの間生かす
+            // SAFETY: `all_args[0]` は `blk` の受け手のハンドルで、アリーナのスロットが呼び出しの間生かす
             let r = unsafe { crate::interpreter::native_api::call_native_entry(m, &all_args, blk) };
             unsafe { &mut *interp_ptr }.leave_native_method(prev);
             return match copied_from {

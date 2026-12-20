@@ -6,7 +6,7 @@
 #     戻ると例外が消えた（`after_i` が `-1` を返す・`after_s` が `None` を返す・`after_m` が `v = 99` を書く・#28 ②）
 #   - `float` を返す関数に `raise` があると clang が落ち、モジュール全体の DLL が作られなかった（#27）
 # 今は `raise` が例外をスレッドの状態に積み、インタープリタの入口と、直接呼んだ後の生成コードが状態を見る。
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ結果になること。
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ結果になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/compiled_raise_module.ar
 #      cargo run --release -- --compile examples/interop/test_modules/compiled_raise_float_module.ar
 #   2. cargo run --release -- examples/interop/compiled_raise.ar
@@ -18,7 +18,7 @@ from ..lib.check import check_eq
 import test_modules.compiled_raise_module as m
 import test_modules.compiled_raise_float_module as mf
 
-# ── VM（この本体の写し） ─────────────────────────────────────────────────────
+# ── VM（この本体のコピー） ─────────────────────────────────────────────────────
 class Box:
     mut v: int
 

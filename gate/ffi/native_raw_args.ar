@@ -39,7 +39,7 @@ check_eq(d.checked(400), 401, "a call after the exception")
 let frozen = m.Acc(70000, 1.0, "f")
 check_eq(frozen.peek(1000), 71000, "a let self method on a let receiver")
 
-# 欄を読まないメソッド
+# スロットを読まないメソッド
 let k = m.Calc(0)
 mut s = 0
 for i in range(200):
@@ -58,7 +58,7 @@ for x in made:
     wt += x.w
 check_eq([tot, wt], [499 * 500 // 2 * 1000, 499.0 * 500.0 / 4.0], "constructions with raw arguments")
 
-# 欄を持たないクラス（受け手のブロックを受け取らない入口）
+# スロットを持たないクラス（受け手のブロックを受け取らない入口）
 let pu = m.Pure()
 mut tr = 0
 for i in range(100):

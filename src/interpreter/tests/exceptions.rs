@@ -436,7 +436,7 @@ fn test_ffi_exceptions_are_catchable() {
     assert!(matches!(v, Value::Int(3)), "{v:?}");
 }
 
-/// ブリッジが返す内部エラーの文字列が、組み込みの例外の一覧から例外になる（7-4。以前は写しの表 `CATCHABLE` に
+/// ブリッジが返す内部エラーの文字列が、組み込みの例外の一覧から例外になる（7-4。以前はコピーの表 `CATCHABLE` に
 /// `FfiTypeError` / `ForeignError` が無く、`except` で捕まえられなかった）。
 #[test]
 fn test_bridge_error_strings_become_exceptions() {

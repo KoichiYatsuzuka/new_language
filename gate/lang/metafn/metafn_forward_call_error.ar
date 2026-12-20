@@ -14,7 +14,7 @@
 #              only sees metafunctions declared above the call (move the call below the
 #              declaration)
 #     at ...metafn_forward_call_error.ar:18:6
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_forward_call_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_forward_call_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: placing metafunction 'greet' is called before it"
 

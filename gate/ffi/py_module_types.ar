@@ -9,7 +9,7 @@
 # 別のモジュールの同名クラス（kennel の `Dog`）は別の型。
 # ⚠ インスタンスは CPython の物なので `mut` で受ける（D-3）。
 # ⚠ ほかのモジュールの基底へは、そのモジュールもプログラムが import しているときだけたどれる（型の表はモジュールごと）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_module_types.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_module_types.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

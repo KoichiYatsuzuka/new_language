@@ -47,7 +47,7 @@ class P:
     fn total(let self) -> float:
         return self.x + self.y
 
-# `__copy__` を持つ: `mut` の値を `let` で受ける写しが `__copy__` を呼ぶ（平たくして渡すと呼ばれない）
+# `__copy__` を持つ: `mut` の値を `let` で受けるコピーが `__copy__` を呼ぶ（平たくして渡すと呼ばれない）
 class C:
     mut x: float
 

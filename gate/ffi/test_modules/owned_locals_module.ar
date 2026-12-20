@@ -8,7 +8,7 @@ class P:
     mut x: float
     mut y: float
 
-# 欄を持つクラス（文字列のフィールドがある）
+# スロットを持つクラス（文字列のフィールドがある）
 class Tagged:
     mut n: int
     mut name: str
@@ -55,7 +55,7 @@ fn caught(let n: int) -> float:
     except ValueError as e:
         return -1.0
 
-# 欄を持つクラスの数のフィールド・自前の `__init__`
+# スロットを持つクラスの数のフィールド・自前の `__init__`
 fn mixed(let n: int) -> float:
     mut t = Tagged(n, "t")
     t.n += 5

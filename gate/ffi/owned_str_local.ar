@@ -1,5 +1,5 @@
 # owned_str_local.ar — ポインタで持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）
-# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る（文字列の箱も数える）。
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る（文字列のボックスも数える）。
 import test_modules.owned_str_local_module as m
 from ..lib.check import check_eq
 

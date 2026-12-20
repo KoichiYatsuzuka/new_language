@@ -184,7 +184,7 @@ clippy は **`cargo clippy` 50 件**・**`--all-targets` 65 件**（差は `benc
 | [scan_examples.ps1](../scripts/scan_examples.ps1) | `gate/` の正常系（既定・2026-11-23 から）か、`-Root examples` で例題を、タイムアウト付きで実行し、失敗のみ理由付きで列挙。落ちたら exit 1。**前段で `test_build_gate.ps1` を呼ぶ**（`-SkipTestBuild` で飛ばせる） |
 | [test_build_gate.ps1](../scripts/test_build_gate.ps1) | **`cargo test`（debug）がビルドできるか**だけを見る（`cargo test --no-run`・合否は見ない）。2026-09-20 新設。⚠⚠ `vm/compiler/mod.rs` の `storage_operands` は `cfg(debug_assertions)` なので **release には存在せず**、他のゲートは全部 `target/release` を見る ⇒ **`Op` の登録を忘れても全ゲートが緑のまま `cargo test` だけがビルド不能**になる（`15aa677` で 73 コミット・`c06254f`/`8c61d07` で 8 コミット見逃した）。⚠ **`cargo test --release` は網にならない**（強制点がコンパイルされない）。`scan_examples` / `force_gate` が前段で自動実行する。2026-10-15 から**評価コア**（`cargo check --no-default-features`・`target/nodefault`・警告は抑える）も見る（ffi_value_exchange_plan.md 7-7。`native` 限定のモジュールを条件なしで参照すると、ここだけ壊れて誰も気づかなかった） |
 | [dump_native_ir.ps1](../scripts/dump_native_ir.ps1) | 代表 6 モジュールの生成 LLVM IR を保存（`.arc`/`.ars` は退避・復元） |
-| [check_native_ir_abi.ps1](../scripts/check_native_ir_abi.ps1) | 例題の .arc の元を %TEMP% の写しで全部コンパイルし直し、IR の直接呼び出しの型が定義と一致するか（`native_ir_abi_check.py`）と DLL が埋め込まれたかを見る（native_object_access_plan.md 4-1。⚠ 型の違う直接呼び出しは clang が通す） |
+| [check_native_ir_abi.ps1](../scripts/check_native_ir_abi.ps1) | 例題の .arc の元を %TEMP% のコピーで全部コンパイルし直し、IR の直接呼び出しの型が定義と一致するか（`native_ir_abi_check.py`）と DLL が埋め込まれたかを見る（native_object_access_plan.md 4-1。⚠ 型の違う直接呼び出しは clang が通す） |
 | [annot_diff.ps1](../scripts/annot_diff.ps1) / [annot_unresolved.ps1](../scripts/annot_unresolved.ps1) | 注釈の充填状況・binop 特化の内訳・`Unresolved` の発生源／その全例題集計（式種別ごと） |
 | [ab_bench.ps1](../scripts/ab_bench.ps1) | 2 つの `arrow.exe` を**交互実行**して経過時間を比較（`-A head.exe -B new.exe`）。#2b で新設・**#38 で非同期読み化**。異常終了／タイムアウト（`-TimeoutSec` 既定 180）／不在パスは**値を出さず理由を表示**する（黙って速い値を出さない）。⚠ `powershell -File` 経由だと `-Scripts a,b,c` が 1 要素に潰れるので `-Command` で呼ぶ |
 | [ab_bench_modes.ps1](../scripts/ab_bench_modes.ps1) | **実行モード別**の A/B 計測（#47 で新設）。非コンパイル／コンパイル済み native／C DLL の 3 経路を交互実行し、スクリプトが出す `METRIC <name> <secs>` を解析する（プロセス経過時間ではないので起動・DLL ロード・setup を計測から外せる）。`CHECKSUM` を A/B で突き合わせ、食い違えば値を出さず警告。⚠ native モードは**測る側のバイナリで `--compile` し直す**（.arc の形式がブランチ間で違う） |
@@ -487,7 +487,7 @@ cargo run -- <file.ar>              # フォールバックは無い。載らな
 
 ## 4. Phase R — AST 解決層 ＋ フレーム/slot ランタイム（**共有基盤・本命**）　【✅ R1/R3/R4/codegen 消費 完了。R2-c は**ブロック中**（消費者不在）・R0-A(#12b) は**保留**】
 
-「AST 展開時に、静的に決まる参照を slot / オフセット / 解決済みターゲットへ落とし、決まらない所は `Dynamic` 印」。
+「AST 展開時に、静的に決まる参照を slot / オフセット / 解決済みターゲットへ落とし、決まらない所は `Dynamic` フラグ」。
 解釈経路・ネイティブ codegen の**両方**がこの解決結果を消費する。
 
 ### 4.1 成果物の表現

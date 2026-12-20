@@ -113,7 +113,7 @@ pub struct AstAnnotations {
     /// 複製しない（`let` の値は誰からも書き換わらないので、共有しても観測できない）。
     /// ⚠ **載っていない式は今までどおり複製する**（合成した AST・未採番は遅いが正しい側へ倒れる）。
     immutable_paths: std::collections::HashSet<u32>,
-    /// 呼び出しごとの「**受け手・ほかの引数と重ならない引数**」の印（Call の node_id → bit i = 位置引数 i・
+    /// 呼び出しごとの「**受け手・ほかの引数と重ならない引数**」のフラグ（Call の node_id → bit i = 位置引数 i・
     /// copy_alloc_speed_plan.md 4-6）。同じ変数を根にした属性だけの経路で、途中で別のフィールドへ分かれるもの
     /// （`self.pos.mix(self.vel)` の `self.vel`）。呼ばれた関数が自分の `mut` 仮引数だけを書き換えるなら、
     /// こういう引数は `let` 仮引数で受けても複製しなくてよい。⚠ 載っていない呼び出しは今までどおり複製する。
@@ -123,7 +123,7 @@ pub struct AstAnnotations {
     /// 数・真偽値の文字どおりの値のときだけ載る。⚠ 呼ぶたびに既定値を評価しても値は同じなので、結果は省いたときと同じ。
     baked_defaults: HashMap<u32, Vec<crate::ast::ConstLit>>,
     /// 束縛で何もしない呼び出し（Call の node_id・call_speed_plan.md 5-4）: 呼び先が静的に決まり、どの引数も数・真偽値・文字列で、
-    /// 仮引数の型と同じ（`float` の仮引数への `int` の昇格も無い）。写し（`let` / `mut`）・キャスト・Python の物の確かめが要らない。
+    /// 仮引数の型と同じ（`float` の仮引数への `int` の昇格も無い）。コピー（`let` / `mut`）・キャスト・Python の物の確かめが要らない。
     /// ⚠ 実行時はこれを信じて引数の走査と束縛のループを飛ばす（debug ビルドは今までの確かめと突き合わせる・利用者の決定 2026-11-29）。
     trivial_binds: std::collections::HashSet<u32>,
     /// **`new_type` の値を基の型の値として入れる式**（object_memory_plan.md D-17・2-9）: 基の型（か、連鎖の途中の祖先）を期待する所
@@ -131,14 +131,14 @@ pub struct AstAnnotations {
     /// `new_type` は値の部分の並びが基の型と同じサブクラスなので、そこには値の部分を入れ、親の型の値として読む。
     /// 段数 `0` は根の組み込みの型（`float` / `int` / `str` / `list[int]` …）の値（包みの `value` を取り出す）、`n` > 0 は
     /// `n` 段上のクラス（連鎖の途中の `new_type` か、根のクラス）のインスタンスとして入れる（同じフィールドで作り直す）。
-    /// ⚠ 印は入れる所の静的な型で付ける（並びの種類では決めない: `list[Any]` へ写した直後の `list` も数の並びのことがあり、
+    /// ⚠ フラグは入れる所の静的な型で付ける（並びの種類では決めない: `list[Any]` へ写した直後の `list` も数の並びのことがあり、
     /// そこへ入れる `Meter` は `Meter` のまま残す）。VM は `Op::NewTypeValue`、ツリーウォークは評価の後で
-    /// [`crate::interpreter::Interpreter::new_type_value`] を呼ぶ。生成コードはこの印を持つ関数をコンパイルしない。
+    /// [`crate::interpreter::Interpreter::new_type_value`] を呼ぶ。生成コードはこのフラグを持つ関数をコンパイルしない。
     as_base: HashMap<u32, u8>,
     /// **`uint` の値を `int` にしてから使う式**（open_bugs.md #1・2026-12-13 の利用者の決定「uint は暗黙に int へキャストでき、
     /// キャストを AST に焼き入れる」）: `int` を期待する所（変数・仮引数・戻り値・フィールド・容器の要素）に置いた `uint` の式と、
     /// 算術・順序比較・`in` の `uint` の被演算子。実行時は評価した後で `Value::UInt` を `Value::Int` にする（`i64` に収まらなければ
-    /// `OverflowError`・[`crate::interpreter::Interpreter::uint_to_int`]）。VM は `Op::UIntToInt`。生成コードはこの印を持つ関数を
+    /// `OverflowError`・[`crate::interpreter::Interpreter::uint_to_int`]）。VM は `Op::UIntToInt`。生成コードはこのフラグを持つ関数を
     /// コンパイルしない。⚠ `==` / `!=` の被演算子には付けない（実行時の昇格ラティスが `uint` と `int` を数として比べる）。
     uint_to_int: std::collections::HashSet<u32>,
     /// 名前つき引数の呼び出しの、仮引数の順の並び（Call の node_id → 仮引数ごとに渡すもの・call_speed_plan.md 7-1）と、
@@ -254,7 +254,7 @@ impl AstAnnotations {
         self.calls.get(&node_id)
     }
 
-    /// 呼び出しの「重ならない引数」の印を記録する（node_id==0・印が 0 なら載せない・4-6）。
+    /// 呼び出しの「重ならない引数」のフラグを記録する（node_id==0・フラグが 0 なら載せない・4-6）。
     pub fn set_disjoint_args(&mut self, node_id: u32, mask: u32) {
         if node_id != 0 && mask != 0 {
             self.disjoint_args.insert(node_id, mask);
@@ -293,7 +293,7 @@ impl AstAnnotations {
         node_id != 0 && !self.as_base.is_empty() && self.as_base.contains_key(&node_id)
     }
 
-    /// `new_type` の値を基の型の値として入れる式の、祖先までの段数（`as_base`・2-9）。印が無ければ `None`。
+    /// `new_type` の値を基の型の値として入れる式の、祖先までの段数（`as_base`・2-9）。フラグが無ければ `None`。
     pub fn as_base_steps(&self, node_id: u32) -> Option<u8> {
         if node_id == 0 || self.as_base.is_empty() {
             return None;
@@ -319,7 +319,7 @@ impl AstAnnotations {
     }
 
     /// 読んだ値をそのまま使わない式か（`new_type` の値の部分を取り出す `as_base`・`uint` を `int` にする `uint_to_int`）。
-    /// VM のコンパイラは、こういう式を欄を直接読む近道に載せず `compile_expr` を通す。
+    /// VM のコンパイラは、こういう式をスロットを直接読む近道に載せず `compile_expr` を通す。
     pub fn converts_value(&self, node_id: u32) -> bool {
         self.is_as_base(node_id) || self.is_uint_to_int(node_id)
     }
@@ -344,7 +344,7 @@ impl AstAnnotations {
         self.arg_orders.get(&node_id).map(|(o, n)| (o.as_slice(), n.as_slice()))
     }
 
-    /// 呼び出しの「重ならない引数」の印（bit i = 位置引数 i）。載っていなければ 0（どれも重なりうる）。
+    /// 呼び出しの「重ならない引数」のフラグ（bit i = 位置引数 i）。載っていなければ 0（どれも重なりうる）。
     pub fn disjoint_args(&self, node_id: u32) -> u32 {
         if node_id == 0 {
             return 0;

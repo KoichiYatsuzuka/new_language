@@ -24,7 +24,7 @@
 #   「右辺と食い違ったとき」にしか露見しなかった。
 # ⚠ 3 件目が出ること自体が 8.2 で復活した検査の証拠。要素型が捨てられていた頃は
 #   `append` の引数検査が**存在しなかった**（何を足しても通った）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/elem_type_kept_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/elem_type_kept_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 mut xs: list[foo] = [1]             # ⛔ foo という型は存在しない   # expect: static UnknownTypeName; static VarTypeMismatch

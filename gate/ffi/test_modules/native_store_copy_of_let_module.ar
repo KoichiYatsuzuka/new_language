@@ -1,5 +1,5 @@
 # native_store_copy_of_let_module.ar — native_store_copy_of_let.ar が読むモジュール（コンパイル済み・gate/arc_modules.txt）
-# `let` / 凍らせた値を格納した写しは書ける（open_bugs.md #73）。
+# `let` / 凍らせた値を格納したコピーは書ける（open_bugs.md #73）。
 
 class P:
     mut x: int

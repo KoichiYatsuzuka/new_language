@@ -1,9 +1,9 @@
 // llvm_codegen/str_views.rs — 文字列の中身をポインタで読む: 文字を回るループ・リテラルとの比べ・`int(..)`（object_memory_plan.md 3-13 の ⅳ）。
 //
 // 文字列の中身（UTF-8 のバイトのポインタ・長さ）を「見るだけの値」として読む:
-// - `for c in <str の式>`: 式の値を一時の `str` の置き場（`str_locals.rs` と同じ並び）に持ち、中身のバイトを先頭から読んで 1 文字ずつ進む
-//   （先頭のバイトから 1〜4 バイト）。ループ変数 `c` は文字の見るだけの値（ポインタ・長さの置き場）で、文字列を作らない。今までは入口で全部の
-//   文字を文字列にしてアリーナへ積んでいた（`CB_ITER_BEGIN`）。置き場はループを抜けると手放す（抜ける道は 3-9 の後始末）
+// - `for c in <str の式>`: 式の値を一時の `str` の領域（`str_locals.rs` と同じ並び）に持ち、中身のバイトを先頭から読んで 1 文字ずつ進む
+//   （先頭のバイトから 1〜4 バイト）。ループ変数 `c` は文字の見るだけの値（ポインタ・長さの領域）で、文字列を作らない。今までは入口で全部の
+//   文字を文字列にしてアリーナへ積んでいた（`CB_ITER_BEGIN`）。領域はループを抜けると手放す（抜ける道は 3-9 の後始末）
 // - `c == "x"` / `c != "x"`（リテラルとの比べ）: `@_ar_bytes_eq`（`coll_inline.rs`）で中身を比べる。ポインタで持つ `str` のローカルも同じ
 // - `len(c)` は 1（Python の文字列を回ると 1 文字の文字列）・`int(c)` は field 152 `int_of_text`（VM の `int(<str>)` と同じ規則）
 // - 連結の葉の `c`: 部分の種類 1（ポインタ・長さ）
@@ -20,7 +20,7 @@ use super::*;
 
 impl GenCtx<'_> {
     /// `e` が文字の見るだけの値 `c`（[`Self::emit_str_view_loop`] のループ変数）かポインタで持つ `str` のローカルなら、中身の (ポインタ `ptr`, バイトの長さ
-    /// `i64`) を読むコードを出す。置き場の箱が空（誤りが積まれている）なら長さ -1（どのリテラルとも同じでない）。
+    /// `i64`) を読むコードを出す。領域のボックスが空（誤りが積まれている）なら長さ -1（どのリテラルとも同じでない）。
     pub(super) fn text_view_of(&mut self, e: &Expr) -> Option<(String, String)> {
         if let Some((pv, lv)) = ident_name(e).and_then(|n| self.char_views.get(n)).cloned() {
             let (p, l) = (self.fresh_reg(), self.fresh_reg());
@@ -32,7 +32,7 @@ impl GenCtx<'_> {
         Some(self.slot_text_view(&slot))
     }
 
-    /// `str` の置き場 `slot` の中身の (ポインタ `ptr`, バイトの長さ `i64`)。箱が空なら長さ -1。
+    /// `str` の領域 `slot` の中身の (ポインタ `ptr`, バイトの長さ `i64`)。ボックスが空なら長さ -1。
     pub(super) fn slot_text_view(&mut self, slot: &str) -> (String, String) {
         use crate::shared_text::TEXT_DATA_OFFSET;
         let head = self.fresh_reg();
@@ -55,8 +55,8 @@ impl GenCtx<'_> {
             }
             _ => {}
         }
-        // `x.f == "lit"`（`f` は `x` のクラスの `str` の欄・object_memory_plan.md 3-24 の ⅶ）: 欄の箱の中身で比べる。リテラルは利用者のコードを
-        // 動かさないので、欄のポインタを得てから比べるまでに欄は変わらない
+        // `x.f == "lit"`（`f` は `x` のクラスの `str` のスロット・object_memory_plan.md 3-24 の ⅶ）: スロットのボックスの中身で比べる。リテラルは利用者のコードを
+        // 動かさないので、スロットのポインタを得てから比べるまでにスロットは変わらない
         if let (v @ Expr::Attr { .. }, Expr::Str(s)) | (Expr::Str(s), v @ Expr::Attr { .. }) = (left, right) {
             if let Some((a, h)) = self.gen_ref_slot_read(v, crate::interpreter::value::SlotKind::Str) {
                 return Some(self.gen_field_eq_lit(op, &a, &h, s));
@@ -79,7 +79,7 @@ impl GenCtx<'_> {
         Some((ne, Ty::Bool))
     }
 
-    /// `x.f == lit` / `!=`（[`Self::gen_ref_slot_read`] の欄のポインタ `a`・空なら読んだ値のハンドル `h`）: 欄があれば箱の中身とリテラルを
+    /// `x.f == lit` / `!=`（[`Self::gen_ref_slot_read`] のスロットのポインタ `a`・空なら読んだ値のハンドル `h`）: スロットがあればボックスの中身とリテラルを
     /// `@_ar_bytes_eq` で比べる。空なら読んだ値とリテラルを今までどおり比べる。
     fn gen_field_eq_lit(&mut self, op: &BinOp, a: &str, h: &str, lit: &crate::shared_text::SharedText) -> (String, Ty) {
         use crate::shared_text::TEXT_DATA_OFFSET;
@@ -165,7 +165,7 @@ impl GenCtx<'_> {
         ident_name(e).is_some_and(|n| self.char_views.contains_key(n)) || self.str_slot_of(e).is_some()
     }
 
-    /// `int(a)`（`a` は [`Self::text_view_of`] の値）なら `@_ar_int_of_text` で数にする（読めなければ実行時の表の欄 11 が誤りにする・3-22 の ⅲ）。
+    /// `int(a)`（`a` は [`Self::text_view_of`] の値）なら `@_ar_int_of_text` で数にする（読めなければ実行時の表のエントリ 11 が誤りにする・3-22 の ⅲ）。
     pub(super) fn gen_int_of_text(&mut self, a: &Expr) -> Option<String> {
         if !self.is_text_view(a) {
             return None;
@@ -358,14 +358,14 @@ impl GenCtx<'_> {
         head: &mut dyn FnMut(&mut Self),
     ) {
         use crate::shared_text::TEXT_DATA_OFFSET;
-        // 回る文字列は一時の置き場が持つ（本体が元の変数を書き換えても、回るのは入ったときの値）
+        // 回る文字列は一時領域が持つ（本体が元の変数を書き換えても、回るのは入ったときの値）
         let tmp = self.new_temp_owned_slot(ObjTy::Str);
         self.emit_str_into(&tmp, None, iter);
         let headp = self.fresh_reg();
         self.ec(&format!("{headp} = load ptr, ptr {tmp}"));
         let (data, n) = (self.fresh_reg(), self.fresh_reg());
         self.ec(&format!("{data} = getelementptr inbounds i8, ptr {headp}, i64 {TEXT_DATA_OFFSET}"));
-        // 箱が空（誤りが積まれている）なら回らない
+        // ボックスが空（誤りが積まれている）なら回らない
         self.ec(&format!("{n} = call i64 @_ar_text_box_len(ptr {headp}, i64 0)"));
         let k = self.reg;
         self.reg += 1;
@@ -412,7 +412,7 @@ impl GenCtx<'_> {
         self.release_temp_owned(&tmp);
     }
 
-    /// `for target in iter`（`iter` の型が `list[str]`）を、ループ変数を借りた `str` の置き場にして回ってよいか（このファイルの先頭）: 本体での
+    /// `for target in iter`（`iter` の型が `list[str]`）を、ループ変数を借りた `str` の領域にして回ってよいか（このファイルの先頭）: 本体での
     /// `target` の現れ方が文字を回るループ（[`Self::str_view_loop_ok`]）と同じ形だけで、関数の中でまだ名前を持っていない。
     ///
     /// 例: `for x in xs: if len(x) == 2: ..`（`xs: list[str]`）
@@ -432,11 +432,11 @@ impl GenCtx<'_> {
         ok
     }
 
-    /// `for target in <list[str]>` を、ループ変数を借りた `str` の置き場で回る（3-21 の ⅳ）。入口（field 92 / 136 の種類
-    /// [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)）が要素の文字列の参照を足して箱のポインタを並べ（アリーナに積まない）、
-    /// 周ごとに次の箱のポインタを置き場へ写す（参照の数は足さない・並びはループを抜けて `drop_iter_scope` が捨てるまで要素を生かす）。
-    /// 置き場はポインタで受け取る `str` の仮引数と同じく [`GenCtx::str_slots`] に載せるので、`len(x)`・リテラルとの比べ・`int(x)`・連結の葉は
-    /// 中身を読み、ほかの所（安全網）は field 151 でハンドルにする。`ih` は反復対象のハンドル、`slot_addr` は欄のポインタで入るときの欄。
+    /// `for target in <list[str]>` を、ループ変数を借りた `str` の領域で回る（3-21 の ⅳ）。入口（field 92 / 136 の種類
+    /// [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)）が要素の文字列の参照を足してボックスのポインタを並べ（アリーナに積まない）、
+    /// 周ごとに次のボックスのポインタを領域へ写す（参照の数は足さない・並びはループを抜けて `drop_iter_scope` が捨てるまで要素を生かす）。
+    /// 領域はポインタで受け取る `str` の仮引数と同じく [`GenCtx::str_slots`] に載せるので、`len(x)`・リテラルとの比べ・`int(x)`・連結の葉は
+    /// 中身を読み、ほかの所（安全網）は field 151 でハンドルにする。`ih` は反復対象のハンドル、`slot_addr` はスロットのポインタで入るときのスロット。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_str_elem_loop(
         &mut self,
@@ -450,7 +450,7 @@ impl GenCtx<'_> {
         head: &mut dyn FnMut(&mut Self),
         hoisted: Option<&super::num::NumForLoop>,
     ) {
-        // 入口で作った並び（3-24 の ⅹⅶ・`text_runs.rs`）は番号の置き場だけ新しくして回り、抜けても捨てない
+        // 入口で作った並び（3-24 の ⅹⅶ・`text_runs.rs`）は番号の領域だけ新しくして回り、抜けても捨てない
         let fl = match hoisted {
             Some(h) => self.reuse_run(h),
             None => self.emit_text_for_begin(ih, slot_addr),
@@ -462,7 +462,7 @@ impl GenCtx<'_> {
         let pre_pos = self.loop_pre_pos();
         self.br(header);
         self.start_block(header);
-        // 箱のポインタを `i64` として読み、置き場へそのまま写す
+        // ボックスのポインタを `i64` として読み、領域へそのまま写す
         self.emit_run_next(&fl, &fuse, &[(&slot, Ty::Int)], exit);
         self.str_slots.insert(target.to_string(), slot);
         self.push_for_ctx(ctx);

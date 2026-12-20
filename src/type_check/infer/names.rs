@@ -15,7 +15,7 @@ impl TypeChecker {
         }
         let (function, reason, what) = (shown.clone(), reason.clone(), what.to_string());
         self.report_error(StaticTypeError {
-            // 印の付いたモジュールの関数は C/C++ と Rust のスタブ（クラスのメソッドは `TypeRegistry::ffi_unsupported_method` が引く）
+            // フラグの付いたモジュールの関数は C/C++ と Rust のスタブ（クラスのメソッドは `TypeRegistry::ffi_unsupported_method` が引く）
             kind: TypeErrorKind::FfiUnsupported { what, function, reason },
             span,
         });

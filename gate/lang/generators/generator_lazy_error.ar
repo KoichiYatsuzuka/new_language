@@ -18,7 +18,7 @@
 #
 #      ⚠ CPython の `ValueError: generator already executing` と同じ趣旨。
 #      ⚠⚠ 実装上も**必要**な検査。`producer` を取り出して借用を落としてから走らせるので、
-#         この旗が無いと「取り出し中」と「枯渇」を区別できず、黙って空を返してしまう。
+#         このフラグが無いと「取り出し中」と「枯渇」を区別できず、黙って空を返してしまう。
 #
 #   ② 中断中のジェネレータを深くコピーする（`async` 提出時など）
 #      gen g() -> int:
@@ -32,12 +32,12 @@
 #
 #      ⚠ 実行中のフレームには意味のある複製が無い（CPython も generator の
 #        `deepcopy` を拒否する）。`deep_clone` はエラーを返せないので、
-#        **印を付けておいて最初の取り出しで落とす**。
-#      ⚠⚠ 印が無いと「黙って枯渇したジェネレータ」になり 🔴 サイレントに空を返す。
+#        **フラグを付けておいて最初の取り出しで落とす**。
+#      ⚠⚠ フラグが無いと「黙って枯渇したジェネレータ」になり 🔴 サイレントに空を返す。
 #
 # ⚠ **入れ子で回すのはエラーではない**（実行中ではないため）。
 #   `for v in it: for w in it: ...` は通る → [generator_reentrancy.ar](generator_reentrancy.ar) B。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/generator_lazy_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/generator_lazy_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 print("generator lazy error demo")

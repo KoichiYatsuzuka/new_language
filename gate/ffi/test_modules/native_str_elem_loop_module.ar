@@ -1,8 +1,8 @@
-# native_str_elem_loop_module.ar — コンパイル済みのコードが `list[str]` を回るとき、ループ変数を借りた `str` の置き場にする
+# native_str_elem_loop_module.ar — コンパイル済みのコードが `list[str]` を回るとき、ループ変数を借りた `str` の領域にする
 # （object_memory_plan.md 3-21 の ⅳ・gate/ffi/native_str_elem_loop.ar）
 #
 # `for x in xs`（`xs: list[str]`）で本体の `x` が `len(x)`・リテラルとの比べ・`int(x)`・連結の葉だけなら、要素をアリーナへ積まずに
-# 文字列の箱のポインタで読む。高々 1 回走る `raise` / `return` の式では値として読んでよい（ハンドルを作る）。
+# 文字列のボックスのポインタで読む。高々 1 回走る `raise` / `return` の式では値として読んでよい（ハンドルを作る）。
 
 class Box:
     mut names: list[str]
@@ -62,7 +62,7 @@ fn grow_while(mut xs: list[str]) -> int:
         seen += len(x)
     return seen * 100 + len(xs)
 
-# 欄のリストを回る（欄のポインタで入る）・入れ子のループ
+# スロットのリストを回る（スロットのポインタで入る）・入れ子のループ
 fn pairs(let b: Box) -> int:
     mut hits = 0
     for x in b.names:

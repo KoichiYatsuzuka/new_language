@@ -1,6 +1,6 @@
 # pair_iteration.ar — 2 つの値を受ける `for` と分解（speed_plan.md 3-7）
 # `enumerate` / 2 つの列の `zip` / `for k, v in d.items()` は組を作らずに 2 つの値を受け、`let a, let b = (x, y)` は数・文字列なら
-# 組を作らない。遅延・元の反復子との位置の共有・辞書の写し・写しの回数・誤りが、組を作る形と同じことを確かめる。
+# 組を作らない。遅延・元の反復子との位置の共有・辞書のコピー・コピーの回数・誤りが、組を作る形と同じことを確かめる。
 from ...lib.check import check, check_eq
 
 gen count(let n: int) -> int:
@@ -209,7 +209,7 @@ fn unpacking() -> None:
         out.append(hi)
     check_eq(out, [0, 11, 22], "unpacking in a loop")
 
-# ── 写しの回数（`mut` の値を `let` 仮引数へ渡すと、共有していれば写す）──
+# ── コピーの回数（`mut` の値を `let` 仮引数へ渡すと、共有していれば写す）──
 mut copies: list[int] = [0]
 mut taken: list[int] = []
 

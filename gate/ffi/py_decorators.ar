@@ -3,7 +3,7 @@
 # デコレータは CPython が実行する。型スタブは `@staticmethod` / `@classmethod` を静的メソッドとして読み（`@classmethod`
 # の `cls` は呼び出しで渡さない）、Python と同じくインスタンスからも呼べる。
 # ⚠ `@classmethod` の戻り値の型は注釈（`-> "Box"`）から取る（注釈が無ければ `Any`）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_decorators.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_decorators.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.pycap import py_output   # ⚠ いちばん初めの import（Python の print を貯める・README 2.3）
 from ..lib.check import emit, check_output, check_text

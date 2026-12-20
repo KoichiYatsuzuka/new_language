@@ -12,7 +12,7 @@
 #
 # 対になる負例: examples/interop/cpp_struct_ptr_error.ar（`let` を渡して静的エラー）
 # 参照: .claude/skills/c-abi-interop/SKILL.md（P5/P6）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/cpp_struct_ptr.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/cpp_struct_ptr.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

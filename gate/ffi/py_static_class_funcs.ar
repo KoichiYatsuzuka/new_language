@@ -10,7 +10,7 @@
 #   Temp 25.0 25.0C = 77.0F
 #   Hot 40.0
 #   42 abab 8
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_static_class_funcs.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_static_class_funcs.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.pycap import py_output   # ⚠ いちばん初めの import（Python の print を貯める・README 2.3）
 from ..lib.check import emit, check_output, check_text

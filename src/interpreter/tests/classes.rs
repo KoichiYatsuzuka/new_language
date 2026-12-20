@@ -1028,7 +1028,7 @@ fn ellipsis_is_one_value_even_across_thread_copies() {
     assert_eq!(interp.display(&e), "Ellipsis");
 }
 
-/// 格納の写し（`copy_for_store`・`mut` の宣言の `bind_copy`）は値を写す（known_bugs.md の #1）。
+/// 格納のコピー（`copy_for_store`・`mut` の宣言の `bind_copy`）は値を写す（known_bugs.md の #1）。
 /// ⚠ 以前は Python から変換したコードの中だけ写さずに共有していた（変換器は pandas_import_plan.md の 3-3 で消した。
 ///   Python のコードは CPython が走らせ、共有するのは CPython 側）。
 #[test]
@@ -1044,8 +1044,8 @@ fn copy_for_store_copies() {
     assert!(!same(&bind_mut(&mut interp, xs.clone()), &xs), "Arrow code copies on a mut declaration");
 }
 
-/// クラスごとの `__copy__` / `__freeze__` の印（`ClassValue::hook_bits`・copy_alloc_speed_plan.md 7-1）は、
-/// メソッドの表から求めた答えと同じで、2 回目に聞いても（覚えた答えでも）、スレッドへ送る写し（`deep_clone`）でも同じ。
+/// クラスごとの `__copy__` / `__freeze__` のフラグ（`ClassValue::hook_bits`・copy_alloc_speed_plan.md 7-1）は、
+/// メソッドの表から求めた答えと同じで、2 回目に聞いても（覚えた答えでも）、スレッドへ送るコピー（`deep_clone`）でも同じ。
 #[test]
 fn copy_and_freeze_hook_bits_follow_the_methods() {
     let src = "class P:\n    mut n: int\n\

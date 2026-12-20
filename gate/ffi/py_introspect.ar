@@ -6,7 +6,7 @@
 # pandas_import_plan.md 3-1）。片方だけ CPython のクラスなら偽（Arrow のクラスと継承でつながらない）。
 # - issubclass(C, spec): クラス同士は isinstance と同じ判定（同じクラスか派生）、組み込みの型は bool ⊂ int、組は要素ごと
 # - callable(x): 関数・クラス・組み込みの関数と型・`__call__` を持つインスタンスは真
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_introspect.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_introspect.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

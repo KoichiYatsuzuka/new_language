@@ -326,7 +326,7 @@ pub enum TypeErrorKind {
     /// C の文字列・ポインタを返す、`void*` / 関数ポインタ / 出力バッファ（`char*`）/ `wchar_t*` を受け取る、
     /// レイアウトの分からない構造体を受け渡す、など（`CFnSig::unsupported_reason`）。以前はこうした関数も
     /// 呼べてしまい、戻り値が黙って `None` になる・ハンドル番号をポインタとして渡して落ちる・書き込みが
-    /// 失われる、といった形で壊れていた。型スタブの関数に付いた印（`FFI_UNSUPPORTED_MARK`）から引く。
+    /// 失われる、といった形で壊れていた。型スタブの関数に付いたフラグ（`FFI_UNSUPPORTED_MARK`）から引く。
     FfiUnsupported {
         /// 何の関数か（`C function` / `C# method`）。
         what: String,
@@ -518,7 +518,7 @@ pub enum TypeErrorKind {
     /// テンプレート型変数）は「開いている」とみなして素通しする。
     NoSuchMember { class_name: String, member: String },
     /// 2 つ以上の trait から継いだ同じ名前のフィールドを、無修飾（`obj.hp`）で読み書きした（open_bugs.md #43・2026-12-15 の
-    /// 利用者の決定「①」）。フィールドは trait ごとに別々の欄で、`obj::Creature.hp` / `obj::Item.hp` で書き分ける。
+    /// 利用者の決定「①」）。フィールドは trait ごとに別々のスロットで、`obj::Creature.hp` / `obj::Item.hp` で書き分ける。
     AmbiguousTraitField { class_name: String, field: String, traits: Vec<String> },
     /// 異型の等値比較（`==` / `!=` / `in`）（決定 D-15・タスク 7.6）。
     ///
@@ -681,7 +681,7 @@ pub enum TypeErrorKind {
         what: String,
     },
     /// Arrow の list / dict / set（とそれを持つ tuple）をキャストせずに Python へ渡した（pandas_import_plan.md の D-12・2-11）。
-    /// 写しになるので Python の書き換えが戻らない。`=> py_list[int]` などで写す（リテラルも同じ）。
+    /// コピーになるので Python の書き換えが戻らない。`=> py_list[int]` などで写す（リテラルも同じ）。
     ArrowCollectionToPython {
         /// 渡した値の型（`list[int]`）。
         got: InferredType,

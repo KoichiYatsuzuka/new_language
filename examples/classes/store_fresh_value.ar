@@ -101,7 +101,7 @@ xs.append(p)
 xs[2].x = 9
 expect("held by a name", p.x, 1)
 
-# `let` の値を格納する: 写しは不変の印を外す（書ける）。元は変わらない
+# `let` の値を格納する: コピーは不変のフラグを外す（書ける）。元は変わらない
 let q = P(2)
 xs.append(q)
 xs[3].x = 9
@@ -133,7 +133,7 @@ rs.append(Reg(1))
 rs[0].n = 100
 expect("registry copy is independent", Reg.all[0].n, 1)
 
-# `let` で作って返した値（不変の印が付いている）を格納する: 格納した値は書ける
+# `let` で作って返した値（不変のフラグが付いている）を格納する: 格納した値は書ける
 mut fs: list[P] = []
 fs.append(frozen_made(4))
 expect("frozen value stored", fs[0].x, 4)

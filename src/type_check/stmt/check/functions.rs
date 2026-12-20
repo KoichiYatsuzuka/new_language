@@ -93,7 +93,7 @@ impl TypeChecker {
     /// （実際に 3 地点とも別々に無検査だった）。
     ///
     /// `expected` が `None` のとき（注釈なし・解決できない注釈・囲みが無い）は照合しない。`value` は値の式（`new_type` の値は
-    /// 値の部分を渡す印を付ける・object_memory_plan.md 2-9）。
+    /// 値の部分を渡すフラグを付ける・object_memory_plan.md 2-9）。
     pub(super) fn check_block_expr_value(
         &mut self,
         value: &Expr,

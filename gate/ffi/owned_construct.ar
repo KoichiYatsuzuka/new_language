@@ -1,4 +1,4 @@
-# owned_construct.ar — 欄へ移す子の生成をアリーナに積まずに作るコンパイル済みの関数（object_memory_plan.md 3-10 の ⅰ）
+# owned_construct.ar — スロットへ移す子の生成をアリーナに積まずに作るコンパイル済みの関数（object_memory_plan.md 3-10 の ⅰ）
 # 値を確かめる。作った子を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_construct_module as m
 from ..lib.check import check_eq

@@ -17,7 +17,7 @@
 # メソッドも同じファイルで宣言した（以前は定義が無く、`FileOpenMode.bogus` も `f.write(1)` も静的に通っていた）。
 #
 # 弾かれる例は builtin_return_types_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/builtin_return_types.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/builtin_return_types.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

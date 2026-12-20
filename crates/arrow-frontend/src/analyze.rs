@@ -1074,7 +1074,7 @@ fn namespace_members(body: &[Stmt]) -> Vec<Value> {
                 "name": name, "kind": "class", "type": name,
                 "access": "public", "doc": docstring(body),
             }),
-            // ⚠ trait・protocol・enum も docstring を持つ（open_bugs.md #87 / #89）。enum は本体の文を持たないので `doc` の欄から
+            // ⚠ trait・protocol・enum も docstring を持つ（open_bugs.md #87 / #89）。enum は本体の文を持たないので `doc` のフィールドから
             Stmt::TraitDef { name, body, .. } => json!({
                 "name": name, "kind": "trait", "type": name, "access": "public", "doc": docstring(body),
             }),

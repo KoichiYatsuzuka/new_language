@@ -68,7 +68,7 @@ pub(crate) fn skip_vm_entry_pause(on: bool) {
     DBG_SKIP_VM_ENTRY.with(|s| *s.borrow_mut() = on);
 }
 
-/// [`skip_vm_entry_pause`] の印を取り出して消す（`run_stepping` の入口で 1 回だけ）。
+/// [`skip_vm_entry_pause`] のフラグを取り出して消す（`run_stepping` の入口で 1 回だけ）。
 pub(crate) fn take_vm_entry_pause_skip() -> bool {
     DBG_SKIP_VM_ENTRY.with(|s| std::mem::take(&mut *s.borrow_mut()))
 }

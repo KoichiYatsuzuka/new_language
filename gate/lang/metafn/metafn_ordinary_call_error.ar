@@ -19,7 +19,7 @@
 #              runs (call a placing metafunction as a statement at the top level or directly
 #              in a class body)
 #     at ...metafn_ordinary_call_error.ar:28:13
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_ordinary_call_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_ordinary_call_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: placing metafunction 'log_call' cannot be called"
 

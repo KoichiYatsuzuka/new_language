@@ -15,7 +15,7 @@
 #   StaticTypeError  cannot call 'append' on 'namespace_modules.globals.TAGS' — it is immutable
 #   StaticTypeError  'namespace_modules.globals.total' is declared 'int' but initialized with 'str'
 #   StaticTypeError  's' is declared 'bool' but initialized with 'str'
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/module_global_assign_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/module_global_assign_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import namespace_modules.globals as g

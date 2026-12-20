@@ -48,7 +48,7 @@ pub(crate) fn coerce_binding(type_ann: Option<&str>, value: Value) -> Value {
 
 /// 宣言の束縛で値をどう複製するか（native_object_access_plan.md 1-6）。
 ///
-/// 束縛の複製の**唯一の実装** [`Interpreter::bind_copy`] を選ぶ札。消費者はツリーウォークの
+/// 束縛の複製の**唯一の実装** [`Interpreter::bind_copy`] を選ぶタグ。消費者はツリーウォークの
 /// `exec_let` / `Stmt::Mut`、VM の `StoreLocal*` / `StoreCellDeepCopy` / `DeclareGlobal`、
 /// ネイティブの `ar_bind_value`（生成コードが `i32` の符号で渡す・[`BindCopy::from_code`]）。
 /// ⚠ 以前は同じ複製が 6 箇所に書かれており、L2（式からの `let` は常に複製）を直したとき
@@ -63,7 +63,7 @@ pub(crate) enum BindCopy {
 }
 
 impl BindCopy {
-    /// 生成コードが符号に足す bit: 束縛する値は、コールバックが作りたての値を積んだばかりの欄
+    /// 生成コードが符号に足す bit: 束縛する値は、コールバックが作りたての値を積んだばかりのスロット
     /// （`ar_bind_value`・生成コードの `fresh_regs`・12-1）。[`Self::from_code`] には外してから渡す。
     pub(crate) const FRESH_BIT: i32 = 2;
 
@@ -120,7 +120,7 @@ impl Interpreter {
 
     /// Python のオブジェクトを含むか（D-3）。Arrow のコレクション（list / tuple / dict / set / frozenset）の中も見る。
     ///
-    /// ⚠ Arrow のインスタンスの欄の中は見ない（欄は宣言の型で決まり、Python の型の欄は型検査が止める）。
+    /// ⚠ Arrow のインスタンスのスロットの中は見ない（スロットは宣言の型で決まり、Python の型のスロットは型検査が止める）。
     pub(crate) fn contains_python_object(value: &Value) -> bool {
         // 要素は、中を持つ種類だけ呼び直す（数・文字列はその場で偽。⚠ 要素ごとに呼び直すと、`let ys = [1, 2, 3]` の束縛の
         // 1 割がここだった・speed_plan.md 2-33）
@@ -156,18 +156,18 @@ impl Interpreter {
 
     /// 束縛の複製（[`BindCopy`]）。`CopyFreeze` のフリーズは `__freeze__` を呼びうるので失敗する。
     /// 誰とも共有していない値（[`Interpreter::is_unshared`]・作りたての `Vec3(...)` など）は複製しない（12-1・D-13）。
-    /// 写しを作っても、元を指す者がいないので違いは観測できない（`deep_copy_value` はフリーズの印も写す）。
-    /// ⚠ 数えるのは `Rc` の参照なので、値を持つ者が全員参照を数える場所（VM のスタック・欄・ツリーウォーク）だけで使う。
-    ///   ネイティブのアリーナはローカル変数が番号で同じ欄を指すので数えられない（`bind_copy_held`）。
+    /// コピーを作っても、元を指す者がいないので違いは観測できない（`deep_copy_value` はフリーズのフラグも写す）。
+    /// ⚠ 数えるのは `Rc` の参照なので、値を持つ者が全員参照を数える場所（VM のスタック・スロット・ツリーウォーク）だけで使う。
+    ///   ネイティブのアリーナはローカル変数が番号で同じスロットを指すので数えられない（`bind_copy_held`）。
     pub(crate) fn bind_copy(&mut self, mode: BindCopy, value: Value) -> Result<Value, String> {
         self.bind_copy_held(mode, value, Some(0))
     }
 
     /// [`Self::bind_copy`] の本体。`held` は、呼ぶ側が `value` のほかに持っていて数えない参照の数（ネイティブの
-    /// アリーナの、作りたての値を積んだ欄 1 つなど）。`None` なら共有かどうかを見ずに必ず複製する。
+    /// アリーナの、作りたての値を積んだスロット 1 つなど）。`None` なら共有かどうかを見ずに必ず複製する。
     ///
     /// `CopyFreeze` は `let x = <mut 変数>` / `let x = <式>`（ツリーウォーク・最上位・関数の中の slot・ネイティブ）と
-    /// `freeze x` の**唯一の実装**で、`freeze x` は `let x = x` と同じ結果になる（同じ値・同じ実行時の印・
+    /// `freeze x` の**唯一の実装**で、`freeze x` は `let x = x` と同じ結果になる（同じ値・同じ実行時のフラグ・
     /// python_builtins_plan.md のタスク 1-9）。フリーズは [`Self::freeze_value_in_place`]（コレクションの中の
     /// インスタンスも 1 段不変にする）。
     /// ⚠ 以前は 4 通りあった: `freeze` は**コピーせずその場で**不変にし（同じオブジェクトを持つ相手まで
@@ -195,8 +195,8 @@ impl Interpreter {
                 if mode == BindCopy::CopyFreeze && (has_instance || matches!(value, Value::FrozenList { .. })) {
                     self.freeze_value_in_place(&value)?;
                 }
-                // `mut` は不変の印を外す（open_bugs.md #51・利用者の決定 2026-12-15: `copy()` と同じ）。`let` の関数が返した
-                // 凍らせた値（`return p`）は誰とも共有していなくても印を持つ。凍らせたものを見たときだけ（作りたての
+                // `mut` は不変のフラグを外す（open_bugs.md #51・利用者の決定 2026-12-15: `copy()` と同じ）。`let` の関数が返した
+                // 凍らせた値（`return p`）は誰とも共有していなくてもフラグを持つ。凍らせたものを見たときだけ（作りたての
                 // `mut v = V(..)` の道を重くしない）
                 if mode == BindCopy::DeepCopy && has_frozen {
                     Self::unfreeze_in_place(&value);
@@ -211,8 +211,8 @@ impl Interpreter {
             return Err(IMMUTABLE_PYTHON_OBJECT.to_string());
         }
         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Bind, &value, false);
-        // `mut x = e` の写しは書ける（不変の印を外す・`copy()` と同じ `deep_copy_unfrozen`・open_bugs.md #51・利用者の決定
-        // 2026-12-15）。以前は `deep_copy_value` が `let` の値の印まで写し、`mut r = q` の `r.x = ..` が `cannot assign to
+        // `mut x = e` のコピーは書ける（不変のフラグを外す・`copy()` と同じ `deep_copy_unfrozen`・open_bugs.md #51・利用者の決定
+        // 2026-12-15）。以前は `deep_copy_value` が `let` の値のフラグまで写し、`mut r = q` の `r.x = ..` が `cannot assign to
         // immutable field` になった
         let copied = match mode {
             BindCopy::DeepCopy => Self::deep_copy_unfrozen(value),
@@ -245,8 +245,8 @@ impl Interpreter {
                 if freezes {
                     Self::freeze_instance(rc);
                 } else if rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
-                    // `mut` は不変の印を外す（`bind_copy_held` と同じ・open_bugs.md #51）。作りたての値（生成の結果）は印を
-                    // 持たないので、印のあるとき（`let` の値を返した関数の結果）だけ外す（`mut v = V(..)` の道を重くしない）
+                    // `mut` は不変のフラグを外す（`bind_copy_held` と同じ・open_bugs.md #51）。作りたての値（生成の結果）はフラグを
+                    // 持たないので、フラグのあるとき（`let` の値を返した関数の結果）だけ外す（`mut v = V(..)` の道を重くしない）
                     Self::unfreeze_in_place(value);
                 }
             }
@@ -454,8 +454,8 @@ impl Interpreter {
         Ok(ExecResult::Normal)
     }
 
-    /// 再代入（`x = e` / `x <op>= e`）の写し（open_bugs.md #75・利用者の決定 2026-12-15・[`Self::reassign_copy`]）: `mut x = e` と同じく
-    /// 共有している値は写す（写しは不変の印を外す）。数・文字列はそのまま。VM は `StoreLocalDeepCopy` / `StoreCellDeepCopy` / `CopyForAssign`。
+    /// 再代入（`x = e` / `x <op>= e`）のコピー（open_bugs.md #75・利用者の決定 2026-12-15・[`Self::reassign_copy`]）: `mut x = e` と同じく
+    /// 共有している値は写す（コピーは不変のフラグを外す）。数・文字列はそのまま。VM は `StoreLocalDeepCopy` / `StoreCellDeepCopy` / `CopyForAssign`。
     pub(crate) fn assign_copy_var(&mut self, name: &str, value: Value) -> Result<Value, String> {
         if Self::is_plain_scalar(&value) {
             return Ok(value);
@@ -482,7 +482,7 @@ impl Interpreter {
         slot: &crate::ast::SlotCache,
         node_id: u32,
     ) -> Result<ExecResult, String> {
-        // `uint` の変数への複合代入（`u += 1`）は読んだ値を `int` にしてから演算する（型検査の `uint_to_int` の印・VM の
+        // `uint` の変数への複合代入（`u += 1`）は読んだ値を `int` にしてから演算する（型検査の `uint_to_int` のフラグ・VM の
         // `compile_compound_assign` と同じ・open_bugs.md #1）
         let to_int = self.annotations.is_uint_to_int(node_id);
         // スロットキャッシュ命中: 読み・書きともスコープ検索なしの直接セルアクセス

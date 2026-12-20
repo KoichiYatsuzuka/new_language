@@ -290,7 +290,7 @@ pub enum InferredType {
     /// `int` プリミティブ型。
     Int,
     /// `uint` — 符号なし 64 ビットの整数（`uint()`・`id(x).value`・`AsyncManager.num_thread`）。`int` を期待する所へは暗黙に
-    /// 入る（型検査が式に `int` へのキャストの印を焼き入れる・`AstAnnotations::set_uint_to_int`・open_bugs.md #1）。
+    /// 入る（型検査が式に `int` へのキャストのフラグを焼き入れる・`AstAnnotations::set_uint_to_int`・open_bugs.md #1）。
     UInt,
     /// `float` プリミティブ型。
     Float,
@@ -780,7 +780,7 @@ impl InferredType {
             // ⚠⚠ **`uint` は `int` と別の型**（open_bugs.md #1・2026-12-13）。タスク 6.1 では `Int` に寄せていたが、
             //    それでは `id(x).value`（実行時は `Value::UInt`）と `int` の演算が静的に通って実行時に `TypeError` になった。
             //    `int` は `uint` の所へ入り（実行時は `int` の値のまま・相互許容は `primitive_ann_matches`）、`uint` は
-            //    `int` の所へ入れる式に `int` へのキャストの印が付く（`uint_into_int` / `uint_operand`）。
+            //    `int` の所へ入れる式に `int` へのキャストのフラグが付く（`uint_into_int` / `uint_operand`）。
             //    ⚠ C ABI の `uint8` 〜 `uint64` は上の `c_abi_base_type` で `int` のまま。
             "int" => Some(Self::Int),
             "uint" => Some(Self::UInt),
@@ -1210,7 +1210,7 @@ pub(crate) struct VarInfo {
     /// モジュールの最上位の `const` の数・真偽値（speed_plan.md 2-14）。読みの AST ノードへ写す（`ast::ConstCell`）。
     pub(crate) konst: Option<crate::ast::ConstLit>,
     /// `if r.is_OK():` / `if r.is_ERR():` で `Result` の中の値の型に絞り込んだ変数（`true` は `Ok` の中）。読みの AST ノードへ
-    /// 写し（`ast::ConstCell::set_result_inner`）、実行時はその読みで中の値を取り出す（open_bugs.md #31）。
+    /// コピー（`ast::ConstCell::set_result_inner`）、実行時はその読みで中の値を取り出す（open_bugs.md #31）。
     pub(crate) result_inner: Option<bool>,
     /// 型ガードで絞り込んだ変数の、絞り込む前の型（`declare_narrowed`・open_bugs.md #33）。代入はこの型で照らし、照らした値の型が
     /// 絞り込んだ型と違えば絞り込みを外す（`CheckState::widen_narrowed`）。絞り込んでいない変数は `None`。

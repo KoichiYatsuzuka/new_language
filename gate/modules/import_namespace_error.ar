@@ -8,7 +8,7 @@
 #
 # ⚠ フェーズ10 10-8 から**静的エラー**（それまでは実行時の NameError）。型検査がモジュールの宣言を
 #   `namespace_modules.shapes.scaled` の名前で扱うようになり、修飾なしの `scaled` はどこにも無い名前になった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/import_namespace_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/import_namespace_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import namespace_modules.shapes as sh

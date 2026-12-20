@@ -13,7 +13,7 @@
 # ⚠⚠ 下の期待値は「**現時点の挙動**」であって「望ましい表示」ではない。
 # 一部（未終端・入れ子）は素直な出力ではないが、#78 は**1 バイトも変えていない**。
 # 表示を変えたくなったらここが変わるので、そのときは意図的な変更として扱うこと。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/math_string.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/math_string.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

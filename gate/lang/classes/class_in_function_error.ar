@@ -9,7 +9,7 @@
 #   以前は関数の中の class が実行時の内部エラー（VmForceError）になっていた。
 # ⚠ 関数の中でクラスを作れるのは Python から翻訳したコード（デコレータ・クラスのファクトリ）だけ
 #   （interop/py_class_factory.ar）。`enum` は関数の中でも書ける。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/classes/class_in_function_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/class_in_function_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn make_point() -> None:

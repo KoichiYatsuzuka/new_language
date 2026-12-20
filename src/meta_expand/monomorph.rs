@@ -57,7 +57,7 @@ pub(super) const INSTANCE_DEPTH: usize = 64;
 pub(super) struct Templates {
     /// テンプレート名 → 宣言（型パラメータ付きの `class` / `fn` / `gen`）。
     decls: HashMap<String, Rc<Stmt>>,
-    /// 作った（あるいは作っている最中の）具体化の名前。「実体化中」の印を兼ねる
+    /// 作った（あるいは作っている最中の）具体化の名前。「実体化中」のフラグを兼ねる
     /// （型レベルの再帰 `Node[T]` の中の `Node[T]` で無限に潜らないように）。
     made: HashSet<String>,
     /// それまでに宣言されたクラスの基底（クラス名 → 基底の trait 名）。制約の判定に使う（タスク 2-14）。
@@ -81,7 +81,7 @@ pub(super) struct Mono {
     pub(super) templates: Templates,
     /// このプログラムで作った具体化の数（[`INSTANCE_BUDGET`] の判定用・全体で 1 つ）。
     count: usize,
-    /// プログラム全体の node-id カウンタ。写しの node-id を振り直すのに使う（タスク 2-13）。
+    /// プログラム全体の node-id カウンタ。コピーの node-id を振り直すのに使う（タスク 2-13）。
     counter: std::rc::Rc<std::cell::Cell<u32>>,
     /// このプログラム（か、読み込んだモジュール）がテンプレートを宣言しているか。
     ///
@@ -235,7 +235,7 @@ impl Mono {
         Self { templates: Templates::default(), count: 0, counter, enabled: false }
     }
 
-    /// 写しの node-id を振るカウンタを差し替える（REPL はブロックごとにパーサが違う・タスク 2-16）。
+    /// コピーの node-id を振るカウンタを差し替える（REPL はブロックごとにパーサが違う・タスク 2-16）。
     pub(super) fn set_counter(&mut self, counter: std::rc::Rc<std::cell::Cell<u32>>) {
         self.counter = counter;
     }
@@ -487,12 +487,12 @@ fn instantiate(
         ));
     }
     m.count += 1;
-    // ⚠ 「実体化中」の印を**置換の前に**付ける。中に自分自身が現れても潜り直さない。
+    // ⚠ 「実体化中」のフラグを**置換の前に**付ける。中に自分自身が現れても潜り直さない。
     m.templates.made.insert(concrete.clone());
 
     let type_map: HashMap<String, String> =
         params.iter().map(|p| p.name.clone()).zip(args.iter().cloned()).collect();
-    // ⚠⚠ 写しには**新しい node-id**を振る（型検査の注釈が具体化どうしで衝突しないように）。
+    // ⚠⚠ コピーには**新しい node-id**を振る（型検査の注釈が具体化どうしで衝突しないように）。
     let mut inst = crate::template_subst::subst_stmt_renumbered(&decl, &type_map, &m.counter);
     match &mut inst {
         Stmt::ClassDef { name, template_params, .. }

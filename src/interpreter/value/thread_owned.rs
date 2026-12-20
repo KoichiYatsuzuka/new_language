@@ -1,24 +1,24 @@
-// value/thread_owned.rs — 印を持たなかった値の参照の型（object_memory_plan.md 2-10 の ⅳ・D-2）。
+// value/thread_owned.rs — フラグを持たなかった値の参照の型（object_memory_plan.md 2-10 の ⅳ・D-2）。
 //
 // 2-10 の ⅲ までは、ジェネレータ・ファイル・`AsyncManager`・`Signal`・`EventLoop`・`FrozenList`・名前空間・C# のオブジェクト・
 // `Code`・`Meta` の値を普通の `Rc` で持っていた。共有中の容器（タスクへ `mut` で渡した `list` など）の中に入れると、2 つの
-// スレッドが同じ `Rc` の数を原子的でない命令で増減して壊れた。ここでそれぞれを印を持てる参照の型にする。
+// スレッドが同じ `Rc` の数を原子的でない命令で増減して壊れた。ここでそれぞれをフラグを持てる参照の型にする。
 //
 // 値の種類ごとの扱い:
 // - **持ち主のスレッドだけが使う値**（ジェネレータ・ファイル・`AsyncManager`・`Signal`・`EventLoop`）: `SharedColl` に置く
-//   （参照の数と借用の印が原子的になる）。印を立てたスレッドを持ち主として中身に書き（`ThreadOwned`・`mark_owned`）、ほかの
+//   （参照の数と借用のフラグが原子的になる）。フラグを立てたスレッドを持ち主として中身に書き（`ThreadOwned`・`mark_owned`）、ほかの
 //   スレッドが使うと誤り（スレッドに縛られる値の規則・ffi_value_exchange_plan.md 7-19、ジェネレータは利用者の決定 2026-12-05）。
-//   中身（止まっている本体・ハンドラ・結果など）は持ち主だけが触るので、中に印は立てない。最後の参照をほかのスレッドで
+//   中身（止まっている本体・ハンドラ・結果など）は持ち主だけが触るので、中にフラグは立てない。最後の参照をほかのスレッドで
 //   捨てたときは中身を捨てずに残す（`CollKind::may_drop_here`: 中身の参照の数が持ち主のスレッドの値と競合するため）。
 // - **どのスレッドでも読める値**: `FrozenList` の中身（平らなバイト列・`SharedColl`）とレイアウト記述子（`ShRc`・再構成用のクラスは
-//   `PtRef`）、名前空間（`ShRc`・メンバーに印を立てる。`mut` の名前の集合は `Arc`）、C# のオブジェクト（`ShRc`・スタブの
+//   `PtRef`）、名前空間（`ShRc`・メンバーにフラグを立てる。`mut` の名前の集合は `Arc`）、C# のオブジェクト（`ShRc`・スタブの
 //   クラスは `PtRef`）、`Code`（`ShRc`・中は AST だけ）、`Meta`（`ShRc`・宣言の AST の `Rc` をほかと共有するので、共有中なら
 //   捨てない・`ShKind::KEEP_WHEN_SHARED`）。
 //
 // 型と関数:
 // - [`GenRef`] / [`FileRef`] / [`AsyncMgrRef`] / [`SignalRef`] / [`EventLoopRef`] / [`FlatListRef`]: 参照の型
-// - [`ThreadOwned`]: 持ち主のスレッドを書く欄（中身の型ごと）
-// - [`mark_owned`]: 印を立て、新しく立てたら持ち主をこのスレッドにする（`share_mark` から呼ぶ）
+// - [`ThreadOwned`]: 持ち主のスレッドを書くスロット（中身の型ごと）
+// - [`mark_owned`]: フラグを立て、新しく立てたら持ち主をこのスレッドにする（`share_mark` から呼ぶ）
 // - [`owned_elsewhere`]: 持ち主がほかのスレッドか　[`thread_token`]: このスレッドの番号（0 でない）
 // - [`foreign_use_error`]: ほかのスレッドが使ったときの誤りの文
 //
@@ -61,7 +61,7 @@ pub(crate) fn thread_token() -> u64 {
     TOKEN.with(|t| *t)
 }
 
-/// 持ち主 `owner`（中身の欄・0 は共有していない）がほかのスレッドか。
+/// 持ち主 `owner`（中身のスロット・0 は共有していない）がほかのスレッドか。
 ///
 /// 例: `if owned_elsewhere(s.owner) { return Err(foreign_use_error("generator")) }`
 #[inline]
@@ -77,33 +77,33 @@ pub(crate) fn foreign_use_error(kind: &str) -> String {
     )
 }
 
-/// 持ち主のスレッドだけが使う値の中身の型。持ち主を書く欄のポインタを返す。
+/// 持ち主のスレッドだけが使う値の中身の型。持ち主を書くスロットのポインタを返す。
 pub trait ThreadOwned: CollKind {
-    /// 中身 `data` の持ち主の欄（0 なら共有していない）のポインタ。⚠ 参照を作らない（借用中の中身と重ならないように）。
+    /// 中身 `data` の持ち主のスロット（0 なら共有していない）のポインタ。⚠ 参照を作らない（借用中の中身と重ならないように）。
     ///
     /// # Safety
     /// `data` は生きている中身を指すこと。
     unsafe fn owner_slot(data: *mut Self) -> *mut u64;
 }
 
-/// `r` に共有中の印を立て、新しく立てたら持ち主をこのスレッドにする。中身には印を立てない（持ち主だけが触る）。
+/// `r` に共有中のフラグを立て、新しく立てたら持ち主をこのスレッドにする。中身にはフラグを立てない（持ち主だけが触る）。
 ///
 /// 例: `Value::Generator(g) => mark_owned(g),`
 pub(crate) fn mark_owned<T: ThreadOwned>(r: &SharedColl<T>) {
     if r.mark_shared() {
-        // SAFETY: 印を立てるのは、その値を持つスレッドが 1 つだけのとき（`share_mark` の冒頭）。このスレッドが中身を借りて
-        //   いても（本体を走らせている間は借りていない・`gen_next`）、欄を参照を作らずに書くだけなので重ならない
+        // SAFETY: フラグを立てるのは、その値を持つスレッドが 1 つだけのとき（`share_mark` の冒頭）。このスレッドが中身を借りて
+        //   いても（本体を走らせている間は借りていない・`gen_next`）、スロットを参照を作らずに書くだけなので重ならない
         unsafe { T::owner_slot(r.data_ptr()).write(thread_token()) };
     }
 }
 
 /// `r` をこのスレッドで使ってよいか: 共有中で、持ち主がほかのスレッドなら誤り（`kind` は誤りの文に使う値の種類の名前）。
-/// ⚠ 中身を借りずに持ち主の欄を読む（持ち主が書くために借りていても、ほかのスレッドを借用の誤りで落とさない）。
+/// ⚠ 中身を借りずに持ち主のスロットを読む（持ち主が書くために借りていても、ほかのスレッドを借用の誤りで落とさない）。
 ///
 /// 例: `check_owner(state, "generator")?;`（`Interpreter::gen_next` の入口）
 #[inline]
 pub(crate) fn check_owner<T: ThreadOwned>(r: &SharedColl<T>, kind: &str) -> Result<(), String> {
-    // SAFETY: 欄は印を立てるときに 1 度だけ書き（ほかのスレッドへ渡す前）、以後は書かない
+    // SAFETY: スロットはフラグを立てるときに 1 度だけ書き（ほかのスレッドへ渡す前）、以後は書かない
     if r.is_shared() && owned_elsewhere(unsafe { T::owner_slot(r.data_ptr()).read() }) {
         return Err(foreign_use_error(kind));
     }
@@ -115,7 +115,7 @@ fn builtin_desc(cell: &'static OnceLock<ClassPtr>, key: &str) -> ClassPtr {
     *cell.get_or_init(|| ClassPtr::builtin(key))
 }
 
-/// 持ち主のスレッドだけが使う値の中身の型に `CollKind` と `ThreadOwned` を付ける（欄 `owner` を持つこと）。
+/// 持ち主のスレッドだけが使う値の中身の型に `CollKind` と `ThreadOwned` を付ける（スロット `owner` を持つこと）。
 macro_rules! thread_owned_kind {
     ($ty:ty, $key:literal) => {
         impl CollKind for $ty {
@@ -124,7 +124,7 @@ macro_rules! thread_owned_kind {
                 static DESC: OnceLock<ClassPtr> = OnceLock::new();
                 builtin_desc(&DESC, $key)
             }
-            /// 中身は持ち主だけが触るので印を立てない。
+            /// 中身は持ち主だけが触るのでフラグを立てない。
             fn mark_contents(&self) {}
             /// ほかのスレッドでは中身を捨てない（中身の参照の数が持ち主のスレッドの値と競合する）。
             fn may_drop_here(&self) -> bool {
@@ -133,7 +133,7 @@ macro_rules! thread_owned_kind {
         }
         impl ThreadOwned for $ty {
             unsafe fn owner_slot(data: *mut Self) -> *mut u64 {
-                // SAFETY: 呼ぶ側が `data` の生存を守る。欄のポインタを求めるだけ
+                // SAFETY: 呼ぶ側が `data` の生存を守る。スロットのポインタを求めるだけ
                 unsafe { std::ptr::addr_of_mut!((*data).owner) }
             }
         }
@@ -165,7 +165,7 @@ impl ShKind for FlatLayout {
     }
     fn mark_contents(&self) {
         self.class.mark_shared();
-        // 入れ子の構造体の欄の並び
+        // 入れ子の構造体のスロットの並び
         for (_, ty) in &self.fields {
             if let super::FlatFieldTy::Struct(sub) = ty {
                 sub.mark_shared();
@@ -174,7 +174,7 @@ impl ShKind for FlatLayout {
     }
 }
 
-/// 名前空間（モジュール）。メンバーの値に印を立てる。
+/// 名前空間（モジュール）。メンバーの値にフラグを立てる。
 impl ShKind for NamespaceData {
     #[inline]
     fn desc() -> ClassPtr {

@@ -6,7 +6,7 @@
 
 # === 1. 型への別名 ===
 # 右辺が型: 型注釈・コンストラクタ式・型ガードのいずれでも使える。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/alias.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/alias.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

@@ -1,4 +1,4 @@
-# native_tagged_construct.ar — 生成の初期化で札つきの欄と `str` の欄へポインタで書く（object_memory_plan.md 3-21 の ⅺ）
+# native_tagged_construct.ar — 生成の初期化でタグ付きのスロットと `str` のスロットへポインタで書く（object_memory_plan.md 3-21 の ⅺ）
 import test_modules.native_tagged_construct_module as m
 from ..lib.check import check_eq
 

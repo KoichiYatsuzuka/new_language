@@ -1,8 +1,8 @@
-# guarded_numeric_ret.ar — ガード付きのメソッド呼び出しの int / float の結果を箱に入れない（copy_alloc_speed_plan.md 7-5）
+# guarded_numeric_ret.ar — ガード付きのメソッド呼び出しの int / float の結果をボックスに入れない（copy_alloc_speed_plan.md 7-5）
 #
 # 受け手のクラスを注釈で決めたメソッド呼び出し（リストの要素・フィールドの受け手）は、ガードを通れば直接呼び、`int` / `float`
 # の結果を生の値のまま使う。式の途中・比較・束縛・`str` の表示（`int` は int のまま）・`mut self` のメソッドで、VM と同じ値になること。
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/guarded_numeric_ret_module.ar
 #   2. cargo run --release -- examples/interop/guarded_numeric_ret.ar
 #

@@ -43,7 +43,7 @@ fn build(let n: int) -> float:
         s += it.at.x + it.w + float(len(it.name))
     return s
 
-# 欄の `list` へ入れる
+# スロットの `list` へ入れる
 fn fill(mut b: Bag, let n: int) -> int:
     mut i = 0
     while i < n:

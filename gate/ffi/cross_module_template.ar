@@ -24,7 +24,7 @@
 # ⚠ このバグを誰も捕まえられなかったのは、**この形の例題が 1 本も無かった**から。
 #   `crates/arrow-frontend` の単体テストは落ちていたが、そのクレートは
 #   ワークスペース外なので `cargo test` が走らせていなかった（別途ゲートに足した）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/cross_module_template.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/cross_module_template.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

@@ -2,7 +2,7 @@
 #
 # 1. cargo run --release -- --compile examples/interop/test_modules/typed_abi_module.ar
 # 2. cargo run --release -- examples/interop/typed_abi.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/typed_abi.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/typed_abi.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

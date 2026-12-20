@@ -14,7 +14,7 @@ fn check(label: str, ok: bool) -> None:
 let rows = [[1], [2]]
 mut sums: list[int] = []
 for mut row in rows:
-    row.append(10)                      # 写しを書き換える
+    row.append(10)                      # コピーを書き換える
     sums.append(row[0] + row[1])
 check("for mut copies the element", sums == [11, 12] and rows == [[1], [2]])
 

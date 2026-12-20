@@ -6,7 +6,7 @@
 #   - 幅の違う整数・float32・使うフィールドが一部だけ・受け手と引数が同じ値
 #   - 受け手を書き換えた後でもう一度呼ぶ（入口で読み直す）
 #   - まだ書いていないフィールドを持つ値を渡す・private のフィールドを持つクラス・数値でないフィールドも持つクラス
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/direct_field_preread_module.ar
 #   2. cargo run --release -- examples/interop/direct_field_preread.ar
 #

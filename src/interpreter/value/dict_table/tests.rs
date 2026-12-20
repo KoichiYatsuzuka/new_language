@@ -100,7 +100,7 @@ fn keys_are_released() {
     assert_eq!(crate::shared_text::SharedText::ref_count(&s), 1);
 }
 
-/// 生成コードが読む並び: エントリは 24 バイト（ハッシュ・札・中身）。
+/// 生成コードが読む並び: エントリは 24 バイト（ハッシュ・タグ・中身）。
 #[test]
 fn the_entry_layout_is_fixed() {
     assert_eq!((DICT_ENTRY_SIZE, DICT_ENTRY_KEY_OFFSET), (24, 8));

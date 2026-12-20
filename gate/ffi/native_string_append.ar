@@ -1,5 +1,5 @@
 # native_string_append.ar — コンパイル済みの文字列の書き足し（speed_plan.md 2-32）
-# `s + x` は `s` の箱の余白へ書き足す。同じ箱を指すほかの変数・要素・フィールド・鍵の中身は変わらない。
+# `s + x` は `s` のボックスの余白へ書き足す。同じボックスを指すほかの変数・要素・フィールド・鍵の中身は変わらない。
 # VM 側は gate/lang/builtins/string_append.ar。
 import test_modules.native_string_append_module as m
 from ..lib.check import check_eq, check

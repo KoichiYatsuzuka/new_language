@@ -70,7 +70,7 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     write_len_prefixed(&mut v3, b"dll");
     let err = crate::arc_format::parse(&v3).err().expect("a version 3 DLL must be refused");
     assert!(err.contains("compiled by an older arrow"), "{err}");
-    // version 4（1 つの表から全部の欄を引く・今の並びの版でも）: 作り直すよう知らせて誤り。表が大きすぎれば新しい arrow
+    // version 4（1 つの表から全部のスロットを引く・今の並びの版でも）: 作り直すよう知らせて誤り。表が大きすぎれば新しい arrow
     let v4 = |need: u32| {
         let mut v = Vec::new();
         v.extend_from_slice(MAGIC);
@@ -103,7 +103,7 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// 生成した IR が使う欄の最大の番号 + 1 を表ごとに数え、表の型（`%ArCallbacks` / `%ArRuntime`）の欄の数はこの exe の表と同じ。
+/// 生成した IR が使うエントリの最大の番号 + 1 を表ごとに数え、表の型（`%ArCallbacks` / `%ArRuntime`）のエントリの数はこの exe の表と同じ。
 #[test]
 fn callbacks_required_counts_the_highest_field() {
     let ir = "  %a = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 3\n  %b = load ptr, ptr %a\n  \

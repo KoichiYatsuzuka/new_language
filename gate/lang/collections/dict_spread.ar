@@ -14,7 +14,7 @@
 # ⚠ 型が判らないとき（`Any` / 素の `dict`）は `Any` として通す。
 #   **`Unresolved` にはしない** —— `Unresolved` は下流で万能受容体になり、
 #   キー型の食い違いを素通しさせてしまうため。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/dict_spread.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/dict_spread.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

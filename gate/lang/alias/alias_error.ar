@@ -3,7 +3,7 @@
 # 式（値）専用の alias を型注釈位置で使うと、右辺が型式として解釈できずパースエラーになる。
 # 期待されるエラー:
 #   ParseError: alias `sub_function` cannot be used as a type ...
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/alias_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/alias_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn general_function(let a: int, let b: int) -> int:

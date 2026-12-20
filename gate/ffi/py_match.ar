@@ -1,7 +1,7 @@
 # py_match.ar — Python の `match` 文を使う関数を Arrow から呼ぶ
 #
 # `match` は CPython が実行する（当たった 1 本だけ走る・どれにも当たらず `_` も無ければ何もしない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_match.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_match.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

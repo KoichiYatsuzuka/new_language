@@ -257,7 +257,7 @@ impl Parser {
         stub
     }
 
-    /// [`Self::py_raw_stub`] の、探して読む本体（置き場に無かったときだけ呼ぶ）。
+    /// [`Self::py_raw_stub`] の、探して読む本体（領域に無かったときだけ呼ぶ）。
     fn py_raw_stub_load(&mut self, module: &[String]) -> Option<PyStubRc> {
         use crate::parser::py_import_links::{py_import_links, PyRawStub};
         let base: PathBuf = module.iter().collect();
@@ -556,7 +556,7 @@ fn py_type_text_refs(t: &str, out: &mut Vec<String>) {
 
 /// 注釈の語 `w` が、よそのモジュールの型（クラス・protocol・別名）の名前かもしれないか（識別子・修飾した名前。小文字のクラス
 /// `ndarray` / `np.ndarray` も・6-11・6-12。Arrow の型の名前 `int` / `py_list` / `tuple` は除く）。
-/// 写したクラスには家の印を付けるので、写した先のモジュールでも同じ型になる（`py_mark_home`・6-12）。
+/// 写したクラスには家のフラグを付けるので、写した先のモジュールでも同じ型になる（`py_mark_home`・6-12）。
 fn py_maybe_type_ref(w: &str) -> bool {
     !w.is_empty()
         && w.starts_with(|c: char| c.is_alphabetic() || c == '_')
@@ -566,7 +566,7 @@ fn py_maybe_type_ref(w: &str) -> bool {
             || !crate::type_check::builtins::is_conversion(w))
 }
 
-/// よそのモジュール `home` から写したクラスの宣言に、家（宣言したモジュールで修飾した名前）の印を付ける（6-12）。型検査は同じ家の
+/// よそのモジュール `home` から写したクラスの宣言に、家（宣言したモジュールで修飾した名前）のフラグを付ける（6-12）。型検査は同じ家の
 /// クラスを 1 つの型にする（pandas が写した `ndarray` と numpy の `ndarray` は同じ `numpy.ndarray`）。
 fn py_mark_home(decl: &mut Stmt, home: &PyStubRc) {
     use crate::parser::py_stub_extract::{py_home_of, PY_HOME_MARK};

@@ -118,8 +118,8 @@ fn inst_ref_has_the_size_of_a_pointer() {
     assert_eq!(std::mem::size_of::<Option<InstRef>>(), std::mem::size_of::<usize>());
 }
 
-/// 共有中の印（object_memory_plan.md 2-7）: 印を立てたインスタンスは中のフィールドの値にも印が立ち、2 つのスレッドから同時に
-/// 複製・解放・読む借用をしても数と借用の印が合う。共有中のインスタンスへ書いた値には、書く借用を返すときに印が立つ。
+/// 共有中のフラグ（object_memory_plan.md 2-7）: フラグを立てたインスタンスは中のフィールドの値にもフラグが立ち、2 つのスレッドから同時に
+/// 複製・解放・読む借用をしても数と借用のフラグが合う。共有中のインスタンスへ書いた値には、書く借用を返すときにフラグが立つ。
 #[test]
 fn a_shared_instance_counts_atomically_across_threads() {
     let mut class = ClassValue::synthetic("Holder", ClassPtr::new_user("Holder"));
@@ -142,7 +142,7 @@ fn a_shared_instance_counts_atomically_across_threads() {
     assert!(later.is_shared(), "a value written into a shared instance is marked");
 
     struct SendPtr(*const InstRef);
-    // SAFETY: 印を立てたインスタンスの参照の数・借用は原子的に数える（このテストが確かめること）。join まで生きている
+    // SAFETY: フラグを立てたインスタンスの参照の数・借用は原子的に数える（このテストが確かめること）。join まで生きている
     unsafe impl Send for SendPtr {}
     let handles: Vec<_> = (0..4)
         .map(|_| {
@@ -165,7 +165,7 @@ fn a_shared_instance_counts_atomically_across_threads() {
     assert_eq!(mgmt::load(later.block_ptr()) & (mgmt::WRITE | mgmt::READ_MASK), 0);
 }
 /// 接頭部のクラスが空のインスタンス（object_memory_plan.md 3-19 の ⅱ）: クラスは型記述子でこのスレッドの表から引き（作ったクラスと
-/// 同じ `Rc`）、インスタンスはクラスの参照を持たない。欄の読み書き・捨てるとき・共有中の印を立てるときも同じ道で動く。
+/// 同じ `Rc`）、インスタンスはクラスの参照を持たない。スロットの読み書き・捨てるとき・共有中のフラグを立てるときも同じ道で動く。
 #[cfg(debug_assertions)]
 #[test]
 fn an_instance_without_its_class_finds_it_by_the_descriptor() {
@@ -199,7 +199,7 @@ fn an_instance_without_its_class_finds_it_by_the_descriptor() {
     assert_eq!(Rc::strong_count(&class), 2, "freeing it did not touch the class");
 }
 
-/// 型記述子だけで作ったインスタンス（object_memory_plan.md 3-19 の ⅳ・`ar_alloc_instance_desc`）は、`new_empty` と同じブロックで、可変の印は
+/// 型記述子だけで作ったインスタンス（object_memory_plan.md 3-19 の ⅳ・`ar_alloc_instance_desc`）は、`new_empty` と同じブロックで、可変のフラグは
 /// 渡した bit になり、クラスは型記述子でこのスレッドの表から引ける（接頭部のクラスは空・クラスの参照の数を増やさない）。
 #[test]
 fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
@@ -228,8 +228,8 @@ fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
     assert_eq!(made.borrow().class_desc(), class.desc);
     let (m, e) = (made.borrow(), empty.borrow());
     assert_eq!((m.words(), m.ext_words()), (e.words(), e.ext_words()));
-    // ブロックの先頭の 8 バイト（管理の 8 バイト・クラスの型記述子・flags と初期化の印）と、接頭部の前の bit の 8 バイト（可変の印・ext_word_ptr）が同じ。
-    // ⚠ 欄の 8 バイト（バイト 24 から）は比べない: どちらも未初期化（初期化の印が倒れている）で、中身は確保した領域の残り（以前は比べていて、
+    // ブロックの先頭の 8 バイト（管理の 8 バイト・クラスの型記述子・flags と初期化のフラグ）と、接頭部の前の bit の 8 バイト（可変のフラグ・ext_word_ptr）が同じ。
+    // ⚠ スロットの 8 バイト（バイト 24 から）は比べない: どちらも未初期化（初期化のフラグが倒れている）で、中身は確保した領域の残り（以前は比べていて、
     //   単独では 0 どうしで通り、`cargo test` の全部では前のテストの残りで落ちた）
     let words = |d: &InstanceData| -> (Vec<u64>, Vec<u64>) {
         let ext = d.ext_words();
@@ -246,7 +246,7 @@ fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
     assert!(m.field_value(0).is_none() && m.field_value(1).is_none(), "no field is initialised yet");
 }
 
-/// `prefix_layout::mut_word_offset` は、インタープリターが欄へ最初に書くとき（`put_slot`）に書く可変の印の 8 バイトを指す（生成コードが
+/// `prefix_layout::mut_word_offset` は、インタープリターがスロットへ最初に書くとき（`put_slot`）に書く可変のフラグの 8 バイトを指す（生成コードが
 /// `__init__` の最初の書き込みで同じ 8 バイトを書く・object_memory_plan.md 3-24 の ⅷ）。
 #[test]
 fn the_mutability_word_offset_reaches_the_interpreters_bits() {
@@ -267,7 +267,7 @@ fn the_mutability_word_offset_reaches_the_interpreters_bits() {
     let mut e = InstanceData::new_empty(class.clone(), 0);
     assert!(e.store_field(0, Value::Int(1), false) && e.store_field(1, Value::Int(2), true));
     let word = |d: &InstanceData| -> u64 {
-        // SAFETY: 欄 0 の印の 8 バイトは確保の中（ブロックのポインタから負の位置）
+        // SAFETY: スロット 0 のフラグの 8 バイトは確保の中（ブロックのポインタから負の位置）
         unsafe { *(d.block_ptr() as *const u8).offset(prefix_layout::mut_word_offset(3, 0) as isize).cast::<u64>() }
     };
     assert_eq!(word(&e), 0b10, "a is let, b is mut, c is not written yet");

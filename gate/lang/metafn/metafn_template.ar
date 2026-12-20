@@ -11,7 +11,7 @@
 # ⚠ クラス変数の初期化は**クラスの定義の時点**で 1 回だけ走る（以前は最初の具体化の時点）。
 # ⚠ 宣言より前に書いた具体化は、テンプレートの宣言の直後に置く（タスク 2-14）。
 # ⚠ 具体化した本体も型検査にかける（タスク 2-13）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/metafn_template.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/metafn_template.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

@@ -5,12 +5,12 @@
 #   - 受け手と引数が同じ値（`v.mix(v)`）
 #   - 引数が受け手の中身（`b.absorb(b.pos)`）
 #   - 別の変数どうし（同じ物を指しうる）
-# 同じ関数を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+# 同じ関数を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/disjoint_args_module.ar
 #   2. cargo run --release -- examples/interop/disjoint_args.ar
 #
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 9-1）: もとは examples/interop/disjoint_args.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 9-1）: もとは examples/interop/disjoint_args.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

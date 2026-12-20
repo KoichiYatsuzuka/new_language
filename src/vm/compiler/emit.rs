@@ -66,9 +66,9 @@ impl Compiler {
         idx
     }
 
-    /// 式の評価で、この関数の局所変数（frame の欄）が束縛し直されうるか（保守的・speed_plan.md 3-8 の `SubscriptLocal`）。
+    /// 式の評価で、この関数の局所変数（frame のスロット）が束縛し直されうるか（保守的・speed_plan.md 3-8 の `SubscriptLocal`）。
     /// 束縛し直しは文（`StoreLocal`）でしか起きないので、文を持つ式（`block` / `if` / `for` / `while` / `match` の式）を含めば真。
-    /// 関数の呼び出しは呼び出し側の欄を書き換えない（入れ子の関数が書き換える名前はセルになり、欄を持たない）。
+    /// 関数の呼び出しは呼び出し側のスロットを書き換えない（入れ子の関数が書き換える名前はセルになり、スロットを持たない）。
     /// ⚠ 分からない形は真（融合しない側）に倒す。
     pub(super) fn may_rebind_locals(e: &Expr) -> bool {
         use crate::ast::CallArg;
@@ -108,11 +108,11 @@ impl Compiler {
             return None;
         }
         // `new_type` の値を親の型の値にする読み（2-9）・`uint` を `int` にする読み（open_bugs.md #1）は `compile_expr` が
-        // `NewTypeValue` / `UIntToInt` を足すので、欄を直接読まない
+        // `NewTypeValue` / `UIntToInt` を足すので、スロットを直接読まない
         if e.node_id().is_some_and(|id| self.annotations.converts_value(id)) {
             return None;
         }
-        // 絞り込んだ `Result` の読み（open_bugs.md #31）も `compile_expr` が `ResultInner` を足すので、欄を直接読まない
+        // 絞り込んだ `Result` の読み（open_bugs.md #31）も `compile_expr` が `ResultInner` を足すので、スロットを直接読まない
         if e.result_inner().is_some() {
             return None;
         }
@@ -283,8 +283,8 @@ impl Compiler {
         out
     }
 
-    /// 式の値が、写しても同じ値（数・真偽値・`None`・文字列・bytes）と静的に分かるか。再代入（`x = e`）がこの値なら写しの命令を出さない
-    /// （open_bugs.md #75）。⚠ 外れても写しの命令が実行時に数・文字列を見てそのまま置くので、結果は変わらない（速さだけ）。
+    /// 式の値が、写しても同じ値（数・真偽値・`None`・文字列・bytes）と静的に分かるか。再代入（`x = e`）がこの値ならコピーの命令を出さない
+    /// （open_bugs.md #75）。⚠ 外れてもコピーの命令が実行時に数・文字列を見てそのまま置くので、結果は変わらない（速さだけ）。
     pub(super) fn static_plain(&self, e: &Expr) -> bool {
         use crate::type_check::InferredType as T;
         match e {
@@ -672,7 +672,7 @@ impl Compiler {
         self.emit(Op::IsType(at, idx));
     }
 
-    /// `match` の `case <式>:` の照合 `subject == 式` を出す（結果の真偽値を積む）。`subject` は値を入れた一時の欄。文と式の `match` が
+    /// `match` の `case <式>:` の照合 `subject == 式` を出す（結果の真偽値を積む）。`subject` は値を入れた一時のスロット。文と式の `match` が
     /// 共有する。
     /// 整数・小数のリテラルなら型特化の命令にする（内側のループが扱う・speed_plan.md 3-14。値の種類が違えば今までと同じ比較）。
     pub(super) fn emit_case_test(&mut self, subject: u16, pattern: &Expr) -> Option<()> {
@@ -693,7 +693,7 @@ impl Compiler {
         if b.is_none() {
             self.compile_expr(pattern)?;
         }
-        // 一時の欄はパターンの評価で変わらない（名前が無い）
+        // 一時のスロットはパターンの評価で変わらない（名前が無い）
         self.emit(Op::Test(BinOp::Eq, Operand::Local(subject), b.unwrap_or(Operand::Stack)));
         Some(())
     }

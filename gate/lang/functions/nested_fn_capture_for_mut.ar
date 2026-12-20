@@ -64,7 +64,7 @@ fn forms() -> list[int]:
 
 check_eq(forms(), [17, 39, 7, 1000, 2000, 1, 2], "unpacking, a discarded target and a for expression")
 
-# ── 要素は写して束縛する（`for mut` は写し）: 関数が書き換えても元のリストは変わらない ──
+# ── 要素は写して束縛する（`for mut` はコピー）: 関数が書き換えても元のリストは変わらない ──
 fn copies() -> list[int]:
     mut xs = [V(1), V(2)]
     mut fs: list[function[]->int] = []

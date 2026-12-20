@@ -37,7 +37,7 @@ Phase R（AST 解決層）＋ Phase V（バイトコード VM）の系列（#1�
     - 合成 AST（テンプレート実体化・実行時生成）は `node_id: 0` / `Unresolved` のまま来る。
       **注釈テーブルの引き手は必ず「未採番」を防御する**（そうすれば「遅いが動く」に倒れる）。
   - 静的に決まることを実行時に確かめ直さない、と決めた例（どれも利用者の決定。上の原則のとおり）:
-  - ⚠ **（利用者の決定 2026-11-29・call_speed_plan.md 5-4）: 束縛の形（`let` / `mut` の写し・キャスト）は静的に決まる
+  - ⚠ **（利用者の決定 2026-11-29・call_speed_plan.md 5-4）: 束縛の形（`let` / `mut` のコピー・キャスト）は静的に決まる
     ことなので、型検査が「束縛で何もしない」と示した呼び出し（`AstAnnotations::trivial_binds` → `MASK_TRIVIAL_BIND`）は、
     release では実行時の確かめを飛ばして信じる。** その代わり debug ビルドは今までの確かめと突き合わせて止まる
     （`Interpreter::trivial_bind_chunk` の `debug_assert!`）。debug の exe で `gate/` を全部走らせて確かめること

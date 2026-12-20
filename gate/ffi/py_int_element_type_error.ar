@@ -6,7 +6,7 @@
 # ⚠ 7-8 より前は型スタブが `dict` と要素型を落としていたので、黙って通った（`unreachable` まで進んだ）。
 # 実行には Python（py_int_probe.py）が要る。
 # 対になる正例: py_int_element_types.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_element_type_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_element_type_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] py_int_probe as pp

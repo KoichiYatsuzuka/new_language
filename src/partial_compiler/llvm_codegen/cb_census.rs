@@ -3,7 +3,7 @@
 // 目標（利用者の方針 2026-12-07）: コンパイル済みのコードをインタープリターなしで動く形にする（ゆくゆくは CPython から使えるコンパイル済みの
 // ライブラリをビルドの対象にする）。その残り具合を、生成 IR のコールバックの呼び出し箇所を種類ごとに数えて測る。
 //
-// - [`CB_TABLE`]: 生成コードが使うコールバック全部の (欄の番号, 名前, 頼り方)。欄を足したらここにも足す（数えるときに表に無い欄は
+// - [`CB_TABLE`]: 生成コードが使うコールバック全部の (スロットの番号, 名前, 頼り方)。スロットを足したらここにも足す（数えるときに表に無いエントリは
 //   `UNCLASSIFIED` と出し、`scripts/handle_census.ps1` が落ちる）
 // - [`cb_census_tsv`]: 生成 IR の関数ごとに、呼んだコールバックの箇所の数を TSV にする。`AR_DUMP_LL` で IR を保存するとき、隣に
 //   `<保存先>.cb.tsv` として書く（`module_compiler.rs`）
@@ -13,7 +13,7 @@
 // - `Arena`: アリーナの保存点・巻き戻し（ハンドルを使うから要る）
 // - `Bridge`: ポインタとハンドルの変換（ポインタで持つ値をハンドルの道へ渡す所）
 // - `Interp`: ハンドルは使わないが、インタープリターの状態（大域・クラスの名前の表・タスク）を引く
-// - `Runtime`: ポインタ・数・誤りの印だけを使う（インタープリターなしの実行時の部品として残る見込みのもの）
+// - `Runtime`: ポインタ・数・誤りのフラグだけを使う（インタープリターなしの実行時の部品として残る見込みのもの）
 
 use std::collections::BTreeMap;
 use super::*;
@@ -42,7 +42,7 @@ impl CbUse {
 
 use CbUse::{Arena, Bridge, Handle, Interp, Runtime};
 
-/// 生成コードが使うコールバック全部の (欄の番号, 名前, 頼り方)。
+/// 生成コードが使うコールバック全部の (スロットの番号, 名前, 頼り方)。
 pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_MAKE_INT, "MAKE_INT", Handle),
     (CB_MAKE_FLOAT, "MAKE_FLOAT", Handle),
@@ -153,7 +153,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_RAISE_AT, "RAISE_AT", Runtime),
     (CB_CATCH_EXCEPTION, "CATCH_EXCEPTION", Handle),
     (CB_EXC_MATCH, "EXC_MATCH", Handle),
-    // `except` の入口・照合・`as e` のポインタ・裸の `raise`（3-20 の ⅸ）: 処理している例外の積みと誤りの欄だけを使う。インタープリターの
+    // `except` の入口・照合・`as e` のポインタ・裸の `raise`（3-20 の ⅸ）: 処理している例外の積みと誤りのスロットだけを使う。インタープリターの
     // 道の誤り（文字列・CPython の例外）は入口が積んだまま返し、生成コードが CATCH_EXCEPTION へ回る
     (CB_CATCH_PENDING, "CATCH_PENDING", Runtime),
     (CB_HANDLED_IS, "HANDLED_IS", Runtime),
@@ -199,20 +199,20 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_OBJ_GIVE_HANDLE, "OBJ_GIVE_HANDLE", Bridge),
     // リストはハンドル
     (CB_LIST_PUSH_OWNED, "LIST_PUSH_OWNED", Handle),
-    // インタープリターの状態を使わない写し
+    // インタープリターの状態を使わないコピー
     (CB_COPY_FOR_STORE, "COPY_FOR_STORE", Runtime),
     // インタープリターの状態を使わない確保
     (CB_ALLOC_LIST, "ALLOC_LIST", Runtime),
-    // `str` の置き場へ連結を書く: 部分が定数・数・欄や置き場のポインタだけならインタープリターなしで動く（149）、ハンドルを含めばハンドル（150）
+    // `str` の領域へ連結を書く: 部分が定数・数・スロットや領域のポインタだけならインタープリターなしで動く（149）、ハンドルを含めばハンドル（150）
     (CB_STR_CONCAT_INTO, "STR_CONCAT_INTO", Runtime),
     (CB_STR_CONCAT_INTO_H, "STR_CONCAT_INTO_H", Handle),
-    // 置き場の値をハンドルにする
+    // 領域の値をハンドルにする
     (CB_STR_SLOT_HANDLE, "STR_SLOT_HANDLE", Bridge),
     // 文字列の中身（ポインタ・長さ）を数にする
     (CB_INT_OF_TEXT, "INT_OF_TEXT", Runtime),
     // ハンドルから文字列を借りる
     (CB_STR_BORROW, "STR_BORROW", Bridge),
-    // 置き場の値をアリーナへ移す
+    // 領域の値をアリーナへ移す
     (CB_STR_SLOT_GIVE, "STR_SLOT_GIVE", Bridge),
     (CB_KEY_SEEDS, "KEY_SEEDS", Runtime),
     (CB_MAKE_DICT_OF, "MAKE_DICT_OF", Handle),
@@ -225,15 +225,15 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_COPY_NUM_LIST, "COPY_NUM_LIST", Runtime),
 ];
 
-/// 欄の番号の (名前, 頼り方の名前)（実行時の回数の報告 `crate::cb_count` が使う）。表に無ければ `None`。
+/// スロットの番号の (名前, 頼り方の名前)（実行時の回数の報告 `crate::cb_count` が使う）。表に無ければ `None`。
 pub(crate) fn cb_name_kind(field: usize) -> Option<(&'static str, &'static str)> {
     cb_entry(field).map(|(n, u)| (n, u.name()))
 }
 
 /// 実行時の回数を数える版（3-15 の残り・`AR_CB_COUNT` を付けてコンパイルしたときだけ・`module_compiler.rs`）: 生成 IR のコールバックを
 /// 引く行（`getelementptr inbounds %ArCallbacks, .., i32 N`・実行時の表 `%ArRuntime` も）の直後に、DLL の大域の表 `@_cb_counts`
-/// （欄の通し番号ごとの `i64`・`dllexport`・長さ [`CB_COUNT_LEN`]）の欄 N へ 1 を足す命令を差し込み、表の定義を足す。表は実行の終わりに `crate::cb_count` が読む。付けないときの IR は変わらない。
-/// 引く行ごと（箇所ごと）の回数も `@_cb_sites`（箇所ごとの `i64`）へ足し、箇所 k の `関数\t欄の番号` を k 行目に書いた表
+/// （スロットの通し番号ごとの `i64`・`dllexport`・長さ [`CB_COUNT_LEN`]）のスロット N へ 1 を足す命令を差し込み、表の定義を足す。表は実行の終わりに `crate::cb_count` が読む。付けないときの IR は変わらない。
+/// 引く行ごと（箇所ごと）の回数も `@_cb_sites`（箇所ごとの `i64`）へ足し、箇所 k の `関数\tスロットの番号` を k 行目に書いた表
 /// `@_cb_site_map`（0 で終わる文字列）を足す（関数ごとの実行時の回数・object_memory_plan.md 3-14 の ⅰ）。
 ///
 /// 例: `%_r5 = getelementptr inbounds %ArCallbacks, ptr %_r4, i32 0, i32 19` の後に
@@ -271,13 +271,13 @@ pub(crate) fn cb_count_instrument(ir: &str) -> String {
     out
 }
 
-/// 欄の番号の (名前, 頼り方)。表に無ければ `None`。
+/// スロットの番号の (名前, 頼り方)。表に無ければ `None`。
 pub(super) fn cb_entry(field: usize) -> Option<(&'static str, CbUse)> {
     CB_TABLE.iter().find(|(n, _, _)| *n == field).map(|&(_, name, u)| (name, u))
 }
 
-/// 生成 IR `ir` の関数ごとに、呼んだコールバックの箇所の数を TSV（`関数\t欄の番号\t名前\t頼り方\t箇所の数`・関数と番号の順）にする。
-/// 表に無い欄は名前 `?` と頼り方 `UNCLASSIFIED`。呼び出し箇所は [`GenCtx::call_cb`] が出す
+/// 生成 IR `ir` の関数ごとに、呼んだコールバックの箇所の数を TSV（`関数\tスロットの番号\t名前\t頼り方\t箇所の数`・関数と番号の順）にする。
+/// 表に無いエントリは名前 `?` と頼り方 `UNCLASSIFIED`。呼び出し箇所は [`GenCtx::call_cb`] が出す
 /// `getelementptr inbounds %ArCallbacks, ptr %x, i32 0, i32 N` の行で数える（包みの関数が直に書く同じ形の行も数える）。
 ///
 /// 例: `define i64 @f_impl(..) {` の中に field 19 の行が 1 つなら `f_impl\t19\tARENA_SAVE\tArena\t1`
@@ -309,7 +309,7 @@ pub(crate) fn cb_census_tsv(ir: &str) -> String {
 mod tests {
     use super::*;
 
-    /// 表の欄の番号は重ならず、コールバックの表の長さに収まり、名前も重ならない。
+    /// 表のエントリの番号は重ならず、コールバックの表の長さに収まり、名前も重ならない。
     #[test]
     fn callback_table_is_consistent() {
         let mut seen = std::collections::HashSet::new();
@@ -321,8 +321,8 @@ mod tests {
         }
     }
 
-    /// 実行時の表（3-18）の欄と、頼り方が `Runtime` の欄は同じ。
-    /// 実行時の表へ移した欄は全部が表に載り、インタープリターの表の空き欄は表に載らない。
+    /// 実行時の表（3-18）のエントリと、頼り方が `Runtime` のエントリは同じ。
+    /// 実行時の表へ移したエントリは全部が表に載り、インタープリターの表の空きエントリは表に載らない。
     #[test]
     fn runtime_table_holds_exactly_the_runtime_fields() {
         for &(n, name, u) in CB_TABLE {
@@ -334,7 +334,7 @@ mod tests {
         }
     }
 
-    /// 実行時の表の欄も数える（通し番号 `RT_BASE + k`）。
+    /// 実行時の表のエントリも数える（通し番号 `RT_BASE + k`）。
     #[test]
     fn census_counts_runtime_table_lookups() {
         let ir = "define internal i64 @f_impl(i64 %_h0) {\n\
@@ -368,7 +368,7 @@ mod tests {
         assert_eq!(cb_census_tsv(&t), cb_census_tsv(ir));
     }
 
-    /// 生成 IR の関数ごとに数え、表に無い欄は `UNCLASSIFIED` と出す。
+    /// 生成 IR の関数ごとに数え、表に無いエントリは `UNCLASSIFIED` と出す。
     #[test]
     fn census_counts_calls_per_function() {
         let ir = "define internal i64 @f_impl(i64 %_h0) {\n\

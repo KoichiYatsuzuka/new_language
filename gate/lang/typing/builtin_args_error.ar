@@ -12,7 +12,7 @@
 # ⚠ 写すときに外した（例題が古い・2026-11-23）: `open(path)`（今は open_mode を省ける）と `print(1, sep=" ")`
 #   （print は sep= を受けるようになった・python_builtins_plan.md 5-1）。どちらも今は誤りにならない。例題も 2026-12-05 に
 #   同じく直した（open_bugs.md の #3）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/builtin_args_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/builtin_args_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let a = open("builtin_args_error.ar", 1)                        # ⛔ FileOpenMode ではない   # expect: static CallArgTypeMismatch

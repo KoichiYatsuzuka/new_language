@@ -4,7 +4,7 @@
 #   - 親のフィールドを差し替える呼び出し（メソッド・代入・関数）の後。同じ親を別の名前から差し替えた後も
 #   - 親の変数を束縛し直した後・ループ変数が次の要素になった後
 #   - ループの一部の周でだけ差し替えた後
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/direct_field_nested_cache_module.ar
 #   2. cargo run --release -- examples/interop/direct_field_nested_cache.ar
 #
@@ -84,7 +84,7 @@ fn check(let label: str, let got: float, let want: float) -> None:
         raise ValueError(label + ": expected " + str(want) + ", got " + str(got))
     print(label + " OK")
 
-# 期待値は VM の写しの値で、手で求めた値とも比べる。差し替える前の子（`old`）として、呼ぶ側の `x.v` をそのまま渡す。
+# 期待値は VM のコピーの値で、手で求めた値とも比べる。差し替える前の子（`old`）として、呼ぶ側の `x.v` をそのまま渡す。
 # ⚠ 同じ検査を 3 周する: `CB_ATTR_BLOCK` は箇所ごとの読み出しの IC のセルが空のうちは空を返し（遅い道がセルを埋める）、
 #   1 周目はどの箇所もポインタを覚えない。2 周目から覚えたポインタを使い回す。
 for r in range(3):

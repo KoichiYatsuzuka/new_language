@@ -547,7 +547,7 @@ impl Compiler {
             vec![target_slot]
         };
         let for_cells = self.take_for_cells(targets, &cell_slots, mut_targets, body)?;
-        // イテレータ（組み込みの `range(..)` なら数の欄）を取得して temp slot に格納（`emit_for_head`）。
+        // イテレータ（組み込みの `range(..)` なら数のスロット）を取得して temp slot に格納（`emit_for_head`）。
         let head = self.emit_for_head(iter, targets.len())?;
         // loop_start: ForIter（ForRange）で next。EndOfIteration なら exit へ、要素なら target へ束縛。
         let loop_start = self.here();
@@ -576,7 +576,7 @@ impl Compiler {
         for j in ctx.break_jumps {
             self.patch_jump(j, exit);
         }
-        self.free_for_head(&head); // iter_temp（`range` は数の欄 3 つ）
+        self.free_for_head(&head); // iter_temp（`range` は数のスロット 3 つ）
         if sink_temp.is_some() {
             self.free_temp(); // タプル分解／`_` 用の受け皿（#27-c）
         }
@@ -597,11 +597,11 @@ impl Compiler {
         Some(())
     }
 
-    /// `for` の反復子の欄を取り、`iter` を評価して入れる（`compile_for` と `for` 式が共有する）。⚠ 欄は
+    /// `for` の反復子のスロットを取り、`iter` を評価して入れる（`compile_for` と `for` 式が共有する）。⚠ スロットは
     /// [`Self::free_for_head`] で返す（temp は LIFO）。
     ///
-    /// 組み込みの `range(..)`（位置引数 1〜3 個）なら、リストを作らずに数の欄を 3 つ取り（`ForRangePrep`・1 歩は `ForRange`・
-    /// speed_plan.md 3-8）、ほかは反復子の欄を 1 つ取る（`GetIter`・1 歩は `ForIter`）。
+    /// 組み込みの `range(..)`（位置引数 1〜3 個）なら、リストを作らずに数のスロットを 3 つ取り（`ForRangePrep`・1 歩は `ForRange`・
+    /// speed_plan.md 3-8）、ほかは反復子のスロットを 1 つ取る（`GetIter`・1 歩は `ForIter`）。
     /// ⚠ 組み込みかの判定は `Expr::Call` が `CallBuiltin` を出す判定と同じ（局所の束縛を見る）。大域の利用者の束縛は
     ///   `ForRangePrep` が実行時に見て、`CallBuiltin` と同じく利用者の `range` を呼ぶ。
     ///
@@ -648,7 +648,7 @@ impl Compiler {
         Some(Some(()))
     }
 
-    /// [`Self::emit_for_head`] が取った欄を返す。
+    /// [`Self::emit_for_head`] が取ったスロットを返す。
     pub(super) fn free_for_head(&mut self, head: &ForHead) {
         for _ in 0..if head.step == ForStep::Range { 3 } else { 1 } {
             self.free_temp();
@@ -903,7 +903,7 @@ impl Compiler {
     ///
     /// Arrow のブロックのスコープでは、ループ変数は周ごとに新しい変数（利用者の決定 2026-12-18・A 案）。`for mut` の変数を捕まえた
     /// 関数は、その周の変数をセルで共有する（その周の中の書き込みは互いに見える）が、次の周の変数は別のセルになる（CPython の
-    /// 「最後の値」と違う）。⚠ 以前は temp の欄を捕まえられず、ループを含む関数が `VmForceError` だった。
+    /// 「最後の値」と違う）。⚠ 以前は temp のスロットを捕まえられず、ループを含む関数が `VmForceError` だった。
     /// ⚠ セルは関数の枠の大域のセル（外側の `mut` と同じ名前でも）と分ける: ループの後で同じ名前を宣言し直したとき、最後の周の
     ///   セルへ書き込まない。
     /// ⚠ 要素を受けた slot を先に引いてから呼ぶ（名前がセルに入ると `slot_of` は引けない）。
@@ -1104,7 +1104,7 @@ impl Compiler {
     }
 }
 
-/// `for` の反復子の欄（[`Compiler::emit_for_head`]）。
+/// `for` の反復子のスロット（[`Compiler::emit_for_head`]）。
 pub(super) struct ForHead {
     slot: u16,
     step: ForStep,
@@ -1117,7 +1117,7 @@ enum ForStep {
     One,
     /// 反復子から 2 つの値（`for a, b in ..`・`ForIterPair`・speed_plan.md 3-7）。
     Pair,
-    /// 組み込みの `range(..)`: 数の欄が `slot..slot + 3`（`ForRangePrep` / `ForRange`・3-8）。
+    /// 組み込みの `range(..)`: 数のスロットが `slot..slot + 3`（`ForRangePrep` / `ForRange`・3-8）。
     Range,
 }
 

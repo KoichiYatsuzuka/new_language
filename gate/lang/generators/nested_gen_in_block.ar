@@ -1,6 +1,6 @@
 # nested_gen_in_block.ar — ブロック（if / for / while / block: / match / try / for 式）の中で定義した入れ子の gen（open_bugs.md #76）
 #
-# ⚠ 以前は VM がブロックの中の `gen` の名前に欄を振らず（`decl-no-slot`）、`VmForceError` で実行できなかった（関数の本体の
+# ⚠ 以前は VM がブロックの中の `gen` の名前にスロットを振らず（`decl-no-slot`）、`VmForceError` で実行できなかった（関数の本体の
 #   直下の `gen` は動いた）。入れ子の `fn` と同じく、定義した時点の値を写して捕まえる。
 from ...lib.check import check_eq
 

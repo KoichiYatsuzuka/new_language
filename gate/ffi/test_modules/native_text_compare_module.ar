@@ -64,7 +64,7 @@ fn containing(let needle: str, let hay: list[str]) -> list[str]:
             out.append("<" + h)
     return out
 
-# `str` を返す関数の呼び出し（一時の置き場）とハンドルの式
+# `str` を返す関数の呼び出し（一時領域）とハンドルの式
 fn calls_and_handles(let n: int, let key: str, let up: str, let xs: list[str]) -> list[int]:
     mut by_call = 0
     mut by_handle = 0
@@ -83,7 +83,7 @@ fn calls_and_handles(let n: int, let key: str, let up: str, let xs: list[str]) -
 fn call_raises(let i: int, let key: str) -> bool:
     return checked(i) == key
 
-# 容器の `in`（比べで置き場になった名前のキー）
+# 容器の `in`（比べで領域になった名前のキー）
 fn seen_twice(let ws: list[str], let st: set[str], let d: dict[str, int]) -> list[int]:
     mut a = 0
     mut b = 0

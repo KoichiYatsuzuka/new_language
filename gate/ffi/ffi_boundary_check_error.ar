@@ -14,7 +14,7 @@
 # 他の 2 つも同じ形で捕まる。個別に試すときは行をコメントアウトすること:
 #   L.get_int_none()      → declared `int` but returned `None`
 #   L.get_list_of_int()   → declared `list[int]` but returned `list`（要素型の違反）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/ffi_boundary_check_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/ffi_boundary_check_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] ffi_probe.lying_py as L

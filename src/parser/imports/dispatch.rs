@@ -102,7 +102,7 @@ impl Parser {
     ///   （[`Self::note_import_error`]・拡張は診断として出す）、`None` を返して続ける。止めるとファイル全体が
     ///   構文エラーになり、未解決の import が 1 つあるだけで hover も補完も失われる。
     ///   ⚠ 誤りは黙って捨てない（editor_import_resolution_plan.md D-4）。
-    ///   ⚠ 失敗した読み込みが残した循環検出の印（`loading`・`parse_sub_module` の doc）は戻す。残すと、
+    ///   ⚠ 失敗した読み込みが残した循環検出のフラグ（`loading`・`parse_sub_module` の doc）は戻す。残すと、
     ///   同じモジュールをもう一度 import した文が「循環 import」という別の誤りになる。
     pub(crate) fn try_import<T>(
         &mut self,

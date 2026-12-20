@@ -5,9 +5,9 @@
 # - list / set / str の `__iter__` は以前からある。結果の型は `generator[要素の型]`
 # ⚠ 以前は辞書とジェネレータで `AttributeError: ... has no method '__iter__'` だった。
 #   `for k in d:` / `for x in g:` は以前から動く。Python の `iter(x)`（3-3）がこれを使う。
-# ⚠ 辞書の `__iter__` は `for` と同じく呼んだ時点のキーの写しを回す（CPython は反復中に大きさが変わると
+# ⚠ 辞書の `__iter__` は `for` と同じく呼んだ時点のキーのコピーを回す（CPython は反復中に大きさが変わると
 #   RuntimeError）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/dunder_iter.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/dunder_iter.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

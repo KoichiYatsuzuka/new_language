@@ -27,7 +27,7 @@
 #   利用者には出ない。実測: 例題 393 件で未知名は 43 箇所あり **42 箇所が py 由来**だった。
 #
 # 弾かれる例は unknown_type_name_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/unknown_type_name.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/unknown_type_name.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

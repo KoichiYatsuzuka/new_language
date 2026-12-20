@@ -7,7 +7,7 @@
 # 期待されるエラー（ParseError・パース時）:
 #   `__getattribute__` can only be defined in a class of a Python module (import[py]); the members of an Arrow class
 #   are fixed by its class body
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/classes/getattribute_hook_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/getattribute_hook_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Logged:

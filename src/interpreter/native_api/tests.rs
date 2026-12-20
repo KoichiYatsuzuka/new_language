@@ -42,7 +42,7 @@ fn nested_native_calls_drop_what_they_pushed() {
     assert!(enter_native_call(std::ptr::null_mut()), "the test starts outside any native call");
     let kept = push_handle(Value::str("outer"));
     let before = arena_len();
-    // 正常に抜ける入れ子: 引数と結果の箱を積んで抜ける
+    // 正常に抜ける入れ子: 引数と結果のボックスを積んで抜ける
     assert!(!enter_native_call(std::ptr::null_mut()));
     push_handle(Value::str("arg"));
     let r = push_handle(Value::str("result"));

@@ -8,7 +8,7 @@
 #   `llvm_codegen` の単体テスト `overloads_are_left_to_the_interpreter`（重複した define が無く、オーバーロードで
 #   ない関数がコンパイルされる）が持つ。ここは「オーバーロードした名前がインタープリタで正しく動く」ことを見る。
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/native_overload.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/native_overload.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

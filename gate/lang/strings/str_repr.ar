@@ -5,7 +5,7 @@
 #   - \ と使った引用符には \ を付ける。タブ・改行・復帰は \t / \n / \r
 #   - 表示できない文字（制御文字・書式文字・区切り・未割り当て）は \xhh / \uhhhh / \Uhhhhhhhh
 # 以前は ' で囲むだけで、"it's" が 'it's' と出ていた。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/str_repr.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/str_repr.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

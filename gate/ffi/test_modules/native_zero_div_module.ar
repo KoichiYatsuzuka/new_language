@@ -4,7 +4,7 @@ class Box:
     mut n: int
     mut f: float
 
-# 箱を受けるので typed 変種にならない道
+# ボックスを受けるので typed 変種にならない道
 fn box_idiv(mut b: Box, let a: int) -> int:
     return a // b.n
 

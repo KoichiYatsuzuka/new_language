@@ -1,8 +1,8 @@
-# native_slot_reads_module.ar — 数でないフィールドを欄からポインタで読む（object_memory_plan.md 3-24 の ⅶ）。
+# native_slot_reads_module.ar — 数でないフィールドをスロットからポインタで読む（object_memory_plan.md 3-24 の ⅶ）。
 # gate/ffi/native_slot_reads.ar が読む
-# - 連結の後ろに利用者のコードがあっても、`str` の欄の値を一時の置き場へ写して渡す（後ろのコードが欄を書き換えても読んだ時の値）
-# - `x.f == "lit"`（`str` の欄とリテラルの比べ）は欄の箱の中身で比べる
-# - 受け手が `x.c`（子のインスタンスの欄）でも欄のポインタで読む: `len(x.c.name)`・`x.c.name + ..`・`x.c.xs.append(..)`
+# - 連結の後ろに利用者のコードがあっても、`str` のスロットの値を一時領域へ写して渡す（後ろのコードがスロットを書き換えても読んだ時の値）
+# - `x.f == "lit"`（`str` のスロットとリテラルの比べ）はスロットのボックスの中身で比べる
+# - 受け手が `x.c`（子のインスタンスのスロット）でもスロットのポインタで読む: `len(x.c.name)`・`x.c.name + ..`・`x.c.xs.append(..)`
 
 class Leaf:
     mut v: int
@@ -13,7 +13,7 @@ class Node:
     mut leaf: Leaf
     mut label: str
 
-    # 欄を書き換えてから値を返す（連結の後ろの葉）
+    # スロットを書き換えてから値を返す（連結の後ろの葉）
     fn relabel(mut self, let s: str) -> str:
         self.label = s
         return "#"
@@ -29,7 +29,7 @@ fn snap(mut n: Node, let k: int) -> list[str]:
         out.append(n.label + "/" + n.relabel("v" + str(i)))
     return out
 
-# 前の値は後ろの葉が書き換えた後も生きている（置き場が参照を持つ）
+# 前の値は後ろの葉が書き換えた後も生きている（領域が参照を持つ）
 fn snap_len(mut n: Node, let k: int) -> int:
     mut total = 0
     for i in range(k):
@@ -41,7 +41,7 @@ fn snap_len(mut n: Node, let k: int) -> int:
 fn snap_raise(mut n: Node) -> str:
     return n.label + n.fail()
 
-# `str` の欄とリテラルの比べ（どちらの順でも・`!=` も・入れ子の受け手も）
+# `str` のスロットとリテラルの比べ（どちらの順でも・`!=` も・入れ子の受け手も）
 fn eqs(let n: Node, let k: int) -> int:
     mut hits = 0
     for i in range(k):
@@ -55,7 +55,7 @@ fn eqs(let n: Node, let k: int) -> int:
             hits += 1000
     return hits
 
-# 子のインスタンスの欄を受け手にして、`str` / `list` の欄をポインタで読む
+# 子のインスタンスのスロットを受け手にして、`str` / `list` のスロットをポインタで読む
 fn nested(mut n: Node, let k: int) -> int:
     mut total = 0
     for i in range(k):

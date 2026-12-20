@@ -1,7 +1,7 @@
-// ArPtrProtocol.cs — Arrow とポインタを受け渡す約束 PtrProtocol の C# の写し（ffi_value_exchange_plan.md 4-1・D-1）
+// ArPtrProtocol.cs — Arrow とポインタを受け渡す約束 PtrProtocol の C# のコピー（ffi_value_exchange_plan.md 4-1・D-1）
 //
 // C の ar_ptr_protocol.h と同じ並び（[StructLayout(Sequential)]・64 ビットで 48 バイト）。値・並びを変えるときは
-// 3 つ（C のヘッダ・この写し・src/interpreter/value/ptr.rs）を同時に直すこと。仕様: docs/ptr_protocol.md
+// 3 つ（C のヘッダ・このコピー・src/interpreter/value/ptr.rs）を同時に直すこと。仕様: docs/ptr_protocol.md
 //
 // ⚠ bool は使わない（UnmanagedCallersOnly の引数・戻り値に載らず、Arrow の C 互換レイアウトにも無い）。
 // ⚠ csproj に <AllowUnsafeBlocks>true</AllowUnsafeBlocks> が要る（関数ポインタ・ポインタを使う）。

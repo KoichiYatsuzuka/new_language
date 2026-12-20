@@ -26,7 +26,7 @@
 #
 # ⚠ ここで言う `enum_item_Color` は当時の内部の型名。今はメンバーの型は enum 型そのもの
 #   （`Color.Red` の型は `Color`）で、`enum_item_Color` は廃止した（enum_member_is_enum_type.ar）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/enum_member_type.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/enum_member_type.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

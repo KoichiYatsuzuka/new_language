@@ -82,7 +82,7 @@ impl Interpreter {
         self.vm_raise_built(raised)
     }
 
-    /// 組み終えた例外 `raised` を送出する（`current_exception` に置き、`RAISE_SENTINEL` を返す）。生成コードの `raise`（実行時の欄 17）が
+    /// 組み終えた例外 `raised` を送出する（`current_exception` に置き、`RAISE_SENTINEL` を返す）。生成コードの `raise`（実行時のエントリ 17）が
     /// 実行時の側で組んだものを、インタープリターへ渡すとき（`take_error`）に使う（object_memory_plan.md 3-20 の ⅷ）。
     pub(crate) fn vm_raise_built(&mut self, raised: RaisedError) -> String {
         self.current_exception = Some(raised);
@@ -239,7 +239,7 @@ impl Interpreter {
         // #32: worker スレッドは `Interpreter::new()` を作るので、**親の設定を渡す責任がある**。
         // ⚠ `--vm` は #33 で無くなったが、型注釈（`annotations`）の引き継ぎは今も要る
         //    （渡し忘れるとゲートに穴が開く。実際に開いていた）。
-        // 本体の AST は文字列リテラルの箱（`SharedText`）まで作り直して送る（ffi_value_exchange_plan.md 7-21）
+        // 本体の AST は文字列リテラルのボックス（`SharedText`）まで作り直して送る（ffi_value_exchange_plan.md 7-21）
         mgr_rc.borrow_mut().add_task(crate::template_subst::unshare_stmts(stmts), env);
         Ok(ExecResult::Normal)
     }
@@ -276,7 +276,7 @@ impl Interpreter {
         let env = crate::interpreter::async_mgr::capture_env(self);
         self.scopes.truncate(saved_len);
         self.frame_floor = saved_floor;
-        // 本体の AST は文字列リテラルの箱（`SharedText`）まで作り直して送る（7-21）
+        // 本体の AST は文字列リテラルのボックス（`SharedText`）まで作り直して送る（7-21）
         mgr_rc.borrow_mut().add_task(crate::template_subst::unshare_stmts(body), env);
         Ok(())
     }

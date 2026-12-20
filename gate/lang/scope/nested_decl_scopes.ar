@@ -9,7 +9,7 @@
 #     ここに 1 本ずつ置いて負の対照が取れるようにする。
 #
 # 直し方の実体は [`src/stmt_walk.rs`]（`each_subpart` ＋ `StmtPart` の exhaustive 2 段）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/nested_decl_scopes.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/nested_decl_scopes.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

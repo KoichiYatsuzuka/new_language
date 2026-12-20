@@ -1,4 +1,4 @@
-# native_str_slot_stores.ar — ポインタで持つ `str` の名前を `str` の欄へポインタで書く（object_memory_plan.md 3-24 の ⅸ）
+# native_str_slot_stores.ar — ポインタで持つ `str` の名前を `str` のスロットへポインタで書く（object_memory_plan.md 3-24 の ⅸ）
 import test_modules.native_str_slot_stores_module as m
 from ..lib.check import check_eq
 
@@ -10,10 +10,10 @@ fn set_error(mut target: m.Tag, let name: str, let v: str) -> str:
         msg = str(e)
     return msg
 
-# VM から `__init__` を呼ぶ（`str` の引数は箱のポインタで渡る）
+# VM から `__init__` を呼ぶ（`str` の引数はボックスのポインタで渡る）
 mut t = m.Tag("key", "first", 1)
 check_eq([t.key, t.label, t.n], ["key", "first", 1], "fields written by the compiled __init__")
-# 初期化済みの欄へ書く: 前の値をほかでも持っていれば、そちらは変わらない
+# 初期化済みのスロットへ書く: 前の値をほかでも持っていれば、そちらは変わらない
 let kept = t.label
 t.relabel("second")
 check_eq([t.label, kept], ["second", "first"], "the old value stays with its other holder")
@@ -23,7 +23,7 @@ check_eq(t.label, "second", "writing the same string")
 check_eq(t.both("third"), "third/third", "the parameter is still readable after the store")
 m.put(t, "fourth")
 check_eq(t.label, "fourth", "a receiver typed by its annotation")
-# 可変の印: `mut` の欄は VM から書ける・`let` の欄は書けない
+# 可変のフラグ: `mut` のスロットは VM から書ける・`let` のスロットは書けない
 check_eq(set_error(t, "label", "vm"), "", "setattr on a mut str field")
 check_eq(t.label, "vm", "the mut str field was written")
 check_eq(set_error(t, "key", "no"), "cannot assign to immutable field 'key'", "setattr on a let str field")
@@ -40,7 +40,7 @@ check_eq([p.name, p.other], ["left", "right"], "the synthesized __init__")
 mut q = m.Pair("a" + str(1), "b")
 check_eq([q.name, q.other], ["a1", "b"], "the synthesized __init__ called by the VM")
 
-# 札つきの欄・`list[str]` / `set[str]` へ
+# タグ付きのスロット・`list[str]` / `set[str]` へ
 mut h = m.Hold([1, 2], 5)
 let before = h.any
 h.set_any("plain")

@@ -1,17 +1,17 @@
 # compiled_freeze.ar — コンパイル済みのモジュールの関数の中の `freeze`（known_bugs.md #24）
 #
 # 以前は、`--compile` したモジュールの関数の中の `freeze x` をコンパイル済みコードが**何もせず**、`__freeze__` が
-# 呼ばれず、凍らせた後の `x` が呼んだ側の `mut` の値と同じ実体のままだった（VM は `let x = x` と同じく深い写しを
+# 呼ばれず、凍らせた後の `x` が呼んだ側の `mut` の値と同じ実体のままだった（VM は `let x = x` と同じくディープコピーを
 # 凍らせて束縛し直し、`__freeze__` を 1 回呼ぶ）。生成コードも VM と同じ束縛（`ar_bind_value` の `CopyFreeze`）を出す。
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること:
-#   - 仮引数の `freeze`: フックが写しで走る（1001）・呼んだ側の値は 1 のままで、後から書ける
-#   - 凍らせた写しを返す: 呼んだ側の値を後から書き換えても、返した値は変わらない
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること:
+#   - 仮引数の `freeze`: フックがコピーで走る（1001）・呼んだ側の値は 1 のままで、後から書ける
+#   - 凍らせたコピーを返す: 呼んだ側の値を後から書き換えても、返した値は変わらない
 #   - 本体のローカル・ループの中のローカル・フックを持たない値（リスト）・生の値（int）
 #   1. cargo run --release -- --compile examples/interop/test_modules/compiled_freeze_module.ar
 #   2. cargo run --release -- examples/interop/compiled_freeze.ar
 #
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 9-1）: もとは examples/interop/compiled_freeze.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 9-1）: もとは examples/interop/compiled_freeze.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

@@ -9,7 +9,7 @@
 # ⚠ VM はこの形を長らく丸ごと bail していた（#40）。finally は正常路・例外路・各脱出路に
 #    複製され、**複製ごとにスタックの形が違う**（例外路は例外値が、return 路は戻り値が載る）。
 #    跳ぶ前にその分を捨てないと壊れる。この例題が唯一の網。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/exceptions/finally_body_escape.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/exceptions/finally_body_escape.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

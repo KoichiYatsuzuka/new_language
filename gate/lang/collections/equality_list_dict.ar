@@ -4,7 +4,7 @@
 #   `[1,2] == [1,2]` はもちろん **`a == a`（同一オブジェクト）すら False** だった。
 #   参照比較になっていたのではなく純粋な抜けで、**エラーにならないので気付けなかった**。
 #   この形の例題が 1 本も無かったことが、全ゲートを素通りしていた理由。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/equality_list_dict.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/equality_list_dict.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

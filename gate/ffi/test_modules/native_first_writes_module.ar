@@ -1,7 +1,7 @@
-# native_first_writes_module.ar — 欄を持つクラスの `__init__` の最初の数の書き込みをポインタで（object_memory_plan.md 3-24 の ⅷ）。
+# native_first_writes_module.ar — スロットを持つクラスの `__init__` の最初の数の書き込みをポインタで（object_memory_plan.md 3-24 の ⅷ）。
 # gate/ffi/native_first_writes.ar が読む
-# 生成コードは値・初期化の印に加えて、欄の可変の印（宣言のとおり: `mut` は立てる・`let` は倒す）も書く。インタープリターはその印で
-# 書けるかを決める（`setattr` で `let` の欄へ書くと誤り・`mut` の欄へは書ける）
+# 生成コードは値・初期化のフラグに加えて、スロットの可変のフラグ（宣言のとおり: `mut` は立てる・`let` は倒す）も書く。インタープリターはそのフラグで
+# 書けるかを決める（`setattr` で `let` のスロットへ書くと誤り・`mut` のスロットへは書ける）
 
 class Acc:
     let id: int

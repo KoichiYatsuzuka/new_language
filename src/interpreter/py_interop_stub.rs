@@ -96,7 +96,7 @@ pub fn py_setitem(_handle: &PyObjHandle, _key: &Value, _val: &Value) -> Result<(
     Err(unavailable("Python subscript assignment"))
 }
 
-/// 評価コアのビルドには Python のオブジェクトが無い（`py_interop::py_int_text` の写し）。
+/// 評価コアのビルドには Python のオブジェクトが無い（`py_interop::py_int_text` のコピー）。
 pub fn py_int_text(_handle: &PyObjHandle) -> Option<String> {
     None
 }

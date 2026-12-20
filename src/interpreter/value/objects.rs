@@ -10,9 +10,9 @@ use super::*;
 
 /// CPython のオブジェクトへの参照 **1 つ**（pandas_import_plan.md の D-5・タスク 1-1）。
 ///
-/// ⚠⚠ **写し 1 つが CPython の参照 1 つを持つ。** `Clone` で参照を増やし、`Drop` で減らす（実装は `py_interop`）。
+/// ⚠⚠ **コピー 1 つが CPython の参照 1 つを持つ。** `Clone` で参照を増やし、`Drop` で減らす（実装は `py_interop`）。
 ///   CPython のコードは参照の数で振る舞いを変える（pandas の連鎖代入の警告・numpy の `resize` / 一時配列の再利用）ので、
-///   Arrow の束縛・欄・要素・VM のスタックの値がそれぞれ 1 つずつ持ち、CPython で同じ形を書いたときと同じ数にする。
+///   Arrow の束縛・スロット・要素・VM のスタックの値がそれぞれ 1 つずつ持ち、CPython で同じ形を書いたときと同じ数にする。
 ///   以前は `Arc<PyObjHandle>` で 1 つの参照を共有していたため、束縛がいくつあっても CPython からは 1 つに見え、
 ///   変数への `df["c"] = ..` が連鎖代入と誤判定されていた。
 /// ⚠ GIL を持たずに写す・捨てるときは、増減を `py_interop` の待ち行列に積み、CPython へ入る入口で反映する
@@ -72,7 +72,7 @@ impl std::fmt::Debug for PyObjHandle {
 #[derive(Debug, Clone)]
 pub struct NamespaceData {
     /// 名前空間ごとに振る番号（呼び出しの場所・型の名前の束縛の覚え〔`Chunk::ns_fns`・`type_test::Binding`〕の鍵）。
-    /// ⚠ 以前は覚えに `Weak<NamespaceData>` を持ち、ポインタの使い回しを防いでいた。名前空間を印を持てる参照（`ShRc`・弱い参照
+    /// ⚠ 以前は覚えに `Weak<NamespaceData>` を持ち、ポインタの使い回しを防いでいた。名前空間をフラグを持てる参照（`ShRc`・弱い参照
     ///   なし）にしたので番号にした（object_memory_plan.md 2-10 の ⅳ）。
     pub id: NsId,
     /// モジュール名（エラーメッセージに使用）
@@ -84,7 +84,7 @@ pub struct NamespaceData {
     /// ⚠ `members` は import が終わった時点の**写し**。モジュールの関数はモジュールの大域を書き換える
     ///   （名前空間の分離・2026-09-26）ので、`mut count` を `bump()` で増やしても `c.count` は 0 のまま
     ///   だった（実測）。`mut` で宣言された名前だけここに載せ、読むときはモジュールの大域を引く
-    ///   （`Interpreter::namespace_member`）。変わらない名前（関数・`let` / `const`）は写しのまま読む。
+    ///   （`Interpreter::namespace_member`）。変わらない名前（関数・`let` / `const`）はコピーのまま読む。
     /// ⚠ Arrow のモジュールと `import[py]` のモジュール（[`NsLive`]）以外（ネイティブ・組み込み・メタ）は `None`。
     pub live: Option<NsLive>,
 }
@@ -122,11 +122,11 @@ impl Clone for NsId {
 #[derive(Debug, Clone)]
 pub enum NsLive {
     /// Arrow のモジュールの `mut` の名前（フェーズ10 10-11）: `(大域の添字, 名前の集合)`。
-    /// ⚠ 名前の集合は `Arc`（名前空間を共有中の容器に入れると、ほかのスレッドで写し・捨てる・object_memory_plan.md 2-10 の ⅳ）。
+    /// ⚠ 名前の集合は `Arc`（名前空間を共有中の容器に入れると、ほかのスレッドでコピー・捨てる・object_memory_plan.md 2-10 の ⅳ）。
     Globals(u32, std::sync::Arc<std::collections::HashSet<String>>),
     /// `import[py]` のモジュール（pandas_import_plan.md の 1-4）: CPython のモジュールそのもの。どのメンバーも読むたびに
     /// `getattr` して Arrow の値にする（`py_getattr`・インスタンスの属性と同じ）。
-    /// ⚠ 以前は import の時点の写し（`members`）を Python のオブジェクトのまま返していた。`sys.version` が Arrow の `str`
+    /// ⚠ 以前は import の時点のコピー（`members`）を Python のオブジェクトのまま返していた。`sys.version` が Arrow の `str`
     ///   にならず（`let v: str = sys.version` が実行時の `TypeError`）、モジュールの関数が書き換えた大域も古いままだった。
     // 評価コアでは作らない（`py_interop` が `native` 限定・`Value::PyObject` と同じ）
     #[cfg_attr(not(feature = "native"), allow(dead_code))]
@@ -197,7 +197,7 @@ pub struct FileData {
     pub file_handle: Option<std::fs::File>,
     /// 非同期タスクへ送った複製（7-19）。使うとエラー（`async_mgr::ensure_attached`）。
     pub detached: bool,
-    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
+    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときにフラグを立てたスレッドが
     /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
     pub(crate) owner: u64,
     /// Python の形（`open(path, "w")`）で開いたときのモードの文字列（python_builtins_plan.md のタスク 5-4）。

@@ -16,7 +16,7 @@
 # ⇒ `new_type` の連鎖を根まで辿り、**根がプリミティブのときだけ**検査する。
 #
 # 弾かれる例は new_type_ctor_arg_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/new_type_ctor_arg.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/new_type_ctor_arg.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

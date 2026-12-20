@@ -24,7 +24,7 @@ use crate::parser::editor_index::{clean_docstring, Decl, DeclKind, DefLoc, Edito
 /// 循環 import は CLI が止めるが、エディタは読めなかった import を飛ばして続けるので念のため。
 const MAX_REEXPORT_DEPTH: usize = 16;
 
-/// 取り込んだ名前の正体。宣言表の該当欄へそのまま写す。
+/// 取り込んだ名前の正体。宣言表の該当スロットへそのまま写す。
 struct Imported {
     kind: DeclKind,
     signature: Option<String>,
@@ -40,7 +40,7 @@ impl Imported {
         Imported { kind, signature: None, doc: None, bases: Vec::new(), type_ann: None, mutability: None, def }
     }
 
-    /// 宣言表へ書き足す。⚠ 分からない欄は**元の値を残す**（`from X import Y` のシグネチャなど）。
+    /// 宣言表へ書き足す。⚠ 分からないスロットは**元の値を残す**（`from X import Y` のシグネチャなど）。
     fn apply(self, d: &mut Decl) {
         d.kind = self.kind;
         if self.signature.is_some() {
@@ -230,7 +230,7 @@ fn resolve_bound(stmts: &[&Stmt], orig: &str, bound: &str) -> Option<Imported> {
 /// `stmts` は [`resolve_bound`] と同じ。import が読めなかったときは空（全部 `Unresolved`）。
 ///
 /// ⚠ `&mut Parser` ではなく索引だけを受け取る。呼び出し側は `stmts` に `Parser::pending_stmts` を
-///   借りたまま呼ぶ（別の欄なので同時に借りられる）。
+///   借りたまま呼ぶ（別のスロットなので同時に借りられる）。
 pub(crate) fn note_from_import_kinds(index: &mut EditorIndex, handles: &[(usize, String, String)], stmts: &[&Stmt]) {
     for (h, orig, bound) in handles {
         let found = resolve_bound(stmts, orig, bound).unwrap_or_else(|| Imported::new(DeclKind::Unresolved, None));

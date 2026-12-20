@@ -6,7 +6,7 @@
 # ⚠ 健全性の要点: この代入は **`scopes[0]` だけ**を対象にする。VM 関数は `scopes` を
 #    一切押さないので、`assign_var` のローカル走査に映るのは**呼び出し元のローカル**であり、
 #    そこを見ると同名の呼び出し元変数を書き換えてしまう。ケース 5 がその回帰検知。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/global_assign_from_fn.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/global_assign_from_fn.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

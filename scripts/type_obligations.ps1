@@ -69,7 +69,7 @@ function Get-Verdict([string]$file) {
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
     # 展開時に止まったときに CLI が `ExpansionStopped` を 1 行添える（展開時の TemplateError は
-    # 実行時のものと文面が同じなので、印が無いと RUNTIME と数え違える）。
+    # 実行時のものと文面が同じなので、フラグが無いと RUNTIME と数え違える）。
     $psi.EnvironmentVariables['AR_EXPANSION_MARK'] = '1'
     $proc = [System.Diagnostics.Process]::Start($psi)
     # ⚠ 逐次 ReadToEnd は子とデッドロックする（vm-pitfalls §4）。必ず両方を非同期で開始する。

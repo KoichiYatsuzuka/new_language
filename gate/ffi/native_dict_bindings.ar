@@ -1,5 +1,5 @@
 # native_dict_bindings.ar — コンパイル済みコードの辞書・frozenset の束縛（speed_plan.md 3-3・open_bugs.md の #19）
-# 誰とも共有していない辞書は写さない。変数・欄・容器が同じ辞書を持つときは写す（後の書き換えが互いに見えない）。
+# 誰とも共有していない辞書は写さない。変数・スロット・容器が同じ辞書を持つときは写す（後の書き換えが互いに見えない）。
 # VM 側は gate/lang/variables/binding_copies.ar・gate/lang/variables/let_frozenset.ar。
 import test_modules.native_dict_bindings_module as m
 from ..lib.check import check_eq

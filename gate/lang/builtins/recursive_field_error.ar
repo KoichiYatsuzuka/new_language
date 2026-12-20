@@ -15,7 +15,7 @@
 #   StaticTypeError  field 'next' of class 'Node' cannot hold 'Node' by value
 #                    (the structure would be infinitely nested);
 #                    wrap it — 'Option[Node]' or 'list[Node]' — so the nesting can terminate
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/recursive_field_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/recursive_field_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Node:   # expect: static SelfReferentialField

@@ -16,7 +16,7 @@ check_eq(m.catch_fail(v4, 4), [3, 14], "an exception after writing private field
 mut a5 = m.make("e", 1)
 mut b5 = m.make("f", 2)
 check_eq(m.loop_absorb(a5, b5, 3), 27, "another instance's private fields")
-# VM から呼ぶメソッドも同じ欄を読む
+# VM から呼ぶメソッドも同じスロットを読む
 mut v6 = m.make("g", 7)
 check_eq(v6.rotate(3), 14, "a method called from the VM")
 check_eq(v6.label(), "g:nr:leaf", "the VM reads the same fields")

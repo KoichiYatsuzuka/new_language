@@ -13,7 +13,7 @@ class Bag:
     mut items: list[Item]
     mut k: int
 
-# ポインタへ書く欄が無いクラス（生成コードは今までの生成の道・引数はハンドルへ直す）
+# ポインタへ書くスロットが無いクラス（生成コードは今までの生成の道・引数はハンドルへ直す）
 class OnlyList:
     mut ns: list[int]
 
@@ -29,7 +29,7 @@ class Custom:
             t += e
         self.total = t
 
-# 周ごとに作って渡す。欄は写しなので、渡した後に足しても欄は変わらず、欄に足してもローカルは変わらない
+# 周ごとに作って渡す。スロットは写しなので、渡した後に足してもスロットは変わらず、スロットに足してもローカルは変わらない
 fn per_round(let n: int) -> float:
     mut total = 0.0
     mut i = 0
@@ -43,7 +43,7 @@ fn per_round(let n: int) -> float:
         i += 1
     return total
 
-# 要素つきのリテラル・整数の並び・ポインタへ書く欄の無いクラス
+# 要素つきのリテラル・整数の並び・ポインタへ書くスロットの無いクラス
 fn only_list(let n: int) -> int:
     mut ns: list[int] = [n, n + 1]
     let o = OnlyList(ns)
@@ -70,7 +70,7 @@ fn bag(let n: int) -> Bag:
     items.append(Item(9.0))
     return Bag(items, len(b.items) * 10 + int(b.items[0].v))
 
-# 同じローカルを 2 つの引数へ（どちらも写し）
+# 同じローカルを 2 つの引数へ（どちらもコピー）
 fn twice(let n: int) -> int:
     mut xs: list[float] = []
     xs.append(float(n))

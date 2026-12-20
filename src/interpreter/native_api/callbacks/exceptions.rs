@@ -37,7 +37,7 @@ pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
     TL_EXCEPTION
 }
 
-/// field 121（known_bugs.md #62）: `raise <値>`。送出した値と位置を誤りの欄に積む（3-20 の ⅱ）。インタープリターへ渡すとき
+/// field 121（known_bugs.md #62）: `raise <値>`。送出した値と位置を誤りのスロットに積む（3-20 の ⅱ）。インタープリターへ渡すとき
 /// （`take_error`）に VM の `raise` と同じ `vm_raise`（位置のフィールドを入れ、`current_exception` に置く）が例外にし、VM の `except` が
 /// 元の値を受け取る。`line` が 0 なら裸の `raise`（今処理している例外の送出し直し・`vm_reraise`・処理中の例外の積みはまだ
 /// インタープリターが持つ・3-20 の ⅳ）。先に積まれた誤りがあれば何もしない。
@@ -65,7 +65,7 @@ pub(super) extern "C" fn ar_raise_value(h: i64, file_ptr: *const u8, file_len: i
     set_native_error(unsafe { &mut *interp_ptr }.vm_reraise());
 }
 
-/// 実行時の欄 17（object_memory_plan.md 3-20 の ⅷ）: インスタンスの `raise <値>`（`p` は借りたポインタ）。送出した場で、VM の `raise` と同じ `raise_site::build_raised_error`
+/// 実行時のエントリ 17（object_memory_plan.md 3-20 の ⅷ）: インスタンスの `raise <値>`（`p` は借りたポインタ）。送出した場で、VM の `raise` と同じ `raise_site::build_raised_error`
 /// で位置のフィールドを書き、送出の箇所の枠を持つ例外を組んで積む（`PendingError::Thrown`）。関数の名前は `site` のもの（コンパイル時に
 /// 決めた関数の名前）。先に積まれた誤りがあれば何もしない。インタープリターを引かない。
 /// ⚠ 以前（field 121・3-20 の ⅱ〜ⅶ）は値と位置だけを積み、組むのはインタープリターへ渡すとき（`vm_raise`）だった。位置のフィールドは
@@ -76,7 +76,7 @@ pub(super) extern "C" fn ar_raise_at(p: *mut u64, site: *const ArRaiseSite) {
         return;
     }
     use crate::interpreter::owned_addr::{to_value, HeapKind};
-    // SAFETY: 生成コードは、ハンドルの欄が持っている例外のインスタンスの借りたポインタを渡す（`CB_HANDLE_OBJ`・参照を 1 つ足して作る）。
+    // SAFETY: 生成コードは、ハンドルのスロットが持っている例外のインスタンスの借りたポインタを渡す（`CB_HANDLE_OBJ`・参照を 1 つ足して作る）。
     // インスタンスのポインタは必ず値になる（`None` は文字列のポインタだけ）
     let value = unsafe { to_value(p, HeapKind::Instance) }.expect("an instance address always makes a value");
     // SAFETY: 生成コードが DLL の定数のポインタを渡す（`ArRaiseSite` の並び・プロセスの終わりまで動かない）
@@ -88,7 +88,7 @@ pub(super) extern "C" fn ar_raise_at(p: *mut u64, site: *const ArRaiseSite) {
     crate::interpreter::native_api::set_thrown_error(raised);
 }
 
-/// 実行時の欄 18（object_memory_plan.md 3-20 の ⅸ）: `except` の入口。積まれた誤りがインタープリターを引かずに例外にできる形
+/// 実行時のエントリ 18（object_memory_plan.md 3-20 の ⅸ）: `except` の入口。積まれた誤りがインタープリターを引かずに例外にできる形
 /// （送出した場で組んだインスタンスの例外・組み込みの例外の型記述子と文面）なら、今処理している例外にして 0。ほかは積んだまま 1
 /// （生成コードは field 122 へ回る）。
 pub(super) extern "C" fn ar_catch_pending() -> i32 {
@@ -101,7 +101,7 @@ pub(super) extern "C" fn ar_catch_pending() -> i32 {
     }
 }
 
-/// 実行時の欄 19（3-20 の ⅸ）: `except E` を、今処理している例外の型記述子で照らす（`entry` は field 161 と同じ形）。合えば 1、合わなければ
+/// 実行時のエントリ 19（3-20 の ⅸ）: `except E` を、今処理している例外の型記述子で照らす（`entry` は field 161 と同じ形）。合えば 1、合わなければ
 /// 0、ここで決めないとき（例外が Arrow のインスタンスでない・DLL の型記述子を `class` の定義が使わなかった・処理している例外が無い）は 2。
 /// ⚠ field 161（[`ar_exc_is`]）はアリーナのハンドルの値を照らしていた。
 pub(super) extern "C" fn ar_handled_is(entry: u64) -> i32 {
@@ -115,7 +115,7 @@ pub(super) extern "C" fn ar_handled_is(entry: u64) -> i32 {
     })
 }
 
-/// 実行時の欄 20（3-20 の ⅸ）: 今処理している例外のインスタンスの借りたポインタ（処理を抜けるまで使える）。生成コードは欄 18 で処理に
+/// 実行時のエントリ 20（3-20 の ⅸ）: 今処理している例外のインスタンスの借りたポインタ（処理を抜けるまで使える）。生成コードはエントリ 18 で処理に
 /// 入ったときだけ呼ぶので、例外は必ずインスタンス（そうでなければ生成コードの誤りなので止める）。
 pub(super) extern "C" fn ar_handled_addr() -> *mut u64 {
     use crate::interpreter::owned_addr::{of_value, HeapKind};
@@ -126,9 +126,9 @@ pub(super) extern "C" fn ar_handled_addr() -> *mut u64 {
     })
 }
 
-/// 実行時の欄 21（3-20 の ⅸ）: 裸の `raise`（どの `except` にも合わなかったとき・`finally` の後の送出し直しも）。今処理している例外を
+/// 実行時のエントリ 21（3-20 の ⅸ）: 裸の `raise`（どの `except` にも合わなかったとき・`finally` の後の送出し直しも）。今処理している例外を
 /// 積み直す（VM の `vm_reraise` と同じ例外・枠）。無ければ `RuntimeError`。先に積まれた誤りがあれば何もしない。
-/// ⚠ 以前（field 121 の行 0）は `vm_reraise` でインタープリターの `current_exception` に置き、印の文字列を積んでいた。
+/// ⚠ 以前（field 121 の行 0）は `vm_reraise` でインタープリターの `current_exception` に置き、フラグの文字列を積んでいた。
 pub(super) extern "C" fn ar_reraise() {
     if with_state(|s| s.borrow().error.is_some()) {
         return;
@@ -157,14 +157,14 @@ pub(super) extern "C" fn ar_catch_exception() -> i64 {
     -1
 }
 
-/// 実行時の欄 16（もとはインタープリターの表の field 124・speed_plan.md 2-23）: 例外の処理を抜ける（VM の `EndHandling` と同じ
+/// 実行時のエントリ 16（もとはインタープリターの表の field 124・speed_plan.md 2-23）: 例外の処理を抜ける（VM の `EndHandling` と同じ
 /// `handling::end_handling`）。誤りが積まれていても戻す。処理している例外の積みはスレッドの状態で、インタープリターを引かない
 /// （object_memory_plan.md 3-20 の ⅶ）。
 pub(super) extern "C" fn ar_end_handling() {
     crate::interpreter::handling::end_handling();
 }
 
-/// field 125（speed_plan.md 2-23）: このスレッドの「誤りが積まれている」印のポインタ。
+/// field 125（speed_plan.md 2-23）: このスレッドの「誤りが積まれている」フラグのポインタ。
 pub(super) extern "C" fn ar_pending_flag() -> *const std::sync::atomic::AtomicU32 {
     // SAFETY: ポインタを作るだけ。`STATE` はスレッドが終わるまで動かない（`with_state`）
     with_state(|s| unsafe { &raw const (*s.as_ptr()).error.flag })

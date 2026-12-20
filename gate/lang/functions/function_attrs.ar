@@ -6,7 +6,7 @@
 #   - `__doc__` は本体の先頭の文字列（docstring）。無ければ `None`（型は `Option[str]`）
 #   - 束縛メソッド（`b.get`）は元のメソッドのもの。組み込みの値のメソッドは `list.append`
 # 対になる誤りの例: function_attrs_error.ar（`__doc__` は `Option[str]` なので、そのまま `str` として使えない）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/function_attrs.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/function_attrs.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

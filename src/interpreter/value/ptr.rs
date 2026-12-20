@@ -33,7 +33,7 @@ pub const PTR_FLAG_NUL_TERMINATED: u32 = 2;
 pub const PTR_FLAG_STATIC: u32 = 4;
 
 /// `ArPtrProtocol`（`bridge/ptr_protocol/ar_ptr_protocol.h`・4-1）の写し。C / C# と**同じ並び**（64 ビットで 48 バイト）。
-/// ⚠ 並びを変えるときは 3 つ（C のヘッダ・C# の写し・これ）を同時に直す（単体テスト `protocol_layout_matches_the_header`）。
+/// ⚠ 並びを変えるときは 3 つ（C のヘッダ・C# のコピー・これ）を同時に直す（単体テスト `protocol_layout_matches_the_header`）。
 /// 受け渡しは 4-4 / 4-5（`Ptr` との変換）。
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -579,7 +579,7 @@ fn direct_numeric_arg(list: &super::ListRef, writable: bool) -> Result<Option<Pt
 
 /// 写さずに渡した `list` の借用（[`direct_numeric_arg`]・呼び出しが終わるまで生かす）。
 ///
-/// ⚠ 欄の順が意味を持つ: 守り（`guard`）を先に捨て、そのあとで `list` の参照（`_list`）を捨てる（Rust は宣言の順に捨てる）。守りの
+/// ⚠ スロットの順が意味を持つ: 守り（`guard`）を先に捨て、そのあとで `list` の参照（`_list`）を捨てる（Rust は宣言の順に捨てる）。守りの
 ///   寿命は `'static` に書き換えてあるが、実際に指すのは `_list` が生かすブロックなので、`_list` より先に捨てなければならない。
 struct HeldList {
     guard: HeldGuard,
@@ -836,7 +836,7 @@ pub enum CField {
 ///   ポインタのフィールドは借用の `Ptr`（生のヘッダの戻り値と同じ・D-7）。
 ///
 /// # Safety
-/// `bytes` は C の構造体の写しで、そのポインタのフィールドは NULL か、読める NUL 終端の文字データ・メモリを指すこと
+/// `bytes` は C の構造体のコピーで、そのポインタのフィールドは NULL か、読める NUL 終端の文字データ・メモリを指すこと
 /// （`PtrProtocol` の規約・D-15）。
 pub unsafe fn read_c_struct_fields(bytes: &[u8], layout: &CStructLayout) -> Result<Vec<super::Value>, String> {
     use super::Value;

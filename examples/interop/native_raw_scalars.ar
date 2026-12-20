@@ -13,7 +13,7 @@ fn check(let label: str, let ok: bool) -> None:
         raise ValueError(label + ": unexpected value")
     print(label + " OK")
 
-# インタープリタから（`_tl` の境界で箱を開け・箱に入れる）: 32 ビットを超える値と負の数
+# インタープリタから（`_tl` の境界でボックスを開け・ボックスに入れる）: 32 ビットを超える値と負の数
 check("int through the boundary", m.mul_add(3000000000, 7, -5) == 20999999995)
 check("float through the boundary", m.hypot2(1.5, -2.0) == 6.25)
 mut acc = m.Acc(10, 0.5)

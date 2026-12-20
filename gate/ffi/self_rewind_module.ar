@@ -38,7 +38,7 @@ fn always_maker(let k: int) -> int:
     let a = len(P.alive_mark(P.make()))
     return k + a
 
-# どの道でも作り、`let` の `list` の写しを受ける（呼ぶ側のループは写しを周の終わりに任せてよいが、この呼び出しは任せない・3-14 の ⅷ）
+# どの道でも作り、`let` の `list` のコピーを受ける（呼ぶ側のループはコピーを周の終わりに任せてよいが、この呼び出しは任せない・3-14 の ⅷ）
 fn always_copy(let xs: list[int]) -> int:
     let a = len(P.alive_mark(P.make()))
     return len(xs) + a

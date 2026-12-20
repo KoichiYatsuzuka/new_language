@@ -128,7 +128,7 @@ pub(crate) fn annotations_of(stmt: &Stmt) -> Vec<String> {
     SEEN_ANNOTATIONS.with(|c| c.borrow_mut().take().unwrap_or_default())
 }
 
-// ── 写しの node-id の振り直し（タスク 2-13） ───────────────────────────────
+// ── コピーの node-id の振り直し（タスク 2-13） ───────────────────────────────
 
 thread_local! {
     /// 置換の最中だけ立てる「新しい node-id を振る」カウンタ（[`subst_stmt_renumbered`]）。
@@ -136,7 +136,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// 写しのノードの node-id。[`subst_stmt_renumbered`] の最中なら新しく振り、そうでなければ引き継ぐ。
+/// コピーのノードの node-id。[`subst_stmt_renumbered`] の最中なら新しく振り、そうでなければ引き継ぐ。
 fn fresh_node_id(id: u32) -> u32 {
     FRESH_IDS.with(|c| match &*c.borrow() {
         // ⚠ パーサの `next_node_id` と同じ振り方（先に 1 足してから使う）。
@@ -149,12 +149,12 @@ fn fresh_node_id(id: u32) -> u32 {
     })
 }
 
-/// `subst_stmt` と同じだが、**写しのすべてのノードに新しい node-id を振る**（単相化用・タスク 2-13）。
+/// `subst_stmt` と同じだが、**コピーのすべてのノードに新しい node-id を振る**（単相化用・タスク 2-13）。
 ///
-/// ⚠⚠ **型検査にかける写しは node-id を共有してはならない**（設計書 §0.3）。型検査の注釈は node-id で
+/// ⚠⚠ **型検査にかけるコピーは node-id を共有してはならない**（設計書 §0.3）。型検査の注釈は node-id で
 /// 引かれるので、`add_all[int]` と `add_all[float]` が同じ node-id を持つと、後に検査した具体化の型
 /// （float の加算）が**すべての具体化に効く**（`add_all[int]` の `a + b` が `FBIN` になった・実測）。
-/// ⚠ 実行時の具体化（`templates.rs`）は写しを型検査にかけないので従来どおり引き継ぐ（[`subst_stmt`]）。
+/// ⚠ 実行時の具体化（`templates.rs`）はコピーを型検査にかけないので従来どおり引き継ぐ（[`subst_stmt`]）。
 /// ⚠ カウンタはプログラム全体の node-id カウンタを渡すこと（別のカウンタだと本体と衝突する）。
 pub(crate) fn subst_stmt_renumbered(
     stmt: &Stmt,
@@ -203,8 +203,8 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
     match expr {
         Expr::Int(_) | Expr::Float(_) | Expr::ImaginaryLit(_)
         | Expr::Bool(_) | Expr::None | Expr::Undefined => expr.clone(),
-        // ⚠ 文字列リテラルの箱（`SharedText`）も作り直す（ffi_value_exchange_plan.md 7-21・[`unshare_stmts`]）。具体化の写しでは
-        //   不要だが、写しをスレッドへ送る経路（非同期タスク）では共有すると参照カウントが壊れうる
+        // ⚠ 文字列リテラルのボックス（`SharedText`）も作り直す（ffi_value_exchange_plan.md 7-21・[`unshare_stmts`]）。具体化のコピーでは
+        //   不要だが、コピーをスレッドへ送る経路（非同期タスク）では共有すると参照カウントが壊れうる
         Expr::Str(s) => Expr::Str(crate::shared_text::SharedText::from(&**s)),
         // テンプレート関数はリゾルバの対象外なので `res` は通常 `Unresolved` だが、
         // 網羅性のためそのまま複製する。`Resolution::Global` の `SlotCache::clone` は
@@ -797,27 +797,27 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
     }
 }
 
-// ── スレッドへ送る写し（ffi_value_exchange_plan.md 7-21）────────────────────────────
+// ── スレッドへ送るコピー（ffi_value_exchange_plan.md 7-21）────────────────────────────
 
-/// 文の写し。中の文字列リテラル（`Expr::Str` の箱）・引数の既定値・デコレータも作り直すので、元の AST と `Rc` を
+/// 文の写し。中の文字列リテラル（`Expr::Str` のボックス）・引数の既定値・デコレータも作り直すので、元の AST と `Rc` を
 /// 共有しない（宣言のトークン列 `SrcRange::tokens` は `Arc`）。非同期タスクへ送る本体と、関数の値の `deep_clone` が使う。
-/// ⚠ 以前は本体の `Vec<Stmt>` / `Rc<[Stmt]>` だけを作り直し、中のリテラルの箱を共有したまま別のスレッドへ
+/// ⚠ 以前は本体の `Vec<Stmt>` / `Rc<[Stmt]>` だけを作り直し、中のリテラルのボックスを共有したまま別のスレッドへ
 ///   送っていた（ワーカーが評価のたびに参照カウントを増減し、呼び出し側と同時に同じリテラルを評価すると壊れうる）。
 pub(crate) fn unshare_stmts(stmts: &[Stmt]) -> Vec<Stmt> {
     subst_stmts(stmts, &HashMap::new())
 }
 
-/// 文 1 つの写し（[`unshare_stmts`]）。
+/// 文 1 つのコピー（[`unshare_stmts`]）。
 pub(crate) fn unshare_stmt(stmt: &Stmt) -> Stmt {
     subst_stmt(stmt, &HashMap::new())
 }
 
-/// 仮引数の写し（既定値の式も作り直す・[`unshare_stmts`]）。
+/// 仮引数のコピー（既定値の式も作り直す・[`unshare_stmts`]）。
 pub(crate) fn unshare_params(params: &[Param]) -> Vec<Param> {
     subst_params(params, &HashMap::new())
 }
 
-/// `code:` の行の写し（`<! !>` の中の式を作り直す・[`unshare_stmts`]）。地のトークンは `Rc` を持たない。
+/// `code:` の行のコピー（`<! !>` の中の式を作り直す・[`unshare_stmts`]）。地のトークンは `Rc` を持たない。
 pub(crate) fn unshare_code(lines: &[crate::ast::CodeLine]) -> Vec<crate::ast::CodeLine> {
     let empty = HashMap::new();
     lines

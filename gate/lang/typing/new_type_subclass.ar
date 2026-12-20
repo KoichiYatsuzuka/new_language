@@ -6,10 +6,10 @@
 #    戻り値・フィールドの既定値と代入・リテラルの要素〔list / set / dict / tuple・入れ子〕・`append` / `add`・内包の要素・
 #    `block_return` / `loop_yield` / `yield` の値）
 # ② `float` 以外の基の型（`int` / `str` / `list[int]` / `Option[int]`）
-# ③ 連鎖（`Km: Meter: float`）: `Meter` の欄には `Meter` として、`float` の欄には `float` として入る
-# ④ クラスの `new_type`（`Pos: Vec2`）: `Vec2` の欄には同じフィールドの `Vec2` として入り、元の `Pos` とは別の値
+# ③ 連鎖（`Km: Meter: float`）: `Meter` のスロットには `Meter` として、`float` のスロットには `float` として入る
+# ④ クラスの `new_type`（`Pos: Vec2`）: `Vec2` のスロットには同じフィールドの `Vec2` として入り、元の `Pos` とは別の値
 # ⑤ 関数の本体の中・入れ子の関数の中でも同じ
-# ⑥ 注釈の無い束縛・`new_type` 自身の欄では `new_type` のまま
+# ⑥ 注釈の無い束縛・`new_type` 自身のスロットでは `new_type` のまま
 from ...lib.check import check_eq
 
 new_type Meter: float

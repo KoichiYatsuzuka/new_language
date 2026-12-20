@@ -15,7 +15,7 @@
 # ⚠ タスク 3.3 で文言が `list[protocol HasN]` → `list[HasN]` に変わった（**利用者が書いた
 #   綴りをそのまま出す**）。検査結果は不変で、`protocol` の解決は述語
 #   `types_compatible` の内側で行われる。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/classes/protocol_in_container_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/protocol_in_container_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 protocol HasN:

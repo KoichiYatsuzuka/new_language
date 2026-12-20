@@ -204,7 +204,7 @@ fn test_real_dxlib_header_structs() {
     // （#60 の実作業では一時的な全ダンプ差分で担保したが、恒久の網が要る）。
     // ⚠ パーサを**改良**して数が変わったら、差分を目で見てからこの値を更新すること。
     // ⚠ 2445 → 2447（7-29）: `void (* cb )( void )` の宣言子をマクロとして消していたので、callback の引数が `( void )` の
-    //   `SetRestoreShredPoint` / `SetRestoreGraphCallback` を捨てていた（ほかの宣言は全件の写しの比較で同じ）
+    //   `SetRestoreShredPoint` / `SetRestoreGraphCallback` を捨てていた（ほかの宣言は全件のコピーの比較で同じ）
     assert_eq!(sigs.len(), 2447, "declaration count drifted");
     // ⚠ 65 → 61（7-13）: 別名の並び `NEAR *NPWAVEFORMATEX` の最初の語を別名にしていたので、`NEAR` / `FAR` という
     //   偽の構造体が `WAVEFORMAT` / `WAVEFORMATEX` から 2 つずつできていた（宣言子は最後の語・`parse_alias_list`）

@@ -1,8 +1,8 @@
 // llvm_codegen/expr/len_of.rs — `len(..)` を、文字列を作らずに数える道（object_memory_plan.md 3-1 の ⅴ の ⑤）。
 //
 // - `len(a + "#" + str(n))`（文字列の連結の連なり）: 部分ごとの文字数を足す（リテラルはコンパイル時・`str(n)` の `int` は桁数・
-//   `str` の欄は欄の中身を数える）。連結の文字列は作らない
-// - `len(x.f)`（`str` の欄）: 欄の中身を数える
+//   `str` のスロットはスロットの中身を数える）。連結の文字列は作らない
+// - `len(x.f)`（`str` のスロット）: スロットの中身を数える
 // - `len(f(..))` / `len(x.m(..))`（`str` を返すこのモジュールの関数・メソッドで、`$len` の変種を持つもの・`len_variant.rs`）:
 //   変種を呼ぶ（変種は `return e` で `len(e)` を返す）
 // - `len(x)`（`x` がこのモジュールのクラスのインスタンスで、`__len__` をコンパイルしたもの）: `__len__` を直接呼ぶ（3-21 の ⅶ）
@@ -39,11 +39,11 @@ impl<'a> GenCtx<'a> {
             if let Some(r) = self.gen_char_view_len(a) {
                 return r;
             }
-            // 数の `list` の欄（3-11 の ⅳ）
+            // 数の `list` のスロット（3-11 の ⅳ）
             if let Some(r) = self.gen_slot_list_len(a) {
                 return r;
             }
-            // インスタンスの並びの欄（3-11 の ⅴ）
+            // インスタンスの並びのスロット（3-11 の ⅴ）
             if let Some(r) = self.gen_slot_obj_list_len(a) {
                 return r;
             }
@@ -91,7 +91,7 @@ impl<'a> GenCtx<'a> {
                 PartLen::Slot { .. } | PartLen::Other => {}
             }
         }
-        // 欄が空だった部分は読みの前の保存点まで巻き戻すので、後ろの部分から数える（前の部分の値を先に捨てない）
+        // スロットが空だった部分は読みの前の保存点まで巻き戻すので、後ろの部分から数える（前の部分の値を先に捨てない）
         for l in cp.lens.iter().rev() {
             if matches!(l, PartLen::Slot { .. }) {
                 let r = self.emit_slot_text_len(l);
@@ -107,7 +107,7 @@ impl<'a> GenCtx<'a> {
         acc
     }
 
-    /// `str` の欄の部分の文字数: 欄があれば `@_ar_text_len`、空なら読んだ値（ハンドル）を `CB_LEN` で数え、読む前の保存点まで
+    /// `str` のスロットの部分の文字数: スロットがあれば `@_ar_text_len`、空なら読んだ値（ハンドル）を `CB_LEN` で数え、読む前の保存点まで
     /// 巻き戻す（読んだ値は数えたら要らない）。巻き戻したので、読みで数えた積む箇所を数えなかったことにする。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_slot_text_len(&mut self, part: &PartLen) -> String {
         let PartLen::Slot { addr, isnull, handle, miss } = part else {

@@ -64,7 +64,7 @@ VS Code はセマンティックトークンを TextMate より優先するた�
 | lexer | **持たない**。`int` は `Token::Ident("int")`。`src/lexer/keyword.rs` に型名は 1 つも無い（`src/lexer/` で `"int"` に触れるのは `math.rs` の `\int → ∫` だけ） |
 | parser `parse_type_expr`（`src/parser/types.rs:199`） | **持つ**。`let x: T` / `-> T` / `list[T]` / `Union[...]` / テンプレート引数が通る唯一の関門 |
 | AST | **失う**。型注釈は `Option<String>` に潰れ、書かれた位置が消える |
-| `EditorIndex` | **持たない**。`decls` / `scopes` / `node_spans` のみ。型参照の欄が無い |
+| `EditorIndex` | **持たない**。`decls` / `scopes` / `node_spans` のみ。型参照のスロットが無い |
 | `analyze_json` の JSON | **持たない**。キーは `ok, parseError, diagnostics, symbols, scopes, exprTypes, members` のみ |
 
 ### 1-d. トークン列は作られているが捨てられている

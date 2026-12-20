@@ -92,7 +92,7 @@ pub(crate) mod raise_site;
 #[path = "interpreter/exec/mod.rs"]
 mod exec;
 pub(crate) use exec::{collect_referenced_names, fn_free_names, fn_own_names};
-// 束縛の複製の札（VM の store 命令・ネイティブの `ar_bind_value` が使う・native_object_access_plan.md 1-6）。
+// 束縛の複製のタグ（VM の store 命令・ネイティブの `ar_bind_value` が使う・native_object_access_plan.md 1-6）。
 pub(crate) use exec::vars::BindCopy;
 #[path = "interpreter/functions/mod.rs"]
 mod functions;
@@ -545,7 +545,7 @@ pub struct Interpreter {
     /// 状態。各ループは入口の高さより上の段だけを扱い、抜ける前に全部降ろす。
     pub(crate) vm_frames: Vec<crate::vm::run::CallFrame>,
     /// 段に入るとき退けた、呼んだ側の例外ハンドラとセル（`vm::run::enter_frame`・call_speed_plan.md 6-1）。退けるのは呼んだ側に
-    /// どちらかがあるか、呼ばれる側にセルがあるときだけで、段の記録の `CallFrame::saved` が印。ふつうの呼び出し（`try` の外から
+    /// どちらかがあるか、呼ばれる側にセルがあるときだけで、段の記録の `CallFrame::saved` がフラグ。ふつうの呼び出し（`try` の外から
     /// セルの無い関数を呼ぶ）では、ハンドラの `Vec` はループの変数のまま呼ばれる側が使う。
     pub(crate) vm_saved: Vec<(Vec<crate::vm::run::Handler>, Vec<Rc<RefCell<Value>>>)>,
     /// 積んだばかりの段の呼ばれる側のセル（`vm_push_frame` が作り、`enter_frame` が受け取る。ふだんは空）。
@@ -582,7 +582,7 @@ pub struct Interpreter {
     ///   具体化（展開器が置く）をモジュールの大域で定義するのに使う（`exec_module`）。
     pub(self) module_globals_ids: HashMap<(String, PathBuf), u32>,
     /// ファイル名 → ソース行リスト のマップ（デバッガの表示用）。送出の箇所の文脈は `raise_site` のスレッドの状態が持つ
-    /// （object_memory_plan.md 3-20 の ⅷ・以前の欄 `raise_texts` もそこへ移した）。
+    /// （object_memory_plan.md 3-20 の ⅷ・以前のスロット `raise_texts` もそこへ移した）。
     pub(self) source_map: HashMap<String, Vec<String>>,
     /// 関数名のコールスタック（一般の道の呼び出しとジェネレータの再開だけ）。関数実行前後で push / pop される。
     /// 2 つ目は積んだときの `vm_frames.len()`（それより上の段は、この名前より内側の呼び出し）。
@@ -597,10 +597,10 @@ pub struct Interpreter {
     /// 名前は毎回同じものが並ぶので、pop したバッファを取っておいて
     /// `clear()` + `push_str()` で詰め直せば定常状態で確保が 0 になる。
     pub(self) call_name_pool: Vec<String>,
-    /// VM の呼び出し命令が引数の並び（`evaled`）に使う `Vec` の置き場（copy_alloc_speed_plan.md 6-3）。
+    /// VM の呼び出し命令が引数の並び（`evaled`）に使う `Vec` の領域（copy_alloc_speed_plan.md 6-3）。
     /// 呼び出しのたびに確保して捨てていた並びを、呼び終えたら空にして戻し、次の呼び出しが使い回す。
     /// ⚠ 戻すのは呼び出しを抜けた後だけ（`note_disjoint_args` は並びのポインタで呼び出しを見分ける。使っている間の並びは
-    ///   置き場に無いので、ほかの呼び出しが同じポインタを使うことは無い）。
+    ///   領域に無いので、ほかの呼び出しが同じポインタを使うことは無い）。
     pub(crate) evaled_pool: Vec<Vec<(Option<String>, Value, bool)>>,
     /// `except` ブロック内で処理中の例外（裸の `raise` で再 raise するために保持）。
     pub(self) current_exception: Option<RaisedError>,
@@ -721,7 +721,7 @@ pub struct Interpreter {
     /// 読むだけの関数の名前（`crate::readonly_fns`・copy_alloc_speed_plan.md 4-1）。型検査のあとで `main` が入れる。
     /// 入れていなければ空（どの関数も読むだけとみなさない＝今までどおり複製する）。
     pub(crate) readonly_fns: Rc<crate::readonly_fns::ReadonlyFns>,
-    /// 今の呼び出しの「受け手・ほかの引数と重ならない引数」の印（評価済みの引数の並びのポインタ, bit i = 引数 i・
+    /// 今の呼び出しの「受け手・ほかの引数と重ならない引数」のフラグ（評価済みの引数の並びのポインタ, bit i = 引数 i・
     /// copy_alloc_speed_plan.md 4-6）。VM の呼び出し命令が置き、束縛（`try_fast_bind`）が**並びのポインタが同じときだけ**使う。
     /// 呼び出しを抜けると (0, 0) に戻る。
     pub(crate) pending_disjoint: (usize, u32),
@@ -1022,13 +1022,13 @@ impl Interpreter {
             if let Some(trait_fields) = base_fields {
                 for (fname, is_mutable, type_ann) in trait_fields {
                     let qualified = format!("{}::{}", base, fname);
-                    // 同じ trait を 2 度は数えない（同じ修飾名は同じ欄）
+                    // 同じ trait を 2 度は数えない（同じ修飾名は同じスロット）
                     if field_index.contains_key(qualified.as_str()) {
                         continue;
                     }
-                    // 2 つの trait が同名のフィールドを持てば、別々の欄にする（open_bugs.md #43・2026-12-15 の利用者の決定「①」）。
+                    // 2 つの trait が同名のフィールドを持てば、別々のスロットにする（open_bugs.md #43・2026-12-15 の利用者の決定「①」）。
                     // 無修飾の名前は曖昧なので引けなくする（`obj::Trait.f` だけで引く。無修飾の読みは `eval_attr` の
-                    // 修飾名の探索が曖昧の誤りにする。型検査は `AmbiguousTraitField`）。以前は同じ欄に畳んでいた
+                    // 修飾名の探索が曖昧の誤りにする。型検査は `AmbiguousTraitField`）。以前は同じスロットに畳んでいた
                     if ambiguous.contains(fname.as_str()) {
                         // 3 つ目以降の trait: 無修飾の名前はもう外してある
                     } else if field_index.contains_key(fname.as_str()) {
@@ -1102,7 +1102,7 @@ impl Interpreter {
         }
     }
 
-    /// 展開器専用: このインタプリタが**コンパイル時展開の最中**だと印を付ける（タスク 3-4）。
+    /// 展開器専用: このインタプリタが**コンパイル時展開の最中**だとフラグを付ける（タスク 3-4）。
     ///
     /// ⚠ これを立てると `print` が stderr へ出る。詳しい理由は `meta_expanding` の doc。
     /// このインタプリタが展開の最中か（タスク 3-4）。
@@ -1155,7 +1155,7 @@ impl Interpreter {
         let saved = self.enter_module_frame(&[]);
         self.meta_module_frames.push(saved);
         // ⚠ 前口上（`gensym` / `compile_error` / 配置メタ関数の入口 …）はどのモジュールからも使う。
-        //   値（関数）だけを置く。関数はメインの大域で走るので、旗や `gensym` の数え上げは共有される。
+        //   値（関数）だけを置く。関数はメインの大域で走るので、フラグや `gensym` の数え上げは共有される。
         for (name, value) in self.meta_prelude.clone() {
             self.scopes[0].insert(name, Var::new(value, false));
         }
@@ -1171,10 +1171,10 @@ impl Interpreter {
             .collect();
     }
 
-    /// 展開器専用: **メインの大域の**変数に代入する（配置メタ関数の見張りの旗・タスク 3-8）。
+    /// 展開器専用: **メインの大域の**変数に代入する（配置メタ関数の見張りのフラグ・タスク 3-8）。
     ///
-    /// ⚠ 旗を読む前口上の関数はメインの大域で走る。モジュールの展開の枠の中から配置メタ関数を
-    ///   呼ぶときも、旗はメインの大域のものを上げ下げしなければならない。
+    /// ⚠ フラグを読む前口上の関数はメインの大域で走る。モジュールの展開の枠の中から配置メタ関数を
+    ///   呼ぶときも、フラグはメインの大域のものを上げ下げしなければならない。
     pub(crate) fn meta_assign_main_global(&mut self, name: &str, value: Value) -> Result<(), String> {
         let prev = self.switch_globals(0);
         let r = self.vm_assign_global(name, value);

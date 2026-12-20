@@ -1,11 +1,11 @@
 use super::*;
 
-/// 欄 1 つ（16 バイト・8 バイト境界）。
+/// スロット 1 つ（16 バイト・8 バイト境界）。
 fn slot() -> [u64; 2] {
     [0, 0]
 }
 
-/// どの種類も書いて読むと同じ値で、札は種類ごと（箱入りは `Value` の箱）。
+/// どの種類も書いて読むと同じ値で、タグは種類ごと（ボックス入りは `Value` のボックス）。
 #[test]
 fn values_round_trip() {
     let list = Value::List(ListRef::new(vec![Value::Int(1), Value::str("a")]));
@@ -24,7 +24,7 @@ fn values_round_trip() {
     for (v, want) in cases {
         let mut s = slot();
         let p = s.as_mut_ptr();
-        // SAFETY: 空の欄に書き、読み、捨てる
+        // SAFETY: 空のスロットに書き、読み、捨てる
         unsafe {
             write(p, v.clone());
             assert_eq!(*p, want, "{v:?}");
@@ -37,13 +37,13 @@ fn values_round_trip() {
     }
 }
 
-/// ポインタの値は欄が参照を 1 つ持ち、見せても数は変わらず、捨てると返す。
+/// ポインタの値はスロットが参照を 1 つ持ち、見せても数は変わらず、捨てると返す。
 #[test]
 fn the_slot_holds_one_reference() {
     let t = crate::shared_text::SharedText::from("counted");
     let mut s = slot();
     let p = s.as_mut_ptr();
-    // SAFETY: 空の欄に書き、読み、捨てる
+    // SAFETY: 空のスロットに書き、読み、捨てる
     unsafe {
         write(p, Value::Str(t.clone()));
         assert_eq!(crate::shared_text::SharedText::ref_count(&t), 2);
@@ -62,7 +62,7 @@ fn the_slot_holds_one_reference() {
 fn numbers_and_plain_values() {
     let mut s = slot();
     let p = s.as_mut_ptr();
-    // SAFETY: 初期化済みの欄だけを読み書きする
+    // SAFETY: 初期化済みのスロットだけを読み書きする
     unsafe {
         write(p, Value::Int(5));
         assert!(num_ptr(p, true).is_none());

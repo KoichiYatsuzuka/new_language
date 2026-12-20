@@ -804,7 +804,7 @@ impl Interpreter {
             (BinOp::Gt, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a > b)),
             (BinOp::LtEq, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a <= b)),
             (BinOp::GtEq, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a >= b)),
-            // uint 算術・比較。⚠ 型検査は `uint` の被演算子を `int` にする（#1）ので、ここへ来るのは印を付けられない形だけ。
+            // uint 算術・比較。⚠ 型検査は `uint` の被演算子を `int` にする（#1）ので、ここへ来るのはフラグを付けられない形だけ。
             // 0 未満・64 ビットを超える結果は黙って折り返さず `OverflowError`（open_bugs.md #62）。
             (BinOp::Add, Value::UInt(a), Value::UInt(b)) => a.checked_add(*b).map(Value::UInt).ok_or_else(|| uint_overflow("+")),
             (BinOp::Sub, Value::UInt(a), Value::UInt(b)) => a.checked_sub(*b).map(Value::UInt).ok_or_else(|| uint_overflow("-")),

@@ -9,7 +9,7 @@
 #   - Python の形（`open(p)` / `open(p, "w")`）: CPython と同じ（終わりの `read()` は ""・`read(n)`・`write` は書いた数）
 #
 # 対になる誤りの例: file_lines_error.ar（閉じたファイルを読む）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/file_lines.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/file_lines.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

@@ -6,7 +6,7 @@
 # 裸の名前では見えない。読むときは `self.x`（インスタンスのメンバー）か `C.K`（`const` / `static mut`）と書く。
 # ⇒ メンバーと同じ名前のローカル・最上位の変数は、メンバーとぶつからない（以前は型検査が
 #   メンバーをクラスのスコープの変数として扱い、`let font = ..` が再宣言の誤りになっていた）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/classes/class_member_scope.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/classes/class_member_scope.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

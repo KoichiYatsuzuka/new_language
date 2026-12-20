@@ -73,6 +73,6 @@ mut got = 0
 while j < 2:
     got = rebind(a0, b0)
     j += 1
-# `a = b` は `b` を写す（open_bugs.md #75）: 書くのは束縛し直した後の `a`（`b` の写し・5）で、`b` は 2 のまま
+# `a = b` は `b` を写す（open_bugs.md #75）: 書くのは束縛し直した後の `a`（`b` のコピー・5）で、`b` は 2 のまま
 check_eq(got, 52, "a value that rebinds the receiver writes to the receiver after it")
 check_eq(a0.v, 1, "the receiver before the value is unchanged")

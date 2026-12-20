@@ -5,7 +5,7 @@
 #   - 片方の枝でだけ差し替える・並んだブロックで同じ名前を別のクラスとして宣言する
 #   - 受け手を読んだ後で、値の評価が変数を差し替える
 #   - ループの前に取った値を周をまたいで使う・ループ変数・呼ばれた側が書き換える
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/direct_field_cache_module.ar
 #   2. cargo run --release -- examples/interop/direct_field_cache.ar
 #
@@ -85,7 +85,7 @@ fn loop_var(mut ps: list[P]) -> float:
         s += p.x + float(p.n)
     return s
 
-# 同じ名前を、並んだ 2 つのブロックで別のクラスとして宣言する（置き場は同じ・クラスが違う）
+# 同じ名前を、並んだ 2 つのブロックで別のクラスとして宣言する（領域は同じ・クラスが違う）
 fn shadow(let c: bool) -> float:
     mut s = 0.0
     if c:

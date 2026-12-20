@@ -13,7 +13,7 @@
 #
 # この例題が覆うのは「**クロージャを async タスクへ捕捉させて worker 側で呼べる**」という
 # 機能そのもの（他の例題が 1 つも書いていなかった形）。期待は毎回同じ結果が出ること。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/async/async_closure_share.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/async/async_closure_share.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

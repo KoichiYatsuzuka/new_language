@@ -1,7 +1,7 @@
-# owned_list_field_module.ar — 数の `list` の欄を欄のポインタで読み書きする（object_memory_plan.md 3-11 の ⅳ）。gate/ffi/owned_list_field.ar が読む
+# owned_list_field_module.ar — 数の `list` のスロットをスロットのポインタで読み書きする（object_memory_plan.md 3-11 の ⅳ）。gate/ffi/owned_list_field.ar が読む
 #
-# `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v`（`x` は名前・`f` は `list[float]` / `list[int]` の欄・添字は何も起こさない `int` の式）は、
-# 欄のポインタからインラインの関数で行う（`x.f` をアリーナへ積まない）。外れた道（札が違う・借用中・範囲の外・欄が空）は今までどおり。
+# `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v`（`x` は名前・`f` は `list[float]` / `list[int]` のスロット・添字は何も起こさない `int` の式）は、
+# スロットのポインタからインラインの関数で行う（`x.f` をアリーナへ積まない）。外れた道（タグが違う・借用中・範囲の外・スロットが空）は今までどおり。
 
 class Track:
     mut xs: list[float]
@@ -39,7 +39,7 @@ class Track:
     fn put(mut self, let i: int, let v: int) -> None:
         self.ns[i] = v
 
-    # 欄を作り直した後で読む
+    # スロットを作り直した後で読む
     fn reset(mut self, let n: int) -> int:
         self.ns = [n, n]
         self.ns.append(n)
@@ -53,7 +53,7 @@ class Track:
             c += 1
         return c * 100 + self.ns[0]
 
-# 仮引数の欄
+# 仮引数のスロット
 fn sum_ns(let t: Track) -> int:
     mut s = 0
     mut i = 0
@@ -70,7 +70,7 @@ fn fill(mut t: Track, let n: int) -> int:
         i += 1
     return len(t.ns)
 
-# ローカルの欄（型検査の注釈で決めたクラス）
+# ローカルのスロット（型検査の注釈で決めたクラス）
 fn local_track(let n: int) -> float:
     let t = Track([1.0, 2.0], [n], "a")
     return t.xs[1] * float(len(t.xs)) + float(t.ns[0])

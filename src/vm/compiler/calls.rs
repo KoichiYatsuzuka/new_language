@@ -82,8 +82,8 @@ impl Compiler {
             let Some(&slot) = self.slots.get(n) else {
                 continue; // 外側ローカルでない（グローバル等）＝キャプチャ対象外
             };
-            // ループ変数は、ループの間だけ temp の欄に置く（`take_for_target`）。temp の欄にも関数の枠の欄にも宣言の可変性は無い
-            // （枠の欄はいつも可変）ので、ループに入ったときに控えた `for` / `for mut` を見る。⚠ 以前は temp の欄を「可変」とみなして諦め、ループ変数を捕まえる入れ子の `fn` が
+            // ループ変数は、ループの間だけ temp のスロットに置く（`take_for_target`）。temp のスロットにも関数の枠のスロットにも宣言の可変性は無い
+            // （枠のスロットはいつも可変）ので、ループに入ったときに控えた `for` / `for mut` を見る。⚠ 以前は temp のスロットを「可変」とみなして諦め、ループ変数を捕まえる入れ子の `fn` が
             // `VmForceError` になった（open_bugs.md #56）。`let` と同じく、定義した時の値を写して捕まえる
             let mutable = match self.for_targets.get(n) {
                 Some(&m) => m,
@@ -104,9 +104,9 @@ impl Compiler {
 
     /// 呼び出し引数の `is_mutable`（`eval_call_args` と同じ判定: 変数 ident は変数の可変性、
     /// それ以外の式は保守的に true）。VM は base ローカルしか読まないので slot_mut で判定できる。
-    /// 呼び出しに「重ならない引数」の印（型検査の注釈）があれば [`crate::vm::op::MASK_DISJOINT_INFO`]（4-6）。
-    /// 束縛で何もしない呼び出し（型検査の `trivial_binds`）の印 [`crate::vm::op::MASK_TRIVIAL_BIND`]（call_speed_plan.md 5-4）。
-    /// 引数が 29 個以上なら立てない（bit 29 が引数の印と重なる）。
+    /// 呼び出しに「重ならない引数」のフラグ（型検査の注釈）があれば [`crate::vm::op::MASK_DISJOINT_INFO`]（4-6）。
+    /// 束縛で何もしない呼び出し（型検査の `trivial_binds`）のフラグ [`crate::vm::op::MASK_TRIVIAL_BIND`]（call_speed_plan.md 5-4）。
+    /// 引数が 29 個以上なら立てない（bit 29 が引数のフラグと重なる）。
     pub(super) fn trivial_bind_bit(&self, argc: usize, node_id: u32) -> u32 {
         if argc < 29 && self.annotations.is_trivial_bind(node_id) {
             crate::vm::op::MASK_TRIVIAL_BIND
@@ -115,8 +115,8 @@ impl Compiler {
         }
     }
 
-    /// 引数が [`crate::vm::op::DISJOINT_PACK_MAX`] 個以下なら、印そのものも `mut_mask` に詰める（実行時に表を引かない・
-    /// call_speed_plan.md 7-2）。⚠ `argc` は命令の引数の数（焼き入れた既定値を含む）。詰めた印が `mut` の値かの印（ビット 0〜argc-1）と
+    /// 引数が [`crate::vm::op::DISJOINT_PACK_MAX`] 個以下なら、フラグそのものも `mut_mask` に詰める（実行時に表を引かない・
+    /// call_speed_plan.md 7-2）。⚠ `argc` は命令の引数の数（焼き入れた既定値を含む）。詰めたフラグが `mut` の値かのフラグ（ビット 0〜argc-1）と
     /// 重ならないように、命令の数で決める。
     pub(super) fn disjoint_info_bit(&self, argc: usize, node_id: u32) -> u32 {
         use crate::vm::op::{DISJOINT_PACK_MAX, DISJOINT_SHIFT, MASK_DISJOINT_INFO};
@@ -244,7 +244,7 @@ impl Compiler {
         }
     }
 
-    /// 位置引数をスタックへ push し、各引数の is_mutable を bit にした mask を返す（印は引数 29 個目まで。後ろは読む側が
+    /// 位置引数をスタックへ push し、各引数の is_mutable を bit にした mask を返す（フラグは引数 29 個目まで。後ろは読む側が
     /// 保守的に `mut` と読む・[`crate::vm::op::MUT_ARG_BITS`]・open_bugs.md #64）。
     /// 呼び出し引数をスタックへ積み、`(mut_mask, 引数名)` を返す（#27-c）。
     ///
@@ -498,7 +498,7 @@ impl Compiler {
     /// 名前つき引数の呼び出しを、型検査が決めた仮引数の順の並び `order`（`AstAnnotations::arg_order`・call_speed_plan.md 7-1）で
     /// 位置引数の呼び出しとして出す（[`Self::compile_global_call`] の位置引数の形と同じ命令: `CallGlobal` か `LoadGlobal` + `Call`）。
     /// 引数の式は `order` の順に評価する（型検査が、書いた順と変わらない並びのときだけ載せる）。
-    /// ⚠ 重ならない引数の印（4-6）は位置引数だけの呼び出しにしか付かないので、ここでは使わない。
+    /// ⚠ 重ならない引数のフラグ（4-6）は位置引数だけの呼び出しにしか付かないので、ここでは使わない。
     fn compile_ordered_global_call(
         &mut self,
         name: &str,
@@ -535,7 +535,7 @@ impl Compiler {
         Some(())
     }
 
-    /// [`Self::compile_ordered_global_call`] の引数を仮引数の順に積み、`mut` の値かの印を返す（焼き入れた既定値は
+    /// [`Self::compile_ordered_global_call`] の引数を仮引数の順に積み、`mut` の値かのフラグを返す（焼き入れた既定値は
     /// [`Self::push_baked_defaults`] と同じく `mut` の値の扱い）。書き戻し先（#48）は位置引数だけを書いた順の番号で記録する
     /// （位置引数は名前つき引数より前に書くので、仮引数の順に並べても番号は変わらない）。
     fn compile_ordered_args(&mut self, args: &[CallArg], order: &[crate::ast::ArgSource], node_id: u32) -> Option<u32> {
@@ -564,8 +564,8 @@ impl Compiler {
     }
 
     /// 型検査が焼き入れた既定値（`AstAnnotations::baked_defaults`・call_speed_plan.md 5-1）を、書いた引数の後ろに定数として積む。
-    /// 返すのは（積んだ後の引数の数, `mut` の値かの印）。焼き入れた引数は `mut` の値と同じ扱い（一般の道で省いた既定値と同じ・
-    /// `apply_shape`）。⚠ 印が `MASK_DISJOINT_INFO` などの上のビットに届く呼び出し（引数 30 個以上）には積まない。
+    /// 返すのは（積んだ後の引数の数, `mut` の値かのフラグ）。焼き入れた引数は `mut` の値と同じ扱い（一般の道で省いた既定値と同じ・
+    /// `apply_shape`）。⚠ フラグが `MASK_DISJOINT_INFO` などの上のビットに届く呼び出し（引数 30 個以上）には積まない。
     fn push_baked_defaults(&mut self, node_id: u32, argc: usize, mask: u32) -> (usize, u32) {
         let Some(baked) = self.annotations.baked_defaults(node_id).map(|b| b.to_vec()) else { return (argc, mask) };
         if argc + baked.len() >= 30 {

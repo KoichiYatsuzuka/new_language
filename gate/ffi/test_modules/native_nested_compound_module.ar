@@ -1,6 +1,6 @@
 # native_nested_compound_module.ar — native_nested_compound.ar のコンパイル済みの側（object_memory_plan.md 3-24 の ⅴ）
 #
-# 入れ子の受け手の数のフィールドの複合代入 `a.b.x op= v` は、`a.b` をハンドルにせず、親のブロックの欄から子のポインタを読んで読み書きする。
+# 入れ子の受け手の数のフィールドの複合代入 `a.b.x op= v` は、`a.b` をハンドルにせず、親のブロックのスロットから子のポインタを読んで読み書きする。
 # 評価の順は右辺 → `a` → `a.b` → 読み → 演算 → 書き。
 
 class Inner:

@@ -100,7 +100,7 @@ impl ShowForTest for Value {
     }
 }
 
-/// 3-1 の ⅲ: 要素が全部インスタンスならポインタの並びに詰め、読み出し・書き込み・写し・取り出しは同じインスタンスを返す。
+/// 3-1 の ⅲ: 要素が全部インスタンスならポインタの並びに詰め、読み出し・書き込み・コピー・取り出しは同じインスタンスを返す。
 /// インスタンスでない値を書くと `Value` の並びに広がる（参照の数は詰める・広げるで変わらない）。
 #[test]
 fn obj_store_holds_instances_by_address() {
@@ -145,18 +145,18 @@ fn obj_store_holds_instances_by_address() {
     assert_eq!(mixed.kind(), ListElemKind::Val);
 }
 
-/// 数の並びのブロックの並び（object_memory_plan.md 3-3 の ⅰ）: 生成コードが読む位置（`list_block`）に、札・領域のポインタ・長さ・容量があり、
+/// 数の並びのブロックの並び（object_memory_plan.md 3-3 の ⅰ）: 生成コードが読む位置（`list_block`）に、タグ・領域のポインタ・長さ・容量があり、
 /// 容量の内で書いて長さを足せば、`ListData` から同じ値が読める。
 #[test]
 fn numeric_store_layout_matches_the_generated_code_offsets() {
     use crate::interpreter::value::{list_block, ListRef};
-    // 札の 8 バイトの分は以前から持っていた（空の `list` の確保は 48 バイトのまま・2-4 の ② ⅳ）
+    // タグの 8 バイトの分は以前から持っていた（空の `list` の確保は 48 バイトのまま・2-4 の ② ⅳ）
     assert_eq!(std::mem::size_of::<ListData>(), 32);
     let l = ListRef::from_data(ListData::with_kind(ListElemKind::F64, 4));
     l.borrow_mut().push(Value::Float(1.5));
     let ints = ListRef::from_data(ListData::with_kind(ListElemKind::I64, 0));
     let floats_lens = {
-        // `ListRef` はブロックのポインタ 8 バイト（生成コードが欄から読む値）
+        // `ListRef` はブロックのポインタ 8 バイト（生成コードがスロットから読む値）
         let b: *mut u8 = unsafe { std::mem::transmute_copy::<ListRef, *mut u8>(&l) };
         let rd = |off: usize| unsafe { (b.add(off) as *const u64).read() };
         assert_eq!(rd(list_block::TAG), LIST_TAG_F64);
@@ -169,7 +169,7 @@ fn numeric_store_layout_matches_the_generated_code_offsets() {
             data.add(len as usize).write(2.25);
             (b.add(list_block::LEN) as *mut u64).write(len + 1);
         }
-        // 借りている間は書けない印が立つ
+        // 借りている間は書けないフラグが立つ
         let guard = l.borrow();
         let busy = rd(list_block::WORD) >= list_block::BUSY_MIN;
         drop(guard);
@@ -206,7 +206,7 @@ fn num_vec_round_trips_through_vec() {
     assert_eq!(&s[..], &[2, 9, 8, 7]);
 }
 
-/// ポインタの並びのブロックの並び（object_memory_plan.md 3-11 の ⅴ）: 札が `LIST_TAG_OBJ` で、札の次の 8 バイト（`list_block::OBJ_BUF`）が頭 `ObjBuf` の
+/// ポインタの並びのブロックの並び（object_memory_plan.md 3-11 の ⅴ）: タグが `LIST_TAG_OBJ` で、タグの次の 8 バイト（`list_block::OBJ_BUF`）が頭 `ObjBuf` の
 /// ポインタ。頭の決まった位置に共有の数・領域のポインタ・長さ・容量があり、領域はブロックのポインタの並び。`for` の入口が共有すると共有の数が増え、
 /// 書く側は並びを写す（共有した並びは変わらない）。
 #[test]

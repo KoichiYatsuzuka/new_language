@@ -16,7 +16,7 @@
 #              expanded (call it directly at the top level; to choose code at expansion
 #              time, branch on a `const` inside a metafunction)
 #     at ...metafn_block_call_error.ar:27:18
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_block_call_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_block_call_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: placing metafunction 'setup_logging' cannot be ca"
 

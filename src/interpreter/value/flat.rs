@@ -61,7 +61,7 @@ pub struct FlatLayout {
     pub fields: Vec<(String, FlatFieldTy)>,
     /// 要素1つあたりのバイト数。各フィールドの stride() の合計。
     pub stride: usize,
-    /// 再構成用クラス定義（共有中はほかのスレッドが写しを使う・object_memory_plan.md 2-10 の ⅳ）。
+    /// 再構成用クラス定義（共有中はほかのスレッドがコピーを使う・object_memory_plan.md 2-10 の ⅳ）。
     pub class: super::PtRef<ClassValue>,
 }
 

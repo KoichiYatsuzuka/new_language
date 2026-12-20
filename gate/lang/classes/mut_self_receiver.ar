@@ -5,7 +5,7 @@
 # 規則は組み込みコレクションの `xs.append(..)` と同じ（受け手のパスの根が `mut` か）。
 # 違いは判定の材料で、クラスはメソッドの**名前ではなく `self` の宣言**を見る
 # （`mut self` のメソッドだけが書き換える）。`mut self` でないメソッドは `let` の受け手にも呼べる。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/classes/mut_self_receiver.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/classes/mut_self_receiver.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

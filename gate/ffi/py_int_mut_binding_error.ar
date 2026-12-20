@@ -4,7 +4,7 @@
 #   'p' holds a Python object, which cannot be bound with `let` — Python code can change it through other references;
 #   bind it with `mut`
 # 正しい形は py_int_mut_binding.ar。型が `Any` などで静的に分からないものは py_int_mut_binding_runtime_error.ar。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_mut_binding_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_mut_binding_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] py_int_refcount as rc

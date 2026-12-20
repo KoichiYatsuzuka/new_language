@@ -2,7 +2,7 @@
 //
 // ⚠ **脱出制御はオペランドスタックとハンドラスタックの両方を戻す**（#34）。以前は `try` の本体もハンドラのスタックに積んでいて、
 // 跳ぶと `PopTry` を通らず**ハンドラが残り、ループを抜けた後の無関係な例外を横取りした**。今は本体を例外の表の範囲で表し
-// （speed_plan.md 3-12）、スタックに積むのは例外の処理の中の印だけ（跳ぶ道は `EndHandling` を出す）。
+// （speed_plan.md 3-12）、スタックに積むのは例外の処理の中のフラグだけ（跳ぶ道は `EndHandling` を出す）。
 
 
 use crate::ast::{
@@ -34,10 +34,10 @@ impl Compiler {
     /// - `try/except` の本体: 命令は要らない（本体は例外の表の範囲で、命令を持たない・speed_plan.md 3-12）。
     /// - 例外の処理の中: `EndHandling`（外側で処理していた例外を戻す・known_bugs.md #63）。
     /// - `try/finally` の本体: **`finally` 本体をこの経路にも複製**する。ネストしていれば内側の finally から順に走る
-    ///   （ツリーウォーク・Python と同じ順）。⚠ 写しはその `try`（とその内側の `try`）の外なので、写しの前でそれらの範囲を閉じ、
-    ///   脱出の命令の後から開き直す（範囲が切れる）。写しの中の例外は外側の `try` が受ける。
+    ///   （ツリーウォーク・Python と同じ順）。⚠ コピーはその `try`（とその内側の `try`）の外なので、コピーの前でそれらの範囲を閉じ、
+    ///   脱出の命令の後から開き直す（範囲が切れる）。コピーの中の例外は外側の `try` が受ける。
     ///   ⚠ 以前（`PopTry`）は `return` が内側の `try/except` を閉じずに外側の `finally` を走らせ、閉じ残しの分だけずれて、その
-    ///     `finally` の例外を自分の `finally` がもう一度受け取っていた（2 回走った・known_bugs.md #65）。範囲で表す今は、写しの前で
+    ///     `finally` の例外を自分の `finally` がもう一度受け取っていた（2 回走った・known_bugs.md #65）。範囲で表す今は、コピーの前で
     ///     内側の範囲も閉じるので起きない。
     ///
     /// `keep` は「跨がない外側の try の数」。break/continue は最内ループ入口、
@@ -90,14 +90,14 @@ impl Compiler {
         self.loops[upto.min(self.loops.len())..].iter().try_fold(base, |d, l| Some(d + l.entry_base?))
     }
 
-    /// 例外の処理の中（`except` の照合と本体・`finally` の例外の道）を 1 つ開く。実行時のハンドラのスタックに印が 1 つ積まれている
+    /// 例外の処理の中（`except` の照合と本体・`finally` の例外の道）を 1 つ開く。実行時のハンドラのスタックにフラグが 1 つ積まれている
     /// 間なので、抜ける道は `EndHandling` を出す（#34・known_bugs.md #63）。
     fn push_handling(&mut self) {
         self.try_stack.push(TryEntry { kind: TryKind::Handling, loops: self.loops.len(), blocks: self.block_ctxs.len(), body: None });
     }
 
     /// `try` の本体を開く（`kind` は `Except` か `Finally`・speed_plan.md 3-12）。命令は出さず、ここから例外の表の範囲が始まる。
-    /// 入口のオペランドの深さがコンパイルのときに分からなければ（`for` / `while` の式の本体の中）、深さを欄に書く
+    /// 入口のオペランドの深さがコンパイルのときに分からなければ（`for` / `while` の式の本体の中）、深さをスロットに書く
     /// `SaveStackLen` だけを出す。
     fn open_try_body(&mut self, kind: TryKind) -> Option<()> {
         // 深さはループの入口を全部足した、局所変数の上の数（`depth_from_loop` の doc）
@@ -145,7 +145,7 @@ impl Compiler {
         let i = self.try_stack.len() - 1;
         self.close_try_segment(i);
         let body = self.try_stack.pop().and_then(|t| t.body).expect("the innermost try is a body");
-        // ⚠ ここで決める（この後に出す `finally` の写しの中の `try` は本体の外）
+        // ⚠ ここで決める（この後に出す `finally` のコピーの中の `try` は本体の外）
         let body_last = self.next_try_id - 1;
         for &k in &body.ranges {
             self.chunk.try_ranges[k].body_last = body_last;
@@ -226,7 +226,7 @@ impl Compiler {
         // landing pad: 例外時にここへ来る（スタック = [exc]）。
         let land = self.here();
         self.finish_try_ranges(&try_body, land);
-        // ここから先は例外の処理の中（実行時のハンドラのスタックに印が 1 つ・known_bugs.md #63）。
+        // ここから先は例外の処理の中（実行時のハンドラのスタックにフラグが 1 つ・known_bugs.md #63）。
         self.push_handling();
         let r = self.compile_handlers(handlers, &mut end_jumps);
         self.try_stack.pop();

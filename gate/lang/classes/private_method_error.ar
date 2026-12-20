@@ -7,7 +7,7 @@
 #
 # ⚠ 以前はメソッドだけアクセス指定を見ておらず、この呼び出しが通って `audit: 5` を印字していた。
 #   実行時にも同じ検査がある（`AccessError`）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/classes/private_method_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/private_method_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Account:

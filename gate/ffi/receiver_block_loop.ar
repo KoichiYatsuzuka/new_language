@@ -1,12 +1,12 @@
 # receiver_block_loop.ar — 受け手のブロックを覚え・ガードに使い・呼ばれる側へ渡す（object_memory_plan.md 3-1 の ⅱ）
 #
-# コンパイル済みコードは、変数の値のブロックを呼び出しの後も覚え（使うたびに誤りの印を見る）、ガード付きのメソッド呼び出しをブロックのバイト 8〜15 と
+# コンパイル済みコードは、変数の値のブロックを呼び出しの後も覚え（使うたびに誤りのフラグを見る）、ガード付きのメソッド呼び出しをブロックのバイト 8〜15 と
 # ガードのセルの比較で済ませ、呼ばれる側へ受け手のブロックを渡す。次の場合も VM と同じ値・同じ誤りになること:
 #   - ループの中で `mut self` / `let self` のメソッドを呼ぶ・メソッドの中から self のメソッドを呼ぶ
 #   - ループ変数を別のインスタンスへ付け替える・ループの中でリストに足す・ループの途中で誤りが積まれる
 #   - 同じ名前のループ変数で別のクラスのリストを回る・1 つずつ取る反復（`iter(..)`）
 #   - 受け手が仮引数・`let self` のメソッドを `mut` の受け手で呼ぶ（写した受け手）・非同期タスクのワーカー
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #
 # ⚠ 期待値と違えば check_eq が止める。出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import check_eq, check, emit, check_output
@@ -171,7 +171,7 @@ fn run_compiled() -> list[str]:
 let WANT: list[str] = [
     "27.0",
     "a:3.0/3 b:4.0/4 c:5.0/5 ",
-    # `p = other` は `other` を写す（open_bugs.md #75）: 毎周の写しに 10.0 を足し、`other` は変わらない
+    # `p = other` は `other` を写す（open_bugs.md #75）: 毎周のコピーに 10.0 を足し、`other` は変わらない
     "30.0",
     "a:4.0/4 b:5.0/5 c:6.0/6 o:0.0/0",
     "3",
@@ -191,7 +191,7 @@ check_eq(run_compiled(), vm_out, "receiver_block_loop: compiled")
 check_eq(run_compiled(), vm_out, "receiver_block_loop: compiled again")
 check_eq(vm_out, WANT, "receiver_block_loop: vm")
 
-# ── 非同期タスクのワーカーが同じ箇所を走らせる（クラスはスレッドごとの写し・ガードのセルは外れる） ──
+# ── 非同期タスクのワーカーが同じ箇所を走らせる（クラスはスレッドごとのコピー・ガードのセルは外れる） ──
 mut mng = AsyncManager(num_thread=2)
 mng <- async->list[str]:
     block_return run_compiled()

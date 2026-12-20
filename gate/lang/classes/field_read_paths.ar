@@ -1,6 +1,6 @@
-# field_read_paths.ar — 局所変数の属性の読み出し（`GET_ATTR_LOCAL`）と、その先の属性（`GET_ATTR_LOCAL2`）が、欄の種類ごとに
-# 同じ値を読むか（call_speed_plan.md 4-4: 値を積み場の欄へ直接写す道）。生の並び（C ABI の型の欄）の各幅・符号、値の箱の数・
-# 文字列・list・インスタンスの欄、読んだ値と元の欄が別の値になること、未初期化の欄の誤り、何度も読んでも壊れないこと。
+# field_read_paths.ar — 局所変数の属性の読み出し（`GET_ATTR_LOCAL`）と、その先の属性（`GET_ATTR_LOCAL2`）が、スロットの種類ごとに
+# 同じ値を読むか（call_speed_plan.md 4-4: 値を積み場のスロットへ直接写す道）。生の並び（C ABI の型のスロット）の各幅・符号、値のボックスの数・
+# 文字列・list・インスタンスのスロット、読んだ値と元のスロットが別の値になること、未初期化のスロットの誤り、何度も読んでも壊れないこと。
 from ...lib.check import check_eq
 
 class Raw:
@@ -38,7 +38,7 @@ fn nested(let h: Holder) -> str:
 fn boxed(let h: Holder) -> str:
     return h.name + ":" + str(len(h.xs)) + ":" + str(h.n) + ":" + str(h.f) + ":" + str(h.ok)
 
-# 何度も読む（インスタンスの欄は参照の数を足して写す。足し損ねると読んだ値を捨てるたびに数が減って壊れる）
+# 何度も読む（インスタンスのスロットは参照の数を足して写す。足し損ねると読んだ値を捨てるたびに数が減って壊れる）
 fn many_reads(let h: Holder, let k: int) -> int:
     mut t = 0
     for i in range(k):
@@ -59,7 +59,7 @@ check_eq(raw_sum(r), -5.0 + 250.0 - 300.0 + 65000.0 - 70000.0 + 4000000000.0 - 9
 check_eq(nested(h), "-5,65000,1.5,-9000000000", "nested raw fields")
 check_eq(boxed(h), "box:3:7:0.5:True", "boxed fields")
 check_eq(many_reads(h, 1000), 1000 * (-70000 + 250), "repeated reads")
-# 読んだ値は元の欄と別の値（束縛は写す）
+# 読んだ値は元のスロットと別の値（束縛は写す）
 mut inner = h.raw
 inner.i32 = 1
 check_eq(h.raw.i32, -70000, "a read field is a copy")

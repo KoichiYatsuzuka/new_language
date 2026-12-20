@@ -521,7 +521,7 @@ mod bin_specialization_invariants {
         }
     }
 
-    /// ブロック式・内包の結果は、一時の欄から取り出す（`TakeLocal`・speed_plan.md 3-3）。写して読むと、欄が参照を持ち続けて、
+    /// ブロック式・内包の結果は、一時のスロットから取り出す（`TakeLocal`・speed_plan.md 3-3）。写して読むと、スロットが参照を持ち続けて、
     /// 束縛が結果を丸ごと写す。変数の読みは今までどおり写す。
     #[test]
     fn results_of_block_expressions_are_taken_out_of_their_slot() {

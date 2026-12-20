@@ -20,7 +20,7 @@
 #   可変性の心配は無い。
 #
 # 弾かれる例は static_mut_class_assign_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/classes/static_mut_class_assign.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/classes/static_mut_class_assign.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

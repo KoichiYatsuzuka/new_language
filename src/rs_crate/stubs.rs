@@ -5,7 +5,7 @@ use super::*;
 
 // ── Stub generation ───────────────────────────────────────────────────────────
 
-/// 未対応の関数・メソッドの本体に置く印（`FFI_UNSUPPORTED_MARK` で始まる docstring・2-5）。型検査が読んで、使った箇所を
+/// 未対応の関数・メソッドの本体に置くフラグ（`FFI_UNSUPPORTED_MARK` で始まる docstring・2-5）。型検査が読んで、使った箇所を
 /// 静的エラーにする（`type_check::ffi_unsupported_reason`）。C# のスタブと同じくデコレータは使わない（クラスとして
 /// 実行されるとデコレータが適用される）。
 fn unsupported_body(reason: &str) -> Vec<Stmt> {
@@ -42,7 +42,7 @@ pub(crate) fn make_stubs(fns: &[RsFnSig], structs: &[RsStructSig], unsupported: 
     }
 
     // Free function stubs
-    // 値引数は常に不変（`&mut T` 引数を持つ関数は `is_param_type` が拒否し、未対応として印付きで載る —
+    // 値引数は常に不変（`&mut T` 引数を持つ関数は `is_param_type` が拒否し、未対応としてフラグ付きで載る —
     // もし将来対応する場合は writable_ref=true で `mut` マーキングすること。Param::bridge 参照）。
     for sig in fns {
         let params: Vec<Param> = sig.params.iter()

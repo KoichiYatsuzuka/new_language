@@ -7,7 +7,7 @@
 use super::super::native_api::{TL_FALSE, TL_NONE, TL_TRUE};
 use crate::cpp_header::types::{CStructDef, CType, IntWidth};
 
-/// C の整数の、中継コードでの Rust の型（`extern "C"` の宣言・構造体の写し・typed ABI の変換）。
+/// C の整数の、中継コードでの Rust の型（`extern "C"` の宣言・構造体のコピー・typed ABI の変換）。
 ///
 /// 環境で幅が変わる `long` / `wchar_t` はここで決める（ffi_value_exchange_plan.md 1-6）: Windows（LLP64）は
 /// `long` = 4 バイト・`wchar_t` = 符号なし 2 バイト、それ以外（LP64）は `long` = 8 バイト・`wchar_t` = 符号付き 4 バイト。
@@ -69,7 +69,7 @@ impl CType {
             CType::CharPtr { wide: true, .. } => format!("*const {}", wchar_rust_unit()),
             CType::OpaqueStructPtr { .. } => "*mut i8".to_string(),
             CType::FnPtr => "*mut i8".to_string(),
-            // `_ArPtrProtocol` は中継コードの写し（4-4）。⚠ 戻り値（値返し）は 4-5 まで `unsupported_reason` が止める
+            // `_ArPtrProtocol` は中継コードのコピー（4-4）。⚠ 戻り値（値返し）は 4-5 まで `unsupported_reason` が止める
             CType::PtrProtocol { by_pointer: false, .. } => "_ArPtrProtocol".to_string(),
             CType::PtrProtocol { by_pointer: true, mutable: true } => "*mut _ArPtrProtocol".to_string(),
             CType::PtrProtocol { by_pointer: true, mutable: false } => "*const _ArPtrProtocol".to_string(),

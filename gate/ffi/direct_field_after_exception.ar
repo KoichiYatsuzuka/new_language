@@ -9,7 +9,7 @@
 # ⚠ 以前は覚えたポインタを変数へ書いたときにしか捨てず、誤り（まだ書かれていないフィールドの読み出し・添字の範囲の外）の後の
 #   書き込みが、その守りを通らずにポインタへ書いた（`after_read` で y が 4.0 になった。VM は 1.0）。
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 9-1）: もとは examples/interop/direct_field_after_error.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 9-1）: もとは examples/interop/direct_field_after_error.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

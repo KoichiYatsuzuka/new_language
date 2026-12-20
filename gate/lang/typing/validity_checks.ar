@@ -20,7 +20,7 @@
 #   2. `enum` のバリアント値が `int` であること（検体 N1 / N2）
 #
 # 弾かれる例は validity_checks_error.ar / validity_checks_enum_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/validity_checks.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/validity_checks.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

@@ -7,7 +7,7 @@
 # ⚠ 以前はキーワード引数を受ける口が無く、print(x, end="") を含む関数・文が
 #   VmForceError（バイトコードにできない）で止まっていた。
 # ⚠ file= は None だけ（標準出力の外へ書く手段が無い）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/print_keywords.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/print_keywords.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

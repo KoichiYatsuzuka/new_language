@@ -6,7 +6,7 @@
 #   - 値の評価が何も起こさない代入（ポインタへ直接書く）と、値の評価が受け手を差し替える代入（受け手を先に読む順を保つ）
 #   - 途中の段がまだ書かれていない・子が private のフィールドを持つクラス・不変の親
 #   - 非同期タスクのワーカーが同じ箇所を読み書きする
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/direct_field_nested_module.ar
 #   2. cargo run --release -- examples/interop/direct_field_nested.ar
 #

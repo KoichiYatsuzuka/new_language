@@ -12,7 +12,7 @@
 # **黙って違う値**を返しても緑）による。
 #
 # ⚠ 追加時点で **Rust 実装と `python -m impl_python` の出力が一致すること**を確認済み。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/nested_fn_syntax_matrix.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/nested_fn_syntax_matrix.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

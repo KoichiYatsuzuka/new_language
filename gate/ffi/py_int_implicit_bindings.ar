@@ -6,7 +6,7 @@
 # `TypeError`（py_int_implicit_bindings_runtime_error.ar）。
 # ⚠ 以前は束縛と型によって割れていた: 関数の戻り値を回す `for f in ..` は `f["x"] = 1` が静的な誤りなのにメソッドでは
 #   中身が変わり、型の分からない `for` と `except .. as e` は何も検査されなかった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_implicit_bindings.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_implicit_bindings.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

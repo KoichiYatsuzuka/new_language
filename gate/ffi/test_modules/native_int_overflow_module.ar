@@ -41,8 +41,8 @@ fn caught(let x: int) -> str:
 fn shl62(let x: int) -> int:
     return x << 62
 
-# 誤りの印を見る確かめ（speed_plan.md 3-15）: あふれでだけ誤りになる関数を直接呼んだ後は、戻り値が誤りの印（int は -2・float は 0.0）の
-# ときだけ確かめる。印と同じ値を正しく返しても誤りにしない。あふれたら呼んだ側も続きを走らせずに戻る。
+# 誤りのフラグを見る確かめ（speed_plan.md 3-15）: あふれでだけ誤りになる関数を直接呼んだ後は、戻り値が誤りのフラグ（int は -2・float は 0.0）の
+# ときだけ確かめる。フラグと同じ値を正しく返しても誤りにしない。あふれたら呼んだ側も続きを走らせずに戻る。
 # ⚠ 呼ぶ側は文字列の仮引数を持つ（数だけの関数は型のついた変種どうしで呼び、誤りを ErrSlot で伝えるので、この確かめを通らない）
 fn minus3(let x: int) -> int:
     return x - 3
@@ -57,7 +57,7 @@ fn times(let x: float, let n: int) -> float:
 fn after_times(let tag: str, let x: float, let n: int) -> float:
     return times(x, n) + 0.5
 
-# あふれた呼び出しの後で続きを走らせると、誤りの印（-2）を値に使った長いループになる（走らせなければすぐ戻る）。続きの書き込みは
+# あふれた呼び出しの後で続きを走らせると、誤りのフラグ（-2）を値に使った長いループになる（走らせなければすぐ戻る）。続きの書き込みは
 # 誤りが積まれた後のコールバックが何もしないので見えない。見えるのは、生成コードだけで回るループ
 fn stops_after(let tag: str, let x: int) -> float:
     let k = minus3(x)
@@ -71,7 +71,7 @@ fn stops_after(let tag: str, let x: int) -> float:
         i += 1
     return s + float(k)
 
-# 2 段: 自分では演算しない間の関数（pass_minus3）も、あふれでだけ誤りになる関数として印を返す
+# 2 段: 自分では演算しない間の関数（pass_minus3）も、あふれでだけ誤りになる関数としてフラグを返す
 fn pass_minus3(let tag: str, let x: int) -> int:
     return minus3(x)
 

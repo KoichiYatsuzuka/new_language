@@ -9,7 +9,7 @@
 # ⚠ **`import[py]` 固有ではない**。純 Arrow のこのファイルで再現する。
 # ⚠ 呼び出しの戻り値は**産出型ではなくジェネレータ**なので、シグネチャの戻り型は
 #   `generator`（実行時の型名 `Value::Generator(_) => "generator"` に揃えてある）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/gen_method.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/gen_method.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

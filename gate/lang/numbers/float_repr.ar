@@ -5,7 +5,7 @@
 # complex は成分に `.0` を付けず、実部が +0 なら虚部だけ（CPython の complex_repr）。
 # ⚠ 以前は指数表記を使わず、`1e20` が `100000000000000000000`（`.0` も無し）、`1e-10` が `0.0000000001`、
 #   NaN が `NaN`、complex が `(1.0+2.0j)` だった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/float_repr.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/float_repr.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

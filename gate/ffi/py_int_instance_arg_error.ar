@@ -5,7 +5,7 @@
 # ⚠ 2-6 より前は、Arrow のインスタンスは Python へ渡せなかった（`cannot pass an Arrow value of type 'Point' to Python`）。
 #
 # 対になる正例: py_int_arrow_objects.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_instance_arg_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_instance_arg_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] py_int_arrow_objects as po

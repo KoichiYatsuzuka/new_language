@@ -384,7 +384,7 @@ impl Interpreter {
 
 }
 
-/// 例外のメッセージ（`message` 欄・7-3）。まだ入っていなければ `None`。
+/// 例外のメッセージ（`message` スロット・7-3）。まだ入っていなければ `None`。
 fn exception_message(inst: &crate::interpreter::InstanceData) -> Option<Value> {
     let idx = *inst.class().field_index.get("message")?;
     inst.field_value(idx)

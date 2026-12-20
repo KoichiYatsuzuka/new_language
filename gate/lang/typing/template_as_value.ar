@@ -6,7 +6,7 @@
 #   `'template' object is not subscriptable` で落ちた。`Counter[T].n` も同じ形で `NameError: 'T'` だった。
 # `Stack[int]` は展開時に単相化した具体クラスそのもの。静的メソッド・`static mut` をそのクラスから引ける。
 # ⚠ 具体化ごとに別のクラスなので、`static mut` も具体化ごとに別（`Counter[int].n` と `Counter[str].n`）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/template_as_value.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/template_as_value.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

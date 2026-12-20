@@ -4,7 +4,7 @@ Arrow の言語仕様を調べるときの入口です。前半で言語の特�
 [docs/grammar/](grammar/) の各ファイルに何が書いてあるかを示します。細かい規則は各ファイルを読んでください。
 
 - grammar/ は**使い方**（文法と規則）です。処理系が**どう動くか**は [impl_info/](impl_info/) にあります。
-- 運用（ビルド・ゲート・計画書の置き場）は [CLAUDE.md](../CLAUDE.md)、実装の詳しい説明は `.claude/skills/` にあります。
+- 運用（ビルド・ゲート・計画書の場所）は [CLAUDE.md](../CLAUDE.md)、実装の詳しい説明は `.claude/skills/` にあります。
 - 残っているタスクは [implementation_logs/FUTURE_FEATURE.md](../implementation_logs/FUTURE_FEATURE.md) と
   [implementation_plans/](../implementation_plans/) にあります（この文書には書きません）。
 
@@ -64,7 +64,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 | [04_control_flow.md](grammar/04_control_flow.md) | 条件は `bool`・Python に無い形、`if`（型ガードによる絞り込み・`Result` のガード）、`match`（`case` の値・`is` の型）、`for`（反復できるもの・ループ変数と `for mut`・内包表記）、`while`、`break` / `continue` / `pass`（式を通り抜ける）、`block:`、制御構文を式として使う形（`block_return` / `loop_yield`・置ける場所・値を返さないとき）、誤りの一覧 |
 | [05_functions.md](grammar/05_functions.md) | `fn` と仮引数（`let` / `mut`・引数の渡し方・既定値と名前つき引数・可変長 `...` と `local::args`・呼び出しでの展開 `*xs` / `**d`・Python に無い形）、`gen`（遅延評価・`next` / `close`・後始末）、オーバーロードと見分けられる条件、テンプレート関数、関数の値と関数型の注釈・`__name__` / `__qualname__` / `__doc__`、クロージャと入れ子の関数の再帰、実行時のデコレータ `@`、`__cast__` による自動キャスト、`static fn` / `class_method fn`、再帰の深さ、誤りの一覧 |
 | [06_classes_traits.md](grammar/06_classes_traits.md) | クラスの定義（継承は trait だけ・最上位だけ）、フィールド（`mut` / `let` / `const` / `static mut`・`let` フィールドの中身・`const` は値ごと不変・メンバーは裸の名前で読めない）、自動の `__init__`、アクセス制御の区切り（`protected` は trait だけ）、trait（仮想メソッド・既定の実装・フィールド）、protocol（適合・総称・組み込みの protocol・`is` による判定・trait との違い）、`Intersection`、テンプレートクラス（展開時の具体化）、`new_type`、`enum`、インスタンスを作る流れ、束縛メソッド、属性に入れた関数の呼び出し、ディスクリプタと `property`、特殊メソッドの一覧と演算子メソッドの手順、メソッドの検索順 |
-| [07_exceptions.md](grammar/07_exceptions.md) | `try` / `except` / `finally`、`raise`、組み込みの例外（CPython の階層・`args`・`OSError` の欄）、利用者の例外クラス（`Error` trait）、例外の伝わり方、`assert` が無いこと（`raise AssertionError` で書く）、スタックトレース |
+| [07_exceptions.md](grammar/07_exceptions.md) | `try` / `except` / `finally`、`raise`、組み込みの例外（CPython の階層・`args`・`OSError` のフィールド）、利用者の例外クラス（`Error` trait）、例外の伝わり方、`assert` が無いこと（`raise AssertionError` で書く）、スタックトレース |
 | [08_type_system.md](grammar/08_type_system.md) | 型注釈の書き方（容器の要素の型・モジュールの型の名前）、基本型（64 ビットの `int` と `OverflowError`・`int` は `float` に自動で変わらない・`bytes`・C の幅つきの型）、コレクション型（`fixed_list` / `list_like` / `py_list` など）、`Ptr[T]`、`Any` / `Union` / `Option` / `Intersection` / `Result` / `type[T]` / `function` / `Self` / protocol、`mustbe`、型ガードによる絞り込みの範囲、属性の型（関数を入れた属性・ディスクリプタ）、検査が走る時点、静的な誤り 87 種と警告 6 種の一覧、型推論と前方参照 |
 | [09_imports.md](grammar/09_imports.md) | `import` / `from import` の構文、言語タグ、探索規則、相対 import、束縛（`import a.b` は `a`）、パッケージ、名前空間とモジュールの大域変数、モジュールの同一性、import 先の静的な誤り、`.ar` と `.arc` の選び方。言語ごとの節: Python（`[py]`・値の受け渡し・`py_list` など）、Rust（`[rs]`）、C / C++（`[cpp-dll]` / `[cpp-lib]`）、C#（`[cs-dll]` / `[cs-proc]`）、Node.js（`[js-proc]`） |
 | [10_special_features.md](grammar/10_special_features.md) | 非同期タスク（`AsyncManager` と `<-`・何を写し何を共有するか・結果と誤りの読み方・外部言語とスレッドに縛られる値）、デバッガ（`break_point` のコマンドと `dbg::` 変数）、数式の文字列（`m"..."` / `$...$`）、trait 修飾アクセス `::`、Python にあって Arrow の構文に無いもの（`assert` / `@` / `:=`）。`block_return` などほかの文書にある機能への案内 |
@@ -77,7 +77,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 | ファイル | 内容 |
 |---|---|
 | [language_comparison.md](language_comparison.md) | Rust / Python / Arrow の書き方の対照表（宣言・型・関数・クラス・trait・テンプレート・enum・制御構文・例外・アクセス制御・非同期・import） |
-| [ptr_protocol.md](ptr_protocol.md) | 外部の関数（C / C++・C#・Rust）と配列・文字データ・所有権のあるメモリを受け渡す構造体 `PtrProtocol` の約束（欄・要素の型名・flags・解放の責任） |
+| [ptr_protocol.md](ptr_protocol.md) | 外部の関数（C / C++・C#・Rust）と配列・文字データ・所有権のあるメモリを受け渡す構造体 `PtrProtocol` の約束（フィールド・要素の型名・flags・解放の責任） |
 
 ### impl_info/（動く仕組み）
 

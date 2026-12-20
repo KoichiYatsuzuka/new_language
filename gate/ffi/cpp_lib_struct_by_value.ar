@@ -12,7 +12,7 @@
 # 生成物が古ければ作り直す（MSVC が要る・1-5）。シムも構造体を値で受け渡す（以前は静的バッファを返していた）。
 # 対になる例: cpp_dll_struct_by_value.ar（cpp-dll・ライブラリを直接呼ぶ）
 # 対になる負例: cpp_struct_by_value_layout_error.ar（レイアウトの分からない構造体）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/cpp_lib_struct_by_value.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/cpp_lib_struct_by_value.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

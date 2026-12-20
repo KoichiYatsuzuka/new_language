@@ -3,7 +3,7 @@
 # インスタンス経由の代入はデータディスクリプタの `__set__(obj, 値)` になるので、値は `__set__` の
 # 仮引数の型と照合される（ここでは `float`）。期待される出力:
 #   StaticTypeError: field 'fahrenheit' of class 'Thermo' is declared 'float' but got 'str'
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/classes/descriptor_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/descriptor_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Fahrenheit:

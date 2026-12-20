@@ -109,7 +109,7 @@ pub(crate) fn slice_fast(obj: &Value, begin: Option<i64>, end: Option<i64>, step
     })
 }
 
-/// リストの切り出し（[`slice_fast`] のリストの腕）。結果の箱をレジスタで返すので、呼ぶ側が欄へ直接書ける（speed_plan.md 2-33:
+/// リストの切り出し（[`slice_fast`] のリストの腕）。結果のボックスをレジスタで返すので、呼ぶ側がスロットへ直接書ける（speed_plan.md 2-33:
 /// `Value` で返すと、値を書いた直後に 16 バイトずつ読み直して待つ）。`step` が 0・借りられない（書き込み中）なら `None`。
 #[inline]
 pub(crate) fn list_slice_fast(items: &crate::interpreter::ListRef, begin: Option<i64>, end: Option<i64>, step: i64) -> Option<crate::interpreter::ListRef> {
@@ -240,7 +240,7 @@ pub(crate) fn enum_eq_fast(a: &crate::interpreter::InstRef, b: &crate::interpret
     if x.class_desc() != y.class_desc() {
         return None;
     }
-    // メンバーのクラスは欄が 1 つ（`value`）で、raw レイアウトではない
+    // メンバーのクラスはスロットが 1 つ（`value`）で、raw レイアウトではない
     if x.class().field_count != 1 || x.has_raw_layout() {
         return None;
     }

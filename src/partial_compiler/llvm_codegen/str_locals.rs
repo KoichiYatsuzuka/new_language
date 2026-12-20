@@ -1,28 +1,28 @@
 // llvm_codegen/str_locals.rs — ポインタで持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）。
 //
-// `str` のローカル `s` を、インスタンスの `str` の欄と同じ並び（`SharedText`: 箱のポインタだけの 8 バイト・長さは箱・3-6）の置き場 `%_osN` に持つ
-// （3-9 の後始末に載せる）。値は置き場が持つ参照 1 つで、アリーナに積まない:
+// `str` のローカル `s` を、インスタンスの `str` のスロットと同じ並び（`SharedText`: ボックスのポインタだけの 8 バイト・長さはボックス・3-6）の領域 `%_osN` に持つ
+// （3-9 の後始末に載せる）。値は領域が持つ参照 1 つで、アリーナに積まない:
 // - 束縛・束縛し直し（`mut s = <str の式>`・`s = <str の式>`）と `s += <str の式>`: 式を連結の部分（`ArTextPart`）に分けて、
-//   field 149 / 150 `str_concat_into` が結果を置き場へ書く（前の値は手放す・`s += ..` / `s = s + ..` は先頭の部分が置き場そのもので、箱に
+//   field 149 / 150 `str_concat_into` が結果を領域へ書く（前の値は手放す・`s += ..` / `s = s + ..` は先頭の部分が領域そのもので、ボックスに
 //   余白があれば書き足す）。部分にハンドルが無ければインタープリターの状態を使わない（149・3-15 の Runtime）
-// - 連結の葉（`a + s + b`）: 置き場を欄のポインタとして渡す（部分の種類 4・ローカルは後ろの葉の評価で変わらない）
-// - `len(s)`: `@_ar_text_len`（欄のポインタと同じ）
+// - 連結の葉（`a + s + b`）: 領域をスロットのポインタとして渡す（部分の種類 4・ローカルは後ろの葉の評価で変わらない）
+// - `len(s)`: `@_ar_text_len`（スロットのポインタと同じ）
 // - リテラルとの比べ・`int(s)`: 中身で行う（3-13 の ⅳ・`str_views.rs`）
-// - `obj.f = s`（`str` の欄・`str` を受ける札つきの欄）: 箱の参照を足して欄へ置く（3-24 の ⅸ・`str_fields.rs`）。`xs.append(s)` /
-//   `st.add(s)`（`list[str]` / `set[str]` の名前）: 箱を一時の置き場へ写して field 163 `push_text`（足すだけの名前は外す・`prune_pushed`）
+// - `obj.f = s`（`str` のスロット・`str` を受けるタグ付きのスロット）: ボックスの参照を足してスロットへ置く（3-24 の ⅸ・`str_fields.rs`）。`xs.append(s)` /
+//   `st.add(s)`（`list[str]` / `set[str]` の名前）: ボックスを一時領域へ写して field 163 `push_text`（足すだけの名前は外す・`prune_pushed`）
 // - `return s`・`for c in s`（ほかの形で読む所・安全網）: field 151 `str_slot_handle` でアリーナへ積んだハンドル
-// 箱のポインタが空の置き場（束縛で誤りが積まれていた）は値を持たない。読む道は空なら今までの道（誤りが積まれているので何もしない）。
+// ボックスのポインタが空の領域（束縛で誤りが積まれていた）は値を持たない。読む道は空なら今までの道（誤りが積まれているので何もしない）。
 //
 // ポインタで受け取る `str` の仮引数（3-13 の ⅱ・[`GenCtx::bind_str_params`]）: 注釈が `str` で書き換えない仮引数（`let` も `mut` も）は、入口で
-// field 153 `str_borrow` が仮引数のハンドルの文字列を参照の数を足さずに置き場へ写し（借りた値・手放さない）、上と同じ道で読む。自由関数の
-// その仮引数は `GenCtx::addr_params` に `str` として載り、`_pre` の `ptr %_bpa{i}` で呼ぶ側の置き場のポインタも受け取る（空でなければ箱のポインタを
-// 写すだけでコールバックを呼ばない）。呼ぶ側（`gen_addr_call_args`）はポインタで持つ `str` のローカル・仮引数をハンドル 0 と置き場のポインタで渡す
+// field 153 `str_borrow` が仮引数のハンドルの文字列を参照の数を足さずに領域へコピー（借りた値・手放さない）、上と同じ道で読む。自由関数の
+// その仮引数は `GenCtx::addr_params` に `str` として載り、`_pre` の `ptr %_bpa{i}` で呼ぶ側の領域のポインタも受け取る（空でなければボックスのポインタを
+// 写すだけでコールバックを呼ばない）。呼ぶ側（`gen_addr_call_args`）はポインタで持つ `str` のローカル・仮引数をハンドル 0 と領域のポインタで渡す
 // （文字列は書き換わらないので共有してよい）。
 //
 // 当てはまるローカル（[`GenCtx::str_local_candidates`]）: 関数の中で宣言が 1 つだけ（仮引数とも重ならない）の `let` / `mut` で、型が `str`、
-// ほかに現れるのが上の形だけの名前。入れ子の関数・`gen`・`async` の本体に現れたら外す（写して捕まえるので置き場を共有できない）。
-// 比べ・呼び出しの引数・ほかの変数への束縛などに現れる名前は今までどおり（置き場から毎回ハンドルを作ると遅くなる）。ループの中で連結でない値
-// （呼び出しの結果など・ハンドル）を束縛する名前も今までどおり（ハンドルをそのまま持てば何も呼ばないが、置き場へ写すと周ごとに 1 回呼ぶ）。
+// ほかに現れるのが上の形だけの名前。入れ子の関数・`gen`・`async` の本体に現れたら外す（写して捕まえるので領域を共有できない）。
+// 比べ・呼び出しの引数・ほかの変数への束縛などに現れる名前は今までどおり（領域から毎回ハンドルを作ると遅くなる）。ループの中で連結でない値
+// （呼び出しの結果など・ハンドル）を束縛する名前も今までどおり（ハンドルをそのまま持てば何も呼ばないが、領域へ写すと周ごとに 1 回呼ぶ）。
 
 use std::collections::HashSet;
 
@@ -49,28 +49,28 @@ struct SScan {
     /// 名前は `bad`
     allow_pass: bool,
     /// 上の引数 → (名前, 呼ぶ名前, 位置, 引数の数, 引数の式)。ポインタで受け取る `str` の仮引数への引数と、このモジュールのクラスの生成で
-    /// `str` の欄へ入る引数（3-24 の ⅹⅲ）なら外さない
+    /// `str` のスロットへ入る引数（3-24 の ⅹⅲ）なら外さない
     args: Vec<(String, String, usize, usize, Expr)>,
     /// 走査する関数のクラス（メソッドの `self.f = s` の受け手・[`GenCtx::str_slot_store_target`]・3-24 の ⅸ）
     cls: Option<String>,
-    /// 欄へポインタで書く名前（`obj.f = s`・3-24 の ⅸ）
+    /// スロットへポインタで書く名前（`obj.f = s`・3-24 の ⅸ）
     stored: HashSet<String>,
-    /// `xs.append(s)` / `st.add(s)` で足す名前（3-24 の ⅸ）。置き場からでもハンドルからでもコールバック 1 回なので、置き場で持つ得が
+    /// `xs.append(s)` / `st.add(s)` で足す名前（3-24 の ⅸ）。領域からでもハンドルからでもコールバック 1 回なので、領域で持つ得が
     /// ほかに無ければ外す（[`prune_pushed`]）
     pushed: HashSet<String>,
-    /// 置き場へ書くのにハンドルを作る値（[`GenCtx::str_slot_friendly`] でない値）で束縛する名前
+    /// 領域へ書くのにハンドルを作る値（[`GenCtx::str_slot_friendly`] でない値）で束縛する名前
     unfriendly: HashSet<String>,
-    /// 置き場からハンドルを作って読む名前（`return s`・文字の見るだけの値で回れない `for .. in s`）。仮引数はハンドルのままなら何も呼ばない
+    /// 領域からハンドルを作って読む名前（`return s`・文字の見るだけの値で回れない `for .. in s`）。仮引数はハンドルのままなら何も呼ばない
     /// ので外す（3-13 の ⅱ）
     as_value: HashSet<String>,
-    /// 名前から名前への写し `t = s` / `let t = s`（写す先, 写す元, ループの中か）。両方を置き場で持てるなら置き場から置き場へ写す（3-13 の ⅲ）
+    /// 名前から名前への写し `t = s` / `let t = s`（写す先, 写す元, ループの中か）。両方を領域で持てるなら領域から領域へ写す（3-13 の ⅲ）
     copies: Vec<(String, String, bool)>,
     /// 文字列どうしの比べ・`in` の辺の名前（3-24 の ⅹⅹ・`text_cmp.rs`）→ 現れた重み（ループの中は 2・外は 1・容器の `in` のキーは 0）。[`prune_compared`] が見る
     compared: HashMap<String, usize>,
 }
 
-/// 文字列どうしの比べ・`in` の辺に現れる名前のうち、ループの外で 1 回だけ現れる名前を外す（3-24 の ⅹⅹ）: 置き場で持つと入口・束縛で
-/// 1 回呼ぶ（仮引数を借りる field 153・ハンドルの値を置き場へ写す）ので、汎用の比べの 1 回と変わらない。ほかに得のある形（`len(s)` など）が
+/// 文字列どうしの比べ・`in` の辺に現れる名前のうち、ループの外で 1 回だけ現れる名前を外す（3-24 の ⅹⅹ）: 領域で持つと入口・束縛で
+/// 1 回呼ぶ（仮引数を借りる field 153・ハンドルの値を領域へ写す）ので、汎用の比べの 1 回と変わらない。ほかに得のある形（`len(s)` など）が
 /// あっても、今までどおり外す（今まではこの形が名前を外していた）。
 fn prune_compared(s: &mut SScan) {
     for (n, w) in &s.compared {
@@ -80,9 +80,9 @@ fn prune_compared(s: &mut SScan) {
     }
 }
 
-/// `xs.append(s)` / `st.add(s)` だけでは置き場で持つ得が無い（置き場からの `CB_PUSH_TEXT` もハンドルからの `CB_LIST_PUSH` も 1 回）ので、
-/// ほかに得の無い名前を外す（3-24 の ⅸ）: 欄へポインタで書かない名前のうち、仮引数（`params`・呼ぶ側がハンドルで渡せば入口で借りる 1 回が増える）と、
-/// 置き場へ書くのにハンドルを作る値で束縛するローカル（束縛の 1 回が増える）。
+/// `xs.append(s)` / `st.add(s)` だけでは領域で持つ得が無い（領域からの `CB_PUSH_TEXT` もハンドルからの `CB_LIST_PUSH` も 1 回）ので、
+/// ほかに得の無い名前を外す（3-24 の ⅸ）: スロットへポインタで書かない名前のうち、仮引数（`params`・呼ぶ側がハンドルで渡せば入口で借りる 1 回が増える）と、
+/// 領域へ書くのにハンドルを作る値で束縛するローカル（束縛の 1 回が増える）。
 fn prune_pushed(s: &mut SScan, params: bool) {
     for n in s.pushed.iter().filter(|n| !s.stored.contains(*n)) {
         if params || s.unfriendly.contains(n) {
@@ -110,8 +110,8 @@ impl GenCtx<'_> {
             .filter(|n| {
                 decls.get(n) == Some(&1)
                     && !bad.contains(n)
-                    // 引数に渡すのは、ポインタで受け取る `str` の仮引数へ（3-13 の ⅱ）と、生成の `str` の欄へ（3-24 の ⅹⅲ・`str_construct_arg`
-                    // が箱を写す）だけ
+                    // 引数に渡すのは、ポインタで受け取る `str` の仮引数へ（3-13 の ⅱ）と、生成の `str` のスロットへ（3-24 の ⅹⅲ・`str_construct_arg`
+                    // がボックスを写す）だけ
                     && args.iter().filter(|(a, ..)| a == n).all(|(_, callee, i, k, e)| {
                         !decls.contains_key(callee)
                             && ((self.str_param_at(callee, *i) && self.direct_callee(callee, *k, false))
@@ -119,7 +119,7 @@ impl GenCtx<'_> {
                     })
             })
             .collect();
-        // 名前から名前への写し（3-13 の ⅲ）: 写す先がハンドルなら写す元は値として読まれる（外す）。ループの中で写す元がハンドルなら、写す先へ
+        // 名前から名前へのコピー（3-13 の ⅲ）: 写す先がハンドルなら写す元は値として読まれる（外す）。ループの中で写す元がハンドルなら、写す先へ
         // 周ごとに写すことになる（外す）。決まるまで繰り返す
         loop {
             let mut changed = false;
@@ -175,8 +175,8 @@ impl GenCtx<'_> {
         self.addr_params.get(callee).and_then(|v| v.get(i)).is_some_and(|c| c.as_deref() == Some("str"))
     }
 
-    /// 関数の入口: ポインタで受け取る `str` の仮引数（[`Self::str_param_candidates`]）の文字列を置き場へ写し、[`Self::str_slots`] に登録する
-    /// （借りた値・手放さない）。`_pre` でポインタを受け取る仮引数は、呼ぶ側の置き場（`%_bpa{i}`）が空でなければその箱のポインタを写し、空なら
+    /// 関数の入口: ポインタで受け取る `str` の仮引数（[`Self::str_param_candidates`]）の文字列を領域へ写し、[`Self::str_slots`] に登録する
+    /// （借りた値・手放さない）。`_pre` でポインタを受け取る仮引数は、呼ぶ側の領域（`%_bpa{i}`）が空でなければそのボックスのポインタを写し、空なら
     /// 仮引数のハンドルから借りる（field 153）。
     pub(super) fn bind_str_params(&mut self, params: &[Param], body: &[Stmt]) {
         if self.typed_mode || self.blk_mode || self.terminated {
@@ -270,7 +270,7 @@ impl GenCtx<'_> {
                 self.sscan_expr(value, nested, s);
                 return;
             }
-            // `obj.f = s`（`f` は欄を持つクラスの `str` の欄・3-24 の ⅸ）: 置き場から欄へポインタで書く（`str_fields.rs`）
+            // `obj.f = s`（`f` はスロットを持つクラスの `str` のスロット・3-24 の ⅸ）: 領域からスロットへポインタで書く（`str_fields.rs`）
             Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value, .. }
                 if !nested && ident_name(value).is_some() && self.str_slot_store_target(object, attr, s.cls.as_deref(), None).is_some() =>
             {
@@ -345,7 +345,7 @@ impl GenCtx<'_> {
 
     fn sscan_expr(&self, expr: &Expr, nested: bool, s: &mut SScan) {
         match expr {
-            // 連結の葉の名前（置き場を欄のポインタとして渡す）
+            // 連結の葉の名前（領域をスロットのポインタとして渡す）
             Expr::BinOp { op: BinOp::Add, left, right, .. } if !nested && self.is_concat(left, right) => {
                 let mut leaves = Vec::new();
                 self.concat_leaves(expr, &mut leaves);
@@ -377,7 +377,7 @@ impl GenCtx<'_> {
                 }
                 return;
             }
-            // `xs.append(s)`（`list[str]`）・`st.add(s)`（`set[str]`）の名前の受け手（3-24 の ⅸ・`gen_push_text` が置き場の箱を写して足す）
+            // `xs.append(s)`（`list[str]`）・`st.add(s)`（`set[str]`）の名前の受け手（3-24 の ⅸ・`gen_push_text` が領域のボックスを写して足す）
             Expr::Call { func, args, .. }
                 if !nested
                     && matches!(args.as_slice(), [CallArg::Positional(a)] if ident_name(a).is_some())
@@ -395,7 +395,7 @@ impl GenCtx<'_> {
                 return;
             }
             // 文字列どうしの比べ・`in`（3-24 の ⅹⅹ・`text_cmp.rs`）: 辺の名前は中身を読む。重みは [`prune_compared`] が見る。容器の `in` の
-            // キーは置き場で持っても `CB_CONTAINS_KEY` の 1 回が残るので重みを足さない（ほかの比べで置き場になった名前なら中身で渡す）
+            // キーは領域で持っても `CB_CONTAINS_KEY` の 1 回が残るので重みを足さない（ほかの比べで領域になった名前なら中身で渡す）
             Expr::BinOp { op, left, right, .. } if !nested && self.text_binop_shape(op, left, right).is_some() => {
                 let container = self.text_binop_shape(op, left, right) == Some(super::text_cmp::TextBin::Container);
                 for (i, side) in [left, right].into_iter().enumerate() {
@@ -421,7 +421,7 @@ impl GenCtx<'_> {
                 s.loops -= 1;
                 return;
             }
-            // `s[i]`（整数の添字・3-3 の ⅵ）: 置き場から 1 文字を読む（値として・置き場へ・リテラルとの比べ）
+            // `s[i]`（整数の添字・3-3 の ⅵ）: 領域から 1 文字を読む（値として・領域へ・リテラルとの比べ）
             e if !nested && self.str_index_of(e).is_some() => {
                 let (_, index) = self.str_index_of(e).expect("checked");
                 self.sscan_expr(index, nested, s);
@@ -457,14 +457,14 @@ impl GenCtx<'_> {
         }
     }
 
-    /// 置き場へ書くのにハンドルを作らない値か: 文字列のリテラル・連結・数の `str(..)` / `format(..)`（ほかの値はハンドルで、置き場へ写すと
+    /// 領域へ書くのにハンドルを作らない値か: 文字列のリテラル・連結・数の `str(..)` / `format(..)`（ほかの値はハンドルで、領域へ写すと
     /// 書くたびにコールバックが 1 回増える）。
     pub(super) fn str_slot_friendly(&self, e: &Expr) -> bool {
         match e {
             Expr::Str(_) => true,
-            // `s[i]`（3-3 の ⅵ・field 157 / 158 が置き場へ書く）
+            // `s[i]`（3-3 の ⅵ・field 157 / 158 が領域へ書く）
             e if self.str_index_of(e).is_some() => true,
-            // `str` を呼ぶ側の置き場へ書く関数の呼び出し（3-13 の ⅲ）
+            // `str` を呼ぶ側の領域へ書く関数の呼び出し（3-13 の ⅲ）
             e if self.str_ret_call(e).is_some() => true,
             Expr::BinOp { op: BinOp::Add, left, right, .. } => self.is_concat(left, right),
             e => self.text_call_arg(e).is_some_and(|(_, a)| matches!(self.value_ty(a), Some(T::Int | T::Float))),
@@ -477,7 +477,7 @@ impl GenCtx<'_> {
         if self.typed_mode || self.blk_mode || ident_name(object).is_none() || matches!(**index, Expr::Slice { .. }) {
             return None;
         }
-        // 整数のリテラル（負の数 `-1` も: 型検査の印が付かない）か、型が `int` の式
+        // 整数のリテラル（負の数 `-1` も: 型検査のフラグが付かない）か、型が `int` の式
         let int_index = match &**index {
             Expr::Int(_) => true,
             Expr::UnaryOp { op: crate::ast::UnaryOp::Neg, operand } if matches!(**operand, Expr::Int(_)) => true,
@@ -496,12 +496,12 @@ impl GenCtx<'_> {
         Some((h, Ty::Handle))
     }
 
-    /// `e` がポインタで持つ `str` のローカルの名前なら、その置き場。
+    /// `e` がポインタで持つ `str` のローカルの名前なら、その領域。
     pub(super) fn str_slot_of(&self, e: &Expr) -> Option<String> {
         self.str_slots.get(ident_name(e)?).cloned()
     }
 
-    /// 置き場 `slot` の (欄のポインタ, 箱のポインタが空かの `i1`)（連結の部分・長さの [`PartLen::Slot`] の形）。
+    /// 領域 `slot` の (スロットのポインタ, ボックスのポインタが空かの `i1`)（連結の部分・長さの [`PartLen::Slot`] の形）。
     pub(super) fn str_slot_addr(&mut self, slot: &str) -> (String, String) {
         let b = self.fresh_reg();
         self.ec(&format!("{b} = load ptr, ptr {slot}"));
@@ -510,27 +510,27 @@ impl GenCtx<'_> {
         (slot.to_string(), isnull)
     }
 
-    /// `let s = e` / `mut s = e`（`s` はポインタで持つ `str` のローカルの候補）なら、置き場を作って `e` を書く。当てはまらなければ `false`
+    /// `let s = e` / `mut s = e`（`s` はポインタで持つ `str` のローカルの候補）なら、領域を作って `e` を書く。当てはまらなければ `false`
     /// （何も出さない）。
     pub(super) fn gen_str_local_decl(&mut self, name: &str, expr: &Expr) -> bool {
         if self.typed_mode || self.blk_mode || self.terminated || !self.str_local_cands.contains(name) {
             return false;
         }
         let slot = self.new_owned_slot(name, ObjTy::Str);
-        // 式は名前を置き場に結ぶ前に評価する（式の中の同じ名前は外の束縛ではない・宣言は 1 つだけ）
+        // 式は名前を領域に結ぶ前に評価する（式の中の同じ名前は外の束縛ではない・宣言は 1 つだけ）
         self.emit_str_into(&slot, None, expr);
         self.str_slots.insert(name.to_string(), slot);
         true
     }
 
-    /// `s = e`（`s` はポインタで持つ `str` のローカル）なら置き場へ書く。当てはまらなければ `false`。
+    /// `s = e`（`s` はポインタで持つ `str` のローカル）なら領域へ書く。当てはまらなければ `false`。
     pub(super) fn gen_str_local_assign(&mut self, name: &str, value: &Expr) -> bool {
         let Some(slot) = self.str_slots.get(name).cloned() else { return false };
         self.emit_str_into(&slot, None, value);
         true
     }
 
-    /// `s += e`（`s` はポインタで持つ `str` のローカル）なら置き場の値に足して書く。当てはまらなければ `false`。
+    /// `s += e`（`s` はポインタで持つ `str` のローカル）なら領域の値に足して書く。当てはまらなければ `false`。
     pub(super) fn gen_str_local_augassign(&mut self, name: &str, op: &BinOp, value: &Expr) -> bool {
         if *op != BinOp::Add {
             return false;
@@ -547,20 +547,20 @@ impl GenCtx<'_> {
         Some(self.emit_slot_text_len(&PartLen::Slot { addr, isnull, handle: "0".to_string(), miss: None }))
     }
 
-    /// ポインタで持つ `str` のローカル `e` を値として読む所（安全網）: 置き場の値をアリーナへ積んだハンドル（field 151）。
+    /// ポインタで持つ `str` のローカル `e` を値として読む所（安全網）: 領域の値をアリーナへ積んだハンドル（field 151）。
     pub(super) fn str_local_handle(&mut self, e: &Expr) -> Option<String> {
         let slot = self.str_slot_of(e)?;
         Some(self.call_cb(CB_STR_SLOT_HANDLE, &[format!("ptr {slot}")]))
     }
 
-    /// 置き場 `slot` へ `prefix + e`（`prefix` は置き場そのもの・`s += e`）か `e` を書く: `e` を連結の部分に分け（連結でない式は 1 つの部分）、
-    /// field 149 / 150 が結果を置き場へ書く。部分は左から評価し、置き場の値（`prefix`）はコールバックが最後に読む（ローカルは部分の評価で
+    /// 領域 `slot` へ `prefix + e`（`prefix` は領域そのもの・`s += e`）か `e` を書く: `e` を連結の部分に分け（連結でない式は 1 つの部分）、
+    /// field 149 / 150 が結果を領域へ書く。部分は左から評価し、領域の値（`prefix`）はコールバックが最後に読む（ローカルは部分の評価で
     /// 変わらない）。
-    /// 文字列のリテラル（中身 `bytes`）を `str` の置き場 `slot` へ書く（前の値は手放す・object_memory_plan.md 3-21 の ⅹ）。生成コードの
-    /// `@_ar_str_lit_into`（`heap_ops.rs`・3-22 の ⅴ）が exe の確保の関数で箱を作って中身を写す。確保の関数が空のビルドは実行時の表の
+    /// 文字列のリテラル（中身 `bytes`）を `str` の領域 `slot` へ書く（前の値は手放す・object_memory_plan.md 3-21 の ⅹ）。生成コードの
+    /// `@_ar_str_lit_into`（`heap_ops.rs`・3-22 の ⅴ）が exe の確保の関数でボックスを作って中身を写す。確保の関数が空のビルドは実行時の表の
     /// `CB_STR_LIT_INTO`（箇所 `cell` ごと・スレッドごとに 1 つ作って使い回す）。アリーナにもインタープリターの状態にも触らない。
     ///
-    /// 例: `mut s = "idle"` の置き場・`obj.state = "idle"` の欄（`str_fields.rs`）
+    /// 例: `mut s = "idle"` の領域・`obj.state = "idle"` のスロット（`str_fields.rs`）
     pub(super) fn emit_str_lit_into(&mut self, slot: &str, bytes: &[u8]) {
         let ptr = self.str_const(bytes);
         let cell = self.ic_cell();
@@ -570,11 +570,11 @@ impl GenCtx<'_> {
     }
 
     pub(super) fn emit_str_into(&mut self, slot: &str, prefix: Option<&str>, e: &Expr) {
-        // `str` を呼ぶ側の置き場へ書く関数の呼び出しなら、置き場を渡して書かせる（3-13 の ⅲ・`str_returns.rs`）
+        // `str` を呼ぶ側の領域へ書く関数の呼び出しなら、領域を渡して書かせる（3-13 の ⅲ・`str_returns.rs`）
         if prefix.is_none() && self.emit_str_call_into(slot, e) {
             return;
         }
-        // `s[i]`（3-3 の ⅵ）: 1 文字を置き場へ書く（`s` が置き場なら field 157・ハンドルなら 158。容器 → 添字の順に評価する）
+        // `s[i]`（3-3 の ⅵ）: 1 文字を領域へ書く（`s` が領域なら field 157・ハンドルなら 158。容器 → 添字の順に評価する）
         if let Some((object, index)) = prefix.is_none().then(|| self.str_index_of(e)).flatten() {
             match self.str_slot_of(object) {
                 Some(src) => {
@@ -592,7 +592,7 @@ impl GenCtx<'_> {
             }
             return;
         }
-        // リテラルは箇所ごとの箱を使い回す（3-21 の ⅹ・毎回作らない）
+        // リテラルは箇所ごとのボックスを使い回す（3-21 の ⅹ・毎回作らない）
         if let (None, Expr::Str(t)) = (prefix, e) {
             self.emit_str_lit_into(slot, t.as_bytes());
             return;

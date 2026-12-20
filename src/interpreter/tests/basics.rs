@@ -164,7 +164,7 @@ fn test_builtin_names_are_values() {
     assert_str(run_get(src, "c"), "['k', 'j']");
     assert_str(run_get(src, "t"), "(0, 1, 2)");
     assert_str(run_get(src, "g"), "[1, 2]");
-    // `list(xs)` は写し（`ys.append` で `xs` は伸びない）。
+    // `list(xs)` はコピー（`ys.append` で `xs` は伸びない）。
     assert!(matches!(run_get(src, "n"), Value::Int(2)));
     assert_str(run_get(src, "shown"), "<built-in function repr>");
 }

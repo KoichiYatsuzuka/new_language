@@ -1,9 +1,9 @@
 // llvm_codegen/self_zero.rs — `self` のハンドルが 0 でありうる `let self` のメソッド（object_memory_plan.md 3-24 の ⅹⅵ）。
 //
-// `mut` の受け手を `let self` のメソッドへ渡すと、受け手は写される。3-24 の ⅱ から、写しはポインタのまま作る（`CB_COPY_LET_SELF`）が、
-// 呼ばれる側の外れた道がハンドルを要るので、写しをアリーナへ移して（`CB_OBJ_GIVE_HANDLE`）ハンドルを渡し、ループは周の終わりに
+// `mut` の受け手を `let self` のメソッドへ渡すと、受け手は写される。3-24 の ⅱ から、コピーはポインタのまま作る（`CB_COPY_LET_SELF`）が、
+// 呼ばれる側の外れた道がハンドルを要るので、コピーをアリーナへ移して（`CB_OBJ_GIVE_HANDLE`）ハンドルを渡し、ループは周の終わりに
 // 巻き戻していた（`CB_COMPACT_MANY`）。ここでは、本体が `self` のハンドルをコールバックの引数にしか使わないメソッド
-// （`GenCtx::zero_self_fns`）へ、ハンドル 0 と写しのブロック（`%_bps`）を渡し、呼んだ後で写しを放す（アリーナを使わない）。
+// （`GenCtx::zero_self_fns`）へ、ハンドル 0 とコピーのブロック（`%_bps`）を渡し、呼んだ後でコピーを放す（アリーナを使わない）。
 //
 // 呼ばれる側（`_pre` の本体）は、`self` のハンドルを持つレジスタ（`%_h0` と、変数 `self` から読んだ値・`self_h_regs`）が
 // コールバックの引数に来たら、0 のときだけブロックからハンドルを作って渡す（`CB_OBJ_TO_HANDLE`・外れた道でだけ通る）。`CB_INST_BLOCK` は
@@ -19,7 +19,7 @@ use crate::interpreter::value::owned_addr::HeapKind;
 
 use super::{GenCtx, CB_INST_BLOCK, CB_OBJ_TO_HANDLE};
 
-/// 変換の命令に付ける印（[`GenCtx::self_zero_ok`] が飛ばす行）。
+/// 変換の命令に付けるフラグ（[`GenCtx::self_zero_ok`] が飛ばす行）。
 const SZ_TAG: &str = " ; sz";
 
 /// `self` のハンドルが 0 でありうるメソッドの候補か（呼ぶ側と呼ばれる側が同じ集合を見る）: 受け手のブロックを受け取る（`self_block`）、
@@ -66,7 +66,7 @@ impl<'a> GenCtx<'a> {
         if !selfs.iter().any(|s| *s) {
             return None;
         }
-        // 受け手のブロック: 0 なら渡されたブロックそのもの（写しのクラスは呼ぶ側が確かめた）
+        // 受け手のブロック: 0 なら渡されたブロックそのもの（コピーのクラスは呼ぶ側が確かめた）
         if field == CB_INST_BLOCK && selfs[0] {
             let h = args[0]["i64 ".len()..].to_string();
             let (b_zero, b_call, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
@@ -76,7 +76,7 @@ impl<'a> GenCtx<'a> {
             self.start_block(&b_zero);
             self.br(&b_join);
             self.start_block(&b_call);
-            // 0 でない道は同じハンドル（印を付けた写しのレジスタで渡す・ほかの引数は下の道が変える）
+            // 0 でない道は同じハンドル（フラグを付けたコピーのレジスタで渡す・ほかの引数は下の道が変える）
             let hc = self.fresh_reg();
             self.ec(&format!("{hc} = add i64 {h}, 0{SZ_TAG}"));
             let rest: Vec<String> = std::iter::once(format!("i64 {hc}")).chain(args[1..].iter().cloned()).collect();
@@ -112,14 +112,14 @@ impl<'a> GenCtx<'a> {
         Some(self.call_cb(field, &out))
     }
 
-    /// `self` のハンドルが 0 でありうる本体を出し終えた後で、`self` のハンドルのレジスタが変換（印 `; sz`）と定義のほかに出ていないか。
+    /// `self` のハンドルが 0 でありうる本体を出し終えた後で、`self` のハンドルのレジスタが変換（フラグ `; sz`）と定義のほかに出ていないか。
     /// 変数 `self` の場所も、入口の格納とハンドルの読み（[`Self::note_self_h_load`]）のほかに出ていないこと。
     pub(super) fn self_zero_ok(&self) -> bool {
         self_h_lines_ok(self.alloca_buf.lines().chain(self.code_buf.lines()), &self.self_h_regs)
     }
 }
 
-/// [`GenCtx::self_zero_ok`] の本体: 行の並び `lines` で、`self` のハンドルのレジスタ `regs` と変数 `self` の場所が、変換の行（印
+/// [`GenCtx::self_zero_ok`] の本体: 行の並び `lines` で、`self` のハンドルのレジスタ `regs` と変数 `self` の場所が、変換の行（フラグ
 /// `; sz`）・変数の場所の確保・入口の格納・`regs` のレジスタへの読みのほかに出ていないか。
 ///
 /// 例: `self_h_lines_ok(["%_r1 = load i64, ptr %_al_self", "ret i64 %_r1"].into_iter(), &regs)` は `false`（`ret` に出た）
@@ -149,7 +149,7 @@ mod tests {
         rs.iter().map(|r| r.to_string()).collect()
     }
 
-    /// 変換の行・読み・入口の格納だけなら通し、ほかの所（`ret`・直接の呼び出し・格納・印の無いコールバック）に出れば外す。
+    /// 変換の行・読み・入口の格納だけなら通し、ほかの所（`ret`・直接の呼び出し・格納・フラグの無いコールバック）に出れば外す。
     /// 名前の一部が同じレジスタ（`%_r10` と `%_r1`）は別物として見る。
     #[test]
     fn self_handle_uses_outside_conversions_evict() {

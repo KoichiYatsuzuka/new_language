@@ -1,4 +1,4 @@
-// native_api/callbacks/arena.rs — ハンドルのアリーナの保存・詰め直しと、値の写し・束縛のコールバック。
+// native_api/callbacks/arena.rs — ハンドルのアリーナの保存・詰め直しと、値のコピー・束縛のコールバック。
 
 use super::*;
 
@@ -15,7 +15,7 @@ pub(super) extern "C" fn ar_arena_save() -> u64 {
 pub(super) extern "C" fn ar_arena_compact(h: i64, saved: u64) -> i64 {
     let saved = saved as usize;
     // Special handles (None/True/False): just truncate — no arena slot.
-    // 留め置きの欄（ループ変数・`arena_store.rs`）も巻き戻しで消えない
+    // 留め置きのスロット（ループ変数・`arena_store.rs`）も巻き戻しで消えない
     if h < 3 || crate::interpreter::native_api::is_pinned(h) {
         with_state(|s| s.borrow_mut().arena.truncate(saved));
         return h;
@@ -50,9 +50,9 @@ pub(super) extern "C" fn ar_compact_many(handles_in: *const i64, n: i32, save: u
 /// 集め（参照の数を増やす・確保）、縮めて（写した元を捨てる）から積み直していた。
 /// 返す持ち手と捨てる順は以前と同じ:
 /// - 決まった持ち手（`None`・真偽値・小さい整数）の値は決まった持ち手。範囲の外・負の数は `None`（以前の `clone_value` と同じ）。
-///   保存点より下の欄はそのまま（巻き戻しで消えない）
-/// - 捨てる値（一時的な値）は欄の番号の小さい順に捨てる（以前の `truncate` と同じ順。CPython の物の `__del__` が見える）
-/// - 同じ持ち手が 2 度あれば同じ新しい持ち手（欄はその場で書き換えないので、写しを 2 つ持つのと同じ）
+///   保存点より下のスロットはそのまま（巻き戻しで消えない）
+/// - 捨てる値（一時的な値）はスロットの番号の小さい順に捨てる（以前の `truncate` と同じ順。CPython の物の `__del__` が見える）
+/// - 同じ持ち手が 2 度あれば同じ新しい持ち手（スロットはその場で書き換えないので、コピーを 2 つ持つのと同じ）
 pub(super) fn compact_kept(arena: &mut Vec<Value>, ins: &[i64], outs: &mut [i64], save: usize) {
     let n = ins.len();
     // 持ち手の小さい順の並び（数は少ないので、多くなければスタックに置く）
@@ -70,8 +70,8 @@ pub(super) fn compact_kept(arena: &mut Vec<Value>, ins: &[i64], outs: &mut [i64]
     order.sort_unstable_by_key(|&i| ins[i as usize]);
     let len = arena.len();
     let save = save.min(len);
-    // [save, w) は残した値、[w, next) は捨てた後の空き（**未初期化**）、[next, len) はまだ見ていない欄。
-    // ⚠ 空きに `None` を書かない。書いた直後に残す値の欄として 16 バイトずつ読むと、書いた直後の値を待った（`s += "x"` の
+    // [save, w) は残した値、[w, next) は捨てた後の空き（**未初期化**）、[next, len) はまだ見ていないスロット。
+    // ⚠ 空きに `None` を書かない。書いた直後に残す値のスロットとして 16 バイトずつ読むと、書いた直後の値を待った（`s += "x"` の
     //   巻き戻しの自己時間の 3 割）。先に長さを保存点にするので、捨てる処理が途中で panic しても二重に捨てない（漏れるだけ）
     let base = arena.as_mut_ptr();
     // SAFETY: [save, len) は以下で手で扱う（読む・動かす・捨てる）。どれも 1 度だけ
@@ -86,9 +86,9 @@ pub(super) fn compact_kept(arena: &mut Vec<Value>, ins: &[i64], outs: &mut [i64]
             continue;
         }
         let out = match usize::try_from(h) {
-            // 留め置きの欄（ループ変数・`arena_store.rs`）は巻き戻しで消えず動かない
+            // 留め置きのスロット（ループ変数・`arena_store.rs`）は巻き戻しで消えず動かない
             Ok(_) if h < 3 || crate::interpreter::native_api::is_pinned(h) => h,
-            // SAFETY: `u < len`。持ち手の小さい順に見るので `next <= u`（まだ捨てていない欄）
+            // SAFETY: `u < len`。持ち手の小さい順に見るので `next <= u`（まだ捨てていないスロット）
             Ok(u) if u < len => match fixed_handle(unsafe { &*base.add(u) }) {
                 Some(f) => f,
                 None if u < save => h,
@@ -151,14 +151,14 @@ pub(super) extern "C" fn ar_copy_arg(h: i64) -> i64 {
 /// `StoreLocalFreezeInstance` と同じ `bind_copy` を呼ぶ。表に無い符号はエラー。
 /// ⚠ 以前の生成コードは宣言で何も複製せず、`mut q = o.inner; q.v = 7` が `o.inner` を書き換えていた。
 ///
-/// `mode` の [`crate::interpreter::BindCopy::FRESH_BIT`] の bit は「`h` はコールバックが作りたての値を積んだばかりの欄」（生成コードが付ける・12-1）。
-/// そのときだけ、誰とも共有していなければ複製しない（`bind_copy_held`。数えない参照はその欄の 1 つ）。
-/// ⚠ 付いていないときは必ず複製する: ローカル変数のハンドルは番号で同じ欄を指し、参照を数えないので、
-///   `if` 式などが変数の欄をそのまま返すと共有を見抜けない。
+/// `mode` の [`crate::interpreter::BindCopy::FRESH_BIT`] の bit は「`h` はコールバックが作りたての値を積んだばかりのスロット」（生成コードが付ける・12-1）。
+/// そのときだけ、誰とも共有していなければ複製しない（`bind_copy_held`。数えない参照はそのスロットの 1 つ）。
+/// ⚠ 付いていないときは必ず複製する: ローカル変数のハンドルは番号で同じスロットを指し、参照を数えないので、
+///   `if` 式などが変数のスロットをそのまま返すと共有を見抜けない。
 pub(super) extern "C" fn ar_bind_value(mode: i32, h: i64) -> i64 {
     let fresh_bit = crate::interpreter::BindCopy::FRESH_BIT;
     let fresh = mode & fresh_bit != 0;
-    // 作りたての値がいちばん上の欄にあり、写しもフリーズのフックも要らなければ、欄のまま束縛する（speed_plan.md 2-6）
+    // 作りたての値がいちばん上のスロットにあり、コピーもフリーズのフックも要らなければ、スロットのまま束縛する（speed_plan.md 2-6）
     if fresh && h >= INT_CACHE_BASE as i64 {
         let done = with_state_once(|s| {
             let st = s.borrow();
@@ -174,8 +174,8 @@ pub(super) extern "C" fn ar_bind_value(mode: i32, h: i64) -> i64 {
     let (has_err, val, interp_ptr, held) = with_state(|s| {
         let mut st = s.borrow_mut();
         let has_err = st.error.is_some();
-        // 作りたての値がいちばん上の欄にあれば、写さずに取り出す（この欄を指すハンドルは `h` だけで、束縛した値を積み直した
-        // 同じ欄のハンドルを返す・speed_plan.md 2-1）。持ち主はこの値だけになる（数えない参照は 0）
+        // 作りたての値がいちばん上のスロットにあれば、写さずに取り出す（このスロットを指すハンドルは `h` だけで、束縛した値を積み直した
+        // 同じスロットのハンドルを返す・speed_plan.md 2-1）。持ち主はこの値だけになる（数えない参照は 0）
         if fresh && !has_err && h >= INT_CACHE_BASE as i64 && h as usize + 1 == st.arena.len() {
             let v = st.arena.pop().unwrap_or(Value::None);
             return (false, v, st.interp_ptr, Some(0));
@@ -202,10 +202,10 @@ pub(super) extern "C" fn ar_bind_value(mode: i32, h: i64) -> i64 {
     }
 }
 
-/// 再代入 `x = e` の写し（field 164・open_bugs.md #75）: `x` の今の値 `old_h` と照らして、写さずに入れてよければ `new_h` のまま、
+/// 再代入 `x = e` のコピー（field 164・open_bugs.md #75）: `x` の今の値 `old_h` と照らして、写さずに入れてよければ `new_h` のまま、
 /// 共有していれば写して積む（VM の `StoreLocalDeepCopy` と同じ `Interpreter::reassign_keeps` / `bind_copy`）。
-/// ⚠ 生成コードが呼ぶのは、`new_h` がどの変数の欄でもないとき（作りたての値・属性の読み）だけ。変数の欄そのもの（`x = y`）だと、
-///   参照の数が欄 1 つ分で、`y` と共有しているのを見抜けない（`ar_bind_value` の ⚠ と同じ）。参照の数は、欄と、ここで取り出した写しの
+/// ⚠ 生成コードが呼ぶのは、`new_h` がどの変数のスロットでもないとき（作りたての値・属性の読み）だけ。変数のスロットそのもの（`x = y`）だと、
+///   参照の数がスロット 1 つ分で、`y` と共有しているのを見抜けない（`ar_bind_value` の ⚠ と同じ）。参照の数は、スロットと、ここで取り出したコピーの
 ///   2 つずつを除いて数える。
 pub(super) extern "C" fn ar_reassign_value(new_h: i64, old_h: i64) -> i64 {
     let (has_err, new, old, interp_ptr) = with_state(|s| {

@@ -5,7 +5,7 @@
 # - `Ptr[void]` を `Ptr[T]` へ黙っては渡せない（`p mustbe Ptr[T]` で変換する）。幅が違えば別の型
 # - 要素型の分かっている Ptr どうしの `mustbe` は成功しえない
 # 対になる正例: ptr_types.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/ptr_type_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/ptr_type_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn takes_ints(let p: Ptr[int32]) -> None:

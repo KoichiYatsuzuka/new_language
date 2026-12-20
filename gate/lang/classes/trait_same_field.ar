@@ -4,7 +4,7 @@
 # コンパイル済みコード: gate/ffi/native_trait_same_field.ar
 #
 # ⚠ 以前は書き分けていてもクラスの定義が ParseError だった（誤りの文面は `obj::Trait.field` を案内していた）。今は trait ごとに
-#   別々のフィールド（別々の欄）で、`obj::Creature.hp` / `obj::Item.hp` で読み書きする。無修飾の `obj.hp` だけが静的な誤り。
+#   別々のフィールド（別々のスロット）で、`obj::Creature.hp` / `obj::Item.hp` で読み書きする。無修飾の `obj.hp` だけが静的な誤り。
 
 from ...lib.check import check_eq
 
@@ -42,7 +42,7 @@ check_eq([g::Creature.hp, g::Item.hp, g.total()], [1, 8, 9], "assignment and com
 g.wear(2)
 check_eq([g::Creature.hp, g::Item.hp], [1, 6], "a mut self method writes one of them")
 
-# 写し: `mut` の写しを書き換えても元は変わらない
+# 写し: `mut` のコピーを書き換えても元は変わらない
 mut c = g.copy()
 c::Item.hp = 100
 check_eq([g::Item.hp, c::Item.hp, g == c], [6, 100, False], "a copy has its own fields")
@@ -57,7 +57,7 @@ fn bump(mut x: Golem) -> None:
 bump(g)
 check_eq(g::Item.hp, 7, "a mut parameter")
 
-# 要素が全部数のインスタンスの凍ったリスト（平らな並びにする道）でも、両方の欄を持つ
+# 要素が全部数のインスタンスの凍ったリスト（平らな並びにする道）でも、両方のスロットを持つ
 mut gs = [Golem(1, 2, "a"), Golem(3, 4, "b")]
 freeze gs
 check_eq([gs[1]::Creature.hp, gs[1]::Item.hp, gs[0]::Item.hp], [3, 4, 2], "a frozen list of instances")

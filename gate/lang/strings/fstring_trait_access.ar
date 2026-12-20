@@ -1,4 +1,4 @@
-# fstring_trait_access.ar — f 文字列の置き換え欄に trait 修飾アクセス（`{c::T.n}`）を書ける（open_bugs.md の #74）
+# fstring_trait_access.ar — f 文字列の置き換えスロットに trait 修飾アクセス（`{c::T.n}`）を書ける（open_bugs.md の #74）
 #
 # 以前は `::` の最初の `:` を書式指定の区切りと読み、実行時の `TypeError: unsupported format string passed to C.__format__`
 # になった（型検査は通った）。`::` の後ろに名前と `.` が続くときだけ式の一部で、ほかは今までどおり書式指定（埋め字の `:`）。

@@ -10,7 +10,7 @@
 #
 # ⚠ 長らく **`--vm=off` にしか無い検査**で、VM 経路は素通りしていた（#35）。
 #    この例題が検知の唯一の網なので、削ると off/on の食い違いが再発しても分からない。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/block_return_typecheck.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/block_return_typecheck.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

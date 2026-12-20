@@ -236,7 +236,7 @@ pub(crate) fn ctype_to_rust_field(ct: &CType) -> Option<&'static str> {
         | CType::Ptr { .. } => Some("*mut i8"),
         // Nested struct-by-value or function pointer → not representable
         CType::ByValueStruct { .. } | CType::FnPtr => None,
-        // `ArPtrProtocol` のフィールド（4-6）は写しをそのまま持つ。ポインタで持つものは渡せない（`unsupported_reason`）
+        // `ArPtrProtocol` のフィールド（4-6）はコピーをそのまま持つ。ポインタで持つものは渡せない（`unsupported_reason`）
         CType::PtrProtocol { by_pointer: false, .. } => Some("_ArPtrProtocol"),
         CType::PtrProtocol { by_pointer: true, .. } => Some("*mut i8"),
         CType::Void => None,
@@ -614,7 +614,7 @@ pub(crate) fn cpp_typed_eligible(sig: &CFnSig, all_defs: &[CStructDef]) -> bool 
 fn gen_dll_fn_typed(sig: &CFnSig, struct_defs: &HashMap<String, &CStructDef>) -> String {
     let n = &sig.name;
 
-    // 正確なレイアウトの構造体（`_Struct_` の写しがある）か。レイアウトの分からない構造体ポインタは `Ptr` のアドレスを
+    // 正確なレイアウトの構造体（`_Struct_` のコピーがある）か。レイアウトの分からない構造体ポインタは `Ptr` のアドレスを
     // そのまま渡す（4-4）。⚠ `build_cpp_typed_sig` の `raw_layouts` と同じ判定
     let exact = |name: &str| struct_defs.get(name).is_some_and(|d| d.has_exact_layout());
     let param_types: Vec<String> = sig.params.iter().map(|(_, t)| match t {

@@ -4,12 +4,12 @@
 #
 # CPython の dict と同じ作り方:
 #   - dict()            空の辞書
-#   - dict(mapping)     辞書の写し（元を変えても写しは変わらない）
+#   - dict(mapping)     辞書のコピー（元を変えてもコピーは変わらない）
 #   - dict(pairs)       2 要素の組（tuple / list）の列から。キーの順は列の順
 #   - dict(a=1, b=2)    キーワード引数を文字列のキーで（位置引数の後に上書き）
 # ⚠ 以前は `TypeError: 'dict' object is not callable` だった（pandas で 50 箇所）。
 #   Python の辞書内包 `{k: v for ...}` もこれを使って `dict([(k, v) for ...])` に変換するようになった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/dict_constructor.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/dict_constructor.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

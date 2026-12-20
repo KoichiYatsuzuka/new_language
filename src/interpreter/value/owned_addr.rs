@@ -1,17 +1,17 @@
 // value/owned_addr.rs — 生成コードが持つポインタ（object_memory_plan.md 3-9・D-8 / D-9 の包む段）: ポインタの指す物の種類の番号
 // （[`HeapKind`]）と、ポインタと Rust の参照の行き来。
 //
-// 生成コードは物（インスタンス・`list` / `dict` / `set`・文字列の箱）を、ブロックの管理用の 8 バイト（参照の数の 8 バイト）のポインタで持つ。
+// 生成コードは物（インスタンス・`list` / `dict` / `set`・文字列のボックス）を、ブロックの管理用の 8 バイト（参照の数の 8 バイト）のポインタで持つ。
 // - 持っているポインタ: 参照の数を 1 つ持つ。手放すときに 1 減らし、0 になったら放す
 // - 借りたポインタ: 数えない（ほかの持ち主が生かしている間だけ使う）
 // 参照の数の増減は、生成コードが命令で行う（ふつうの数の道・`llvm_codegen/owned.rs` の `emit_rc`）。共有中の物・最後の参照・
-// 放した物の印に当たったときだけ、コールバック（`native_api` の field 140）がここの [`retain`] / [`release`] を呼ぶ。
+// 放した物のフラグに当たったときだけ、コールバック（`native_api` の field 140）がここの [`retain`] / [`release`] を呼ぶ。
 //
 // ポインタの位置（どれもバイト 0〜7 = 参照の数の 8 バイトのポインタ）:
 // - インスタンス: `InstRef::block_ptr`（接頭部の後ろのブロックのバイト 0〜7・`inst_ref::mgmt` の bit）
 // - `list` / `dict` / `set`: `SharedColl::block_ptr`（`CollBlock` のバイト 0〜7・同じ bit）
-// - 文字列: `SharedText::head_ptr`（箱の頭の `refs`・最上位の bit が共有中・残りが参照の数）。⚠ 文字列の値は（箱, 長さ）なので、
-//   ポインタだけからは値に戻せない（[`to_value`] は `None`）。長さを箱に持つ形（D-11・3-6）の後に戻せるようにする
+// - 文字列: `SharedText::head_ptr`（ボックスの頭の `refs`・最上位の bit が共有中・残りが参照の数）。⚠ 文字列の値は（ボックス, 長さ）なので、
+//   ポインタだけからは値に戻せない（[`to_value`] は `None`）。長さをボックスに持つ形（D-11・3-6）の後に戻せるようにする
 
 use super::{DictData, InstRef, ListData, SetData, SharedColl, Value};
 use crate::shared_text::SharedText;
@@ -30,7 +30,7 @@ pub enum HeapKind {
     Dict = 2,
     /// `set` のブロック
     Set = 3,
-    /// 文字列の箱
+    /// 文字列のボックス
     Str = 4,
 }
 
@@ -69,7 +69,7 @@ impl HeapKind {
 /// ポインタ `p`（種類 `kind`）の物の参照の数を 1 足す（共有中なら原子的に・数があふれたら止める）。
 ///
 /// # Safety
-/// `p` は `kind` の物の先頭へのポインタで、物が生きていること（放した物なら、印を見て止める・object_memory_plan.md 3-8）。
+/// `p` は `kind` の物の先頭へのポインタで、物が生きていること（放した物なら、フラグを見て止める・object_memory_plan.md 3-8）。
 pub unsafe fn retain(p: *mut u64, kind: HeapKind) {
     // SAFETY: 呼ぶ側が守る
     unsafe {
@@ -199,7 +199,7 @@ mod tests {
         assert!(unsafe { take_value(p, HeapKind::List) }.is_none());
     }
 
-    /// 文字列の箱の参照の数もポインタで増減できる。値には戻せない。
+    /// 文字列のボックスの参照の数もポインタで増減できる。値には戻せない。
     #[test]
     fn str_heads_count_but_do_not_round_trip() {
         let t = SharedText::from("abc");

@@ -18,14 +18,14 @@
 - D-6・D-10 Union / Protocol / trait は呼び出し箇所で分かる型の組だけ具体化する（関数ごとに 16 個まで）
 - D-7 コンパイル済みの関数は `{状態, 中身}` を返し、例外はエラースタックで受け渡す
 - D-8 生成コードは値をポインタで持ち、参照の数を命令で増減する。D-9 包むだけの段から始める
-- D-11 `str` は先頭のポインタだけ・長さは箱・書き足しは参照の数が 1 のときだけ
-- D-12 クラスは解放しない。D-13 型の決まらない欄は札つきの 16 バイト。D-15 `.arc` は git で追跡しない
+- D-11 `str` は先頭のポインタだけ・長さはボックス・書き足しは参照の数が 1 のときだけ
+- D-12 クラスは解放しない。D-13 型の決まらないスロットはタグ付きの 16 バイト。D-15 `.arc` は git で追跡しない
 - D-18 コールバックの表を実行時の表とインタープリターの表に分ける（単独の実行時の DLL は後）。D-19 クラスの型記述子は `.arc` が持ち、
   読み込むと登録する。D-20 誤りは例外のクラスの型記述子のポインタと文面か物で持ち、処理中の例外の積みも実行時が持つ。D-21 実行時に入れるのは
   型の決まった値の操作の全部（3-15 の回数の多い順に移す）
 - D-22 `except E` は型記述子のポインタで照らす（trait・protocol にも型記述子・クラスの型記述子は先祖の並びを持つ）。D-23 生成コードは E の型記述子をコンパイル時に決める
 - D-24 表を無くす（2026-12-12・D-18 の単独の実行時の DLL を置き換える）: 実行時の表の操作を生成コードの機械語へ翻訳する
-- D-25 箱の確保と解放は、`.arc` が読み込むときに exe の mimalloc の入口（`mi_malloc` / `mi_free`）のポインタを写し、直接呼ぶ（2026-12-12・プロセスのヒープは k5 が 2 倍遅く採らない）
+- D-25 ボックスの確保と解放は、`.arc` が読み込むときに exe の mimalloc の入口（`mi_malloc` / `mi_free`）のポインタを写し、直接呼ぶ（2026-12-12・プロセスのヒープは k5 が 2 倍遅く採らない）
 - D-26 `getattr` / `hasattr` / `setattr` は Arrow のインスタンスの public のメンバーだけを見る（private / protected は `AttributeError`・Python から見るのと同じ。利用者 2026-12-16）。実行時のクラスの文脈を読む者が生成コードから無くなる
 
 ## 2. 未決事項
@@ -48,10 +48,10 @@
 | 3-20 | 誤りの状態を型記述子のポインタと文面か物にする（D-20・D-22・D-23）。ⅰ〜ⅸ ✅（2026-12-10・log） | 3-19 | `gate/` の例外のテスト・`debug_session` |
 | 3-21 | **保留**（2026-12-12・利用者の指示）。型の決まった値の操作を実行時の表へ移す（D-21）: 3-15 の実行時の回数の多い順に段に分ける。ⅰ〜ⅻ ✅（2026-12-12・log） | 3-20 | 区間・`handle_census -Dynamic` |
 | 3-22 | 表の操作を生成コードの機械語へ翻訳する（D-24）: 実行時の回数の多い順に段に分ける。ⅰ〜ⅴ ✅（2026-12-12・log） | 3-18 | `handle_census -Dynamic`・区間 |
-| 3-23 | 箱の確保と解放を生成コードが exe の mimalloc で直接行う（D-25）。ⅰ〜ⅴ ✅（2026-12-12・log） | 3-22 | `handle_census -Dynamic`・`obj_census`・区間 |
+| 3-23 | ボックスの確保と解放を生成コードが exe の mimalloc で直接行う（D-25）。ⅰ〜ⅴ ✅（2026-12-12・log） | 3-22 | `handle_census -Dynamic`・`obj_census`・区間 |
 | 3-24 | ハンドルの道をポインタの道へ移す（利用者 2026-12-12・`handle_census -Dynamic` の回数の多い順に段に分ける）。ⅰ〜ⅹⅹⅳ ✅（2026-12-20・log） | 3-23 | `handle_census -Dynamic`・`obj_census`・`compare_outputs -A` |
-| 3-25 | 宣言で欄の位置が決まるクラスもポインタで直接読み書きする（利用者 2026-12-16: 実行時の並びは宣言だけで決まる）: ⅰ private のメンバーを持つクラス（アクセスは型検査が確かめる・`matches_direct_desc` と `all_public` の除外を外す）・ⅱ フィールドを持つ trait・`Error` を継ぐクラス（`build_field_index` の並び: trait のフィールドが継承順に先頭・`ERROR_TRAIT_FIELDS`・例外のクラスの型の欄は `Value`）・ⅲ 具体化したテンプレートのクラス（記号名に引用符・`Box[int]` の欄の種類を実行時と照らす）。具体化した変種（3-4）は ⅰ〜ⅲ でそのまま乗る（特殊メソッド・VM の入口への広げは別） | 3-1 | `handle_census -Dynamic`・`test_static_slot_layout_matches_runtime_class`・`obj_census` |
-| 3-26 | ✅（2026-12-16）生成コードのメソッドの文脈の切り替え（ENTER / LEAVE_METHOD_CTX）を無くす（D-26）: 名前が文字列の 3 つの関数は Arrow のインスタンスの private / protected を `AttributeError` にし（文脈を見ない）、生成コードは直接のメソッド呼び出しを包まない。古い `.arc` のために欄は残す | 3-25 | `gate/lang/classes/class_context.ar`・`handle_census -Dynamic`・`compare_wasm_frontend` |
+| 3-25 | 宣言でスロットの位置が決まるクラスもポインタで直接読み書きする（利用者 2026-12-16: 実行時の並びは宣言だけで決まる）: ⅰ private のメンバーを持つクラス（アクセスは型検査が確かめる・`matches_direct_desc` と `all_public` の除外を外す）・ⅱ フィールドを持つ trait・`Error` を継ぐクラス（`build_field_index` の並び: trait のフィールドが継承順に先頭・`ERROR_TRAIT_FIELDS`・例外のクラスの型のスロットは `Value`）・ⅲ 具体化したテンプレートのクラス（記号名に引用符・`Box[int]` のスロットの種類を実行時と照らす）。具体化した変種（3-4）は ⅰ〜ⅲ でそのまま乗る（特殊メソッド・VM の入口への広げは別） | 3-1 | `handle_census -Dynamic`・`test_static_slot_layout_matches_runtime_class`・`obj_census` |
+| 3-26 | ✅（2026-12-16）生成コードのメソッドの文脈の切り替え（ENTER / LEAVE_METHOD_CTX）を無くす（D-26）: 名前が文字列の 3 つの関数は Arrow のインスタンスの private / protected を `AttributeError` にし（文脈を見ない）、生成コードは直接のメソッド呼び出しを包まない。古い `.arc` のためにスロットは残す | 3-25 | `gate/lang/classes/class_context.ar`・`handle_census -Dynamic`・`compare_wasm_frontend` |
 
 ### フェーズ 4: 例外を状態の戻り値で返す
 
@@ -59,5 +59,5 @@
 |---|---|---|---|
 | 4-1 | モジュールの中の関数を `{状態, 中身}` を返す形にし、公開の入口は状態と出力の引数にする（D-7） | フェーズ 3 | `check_native_ir_abi`・`gate_fresh_arc` |
 | 4-2 | エラースタック（D-7）と、`try` / `except` / `finally`（speed_plan.md 2-23 の着地点）・VM の `vm_raise`・CPython から来た例外との受け渡し | 4-1 | `gate/` の例外のテスト・`debug_session`（トレースバック） |
-| 4-3 | コールバックの表を作り直し、利用者のコードを呼びうるコールバックが状態を返す形にする。3-18 で空けた欄と 3-20 で古い `.arc` のために残した欄（121 の行 0・124・161。122 はインタープリターの道の誤りに今も使う）を詰める。cpp / rs の中継を合わせ、`.arc` の版を上げる（古い `.arc` は作り直すよう知らせて断る）。known_bugs.md #38 の決定を置き換えたことを記録する | 4-1 | `compare_import_paths -A`・`gate/ffi/newer_arc`・`stale_arc` |
+| 4-3 | コールバックの表を作り直し、利用者のコードを呼びうるコールバックが状態を返す形にする。3-18 で空けたエントリと 3-20 で古い `.arc` のために残したエントリ（121 の行 0・124・161。122 はインタープリターの道の誤りに今も使う）を詰める。cpp / rs の中継を合わせ、`.arc` の版を上げる（古い `.arc` は作り直すよう知らせて断る）。known_bugs.md #38 の決定を置き換えたことを記録する | 4-1 | `compare_import_paths -A`・`gate/ffi/newer_arc`・`stale_arc` |
 | 4-4 | 測り直し、`partial-compile` スキル・`CLAUDE.md` を新しい並びと受け渡しに合わせる | 4-1〜4-3 | `speed_modes.ps1`・`stale_doc_refs` |

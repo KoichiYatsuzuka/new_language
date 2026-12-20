@@ -4,7 +4,7 @@
 #
 # 期待されるエラー（OverflowError・実行時）:
 #   an element read from Python is 1180591620717411303424, which does not fit in `int` (64-bit; declared `int`)
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_list_cast_overflow_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_list_cast_overflow_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] test_modules.py_list_cast_overflow as m

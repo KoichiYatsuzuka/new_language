@@ -7,7 +7,7 @@
 # 関数の引数だけは別ルール:
 #   `let` / `mut` は「**関数内で値を書き換えるか**」の宣言。`mut` パラメータに `mut` 変数を
 #   渡して呼び出し元まで書き変わるのは**正しい仕様**だが、`let` 変数を渡すのは**エラー**。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/let_immutability.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/let_immutability.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

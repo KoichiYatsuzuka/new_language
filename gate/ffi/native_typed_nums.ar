@@ -1,4 +1,4 @@
-# native_typed_nums.ar — コンパイル済みコードが、型の分かる数を箱に入れずに計算しても結果が同じ（speed_plan.md 2-10）
+# native_typed_nums.ar — コンパイル済みコードが、型の分かる数をボックスに入れずに計算しても結果が同じ（speed_plan.md 2-10）
 import test_modules.native_typed_nums_module as m
 from ..lib.check import check, check_eq
 

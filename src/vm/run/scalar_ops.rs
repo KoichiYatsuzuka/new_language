@@ -15,7 +15,7 @@ pub(crate) fn drop_value(v: Value) {
     }
 }
 
-/// 欄（局所変数・スタックの位置）を `v` で書き換え、古い値を [`drop_value`] で捨てる（`*slot = v` と同じ結果）。
+/// スロット（局所変数・スタックの位置）を `v` で書き換え、古い値を [`drop_value`] で捨てる（`*slot = v` と同じ結果）。
 #[inline(always)]
 pub(crate) fn set_slot(slot: &mut Value, v: Value) {
     drop_value(std::mem::replace(slot, v));
@@ -35,10 +35,10 @@ pub(crate) fn is_plain(v: &Value) -> bool {
     matches!(v, Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None)
 }
 
-/// 何も持たない値（[`is_plain`]）を `src` の欄から `dst` の欄へ写す（call_speed_plan.md 4-2）: 前半 16 バイトの型の無い写し。
+/// 何も持たない値（[`is_plain`]）を `src` のスロットから `dst` のスロットへ写す（call_speed_plan.md 4-2）: 前半 16 バイトの型の無い写し。
 /// `Value` を組み直さないので、`Value::clone` の種類ごとの振り分けと 32 バイトの一時領域を経ない。
 /// ⚠ これらの種類の中身が前半 16 バイトに収まることは下の `const _` が確かめる（後半は詰め物で、写さなくてよい）。
-/// SAFETY: `src` は何も持たない値の欄、`dst` は `Value` を置ける欄（古い値は呼ぶ側が手放してある）で、2 つは重ならない
+/// SAFETY: `src` は何も持たない値のスロット、`dst` は `Value` を置けるスロット（古い値は呼ぶ側が手放してある）で、2 つは重ならない
 #[inline(always)]
 pub(crate) unsafe fn copy_plain(src: *const Value, dst: *mut Value) {
     // SAFETY: 呼ぶ側の約束
@@ -53,7 +53,7 @@ pub(crate) fn push_plain_copy(buf: &mut Vec<Value>, i: usize) -> bool {
     }
     buf.reserve(1);
     let n = buf.len();
-    // SAFETY: `i < n` は上の添字で確かめた。`reserve(1)` で `n` 番の欄がある。写してから長さを伸ばす
+    // SAFETY: `i < n` は上の添字で確かめた。`reserve(1)` で `n` 番のスロットがある。写してから長さを伸ばす
     unsafe {
         let p = buf.as_mut_ptr();
         copy_plain(p.add(i), p.add(n));
@@ -71,7 +71,7 @@ pub(crate) fn store_plain_copy(buf: &mut Vec<Value>, i: usize) -> bool {
         return false;
     }
     debug_assert!(i < top, "a local slot is below the operand stack");
-    // SAFETY: `i < top < len`（局所変数の欄は積み場より下）。古い値は何も持たないので上書きしてよい。写してから長さを縮める
+    // SAFETY: `i < top < len`（局所変数のスロットは積み場より下）。古い値は何も持たないので上書きしてよい。写してから長さを縮める
     unsafe {
         let p = buf.as_mut_ptr();
         copy_plain(p.add(top), p.add(i));
@@ -80,12 +80,12 @@ pub(crate) fn store_plain_copy(buf: &mut Vec<Value>, i: usize) -> bool {
     true
 }
 
-/// インスタンスの欄 `idx` の値を `dst` に置く（`field_value(idx)` を置くのと同じ結果）。真なら置いた、偽（未初期化）なら何もしない。
+/// インスタンスのスロット `idx` の値を `dst` に置く（`field_value(idx)` を置くのと同じ結果）。真なら置いた、偽（未初期化）なら何もしない。
 /// ⚠⚠ 値は行き先へ**16 バイトの 1 回の書き込み**で置く。`field_value` の戻り値（`Option<Value>`）や外の関数の `Value::clone` の
 ///   結果を受けて置くと、外の関数が一時領域に書いた値を腕がすぐ 16 バイトずつ読み直して止まる（区間の 7〜9%・call_speed_plan.md 4-4）。
-///   何も持たない値は欄から 16 バイトで写し、生の並び（raw layout）の数は [`ScalarImg`] で、インスタンスは参照の数を足して
+///   何も持たない値はスロットから 16 バイトで写し、生の並び（raw layout）の数は [`ScalarImg`] で、インスタンスは参照の数を足して
 ///   16 バイトで写す。ほかの種類は今までどおり `clone`。
-/// SAFETY: `dst` は `Value` を置ける欄で、`inst` の中と重ならない
+/// SAFETY: `dst` は `Value` を置けるスロットで、`inst` の中と重ならない
 #[inline(always)]
 pub(crate) unsafe fn write_field(inst: &crate::interpreter::value::InstanceData, idx: usize, dst: *mut Value) -> bool {
     if inst.has_raw_layout() {
@@ -95,13 +95,13 @@ pub(crate) unsafe fn write_field(inst: &crate::interpreter::value::InstanceData,
         return true;
     }
     let Some((kind, p)) = inst.slot_at(idx) else { return false };
-    // SAFETY: 呼ぶ側の約束。`p` は初期化済みの欄（種類 `kind`）
+    // SAFETY: 呼ぶ側の約束。`p` は初期化済みのスロット（種類 `kind`）
     unsafe { write_slot_value::<false>(kind, p, dst) }
 }
 
-/// 欄 `p`（種類 `kind`・初期化済み）の値を `dst` に置く（[`write_clone`] と同じ結果・型ごとの欄は値を作って 1 回で置く・
+/// スロット `p`（種類 `kind`・初期化済み）の値を `dst` に置く（[`write_clone`] と同じ結果・型ごとのスロットは値を作って 1 回で置く・
 /// object_memory_plan.md 2-6 の ⅲ）。`LIGHT` なら外の関数を呼ばない種類（数・真偽値・`None`・インスタンス）だけで、ほかは偽。
-/// SAFETY: `p` は初期化済みの欄で、`dst` は `Value` を置ける欄（重ならない）
+/// SAFETY: `p` は初期化済みのスロットで、`dst` は `Value` を置けるスロット（重ならない）
 #[inline(always)]
 unsafe fn write_slot_value<const LIGHT: bool>(kind: crate::interpreter::value::SlotKind, p: *mut u64, dst: *mut Value) -> bool {
     use crate::interpreter::value::SlotKind;
@@ -115,7 +115,7 @@ unsafe fn write_slot_value<const LIGHT: bool>(kind: crate::interpreter::value::S
                 let r = &*(p as *const crate::interpreter::InstRef);
                 std::ptr::write(dst, Value::Instance(r.clone()));
             }
-            // 札つきの欄（D-13・3-6 の ⅱ）: 外の関数を呼ばない種類は値を作って置き、ほかは見せる値を写す
+            // タグ付きのスロット（D-13・3-6 の ⅱ）: 外の関数を呼ばない種類は値を作って置き、ほかは見せる値を写す
             SlotKind::Val => {
                 if !crate::interpreter::value::write_light_tagged(p, dst) {
                     if LIGHT {
@@ -136,7 +136,7 @@ unsafe fn write_slot_value<const LIGHT: bool>(kind: crate::interpreter::value::S
 }
 
 /// [`write_field`] の、外の関数を呼ばない場合だけ（内側のループ・call_speed_plan.md 4-5）: 何も持たない値・インスタンス・生の並びの数。
-/// ほかの種類と未初期化の欄は何もせず偽。
+/// ほかの種類と未初期化のスロットは何もせず偽。
 /// SAFETY: [`write_field`] と同じ
 #[inline(always)]
 pub(crate) unsafe fn write_field_light(inst: &crate::interpreter::value::InstanceData, idx: usize, dst: *mut Value) -> bool {
@@ -147,12 +147,12 @@ pub(crate) unsafe fn write_field_light(inst: &crate::interpreter::value::Instanc
         return true;
     }
     let Some((kind, p)) = inst.slot_at(idx) else { return false };
-    // SAFETY: 呼ぶ側の約束。`p` は初期化済みの欄（種類 `kind`）
+    // SAFETY: 呼ぶ側の約束。`p` は初期化済みのスロット（種類 `kind`）
     unsafe { write_slot_value::<true>(kind, p, dst) }
 }
 
 /// `v.clone()` を `dst` に置く（[`write_field`] の注意: なるべく 16 バイトの 1 回の書き込みで）。
-/// SAFETY: `dst` は `Value` を置ける欄で、`v` と重ならない
+/// SAFETY: `dst` は `Value` を置けるスロットで、`v` と重ならない
 #[inline(always)]
 pub(crate) unsafe fn write_clone(v: &Value, dst: *mut Value) {
     // SAFETY: 呼ぶ側の約束
@@ -170,7 +170,7 @@ pub(crate) unsafe fn write_clone(v: &Value, dst: *mut Value) {
     }
 }
 
-/// 生の並び（raw layout）の欄 `idx` の数（未初期化なら `None`）。⚠ `InstanceData::field_value` の raw の腕と同じ変換に保つこと。
+/// 生の並び（raw layout）のスロット `idx` の数（未初期化なら `None`）。⚠ `InstanceData::field_value` の raw の腕と同じ変換に保つこと。
 #[inline(always)]
 fn raw_field_img(inst: &crate::interpreter::value::InstanceData, idx: usize) -> Option<ScalarImg> {
     use crate::interpreter::value::RawWidth;
@@ -213,14 +213,14 @@ const _: () = {
 
 /// スタックを `len` まで縮める（`buf.truncate(len)` と同じ結果）。
 /// ⚠ 捨てる順も `truncate` と同じ（下から）。Python の物を放すと CPython の後始末（デストラクタ）が走りうるので、順を変えない。
-/// ⚠ 値は欄に置いたまま捨てる（`drain(..).for_each(drop_value)` は値を 1 つずつ一時領域へ写してから種類を読み、書いた
+/// ⚠ 値はスロットに置いたまま捨てる（`drain(..).for_each(drop_value)` は値を 1 つずつ一時領域へ写してから種類を読み、書いた
 ///   ばかりの数を幅の違う読み込みで読み直して止まる・call_speed_plan.md 2-4）。忘れてよい種類は [`drop_value`] と同じ。
-/// ⚠ 先に長さを縮める（捨てている途中で後始末が誤っても、捨てた欄を `Vec` がもう一度捨てない。`truncate` と同じ）。
+/// ⚠ 先に長さを縮める（捨てている途中で後始末が誤っても、捨てたスロットを `Vec` がもう一度捨てない。`truncate` と同じ）。
 #[inline(always)]
 pub(crate) fn truncate_values(buf: &mut Vec<Value>, len: usize) {
     let n = buf.len();
     if n > len {
-        // SAFETY: `len..n` は初期化済みの欄で、長さを `len` に縮めたので `Vec` の手を離れている。各欄を 1 度だけ捨てる
+        // SAFETY: `len..n` は初期化済みのスロットで、長さを `len` に縮めたので `Vec` の手を離れている。各スロットを 1 度だけ捨てる
         unsafe {
             buf.set_len(len);
             let p = buf.as_mut_ptr();
@@ -235,7 +235,7 @@ pub(crate) fn truncate_values(buf: &mut Vec<Value>, len: usize) {
     }
 }
 
-/// 束縛の写し（`Interpreter::bind_copy`）。写しも検査も要らない値（`Interpreter::is_plain_scalar`: 数・真偽値・`None`・文字列）は
+/// 束縛のコピー（`Interpreter::bind_copy`）。コピーも検査も要らない値（`Interpreter::is_plain_scalar`: 数・真偽値・`None`・文字列）は
 /// 呼ばずにそのまま返す（`bind_copy` も同じ値を返す。引数の束縛 `bind_param_value` と同じ近道・speed_plan.md 3-8）。
 /// ⚠ `copy_stats` の計測では近道を通らない（入口に来た回数を今までどおり数える）。
 #[inline(always)]
@@ -249,7 +249,7 @@ pub(super) fn bind_copy_fast(interp: &mut Interpreter, mode: BindCopy, v: Value)
 
 /// 数・真偽値の結果を、`Value` の前半 16 バイトの姿のまま持つ（call_speed_plan.md 2-4）。
 ///
-/// ⚠⚠ 欄へは**16 バイトの 1 回の書き込み**で置く（[`ScalarImg::push`] / [`ScalarImg::set`]）。`Value::Int(x)` と書いて置くと、
+/// ⚠⚠ スロットへは**16 バイトの 1 回の書き込み**で置く（[`ScalarImg::push`] / [`ScalarImg::set`]）。`Value::Int(x)` と書いて置くと、
 ///   種類の 1 バイトと中身の 8 バイトを別々に書き、次の命令がその値を 16 バイトずつ読んで写す（`STORE_LOCAL` が頂上を取り出す・
 ///   `Option<Value>` を受けた側が積む）とき、書いたばかりの値を幅の違う読み込みで読み直して止まる（store forwarding の失敗・
 ///   2-3 の段の記録と同じ仕組み）。
@@ -314,11 +314,11 @@ impl ScalarImg {
     }
 
     /// `dst` に 16 バイトの 1 回の書き込みで置く。
-    /// SAFETY: `dst` は `Value` を置ける欄（古い値は呼ぶ側が先に取り出しておく）
+    /// SAFETY: `dst` は `Value` を置けるスロット（古い値は呼ぶ側が先に取り出しておく）
     #[inline(always)]
     pub(super) unsafe fn write(self, dst: *mut Value) {
         #[cfg(target_arch = "x86_64")]
-        // SAFETY: SSE2 は x86_64 の必須の命令。`dst` は 8 バイト揃えの 32 バイトの欄（揃えを問わない書き込み）
+        // SAFETY: SSE2 は x86_64 の必須の命令。`dst` は 8 バイト揃えの 32 バイトのスロット（揃えを問わない書き込み）
         unsafe {
             use std::arch::x86_64::{_mm_set_epi64x, _mm_storeu_si128};
             _mm_storeu_si128(dst.cast(), _mm_set_epi64x(self.hi as i64, self.lo as i64));
@@ -335,18 +335,18 @@ impl ScalarImg {
     pub(crate) fn push(self, buf: &mut Vec<Value>) {
         buf.reserve(1);
         let n = buf.len();
-        // SAFETY: `reserve(1)` で `n` 番の欄がある。書いてから長さを伸ばす
+        // SAFETY: `reserve(1)` で `n` 番のスロットがある。書いてから長さを伸ばす
         unsafe {
             self.write(buf.as_mut_ptr().add(n));
             buf.set_len(n + 1);
         }
     }
 
-    /// 欄を書き換え、古い値を [`drop_value`] で捨てる（[`set_slot`] と同じ結果・同じ順）。
+    /// スロットを書き換え、古い値を [`drop_value`] で捨てる（[`set_slot`] と同じ結果・同じ順）。
     #[inline(always)]
     pub(crate) fn set(self, slot: &mut Value) {
         let p: *mut Value = slot;
-        // SAFETY: 古い値を取り出してから同じ欄に書く（二重に捨てない）
+        // SAFETY: 古い値を取り出してから同じスロットに書く（二重に捨てない）
         let old = unsafe {
             let old = std::ptr::read(p);
             self.write(p);
@@ -367,7 +367,7 @@ pub(super) fn replace_top2(buf: &mut Vec<Value>, v: ScalarImg) {
 /// int 型特化二項演算（plan A）。`apply_bin_fast` の (Int,Int) アームと同一意味論。
 /// ゼロ除算・64 bit に入らない結果・負のシフト量は `None`（汎用の `apply_binop` が誤りにする・文言を 1 か所に保つ・
 /// open_bugs.md の #22。以前は折り返した）。
-/// ⚠ debug ビルドでは展開しない: 展開した先（`run_normal` の命令の腕ごと）に `?` の一時の欄が積もり、ループの関数の枠が大きくなって、
+/// ⚠ debug ビルドでは展開しない: 展開した先（`run_normal` の命令の腕ごと）に `?` の一時のスロットが積もり、ループの関数の枠が大きくなって、
 ///   入れ子のジェネレータの再帰（`gate/lang/functions/recursion_limit.ar`）が上限 1000 より前にスタックを使い切った。
 #[cfg_attr(not(debug_assertions), inline(always))]
 #[cfg_attr(debug_assertions, inline(never))]
@@ -441,7 +441,7 @@ pub(super) fn float_binop_specialized(x: f64, y: f64, op: &BinOp) -> Option<Scal
 }
 
 /// `Op::StrConcat(n)`（speed_plan.md 3-4）: 積み場の上の `n` 個の文字列を左からつなぐ。どれも文字列なら、先頭の文字列の後ろに残りの長さを
-/// 足した 1 つの文字列を 1 回で作る（先頭の箱に余白があればそこへ書き足す・`SharedText::join`）。文字列でない値があれば `+` を左から
+/// 足した 1 つの文字列を 1 回で作る（先頭のボックスに余白があればそこへ書き足す・`SharedText::join`）。文字列でない値があれば `+` を左から
 /// 順に行う（`apply_binop_dyn`・同じ値・同じ誤り。違うのは、誤りのとき後ろの部分も評価済みであることだけ）。
 /// ⚠ `#[inline(never)]`（`exec_op` の腕に重い本体を置かない）。
 #[inline(never)]
@@ -480,7 +480,7 @@ pub(super) fn str_append_op(interp: &mut Interpreter, chunk: &Chunk, buf: &mut V
     }
 }
 
-/// `Op::StrAppendLocal`（speed_plan.md 3-4・object_memory_plan.md 3-13 の ⅴ）: 積み場の上の `n` 個の部分を欄 `at` の文字列の後ろへ足し、欄の値を
+/// `Op::StrAppendLocal`（speed_plan.md 3-4・object_memory_plan.md 3-13 の ⅴ）: 積み場の上の `n` 個の部分をスロット `at` の文字列の後ろへ足し、スロットの値を
 /// 結果で置き換える（[`append_in_place`]・文字列でない値があれば [`append_slow`]）。[`str_append_op`] の中に展開する。
 #[inline(always)]
 pub(super) fn str_append_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize, n: usize) -> Result<(), String> {
@@ -536,8 +536,8 @@ pub(super) fn str_append_global_op(interp: &mut Interpreter, chunk: &Chunk, buf:
     super::op_helpers::store_global_miss(interp, chunk, ni, cache, v)
 }
 
-/// 持ち主の値 `cur`（局所変数の欄・グローバルのセル）も `parts` も文字列なら、`cur` の後ろに `parts` を 1 回でつないで `true`
-/// （`SharedText::push_replacing`: 持ち主の値を積み場へ写していないので、ほかに持ち手が無ければ参照の数は 1 で、箱を伸ばす）。
+/// 持ち主の値 `cur`（局所変数のスロット・グローバルのセル）も `parts` も文字列なら、`cur` の後ろに `parts` を 1 回でつないで `true`
+/// （`SharedText::push_replacing`: 持ち主の値を積み場へ写していないので、ほかに持ち手が無ければ参照の数は 1 で、ボックスを伸ばす）。
 /// 文字列でない値があれば何もせず `false`。
 #[inline(always)]
 fn append_in_place(cur: &mut Value, parts: &[Value]) -> bool {
@@ -549,7 +549,7 @@ fn append_in_place(cur: &mut Value, parts: &[Value]) -> bool {
             _ => return false,
         }
     }
-    // 部分は積み場の値（参照の数に入っている）で、`head` と同じ箱でも `head` を伸ばさない（参照の数が 2 以上）
+    // 部分は積み場の値（参照の数に入っている）で、`head` と同じボックスでも `head` を伸ばさない（参照の数が 2 以上）
     head.push_replacing(added, |w| {
         for p in parts {
             if let Value::Str(t) = p {
@@ -670,14 +670,14 @@ mod tests {
         let mut buf = vec![Value::Int(1), Value::Int(2), Value::Int(3)];
         str_concat_op(&mut interp, &mut buf, 3).unwrap();
         assert!(matches!(&buf[..], [Value::Int(6)]), "{buf:?}");
-        // `s += <str>`: 欄の文字列へ足す。欄が文字列でなければ汎用の `+`
+        // `s += <str>`: スロットの文字列へ足す。スロットが文字列でなければ汎用の `+`
         let mut buf = vec![Value::str("ab"), Value::str("c")];
         str_append_local_op(&mut interp, &mut buf, 0, 1).unwrap();
         assert!(matches!(&buf[..], [Value::Str(t)] if &**t == "abc"), "{buf:?}");
         let mut buf = vec![Value::Int(1), Value::str("c")];
         let want = interp.apply_binop_dyn(&BinOp::Add, Value::Int(1), Value::str("c")).unwrap_err();
         assert_eq!(str_append_local_op(&mut interp, &mut buf, 0, 1).unwrap_err(), want);
-        // `s = s + a + b`（部分が 2 つ・3-13 の ⅴ）: 欄の値から左から順に。誤りなら欄は元のまま
+        // `s = s + a + b`（部分が 2 つ・3-13 の ⅴ）: スロットの値から左から順に。誤りならスロットは元のまま
         let mut buf = vec![Value::str("a"), Value::str("b"), Value::str("é")];
         str_append_local_op(&mut interp, &mut buf, 0, 2).unwrap();
         assert!(matches!(&buf[..], [Value::Str(t)] if &**t == "abé"), "{buf:?}");

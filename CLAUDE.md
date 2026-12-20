@@ -89,10 +89,10 @@ python -m impl_python examples/basics/control_flow.ar
 | `compare_outputs.ps1 -A <base.exe>` | `gate/` の全テストの exit / stdout / stderr / 診断が同一か | **解釈側**を触ったとき（bytecode は自明に一致してしまう） |
 | `compare_import_paths.ps1 -A <base.exe>` | import 系 13 件（`gate/ffi/`）の出力が同一か | **import / FFI** を触ったとき（全件の `compare_outputs` より先に短く回す） |
 | `dump_native_ir.ps1 -OutDir <dir>` | 生成 LLVM IR が byte-identical か | **ネイティブ codegen** を触ったとき（最強の検査） |
-| `compare_native_ir.ps1 -A <base.exe> [-BEnv K=V]` | `gate/` と `examples/` の native のモジュール**全部**で、2 つの exe の生成 IR が同じか（`AR_DUMP_LL`・clang は呼ばない・表の型の行は除く・.arc / .ars は戻す。exe のハッシュで `target/ir_dump/` に保存）。`-BEnv AR_OWNED_ADDR_TEST=1` で試験用の印の IR を見る（object_memory_plan.md 3-9） | **ネイティブ codegen** を触って「印が無ければ IR は同じ」と言うとき（`dump_native_ir` の全モジュール版） |
-| `handle_census.ps1 [-A <base.exe>] [-Functions] [-Dynamic]` | **生成コードがインタープリターのどこに頼っているか**: 一覧の全部の native のモジュールの生成 IR で、コールバックの呼び出し箇所を頼り方（Handle: アリーナのハンドル・Arena: 保存点と巻き戻し・Bridge: ポインタとハンドルの変換・Interp: インタープリターの状態・Runtime: ポインタと誤りの印だけ）ごとに数える（`compare_native_ir` の保存を使う・表は `llvm_codegen/cb_census.rs`。表に無い欄は exit 1）。`-A` で基準の exe との差。`-Dynamic` は gate の `.arc` を `AR_CB_COUNT` つきで作り直し、正常系を走らせて**実行時に呼んだ回数**を数える（終わったら作り直す・`src/cb_count.rs`）（object_memory_plan.md 3-15） | **生成コードをポインタへ移す段**（D-8・3-10〜3-16）の前後。**コールバックを足したら**表にも足す |
+| `compare_native_ir.ps1 -A <base.exe> [-BEnv K=V]` | `gate/` と `examples/` の native のモジュール**全部**で、2 つの exe の生成 IR が同じか（`AR_DUMP_LL`・clang は呼ばない・表の型の行は除く・.arc / .ars は戻す。exe のハッシュで `target/ir_dump/` に保存）。`-BEnv AR_OWNED_ADDR_TEST=1` で試験用のフラグの IR を見る（object_memory_plan.md 3-9） | **ネイティブ codegen** を触って「フラグが無ければ IR は同じ」と言うとき（`dump_native_ir` の全モジュール版） |
+| `handle_census.ps1 [-A <base.exe>] [-Functions] [-Dynamic]` | **生成コードがインタープリターのどこに頼っているか**: 一覧の全部の native のモジュールの生成 IR で、コールバックの呼び出し箇所を頼り方（Handle: アリーナのハンドル・Arena: 保存点と巻き戻し・Bridge: ポインタとハンドルの変換・Interp: インタープリターの状態・Runtime: ポインタと誤りのフラグだけ）ごとに数える（`compare_native_ir` の保存を使う・表は `llvm_codegen/cb_census.rs`。表に無いエントリは exit 1）。`-A` で基準の exe との差。`-Dynamic` は gate の `.arc` を `AR_CB_COUNT` つきで作り直し、正常系を走らせて**実行時に呼んだ回数**を数える（終わったら作り直す・`src/cb_count.rs`）（object_memory_plan.md 3-15） | **生成コードをポインタへ移す段**（D-8・3-10〜3-16）の前後。**コールバックを足したら**表にも足す |
 | `check_native_ir_abi.ps1` | 例題の .arc の元を全部コンパイルし直し、生成 IR の**直接呼び出し（`@X_impl` / `@X_fast`）が定義と同じ型か**・**DLL が埋め込まれたか** | **ネイティブ codegen の呼び出し規約・適格判定**を触ったとき（型の違う直接呼び出しは clang が通し、実行時にごみを読む） |
-| `obj_census.ps1` | **生成コードの参照の数の数え違い**: feature `obj_census` つきの exe を `target/objcensus` に作り、`gate/` の正常系を VM だけ（`AR_OBJ_CENSUS_VM_ONLY=1`・`.arc` の機械語を使わない）とコンパイル済みで走らせ、終わったときに生きているオブジェクト（インスタンス・list / dict / set・文字列の箱）の数が同じか・0 か（既知の 6 件は一覧・open_bugs.md #53）。放したブロックの確保を返さず印を書くので、二重の解放は止まる（`src/obj_census.rs`・object_memory_plan.md 3-8）。`-OwnedTest` は gate/ の .arc を試験用の印（`AR_OWNED_ADDR_TEST=1`・持っているポインタの後始末の道・3-9）で作り直して走らせ、終わったら印なしで作り直す | **生成コードの参照の数・確保と解放**を触ったとき（D-8 の 3-9〜3-14 は各段で） |
+| `obj_census.ps1` | **生成コードの参照の数の数え違い**: feature `obj_census` つきの exe を `target/objcensus` に作り、`gate/` の正常系を VM だけ（`AR_OBJ_CENSUS_VM_ONLY=1`・`.arc` の機械語を使わない）とコンパイル済みで走らせ、終わったときに生きているオブジェクト（インスタンス・list / dict / set・文字列のボックス）の数が同じか・0 か（既知の 6 件は一覧・open_bugs.md #53）。放したブロックの確保を返さずフラグを書くので、二重の解放は止まる（`src/obj_census.rs`・object_memory_plan.md 3-8）。`-OwnedTest` は gate/ の .arc を試験用のフラグ（`AR_OWNED_ADDR_TEST=1`・持っているポインタの後始末の道・3-9）で作り直して走らせ、終わったらフラグなしで作り直す | **生成コードの参照の数・確保と解放**を触ったとき（D-8 の 3-9〜3-14 は各段で） |
 | `compile_arcs.ps1` | コンパイル済みモジュール（`.arc`）を一覧（`gate/arc_modules.txt`・`examples/arc_modules.txt`）の `.ar` から今の exe で作る（無い・`.ar` か exe より古いものだけ。`-Force` で全部・並列）。⚠ **`.arc` は git で追跡しない**（2026-12-04・利用者の決定・`.gitignore`）。モジュールを足したら一覧にも足す | `gates_every_time` / `check_examples` が前段で自動実行。手で作るときと A/B の基準の exe で作るとき |
 | `gate_fresh_arc.ps1` | `gate/` の `.arc` を**今の exe で全部作り直して**（`compile_arcs -Force`）`gate/` 全部が通るか | **ネイティブ codegen の意味**を触ったとき（`gates_every_time` も古い `.arc` は作り直すので、ほぼ同じ。強制したいとき） |
 | `repl_session.ps1` | 対話 REPL の golden（`gate/repl/` の `.in` / `.out` の対を全部） | **REPL / 最上位実行**を触ったとき |
@@ -102,7 +102,7 @@ python -m impl_python examples/basics/control_flow.ar
 | `type_obligations.ps1` | **型義務 152 件のどれで型検査が走っているか**（`STATIC`/`RUNTIME`/`NONE`）。退行すると exit 1 | **型検査を触ったとき**（`syntax_cov` が構文、こちらが型義務の網の目） |
 | `compare_wasm_frontend.ps1` | VS Code 拡張の wasm フロントエンドが `arrow.exe` と**同じ診断**を出すか（`gate/` の全 `.ar`・import 先を含む。`-Root examples` で例題。wasm は 1 プロセスで全ファイル、exe は `AR_CHECK_ONLY=1` で実行せず結果を exe のハッシュで保存）。⚠ wasm は作らない（先に再ビルドする） | **lexer / parser / type_check / import の処理を触ったとき**（拡張だけ解釈がずれるのを防ぐ唯一の網） |
 | `compare_tm_grammar.ps1` | VS Code 拡張の **TextMate 文法**が lexer と**同じ範囲を文字列・コメント**とするか（`gate/` の全部＋`vscode-extension/test_fixtures/`。`-Root examples` で例題。前の行から文字列を持ち越す `SPILL` 0 件）と、文法のキーワード一覧が `src/lexer/keyword.rs` と一致するか。括弧の対応付けは文法の判定だけで決まる | **`arrow.tmLanguage.json` を触ったとき**と、**lexer の文字列・コメント・キーワードを触ったとき** |
-| `check_ptr_protocol.ps1` | `PtrProtocol` の C ヘッダ・C# の写しを実際にコンパイルし、Arrow（Rust）の写しと**同じ並び**か（大きさ・欄の位置・flags） | **`bridge/ptr_protocol/` か `value/ptr.rs` の `PtrProtocolRaw` を触ったとき**（MSVC と dotnet が要る） |
+| `check_ptr_protocol.ps1` | `PtrProtocol` の C ヘッダ・C# のコピーを実際にコンパイルし、Arrow（Rust）のコピーと**同じ並び**か（大きさ・スロットの位置・flags） | **`bridge/ptr_protocol/` か `value/ptr.rs` の `PtrProtocolRaw` を触ったとき**（MSVC と dotnet が要る） |
 | `generate-codebase-map.ps1` | `codebase-map` skill のファイル木を再生成 | **ファイルを作成・移動・削除したら必ず** |
 
 ⚠ **ゲートを走らせ終えたら `./scripts/clean_build_artifacts.ps1` で古い生成ファイルを消す**（2026-12-10・利用者の決定）。
@@ -129,7 +129,7 @@ python -m impl_python examples/basics/control_flow.ar
 作り直してもハッシュが変わる（保存が使われないだけで、取り違えはしない）。
 ⚠ cpp-lib の中継 DLL のキャッシュ（`gate/**/ar_*`）は**走らせる exe ごとに温めて**から走らせ、終わったら始める前に戻す
 （[scripts/cpp_cache_isolation.ps1](scripts/cpp_cache_isolation.ps1)・7-34）。以前は 2 つの exe が交互に作り直し、その表示が偽の差分に
-なり、最後に走った exe の印でコミット済みのキャッシュが残っていた。
+なり、最後に走った exe のフラグでコミット済みのキャッシュが残っていた。
 ⚠ **使う前に同一 exe 同士で負の対照**（差分 0 になること）を取る。`-A` と `-B` に同じ exe を渡すと、B を別の保存先に走らせ直して
 独立した 2 回を比べる（同じ保存を 2 回読んで「一致」とは言わない）。
 ⚠ ゲートは `target/release` を見る。**自分で走らせて緑**を確かめる（報告を信じない）。
@@ -154,7 +154,7 @@ python -m impl_python examples/basics/control_flow.ar
 | `speed_vs_python.ps1 [-Only ..] [-TableOnly]` | 区間・単価・操作・起動を VM / コンパイル済み / CPython で測り、**Python より遅い過程・コンパイルすると VM より遅い過程**を分類した表を作る（`speed_plan.md` の優先順位・約 6 分） |
 | `speed_milestones.ps1` | 計画書のマイルストーン（初期・途中経過・現在）の commit を worktree で作り、`speed_modes.ps1 -Exes` で**同じセッションで並べて**測る（区間・1 操作の単価・CSV） |
 | `native_slowdown.ps1 [-B <b>]` | コンパイルすると VM より遅くなる操作を分解して測る（`examples/bench/speed_modes/slowdown*.ar`・VM / コンパイル済み / 差）。`-B` で実験用の exe の列を足す（`implementation_logs/native_slowdown_analysis.md`） |
-| `py_boundary_bench.ps1 [-A <a>] [-B <b>]` | Python（`import[py]`）との境界の単価（ns/要素・ns/呼び出し）: `=> list[T]` / `=> py_list[T]` の写し・`py_list` の読み出し・関数の呼び出し・numpy の配列の `=> list[float]`（`scripts/py_boundary/bench.ar`）。`-B` で 2 つの exe を交互に走らせ差を出す（`pandas_import_plan.md` の 6.9） |
+| `py_boundary_bench.ps1 [-A <a>] [-B <b>]` | Python（`import[py]`）との境界の単価（ns/要素・ns/呼び出し）: `=> list[T]` / `=> py_list[T]` のコピー・`py_list` の読み出し・関数の呼び出し・numpy の配列の `=> list[float]`（`scripts/py_boundary/bench.ar`）。`-B` で 2 つの exe を交互に走らせ差を出す（`pandas_import_plan.md` の 6.9） |
 | `str_append_bench.ps1 [-Exes <n=exe>,..] [-Memory]` | **文字列への書き足しを最終的な長さごとに**（10〜10 万文字・`s += "x"` / `s += str(i)` / `s = s + "x"`・途中の値を持つ形・1 回だけ足す形）、コンパイル済み・VM・CPython で測る。`-Memory` はつないだ文字列を持つときの最大のメモリ（`scripts/str_append/`・`speed_plan.md` 2-32。`ops.ar` は 100 文字までなので、長さに比例する費用が見えない） |
 | `op_slope.ps1 [-Exes <n=exe>,..] [-Python]` | **軽い VM 命令 1 つの単価**（ns とサイクル）: 軽い文を k 個並べたループの時間の傾き（`x` / `y = x` / `acc += 1.0` / `y = i + 1`・混ぜた並び）。周波数は `scripts/op_slope/ghz.rs`（依存の連鎖）で測って換算する（CPU の性能カウンタは使えない）。`-Exes` で交互に A/B、`-Python` で CPython と並べる（`call_speed_plan.md` 4-1・§3.7） |
 | `annot_unresolved.ps1` | 型注釈が `Unresolved` になる**発生源の内訳**（#19 の着手前に取る） |
@@ -169,7 +169,7 @@ python -m impl_python examples/basics/control_flow.ar
 |---|---|
 | `clean_build_artifacts.ps1 [-DryRun] [-Days 7]` | `target/` と `crates/arrow-frontend/target/` の下の古い一時ファイル（debug の incremental・deps、`gate_results*`・`ir_dump` のハッシュごと、`CACHEDIR.TAG` を持つ実験用・スクリプト専用のビルド）のうち、`-Days` 日以上更新の無いものを消す。`target/release` には触れない。deps は同じクレートの組でいちばん新しいものを残す。cargo / rustc / arrow が動いていると何もしない（exit 3）。テストは `scripts/clean_build_artifacts/test.ps1` |
 
-## 計画書と記録の置き場（`implementation_plans/` と `implementation_logs/`）
+## 計画書と記録の場所（`implementation_plans/` と `implementation_logs/`）
 
 - **[implementation_plans/](implementation_plans/) は、これから実装する内容**: 進めている・中断している計画書（`speed_plan.md` など）と、
   未対応の不具合の一覧 [open_bugs.md](implementation_plans/open_bugs.md)。

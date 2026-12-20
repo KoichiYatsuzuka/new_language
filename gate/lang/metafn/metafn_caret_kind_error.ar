@@ -11,7 +11,7 @@
 #   MetaError: while evaluating the arguments of 'describe': `^greet` is not available —
 #              'greet' is a placing metafunction, and meta information exists only for
 #              classes, traits, enums, functions, fields and variable bindings
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_caret_kind_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_caret_kind_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: while evaluating the arguments of 'describe': `^g"
 

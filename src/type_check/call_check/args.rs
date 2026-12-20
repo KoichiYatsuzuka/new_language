@@ -139,7 +139,7 @@ impl TypeChecker {
     /// 名前つき引数の呼び出しの、仮引数の順の並びを記録する（`AstAnnotations::arg_order`・call_speed_plan.md 7-1）。VM はこれを
     /// 位置引数の呼び出しとして出す（実行時に名前を照らし合わせて並べ直さない）。呼び先の条件は [`Self::bake_literal_defaults`] と
     /// 同じ（実行時に別の関数が来ない）。載せるのは:
-    /// - 名前つき引数が 1 つ以上あり、`*xs` / `**d` / 可変長の引数が無い。仮引数は 30 未満（`mut` の印のビットに収まる）。
+    /// - 名前つき引数が 1 つ以上あり、`*xs` / `**d` / 可変長の引数が無い。仮引数は 30 未満（`mut` のフラグのビットに収まる）。
     /// - どの仮引数にもちょうど 1 つの引数か、文字どおりの既定値が渡る（知らない名前・重複・既定値の無い省略は型検査の誤りなので載せない）。
     /// - 並べ直しても引数の式を評価する順が変わらない。⚠ 引数は書いた順に評価する（CPython と同じ）。仮引数の順に並べると順が
     ///   入れ替わる 2 つの引数は、片方が文字どおりの値か、両方とも名前の読みのときだけ許す（どちらも何も書き換えず、誤りも出さない。
@@ -239,7 +239,7 @@ impl TypeChecker {
 
     /// 束縛で何もしない関数の呼び出しなら記録する（`AstAnnotations::trivial_binds`・call_speed_plan.md 5-4）。呼び先の条件は
     /// [`Self::bake_literal_defaults`] と同じ（実行時に別の関数が来ない）。省いた既定値は焼き入れたものだけ数える（焼き入れなければ
-    /// 並べ直す入口を通り、印は使われない）。
+    /// 並べ直す入口を通り、フラグは使われない）。
     pub(in crate::type_check) fn mark_trivial_fn_bind(
         &mut self,
         fname: &str,
@@ -277,7 +277,7 @@ impl TypeChecker {
     }
 
     /// 束縛で何もしないインスタンスメソッドの呼び出しなら記録する（[`Self::mark_trivial_fn_bind`] のメソッド版）。クラスのメソッドが
-    /// 1 つに決まり（多重定義・静的メソッド・trait の既定のメソッドでない）、引数が位置引数だけで数がちょうどのとき。⚠ 受け手の写しの
+    /// 1 つに決まり（多重定義・静的メソッド・trait の既定のメソッドでない）、引数が位置引数だけで数がちょうどのとき。⚠ 受け手のコピーの
     /// 規則（`let self` と `mut` の受け手）は今までどおり実行時に見る（読むだけの関数かと非同期のタスクの有無で決まる）。
     pub(in crate::type_check) fn mark_trivial_method_bind(
         &mut self,
@@ -304,7 +304,7 @@ impl TypeChecker {
         }
     }
 
-    /// 型 `arg` の値を型注釈 `param` の仮引数へ束縛するとき、何もしないか（数・真偽値・文字列は写しもキャストも要らない。`float` の
+    /// 型 `arg` の値を型注釈 `param` の仮引数へ束縛するとき、何もしないか（数・真偽値・文字列はコピーもキャストも要らない。`float` の
     /// 仮引数への `int` は昇格が要るので偽）。注釈の無い仮引数・`Any` は何もしない。
     fn binds_trivially(arg: &InferredType, param: Option<&InferredType>) -> bool {
         let scalar = matches!(arg, InferredType::Int | InferredType::Float | InferredType::Bool | InferredType::Str);

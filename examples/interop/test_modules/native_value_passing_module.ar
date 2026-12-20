@@ -5,7 +5,7 @@
 #   呼び出しの両方）で複製せず、呼ばれた側が返した値が呼び出し元の後の変更と一緒に変わっていた。
 #
 # 各関数は、受け取った値を返させてから呼び出し元が元の値を書き換え、len() を返す:
-#   3 = 呼ばれた側は写しを受け取った（規則どおり）、4 = 元の値を共有した
+#   3 = 呼ばれた側はコピーを受け取った（規則どおり）、4 = 元の値を共有した
 #
 # Compile with:
 #   cargo run --release -- --compile examples/interop/test_modules/native_value_passing_module.ar

@@ -15,7 +15,7 @@
 # 非 ASCII の文字列の受け渡しは cs_proc_utf8.ar（2-2）。
 #
 # 実行には examples/interop/cs_probe/cs_probe.exe と cs_probe.dll が要る（build_cs_probe.ps1）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/cs_proc_values.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/cs_proc_values.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

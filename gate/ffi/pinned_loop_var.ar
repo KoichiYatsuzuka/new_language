@@ -1,12 +1,12 @@
-# pinned_loop_var.ar — ループ変数を留め置きの欄で持つ `for`（object_memory_plan.md 3-1 の ⅱ の ⑤）
+# pinned_loop_var.ar — ループ変数を留め置きのスロットで持つ `for`（object_memory_plan.md 3-1 の ⅱ の ⑤）
 #
 # コンパイル済みコードは、`for x in <list[クラス]>` の本体がループ変数を属性の読み書きと受け手にしか使わないなら、要素をアリーナへ
-# 積まずに回り、ループ変数を留め置きの欄（周ごとに要素を指し替える）で持つ。次の場合も VM と同じ値・同じ誤りになること:
+# 積まずに回り、ループ変数を留め置きのスロット（周ごとに要素を指し替える）で持つ。次の場合も VM と同じ値・同じ誤りになること:
 #   - ループの中で属性を読み書きし、メソッドを呼び、リストに足す（回るのは入口の要素だけ）
 #   - ループ変数を値として使う・`self` を返すメソッドを受け手で呼ぶ（今までの道）・コンパイルしないメソッドが `self` を返す
-#   - 入れ子のループ（受け手のメソッドの中のループ）・留め置きの欄（64）より深い再帰・ループの途中の誤り
+#   - 入れ子のループ（受け手のメソッドの中のループ）・留め置きのスロット（64）より深い再帰・ループの途中の誤り
 #   - 同じ名前のループ変数で留め置きの道と今までの道を続けて回る・非同期タスクのワーカー
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #
 # ⚠ 期待値と違えば check_eq が止める。出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import check_eq, check, emit, check_output
@@ -110,7 +110,7 @@ fn nested(mut gs: list[Group], let k: float) -> float:
             p.push(1.0)
     return acc
 
-# 深い再帰: 留め置きの欄（64）より深く入れ子になったループ（足りない分は今までの道）
+# 深い再帰: 留め置きのスロット（64）より深く入れ子になったループ（足りない分は今までの道）
 fn deep(mut ps: list[P], let d: int) -> float:
     mut acc = 0.0
     for p in ps:
@@ -224,7 +224,7 @@ check_eq(run_compiled(), vm_out, "pinned_loop_var: compiled")
 check_eq(run_compiled(), vm_out, "pinned_loop_var: compiled again")
 check_eq(vm_out, WANT, "pinned_loop_var: vm")
 
-# ── 非同期タスクのワーカーが同じ箇所を走らせる（留め置きの欄はスレッドごと） ──
+# ── 非同期タスクのワーカーが同じ箇所を走らせる（留め置きのスロットはスレッドごと） ──
 mut mng = AsyncManager(num_thread=2)
 mng <- async->list[str]:
     block_return run_compiled()

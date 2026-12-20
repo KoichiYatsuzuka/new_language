@@ -5,7 +5,7 @@
 # 束縛されていない名前が組み込みの名前なら、名前の探索の最後の段で組み込みの値になる（CPython の builtins と同じ位置）。
 # 値は呼べ、関数へ渡せる。束縛した名前が勝つ。`list(it)` / `tuple(it)` はどのイテラブルも最後まで回す。
 # ⚠ 以前は `let f = repr` が `NameError: 'repr' is not defined`、`list(xs)` が静的に `name 'list' is not defined` だった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/builtin_values.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/builtin_values.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

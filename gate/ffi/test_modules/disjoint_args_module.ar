@@ -39,7 +39,7 @@ fn disjoint_cases() -> int:
 fn same_value_cases() -> int:
     mut v = V2(1, 10)
     v.mix(v)
-    # 写しを読む: (1 + 10, 10 + 1) = (11, 11)
+    # コピーを読む: (1 + 10, 10 + 1) = (11, 11)
     return v.x * 100 + v.y
 
 fn inside_cases() -> int:

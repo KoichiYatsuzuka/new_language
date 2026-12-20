@@ -1,4 +1,4 @@
-# native_str_literals.ar — 文字列のリテラルを置き場・`str` の欄・札つきの欄へ書く（object_memory_plan.md 3-21 の ⅹ・3-22 の ⅴ）
+# native_str_literals.ar — 文字列のリテラルを領域・`str` のスロット・タグ付きのスロットへ書く（object_memory_plan.md 3-21 の ⅹ・3-22 の ⅴ）
 import test_modules.native_str_literals_module as m
 from ..lib.check import check_eq
 

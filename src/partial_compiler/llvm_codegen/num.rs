@@ -1,7 +1,7 @@
-// llvm_codegen/num.rs — 静的な型が `int` / `float` と分かる値を、箱に入れずに計算する（speed_plan.md 2-10）。
+// llvm_codegen/num.rs — 静的な型が `int` / `float` と分かる値を、ボックスに入れずに計算する（speed_plan.md 2-10）。
 //
-// 生成コードの値は「ネイティブの数（`Ty::Int` / `Ty::Float`）」か「ハンドル（`Ty::Handle`・アリーナの欄）」で、以前は
-// `xs[i]`（`list[float]`）・関数の値の呼び出し・`for` の変数などがハンドルのまま流れ、`acc += xs[i]` のために `acc` を箱に
+// 生成コードの値は「ネイティブの数（`Ty::Int` / `Ty::Float`）」か「ハンドル（`Ty::Handle`・アリーナのスロット）」で、以前は
+// `xs[i]`（`list[float]`）・関数の値の呼び出し・`for` の変数などがハンドルのまま流れ、`acc += xs[i]` のために `acc` をボックスに
 // 入れて `ar_binop` を呼び、結果を `ar_to_float` で取り出していた（1 操作 20〜65%）。
 //
 // ここの規則:
@@ -17,7 +17,7 @@ use super::*;
 use crate::ast::{BinOp, CallArg, ConstLit, Expr, MatchPattern, Stmt};
 use crate::type_check::InferredType;
 
-/// `match` の対象（[`GenCtx::begin_match`]）。数と分かっているなら生の値、ほかはハンドルの置き場。
+/// `match` の対象（[`GenCtx::begin_match`]）。数と分かっているなら生の値、ほかはハンドルの領域。
 pub(super) struct MatchSubject {
     num: Option<(String, Ty)>,
     handle_al: Option<String>,
@@ -47,9 +47,9 @@ fn decl_allows(ann: &Option<String>, t: Ty) -> bool {
     }
 }
 
-/// `mut x: T = <数>` の変数を数の置き場にしてよい注釈か（注釈なし・`int` / `float`・C ABI の数の型）。共用体・`Any` などの
+/// `mut x: T = <数>` の変数を数の領域にしてよい注釈か（注釈なし・`int` / `float`・C ABI の数の型）。共用体・`Any` などの
 /// 変数は後で数でない値（`None` など）を代入されうる。
-/// ⚠ 以前は初期値が数なら注釈を見ずに数の置き場にしていて、`mut y: Union[float, None] = 1.0` の後の `y = None` が
+/// ⚠ 以前は初期値が数なら注釈を見ずに数の領域にしていて、`mut y: Union[float, None] = 1.0` の後の `y = None` が
 ///   `TypeError` になっていた（VM は通る）。
 pub(super) fn decl_keeps_native(ann: &Option<String>) -> bool {
     match ann.as_deref().map(str::trim) {
@@ -75,7 +75,7 @@ fn lowers_natively(op: &BinOp, a: Ty, b: Ty) -> bool {
 }
 
 /// 文の並びが必ず `block_return`（か `return` / `raise`）で終わるか。終わらない道があると、式の値は `None` になる
-/// （静的な誤りではない）ので、結果を数の置き場に持てない。
+/// （静的な誤りではない）ので、結果を数の領域に持てない。
 fn always_yields(body: &[Stmt]) -> bool {
     match body.last() {
         Some(Stmt::BlockReturn(..) | Stmt::Return(..) | Stmt::Raise { .. }) => true,
@@ -187,7 +187,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 受け手が組み込みのコンテナ・文字列か（メソッドはインタープリタが実行し、結果を新しい欄に積んで返す）。
+    /// 受け手が組み込みのコンテナ・文字列か（メソッドはインタープリタが実行し、結果を新しいスロットに積んで返す）。
     pub(super) fn builtin_receiver(&self, object: &Expr) -> bool {
         matches!(
             self.value_ty(object),
@@ -304,7 +304,7 @@ impl<'a> GenCtx<'a> {
         Some([l, r])
     }
 
-    /// 宣言（`let` / `mut` / `const`）の値: 数と言えるハンドルなら取り出し、変数を数の置き場にする（束縛のコールバックと、
+    /// 宣言（`let` / `mut` / `const`）の値: 数と言えるハンドルなら取り出し、変数を数の領域にする（束縛のコールバックと、
     /// 周の終わりに残す値が無くなる）。注釈が数の型でなければそのまま。
     pub(super) fn unbox_decl(&mut self, v: String, vt: Ty, ann: &Option<String>) -> (String, Ty) {
         match self.usable_num(&v, vt) {
@@ -313,7 +313,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `obj[index]` の要素が数と言えるなら、箱を作らずに 1 回のコールバックで読む（`CB_SUBSCRIPT_NUM`）。
+    /// `obj[index]` の要素が数と言えるなら、ボックスを作らずに 1 回のコールバックで読む（`CB_SUBSCRIPT_NUM`）。
     /// 範囲外・キーなしなどの誤りは今までの添字（`eval_subscript`）と同じ。
     pub(super) fn emit_subscript_num(&mut self, e: &Expr) -> Option<(String, Ty)> {
         if self.typed_mode || self.blk_mode {
@@ -368,7 +368,7 @@ impl<'a> GenCtx<'a> {
         Some(self.num_from_bits(&bits, t))
     }
 
-    /// 箱を作らずに渡せるキー（`CB_SUBSCRIPT_KEY` / `CB_CONTAINS_KEY` の 3 引数）: 定数の文字列と、生の整数の式。評価の順を
+    /// ボックスを作らずに渡せるキー（`CB_SUBSCRIPT_KEY` / `CB_CONTAINS_KEY` の 3 引数）: 定数の文字列と、生の整数の式。評価の順を
     /// 変えないよう、容器より先・後のどちらでも同じ値になる形（定数の文字列）か、もう評価した整数 `v` だけ。
     pub(super) fn raw_key(&mut self, e: &Expr, v: Option<(&str, Ty)>) -> Option<[String; 3]> {
         match (e, v) {
@@ -383,7 +383,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `if` / `block` / `match` 式の結果の置き場の型区分: `->int` / `->float` で、どの道も必ず `block_return` で終わるなら数。
+    /// `if` / `block` / `match` 式の結果の領域の型区分: `->int` / `->float` で、どの道も必ず `block_return` で終わるなら数。
     pub(super) fn block_result_ty(&self, return_type: Option<&str>, bodies: &[&[Stmt]], complete: bool) -> Ty {
         let t = match return_type.map(str::trim) {
             Some("int") => Ty::Int,
@@ -397,14 +397,14 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 結果の置き場を作る（`None` のハンドルか 0 で始める）。
+    /// 結果の領域を作る（`None` のハンドルか 0 で始める）。
     pub(super) fn alloca_block_result(&mut self, name: &str, ty: Ty) {
         self.ea(&format!("{name} = alloca {}, align 8", llvm_ty(ty)));
         let zero = if ty == Ty::Float { "0.0" } else { "0" };
         self.ec(&format!("store {} {zero}, ptr {name}", llvm_ty(ty)));
     }
 
-    /// `block_return` の値を結果の置き場へ書く。
+    /// `block_return` の値を結果の領域へ書く。
     pub(super) fn store_block_result(&mut self, result_al: &str, ty: Ty, v: &str, vt: Ty) {
         let (v, vt) = if ty == Ty::Handle { (v.to_string(), vt) } else { self.unbox_num(v, vt) };
         let stored = match ty {
@@ -465,7 +465,7 @@ impl<'a> GenCtx<'a> {
                 if let Some((sv, st)) = &s.num {
                     let (sv, st) = (sv.clone(), *st);
                     let (pv, pt) = self.gen_expr(pat);
-                    // 数どうしはネイティブの `==`（汎用の演算と同じ昇格）。ほかの型の腕は箱に入れて今までの比較
+                    // 数どうしはネイティブの `==`（汎用の演算と同じ昇格）。ほかの型の腕はボックスに入れて今までの比較
                     let (cv, ct) = self.specialize_binop(&BinOp::Eq, &sv, st, &pv, pt);
                     let cond = self.to_cond(&cv, ct);
                     self.br_cond(&cond, body_blk, next_blk);
@@ -537,7 +537,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 条件（`if` / `while` / `elif` / `not` の中）として式を評価して `i1` を得る。比較・`in`・`===` は、真偽だけが要るので
-    /// 両辺の型によらず箱を作らない（クラスの `__eq__` が真偽値でない値を返しても、今までと同じ真偽の規則で判定する）。
+    /// 両辺の型によらずボックスを作らない（クラスの `__eq__` が真偽値でない値を返しても、今までと同じ真偽の規則で判定する）。
     pub(super) fn gen_cond(&mut self, e: &Expr) -> String {
         use BinOp::*;
         match e {
@@ -763,7 +763,7 @@ impl<'a> GenCtx<'a> {
         Some((acc, t))
     }
 
-    /// 式が（評価せずに）数と分かるなら型区分: リテラル・`const`・数の置き場のローカル・数の大域・数と言える出どころ・先読みした数の
+    /// 式が（評価せずに）数と分かるなら型区分: リテラル・`const`・数の領域のローカル・数の大域・数と言える出どころ・先読みした数の
     /// フィールド（`preread_fields`・3-21 の ⅱ）。
     pub(super) fn num_expr_ty(&self, e: &Expr) -> Option<Ty> {
         if let Some(t) = self.preread_num_ty(e) {
@@ -789,7 +789,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `e`（`x.f` / `x.c.f`）を評価すると先読みした置き場（`preread_fields`）の数を読むなら、その型区分（`gen_expr` の `Expr::Attr` が
+    /// `e`（`x.f` / `x.c.f`）を評価すると先読みした領域（`preread_fields`）の数を読むなら、その型区分（`gen_expr` の `Expr::Attr` が
     /// 先読みより前に見る道 — CPython の物の属性・ポインタで受けた `self` の読み — は除く）。
     fn preread_num_ty(&self, e: &Expr) -> Option<Ty> {
         let Expr::Attr { object, node_id, .. } = e else { return None };
@@ -813,7 +813,7 @@ impl<'a> GenCtx<'a> {
         num_ty(self.static_type(e)?)
     }
 
-    /// モジュールの大域を読む（箇所のセルに欄の番号を覚える・`CB_GET_GLOBAL_IC`）。
+    /// モジュールの大域を読む（箇所のセルにスロットの番号を覚える・`CB_GET_GLOBAL_IC`）。
     pub(super) fn emit_get_global(&mut self, name: &str) -> String {
         let cell = self.ic_cell();
         let ptr = self.str_const(name.as_bytes());
@@ -835,8 +835,8 @@ impl<'a> GenCtx<'a> {
         self.emit_run_begin(CB_ITER_BEGIN_NUM, &[format!("i64 {ih}"), format!("i32 {}", kind_of(t))])
     }
 
-    /// `for x in <list[str]>` の入口（object_memory_plan.md 3-21 の ⅳ・`str_views.rs` の `emit_str_elem_loop`）: field 92（欄のポインタ `slot_addr` で
-    /// 入るなら 136）の種類 [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR) で、要素の文字列の箱のポインタの並びと個数を受け取る。
+    /// `for x in <list[str]>` の入口（object_memory_plan.md 3-21 の ⅳ・`str_views.rs` の `emit_str_elem_loop`）: field 92（スロットのポインタ `slot_addr` で
+    /// 入るなら 136）の種類 [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR) で、要素の文字列のボックスのポインタの並びと個数を受け取る。
     pub(super) fn emit_text_for_begin(&mut self, ih: &str, slot_addr: Option<&str>) -> NumForLoop {
         let kind = format!("i32 {}", crate::interpreter::value::ITER_KIND_STR);
         match slot_addr {
@@ -845,14 +845,14 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// [`Self::emit_num_for_begin`] の、欄のポインタ `a`（空なら今までの読み出しのハンドル `ih`）で入る版（`CB_ITER_BEGIN_NUM_AT`・
+    /// [`Self::emit_num_for_begin`] の、スロットのポインタ `a`（空なら今までの読み出しのハンドル `ih`）で入る版（`CB_ITER_BEGIN_NUM_AT`・
     /// object_memory_plan.md 3-1 の ⅴ の ①）。
     pub(super) fn emit_num_for_begin_at(&mut self, a: &str, ih: &str, t: Ty) -> NumForLoop {
         self.emit_run_begin(CB_ITER_BEGIN_NUM_AT, &[format!("ptr {a}"), format!("i64 {ih}"), format!("i32 {}", kind_of(t))])
     }
 
     /// [`Self::emit_num_for_begin_at`] の、本体が何も動かさない（`GenCtx::inert_num_body`）ループの版（object_memory_plan.md 3-3 の ⅱ）:
-    /// 欄のリストが書けて（借用・共有中の印が無い）札が `t` の数の並びなら、その領域のポインタと長さをそのまま使い（写さない・イテレータを
+    /// スロットのリストが書けて（借用・共有中のフラグが無い）タグが `t` の数の並びなら、その領域のポインタと長さをそのまま使い（写さない・イテレータを
     /// 作らず [`super::VIEW_ITER`] を置く）、ほかは `CB_ITER_BEGIN_NUM_AT`。本体がリストに触れないので、入ったときの要素を回る意味は同じ。
     pub(super) fn emit_num_for_view_at(&mut self, a: &str, ih: &str, t: Ty) -> NumForLoop {
         let args = [format!("ptr {a}"), format!("i64 {ih}"), format!("i32 {}", kind_of(t))];
@@ -869,12 +869,12 @@ impl<'a> GenCtx<'a> {
         self.emit_run_begin(CB_ITER_BEGIN_ITEMS, &[format!("i64 {dh}"), format!("i32 {}", code(kinds[0])), format!("i32 {}", code(kinds[1]))])
     }
 
-    /// 並び（ポインタと個数）を返す入口のコールバックを呼び、置き場を作る。
+    /// 並び（ポインタと個数）を返す入口のコールバックを呼び、領域を作る。
     fn emit_run_begin(&mut self, cb: usize, args: &[String]) -> NumForLoop {
         self.emit_run_begin_with(cb, args, None)
     }
 
-    /// [`Self::emit_run_begin`] の本体。`view` が `Some((欄のポインタ, float か))` なら、先に `@_ar_list_view_num` で写さずに回れるかを見る。
+    /// [`Self::emit_run_begin`] の本体。`view` が `Some((スロットのポインタ, float か))` なら、先に `@_ar_list_view_num` で写さずに回れるかを見る。
     fn emit_run_begin_with(&mut self, cb: usize, args: &[String], view: Option<(&str, bool)>) -> NumForLoop {
         let n = self.reg;
         self.reg += 1;
@@ -926,7 +926,7 @@ impl<'a> GenCtx<'a> {
         fl
     }
 
-    /// 入口で作った並び `fl`（`text_runs.rs`・3-24 の ⅹⅶ）をもう一度回る置き場: イテレータ・ポインタ・個数は同じで、番号の置き場だけ新しく
+    /// 入口で作った並び `fl`（`text_runs.rs`・3-24 の ⅹⅶ）をもう一度回る領域: イテレータ・ポインタ・個数は同じで、番号の領域だけ新しく
     /// 作って 0 にする（表には積まない・抜けても捨てない）。
     pub(super) fn reuse_run(&mut self, fl: &NumForLoop) -> NumForLoop {
         let idx_al = format!("%_nidx{}", self.reg);
@@ -936,7 +936,7 @@ impl<'a> GenCtx<'a> {
         NumForLoop { idx_al, ..fl.clone() }
     }
 
-    /// `for` の見出し（[`Self::emit_num_for_begin`]）: 次の要素を数の置き場 `tgt_al` へ書き、本体の最初のブロックで終わる。
+    /// `for` の見出し（[`Self::emit_num_for_begin`]）: 次の要素を数の領域 `tgt_al` へ書き、本体の最初のブロックで終わる。
     /// `fuse` は周ごとの巻き戻しの保存点（`emit_for_next` と同じ・7-15 / 7-20）。
     pub(super) fn emit_num_for_next(&mut self, fl: &NumForLoop, fuse: &str, tgt_al: &str, t: Ty, exit: &str) {
         self.emit_run_next(fl, fuse, &[(tgt_al, t)], exit);
@@ -970,7 +970,7 @@ impl<'a> GenCtx<'a> {
     }
 }
 
-/// `for x in <list[int] / list[float]>` の置き場（[`GenCtx::emit_num_for_begin`]）。
+/// `for x in <list[int] / list[float]>` の領域（[`GenCtx::emit_num_for_begin`]）。
 #[derive(Clone)]
 pub(super) struct NumForLoop {
     pub(super) iter_al: String,

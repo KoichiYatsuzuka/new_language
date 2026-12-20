@@ -2,10 +2,10 @@
 //
 // `except` の本体・`finally` の例外の道の中で「今処理している例外」と、その外側で処理していた例外の積み。裸の `raise` と、
 // どの `except` にも合わなかったとき・`finally` の後の送出し直しがこれを使う（known_bugs.md #63・CPython の例外の状態の積み重ね）。
-// VM のフレーム・ツリーウォーク・コンパイル済みコード（field 122 / 実行時の欄 16 `ar_end_handling`）が同じ積みを使う。
+// VM のフレーム・ツリーウォーク・コンパイル済みコード（field 122 / 実行時のエントリ 16 `ar_end_handling`）が同じ積みを使う。
 // 評価コア（`native` なし）でも VM が使うので、`native_api` の外に置く。
 //
-// ⚠ 以前は `Interpreter` の欄（`handled` / `handling`）で、生成コードが処理を抜けるたびに（END_HANDLING）インタープリターを引いていた。
+// ⚠ 以前は `Interpreter` のスロット（`handled` / `handling`）で、生成コードが処理を抜けるたびに（END_HANDLING）インタープリターを引いていた。
 //   インタープリターなしで動く実行時（D-18）が持つよう、スレッドの状態にした。
 // ⚠ スレッドに 1 つ（以前はインタープリターごと）。同じスレッドで 2 つのインタープリターが動くのは入れ子だけ（モジュールの読み込みの
 //   中の `meta` の展開など）で、入る・抜けるは必ず対になるので、積みは崩れない。違うのは、内側のインタープリターの、どの `except` の
@@ -14,7 +14,7 @@
 // 中身:
 // - [`HandlingStack`]: 今処理している例外 `handled` と、外側の処理の積み `outer`
 // - [`begin_handling`] / [`end_handling`]: 処理に入る・抜ける（対で呼ぶ）
-// - [`handled_exception`]: 今処理している例外の写し（送出し直し用）
+// - [`handled_exception`]: 今処理している例外のコピー（送出し直し用）
 // - [`with_handled`]: 今処理している例外を写さずに見る（生成コードの `except E` の照合・`as e` のポインタ・3-20 の ⅸ）
 // - [`take_handling`] / [`put_handling`]: ジェネレータの中断・再開で、フレームの中で入った処理を外す・戻す
 
@@ -37,7 +37,7 @@ thread_local! {
 
 /// 例外の処理に入る: `raised` を今処理している例外にし、それまでのものは外側に積む（[`end_handling`] で戻す）。
 ///
-/// 例: VM の `except` の入口（`vm_begin_handling`）・生成コードの `except` の入口（実行時の欄 18 `catch_pending`・古い `.arc` は
+/// 例: VM の `except` の入口（`vm_begin_handling`）・生成コードの `except` の入口（実行時のエントリ 18 `catch_pending`・古い `.arc` は
 /// field 122 `CATCH_EXCEPTION`）
 pub(crate) fn begin_handling(raised: RaisedError) {
     HANDLING.with(|h| {
@@ -58,7 +58,7 @@ pub(crate) fn end_handling() {
     drop(dropped);
 }
 
-/// 今処理している例外の写し（無ければ `None`）。裸の `raise`・送出し直しが使う。
+/// 今処理している例外のコピー（無ければ `None`）。裸の `raise`・送出し直しが使う。
 pub(crate) fn handled_exception() -> Option<RaisedError> {
     HANDLING.with(|h| h.borrow().handled.as_deref().cloned())
 }
@@ -119,7 +119,7 @@ mod tests {
     }
 
     /// 入れ子の処理は抜けると外側を戻し、ジェネレータの中断・再開は中で入った分だけを外して戻す（以前の `Interpreter` の
-    /// 欄と同じ動き・3-20 の ⅶ で削除済みの `Interpreter` のメソッドから移した）。
+    /// スロットと同じ動き・3-20 の ⅶ で削除済みの `Interpreter` のメソッドから移した）。
     #[test]
     fn the_handling_stack_nests_and_moves_with_a_suspended_frame() {
         let base = handling_depth();

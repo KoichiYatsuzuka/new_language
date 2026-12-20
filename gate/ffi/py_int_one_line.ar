@@ -7,7 +7,7 @@
 #
 # ⚠ 以前は本体の `return` から戻り値の型を推し量っていて、本体を `def` の次の行からしか探さなかったので、
 #   1 行の関数の戻り値の型が `None` になり、呼ぶと `FfiTypeError`（declared to return None but returned int）で止まった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_one_line.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_one_line.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

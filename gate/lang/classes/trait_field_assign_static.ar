@@ -24,7 +24,7 @@
 # 具体型へ置換するようにした。
 #
 # 弾かれる例は trait_field_assign_static_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/classes/trait_field_assign_static.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/classes/trait_field_assign_static.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

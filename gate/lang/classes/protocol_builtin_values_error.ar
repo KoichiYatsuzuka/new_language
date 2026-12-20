@@ -7,7 +7,7 @@
 #   type 'int' does not satisfy protocol 'HasLen': missing method `__len__`
 #   type 'set[int]' does not satisfy protocol 'Seq[int]': missing method `__getitem__`
 #   type 'list[str]' does not satisfy protocol 'Seq[int]': method `__getitem__` signature does not match protocol requirement
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/classes/protocol_builtin_values_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/protocol_builtin_values_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 protocol HasLen:

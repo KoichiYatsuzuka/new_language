@@ -2,7 +2,7 @@
 #
 # `break` / `continue` は if / match / block: 式を貫通するが、**届く先が無ければエラー**。
 # 関数境界は越えない（外側の呼び出し元のループには届かない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/control_flow_expr_escape_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/control_flow_expr_escape_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # ⚠ 以前は実行時の `SyntaxError: 'break' outside for/while loop` だった。今は静的な誤り（open_bugs.md の #34）で、`break` の文を
 #   指す（#63）。

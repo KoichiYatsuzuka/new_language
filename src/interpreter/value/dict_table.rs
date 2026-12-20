@@ -1,11 +1,11 @@
 // value/dict_table.rs — 辞書のキーの表（object_memory_plan.md 3-3 の ⅲ）。
 //
 // 以前は `IndexMap<HKey, ()>`（中は hashbrown）で、生成コードからは引けなかった。ここではキーを挿入順のエントリの並び（`repr(C)` の
-// [`DictEntry`]: 保存したハッシュ・札つきの 16 バイトのキー〔D-13・`tagged_slot.rs`〕）に置き、要素が [`SMALL`] 個を超えたら開ポインタ法の
-// 索引（位置 + 1 の `u32`・0 は空き・大きさは 2 のべきで要素の数の 2 倍以上・線形に探す）を持つ。整数のキーは札の中身が数そのもの、文字列
-// のキーは箱のポインタなので、生成コードが決まった位置から読んで比べられる（3-3 の ⅳ）。値は `DictData::vals`（同じ位置）。
+// [`DictEntry`]: 保存したハッシュ・タグ付きの 16 バイトのキー〔D-13・`tagged_slot.rs`〕）に置き、要素が [`SMALL`] 個を超えたら開ポインタ法の
+// 索引（位置 + 1 の `u32`・0 は空き・大きさは 2 のべきで要素の数の 2 倍以上・線形に探す）を持つ。整数のキーはタグの中身が数そのもの、文字列
+// のキーはボックスのポインタなので、生成コードが決まった位置から読んで比べられる（3-3 の ⅳ）。値は `DictData::vals`（同じ位置）。
 //
-// ⚠ キーの参照（文字列の箱・インスタンスなど）は表が持ち、取り除く・空にする・捨てるときに手で捨てる（エントリは `Copy`）。
+// ⚠ キーの参照（文字列のボックス・インスタンスなど）は表が持ち、取り除く・空にする・捨てるときに手で捨てる（エントリは `Copy`）。
 // ⚠ 生成コードが読む位置は [`DICT_ENTRIES_OFFSET`] などの定数。並びを変えたら `arc_format::OBJECT_LAYOUT` を上げること。
 
 use super::list_data::NumVec;
@@ -15,7 +15,7 @@ use super::*;
 /// この数までの表は索引を作らず前から探す（整数・文字列のキーはハッシュも取らない）。
 pub(crate) const SMALL: usize = 8;
 
-/// エントリ 1 つ（24 バイト）: 保存したハッシュと、札つきのキー（バイト 0〜7 が札・バイト 8〜15 が中身）。
+/// エントリ 1 つ（24 バイト）: 保存したハッシュと、タグ付きのキー（バイト 0〜7 がタグ・バイト 8〜15 が中身）。
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DictEntry {
@@ -23,7 +23,7 @@ pub(crate) struct DictEntry {
     key: [u64; 2],
 }
 
-/// [`DictEntry`] の中のキーの札の位置（バイト）。中身は次の 8 バイト。
+/// [`DictEntry`] の中のキーのタグの位置（バイト）。中身は次の 8 バイト。
 #[allow(dead_code)] // VS Code 拡張の解析器はネイティブ codegen を持たない
 pub(crate) const DICT_ENTRY_KEY_OFFSET: usize = std::mem::offset_of!(DictEntry, key);
 /// [`DictEntry`] の大きさ（バイト）。
@@ -82,7 +82,7 @@ impl DictTable {
     #[inline(always)]
     pub(crate) fn key_at(&self, i: usize) -> ElemRef<'_> {
         let p = self.entries[i].key.as_ptr() as *mut u64;
-        // SAFETY: 書いたキーの札つきの欄。`&self` の間は書き換わらない
+        // SAFETY: 書いたキーのタグ付きのスロット。`&self` の間は書き換わらない
         unsafe { tagged_slot::view(p) }
     }
 
@@ -101,7 +101,7 @@ impl DictTable {
     pub(crate) fn find_str(&self, s: &str) -> Option<usize> {
         let same = |e: &DictEntry| {
             e.key[0] == tagged_slot::tag::STR && {
-                // SAFETY: 札が `str` の中身は `SharedText` のビット（表が参照を持つ）
+                // SAFETY: タグが `str` の中身は `SharedText` のビット（表が参照を持つ）
                 let t = unsafe { &*(e.key.as_ptr().add(1) as *const crate::shared_text::SharedText) };
                 std::ptr::eq(t.as_ptr(), s.as_ptr()) && t.len() == s.len() || crate::interpreter::ops::item_fast::text_eq(t, s)
             }
@@ -115,7 +115,7 @@ impl DictTable {
     /// ハッシュが `hash` で `eq` が真になるキーの位置（`eq` は保存したハッシュが同じキーにだけ呼ぶ・ユーザーの `__eq__` を呼びうる）。
     pub(crate) fn find_hashed(&self, hash: u64, mut eq: impl FnMut(&Value) -> bool) -> Option<usize> {
         let mut same = |e: &DictEntry| {
-            // SAFETY: 書いたキーの札つきの欄
+            // SAFETY: 書いたキーのタグ付きのスロット
             e.hash == hash && eq(&*unsafe { tagged_slot::view(e.key.as_ptr() as *mut u64) })
         };
         if self.index.is_empty() {
@@ -146,7 +146,7 @@ impl DictTable {
     /// 末尾にキーを足す（呼ぶ側がまだ無いキーだと確かめた・表が参照を持つ）。
     pub(crate) fn push(&mut self, hash: u64, key: Value) {
         let mut e = DictEntry { hash, key: [0, 0] };
-        // SAFETY: 空の札つきの欄に書く
+        // SAFETY: 空のタグ付きのスロットに書く
         unsafe { tagged_slot::write(e.key.as_mut_ptr(), key) };
         self.entries.push(e);
         let n = self.entries.len();
@@ -195,9 +195,9 @@ impl DictTable {
         }
     }
 
-    /// エントリのキーを `Value` として引き取る（札つきの欄から取り出す・エントリは以後使わない）。
+    /// エントリのキーを `Value` として引き取る（タグ付きのスロットから取り出す・エントリは以後使わない）。
     fn take_key(e: DictEntry) -> Value {
-        // SAFETY: 書いたキーの札つきの欄の値を写して返し、欄は捨てない（参照は返した値へ移る）
+        // SAFETY: 書いたキーのタグ付きのスロットの値を写して返し、スロットは捨てない（参照は返した値へ移る）
         unsafe {
             let v = tagged_slot::view(e.key.as_ptr() as *mut u64).to_value();
             let mut k = e.key;
@@ -258,7 +258,7 @@ impl Drop for DictTable {
     fn drop(&mut self) {
         for e in self.entries.iter() {
             let mut k = e.key;
-            // SAFETY: 書いたキーの札つきの欄。表を捨てるので以後読まない
+            // SAFETY: 書いたキーのタグ付きのスロット。表を捨てるので以後読まない
             unsafe { tagged_slot::drop_at(k.as_mut_ptr()) };
         }
     }

@@ -1,4 +1,4 @@
-# owned_child_module.ar — ポインタで持つローカル・ポインタで受け取る仮引数の子の数のフィールド `p.c.f` を、親のブロックの欄から子のポインタを読んで
+# owned_child_module.ar — ポインタで持つローカル・ポインタで受け取る仮引数の子の数のフィールド `p.c.f` を、親のブロックのスロットから子のポインタを読んで
 # 読み書きする（object_memory_plan.md 3-10 の ⅵ）。gate/ffi/owned_child.ar が読む
 
 class V:
@@ -48,7 +48,7 @@ fn pass_param(let n: int) -> float:
     let b = Node("p", V(0.0, 0.0), V(float(n), 2.0), 1.0)
     return energy(b, 0.5) + energy(Node("q", V(0.0, 0.0), V(1.0, 1.0), 0.0), 1.0)
 
-# 自前の `__init__` が子を入れない: 子の欄が未初期化で、外れた道（今までの読み書き）が `AttributeError` にする
+# 自前の `__init__` が子を入れない: 子のスロットが未初期化で、外れた道（今までの読み書き）が `AttributeError` にする
 class Lazy:
     mut at: V
     mut w: float

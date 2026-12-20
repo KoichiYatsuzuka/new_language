@@ -4,7 +4,7 @@
 #   - 再エクスポートしたクラスのメソッドの戻り値（`width` は `int`）
 #   - ほかのファイルの基底のメソッドの引数（`count` は引数を取らない）
 #   - `@overload` で選んだ形の戻り値（`lazy` を渡さない `read` は `Frame` で、`Reader` ではない）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_links_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_links_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] py_int_links_pkg as pk

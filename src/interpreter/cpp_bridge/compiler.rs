@@ -511,7 +511,7 @@ fn compile_msvc_shim(
     // 出力（`out_dll`）は作業ディレクトリの外に書くので、作業ディレクトリは丸ごと消せる
     let _ = std::fs::remove_dir_all(&temp_dir);
     result?;
-    // 記録は省くための印でしかないので、書けなくても（別のプロセスが同時に書いている）誤りにしない（次の回が作り直すだけ）
+    // 記録は省くためのフラグでしかないので、書けなくても（別のプロセスが同時に書いている）誤りにしない（次の回が作り直すだけ）
     if std::fs::create_dir_all(&record_dir).is_ok() {
         let _ = std::fs::write(&record_file, cpp_src);
     }

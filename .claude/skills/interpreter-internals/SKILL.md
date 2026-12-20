@@ -192,16 +192,16 @@ pub struct InstanceData {          // 接頭部（インタープリタだけが
     pub class: Rc<ClassValue>,
     block: NonNull<u64>,            // 直後のブロックのバイト 0〜7
     words: usize,                   // ブロックの8 バイト単位の数
-    counts: usize,                  // 欄の数（下位 32 bit・raw レイアウトのクラスは 0）・bit の並びの8 バイト単位の数（上位 32 bit）
+    counts: usize,                  // スロットの数（下位 32 bit・raw レイアウトのクラスは 0）・bit の並びの8 バイト単位の数（上位 32 bit）
 }
-// bit の並び: 欄ごとの可変の印・48 番目から先の初期化の印（インタープリタだけが使う）
-// ブロック: バイト 0〜7 管理用の 8 バイト（参照の数・借用の印・`InstRef` だけが触る）・バイト 8〜15 クラスの型記述子のポインタ・バイト 16〜23 = flags（下位 16 bit）と
-// フィールド 0〜47 の初期化の印（上位 48 bit・`block::init_bit`）・バイト 24〜 フィールド（raw レイアウトなら C の並びの数、ほかはクラスの
-// `slot_descs`〔`SlotDesc`〕の並びの型ごとの欄: `float` / `int` / `bool` は 8 バイトの生の値・`str` は 8 バイトの箱のポインタ（長さは箱・object_memory_plan.md 3-6）・`list` / `dict` / Arrow の
-// クラスは 8 バイトのポインタ・ほかは札つきの 16 バイト〔バイト 0〜7 が札・バイト 8〜15 が中身・珍しい値は `Box<Value>`・`value/tagged_slot.rs`・
-// object_memory_plan.md D-13・3-6 の ⅱ〕。未初期化の欄は 0 のまま読まない）。フィールドは `field_ref` / `held_values` / `store_field` などのメソッドだけで読み書きする（2-6 の ⅰ）
+// bit の並び: スロットごとの可変のフラグ・48 番目から先の初期化のフラグ（インタープリタだけが使う）
+// ブロック: バイト 0〜7 管理用の 8 バイト（参照の数・借用のフラグ・`InstRef` だけが触る）・バイト 8〜15 クラスの型記述子のポインタ・バイト 16〜23 = flags（下位 16 bit）と
+// フィールド 0〜47 の初期化のフラグ（上位 48 bit・`block::init_bit`）・バイト 24〜 フィールド（raw レイアウトなら C の並びの数、ほかはクラスの
+// `slot_descs`〔`SlotDesc`〕の並びの型ごとのスロット: `float` / `int` / `bool` は 8 バイトの生の値・`str` は 8 バイトのボックスのポインタ（長さはボックス・object_memory_plan.md 3-6）・`list` / `dict` / Arrow の
+// クラスは 8 バイトのポインタ・ほかはタグ付きの 16 バイト〔バイト 0〜7 がタグ・バイト 8〜15 が中身・珍しい値は `Box<Value>`・`value/tagged_slot.rs`・
+// object_memory_plan.md D-13・3-6 の ⅱ〕。未初期化のスロットは 0 のまま読まない）。フィールドは `field_ref` / `held_values` / `store_field` などのメソッドだけで読み書きする（2-6 の ⅰ）
 ```
-値として作らない: `InstanceData::new_empty` / `from_c_bytes` / `copy_of` は作りたての `NewInstance`（借用の印なしで読み書きできる）を返し、
+値として作らない: `InstanceData::new_empty` / `from_c_bytes` / `copy_of` は作りたての `NewInstance`（借用のフラグなしで読み書きできる）を返し、
 `InstRef::new(..)` で共有できる参照にする。
 
 **flags ビット定数** (`src/interpreter/value.rs`):
@@ -225,7 +225,7 @@ For the full raw-block / C ABI layout design, see the `c-abi-interop` skill.
 
 クラスの同一性は `ClassValue::desc`（`value::ClassPtr` = 解放しない型記述子 `ClassDesc` へのポインタ・object_memory_plan.md 2-1）で決まる。
 `ClassPtr::new_user` はクラス宣言・テンプレート実体化・`new_type`・enum のたびに新しい型記述子を作り、`ClassPtr::builtin(key)` は
-組み込みのクラスに鍵ごとに 1 つの型記述子を返す。`deep_clone`（非同期タスクへ送る写し）は同じ型記述子を持つ。
+組み込みのクラスに鍵ごとに 1 つの型記述子を返す。`deep_clone`（非同期タスクへ送るコピー）は同じ型記述子を持つ。
 属性の IC のセル（`ast::AttrCache`）は型記述子のポインタを 64 で割った鍵（`ClassPtr::ic_key`）を詰め、クラスごとの表（`ClassMap`）は
 `ClassPtr` を鍵にする。以前の通し番号 `class_id`（`alloc_class_id` / `builtin_class_id`）は削除済み。
 

@@ -1,4 +1,4 @@
-// value/thread_values.rs — 関数・クラスの値を、共有中はスレッドごとの写しで使う参照 `PtRef<T>`（object_memory_plan.md 2-10 の ⅲ）。
+// value/thread_values.rs — 関数・クラスの値を、共有中はスレッドごとのコピーで使う参照 `PtRef<T>`（object_memory_plan.md 2-10 の ⅲ）。
 //
 // 関数（`FnValue`）・ジェネレータ関数・関数の多重定義・クラス・テンプレートの値は `Rc` で持たれ、中にメソッドや本体の AST（IC の
 // セル）・VM のコードのキャッシュ・捕捉の表・`static mut` のセルを持つ。どれも 1 つのスレッドだけが触る前提なので、非同期タスクと
@@ -9,19 +9,19 @@
 //
 // ```text
 // PtRef<T> = ShRc<PtHolder<T>>    ブロックのバイト 0〜7 は管理用の 8 バイト（共有中は原子的に数える・D-2）
-// PtHolder { owner: Rc<T>, key }  owner は印を立てる前の持ち主のスレッドのもの
+// PtHolder { owner: Rc<T>, key }  owner はフラグを立てる前の持ち主のスレッドのもの
 // ```
 //
 // - 共有中でなければ `owner` をそのまま使う（今までと同じ。持つスレッドは 1 つだけ）
-// - 印を立てるとき（その値を持つ唯一のスレッドで・[`PerThread::share`]）: 関数は番号（`key`）を振り、`owner` をこのスレッドの表へ
-//   移し、ほかのスレッドのために深い写しを予備（プロセスの表・錠つき）に置く。クラスは `thread_classes`（型記述子で引く表）へ置く
-// - 共有中は、どのスレッドも自分の表の写しを使う（[`PtRef::rc`]）。表に無いスレッドは錠を持ったまま予備を深く写して表に入れる
+// - フラグを立てるとき（その値を持つ唯一のスレッドで・[`PerThread::share`]）: 関数は番号（`key`）を振り、`owner` をこのスレッドの表へ
+//   移し、ほかのスレッドのためにディープコピーを予備（プロセスの表・錠つき）に置く。クラスは `thread_classes`（型記述子で引く表）へ置く
+// - 共有中は、どのスレッドも自分の表のコピーを使う（[`PtRef::rc`]）。表に無いスレッドは錠を持ったまま予備を深く写して表に入れる
 //
-// ⚠ 写しは「`let` でタスクへ送った関数」と同じ: 捕捉した値・可変の捕捉（セル）・`static mut` はスレッドごとに別になる。束縛メソッドの
-//   受け手は写さず、同じ値（共有中の印を立てる）を指す。
+// ⚠ コピーは「`let` でタスクへ送った関数」と同じ: 捕捉した値・可変の捕捉（セル）・`static mut` はスレッドごとに別になる。束縛メソッドの
+//   受け手は写さず、同じ値（共有中のフラグを立てる）を指す。
 // ⚠ 同一性（`id()`・`==`・`===`・ハッシュ）は `owner` のポインタ（数として読むだけで、ほかのスレッドは中身を読まない）。
-// ⚠ 関数の値を捨てたとき（どのスレッドでも）: 共有中なら予備を捨て、捨てたスレッドの表の写しを捨てる。印を立てたスレッドの表へ
-//   移した `owner` は、そのスレッドで捨てるか、そのスレッドが終わるまで残る。ほかのスレッドの表の写しはそのスレッドが終わるまで残る。
+// ⚠ 関数の値を捨てたとき（どのスレッドでも）: 共有中なら予備を捨て、捨てたスレッドの表のコピーを捨てる。フラグを立てたスレッドの表へ
+//   移した `owner` は、そのスレッドで捨てるか、そのスレッドが終わるまで残る。ほかのスレッドの表のコピーはそのスレッドが終わるまで残る。
 //   クラスは捨てない（D-12）。
 
 use std::any::Any;
@@ -35,14 +35,14 @@ use std::sync::{Mutex, OnceLock};
 use super::class_ptr::ClassPtr;
 use super::sh_rc::{ShKind, ShRc};
 
-/// 共有中はスレッドごとの写しで使う値の種類（関数・クラス……）。
+/// 共有中はスレッドごとのコピーで使う値の種類（関数・クラス……）。
 pub trait PerThread: Sized + 'static {
     /// 組み込みの型記述子（D-13・`ClassPtr::builtin`・種類ごとに 1 つ）。
     fn kind_desc() -> ClassPtr;
-    /// 印を立てるとき（`owner` を持つ唯一のスレッドで）に、どのスレッドからも [`PerThread::lookup`] で引けるようにし、鍵を返す
+    /// フラグを立てるとき（`owner` を持つ唯一のスレッドで）に、どのスレッドからも [`PerThread::lookup`] で引けるようにし、鍵を返す
     /// （0 は使わない）。
     fn share(owner: &Rc<Self>) -> u64;
-    /// このスレッドの写しのポインタ（表の項目・スレッドが終わるまで動かない）。
+    /// このスレッドのコピーのポインタ（表の項目・スレッドが終わるまで動かない）。
     fn lookup(key: u64) -> *const Rc<Self>;
     /// 共有中の値の最後の参照を捨てるとき（どのスレッドでも）。⚠ `owner` は捨てない（関数は `share` で表へ移した・クラスは残す）。
     fn release(key: u64);
@@ -50,9 +50,9 @@ pub trait PerThread: Sized + 'static {
 
 /// [`PtRef`] のブロックの中身。
 pub struct PtHolder<T: PerThread> {
-    /// 印を立てる前の持ち主のスレッドの値。⚠ 共有中（`key != 0`）は中身を読まない（ポインタを同一性に使うだけ）・捨てない
+    /// フラグを立てる前の持ち主のスレッドの値。⚠ 共有中（`key != 0`）は中身を読まない（ポインタを同一性に使うだけ）・捨てない
     owner: ManuallyDrop<Rc<T>>,
-    /// 0 = 共有していない。共有中は [`PerThread::share`] が返した鍵（印を立てたスレッドで書き、以後は読むだけ）
+    /// 0 = 共有していない。共有中は [`PerThread::share`] が返した鍵（フラグを立てたスレッドで書き、以後は読むだけ）
     key: Cell<u64>,
 }
 
@@ -62,7 +62,7 @@ impl<T: PerThread> ShKind for PtHolder<T> {
         T::kind_desc()
     }
 
-    /// 印を新しく立てたとき（その値を持つ唯一のスレッドで）: ほかのスレッドが写しを引けるようにする。
+    /// フラグを新しく立てたとき（その値を持つ唯一のスレッドで）: ほかのスレッドがコピーを引けるようにする。
     fn mark_contents(&self) {
         self.key.set(T::share(&self.owner));
     }
@@ -80,7 +80,7 @@ impl<T: PerThread> Drop for PtHolder<T> {
     }
 }
 
-/// 関数・クラスなどの値への参照。共有中（D-2）は、使うスレッドの写しを返す（[`Self::rc`]）。
+/// 関数・クラスなどの値への参照。共有中（D-2）は、使うスレッドのコピーを返す（[`Self::rc`]）。
 ///
 /// メンバー:
 /// - `0`（`ShRc<PtHolder<T>>`・private）: ブロック（バイト 0〜7 が管理用の 8 バイト・中身は持ち主の値と鍵）
@@ -89,7 +89,7 @@ impl<T: PerThread> Drop for PtHolder<T> {
 /// - [`Self::new`] / `From<Rc<T>>`: 包む　`clone`: 参照を 1 つ増やす
 /// - [`Self::rc`]: このスレッドの値（`Rc<T>`）　`Deref`: その中身
 /// - [`Self::ptr_eq`] / [`Self::addr`]: 同一性（持ち主の値のポインタ）
-/// - [`Self::mark_shared`]: 共有中の印（D-2）
+/// - [`Self::mark_shared`]: 共有中のフラグ（D-2）
 ///
 /// 例:
 /// ```ignore
@@ -132,7 +132,7 @@ impl<T: PerThread> PtRef<T> {
         Rc::as_ptr(&self.0.owner) as *const () as usize
     }
 
-    /// 共有中の印を立てる（D-2）。新しく立てたら、ほかのスレッドが写しを引けるようにする（[`PerThread::share`]）。
+    /// 共有中のフラグを立てる（D-2）。新しく立てたら、ほかのスレッドがコピーを引けるようにする（[`PerThread::share`]）。
     #[inline]
     pub(crate) fn mark_shared(&self) {
         self.0.mark_shared()
@@ -209,14 +209,14 @@ impl<T: PerThread + std::fmt::Debug> std::fmt::Debug for PtRef<T> {
 }
 
 // ---------------------------------------------------------------------------
-// 番号で引く表（関数など: 鍵は印を立てるたびに振る番号）
+// 番号で引く表（関数など: 鍵はフラグを立てるたびに振る番号）
 // ---------------------------------------------------------------------------
 
-/// 深い写しを作れる値（[`by_key`] の表で使う）。
+/// ディープコピーを作れる値（[`by_key`] の表で使う）。
 pub trait ThreadCopy: Sized + 'static {
-    /// ほかの値と `Rc` / `Cell` を共有しない深い写し（共有中の値は写さずに指してよい: 原子的に数える）。
+    /// ほかの値と `Rc` / `Cell` を共有しないディープコピー（共有中の値は写さずに指してよい: 原子的に数える）。
     fn thread_copy(&self) -> Self;
-    /// 写しが写さずに指す値（束縛メソッドの受け手など）に共有中の印を立てる。印を立てるときに 1 回呼ぶ。
+    /// コピーが写さずに指す値（束縛メソッドの受け手など）に共有中のフラグを立てる。フラグを立てるときに 1 回呼ぶ。
     fn mark_kept(&self) {}
 }
 
@@ -225,11 +225,11 @@ pub mod by_key {
     use super::*;
 
     thread_local! {
-        /// このスレッドの写し（鍵 → `Box<Rc<T>>`）。`Box` なので項目のポインタは表が伸びても動かない。
+        /// このスレッドのコピー（鍵 → `Box<Rc<T>>`）。`Box` なので項目のポインタは表が伸びても動かない。
         static COPIES: RefCell<HashMap<u64, Box<dyn Any>>> = RefCell::new(HashMap::new());
     }
 
-    /// 予備（深い写し・錠を持ったまま写すだけで、誰も使わない）。
+    /// 予備（ディープコピー・錠を持ったまま写すだけで、誰も使わない）。
     struct Spare(Box<dyn Any>);
     // SAFETY: 中の `Rc` / `Cell` は予備だけのもの（`ThreadCopy::thread_copy` の写し。共有中の値は原子的に数える）で、`SPARES` の
     //   錠を持つスレッドだけが触る
@@ -289,11 +289,11 @@ pub mod by_key {
         spares().contains_key(&key)
     }
 
-    /// [`PerThread::release`]: 予備と、このスレッドの写しを捨てる。
+    /// [`PerThread::release`]: 予備と、このスレッドのコピーを捨てる。
     pub fn release(key: u64) {
         let spare = spares().remove(&key);
         drop(spare);
-        // ⚠ 表を借りたまま写しを捨てない（写しを捨てると中の値の `Drop` が表を引きうる）
+        // ⚠ 表を借りたままコピーを捨てない（コピーを捨てると中の値の `Drop` が表を引きうる）
         let mine = COPIES.try_with(|c| c.borrow_mut().remove(&key)).ok().flatten();
         drop(mine);
     }
@@ -331,7 +331,7 @@ per_thread_by_key!(super::TemplateFnValue, "template function");
 per_thread_by_key!(super::TemplateClassValue, "template class");
 per_thread_by_key!(super::TemplateGenFnValue, "template generator function");
 
-/// クラスは型記述子で引く（`thread_classes`: 共有中のインスタンスのクラスと同じ写しを使う）。クラスは捨てない（D-12）。
+/// クラスは型記述子で引く（`thread_classes`: 共有中のインスタンスのクラスと同じコピーを使う）。クラスは捨てない（D-12）。
 impl PerThread for super::ClassValue {
     #[inline]
     fn kind_desc() -> ClassPtr {

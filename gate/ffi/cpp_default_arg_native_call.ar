@@ -18,7 +18,7 @@
 #
 # 実行には examples/interop/test_modules/vec_math_x64.lib が必要:
 #   powershell -File examples/interop/test_modules/build_vec_math.ps1
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/cpp_default_arg_native_call.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/cpp_default_arg_native_call.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

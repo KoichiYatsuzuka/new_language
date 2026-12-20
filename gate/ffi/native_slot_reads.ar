@@ -1,11 +1,11 @@
-# native_slot_reads.ar — 数でないフィールドを欄からポインタで読む（object_memory_plan.md 3-24 の ⅶ）
+# native_slot_reads.ar — 数でないフィールドをスロットからポインタで読む（object_memory_plan.md 3-24 の ⅶ）
 import test_modules.native_slot_reads_module as m
 from ..lib.check import check_eq
 
 fn node(let label: str, let name: str) -> m.Node:
     return m.Node(m.Leaf(1, name, []), label)
 
-# 連結の前の葉は、後ろの葉が欄を書き換える前の値
+# 連結の前の葉は、後ろの葉がスロットを書き換える前の値
 mut a = node("a", "leaf")
 check_eq(m.snap(a, 3), ["a/#", "v0/#", "v1/#"], "the earlier part keeps the value read before the call")
 check_eq(a.label, "v2", "the call rewrote the field")
@@ -26,7 +26,7 @@ check_eq(c.label, "lost", "the field was rewritten before the error")
 check_eq(m.eqs(node("a", "leaf"), 2), 2 * (1 + 100), "equal label and name")
 check_eq(m.eqs(node("b", "x"), 2), 2 * (10 + 1000), "other label and name")
 
-# 子のインスタンスの欄を受け手にする
+# 子のインスタンスのスロットを受け手にする
 mut d = node("a", "leaf")
 check_eq(m.nested(d, 3), 5 + 6 + 7, "len of the child's str and list fields")
 check_eq(d.leaf.xs, [0, 1, 2], "append through the child")

@@ -52,7 +52,7 @@ pub mod module_path;
 // （editor_import_resolution_plan.md 2-1）。`module_path` が使う。
 #[path = "../../../src/import_fs.rs"]
 pub mod import_fs;
-// `ar_config.json`（Python の探索先・C# の DLL の置き場など）の読み取り。import の処理が使う。
+// `ar_config.json`（Python の探索先・C# の DLL の領域など）の読み取り。import の処理が使う。
 #[path = "../../../src/ar_config.rs"]
 pub mod ar_config;
 // コンパイル済みモジュール（`.arc`）の形式の読み取り（埋め込みソースから型を読む・3-2）。

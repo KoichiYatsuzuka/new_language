@@ -137,7 +137,7 @@ enum の比較を書いている例題は 2 件（`examples/typing/enum_in_funct
 
 | # | 内容 | 前提 | 重さ |
 |---|---|---|---|
-| **1-1** | **「enum のメンバーか」を名前ではなく印で判定する**（挙動不変）。`ClassValue` にメンバーの印（例: `enum_of: Option<String>` ＝ 属する enum の名前）を足し、名前の接頭辞で判定している 3 箇所を置き換える: 等値 `src/interpreter/ops/equality.rs:93`・ハッシュ `src/interpreter/ops/hash.rs:200`・`open()` の引数 `src/interpreter/eval/mod.rs:165`（`extract_enum_int`、呼び出し側 `src/interpreter/eval/builtins.rs:834-848`）。⚠ `ClassValue::synthetic` と `deep_clone` は exhaustive なリテラルなので、フィールドを足すとまずここで止まる（既定値はここで決める）。⚠ 等値とハッシュは**同じ印**で判定すること（ずれると「入れたのに引けない辞書」になる） | なし | 小 |
+| **1-1** | **「enum のメンバーか」を名前ではなくフラグで判定する**（挙動不変）。`ClassValue` にメンバーのフラグ（例: `enum_of: Option<String>` ＝ 属する enum の名前）を足し、名前の接頭辞で判定している 3 箇所を置き換える: 等値 `src/interpreter/ops/equality.rs:93`・ハッシュ `src/interpreter/ops/hash.rs:200`・`open()` の引数 `src/interpreter/eval/mod.rs:165`（`extract_enum_int`、呼び出し側 `src/interpreter/eval/builtins.rs:834-848`）。⚠ `ClassValue::synthetic` と `deep_clone` は exhaustive なリテラルなので、フィールドを足すとまずここで止まる（既定値はここで決める）。⚠ 等値とハッシュは**同じフラグ**で判定すること（ずれると「入れたのに引けない辞書」になる） | なし | 小 |
 | **1-2** | **メンバーのクラス名を enum 名にし、`enum_item_X` の束縛をやめる**（D-1・D-2）。名前の付け替え: `build_enum_classes`（`definitions.rs:463`）・`make_builtin_enum_class`（`src/interpreter/built_in_types.rs:212`）。束縛をやめる: `exec_enum_def`（`definitions.rs:416-419`）・`vm_enum_def`（`definitions.rs:438-441`）・組み込み enum の大域登録（`built_in_types.rs:332-334`）・`RUNTIME_BUILTIN_NAMES`（`src/type_check/names.rs:39`）。VM の doc（`src/vm/chunk.rs:116`・`src/vm/op.rs:339`・`src/vm/run.rs:655`・`src/vm/compiler/entry.rs:345`）も直す。⚠ モジュールの enum: メンバーのクラスに `module_name` を付けないと `is tags.Color` が当たらない（`qualified_class_matches`）。別名経由の `is t.Color` は `class_id` で比べる（`src/interpreter/ops/typecheck.rs:326`）ので、enum のクラスとメンバーのクラスの `class_id` が違う点に手当てが要る。⚠ テスト: `src/interpreter/tests/mod.rs:309-312`（`enum_item_X` の有無で組み込み enum を見分けている）・`src/interpreter/tests/enum_defaults.rs:21,115-122`。⚠ 例題 `other_typing.ar:178` の `x is enum_item_Color` は**同じコミットで** `x is Color` に書き換える（実行時の束縛が消えるので出力が変わる）。⚠ repr が `<enum_item_Color object …>` から `<Color object …>` に変わる | 1-1 | 中 |
 | **2-1** | **enum の表を「型の値から引くメンバー」と「インスタンスから引くフィールド」に分ける**（§3）。`Color.BLUE` は型の値（`TypeValOf`）からだけ、`value` はインスタンスからだけ引けるようにする（`infer_attr`・`member_exists`）。§3 の 2 つの穴が静的エラーになる。⚠ 通常のクラスも型の値とインスタンスで同じ表を引いている（`infer.rs:818-838`）。`const` クラス変数などで同じ穴があるかは未調査（本書の対象外） | なし | 中 |
 | **2-2** | **メンバーの型を `NamedInstance("Color")` にする**（D-1）。`builder.rs:464-472`（モジュールの enum は `tags.Color`）。`enum_item_X` の登録をすべて撤去する（D-2）: `builder.rs:433-451`（既知のクラス名・`value` の表）・`builder.rs:111`（モジュール名での修飾）・`src/type_check/stmt/check.rs:617-622`（宣言）・`src/type_check/mod.rs:238`（組み込み enum の宣言）・アップキャスト規則 `type_utils.rs:508-518`・補助関数 `enum_item_type_name` / `enum_of_item_type`（`src/type_check/types.rs:261-276`）。⚠ `check_equality` は**変更しない**。両辺が同じ `Color` になるので通り、別の enum 同士は今までどおり弾かれる。⚠ `match` の死ぬ腕の検査（タスク 5.4）が `case Color.BLUE:` / `is Color:` の腕を誤って弾かないか確かめる | 1-2・2-1 | 中 |
@@ -154,7 +154,7 @@ D-1 の後も、型検査はメンバー（`Color.BLUE`）を**代入できる�
 |---|---|---|
 | `Color.BLUE = Color.PLANE` / `Color.BLUE += 1` | 通る | `TypeError` |
 | `Color.BLUE.value = 5` | 通る | **通り、共有のメンバーそのものが 5 になる** |
-| `mut m = Color.BLUE` の後の `m.value = 5` / `m.value += 1` | 通る | 通る（写しが書き換わる） |
+| `mut m = Color.BLUE` の後の `m.value = 5` / `m.value += 1` | 通る | 通る（コピーが書き換わる） |
 
 | # | 内容 | 前提 | 重さ |
 |---|---|---|---|
@@ -182,7 +182,7 @@ VS Code 拡張では効かず、しかも `let` / `mut` の属性も型も持っ
 | # | 内容 | 前提 | 重さ |
 |---|---|---|---|
 | **6-1** | **型検査**: `VarAttr`（`Const` / `Let` / `Mut` / `Imported`）と `ModuleVars` を新設し、名前空間の型の 3 つ目にグローバル変数の属性を載せる。型と属性はモジュールの本体を検査したスコープから取る（`annotate_module_body` が捨てる前に `module_globals` へ控える）ので、注釈の無い変数・`mut` にも型が付く。書き込みの判定を属性で行う（`g.X = ..`: `const` → `AssignToConst`、`let`・取り込んだ名前・関数など → `AssignToImmutable`、`mut` → 可・値は変数の型で検査）。`VarInfo::contents_mutable` で `from g import X` の中身を元の属性に従わせる。5-3 の `module_consts` は撤去。⚠ `freeze` と型ガードの宣言し直しも両方の可否を引き継ぐ（最初は `freeze` が `contents_mutable` を倒さず、テストが 1 件落ちた）。副産物: モジュールの `mut` に型が付き、`c.count + c.STEP` が `IBIN_SS Add` に型特化された | 5-3 | 中 |
-| **6-2** | **実行時**: `attr_assign_evaled`（ツリーウォーク・VM 共通）に名前空間の腕を足し、`mut` の名前はモジュールの大域を書き換える（`namespace_member` が読む所）。⚠ impl_python は名前空間が import 時の写しで今の値を読む仕組みも無いので追随しない（既知差分）。型義務 `I4`〜`I7`・例題 `module_mut_state.ar`（拡張）/ `module_global_assign_error.ar` | 6-1 | 小 |
+| **6-2** | **実行時**: `attr_assign_evaled`（ツリーウォーク・VM 共通）に名前空間の腕を足し、`mut` の名前はモジュールの大域を書き換える（`namespace_member` が読む所）。⚠ impl_python は名前空間が import 時のコピーで今の値を読む仕組みも無いので追随しない（既知差分）。型義務 `I4`〜`I7`・例題 `module_mut_state.ar`（拡張）/ `module_global_assign_error.ar` | 6-1 | 小 |
 | **6-3** | **拡張**: `--emit-stubs` が展開・型検査をして（`TypeChecker::module_globals`）、Arrow のモジュールのスタブにグローバル変数を `const LIMIT: int = Undefined` の形で書く（`stub_gen::generate_editor_stub`）。型は必ず注釈で書く（注釈の型で束縛される）。注釈の無い変数は推論した型（注釈として読み戻して同じ型になるものだけ）。型の分からない変数は書かない。部分コンパイル・js-proc のスタブは変えない。確認: スタブを読ませたデバッグランナーの診断の件数が、モジュールの例題 6 本で CLI と一致。⚠ **撤去済み**（editor_import_resolution_plan.md 5-1）: 拡張も import 先を CLI と同じ処理で読むようになり、スタブの仕組みごと不要になった | 6-1 | 小 |
 | **6-4** | 文書（`09_imports.md` の「グローバル変数の型と属性」・`06_classes_traits.md`・`language-differences.md`・type-checking / vscode-extension-dev スキル）・VSIX・codebase-map | 6-3 | 小 |
 
@@ -203,7 +203,7 @@ VS Code 拡張では効かず、しかも `let` / `mut` の属性も型も持っ
 
 - trait 型の値と、その trait を実装するクラスの値の比較の誤検出 → [trait_equality_plan.md](trait_equality_plan.md)
 - 別のモジュールにある同名の enum（`a.Color` と `b.Color`）のメンバーは、今もクラス名だけで等値を判定している。
-  そのため値が同じなら等しくなる（既存の挙動）。1-1 の印で区別できるようになるが、変えるならハッシュも同時に変えること
+  そのため値が同じなら等しくなる（既存の挙動）。1-1 のフラグで区別できるようになるが、変えるならハッシュも同時に変えること
 - 通常のクラスで、型の値とインスタンスが同じ表を引くことによる穴（2-1 の ⚠）
 - ~~メンバーへの代入（`Color.BLUE = Color.PLANE`）は型検査を通り、実行時の
   `TypeError: cannot assign to class variable 'BLUE' (declared const)` で止まる~~ → **5-1 で対応**
@@ -212,7 +212,7 @@ VS Code 拡張では効かず、しかも `let` / `mut` の属性も型も持っ
 - ~~trait の `const` と import したモジュールの `const` への代入は 5-2 の対象外~~ → **5-3 で対応**
 - ⚠ **実行時は `const` の中身を守っていない**（5-3 は静的な検査）。型検査を通らない経路
   （`Any` を経由した値など）から `C.L.append(..)` すると、実行時はクラスで共有する `const` が書き換わる。
-  守るには値そのものに不変の印が要る（今はインスタンスのフィールドの可変フラグしか無い）
+  守るには値そのものに不変のフラグが要る（今はインスタンスのフィールドの可変フラグしか無い）
 - trait の `const` は実行時にクラス名・インスタンスから読めない（`class 'C' has no static field 'TK'` /
   `'C' object has no attribute 'TL'`）。書き込みとは別の既存の問題
 - ~~import したモジュールのメンバーへの書き込みは、`mut` でも実行時に失敗する~~ → **6-2 で対応**

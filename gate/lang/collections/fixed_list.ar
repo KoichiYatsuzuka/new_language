@@ -4,7 +4,7 @@
 # When declared as `mut`, supports append with automatic growth (doubles capacity).
 # freeze trims unused allocation back to len.
 # Both list and fixed_list implement the list_like trait (including append).
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/fixed_list.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/fixed_list.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

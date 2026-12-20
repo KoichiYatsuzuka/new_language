@@ -1,26 +1,26 @@
-// native_api/arena_store.rs — ハンドルの値の表（アリーナ）と、ループ変数の留め置きの欄（object_memory_plan.md 3-1 の ⅱ の ⑤）。
+// native_api/arena_store.rs — ハンドルの値の表（アリーナ）と、ループ変数の留め置きのスロット（object_memory_plan.md 3-1 の ⅱ の ⑤）。
 //
 // ハンドル `h` の値:
-//   - `0 <= h < PINNED_BASE` … アリーナの欄 `vals[h]`（`Vec` の位置。巻き戻し・詰め直しで消える・動く）
-//   - `PINNED_BASE <= h < PINNED_BASE + PINNED_SLOTS` … 留め置きの欄 `pinned[h - PINNED_BASE]`
+//   - `0 <= h < PINNED_BASE` … アリーナのスロット `vals[h]`（`Vec` の位置。巻き戻し・詰め直しで消える・動く）
+//   - `PINNED_BASE <= h < PINNED_BASE + PINNED_SLOTS` … 留め置きのスロット `pinned[h - PINNED_BASE]`
 //
-// 留め置きの欄は `for x in <list[クラス]>` のループ変数のための欄（field 130 `iter_begin_pinned`）。欄の値は要素を
-// **参照の数を数えずに**指す `Value::Instance`（`InstRef::alias_unowned`）で、生成コードが周ごとに欄の `InstRef` へ要素のブロックの
-// ポインタを書く。要素は入口で取った写しの並び（`NativeIter::Pinned`）が生かす。欄は巻き戻し・詰め直しで消えず動かないので、
-// 周ごとに要素をアリーナへ積まずに、ハンドル（欄の番号）を今までの道（コールバック）へそのまま渡せる。
-// ⚠ 欄は捨てない（`ManuallyDrop`）。ループが終わった後の欄の値は解放済みのインスタンスを指しうるので、生成コードはループ変数の
+// 留め置きのスロットは `for x in <list[クラス]>` のループ変数のためのスロット（field 130 `iter_begin_pinned`）。スロットの値は要素を
+// **参照の数を数えずに**指す `Value::Instance`（`InstRef::alias_unowned`）で、生成コードが周ごとにスロットの `InstRef` へ要素のブロックの
+// ポインタを書く。要素は入口で取ったコピーの並び（`NativeIter::Pinned`）が生かす。スロットは巻き戻し・詰め直しで消えず動かないので、
+// 周ごとに要素をアリーナへ積まずに、ハンドル（スロットの番号）を今までの道（コールバック）へそのまま渡せる。
+// ⚠ スロットは捨てない（`ManuallyDrop`）。ループが終わった後のスロットの値は解放済みのインスタンスを指しうるので、生成コードはループ変数の
 //   ハンドルをループの外へ出さない形でだけ使う（`llvm_codegen` の `pinned_loop_class`・`pinned.rs`）。
 
 use std::mem::ManuallyDrop;
 
 use super::Value;
 
-/// 留め置きの欄の最初のハンドル。アリーナの欄（`Vec` の位置）とは重ならない。
+/// 留め置きのスロットの最初のハンドル。アリーナのスロット（`Vec` の位置）とは重ならない。
 pub(crate) const PINNED_BASE: i64 = 1 << 40;
-/// 留め置きの欄の数（同時に回っている、欄を使うループの数の上限。超えたループは今までの道で回る）。
+/// 留め置きのスロットの数（同時に回っている、スロットを使うループの数の上限。超えたループは今までの道で回る）。
 pub(crate) const PINNED_SLOTS: usize = 64;
 
-/// `h` が留め置きの欄のハンドルか。
+/// `h` が留め置きのスロットのハンドルか。
 ///
 /// 例: `if is_pinned(h) { return h; }`（詰め直しで動かさない）
 #[inline(always)]
@@ -28,17 +28,17 @@ pub(crate) fn is_pinned(h: i64) -> bool {
     (PINNED_BASE..PINNED_BASE + PINNED_SLOTS as i64).contains(&h)
 }
 
-/// ハンドルの値の表。`Vec<Value>`（アリーナの欄）として読み書きでき（`Deref`）、ハンドルで引く `get` / `get_mut` / 添字は
-/// 留め置きの欄も引く。
+/// ハンドルの値の表。`Vec<Value>`（アリーナのスロット）として読み書きでき（`Deref`）、ハンドルで引く `get` / `get_mut` / 添字は
+/// 留め置きのスロットも引く。
 ///
 /// メンバー:
-/// - `vals`（`Vec<Value>`）: アリーナの欄（ハンドル = 位置）
-/// - `pinned`（`Box<[ManuallyDrop<Value>]>`・`PINNED_SLOTS` 個）: 留め置きの欄（ハンドル = `PINNED_BASE` + 位置）。捨てない
+/// - `vals`（`Vec<Value>`）: アリーナのスロット（ハンドル = 位置）
+/// - `pinned`（`Box<[ManuallyDrop<Value>]>`・`PINNED_SLOTS` 個）: 留め置きのスロット（ハンドル = `PINNED_BASE` + 位置）。捨てない
 ///
 /// 関数:
-/// - [`Self::with_capacity`]: 空の表（留め置きの欄は `None`）
-/// - [`Self::get`] / [`Self::get_mut`]: ハンドルで引く（`get_mut` は留め置きの欄を返さない）
-/// - [`Self::pin_alias`]: 留め置きの欄に要素を指す値を書き、生成コードが書き換える `InstRef` の欄のポインタを返す
+/// - [`Self::with_capacity`]: 空の表（留め置きのスロットは `None`）
+/// - [`Self::get`] / [`Self::get_mut`]: ハンドルで引く（`get_mut` は留め置きのスロットを返さない）
+/// - [`Self::pin_alias`]: 留め置きのスロットに要素を指す値を書き、生成コードが書き換える `InstRef` のスロットのポインタを返す
 ///
 /// 例:
 /// ```ignore
@@ -52,7 +52,7 @@ pub(crate) struct Arena {
 }
 
 impl Arena {
-    /// `n` 個分の欄を確保した空の表。
+    /// `n` 個分のスロットを確保した空の表。
     pub(crate) fn with_capacity(n: usize) -> Arena {
         Arena {
             vals: Vec::with_capacity(n),
@@ -60,7 +60,7 @@ impl Arena {
         }
     }
 
-    /// ハンドル `i` の値（アリーナの欄か留め置きの欄）。どちらでもなければ `None`。
+    /// ハンドル `i` の値（アリーナのスロットか留め置きのスロット）。どちらでもなければ `None`。
     ///
     /// 例: `st.arena.get(h as usize)`
     #[inline(always)]
@@ -71,7 +71,7 @@ impl Arena {
         }
     }
 
-    /// [`Self::get`] の外れた道（留め置きの欄）。
+    /// [`Self::get`] の外れた道（留め置きのスロット）。
     #[cold]
     #[inline(never)]
     fn get_pinned(&self, i: usize) -> Option<&Value> {
@@ -79,8 +79,8 @@ impl Arena {
         self.pinned.get(k).map(|v| &**v)
     }
 
-    /// アリーナの欄 `i` を書き換えるための参照。⚠ 留め置きの欄は返さない（欄は要素を指す写しで、書き換えると要素の参照の数が
-    /// 合わなくなる）。書き換える道（作りたての値を取り出す・C の書き戻し）へ留め置きの欄が来るのは生成コードの誤り。
+    /// アリーナのスロット `i` を書き換えるための参照。⚠ 留め置きのスロットは返さない（スロットは要素を指すコピーで、書き換えると要素の参照の数が
+    /// 合わなくなる）。書き換える道（作りたての値を取り出す・C の書き戻し）へ留め置きのスロットが来るのは生成コードの誤り。
     ///
     /// 例: `if let Some(slot) = st.arena.get_mut(h as usize) { *slot = v; }`
     #[inline]
@@ -89,11 +89,11 @@ impl Arena {
         self.vals.get_mut(i)
     }
 
-    /// 留め置きの欄 `slot` に `first` を指す値（参照の数を数えない写し）を書き、その値の中の `InstRef` の欄のポインタを返す。
-    /// 生成コードはそのポインタへ要素のブロックのポインタを書いて、欄の値を周ごとの要素に替える（`InstRef` はブロックのポインタ 8 バイト・`repr(transparent)`）。
+    /// 留め置きのスロット `slot` に `first` を指す値（参照の数を数えないコピー）を書き、その値の中の `InstRef` のスロットのポインタを返す。
+    /// 生成コードはそのポインタへ要素のブロックのポインタを書いて、スロットの値を周ごとの要素に替える（`InstRef` はブロックのポインタ 8 バイト・`repr(transparent)`）。
     ///
     /// # Safety
-    /// 欄の値を読む間、欄が指すインスタンス（`first` と、後でポインタに書かれる要素）をほかの参照が生かしていること。
+    /// スロットの値を読む間、スロットが指すインスタンス（`first` と、後でポインタに書かれる要素）をほかの参照が生かしていること。
     ///
     /// 例: `let addr = unsafe { st.arena.pin_alias(k, &refs[0]) };`
     pub(crate) unsafe fn pin_alias(&mut self, slot: usize, first: &crate::interpreter::value::InstRef) -> *mut *mut u64 {

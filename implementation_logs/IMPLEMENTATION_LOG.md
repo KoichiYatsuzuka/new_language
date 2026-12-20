@@ -6462,7 +6462,7 @@ tuple_decls / kw_calls / n_cells
 
 ### 2. 手法 — ⚠ 起票時の「`ChunkBuilder` 部分構造体へ」は**採らなかった**
 
-起票時の手法欄は「`ChunkBuilder` 部分構造体へ」だったが、それでは
+起票時の手法スロットは「`ChunkBuilder` 部分構造体へ」だったが、それでは
 **`into_chunk` の逐語 move は消えず、`ChunkBuilder::build()` の中へ引っ越すだけ**になる
 （Rust は構造体 A → 構造体 B のフィールド移送を無償にはできない）。
 

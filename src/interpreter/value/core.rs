@@ -1,4 +1,4 @@
-// value/core.rs — Value 列挙型(全実行時値のユニオン)・CsObjectData・deep_clone ヘルパー・impl Value・ExecResult(制御フロー信号)・クラスの定義の印。
+// value/core.rs — Value 列挙型(全実行時値のユニオン)・CsObjectData・deep_clone ヘルパー・impl Value・ExecResult(制御フロー信号)・クラスの定義のフラグ。
 // ⚠ クラスの同一性（以前の通し番号 class_id）は value/class_ptr.rs の `ClassPtr`（object_memory_plan.md 2-1）。
 
 use {
@@ -16,10 +16,10 @@ use crate::shared_text::SharedText;
 /// private / protected のメンバーを持つ Arrow のクラスが、このプロセスで 1 つでも定義されたか（copy_alloc_speed_plan.md 7-3）。
 ///
 /// ⚠ 今は誰も読まない（object_memory_plan.md 3-26・D-26: `getattr` などは文脈を見ずに public のメンバーだけを見るので、生成コードは
-///   メソッドの文脈を切り替えない）。古い `.arc` が実行時の表の欄 22（と field 129）から読み、立っていれば直接呼び出しを
-///   `ar_enter_method_ctx` で包むので、印と欄は残す。
+///   メソッドの文脈を切り替えない）。古い `.arc` が実行時の表のエントリ 22（と field 129）から読み、立っていれば直接呼び出しを
+///   `ar_enter_method_ctx` で包むので、フラグとスロットは残す。
 /// 以前: 実行時の文脈（`Interpreter::class_context`）を読むアクセスの検査は public でないメンバーを見るときだけだったので、
-///   この印が立っていない間は文脈の切り替えを省いていた。
+///   このフラグが立っていない間は文脈の切り替えを省いていた。
 /// ⚠ 立てるのは [`note_class_access`] の 1 か所（クラスの定義 `exec_class_def`）。一度立てたら戻さない。
 /// ⚠ 文脈を読む所はほかに、ネストした関数の `owner_class`・タスクのクラスの文脈・`Self`（`LoadSelfClass`）があるが、
 ///   どれもコンパイル済みコードの中には現れない（クロージャ・`async`・`Self` は適格でない）。VM の関数・メソッドの文脈は
@@ -33,7 +33,7 @@ pub fn restricted_members_exist() -> bool {
     RESTRICTED_MEMBERS.load(Ordering::Relaxed)
 }
 
-/// クラスを定義したときに呼ぶ: public でないメンバー（フィールド・メソッド・trait から受けたフィールド）があれば印を立てる。
+/// クラスを定義したときに呼ぶ: public でないメンバー（フィールド・メソッド・trait から受けたフィールド）があればフラグを立てる。
 /// 戻り値は「この呼び出しで初めて立てたか」。
 pub fn note_class_access(field_access_empty: bool, method_access_empty: bool) -> bool {
     if field_access_empty && method_access_empty {
@@ -45,8 +45,8 @@ pub fn note_class_access(field_access_empty: bool, method_access_empty: bool) ->
 /// `__copy__` を持つ Arrow のクラスが、このプロセスで 1 つでも定義されたか（copy_alloc_speed_plan.md 7-7）。
 ///
 /// 読むだけの関数の `let` 仮引数へ `mut` の値を写さずに渡せるのは、値のクラスが `__copy__` を持たないとき
-/// （`Interpreter::has_copy_hook`・持つなら今までどおり `__copy__` を呼ぶ）。コンパイル済みコードはこの印が立っていない
-/// 間だけ、値を見ずに写さないと決める（印が立っていればコールバックが値ごとに確かめる）。
+/// （`Interpreter::has_copy_hook`・持つなら今までどおり `__copy__` を呼ぶ）。コンパイル済みコードはこのフラグが立っていない
+/// 間だけ、値を見ずに写さないと決める（フラグが立っていればコールバックが値ごとに確かめる）。
 /// ⚠ 立てるのはクラスの定義（`exec_class_def`）の 1 か所。一度立てたら戻さない。生成コードはポインタを
 ///   `ArCallbacks::copy_hooks` から読む。
 pub static COPY_HOOKS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -82,7 +82,7 @@ pub fn note_class_copy_hook(has_copy: bool) {
 /// - `NativeFunction`: natively compiled function loaded from a shared library
 ///
 /// ⚠ 並びは種類の 1 バイトを先頭に置き、中身を 8 バイト目からにする（`#[repr(u8)]`・32 バイト）。VM（`ScalarImg`・`CallFrame` の
-///   積み方・`Option<Value>` の空の印）と欄の大きさはこの並びに頼る（`vm/run/scalar_ops.rs` と `value/instance.rs` の大きさの照合）。
+///   積み方・`Option<Value>` の空のフラグ）とスロットの大きさはこの並びに頼る（`vm/run/scalar_ops.rs` と `value/instance.rs` の大きさの照合）。
 ///   以前は既定の並びで、`String` を持つ種類が 3 つ（`Type` / `Trait` / `Protocol`）あったので偶然この形だった。`Trait` / `Protocol` を
 ///   型記述子にしたら（object_memory_plan.md 3-20 の ⅲ）`String` が 1 つになり、rustc が `String` の空きの値に種類を詰める 24 バイトの並びに
 ///   変えた（照合がコンパイルの誤りで止めた）。⇒ 偶然に頼らず固定する。
@@ -179,7 +179,7 @@ pub enum Value {
     Namespace(ShRc<crate::interpreter::value::NamespaceData>),
     /// PyO3 経由で保持する Python オブジェクトへの参照。
     /// tl 側では不透明（opaque）な値として扱われる。
-    /// ⚠ 写し 1 つが CPython の参照 1 つ（`PyObjHandle` の doc・pandas_import_plan.md の D-5）。`Arc` で共有しない。
+    /// ⚠ コピー 1 つが CPython の参照 1 つ（`PyObjHandle` の doc・pandas_import_plan.md の D-5）。`Arc` で共有しない。
     PyObject(PyObjHandle),
     /// ファイルオブジェクト。`open()` 組み込み関数が返す。
     /// メソッド（read / read_line / read_letter / write / write_line）で読み書きを行う。
@@ -333,11 +333,11 @@ fn deep_clone_group(g: &Rc<super::FnGroup>) -> Rc<super::FnGroup> {
     Rc::new(super::FnGroup { members })
 }
 
-/// 関数の値の深い写し（ほかの値と `Rc` を共有しない）。スレッドへ送る `deep_clone` と、共有中の関数のスレッドごとの写し
+/// 関数の値のディープコピー（ほかの値と `Rc` を共有しない）。スレッドへ送る `deep_clone` と、共有中の関数のスレッドごとの写し
 /// （`thread_values`）が使う。
 ///
 /// - `keep_return_type`: 戻り値の型の文字列を写すか（`deep_clone` の単独の関数は写さない・多重定義は写す: 以前のまま）
-/// - `receiver`: 束縛メソッドの受け手の写し方（`deep_clone` は深く写す・スレッドごとの写しは共有中の受け手を指す）
+/// - `receiver`: 束縛メソッドの受け手の写し方（`deep_clone` は深く写す・スレッドごとのコピーは共有中の受け手を指す）
 ///
 /// 例: `let f2 = copy_fn_value(&f, false, Value::deep_clone);`
 pub(crate) fn copy_fn_value(rc: &FnValue, keep_return_type: bool, receiver: fn(&Value) -> Value) -> FnValue {
@@ -372,7 +372,7 @@ pub(crate) fn copy_fn_value(rc: &FnValue, keep_return_type: bool, receiver: fn(&
     }
 }
 
-/// 共有中の関数のスレッドごとの写しで、束縛メソッドの受け手を写さずに指してよいか（共有中の印を持てる値）。持てない値は写す。
+/// 共有中の関数のスレッドごとのコピーで、束縛メソッドの受け手を写さずに指してよいか（共有中のフラグを持てる値）。持てない値は写す。
 fn kept_receiver(v: &Value) -> Value {
     match v {
         Value::Instance(_) | Value::List(_) | Value::Dict(_) | Value::Set(_) | Value::Str(_) | Value::Tuple(_)
@@ -381,7 +381,7 @@ fn kept_receiver(v: &Value) -> Value {
     }
 }
 
-/// 共有中の関数の値のスレッドごとの写し（`thread_values`）。受け手は写さずに指す（印は [`ThreadCopy::mark_kept`] が立てる）。
+/// 共有中の関数の値のスレッドごとのコピー（`thread_values`）。受け手は写さずに指す（フラグは [`ThreadCopy::mark_kept`] が立てる）。
 impl ThreadCopy for FnValue {
     fn thread_copy(&self) -> Self {
         copy_fn_value(self, false, kept_receiver)
@@ -447,7 +447,7 @@ pub fn deep_clone_captured_env(
                 CapturedVar::Mutable(cell) => {
                     CapturedVar::Mutable(Rc::new(RefCell::new(cell.borrow().deep_clone())))
                 }
-                // 印は値を持たない（name_scope_plan.md の 3-3）。組は関数の値の側で複製する（`deep_clone_group`）。
+                // フラグは値を持たない（name_scope_plan.md の 3-3）。組は関数の値の側で複製する（`deep_clone_group`）。
                 CapturedVar::SelfFn => CapturedVar::SelfFn,
                 CapturedVar::Sibling(j) => CapturedVar::Sibling(*j),
             };
@@ -554,7 +554,7 @@ impl Value {
             Value::Instance(rc) => {
                 let b = rc.borrow();
                 // raw ブロックは POD なので写すだけ（クラスの型記述子・flags・raw フィールドすべて保持。写したクラスも同じ型記述子）
-                // クラスは型記述子ごとに 1 回だけ写す（同じ深い写しの会の中では同じ写し・open_bugs.md #81）
+                // クラスは型記述子ごとに 1 回だけ写す（同じディープコピーの会の中では同じコピー・open_bugs.md #81）
                 Value::Instance(InstRef::new(InstanceData::copy_mapped(&b, b.class().deep_clone_rc(), |v| v.deep_clone())))
             }
             // ⚠ **`Rc` を clone してはいけない**（#45 / #15）。中身を複製して独立した `Rc` を作る（`copy_fn_value`）。
@@ -567,11 +567,11 @@ impl Value {
                 let vals = b.values.iter().map(|v| v.deep_clone()).collect();
                 // ⚠⚠ **中断中の本体は複製できない**（bug_fix.md B13）。実行中のフレームには
                 //    意味のある複製が無い（CPython も generator の deepcopy を拒否する）。
-                //    `deep_clone` はエラーを返せないので**印だけ付けて最初の取り出しで落とす**。
-                //    印が無いと「黙って枯渇したジェネレータ」になり 🔴 サイレントに空を返す。
+                //    `deep_clone` はエラーを返せないので**フラグだけ付けて最初の取り出しで落とす**。
+                //    フラグが無いと「黙って枯渇したジェネレータ」になり 🔴 サイレントに空を返す。
                 //    CPython の反復子（2-4）も同じ（取り出し途中の生成器は写せない）。`enumerate` / `zip`（3-7）も、元の反復子と
                 //    位置を共有しているので同じ。
-                // Arrow の反復子のインスタンス（#46）も同じ（位置はインスタンスの中にあり、写しと元が別々に進むと食い違う）
+                // Arrow の反復子のインスタンス（#46）も同じ（位置はインスタンスの中にあり、コピーと元が別々に進むと食い違う）
                 let poisoned = b.producer.is_some() || b.py_iter.is_some() || b.pairs.is_some() || b.obj_iter.is_some();
                 Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState {
                     values: vals,
@@ -596,7 +596,7 @@ impl Value {
                 Value::Namespace(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
                     name: rc.name.clone(),
                     members,
-                    // ⚠ 名前の集合は複製する（#15・`Arc` になった後も、写しは元と別の集合）。大域の添字は
+                    // ⚠ 名前の集合は複製する（#15・`Arc` になった後も、コピーは元と別の集合）。大域の添字は
                     //   ワーカーでも同じ（`install_task_globals`）。
                     live: rc.live.as_ref().map(|l| match l {
                         NsLive::Globals(g, names) => NsLive::Globals(*g, Arc::new((**names).clone())),
@@ -638,7 +638,7 @@ impl Value {
             Value::Protocol(s) => Value::Protocol(*s),
             Value::AsyncStatusVal(s) => Value::AsyncStatusVal(s.clone()),
             Value::JsProcFn(d) => Value::JsProcFn(d.clone()),
-            // 中の AST（文字列リテラルの箱など）も作り直す（`template_subst::unshare_stmts`・7-21）
+            // 中の AST（文字列リテラルのボックスなど）も作り直す（`template_subst::unshare_stmts`・7-21）
             Value::Code(rc) => Value::Code(crate::interpreter::value::ShRc::new(crate::template_subst::unshare_code(rc))),
             Value::Meta(rc) => Value::Meta(crate::interpreter::value::ShRc::new(MetaValue {
                 decl: Rc::new(crate::template_subst::unshare_stmt(&rc.decl)),

@@ -60,7 +60,7 @@ fn inside() -> None:
     except TypeError as err:
         note("function", str(err))
 
-# ── `mut` なら受けられる（中身は同じ物を指す）・インスタンスの欄の中は見ない ──
+# ── `mut` なら受けられる（中身は同じ物を指す）・インスタンスのスロットの中は見ない ──
 fn allowed() -> None:
     mut obj = pm.box()
     mut xs: list[Any] = [1, obj]

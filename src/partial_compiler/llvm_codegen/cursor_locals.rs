@@ -3,21 +3,21 @@
 // `mut cur: Option[Node] = head` と `while cur is not None: total += cur.val; cur = cur.next` の `cur` を、ポインタで持つローカル
 // （`owned_locals.rs` の [`AddrLocal`]・`al` は持っているポインタか null・`var` は速い道なら 0）で持つ:
 // - 宣言: 初期化式（素の名前）を評価してブロックを借り（`CB_INST_BLOCK`・クラスが表のとおりなら）、`CB_COPY_FOR_STORE` で写したブロックを持つ
-//   （`mut` の束縛は写す。名前の値は名前が持つので、格納の写しもいつも写す。どちらも `deep_copy_unfrozen`・不変の印を外す）。写しの
-//   クラスの 8 バイトを置き場 `%_cwN` に覚える。ブロックが取れなければ（`None`・別のクラス・誤りが積まれた）今までの束縛（`CB_BIND_VALUE`）で
+//   （`mut` の束縛は写す。名前の値は名前が持つので、格納のコピーもいつも写す。どちらも `deep_copy_unfrozen`・不変のフラグを外す）。コピーの
+//   クラスの 8 バイトを領域 `%_cwN` に覚える。ブロックが取れなければ（`None`・別のクラス・誤りが積まれた）今までの束縛（`CB_BIND_VALUE`）で
 //   ハンドルを `var` に入れ、ポインタは null
 // - `cur.f`（数のフィールド）の読み書き: ポインタで持つローカルと同じ（`BlockSrc::Owned`）
 // - `cur is None` / `cur is not None`: ポインタが空でなければ `None` でない、ポインタが空で `var` が 0 なら `None`、ほかは今までの `CB_IS_TYPE_IC`
 //   （`field_views.rs` の [`GenCtx::gen_view_is_type`]・`AddrLocal` の `nullable`）
-// - `cur = cur.g`（`g` は `Option[C]` などの札つきの欄か、`C` の子のインスタンスの欄）: VM の再代入（`reassign_keeps` の (a)）が写さない
-//   形だけをポインタで行う。今のブロックの参照の数がちょうど 1（このローカルだけが持つ）で欄が初期化済み・読みの借用が無く、欄の値が `None` なら
-//   今のブロックを手放してポインタを空にする。子のインスタンスで、クラスの 8 バイトが覚えた値と同じで参照の数がちょうど 1（今のブロックの欄だけが持つ）なら、
-//   子の参照を 1 つ足して置き場へ入れ、今のブロックを手放す（欄が子を手放すので子の数は 1 に戻る）。ほかは今のブロックをアリーナへ移し
+// - `cur = cur.g`（`g` は `Option[C]` などのタグ付きのスロットか、`C` の子のインスタンスのスロット）: VM の再代入（`reassign_keeps` の (a)）が写さない
+//   形だけをポインタで行う。今のブロックの参照の数がちょうど 1（このローカルだけが持つ）でスロットが初期化済み・読みの借用が無く、スロットの値が `None` なら
+//   今のブロックを手放してポインタを空にする。子のインスタンスで、クラスの 8 バイトが覚えた値と同じで参照の数がちょうど 1（今のブロックのスロットだけが持つ）なら、
+//   子の参照を 1 つ足して領域へ入れ、今のブロックを手放す（スロットが子を手放すので子の数は 1 に戻る）。ほかは今のブロックをアリーナへ移し
 //   （`CB_OBJ_GIVE_HANDLE`）、`var` にそのハンドルを入れて今までの再代入（`CB_GET_ATTR_IC` → `CB_REASSIGN_VALUE`）。以後このローカルは
 //   ハンドルで持つ（ポインタは空のまま）
 //
 // 当てはまる変数（[`GenCtx::cursor_local_candidates`]）: 宣言が 1 つだけ（仮引数・`for` の変数・入れ子の関数の中も数える）の
-// `mut x: T = 名前` で、`T` が `C` か `Option[C]`（`C` は欄を持つこのモジュールのクラスで `__copy__` を持たない）、ほかに現れるのが全部
+// `mut x: T = 名前` で、`T` が `C` か `Option[C]`（`C` はスロットを持つこのモジュールのクラスで `__copy__` を持たない）、ほかに現れるのが全部
 // `x.f` / `x.f = v` / `x.f op= v`（`f` はポインタから読める数のフィールド）・`x is None` / `x is not None`・`x = x.g` のもの。入れ子の関数・`gen`・
 // `async` の本体に現れたら外す。
 
@@ -173,8 +173,8 @@ impl<'a> GenCtx<'a> {
         out
     }
 
-    /// クラス `class` のフィールド `g` が、`x = x.g` をポインタでたどれる欄なら (slot, ブロックの先頭からの位置, 札つきの欄か): `class` の子の
-    /// インスタンスの欄（`SlotKind::Inst`）か、宣言の型が `class` のインスタンスを受ける札つきの欄（`Option[C]`・`Any` など・値は実行時に札で見る）。
+    /// クラス `class` のフィールド `g` が、`x = x.g` をポインタでたどれるスロットなら (slot, ブロックの先頭からの位置, タグ付きのスロットか): `class` の子の
+    /// インスタンスのスロット（`SlotKind::Inst`）か、宣言の型が `class` のインスタンスを受けるタグ付きのスロット（`Option[C]`・`Any` など・値は実行時にタグで見る）。
     ///
     /// 例: `class Node: mut next: Option[Node]` の `cursor_step_slot("Node", "next")` は `Some((1, <位置>, true))`
     pub(super) fn cursor_step_slot(&self, class: &str, g: &str) -> Option<(usize, usize, bool)> {
@@ -214,7 +214,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{cnull} = icmp eq ptr {c}, null"));
         self.br_cond(&cnull, &b_slow, &b_fast);
 
-        // 写しを置き場へ（変数は 0）。クラスの 8 バイトを覚える（`x = x.g` の子と照らす）
+        // コピーを領域へ（変数は 0）。クラスの 8 バイトを覚える（`x = x.g` の子と照らす）
         self.start_block(&b_fast);
         self.ec(&format!("store ptr {c}, ptr {al}"));
         self.store_val(Ty::Handle, "0", &var);
@@ -263,7 +263,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{onull} = icmp eq ptr {old}, null"));
         self.br_cond(&onull, &b_slow, &b_chk);
 
-        // 今のブロック: 欄が初期化済み・読みの借用が無い・参照の数がちょうど 1（共有中の印も無い）
+        // 今のブロック: スロットが初期化済み・読みの借用が無い・参照の数がちょうど 1（共有中のフラグも無い）
         self.start_block(&b_chk);
         let flp = self.block_flags_ptr(&old);
         let fl = self.fresh_reg();
@@ -286,7 +286,7 @@ impl<'a> GenCtx<'a> {
         let b_read = self.fresh_blk();
         self.br_cond(&ok, &b_read, &b_slow);
 
-        // 欄を読む: 札つきなら札で分け（`None` / インスタンス / ほか）、子のインスタンスの欄ならポインタ
+        // スロットを読む: タグ付きならタグで分け（`None` / インスタンス / ほか）、子のインスタンスのスロットならポインタ
         self.start_block(&b_read);
         let fp = self.fresh_reg();
         self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {old}, i64 {off}"));
@@ -310,7 +310,7 @@ impl<'a> GenCtx<'a> {
             self.br(&b_inst);
         }
 
-        // 子: クラスの 8 バイトが覚えた値と同じで、参照の数がちょうど 1（今のブロックの欄だけが持つ）
+        // 子: クラスの 8 バイトが覚えた値と同じで、参照の数がちょうど 1（今のブロックのスロットだけが持つ）
         self.start_block(&b_inst);
         let cls = self.load_block_class(&child);
         let want = self.fresh_reg();
@@ -327,7 +327,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{cok} = and i1 {same}, {cone}"));
         self.br_cond(&cok, &b_fast, &b_slow);
 
-        // 子を持ち、今のブロックを手放す（欄が子を手放し、子の数は 1 に戻る）
+        // 子を持ち、今のブロックを手放す（スロットが子を手放し、子の数は 1 に戻る）
         self.start_block(&b_fast);
         self.emit_rc(&child, HeapKind::Instance, 1);
         self.ec(&format!("store ptr {child}, ptr {}", al.al));

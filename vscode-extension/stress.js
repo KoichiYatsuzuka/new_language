@@ -11,7 +11,7 @@
 //                  miss に数えず `def none` に数える（以前は import 文そのものに飛んで「解決」していた・
 //                  VSIX_update_plan.md D）。そこで飛んでしまったら miss。
 //   tag   misses : `import[lang]` タグごとの最小フィクスチャで別名が索引に載らなかった件数。
-//   scope misses : test_fixtures/name_scope_cases.ar の印（`use:<name>=<label|none>`）どおりに、使っている位置の
+//   scope misses : test_fixtures/name_scope_cases.ar のフラグ（`use:<name>=<label|none>`）どおりに、使っている位置の
 //                  定義へ移動が見える宣言へ飛ぶか・見えない名前に hover も定義も出ないか（0 が正常・name_scope_plan.md の 2-3）。
 //                  ⚠ 宣言の位置しか見ない上の数え上げでは、使っている位置が別の宣言に結び付く誤りを数えられない。
 //                  例題が 1 本も無いタグ（実測: cpp-dll）はこれでしか守れない。

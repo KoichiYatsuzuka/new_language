@@ -12,7 +12,7 @@
 # 期待されるエラー:
 #   StaticTypeError  'bad' is declared 'function{let param1:Any}->int'
 #                    but initialized with 'function{let v:int}->int'
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/function_value_type_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/function_value_type_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn narrow(let v: int) -> int:

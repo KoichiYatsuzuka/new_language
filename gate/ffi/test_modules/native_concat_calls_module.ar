@@ -1,8 +1,8 @@
-# native_concat_calls_module.ar — 連結の部分にある、置き場へ書く `str` の関数の呼び出し（object_memory_plan.md 3-24 の ⅹⅷ）。
+# native_concat_calls_module.ar — 連結の部分にある、領域へ書く `str` の関数の呼び出し（object_memory_plan.md 3-24 の ⅹⅷ）。
 # gate/ffi/native_concat_calls.ar が読む。
 #
-# `str` を返す関数（`str_returns.rs` が置き場へ書かせる形）を連結の部分で呼ぶと、結果を一時の置き場へ書かせ、置き場を欄のポインタとして
-# 連結へ渡す（アリーナに積まない）。部分は左から評価し、誤りで抜けたら一時の置き場は空のまま放す。
+# `str` を返す関数（`str_returns.rs` が領域へ書かせる形）を連結の部分で呼ぶと、結果を一時領域へ書かせ、領域をスロットのポインタとして
+# 連結へ渡す（アリーナに積まない）。部分は左から評価し、誤りで抜けたら一時領域は空のまま放す。
 
 class Holder:
     mut name: str
@@ -18,7 +18,7 @@ fn checked(let i: int) -> str:
 fn wrap(let s: str) -> str:
     return "[" + s + "]"
 
-# 呼ばれた側が、連結の前の部分（欄）を書き換える
+# 呼ばれた側が、連結の前の部分（スロット）を書き換える
 fn bump(mut o: Holder) -> str:
     o.name = o.name + "+"
     return "b"
@@ -52,7 +52,7 @@ fn fmt(let n: int) -> list[str]:
         xs.append(f"{word(i)}:{i}")
     return xs
 
-# `return` の値（呼ぶ側の置き場へ書く本体の中）
+# `return` の値（呼ぶ側の領域へ書く本体の中）
 fn quoted(let i: int) -> str:
     return "'" + word(i) + "'"
 
@@ -60,7 +60,7 @@ fn quoted(let i: int) -> str:
 fn nested(let i: int) -> str:
     return wrap(word(i) + "x") + "!"
 
-# 連結の途中で誤り（一時の置き場は空のまま）
+# 連結の途中で誤り（一時領域は空のまま）
 fn fails_inside(let i: int) -> str:
     return "a" + checked(i) + "b"
 
@@ -73,7 +73,7 @@ fn caught(let n: int) -> list[str]:
             out.append("E" + str(e))
     return out
 
-# 前の部分の欄は、呼び出しの前の値
+# 前の部分のスロットは、呼び出しの前の値
 fn before_and_after(mut o: Holder) -> str:
     return o.name + bump(o) + o.name
 

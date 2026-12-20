@@ -2,14 +2,14 @@
 # （object_memory_plan.md D-5・3-1 の ⅲ）
 #
 # 3-1 の ⅲ で、要素の型がクラス・trait などの `list`（と `dict` の値）はインスタンスのブロックのポインタの並びで持つようにした。並びは
-# 作る所（リテラル・内包・型の付いた空の `[]`・戻り値・フィールド）で型検査が決め、連結・繰り返し・切り出し・写し・`sorted` は
+# 作る所（リテラル・内包・型の付いた空の `[]`・戻り値・フィールド）で型検査が決め、連結・繰り返し・切り出し・コピー・`sorted` は
 # 並びの種類を保つ。インスタンスでない値（`list[Any]` の写しへ入れた `str`・enum の値）を入れると `Value` の並びに広げて書く。
 # このテストは:
 # ① リテラル・型の付いた空の `[]`・内包・`return []`・フィールドの `list` を読み書きする（添字・負の添字・`append`・`pop`・
 #    切り出しへの代入・要素のフィールドの書き換え）
 # ② 連結・繰り返し・切り出し・`sorted`・`sort`・`reversed`・`in`・`==`・`for`
 # ③ 別のクラスが混ざる `list[trait]`・`list[Any]` の写しへ別の型を入れる・enum の `list`・`dict` の値
-# ④ 写す道（`let` の束縛・`freeze`・凍らせた値の `mut` の写し・非同期タスクへ送る写し）と、写さない道（`mut` の引数）
+# ④ 写す道（`let` の束縛・`freeze`・凍らせた値の `mut` のコピー・非同期タスクへ送るコピー）と、写さない道（`mut` の引数）
 from ...lib.check import check_eq
 
 trait Shape:
@@ -94,7 +94,7 @@ mut rev: list[P] = [P(1), P(2), P(3)]
 rev.sort(key=x_of, reverse=True)
 check_eq(xs_of(rev), [3, 2, 1], "sort in place")
 
-# ③ 別のクラスが混ざる trait の list・広い型の写し・enum・dict
+# ③ 別のクラスが混ざる trait の list・広い型のコピー・enum・dict
 let shapes: list[Shape] = [P(2), Sq(1.5)]
 mut area = 0.0
 for s in shapes:

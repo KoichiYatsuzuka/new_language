@@ -7,7 +7,7 @@
 #   （`-7 // -2` が 4・`7 % -2` が 1。CPython は 3・-1）。割る数が正の例題しか無かったので、どのゲートも見ていなかった。
 # ⚠ 計算する場所は 2 つある: `apply_binop`（ツリーウォーク・汎用）と VM の `int_binop_specialized`
 #   （関数の中の int 同士）。両方を通すため、最上位と関数の中の両方で確かめる。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/int_floor_div_mod.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/int_floor_div_mod.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

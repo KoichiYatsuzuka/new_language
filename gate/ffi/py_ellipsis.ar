@@ -4,7 +4,7 @@
 # （Arrow の `Ellipsis` と同じ値・py_ellipsis_value.ar）。
 # ⚠ 型を書いたスタブ本体（`def stub_typed(x: int) -> int: ...`）は CPython では `None` を返すので、
 #   戻り値の境界の検査が `FfiTypeError` にする（型スタブの注釈と違う値は通さない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_ellipsis.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_ellipsis.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

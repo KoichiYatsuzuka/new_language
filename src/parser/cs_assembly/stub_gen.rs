@@ -16,7 +16,7 @@ use super::*;
 ///
 /// The output format mirrors `stub_gen::generate_stub` but includes
 /// `"""summary"""` on the first body line of each class/method that has a doc entry.
-/// ⚠ `.ars` はどのブリッジで読むか分からないので cs-dll の判定で書く（印は出さない）。型は両方で同じ。
+/// ⚠ `.ars` はどのブリッジで読むか分からないので cs-dll の判定で書く（フラグは出さない）。型は両方で同じ。
 pub(crate) fn render_cs_ars_text(pa: &ParsedAssembly, docs: &HashMap<String, String>) -> String {
     let mut out   = String::new();
     let mut first = true;
@@ -40,7 +40,7 @@ pub(crate) fn render_cs_ars_text(pa: &ParsedAssembly, docs: &HashMap<String, Str
             out.push_str(&format!("trait {}{tparams}:\n", c.name));
         } else {
             let n = &c.name;
-            // ⚠ `->{n}` は付けない。旧・正規表現版拡張向けの印で Arrow の構文では
+            // ⚠ `->{n}` は付けない。旧・正規表現版拡張向けのフラグで Arrow の構文では
             //   なく、生成した `.ars` が読み返せなくなる
             //   （`partial_compiler::stub_gen::class_stub` の注記と同じ理由）。
             out.push_str(&format!("class {n}{tparams}{bases_str}:\n"));
@@ -154,7 +154,7 @@ pub(crate) fn generate_stubs(pa: &ParsedAssembly, bridge: CsBridge) -> Result<Ve
         // `__init__`: 公開のコンストラクタごとに 1 つ（5-1・実行時は引数の個数で選んで、この型で並べる）。
         // コンストラクタが無ければ（`static class`）引数の無いもの。
         // ⚠ 型検査は外部言語のクラスのコンストラクタの引数を見ない（`call_check.rs` の `arrow_class_names`）。
-        // ⚠ 未対応の印はメソッドの名前ごとに集める（`registry/builder.rs`）ので、全部のコンストラクタが未対応のときだけ
+        // ⚠ 未対応のフラグはメソッドの名前ごとに集める（`registry/builder.rs`）ので、全部のコンストラクタが未対応のときだけ
         //   付ける。1 つでも付けると、そのクラスは構築できなくなる（使えるコンストラクタがあっても）。未対応の個数で
         //   呼べば、実行時に「その個数の export が無い」か `decl_of` のエラーになる。
         if !c.is_interface {
@@ -338,7 +338,7 @@ fn split_type_args(s: &str) -> Vec<&str> {
 
 /// 未対応のメソッドの本体に、理由を書いた文字列（`FFI_UNSUPPORTED_MARK` で始まる docstring）を置く（2-1）。
 /// 型検査がそれを読み、使った箇所を静的エラーにする。
-/// ⚠ C/C++ の型スタブ（`parser/imports/cpp.rs`）はデコレータで印を付けるが、C# のスタブはクラスの本体として
+/// ⚠ C/C++ の型スタブ（`parser/imports/cpp.rs`）はデコレータでフラグを付けるが、C# のスタブはクラスの本体として
 ///   実行される（`exec_class_def` がメソッドのデコレータを適用する）ので、文字列のデコレータは置けない。
 ///   本体はブリッジへ呼び出しが行くので実行されない。
 fn mark_unsupported(stub: Stmt, reason: Option<String>) -> Stmt {

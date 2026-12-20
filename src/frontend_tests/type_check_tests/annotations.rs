@@ -412,7 +412,7 @@ fn dict_value_kinds_follow_the_static_value_type() {
     assert_eq!(list_kinds(src), vec![F64, I64, Val, Val]);
 }
 /// 2-9: 親の型を期待する所へ入れる `new_type` の値の式に、祖先までの段数（`as_base_steps`）が付くこと。
-/// 根の組み込みの型は 0、連鎖の途中の `new_type` と根のクラスは段数。最上位の `let` の右辺の段数を順に返す（印が無ければ `None`）。
+/// 根の組み込みの型は 0、連鎖の途中の `new_type` と根のクラスは段数。最上位の `let` の右辺の段数を順に返す（フラグが無ければ `None`）。
 fn as_base_steps_of(src: &str) -> Vec<Option<u8>> {
     let tokens = Lexer::new(src, "").tokenize();
     let stmts = Parser::new(tokens, None).parse_program().expect("parse error");

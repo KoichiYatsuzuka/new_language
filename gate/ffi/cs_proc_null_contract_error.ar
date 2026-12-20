@@ -7,7 +7,7 @@
 #
 # 実行には examples/interop/cs_probe/cs_probe.exe と cs_probe.dll が要る（build_cs_probe.ps1）。
 # 対になる正例: cs_proc_values.ar（`try` で捕まえる形）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/cs_proc_null_contract_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/cs_proc_null_contract_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[cs-proc] cs_probe as cp

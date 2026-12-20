@@ -60,7 +60,7 @@ fn accumulate(let n: int) -> int:
     acc -= V(1, [])
     return acc.x
 
-# 複合代入の結果は写し（別の値に `+=` しても元は変わらない）
+# 複合代入の結果はコピー（別の値に `+=` しても元は変わらない）
 fn keeps_other(let n: int) -> list[int]:
     mut a = V(n, [])
     let b = a

@@ -1,10 +1,10 @@
 # native_text_compare.ar — 文字列どうしの比べ・`in` を中身で行う形（object_memory_plan.md 3-24 の ⅹⅹ）。
 # コンパイルした関数（test_modules/native_text_compare_module.ar）の値を、同じ関数を VM で動かした値（下の `ref_*`）と比べる。
-# 一時の置き場を手放さないこと・2 回放さないことは scripts/obj_census.ps1 が数で見る。
+# 一時領域を手放さないこと・2 回放さないことは scripts/obj_census.ps1 が数で見る。
 import test_modules.native_text_compare_module as m
 from ..lib.check import check_eq
 
-# ── VM で動かす写し（test_modules/native_text_compare_module.ar と同じ本体） ──
+# ── VM で動かすコピー（test_modules/native_text_compare_module.ar と同じ本体） ──
 fn ref_word(let i: int) -> str:
     return "w" + str(i)
 
@@ -66,7 +66,7 @@ fn ref_containing(let needle: str, let hay: list[str]) -> list[str]:
             out.append("<" + h)
     return out
 
-# `str` を返す関数の呼び出し（一時の置き場）とハンドルの式
+# `str` を返す関数の呼び出し（一時領域）とハンドルの式
 fn ref_calls_and_handles(let n: int, let key: str, let up: str, let xs: list[str]) -> list[int]:
     mut by_call = 0
     mut by_handle = 0
@@ -85,7 +85,7 @@ fn ref_calls_and_handles(let n: int, let key: str, let up: str, let xs: list[str
 fn ref_call_raises(let i: int, let key: str) -> bool:
     return ref_checked(i) == key
 
-# 容器の `in`（比べで置き場になった名前のキー）
+# 容器の `in`（比べで領域になった名前のキー）
 fn ref_seen_twice(let ws: list[str], let st: set[str], let d: dict[str, int]) -> list[int]:
     mut a = 0
     mut b = 0
@@ -176,7 +176,7 @@ let st = {"c", "dd", "a"}
 let d = {"bb": 1, "x": 2}
 check_eq(m.seen_twice(ws, st, d), ref_seen_twice(ws, st, d), "keys of containers")
 check_eq(m.local_cmp(12), ref_local_cmp(12), "locals")
-# 長いループ（周ごとに置き場を作らない・放さない）
+# 長いループ（周ごとに領域を作らない・放さない）
 let many = ["k" + str(i % 17) for i in range(300)]
 check_eq(m.ordered_pairs(many), ref_ordered_pairs(many), "a long loop")
 check_eq(m.calls_and_handles(3000, "w77", "W77", many), ref_calls_and_handles(3000, "w77", "W77", many), "a long loop of calls")

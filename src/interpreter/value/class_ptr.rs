@@ -5,9 +5,9 @@
 // 生成コードはポインタを比べるだけでクラスを確かめる。
 //
 // ⚠ ポインタの先は `ClassValue`（`Rc` の中身）ではなく、別に作る `ClassDesc`。`ClassValue` は非同期タスクへ送るときに深い
-//   写しを作る（`ClassValue::deep_clone`・中に `Rc` / `Cell` を持つのでスレッドをまたいで共有できない）が、写しも元と同じ
-//   クラスでなければならない（以前は写しが同じ `class_id` を持っていた）。`ClassDesc` は作った後は変えない（`Sync`）ので、
-//   写しは同じ `ClassPtr` を持つ。
+//   コピーを作る（`ClassValue::deep_clone`・中に `Rc` / `Cell` を持つのでスレッドをまたいで共有できない）が、コピーも元と同じ
+//   クラスでなければならない（以前はコピーが同じ `class_id` を持っていた）。`ClassDesc` は作った後は変えない（`Sync`）ので、
+//   コピーは同じ `ClassPtr` を持つ。
 // ⚠ `ClassDesc` は**解放しない**（D-12）: 作るときに `Box::leak` する。IC のセルはクラスを生かさずにポインタを覚えるので、解放した
 //   ポインタを別のクラスが使い回すと、セルが誤って当たる。増えるのはクラスの数だけ（REPL の定義し直し・テンプレートの具体化）。
 // ⚠ 組み込みのクラス（`ValueError`・`Path` …）は大域を作るたびに `ClassValue` を作り直すので、鍵（名前）ごとに 1 つの型記述子を
@@ -22,20 +22,20 @@ use std::sync::{Mutex, OnceLock};
 ///
 /// メンバー:
 /// - `name_ptr` / `name_len`: 作ったときのクラスの名前（UTF-8・表示とデバッグ用。同一性には使わない・[`ClassDesc::name`]）
-/// - `flags`: `DESC_*` の印（組み込みか・並びを持つか・既定値の無いクラスか）
+/// - `flags`: `DESC_*` のフラグ（組み込みか・並びを持つか・既定値の無いクラスか）
 /// - `inst_flags`: インスタンスの flags（`INST_*` の u32・`InstanceData::new_empty` がブロックのバイト 16〜23 へ書く値の元）
-/// - `words` / `slots` / `ext`: ブロックの8 バイト単位の数・欄の数（raw レイアウトのクラスは 0）・接頭部の前の bit の並びの8 バイト単位の数
-/// - `slot_descs`: 欄の並び（`slots` 個の [`super::SlotDesc`]・空なら null）
+/// - `words` / `slots` / `ext`: ブロックの8 バイト単位の数・スロットの数（raw レイアウトのクラスは 0）・接頭部の前の bit の並びの8 バイト単位の数
+/// - `slot_descs`: スロットの並び（`slots` 個の [`super::SlotDesc`]・空なら null）
 /// - `ancestors` / `n_ancestors`: 先祖（基の trait・protocol・組み込みの例外の階層・`object`）の並び（`n_ancestors` 個の u64・空なら
 ///   null・[`ancestor_entry`] の形・object_memory_plan.md 3-20 の ⅳ・D-22）。`except E` は「E の型記述子か、先祖に E が載るか」で照らす
 /// - `builtin_index`: 組み込みの型記述子の表（[`builtin_desc_names`]）の番号 + 1（表に無ければ 0）
 ///
-/// 並びの欄（`inst_flags` から後）は `flags` に [`DESC_LAYOUT`] があるときだけ意味を持つ（`class` の定義で作った型記述子・
+/// 並びのスロット（`inst_flags` から後）は `flags` に [`DESC_LAYOUT`] があるときだけ意味を持つ（`class` の定義で作った型記述子・
 /// [`ClassPtr::new_class`]）。ほかの型記述子（組み込み・enum・`new_type` の包み・Python のクラスの包みなど）は並びを持たず、
 /// インスタンスはクラスから並びを求める。
 ///
 /// ⚠ 64 バイト境界に置く（下位 6 bit が 0）。IC のセルはポインタを詰めて覚える（[`ClassPtr::ic_key`]・型の判定の覚え）。
-/// ⚠ 並び（欄の順と大きさ）を変えたら、`.arc` の生成コードが出す型記述子も合わせ（`llvm_codegen::class_descs`・3-19 の ⅲ）、
+/// ⚠ 並び（スロットの順と大きさ）を変えたら、`.arc` の生成コードが出す型記述子も合わせ（`llvm_codegen::class_descs`・3-19 の ⅲ）、
 ///   `arc_format::OBJECT_LAYOUT` を上げる（古い DLL の型記述子を新しい並びで読まない）。
 #[repr(C, align(64))]
 #[derive(Debug)]
@@ -63,7 +63,7 @@ pub fn ancestor_entry(p: ClassPtr) -> u64 {
     }
 }
 
-/// [`ancestor_entry`] の、組み込みの型記述子の番号の印。
+/// [`ancestor_entry`] の、組み込みの型記述子の番号のフラグ。
 pub const ANCESTOR_BUILTIN: u64 = 1;
 
 /// 組み込みの型記述子の表の名前の並び（番号は位置・3-20 の ⅳ・D-23）: `object`・`Error` trait・組み込みの例外
@@ -90,7 +90,7 @@ pub fn builtin_desc_index(name: &str) -> Option<usize> {
 
 /// [`ClassDesc::flags`]: 組み込みのクラス（[`ClassPtr::builtin`] が作った）。
 pub const DESC_BUILTIN: u64 = 1;
-/// [`ClassDesc::flags`]: 並びの欄（`inst_flags` から後）を持つ（[`ClassPtr::new_class`]）。
+/// [`ClassDesc::flags`]: 並びのスロット（`inst_flags` から後）を持つ（[`ClassPtr::new_class`]）。
 pub const DESC_LAYOUT: u64 = 2;
 /// [`ClassDesc::flags`]: フィールドの既定値を持たない（空のインスタンスに格納する値が無い・3-19 の ⅳ で型記述子だけから作れる条件の 1 つ）。
 pub const DESC_NO_DEFAULTS: u64 = 4;
@@ -99,7 +99,7 @@ pub const DESC_TRAIT: u64 = 8;
 /// [`ClassDesc::flags`]: protocol の型記述子（`Value::Protocol`・インスタンスは無い・3-20 の ⅲ）。
 pub const DESC_PROTOCOL: u64 = 16;
 
-// SAFETY: 型記述子は作った後に書かない。ポインタの先（名前・欄の並び）も作った後に書かず、解放しない（`Box::leak` か DLL の定数）
+// SAFETY: 型記述子は作った後に書かない。ポインタの先（名前・スロットの並び）も作った後に書かず、解放しない（`Box::leak` か DLL の定数）
 unsafe impl Sync for ClassDesc {}
 unsafe impl Send for ClassDesc {}
 
@@ -137,7 +137,7 @@ impl ClassDesc {
         unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.name_ptr, self.name_len as usize)) }
     }
 
-    /// 欄の並び（`slot_descs` の `slots` 個・null なら空）。
+    /// スロットの並び（`slot_descs` の `slots` 個・null なら空）。
     pub fn slot_list(&self) -> &[super::SlotDesc] {
         if self.slot_descs.is_null() {
             return &[];
@@ -146,7 +146,7 @@ impl ClassDesc {
         unsafe { std::slice::from_raw_parts(self.slot_descs, self.slots as usize) }
     }
 
-    /// `class` の定義（名前 `name`・型記述子のほかを埋め終えたクラス）が作る型記述子と、印と並びが同じか（[`ClassPtr::new_class`] と
+    /// `class` の定義（名前 `name`・型記述子のほかを埋め終えたクラス）が作る型記述子と、フラグと並びが同じか（[`ClassPtr::new_class`] と
     /// 同じ値を持つか）。DLL の型記述子を `class` の定義に使ってよいかを決める（3-19 の ⅲ）。
     pub fn agrees_with(&self, name: &str, class: &super::ClassValue, ancestors: &[u64]) -> bool {
         let (flags, shape) = class_layout(class);
@@ -161,7 +161,7 @@ impl ClassDesc {
     }
 }
 
-/// `class` の定義の型記述子の印と並び（[`ClassPtr::new_class`] と [`ClassDesc::agrees_with`] の 1 つの定義）。
+/// `class` の定義の型記述子のフラグと並び（[`ClassPtr::new_class`] と [`ClassDesc::agrees_with`] の 1 つの定義）。
 fn class_layout(class: &super::ClassValue) -> (u64, super::InstanceShape) {
     let flags = DESC_LAYOUT | if class.field_defaults.is_empty() { DESC_NO_DEFAULTS } else { 0 };
     (flags, super::instance_shape(class))
@@ -195,7 +195,7 @@ pub(crate) fn with_module_descs<R>(globals: u32, descs: HashMap<String, usize>, 
 }
 
 /// 大域 `globals` で走る `class` の定義（名前 `name`・型記述子のほかを埋め終えたクラス）に、読み込み中の DLL の型記述子を使えるか。使えるのは、
-/// DLL が同じ名前の型記述子を出し、印と並びが同じで（[`ClassDesc::agrees_with`]）、まだどの定義も使っていないとき。
+/// DLL が同じ名前の型記述子を出し、フラグと並びが同じで（[`ClassDesc::agrees_with`]）、まだどの定義も使っていないとき。
 /// `ancestors` は `class` の先祖の並び（[`ClassPtr::new_class`] に渡すものと同じ・3-20 の ⅳ）。
 pub(crate) fn module_desc_for(globals: u32, name: &str, class: &super::ClassValue, ancestors: &[u64]) -> Option<ClassPtr> {
     let p = module_desc_named(globals, name)?;
@@ -249,7 +249,7 @@ pub fn is_claimed(addr: usize) -> bool {
 /// 例:
 /// ```ignore
 /// let a = ClassPtr::new_user("Vec3");
-/// let b = a;                         // 写しも同じクラス
+/// let b = a;                         // コピーも同じクラス
 /// assert_eq!(a, b);
 /// assert_ne!(a, ClassPtr::new_user("Vec3"));   // 同じ名前でも定義が違えば別のクラス
 /// assert_eq!(ClassPtr::builtin("ValueError"), ClassPtr::builtin("ValueError"));
@@ -264,7 +264,7 @@ impl ClassPtr {
         ClassPtr(Box::leak(Box::new(ClassDesc::named(name.as_ref(), 0))))
     }
 
-    /// `class` の定義で作るクラスの新しい型記述子（並びを持つ・3-19 の ⅰ）。`class` は型記述子のほかを埋め終えたクラス（型記述子の欄は見ない）。
+    /// `class` の定義で作るクラスの新しい型記述子（並びを持つ・3-19 の ⅰ）。`class` は型記述子のほかを埋め終えたクラス（型記述子のスロットは見ない）。
     /// 並びは [`super::instance_shape`] で求める（インスタンスの生成が型記述子から読む値と、クラスから求める値は同じ 1 つの関数）。
     /// `ancestors` は先祖の並び（[`ancestor_entry`] の形・3-20 の ⅳ）。
     pub fn new_class(name: impl AsRef<str>, class: &super::ClassValue, ancestors: &[u64]) -> ClassPtr {
@@ -331,8 +331,8 @@ impl ClassPtr {
         Self::builtin_with(key, DESC_BUILTIN | if protocol { DESC_PROTOCOL } else { DESC_TRAIT })
     }
 
-    /// 組み込みの型記述子の表（鍵 → 型記述子）を引き、無ければ印 `flags` で作る。
-    /// ⚠ 同じ鍵を違う印で引くのは誤り（組み込みのクラスと trait / protocol の名前は重ならない）。
+    /// 組み込みの型記述子の表（鍵 → 型記述子）を引き、無ければフラグ `flags` で作る。
+    /// ⚠ 同じ鍵を違うフラグで引くのは誤り（組み込みのクラスと trait / protocol の名前は重ならない）。
     fn builtin_with(key: &str, flags: u64) -> ClassPtr {
         static TABLE: OnceLock<Mutex<HashMap<String, ClassPtr>>> = OnceLock::new();
         let mut table = TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
@@ -378,7 +378,7 @@ impl ClassPtr {
         own == entry || self.0.ancestor_list().contains(&entry)
     }
 
-    /// 組み込みの型記述子の表の `index` 番の型記述子（[`builtin_desc_names`]・trait / protocol / クラスの印は名前から決める）。
+    /// 組み込みの型記述子の表の `index` 番の型記述子（[`builtin_desc_names`]・trait / protocol / クラスのフラグは名前から決める）。
     pub fn builtin_by_index(index: usize) -> Option<ClassPtr> {
         let name = *builtin_desc_names().get(index)?;
         Some(match name {

@@ -2,9 +2,9 @@ use super::*;
 use crate::interpreter::tests::run_interp;
 use crate::interpreter::value::ShRc;
 
-/// 共有中の値をほかのスレッドへ渡すための包み（中身は共有中の印を持つので、参照の数は原子的に増減する）。
+/// 共有中の値をほかのスレッドへ渡すための包み（中身は共有中のフラグを持つので、参照の数は原子的に増減する）。
 struct Sent<T>(T);
-// SAFETY: テストの中で、共有中の印を立てた値だけを包む
+// SAFETY: テストの中で、共有中のフラグを立てた値だけを包む
 unsafe impl<T> Send for Sent<T> {}
 
 /// プログラムの大域の値。
@@ -12,7 +12,7 @@ fn global(src: &str, name: &str) -> Value {
     run_interp(src).get_val(name).unwrap_or_else(|| panic!("{name} must exist"))
 }
 
-/// 共有していないジェネレータはどのスレッドの持ち物でもない。印を立てると、立てたスレッドが持ち主になり、ほかのスレッドが
+/// 共有していないジェネレータはどのスレッドの持ち物でもない。フラグを立てると、立てたスレッドが持ち主になり、ほかのスレッドが
 /// 使うと誤り（中身を借りずに判定する）。最後の参照をほかのスレッドで捨てるときは中身を捨てない。
 #[test]
 fn marking_a_generator_makes_this_thread_its_owner() {
@@ -40,7 +40,7 @@ fn marking_a_generator_makes_this_thread_its_owner() {
     assert!(matches!(g.borrow_mut().take_ready(), Some(Value::Int(1))));
 }
 
-/// ファイル・`AsyncManager`・`Signal`・`EventLoop` も、印を立てたスレッドの外では使えない（`ensure_attached`）。
+/// ファイル・`AsyncManager`・`Signal`・`EventLoop` も、フラグを立てたスレッドの外では使えない（`ensure_attached`）。
 #[test]
 fn thread_bound_values_in_a_shared_value_stay_with_their_owner() {
     use crate::interpreter::async_mgr::ensure_attached;
@@ -66,7 +66,7 @@ fn thread_bound_values_in_a_shared_value_stay_with_their_owner() {
     }
 }
 
-/// 名前空間に印を立てるとメンバーにも立つ。ほかのスレッドでも読める（写し・捨てるが原子的）。
+/// 名前空間にフラグを立てるとメンバーにも立つ。ほかのスレッドでも読める（コピー・捨てるが原子的）。
 #[test]
 fn a_shared_namespace_marks_its_members() {
     let mut members = std::collections::HashMap::new();
@@ -104,7 +104,7 @@ fn every_namespace_gets_its_own_id() {
     assert_ne!(b.id.get(), c.id.get());
 }
 
-/// `FrozenList` のレイアウト記述子に印を立てると、再構成用のクラスも共有中になる（ほかのスレッドは写しのクラスを使う）。
+/// `FrozenList` のレイアウト記述子にフラグを立てると、再構成用のクラスも共有中になる（ほかのスレッドはコピーのクラスを使う）。
 #[test]
 fn a_shared_frozen_list_marks_its_layout_class() {
     let items = match global("class P:\n    let x: int\n    let y: float\nlet ps = [P(1, 2.0), P(3, 4.0)]\n", "ps") {

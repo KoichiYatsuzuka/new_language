@@ -8,7 +8,7 @@
 #   3. 無ければ（短い方が尽きたら）長さで決める
 # ⚠ 以前は静的にも実行時にも誤り（`cannot compare 'tuple[int, int]' ...` / `unsupported operand types for 'Lt'`）だった。
 #   sorted / min / max でタプルを鍵にする形（python_builtins_plan.md の 3-2）の前提。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/seq_ordering.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/seq_ordering.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

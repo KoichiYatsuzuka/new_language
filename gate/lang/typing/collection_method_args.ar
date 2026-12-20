@@ -30,7 +30,7 @@
 # **存在しない**（`AttributeError: 'list' object has no method 'insert'`）。
 #
 # 弾かれる例は collection_method_args_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/collection_method_args.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/collection_method_args.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

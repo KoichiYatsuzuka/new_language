@@ -6,7 +6,7 @@
 // それは設計どおりツリーウォークが実行する（#10-d）。
 //
 // ⚠ **フォールバックは無い**（#33）。`None` を返すと呼び出し側は `VmForceError` で**停止する**。
-// ⇒ `bail()` は「ツリーウォークへ落とす印」ではなく「**まだ載せられていない印**」。
+// ⇒ `bail()` は「ツリーウォークへ落とすフラグ」ではなく「**まだ載せられていないフラグ**」。
 //
 // ⚠ 入口は 6 つあり、挙動は [`CompileMode`] から導く（#52）。**新しい入口を足すときは
 // バリアントを 1 つ足し、bool を並べない**。
@@ -158,7 +158,7 @@ struct Compiler {
     /// ⚠⚠ ここに入った名前の読みは `Op::Fail` に落とし、最上位と**同じ `NameError`**にする。
     released_for_targets: HashSet<String>,
     /// 今開いている `for` の変数（要素を共有している。`let x = <for の変数>` は写す・known_bugs.md #59）と、`for mut` か。
-    /// ⚠ 関数の枠の欄の可変性（`slot_mut`）はループ変数をいつも可変とみなす（`collect_nested_decls`）ので、入れ子の `fn` が捕まえるか
+    /// ⚠ 関数の枠のスロットの可変性（`slot_mut`）はループ変数をいつも可変とみなす（`collect_nested_decls`）ので、入れ子の `fn` が捕まえるか
     ///   の判定（`nested_fn_captures`）はこちらを見る（open_bugs.md #56）。
     for_targets: HashMap<String, bool>,
     /// ループ変数に取った名前の、関数の枠の slot（`for` の後で同じ名前を宣言し直すときに戻す・known_bugs.md #57）。
@@ -319,7 +319,7 @@ struct LoopCtx {
 ///
 /// - `id`: `try` の番号（`TryRange::id`）
 /// - `depth`: 本体の入口のオペランドの深さ
-/// - `open_at`: 今の範囲の始まり。`None` は閉じている間（本体から抜ける道の `finally` の写しの間・`emit_unwind_tries`）
+/// - `open_at`: 今の範囲の始まり。`None` は閉じている間（本体から抜ける道の `finally` のコピーの間・`emit_unwind_tries`）
 /// - `ranges`: 書いた範囲（`Chunk::try_ranges` の添字）。本体を閉じたら `body_last`、landing pad の位置が決まったら `handler` を書く
 #[derive(Clone)]
 struct TryBody {
@@ -339,7 +339,7 @@ enum TryKind {
     Handling,
 }
 
-/// 開いている `try` 1 つ分（#34/#37）: 本体（例外の表の範囲）か、例外の処理の中（実行時のハンドラのスタックに印が 1 つ積まれている）。
+/// 開いている `try` 1 つ分（#34/#37）: 本体（例外の表の範囲）か、例外の処理の中（実行時のハンドラのスタックにフラグが 1 つ積まれている）。
 #[derive(Clone)]
 struct TryEntry {
     kind: TryKind,
@@ -550,7 +550,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::GetAttrLocal2(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::SetAttrLocal(a0, _) => ([Some(*a0), None], [None, None]),
             Op::ForIter(a0, a1, _) | Op::ForIterPair(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
-            // 数の欄は 3 つ続き（`slot..slot + 3`）なので、いちばん上を範囲の検査に出す
+            // 数のスロットは 3 つ続き（`slot..slot + 3`）なので、いちばん上を範囲の検査に出す
             Op::ForRangePrep(a0, _) => ([Some(*a0 + 2), None], [None, None]),
             Op::ForRange(a0, a1, _) => ([Some(*a0 + 2), Some(*a1)], [None, None]),
             Op::SubscriptLocal(a0) => ([Some(*a0), None], [None, None]),

@@ -25,7 +25,7 @@
 # ⚠ 以前は値の同一性の側が int を f64 へ昇格していたため、
 #   `9007199254740993 == 9007199254740992.0` が真になる（2^53 超で精度が落ちる）
 #   **非可逆な等値**だった。今は昇格を式の側だけに閉じ込めてある。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/equality_numeric_promotion.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/equality_numeric_promotion.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

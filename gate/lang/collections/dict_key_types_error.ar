@@ -49,7 +49,7 @@
 #
 # ⚠ 読み取り・包含検査も同じエラーになる（`KeyError` や `False` ではない）。
 #   「書けないのに読むと『入っていない』と言われる」形にすると誤診を招くため。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/collections/dict_key_types_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/collections/dict_key_types_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 print("dict key error demo")

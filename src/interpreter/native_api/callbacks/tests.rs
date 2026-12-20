@@ -2,7 +2,7 @@ use super::*;
 use std::rc::Rc;
 
 /// field 85（copy_alloc_speed_plan.md 7-16）: 数値のフィールドの値のポインタ。返すのは IC が当たり（public）、スロットが
-/// 初期化済みで可変の印が立ち、種類どおりの `Int` / `Float` を持つときだけ。ポインタへ書いた値はフィールドの値になる。
+/// 初期化済みで可変のフラグが立ち、種類どおりの `Int` / `Float` を持つときだけ。ポインタへ書いた値はフィールドの値になる。
 /// `let` のフィールド・凍ったインスタンス・未初期化・種類の違い・private・空のセル・インスタンスでない・先に積まれた
 /// 誤りは空（生成コードは今までの道へ回る）。
 #[test]
@@ -56,12 +56,12 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
     let mut empty = 0u64;
     assert!(ptr(b, "hits", &mut empty, 0).is_null());
     assert!(ptr(TL_NONE, "hits", &mut hits, 0).is_null());
-    // 凍ったインスタンス（スロットの可変の印が倒れる）
+    // 凍ったインスタンス（スロットの可変のフラグが倒れる）
     let frozen = new_counter();
     crate::interpreter::Interpreter::freeze_instance(&frozen);
     let fh = push_handle(Value::Instance(frozen.clone()));
     assert!(ptr(fh, "hits", &mut hits, 0).is_null());
-    // 読み出しのポインタ（field 111・speed_plan.md 2-5）: 可変の印を見ない（`let` のフィールド・凍ったインスタンスも返す）。
+    // 読み出しのポインタ（field 111・speed_plan.md 2-5）: 可変のフラグを見ない（`let` のフィールド・凍ったインスタンスも返す）。
     // ほかの条件は同じ
     let read = |h: i64, name: &str, c: &mut u64, kind: i32| ar_num_field_read_ptr(h, name.as_ptr(), name.len() as i32, c, kind);
     assert_eq!(read(b, "hits", &mut hits, 0), ptr(b, "hits", &mut hits, 0));
@@ -85,7 +85,7 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
     assert!(matches!(field(&rc, 0), Some(Value::Int(12))));
 }
 
-/// field 84（copy_alloc_speed_plan.md 7-15）: 保存点まで巻き戻してから次の要素。反復の写しの要素は取り出して積み、
+/// field 84（copy_alloc_speed_plan.md 7-15）: 保存点まで巻き戻してから次の要素。反復のコピーの要素は取り出して積み、
 /// 元のリストは変わらない。保存点 -1 は巻き戻さない（field 17 と同じ）。終わり（`TL_STOP_ITER`）でも巻き戻す。
 #[test]
 fn iter_next_at_rewinds_and_takes_elements_from_the_copy() {
@@ -129,7 +129,7 @@ fn iter_next_at_rewinds_and_takes_elements_from_the_copy() {
 }
 
 /// field 87（copy_alloc_speed_plan.md 7-20）: 写す型は要素を全部アリーナへ積み、ハンドルの並び（ポインタと個数）を返す。
-/// 並びのハンドルは `push_value` と同じ（`None`・真偽値・小さい整数は決まったハンドル、ほかは順に新しい欄）で、要素は
+/// 並びのハンドルは `push_value` と同じ（`None`・真偽値・小さい整数は決まったハンドル、ほかは順に新しいスロット）で、要素は
 /// 入口のときのもの（後でリストを変えても並びの値は変わらない）。並びを field 84 で進めるのはエラー。写さない型（集合）は
 /// 個数 -1 で、field 84 が 1 つずつ取る。先に積まれた誤りがあれば `TL_NONE` と 0 個の並び。
 #[test]
@@ -201,10 +201,10 @@ fn iter_begin_pushes_every_element_and_returns_the_handle_run() {
     super::abort_native_call(outermost);
 }
 
-/// 並びの積み方（`push_run`・copy_alloc_speed_plan.md 7-21）: 空き欄へ直接書く種類（インスタンス・文字列・float・
+/// 並びの積み方（`push_run`・copy_alloc_speed_plan.md 7-21）: 空きエントリへ直接書く種類（インスタンス・文字列・float・
 /// 整数）も、`Value::clone` で写す種類（リスト）も、決まったハンドル（`None`・真偽値・小さい整数）を挟んで順に
-/// 新しい欄へ入り、アリーナの長さは積んだ数だけ伸びる。要素は同じもの（`Rc` は参照の数が 1 つ増え、欄を捨てると戻る）。
-/// 写しから積む型（タプル）は写しの要素を動かして積む。
+/// 新しいスロットへ入り、アリーナの長さは積んだ数だけ伸びる。要素は同じもの（`Rc` は参照の数が 1 つ増え、スロットを捨てると戻る）。
+/// 写しから積む型（タプル）はコピーの要素を動かして積む。
 #[test]
 fn iter_begin_writes_each_kind_into_its_own_slot() {
     use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
@@ -246,12 +246,12 @@ fn iter_begin_writes_each_kind_into_its_own_slot() {
     assert!(matches!(clone_value_at(run[6]), Value::Int(256)));
     assert!(matches!(clone_value_at(run[7]), Value::Int(-1)));
     assert!(matches!(clone_value_at(run[8]), Value::List(ref r) if crate::interpreter::ListRef::ptr_eq(r, &inner)));
-    // 参照の数は並びの分だけ 1 つ増える（`clone_value_at` の写しはもう捨ててある）
+    // 参照の数は並びの分だけ 1 つ増える（`clone_value_at` のコピーはもう捨ててある）
     assert_eq!(inst.strong_count(), inst_rc + 1);
     assert_eq!(crate::shared_text::SharedText::ref_count(&s), str_rc + 1);
     assert_eq!(inner.strong_count(), list_rc + 1);
     ar_iter_drop(it);
-    // 欄を捨てると戻る
+    // スロットを捨てると戻る
     with_state(|st| st.borrow_mut().arena.truncate(before as usize));
     assert_eq!(inst.strong_count(), inst_rc);
     assert_eq!(crate::shared_text::SharedText::ref_count(&s), str_rc);
@@ -305,7 +305,7 @@ fn expect_ret_unboxes_only_the_declared_type() {
     assert_eq!(take_error().as_deref(), Some("ValueError: raised inside the method"));
 }
 
-/// 欄へ直接作る形（speed_plan.md 2-34）は、値を渡して積む形（`push_handle`）と同じ: 決まった持ち手の値は積まず、ほかは新しい欄に
+/// スロットへ直接作る形（speed_plan.md 2-34）は、値を渡して積む形（`push_handle`）と同じ: 決まった持ち手の値は積まず、ほかは新しいスロットに
 /// 同じ値を 1 つ積む（持ち物は共有する）。
 #[test]
 fn values_built_in_place_are_pushed_like_handed_over_ones() {
@@ -343,7 +343,7 @@ fn values_built_in_place_are_pushed_like_handed_over_ones() {
         other => panic!("{other:?}"),
     });
     assert!(texts.iter().all(|t| &**t == literal && SharedText::ptr_eq(t, &texts[0])));
-    // 表 1 つ・欄 3 つ・ここで取り出した 3 つ
+    // 表 1 つ・スロット 3 つ・ここで取り出した 3 つ
     assert_eq!(SharedText::ref_count(&texts[0]), 7);
     assert!(take_error().is_none());
 
@@ -380,14 +380,14 @@ fn concatenation_in_one_call() {
     assert_eq!(shown(concat(-1, &[])), "");
     assert_eq!(shown(concat(a, &[])), "a");
     assert_eq!(shown(concat(h, &[lit("|"), handle(h)])), format!("{0}|{0}", shown(h)));
-    // 数がいくつあっても、部分の順どおり（数の置き場の読み直し）
+    // 数がいくつあっても、部分の順どおり（数の領域の読み直し）
     let many: Vec<ArTextPart> = (0..40i64).flat_map(|i| [int(i - 20), lit(","), float(i as f64 / 8.0), handle(e)]).collect();
     let want: String = (0..40i64).map(|i| format!("{},{:?}é", i - 20, i as f64 / 8.0)).collect();
     assert_eq!(shown(concat(-1, &many)), want);
     assert_eq!(shown(concat(a, &many)), format!("a{want}"));
     // 数の文字列でいちばん長いもの
     assert_eq!(shown(concat(a, &[float(-2.2250738585072014e-308), int(i64::MIN)])), "a-2.2250738585072014e-308-9223372036854775808");
-    // 長い文字列は置き場を通らない（数があっても・先頭でなくても・2-32）
+    // 長い文字列は領域を通らない（数があっても・先頭でなくても・2-32）
     let long = str_h(&"x".repeat(1 << 17));
     assert_eq!(shown(concat(long, &[handle(long)])).len(), 1 << 18);
     assert_eq!(shown(concat(-1, &[int(7), handle(long), int(8)])), format!("7{}8", "x".repeat(1 << 17)));
@@ -600,8 +600,8 @@ fn literal_method_arguments_answer_like_handles() {
     with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
 }
 
-/// 大域の読み（field 98・99・speed_plan.md 2-14）: 欄の番号をセルに覚え、覚えた欄の名前が違えば引き直す（非同期のスレッドの
-/// インタープリタは欄の並びが違いうる）。大域に無ければ組み込みの値、どちらにも無ければ `NameError`。
+/// 大域の読み（field 98・99・speed_plan.md 2-14）: スロットの番号をセルに覚え、覚えたスロットの名前が違えば引き直す（非同期のスレッドの
+/// インタープリタはスロットの並びが違いうる）。大域に無ければ組み込みの値、どちらにも無ければ `NameError`。
 #[test]
 fn globals_are_read_through_the_cell() {
     let mut interp = crate::interpreter::Interpreter::new();
@@ -623,7 +623,7 @@ fn globals_are_read_through_the_cell() {
     assert_ne!(found, 0);
     assert!(matches!(get(&mut cell, "n"), Value::Int(_)));
     assert_eq!(cell, found, "the slot is remembered");
-    // 覚えた番号が別の名前の欄を指していれば引き直す
+    // 覚えた番号が別の名前のスロットを指していれば引き直す
     cell = found - 1;
     assert!(matches!(get(&mut cell, "n"), Value::Int(v) if v == 1 << 40));
     assert_eq!(cell, found);
@@ -762,7 +762,7 @@ fn builtins_by_number_answer_like_the_ones_by_name() {
     with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
 }
 
-/// 真偽を 0 / 1 で返すコールバック（field 93・94・speed_plan.md 2-11）: 箱を作る演算（field 9）と同じ答えで、値を積まない。
+/// 真偽を 0 / 1 で返すコールバック（field 93・94・speed_plan.md 2-11）: ボックスを作る演算（field 9）と同じ答えで、値を積まない。
 /// `x is T` はクラスごとの答えを箇所のセルに覚え、別のクラスの値が来たら判定し直す。
 #[test]
 fn truth_callbacks_answer_like_the_boxed_operations() {
@@ -821,8 +821,8 @@ fn truth_callbacks_answer_like_the_boxed_operations() {
     with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
 }
 
-/// 作りたての値の束縛（field 56 の `FRESH_BIT`）は、値がいちばん上の欄にあればその場で行う（speed_plan.md 2-1）: 同じ欄の
-/// ハンドルを返し、欄は増えない。共有していない値は写さない。いちばん上でなければ今までどおり新しい欄に積む。
+/// 作りたての値の束縛（field 56 の `FRESH_BIT`）は、値がいちばん上のスロットにあればその場で行う（speed_plan.md 2-1）: 同じスロットの
+/// ハンドルを返し、スロットは増えない。共有していない値は写さない。いちばん上でなければ今までどおり新しいスロットに積む。
 #[test]
 fn binding_a_fresh_value_reuses_the_top_slot() {
     let mut interp = crate::interpreter::Interpreter::new();
@@ -835,13 +835,13 @@ fn binding_a_fresh_value_reuses_the_top_slot() {
         _ => panic!("a list"),
     };
 
-    // いちばん上・共有なし: 同じ欄・同じ物
+    // いちばん上・共有なし: 同じスロット・同じ物
     let h = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1)])));
     let (len, p) = (arena_len(), ptr_of(h));
     assert_eq!(ar_bind_value(deep | fresh, h), h);
     assert_eq!((arena_len(), ptr_of(h)), (len, p));
 
-    // いちばん上だが、ほかの物も持っている値: 写す（同じ欄に、別の物）
+    // いちばん上だが、ほかの物も持っている値: 写す（同じスロットに、別の物）
     let shared = crate::interpreter::ListRef::new(vec![Value::Int(2)]);
     let h = push_handle(Value::List(shared.clone()));
     let len = arena_len();
@@ -849,7 +849,7 @@ fn binding_a_fresh_value_reuses_the_top_slot() {
     assert_eq!(arena_len(), len);
     assert_ne!(ptr_of(h), shared.addr());
 
-    // いちばん上でない: 新しい欄（元の欄は触らない）
+    // いちばん上でない: 新しいスロット（元のスロットは触らない）
     let h = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(3)])));
     let _above = push_handle(Value::str("above"));
     let (len, p) = (arena_len(), ptr_of(h));
@@ -858,12 +858,12 @@ fn binding_a_fresh_value_reuses_the_top_slot() {
     assert_eq!(arena_len(), len + 1);
     assert_eq!(ptr_of(h), p);
 
-    // 作りたての印が無ければ必ず写す
+    // 作りたてのフラグが無ければ必ず写す
     let h = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(4)])));
     let bound = ar_bind_value(deep, h);
     assert_ne!(ptr_of(bound), ptr_of(h));
 
-    // 先に積まれた誤りがあれば何もしない（欄も取り出さない）
+    // 先に積まれた誤りがあれば何もしない（スロットも取り出さない）
     let h = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(5)])));
     let len = arena_len();
     set_native_error("ValueError: earlier".to_string());
@@ -873,7 +873,7 @@ fn binding_a_fresh_value_reuses_the_top_slot() {
     with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
 }
 
-/// 箱に入った数を取り出すコールバック（field 90〜92・speed_plan.md 2-10）: 種類どおりの値だけを取り出し、違う型は黙って
+/// ボックスに入った数を取り出すコールバック（field 90〜92・speed_plan.md 2-10）: 種類どおりの値だけを取り出し、違う型は黙って
 /// 変換せずに TypeError。値はアリーナに積まない。
 #[test]
 fn number_callbacks_take_only_values_of_the_static_type() {
@@ -1391,8 +1391,8 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
 }
 
 /// field 130（object_memory_plan.md 3-1 の ⅱ の ⑤）: `list[クラス]` の要素が全部表のとおりなら、要素をアリーナへ積まずに
-/// ブロックのポインタの並びと留め置きの欄を返す。欄の値は周ごとにポインタを書いた要素になり、巻き戻し・詰め直しで消えない。要素は入口の写しが
-/// 生かし、イテレータを捨てると参照の数が戻る。入れないとき（ほかの値が混ざる・空・欄が足りない・先に積まれた誤り）は field 87 と同じ。
+/// ブロックのポインタの並びと留め置きのスロットを返す。スロットの値は周ごとにポインタを書いた要素になり、巻き戻し・詰め直しで消えない。要素は入口のコピーが
+/// 生かし、イテレータを捨てると参照の数が戻る。入れないとき（ほかの値が混ざる・空・スロットが足りない・先に積まれた誤り）は field 87 と同じ。
 #[test]
 fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
     use crate::interpreter::value::{ClassPtr, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData, RawLayout, direct_field_info};
@@ -1430,17 +1430,17 @@ fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
     assert_eq!((out[1], out[3]), (3, PINNED_BASE), "the first pinned slot");
     assert_ne!(out[2], 0);
     assert_eq!(len(), before, "nothing is pushed");
-    // 並びは要素のブロックのポインタ。要素は写しが 1 つずつ生かす
+    // 並びは要素のブロックのポインタ。要素はコピーが 1 つずつ生かす
     // SAFETY: 並びは `iter_drop` まで動かない
     let ptrs = unsafe { std::slice::from_raw_parts(out[0] as *const *mut u64, 3) }.to_vec();
     for (p, e) in ptrs.iter().zip(&elems) {
         assert_eq!(*p, e.block_ptr());
         assert_eq!(e.strong_count(), 3, "this test, the list and the snapshot");
     }
-    // 欄の値は書いたポインタの要素（周ごとに替わる）。欄から写すと参照が 1 つ増え、捨てると戻る
+    // スロットの値は書いたポインタの要素（周ごとに替わる）。スロットから写すと参照が 1 つ増え、捨てると戻る
     let pinned = out[3];
     for (k, p) in ptrs.iter().enumerate() {
-        // SAFETY: 生成コードと同じく、欄の値の中の `InstRef` の欄へ要素のブロックのポインタを書く
+        // SAFETY: 生成コードと同じく、スロットの値の中の `InstRef` のスロットへ要素のブロックのポインタを書く
         unsafe { *(out[2] as *mut *mut u64) = *p };
         match clone_value_at(pinned) {
             Value::Instance(r) => {
@@ -1451,7 +1451,7 @@ fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
         }
         assert_eq!(elems[k].strong_count(), 3);
     }
-    // 巻き戻し・詰め直しで消えない（欄のハンドルのまま）
+    // 巻き戻し・詰め直しで消えない（スロットのハンドルのまま）
     let save = ar_arena_save();
     push_handle(Value::Float(2.5));
     assert_eq!(ar_arena_compact(pinned, save), pinned);
@@ -1461,7 +1461,7 @@ fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
     ar_compact_many([pinned, fh].as_ptr(), 2, save, kept.as_mut_ptr());
     assert_eq!(kept, [pinned, save as i64]);
     assert!(matches!(clone_value_at(pinned), Value::Instance(_)));
-    // 入れ子のループは次の欄。捨てると同じ欄を使い直す
+    // 入れ子のループは次のスロット。捨てると同じスロットを使い直す
     let mut out2 = [7i64; 4];
     let it2 = ar_iter_begin_pinned(lh, out2.as_mut_ptr(), desc, &mut cell);
     assert_eq!(out2[3], PINNED_BASE + 1);
@@ -1469,7 +1469,7 @@ fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
     let it2 = ar_iter_begin_pinned(lh, out2.as_mut_ptr(), desc, &mut cell);
     assert_eq!(out2[3], PINNED_BASE + 1);
     ar_iter_drop(it2);
-    // 入口の後でリストを変えても写しが要素を生かす
+    // 入口の後でリストを変えてもコピーが要素を生かす
     items.borrow_mut().replace_all(Vec::new());
     assert_eq!(elems[0].strong_count(), 2);
     // 並びを field 84 で進めない
@@ -1490,7 +1490,7 @@ fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
         assert!(it <= -2 && out[1] == n && out[2] == 0 && out[3] == 0, "{it} {out:?}");
         ar_iter_drop(it);
     }
-    // 欄が全部使われていれば今までの道
+    // スロットが全部使われていれば今までの道
     let full = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Instance(elems[0].clone())])));
     let its: Vec<i64> = (0..PINNED_SLOTS)
         .map(|k| {
@@ -1515,7 +1515,7 @@ fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
 
 /// 3-1 の ⅲ の ③・④: ポインタの並び（`list[クラス]`）は、留め置きの入口が並びを写さずに共有し（要素の参照の数は変えない）、入口の後で
 /// リストに書くと書く側が並びを写す（共有した並びは変わらない）。今までの入口（field 87）も要素を積む。数の並びも今までの入口で数を
-/// 積む（写しの並びを作らない）。
+/// 積む（コピーの並びを作らない）。
 #[test]
 fn iter_begin_reads_address_and_numeric_stores() {
     use crate::ast::ListElemKind;
@@ -1797,7 +1797,7 @@ fn typed_variant_of_a_function_value() {
     assert_eq!(take_error().as_deref(), Some("ValueError: negative"), "the first error stays");
 }
 
-/// 実行時の誤りの欄（object_memory_plan.md 3-20 の ⅰ）: ゼロ除算・int の溢れ・typed 変種の誤りは、組み込みの例外の型記述子と文面で
+/// 実行時の誤りのスロット（object_memory_plan.md 3-20 の ⅰ）: ゼロ除算・int の溢れ・typed 変種の誤りは、組み込みの例外の型記述子と文面で
 /// 積み、インタープリターへ渡す文字列は以前と同じ。先に積まれた誤りは残る。組み込みの例外でない名前は文字列のまま積む。
 #[test]
 fn runtime_errors_are_builtin_descriptors_with_the_old_text() {
@@ -1831,8 +1831,8 @@ fn runtime_errors_are_builtin_descriptors_with_the_old_text() {
     assert_eq!(take_error().as_deref(), Some("RuntimeError: "));
 }
 
-/// field 121（3-20 の ⅱ）: 生成コードの `raise <値>` は値と位置を誤りの欄に積むだけで、インタープリターの例外にするのは渡すとき
-/// （`take_error`）。渡すと `current_exception` に例外が置かれ（位置のフィールドとフレーム）、印の文字列が返る。先に積まれた誤りは残る。
+/// field 121（3-20 の ⅱ）: 生成コードの `raise <値>` は値と位置を誤りのスロットに積むだけで、インタープリターの例外にするのは渡すとき
+/// （`take_error`）。渡すと `current_exception` に例外が置かれ（位置のフィールドとフレーム）、フラグの文字列が返る。先に積まれた誤りは残る。
 #[test]
 fn a_compiled_raise_becomes_the_exception_when_handed_over() {
     let mut interp = crate::interpreter::Interpreter::new();
@@ -1866,7 +1866,7 @@ fn a_compiled_raise_becomes_the_exception_when_handed_over() {
     assert_eq!(take_error().as_deref(), Some("NativeError: interpreter not set for raise"));
 }
 
-/// field 91・106・107・108（speed_plan.md 2-15）: 箱を作らないキーの添字と `in` は、値のキーの道（field 14・93）と同じ答え・誤り。
+/// field 91・106・107・108（speed_plan.md 2-15）: ボックスを作らないキーの添字と `in` は、値のキーの道（field 14・93）と同じ答え・誤り。
 /// 誤りが積まれていれば何もしない。知らないキーの種類は誤り。
 #[test]
 fn raw_keys_agree_with_boxed_keys() {
@@ -1997,8 +1997,8 @@ fn enum_members_are_remembered_per_interpreter() {
     with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
 }
 
-/// field 112（speed_plan.md 2-6）: 数を箱に入れない生成は、箱に入れて渡す field 70 と同じ結果・同じ誤り。直接作れるときは引数を
-/// 積まない（増える欄は結果の 1 つ）。作りたての印のある値は欄から取り出し、写さずに格納する。印の無い値は写す。
+/// field 112（speed_plan.md 2-6）: 数をボックスに入れない生成は、ボックスに入れて渡す field 70 と同じ結果・同じ誤り。直接作れるときは引数を
+/// 積まない（増えるスロットは結果の 1 つ）。作りたてのフラグのある値はスロットから取り出し、写さずに格納する。フラグの無い値は写す。
 #[test]
 fn construct_args_agrees_with_construct_ic() {
     let src = "class B:\n    mut name: str\n    mut x: float\n    mut n: int\n    mut xs: list[int]\n\n\
@@ -2066,12 +2066,12 @@ fn construct_args_agrees_with_construct_ic() {
     let before = len();
     args_call(&mut cell, "B", &cases[0].1, 0, 0);
     assert_eq!(len(), before + 1);
-    // `let` のフィールドは書けない印
+    // `let` のフィールドは書けないフラグ
     let l = args_call(&mut 0u64, "L", &[h(name), int(4), h(xs)], 0, 0);
     let Value::Instance(l) = clone_value_at(l) else { panic!() };
     let marks = { let inst = l.borrow(); (0..inst.field_count()).filter_map(|i| inst.field_mutable(i)).collect::<Vec<_>>() };
     assert_eq!(marks, [true, false, false]);
-    // 作りたての印: 値を取り出して写さない。印が無ければ写す
+    // 作りたてのフラグ: 値を取り出して写さない。フラグが無ければ写す
     let list_of = |b: i64| match clone_value_at(b) {
         Value::Instance(i) => match i.borrow().field_value(3) {
             Some(Value::List(l)) => l.addr(),
@@ -2094,16 +2094,16 @@ fn construct_args_agrees_with_construct_ic() {
         let b = args_call(&mut cell, "B", &[h(name), float(1.0), int(1), h(kept)], mask, 0);
         assert_ne!(list_of(b), ptr(kept));
     }
-    // 作りたての印があっても、ほかの持ち手のある値は写す
+    // 作りたてのフラグがあっても、ほかの持ち手のある値は写す
     let shared = crate::interpreter::ListRef::new(vec![Value::Int(1)]);
     let s = push_handle(Value::List(shared.clone()));
     let b = args_call(&mut cell, "B", &[h(name), float(1.0), int(1), h(s)], 0, 1 << 4);
     assert_ne!(list_of(b), shared.addr());
-    // 決まった欄（小さい整数・None）は印があっても取り出さない
+    // 決まったスロット（小さい整数・None）はフラグがあっても取り出さない
     let small = ar_make_int(3);
     args_call(&mut cell, "B", &[h(name), float(1.0), h(small), h(xs)], 0, 1 << 3);
     assert!(matches!(clone_value_at(ar_make_int(3)), Value::Int(3)));
-    // 先に積まれた誤りがあれば何も作らず、欄も取り出さない
+    // 先に積まれた誤りがあれば何も作らず、スロットも取り出さない
     let fresh = new_list();
     let before = len();
     set_native_error("ValueError: earlier".to_string());
@@ -2114,7 +2114,7 @@ fn construct_args_agrees_with_construct_ic() {
     super::abort_native_call(outermost);
 }
 
-/// field 113（speed_plan.md 2-6）: 作りたての値の格納は、値を欄から取り出す（いちばん上なら欄ごと消す）。写すかどうか・誤りは
+/// field 113（speed_plan.md 2-6）: 作りたての値の格納は、値をスロットから取り出す（いちばん上ならスロットごと消す）。写すかどうか・誤りは
 /// field 61 と同じ。
 #[test]
 fn assign_attr_fresh_takes_the_value() {
@@ -2143,14 +2143,14 @@ fn assign_attr_fresh_takes_the_value() {
     };
     let mut ic = 0u64;
     let mut assign = |name: &str, v: i64| ar_assign_attr_fresh(b, name.as_ptr(), name.len() as i32, v, &mut ic);
-    // いちばん上: 写さず、欄が消える（1 回目は名前から、2 回目は IC から）
+    // いちばん上: 写さず、スロットが消える（1 回目は名前から、2 回目は IC から）
     for _ in 0..2 {
         let v = new_list();
         let (p, before) = (ptr(v), len());
         assign("xs", v);
         assert_eq!((field(), len()), (p, before - 1));
     }
-    // いちばん上でない: 欄は空になるだけ
+    // いちばん上でない: スロットは空になるだけ
     let v = new_list();
     let above = push_handle(Value::str("above"));
     let (p, before) = (ptr(v), len());
@@ -2161,11 +2161,11 @@ fn assign_attr_fresh_takes_the_value() {
     let shared = crate::interpreter::ListRef::new(vec![Value::Int(2)]);
     assign("xs", push_handle(Value::List(shared.clone())));
     assert_ne!(field(), shared.addr());
-    // 決まった欄は取り出さない
+    // 決まったスロットは取り出さない
     let before = len();
     assign("xs", TL_NONE);
     assert_eq!(len(), before);
-    // `None` は `list[int]` の欄に入らない（2-6 の ⅲ でポインタの欄にした・静的にも誤り）
+    // `None` は `list[int]` のスロットに入らない（2-6 の ⅲ でポインタのスロットにした・静的にも誤り）
     assert!(take_error().is_some());
     assign("xs", new_list());
     assert!(take_error().is_none());
@@ -2219,7 +2219,7 @@ fn binding_a_fresh_instance_in_place() {
         let i = rc.borrow();
         (i.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, (0..i.field_count()).filter_map(|k| i.field_mutable(k)).all(|m| !m))
     };
-    // 今までの束縛（写すだけ）の結果の印
+    // 今までの束縛（写すだけ）の結果のフラグ
     let bound_marks = |interp: &mut Interpreter, mode: BindCopy, rc: &crate::interpreter::InstRef| {
         let Ok(Value::Instance(i)) = interp.bind_copy_held(mode, Value::Instance(rc.clone()), None) else { panic!() };
         let inner = match i.borrow().field_value(1) {
@@ -2282,7 +2282,7 @@ fn item_assignment_agrees_with_the_interpreter() {
     };
     let typed_list = || list(vec![Value::Int(1), Value::Float(2.5), Value::str("s")]);
     let shown = |v: &Value| format!("{v:?}");
-    // (容器, キー, 値): 箱で渡した field 114 と、VM の入口
+    // (容器, キー, 値): ボックスで渡した field 114 と、VM の入口
     let keys = [Value::Int(0), Value::Int(-1), Value::Int(3), Value::Int(-4), Value::str("a"), Value::str("new"), Value::Bool(true), Value::Float(1.0)];
     let values = [Value::Int(7), Value::Float(1.25), Value::str("v"), Value::Bool(false), Value::None, list(vec![Value::Int(9)])];
     for make in [&typed_list as &dyn Fn() -> Value, &dict, &|| Value::Int(3), &|| Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![Value::Int(1)])))] {
@@ -2313,7 +2313,7 @@ fn item_assignment_agrees_with_the_interpreter() {
                     other => (0, push_handle(other.clone())),
                 };
                 assert_eq!(run(kind, a, b, vk, v), want, "{key:?} = {value:?}");
-                // キーを箱で
+                // キーをボックスで
                 let obj = make();
                 let h = push_handle(obj.clone());
                 let boxed_key = push_handle(key.clone());
@@ -2329,7 +2329,7 @@ fn item_assignment_agrees_with_the_interpreter() {
     let text = push_handle(Value::str("v"));
     ar_set_item(dh, 2, b"a".as_ptr() as i64, 1, 0, text);
     assert!(take_error().is_some_and(|e| e.starts_with("TypeError")), "{d:?}");
-    // 写すか: 作りたての欄の値は写さず（欄は空になる）、印が無いか、ほかの持ち手があれば写す
+    // 写すか: 作りたてのスロットの値は写さず（スロットは空になる）、フラグが無いか、ほかの持ち手があれば写す
     let xs = list(vec![Value::None]);
     let h = push_handle(xs.clone());
     let inner = |xs: &Value| match xs {
@@ -2502,7 +2502,7 @@ fn dict_items_are_laid_out_in_pairs() {
 }
 
 /// field 118・119（speed_plan.md 2-21）: スライスの読みと代入は、境界の渡し方（省略・生の整数・ハンドル）に依らず、スライスの値を渡した
-/// `eval_subscript` / `eval_setitem` と同じ結果・同じ誤り。読みの結果は新しい欄。
+/// `eval_subscript` / `eval_setitem` と同じ結果・同じ誤り。読みの結果は新しいスロット。
 #[test]
 fn slices_agree_with_the_interpreter() {
     let mut interp = crate::interpreter::Interpreter::new();
@@ -2573,7 +2573,7 @@ fn slices_agree_with_the_interpreter() {
     super::abort_native_call(outermost);
 }
 
-/// field 120（speed_plan.md 2-26・2-22）: 列のリテラルは、数を箱に入れずに渡しても箱で渡しても同じ値。作りたての要素は欄から取り出し、
+/// field 120（speed_plan.md 2-26・2-22）: 列のリテラルは、数をボックスに入れずに渡してもボックスで渡しても同じ値。作りたての要素はスロットから取り出し、
 /// set は重なりを除く。
 #[test]
 fn sequence_literals_take_unboxed_numbers() {
@@ -2605,11 +2605,11 @@ fn sequence_literals_take_unboxed_numbers() {
         ));
     }
     match clone_value_at(make(2, &args, 0)) {
-        // 1 と 1（箱）が重なる
+        // 1 と 1（ボックス）が重なる
         Value::Set(s) => assert_eq!(s.borrow().len(), 6),
         other => panic!("{other:?}"),
     }
-    // 作りたての要素は取り出す（印の無い要素は残す）
+    // 作りたての要素は取り出す（フラグの無い要素は残す）
     let item = || push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1)])));
     let (a, b) = (item(), item());
     let l = make(0, &[h(a), h(b)], 1 << 1);
@@ -2666,7 +2666,7 @@ fn sequence_literals_of_a_kind_pack_lists() {
 }
 
 /// 周の巻き戻し（field 36・37・speed_plan.md 2-30）は、以前の形（残す値を写して縮め、積み直す）と同じ値の持ち手を返し、残す値を
-/// 写さない（参照の数が増えない）。一時的な値は捨て、欄は残した値の数だけ。決まった持ち手・保存点より下・範囲の外・負の数・同じ持ち手の重なり。
+/// 写さない（参照の数が増えない）。一時的な値は捨て、スロットは残した値の数だけ。決まった持ち手・保存点より下・範囲の外・負の数・同じ持ち手の重なり。
 #[test]
 fn compact_keeps_the_values_without_copying() {
     let list = |n: i64| crate::interpreter::ListRef::new(vec![Value::Int(n)]);
@@ -2676,7 +2676,7 @@ fn compact_keeps_the_values_without_copying() {
     for mask in 0u32..(1 << candidates.len()) {
         let picked: Vec<i64> = candidates.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, &h)| h).collect();
         for ins in [picked.clone(), picked.iter().rev().copied().collect(), [picked.clone(), picked.clone()].concat()] {
-            // 0〜2・小さい整数の欄（mod.rs の「Integer handle cache」）と、保存点の下 2 つ・上 7 つ
+            // 0〜2・小さい整数のスロット（mod.rs の「Integer handle cache」）と、保存点の下 2 つ・上 7 つ
             let mut arena = vec![Value::None, Value::Bool(true), Value::Bool(false)];
             arena.extend((0..INT_CACHE_END).map(Value::Int));
             let lists: Vec<crate::interpreter::ListRef> = (0..5).map(list).collect();
@@ -2694,7 +2694,7 @@ fn compact_keeps_the_values_without_copying() {
             super::arena::compact_kept(&mut arena, &ins, &mut outs, save);
             let after: Vec<String> = outs.iter().map(|&h| format!("{:?}", arena.get(h as usize).cloned().unwrap_or(Value::None))).collect();
             assert_eq!(after, before, "{ins:?} -> {outs:?}");
-            // 残す欄は保存点から詰め、重なりは 1 つ・決まった持ち手の値は積まない
+            // 残すスロットは保存点から詰め、重なりは 1 つ・決まった持ち手の値は積まない
             let mut kept: Vec<i64> = ins.iter().copied().filter(|&h| (save as i64..=267).contains(&h) && ![263, 264, 266].contains(&h)).collect();
             kept.sort_unstable();
             kept.dedup();
@@ -2735,7 +2735,7 @@ fn plain_list_binding_copies_only_when_shared() {
         let p = plain.addr();
         let got = bind(&mut interp, mode, plain, Some(0));
         assert_eq!(got.addr(), p, "alone");
-        // 数えない参照（アリーナの欄）が 1 つ
+        // 数えない参照（アリーナのスロット）が 1 つ
         let extra = got.clone();
         let got = bind(&mut interp, mode, got, Some(1));
         assert_eq!(got.addr(), p, "alone besides the held reference");
@@ -2761,7 +2761,7 @@ fn plain_list_binding_copies_only_when_shared() {
     }
 }
 
-/// field 162（object_memory_plan.md 3-14 の ⅸ）: `s.add(<int>)` は数を箱に入れずに足し、アリーナに何も積まない。結果は番号で呼ぶ道
+/// field 162（object_memory_plan.md 3-14 の ⅸ）: `s.add(<int>)` は数をボックスに入れずに足し、アリーナに何も積まない。結果は番号で呼ぶ道
 /// （field 100）と同じ。受け手が `set` でなければ名前の呼び出しへ回り、同じ誤りになる。誤りが積まれていれば何もしない。
 #[test]
 fn set_add_num_agrees_with_the_method_call() {
@@ -2795,8 +2795,8 @@ fn set_add_num_agrees_with_the_method_call() {
     with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
 }
 
-/// field 163（object_memory_plan.md 3-14 の ⅹ）: 一時の `str` の置き場の文字列を `set` / `list` へ足す。置き場は空になり、アリーナに
-/// 何も積まない。結果は番号で呼ぶ道（field 100）と同じ。受け手の種類が違えば名前の呼び出しへ回り、同じ誤り。置き場が空か誤りが
+/// field 163（object_memory_plan.md 3-14 の ⅹ）: 一時の `str` の領域の文字列を `set` / `list` へ足す。領域は空になり、アリーナに
+/// 何も積まない。結果は番号で呼ぶ道（field 100）と同じ。受け手の種類が違えば名前の呼び出しへ回り、同じ誤り。領域が空か誤りが
 /// 積まれていれば何もしない。
 #[test]
 fn push_text_agrees_with_the_method_call() {
@@ -2821,7 +2821,7 @@ fn push_text_agrees_with_the_method_call() {
             assert_eq!(take_error(), None);
         }
         assert_eq!(format!("{:?}", clone_value_at(fast)), format!("{:?}", clone_value_at(by_number)), "kind {kind}");
-        // 置き場が空なら何もしない
+        // 領域が空なら何もしない
         ar_push_text(fast, slot_ptr, kind);
         assert_eq!(take_error(), None);
     }

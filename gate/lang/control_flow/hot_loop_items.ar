@@ -1,8 +1,8 @@
 # hot_loop_items.ar — VM の内側のループ（`run_hot`）が speed_plan.md 3-13 で扱うようになった命令の境目が、内側に入らないときと同じ
 # 結果になるか: `xs[i]`（`SUBSCRIPT_L`）・`xs[i] = v`（`SET_INDEX_L`）・`obj.f = v`（`SET_ATTR_L`）・`let w = if .. -> T`
 # （`CHECK_BLOCK_RETURN` と `STORE_LOCAL_FREEZE_INST`）。内側は何も持たない値（数・真偽値・`None`）だけを扱い、ほかの値・誤り・
-# 種類の違う値に来たら命令に触らずに抜ける: 負の添字・範囲外・何かを持つ要素・種類の入れ替わる欄（`Any` / `Union`）・
-# IC の外れ（protocol の変数に 2 つのクラス）・札が `Other` の `block_return`（`-> Union[int, str]`）。
+# 種類の違う値に来たら命令に触らずに抜ける: 負の添字・範囲外・何かを持つ要素・種類の入れ替わるスロット（`Any` / `Union`）・
+# IC の外れ（protocol の変数に 2 つのクラス）・タグが `Other` の `block_return`（`-> Union[int, str]`）。
 from ...lib.check import check_eq
 
 protocol HasF:
@@ -109,7 +109,7 @@ fn chosen(let n: int) -> list[Any]:
         s = s + t
     return [acc, s]
 
-# `-> Union[int, str]` のブロック式（札が `Other` なので内側はいつも抜け、`exec_op` が一般の判定で受ける）
+# `-> Union[int, str]` のブロック式（タグが `Other` なので内側はいつも抜け、`exec_op` が一般の判定で受ける）
 fn union_block(let n: int) -> list[Any]:
     mut k = 0
     mut shown = ""

@@ -8,7 +8,7 @@
 #
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 # 実行には examples/interop/test_modules/ffi_probe_x64.lib と MSVC（中継 DLL が古いとき）が要る（build_ffi_probe.ps1）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/cpp_lib_included_header.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/cpp_lib_included_header.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

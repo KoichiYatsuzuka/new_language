@@ -1,11 +1,11 @@
 // value/list_data/num_vec.rs — `list[float]` / `list[int]` の数の並び `NumVec`（object_memory_plan.md 3-3 の ⅰ）。
 //
-// 中身は `Vec<T>` と同じ（大域の確保器で取った領域・長さ・容量）だが、24 バイトの並びを `repr(C)` で決めてある（`Vec` の欄の並びは
+// 中身は `Vec<T>` と同じ（大域の確保器で取った領域・長さ・容量）だが、24 バイトの並びを `repr(C)` で決めてある（`Vec` のスロットの並びは
 // 決まっていない）。生成コードが決まった位置から長さ・容量・領域のポインタを読み、容量の内なら要素を書いて長さを 1 つ足す
 // （`llvm_codegen/coll_inline.rs`）。容量を超える追加・挿入・取り除きなどは、いったん `Vec` に戻して `Vec` のメソッドで行う
 // （[`NumVec::with_vec`]）。
 //
-// ⚠ 生成コードが読む位置は [`NUM_VEC_PTR_OFFSET`] / [`NUM_VEC_LEN_OFFSET`] / [`NUM_VEC_CAP_OFFSET`]。欄を並べ替えたら生成コードも
+// ⚠ 生成コードが読む位置は [`NUM_VEC_PTR_OFFSET`] / [`NUM_VEC_LEN_OFFSET`] / [`NUM_VEC_CAP_OFFSET`]。スロットを並べ替えたら生成コードも
 //   変わる（定数を通して読むので、書き直しは要らない）。
 
 use std::ptr::NonNull;

@@ -1,10 +1,10 @@
-# native_text_repeat.ar — 連結の葉の `str * int` を一時の置き場へ書く形（object_memory_plan.md 3-24 の ⅹⅹⅱ）。
+# native_text_repeat.ar — 連結の葉の `str * int` を一時領域へ書く形（object_memory_plan.md 3-24 の ⅹⅹⅱ）。
 # コンパイルした関数（test_modules/native_text_repeat_module.ar）の値を、同じ関数を VM で動かした値（下の `ref_*`）と比べる。
-# 一時の置き場を手放さないこと・2 回放さないことは scripts/obj_census.ps1 が数で見る。
+# 一時領域を手放さないこと・2 回放さないことは scripts/obj_census.ps1 が数で見る。
 import test_modules.native_text_repeat_module as m
 from ..lib.check import check_eq
 
-# ── VM で動かす写し（test_modules/native_text_repeat_module.ar と同じ本体） ──
+# ── VM で動かすコピー（test_modules/native_text_repeat_module.ar と同じ本体） ──
 fn ref_word(let i: int) -> str:
     return "w" + str(i)
 
@@ -62,7 +62,7 @@ for a, b in [(-1, -2), (1, -2)]:
     except ValueError as e:
         errs.append(str(e))
 check_eq(errs, ["count: -1", "text: -2"], "the number is evaluated first")
-# 長いループ（周ごとの一時の置き場を放す）
+# 長いループ（周ごとの一時領域を放す）
 check_eq(len(m.rows(["ab", "c"], 3000)), 3000, "a long loop")
 check_eq(m.rows(["ab", "c"], 3000)[2999], ref_rows(["ab", "c"], 3000)[2999], "the last row")
 check_eq(m.grow(300), ref_grow(300), "a long append")

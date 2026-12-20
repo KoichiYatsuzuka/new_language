@@ -27,7 +27,7 @@
 #   `x is tuple` は「タプルかどうか」を問う正しい用法（`runtime_type_predicates.ar`）。
 #
 # 弾かれる例は bare_tuple_annotation_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/bare_tuple_annotation.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/bare_tuple_annotation.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

@@ -1,4 +1,4 @@
-# native_tagged_write.ar — 札つきの欄（`Any`・Union などのフィールド）へ数・真偽値・`None` をポインタで書く（object_memory_plan.md 3-21 の ⅷ）
+# native_tagged_write.ar — タグ付きのスロット（`Any`・Union などのフィールド）へ数・真偽値・`None` をポインタで書く（object_memory_plan.md 3-21 の ⅷ）
 import test_modules.native_tagged_write_module as m
 from ..lib.check import check_eq
 

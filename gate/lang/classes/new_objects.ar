@@ -266,7 +266,7 @@ fn bad3() -> Any:
     return writes_frozen()
 fn bad2() -> Any:
     return uses_raises(b1, 1)
-# `let` の値の `mut` の写しは書ける（不変の印を外す・open_bugs.md #51・利用者の決定 2026-12-15）
+# `let` の値の `mut` のコピーは書ける（不変のフラグを外す・open_bugs.md #51・利用者の決定 2026-12-15）
 check_eq([fails(bad3), bad3()], ["no error", 1.0], "a mut copy of a let binding is writable")
 check_eq([fails(bad), fails(bad2), b1.name, uses_raises(b1, 0), b1.pos.x], ["TypeError", "ValueError: made nothing", "b2", "after", 1.0], "errors")
 let fixed = fresh_body(0)

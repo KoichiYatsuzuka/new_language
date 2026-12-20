@@ -33,14 +33,14 @@ pub enum CapturedVar {
 /// 続けて定義した入れ子の `fn` / `gen` の**組**（name_scope_plan.md のフェーズ 3）。
 ///
 /// メンバーの関数の値（`FnValue::group` が `Some`）が `Rc` で持つ。ここに入れるのは**組を持たない写し**
-/// （`group: None`）なので、組 → 写し → 組 の循環にならない。相手の名前は呼び出すときに写しから
+/// （`group: None`）なので、組 → コピー → 組 の循環にならない。相手の名前は呼び出すときに写しから
 /// 組つきの関数の値を作って渡す（相互再帰のときだけの費用）。
 #[derive(Debug)]
 pub struct FnGroup {
     pub members: Vec<GroupMember>,
 }
 
-/// 組のメンバー（組を持たない写し）。
+/// 組のメンバー（組を持たないコピー）。
 #[derive(Debug)]
 pub enum GroupMember {
     Fn(Rc<FnValue>),
@@ -124,10 +124,10 @@ pub struct GenProducer {
     pub(crate) link: GenLink,
 }
 
-/// 生きているジェネレータの表（`Interpreter::live_generators`）の 1 行と本体を結ぶ印（object_memory_plan.md 2-10 の ⅳ）。
+/// 生きているジェネレータの表（`Interpreter::live_generators`）の 1 行と本体を結ぶフラグ（object_memory_plan.md 2-10 の ⅳ）。
 /// 行はブロックのポインタ（[`super::GenRef::addr`]）を持ち、本体（[`GenProducer`]）を捨てると 0 にする。
 ///
-/// ⚠ 以前は表が `Weak<RefCell<GeneratorState>>` を持っていた。ジェネレータの状態を印を持てる参照（`GenRef`・弱い参照なし）に
+/// ⚠ 以前は表が `Weak<RefCell<GeneratorState>>` を持っていた。ジェネレータの状態をフラグを持てる参照（`GenRef`・弱い参照なし）に
 ///   したので、本体の側から行を消す形にした。ほかのスレッドで最後の参照を捨てた（中身を残した・`CollKind::may_drop_here`）
 ///   ジェネレータは行が残り、持ち主のスレッドが終了時に閉じる。
 ///
@@ -169,13 +169,13 @@ pub struct GeneratorState {
     /// ⚠⚠ `producer` を `take()` してから走らせる（借用を握ったまま再開すると
     /// `RefCell already mutably borrowed` で**プロセスごと落ちる**）ので、
     /// 「取り出し中」と「枟渇」を `producer` だけでは区別できない。
-    /// この旗で再入を弾く（CPython の `generator already executing` 相当）。
+    /// このフラグで再入を弾く（CPython の `generator already executing` 相当）。
     pub(crate) running: bool,
     /// **複製できなかった**中断中ジェネレータの複製か（bug_fix.md B13）。
     ///
     /// ⚠⚠ 実行中のフレームは複製できない（CPython も `deepcopy` を拒否する）。
     /// `deep_clone`（`async` 提出時の深いコピー等）は `Value` を返すだけでエラーを返せないので、
-    /// **印を付けておいて最初の取り出しで落とす**。印が無いと「黙って枯渇したジェネレータ」に
+    /// **フラグを付けておいて最初の取り出しで落とす**。フラグが無いと「黙って枯渇したジェネレータ」に
     /// なり、🔴 サイレントに空の結果を返す。
     pub(crate) poisoned: bool,
     /// CPython の反復子（`for x in <CPython の物>`・pandas_import_plan.md 2-4）。取り出すたびに `PyIter_Next` で
@@ -193,7 +193,7 @@ pub struct GeneratorState {
     /// 取り出すたびに `__next__()` を呼び、`StopIteration`（`EndOfIteration` を含む）で尽きる（**尽きたら `None`**・open_bugs.md の
     /// #46）。⚠ 以前は `for` が `__iter__` の結果の `next()` メソッドを探して `AttributeError` だった。
     pub(crate) obj_iter: Option<Value>,
-    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
+    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときにフラグを立てたスレッドが
     /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
     pub(crate) owner: u64,
 }
@@ -202,14 +202,14 @@ pub struct GeneratorState {
 /// （`for a, b in ..` は作らない）。
 ///
 /// 渡した値は持たない。以前は Arrow で書いたジェネレータで、止まっている本体の変数が最後の要素を持っていたが、共有の数で変わるのは
-/// 写しを省くかだけで、`__copy__` を持つクラスの値は省かない（`copy_value_held`）ので、呼ばれる回数は変わらない。
+/// コピーを省くかだけで、`__copy__` を持つクラスの値は省かない（`copy_value_held`）ので、呼ばれる回数は変わらない。
 #[derive(Debug)]
 pub(crate) enum PairSource {
     /// `enumerate(source, start)`: `next` は次の番号。
     Enumerate { source: crate::interpreter::value::GenRef, next: i64 },
     /// `zip(first, second)`。`first` が尽きたら `second` は進めない。
     Zip { first: crate::interpreter::value::GenRef, second: crate::interpreter::value::GenRef },
-    /// `for k, v in d.items()` の、回り始めたときの辞書の写し（`d.items()` のリストと同じく、途中で辞書を変えても変わらない）。
+    /// `for k, v in d.items()` の、回り始めたときの辞書のコピー（`d.items()` のリストと同じく、途中で辞書を変えても変わらない）。
     /// `index` は次の位置。
     Items { entries: Vec<(Value, Value)>, index: usize },
 }
@@ -243,7 +243,7 @@ impl GeneratorState {
     /// 手元に並んでいる次の値（あれば位置を進める）。⚠ 並んでいる値を先に渡す規則はここだけ（`Interpreter::gen_next` も使う）。
     #[inline]
     pub(crate) fn take_ready(&mut self) -> Option<&Value> {
-        // 写せなかった写しと、ほかのスレッドが持ち主の共有中のジェネレータ（`Interpreter::gen_next` が誤りにする・2-10 の ⅳ）
+        // 写せなかったコピーと、ほかのスレッドが持ち主の共有中のジェネレータ（`Interpreter::gen_next` が誤りにする・2-10 の ⅳ）
         if self.poisoned || super::owned_elsewhere(self.owner) {
             return None;
         }
@@ -405,12 +405,12 @@ impl Value {
 /// 捕捉した変数を枠へ置く表（[`FnValue::capture_plan`]）。呼ぶたびに `captured_env`（`HashMap<String, _>`）を名前で引くと、
 /// 文字列の SipHash だけでクロージャの呼び出しの約 25% だった（call_speed_plan.md 5-1）。
 /// 項目は `Chunk::captured_slots` と同じ並びで、作ったときのチャンクの名前のポインタを持つ（違うチャンクには使わない）。
-/// ⚠ 表は 2 回目の呼び出しで作る（1 回目は `warm` の無い空の印だけを置き、名前で引く）。作るたびに 1 度呼ぶだけのクロージャ
+/// ⚠ 表は 2 回目の呼び出しで作る（1 回目は `warm` の無い空のフラグだけを置き、名前で引く）。作るたびに 1 度呼ぶだけのクロージャ
 ///   （速度の調査のベンチの 60 操作の make_closure_loop）で、表の確保が 1 回の名前引きより重かった（+20 ns）。
 #[derive(Debug, Clone)]
 pub struct CapturePlan {
     pub items: Vec<(u16, *const u8, CaptureSource)>,
-    /// 表を作り終えたか（偽なら 1 回呼ばれた印だけ）。
+    /// 表を作り終えたか（偽なら 1 回呼ばれたフラグだけ）。
     pub warm: bool,
 }
 
@@ -419,7 +419,7 @@ pub struct CapturePlan {
 pub enum CaptureSource {
     /// 作ったときの値（`CapturedVar::Immutable`・定義したときに写してある）。
     Value(Value),
-    /// 自分（自己再帰・`CapturedVar::SelfFn`）。⚠ 値を持つと循環するので印だけ。
+    /// 自分（自己再帰・`CapturedVar::SelfFn`）。⚠ 値を持つと循環するのでフラグだけ。
     SelfFn,
     /// 組の相手（`CapturedVar::Sibling`）。
     Sibling(usize),
@@ -428,7 +428,7 @@ pub enum CaptureSource {
 }
 
 impl CapturePlan {
-    /// この表が `slots`（チャンクの `captured_slots`）から作ったものか（欄の番号と名前のポインタが全部同じ）。
+    /// この表が `slots`（チャンクの `captured_slots`）から作ったものか（スロットの番号と名前のポインタが全部同じ）。
     pub fn matches(&self, slots: &[(String, u16)]) -> bool {
         self.warm
             && self.items.len() == slots.len()
@@ -589,7 +589,7 @@ pub enum FieldCheck {
 }
 
 impl FieldCheck {
-    /// 中の `Rc` を作り直した写し（`ClassValue::deep_clone`・スレッドへ送る写しが元と参照カウントを共有しない・7-26）。
+    /// 中の `Rc` を作り直したコピー（`ClassValue::deep_clone`・スレッドへ送るコピーが元と参照カウントを共有しない・7-26）。
     pub(crate) fn unshared(&self) -> FieldCheck {
         match self {
             FieldCheck::None => FieldCheck::None,
@@ -603,7 +603,7 @@ impl FieldCheck {
 
 /// 組み込みのクラスのうち、インスタンスを**値ではなく物として**扱うもの（python_builtins_plan.md のタスク 6-10）。
 ///
-/// 普通のクラスのインスタンスは Arrow の値の規則に従う: 格納のたびに写し（`deep_copy_value`）、`__eq__` が無ければ
+/// 普通のクラスのインスタンスは Arrow の値の規則に従う: 格納のたびにコピー（`deep_copy_value`）、`__eq__` が無ければ
 /// 中身で比べる。CPython の `object()` は**同一性そのもの**が意味（番兵）なので、この規則に乗せると働かない
 /// （フィールドに入れると `is` が偽になる・別々の `object()` が `==` で真になる・辞書のキーにすると 1 つに潰れる）。
 /// ⇒ フィールドを持たず、写さずに共有し、同一性で比べる。フィールドが無いので、共有しても同一性のほかに違いは見えない。
@@ -637,20 +637,20 @@ pub struct NewTypeParent {
     pub name: String,
 }
 
-/// 1 回の深い写し（[`class_copy_session`]）の間に作ったクラスの写し（型記述子のポインタ → 写し）と、作った順の並び。
+/// 1 回のディープコピー（[`class_copy_session`]）の間に作ったクラスのコピー（型記述子のポインタ → コピー）と、作った順の並び。
 struct ClassCopies {
     copies: std::collections::HashMap<usize, Rc<ClassValue>>,
     made: Vec<Rc<ClassValue>>,
 }
 
 thread_local! {
-    /// 今開いている深い写しの会（[`class_copy_session`]・open_bugs.md #79 / #81）。
+    /// 今開いているディープコピーの会（[`class_copy_session`]・open_bugs.md #79 / #81）。
     static CLASS_COPIES: RefCell<Option<ClassCopies>> = const { RefCell::new(None) };
 }
 
-/// `f` の間に行う深い写し（[`ClassValue::deep_clone_rc`]）で、同じ型記述子のクラスを 1 回だけ写す。いちばん外の会なら、会の中で
-/// 作ったクラスの写しを作った順に返す（入れ子の会は空の並び）。非同期タスクへ送る環境（`async_mgr::capture_env`）は 1 つの会で
-/// 作り、写しをタスクのスレッドの表に入れる（タスクのインスタンスと `static mut` が 1 つのクラスを指す）。
+/// `f` の間に行うディープコピー（[`ClassValue::deep_clone_rc`]）で、同じ型記述子のクラスを 1 回だけ写す。いちばん外の会なら、会の中で
+/// 作ったクラスのコピーを作った順に返す（入れ子の会は空の並び）。非同期タスクへ送る環境（`async_mgr::capture_env`）は 1 つの会で
+/// 作り、コピーをタスクのスレッドの表に入れる（タスクのインスタンスと `static mut` が 1 つのクラスを指す）。
 ///
 /// 例: `let (env, classes) = class_copy_session(|| build_env());`
 pub(crate) fn class_copy_session<R>(f: impl FnOnce() -> R) -> (R, Vec<Rc<ClassValue>>) {
@@ -662,7 +662,7 @@ pub(crate) fn class_copy_session<R>(f: impl FnOnce() -> R) -> (R, Vec<Rc<ClassVa
         *s = Some(ClassCopies { copies: Default::default(), made: Vec::new() });
         true
     });
-    /// パニックで抜けても会を閉じる（次の写しが古い表を引かない）。
+    /// パニックで抜けても会を閉じる（次のコピーが古い表を引かない）。
     struct Close(bool);
     impl Drop for Close {
         fn drop(&mut self) {
@@ -685,7 +685,7 @@ pub(crate) fn class_copy_session<R>(f: impl FnOnce() -> R) -> (R, Vec<Rc<ClassVa
 }
 
 /// 今開いている会（[`class_copy_session`]）の外で、新しい会として `f` を走らせる（終わったら元の会に戻す）。共有中のインスタンスの
-/// クラスの予備とその写し（`thread_classes`）は、タスクへ送る環境の会の中で作ることがあり、その会の写しを引いてはいけない
+/// クラスの予備とそのコピー（`thread_classes`）は、タスクへ送る環境の会の中で作ることがあり、その会のコピーを引いてはいけない
 /// （予備がタスクのクラスと同じ `Rc` を持ってしまう）。
 pub(crate) fn isolated_class_copy_session<R>(f: impl FnOnce() -> R) -> (R, Vec<Rc<ClassValue>>) {
     /// パニックで抜けても元の会に戻す。
@@ -701,13 +701,13 @@ pub(crate) fn isolated_class_copy_session<R>(f: impl FnOnce() -> R) -> (R, Vec<R
 }
 
 thread_local! {
-    /// このスレッドで定義したクラスの `static mut` の欄（弱い参照・open_bugs.md #53 ①）。[`clear_class_statics`] が使う。
+    /// このスレッドで定義したクラスの `static mut` のスロット（弱い参照・open_bugs.md #53 ①）。[`clear_class_statics`] が使う。
     static CLASS_STATIC_CELLS: RefCell<Vec<std::rc::Weak<RefCell<Value>>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// クラスの `static mut` の欄を控える（クラスの定義を実行したとき・open_bugs.md #53 ①）。
+/// クラスの `static mut` のスロットを控える（クラスの定義を実行したとき・open_bugs.md #53 ①）。
 ///
-/// ⚠ 非同期タスクへ送るクラスの写し（[`ClassValue::deep_clone`]）の欄は控えない。写しはタスクのスレッドのもので、
+/// ⚠ 非同期タスクへ送るクラスのコピー（[`ClassValue::deep_clone`]）のスロットは控えない。コピーはタスクのスレッドのもので、
 /// メインスレッドの終わりにはまだ走っているかもしれない。
 pub fn register_class_static_cell(cell: &Rc<RefCell<Value>>) {
     CLASS_STATIC_CELLS.with(|cells| cells.borrow_mut().push(Rc::downgrade(cell)));
@@ -715,7 +715,7 @@ pub fn register_class_static_cell(cell: &Rc<RefCell<Value>>) {
 
 /// プログラムの終わりに、このスレッドで定義したクラスの `static mut` の値を全部捨てる（open_bugs.md #53 ①）。
 ///
-/// クラス → `static mut` の欄 → 自分のクラスのインスタンス → インスタンスの持つクラス、と参照が輪になると、
+/// クラス → `static mut` のスロット → 自分のクラスのインスタンス → インスタンスの持つクラス、と参照が輪になると、
 /// 輪の中の物は誰も放さない（弱い参照は持たない・object_memory_plan.md D-3）。輪の中のインスタンスが持つファイルは閉じられず、
 /// 書いた内容が出ないまま終わった（CPython は終わるときに循環を集めて閉じる）。Arrow は格納のたびに値を写すので、
 /// インスタンス同士は輪にならず、輪ができる道はクラスの `static mut` を通るものだけ ⇒ ここを空にすれば全部放される。
@@ -726,10 +726,10 @@ pub fn clear_class_statics() {
     let cells = CLASS_STATIC_CELLS.with(|cells| std::mem::take(&mut *cells.borrow_mut()));
     for weak in cells {
         let Some(cell) = weak.upgrade() else { continue };
-        // ⚠ 捨てるのは借用を返してから（捨てた値の後始末がほかの欄を触っても借用が重ならない）
+        // ⚠ 捨てるのは借用を返してから（捨てた値の後始末がほかのスロットを触っても借用が重ならない）
         let old = match cell.try_borrow_mut() {
             Ok(mut v) => std::mem::replace(&mut *v, Value::None),
-            // 借用中の欄は無いはず（終わった後）。あっても捨てずに残すだけで、正しさは変わらない（輪が残るだけ）
+            // 借用中のスロットは無いはず（終わった後）。あっても捨てずに残すだけで、正しさは変わらない（輪が残るだけ）
             Err(_) => continue,
         };
         drop(old);
@@ -754,7 +754,7 @@ pub struct ClassValue {
     pub name: String,
     /// クラスの型記述子へのポインタ（object_memory_plan.md 2-1）。**クラスの同一性はこれで決まる**（`is` / `except` の照合・
     /// IC のセル・`.arc` のガード）。インスタンスの先頭のブロックのバイト 8〜15 にも置く（`instance::block`）。
-    /// ⚠ 非同期タスクへ送る写し（[`Self::deep_clone`]）も同じ型記述子を指す（同じクラス）。
+    /// ⚠ 非同期タスクへ送るコピー（[`Self::deep_clone`]）も同じ型記述子を指す（同じクラス）。
     pub desc: super::ClassPtr,
     pub bases: Vec<String>,
     /// メソッド名 → オーバーロード候補リスト のマップ。
@@ -820,9 +820,9 @@ pub struct ClassValue {
     /// `repr()` でプリミティブ風の表示 (`Name(value)`) に使う。`None` は通常クラス。
     pub new_type_base: Option<String>,
     /// `new_type Name: Parent` の `Parent` がクラス（利用者のクラスか、別の `new_type`）のとき、その名前と、名前を引く大域
-    /// （定義したモジュールの大域の番号）。`new_type` の値を親の型の値として入れる所（型検査の `as_base` の印の段数が 1 以上・
+    /// （定義したモジュールの大域の番号）。`new_type` の値を親の型の値として入れる所（型検査の `as_base` のフラグの段数が 1 以上・
     /// object_memory_plan.md D-17・2-9）が、親のクラスを引いて同じフィールドのインスタンスを作るのに使う。ほかは `None`。
-    /// ⚠ クラスの参照ではなく名前で持つ（スレッドへ送るクラスの写しが、名前と番号を写すだけで済む）。
+    /// ⚠ クラスの参照ではなく名前で持つ（スレッドへ送るクラスのコピーが、名前と番号を写すだけで済む）。
     pub new_type_parent: Option<NewTypeParent>,
     /// 例外クラスのとき `true`。インスタンス生成時に `INST_IS_EXCEPTION` フラグを立てる。
     pub is_exception: bool,
@@ -830,13 +830,13 @@ pub struct ClassValue {
     /// Some のときインスタンスは `INST_HAS_RAW_LAYOUT` で生成され、フィールドは
     /// `InstanceData.raw` の C ABI レイアウト領域に格納される。
     pub raw_layout: Option<Rc<RawLayout>>,
-    /// raw レイアウトを持たないクラスの欄の並び（フィールドごとの種類と位置・object_memory_plan.md 2-6 の ⅲ）。宣言の型が数・`str`・
-    /// `list` / `dict`・Arrow のクラスのフィールドは型ごとの大きさの欄（8 / 16 バイト）、ほかは `Value`（32 バイト）。
-    /// 空なら全部のフィールドが `Value` の欄（組み込みのクラスなど・`SlotDesc::value_at`）。
+    /// raw レイアウトを持たないクラスのスロットの並び（フィールドごとの種類と位置・object_memory_plan.md 2-6 の ⅲ）。宣言の型が数・`str`・
+    /// `list` / `dict`・Arrow のクラスのフィールドは型ごとの大きさのスロット（8 / 16 バイト）、ほかは `Value`（32 バイト）。
+    /// 空なら全部のフィールドが `Value` のスロット（組み込みのクラスなど・`SlotDesc::value_at`）。
     pub slot_descs: Rc<[super::SlotDesc]>,
     /// cpp のヘッダの構造体で `raw_layout` を持たない（ポインタのフィールドがある）もののとき、C のレイアウト（`Ok`）か
     /// 配列を展開できない理由（`Err`）。`Ptr[構造体].to_list()` が使う（ffi_value_exchange_plan.md 7-14）。ほかのクラスは `None`。
-    /// ⚠ `Arc`（非同期タスクへ送るクラスの写しと共有しても参照カウントが壊れない・中身は読むだけ）。
+    /// ⚠ `Arc`（非同期タスクへ送るクラスのコピーと共有しても参照カウントが壊れない・中身は読むだけ）。
     pub c_struct: Option<std::sync::Arc<Result<super::CStructLayout, String>>>,
     /// 単相化したクラスのときの**具体化の名前**（`Stack[int]`）。通常のクラスは `None`（フェーズ10 10-10）。
     ///
@@ -854,7 +854,7 @@ pub struct ClassValue {
     /// **enum のメンバーのクラス**なら、その enum の名前（`enum Color` のメンバーなら `Color`）。
     /// 通常のクラスと、メンバーを持つ enum のクラス自身は `None`。
     ///
-    /// ⚠⚠ 「enum のメンバーか」は**この印だけで判定する**（等値・ハッシュ・`open()` の引数）。
+    /// ⚠⚠ 「enum のメンバーか」は**このフラグだけで判定する**（等値・ハッシュ・`open()` の引数）。
     ///   以前はクラス名の接頭辞 `enum_item_` で判定していたが、メンバーのクラス名を enum 名に
     ///   揃えると名前では見分けられない（`implementation_plans/enum_member_type_plan.md`）。
     /// ⚠ 等値（`values_eq_at`）とハッシュ（`hash_into`）は**同じ判定**を使うこと。
@@ -866,32 +866,32 @@ pub struct ClassValue {
     /// [`Self::has_operator_method`]・copy_alloc_speed_plan.md 7-1・speed_plan.md 2-16）。`0` は「まだ調べていない」で、初めて聞かれたときに `methods` から求める。
     ///
     /// ⚠ 作るときに決めず**遅れて求める**のは、`ClassValue` を作る場所が多く（`..synthetic(..)` で既定を受ける
-    ///   リテラルが十数か所）、`methods` を詰める場所ごとに印も合わせるとずれうるため。`methods` は `Rc` に
-    ///   入れた後は変えない（作る途中のクラスに印を聞く者はいない）ので、一度求めた答えは変わらない。
+    ///   リテラルが十数か所）、`methods` を詰める場所ごとにフラグも合わせるとずれうるため。`methods` は `Rc` に
+    ///   入れた後は変えない（作る途中のクラスにフラグを聞く者はいない）ので、一度求めた答えは変わらない。
     /// ⚠ 以前は複製・束縛のフリーズのたびに名前で引いていた（`methods` の SipHash・コンパイル済みの
     ///   `let v = Vec3(..)` の繰り返しで約 1 割）。
     pub hook_bits: std::cell::Cell<u8>,
-    /// 生成と例外の送出で使う欄の番号（[`ClassSlots`]・speed_plan.md 2-28）。`hook_bits` と同じく、初めて聞かれたときに求める。
+    /// 生成と例外の送出で使うスロットの番号（[`ClassSlots`]・speed_plan.md 2-28）。`hook_bits` と同じく、初めて聞かれたときに求める。
     pub slot_cache: std::cell::OnceCell<Box<ClassSlots>>,
 }
 
-/// クラスの欄の番号のうち、生成と例外の送出で毎回引いていたもの（speed_plan.md 2-28）。⚠ 以前は名前の表を、生成のたびに既定値の
-/// 数だけ、送出のたびに 8 回引いていた（`Error::file` と `file` は同じ欄なので 2 回ずつ書いてもいた）。
+/// クラスのスロットの番号のうち、生成と例外の送出で毎回引いていたもの（speed_plan.md 2-28）。⚠ 以前は名前の表を、生成のたびに既定値の
+/// 数だけ、送出のたびに 8 回引いていた（`Error::file` と `file` は同じスロットなので 2 回ずつ書いてもいた）。
 #[derive(Debug)]
 pub struct ClassSlots {
-    /// `field_defaults` の k 番目の欄（無ければ `None`）
+    /// `field_defaults` の k 番目のスロット（無ければ `None`）
     pub defaults: Vec<Option<usize>>,
-    /// 送出が書く位置の欄（`file` / `line` / `col` / `code_context` と、`Error::` の付いた別名）。同じ欄は 1 回だけ
+    /// 送出が書く位置のスロット（`file` / `line` / `col` / `code_context` と、`Error::` の付いた別名）。同じスロットは 1 回だけ
     pub file: Vec<usize>,
     pub line: Vec<usize>,
     pub col: Vec<usize>,
     pub code_context: Vec<usize>,
-    /// 例外の `message` / `args` の欄
+    /// 例外の `message` / `args` のスロット
     pub message: Option<usize>,
     pub args: Option<usize>,
-    /// 既定値を `store_field` の確かめ（型・昇格）なしで入れてよいか（どの既定値も欄の型そのもの・boxed レイアウト）
+    /// 既定値を `store_field` の確かめ（型・昇格）なしで入れてよいか（どの既定値もスロットの型そのもの・boxed レイアウト）
     pub defaults_trusted: bool,
-    /// 位置の欄（`str` / `int`）と `message`（`str`）・`args` へ確かめなしで入れてよいか
+    /// 位置のスロット（`str` / `int`）と `message`（`str`）・`args` へ確かめなしで入れてよいか
     pub exc_trusted: bool,
     /// メソッドもクラス変数も持たない組み込みの例外（`OSError` の系統を除く）: 生成は引数を `args` と `message` にするだけ
     pub plain_exception: bool,
@@ -1038,7 +1038,7 @@ impl ClassValue {
         })
     }
 
-    /// 値 `v` を欄 `idx` へ入れるとき、`store_field` の確かめを通り、そのままの値で入るか（昇格しない・インスタンスでない）。
+    /// 値 `v` をスロット `idx` へ入れるとき、`store_field` の確かめを通り、そのままの値で入るか（昇格しない・インスタンスでない）。
     fn value_fits_exactly(&self, idx: usize, v: &Value) -> bool {
         use crate::vm::op::TypeTag;
         let tag = self.field_tags.get(idx).copied().unwrap_or(TypeTag::Other);
@@ -1089,8 +1089,8 @@ impl ClassValue {
 
     /// Create a fully independent deep copy of this ClassValue (no shared Rcs).
     ///
-    /// ⚠ 値として返す写し（`Rc` に入れる前）なので、[`class_copy_session`] の表には入れない。`static mut` の中の自分のクラスの
-    ///   インスタンスは、表に入れた別の写し（[`Self::deep_clone_rc`]）を指す。スレッドへ送る値は [`Self::deep_clone_rc`] を使う。
+    /// ⚠ 値として返すコピー（`Rc` に入れる前）なので、[`class_copy_session`] の表には入れない。`static mut` の中の自分のクラスの
+    ///   インスタンスは、表に入れた別のコピー（[`Self::deep_clone_rc`]）を指す。スレッドへ送る値は [`Self::deep_clone_rc`] を使う。
     pub fn deep_clone(&self) -> ClassValue {
         class_copy_session(|| {
             let copy = self.copy_shell();
@@ -1100,11 +1100,11 @@ impl ClassValue {
         .0
     }
 
-    /// スレッドへ送る深い写し（open_bugs.md #79 / #81）。同じ [`class_copy_session`] の中では、同じ型記述子のクラスは 1 回だけ写し、
-    /// 2 回目からは同じ写しを返す。⚠ 以前はインスタンスを 1 つ写すたびにクラス（と `static mut` の中身）を写していたので、
-    /// `static mut` が自分のクラスのインスタンスを持つと、クラス → `static mut` → インスタンス → クラス .. と写しが終わらず、
-    /// タスクを出すだけでスタックがあふれた（#81）。写しは `static mut` を空にして作り、表に入れてから中身を写す
-    /// （中身のインスタンスは表の写しを指す）。
+    /// スレッドへ送るディープコピー（open_bugs.md #79 / #81）。同じ [`class_copy_session`] の中では、同じ型記述子のクラスは 1 回だけ写し、
+    /// 2 回目からは同じコピーを返す。⚠ 以前はインスタンスを 1 つ写すたびにクラス（と `static mut` の中身）を写していたので、
+    /// `static mut` が自分のクラスのインスタンスを持つと、クラス → `static mut` → インスタンス → クラス .. とコピーが終わらず、
+    /// タスクを出すだけでスタックがあふれた（#81）。コピーは `static mut` を空にして作り、表に入れてから中身を写す
+    /// （中身のインスタンスは表のコピーを指す）。
     pub fn deep_clone_rc(&self) -> Rc<ClassValue> {
         class_copy_session(|| {
             let key = self.desc.addr();
@@ -1124,11 +1124,11 @@ impl ClassValue {
         .0
     }
 
-    /// `static mut` の中身を `src` の深い写しにする（[`Self::copy_shell`] の後・欄の名前は同じ）。
+    /// `static mut` の中身を `src` のディープコピーにする（[`Self::copy_shell`] の後・スロットの名前は同じ）。
     fn fill_statics_from(&self, src: &ClassValue) {
         for (name, cell) in self.static_vars.iter() {
             if let Some(from) = src.static_vars.get(name) {
-                // ⚠ 写すのは借用を返してから（写しの途中で同じクラスの `static mut` を読む）
+                // ⚠ 写すのは借用を返してから（コピーの途中で同じクラスの `static mut` を読む）
                 let v = from.borrow().clone();
                 let v = v.deep_clone();
                 *cell.borrow_mut() = v;
@@ -1205,7 +1205,7 @@ impl ClassValue {
 
         ClassValue {
             name: self.name.clone(),
-            // 写しも同じクラス（型記述子は作った後は変えず、スレッドをまたいで共有できる）
+            // コピーも同じクラス（型記述子は作った後は変えず、スレッドをまたいで共有できる）
             desc: self.desc,
             bases: self.bases.clone(),
             methods,
@@ -1217,7 +1217,7 @@ impl ClassValue {
             field_count: self.field_count,
             field_mutability_vec: self.field_mutability_vec.clone(),
             field_tags: self.field_tags.clone(),
-            // ⚠ `FieldCheck` の `Rc<str>` / `Rc<[String]>` も作り直す（7-26・#15 と同じ。写しはスレッドへ送られる）
+            // ⚠ `FieldCheck` の `Rc<str>` / `Rc<[String]>` も作り直す（7-26・#15 と同じ。コピーはスレッドへ送られる）
             field_checks: self.field_checks.iter().map(FieldCheck::unshared).collect(),
             field_access: self.field_access.clone(),
             method_access: self.method_access.clone(),
@@ -1236,7 +1236,7 @@ impl ClassValue {
             module_name: self.module_name.as_deref().map(Rc::from),
             enum_of: self.enum_of.clone(),
             builtin: self.builtin,
-            // 写しのスレッドで求め直す（`methods` は同じなので写してもよいが、0 なら誰が作っても正しい）
+            // コピーのスレッドで求め直す（`methods` は同じなので写してもよいが、0 なら誰が作っても正しい）
             hook_bits: std::cell::Cell::new(0),
             slot_cache: std::cell::OnceCell::new(),
         }

@@ -2,7 +2,7 @@
 #
 # ⚠ 本体は [test_modules/mod_selfcall.ar](test_modules/mod_selfcall.ar)。
 #   そちらに原因と経緯を書いてある。ここは結果を印字するだけ。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/module_selfcall.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/module_selfcall.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

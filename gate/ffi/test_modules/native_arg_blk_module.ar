@@ -1,6 +1,6 @@
 # native_arg_blk_module.ar — 受け手以外のインスタンスの引数も、呼ぶ側のブロックを呼ばれる側へ渡す（object_memory_plan.md 3-24 の ⅲ）
-# 呼ばれる側の本体が仮引数のブロックの置き場を持つなら、`_pre` はブロックも受け取り、置き場をそれで始める（入口で `CB_INST_BLOCK` を呼ばない）。
-# 呼ぶ側は引数のローカル変数の覚えたブロックを渡す。`let` の仮引数へ写した引数には渡さない（写しは別のインスタンス）。
+# 呼ばれる側の本体が仮引数のブロックの領域を持つなら、`_pre` はブロックも受け取り、領域をそれで始める（入口で `CB_INST_BLOCK` を呼ばない）。
+# 呼ぶ側は引数のローカル変数の覚えたブロックを渡す。`let` の仮引数へ写した引数には渡さない（コピーは別のインスタンス）。
 class Acc:
     mut n: int
     mut items: list[int]
@@ -23,7 +23,7 @@ class Acc:
             raise ValueError("bad " + str(other.n))
         return 0
 
-# `let` の仮引数は `mut` の仮引数と同じ変数を渡されると写しを受け取る（写しのブロックは渡さない）
+# `let` の仮引数は `mut` の仮引数と同じ変数を渡されるとコピーを受け取る（コピーのブロックは渡さない）
 fn add_twice(mut dst: Acc, let src: Acc) -> int:
     dst.n += src.n
     dst.n += src.n

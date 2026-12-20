@@ -12,13 +12,13 @@ use {
 };
 
 impl Interpreter {
-    /// 引数の並びの `Vec` を置き場から取る（無ければ新しく作る・6-3）。
+    /// 引数の並びの `Vec` を領域から取る（無ければ新しく作る・6-3）。
     #[inline]
     pub(crate) fn take_evaled_buf(&mut self) -> Vec<(Option<String>, Value, bool)> {
         self.evaled_pool.pop().unwrap_or_default()
     }
 
-    /// 呼び終えた引数の並びを空にして置き場へ戻す（6-3）。置き場は呼び出しの深さ程度しか要らないので、多すぎる分は捨てる。
+    /// 呼び終えた引数の並びを空にして領域へ戻す（6-3）。領域は呼び出しの深さ程度しか要らないので、多すぎる分は捨てる。
     #[inline]
     pub(crate) fn recycle_evaled(&mut self, mut v: Vec<(Option<String>, Value, bool)>) {
         v.clear();
@@ -749,7 +749,7 @@ impl Interpreter {
     /// コールスタックへ関数の段を積む（speed_plan.md 3-1）: `buf[fn_at]` が呼ぶ関数の値、`buf[split..]` が位置引数。近道
     /// （[`Self::try_call_fn_direct`]）に載らなければ**何も変えずに** `NotTaken`（呼ぶ側は一般の道へ）。積んだら `Entered` で、
     /// 呼ぶ側のループが呼ばれる側の 0 番目の命令へ進む（`vm::run::Flow::Enter`）。
-    /// `LOCAL` が偽なら関数の値は積み場の引数のすぐ下（`fn_at == split - 1`・`Op::Call`）で、戻り値はその欄に置く。誤りなら呼ぶ側が
+    /// `LOCAL` が偽なら関数の値は積み場の引数のすぐ下（`fn_at == split - 1`・`Op::Call`）で、戻り値はそのスロットに置く。誤りなら呼ぶ側が
     /// 積み場を `split - 1` まで縮める。真なら関数の値は呼んだ側の枠の変数（`Op::CallLocal`・call_speed_plan.md 3-1）で、戻り値は
     /// 引数の始まり（`split`）に置く。誤りなら `split` まで縮める。⚠ 真のときは並べ直す入口（既定値を省いた呼び出し）へ行かず
     /// `NotTaken`（呼ぶ側が関数の値を積んでから `Op::Call` と同じ道で呼ぶ）。
@@ -864,10 +864,10 @@ impl Interpreter {
     /// `m.f(..)`（Arrow のモジュールの関数を名前空間から呼ぶ・`Op::CallMethod`）をコールスタックに積む（speed_plan.md 3-10）。
     /// `buf[split - 1]` が名前空間、`buf[split..]` が引数。一般の道（`call_method_op` → `vm_method_call_other` →
     /// `eval_method_call_evaled` の名前空間の腕）は、名前空間からメンバーを引き、Arrow の関数なら呼んだ位置なしで
-    /// `call_value_evaled` に渡す。ここでは引いた関数の値を受け手の欄に置き、ふつうの関数の呼び出し（[`Self::vm_enter_fn`]）として積む。
+    /// `call_value_evaled` に渡す。ここでは引いた関数の値を受け手のスロットに置き、ふつうの関数の呼び出し（[`Self::vm_enter_fn`]）として積む。
     /// ⚠ Python のモジュール・外部言語の関数（`foreign_call_lang`）・関数でないメンバー・無い名前は何も変えずに `NotTaken`
-    ///   （一般の道が呼ぶ・誤りを出す）。積めなかったら受け手の欄を名前空間に戻す。
-    /// 引いた関数は呼び出しの場所に覚える（`cache`・`Chunk::ns_fns`）。名前空間の写し（`members`）から読む名前は、その名前空間の
+    ///   （一般の道が呼ぶ・誤りを出す）。積めなかったら受け手のスロットを名前空間に戻す。
+    /// 引いた関数は呼び出しの場所に覚える（`cache`・`Chunk::ns_fns`）。名前空間のコピー（`members`）から読む名前は、その名前空間の
     /// 間は変わらない（関数・`let` / `const`）。`mut` の名前（`NsLive::Globals` の集合・読むたびに元から引く）は覚えない。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn vm_enter_module_fn(
@@ -1024,8 +1024,8 @@ impl Interpreter {
     }
 
     /// 引数を宣言の順に並べ直す（`buf[split..]` の `argc` 個 → `n` 個・省いた所は空き）。値を移すだけで利用者のコードは走らない。
-    /// 返すのは（並べ直した引数の `mut` の値かの印, 省いた仮引数の印）。既定値は保守的に `mut`（`positional_evaled` と同じ）。
-    /// ⚠ 重ならない引数の印（4-6）は書いた順のものなので使わない（一般の道でも、並べ直した後の並びには印が当たらない）。
+    /// 返すのは（並べ直した引数の `mut` の値かのフラグ, 省いた仮引数のフラグ）。既定値は保守的に `mut`（`positional_evaled` と同じ）。
+    /// ⚠ 重ならない引数のフラグ（4-6）は書いた順のものなので使わない（一般の道でも、並べ直した後の並びにはフラグが当たらない）。
     fn apply_shape(
         buf: &mut Vec<Value>,
         split: usize,
@@ -1064,7 +1064,7 @@ impl Interpreter {
         (mask, missing)
     }
 
-    /// 省いた引数（`missing` の印）の既定値を、仮引数の順に評価して `buf[split + i]` に置く（`positional_evaled` と同じ）。
+    /// 省いた引数（`missing` のフラグ）の既定値を、仮引数の順に評価して `buf[split + i]` に置く（`positional_evaled` と同じ）。
     /// ⚠ 呼ぶ側が呼ばれる関数の大域に差し替えてから呼ぶ（既定値は定義したモジュールの大域で評価する）。
     fn eval_missing_defaults(
         &mut self,
@@ -1077,7 +1077,7 @@ impl Interpreter {
         for (i, p) in rest.iter().enumerate() {
             if missing & (1 << i) != 0 {
                 let Some(default) = p.default.as_ref() else { unreachable!("shape_order checked the defaults") };
-                // 数・真偽値・`None` の文字どおりの既定値は欄へ直接書く（`eval` の戻り値〔`Result<Value, String>`〕を受けて置くと、
+                // 数・真偽値・`None` の文字どおりの既定値はスロットへ直接書く（`eval` の戻り値〔`Result<Value, String>`〕を受けて置くと、
                 // 書いたばかりの値を読み直して止まる・call_speed_plan.md 5-1。`eval` のその腕と同じ値）
                 let slot = &mut buf[split + i];
                 match default {
@@ -1236,7 +1236,7 @@ impl Interpreter {
         fn_name: &str,
         prev_globals: u32,
     ) -> Result<(), String> {
-        // 引数がどれも確かめの要らない形なら（`plain`・`plain_chunk`）、引数の写しの判定は要らない（受け手の規則だけ残す・
+        // 引数がどれも確かめの要らない形なら（`plain`・`plain_chunk`）、引数のコピーの判定は要らない（受け手の規則だけ残す・
         // `direct_copy_plan` の引数の項はどれも偽になる）
         let (wants_copy, disjoint) = if plain != NOT_PLAIN {
             (HAS_SELF && !fn_val.params[0].mutable && recv_mut, 0)
@@ -1244,7 +1244,7 @@ impl Interpreter {
             self.direct_copy_plan(&fn_val, &buf[at.split..], usize::from(HAS_SELF), recv_mut, mut_mask, node_id)
         };
         // 呼ばれる側の枠は、引数が並んでいる所から始める（引数をその場で束縛する・speed_plan.md 3-1）。受け手は枠の 0 番:
-        // 積み場の受け手（`CallMethod`）はすぐ下の欄（取り出して空いた所）、枠の変数の受け手（`CallMethodLocal`）は引数の前に欄を作る
+        // 積み場の受け手（`CallMethod`）はすぐ下のスロット（取り出して空いた所）、枠の変数の受け手（`CallMethodLocal`）は引数の前にスロットを作る
         let base = match (HAS_SELF, at.take_recv) {
             (false, _) => at.split,
             (true, true) => at.split - 1,
@@ -1280,7 +1280,7 @@ impl Interpreter {
         } else {
             fn_val.owner_class.as_ref().map(|c| Value::Class(crate::interpreter::PtRef::new(Rc::clone(c))))
         };
-        // ⚠ 欄ごとに直接書く（`vm_frames.push(CallFrame { .. })` は一時領域から `memcpy` で写す形になって止まる・call_speed_plan.md 2-3）
+        // ⚠ スロットごとに直接書く（`vm_frames.push(CallFrame { .. })` は一時領域から `memcpy` で写す形になって止まる・call_speed_plan.md 2-3）
         crate::vm::run::CallFrame::push_in_place(
             &mut self.vm_frames,
             base,
@@ -1342,7 +1342,7 @@ impl Interpreter {
     /// `try_fast_bind` → `run_vm_method`）の部分集合で、外れたら**何もせずに** `None` を返す（呼ぶ側が一般の道へ回す。`args` も
     /// `class_call_ctx` もそのまま）。
     /// ⚠ 一般の道へ回すもの: 束縛メソッド・可変長・個数の違い・まだコンパイルしていない関数・`__cast__` が起きうる引数。
-    ///   受け手と引数の束縛（写しの判定を含む）は [`Self::bind_frame`] で、`try_fast_bind` と同じ。
+    ///   受け手と引数の束縛（コピーの判定を含む）は [`Self::bind_frame`] で、`try_fast_bind` と同じ。
     /// ⚠ 一般の道の順（クラスの文脈を取る → 大域を差し替える → 束縛 → 実行 → 戻す → 戻り値の昇格）を変えないこと。
     /// ⚠ 通常のループ（`run_normal`）は同じ判定でコールスタックに段を積む（[`Self::vm_enter_fn`]）。これを使うのは段を積まない
     ///   ループ（デバッグ中の `run_stepping`・メタ関数の展開中の `run_budgeted`）だけ。
@@ -1392,8 +1392,8 @@ impl Interpreter {
     }
 
     /// 型検査が束縛で何もしないと示した呼び出し（`MASK_TRIVIAL_BIND`・call_speed_plan.md 5-4）なら、引数を走査せずにチャンクを引く。
-    /// 印が無い・まだコンパイルしていない・`copy_stats` の計測中なら `None`（呼ぶ側は今までの [`Self::plain_chunk`] へ）。
-    /// ⚠ 印は信じる（利用者の決定 2026-11-29: `let` / `mut` の写しとキャストは静的に決まる）。debug ビルドは、今までの確かめ
+    /// フラグが無い・まだコンパイルしていない・`copy_stats` の計測中なら `None`（呼ぶ側は今までの [`Self::plain_chunk`] へ）。
+    /// ⚠ フラグは信じる（利用者の決定 2026-11-29: `let` / `mut` のコピーとキャストは静的に決まる）。debug ビルドは、今までの確かめ
     ///   （どの引数も作り直さない値で、`float` の仮引数への `int` が無い）と突き合わせ、違えば止まる。
     #[inline(always)]
     fn trivial_bind_chunk(&self, fn_val: &FnValue, args: &[Value], skip: usize, mut_mask: u32) -> Option<Rc<crate::vm::Chunk>> {
@@ -1545,7 +1545,7 @@ impl Interpreter {
         let arg_mut = |i: usize| crate::vm::op::arg_is_mut(mut_mask, i);
         let (wants_copy, disjoint) = self.direct_copy_plan(fn_val, args, skip, recv_mut, mut_mask, node_id);
         let prev_globals = self.switch_globals(fn_val.globals);
-        // ⚠ 値は積み場から**移す**ので、ほかに数えない持ち手は無い（`held` = 0。一般の道は並びと写しの 2 つで 1）
+        // ⚠ 値は積み場から**移す**ので、ほかに数えない持ち手は無い（`held` = 0。一般の道は並びとコピーの 2 つで 1）
         let moved = args.iter_mut().enumerate().map(|(i, v)| (std::mem::replace(v, Value::None), arg_mut(i)));
         let bound = match skip {
             0 => self.bind_frame::<false>(fn_val, chunk, &self_val, recv_mut, moved, wants_copy, disjoint, 0),
@@ -1561,8 +1561,8 @@ impl Interpreter {
         Ok(crate::interpreter::exec::vars::coerce_binding(fn_val.return_type.as_deref(), out?))
     }
 
-    /// 近道（`run_direct`・コールスタック）の写しの判定: 写しの判定が要る引数・受け手があるか（`try_fast_bind` と同じ）と、重ならない
-    /// 引数の印（一般の道の `note_disjoint_args` が置くものと同じ表から読む）。`skip` は受け手の仮引数の数（0 か 1）。
+    /// 近道（`run_direct`・コールスタック）のコピーの判定: コピーの判定が要る引数・受け手があるか（`try_fast_bind` と同じ）と、重ならない
+    /// 引数のフラグ（一般の道の `note_disjoint_args` が置くものと同じ表から読む）。`skip` は受け手の仮引数の数（0 か 1）。
     fn direct_copy_plan(
         &self,
         fn_val: &FnValue,
@@ -1577,7 +1577,7 @@ impl Interpreter {
         let wants_copy = (skip == 1 && !params[0].mutable && recv_mut)
             || params[skip..].iter().zip(args.iter()).enumerate().any(|(i, (p, v))| Self::arg_wants_copy(p, v, arg_mut(i)));
         let disjoint = if wants_copy && mut_mask & crate::vm::op::MASK_DISJOINT_INFO != 0 && params.len() - skip < 30 {
-            // 引数が少ない呼び出しは、コンパイラが印を `mut_mask` に詰めている（表を引かない・call_speed_plan.md 7-2）
+            // 引数が少ない呼び出しは、コンパイラがフラグを `mut_mask` に詰めている（表を引かない・call_speed_plan.md 7-2）
             match crate::vm::op::packed_disjoint(mut_mask, args.len()) {
                 Some(d) => {
                     debug_assert_eq!(d, self.annotations.disjoint_args(node_id) & ((1u32 << args.len()) - 1), "packed disjoint_args of node {node_id}");
@@ -1591,7 +1591,7 @@ impl Interpreter {
         (wants_copy, disjoint)
     }
 
-    /// 呼ばれる側の枠を値の積み場の置き場（`vm_stack`）に作り、受け手と位置引数を束縛する（`try_fast_bind` と近道〔`run_direct`〕）。
+    /// 呼ばれる側の枠を値の積み場の領域（`vm_stack`）に作り、受け手と位置引数を束縛する（`try_fast_bind` と近道〔`run_direct`〕）。
     /// 束縛は [`Self::bind_frame_into`]。
     #[allow(clippy::too_many_arguments)]
     fn bind_frame<const HAS_SELF: bool>(
@@ -1611,8 +1611,8 @@ impl Interpreter {
     }
 
     /// 呼ばれる側の枠を `buf` の頂上に作り、受け手と位置引数を束縛して枠の始まりを返す（`try_fast_bind` と近道〔`run_direct`〕）。
-    /// `args` は受け手を除く引数の（値, `mut` の値か）、`wants_copy` は写しの判定が要る引数・受け手があるか、`disjoint` は
-    /// 重ならない引数の印、`held` は呼ぶ側が各引数の値のほかに持っていて数えない参照の数。
+    /// `args` は受け手を除く引数の（値, `mut` の値か）、`wants_copy` はコピーの判定が要る引数・受け手があるか、`disjoint` は
+    /// 重ならない引数のフラグ、`held` は呼ぶ側が各引数の値のほかに持っていて数えない参照の数。
     /// `HAS_SELF` は受け手を `self` の仮引数へ束縛するか（受け手の無い呼び出しの形を別に作る・関数の近道が速い）。
     /// 受け手と引数 1 つずつの束縛の規則は [`Self::bind_self_slot`] / [`Self::bind_call_arg`]（コールスタックの
     /// [`Self::bind_frame_in_place`] と共有する）。⚠ 誤りなら作りかけの枠を捨てる（`buf` は呼ぶ前の長さに戻る）。
@@ -1664,7 +1664,7 @@ impl Interpreter {
     }
 
     /// コールスタックの段の枠を、引数が並んでいる所（`buf[base..]`）で作る（speed_plan.md 3-1）: 受け手（`HAS_SELF` なら
-    /// `buf[base]` の空いた欄へ）と位置引数（`buf[base + HAS_SELF ..]`）を**その場で**束縛し、残りのローカルを `None` で足す。
+    /// `buf[base]` の空いたスロットへ）と位置引数（`buf[base + HAS_SELF ..]`）を**その場で**束縛し、残りのローカルを `None` で足す。
     /// 束縛の規則は [`Self::bind_frame_into`] と同じ（受け手は [`Self::bind_self_slot`]、引数は [`Self::bind_call_arg`]。積み場から
     /// 取り出すので数えない持ち手は 0）。`mask` の bit i は引数 i が `mut` の値か。
     /// ⚠ 以前は枠を引数の上に作り、引数を 1 つずつ移して `resize` で埋めていた（`resize` だけで関数の呼び出しの 8%）。
@@ -1695,7 +1695,7 @@ impl Interpreter {
         let bind_end = if no_bind { skip } else { params.len() };
         for (k, p) in params[skip..bind_end].iter().enumerate() {
             let at = base + skip + k;
-            // 写し・キャスト・検査の要らない仮引数（`Chunk::param_plain`・speed_plan.md 3-10）は、`float` の注釈へ来た `int` を
+            // コピー・キャスト・検査の要らない仮引数（`Chunk::param_plain`・speed_plan.md 3-10）は、`float` の注釈へ来た `int` を
             // 昇格するだけ（`bind_param_value` の数・文字列の道・`mut` の仮引数の道と同じ結果）。⚠ `let` の仮引数は値が数・文字列のときだけ
             // （ほかは下の一般の束縛）。以前は引数ごとに `bind_call_arg` を呼び、値を出し入れしていた（関数の呼び出しの 6.5%）
             let j = skip + k;
@@ -1801,7 +1801,7 @@ impl Interpreter {
         //   （式は保守的に `mut`）呼ぶたびに名前の集合を引き、VM の関数呼び出しの 8.6% だった
         let wants_copy = (has_self && !params[0].mutable && recv_mut)
             || bind_params.iter().zip(evaled.iter()).any(|(p, (_, v, arg_mut))| Self::arg_wants_copy(p, v, *arg_mut));
-        // 「重ならない引数」の印（4-6）。この呼び出しの引数の並びに置かれたものだけを使う
+        // 「重ならない引数」のフラグ（4-6）。この呼び出しの引数の並びに置かれたものだけを使う
         let disjoint = if wants_copy && self.pending_disjoint.0 == evaled.as_ptr() as usize && bind_params.len() < 30 {
             self.pending_disjoint.1
         } else {
@@ -1816,7 +1816,7 @@ impl Interpreter {
         }
     }
 
-    /// 引数 1 つが写しの判定を要するか（`let` 仮引数へ `mut` の値。数・文字列は写しても同じ値なので数えない）。
+    /// 引数 1 つがコピーの判定を要するか（`let` 仮引数へ `mut` の値。数・文字列は写しても同じ値なので数えない）。
     /// `try_fast_bind` と `run_direct` が共有する（speed_plan.md 3-1）。
     fn arg_wants_copy(p: &crate::ast::Param, v: &Value, arg_mut: bool) -> bool {
         !p.mutable && arg_mut && !Self::is_plain_scalar(v)
@@ -1854,7 +1854,7 @@ impl Interpreter {
     /// 位置引数 1 つを仮引数 `p` に束縛する値（`try_fast_bind` と、合成した `__init__` の直接格納・10-3 が共有する規則）。
     /// `let` 仮引数 ＋ `mut` の値は `copy_value`（一般経路の複製ループと同一）、それ以外は共有。そのあと `float` 注釈の
     /// 仮引数へ来た `int` を昇格する（案 B・0-B2。⚠ 一般経路の `bind_args` の後のループと同じ規則・同じ位置）。
-    /// `held` は呼ぶ側が `v` のほかに持っていて数えない参照の数（並びの要素の写しを渡すなら 1、積み場から移した値なら 0）。
+    /// `held` は呼ぶ側が `v` のほかに持っていて数えない参照の数（並びの要素のコピーを渡すなら 1、積み場から移した値なら 0）。
     pub(crate) fn bind_param_value(
         &mut self,
         p: &crate::ast::Param,
@@ -1904,7 +1904,7 @@ impl Interpreter {
             return;
         }
         // 表は関数の値ごとに 1 度だけ、2 回目の呼び出しで作る（`captured_env` を呼ぶたびに名前で引かない・call_speed_plan.md 5-1）。
-        // 1 回目（と、チャンクが変わった後の 1 回目）は印だけを置いて名前で引く
+        // 1 回目（と、チャンクが変わった後の 1 回目）はフラグだけを置いて名前で引く
         let state = match &*fn_val.capture_plan.borrow() {
             Some(p) if p.matches(&chunk.captured_slots) => 2,
             Some(p) if !p.warm => 1,
@@ -2272,7 +2272,7 @@ impl Interpreter {
         r
     }
 
-    /// 省いた引数の既定値を評価する（`bind_args` に渡す並び）。渡した引数の分は評価せずに置き場だけ（使われない・個数の誤りの文言を
+    /// 省いた引数の既定値を評価する（`bind_args` に渡す並び）。渡した引数の分は評価せずに領域だけ（使われない・個数の誤りの文言を
     /// 変えないため `Some`）。
     fn missing_defaults(
         &mut self,
@@ -2572,7 +2572,7 @@ struct FrameAt<'a> {
     split: usize,
     /// 戻り値を置く位置（`vm::run::CallFrame::result_at`）。
     result_at: usize,
-    /// 受け手を積み場から取り出したか（`CallMethod`。枠はその欄から始まる）。偽なら枠の変数の受け手（`CallMethodLocal`）か関数。
+    /// 受け手を積み場から取り出したか（`CallMethod`。枠はそのスロットから始まる）。偽なら枠の変数の受け手（`CallMethodLocal`）か関数。
     take_recv: bool,
     /// 呼んだ位置（呼ぶ側の `chunk.spans` の番号・無ければ `vm::run::NO_CALL_SPAN`）と、その位置（深さの上限で止まったときの
     /// トレースバック用）。
@@ -2580,14 +2580,14 @@ struct FrameAt<'a> {
     call_span: Option<&'a Span>,
 }
 
-/// 受け手の値の写し（`v.clone()` と同じ結果）。インスタンスは参照の数を足して欄ごと写す（call_speed_plan.md 5-1）。
+/// 受け手の値のコピー（`v.clone()` と同じ結果）。インスタンスは参照の数を足してスロットごと写す（call_speed_plan.md 5-1）。
 /// ⚠ `Value::clone` は種類の 1 バイトと `Rc` の 8 バイトを一時領域に別々に書き、段を積む途中でそれを 16 バイトずつ読み直して
 ///   止まっていた（メソッドの呼び出しの 6%）。
 #[inline(always)]
 fn clone_recv(v: &Value) -> Value {
     match v {
         Value::Instance(rc) => {
-            // SAFETY: `rc` は生きている `Rc`。参照の数を 1 足したので、`Rc` の写しを 1 つ持ってよい（`Rc::clone` と同じ）
+            // SAFETY: `rc` は生きている `Rc`。参照の数を 1 足したので、`Rc` のコピーを 1 つ持ってよい（`Rc::clone` と同じ）
             unsafe {
                 rc.increment_strong_count();
                 std::ptr::read(v)
@@ -2597,14 +2597,14 @@ fn clone_recv(v: &Value) -> Value {
     }
 }
 
-/// `buf.insert(at, Value::None)` / `buf.insert(at, Value::Function(f))` と同じ結果で、値を空けた欄へ直接書く（call_speed_plan.md 5-1）。
-/// ⚠ `Vec::insert` は値を一時領域に組んでから欄へ写す形になり、書いたばかりの値を読み直して止まっていた（4〜5%）。
+/// `buf.insert(at, Value::None)` / `buf.insert(at, Value::Function(f))` と同じ結果で、値を空けたスロットへ直接書く（call_speed_plan.md 5-1）。
+/// ⚠ `Vec::insert` は値を一時領域に組んでからスロットへ写す形になり、書いたばかりの値を読み直して止まっていた（4〜5%）。
 #[inline(always)]
 fn insert_value(buf: &mut Vec<Value>, at: usize, v: Option<Rc<FnValue>>) {
     let n = buf.len();
     assert!(at <= n, "insert_value: index {at} > len {n}");
     buf.reserve(1);
-    // SAFETY: `reserve(1)` で欄が 1 つ空いている。`at..n` を 1 つ上へ動かしてから `at` に書き、長さを伸ばす（途中で抜けない）
+    // SAFETY: `reserve(1)` でスロットが 1 つ空いている。`at..n` を 1 つ上へ動かしてから `at` に書き、長さを伸ばす（途中で抜けない）
     unsafe {
         let p = buf.as_mut_ptr();
         std::ptr::copy(p.add(at), p.add(at + 1), n - at);
@@ -2616,12 +2616,12 @@ fn insert_value(buf: &mut Vec<Value>, at: usize, v: Option<Rc<FnValue>>) {
     }
 }
 
-/// `buf.push(Value::None)` と同じ結果で、`None` を積み場の次の欄へ直接書く（call_speed_plan.md 5-1・[`insert_value`] の注意）。
+/// `buf.push(Value::None)` と同じ結果で、`None` を積み場の次のスロットへ直接書く（call_speed_plan.md 5-1・[`insert_value`] の注意）。
 #[inline(always)]
 fn push_none(buf: &mut Vec<Value>) {
     buf.reserve(1);
     let n = buf.len();
-    // SAFETY: `reserve(1)` で `n` 番の欄がある。書いてから長さを伸ばす
+    // SAFETY: `reserve(1)` で `n` 番のスロットがある。書いてから長さを伸ばす
     unsafe {
         std::ptr::write(buf.as_mut_ptr().add(n), Value::None);
         buf.set_len(n + 1);

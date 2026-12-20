@@ -273,7 +273,7 @@ fn call_typed(
     // 数値の配列（5-5・D-16）: ブリッジがアンマネージドのメモリへ複製し、解放関数つきの `ArPtrProtocol` を書く
     if let CsKind::Ptr(elem) = &decl.kind {
         if elem != "void" {
-            // SAFETY: 全欄 0（解放関数は None）は有効な値
+            // SAFETY: 全スロット 0（解放関数は None）は有効な値
             let mut out: crate::interpreter::value::PtrProtocolRaw = unsafe { std::mem::zeroed() };
             slots.push(&mut out as *mut crate::interpreter::value::PtrProtocolRaw as i64);
             check_slot_count(slots.len(), what)?;

@@ -2,7 +2,7 @@
 #
 # 境界が int でないスライス・スライスを含むタプルの添字は、CPython の物（受け手が添字の形を決める）にだけ書ける
 # （py_int_slices.ar）。Arrow の list・str・tuple の境界は int（`Index`・省略も可）で、添字は 1 つ。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_slices_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_slices_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let xs = [1, 2, 3, 4]

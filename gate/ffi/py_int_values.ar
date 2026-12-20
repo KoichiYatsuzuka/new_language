@@ -8,7 +8,7 @@
 # Arrow のインスタンスは Python へ渡せないので TypeError（型名はクラス名・py_int_instance_arg_error.ar）。
 #
 # ⚠ ゲートの多くは exit code しか見ないので、期待値と違えば raise する。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_values.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_values.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

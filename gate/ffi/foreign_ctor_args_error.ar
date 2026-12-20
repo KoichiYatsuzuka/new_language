@@ -6,7 +6,7 @@
 # ⚠ 7-31 より前はどれも静的に通り、実行時に初めて誤りになった。
 # 実行には examples/interop/test_modules/ffi_probe.dll が要る（build_ffi_probe.ps1）。
 # 対になる正例: foreign_ctor_args.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/foreign_ctor_args_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/foreign_ctor_args_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[cpp-dll] test_modules.ffi_probe as fp

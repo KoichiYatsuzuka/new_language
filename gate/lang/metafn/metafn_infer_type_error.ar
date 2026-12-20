@@ -12,7 +12,7 @@
 # 期待されるエラー:
 #   MetaError: while expanding 'twin_of': the type of 'tree' could not be inferred at
 #              expansion time (annotate it, e.g. `let tree: int = ...`)
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_infer_type_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_infer_type_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: while expanding 'twin_of': the type of 'tree' cou"
 

@@ -1,7 +1,7 @@
 # owned_rebind_module.ar — ポインタで持つローカルの束縛し直し（object_memory_plan.md 3-17）。gate/ffi/owned_rebind.ar が読む
 #
 # `mut p = C(..)` をポインタで持つローカルにしたまま、`p = C(..)` / `p = f(..)`（作りたてを返す関数）/ `p = x.m(..)`（作りたてを返す
-# メソッド）で束縛し直す。新しい値を名前の置き場へ移し、前の値を手放す（scripts/obj_census.ps1 が生きている物の数で確かめる）。
+# メソッド）で束縛し直す。新しい値を名前の領域へ移し、前の値を手放す（scripts/obj_census.ps1 が生きている物の数で確かめる）。
 
 class V:
     mut x: float

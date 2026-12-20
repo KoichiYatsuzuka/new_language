@@ -94,7 +94,7 @@ impl Interpreter {
                 Ok(Value::None)
             }
             // `d.copy()` — 別の辞書。⚠ CPython は浅い写しだが、Arrow は値を深く写す（`mut e = d` と同じ・
-            //   `let` の辞書の中のリストを写しの側から書き換えさせない）。
+            //   `let` の辞書の中のリストをコピーの側から書き換えさせない）。
             "copy" => {
                 Self::dict_no_args(&evaled, "copy")?;
                 let v = Value::Dict(d);

@@ -2,9 +2,9 @@ use super::*;
 use crate::interpreter::tests::run_interp;
 use crate::interpreter::value::{ClassValue, FnValue, Value};
 
-/// 共有中の値をほかのスレッドへ渡すための包み（中身は共有中の印を持つので、参照の数は原子的に増減する）。
+/// 共有中の値をほかのスレッドへ渡すための包み（中身は共有中のフラグを持つので、参照の数は原子的に増減する）。
 struct Sent<T>(T);
-// SAFETY: テストの中で、共有中の印を立てた値だけを包む
+// SAFETY: テストの中で、共有中のフラグを立てた値だけを包む
 unsafe impl<T> Send for Sent<T> {}
 
 /// プログラムの大域の関数の値。
@@ -28,7 +28,7 @@ fn an_unshared_reference_uses_the_owner() {
     assert!(PtRef::ptr_eq(&f, &g));
 }
 
-/// 共有中の関数は、印を立てたスレッドでは持ち主の値を、ほかのスレッドでは同じ中身の自分の写しを使う（何度引いても同じ写し）。
+/// 共有中の関数は、フラグを立てたスレッドでは持ち主の値を、ほかのスレッドでは同じ中身の自分のコピーを使う（何度引いても同じコピー）。
 /// 同一性（ポインタ・等値）はスレッドによらず持ち主の値。
 #[test]
 fn another_thread_calls_its_own_copy_of_a_function() {
@@ -74,7 +74,7 @@ fn dropping_a_shared_function_drops_its_spare() {
     assert!(!by_key::has_spare(key), "the last reference dropped the spare");
 }
 
-/// 共有中のクラスの値は、ほかのスレッドでは型記述子で引く写し（共有中のインスタンスのクラスと同じ表）を使う。
+/// 共有中のクラスの値は、ほかのスレッドでは型記述子で引くコピー（共有中のインスタンスのクラスと同じ表）を使う。
 #[test]
 fn another_thread_uses_its_own_copy_of_a_class() {
     let c = match run_interp("class P:\n    let n: int\n").get_val("P") {

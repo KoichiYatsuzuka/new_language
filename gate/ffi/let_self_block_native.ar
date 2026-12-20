@@ -3,7 +3,7 @@
 # コンパイル済みコードは、`mut` の受け手を `let self` のメソッドへ渡すとき、写さなかったときだけ呼ぶ側が確かめたブロックを渡す。
 # 次の場合も VM と同じ値になること:
 #   - 読むだけのメソッド（同じハンドル・ブロックを渡す）をループ変数とローカル変数の受け手で呼ぶ
-#   - self を外へ出すメソッド（写しを渡す）: 返った値は後の書き換えで変わらない
+#   - self を外へ出すメソッド（コピーを渡す）: 返った値は後の書き換えで変わらない
 #   - 書き換え（`mut self`）の後に読む
 #   - 同じインスタンスを `let self` と `mut` の引数で受け、呼ばれた側が書き換える（self は写しなので変わらない）
 # 期待値はモジュールを VM で走らせた結果（.arc を消して走らせたものと同じ）。
@@ -18,7 +18,7 @@ mut items = [m.Item("a", 1, [1.0]), m.Item("b", 2, [])]
 # ① 読むだけのメソッドをループ変数の受け手で
 check_eq(m.labels(items), ["a#2:3.5", "b#3:3.5"], "read-only let self methods on loop variables")
 
-# ② self を外へ出すメソッド（写し）: 返った値は後の書き換えで変わらない
+# ② self を外へ出すメソッド（コピー）: 返った値は後の書き換えで変わらない
 let snaps = m.snapshots(items)
 check_eq([snaps[0].label(), snaps[1].label(), items[0].label(), items[1].label()], ["a#2", "b#3", "a#3", "b#4"], "copies passed to let self")
 check_eq([len(snaps[0].xs), len(items[0].xs)], [2, 3], "copied lists stay apart")

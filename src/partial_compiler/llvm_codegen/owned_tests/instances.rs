@@ -1,13 +1,13 @@
 // llvm_codegen/owned_tests/instances.rs — ポインタで持つインスタンスの受け渡しの単体テスト（object_memory_plan.md 3-10・3-12・3-17）。
 //
-// ポインタで受け取る仮引数・持っているポインタで返す戻り値・`list` へ移す生成・子の欄・`mut` 仮引数・`_blk` の受け手・メソッドのポインタの受け渡し。
+// ポインタで受け取る仮引数・持っているポインタで返す戻り値・`list` へ移す生成・子のスロット・`mut` 仮引数・`_blk` の受け手・メソッドのポインタの受け渡し。
 // 道をたどる道具（[`super::slots_live_at_ret`] など）は `owned_tests/mod.rs`。
 
 use super::*;
 
 /// ポインタで受け取る `let` 仮引数（object_memory_plan.md 3-10 の ⅲ）: 数のフィールドを読むだけの `let` 仮引数を持つ関数は `_pre` でポインタも
 /// 受け取り（`_impl` は空のポインタで `_pre` を呼ぶ）、呼ぶ側は生成をアリーナに積まずに作ってポインタを渡し、呼んだ後で放す（呼ばれた側の例外で
-/// 抜ける道でも放す）。`let` のポインタで持つローカルは置き場のポインタを渡す。`mut` の変数・値として使う仮引数は今までどおり。
+/// 抜ける道でも放す）。`let` のポインタで持つローカルは領域のポインタを渡す。`mut` の変数・値として使う仮引数は今までどおり。
 #[test]
 fn addr_params_receive_blocks() {
     const SRC: &str = "\
@@ -51,7 +51,7 @@ fn caller(let n: int) -> float:
 
 /// 戻り値を持っているポインタで返す関数（object_memory_plan.md 3-10 の ⅳ）: `return` が全部 `P(..)` の関数は本体を `@f_own`（`{ ptr, i64 }`）で出し、
 /// `_impl` はポインタをハンドルにする包み。呼ぶ側の `let p = f(..)` とポインタで受け取る仮引数への引数 `f(..)` は `@f_own` を呼び、どの道でも
-/// 置き場が空に戻る。共有の値を返しうる関数・`try` を含む関数は今までどおり。
+/// 領域が空に戻る。共有の値を返しうる関数・`try` を含む関数は今までどおり。
 #[test]
 fn owned_returns_hand_over_blocks() {
     const SRC: &str = "\
@@ -109,7 +109,7 @@ fn caller(let n: int) -> float:
 
 /// `list[C]` へ入れる生成（object_memory_plan.md 3-10 の ⅴ）: `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))`（`f` は持っている
 /// ポインタで返す関数）は、アリーナに積まずに作り、ポインタのままリストへ移す（`CB_LIST_PUSH_OWNED`）。生成の後の誤り（引数の評価・受け手の評価）
-/// で抜ける道を含め、どの道でも `ret` までに置き場が空に戻る。要素の型が違うリスト（`list[Any]`）・`__copy__` を持つクラスは今までどおり。
+/// で抜ける道を含め、どの道でも `ret` までに領域が空に戻る。要素の型が違うリスト（`list[Any]`）・`__copy__` を持つクラスは今までどおり。
 #[test]
 fn owned_appends_move_blocks_into_lists() {
     const SRC: &str = "\
@@ -170,8 +170,8 @@ fn kept(let n: int) -> int:
 }
 
 /// 子の数のフィールド（object_memory_plan.md 3-10 の ⅵ）: `p.c.f` の読み書き・複合代入だけに使う `let` / `mut` のローカルはポインタで持ち
-/// （`CB_ALLOC_INSTANCE`・名前の置き場）、`p.c.f` だけを読む `let` 仮引数はポインタでも受け取る（`_pre` の `%_bpa`）。子を値として使う
-/// ローカル・仮引数は今までどおり。どの道でも `ret` までに置き場が空に戻る。
+/// （`CB_ALLOC_INSTANCE`・名前の領域）、`p.c.f` だけを読む `let` 仮引数はポインタでも受け取る（`_pre` の `%_bpa`）。子を値として使う
+/// ローカル・仮引数は今までどおり。どの道でも `ret` までに領域が空に戻る。
 #[test]
 fn child_fields_keep_addresses() {
     const SRC: &str = "\
@@ -220,7 +220,7 @@ fn takes_child(let b: Node) -> V:
 }
 
 /// `mut` の仮引数（object_memory_plan.md 3-10 の ⅶ）: `p.f` / `p.c.f` の読み書きだけに使う `mut` 仮引数はポインタでも受け取り（`_pre` の
-/// `%_bpa`）、読み書きのたびに誤りの印を見る（`select`）。呼ぶ側は `mut` のポインタで持つローカルのポインタを渡す（写さない）。値として使う
+/// `%_bpa`）、読み書きのたびに誤りのフラグを見る（`select`）。呼ぶ側は `mut` のポインタで持つローカルのポインタを渡す（写さない）。値として使う
 /// `mut` 仮引数は今までどおり。
 #[test]
 fn mut_params_receive_blocks() {
@@ -307,8 +307,8 @@ fn shown(let n: int) -> int:
 }
 
 /// 作りたての子の格納（object_memory_plan.md 3-10 の ⅸ）: `mut` のポインタで持つローカル・ポインタで受け取る `mut` 仮引数の `p.c = C(..)` は、
-/// 子をポインタで作って欄へ移し（古い子を手放す）、子のポインタを覚えた置き場を新しい子にする。ポインタで持つ `mut` のローカルを子を差し替える
-/// `mut` 仮引数へ渡した後は、その子の置き場を空にする。変数の値の格納・`let` の変数は今までどおり。
+/// 子をポインタで作ってスロットへ移し（古い子を手放す）、子のポインタを覚えた領域を新しい子にする。ポインタで持つ `mut` のローカルを子を差し替える
+/// `mut` 仮引数へ渡した後は、その子の領域を空にする。変数の値の格納・`let` の変数は今までどおり。
 #[test]
 fn fresh_children_move_into_fields() {
     const SRC: &str = "\
@@ -338,7 +338,7 @@ fn copied(mut b: B, let v: V) -> None:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
-    // 管理用の 8 バイトの借用・共有中の印を見て、古い子を手放す
+    // 管理用の 8 バイトの借用・共有中のフラグを見て、古い子を手放す
     let word_check = |b: &[String]| b.iter().any(|l| l.contains("and i64") && l.ends_with(", -281474976710656"));
     assert!(ir.contains("define internal i64 @put_pre(i64 %_h0, double %_h1, ptr %_bpa0)"), "a mut parameter that stores a child");
     let p = body("put_pre");
@@ -351,14 +351,14 @@ fn copied(mut b: B, let v: V) -> None:
     let l = body("local_impl");
     assert!(word_check(&l), "{l:?}");
     assert_eq!(calls(&l, super::super::CB_ALLOC_INSTANCE), 3, "the local, its first child and the stored child: {l:?}");
-    // 子の置き場: 宣言で空・格納で新しい子（速い道）か空・`put` を呼んだ後で空
+    // 子の領域: 宣言で空・格納で新しい子（速い道）か空・`put` を呼んだ後で空
     let cb: Vec<&String> = l.iter().filter(|x| x.starts_with("store ptr ") && x.contains(", ptr %_cb")).collect();
     assert!(cb.iter().any(|x| !x.starts_with("store ptr null")), "the fast path remembers the new child: {cb:?}");
     let after_put = l.iter().position(|x| x.contains("@put_pre(")).expect("put is called directly");
     assert!(l[after_put..].iter().any(|x| x.starts_with("store ptr null, ptr %_cb")), "the child slot is forgotten after the call");
     let bad = slots_live_at_ret(&l);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
-    // 変数の値の格納（3-10 の ⅺ）: `mut b` はポインタで受け取るが、`let v` は凍った写しを作る今までの道（ポインタで受け取らない）
+    // 変数の値の格納（3-10 の ⅺ）: `mut b` はポインタで受け取るが、`let v` は凍ったコピーを作る今までの道（ポインタで受け取らない）
     // `let v` はブロックだけ受け取る（ハンドルは今までどおり・`%_bpb1`・object_memory_plan.md 3-24 の ⅲ）
     assert!(ir.contains("define internal i64 @copied_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpb1)"), "only the mut parameter by address: {:?}", ir.lines().find(|l| l.contains("@copied_pre(i")));
     assert_eq!(calls(&body("copied_pre"), super::super::CB_COPY_FOR_STORE), 0);
@@ -416,8 +416,8 @@ fn local(let i: int) -> P:
     }
 }
 
-/// 変数の値の格納（object_memory_plan.md 3-10 の ⅺ）: `mut` の値の `p.c = q` は `CB_COPY_FOR_STORE` で写しをポインタで作って欄へ移す。`let` の値は
-/// VM の写しが凍った印も写すのでポインタで受け取らず、今までの格納（ハンドル）で写す。
+/// 変数の値の格納（object_memory_plan.md 3-10 の ⅺ）: `mut` の値の `p.c = q` は `CB_COPY_FOR_STORE` でコピーをポインタで作ってスロットへ移す。`let` の値は
+/// VM のコピーが凍ったフラグも写すのでポインタで受け取らず、今までの格納（ハンドル）で写す。
 #[test]
 fn variable_values_are_copied_by_address() {
     const SRC: &str = "\
@@ -452,7 +452,7 @@ fn keep(mut b: B, let v: V) -> None:
 }
 
 /// 戻り値を持っているポインタで返すメソッド（object_memory_plan.md 3-10 の ⅻ）: `return C(..)` / `return self.m(..)` だけのメソッドは `_own` を
-/// 持ち、受け手のクラスが確かな呼び出し（`self`・注釈の仮引数）の印を付けた所（`let p = x.m(..)` など）は `_own` を呼ぶ。ガードつきの
+/// 持ち、受け手のクラスが確かな呼び出し（`self`・注釈の仮引数）のフラグを付けた所（`let p = x.m(..)` など）は `_own` を呼ぶ。ガードつきの
 /// 受け手（注釈から決めたローカル）は今までどおり。
 #[test]
 fn methods_hand_over_blocks() {
@@ -503,7 +503,7 @@ fn local(let k: float) -> float:
 }
 
 /// メソッドの引数をポインタで渡す（object_memory_plan.md 3-10 の ⅻ の残り）: 受け手のクラスが確かな呼び出しで、ポインタで受け取る仮引数へ渡す
-/// `let` のローカルは置き場のポインタを `_pre` へ渡す（写さない）。
+/// `let` のローカルは領域のポインタを `_pre` へ渡す（写さない）。
 #[test]
 fn method_arguments_pass_blocks() {
     const SRC: &str = "\
@@ -533,8 +533,8 @@ fn run(let v: V, let k: float) -> float:
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
 }
 
-/// 欄への格納の右辺がメソッドの呼び出し（object_memory_plan.md 3-10 の ⅻ の残り）: `b.pos = v.add(w)`（`b` は `mut` 仮引数・`v` は注釈の
-/// 仮引数）は `b` をポインタで受け取り、`@V__add_own` の結果を欄へ移す。数のフィールドへメソッドの結果を書く形は今までどおりポインタで受け取る。
+/// スロットへの格納の右辺がメソッドの呼び出し（object_memory_plan.md 3-10 の ⅻ の残り）: `b.pos = v.add(w)`（`b` は `mut` 仮引数・`v` は注釈の
+/// 仮引数）は `b` をポインタで受け取り、`@V__add_own` の結果をスロットへ移す。数のフィールドへメソッドの結果を書く形は今までどおりポインタで受け取る。
 #[test]
 fn method_results_move_into_fields() {
     const SRC: &str = "\
@@ -572,8 +572,8 @@ fn num(mut b: B, let v: V, let w: V) -> None:
 
 
 /// 持っているポインタで返す本体が自分で巻き戻す（object_memory_plan.md 3-14 の ⅴ）: 誤りの道でだけ積む `make` の `@make_own` は、全部の戻りで
-/// 結果のハンドルを残して巻き戻し（`@_ar_lazy_rewind_own`）、呼ぶ側は保存点を取らず、ループの「この周で積んだ」の印をポインタが null のときだけ
-/// 立てる。どの道でも積む `make_text` はやめて、今までどおり呼ぶ前に印を立てる。
+/// 結果のハンドルを残して巻き戻し（`@_ar_lazy_rewind_own`）、呼ぶ側は保存点を取らず、ループの「この周で積んだ」のフラグをポインタが null のときだけ
+/// 立てる。どの道でも積む `make_text` はやめて、今までどおり呼ぶ前にフラグを立てる。
 #[test]
 fn owned_returns_rewind_themselves() {
     const SRC: &str = "\
@@ -610,7 +610,7 @@ fn swap(let n: int) -> float:
     let s = body("swap_impl");
     let at = |f: &str| s.iter().position(|l| l.contains(&format!("@{f}_own("))).unwrap_or_else(|| panic!("{f} is called: {s:?}"));
     let (m, t) = (at("make"), at("make_text"));
-    // 呼ぶ直前の行: `make` は印を立てない（呼んだ後で null かを `or` する）、`make_text` は今までどおり立てる
+    // 呼ぶ直前の行: `make` はフラグを立てない（呼んだ後で null かを `or` する）、`make_text` は今までどおり立てる
     assert!(!s[m - 1].starts_with("store i8 1, ptr %_ld"), "make: {:?}", &s[m - 2..m + 1]);
     assert!(s[m + 1..m + 6].iter().any(|l| l.contains("icmp eq ptr ") && l.ends_with(", null")), "make: the mark follows the address: {:?}", &s[m..m + 6]);
     assert!(s[t - 1].starts_with("store i8 1, ptr %_ld"), "make_text: {:?}", &s[t - 2..t + 1]);

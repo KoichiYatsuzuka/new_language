@@ -1,4 +1,4 @@
-# native_text_repeat_module.ar — 連結の葉の `str * int` を一時の置き場へ書く形（object_memory_plan.md 3-24 の ⅹⅹⅱ）。
+# native_text_repeat_module.ar — 連結の葉の `str * int` を一時領域へ書く形（object_memory_plan.md 3-24 の ⅹⅹⅱ）。
 # gate/ffi/native_text_repeat.ar が読む（同じ関数を VM で動かした値と比べる）。
 
 fn word(let i: int) -> str:

@@ -1,6 +1,6 @@
 # native_cursor_locals.ar — コンパイル済みのモジュールの中で、連結をたどる `mut` のローカルをポインタで持つ（object_memory_plan.md 3-24 の ⅻ）
 #
-# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。`mut cur: Option[Node] = head` は写しを持ち、`cur = cur.next` は写さずに
+# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。`mut cur: Option[Node] = head` はコピーを持ち、`cur = cur.next` は写さずに
 # 次の節へ進む（VM の再代入と同じ）。元の連なりは変わらない。
 import test_modules.native_cursor_locals_module as m
 from ..lib.check import check_eq

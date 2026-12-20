@@ -1,18 +1,18 @@
-// llvm_codegen/obj_lists.rs — インスタンスのポインタの並び（`list[クラス]`）の欄をポインタで読み書きする（object_memory_plan.md 3-11 の ⅴ）。
+// llvm_codegen/obj_lists.rs — インスタンスのポインタの並び（`list[クラス]`）のスロットをポインタで読み書きする（object_memory_plan.md 3-11 の ⅴ）。
 //
-// `list[C]` の欄（`x.f`・`x` は名前・`C` はこのモジュールの欄を持つクラスか raw レイアウトのクラス）の並びは、ブロックの札が `LIST_TAG_OBJ` の
-// とき札の次の 8 バイトが並びの頭（`ObjBuf`・`value/list_data/obj_run.rs`）のポインタで、頭の決まった位置に領域のポインタと長さがある。生成コードは
-// 欄のポインタ（3-1 の ⅴ の ①・`gen_ref_slot_read_saving`）からインラインの関数（`coll_inline.rs`）で読む:
-// - `len(x.f)`: `@_ar_list_len_obj`（札が違う・欄が空なら今までの `CB_LEN`）
+// `list[C]` のスロット（`x.f`・`x` は名前・`C` はこのモジュールのスロットを持つクラスか raw レイアウトのクラス）の並びは、ブロックのタグが `LIST_TAG_OBJ` の
+// ときタグの次の 8 バイトが並びの頭（`ObjBuf`・`value/list_data/obj_run.rs`）のポインタで、頭の決まった位置に領域のポインタと長さがある。生成コードは
+// スロットのポインタ（3-1 の ⅴ の ①・`gen_ref_slot_read_saving`）からインラインの関数（`coll_inline.rs`）で読む:
+// - `len(x.f)`: `@_ar_list_len_obj`（タグが違う・スロットが空なら今までの `CB_LEN`）
 // - `x.f[i].a`（`a` は `C` の数のフィールド・読み）/ `x.f[i].a = v`（書き）: `@_ar_list_get_obj` で要素のブロックを取り（`list` が書ける状態・
 //   誤りが積まれていない・範囲の内・要素のクラスが照合のセルと同じ・要素を書くために借りている者がいない）、そのブロックから直接読み書きする
 //   （`BlockSrc::Owned`・ブロックは `list` が生かす）。取れなければ今までの道（`x.f[i]` を `CB_SUBSCRIPT_KEY` で読み、`CB_INST_BLOCK` が
 //   照合のセルを埋める）で、読んだ値は使い終えたら巻き戻す。
-// 添字は欄のポインタを得た後で評価するので、何も起こさない `int` の式だけ（`slot_list_index_ok`）。
+// 添字はスロットのポインタを得た後で評価するので、何も起こさない `int` の式だけ（`slot_list_index_ok`）。
 //
 // ポインタで持つインスタンスの並びのローカル（3-11 の ⅶ・`owned_lists.rs` の `AddrList::obj`）: `mut xs: list[C] = []` を `CB_ALLOC_LIST` で作って名前の
-// 置き場に持ち、置き場を欄のポインタとして上と同じ道を通る（`len(xs)`・`xs[i].a`・`for` は field 138）。`xs.append(C(..))` は作りたての値をポインタの
-// まま移し（3-11 の ⅵ の直接書く道も）、ほかの値は field 135。外れた道の `list` のハンドルは置き場のブロックから作る（`addr_list_handle`）。
+// 領域に持ち、領域をスロットのポインタとして上と同じ道を通る（`len(xs)`・`xs[i].a`・`for` は field 138）。`xs.append(C(..))` は作りたての値をポインタの
+// まま移し（3-11 の ⅵ の直接書く道も）、ほかの値は field 135。外れた道の `list` のハンドルは領域のブロックから作る（`addr_list_handle`）。
 //
 // 要素のメソッド `xs[i].m(..)`（3-11 の ⅸ）: `m` がポインタで呼ぶ変種（`@C__m_blk`）を持ち、結果が生の数か使わない値なら、`blk.rs` の
 // `emit_blk_method_call` が要素のブロックを受け手として渡す（`elem_receiver_class`・外れた道は今までの呼び出しで、取った値は呼んだ後で巻き戻す）。
@@ -30,7 +30,7 @@ use super::*;
 /// - `p`: 要素のブロックのポインタ（今までの道で取ったものも含む・取れなければ空）
 /// - `h`: `p` が空のときに使う要素のハンドル（速い道では 0）
 /// - `fast`: 速い道の結果（空なら今までの道を通った・巻き戻すかの判定）
-/// - `misses`: 巻き戻す保存点（要素の道・欄の道）
+/// - `misses`: 巻き戻す保存点（要素の道・スロットの道）
 pub(super) struct ElemBlock {
     pub(super) p: String,
     pub(super) h: String,
@@ -41,7 +41,7 @@ pub(super) struct ElemBlock {
 }
 
 impl GenCtx<'_> {
-    /// `x.f` がこのモジュールのクラス `C` の `list[C]` の欄なら `C`（ポインタで読める表を持つクラス）。コードは出さない。
+    /// `x.f` がこのモジュールのクラス `C` の `list[C]` のスロットなら `C`（ポインタで読める表を持つクラス）。コードは出さない。
     fn slot_obj_list(&self, e: &Expr) -> Option<String> {
         match self.slot_list_elem(e)? {
             T::NamedInstance(c) if self.annotations.is_arrow_class(&c) && self.has_direct_table(&c) => Some(c),
@@ -49,7 +49,7 @@ impl GenCtx<'_> {
         }
     }
 
-    /// `xs` が要素をポインタで読めるインスタンスの並びなら要素のクラス: `list[C]` の欄 `x.f`（[`Self::slot_obj_list`]）か、ポインタで持つ
+    /// `xs` が要素をポインタで読めるインスタンスの並びなら要素のクラス: `list[C]` のスロット `x.f`（[`Self::slot_obj_list`]）か、ポインタで持つ
     /// インスタンスの並びのローカル（3-11 の ⅶ）。コードは出さない。
     pub(super) fn obj_list_class(&self, xs: &Expr) -> Option<String> {
         if self.typed_mode || self.blk_mode || self.terminated {
@@ -61,7 +61,7 @@ impl GenCtx<'_> {
         }
     }
 
-    /// `len(x.f)`（`x.f` は `list[C]` の欄）なら、欄のポインタから長さ（`i64`）を出す（3-11 の ⅴ）。
+    /// `len(x.f)`（`x.f` は `list[C]` のスロット）なら、スロットのポインタから長さ（`i64`）を出す（3-11 の ⅴ）。
     pub(super) fn gen_slot_obj_list_len(&mut self, a: &Expr) -> Option<String> {
         let class = self.slot_obj_list(a)?;
         let (slot, lh, miss) = self.gen_ref_slot_read_saving(a, SlotKind::List)?;
@@ -70,7 +70,7 @@ impl GenCtx<'_> {
         Some(r)
     }
 
-    /// 欄のポインタ `slot`（空なら今までの道）のインスタンスの並びの長さ（`i64`）。札が違う・欄が空なら、`handle` が出す `list` のハンドルで
+    /// スロットのポインタ `slot`（空なら今までの道）のインスタンスの並びの長さ（`i64`）。タグが違う・スロットが空なら、`handle` が出す `list` のハンドルで
     /// `CB_LEN`（道の中で巻き戻す）。
     pub(super) fn emit_obj_list_len(&mut self, slot: &str, handle: impl FnOnce(&mut Self) -> String) -> String {
         let n = self.fresh_reg();
@@ -94,7 +94,7 @@ impl GenCtx<'_> {
     }
 
     /// `xs.append(a)`（`xs` はポインタで持つインスタンスの並びのローカル `l`・要素のクラス `class`・3-11 の ⅶ）。作りたての値はポインタのまま
-    /// 並びへ移し（作りたての値が何も共有しないクラスなら容量の内で直接書く・3-11 の ⅵ）、ほかの値は置き場を欄のポインタとして field 135。
+    /// 並びへ移し（作りたての値が何も共有しないクラスなら容量の内で直接書く・3-11 の ⅵ）、ほかの値は領域をスロットのポインタとして field 135。
     pub(super) fn gen_addr_obj_list_append(&mut self, l: &owned_lists::AddrList, class: &str, a: &Expr) -> String {
         let key = self.owned_append_key(a, class);
         if let Some(k) = key {
@@ -105,7 +105,7 @@ impl GenCtx<'_> {
             self.owned_build_for.remove(&k);
         }
         let slot = self.addr_list_slot(&l.al);
-        // 欄のポインタが空のときだけ使うハンドル（仮引数はそのハンドル・ローカルは 0）
+        // スロットのポインタが空のときだけ使うハンドル（仮引数はそのハンドル・ローカルは 0）
         let lh = self.addr_list_raw_handle(l);
         if vt == Ty::Handle && self.owned_built.contains_key(&v) {
             let inline = self.fresh_unshared_classes.contains(class);
@@ -118,7 +118,7 @@ impl GenCtx<'_> {
         "0".to_string()
     }
 
-    /// `x.f[i]`（`e`・`x.f` は `list[C]` の欄・`i` は何も起こさない `int` の式）の要素のブロックを取るコードを出す。当てはまらなければ何も
+    /// `x.f[i]`（`e`・`x.f` は `list[C]` のスロット・`i` は何も起こさない `int` の式）の要素のブロックを取るコードを出す。当てはまらなければ何も
     /// 出さずに `None`。呼ぶ側はブロックを使い終えたら [`Self::end_slot_elem`] を呼ぶ。
     pub(super) fn gen_slot_elem_block(&mut self, e: &Expr) -> Option<(String, ElemBlock)> {
         let Expr::Subscript { object, index, .. } = e else { return None };
@@ -128,7 +128,7 @@ impl GenCtx<'_> {
         }
         // 表を先に出しておく（コードを出してから引き返さない）
         let table = self.direct_class_desc(&class)?;
-        // ポインタで持つローカル（3-11 の ⅶ）は置き場を欄のポインタとして使う（外れた道は置き場のブロックからハンドルを作る）
+        // ポインタで持つローカル（3-11 の ⅶ）は領域をスロットのポインタとして使う（外れた道は領域のブロックからハンドルを作る）
         let local = self.addr_list_of(object).filter(|l| l.obj.is_some());
         let (slot, lh, slot_miss) = match &local {
             Some(l) => (self.addr_list_slot(&l.al), String::new(), None),
@@ -169,7 +169,7 @@ impl GenCtx<'_> {
         Some((class, eb))
     }
 
-    /// [`Self::gen_slot_elem_block`] で取った要素を使い終えた所: 今までの道を通ったなら、読む前の保存点まで巻き戻す（要素の道・欄の道の順）。
+    /// [`Self::gen_slot_elem_block`] で取った要素を使い終えた所: 今までの道を通ったなら、読む前の保存点まで巻き戻す（要素の道・スロットの道の順）。
     pub(super) fn end_slot_elem(&mut self, eb: ElemBlock) {
         self.rewind_slot_miss(&eb.fast, Some(eb.elem_miss));
         self.rewind_slot_miss(&eb.slot, eb.slot_miss);

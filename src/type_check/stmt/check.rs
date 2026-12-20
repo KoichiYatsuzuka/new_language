@@ -18,7 +18,7 @@ mod bindings;
 mod fallthrough;
 mod jumps;
 
-/// Arrow のモジュールなら、**メンバーが確定している**ことの印（[`ClosedModule`]）を作る（2026-10-02）。
+/// Arrow のモジュールなら、**メンバーが確定している**ことのフラグ（[`ClosedModule`]）を作る（2026-10-02）。
 ///
 /// ⚠ メンバーは最上位で束縛される名前すべて（宣言・import の束縛＝再エクスポート・CPython 準拠）と、
 ///   どこかで import されるサブモジュール（`TypeChecker::namespace_type`）。
@@ -205,7 +205,7 @@ impl TypeChecker {
                 // 型ガードで絞り込んだ変数は、絞り込む前の型で照らす（open_bugs.md #33）。絞り込んだ型と違う型の値を入れたら、
                 // ここから後ろは絞り込む前の型（`while cur is not None: .. cur = cur.next` の後ろの `cur`）
                 let (declared, narrowed) = match self.lookup(name) {
-                    // `Result` の中の値に絞り込んだ欄は付け替えられない（上の `AssignToImmutable`）ので、今までどおり中の値の型で照らす
+                    // `Result` の中の値に絞り込んだスロットは付け替えられない（上の `AssignToImmutable`）ので、今までどおり中の値の型で照らす
                     Some(i) => match &i.narrowed_from {
                         Some(from) if i.result_inner.is_none() => (Some(from.clone()), Some(i.ty.clone())),
                         _ => (Some(i.ty.clone()), None),
@@ -259,7 +259,7 @@ impl TypeChecker {
                 }
                 let lt = self.lookup(name).map(|i| i.ty.clone());
                 // `uint` の変数への複合代入（`u += 1`）は `u = u + 1` と同じく、読んだ値を `int` にしてから使う（open_bugs.md #1）。
-                // 印は文の node-id に付ける（VM は融合しない命令列にする・`compile_compound_assign`）。結果の `int` は `uint` の変数へ入る
+                // フラグは文の node-id に付ける（VM は融合しない命令列にする・`compile_compound_assign`）。結果の `int` は `uint` の変数へ入る
                 let lt = match lt {
                     Some(InferredType::UInt) if *node_id != 0 => {
                         self.annotations.set_uint_to_int(*node_id);
@@ -869,7 +869,7 @@ impl TypeChecker {
                     // 今の Arrow から呼べない C/C++ の関数（1-2）。cpp 系はパッケージではなく、束縛名が
                     // 別名かヘッダの名前なので、綴りは `束縛名.関数名`。
                     self.ffi_unsupported.retain(|k, _| !k.starts_with(&format!("{}.", b.name)));
-                    // C/C++（1-2）と Rust（2-5）のスタブはモジュールの関数に印を付ける
+                    // C/C++（1-2）と Rust（2-5）のスタブはモジュールの関数にフラグを付ける
                     if matches!(lang.as_str(), "cpp-dll" | "cpp-lib" | "rs") {
                         let depth = self.state.scope_depth();
                         let what = crate::type_check::ffi_kind(lang, false);

@@ -20,7 +20,7 @@ use super::{
     async_mgr, ClassValue, FnValue, InstanceData, NameMap, NamespaceData, Value, Var,
 };
 
-/// `OSError` の系統だけが持つ欄（CPython の `OSError` の属性・known_bugs.md の #9）。⚠ Windows の `winerror` は持たない。
+/// `OSError` の系統だけが持つスロット（CPython の `OSError` の属性・known_bugs.md の #9）。⚠ Windows の `winerror` は持たない。
 pub(crate) const OS_ERROR_FIELDS: [&str; 4] = ["errno", "strerror", "filename", "filename2"];
 
 /// errno に対応する `OSError` の派生（CPython の `errnomap`。`OSError(2, "..")` は `FileNotFoundError` を作る・
@@ -114,7 +114,7 @@ pub(super) fn make_error_class(class_name: &str, bases: Vec<String>) -> Rc<Class
         }
     }
 
-    // フィールドの可変フラグ: `OSError` の欄のほかは `let`（不変）
+    // フィールドの可変フラグ: `OSError` のスロットのほかは `let`（不変）
     // フィールドレイアウト: message=0, code_context=1, file=2, line=3, col=4, args=5（`OSError` は errno=6 …）
     let field_mutability: NameMap<bool> =
         field_defaults.iter().map(|(name, _, mutable)| (name.clone(), *mutable)).collect();

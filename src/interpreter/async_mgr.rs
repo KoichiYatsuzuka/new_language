@@ -90,7 +90,7 @@ pub(super) struct TaskEnv {
     pub(super) globals: Vec<Vec<(String, Value, bool)>>,
     /// タスクを出したコードの大域の添字（本体はこの大域で走る）。
     pub(super) cur_globals: u32,
-    /// 各大域のモジュールの名前（`Interpreter::global_module_names` の写し・添字は `globals` と同じ）。
+    /// 各大域のモジュールの名前（`Interpreter::global_module_names` のコピー・添字は `globals` と同じ）。
     ///
     /// ⚠ 型の照合（`Interpreter::names_another_class`）は、インスタンスのクラスが今の大域のモジュールで定義された
     ///   ものなら名前を引かない（known_bugs.md #30）。以前はワーカーの表を `None` で埋めていたので、ワーカーでは
@@ -102,7 +102,7 @@ pub(super) struct TaskEnv {
     ///   worker が文脈を持たず、本体の `self.secret`（private）が `AccessError` で落ちて
     ///   **結果が黙って `None` になっていた**（実測・フェーズ10 10-6）。
     pub(super) class_ctx: Option<std::rc::Rc<ClassValue>>,
-    /// 環境の深い写しで作ったクラスの写し（型記述子ごとに 1 つ・`ClassValue::deep_clone_rc` の会・open_bugs.md #79 / #81）。
+    /// 環境のディープコピーで作ったクラスのコピー（型記述子ごとに 1 つ・`ClassValue::deep_clone_rc` の会・open_bugs.md #79 / #81）。
     /// タスクの始めにスレッドの表に入れ、終わりに `static mut` を捨てる（`thread_classes::clear_own_statics`）。
     pub(super) class_copies: Vec<std::rc::Rc<ClassValue>>,
     /// サブモジュールの表（`Interpreter::submodules` の深い複製・CPython 準拠・2026-10-02）。
@@ -181,7 +181,7 @@ pub struct AsyncManagerData {
     abort: Arc<AtomicBool>,
     /// 非同期タスクへ送った複製（7-19）。使うとエラー（[`ensure_attached`]）。
     detached: bool,
-    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
+    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときにフラグを立てたスレッドが
     /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
     pub(crate) owner: u64,
 }
@@ -284,7 +284,7 @@ impl AsyncManagerData {
         while i < self.running.len() {
             match self.running[i].rx.try_recv() {
                 Ok(result) => {
-                    // タスクのスレッドが終わるのを待ってから値に触る（スレッドの後始末がクラスの写しの参照の数を減らすのと重ならない）。
+                    // タスクのスレッドが終わるのを待ってから値に触る（スレッドの後始末がクラスのコピーの参照の数を減らすのと重ならない）。
                     // 送った直後に本体を抜けるので、待つのはスレッドの後始末だけ
                     let slot = self.running.swap_remove(i);
                     let _ = slot._join.join();
@@ -403,12 +403,12 @@ fn run_task(
     crate::interpreter::cs_values::register_task_classes(
         env.globals.iter().flatten().chain(env.vars.iter()).map(|(_, v, _)| v),
     );
-    // 共有中のインスタンス（`mut` で渡したもの）のクラスは、このスレッドの写しを引く。送られてきたクラスを写しとして登録する
+    // 共有中のインスタンス（`mut` で渡したもの）のクラスは、このスレッドのコピーを引く。送られてきたクラスをコピーとして登録する
     // （object_memory_plan.md 2-10・`thread_classes`。タスクの中で作ったインスタンスと同じクラスになる）
     crate::interpreter::value::register_task_classes(
         env.globals.iter().flatten().chain(env.vars.iter()).map(|(_, v, _)| v),
     );
-    // 環境の深い写しで作ったクラスの写しも全部入れる（大域に名前の無いクラスも、終わりに `static mut` を捨てる・#79）
+    // 環境のディープコピーで作ったクラスのコピーも全部入れる（大域に名前の無いクラスも、終わりに `static mut` を捨てる・#79）
     crate::interpreter::value::register_classes(&env.class_copies);
     // 各モジュールの大域を同じ添字に置き、タスクを出したコードの大域へ切り替える（`TaskEnv` の doc）。
     interp.install_task_globals(env.globals, env.cur_globals, env.module_names);
@@ -447,7 +447,7 @@ fn run_task(
         }
         let result = crate::vm::run(&mut interp, &chunk, &mut buf, 0, None);
         let result = finish_task(&mut interp, result);
-        // このタスクのクラスの写しの `static mut` を捨てる（自分のインスタンスを持つと輪になり、タスクごとに残った・#79）。
+        // このタスクのクラスのコピーの `static mut` を捨てる（自分のインスタンスを持つと輪になり、タスクごとに残った・#79）。
         // 返す値のインスタンスは、受け取る側が自分のクラスに付け替える（`rehome_result`）
         drop(buf);
         crate::interpreter::value::clear_own_statics();
@@ -512,9 +512,9 @@ impl AsyncStatus {
 /// インタープリタのスコープスタックから非同期タスク用の環境スナップショットを取得する。
 /// `mut` 変数は Rc クローン（変更が伝播）、`let` 変数はディープクローン（独立コピー）となる。
 ///
-/// ⚠ 環境全体を 1 つの深い写しの会（`class_copy_session`）で作る: 同じ型記述子のクラスは 1 回だけ写し、送る値のインスタンス・
-///   クラスの値・`static mut` の中身が同じ写しを指す（open_bugs.md #81: 以前はインスタンスごとにクラスを写し、`static mut` が
-///   自分のクラスのインスタンスを持つと写しが終わらなかった）。
+/// ⚠ 環境全体を 1 つのディープコピーの会（`class_copy_session`）で作る: 同じ型記述子のクラスは 1 回だけ写し、送る値のインスタンス・
+///   クラスの値・`static mut` の中身が同じコピーを指す（open_bugs.md #81: 以前はインスタンスごとにクラスを写し、`static mut` が
+///   自分のクラスのインスタンスを持つとコピーが終わらなかった）。
 pub(super) fn capture_env(interp: &Interpreter) -> TaskEnv {
     let (mut env, copies) = crate::interpreter::value::class_copy_session(|| {
         let (globals, cur_globals, module_names) = interp.snapshot_globals_for_task();
@@ -535,13 +535,13 @@ pub(super) fn capture_env(interp: &Interpreter) -> TaskEnv {
 }
 
 /// 非同期タスクが返した値のインスタンスを、受け取ったスレッドのクラス（同じ型記述子・`thread_classes` の表）に付け替える
-/// （open_bugs.md #79）。タスクのクラスはメインから送った写しで、タスクの終わりにその `static mut` を捨てる。付け替えないと、
-/// 返したインスタンスのメソッドが `self.all` で写しの（捨てた）`static mut` を読み、メインの `Reg.all` と食い違った。
+/// （open_bugs.md #79）。タスクのクラスはメインから送ったコピーで、タスクの終わりにその `static mut` を捨てる。付け替えないと、
+/// 返したインスタンスのメソッドが `self.all` でコピーの（捨てた）`static mut` を読み、メインの `Reg.all` と食い違った。
 ///
-/// ⚠ 呼ぶのはタスクのスレッドを join した後（写しの参照の数を数えるスレッドがもういない）。中の値をたどって付け替え、
+/// ⚠ 呼ぶのはタスクのスレッドを join した後（コピーの参照の数を数えるスレッドがもういない）。中の値をたどって付け替え、
 ///   値そのものは作り直さない（返した値の中の同じ物は同じ物のまま）。共有中の値（`mut` で渡したもの）はたどらない
 ///   （インスタンスのクラスは使うスレッドの表から引く）。付け替え先の無いクラス（このスレッドで定義していない）はそのまま。
-/// ⚠ 関数・クラスの値・束縛メソッドが持つ写しのクラスは付け替えない（作り直さないと替えられない・返す形はまれ）。
+/// ⚠ 関数・クラスの値・束縛メソッドが持つコピーのクラスは付け替えない（作り直さないと替えられない・返す形はまれ）。
 fn rehome_result(v: &Value, seen: &mut std::collections::HashSet<usize>) {
     match v {
         Value::Instance(r) => {
@@ -618,14 +618,14 @@ pub(super) fn clone_for_task(var: &Var) -> Value {
     // ⚠ スレッドに縛られる値は `mut` でも共有しない（7-19）。`mut mng = AsyncManager(..)` が全タスクへ `Rc` を
     //   共有したまま送られ、ワーカーの終了時に別スレッドで参照カウントを減らしていた
     // ⚠ ジェネレータも共有しない（object_memory_plan.md 2-10 の ⅲ・利用者の決定 2026-12-05: 状態を持ち写せないので、`mut` で
-    //   共有しようとすると誤り）。`deep_clone` は止まっている本体を写せない印を付け、タスクの中で取り出すと誤りになる
+    //   共有しようとすると誤り）。`deep_clone` は止まっている本体を写せないフラグを付け、タスクの中で取り出すと誤りになる
     //   （作り終えた値の列だけのジェネレータは写せる）。以前は `Rc` を共有したまま送り、数が競合していた
     let thread_bound = matches!(
         value,
         Value::FileObject(_) | Value::AsyncManager(_) | Value::Signal(_) | Value::EventLoop(_) | Value::Generator(_)
     );
     if var.is_mutable() && !thread_bound {
-        // 共有中の印を立てる（object_memory_plan.md D-2・2-7）: 以後、この値と届く値の参照の数・借用は原子的に数える
+        // 共有中のフラグを立てる（object_memory_plan.md D-2・2-7）: 以後、この値と届く値の参照の数・借用は原子的に数える
         value.mark_shared();
         value
     } else {
@@ -636,7 +636,7 @@ pub(super) fn clone_for_task(var: &Var) -> Value {
 /// タスクへ送った、スレッドに縛られる値（ファイル・`AsyncManager`・`Signal`・`EventLoop`）の複製を使おうとしたら
 /// 誤り（7-19。`Value::deep_clone` が切り離した複製を作る）。メソッド・属性・`<-`・`on` / `off`・`close()` が呼ぶ。
 pub(crate) fn ensure_attached(v: &Value) -> Result<(), String> {
-    // 共有中の容器に入れた値は、印を立てたスレッドだけが使う（object_memory_plan.md 2-10 の ⅳ）。借りる前に見る
+    // 共有中の容器に入れた値は、フラグを立てたスレッドだけが使う（object_memory_plan.md 2-10 の ⅳ）。借りる前に見る
     match v {
         Value::FileObject(rc) => crate::interpreter::value::check_owner(rc, "file object")?,
         Value::AsyncManager(rc) => crate::interpreter::value::check_owner(rc, "AsyncManager")?,

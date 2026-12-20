@@ -4,7 +4,7 @@
 // コンパイル済みで走らせたときで、終わったときに生きているオブジェクトの数が食い違う（多ければ漏れ、少なければ二重の解放か
 // 早すぎる解放）。`scripts/obj_census.ps1` が `gate/` の全部のテストを両方で走らせて、この数を突き合わせる。
 //
-// 数えるもの（[`ObjKind`]）: インスタンスのブロック（`InstRef`）・`list` / `dict` / `set` のブロック（`SharedColl`）・文字列の箱（`SharedText`）。
+// 数えるもの（[`ObjKind`]）: インスタンスのブロック（`InstRef`）・`list` / `dict` / `set` のブロック（`SharedColl`）・文字列のボックス（`SharedText`）。
 // 数えるのは確保と解放の 1 か所ずつ（`InstRef::alloc` / `free`・`SharedColl::from_data` / `free`・`SharedText::build` / `release`）。
 //
 // **既定ではコンパイルされない**（`cfg!(feature = "obj_census")` が定数 `false` になり、呼ぶ側ごと消える）。
@@ -13,10 +13,10 @@
 //   `OBJ-CENSUS inst=<作った数>/<放した数> list=.. dict=.. set=.. str=..`
 // 出すのは**インタープリタのスレッドが終わった後**（スレッドごとの表〔アリーナ・キャッシュ〕も捨てた後・`main`）。
 //
-// 放したブロックの印（[`POISON_ON`]）: debug ビルドと feature のビルドでは、放したブロックの管理用の 8 バイトに印を書き、参照の数の増減が
+// 放したブロックのフラグ（[`POISON_ON`]）: debug ビルドと feature のビルドでは、放したブロックの管理用の 8 バイトにフラグを書き、参照の数の増減が
 // 放したブロック（参照の数 0）に触れたら止める（[`freed_touched`]）。⚠ debug ビルドは確保を返すので、返した領域をアロケータが
 // 使い直すと見逃す（`list` / `dict` / `set` / 文字列は管理用の 8 バイトがブロックの先頭にあり、アロケータが空きの鎖を書く）。feature の
-// ビルドは確保を返さない（[`QUARANTINE`]・中身だけ捨てる）ので、印が必ず残る。
+// ビルドは確保を返さない（[`QUARANTINE`]・中身だけ捨てる）ので、フラグが必ず残る。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 ///
 /// - `Instance`: インスタンスのブロック（`InstRef`）
 /// - `List` / `Dict` / `Set`: コンテナのブロック（`SharedColl<ListData>` など）
-/// - `Str`: 文字列の箱（`SharedText`。AST の文字列リテラルも含む）
+/// - `Str`: 文字列のボックス（`SharedText`。AST の文字列リテラルも含む）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ObjKind {
     Instance,
@@ -47,10 +47,10 @@ static FREED: [AtomicU64; 5] = [ZERO; 5];
 /// 数えるか（feature のビルドだけ真・定数）。
 pub(crate) const COUNTING: bool = cfg!(feature = "obj_census");
 
-/// 放したブロックに印を書き、参照の数の増減で確かめるか（debug ビルドと feature のビルドで真・定数）。
+/// 放したブロックにフラグを書き、参照の数の増減で確かめるか（debug ビルドと feature のビルドで真・定数）。
 pub(crate) const POISON_ON: bool = cfg!(debug_assertions) || cfg!(feature = "obj_census");
 
-/// 放したブロックの確保を返さずに残すか（feature のビルドだけ真）。返さなければ、放したブロックの印をアロケータが上書きしない。
+/// 放したブロックの確保を返さずに残すか（feature のビルドだけ真）。返さなければ、放したブロックのフラグをアロケータが上書きしない。
 /// ⚠ 走らせる間に作ったブロックの分だけメモリが増える（`gate/` のテストは小さいので構わない）。
 pub(crate) const QUARANTINE: bool = cfg!(feature = "obj_census");
 

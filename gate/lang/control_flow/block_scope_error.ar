@@ -16,7 +16,7 @@
 # 経緯: VM が関数の中でブロックスコープを守らず、①は中の値 1、②は `None`、③は前の周回の値、④は `None` を
 #   読んでいた（R-1 で実行時の `NameError` にした）。型検査は「プログラムのどこかで束縛される名前」として
 #   通していた（1-4 で静的な誤りにした）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/block_scope_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/block_scope_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 print("block scope error demo")

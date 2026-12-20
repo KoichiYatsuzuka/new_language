@@ -43,7 +43,7 @@
 #
 # ⚠ 実測: 例題 270 件のうち「既知と判定不能が混ざったリテラル」は **0 件**だった。
 #   実コードではまず起きない形なので、タスクの優先度は最低に置いていた。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/literal_element_check.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/literal_element_check.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

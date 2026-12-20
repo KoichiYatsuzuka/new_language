@@ -9,7 +9,7 @@
 #   - int と float が混ざれば float（`-7 // 2.0` は -4.0）
 # ⚠ 以前は float の `//` / `%` が静的にも実行時にも誤り（`unsupported operand types`）だった。
 # ⚠ `a - floor(a/b)*b` で計算すると `a/b` の丸めを拾って端でずれる（`0.1 % 0.01` が 0.0）。下の ② が確かめる。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/float_floor_div_mod.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/float_floor_div_mod.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

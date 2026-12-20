@@ -15,7 +15,7 @@ fn collection_conversions() {
     assert!(o.contains("Some(_o) => cb_make_int(_o)") && o.contains("None => TL_NONE"), "{o}");
 }
 
-/// 中継 DLL の `ArCallbacks` の写しは、本物（`native_api/mod.rs`）と同じ位置に欄を置く。`[usize; N]` は N 欄。
+/// 中継 DLL の `ArCallbacks` のコピーは、本物（`native_api/mod.rs`）と同じ位置にエントリを置く。`[usize; N]` は N エントリ。
 #[test]
 fn callback_mirror_keeps_the_positions() {
     let body = ABI_HEADER.split("struct ArCallbacks {").nth(1).and_then(|b| b.split("

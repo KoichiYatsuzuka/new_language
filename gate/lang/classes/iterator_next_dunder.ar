@@ -7,7 +7,7 @@
 
 from ...lib.check import check_eq
 
-# ⚠ `__iter__` は `mut self` で書く。`fn __iter__(self)` の `return self` は写しを返す（Arrow は `let` の値を写す）ので、
+# ⚠ `__iter__` は `mut self` で書く。`fn __iter__(self)` の `return self` はコピーを返す（Arrow は `let` の値を写す）ので、
 #   同じ変数を 2 度回すと 2 度目も最初から回る（CPython は同じ物を返すので、2 度目は続きから）。
 class It:
     mut i: int

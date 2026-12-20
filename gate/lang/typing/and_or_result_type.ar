@@ -20,7 +20,7 @@
 #   結果型が `Bool` のままだと、条件を厳密にしても `if a and b:`（非 bool）が静的に通ってしまう。
 #
 # 弾かれる例は and_or_result_type_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/and_or_result_type.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/and_or_result_type.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

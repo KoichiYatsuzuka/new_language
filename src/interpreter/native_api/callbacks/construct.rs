@@ -5,15 +5,15 @@ use super::*;
 // ── 生成コードの直接呼び出しの文脈（fields 62-63・native_object_access_plan.md 1-9） ──────────────
 //
 // ⚠ 今の生成コードは呼ばない（object_memory_plan.md 3-26・D-26: 文脈を読む `getattr` などの実行時の検査が無くなった）。古い `.arc`
-//   のために欄と中身を残す（切り替えても、今の実行時は文脈をアクセスの検査に使わない）。
+//   のためにスロットと中身を残す（切り替えても、今の実行時は文脈をアクセスの検査に使わない）。
 // 以前の生成コードは、モジュール内のメソッドを `_impl` で直接呼ぶとき、呼ばれるメソッドのクラスが呼ぶ側の文脈と違えば
 // その前後で入口のクラスの文脈を受け手のクラスにした（インタープリタのメソッド呼び出しと同じ・`Interpreter::enter_class`）。
-// 印は前の文脈を入れた箱（`Box::into_raw`）で、`ar_leave_method_ctx` が受け取って戻す。生成コードは呼び出しと
+// フラグは前の文脈を入れたボックス（`Box::into_raw`）で、`ar_leave_method_ctx` が受け取って戻す。生成コードは呼び出しと
 // 呼び出しの間で抜けない（`raise` は呼ばれた側の関数から戻るだけ）ので、`ar_enter_method_ctx` と
 // `ar_leave_method_ctx` は必ず対になる。
 // ⚠ 先に積まれたエラーがあっても文脈は切り替える（対を崩さない）。
 
-/// 印: 文脈を変えなかった（受け手がインスタンスでない。直接呼び出しは型検査の結果なので来ないが、
+/// フラグ: 文脈を変えなかった（受け手がインスタンスでない。直接呼び出しは型検査の結果なので来ないが、
 /// 来たら呼ばれた側の属性の読み書きがエラーにする）。
 const CTX_UNCHANGED: i64 = -1;
 
@@ -73,7 +73,7 @@ pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class
         match st.arena.get(obj_h as usize) {
             Some(Value::Instance(rc)) => {
                 // 借りずに読む（speed_plan.md 5-1・`ar_attr_blocks` の 7-22 と同じ）: 読むだけで、読み終わるまで誰も可変に借りない
-                // （コールバックの中で利用者のコードを呼ばない）。以前は `borrow()` で借用の印を書いて戻していた（借りられていたら
+                // （コールバックの中で利用者のコードを呼ばない）。以前は `borrow()` で借用のフラグを書いて戻していた（借りられていたら
                 // panic だった）。可変に借りられていたら外れ（名前による呼び出しへ）
                 // SAFETY: 上のとおり
                 let inst = unsafe { rc.try_borrow_unguarded() }.ok()?;
@@ -131,7 +131,7 @@ pub(super) extern "C" fn ar_construct_ic(
     mut_mask: u32,
 ) -> i64 {
     use std::sync::atomic::{AtomicU64, Ordering};
-    // 作りたての印を読んで 0 に戻すのと、エラーの有無・インタープリタを読むのを、状態を 1 回借りて済ませる（7-10）
+    // 作りたてのフラグを読んで 0 に戻すのと、エラーの有無・インタープリタを読むのを、状態を 1 回借りて済ませる（7-10）
     let (fresh, has_err, interp_ptr) = with_state_once(|s| {
         let mut st = s.borrow_mut();
         (std::mem::take(&mut st.fresh_mask), st.error.is_some(), st.interp_ptr)
@@ -154,7 +154,7 @@ pub(super) extern "C" fn ar_construct_ic(
     construct_by_name(cell, name_ptr, name_len, args_ptr, n_args, mut_mask, fresh)
 }
 
-/// field 112（speed_plan.md 2-6）: [`ar_construct_ic`] と同じ生成で、数の引数は箱に入れない。箇所のクラスが決まっていて合成した
+/// field 112（speed_plan.md 2-6）: [`ar_construct_ic`] と同じ生成で、数の引数はボックスに入れない。箇所のクラスが決まっていて合成した
 /// `__init__` の直接格納で作れるなら、引数の並びも組み立てない。ほかは引数を積んで [`ar_construct_ic`] へ。
 pub(super) extern "C" fn ar_construct_args(
     cell: *mut u64,
@@ -168,9 +168,9 @@ pub(super) extern "C" fn ar_construct_args(
     ar_construct_args_built(cell, name_ptr, name_len, args, n_args, mut_mask, fresh, 0)
 }
 
-/// field 132（object_memory_plan.md 3-1 の ⅳ の ①）: [`ar_construct_args`] に、引数が生成の式の結果かの印 `built`（bit i = 引数 i・
-/// 作りたての印 `fresh` と違って bit 0 から）を足したもの。印の付いた引数は、入れ子の値まで誰とも共有していないと分かれば束縛と格納の
-/// 走査を省く（`Interpreter::store_auto_init`）。直接格納で作れないクラスは印を使わない（今までの道）。
+/// field 132（object_memory_plan.md 3-1 の ⅳ の ①）: [`ar_construct_args`] に、引数が生成の式の結果かのフラグ `built`（bit i = 引数 i・
+/// 作りたてのフラグ `fresh` と違って bit 0 から）を足したもの。フラグの付いた引数は、入れ子の値まで誰とも共有していないと分かれば束縛と格納の
+/// 走査を省く（`Interpreter::store_auto_init`）。直接格納で作れないクラスはフラグを使わない（今までの道）。
 #[allow(clippy::too_many_arguments)]
 pub(super) extern "C" fn ar_construct_args_built(
     cell: *mut u64,
@@ -305,7 +305,7 @@ fn init_slots_of(
     }
 }
 
-/// 生成の引数 1 つ（`ArArg`）の値。ハンドルは作りたての印 `fresh` があれば欄から取り出す（[`take_handle`]）。種類 3（`list` の借りた
+/// 生成の引数 1 つ（`ArArg`）の値。ハンドルは作りたてのフラグ `fresh` があればスロットから取り出す（[`take_handle`]）。種類 3（`list` の借りた
 /// ブロックのポインタ・object_memory_plan.md 3-7 の ③）は参照を 1 つ足した値にする（ポインタは生成コードが持ったまま）。
 fn ar_arg_value(a: &ArArg, fresh: bool) -> Value {
     match a.kind {
@@ -328,7 +328,7 @@ fn ar_arg_value(a: &ArArg, fresh: bool) -> Value {
     }
 }
 
-/// ハンドルの値。作りたての印（`fresh`）があれば欄から取り出す（決まった欄・小さい整数の欄は取り出さない）。
+/// ハンドルの値。作りたてのフラグ（`fresh`）があればスロットから取り出す（決まったスロット・小さい整数のスロットは取り出さない）。
 pub(super) fn take_handle(st: &mut crate::interpreter::native_api::NativeCallState, h: i64, fresh: bool) -> Value {
     if fresh && h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 {
         return st.arena.get_mut(h as usize).map_or(Value::None, |slot| std::mem::replace(slot, Value::None));
@@ -337,20 +337,20 @@ pub(super) fn take_handle(st: &mut crate::interpreter::native_api::NativeCallSta
 }
 
 /// クラスを名前で引いて生成する（field 67 と field 70 の外れた道）。`cell` があればクラスを表とセルに入れる。
-/// 直後の生成・名前によるメソッド呼び出しの「作りたての引数」の印を入れる（field 75・2-4）。
+/// 直後の生成・名前によるメソッド呼び出しの「作りたての引数」のフラグを入れる（field 75・2-4）。
 pub(super) extern "C" fn ar_set_fresh(mask: u32) {
     with_state_once(|s| s.borrow_mut().fresh_mask = mask);
 }
 
-/// 印を読んで 0 に戻す。⚠ `ar_construct_ic` / `ar_call_method_ic` は**入口の最初に**読む（途中で抜けても、次の
-/// 呼び出しに印が残らないように。`ar_construct_ic` はエラーの有無と一緒に、状態を借りる 1 回の中で読む・7-10）。
+/// フラグを読んで 0 に戻す。⚠ `ar_construct_ic` / `ar_call_method_ic` は**入口の最初に**読む（途中で抜けても、次の
+/// 呼び出しにフラグが残らないように。`ar_construct_ic` はエラーの有無と一緒に、状態を借りる 1 回の中で読む・7-10）。
 pub(super) fn take_fresh_mask() -> u32 {
     with_state_once(|s| std::mem::take(&mut s.borrow_mut().fresh_mask))
 }
 
-/// 引数 `i` の値。作りたての印（`fresh` の bit i+1）が付いていれば、アリーナの欄から**取り出す**（欄は `None` になる。
-/// 生成コードはその欄を二度と読まない）。付いていなければ今までどおり欄の値の写し。
-/// ⚠ 小さい整数・真偽値・`None` の共有の欄（`INT_CACHE_BASE` より前）は取り出さない。
+/// 引数 `i` の値。作りたてのフラグ（`fresh` の bit i+1）が付いていれば、アリーナのスロットから**取り出す**（スロットは `None` になる。
+/// 生成コードはそのスロットを二度と読まない）。付いていなければ今までどおりスロットの値の写し。
+/// ⚠ 小さい整数・真偽値・`None` の共有のスロット（`INT_CACHE_BASE` より前）は取り出さない。
 pub(super) fn arg_value(args_ptr: *const i64, i: usize, fresh: u32) -> Value {
     with_state_once(|s| arg_value_in(&mut s.borrow_mut(), args_ptr, i, fresh))
 }
@@ -367,7 +367,7 @@ fn arg_value_in(st: &mut crate::interpreter::native_api::NativeCallState, args_p
     st.clone_value(h)
 }
 
-/// 直接呼び出しの `let self` / `let` 仮引数へ渡す作りたての値（field 76・2-4）。`h` の欄の 1 個は数えずに、
+/// 直接呼び出しの `let self` / `let` 仮引数へ渡す作りたての値（field 76・2-4）。`h` のスロットの 1 個は数えずに、
 /// 誰とも共有していなければ複製しない（VM の `copy_value_held` / 受け手の `deep_copy_value` と同じ結果）。
 pub(super) extern "C" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
     let (has_err, val, interp_ptr) = with_state_once(|s| {
@@ -381,7 +381,7 @@ pub(super) extern "C" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
     }
     let interp = unsafe { &mut *interp_ptr };
     if is_self != 0 {
-        // `let self`: `deep_copy_value`（`__copy__` を呼ばない・印を保つ）。共有していなければそのまま
+        // `let self`: `deep_copy_value`（`__copy__` を呼ばない・フラグを保つ）。共有していなければそのまま
         let unshared = h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 && crate::interpreter::Interpreter::is_unshared(&val, 2);
         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::LetSelf, &val, unshared);
         if unshared {
@@ -391,7 +391,7 @@ pub(super) extern "C" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
     }
     let held = usize::from(h >= crate::interpreter::native_api::INT_CACHE_BASE as i64);
     match interp.copy_value_held(val.clone(), held + 1) {
-        // 写さなかった（同じ実体）なら欄をそのまま使う
+        // 写さなかった（同じ実体）ならスロットをそのまま使う
         Ok(v) if crate::interpreter::Interpreter::same_heap_value(&v, &val) => h,
         Ok(v) => push_handle(v),
         Err(e) => {
@@ -491,8 +491,8 @@ fn construct_class(
     mut_mask: u32,
     fresh: u32,
 ) -> i64 {
-    // 作りたての印の付いた引数は欄から取り出す（2-4・参照の数を VM と同じにして、束縛と格納の複製を省く）。
-    // 並びは置き場から取り（`instantiate_evaled` が戻す）、引数は状態を 1 回借りて全部読む（7-10）
+    // 作りたてのフラグの付いた引数はスロットから取り出す（2-4・参照の数を VM と同じにして、束縛と格納の複製を省く）。
+    // 並びは領域から取り（`instantiate_evaled` が戻す）、引数は状態を 1 回借りて全部読む（7-10）
     let mut evaled = interp.take_evaled_buf();
     with_state_once(|s| {
         let mut st = s.borrow_mut();
@@ -564,7 +564,7 @@ fn site_class(
 }
 
 /// 合成した `__init__` で作るインスタンスを、引数を格納する前の状態で作ってアリーナに積む（field 83・
-/// copy_alloc_speed_plan.md 7-11）。生成コードはこのあと数値の引数をポインタ `*out` へ直接書き、初期化の印を立てる。これは
+/// copy_alloc_speed_plan.md 7-11）。生成コードはこのあと数値の引数をポインタ `*out` へ直接書き、初期化のフラグを立てる。これは
 /// `store_auto_init` が `store_field_checked` で行う格納と同じ結果になる: 作ったばかりのインスタンスは不変でなく、どの slot も
 /// まだ初期化されていないので格納の検査は通り、値の変換（幅への切り詰め・`float32` への丸め）は生成コードが
 /// `InstanceData::store_field` と同じ規則で行う。
@@ -588,7 +588,7 @@ pub(super) extern "C" fn ar_new_instance(
         return 0;
     }
     let Some(rc) = new_checked_instance(cell, checked, name_ptr, name_len, desc, slots, n) else { return 0 };
-    // ブロックはインスタンスが生きている間動かない（接頭部と同じ確保・2-2）。インスタンスはすぐ下でアリーナの欄に置き、生成コードは
+    // ブロックはインスタンスが生きている間動かない（接頭部と同じ確保・2-2）。インスタンスはすぐ下でアリーナのスロットに置き、生成コードは
     // 次にコールバックを呼ぶ前に書き終える（その間インスタンスを借りている者はいない・D-13 ④）。
     let block = rc.block_ptr();
     let h = push_built(|| Value::Instance(rc));
@@ -598,7 +598,7 @@ pub(super) extern "C" fn ar_new_instance(
 
 /// field 143: [`ar_new_instance`] と同じ確かめで、合成した `__init__` で作るインスタンスを引数を格納する前の状態で作り、アリーナに
 /// 積まずに**持っているポインタ**（ブロックのバイト 0〜7・参照を 1 つ持つ）を返す（object_memory_plan.md 3-10 の ⅰ）。外れ・先に積まれたエラーは
-/// null（何も作らない）。生成コードは数の引数をポインタへ書いてから、残りを [`ar_init_slots_at`] で格納し、親の欄へ移すか
+/// null（何も作らない）。生成コードは数の引数をポインタへ書いてから、残りを [`ar_init_slots_at`] で格納し、親のスロットへ移すか
 /// `ar_obj_give_handle`（field 145）でアリーナへ移す。
 #[allow(clippy::too_many_arguments)]
 pub(super) extern "C" fn ar_alloc_instance(
@@ -616,12 +616,12 @@ pub(super) extern "C" fn ar_alloc_instance(
     }
 }
 
-/// 実行時の表の欄 15（object_memory_plan.md 3-19 の ⅳ）: クラスの型記述子 `desc`（DLL の定数・`class` の定義がそのクラスの型記述子に使った
+/// 実行時の表のエントリ 15（object_memory_plan.md 3-19 の ⅳ）: クラスの型記述子 `desc`（DLL の定数・`class` の定義がそのクラスの型記述子に使った
 /// もの・3-19 の ⅲ）だけで、[`ar_alloc_instance`] と同じインスタンス（格納する前・持っているポインタ）を作る。インタープリターに触らない:
-/// 接頭部のクラスは空で（クラスは型記述子でこのスレッドの表から引く・3-19 の ⅱ）、可変の印は生成コードが渡す `mut_bits`（合成した
-/// `__init__` の格納の順の欄のうち `mut` の欄の bit）。
+/// 接頭部のクラスは空で（クラスは型記述子でこのスレッドの表から引く・3-19 の ⅱ）、可変のフラグは生成コードが渡す `mut_bits`（合成した
+/// `__init__` の格納の順のスロットのうち `mut` のスロットの bit）。
 /// 作るのは、照合のセル `checked` が `desc` を覚えているとき（[`new_checked_instance`] が箇所のクラス・表・格納の順を確かめた: クラスの
-/// 型記述子が `desc` なら、印の bit も field 143 の計画と同じ）で、型記述子が既定値の無いクラスのもので、誤りが積まれていないときだけ。ほかは
+/// 型記述子が `desc` なら、フラグの bit も field 143 の計画と同じ）で、型記述子が既定値の無いクラスのもので、誤りが積まれていないときだけ。ほかは
 /// null を返して何もしない（生成コードは field 143 の今までの道へ回る）。
 pub(super) extern "C" fn ar_alloc_instance_desc(
     desc: *const crate::interpreter::value::ClassDesc,
@@ -688,6 +688,6 @@ fn new_checked_instance(
         }
         checked.store(id1, Ordering::Relaxed);
     }
-    // 欄を持つクラスは計画の欄の可変の印も立てる（生成コードは書かない・3-1 の ⅳ の ②）
+    // スロットを持つクラスは計画のスロットの可変のフラグも立てる（生成コードは書かない・3-1 の ⅳ の ②）
     Some(crate::interpreter::InstRef::new(crate::interpreter::Interpreter::new_direct_instance(&cls)))
 }

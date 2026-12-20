@@ -1,7 +1,7 @@
 // value/class_ptr.rs のテスト（object_memory_plan.md 2-1）。
 use super::*;
 
-/// 利用者のクラスは定義ごとに別のクラス（同じ名前でも）。写しは同じクラス。
+/// 利用者のクラスは定義ごとに別のクラス（同じ名前でも）。コピーは同じクラス。
 #[test]
 fn user_classes_are_distinct_and_copies_are_equal() {
     let a = ClassPtr::new_user("Vec3");
@@ -43,7 +43,7 @@ fn ic_key_and_addr_round_trip() {
     assert_eq!(unsafe { ClassPtr::from_addr(0) }, None);
 }
 
-/// `class` の定義で作る型記述子は、インスタンスの並び（`instance_shape`）と欄の並びを持つ（object_memory_plan.md 3-19 の ⅰ）。
+/// `class` の定義で作る型記述子は、インスタンスの並び（`instance_shape`）とスロットの並びを持つ（object_memory_plan.md 3-19 の ⅰ）。
 /// 名前だけの型記述子は並びを持たない。型記述子は 88 バイトの C の並びで 64 バイト境界（大きさは 128・DLL も同じ並びを出す・3-20 の ⅳ で先祖の
 /// 並びと組み込みの番号を足した）。
 #[test]
@@ -71,7 +71,7 @@ fn class_descriptors_carry_the_instance_shape() {
         (shape.inst_flags, shape.words, shape.slots, shape.ext)
     );
     assert_eq!((shape.words, shape.slots), (3 + 3, 2));
-    // SAFETY: `new_class` が `slots` 個の欄の並びを置いた（解放しない）
+    // SAFETY: `new_class` が `slots` 個のスロットの並びを置いた（解放しない）
     let got = unsafe { std::slice::from_raw_parts(d.slot_descs, d.slots as usize) };
     assert_eq!(got, &slots[..]);
     assert_ne!(p, ClassPtr::new_class("P", &cv, &[]), "every definition gets its own descriptor");
@@ -80,7 +80,7 @@ fn class_descriptors_carry_the_instance_shape() {
     assert_eq!(ClassPtr::builtin("KeyError#class_ptr_shape").desc().flags, DESC_BUILTIN);
 }
 
-/// DLL のクラスの型記述子を `class` の定義に使う条件（object_memory_plan.md 3-19 の ⅲ）: 名前・印・並び・欄の並びが、定義が作る型記述子と
+/// DLL のクラスの型記述子を `class` の定義に使う条件（object_memory_plan.md 3-19 の ⅲ）: 名前・フラグ・並び・スロットの並びが、定義が作る型記述子と
 /// 全部同じで（[`ClassDesc::agrees_with`]）、まだどの定義も使っていないこと。読み込み中のモジュールの大域の番号が違えば引かない。
 #[test]
 fn a_dll_descriptor_is_adopted_once_and_only_when_it_agrees() {

@@ -120,7 +120,7 @@ pub(crate) fn py_float_fmt(f: f64, add_dot_0: bool) -> String {
     write_py_float(f, add_dot_0, &mut FloatBuf::new()).to_string()
 }
 
-/// 小数の文字列を組み立てる置き場（[`write_py_float`]）。ASCII だけを書く。
+/// 小数の文字列を組み立てる領域（[`write_py_float`]）。ASCII だけを書く。
 /// 最も長い形は指数表記の `-d.(16 桁)e-308` の 24 バイト、小数表記の `-0.000` ＋ 17 桁の 23 バイト。
 pub(crate) struct FloatBuf {
     bytes: [u8; 32],

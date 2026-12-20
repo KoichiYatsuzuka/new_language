@@ -15,7 +15,7 @@
 #         （CPython の `ValueError: generator already executing` に相当）。
 #
 # ⚠ どれも例外が出ずに値だけ変わりうる形なので、**出力を固定しておくことに意味がある**。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/generator_reentrancy.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/generator_reentrancy.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

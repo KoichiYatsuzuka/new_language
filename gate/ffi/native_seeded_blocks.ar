@@ -1,4 +1,4 @@
-# native_seeded_blocks.ar — 束縛のときに分かっているブロックのポインタを変数のブロックの置き場へ入れる（object_memory_plan.md 3-24 の ⅵ）
+# native_seeded_blocks.ar — 束縛のときに分かっているブロックのポインタを変数のブロックの領域へ入れる（object_memory_plan.md 3-24 の ⅵ）
 import test_modules.native_seeded_blocks_module as m
 from ..lib.check import check_eq
 

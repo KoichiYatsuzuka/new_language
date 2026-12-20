@@ -9,7 +9,7 @@
 #
 # ⚠ 以前は左辺がクラスだと素通しで、`Money(100) + 5` は `__add__` の中の `other.cents` で
 #   実行時の AttributeError になっていた。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/classes/operator_overload_operand_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/operator_overload_operand_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Money:

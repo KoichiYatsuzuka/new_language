@@ -3,7 +3,7 @@
 # 型スタブは既定値のある引数を省略できる引数として読む（型検査が省略を許す）。既定値の式は CPython が評価する。
 # ⚠ 可変の既定値は `def` のときに 1 回だけ作られて共有される（⑦・CPython の有名な罠）。
 # ⚠ py 関数の引数は型注釈が無いので `Any` の値を受ける。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_defaults.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_defaults.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

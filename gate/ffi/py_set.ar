@@ -4,7 +4,7 @@
 # ⚠⚠ **セットの repr 順は当てにしない**こと。CPython は文字列のハッシュを実行ごとにランダム化するので、
 #   `{"a","b","c"}` の表示順は**実行のたびに変わる**。ここでは int / tuple のセットだけを表示し、str のセットは
 #   メンバシップで確認する。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_set.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_set.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

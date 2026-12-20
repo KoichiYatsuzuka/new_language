@@ -6,9 +6,9 @@ use super::*;
 // CPython の参照の数（pandas_import_plan.md の D-5・タスク 1-1）
 // ---------------------------------------------------------------------------
 //
-// ⚠⚠ `PyObjHandle` の写し 1 つが CPython の参照 1 つを持つ。CPython のコードは参照の数で振る舞いを変える
+// ⚠⚠ `PyObjHandle` のコピー 1 つが CPython の参照 1 つを持つ。CPython のコードは参照の数で振る舞いを変える
 //   （pandas は `sys.getrefcount(self)` で連鎖代入を見分け、numpy の `resize` は参照が多いと誤りにする）ので、
-//   Arrow の束縛・欄・要素・VM のスタックの値が、CPython で同じ形を書いたときの変数・評価のスタックと同じ数を持つ。
+//   Arrow の束縛・スロット・要素・VM のスタックの値が、CPython で同じ形を書いたときの変数・評価のスタックと同じ数を持つ。
 // ⚠ 写す・捨てるのに GIL は要らない。持っていなければ増減を待ち行列（`PENDING`）に積み、CPython へ入る入口
 //   （`with_py`）で反映する。CPython が数を見られるのは入口の中だけなので、CPython から見える数は正確になる。
 //   （PyO3 0.22 の `Py::clone` は GIL が無いと panic する。Arrow は格納のたびに値を写すので、そのたびに GIL を取ると高い。）
@@ -52,7 +52,7 @@ fn defer_refcount(ptr: NonNull<ffi::PyObject>, incref: bool) {
 /// 待ち行列を反映する（GIL の下で）。
 ///
 /// ⚠ **増やす分を先に、減らす分を後に。** 写した値を積んだ後に元を捨てると、同じ物の +1 と -1 が並ぶ。減らす分を先に
-///   反映すると、写しが残っているのに 0 になって解放されうる（写しは必ず元より先に積まれるので、先に増やせば安全）。
+///   反映すると、コピーが残っているのに 0 になって解放されうる（コピーは必ず元より先に積まれるので、先に増やせば安全）。
 fn apply_pending(_py: Python<'_>) {
     if !PENDING_ANY.load(Ordering::Acquire) {
         return;
@@ -135,7 +135,7 @@ pub fn flush_stdio() {
 ///
 /// ⚠⚠ 待つ側が GIL を持ったままだと、Python の物を使うタスクが GIL を取れずに止まる（Python が呼んだ Arrow の関数の中で
 ///   `mng.wait_for_finish()` すると、タスクの `c.bump()` を待ち続けた・実測）。待つ間だけ CPython の `PyEval_SaveThread` で手放す。
-/// ⚠ 手放している間はこのスレッドも GIL を持たないので、写し・捨てた参照の増減は待ち行列へ回す（`IN_PY` を 0 にする）。
+/// ⚠ 手放している間はこのスレッドも GIL を持たないので、コピー・捨てた参照の増減は待ち行列へ回す（`IN_PY` を 0 にする）。
 pub(crate) fn without_gil<R>(f: impl FnOnce() -> R) -> R {
     let depth = IN_PY.with(|d| d.get());
     if depth == 0 {
@@ -164,7 +164,7 @@ impl PyObjHandle {
         Self::from_owned(obj.clone().unbind())
     }
 
-    /// 借りる（参照の数を変えない）。CPython で同じ式を書いたときの「評価のスタックの参照」は、この値（Arrow の写し）自身。
+    /// 借りる（参照の数を変えない）。CPython で同じ式を書いたときの「評価のスタックの参照」は、この値（Arrow のコピー）自身。
     pub(crate) fn bind<'a, 'py>(&'a self, py: Python<'py>) -> Borrowed<'a, 'py, PyAny> {
         unsafe { Borrowed::from_ptr(py, self.ptr.as_ptr()) }
     }

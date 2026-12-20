@@ -1,5 +1,5 @@
 # py_int_collections_error.ar — `py_list` / `py_dict` / `py_set` の静的な誤り（pandas_import_plan.md の D-12・2-7）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_collections_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_collections_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 import[py] py_int_collections as pc
 

@@ -36,7 +36,7 @@
 #   E str_item: TypeError 'str' object doesn't support item deletion
 #   E set_item: TypeError 'set' object doesn't support item deletion
 #   E no_delitem: TypeError 'Series' object doesn't support item deletion
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_del.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_del.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.pycap import py_output   # ⚠ いちばん初めの import（Python の print を貯める・README 2.3）
 from ..lib.check import emit, check_output, check_text

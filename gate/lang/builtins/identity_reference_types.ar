@@ -3,7 +3,7 @@
 # ⚠⚠ 以前はこれらの腕が `values_eq` に**丸ごと無く** `_ => false` に落ちていたため、
 #   **`f == f` すら False** だった。エラーにならないので気付けない形。
 #   「あらゆる型を辞書のキーに」（B1）の前提でもある。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/identity_reference_types.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/identity_reference_types.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

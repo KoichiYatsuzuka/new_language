@@ -133,7 +133,7 @@ pub extern "C" fn ar_builtin_types() -> usize {
 }
 
 /// 補完に出す予約語の一覧（JSON）を結果バッファに置く（open_bugs.md #86）。戻り値はバイト長（[`ar_builtins`] と同じ読み方）。
-/// 一覧は字句解析器のもの（`lexer::KEYWORDS`）で、文の先頭に来るか・文の途中に来るかの印が付く（`analyze::keywords_json`）。
+/// 一覧は字句解析器のもの（`lexer::KEYWORDS`）で、文の先頭に来るか・文の途中に来るかのフラグが付く（`analyze::keywords_json`）。
 #[no_mangle]
 pub extern "C" fn ar_keywords() -> usize {
     let json = crate::analyze::keywords_json();

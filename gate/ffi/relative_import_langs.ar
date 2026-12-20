@@ -11,7 +11,7 @@
 # ── ① Python … Python のファイルの中の相対 import（CPython のパッケージの相対 import） ──
 #    py_rel_pkg/top.py は `from .helper import double` / `from . import consts` /
 #    `from .inner.deep import quad` を書き、inner/deep.py は `from ..helper import double` を書く。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/relative_import_langs.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/relative_import_langs.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

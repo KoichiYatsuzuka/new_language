@@ -322,7 +322,7 @@ pub(crate) struct StructFields {
 /// Parse all `pub struct Name { ... }` and `impl Name { ... }` blocks from source.
 ///
 /// 構築の方法: `pub fn new(..) -> Self` があればそれ、無ければ（全フィールドが `pub` で渡せる型なら）構造体リテラル。
-/// どちらも使えなければ構築を未対応として印を付ける（2-5）。⚠ 以前は `new` を見つける処理が `self` の無い関数を
+/// どちらも使えなければ構築を未対応としてフラグを付ける（2-5）。⚠ 以前は `new` を見つける処理が `self` の無い関数を
 /// 捨てていたので `new` は一度も使われず、private フィールドを持つ構造体は中継 DLL のビルドが失敗して import 全体が
 /// 落ちていた。`pub` フィールドが 1 つも無い構造体（`new` とメソッドだけで使う型）も黙って捨てていた。
 pub(crate) fn parse_struct_sigs(source: &str) -> Vec<RsStructSig> {
@@ -682,7 +682,7 @@ pub(crate) fn parse_self_params(params: &str) -> Option<(bool, bool, &str)> {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /// 注意: `&mut T` は**意図的に**非対応（`is_param_type` が拒否 → 該当関数/メソッドは
-/// 未対応として印付きでスタブに載る・2-5）。将来対応する場合は、stubs.rs 側で該当パラメータを
+/// 未対応としてフラグ付きでスタブに載る・2-5）。将来対応する場合は、stubs.rs 側で該当パラメータを
 /// `Param::bridge(…, writable_ref=true)` で `mut` マーキングし、cpp/C# ブリッジと
 /// 同じ静的可変性検査（CallMutParamWithImmutableArg）を維持すること。
 /// 中継 DLL が**引数**として受け取れる型（2-5・5-4）。`&[u8]` / `Vec<u8>` は bytes、数値の `&[T]` / `Vec<T>` は `Ptr[T]` か

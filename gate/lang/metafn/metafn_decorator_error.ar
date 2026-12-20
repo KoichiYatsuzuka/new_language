@@ -14,7 +14,7 @@
 # 期待されるエラー:
 #   ParseError: `!` decorators can only be applied to a class, function, field or
 #               variable binding, got `Expr`
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_decorator_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_decorator_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 !log_calls

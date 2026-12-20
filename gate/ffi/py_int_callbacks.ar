@@ -4,10 +4,10 @@
 #   呼ぶと Arrow の本体が走る（Python → Arrow → Python … の入れ子も）。引数・戻り値は境界の変換、キーワード引数も渡る
 # - Python が持ち続けて後で呼んでもよい（`handlers.append(f)`）
 # - 本体で起きた Arrow の例外は Python の例外になる（組み込みの例外は同じ名前・Arrow で定義した例外は `arrow.ArrowError`）。
-#   Python が捕まえずに Arrow へ戻ってきた例外は**元の Arrow の例外**（`except Boom as e` で捕まり、欄も同じ）
+#   Python が捕まえずに Arrow へ戻ってきた例外は**元の Arrow の例外**（`except Boom as e` で捕まり、スロットも同じ）
 # - 作ったスレッド以外から呼ばれたら Python の `RuntimeError`（Arrow の値はスレッドをまたげない）
 # ⚠ 以前は Arrow の関数を Python へ渡すと `TypeError: cannot pass an Arrow value of type 'function' to Python` だった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_callbacks.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_callbacks.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

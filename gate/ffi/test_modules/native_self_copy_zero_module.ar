@@ -1,7 +1,7 @@
-# native_self_copy_zero_module.ar — 写した `let self` の受け手をハンドル 0 と写しのブロックで渡す（object_memory_plan.md 3-24 の ⅹⅵ）
-# `self` を属性の読み書きにしか使わない `let self` のメソッドへ `mut` の受け手を渡すと、生成コードは写しをアリーナへ移さずに
-# 一時の置き場で持ち、ハンドル 0 と写しのブロックを渡して、呼んだ後で放す。呼ばれる側の外れた道（`Union` のフィールドの読みなど）は、
-# ハンドルが 0 ならブロックからハンドルを作る。写しから取り出した値（リスト・子のインスタンス）は、写しを放した後も残ること。
+# native_self_copy_zero_module.ar — 写した `let self` の受け手をハンドル 0 とコピーのブロックで渡す（object_memory_plan.md 3-24 の ⅹⅵ）
+# `self` を属性の読み書きにしか使わない `let self` のメソッドへ `mut` の受け手を渡すと、生成コードはコピーをアリーナへ移さずに
+# 一時領域で持ち、ハンドル 0 とコピーのブロックを渡して、呼んだ後で放す。呼ばれる側の外れた道（`Union` のフィールドの読みなど）は、
+# ハンドルが 0 ならブロックからハンドルを作る。写しから取り出した値（リスト・子のインスタンス）は、コピーを放した後も残ること。
 class Inner:
     mut v: int
 
@@ -15,7 +15,7 @@ class Box:
     mut inner: Inner
     mut name: str
 
-    # 数とリストを `other` 越しに書き換え、`self`（写し）から読む
+    # 数とリストを `other` 越しに書き換え、`self`（コピー）から読む
     fn count_after(let self, mut other: Box) -> int:
         other.n += 1
         other.items.append(other.n)
@@ -27,17 +27,17 @@ class Box:
         other.n += 1
         return str(self.tag) + "/" + str(self.n)
 
-    # 写しのリストを返す（写しを放した後も残る）
+    # コピーのリストを返す（コピーを放した後も残る）
     fn items_after(let self, mut other: Box) -> list[int]:
         other.items.append(-1)
         return self.items
 
-    # 写しの子のインスタンスを返す
+    # コピーの子のインスタンスを返す
     fn inner_after(let self, mut other: Box) -> Inner:
         other.inner.v += 10
         return self.inner
 
-    # 子のメソッドを呼ぶ（受け手は写しの子）
+    # 子のメソッドを呼ぶ（受け手はコピーの子）
     fn twice_after(let self, mut other: Box) -> int:
         other.inner.v += 1
         return self.inner.twice()

@@ -178,7 +178,7 @@ impl<'a> GenCtx<'a> {
                     if self.fast_mode && self.fast_flattened.contains(name) {
                         self.fast_failed = true;
                     }
-                    // 静的な型が数の大域は箱なしで読む（speed_plan.md 2-14）
+                    // 静的な型が数の大域はボックスなしで読む（speed_plan.md 2-14）
                     if let Some(t) = self.global_num_ty(e) {
                         let name = name.to_string();
                         return self.emit_get_global_num(&name, t);
@@ -248,7 +248,7 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.emit_enum_member(object, attr) {
                     return (r, Ty::Handle);
                 }
-                // CPython の物から読む属性: 箱のまま読んで宣言の型と照合する（VM の `CheckPyAttr`・open_bugs.md の #21）。
+                // CPython の物から読む属性: ボックスのまま読んで宣言の型と照合する（VM の `CheckPyAttr`・open_bugs.md の #21）。
                 // ⚠ 数として直接読む道（宣言の型が `int` でも値は 64 bit に入らない Python の int でありうる）は使わない
                 if let Some(declared) = self.annotations.py_read(*node_id).map(|d| d.to_string()) {
                     let (obj, ot) = self.gen_expr(object);
@@ -263,7 +263,7 @@ impl<'a> GenCtx<'a> {
                 if self.blk_self.is_some() && ident_name(object) == Some("self") {
                     return self.emit_blk_self_read(attr);
                 }
-                // 同じく `self.c.f`（`c` は子のインスタンスの欄・3-1 の ⅵ の ④）: 子のポインタを欄から読み、検査なしで読む
+                // 同じく `self.c.f`（`c` は子のインスタンスのスロット・3-1 の ⅵ の ④）: 子のポインタをスロットから読み、検査なしで読む
                 if let Some(c) = self.blk_self_child(object) {
                     return self.emit_blk_child_read(c, attr);
                 }
@@ -316,7 +316,7 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.emit_nested_field_read(object, attr, known_ty) {
                     return r;
                 }
-                // インスタンスの並びの欄の要素の数のフィールド `x.f[i].a`（3-11 の ⅴ）
+                // インスタンスの並びのスロットの要素の数のフィールド `x.f[i].a`（3-11 の ⅴ）
                 if let Some(r) = self.gen_slot_elem_read(object, attr, known_ty) {
                     return r;
                 }
@@ -349,11 +349,11 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.gen_str_slot_index(expr) {
                     return r;
                 }
-                // 数の `list` の欄（3-11 の ⅳ）
+                // 数の `list` のスロット（3-11 の ⅳ）
                 if let Some(r) = self.gen_slot_list_get(expr) {
                     return r;
                 }
-                // 要素が数と分かっているなら箱を作らずに読む（2-10）
+                // 要素が数と分かっているならボックスを作らずに読む（2-10）
                 if let Some(r) = self.emit_subscript_num(expr) {
                     return r;
                 }
@@ -365,7 +365,7 @@ impl<'a> GenCtx<'a> {
                     return (r, Ty::Handle);
                 }
                 let (obj, ot) = self.gen_expr(object);
-                // キーが定数の文字列・生の整数なら箱を作らない（2-15）
+                // キーが定数の文字列・生の整数ならボックスを作らない（2-15）
                 let lit = matches!(**index, Expr::Str(_));
                 let idx = (!lit).then(|| self.gen_expr(index));
                 let h1 = self.to_handle(&obj, ot);
@@ -379,7 +379,7 @@ impl<'a> GenCtx<'a> {
                 (r, Ty::Handle)
             }
 
-            // `x is T`: 真偽を箱で受けない（2-11）
+            // `x is T`: 真偽をボックスで受けない（2-11）
             Expr::IsType { expr, negated, type_name, .. } => {
                 // 対象がクラスの決まる仮引数で、答えが名前だけで決まるなら比べない（object_memory_plan.md 3-4 の ⅲ）
                 if let Some(b) = self.static_is_type(expr, type_name) {

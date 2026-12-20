@@ -12,7 +12,7 @@
 #   - import されたモジュール本体（`Resolution::Unresolved`）も同様
 #   どちらも「無駄な複製が 1 回増える」だけで出力は変わらないので、
 #   `compare_outputs` でも検出できない。**`===` で同一性を見るこの形が唯一の網**。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/let_arg_sharing.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/let_arg_sharing.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

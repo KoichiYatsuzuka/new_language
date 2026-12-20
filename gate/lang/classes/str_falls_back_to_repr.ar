@@ -6,7 +6,7 @@
 #     （要素が `__str__` だけを持っていても使わない）
 #   - f-string（`f"{x}"`）と例外の文言（`str(ValueError(x))`）も同じ
 # ⚠ 以前は `print([t])` / `str([t])` が `[<T object at 0x..>]` と出ていた（`repr([t])` だけが `__repr__` を呼んだ）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/classes/str_falls_back_to_repr.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/classes/str_falls_back_to_repr.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

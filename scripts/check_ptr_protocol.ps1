@@ -1,11 +1,11 @@
-﻿# check_ptr_protocol.ps1 — PtrProtocol の C ヘッダと C# の写しが、Arrow（Rust）の写しと同じ並びかを実際にコンパイルして確かめる
+﻿# check_ptr_protocol.ps1 — PtrProtocol の C ヘッダと C# のコピーが、Arrow（Rust）のコピーと同じ並びかを実際にコンパイルして確かめる
 # （ffi_value_exchange_plan.md 4-1）。
 #
-#   - bridge/ptr_protocol/ar_ptr_protocol.h を MSVC で C と C++ の両方としてコンパイルし、大きさ・欄の位置・flags を出す
+#   - bridge/ptr_protocol/ar_ptr_protocol.h を MSVC で C と C++ の両方としてコンパイルし、大きさ・フィールドの位置・flags を出す
 #   - bridge/ptr_protocol/ArPtrProtocol.cs を dotnet でビルドし、Marshal.SizeOf / OffsetOf を出す
-#   - どちらも Rust の写し（src/interpreter/value/ptr.rs の PtrProtocolRaw）の期待値と比べる
+#   - どちらも Rust のコピー（src/interpreter/value/ptr.rs の PtrProtocolRaw）の期待値と比べる
 #
-# Rust 側の定数・欄の順序は単体テスト（protocol_files_agree / protocol_layout_matches_the_header）が見る。このスクリプトは
+# Rust 側の定数・フィールドの順序は単体テスト（protocol_files_agree / protocol_layout_matches_the_header）が見る。このスクリプトは
 # 「C と C# のコンパイラが実際にその並びにするか」を見る（ツールチェーンが要るので単体テストにはしない）。
 #
 # 使い方: ./scripts/check_ptr_protocol.ps1      （vcvarsall.bat は ar_config.json の cpp.msvc・dotnet は PATH）
@@ -18,7 +18,7 @@ $work = Join-Path $env:TEMP 'ar_check_ptr_protocol'
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Force $work | Out-Null
 
-# Rust の写しの期待値（PtrProtocolRaw）
+# Rust のコピーの期待値（PtrProtocolRaw）
 $expected = 'size=48 address=0 elem_type=8 flags=16 _reserved=20 length=24 release=32 release_ctx=40 CONST=1 NUL=2 STATIC=4'
 
 function Invoke-Limited([string]$file, [string[]]$argv, [string]$what) {

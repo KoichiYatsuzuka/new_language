@@ -172,9 +172,9 @@ fn at_most_sixteen_variants_per_function() {
     assert!(ir.contains("@mix$as.T1.T1_impl(") && ir.contains("@mix$as.T4.T1_impl(") && !ir.contains("@mix$as.T5.T5_impl("), "{ir}");
 }
 
-/// 変種の仮引数をポインタで受け取る（object_memory_plan.md 3-4 の ⅱ）: フィールドを持たない trait だけを実装するクラスは欄の並びを持つ
+/// 変種の仮引数をポインタで受け取る（object_memory_plan.md 3-4 の ⅱ）: フィールドを持たない trait だけを実装するクラスはスロットの並びを持つ
 /// （メソッドに `_blk` ができる）ので、受け手にしか使わない仮引数もポインタで受け取り（`_pre`）、`s.area()` は `_blk` を呼ぶ。呼ぶ側は `let` の
-/// ローカルのポインタを渡し、入口でフィールドをコールバックで先読みしない。フィールドを持つ trait を実装するクラスも欄の並びを持つ（trait の
+/// ローカルのポインタを渡し、入口でフィールドをコールバックで先読みしない。フィールドを持つ trait を実装するクラスもスロットの並びを持つ（trait の
 /// フィールドが先頭・object_memory_plan.md 3-25 の ⅱ）ので同じ。
 #[test]
 fn specialized_receivers_take_block_addresses() {

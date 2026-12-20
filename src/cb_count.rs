@@ -1,31 +1,31 @@
-// cb_count.rs — 診断 `AR_CB_COUNT=1`: コンパイル済みのコードがコールバックを呼んだ回数を欄ごとに数える（object_memory_plan.md 3-15）。
+// cb_count.rs — 診断 `AR_CB_COUNT=1`: コンパイル済みのコードがコールバックを呼んだ回数をスロットごとに数える（object_memory_plan.md 3-15）。
 //
 // 目標（利用者の方針 2026-12-07）はコンパイル済みのコードをインタープリターなしで動く形にすること。静的な呼び出し箇所の数
 // （`scripts/handle_census.ps1`）は外れた道の箇所も数えるので、実行時に本当に呼んだ回数をここで数える:
-// - `AR_CB_COUNT` を付けて `--compile` すると、生成 IR のコールバックを引くたびに DLL の表 `_cb_counts`（欄ごとの `u64`）へ 1 を足す
+// - `AR_CB_COUNT` を付けて `--compile` すると、生成 IR のコールバックを引くたびに DLL の表 `_cb_counts`（スロットごとの `u64`）へ 1 を足す
 //   （`llvm_codegen::cb_count_instrument`）
 // - `AR_CB_COUNT` を付けて走らせると、`.arc` を読み込んだときにその表を覚え（[`register`]）、終わったときに全部の表を足して標準エラーへ
-//   `CB-COUNT\t<欄>\t<名前>\t<頼り方>\t<回数>` を出す（[`dump`]・回数が 0 の欄は出さない）
-// - 関数ごとの回数も出す（object_memory_plan.md 3-14 の ⅰ）: 箇所ごとの表 `_cb_sites` と、箇所の `関数\t欄` の表 `_cb_site_map` を読み、
-//   `CB-SITE\t<.arc の名前>\t<関数>\t<欄>\t<名前>\t<頼り方>\t<回数>` を出す（.arc・関数・欄ごとに足す・回数が 0 のものは出さない）
+//   `CB-COUNT\t<スロット>\t<名前>\t<頼り方>\t<回数>` を出す（[`dump`]・回数が 0 のスロットは出さない）
+// - 関数ごとの回数も出す（object_memory_plan.md 3-14 の ⅰ）: 箇所ごとの表 `_cb_sites` と、箇所の `関数\tスロット` の表 `_cb_site_map` を読み、
+//   `CB-SITE\t<.arc の名前>\t<関数>\t<スロット>\t<名前>\t<頼り方>\t<回数>` を出す（.arc・関数・スロットごとに足す・回数が 0 のものは出さない）
 // ⚠ 表を読むのはインタープリターのスレッドが終わった後なので、DLL を読み込み直して参照を残し（`forget`）、解放されないようにする。
 // ⚠ 誤りで `process::exit` した実行は出さない（`obj_census` と同じ）。
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-/// 覚えた表の (`.arc` のポインタ〔表示用〕, 欄ごとの表の先頭のポインタ, 箇所ごとの表〔古い `.arc` には無い〕)。
+/// 覚えた表の (`.arc` のポインタ〔表示用〕, スロットごとの表の先頭のポインタ, 箇所ごとの表〔古い `.arc` には無い〕)。
 static TABLES: Mutex<Vec<(String, usize, Option<SiteTable>)>> = Mutex::new(Vec::new());
 
 /// 箇所ごとの回数の表。
 /// - `counts`: `_cb_sites`（箇所の数の `u64`）の先頭のポインタ
-/// - `sites`: 箇所 k の (関数, 欄の番号)（`_cb_site_map` の k 行目）
+/// - `sites`: 箇所 k の (関数, スロットの番号)（`_cb_site_map` の k 行目）
 struct SiteTable {
     counts: usize,
     sites: Vec<(String, usize)>,
 }
 
-/// `_cb_site_map` の文字列（`関数<TAB>欄<改行>` の行）を (関数, 欄) の並びにする。読めない行も捨てずに欄 `usize::MAX` にする
+/// `_cb_site_map` の文字列（`関数<TAB>スロット<改行>` の行）を (関数, スロット) の並びにする。読めない行も捨てずにスロット `usize::MAX` にする
 /// （箇所の番号をずらさない）。例: `"f_impl\t19\n"` → `[("f_impl", 19)]`
 fn parse_site_map(text: &str) -> Vec<(String, usize)> {
     text.lines()
@@ -70,9 +70,9 @@ pub(crate) fn register(lib_path: &std::path::Path) {
     }
 }
 
-/// 全部の表を欄ごとに足して標準エラーへ出し、関数ごとの回数も出す（[`enabled`] のときだけ main が呼ぶ）。
+/// 全部の表をスロットごとに足して標準エラーへ出し、関数ごとの回数も出す（[`enabled`] のときだけ main が呼ぶ）。
 pub(crate) fn dump() {
-    // 欄の通し番号（実行時の表の欄も・object_memory_plan.md 3-18）
+    // エントリの通し番号（実行時の表のエントリも・object_memory_plan.md 3-18）
     let n = crate::partial_compiler::llvm_codegen::CB_COUNT_LEN;
     let mut sum = vec![0u64; n];
     let tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
@@ -94,7 +94,7 @@ pub(crate) fn dump() {
     dump_sites(&tables);
 }
 
-/// 関数ごとの回数を出す: .arc（ファイルの名前）・関数・欄ごとに足して `CB-SITE` の行にする（[`dump`] の続き）。
+/// 関数ごとの回数を出す: .arc（ファイルの名前）・関数・スロットごとに足して `CB-SITE` の行にする（[`dump`] の続き）。
 fn dump_sites(tables: &[(String, usize, Option<SiteTable>)]) {
     let mut sum: BTreeMap<(String, String, usize), u64> = BTreeMap::new();
     for (path, _, sites) in tables.iter() {

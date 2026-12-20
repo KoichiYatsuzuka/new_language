@@ -1,7 +1,7 @@
 # py_del_warn.ar — `del <name>` と例外の構文（`try` / `except` / 素の `except:`）を使う関数を Arrow から呼ぶ
 #
 # `del x`（束縛の削除）も CPython が実行する。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_del_warn.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_del_warn.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

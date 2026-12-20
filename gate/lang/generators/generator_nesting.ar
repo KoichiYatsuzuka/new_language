@@ -9,7 +9,7 @@
 # 黙って捨てられ、外側は空で終わる。⇒ 退避・復元するようにした。
 #
 # ⚠ 再帰は無関係だった。**無関係な 2 つのジェネレータでも同じく壊れていた**。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/generator_nesting.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/generator_nesting.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

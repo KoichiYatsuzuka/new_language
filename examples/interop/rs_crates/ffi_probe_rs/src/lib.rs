@@ -133,7 +133,7 @@ pub fn huge_u64() -> u64 {
     u64::MAX
 }
 
-// ── Vec / slice / Option（5-4・D-16。2-5 では印付きで型スタブに載り、使うと静的エラーだった）──────
+// ── Vec / slice / Option（5-4・D-16。2-5 ではフラグ付きで型スタブに載り、使うと静的エラーだった）──────
 pub fn words(s: &str) -> Vec<String> {
     s.split(' ').map(|w| w.to_string()).collect()
 }
@@ -174,7 +174,7 @@ pub fn opt_len(s: Option<String>) -> i64 {
     s.map(|x| x.len() as i64).unwrap_or(-1)
 }
 
-// ── 今の Arrow から呼べないシグネチャ（印付きで型スタブに載り、使うと静的エラー）──────
+// ── 今の Arrow から呼べないシグネチャ（フラグ付きで型スタブに載り、使うと静的エラー）──────
 pub fn pair() -> (i32, String) {
     (1, "one".to_string())
 }

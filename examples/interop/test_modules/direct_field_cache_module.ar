@@ -75,7 +75,7 @@ fn loop_var(mut ps: list[P]) -> float:
         s += p.x + float(p.n)
     return s
 
-# 同じ名前を、並んだ 2 つのブロックで別のクラスとして宣言する（置き場は同じ・クラスが違う）
+# 同じ名前を、並んだ 2 つのブロックで別のクラスとして宣言する（領域は同じ・クラスが違う）
 fn shadow(let c: bool) -> float:
     mut s = 0.0
     if c:

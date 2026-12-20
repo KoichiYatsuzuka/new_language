@@ -1,4 +1,4 @@
-# owned_list_field.ar — 数の `list` の欄を欄のポインタで読み書きする（object_memory_plan.md 3-11 の ⅳ）
+# owned_list_field.ar — 数の `list` のスロットをスロットのポインタで読み書きする（object_memory_plan.md 3-11 の ⅳ）
 # 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
 import test_modules.owned_list_field_module as m
 from ..lib.check import check_eq
@@ -22,7 +22,7 @@ check_eq(t.reset(4), 304, "a field replaced by a new list")
 check_eq(m.local_track(9), 2.0 * 2.0 + 9.0, "a local's fields")
 check_eq(m.count_sizes(t, 1000), 33000, "len in a loop")
 
-# 空の欄
+# 空のスロット
 mut e = m.Track([], [], "e")
 check_eq([e.size(), m.sum_ns(e), m.fill(e, 2)], [0, 0, 2], "empty fields")
 check_eq(e.ns, [1, 2], "an empty field after appends")

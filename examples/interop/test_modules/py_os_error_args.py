@@ -31,7 +31,7 @@ def run():
         show("1 exists:", e)
 
     # 2 作るとき
-    # ⚠ 5 つの形（filename2）は Windows の CPython だけ `[WinError None] ..` になる（winerror の欄）ので書かない。
+    # ⚠ 5 つの形（filename2）は Windows の CPython だけ `[WinError None] ..` になる（winerror のフィールド）ので書かない。
     for args in [(), ("m",), (2, "No such"), (2, "No such", "f"), (2, "x", None), (13, "denied", "p"), (999, "odd"),
                  (1, 2, 3, 4, 5, 6), (None, None), ("a", "b")]:
         show("2 " + repr(args) + ":", OSError(*args))

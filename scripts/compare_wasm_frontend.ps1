@@ -58,7 +58,7 @@ if (-not (Test-Path $dump)) { throw "missing helper: $dump" }
 #   `type_refs::generic_arguments_of_unknown_base`（当時 `skipped_generic_arguments`）を
 #   壊したまま、全ゲートが緑で通った。
 # ⚠ このゲートは「lexer / parser / type_check を触ったとき」に走らせる約束なので、
-#   同じ条件で守りたいテストの置き場としてちょうどよい。
+#   同じ条件で守りたいテストの領域としてちょうどよい。
 # ⚠ 比較本体（wasm と exe の診断突き合わせ）とは**別の網**。こちらは
 #   「型参照の索引」「スタブ解析」などの単体の性質を見る。
 Write-Host 'running crates/arrow-frontend unit tests ...' -ForegroundColor Cyan

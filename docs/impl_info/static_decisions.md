@@ -16,9 +16,9 @@ AST を書き換えて表すのは、展開（メタ関数・装飾子・テン�
 | 置き場所 | 何を置くか | いつ決まるか |
 |---|---|---|
 | AST そのもの | 展開の結果（具体化した宣言 `Box[int]`・合成した `__init__`・f-string の連結） | 構文解析・展開 |
-| AST のノードの欄 | `Expr::Ident` の `res`（記憶域）と `konst`（`const` の値） | 型検査・名前の解決 |
+| AST のノードのフィールド | `Expr::Ident` の `res`（記憶域）と `konst`（`const` の値） | 型検査・名前の解決 |
 | 注釈の表 `AstAnnotations`（`src/type_check/annotations.rs`） | ノードの番号（`node_id`）をキーにした型・特化・複製・呼び出しの情報 | 型検査 |
-| 実行時のキャッシュ（AST のノードと `Chunk` の欄） | 属性の位置（`AttrCache`）、大域の位置（`SlotCache`）、メソッドの呼び先 | 実行中、初めて通ったとき |
+| 実行時のキャッシュ（AST のノードと `Chunk` のフィールド） | 属性の位置（`AttrCache`）、大域の位置（`SlotCache`）、メソッドの呼び先 | 実行中、初めて通ったとき |
 
 - **`node_id`**: 構文解析が式に振る番号です（`0` は「振っていない」）。カウンタは import 先のパーサと展開器も共有する
   ので、プログラム全体で一意です。単相化は宣言を写すときに番号を振り直す（`template_subst::subst_stmt_renumbered`）
@@ -26,7 +26,7 @@ AST を書き換えて表すのは、展開（メタ関数・装飾子・テン�
 - **注釈はヒント**です。表に載っていない式（番号が `0` の合成 AST、型が分からない式）は一般の命令で動き、遅くなる
   だけで結果は変わりません。例外は「束縛で何もしない呼び出し」「名前つき引数の並べ替え」「アクセス制限」の 3 つで、
   実行時の確かめを省きます（3・5 節）。前の 2 つは debug ビルドが確かめと突き合わせます。
-- AST の欄に置くのは、表だと誤った値を使いかねない情報です。表は、別のプログラム（REPL の前のブロックなど）の AST と
+- AST のフィールドに置くのは、表だと誤った値を使いかねない情報です。表は、別のプログラム（REPL の前のブロックなど）の AST と
   組になることがあります（`ast::ConstCell` の doc）。
 
 ## 2. 段階の順序
@@ -67,7 +67,7 @@ Arrow の値どうしの受け渡しは、型検査が通した時点で正し�
 | Python の物から読んだ値 | `Op::CheckPyRead` / `Op::CheckPyAttr` / `Op::GetIterChecked` | 型検査が `py_reads` / `py_iters` に載せた宣言の型 |
 | 他言語の関数の戻り値 | `check_ffi_return` | 型検査が呼び出しのノードに載せた型（`resolved`） |
 | 多重定義の選択 | `overload_param_matches` | 仮引数の注釈（6 節） |
-| `let` の受け手への `mut self` のメソッド | インスタンスの `INST_IMMUTABLE` の印 | — |
+| `let` の受け手への `mut self` のメソッド | インスタンスの `INST_IMMUTABLE` のフラグ | — |
 
 ### 型で命令を選ぶ
 
@@ -123,7 +123,7 @@ VM は命令の `mut_mask` に `MASK_TRIVIAL_BIND` を立て、実行時は引�
 ### インスタンスの並び（`InstanceData`・`src/interpreter/value/instance.rs`）
 
 ```text
-raw[0]       : bit 0〜31 = class_id、bit 32〜63 = flags（不変・raw レイアウト・例外・new_type・初期化済みの印）
+raw[0]       : bit 0〜31 = class_id、bit 32〜63 = flags（不変・raw レイアウト・例外・new_type・初期化済みのフラグ）
 raw[1..]     : raw レイアウトのクラスのフィールド（C の並び・宣言の順）
 boxed_fields : それ以外のクラスのフィールド（Box<[Option<(Value, 可変か)>]>）
 ```
@@ -235,7 +235,7 @@ Arrow は値を格納するときに複製します。`let` の値が、ほか�
 
 `mut` の宣言は `StoreLocalDeepCopy` です（クロージャが書き換える名前は `StoreCellDeepCopy`）。
 
-**引数の印**（`Compiler::arg_is_mutable` → 命令の `mut_mask`）: 引数ごとに「`mut` の値か」の bit を立てます。
+**引数のフラグ**（`Compiler::arg_is_mutable` → 命令の `mut_mask`）: 引数ごとに「`mut` の値か」の bit を立てます。
 名前なら、その変数の可変性を見ます。それ以外の式は、迷ったら「可変」（複製する側）にします。受け手の可変性は bit 31
 （`MASK_RECV_LET`）です。
 
@@ -247,7 +247,7 @@ Arrow は値を格納するときに複製します。`let` の値が、ほか�
   - 根が `for` のループ変数なら、回した対象も同じ条件を満たす
 
   載った式は「`mut` の値」の bit を立てません。
-- **`disjoint_args`**（`annotations::arg_is_disjoint`）: 引数ごとに、受け手・ほかの引数と重ならないかの印です。重ならない
+- **`disjoint_args`**（`annotations::arg_is_disjoint`）: 引数ごとに、受け手・ほかの引数と重ならないかのフラグです。重ならない
   のは、同じ変数を根にした属性だけの経路で、途中で別のフィールドへ分かれるときです（`self.pos.mix(self.vel)` の
   `self.vel`）。
 
@@ -265,7 +265,7 @@ Arrow は値を格納するときに複製します。`let` の値が、ほか�
 `let` の仮引数が `mut` の値を受けるときは、原則として複製します。ただし次のどちらかなら複製しません。
 
 - 呼び先が読むだけの関数で、走っている非同期タスクが無く、値のクラスに `__copy__` が無い
-- 引数に「重ならない」の印があり、呼び先が自分の `mut` 仮引数だけを書き換え、走っているタスクが無く、`__copy__` が無い
+- 引数に「重ならない」のフラグがあり、呼び先が自分の `mut` 仮引数だけを書き換え、走っているタスクが無く、`__copy__` が無い
 
 複製すると決めた後も、`Rc` の参照が呼ぶ側の 1 つだけ（誰とも共有していない・`Interpreter::is_unshared`）なら写しません。
 数・文字列・真偽値・`None` は、写しても同じなので最初から写しません（`is_plain_scalar`）。

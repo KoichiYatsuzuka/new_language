@@ -7,7 +7,7 @@
 # 実行時は**左辺の**演算子メソッド（`__add__` / `__lt__` …）を呼ぶので、右辺はその第 2 仮引数の型に
 # 合わなければならない。多重定義はどれか 1 つが受ければよい。
 # ⚠ `==` / `!=` は検査しない（異型でも「偽」を返すのが仕様）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/classes/operator_overload_operand.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/classes/operator_overload_operand.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

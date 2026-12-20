@@ -1,4 +1,4 @@
-# copy_freeze_hooks.ar — `__copy__` / `__freeze__` はクラスごとの印で引く（copy_alloc_speed_plan.md 7-1）
+# copy_freeze_hooks.ar — `__copy__` / `__freeze__` はクラスごとのフラグで引く（copy_alloc_speed_plan.md 7-1）
 #
 # 値の複製（`let` 仮引数へ `mut` の値を渡す・`x.copy()`）と束縛のフリーズ（`let y = x` / `freeze x`）は、
 # 値のクラスが `__copy__` / `__freeze__` を持つかを毎回メソッドの表から名前で引いていた（呼ぶたびに名前のハッシュ）。
@@ -6,8 +6,8 @@
 # この例題は、覚えた答えが違うとフックが呼ばれず失敗する: クラスの作り方（普通のクラス・テンプレートの具体化・
 # 非同期のタスクへ送ったクラスの写し `ClassValue::deep_clone`）ごとに、フックが呼ばれることと、持たないクラスは
 # 今までどおり深いコピーになることを確かめる。
-# フックは値に印を付ける（`__copy__` は n に 100 を足した写しを返す・`__freeze__` は n に 1000 を足す）。
-# ⚠ gate/ への写し（gate_speed_plan.md 9-1）: もとは examples/classes/copy_freeze_hooks.ar。print は emit に置き換え、
+# フックは値にフラグを付ける（`__copy__` は n に 100 を足したコピーを返す・`__freeze__` は n に 1000 を足す）。
+# ⚠ gate/ へのコピー（gate_speed_plan.md 9-1）: もとは examples/classes/copy_freeze_hooks.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

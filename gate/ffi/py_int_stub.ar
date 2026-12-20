@@ -20,7 +20,7 @@
 # ⚠ スタブに書けるのは `py_type_to_arrow` が解釈できる型だけ。**モジュール定数**（`math.pi`）は注釈だけを書く
 #   （pandas_import_plan.md の 1-4 から型が付く。以前はどちらの経路も拾わず `Any` だった）⇒ ⑦。
 #   ⑤ で「宣言していないメンバも従来どおり使える」ことを固定する。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_stub.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_stub.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

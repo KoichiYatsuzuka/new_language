@@ -1,6 +1,6 @@
 use super::*;
 
-/// 生成コードが出すのと同じ手順の読み出し（8-3 の IR はこの順）: flags の 8 バイト（`block::FLAGS_WORD`）の初期化の印を見て、立っていれば
+/// 生成コードが出すのと同じ手順の読み出し（8-3 の IR はこの順）: flags の 8 バイト（`block::FLAGS_WORD`）の初期化のフラグを見て、立っていれば
 /// ブロックの先頭から `info` の位置を幅どおりに読む。立っていなければ `None`（生成コードは今までのコールバックへ回す）。
 fn direct_read(blk: *const u64, idx: usize, info: u64) -> Option<Value> {
     let head = unsafe { *blk.add(block::FLAGS_WORD) };
@@ -28,8 +28,8 @@ fn direct_read(blk: *const u64, idx: usize, info: u64) -> Option<Value> {
     })
 }
 
-/// 同じく書き込み: 不変の印が立っているか `mut` のフィールドでなければ書かない（`false`・今までのコールバックへ）。
-/// 書いたら初期化の印を立てる。`int` の値を `float` のフィールドへ書くときは変換する。
+/// 同じく書き込み: 不変のフラグが立っているか `mut` のフィールドでなければ書かない（`false`・今までのコールバックへ）。
+/// 書いたら初期化のフラグを立てる。`int` の値を `float` のフィールドへ書くときは変換する。
 fn direct_write(blk: *mut u64, idx: usize, info: u64, val: &Value) -> bool {
     let head = unsafe { *blk.add(block::FLAGS_WORD) };
     if head & block::IMMUTABLE != 0 || info & (1 << 20) == 0 {

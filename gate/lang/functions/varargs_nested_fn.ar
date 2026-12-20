@@ -12,7 +12,7 @@
 #   ② `mut ...` の場合、名前が slot からセルへ昇格するのに `Expr::LocalVar` の
 #      コンパイルが `slots` しか見ていなかった（`Expr::Ident` は `cells` を先に見る）。
 #      ⇒ 同じ順序に揃えた。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/varargs_nested_fn.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/varargs_nested_fn.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

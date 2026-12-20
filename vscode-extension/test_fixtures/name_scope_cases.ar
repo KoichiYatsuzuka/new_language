@@ -1,6 +1,6 @@
 # name_scope_cases.ar — 使っている位置の hover / 定義へ移動が、見える宣言だけに結び付くか（name_scope_plan.md の 2-3）
 #
-# stress.js の `scope misses` がこのファイルを読む。行末の印:
+# stress.js の `scope misses` がこのファイルを読む。行末のフラグ:
 #   `decl:<label>`         その行の宣言に名前を付ける
 #   `use:<name>=<label>`   その行で最初に現れる <name> の定義へ移動が <label> の行へ飛ぶ
 #   `use:<name>=none`      その行で最初に現れる <name> に hover も定義へ移動も出ない（ここから見えない名前）

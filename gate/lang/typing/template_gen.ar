@@ -5,7 +5,7 @@
 #   **例題に `gen f[T]` が 1 本も無かったので、全ゲートが緑のまま通っていた。**
 #   ⇒ `gen` 自身の型変数を積んでから注釈を検査する。
 # ⚠ 具体化（`take[int]`）は展開器が普通の `gen` として置き、具体型で検査される。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/template_gen.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/template_gen.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

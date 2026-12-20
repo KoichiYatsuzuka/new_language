@@ -62,16 +62,16 @@ impl TypeChecker {
     }
 
     /// 型 `expected` を期待する所（共有しない所: 束縛・`let` 仮引数・戻り値・フィールド・容器の要素）に置く式 `expr`（型 `got`）が、
-    /// `expected` に入る祖先を持つ利用者の `new_type` なら、値の部分を入れる印（`AstAnnotations::set_as_base`）を付けて真
+    /// `expected` に入る祖先を持つ利用者の `new_type` なら、値の部分を入れるフラグ（`AstAnnotations::set_as_base`）を付けて真
     /// （object_memory_plan.md D-17・2-9）。リスト・set・タプル・辞書のリテラルは要素ごとに見る（要素はそのまま入るか、
-    /// 印を付けて入るか）。ほかは偽（呼ぶ側は今までどおり誤りにする）。
+    /// フラグを付けて入るか）。ほかは偽（呼ぶ側は今までどおり誤りにする）。
     /// ⚠ 照合（`check_expected` など）が通らなかったときだけ呼ぶ（リテラルの要素を推論し直すので）。
     /// ⚠ `mut` 仮引数（呼び出し元と値を共有する）では呼ばない: 値の部分を入れると呼び出し元の `new_type` と別の値になる。
-    /// ⚠ 印を付けられない式（node-id を持たない式）は偽。
+    /// ⚠ フラグを付けられない式（node-id を持たない式）は偽。
     ///
-    /// 例: `let f: float = m`（`m: Meter`）は `m` に印を付けて通す。`let xs: list[float] = [m, 2.0]` は要素の `m` に付ける。
+    /// 例: `let f: float = m`（`m: Meter`）は `m` にフラグを付けて通す。`let xs: list[float] = [m, 2.0]` は要素の `m` に付ける。
     ///
-    /// `uint` の式を `int` を期待する所へ置くときも、ここで `int` へのキャストの印（`AstAnnotations::set_uint_to_int`）を付けて
+    /// `uint` の式を `int` を期待する所へ置くときも、ここで `int` へのキャストのフラグ（`AstAnnotations::set_uint_to_int`）を付けて
     /// 真にする（open_bugs.md #1・[`Self::uint_into_int`]）。
     pub(super) fn accept_as_base(&mut self, expr: &Expr, got: &InferredType, expected: &InferredType) -> bool {
         use crate::ast::{DictEntry, SeqEntry};
@@ -79,7 +79,7 @@ impl TypeChecker {
         if self.uint_into_int(expr, got, &expected) {
             return true;
         }
-        // 要素 1 つ: そのまま入るか、印を付けて入るか
+        // 要素 1 つ: そのまま入るか、フラグを付けて入るか
         let elem_ok = |c: &mut Self, e: &Expr, want: &InferredType| {
             let t = c.infer_quietly(e);
             c.types_compatible(&t, want, super::type_utils::Site::Other) || c.accept_as_base(e, &t, want)
@@ -133,10 +133,10 @@ impl TypeChecker {
     }
 
     /// `uint` の式 `expr`（型 `got`）を、`int` なら入る所（型 `expected`: `int` / `Option[int]` / `int` を含む `Union` …）へ置くなら、
-    /// `int` へのキャストの印を付けて真（open_bugs.md #1・2026-12-13 の利用者の決定）。`uint` のまま入る所（`uint` / `Any`）は
-    /// 呼ぶ側の照合が先に通すので、ここへは来ない。印を付けられない式（node-id を持たない式）は偽（呼ぶ側が誤りにする）。
+    /// `int` へのキャストのフラグを付けて真（open_bugs.md #1・2026-12-13 の利用者の決定）。`uint` のまま入る所（`uint` / `Any`）は
+    /// 呼ぶ側の照合が先に通すので、ここへは来ない。フラグを付けられない式（node-id を持たない式）は偽（呼ぶ側が誤りにする）。
     ///
-    /// 例: `let n: int = p.value`（`p = id(xs)`）は `p.value` に印を付けて通す。`let s: str = p.value` は偽。
+    /// 例: `let n: int = p.value`（`p = id(xs)`）は `p.value` にフラグを付けて通す。`let s: str = p.value` は偽。
     pub(super) fn uint_into_int(&mut self, expr: &Expr, got: &InferredType, expected: &InferredType) -> bool {
         if *got != InferredType::UInt || !self.types_compatible(&InferredType::Int, expected, super::type_utils::Site::Other) {
             return false;
@@ -211,12 +211,12 @@ impl TypeChecker {
         found
     }
 
-    /// 演算子 `op` の被演算子 `operand`（型 `ty`）が `uint` なら、`int` へのキャストの印を付けて `int` として扱う（open_bugs.md #1）。
+    /// 演算子 `op` の被演算子 `operand`（型 `ty`）が `uint` なら、`int` へのキャストのフラグを付けて `int` として扱う（open_bugs.md #1）。
     /// `uint` どうしの算術も `int` の算術になる（`int` と同じく桁あふれは `OverflowError`）。⚠ `==` / `!=` / `===` / `and` / `or` は
-    /// 印を付けない（等値は実行時の昇格ラティスが数として比べる・論理演算は真偽だけを見る）。印を付けられない式は `uint` のまま
+    /// フラグを付けない（等値は実行時の昇格ラティスが数として比べる・論理演算は真偽だけを見る）。フラグを付けられない式は `uint` のまま
     /// （演算子の検査が誤りにする）。
     ///
-    /// 例: `p.value > 0` の `p.value` に印を付け、`int > int` として検査する。
+    /// 例: `p.value > 0` の `p.value` にフラグを付け、`int > int` として検査する。
     pub(super) fn uint_operand(&mut self, op: &crate::ast::BinOp, operand: &Expr, ty: InferredType) -> InferredType {
         use crate::ast::BinOp as B;
         if ty != InferredType::UInt || matches!(op, B::Eq | B::NotEq | B::RefEq | B::And | B::Or) {
@@ -232,10 +232,10 @@ impl TypeChecker {
     }
 
     /// 容器（型 `obj_ty`）の添字 `index`（型 `idx_ty`）が `uint` で、容器が `int` の添字を取るなら（並び・文字列・バイト列・タプルと、
-    /// キーが `int` の辞書）、`int` へのキャストの印を付けて `int` として扱う（open_bugs.md #1）。キーが `uint` の辞書・クラス
+    /// キーが `int` の辞書）、`int` へのキャストのフラグを付けて `int` として扱う（open_bugs.md #1）。キーが `uint` の辞書・クラス
     /// （`__getitem__`）・型の分からない容器は `uint` のまま。
     ///
-    /// 例: `xs[p.value % 4]` は `%` の結果がもう `int`。`d[uint(7)]`（`d: dict[int, str]`）は `uint(7)` に印を付ける。
+    /// 例: `xs[p.value % 4]` は `%` の結果がもう `int`。`d[uint(7)]`（`d: dict[int, str]`）は `uint(7)` にフラグを付ける。
     pub(super) fn uint_index(&mut self, obj_ty: &InferredType, index: &Expr, idx_ty: InferredType) -> InferredType {
         use InferredType as T;
         if idx_ty != T::UInt {
@@ -284,7 +284,7 @@ impl TypeChecker {
     /// 「歩くだけ」なのかを宣言させる仕掛け。
     ///
     /// ⚠ タスク 3.1 では「義務があるが未実装」を表す 2 つ目のラッパも置いていたが、
-    /// **フェーズ 5 で印を付けた地点をすべて実装し終えた**ので撤去した
+    /// **フェーズ 5 でフラグを付けた地点をすべて実装し終えた**ので撤去した
     /// （残っていると「義務が無い」と区別できない死んだ足場になる）。
     /// 外側の網は `scripts/type_obligations.ps1`（114 件の検体）が引き続き担う。
     ///
@@ -418,7 +418,7 @@ impl TypeChecker {
                         self.note_immutable_path(a.expr());
                     }
                 }
-                // 受け手・ほかの引数と重ならない位置引数の印（4-6）。全部が位置引数の呼び出しだけ
+                // 受け手・ほかの引数と重ならない位置引数のフラグ（4-6）。全部が位置引数の呼び出しだけ
                 if !args.is_empty()
                     && args.len() < 30
                     && args.iter().all(|a| matches!(a, crate::ast::CallArg::Positional(_)))
@@ -453,7 +453,7 @@ impl TypeChecker {
                 if let Some(lit) = self.lookup(name).and_then(|v| v.konst) {
                     konst.set(lit);
                 }
-                // `if r.is_OK():` で絞り込んだ `Result` の読みに、中の値を取り出す印を付ける（open_bugs.md #31）
+                // `if r.is_OK():` で絞り込んだ `Result` の読みに、中の値を取り出すフラグを付ける（open_bugs.md #31）
                 // ⚠ `r.is_OK()` の受け手（`keep_result_read`）は元の `Result` の値として読む（open_bugs.md #33）
                 let keep_result = self.keep_result_read && self.lookup(name).is_some_and(|v| v.result_inner.is_some());
                 if let Some(ok) = self.lookup(name).and_then(|v| v.result_inner) {

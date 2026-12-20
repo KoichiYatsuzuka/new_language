@@ -1,4 +1,4 @@
-# native_py_declared_reads_mod.py — test_modules/native_py_declared_reads_module.ar が CPython で使うモジュール（open_bugs.md の #21・py_declared_reads_mod.py の写し）。
+# native_py_declared_reads_mod.py — test_modules/native_py_declared_reads_module.ar が CPython で使うモジュール（open_bugs.md の #21・py_declared_reads_mod.py のコピー）。
 # 注釈と違う値を、Python の変数・属性・property・Arrow の関数の引数・ジェネレータの要素・Arrow の物のフィールドへ渡す。
 from typing import Any, Callable, Iterator
 

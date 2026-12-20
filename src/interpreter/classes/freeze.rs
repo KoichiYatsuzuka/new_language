@@ -60,8 +60,8 @@ impl Interpreter {
         inst: &InstanceData,
         class: Rc<ClassValue>,
     ) -> Option<crate::interpreter::value::FlatLayout> {
-        // 欄ごとに 1 つの名前（無修飾の名前があればそれ、無ければ trait の修飾名）を選ぶ。2 つの trait が持つ同名の
-        // フィールドは修飾名だけを持つ別々の欄（open_bugs.md #43）なので、無修飾の名前だけを数えると欄を落とす
+        // スロットごとに 1 つの名前（無修飾の名前があればそれ、無ければ trait の修飾名）を選ぶ。2 つの trait が持つ同名の
+        // フィールドは修飾名だけを持つ別々のスロット（open_bugs.md #43）なので、無修飾の名前だけを数えるとスロットを落とす
         let mut names: Vec<Option<&String>> = vec![None; inst.class().field_count];
         for (name, &idx) in inst.class().field_index.iter() {
             let Some(slot) = names.get_mut(idx) else { continue };
@@ -191,7 +191,7 @@ impl Interpreter {
             Value::FrozenSet(items) => items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true)),
             Value::FrozenList { state, layout } => {
                 // ⚠ 共有中（ほかのスレッドが読みうる）なら余りを返さない（余りを返すのは見えない最適化で、ほかのスレッドが読んで
-                //   いる領域を作り直すことになる・object_memory_plan.md 2-10 の ⅳ。以前は `RefCell` の借用の印が原子的でなく、
+                //   いる領域を作り直すことになる・object_memory_plan.md 2-10 の ⅳ。以前は `RefCell` の借用のフラグが原子的でなく、
                 //   黙って競合していた）
                 if state.is_shared() {
                     return Ok(());
@@ -218,7 +218,7 @@ impl Interpreter {
     ///   オブジェクトのフィールドの可変性には影響しない。
     pub(crate) fn apply_freeze_to_value(&mut self, val: &Value, freeze_fields: bool) -> Result<(), String> {
         if let Value::Instance(ref inst_rc) = val {
-            // `__freeze__` を持たないクラス（ほとんど）は名前で引かない（クラスごとの印・7-1）
+            // `__freeze__` を持たないクラス（ほとんど）は名前で引かない（クラスごとのフラグ・7-1）
             let hooked = {
                 let inst = inst_rc.borrow();
                 inst.class().has_freeze_method().then(|| inst.class().clone())

@@ -6,7 +6,7 @@
 # 最上位の関数と同じ名前の入れ子の関数は、その関数の中でだけ最上位の関数を隠す。
 # ⚠ 以前は型検査が入れ子の関数を名前だけでプログラム全体の表に載せていたので、同じ名前のものが
 #   多重定義としてまとまり、どちらかに合う呼び出しなら全部通っていた。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/nested_fn_signature.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/nested_fn_signature.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

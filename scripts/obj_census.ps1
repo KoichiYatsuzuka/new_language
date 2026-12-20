@@ -4,11 +4,11 @@
 #   ./scripts/obj_census.ps1 -SkipBuild      # 作ってある exe（target\objcensus）をそのまま使う
 #   ./scripts/obj_census.ps1 -Filter ffi\    # 相対パスの一部で絞る（調べるとき）
 #   ./scripts/obj_census.ps1 -Fresh          # 保存した結果を読まずに走らせ直す
-#   ./scripts/obj_census.ps1 -OwnedTest      # gate/ の .arc を試験用の印（AR_OWNED_ADDR_TEST=1・object_memory_plan.md 3-9）で作り直して
-#                                            # 走らせ、終わったら印なしで作り直す（持っているポインタの後始末の道を確かめる）
+#   ./scripts/obj_census.ps1 -OwnedTest      # gate/ の .arc を試験用のフラグ（AR_OWNED_ADDR_TEST=1・object_memory_plan.md 3-9）で作り直して
+#                                            # 走らせ、終わったらフラグなしで作り直す（持っているポインタの後始末の道を確かめる）
 #
 # 何を見るか:
-#   feature `obj_census` のビルド（src/obj_census.rs）は、オブジェクト（インスタンスのブロック・list / dict / set のブロック・文字列の箱）を
+#   feature `obj_census` のビルド（src/obj_census.rs）は、オブジェクト（インスタンスのブロック・list / dict / set のブロック・文字列のボックス）を
 #   作った数と放した数を種類ごとに数え、`AR_OBJ_CENSUS=1` で終わったときに `OBJ-CENSUS inst=<作った>/<放した> ...` を出す。
 #   同じテストを `AR_OBJ_CENSUS_VM_ONLY=1`（.arc の機械語を使わない）と付けないで走らせ、種類ごとに**終わったときに生きている
 #   数（作った − 放した）**を比べる。生成コードが参照の数を数え違えると、ここが食い違う（多ければ漏れ、少なければ二重の解放）。
@@ -16,7 +16,7 @@
 #   ⚠ さらに、生きている数は**どちらの実行でも 0** であること。0 でなければ VM 自身かインタープリタの漏れで、生成コードと
 #     比べても見つからないので落とす。⚠ 例外は下の `$KnownLeaks`（3-8 の始めに測った 6 件のうち、残る 4 件・open_bugs.md #53）: 書いてある数と
 #     **ちょうど同じ**なら通す。数が変わった・漏れが消えたときも落とす（一覧を直す）。
-#   放したブロックの印: このビルドは放したブロックの確保を返さず、管理用の 8 バイトに印（参照の数 0）を書く。参照の数の増減が放したブロックに触れると
+#   放したブロックのフラグ: このビルドは放したブロックの確保を返さず、管理用の 8 バイトにフラグ（参照の数 0）を書く。参照の数の増減が放したブロックに触れると
 #   `internal error: a reference count of a freed ... block was changed` で止まる（終わり方が 0 でない → FAIL）。
 #
 # 前提: gate/ の .arc を今の exe（target\release）で作っておくこと（compile_arcs.ps1 -Set gate を前段で呼ぶ。-SkipArcs で飛ばす）。
@@ -59,8 +59,8 @@ if (-not $SkipBuild) {
 }
 if (-not (Test-Path -LiteralPath $exe)) { Write-Host "not found: $exe (run without -SkipBuild)" -ForegroundColor Red; exit 1 }
 
-# 試験用の印（3-9）: .arc を印つきで作り直す。走らせた後に印なしで作り直す（下の finally）。実行の環境にも印を入れて、保存した結果を
-# 印なしの .arc の結果と分ける（実行時には読まない）
+# 試験用のフラグ（3-9）: .arc をフラグつきで作り直す。走らせた後にフラグなしで作り直す（下の finally）。実行の環境にもフラグを入れて、保存した結果を
+# フラグなしの .arc の結果と分ける（実行時には読まない）
 $runEnv = @{}
 if ($OwnedTest) {
     $env:AR_OWNED_ADDR_TEST = '1'
@@ -124,7 +124,7 @@ function Format-Live($census) {
 
 # 終わったときに放していないブロックが残る既知のテスト（相対パス → 生きている数・open_bugs.md #53・2026-12-06 に測った）。
 #   - 非同期タスクと `mut` で共有したインスタンスのクラスの、メソッドの本体（AST）の文字列のリテラル。クラスはプロセスが終わるまで
-#     放さない（object_memory_plan.md D-12）: 共有中のインスタンスはクラスの参照を返さず、ほかのスレッド用の予備の写しはプロセスの
+#     放さない（object_memory_plan.md D-12）: 共有中のインスタンスはクラスの参照を返さず、ほかのスレッド用の予備のコピーはプロセスの
 #     表に残る（value/thread_classes.rs・2-10）。クラスごとに決まった数で、タスクを走らせても増えない（2026-12-18 に確かめた）
 #   ⚠ 3-8 で載せた「クラスの `static mut` の list がそのクラスのインスタンスを持つ」2 件は、終わるときに `static mut` の値を捨てる
 #     ようにして消えた（2026-12-18・`clear_class_statics`）

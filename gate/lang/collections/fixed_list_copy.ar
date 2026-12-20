@@ -1,7 +1,7 @@
 # fixed_list_copy.ar — `fixed_list` も、束縛・格納のたびに写す規則が `list` と同じ（open_bugs.md の #20）
 #
-# `let b = a`・`mut c = a`（`a` は `mut`）は写しを持つので、後の `a.append(..)` で `b` / `c` は変わらない。`mut` の仮引数へ
-# 渡した値を関数が伸ばせば呼んだ側の変数は伸びるが、その前に取った `let` の写しは変わらない。
+# `let b = a`・`mut c = a`（`a` は `mut`）はコピーを持つので、後の `a.append(..)` で `b` / `c` は変わらない。`mut` の仮引数へ
+# 渡した値を関数が伸ばせば呼んだ側の変数は伸びるが、その前に取った `let` のコピーは変わらない。
 # ⚠ 以前は `Interpreter::deep_copy_value` に `fixed_list` の腕が無く（`state` の `Rc` を共有）、`is_unshared` も
 #   いつも「共有していない」とみなしたので、3 つとも長さ 2 になった。
 # コンパイル済みの道は gate/ffi/native_fixed_list_copy.ar が確かめる。
@@ -38,7 +38,7 @@ mut d: fixed_list[V] = src => fixed_list[V]
 let e = d
 check_eq([grow(d), len(d), len(e)], [2, 2, 1], "a mut parameter grows the caller's variable, not the let copy")
 
-# let の仮引数で受けた値は、呼んだ側が後で伸ばしても変わらない（関数の中で写しを残す）
+# let の仮引数で受けた値は、呼んだ側が後で伸ばしても変わらない（関数の中でコピーを残す）
 fn keep(let f: fixed_list[V]) -> fixed_list[V]:
     return f
 
@@ -64,7 +64,7 @@ box.append(i)
 i.append(V(6.0))
 check_eq([len(i), len(box[0])], [2, 1], "append copies")
 
-# freeze は写しを切り詰めるだけで、元の mut には触らない
+# freeze はコピーを切り詰めるだけで、元の mut には触らない
 mut j: fixed_list[V] = src => fixed_list[V]
 mut k = j
 freeze k

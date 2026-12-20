@@ -108,7 +108,7 @@ fn make_checked(let k: int) -> Item:
         raise ValueError("negative")
     return Item(k)
 
-# 作って捨てる生成（子と `str` の欄を持つクラス）・持っているポインタで返す関数の結果を捨てる（object_memory_plan.md 3-21 の ⅰ）
+# 作って捨てる生成（子と `str` のスロットを持つクラス）・持っているポインタで返す関数の結果を捨てる（object_memory_plan.md 3-21 の ⅰ）
 fn discard_many(let n: int) -> int:
     mut i = 0
     while i < n:

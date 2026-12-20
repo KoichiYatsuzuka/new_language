@@ -12,7 +12,7 @@ check_eq(m.loop_step(b, 1000), [166666500, 499500, 1001, 1000], "many rounds")
 let c = m.make(5, "c", 2.0)
 check_eq(m.loop_read(c, 2000), 15000.0, "a let parameter read in a loop")
 check_eq(m.catch_loop(10), [60, 55, 50], "the fields of caught exceptions")
-# VM から読むと同じ欄
+# VM から読むと同じスロット
 check_eq(a.id, 4, "the VM reads the trait field")
 check_eq(a.weight, 1.25, "the VM reads the float trait field")
 check_eq(a::HasTag.tag, "attt", "the qualified read sees the same slot")

@@ -6,7 +6,7 @@
 #   `from ... import Box` の `Box[int]` は、メソッド呼び出し・コンストラクタ・戻り値のどれも
 #   **検査されなかった**（実行時の TypeError まで分からなかった）。
 # ⚠ 具体化はモジュールの中に置く。クラスの本体はモジュールの名前（`SCALE` など）を引く。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/template_module.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/template_module.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

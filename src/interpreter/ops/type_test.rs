@@ -26,7 +26,7 @@ use super::typecheck::TypeAnswer;
 /// - `known` / `yes`: 組み込みの型の値の種類（[`kind_bit`]）ごとの、答えを覚えたか・答え
 /// - `classes`: インスタンスのクラスごとの答え。上位 32 bit がクラスの番号（1 から・0 は空）、下位が答え（[`Self::YES`]）と、
 ///   `binding` が今も同じときだけ使えるか（[`Self::BOUND`]）
-/// - `binding`: `BOUND` の答えを出したときの、名前（`t.Tag` なら `t`）の大域の欄の番号と束縛
+/// - `binding`: `BOUND` の答えを出したときの、名前（`t.Tag` なら `t`）の大域のスロットの番号と束縛
 /// - `protocols`: 答えを覚えたときの protocol の数
 pub struct TypeTest {
     pub name: u32,
@@ -169,7 +169,7 @@ impl Interpreter {
         }
     }
 
-    /// 型の名前の今の束縛（大域の欄の番号と束縛）。`Bound` の答えが、この束縛だけで決まるときだけ返す: `T` がクラス・テンプレートに
+    /// 型の名前の今の束縛（大域のスロットの番号と束縛）。`Bound` の答えが、この束縛だけで決まるときだけ返す: `T` がクラス・テンプレートに
     /// 束縛されているか、`t.T` の `t` がモジュールで、`T` がその（import が終わったときから変わらない）クラス・テンプレート。
     fn type_binding(&self, name: &str) -> Option<(usize, Binding)> {
         let (first, member) = match name.split_once('.') {

@@ -22,7 +22,7 @@ impl Interpreter {
 
 }
 
-/// 組み込みの例外のクラス `cls` の新しいインスタンスのデータ: 既定の欄（`make_error_class` の `field_defaults`・`OSError` の系統は
+/// 組み込みの例外のクラス `cls` の新しいインスタンスのデータ: 既定のスロット（`make_error_class` の `field_defaults`・`OSError` の系統は
 /// `errno` … が `None`）を入れてから、文言 `message` と `args`（組）を入れる。フィールドレイアウト: message=0, code_context=1,
 /// file=2, line=3, col=4, args=5。インタープリターの誤りを例外にするとき（`make_internal_raised_error`）と、生成コードが捕まえた
 /// 実行時の誤り（[`super::raise_site::builtin_exception_value`]・object_memory_plan.md 3-20 の ⅸ）が使う。
@@ -124,7 +124,7 @@ impl Interpreter {
             Some(super::py_interop::PyRaised::Object(h)) => {
                 return Some(RaisedError { exception: Value::PyObject(h), frames: vec![] });
             }
-            // Arrow の関数が投げ、Python の中を通って戻ってきた例外（2-5）: 元の値（欄・トレースバックの枠も）
+            // Arrow の関数が投げ、Python の中を通って戻ってきた例外（2-5）: 元の値（スロット・トレースバックの枠も）
             Some(super::py_interop::PyRaised::Arrow(raised)) => return Some(raised),
             None => {}
         }
@@ -287,7 +287,7 @@ impl Interpreter {
         Ok(out)
     }
 
-    /// `errno` / `strerror` / `filename` / `filename2` の欄へ入れる（[`OS_ERROR_FIELDS`] の順）。
+    /// `errno` / `strerror` / `filename` / `filename2` のスロットへ入れる（[`OS_ERROR_FIELDS`] の順）。
     ///
     /// [`OS_ERROR_FIELDS`]: super::built_in_types::OS_ERROR_FIELDS
     fn store_os_error_attrs(data: &mut InstanceData, os: &OsErrorArgs) {

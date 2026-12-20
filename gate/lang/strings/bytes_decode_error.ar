@@ -3,7 +3,7 @@
 # 置き換え文字（U+FFFD）に黙って変換しない。どの位置で失敗したかを出す。`try` / `except ValueError` で
 # 捕まえられる（bytes_basics.ar）。
 # 対になる正例: bytes_basics.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/bytes_decode_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/bytes_decode_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let ok = "abc".encode().decode("utf-8")

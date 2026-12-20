@@ -83,7 +83,7 @@
 
   | 段階 | stderr の形 | 位置 | 種類 |
   |---|---|---|---|
-  | 静的（型検査） | 表（File / Line:Col / Error Type / Message）。**全部の誤りを 1 回で出す**（`block_scope_error` で 6 件）。文面は端末の幅（端末が無いときは 120 桁）で折り返す | あり | 欄は常に `StaticTypeError`。`TypeErrorKind`（約 85 種）は出ない |
+  | 静的（型検査） | 表（File / Line:Col / Error Type / Message）。**全部の誤りを 1 回で出す**（`block_scope_error` で 6 件）。文面は端末の幅（端末が無いときは 120 桁）で折り返す | あり | スロットは常に `StaticTypeError`。`TypeErrorKind`（約 85 種）は出ない |
   | 構文 | `ParseError: <文> at <file>:<line>:<col>`。最初の 1 件で止まる | あり | 無し |
   | 展開 | `MetaError: <文>`（`template_recursion_error`）。`while expanding … at …` が付くことがある | 無いものがある | `MetaError` / `TemplateError` |
   | 実行時（捕まえない例外） | `<file>:<line>:<col>: TypeError: <文>`（`freeze_like_let_error`）／`TypeError: <文>` だけ（`exception_args_error`） | **無いものがある** | 例外のクラスの名前 |
@@ -126,7 +126,7 @@
   - 作業ディレクトリは実行するファイルのディレクトリに統一する（もとの U-2 の論点）。
 - **D-11 cpp-lib の中継 DLL のキャッシュは今の仕組み（`cpp_cache_isolation.ps1`）のまま使う**（もとの U-3）。
   - C++ のライブラリそのものは Arrow に依らない。exe に依るのは、Arrow がヘッダから**生成する**中継 DLL とシム
-    （`ar_{stem}.dll` / `ar_{stem}_shim.*`）で、印（`ar_{stem}.syms`）は生成するコードのハッシュ。
+    （`ar_{stem}.dll` / `ar_{stem}_shim.*`）で、フラグ（`ar_{stem}.syms`）は生成するコードのハッシュ。
   - 生成するコードが 2 つの exe で同じなら（FFI の橋渡しを触っていない変更の大半）キャッシュは同じで、入れ替えは
     起きない。違うときだけ今の仕組みが exe ごとに分ける。基準側の結果を保存しても、この動きは変えなくてよい。
   - ⚠ 今の仕組みは `examples/` の下のキャッシュを探す。`gate/` の下も探すように直す（6-2）。→ 直した（6-2・`-Under`）。
@@ -263,7 +263,7 @@
     9 カテゴリだけにしても（`practical_examples` と直下を除く）787 ファイル・同じ穴。⇒ `gate/` はこれより穴を
     増やさない（`DebugLet` / `DebugVar` と `NESTED-GAP` は `gate/` で埋めてもよい）。
   - 文脈の表（`top` / `fn` / `nested_fn` / `type` / `module` / `async` の `O` / `.`）は 5-1 で `examples/` を測り直して比べる
-    （`examples/` は残るので、ここに写しを持たない）。
+    （`examples/` は残るので、ここにコピーを持たない）。
   - `type_obligations`: 149 件中 `STATIC` 147・`NONE` 2、退行なし。⚠ `examples/` を見ないと分かったので D-12 から外した。
 
 ### フェーズ 2: `gate/` の形を決める
@@ -274,7 +274,7 @@
     出るとき、警告の扱い。
   - 正常系の確かめ方（D-15）: 確かめ用のモジュールの名前・置き場所・関数、確かめ落ちの例外の名前と文面、捕まえる形の
     書き方（誤りが出なかったときの `raise` を `try` の外に置く形）、`print` の引数の確かめ方。
-  - 逐次にしか走らせられないテストの印（cpp-lib / `import[rs]` / js-proc / cs-proc）。0.3 の 6 並列で落ちた 11 件の
+  - 逐次にしか走らせられないテストのフラグ（cpp-lib / `import[rs]` / js-proc / cs-proc）。0.3 の 6 並列で落ちた 11 件の
     原因をここで特定し、規則はできるだけ書いた内容（`import[..]` の種類）から決める（新しいテストが自動で正しい側に
     入るように）。
   - ベンチの繰り返しの回数（合否のためだけに走らせる回数）。
@@ -340,7 +340,7 @@
     範囲外（6 節）だが、別の課題として起票する価値がある（照らす精度がそこで決まる）。
   - 環境変数（名前は実装時に決める。例: `AR_DIAG_OUT=<ファイル>`）が立っているときだけ、**そのファイルへ** 1 行に
     1 件の JSON を書く。stdout / stderr は変えない（A/B 系・今のゲートの出力が変わらないように）。
-  - 欄: 段階（構文・展開・テンプレート・静的・実行時・警告）、種類（静的は `TypeErrorKind` の名前・実行時は例外の
+  - スロット: 段階（構文・展開・テンプレート・静的・実行時・警告）、種類（静的は `TypeErrorKind` の名前・実行時は例外の
     クラスの名前）、ファイル、行、桁、文面（色の符号なし・折り返しなし）。位置が無いものは行・桁を空にする
     （黙って 0 にしない）。
   - 種類の名前は `TypeErrorKind` の網羅 `match` で返す（`_ =>` で既定の名前に落とさない。新しい種類を足すと
@@ -365,7 +365,7 @@
     名前・引数・最後の行は同じ（D-2）。足した引数: `-Root <dir>`（`gate/` など）・`-Fresh`・`-Jobs`、`force_gate` に
     `-Exclude <正規表現>`。`examples/` を対象にするときの対象・作業ディレクトリ（`scan` はリポジトリ直下・`force` は
     例題のディレクトリ）・猶予は今までと同じ。窓を閉じる猶予はランナーの `-GraceSec`。
-  - 確かめ（同じ exe・古い版はコミット済みの写し）: `scan` は出力の行（`FAIL` 2 行・`SCAN-DONE`）が一致。`force` は窓を出す
+  - 確かめ（同じ exe・古い版はコミット済みのコピー）: `scan` は出力の行（`FAIL` 2 行・`SCAN-DONE`）が一致。`force` は窓を出す
     例題と `practical_examples` を除いた 811 件で一致（`811 完走 / 0 サンプル判定`・`FORCE-GATE: 0`）。
     窓を出す例題を含めた比較（2026-11-23・1-1 と一緒に走らせた）: 古い版も新しい版（`-Root examples`）も
     `831 完走（うち 1 件はタイムアウト後に窓を閉じて終了） / 0 サンプル判定`・`FORCE-GATE: 0`・窓を閉じて終わった
@@ -390,9 +390,9 @@
     合格すべき 2 本（正常系・断片つきの静的な誤り）は合格。
   - ⚠ PowerShell は空の配列を `return` すると `$null` に崩す。`Read-GateDiag` は `,@(..)` で返し、「診断のファイルが
     空」と「ファイルが無い（arrow.exe が書く前に止まった）」を区別する。
-- **3-5（済・2026-11-22）** 並列の実行を入れる（既定の数は論理コアの半分。`-Jobs 1` で逐次）。逐次の印（2-1）が付いたファイルは逐次。
+- **3-5（済・2026-11-22）** 並列の実行を入れる（既定の数は論理コアの半分。`-Jobs 1` で逐次）。逐次のフラグ（2-1）が付いたファイルは逐次。
   並列と逐次で保存される結果が同じことを、5 回繰り返して確かめる。
-  - 結果: `Invoke-GateRun -Jobs 0`（既定）で論理コアの半分（この機械では 6）。逐次の印は要らなかった（2-1）が、
+  - 結果: `Invoke-GateRun -Jobs 0`（既定）で論理コアの半分（この機械では 6）。逐次のフラグは要らなかった（2-1）が、
     `import[cpp-lib]` を書いたファイルだけは先に 1 本ずつ走らせる（中継 DLL のキャッシュを温める・同時に作り直すと
     取り合う）。`scan_examples` / `force_gate` / `gate_expect` の `-Jobs` の既定も 0 にした。
   - 確かめ: 窓を出す例題を除いた `force_gate` の対象 811 件で、逐次 1 回（159 秒）と並列 5 回（各 約 40 秒）の
@@ -413,7 +413,7 @@
   - 写すときに直したもの:
     - 例題のパス（`examples/basics/_tmp_*.txt` など・作業ディレクトリが違う）: 7 件。
     - 実行ごとに変わる値（`slice` の中のアドレス・`id` の値）: 2 件。
-    - 写しの見出しでずれた行番号（`raise_span_fields`）: 1 件。
+    - コピーの見出しでずれた行番号（`raise_span_fields`）: 1 件。
     - 展開時の `print`（`emit` は展開時に呼べない）: 1 件。
     - 警告が出る 3 件: 警告を期待として書き、`_warning.ar` にした。判定に「警告だけを期待するテストは exit 0 で
       最後まで走る」規則を足した（README の 3.4。正の対照 6 件で不合格になることを見た）。
@@ -440,7 +440,7 @@
     例題と同じ禁止を確かめているとは言えなくなる。集まりの一致で照らす点（D-14 の判定）は変わらない。
   - 期待が例題の意図どおりかの見直し:
     - 診断の行の近くにコメントの無い 90 件は、その行を読んで禁止の形だと確かめた。
-    - 例題が禁止の印（`⛔`）を付けた行のうち、期待の付かない行を全部見た。位置の無い実行時の誤りと、文の頭の行
+    - 例題が禁止のフラグ（`⛔`）を付けた行のうち、期待の付かない行を全部見た。位置の無い実行時の誤りと、文の頭の行
       （`try:` / `match` / `enum`）に報告される静的な誤りを除くと、食い違いは `typing/builtin_args_error` の 2 行だけ
       だった。**例題が古かった**: `open(path)`（今は open_mode を省ける）と `print(1, sep=" ")`（`sep=` を受けるように
       なった）は今は誤りにならない。写しからは外した（例題の側は直していない）。
@@ -483,19 +483,19 @@
     - 例題のパス（`examples/interop/_tmp_*` など）: テスト 6 件と Python の補助 1 件（`test_modules/py_os_error_args.py`）。
     - 絶対パスの出力（`js_proc_async_test` の `path.resolve`）: 末尾だけを照らす。
     - 警告の 2 件: `_warning.ar` にした。
-    - モジュール `native_method_call_module.ar` を写しの形に書き換えて `.arc` が陳腐化した（README 5 節の検査で
+    - モジュール `native_method_call_module.ar` をコピーの形に書き換えて `.arc` が陳腐化した（README 5 節の検査で
       止まった）。もとのまま写し直した。
     - **外部言語の側の `print`**（27 件）: Python のモジュールやネイティブのコードの `print` は stdout へ直接出て
-      `emit` に入らない。`emit` の出力に印を付けて走らせ、Arrow の側の行と外部言語の側の行に分けた。Python の側の
+      `emit` に入らない。`emit` の出力にフラグを付けて走らせ、Arrow の側の行と外部言語の側の行に分けた。Python の側の
       行は `gate/lib/pycap.ar`（CPython の `sys.stdout` を `io.StringIO` に差し替える）で貯めて `check_text` で照らす
       （26 件・計 300 行余り。README 2.3）。ネイティブのコードの 1 行（`native_builtins`）だけは照らせない。
-      Python の側の 1 行を変えた写しで `GateCheckFailed` になることを見た。
+      Python の側の 1 行を変えたコピーで `GateCheckFailed` になることを見た。
     - `py_int_foreign_error` は正常に終わる例題なので、正常系 `py_int_foreign_exception.ar` として写した。
-  - cpp-lib の中継 DLL は、写した場所でも印（`.syms`）が一致して作り直されなかった（MSVC は要らなかった）。
+  - cpp-lib の中継 DLL は、写した場所でもフラグ（`.syms`）が一致して作り直されなかった（MSVC は要らなかった）。
   - 結果:
     - `gate/` 全体の 693 件が `-Fresh` で 3 回とも合格した（6 並列で 22〜24 秒）。`force_gate -Root gate` で
       `VmForceError` は 0 件。
-    - 禁止の形 84 件は、例題（作業ディレクトリはリポジトリ直下）と写し（`gate/ffi`）で、ファイルごとの誤りの段階と
+    - 禁止の形 84 件は、例題（作業ディレクトリはリポジトリ直下）とコピー（`gate/ffi`）で、ファイルごとの誤りの段階と
       種類の集まりが全部同じだった（4-2 の 193 件も同じ方法で全部同じ）。
   - ⚠ 全体を走らせたとき `async/async_demo` が 1 回揺れた（`raise_immediately=True` で 3 つ目のタスクが終わるか
     中断されるかはスレッドの順で決まる）。決まる部分だけを照らす形に直した（4-3 の 5 回では揺れなかった。負荷で出る）。
@@ -542,7 +542,7 @@
     `examples/` も指せるようにした。
   - 共通ランナーは `gate/debugger/` を実行しない（`debug_session` が `.in` を流して照らすもの）。
   - 結果: `gate/` で REPL 2 件・デバッガ 6 件が一致した。`-Dir examples/…` でも同じく一致。期待を 1 行変えた REPL の
-    写しで `DIFFERING`（exit 1）になることを見た。
+    コピーで `DIFFERING`（exit 1）になることを見た。
   - フェーズ 4 の終わりの構文の網羅（`syntax_cov -Root gate`）: `Stmt` 42 / 43・`Expr` 31 / 32 で、無いのは例題と同じ
     `DebugLet` / `DebugVar`。`NESTED-GAP` は例題の 10 件に `Const` が足されて 11 件（`gate/` には関数の中の `const` が
     あるが入れ子の関数の中には無い。例題には関数の中の `const` も無いので穴として出なかった）。5-1 で埋める。
@@ -561,7 +561,7 @@
     - 組 9 つ（`Call>Block` / `Const>Float` / `Expr>BinOp` / `If>Attr` / `If>AttrAssign` / `If>While` / `Static>Call` /
       `Subscript>Cast` / `While>UnaryOp`）。出どころは 9 カテゴリの外: `examples/alias.ar`（`examples/` の直下）、GUI の
       `apps/spider_*` / `interop/cs_form_app`、`bench/speed_modes/`、`practical_examples/`。
-    - ⇒ `examples/` の直下の `alias.ar` / `alias_error.ar` を `gate/lang/alias/` に写し（4-1 / 4-2 で漏れていた）、
+    - ⇒ `examples/` の直下の `alias.ar` / `alias_error.ar` を `gate/lang/alias/` にコピー（4-1 / 4-2 で漏れていた）、
       残りは `gate/lang/syntax/context_forms.ar` に 1 回ずつ書いた（結果は `check_eq` で確かめる）。
     - 直した後: 例題のマス 295 個・組 575 個が全部 `gate/` にある（`gate/` はマス 298・組 579）。`UNCOVERED` も
       `NESTED-GAP` も例題より増えていない（`DebugLet` / `DebugVar` が無いのは例題と同じ）。
@@ -701,7 +701,7 @@
     変える）。`compare_outputs` は文言を照らす 1 件（`bench/numeric_ops_equivalence`）だけを、`compare_bytecode` は
     `IBIN_LC` を含む 449 件を差に出し、どちらも exit 1。この exe の結果で scan の FAIL 行がダンプではなくトレースバックの
     末尾を出すことも見た。
-  - 中継 DLL のキャッシュの印（`cache_stamp`）を変えた exe: 新しい側が温めでも作り直そうとして `WARNING` を出し、
+  - 中継 DLL のキャッシュのフラグ（`cache_stamp`）を変えた exe: 新しい側が温めでも作り直そうとして `WARNING` を出し、
     cpp-lib の 9 件（`compare_import_paths` では 3 件）を差に出した。終わった後、`gate/` のキャッシュ 10 ファイルは中身も
     更新時刻も始める前と同じだった。⚠ ただし、この環境では作り直しそのものができない（ルートの `ar_config.json` の
     `cpp.msvc` が無いパス `C:/…` を指す。MSVC は `H:` にある）ので、**2 つの exe が別々のキャッシュを持つ**場合の入れ替え
@@ -786,7 +786,7 @@
     - `interop/direct_field_after_error.ar` は名前が `_error` で終わるが、誤りを捕まえて正常に終わる例題なので、正常系
       `gate/ffi/direct_field_after_exception.ar` として写した（4-6 の `py_int_foreign_error` と同じ扱い）。
     - `blk_method_call` はモジュール（`.arc` と対なので書き換えない）の `print` が 6 行あり、`emit` に入らない。4-4〜4-6 の
-      印を付けた実行で、このファイルの行（48 行）だけを照らす形にした（README 2.3）。
+      フラグを付けた実行で、このファイルの行（48 行）だけを照らす形にした（README 2.3）。
   - 結果:
     - 新しい 32 件は 3 回とも合格。`gates_every_time -Fresh` は 797 件が合格（`VmForceError` 0 件・誤りの種類の網 0 件の欠け）。
     - `compare_wasm_frontend` 899 / 899 件一致、`compare_tm_grammar` 901 件で `SPILL` 0。

@@ -12,7 +12,7 @@
 #   - `pub x: f64`                 cached as field `v.x` on the HV instance
 #   - `get_x(self)` / `set_x(mut self, val)` generated as explicit accessors
 #   - `pub fn distance(...)`       maps to a free function
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/rs_struct.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/rs_struct.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

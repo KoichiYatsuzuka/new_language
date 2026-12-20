@@ -1,7 +1,7 @@
 # py_walrus.ar — Python の walrus 演算子 `:=` を使う関数を Arrow から呼ぶ
 #
 # walrus は CPython が実行する（右辺は 1 回だけ評価・⑥）。Arrow の list は `=> py_list[int]` で写して渡す。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_walrus.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_walrus.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

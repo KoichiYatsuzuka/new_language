@@ -9,7 +9,7 @@
 #   - 右辺は先に評価する（右辺が同じフィールドを書き換えたら、その後の値に足す）
 #   - 未初期化のフィールドは今までどおりの誤り・private のフィールド・raw レイアウトのクラスは今までの道
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 9-1）: もとは examples/interop/num_field_compound.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 9-1）: もとは examples/interop/num_field_compound.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

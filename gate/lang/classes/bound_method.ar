@@ -9,7 +9,7 @@
 #   - 受け手そのものが不変（let c / freeze の後）なら、mut self のメソッドは呼んだ時点で誤り（直接呼ぶのと同じ）
 # ⚠ 以前は束縛しない関数が返り、呼ぶと `function takes 1 argument(s), got 0` だった。
 # ⚠ クラスから読む C.method は従来どおり束縛しない関数（C.method(obj, ..) で呼ぶ）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/classes/bound_method.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/classes/bound_method.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

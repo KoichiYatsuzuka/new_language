@@ -6,7 +6,7 @@
 #   止まらない（⚠ 以前は、待つ側が GIL を持ったままで、タスクの Python の操作が GIL を待ち続けた）。
 # - Arrow が Python へ渡した包み（Arrow のインスタンス・関数）は作ったスレッドでだけ使える。タスクから触ると Python の
 #   `RuntimeError`（Arrow の値はスレッドをまたげない・2-6）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/async/async_py_objects.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/async/async_py_objects.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

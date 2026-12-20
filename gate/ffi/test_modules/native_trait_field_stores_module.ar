@@ -1,4 +1,4 @@
-# native_trait_field_stores_module.ar — trait で宣言したフィールドへの修飾した書き込み `x::T.f = v` を、修飾しない `x.f` と同じ欄へ
+# native_trait_field_stores_module.ar — trait で宣言したフィールドへの修飾した書き込み `x::T.f = v` を、修飾しない `x.f` と同じスロットへ
 # 生成コードがポインタで書く（object_memory_plan.md 3-24 の ⅹ）。合成した `__init__` の `self::T.f = f`・例外のクラスの
 # `self::Error.message = message` もこの形。
 trait HasN:
@@ -10,7 +10,7 @@ trait HasN:
 trait Named:
     let name: str
 
-# 明示した `__init__` とメソッドが修飾した名前で書く（数・小数・`str` の名前・札つきの欄）。⚠ 仮引数をフィールドの並びと
+# 明示した `__init__` とメソッドが修飾した名前で書く（数・小数・`str` の名前・タグ付きのスロット）。⚠ 仮引数をフィールドの並びと
 # 揃える（違うとパーサがフィールドどおりの `__init__` も作り、どちらもコンパイルしない・open_bugs.md #3）
 class Counter(HasN, Named):
     mut extra: int

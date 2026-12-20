@@ -1,4 +1,4 @@
-# self_rewind.ar — 結果がアリーナの欄にならない関数は、自分で巻き戻す（object_memory_plan.md 3-14 の ⅱ）
+# self_rewind.ar — 結果がアリーナのスロットにならない関数は、自分で巻き戻す（object_memory_plan.md 3-14 の ⅱ）
 #
 # モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。
 #   1. cargo run --release -- --compile gate/ffi/self_rewind_module.ar

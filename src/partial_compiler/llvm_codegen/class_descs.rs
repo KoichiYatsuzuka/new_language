@@ -1,6 +1,6 @@
 // llvm_codegen/class_descs.rs — モジュールのクラスと trait の型記述子を DLL の定数として出す（object_memory_plan.md D-19・3-19 の ⅲ・3-20 の ⅳ）。
 //
-// `.arc` の DLL は、モジュールのクラスのうち並びを静的に決められるもの（raw レイアウトのクラス・欄の並びのクラス・`GenCtx::raw_classes` /
+// `.arc` の DLL は、モジュールのクラスのうち並びを静的に決められるもの（raw レイアウトのクラス・スロットの並びのクラス・`GenCtx::raw_classes` /
 // `GenCtx::slot_classes`）ごとに、実行時の `ClassDesc`（`interpreter::value::class_ptr`）と同じ並びの定数を出し、そのポインタの並びを
 // `ar_class_descs`（`{ i64 数, [数 x ptr] }`）として外へ出す。読み込み（`try_load_native_module` → `dll_class_descs`）がこれを読み、
 // モジュールの本体の `class` の定義が、並びの同じ型記述子をそのクラスの型記述子に使う（`value::module_desc_for`）。⇒ 生成コードは型記述子のポインタで
@@ -16,7 +16,7 @@
 //   定義は DLL の型記述子を使わない（照らすのは `ClassDesc::agrees_with`）。
 // ⚠ 基に、DLL が型記述子で指せない名前（別のモジュールから import した trait・モジュールのクラス・組み込みでない名前）があるクラスは型記述子を
 //   出さない（実行時が自分で作る）。
-// ⚠ 並び: `ClassDesc` は `{ ptr 名前, i64 名前の長さ, i64 flags, i64 inst_flags, i64 words, i64 slots, i64 ext, ptr 欄の並び,
+// ⚠ 並び: `ClassDesc` は `{ ptr 名前, i64 名前の長さ, i64 flags, i64 inst_flags, i64 words, i64 slots, i64 ext, ptr スロットの並び,
 //   ptr 先祖の並び, i64 先祖の数, i64 組み込みの番号 }`（88 バイト・64 バイト境界）、`SlotDesc` は `{ i32 word, i8 kind, i8 elem }`
 //   （8 バイト）、先祖は `i64` の並び。Rust 側を変えたらここも合わせ、`arc_format::OBJECT_LAYOUT` を上げる。
 
@@ -70,7 +70,7 @@ pub(super) fn module_class_descs(
         }
     }
     // `bound`: モジュールが束縛する名前（組み込みの名前を定義し直したもの・import した名前は組み込みの番号で指さない）
-    // 例外のクラスの欄の種類は `static_slot_classes`（`super`）と同じく、前に定義したこのモジュールのクラスの名前をポインタの欄とみなす
+    // 例外のクラスのスロットの種類は `static_slot_classes`（`super`）と同じく、前に定義したこのモジュールのクラスの名前をポインタのスロットとみなす
     let field_less = super::field_less_traits(stmts);
     let mut defined: HashSet<&str> = HashSet::new();
     for s in stmts {
@@ -83,7 +83,7 @@ pub(super) fn module_class_descs(
         if !decorators.is_empty() {
             continue;
         }
-        // 例外のクラスを先に見る: 欄の並びのクラス（`slot`）にも入る（3-25 の ⅱ）が、型記述子だけでは作らない
+        // 例外のクラスを先に見る: スロットの並びのクラス（`slot`）にも入る（3-25 の ⅱ）が、型記述子だけでは作らない
         let name_of = |n: &str| {
             if earlier.contains(n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
         };

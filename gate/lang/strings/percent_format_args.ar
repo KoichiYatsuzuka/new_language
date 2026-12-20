@@ -16,7 +16,7 @@
 #   "%s" % "s" -> s
 #   "x" % "s" -> TypeError: not all arguments converted during string formatting
 #   "%s" % [1, 2] -> [1, 2]
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/percent_format_args.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/percent_format_args.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

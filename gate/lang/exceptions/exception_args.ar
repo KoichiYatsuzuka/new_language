@@ -8,7 +8,7 @@
 #   - repr(e): ValueError('bad', 42) の形
 # ⚠ 以前は ValueError() も ValueError("a", 1) も TypeError で作れず、print(e) は <ValueError object at 0x..> だった。
 # ⚠ 内部で起きた例外（辞書の引き損ないなど）の args は文言 1 つの組（CPython の KeyError ならキーそのもの）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/exceptions/exception_args.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/exceptions/exception_args.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

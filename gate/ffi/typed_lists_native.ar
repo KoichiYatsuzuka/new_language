@@ -5,7 +5,7 @@
 #   - コンパイル済みコードが作った `list` を VM で読む・足す・広い型（`list[Any]`）の写しへ別の型の値を入れる
 #   - VM で作った `list` をコンパイル済みコードへ渡して読む・`mut` で渡して書き足す
 #   - 入れ子の `list[list[float]]`・添字の読み書き・連結・内包
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #
 # ⚠ 期待値と違えば check_eq が止める。
 from ..lib.check import check_eq
@@ -79,7 +79,7 @@ fn shown(let ps: list[P]) -> list[float]:
 fn shown_m(let ps: list[m.P]) -> list[float]:
     return [p.x + float(p.n) * 1000.0 for p in ps]
 
-# ① 作った値が VM の写しと同じ
+# ① 作った値が VM のコピーと同じ
 check_eq(m.floats(4), floats(4), "floats made by compiled code")
 check_eq(m.ints(3), ints(3), "ints made by compiled code")
 check_eq(shown_m(m.points(3)), shown(points(3)), "instances made by compiled code")

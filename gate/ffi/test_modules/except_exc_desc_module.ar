@@ -1,5 +1,5 @@
 # except_exc_desc_module.ar — モジュールの例外のクラスの型記述子（gate/ffi/except_exc_class_desc.ar が使う・object_memory_plan.md 3-20 の ⅵ）。
-# 組み込みの `Error` を実装するクラスにも DLL が型記述子を出し（欄は `Error` のフィールドの後に自分のフィールド）、`except E` は型記述子のポインタで照らす。
+# 組み込みの `Error` を実装するクラスにも DLL が型記述子を出し（スロットは `Error` のフィールドの後に自分のフィールド）、`except E` は型記述子のポインタで照らす。
 # 型記述子は照らすためだけで、生成コードは例外のクラスを型記述子だけでは作らない。
 
 trait Retryable:

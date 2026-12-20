@@ -1,5 +1,5 @@
 # str_concat_chain.ar — 文字列の連結の連なりと `s += <str>`（speed_plan.md 3-4）
-# 3 つ以上の部分の連結・f 文字列は 1 命令（`StrConcat`）で 1 回の確保でつなぎ、局所変数への `s += <str>` は欄の文字列へ書き足す
+# 3 つ以上の部分の連結・f 文字列は 1 命令（`StrConcat`）で 1 回の確保でつなぎ、局所変数への `s += <str>` はスロットの文字列へ書き足す
 # （`StrAppendLocal`）。値・誤り・ほかの持ち主から見える値は、ひとつずつ `+` するのと同じ。どれも変更前の exe でも同じ結果になる。
 from ...lib.check import check_eq
 
@@ -20,7 +20,7 @@ fn chains(let name: str, let i: int, let x: float) -> list[str]:
 check_eq(chains("body-7", 3, 2.5), ["body-7#3", "[body-7](2.5)", "body-7#3:2.5:True:<t>", "body-7body-7-body-7", "", "übody-7→3😀"],
          "chains of three or more parts")
 
-# 途中の値・元の値は変わらない（先頭の箱の余白へ書き足しても、ほかの持ち主の文字列は長さで区切られている）
+# 途中の値・元の値は変わらない（先頭のボックスの余白へ書き足しても、ほかの持ち主の文字列は長さで区切られている）
 fn sharing() -> list[str]:
     let head = "ab"
     let x = head + "c" + "d"

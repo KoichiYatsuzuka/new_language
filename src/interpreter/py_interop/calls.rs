@@ -4,7 +4,7 @@ use super::*;
 
 /// Python callable を引数付きで呼び出す。
 ///
-/// ⚠ 呼ぶ物と引数は**受け取って手放す**（写さない）。CPython のバイトコードと同じく、評価のスタックの参照（Arrow の値の写し）を
+/// ⚠ 呼ぶ物と引数は**受け取って手放す**（写さない）。CPython のバイトコードと同じく、評価のスタックの参照（Arrow の値のコピー）を
 ///   呼ばれた側へ引き渡すため（[`call_shaped`]・D-5）。
 pub fn call_py_object(
     handle: PyObjHandle,
@@ -107,7 +107,7 @@ fn trampoline<'py>(py: Python<'py>, key: &ShapeKey) -> PyResult<Bound<'py, PyAny
 
 /// 呼ぶ物・受け手の持ち方（[`call_shaped`]）。
 enum CallHead<'a> {
-    /// 自分の参照を手放して渡す（Arrow の値の写しの受け手・D-5）。
+    /// 自分の参照を手放して渡す（Arrow の値のコピーの受け手・D-5）。
     Owned(PyObjHandle),
     /// 借りている物（モジュール）。呼び出しの間だけ参照を 1 つ持つ。
     /// ⚠ 写してから渡すと、GIL の外で写すので待ち行列を通る（呼び出しのたびに錠を取る・pandas_import_plan.md の 4-2）。
@@ -168,7 +168,7 @@ fn call_trampoline<'py>(
     args: impl Iterator<Item = (Value, bool)>,
     n: usize,
 ) -> Result<Value, String> {
-    // ⚠ 全部を CPython の物にしてから中身の入ったリストを作る（`PyList_New` の空の欄は、Python のコードが走る前に埋める約束）
+    // ⚠ 全部を CPython の物にしてから中身の入ったリストを作る（`PyList_New` の空のスロットは、Python のコードが走る前に埋める約束）
     let mut owned = ARG_SPARE.with(Cell::take);
     owned.reserve(n + 1);
     owned.push(head.into_py(py));

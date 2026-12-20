@@ -1,4 +1,4 @@
-# set_inline_module.ar — 生成コードが `set` の要素のキーの写しを引く（object_memory_plan.md 3-3 の ⅴ・gate/ffi/set_inline.ar）
+# set_inline_module.ar — 生成コードが `set` の要素のキーのコピーを引く（object_memory_plan.md 3-3 の ⅴ・gate/ffi/set_inline.ar）
 
 fn count_in(let s: set[int], let n: int) -> int:
     mut hits = 0
@@ -26,7 +26,7 @@ fn grow(mut s: set[int], let k: int) -> None:
 fn shrink(mut s: set[int], let k: int) -> None:
     s.remove(k)
 
-# 呼んだ先で足す・取り除く: 写しは書き換えで捨てられ、次の `in` で作り直す
+# 呼んだ先で足す・取り除く: コピーは書き換えで捨てられ、次の `in` で作り直す
 fn changes(mut s: set[int]) -> list[Any]:
     let a = 5 in s
     grow(s, 5)

@@ -15,7 +15,7 @@ class Hand:
         xs.append(99)
         self.xs = xs
 
-# `let` の値を自動の `__init__` へ: 写しが入り、フィールドは書けて、元の `let` は変わらない
+# `let` の値を自動の `__init__` へ: コピーが入り、フィールドは書けて、元の `let` は変わらない
 fn let_args(let k: int) -> list[int]:
     let q = P(k)
     let a = [1]

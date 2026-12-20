@@ -3,7 +3,7 @@
 # Python の関数が `def forward(*args, **kwargs): return add3(*args, **kwargs)` のように展開して転送する（④）。
 # Arrow から渡す list / dict は `=> py_list[T]` / `=> py_dict[K, V]` で写して渡す（D-12）。
 # Arrow 側の `f(*xs)` / `f(**d)` は `examples/basics/call_spread.ar`。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_call_spread.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_call_spread.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

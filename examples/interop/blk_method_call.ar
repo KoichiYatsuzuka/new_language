@@ -10,7 +10,7 @@
 #   ⚠ 本体の同じ名前のクラスを入れる件は、known_bugs.md #30 の後は作れない（モジュールの `mustbe` が本体のクラスを
 #     通さない）。今は拒まれることだけを確かめる。
 #   - 全フィールドの初期化: 未初期化のフィールドを読むメソッドは、今までどおりのエラーになる
-#   - `__copy__` を持つクラスが無いこと: `mut` の値を `let` で受ける写しは `__copy__` を呼ぶ
+#   - `__copy__` を持つクラスが無いこと: `mut` の値を `let` で受けるコピーは `__copy__` を呼ぶ
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 
 import test_modules.blk_method_call_module as m
@@ -67,7 +67,7 @@ for r in range(3):
         raise ValueError("totals: expected the uninitialized-field error, got '" + msg + "'")
     print("totals raised: " + msg)
 
-    # `__copy__` を持つクラス: 格納の写しで 101、`let` で受ける写しでもう 1 回呼ぶ
+    # `__copy__` を持つクラス: 格納のコピーで 101、`let` で受けるコピーでもう 1 回呼ぶ
     h = fresh()
     # `h.c` は一時値の `C(1.0)` を写さずに入れたもの（`mut` のフィールドは `mut` の引数）。`get` の `let` の引数が
     # `__copy__` で写すので 101.0 が 4 回

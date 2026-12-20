@@ -10,7 +10,7 @@
 # 検証:
 #   .\compare_vm_modes.ps1 -Filter runtime_checks_in_function
 #   （--vm=off と --vm=auto の出力が完全一致すること）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/runtime_checks_in_function.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/runtime_checks_in_function.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

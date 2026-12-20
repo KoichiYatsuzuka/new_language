@@ -46,7 +46,7 @@ impl TypeChecker {
     pub(super) fn declare_narrowed(&mut self, name: String, ty: InferredType) {
         let (mutable, contents_mutable, binding, from) = self
             .lookup(&name)
-            // `Result` の中の値に絞り込んだ欄（付け替えられない）は、その中の値の型から絞り込む
+            // `Result` の中の値に絞り込んだスロット（付け替えられない）は、その中の値の型から絞り込む
             .map(|i| {
                 let from = match &i.narrowed_from {
                     Some(f) if i.result_inner.is_none() => f.clone(),
@@ -561,7 +561,7 @@ impl TypeChecker {
     /// 判定はメソッドの**名前ではなく `self` の宣言**で行う（`mut self` のメソッドだけが書き換える）。
     /// 以前は実行時のガード（`INST_IMMUTABLE`）任せで、次の形が静的に止まらなかった:
     ///   - `let b = Box(1)` / `freeze b` の後の `b.set(2)` → 実行時の `TypeError`
-    ///   - `let` 仮引数・`mut` でない `self` の先のフィールド（`self.b.set(5)`）→ **写しを黙って書き換えて
+    ///   - `let` 仮引数・`mut` でない `self` の先のフィールド（`self.b.set(5)`）→ **コピーを黙って書き換えて
     ///     何も起きない**（実行時にも止まらない・実測）
     ///
     /// ⚠ 多重定義に `mut self` でないものが 1 つでもあれば通す。実行時はそれを選ぶ

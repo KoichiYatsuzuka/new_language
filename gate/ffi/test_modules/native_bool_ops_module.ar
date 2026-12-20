@@ -1,5 +1,5 @@
 # native_bool_ops_module.ar — gate/ffi/native_bool_ops.ar のコンパイル済みモジュール（speed_plan.md 2-11）
-# 真偽を返す演算（比較・in・===・is T・match）を箱で受けない。
+# 真偽を返す演算（比較・in・===・is T・match）をボックスで受けない。
 
 trait Shape:
     fn area(let self) -> float:

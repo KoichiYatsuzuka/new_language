@@ -1,7 +1,7 @@
 # len_concat_native_module.ar — len_concat_native.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅴ の ⑤）
 #
-# 生成コードは `len(..)` を、文字列を作らずに数える: 連結の連なり（リテラル・`str(n)` の `int`・`str` の欄の文字数を足す）、
-# `str` の欄だけ、`str` を返す関数・メソッドの `$len` の変種（`return e` が `len(e)` を返す）。数えられない部分（`float`・ほかの値）が
+# 生成コードは `len(..)` を、文字列を作らずに数える: 連結の連なり（リテラル・`str(n)` の `int`・`str` のスロットの文字数を足す）、
+# `str` のスロットだけ、`str` を返す関数・メソッドの `$len` の変種（`return e` が `len(e)` を返す）。数えられない部分（`float`・ほかの値）が
 # あれば今までどおり文字列を作って数える。どれも VM と同じ値・同じ誤りになること。
 
 class Tag:

@@ -144,7 +144,7 @@ fn a_decorator_factory_receives_its_arguments() {
 /// ⚠⚠ メタ関数に束縛した `const` は**展開時専用**なので実行時の AST から消える（タスク 4-8）。
 /// 残すと実行時に**もう存在しないメタ関数の名前**を読んで `NameError` になる（実測）。
 /// ⚠ `tagged` は配置メタ関数。別名で呼んでも入口の検査（3-8）を通ることもここで見ている
-/// —— 旗を**名前ではなく実体で**立てているから通る。
+/// —— フラグを**名前ではなく実体で**立てているから通る。
 #[test]
 fn a_const_bound_to_a_metafn_works_as_a_decorator_and_vanishes() {
     let out = expand(concat!(
@@ -898,7 +898,7 @@ fn a_recursive_template_instantiation_is_reported() {
 }
 
 /// ⚠ 自分自身を**同じ型引数で**使うテンプレート（型レベルの再帰）は止まる。
-/// メモ化の印を置換の前に付けているので、`Node[int]` の中の `Node[int]` で潜り直さない。
+/// メモ化のフラグを置換の前に付けているので、`Node[int]` の中の `Node[int]` で潜り直さない。
 #[test]
 fn a_template_that_uses_itself_with_the_same_arguments_terminates() {
     let out = expand(concat!(

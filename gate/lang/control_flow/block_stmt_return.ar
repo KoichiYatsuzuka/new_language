@@ -4,7 +4,7 @@
 # ⚠ 以前は関数の中の block: に return があるだけで関数ごと VmForceError（バイトコードにできない）だった。
 #   Python の with open(p) as f: return f.read() も、変換先が block: なので同じ理由で読めなかった。
 # ⚠ ブロック式（let x = block -> int: ..）の中の return は今も作れない（式の途中から関数を抜ける形）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/block_stmt_return.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/block_stmt_return.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

@@ -53,7 +53,7 @@ fn bytes_read_and_compare_by_contents() {
     assert_eq!(a.len(), 3);
 }
 
-/// 共有中の印は、タプル・frozenset・set・bytes・スライスの中の値までたどる。set / frozenset は索引を作っておく。
+/// 共有中のフラグは、タプル・frozenset・set・bytes・スライスの中の値までたどる。set / frozenset は索引を作っておく。
 #[test]
 fn mark_shared_reaches_inside_tuples_sets_and_slices() {
     let s = SharedText::from("leaf");
@@ -77,7 +77,7 @@ fn mark_shared_reaches_inside_tuples_sets_and_slices() {
     assert!(frozen.has_index(), "the index was built when marked");
 }
 
-/// 値を入れた共有中の set は、書く借用を返すときに入れた値に印を立てる。
+/// 値を入れた共有中の set は、書く借用を返すときに入れた値にフラグを立てる。
 #[test]
 fn values_added_to_a_shared_set_are_marked() {
     let set = SetRef::new(SetData::default());
@@ -87,13 +87,13 @@ fn values_added_to_a_shared_set_are_marked() {
     assert!(t.is_shared());
 }
 
-/// 印を立てたタプルは 4 つのスレッドから同時に複製・解放しても数が合う（2-7 の行の「残り」）。
+/// フラグを立てたタプルは 4 つのスレッドから同時に複製・解放しても数が合う（2-7 の行の「残り」）。
 #[test]
 fn a_shared_tuple_counts_atomically_across_threads() {
     let t = ShRc::new(TupleData::new(vec![Value::Int(1), Value::str("x")]));
     Value::Tuple(t.clone()).mark_shared();
     struct SendPtr(*const ShRc<TupleData>);
-    // SAFETY: 印を立てたタプルの参照の数は原子的に数える（このテストが確かめること）。`t` は join まで生きている
+    // SAFETY: フラグを立てたタプルの参照の数は原子的に数える（このテストが確かめること）。`t` は join まで生きている
     unsafe impl Send for SendPtr {}
     let handles: Vec<_> = (0..4)
         .map(|_| {

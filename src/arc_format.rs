@@ -30,8 +30,8 @@
 //!
 //! # 形式（version 3）
 //!
-//! version 1 に、DLL の生成コードが前提にするコールバックの表の大きさ（使う欄の最大の番号 + 1）を足したもの
-//! （known_bugs.md #29）。表は末尾に欄を足して伸びるので、読む exe の表がこれより短ければ、DLL は表の外を引いて落ちる。
+//! version 1 に、DLL の生成コードが前提にするコールバックの表の大きさ（使うエントリの最大の番号 + 1）を足したもの
+//! （known_bugs.md #29）。表は末尾にスロットを足して伸びるので、読む exe の表がこれより短ければ、DLL は表の外を引いて落ちる。
 //! 読み取り（[`parse`]）が [`CALLBACK_TABLE_LEN`] と照らして誤りにする（CLI も VS Code 拡張も同じ）。
 //!
 //! ```text
@@ -62,7 +62,7 @@
 //!
 //! version 4 の表の大きさを、2 つの表の大きさにしたもの（object_memory_plan.md D-18・3-18）。生成コードはコールバックを
 //! **インタープリターの表**（`ArCallbacks`・`ar_init` で受け取る）と**実行時の表**（`ArRuntime`・`ar_init_runtime` で受け取る・
-//! インタープリターなしで満たせる欄だけ）から引く。読み取りはそれぞれをこの exe の表（[`CALLBACK_TABLE_LEN`] /
+//! インタープリターなしで満たせるスロットだけ）から引く。読み取りはそれぞれをこの exe の表（[`CALLBACK_TABLE_LEN`] /
 //! [`RUNTIME_TABLE_LEN`]）と照らす。インタープリターの表の大きさが 0 の `.arc` は、インタープリターに頼らない（後で作る単独の
 //! 実行時の DLL が読めるのはそれだけ）。
 //!
@@ -74,7 +74,7 @@
 //! （version 1 の n_fns 以降と同じ）
 //! ```
 //!
-//! ⚠ version 4 の DLL は 1 つの表から全部の欄を引く（実行時の表へ移した欄は、今のインタープリターの表では空き欄）ので誤りにする
+//! ⚠ version 4 の DLL は 1 つの表から全部のエントリを引く（実行時の表へ移したエントリは、今のインタープリターの表では空きエントリ）ので誤りにする
 //!   （表の大きさが大きすぎれば「新しい arrow」、ほかは「古い arrow」）。version 5 より前の exe は version 5 を
 //!   `unsupported .arc version 5` で読まない。
 //!
@@ -102,28 +102,28 @@ pub const VERSION_V5: u32 = 5;
 ///   （object_memory_plan.md D-9）。
 /// - 0: version 1 / 3 の `.arc`（先頭の 8 バイトにクラスの番号〔削除済みの class_id〕と flags）
 /// - 1: 2-1（バイト 0〜7 は管理用の 8 バイト・バイト 8〜15 はクラスの型記述子のポインタ・バイト 16〜23 は flags・フィールドはバイト 24 から）
-/// - 2: 2-6 の ⅱ（バイト 16〜23 の下位 16 bit が flags・上位 48 bit が初期化の印）
-/// - 3: 3-3 の ⅰ（`list` の中身の先頭の 8 バイトが並びの種類の札・数の並びは続いて領域のポインタ・長さ・容量。`value::list_block`）
-/// - 4: 3-6 の ⅰ（`str` は箱のポインタだけの 8 バイト・長さは箱の頭の書いた長さ。`shared_text`・インスタンスの `str` の欄も 8 バイト）
-/// - 5: 3-6 の ⅱ（型の決まらないインスタンスの欄は札つきの 16 バイト・`interpreter::value::tagged_slot`・D-13）
-/// - 6: 3-3 の ⅲ〜ⅴ（`dict` のキーの表 `DictTable`・`set` の要素のキーの写し `SetKeys` を生成コードが読む。ⅳ は表の欄の数で古い exe が
-///   断っていたが、ⅴ は欄の数を変えないので版を上げた）
+/// - 2: 2-6 の ⅱ（バイト 16〜23 の下位 16 bit が flags・上位 48 bit が初期化のフラグ）
+/// - 3: 3-3 の ⅰ（`list` の中身の先頭の 8 バイトが並びの種類のタグ・数の並びは続いて領域のポインタ・長さ・容量。`value::list_block`）
+/// - 4: 3-6 の ⅰ（`str` はボックスのポインタだけの 8 バイト・長さはボックスの頭の書いた長さ。`shared_text`・インスタンスの `str` のスロットも 8 バイト）
+/// - 5: 3-6 の ⅱ（型の決まらないインスタンスのスロットはタグ付きの 16 バイト・`interpreter::value::tagged_slot`・D-13）
+/// - 6: 3-3 の ⅲ〜ⅴ（`dict` のキーの表 `DictTable`・`set` の要素のキーの写し `SetKeys` を生成コードが読む。ⅳ は表のエントリの数で古い exe が
+///   断っていたが、ⅴ はスロットの数を変えないので版を上げた）
 /// - 7: 3-7 の ③（生成の引数の並び `ArArg` の種類 3 = `list` の借りたブロックのポインタを field 133 / 144 へ渡す。古い exe は種類 3 をハンドルと
-///   読み違えるので、欄の数を変えないが版を上げた）
+///   読み違えるので、スロットの数を変えないが版を上げた）
 /// - 8: 3-20 の ⅳ（クラスの型記述子 `ClassDesc` に先祖の並びと組み込みの番号を足した・88 バイト。DLL は trait の型記述子も出し、先祖は組み込みの
 ///   型記述子の表〔`value::builtin_desc_names`〕の番号で指す。⚠ 組み込みの型記述子の表の並びを変えたら上げる）
 pub const OBJECT_LAYOUT: u32 = 8;
 
-/// この arrow のコールバックの表の欄の数（`interpreter::native_api::ArCallbacks` の欄の数）。version 3 の `.arc` の
+/// この arrow のコールバックの表のエントリの数（`interpreter::native_api::ArCallbacks` のエントリの数）。version 3 の `.arc` の
 /// DLL がこれより大きい表を前提にすれば、読み取りが誤りにする（known_bugs.md #29）。
-/// ⚠ 表に欄を足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
+/// ⚠ 表にスロットを足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
 /// 形式の読み取りに置くのは、VS Code 拡張（wasm・`ArCallbacks` を持たない）も CLI と同じ誤りを出すため
 /// （`compare_wasm_frontend`）。
 pub const CALLBACK_TABLE_LEN: u32 = 165;
 
-/// この arrow の実行時の表の欄の数（`interpreter::native_api::ArRuntime` の欄の数・object_memory_plan.md 3-18）。version 5 の `.arc`
+/// この arrow の実行時の表のエントリの数（`interpreter::native_api::ArRuntime` のエントリの数・object_memory_plan.md 3-18）。version 5 の `.arc`
 /// の DLL がこれより大きい表を前提にすれば、読み取りが誤りにする。
-/// ⚠ 表に欄を足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
+/// ⚠ 表にスロットを足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
 pub const RUNTIME_TABLE_LEN: u32 = 35;
 
 /// `.arc` の中身。
@@ -172,7 +172,7 @@ pub fn parse(data: &[u8]) -> Result<ArcFile, String> {
             ));
         }
         if version == VERSION_V4 {
-            // 1 つの表から全部の欄を引く DLL（モジュールの doc の version 5）
+            // 1 つの表から全部のスロットを引く DLL（モジュールの doc の version 5）
             return Err("it was compiled by an older arrow (its native code takes every callback from one table, this \
                         arrow splits them into the interpreter and runtime tables); recompile it with `arrow --compile`"
                 .into());

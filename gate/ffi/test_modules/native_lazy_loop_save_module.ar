@@ -22,7 +22,7 @@ fn nested_texts(let n: int) -> int:
                 total += 1
     return total
 
-# 例外の道の保存点が置き場を埋め、`continue` で戻り口へ
+# 例外の道の保存点が場所を埋め、`continue` で戻り口へ
 fn escapes(let n: int) -> int:
     mut acc = 0
     for i in range(n):

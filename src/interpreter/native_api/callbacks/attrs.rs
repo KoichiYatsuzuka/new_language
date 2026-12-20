@@ -27,7 +27,7 @@ pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: 
     }
 }
 
-/// field 13。⚠ **`import[rs]` の中継コードが Arrow 側の写しを更新する経路**（`set_attr_val`）。
+/// field 13。⚠ **`import[rs]` の中継コードが Arrow 側のコピーを更新する経路**（`set_attr_val`）。
 /// 生成された `set_{field}` は Rust の値を書き換えた後でこれを呼ぶので、`attr_assign_evaled`
 /// （rs の setter へ振り分ける）にすると setter へ再入する。コンパイル済み Arrow コードの代入は
 /// `ar_assign_attr`（field 51・native_object_access_plan.md 1-4）。
@@ -77,7 +77,7 @@ pub(super) extern "C" fn ar_assign_attr_ic(obj_h: i64, name_ptr: *const u8, name
     assign_attr_ic_value(obj_h, name_ptr, name_len, val, cell);
 }
 
-/// field 113（speed_plan.md 2-6）: `val_h` が作りたての値を積んだばかりの欄（生成コードの印・12-1）。値を欄から取り出すので、持ち手が
+/// field 113（speed_plan.md 2-6）: `val_h` が作りたての値を積んだばかりのスロット（生成コードのフラグ・12-1）。値をスロットから取り出すので、持ち手が
 /// 1 つになり、格納の前の複製が要らない（VM はスタックの値を渡し切る）。誤りが積まれていれば取り出さない（何もしない）。
 pub(super) extern "C" fn ar_assign_attr_fresh(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64, cell: *mut u64) {
     let val = with_state(|s| {
@@ -88,7 +88,7 @@ pub(super) extern "C" fn ar_assign_attr_fresh(obj_h: i64, name_ptr: *const u8, n
         if val_h < INT_CACHE_BASE as i64 {
             return Some(st.clone_value(val_h));
         }
-        // いちばん上の欄なら欄ごと消す（周の終わりの巻き戻しで捨てる値が減る）
+        // いちばん上のスロットならスロットごと消す（周の終わりの巻き戻しで捨てる値が減る）
         if val_h as usize + 1 == st.arena.len() {
             return st.arena.pop();
         }
@@ -334,7 +334,7 @@ pub(super) extern "C" fn ar_subscript(obj_h: i64, key_h: i64) -> i64 {
     subscript_with(obj_h, NativeKey::Handle(key_h))
 }
 
-/// field 107（speed_plan.md 2-15）: 箱を作らないキーの添字（生の整数・定数の文字列）。
+/// field 107（speed_plan.md 2-15）: ボックスを作らないキーの添字（生の整数・定数の文字列）。
 pub(super) extern "C" fn ar_subscript_key(obj_h: i64, key_kind: i32, a: i64, b: i64) -> i64 {
     match NativeKey::of(key_kind, a, b) {
         Some(key) => subscript_with(obj_h, key),
@@ -342,7 +342,7 @@ pub(super) extern "C" fn ar_subscript_key(obj_h: i64, key_kind: i32, a: i64, b: 
     }
 }
 
-/// field 108（speed_plan.md 2-15）: 箱を作らないキーの `in`。借りたまま決まらない形は `apply_binop_dyn`（`ar_cond_binop` と同じ）。
+/// field 108（speed_plan.md 2-15）: ボックスを作らないキーの `in`。借りたまま決まらない形は `apply_binop_dyn`（`ar_cond_binop` と同じ）。
 pub(super) extern "C" fn ar_contains_key(obj_h: i64, key_kind: i32, a: i64, b: i64) -> i32 {
     let Some(key) = NativeKey::of(key_kind, a, b) else { return 0 };
     let fast = with_state(|s| {
@@ -351,7 +351,7 @@ pub(super) extern "C" fn ar_contains_key(obj_h: i64, key_kind: i32, a: i64, b: i
             return Some(false);
         }
         let hay = real_value(&st, obj_h)?;
-        // 生成コードが次から写しを引けるよう、set の要素のキーの写しを作っておく（object_memory_plan.md 3-3 の ⅴ・`@_ar_set_find`）。
+        // 生成コードが次からコピーを引けるよう、set の要素のキーのコピーを作っておく（object_memory_plan.md 3-3 の ⅴ・`@_ar_set_find`）。
         // ⚠ `contains_fast_inline` の中に置かない（`set_any_equal` の呼び出し元が増え、VM の `s.add(v)` が 1 回 7 ns 遅くなった）
         if let Value::Set(items) = hay {
             if let Ok(items) = items.try_borrow() {
@@ -502,7 +502,7 @@ pub(super) extern "C" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i
 
 /// field 118（speed_plan.md 2-21）: 切り出し。組み込みの値で境界が整数か省略なら、スライスの値を作らない。
 pub(super) extern "C" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64) -> i64 {
-    // 状態を 1 回だけ借りてその場で積む（speed_plan.md 2-33）。リストは結果の箱を欄へ直接書く（[`push_with`]）
+    // 状態を 1 回だけ借りてその場で積む（speed_plan.md 2-33）。リストは結果のボックスをスロットへ直接書く（[`push_with`]）
     let fast = with_state(|st| {
         let mut st = st.borrow_mut();
         if st.error.is_some() {
@@ -594,7 +594,7 @@ fn subscript_with(obj_h: i64, key: NativeKey) -> i64 {
             return Some(TL_NONE);
         }
         let (obj, key) = real_value(&st, obj_h).zip(key.as_ref(&st))?;
-        // 文字列の 1 文字は、結果（`SharedText`）をアリーナの欄へ直接書く。⚠ ほかの腕と `Option<Value>` で合流させると、
+        // 文字列の 1 文字は、結果（`SharedText`）をアリーナのスロットへ直接書く。⚠ ほかの腕と `Option<Value>` で合流させると、
         // 値をスタックで組み立てて（詰め物のバイトまで 1・2・4 バイトずつ）から 16 バイトずつ写し、書いた直後の値を待った
         // （積むのは別の関数: 同じ関数に置くと、LLVM が下の腕の積む処理とまとめてスタックを通した）
         if let (Value::Str(s), KeyRef::Int(i)) = (obj, key) {
@@ -622,7 +622,7 @@ fn subscript_with(obj_h: i64, key: NativeKey) -> i64 {
     }
 }
 
-/// 文字列をアリーナへ積む（[`subscript_with`] の 1 文字）。`s` はレジスタで渡り、欄へ直接書く（[`push_with`]）。
+/// 文字列をアリーナへ積む（[`subscript_with`] の 1 文字）。`s` はレジスタで渡り、スロットへ直接書く（[`push_with`]）。
 #[inline(never)]
 fn push_str_handle(arena: &mut Vec<Value>, s: SharedText) -> i64 {
     push_with(arena, || Value::Str(s))
@@ -651,7 +651,7 @@ fn subscript_slow(obj_h: i64, key: NativeKey) -> Option<Value> {
     }
 }
 
-/// field 91（speed_plan.md 2-10）: 要素が数と分かっている添字。箱を作らずに数を返す。
+/// field 91（speed_plan.md 2-10）: 要素が数と分かっている添字。ボックスを作らずに数を返す。
 ///
 /// リストと生の `int` の添字は、その場で要素を見る（範囲の中・種類どおりのときだけ）。ほかは今までの添字
 /// （`eval_subscript`・範囲外やキーなしの誤り・`__getitem__`）を呼び、結果の型を確かめて取り出す。
@@ -717,8 +717,8 @@ fn subscript_num_slow(obj_h: i64, key: NativeKey, kind: i32) -> i64 {
     }
 }
 
-/// 大域の欄の番号を、箇所のセル（番号 + 1・0 は未解決）から引く。覚えた欄の名前が違えば（別のインタープリタ＝非同期のスレッドは
-/// 欄の並びが違いうる）引き直す。大域に無ければ `None`。
+/// 大域のスロットの番号を、箇所のセル（番号 + 1・0 は未解決）から引く。覚えたスロットの名前が違えば（別のインタープリタ＝非同期のスレッドは
+/// スロットの並びが違いうる）引き直す。大域に無ければ `None`。
 #[inline]
 fn global_slot(interp: &crate::interpreter::Interpreter, cell: *mut u64, name: &str) -> Option<usize> {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -743,7 +743,7 @@ fn global_name<'a>(ptr: *const u8, len: i32) -> &'a str {
     unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len as usize)) }
 }
 
-/// field 98（speed_plan.md 2-14）: モジュールの大域を読む（箇所のセルに欄の番号を覚える）。
+/// field 98（speed_plan.md 2-14）: モジュールの大域を読む（箇所のセルにスロットの番号を覚える）。
 /// ⚠ field 15（[`ar_get_global`]）は名前を `String` に写し、スコープの鎖を名前で引く。コンパイル済みのコードは自分のモジュールの
 ///   大域で走る（`enter_native_globals`）ので、読むのは大域（`scopes[0]`）だけでよい（VM の `LoadGlobal` と同じ）。
 pub(super) extern "C" fn ar_get_global_ic(cell: *mut u64, name_ptr: *const u8, name_len: i32) -> i64 {
@@ -771,7 +771,7 @@ pub(super) extern "C" fn ar_get_global_ic(cell: *mut u64, name_ptr: *const u8, n
     }
 }
 
-/// field 99（speed_plan.md 2-14）: 静的な型が数の大域を、箱を作らずに読む。
+/// field 99（speed_plan.md 2-14）: 静的な型が数の大域を、ボックスを作らずに読む。
 pub(super) extern "C" fn ar_get_global_num(cell: *mut u64, name_ptr: *const u8, name_len: i32, kind: i32) -> i64 {
     let (has_err, interp_ptr) = with_state(|s| {
         let st = s.borrow();

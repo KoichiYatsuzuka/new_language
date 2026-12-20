@@ -9,7 +9,7 @@
 #     展開後の個数は実行時にしか決まらないので、**個数の不一致は静的には捕まらない**。
 #
 # ⚠ **通る形**は `call_spread.ar`。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/call_spread_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/call_spread_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn f(mut a: int) -> int:

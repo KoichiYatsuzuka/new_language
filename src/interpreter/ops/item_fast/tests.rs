@@ -259,7 +259,7 @@ fn items_agree_with_the_entry() {
             if let Some(v) = item_fast(obj, KeyRef::of(key), Value::clone) {
                 assert_eq!(text(&v), text(&slow.unwrap()), "{obj:?}[{key:?}]");
             }
-            // 書き込みは、同じ中身の写しの 2 つへ
+            // 書き込みは、同じ中身のコピーの 2 つへ
             let (a, b) = (Interpreter::deep_copy_value(obj.clone()), Interpreter::deep_copy_value(obj.clone()));
             let value = list(vec![Value::Int(7)]);
             match interp.set_item_fast(&a, key, value.clone()) {
@@ -308,7 +308,7 @@ fn characters_of_strings() {
     }
 }
 
-/// 演算子のメソッドの一覧は、演算の振り分け（`dunder_pair`）の名前の全部（印が欠けると、`==` がメソッドを呼ばない）。
+/// 演算子のメソッドの一覧は、演算の振り分け（`dunder_pair`）の名前の全部（フラグが欠けると、`==` がメソッドを呼ばない）。
 #[test]
 fn operator_methods_cover_every_operator() {
     use crate::interpreter::ops::{dunder_pair, OPERATOR_METHODS};

@@ -5,7 +5,7 @@
 #   普通のクラスとして扱えなかったため）。単相化した具体クラスで適合を見るようにした。
 # ⚠ 適合していない具体化は、足りないメンバー・型の違いを理由に弾かれる
 #   （template_constrained_error.ar の Section 3）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/template_protocol.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/template_protocol.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

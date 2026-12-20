@@ -1,6 +1,6 @@
-# tagged_field_slots.ar — 型の決まらないフィールドの札つきの 16 バイトの欄（object_memory_plan.md D-13・3-6 の ⅱ）
-# `Any`・Union・タプルなどのフィールドは、札（`None` / `int` / `float` / `bool` / `str` / `list` / `dict` / インスタンス / 箱入り）と中身の
-# 16 バイトに置く。どの種類の値も入れ替えながら読み書き・写し・凍らせ・比べられ、タスクへ送った写しも読めること。
+# tagged_field_slots.ar — 型の決まらないフィールドのタグ付きの 16 バイトのスロット（object_memory_plan.md D-13・3-6 の ⅱ）
+# `Any`・Union・タプルなどのフィールドは、タグ（`None` / `int` / `float` / `bool` / `str` / `list` / `dict` / インスタンス / ボックス入り）と中身の
+# 16 バイトに置く。どの種類の値も入れ替えながら読み書き・コピー・凍らせ・比べられ、タスクへ送ったコピーも読めること。
 from ...lib.check import check_eq
 
 class Leaf:
@@ -17,7 +17,7 @@ class Bag:
 fn describe(let x: Any) -> str:
     return type(x).__name__ + ":" + str(x)
 
-# 札の種類を全部通す（箱入り: タプル・複素数・関数・集合）
+# タグの種類を全部通す（ボックス入り: タプル・複素数・関数・集合）
 fn kinds() -> list[str]:
     mut b = Bag(None, 1, (1, "a"))
     mut seen: list[str] = []
@@ -47,7 +47,7 @@ fn update() -> list[Any]:
 
 check_eq(update(), [3, "xy", [10, 2], (2, "a!")], "updates in place and rebinding")
 
-# 写しは欄ごとに写し、元と共有しない（`mut` の束縛は深い写し）
+# コピーはスロットごとに写し、元と共有しない（`mut` の束縛はディープコピー）
 fn copies() -> list[Any]:
     mut b = Bag([1, 2], 5, (1, "a"))
     mut c = b
@@ -60,7 +60,7 @@ fn copies() -> list[Any]:
 
 check_eq(copies(), [[1, 2], [7, 2], 5, None, {"k": [1]}, {"k": [8]}], "copies do not share")
 
-# 等しさ・凍らせた値・その写し
+# 等しさ・凍らせた値・そのコピー
 fn freezing() -> list[Any]:
     let x = Bag("s", 2, (3, "c"))
     let y = Bag("s", 2, (3, "c"))
@@ -70,7 +70,7 @@ fn freezing() -> list[Any]:
 
 check_eq(freezing(), [True, False, 1.5, "s"], "equality, frozen values and their copies")
 
-# 非同期タスクへ送った写しが全部の欄を読める
+# 非同期タスクへ送ったコピーが全部のスロットを読める
 fn in_task() -> str:
     let b = Bag({"k": [1, 2]}, "u", (9, "z"))
     mut mng = AsyncManager(num_thread=1)

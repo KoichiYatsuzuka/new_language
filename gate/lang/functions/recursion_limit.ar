@@ -14,7 +14,7 @@
 # ⚠ 数えているのは **`vm::run` の入れ子**（＝チャンク実行）であって関数呼び出しではない。
 #   関数・メソッド・ジェネレータ・最上位が**すべて同じ 1 箇所**を通るため。
 #   ⚠⚠ 関数側（`exec_fn_evaled`）で数えると**ジェネレータが素通りして落ちたまま**になる（実測）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/recursion_limit.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/recursion_limit.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

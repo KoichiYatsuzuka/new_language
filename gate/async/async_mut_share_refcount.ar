@@ -2,20 +2,20 @@
 #
 # `mut` の値は参照のまま非同期タスクへ渡る（ffi_value_exchange_plan.md 7-20）。読むたびに要素の文字列・インスタンスの
 # 参照の数が増減し、list / dict / インスタンスの読みの借用も増減する。2-7 の前はこれらが原子的でない命令で、2 つの
-# スレッドから同時に増減すると数が壊れた（解放済みのメモリを読む・二重に解放する・借用の印が残る）。
-# 2-7 で、タスクへ渡す `mut` の値と、そこから届く値に共有中の印を立て、印の立った値は原子的に数える。
+# スレッドから同時に増減すると数が壊れた（解放済みのメモリを読む・二重に解放する・借用のフラグが残る）。
+# 2-7 で、タスクへ渡す `mut` の値と、そこから届く値に共有中のフラグを立て、フラグの立った値は原子的に数える。
 #
 # 期待: 何度走らせても同じ結果で、落ちないこと。最後に元の値が壊れていないこと。
 # ⚠ 同じ値を同時に書き換える形は書かない（書く借用が重なると誤りになる・7-20 の仕様どおりのデータ競合）。タスクが書くのは
-#   そのタスクだけが触る `mut` の list（共有中の容器へ入れた値にも印が立つことを見る）。
+#   そのタスクだけが触る `mut` の list（共有中の容器へ入れた値にもフラグが立つことを見る）。
 from ..lib.check import emit, check_output, check_eq
 
 class Person:
     mut name: str
     mut tags: list[str]
 
-# ⚠ `p` は `mut` で受ける（写さない）: `let` で受けるとタスクが走っている間はインスタンスを写し、写しがクラスの `Rc` を
-#   数える。クラス（`Rc`）は共有中の印を持てず、その数は 2-7 の後も原子的でない（object_memory_plan.md 2-7 の行）
+# ⚠ `p` は `mut` で受ける（写さない）: `let` で受けるとタスクが走っている間はインスタンスを写し、コピーがクラスの `Rc` を
+#   数える。クラス（`Rc`）は共有中のフラグを持てず、その数は 2-7 の後も原子的でない（object_memory_plan.md 2-7 の行）
 fn read_all(let names: list[str], let ages: dict[str, int], mut p: Person, let n: int) -> int:
     mut total = 0
     mut i = 0
@@ -42,7 +42,7 @@ mng <- async->int:
 mng <- async->int:
     block_return read_all(names, ages, person, REPS)
 mng <- async->int:
-    # 共有中の list へ、タスクが作った文字列を入れる（入れた値にも印が立つ）
+    # 共有中の list へ、タスクが作った文字列を入れる（入れた値にもフラグが立つ）
     mut k = 0
     while k < 1000:
         log1.append("task-" + str(k))
@@ -60,7 +60,7 @@ let mine = read_all(names, ages, person, REPS)
 
 mng.wait_for_finish()
 
-# 1 周（4 回）で: 名前の長さ 5+3+5+4=17、人の名前 21×4、札 7×4、年 1+2+3+4=10 ⇒ 17+84+28+10 = 139
+# 1 周（4 回）で: 名前の長さ 5+3+5+4=17、人の名前 21×4、タグ 7×4、年 1+2+3+4=10 ⇒ 17+84+28+10 = 139
 let expected = 139 * (REPS // 4)
 check_eq(mine, expected, "caller total")
 check_eq(mng.results, [expected, expected, expected, expected], "task totals")

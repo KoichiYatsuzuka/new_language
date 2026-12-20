@@ -2,7 +2,7 @@
 #
 # 中の import は CPython が実行する（探索先は `sys.path`。`ar_config.json` の `python.search_paths` = `py_libs` を含む）。
 # 型スタブは `from chain_leaf import double as dbl` の再エクスポートもたどる（pandas_import_plan.md 1-3）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_import_chain.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_import_chain.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

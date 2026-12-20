@@ -16,7 +16,7 @@ class Vault:
     mut opened: int
     public:
 
-    # 数・str・list・子のインスタンスの private の欄を読み書きする
+    # 数・str・list・子のインスタンスの private のスロットを読み書きする
     fn rotate(mut self, let k: int) -> int:
         self.secret += k
         self.ratio = self.ratio * 0.5 + 1.0
@@ -41,7 +41,7 @@ class Vault:
             raise ValueError("fail " + str(self.secret))
         return self.secret
 
-    # 同じクラスの別のインスタンスの private の欄（アクセスはクラスの中なので通る）
+    # 同じクラスの別のインスタンスの private のスロット（アクセスはクラスの中なので通る）
     fn absorb(mut self, mut other: Vault) -> int:
         self.secret += other.secret
         other.secret = 0

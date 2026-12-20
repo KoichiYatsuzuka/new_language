@@ -1,15 +1,15 @@
-# guarded_numeric_ret.ar — ガード付きのメソッド呼び出しの int / float の結果を箱に入れない（copy_alloc_speed_plan.md 7-5）
+# guarded_numeric_ret.ar — ガード付きのメソッド呼び出しの int / float の結果をボックスに入れない（copy_alloc_speed_plan.md 7-5）
 #
 # 受け手のクラスを注釈で決めたメソッド呼び出し（リストの要素・フィールドの受け手）は、ガードを通れば直接呼び、`int` / `float`
 # の結果を生の値のまま使う。式の途中・比較・束縛・`str` の表示（`int` は int のまま）・`mut self` のメソッドで、VM と同じ値になること。
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/guarded_numeric_ret_module.ar
 #   2. cargo run --release -- examples/interop/guarded_numeric_ret.ar
 #
 # ⚠ ガードが外れる形（注釈と違うクラスの値が来る）は Arrow のソースから作れない。外れた道で宣言と違う型が返ったら
 #   TypeError にする（利用者の決定 2026-11-17）ことは、単体テスト `expect_ret_unboxes_only_the_declared_type` が見ている。
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 9-1）: もとは examples/interop/guarded_numeric_ret.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 9-1）: もとは examples/interop/guarded_numeric_ret.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

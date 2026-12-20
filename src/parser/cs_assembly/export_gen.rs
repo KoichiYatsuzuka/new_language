@@ -42,7 +42,7 @@ enum RetAbi {
     Out { decls: Vec<String>, stmt: String, on_error: String },
 }
 
-/// `ArPtrProtocol` の写し（利用者のプロジェクトに `bridge/ptr_protocol/ArPtrProtocol.cs` を入れる）。
+/// `ArPtrProtocol` のコピー（利用者のプロジェクトに `bridge/ptr_protocol/ArPtrProtocol.cs` を入れる）。
 const PROTOCOL: &str = "global::ArrowInterop.ArPtrProtocol";
 
 /// 数値の型の C# の名前（`ptr_elem` の型）。

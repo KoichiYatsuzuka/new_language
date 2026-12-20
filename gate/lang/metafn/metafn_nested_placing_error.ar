@@ -22,7 +22,7 @@
 #              or as a `!` decorator; here it was called from inside a metafunction or as
 #              part of an expression, where there is nowhere to place its code (...)
 #              (raised by metafunction 'main_setup')
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_nested_placing_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_nested_placing_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: placing metafunction 'setup' can only run as a st"
 

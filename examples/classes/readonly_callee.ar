@@ -87,7 +87,7 @@ b.record()
 expect("record", b.trail[2], 10)
 expect("energy after record", b.energy(), 20)
 
-# 中身をそのまま返すメソッド: 返った値は写しの中身なので、書き換えても元は変わらない
+# 中身をそのまま返すメソッド: 返った値はコピーの中身なので、書き換えても元は変わらない
 b.pos_of().x = 50
 expect("returned field is a copy", b.pos.x, 1)
 

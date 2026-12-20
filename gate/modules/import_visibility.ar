@@ -9,7 +9,7 @@
 # ④ `from a import b` は、b が a の名前に無ければサブモジュール a.b を読み込む。
 #
 # ⚠ 2026-10-02 のフェーズ 2 では「再エクスポートしない」だったが、利用者の決定で CPython 準拠に改めた。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/import_visibility.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/import_visibility.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

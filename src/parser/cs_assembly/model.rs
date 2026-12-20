@@ -2,7 +2,7 @@
 //
 // 型スタブ（`generate_stubs`）・`.ars` の文字列（`render_cs_ars_text`）・export の生成器（`export_gen`）が、
 // 同じ一覧を読む。
-// ⚠ 以前はスタブと `.ars` がそれぞれアセンブリを歩いていた（同じ判定の写し）。生成器が 3 本目を持つと、export の
+// ⚠ 以前はスタブと `.ars` がそれぞれアセンブリを歩いていた（同じ判定のコピー）。生成器が 3 本目を持つと、export の
 //   名前や型がスタブとずれる（Arrow が呼ぶ名前の export が無い・違う型で受け取る）ので、ここに 1 本にした。
 
 use std::collections::HashSet;

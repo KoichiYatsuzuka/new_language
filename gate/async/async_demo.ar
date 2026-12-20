@@ -3,7 +3,7 @@
 # AsyncManager(num_thread=N) manages a pool of OS threads.
 # mng <- async->T: body  submits a task; the body runs in a thread.
 # All variables captured at submission time are deep-cloned.
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/async/async_demo.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/async/async_demo.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 
@@ -38,7 +38,7 @@ emit([str("all_done:"), str(mng.all_done())])      # True
 emit([str("progress:"), str(mng.progress_status)]) # [Async.Done, Async.Done, Async.Done]
 
 # ⚠ 写すときに足した: error_list の誤りの文はトレースバック（実行したファイルの絶対パスと行番号）を含むので、
-#   最初と最後の行だけを照らす（パスは環境で、行番号は写しの見出しで変わる）。
+#   最初と最後の行だけを照らす（パスは環境で、行番号はコピーの見出しで変わる）。
 fn error_heads(let errs: list[Any]) -> list[Any]:
     mut out: list[Any] = []
     for e in errs:

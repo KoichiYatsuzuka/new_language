@@ -323,7 +323,7 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
     body: &[Stmt],
 ) -> Result<Vec<(String, String, String, bool)>, String> {
         let mut trait_required = Vec::new();
-        // ⚠ 2 つの trait が同じ名前のフィールドを持ってよい（open_bugs.md #43・2026-12-15 の利用者の決定「①」）: 別々の欄
+        // ⚠ 2 つの trait が同じ名前のフィールドを持ってよい（open_bugs.md #43・2026-12-15 の利用者の決定「①」）: 別々のスロット
         //   （`build_field_index`）として持ち、`obj::Creature.hp` / `obj::Item.hp` で書き分ける。無修飾の `obj.hp` だけが
         //   型検査の曖昧の誤り（`AmbiguousTraitField`）。以前はここで、書き分けていても定義そのものを誤りにしていた
         // クラス本体が自分で宣言したフィールド名（trait フィールドとの衝突検出に使う）。

@@ -43,11 +43,11 @@ use registry::TypeRegistry;
 use std::collections::HashMap;
 use crate::ast::Stmt;
 
-/// 型スタブの関数に付いた「今の Arrow からは正しく使えない」印（`FFI_UNSUPPORTED_MARK`）の理由
+/// 型スタブの関数に付いた「今の Arrow からは正しく使えない」フラグ（`FFI_UNSUPPORTED_MARK`）の理由
 /// （ffi_value_exchange_plan.md 1-2・2-1）。
 /// C/C++ のスタブは文字列のデコレータ（`parser/imports/cpp.rs`）、C# のスタブはメソッドの本体の先頭の文字列
 /// （`cs_assembly::stub_gen::mark_unsupported`。C# のスタブはクラスとして実行され、デコレータが適用されるため）。
-/// 印を付ける外部言語の関数・メソッドを、誤りの文で何と呼ぶか（2-1・2-5）。
+/// フラグを付ける外部言語の関数・メソッドを、誤りの文で何と呼ぶか（2-1・2-5）。
 pub(crate) fn ffi_kind(lang: &str, method: bool) -> &'static str {
     match (lang, method) {
         ("cpp-dll" | "cpp-lib", _) => "C function",
@@ -162,7 +162,7 @@ pub struct TypeChecker {
     /// （open_bugs.md の #65）。
     subscript_is_assign_target: bool,
     /// `Result` の中の値に絞り込んだ変数を、元の `Result` の値として読む（`r.is_OK()` / `r.is_ERR()` の受け手・open_bugs.md #33）。
-    /// 立っている間の読みは中の値を取り出す印を付けず、型も絞り込む前の `Result`。
+    /// 立っている間の読みは中の値を取り出すフラグを付けず、型も絞り込む前の `Result`。
     keep_result_read: bool,
     /// 検査中のモジュールの**最上位の束縛**（`names::collect_toplevel_bindings`・name_scope_plan.md の 1-3 / 1-4）。
     /// 末尾が今のモジュール（入口のファイルで始まり、`annotate_module_body` が import 先の分を積む）。
@@ -568,7 +568,7 @@ impl TypeChecker {
         Self::dedup_instance_errors(errors, instance_names).into_iter().map(|(e, _)| e).collect()
     }
 
-    /// [`Self::merge_instance_errors`] の本体。残した誤りを「具体化の本体で見つかったか」の印つきで返す
+    /// [`Self::merge_instance_errors`] の本体。残した誤りを「具体化の本体で見つかったか」のフラグつきで返す
     /// （`import` 先の本体の誤りから具体化の分だけを拾うのにも使う・タスク 2-15）。
     pub(crate) fn dedup_instance_errors(
         errors: Vec<(StaticTypeError, bool)>,

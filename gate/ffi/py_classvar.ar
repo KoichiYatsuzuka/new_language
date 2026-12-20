@@ -4,7 +4,7 @@
 # インスタンスの `self.x = ...` はクラス属性を隠すインスタンス属性を新しく作る（⑦: `self.count` は 99、
 # `Counter.count` は 102 のまま）。
 # ⚠ py 関数の引数は型注釈が無いので `Any` の値を受ける。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_classvar.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_classvar.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

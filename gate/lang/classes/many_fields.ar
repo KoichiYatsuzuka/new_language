@@ -1,8 +1,8 @@
-# many_fields.ar — フィールドが 48 個・64 個を超えるクラスの初期化の印と可変の印（object_memory_plan.md 2-6 の ⅱ）
+# many_fields.ar — フィールドが 48 個・64 個を超えるクラスの初期化のフラグと可変のフラグ（object_memory_plan.md 2-6 の ⅱ）
 #
-# 2-6 の ⅱ でフィールドの初期化の印をブロックのバイト 16〜23（0〜47 番）に、48 番から先と可変の印を接頭部の前の bit の並びに置いた。
-# このテストは 70 個のフィールドを持つクラスで: ① 全部のフィールドを読み書きする ② 凍らせた写しは書けず、その `copy()` は
-# 書ける ③ 非同期タスクへ送った写しが 64 番から先も読める
+# 2-6 の ⅱ でフィールドの初期化のフラグをブロックのバイト 16〜23（0〜47 番）に、48 番から先と可変のフラグを接頭部の前の bit の並びに置いた。
+# このテストは 70 個のフィールドを持つクラスで: ① 全部のフィールドを読み書きする ② 凍らせたコピーは書けず、その `copy()` は
+# 書ける ③ 非同期タスクへ送ったコピーが 64 番から先も読める
 from ...lib.check import check_eq
 
 class Wide:
@@ -163,13 +163,13 @@ w.f68 = -1
 check_eq(w.f47 + w.f48 + w.f63 + w.f64 + w.f68, 47 + 48 + 63 + 64 + 400 - 1, "fields on both sides of 48 and 64 are written")
 check_eq(w.f69, 69, "a let field past 64 reads back")
 
-# ② 凍らせた写しと、その mut の写し
+# ② 凍らせたコピーと、その mut のコピー
 let frozen = w
 mut thawed = frozen.copy()
 thawed.f66 = 6600
 check_eq(thawed.f66 + frozen.f66, 6600 + 66, "a mut copy of a frozen instance writes past 64")
 
-# ③ 非同期タスクへ送った写し
+# ③ 非同期タスクへ送ったコピー
 let sent = w
 mut mng = AsyncManager(num_thread=1)
 mng <- async->int:

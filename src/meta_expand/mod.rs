@@ -93,14 +93,14 @@ returns `Code`)\")
 /// traceback ごと出すと「展開器の内部が漏れている」ようにしか見えない。
 const ABORT_CLASS: &str = "MetaAbort";
 
-/// 「いま展開器が配置メタ関数を呼ぼうとしている」印（設計書 §1.1 の呼び出し可能性・タスク 3-8）。
+/// 「いま展開器が配置メタ関数を呼ぼうとしている」フラグ（設計書 §1.1 の呼び出し可能性・タスク 3-8）。
 ///
 /// ⚠⚠ **配置メタ関数を呼んでよいのは展開器だけ**（§1.1 の表: `exprconst fn` からも
 /// `exprconst !fn` からも**不可**）。メタ関数の本体から呼ぶと `quote` の結果は
 /// ただの返り値になって**黙って捨てられた**（実測）—— 置いたつもりのコードが消える。
-/// ⇒ 展開器は呼ぶ直前にこの旗を立て、配置メタ関数の入口（`__enter_placing`）が旗を
-/// **倒しながら**確かめる。旗が立っていない呼び出しは展開器以外からのもの。
-/// ⚠ 旗は入口で倒すので、本体の中からさらに配置メタ関数を呼ぶと必ず捕まる。
+/// ⇒ 展開器は呼ぶ直前にこのフラグを立て、配置メタ関数の入口（`__enter_placing`）がフラグを
+/// **倒しながら**確かめる。フラグが立っていない呼び出しは展開器以外からのもの。
+/// ⚠ フラグは入口で倒すので、本体の中からさらに配置メタ関数を呼ぶと必ず捕まる。
 const PLACING_ARMED: &str = "__placing_armed";
 
 /// 展開時にだけ型の値として束縛する型の構築子（D23・タスク 4-2）。`list[t]` などで型を合成する。
@@ -646,7 +646,7 @@ impl Expander {
         self.interp.set_meta_expanding(true);
         // 展開中の VM は命令数を数える（D5）。前口上の実行にも上限を張る。
         self.interp.meta_reset_budget();
-        // ⚠ 旗は Rust 側で宣言する。前口上に `mut` の最上位宣言を書いて `exec` へ渡すと、
+        // ⚠ フラグは Rust 側で宣言する。前口上に `mut` の最上位宣言を書いて `exec` へ渡すと、
         //   最上位の文は VM 経由で走る決まりなので `VmForceError` になる（3-6 で実測）。
         self.interp
             .vm_declare_global(
@@ -683,7 +683,7 @@ impl Expander {
                 .map_err(|e| format!("MetaError: internal — {e}"))?;
         }
         // ⚠ モジュールの展開の枠にも前口上を置く（枠ごとに大域が分かれている・名前空間の分離）。
-        //   旗（[`PLACING_ARMED`]）は置かない —— 旗は 1 つでなければならない。
+        //   フラグ（[`PLACING_ARMED`]）は置かない —— フラグは 1 つでなければならない。
         let mut prelude: Vec<&str> = vec![ABORT_CLASS, "compile_error", "gensym", "__enter_placing"];
         prelude.extend(TYPE_CONSTRUCTORS);
         self.interp.meta_set_prelude(&prelude);
@@ -715,7 +715,7 @@ impl Expander {
             prologue.append(&mut body);
             body = prologue;
         }
-        // ⚠ メタ関数の写しは展開専用の内部表現。元のソース範囲は持たない。
+        // ⚠ メタ関数のコピーは展開専用の内部表現。元のソース範囲は持たない。
         let as_fn = Stmt::FnDef { src: None,
             name: name.clone(),
             template_params: Vec::new(),
@@ -752,7 +752,7 @@ impl Expander {
                 .take_current_exception()
                 .map(|r| Interpreter::format_error_report(&r))
                 .unwrap_or_else(|| "(no details available)".to_string());
-            // ⚠ `compile_error` は**利用者が意図して止めた**印。最優先で、文面だけ出す。
+            // ⚠ `compile_error` は**利用者が意図して止めた**フラグ。最優先で、文面だけ出す。
             if let Some(msg) = Self::compile_error_message(&detail) {
                 return format!("MetaError: {msg} ({})", stage.raised_by());
             }
@@ -782,8 +782,8 @@ impl Expander {
         let evaled: Vec<(Option<String>, Value, bool)> =
             args.into_iter().map(|v| (None, v, false)).collect();
         self.last_expanded = Some(name.to_string());
-        // ⚠ 配置メタ関数を呼ぶときだけ旗を立てる（[`PLACING_ARMED`] の doc）。
-        //   ⚠⚠ **呼んだ後は必ず下ろす。** 入口の手前で失敗すると（引数の数違いなど）旗が
+        // ⚠ 配置メタ関数を呼ぶときだけフラグを立てる（[`PLACING_ARMED`] の doc）。
+        //   ⚠⚠ **呼んだ後は必ず下ろす。** 入口の手前で失敗すると（引数の数違いなど）フラグが
         //   立ったまま残り、次に式の中から呼ばれた配置メタ関数が素通りしてしまう。
         let armed = matches!(&callee, Value::Function(f)
             if self.placing_fns.iter().any(|p| std::rc::Rc::ptr_eq(p, f.rc())));
@@ -951,7 +951,7 @@ fn expand_with(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
     expand_body(ex, stmts)
 }
 
-/// 前口上と旗の準備が済んだ展開器で、最上位の文の列を展開する（プログラム全体・REPL のブロック共通）。
+/// 前口上とフラグの準備が済んだ展開器で、最上位の文の列を展開する（プログラム全体・REPL のブロック共通）。
 fn expand_body(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String> {
     prescan_runtime_names(ex, &stmts);
     let out = expand_stmts(ex, stmts, Context::TopLevel, std::rc::Rc::new(Vec::new()))?;

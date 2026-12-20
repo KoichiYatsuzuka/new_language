@@ -49,7 +49,7 @@ struct FnSig {
     param_mutabilities: Vec<bool>,
     /// 仮引数ごとの `_impl` / `_fast` の内部 ABI（native_object_access_plan.md 4-1・D-3）: `int` / `float` 注釈は
     /// 生値（`i64` / `double`）、ほか（`self`・クラス・`str` …）はハンドル。ジェネレータは全部ハンドル。
-    /// 箱詰めはインタープリタとの境界（`_tl`）だけで行う。
+    /// ボックス化はインタープリタとの境界（`_tl`）だけで行う。
     param_tys: Vec<Ty>,
     /// `_fast` 版がパラメータごとに**フィールドをスカラーへ展開するか**と、そのクラス
     /// （`fast_flat_class`。`None` は展開しない＝ハンドルで受ける）。
@@ -337,9 +337,9 @@ fn ann_ty(s: Option<&str>) -> Ty {
     }
 }
 
-/// モジュールのクラスのうち、欄の並びを静的に決められるもの（object_memory_plan.md 3-1 の ⅰ・[`GenCtx::slot_classes`]）。
+/// モジュールのクラスのうち、スロットの並びを静的に決められるもの（object_memory_plan.md 3-1 の ⅰ・[`GenCtx::slot_classes`]）。
 /// フィールドの型の名前が Arrow の利用者のクラスかは、実行時の `classify_field`（定義の時点の束縛を引く）に合わせて、
-/// **そのクラスより前に**定義したこのモジュールのクラスかで決める（後のクラスはまだ束縛されていないので `Value` の欄）。
+/// **そのクラスより前に**定義したこのモジュールのクラスかで決める（後のクラスはまだ束縛されていないので `Value` のスロット）。
 /// import した名前は分からないので Arrow のクラスでないとみなす（外れても、実行時の照合がその表を通さないだけ）。
 /// 基はこのモジュールの trait と組み込みの `Error`（`static_trait_fields`・フィールドは先頭・object_memory_plan.md 3-25 の ⅱ）だけ。
 fn static_slot_classes(stmts: &[Stmt]) -> HashMap<String, crate::interpreter::value::StaticSlotClass> {
@@ -392,7 +392,7 @@ fn class_fields_with_traits(
 }
 
 /// このモジュールで宣言した、インスタンスのフィールドを持たない trait（object_memory_plan.md 3-4 の ⅱ）: 同じ名前の宣言がどれも型引数を
-/// 持たず、本体に `Field` が無いもの。例外のクラスの型記述子（`class_descs`・`value::static_exception_desc`）が基を確かめるのに使う（欄の並びは
+/// 持たず、本体に `Field` が無いもの。例外のクラスの型記述子（`class_descs`・`value::static_exception_desc`）が基を確かめるのに使う（スロットの並びは
 /// `value::static_trait_fields` で求める・3-25 の ⅱ）。
 ///
 /// 例: `trait Shape: fn area(let self) -> float: ...` の `Shape` は入り、`trait HasId: mut id: int` の `HasId` は入らない
@@ -411,7 +411,7 @@ fn field_less_traits(stmts: &[Stmt]) -> HashSet<&str> {
     traits
 }
 
-/// 欄のポインタを覚えてよいフィールド（[`GenCtx::slot_fields`]）。`int8` などの幅のある型は、格納のときに切り詰める規則があるので
+/// スロットのポインタを覚えてよいフィールド（[`GenCtx::slot_fields`]）。`int8` などの幅のある型は、格納のときに切り詰める規則があるので
 /// 入れない。基底（trait）のフィールドも入れない（修飾名で引く）。
 fn slot_fields_of(
     stmts: &[Stmt],
@@ -468,13 +468,13 @@ fn recursive_fns(calls: &HashMap<String, HashSet<String>>, has_cb: &HashSet<Stri
     calls.keys().filter(|f| has_cb.contains(*f) && reaches_itself(f)).cloned().collect()
 }
 
-/// 実行時の表（`ArRuntime`・object_memory_plan.md D-18・3-18）の欄の通し番号の基。生成コードの欄の番号は 1 つの番号の並びで、
-/// `RT_BASE` 未満はインタープリターの表（`%ArCallbacks`・`@CB`）の欄、`RT_BASE + k` は実行時の表（`%ArRuntime`・`@RT`）の欄 k。
+/// 実行時の表（`ArRuntime`・object_memory_plan.md D-18・3-18）のエントリの通し番号の基。生成コードのエントリの番号は 1 つの番号の並びで、
+/// `RT_BASE` 未満はインタープリターの表（`%ArCallbacks`・`@CB`）のエントリ、`RT_BASE + k` は実行時の表（`%ArRuntime`・`@RT`）のエントリ k。
 /// 表を選んでポインタを引くのは [`cb_gep`]、IR の行から番号へ戻すのは [`cb_field_of_gep`]。
 pub(crate) const RT_BASE: usize = crate::arc_format::CALLBACK_TABLE_LEN as usize;
 
-/// テスト用: 実行時の表の欄を引く行（`getelementptr inbounds %ArRuntime, ptr X, i32 0, i32 k`）を、通し番号の
-/// `getelementptr inbounds %ArCallbacks, ptr X, i32 0, i32 {RT_BASE + k}` に読み替えた IR（テストは欄を通し番号の定数 `CB_*` で照らす・3-18）。
+/// テスト用: 実行時の表のエントリを引く行（`getelementptr inbounds %ArRuntime, ptr X, i32 0, i32 k`）を、通し番号の
+/// `getelementptr inbounds %ArCallbacks, ptr X, i32 0, i32 {RT_BASE + k}` に読み替えた IR（テストはエントリを通し番号の定数 `CB_*` で照らす・3-18）。
 /// ⚠ 実際の形（`%ArRuntime`）は `cb_census` と `module_compiler` のテストが照らす。
 #[cfg(test)]
 pub(super) fn flat_cb_ir(ir: &str) -> String {
@@ -495,11 +495,11 @@ pub(super) fn flat_cb_ir(ir: &str) -> String {
     out
 }
 
-/// 欄の通し番号の数（両方の表の欄の数の和）。`AR_CB_COUNT` の回数の表の長さ（`cb_census::cb_count_instrument` / `crate::cb_count`）。
+/// スロットの通し番号の数（両方の表のエントリの数の和）。`AR_CB_COUNT` の回数の表の長さ（`cb_census::cb_count_instrument` / `crate::cb_count`）。
 pub(crate) const CB_COUNT_LEN: usize = RT_BASE + crate::arc_format::RUNTIME_TABLE_LEN as usize;
 
-/// 実行時の表のデータの欄と、`ar_init_runtime` がそのポインタを写しておくモジュールの大域（`module_header`・3-22 の ⅱ）。
-/// ⚠ 欄を足すときは `module_header` の `ar_init_runtime` にも写す行を足す（`data_fields_are_copied_at_init` が照らす）。
+/// 実行時の表のデータのエントリと、`ar_init_runtime` がそのポインタを写しておくモジュールの大域（`module_header`・3-22 の ⅱ）。
+/// ⚠ スロットを足すときは `module_header` の `ar_init_runtime` にも写す行を足す（`data_fields_are_copied_at_init` が照らす）。
 pub(super) const RT_DATA_GLOBALS: [(usize, &str); 5] = [
     (CB_LIVE_TASKS, "@_rt_live_tasks"),
     (CB_COPY_HOOKS, "@_rt_copy_hooks"),
@@ -508,7 +508,7 @@ pub(super) const RT_DATA_GLOBALS: [(usize, &str); 5] = [
     (CB_OBJ_FREE, "@_rt_free"),
 ];
 
-/// 欄 `field` を引く `getelementptr` の (表の型, 表のポインタの大域, 表の中の位置)。
+/// スロット `field` を引く `getelementptr` の (表の型, 表のポインタの大域, 表の中の位置)。
 pub(super) fn cb_gep(field: usize) -> (&'static str, &'static str, usize) {
     if field >= RT_BASE {
         ("%ArRuntime", "@RT", field - RT_BASE)
@@ -517,8 +517,8 @@ pub(super) fn cb_gep(field: usize) -> (&'static str, &'static str, usize) {
     }
 }
 
-/// IR の行が欄のポインタの `getelementptr inbounds %ArCallbacks, ptr .., i32 0, i32 N`（実行時の表は `%ArRuntime`）なら、
-/// その行の (`=` の左のレジスタか空, 欄の通し番号)。番号を読めなければ `Some((.., None))`、欄を引く行でなければ `None`。
+/// IR の行がエントリのポインタの `getelementptr inbounds %ArCallbacks, ptr .., i32 0, i32 N`（実行時の表は `%ArRuntime`）なら、
+/// その行の (`=` の左のレジスタか空, スロットの通し番号)。番号を読めなければ `Some((.., None))`、スロットを引く行でなければ `None`。
 pub(crate) fn cb_field_of_gep(line: &str) -> Option<(&str, Option<usize>)> {
     for (ty, base) in [("%ArCallbacks", 0), ("%ArRuntime", RT_BASE)] {
         let pat = format!("getelementptr inbounds {ty}, ptr ");
@@ -533,7 +533,7 @@ pub(crate) fn cb_field_of_gep(line: &str) -> Option<(&str, Option<usize>)> {
 /// ループの周・再帰の入口で、誤りが積まれていないかを見る間隔（known_bugs.md #53・2 の累乗）。
 const PENDING_CHECK_EVERY: u32 = 256;
 
-/// 誤りを積みうるコールバックか（known_bugs.md #53）。箱を作る・保存点・ポインタ・確かめるだけのものは積まない。
+/// 誤りを積みうるコールバックか（known_bugs.md #53）。ボックスを作る・保存点・ポインタ・確かめるだけのものは積まない。
 /// ⚠ `CB_INT_OVERFLOW`（open_bugs.md の #22）は誤りを積むが、生成コードは呼んだらすぐ戻る（`raise` と同じく `note_fail_site` で
 ///   呼ぶ側に確かめさせる）ので、ここでは数えない。数えると int の演算を持つループ・再帰の全部に確かめが足された（区間 k1 が 1.1 倍）。
 fn cb_can_fail(field: usize) -> bool {
@@ -545,13 +545,13 @@ fn cb_can_fail(field: usize) -> bool {
             | CB_SET_FRESH | CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_NEW_INSTANCE
             | CB_ELEM_NUM_PTR | CB_ITER_DROP | CB_EXC_PENDING | CB_CATCH_EXCEPTION | CB_EXC_MATCH | CB_CATCH_PENDING | CB_HANDLED_IS | CB_HANDLED_ADDR | CB_END_HANDLING | CB_PENDING_FLAG | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_FN_TYPED_PTR | CB_LIST_APPEND
             | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
-            // 部分が定数・数・`str` の欄や置き場だけの連結（3-13 の ⅰ・文字列でない値が来ない）
+            // 部分が定数・数・`str` のスロットや領域だけの連結（3-13 の ⅰ・文字列でない値が来ない）
             | CB_STR_CONCAT_INTO
             // 前の値を捨てるだけ（3-21 の ⅷ）
             | CB_DROP_TAGGED
-            // 文字列のリテラルを置き場へ書くだけ（3-21 の ⅹ）
+            // 文字列のリテラルを領域へ書くだけ（3-21 の ⅹ）
             | CB_STR_LIT_INTO
-            // 空の箱を作るだけ（3-22 の ⅰ）
+            // 空のボックスを作るだけ（3-22 の ⅰ）
             | CB_TEXT_ALLOC
             // ポインタで持つ `list` へ文字列を足す・長さを読むだけ（3-24 の ⅹⅳ・足せなければ呼ぶ側が今までの道へ回る）
             | CB_LIST_PUSH_TEXT | CB_LIST_LEN
@@ -608,7 +608,7 @@ const CB_FN_TRAMPOLINE:   usize = 37;
 /// ⚠ 38〜49 は中継コード（cpp / rs）用。LLVM の生成コードが引く添字は `module_header` の型の長さ（56）未満であること。
 const CB_CALL_BUILTIN:    usize = 50;
 /// コンパイル済み Arrow コードの `obj.attr = v`（VM の `SetAttr` と同じ `attr_assign_evaled`・1-4）。
-/// ⚠ `CB_SET_ATTR`（13）は `import[rs]` の中継コードが写しを更新する経路なので、生成コードは使わない。
+/// ⚠ `CB_SET_ATTR`（13）は `import[rs]` の中継コードがコピーを更新する経路なので、生成コードは使わない。
 const CB_ASSIGN_ATTR:     usize = 51;
 /// `obj::Trait.attr` の読み書き（VM の `GetTraitAttr` / `SetTraitAttr` と同じ `trait_access_evaled` /
 /// `trait_assign_evaled`・1-4）。
@@ -637,7 +637,7 @@ const CB_ITER_DROP:         usize = 71;
 const CB_MAKE_STR_IC:       usize = 72;
 const CB_CALL_METHOD_IC:    usize = 73;
 const CB_ASSIGN_PATH_IC:    usize = 74;
-/// 作りたての一時値（copy_alloc_speed_plan.md 2-4）: 直後の生成・名前によるメソッド呼び出しの引数の印（field 75）と、
+/// 作りたての一時値（copy_alloc_speed_plan.md 2-4）: 直後の生成・名前によるメソッド呼び出しの引数のフラグ（field 75）と、
 /// 直接呼び出しの `let self` / `let` 仮引数へ渡す作りたての値の複製（field 76）。
 const CB_SET_FRESH:         usize = 75;
 const CB_COPY_FRESH:        usize = 76;
@@ -649,7 +649,7 @@ const CB_INST_BLOCK:        usize = 78;
 const CB_ATTR_BLOCK:        usize = 79;
 /// 宣言の型どおりの戻り値を開ける（7-5）: (ハンドル, 0 = int / 1 = float, 表示名, 長さ) → 値（float はビット列）。違えば TypeError。
 const CB_EXPECT_RET:        usize = 80;
-/// データのポインタ（関数ではない・7-7）: 走っているタスクの数・`__copy__` を持つクラスの印（実行時の表・3-18）。
+/// データのポインタ（関数ではない・7-7）: 走っているタスクの数・`__copy__` を持つクラスのフラグ（実行時の表・3-18）。
 const CB_LIVE_TASKS:        usize = RT_BASE + 13; // 実行時の表（もとは field 81）
 const CB_COPY_HOOKS:        usize = RT_BASE + 14; // 実行時の表（もとは field 82）
 /// 合成した `__init__` で作るインスタンスを、引数を格納する前の状態で作る（copy_alloc_speed_plan.md 7-11）:
@@ -679,11 +679,11 @@ const CB_COND_BINOP:        usize = 93;
 const CB_IS_TYPE_IC:        usize = 94;
 /// 番号で呼ぶ組み込み（speed_plan.md 2-13・`call_fast_builtin`）
 const CB_CALL_FAST_BUILTIN: usize = 95;
-/// `int(x)` / `float(x)` / `ord(x)` の数を箱なしで（speed_plan.md 2-13・`num_of`）
+/// `int(x)` / `float(x)` / `ord(x)` の数をボックスなしで（speed_plan.md 2-13・`num_of`）
 const CB_NUM_OF:            usize = 96;
 /// `str(<float>)`（speed_plan.md 2-13・`str_of_float`）
 const CB_STR_OF_FLOAT:      usize = 97;
-/// モジュールの大域の読み（箇所のセルに欄の番号を覚える・speed_plan.md 2-14・`get_global_ic`）
+/// モジュールの大域の読み（箇所のセルにスロットの番号を覚える・speed_plan.md 2-14・`get_global_ic`）
 const CB_GET_GLOBAL_IC:     usize = 98;
 /// 静的な型が数の大域の読み（speed_plan.md 2-14・`get_global_num`）
 const CB_GET_GLOBAL_NUM:    usize = 99;
@@ -691,7 +691,7 @@ const CB_GET_GLOBAL_NUM:    usize = 99;
 const CB_CALL_METHOD_FAST:  usize = 100;
 /// `xs.append(v)`（値を積まない・speed_plan.md 2-4・`list_push`）
 const CB_LIST_PUSH:         usize = 101;
-/// `xs.append(<数>)`（箱なし・speed_plan.md 2-4・`list_push_num`）
+/// `xs.append(<数>)`（ボックスなし・speed_plan.md 2-4・`list_push_num`）
 const CB_LIST_PUSH_NUM:     usize = 102;
 /// 文字列の連結を 1 回で（speed_plan.md 2-2・`str_concat`）
 const CB_STR_CONCAT:        usize = 103;
@@ -699,19 +699,19 @@ const CB_STR_CONCAT:        usize = 103;
 const CB_FN_TYPED_PTR:      usize = 104;
 /// typed 変種の例外を積む（speed_plan.md 2-12・`typed_error`）
 const CB_TYPED_ERROR:       usize = RT_BASE + 4; // 実行時の表（もとは field 105）
-/// `d["name"]` の数（箱なし・speed_plan.md 2-15・`subscript_lit_num`）
+/// `d["name"]` の数（ボックスなし・speed_plan.md 2-15・`subscript_lit_num`）
 const CB_SUBSCRIPT_LIT_NUM: usize = 106;
-/// 箱なしのキーの添字（speed_plan.md 2-15・`subscript_key`）
+/// ボックスなしのキーの添字（speed_plan.md 2-15・`subscript_key`）
 const CB_SUBSCRIPT_KEY:     usize = 107;
-/// 箱なしのキーの `in`（speed_plan.md 2-15・`contains_key`）
+/// ボックスなしのキーの `in`（speed_plan.md 2-15・`contains_key`）
 const CB_CONTAINS_KEY:      usize = 108;
 /// enum のメンバーの読み（speed_plan.md 2-16・`enum_member_ic`）
 const CB_ENUM_MEMBER_IC:    usize = 109;
 /// enum のメンバーとの `==`（speed_plan.md 2-16・`eq_enum_member`）
 const CB_EQ_ENUM_MEMBER:    usize = 110;
-/// 数値のフィールドの欄のポインタ（読み出し・speed_plan.md 2-5・`num_field_read_ptr`）
+/// 数値のフィールドのスロットのポインタ（読み出し・speed_plan.md 2-5・`num_field_read_ptr`）
 const CB_NUM_FIELD_READ_PTR: usize = 111;
-/// 数の引数を箱に入れない生成（speed_plan.md 2-6・`construct_args`）
+/// 数の引数をボックスに入れない生成（speed_plan.md 2-6・`construct_args`）
 const CB_CONSTRUCT_ARGS:    usize = 112;
 /// 作りたての値の `obj.attr = v`（speed_plan.md 2-6・`assign_attr_fresh`）
 const CB_ASSIGN_ATTR_FRESH: usize = 113;
@@ -740,7 +740,7 @@ const CB_CATCH_EXCEPTION:   usize = 122;
 const CB_EXC_MATCH:         usize = 123;
 /// 例外の処理を抜ける（speed_plan.md 2-23・`end_handling`）
 const CB_END_HANDLING:      usize = RT_BASE + 16; // 実行時の表（もとは field 124・object_memory_plan.md 3-20 の ⅶ）
-/// 「誤りが積まれている」印のポインタ（speed_plan.md 2-23・`pending_flag`）
+/// 「誤りが積まれている」フラグのポインタ（speed_plan.md 2-23・`pending_flag`）
 const CB_PENDING_FLAG:      usize = RT_BASE; // 実行時の表（もとは field 125）
 /// 文字列のリテラルを引数に持つ番号で呼ぶメソッド（speed_plan.md 2-29・`call_method_fast_lit`）
 const CB_CALL_METHOD_FAST_LIT: usize = 126;
@@ -748,30 +748,30 @@ const CB_CALL_METHOD_FAST_LIT: usize = 126;
 const CB_CHECK_PY_ATTR:     usize = 127;
 /// int の演算の結果が 64 bit に入らなかったときの `OverflowError` を積む（open_bugs.md の #22・`int_overflow`）
 const CB_INT_OVERFLOW:      usize = RT_BASE + 3; // 実行時の表（もとは field 128）
-/// データのポインタ（関数ではない・speed_plan.md 5-2）: private / protected のメンバーを持つクラスが定義されたかの印
+/// データのポインタ（関数ではない・speed_plan.md 5-2）: private / protected のメンバーを持つクラスが定義されたかのフラグ
 const CB_RESTRICTED_MEMBERS: usize = RT_BASE + 22; // 実行時の表（もとは field 129・3-21 の ⅵ）
-const CB_DROP_TAGGED: usize = RT_BASE + 23; // 実行時の表（札つきの欄の前の値を捨てる・3-21 の ⅷ）
-/// 文字列のリテラルを `str` の置き場へ書く（箱は箇所ごとに使い回す・3-21 の ⅹ）
+const CB_DROP_TAGGED: usize = RT_BASE + 23; // 実行時の表（タグ付きのエントリの前の値を捨てる・3-21 の ⅷ）
+/// 文字列のリテラルを `str` の領域へ書く（ボックスは箇所ごとに使い回す・3-21 の ⅹ）
 const CB_STR_LIT_INTO: usize = RT_BASE + 24; // 実行時の表
-/// 数・真偽値・`None`・リテラルの `str` から `list` / タプル / `dict` を作って札つきの 16 バイトへ置く（3-21 の ⅻ）
+/// 数・真偽値・`None`・リテラルの `str` から `list` / タプル / `dict` を作ってタグ付きの 16 バイトへ置く（3-21 の ⅻ）
 const CB_TAGGED_OF: usize = RT_BASE + 25; // 実行時の表
-/// 空の `str` の箱を作る（生成コードの連結 `@_ar_concat_into` の確保・3-22 の ⅰ）
+/// 空の `str` のボックスを作る（生成コードの連結 `@_ar_concat_into` の確保・3-22 の ⅰ）
 const CB_TEXT_ALLOC: usize = RT_BASE + 26; // 実行時の表
-/// データの欄（関数のポインタ・3-23 の ⅰ）: 箱を確保する関数（exe の mimalloc の `mi_malloc`）か空。`ar_init_runtime` が `@_rt_malloc` へ写す
+/// データのスロット（関数のポインタ・3-23 の ⅰ）: ボックスを確保する関数（exe の mimalloc の `mi_malloc`）か空。`ar_init_runtime` が `@_rt_malloc` へ写す
 const CB_OBJ_MALLOC: usize = RT_BASE + 27; // 実行時の表
-/// データの欄（関数のポインタ・3-23 の ⅰ）: 箱を放す関数（`mi_free`）か空。`ar_init_runtime` が `@_rt_free` へ写す
+/// データのスロット（関数のポインタ・3-23 の ⅰ）: ボックスを放す関数（`mi_free`）か空。`ar_init_runtime` が `@_rt_free` へ写す
 const CB_OBJ_FREE: usize = RT_BASE + 28; // 実行時の表
 /// () → 組み込みの `list` の型記述子のポインタ（3-23 の ⅴ）。`ar_init_runtime` が 1 度だけ呼んで `@_rt_list_desc` へ書く
 const CB_LIST_DESC: usize = RT_BASE + 29; // 実行時の表
-/// (インスタンスのポインタ) → `let self` の受け手の写しの持っているポインタか空（3-24 の ⅱ・[`GenCtx::copy_for_let`] のポインタの道）
+/// (インスタンスのポインタ) → `let self` の受け手のコピーの持っているポインタか空（3-24 の ⅱ・[`GenCtx::copy_for_let`] のポインタの道）
 const CB_COPY_LET_SELF: usize = RT_BASE + 30; // 実行時の表
-/// (ポインタで持つ `list[str]` の置き場, `str` の置き場) → 足したか（3-24 の ⅹⅳ・[`GenCtx::gen_addr_text_list_append`]）
+/// (ポインタで持つ `list[str]` の領域, `str` の領域) → 足したか（3-24 の ⅹⅳ・[`GenCtx::gen_addr_text_list_append`]）
 const CB_LIST_PUSH_TEXT: usize = RT_BASE + 31; // 実行時の表
-/// (ポインタで持つ `list` の置き場) → 長さか -1（3-24 の ⅹⅳ）
+/// (ポインタで持つ `list` の領域) → 長さか -1（3-24 の ⅹⅳ）
 const CB_LIST_LEN: usize = RT_BASE + 32; // 実行時の表
-/// (`set[int]` のブロックの借りたポインタを持つ置き場, 整数) → 足したか（3-24 の ⅹⅴ・`dict_inline.rs` の [`GenCtx::set_addr_slot`]）
+/// (`set[int]` のブロックの借りたポインタを持つ領域, 整数) → 足したか（3-24 の ⅹⅴ・`dict_inline.rs` の [`GenCtx::set_addr_slot`]）
 const CB_SET_ADD_NUM_AT: usize = RT_BASE + 33; // 実行時の表
-/// (`set[str]` のブロックの借りたポインタを持つ置き場, `str` の置き場) → 足したか（3-24 の ⅹⅴ）
+/// (`set[str]` のブロックの借りたポインタを持つ領域, `str` の領域) → 足したか（3-24 の ⅹⅴ）
 const CB_SET_ADD_TEXT_AT: usize = RT_BASE + 34; // 実行時の表
 /// `for x in <list[クラス]>` を要素を積まずに回る入口（object_memory_plan.md 3-1 の ⅱ の ⑤・`iter_begin_pinned`）
 const CB_ITER_BEGIN_PINNED: usize = 130;
@@ -780,18 +780,18 @@ const CB_MAKE_SEQ_OF:       usize = 131;
 const CB_CONSTRUCT_ARGS_BUILT: usize = 132;
 /// 生成コードがポインタへ書かない引数の格納（3-1 の ⅳ の ②・`init_slots`）
 const CB_INIT_SLOTS: usize = 133;
-/// 欄のポインタで受け渡す `list` / `str`（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(<数>)`
+/// スロットのポインタで受け渡す `list` / `str`（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(<数>)`
 const CB_LIST_PUSH_NUM_AT: usize = 134;
-/// 写さずに回った数のリストの `for`（object_memory_plan.md 3-3 の ⅱ）がイテレータの置き場に置く値。本当のイテレータのハンドル
+/// 写さずに回った数のリストの `for`（object_memory_plan.md 3-3 の ⅱ）がイテレータの領域に置く値。本当のイテレータのハンドル
 /// （-2 以下）とも、作れなかったときの `TL_NONE`（0）とも違う。
 const VIEW_ITER: i64 = -1;
 /// `<obj>.<f>.append(<値>)`
 const CB_LIST_PUSH_AT: usize = 135;
 /// `for x in <obj>.<f>`（数の並び）の入口
 const CB_ITER_BEGIN_NUM_AT: usize = 136;
-/// 部分の種類 4（`str` の欄のポインタ）を使う連結（field 103 と同じ関数）
+/// 部分の種類 4（`str` のスロットのポインタ）を使う連結（field 103 と同じ関数）
 const CB_STR_CONCAT_AT: usize = 137;
-/// 欄のポインタで入る `for`（object_memory_plan.md 3-1 の ⅴ の ②）: 留め置きの欄で回る入口（field 130 の版）
+/// スロットのポインタで入る `for`（object_memory_plan.md 3-1 の ⅴ の ②）: 留め置きのスロットで回る入口（field 130 の版）
 const CB_ITER_BEGIN_PINNED_AT: usize = 138;
 /// 要素を積む入口（field 87 の版）
 const CB_ITER_BEGIN_AT: usize = 139;
@@ -809,36 +809,36 @@ const CB_INIT_SLOTS_AT: usize = 144;
 const CB_OBJ_GIVE_HANDLE: usize = 145;
 /// 作りたてのインスタンスをポインタのままリストへ移す（object_memory_plan.md 3-10 の ⅴ・`expr/methods.rs` の `emit_list_push_owned`）
 const CB_LIST_PUSH_OWNED: usize = 146;
-/// 格納の写しをポインタで作る（object_memory_plan.md 3-10 の ⅺ・`owned_stores.rs`）
+/// 格納のコピーをポインタで作る（object_memory_plan.md 3-10 の ⅺ・`owned_stores.rs`）
 const CB_COPY_FOR_STORE: usize = RT_BASE + 7; // 実行時の表（もとは field 147）
 /// 空の `list` を持っているポインタで作る（object_memory_plan.md 3-11・`owned_lists.rs`）
 const CB_ALLOC_LIST: usize = RT_BASE + 6; // 実行時の表（もとは field 148）
-/// 連結を `str` の置き場へ書く（object_memory_plan.md 3-13・`str_locals.rs`）。150 は部分にハンドルを含むとき（同じ関数）
+/// 連結を `str` の領域へ書く（object_memory_plan.md 3-13・`str_locals.rs`）。150 は部分にハンドルを含むとき（同じ関数）
 const CB_STR_CONCAT_INTO: usize = RT_BASE + 9; // 実行時の表（もとは field 149）
 const CB_STR_CONCAT_INTO_H: usize = 150;
-/// `str` の置き場の値のハンドル（同上）
+/// `str` の領域の値のハンドル（同上）
 const CB_STR_SLOT_HANDLE: usize = 151;
 /// 文字列の中身の `int(..)`（3-13 の ⅳ・`str_views.rs`）
 const CB_INT_OF_TEXT: usize = RT_BASE + 11; // 実行時の表（もとは field 152）
-/// 文字列を借りて `str` の置き場へ写す（3-13 の ⅱ・`str_locals.rs` の仮引数）
+/// 文字列を借りて `str` の領域へ写す（3-13 の ⅱ・`str_locals.rs` の仮引数）
 const CB_STR_BORROW: usize = 153;
-/// `str` の置き場の値をアリーナへ移す（3-13 の ⅲ・`str_returns.rs` の包み）
+/// `str` の領域の値をアリーナへ移す（3-13 の ⅲ・`str_returns.rs` の包み）
 const CB_STR_SLOT_GIVE: usize = 154;
 /// 辞書のキーのハッシュの種のポインタ（3-3 の ⅳ・`coll_inline.rs` の `@_ar_dict_find`）
 const CB_KEY_SEEDS: usize = RT_BASE + 12; // 実行時の表（もとは field 155）
 /// 値の並びを詰めて作る辞書のリテラル（3-3 の ⅳ）
 const CB_MAKE_DICT_OF: usize = 156;
-/// `str` の添字（3-3 の ⅵ・`str_locals.rs`）: 置き場から置き場へ・ハンドルから置き場へ・置き場からハンドルへ
+/// `str` の添字（3-3 の ⅵ・`str_locals.rs`）: 領域から領域へ・ハンドルから領域へ・領域からハンドルへ
 const CB_STR_CHAR_INTO: usize = RT_BASE + 10; // 実行時の表（もとは field 157）
 const CB_STR_CHAR_INTO_H: usize = 158;
 const CB_STR_CHAR_AT: usize = 159;
-/// `s.add(<int>)`（数を箱に入れず何も積まない・object_memory_plan.md 3-14 の ⅸ・`set_add_num`）
+/// `s.add(<int>)`（数をボックスに入れず何も積まない・object_memory_plan.md 3-14 の ⅸ・`set_add_num`）
 const CB_SET_ADD_NUM: usize = 162;
-/// 一時の `str` の置き場の文字列を `set[str]` / `list[str]` へ足す（積まない・object_memory_plan.md 3-14 の ⅹ・`push_text`）
+/// 一時の `str` の領域の文字列を `set[str]` / `list[str]` へ足す（積まない・object_memory_plan.md 3-14 の ⅹ・`push_text`）
 const CB_PUSH_TEXT: usize = 163;
-/// 再代入の写し（新しい値・代入先の今の値 → 束縛するハンドル・open_bugs.md #75・`reassign_value`）
+/// 再代入のコピー（新しい値・代入先の今の値 → 束縛するハンドル・open_bugs.md #75・`reassign_value`）
 const CB_REASSIGN_VALUE: usize = 164;
-/// 生成の引数の数の `list` のローカルの写しをポインタで作る（3-14 の ⅲ・`expr/calls.rs` の `emit_slot_construct`）
+/// 生成の引数の数の `list` のローカルのコピーをポインタで作る（3-14 の ⅲ・`expr/calls.rs` の `emit_slot_construct`）
 const CB_COPY_NUM_LIST: usize = RT_BASE + 8; // 実行時の表（もとは field 160）
 /// `except` の入口: 積まれた誤りを今処理している例外にする（0）か、インタープリターの道（field 122）へ回す（1）（`catch_pending`）
 const CB_CATCH_PENDING: usize = RT_BASE + 18; // 実行時の表（object_memory_plan.md 3-20 の ⅸ）
@@ -855,7 +855,7 @@ enum BlockSrc<'s> {
     /// 評価済みのハンドル（`CB_INST_BLOCK`。ローカル変数から読んだ値ならポインタを使い回す・8-5）
     Handle(&'s str),
     /// 親のハンドルと属性名（`a.b.x` の `a` と `b`）。子をアリーナに積まずにポインタだけ取る（`CB_ATTR_BLOCK`・8-7）。
-    /// 親のクラス `pclass` が欄を持つクラス（`GenCtx::slot_classes`）なら、親のブロックの欄から子のポインタを読む（object_memory_plan.md 3-1 の ⅰ）
+    /// 親のクラス `pclass` がスロットを持つクラス（`GenCtx::slot_classes`）なら、親のブロックのスロットから子のポインタを読む（object_memory_plan.md 3-1 の ⅰ）
     Field { parent_h: &'s str, attr: &'s str, pclass: Option<&'s str> },
     /// もう取ってあるポインタ `p`（空のことがある）と、そのハンドル `h`。同じ受け手のフィールドを続けて読むとき
     /// （関数の入口の先読み・8-9）に、ポインタを 1 回だけ取って使い回す。
@@ -864,9 +864,9 @@ enum BlockSrc<'s> {
     /// 変数のハンドル `h`（`p` が null のときの値）。外れた道は `p` が null でなければアリーナへ積んだハンドルを使う。
     Owned { p: &'s str, h: &'s str },
     /// 親がポインタで持つローカル・ポインタで受け取る仮引数（3-10 の ⅵ）の入れ子の受け手 `p.attr`: 親のブロックのポインタ `p`（空のことがある）と親の
-    /// ハンドル `h`（`p` が空でなければ 0 でありうる）、親のクラス `pclass`（欄を持つクラス）。子のポインタは親のブロックの欄から読み、外れた道だけ
+    /// ハンドル `h`（`p` が空でなければ 0 でありうる）、親のクラス `pclass`（スロットを持つクラス）。子のポインタは親のブロックのスロットから読み、外れた道だけ
     /// 親をハンドルにして `CB_ATTR_BLOCK` / `CB_GET_ATTR_IC`。
-    /// `cache` は子のポインタを覚える置き場（空で始め、空なら読んで入れる。子は関数の中で差し替えられない）。`real` は外れた道で親の
+    /// `cache` は子のポインタを覚える領域（空で始め、空なら読んで入れる。子は関数の中で差し替えられない）。`real` は外れた道で親の
     /// ハンドルを作るポインタ（`p` は誤りが積まれていれば空にしたポインタでありうる・[`BlockSrc::Gated`]。ほかは `p` と同じ）。
     OwnedField { p: &'s str, real: &'s str, h: &'s str, attr: &'s str, pclass: &'s str, cache: Option<&'s str> },
     /// ポインタで受け取る `mut` 仮引数（3-10 の ⅶ）: 速い道のポインタ `p`（入口で得たブロック。このスレッドに誤りが積まれていれば空）と、外れた道で
@@ -1069,7 +1069,7 @@ fn module_header() -> &'static str {
 ; 自分に戻りうる関数の入口で誤りを確かめる回数（known_bugs.md #53）
 @_rec_chk = internal global i32 0, align 4
 
-; このスレッドの「誤りが積まれている」印のポインタ（実行時の表の欄 0・もとは field 125）。スレッドごとに最初の 1 回だけ聞く（object_memory_plan.md 3-1 の ⅱ）。
+; このスレッドの「誤りが積まれている」フラグのポインタ（実行時の表のエントリ 0・もとは field 125）。スレッドごとに最初の 1 回だけ聞く（object_memory_plan.md 3-1 の ⅱ）。
 ; 関数は入口で 1 度 `@_pf_get` を呼んで `%_pfv` に置き、確かめはポインタから読む（`GenCtx::pending_flag_ptr`）
 @_pf = internal thread_local global ptr null, align 8
 
@@ -1093,16 +1093,16 @@ define void @ar_init(ptr %cb) {
   ret void
 }
 
-; 実行時の表のデータの欄（13 タスクの数・14 `__copy__` の印・22 private / protected の印）のポインタ。どれもプロセスで 1 つの大域なので、
+; 実行時の表のデータのエントリ（13 タスクの数・14 `__copy__` のフラグ・22 private / protected のフラグ）のポインタ。どれもプロセスで 1 つの大域なので、
 ; `ar_init_runtime` が 1 度だけ表から写し、本体は表を引かずに読む（`GenCtx::load_cb_data`・object_memory_plan.md 3-22 の ⅱ）
 @_rt_live_tasks = internal global ptr null, align 8
 @_rt_copy_hooks = internal global ptr null, align 8
 @_rt_restricted = internal global ptr null, align 8
-; 箱の確保と解放の関数（実行時の欄 27・28・exe の mimalloc の入口か空・object_memory_plan.md D-25・3-23 の ⅰ）。生成コードは表を通さずに
-; 直接呼ぶ（`text_ops` の `@_ar_text_new` / `@_ar_text_drop`）。空なら表の欄で作り・放す
+; ボックスの確保と解放の関数（実行時のエントリ 27・28・exe の mimalloc の入口か空・object_memory_plan.md D-25・3-23 の ⅰ）。生成コードは表を通さずに
+; 直接呼ぶ（`text_ops` の `@_ar_text_new` / `@_ar_text_drop`）。空なら表のエントリで作り・放す
 @_rt_malloc = internal global ptr null, align 8
 @_rt_free = internal global ptr null, align 8
-; 組み込みの `list` の型記述子のポインタ（実行時の欄 29 を 1 度だけ呼んだ結果・object_memory_plan.md 3-23 の ⅴ）。生成コードが数の `list` の
+; 組み込みの `list` の型記述子のポインタ（実行時のエントリ 29 を 1 度だけ呼んだ結果・object_memory_plan.md 3-23 の ⅴ）。生成コードが数の `list` の
 ; ブロックを作るときにバイト 8〜15 へ書く（`heap_ops` の `@_ar_list_new`）
 @_rt_list_desc = internal global i64 0, align 8
 
@@ -1265,7 +1265,7 @@ struct BlockCtx {
     try_depth: usize,
     /// alloca holding the block's result value.
     result_al: String,
-    /// 結果の置き場の型区分（`->int` / `->float` でどの道も `block_return` するなら数・ほかはハンドル・speed_plan.md 2-10）
+    /// 結果の領域の型区分（`->int` / `->float` でどの道も `block_return` するなら数・ほかはハンドル・speed_plan.md 2-10）
     result_ty: Ty,
     /// label to branch to when block_return is executed.
     exit_label: String,
@@ -1276,9 +1276,9 @@ struct BlockCtx {
     owned_depth: usize,
 }
 
-/// `str` の欄が空だったときに、欄の値を読む前に取ったアリーナの保存点（`GenCtx::slot_miss_save`・object_memory_plan.md 3-1 の ⅴ の ⑤）。
+/// `str` のスロットが空だったときに、スロットの値を読む前に取ったアリーナの保存点（`GenCtx::slot_miss_save`・object_memory_plan.md 3-1 の ⅴ の ⑤）。
 ///
-/// - `save`（`String`）: 保存点のレジスタ（欄があった道では 0・使うのは欄が空だった道だけ）
+/// - `save`（`String`）: 保存点のレジスタ（スロットがあった道では 0・使うのはスロットが空だった道だけ）
 /// - `pushes`（`usize`）: 読み（`CB_GET_ATTR_IC`）で数えた積む箇所の数。保存点まで巻き戻したら数えなかったことにする
 struct SlotMiss {
     save: String,
@@ -1292,7 +1292,7 @@ enum CallSave {
     /// 呼び出しの前に取った保存点のレジスタ。呼んだ後は必ずここまで巻き戻す。
     Taken(String),
     /// 値を積まない関数（`pushing_fns` に無い）の呼び出しで、`let` で受ける値を実際に複製しうる道（読むだけと分かって
-    /// いない・作りたての値）の中でだけ取る保存点の置き場（`alloca i64`・呼び出しごとに -1 に戻し、取ったら最小の長さ）。
+    /// いない・作りたての値）の中でだけ取る保存点の領域（`alloca i64`・呼び出しごとに -1 に戻し、取ったら最小の長さ）。
     /// 呼んだ後は、取ったときだけ巻き戻す。⚠ 7-12 より前は複製しうる呼び出しで必ず取っていたので、読むだけと分かって
     /// 複製しない呼び出し（k1 の、フィールドの値を `let` で受けるメソッドへ渡す呼び出し）も毎回 `ar_arena_save` /
     /// `ar_arena_compact` を払った。
@@ -1304,14 +1304,14 @@ enum CallSave {
 
 // ── Code generation context ───────────────────────────────────────────────────
 
-/// 周ごとに巻き戻すループの印（[`GenCtx::loop_dirty`]）。
+/// 周ごとに巻き戻すループのフラグ（[`GenCtx::loop_dirty`]）。
 ///
-/// - `dirty`: 周で積んだかの `i8` の置き場（3-14 の ⅳ）
-/// - `lazy`: 保存点を遅らせて取るループの `i64` の置き場（3-14 の ⅶ）。ループに入るたびに -1 にし、本体の積む箇所の前で -1 なら保存点を
+/// - `dirty`: 周で積んだかの `i8` の領域（3-14 の ⅳ）
+/// - `lazy`: 保存点を遅らせて取るループの `i64` の領域（3-14 の ⅶ）。ループに入るたびに -1 にし、本体の積む箇所の前で -1 なら保存点を
 ///   取って書き（`@_ar_lazy_save`）、本体で取ったほかの保存点も -1 なら書く。戻り口（見出し）はここまで巻き戻す。`None` はループに入る所で
 ///   保存点を取るループ（見出しが積む `CB_ITER_NEXT_AT` の `for`・条件が積む `while`）
-/// - `tag`: 本体に出した印と置き場の行の行末（` ; lmN`）。周ごとに巻き戻さずに終わったループ（本体が積まなかった）は、
-///   これらの行を消す（[`GenCtx::gen_loop_body`]）。⚠ 消さないと、-1 にしていない置き場を `@_ar_lazy_save` が読む
+/// - `tag`: 本体に出したフラグと領域の行の行末（` ; lmN`）。周ごとに巻き戻さずに終わったループ（本体が積まなかった）は、
+///   これらの行を消す（[`GenCtx::gen_loop_body`]）。⚠ 消さないと、-1 にしていない領域を `@_ar_lazy_save` が読む
 #[derive(Clone)]
 struct LoopMark {
     dirty: String,
@@ -1338,14 +1338,14 @@ struct GenCtx<'a> {
     /// ループに入る前の保存点まで巻き戻すループか（`gen_loop_body`: ループの前が到達し、typed 変種でない）。直接呼び出しの
     /// 後の巻き戻しをループに任せてよいかの判定に使う（`call_impl`・object_memory_plan.md 3-1 の ⅴ の ③）。
     loop_stack: Vec<(String, String, bool)>,
-    /// `loop_stack` と同じ並びの、ループの周で積んだかの印の置き場 `%_ldN`（`i8`・object_memory_plan.md 3-14 の ⅳ・`gen_loop_body`）と、
-    /// 保存点を遅らせて取るループの置き場（3-14 の ⅶ・[`LoopMark`]）。積む箇所（`note_push`）が囲んでいるループの全部の印を立て、
-    /// 戻り口は印が立った周だけ巻き戻す。巻き戻さないループは `None`。
+    /// `loop_stack` と同じ並びの、ループの周で積んだかのフラグの領域 `%_ldN`（`i8`・object_memory_plan.md 3-14 の ⅳ・`gen_loop_body`）と、
+    /// 保存点を遅らせて取るループの場所（3-14 の ⅶ・[`LoopMark`]）。積む箇所（`note_push`）が囲んでいるループの全部のフラグを立て、
+    /// 戻り口はフラグが立った周だけ巻き戻す。巻き戻さないループは `None`。
     loop_dirty: Vec<Option<LoopMark>>,
     /// 次の `gen_loop_body` のループは、見出し（条件・取り出し）がアリーナへ積まないので保存点を遅らせて取ってよい（3-14 の ⅶ）。
     /// 呼ぶ側が立て、`gen_loop_body` が下ろす。
     loop_lazy: bool,
-    /// 次の `call_cb` の積む箇所は、ループの「この周で積んだ」の印を立てずに数える（3-14 の ⅷ・`call_copy_cb`）。印は呼ぶ側が
+    /// 次の `call_cb` の積む箇所は、ループの「この周で積んだ」のフラグを立てずに数える（3-14 の ⅷ・`call_copy_cb`）。フラグは呼ぶ側が
     /// 結果を見て立てる（[`GenCtx::note_pushed_if`]）。`call_cb` が下ろす。
     unmarked_push: bool,
     /// 囲んでいる `try`（外側から・2-23）と、`loop_stack` の各ループに入ったときの長さ。
@@ -1354,10 +1354,10 @@ struct GenCtx<'a> {
     /// これまでに出した、文の並びの途中から抜ける道（`return` / `break` / `continue` / `block_return`・誤りで抜ける道）の数
     /// （例外の処理の道の巻き戻しが使えるかを決める・[`GenCtx::begin_handler_region`]）。
     escape_sites: usize,
-    /// 誤りで関数から抜ける道の行き先（いちばん外の `for` の反復の置き場 → その反復を捨てて戻る区画・2-23）。道ごとに捨てる命令を
-    /// 出すと、ループの多い関数で clang の生成が変わり、k6_boundary が 4〜6% 遅くなった（同じ置き場の道は 1 つの区画に集める）。
+    /// 誤りで関数から抜ける道の行き先（いちばん外の `for` の反復の領域 → その反復を捨てて戻る区画・2-23）。道ごとに捨てる命令を
+    /// 出すと、ループの多い関数で clang の生成が変わり、k6_boundary が 4〜6% 遅くなった（同じ領域の道は 1 つの区画に集める）。
     err_exits: Vec<(String, String)>,
-    /// 今の関数が「誤りが積まれている」印のポインタ（`%_pfv`・入口で `@_pf_get` が返す・2-23 / object_memory_plan.md 3-1 の ⅱ）を
+    /// 今の関数が「誤りが積まれている」フラグのポインタ（`%_pfv`・入口で `@_pf_get` が返す・2-23 / object_memory_plan.md 3-1 の ⅱ）を
     /// 使うか。使うなら [`GenCtx::finish_block_cache`] / `emit_fn_blk` が本体の先頭に `%_pfv` を取る命令を置く。
     pf_used: bool,
     /// 今出しているブロックの名前（`phi` の入り口。確かめで区切ると変わる・2-23）。
@@ -1384,7 +1384,7 @@ struct GenCtx<'a> {
     /// （native_object_access_plan.md 1-15・[`CallSave`]）。呼び出しの後でここまで巻き戻し、複製を呼び出しごとに捨てる。
     /// 入れ子の呼び出しは [`Self::take_call_save`] / [`Self::finish_call_save`] で積む。
     pending_save: Option<CallSave>,
-    /// `str` の欄の読み（[`Self::emit_ref_slot_addr`]）で、欄が空だったら読む前に保存点を取るか（`Some`）と、取った保存点
+    /// `str` のスロットの読み（[`Self::emit_ref_slot_addr`]）で、スロットが空だったら読む前に保存点を取るか（`Some`）と、取った保存点
     /// （`Some(Some(..))`・[`SlotMiss`]）。`len(..)` を文字列を作らずに数える道が立てる（object_memory_plan.md 3-1 の ⅴ の ⑤・
     /// `expr/len_of.rs`）。
     slot_miss_save: Option<Option<SlotMiss>>,
@@ -1394,11 +1394,11 @@ struct GenCtx<'a> {
     /// （native_object_access_plan.md 9-1）。ループの本体の前後で比べ、増えたループだけを周ごとに巻き戻す。
     push_sites: usize,
     /// 今の関数の本体が自分で巻き戻すか（object_memory_plan.md 3-14 の ⅱ・`self_rewind.rs`）: `int` / `float` / `bool` / `None` を返す関数は、
-    /// 積む箇所の前で初めの 1 回だけ保存点を取り（置き場 `%_fsr`・取っていなければ -1）、戻る前に取っていればそこまで巻き戻す。
+    /// 積む箇所の前で初めの 1 回だけ保存点を取り（領域 `%_fsr`・取っていなければ -1）、戻る前に取っていればそこまで巻き戻す。
     /// 呼ぶ側は前後で保存点を取らない（`pushing_fns` に入れない）。どの道でも積む本体は本体を出し終えたときにやめる
     /// （`GenCtx::finish_self_rewind`）。
     self_rewind: bool,
-    /// [`Self::self_rewind`] の本体で置き場 `%_fsr` を使ったか（使わなければ本体を変えない）。
+    /// [`Self::self_rewind`] の本体で領域 `%_fsr` を使ったか（使わなければ本体を変えない）。
     sr_used: bool,
     /// 今の関数でハンドルを書き込んだローカル変数の場所（`%_al_*`・`loop_yield` の溜め先）を書いた順に記録する（9-1）。
     /// ループの本体の間に増えた分が、周の終わりに巻き戻すときに残す値（ほかのハンドルは周の中でしか使わない）。
@@ -1413,7 +1413,7 @@ struct GenCtx<'a> {
     /// 生成した関数のうち、`_impl` の本体（入口の先読みを含む）でアリーナへ積む箇所を出したもの（9-2・不動点の出力）。
     fn_pushes: HashSet<String>,
     /// 戻り値を持っているポインタで返す関数（`@f_own`）のうち、本体が自分で巻き戻すもの（object_memory_plan.md 3-14 の ⅴ・不動点の入力）。
-    /// ポインタで返す道は何も残さず、ハンドルで返す道は結果の欄だけを残す。呼ぶ側は前後で保存点を取らず、ポインタが null のときだけ積んだと数える。
+    /// ポインタで返す道は何も残さず、ハンドルで返す道は結果のスロットだけを残す。呼ぶ側は前後で保存点を取らず、ポインタが null のときだけ積んだと数える。
     own_rewinding_fns: HashSet<String>,
     /// この周回で [`Self::own_rewinding_fns`] と分かった関数（不動点の出力）。
     fn_own_rewinds: HashSet<String>,
@@ -1425,7 +1425,7 @@ struct GenCtx<'a> {
     ///   誤りを積みうるので、それも数えるとほとんどの関数の呼び出しに確かめが付き、コンパイル済みの区間が 8〜12% 遅くなった
     ///   （`scripts/speed_modes.ps1` の k1_step / k2_energy・2026-11-24）。
     failing_fns: HashSet<String>,
-    /// 結果が必ず作りたての値（`return` が全部、積んだばかりの欄を返す）のモジュールの関数（speed_plan.md 2-6・不動点の入力）。
+    /// 結果が必ず作りたての値（`return` が全部、積んだばかりのスロットを返す）のモジュールの関数（speed_plan.md 2-6・不動点の入力）。
     fresh_fns: HashSet<String>,
     /// この周回で `fresh_fns` と分かった関数（不動点の出力）。
     fn_returns_fresh: HashSet<String>,
@@ -1436,13 +1436,13 @@ struct GenCtx<'a> {
     /// これまでに出した `raise` と直接呼び出しの後の確かめの数（`fn_fails` を決める）。
     fail_sites: usize,
     /// 誤りで戻るのが **int のあふれ（`OverflowError`）だけ**のモジュールの関数（speed_plan.md 3-15・不動点の入力。`failing_fns` に
-    /// あるものは除いて読む）。あふれの外れ側は必ず誤りの印（`-2` / `float` は `0.0`・[`GenCtx::emit_exception_return`]）を返して
-    /// すぐ戻るので、直接呼んだ側は戻り値が印のときだけ `CB_EXC_PENDING` で確かめる（`check_exc_after_call`）。
+    /// あるものは除いて読む）。あふれの外れ側は必ず誤りのフラグ（`-2` / `float` は `0.0`・[`GenCtx::emit_exception_return`]）を返して
+    /// すぐ戻るので、直接呼んだ側は戻り値がフラグのときだけ `CB_EXC_PENDING` で確かめる（`check_exc_after_call`）。
     /// ⚠ 以前（open_bugs.md の #22 から）はあふれうる関数も `failing_fns` に入れ、呼ぶたびにコールバックで確かめていた（コンパイル済みの
-    ///   k1 が 1.10〜1.13 倍）。#22 より前は確かめていなかったので、呼ばれた側のコールバックが積んだ誤り（戻り値は印でない）を
+    ///   k1 が 1.10〜1.13 倍）。#22 より前は確かめていなかったので、呼ばれた側のコールバックが積んだ誤り（戻り値はフラグでない）を
     ///   見つける時は #22 より前と同じ（`failing_fns` の注意のとおり、入口が取り出す）。
     overflow_fns: HashSet<String>,
-    /// この周回で `overflow_fns` と分かった関数（不動点の出力）と、あふれの外れ側・印を見る確かめの数（`fn_overflows` を決める）。
+    /// この周回で `overflow_fns` と分かった関数（不動点の出力）と、あふれの外れ側・フラグを見る確かめの数（`fn_overflows` を決める）。
     fn_overflows: HashSet<String>,
     overflow_sites: usize,
     /// 作りたての、数・文字列・真偽値だけのリスト・タプルのハンドル（列のリテラル・speed_plan.md 2-26）: 束縛しても写さず、フリーズする物も
@@ -1466,7 +1466,7 @@ struct GenCtx<'a> {
     /// モジュールの最上位で束縛される名前（関数・クラス・変数・import・5-2）。組み込み関数を隠しうるのは
     /// これとローカルだけ（1-7 以降、生成コードはモジュール自身の大域で走る）。
     top_names: HashSet<String>,
-    /// モジュールの最上位の変数（`let` / `const` / `mut`）の名前（数の大域を箱なしで読む・speed_plan.md 2-14）。
+    /// モジュールの最上位の変数（`let` / `const` / `mut`）の名前（数の大域をボックスなしで読む・speed_plan.md 2-14）。
     top_vars: HashSet<String>,
     /// 名前つき引数・既定値をそろえられる関数・メソッドの仮引数（2-12・`call_args`）。
     plain_fns: HashMap<String, &'a [Param]>,
@@ -1506,7 +1506,7 @@ struct GenCtx<'a> {
     // 名前ごとの可変性（VM の `arg_is_mutable` と同じ表・`vm::compiler::binding_mutability`）。
     // 値渡しの複製の要否（D-8・1-5）を決める。関数を出力するたびに作り直す。
     binding_mut: HashMap<String, bool>,
-    /// 作りたての値を新しい欄に積んで返すコールバック（生成・演算・リスト / タプル / 辞書の生成）の結果のレジスタ。
+    /// 作りたての値を新しいスロットに積んで返すコールバック（生成・演算・リスト / タプル / 辞書の生成）の結果のレジスタ。
     /// `let` / `mut` の束縛がこれなら `ar_bind_value` に `BindCopy::FRESH_BIT` を付ける（共有していなければ複製しない・12-1）。
     /// ⚠ メソッド・関数の呼び出しの結果は入れない（ネイティブの呼ばれた側が引数のハンドルをそのまま返しうる）
     fresh_regs: HashSet<String>,
@@ -1514,16 +1514,16 @@ struct GenCtx<'a> {
     /// 生成の引数に渡すとき、コールバックへ「生成の結果」と知らせる（入れ子の値まで共有していなければ格納の走査を省く）。
     built_regs: HashSet<String>,
     /// `built_regs` のうち、生成コードがポインタへ書いて作った結果のレジスタ → (ブロックのポインタのレジスタ〔今までの道を通ったら null〕, クラス)
-    /// （3-1 の ⅳ の ②）。外の生成のポインタの欄へ、子のブロックをコールバックなしで移すのに使う。
+    /// （3-1 の ⅳ の ②）。外の生成のポインタのスロットへ、子のブロックをコールバックなしで移すのに使う。
     built_blocks: HashMap<String, (String, String)>,
     /// アリーナに積まずに作った生成の結果（object_memory_plan.md 3-10 の ⅰ・`owned.rs` の [`GenCtx::settle_owned`]）: 結果のレジスタ →
-    /// (ブロックのポインタのレジスタ〔今までの道を通ったら null〕, ポインタを持つ一時の置き場 `%_owN`)。ポインタが null でなければ値はポインタだけが持ち、
-    /// 結果のレジスタは 0（ハンドルではない）。外の生成が欄へ移すか、`settle_owned` でアリーナへ移してから使う。
+    /// (ブロックのポインタのレジスタ〔今までの道を通ったら null〕, ポインタを持つ一時領域 `%_owN`)。ポインタが null でなければ値はポインタだけが持ち、
+    /// 結果のレジスタは 0（ハンドルではない）。外の生成がスロットへ移すか、`settle_owned` でアリーナへ移してから使う。
     owned_built: HashMap<String, (String, String)>,
-    /// 生成の引数の `str` を置き場へ作った値（object_memory_plan.md 3-14 の ⅲ・`expr/calls.rs` の [`GenCtx::str_construct_arg`]）: 引数のレジスタ
-    /// （箱のポインタを整数にしたもの・ハンドルではない）→ 一時の `str` の置き場 `%_osN`。生成が欄へ移すか、`settle_owned` でアリーナへ移してから使う。
+    /// 生成の引数の `str` を領域へ作った値（object_memory_plan.md 3-14 の ⅲ・`expr/calls.rs` の [`GenCtx::str_construct_arg`]）: 引数のレジスタ
+    /// （ボックスのポインタを整数にしたもの・ハンドルではない）→ 一時の `str` の領域 `%_osN`。生成がスロットへ移すか、`settle_owned` でアリーナへ移してから使う。
     str_built: HashMap<String, String>,
-    /// 外の生成が、欄へ移すつもりで評価する子の生成の呼び出し（呼び出しの `func` の式のポインタ・3-10 の ⅰ）。子の `gen_call` が取り出し、
+    /// 外の生成が、スロットへ移すつもりで評価する子の生成の呼び出し（呼び出しの `func` の式のポインタ・3-10 の ⅰ）。子の `gen_call` が取り出し、
     /// 当てはまればアリーナに積まずに作る。
     owned_build_for: HashSet<usize>,
     /// この関数でポインタで持てるローカル → 初期化式の呼び出しの `func` の式のポインタ（object_memory_plan.md 3-10 の ⅱ・
@@ -1541,16 +1541,16 @@ struct GenCtx<'a> {
     addr_locals: HashMap<String, owned_locals::AddrLocal>,
     /// この関数でポインタで持てる数の `list` のローカル → (初期化式のポインタ, 要素の型)（object_memory_plan.md 3-11 の ⅰ・`owned_lists.rs`）。
     addr_list_cands: HashMap<String, (usize, Ty, Option<String>)>,
-    /// ポインタで持つ `str` のローカルの候補（3-13 の ⅰ・`str_locals.rs`）と、作った置き場（名前 → `%_osN`）
+    /// ポインタで持つ `str` のローカルの候補（3-13 の ⅰ・`str_locals.rs`）と、作った領域（名前 → `%_osN`）
     str_local_cands: HashSet<String>,
     str_slots: HashMap<String, String>,
     /// ブロックのポインタを持てる `dict` の名前の候補と、ポインタを持った名前（3-3 の ⅳ・`dict_inline.rs`）
     dict_addr_cands: HashSet<String>,
     dict_addr_uses: HashMap<String, (bool, bool)>,
     dict_addrs: HashMap<String, dict_inline::DictAddr>,
-    /// 文字を回るループの変数（3-13 の ⅳ・`str_views.rs`）: 名前 → (文字の先頭のポインタの置き場, バイトの長さの置き場)
+    /// 文字を回るループの変数（3-13 の ⅳ・`str_views.rs`）: 名前 → (文字の先頭のポインタの領域, バイトの長さの領域)
     char_views: HashMap<String, (String, String)>,
-    /// `str` を呼ぶ側の置き場へ書く自由関数（3-13 の ⅲ・`str_returns.rs`）・今の本体がその `@f_str` か・次の直接呼び出しに渡す置き場
+    /// `str` を呼ぶ側の領域へ書く自由関数（3-13 の ⅲ・`str_returns.rs`）・今の本体がその `@f_str` か・次の直接呼び出しに渡す領域
     str_ret_fns: HashSet<String>,
     str_ret: bool,
     str_call_slot: Option<(String, String)>,
@@ -1560,16 +1560,16 @@ struct GenCtx<'a> {
     /// `ptr` のレジスタなので、ハンドルとして使う所（`spill_args`）はハンドルへ直す。
     addr_list_vals: HashMap<String, owned_lists::AddrList>,
     /// ポインタで受け取る仮引数のうち、本体が `p.c.f` を読むもの（3-10 の ⅵ）→ (入口で得たブロックのポインタ〔空のことがある〕, 仮引数のハンドル
-    /// `%_h{i}`〔ポインタがあれば 0 でありうる〕, クラス)。入れ子の読みは親のブロックの欄から子のポインタを読み、ほかの形で `p` を読む所はハンドルにする。
+    /// `%_h{i}`〔ポインタがあれば 0 でありうる〕, クラス)。入れ子の読みは親のブロックのスロットから子のポインタを読み、ほかの形で `p` を読む所はハンドルにする。
     /// ⚠ クラスは `param_classes` から引かない（数のフィールドを持たないクラスの仮引数は載らない）。
     addr_param_blocks: HashMap<String, (String, String, String)>,
-    /// `addr_param_blocks` のうち `mut` の仮引数（3-10 の ⅶ・読み書きのたびに誤りの印を見る・子のポインタを覚えない）。
+    /// `addr_param_blocks` のうち `mut` の仮引数（3-10 の ⅶ・読み書きのたびに誤りのフラグを見る・子のポインタを覚えない）。
     mut_param_blocks: HashSet<String>,
     /// ポインタで受け取る `mut` 仮引数（3-10 の ⅶ）: (関数のシンボル, 位置)。呼ぶ側は `mut` のポインタで持つローカルを写さずに渡す。
     mut_addr_params: HashSet<(String, usize)>,
-    /// ポインタで持つローカルの、本体が `p.c.f` で読む子の欄 `c` の並び（3-10 の ⅵ・宣言の所で子のポインタの置き場を空にする）。
+    /// ポインタで持つローカルの、本体が `p.c.f` で読む子のスロット `c` の並び（3-10 の ⅵ・宣言の所で子のポインタの領域を空にする）。
     addr_local_children: HashMap<String, Vec<String>>,
-    /// 子のポインタの置き場（3-10 の ⅵ）: (ポインタで持つローカルか仮引数の名前, 子の欄) → `alloca ptr`（入口で空）。
+    /// 子のポインタの領域（3-10 の ⅵ）: (ポインタで持つローカルか仮引数の名前, 子のスロット) → `alloca ptr`（入口で空）。
     child_block_slots: HashMap<(String, String), String>,
     /// `__freeze__` を持ちうるこのモジュールのクラス（本体か、基のトレイトが持つ。基がこのモジュールのトレイトでなければ持ちうるとする）。
     /// `let` の束縛はフックを呼ぶので、ポインタで持たない（3-10 の ⅱ）。
@@ -1583,13 +1583,13 @@ struct GenCtx<'a> {
     owned_ret_fns: HashMap<String, String>,
     /// 今出している本体が `@{f}_own` なら、その戻り値のクラス（`ret_handle` が (null, ハンドル) を返し、`return C(..)` がポインタを返す）。
     own_ret: Option<String>,
-    /// 次の直接呼び出し `call_impl` がこのシンボルなら `@{sym}_own` を呼び、結果を生成と同じ形（`owned_built`）で返す（印を付けたメソッドの
+    /// 次の直接呼び出し `call_impl` がこのシンボルなら `@{sym}_own` を呼び、結果を生成と同じ形（`owned_built`）で返す（フラグを付けたメソッドの
     /// 呼び出し・3-10 の ⅻ）。
     own_call: Option<String>,
     /// 次の `emit_direct_method_call_typed` がポインタで受け取る仮引数へ渡すポインタ（引数の位置ごと・3-10 の ⅻ・`gen_addr_method_call`）。渡す引数は
     /// 写さない（`let` の変数・作りたての値）。
     method_arg_blocks: Option<Vec<Option<String>>>,
-    /// `__copy__` を持つこのモジュールのクラス（3-1 の ⅳ の ②: その値は束縛で `__copy__` を呼びうるので、ポインタの欄へ移さない）。
+    /// `__copy__` を持つこのモジュールのクラス（3-1 の ⅳ の ②: その値は束縛で `__copy__` を呼びうるので、ポインタのスロットへ移さない）。
     copy_hook_classes: HashSet<String>,
     /// 書くために借りている者がいないと確かめ済みのブロックのポインタのレジスタ（`@_ar_list_get_obj` が取った要素・3-12）。読みの確かめを省く。
     read_checked_blocks: HashSet<String>,
@@ -1608,7 +1608,7 @@ struct GenCtx<'a> {
     fn_param_trampolines: HashMap<String, String>,
     // そのうち `let` の仮引数（束縛し直せない・object_memory_plan.md 3-21 の ⅱ）。関数の値の typed 変種のポインタを呼び出しの間覚えてよい
     let_fn_params: HashSet<String>,
-    // (`let` の関数の仮引数, 形) → (取ったかの印 `i8` の置き場, ポインタの置き場)（入口の alloca・`gen_fn_value_call` が初めの呼び出しで取る）
+    // (`let` の関数の仮引数, 形) → (取ったかのフラグ `i8` の領域, ポインタの領域)（入口の alloca・`gen_fn_value_call` が初めの呼び出しで取る）
     fn_typed_ptr_cache: HashMap<(String, i64), (String, String)>,
 
     // ── Typed ABI (`{name}_typed`) emission mode ──────────────────────────────
@@ -1657,8 +1657,8 @@ struct GenCtx<'a> {
     /// モジュールのクラスのうち raw レイアウトを持つもの（宣言から静的に求めた並び・copy_alloc_speed_plan.md 8-3・D-13 ②）。
     /// 数値のフィールドをポインタから直接読むときの位置と幅はここから取る。
     raw_classes: HashMap<String, crate::interpreter::value::StaticRawClass>,
-    /// モジュールのクラスのうち欄の並びを静的に決めたもの（raw レイアウトを持たないクラス・object_memory_plan.md 3-1 の ⅰ）。
-    /// 数・子のインスタンスの欄をポインタから直接読み書きする位置はここから取る。
+    /// モジュールのクラスのうちスロットの並びを静的に決めたもの（raw レイアウトを持たないクラス・object_memory_plan.md 3-1 の ⅰ）。
+    /// 数・子のインスタンスのスロットをポインタから直接読み書きする位置はここから取る。
     slot_classes: HashMap<String, crate::interpreter::value::StaticSlotClass>,
     /// クラスごとの表（`DirectClassDesc`）を出した大域の名前。最初に使う所で 1 回だけ出す。
     direct_descs: HashMap<String, String>,
@@ -1668,20 +1668,20 @@ struct GenCtx<'a> {
     /// モジュールの最上位の文が束縛する名前（`type_check::names::collect_toplevel_bindings`）。`except E` の `E` を組み込みの型記述子で
     /// 指してよいか（モジュールが定義し直していないか）を決める（object_memory_plan.md 3-20 の ⅴ・[`GenCtx::except_entry`]）。
     toplevel_names: std::rc::Rc<HashSet<String>>,
-    /// ポインタを覚えているローカル変数（copy_alloc_speed_plan.md 8-5）: 変数の置き場（`%_al_x`）→（ポインタの置き場 `%_ip_x`・
+    /// ポインタを覚えているローカル変数（copy_alloc_speed_plan.md 8-5）: 変数の領域（`%_al_x`）→（ポインタの領域 `%_ip_x`・
     /// 確かめたクラス）。関数ごとに作り直し、関数を出力するときに「変数へ書いたらポインタを捨てる」命令を差し込む
     /// （[`GenCtx::finish_block_cache`]）。
     ip_vars: HashMap<String, (String, String)>,
-    /// ポインタを覚えている入れ子の受け手（copy_alloc_speed_plan.md 7-13）:（親の変数の置き場 `%_al_x`, 属性）→（ポインタの置き場
+    /// ポインタを覚えている入れ子の受け手（copy_alloc_speed_plan.md 7-13）:（親の変数の領域 `%_al_x`, 属性）→（ポインタの領域
     /// `%_apN`・確かめた子のクラス）。`a.b.x` の `a.b` のポインタを `CB_ATTR_BLOCK` で 1 回だけ取る。捨てる規則は `ip_vars` と
     /// 同じ（変数へ書いたとき・ポインタを取るコールバックのほかの呼び出しの後・[`GenCtx::finish_block_cache`]）。
     ap_vars: HashMap<(String, String), (String, String)>,
-    /// raw レイアウトでないクラスの数値のフィールドの欄のポインタを覚えた置き場（speed_plan.md 2-5・(変数の置き場, フィールド, 書き込みか)
+    /// raw レイアウトでないクラスの数値のフィールドのスロットのポインタを覚えた領域（speed_plan.md 2-5・(変数の領域, フィールド, 書き込みか)
     /// → `%_fpN`）。捨てる規則は `ap_vars` と同じ（[`GenCtx::finish_block_cache`]）。
     fp_vars: HashMap<(String, String, bool), String>,
     /// raw レイアウトでないクラスの、public の数値（`int` / `float`）のフィールド（(クラス, フィールド) → (種類, `mut` か)）。
     slot_fields: std::rc::Rc<HashMap<(String, String), (Ty, bool)>>,
-    /// 今の関数が `__init__`（`self` の数値のフィールドはまだ無いので、欄のポインタを取らない）。
+    /// 今の関数が `__init__`（`self` の数値のフィールドはまだ無いので、スロットのポインタを取らない）。
     in_init: bool,
     /// trait で宣言したフィールドを修飾した名前 `x::T.f` でポインタへ書いている間の `T`（object_memory_plan.md 3-24 の ⅹ・
     /// [`GenCtx::gen_trait_field_store`]）。直接の道から外れた書き込み（[`GenCtx::emit_attr_assign`]）が、修飾しない名前の IC の
@@ -1697,7 +1697,7 @@ struct GenCtx<'a> {
     blk_mode: bool,
     blk_failed: bool,
     blk_self: Option<String>,
-    /// `blk_self` が書けるポインタか（`mut self` の [`BlkOp::Ptr`]。欄を持つクラスの `let self`〔[`BlkOp::Ref`]〕は読むだけ）
+    /// `blk_self` が書けるポインタか（`mut self` の [`BlkOp::Ptr`]。スロットを持つクラスの `let self`〔[`BlkOp::Ref`]〕は読むだけ）
     blk_self_mut: bool,
     /// ポインタで呼ぶ変種ごとの、呼ぶ側が確かめておく子（前の周回で見つけたもの・[`BlkChildReq`]・3-1 の ⅵ の ④）。
     /// `generate_llvm_module` の不動点で増やす（増える一方なので止まる）
@@ -1706,28 +1706,28 @@ struct GenCtx<'a> {
     blk_reqs_found: HashMap<String, Vec<BlkChildReq>>,
     /// 生成中のポインタで呼ぶ変種の本体がたどった子
     blk_cur_reqs: Vec<BlkChildReq>,
-    /// 次の `gen_loop_body` のループの見出しが `CB_ITER_NEXT_AT` で読む保存点の置き場（copy_alloc_speed_plan.md 7-15）。
+    /// 次の `gen_loop_body` のループの見出しが `CB_ITER_NEXT_AT` で読む保存点の場所（copy_alloc_speed_plan.md 7-15）。
     /// `for` の見出しを出す側が入れ、`gen_loop_body` が取り出す。周の終わりに残す値が無ければ、巻き戻しは見出しへまとめる。
     loop_fuse_slot: Option<String>,
     /// 値を使わない呼び出し（式の文）の `func` の式（copy_alloc_speed_plan.md 7-17）。その呼び出しの遅い道は、結果を残さずに
     /// 巻き戻せる（`begin_fallback_region`）。式の文を出す間だけ入れる。⚠ ポインタはノードの同一性にだけ使い、読まない。
     discarded_func: Option<*const Expr>,
-    /// 試験用の印（object_memory_plan.md 3-9・`owned::owned_test_from_env`）: `let` / `mut` の物を持っているポインタでも持つ。
+    /// 試験用のフラグ（object_memory_plan.md 3-9・`owned::owned_test_from_env`）: `let` / `mut` の物を持っているポインタでも持つ。
     owned_test: bool,
-    /// 持っているポインタを入れたローカルの置き場（宣言の順・文の並びの終わりで外す・`owned.rs`）。
+    /// 持っているポインタを入れたローカルの領域（宣言の順・文の並びの終わりで外す・`owned.rs`）。
     owned_scopes: Vec<owned::OwnedSlot>,
     /// `loop_stack` の各ループの本体に入ったときの `owned_scopes` の長さ（`break` / `continue` はそれより内側を手放す）。
     loop_owned_depth: Vec<usize>,
     /// ポインタを受け取る変種（`@X_pre`）の並び（copy_alloc_speed_plan.md 7-19）: `mut self` のメソッド →（属性, 子のクラス）の
-    /// 並び。前の周回の生成で、本体が `self.属性` のポインタを覚えた置き場（`ap_vars`）から決める（`pre_found`）。呼ぶ側
-    /// （同じクラスの `self.m(..)`）は覚えているポインタをこの並びで渡し、呼ばれる側は置き場をその値で始める。
+    /// 並び。前の周回の生成で、本体が `self.属性` のポインタを覚えた領域（`ap_vars`）から決める（`pre_found`）。呼ぶ側
+    /// （同じクラスの `self.m(..)`）は覚えているポインタをこの並びで渡し、呼ばれる側は領域をその値で始める。
     pre_lists: HashMap<String, Vec<(String, String)>>,
     /// この周回の生成で見つけた並び（[`Self::pre_lists`] の次の周回の値）。
     pre_found: HashMap<String, Vec<(String, String)>>,
     /// ブロックも受け取る仮引数（object_memory_plan.md 3-24 の ⅲ）: 関数のシンボル → 仮引数ごとに、受け取るならそのクラス。受け手（`self`）と
     /// ポインタで受け取る仮引数（[`Self::addr_params`]）を除く、このモジュールのブロックを読めるクラスの仮引数のうち、前の周回の生成で本体が
-    /// 変数のブロックの置き場（`%_ip_x`）を持ったもの（[`Self::arg_blk_found`]）。`_pre` の追加の仮引数の最後に `ptr %_bpb{i}`（呼ぶ側が表で
-    /// 確かめた、渡したハンドルのブロック・無ければ空）を並べ、本体は置き場をそれで始める（入口で `CB_INST_BLOCK` を呼ばない）。
+    /// 変数のブロックの領域（`%_ip_x`）を持ったもの（[`Self::arg_blk_found`]）。`_pre` の追加の仮引数の最後に `ptr %_bpb{i}`（呼ぶ側が表で
+    /// 確かめた、渡したハンドルのブロック・無ければ空）を並べ、本体は領域をそれで始める（入口で `CB_INST_BLOCK` を呼ばない）。
     /// ハンドルは今までどおり渡す（[`Self::addr_params`] と違い 0 にならない）。
     arg_blk_params: HashMap<String, Vec<Option<String>>>,
     /// この周回の生成で見つけた、ブロックも受け取る仮引数（[`Self::arg_blk_params`] の次の周回の値）。
@@ -1737,10 +1737,10 @@ struct GenCtx<'a> {
     /// （無ければ空）を渡し、呼ばれる側は入口で取り直さない。
     self_block_fns: HashSet<String>,
     /// `self` をフィールドの読み書きと受け手にしか使わないメソッド（`pinned::pinned_safe_methods`・3-1 の ⅱ の ⑤）。ループ変数を
-    /// 留め置きの欄で持つループ（`stmt.rs` の `pinned_loop_class`）は、受け手にするコンパイル済みのメソッドがここにあること。
+    /// 留め置きのスロットで持つループ（`stmt.rs` の `pinned_loop_class`）は、受け手にするコンパイル済みのメソッドがここにあること。
     pinned_safe: std::rc::Rc<HashSet<String>>,
     /// `self` のハンドルが 0 でありうる `let self` のメソッド（object_memory_plan.md 3-24 の ⅹⅵ・`self_zero.rs`）: 呼ぶ側は `mut` の受け手を
-    /// ポインタのまま写した（`CB_COPY_LET_SELF`）とき、写しをアリーナへ移さずに、ハンドル 0 と写しのブロック（`%_bps`）を渡し、呼んだ後で写しを
+    /// ポインタのまま写した（`CB_COPY_LET_SELF`）とき、コピーをアリーナへ移さずに、ハンドル 0 とコピーのブロック（`%_bps`）を渡し、呼んだ後でコピーを
     /// 放す。呼ばれる側の外れた道は、ハンドルが 0 ならブロックからハンドルを作る。候補から始め、本体が `self` のハンドルをコールバックの
     /// 引数のほかに使ったもの（[`Self::zero_self_evicted`]）を外して作り直す（集合は減る一方なので止まる）。
     zero_self_fns: HashSet<String>,
@@ -1751,9 +1751,9 @@ struct GenCtx<'a> {
     /// [`Self::self_zero`] の本体で `self` のハンドルを持つレジスタ（`%_h0` と、変数 `self` から読んだ値）。コールバックの引数に来たら
     /// 0 のときだけブロックからハンドルを作って渡す（`self_zero.rs`）。
     self_h_regs: HashSet<String>,
-    /// 直前の `let self` の写しを 0 のハンドルで渡したときの、写しを持つ一時の置き場（呼んだ後で放す・3-24 の ⅹⅵ）。
+    /// 直前の `let self` のコピーを 0 のハンドルで渡したときの、コピーを持つ一時領域（呼んだ後で放す・3-24 の ⅹⅵ）。
     self_copy_tmp: Option<String>,
-    /// 入口で要素の並びを作った `let list[str]` の仮引数（名前 → 並びの置き場・3-24 の ⅹⅶ・`text_runs.rs`）。
+    /// 入口で要素の並びを作った `let list[str]` の仮引数（名前 → 並びの領域・3-24 の ⅹⅶ・`text_runs.rs`）。
     hoisted_texts: HashMap<String, num::NumForLoop>,
 }
 
@@ -2321,14 +2321,14 @@ pub fn dll_symbol(symbol: &str) -> String {
     out
 }
 
-/// 数を数のまま受け取るメソッドの入口 `@X_tlv`（object_memory_plan.md 3-24 の ⅳ）の印 `@X_tlk`（`i64`）が、仮引数 `i` ごとに
-/// 2 bit（`(印 >> 2 * i) & 3`）で書く種類。0 はハンドル（`_tl` と同じ）、[`RAW_ARG_INT`] は `i64` そのもの、[`RAW_ARG_FLOAT`] は
-/// `f64` の bit、[`RAW_ARG_STR`] は `str` の箱のポインタ。**唯一の定義**: 生成コード（`function.rs` の `raw_arg_kinds`）と exe（`native_api::call_native_method_at`）が使う。
+/// 数を数のまま受け取るメソッドの入口 `@X_tlv`（object_memory_plan.md 3-24 の ⅳ）のフラグ `@X_tlk`（`i64`）が、仮引数 `i` ごとに
+/// 2 bit（`(フラグ >> 2 * i) & 3`）で書く種類。0 はハンドル（`_tl` と同じ）、[`RAW_ARG_INT`] は `i64` そのもの、[`RAW_ARG_FLOAT`] は
+/// `f64` の bit、[`RAW_ARG_STR`] は `str` のボックスのポインタ。**唯一の定義**: 生成コード（`function.rs` の `raw_arg_kinds`）と exe（`native_api::call_native_method_at`）が使う。
 pub const RAW_ARG_INT: u64 = 1;
 /// [`RAW_ARG_INT`] を見よ。
 pub const RAW_ARG_FLOAT: u64 = 2;
-/// `str` の箱のポインタ（`SharedText` の 8 バイト・呼ぶ側が呼び出しの間生かす値から借りる）。生成コードは引数の配列のその 8 バイトを、ポインタで受け取る `str` の
-/// 仮引数の置き場（`%_bpa{i}`）として使う（3-24 の ⅸ・[`RAW_ARG_INT`] を見よ）。
+/// `str` のボックスのポインタ（`SharedText` の 8 バイト・呼ぶ側が呼び出しの間生かす値から借りる）。生成コードは引数の配列のその 8 バイトを、ポインタで受け取る `str` の
+/// 仮引数の領域（`%_bpa{i}`）として使う（3-24 の ⅸ・[`RAW_ARG_INT`] を見よ）。
 pub const RAW_ARG_STR: u64 = 3;
 /// `@X_tlk` が書ける仮引数の数（2 bit ずつ・`i64`）。
 pub const RAW_ARG_MAX: usize = 32;
@@ -2467,14 +2467,14 @@ fn ffi_type_needs_check(declared: &crate::type_check::InferredType) -> bool {
 /// 名前によるメソッド呼び出しの宣言型を、実行時に `InferredType::from_ann` で読み戻せない呼び出しを探す（11-3）。
 /// そういう呼び出しを含む関数はコンパイルしない（FFI の検査の宣言型を生成コードに埋め込めないので、黙って検査を
 /// 省く代わりにインタープリタで動かす）。見つけたら、その型の表示を返す。`new_type` の値を親の型の値として入れる式
-/// （型検査の `as_base` の印・2-9）を見つけたら [`NEW_TYPE_AS_BASE`] を返す（生成コードは値の部分を取り出さない）。
+/// （型検査の `as_base` のフラグ・2-9）を見つけたら [`NEW_TYPE_AS_BASE`] を返す（生成コードは値の部分を取り出さない）。
 fn unembeddable_ffi_type(body: &[Stmt], annotations: &AstAnnotations) -> Option<String> {
     fn walk_expr(e: &Expr, a: &AstAnnotations, out: &mut Option<String>) {
         use crate::expr_walk::SubPart;
         if out.is_some() {
             return;
         }
-        // 親の型を期待する所へ入れる `new_type` の値（型検査の `as_base` の印・2-9）は、生成コードが値の部分を
+        // 親の型を期待する所へ入れる `new_type` の値（型検査の `as_base` のフラグ・2-9）は、生成コードが値の部分を
         // 取り出さないので、その関数はコンパイルしない（VM で動かす）
         if e.node_id().is_some_and(|id| a.is_as_base(id)) {
             *out = Some(NEW_TYPE_AS_BASE.to_string());
@@ -2520,7 +2520,7 @@ fn unembeddable_ffi_type(body: &[Stmt], annotations: &AstAnnotations) -> Option<
     fn walk_body(stmts: &[Stmt], a: &AstAnnotations, out: &mut Option<String>) {
         use crate::stmt_walk::StmtPart;
         for s in stmts {
-            // `uint` の変数への複合代入（`u += 1`・文の印・open_bugs.md #1）も、生成コードが読んだ値を変換しないので VM で動かす
+            // `uint` の変数への複合代入（`u += 1`・文のフラグ・open_bugs.md #1）も、生成コードが読んだ値を変換しないので VM で動かす
             if let Stmt::CompoundAssign { node_id, .. } = s {
                 if a.is_uint_to_int(*node_id) && out.is_none() {
                     *out = Some(UINT_TO_INT.to_string());
@@ -2545,13 +2545,13 @@ fn unembeddable_ffi_type(body: &[Stmt], annotations: &AstAnnotations) -> Option<
     out
 }
 
-/// [`unembeddable_ffi_type`] が、`new_type` の値を親の型の値として入れる式（2-9）を見つけたときに返す印。
+/// [`unembeddable_ffi_type`] が、`new_type` の値を親の型の値として入れる式（2-9）を見つけたときに返すフラグ。
 const NEW_TYPE_AS_BASE: &str = "<new_type stored as its base>";
 
-/// [`unembeddable_ffi_type`] が、`if r.is_OK():` で絞り込んだ `Result` の読み（open_bugs.md #31）を見つけたときに返す印。
+/// [`unembeddable_ffi_type`] が、`if r.is_OK():` で絞り込んだ `Result` の読み（open_bugs.md #31）を見つけたときに返すフラグ。
 const RESULT_INNER: &str = "<narrowed Result read>";
 
-/// [`unembeddable_ffi_type`] が、`uint` を `int` にしてから使う式（open_bugs.md #1）を見つけたときに返す印。
+/// [`unembeddable_ffi_type`] が、`uint` を `int` にしてから使う式（open_bugs.md #1）を見つけたときに返すフラグ。
 const UINT_TO_INT: &str = "<uint used as int>";
 
 /// [`unembeddable_ffi_type`] が見つけた関数を外し、外したことを出す（黙って外さない）。
@@ -2587,7 +2587,7 @@ fn ffi_embeddable(e: &EligibleFn<'_>, annotations: &AstAnnotations) -> bool {
     }
 }
 
-/// 生成した IR が前提にするコールバックの表の大きさ（使う欄の最大の番号 + 1・欄を使わなければ 0）を、(インタープリターの表,
+/// 生成した IR が前提にするコールバックの表の大きさ（使うエントリの最大の番号 + 1・エントリを使わなければ 0）を、(インタープリターの表,
 /// 実行時の表) の対で。`.arc` の version 5 に書き、読み取りが exe の表（`arc_format::CALLBACK_TABLE_LEN` /
 /// `RUNTIME_TABLE_LEN`）と照らす（known_bugs.md #29・object_memory_plan.md 3-18）。
 /// 生成コードは表を `getelementptr inbounds %ArCallbacks, ptr .., i32 0, i32 N`（実行時の表は `%ArRuntime`）でしか引かない
@@ -2613,8 +2613,8 @@ pub fn generate_llvm_module(
     generate_llvm_module_with(stmts, annotations, owned::owned_test_from_env())
 }
 
-/// [`generate_llvm_module`] の本体。`owned_test` は試験用の印（object_memory_plan.md 3-9・`owned.rs`）: 真なら `let` / `mut` の物を
-/// 持っているポインタでも持ち、後始末の道を通す（動作は変えない）。偽なら生成 IR は印を入れる前と同じ。
+/// [`generate_llvm_module`] の本体。`owned_test` は試験用のフラグ（object_memory_plan.md 3-9・`owned.rs`）: 真なら `let` / `mut` の物を
+/// 持っているポインタでも持ち、後始末の道を通す（動作は変えない）。偽なら生成 IR はフラグを入れる前と同じ。
 fn generate_llvm_module_with(
     stmts: &[Stmt],
     annotations: &AstAnnotations,
@@ -2831,7 +2831,7 @@ fn generate_llvm_module_with(
     // ブロックも受け取る仮引数（3-24 の ⅲ）も空から始める
     let mut arg_blk_params: HashMap<String, Vec<Option<String>>> = HashMap::new();
     let slot_fields = std::rc::Rc::new(slot_fields_of(stmts, &raw_classes));
-    // ループ変数を留め置きの欄で持てるかの判定に使う、`self` を外へ出さないメソッド（3-1 の ⅱ の ⑤）
+    // ループ変数を留め置きのスロットで持てるかの判定に使う、`self` を外へ出さないメソッド（3-1 の ⅱ の ⑤）
     let pinned_safe = {
         let methods: Vec<(String, String, &[Stmt])> = eligible
             .iter()
@@ -2886,7 +2886,7 @@ fn generate_llvm_module_with(
                     .collect()
             })
             .clone();
-        // 戻り値を持っているポインタで返す自由関数（3-10 の ⅳ）。ポインタで受け取る仮引数の判定（欄への格納の右辺のメソッド・3-10 の ⅻ）が使うので先に
+        // 戻り値を持っているポインタで返す自由関数（3-10 の ⅳ）。ポインタで受け取る仮引数の判定（スロットへの格納の右辺のメソッド・3-10 の ⅻ）が使うので先に
         // `return g(..)` で同じ形の関数を返す関数も含める（3-10 の ⅹ・最大の不動点）
         let own_cands = eligible
             .iter()
@@ -2919,8 +2919,8 @@ fn generate_llvm_module_with(
                 v[i] = p.type_ann.clone();
             }
         }
-        // ポインタで受け取る `str` の仮引数（3-13 の ⅱ）: 値は `str`。呼ぶ側はポインタで持つ `str` のローカル・仮引数の置き場を渡す。メソッドも
-        // （3-24 の ⅸ・VM から呼ぶ入口 `_tlv` は引数の配列の箱のポインタを置き場として渡す）
+        // ポインタで受け取る `str` の仮引数（3-13 の ⅱ）: 値は `str`。呼ぶ側はポインタで持つ `str` のローカル・仮引数の領域を渡す。メソッドも
+        // （3-24 の ⅸ・VM から呼ぶ入口 `_tlv` は引数の配列のボックスのポインタを領域として渡す）
         for f in eligible.iter().filter(|f| !f.is_gen) {
             let cands = ctx.str_param_candidates(f.params, f.body, f.class_name.as_deref());
             for (i, p) in f.params.iter().enumerate() {
@@ -2931,13 +2931,13 @@ fn generate_llvm_module_with(
                 v[i] = Some("str".to_string());
             }
         }
-        // `str` を呼ぶ側の置き場へ書く自由関数（3-13 の ⅲ）。ポインタで受け取る `str` の仮引数（ローカルの候補が使う）を決めた後で
+        // `str` を呼ぶ側の領域へ書く自由関数（3-13 の ⅲ）。ポインタで受け取る `str` の仮引数（ローカルの候補が使う）を決めた後で
         let str_fns: Vec<(String, &[crate::ast::Param], &[Stmt], Option<&str>)> = eligible
             .iter()
             .filter(|f| !f.is_gen && f.class_name.is_none() && !len_variant::is_len_variant(&f.symbol))
             .map(|f| (f.symbol.clone(), f.params, f.body, f.return_type))
             .collect();
-        // 置き場で持つローカルの候補は `str_ret_fns` に頼る（`k = word(i)` の `k`）ので、注釈が `str` の全部から始め、変わらなくなるまで縮める
+        // 領域で持つローカルの候補は `str_ret_fns` に頼る（`k = word(i)` の `k`）ので、注釈が `str` の全部から始め、変わらなくなるまで縮める
         ctx.str_ret_fns = str_fns.iter().filter(|f| f.3.map(str::trim) == Some("str")).map(|f| f.0.clone()).collect();
         loop {
             let next: HashSet<String> = ctx.str_ret_fixpoint(&str_fns).intersection(&ctx.str_ret_fns).cloned().collect();
@@ -3014,7 +3014,7 @@ fn generate_llvm_module_with(
         rec_fns = rec_found;
         // ポインタを受け取る変種の並び（7-19）: 本体の生成だけで決まる（呼ぶ側が `_pre` を呼ぶかに依らない）ので、次の周回で止まる
         pre_lists = ctx.pre_found.clone();
-        // ブロックも受け取る仮引数（3-24 の ⅲ）: 本体が置き場を持つかで決まる（呼ぶ側が渡すかに依らない）
+        // ブロックも受け取る仮引数（3-24 の ⅲ）: 本体が領域を持つかで決まる（呼ぶ側が渡すかに依らない）
         arg_blk_params = ctx.arg_blk_found.clone();
         blk_reqs = reqs_next;
         for s in &ctx.blk_evicted {
@@ -3131,7 +3131,7 @@ fn generate_llvm_module_with(
     module.push_str(&ctx.str_globals);
     module.push_str(&class_descs);
     module.push_str(&ctx.fn_defs);
-    // 確保と解放の関数（3-23）は `str` の箱を放す `@_ar_text_drop`（`text_ops`）を使うので、先に求める
+    // 確保と解放の関数（3-23）は `str` のボックスを放す `@_ar_text_drop`（`text_ops`）を使うので、先に求める
     let heap_fns = heap_ops::heap_helpers(&ctx.fn_defs);
     // 文字列の操作の関数（3-22）は `@_ar_int_len` を使うので、数える関数の要否はそれも含めて決める
     let text_fns = text_ops::text_helpers(&format!("{}{heap_fns}", ctx.fn_defs));
@@ -3205,7 +3205,7 @@ mod owned_tests;
 #[cfg(test)]
 mod spec_tests;
 
-/// 写さない値のリテラル（数・文字列・真偽・`None`・数の符号反転）か（実行時の `Interpreter::is_plain_scalar` の静的な写し・3-11 の ⅵ）。
+/// 写さない値のリテラル（数・文字列・真偽・`None`・数の符号反転）か（実行時の `Interpreter::is_plain_scalar` の静的なコピー・3-11 の ⅵ）。
 fn plain_literal(e: &Expr) -> bool {
     match e {
         Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => true,

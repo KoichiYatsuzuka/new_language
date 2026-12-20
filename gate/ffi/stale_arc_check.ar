@@ -14,7 +14,7 @@
 #   3. mathmod.ar の 100.0 を 999.0 に書き換えて再実行
 #      → "compiled module ... is out of date" の警告が出て **1000.0**（新しい値）が返る
 #   4. 再度 --compile すると警告が消える
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/stale_arc_check.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/stale_arc_check.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

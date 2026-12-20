@@ -4,7 +4,7 @@
 #
 # ⚠ 以前は型検査が `uint` を `int` と同じ型として扱い、実行時は `uint` の値（`id(x).value`・`uint(..)`）と `int` の演算の腕が
 #   無かったので、`id(xs).value > 0` が型検査を通って実行時に `TypeError` になった。今は型検査が `int` の所に置いた `uint` の式に
-#   `int` へのキャストの印を付け（VM は `UIntToInt`）、`uint` の演算は `int` の演算になる。
+#   `int` へのキャストのフラグを付け（VM は `UIntToInt`）、`uint` の演算は `int` の演算になる。
 
 from ...lib.check import check_eq
 

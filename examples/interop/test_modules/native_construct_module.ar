@@ -42,7 +42,7 @@ fn many_points(let n: int) -> int:
         t += p.sum()
     return t
 
-# mut のリストを let 仮引数で受けたら写し（後で元を書き換えても Bag の中身は変わらない）
+# mut のリストを let 仮引数で受けたらコピー（後で元を書き換えても Bag の中身は変わらない）
 fn bag_copies() -> int:
     mut xs = [1, 2]
     let b = Bag(xs, "b")

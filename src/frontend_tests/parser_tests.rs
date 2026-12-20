@@ -1385,7 +1385,7 @@ fn double_caret_is_rejected() {
 }
 
 /// `!装飾子` は対象の宣言を**包む**（設計書 §1.6 / タスク 1-4）。
-/// ⚠ `@` の `decorators` 欄とは別物。あちらは実行時クロージャ装飾子で据え置き。
+/// ⚠ `@` の `decorators` スロットとは別物。あちらは実行時クロージャ装飾子で据え置き。
 #[test]
 fn meta_decorator_wraps_its_target() {
     use crate::ast::{Expr, Stmt};

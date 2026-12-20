@@ -12,7 +12,7 @@
 #   CPython は Windows の既定で書くときに改行を CR LF にする）。
 # Python の形で開いたファイルは read / write も CPython と同じ（終わりの read() は ""・"rb" は bytes）。readline / readlines /
 #   close() / for line in f はどのファイルにもある（タスク 5-4・file_lines.ar）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/py_open.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/py_open.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

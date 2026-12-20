@@ -1,4 +1,4 @@
-# tagged_fields_module.ar — コンパイル済みのコードから型の決まらないフィールド（札つきの欄・object_memory_plan.md 3-6 の ⅱ）を読み書きする
+# tagged_fields_module.ar — コンパイル済みのコードから型の決まらないフィールド（タグ付きのスロット・object_memory_plan.md 3-6 の ⅱ）を読み書きする
 # （gate/ffi/tagged_fields.ar）
 
 class Leaf:
@@ -22,7 +22,7 @@ fn fill(let k: int) -> Bag:
     b.t = (b.n, "t")
     return b
 
-# 欄の種類を周ごとに入れ替える（前の値を捨てる道を全部通る）
+# スロットの種類を周ごとに入れ替える（前の値を捨てる道を全部通る）
 fn swap_kinds(mut b: Bag, let rounds: int) -> int:
     mut hits = 0
     for i in range(rounds):

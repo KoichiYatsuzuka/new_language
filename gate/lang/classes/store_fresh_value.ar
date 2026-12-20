@@ -3,7 +3,7 @@
 # 格納（`append`・フィールド・添字・辞書）は値を複製する。誰とも共有していない作りたての値は写さずに
 # そのまま格納してよいが、**ほかに持ち主がいる値は必ず複製する**。ここでは「複製を省くと値が変わる」形を
 # 並べ、期待と違えば `raise` する（最上位と関数の中の両方で同じ操作をする）。
-# ⚠ gate/ への写し（gate_speed_plan.md 9-1）: もとは examples/classes/store_fresh_value.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 9-1）: もとは examples/classes/store_fresh_value.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 
@@ -104,7 +104,7 @@ xs.append(p)
 xs[2].x = 9
 expect("held by a name", p.x, 1)
 
-# `let` の値を格納する: 写しは不変の印を外す（書ける・open_bugs.md #73）。元は変わらない
+# `let` の値を格納する: コピーは不変のフラグを外す（書ける・open_bugs.md #73）。元は変わらない
 let q = P(2)
 xs.append(q)
 xs[3].x = 9
@@ -136,7 +136,7 @@ rs.append(Reg(1))
 rs[0].n = 100
 expect("registry copy is independent", Reg.all[0].n, 1)
 
-# `let` で作って返した値（不変の印が付いている・誰とも共有していない）を格納する: 写さずに入れ、印はその場で外す（#73）
+# `let` で作って返した値（不変のフラグが付いている・誰とも共有していない）を格納する: 写さずに入れ、フラグはその場で外す（#73）
 mut fs: list[P] = []
 fs.append(frozen_made(4))
 expect("frozen value stored", fs[0].x, 4)

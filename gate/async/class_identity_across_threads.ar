@@ -10,7 +10,7 @@
 #
 # ⇒ クラスの型記述子（`ClassPtr`・解放しない・object_memory_plan.md 2-1。以前は通し番号の class_id〔削除済み〕）で比べる。
 #   `deep_clone` がそのまま引き継ぐので複製を跨いで安定する。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/async/class_identity_across_threads.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/async/class_identity_across_threads.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

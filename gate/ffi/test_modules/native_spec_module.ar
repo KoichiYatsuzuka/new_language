@@ -229,7 +229,7 @@ fn run_dbl() -> list[float]:
     let x = Dbl(1.5)
     return [dbl(x), x.quad(), dbl(Dbl(2.0))]
 
-# フィールドを持つ trait の実装クラス（欄の並びを静的に決めない・今までの道）
+# フィールドを持つ trait の実装クラス（スロットの並びを静的に決めない・今までの道）
 trait HasId:
     mut id: int
     fn ident(let self) -> int:

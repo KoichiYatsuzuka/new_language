@@ -1,7 +1,7 @@
 # native_builtin_fast_module.ar — 引数の型が分かる組み込み関数をネイティブで行う（native_object_access_plan.md 5-2）
 #
 # - `for i in range(..)`（引数が int・刻みが無いか 0 でないリテラル）はカウンタのループ（反復子もループ変数の
-#   箱詰めもしない）。刻みが変数のときは今までどおり range を作って反復する
+#   ボックス化もしない）。刻みが変数のときは今までどおり range を作って反復する
 # - `float(<int>)` は命令 1 つ、`len(x)` は組み込みと同じ `len_of`、`str(<int>)` は組み込みと同じ `str` を直接呼ぶ
 # ⚠ 以前は range を作って `CB_ITER_NEXT` で回し、`float` / `len` / `str` は値として引いて `CB_CALL_FN` で呼んでいた。
 #

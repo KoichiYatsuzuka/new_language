@@ -7,7 +7,7 @@ Arrow に同梱する（`src/py_stubs.rs`）。ここはその同梱のスタブ
 
 型の出所（D-10）:
 - typeshed に `.pyi` のあるモジュールは **typeshed**（型が書いてある）。`typeshed_flatten.py` で、生成した CPython の版と OS に
-  当てはまる分岐だけを残し、抽出器で読める形に畳む。`--typeshed <stdlib の置き場>` で渡す（既定は Pylance が同梱する
+  当てはまる分岐だけを残し、抽出器で読める形に畳む。`--typeshed <stdlib の場所>` で渡す（既定は Pylance が同梱する
   typeshed-fallback）。ライセンス（Apache-2.0）は `stubs/generated/LICENSE-typeshed.txt` に写す
 - typeshed に無いモジュール（`_collections` など）は CPython の内省:
 - 関数・メソッド: `__text_signature__`（`inspect.signature`）で引数の名前・数・既定値の有無。型は書かれていないので `Any`。
@@ -219,7 +219,7 @@ def module_stub(modname):
 
 
 def default_typeshed():
-    """Pylance が同梱する typeshed（`typeshed-fallback`）の置き場。いちばん新しい版のもの。"""
+    """Pylance が同梱する typeshed（`typeshed-fallback`）の場所。いちばん新しい版のもの。"""
     found = sorted(glob.glob(os.path.expanduser("~/.vscode/extensions/ms-python.vscode-pylance-*/dist/typeshed-fallback")))
     return found[-1] if found else None
 
@@ -245,7 +245,7 @@ def typeshed_stub(root, commit, modname):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--typeshed", default=None, help="typeshed の置き場（stdlib と LICENSE のあるディレクトリ）")
+    ap.add_argument("--typeshed", default=None, help="typeshed の場所（stdlib と LICENSE のあるディレクトリ）")
     opts = ap.parse_args()
     ts_root = opts.typeshed or default_typeshed()
     if ts_root is None or not os.path.isdir(os.path.join(ts_root, "stdlib")):

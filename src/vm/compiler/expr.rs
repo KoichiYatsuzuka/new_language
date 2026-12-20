@@ -70,7 +70,7 @@ impl Compiler {
         Some(())
     }
 
-    /// 式をコンパイルする。親の型を期待する所へ入れる `new_type` の値（型検査の `as_base` の印・D-17・2-9）は、評価した後で
+    /// 式をコンパイルする。親の型を期待する所へ入れる `new_type` の値（型検査の `as_base` のフラグ・D-17・2-9）は、評価した後で
     /// 親の型の値にする（`Op::NewTypeValue`）。
     pub(super) fn compile_expr(&mut self, expr: &Expr) -> Option<()> {
         if self.annotations.has_as_base() {
@@ -80,7 +80,7 @@ impl Compiler {
                 return Some(());
             }
         }
-        // `int` を期待する所に置いた `uint` の式・算術の `uint` の被演算子（型検査の `uint_to_int` の印・open_bugs.md #1）
+        // `int` を期待する所に置いた `uint` の式・算術の `uint` の被演算子（型検査の `uint_to_int` のフラグ・open_bugs.md #1）
         if expr.node_id().is_some_and(|id| self.annotations.is_uint_to_int(id)) {
             self.compile_read(expr)?;
             self.emit(Op::UIntToInt);
@@ -90,7 +90,7 @@ impl Compiler {
     }
 
     /// [`Self::compile_expr_inner`] に、`if r.is_OK():` で絞り込んだ `Result` の読みの取り出し（`Op::ResultInner`・open_bugs.md #31）
-    /// を足したもの。⚠ この読みは欄を直接読む近道（`as_local` / `load_global_name` / `global_read_name`・呼び先の名前）に載せない。
+    /// を足したもの。⚠ この読みはスロットを直接読む近道（`as_local` / `load_global_name` / `global_read_name`・呼び先の名前）に載せない。
     fn compile_read(&mut self, expr: &Expr) -> Option<()> {
         self.compile_expr_inner(expr)?;
         if let Some(ok) = expr.result_inner() {
@@ -505,7 +505,7 @@ impl Compiler {
                 //   宣言より前の読みは、リゾルバが `Local` を付ける）。
                 // ⚠ 以前はここで `NameError` にしていた（関数の中だけ。最上位はスコープを積むので組み込みに落ちた）。
                 //   外側にも束縛が無ければ、`LoadGlobal` が実行時に `NameError` にする（型検査が先に静的な誤りにする）。
-                // 絞り込んだ `Result` の中の関数を呼ぶ（`if f.is_OK(): f(1)`・open_bugs.md #31）: 名前の欄を直接読む呼び出しにせず、
+                // 絞り込んだ `Result` の中の関数を呼ぶ（`if f.is_OK(): f(1)`・open_bugs.md #31）: 名前のスロットを直接読む呼び出しにせず、
                 // 呼び先の式として読んで（`ResultInner` を通して）呼ぶ
                 if let Expr::Ident { name, .. } = func.as_ref() {
                     if func.result_inner().is_some() {

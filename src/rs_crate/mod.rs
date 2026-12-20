@@ -43,14 +43,14 @@ pub(crate) struct RsStructSig {
     #[cfg_attr(feature = "editor", allow(dead_code))]
     pub(crate) use_new_fn: bool,
     /// Arrow から構築できない理由（private フィールドがあって呼べる `new` が無い など・2-5）。`Some` なら
-    /// `__init__` を未対応として印を付け、構築を静的エラーにする。
+    /// `__init__` を未対応としてフラグを付け、構築を静的エラーにする。
     pub(crate) ctor_unsupported: Option<String>,
     /// 今の Arrow から呼べないメソッド（型・ジェネリック・`self` の無い関連関数・2-5）。
     pub(crate) unsupported_methods: Vec<RsUnsupported>,
 }
 
 /// 今の Arrow から呼べない関数・メソッドと、その理由（ffi_value_exchange_plan.md 2-5）。
-/// 型スタブに印付きで載せ、使った箇所を静的エラーにする（以前は import 時に黙って消えていた）。
+/// 型スタブにフラグ付きで載せ、使った箇所を静的エラーにする（以前は import 時に黙って消えていた）。
 #[derive(Clone)]
 pub(crate) struct RsUnsupported {
     pub(crate) name: String,

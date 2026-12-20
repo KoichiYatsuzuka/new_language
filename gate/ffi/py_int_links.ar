@@ -8,7 +8,7 @@
 #      `TextFileReader`）。CPython の型の検査器と同じく、最初に当てはまる形を選ぶ
 # ⚠ 以前は 1 つのファイルの宣言しか読まなかったので、①〜④はどれも `Any`（型の分からない値）になっていた。
 # 静的な誤りの形は py_int_links_error.ar。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_links.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_links.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

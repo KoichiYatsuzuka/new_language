@@ -34,7 +34,7 @@ fn sources() -> None:
 # 作りたての frozenset は写さずに不変にしてよい（元を指す者がいない）
 fn fresh() -> None:
     let g = frozenset([P(1)])
-    # `for mut q` は要素の写しを束縛する（`mut q = elem` と同じ）。写しは書け（不変の印を外す・open_bugs.md #51）、`let` の
+    # `for mut q` は要素のコピーを束縛する（`mut q = elem` と同じ）。コピーは書け（不変のフラグを外す・open_bugs.md #51）、`let` の
     # frozenset の要素は変わらない
     for mut q in g:
         q.x = 3

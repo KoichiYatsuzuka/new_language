@@ -112,7 +112,7 @@ pub(super) struct CheckState {
     /// **入れ子の関数のシグネチャ**（`scope_stack` と同じ並び・name_scope_plan.md の 1-7）。
     /// 最上位の関数はレジストリの `fn_sigs` が持つ。入れ子の関数はここに、定義したスコープで積む。
     local_fn_sigs: Vec<HashMap<String, Vec<FnSig>>>,
-    /// 絞り込みを外した欄のスコープの深さ（外した順・open_bugs.md #33）。ループの本体の検査の間に、ループの外で絞り込んだ
+    /// 絞り込みを外したスロットのスコープの深さ（外した順・open_bugs.md #33）。ループの本体の検査の間に、ループの外で絞り込んだ
     /// 変数の絞り込みが外れたかを見るのに使う（`TypeChecker::with_loop_recheck`）。
     widen_log: Vec<usize>,
 }
@@ -230,8 +230,8 @@ impl CheckState {
     }
 
     /// 変数 `name` の型ガードの絞り込みを外す（代入で絞り込んだ型と違う値が入ったとき・open_bugs.md #33）。内側のスコープから、
-    /// 絞り込んだ欄を全部（外側で絞り込み、内側でまた絞り込んだものも）絞り込む前の型へ戻し、宣言の欄で止まる。
-    /// ⚠ `Result` の中の値に絞り込んだ欄（`result_inner`）は付け替えられないので触らずに先へ進む。
+    /// 絞り込んだスロットを全部（外側で絞り込み、内側でまた絞り込んだものも）絞り込む前の型へ戻し、宣言のスロットで止まる。
+    /// ⚠ `Result` の中の値に絞り込んだスロット（`result_inner`）は付け替えられないので触らずに先へ進む。
     pub(super) fn widen_narrowed(&mut self, name: &str) {
         for depth in (0..self.scope_stack.len()).rev() {
             let Some(v) = self.scope_stack[depth].get_mut(name) else { continue };
@@ -249,7 +249,7 @@ impl CheckState {
         self.widen_log.len()
     }
 
-    /// `mark` の後に、深さ `depth` 以下（外側）の欄の絞り込みを外したか。
+    /// `mark` の後に、深さ `depth` 以下（外側）のスロットの絞り込みを外したか。
     pub(super) fn widened_at_or_below(&self, mark: usize, depth: usize) -> bool {
         self.widen_log[mark..].iter().any(|&d| d <= depth)
     }
@@ -349,13 +349,13 @@ impl CheckState {
         self.current_class_name.replace(name)
     }
 
-    /// 今のスコープ（`push_scope` 直後）をクラス・trait の本体として印を付ける。抜けるときに
+    /// 今のスコープ（`push_scope` 直後）をクラス・trait の本体としてフラグを付ける。抜けるときに
     /// [`Self::exit_class_body`] を呼ぶ。
     pub(super) fn enter_class_body(&mut self) {
         self.class_body_depths.push(self.scope_depth());
     }
 
-    /// [`Self::enter_class_body`] の印を外す。
+    /// [`Self::enter_class_body`] のフラグを外す。
     pub(super) fn exit_class_body(&mut self) {
         self.class_body_depths.pop();
     }

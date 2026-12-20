@@ -246,7 +246,7 @@ import した後も、モジュールのグローバル変数の**型と属性**
 - `mut` に代入する値は変数の型で検査します（`mut total = 0` に `g.total = "s"` は静的エラー）。
 - `from g import X` で取り込んだ名前は、**付け替えられません**（`X = ..` は静的エラー）。
   **中身は元の宣言の属性に従います**: 元が `mut` のリストなら `X.append(..)` でき（モジュールと共有）、
-  `let` / `const` ならできません。`int` などの値は import した時点の写しです（CPython と同じ）。
+  `let` / `const` ならできません。`int` などの値は import した時点のコピーです（CPython と同じ）。
 - VS Code 拡張も CLI と同じ処理で import 先を読むので、同じ型と属性が分かります。
 
 ---
@@ -354,7 +354,7 @@ let mean = np.mean(arr)
     （`float64` は Arrow の `float`、`float32` は Python の物のまま届く）、長さを持つクラス（`ndarray`）はクラスの型。
     ⚠ 境界（`py_to_tl`）も同じ規則にした: 長さを持つ物は `__index__` が成功しても int にしない（以前は 0 次元の配列が int になった）。
   - **よそのモジュールのクラスは同じ型**（6-12・`examples/interop/py_home_classes.ar`・`_error`）: 注釈に書いたよそのモジュールの
-    クラスは自分の型スタブに写すが、宣言したモジュール（家）の印を付け、同じ家のクラスは 1 つの型にする（pandas の
+    クラスは自分の型スタブに写すが、宣言したモジュール（家）のフラグを付け、同じ家のクラスは 1 つの型にする（pandas の
     `df.to_numpy()` は numpy を import していれば `np.ndarray`）。⚠ 以前は写した先のモジュールの別の型になり（`pandas.ndarray`・
     `b.Point`）、混ぜると偽の静的な誤りだった（小文字のクラスはよそから写さず `Any` だった）。誤りの文の型の名前は写した先の
     名前のことがある
@@ -406,7 +406,7 @@ let mean = np.mean(arr)
   （D-10）。`.py` のあるモジュール（標準ライブラリ・site-packages）は、その `.py` から型を読む
 - **大域変数**: 注釈のある大域変数（`count: int = 0`）はその型、注釈の無いものは `Any`。読むたびにモジュールの今の値を読み、
   値は境界で Arrow の値になる（`str` は Arrow の `str`）。`from m import x` は import した時点の値を束縛する（CPython と同じ）
-  （`examples/interop/py_int_module_globals.ar`・`_error`）。⚠ 以前は import の時点の写しを Python のオブジェクトのまま返し、
+  （`examples/interop/py_int_module_globals.ar`・`_error`）。⚠ 以前は import の時点のコピーを Python のオブジェクトのまま返し、
   モジュールの関数が書き換えた値が見えず、`let s: str = m.label` は実行時の `TypeError` だった
 - **属性への代入**（pandas_import_plan.md の 2-9）: `o.x = v` は CPython の `setattr`（`__setattr__`・`@property` の setter・
   pandas の `df.columns = [..]`）。モジュールの大域（`m.count = 5`）も、Python と同じくどれも外から代入できる（Arrow の
@@ -431,7 +431,7 @@ let mean = np.mean(arr)
   Arrow の本体が走る（`sorted(xs, key=f)`・`map(f, xs)`・`df.apply(f)`・持ち続けて後で呼ぶのも・Python → Arrow → Python の
   入れ子も）。引数・戻り値は境界の変換、キーワード引数も渡る。本体で起きた Arrow の例外は Python の例外（組み込みの例外は
   同じ名前で `args` も、Arrow で定義した例外は `arrow.ArrowError`）。Python が捕まえずに Arrow へ戻った例外は**元の Arrow の
-  例外**（`except Boom as e` で捕まり、欄もトレースバックも元のまま。呼んだ Python の関数もトレースバックに出る）。作った
+  例外**（`except Boom as e` で捕まり、フィールドもトレースバックも元のまま。呼んだ Python の関数もトレースバックに出る）。作った
   スレッド以外（Python の `threading`）から呼ばれたら Python の `RuntimeError`（`examples/interop/py_int_callbacks.ar`・
   `_runtime_error`）。⚠ 以前は関数も `TypeError`
 - **Arrow のインスタンス・クラス・ジェネレータを渡す**（pandas_import_plan.md の 2-6・D-9）: インスタンスは**写さずに共有**する
@@ -445,8 +445,8 @@ let mean = np.mean(arr)
   （Python の `AttributeError`・`hasattr` は偽）、`dir` にも出ない。Python のコードはクラスの外なので、Arrow のメソッドの中から
   Python を呼んだときも同じ（open_bugs.md の #24。⚠ 以前は読み書きできた）。クラス・ジェネレータ関数は呼べる物（クラスを呼ぶとインスタンス）、ジェネレータは
   Python の反復子。作ったスレッド以外（Python の `threading`）から触ると Python の `RuntimeError`
-  （`examples/interop/py_int_arrow_objects.ar`・`py_int_instance_arg_error.ar`）。⚠ インスタンスの list / dict / set の欄を Python から
-  読むと、ほかの Arrow のコレクションと同じく `TypeError`（欄を `py_list` などにする・2-11）。⚠ 以前はインスタンス・クラス・
+  （`examples/interop/py_int_arrow_objects.ar`・`py_int_instance_arg_error.ar`）。⚠ インスタンスの list / dict / set のフィールドを Python から
+  読むと、ほかの Arrow のコレクションと同じく `TypeError`（フィールドを `py_list` などにする・2-11）。⚠ 以前はインスタンス・クラス・
   ジェネレータは `TypeError` で渡せなかった
 - **同一性**（pandas_import_plan.md の D-4・5-1）: CPython の物どうしの `===`（Python の `is`）は同じオブジェクトなら真で、
   `__eq__` は呼ばない（`==` は `__eq__`）。片方だけ CPython の物なら偽。Arrow の束縛・リストの要素・`mut` の引数を通しても
@@ -465,7 +465,7 @@ let mean = np.mean(arr)
   `py_dict[K, V]` / `py_set[T]`（中身は CPython の list / dict / set）で行う。Python が返した list / dict / set は**写さずに**
   `py_list` などのまま届き、Python の書き換え（`heapq.heappush(h, 0)`・Python が持ち続けて後で足した要素）が Arrow から見える。
   型スタブの `list[T]` / `dict[K, V]` / `set[T]` は `py_list[T]` などと読む。Arrow の list / dict / set とは**キャスト `=>`** で写す
-  （`xs => py_list[int]`・`pl => list[int]`）。キャスト先の型の深さまで写し（`[[1]] => py_list[py_list[int]]` は中も CPython の
+  （`xs => py_list[int]`・`pl => list[int]`）。キャスト先の型の深さまでコピー（`[[1]] => py_list[py_list[int]]` は中も CPython の
   list・`g => list[py_list[int]]` は外側だけ）、写しながら要素を照合する（違えば `TypeError`）。`py_*` から `py_*` へは写さずに
   照合だけする。操作は Python の意味（添字・切り出し・`len`・`for`・`in`・`+` / `*`・比較・`|` / `&`・表示は `['a']`・メソッドは
   CPython の list / dict / set のものだけ）で、Arrow の list などとは混ぜられない（`pl + [1]` は誤り）。要素に Arrow の list は
@@ -505,7 +505,7 @@ let mean = np.mean(arr)
 - `import[py] os.path`（`as` 無し）は CPython と同じく `os` を束縛する
 - GIL (Global Interpreter Lock) により並列化は不可
 - **CPython から見える参照の数は、CPython で同じ形を書いたときと同じ**です（`implementation_plans/pandas_import_plan.md` の
-  D-5・1-1）。Arrow の束縛・欄・要素・評価中の値がそれぞれ参照を 1 つ持ち、メソッド・関数の呼び出しは評価中の参照を
+  D-5・1-1）。Arrow の束縛・フィールド・要素・評価中の値がそれぞれ参照を 1 つ持ち、メソッド・関数の呼び出しは評価中の参照を
   呼ばれた側へ引き渡します。pandas の連鎖代入の警告（変数への `df["c"] = ..` は出ず、`df["a"][0] = ..` は出る）や
   numpy の `a.resize(n)` は CPython と同じに振る舞います（`examples/interop/py_int_refcount.ar`）。⚠ 以前は Arrow の束縛が
   いくつあっても CPython からは参照 1 つに見え、変数への代入まで連鎖代入の警告が出ていました

@@ -6,7 +6,7 @@
 #
 # 期待されるエラー（ParseError・構文解析の時点）:
 #   `import[py-int]` was removed: write `import[py] math` (Python modules run on CPython)
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/import_py_int_removed_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/import_py_int_removed_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py-int] math   # expect: parse - "`import[py-int]` was removed: write `import[py] math` (Pytho"

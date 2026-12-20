@@ -7,7 +7,7 @@
 #   StaticTypeError  'k' is declared 'str' but initialized with 'int'
 #
 # ⚠ 以前は `Stack[int].empty()` が添字として読まれ、実行時の TypeError で落ちていた（型検査も素通り）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/template_as_value_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/template_as_value_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Stack[T]:

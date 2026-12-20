@@ -7,7 +7,7 @@
 #   モジュールの最上位。どの場所の具体化も展開器が単相化し、実行時には作らない（D36）。
 # ⚠ 非同期タスクは別スレッドの新しいインタプリタで走る。具体化の登録は送られた大域から
 #   組み直される（タスク 2-16）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/template_contexts.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/template_contexts.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

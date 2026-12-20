@@ -10,7 +10,7 @@
 #
 # ⚠ `file` は絶対パスなので**そのまま print しない**（実行環境で変わる）。
 # 末尾がファイル名かどうかだけを見る。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/exceptions/raise_span_fields.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/exceptions/raise_span_fields.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 
@@ -25,7 +25,7 @@ try:
 except ValueError as e:
     emit([str("msg:"), str(e.message)])                                  # boom
     emit([str("file-ok:"), str(e.file.endswith("raise_span_fields.ar"))]) # True
-    emit([str("line:"), str(e.line)])                                     # 19（写しの見出しで 3 行ずれた）
+    emit([str("line:"), str(e.line)])                                     # 19（コピーの見出しで 3 行ずれた）
     emit([str("col:"), str(e.col)])                                       # 9
     emit([str("ctx-has-raise:"), str("raise" in e.code_context)])          # True
 

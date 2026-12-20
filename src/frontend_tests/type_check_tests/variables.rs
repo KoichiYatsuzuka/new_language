@@ -268,7 +268,7 @@ use super::*;
         );
         // `mut` の仮引数へは渡せない（書き戻しで中身が変わる）。
         assert!(err(&format!("{SRC}fn f(mut xs: list[int]) -> None:\n    xs.append(1)\nf(C.L)\n")));
-        // 負の対照: 読む・写しを書き換える・`let` の仮引数へ渡すのは通る。
+        // 負の対照: 読む・コピーを書き換える・`let` の仮引数へ渡すのは通る。
         assert!(ok(&format!(
             "{SRC}fn g(let xs: list[int]) -> int:\n    return xs[0]\nprint(g(C.L))\nmut copy = C.L\ncopy.append(3)\nprint(C.L[0], C.O.x)\n"
         )));
@@ -355,7 +355,7 @@ fn meta_kinds_are_distinct_types() {
 
     // --- 変更できない受け手への `mut self` メソッド（フェーズ10 10-15）---
     // ⚠ 以前は実行時のガード任せで、`let` / `freeze` は実行時の TypeError、`let` 仮引数・
-    //   `mut` でない `self` の先は写しを黙って書き換えて何も起きなかった。
+    //   `mut` でない `self` の先はコピーを黙って書き換えて何も起きなかった。
 
     const BOX: &str = concat!(
         "class Box:\n",
@@ -378,7 +378,7 @@ fn meta_kinds_are_distinct_types() {
         assert!(err(&format!("{BOX}let b = Box(1)\nb.set(2)\n")));
     }
 
-    /// `let` 仮引数へ `mut self` メソッド（実行時は写しを黙って書き換えていた）。
+    /// `let` 仮引数へ `mut self` メソッド（実行時はコピーを黙って書き換えていた）。
     #[test]
     fn mut_self_method_on_let_param_err() {
         assert!(err(&format!("{BOX}fn f(let p: Box) -> None:\n    p.set(3)\n")));
@@ -620,7 +620,7 @@ fn meta_kinds_are_distinct_types() {
     }
 
     /// 外部言語との境界の例外（ffi_value_exchange_plan.md 7-4）は組み込みの例外クラス。`except` に書け、
-    /// `FfiTypeError` は `TypeError` の欄にも入る（親は例外の表 `names::BUILTIN_EXCEPTIONS`・実行時も同じ表）。
+    /// `FfiTypeError` は `TypeError` のスロットにも入る（親は例外の表 `names::BUILTIN_EXCEPTIONS`・実行時も同じ表）。
     #[test]
     fn ffi_exceptions_are_builtin_exception_classes() {
         let src = concat!(
@@ -645,7 +645,7 @@ fn meta_kinds_are_distinct_types() {
     }
 
     /// `Exception` はすべての例外の基底（フェーズ10 10-19）。組み込みの例外も `Error` を実装した利用者の
-    /// 例外も `Exception` の欄・引数に入る。`except Error` は `except Exception` を促す誤り。
+    /// 例外も `Exception` のスロット・引数に入る。`except Error` は `except Exception` を促す誤り。
     #[test]
     fn exception_is_the_base_of_every_exception() {
         let src = concat!(
@@ -668,8 +668,8 @@ fn meta_kinds_are_distinct_types() {
         );
     }
 
-    /// 組み込みの例外は CPython の階層を持つ（python_builtins_plan.md のタスク 4-1）。子は親の欄に入り、
-    /// 親は子の欄に入らない。足した例外・警告のクラスも `except` に書ける。
+    /// 組み込みの例外は CPython の階層を持つ（python_builtins_plan.md のタスク 4-1）。子は親のスロットに入り、
+    /// 親は子のスロットに入らない。足した例外・警告のクラスも `except` に書ける。
     #[test]
     fn builtin_exceptions_follow_the_cpython_hierarchy() {
         let src = concat!(

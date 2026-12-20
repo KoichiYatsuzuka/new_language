@@ -4,7 +4,7 @@
 # ループの本体が交互に進み、途中で `break` すればそれより先は取り出さない。途中で投げられた例外は、そこまでの
 # 本体を走らせたあとで届く。内包・`list()`・`any()` / `all()` も同じ。
 # ⚠ 以前は回す前に全部を取り出していた（無限の生成器が終わらない・副作用の順が CPython と違う）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_lazy_for.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_lazy_for.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

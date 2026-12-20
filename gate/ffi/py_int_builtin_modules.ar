@@ -8,7 +8,7 @@
 # ⚠ 1-4 より前は同梱のスタブが `math` と `time` だけで、ほかは `import[py] sys` が「型が見つからない」構文解析の誤りだった。
 #   1-6 より前は、どのモジュールの戻り値も `Any` だった。
 # 静的な誤りの形は py_int_builtin_modules_error.ar。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_builtin_modules.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_builtin_modules.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

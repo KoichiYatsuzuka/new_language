@@ -168,13 +168,13 @@ impl Interpreter {
         }
     }
 
-    /// `new_type` の値を、`steps` 段上の親の型の値として入れる値にする（型検査の `as_base` の印・object_memory_plan.md D-17・2-9。
+    /// `new_type` の値を、`steps` 段上の親の型の値として入れる値にする（型検査の `as_base` のフラグ・object_memory_plan.md D-17・2-9。
     /// VM の `Op::NewTypeValue` とツリーウォークが呼ぶ）。`new_type` は値の部分の並びが基の型と同じサブクラスなので:
     /// - `steps == 0`: 根の組み込みの型の値（包みの `value`・`Meter(1.5)` は `1.5`）
     /// - `steps > 0`: `steps` 段上のクラス（連鎖の途中の `new_type` か、根のクラス）の、同じフィールドを持つインスタンス
-    ///   （`new_type Pos: Vec2` の `Pos(3.0, 4.0)` を `Vec2` の欄へ入れると `Vec2(3.0, 4.0)`）
+    ///   （`new_type Pos: Vec2` の `Pos(3.0, 4.0)` を `Vec2` のスロットへ入れると `Vec2(3.0, 4.0)`）
     ///
-    /// ⚠ 型検査は利用者の `new_type` の値の式にだけ印を付けるので、そうでない値・親を引けないクラスは `TypeError`（型の穴）。
+    /// ⚠ 型検査は利用者の `new_type` の値の式にだけフラグを付けるので、そうでない値・親を引けないクラスは `TypeError`（型の穴）。
     ///
     /// 例: `interp.new_type_value(Meter(1.5), 0)` は `Value::Float(1.5)`。
     pub(crate) fn new_type_value(&self, v: Value, steps: u8) -> Result<Value, String> {
@@ -349,8 +349,8 @@ impl Interpreter {
     /// Python が Arrow のインスタンス `obj` のフィールド `name` へ書く値（`py_to_tl` で受けた値）を、フィールドの宣言の型と照合する
     /// （`ArrowObject.__setattr__`・open_bugs.md の #21）。合わなければ `FfiTypeError`、`int` に入らない整数なら `OverflowError`。
     /// 照合で `float` へ寄せた値を返す。宣言の型は `int` / `float` / `str` / `bool`（`ClassValue::field_tags`）と型引数つきの型
-    /// （`FieldCheck::Typed`）。クラス・trait の欄やフィールドでない名前はそのまま返す（格納が見る）。
-    /// 以前は `list[int]` の欄に `[10 ** 30]` が入り、`int` の欄の `10 ** 30` は「型が合わない」の `TypeError` だった。
+    /// （`FieldCheck::Typed`）。クラス・trait のスロットやフィールドでない名前はそのまま返す（格納が見る）。
+    /// 以前は `list[int]` のスロットに `[10 ** 30]` が入り、`int` のスロットの `10 ** 30` は「型が合わない」の `TypeError` だった。
     pub(crate) fn check_python_field(&mut self, obj: &Value, name: &str, value: Value) -> Result<Value, String> {
         use crate::interpreter::value::FieldCheck;
         use crate::type_check::InferredType;
@@ -1083,7 +1083,7 @@ impl Interpreter {
         self.scopes[0].slot(idx).map(|v| v.get_value())
     }
 
-    /// 大域の欄 `slot` が型記述子のポインタ `class_addr` のクラス（`ClassPtr::addr`）なら、その `at` 番の `const` のクラス変数・enum のメンバー（借りて返す・
+    /// 大域のスロット `slot` が型記述子のポインタ `class_addr` のクラス（`ClassPtr::addr`）なら、その `at` 番の `const` のクラス変数・enum のメンバー（借りて返す・
     /// `class_member_fast` と同じ値・speed_plan.md 3-14）。`at` は `class_member_fast` で引けた名前の番号（`class_vars` の入れた順）。
     #[inline(always)]
     pub(crate) fn class_member_at(&self, slot: usize, class_addr: usize, at: usize) -> Option<&Value> {
@@ -1093,13 +1093,13 @@ impl Interpreter {
         }
     }
 
-    /// 大域の欄 `idx` の名前が `name` か（コンパイル済みコードの箇所のセルの確かめ・speed_plan.md 2-14）。
+    /// 大域のスロット `idx` の名前が `name` か（コンパイル済みコードの箇所のセルの確かめ・speed_plan.md 2-14）。
     #[inline]
     pub(crate) fn global_slot_is(&self, idx: usize, name: &str) -> bool {
         self.scopes[0].slot_name(idx) == Some(name)
     }
 
-    /// 大域の欄 `idx` の数（種類 0 = `int` / 1 = `float`・`float` はビットのまま）。型が違えば実際の型の名前（speed_plan.md 2-14）。
+    /// 大域のスロット `idx` の数（種類 0 = `int` / 1 = `float`・`float` はビットのまま）。型が違えば実際の型の名前（speed_plan.md 2-14）。
     pub(crate) fn global_num(&self, idx: usize, kind: i32) -> Result<i64, String> {
         use crate::interpreter::Var;
         let read = |v: &Value| match (kind, v) {

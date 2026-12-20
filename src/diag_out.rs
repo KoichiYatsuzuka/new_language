@@ -3,11 +3,11 @@
 // ゲートが `gate/` の禁止の形のテストを「期待した場所で、期待した段階・種類の誤りが出たか」で照らすために、
 // 誤りを 1 行に 1 件の JSON で**別のファイルへ**書く。stdout / stderr は変えない（今のゲート・A/B の出力が変わらない）。
 //
-// ⚠ 今の stderr では照らせない理由（gate_speed_plan.md 0.3）: 静的な誤りは表で、種類の欄が常に `StaticTypeError`
+// ⚠ 今の stderr では照らせない理由（gate_speed_plan.md 0.3）: 静的な誤りは表で、種類のスロットが常に `StaticTypeError`
 //   （`TypeErrorKind` が出ない）・文面が端末の幅で折り返す・ファイルに落としても色の符号が付く。実行時の誤りは
 //   位置が無いものがある。
 //
-// 1 行の形（欄が無いものは `null`。⚠ 位置が無いときに 0 や空文字列で埋めない）:
+// 1 行の形（スロットが無いものは `null`。⚠ 位置が無いときに 0 や空文字列で埋めない）:
 //   {"stage":"static","kind":"VarTypeMismatch","file":"a.ar","line":3,"col":5,"message":"…","frames":[]}
 //   - stage: "parse" / "expand" / "static" / "warning" / "runtime"
 //   - kind : static / warning は `TypeErrorKind` / `TypeWarningKind` の名前、runtime は例外のクラスの名前、

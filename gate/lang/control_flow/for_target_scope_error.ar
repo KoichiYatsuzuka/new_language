@@ -14,7 +14,7 @@
 #     for i in range(3):
 #         i = i * 10    # StaticTypeError: cannot assign to immutable variable 'i'
 #   → [let_immutability_error.ar](let_immutability_error.ar)
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/for_target_scope_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/for_target_scope_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 print("for target scope error demo")

@@ -407,7 +407,7 @@ impl TypeChecker {
     }
 
     /// モジュールの tl AST を浅くスキャンして「名前 → 型」マップを返す。
-    /// Python のモジュールの関数の `@overload` の形を `py_overloads` に集める（1-3）。形は本体の宣言の本体の中に、印
+    /// Python のモジュールの関数の `@overload` の形を `py_overloads` に集める（1-3）。形は本体の宣言の本体の中に、フラグ
     /// （`py_stub_extract::PY_OVERLOAD_MARK`）の付いた入れ子の宣言として入っている（`extract_py_type_stubs_raw`）。
     fn collect_py_overloads(&mut self, lang: &str, module: &[String], body: &[Stmt]) {
         let module_name = module.join(".");

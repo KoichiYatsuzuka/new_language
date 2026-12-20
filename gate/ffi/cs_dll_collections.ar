@@ -11,7 +11,7 @@
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 # 実行には examples/interop/cs_interop_test/ArrowBridge_native.dll が要る（build_bridge.ps1）。
 # 対になる負例: cs_dll_array_arg_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/cs_dll_collections.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/cs_dll_collections.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

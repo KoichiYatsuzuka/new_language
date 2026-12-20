@@ -4,7 +4,7 @@
 #   （bug_fix.md B6）。モジュール本体側のケースを書くには外部から import するしかない。
 
 # 同じ変数を 2 つの `let` パラメータに渡す。束縛で複製されなければ両者は同一オブジェクト。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/let_arg_sharing_probe.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/let_arg_sharing_probe.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

@@ -331,7 +331,7 @@ impl Compiler {
         };
         self.emit(Op::StoreLocal(yield_slot));
         let result_slot = self.alloc_temp()?;
-        // 反復子（組み込みの `range(..)` なら数の欄・`compile_for` と同じ `emit_for_head`）
+        // 反復子（組み込みの `range(..)` なら数のスロット・`compile_for` と同じ `emit_for_head`）
         let head = self.emit_for_head(iter, targets.len())?;
         let loop_start = self.here();
         let fi = self.emit(head.step(target_slot, 0)); // exit → NORMAL_END
@@ -378,7 +378,7 @@ impl Compiler {
         self.emit(Op::TakeLocal(result_slot));
         let expr_end = self.here();
         self.patch_jump(after_normal, expr_end);
-        self.free_for_head(&head); // iter_temp（`range` は数の欄 3 つ）
+        self.free_for_head(&head); // iter_temp（`range` は数のスロット 3 つ）
         self.free_temp(); // result_slot
         self.free_temp(); // yield_slot
         // ループ変数を解放する（規則 2・B4）。`compile_for` と同じ理由で

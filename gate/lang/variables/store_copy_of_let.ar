@@ -1,8 +1,8 @@
-# store_copy_of_let.ar — `let` / 凍らせた値を格納して写すと、写しは書ける（open_bugs.md #73）
+# store_copy_of_let.ar — `let` / 凍らせた値を格納して写すと、コピーは書ける（open_bugs.md #73）
 #
-# 利用者の決定（2026-12-15・案 A）: 格納（フィールドへの代入・`append`・`xs[i] = v`・辞書・集合）の写しは不変の印を外す
-# （`mut` の束縛〔#51〕・`copy()` と同じ）。元の `let` の値は変わらない。以前は写しにも印が残り、`h.p.x = ..` が
-# `cannot assign to immutable field 'x'` になった。クロージャの取り込みは印を保つ。コンパイル済みは native_store_copy_of_let.ar。
+# 利用者の決定（2026-12-15・案 A）: 格納（フィールドへの代入・`append`・`xs[i] = v`・辞書・集合）のコピーは不変のフラグを外す
+# （`mut` の束縛〔#51〕・`copy()` と同じ）。元の `let` の値は変わらない。以前はコピーにもフラグが残り、`h.p.x = ..` が
+# `cannot assign to immutable field 'x'` になった。クロージャの取り込みはフラグを保つ。コンパイル済みは native_store_copy_of_let.ar。
 from ...lib.check import check_eq
 
 class P:
@@ -83,7 +83,7 @@ mut h2 = H(q)
 h2.p.x = 16
 check_eq([q.x, hi.p.x, h2.p.x], [1, 15, 16], "stored by __init__")
 
-# クロージャが取り込んだ let の値は読むだけ（印を保つ）
+# クロージャが取り込んだ let の値は読むだけ（フラグを保つ）
 fn outer() -> int:
     let c = P(4)
     fn inner() -> int:

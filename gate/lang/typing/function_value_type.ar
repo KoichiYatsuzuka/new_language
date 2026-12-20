@@ -21,7 +21,7 @@
 #   `function{let y:int}->int`（実体由来）が**名前違いだけで不一致**になる（実測で 5 例題が落ちた）。
 #
 # 弾かれる例は function_value_type_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/function_value_type.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/function_value_type.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

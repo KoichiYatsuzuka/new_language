@@ -106,7 +106,7 @@ pub struct DictData {
 pub(crate) struct HKey<'a> {
     /// 挿入時に計算したハッシュ。
     pub(crate) hash: u64,
-    /// キーの値そのもの（表の札つきの欄を写さずに見せる・`&Value` として読む）。⚠ `set` が複製したものなので、外部と共有していない。
+    /// キーの値そのもの（表のタグ付きのスロットを写さずに見せる・`&Value` として読む）。⚠ `set` が複製したものなので、外部と共有していない。
     pub(crate) key: ElemRef<'a>,
 }
 
@@ -118,7 +118,7 @@ pub(crate) const DICT_TABLE_OFFSET: usize = std::mem::offset_of!(DictData, table
 #[allow(dead_code)]
 pub(crate) const DICT_VALS_OFFSET: usize = std::mem::offset_of!(DictData, vals);
 
-/// 借りたままのキー・添字・包含検査の左辺（speed_plan.md 2-15）。整数と文字列は値の箱を作らずに渡せる（コンパイル済みコードの
+/// 借りたままのキー・添字・包含検査の左辺（speed_plan.md 2-15）。整数と文字列は値のボックスを作らずに渡せる（コンパイル済みコードの
 /// `d["name"]` / `xs[i]`）。
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum KeyRef<'a> {
@@ -460,16 +460,16 @@ impl DictData {
 
 /// set / frozenset の要素。並びは挿入順の `Vec` のまま（表示・反復の順は変わらない）。
 ///
-/// 全部が数か文字列なら、初めて引いたときに要素のキーの写し（[`SetKeys`]: 要素ごとのハッシュ・札・中身と、要素が [`SET_INDEX_MIN`] 個を
+/// 全部が数か文字列なら、初めて引いたときに要素のキーのコピー（[`SetKeys`]: 要素ごとのハッシュ・タグ・中身と、要素が [`SET_INDEX_MIN`] 個を
 /// 超えたら開ポインタ法の索引）を作り、`in` / `add` を要素の数に比例させない。ハッシュは set の比べ方（式としての `==`: `1` と `1.0` は同じ
-/// 要素）と同じ規則（[`set_hash`]）。生成コードも写しを読む（object_memory_plan.md 3-3 の ⅴ・`llvm_codegen/dict_inline.rs` の `@_ar_set_find`）。
-/// ⚠ `Vec` として書き換える（`DerefMut`: `remove` / `retain` / `clear` …）と写しを捨てる（次に引くとき作り直す）。写しを保ったまま
+/// 要素）と同じ規則（[`set_hash`]）。生成コードもコピーを読む（object_memory_plan.md 3-3 の ⅴ・`llvm_codegen/dict_inline.rs` の `@_ar_set_find`）。
+/// ⚠ `Vec` として書き換える（`DerefMut`: `remove` / `retain` / `clear` …）とコピーを捨てる（次に引くとき作り直す）。コピーを保ったまま
 ///   足すのは [`SetData::push_new`] だけ。⚠ 以前は 1 万個の set の `in` が 1 万回の比較、`set(xs)` が 2 乗だった。
-/// ⚠ 写しの文字列の中身は箱のポインタをビットのまま写したもの（参照の数に入らない・`items` が持つ）。`items` を書き換えたら必ず捨てる。
+/// ⚠ コピーの文字列の中身はボックスのポインタをビットのまま写したもの（参照の数に入らない・`items` が持つ）。`items` を書き換えたら必ず捨てる。
 #[derive(Default)]
 pub struct SetData {
     items: Vec<Value>,
-    /// 要素のキーの写し（共有借用の間に作るので `UnsafeCell`・作る・捨てる所はこの型のメソッドだけ）
+    /// 要素のキーのコピー（共有借用の間に作るので `UnsafeCell`・作る・捨てる所はこの型のメソッドだけ）
     keys: std::cell::UnsafeCell<SetKeys>,
 }
 
@@ -482,12 +482,12 @@ impl std::fmt::Debug for SetData {
 /// 索引を作る要素の数の下限（これ以下は前から比べる方が速い）。
 pub(crate) const SET_INDEX_MIN: usize = 8;
 
-/// [`SetKeys::state`] の値: まだ作っていない・作った（要素が全部数か文字列）・数と文字列でない要素がある（写しを使わない）。
+/// [`SetKeys::state`] の値: まだ作っていない・作った（要素が全部数か文字列）・数と文字列でない要素がある（コピーを使わない）。
 pub(crate) const SET_KEYS_NONE: u64 = 0;
 pub(crate) const SET_KEYS_READY: u64 = 1;
 pub(crate) const SET_KEYS_OTHER: u64 = 2;
 
-/// 要素 1 つのキーの写し（24 バイト）: [`set_hash`]・札（`tagged_slot::tag` の `INT` / `FLOAT` / `STR`）・中身（整数・`f64` のビット・箱のポインタ）。
+/// 要素 1 つのキーのコピー（24 バイト）: [`set_hash`]・タグ（`tagged_slot::tag` の `INT` / `FLOAT` / `STR`）・中身（整数・`f64` のビット・ボックスのポインタ）。
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SetEntry {
@@ -496,7 +496,7 @@ pub(crate) struct SetEntry {
     bits: u64,
 }
 
-/// 要素のキーの写し（生成コードが決まった位置から読む・`value::set_block`）。
+/// 要素のキーのコピー（生成コードが決まった位置から読む・`value::set_block`）。
 ///
 /// メンバー:
 /// - `state`（`u64`）: [`SET_KEYS_NONE`] / [`SET_KEYS_READY`] / [`SET_KEYS_OTHER`]
@@ -515,7 +515,7 @@ impl Default for SetKeys {
     }
 }
 
-/// [`SetData`] の中の写しの位置と、写しの中の欄の位置（バイト・生成コードが読む）。
+/// [`SetData`] の中のコピーの位置と、コピーの中のスロットの位置（バイト・生成コードが読む）。
 #[allow(dead_code)]
 pub(crate) const SET_KEYS_OFFSET: usize = std::mem::offset_of!(SetData, keys);
 #[allow(dead_code)]
@@ -540,7 +540,7 @@ impl std::ops::Deref for SetData {
 }
 
 impl std::ops::DerefMut for SetData {
-    /// 書き換えうるので写しを捨てる。
+    /// 書き換えうるのでコピーを捨てる。
     #[inline]
     fn deref_mut(&mut self) -> &mut Vec<Value> {
         let k = self.keys.get_mut();
@@ -606,7 +606,7 @@ fn mix64(mut x: u64) -> u64 {
     x ^ (x >> 33)
 }
 
-/// 要素 `v` のキーの写し（数か文字列でなければ `None`）。
+/// 要素 `v` のキーのコピー（数か文字列でなければ `None`）。
 fn set_entry(v: &Value) -> Option<SetEntry> {
     use super::tagged_slot::tag;
     let hash = set_hash(v)?;
@@ -652,11 +652,11 @@ impl SetKeys {
 }
 
 impl SetData {
-    /// 要素のキーの写し（まだなら作る）。
+    /// 要素のキーのコピー（まだなら作る）。
     #[inline]
     fn keys(&self) -> &SetKeys {
-        // SAFETY: 写しを書くのは、作っていないときのこの 1 か所と `&mut self` のメソッドだけ。作っている間に写しを借りている者は
-        // いない（作る前は誰も写しを読まない）。共有中の set は読みの前に作っておく（`prepare_shared_reads`）
+        // SAFETY: コピーを書くのは、作っていないときのこの 1 か所と `&mut self` のメソッドだけ。作っている間にコピーを借りている者は
+        // いない（作る前は誰もコピーを読まない）。共有中の set は読みの前に作っておく（`prepare_shared_reads`）
         unsafe {
             if (*self.keys.get()).state == SET_KEYS_NONE {
                 *self.keys.get() = SetKeys::build(&self.items);
@@ -674,7 +674,7 @@ impl SetData {
         Some(self.keys()).filter(|k| k.state == SET_KEYS_READY && !k.index.is_empty())
     }
 
-    /// 生成コードが引けるよう、キーの写しを作っておく（コールバックの `in` が呼ぶ・object_memory_plan.md 3-3 の ⅴ）。
+    /// 生成コードが引けるよう、キーのコピーを作っておく（コールバックの `in` が呼ぶ・object_memory_plan.md 3-3 の ⅴ）。
     #[inline]
     pub(crate) fn ensure_keys(&self) {
         self.keys();
@@ -706,8 +706,8 @@ impl SetData {
         Ok(None)
     }
 
-    /// 写しを今のうちに作っておく（object_memory_plan.md 2-10）。共有中（D-2）の set は複数のスレッドが同時に読むので、読みの途中で
-    /// 写しを作ると競合する。印を立てるとき（このスレッドだけが持つ）と、共有中の set の書く借用を返すとき（ほかに借りている者は
+    /// コピーを今のうちに作っておく（object_memory_plan.md 2-10）。共有中（D-2）の set は複数のスレッドが同時に読むので、読みの途中で
+    /// コピーを作ると競合する。フラグを立てるとき（このスレッドだけが持つ）と、共有中の set の書く借用を返すとき（ほかに借りている者は
     /// いない）に呼ぶ。
     pub(crate) fn prepare_shared_reads(&self) {
         self.keys();
@@ -734,7 +734,7 @@ impl SetData {
         Some(self.position_by(Some(h), eq))
     }
 
-    /// 含まれていないと確かめた値を足す（写しを保つ）。
+    /// 含まれていないと確かめた値を足す（コピーを保つ）。
     pub(crate) fn push_new(&mut self, v: Value) {
         let e = set_entry(&v);
         self.items.push(v);

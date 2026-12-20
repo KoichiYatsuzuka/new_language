@@ -122,7 +122,7 @@ pub fn native_lib_ext() -> &'static str {
 /// - 新しく書いたときに、同じ `prefix` のファイルのうち 7 日以上使われていないもの（更新日時が古いもの）を消す。
 /// - ⚠ **1 つのプロセスで同じパスを 2 回返さない**。DLL は同じパスを 2 回読み込むと同じ実体になり、中の大域
 ///   （IC のセル・クラスの表のセル）を 2 つのモジュールが共有してしまう（同じソースの 2 つのモジュール・同じプロセスの
-///   別のインタープリタ〔`cargo test` のスレッド〕）。2 回目からは写しの番号を混ぜた名前の別のファイルにする
+///   別のインタープリタ〔`cargo test` のスレッド〕）。2 回目からはコピーの番号を混ぜた名前の別のファイルにする
 ///   （以前はここで、読み込み中の DLL を書けずにツリーウォークに落ちていた）。
 pub fn materialize_native_lib(prefix: &str, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
     static HANDED_OUT: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
@@ -329,7 +329,7 @@ fn compile_native(
         }
         _ => llvm_ir,
     };
-    // 診断 `AR_CB_COUNT=1`（object_memory_plan.md 3-15）: コールバックを引くたびに DLL の表の欄へ 1 を足す命令を差し込む（実行の終わりに
+    // 診断 `AR_CB_COUNT=1`（object_memory_plan.md 3-15）: コールバックを引くたびに DLL の表のエントリへ 1 を足す命令を差し込む（実行の終わりに
     // `crate::cb_count` が読む）。付けないときの IR は変わらない
     let llvm_ir = match std::env::var("AR_CB_COUNT") {
         Ok(v) if !v.is_empty() => super::llvm_codegen::cb_count_instrument(&llvm_ir),

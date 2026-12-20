@@ -5,7 +5,7 @@
 # 詳細: .claude/skills/c-abi-interop/SKILL.md
 
 # ── 変数・パラメータ注釈として使用可能（基底型 int/float として検査される） ──
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/c_abi_types.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/c_abi_types.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

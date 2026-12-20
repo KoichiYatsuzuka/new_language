@@ -169,7 +169,7 @@ impl Interpreter {
             body: std::rc::Rc::from(body),
             captured_env,
             return_type: return_type.map(|s| s.to_string()),
-            // 定義サイトの器を持たない関数も、関数の値ごとの置き場を持つ（copy_alloc_speed_plan.md 6-3）。
+            // 定義サイトの器を持たない関数も、関数の値ごとの領域を持つ（copy_alloc_speed_plan.md 6-3）。
             // ⚠ 無いと `get_or_compile_chunk` が呼び出しのたびに `vm_chunks`（SipHash の表）を引き、`Weak` を戻していた。
             vm_chunk: Some(Default::default()),
             bound: None,
@@ -689,7 +689,7 @@ impl Interpreter {
                         body: std::rc::Rc::from(&mbody[..]),
                         captured_env: HashMap::new(),
                         return_type: mret.clone(),
-                        // メソッドも値ごとの置き場を持つ（上の `exec_fn_def` と同じ理由・6-3）
+                        // メソッドも値ごとの領域を持つ（上の `exec_fn_def` と同じ理由・6-3）
                         vm_chunk: Some(Default::default()),
                         bound: None,
                         qualname: Some(self.method_qualname(name, mname)),
@@ -829,8 +829,8 @@ impl Interpreter {
         // ⚠ 判定は `RawLayout::for_class` の 1 つ（コンパイル済みコードの静的な並びと同じ関数・copy_alloc_speed_plan.md 8-2）。
         let raw_layout =
             crate::interpreter::value::RawLayout::for_class(bases.is_empty(), &own_field_types, field_count).map(Rc::new);
-        // 欄の並び（raw レイアウトを持たないクラスだけ・object_memory_plan.md 2-6 の ⅲ）。ポインタの欄にするのは、宣言の型が Arrow の
-        // 利用者のクラス（例外・組み込みのクラスでない）のフィールドだけ（ほかのクラス名の欄は Python の物などが入りうる）
+        // スロットの並び（raw レイアウトを持たないクラスだけ・object_memory_plan.md 2-6 の ⅲ）。ポインタのスロットにするのは、宣言の型が Arrow の
+        // 利用者のクラス（例外・組み込みのクラスでない）のフィールドだけ（ほかのクラス名のスロットは Python の物などが入りうる）
         let slot_descs: Rc<[crate::interpreter::value::SlotDesc]> = if raw_layout.is_some() {
             Rc::from(Vec::new())
         } else {

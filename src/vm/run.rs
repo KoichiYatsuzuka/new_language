@@ -112,8 +112,8 @@ pub(crate) struct CallFrame {
     /// 呼んだ位置（呼んだ側の `chunk.spans` の番号・トレースバックの枠）。無ければ [`NO_CALL_SPAN`]。
     pub(crate) span_idx: u32,
     /// 呼び出し名（呼んだ式の名前・トレースバックの枠と `Interpreter::current_call_name`）。段に積む呼び出しは名前のスタック
-    /// （`Interpreter::call_stack`）に名前を写さず、ここにポインタだけを持つ（呼ぶたびの文字列の写しが 9 ns だった・call_speed_plan.md 1-1）。
-    /// ⚠ 生ポインタ: 呼んだ側のチャンクの `names`（`Op::Call` などの名前の欄）を指す。呼んだ側のチャンクは [`Self::chunk`] と同じ
+    /// （`Interpreter::call_stack`）に名前を写さず、ここにポインタだけを持つ（呼ぶたびの文字列のコピーが 9 ns だった・call_speed_plan.md 1-1）。
+    /// ⚠ 生ポインタ: 呼んだ側のチャンクの `names`（`Op::Call` などの名前のスロット）を指す。呼んだ側のチャンクは [`Self::chunk`] と同じ
     ///   理由で段より長く生き、チャンクは作った後に変わらない。⚠ `fn_val.name` で代えない（別名・`m.f` で呼ぶと違う）。
     pub(crate) name: *const str,
     /// 実行時間分布の計測（`--features prof`）: 抜けるとき呼び出し元の op へ戻す（`vm::run` の入口のガードと同じ）。
@@ -128,7 +128,7 @@ const OPT_VALUE_NONE_TAG: u8 = {
     // SAFETY: `Option<Value>` の先頭の 1 バイトを読むだけ
     unsafe { *(&n as *const std::mem::ManuallyDrop<Option<Value>> as *const u8) }
 };
-// 段の記録の大きさ（call_speed_plan.md 6-1: 160 → 104 バイト。関数の値・呼んだ側のハンドラとセルの `Vec` を外した）。欄を足すときは
+// 段の記録の大きさ（call_speed_plan.md 6-1: 160 → 104 バイト。関数の値・呼んだ側のハンドラとセルの `Vec` を外した）。スロットを足すときは
 // 積む・降ろす手間が呼び出しのたびに増えることを測ってから直す
 // ⚠ 64 ビットの対象だけで見る: `src/vm` は VS Code 拡張の wasm フロントエンド（`wasm32`・ポインタが 4 バイト）にも入るので、
 //   そこでは大きさが違う（0.12.0 のリリースで wasm のビルドが止まって見つけた）。
@@ -136,7 +136,7 @@ const OPT_VALUE_NONE_TAG: u8 = {
 const _: () = assert!(std::mem::size_of::<CallFrame>() == 104);
 const _: () = {
     let mut m = std::mem::MaybeUninit::<Option<Value>>::zeroed();
-    // SAFETY: 0 で埋めた欄の先頭に種類の 1 バイトを書いて `None` として読む（読めなければコンパイルの誤り）
+    // SAFETY: 0 で埋めたスロットの先頭に種類の 1 バイトを書いて `None` として読む（読めなければコンパイルの誤り）
     unsafe {
         *(m.as_mut_ptr() as *mut u8) = OPT_VALUE_NONE_TAG;
         assert!(m.assume_init_ref().is_none());
@@ -144,10 +144,10 @@ const _: () = {
 };
 
 impl CallFrame {
-    /// 段を `frames` の末尾へ**欄ごとに直接書いて**積む（`chunk` / `ip` / `handlers` は [`enter_frame`] が書くまでの仮の値）。
+    /// 段を `frames` の末尾へ**スロットごとに直接書いて**積む（`chunk` / `ip` / `handlers` は [`enter_frame`] が書くまでの仮の値）。
     ///
     /// ⚠⚠ `frames.push(CallFrame { .. })` と書かないこと（call_speed_plan.md 2-3）。記録（104 バイト）をスタックの一時領域に
-    ///   8 / 16 バイトずつ書いて組み、`memcpy`（`vcruntime140` の `memmove`・32 バイトずつ読む）で欄へ写す形になり、書いた直後の
+    ///   8 / 16 バイトずつ書いて組み、`memcpy`（`vcruntime140` の `memmove`・32 バイトずつ読む）でスロットへ写す形になり、書いた直後の
     ///   値を幅の違う読み込みで読み直すので止まる（store forwarding の失敗・関数の呼び出しの約 7%。生成コードで確かめた）。
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
@@ -163,7 +163,7 @@ impl CallFrame {
     ) {
         frames.reserve(1);
         let len = frames.len();
-        // SAFETY: `reserve(1)` で `len` 番の欄は確保してある。全部の欄を 1 回ずつ書いてから長さを伸ばす（途中で抜ける道は無い）
+        // SAFETY: `reserve(1)` で `len` 番のスロットは確保してある。全部のスロットを 1 回ずつ書いてから長さを伸ばす（途中で抜ける道は無い）
         unsafe {
             let slot = frames.as_mut_ptr().add(len);
             std::ptr::addr_of_mut!((*slot).chunk).write(std::ptr::null());
@@ -220,10 +220,10 @@ pub(crate) fn build_cells(
     cells
 }
 
-/// 例外の処理（`except` の照合と本体・`finally` の例外の道）の中の印。例外を受けたとき（[`unwind_to_handler`]）に積み、
+/// 例外の処理（`except` の照合と本体・`finally` の例外の道）の中のフラグ。例外を受けたとき（[`unwind_to_handler`]）に積み、
 /// `Op::EndHandling` か巻き戻しで降ろす。降ろすとき `handling::end_handling` で、外側で処理していた例外を戻す（known_bugs.md #63）。
 ///
-/// - `try_id`: 例外を受けた `try` の番号（[`super::chunk::TryRange::id`]）。巻き戻しで、例外の表の範囲より内側の印かを決める
+/// - `try_id`: 例外を受けた `try` の番号（[`super::chunk::TryRange::id`]）。巻き戻しで、例外の表の範囲より内側のフラグかを決める
 ///
 /// ⚠ `try` の本体はここに積まない（例外の表 `Chunk::try_ranges`・speed_plan.md 3-12。以前は本体ごとに積み降ろししていた）。
 /// ⚠ 外側の例外をここに持たせない（`Handler` に解放の処理が付くと、どの呼び出しの終わりも遅くなる）。
@@ -417,7 +417,7 @@ pub(crate) fn resume_frame(
 /// - `chunk` / `base`: 例外が起きた段のチャンクと、その局所変数の始まり
 /// - `ip`: 例外が起きた命令の位置（呼び出しの中で起きたなら呼び出しの命令。`close()` なら止まっている `yield`）。
 ///   この位置を含む `try` の本体を例外の表（`Chunk::try_ranges`・speed_plan.md 3-12）から引く
-/// - `handlers`: 例外の処理の中の印（書き換える: 抜ける処理の印を降ろし、受けたら受けた `try` の印を積む）
+/// - `handlers`: 例外の処理の中のフラグ（書き換える: 抜ける処理のフラグを降ろし、受けたら受けた `try` のフラグを積む）
 ///
 /// ⚠ 通常のディスパッチと `close()`（中断点への例外注入・段階 D）で**同じ処理を使う**。
 ///   分けて書くと片方だけ直したときに黙ってずれる。
@@ -430,7 +430,7 @@ fn unwind_to_handler(
     handlers: &mut Vec<Handler>,
     e: &str,
 ) -> Option<usize> {
-    // `ip` を囲む `try` の本体のうち、いちばん内側のもの。その本体の中で始めた例外の処理（印）は抜ける（外側の印は残す）。
+    // `ip` を囲む `try` の本体のうち、いちばん内側のもの。その本体の中で始めた例外の処理（フラグ）は抜ける（外側のフラグは残す）。
     // 受ける `try` が無ければ全部の処理を抜けて伝播する。
     let range = chunk.try_range_at(ip).copied();
     while let Some(h) = handlers.last() {
@@ -440,7 +440,7 @@ fn unwind_to_handler(
         handlers.pop().expect("checked above").leave();
     }
     let range = range?;
-    // オペランドを本体の入口の深さへ巻き戻し、例外値を積み landing pad へ（処理中の印を積む）。
+    // オペランドを本体の入口の深さへ巻き戻し、例外値を積み landing pad へ（処理中のフラグを積む）。
     // 変換できない（active exception なし等）なら伝播する（抜ける例外の処理は終える）。
     let stack_len = match range.depth {
         TryDepth::Fixed(d) => base + chunk.n_locals + d as usize,
@@ -697,11 +697,11 @@ fn pop_frame_ok<'a>(
 ) -> Value {
     // ⚠⚠ `vm_frames.pop()` と書かないこと（call_speed_plan.md 2-3）。記録（104 バイト）を `memcpy` で一時領域へ写す形になり、
     //   積んだとき・`enter_frame` が書いた値を幅の違う読み込みで読み直して止まる（[`CallFrame::push_in_place`] と同じ）。
-    //   欄ごとに読んでから長さを縮める（⚠ 読み終える前に利用者のコードを走らせうる物〔捨てる・`vm_frame_return`〕を呼ばない。
-    //   その中で段を積むと同じ欄に上書きされる）。
+    //   スロットごとに読んでから長さを縮める（⚠ 読み終える前に利用者のコードを走らせうる物〔捨てる・`vm_frame_return`〕を呼ばない。
+    //   その中で段を積むと同じスロットに上書きされる）。
     let frames = &mut interp.vm_frames;
     let n = frames.len().checked_sub(1).expect("a frame above the floor");
-    // SAFETY: `n` 番は積んである段。全部の欄を 1 回ずつ読み出し（所有する物は取り出し）、そのあと長さを `n` にするので、二重に
+    // SAFETY: `n` 番は積んである段。全部のスロットを 1 回ずつ読み出し（所有する物は取り出し）、そのあと長さを `n` にするので、二重に
     //   捨てることも捨て漏れも無い
     let (saved, f_base, f_ip, f_chunk, callee, self_val, prev_globals, result_at) = unsafe {
         let slot = frames.as_ptr().add(n);
@@ -718,7 +718,7 @@ fn pop_frame_ok<'a>(
         frames.set_len(n);
         r
     };
-    // SAFETY: 上と同じ（長さを縮めた後だが、まだ何も積んでいないので欄はそのまま）
+    // SAFETY: 上と同じ（長さを縮めた後だが、まだ何も積んでいないのでスロットはそのまま）
     #[cfg(feature = "prof")]
     let prof = unsafe { std::ptr::read(std::ptr::addr_of!((*frames.as_ptr().add(n))._prof)) };
     // 呼ばれた側のハンドラ・セルを捨て（一般の道では呼ばれた側のループを抜けたとき）、呼んだ側の物を戻す

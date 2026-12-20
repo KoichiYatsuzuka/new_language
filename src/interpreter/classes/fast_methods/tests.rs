@@ -76,7 +76,7 @@ fn fast_methods_agree_with_the_entry_by_name() {
     for id in FastMethod::ALL {
         for r in &receivers {
             for a in &args {
-                // 受け手を書き換えるメソッドのため、それぞれ写しで
+                // 受け手を書き換えるメソッドのため、それぞれコピーで
                 let fresh = |v: &Value| match v {
                     Value::List(items) => list(items.borrow().to_vec()),
                     other => other.clone(),

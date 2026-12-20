@@ -12,7 +12,7 @@
 #   (4) mut グローバルの読み書き
 #
 # 検証: .\compare_vm_modes.ps1 -Filter global_resolution
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/global_resolution.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/global_resolution.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

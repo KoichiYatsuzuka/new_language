@@ -3,7 +3,7 @@
 # Python は「スコープ内で一度でも代入された名前は、そのスコープ全体で同じ 1 つの変数」。CPython が実行する。
 # Arrow の list は `=> py_list[int]` で写して渡す。
 # ⚠ py 関数の引数は型注釈が無いので `Any` の値を受ける。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_reassign.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_reassign.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

@@ -10,7 +10,7 @@
 #   - メソッドの中の入れ子の関数・入れ子の `gen`（外へ返してから呼んでも同じ）
 #   - 静的メソッドの中
 #   - メソッドの中で出した非同期タスクの本体
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/classes/private_method.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/classes/private_method.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

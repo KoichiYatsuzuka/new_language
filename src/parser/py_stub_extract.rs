@@ -119,7 +119,7 @@ pub(crate) fn extract_py_type_stubs_raw(source: &str) -> Vec<crate::ast::Stmt> {
                     let params = py_params(&params_text, false).unwrap_or_else(py_open_params);
                     let mut f = py_function(&name, params, arrow_ret);
                     if is_variant {
-                        // `@overload` の形: 印と、`Literal[..]` の引数の値を付けて、本体を待つ
+                        // `@overload` の形: フラグと、`Literal[..]` の引数の値を付けて、本体を待つ
                         py_mark_overload(&mut f, &params_text);
                         match variants.iter_mut().find(|(n, _)| *n == name) {
                             Some((_, vs)) => vs.push(f),
@@ -356,12 +356,12 @@ pub(crate) fn py_expand_aliases(
     out
 }
 
-/// よそのモジュールから写したクラスに付ける印（クラスの宣言のデコレータ・`py-home: numpy.ndarray`）。宣言したモジュールで修飾した
+/// よそのモジュールから写したクラスに付けるフラグ（クラスの宣言のデコレータ・`py-home: numpy.ndarray`）。宣言したモジュールで修飾した
 /// 名前（家）を持つ。型検査は同じ家のクラスを 1 つの型にする（`TypeRegistry::py_class_rep`・pandas_import_plan.md の 6-12）。
-/// ⚠ メンバーの顔ぶれを開く印ではない（デコレータとして数えない・`is_py_marker_decorator`）。
+/// ⚠ メンバーの顔ぶれを開くフラグではない（デコレータとして数えない・`is_py_marker_decorator`）。
 pub(crate) const PY_HOME_MARK: &str = "py-home: ";
 
-/// クラスのデコレータの印（[`PY_HOME_MARK`]）なら、その家の名前。
+/// クラスのデコレータのフラグ（[`PY_HOME_MARK`]）なら、その家の名前。
 pub(crate) fn py_home_of(decorators: &[crate::ast::Expr]) -> Option<&str> {
     decorators.iter().find_map(|d| match d {
         crate::ast::Expr::Str(s) => s.strip_prefix(PY_HOME_MARK),
@@ -369,12 +369,12 @@ pub(crate) fn py_home_of(decorators: &[crate::ast::Expr]) -> Option<&str> {
     })
 }
 
-/// デコレータが型スタブの印（[`PY_HOME_MARK`]）で、本物のデコレータではないか。
+/// デコレータが型スタブのフラグ（[`PY_HOME_MARK`]）で、本物のデコレータではないか。
 pub(crate) fn is_py_marker_decorator(d: &crate::ast::Expr) -> bool {
     matches!(d, crate::ast::Expr::Str(s) if s.starts_with(PY_HOME_MARK))
 }
 
-/// `@overload` の形に付ける印（本体の宣言の本体の中の入れ子の宣言のデコレータ）。型検査が呼び出しで形を選ぶ（1-3）。
+/// `@overload` の形に付けるフラグ（本体の宣言の本体の中の入れ子の宣言のデコレータ）。型検査が呼び出しで形を選ぶ（1-3）。
 pub(crate) const PY_OVERLOAD_MARK: &str = "py-overload";
 
 /// `@overload` の形（関数・メソッドの本体の中に入れ子で持つ）か。
@@ -383,7 +383,7 @@ pub(crate) fn is_py_overload_variant(st: &crate::ast::Stmt) -> bool {
         if decorators.iter().any(|d| matches!(d, crate::ast::Expr::Str(s) if &**s == PY_OVERLOAD_MARK)))
 }
 
-/// 宣言 `f` に `@overload` の形の印と、`Literal[..]` の引数の値を付ける（`params_text` は引数の並びの字句）。
+/// 宣言 `f` に `@overload` の形のフラグと、`Literal[..]` の引数の値を付ける（`params_text` は引数の並びの字句）。
 fn py_mark_overload(f: &mut crate::ast::Stmt, params_text: &str) {
     if let crate::ast::Stmt::FnDef { decorators, .. } = f {
         decorators.push(crate::ast::Expr::Str(PY_OVERLOAD_MARK.into()));
@@ -393,7 +393,7 @@ fn py_mark_overload(f: &mut crate::ast::Stmt, params_text: &str) {
     }
 }
 
-/// `@overload` の形の `Literal[..]` の引数の印（`py-literal:iterator=True`）。値の 1 つだけの `Literal` だけを書く。
+/// `@overload` の形の `Literal[..]` の引数のフラグ（`py-literal:iterator=True`）。値の 1 つだけの `Literal` だけを書く。
 pub(crate) const PY_LITERAL_MARK: &str = "py-literal:";
 
 /// 引数の並び（`def f(` と `)` の間）から、`Literal[X]`（値が 1 つ）と注釈した引数の（名前, 値の綴り）。
@@ -690,7 +690,7 @@ fn py_block_end(lines: &[&str], start: usize, indent: usize) -> usize {
     i
 }
 
-/// Python のクラスに付ける印（クラスの宣言のデコレータ）: メンバーの顔ぶれが分からない（`members_unresolved`）。
+/// Python のクラスに付けるフラグ（クラスの宣言のデコレータ）: メンバーの顔ぶれが分からない（`members_unresolved`）。
 /// 型検査は外部言語のクラスにデコレータがあるとメンバー存在検査を黙らせる（`TypeRegistryBuilder` の `foreign_depth`）。
 const PY_OPEN_MEMBERS_MARK: &str = "py-open-members: ";
 
@@ -1268,7 +1268,7 @@ fn py_params(text: &str, with_self: bool) -> Option<Vec<crate::ast::Param>> {
         if pname.is_empty() || !pname.chars().all(|c| c.is_alphanumeric() || c == '_') {
             return None;
         }
-        // ⚠ `*args` の後の引数はキーワード専用だが、Arrow の仮引数には印が無く、位置引数が先に束縛される。`a.resize(5)`（`*new_shape,
+        // ⚠ `*args` の後の引数はキーワード専用だが、Arrow の仮引数にはフラグが無く、位置引数が先に束縛される。`a.resize(5)`（`*new_shape,
         // refcheck: bool = ...`）の `5` を `bool` と照合して偽の誤りになったので、型を見ない（pandas_import_plan.md の 6-3）
         let ty = if varargs.is_some() {
             "Any".to_string()
@@ -1485,7 +1485,7 @@ fn py_type_to_arrow(ann: &str) -> String {
         let args: Vec<String> = raw_args.iter().map(|t| py_type_to_arrow(py_unquote(t.trim()))).collect();
         return match (base, args.as_slice()) {
             ("Optional", [t]) => union_of(vec![t.clone(), "None".to_string()]),
-            // 大域変数・クラスの属性の印（PEP 591 / PEP 526）: 型は中身
+            // 大域変数・クラスの属性のフラグ（PEP 591 / PEP 526）: 型は中身
             ("Final" | "ClassVar", [t]) => t.clone(),
             ("Union", ts) if !ts.is_empty() => union_of(ts.to_vec()),
             // list / dict / set は写さずに CPython の物のまま届く（`py_to_tl`・pandas_import_plan.md の D-8・D-12・2-7）

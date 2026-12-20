@@ -7,7 +7,7 @@
 #   StaticTypeError: cannot call 'append' on 'ys' — it is immutable
 #
 # ⚠ 束縛すること（let p = ys.append）は誤りにしない。呼べば ys.append(3) を直接書いたのと同じ誤り。
-# ⚠ list には実行時の不変の印が無いので、ここは型検査だけが守る（インスタンスの mut self のメソッドは
+# ⚠ list には実行時の不変のフラグが無いので、ここは型検査だけが守る（インスタンスの mut self のメソッドは
 #   実行時にも止まる・bound_method_error.ar）。
 
 let ys: list[int] = [1, 2]

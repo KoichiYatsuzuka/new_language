@@ -1454,9 +1454,9 @@ impl Interpreter {
 /// - `getter` / `setter` / `deleter` は名前ごと写した新しい property を返す（CPython 3.12 の `property_copy`）。
 /// - ⚠ CPython 3.12 の property は `__name__` を持たない（3.13 から）ので、名前は `private` のフィールドに置く。
 /// - ⚠ `__doc__` は渡した `doc` だけ（CPython は `doc` が無ければ getter の `__doc__` を引き継ぐ・タスク 6-7）。
-/// - ⚠ `obj` を書き換える getter / setter に写しを渡さないよう、仮引数は `mut obj`。
+/// - ⚠ `obj` を書き換える getter / setter にコピーを渡さないよう、仮引数は `mut obj`。
 /// - ⚠ `__get__` は `mut self`: クラスから読む `C.x` は property **そのもの**を返す（`C.x is C.x`・`C.x.__set_name__(..)`
-///   が置いてある property に届く）。`self` のままだと `return self` が写しを返す（Arrow の値の規則）。
+///   が置いてある property に届く）。`self` のままだと `return self` がコピーを返す（Arrow の値の規則）。
 const PY_PROPERTY_SRC: &str = r#"class property:
     mut fget: Any
     mut fset: Any
@@ -1578,7 +1578,7 @@ impl Interpreter {
     /// 唯一のインスタンスしか持たない組み込みのクラスの、その値（`Ellipsis` / `NotImplemented`・タスク 6-11 / 6-12）。
     /// 初めて引いたときに作る。
     ///
-    /// フィールドもメソッドも持たないクラス（`ClassValue::synthetic` に印を付けたもの）の唯一のインスタンス。
+    /// フィールドもメソッドも持たないクラス（`ClassValue::synthetic` にフラグを付けたもの）の唯一のインスタンス。
     /// 表示は `display`（`Ellipsis` / `NotImplemented`）、比べるのは種類（`values_eq` / `values_ref_eq`）。写さない
     /// （`deep_copy_value`）。
     /// ⚠ `kind` が唯一の値の種類でなければ内部の誤り（呼び出し側の取り違え）。
@@ -1704,7 +1704,7 @@ pub(crate) struct PyOpenForm {
     pub(crate) binary: bool,
     /// `Encoding` の値（ASCII=0 / UTF_8=1 / UTF_8_with_BOM=2）。
     pub(crate) enc_int: i64,
-    /// 渡されたモードの文字列（`"r"` / `"wb"` …・`f.mode`・ファイルを Python の意味にする印・タスク 5-4）。
+    /// 渡されたモードの文字列（`"r"` / `"wb"` …・`f.mode`・ファイルを Python の意味にするフラグ・タスク 5-4）。
     pub(crate) mode: String,
 }
 
@@ -1855,13 +1855,13 @@ fn list_kind(v: &Value) -> crate::ast::ListElemKind {
 
 /// 比べる値（`key_of`）が全部 `int`・全部 `float`（NaN なし）・全部 `str` なら、並べて真。ほかは何もせずに偽。
 ///
-/// 比べる型を 1 回だけ決めるので、比較のたびに `apply_binop_dyn`（値の写し・演算子の振り分け）を通らない。安定な並べ替えで、
+/// 比べる型を 1 回だけ決めるので、比較のたびに `apply_binop_dyn`（値のコピー・演算子の振り分け）を通らない。安定な並べ替えで、
 /// `reverse` でも等しいものの順は元のまま（CPython と同じ）。⚠ NaN は全順序でないので対象外（マージソートの比べる順で結果が決まる）。
 /// 数だけ・文字列だけの並び（`key` なし）を並べた新しい並び。ほかの並び（混ざった型・NaN・容器）は `None`（[`sort_plain`] と同じ対象・
 /// 同じ結果）。
 ///
 /// 値の並びを写して 32 バイトの値ごと並べ替えず、鍵（`i64` / `f64` / 文字列への参照）だけを取り出して並べ、値を作り直す
-/// （speed_plan.md 2-33）。⚠ 以前は `sorted(xs)` が並びを写してから値ごと並べていた（16 個の `int` で、写しと並べ替えの本体が 4 割）。
+/// （speed_plan.md 2-33）。⚠ 以前は `sorted(xs)` が並びを写してから値ごと並べていた（16 個の `int` で、コピーと並べ替えの本体が 4 割）。
 /// `int` は等しい値どうしを区別できないので安定でない並べ替え、`float`（`0.0` と `-0.0`）と文字列は安定な並べ替え（`reverse` も
 /// 等しいものの順を保つ: `sort_plain` と同じ）。
 pub(crate) fn sort_plain_copy(items: &[Value], reverse: bool) -> Option<Vec<Value>> {

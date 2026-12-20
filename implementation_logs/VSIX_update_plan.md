@@ -83,7 +83,7 @@ exe はこのコードを正しく解釈する。
     実行は `ELECTRON_RUN_AS_NODE=1 Code.exe`。
   - 文字ごとに S（文字列）/ C（コメント）/ O（それ以外）を両側で出して比べる。文法側は**最も外側の** `string.*` / `comment.*` スコープで決める
     （lexer は f 文字列全体を 1 つの `Str` にするので、埋め込み式の中も S）。
-  - **SPILL**: 行の最初の非空白文字を、lexer はコード、文法は文字列/コメントとする行。前の行から文字列/コメントを持ち越した印で、0 が必達。
+  - **SPILL**: 行の最初の非空白文字を、lexer はコード、文法は文字列/コメントとする行。前の行から文字列/コメントを持ち越したフラグで、0 が必達。
   - キーワード: `keyword.rs` の語と文法の語を突き合わせる（2-6 の網。`Any` `Self` などの型キーワードは `support.type` の色でもよい）。
   - 母集団: `examples/**/*.ar`（`archived` を除く・`compare_wasm_frontend.ps1` と同じ）＋ `vscode-extension/test_fixtures/*.ar`。
 - 1-2: [vscode-extension/test_fixtures/tm_grammar_cases.ar](../vscode-extension/test_fixtures/tm_grammar_cases.ar)（表のケース 1〜5, 7, 9〜11）。

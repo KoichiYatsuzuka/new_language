@@ -4,7 +4,7 @@
 # CPython と同じ。Python の `open` は Python の文字列のモード（`"w"`）で開く。書いたファイルは Arrow の `open` で読む。
 #
 # ⚠ 一時ファイルは `examples/**/_tmp_*.txt`（`.gitignore` 済みの慣習）に置く。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_with.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_with.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

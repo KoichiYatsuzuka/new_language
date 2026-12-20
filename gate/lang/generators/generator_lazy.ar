@@ -6,7 +6,7 @@
 #      - 副作用が**全て消費前**に起きた（`break` しても後続の produce は走り済み）
 #      - メモリが yield の総数に比例した
 #    今は CPython と同じく「次の `yield` まで走って中断」する。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/generator_lazy.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/generator_lazy.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

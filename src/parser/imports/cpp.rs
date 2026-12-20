@@ -115,7 +115,7 @@ impl Parser {
                 // knows about their fields.
                 for sdef in &struct_defs {
                     // 中身の見えない構造体（前方宣言だけの `Db`）は `Ptr[Db]` の要素として型の名前になる（4-3）。
-                    // Arrow から作ることはできない（`__init__` に印。実行時のモジュールにもクラスは無い）。
+                    // Arrow から作ることはできない（`__init__` にフラグ。実行時のモジュールにもクラスは無い）。
                     if sdef.fields.is_empty() {
                         let name = &sdef.name;
                         let reason = format!(
@@ -190,7 +190,7 @@ impl Parser {
                     });
                 }
                 for sig in sigs {
-                    // 今の Arrow から正しく呼べない関数は、理由を書いた文字列のデコレータで印を付ける。
+                    // 今の Arrow から正しく呼べない関数は、理由を書いた文字列のデコレータでフラグを付ける。
                     // 型検査がそれを読み、使った箇所を静的エラーにする（`TypeErrorKind::FfiUnsupported`・1-2）。
                     // 実行時は同じ判定で中継 DLL に入れない（`gen_dll_fn` / `compile_tl_dll`）。
                     let unsupported = sig.unsupported_reason(&struct_defs);

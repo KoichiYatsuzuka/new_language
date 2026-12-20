@@ -500,13 +500,13 @@ class Empty:
     );
 }
 
-/// クラスの宣言から静的に求めた欄の並び（コンパイル済みコードが使う・object_memory_plan.md 3-1 の ⅰ）が、実行時のクラスの欄の
+/// クラスの宣言から静的に求めたスロットの並び（コンパイル済みコードが使う・object_memory_plan.md 3-1 の ⅰ）が、実行時のクラスのスロットの
 /// 並びと一致する（`matches_direct_desc`。ポインタを返すコールバックが確かめるのと同じ照合）。フィールドの型の名前が Arrow のクラスかは、
-/// 定義の時点の束縛で決まる: 前に定義したクラスはポインタの欄、後に定義するクラス・trait・組み込みのクラスは `Value` の欄。
-/// raw レイアウトのクラスは対象外（フィールドの無い trait だけなら数だけでも欄の並び・3-4 の ⅱ）。private のフィールドを持つクラス
+/// 定義の時点の束縛で決まる: 前に定義したクラスはポインタのスロット、後に定義するクラス・trait・組み込みのクラスは `Value` のスロット。
+/// raw レイアウトのクラスは対象外（フィールドの無い trait だけなら数だけでもスロットの並び・3-4 の ⅱ）。private のフィールドを持つクラス
 /// （3-25 の ⅰ）と、フィールドを持つ trait・組み込みの `Error` を実装するクラス（trait のフィールドが基の順に
-/// 先頭・3-25 の ⅱ）も直接の道の対象になる。2 つの trait が同じ名前のフィールドを持つクラスは対象外（実行時は別々の欄・open_bugs.md #43・
-/// 3-24 の ⅸ で直した。以前は静的な並びが 1 つの欄に畳み、表が合わなかった）。
+/// 先頭・3-25 の ⅱ）も直接の道の対象になる。2 つの trait が同じ名前のフィールドを持つクラスは対象外（実行時は別々のスロット・open_bugs.md #43・
+/// 3-24 の ⅸ で直した。以前は静的な並びが 1 つのスロットに畳み、表が合わなかった）。
 #[test]
 fn test_static_slot_layout_matches_runtime_class() {
     use crate::interpreter::value::{direct_slot_field_info, static_slot_layout, FieldTypeName};
@@ -632,7 +632,7 @@ class SameName(HasHp, AlsoHp):
 }
 
 /// モジュールの例外のクラス（組み込みの `Error` を実装する）の、宣言から静的に求めた型記述子（object_memory_plan.md 3-20 の ⅵ）が、実行時の
-/// `class` の定義が作った型記述子と同じ印・並び・欄の並びか（`Error` のフィールドが先・自分のフィールドの種類・既定値の印・フィールドの無い
+/// `class` の定義が作った型記述子と同じフラグ・並び・スロットの並びか（`Error` のフィールドが先・自分のフィールドの種類・既定値のフラグ・フィールドの無い
 /// trait を一緒に実装する形）。`Error` を基に持たないクラス・フィールドを持つ trait を一緒に実装するクラスは対象外。
 #[test]
 fn test_static_exception_desc_matches_runtime_class() {
@@ -692,7 +692,7 @@ class NotErr(Named):
 }
 
 /// 宣言から静的に求めたクラスの型記述子（`.arc` の DLL が出す・object_memory_plan.md 3-19 の ⅲ）が、実行時の `class` の定義が作った型記述子と
-/// 同じ印・並び・欄の並びか。
+/// 同じフラグ・並び・スロットの並びか。
 fn static_desc_agrees(
     cls: &crate::interpreter::value::ClassValue,
     raw: Option<&crate::interpreter::value::StaticRawClass>,

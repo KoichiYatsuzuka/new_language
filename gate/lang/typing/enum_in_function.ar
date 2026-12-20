@@ -7,7 +7,7 @@
 #
 # 最上位の `enum` はツリーウォーク（`exec_enum_def`）が実行する（`is_toplevel_compile_target`
 # が定義文を除外している）。関数本体の `enum` だけが `Op::EnumDef` で VM に載る。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/enum_in_function.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/enum_in_function.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

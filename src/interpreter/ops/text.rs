@@ -1,6 +1,6 @@
 // ops/text.rs — 文字列の値（`SharedText`）を作る部品（speed_plan.md 2-4・2-2・2-32）。
 //
-// `Value::str(String)` は、`String` を作ってから `SharedText` へ写すので、確保を 2 回・写しを 1 回する。短い文字列を作る操作では
+// `Value::str(String)` は、`String` を作ってから `SharedText` へ写すので、確保を 2 回・コピーを 1 回する。短い文字列を作る操作では
 // それが時間の大半になる。ここは長さを先に決めて 1 回の確保で作る。
 
 use crate::shared_text::{SharedText, TextWriter};
@@ -11,7 +11,7 @@ pub(crate) fn build_text(len: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> 
     SharedText::build(len, len, fill)
 }
 
-/// 文字列をつなぐ。`a` の箱に余白があれば書き足す（[`SharedText::append`]。`a` は変わらない）。
+/// 文字列をつなぐ。`a` のボックスに余白があれば書き足す（[`SharedText::append`]。`a` は変わらない）。
 #[inline]
 pub(crate) fn concat2(a: &SharedText, b: &str) -> SharedText {
     a.append(b.len(), |w| w.push(b))

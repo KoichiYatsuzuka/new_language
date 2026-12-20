@@ -10,7 +10,7 @@
 #
 # ⚠ 以前は `enumerate` / `zip` が元を**先に全部取り出して**いた（無限の列で終わらない・`enumerate(src)` の後の
 #   `next(src)` が止まる）。尽きた `next(it)` は捕まえられず、`next(it, default)` は無かった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/lazy_iterators.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/lazy_iterators.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

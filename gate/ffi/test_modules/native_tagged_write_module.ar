@@ -1,4 +1,4 @@
-# native_tagged_write_module.ar — 札つきの欄（`Any`・Union などのフィールド）へ数・真偽値・`None` をポインタで書く
+# native_tagged_write_module.ar — タグ付きのスロット（`Any`・Union などのフィールド）へ数・真偽値・`None` をポインタで書く
 # （object_memory_plan.md 3-21 の ⅷ）。gate/ffi/native_tagged_write.ar が読む
 
 class Leaf:
@@ -39,7 +39,7 @@ fn replace_objects(mut s: Slot, let n: int) -> list[Any]:
     s.flag = False
     return [s.any, s.word, s.flag]
 
-# 書いた後で読む（札どおりの値が見える）
+# 書いた後で読む（タグどおりの値が見える）
 fn round_trip(mut s: Slot) -> list[Any]:
     s.any = None
     let a = s.any
@@ -49,6 +49,6 @@ fn round_trip(mut s: Slot) -> list[Any]:
     s.flag = True
     return [a, b, s.ratio, s.flag, s.best]
 
-# 引数で受けたインスタンスの欄へ書く（呼ぶ側の物が変わる）
+# 引数で受けたインスタンスのスロットへ書く（呼ぶ側の物が変わる）
 fn set_any(mut s: Slot, let x: float) -> None:
     s.any = x

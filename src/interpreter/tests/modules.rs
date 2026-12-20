@@ -106,7 +106,7 @@ fn a_module_method_sees_module_names_even_while_loading() {
 }
 
 /// モジュールの `mut` 変数の変更が `m.x` に映る（フェーズ10 10-11）。
-/// ⚠ 以前は名前空間が import した時点の写しで、`m.bump()` を何度呼んでも `m.count` は 0 のままだった。
+/// ⚠ 以前は名前空間が import した時点のコピーで、`m.bump()` を何度呼んでも `m.count` は 0 のままだった。
 #[test]
 fn a_module_mut_variable_is_read_live() {
     let module = "mut count = 0\nlet STEP = 1\nfn bump() -> None:\n    count += STEP\n";

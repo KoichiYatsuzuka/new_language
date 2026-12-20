@@ -9,7 +9,7 @@
 # 取り違えを検出するため、実体は**作った順と違う順で・交互に**呼ぶ。
 
 # --- 不変キャプチャ（値を slot へ複製） ---
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/closure_instances.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/closure_instances.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

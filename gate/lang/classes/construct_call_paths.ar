@@ -66,7 +66,7 @@ fn through_values() -> list[float]:
 
 check_eq(through_values(), [0.0, 1.0, 1.0, 2.0], "a class held by a local and nested constructions")
 
-# boxed レイアウト・`let` で受ける `mut` の値は写す（呼んだ側のリストを後で変えても欄は変わらない）
+# boxed レイアウト・`let` で受ける `mut` の値は写す（呼んだ側のリストを後で変えてもスロットは変わらない）
 fn boxed() -> list[str]:
     mut xs = [1]
     mut out: list[str] = []

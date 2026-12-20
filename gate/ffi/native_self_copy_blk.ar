@@ -8,7 +8,7 @@ fn bag(let n: int) -> m.Bag:
 mut b1 = bag(1)
 check_eq(m.loop_sum(b1, 3), [330, 4, 5, 305], "the copied receiver does not see writes through the other argument")
 mut b2 = bag(1)
-# 8k + 102 * k(k-1)/2（周 i の写しは n = 1 + i・長さ 2 + i・v = 5 + 100i）
+# 8k + 102 * k(k-1)/2（周 i のコピーは n = 1 + i・長さ 2 + i・v = 5 + 100i）
 check_eq(m.loop_sum(b2, 1000), [8000 + 102 * 499500, 1001, 1002, 100005], "many copies in a loop")
 mut b3 = bag(1)
 check_eq(m.loop_float(b3, 3), 7.0, "a float read from the copy")

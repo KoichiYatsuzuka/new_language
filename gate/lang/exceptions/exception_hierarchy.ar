@@ -12,7 +12,7 @@
 # ⚠ IOError / EnvironmentError / WindowsError は OSError と互いに捕まえ合う（CPython では同じクラス）。
 #   ただしクラスは別のままで、raise IOError("x") の表示は IOError: x（CPython は OSError: x）。
 # ⚠ 以前は階層が無く、except ArithmeticError が ZeroDivisionError を捕まえなかった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/exceptions/exception_hierarchy.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/exceptions/exception_hierarchy.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

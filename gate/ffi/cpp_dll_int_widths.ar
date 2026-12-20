@@ -17,7 +17,7 @@
 # 実行には examples/interop/test_modules/ffi_probe.dll が要る（build_ffi_probe.ps1）。
 # 対になる例: cpp_lib_int_widths.ar（cpp-lib・シム経由）
 # 対になる負例: cpp_u64_overflow_error.ar（2^63 以上の unsigned long long を受け取る）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/cpp_dll_int_widths.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/cpp_dll_int_widths.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

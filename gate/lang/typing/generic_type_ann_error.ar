@@ -9,7 +9,7 @@
 # Section 1 — StaticTypeError: 型引数で決まるフィールドへの誤った代入
 #   Expected error (StaticTypeError):
 #     field 'v' of class 'Box' is declared 'int' but got 'str'
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/generic_type_ann_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/generic_type_ann_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Box[T]:

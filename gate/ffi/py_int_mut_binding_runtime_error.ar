@@ -5,7 +5,7 @@
 #   TypeError: parameter 'x' receives a Python object, so it must be declared `mut` (Python code can change it
 #   through other references)
 # 静的に分かる形は py_int_mut_binding_error.ar、正しい形は py_int_mut_binding.ar。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_mut_binding_runtime_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_mut_binding_runtime_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] py_int_refcount as rc

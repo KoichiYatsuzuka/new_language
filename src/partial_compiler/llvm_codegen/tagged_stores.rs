@@ -1,20 +1,20 @@
-// llvm_codegen/tagged_stores.rs — 札つきの欄へ、作りたてのインスタンスと連結の `str` をポインタのまま移す（object_memory_plan.md 3-21 の ⅸ）。
+// llvm_codegen/tagged_stores.rs — タグ付きのスロットへ、作りたてのインスタンスと連結の `str` をポインタのまま移す（object_memory_plan.md 3-21 の ⅸ）。
 //
-// 札つきの欄（`Any`・Union などのフィールド・`SlotKind::Val`・D-13）は札の 8 バイトと中身の 8 バイトの 16 バイトで、インスタンスと `str` は中身にポインタを持つ
+// タグ付きのスロット（`Any`・Union などのフィールド・`SlotKind::Val`・D-13）はタグの 8 バイトと中身の 8 バイトの 16 バイトで、インスタンスと `str` は中身にポインタを持つ
 // （`tagged_slot.rs`）。数・真偽値・`None` は 3-21 の ⅷ（`GenCtx::emit_tagged_write`）が書く。ここはポインタを持つ値の 2 つの形:
 // - `obj.f = C(..)`（位置引数だけの生成か、`C` を持っているポインタで返す関数・メソッドの呼び出し・[`GenCtx::owned_call_of`]）: 子をアリーナに
-//   積まずに作り（3-10 の ⅰ）、札 `INST` とブロックのポインタを書く
-// - `obj.f = <連結>`: 連結の結果を一時の `str` の置き場に作り（`CB_STR_CONCAT_INTO(_H)`・アリーナに積まない）、札 `STR` と箱のポインタを書く。
-//   リテラル `obj.f = "lit"` は箱を作って置き場へ置く（`@_ar_str_lit_into`・3-21 の ⅹ・3-22 の ⅴ）
-// どちらも、欄の宣言の型が値の型そのものを受けるとき（`Any` か、その型を含む Union・[`GenCtx::tagged_slot_accepting`]）で、`f` は `mut`、
+//   積まずに作り（3-10 の ⅰ）、タグ `INST` とブロックのポインタを書く
+// - `obj.f = <連結>`: 連結の結果を一時の `str` の領域に作り（`CB_STR_CONCAT_INTO(_H)`・アリーナに積まない）、タグ `STR` とボックスのポインタを書く。
+//   リテラル `obj.f = "lit"` はボックスを作って領域へ置く（`@_ar_str_lit_into`・3-21 の ⅹ・3-22 の ⅴ）
+// どちらも、スロットの宣言の型が値の型そのものを受けるとき（`Any` か、その型を含む Union・[`GenCtx::tagged_slot_accepting`]）で、`f` は `mut`、
 // `C` は `__copy__` を持たない（作りたての値は VM の格納も写さない）。
 //
 // 受け手: ポインタで持つ `mut` のローカル（3-10 の ⅱ）・ポインタで受け取る `mut` 仮引数（3-10 の ⅶ）・ほかの名前（`self` を含む・ハンドルから
 // `CB_INST_BLOCK` でブロックを取る。注釈で決めた受け手はクラスが違えば空 → 外れた道）。ポインタで呼ぶ変種の本体（`blk_mode`）と typed の変種は外す。
 //
-// 評価の順は VM と同じ: 値（連結は結果まで）→ 受け手 → 書き込み。速い道の条件は 3-10 の ⅸ の子の欄と同じ（[`GenCtx::emit_child_move_paths`]:
-// 親のブロックと値のポインタが空でない・不変の印が倒れて欄の初期化の印が立つ・書き・読みの借用と共有中の印が無い。共有中の親は、入れる値に
-// 共有中の印を立てる今までの道）。速い道は前の札と中身を読み、新しい札と中身を書き、前の値がポインタか箱なら
+// 評価の順は VM と同じ: 値（連結は結果まで）→ 受け手 → 書き込み。速い道の条件は 3-10 の ⅸ の子のスロットと同じ（[`GenCtx::emit_child_move_paths`]:
+// 親のブロックと値のポインタが空でない・不変のフラグが倒れてスロットの初期化のフラグが立つ・書き・読みの借用と共有中のフラグが無い。共有中の親は、入れる値に
+// 共有中のフラグを立てる今までの道）。速い道は前のタグと中身を読み、新しいタグと中身を書き、前の値がポインタかボックスなら
 // `@_ar_tagged_drop` で捨てる（`str` とインスタンスは機械語・ほかは表の `CB_DROP_TAGGED`・3-22 の ⅳ）。外れた道は値をアリーナへ移したハンドルを今までの格納（`CB_ASSIGN_ATTR_FRESH` / `_IC`）で入れる。
 
 use crate::ast::{BinOp, Expr};
@@ -45,7 +45,7 @@ struct ParentBlock {
 }
 
 impl<'a> GenCtx<'a> {
-    /// `object.attr = value` を札つきの欄へポインタのまま移す格納として出す（このファイルの先頭）。当てはまらなければ何も出さずに `false`
+    /// `object.attr = value` をタグ付きのスロットへポインタのまま移す格納として出す（このファイルの先頭）。当てはまらなければ何も出さずに `false`
     /// （呼ぶ側が今までの道を使う）。
     ///
     /// 例: `n.next = Node(v)`（`mut next: Union[Node, None]`）・`self.label = "#" + str(i)`（`mut label: Union[str, None]`）
@@ -55,7 +55,7 @@ impl<'a> GenCtx<'a> {
         }
         let Some((pclass, parent)) = self.tagged_parent(object) else { return false };
         if let Some((cc, key)) = self.owned_call_of(value) {
-            // 値のクラスは表を持つ（欄を持つクラスか raw レイアウトのクラス・どちらもポインタで作れる）
+            // 値のクラスは表を持つ（スロットを持つクラスか raw レイアウトのクラス・どちらもポインタで作れる）
             if !self.has_direct_table(&cc) || self.copy_hook_classes.contains(&cc) {
                 return false;
             }
@@ -65,7 +65,7 @@ impl<'a> GenCtx<'a> {
         }
         // 数・真偽値・`None`・リテラルの `str` だけの `list` / タプル / `dict` のリテラル（3-21 の ⅻ）
         if let Some((kind, elem, parts)) = self.tagged_container_parts(value) {
-            // 欄の宣言の型が受けるか: `Any` はどれも受ける。ほかは部分の型から決めた容器の型（空の容器は決まらないので外す）
+            // スロットの宣言の型が受けるか: `Any` はどれも受ける。ほかは部分の型から決めた容器の型（空の容器は決まらないので外す）
             let loc = self.tagged_slot_accepting(&pclass, attr, &T::Any).or_else(|| {
                 let want = self.container_literal_ty(kind, &parts)?;
                 self.tagged_slot_accepting(&pclass, attr, &want)
@@ -84,7 +84,7 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// 受け手 `object` の (クラス, ブロックの取り方)。ポインタで持つ `let` のローカルと、欄を持たない・表の無いクラスは `None`。
+    /// 受け手 `object` の (クラス, ブロックの取り方)。ポインタで持つ `let` のローカルと、スロットを持たない・表の無いクラスは `None`。
     fn tagged_parent(&self, object: &Expr) -> Option<(String, Parent)> {
         ident_name(object)?;
         let (class, parent) = match self.addr_local_of(object) {
@@ -127,7 +127,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `object.attr = C(..)`（[`Self::gen_tagged_obj_store`] の生成の形）。`key` は値の呼び出しの印、`loc` は欄の (番号, 位置)。
+    /// `object.attr = C(..)`（[`Self::gen_tagged_obj_store`] の生成の形）。`key` は値の呼び出しのフラグ、`loc` はスロットの (番号, 位置)。
     #[allow(clippy::too_many_arguments)]
     fn gen_tagged_child_move(
         &mut self,
@@ -166,11 +166,11 @@ impl<'a> GenCtx<'a> {
         self.forget_owned_slot(&tmp);
     }
 
-    /// `object.attr = <連結>`（[`Self::gen_tagged_obj_store`] の `str` の形）。結果は一時の `str` の置き場に作る（誤りが積まれれば空のまま →
+    /// `object.attr = <連結>`（[`Self::gen_tagged_obj_store`] の `str` の形）。結果は一時の `str` の領域に作る（誤りが積まれれば空のまま →
     /// 外れた道は空のハンドルを入れようとして何もしない）。
     fn gen_tagged_str_move(&mut self, object: &Expr, pclass: &str, parent: Parent, attr: &str, value: &Expr, loc: (usize, usize)) {
         let tmp = match value {
-            // リテラルは箇所ごとの箱を使い回す（3-21 の ⅹ）
+            // リテラルは箇所ごとのボックスを使い回す（3-21 の ⅹ）
             Expr::Str(t) => {
                 let tmp = self.new_temp_owned_slot(ObjTy::Str);
                 self.emit_str_lit_into(&tmp, t.as_bytes());
@@ -193,7 +193,7 @@ impl<'a> GenCtx<'a> {
         let text = self.fresh_reg();
         self.ec(&format!("{text} = load ptr, ptr {tmp}"));
         let fallback = |s: &mut Self| {
-            // 置き場の値をアリーナへ移す（置き場は空になる・空なら `None` のハンドルで、誤りが積まれているので格納は何もしない）
+            // 領域の値をアリーナへ移す（領域は空になる・空なら `None` のハンドルで、誤りが積まれているので格納は何もしない）
             let vh = s.call_cb(CB_STR_SLOT_GIVE, &[format!("ptr {tmp}")]);
             s.fresh_regs.insert(vh.clone());
             let ph = s.tagged_parent_handle(&pb);
@@ -204,7 +204,7 @@ impl<'a> GenCtx<'a> {
         self.forget_owned_slot(&tmp);
     }
 
-    /// `value` が札つきの欄へ作って置ける容器のリテラル（3-21 の ⅻ）なら (種類〔0 = `list`・1 = タプル・2 = `dict`〕, 並びの種類, 部分の式
+    /// `value` がタグ付きのスロットへ作って置ける容器のリテラル（3-21 の ⅻ）なら (種類〔0 = `list`・1 = タプル・2 = `dict`〕, 並びの種類, 部分の式
     /// 〔`dict` はキーと値が交互〕)。部分はどれも、リテラルの `str` / `None` / `True` / `False` か、型が数・真偽値の式（展開は無い）。
     fn tagged_container_parts<'e>(&self, value: &'e Expr) -> Option<(i32, crate::ast::ListElemKind, Vec<&'e Expr>)> {
         use crate::ast::{DictEntry, ListElemKind, SeqEntry};
@@ -237,7 +237,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// [`Self::tagged_container_parts`] の容器の型（型検査はリテラルの容器に型の印を付けないので、部分の型から決める）: `list` は要素の型が
+    /// [`Self::tagged_container_parts`] の容器の型（型検査はリテラルの容器に型のフラグを付けないので、部分の型から決める）: `list` は要素の型が
     /// 1 つに揃うときの `list[T]`、タプルは `tuple[..]`、`dict` はキーと値の型がそれぞれ揃うときの `dict[K, V]`。空の容器は決めない。
     fn container_literal_ty(&self, kind: i32, parts: &[&Expr]) -> Option<T> {
         let tys: Vec<T> = parts.iter().map(|e| self.tagged_part_ty(e)).collect::<Option<_>>()?;
@@ -257,8 +257,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `object.attr = <容器のリテラル>`（[`Self::tagged_container_parts`]・object_memory_plan.md 3-21 の ⅻ）。部分を先に評価し（VM と同じく
-    /// 受け手より前）、親の欄へ書けるなら、実行時の表の `CB_TAGGED_OF` が部分から容器を作って一時の 16 バイトへ置き、生成コードが欄の前の値と
-    /// 入れ替える（前の値は `@_ar_tagged_drop` で捨てる）。リテラルの `str` は `@_ar_str_lit_into` で一時の置き場へ置いて渡す（容器へ移る）。
+    /// 受け手より前）、親のエントリへ書けるなら、実行時の表の `CB_TAGGED_OF` が部分から容器を作って一時の 16 バイトへ置き、生成コードがエントリの前の値と
+    /// 入れ替える（前の値は `@_ar_tagged_drop` で捨てる）。リテラルの `str` は `@_ar_str_lit_into` で一時領域へ置いて渡す（容器へ移る）。
     /// 部分が全部数の `list[float]` / `list[int]` は、表の代わりに生成コードが `@_ar_list_new` で作って書く（3-23 の ⅴ）。
     /// 書けなければ今までの道（評価済みの部分からハンドルの容器を作り、今までの格納）。
     #[allow(clippy::too_many_arguments)]
@@ -318,7 +318,7 @@ impl<'a> GenCtx<'a> {
             self.emit_tagged_of(&out, (kind, elem), &kas, &bput, &bdone);
         }
 
-        // 作った値と欄の前の値を入れ替える（16 バイトは札どおりの参照を欄へ移す）
+        // 作った値とスロットの前の値を入れ替える（16 バイトはタグどおりの参照をスロットへ移す）
         self.start_block(&bput);
         let (ob, t, b, tp, bp, old_t, old_b, held) = (
             self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg(),
@@ -384,7 +384,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 数の部分 `kas`（値は `i64` か `double` のビット・全部が並びの種類 `elem` の数）から、数の並びの `list` を `@_ar_list_new`（容量は
-    /// 部分の数）で作って要素と長さを書き、札 `LIST` とポインタを 16 バイト `out` へ置いて `bput` へ進む。作れなければ（誤りが積まれている）`bdone`
+    /// 部分の数）で作って要素と長さを書き、タグ `LIST` とポインタを 16 バイト `out` へ置いて `bput` へ進む。作れなければ（誤りが積まれている）`bdone`
     /// （3-23 の ⅴ・`CB_TAGGED_OF` の `ListData::packed` と同じ値: 要素が全部入るので数の並び・容量は部分の数）。
     fn emit_num_list_into(&mut self, out: &str, elem: crate::ast::ListElemKind, kas: &[(i64, String)], bput: &str, bdone: &str) {
         use crate::interpreter::value::list_block;
@@ -448,8 +448,8 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 速い道の書き込み（[`Self::emit_child_move_paths`] の札つきの欄）: ブロック `p` の `offset` の札つきの欄の前の札と中身を読み、札 `t` と
-    /// ポインタ `blk` を書き、一時の置き場 `tmp` を空にし（参照は欄へ移した）、前の値がポインタか箱（札が `BOOL` より大きい）なら
+    /// 速い道の書き込み（[`Self::emit_child_move_paths`] のタグ付きのスロット）: ブロック `p` の `offset` のタグ付きのスロットの前のタグと中身を読み、タグ `t` と
+    /// ポインタ `blk` を書き、一時領域 `tmp` を空にし（参照はスロットへ移した）、前の値がポインタかボックス（タグが `BOOL` より大きい）なら
     /// `@_ar_tagged_drop` で捨てる（新しい値を置いてから捨てる・3-21 の ⅷ と同じ）。
     pub(super) fn emit_tagged_swap(&mut self, p: &str, offset: usize, blk: &str, t: u64, tmp: &str) {
         let (tp, bp, old_t, old_b, bi, held) =

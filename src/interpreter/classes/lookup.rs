@@ -62,7 +62,7 @@ impl Interpreter {
     /// 参照の数（評価済みの引数の並びの 1 個など）。
     ///
     /// 誰とも共有していない値（[`Self::is_unshared`]・作りたての `Vec3(...)` など）は写さずにそのまま渡す
-    /// （copy_alloc_speed_plan.md 2-2）。写しと同じ印になるよう、フリーズはその場で解く（[`Self::unfreeze_in_place`]）。
+    /// （copy_alloc_speed_plan.md 2-2）。コピーと同じフラグになるよう、フリーズはその場で解く（[`Self::unfreeze_in_place`]）。
     /// ⚠ `__copy__` を持つクラスの値は今までどおり `__copy__` を呼ぶ（利用者のコードが走る）。
     /// ⚠⚠ `held` を多く数えると、持ち主のいる値を写さずに渡してしまう（`let` の仮引数が外から書き換わる）。
     ///   確かに数えられる分だけを渡すこと。少なく数えるのは安全（写すだけ）。
@@ -87,7 +87,7 @@ impl Interpreter {
         match val {
             Value::Instance(rc) => {
                 // ⚠ 以前は `lookup_method_in_class` が候補の `Vec` を写していた（呼び出しのたびに確保・6-3）。
-                //   その後も名前で引いていた（`contains_key`）のを、クラスごとの印にした（7-1）
+                //   その後も名前で引いていた（`contains_key`）のを、クラスごとのフラグにした（7-1）
                 rc.borrow().class().has_copy_method()
             }
             _ => false,
@@ -96,7 +96,7 @@ impl Interpreter {
 
     /// [`Self::copy_value`] の本体（診断 `copy_stats` に数えない。利用者が書いた `x.copy()` は別の種類として数える）。
     pub(crate) fn copy_value_uncounted(&mut self, val: Value) -> Result<Value, String> {
-        // `__copy__` を持たないクラス（ほとんど）は名前で引かない（クラスごとの印・7-1）
+        // `__copy__` を持たないクラス（ほとんど）は名前で引かない（クラスごとのフラグ・7-1）
         let hooked = match &val {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();

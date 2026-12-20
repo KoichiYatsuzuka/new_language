@@ -1,8 +1,8 @@
-# owned_obj_list_module.ar — インスタンスの並び（`list[C]`）の欄をポインタで読み書きする（object_memory_plan.md 3-11 の ⅴ）。
+# owned_obj_list_module.ar — インスタンスの並び（`list[C]`）のスロットをポインタで読み書きする（object_memory_plan.md 3-11 の ⅴ）。
 # gate/ffi/owned_obj_list.ar が読む
 #
-# `len(x.f)` と `x.f[i].a` / `x.f[i].a = v`（`a` は要素のクラスの数のフィールド・添字は何も起こさない `int` の式）は、欄のポインタから並びの頭を
-# 読み、要素のブロックから直接読み書きする。外れた道（範囲の外・欄が空・要素を借りている）は今までどおり。
+# `len(x.f)` と `x.f[i].a` / `x.f[i].a = v`（`a` は要素のクラスの数のフィールド・添字は何も起こさない `int` の式）は、スロットのポインタから並びの頭を
+# 読み、要素のブロックから直接読み書きする。外れた道（範囲の外・スロットが空・要素を借りている）は今までどおり。
 
 class P:
     mut x: float
@@ -67,7 +67,7 @@ class Bag:
         self.ps[0].bump()
         return self.ps[0].n
 
-# 仮引数の欄
+# 仮引数のスロット
 fn total_n(let b: Bag) -> int:
     mut s = 0
     mut i = 0
@@ -93,7 +93,7 @@ fn count(let b: Bag, let n: int) -> float:
         i += 1
     return acc
 
-# 作りたてのインスタンスを欄の並びへ足す（3-11 の ⅵ・容量の内なら並びへ直接書く）
+# 作りたてのインスタンスをスロットの並びへ足す（3-11 の ⅵ・容量の内なら並びへ直接書く）
 class Q:
     mut v: int
 
@@ -204,7 +204,7 @@ fn local_fail(let n: int) -> int:
         return len(xs) * 10 + xs[2].n
     return -1
 
-# 型の付かない空の `[]` を型の付いた欄へ入れると、宣言の要素の型の並びに詰める（3-11 の ⅷ）。enum の値はインスタンスでないので、
+# 型の付かない空の `[]` を型の付いたスロットへ入れると、宣言の要素の型の並びに詰める（3-11 の ⅷ）。enum の値はインスタンスでないので、
 # ポインタの並びに詰めた後で足すと `Value` の並びに広がる
 enum Color:
     RED

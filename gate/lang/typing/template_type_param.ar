@@ -14,7 +14,7 @@
 #   ⇒ `Box[str]` の `self.v = 0` や `conv[float]` の `return n`（int）は**静的エラー**になる
 #     （以前は「`T` とは突き合わせない」として通していたが、それは誤りだった）。
 #   その形は template_type_param_error.ar で確認する。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/template_type_param.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/template_type_param.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

@@ -1,6 +1,6 @@
 # module_mut_state.ar — モジュールの `mut` 変数の変更が `m.x` に映る（フェーズ10 10-11）
 #
-# ⚠ 以前は `c.count` が import した時点の写しで、`c.bump()` を何度呼んでも 0 のままだった。
+# ⚠ 以前は `c.count` が import した時点のコピーで、`c.bump()` を何度呼んでも 0 のままだった。
 #   モジュールの関数はモジュールの大域を書き換える（名前空間の分離・2026-09-26）ので、
 #   名前空間の `mut` のメンバーはモジュールの大域の**今の値**を読む。
 # ⚠ `from m import x` は import した時点の値を束縛する（Python と同じ）。後の変更は映らない。
@@ -25,7 +25,7 @@ print(c.count)                    # 0
 c.bump()
 print(c.count + c.STEP)           # 2
 
-print(count_at_import)            # 0（from import は写し）
+print(count_at_import)            # 0（from import はコピー）
 
 c.count = 10                      # mut は外から代入できる
 print(c.count)                    # 10

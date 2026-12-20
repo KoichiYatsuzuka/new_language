@@ -3,7 +3,7 @@
 # 対になる誤りの例: freeze_like_let_error.ar
 #
 # freeze x は「値の深いコピーを不変にして、x をそのコピーへ束縛し直す」。let x = <mut 変数> と同じ 1 実装
-# （Interpreter::frozen_copy）なので、値も実行時の印（不変のインスタンス・__freeze__ の呼び出し・
+# （Interpreter::frozen_copy）なので、値も実行時のフラグ（不変のインスタンス・__freeze__ の呼び出し・
 # fixed_list の切り詰め）も同じになる。
 # ⚠ 以前は 3 つの穴があった:
 #   - 関数の中の freeze がすべて NameError（VM が関数の中の変数を名前で探して見つけられなかった）

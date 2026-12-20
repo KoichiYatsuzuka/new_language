@@ -22,7 +22,7 @@ pub(super) fn arrow_side(e: PyErr) -> String {
 ///   Python の `args` を Arrow の値にしたもの（`KeyError` のキー・`OSError` の `errno` … も CPython と同じ）
 /// - Python で定義した例外（と Arrow の持たない組み込みの例外）は **CPython のオブジェクトのまま**。`except m.Err:` は
 ///   CPython の `isinstance` で、`except ValueError:` / `except Exception:` は CPython の組み込みのクラスとの `isinstance`
-///   で捕まる（`Interpreter::vm_exc_matches`）。属性（`e.args`・利用者の欄）は CPython から読む
+///   で捕まる（`Interpreter::vm_exc_matches`）。属性（`e.args`・利用者のスロット）は CPython から読む
 ///
 /// ⚠ 以前（7-24）は C# / JS と同じく `ForeignError: ValueError: bad` で、`except ValueError:` で捕まらなかった。
 pub(super) fn python_raised(e: PyErr) -> String {

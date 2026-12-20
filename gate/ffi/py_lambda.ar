@@ -1,7 +1,7 @@
 # py_lambda.ar — lambda を使う Python の関数（`sorted(key=lambda ..)`・捕捉・入れ子・既定値つき）を Arrow から呼ぶ
 #
 # lambda は CPython が実行する。Arrow へ返した lambda は CPython の呼べる物（`Any`）で、Arrow から呼べる。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_lambda.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_lambda.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

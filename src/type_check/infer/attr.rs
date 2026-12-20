@@ -258,7 +258,7 @@ impl TypeChecker {
     }
 
     /// `class_name` が 2 つ以上の基底の trait から同じ名前のフィールド `attr` を継いでいれば、その trait の名前（宣言の順）。
-    /// 実行時はそれぞれ別の欄で、無修飾の名前では引けない（`build_field_index`・open_bugs.md #43）。クラス自身のフィールドは
+    /// 実行時はそれぞれ別のスロットで、無修飾の名前では引けない（`build_field_index`・open_bugs.md #43）。クラス自身のフィールドは
     /// trait のフィールドと同じ名前にできない（パーサが止める）ので、自分の表にあれば曖昧でない。
     pub(in crate::type_check) fn ambiguous_trait_field(&self, class_name: &str, attr: &str) -> Option<Vec<String>> {
         let bases = self.registry.class_bases(class_name)?;

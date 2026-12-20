@@ -177,7 +177,7 @@ impl Interpreter {
 
     /// 式（`Expr`）を評価して `Value` を返す。各バリアントを専用メソッドに委譲する薄いディスパッチャ。
     pub fn eval(&mut self, expr: &Expr) -> Result<Value, String> {
-        // 親の型を期待する所へ入れる `new_type` の値は、値の部分を入れる（型検査の `as_base` の印・VM の `NewTypeValue` と同じ・
+        // 親の型を期待する所へ入れる `new_type` の値は、値の部分を入れる（型検査の `as_base` のフラグ・VM の `NewTypeValue` と同じ・
         // object_memory_plan.md 2-9）
         if self.annotations.has_as_base() {
             if let Some(steps) = expr.node_id().and_then(|id| self.annotations.as_base_steps(id)) {
@@ -185,7 +185,7 @@ impl Interpreter {
                 return self.new_type_value(v, steps);
             }
         }
-        // `int` を期待する所に置いた `uint` の式・算術の `uint` の被演算子は `int` にする（型検査の `uint_to_int` の印・VM の
+        // `int` を期待する所に置いた `uint` の式・算術の `uint` の被演算子は `int` にする（型検査の `uint_to_int` のフラグ・VM の
         // `UIntToInt` と同じ・open_bugs.md #1）
         if expr.node_id().is_some_and(|id| self.annotations.is_uint_to_int(id)) {
             let v = self.eval_read(expr)?;
@@ -194,7 +194,7 @@ impl Interpreter {
         self.eval_read(expr)
     }
 
-    /// 型検査が `int` へのキャストの印を付けた `uint` の式の値を `int` にする（open_bugs.md #1・2026-12-13 の利用者の決定）。
+    /// 型検査が `int` へのキャストのフラグを付けた `uint` の式の値を `int` にする（open_bugs.md #1・2026-12-13 の利用者の決定）。
     /// `int` の値はそのまま（`let u: uint = 5` は `int` の値を束縛する）。`i64` に収まらない `uint` は `OverflowError`
     /// （黙って負の数にしない）。⚠ 型検査が `uint` と見た式なので、ほかの種類の値は来ない。来たら `TypeError`。
     pub(crate) fn uint_to_int(&self, v: Value) -> Result<Value, String> {
@@ -235,7 +235,7 @@ impl Interpreter {
         }
     }
 
-    /// [`Self::eval`] の本体（`new_type` の値の部分を取り出す印を見ない）。
+    /// [`Self::eval`] の本体（`new_type` の値の部分を取り出すフラグを見ない）。
     fn eval_plain(&mut self, expr: &Expr) -> Result<Value, String> {
         // 式評価がツリーウォークで走っているかの計測（#55）。既定ビルドでは消える。
         crate::interpreter::tw_stats::record_eval();

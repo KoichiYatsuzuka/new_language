@@ -123,7 +123,7 @@ fn byref_methods_are_marked() {
     }
 }
 
-/// cs-dll: dict・set・タプル・デリゲート・型変数・他のアセンブリの型を使うメソッドだけに印が付く（2-1・5-5）。
+/// cs-dll: dict・set・タプル・デリゲート・型変数・他のアセンブリの型を使うメソッドだけにフラグが付く（2-1・5-5）。
 /// 配列・list・bytes は 5-5 から受け渡せる（数値の配列は `Ptr[T]`）。
 #[test]
 fn unsupported_methods_are_marked() {

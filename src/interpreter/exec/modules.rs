@@ -850,7 +850,7 @@ impl Interpreter {
                                 lib.get::<unsafe extern "C" fn(*const i64, i32, *mut u64) -> i64>(format!("{symbol}_tlb\0").as_bytes())
                             }
                             .map_or(0, |f| *f as usize);
-                            // 数の仮引数を数のまま受け取る入口とその印（数の仮引数を持つメソッドだけ・古い `.arc` には無い・3-24 の ⅳ）
+                            // 数の仮引数を数のまま受け取る入口とそのフラグ（数の仮引数を持つメソッドだけ・古い `.arc` には無い・3-24 の ⅳ）
                             // SAFETY: `_tlk` は `.arc` が出す `i64` の定数（`function.rs` の `raw_arg_kinds`）
                             let raw = unsafe {
                                 match (
@@ -882,7 +882,7 @@ impl Interpreter {
                 unsafe { ar_init(cb_ptr) };
             }
             // 実行時の表（object_memory_plan.md D-18・3-18）: version 5 の `.arc` の DLL が出す。前の DLL・cpp / rs の中継は出さない
-            // （実行時の表の欄を引く生成コードは version 5 からで、それより前の `.arc` は読み取りが断る）
+            // （実行時の表のエントリを引く生成コードは version 5 からで、それより前の `.arc` は読み取りが断る）
             // SAFETY: 生成コードの `@ar_init_runtime(ptr)` は表のポインタを大域に置くだけ。表はプロセスの終わりまで動かない静的な値
             if let Ok(init_rt) = unsafe {
                 lib.get::<unsafe extern "C" fn(*const crate::interpreter::native_api::ArRuntime)>(b"ar_init_runtime\0")

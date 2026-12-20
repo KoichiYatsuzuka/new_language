@@ -2,7 +2,7 @@
 //
 // 状態は命令・定数・局所変数・積み場の頂上と終わりのポインタだけで、外の関数を呼ばない（`run_normal` の中でもレジスタに乗る。
 // `Vec` の長さを命令ごとに読み書きし、容量を確かめる形〔§3.7 の 1・4〕が消える）。
-// 属性の読み出し（`GET_ATTR_L` / `GET_ATTR_L2`・4-5）は IC が当たって欄の値を写すだけで済むときだけ扱う（`write_field_light`）。
+// 属性の読み出し（`GET_ATTR_L` / `GET_ATTR_L2`・4-5）は IC が当たってスロットの値を写すだけで済むときだけ扱う（`write_field_light`）。
 // ⚠⚠ 約束: 命令を**最後までやり切るか、まったく触らずに抜ける**かのどちらか。扱えない命令・値（何かを持つ値・容量が足りない・
 //   特化の計算が `None`）に来たら、その命令の位置で抜け、呼んだ側（`run_normal`）が `exec_op` で実行する。⇒ ここでは誤りも
 //   巻き戻しも起きず、結果は `exec_op` の腕の速い道と同じ（計算は同じ関数）。
@@ -61,9 +61,9 @@ pub(super) fn starts_hot(op: &Op) -> bool {
 pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: usize, ip: usize) -> usize {
     let consts = &chunk.consts[..];
     debug_assert!(ip < code.len() && base <= buf.len());
-    // SAFETY: 欄の番号・飛び先・定数の番号はコンパイラが範囲を保証する（debug ビルドでは確かめる）。積むときは `sp < limit` を
+    // SAFETY: スロットの番号・飛び先・定数の番号はコンパイラが範囲を保証する（debug ビルドでは確かめる）。積むときは `sp < limit` を
     //   確かめる。命令列は `RETURN` / `RETURN_NIL` で終わる（ここでは扱わない）ので、扱った命令の次は命令列の中にある。
-    //   `sp` より下は初期化済みの欄で、抜けるときに長さを `sp` に合わせる
+    //   `sp` より下は初期化済みのスロットで、抜けるときに長さを `sp` に合わせる
     unsafe {
         let start = buf.as_mut_ptr();
         let locals = start.add(base);
@@ -97,7 +97,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
         loop {
             debug_assert!(ip < code_p.add(code.len()));
             match &*ip {
-                // 何も持たない値なら、取り出しても写しても同じ（欄に残った数は読まれない）
+                // 何も持たない値なら、取り出しても写しても同じ（スロットに残った数は読まれない）
                 Op::LoadLocal(s) | Op::TakeLocal(s) => {
                     let src = local!(*s);
                     if sp == limit || !is_plain(&*src) {
@@ -247,7 +247,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     copy_plain(top, sp);
                     sp = sp.add(1);
                 }
-                // 何も持たない値の深い写しはその値（`bind_copy_fast` と同じ・⚠ `copy_stats` の計測では入口を数えるので通らない）
+                // 何も持たない値のディープコピーはその値（`bind_copy_fast` と同じ・⚠ `copy_stats` の計測では入口を数えるので通らない）
                 // `let` の束縛（`STORE_LOCAL_FREEZE_INST`）も、何も持たない値なら写すだけ（`bind_copy_fast` の速い道と同じ・3-13）
                 Op::StoreLocalDeepCopy(s) | Op::StoreLocalFreezeInstance(s) if !cfg!(feature = "copy_stats") => {
                     let dst = local!(*s);
@@ -292,7 +292,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                         },
                     }
                 }
-                // IC が当たり、欄の値を外の関数を呼ばずに写せるときだけ（`exec_op` の `GET_ATTR_L` の速い道と同じ結果・4-4）。
+                // IC が当たり、スロットの値を外の関数を呼ばずに写せるときだけ（`exec_op` の `GET_ATTR_L` の速い道と同じ結果・4-4）。
                 // ⚠ 借用は `try_borrow`（書いている途中なら抜けて、`exec_op` が同じ借用で同じ誤りにする）
                 Op::GetAttrLocal(slot, name_idx, cache_idx) => {
                     if sp == limit {
@@ -307,7 +307,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     }
                     sp = sp.add(1);
                 }
-                // `local[slot].a.b`: 両方の IC が当たり、`a` が値の箱のインスタンスのときだけ（`get_attr_local2_op` の速い道と同じ）
+                // `local[slot].a.b`: 両方の IC が当たり、`a` が値のボックスのインスタンスのときだけ（`get_attr_local2_op` の速い道と同じ）
                 Op::GetAttrLocal2(slot, a_idx, b_idx) => {
                     if sp == limit {
                         break;
@@ -354,7 +354,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                             copy_plain(val, slot);
                         }
                         // 数の並び（2-4 の ②）: 並びに入る数だけ書く（入らなければ抜けて、`exec_op` が並びを広げて書く）。
-                        // 値は何も持たないので、欄から読み出して渡し、戻ってきたら欄へ戻す
+                        // 値は何も持たないので、スロットから読み出して渡し、戻ってきたらスロットへ戻す
                         None => {
                             if !num_list_set(&mut items, i as usize, val) {
                                 break;
@@ -363,8 +363,8 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     }
                     sp = val;
                 }
-                // `local.f = v`（3-13）: IC が当たり、値の箱の欄が初期化済みで書き換えられ（欄の印もクラスの表も可変）、古い値と新しい値が
-                // 同じ種類の何も持たない値のときだけ。`store_field_checked` の確かめはどれも通る（古い値が欄の型の確かめを通っているので、
+                // `local.f = v`（3-13）: IC が当たり、値のボックスのスロットが初期化済みで書き換えられ（スロットのフラグもクラスの表も可変）、古い値と新しい値が
+                // 同じ種類の何も持たない値のときだけ。`store_field_checked` の確かめはどれも通る（古い値がスロットの型の確かめを通っているので、
                 // 同じ種類の値は同じ確かめを通る・昇格〔`int` → `float`〕は種類が変わるので抜ける）。古い値は何も持たないので捨てずに上書きする。
                 // ⚠ `copy_stats` の計測では格納を数えるので通らない
                 Op::SetAttrLocal(slot, name_idx) if !cfg!(feature = "copy_stats") => {
@@ -417,12 +417,12 @@ fn num_list_get(items: &crate::interpreter::ListData, i: usize) -> Option<Value>
     items.get(i).map(|e| e.to_value())
 }
 
-/// 数の並びの要素 `i`（範囲の内）を、欄 `val` の値（何も持たない値）に替える。並びに入らない値なら何もせず偽（呼ぶ側が抜けて、
+/// 数の並びの要素 `i`（範囲の内）を、スロット `val` の値（何も持たない値）に替える。並びに入らない値なら何もせず偽（呼ぶ側が抜けて、
 /// `exec_op` が並びを広げて書く）。速い道の腕に展開しない。
-/// SAFETY: `val` は何も持たない値の欄（読み出しても捨てずに済む）
+/// SAFETY: `val` は何も持たない値のスロット（読み出しても捨てずに済む）
 #[inline(never)]
 unsafe fn num_list_set(items: &mut crate::interpreter::ListData, i: usize, val: *mut Value) -> bool {
-    // SAFETY: 呼ぶ側の約束（何も持たない値なので、読み出して入らなければ欄へ戻す）
+    // SAFETY: 呼ぶ側の約束（何も持たない値なので、読み出して入らなければスロットへ戻す）
     match items.replace_at(i, unsafe { std::ptr::read(val) }) {
         Ok(_) => true,
         Err(v) => {

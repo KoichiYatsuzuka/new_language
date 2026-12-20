@@ -206,7 +206,7 @@ let s: str = g.f()  # CLI: 型の不一致                         拡張: 何�
   空の body で続ける。拡張は `ParseError` の診断として出す（位置は CLI が止まる位置）。
   - ⚠ 立てるのは**ドキュメント自身のパーサだけ**（`Parser::reuse_modules`）。import 先を読む子パーサが立てると、
     import 先の中の未解決の import がその子の中で控えられたまま捨てられ、黙って型が落ちる（D-4 違反）
-  - ⚠ 失敗した読み込みが残す循環検出の印（`loading`）は戻す（同じモジュールの 2 度目の import が「循環」になる）
+  - ⚠ 失敗した読み込みが残す循環検出のフラグ（`loading`）は戻す（同じモジュールの 2 度目の import が「循環」になる）
 - **モジュールの保持**（D-2）: `analyze.rs` の `ModuleStore`（エントリのディレクトリごと）。解析の前に
   `Parser::reuse_modules` で引き継ぎ、後で新しく読んだものを足す。ホストがファイルの変更を知らせたら
   （`ar_invalidate_modules`・`extension.ts` のファイルの見張り）すべて捨てる
@@ -238,7 +238,7 @@ let s: str = g.f()  # CLI: 型の不一致                         拡張: 何�
 
 ### 3-3 実装
 
-- 読めなかった import の**明示的な印** `ImportOrigin::unresolved`（拡張の `Parser::try_import` だけが立てる・CLI では常に
+- 読めなかった import の**明示的なフラグ** `ImportOrigin::unresolved`（拡張の `Parser::try_import` だけが立てる・CLI では常に
   `false`）。型検査器の拡張だけの分岐（1.1 の 3 つ）をこれに置き換えた:
   - `editor_stub_body`（body が空なら束縛を `Unresolved`）→ `origin.unresolved` のときだけ `Unresolved`。読めなかった
     モジュールは `module_member_cache` に控えない（控えると「メンバー 0 個」で閉じ、使うたびに誤りを重ねる）

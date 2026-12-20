@@ -24,7 +24,7 @@ class Node:
         self.w += d
         self.at.x += d
 
-# 周ごとに作ったローカルを受け手にする（`let self` を平たく・`mut self`・欄を持つクラスの子をたどる）
+# 周ごとに作ったローカルを受け手にする（`let self` を平たく・`mut self`・スロットを持つクラスの子をたどる）
 fn local_calls(let n: int) -> float:
     mut s = 0.0
     mut i = 0

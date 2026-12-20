@@ -8,7 +8,7 @@
 #   powershell -File examples/interop/test_modules/build_vec_math.ps1
 #
 # 出力は 1 行 1 指標の `METRIC <name> <seconds>` 形式（ab_bench_modes.ps1 が解析する）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-8）: もとは examples/interop/bench_ab_cdll.ar。合否だけを見る（速さは測らない・README 7 節）。
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-8）: もとは examples/interop/bench_ab_cdll.ar。合否だけを見る（速さは測らない・README 7 節）。
 #   大文字の名前の定数（100 以上）と 1 万以上の整数のリテラルを 100 で割って回数を減らし、時計を決まったもの
 #   （lib/fake_time.ar）にした。print は emit に置き換え、出力は最後の check_output で照らす。
 #   期待は写したときの exe の出力（4-8）。

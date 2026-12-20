@@ -1,7 +1,7 @@
-// value/sh_rc.rs — 不変の値を指す、共有中の印を持てる参照 `ShRc<T>`（object_memory_plan.md 2-10・D-1・D-2）。
+// value/sh_rc.rs — 不変の値を指す、共有中のフラグを持てる参照 `ShRc<T>`（object_memory_plan.md 2-10・D-1・D-2）。
 //
-// タプル・`frozenset`・`bytes`・スライスは作った後に中身を変えないので、借用の印は要らず、参照の数だけを持つ。以前は `Rc` で
-// 数えていたため共有中の印（D-2）を立てられず、非同期タスクと `mut` の値を共有すると、要素のタプルなどを 2 つのスレッドが同時に
+// タプル・`frozenset`・`bytes`・スライスは作った後に中身を変えないので、借用のフラグは要らず、参照の数だけを持つ。以前は `Rc` で
+// 数えていたため共有中のフラグ（D-2）を立てられず、非同期タスクと `mut` の値を共有すると、要素のタプルなどを 2 つのスレッドが同時に
 // 増減して数が壊れた（2-7 の行の「残り」）。⇒ `list` / `dict`（`coll_ref.rs`）と同じブロックにし、管理用の 8 バイトで数える:
 //
 // ```text
@@ -31,13 +31,13 @@ struct ShBlock<T> {
     data: T,
 }
 
-/// 中身の型ごとの組み込みの型記述子（D-13）と、共有中の印をたどる走査（D-2）。
+/// 中身の型ごとの組み込みの型記述子（D-13）と、共有中のフラグをたどる走査（D-2）。
 pub trait ShKind {
     /// 組み込みの型記述子（プロセスで 1 つ）。
     fn desc() -> ClassPtr;
-    /// 中の値すべてに共有中の印を立てる（`super::share_mark`）。印を新しく立てたときに 1 回だけ呼ぶ。
+    /// 中の値すべてに共有中のフラグを立てる（`super::share_mark`）。フラグを新しく立てたときに 1 回だけ呼ぶ。
     fn mark_contents(&self);
-    /// 共有中の値の最後の参照を捨てるとき、中身を捨てずに残すか（2-10 の ⅳ）。中身が印を持てない参照（ほかの所と共有する
+    /// 共有中の値の最後の参照を捨てるとき、中身を捨てずに残すか（2-10 の ⅳ）。中身がフラグを持てない参照（ほかの所と共有する
     /// AST の `Rc` など）を持つ型だけ真にする（ほかのスレッドで捨てると、その参照の数が競合する）。
     const KEEP_WHEN_SHARED: bool = false;
 }
@@ -51,7 +51,7 @@ pub trait ShKind {
 /// - [`Self::new`]: 参照の数 1 の参照を作る　`clone`（`Clone`）: 参照を 1 つ増やす（中身は写さない）
 /// - `Deref`: 中身を読む　[`Self::get_mut`]: ほかに持ち主がいないときだけ中身を書く
 /// - [`Self::ptr_eq`] / [`Self::addr`]: 同一性　[`Self::strong_count`]: 参照の数
-/// - [`Self::mark_shared`] / [`Self::is_shared`]: 共有中の印（D-2）
+/// - [`Self::mark_shared`] / [`Self::is_shared`]: 共有中のフラグ（D-2）
 ///
 /// 例:
 /// ```ignore
@@ -76,7 +76,7 @@ impl<T: ShKind> ShRc<T> {
 
     #[inline(always)]
     fn word_ptr(&self) -> *mut u64 {
-        // SAFETY: ブロックは生きている確保。欄のポインタを求めるだけ（参照は作らない）
+        // SAFETY: ブロックは生きている確保。スロットのポインタを求めるだけ（参照は作らない）
         unsafe { std::ptr::addr_of_mut!((*self.block.as_ptr()).word) }
     }
 
@@ -116,7 +116,7 @@ impl<T: ShKind> ShRc<T> {
         Some(unsafe { &mut *this.data_ptr() })
     }
 
-    /// `a` と `b` が同じ中身を指すか（`===`・写しの判定）。
+    /// `a` と `b` が同じ中身を指すか（`===`・コピーの判定）。
     #[inline]
     pub fn ptr_eq(a: &Self, b: &Self) -> bool {
         a.block == b.block

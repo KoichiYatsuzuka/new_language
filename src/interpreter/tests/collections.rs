@@ -381,7 +381,7 @@ fn test_dict_and_generator_dunder_iter() {
     assert_str(run_get(src, "k1"), "b");
     assert_str(run_get(src, "k2"), "a");
     assert!(matches!(run_get(src, "first"), Value::Int(1)));
-    // 写しではないので、`same` で 1 つ進めると `g` の次は 2。
+    // コピーではないので、`same` で 1 つ進めると `g` の次は 2。
     assert!(matches!(run_get(src, "second"), Value::Int(2)));
 }
 
@@ -389,7 +389,7 @@ fn test_dict_and_generator_dunder_iter() {
 // dict(...)（python_builtins_plan.md のタスク 3-1）
 // ---------------------------------------------------------------------------
 
-/// CPython の dict の作り方（空・写し・組の列・キーワード引数）。
+/// CPython の dict の作り方（空・コピー・組の列・キーワード引数）。
 #[test]
 fn test_dict_constructor_follows_cpython() {
     let src = concat!(

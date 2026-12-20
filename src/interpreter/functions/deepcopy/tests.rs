@@ -51,7 +51,7 @@ fn shared_values_are_found_everywhere() {
             list(vec![list(vec![dict(Value::Int(1), shared())])]),
         ] {
             assert!(!Interpreter::is_unshared(&v, 1), "{v:?}");
-            // 写しは共有していない
+            // コピーは共有していない
             assert!(Interpreter::is_unshared(&Interpreter::deep_copy_value(v.clone()), 1), "{v:?}");
         }
     }
@@ -88,7 +88,7 @@ fn the_walk_reports_instances() {
     assert!(walk(&instance(1)) && !walk(&Value::Int(1)) && !walk(&Value::str("a")));
 }
 
-/// Python の物: 容器の中にあれば見つける。インスタンスの欄の中は見ない（束縛してよく、写しもしない・
+/// Python の物: 容器の中にあれば見つける。インスタンスのスロットの中は見ない（束縛してよく、コピーもしない・
 /// `contains_python_object` と同じ範囲）。`NO_PYTHON` でなければ（`mut` の束縛など）どこにあってもよい。
 #[cfg(feature = "native")]
 #[test]
@@ -118,7 +118,7 @@ fn python_objects_are_found_in_containers_but_not_in_fields() {
     assert!(!walk(&py));
 }
 
-/// 写さずにフリーズを解いた値は、フリーズを解いた写し（`deep_copy_unfrozen`）と同じ印になる（辞書のキーと値も）。
+/// 写さずにフリーズを解いた値は、フリーズを解いたコピー（`deep_copy_unfrozen`）と同じフラグになる（辞書のキーと値も）。
 #[test]
 fn unfreezing_in_place_matches_the_unfrozen_copy() {
     fn frozen_marks(v: &Value, out: &mut Vec<bool>) {

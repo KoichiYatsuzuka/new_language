@@ -5,7 +5,7 @@
 
 
 class AppError(Exception):
-    """Python で定義した例外（利用者の欄を持つ）。"""
+    """Python で定義した例外（利用者のフィールドを持つ）。"""
 
     def __init__(self, message: str, code: int) -> None:
         super().__init__(message)

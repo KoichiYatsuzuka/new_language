@@ -4,7 +4,7 @@
 #
 # ⚠ 以前は型検査だけが `r` を中の値の型（`T` / `E`）に絞り、実行時は `Ok(..)` / `Err(..)` のままだったので、
 #   `r + 1` が型検査を通って `TypeError: unsupported operand types for `Add`: Ok and int` になった。
-#   今は絞り込んだ分岐の中の `r` の読みが中の値を取り出す（型検査が読みに印を付け、VM は `ResultInner`）。
+#   今は絞り込んだ分岐の中の `r` の読みが中の値を取り出す（型検査が読みにフラグを付け、VM は `ResultInner`）。
 
 from ...lib.check import check_eq
 

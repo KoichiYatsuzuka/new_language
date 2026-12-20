@@ -1,7 +1,7 @@
 # rs_unsupported_signature_error.ar — 今の Arrow から呼べない Rust の関数・メソッドは静的エラー（負例・2-5）
 #
 # 以前はこうした関数・メソッドは import 時に**黙って消え**、使うと「そんな名前は無い」という誤りになっていた
-# （型スタブにも載らないので理由が分からない）。今は理由を書いた印を付けて型スタブに載せ、使った箇所を
+# （型スタブにも載らないので理由が分からない）。今は理由を書いたフラグを付けて型スタブに載せ、使った箇所を
 # 静的エラーにする（`TypeErrorKind::FfiUnsupported`）。
 # ⚠ 5-4 から `Vec<String>`・数値の slice・`Vec<u8>` の引数は受け渡せる（rs_collections.ar）。
 #
@@ -9,7 +9,7 @@
 # `self` を消費するメソッド。どれも実行前に止まる。
 #
 # 実行には cargo が要る（rs_crates/ffi_probe_rs）。対になる正例: rs_values.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/rs_unsupported_signature_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/rs_unsupported_signature_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[rs] ffi_probe_rs as fp

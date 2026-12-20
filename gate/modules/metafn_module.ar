@@ -11,7 +11,7 @@
 #   下の 2 行目の import は展開済みの本体を使い回すので、"greeting_macros loaded" は 1 回だけ出る。
 # ⚠ メタ関数を使うモジュールは**最上位で** import する（関数の中の import の本体は展開されない）。
 # ⚠ 使われるモジュールは `meta_modules/greeting_macros.ar`。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/metafn_module.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/metafn_module.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

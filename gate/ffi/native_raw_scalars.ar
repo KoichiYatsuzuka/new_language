@@ -5,7 +5,7 @@
 #   2. cargo run --release -- examples/interop/native_raw_scalars.ar
 #
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/native_raw_scalars.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/native_raw_scalars.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 
@@ -16,7 +16,7 @@ fn check(let label: str, let ok: bool) -> None:
         raise ValueError(label + ": unexpected value")
     emit([str(label + " OK")])
 
-# インタープリタから（`_tl` の境界で箱を開け・箱に入れる）: 32 ビットを超える値と負の数
+# インタープリタから（`_tl` の境界でボックスを開け・ボックスに入れる）: 32 ビットを超える値と負の数
 check("int through the boundary", m.mul_add(3000000000, 7, -5) == 20999999995)
 check("float through the boundary", m.hypot2(1.5, -2.0) == 6.25)
 mut acc = m.Acc(10, 0.5)

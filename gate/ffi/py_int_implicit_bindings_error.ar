@@ -3,7 +3,7 @@
 # 正しい形は py_int_implicit_bindings.ar（`for mut f in ..` / `[.. for mut f in ..]` / `except E as mut e`）。
 # 型で Python の物と分かるので、どれも実行する前に止まる。型が分からないときは実行時の誤り
 # （py_int_implicit_bindings_runtime_error.ar）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_implicit_bindings_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_implicit_bindings_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] py_int_implicit_bindings as pb

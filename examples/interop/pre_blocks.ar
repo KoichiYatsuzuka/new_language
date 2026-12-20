@@ -4,7 +4,7 @@
 #   1. cargo run --release -- --compile examples/interop/test_modules/pre_blocks_module.ar
 #   2. cargo run --release -- examples/interop/pre_blocks.ar
 #
-# 呼ばれる側は、渡されたポインタで `self.v` / `self.w` の置き場を始める。確かめること:
+# 呼ばれる側は、渡されたポインタで `self.v` / `self.w` の領域を始める。確かめること:
 #   - 渡したポインタで読み書きする（2 つのポインタを受け取るメソッド）
 #   - 引数の評価が `self.v` を差し替えたら、呼ばれる側は新しい子を使う
 #   - 呼ばれる側が `self.v` を差し替えたら、呼ぶ側はその後で新しい子を読む

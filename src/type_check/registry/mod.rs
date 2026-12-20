@@ -28,7 +28,7 @@ pub(super) struct TypeRegistry {
     /// クラスメソッドのシグネチャ。キー: クラス名 → (メソッド名 → 候補)。
     class_method_sigs: HashMap<String, HashMap<String, Vec<FnSig>>>,
     /// 今の Arrow から正しく呼べない外部言語のメソッド（C# のスタブ・ffi_value_exchange_plan.md 2-1）。
-    /// キー: クラス名 → (メソッド名 → (何のメソッドか・理由))。型スタブの印（`ffi_unsupported_reason`）から集める。
+    /// キー: クラス名 → (メソッド名 → (何のメソッドか・理由))。型スタブのフラグ（`ffi_unsupported_reason`）から集める。
     class_method_ffi_unsupported: HashMap<String, HashMap<String, (&'static str, String)>>,
     /// トレイトメソッドのシグネチャ（Intersection 適合チェックで使用）。
     trait_method_sigs: HashMap<String, HashMap<String, Vec<FnSig>>>,
@@ -88,7 +88,7 @@ pub(super) struct TypeRegistry {
     /// プロトコル定義。プロトコル名 → `ProtocolInfo`。
     known_protocols: HashMap<String, ProtocolInfo>,
     /// Python のクラスの家（宣言したモジュールで修飾した名前・登録した名前 → 家・pandas_import_plan.md の 6-12）。
-    /// よそのモジュールから写したクラスは印（`PY_HOME_MARK`）の家、そのモジュールが宣言したクラスは自分の名前。
+    /// よそのモジュールから写したクラスはフラグ（`PY_HOME_MARK`）の家、そのモジュールが宣言したクラスは自分の名前。
     py_class_home: HashMap<String, String>,
     /// 同じ家のクラスの代表（登録した名前・家 → 代表の名前・6-12）。`build` が作り、[`Self::resolve`] が最後に引く。代表は家の名前で
     /// 登録したもの（その家のモジュールをプログラムが import した）、無ければ最初に登録した写し。
@@ -117,7 +117,7 @@ pub(super) struct TypeRegistry {
     ///
     /// ⚠⚠ モジュール（Arrow のソース・`import[py]` で変換した Python のソース）で宣言したクラス・関数などは
     ///   `tags.Tag` の名前で登録する（どの `lang` が対象かは `builder::names_types_by_module`）
-    ///   （収集パスが本体を書き換えた写しを読む・`builder::qualify_module_body`）。以前は素の名前で
+    ///   （収集パスが本体を書き換えたコピーを読む・`builder::qualify_module_body`）。以前は素の名前で
     ///   登録していたので、メインと同名のクラスがあると混ざった（`t.Tag(1).who()` がメインの `Tag` の
     ///   `who` の型を返していた・実測）。
     ///   素の名前・別名から修飾名へは、今の文脈の表で引き直す（[`Self::resolve`]）:

@@ -3,14 +3,14 @@
 // インスタンスは 1 回の確保に置く（2-2・D-14）:
 //
 // ```text
-// [接頭部 InstanceData（インタープリタだけが使う: Rc<ClassValue>・ブロックのポインタ・8 バイト単位の数・欄の数）]
+// [接頭部 InstanceData（インタープリタだけが使う: Rc<ClassValue>・ブロックのポインタ・8 バイト単位の数・スロットの数）]
 // [ブロック: バイト 0〜7 = 管理用の 8 バイト（D-1）・バイト 8〜15 = クラスの型記述子のポインタ・バイト 16〜23 = flags・バイト 24〜 = フィールド（instance::block）]
 //
-// フィールドは、raw レイアウトのクラスなら C の並びの数、ほかのクラスなら欄（`FieldSlot` = `Option<(Value, bool)>`・40 バイト）の
+// フィールドは、raw レイアウトのクラスなら C の並びの数、ほかのクラスならスロット（`FieldSlot` = `Option<(Value, bool)>`・40 バイト）の
 // 並び（2-3。型ごとに縮めるのは 2-6）。
 // ```
 //
-// `InstRef` はブロックの先頭へのポインタを持つ。参照の数と借用の印はバイト 0〜7（D-1）:
+// `InstRef` はブロックの先頭へのポインタを持つ。参照の数と借用のフラグはバイト 0〜7（D-1）:
 //
 // ```text
 // bit 63      書くために借りている
@@ -19,11 +19,11 @@
 // bit 0〜47   参照の数
 // ```
 //
-// ⚠ 以前（1-1〜2-1）は `Rc<RefCell<InstanceData>>` で、確保が 2 回（`Rc` の箱とブロック）だった。弱い参照は無い（D-3）。
+// ⚠ 以前（1-1〜2-1）は `Rc<RefCell<InstanceData>>` で、確保が 2 回（`Rc` のボックスとブロック）だった。弱い参照は無い（D-3）。
 // ⚠ 参照の数・借用の増減は原子的でない命令（`Rc` / `RefCell` と同じ）。非同期タスクと `mut` の値を共有すると競合しうるのは
 //   以前からの不具合で、共有中の bit（2-7）で直す。⇒ `InstRef` は `Send` / `Sync` でない（中の生のポインタ）。
 // ⚠ バイト 0〜7 は**この型だけが読み書きする**。`InstanceData` のメソッドはバイト 8 から先しか触らない（バイト 0〜7 を覆う参照を作らない:
-//   借用の印の書き換えと重なる）。
+//   借用のフラグの書き換えと重なる）。
 
 use std::marker::PhantomData;
 use std::ptr::NonNull;
@@ -49,7 +49,7 @@ pub(crate) mod mgmt {
     pub const READ_MASK: u64 = 0x3FFF << 48;
     /// 参照の数の bit。
     pub const COUNT: u64 = (1 << 48) - 1;
-    /// 放したブロックの管理用の 8 バイトに書く印（object_memory_plan.md 3-8・`crate::obj_census::POISON_ON` のビルドだけ）。参照の数が 0 なので、
+    /// 放したブロックの管理用の 8 バイトに書くフラグ（object_memory_plan.md 3-8・`crate::obj_census::POISON_ON` のビルドだけ）。参照の数が 0 なので、
     /// 生きているブロックの 8 バイトとは重ならない（[`inc`] / [`dec_is_last`] が参照の数 0 を見たら止める）。
     pub const POISON: u64 = 0x0BAD << 48;
     const _: () = assert!(POISON & COUNT == 0 && POISON & (WRITE | SHARED) == 0, "the poison word has no count and no flag");
@@ -286,7 +286,7 @@ impl std::fmt::Display for InstBorrowError {
 /// - [`Self::new`]: 作りたてのインスタンス（[`NewInstance`]）を共有できる参照にする
 /// - `borrow` / `borrow_mut` / `try_borrow` / `try_borrow_mut` / `try_borrow_unguarded`: 中身を読む・書くために借りる
 /// - `ptr_eq` / `addr`: 同一性（同じインスタンスか・同一性の鍵）
-/// - `strong_count`: 参照の数（写しを省けるかの判定 `is_unshared` が使う）
+/// - `strong_count`: 参照の数（コピーを省けるかの判定 `is_unshared` が使う）
 /// - [`Self::block_ptr`]: ブロックのポインタ（生成コードへ渡す）
 /// - `clone`（`Clone`）: 参照を 1 つ増やす（インスタンスは写さない）
 ///
@@ -299,7 +299,7 @@ impl std::fmt::Display for InstBorrowError {
 /// ```
 ///
 /// ⚠ `repr(transparent)`: 並びはブロックのポインタ 8 バイト（`*mut u64`）と同じ。`Vec<InstRef>` の中身はブロックのポインタの並びとして生成コードへ
-/// 渡し、`Value::Instance` の中の `InstRef` の欄へ生成コードがブロックのポインタを書く（ループ変数の留め置きの欄・object_memory_plan.md
+/// 渡し、`Value::Instance` の中の `InstRef` のスロットへ生成コードがブロックのポインタを書く（ループ変数の留め置きのスロット・object_memory_plan.md
 /// 3-1 の ⅱ の ⑤）。
 #[repr(transparent)]
 pub struct InstRef {
@@ -307,7 +307,7 @@ pub struct InstRef {
     _not_send: PhantomData<*mut InstanceData>,
 }
 
-/// 作りたてのインスタンス（誰とも共有していない）。`InstanceData` として読み書きでき（借用の印を立てない）、
+/// 作りたてのインスタンス（誰とも共有していない）。`InstanceData` として読み書きでき（借用のフラグを立てない）、
 /// [`InstRef::new`] で共有できる参照になる。`InstanceData::new_empty` / `from_c_bytes` / `copy_of` が作る。
 ///
 /// メンバー:
@@ -326,11 +326,11 @@ impl InstRef {
     ///
     /// - `class`: 接頭部のクラス
     /// - `words`: ブロックの8 バイト単位の数（`block::HEAD_WORDS` 以上）
-    /// - `slots`: ブロックの中の欄（`Value`）の数（raw レイアウトのクラスは 0）
-    /// - `ext`: 接頭部の前に置く bit の並びの8 バイト単位の数（可変の印・48 番目から先の初期化の印・2-6 の ⅱ。0 で埋めてある）
-    /// - `init`: ブロックの先頭へのポインタを受け取り、バイト 8 から先を書く。先頭の 8 バイト（と、欄の無いクラスの raw フィールド）は 0 で埋めてある。
-    ///   ⚠ 欄の 8 バイトは埋めない（object_memory_plan.md 3-7）: 初期化の印の無い欄は誰も読まない（捨てる・写す・読むのはどれも印のある欄
-    ///   だけ）。値を置いた欄は、初期化の印も立てること
+    /// - `slots`: ブロックの中のスロット（`Value`）の数（raw レイアウトのクラスは 0）
+    /// - `ext`: 接頭部の前に置く bit の並びの8 バイト単位の数（可変のフラグ・48 番目から先の初期化のフラグ・2-6 の ⅱ。0 で埋めてある）
+    /// - `init`: ブロックの先頭へのポインタを受け取り、バイト 8 から先を書く。先頭の 8 バイト（と、スロットの無いクラスの raw フィールド）は 0 で埋めてある。
+    ///   ⚠ スロットの 8 バイトは埋めない（object_memory_plan.md 3-7）: 初期化のフラグの無いスロットは誰も読まない（捨てる・写す・読むのはどれもフラグのあるスロット
+    ///   だけ）。値を置いたスロットは、初期化のフラグも立てること
     pub(super) fn alloc(
         class: Option<std::rc::Rc<super::ClassValue>>,
         desc: super::ClassPtr,
@@ -342,15 +342,15 @@ impl InstRef {
         assert!(words >= super::block::HEAD_WORDS, "an instance block has at least the head words");
         let layout = Self::layout(ext, words);
         // SAFETY: 大きさは 0 でない（接頭部がある）
-        // ⚠ 0 で埋める確保（`alloc_zeroed`）にしない: 欄の 8 バイトまで埋めると、k5（インスタンスを作るだけの区間）が 3% 遅い（3-7）
+        // ⚠ 0 で埋める確保（`alloc_zeroed`）にしない: スロットの 8 バイトまで埋めると、k5（インスタンスを作るだけの区間）が 3% 遅い（3-7）
         let base = unsafe { std::alloc::alloc(layout) };
         if base.is_null() {
             std::alloc::handle_alloc_error(layout);
         }
         // SAFETY: 確保した領域の中（bit の並び・接頭部の直後・8 バイト境界）
         let block = unsafe { NonNull::new_unchecked(base.add(ext * 8 + PREFIX).cast::<u64>()) };
-        // bit の並びと先頭の 8 バイトは 0 から。欄の無いクラス（raw レイアウト）は raw フィールドも 0 から（C の構造体の読まれていない
-        // フィールドも 0 で渡す）。欄の 8 バイトは埋めない（上の doc）
+        // bit の並びと先頭の 8 バイトは 0 から。スロットの無いクラス（raw レイアウト）は raw フィールドも 0 から（C の構造体の読まれていない
+        // フィールドも 0 で渡す）。スロットの 8 バイトは埋めない（上の doc）
         let zeroed_words = if slots > 0 { super::block::HEAD_WORDS } else { words };
         // SAFETY: どちらも確保した領域の中
         unsafe {
@@ -371,7 +371,7 @@ impl InstRef {
         NewInstance(InstRef { block, _not_send: PhantomData })
     }
 
-    /// 最後の参照を捨てるときの、接頭部の中身（クラス・欄の値〔`InstanceData` の `Drop`〕）を捨てて確保を返す道。
+    /// 最後の参照を捨てるときの、接頭部の中身（クラス・スロットの値〔`InstanceData` の `Drop`〕）を捨てて確保を返す道。
     /// ⚠ 呼ぶ所に展開させない（`Rc` の `drop_slow` と同じ）。展開すると `Value` を捨てる所すべてに値の解放が入り、VM の
     ///   実行の環が太る（2-2 の初めの形で、VM の k1・k3 が 5〜8% 遅くなった）。
     ///
@@ -387,7 +387,7 @@ impl InstRef {
             let (words, ext) = ((*prefix).words(), (*prefix).ext_words());
             std::ptr::drop_in_place(prefix);
             crate::obj_census::freed(crate::obj_census::ObjKind::Instance);
-            // 放したブロックの印（3-8）。feature のビルドは確保を返さない（印をアロケータに上書きさせない・`QUARANTINE`）
+            // 放したブロックのフラグ（3-8）。feature のビルドは確保を返さない（フラグをアロケータに上書きさせない・`QUARANTINE`）
             if crate::obj_census::POISON_ON {
                 self.block.as_ptr().write(mgmt::POISON);
             }
@@ -417,13 +417,13 @@ impl InstRef {
 
     /// 共有中の bit を立てる（D-2・2-7）。新しく立てたら真。
     /// 立てる前に、クラスをほかのスレッドが引けるようにする（object_memory_plan.md 2-10・`thread_classes`: 共有中のインスタンスの
-    /// クラスは、使うスレッドの写しを引く）。
+    /// クラスは、使うスレッドのコピーを引く）。
     #[inline]
     pub(crate) fn mark_shared(&self) -> bool {
         if self.word() & mgmt::SHARED != 0 {
             return false;
         }
-        // SAFETY: まだ共有中でないので、このスレッドだけが持つ。クラスの欄は作った後に書かない
+        // SAFETY: まだ共有中でないので、このスレッドだけが持つ。クラスのスロットは作った後に書かない
         let class = unsafe { InstanceData::own_class_of(self.prefix()) };
         super::thread_classes::prepare_for_sharing(class);
         mgmt::mark(self.block.as_ptr())
@@ -495,7 +495,7 @@ impl InstRef {
         Ok(InstWriteGuard { data: self.prefix_nn(), block: self.block, _life: PhantomData })
     }
 
-    /// 借用の印を立てずに読む（`RefCell::try_borrow_unguarded` と同じ）。書くために借りている者がいれば `Err`。
+    /// 借用のフラグを立てずに読む（`RefCell::try_borrow_unguarded` と同じ）。書くために借りている者がいれば `Err`。
     ///
     /// # Safety
     /// 返した参照を使い終わるまで、誰もこのインスタンスを書くために借りないこと。
@@ -584,12 +584,12 @@ impl InstRef {
         p
     }
 
-    /// 参照の数を数えない写し（同じブロックを指す）。捨てても参照の数を減らさない（`ManuallyDrop`）。
-    /// ネイティブのループ変数の留め置きの欄（`native_api::arena_store`・object_memory_plan.md 3-1 の ⅱ の ⑤）が、要素を
+    /// 参照の数を数えないコピー（同じブロックを指す）。捨てても参照の数を減らさない（`ManuallyDrop`）。
+    /// ネイティブのループ変数の留め置きのスロット（`native_api::arena_store`・object_memory_plan.md 3-1 の ⅱ の ⑤）が、要素を
     /// 持つ並びに生かしてもらいながら要素を指すのに使う。
     ///
     /// # Safety
-    /// 写しを使う間、`self` の指すインスタンスをほかの参照が生かしていること。写しを `ManuallyDrop` から出して捨てないこと。
+    /// コピーを使う間、`self` の指すインスタンスをほかの参照が生かしていること。コピーを `ManuallyDrop` から出して捨てないこと。
     ///
     /// 例: `let a = unsafe { r.alias_unowned() };`
     // 使うのはネイティブのコールバックだけ（評価コアのビルドでは使わない）
@@ -599,7 +599,7 @@ impl InstRef {
         std::mem::ManuallyDrop::new(InstRef { block: self.block, _not_send: PhantomData })
     }
 
-    /// `a` と `b` が同じインスタンスを指すか（`===`・写しの判定）。
+    /// `a` と `b` が同じインスタンスを指すか（`===`・コピーの判定）。
     ///
     /// 例: `if InstRef::ptr_eq(&a, &b) { .. }`
     #[inline]
@@ -705,7 +705,7 @@ impl Drop for InstReadGuard<'_> {
     }
 }
 
-/// 書くための借用（`std::cell::RefMut` に当たる）。捨てると書きの印を下ろす。ポインタを持つ理由は [`InstReadGuard`] と同じ。
+/// 書くための借用（`std::cell::RefMut` に当たる）。捨てると書きのフラグを下ろす。ポインタを持つ理由は [`InstReadGuard`] と同じ。
 pub struct InstWriteGuard<'a> {
     data: NonNull<InstanceData>,
     block: NonNull<u64>,
@@ -716,7 +716,7 @@ impl std::ops::Deref for InstWriteGuard<'_> {
     type Target = InstanceData;
     #[inline(always)]
     fn deref(&self) -> &InstanceData {
-        // SAFETY: 書きの印を立ててあるので、ほかに借りている者はいない
+        // SAFETY: 書きのフラグを立ててあるので、ほかに借りている者はいない
         unsafe { self.data.as_ref() }
     }
 }
@@ -730,12 +730,12 @@ impl std::ops::DerefMut for InstWriteGuard<'_> {
 }
 
 impl InstWriteGuard<'_> {
-    /// 共有中（D-2・2-7）のインスタンスの書く借用を返す: フィールドの値すべてに共有中の印を立ててから書きの印を下ろす（書いた
+    /// 共有中（D-2・2-7）のインスタンスの書く借用を返す: フィールドの値すべてに共有中のフラグを立ててから書きのフラグを下ろす（書いた
     /// 値が共有中の値から届くようになった）。フィールドの数だけなので、何を書いたかは覚えない。
     #[cold]
     #[inline(never)]
     fn end_write_shared(&mut self) {
-        // SAFETY: まだ書きの印を立ててある
+        // SAFETY: まだ書きのフラグを立ててある
         super::share_mark::mark_inst_contents(unsafe { self.data.as_ref() });
         mgmt::end_write(self.block.as_ptr());
     }

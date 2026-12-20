@@ -4,7 +4,7 @@
 #
 # ⚠ 型の合成を展開時に `dict[k, v]` / `tuple[a, b]` と書くために足した構文（設計書 D23・タスク 4-2）。
 #   以前は `,` で `expected ']'` の構文エラーだった。実行時の値にも同じく効く。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/tuple_subscript.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/tuple_subscript.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

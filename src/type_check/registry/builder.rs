@@ -65,7 +65,7 @@ pub(in crate::type_check) struct TypeRegistryBuilder {
 
 /// モジュールの本体を、**宣言を `tags.X` の名前にした写し**にする（フェーズ10 10-8）。
 ///
-/// ⚠⚠ 収集パスが読むためだけの写し（実行時と型検査の本体の検査は元の AST を使う）。
+/// ⚠⚠ 収集パスが読むためだけのコピー（実行時と型検査の本体の検査は元の AST を使う）。
 ///   ⇒ レジストリの登録箇所を 1 つずつ書き換えずに、モジュールの宣言が修飾名で・シグネチャや
 ///   フィールドの型も修飾名で入る。
 /// - 最上位の宣言の名前（`class` / `trait` / `protocol` / `enum` / `new_type` / `fn` / `gen`・
@@ -440,7 +440,7 @@ impl TypeRegistryBuilder {
                     //   ⇒ メンバー存在検査を黙らせる（タスク 2-4）。
                     // ⚠ 外部言語（Python）のクラスにデコレータが付いていても同じ（フェーズ10 10-16）。
                     //   デコレータは実行時にクラスを差し替えられる（`class Wrapped(cls)` を返してメンバーを足す）。
-                    // ⚠ 型スタブの印（家・6-12）はデコレータとして数えない
+                    // ⚠ 型スタブのフラグ（家・6-12）はデコレータとして数えない
                     let decorated = decorators.iter().any(|d| !crate::parser::py_stub_extract::is_py_marker_decorator(d));
                     // 本体の配置メタ関数の呼び出し（`Stmt::Expr`・open_bugs.md #29）が残っていても同じ
                     if body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. } | Stmt::Expr(_, ..)))
@@ -454,7 +454,7 @@ impl TypeRegistryBuilder {
                     // CPython で実行するモジュールのクラス（インスタンスは `Value::PyObject`・D-3）
                     if self.foreign_lang.as_deref() == Some("py") {
                         self.reg.cpython_class_names.insert(name.clone());
-                        // 家（よそから写したクラスは印の家・そのモジュールのクラスは自分の名前・6-12）
+                        // 家（よそから写したクラスはフラグの家・そのモジュールのクラスは自分の名前・6-12）
                         let home = crate::parser::py_stub_extract::py_home_of(decorators).unwrap_or(name.as_str());
                         self.reg.py_class_home.insert(name.clone(), home.to_string());
                     }
@@ -748,7 +748,7 @@ impl TypeRegistryBuilder {
         self.fn_depth -= 1;
     }
 
-    /// モジュールの本体（修飾名に書き換えた写し）を、そのモジュールの文脈で集める（10-8）。
+    /// モジュールの本体（修飾名に書き換えたコピー）を、そのモジュールの文脈で集める（10-8）。
     fn collect_in_module(&mut self, modpath: &str, idx: usize, body: &[Stmt]) {
         let prev_scope = std::mem::replace(&mut self.cur_scope, idx);
         let prev_prefix = self.module_prefix.replace(modpath.to_string());
@@ -760,7 +760,7 @@ impl TypeRegistryBuilder {
     /// ★ Python の `**kwargs` 番兵パラメータかどうか。
     ///
     /// Python の関数のスタブ（`py_stub_extract`）は `**kwargs` を Arrow の識別子にできない名前のパラメータとして出す。
-    /// これは「任意のキーワード引数を受ける」印であって**位置引数のスロットではない**ので、
+    /// これは「任意のキーワード引数を受ける」フラグであって**位置引数のスロットではない**ので、
     /// シグネチャの引数列からも必要数からも外す。
     fn is_py_kwargs_param(p: &Param) -> bool {
         p.name == crate::ast::PY_KWARGS_PARAM
@@ -964,7 +964,7 @@ impl TypeRegistryBuilder {
             }
         }
         self.reg.class_method_sigs.insert(name.to_string(), cls_methods);
-        // 今の Arrow から呼べない外部言語のメソッド（C# / Rust のスタブの印・2-1・2-5）
+        // 今の Arrow から呼べない外部言語のメソッド（C# / Rust のスタブのフラグ・2-1・2-5）
         let what = crate::type_check::ffi_kind(self.foreign_lang.as_deref().unwrap_or(""), true);
         let unsupported: HashMap<String, (&'static str, String)> = body
             .iter()

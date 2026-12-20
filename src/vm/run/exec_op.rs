@@ -1,4 +1,4 @@
-// vm/run/exec_op.rs — 1 命令の実行（`exec_op`）と、そこから呼ぶグローバルの読み出し・引数の印。
+// vm/run/exec_op.rs — 1 命令の実行（`exec_op`）と、そこから呼ぶグローバルの読み出し・引数のフラグ。
 
 use super::*;
 use crate::interpreter::ops::item_fast::{char_at, class_member_fast, contains_fast, eq_fast, item_fast, list_slice_fast, slice_bound_fast, slice_fast};
@@ -236,7 +236,7 @@ fn call_method_op<const FRAMES: bool>(
         }
     }
     // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する（pandas_import_plan.md の 4-2）
-    // 並びは置き場から取る（6-3）
+    // 並びは領域から取る（6-3）
     let mut evaled = interp.take_evaled_buf();
     evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, crate::vm::op::arg_is_mut(mut_mask, i))));
     let _disjoint = note_disjoint_args(interp, mut_mask, &evaled, *node_id);
@@ -314,8 +314,8 @@ fn call_method_kw_frames(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<
 }
 
 /// `Op::SetAttr` の本体（speed_plan.md 3-2）。値が数・文字列（`is_plain_scalar`）で IC が当たれば、一般の道（`attr_assign_ic` →
-/// `attr_assign_inner` の命中の道）と同じ確かめ（フィールドの可変性・不変のインスタンスの未初期化の欄・宣言の型）で
-/// `store_field_checked` に渡す。一般の道との違いは、格納のための写し（`copy_for_store`）を呼ばないことだけで、数・文字列は
+/// `attr_assign_inner` の命中の道）と同じ確かめ（フィールドの可変性・不変のインスタンスの未初期化のスロット・宣言の型）で
+/// `store_field_checked` に渡す。一般の道との違いは、格納のためのコピー（`copy_for_store`）を呼ばないことだけで、数・文字列は
 /// 写しても同じ値なので結果は同じ（診断の数え方も同じにする）。外れたら一般の道。
 /// ⚠ `exec_op` は `#[inline(always)]` なのでここに置く（腕に展開しない・vm-pitfalls §2）。
 #[inline(never)]
@@ -352,7 +352,7 @@ fn set_attr_local_op(
     interp.attr_assign_ic(obj, name, value, Some(cache))
 }
 
-/// `Op::ForIter` の 1 歩（`ForRange` の、数でない欄の道も同じ・speed_plan.md 3-8）: `buf[iter_idx]` の反復子を進め、要素を
+/// `Op::ForIter` の 1 歩（`ForRange` の、数でないスロットの道も同じ・speed_plan.md 3-8）: `buf[iter_idx]` の反復子を進め、要素を
 /// `buf[target_idx]` へ束縛して真、尽きたら偽。`ip` は `for` の命令の位置（暗黙の束縛の検査が引く）。
 #[inline(always)]
 fn for_iter_next(
@@ -406,7 +406,7 @@ fn for_iter_next(
     }
 }
 
-/// 反復子の手元に並んでいる次の値を、ループ変数の欄へ直接写す（speed_plan.md 3-7）。真なら 1 つ進めた。偽なら何もしていない
+/// 反復子の手元に並んでいる次の値を、ループ変数のスロットへ直接写す（speed_plan.md 3-7）。真なら 1 つ進めた。偽なら何もしていない
 /// （並んでいる値が無い・Python の物〔束縛の検査が要る〕・ほかの種類の反復子。呼ぶ側が一般の道で進める）。
 /// ⚠ `gen_next` は値をメモリ経由で返すので、書いた直後の値を待つ。
 #[inline(never)]
@@ -510,7 +510,7 @@ fn dict_items_iter(buf: &mut [Value]) -> bool {
     true
 }
 
-/// `Op::ForRangePrep` の本体（speed_plan.md 3-8）。`c` は数の欄の先頭（`base + slot`）。
+/// `Op::ForRangePrep` の本体（speed_plan.md 3-8）。`c` は数のスロットの先頭（`base + slot`）。
 #[inline(never)]
 fn for_range_prep(interp: &mut Interpreter, buf: &mut Vec<Value>, c: usize, argc: usize) -> Result<(), String> {
     let split = buf.len() - argc;
@@ -533,7 +533,7 @@ fn for_range_prep(interp: &mut Interpreter, buf: &mut Vec<Value>, c: usize, argc
     Ok(())
 }
 
-/// `Op::GetAttrLocal2`（`local[slot].a.b`）の本体（speed_plan.md 3-2）。両方の IC が当たり、`a` が値の箱に入ったインスタンスなら、
+/// `Op::GetAttrLocal2`（`local[slot].a.b`）の本体（speed_plan.md 3-2）。両方の IC が当たり、`a` が値のボックスに入ったインスタンスなら、
 /// 写さずに借用したまま `b` を読む。外れたら `GetAttrLocal(slot, a, a); GetAttr(b, b)` と同じ手順（[`get_attr_local_value`] →
 /// [`get_attr_value`]）で読む。⚠ `exec_op` は `#[inline(always)]` なのでここに置く（腕に展開しない・vm-pitfalls §2）。
 #[inline(never)]
@@ -550,7 +550,7 @@ fn get_attr_local2_op(
     buf.reserve(1);
     let n = buf.len();
     let p = buf.as_mut_ptr();
-    // SAFETY: `GetAttrLocal` の腕と同じ（`n` 番の欄は確保してあり、受け手の欄の参照と重ならない）
+    // SAFETY: `GetAttrLocal` の腕と同じ（`n` 番のスロットは確保してあり、受け手のスロットの参照と重ならない）
     let done = unsafe {
         'fast: {
             let Value::Instance(outer_rc) = &*p.add(base + slot as usize) else { break 'fast false };
@@ -571,7 +571,7 @@ fn get_attr_local2_op(
         }
     };
     if done {
-        // SAFETY: `n` 番の欄に書いた
+        // SAFETY: `n` 番のスロットに書いた
         unsafe { buf.set_len(n + 1) };
         return Ok(());
     }
@@ -656,7 +656,7 @@ fn subscript_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), St
     Ok(())
 }
 
-/// `Op::SubscriptLocal` の本体（`subscript_op` と同じ速い道 → 一般の道・speed_plan.md 3-8）。`at` は容器の欄。
+/// `Op::SubscriptLocal` の本体（`subscript_op` と同じ速い道 → 一般の道・speed_plan.md 3-8）。`at` は容器のスロット。
 /// ⚠ 腕に展開しない（リストの道だけ腕に書いた版は、ほかの命令の配置が動いて基本の演算が 4〜10% 遅くなった）。
 #[inline(never)]
 fn subscript_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
@@ -678,7 +678,7 @@ fn subscript_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize)
 }
 
 /// 文字列の 1 文字の添字（`Subscript` / `SubscriptLocal` の最初の道）。鍵は整数。決まらなければ `None`。
-/// ⚠ 結果（レジスタで返る `SharedText`）をスタックの欄へ直接書くため、[`subscript_fast`] と分けている。`Option<Value>` で合流させると、
+/// ⚠ 結果（レジスタで返る `SharedText`）をスタックのスロットへ直接書くため、[`subscript_fast`] と分けている。`Option<Value>` で合流させると、
 /// 値をスタックで組み立ててから 16 バイトずつ写し、書いた直後の値を待った（speed_plan.md 2-31・2-27 と同じ形）。
 #[inline(always)]
 fn str_char_fast(obj: &Value, key: &Value) -> Option<SharedText> {
@@ -807,7 +807,7 @@ fn subscript_slice_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<
     if let [obj, b, e, s] = &buf[top..] {
         let bounds = (slice_bound_fast(b), slice_bound_fast(e), slice_bound_fast(s));
         if let (Some(b), Some(e), Some(s)) = bounds {
-            // リストは結果の箱をスタックの欄へ直接書く（`list_slice_fast`・speed_plan.md 2-33）
+            // リストは結果のボックスをスタックのスロットへ直接書く（`list_slice_fast`・speed_plan.md 2-33）
             if let Value::List(items) = obj {
                 if let Some(rc) = list_slice_fast(items, b, e, s.unwrap_or(1)) {
                     buf.truncate(top + 1);
@@ -850,7 +850,7 @@ fn set_index_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), St
     }
 }
 
-/// `Op::SetIndexLocal` の本体（`set_index_op` と同じ速い道 → 一般の道・speed_plan.md 3-8）。`at` は容器の欄。
+/// `Op::SetIndexLocal` の本体（`set_index_op` と同じ速い道 → 一般の道・speed_plan.md 3-8）。`at` は容器のスロット。
 #[inline(never)]
 fn set_index_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
     let key = buf.pop().unwrap();
@@ -925,9 +925,9 @@ fn call_type_slow(
     Ok(())
 }
 
-/// 呼び出しに「重ならない引数」の印があれば（[`crate::vm::op::MASK_DISJOINT_INFO`]）、束縛が見られるように
+/// 呼び出しに「重ならない引数」のフラグがあれば（[`crate::vm::op::MASK_DISJOINT_INFO`]）、束縛が見られるように
 /// インタープリタへ置く（copy_alloc_speed_plan.md 4-6）。返すガードが落ちるとき（呼び出しの終わり・エラーでも）に消す。
-/// ⚠ 印は**この呼び出しの評価済みの引数の並び**（ポインタ）と対で置く。束縛は並びのポインタが同じときだけ使うので、
+/// ⚠ フラグは**この呼び出しの評価済みの引数の並び**（ポインタ）と対で置く。束縛は並びのポインタが同じときだけ使うので、
 ///   途中で走るほかの呼び出し（特殊メソッド・組み込みが呼ぶ関数）には当たらない。
 /// ⚠ `exec_op` は `#[inline(always)]` なので、ここは判定 1 つだけにして本体を外に出す。
 #[inline(always)]
@@ -950,7 +950,7 @@ fn note_disjoint_args_slow(
     evaled: &[(Option<String>, Value, bool)],
     node_id: u32,
 ) -> DisjointArgsGuard {
-    // 引数が少ない呼び出しは、コンパイラが印を `mut_mask` に詰めている（`evaled` は命令の引数そのもの・call_speed_plan.md 7-2）
+    // 引数が少ない呼び出しは、コンパイラがフラグを `mut_mask` に詰めている（`evaled` は命令の引数そのもの・call_speed_plan.md 7-2）
     let disjoint = match crate::vm::op::packed_disjoint(mut_mask, evaled.len()) {
         Some(d) => {
             debug_assert_eq!(d, interp.annotations.disjoint_args(node_id) & ((1u32 << evaled.len()) - 1), "packed disjoint_args of node {node_id}");
@@ -962,7 +962,7 @@ fn note_disjoint_args_slow(
     DisjointArgsGuard(interp as *mut Interpreter)
 }
 
-/// [`note_disjoint_args`] が置いた印を、呼び出しを抜けるときに消す。
+/// [`note_disjoint_args`] が置いたフラグを、呼び出しを抜けるときに消す。
 struct DisjointArgsGuard(*mut Interpreter);
 
 impl Drop for DisjointArgsGuard {
@@ -1211,12 +1211,12 @@ pub(super) fn exec_op<const FRAMES: bool>(
             }
             // ⚠ 関数の値（呼び出しの前の `LOAD_LOCAL f`）は積み場へ直接書く。`Value::clone` は種類ごとの腕で一時領域に
             //   値を組んでから `push` で写す形になり、書いたばかりの値を幅の違う読み込みで読み直して止まる
-            //   （call_speed_plan.md 2-4）。`buf.push(Value::Function(f))` も同じ形になるので、欄に直接書く
+            //   （call_speed_plan.md 2-4）。`buf.push(Value::Function(f))` も同じ形になるので、スロットに直接書く
             if let Value::Function(f) = &buf[base + *s as usize] {
                 let f = f.clone();
                 buf.reserve(1);
                 let n = buf.len();
-                // SAFETY: `reserve(1)` で `n` 番の欄がある。書いてから長さを伸ばす
+                // SAFETY: `reserve(1)` で `n` 番のスロットがある。書いてから長さを伸ばす
                 unsafe {
                     std::ptr::write(buf.as_mut_ptr().add(n), Value::Function(f));
                     buf.set_len(n + 1);
@@ -1280,8 +1280,8 @@ pub(super) fn exec_op<const FRAMES: bool>(
             }
         }
         // 束縛の複製は `Interpreter::bind_copy` が唯一の実装（ツリーウォーク・ネイティブと共有・1-6）。
-        // 再代入（`x = e`）も通る（open_bugs.md #75）: 古い値（欄の今の値）と照らし、`cur = cur.next`・`head = Node(i, head)` は写さない
-        // （`Interpreter::reassign_copy`）。宣言（`mut x = e`）の欄は空か前の周の値で、同じ規則でよい
+        // 再代入（`x = e`）も通る（open_bugs.md #75）: 古い値（スロットの今の値）と照らし、`cur = cur.next`・`head = Node(i, head)` は写さない
+        // （`Interpreter::reassign_copy`）。宣言（`mut x = e`）のスロットは空か前の周の値で、同じ規則でよい
         Op::StoreLocalDeepCopy(s) => {
             let v = buf.pop().unwrap();
             let slot = base + *s as usize;
@@ -1540,12 +1540,12 @@ pub(super) fn exec_op<const FRAMES: bool>(
         // IC ミス・非 public・非インスタンスのときだけ clone してフルパスへ回す。
         Op::GetAttrLocal(slot, name_idx, cache_idx) => {
             let cache = &chunk.attr_caches[*cache_idx as usize];
-            // IC が当たれば欄から積み場の次の欄へ直接写す（[`write_field`] の注意・call_speed_plan.md 4-4）
+            // IC が当たればスロットから積み場の次のスロットへ直接写す（[`write_field`] の注意・call_speed_plan.md 4-4）
             buf.reserve(1);
             let n = buf.len();
             let p = buf.as_mut_ptr();
-            // SAFETY: `reserve(1)` で `n` 番の欄がある（この間 `buf` は伸ばさない）。`as_mut_ptr` は参照を作らないので、受け手の欄の
-            //   参照と次の欄への書き込みは重ならない。書いてから長さを伸ばす
+            // SAFETY: `reserve(1)` で `n` 番のスロットがある（この間 `buf` は伸ばさない）。`as_mut_ptr` は参照を作らないので、受け手のスロットの
+            //   参照と次のスロットへの書き込みは重ならない。書いてから長さを伸ばす
             unsafe {
                 if let Value::Instance(inst_rc) = &*p.add(base + *slot as usize) {
                     let inst = inst_rc.borrow();
@@ -1826,7 +1826,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         }
         // 例外の処理を終える
         Op::EndHandling => {
-            // ⚠ 印が無いのはコンパイラの誤り（黙って続けると、外側で処理していた例外を戻し損ねる）
+            // ⚠ フラグが無いのはコンパイラの誤り（黙って続けると、外側で処理していた例外を戻し損ねる）
             handlers.pop().expect("EndHandling without a handling mark").leave();
         }
         Op::Raise(span_idx) => {
@@ -1949,7 +1949,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::FreshCell(i) => {
             cells[*i as usize] = Rc::new(RefCell::new(Value::None));
         }
-        // 古い値と照らす（`StoreLocalDeepCopy` と同じ・#75）。古い値は写しを 1 つ持つ
+        // 古い値と照らす（`StoreLocalDeepCopy` と同じ・#75）。古い値はコピーを 1 つ持つ
         Op::StoreCellDeepCopy(i) => {
             let v = buf.pop().unwrap();
             let old = cells[*i as usize].borrow().clone();

@@ -130,7 +130,7 @@ fn annotation_matches_the_original_element_type() {
     assert_eq!(ptr_ann_matches("list[int]", &p), None);
 }
 
-/// 共有ヘッダ・C# の写しの flags の値がこちらと同じ（4-1）。
+/// 共有ヘッダ・C# のコピーの flags の値がこちらと同じ（4-1）。
 #[test]
 fn protocol_files_agree() {
     let header = include_str!("../../../../bridge/ptr_protocol/ar_ptr_protocol.h");
@@ -153,7 +153,7 @@ fn protocol_files_agree() {
     assert_eq!(cs_const("Const"), PTR_FLAG_CONST);
     assert_eq!(cs_const("NulTerminated"), PTR_FLAG_NUL_TERMINATED);
     assert_eq!(cs_const("Static"), PTR_FLAG_STATIC);
-    // 欄の並び（名前の順）も同じ
+    // スロットの並び（名前の順）も同じ
     let order = |text: &str, names: &[&str]| -> Vec<usize> { names.iter().map(|n| text.find(n).expect(n)).collect() };
     let c = order(header, &["uint64_t     address;", "elem_type;", "flags;", "_reserved;", "length;", "release;", "release_ctx;"]);
     let k = order(cs, &["ulong Address;", "ElemType;", "uint Flags;", "uint Reserved;", "long Length;", "> Release;", "ReleaseCtx;"]);
@@ -161,7 +161,7 @@ fn protocol_files_agree() {
     assert!(k.windows(2).all(|w| w[0] < w[1]), "C# field order");
 }
 
-/// 写しの並びが C のヘッダと同じ（64 ビットで 48 バイト・欄の位置）。
+/// コピーの並びが C のヘッダと同じ（64 ビットで 48 バイト・スロットの位置）。
 #[test]
 fn protocol_layout_matches_the_header() {
     use std::mem::{offset_of, size_of};

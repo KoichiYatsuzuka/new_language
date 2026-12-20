@@ -6,17 +6,17 @@ fn probe_class(name: &str) -> Rc<ClassValue> {
     Rc::new(ClassValue::synthetic(name, ClassPtr::new_user(name)))
 }
 
-/// 共有中のインスタンスをほかのスレッドへ渡すための包み（中身は共有中の印を持つので、参照の数は原子的に増減する）。
+/// 共有中のインスタンスをほかのスレッドへ渡すための包み（中身は共有中のフラグを持つので、参照の数は原子的に増減する）。
 struct Sent(InstRef);
-// SAFETY: テストの中で、共有中の印を立てたインスタンスだけを包む
+// SAFETY: テストの中で、共有中のフラグを立てたインスタンスだけを包む
 unsafe impl Send for Sent {}
 
-/// タスクへ送るクラスの深い写し（`async_mgr` が送る写しと同じ・ほかの値と `Rc` を共有しない）を送る包み。
+/// タスクへ送るクラスのディープコピー（`async_mgr` が送るコピーと同じ・ほかの値と `Rc` を共有しない）を送る包み。
 struct SentClass(ClassValue);
-// SAFETY: `ClassValue::deep_clone` の写しは、ほかの値と `Rc` / `Cell` を共有しない
+// SAFETY: `ClassValue::deep_clone` のコピーは、ほかの値と `Rc` / `Cell` を共有しない
 unsafe impl Send for SentClass {}
 
-/// 作ったスレッドは自分のクラスを引き、ほかのスレッドは同じ型記述子を持つ自分の写しを引く（何度引いても同じ写し）。
+/// 作ったスレッドは自分のクラスを引き、ほかのスレッドは同じ型記述子を持つ自分のコピーを引く（何度引いても同じコピー）。
 #[test]
 fn another_thread_gets_its_own_copy_of_the_class() {
     let class = probe_class("ThreadClassProbeA");
@@ -38,8 +38,8 @@ fn another_thread_gets_its_own_copy_of_the_class() {
     assert_ne!(other_addr, Rc::as_ptr(&class) as usize, "the other thread does not touch the owner's class");
 }
 
-/// タスクの始めに登録したクラス（送られてきた写し）は、そのスレッドで共有中のインスタンスを引くときに使う。そのクラスの
-/// インスタンスに印を立てたときも予備を置くので、登録していないスレッド（ここではメイン）からも引ける。
+/// タスクの始めに登録したクラス（送られてきたコピー）は、そのスレッドで共有中のインスタンスを引くときに使う。そのクラスの
+/// インスタンスにフラグを立てたときも予備を置くので、登録していないスレッド（ここではメイン）からも引ける。
 #[test]
 fn a_class_registered_at_task_start_is_used_and_spared() {
     let class = probe_class("ThreadClassProbeB");

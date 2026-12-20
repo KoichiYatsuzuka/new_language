@@ -102,7 +102,7 @@ pub struct ChunkFnDef {
     /// **ジェネレータ定義か**（bug_fix.md B13 段階 E）。
     ///
     /// ⚠ 入れ子 `gen` は入れ子 `fn` と**捕捉の集め方が完全に同じ**（不変は slot、可変はセル、
-    /// `static mut` は span キーのセル）なので、別の表と op を作らずこの旗で分ける。
+    /// `static mut` は span キーのセル）なので、別の表と op を作らずこのフラグで分ける。
     /// 違うのは最後の 1 行 —— `FnValue` を作るか `GeneratorFnValue` を作るか、だけ。
     pub is_generator: bool,
     /// 生成した関数値を書き込む slot（リゾルバの base slot と同じ番号）。
@@ -180,10 +180,10 @@ impl LetShare {
 
 /// `大域の名前.属性` を読む場所 1 つ分（`Operand::Member`・speed_plan.md 3-14）。
 ///
-/// - `global`: 大域の名前（`Chunk::global_refs` の番号・欄の番号も覚える）
+/// - `global`: 大域の名前（`Chunk::global_refs` の番号・スロットの番号も覚える）
 /// - `attr`: 属性の名前（`Chunk::names` の番号）
 /// - `class_addr` / `at`: 大域の値がクラスで、属性が `const` のクラス変数・enum のメンバーだったときの、クラスの型記述子のポインタ（`ClassPtr::addr`・0 なら空）と
-///   `ClassValue::class_vars` の番号。大域の欄が同じクラスを指す間だけ使う（`Interpreter::class_member_at`）
+///   `ClassValue::class_vars` の番号。大域のスロットが同じクラスを指す間だけ使う（`Interpreter::class_member_at`）
 pub struct GlobalMember {
     pub global: u32,
     pub attr: u32,
@@ -237,7 +237,7 @@ pub type MethodFnCache = std::cell::RefCell<
     Option<(std::rc::Weak<crate::interpreter::ClassValue>, std::rc::Weak<crate::interpreter::FnValue>)>,
 >;
 
-/// [`KwCall::plan`] の、引数を渡さない仮引数の印。
+/// [`KwCall::plan`] の、引数を渡さない仮引数のフラグ。
 pub const KW_MISSING: u8 = u8::MAX;
 
 /// native の `mut` ポインタ引数の**書き戻し先**（#48）。`Chunk::wb_targets` の要素。
@@ -316,7 +316,7 @@ pub struct Chunk {
     pub attr_caches: Vec<AttrCache>,
     /// `m.f(..)`（名前空間から関数を呼ぶ）の呼び出しの場所に覚えた関数（`names` と同じ並び・speed_plan.md 3-10）:
     /// どの名前空間で引いたかと、引いた関数。どちらも弱い参照（ポインタの使い回しを防ぐ・関数とチャンクの循環を作らない）。
-    /// ⚠ 覚えるのは名前空間の写し（`NamespaceData::members`）から読む名前だけ。`mut` の名前（読むたびに元から引く）は覚えない。
+    /// ⚠ 覚えるのは名前空間のコピー（`NamespaceData::members`）から読む名前だけ。`mut` の名前（読むたびに元から引く）は覚えない。
     pub ns_fns: Vec<NsFnCache>,
     /// メソッドの呼び出しの場所に覚えたメソッド（`names` と同じ並び・speed_plan.md 3-10）: 受け手のクラスの値と、そのクラスで選んだ
     /// メソッド（`Interpreter::direct_method` が選んだもの）。どちらも弱い参照。クラスの値は定義の後に変わらない（クラスは trait しか
@@ -405,7 +405,7 @@ pub struct Chunk {
     ///   `let` 仮引数へ `mut` の値）。偽は「複製する」側なので、決まる前にコンパイルしても正しさは変わらない。
     pub readonly_name: bool,
     pub confined_writer_name: bool,
-    /// 仮引数 k（`self` を含む宣言の順・32 個まで）の束縛が、値によっては写し・`__cast__`・Python の物の検査の要らない形か
+    /// 仮引数 k（`self` を含む宣言の順・32 個まで）の束縛が、値によってはコピー・`__cast__`・Python の物の検査の要らない形か
     /// （speed_plan.md 3-10）: `mut`、または `int` / `float` / `bool` / `str` の注釈の `let`。コンパイルのときに 1 度だけ決める。
     /// ⚠ `let` の仮引数は、来た値が数・文字列（`is_plain_scalar`）のときだけ確かめを飛ばせる（インスタンスなら `__cast__` が起きうる）。
     ///   呼ぶ側の確かめは `Interpreter::plain_chunk`、束縛は `bind_frame_in_place`。
@@ -481,13 +481,13 @@ impl Chunk {
 /// かかった（例外を投げない `try` のループで 1 周 13 ns・計画書の 1-4）。今は投げないときは命令が 0 個。
 ///
 /// 1 つの `try` が複数の範囲を持つことがある: 本体から `break` / `continue` / `return` / `block_return` で抜ける道に
-/// `finally` の写しを置くと、その写しは `try` の外なので、範囲はそこで切れて写しの後から続く。
+/// `finally` のコピーを置くと、そのコピーは `try` の外なので、範囲はそこで切れてコピーの後から続く。
 ///
 /// - `start` / `end`: 本体の命令の位置 `[start, end)`
 /// - `handler`: 例外を受ける場所（landing pad。スタックの頂上に例外の値を積んで跳ぶ）
 /// - `depth`: 本体の入口のオペランドの深さ（例外のときここまで捨てる）
-/// - `id`: `try` の番号（コンパイルで出会った順）。`body_last` は本体の中の `try` の番号の最大（無ければ `id`）。例外の処理の中の印
-///   （[`crate::vm::run::Handler`]）が、この範囲より内側かを決めるのに使う（`id < 印の番号 <= body_last` なら内側）
+/// - `id`: `try` の番号（コンパイルで出会った順）。`body_last` は本体の中の `try` の番号の最大（無ければ `id`）。例外の処理の中のフラグ
+///   （[`crate::vm::run::Handler`]）が、この範囲より内側かを決めるのに使う（`id < フラグの番号 <= body_last` なら内側）
 ///
 /// ⚠ 命令を消す最適化（[peephole](super::peephole)）は、`start` / `end` / `handler` も同じ写像で詰め直す。
 #[derive(Debug, Clone, Copy)]
@@ -501,7 +501,7 @@ pub struct TryRange {
 }
 
 impl TryRange {
-    /// 例外の処理の中の印（番号 `try_id` の `try`）が、この範囲の本体の中の `try` のものか。
+    /// 例外の処理の中のフラグ（番号 `try_id` の `try`）が、この範囲の本体の中の `try` のものか。
     pub fn encloses(&self, try_id: u32) -> bool {
         self.id < try_id && try_id <= self.body_last
     }
@@ -510,7 +510,7 @@ impl TryRange {
 /// `try` の本体の入口のオペランドの深さ（[`TryRange::depth`]）。
 ///
 /// - `Fixed(d)`: 局所変数の上に `d` 個（コンパイルのときに分かった・ふつうはこちら）
-/// - `Slot(s)`: 分からなかった（`for` / `while` の式の本体の中）。入口の `Op::SaveStackLen(s)` が欄 `s` に積み場の長さを書く
+/// - `Slot(s)`: 分からなかった（`for` / `while` の式の本体の中）。入口の `Op::SaveStackLen(s)` がスロット `s` に積み場の長さを書く
 #[derive(Debug, Clone, Copy)]
 pub enum TryDepth {
     Fixed(u16),

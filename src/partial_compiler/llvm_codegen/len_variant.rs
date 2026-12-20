@@ -5,7 +5,7 @@
 // str(self.n)` のような文字列を作らずに文字数だけを数える（`GenCtx::gen_len_of`）。
 //
 // - 変種は `.arc` の公開の表に載らない（`internal`）。`_fast` / ポインタで呼ぶ変種 / typed 変種は作らない
-// - 実行時に関数の名前で引くもの（`let` の仮引数の写しを省けるか・`GenCtx::callee_fn_name`）は元の名前で引く
+// - 実行時に関数の名前で引くもの（`let` の仮引数のコピーを省けるか・`GenCtx::callee_fn_name`）は元の名前で引く
 
 use std::collections::HashSet;
 
@@ -141,8 +141,8 @@ fn expr_has_bare_return(e: &Expr) -> bool {
 }
 
 /// 生成コードが文字数を数える関数（`fn_defs` が使うものだけ）。`@_ar_int_len(i64)` は `str(n)` の文字数（符号と桁）、
-/// `@_ar_text_len(ptr)` は `str` の欄・置き場（`SharedText` のポインタ・箱のポインタが空なら 0）の文字数（UTF-8 の続きのバイトでないバイトの数）、
-/// `@_ar_text_box_len(ptr, i64)` は箱（空なら第 2 引数）のバイトの長さ（D-11: 長さは箱の頭の書いた長さ・object_memory_plan.md 3-6）。
+/// `@_ar_text_len(ptr)` は `str` のスロット・領域（`SharedText` のポインタ・ボックスのポインタが空なら 0）の文字数（UTF-8 の続きのバイトでないバイトの数）、
+/// `@_ar_text_box_len(ptr, i64)` はボックス（空なら第 2 引数）のバイトの長さ（D-11: 長さはボックスの頭の書いた長さ・object_memory_plan.md 3-6）。
 pub(super) fn len_helpers(fn_defs: &str) -> String {
     use crate::shared_text::{TEXT_DATA_OFFSET, TEXT_HEAD_OFFSET, TEXT_USED_OFFSET};
     let mut out = String::new();

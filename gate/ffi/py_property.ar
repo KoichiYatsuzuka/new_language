@@ -16,7 +16,7 @@
 #   7 ['property']           ← `@logged @property`（property を包むデコレータ・タスク 6-6）
 #   Temperature in degrees Celsius. name of the base None None
 #                            ← getter の docstring が `__doc__`（setter のは使わない・getter を差し替えると付け直す・タスク 6-7）
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_property.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_property.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.pycap import py_output   # ⚠ いちばん初めの import（Python の print を貯める・README 2.3）
 from ..lib.check import emit, check_output, check_text

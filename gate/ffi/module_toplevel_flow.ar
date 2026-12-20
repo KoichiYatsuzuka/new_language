@@ -2,7 +2,7 @@
 #
 # import されるモジュールの本体は**まだツリーウォークで実行される**（#42）。
 # この例題はその経路の唯一の網で、`AR_TW_STATS` の `tw_control_flow` に計上される。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/module_toplevel_flow.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/module_toplevel_flow.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

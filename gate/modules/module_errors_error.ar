@@ -19,7 +19,7 @@
 #   module_errors/bad_mid.ar         StaticTypeError  'count' is declared 'int' but initialized with 'str'
 #   module_errors/reads_importer.ar  StaticTypeError  name 'ENTRY_ONLY' is not defined
 #   module_errors_error.ar           StaticTypeError  'after' is declared 'int' but initialized with 'str'
-# ⚠ gate/ への写し（gate_speed_plan.md 9-1）: もとは examples/basics/module_errors_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 9-1）: もとは examples/basics/module_errors_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: static VarTypeMismatch "'label'"; static UndefinedName "missing_in_leaf"; static VarTypeMismatch "'count'"; static UndefinedName "ENTRY_ONLY"
 

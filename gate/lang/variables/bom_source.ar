@@ -4,7 +4,7 @@
 #   BOM を読み飛ばす。以前は `unexpected token` の ParseError で、1 行目から読めなかった。
 # ⚠ エディタによっては保存し直すと BOM が消える。消えるとこの例題は何も確かめなくなる（`bom_source` の検査は
 #   単体テスト `test_leading_bom_is_skipped` が決定的に押さえる）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/bom_source.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/bom_source.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

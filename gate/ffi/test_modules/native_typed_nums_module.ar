@@ -1,5 +1,5 @@
 # native_typed_nums_module.ar — gate/ffi/native_typed_nums.ar のコンパイル済みモジュール（speed_plan.md 2-10）
-# 静的な型が int / float と分かる値を箱に入れずに計算する形を並べる。
+# 静的な型が int / float と分かる値をボックスに入れずに計算する形を並べる。
 
 class Grid:
     mut data: list[float]

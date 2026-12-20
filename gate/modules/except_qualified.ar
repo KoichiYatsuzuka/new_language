@@ -5,7 +5,7 @@
 # except の型にはモジュールの別名を通した名前（ae.AppError）も、import したときの名前
 # （exc_modules.app_errors.AppError）も書ける。照合は `x is ae.AppError` と同じ（同じクラスか・その派生か）。
 # ⚠ 以前は構文が受けず `ParseError: expected ':', got '.'` だった（Python の except requests.HTTPError: も変換できなかった）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/exceptions/except_qualified.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/exceptions/except_qualified.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

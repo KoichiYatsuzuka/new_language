@@ -4,12 +4,12 @@
 // 移す。コールバックは、IR で扱わない形（数の部分が `float`・ハンドルの部分など）の残りの道としてだけ呼ぶ。
 //
 // - [`text_helpers`]: 本体が使う内部の関数の定義（使ったものだけ）
-//   - `@_ar_concat_into(ptr 置き場, ptr 部分の並び, i32 数)`: 連結を `str` の置き場へ書く（`ar_str_concat_into` と同じ結果・3-22 の ⅰ）
+//   - `@_ar_concat_into(ptr 領域, ptr 部分の並び, i32 数)`: 連結を `str` の領域へ書く（`ar_str_concat_into` と同じ結果・3-22 の ⅰ）
 //   - `@_ar_concat_write(ptr 先, ptr 部分の並び, i64 始め, i64 数)`: 部分の中身を先へ続けて書く
 //   - `@_ar_int_write(ptr 先, i64 数) -> i64`: `str(数)` の文字を先へ書き、書いた長さを返す
 //   - `@_ar_int_of_text(ptr 中身, i64 長さ) -> i64`: `int(<str>)`（`ar_int_of_text` と同じ結果・3-22 の ⅲ）
-//   - `@_ar_text_new(i64 入る長さ) -> ptr`: 空の `str` の箱（参照の数 1・書いた長さ 0）を exe の確保の関数で作る（3-23 の ⅰ）
-//   - `@_ar_text_drop(ptr 箱)`: 速い道で減らせなかった `str` の箱の参照を手放す（最後の参照なら exe の解放の関数で放す・3-23 の ⅰ）
+//   - `@_ar_text_new(i64 入る長さ) -> ptr`: 空の `str` のボックス（参照の数 1・書いた長さ 0）を exe の確保の関数で作る（3-23 の ⅰ）
+//   - `@_ar_text_drop(ptr ボックス)`: 速い道で減らせなかった `str` のボックスの参照を手放す（最後の参照なら exe の解放の関数で放す・3-23 の ⅰ）
 // - [`GenCtx::call_concat_into`]: 連結の呼び出しを出す（ハンドルの部分があれば今までのコールバック `CB_STR_CONCAT_INTO_H`）
 // - [`GenCtx::call_int_of_text`]: `int(<str>)` の呼び出しを出す
 
@@ -17,7 +17,7 @@ use super::{cb_gep, GenCtx, CB_INT_OF_TEXT, CB_OBJ_RC_SLOW, CB_STR_CONCAT_INTO, 
 use crate::interpreter::value::owned_addr::HeapKind;
 
 impl<'a> GenCtx<'a> {
-    /// 置き場 `slot` へ部分の並び `arr`（`ptr ..` の引数・`n` 個・[`Self::spill_text_parts`]）の連結を書く呼び出しを出す。ハンドルの部分が
+    /// 領域 `slot` へ部分の並び `arr`（`ptr ..` の引数・`n` 個・[`Self::spill_text_parts`]）の連結を書く呼び出しを出す。ハンドルの部分が
     /// あれば（`has_handles`）今までのコールバック、無ければ `@_ar_concat_into`（[`text_helpers`]）。呼ぶ側から見た扱い（typed の変種・
     /// ポインタで呼ぶ変種を作れないこと・`try` の中の確かめ）は `CB_STR_CONCAT_INTO` のコールバックと同じ。
     ///
@@ -46,7 +46,7 @@ impl<'a> GenCtx<'a> {
     }
 }
 
-/// 実行時の表の欄 `field` のポインタを `reg` に引く 2 行（`%rt` を使う関数の中で使う）。
+/// 実行時の表のエントリ `field` のポインタを `reg` に引く 2 行（`%rt` を使う関数の中で使う）。
 fn rt_field(reg: &str, field: usize) -> String {
     let (table_ty, _, idx) = cb_gep(field);
     format!("  {reg}a = getelementptr inbounds {table_ty}, ptr %rt, i32 0, i32 {idx}\n  {reg} = load ptr, ptr {reg}a\n")
@@ -71,16 +71,16 @@ pub(super) fn text_helpers(fn_defs: &str) -> String {
     out
 }
 
-/// `@_ar_text_new`（中身が `cap` バイト入る空の `str` の箱・参照の数 1・書いた長さ 0。`SharedText::alloc_box` と同じ箱）の定義。
+/// `@_ar_text_new`（中身が `cap` バイト入る空の `str` のボックス・参照の数 1・書いた長さ 0。`SharedText::alloc_box` と同じボックス）の定義。
 /// 確保は `ar_init_runtime` が写した exe の確保の関数（`@_rt_malloc`・mimalloc の `mi_malloc`・object_memory_plan.md D-25・3-23 の ⅰ）を
-/// 直接呼ぶ。関数が空（放したブロックに印を書くビルド）か確保できなければ、実行時の表の `CB_TEXT_ALLOC`（数える・確保できなければ止まる）。
+/// 直接呼ぶ。関数が空（放したブロックにフラグを書くビルド）か確保できなければ、実行時の表の `CB_TEXT_ALLOC`（数える・確保できなければ止まる）。
 /// ⚠ `cap` は 4 GiB 未満（呼ぶ側が確かめる）。
 fn text_new_helper() -> String {
     use crate::shared_text::{TEXT_CAPACITY_OFFSET, TEXT_DATA_OFFSET, TEXT_USED_OFFSET};
     let alloc = rt_field("%af", CB_TEXT_ALLOC);
     format!(
         "
-; 空の `str` の箱を exe の確保の関数で作る（object_memory_plan.md 3-23 の ⅰ）
+; 空の `str` のボックスを exe の確保の関数で作る（object_memory_plan.md 3-23 の ⅰ）
 define internal ptr @_ar_text_new(i64 %cap) {{
 entry:
   %m = load ptr, ptr @_rt_malloc, align 8
@@ -108,8 +108,8 @@ table:
     )
 }
 
-/// `@_ar_text_drop`（`str` の箱 `b` の参照を 1 つ手放す・`GenCtx::emit_rc` の速い道で減らせなかったとき）の定義。最後の参照
-/// （管理用の 8 バイトが 1: 共有中の bit が無い）なら exe の解放の関数（`@_rt_free`・`mi_free`・3-23 の ⅰ）で放す。ほか（共有中・放した物の印・
+/// `@_ar_text_drop`（`str` のボックス `b` の参照を 1 つ手放す・`GenCtx::emit_rc` の速い道で減らせなかったとき）の定義。最後の参照
+/// （管理用の 8 バイトが 1: 共有中の bit が無い）なら exe の解放の関数（`@_rt_free`・`mi_free`・3-23 の ⅰ）で放す。ほか（共有中・放した物のフラグ・
 /// 関数が空のビルド）は実行時の表の `CB_OBJ_RC_SLOW`（Rust の参照と同じ規則）。
 fn text_drop_helper() -> String {
     debug_assert_eq!(HeapKind::Str.rc_mask(), u64::MAX, "a string's reference count word has no other bits");
@@ -117,7 +117,7 @@ fn text_drop_helper() -> String {
     let str_kind = HeapKind::Str.code();
     format!(
         "
-; `str` の箱の参照を手放す（最後の参照なら exe の解放の関数で放す・object_memory_plan.md 3-23 の ⅰ）
+; `str` のボックスの参照を手放す（最後の参照なら exe の解放の関数で放す・object_memory_plan.md 3-23 の ⅰ）
 define internal void @_ar_text_drop(ptr %b) {{
 entry:
   %w = load atomic i64, ptr %b monotonic, align 8
@@ -144,17 +144,17 @@ table:
 ///
 /// `@_ar_concat_into` の規則（`ar_str_concat_into` / `SharedText::join_as` と同じ・3-13 の ⅴ）:
 /// - 誤りが積まれていれば何もしない
-/// - 部分の種類は 1（定数のポインタと長さ）・2（`int`）・4（`str` の欄・置き場のポインタ）だけを扱う。ほか（0 ハンドル・3 `float`）と空の箱はコールバック
-/// - 先頭が置き場そのもの（`s += ..`）なら: 足す長さ 0 は何もしない。箱を指す値が置き場だけ（参照の数 1・共有中でない）で、タスクが無く、
-///   余白が足りれば、箱を伸ばして書き足す
-/// - ほか: 先頭が `str` なら、足す長さ 0 はその箱を共有し、ほかは書き足しの余白を持つ箱（`roomy_capacity`）、先頭が `str` でなければ
-///   ちょうどの箱（`@_ar_text_new`）に書き、置き場の前の値を手放す（最後の参照なら `@_ar_text_drop` が放す）
+/// - 部分の種類は 1（定数のポインタと長さ）・2（`int`）・4（`str` のスロット・領域のポインタ）だけを扱う。ほか（0 ハンドル・3 `float`）と空のボックスはコールバック
+/// - 先頭が領域そのもの（`s += ..`）なら: 足す長さ 0 は何もしない。ボックスを指す値が領域だけ（参照の数 1・共有中でない）で、タスクが無く、
+///   余白が足りれば、ボックスを伸ばして書き足す
+/// - ほか: 先頭が `str` なら、足す長さ 0 はそのボックスを共有し、ほかは書き足しの余白を持つボックス（`roomy_capacity`）、先頭が `str` でなければ
+///   ちょうどのボックス（`@_ar_text_new`）に書き、領域の前の値を手放す（最後の参照なら `@_ar_text_drop` が放す）
 fn concat_helpers(fn_defs: &str) -> String {
     use crate::shared_text::{TEXT_CAPACITY_OFFSET, TEXT_DATA_OFFSET, TEXT_HEAD_OFFSET, TEXT_USED_OFFSET};
     if !fn_defs.contains("@_ar_concat_into(") {
         return String::new();
     }
-    let head = TEXT_DATA_OFFSET; // 箱の頭の大きさ（中身は頭の直後）
+    let head = TEXT_DATA_OFFSET; // ボックスの頭の大きさ（中身は頭の直後）
     let limit = HeapKind::Str.rc_limit();
     debug_assert_eq!(HeapKind::Str.rc_mask(), u64::MAX, "a string's reference count word has no other bits");
     let str_kind = HeapKind::Str.code();
@@ -240,7 +240,7 @@ end:
   ret void
 }}
 
-; 連結を `str` の置き場へ書く（実行時の表の `ar_str_concat_into` を機械語にしたもの・object_memory_plan.md 3-22 の ⅰ）
+; 連結を `str` の領域へ書く（実行時の表の `ar_str_concat_into` を機械語にしたもの・object_memory_plan.md 3-22 の ⅰ）
 define internal void @_ar_concat_into(ptr %slot, ptr %parts, i32 %n32) {{
 entry:
   %pf = call ptr @_pf_get()

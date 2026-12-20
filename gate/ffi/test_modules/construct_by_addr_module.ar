@@ -1,4 +1,4 @@
-# construct_by_addr_module.ar — 生成の引数の `str` と数の `list` をポインタで欄へ入れる（object_memory_plan.md 3-14 の ⅲ・gate/ffi/construct_by_addr.ar）
+# construct_by_addr_module.ar — 生成の引数の `str` と数の `list` をポインタでスロットへ入れる（object_memory_plan.md 3-14 の ⅲ・gate/ffi/construct_by_addr.ar）
 
 class Vec3:
     mut x: float
@@ -17,7 +17,7 @@ class Tag:
     mut ids: list[int]
     mut flag: bool
 
-# ループの中で連結を置き場へ作って欄へ移し、`list[float]` のローカルの写しを欄へ入れる（`list[Body]` へ足す）
+# ループの中で連結を領域へ作ってスロットへ移し、`list[float]` のローカルのコピーをスロットへ入れる（`list[Body]` へ足す）
 fn spawn(let n: int) -> list[Body]:
     mut xs: list[Body] = []
     mut i = 0
@@ -25,12 +25,12 @@ fn spawn(let n: int) -> list[Body]:
         mut tr: list[float] = []
         tr.append(float(i))
         xs.append(Body("s" + str(i), Vec3(float(i), 1.0, 2.0), 2.0, tr, i))
-        # 写したので、ローカルを書き換えても欄は変わらない
+        # 写したので、ローカルを書き換えてもスロットは変わらない
         tr.append(99.0)
         i += 1
     return xs
 
-# 欄の `list` は書ける（写しは凍っていない）・ほかの物と共有しない
+# スロットの `list` は書ける（コピーは凍っていない）・ほかの物と共有しない
 fn trails_independent() -> str:
     mut tr: list[float] = [1.0, 2.0]
     mut a = Body("a", Vec3(0.0, 0.0, 0.0), 1.0, tr, 0)
@@ -55,7 +55,7 @@ fn label_len(let n: int) -> int:
         total += len(Tag("t" + str(k), ids, True).label)
     return total
 
-# 引数の `s[i]` が IndexError（置き場は空のまま・今までの道へ回って誤りが届く）
+# 引数の `s[i]` が IndexError（領域は空のまま・今までの道へ回って誤りが届く）
 fn bad_index(let s: str, let i: int) -> str:
     mut ids: list[int] = [1]
     try:
@@ -64,7 +64,7 @@ fn bad_index(let s: str, let i: int) -> str:
     except IndexError as e:
         return "caught: " + str(e)
 
-# 文字列を返す関数の呼び出しを引数に（呼ぶ側の置き場へ書かせる）
+# 文字列を返す関数の呼び出しを引数に（呼ぶ側の領域へ書かせる）
 fn greet(let who: str) -> str:
     return "hi " + who
 

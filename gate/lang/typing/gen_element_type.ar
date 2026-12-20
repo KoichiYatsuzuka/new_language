@@ -8,7 +8,7 @@
 # ⚠ `gen f() -> T` を呼んだ結果は `generator[T]`（産出型ではなくジェネレータ）。
 #   `for` の変数・`next()` の結果の型はこの `T` になる。
 #   注釈にも `generator[T]` と書ける。要素型を書かない `generator` はどの `generator[T]` も受ける。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/gen_element_type.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/gen_element_type.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

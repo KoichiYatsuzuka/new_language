@@ -7,7 +7,7 @@
 #   - private のフィールドを持つクラス: 直接の道に入らない
 #   - 不変のインスタンス（`let`）からの読み出し
 #   - 非同期タスクのワーカーが同じ箇所を読む
-# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/direct_field_read_module.ar
 #   2. cargo run --release -- examples/interop/direct_field_read.ar
 #

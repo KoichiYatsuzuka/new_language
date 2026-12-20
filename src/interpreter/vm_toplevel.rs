@@ -102,7 +102,7 @@ impl Interpreter {
         }
         let result = crate::vm::run(self, &chunk, &mut buf, base, None);
         if stepping {
-            // 入口へ届かずに終わったとき（`run_stepping` に入らなかった）の印を残さない
+            // 入口へ届かずに終わったとき（`run_stepping` に入らなかった）のフラグを残さない
             crate::interpreter::debugger::skip_vm_entry_pause(false);
         }
         buf.truncate(base);

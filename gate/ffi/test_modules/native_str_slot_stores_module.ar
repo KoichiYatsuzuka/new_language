@@ -1,7 +1,7 @@
-# native_str_slot_stores_module.ar — ポインタで持つ `str` の名前を `str` の欄へポインタで書く（object_memory_plan.md 3-24 の ⅸ）。
+# native_str_slot_stores_module.ar — ポインタで持つ `str` の名前を `str` のスロットへポインタで書く（object_memory_plan.md 3-24 の ⅸ）。
 # gate/ffi/native_str_slot_stores.ar が読む
-# 値はメソッド・関数の `str` の仮引数（VM から呼ぶ入口 `_tlv` は箱のポインタを渡す）と `str` のローカル。欄が初期化されていなければ
-# （`__init__`）可変の印も書き、初期化済みなら前の値を手放す
+# 値はメソッド・関数の `str` の仮引数（VM から呼ぶ入口 `_tlv` はボックスのポインタを渡す）と `str` のローカル。スロットが初期化されていなければ
+# （`__init__`）可変のフラグも書き、初期化済みなら前の値を手放す
 
 class Tag:
     let key: str
@@ -14,7 +14,7 @@ class Tag:
         self.label = label
         self.n = n
 
-    # 初期化済みの欄へ書く（前の値を手放す）
+    # 初期化済みのスロットへ書く（前の値を手放す）
     fn relabel(mut self, let s: str) -> None:
         self.label = s
 
@@ -61,7 +61,7 @@ fn churn_make(let n: int) -> int:
 fn make_pair(let a: str, let b: str) -> Pair:
     return Pair(a, b)
 
-# 札つきの欄（`Any`・`str` を含む Union）へ・`list[str]` / `set[str]` へ足す（置き場の箱を写す）
+# タグ付きのスロット（`Any`・`str` を含む Union）へ・`list[str]` / `set[str]` へ足す（領域のボックスを写す）
 class Hold:
     mut any: Any
     mut either: Union[int, str, None]

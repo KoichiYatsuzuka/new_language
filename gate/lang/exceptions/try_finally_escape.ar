@@ -5,7 +5,7 @@
 # 入れ子なら**内側の finally から**順に走る。
 #
 # ⚠ ここは長らく VM が丸ごと bail していた領域（#37）。この例題が唯一の網なので削らないこと。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/exceptions/try_finally_escape.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/exceptions/try_finally_escape.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

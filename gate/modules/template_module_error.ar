@@ -21,7 +21,7 @@
 #     **型引数が原因の誤り**は import 側の誤りなので出す。
 #   Expected error (StaticTypeError):
 #     field 'v' of class 'template_modules.containers.Counter[str]' is declared 'str' but got 'int'
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/template_module_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/template_module_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: static FieldTypeMismatch
 

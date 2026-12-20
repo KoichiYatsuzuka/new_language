@@ -1,7 +1,7 @@
 # guarded_numeric_ret_module.ar — guarded_numeric_ret.ar のコンパイル済みの側（copy_alloc_speed_plan.md 7-5）
 #
 # 受け手のクラスを型検査の注釈で決めたメソッド呼び出し（リストの要素・フィールドの受け手）は、実行時のガードを通ったときだけ
-# 直接呼ぶ。`int` / `float` を返すメソッドの結果は、箱に入れずに生の値のまま使う。
+# 直接呼ぶ。`int` / `float` を返すメソッドの結果は、ボックスに入れずに生の値のまま使う。
 
 class V:
     mut x: float

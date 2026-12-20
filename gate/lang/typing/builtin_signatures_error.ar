@@ -9,7 +9,7 @@
 #   StaticTypeError  's' is declared 'str' but initialized with 'int'
 #   StaticTypeError  argument 0 of 'range' expects 'int' but got 'str'
 #   StaticTypeError  object of type 'int' has no `len()`
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/builtin_signatures_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/builtin_signatures_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 let s: str = len([1, 2])            # ⛔ len は int を返す   # expect: static VarTypeMismatch

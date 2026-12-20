@@ -8,7 +8,7 @@
 #   - 可変キャプチャ … セル（`Rc<RefCell<Value>>`）を**共有**する
 #   - `static mut`  … 宣言位置をキーにした共有セル
 # 違うのは作る値だけ（`FnValue` ではなく `GeneratorFnValue`）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/generator_closure.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/generator_closure.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

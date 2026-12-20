@@ -6,7 +6,7 @@
 # 期待されるエラー（StaticTypeError・実行の前）:
 #   argument 0 of 'test_modules.py_protocol_classes.take' expects 'test_modules.py_protocol_classes.SupportsRead[str]' but got 'test_modules.py_protocol_classes.Nothing'
 #   'n' is declared 'int' but initialized with 'str'
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_protocol_classes_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_protocol_classes_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] test_modules.py_protocol_classes as m

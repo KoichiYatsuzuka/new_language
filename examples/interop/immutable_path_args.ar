@@ -5,7 +5,7 @@
 #   - `mut` が根の経路
 #   - 一時値を回したループ変数（関数が `mut` のリストをそのまま返しうる）
 #   - 型の値・`static mut` を通る経路
-# 同じ関数を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+# 同じ関数を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/immutable_path_module.ar
 #   2. cargo run --release -- examples/interop/immutable_path_args.ar
 #

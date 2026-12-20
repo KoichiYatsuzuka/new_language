@@ -99,7 +99,7 @@ check_output(["3", "a, b"], "what")           # 違えば GateCheckFailed: what:
     1 件で、コードを読むと出力が正しく、コメントが古かった（`classes/polymorphism.ar` の `Box[MyInt]`）。
   - 参照実装（`impl_python`）の stdout とは 202 件中 95 件が一致した。残りは `impl_python` が止まっている（100 コミット
     以上前に同期・D-9）ため、根拠にはしていない。
-  - 写すときに直したもの: 例題のパス（作業ディレクトリが違う）・実行ごとに変わる値（アドレス・`id`）・写しの見出しで
+  - 写すときに直したもの: 例題のパス（作業ディレクトリが違う）・実行ごとに変わる値（アドレス・`id`）・コピーの見出しで
     ずれた行番号。テストの冒頭に、もとの例題の名前を書いている。
 
 ### 2.3 外部言語の側の出力
@@ -123,7 +123,7 @@ stdout へ直接出る。
   （`ffi/native_builtins.ar` の 1 行）。メタ関数が置いたコードの `print`（`modules/metafn_module.ar` の 4 行）も
   照らしていない。
 - Arrow のモジュールの `print` は、写したモジュールの側で `emit` に置き換える（`modules/let_arg_sharing_probe.ar`）。
-- 写すとき（4-4〜4-6）は、`emit` の出力に印を付けて走らせ、印の付いた行（Arrow の側）と付かない行（外部言語の側）に
+- 写すとき（4-4〜4-6）は、`emit` の出力にフラグを付けて走らせ、フラグの付いた行（Arrow の側）と付かない行（外部言語の側）に
   分けて期待にした。Arrow の側の行は、もとの例題の出力の中に同じ順で現れることを確かめた。
 
 ## 3. 禁止の形: 期待した誤りで止まること（D-14）
@@ -177,7 +177,7 @@ let a: int = "s"            # expect: static VarTypeMismatch
 
 ## 4. 外部言語の生成物（cpp-lib の中継 DLL）
 
-`import[cpp-lib]` は、初めて走らせたときにヘッダの隣へ中継 DLL・シム・印（`ar_<stem>.dll` / `ar_<stem>_shim.*` /
+`import[cpp-lib]` は、初めて走らせたときにヘッダの隣へ中継 DLL・シム・フラグ（`ar_<stem>.dll` / `ar_<stem>_shim.*` /
 `ar_<stem>.syms`）を作る。`examples/` と同じく**コミットする**（作り直しに MSVC が要り、`ar_config.json` の `cpp.msvc` が
 環境によっては無いパスを指すため）。A/B で exe ごとに分ける仕組みは `cpp_cache_isolation.ps1`（D-11）で、A/B 系
 （`gate_ab.ps1`）が走らせる exe ごとに温めてから走らせ、終わったら始める前に戻す（gate_speed_plan.md 6-2）。

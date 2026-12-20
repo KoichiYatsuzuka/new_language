@@ -165,7 +165,7 @@ Python のモジュールでは関数単位の集合を使うか、判定を変�
 
 #### 1-1 の結果（2026-11-10・✅ 完了）
 
-**方法**。測定用の印（コミットしていない）を入れた release を別の `target/trial` に作り、`Expr::Ident` を推論するたびに
+**方法**。測定用のフラグ（コミットしていない）を入れた release を別の `target/trial` に作り、`Expr::Ident` を推論するたびに
 **今の規則では通り、§2 の規則では落ちる名前**を `TRIAL` 行として stderr に出した（振る舞いは変えない）。試した規則:
 - スコープで引けた名前でも、引けた先が**クラスの本体のスコープ**なら落とす（`CLASS-MEMBER`・1-B）。
 - 関数表（`fn_sigs`）で引けた名前は、**今のモジュールの最上位の名前**のときだけ通す（`FN-SIGS`・A7）。
@@ -345,8 +345,8 @@ B1（前方参照）と入れ子の関数の自己再帰はならないことを
 #### 2-3 の結果（2026-11-10・✅ 完了）
 
 - [test_fixtures/name_scope_cases.ar](../vscode-extension/test_fixtures/name_scope_cases.ar): §0 の形（A1 / A2・A3・A12・宣言より前の読み・B1・B2・
-  クラスのメンバーを `self.x` / `C.K` で読む・同じ関数の 2 つの `for i` のそれぞれ）を 14 の印（`use:<name>=<label|none>`）で並べた。
-- `stress.js` に `scope misses` を足した（印どおりに定義へ移動が飛ぶか・見えない名前に hover も定義も出ないか）。**0 / 14**。
+  クラスのメンバーを `self.x` / `C.K` で読む・同じ関数の 2 つの `for i` のそれぞれ）を 14 のフラグ（`use:<name>=<label|none>`）で並べた。
+- `stress.js` に `scope misses` を足した（フラグどおりに定義へ移動が飛ぶか・見えない名前に hover も定義も出ないか）。**0 / 14**。
   負の対照: 2-1 の前の `wasm_providers.ts` では 6 / 14（検査が退行を捕まえることを確かめた）。
 - スキル: `vscode-extension-dev` に「使っている位置が宣言を引く順序」（`uses` → スコープ木 → 何もしない）、
   `vscode-debug-runner` に `scope misses` と `uses_probe.js`。
@@ -429,8 +429,8 @@ B1（前方参照）と入れ子の関数の自己再帰はならないことを
 
 #### 3-3 の結果（2026-11-11・✅ 完了）
 
-- 捕捉に印を 2 つ足した（[callables.rs `CapturedVar`](../src/interpreter/value/callables.rs)）: `SelfFn`（自分の名前）と `Sibling(j)`（組の
-  `j` 番目の相手）。`Op::MakeFn`（[run.rs `make_fn`](../src/vm/run.rs)）は、捕捉のうち自分の名前と組の相手の名前は値を写さず印にする。
+- 捕捉にフラグを 2 つ足した（[callables.rs `CapturedVar`](../src/interpreter/value/callables.rs)）: `SelfFn`（自分の名前）と `Sibling(j)`（組の
+  `j` 番目の相手）。`Op::MakeFn`（[run.rs `make_fn`](../src/vm/run.rs)）は、捕捉のうち自分の名前と組の相手の名前は値を写さずフラグにする。
   呼び出しの `bind_captures`（`fn`）と `gen` の本体の枠の書き込みが、`SelfFn` には呼ばれている関数そのもの、`Sibling` には組から
   作った相手（`FnGroup::member_value`）を書く。
 - 組（`FnGroup`）は組を持たない**写し**を持ち、メンバーの関数の値が `FnValue::group` / `GeneratorFnValue::group` で組を持つ
@@ -558,7 +558,7 @@ def f(c):
   漏れに頼っていた例題なので個別に見る。
 - ⚠ デバッガの `declared_slots`（[run.rs](../src/vm/run.rs)・停止時に見せるローカル）も、ブロックを抜けた枠を
   見せないよう揃える（`debug_session` ゲート）。
-- 代案: 枠の初期値を「未束縛」の印にし、`LOAD_LOCAL` で見て `NameError` にする。一度も書かれていない枠は捕まるが、
+- 代案: 枠の初期値を「未束縛」のフラグにし、`LOAD_LOCAL` で見て `NameError` にする。一度も書かれていない枠は捕まるが、
   前の周回の値（上の表のループの 2 行）はブロックを抜けるたびに枠を消す命令が要る。どの読みにも検査が
   1 つ増えるので、案の方を推す。
 

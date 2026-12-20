@@ -1,4 +1,4 @@
-# for_range_counter.ar — `for t in range(..)` をリストを作らずに数の欄で回す（speed_plan.md 3-8 の `ForRangePrep` / `ForRange`）
+# for_range_counter.ar — `for t in range(..)` をリストを作らずに数のスロットで回す（speed_plan.md 3-8 の `ForRangePrep` / `ForRange`）
 # 結果は `range(..)` のリストを回したときと同じこと: 刻み（正・負・1 以外）・空・`break` / `continue`・本体でループ変数を
 # 書き換える・入れ子・`for` 式・内包・ジェネレータ・最上位・i64 の端。`range(1000000000000)` を途中で抜けても止まらない
 # （known_bugs.md #55: 以前は回る前に全部の数のリストを作り、プロセスごと落ちた）。刻み 0 は `ValueError`（#72・CPython と同じ）。

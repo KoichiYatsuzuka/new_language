@@ -25,7 +25,7 @@ class Counted:
 class CBox:
     mut c: Counted
 
-# `__copy__` が、ほかに持ち主のいる値を返すクラス: 格納は写しでなければならない
+# `__copy__` が、ほかに持ち主のいる値を返すクラス: 格納はコピーでなければならない
 class Shared:
     static mut cache: list[Shared] = []
     mut x: int

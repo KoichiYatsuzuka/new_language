@@ -48,7 +48,7 @@ fn casts() -> list[int]:
         out.append(double(w))
     return out
 
-# `mut` の値を `let` 仮引数で受けて返す関数は写しを受ける（後で元を書き換えても変わらない）
+# `mut` の値を `let` 仮引数で受けて返す関数はコピーを受ける（後で元を書き換えても変わらない）
 fn copies() -> list[int]:
     mut b = Box(1)
     mut out: list[int] = []

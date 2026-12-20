@@ -47,7 +47,7 @@ class P:
     fn total(let self) -> float:
         return self.x + self.y
 
-# `__copy__` を持つ: `mut` の値を `let` で受ける写しが `__copy__` を呼ぶ（平たくして渡すと呼ばれない）
+# `__copy__` を持つ: `mut` の値を `let` で受けるコピーが `__copy__` を呼ぶ（平たくして渡すと呼ばれない）
 class C:
     mut x: float
 
@@ -92,7 +92,7 @@ fn adds(mut h: H, let k: int) -> float:
         i += 1
     return h.v.x * 1000.0 + h.v.y
 
-# 受け手と引数が同じ物: 引数は呼んだときの写し
+# 受け手と引数が同じ物: 引数は呼んだときのコピー
 fn self_adds(mut h: H, let k: int) -> float:
     mut i = 0
     while i < k:

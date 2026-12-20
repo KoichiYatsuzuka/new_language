@@ -6,7 +6,7 @@
 #
 # ⚠ この形を踏む例題が長らく 1 本も無く、VM が載せられないことに気づけなかった（#34）。
 #    ここを削ると `force_gate` / `compare_vm_modes` の検知力が落ちる。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/control_flow_expr_escape.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/control_flow_expr_escape.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

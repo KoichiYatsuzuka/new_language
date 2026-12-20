@@ -68,9 +68,9 @@ Arrow に構文の無い Python の操作は、変換器が `__py_` で始まる
 
 ### 2.2 「Python のクラスだけ」の判定
 
-Python の振る舞いを Arrow のクラスへ広げないために、3 つの印を使い分ける。
+Python の振る舞いを Arrow のクラスへ広げないために、3 つのフラグを使い分ける。
 
-| 印 | 立てる所 | 使う所 |
+| フラグ | 立てる所 | 使う所 |
 |---|---|---|
 | `ClassValue::is_python`（実行時） | `exec_class_def`（`in_python_module` のとき） | 属性の上書き（`py_attr_hook`）・既定の `==` / `hash`（#1）・インスタンス経由の静的メソッド（#5） |
 | `Interpreter::running_python`（実行時） | `vm::run` / `vm::resume_frame`（`Chunk::is_python`）・`exec_module` | 格納で写すか（`copy_for_store`・#1） |
@@ -126,7 +126,7 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
   （`P(1) == P(1)` が真・CPython は偽）。実測 12 項目のうち 9 項目が CPython と違った
 - **決定**: A 案 — Python のコードの中では写さない。Python のクラスの既定の `==` / `hash` は同一性。Arrow のソースは
   今のまま写す
-- **実装**: 格納の暗黙の写し 13 か所（`vm/run.rs` の `StoreLocalDeepCopy` / `ListAppendLocal` / `StoreCellDeepCopy`・
+- **実装**: 格納の暗黙のコピー 13 か所（`vm/run.rs` の `StoreLocalDeepCopy` / `ListAppendLocal` / `StoreCellDeepCopy`・
   `set_methods.rs` の `add`・`method_call.rs` の `append`・`vm_toplevel.rs` の `mut`・`eval/attrs.rs` の 3 か所・
   `eval/subscript.rs`・`exec/vars.rs`・`exec/blocks.rs`・`ops/hash.rs` の `dict_set`（キーと値）・`exec/dispatch.rs`）を
   `Interpreter::copy_for_store` に通し、`running_python` の間は写さない。`ClassValue::is_python` のクラスで
@@ -147,7 +147,7 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
   - 変換器 `convert_del_target`（`statements.rs`）: `del o.a` → `__py_delattr(o, "a")`、`del d[k]` → `__py_delitem(d, k)`、
     `del a, b[0]` / `del (a, b)` は左から 1 つずつ
   - `del_attr_val`: `__delattr__`（#10 で Python のクラスだけに）→ データディスクリプタの `__delete__`（`__set__` だけなら
-    `AttributeError: __delete__`）→ フィールドを `InstanceData::clear_field` で未代入に戻す（boxed は欄を `None`、raw は
+    `AttributeError: __delete__`）→ フィールドを `InstanceData::clear_field` で未代入に戻す（boxed はスロットを `None`、raw は
     init のビットマップのビットを落とす。インスタンスの大きさは変わらない）。未代入のフィールドは前から CPython の「無い
     属性」と同じ（読みは `AttributeError`・`hasattr` は偽・`cached_property` は計算し直す・また代入できる）
   - `eval_delitem`（`subscript.rs`）: 辞書（無ければ `KeyError`）・リスト（負の添字・スライス・負のステップ・範囲の外は
@@ -203,8 +203,8 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
 - **実装**:
   - `KeyError`: 7 か所（`d[k]`・`del d[k]`・`d.pop(k)`・`s.remove(x)`・`"{k}".format()`・空の `d.popitem()` / `s.pop()`）が
     `key_error` / `key_error_text` で控える。`"{k}".format()` の文言もキーの `repr` にした
-  - `OSError` の系統（別名・派生・Python の派生クラス）に `errno` / `strerror` / `filename` / `filename2` の欄を足した（既定
-    `None`・書き換えられる・`OS_ERROR_FIELDS`。⚠ 欄の並びは `make_error_class` と、Python のクラスが継承するときの
+  - `OSError` の系統（別名・派生・Python の派生クラス）に `errno` / `strerror` / `filename` / `filename2` のスロットを足した（既定
+    `None`・書き換えられる・`OS_ERROR_FIELDS`。⚠ スロットの並びは `make_error_class` と、Python のクラスが継承するときの
     `py_class_field_order` の 2 か所で揃える）。`exc_set_args` が `OSError(errno, strerror[, filename[, winerror[,
     filename2]]])` を CPython の `oserror_init` と同じに読む（`filename` が `None` でなければ `args` は最初の 2 つ・
     `str(e)` は `[Errno 2] x: 'f'`）
@@ -271,7 +271,7 @@ Python のクラスはこのパーサを通らない。⚠ `__getattribute__` �
   見分けられなかった（#6）。Python の意味を持つ書き換えは専用の内部の組み込みにする（2.1）
 - **組み込みのクラスを Arrow で書くと、Python の上書きを通ってしまうことがある**。`cached_property` が `setattr` で値を
   入れていたので、`__setattr__` を上書きしたクラスでは上書きが呼ばれた（#10 で `__py_object_setattr` に）
-- **組み込みの例外の欄の並びは 2 か所にある**（`make_error_class` と、Python のクラスが継承するときの
+- **組み込みの例外のスロットの並びは 2 か所にある**（`make_error_class` と、Python のクラスが継承するときの
   `py_class_field_order`）。片方だけ足すと、Python の派生クラスで `e.errno` が `AttributeError` になった（#9 の例題で発見）
 - **例題の名前がぶつかる**。`py_getattr` は `getattr()` の例題として既にあった（#11 は `py_getattr_hook` にした）。作る前に
   同じ名前を探す

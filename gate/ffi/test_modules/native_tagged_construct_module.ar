@@ -1,5 +1,5 @@
-# native_tagged_construct_module.ar — 生成の初期化で、札つきの欄（`Any`・Union）へ数・真偽値・`None`・リテラルと連結の `str`・作りたての
-# インスタンスをポインタで書き、`str` の欄へリテラルを置く（object_memory_plan.md 3-21 の ⅺ）。gate/ffi/native_tagged_construct.ar が読む
+# native_tagged_construct_module.ar — 生成の初期化で、タグ付きのスロット（`Any`・Union）へ数・真偽値・`None`・リテラルと連結の `str`・作りたての
+# インスタンスをポインタで書き、`str` のスロットへリテラルを置く（object_memory_plan.md 3-21 の ⅺ）。gate/ffi/native_tagged_construct.ar が読む
 
 class Node:
     let value: int
@@ -32,14 +32,14 @@ fn churn(let n: int) -> int:
             total += len(lb)
     return total
 
-# 作った値を呼ぶ側へ返す（VM が欄を読む）
+# 作った値を呼ぶ側へ返す（VM がスロットを読む）
 fn chain(let n: int) -> Node:
     mut head = Node(0, None, "head", False)
     for i in range(1, n):
         head = Node(i, head, "n" + str(i), i % 2 == 0)
     return head
 
-# 札つきの欄へ int と float・`str` と子・ポインタで書けない値（タプル）を混ぜる
+# タグ付きのスロットへ int と float・`str` と子・ポインタで書けない値（タプル）を混ぜる
 fn mixed(let k: int) -> list[Mixed]:
     mut out: list[Mixed] = []
     out.append(Mixed(k, Node(k, None, None, None), (k, k + 1)))

@@ -7,7 +7,7 @@
 # ⚠ 以前は型検査がクラスを素の名前だけで集めていたので、`t.Tag(1).who()` がメインの `Tag.who` の型
 #   （`str`）になり、`let b: int = t.Tag(1).who()` が偽の静的エラーになっていた（実行時は正しく区別していた）。
 # 型注釈には `t.Tag`（別名）と書ける。`from ... import Tag` した名前も同じ型を指す。`is` / `mustbe` も同じ。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/module_types.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/module_types.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

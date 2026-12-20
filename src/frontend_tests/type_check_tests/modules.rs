@@ -328,7 +328,7 @@ use super::*;
 
     /// import 先を読めていない（`ImportOrigin::unresolved`・エディタ）とき、レジストリに無いクラス同士の受け渡しを
     /// 誤りにしない（基底が分からない・`compare_wasm_frontend` が見つけたエディタだけの偽の誤り）。
-    /// ⚠ 「読めていない」の印は `origin.unresolved`（`TypeChecker::has_unloaded_import`）。`import[py]` の本体が空なのは
+    /// ⚠ 「読めていない」のフラグは `origin.unresolved`（`TypeChecker::has_unloaded_import`）。`import[py]` の本体が空なのは
     ///   本当に空のファイルなので、それだけでは読めていないことにならない。
     #[test]
     fn unknown_module_classes_are_not_a_mismatch_when_the_registry_is_incomplete() {

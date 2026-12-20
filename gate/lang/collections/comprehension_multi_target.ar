@@ -11,7 +11,7 @@
 #
 # ⚠ **`dict.items()` に戻り値型が付いた**ので、ループ変数へキー型・値型がそのまま届く。
 #   以前は `Unresolved` で、`let s: str = d.keys()` が**黙って通って**いた。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/comprehension_multi_target.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/comprehension_multi_target.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

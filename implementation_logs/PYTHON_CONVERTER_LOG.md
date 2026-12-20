@@ -36,7 +36,7 @@
 （`def wrapper(*args, **kwargs): return inner(*args, **kwargs)`）が CPython と
 一致して動くのが到達点で、これは A7・INF-D・spread の 3 つが揃って初めて成立した。
 
-| フェーズ | 入ったもの | 主な置き場 |
+| フェーズ | 入ったもの | 主な領域 |
 |---|---|---|
 | **A** ✅ | 文書追随／`def f(a, *rest, b)` を明示エラー化／項目20 †1 の再トリアージ | `classes.rs` |
 | **B** ✅ | **INF-D** — `mut` 実引数の検査をネイティブ側（`path_is_mutable`）へ揃える | `type_check/call_check.rs` |
@@ -554,13 +554,13 @@ convert_python_source(source, filename)          … src/python_converter/mod.rs
 ### 群6: 同梱 `.pyi` スタブによる静的型予測（BYTECODE_VM_PLAN #19）
 
 [BYTECODE_VM_PLAN.md](BYTECODE_VM_PLAN.md) の別レーン
-**#19「py 組み込みスタブ整備（`time`/`math`）— 同梱 `.pyi` ＋ `python_search_dirs()` に置き場を追加」**
+**#19「py 組み込みスタブ整備（`time`/`math`）— 同梱 `.pyi` ＋ `python_search_dirs()` に領域を追加」**
 をここに展開する。対象は `import[py-int]`（PyO3 経路）だが、**`.pyi` の読み込みは
 `python_converter::convert_python_source` を通る**ため本書の管轄に入る。
 
 #### S0. 現状（実測で確定・2026-09-17）
 
-機構は**すでに全部ある**。欠けているのは「スタブの中身」と「置き場」だけ。
+機構は**すでに全部ある**。欠けているのは「スタブの中身」と「領域」だけ。
 
 ```text
 import[py-int] math
@@ -598,9 +598,9 @@ time.sleep(0.01)
 `time.sleep(0.01)` / `math.sqrt(2.0)` が軒並みエラーになる。
 ⇒ **INF-D（§1）が S2 以降の着手前提**。順序を逆にしないこと。
 
-#### S2. 同梱スタブの置き場と解決順（★設計判断が要る箇所）
+#### S2. 同梱スタブの領域と解決順（★設計判断が要る箇所）
 
-VM plan の一行は「`python_search_dirs()` に置き場を追加」だが、**素直にディレクトリを
+VM plan の一行は「`python_search_dirs()` に場所を追加」だが、**素直にディレクトリを
 足す案は採らないことを推奨する**。理由と代案:
 
 | 案 | 内容 | 評価 |
@@ -854,7 +854,7 @@ B から C / D' / F へ伸びる破線的な関係は「無くても着手でき
 | # | タスク | 対象 |
 |---|---|---|
 | A1 | **文書追随**: B1〜B13 で解決済みの「未修正」記述を訂正（項目18 のタプル 3 件／項目6 の入れ子 `fn` × `*args`／項目20 †2 モジュール自己呼び出し） | coverage |
-| A2 | 項目22 の例題欄から実在しない `py_set_error.ar` / `py_setcomp_error.py` を削除（項目17 で解消済み） | coverage / 本書 群1 |
+| A2 | 項目22 の例題スロットから実在しない `py_set_error.ar` / `py_setcomp_error.py` を削除（項目17 で解消済み） | coverage / 本書 群1 |
 | A3 | **§0.3 の死んだアンカー**を差し替え（`declare_var("kwargs"...)` は消滅。実体は `bind_args_relaxed`） | 本書 §0.3 |
 | A4 | **項目9 のカードを B13 前提へ更新**: `YieldOutsideGenerator`（`yield` は `gen` 本体の自フレーム直下のみ）／ジェネレータが**真に遅延**になった旨 | 本書 群2 |
 | A5 | 文書移動の後始末: coverage の相対リンク総崩れ、`BUGFIX_B1_B13.md` / `FUTURE_FEATURE.md` からの逆参照、`generate-codebase-map.ps1` 再実行 | 全体 |
@@ -952,7 +952,7 @@ B から C / D' / F へ伸びる破線的な関係は「無くても着手でき
 
 | # | タスク |
 |---|---|
-| E1 | 群6 S2 — 置き場（`include_str!` 埋め込み・検索パス追加は不採用）と解決順 |
+| E1 | 群6 S2 — 場所（`include_str!` 埋め込み・検索パス追加は不採用）と解決順 |
 | E2 | 群6 S3 — `time` / `math` のスタブを書く（**関数だけ**。定数は別カード） |
 | E3 | 群6 S4 — スタブ経路のサイレント劣化を可視化（警告＋回帰テスト） |
 | E4 | 群6 S5 — 例題・ゲート（`compare_import_paths.ps1 -A` が本丸） |

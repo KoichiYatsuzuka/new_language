@@ -12,7 +12,7 @@
 #      （#56 の `parse_ar`・#68 の `enum` と同じ「例題が 1 本も無い」形の 5 度目）。
 #
 # ⚠ Python が書き換える list は `py_list` で渡す（Arrow の list をキャストして渡すと写しなので、書き換えは戻らない）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/import_py_search_path.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/import_py_search_path.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

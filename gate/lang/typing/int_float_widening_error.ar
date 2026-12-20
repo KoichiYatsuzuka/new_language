@@ -11,7 +11,7 @@
 # Section 1 — StaticTypeError: `float` → `int` は縮小なので許されない
 #   Expected error (StaticTypeError):
 #     argument 0 of 'takes_int' expects 'int' but got 'float'
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/int_float_widening_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/typing/int_float_widening_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn takes_int(let n: int) -> int:

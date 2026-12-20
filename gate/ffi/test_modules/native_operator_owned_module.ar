@@ -2,7 +2,7 @@
 # gate/ffi/native_operator_owned.ar が読む。
 #
 # 受け手のクラスが確かな（`self`・注釈の仮引数）`-v` / `~v` / `a + b` / `2 * v` で、メソッドが作りたての値を返すなら、メソッドの `_own` を
-# 呼び、`let n = -v` の `n` をポインタで持つ（`let p = v.m(..)` と同じ）。ポインタで受け取る仮引数への引数・欄への格納・式の文も同じ。
+# 呼び、`let n = -v` の `n` をポインタで持つ（`let p = v.m(..)` と同じ）。ポインタで受け取る仮引数への引数・スロットへの格納・式の文も同じ。
 # 受け手のクラスが確かでない演算（リストの要素など）は今までどおり。
 
 class V:
@@ -98,7 +98,7 @@ fn width(let p: Q) -> int:
 fn passes(let a: Q, let b: Q) -> int:
     return width(a + b) + width(-a)
 
-# 欄への格納
+# スロットへの格納
 fn stores(let a: V, let b: V) -> list[int]:
     mut p = Pair(V(0, ""), V(0, ""))
     p.a = a + b

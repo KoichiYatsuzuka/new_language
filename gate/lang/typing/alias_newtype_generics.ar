@@ -7,7 +7,7 @@
 #   ② `new_type N: list[int]`    → NameError: type 'list[int]' is not defined
 #      `original` を**変数名として** `get_val` していたため。`int` や利用者クラスは同名の
 #      束縛があるので引けるが、具体化済みジェネリクスはスコープに存在しない。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/alias_newtype_generics.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/alias_newtype_generics.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

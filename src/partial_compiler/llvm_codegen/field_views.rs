@@ -1,28 +1,28 @@
 // llvm_codegen/field_views.rs — フィールドの値を束縛した `let` のローカル（`let nx = b.next`）をポインタで持つ（object_memory_plan.md 3-24 の ⅹⅲ）。
 //
-// `let nx = b.next` / `let lb = b.label`（`b` は `let` のローカルか仮引数）の `nx` / `lb` を、`b` のブロックの欄から読んだ値で持つ:
-// - インスタンス（欄の宣言の型が `C` か `Option[C]`・`C` はブロックをポインタで読めるこのモジュールのクラス〔欄を持つか raw レイアウト〕）:
+// `let nx = b.next` / `let lb = b.label`（`b` は `let` のローカルか仮引数）の `nx` / `lb` を、`b` のブロックのスロットから読んだ値で持つ:
+// - インスタンス（スロットの宣言の型が `C` か `Option[C]`・`C` はブロックをポインタで読めるこのモジュールのクラス〔スロットを持つか raw レイアウト〕）:
 //   ポインタで持つローカル（`owned_locals.rs` の
 //   [`AddrLocal`]・`nullable`）。速い道は子のブロックの参照を 1 つ足して持ち（`var` は 0）、`None` ならポインタは空で `var` も 0。
-// - `str`（欄の宣言の型が `str` か `Option[str]`）: [`StrView`]。速い道は箱の参照を 1 つ足して置き場に持ち、`None` なら置き場は空で
+// - `str`（スロットの宣言の型が `str` か `Option[str]`）: [`StrView`]。速い道はボックスの参照を 1 つ足して領域に持ち、`None` なら領域は空で
 //   `var` も 0。
-// 欄が読めなければ（ブロックが無い・欄が初期化されていない・書くために借りている者がいる・札が `None` / `STR` / インスタンスでない・子のクラスが
-// 違う）今までの読み（`CB_GET_ATTR_IC`）と束縛（`CB_BIND_VALUE`）でハンドルを `var` に入れ、ポインタ（置き場）は空にする。子のクラスは
+// スロットが読めなければ（ブロックが無い・スロットが初期化されていない・書くために借りている者がいる・タグが `None` / `STR` / インスタンスでない・子のクラスが
+// 違う）今までの読み（`CB_GET_ATTR_IC`）と束縛（`CB_BIND_VALUE`）でハンドルを `var` に入れ、ポインタ（領域）は空にする。子のクラスは
 // 箇所ごとのセルと照らし、外れたら `CB_ATTR_BLOCK` が照合してセルを埋める（属性の IC のセルは外れた道の読みと同じ・最初の 1 回で埋まる）。
 //
 // ⚠ VM の `let nx = b.next` は式からの束縛で、写して凍らせる（`LetBind::CopyFreezeExpr`）。ポインタの道は写さずに `b` の子を借りる。
-//   見分けられないのは次の理由: `b` は `let` なので、`b` の欄にも子にも誰も書けない（静的な誤り・`let` の値はほかの持ち主から
+//   見分けられないのは次の理由: `b` は `let` なので、`b` のスロットにも子にも誰も書けない（静的な誤り・`let` の値はほかの持ち主から
 //   変わらない）。`nx` を読む形は数のフィールドの読みと `is` の判定・`len` だけで（走査が確かめる）、同一性も書き込みも見ない。
-//   写しで動く利用者のコードを持ちうるクラス（`__copy__` / `__freeze__`）は外す。
+//   コピーで動く利用者のコードを持ちうるクラス（`__copy__` / `__freeze__`）は外す。
 // - `nx.f`（数のフィールド）: ポインタで持つローカルと同じ（`BlockSrc::Owned`）
 // - `nx is None` / `nx is C`（`not` も）: ポインタが空でなければ `C`、ポインタが空で `var` が 0 なら `None`、ほかは今までの `CB_IS_TYPE_IC`
 //   （カーソルの `is None` と同じ・`cursor_locals.rs`）
-// - `lb is None` / `lb is str`（`not` も）・`len(lb)`: 置き場が空でなければ `str`（長さは `@_ar_text_len`）、空で `var` が 0 なら `None`、
+// - `lb is None` / `lb is str`（`not` も）・`len(lb)`: 領域が空でなければ `str`（長さは `@_ar_text_len`）、空で `var` が 0 なら `None`、
 //   ほかは `var` のハンドルで今までの道
 //
 // 当てはまる変数（[`GenCtx::field_view_candidates`]）: 宣言が 1 つだけ（仮引数・`for` の変数・入れ子の関数の中も数える）の
-// `let x = r.f`（注釈は無いか欄と同じ型）で、`r` は `self` でない名前・宣言が 1 つだけの `let`（`binding_mut` が `false`）・型検査の
-// 注釈が欄を持つこのモジュールのクラス。ほかに現れるのが上の形だけのもの。入れ子の関数・`gen`・`async` の本体に現れたら外す。
+// `let x = r.f`（注釈は無いかスロットと同じ型）で、`r` は `self` でない名前・宣言が 1 つだけの `let`（`binding_mut` が `false`）・型検査の
+// 注釈がスロットを持つこのモジュールのクラス。ほかに現れるのが上の形だけのもの。入れ子の関数・`gen`・`async` の本体に現れたら外す。
 
 use crate::ast::{CallArg, Expr, Param, Stmt};
 use crate::expr_walk::SubPart;
@@ -46,10 +46,10 @@ pub(super) enum ViewKind {
 
 /// `let x = r.f` の候補 1 つ（[`GenCtx::field_view_candidates`] の答え）。
 ///
-/// - `root_class`: `r` のクラス（欄を持つクラス）
+/// - `root_class`: `r` のクラス（スロットを持つクラス）
 /// - `kind`: 値の種類
-/// - `idx` / `off`: `f` の欄の番号とブロックの先頭からの位置（バイト）
-/// - `tagged`: 札つきの欄か（ほかは子のインスタンスの欄か `str` の欄）
+/// - `idx` / `off`: `f` のスロットの番号とブロックの先頭からの位置（バイト）
+/// - `tagged`: タグ付きのスロットか（ほかは子のインスタンスのスロットか `str` のスロット）
 #[derive(Clone, Debug)]
 pub(super) struct ViewCand {
     root_class: String,
@@ -61,8 +61,8 @@ pub(super) struct ViewCand {
 
 /// ポインタで持つ `str` の束縛（宣言の後・[`GenCtx::str_views`] の値）。
 ///
-/// - `slot`: 箱のポインタの置き場（`%_osN`・空なら `None` か今までの道）
-/// - `var`: 変数の置き場（`alloca i64`・速い道なら 0、今までの道ならそのハンドル）
+/// - `slot`: ボックスのポインタの領域（`%_osN`・空なら `None` か今までの道）
+/// - `var`: 変数の領域（`alloca i64`・速い道なら 0、今までの道ならそのハンドル）
 #[derive(Clone, Debug)]
 pub(super) struct StrView {
     pub(super) slot: String,
@@ -299,7 +299,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{pnull} = icmp eq ptr {pp}, null"));
         self.br_cond(&pnull, &b_slow, &b_chk);
 
-        // 欄が初期化済みで、書くために借りている者がいない
+        // スロットが初期化済みで、書くために借りている者がいない
         self.start_block(&b_chk);
         let flp = self.block_flags_ptr(&pp);
         let fl = self.fresh_reg();
@@ -313,7 +313,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{ok} = and i1 {inited}, {free}"));
         self.br_cond(&ok, &b_read, &b_slow);
 
-        // 欄を読む: 札つきなら札で分け（`None` / 値の種類の札 / ほか）、ほかはポインタ（箱）そのもの
+        // スロットを読む: タグ付きならタグで分け（`None` / 値の種類のタグ / ほか）、ほかはポインタ（ボックス）そのもの
         self.start_block(&b_read);
         let fp = self.fresh_reg();
         self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {pp}, i64 {}", cand.off));
@@ -466,7 +466,7 @@ impl<'a> GenCtx<'a> {
         self.str_views.get(ident_name(e)?).cloned()
     }
 
-    /// `len(x)`（`x` は `str` の束縛）: 置き場が空でなければ `@_ar_text_len`、空なら変数のハンドルを今までの `CB_LEN` で数える。
+    /// `len(x)`（`x` は `str` の束縛）: 領域が空でなければ `@_ar_text_len`、空なら変数のハンドルを今までの `CB_LEN` で数える。
     pub(super) fn gen_str_view_len(&mut self, a: &Expr) -> Option<String> {
         let v = self.str_view_of(a)?;
         let (addr, isnull) = self.str_slot_addr(&v.slot);
@@ -475,7 +475,7 @@ impl<'a> GenCtx<'a> {
         Some(self.emit_slot_text_len(&PartLen::Slot { addr, isnull, handle: h, miss: None }))
     }
 
-    /// `str` の束縛 `e` を値として読む所（安全網・走査が認めた形のほか）: 置き場が空でなければその値をアリーナへ積んだハンドル
+    /// `str` の束縛 `e` を値として読む所（安全網・走査が認めた形のほか）: 領域が空でなければその値をアリーナへ積んだハンドル
     /// （field 151）、空なら変数のハンドル（`None` は 0）。
     pub(super) fn str_view_handle(&mut self, e: &Expr) -> Option<String> {
         let v = self.str_view_of(e)?;

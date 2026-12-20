@@ -182,10 +182,10 @@ fn class_stub(
     };
     // ⚠⚠ かつてここは `class Name(...)->Name:` と書いていた。`->Name` は
     //    **旧・正規表現版の VS Code 拡張**向けにコンストラクタの戻り値型を
-    //    伝える印で、Arrow の構文ではない。現行の拡張は `.ars` を**本物のパーサ**
+    //    伝えるフラグで、Arrow の構文ではない。現行の拡張は `.ars` を**本物のパーサ**
     //    で読むので、この形だと "expected :, got ->" で構文エラーになり、
     //    **生成した `.ars` を読み返せない**（`import[js-proc]` の `.ars` 経路も同じ罠）。
-    //    現行拡張にこの印を見る箇所は 1 つも無いので落とした。
+    //    現行拡張にこのフラグを見る箇所は 1 つも無いので落とした。
     let mut out = format!("class {name}{tparams}{bases_str}:\n");
 
     let body_text = class_or_trait_body_stubs(body, 1);

@@ -1,4 +1,4 @@
-# native_set_add_num.ar — `set[int]` へ整数を足す `s.add(n)` を、数を箱に入れずに行う（object_memory_plan.md 3-14 の ⅸ）
+# native_set_add_num.ar — `set[int]` へ整数を足す `s.add(n)` を、数をボックスに入れずに行う（object_memory_plan.md 3-14 の ⅸ）
 import test_modules.native_set_add_num_module as m
 from ..lib.check import check_eq
 

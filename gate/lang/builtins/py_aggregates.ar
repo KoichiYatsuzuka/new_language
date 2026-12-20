@@ -11,7 +11,7 @@
 #   - round は偶数への丸めで、float は正確な 10 進の値で丸める（2.675 は 2.67）
 #   - divmod は `//` / `%` と同じ規則、pow の 3 引数は冪剰余（負の指数は逆元）
 # ⚠ 以前はどれも NameError（pandas で計 401 箇所）。list.sort() も無かった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/py_aggregates.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/py_aggregates.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

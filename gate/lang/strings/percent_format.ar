@@ -5,7 +5,7 @@
 #
 # ⚠ 以前は既定の表示しか使えず、インスタンスが `<Temp object at 0x..>` になり、`%r` は表示を Rust の書式で
 #   引用していた（`"%r" % "ab"` が `"ab"`、`"%r" % 5` が `"5"`。CPython は `'ab'` / `5`）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/percent_format.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/percent_format.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

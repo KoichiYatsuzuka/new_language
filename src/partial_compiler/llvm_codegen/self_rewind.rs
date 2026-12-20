@@ -2,39 +2,39 @@
 //
 // 呼ばれた側がアリーナへ積みうる（`pushing_fns`）と、呼ぶ側は呼び出しの前後で保存点を取って巻き戻す（2 つのコールバック）。
 // 積む箇所が遅い道（ポインタの取れないとき・生成の確保に失敗したとき）にしか無い関数でも、呼ぶたびにこれを払っていた（gate の
-// 生成した値の欄を読む関数を呼ぶループ・`World.trail_total` の `b.trail_sum()`）。
+// 生成した値のスロットを読む関数を呼ぶループ・`World.trail_total` の `b.trail_sum()`）。
 //
-// 結果がアリーナの欄にならない関数（`int` / `float` / `bool` / `None` を返す関数・真偽値と `None` は決まった持ち手）は、本体が
+// 結果がアリーナのスロットにならない関数（`int` / `float` / `bool` / `None` を返す関数・真偽値と `None` は決まった持ち手）は、本体が
 // 自分で巻き戻す:
-// - 置き場 `%_fsr`（入口で -1）。積む箇所（`GenCtx::note_push` / `call_cb` が数える箇所）の前で `@_ar_lazy_save` を呼び、置き場が -1
+// - 領域 `%_fsr`（入口で -1）。積む箇所（`GenCtx::note_push` / `call_cb` が数える箇所）の前で `@_ar_lazy_save` を呼び、領域が -1
 //   なら保存点を取って書く（初めの 1 回だけコールバック・あとは読んで比べるだけ）
-// - 本体の中で取ったほかの保存点（ループ・遅い道・例外の道・呼び出しの前）は、置き場が -1 ならその値を書く（コールバックなし）。
-//   ⚠ 書かないと、置き場を取る前に取った保存点まで巻き戻した後の積む値が、置き場より下に来て巻き戻されない
-// - 戻る前（本体の全部の `ret` の前）に `@_ar_lazy_rewind` を呼び、置き場が保存点（0 以上）ならそこまで巻き戻す
+// - 本体の中で取ったほかの保存点（ループ・遅い道・例外の道・呼び出しの前）は、場所が -1 ならその値を書く（コールバックなし）。
+//   ⚠ 書かないと、場所を取る前に取った保存点まで巻き戻した後の積む値が、場所より下に来て巻き戻されない
+// - 戻る前（本体の全部の `ret` の前）に `@_ar_lazy_rewind` を呼び、場所が保存点（0 以上）ならそこまで巻き戻す
 // 呼ぶ側は保存点を取らない（`pushing_fns` に入れない）。遅い道を通らなかった呼び出しは何も呼ばない。
 //
 // VM から呼ばれたとき（`_tl` の入口）も同じく巻き戻す（インタープリターも呼び出しを抜けるときに入ったときの長さまで巻き戻すので、
-// 積んだ呼び出しでは 2 つのコールバックが余る）。⚠ 以前は `_tl` がスレッドごとの印を立て、本体が入口で読んで下ろして巻き戻しを
-// 省いていた。省けたのは gate の全部の正常系でアリーナのコールバック 22.9 万回のうち 378 回で、入口で毎回印を読み書きする分、
+// 積んだ呼び出しでは 2 つのコールバックが余る）。⚠ 以前は `_tl` がスレッドごとのフラグを立て、本体が入口で読んで下ろして巻き戻しを
+// 省いていた。省けたのは gate の全部の正常系でアリーナのコールバック 22.9 万回のうち 378 回で、入口で毎回フラグを読み書きする分、
 // 速度の調査のベンチの k4（`len(b.label())`）が 5 % 遅くなったのでやめた（3-14 の ⅱ で測った）。
 //
-// 置き場がいつも本体の積んだ値の最も下を指す理由: 置き場を書くのは、本体の初めての積む箇所の前か、初めて取った保存点のどちらか
-// 早い方。アリーナがその後で置き場より短くなるのは、この本体で取った保存点まで巻き戻すときだけで、その保存点は置き場より後に
-// 取った（＝置き場以上）か、置き場そのもの。呼ばれた関数は入口の長さより下を巻き戻さない。
+// 場所がいつも本体の積んだ値の最も下を指す理由: 場所を書くのは、本体の初めての積む箇所の前か、初めて取った保存点のどちらか
+// 早い方。アリーナがその後で場所より短くなるのは、この本体で取った保存点まで巻き戻すときだけで、その保存点は場所より後に
+// 取った（＝領域以上）か、領域そのもの。呼ばれた関数は入口の長さより下を巻き戻さない。
 //
-// 置き場の読み書きは全部 `volatile`: 読むのは遅い道と戻る前だけなので、メモリに置いたままにする。`volatile` でないと LLVM が置き場を
+// 領域の読み書きは全部 `volatile`: 読むのは遅い道と戻る前だけなので、メモリに置いたままにする。`volatile` でないと LLVM が領域を
 // レジスタに上げ、速い道のループの間も 1 つ占めて、ほかの値がスタックへ溢れる（`World.total_energy` のループで 1 周に 2 つの
 // 退避・k2 が 1 割遅くなった・3-14 の ⅱ で測った）。コールバックを呼ぶ部分は `noinline cold` の関数に出す。
 //
 // どの道でも積む本体（入口からどの `ret` へも積む箇所を通らずには行けない・[`pushes_on_every_path`]）は自分で巻き戻すのをやめ、
-// 今までどおり呼ぶ側が保存点を取る: 呼ぶたびに保存点と巻き戻しを払うのは同じで、本体に置き場の読み書きが増えるだけ（`for b in
-// self.bodies` の `World.total_energy`・速度の調査のベンチの k2 が数 % 遅くなった）。置き場の行には `; sr` を付けて、やめるときに
+// 今までどおり呼ぶ側が保存点を取る: 呼ぶたびに保存点と巻き戻しを払うのは同じで、本体に場所の読み書きが増えるだけ（`for b in
+// self.bodies` の `World.total_energy`・速度の調査のベンチの k2 が数 % 遅くなった）。領域の行には `; sr` を付けて、やめるときに
 // 消す。⚠ `_fast` の変種はやめない（呼ぶ側は `_impl` の `pushing_fns` を見るので、`_impl` が自分で巻き戻すなら `_fast` も巻き戻す）。
 //
-// 戻り値を持っているポインタで返す関数の本体（`@f_own`・`owned_returns.rs`）も自分で巻き戻す（3-14 の ⅴ）: 戻る前に、置き場が保存点なら
+// 戻り値を持っているポインタで返す関数の本体（`@f_own`・`owned_returns.rs`）も自分で巻き戻す（3-14 の ⅴ）: 戻る前に、領域が保存点なら
 // 結果のハンドル（ポインタで返す道は 0）だけを残して巻き戻す（`@_ar_lazy_rewind_own`）。ポインタで返す道は何も残さないので、呼ぶ側は
-// ポインタが null のときだけ積んだと数える（周ごとに巻き戻すループの「この周で積んだ」の印も、そのときだけ立てる）。⚠ 以前は呼ぶ側が
-// 呼ぶたびに印を立て、速い道しか通らない `p = make(i + 1)` のループでも周ごとに `CB_COMPACT_MANY` を払っていた。
+// ポインタが null のときだけ積んだと数える（周ごとに巻き戻すループの「この周で積んだ」のフラグも、そのときだけ立てる）。⚠ 以前は呼ぶ側が
+// 呼ぶたびにフラグを立て、速い道しか通らない `p = make(i + 1)` のループでも周ごとに `CB_COMPACT_MANY` を払っていた。
 //
 // 関数:
 // - [`self_rewind_ret`]: 戻り値の注釈が自分で巻き戻せる型か
@@ -44,10 +44,10 @@
 
 use super::*;
 
-/// 自分で巻き戻す関数の置き場（本体の入口で確保する `i64`）。-1: まだ取っていない・0 以上: 保存点。
+/// 自分で巻き戻す関数の領域（本体の入口で確保する `i64`）。-1: まだ取っていない・0 以上: 保存点。
 const SR_SLOT: &str = "%_fsr";
 
-/// 置き場のために本体へ足した行の印（行末の注釈）。自分で巻き戻すのをやめるときにこの印の行を消す。
+/// 領域のために本体へ足した行のフラグ（行末の注釈）。自分で巻き戻すのをやめるときにこのフラグの行を消す。
 const SR_LINE_MARK: &str = " ; sr";
 
 /// 本体 `body`（`entry` の行から始まる。ブロックの名前は行頭の `名前:`）が、入口からどの `ret` へ行くにも `@_ar_lazy_save`
@@ -95,7 +95,7 @@ pub(super) fn pushes_on_every_path(body: &str) -> bool {
     true
 }
 
-/// 戻り値の注釈 `ret_ann` が、結果がアリーナの欄にならない型か: `int` / `float`（生の値）、`bool` / `None`（決まった持ち手）。
+/// 戻り値の注釈 `ret_ann` が、結果がアリーナのスロットにならない型か: `int` / `float`（生の値）、`bool` / `None`（決まった持ち手）。
 /// 注釈の無い関数は含めない（推論した型は生成コードの型と限らない）。
 ///
 /// 例: `self_rewind_ret(Some("float"))` → `true`、`self_rewind_ret(Some("str"))` → `false`
@@ -105,8 +105,8 @@ pub(super) fn self_rewind_ret(ret_ann: Option<&str>) -> bool {
 
 /// 本体が呼んだ補助関数（`fn_defs` に呼び出しがあるもの）の定義。比べる部分は `alwaysinline`（LLVM が呼ぶ箇所へ展開する）、
 /// コールバックを呼ぶ部分は `noinline cold`。
-/// - `@_ar_lazy_save(ptr %slot)`: 置き場が -1 なら保存点（field 19）を取って書く（`@_ar_take_save`）
-/// - `@_ar_lazy_rewind(ptr %slot)`: 置き場が保存点（0 以上）ならそこまで巻き戻す（`@_ar_do_rewind`・field 20・残す値なし）
+/// - `@_ar_lazy_save(ptr %slot)`: 領域が -1 なら保存点（field 19）を取って書く（`@_ar_take_save`）
+/// - `@_ar_lazy_rewind(ptr %slot)`: 領域が保存点（0 以上）ならそこまで巻き戻す（`@_ar_do_rewind`・field 20・残す値なし）
 pub(super) fn rewind_helpers(fn_defs: &str) -> String {
     let mut out = String::new();
     if fn_defs.contains("@_ar_lazy_save(") {
@@ -217,14 +217,14 @@ fn insert_rewinds(body: &str) -> String {
     out
 }
 
-/// 置き場のために足した行（行末が [`SR_LINE_MARK`]）を `body` から消す（自分で巻き戻すのをやめた本体・[`GenCtx::finish_self_rewind`]）。
+/// 領域のために足した行（行末が [`SR_LINE_MARK`]）を `body` から消す（自分で巻き戻すのをやめた本体・[`GenCtx::finish_self_rewind`]）。
 ///
 /// 例: `"  call void @_ar_lazy_save(ptr %_fsr) ; sr\n  ret i64 0\n"` → `"  ret i64 0\n"`
 fn strip_sr_lines(body: &str) -> String {
     body.split_inclusive('\n').filter(|l| !l.trim_end().ends_with(SR_LINE_MARK)).collect()
 }
 
-/// 自分で巻き戻す本体の入口の行: 置き場を -1（まだ取っていない）にする。
+/// 自分で巻き戻す本体の入口の行: 領域を -1（まだ取っていない）にする。
 fn entry_lines() -> String {
     format!("  store volatile i64 -1, ptr {SR_SLOT}, align 8\n")
 }
@@ -238,15 +238,15 @@ impl<'a> GenCtx<'a> {
         self.sr_used = false;
     }
 
-    /// アリーナへ積む箇所を 1 つ数える。自分で巻き戻す本体なら、その前で置き場の保存点を取る（初めの 1 回だけ）。
-    /// ⚠ 積む箇所は必ずここか `call_cb` で数える（数えずに積むと、置き場より下に積んだ値が巻き戻されない）。
+    /// アリーナへ積む箇所を 1 つ数える。自分で巻き戻す本体なら、その前で場所の保存点を取る（初めの 1 回だけ）。
+    /// ⚠ 積む箇所は必ずここか `call_cb` で数える（数えずに積むと、領域より下に積んだ値が巻き戻されない）。
     pub(super) fn note_push(&mut self) {
         self.push_sites += 1;
         self.sr_lazy_save();
         self.mark_loops_dirty();
     }
 
-    /// 囲んでいる周ごとに巻き戻すループの全部に「この周で積んだ」の印を立てる（object_memory_plan.md 3-14 の ⅳ・`loop_dirty`）。
+    /// 囲んでいる周ごとに巻き戻すループの全部に「この周で積んだ」のフラグを立てる（object_memory_plan.md 3-14 の ⅳ・`loop_dirty`）。
     /// 外のループも立てる（内のループの巻き戻しが残した値は、外の周の終わりに捨てる）。届かない位置では何もしない。
     fn mark_loops_dirty(&mut self) {
         if self.terminated {
@@ -258,14 +258,14 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 囲んでいる周ごとに巻き戻すループの印（外から）。
+    /// 囲んでいる周ごとに巻き戻すループのフラグ（外から）。
     fn enclosing_marks(&self) -> Vec<LoopMark> {
         let n = self.loop_stack.len().min(self.loop_dirty.len());
         self.loop_dirty[..n].iter().flatten().cloned().collect()
     }
 
-    /// 囲んでいる、保存点を遅らせて取るループ（3-14 の ⅶ）の置き場が -1 なら、外のループから順に保存点を取って書く（`@_ar_lazy_save`）。
-    /// 積む箇所の前で呼ぶ（`note_push` の印・[`Self::note_own_call_before`]）。外のループの置き場は内のループの置き場以下になる。
+    /// 囲んでいる、保存点を遅らせて取るループ（3-14 の ⅶ）の場所が -1 なら、外のループから順に保存点を取って書く（`@_ar_lazy_save`）。
+    /// 積む箇所の前で呼ぶ（`note_push` のフラグ・[`Self::note_own_call_before`]）。外のループの領域は内のループの領域以下になる。
     fn loop_lazy_saves(&mut self) {
         if self.terminated {
             return;
@@ -277,8 +277,8 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 本体で取った保存点 `save`（`CB_ARENA_SAVE` の結果）を、囲んでいる保存点を遅らせて取るループの置き場のうち -1 のものに書く
-    /// （3-14 の ⅶ・[`Self::sr_note_save`] と同じ理由: 書かないと、その保存点まで巻き戻した後に積む値が置き場より下に来る）。
+    /// 本体で取った保存点 `save`（`CB_ARENA_SAVE` の結果）を、囲んでいる保存点を遅らせて取るループの場所のうち -1 のものに書く
+    /// （3-14 の ⅶ・[`Self::sr_note_save`] と同じ理由: 書かないと、その保存点まで巻き戻した後に積む値が場所より下に来る）。
     pub(super) fn loop_note_save(&mut self, save: &str) {
         if self.terminated {
             return;
@@ -288,7 +288,7 @@ impl<'a> GenCtx<'a> {
             let tag = &m.tag;
             let (old, next, none, pick) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
             self.ec(&format!("{old} = load volatile i64, ptr {slot}, align 8{tag}"));
-            // 置き場が -1 か（`sr_note_save` と同じく全部の bit を反して 0 と比べる）
+            // 領域が -1 か（`sr_note_save` と同じく全部の bit を反して 0 と比べる）
             self.ec(&format!("{next} = xor i64 {old}, -1{tag}"));
             self.ec(&format!("{none} = icmp eq i64 {next}, 0{tag}"));
             self.ec(&format!("{pick} = select i1 {none}, i64 {save}, i64 {old}{tag}"));
@@ -298,7 +298,7 @@ impl<'a> GenCtx<'a> {
 
     /// 持っているポインタで返す自分で巻き戻す関数（`own_rewinding_fns`）の呼び出しの積む箇所を数える（3-14 の ⅴ）。呼ぶ前に
     /// [`Self::note_own_call_before`]、呼んだ後に [`Self::note_own_call_after`]（`blk`: 返ったポインタ）を呼ぶ。積むのはハンドルで返した
-    /// 道（ポインタが null）の結果の欄だけなので、ループの「この周で積んだ」の印はそのときだけ立てる（印に null かを `or` する）。
+    /// 道（ポインタが null）の結果のスロットだけなので、ループの「この周で積んだ」のフラグはそのときだけ立てる（フラグに null かを `or` する）。
     pub(super) fn note_own_call_before(&mut self) {
         self.push_sites += 1;
         self.sr_lazy_save();
@@ -315,8 +315,8 @@ impl<'a> GenCtx<'a> {
         self.note_pushed_if(&null);
     }
 
-    /// 囲んでいる周ごとに巻き戻すループの全部の「この周で積んだ」の印に、`i1` の値 `cond` を `or` する（積む箇所の後で、実際に
-    /// 積んだかが分かるとき・[`Self::note_own_call_after`] と `let` の写し（3-14 の ⅷ））。積む箇所の数と保存点は前で数えておく。
+    /// 囲んでいる周ごとに巻き戻すループの全部の「この周で積んだ」のフラグに、`i1` の値 `cond` を `or` する（積む箇所の後で、実際に
+    /// 積んだかが分かるとき・[`Self::note_own_call_after`] と `let` のコピー（3-14 の ⅷ））。積む箇所の数と保存点は前で数えておく。
     pub(super) fn note_pushed_if(&mut self, cond: &str) {
         if self.terminated {
             return;
@@ -336,7 +336,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 自分で巻き戻す本体で、置き場の保存点を取っていなければ取る（`@_ar_lazy_save`）。届かない位置では何もしない。
+    /// 自分で巻き戻す本体で、場所の保存点を取っていなければ取る（`@_ar_lazy_save`）。届かない位置では何もしない。
     pub(super) fn sr_lazy_save(&mut self) {
         if self.self_rewind && !self.terminated {
             self.sr_used = true;
@@ -344,7 +344,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 自分で巻き戻す本体で取った保存点 `save`（`CB_ARENA_SAVE` の結果）を、置き場が -1 なら置き場に書く（コールバックなし）。
+    /// 自分で巻き戻す本体で取った保存点 `save`（`CB_ARENA_SAVE` の結果）を、場所が -1 なら場所に書く（コールバックなし）。
     pub(super) fn sr_note_save(&mut self, save: &str) {
         if !self.self_rewind || self.terminated {
             return;
@@ -352,7 +352,7 @@ impl<'a> GenCtx<'a> {
         self.sr_used = true;
         let (old, next, none, pick) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
         self.ec(&format!("{old} = load volatile i64, ptr {SR_SLOT}, align 8{SR_LINE_MARK}"));
-        // 置き場が -1 か（全部の bit を反すと 0）。⚠ `icmp eq .., -1` と書かない（`VIEW_ITER` の印と比べる行と同じ形になる）。
+        // 領域が -1 か（全部の bit を反すと 0）。⚠ `icmp eq .., -1` と書かない（`VIEW_ITER` のフラグと比べる行と同じ形になる）。
         //   `add .., 1` も参照の数を足す行と同じ形になる
         self.ec(&format!("{next} = xor i64 {old}, -1{SR_LINE_MARK}"));
         self.ec(&format!("{none} = icmp eq i64 {next}, 0{SR_LINE_MARK}"));
@@ -360,11 +360,11 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("store volatile i64 {pick}, ptr {SR_SLOT}, align 8{SR_LINE_MARK}"));
     }
 
-    /// 本体を出し終えたとき（`fn_defs` へ書く前）に呼ぶ: 置き場を使ったなら、入口で確保して印から始め、全部の `ret` の前で巻き戻す。
-    /// `may_give_up` なら、どの道でも積む本体（[`pushes_on_every_path`]）は置き場の行を消して自分で巻き戻すのをやめる。
+    /// 本体を出し終えたとき（`fn_defs` へ書く前）に呼ぶ: 領域を使ったなら、入口で確保してフラグから始め、全部の `ret` の前で巻き戻す。
+    /// `may_give_up` なら、どの道でも積む本体（[`pushes_on_every_path`]）は領域の行を消して自分で巻き戻すのをやめる。
     ///
     /// 戻り値: `Some(true)` 自分で巻き戻す（呼ぶ側は保存点を取らない）・`Some(false)`
-    /// やめた（呼ぶ側が保存点を取る）・`None` 自分で巻き戻す本体でないか、置き場を使わなかった。
+    /// やめた（呼ぶ側が保存点を取る）・`None` 自分で巻き戻す本体でないか、場所を使わなかった。
     pub(super) fn finish_self_rewind(&mut self, may_give_up: bool) -> Option<bool> {
         let sr = std::mem::take(&mut self.self_rewind);
         let used = std::mem::take(&mut self.sr_used);
@@ -386,7 +386,7 @@ impl<'a> GenCtx<'a> {
 mod tests {
     use super::*;
 
-    /// 結果がアリーナの欄にならない注釈だけが対象。
+    /// 結果がアリーナのスロットにならない注釈だけが対象。
     #[test]
     fn only_results_outside_the_arena_rewind_themselves() {
         for ann in ["int", "float", "bool", "None", "int32", "float64"] {
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(out.replace("  call void @_ar_lazy_rewind(ptr %_fsr)\n", ""), body);
     }
 
-    /// 補助関数は使ったものだけ定義する。巻き戻すのは置き場が保存点（0 以上）のときだけ。コールバックは `noinline cold` の関数から呼ぶ。
+    /// 補助関数は使ったものだけ定義する。巻き戻すのは場所が保存点（0 以上）のときだけ。コールバックは `noinline cold` の関数から呼ぶ。
     #[test]
     fn helpers_are_defined_only_when_called() {
         assert_eq!(rewind_helpers("define i64 @f_impl() {\n  ret i64 0\n}\n"), "");
@@ -442,7 +442,7 @@ mod tests {
         assert!(s.contains(&format!("i32 0, i32 {CB_ARENA_SAVE}")) && !s.contains("@_ar_lazy_rewind"), "{s}");
     }
 
-    /// どの道でも積む本体はやめて置き場の行を全部消し、ほかの本体は入口で置き場を -1 にして全部の `ret` の前で巻き戻す。
+    /// どの道でも積む本体はやめて領域の行を全部消し、ほかの本体は入口で領域を -1 にして全部の `ret` の前で巻き戻す。
     #[test]
     fn finishing_gives_up_bodies_that_always_push() {
         let mark = SR_LINE_MARK;

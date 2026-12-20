@@ -1,8 +1,8 @@
 # many_args.ar — 33 個以上の引数を渡す呼び出しも VM に載る（open_bugs.md の #64）
 #
 # 以前は `vm/compiler/calls.rs` が引数 33 個以上の呼び出しを `too-many-args` で bail し、関数ごと VmForceError で止まった。
-# 引数ごとの「`mut` の値か」の印は `mut_mask` のビット 0〜28 だけで、30 個目から後ろの引数は保守的に `mut` の値と読む
-# （`vm::op::MUT_ARG_BITS`）。⚠ 以前は引数 29〜31 の印が旗のビットと重なっていた（`mut` の引数 29 が「束縛で何もしない」の旗に読めた）。
+# 引数ごとの「`mut` の値か」のフラグは `mut_mask` のビット 0〜28 だけで、30 個目から後ろの引数は保守的に `mut` の値と読む
+# （`vm::op::MUT_ARG_BITS`）。⚠ 以前は引数 29〜31 のフラグがフラグのビットと重なっていた（`mut` の引数 29 が「束縛で何もしない」のフラグに読めた）。
 from ...lib.check import check_eq
 
 fn sum35(let a0: int, let a1: int, let a2: int, let a3: int, let a4: int, let a5: int, let a6: int, let a7: int, let a8: int, let a9: int, let a10: int, let a11: int, let a12: int, let a13: int, let a14: int, let a15: int, let a16: int, let a17: int, let a18: int, let a19: int, let a20: int, let a21: int, let a22: int, let a23: int, let a24: int, let a25: int, let a26: int, let a27: int, let a28: int, let a29: int, let a30: int, let a31: int, let a32: int, let a33: int, let a34: int) -> int:

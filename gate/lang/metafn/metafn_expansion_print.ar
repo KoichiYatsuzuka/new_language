@@ -11,7 +11,7 @@
 #     arrow.exe -src metafn_expansion_print.ar 1>NUL     # stderr だけ → 展開時の行だけ
 #
 # ⚠ 成功例の本体は `metafn.ar`。ここは出力先だけを見るための例題。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/metafn_expansion_print.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/metafn_expansion_print.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

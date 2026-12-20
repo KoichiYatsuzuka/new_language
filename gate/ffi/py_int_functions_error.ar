@@ -5,7 +5,7 @@
 #   - 注釈の無い戻り値（Any）を int へ入れる → StaticTypeError（明示のダウンキャストが要る）
 # ⚠ 7-30 より前は引数を検査せず、どれも実行時に Python の TypeError（ForeignError）になっていた。
 # 対になる正例: py_int_functions.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_functions_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_functions_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import[py] py_int_functions as pf

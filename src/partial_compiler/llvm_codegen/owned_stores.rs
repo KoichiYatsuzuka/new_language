@@ -1,43 +1,43 @@
 // llvm_codegen/owned_stores.rs — 作りたての子をフィールドへポインタのまま移す格納（object_memory_plan.md 3-10 の ⅸ）。
 //
-// `p.c = C(..)` を、子をアリーナに積まずに作り（3-10 の ⅰ・`owned_built`）、親のブロックの欄へポインタのまま移す。当てはまるのは:
+// `p.c = C(..)` を、子をアリーナに積まずに作り（3-10 の ⅰ・`owned_built`）、親のブロックのスロットへポインタのまま移す。当てはまるのは:
 // - `p` がポインタで持つ `mut` のローカル（3-10 の ⅱ）か、ポインタで受け取る `mut` 仮引数（3-10 の ⅶ）
-// - `c` が欄を持つクラスの `mut` の子のインスタンスの欄（[`GenCtx::child_field_class`]）で、`C` はその宣言のクラスそのもの（`__copy__` を
+// - `c` がスロットを持つクラスの `mut` の子のインスタンスのスロット（[`GenCtx::child_field_class`]）で、`C` はその宣言のクラスそのもの（`__copy__` を
 //   持たない）
 // - 値が位置引数だけの `C(..)` か、`C` を持っているポインタで返す関数の呼び出し（3-10 の ⅳ）。どちらも作りたてで、誰とも共有していない
 //   （今までの道の `copy_for_store` も写さない）。変数の値（`p.c = q`）は写す（下の 3-10 の ⅺ）
 //
 // 出すコード:
-// - 速い道: 親のブロックが取れ（ポインタで持つローカルは置き場のポインタ。`mut` 仮引数は誤りが積まれていれば空になる置き場 `%_ip_p`）、子をポインタで
-//   作れ、親の不変の印が倒れて欄の初期化の印が立ち（欄の可変の印は生成コードが書かないので、初期化済みの `mut` の欄だけ）、親の
-//   管理用の 8 バイトに書き・読みの借用の印と共有中の印が無いとき: 欄の古い子のポインタを読み、新しい子のポインタを書き（子の参照を欄へ移す・足さない）、
-//   一時の置き場を空にし、古い子の参照を手放す（最後の参照なら `CB_OBJ_RC_SLOW` が放す）。VM の格納（`store_field_checked`）と同じ結果
+// - 速い道: 親のブロックが取れ（ポインタで持つローカルは領域のポインタ。`mut` 仮引数は誤りが積まれていれば空になる領域 `%_ip_p`）、子をポインタで
+//   作れ、親の不変のフラグが倒れてスロットの初期化のフラグが立ち（スロットの可変のフラグは生成コードが書かないので、初期化済みの `mut` のスロットだけ）、親の
+//   管理用の 8 バイトに書き・読みの借用のフラグと共有中のフラグが無いとき: スロットの古い子のポインタを読み、新しい子のポインタを書き（子の参照をスロットへ移す・足さない）、
+//   一時領域を空にし、古い子の参照を手放す（最後の参照なら `CB_OBJ_RC_SLOW` が放す）。VM の格納（`store_field_checked`）と同じ結果
 // - 外れた道: 子の参照をアリーナへ移したハンドル（今までの道で作ったならそのハンドル）を、親のハンドルへ今までの格納
 //   （`CB_ASSIGN_ATTR_FRESH`）で入れる。道の中で積んだハンドルは巻き戻す（格納が値を取り出すので残す値は無い）
-// - 共有中の親は、格納した値に共有中の印を立てる必要があるので今までの道（`InstWriteGuard` が立てる）。不変の印・未初期化の欄も
+// - 共有中の親は、格納した値に共有中のフラグを立てる必要があるので今までの道（`InstWriteGuard` が立てる）。不変のフラグ・未初期化のスロットも
 //   今までの道（同じ誤り）
 //
 // `p.c = q`（3-10 の ⅺ・`q` はポインタで持つ `mut` のローカルかポインタで受け取る `mut` 仮引数で、クラスが `c` の宣言のクラスそのもの。`let` の
-// ものは VM の写しが凍った印も写すが、ポインタで持つ `let` は凍らせていないので外す）: VM の格納と同じ写しを
-// `CB_COPY_FOR_STORE` でポインタのまま作り（インタープリターの状態を使わない）、同じ速い道で欄へ移す。外れた道は、写しを作れたならアリーナへ
+// ものは VM のコピーが凍ったフラグも写すが、ポインタで持つ `let` は凍らせていないので外す）: VM の格納と同じコピーを
+// `CB_COPY_FOR_STORE` でポインタのまま作り（インタープリターの状態を使わない）、同じ速い道でスロットへ移す。外れた道は、コピーを作れたならアリーナへ
 // 移したハンドルを `CB_ASSIGN_ATTR_FRESH` で、作れなかった（`q` が今までの道のハンドル・誤りが積まれている）なら `q` のハンドルを今までの
 // 格納（写す）で入れる（[`GenCtx::gen_var_child_store`]）。
 //
-// 子のポインタを覚えた置き場は、格納の後で新しい子（速い道）か空（外れた道）にする: ポインタで持つローカルの `child_block_slots`（3-10 の ⅵ）と、
+// 子のポインタを覚えた領域は、格納の後で新しい子（速い道）か空（外れた道）にする: ポインタで持つローカルの `child_block_slots`（3-10 の ⅵ）と、
 // `mut` 仮引数の `ap_vars`（3-10 の ⅶ）。ポインタで持つ `mut` のローカルをポインタで受け取る `mut` 仮引数へ渡した呼び出しの後も、呼ばれた側が
-// 子を差し替えうるので、そのローカルの子の置き場を空にする（[`GenCtx::forget_passed_children`]）。
+// 子を差し替えうるので、そのローカルの子の領域を空にする（[`GenCtx::forget_passed_children`]）。
 
 use crate::ast::{CallArg, Expr};
 use crate::interpreter::value::owned_addr::HeapKind;
 use std::collections::HashMap;
 use super::*;
 
-/// [`GenCtx::emit_child_move_paths`] が書く欄の種類。
+/// [`GenCtx::emit_child_move_paths`] が書くスロットの種類。
 #[derive(Clone, Copy)]
 pub(super) enum MoveInto {
-    /// 子のインスタンスの欄（`SlotKind::Inst`・ポインタの 8 バイト）
+    /// 子のインスタンスのスロット（`SlotKind::Inst`・ポインタの 8 バイト）
     Inst,
-    /// 札つきの欄（`SlotKind::Val`・札と中身の 16 バイト・3-21 の ⅸ）。値は札の番号（`tagged_tag::INST` / `STR`）
+    /// タグ付きのスロット（`SlotKind::Val`・タグと中身の 16 バイト・3-21 の ⅸ）。値はタグの番号（`tagged_tag::INST` / `STR`）
     Tagged(u64),
 }
 
@@ -57,7 +57,7 @@ impl<'a> GenCtx<'a> {
         (mutable && self.child_store_ok(class, c, ctor, decls)) || self.num_field_readable(class, c)
     }
 
-    /// 走査の格納 `p.c = q`（`p` のクラス `class`）が候補の条件を満たす使い方か: `mutable` で `c` が写しを移せる子の欄（3-10 の ⅺ）か、
+    /// 走査の格納 `p.c = q`（`p` のクラス `class`）が候補の条件を満たす使い方か: `mutable` で `c` がコピーを移せる子のスロット（3-10 の ⅺ）か、
     /// `c` がポインタから読み書きする数のフィールド（`p.x = y`・3-10 の ⅱ と同じ）。`q` のクラスは生成のときに見る（違えば今までの道）。
     pub(super) fn var_store_ok(&self, class: &str, c: &str, mutable: bool) -> bool {
         (mutable && self.child_field_class(class, c).is_some_and(|cc| self.child_store_field(class, c, &cc)))
@@ -69,7 +69,7 @@ impl<'a> GenCtx<'a> {
         self.child_store_field(class, c, cc)
     }
 
-    /// `class.c`（子のクラス `cc`）が、作りたての子を移せる欄か: `mut` の欄で、`cc` が `__copy__` を持たない。
+    /// `class.c`（子のクラス `cc`）が、作りたての子を移せるスロットか: `mut` のスロットで、`cc` が `__copy__` を持たない。
     fn child_store_field(&self, class: &str, c: &str, cc: &str) -> bool {
         let mutable = self
             .slot_classes
@@ -83,7 +83,7 @@ impl<'a> GenCtx<'a> {
         f == cc || self.owned_ret_fns.get(f).is_some_and(|rc| rc == cc)
     }
 
-    /// `object.attr = value` を作りたての子を欄へ移す格納として出す（このファイルの先頭）。当てはまらなければ何も出さずに `false`
+    /// `object.attr = value` を作りたての子をスロットへ移す格納として出す（このファイルの先頭）。当てはまらなければ何も出さずに `false`
     /// （呼ぶ側が今までの道を使う）。
     pub(super) fn gen_owned_child_store(&mut self, object: &Expr, attr: &str, value: &Expr) -> bool {
         if self.typed_mode || self.blk_mode || self.terminated {
@@ -103,7 +103,7 @@ impl<'a> GenCtx<'a> {
         if !self.child_store_field(&pclass, attr, &cc) {
             return false;
         }
-        // `p.c = q`（`q` はポインタで持つローカルかポインタで受け取る仮引数・クラスが `cc`）: 写しをポインタで作って移す（3-10 の ⅺ）
+        // `p.c = q`（`q` はポインタで持つローカルかポインタで受け取る仮引数・クラスが `cc`）: コピーをポインタで作って移す（3-10 の ⅺ）
         if let Some(q) = ident_name(value) {
             return self.gen_var_child_store(&name, local.as_ref(), &pclass, attr, &cc, value, q);
         }
@@ -126,7 +126,7 @@ impl<'a> GenCtx<'a> {
                 Some(self.child_block_slot(&name, attr))
             }
             Some(_) => None,
-            // 後で読む所が同じ置き場を使うよう、無ければ作る（入口で空）
+            // 後で読む所が同じ領域を使うよう、無ければ作る（入口で空）
             None => self.mut_param_child_slot(&name, attr, &cc),
         };
         let Some((blk, tmp)) = self.owned_built.get(&v).cloned() else {
@@ -147,8 +147,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `p.c = q`（[`Self::gen_owned_child_store`] の右辺が変数の形・3-10 の ⅺ）。`q` がポインタで持つローカルかポインタで受け取る仮引数でクラスが
-    /// `cc` なら、`CB_COPY_FOR_STORE` で VM の格納と同じ写しをポインタで作り（インタープリターの状態を使わない）、[`Self::emit_owned_child_move`] と
-    /// 同じ速い道で欄へ移す。外れた道は、写しを作れたならアリーナへ移したハンドルを `CB_ASSIGN_ATTR_FRESH` で（もう写さない）、作れなかった
+    /// `cc` なら、`CB_COPY_FOR_STORE` で VM の格納と同じコピーをポインタで作り（インタープリターの状態を使わない）、[`Self::emit_owned_child_move`] と
+    /// 同じ速い道でスロットへ移す。外れた道は、コピーを作れたならアリーナへ移したハンドルを `CB_ASSIGN_ATTR_FRESH` で（もう写さない）、作れなかった
     /// （`q` が今までの道のハンドル・誤りが積まれている）なら `q` のハンドルを今までの格納（写す）で入れる。当てはまらなければ何も出さずに `false`。
     #[allow(clippy::too_many_arguments)]
     fn gen_var_child_store(
@@ -164,7 +164,7 @@ impl<'a> GenCtx<'a> {
         use super::owned::ObjTy;
         let Some(loc) = self.inst_slot_of(pclass, attr, cc) else { return false };
         // 右辺の (本当のブロック〔今までの道なら空〕, ハンドル)
-        // ⚠ 写す元は `mut` のもの（ポインタで持つ `mut` のローカル・ポインタで受け取る `mut` 仮引数）だけ: VM の写しは凍った印も写す
+        // ⚠ 写す元は `mut` のもの（ポインタで持つ `mut` のローカル・ポインタで受け取る `mut` 仮引数）だけ: VM のコピーは凍ったフラグも写す
         //   （`let q = V(..); b.pos = q; b.pos.x = 5.0` は `TypeError`）が、ポインタで持つ `let` のローカル・`let` 仮引数は凍らせていない
         let src = match self.addr_local_of(value) {
             Some(al) if al.class == cc && !al.is_let => {
@@ -197,7 +197,7 @@ impl<'a> GenCtx<'a> {
             Some(_) => None,
             None => self.mut_param_child_slot(name, attr, cc),
         };
-        // 写し（右辺のブロックが空なら空）。一時の置き場に持つ（移す前に抜ける道で放す）
+        // コピー（右辺のブロックが空なら空）。一時領域に持つ（移す前に抜ける道で放す）
         let snull = self.fresh_reg();
         self.ec(&format!("{snull} = icmp eq ptr {sreal}, null"));
         let (b_copy, b_got) = (self.fresh_blk(), self.fresh_blk());
@@ -213,7 +213,7 @@ impl<'a> GenCtx<'a> {
         let tmp = self.new_temp_owned_slot(ObjTy::Instance(cc.to_string()));
         self.ec(&format!("store ptr {c}, ptr {tmp}"));
         let fallback = |s: &mut Self| {
-            // 写しを作れたならアリーナへ移して取り出して入れる（もう写さない）、作れなかったなら右辺のハンドルを写して入れる
+            // コピーを作れたならアリーナへ移して取り出して入れる（もう写さない）、作れなかったなら右辺のハンドルを写して入れる
             let ph = s.owned_inst_handle(&real, &h);
             let cn = s.fresh_reg();
             s.ec(&format!("{cn} = icmp eq ptr {c}, null"));
@@ -226,7 +226,7 @@ impl<'a> GenCtx<'a> {
             s.emit_attr_assign(&ph, attr, &vh);
             s.br(&b_end);
             s.start_block(&b_plain);
-            // 写しは無い（置き場は初めから空。道によらず書くので、後始末の道のたどり〔単体テスト〕と合う）
+            // コピーは無い（領域は初めから空。道によらず書くので、後始末の道のたどり〔単体テスト〕と合う）
             s.ec(&format!("store ptr null, ptr {tmp}"));
             let qh = s.owned_inst_handle(&sreal, &sh);
             s.emit_attr_assign(&ph, attr, &qh);
@@ -238,13 +238,13 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// `a.b.c = q`（受け手 `object` が属性 `a.b`・`c` は `a.b` のクラスの写しを移せる子のインスタンスの欄・`q` はそのクラスの値の名前・
-    /// object_memory_plan.md 3-24 の ⅺ）を、`a.b` をアリーナに積まず、親の欄から読んだ子のブロック（[`BlockSrc::Field`]）の欄へ、
-    /// [`Self::gen_var_child_store`] と同じく `CB_COPY_FOR_STORE` で作った写しを移す。`q` はポインタで持つローカル・ポインタで受け取る仮引数・
-    /// ハンドルの変数（ブロックは `CB_INST_BLOCK`・変数のブロックの置き場に覚える）のどれでもよい（`let` でも: 格納の写しは凍った印を外す・
-    /// `Interpreter::store_copy`）。外れた道は `a.b` を読み、写しを作れたならアリーナへ移したハンドルを `CB_ASSIGN_ATTR_FRESH` で、作れなかった
+    /// `a.b.c = q`（受け手 `object` が属性 `a.b`・`c` は `a.b` のクラスのコピーを移せる子のインスタンスのスロット・`q` はそのクラスの値の名前・
+    /// object_memory_plan.md 3-24 の ⅺ）を、`a.b` をアリーナに積まず、親のスロットから読んだ子のブロック（[`BlockSrc::Field`]）のスロットへ、
+    /// [`Self::gen_var_child_store`] と同じく `CB_COPY_FOR_STORE` で作ったコピーを移す。`q` はポインタで持つローカル・ポインタで受け取る仮引数・
+    /// ハンドルの変数（ブロックは `CB_INST_BLOCK`・変数のブロックの領域に覚える）のどれでもよい（`let` でも: 格納のコピーは凍ったフラグを外す・
+    /// `Interpreter::store_copy`）。外れた道は `a.b` を読み、コピーを作れたならアリーナへ移したハンドルを `CB_ASSIGN_ATTR_FRESH` で、作れなかった
     /// なら `q` のハンドルを今までの格納（写す）で入れる（道の中で巻き戻す）。出したら `true`、当てはまらなければ何も出さずに `false`（呼ぶ側の
-    /// 今までの道は `CB_ASSIGN_PATH_IC`）。評価の順は `q` → `a` → `a.b` → 写し → 書き込み（値が先・名前の評価は何も起こさない）。
+    /// 今までの道は `CB_ASSIGN_PATH_IC`）。評価の順は `q` → `a` → `a.b` → コピー → 書き込み（値が先・名前の評価は何も起こさない）。
     ///
     /// 例: `o.inner.tag = t`（`t: Tag`・`inner: Inner`・`tag: Tag`）
     pub(super) fn gen_nested_child_store(&mut self, object: &Expr, attr: &str, value: &Expr) -> bool {
@@ -260,7 +260,7 @@ impl<'a> GenCtx<'a> {
             return false;
         }
         let Some(loc) = self.inst_slot_of(&class, attr, &cc) else { return false };
-        // 値のクラスが欄の宣言のクラスそのもの（違えば今までの道）
+        // 値のクラスがスロットの宣言のクラスそのもの（違えば今までの道）
         let local = self.addr_local_of(value);
         let vclass = match &local {
             Some(al) => Some(al.class.clone()),
@@ -291,7 +291,7 @@ impl<'a> GenCtx<'a> {
         if self.terminated {
             return true;
         }
-        // 写し（値のブロックが空なら空）。一時の置き場に持つ（移す前に抜ける道で放す）
+        // コピー（値のブロックが空なら空）。一時領域に持つ（移す前に抜ける道で放す）
         let snull = self.fresh_reg();
         self.ec(&format!("{snull} = icmp eq ptr {sreal}, null"));
         let (b_copy, b_got) = (self.fresh_blk(), self.fresh_blk());
@@ -331,8 +331,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 速い道と外れた道を出す（[`Self::gen_owned_child_store`]）。`p` は速い道の親のブロック（空なら外れる）、`real` / `h` は外れた道で親の
-    /// ハンドルを作るブロックとハンドル、`loc` は欄の (番号, ブロックの先頭からの位置)、`v` は子の値（今までの道で作ったならそのハンドル）、`child` は
-    /// (子の持っているポインタ〔今までの道なら空〕, 一時の置き場)、`cache` は子のポインタを覚えた置き場。
+    /// ハンドルを作るブロックとハンドル、`loc` はスロットの (番号, ブロックの先頭からの位置)、`v` は子の値（今までの道で作ったならそのハンドル）、`child` は
+    /// (子の持っているポインタ〔今までの道なら空〕, 一時領域)、`cache` は子のポインタを覚えた領域。
     #[allow(clippy::too_many_arguments)]
     fn emit_owned_child_move(
         &mut self,
@@ -355,11 +355,11 @@ impl<'a> GenCtx<'a> {
         self.emit_child_move_paths(p, loc, blk, tmp, cache, MoveInto::Inst, fallback);
     }
 
-    /// 子の持っているポインタ `blk`（一時の置き場 `tmp` が持つ・空でありうる）を親のブロック `p` の欄 `loc`（(番号, 位置)）へ移す速い道と、外れた道
-    /// `fallback`（巻き戻す道の中で出す・今までの格納）を出す。条件は、親のブロックと子のポインタが空でなく、親の不変の印が倒れて欄の初期化の印が
-    /// 立ち、管理用の 8 バイトに書き・読みの借用と共有中の印が無いこと。子のポインタを覚えた置き場 `cache` は、速い道なら新しい子・外れた道なら空にする。
-    /// `into` は欄の種類: 子のインスタンスの欄（ポインタの 8 バイト）か、札つきの欄（札と中身の 16 バイト・object_memory_plan.md 3-21 の ⅸ）。札つきの欄
-    /// では `blk` は `str` の箱のポインタでもよい（札は `into` が持つ）。
+    /// 子の持っているポインタ `blk`（一時領域 `tmp` が持つ・空でありうる）を親のブロック `p` のスロット `loc`（(番号, 位置)）へ移す速い道と、外れた道
+    /// `fallback`（巻き戻す道の中で出す・今までの格納）を出す。条件は、親のブロックと子のポインタが空でなく、親の不変のフラグが倒れてスロットの初期化のフラグが
+    /// 立ち、管理用の 8 バイトに書き・読みの借用と共有中のフラグが無いこと。子のポインタを覚えた領域 `cache` は、速い道なら新しい子・外れた道なら空にする。
+    /// `into` はスロットの種類: 子のインスタンスのスロット（ポインタの 8 バイト）か、タグ付きのスロット（タグと中身の 16 バイト・object_memory_plan.md 3-21 の ⅸ）。タグ付きのスロット
+    /// では `blk` は `str` のボックスのポインタでもよい（タグは `into` が持つ）。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_child_move_paths(
         &mut self,
@@ -378,7 +378,7 @@ impl<'a> GenCtx<'a> {
         let (bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         self.emit_slot_writable_branch(p, idx, Some(blk), &bfast, &bslow);
 
-        // 古い子と入れ替え、子の参照を欄へ移す（足さない）。古い子の参照を手放す
+        // 古い子と入れ替え、子の参照をスロットへ移す（足さない）。古い子の参照を手放す
         self.start_block(&bfast);
         match into {
             MoveInto::Inst => {
@@ -391,7 +391,7 @@ impl<'a> GenCtx<'a> {
             }
             MoveInto::Tagged(t) => self.emit_tagged_swap(p, offset, blk, t, tmp),
         }
-        // 覚えた子のポインタは新しい子（手放す呼び出しの後で書く: 呼び出しの後で置き場を空にする命令より後）
+        // 覚えた子のポインタは新しい子（手放す呼び出しの後で書く: 呼び出しの後で領域を空にする命令より後）
         if let Some(slot) = cache {
             self.ec(&format!("store ptr {blk}, ptr {slot}"));
         }
@@ -410,8 +410,8 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bdone);
     }
 
-    /// 親のブロック `p` の `idx` 番目の欄へ書いてよいなら `bfast`、ほかは `bslow` へ分かれるコードを出す（[`Self::emit_child_move_paths`] の条件）:
-    /// 親のブロック（と値のポインタ `value`）が空でなく、親の不変の印が倒れて欄の初期化の印が立ち、管理用の 8 バイトに書き・読みの借用と共有中の印が無い。
+    /// 親のブロック `p` の `idx` 番目のスロットへ書いてよいなら `bfast`、ほかは `bslow` へ分かれるコードを出す（[`Self::emit_child_move_paths`] の条件）:
+    /// 親のブロック（と値のポインタ `value`）が空でなく、親の不変のフラグが倒れてスロットの初期化のフラグが立ち、管理用の 8 バイトに書き・読みの借用と共有中のフラグが無い。
     pub(super) fn emit_slot_writable_branch(&mut self, p: &str, idx: usize, value: Option<&str>, bfast: &str, bslow: &str) {
         use crate::interpreter::value::block;
         let init_bit = block::init_bit(idx);
@@ -430,7 +430,7 @@ impl<'a> GenCtx<'a> {
         };
         self.br_cond(&stop, bslow, &bchk);
 
-        // 不変の印が倒れ、欄の初期化の印が立っている
+        // 不変のフラグが倒れ、スロットの初期化のフラグが立っている
         self.start_block(&bchk);
         let flp = self.block_flags_ptr(p);
         let (head, m, ok) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
@@ -440,7 +440,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{ok} = icmp eq i64 {m}, {}", init_bit as i64));
         self.br_cond(&ok, &bword, bslow);
 
-        // 管理用の 8 バイトに書き・読みの借用の印と共有中の印が無い
+        // 管理用の 8 バイトに書き・読みの借用のフラグと共有中のフラグが無い
         self.start_block(&bword);
         let free = self.emit_unshared_free(p);
         self.br_cond(&free, bfast, bslow);
@@ -456,7 +456,7 @@ impl<'a> GenCtx<'a> {
             .collect()
     }
 
-    /// 呼び出しの後: ポインタで持つ `mut` のローカル `names` の子のポインタの置き場を空にする（ポインタで受け取る `mut` 仮引数へ渡したなら、呼ばれた側が
+    /// 呼び出しの後: ポインタで持つ `mut` のローカル `names` の子のポインタの領域を空にする（ポインタで受け取る `mut` 仮引数へ渡したなら、呼ばれた側が
     /// 子を差し替えうる・3-10 の ⅸ）。
     pub(super) fn forget_passed_children(&mut self, names: &[String]) {
         if self.terminated {

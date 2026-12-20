@@ -3,7 +3,7 @@
 // 要素の並びは静的な型で決める（D-16）: `list[float]` は `f64` の並び、`list[int]` は `i64` の並び、要素の型がクラス・trait などの
 // `list` はインスタンスのブロックのポインタの並び（D-5・3-1 の ⅲ）、ほかは `Value` の並び。
 // 作る所（リテラル・内包・型の付いた空の `[]`）で型検査が書いた種類（`ast::ElemKindCell`）を見て [`ListData::pack`] する。
-// 連結・繰り返し・切り出し・写しは元の並びの種類を保つ。
+// 連結・繰り返し・切り出し・コピーは元の並びの種類を保つ。
 // ⚠ 中身の並び（`Vec<Value>` など）はこの型の外へ出さない。要素はこの型のメソッド越しに読み書きする（並びを替えても
 //   呼ぶ側を変えずに済むように・2-2 の `InstanceData` と同じ考え）。
 //   - 読む: `get` / `iter` は [`ElemRef`]（`Value` の参照か、数から作った `Value`。`Deref` で `&Value` として使える）
@@ -11,7 +11,7 @@
 //     広げてから書く（[`ListData::widen`]）。
 //
 // ⚠ 広げるのは値を置き換えることではない（要素の値はそのまま・並びの表現だけが変わる）ので、regulations.md の「黙って置き換えない」
-//   には当たらない。広がるのは、静的な型が広い写し（`let a: list[float]` を `mut e: list[Any] = a` で写すと、写しは `list[Any]` に
+//   には当たらない。広がるのは、静的な型が広いコピー（`let a: list[float]` を `mut e: list[Any] = a` で写すと、コピーは `list[Any]` に
 //   なり `str` を入れてよい・D-16 の共変）に、その型の値を入れたときだけ。共有する `mut` 仮引数へは要素の型が同じ容器しか渡せない
 //   （2-4 の ①）ので、`list[float]` として共有している並びが広がることは無い。
 
@@ -29,20 +29,20 @@ mod num_vec;
 pub(crate) use num_vec::NumVec;
 pub(crate) use num_vec::{NUM_VEC_CAP_OFFSET, NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFFSET};
 
-/// field 92 `iter_begin_num` / 136 `iter_begin_num_at`（`for` の入口）の種類: 要素の文字列の箱のポインタを並べる（`int` は 0・`float` は 1・
+/// field 92 `iter_begin_num` / 136 `iter_begin_num_at`（`for` の入口）の種類: 要素の文字列のボックスのポインタを並べる（`int` は 0・`float` は 1・
 /// object_memory_plan.md 3-21 の ⅳ）。
 pub(crate) const ITER_KIND_STR: i32 = 2;
 
-/// 並びの種類の札（[`ListData`] の先頭の 8 バイト・object_memory_plan.md 3-3 の ⅰ）: `list[float]` の数の並び。生成コードが読んで比べる。
+/// 並びの種類のタグ（[`ListData`] の先頭の 8 バイト・object_memory_plan.md 3-3 の ⅰ）: `list[float]` の数の並び。生成コードが読んで比べる。
 pub(crate) const LIST_TAG_F64: u64 = 1;
-/// 並びの種類の札: `list[int]` の数の並び。
+/// 並びの種類のタグ: `list[int]` の数の並び。
 pub(crate) const LIST_TAG_I64: u64 = 2;
-/// 並びの種類の札: インスタンスのポインタの並び（`list[クラス]`・札の次の 8 バイトが [`ObjShare`] と同じ頭のポインタ・3-11 の ⅴ）。
+/// 並びの種類のタグ: インスタンスのポインタの並び（`list[クラス]`・タグの次の 8 バイトが [`ObjShare`] と同じ頭のポインタ・3-11 の ⅴ）。
 pub(crate) const LIST_TAG_OBJ: u64 = 3;
-/// [`ListData`] の中の、並びの種類の札の位置（バイト・`Store` は `repr(u64)` なので先頭）。
+/// [`ListData`] の中の、並びの種類のタグの位置（バイト・`Store` は `repr(u64)` なので先頭）。
 pub(crate) const LIST_TAG_OFFSET: usize = 0;
-/// [`ListData`] の中の、数の並び（[`NumVec`]）の位置（バイト）。`repr(u64)` の enum の変種は「札・欄」の `repr(C)` の構造体と
-/// 同じ並びなので、札の次の 8 バイト（[`NumLayout`] で求める）。
+/// [`ListData`] の中の、数の並び（[`NumVec`]）の位置（バイト）。`repr(u64)` の enum の変種は「タグ・スロット」の `repr(C)` の構造体と
+/// 同じ並びなので、タグの次の 8 バイト（[`NumLayout`] で求める）。
 pub(crate) const LIST_NUMS_OFFSET: usize = std::mem::offset_of!(NumLayout, nums);
 
 /// `Store::F64` / `Store::I64` の並び（`repr(u64)` の enum の変種の並びの定義どおり）。位置を求めるためだけの型（作らない）。
@@ -67,15 +67,15 @@ struct NumLayout {
 /// assert!(matches!(*xs.get(1).unwrap(), Value::Float(f) if f == 2.0));
 /// ```
 ///
-/// ⚠ 並びは決めてある（`repr(C)`・3-3 の ⅰ）: 先頭の 8 バイトが種類の札（[`LIST_TAG_OFFSET`]）、数の並びなら続いて [`NumVec`]
-///   （[`LIST_NUMS_OFFSET`]）。生成コードが `list[float]` / `list[int]` の欄へ容量の内で追加するときに読み書きする。
+/// ⚠ 並びは決めてある（`repr(C)`・3-3 の ⅰ）: 先頭の 8 バイトが種類のタグ（[`LIST_TAG_OFFSET`]）、数の並びなら続いて [`NumVec`]
+///   （[`LIST_NUMS_OFFSET`]）。生成コードが `list[float]` / `list[int]` のスロットへ容量の内で追加するときに読み書きする。
 #[derive(Default, Clone)]
 #[repr(C)]
 pub struct ListData {
     store: Store,
 }
 
-/// 要素の並びの種類（D-16）。⚠ `repr(u64)`（札の値は決めてある・[`LIST_TAG_F64`] / [`LIST_TAG_I64`]）。生成コードが札を読む。
+/// 要素の並びの種類（D-16）。⚠ `repr(u64)`（タグの値は決めてある・[`LIST_TAG_F64`] / [`LIST_TAG_I64`]）。生成コードがタグを読む。
 #[derive(Clone)]
 #[repr(u64)]
 enum Store {
@@ -102,9 +102,9 @@ impl Default for Store {
 /// 例: `if let Some(v) = xs.get(0) { print(&*v) }`
 pub enum ElemRef<'a> {
     Ref(&'a Value),
-    /// 並びの中の数から作った値（`int` / `float`・[`ElemRef::num`]）か、欄の値を参照の数を足さずに見せる値（インスタンスの型ごとの
-    /// 欄・[`ElemRef::view`]・object_memory_plan.md 2-6 の ⅲ）。⚠ どちらも捨てない（`ManuallyDrop`）: 数は何も持たず、見せる値の参照は
-    /// 欄が持っている。`ElemRef` を捨てるたびに `Value` を捨てる呼び出しが残ると、辞書・リストの速い道の 1 割を食った。
+    /// 並びの中の数から作った値（`int` / `float`・[`ElemRef::num`]）か、スロットの値を参照の数を足さずに見せる値（インスタンスの型ごとの
+    /// スロット・[`ElemRef::view`]・object_memory_plan.md 2-6 の ⅲ）。⚠ どちらも捨てない（`ManuallyDrop`）: 数は何も持たず、見せる値の参照は
+    /// スロットが持っている。`ElemRef` を捨てるたびに `Value` を捨てる呼び出しが残ると、辞書・リストの速い道の 1 割を食った。
     Own(std::mem::ManuallyDrop<Value>),
 }
 
@@ -127,10 +127,10 @@ impl<'a> ElemRef<'a> {
         ElemRef::Own(std::mem::ManuallyDrop::new(v))
     }
 
-    /// 欄が持つ値を、参照の数を足さずに見せる `ElemRef`（捨てない）。
+    /// スロットが持つ値を、参照の数を足さずに見せる `ElemRef`（捨てない）。
     ///
     /// # Safety
-    /// `v` の中の参照（ポインタ）は、`ElemRef` を使い終わるまで欄が持ち続けること（`v` はその欄の値をビットのまま写したもの）。
+    /// `v` の中の参照（ポインタ）は、`ElemRef` を使い終わるまでスロットが持ち続けること（`v` はそのスロットの値をビットのまま写したもの）。
     #[inline(always)]
     pub(crate) unsafe fn view(v: Value) -> Self {
         ElemRef::Own(std::mem::ManuallyDrop::new(v))
@@ -438,7 +438,7 @@ impl ListData {
         }
     }
 
-    /// 要素ごとに `f` で写した、同じ種類の並びの `list`（深い写し）。数の並びは数をそのまま写す（数の写しは同じ数なので `f` を
+    /// 要素ごとに `f` で写した、同じ種類の並びの `list`（ディープコピー）。数の並びは数をそのまま写す（数のコピーは同じ数なので `f` を
     /// 呼ばない）。
     ///
     /// 例: `let copy = xs.map_copy(Interpreter::deep_copy_value);`

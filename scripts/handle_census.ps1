@@ -9,18 +9,18 @@
 # 何を数えるか:
 #   gate/arc_modules.txt と examples/arc_modules.txt の native のモジュールの生成 IR（compare_native_ir.ps1 が exe のハッシュごとに
 #   target/ir_dump/ へ保存したもの。無ければ作る）の、コールバックの呼び出し箇所の数（静的な数・実行の回数ではない）。
-#   IR を保存するとき exe が隣に書く `<モジュール>.ll.cb.tsv`（関数・欄の番号・名前・頼り方・箇所の数）を集める
+#   IR を保存するとき exe が隣に書く `<モジュール>.ll.cb.tsv`（関数・エントリの番号・名前・頼り方・箇所の数）を集める
 #   （src/partial_compiler/llvm_codegen/cb_census.rs）。頼り方:
 #     Handle  … アリーナのハンドルを受け取るか返す
 #     Arena   … アリーナの保存点・巻き戻し
 #     Bridge  … ポインタとハンドルの変換
 #     Interp  … ハンドルは使わないがインタープリターの状態（大域・クラスの名前の表）を引く
-#     Runtime … ポインタ・数・誤りの印だけ（インタープリターなしの実行時の部品に残る見込み）
-#   表に無い欄（UNCLASSIFIED）があれば exit 1（cb_census.rs の CB_TABLE に足す）。
+#     Runtime … ポインタ・数・誤りのフラグだけ（インタープリターなしの実行時の部品に残る見込み）
+#   表に無いエントリ（UNCLASSIFIED）があれば exit 1（cb_census.rs の CB_TABLE に足す）。
 #
 # 実行時の回数（-Dynamic）: 静的な箇所の数は外れた道の箇所も数えるので、本当に呼んだ回数も数える。gate の .arc を AR_CB_COUNT つきで作り直し
 #   （生成コードがコールバックを引くたびに DLL の表へ 1 を足す）、gate の正常系を AR_CB_COUNT つきで走らせ、終わったときに exe が標準エラーへ
-#   出す欄ごとの回数（src/cb_count.rs）を足す。終わったら gate の .arc を印なしで作り直す。-A の基準の exe も AR_CB_COUNT を知っていること
+#   出すエントリごとの回数（src/cb_count.rs）を足す。終わったら gate の .arc をフラグなしで作り直す。-A の基準の exe も AR_CB_COUNT を知っていること
 #   （3-15 より前の exe は数えない）。-Functions は頼る回数の多いテストと、頼る回数の多い関数（.arc :: 関数・多い順のコールバック。
 #   `CB-SITE` の行・object_memory_plan.md 3-14 の ⅰ より前の exe は出さない）。
 # 出力: 頼り方ごとの合計・コールバックごとの数（-A なら基準との差）、最後の行 `HANDLE-CENSUS: Handle=.. Arena=.. ..`。
@@ -59,7 +59,7 @@ function Get-DumpDir([string]$E) {
     return $dir
 }
 
-# 保存先の全部の .cb.tsv を読み、(欄 → 名前・頼り方・数)、頼り方ごとの合計、関数ごとの (Handle+Arena+Bridge) の数を返す
+# 保存先の全部の .cb.tsv を読み、(エントリ → 名前・頼り方・数)、頼り方ごとの合計、関数ごとの (Handle+Arena+Bridge) の数を返す
 function Read-Census([string]$Dir) {
     $byCb = @{}; $byKind = @{}; $byFn = @{}
     foreach ($k in $kinds) { $byKind[$k] = 0 }
@@ -83,7 +83,7 @@ function Read-Census([string]$Dir) {
 }
 
 # 実行時の回数（-Dynamic）: gate の .arc を exe `E` で AR_CB_COUNT つきに作り直し、gate の正常系を AR_CB_COUNT つきで走らせ、標準エラーの
-# `CB-COUNT<TAB>欄<TAB>名前<TAB>頼り方<TAB>回数` を足す（src/cb_count.rs）。Read-Census と同じ形で返す（Modules は走らせたテストの数）。
+# `CB-COUNT<TAB>エントリ<TAB>名前<TAB>頼り方<TAB>回数` を足す（src/cb_count.rs）。Read-Census と同じ形で返す（Modules は走らせたテストの数）。
 function Read-Dynamic([string]$E) {
     $root = Join-Path $repo 'gate'
     $files = @(Get-GateTestFiles $root | Where-Object { $_.BaseName -notmatch '_error$' } | Sort-Object FullName | ForEach-Object { $_.FullName })
@@ -101,7 +101,7 @@ function Read-Dynamic([string]$E) {
     foreach ($r in $runs) {
         if ($r.TimedOut -or $r.Exit -ne 0) { $failed++; continue }
         foreach ($l in ((Read-GateText $r.ErrPath) -split "`r?`n")) {
-            # 関数ごとの回数（3-14 の ⅰ）: `CB-SITE<TAB>.arc<TAB>関数<TAB>欄<TAB>名前<TAB>頼り方<TAB>回数`
+            # 関数ごとの回数（3-14 の ⅰ）: `CB-SITE<TAB>.arc<TAB>関数<TAB>エントリ<TAB>名前<TAB>頼り方<TAB>回数`
             if ($l -match '^CB-SITE\t') {
                 $p = $l -split "`t"
                 if ($p[5] -notin @('Handle', 'Arena', 'Bridge')) { continue }

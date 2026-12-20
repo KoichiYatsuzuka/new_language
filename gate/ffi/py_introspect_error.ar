@@ -6,7 +6,7 @@
 #   TypeError: issubclass() arg 1 must be a class
 #
 # ⚠ 文言は CPython と同じ。インスタンスを渡すなら isinstance。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_introspect_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/interop/py_introspect_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 class Box:

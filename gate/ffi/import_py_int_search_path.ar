@@ -9,7 +9,7 @@
 #   `Interpreter::python_search_dirs()`（`main.rs` が起点を覚え、**初回参照時に**祖先をウォークする）を
 #   実際に呼ぶ数少ない形で、遅延の初期化が壊れるとここが `ImportError` で落ちる（負の対照で確認済み）。
 # ⚠ 型の探索先（構文解析の側）と関数の呼び出しは `import_py_search_path.ar` が見る。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/import_py_int_search_path.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/import_py_int_search_path.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

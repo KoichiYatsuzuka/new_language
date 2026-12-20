@@ -71,22 +71,22 @@ fn push_iter(entry: NativeIter) -> i64 {
     })
 }
 
-/// [`ar_iter_begin`] がアリーナを伸ばすとき、要素の分に足す欄の数（ループの本体が 1 周に積む一時値の分）。
+/// [`ar_iter_begin`] がアリーナを伸ばすとき、要素の分に足すスロットの数（ループの本体が 1 周に積む一時値の分）。
 const RUN_SLACK: usize = 1024;
 
 /// field 87（copy_alloc_speed_plan.md 7-20）: `for` の入口。[`ar_iter_from`] と同じくイテレータのハンドルを返し、写す型なら
 /// 要素を**全部アリーナへ積んで**、そのハンドルの並びのポインタを `out[0]`・個数を `out[1]` へ書く。生成コードは周ごとに並びを
 /// 読むだけで、要素を取るコールバックを呼ばない。写さない型は `out[1] = -1`（field 84 で 1 つずつ）。
 /// 失敗したら `TL_NONE`（エラーは積んである）と 0 個の並び（生成コードのループは 1 周もしない）。
-/// - 要素は `iter_from` の写しと同じ値（リストの要素の参照を 1 つずつ足す）で、ハンドルは `push_value` と同じ（`None`・
-///   真偽値・小さい整数は決まったハンドル）。積み方は [`push_run`]（7-21）。⚠ 積んだ欄はループの保存点より下にある
+/// - 要素は `iter_from` のコピーと同じ値（リストの要素の参照を 1 つずつ足す）で、ハンドルは `push_value` と同じ（`None`・
+///   真偽値・小さい整数は決まったハンドル）。積み方は [`push_run`]（7-21）。⚠ 積んだスロットはループの保存点より下にある
 ///   （生成コードは保存点をこの呼び出しの後に取る）ので、周ごとの巻き戻しでは消えない。消えるのはループの外の巻き戻し
 ///   （呼ぶ側の生成コード・呼び出しの出口）
 /// - 並びは表の `NativeIter::Run` が持ち、`iter_drop` まで書き換えない（表が伸びても並びのポインタは動かない）
 /// - ⚠ 以前（7-15）は入口で要素を `Vec` へ写し、周ごとに `iter_next_at` が写しから取り出して積んでいた（1 周に 1 回の
 ///   コールバック・k1 の約 2 割）
 pub(super) extern "C" fn ar_iter_begin(obj_h: i64, out: *mut i64) -> i64 {
-    // SAFETY: 生成コードは 2 個の `i64` の置き場を渡す
+    // SAFETY: 生成コードは 2 個の `i64` の領域を渡す
     let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
     out[0] = 0;
     out[1] = 0;
@@ -98,21 +98,21 @@ pub(super) extern "C" fn ar_iter_begin(obj_h: i64, out: *mut i64) -> i64 {
     iter_begin_of(obj, out)
 }
 
-/// field 139（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` は欄を持つクラスの `list` の欄・数の並びでない）の入口。
-/// `slot` が空でなければ欄のポインタで、リストをアリーナに積まずに入る（要素の積み方は field 87 と同じ）。空なら `obj_h`（今までの読み出しで
+/// field 139（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` はスロットを持つクラスの `list` のスロット・数の並びでない）の入口。
+/// `slot` が空でなければスロットのポインタで、リストをアリーナに積まずに入る（要素の積み方は field 87 と同じ）。空なら `obj_h`（今までの読み出しで
 /// 得た `<obj>.<f>` のハンドル）で field 87 と同じ。
 pub(super) extern "C" fn ar_iter_begin_at(slot: *const u8, obj_h: i64, out: *mut i64) -> i64 {
     if slot.is_null() {
         return ar_iter_begin(obj_h, out);
     }
-    // SAFETY: 生成コードは 2 個の `i64` の置き場を渡す
+    // SAFETY: 生成コードは 2 個の `i64` の領域を渡す
     let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
     out[0] = 0;
     out[1] = 0;
     if with_state(|s| s.borrow().error.is_some()) {
         return TL_NONE;
     }
-    // SAFETY: 生成コードは表で確かめたブロックの、初期化の印が立った `list` の欄だけを渡す
+    // SAFETY: 生成コードは表で確かめたブロックの、初期化のフラグが立った `list` のスロットだけを渡す
     let l = unsafe { (*(slot as *const crate::interpreter::value::ListRef)).clone() };
     iter_begin_of(Value::List(l), out)
 }
@@ -120,7 +120,7 @@ pub(super) extern "C" fn ar_iter_begin_at(slot: *const u8, obj_h: i64, out: *mut
 /// [`ar_iter_begin`] の本体: 反復対象 `obj` のイテレータを作り、写す型なら要素を積んだハンドルの並びを `out` へ書く。
 fn iter_begin_of(obj: Value, out: &mut [i64]) -> i64 {
     let hs = match &obj {
-        // リストは写しの `Vec` を作らずに要素の参照を足して積む（ほかの型は `iter_from` と同じ写しから）
+        // リストはコピーの `Vec` を作らずに要素の参照を足して積む（ほかの型は `iter_from` と同じ写しから）
         Value::List(l) => {
             let l = l.borrow();
             with_state(|s| match l.values() {
@@ -157,7 +157,7 @@ fn iter_begin_of(obj: Value, out: &mut [i64]) -> i64 {
 /// 何も積まない（数なので、ハンドルも参照の数も要らない）。
 /// 要素の型が違う・リストでない（静的な型が外れている値）なら `TypeError` を積み、0 個の並び（ループは 1 周もしない）。
 pub(super) extern "C" fn ar_iter_begin_num(obj_h: i64, kind: i32, out: *mut i64) -> i64 {
-    // SAFETY: 生成コードは 2 個の `i64` の置き場を渡す
+    // SAFETY: 生成コードは 2 個の `i64` の領域を渡す
     let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
     out[0] = 0;
     out[1] = 0;
@@ -199,7 +199,7 @@ fn num_run_of(l: &crate::interpreter::value::ListRef, kind: i32, out: &mut [i64]
 }
 
 /// [`num_run_of`] の種類 [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)（`for x in <list[str]>`・object_memory_plan.md 3-21 の ⅳ）: 要素の文字列の参照を 1 つずつ足して
-/// 並べ、箱のポインタの並びを `out[0]`・個数を `out[1]` へ書く。アリーナには何も積まない。要素が `str` でない（静的な型が外れている値）なら
+/// 並べ、ボックスのポインタの並びを `out[0]`・個数を `out[1]` へ書く。アリーナには何も積まない。要素が `str` でない（静的な型が外れている値）なら
 /// `TypeError` を積み、`out` は 0 のまま（数の並びと同じ）。
 fn text_run_of(l: &crate::interpreter::value::ListData, out: &mut [i64]) -> i64 {
     let mut texts: Vec<crate::shared_text::SharedText> = Vec::with_capacity(l.len());
@@ -220,21 +220,21 @@ fn text_run_of(l: &crate::interpreter::value::ListData, out: &mut [i64]) -> i64 
     push_iter(NativeIter::Texts(texts))
 }
 
-/// field 136（object_memory_plan.md 3-1 の ⅴ の ①）: `for x in <obj>.<f>`（`f` は欄を持つクラスの `list[int]` / `list[float]` の欄）の入口。
-/// `slot` が空でなければ欄のポインタで、リストをアリーナに積まずに読む（並べ方は field 92 と同じ）。空なら `obj_h`（今までの読み出しで
+/// field 136（object_memory_plan.md 3-1 の ⅴ の ①）: `for x in <obj>.<f>`（`f` はスロットを持つクラスの `list[int]` / `list[float]` のスロット）の入口。
+/// `slot` が空でなければスロットのポインタで、リストをアリーナに積まずに読む（並べ方は field 92 と同じ）。空なら `obj_h`（今までの読み出しで
 /// 得た `<obj>.<f>` のハンドル）で field 92 と同じ。
 pub(super) extern "C" fn ar_iter_begin_num_at(slot: *const u8, obj_h: i64, kind: i32, out: *mut i64) -> i64 {
     if slot.is_null() {
         return ar_iter_begin_num(obj_h, kind, out);
     }
-    // SAFETY: 生成コードは 2 個の `i64` の置き場を渡す
+    // SAFETY: 生成コードは 2 個の `i64` の領域を渡す
     let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
     out[0] = 0;
     out[1] = 0;
     if with_state(|s| s.borrow().error.is_some()) {
         return TL_NONE;
     }
-    // SAFETY: 生成コードは表で確かめたブロックの、初期化の印が立った `list` の欄だけを渡す。数を写すだけで利用者のコードは動かない
+    // SAFETY: 生成コードは表で確かめたブロックの、初期化のフラグが立った `list` のスロットだけを渡す。数を写すだけで利用者のコードは動かない
     let l = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
     num_run_of(l, kind, out)
 }
@@ -243,7 +243,7 @@ pub(super) extern "C" fn ar_iter_begin_num_at(slot: *const u8, obj_h: i64, kind:
 /// 作らない）。種類 1 / 2 の値は数のまま、ほかは積んでハンドルにする。辞書でない・数の種類が違う（静的な型が外れている値）なら
 /// `TypeError` を積み、0 個の並び。
 pub(super) extern "C" fn ar_iter_begin_items(obj_h: i64, key_kind: i32, val_kind: i32, out: *mut i64) -> i64 {
-    // SAFETY: 生成コードは 2 個の `i64` の置き場を渡す
+    // SAFETY: 生成コードは 2 個の `i64` の領域を渡す
     let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
     out[0] = 0;
     out[1] = 0;
@@ -290,7 +290,7 @@ pub(super) extern "C" fn ar_iter_begin_items(obj_h: i64, key_kind: i32, val_kind
 /// field 116（speed_plan.md 2-20）: タプルの分解。VM の `let_tuple_values` / `unpack_tuple` と同じ検査・同じ文言・同じ束縛（`let` は共有して
 /// `__freeze__`・`mut` は格納の複製・`for` の変数は共有で Python の物を受けない）。
 pub(super) extern "C" fn ar_unpack(h: i64, spec: *const u8, n: i32, names: *const u8, names_len: i32, out: *mut i64) -> i32 {
-    // SAFETY: 生成コードは `n + 1` 字の定数と、`n` 個の `i64` の置き場を渡す
+    // SAFETY: 生成コードは `n + 1` 字の定数と、`n` 個の `i64` の領域を渡す
     let (spec, out) = unsafe { (std::slice::from_raw_parts(spec, n as usize + 1), std::slice::from_raw_parts_mut(out, n as usize)) };
     out.fill(TL_NONE);
     // 変数が 1 つの `for`: 要素が Python の物でなければ何もしない
@@ -392,11 +392,11 @@ fn unpack_into(
 }
 
 /// [`ar_iter_begin`] の並びを作る: `n` 個の要素 `items` を積み、ハンドルの並びを返す（ハンドルは `push_value` と同じ・
-/// [`fixed_handle`]）。要素はアリーナの空き欄へ直接書く（copy_alloc_speed_plan.md 7-21）。
+/// [`fixed_handle`]）。要素はアリーナの空きエントリへ直接書く（copy_alloc_speed_plan.md 7-21）。
 /// - アリーナは 1 回だけ、ちょうど要る大きさ（と本体の一時値の分）に伸ばす。⚠ 1 つずつ積むと倍々に伸び、伸ばす途中の
-///   確保と余りの分だけ最大の量が増えた（10 万要素の k5 で、写しの `Vec` だけだった以前より 約 6 MB・7-20）
-/// - ⚠ `n` は `items` の個数（空き欄をこの数で確保する。超えて空き欄が尽きたら添字の検査で止まる）。`write` は
-///   アリーナに触らないこと（空き欄を借りている）
+///   確保と余りの分だけ最大の量が増えた（10 万要素の k5 で、コピーの `Vec` だけだった以前より 約 6 MB・7-20）
+/// - ⚠ `n` は `items` の個数（空きエントリをこの数で確保する。超えて空きエントリが尽きたら添字の検査で止まる）。`write` は
+///   アリーナに触らないこと（空きエントリを借りている）
 /// - ⚠ 以前（7-20）は `&mut dyn Iterator` から `push_value` で 1 つずつ積んでいた。`next()` がメモリ経由で返した要素を
 ///   16 バイトずつ読み直す命令（要素の種類の 1 バイトとポインタの 8 バイトを別々に書いた直後なので、書いた値を読みへ
 ///   直接渡せない）で待ち、k1 の 18%（ほぼ全部がその 1 命令）を占めていた
@@ -423,14 +423,14 @@ fn push_run<T: std::borrow::Borrow<Value>>(
             }
         })
         .collect();
-    // SAFETY: 空き欄の先頭 `k` 個は上で書いた（途中で止まったら書いた値は捨てられずに残るだけで、未初期化は読まない）
+    // SAFETY: 空きエントリの先頭 `k` 個は上で書いた（途中で止まったら書いた値は捨てられずに残るだけで、未初期化は読まない）
     unsafe { st.arena.set_len(base + k) };
     hs
 }
 
-/// リストの要素の複製を空き欄 `slot` へ書く（[`ar_iter_begin`]）。よく出る種類はその場で複製して直接書く
+/// リストの要素の複製を空きエントリ `slot` へ書く（[`ar_iter_begin`]）。よく出る種類はその場で複製して直接書く
 /// （同じ値・`Value::clone` と同じ意味）。
-/// ⚠ 複製を一時の値にしてから写すと、LLVM が一時の置き場へ 1〜8 バイトずつ書いて 16 バイトで読み直す形にし、
+/// ⚠ 複製を一時の値にしてから写すと、LLVM が一時領域へ 1〜8 バイトずつ書いて 16 バイトで読み直す形にし、
 ///   7-20 と同じ待ちが出た（試作で k1 の 11% がその 1 命令）。`Value::clone`（derive）も結果をメモリ経由で返す。
 #[inline(always)]
 fn write_clone(v: &Value, slot: &mut std::mem::MaybeUninit<Value>) {
@@ -481,9 +481,9 @@ pub(super) extern "C" fn ar_iter_next_at(iter_h: i64, save: i64) -> i64 {
     iter_next_impl(iter_h, usize::try_from(save).ok())
 }
 
-/// [`ar_iter_next`] / [`ar_iter_next_at`] の本体。リストなどの写し（`NativeIter::Items`）の要素は、複製せずに写しから
-/// **取り出して**積む（写しの要素は 1 回しか使わない・7-15）。巻き戻し・取り出し・積むのを 1 回の借用で行う。
-/// ⚠ 以前は要素を複製して積み（写しにも残る）、`push_handle` でもう 1 回状態を借りていた。要素はインスタンスの `Rc` で、
+/// [`ar_iter_next`] / [`ar_iter_next_at`] の本体。リストなどのコピー（`NativeIter::Items`）の要素は、複製せずに写しから
+/// **取り出して**積む（コピーの要素は 1 回しか使わない・7-15）。巻き戻し・取り出し・積むのを 1 回の借用で行う。
+/// ⚠ 以前は要素を複製して積み（コピーにも残る）、`push_handle` でもう 1 回状態を借りていた。要素はインスタンスの `Rc` で、
 ///   参照の数はばらばらのブロックにあるので、触るたびに離れたメモリを読む（`Value::clone` が k2 の自己時間の 14%）。
 /// ⚠ 巻き戻しはエラーがあってもする（周の終わりの `compact_many` と同じ）。
 fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {

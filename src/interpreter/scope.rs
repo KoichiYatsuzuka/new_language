@@ -86,13 +86,13 @@ impl Interpreter {
             return;
         }
         let cur = self.cur_globals as usize;
-        // 今の大域を置き場へ戻し、行き先の大域を `scopes[0]` へ持ってくる。
+        // 今の大域を領域へ戻し、行き先の大域を `scopes[0]` へ持ってくる。
         std::mem::swap(&mut self.scopes[0], &mut self.global_scopes[cur]);
         std::mem::swap(&mut self.scopes[0], &mut self.global_scopes[to as usize]);
         self.cur_globals = to;
     }
 
-    /// 大域 `globals` にある `name` の値（今の大域なら `scopes[0]`、ほかは置き場から読む）。無ければ `None`。
+    /// 大域 `globals` にある `name` の値（今の大域なら `scopes[0]`、ほかは領域から読む）。無ければ `None`。
     /// 大域を差し替えずに読む（コンパイル済みの関数の宣言を、そのモジュールの大域から引く・1-11）。
     pub(crate) fn global_value_in(&self, globals: u32, name: &str) -> Option<Value> {
         let scope = if globals == self.cur_globals {
@@ -137,7 +137,7 @@ impl Interpreter {
             .collect()
     }
 
-    /// [`Self::enter_module_frame`] で入った枠を出る。モジュールの大域は置き場に残る
+    /// [`Self::enter_module_frame`] で入った枠を出る。モジュールの大域は領域に残る
     /// （そのモジュールの関数が後で呼ばれたときに使う）。
     pub(super) fn leave_module_frame(&mut self, saved: (u32, Vec<super::ScopeMap>, usize)) {
         let (prev, locals, floor) = saved;
@@ -154,7 +154,7 @@ impl Interpreter {
         let cur = self.cur_globals as usize;
         let globals = (0..self.global_scopes.len())
             .map(|i| {
-                // ⚠ 今の大域は `scopes[0]` にある（置き場のその添字は空の置き物）。
+                // ⚠ 今の大域は `scopes[0]` にある（領域のその添字は空の置き物）。
                 let scope = if i == cur { &self.scopes[0] } else { &self.global_scopes[i] };
                 scope
                     .iter()

@@ -18,7 +18,7 @@
 //
 // ⚠ VM がコンパイルするのは Arrow のコードだけ（`import[py]` の Python のコードは CPython で動く・
 //   pandas_import_plan.md の 3-2）。以前は Python を変換して VM で動かしていたので、Python の関数には当てない
-//   印（削除済みの `is_python`）があった（Python は関数単位のスコープ）。
+//   フラグ（削除済みの `is_python`）があった（Python は関数単位のスコープ）。
 
 use crate::ast::Stmt;
 use crate::vm::op::Op;
@@ -85,7 +85,7 @@ impl Compiler {
     /// 文の並び `stmts` の中の、続けて定義した入れ子の `fn` / `gen` の組を控える（name_scope_plan.md の 3-3）。
     ///
     /// 組は型検査と**同じ関数**（`decl_names::fn_group_len`）で決める。2 つ以上のときだけ控える（1 つなら自己再帰だけで、
-    /// それは組の印が無くても `CapturedVar::SelfFn` になる）。
+    /// それは組のフラグが無くても `CapturedVar::SelfFn` になる）。
     /// ⚠ 本体の文を回すループ（この 3 つのヘルパーと `compile_fn` の本体）は、回す前にこれを呼ぶこと。
     pub(super) fn note_fn_groups(&mut self, stmts: &[Stmt]) {
         let mut i = 0;

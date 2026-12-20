@@ -277,7 +277,7 @@ pub fn py_has_static_attr(handle: &PyObjHandle, attr: &str) -> bool {
     })
 }
 
-/// 型が長さ（`__len__`・`sq_length` / `mp_length`）を持つか（`py_to_tl` の `__index__` の写し方・6-11）。型の欄を見るだけで
+/// 型が長さ（`__len__`・`sq_length` / `mp_length`）を持つか（`py_to_tl` の `__index__` の写し方・6-11）。型のスロットを見るだけで
 /// 呼び出しはしない。
 pub(super) fn py_type_has_len(obj: &Bound<'_, PyAny>) -> bool {
     unsafe {

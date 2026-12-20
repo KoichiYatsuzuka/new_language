@@ -1,4 +1,4 @@
-/// 生成 IR（実行時の表の欄を引く行は通し番号の `%ArCallbacks` の行に読み替える・[`super::flat_cb_ir`]・3-18）。
+/// 生成 IR（実行時の表のエントリを引く行は通し番号の `%ArCallbacks` の行に読み替える・[`super::flat_cb_ir`]・3-18）。
 fn generate_llvm_module(
     stmts: &[crate::ast::Stmt],
     annotations: &AstAnnotations,
@@ -182,7 +182,7 @@ fn copies(mut v: V) -> str:
             // ブロックも受け取る仮引数を持つ関数は本体が `_pre`（object_memory_plan.md 3-24 の ⅲ）
             inside = ["@drive_impl(", "@drive_pre(", "@copies_impl(", "@copies_pre("].iter().any(|f| l.contains(f));
         }
-        // 呼び出しの直後に差し込む誤りの印の確かめ（`%_pfk` など・object_memory_plan.md 3-1 の ⅵ の ②）は数えない
+        // 呼び出しの直後に差し込む誤りのフラグの確かめ（`%_pfk` など・object_memory_plan.md 3-1 の ⅵ の ②）は数えない
         let t = l.trim_start();
         let inserted = t.starts_with("%_pf") || (t.starts_with("store ptr %_pfs") && t.contains(", ptr %_ip_"));
         if inside && !inserted {
@@ -193,7 +193,7 @@ fn copies(mut v: V) -> str:
     let is_compact = |l: &str| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&compact_field);
     #[derive(Debug, PartialEq)]
     enum Rewind { None, Always, IfSaved }
-    // 呼び出しの直後に巻き戻しがあるか: コールバックを引く 2 行の中なら必ず、保存点の置き場が -1 でないかを
+    // 呼び出しの直後に巻き戻しがあるか: コールバックを引く 2 行の中なら必ず、保存点の場所が -1 でないかを
     // 比べて分かれた先（8 行の中）なら取ったときだけ
     let rewinds_after = |callee: &str| -> Vec<Rewind> {
         // メソッドは受け手のブロックを受け取る変種（`_pre`）を呼ぶ（object_memory_plan.md 3-1 の ⅱ）
@@ -228,14 +228,14 @@ fn copies(mut v: V) -> str:
         assert!(!r.is_empty(), "{callee}_impl is called directly");
         assert!(r.iter().all(|x| *x == want), "a call of {callee} must rewind {want:?}: {r:?}");
     }
-    // `label` の本体には置き場が残らない（自分で巻き戻すのをやめて、置き場の行を消した）
+    // `label` の本体には領域が残らない（自分で巻き戻すのをやめて、領域の行を消した）
     let label = ir.split("define internal i64 @label_impl(").nth(1).and_then(|b| b.split("\n}\n").next()).expect("label_impl");
     assert!(!label.contains("%_fsr") && !label.contains("@_ar_lazy_"), "{label}");
 }
 
 /// 覚えたポインタ（8-5）は、ポインタを取るコールバックと LLVM の組み込みのほかの `call` を分けて数える。変数の値のブロック（`%_ip_x`）は呼び出しの後も
-/// 捨てないが、誤りを積みうる呼び出しの直後に誤りの印を見て、積まれていれば空にする（known_bugs.md #26・object_memory_plan.md 3-1 の
-/// ⅱ と ⅵ の ②。ⅵ の ② の前は読むたびに印を見ていた）。読む所は置き場が空のときだけ取り直す。
+/// 捨てないが、誤りを積みうる呼び出しの直後に誤りのフラグを見て、積まれていれば空にする（known_bugs.md #26・object_memory_plan.md 3-1 の
+/// ⅱ と ⅵ の ②。ⅵ の ② の前は読むたびにフラグを見ていた）。読む所は領域が空のときだけ取り直す。
 /// ⚠ 以前は変数へ書いたときだけ捨てていたので、誤りを積んだコールバックの後の書き込みが、ポインタを取り直す
 /// コールバック（先に積まれた誤りがあれば空を返す）を通らずにポインタへ書いた。
 #[test]
@@ -256,8 +256,8 @@ fn remembered_blocks_are_checked_for_errors_after_other_calls() {
         assert_eq!(classify(&line, &mut regs), Some(CallKind::KeepsBlocks));
     }
     assert_eq!(classify("%v = call i64 (i64, i64) %fc(i64 %h, i64 %i)", &mut regs), Some(CallKind::Other));
-    // 実行時の表の欄（`%ArRuntime`）も番号で引く。型記述子だけで作る `CB_ALLOC_INSTANCE_DESC`（3-19 の ⅳ）は覚えた子のブロックを捨てる側
-    // （作った値を欄へ書くインラインの格納が、この呼び出しの後で子のブロックの置き場が空になることに頼る・`CallKind` の ⚠）
+    // 実行時の表のエントリ（`%ArRuntime`）も番号で引く。型記述子だけで作る `CB_ALLOC_INSTANCE_DESC`（3-19 の ⅳ）は覚えた子のブロックを捨てる側
+    // （作った値をスロットへ書くインラインの格納が、この呼び出しの後で子のブロックの領域が空になることに頼る・`CallKind` の ⚠）
     assert_eq!(cb_field_of_call("%gz = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 15", &mut regs), None);
     assert_eq!(cb_field_of_call("%fz = load ptr, ptr %gz", &mut regs), None);
     assert_eq!(classify("%p = call ptr (ptr, ptr, i64) %fz(ptr @_cd0, ptr @_ic1, i64 0)", &mut regs), Some(CallKind::Other));
@@ -289,7 +289,7 @@ fn after(mut p: P, let xs: list[int]) -> P:
         match cb_field_of_call(line.trim_start(), &mut regs) {
             Some(CallKind::KeepsBlocks) => kept += 1,
             // 変数の値のブロックは呼び出しの後も捨てない（object_memory_plan.md 3-1 の ⅱ）が、誤りが積まれていれば空にする（ⅵ の ②）:
-            // 直後に印を読み、置き場を `select` で空か元のままにする
+            // 直後にフラグを読み、領域を `select` で空か元のままにする
             Some(CallKind::Other) => {
                 assert!(!next.contains("store ptr null, ptr %_ip_p"), "kept after {line}");
                 let after = body[i + 1..(i + 6).min(body.len())].join("\n");
@@ -302,8 +302,8 @@ fn after(mut p: P, let xs: list[int]) -> P:
     }
     assert!(kept >= 1, "the block of p is taken by CB_INST_BLOCK:\n{}", body.join("\n"));
     assert!(others >= 1, "the subscript is another call:\n{}", body.join("\n"));
-    // 覚えたポインタを読む所は、置き場が空なら取り直す（誤りがあれば空が返り、今までの道へ回る・#26）。印は読む所では見ない
-    // 取り直して置き場へ書く所（`store ptr %_rN, ptr %_ip_p`）ごとに、その前で置き場が空かを見ている
+    // 覚えたポインタを読む所は、領域が空なら取り直す（誤りがあれば空が返り、今までの道へ回る・#26）。フラグは読む所では見ない
+    // 取り直して領域へ書く所（`store ptr %_rN, ptr %_ip_p`）ごとに、その前で領域が空かを見ている
     let refetches: Vec<usize> = body
         .iter()
         .enumerate()
@@ -319,7 +319,7 @@ fn after(mut p: P, let xs: list[int]) -> P:
     assert!(body.iter().any(|l| l.trim_start() == "%_pfv = call ptr @_pf_get()"), "{}", body.join("\n"));
 }
 
-/// 入れ子の受け手 `h.v` のポインタは（変数, 属性）ごとに 1 つの置き場に覚え、置き場が空のときだけ `CB_ATTR_BLOCK` を呼ぶ
+/// 入れ子の受け手 `h.v` のポインタは（変数, 属性）ごとに 1 つの領域に覚え、領域が空のときだけ `CB_ATTR_BLOCK` を呼ぶ
 /// （copy_alloc_speed_plan.md 7-13）。親 `H` はフィールドが多い（`unslotted_pad`・表を持たず、子を親のスロットから読む道
 /// （object_memory_plan.md 3-1 の ⅰ・`slot_classes_take_the_direct_paths`）に入らない）。親の変数へ書いたときと、ポインタを取るコールバックのほかの呼び出しの後で捨てる。
 /// ⚠ 以前は `h.v.x` を読むたびに `CB_ATTR_BLOCK` を呼んでいた（`Body.bounce` は 1 回の呼び出しで 6 回）。
@@ -355,7 +355,7 @@ fn rebinds(mut h: H, mut k: H) -> float:
         let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").map(str::to_string).collect()
     };
-    // `CB_ATTR_BLOCK` の呼び出しごとに、結果を書いた置き場（`store ptr %r, ptr %_apN`）
+    // `CB_ATTR_BLOCK` の呼び出しごとに、結果を書いた領域（`store ptr %r, ptr %_apN`）
     let attr_block_slots = |body: &[String]| -> Vec<String> {
         let mut regs = std::collections::HashMap::new();
         let mut slots = Vec::new();
@@ -378,7 +378,7 @@ fn rebinds(mut h: H, mut k: H) -> float:
     let distinct: std::collections::BTreeSet<&String> = slots.iter().collect();
     assert_eq!(distinct.len(), 2, "h.v and h.w each have one slot: {slots:?}");
     assert!(slots.iter().all(|s| s.starts_with("%_ap")), "{slots:?}");
-    // 読み出しの前は置き場を見て、空のときだけ呼ぶ
+    // 読み出しの前は領域を見て、空のときだけ呼ぶ
     let v_slot = &slots[0];
     let loads = reads.iter().filter(|l| l.trim_start().contains(&format!("= load ptr, ptr {v_slot}"))).count();
     assert!(loads >= 3 * 2, "every read of h.v loads the slot (before and after the fetch): {loads}");
@@ -484,8 +484,8 @@ fn adds(mut h: H) -> None:
 }
 
 /// int のあふれ・0 での割り算の誤りを積みうるメソッドもポインタで呼ぶ変種を持つ（object_memory_plan.md 3-1 の ⅵ の ④ の ②）。本体は
-/// 誤りを積むコールバック（`CB_INT_OVERFLOW` / `CB_ZERO_DIV`）だけを呼んですぐ印を返し、呼ぶ側（本体の中の呼び出しも）は戻り値の
-/// 印（`-2`）を見てから誤りの印を見る。ほかのコールバックを使うメソッドには今までどおり作らない。
+/// 誤りを積むコールバック（`CB_INT_OVERFLOW` / `CB_ZERO_DIV`）だけを呼んですぐフラグを返し、呼ぶ側（本体の中の呼び出しも）は戻り値の
+/// フラグ（`-2`）を見てから誤りのフラグを見る。ほかのコールバックを使うメソッドには今までどおり作らない。
 /// ⚠ 以前は `n += 1` のあふれの確かめ（コールバック）だけで変種を捨て、k1 の `bounce` / `step` が毎回今までの呼び出しだった。
 #[test]
 fn methods_that_may_overflow_get_a_block_variant() {
@@ -539,10 +539,10 @@ fn drive(mut c: C) -> int:
     assert!(drive.contains("call i64 @C__ratio_blk("), "{drive}");
 }
 
-/// 欄を持つクラス（文字列の欄があり raw レイアウトでない）のメソッドもポインタで呼ぶ変種を持つ（object_memory_plan.md 3-1 の ⅵ の ④）。
-/// `let self` はブロックのポインタで受け、`self.v`（子のインスタンスの欄）は欄から子のポインタを読み、本体の中の呼び出しもポインタで呼ぶ変種を
-/// 呼ぶ。`self` のメソッドを呼ぶメソッドは、呼ぶ先がたどる子も確かめる物に含める。呼ぶ側は子のバイト 8〜15 をセルと比べ、子の初期化の印
-/// （書くなら不変の印も）を確かめる。受け手が属性で子をたどるメソッドはポインタで呼ばない。
+/// スロットを持つクラス（文字列のスロットがあり raw レイアウトでない）のメソッドもポインタで呼ぶ変種を持つ（object_memory_plan.md 3-1 の ⅵ の ④）。
+/// `let self` はブロックのポインタで受け、`self.v`（子のインスタンスのスロット）はスロットから子のポインタを読み、本体の中の呼び出しもポインタで呼ぶ変種を
+/// 呼ぶ。`self` のメソッドを呼ぶメソッドは、呼ぶ先がたどる子も確かめる物に含める。呼ぶ側は子のバイト 8〜15 をセルと比べ、子の初期化のフラグ
+/// （書くなら不変のフラグも）を確かめる。受け手が属性で子をたどるメソッドはポインタで呼ばない。
 /// ⚠ 以前は raw レイアウトのクラスのメソッドだけが候補で、本体の中の呼び出しがあると変種を作らなかった。
 #[test]
 fn methods_of_slot_classes_get_a_block_variant() {
@@ -598,7 +598,7 @@ fn drive(mut b: B, mut h: Holder) -> float:
         assert!(b.lines().filter(|l| l.contains(" call ")).all(|l| l.contains("_blk(")), "only block variants are called:
 {b}");
     }
-    // 呼ぶ側: 子のバイト 8〜15 をセルと比べ、子の初期化の印（`push` は不変の印も）を見てから呼ぶ
+    // 呼ぶ側: 子のバイト 8〜15 をセルと比べ、子の初期化のフラグ（`push` は不変のフラグも）を見てから呼ぶ
     // 受け手はポインタで呼ぶ変種の受け手にだけ使う `mut` 仮引数なので、本体は `_pre`（object_memory_plan.md 3-10 の ⅷ）
     let drive = body_of("@drive_pre(").or_else(|| body_of("@drive_impl(")).expect("drive is compiled").join("
 ");
@@ -619,7 +619,7 @@ fn drive(mut b: B, mut h: Holder) -> float:
 
 /// raw レイアウトのクラスのメソッドは、ポインタで呼ぶ変種（`@X_blk`）を持つ（copy_alloc_speed_plan.md 7-14）。`mut self` は
 /// ポインタ、`let self` と `let` のクラスの仮引数は数値のフィールドの生値で受け、本体は何も呼ばない。コールバックを使う
-/// メソッドには作らない。呼ぶ側は、ポインタが空でない・全フィールドの初期化の印・`mut self` なら不変の印・ガード付きの
+/// メソッドには作らない。呼ぶ側は、ポインタが空でない・全フィールドの初期化のフラグ・`mut self` なら不変のフラグ・ガード付きの
 /// 受け手ならクラスの型記述子（ブロックのバイト 8〜15）を確かめてから呼び、外れたら今までの呼び出し（`_impl`）。
 /// ⚠ 以前は `h.v.bump(1.0)` が `h.v` をアリーナに積み、ガード・文脈の切り替え・呼ばれた側のポインタの取得を通っていた。
 #[test]
@@ -679,7 +679,7 @@ fn drive(mut h: H) -> float:
     assert!(drive.contains("call i64 @V__bump_blk(ptr "), "{drive}");
     assert!(drive.contains("call double @V__dot_blk(double "), "{drive}");
     assert!(drive.contains("@V__bump_pre(") && drive.contains("@V__dot_pre("), "the slow paths remain:\n{drive}");
-    // 検査: 全フィールドの初期化の印（2 つ）・`mut self` は不変の印も（flags の 8 バイト）・ガード付きの受け手のクラスの型記述子（バイト 8〜15）
+    // 検査: 全フィールドの初期化のフラグ（2 つ）・`mut self` は不変のフラグも（flags の 8 バイト）・ガード付きの受け手のクラスの型記述子（バイト 8〜15）
     let init = (block::init_bit(0) | block::init_bit(1)) as i64;
     let with_imm = (block::init_bit(0) | block::init_bit(1) | block::IMMUTABLE) as i64;
     assert!(drive.contains(&format!(", {with_imm}\n")), "bump checks the immutable flag:\n{drive}");
@@ -695,8 +695,8 @@ fn drive(mut h: H) -> float:
 }
 
 /// `for` の周の終わりに残す値が無いループは、アリーナの巻き戻しを次の周の頭の取り出し（`CB_ITER_NEXT_AT`）にまとめる
-/// （copy_alloc_speed_plan.md 7-15）: ループに入る所で見出しの置き場を -1 にしてから保存点を書き、戻り口では何も呼ばない。
-/// 残す値（ハンドルのローカル）があるループは、今までどおり戻り口で `CB_COMPACT_MANY`（置き場は -1 のまま）。
+/// （copy_alloc_speed_plan.md 7-15）: ループに入る所で見出しの場所を -1 にしてから保存点を書き、戻り口では何も呼ばない。
+/// 残す値（ハンドルのローカル）があるループは、今までどおり戻り口で `CB_COMPACT_MANY`（領域は -1 のまま）。
 /// ⚠ 以前は 1 周に `CB_ITER_NEXT` と `CB_COMPACT_MANY` の 2 回のコールバックを呼んでいた。
 #[test]
 fn for_loops_rewind_at_the_next_element_when_nothing_is_kept() {
@@ -752,7 +752,7 @@ fn keep_slot(let cs: list[C]) -> str:
     let slot = slot_of(&keep);
     assert_eq!(stores_into(&keep, &slot), 1, "the header's slot stays -1:\n{keep}");
 
-    // 連結を束縛する `str` のローカルはポインタで持ち（object_memory_plan.md 3-13 の ⅰ）、置き場へ書くので、周の終わりに残す値が無い
+    // 連結を束縛する `str` のローカルはポインタで持ち（object_memory_plan.md 3-13 の ⅰ）、領域へ書くので、周の終わりに残す値が無い
     let keep_slot = body_of("keep_slot");
     assert!(keep_slot.contains("call void @_ar_concat_into("), "{keep_slot}");
     assert!(!keep_slot.contains(&field(super::CB_COMPACT_MANY)), "nothing is kept at the latch:\n{keep_slot}");
@@ -798,8 +798,8 @@ fn doubled(let xs: list[str]) -> list[str]:
     for f in ["count", "total", "doubled"] {
         let body = body_of(f);
         // 要素がこのモジュールのクラス（`C`）で、本体がループ変数を属性にしか使わないなら、要素を積まない入口（object_memory_plan.md
-        // 3-1 の ⅱ の ⑤・置き場は 32 バイト）
-        // `list[C]` の仮引数はポインタで受け取るので、欄のポインタで入る道（field 138・object_memory_plan.md 3-11 の ⅹ）
+        // 3-1 の ⅱ の ⑤・領域は 32 バイト）
+        // `list[C]` の仮引数はポインタで受け取るので、スロットのポインタで入る道（field 138・object_memory_plan.md 3-11 の ⅹ）
         let (begin, words) = if f == "doubled" { (super::CB_ITER_BEGIN, 2) } else { (super::CB_ITER_BEGIN_PINNED_AT, 4) };
         assert_eq!(body.matches(&field(begin)).count(), 1, "{f}:\n{body}");
         assert!(!body.contains(&field(super::CB_ITER_FROM)), "{f}:\n{body}");
@@ -807,12 +807,12 @@ fn doubled(let xs: list[str]) -> list[str]:
         assert!(body.contains("= getelementptr inbounds i64, ptr "), "the round reads the run:\n{body}");
         assert!(body.contains(&format!("= alloca [{words} x i64]")), "the run's address and count come back through memory:\n{body}");
     }
-    // 本体が積まない: 並びの道の巻き戻しは出すが、置き場は -1 のまま（LLVM が畳む）
+    // 本体が積まない: 並びの道の巻き戻しは出すが、領域は -1 のまま（LLVM が畳む）
     let count = body_of("count");
     let slot = count.split("store i64 -1, ptr ").nth(1).and_then(|r| r.lines().next()).expect("the header's slot").to_string();
     let stores = count.lines().filter(|l| l.trim_start().starts_with("store i64 ") && l.ends_with(&format!(", ptr {slot}"))).count();
     assert_eq!(stores, 1, "{count}");
-    // 本体が積み、残す値が無い: 保存点を置き場へ書き、並びの道の見出しで巻き戻す
+    // 本体が積み、残す値が無い: 保存点を場所へ書き、並びの道の見出しで巻き戻す
     let total = body_of("total");
     let slot = total.split("store i64 -1, ptr ").nth(1).and_then(|r| r.lines().next()).expect("the header's slot").to_string();
     let stores = total.lines().filter(|l| l.trim_start().starts_with("store i64 ") && l.ends_with(&format!(", ptr {slot}"))).count();
@@ -852,11 +852,11 @@ fn other(let a: list[int], let b: list[int], let x: Any) -> Any:
     };
     let body = body_of("chain");
     assert_eq!(body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks")).count(), 1, "{body}");
-    // `chain` は `-> str` で最後が値の `return` なので、呼ぶ側の置き場 `%_rs` へ書く（3-13 の ⅲ・部分に `a` のハンドルがあるので 150）
+    // `chain` は `-> str` で最後が値の `return` なので、呼ぶ側の領域 `%_rs` へ書く（3-13 の ⅲ・部分に `a` のハンドルがあるので 150）
     assert_eq!(uses(&body, super::CB_STR_CONCAT_INTO_H), 1, "{body}");
     assert!(body.contains("alloca [8 x { i64, i64, i64 }]"), "eight parts:\n{body}");
-    // `s` はポインタで持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）: `s += ..` は置き場へ書く 1 回。`w` は借りた `str` の置き場
-    // （3-21 の ⅳ）なので部分にハンドルが無く 149（もう 1 つは呼ぶ側の置き場への `return s`。`mut s = ""` はリテラルの箱を置く・3-21 の ⅹ）
+    // `s` はポインタで持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）: `s += ..` は領域へ書く 1 回。`w` は借りた `str` の領域
+    // （3-21 の ⅳ）なので部分にハンドルが無く 149（もう 1 つは呼ぶ側の領域への `return s`。`mut s = ""` はリテラルのボックスを置く・3-21 の ⅹ）
     let body = body_of("loops");
     assert_eq!(
         (body.matches("call void @_ar_concat_into(").count(), uses(&body, super::CB_STR_CONCAT_INTO_H), uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_BINOP)),
@@ -869,7 +869,7 @@ fn other(let a: list[int], let b: list[int], let x: Any) -> Any:
     assert_eq!(uses(&body, super::CB_BINOP), 1, "the lists:\n{body}");
 }
 
-/// 組み込みの値のメソッドは番号で呼ぶ（speed_plan.md 2-4）。リストへの数の追加は箱を作らず、何も積まないので、ループの周の終わりに
+/// 組み込みの値のメソッドは番号で呼ぶ（speed_plan.md 2-4）。リストへの数の追加はボックスを作らず、何も積まないので、ループの周の終わりに
 /// 巻き戻しも要らない。受け手の型が分からない・クラスの呼び出しは今までの道。
 #[test]
 fn builtin_methods_are_called_by_number() {
@@ -913,7 +913,7 @@ fn other(let x: Any, let s: str, mut d: dict[str, int]) -> Any:
     let uses = |body: &str, n: usize| {
         body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
     };
-    // `xs` はポインタで持つ数の `list`（object_memory_plan.md 3-11 の ⅰ）: 追加は欄のポインタの道（インラインの書き込み・外れたら field 134）
+    // `xs` はポインタで持つ数の `list`（object_memory_plan.md 3-11 の ⅰ）: 追加はスロットのポインタの道（インラインの書き込み・外れたら field 134）
     let body = body_of("nums");
     assert_eq!((uses(&body, super::CB_LIST_PUSH_NUM_AT), uses(&body, super::CB_MAKE_FLOAT)), (1, 0), "{body}");
     assert_eq!(uses(&body, super::CB_ARENA_COMPACT), 0, "nothing to rewind:\n{body}");
@@ -930,7 +930,7 @@ fn other(let x: Any, let s: str, mut d: dict[str, int]) -> Any:
     assert_eq!(uses(&body_of("other"), super::CB_CALL_METHOD_IC), 2, "methods without a number");
 }
 
-/// モジュールの `const`・大域・単項の演算（speed_plan.md 2-14）: 前に宣言した `const` の数は定数、数の大域は箱なしで、ほかの大域は
+/// モジュールの `const`・大域・単項の演算（speed_plan.md 2-14）: 前に宣言した `const` の数は定数、数の大域はボックスなしで、ほかの大域は
 /// 箇所のセルで読む。`-x` / `~n` は命令 1 つ。
 #[test]
 fn constants_and_globals() {
@@ -990,7 +990,7 @@ fn hidden(let K: int) -> int:
     assert!(ir.contains("@consts_typed(") || ir.contains("@consts_fast("), "a typed entry");
     let body = body_of("hidden");
     assert!(body.contains("@llvm.ssub.with.overflow.i64(i64 0, i64 %"), "the parameter, not the constant:\n{body}");
-    // 数の大域は箱なし。後で宣言する名前は型が付かないので、セルで読む（定数にもしない）
+    // 数の大域はボックスなし。後で宣言する名前は型が付かないので、セルで読む（定数にもしない）
     let body = body_of("globals");
     assert_eq!((uses(&body, super::CB_GET_GLOBAL_NUM), uses(&body, super::CB_GET_GLOBAL_IC)), (2, 0), "{body}");
     let body = body_of("early");
@@ -1074,7 +1074,7 @@ fn local(let s: Any) -> Any:
     assert_eq!(uses(&body_of("local"), super::CB_IS_TRUTHY), 1);
 }
 
-/// 比較・`in`・`is T`・`match` の真偽は箱で受けない（speed_plan.md 2-11）: `CB_COND_BINOP` / `CB_IS_TYPE_IC` の 1 回で、
+/// 比較・`in`・`is T`・`match` の真偽はボックスで受けない（speed_plan.md 2-11）: `CB_COND_BINOP` / `CB_IS_TYPE_IC` の 1 回で、
 /// `CB_BINOP` / `CB_IS_TRUTHY` / `CB_IS_TYPE` を呼ばない。結果が真偽値と言えない形（メソッドの戻り値が `bool` でない `==`）は
 /// 今までどおり。
 #[test]
@@ -1202,7 +1202,7 @@ fn copied(let n: int, mut b: B) -> int:
     assert_eq!(kept(&texts), ["0"], "{texts}");
     let carried = body_of("carried");
     assert_eq!(uses(&carried, super::CB_BIND_VALUE), 0, "{carried}");
-    // `prev = cur` はポインタで持つ `str` のローカルどうしの写しなので、`prev` も置き場で持つ（object_memory_plan.md 3-13 の ⅲ。ⅰ では
+    // `prev = cur` はポインタで持つ `str` のローカルどうしの写しなので、`prev` も領域で持つ（object_memory_plan.md 3-13 の ⅲ。ⅰ では
     // ハンドルのままで 1 つ残していた）。周の終わりに残す値は無い
     assert_eq!(kept(&carried), [] as [&str; 0], "nothing is kept:\n{carried}");
     // `b.xs` は写す（`let` はフリーズする）。`b.tag` は写さない
@@ -1211,8 +1211,8 @@ fn copied(let n: int, mut b: B) -> int:
     assert_eq!(kept(&copied), ["0"], "{copied}");
 }
 
-/// 周ごとに巻き戻すループは、積んだ周だけ巻き戻す（object_memory_plan.md 3-14 の ⅳ）: 周で積んだかの印 `%_ldN` をループに入る直前に
-/// 0 にし、積む箇所の前で 1 にし（入れ子なら外のループの印も）、戻り口は印が立っていれば 0 に戻して `CB_COMPACT_MANY` を呼ぶ。
+/// 周ごとに巻き戻すループは、積んだ周だけ巻き戻す（object_memory_plan.md 3-14 の ⅳ）: 周で積んだかのフラグ `%_ldN` をループに入る直前に
+/// 0 にし、積む箇所の前で 1 にし（入れ子なら外のループのフラグも）、戻り口はフラグが立っていれば 0 に戻して `CB_COMPACT_MANY` を呼ぶ。
 #[test]
 fn loops_rewind_only_after_rounds_that_pushed() {
     let src = "\
@@ -1238,9 +1238,9 @@ fn nested(let n: int) -> int:
     let compact = format!(", i32 {}", super::CB_COMPACT_MANY);
     for m in &marks {
         let slot = m.split(' ').next().expect("name");
-        // 積む箇所（タプルを作る）の前で、内と外のどちらの印も立てる（行末はループの印の行の目印 ` ; lmN`）
+        // 積む箇所（タプルを作る）の前で、内と外のどちらのフラグも立てる（行末はループのフラグの行の目印 ` ; lmN`）
         assert!(body.iter().any(|l| l.starts_with(&format!("store i8 1, ptr {slot} ; lm"))), "{slot} is set:\n{}", body.join("\n"));
-        // 戻り口: 印を読んで分かれ、巻き戻す道で 0 に戻してから `CB_COMPACT_MANY`
+        // 戻り口: フラグを読んで分かれ、巻き戻す道で 0 に戻してから `CB_COMPACT_MANY`
         let load = body.iter().position(|l| l.ends_with(&format!("= load i8, ptr {slot}"))).unwrap_or_else(|| panic!("{slot} is read"));
         let reset = body[load..].iter().position(|l| *l == format!("store i8 0, ptr {slot}")).expect("reset") + load;
         assert!(body[load + 1].contains("icmp ne i8") && body[load + 2].starts_with("br i1"), "{}", body[load..load + 3].join("\n"));
@@ -1249,10 +1249,10 @@ fn nested(let n: int) -> int:
     }
 }
 
-/// 静的な型が `int` / `float` と分かる値は、箱に入れずに計算する（speed_plan.md 2-10）: 添字は `CB_SUBSCRIPT_NUM`、
-/// `list[float]` の `for` は数の並び、`if` / `match` 式と `min` / `max` の結果は数のまま。汎用の演算（`CB_BINOP`）も箱詰め
+/// 静的な型が `int` / `float` と分かる値は、ボックスに入れずに計算する（speed_plan.md 2-10）: 添字は `CB_SUBSCRIPT_NUM`、
+/// `list[float]` の `for` は数の並び、`if` / `match` 式と `min` / `max` の結果は数のまま。汎用の演算（`CB_BINOP`）もボックス化
 /// （`CB_MAKE_FLOAT`）も、周ごとの巻き戻し（`CB_COMPACT_MANY`）も出ない。
-/// 数でない出どころ（組み込み関数の一部・共用体の変数）は今までどおり箱で計算する。
+/// 数でない出どころ（組み込み関数の一部・共用体の変数）は今までどおりボックスで計算する。
 #[test]
 fn numbers_of_known_types_are_computed_without_boxes() {
     let src = "\
@@ -1312,7 +1312,7 @@ fn unknown(let x: Any, let y: int) -> int:
         }
     }
     assert!(uses(&body_of("by_index"), super::CB_SUBSCRIPT_NUM));
-    // `list[float]` の仮引数はポインタで受け取るので、外れた道は欄のポインタで入る `CB_ITER_BEGIN_NUM_AT`（object_memory_plan.md 3-11 の ⅱ）
+    // `list[float]` の仮引数はポインタで受け取るので、外れた道はスロットのポインタで入る `CB_ITER_BEGIN_NUM_AT`（object_memory_plan.md 3-11 の ⅱ）
     let by_for = body_of("by_for");
     assert!(uses(&by_for, super::CB_ITER_BEGIN_NUM_AT) && !uses(&by_for, super::CB_ITER_BEGIN), "{by_for}");
     let picked = body_of("picked");
@@ -1323,7 +1323,7 @@ fn unknown(let x: Any, let y: int) -> int:
     assert!(uses(&body_of("unknown"), super::CB_BINOP), "{}", body_of("unknown"));
 }
 
-/// ポインタから読み書きしないクラス（raw レイアウトでも、欄の並びでもない・object_memory_plan.md 3-1 の ⅰ）
+/// ポインタから読み書きしないクラス（raw レイアウトでも、スロットの並びでもない・object_memory_plan.md 3-1 の ⅰ）
 /// の数値のフィールドの複合代入は、値のポインタを返すコールバック（`CB_NUM_FIELD_PTR`）の 1 回で
 /// 読んで演算して書く（copy_alloc_speed_plan.md 7-16）。外れたときの道に今までの読み出しと書き込みを残す。受け手が名前で
 /// ないとき・raw レイアウトのクラス（ポインタから直接読み書きする道）には出さない。`C` はフィールドが多い（`unslotted_pad`）。
@@ -1487,7 +1487,7 @@ fn call_labels(mut k: K) -> int:
     // 遅い道だけが積む `reads` などは自分で巻き戻す
     assert!(body_of("reads").contains("call void @_ar_lazy_rewind(ptr %_fsr)\n  ret "), "{}", body_of("reads"));
 
-    // ② 速い道: 書き込み先（不変の印・読む x の初期化の印）と読み出し先（y の初期化の印は書き込み先と同じポインタ）を確かめる。
+    // ② 速い道: 書き込み先（不変のフラグ・読む x の初期化のフラグ）と読み出し先（y の初期化のフラグは書き込み先と同じポインタ）を確かめる。
     // ポインタで受け取る `mut` 仮引数（`flips` の `h`・object_memory_plan.md 3-10 の ⅶ）は別の道なので、同じ文を `self` で書いたメソッドで見る
     let flips = body_of("H__flip_self");
     let x_mask = (block::IMMUTABLE | block::init_bit(0)) as i64;
@@ -1558,7 +1558,7 @@ fn sums(mut h: H) -> None:
     assert_eq!(count("adds_other", super::CB_ATTR_BLOCK), 2, "{}", body_of("adds_other"));
 }
 
-/// 入れ子の受け手の数のフィールドの複合代入 `a.b.x op= v` は、`a.b` をハンドルにせず、親のブロックの欄から子のポインタを読み（覚えた置き場
+/// 入れ子の受け手の数のフィールドの複合代入 `a.b.x op= v` は、`a.b` をハンドルにせず、親のブロックのスロットから子のポインタを読み（覚えた領域
 /// `%_ap..` を読みと書きで使い回す）、ポインタで読み書きする（object_memory_plan.md 3-24 の ⅴ）。`CB_INST_BLOCK` は親のブロックを取る 1 箇所だけで、
 /// 子のハンドルからブロックを取り直さない（以前は `a.b` を `CB_GET_ATTR_IC` で読み、読みと書きで `CB_INST_BLOCK` を 1 回ずつ呼んでいた）。
 #[test]
@@ -1584,14 +1584,14 @@ fn f(mut o: Outer, let k: int) -> None:
     let body: String = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     let sites = |cb: usize| body.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
     assert_eq!(sites(super::CB_INST_BLOCK), 1, "only the parent's block is fetched from a handle:\n{body}");
-    // 子のポインタは覚えた置き場から読み、書きもそれを使う
+    // 子のポインタは覚えた領域から読み、書きもそれを使う
     let ap_loads = body.lines().filter(|l| l.contains("= load ptr, ptr %_ap")).count();
     assert!(ap_loads >= 4, "the child block is reused for the reads and writes:\n{body}");
     assert!(body.contains("fmul double"), "{body}");
 }
 
-/// 束縛のときに分かっているブロックのポインタを変数のブロックの置き場へ入れる（object_memory_plan.md 3-24 の ⅵ）: 生成コードが作った値で束縛した `let` は、
-/// 束縛が同じ欄を返したら作ったときのブロックを（`select`）、`except C as e` の `e` は例外のインスタンスのブロックをクラスの 8 バイトで確かめて入れる。
+/// 束縛のときに分かっているブロックのポインタを変数のブロックの領域へ入れる（object_memory_plan.md 3-24 の ⅵ）: 生成コードが作った値で束縛した `let` は、
+/// 束縛が同じスロットを返したら作ったときのブロックを（`select`）、`except C as e` の `e` は例外のインスタンスのブロックをクラスの 8 バイトで確かめて入れる。
 /// `let` で `__freeze__` を持ちうるクラスは入れない。親が変数でない入れ子の複合代入は、親のブロックを 1 回だけ取る。
 #[test]
 fn bindings_seed_the_block_cache() {
@@ -1651,7 +1651,7 @@ fn elems(mut xs: list[Outer], let n: int) -> None:
             .unwrap_or_else(|| panic!("no {name}:\n{ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
-    // 置き場へ書いた後に、ポインタ（誤りが積まれていれば空にした `select`）をブロックの置き場へ入れる（`CB_INST_BLOCK` の結果を入れる取り直しと分ける）
+    // 領域へ書いた後に、ポインタ（誤りが積まれていれば空にした `select`）をブロックの領域へ入れる（`CB_INST_BLOCK` の結果を入れる取り直しと分ける）
     let seeded_after = |body: &str, var: &str| -> bool {
         let lines: Vec<&str> = body.lines().collect();
         let selects: Vec<&str> =
@@ -1681,11 +1681,11 @@ fn elems(mut xs: list[Outer], let n: int) -> None:
     assert_eq!(sites(super::CB_INST_BLOCK), 1, "the parent's block is fetched once:\n{elems}");
 }
 
-/// 数の仮引数を持つメソッドは、VM が数を数のまま渡す入口 `@X_tlv` と、どの仮引数が数かの印 `@X_tlk` を持つ（object_memory_plan.md
+/// 数の仮引数を持つメソッドは、VM が数を数のまま渡す入口 `@X_tlv` と、どの仮引数が数かのフラグ `@X_tlk` を持つ（object_memory_plan.md
 /// 3-24 の ⅳ）。`_tlv` は `int` を読んだ 8 バイトのまま、`float` をその bit のまま使い、`CB_TO_INT` / `CB_TO_FLOAT` を呼ばない。受け手のブロックを
-/// 受け取るメソッドの `_tlv` は `_tlb` と同じにブロックを確かめ、欄を持たないクラスのメソッドの `_tlv` は `_impl` を呼ぶ。数の仮引数の無い
-/// メソッドと自由関数は持たない。ポインタで受け取る `str` の仮引数（3-24 の ⅸ）は印が `RAW_ARG_STR` で、`_tlv` はハンドル 0 と、引数の配列の
-/// その 8 バイトのポインタを置き場のポインタとして `_pre` へ渡す（本体は欄へ箱のポインタを置く）。ハンドルで読む `str` の仮引数（`return s`）は印が 0。
+/// 受け取るメソッドの `_tlv` は `_tlb` と同じにブロックを確かめ、スロットを持たないクラスのメソッドの `_tlv` は `_impl` を呼ぶ。数の仮引数の無い
+/// メソッドと自由関数は持たない。ポインタで受け取る `str` の仮引数（3-24 の ⅸ）はフラグが `RAW_ARG_STR` で、`_tlv` はハンドル 0 と、引数の配列の
+/// その 8 バイトのポインタを領域のポインタとして `_pre` へ渡す（本体はスロットへボックスのポインタを置く）。ハンドルで読む `str` の仮引数（`return s`）はフラグが 0。
 #[test]
 fn numeric_parameters_get_a_raw_entry() {
     use super::{RAW_ARG_FLOAT, RAW_ARG_INT, RAW_ARG_STR};
@@ -1744,14 +1744,14 @@ fn plain(x: int) -> int:
     assert!(init.contains("%_blk = phi ptr [ %bps, %chk ]"), "the receiver's block is checked as in _tlb:\n{init}");
     assert!(init.contains("(i64 %_v0, i64 %_v1, double %_u2, i64 0, ptr %_blk"), "{init}");
     assert!(init.ends_with("ptr %_a3)") || init.contains("ptr %_a3)\n"), "the str argument's word is the slot:\n{init}");
-    // 本体は置き場の箱を欄へ置く（`str_fields.rs` の `gen_str_slot_field_store`）。外れた道だけが置き場のハンドル（field 151）と書き込みの IC
+    // 本体は領域のボックスをスロットへ置く（`str_fields.rs` の `gen_str_slot_field_store`）。外れた道だけが領域のハンドル（field 151）と書き込みの IC
     let pre = def("@A____init___pre(");
     let slot_handle = pre.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_STR_SLOT_HANDLE))).count();
     assert_eq!(slot_handle, 1, "the store from the slot has one fallback:\n{pre}");
     // ハンドルで受け取る入口は今までどおり
     let init_tl = def("i64 @A____init___tl(ptr %args, i32 %_n)");
     assert_eq!(to_num(&init_tl), 2, "{init_tl}");
-    // 欄を持たないクラス: 受け手のブロックを読まずに `_impl`
+    // スロットを持たないクラス: 受け手のブロックを読まずに `_impl`
     let half = def("i64 @P__half_tlv(ptr %args, i32 %_n, ptr %bps)");
     assert!(half.contains("call double @P__half_impl(i64 %_v0, double %_u1)") && !half.contains("%bps,"), "{half}");
     // 数の仮引数の無いメソッド・自由関数は持たない
@@ -1759,10 +1759,10 @@ fn plain(x: int) -> int:
     assert!(!ir.contains("@plain_tlv") && !ir.contains("@plain_tlk"), "{ir}");
 }
 
-/// ポインタで持つ `str` の名前を欄へ書く・リストへ足す（object_memory_plan.md 3-24 の ⅸ・`str_fields.rs` の `gen_str_slot_field_store`）:
-/// - `str` の欄・`Any` / `str` を含む Union の札つきの欄へ、置き場の箱を参照を足して置く（札つきの欄は札 `STR` と箱のポインタ・前の値は
-///   `@_ar_tagged_drop`）。外れた道だけが置き場のハンドル（field 151）と書き込みの IC
-/// - `xs.append(s)`（`list[str]`）は置き場の箱を一時の置き場へ写して `CB_PUSH_TEXT` で足す（`s` をハンドルにしない・`STR_SLOT_HANDLE` は
+/// ポインタで持つ `str` の名前をスロットへ書く・リストへ足す（object_memory_plan.md 3-24 の ⅸ・`str_fields.rs` の `gen_str_slot_field_store`）:
+/// - `str` のスロット・`Any` / `str` を含む Union のタグ付きのスロットへ、領域のボックスを参照を足して置く（タグ付きのスロットはタグ `STR` とボックスのポインタ・前の値は
+///   `@_ar_tagged_drop`）。外れた道だけが領域のハンドル（field 151）と書き込みの IC
+/// - `xs.append(s)`（`list[str]`）は領域のボックスを一時領域へ写して `CB_PUSH_TEXT` で足す（`s` をハンドルにしない・`STR_SLOT_HANDLE` は
 ///   上の外れた道の分だけ）
 #[test]
 fn str_names_are_stored_into_fields_by_address() {
@@ -1793,16 +1793,16 @@ fn fill(mut h: H, let n: int) -> list[str]:
     // 3 つの書き込みの外れた道だけ
     assert_eq!((calls(super::CB_STR_SLOT_HANDLE), calls(super::CB_ASSIGN_ATTR_IC)), (3, 3), "{body}");
     assert_eq!((calls(super::CB_PUSH_TEXT), calls(super::CB_STR_CONCAT)), (1, 0), "{body}");
-    // 札つきの欄の 2 つの書き込みは札 `STR` を置き、前の値を捨てうる
+    // タグ付きのスロットの 2 つの書き込みはタグ `STR` を置き、前の値を捨てうる
     let tag = crate::interpreter::value::tagged_tag::STR;
     assert_eq!(body.lines().filter(|l| l.contains(&format!("store i64 {tag}, ptr "))).count(), 2, "{body}");
     assert_eq!(body.matches("call void @_ar_tagged_drop(").count(), 2, "{body}");
 }
 
 /// trait で宣言したフィールドへの修飾した書き込み `x::T.f = v`（object_memory_plan.md 3-24 の ⅹ）は、修飾しない `x.f = v` と同じポインタの道で
-/// 書く: 数は欄へ直接、ポインタで持つ `str` の名前は箱を置く。`CB_ASSIGN_TRAIT_ATTR` は外れた道だけで、修飾しない名前の書き込みの IC は
+/// 書く: 数はスロットへ直接、ポインタで持つ `str` の名前はボックスを置く。`CB_ASSIGN_TRAIT_ATTR` は外れた道だけで、修飾しない名前の書き込みの IC は
 /// 出さない（外れた道の誤りの文面を保つ）。例外のクラスの合成した `__init__` の `self::Error.message = message` も同じ。
-/// 2 つの trait が同じ名前のフィールドを持つクラス（欄の並びを持たない）は今までどおり `CB_ASSIGN_TRAIT_ATTR` だけ。
+/// 2 つの trait が同じ名前のフィールドを持つクラス（スロットの並びを持たない）は今までどおり `CB_ASSIGN_TRAIT_ATTR` だけ。
 #[test]
 fn trait_fields_are_written_by_address() {
     let src = "\
@@ -1854,7 +1854,7 @@ fn boom(let i: int) -> int:
     assert_eq!(calls(&set, super::CB_ASSIGN_TRAIT_ATTR), 2, "{set}");
     let unqualified = [super::CB_ASSIGN_INT_FIELD_IC, super::CB_ASSIGN_ATTR_IC, super::CB_ASSIGN_ATTR_FRESH];
     assert_eq!(unqualified.iter().map(|&n| calls(&set, n)).sum::<usize>(), 0, "{set}");
-    // どちらもブロックのポインタを取って欄へ書く（数は値を・`str` は箱の参照を足して置く）
+    // どちらもブロックのポインタを取ってスロットへ書く（数は値を・`str` はボックスの参照を足して置く）
     assert_eq!(calls(&set, super::CB_INST_BLOCK), 2, "{set}");
     // 2 つの trait が同じ名前を持つクラスは今までの道だけ
     let both = body_of("Both__set");
@@ -1866,9 +1866,9 @@ fn boom(let i: int) -> int:
     assert!(calls(&init, super::CB_INST_BLOCK) >= 1, "{init}");
 }
 
-/// 入れ子の受け手の格納（object_memory_plan.md 3-24 の ⅺ）: `o.inner.s = "hi"`（`mut` の `str` の欄）と `o.inner.tag = t`（子のインスタンスの欄・
-/// `t` は `let` のローカルでもよい）は、`o.inner` を積まず、親の欄から読んだ子のブロックへポインタで書く（リテラルは `@_ar_str_lit_into`・値は
-/// `CB_COPY_FOR_STORE` の写しを移す）。`CB_ASSIGN_PATH_IC` は出さず、今までの書き込みは外れた道だけ。
+/// 入れ子の受け手の格納（object_memory_plan.md 3-24 の ⅺ）: `o.inner.s = "hi"`（`mut` の `str` のスロット）と `o.inner.tag = t`（子のインスタンスのスロット・
+/// `t` は `let` のローカルでもよい）は、`o.inner` を積まず、親のスロットから読んだ子のブロックへポインタで書く（リテラルは `@_ar_str_lit_into`・値は
+/// `CB_COPY_FOR_STORE` のコピーを移す）。`CB_ASSIGN_PATH_IC` は出さず、今までの書き込みは外れた道だけ。
 #[test]
 fn nested_literals_and_children_are_stored_by_address() {
     let src = "\
@@ -1902,7 +1902,7 @@ fn put(mut o: Outer, let n: int) -> None:
     assert_eq!(calls(&put, super::CB_ASSIGN_PATH_IC), 0, "{put}");
     assert_eq!(calls(&put, super::CB_COPY_FOR_STORE), 1, "{put}");
     assert_eq!(put.matches("call void @_ar_str_lit_into(").count(), 1, "{put}");
-    // 外れた道: リテラルのハンドルと書き込みの IC・写しのハンドルの格納か値の格納
+    // 外れた道: リテラルのハンドルと書き込みの IC・コピーのハンドルの格納か値の格納
     assert_eq!((calls(&put, super::CB_MAKE_STR_IC), calls(&put, super::CB_ASSIGN_ATTR_IC), calls(&put, super::CB_ASSIGN_ATTR_FRESH)), (1, 2, 1), "{put}");
 }
 
@@ -1949,7 +1949,7 @@ fn second(mut head: Node) -> Option[Node]:
     assert_eq!(calls(&walk, super::CB_IS_TYPE_IC), 1, "{walk}");
     assert_eq!(calls(&walk, super::CB_OBJ_GIVE_HANDLE), 1, "{walk}");
     assert_eq!((calls(&walk, super::CB_GET_ATTR_IC), calls(&walk, super::CB_REASSIGN_VALUE)), (1, 1), "{walk}");
-    // 速い道: 札（バイト 0〜7）を読み、子のクラスの 8 バイトを覚えた値と照らす
+    // 速い道: タグ（バイト 0〜7）を読み、子のクラスの 8 バイトを覚えた値と照らす
     assert!(walk.contains("= alloca i64") && walk.contains("%_cw"), "{walk}");
     let second = body_of("second");
     assert_eq!(calls(&second, super::CB_COPY_FOR_STORE), 0, "{second}");
@@ -1958,9 +1958,9 @@ fn second(mut head: Node) -> Option[Node]:
 
 
 /// フィールドの値を束縛した `let` のローカル（object_memory_plan.md 3-24 の ⅹⅲ・`field_views.rs`）: `let nx = b.next`（`b` は `let`）は
-/// `b` のブロックの欄から子を読んで持ち、`nx is Node` / `nx.value` はポインタで行う。`let lb = b.label` は箱を置き場に持ち、`lb is str` / `len(lb)` は
-/// 置き場で行う。コールバックは外れた道にだけ残る（読み・`None` でありうるハンドルの判定・長さ・子のクラスの照合）。根が `mut` の束縛と、
-/// 値として読む束縛（`return nx`）は候補にしない。生成の引数に渡すポインタで持つ `str` の名前は、箱を一時の置き場へ写して欄へ移す
+/// `b` のブロックのスロットから子を読んで持ち、`nx is Node` / `nx.value` はポインタで行う。`let lb = b.label` はボックスを領域に持ち、`lb is str` / `len(lb)` は
+/// 領域で行う。コールバックは外れた道にだけ残る（読み・`None` でありうるハンドルの判定・長さ・子のクラスの照合）。根が `mut` の束縛と、
+/// 値として読む束縛（`return nx`）は候補にしない。生成の引数に渡すポインタで持つ `str` の名前は、ボックスを一時領域へ写してスロットへ移す
 /// （ハンドルを作らない）。
 #[test]
 fn field_views_are_held_by_address() {
@@ -2032,7 +2032,7 @@ fn boxes(let n: int) -> list[str]:
     assert_eq!(calls(&boxes, super::CB_INIT_SLOTS) + calls(&boxes, super::CB_INIT_SLOTS_AT), 0, "{boxes}");
 }
 
-/// `mut xs: list[str] = [..]` のローカルはポインタで持ち（object_memory_plan.md 3-24 の ⅹⅳ）、置き場へ書ける文字列の `append` は実行時の表の
+/// `mut xs: list[str] = [..]` のローカルはポインタで持ち（object_memory_plan.md 3-24 の ⅹⅳ）、領域へ書ける文字列の `append` は実行時の表の
 /// `CB_LIST_PUSH_TEXT`（今までの `CB_PUSH_TEXT` は外れた道だけ）、`len(xs)` は `CB_LIST_LEN`（今までの `CB_LEN` は外れた道だけ）。
 /// 作るのは `CB_ALLOC_LIST` で、並びを作るハンドルの道（`CB_MAKE_SEQ`）は無い。ほかの値の `append` は field 135。添字で読む並びは今までの道。
 #[test]
@@ -2087,7 +2087,7 @@ fn indexed(let n: int) -> str:
 
 /// `set[int]` / `set[str]` の名前の `s.add(v)` は、名前のブロックの借りたポインタ（`dict_inline.rs` の `%_dpN`）を実行時の表の `CB_SET_ADD_NUM_AT` /
 /// `CB_SET_ADD_TEXT_AT` へ渡して足す（object_memory_plan.md 3-24 の ⅹⅴ）。今までの `CB_SET_ADD_NUM` / `CB_PUSH_TEXT` は外れた道だけ。
-/// ブロックは入口・宣言で `CB_HANDLE_OBJ` 1 回で取る。リテラルの `add` も置き場から足す（`CB_CALL_METHOD_FAST_LIT` を使わない）。
+/// ブロックは入口・宣言で `CB_HANDLE_OBJ` 1 回で取る。リテラルの `add` も領域から足す（`CB_CALL_METHOD_FAST_LIT` を使わない）。
 #[test]
 fn set_adds_use_the_borrowed_block() {
     let src = "\
@@ -2129,7 +2129,7 @@ fn fill(mut s: set[int], let k: int) -> None:
 }
 
 /// `self` の入れ子の受け手のポインタを覚える `mut self` のメソッドは、ポインタを受け取る変種（`@X_pre(.., ptr ..)`）を持ち、
-/// 置き場をそのポインタで始める（copy_alloc_speed_plan.md 7-19）。`_impl` は空のポインタで `_pre` を呼ぶだけ。同じクラスの
+/// 領域をそのポインタで始める（copy_alloc_speed_plan.md 7-19）。`_impl` は空のポインタで `_pre` を呼ぶだけ。同じクラスの
 /// `self.m(..)` は覚えているポインタを渡して `_pre` を呼び、受け手が `self` でない呼び出しは `_impl`。`let self` のメソッドには
 /// 作らない。ポインタで呼ぶ変種（`_blk`）の呼び出しの後は覚えたポインタを捨てない。
 /// ⚠ 以前は `step` が `self.pos` / `self.vel` のポインタを持っていても、`Body.bounce` が入口で空にして取り直していた。
@@ -2205,7 +2205,7 @@ class K:
 }
 
 /// 例外を出しうる関数（コールバックを呼ぶ関数・`raise` を持つ関数）を直接呼んだ後だけ、例外が積まれているかを
-/// 誤りの印（`%_pfv`）で見て、積まれていればすぐ戻る（known_bugs.md #28）。コールバックを呼ばない数値だけの関数の
+/// 誤りのフラグ（`%_pfv`）で見て、積まれていればすぐ戻る（known_bugs.md #28）。コールバックを呼ばない数値だけの関数の
 /// 呼び出しには何も足さない（不動点で決める・呼ぶ側を呼ばれる側より先に生成しても同じ）。`float` を返す関数の
 /// `raise` は `ret double` で戻る（#27・以前は `ret i64 -2` で clang が落ちた）。
 #[test]
@@ -2243,7 +2243,7 @@ fn fail_f(let n: int) -> float:
         let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
-    // 確かめは誤りの印のポインタ（`%_pfv`）から読む（object_memory_plan.md 3-1 の ⅱ・以前は `CB_EXC_PENDING` を呼んでいた）
+    // 確かめは誤りのフラグのポインタ（`%_pfv`）から読む（object_memory_plan.md 3-1 の ⅱ・以前は `CB_EXC_PENDING` を呼んでいた）
     let pending = "load atomic i32, ptr %_pfv monotonic";
     // 数値だけの関数の呼び出しには足さない（float だけ。int の加減乗はあふれて誤りになりうる・open_bugs.md の #22）
     let pure = body_of("caller_pure");
@@ -2261,8 +2261,8 @@ fn fail_f(let n: int) -> float:
     assert!(!ff.contains("ret i64"), "{ff}");
 }
 
-/// int のあふれでだけ誤りになる関数（`overflow_fns`・speed_plan.md 3-15）を直接呼んだ後は、戻り値が誤りの印（`-2` / `0.0`）のときだけ
-/// 誤りの印（`%_pfv`）で確かめる。`raise` もする関数・`try` の中の呼び出しは、今までどおり毎回確かめる。
+/// int のあふれでだけ誤りになる関数（`overflow_fns`・speed_plan.md 3-15）を直接呼んだ後は、戻り値が誤りのフラグ（`-2` / `0.0`）のときだけ
+/// 誤りのフラグ（`%_pfv`）で確かめる。`raise` もする関数・`try` の中の呼び出しは、今までどおり毎回確かめる。
 #[test]
 fn overflow_only_callees_are_checked_by_the_returned_mark() {
     let src = "\
@@ -2305,10 +2305,10 @@ fn in_try(let n: int) -> int:
         let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
-    // 確かめは誤りの印のポインタ（`%_pfv`）から読む（object_memory_plan.md 3-1 の ⅱ・以前は `CB_EXC_PENDING` を呼んでいた）
+    // 確かめは誤りのフラグのポインタ（`%_pfv`）から読む（object_memory_plan.md 3-1 の ⅱ・以前は `CB_EXC_PENDING` を呼んでいた）
     let pending = "load atomic i32, ptr %_pfv monotonic";
     let int_marks = |body: &str| body.lines().filter(|l| l.contains("= icmp eq i64 %") && l.ends_with(", -2")).count();
-    // 印のときだけ確かめる: 呼び出しごとに印の比較が 1 つ、確かめはその枝の中に 1 つ（印を見た後でしか読まない）
+    // フラグのときだけ確かめる: 呼び出しごとにフラグの比較が 1 つ、確かめはその枝の中に 1 つ（フラグを見た後でしか読まない）
     for f in ["use_int", "use_twice"] {
         let body = body_of(f);
         let calls = body.matches("call i64 @").count();
@@ -2317,7 +2317,7 @@ fn in_try(let n: int) -> int:
         assert_eq!(body.matches(&pending).count(), calls, "{f}:\n{body}");
         assert!(body.contains("ret i64 -2"), "{f} returns at once:\n{body}");
     }
-    // float を返す関数の印は 0.0
+    // float を返す関数のフラグは 0.0
     let uf = body_of("use_float");
     assert!(uf.contains("= fcmp oeq double %") && uf.contains(", 0.0\n"), "{uf}");
     assert_eq!(uf.matches(&pending).count(), 1, "{uf}");
@@ -2325,7 +2325,7 @@ fn in_try(let n: int) -> int:
     let um = body_of("use_mixed");
     assert_eq!(int_marks(&um), 0, "{um}");
     assert_eq!(um.matches(&pending).count(), 1, "{um}");
-    // `try` の中の呼び出しも毎回確かめる（`try` を持つ関数は印のポインタを読む・`ensure_pend_flag`）
+    // `try` の中の呼び出しも毎回確かめる（`try` を持つ関数はフラグのポインタを読む・`ensure_pend_flag`）
     let it = body_of("in_try");
     assert_eq!(int_marks(&it), 0, "{it}");
     let after_call = it.split("call i64 @add1_impl(").nth(1).expect("add1 is called directly");
@@ -2478,7 +2478,7 @@ fn anything(let f: function[let int]->int, let xs: list[Any]) -> int:
     }
 }
 
-/// `let` の関数の仮引数の typed 変種のポインタは、初めの呼び出しで取って置き場に覚える（形ごとに 1 つ）。`mut` の仮引数は呼ぶたびに取る。
+/// `let` の関数の仮引数の typed 変種のポインタは、初めの呼び出しで取って領域に覚える（形ごとに 1 つ）。`mut` の仮引数は呼ぶたびに取る。
 /// 先読みしたフィールドは数のまま渡す（object_memory_plan.md 3-21 の ⅱ）。
 #[test]
 fn typed_pointers_of_let_function_params_are_remembered() {
@@ -2523,17 +2523,17 @@ fn fields(let f: function[let int]->int, let cs: fixed_list[C]) -> int:
             .count()
     };
     let cached = |body: &str| body.lines().filter(|l| l.contains("%_ftk") && l.contains("= alloca i8")).count();
-    // 2 つの呼び出し箇所が 1 つの置き場を共有する（同じ形）
+    // 2 つの呼び出し箇所が 1 つの領域を共有する（同じ形）
     let body = body_of("loop_let");
     assert_eq!((typed(&body), cached(&body)), (2, 1), "{body}");
     let body = body_of("loop_mut");
     assert_eq!((typed(&body), cached(&body)), (1, 0), "{body}");
-    // 先読みした `c.k` は数なので typed 変種の道（以前は箱に入れて関数を呼ぶ汎用の道）
+    // 先読みした `c.k` は数なので typed 変種の道（以前はボックスに入れて関数を呼ぶ汎用の道）
     let body = body_of("fields");
     assert_eq!((typed(&body), cached(&body)), (1, 1), "{body}");
 }
 
-/// 添字と `in` のキーが定数の文字列・生の整数なら、箱を作らない（speed_plan.md 2-15）。
+/// 添字と `in` のキーが定数の文字列・生の整数なら、ボックスを作らない（speed_plan.md 2-15）。
 #[test]
 fn keys_are_passed_without_boxes() {
     let src = "\
@@ -2579,7 +2579,7 @@ fn name_in(let d: dict[str, int], let k: str) -> int:
     assert_eq!(uses("num_lit"), [super::CB_HANDLE_OBJ, super::CB_SUBSCRIPT_LIT_NUM, super::CB_SUBSCRIPT_LIT_NUM]);
     let nl = body_start(&ir, "num_lit").expect("num_lit_impl");
     assert_eq!(ir[nl..].lines().take_while(|l| *l != "}").filter(|l| l.contains("call i64 @_ar_dict_find(")).count(), 2);
-    // `-> str` の `return` は呼ぶ側の置き場へ書く（object_memory_plan.md 3-13 の ⅲ・部分にハンドルがあるので 150）
+    // `-> str` の `return` は呼ぶ側の領域へ書く（object_memory_plan.md 3-13 の ⅲ・部分にハンドルがあるので 150）
     assert_eq!(uses("text_lit"), [super::CB_SUBSCRIPT_KEY, super::CB_SUBSCRIPT_KEY, super::CB_STR_CONCAT_INTO_H]);
     assert_eq!(uses("boxed"), [super::CB_SUBSCRIPT]);
     assert_eq!(uses("conds"), [super::CB_HANDLE_OBJ, super::CB_CONTAINS_KEY, super::CB_CONTAINS_KEY]);
@@ -2713,7 +2713,7 @@ fn member() -> Color:
     assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (0, 1, 0));
 }
 
-/// raw レイアウトでないクラスの public の `int` / `float` のフィールドは、欄のポインタを（変数, フィールド, 読みか書きか）ごとに覚えて使い回す
+/// raw レイアウトでないクラスの public の `int` / `float` のフィールドは、スロットのポインタを（変数, フィールド, 読みか書きか）ごとに覚えて使い回す
 /// （speed_plan.md 2-5）。ポインタはほかの呼び出しの後と変数への書き込みの後で捨てる。`__init__` の `self`・private・幅のある型・
 /// 変数でない受け手・種類の違う値は今までのコールバック。
 #[test]
@@ -2784,9 +2784,9 @@ fn others(mut b: B, mut bs: list[B]) -> float:
     };
     let count = |f: &str, n: usize| body_of(f).matches(&format!("i32 0, i32 {n}\n")).count();
     let slots = |f: &str| body_of(f).lines().filter(|l| l.contains("%_fp") && l.contains(" = alloca ptr")).count();
-    // 読み: フィールドごとに 1 つの置き場（箇所は 3 つ）
+    // 読み: フィールドごとに 1 つの領域（箇所は 3 つ）
     assert_eq!((slots("reads"), count("reads", super::CB_NUM_FIELD_READ_PTR), count("reads", super::CB_NUM_FIELD_PTR)), (2, 3, 0));
-    // 書き: `x`・`n`（複合代入と代入が同じ置き場）と、`b.n` の読み
+    // 書き: `x`・`n`（複合代入と代入が同じ領域）と、`b.n` の読み
     assert_eq!((slots("writes"), count("writes", super::CB_NUM_FIELD_PTR), count("writes", super::CB_NUM_FIELD_READ_PTR)), (3, 3, 1));
     // 変数へ書いたら捨てる（入口の 1 回・`x = b` と `x = c`・コールバックの後）
     let body = body_of("rebinds");
@@ -2801,7 +2801,7 @@ fn others(mut b: B, mut bs: list[B]) -> float:
     assert_eq!(count("others", super::CB_NUM_FIELD_PTR) + count("A____init__", super::CB_NUM_FIELD_PTR), 0);
 }
 
-/// 生成は数を箱に入れずに渡し、作りたての値の格納は取り出す変種を呼び、結果が必ず作りたての値の関数の呼び出しには作りたての印が
+/// 生成は数をボックスに入れずに渡し、作りたての値の格納は取り出す変種を呼び、結果が必ず作りたての値の関数の呼び出しには作りたてのフラグが
 /// 付く（speed_plan.md 2-6）。受けた値を返しうる関数の結果には付かない。
 #[test]
 fn new_objects_are_made_and_stored_without_boxes() {
@@ -2869,16 +2869,16 @@ fn add(let a: P, let b: P) -> float:
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
-    // `B(..)`: 引数 4 つ（文字列・作りたての `V`・`float`・真偽値の箱）。数は種類 2 と、ビットのまま
-    // （`V(..)` は raw レイアウトの直接の生成で、外れたときの道だけが箱に入れる）
-    // 引数 1 は生成の結果なので印つきの生成（3-1 の ⅳ の ①・`CB_CONSTRUCT_ARGS_BUILT`）
+    // `B(..)`: 引数 4 つ（文字列・作りたての `V`・`float`・真偽値のボックス）。数は種類 2 と、ビットのまま
+    // （`V(..)` は raw レイアウトの直接の生成で、外れたときの道だけがボックスに入れる）
+    // 引数 1 は生成の結果なのでフラグつきの生成（3-1 の ⅳ の ①・`CB_CONSTRUCT_ARGS_BUILT`）
     assert_eq!(
         (count("make", super::CB_CONSTRUCT_ARGS_BUILT), count("make", super::CB_CONSTRUCT_ARGS), count("make", super::CB_CONSTRUCT_IC)),
         (1, 0, 1)
     );
-    // `B` は欄を持つクラスなので、生成コードが `V(..)` と `float` をポインタへ書き、文字列と真偽値を `CB_INIT_SLOTS` へ渡す（3-1 の ⅳ の ②）。
-    // 引数の並びは `CB_INIT_SLOTS` の前と、外れたときの道の 2 回作る。欄へ移す `V(..)` はアリーナに積まずに作る（3-10 の ⅰ）。`make` は
-    // `return` が生成だけなので本体は `@make_own` で、`B(..)` もアリーナに積まずに作り、残りの欄はポインタの版で格納する（3-10 の ⅳ）
+    // `B` はスロットを持つクラスなので、生成コードが `V(..)` と `float` をポインタへ書き、文字列と真偽値を `CB_INIT_SLOTS` へ渡す（3-1 の ⅳ の ②）。
+    // 引数の並びは `CB_INIT_SLOTS` の前と、外れたときの道の 2 回作る。スロットへ移す `V(..)` はアリーナに積まずに作る（3-10 の ⅰ）。`make` は
+    // `return` が生成だけなので本体は `@make_own` で、`B(..)` もアリーナに積まずに作り、残りのスロットはポインタの版で格納する（3-10 の ⅳ）
     assert_eq!(
         (
             count("make", super::CB_NEW_INSTANCE),
@@ -2891,7 +2891,7 @@ fn add(let a: P, let b: P) -> float:
     let kinds: Vec<&str> = body("make").into_iter().filter(|l| ["  store i64 0, ptr", "  store i64 1, ptr", "  store i64 2, ptr"].iter().any(|k| l.starts_with(k))).collect();
     assert_eq!(kinds.iter().filter(|l| l.starts_with("  store i64 2,")).count(), 2, "{kinds:?}");
     assert!(body("make").iter().any(|l| l.contains("bitcast double") && l.ends_with("to i64")));
-    // 作りたての印: 引数 1 の `V(..)`（bit 2）・生成の結果の印も引数 1（bit 1）。真偽値の箱は決まった欄
+    // 作りたてのフラグ: 引数 1 の `V(..)`（bit 2）・生成の結果のフラグも引数 1（bit 1）。真偽値のボックスは決まったスロット
     let call = body("make").into_iter().rfind(|l| l.contains("(ptr") && l.contains("i32 4, i32 ")).expect("the call").to_string();
     assert!(call.ends_with("i32 4, i32 2)"), "{call}");
     // 格納: 作りたての `V(..)` だけ
@@ -2914,7 +2914,7 @@ fn add(let a: P, let b: P) -> float:
     // ポインタで持つローカル（束縛のコールバックを通らない）。`either(..)` の結果は作りたてでない
     assert_eq!(binds("bind"), [false]);
     assert!(body("bind").iter().any(|l| l.contains("call { ptr, i64 } @both_own(")), "{:?}", body("bind"));
-    // `mut c = a + b` は `__add__` が作りたての `P` を返すのでポインタで持つローカル（3-24 の ⅹⅹⅳ・以前は作りたての印の束縛）。`a - b` は
+    // `mut c = a + b` は `__add__` が作りたての `P` を返すのでポインタで持つローカル（3-24 の ⅹⅹⅳ・以前は作りたてのフラグの束縛）。`a - b` は
     // `self` を返すので作りたてでない
     assert_eq!(binds("add"), [false]);
     assert!(body("add").iter().any(|l| l.contains("call { ptr, i64 } @P____add___own(")), "{:?}", body("add"));
@@ -3067,7 +3067,7 @@ fn text(mut xs: list[str], let i: int, let s: str) -> None:
     assert_eq!(all("mixed"), (0, 2, 0));
     // 作りたてのリストは取り出す（値の種類 3）
     assert!(body("mixed").iter().any(|l| l.contains("call void") && l.contains(", i32 3, i64 ")));
-    // `b.xs[i] -= 1.0` は欄のポインタで読んで書く（外れた道が `CB_SUBSCRIPT_NUM` / `CB_SET_ITEM`・object_memory_plan.md 3-11 の ⅳ）
+    // `b.xs[i] -= 1.0` はスロットのポインタで読んで書く（外れた道が `CB_SUBSCRIPT_NUM` / `CB_SET_ITEM`・object_memory_plan.md 3-11 の ⅳ）
     assert_eq!(all("fused"), (0, 4, 4));
     assert_eq!(count("fused", super::CB_GET_ATTR_IC), 1, "`b.xs` is read once (only when the slot is empty)");
     let (ptr, set, _) = all("slow");
@@ -3166,20 +3166,20 @@ fn copies(let vs: list[V]) -> list[float]:
     assert_eq!(all("value"), (0, 1, 0, 0));
     assert_eq!(count("value", super::CB_TO_FLOAT) + count("value", super::CB_EXPECT_NUM), 0, "numbers are received unboxed");
     assert_eq!(all("rest"), (0, 1, 0, 0));
-    // `enumerate(ws, n)`（`list[str]`）も要素の文字列の箱のポインタを並べる入口（3-21 の ⅳ・`CB_ITER_BEGIN_NUM` の種類 `ITER_KIND_STR`）
+    // `enumerate(ws, n)`（`list[str]`）も要素の文字列のボックスのポインタを並べる入口（3-21 の ⅳ・`CB_ITER_BEGIN_NUM` の種類 `ITER_KIND_STR`）
     assert_eq!((all("enumerated"), count("enumerated", super::CB_ITER_BEGIN_NUM)), ((0, 0, 0, 0), 2));
     assert_eq!(all("items"), (0, 0, 0, 1));
     assert_eq!(all("pairs"), (0, 1, 1, 0));
     // `for x in xs` の検査・`d.items()` と `enumerate(xs)` と組の分解（どれも `CB_UNPACK`）
     assert_eq!(all("untyped"), (0, 4, 4, 0));
-    // `for v in vs`（`list[V]`・`v` を使わない）は要素を積まない入口（3-1 の ⅱ の ⑤）。`list[V]` の仮引数はポインタで受け取るので欄のポインタで入る
+    // `for v in vs`（`list[V]`・`v` を使わない）は要素を積まない入口（3-1 の ⅱ の ⑤）。`list[V]` の仮引数はポインタで受け取るのでスロットのポインタで入る
     // （object_memory_plan.md 3-11 の ⅹ）。`for c in s`（`str`）は中身のバイトを読んで回るので入口のコールバックが無い（3-13 の ⅳ）
     assert_eq!((all("typed"), count("typed", super::CB_ITER_BEGIN_PINNED_AT)), ((0, 0, 0, 0), 1));
     assert_eq!(all("comprehension"), (0, 1, 1, 0));
     assert!(!ir.contains("@copies_impl("), "`for mut` copies its element");
 }
 
-/// スライス（speed_plan.md 2-21）: 読みと代入はスライスの値を作らないコールバック 1 回で、境界の整数は箱に入れない。添字の直下でない
+/// スライス（speed_plan.md 2-21）: 読みと代入はスライスの値を作らないコールバック 1 回で、境界の整数はボックスに入れない。添字の直下でない
 /// スライス（`a[1:, 0]`）・スライスへの複合代入は対象外。
 #[test]
 fn slices_are_compiled() {
@@ -3216,14 +3216,14 @@ fn compound(mut xs: list[int]) -> None:
         .map(|l| l.split(", i32 ").nth(1).unwrap().split(',').next().unwrap())
         .collect();
     assert_eq!(kinds, ["5", "0", "5"]);
-    // 束縛: リストは作りたての印、文字列は束縛しない
+    // 束縛: リストは作りたてのフラグ、文字列は束縛しない
     assert_eq!(count("read", super::CB_BIND_VALUE), 2);
     assert!(body("bound").iter().any(|l| l.contains("call i64 (i64, i32, i64, i64, i64)") && l.contains(", i32 2, ")));
     assert_eq!(count("write", super::CB_SET_SLICE), 1);
     assert!(!ir.contains("@compound_impl("));
 }
 
-/// 列のリテラル（speed_plan.md 2-26・2-22）: 数は箱に入れず、全部数のリテラルなら並びは定数。数・文字列だけのリスト・タプルは束縛の
+/// 列のリテラル（speed_plan.md 2-26・2-22）: 数はボックスに入れず、全部数のリテラルなら並びは定数。数・文字列だけのリスト・タプルは束縛の
 /// コールバックを呼ばない。
 #[test]
 fn sequence_literals_build_no_boxes() {
@@ -3269,12 +3269,12 @@ fn sets(let n: int) -> bool:
     assert!(ir.contains("= private unnamed_addr constant [3 x { i64, i64 }]"));
     assert_eq!(all("values"), (3, 0, 0));
     // 物を含むリストは束縛（写すか・フリーズ）を今までどおり
-    // （`V(..)` は raw レイアウトの直接の生成で、外れたときの道だけが箱に入れる）
+    // （`V(..)` は raw レイアウトの直接の生成で、外れたときの道だけがボックスに入れる）
     assert_eq!((all("objects").0, all("objects").1), (1, 1));
     assert_eq!((all("sets").0, all("sets").1), (1, 1));
 }
 
-/// `try`（speed_plan.md 2-23）: 誤りを積みうるものが無い本体には何も足さず、あるものは直後に 1 回だけ印を読む。`finally` は抜け方ごとに
+/// `try`（speed_plan.md 2-23）: 誤りを積みうるものが無い本体には何も足さず、あるものは直後に 1 回だけフラグを読む。`finally` は抜け方ごとに
 /// 複製する。例外の道が積むハンドルはその場で巻き戻し、周ごとの巻き戻しを要らなくする。
 #[test]
 fn try_checks_only_what_can_fail() {
@@ -3372,9 +3372,9 @@ fn nested(let n: int) -> int:
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
     let flags = |f: &str| body(f).iter().filter(|l| l.contains("load atomic i32")).count();
-    // 本体に誤りを積みうるものは無い: 入る前の確かめと、周の終わりの 256 回に 1 回の確かめ（#53・送出し直す道がある）だけ。印は入口で取り、
+    // 本体に誤りを積みうるものは無い: 入る前の確かめと、周の終わりの 256 回に 1 回の確かめ（#53・送出し直す道がある）だけ。フラグは入口で取り、
     // コールバックは使わない。周ごとの巻き戻しも無い
-    // 印のポインタは本体の先頭で 1 度だけ取る（`@_pf_get`・スレッドごとに最初の 1 回だけ `CB_PENDING_FLAG` を聞く・3-1 の ⅱ）
+    // フラグのポインタは本体の先頭で 1 度だけ取る（`@_pf_get`・スレッドごとに最初の 1 回だけ `CB_PENDING_FLAG` を聞く・3-1 の ⅱ）
     let pf_gets = |f: &str| body(f).iter().filter(|l| l.contains("call ptr @_pf_get()")).count();
     assert_eq!(
         (pf_gets("numbers"), count("numbers", super::CB_PENDING_FLAG), flags("numbers"), count("numbers", super::CB_EXC_PENDING)),
@@ -3382,8 +3382,8 @@ fn nested(let n: int) -> int:
     );
     // 例外の処理を終えるのは、`except` の終わり・送出し直す前と、`except` の中の `acc += 1` があふれて戻る道（open_bugs.md の #22）
     assert_eq!((count("numbers", super::CB_CATCH_EXCEPTION), count("numbers", super::CB_EXC_MATCH), count("numbers", super::CB_END_HANDLING)), (1, 1, 3));
-    // `except` の入口はまず実行時の表の欄 18 で処理に入り、インタープリターの道の誤りだけを field 122 へ回す（3-20 の ⅸ）。
-    // `except ValueError` は型記述子で照らし（欄 19）、決まらなければポインタからハンドルを作って（欄 20・field 141）名前で照らす
+    // `except` の入口はまず実行時の表のエントリ 18 で処理に入り、インタープリターの道の誤りだけを field 122 へ回す（3-20 の ⅸ）。
+    // `except ValueError` は型記述子で照らし（エントリ 19）、決まらなければポインタからハンドルを作って（エントリ 20・field 141）名前で照らす
     assert_eq!(
         (count("numbers", super::CB_CATCH_PENDING), count("numbers", super::CB_HANDLED_IS), count("numbers", super::CB_HANDLED_ADDR)),
         (1, 1, 1)
@@ -3391,7 +3391,7 @@ fn nested(let n: int) -> int:
     // 保存点は例外の道に 1 つ（ループの保存点は積む箇所の前で遅らせて取る・3-14 の ⅶ）、巻き戻しは `except` の終わりと送出し直す前
     assert_eq!((count("numbers", super::CB_ARENA_SAVE), count("numbers", super::CB_ARENA_COMPACT)), (1, 2));
     assert!(body("numbers").iter().any(|l| l.contains("call void @_ar_lazy_save(ptr %_ls")), "the loop takes its save point lazily");
-    // 読み出しの後に確かめる。`s` はポインタで持つ `str` のローカル（3-13 の ⅰ）で、置き場へ書く field 150 も誤りを積みうるので、その後にも
+    // 読み出しの後に確かめる。`s` はポインタで持つ `str` のローカル（3-13 の ⅰ）で、領域へ書く field 150 も誤りを積みうるので、その後にも
     // 確かめる。`as e` の束縛の誤りでも処理を終える（照合・束縛の誤り・`return`・送出し直し）
     assert_eq!(flags("lookups"), 3);
     assert_eq!(count("lookups", super::CB_END_HANDLING), 3);
@@ -3399,15 +3399,15 @@ fn nested(let n: int) -> int:
     let finals = body("leaves").iter().filter(|l| l.contains("@abs_count_")).count();
     assert_eq!(finals, 5);
     // `raise` はコンパイルの対象で、今処理している例外を送出し直す（どの `except` にも合わないときも）
-    // `raise MyErr(..)` は実行時の表の欄 17（インスタンスの借りたポインタと、関数の名前を持つ送出の箇所の定数・3-20 の ⅷ）。インスタンスで
-    // なければ field 121 へ回る道も 1 つある。送出し直すのは実行時の表の欄 21（`except MyErr` の本体と、どれにも合わないとき・3-20 の ⅸ）
+    // `raise MyErr(..)` は実行時の表のエントリ 17（インスタンスの借りたポインタと、関数の名前を持つ送出の箇所の定数・3-20 の ⅷ）。インスタンスで
+    // なければ field 121 へ回る道も 1 つある。送出し直すのは実行時の表のエントリ 21（`except MyErr` の本体と、どれにも合わないとき・3-20 の ⅸ）
     assert_eq!((count("again", super::CB_RAISE_VALUE), count("again", super::CB_RERAISE)), (1, 2));
     assert!(ir.contains("{ ptr, i64, i64, i64, ptr, i64 }"), "the raise site is a constant");
     assert!(ir.contains(r#"c"again\00""#), "the raise site holds the function name");
     // `try` の中の `for` から例外の道へ飛ぶときも反復を捨てる（ループの出口と、確かめの後の道）
     assert!(count("loop_in_try", super::CB_ITER_DROP) >= 2, "{}", count("loop_in_try", super::CB_ITER_DROP));
     // `except` から `continue` で抜けると例外の道の巻き戻しが通らないので、周ごとの巻き戻しが残る（保存点は例外の道。ループの保存点は
-    // 遅らせて取り、例外の道の保存点が置き場を埋める・3-14 の ⅶ）
+    // 遅らせて取り、例外の道の保存点が場所を埋める・3-14 の ⅶ）
     assert_eq!(count("escapes", super::CB_ARENA_SAVE), 1);
     assert!(body("escapes").iter().any(|l| l.contains("store volatile i64 -1, ptr %_ls")), "the loop takes its save point lazily");
     // `finally` の入れ子は 4 段まで（VM と同じ）
@@ -3479,7 +3479,7 @@ fn mut_capture(let n: int) -> int:
     assert_eq!(names, ["add", "outer", "shadow", "rec"]);
 }
 
-/// 溜めてから回す `gen` と `loop_yield`（speed_plan.md 2-17）: 数は箱に入れずに足し、足すことで周ごとの巻き戻しが要るループにしない。
+/// 溜めてから回す `gen` と `loop_yield`（speed_plan.md 2-17）: 数はボックスに入れずに足し、足すことで周ごとの巻き戻しが要るループにしない。
 #[test]
 fn accumulation_pushes_nothing() {
     let src = "\
@@ -3518,16 +3518,16 @@ gen same(let s: str, let n: int) -> str:
         // 周の終わりに残す値の巻き戻し（`compact_many`）が無い（`for` の見出しの、遅い道を通ったときだけの巻き戻しは別）
         assert_eq!(count(f, super::CB_COMPACT_MANY), 0, "{f}: no per-round rewind");
     }
-    // ほかの値は共有して足す（戻り値は使わず、置き場へ書き直さない。周ごとの巻き戻しは毎周作る一時の文字列のため）
+    // ほかの値は共有して足す（戻り値は使わず、領域へ書き直さない。周ごとの巻き戻しは毎周作る一時の文字列のため）
     assert_eq!(count("names", super::CB_LIST_APPEND), 1);
     // 何も積まない溜め方（引数をそのまま）は、周ごとの巻き戻しが要らない
     assert_eq!(count("same", super::CB_COMPACT_MANY), 0);
-    // 溜め先の置き場へ書くのは、作ったときの 1 回だけ
+    // 溜め先の領域へ書くのは、作ったときの 1 回だけ
     assert_eq!(body("names").iter().filter(|l| l.starts_with("  store i64") && l.ends_with("ptr %_gen_list")).count(), 1);
 }
 
 /// ガード付きのメソッド呼び出し（object_memory_plan.md 3-1 の ⅱ）: 受け手の変数のブロックが取れていれば、バイト 8〜15（クラスの型記述子）を
-/// ガードのセルと比べ（`mut self` なら不変の印も見て）、合えば `CB_METHOD_GUARD` を呼ばずに直接呼ぶ。直接呼ぶ変種には
+/// ガードのセルと比べ（`mut self` なら不変のフラグも見て）、合えば `CB_METHOD_GUARD` を呼ばずに直接呼ぶ。直接呼ぶ変種には
 /// 確かめたブロックを渡す（`ptr %_bps`）。合わなければ今までのコールバックのガードへ回る。
 /// ⚠ `push` は `raise`（コールバック）を持つのでポインタで呼ぶ変種を作らない（あふれだけなら作る・3-1 の ⅵ の ④ の ②。作ると呼び出しが
 ///   その変種の速い道になり、ここで見るガードの道を通らない）。
@@ -3562,7 +3562,7 @@ fn run(mut ps: list[P]) -> float:
     let text = run.join("\n");
     let guard_field = format!("i32 0, i32 {}", super::CB_METHOD_GUARD);
     let guard_at = run.iter().position(|l| l.ends_with(&guard_field)).unwrap_or_else(|| panic!("the callback guard remains:\n{text}"));
-    // コールバックのガードより前に、ブロックのバイト 8〜15 とガードのセル（`@_icN`）を比べ、バイト 16〜23 の不変の印を見る
+    // コールバックのガードより前に、ブロックのバイト 8〜15 とガードのセル（`@_icN`）を比べ、バイト 16〜23 の不変のフラグを見る
     let before = &run[..guard_at];
     let class_word = format!("i64 {}", block::CLASS_OFFSET);
     let flags_word = format!("i64 {}", block::FLAGS_OFFSET);
@@ -3577,8 +3577,8 @@ fn run(mut ps: list[P]) -> float:
 
 
 /// `for x in <list[クラス]>` で本体がループ変数を属性の読み書きと受け手にしか使わないループは、要素を積まない入口
-/// （`CB_ITER_BEGIN_PINNED`・object_memory_plan.md 3-1 の ⅱ の ⑤）で入り、周ごとに留め置きの欄の値を要素に替えて、ループ変数を欄の
-/// ハンドルにする。ループ変数のブロックの置き場は要素のブロックで始める。値として使う・`self` を返すコンパイル済みのメソッドの受け手にする
+/// （`CB_ITER_BEGIN_PINNED`・object_memory_plan.md 3-1 の ⅱ の ⑤）で入り、周ごとに留め置きのスロットの値を要素に替えて、ループ変数をスロットの
+/// ハンドルにする。ループ変数のブロックの領域は要素のブロックで始める。値として使う・`self` を返すコンパイル済みのメソッドの受け手にする
 /// ループは今までの入口（`CB_ITER_BEGIN`）。コンパイルしないメソッド（VM が受け手を写す）の受け手は留め置きの道でよい。
 #[test]
 fn pinned_loops_walk_the_snapshot_without_pushing() {
@@ -3643,7 +3643,7 @@ fn via_vm(mut ps: list[P]) -> float:
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let field = |n: usize| format!("i32 0, i32 {n}\n");
-    // 留め置きの入口（`list[C]` の仮引数はポインタで受け取るので欄のポインタで入る field 138・object_memory_plan.md 3-11 の ⅹ）
+    // 留め置きの入口（`list[C]` の仮引数はポインタで受け取るのでスロットのポインタで入る field 138・object_memory_plan.md 3-11 の ⅹ）
     let pinned = |f: &str| {
         let b = body_of(f);
         b.matches(&field(super::CB_ITER_BEGIN_PINNED)).count() + b.matches(&field(super::CB_ITER_BEGIN_PINNED_AT)).count()
@@ -3657,8 +3657,8 @@ fn via_vm(mut ps: list[P]) -> float:
     assert_eq!((pinned("via_me"), plain("via_me")), (0, 1), "`me_again` returns `self` through `me`");
     assert_eq!((pinned("via_vm"), plain("via_vm")), (1, 0), "`me_vm` is not compiled (the VM copies the receiver)");
     assert!(!ir.contains("@P__me_vm_impl("));
-    // 入口の置き場は 32 バイト。周ごとに、留め置きの道なら並びの値（ブロックのポインタ）を欄の値の `InstRef` の欄へ書き、変数は欄のハンドル。
-    // 変数のブロックの置き場は、変数への `store` の後に空にしてから要素のブロックで始める
+    // 入口の領域は 32 バイト。周ごとに、留め置きの道なら並びの値（ブロックのポインタ）をスロットの値の `InstRef` のスロットへ書き、変数はスロットのハンドル。
+    // 変数のブロックの領域は、変数への `store` の後に空にしてから要素のブロックで始める
     let walk = body_of("walk");
     let lines: Vec<&str> = walk.lines().collect();
     assert!(walk.contains("= alloca [4 x i64]"), "{walk}");
@@ -3678,7 +3678,7 @@ fn via_vm(mut ps: list[P]) -> float:
     assert_eq!(lines[sel + 4].trim(), format!("store ptr {pend}, ptr %_ip_p"), "{walk}");
     assert!(lines[var_store..sel].iter().any(|l| l.contains("= icmp sge i64 ") && l.ends_with(", 0")), "the borrow bit is checked:
 {walk}");
-    // 留め置きの道に入れなかったループ（置き場が空）は並びのハンドルを変数へ
+    // 留め置きの道に入れなかったループ（領域が空）は並びのハンドルを変数へ
     assert!(lines.iter().filter(|l| l.trim_start().starts_with("store i64 %_r") && l.ends_with(", ptr %_al_p")).count() >= 2, "{walk}");
     assert!(!ir.contains(super::stmt::FOR_BLOCK_MARK), "no marker is left");
 }
@@ -3724,8 +3724,8 @@ fn plain(let n: int) -> int:
 }
 
 /// 3-1 の ⅳ の ①: 生成の結果（`C(..)`）を `append` するときは `CB_LIST_PUSH` に 2 を渡し、生成の引数に生成の結果があれば
-/// `CB_CONSTRUCT_ARGS_BUILT` で印を渡す。変数の値だけなら今までどおり（`CB_CONSTRUCT_ARGS`・`CB_LIST_PUSH` に 0 / 1）。
-/// ⚠ `list` は値として読む仮引数にする（空の `list[H]` のローカル・`list[H]` の仮引数はポインタで持たれ、追加が欄のポインタの道になる・
+/// `CB_CONSTRUCT_ARGS_BUILT` でフラグを渡す。変数の値だけなら今までどおり（`CB_CONSTRUCT_ARGS`・`CB_LIST_PUSH` に 0 / 1）。
+/// ⚠ `list` は値として読む仮引数にする（空の `list[H]` のローカル・`list[H]` の仮引数はポインタで持たれ、追加がスロットのポインタの道になる・
 /// object_memory_plan.md 3-11 の ⅶ・ⅹ。`let k = hs` で外す）。
 #[test]
 fn built_values_are_marked_for_stores() {
@@ -3762,7 +3762,7 @@ fn f(mut hs: list[H]) -> int:
     assert_eq!(pushes.iter().filter(|l| l.ends_with("i32 0)")).count(), 1, "{pushes:?}");
 }
 
-/// 3-1 の ⅳ の ②: 欄を持つクラスの生成は、数と作ったばかりの子を生成コードがポインタへ書き（子は参照の数を 1 足す）、残りの引数だけを
+/// 3-1 の ⅳ の ②: スロットを持つクラスの生成は、数と作ったばかりの子を生成コードがポインタへ書き（子は参照の数を 1 足す）、残りの引数だけを
 /// `CB_INIT_SLOTS` へ渡す。どの生成も、外れたときの今までの道（`CB_CONSTRUCT_ARGS(_BUILT)`）を持つ。
 #[test]
 fn slot_classes_are_built_in_generated_code() {
@@ -3796,23 +3796,23 @@ fn f(let k: int) -> int:
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
     // `a` / `b` は値として使う（`len([a, b])`）ので、ポインタで持つローカル（3-10 の ⅱ）にならずハンドルで持つ。`c` は子の数のフィールド
     // `c.h.n` だけに使うのでポインタで持つ（3-10 の ⅵ）。
-    // `V(..)` 3 つ・`H(..)` 3 つ・`O(..)` 1 つは、どれもポインタへ書いて作る。欄へ移す子（`a` と `c` の `V(..)`・`c` の `H(..)`）と `c` の
+    // `V(..)` 3 つ・`H(..)` 3 つ・`O(..)` 1 つは、どれもポインタへ書いて作る。スロットへ移す子（`a` と `c` の `V(..)`・`c` の `H(..)`）と `c` の
     // `O(..)` はアリーナに積まずに作る（3-10 の ⅰ・`CB_ALLOC_INSTANCE`）
     assert_eq!((calls(super::CB_NEW_INSTANCE), calls(super::CB_ALLOC_INSTANCE)), (3, 4), "{body}");
-    // 残りの引数（変数の `V`）があるのは `b` の `H(..)` だけ（リテラルの名前は箇所ごとの箱を欄へ置く・3-21 の ⅺ）。`O(..)` は子を移して
+    // 残りの引数（変数の `V`）があるのは `b` の `H(..)` だけ（リテラルの名前は箇所ごとのボックスをスロットへ置く・3-21 の ⅺ）。`O(..)` は子を移して
     // 数を書くだけ
     assert_eq!((calls(super::CB_INIT_SLOTS), calls(super::CB_INIT_SLOTS_AT)), (1, 0), "{body}");
     assert_eq!(body.matches("call void @_ar_str_lit_into(").count(), 3, "{body}");
-    // 外れたときの道: 作ったばかりの子を引数に持つもの（`H(.., V(..), ..)` 2 つ・`O(H(..), ..)`）は印つき
+    // 外れたときの道: 作ったばかりの子を引数に持つもの（`H(.., V(..), ..)` 2 つ・`O(H(..), ..)`）はフラグつき
     assert_eq!((calls(super::CB_CONSTRUCT_ARGS_BUILT), calls(super::CB_CONSTRUCT_ARGS)), (3, 1), "{body}");
-    // 子を欄へ移しても参照の数は足さない: どの子もアリーナに積まずに作った持っているポインタで、その参照を欄へ移す（3-10 の ⅰ。以前は
-    // アリーナの欄も持っていたので `H` へ `V` を 2 回・`O` へ `H` を 1 回足していた）
+    // 子をスロットへ移しても参照の数は足さない: どの子もアリーナに積まずに作った持っているポインタで、その参照をスロットへ移す（3-10 の ⅰ。以前は
+    // アリーナのスロットも持っていたので `H` へ `V` を 2 回・`O` へ `H` を 1 回足していた）
     let incs = body.lines().filter(|l| l.contains(" = add i64 %") && l.ends_with(", 1")).count();
     assert_eq!(incs, 0, "{body}");
 }
 
-/// 欄を持つクラスの `list` / `str` の欄をポインタで受け渡す（object_memory_plan.md 3-1 の ⅴ の ①）: `x.f.append(..)`・数の並びの `for`・
-/// 連結の部分は、欄のポインタを新しいコールバックへ渡し、外れたときだけ今までの読み出し（`CB_GET_ATTR_IC`）。連結の後ろに利用者のコードを
+/// スロットを持つクラスの `list` / `str` のスロットをポインタで受け渡す（object_memory_plan.md 3-1 の ⅴ の ①）: `x.f.append(..)`・数の並びの `for`・
+/// 連結の部分は、スロットのポインタを新しいコールバックへ渡し、外れたときだけ今までの読み出し（`CB_GET_ATTR_IC`）。連結の後ろに利用者のコードを
 /// 動かしうる部分（メソッドの呼び出し）があれば、今までどおり先に読む。
 #[test]
 fn slot_ref_fields_are_passed_by_address() {
@@ -3851,7 +3851,7 @@ fn h(let r: R) -> str:
     };
     let calls = |body: &str, n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
     let f = body_of("f");
-    // 数・値の append と数の並びの入口は欄のポインタで。読み出しのコールバックは外れたときの道（3 か所）だけ
+    // 数・値の append と数の並びの入口はスロットのポインタで。読み出しのコールバックは外れたときの道（3 か所）だけ
     assert_eq!(
         (calls(&f, super::CB_LIST_PUSH_NUM_AT), calls(&f, super::CB_LIST_PUSH_AT), calls(&f, super::CB_ITER_BEGIN_NUM_AT)),
         (1, 1, 1),
@@ -3859,9 +3859,9 @@ fn h(let r: R) -> str:
     );
     assert_eq!((calls(&f, super::CB_LIST_PUSH_NUM), calls(&f, super::CB_LIST_PUSH), calls(&f, super::CB_ITER_BEGIN_NUM)), (0, 0, 0), "{f}");
     assert_eq!(calls(&f, super::CB_GET_ATTR_IC), 3, "{f}");
-    // 欄の初期化の印を見てからポインタを作る
+    // スロットの初期化のフラグを見てからポインタを作る
     assert!(f.contains("phi ptr ["), "{f}");
-    // `g` は呼ぶ側の置き場へ書く（object_memory_plan.md 3-13 の ⅲ）: 欄のポインタの部分（4）を置き場へ書く field 149 も読む
+    // `g` は呼ぶ側の領域へ書く（object_memory_plan.md 3-13 の ⅲ）: スロットのポインタの部分（4）を領域へ書く field 149 も読む
     let g = body_of("g");
     assert_eq!(
         (calls(&g, super::CB_STR_CONCAT_AT), calls(&g, super::CB_STR_CONCAT), g.matches("call void @_ar_concat_into(").count()),
@@ -3869,7 +3869,7 @@ fn h(let r: R) -> str:
         "{g}"
     );
     assert!(g.contains("select i1 ") && g.contains(", i64 0, i64 4"), "{g}");
-    // 後ろにメソッドの呼び出しがある連結は、欄の値を一時の置き場へ写して渡す（object_memory_plan.md 3-24 の ⅶ）
+    // 後ろにメソッドの呼び出しがある連結は、スロットの値を一時領域へ写して渡す（object_memory_plan.md 3-24 の ⅶ）
     let h = body_of("h");
     assert_eq!(
         (calls(&h, super::CB_STR_CONCAT_AT), calls(&h, super::CB_STR_CONCAT), calls(&h, super::CB_STR_CONCAT_INTO_H)),
@@ -3879,8 +3879,8 @@ fn h(let r: R) -> str:
     assert!(h.lines().any(|l| l.trim_start().starts_with("store ptr %_r") && l.contains(", ptr %_os")), "{h}");
 }
 
-/// 欄を持つクラスの `__init__` の最初の数の書き込みをポインタで（object_memory_plan.md 3-24 の ⅷ）: 欄が初期化されていなければ、接頭部の前の
-/// 可変の印の 8 バイト（`prefix_layout::mut_word_offset`）に宣言のとおりの印を書く（`mut` は立てる・`let` は倒す）。`let` の欄は初期化の印が倒れて
+/// スロットを持つクラスの `__init__` の最初の数の書き込みをポインタで（object_memory_plan.md 3-24 の ⅷ）: スロットが初期化されていなければ、接頭部の前の
+/// 可変のフラグの 8 バイト（`prefix_layout::mut_word_offset`）に宣言のとおりのフラグを書く（`mut` は立てる・`let` は倒す）。`let` のスロットは初期化のフラグが倒れて
 /// いるときだけ書く（速い道の条件に初期化の bit が入る）。
 #[test]
 fn first_numeric_writes_set_the_mutability_bits() {
@@ -3904,22 +3904,22 @@ class K:
     let start = body_start(&ir, "K____init__").unwrap_or_else(|| panic!("__init__ is compiled:\n{ir}"));
     let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     let off = prefix_layout::mut_word_offset(3, 0);
-    // 数の欄 2 つと、`str` の欄（ポインタで受け取る仮引数から・3-24 の ⅸ）
+    // 数のスロット 2 つと、`str` のスロット（ポインタで受け取る仮引数から・3-24 の ⅸ）
     assert_eq!(body.lines().filter(|l| l.ends_with(&format!(", i64 {off}"))).count(), 3, "the word is reached three times:\n{body}");
     assert!(body.lines().any(|l| l.contains(" = or i64 %_r") && l.ends_with(", 4")), "`mut tag` (slot 2) is set:\n{body}");
-    // `let a`（欄 0）は倒し、`mut b`（欄 1）は立てる
+    // `let a`（スロット 0）は倒し、`mut b`（スロット 1）は立てる
     assert!(body.lines().any(|l| l.contains(" = and i64 %_r") && l.ends_with(", -2")), "{body}");
     assert!(body.lines().any(|l| l.contains(" = or i64 %_r") && l.ends_with(", 2")), "{body}");
-    // `let a` の速い道は初期化の印も見る（不変の印と欄 0 の初期化の bit）
+    // `let a` の速い道は初期化のフラグも見る（不変のフラグとスロット 0 の初期化の bit）
     let mask = (block::IMMUTABLE | block::init_bit(0)) as i64;
     assert!(body.lines().any(|l| l.ends_with(&format!(", {mask}"))), "{body}");
 }
 
-/// 数でないフィールドを欄からポインタで読む（object_memory_plan.md 3-24 の ⅶ）:
-/// - 連結の後ろの葉が利用者のコードを動かすなら、`str` の欄の箱を一時の置き場へ写し（参照の数を足す）、置き場を部分の種類 4 で渡して、
+/// 数でないフィールドをスロットからポインタで読む（object_memory_plan.md 3-24 の ⅶ）:
+/// - 連結の後ろの葉が利用者のコードを動かすなら、`str` のスロットのボックスを一時領域へコピー（参照の数を足す）、領域を部分の種類 4 で渡して、
 ///   連結の後で手放す（`@_ar_text_drop`）
-/// - `x.f == "lit"` は欄の箱の中身を `@_ar_bytes_eq` で比べる（どちらの順でも・入れ子の受け手も）
-/// - 受け手 `x.c`（子のインスタンスの欄）の欄もポインタで読み、外れた道は `x.c` を `CB_ATTR_BLOCK` と同じ IC のセルで読む（違うセルだと
+/// - `x.f == "lit"` はスロットのボックスの中身を `@_ar_bytes_eq` で比べる（どちらの順でも・入れ子の受け手も）
+/// - 受け手 `x.c`（子のインスタンスのスロット）のスロットもポインタで読み、外れた道は `x.c` を `CB_ATTR_BLOCK` と同じ IC のセルで読む（違うセルだと
 ///   `CB_ATTR_BLOCK` のセルが埋まらず、毎回外れる）
 #[test]
 fn non_numeric_fields_are_read_by_address() {
@@ -3983,8 +3983,8 @@ fn nested(mut n: Node) -> int:
     }
 }
 
-/// 欄を持つクラスの `list` の欄を反復する `for` は欄のポインタで入る（object_memory_plan.md 3-1 の ⅴ の ②）: `list[クラス]` でループ変数を
-/// 留め置きの欄で持てるなら `CB_ITER_BEGIN_PINNED_AT`、ほかの `list` は `CB_ITER_BEGIN_AT`。外れたときは今までの読み出しのハンドル。
+/// スロットを持つクラスの `list` のスロットを反復する `for` はスロットのポインタで入る（object_memory_plan.md 3-1 の ⅴ の ②）: `list[クラス]` でループ変数を
+/// 留め置きのスロットで持てるなら `CB_ITER_BEGIN_PINNED_AT`、ほかの `list` は `CB_ITER_BEGIN_AT`。外れたときは今までの読み出しのハンドル。
 #[test]
 fn for_loops_over_slot_lists_enter_by_address() {
     let src = "\
@@ -4023,7 +4023,7 @@ fn joined(let b: B) -> str:
     };
     let t = body_of("total");
     assert_eq!(entries(&t), [1, 0, 0, 0], "{t}");
-    // `list[str]` の欄は要素の文字列の箱のポインタを並べる入口（field 136 の種類 `ITER_KIND_STR`・3-21 の ⅳ）
+    // `list[str]` のスロットは要素の文字列のボックスのポインタを並べる入口（field 136 の種類 `ITER_KIND_STR`・3-21 の ⅳ）
     let j = body_of("joined");
     assert_eq!((entries(&j), calls(&j, super::CB_ITER_BEGIN_NUM_AT)), ([0, 0, 0, 0], 1), "{j}");
     // 読み出しのコールバックは外れたときの道だけ（それぞれ 1 か所）
@@ -4031,7 +4031,7 @@ fn joined(let b: B) -> str:
 }
 
 /// 周ごとに巻き戻すループの本体では、値を積む関数の直接呼び出し（ハンドルを返すもの）の後に巻き戻さず、ループに任せる
-/// （object_memory_plan.md 3-1 の ⅴ の ③）。`mut` のループ変数を `let self` で受けるメソッドへ渡す写しも保存点を取らない。
+/// （object_memory_plan.md 3-1 の ⅴ の ③）。`mut` のループ変数を `let self` で受けるメソッドへ渡すコピーも保存点を取らない。
 /// ループの外の呼び出し・`int` を返す呼び出しは今までどおり前後で巻き戻す。
 #[test]
 fn calls_inside_rewinding_loops_leave_the_rewind_to_the_loop() {
@@ -4097,7 +4097,7 @@ fn single(let t: T) -> str:
 /// `let self` のメソッドへ `mut` の受け手を渡すとき、呼ぶ側が確かめたブロックを、実行時に写さなかった（ハンドルが同じ）ときだけ渡す
 /// （object_memory_plan.md 3-1 の ⅴ の ④）。写しうる受け手にも空でないブロックを `select` で渡し、写さない受け手（`mut self`）には
 /// そのまま渡す。セルが「写す」と覚えていれば、受け手をポインタのまま写して（`CB_COPY_LET_SELF`）アリーナへ移し（`CB_OBJ_GIVE_HANDLE`）、
-/// 写しのブロックを渡す（3-24 の ⅱ）: 渡すブロックは 3 つの道（写さない・ポインタで写した・コールバック）の `phi`。
+/// コピーのブロックを渡す（3-24 の ⅱ）: 渡すブロックは 3 つの道（写さない・ポインタで写した・コールバック）の `phi`。
 #[test]
 fn let_self_receivers_pass_their_block_when_not_copied() {
     let src = "\
@@ -4144,7 +4144,7 @@ fn loop_labels(mut ts: list[T]) -> int:
     assert!(body.contains(&format!("{sel} = select i1 ")), "{sel} is a select:\n{body}");
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
     assert_eq!(calls(super::CB_COPY_LET_SELF), 1, "{body}");
-    // 3-24 の ⅹⅵ: `label$len` は `self` を属性の読みにしか使わないので、写しをアリーナへ移さずにハンドル 0 で渡し、一時の置き場で持つ
+    // 3-24 の ⅹⅵ: `label$len` は `self` を属性の読みにしか使わないので、コピーをアリーナへ移さずにハンドル 0 で渡し、一時領域で持つ
     assert_eq!(calls(super::CB_OBJ_GIVE_HANDLE), 0, "{body}");
     let recv = label.split("_pre(i64 ").nth(1).and_then(|r| r.split(',').next()).unwrap().to_string();
     let hphi = body
@@ -4156,13 +4156,13 @@ fn loop_labels(mut ts: list[T]) -> int:
     assert!(body.lines().any(|l| l.trim_start().starts_with(&format!("store ptr {copy}, ptr %_ow"))), "the copy is held: {body}");
     // `BORROW_OR_COPY` は `let self` の受け手と `rename` の `let s` の 2 箇所（後者はポインタの道を持たない）
     assert_eq!(calls(super::CB_BORROW_OR_COPY), 2, "{body}");
-    // `mut self`: 写さないのでブロックをそのまま（`_pre` の追加の仮引数の先頭。後ろの `let s` の置き場のポインタは、リテラルの引数なので空・3-24 の ⅸ）
+    // `mut self`: 写さないのでブロックをそのまま（`_pre` の追加の仮引数の先頭。後ろの `let s` の領域のポインタは、リテラルの引数なので空・3-24 の ⅸ）
     let rename = call_of("rename");
     assert!(!rename.split("ptr ").nth(1).unwrap_or("null").starts_with("null"), "{rename}\n{body}");
 }
 
-/// 受け手以外のインスタンスの引数も、呼ぶ側のブロックを渡す（object_memory_plan.md 3-24 の ⅲ）: 本体が仮引数のブロックの置き場を持つなら `_pre` は
-/// `ptr %_bpb{i}` も受け取り、置き場をそれで始める（誤りが積まれていれば空）。呼ぶ側は変数の覚えたブロックを渡し、`let` の仮引数へ写しうる
+/// 受け手以外のインスタンスの引数も、呼ぶ側のブロックを渡す（object_memory_plan.md 3-24 の ⅲ）: 本体が仮引数のブロックの領域を持つなら `_pre` は
+/// `ptr %_bpb{i}` も受け取り、領域をそれで始める（誤りが積まれていれば空）。呼ぶ側は変数の覚えたブロックを渡し、`let` の仮引数へ写しうる
 /// 引数には、同じハンドルだった（写さなかった）ときだけ渡す（`select`）。`_impl` は空を渡す。
 #[test]
 fn instance_arguments_pass_their_blocks() {
@@ -4196,7 +4196,7 @@ fn run(mut a: A, mut b: A, let k: int) -> int:
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     assert!(ir.contains("define internal i64 @A__absorb_pre(i64 %_h0, i64 %_h1, ptr %_bps, ptr %_bpb1)"), "{ir}");
     assert!(ir.contains("define internal i64 @add_twice_pre(i64 %_h0, i64 %_h1, ptr %_bpb0, ptr %_bpb1)"), "{ir}");
-    // 呼ばれる側: 置き場を受け取ったブロックで始める（誤りの印を見る）
+    // 呼ばれる側: 領域を受け取ったブロックで始める（誤りのフラグを見る）
     assert!(ir.contains("%_bpbs1 = select i1 %_bpbc1, ptr %_bpb1, ptr null\n  store ptr %_bpbs1, ptr %_ip_other"), "{ir}");
     // `_impl` は空を渡す
     assert!(ir.contains("call i64 @add_twice_pre(i64 %_h0, i64 %_h1, ptr null, ptr null)"), "{ir}");
@@ -4205,7 +4205,7 @@ fn run(mut a: A, mut b: A, let k: int) -> int:
     let call = |f: &str| {
         body.lines().find(|l| l.contains(&format!("@{f}_pre("))).unwrap_or_else(|| panic!("{f} through _pre:\n{body}")).to_string()
     };
-    // `a.absorb(b)`: `other` へ `b` のブロック（置き場から読んだもの）
+    // `a.absorb(b)`: `other` へ `b` のブロック（領域から読んだもの）
     let absorb = call("A__absorb");
     let bpb = absorb.rsplit("ptr ").next().unwrap().trim_end_matches(')').to_string();
     assert!(body.contains(&format!("{bpb} = load ptr, ptr %_ip_b")), "{absorb}\n{body}");
@@ -4267,7 +4267,7 @@ fn floats(let t: Tag) -> int:
     let lp = body_of("loop_lens_pre");
     assert!(lp.contains("call i64 @Tag__label$len_pre("), "{lp}");
     assert_eq!((concat(&lp), uses(&lp, super::CB_LEN), uses(&lp, super::CB_CALL_METHOD_IC)), (0, 1, 1), "{lp}");
-    // `len(連結)` と `len(欄)`: 連結を作らない（欄が空のときだけ `CB_LEN`）
+    // `len(連結)` と `len(スロット)`: 連結を作らない（スロットが空のときだけ `CB_LEN`）
     let direct = body_of("direct_pre");
     assert_eq!((concat(&direct), uses(&direct, super::CB_LEN)), (0, 2), "{direct}");
     // `float` の部分は作って数える
@@ -4279,8 +4279,8 @@ fn floats(let t: Tag) -> int:
     assert!(exports.iter().all(|e| !e.name.contains('$')), "exports: {:?}", exports.iter().map(|e| &e.name).collect::<Vec<_>>());
 }
 
-/// `x.f.append(v)` の欄が空だった道で読んだリストは、追加した後で巻き戻す（object_memory_plan.md 3-1 の ⅴ の ⑥）: 追加するだけのメソッドは
-/// 値を積む関数にならず、呼ぶループは周ごとに巻き戻さない（以前は欄が空の道の読みを積む箇所に数え、k3 の `record_all` が 1 要素ごとに
+/// `x.f.append(v)` のスロットが空だった道で読んだリストは、追加した後で巻き戻す（object_memory_plan.md 3-1 の ⅴ の ⑥）: 追加するだけのメソッドは
+/// 値を積む関数にならず、呼ぶループは周ごとに巻き戻さない（以前はスロットが空の道の読みを積む箇所に数え、k3 の `record_all` が 1 要素ごとに
 /// `CB_ARENA_COMPACT` を呼んでいた）。
 #[test]
 fn slot_appends_rewind_their_miss_reads() {
@@ -4308,7 +4308,7 @@ fn rec_all(mut rs: list[R]) -> None:
     let uses = |body: &str, n: usize| {
         body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
     };
-    // 欄が空の道: 読む前の保存点と、追加した後の巻き戻し
+    // スロットが空の道: 読む前の保存点と、追加した後の巻き戻し
     let rec = body_of("R__rec_pre");
     assert_eq!((uses(&rec, super::CB_ARENA_SAVE), uses(&rec, super::CB_ARENA_COMPACT)), (1, 1), "{rec}");
     // ループは周の保存点を取らない（`rec` は積まない関数。保存点はガードが外れた道の 1 つだけ）
@@ -4318,8 +4318,8 @@ fn rec_all(mut rs: list[R]) -> None:
     assert!(!all.contains(&format!("i32 0, i32 {}\n", super::CB_COMPACT_MANY)), "{all}");
 }
 
-/// 欄の数のリストへの `append` は、容量の内なら生成コードがその場で書き（`@_ar_list_push_num`）、書けなかった道だけ
-/// `CB_LIST_PUSH_NUM_AT` を呼ぶ（object_memory_plan.md 3-3 の ⅰ）。書く位置と札は `value::list_block` の定数。
+/// スロットの数のリストへの `append` は、容量の内なら生成コードがその場で書き（`@_ar_list_push_num`）、書けなかった道だけ
+/// `CB_LIST_PUSH_NUM_AT` を呼ぶ（object_memory_plan.md 3-3 の ⅰ）。書く位置とタグは `value::list_block` の定数。
 #[test]
 fn slot_number_appends_write_in_place() {
     use crate::interpreter::value::{list_block, LIST_TAG_F64, LIST_TAG_I64};
@@ -4354,7 +4354,7 @@ class R:
     assert!(ir.contains(&format!("icmp uge i64 %w, {}\n", list_block::BUSY_MIN)), "{ir}");
 }
 
-/// 本体が数のローカル変数しか書かない `for e in self.xs`（数のリストの欄）は、リストを写さずに回る（`@_ar_list_view_num`・
+/// 本体が数のローカル変数しか書かない `for e in self.xs`（数のリストのスロット）は、リストを写さずに回る（`@_ar_list_view_num`・
 /// object_memory_plan.md 3-3 の ⅱ）。写さずに回れなかった道だけ `CB_ITER_BEGIN_NUM_AT` を呼び、捨てる所はイテレータを作ったとき
 /// だけ `CB_ITER_DROP` を呼ぶ。本体が呼び出しを含めば今までどおり写して回る。
 #[test]
@@ -4405,7 +4405,7 @@ class R:
 }
 
 /// `mut` の変数をクラスの生成の引数に渡したら、コードの中でその後に読まなくても写す（利用者の決定 2026-12-06: 対話的な窓から変数を
-/// 読みうる）: `CB_INIT_SLOTS` と外れたときの `CB_CONSTRUCT_ARGS` の作りたての印（bit i+1 = 引数 i）に、変数の引数の bit は立たない。
+/// 読みうる）: `CB_INIT_SLOTS` と外れたときの `CB_CONSTRUCT_ARGS` の作りたてのフラグ（bit i+1 = 引数 i）に、変数の引数の bit は立たない。
 #[test]
 fn mut_variable_args_are_never_marked_fresh() {
     let src = "\
@@ -4468,7 +4468,7 @@ fn outside(let n: int) -> list[H]:
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     // 生成の呼び出し（`CB_INIT_SLOTS`: (h, 並び, 数, mut, 作りたて, 生成の結果, ポインタへ書いた)・ポインタの版 `CB_INIT_SLOTS_AT`（ポインタで持つ
-    // ローカル `h`・3-10 の ⅱ）: (p, 並び, ..)・`CB_CONSTRUCT_ARGS`: (セル, 名前, 長さ, 並び, 数, mut, 作りたて)）の作りたての印
+    // ローカル `h`・3-10 の ⅱ）: (p, 並び, ..)・`CB_CONSTRUCT_ARGS`: (セル, 名前, 長さ, 並び, 数, mut, 作りたて)）の作りたてのフラグ
     let fresh_masks = |f: &str| -> Vec<i64> {
         let b = body(f);
         b.lines()
@@ -4492,7 +4492,7 @@ fn outside(let n: int) -> list[H]:
     }
 }
 
-/// 関数 `f` の本体の定義の位置: `_str` の変種（`str` を呼ぶ側の置き場へ書く関数・3-13 の ⅲ）、`_pre` の変種（ポインタで受け取る仮引数を持つ関数は
+/// 関数 `f` の本体の定義の位置: `_str` の変種（`str` を呼ぶ側の領域へ書く関数・3-13 の ⅲ）、`_pre` の変種（ポインタで受け取る仮引数を持つ関数は
 /// 本体が `_pre`・object_memory_plan.md 3-10 / 3-11）があれば
 /// その定義、なければ `_impl` の定義（無ければ最初に現れる `@{f}_impl(`）。
 /// 値を使わない生成・持っているポインタで返す関数の呼び出し（式の文）は、アリーナに積まずに作って放す（object_memory_plan.md 3-21 の ⅰ）。
@@ -4532,8 +4532,8 @@ fn drop_all(let n: int) -> int:
     assert!(body.matches("call void @_ar_inst_drop(").count() >= 3, "{body}");
 }
 
-/// `str` の欄への連結の代入と `+=` は、欄そのものを置き場として `CB_STR_CONCAT_INTO` が書く（外れた道だけ今までの連結と書き込みの IC）。
-/// リテラルだけの値・`let` の欄は今までの道（object_memory_plan.md 3-21 の ⅲ）。注釈で決めた受け手も同じ（ⅴ）。
+/// `str` のスロットへの連結の代入と `+=` は、スロットそのものを領域として `CB_STR_CONCAT_INTO` が書く（外れた道だけ今までの連結と書き込みの IC）。
+/// リテラルだけの値・`let` のスロットは今までの道（object_memory_plan.md 3-21 の ⅲ）。注釈で決めた受け手も同じ（ⅴ）。
 #[test]
 fn str_fields_are_written_by_address() {
     let src = "\
@@ -4566,20 +4566,20 @@ fn guarded(mut a: N) -> None:
     };
     let body = body_of("grow");
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
-    // 速い道 2 つ（欄へ書く）と外れた道 2 つ（連結のハンドルと書き込みの IC）
+    // 速い道 2 つ（スロットへ書く）と外れた道 2 つ（連結のハンドルと書き込みの IC）
     assert_eq!(body.matches("call void @_ar_concat_into(").count(), 2, "{body}");
     assert_eq!(calls(super::CB_STR_CONCAT_AT) + calls(super::CB_STR_CONCAT), 2, "{body}");
     assert_eq!(calls(super::CB_ASSIGN_ATTR_IC) + calls(super::CB_ASSIGN_ATTR_FRESH), 2, "{body}");
     let body = body_of("plain");
     assert_eq!(body.matches("call void @_ar_concat_into(").count(), 0, "{body}");
-    // 注釈で決めた受け手（数の欄を持たないクラスの仮引数）も欄へ書く（3-21 の ⅴ・ブロックを取るコールバックがクラスを確かめる）
+    // 注釈で決めた受け手（数のスロットを持たないクラスの仮引数）もスロットへ書く（3-21 の ⅴ・ブロックを取るコールバックがクラスを確かめる）
     let body = body_of("guarded");
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
     assert_eq!((body.matches("call void @_ar_concat_into(").count(), calls(super::CB_INST_BLOCK)), (1, 1), "{body}");
 }
 
-/// `for x in <list[str]>` は、本体の `x` が `len(x)`・リテラルとの比べ・連結の葉だけなら、要素の文字列の箱のポインタを並べる入口
-/// （`CB_ITER_BEGIN_NUM` の種類 `ITER_KIND_STR`）で入り、`len(x)` は中身を数える（`CB_LEN` は箱が空のときの道の 1 か所だけ）。
+/// `for x in <list[str]>` は、本体の `x` が `len(x)`・リテラルとの比べ・連結の葉だけなら、要素の文字列のボックスのポインタを並べる入口
+/// （`CB_ITER_BEGIN_NUM` の種類 `ITER_KIND_STR`）で入り、`len(x)` は中身を数える（`CB_LEN` はボックスが空のときの道の 1 か所だけ）。
 /// 高々 1 回走る `return x` は安全網（field 151）で読んでよい。ほかの所で値として読むなら今までの道（object_memory_plan.md 3-21 の ⅳ）。
 #[test]
 fn str_list_loops_read_the_element_boxes() {
@@ -4620,7 +4620,7 @@ fn kept(let xs: list[str]) -> list[str]:
 }
 
 /// 並びを読む `for` の見出し（数の並び・ハンドルの並び）は、積んだ周だけ巻き戻す（object_memory_plan.md 3-14 の ⅵ）: 見出しの
-/// `CB_ARENA_COMPACT` の前で置き場と対の印 `%_itsaveNd` を読み、ループに入る所（保存点を置き場へ書く所）で印を 0 にする。
+/// `CB_ARENA_COMPACT` の前で領域と対のフラグ `%_itsaveNd` を読み、ループに入る所（保存点を領域へ書く所）でフラグを 0 にする。
 #[test]
 fn fused_loop_headers_rewind_only_after_a_push() {
     let src = "\
@@ -4650,11 +4650,11 @@ fn rare_rows(let rows: list[list[int]]) -> int:
         let lines: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
         let compact = format!("i32 0, i32 {}", super::CB_ARENA_COMPACT);
         let at = lines.iter().position(|l| l.ends_with(&compact)).unwrap_or_else(|| panic!("{f}: the header rewinds"));
-        // 巻き戻しのブロックは印を下ろしてから呼ぶ。その前のブロックが印を読む
+        // 巻き戻しのブロックはフラグを下ろしてから呼ぶ。その前のブロックがフラグを読む
         let mark = lines[..at].iter().rev().find(|l| l.contains("ptr %_itsave") && l.trim_start().starts_with("store i8 0"));
         assert!(mark.is_some(), "{f}: the mark is cleared before the rewind: {lines:?}");
         assert!(lines[..at].iter().any(|l| l.contains("= load i8, ptr %_itsave")), "{f}: the header reads the mark");
-        // ループに入る所: 保存点を置き場へ書き、印を 0 にする。見出しが積まない数の並びのループは、保存点を積む箇所の前で遅らせて取る
+        // ループに入る所: 保存点を場所へ書き、フラグを 0 にする。見出しが積まない数の並びのループは、保存点を積む箇所の前で遅らせて取る
         // （3-14 の ⅶ）
         if f == "rare_text" {
             assert!(lines.iter().any(|l| l.trim_start().starts_with("call void @_ar_lazy_save(ptr %_itsave")), "{f}: {lines:?}");
@@ -4664,7 +4664,7 @@ fn rare_rows(let rows: list[list[int]]) -> int:
             let entry = entry.unwrap_or_else(|| panic!("{f}: the save point goes into the slot"));
             assert!(lines[entry + 1].trim_start().starts_with("store i8 0, ptr %_itsave"), "{f}: {:?}", &lines[entry..entry + 2]);
         }
-        // 積む箇所（`str(..)`）は印を立てる
+        // 積む箇所（`str(..)`）はフラグを立てる
         assert!(lines.iter().any(|l| l.trim_start().starts_with("store i8 1, ptr %_itsave")), "{f}: a push sets the mark");
     }
 }
@@ -4683,9 +4683,9 @@ fn body_start(ir: &str, f: &str) -> Option<usize> {
     def("str").or_else(|| def("pre")).or_else(|| def("impl")).or_else(|| ir.find(&format!("@{f}_impl(")))
 }
 
-/// モジュールのクラスの型記述子（object_memory_plan.md 3-19 の ⅲ）: 並びを静的に決められるクラス（raw レイアウト・欄の並び）ごとに
+/// モジュールのクラスの型記述子（object_memory_plan.md 3-19 の ⅲ）: 並びを静的に決められるクラス（raw レイアウト・スロットの並び）ごとに
 /// `ClassDesc` と同じ並びの定数（64 バイト境界）を出し、そのポインタの並びを `ar_class_descs` として外へ出す。並びを決められないクラス
-/// （フィールドの無いクラス）とテンプレートは出さない。欄の並びは `{ i32 word, i8 kind, i8 elem }`。
+/// （フィールドの無いクラス）とテンプレートは出さない。スロットの並びは `{ i32 word, i8 kind, i8 elem }`。
 #[test]
 fn module_classes_get_descriptors_in_the_dll() {
     let src = "\
@@ -4715,12 +4715,12 @@ fn area(let p: P) -> float:
         assert!(table[0].starts_with("@ar_class_descs = dllexport constant"), "{}", table[0]);
     }
     let line = |g: &str| ir.lines().find(|l| l.starts_with(&format!("{g} ="))).unwrap_or_else(|| panic!("{g} in {ir}")).to_string();
-    // P: raw レイアウト（2 つの f64・ブロックは 24 + 16 バイト・欄は無い）・既定値なし
+    // P: raw レイアウト（2 つの f64・ブロックは 24 + 16 バイト・スロットは無い）・既定値なし
     let p = line("@_cd0");
     assert!(p.contains(", i64 1, i64 6, i64 1073741824, i64 5, i64 0, i64 0, ptr null, ptr @_cda0, i64 1, i64 0 }, align 64"), "{p}");
     // 先祖は `object`（組み込みの型記述子の表の 0 番・`(0 << 1) | 1`・3-20 の ⅳ）
     assert!(line("@_cda0").contains("[1 x i64] [i64 1]"), "{ir}");
-    // Named: 欄の並び（str・int・ポインタ）・既定値あり（DESC_NO_DEFAULTS が無い）
+    // Named: スロットの並び（str・int・ポインタ）・既定値あり（DESC_NO_DEFAULTS が無い）
     let named = line("@_cd1");
     assert!(named.contains(", i64 5, i64 2, i64 0, i64 6, i64 3, i64 1, ptr @_cds1, ptr @_cda1, i64 1, i64 0 }, align 64"), "{named}");
     let slots = line("@_cds1");
@@ -4808,7 +4808,7 @@ fn pick(let k: int) -> int:
     let start = ir.find("define internal i64 @pick_impl(").expect("pick_impl is defined");
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let fields = |n: usize| body.iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
-    // 決めた型記述子（照らす順・今処理している例外を照らす実行時の欄 19・3-20 の ⅸ）
+    // 決めた型記述子（照らす順・今処理している例外を照らす実行時のエントリ 19・3-20 の ⅸ）
     let entries: Vec<&str> = body
         .iter()
         .filter(|l| l.contains("call i32 (i64) "))
@@ -4824,15 +4824,15 @@ fn pick(let k: int) -> int:
     ];
     assert_eq!(entries, want, "{}", body.join("\n"));
     assert_eq!((fields(super::CB_HANDLED_IS), fields(super::CB_EXC_MATCH)), (4, 5));
-    // LookupError の型記述子は照らすためだけ（`Error` の 5 つの欄と自分の欄・先祖は Error・Exception・BaseException・object の 4 つ）
+    // LookupError の型記述子は照らすためだけ（`Error` の 5 つのスロットと自分のスロット・先祖は Error・Exception・BaseException・object の 4 つ）
     let line = |g: &str| ir.lines().find(|l| l.starts_with(&format!("{g} ="))).unwrap_or_else(|| panic!("{g} in {ir}")).to_string();
     assert!(line("@_cd2").contains("ptr @_cds2, ptr @_cda2, i64 4, i64 0 }"), "{}", line("@_cd2"));
     assert!(!ir.lines().any(|l| l.starts_with("@_cd3 =")), "Tagged has no descriptor");
 }
 
-/// 周ごとに巻き戻さずに終わったループ（本体が積まない・写しは呼び出しの後で巻き戻す）は、本体に出した印と遅らせた保存点の行を
-/// 消す（object_memory_plan.md 3-14 の ⅶ の直し）。⚠ 以前は残り、-1 にしていない置き場を `@_ar_lazy_save` が読んでいた。
-/// 遅らせて取る置き場を読むなら、その関数の中で必ず -1 にしている。
+/// 周ごとに巻き戻さずに終わったループ（本体が積まない・コピーは呼び出しの後で巻き戻す）は、本体に出したフラグと遅らせた保存点の行を
+/// 消す（object_memory_plan.md 3-14 の ⅶ の直し）。⚠ 以前は残り、-1 にしていない領域を `@_ar_lazy_save` が読んでいた。
+/// 遅らせて取る領域を読むなら、その関数の中で必ず -1 にしている。
 #[test]
 fn loops_without_rewinds_drop_their_marks() {
     let src = "\
@@ -4878,16 +4878,16 @@ fn texts(let n: int) -> int:
         let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
-    // 写すだけのループは巻き戻さないので、置き場と印に触る行は無い（宣言だけ）
+    // 写すだけのループは巻き戻さないので、領域とフラグに触る行は無い（宣言だけ）
     for f in ["copies", "params"] {
         let uses: Vec<&str> = body(f).into_iter().filter(|l| (l.contains("%_ls") || l.contains("%_ld")) && !l.contains("alloca")).collect();
         assert!(uses.is_empty(), "{f}: {uses:?}");
     }
-    // 積むループは遅らせて取る置き場を -1 にしてから使う
+    // 積むループは遅らせて取る領域を -1 にしてから使う
     let t = body("texts");
     assert!(t.iter().any(|l| l.contains("call void @_ar_lazy_save(ptr %_ls")), "texts takes its save point lazily");
     assert!(t.iter().any(|l| l.contains("store volatile i64 -1, ptr %_ls")), "texts resets its slot");
-    // どの関数でも、読む置き場は -1 にしている
+    // どの関数でも、読む領域は -1 にしている
     for def in ir.split("\ndefine ").skip(1) {
         let lines: Vec<&str> = def.lines().take_while(|l| *l != "}").collect();
         for l in lines.iter().filter(|l| l.contains("@_ar_lazy_save(ptr %_ls")) {
@@ -4898,8 +4898,8 @@ fn texts(let n: int) -> int:
     }
 }
 
-/// 積む関数のループの中の `let` 仮引数の写しは、呼び出しの前後で保存点を取って巻き戻さず、周の戻り口の巻き戻しに任せる
-/// （object_memory_plan.md 3-14 の ⅷ・`loop_takes_copies`）。ループの印は写したとき（結果が渡した値と違うとき）だけ立てる。
+/// 積む関数のループの中の `let` 仮引数のコピーは、呼び出しの前後で保存点を取って巻き戻さず、周の戻り口の巻き戻しに任せる
+/// （object_memory_plan.md 3-14 の ⅷ・`loop_takes_copies`）。ループのフラグは写したとき（結果が渡した値と違うとき）だけ立てる。
 /// 積まない関数（数を返す・自分で巻き戻す）のループは今までどおり（写したときだけ保存点を取って巻き戻す）。
 #[test]
 fn let_copies_in_pushing_loops_are_left_to_the_loop() {
@@ -4934,10 +4934,10 @@ fn counted(mut xs: list[int], let n: int) -> int:
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
-    // `kept` は `list` をハンドルで返す（積む関数）: 積まない `first_after` への写しは前後で巻き戻さない
+    // `kept` は `list` をハンドルで返す（積む関数）: 積まない `first_after` へのコピーは前後で巻き戻さない
     assert_eq!((count("kept", super::CB_ARENA_SAVE), count("kept", super::CB_ARENA_COMPACT)), (0, 0));
     assert_eq!(count("kept", super::CB_COMPACT_MANY), 1);
-    // 写したかを印に `or` する（読むだけと分かれば写さず、その周は巻き戻さない）
+    // 写したかをフラグに `or` する（読むだけと分かれば写さず、その周は巻き戻さない）
     let k = body("kept");
     let copied = k.iter().filter(|l| l.contains(" = icmp ne i64 ") && !l.contains(", -1")).count();
     assert!(copied >= 1, "each copy marks the loop only when it copied:\n{}", k.join("\n"));
@@ -4947,7 +4947,7 @@ fn counted(mut xs: list[int], let n: int) -> int:
     assert_eq!((count("counted", super::CB_ARENA_SAVE), count("counted", super::CB_ARENA_COMPACT)), (1, 1));
 }
 
-/// `set[int]` へ整数を足す `s.add(n)` は `CB_SET_ADD_NUM`（数を箱に入れず何も積まない・object_memory_plan.md 3-14 の ⅸ）。ループの周ごとの
+/// `set[int]` へ整数を足す `s.add(n)` は `CB_SET_ADD_NUM`（数をボックスに入れず何も積まない・object_memory_plan.md 3-14 の ⅸ）。ループの周ごとの
 /// 巻き戻しも要らない。要素の型が `int` でない `set` は今までどおり番号で呼ぶ（`CB_CALL_METHOD_FAST`）。
 #[test]
 fn set_adds_of_ints_push_nothing() {
@@ -4981,7 +4981,7 @@ fn floats(let n: int) -> int:
     assert_eq!((count("floats", super::CB_SET_ADD_NUM), count("floats", super::CB_CALL_METHOD_FAST)), (0, 1));
 }
 
-/// `set[str]` / `list[str]` のローカルへ連結・数の `str(..)` を足す形は、引数を一時の `str` の置き場へ書き、`CB_PUSH_TEXT` が置き場から
+/// `set[str]` / `list[str]` のローカルへ連結・数の `str(..)` を足す形は、引数を一時の `str` の領域へ書き、`CB_PUSH_TEXT` が領域から
 /// 取り出して足す（文字列をアリーナに積まない・object_memory_plan.md 3-14 の ⅹ）。足すだけのループは周ごとに巻き戻さない。
 /// リテラルの引数・ほかの型の受け手・名前でない受け手は今までどおり。
 #[test]
@@ -5022,17 +5022,17 @@ fn fields(mut b: Bag, let n: int) -> int:
         (count("words", super::CB_PUSH_TEXT), count("words", super::CB_STR_CONCAT), count("words", super::CB_CALL_METHOD_FAST), count("words", super::CB_COMPACT_MANY)),
         (1, 0, 0, 0)
     );
-    // `list[str]` のローカルはポインタで持つ（3-24 の ⅹⅳ）: `str(i)` もリテラルも置き場へ書いて実行時の表で足す（`CB_PUSH_TEXT` は外れた道だけ）
+    // `list[str]` のローカルはポインタで持つ（3-24 の ⅹⅳ）: `str(i)` もリテラルも領域へ書いて実行時の表で足す（`CB_PUSH_TEXT` は外れた道だけ）
     assert_eq!((count("texts", super::CB_PUSH_TEXT), count("texts", super::CB_LIST_PUSH)), (2, 0));
     let rt = |f: &str, n: usize| body(f).iter().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, x)| x == Some(n))).count();
     assert_eq!(rt("texts", super::CB_LIST_PUSH_TEXT), 2);
-    // 欄の `list` は欄の道のまま
+    // スロットの `list` はスロットの道のまま
     assert_eq!(count("fields", super::CB_PUSH_TEXT), 0);
 }
 
 /// 別のクラスのメソッドを直接呼ぶとき、メソッドのクラスの文脈を切り替えない（`CB_ENTER_METHOD_CTX` / `CB_LEAVE_METHOD_CTX` を
-/// 呼ばず、その前に読んでいた「private / protected のメンバーを持つクラスがあるか」の印も読まない・object_memory_plan.md 3-26・D-26）。
-/// 印の欄（実行時の表の欄 22・3-21 の ⅵ）とインタープリターの表の欄は古い `.arc` のために残してある。
+/// 呼ばず、その前に読んでいた「private / protected のメンバーを持つクラスがあるか」のフラグも読まない・object_memory_plan.md 3-26・D-26）。
+/// フラグのエントリ（実行時の表のエントリ 22・3-21 の ⅵ）とインタープリターの表のエントリは古い `.arc` のために残してある。
 #[test]
 fn direct_method_calls_do_not_switch_the_class_context() {
     let src = "\
@@ -5056,7 +5056,7 @@ fn fill(mut b: Box) -> None:
     let start = ir.find("define internal i64 @fill_pre(").expect("fill_pre is defined");
     let fill: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     assert!(fill.iter().any(|l| l.contains("call i64 @Box__add_pre(")), "{ir}");
-    // 関数の本体の表引き（`%_r`）。`ar_init_runtime` が欄 22 を大域へ写す（`%rt`）のは古い形のまま残る
+    // 関数の本体の表引き（`%_r`）。`ar_init_runtime` がエントリ 22 を大域へ写す（`%rt`）のは古い形のまま残る
     let gep = "getelementptr inbounds %ArCallbacks, ptr %_r";
     for n in [super::CB_ENTER_METHOD_CTX, super::CB_LEAVE_METHOD_CTX, super::CB_RESTRICTED_MEMBERS, 129] {
         assert!(!ir.lines().any(|l| l.contains(gep) && l.ends_with(&format!("i32 {n}"))), "callback {n}: {ir}");
@@ -5138,7 +5138,7 @@ fn neg_first(let vs: list[V]) -> V:
 
 /// 文字列どうしの比べ・`in` は中身で行い、`CB_COND_BINOP` を呼ばない（object_memory_plan.md 3-24 の ⅹⅹ・`text_cmp.rs`）: 仮引数・
 /// `list[str]` の要素・文字・リテラルの辺を `@_ar_bytes_eq` / `@_ar_bytes_cmp` / `@_ar_bytes_find` で。ループの外で 1 回だけ比べる仮引数と、
-/// 容器の `in` のキーにしか使わない仮引数は、置き場にしても呼ぶ回数が減らないので今までどおり（ハンドルで比べる）。文字列のリテラルの腕
+/// 容器の `in` のキーにしか使わない仮引数は、領域にしても呼ぶ回数が減らないので今までどおり（ハンドルで比べる）。文字列のリテラルの腕
 /// だけの `match` も中身で比べる（3-24 の ⅹⅹⅰ）。
 #[test]
 fn text_comparisons_read_the_contents() {
@@ -5210,9 +5210,9 @@ fn tag(let s: str) -> int:
     }
 }
 
-/// 連結の葉の `str * int` / `int * str` は、結果を一時の置き場へ書き（`@_ar_str_repeat_into`）、連結へ置き場のポインタで渡す
+/// 連結の葉の `str * int` / `int * str` は、結果を一時領域へ書き（`@_ar_str_repeat_into`）、連結へ領域のポインタで渡す
 /// （object_memory_plan.md 3-24 の ⅹⅹⅱ・`text_repeat.rs`）。連結はハンドルの部分を持たないので `@_ar_concat_into`。汎用の演算（`CB_BINOP`）と
-/// ハンドルを置き場へ書くコールバック（`CB_STR_CONCAT_INTO_H`）は、結果が大きすぎるときの道の 1 箇所ずつ。
+/// ハンドルを領域へ書くコールバック（`CB_STR_CONCAT_INTO_H`）は、結果が大きすぎるときの道の 1 箇所ずつ。
 #[test]
 fn text_repeats_in_concatenations_write_into_temp_slots() {
     let src = "\
@@ -5243,7 +5243,7 @@ fn framed(let s: str, let k: int) -> str:
     }
 }
 
-/// 値として使う `k in 容器`（`k` は生の整数）は、条件の中と同じくキーを箱に入れずに `CB_CONTAINS_KEY` へ渡す（object_memory_plan.md 3-24 の
+/// 値として使う `k in 容器`（`k` は生の整数）は、条件の中と同じくキーをボックスに入れずに `CB_CONTAINS_KEY` へ渡す（object_memory_plan.md 3-24 の
 /// ⅹⅹⅲ）。`CB_MAKE_INT` も `CB_COND_BINOP` も呼ばない。
 #[test]
 fn integer_keys_in_values_are_not_boxed() {
@@ -5303,9 +5303,9 @@ fn count(mut c: Counter) -> int:
     assert!(count.lines().any(|l| l.ends_with(&len_gep)), "{count}");
 }
 
-/// 札つきの欄（`Any`・Union のフィールド）へ数・真偽値・`None` を書くと、ブロックの欄へ札と中身を書き、前の値がポインタか箱なら
+/// タグ付きのスロット（`Any`・Union のフィールド）へ数・真偽値・`None` を書くと、ブロックのスロットへタグと中身を書き、前の値がポインタかボックスなら
 /// `@_ar_tagged_drop` で捨てる（object_memory_plan.md 3-21 の ⅷ・3-22 の ⅳ）。5 つの書き込みがどれもポインタの道を持つ。
-/// `@_ar_tagged_drop` は `str` とインスタンスを機械語で手放し、ほかの札だけ実行時の表の `CB_DROP_TAGGED` へ回る。
+/// `@_ar_tagged_drop` は `str` とインスタンスを機械語で手放し、ほかのタグだけ実行時の表の `CB_DROP_TAGGED` へ回る。
 #[test]
 fn numbers_are_written_into_tagged_fields_by_address() {
     let src = "\
@@ -5332,7 +5332,7 @@ fn put(mut s: Slot, let k: int) -> None:
     let drops = body.iter().filter(|l| l.trim_start().starts_with("call void @_ar_tagged_drop(i64 ")).count();
     assert_eq!(drops, 5, "{}", body.join("\n"));
     assert!(!body.iter().any(|l| l.ends_with(&drop_gep)), "{}", body.join("\n"));
-    // 手放す関数: `str` は箱、インスタンスはブロックの参照を手放し、ほかは表（関数の中で 1 箇所）
+    // 手放す関数: `str` はボックス、インスタンスはブロックの参照を手放し、ほかは表（関数の中で 1 箇所）
     let hs = ir.find("define internal void @_ar_tagged_drop(i64 %t, i64 %b)").unwrap_or_else(|| panic!("{ir}"));
     let helper: Vec<&str> = ir[hs..].lines().take_while(|l| *l != "}").collect();
     let ht = helper.join("\n");
@@ -5348,8 +5348,8 @@ fn put(mut s: Slot, let k: int) -> None:
     }
 }
 
-/// 札つきの欄へ作りたてのインスタンスと連結の `str` をポインタのまま移す（object_memory_plan.md 3-21 の ⅸ・`tagged_stores.rs`）: 生成は
-/// アリーナに積まず（`@_ar_inst_new`・もとは `CB_ALLOC_INSTANCE_DESC`）、連結は一時の置き場へ（`CB_STR_CONCAT_INTO`）。札 `INST` と `STR` を書き、前の値は
+/// タグ付きのスロットへ作りたてのインスタンスと連結の `str` をポインタのまま移す（object_memory_plan.md 3-21 の ⅸ・`tagged_stores.rs`）: 生成は
+/// アリーナに積まず（`@_ar_inst_new`・もとは `CB_ALLOC_INSTANCE_DESC`）、連結は一時領域へ（`CB_STR_CONCAT_INTO`）。タグ `INST` と `STR` を書き、前の値は
 /// `@_ar_tagged_drop` で捨て（3-22 の ⅳ）、今までの格納（`CB_ASSIGN_ATTR_FRESH`）は外れた道だけ（各 1 箇所）。
 #[test]
 fn objects_are_moved_into_tagged_fields_by_address() {
@@ -5386,9 +5386,9 @@ fn link(mut n: Node, let k: int) -> None:
     }
 }
 
-/// 文字列のリテラルを `str` の置き場・`str` の欄・札つきの欄へ、`@_ar_str_lit_into` で書く（object_memory_plan.md 3-21 の ⅹ・3-22 の ⅴ:
-/// exe の確保の関数で箱を作って中身を写し、前の値を手放す。確保の関数が空なら実行時の表の `CB_STR_LIT_INTO`）:
-/// 速い道はリテラルのハンドル（`CB_MAKE_STR_IC`）も連結（`CB_STR_CONCAT_INTO`）も作らない。`CB_MAKE_STR_IC` は `str` の欄の外れた道だけ（札つきの欄の外れた道は置き場をアリーナへ移す）。
+/// 文字列のリテラルを `str` の領域・`str` のスロット・タグ付きのスロットへ、`@_ar_str_lit_into` で書く（object_memory_plan.md 3-21 の ⅹ・3-22 の ⅴ:
+/// exe の確保の関数でボックスを作って中身を写し、前の値を手放す。確保の関数が空なら実行時の表の `CB_STR_LIT_INTO`）:
+/// 速い道はリテラルのハンドル（`CB_MAKE_STR_IC`）も連結（`CB_STR_CONCAT_INTO`）も作らない。`CB_MAKE_STR_IC` は `str` のスロットの外れた道だけ（タグ付きのスロットの外れた道は領域をアリーナへ移す）。
 #[test]
 fn string_literals_are_written_into_slots_and_fields_by_address() {
     let src = "\
@@ -5408,14 +5408,14 @@ fn put(mut m: Machine) -> str:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    // 本体は `str` を呼ぶ側の置き場へ書く変種（3-13 の ⅲ・`@put_str`）
+    // 本体は `str` を呼ぶ側の領域へ書く変種（3-13 の ⅲ・`@put_str`）
     let start = ir.find("@put_str(i64").and_then(|i| ir[..i].rfind("define ")).unwrap_or_else(|| panic!("{ir}"));
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let calls = |cb: usize| body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
     let text = body.join("\n");
     assert_eq!(text.matches("call void @_ar_str_lit_into(").count(), 3, "{text}");
     assert_eq!(calls(super::CB_MAKE_STR_IC), 1, "{text}");
-    // `s += "c"` の連結と、`return s` で呼ぶ側の置き場へ写す所だけ
+    // `s += "c"` の連結と、`return s` で呼ぶ側の領域へ写す所だけ
     assert_eq!(text.matches("call void @_ar_concat_into(").count(), 2, "{text}");
     // 書く関数: 確保して頭と中身を書き、前の値を手放す。表を引くのは確保の関数が空か確保できなかったときの 1 箇所
     let hs = ir.find("define internal void @_ar_str_lit_into(").unwrap_or_else(|| panic!("{ir}"));
@@ -5428,7 +5428,7 @@ fn put(mut m: Machine) -> str:
     assert_eq!(ir.matches("declare void @llvm.memcpy.p0.p0.i64(").count(), 1, "{ir}");
 }
 
-/// 連結の部分にある、置き場へ書く `str` の関数の呼び出しは、一時の置き場へ書かせて欄のポインタ（部分の種類 4）として渡す（object_memory_plan.md
+/// 連結の部分にある、領域へ書く `str` の関数の呼び出しは、一時領域へ書かせてスロットのポインタ（部分の種類 4）として渡す（object_memory_plan.md
 /// 3-24 の ⅹⅷ）: 速い道は `@word_str` と `@_ar_concat_into` だけで、結果をアリーナへ移す包み（`@word_impl` の `CB_STR_SLOT_GIVE`）を呼ばない。
 /// 連結のコールバック（`CB_STR_CONCAT_INTO_H`）は書かなかったとき（誤りで抜けた）の道の 1 箇所だけ。
 #[test]
@@ -5456,11 +5456,11 @@ fn bang_all(let n: int) -> str:
     assert!(!text.contains("@word_impl("), "{text}");
     assert_eq!(calls(super::CB_STR_CONCAT_INTO_H), 1, "{text}");
     assert_eq!(calls(super::CB_STR_SLOT_GIVE), 0, "{text}");
-    // 部分の種類 4（置き場が空なら 0）
+    // 部分の種類 4（領域が空なら 0）
     assert!(text.contains("i64 0, i64 4"), "{text}");
 }
 
-/// 生成の初期化で、札つきの欄へ数・真偽値（比較の結果の `i1` を含む）・`None`・連結の `str`・作りたての子を、`str` の欄へリテラルを
+/// 生成の初期化で、タグ付きのスロットへ数・真偽値（比較の結果の `i1` を含む）・`None`・連結の `str`・作りたての子を、`str` のスロットへリテラルを
 /// ポインタで書く（object_memory_plan.md 3-21 の ⅺ）。どの引数も `CB_INIT_SLOTS(_AT)` へ回さず、リテラルはハンドルを作らない。
 #[test]
 fn constructions_write_tagged_slots_by_address() {
@@ -5492,13 +5492,13 @@ fn make(let i: int) -> int:
     assert_eq!(calls(super::CB_INIT_SLOTS) + calls(super::CB_INIT_SLOTS_AT), 0, "{text}");
     assert_eq!(calls(super::CB_MAKE_STR_IC), 0, "{text}");
     assert_eq!(text.matches("call void @_ar_str_lit_into(").count(), 1, "{text}");
-    // 比較の結果（`i1`）を札 `BOOL` の中身へ
+    // 比較の結果（`i1`）をタグ `BOOL` の中身へ
     assert!(text.contains("zext i1"), "{text}");
 }
 
-/// 札つきの欄へ、数・真偽値・`None`・リテラルの `str` だけの `list` / タプル / `dict` のリテラルを、実行時の表の `CB_TAGGED_OF` で作って
-/// ポインタで置く（object_memory_plan.md 3-21 の ⅻ）。リテラルの `str` は `CB_STR_LIT_INTO` で一時の置き場へ置いて渡す。宣言の型が受けない
-/// 欄（`Union[list[int], None]` へ `list[float]`）と、部分にほかの値を持つ容器は今までの道。
+/// タグ付きのエントリへ、数・真偽値・`None`・リテラルの `str` だけの `list` / タプル / `dict` のリテラルを、実行時の表の `CB_TAGGED_OF` で作って
+/// ポインタで置く（object_memory_plan.md 3-21 の ⅻ）。リテラルの `str` は `CB_STR_LIT_INTO` で一時領域へ置いて渡す。宣言の型が受けない
+/// スロット（`Union[list[int], None]` へ `list[float]`）と、部分にほかの値を持つ容器は今までの道。
 #[test]
 fn container_literals_are_put_into_tagged_slots_by_runtime() {
     let src = "\
@@ -5530,14 +5530,14 @@ fn put(mut b: Bag, let i: int, let s: str) -> None:
     assert_eq!(calls(super::CB_TAGGED_OF), 3, "{text}");
     assert_eq!(text.matches("call ptr @_ar_list_new(i64 2, i64 ").count(), 2, "{text}");
     assert!(text.contains(&format!("store i64 {}, ptr %_tpo", crate::interpreter::value::tagged_tag::LIST)), "{text}");
-    // `"k"`・`"p"`・`"t"` は置き場へ。外れた道のハンドルの `str` は `CB_MAKE_STR_IC`
+    // `"k"`・`"p"`・`"t"` は領域へ。外れた道のハンドルの `str` は `CB_MAKE_STR_IC`
     assert_eq!(text.matches("call void @_ar_str_lit_into(").count(), 3, "{text}");
     // 外れた道の今までの格納（5 つ）と `[s]` の格納
     assert_eq!(calls(super::CB_ASSIGN_ATTR_FRESH), 6, "{text}");
 }
 
 /// 部分にハンドルの無い連結（`s += "#" + str(i)`）は、モジュールの中の `@_ar_concat_into` が自分で長さを数えて書く（object_memory_plan.md
-/// 3-22 の ⅰ）。その関数が引く実行時の表の欄は、確保（`CB_TEXT_ALLOC`）・参照の数の遅い道・タスクの数と、扱わない形の連結
+/// 3-22 の ⅰ）。その関数が引く実行時の表のエントリは、確保（`CB_TEXT_ALLOC`）・参照の数の遅い道・タスクの数と、扱わない形の連結
 /// （`CB_STR_CONCAT_INTO`）だけ。連結の無いモジュールは関数を持たない。
 #[test]
 fn concatenations_into_slots_are_machine_code() {
@@ -5561,8 +5561,8 @@ fn build(let n: int) -> str:
     let helper: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let mut fields: Vec<usize> = helper.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
     fields.sort_unstable();
-    // 誤りの印は `@_pf_get` が引く（この関数の中には無い）
-    // タスクの数は `ar_init_runtime` が写したポインタから読む（3-22 の ⅱ）。箱の確保と最後の参照の解放は `@_ar_text_new` /
+    // 誤りのフラグは `@_pf_get` が引く（この関数の中には無い）
+    // タスクの数は `ar_init_runtime` が写したポインタから読む（3-22 の ⅱ）。ボックスの確保と最後の参照の解放は `@_ar_text_new` /
     // `@_ar_text_drop`（3-23 の ⅰ）
     let mut want = vec![super::CB_OBJ_RC_SLOW, super::CB_STR_CONCAT_INTO];
     want.sort_unstable();
@@ -5579,7 +5579,7 @@ fn build(let n: int) -> str:
     assert!(!plain.contains("@_ar_concat_into") && !plain.contains("@llvm.memcpy"), "{plain}");
 }
 
-/// `str` の箱は、生成コードが `ar_init_runtime` の写した exe の確保・解放の関数（`@_rt_malloc` / `@_rt_free`）を直接呼んで作り・放す。
+/// `str` のボックスは、生成コードが `ar_init_runtime` の写した exe の確保・解放の関数（`@_rt_malloc` / `@_rt_free`）を直接呼んで作り・放す。
 /// 関数が空のビルドか、最後の参照でない（共有中など）ときだけ実行時の表（`CB_TEXT_ALLOC` / `CB_OBJ_RC_SLOW`）（object_memory_plan.md
 /// D-25・3-23 の ⅰ）。
 #[test]
@@ -5609,7 +5609,7 @@ fn tag(let n: int) -> int:
     assert!(drop.iter().any(|l| l.contains("load ptr, ptr @_rt_free")), "{drop:?}");
     let fields: Vec<usize> = drop.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
     assert_eq!(fields, vec![super::CB_OBJ_RC_SLOW], "{drop:?}");
-    // 本体は `str` の箱を手放す遅い道で表を引かない
+    // 本体は `str` のボックスを手放す遅い道で表を引かない
     let body = helper("tag_impl");
     let rc_rows = body.iter().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, n)| n == Some(super::CB_OBJ_RC_SLOW))).count();
     assert_eq!(rc_rows, 0, "{}", body.join("\n"));
@@ -5617,7 +5617,7 @@ fn tag(let n: int) -> int:
 }
 
 /// 既定値の無いクラスの生成は、生成コードの `@_ar_inst_new` が exe の確保の関数（`@_rt_malloc`）を直接呼んで型記述子だけから作る
-/// （`InstanceData::new_from_desc` と同じブロック・接頭部は `prefix_layout` の位置）。表の欄 15 は関数が空か確保できないときだけ
+/// （`InstanceData::new_from_desc` と同じブロック・接頭部は `prefix_layout` の位置）。表のエントリ 15 は関数が空か確保できないときだけ
 /// （object_memory_plan.md D-25・3-23 の ⅱ）。
 #[test]
 fn instances_from_descriptors_use_the_exe_allocator() {
@@ -5637,7 +5637,7 @@ fn make(let k: int) -> float:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let site = ir.lines().find(|l| l.contains("call ptr @_ar_inst_new(")).unwrap_or_else(|| panic!("{ir}"));
-    // 型記述子・照合のセル・可変の印（欄 0 の `mut x`）・8 バイト単位の数・欄の数・bit の並び・flags・欄の並び
+    // 型記述子・照合のセル・可変のフラグ（スロット 0 の `mut x`）・8 バイト単位の数・スロットの数・bit の並び・flags・スロットの並び
     let words = block::HEAD_WORDS + 2;
     assert!(site.contains(&format!("i64 1, i64 {words}, i64 2, i64 1, i64 0, ptr @_cds")), "{site}");
     let mut lines = ir.lines().skip_while(|l| !l.starts_with("define internal ptr @_ar_inst_new("));
@@ -5652,8 +5652,8 @@ fn make(let k: int) -> float:
     assert!(text.contains(&format!("ptr %pre, i64 {}", prefix_layout::BYTES)), "{text}");
 }
 
-/// インスタンスの最後の参照は、生成コードの `@_ar_inst_drop` が欄の子（`str`・インスタンス・札つきの欄）を手放してから exe の解放の関数
-/// （`@_rt_free`）で放す。放せない形（接頭部のクラスを持つ・`list` の欄など）だけ実行時の表の `CB_OBJ_RC_SLOW`（object_memory_plan.md
+/// インスタンスの最後の参照は、生成コードの `@_ar_inst_drop` がスロットの子（`str`・インスタンス・タグ付きのスロット）を手放してから exe の解放の関数
+/// （`@_rt_free`）で放す。放せない形（接頭部のクラスを持つ・`list` のエントリなど）だけ実行時の表の `CB_OBJ_RC_SLOW`（object_memory_plan.md
 /// D-25・3-23 の ⅲ）。子を手放す `@_ar_inst_release` / `@_ar_text_release` と `@_ar_text_drop`、`list` / `dict` の子を手放す
 /// `@_ar_list_release` / `@_ar_dict_release` と `@_ar_list_drop`（3-23 の ⅳ）も定義する。
 #[test]
@@ -5691,7 +5691,7 @@ fn churn(let n: int) -> int:
     let drop = helper("_ar_inst_drop");
     let text = drop.join("\n");
     assert!(text.contains("load ptr, ptr @_rt_free") && text.contains("call void %f(ptr %base)"), "{text}");
-    // 表を引くのは、親を放せないとき（`CB_OBJ_RC_SLOW`）と箱の札の子（`CB_DROP_TAGGED`・3-23 の ⅳ）だけ
+    // 表を引くのは、親を放せないとき（`CB_OBJ_RC_SLOW`）とボックスのタグの子（`CB_DROP_TAGGED`・3-23 の ⅳ）だけ
     let fields: Vec<usize> = drop.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
     assert_eq!(fields, vec![super::CB_DROP_TAGGED, super::CB_OBJ_RC_SLOW], "{text}");
     assert!(text.contains("call void @_ar_list_release(ptr %r_l)") && text.contains("call void @_ar_dict_release(ptr %r_d)"), "{text}");
@@ -5706,8 +5706,8 @@ fn churn(let n: int) -> int:
     assert_eq!(list_fields, vec![super::CB_OBJ_RC_SLOW], "{list}");
 }
 
-/// 実行時の表のデータの欄（タスクの数・`__copy__` の印・private / protected の印）は、`ar_init_runtime` が 1 度だけ表から大域へ写し、
-/// 本体はその大域から読む（object_memory_plan.md 3-22 の ⅱ）。写す行の欄の番号は `RT_DATA_GLOBALS` と同じ。
+/// 実行時の表のデータのエントリ（タスクの数・`__copy__` のフラグ・private / protected のフラグ）は、`ar_init_runtime` が 1 度だけ表から大域へ写し、
+/// 本体はその大域から読む（object_memory_plan.md 3-22 の ⅱ）。写す行のスロットの番号は `RT_DATA_GLOBALS` と同じ。
 #[test]
 fn data_fields_are_copied_at_init() {
     let header = super::module_header();

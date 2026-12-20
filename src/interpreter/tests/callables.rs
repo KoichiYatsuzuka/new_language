@@ -405,8 +405,8 @@ fn test_deep_clone_does_not_share_fn_body_rc() {
     assert!(!crate::interpreter::PtRef::ptr_eq(a, b), "deep_clone returned the same FnValue");
 }
 
-/// 関数の値の `deep_clone` は、本体の中の**文字列リテラル**の箱（`SharedText`）も作り直す（ffi_value_exchange_plan.md 7-21）。
-/// ⚠ 以前は本体の `Rc<[Stmt]>` だけを作り直し、中のリテラルの箱（#15）を共有したまま非同期タスクへ送っていた。
+/// 関数の値の `deep_clone` は、本体の中の**文字列リテラル**のボックス（`SharedText`）も作り直す（ffi_value_exchange_plan.md 7-21）。
+/// ⚠ 以前は本体の `Rc<[Stmt]>` だけを作り直し、中のリテラルのボックス（#15）を共有したまま非同期タスクへ送っていた。
 #[test]
 fn test_deep_clone_does_not_share_string_literal_rc() {
     use crate::shared_text::SharedText;
@@ -425,8 +425,8 @@ fn test_deep_clone_does_not_share_string_literal_rc() {
     assert!(!SharedText::ptr_eq(&a, &b) && SharedText::ref_count(&b) == 2, "deep_clone shared the string literal");
 }
 
-/// クラスの `deep_clone`（非同期タスクへ送るクラス・インスタンスの写し）は、`raw_layout` と `field_checks` の中の `Rc` を
-/// 共有しない（ffi_value_exchange_plan.md 7-26）。⚠ 以前は両方とも `Rc` を clone していた（ワーカーが写しを捨てるときに
+/// クラスの `deep_clone`（非同期タスクへ送るクラス・インスタンスのコピー）は、`raw_layout` と `field_checks` の中の `Rc` を
+/// 共有しない（ffi_value_exchange_plan.md 7-26）。⚠ 以前は両方とも `Rc` を clone していた（ワーカーがコピーを捨てるときに
 /// 別のスレッドから同じ参照カウントを減らす）。
 #[test]
 fn test_class_deep_clone_does_not_share_rc() {

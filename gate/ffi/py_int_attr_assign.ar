@@ -5,7 +5,7 @@
 # その型で静的に検査する（誤りの形は py_int_attr_assign_error.ar）。
 # ⚠ 以前は CPython の物への代入に腕が無く `cannot set attribute on non-instance`、モジュールの大域は
 #   「`mut` のモジュールの変数だけ代入できる」の TypeError だった。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_attr_assign.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_int_attr_assign.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

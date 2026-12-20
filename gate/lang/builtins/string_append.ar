@@ -1,5 +1,5 @@
 # string_append.ar — 文字列の書き足し（VM・speed_plan.md 2-32）
-# `s + x` は `s` の箱の余白へ書き足す。同じ箱を指すほかの変数・要素・フィールド・鍵の中身は変わらない。
+# `s + x` は `s` のボックスの余白へ書き足す。同じボックスを指すほかの変数・要素・フィールド・鍵の中身は変わらない。
 # コンパイル済みの側は gate/ffi/native_string_append.ar（同じ関数）。
 from ...lib.check import check_eq, check
 
@@ -118,7 +118,7 @@ let long = long_text(50000)
 check_eq(long[0], 150000, "the length of a long text")
 check(long[1] == long[2] and long[1] == 225000, "the digits of a long text")
 
-# 束縛メソッドの受け手: 同じ箱を指す長さの違う文字列は別の受け手
+# 束縛メソッドの受け手: 同じボックスを指す長さの違う文字列は別の受け手
 mut grown = "ab"
 grown += "c"
 let upper_before = grown.upper

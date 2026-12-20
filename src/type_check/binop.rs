@@ -638,7 +638,7 @@ impl TypeChecker {
         span: Option<Span>,
     ) {
         // 右辺の `uint` は `int` にしてから使う（open_bugs.md #1）。⚠ 左辺の変数（`u += 1`）は呼ぶ側（`Stmt::CompoundAssign`）が
-        // 文に印を付けて `int` にして渡す。属性・添字の左辺（`c.u += 1`）は `uint` のまま届き、下の検査 1 が誤りにする
+        // 文にフラグを付けて `int` にして渡す。属性・添字の左辺（`c.u += 1`）は `uint` のまま届き、下の検査 1 が誤りにする
         let rt = &match value {
             Some(v) => self.uint_operand(op, v, rt.clone()),
             None => rt.clone(),

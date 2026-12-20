@@ -29,7 +29,7 @@
 # ここで落ちる。結果型が `Bool` 固定のままなら通ってしまっていた。
 #
 # 弾かれる例は condition_must_be_bool_error.ar
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/condition_must_be_bool.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/condition_must_be_bool.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

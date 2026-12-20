@@ -1,5 +1,5 @@
 # async_string_append.ar — 非同期タスクの中と、タスクが走っている間の文字列の書き足し（speed_plan.md 2-32）
-# 箱の余白は、走っているタスクがあれば使わない（使わなくても結果は同じ）。
+# ボックスの余白は、走っているタスクがあれば使わない（使わなくても結果は同じ）。
 from ..lib.check import check_eq
 
 fn grow(let start: str, let piece: str, let n: int) -> str:

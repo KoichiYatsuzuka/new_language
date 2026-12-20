@@ -17,7 +17,7 @@
 # 期待されるエラー:
 #   MetaError: while expanding 'first_field': `.fields` needs a class or trait,
 #              but 'helper' is a meta_function
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_projection_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/metafn_projection_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 # expect-file: expand MetaError "MetaError: while expanding 'first_field': `.fields` needs a"
 

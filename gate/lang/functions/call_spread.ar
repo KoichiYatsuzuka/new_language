@@ -12,7 +12,7 @@
 # ⚠ **VM に新しい op は足していない**。展開元を番兵名（`"*"` / `"**"`）の名前付き引数として
 #   運び、束縛の直前に `expand_spread_args` が広げる。展開の規則はツリーウォークと
 #   共有（`expand_spread_into` が唯一の実装）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/call_spread.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/call_spread.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

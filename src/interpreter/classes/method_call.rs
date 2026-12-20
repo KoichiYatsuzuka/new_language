@@ -402,7 +402,7 @@ impl Interpreter {
                     return Ok(Value::None);
                 }
                 // `g.__iter__()` — ジェネレータは自分自身を返す（タスク 1-4・CPython の `PyObject_SelfIter`）。
-                // ⚠ 写しを作らない。返した値で進めると元のジェネレータも進む（`iter(g) is g`）。
+                // ⚠ コピーを作らない。返した値で進めると元のジェネレータも進む（`iter(g) is g`）。
                 if method_name == "__iter__" {
                     Self::expect_no_args_evaled(&evaled, "Generator", "__iter__")?;
                     return Ok(obj.clone());

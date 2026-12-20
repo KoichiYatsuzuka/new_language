@@ -28,7 +28,7 @@ class Widths:
     mut h: float32
     mut i: float
 
-# `__init__` の中の最初の書き込み（まだ初期化の印が無い）。書くのはコンパイル済みの補助関数
+# `__init__` の中の最初の書き込み（まだ初期化のフラグが無い）。書くのはコンパイル済みの補助関数
 class Late:
     mut x: float
     mut n: int
@@ -84,7 +84,7 @@ fn late_sum(let v: float) -> float:
     mut t = Late(v)
     return t.x + float(t.n)
 
-# 書いた後で不変にした写しは変わらない（`let` の束縛は複製して凍らせる）
+# 書いた後で不変にしたコピーは変わらない（`let` の束縛は複製して凍らせる）
 fn frozen_copy(mut p: P) -> float:
     let q = p
     p.x = 100.0

@@ -101,7 +101,7 @@ f"{name!r:>10}|{x=}|{x:{width}.{prec}f}"
 | `%c` | 整数の文字（`"%c" % 65` は `A`） |
 | `%%` | `%` そのもの |
 
-- 指定子の前に、旗（`-` 左寄せ・`0` 0 埋め・`+` 符号・空白・`#`）、幅（`%6s`）、精度（`%.2f`・`%s` / `%r` では文字の数）を置けます。
+- 指定子の前に、フラグ（`-` 左寄せ・`0` 0 埋め・`+` 符号・空白・`#`）、幅（`%6s`）、精度（`%.2f`・`%s` / `%r` では文字の数）を置けます。
 - 値が足りなければ `TypeError: not enough arguments for format string`。
 - ⚠ CPython と違う所: 値が余っても誤りになりません（`"%d" % (1, 2)` は `1`。CPython は `TypeError: not all arguments
   converted during string formatting`）。辞書で名前を指す `%(name)s` はありません（`unsupported format character '('`）。
@@ -143,7 +143,7 @@ let empty: list[int] = []    # 空リストは型アノテーション必須
 
 | メソッド | 働き | 静的な型 |
 |---|---|---|
-| `keys()` / `values()` / `items()` | キー・値・`(キー, 値)` の組のリスト（その時点の写し） | `list[K]` / `list[V]` / `list[tuple[K, V]]` |
+| `keys()` / `values()` / `items()` | キー・値・`(キー, 値)` の組のリスト（その時点のコピー） | `list[K]` / `list[V]` / `list[tuple[K, V]]` |
 | `get(k, default=None)` | 値。無ければ `default` | `Option[V]`（既定値が `V` なら `V`） |
 | `pop(k[, default])` | 取り除いて値。無ければ `default`、それも無ければ `KeyError` | `V` |
 | `setdefault(k, default=None)` | あれば値、無ければ `default` を入れて（入れた後の）値 | `Option[V]` / `V` |
@@ -153,7 +153,7 @@ let empty: list[int] = []    # 空リストは型アノテーション必須
 
 - 書き換えるメソッド（`pop` / `popitem` / `setdefault` / `update` / `clear`）は `let` の辞書には呼べません（静的な誤り）。
 - 型つきの辞書（`dict[str, int]`）へ入れる `update` / `setdefault` は `d[k] = v` と同じく型を確かめます。
-- ⚠ `copy()` は深い写しです（`mut e = d` と同じ。CPython は浅い写し）。⚠ Arrow のソースに `del d[k]` はありません（`d.pop(k)` を使う。Python のモジュールの `del d[k]` は消せる・
+- ⚠ `copy()` はディープコピーです（`mut e = d` と同じ。CPython は浅いコピー）。⚠ Arrow のソースに `del d[k]` はありません（`d.pop(k)` を使う。Python のモジュールの `del d[k]` は消せる・
   [09_imports.md](09_imports.md) の「`del`」）。
 
 ### セット

@@ -11,7 +11,7 @@
 #     name 'wrapper' is not defined
 #     type 'visibility_modules.core.Item' belongs to module 'visibility_modules.core',
 #       which is not imported here; import it to use its types
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/import_visibility_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/import_visibility_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import visibility_modules.wrapper as w

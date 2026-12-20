@@ -1,4 +1,4 @@
-# native_loop_copies_module.ar — 積む関数のループの中の `let` 仮引数の写しは、周の戻り口の巻き戻しに任せる（object_memory_plan.md 3-14 の ⅷ）
+# native_loop_copies_module.ar — 積む関数のループの中の `let` 仮引数のコピーは、周の戻り口の巻き戻しに任せる（object_memory_plan.md 3-14 の ⅷ）
 # gate/ffi/native_loop_copies.ar が読む。どの関数も `list` を返す（ハンドルで返すので積む関数）。写した周だけ巻き戻し、読むだけの関数へ渡した周は巻き戻さない
 
 class Box:
@@ -25,7 +25,7 @@ fn total(let xs: list[int]) -> int:
         t += x
     return t
 
-# 文字列を作って数を返す関数（`list` の写しを受ける）
+# 文字列を作って数を返す関数（`list` のコピーを受ける）
 fn width(let xs: list[int]) -> int:
     return len(str(len(xs)) + "#")
 

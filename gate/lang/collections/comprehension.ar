@@ -16,7 +16,7 @@
 # ⚠ 要素型は付けない（`list[Any]`）。`->list[T]` にすると `loop_yield` の実行時型検査（#35）が
 #   走ってしまい、内包表記だけ他と違う厳しさになるため。
 # ⚠ **辞書内包 `{k: v for ...}` は未対応**（明示エラー）。`comprehension_error.ar` を参照。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/collections/comprehension.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/collections/comprehension.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

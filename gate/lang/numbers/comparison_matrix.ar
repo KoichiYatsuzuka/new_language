@@ -12,7 +12,7 @@
 # 各ブロックの 3 行目（等しい値）はどれも `False False True True` になるはず。
 #
 # 検証: .\compare_vm_modes.ps1 -Filter comparison_matrix
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/comparison_matrix.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/comparison_matrix.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

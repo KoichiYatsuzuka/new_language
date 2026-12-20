@@ -518,7 +518,7 @@ fn compile_fn_inner(
     }
     let n_cells = cells.len();
 
-    // セルへ昇格した**パラメータ**の (slot, cell index)。関数入口の写しに使う（B3）。
+    // セルへ昇格した**パラメータ**の (slot, cell index)。関数入口のコピーに使う（B3）。
     // ⚠ `c` を作る前に集めておく（あとで `c.emit` しながら `c.cell_by_slot` を
     //    借りることはできない）。slot 昇順なので採番は決定的。
     let param_cells: Vec<(u16, u16)> = (0..n_params as u16)

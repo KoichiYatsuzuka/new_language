@@ -403,7 +403,7 @@ impl Interpreter {
     /// - `None` 値: `type_name == "None"` の場合のみ `true`。
     pub(crate) fn value_is_type(&self, val: &Value, type_name: &str) -> bool {
         // ⚠⚠ 組み込み型名は**唯一の表**で判定する（タスク 6.1）。以前はここに 2 本目の
-        //    写しがあり、`uint`（`Value::UInt` だけを要求）・`function`（`JsProcFn` を
+        //    コピーがあり、`uint`（`Value::UInt` だけを要求）・`function`（`JsProcFn` を
         //    含まない）・`fixed_list` / `list_like` の扱いが `value_matches_type_ann` と
         //    食い違っていた。
         // ⚠ protocol 名がプリミティブ名と衝突することは無い（大文字始まり）ので順序は自由だが、

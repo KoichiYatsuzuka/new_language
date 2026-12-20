@@ -1,7 +1,7 @@
 use super::*;
 
 /// 持ち主が値を置き換える連結（`s += x`）で、伸ばしてよいとき（タスクが走っていない）の `t + s`。⚠ `join_as` / `push_replacing` はほかの
-/// テストが走らせる非同期タスクの間は伸ばさないので、箱を伸ばすかを確かめるテストは条件を自分で渡す。
+/// テストが走らせる非同期タスクの間は伸ばさないので、ボックスを伸ばすかを確かめるテストは条件を自分で渡す。
 fn replace_add(t: &SharedText, s: &str) -> SharedText {
     SharedText::join_sharing(true, Some(t), s.len(), |w| w.push(s))
 }
@@ -11,7 +11,7 @@ fn add(t: &SharedText, s: &str) -> SharedText {
     SharedText::join_sharing(false, Some(t), s.len(), |w| w.push(s))
 }
 
-/// 置き換えでない連結は新しい箱に作り、元の値も別名もそのまま（D-11: 箱の長さは値の長さなので、ほかの値が見る箱は伸ばさない）。
+/// 置き換えでない連結は新しいボックスに作り、元の値も別名もそのまま（D-11: ボックスの長さは値の長さなので、ほかの値が見るボックスは伸ばさない）。
 #[test]
 fn joins_make_new_buffers() {
     let long = ["x".repeat(47), "x".repeat(48), "x".repeat(111), "x".repeat(5000)];
@@ -35,7 +35,7 @@ fn joins_make_new_buffers() {
     }
 }
 
-/// 持ち主が 1 つずつ足して置き換えると、箱を伸ばす（箱を作り直す回数は少なく、写す長さの合計が長さに比例する）。
+/// 持ち主が 1 つずつ足して置き換えると、ボックスを伸ばす（ボックスを作り直す回数は少なく、写す長さの合計が長さに比例する）。
 #[test]
 fn replacing_grows_the_buffer() {
     let mut s = SharedText::from("");
@@ -55,7 +55,7 @@ fn replacing_grows_the_buffer() {
     assert!(buffers < 45 && copied < 8 * s.len(), "{buffers} buffers, {copied} bytes copied");
 }
 
-/// その場の置き換え（VM の `s += x`）: 箱を指す値が 1 つなら箱を伸ばし、別名があれば新しい箱に替えて別名はそのまま。
+/// その場の置き換え（VM の `s += x`）: ボックスを指す値が 1 つならボックスを伸ばし、別名があれば新しいボックスに替えて別名はそのまま。
 #[test]
 fn push_replacing_grows_only_an_unshared_buffer() {
     let mut s = replace_add(&SharedText::from("ab"), "c");
@@ -67,7 +67,7 @@ fn push_replacing_grows_only_an_unshared_buffer() {
     assert!(&*s == "abcdé" && s.head != first && &*alias == "abcd" && SharedText::ref_count(&alias) == 1);
 }
 
-/// 箱を指す値がほかにもあれば（別名・共有中の印）、置き換えでも伸ばさず、別名の値も箱の長さも変わらない。
+/// ボックスを指す値がほかにもあれば（別名・共有中のフラグ）、置き換えでも伸ばさず、別名の値もボックスの長さも変わらない。
 #[test]
 fn an_alias_keeps_the_buffer_as_it_is() {
     let a = replace_add(&SharedText::from("abc"), "d");
@@ -82,26 +82,26 @@ fn an_alias_keeps_the_buffer_as_it_is() {
     let c = replace_add(&a, "f");
     assert!(&*c == "abcdf" && c.head == a.head);
     drop(c);
-    // 共有中の印のある箱は伸ばさない（ほかのスレッドが見うる）
+    // 共有中のフラグのあるボックスは伸ばさない（ほかのスレッドが見うる）
     let t = replace_add(&SharedText::from("xy"), "z");
     t.mark_shared();
     let u = replace_add(&t, "!");
     assert!(&*u == "xyz!" && u.head != t.head && &*t == "xyz");
 }
 
-/// 同じ箱は同じ値（束縛メソッドの受け手の比較）。`From<&str>` はいつも新しい箱。
+/// 同じボックスは同じ値（束縛メソッドの受け手の比較）。`From<&str>` はいつも新しいボックス。
 #[test]
 fn one_buffer_is_one_object() {
     let a = replace_add(&SharedText::from("abc"), "d");
     assert!(a.identity_ptr() == a.clone().identity_ptr() && SharedText::ptr_eq(&a, &a.clone()));
     let b = add(&a, "e");
     assert!(a.identity_ptr() != b.identity_ptr() && !SharedText::ptr_eq(&a, &b));
-    // `From<&str>` はいつも新しい箱（スレッドへ送る値を作り直すのに使う）
+    // `From<&str>` はいつも新しいボックス（スレッドへ送る値を作り直すのに使う）
     let copy = SharedText::from(&*a);
     assert!(copy == a && copy.head != a.head && SharedText::ref_count(&a) == 1);
 }
 
-/// 走っているタスクがあれば、置き換える連結も箱を伸ばさない。⚠ 数が増えている間だけを確かめる（ほかのテストが数を変えても崩れない）。
+/// 走っているタスクがあれば、置き換える連結もボックスを伸ばさない。⚠ 数が増えている間だけを確かめる（ほかのテストが数を変えても崩れない）。
 #[test]
 fn replacing_does_not_grow_while_a_task_is_running() {
     use std::sync::atomic::Ordering;
@@ -118,7 +118,7 @@ fn replacing_does_not_grow_while_a_task_is_running() {
     assert!(&*c == "abcdf" && c.head != before, "push_replacing grew a buffer a task may read");
 }
 
-/// 途中でパニックしても、元の値も箱もそのまま使える。
+/// 途中でパニックしても、元の値もボックスもそのまま使える。
 #[test]
 fn a_panic_in_append_changes_nothing() {
     let a = replace_add(&SharedText::from("abc"), "d");
@@ -131,7 +131,7 @@ fn a_panic_in_append_changes_nothing() {
     assert_eq!(&*replace_add(&a, "yz"), "abcdyz");
 }
 
-/// `head` の無い連結は余白を作らない（その後の書き足しは新しい箱）。
+/// `head` の無い連結は余白を作らない（その後の書き足しは新しいボックス）。
 #[test]
 fn a_join_without_a_head_is_exact() {
     for grow in [true, false] {
@@ -142,7 +142,7 @@ fn a_join_without_a_head_is_exact() {
     assert_eq!(&*SharedText::join(None, 0, |_| {}), "");
 }
 
-/// 余白は箱の大きさの 1/4（小さければ 16 バイト）より少ない。
+/// 余白はボックスの大きさの 1/4（小さければ 16 バイト）より少ない。
 #[test]
 fn the_spare_room_is_bounded() {
     for len in (0..5000).chain([1 << 16, (1 << 20) + 1, (1 << 27) + 12345]) {
@@ -165,7 +165,7 @@ fn push_ascii_takes_only_ascii() {
     SharedText::build("é".len(), "é".len(), |w| w.push_ascii("é", u8::to_ascii_uppercase));
 }
 
-/// 共有中の印（object_memory_plan.md 2-7）: 立てた箱は 2 つのスレッドから同時に複製・解放しても数が合う。
+/// 共有中のフラグ（object_memory_plan.md 2-7）: 立てたボックスは 2 つのスレッドから同時に複製・解放しても数が合う。
 #[test]
 fn shared_text_counts_atomically_across_threads() {
     let t = SharedText::from("shared across threads");
@@ -173,7 +173,7 @@ fn shared_text_counts_atomically_across_threads() {
     assert!(SharedText::is_shared(&t));
     assert_eq!(SharedText::ref_count(&t), 1);
     struct SendPtr(*const SharedText);
-    // SAFETY: 印を立てた箱は原子的に数える（このテストが確かめること）。`t` は join まで生きている
+    // SAFETY: フラグを立てたボックスは原子的に数える（このテストが確かめること）。`t` は join まで生きている
     unsafe impl Send for SendPtr {}
     let handles: Vec<_> = (0..4)
         .map(|_| {

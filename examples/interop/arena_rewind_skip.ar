@@ -19,7 +19,7 @@ fn check_int(let label: str, let got: int, let want: int) -> None:
     check_str(label, str(got), str(want))
 
 # acc = twice 2450 + bump 2500 + tmp_int 1275 + len(str) 90 + noisy 2550。a.n は 100 回足して 100、pick(a, ..).bump(100) で 200。
-# b.x は reset で 0.0、pick(a, b, False) は b、keep(a) は写し（c.n を変えても a.n は 200 のまま）。
+# b.x は reset で 0.0、pick(a, b, False) は b、keep(a) はコピー（c.n を変えても a.n は 200 のまま）。
 # 終わりのループ: keep(a).n は 200〜204 で 1010、read_x(a) は 1.5 を 5 回で 7.5、a.n は 205。fib(15) = 610
 check_str("functions that push nothing and functions that do", m.run(50), "8865,205,0.0,0.0,-1,1010,7.5,610")
 check_int("an int function that pushes is rewound after each call", m.leak_int(30), 0)

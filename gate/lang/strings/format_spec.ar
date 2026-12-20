@@ -10,7 +10,7 @@
 #
 # ⚠ 以前は f-string の `:spec` / `!r` / `=` を**黙って捨てていた**（`f"{x:.2f}"` が `3.14159`）。
 #   `str.format` の `,` / `#` も捨て、`e` / `g` の綴りが違った（`%e` も `1.234568e4`）。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/basics/format_spec.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/basics/format_spec.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

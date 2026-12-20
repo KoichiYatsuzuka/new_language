@@ -37,7 +37,7 @@ class Body:
     mut name: str
     mut pos: V
 
-# 注釈の仮引数の受け手（ガードの要らない受け手）: 周ごとに結果を `let` / `mut` で受け、引数に渡し、欄へ入れる
+# 注釈の仮引数の受け手（ガードの要らない受け手）: 周ごとに結果を `let` / `mut` で受け、引数に渡し、スロットへ入れる
 fn step(mut b: Body, let v: V, let n: int) -> float:
     mut acc = 0.0
     mut i = 0

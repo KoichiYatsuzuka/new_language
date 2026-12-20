@@ -3,7 +3,7 @@
 # 対になる禁止の形: trait_protected_field_error.ar
 #
 # ⚠ 以前は trait の `protected:` のフィールドを、実装したクラスの外から `b.balance` で読み書きでき（型検査の表がクラスの
-#   宣言だけを見ていた）、`setattr(b, "balance", ..)` も通った（実行時の代入が素の名前で引き、`Account::balance` の印を
+#   宣言だけを見ていた）、`setattr(b, "balance", ..)` も通った（実行時の代入が素の名前で引き、`Account::balance` のフラグを
 #   見なかった）。trait の既定のメソッドと、実装したクラスのメソッドの中からは今も `self.balance` で読み書きできる。
 # 名前が文字列の `getattr` / `setattr` は、クラスの中からでも public のメンバーだけを見る（object_memory_plan.md 3-26・D-26）。
 

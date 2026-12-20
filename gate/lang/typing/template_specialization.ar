@@ -12,7 +12,7 @@
 # どの実体でも結果が正しいことを確認する。
 #
 # 検証: .\compare_vm_modes.ps1 -Filter template_specialization
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/template_specialization.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/template_specialization.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 

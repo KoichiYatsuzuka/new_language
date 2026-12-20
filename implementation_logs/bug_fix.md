@@ -770,7 +770,7 @@ golden も一致、`compare_import_paths` 13/13（埋め込み Python・C#・Nod
 - `GeneratorState` は「**既に手元にある値の列** ＋ **追加を生成する関数**」。
   ⭐ `zip`/`enumerate`、list/set/str/range のイテレータは `producer: None` のまま**無改造**
 - ジェネレータは**自前のバッファ**を持つ（共有スタックだと中断中に領域が再利用される）
-- 入れ子 `gen` は入れ子 `fn` と**同じ経路**（`ChunkFnDef` に `is_generator` の旗）。
+- 入れ子 `gen` は入れ子 `fn` と**同じ経路**（`ChunkFnDef` に `is_generator` のフラグ）。
   捕捉の集め方が完全に同じで、違うのは作る値だけだった
 
 ### ⚠ 実装中に踏んだもの（すべて事前に置いた網が捕まえた）
@@ -780,7 +780,7 @@ golden も一致、`compare_import_paths` 13/13（埋め込み Python・C#・Nod
 2. **ジェネレータ本体がデバッガの呼び出しスタックに乗っておらず step out が誤発火**。
    `dbg_generator` の golden が捕まえた。フレームを積んで**記録は byte-identical に復帰**
 3. **中断中のジェネレータの `deep_clone` が黙って「枯渇したもの」を作っていた**
-   （段階 C で自分が開けた穴）⇒ 印を付けて最初の取り出しで落とす
+   （段階 C で自分が開けた穴）⇒ フラグを付けて最初の取り出しで落とす
 4. **`GeneratorExit` を文字列で判定して `try/finally` 付きの close だけ漏れた**。
    再送出は `RAISE_SENTINEL` で来て実体は `current_exception` にある
 5. **終了時スイープの呼び出しを `#[cfg(feature = "prof")]` に入れてしまい既定ビルドで

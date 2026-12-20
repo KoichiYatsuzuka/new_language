@@ -8,7 +8,7 @@
 #   StaticTypeError  'z' is declared 'Tag' but initialized with 'namespace_modules.tags.Tag'
 #
 # ⚠ 以前は型検査がクラスを素の名前だけで集めていたので、3 つとも同じ `Tag` に見えて素通りしていた。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/module_types_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/basics/module_types_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 import namespace_modules.tags as t

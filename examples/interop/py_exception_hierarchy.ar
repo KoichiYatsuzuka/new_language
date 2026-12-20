@@ -3,7 +3,7 @@
 # Python のクラスは組み込みの例外を継承できる（class AppError(Exception) / class ConfigError(ValueError)）。
 # 継承は多段でも効く（MissingKey → ConfigError → ValueError → Exception）。Arrow 側の `except ValueError` も
 # Python で送出した派生の例外を捕まえる（CPython の `isinstance`・pandas_import_plan.md 2-1）。
-# ⚠ 捕まえた値は CPython の物（`as mut e` で受ける）。Arrow の例外の欄 `e.message` は無いので `str(e)` で読む。
+# ⚠ 捕まえた値は CPython の物（`as mut e` で受ける）。Arrow の例外のフィールド `e.message` は無いので `str(e)` で読む。
 
 import[py] test_modules.py_exception_hierarchy as p
 

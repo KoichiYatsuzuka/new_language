@@ -3,7 +3,7 @@
 # `mut` の値を `let self` / `let` 仮引数で受けるときは複製するが、呼ばれた関数が**読むだけ**（何も書き換えず、
 # 受けた値の中身を外へ出さない）なら複製しない。読むだけと言えない関数は今までどおり複製する。
 # 「複製を省くと値が変わる」形を並べ、期待と違えば raise する。
-# ⚠ gate/ への写し（gate_speed_plan.md 9-1）: もとは examples/classes/readonly_callee.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 9-1）: もとは examples/classes/readonly_callee.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 
@@ -90,7 +90,7 @@ b.record()
 expect("record", b.trail[2], 10)
 expect("energy after record", b.energy(), 20)
 
-# 中身をそのまま返すメソッド: 返った値は写しの中身なので、書き換えても元は変わらない
+# 中身をそのまま返すメソッド: 返った値はコピーの中身なので、書き換えても元は変わらない
 b.pos_of().x = 50
 expect("returned field is a copy", b.pos.x, 1)
 

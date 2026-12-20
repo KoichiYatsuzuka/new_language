@@ -319,7 +319,7 @@ unsafe fn read_buffer_dim(view: &ffi::Py_buffer, dim: usize, start: *const u8, h
     macro_rules! each {
         ($t:ty, $make:expr) => {
             for i in 0..n {
-                // ⚠ `read_unaligned`: 構造化配列の欄などは要素の大きさに揃っていない。⚠ `stride` は負にもなる（`a[::-1]`）
+                // ⚠ `read_unaligned`: 構造化配列のスロットなどは要素の大きさに揃っていない。⚠ `stride` は負にもなる（`a[::-1]`）
                 let x = start.offset(i * stride).cast::<$t>().read_unaligned();
                 out.push($make(x));
             }
@@ -353,7 +353,7 @@ unsafe fn read_buffer_dim(view: &ffi::Py_buffer, dim: usize, start: *const u8, h
 ///   道に出させる。⚠ 次元の数は `ty` のリストの深さと同じでなければ読まない。
 fn read_numeric_buffer(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check::InferredType) -> Option<Value> {
     use crate::type_check::InferredType as T;
-    /// ⚠ `Py_buffer` は動かせない（中のポインタが自分の欄を指すことがある）ので、その場に置いて指す。
+    /// ⚠ `Py_buffer` は動かせない（中のポインタが自分のスロットを指すことがある）ので、その場に置いて指す。
     struct Release(*mut ffi::Py_buffer);
     impl Drop for Release {
         fn drop(&mut self) {

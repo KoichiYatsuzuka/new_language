@@ -2,7 +2,7 @@
 #
 # Python の関数の引数は型スタブで不変（`mut` の実引数を求めない）なので、どれも渡せる。Arrow の list は
 # `=> py_list[int]` で写して渡す。
-# ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_mutarg.ar。print は emit に置き換え、
+# ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/py_mutarg.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
 

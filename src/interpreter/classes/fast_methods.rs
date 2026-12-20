@@ -147,7 +147,7 @@ fn dict_get_fast(d: &DictData, args: &[&Value]) -> Option<Value> {
 }
 
 /// `s.add(v)`（`items` は `set` の中身・`v` は数・文字列・真偽値）を借りたまま足したか（[`method_fast_borrowed`] の `set` の `add` と
-/// 同じ道）。決まらなければ偽（呼ぶ側が名前の呼び出しへ回る）。生成コードが `set` のブロックのポインタで足す実行時の表の欄 33 / 34 が使う
+/// 同じ道）。決まらなければ偽（呼ぶ側が名前の呼び出しへ回る）。生成コードが `set` のブロックのポインタで足す実行時の表のエントリ 33 / 34 が使う
 /// （object_memory_plan.md 3-24 の ⅹⅴ）。
 pub(crate) fn set_add_borrowed(items: &crate::interpreter::SetRef, v: &Value) -> bool {
     set_add_fast(items, &[v]).is_some()
@@ -157,7 +157,7 @@ pub(crate) fn set_add_borrowed(items: &crate::interpreter::SetRef, v: &Value) ->
 #[inline(never)]
 fn set_add_fast(items: &crate::interpreter::SetRef, args: &[&Value]) -> Option<Value> {
     let [slot] = *args else { return None };
-    // 借用の印を立てずに読む: 比べるのは数・文字列・真偽値だけで、読んでいる間に誰も書かない（Arrow のコードを呼ばない）。
+    // 借用のフラグを立てずに読む: 比べるのは数・文字列・真偽値だけで、読んでいる間に誰も書かない（Arrow のコードを呼ばない）。
     // ⚠ 読みの借用（管理用の 8 バイトを 2 回書く）を取ると、コンパイル済みの `s.add(v)` が 19 → 27 ns になった（object_memory_plan.md 2-10）
     // SAFETY: 上のとおり、返した参照を使い終わるまで誰も書くために借りない
     let Ok(set) = (unsafe { items.try_borrow_unguarded() }) else { return None };
