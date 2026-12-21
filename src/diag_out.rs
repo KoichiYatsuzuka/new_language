@@ -14,6 +14,11 @@
 //            expand は `MetaError` などの接頭辞。parse は種類を持たないので null。
 //   - frames: runtime だけ。外側から内側の順（トレースバックの表示と同じ）。各 {"file","line","col","fn"}。
 //
+// ⚠ `AR_DIAG_IMPORTS=1` も立っていれば、言語のタグを書いた import（`import[py]` / `from m import[cs-dll] …`）を
+//   1 件ずつ `{"stage":"import","kind":"<タグ>","file":…,"line":…,"col":…,"message":"","frames":[]}` で書く（`import_lang`）。
+//   import 先のモジュール（`.arc` の埋め込みのソースを含む）の import も書く。診断ではないので、ほかのゲートの判定が
+//   読まないように既定では書かない（`scripts/standalone_gate.ps1` が外部言語を使うテストを分けるのに使う・
+//   full_compile_plan.md 1-1）。
 // ⚠ 環境変数が立っていれば、起動時にファイルを**空で作る**（`init`）。エラーが無ければ空のまま。ファイルが無い・
 //   exit が 0 でないのに 1 件も無い、は「arrow.exe が診断を書く前に止まった」と判定側が区別できる。
 // ⚠ 書けなければ止める（黙って書かずに続けると、判定側は「エラーが無かった」と読む）。
@@ -129,6 +134,18 @@ pub fn static_diag(stage: &str, kind: &str, span: Option<&crate::token::Span>, m
     let (file, line, col) = loc_json(&loc);
     write_line(json!({"stage": stage, "kind": kind, "file": file, "line": line, "col": col,
         "message": strip_ansi(message), "frames": []}));
+}
+
+/// 言語のタグを書いた import（`AR_DIAG_IMPORTS=1` のときだけ・冒頭の注）。`span` は `[` の位置。
+pub fn import_lang(lang: &str, span: &crate::token::Span) {
+    static IMPORTS: OnceLock<bool> = OnceLock::new();
+    if !enabled() || !*IMPORTS.get_or_init(|| std::env::var_os("AR_DIAG_IMPORTS").is_some_and(|v| v == "1")) {
+        return;
+    }
+    let loc = Some(span).filter(|s| s.line != 0).map(|s| (s.file.to_string(), s.line, s.col));
+    let (file, line, col) = loc_json(&loc);
+    write_line(json!({"stage": "import", "kind": lang, "file": file, "line": line, "col": col,
+        "message": "", "frames": []}));
 }
 
 /// 実行時のエラー（例外を持っているとき）。

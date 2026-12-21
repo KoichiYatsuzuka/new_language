@@ -105,6 +105,7 @@ python -m impl_python examples/basics/control_flow.ar
 | `compare_wasm_frontend.ps1` | VS Code 拡張の wasm フロントエンドが `arrow.exe` と**同じ診断**を出すか（`gate/` の全 `.ar`・import 先を含む。`-Root examples` で例題。wasm は 1 プロセスで全ファイル、exe は `AR_CHECK_ONLY=1` で実行せず結果を exe のハッシュで保存）。⚠ wasm は作らない（先に再ビルドする） | **lexer / parser / type_check / import の処理を触ったとき**（拡張だけ解釈がずれるのを防ぐ唯一の網） |
 | `compare_tm_grammar.ps1` | VS Code 拡張の **TextMate 文法**が lexer と**同じ範囲を文字列・コメント**とするか（`gate/` の全部＋`vscode-extension/test_fixtures/`。`-Root examples` で例題。前の行から文字列を持ち越す `SPILL` 0 件）と、文法のキーワード一覧が `src/lexer/keyword.rs` と一致するか。括弧の対応付けは文法の判定だけで決まる | **`arrow.tmLanguage.json` を触ったとき**と、**lexer の文字列・コメント・キーワードを触ったとき** |
 | `check_ptr_protocol.ps1` | `PtrProtocol` の C ヘッダ・C# のコピーを実際にコンパイルし、Arrow（Rust）のコピーと**同じレイアウト**か（大きさ・スロットの位置・flags） | **`bridge/ptr_protocol/` か `value/ptr.rs` の `PtrProtocolRaw` を触ったとき**（MSVC と dotnet が要る） |
+| `standalone_gate.ps1 [-Goal 1\|2] [-Min N]` | **`arrow.exe` なしで動くか**（full_compile_plan.md の目標の試験・1-1）: `gate/` の正常系のうち外部言語を使わないテスト（import 先を含めて `AR_DIAG_IMPORTS` で分ける）を、一時フォルダでビルドし（`--standalone` / `--standalone-exe`）、ソースを消してから、PATH と環境変数を絞って `<名前>.exe` を走らせ、`arrow <テスト>.ar` と exit・stdout・stderr が同じかを数える。出力のフォルダに `.ar`・`arrow.exe` が無いことと、PE の import（埋め込みの DLL を含む）が Python・VC++ 再頒布可能パッケージに頼らないことも見る。`-MockBuild` は試験そのものの確かめ | **フル コンパイルの各タスクで**（件数を計画書に書く） |
 | `generate-codebase-map.ps1` | `codebase-map` skill のファイル木を再生成 | **ファイルを作成・移動・削除したら必ず** |
 
 ⚠ **ゲートを走らせ終えたら `./scripts/clean_build_artifacts.ps1` で古い生成ファイルを消す**（2026-12-10・利用者の決定）。

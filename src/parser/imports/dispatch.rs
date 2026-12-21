@@ -247,6 +247,8 @@ impl Parser {
 
     /// `[lang]` トークン列をパースして言語識別子文字列を返す。
     pub(crate) fn parse_lang_bracket(&mut self) -> Result<String, String> {
+        #[cfg(not(feature = "editor"))]
+        let span = self.current_span();
         self.eat(&Token::LBracket)?;
         let mut lang = match self.current().clone() {
             Token::Ident(s) => {
@@ -271,6 +273,10 @@ impl Parser {
             }
         }
         self.eat(&Token::RBracket)?;
+        // 外部言語を使うテストを分けるための記録（`AR_DIAG_IMPORTS=1`・`diag_out` の冒頭の注・full_compile_plan.md 1-1）。
+        // ⚠ 拡張（feature `editor`）は `diag_out` を持たない。
+        #[cfg(not(feature = "editor"))]
+        crate::diag_out::import_lang(&lang, &span);
         Ok(lang)
     }
 

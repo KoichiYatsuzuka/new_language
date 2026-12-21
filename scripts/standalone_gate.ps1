@@ -1,0 +1,509 @@
+﻿# standalone_gate.ps1 — 目標に届いたかを確かめる試験（full_compile_plan.md 1-1）。
+#
+# gate/ の正常系のうち外部言語を使わないテスト（D-1）を、`arrow.exe` なしで動く形にビルドし、`arrow.exe` も `.ar` も
+# Python も VC++ 再頒布可能パッケージも無い環境で走らせ、exit と出力が `arrow <テスト>.ar` と同じかを数える。
+#
+# ── 手順 ────────────────────────────────────────────────────────────────────
+#   1. 基準: gate/ を `gates_every_time.ps1` と同じ引数で走らせた結果（保存があれば読むだけ）。
+#   2. 対象を分ける: 正常系（名前が `_error` で終わらない）を `AR_CHECK_ONLY=1 AR_DIAG_IMPORTS=1` で検査だけ走らせ、
+#      import 先を含めて言語のタグを書いた import を集める（`src/diag_out.rs` の `import_lang`）。外部言語のタグ
+#      （$ForeignTags）が 1 つでもあれば対象外。知らないタグは止める（黙って振り分けない）。
+#   3. 作業フォルダ（一時フォルダの下・祖先に ar_config.json が無いこと）に gate/ とリポジトリの ar_config.json
+#      （LLVM の場所）を写し、写しからテストごとにビルドする:
+#        目標 1: arrow.exe --standalone <テスト>.ar -o <出力のフォルダ>        → 起動用 exe・付属 DLL・.arc
+#        目標 2: arrow.exe --standalone-exe <テスト>.ar -o <出力のフォルダ>    → <名前>.exe 1 つだけ
+#      どちらも、走らせるのは <出力のフォルダ>\<テストの名前>.exe（引数なし）。外部言語を使うテストは、ビルドが
+#      エラーで止まることを確かめる（D-1）。
+#      ⚠ ビルドのコマンドはまだ無い（2-3・3-4・4-2 で作る。名前を変えたらここも変える）。最初の 1 件で
+#        <名前>.exe ができなければ、全部を「ビルドできない」と数えて終わる。
+#   4. ビルドが終わったら写した gate/ を消す（生成物にソースの絶対パスが残っていても読めないように）。
+#   5. 出力のフォルダを確かめる:
+#        FILES: `.ar` / `.py` / `.pyi` / `.pyd` / `arrow.exe` が無いこと。目標 2 は `<名前>.exe` 1 つだけ。
+#        DEPS : フォルダの中の全ファイル（埋め込まれた DLL を含む）の PE の import が、フォルダの中か Windows の
+#               System32 で解決し、Python・VC++ 再頒布可能パッケージ（$DenyDll）に頼らないこと。
+#   6. 走らせる: 作業ディレクトリはテストのディレクトリのデータの写し（`.ar` / `.arc` / `.ars` を除く。テストが
+#      `"<名前>.ar"` と書いて開くファイルだけは写す）。環境変数は SystemRoot / windir / SystemDrive / TEMP / TMP / PATH
+#      （System32 と Windows だけ）。標準入力は NUL。
+#   7. 比べる: exit・stdout・stderr（両側から VM のダンプと静的な警告を除いたもの）。改行は LF にそろえる。
+#      ⚠ 静的な警告は除く: 型検査はビルドのときに走り、目標 3 では起動時に走らない（6-4）。
+#
+# ── 試験そのものの確かめ（-MockBuild）────────────────────────────────────────
+#   ビルドの代わりに arrow.exe を <名前>.exe として置き、写した `.ar` を引数に走らせる（写しは消さない）。
+#   DEPS（python312.dll・VCRUNTIME140.dll）と RUN（python312.dll が見つからず起動しない）が落ちれば、それぞれの
+#   確かめが働いている。`-LooseEnv` を足すと環境を絞らずに走らせ、RUN の比べ方が基準と一致することを確かめられる
+#   （どちらの形でも合格には数えない）。
+#
+# 使い方:
+#   ./scripts/standalone_gate.ps1                 # 目標 1
+#   ./scripts/standalone_gate.ps1 -Goal 2         # 目標 2
+#   ./scripts/standalone_gate.ps1 -List           # 対象と対象外（外部言語のタグ）の一覧だけ
+#   ./scripts/standalone_gate.ps1 -Only 'lang\\basics\\'   # 相対パスの正規表現で絞る
+#   ./scripts/standalone_gate.ps1 -Min 870        # 動いた件数が 870 未満なら exit 1
+#   ./scripts/standalone_gate.ps1 -MockBuild [-LooseEnv] -Only '...'   # 試験そのものの確かめ
+# 最後の行は `STANDALONE-GATE (goal N): <動いた件数> / <対象の件数> passed …`。詳細は target/standalone_gate/report_g<N>.txt。
+# exit: 0 = 走り終えた（件数は最後の行）、1 = -Min を下回った・外部言語のテストがビルドできた（D-1 に反する）、
+#       2 = 対象を分けられなかった・基準が落ちている。
+# ⚠ このファイルは日本語コメントを含むので UTF-8 BOM 付きで保存すること（PS5.1 は BOM 無しを ANSI で読む）。
+param(
+    [ValidateSet(1, 2)][int]$Goal = 1,
+    [string]$Exe = '',
+    [string]$Only = '',
+    [int]$Jobs = 0,
+    [int]$TimeoutSec = 60,
+    [int]$BuildTimeoutSec = 300,
+    [int]$Min = -1,
+    [switch]$MockBuild,
+    [switch]$LooseEnv,
+    [switch]$Keep,
+    [switch]$List
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+if (-not $Exe) { $Exe = Join-Path $repo 'target\release\arrow.exe' }
+if (-not (Test-Path $Exe)) { Write-Host "not built: $Exe (run: cargo build --release)" -ForegroundColor Red; exit 2 }
+$Exe = (Resolve-Path $Exe).Path
+. (Join-Path $PSScriptRoot 'gate_run.ps1')
+. (Join-Path $PSScriptRoot 'gate_judge.ps1')
+if ($Jobs -le 0) { $Jobs = [Math]::Max(1, [int]([Environment]::ProcessorCount / 2)) }
+$gateRoot = (Resolve-Path (Join-Path $repo 'gate')).Path
+
+# 外部言語のタグ（D-1 で最初は対象外）と、Arrow のモジュールのタグ（`parser/imports/dispatch.rs` の `load_module`）。
+# ⚠ どちらにも無いタグは止める（タグを足したら、どちらかに足す）。
+$ForeignTags = @('py', 'py-int', 'rs', 'cs-dll', 'cs-proc', 'js-proc', 'cpp-dll', 'cpp-lib')
+$ArrowTags = @('ar', 'tl', 'arc', 'tlc')
+# フォルダの外に在ってはいけない DLL（Python・VC++ 再頒布可能パッケージ）。System32 に在っても頼ってはいけない。
+$DenyDll = '^(python\d*|libpython.*|vcruntime\d+(_\d+)?|msvcp\d+(_\w+)?|vcomp\d+|concrt\d+|vccorlib\d+|ucrtbased|vcruntime\d+d|msvcp\d+d)\.dll$'
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class SgPe {
+    public class Image { public long Offset; public string ExportName; public List<string> Imports = new List<string>(); }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool CreateHardLink(string newFile, string existingFile, IntPtr sa);
+
+    static uint U32(byte[] b, long o) { if (o < 0 || o + 4 > b.Length) throw new IndexOutOfRangeException(); return BitConverter.ToUInt32(b, (int)o); }
+    static ushort U16(byte[] b, long o) { if (o < 0 || o + 2 > b.Length) throw new IndexOutOfRangeException(); return BitConverter.ToUInt16(b, (int)o); }
+    static string CStr(byte[] b, long o) {
+        if (o < 0 || o >= b.Length) throw new IndexOutOfRangeException();
+        long e = o; while (e < b.Length && b[e] != 0 && e - o < 260) e++;
+        return Encoding.ASCII.GetString(b, (int)o, (int)(e - o));
+    }
+
+    // ファイルの中の PE イメージ（先頭のものと、埋め込まれたもの）を全部読む。
+    public static List<Image> Scan(byte[] b) {
+        var list = new List<Image>();
+        for (long i = 0; i + 0x40 < b.Length; i++) {
+            if (b[i] != 0x4D || b[i + 1] != 0x5A) continue;
+            int lfanew = BitConverter.ToInt32(b, (int)(i + 0x3C));
+            if (lfanew < 0x40 || lfanew > 0x10000) continue;
+            long p = i + lfanew;
+            if (p + 24 > b.Length || b[p] != 0x50 || b[p + 1] != 0x45 || b[p + 2] != 0 || b[p + 3] != 0) continue;
+            try { list.Add(Parse(b, i, p)); }
+            catch (IndexOutOfRangeException) { if (i == 0) throw; }
+        }
+        return list;
+    }
+
+    static Image Parse(byte[] b, long baseOff, long p) {
+        var img = new Image { Offset = baseOff };
+        long coff = p + 4;
+        int nSec = U16(b, coff + 2);
+        int sizeOpt = U16(b, coff + 16);
+        long opt = coff + 20;
+        ushort magic = U16(b, opt);
+        bool pe64 = magic == 0x20b;
+        if (!pe64 && magic != 0x10b) throw new IndexOutOfRangeException();
+        long dd = opt + (pe64 ? 112 : 96);
+        uint nRva = U32(b, opt + (pe64 ? 108 : 92));
+        long secs = opt + sizeOpt;
+        Func<uint, long> off = rva => {
+            for (int s = 0; s < nSec; s++) {
+                long h = secs + 40L * s;
+                uint vs = U32(b, h + 8), va = U32(b, h + 12), raw = U32(b, h + 16), ptr = U32(b, h + 20);
+                if (rva >= va && rva < va + Math.Max(vs, raw)) return baseOff + ptr + (rva - va);
+            }
+            return baseOff + rva;   // ヘッダの中
+        };
+        if (nRva > 0) {
+            uint er = U32(b, dd), es = U32(b, dd + 4);
+            if (er != 0 && es != 0) img.ExportName = CStr(b, off(U32(b, off(er) + 12)));
+        }
+        if (nRva > 1) {
+            uint ir = U32(b, dd + 8);
+            if (ir != 0) {
+                for (long d = off(ir); ; d += 20) {
+                    uint name = U32(b, d + 12), first = U32(b, d + 16), orig = U32(b, d);
+                    if (name == 0 && first == 0 && orig == 0) break;
+                    img.Imports.Add(CStr(b, off(name)));
+                }
+            }
+        }
+        if (nRva > 13) {
+            uint dr = U32(b, dd + 8 * 13);
+            if (dr != 0) {
+                for (long d = off(dr); ; d += 32) {
+                    uint attr = U32(b, d), name = U32(b, d + 4);
+                    if (attr == 0 && name == 0) break;
+                    img.Imports.Add(CStr(b, off(name)));
+                }
+            }
+        }
+        return img;
+    }
+}
+'@
+
+# ── 子プロセスを並列に走らせる（gate_run.ps1 の Start-GateProcess と同じく cmd のリダイレクトでファイルへ落とす）──
+# Items: Exe / ArgText（引用符を付けた引数の文字列）/ WorkDir / Env（$null = 親の環境を引き継ぐ）/ Out / Err。
+# 各 Item に Exit（時間切れは $null）/ TimedOut / Ms を足す。
+function Invoke-SgProcesses($Items, [int]$Limit, [int]$Timeout) {
+    $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
+    $running = New-Object System.Collections.Generic.List[object]
+    $next = 0
+    try {
+        while (($next -lt $Items.Count) -or ($running.Count -gt 0)) {
+            while (($next -lt $Items.Count) -and ($running.Count -lt $Limit)) {
+                $it = $Items[$next]; $next++
+                $psi = New-Object System.Diagnostics.ProcessStartInfo
+                $psi.FileName = $cmd
+                $psi.Arguments = '/d /c ""' + $it.Exe + '" ' + $it.ArgText + ' <NUL >"' + $it.Out + '" 2>"' + $it.Err + '""'
+                $psi.WorkingDirectory = $it.WorkDir
+                $psi.UseShellExecute = $false
+                $psi.CreateNoWindow = $true
+                if ($null -ne $it.Env) {
+                    $psi.EnvironmentVariables.Clear()
+                    foreach ($k in $it.Env.Keys) { $psi.EnvironmentVariables[$k] = [string]$it.Env[$k] }
+                }
+                $running.Add([pscustomobject]@{ It = $it; P = [Diagnostics.Process]::Start($psi); Sw = [Diagnostics.Stopwatch]::StartNew() })
+            }
+            [Threading.Thread]::Sleep(10)
+            foreach ($r in $running.ToArray()) {
+                $timedOut = $false
+                if ((-not $r.P.HasExited) -and ($r.Sw.Elapsed.TotalSeconds -gt $Timeout)) {
+                    & taskkill /T /F /PID $r.P.Id *> $null
+                    $null = $r.P.WaitForExit(5000)
+                    $timedOut = $true
+                }
+                if ($r.P.HasExited -or $timedOut) {
+                    $null = $running.Remove($r)
+                    $r.It | Add-Member -Force NoteProperty TimedOut $timedOut
+                    $r.It | Add-Member -Force NoteProperty Exit $(if ($timedOut) { $null } else { $r.P.ExitCode })
+                    $r.It | Add-Member -Force NoteProperty Ms ([int]$r.Sw.Elapsed.TotalMilliseconds)
+                }
+            }
+        }
+    } finally {
+        foreach ($r in $running.ToArray()) { & taskkill /T /F /PID $r.P.Id *> $null }
+    }
+}
+
+function ConvertTo-SgText([string]$Text) { return ($Text -replace "`r`n", "`n") }
+
+# stderr から、VM のダンプ（Invoke-GateSuite が付ける）と静的な警告（`Warning: …` から空行まで）を除く（基準と走らせた側の両方）。
+function Get-SgStderr([string]$Text) {
+    $rest = (Split-GateVmDump (ConvertTo-SgText $Text)).Rest
+    $out = New-Object System.Collections.Generic.List[string]
+    $inWarn = $false
+    foreach ($line in ($rest -split "`n")) {
+        if ($line -match '^Warning: ' -and $line -notmatch '^Warning: compiled module') { $inWarn = $true; continue }
+        if ($inWarn) { if ($line -eq '') { $inWarn = $false }; continue }
+        $out.Add($line)
+    }
+    return ($out -join "`n")
+}
+
+# ── 1. 基準 ──────────────────────────────────────────────────────────────────
+Write-Host '== reference: arrow <test>.ar (same run as gates_every_time) ==' -ForegroundColor Cyan
+& (Join-Path $PSScriptRoot 'compile_arcs.ps1') -Set gate -Exe $Exe -Jobs $Jobs
+if ($LASTEXITCODE -ne 0) { Write-Host 'compile_arcs failed' -ForegroundColor Red; exit 2 }
+$ref = @{}
+foreach ($r in (Invoke-GateSuite -Exe $Exe -Root $gateRoot -Jobs $Jobs)) { $ref[$r.Rel] = $r }
+
+$normal = @($ref.Keys | Where-Object { [IO.Path]::GetFileNameWithoutExtension($_) -notmatch '_error$' } | Sort-Object)
+if ($Only) { $normal = @($normal | Where-Object { $_ -match $Only }) }
+if ($normal.Count -eq 0) { Write-Host 'no test matched' -ForegroundColor Red; exit 2 }
+
+# ── 2. 外部言語を使うテストを分ける ──────────────────────────────────────────
+Write-Host '== classify: language tags of every import reached (AR_DIAG_IMPORTS) ==' -ForegroundColor Cyan
+$files = @($normal | ForEach-Object { Join-Path $gateRoot $_ })
+$cls = Invoke-GateRun -Exe $Exe -Root $gateRoot -Files $files -WorkDir 'file' -TimeoutSec 120 -Jobs $Jobs -ExtraEnv @{ AR_CHECK_ONLY = '1'; AR_DIAG_IMPORTS = '1' }
+$targets = New-Object System.Collections.Generic.List[string]
+$foreign = [ordered]@{}
+$clsErrors = @()
+foreach ($c in $cls) {
+    $diags = Read-GateDiag $c.DiagPath
+    if ($c.TimedOut -or $c.Exit -ne 0 -or $null -eq $diags) { $clsErrors += "$($c.Rel): exit $($c.Exit) under AR_CHECK_ONLY"; continue }
+    $tags = @($diags | Where-Object { $_.stage -eq 'import' } | ForEach-Object { $_.kind } | Sort-Object -Unique)
+    $unknown = @($tags | Where-Object { ($ForeignTags -notcontains $_) -and ($ArrowTags -notcontains $_) })
+    if ($unknown.Count -gt 0) { $clsErrors += "$($c.Rel): unknown import tag(s) $($unknown -join ', ') (add them to `$ForeignTags or `$ArrowTags)"; continue }
+    $f = @($tags | Where-Object { $ForeignTags -contains $_ })
+    if ($f.Count -gt 0) { $foreign[$c.Rel] = $f } else { $targets.Add($c.Rel) }
+}
+if ($clsErrors.Count -gt 0) {
+    foreach ($e in $clsErrors) { Write-Host "CLASSIFY  $e" -ForegroundColor Red }
+    Write-Host 'STANDALONE-GATE: cannot classify the tests' -ForegroundColor Red
+    exit 2
+}
+Write-Host ("normal tests: {0}, targets (no foreign language): {1}, foreign: {2}" -f $normal.Count, $targets.Count, $foreign.Count)
+if ($List) {
+    foreach ($t in $targets) { Write-Host "TARGET   $t" }
+    foreach ($k in $foreign.Keys) { Write-Host ("FOREIGN  {0}  [{1}]" -f $k, ($foreign[$k] -join ',')) }
+    exit 0
+}
+
+# 基準が落ちているテストは比べられない（先に gates_every_time を直す）
+$refBad = @($targets | Where-Object { -not (Test-GateResult $ref[$_]).Pass })
+if ($refBad.Count -gt 0) {
+    foreach ($t in $refBad) { Write-Host "REF-FAILED  $t" -ForegroundColor Red }
+    Write-Host 'STANDALONE-GATE: the reference run fails (fix gates_every_time first)' -ForegroundColor Red
+    exit 2
+}
+
+# ── 3. 作業フォルダ ──────────────────────────────────────────────────────────
+$base = Join-Path ([IO.Path]::GetTempPath()) ("arrow_standalone_gate\{0}-g{1}{2}" -f (Get-GateExeHash $Exe), $Goal, $(if ($MockBuild) { '-mock' } else { '' }))
+foreach ($a in (Split-Path -Parent $base | ForEach-Object { $p = $_; while ($p) { $p; $p = Split-Path -Parent $p } })) {
+    if (Test-Path (Join-Path $a 'ar_config.json')) { Write-Host "an ancestor of the work folder has ar_config.json: $a" -ForegroundColor Red; exit 2 }
+}
+if (Test-Path $base) { Remove-Item -LiteralPath $base -Recurse -Force }
+$srcRoot = Join-Path $base 'src'
+$srcGate = Join-Path $srcRoot 'gate'
+foreach ($d in @('out', 'log', 'data', 'res', 'tmp')) { $null = New-Item -ItemType Directory -Force (Join-Path $base $d) }
+$null = & robocopy $gateRoot $srcGate /E /NFL /NDL /NJH /NJS /NP /XF '_tmp_*' 'ar_*.dll' 'ar_*.syms' 'ar_*_shim.*'
+if ($LASTEXITCODE -ge 8) { Write-Host "robocopy failed ($LASTEXITCODE)" -ForegroundColor Red; exit 2 }
+Copy-Item (Join-Path $repo 'ar_config.json') (Join-Path $srcRoot 'ar_config.json')
+
+# 番号はテストの並び（foreign は targets の後ろ）
+$all = @($targets) + @($foreign.Keys)
+$isForeign = @{}; foreach ($k in $foreign.Keys) { $isForeign[$k] = $true }
+$entries = @{}
+for ($i = 0; $i -lt $all.Count; $i++) {
+    $rel = $all[$i]
+    $entries[$rel] = [pscustomobject]@{
+        Rel = $rel; N = ('{0:D4}' -f ($i + 1)); Stem = [IO.Path]::GetFileNameWithoutExtension($rel)
+        Src = (Join-Path $srcGate $rel); Out = (Join-Path $base ('out\{0:D4}' -f ($i + 1)))
+        Status = ''; Reasons = @()
+    }
+}
+
+# ── ビルド ───────────────────────────────────────────────────────────────────
+$buildFlag = if ($Goal -eq 1) { '--standalone' } else { '--standalone-exe' }
+function New-SgBuildItem($e) {
+    $null = New-Item -ItemType Directory -Force $e.Out
+    return [pscustomobject]@{ E = $e; Exe = $Exe; ArgText = ('{0} "{1}" -o "{2}"' -f $buildFlag, $e.Src, $e.Out)
+        WorkDir = (Split-Path -Parent $e.Src); Env = $null
+        Out = (Join-Path $base "log\$($e.N).build.out"); Err = (Join-Path $base "log\$($e.N).build.err") }
+}
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$buildAvailable = $true
+$buildNote = ''
+if ($MockBuild) {
+    Write-Host '== build: MOCK (arrow.exe as <name>.exe; the copied .ar is the argument) ==' -ForegroundColor Yellow
+    $bin = Join-Path $base 'bin'
+    $null = New-Item -ItemType Directory -Force $bin
+    Copy-Item $Exe (Join-Path $bin 'arrow.exe')
+    foreach ($rel in $targets) {
+        $e = $entries[$rel]
+        $null = New-Item -ItemType Directory -Force $e.Out
+        if (-not [SgPe]::CreateHardLink((Join-Path $e.Out "$($e.Stem).exe"), (Join-Path $bin 'arrow.exe'), [IntPtr]::Zero)) { throw "CreateHardLink failed for $($e.Out)" }
+    }
+} else {
+    Write-Host ("== build: arrow.exe {0} <test>.ar -o <dir> ==" -f $buildFlag) -ForegroundColor Cyan
+    # 最初の 1 件で、ビルドのコマンドがあるかを見る（無い exe は `--standalone` を利用者の引数として読み、別のエラーで止まる）
+    $probe = New-SgBuildItem $entries[$targets[0]]
+    Invoke-SgProcesses @($probe) 1 $BuildTimeoutSec
+    if (-not (Test-Path (Join-Path $probe.E.Out "$($probe.E.Stem).exe"))) {
+        $buildAvailable = $false
+        $tail = ((Read-GateText $probe.Err) -split "`n" | Where-Object { $_ -match '\S' } | Select-Object -Last 2) -join ' | '
+        $buildNote = "this exe cannot build '$buildFlag' (no $($probe.E.Stem).exe after building $($probe.E.Rel); exit $($probe.Exit): $(ConvertTo-GateOneLine $tail))"
+        Write-Host $buildNote -ForegroundColor Yellow
+    } else {
+        $items = @($all | Select-Object -Skip 1 | ForEach-Object { New-SgBuildItem $entries[$_] })
+        Invoke-SgProcesses $items $Jobs $BuildTimeoutSec
+        $items = @($probe) + $items
+        foreach ($it in $items) { $it.E | Add-Member -Force NoteProperty Build $it }
+    }
+}
+$tBuild = $sw.Elapsed.TotalSeconds
+
+# 外部言語のテスト: ビルドがエラーで止まること（D-1）
+$d1Violations = @()
+if ($buildAvailable -and -not $MockBuild) {
+    foreach ($rel in $foreign.Keys) {
+        $b = $entries[$rel].Build
+        if ((-not $b.TimedOut) -and $b.Exit -eq 0) { $d1Violations += $rel }
+    }
+}
+
+# ── 4. 写したソースを消す（モックは写しを走らせるので残す）──────────────────────
+if (-not $MockBuild) { Remove-Item -LiteralPath $srcRoot -Recurse -Force }
+
+# ── 5. 出力のフォルダを確かめる ──────────────────────────────────────────────
+$sys32 = Join-Path $env:SystemRoot 'System32'
+$peCache = @{}
+function Test-SgDeps([string]$Dir) {
+    $reasons = @()
+    $fileNames = @{}
+    $images = @()
+    foreach ($f in (Get-ChildItem -LiteralPath $Dir -Recurse -File)) {
+        $fileNames[$f.Name.ToLowerInvariant()] = $true
+        $key = '{0}|{1}|{2}' -f $f.Name, $f.Length, $f.LastWriteTimeUtc.Ticks
+        if (-not $peCache.ContainsKey($key)) {
+            try { $peCache[$key] = @([SgPe]::Scan([IO.File]::ReadAllBytes($f.FullName))) }
+            catch { $peCache[$key] = $null }
+        }
+        if ($null -eq $peCache[$key]) { $reasons += "cannot read the PE headers of $($f.Name)"; continue }
+        foreach ($img in $peCache[$key]) { $images += [pscustomobject]@{ File = $f.Name; Img = $img } }
+    }
+    $exports = @{}
+    foreach ($x in $images) { if ($x.Img.ExportName) { $exports[$x.Img.ExportName.ToLowerInvariant()] = $true } }
+    foreach ($x in $images) {
+        foreach ($imp in $x.Img.Imports) {
+            $n = $imp.ToLowerInvariant()
+            $where = if ($x.Img.Offset -eq 0) { $x.File } else { "$($x.File)@0x$('{0:X}' -f $x.Img.Offset)" }
+            if ($n -match $DenyDll) { $reasons += "$where imports $imp (Python / VC++ redistributable)"; continue }
+            if ($fileNames.ContainsKey($n) -or $exports.ContainsKey($n)) { continue }
+            if ($n -match '^(api-ms-win-|ext-ms-)') { continue }
+            if (Test-Path -LiteralPath (Join-Path $sys32 $imp)) { continue }
+            $reasons += "$where imports $imp, which is neither in the folder nor in System32"
+        }
+    }
+    return @($reasons | Sort-Object -Unique)
+}
+
+$forbiddenExt = @('.ar', '.py', '.pyi', '.pyd')
+$runnable = New-Object System.Collections.Generic.List[object]
+foreach ($rel in $targets) {
+    $e = $entries[$rel]
+    if (-not $buildAvailable) { $e.Status = 'NOT-BUILT'; $e.Reasons = @($buildNote); continue }
+    if (-not $MockBuild) {
+        $b = $e.Build
+        $exeOut = Join-Path $e.Out "$($e.Stem).exe"
+        if ($b.TimedOut -or $b.Exit -ne 0 -or -not (Test-Path $exeOut)) {
+            $tail = ((Read-GateText $b.Err) -split "`n" | Where-Object { $_ -match '\S' } | Select-Object -Last 3) -join ' | '
+            $e.Status = 'BUILD-FAILED'; $e.Reasons = @("exit $($b.Exit)$(if ($b.TimedOut) { ' (timed out)' }): $(ConvertTo-GateOneLine $tail)")
+            continue
+        }
+    }
+    $fr = @()
+    $outFiles = @(Get-ChildItem -LiteralPath $e.Out -Recurse -File)
+    foreach ($f in $outFiles) {
+        if ($forbiddenExt -contains $f.Extension.ToLowerInvariant()) { $fr += "the folder has $($f.Name)" }
+        if ($f.Name -ieq 'arrow.exe') { $fr += 'the folder has arrow.exe' }
+    }
+    if ($Goal -eq 2 -and ($outFiles.Count -ne 1)) { $fr += "goal 2 needs exactly one file ($($e.Stem).exe); the folder has $($outFiles.Count)" }
+    $e.Reasons += @($fr | ForEach-Object { "FILES: $_" })
+    $e.Reasons += @(Test-SgDeps $e.Out | ForEach-Object { "DEPS: $_" })
+    $runnable.Add($e)
+}
+
+# ── 6. 走らせる ──────────────────────────────────────────────────────────────
+# データの写し: テストのディレクトリごとに 1 つ（基準と同じく、同じディレクトリのテストは同じ作業ディレクトリを共有する）
+$dataDirs = @{}
+$dataN = 0
+foreach ($e in $runnable) {
+    $srcDir = Split-Path -Parent (Join-Path $gateRoot $e.Rel)
+    if (-not $dataDirs.ContainsKey($srcDir)) {
+        $dataN++
+        $dd = Join-Path $base ("data\{0:D3}" -f $dataN)
+        $null = New-Item -ItemType Directory -Force $dd
+        foreach ($f in (Get-ChildItem -LiteralPath $srcDir -File)) {
+            if (@('.ar', '.arc', '.ars') -contains $f.Extension.ToLowerInvariant()) { continue }
+            if ($f.Name.StartsWith('_tmp_')) { continue }
+            Copy-Item -LiteralPath $f.FullName -Destination $dd
+        }
+        $dataDirs[$srcDir] = $dd
+    }
+    $dd = $dataDirs[$srcDir]
+    # テストが名前で開く `.ar`（自分のソースを読むテスト）だけは写す
+    foreach ($m in [regex]::Matches([IO.File]::ReadAllText((Join-Path $gateRoot $e.Rel)), '"([A-Za-z0-9_]+\.ar)"')) {
+        $p = Join-Path $srcDir $m.Groups[1].Value
+        if ((Test-Path -LiteralPath $p) -and -not (Test-Path -LiteralPath (Join-Path $dd $m.Groups[1].Value))) { Copy-Item -LiteralPath $p -Destination $dd }
+    }
+    $e | Add-Member -Force NoteProperty Data $dd
+}
+
+$tmpDir = Join-Path $base 'tmp'
+$runEnv = if ($LooseEnv) { $null } else {
+    @{ SystemRoot = $env:SystemRoot; windir = $env:SystemRoot; SystemDrive = $env:SystemDrive
+       TEMP = $tmpDir; TMP = $tmpDir; PATH = ('{0};{1}' -f $sys32, $env:SystemRoot) }
+}
+$runItems = @($runnable | ForEach-Object {
+    $argText = if ($MockBuild) { '"' + $_.Src + '"' } else { '' }
+    [pscustomobject]@{ E = $_; Exe = (Join-Path $_.Out "$($_.Stem).exe"); ArgText = $argText; WorkDir = $_.Data; Env = $runEnv
+        Out = (Join-Path $base "res\$($_.N).out"); Err = (Join-Path $base "res\$($_.N).err") }
+})
+$sw = [Diagnostics.Stopwatch]::StartNew()
+if ($runItems.Count -gt 0) {
+    Write-Host ("== run: {0} test(s){1} ==" -f $runItems.Count, $(if ($LooseEnv) { ' (LooseEnv: the environment is not narrowed)' } else { '' })) -ForegroundColor Cyan
+    Invoke-SgProcesses $runItems $Jobs $TimeoutSec
+}
+$tRun = $sw.Elapsed.TotalSeconds
+
+# ── 7. 比べる ────────────────────────────────────────────────────────────────
+foreach ($it in $runItems) {
+    $e = $it.E; $r = $ref[$e.Rel]
+    $rr = @()
+    if ($it.TimedOut) { $rr += 'RUN: timed out' }
+    else {
+        if ($it.Exit -ne $r.Exit) { $rr += ('RUN: exit {0} (0x{1:X8}), expected {2}' -f $it.Exit, $it.Exit, $r.Exit) }
+        $gotOut = ConvertTo-SgText (Read-GateText $it.Out); $refOut = ConvertTo-SgText (Read-GateText $r.OutPath)
+        if ($gotOut -ne $refOut) { $rr += 'RUN: stdout differs' }
+        $gotErr = Get-SgStderr (Read-GateText $it.Err); $refErr = Get-SgStderr (Read-GateText $r.ErrPath)
+        if ($gotErr.TrimEnd("`n") -ne $refErr.TrimEnd("`n")) {
+            $first = ($gotErr -split "`n" | Where-Object { $_ -match '\S' } | Select-Object -First 1)
+            $rr += "RUN: stderr differs (got: $(ConvertTo-GateOneLine $first))"
+        }
+    }
+    $e.Reasons += $rr
+}
+foreach ($e in $runnable) {
+    if ($e.Reasons.Count -eq 0) { $e.Status = 'PASS'; continue }
+    $kinds = @($e.Reasons | ForEach-Object { ($_ -split ':')[0] } | Sort-Object -Unique)
+    $e.Status = ($kinds -join '+')
+}
+
+# ── 報告 ─────────────────────────────────────────────────────────────────────
+$reportDir = Join-Path $repo 'target\standalone_gate'
+$null = New-Item -ItemType Directory -Force $reportDir
+$report = Join-Path $reportDir ("report_g{0}{1}.txt" -f $Goal, $(if ($MockBuild) { '_mock' } else { '' }))
+$lines = New-Object System.Collections.Generic.List[string]
+foreach ($rel in $targets) {
+    $e = $entries[$rel]
+    $lines.Add(("{0,-14} {1}" -f $e.Status, $rel))
+    foreach ($x in $e.Reasons) { $lines.Add("    $x") }
+}
+foreach ($rel in $foreign.Keys) {
+    $st = if ($d1Violations -contains $rel) { 'D1-VIOLATION' } elseif ($buildAvailable -and -not $MockBuild) { 'FOREIGN-OK' } else { 'FOREIGN' }
+    $lines.Add(("{0,-14} {1}  [{2}]" -f $st, $rel, ($foreign[$rel] -join ',')))
+}
+[IO.File]::WriteAllLines($report, $lines, (New-Object Text.UTF8Encoding($true)))
+
+$byStatus = $targets | ForEach-Object { $entries[$_].Status } | Group-Object | Sort-Object Count -Descending
+$shown = 0
+foreach ($rel in $targets) {
+    $e = $entries[$rel]
+    if ($e.Status -eq 'PASS' -or $e.Status -eq 'NOT-BUILT') { continue }
+    if ($shown -ge 20) { break }
+    Write-Host ("{0,-14} {1}" -f $e.Status, $rel) -ForegroundColor Red
+    foreach ($x in ($e.Reasons | Select-Object -First 4)) { Write-Host "    $x" }
+    $shown++
+}
+foreach ($rel in $d1Violations) { Write-Host "D1-VIOLATION   $rel  (a foreign-language test was built; D-1 says the build must stop with an error)" -ForegroundColor Red }
+Write-Host ''
+Write-Host ("  breakdown: {0}" -f (($byStatus | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', ')) -ForegroundColor DarkGray
+Write-Host ("  foreign-language tests excluded: {0}; build {1:N1} s, run {2:N1} s; report: {3}" -f $foreign.Count, $tBuild, $tRun, $report) -ForegroundColor DarkGray
+if (-not $Keep) { Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue } else { Write-Host "  work folder kept: $base" -ForegroundColor DarkGray }
+
+$pass = @($targets | Where-Object { $entries[$_].Status -eq 'PASS' }).Count
+$label = if ($MockBuild) { 'STANDALONE-GATE (goal {0}, MOCK — not a result)' -f $Goal } else { 'STANDALONE-GATE (goal {0})' -f $Goal }
+$color = if ($pass -eq $targets.Count) { 'Green' } else { 'Yellow' }
+Write-Host ("{0}: {1} / {2} passed" -f $label, $pass, $targets.Count) -ForegroundColor $color
+if ($d1Violations.Count -gt 0) { exit 1 }
+if ($Min -ge 0 -and $pass -lt $Min) { Write-Host "fewer than -Min $Min" -ForegroundColor Red; exit 1 }
+exit 0
