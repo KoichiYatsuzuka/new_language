@@ -32,6 +32,8 @@
 #   DEPS（python312.dll・VCRUNTIME140.dll）と RUN（python312.dll が見つからず起動しない）が落ちれば、それぞれの
 #   確かめが働いている。`-LooseEnv` を足すと環境を絞らずに走らせ、RUN の比べ方が基準と一致することを確かめられる
 #   （どちらの形でも合格には数えない）。
+#   `-ExtraPath <dir>,..` は、環境は絞ったまま PATH の前に足す（1-2 の調べ: python312.dll だけを見せて、ほかに何に
+#   頼るかを見る）。モックはコンパイルしないので、作業フォルダに ar_config.json を写さない（設定への依存が見える）。
 #
 # 使い方:
 #   ./scripts/standalone_gate.ps1                 # 目標 1
@@ -54,11 +56,13 @@ param(
     [int]$Min = -1,
     [switch]$MockBuild,
     [switch]$LooseEnv,
+    [string[]]$ExtraPath = @(),
     [switch]$Keep,
     [switch]$List
 )
 
 $ErrorActionPreference = 'Stop'
+if (($ExtraPath.Count -gt 0 -or $LooseEnv) -and -not $MockBuild) { Write-Host '-ExtraPath / -LooseEnv weaken the check; use them only with -MockBuild' -ForegroundColor Red; exit 2 }
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $Exe) { $Exe = Join-Path $repo 'target\release\arrow.exe' }
 if (-not (Test-Path $Exe)) { Write-Host "not built: $Exe (run: cargo build --release)" -ForegroundColor Red; exit 2 }
@@ -276,7 +280,7 @@ $srcGate = Join-Path $srcRoot 'gate'
 foreach ($d in @('out', 'log', 'data', 'res', 'tmp')) { $null = New-Item -ItemType Directory -Force (Join-Path $base $d) }
 $null = & robocopy $gateRoot $srcGate /E /NFL /NDL /NJH /NJS /NP /XF '_tmp_*' 'ar_*.dll' 'ar_*.syms' 'ar_*_shim.*'
 if ($LASTEXITCODE -ge 8) { Write-Host "robocopy failed ($LASTEXITCODE)" -ForegroundColor Red; exit 2 }
-Copy-Item (Join-Path $repo 'ar_config.json') (Join-Path $srcRoot 'ar_config.json')
+if (-not $MockBuild) { Copy-Item (Join-Path $repo 'ar_config.json') (Join-Path $srcRoot 'ar_config.json') }
 
 # 番号はテストの並び（foreign は targets の後ろ）
 $all = @($targets) + @($foreign.Keys)
@@ -431,7 +435,7 @@ foreach ($e in $runnable) {
 $tmpDir = Join-Path $base 'tmp'
 $runEnv = if ($LooseEnv) { $null } else {
     @{ SystemRoot = $env:SystemRoot; windir = $env:SystemRoot; SystemDrive = $env:SystemDrive
-       TEMP = $tmpDir; TMP = $tmpDir; PATH = ('{0};{1}' -f $sys32, $env:SystemRoot) }
+       TEMP = $tmpDir; TMP = $tmpDir; PATH = (@($ExtraPath) + @($sys32, $env:SystemRoot)) -join ';' }
 }
 $runItems = @($runnable | ForEach-Object {
     $argText = if ($MockBuild) { '"' + $_.Src + '"' } else { '' }
