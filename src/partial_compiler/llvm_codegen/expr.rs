@@ -121,7 +121,6 @@ impl<'a> GenCtx<'a> {
             Expr::Float(f)  => (fmt_float(*f), Ty::Float),
             Expr::Bool(b)   => (if *b { "1" } else { "2" }.to_string(), Ty::Handle), // TL_TRUE / TL_FALSE
             Expr::None      => ("0".to_string(), Ty::Handle),
-            Expr::Undefined => ("0".to_string(), Ty::Handle),
             Expr::Str(s) => {
                 // VM の定数表と同じく、箇所ごとに 1 回だけ作って使い回す（11-2・D-12）
                 let bytes = s.as_bytes();
@@ -650,7 +649,8 @@ impl<'a> GenCtx<'a> {
                 (r, result_ty)
             }
 
-            _ => ("0".to_string(), Ty::Handle), // unsupported expr → None handle
+            // `expr_eligible` が外す形。⚠ 以前は黙って `None` にしていて、複素数のリテラルが `None` になった（full_compile_plan.md 2-2）
+            other => unreachable!("expr_eligible keeps this expression in the VM: {other:?}"),
         }
     }
 }

@@ -1571,6 +1571,11 @@ pub struct ArCallbacks {
     /// ポインタ）だけをそのタグで書き、ほかはタグ `BOXED`（呼ぶ側はその値を今までどおりハンドルで扱う）。生成コードが Union / `Any` の引数を具体化した変種へ
     /// 分けるときに使う（`spec.rs` の `SpecPlan::dispatch`）
     pub handle_tagged: extern "C" fn(i64, *mut u64),
+
+    // ── 引数の可変性つきの関数の値の呼び出し（full_compile_plan.md 2-2） ──
+    /// (関数のハンドル, 引数のハンドルの配列, 個数, `mut` の引数の印) → 結果のハンドル。`call_fn` と同じで、`mut_mask` の bit i+1 が 0 の引数
+    /// （`let` の値・式の結果）を `let` 仮引数へ渡すときに写さない（VM の呼び出しと同じ）
+    pub call_fn_let: extern "C" fn(i64, *const i64, i32, u32) -> i64,
 }
 
 /// `call_method_fast_lit` の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

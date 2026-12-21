@@ -1,0 +1,3 @@
+# native_same_meaning_tags.ar — native_same_meaning_module.ar が import し直す、別のモジュールの同じ名前のクラス。
+class Tag:
+    let n: int

@@ -726,6 +726,9 @@ pub struct Interpreter {
     /// 読み込んだ DLL。⚠ `Arc` なのは、DLL の中のメモリを指す `Ptr`（3-2）が DLL を生かしておくため
     /// （`PtrHandle` の `lib`。インタプリタより長く残った `Ptr` が解放関数を呼ぶ）。
     pub(self) native_libs: HashMap<PathBuf, std::sync::Arc<NativeLibWrapper>>,
+    /// 今走らせているモジュールの本体が定義を結び付ける DLL（内側ほど後ろ・`exec/native_module.rs`）。先頭は入口の `.arc` のもの。
+    #[cfg(feature = "native")]
+    pub(self) native_defs: Vec<Rc<exec::NativeDefs>>,
     /// コンパイル済みコードが生成したクラス（型記述子のポインタ → クラス）。生成の呼び出し箇所ごとのセル（DLL の中・プロセスに
     /// 1 つ）には型記述子のポインタ（`ClassPtr::addr`）だけを入れ、クラスはインタープリタごとのこの表から引く（native_object_access_plan.md 10-2）。
     /// ⚠ セルに表の添字を入れないのは、非同期タスクのワーカーが別のインタープリタで同じ DLL を使うため（型記述子は
@@ -869,6 +872,8 @@ impl Interpreter {
             meta_prefix: Rc::new(RefCell::new(Vec::new())),
             meta_tags: Default::default(),
             native_libs: HashMap::new(),
+            #[cfg(feature = "native")]
+            native_defs: Vec::new(),
             native_classes: ClassMap::default(),
             readonly_fns: Rc::new(crate::readonly_fns::ReadonlyFns::default()),
             pending_disjoint: (0, 0),

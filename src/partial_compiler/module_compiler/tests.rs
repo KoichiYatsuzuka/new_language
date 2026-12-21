@@ -19,20 +19,18 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     write_tlc_native("fn f(let x: int) -> int:\n    return x\n", "ok", &exports, b"dll", have, &ok).unwrap();
     let arc = crate::arc_format::read(&ok).unwrap();
     assert_eq!(arc.native.as_ref().map(|(e, dll)| (e.len(), dll.as_slice())), Some((1, &b"dll"[..])));
-    assert_eq!(load_tlc(&ok).unwrap().0, "ok");
-    let _ = take_native_bytes("ok");
+    let loaded = load_tlc(&ok).unwrap();
+    assert_eq!((loaded.name.as_str(), loaded.native.is_some()), ("ok", true));
 
     let newer = d.join("newer.arc");
     write_tlc_native("", "newer", &exports, b"dll", (have.0 + 1, have.1), &newer).unwrap();
-    let err = load_tlc(&newer).unwrap_err().to_string();
+    let err = load_tlc(&newer).err().unwrap().to_string();
     assert!(err.contains("compiled by a newer arrow") && err.contains("--compile"), "{err}");
-    assert!(take_native_bytes("newer").is_none(), "a refused DLL must not be registered");
     // 実行時の表が大きすぎる（3-18）
     let newer_rt = d.join("newer_rt.arc");
     write_tlc_native("", "newer_rt", &exports, b"dll", (have.0, have.1 + 1), &newer_rt).unwrap();
-    let err = load_tlc(&newer_rt).unwrap_err().to_string();
+    let err = load_tlc(&newer_rt).err().unwrap().to_string();
     assert!(err.contains("compiled by a newer arrow") && err.contains("runtime callbacks"), "{err}");
-    assert!(take_native_bytes("newer_rt").is_none(), "a refused DLL must not be registered");
 
     // レイアウトの版が違う version 5（新しい・古い）: 作り直すよう知らせてエラー
     let layout_of = |layout: u32| {

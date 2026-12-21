@@ -190,3 +190,49 @@ fn test_overload_method_by_count() {
     }
 }
 
+
+/// 入口の `.arc` の機械語は、最上位の `fn` / `class` を定義したときに結び付く（full_compile_plan.md 2-2）。結び付かなくても VM で走って同じ
+/// 結果になり、ゲートでは気付けないので、機械語の入口を持つことを直に確かめる。装飾した関数の名前は、装飾子が返した値のまま。
+#[test]
+fn an_entry_arc_binds_its_native_functions() {
+    let src = "\
+fn twice(let f: function{let x: int}->int) -> function{let x: int}->int:
+    fn w(let x: int) -> int:
+        return f(x) * 2
+    return w
+fn plain(let x: int) -> int:
+    return x + 1
+@twice
+fn decorated(let x: int) -> int:
+    return x + 1
+class C:
+    mut n: int
+    fn get(let self) -> int:
+        return self.n + 1
+let r = plain(1) * 100 + decorated(1) * 10 + C(1).get()
+";
+    let d = std::env::temp_dir().join(format!("ar_entry_native_{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let mut parsed = Parser::new(Lexer::new(src, "").tokenize(), None).parse_program().unwrap();
+    let (errors, _, annotations) = super::super::resolver::resolve_and_annotate(&mut parsed);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (arc, _) = crate::partial_compiler::compile(src, &parsed, &d.join("entry_native.ar"), &annotations).unwrap();
+    let native = crate::partial_compiler::load_tlc(&arc).unwrap().native;
+    let _ = std::fs::remove_dir_all(&d);
+    let Some((_, payload)) = native else {
+        eprintln!("SKIPPED: clang is not available");
+        return;
+    };
+
+    let (stmts, mut interp) = prepare(src).unwrap();
+    interp.begin_entry_native("entry_native", payload);
+    for stmt in &stmts {
+        interp.exec(stmt).unwrap();
+    }
+    let is_native = |interp: &Interpreter, name: &str| match interp.get_val(name) {
+        Some(Value::Function(f)) => f.native.get().is_some(),
+        other => panic!("{name} is not a function: {}", other.is_some()),
+    };
+    assert_eq!((is_native(&interp, "plain"), is_native(&interp, "decorated")), (true, false));
+    assert!(matches!(interp.get_val("r"), Some(Value::Int(242))));
+}

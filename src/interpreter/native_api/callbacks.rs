@@ -176,6 +176,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     reassign_value: status::reassign_value,
     tagged_handle: blocks::ar_tagged_handle,
     handle_tagged: blocks::ar_handle_tagged,
+    call_fn_let: status::call_fn_let,
     call_method_fast_lit: status::call_method_fast_lit,
     check_py_attr: status::check_py_attr,
     iter_begin_pinned: status::iter_begin_pinned,

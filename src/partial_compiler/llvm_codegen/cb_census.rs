@@ -54,6 +54,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_BINOP, "BINOP", Handle),
     (CB_UNOP, "UNOP", Handle),
     (CB_CALL_FN, "CALL_FN", Handle),
+    (CB_CALL_FN_LET, "CALL_FN_LET", Handle),
     (CB_SUBSCRIPT, "SUBSCRIPT", Handle),
     (CB_ARENA_SAVE, "ARENA_SAVE", Arena),
     (CB_ARENA_COMPACT, "ARENA_COMPACT", Arena),

@@ -2,7 +2,7 @@
 //
 // `.arc` の DLL は、モジュールのクラスのうち並びを静的に決められるもの（raw レイアウトのクラス・スロットのレイアウトのクラス・`GenCtx::raw_classes` /
 // `GenCtx::slot_classes`）ごとに、実行時の `ClassDesc`（`interpreter::value::class_ptr`）と同じレイアウトの定数を出し、そのポインタの配列を
-// `ar_class_descs`（`{ i64 数, [数 x ptr] }`）として外へ出す。読み込み（`try_load_native_module` → `dll_class_descs`）がこれを読み、
+// `ar_class_descs`（`{ i64 数, [数 x ptr] }`）として外へ出す。読み込み（`exec/native_module.rs` の `dll_class_descs`）がこれを読み、
 // モジュールの本体の `class` の定義が、レイアウトの同じ型記述子をそのクラスの型記述子に使う（`value::module_desc_for`）。⇒ 生成コードは型記述子のポインタで
 // クラスを指せる（型記述子だけでインスタンスを作る 3-19 の ⅳ の前提）。
 // モジュールの trait と protocol（テンプレートでないもの）の型記述子も出し、`trait` / `protocol` の定義が使う（`value::module_trait_desc_for`・

@@ -376,7 +376,10 @@ impl Interpreter {
     ) -> Result<(Vec<Value>, Vec<bool>), String> {
         let named = evaled.iter().any(|(k, _, _)| k.is_some());
         if let Some(g) = fn_ref.globals {
-            if named || evaled.len() != fn_ref.n_params {
+            // `__cast__` で変換しうる引数（クラスが 1 つも `__cast__` を持たなければ見ない）も宣言どおりに束縛する（full_compile_plan.md 2-2）
+            let casts = crate::interpreter::functions::has_cast_methods()
+                && evaled.iter().any(|(_, v, _)| matches!(v, Value::Instance(_)));
+            if named || casts || evaled.len() != fn_ref.n_params {
                 let vals = match self.global_value_in(g, &fn_ref.fn_name) {
                     Some(Value::Function(f)) => {
                         self.bind_native_args(&f.name, &f.params, f.globals, &evaled, None, true)?

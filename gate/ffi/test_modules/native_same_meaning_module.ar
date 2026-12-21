@@ -1,0 +1,177 @@
+# native_same_meaning_module.ar — native_same_meaning.ar の補助（コンパイル済み）。
+from .native_same_meaning_types import Holder
+
+# ── 制御構文 ──
+fn first_even(let xs: list[int]) -> int:
+    mut r = -1
+    block:
+        for x in xs:
+            if x % 2 == 0:
+                r = x
+                block_return 0
+        r = 100
+    return r
+
+fn yields_through_if(let xs: list[int]) -> list[int]:
+    let r = for x in xs ->list[int]:
+        if x > 2:
+            loop_yield 100
+        let y = if x > 3 ->int:
+            loop_yield 200
+            block_return 1
+        else:
+            block_return x
+        loop_yield y
+    return r
+
+fn range_to_the_limit() -> list[int]:
+    mut out: list[int] = []
+    for i in range(9223372036854775800, 9223372036854775807, 3):
+        out.append(i - 9223372036854775800)
+    return out
+
+fn range_down_to_the_limit() -> int:
+    mut n = 0
+    for i in range(-9223372036854775800, -9223372036854775807 - 1, -5):
+        n += 1
+    return n
+
+# ── フィールド ──
+class Partial:
+    mut x: int
+    mut y: int
+
+    fn __init__(mut self, let x: int) -> None:
+        self.x = x
+
+fn read_missing(let p: Partial) -> str:
+    try:
+        return "read " + str(p.y)
+    except Exception as e:
+        return "error"
+
+fn reads_only_x(let p: Partial, let deep: bool) -> int:
+    if deep:
+        return p.y
+    return p.x
+
+# ── 値 ──
+fn complexes() -> str:
+    let values: list[Any] = [1 + 2j, 3j]
+    return str(values)
+
+fn lookup(let k: str) -> Union[int, Undefined]:
+    if k == "c":
+        return 42
+    return Undefined
+
+fn describe(let v: Union[int, Undefined]) -> str:
+    if v is Undefined:
+        return "undefined"
+    return "int"
+
+# ── `Self` ──
+class Counter:
+    mut n: int
+
+    fn next(let self) -> Self:
+        return Self(self.n + 1)
+
+fn count_twice(let c: Counter) -> int:
+    return c.next().next().n
+
+# ── `__cast__` ──
+class Wrapper:
+    mut v: int
+
+    fn __cast__[int](let self) -> int:
+        return self.v
+
+fn twice(let x: int) -> int:
+    return x * 2
+
+fn twice_wrapped(let w: Wrapper) -> int:
+    return twice(w)
+
+# ── 名前 ──
+fn calls_max() -> Any:
+    return max(1, 2)
+
+fn calls_abs() -> Any:
+    return abs(-3)
+
+let before = [calls_max(), calls_abs()]
+
+fn max(let a: int, let b: int) -> str:
+    return "max"
+
+fn abs(let n: int) -> str:
+    return "abs" + str(n)
+
+let after = [calls_max(), calls_abs()]
+
+fn shadow_in_block(let c: bool) -> list[Any]:
+    mut out: list[Any] = []
+    if c:
+        fn float(let x: int) -> str:
+            return "mine"
+        out.append(float(1))
+    out.append(float(1))
+    return out
+
+# ── ジェネレータ ──
+mut made: list[int] = []
+
+gen numbers(let n: int) -> int:
+    for i in range(n):
+        made.append(i)
+        yield i
+
+fn first_of_numbers() -> int:
+    let g = numbers(5)
+    return next(g)
+
+# ── 捕まえた `Result` ──
+fn half(let n: int) -> Result[int, str]:
+    if n % 2 == 1:
+        return Err("odd")
+    return Ok(n // 2)
+
+fn guarded_half(let n: int) -> int:
+    let r = half(n)
+    if r.is_OK():
+        fn inner() -> int:
+            return r + 1
+        return inner()
+    return -1
+
+# ── import したテンプレート ──
+fn held(let v: int) -> int:
+    let h = Holder[int](v)
+    return h.get()
+
+# ── `let` の値の共有 ──
+fn same(let a: list[int], let b: list[int]) -> bool:
+    return a === b
+
+fn shares(let xs: list[int], let f: function{let a: list[int], let b: list[int]}->bool) -> bool:
+    return f(xs, xs)
+
+fn copies(let f: function{let a: list[int], let b: list[int]}->bool) -> bool:
+    mut xs = [1]
+    return f(xs, xs)
+
+# ── import し直した名前 ──
+from .native_same_meaning_types import Tag
+
+let first_tag = Tag(1)
+
+fn is_tag(let v: Any) -> bool:
+    return v is Tag
+
+let with_first = is_tag(first_tag)
+
+from .native_same_meaning_tags import Tag
+
+let second_tag = Tag(2)
+let with_second = [is_tag(first_tag), is_tag(second_tag)]

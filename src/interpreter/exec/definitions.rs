@@ -158,7 +158,7 @@ impl Interpreter {
             HashMap::new()
         };
         let fn_val = Rc::new(FnValue {
-            native: Default::default(),
+            native: self.native_fn_cell(name, params, return_type),
             capture_plan: Default::default(),
             globals: self.cur_globals,
             owner_class: self.class_context(),
@@ -696,6 +696,7 @@ impl Interpreter {
                     // `__cast__[TypeName]` メソッドはキャスト専用のキー名で格納する。
                     // テンプレートパラメータの名前（具体型名）をキーとして使用する。
                     let storage_name = if mname == "__cast__" && !template_params.is_empty() {
+                        crate::interpreter::functions::note_cast_method();
                         format!("__cast__[{}]", template_params[0].name)
                     } else {
                         mname.clone()

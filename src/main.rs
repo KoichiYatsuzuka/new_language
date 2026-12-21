@@ -365,6 +365,7 @@ fn format_static_errors(errors: &[type_check::StaticTypeError]) -> String {
 /// - `source`   : 実行するソースコード文字列（`.ar` ファイルの内容など）。
 /// - `filename` : エラーメッセージのスパン情報に使用するファイル名（例: `"script.ar"` や `"<stdin>"`）。
 /// - `source_dir`: 入口のファイルのディレクトリ（import の探索の起点）。空はカレントディレクトリ。
+/// - `native`   : 入口が `.arc` のとき、埋め込んだ機械語と `.arc` の名前。最上位の関数とメソッドを機械語で走らせる。
 ///
 /// # 戻り値
 /// - `Ok(())`    : プログラムが正常終了した場合。
@@ -379,6 +380,7 @@ fn run_program(
     source: &str,
     filename: &str,
     source_dir: Option<std::path::PathBuf>,
+    native: Option<(String, partial_compiler::NativePayload)>,
     mut cli_args: std::collections::HashMap<String, String>,
 ) -> Result<(), String> {
     // #33: `--vm` は廃止した（実行経路はバイトコード VM 一本）。
@@ -577,6 +579,15 @@ fn run_program(
     }
     let _clear_statics = ClearClassStatics;
 
+    // 入口の `.arc` の機械語を開く。このあとの最上位の `fn` / `class` が、定義したときに自分の入口を引く
+    // （DLL を読めない評価コアだけのビルドでは、本体のソースを VM で走らせる）
+    #[cfg(feature = "native")]
+    if let Some((name, payload)) = native {
+        interp.begin_entry_native(&name, payload);
+    }
+    #[cfg(not(feature = "native"))]
+    drop(native);
+
     // --- 各トップレベル文を順番に実行する ---
     #[cfg(feature = "prof")]
     prof::begin_exec();
@@ -696,7 +707,7 @@ fn interpreter_main() {
                 eprintln!("{e}");
                 std::process::exit(1);
             });
-            let result = run_program(&entry.source, &entry.filename, entry.source_dir, cli_args);
+            let result = run_program(&entry.source, &entry.filename, entry.source_dir, entry.native, cli_args);
             // ⚠ CPython の出力の残り（改行で終わらない分）は、エラーの文言より前に出す（CPython を後始末しないので、出さないと消える）
             interpreter::flush_python_stdio();
             if let Err(e) = result {
@@ -713,7 +724,7 @@ fn interpreter_main() {
             std::io::stdin()
                 .read_to_string(&mut buf)
                 .expect("failed to read stdin");
-            let result = run_program(&buf, "<stdin>", Some(std::path::PathBuf::new()), std::collections::HashMap::new());
+            let result = run_program(&buf, "<stdin>", Some(std::path::PathBuf::new()), None, std::collections::HashMap::new());
             interpreter::flush_python_stdio();
             if let Err(e) = result {
                 eprintln!("{e}");
@@ -770,19 +781,22 @@ struct Entry {
     /// import の探索の起点。⚠ `filename` から求めないこと: `.arc` の `filename` はパスではなく、親が空（今のフォルダ）になる
     /// （別のフォルダから起動すると import 先が見つからなかった・full_compile_plan.md 2-1）。
     source_dir: Option<std::path::PathBuf>,
+    /// `.arc` に埋め込んだ機械語と、その `.arc` の名前（無ければソースを VM で走らせる）。
+    native: Option<(String, partial_compiler::NativePayload)>,
 }
 
 /// 入口のファイルを読む。`.arc` は埋め込みのソースを取り出す。
 fn load_entry(path: &str) -> Result<Entry, String> {
     let file = std::path::Path::new(path);
-    let (source, filename) = if path.ends_with(".arc") {
-        let (name, source) = partial_compiler::load_tlc(file).map_err(|e| format!("Error loading {path}: {e}"))?;
-        (source, format!("<compiled:{name}>"))
+    let (source, filename, native) = if path.ends_with(".arc") {
+        let arc = partial_compiler::load_tlc(file).map_err(|e| format!("Error loading {path}: {e}"))?;
+        let filename = format!("<compiled:{}>", arc.name);
+        (arc.source, filename, arc.native.map(|(_exports, payload)| (arc.name, payload)))
     } else {
         let source = std::fs::read_to_string(file).map_err(|e| format!("Error reading {path}: {e}"))?;
-        (source, path.to_string())
+        (source, path.to_string(), None)
     };
-    Ok(Entry { source, filename, source_dir: file.parent().map(|p| p.to_path_buf()) })
+    Ok(Entry { source, filename, source_dir: file.parent().map(|p| p.to_path_buf()), native })
 }
 
 /// ファイルを読み込む。失敗したら stderr に出力して終了する。
@@ -931,7 +945,7 @@ mod entry_tests {
         // debug ビルドの実行は深いので、本番と同じ大きさのスタックで走らせる
         let ran = std::thread::Builder::new()
             .stack_size(super::INTERP_STACK_SIZE)
-            .spawn(move || super::run_program(&entry.source, &entry.filename, entry.source_dir, Default::default()))
+            .spawn(move || super::run_program(&entry.source, &entry.filename, entry.source_dir, entry.native, Default::default()))
             .unwrap()
             .join()
             .unwrap();

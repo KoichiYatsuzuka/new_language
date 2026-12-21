@@ -386,6 +386,64 @@ fn class_fields_with_traits(
     out
 }
 
+/// `class_fields_ord` から、`__init__` が値を入れずに終わりうるフィールドを除く。残りは、読んでも `AttributeError` にならない。
+///
+/// 先読み（`param_prereadable`）と平たくした引数（`_fast`・`_blk`）は、本体が読まない経路でもフィールドを読むので、未初期化のフィールドを含めると、
+/// 起きないはずの例外が関数の入口で起き、本体の `try` も捕まえられない（full_compile_plan.md 2-2）。
+///
+/// 例: `class P: mut x: int; mut y: int; fn __init__(mut self, let x: int): self.x = x` の `P` は `x` だけが残る
+fn initialized_fields(
+    stmts: &[Stmt],
+    mut class_fields_ord: HashMap<String, Vec<(String, Ty)>>,
+) -> HashMap<String, Vec<(String, Ty)>> {
+    for s in stmts {
+        let Stmt::ClassDef { name, body, .. } = s else { continue };
+        let Some(fields) = class_fields_ord.get_mut(name) else { continue };
+        let inits = body.iter().filter_map(|m| match m {
+            Stmt::FnDef { name, body, .. } if name == "__init__" => Some(assigned_self_fields(body)),
+            _ => None,
+        });
+        for assigned in inits {
+            fields.retain(|(f, _)| {
+                let of_class = |m: &Stmt| {
+                    matches!(m, Stmt::Field { name, kind, .. } if name == f && matches!(kind, crate::ast::FieldKind::Const | crate::ast::FieldKind::StaticMut))
+                };
+                assigned.contains(f.as_str()) || body.iter().any(of_class)
+            });
+        }
+        if fields.is_empty() {
+            class_fields_ord.remove(name);
+        }
+    }
+    class_fields_ord
+}
+
+/// `__init__` の本体 `body` が必ず値を入れる `self` のフィールド（本体の直下の `self.f = ..`。`return` しうる文から先は数えない）。
+fn assigned_self_fields(body: &[Stmt]) -> HashSet<&str> {
+    fn may_return(s: &Stmt) -> bool {
+        use crate::stmt_walk::StmtPart;
+        if matches!(s, Stmt::Return(..)) {
+            return true;
+        }
+        let mut found = false;
+        crate::stmt_walk::each_subpart(s, &mut |part| {
+            if let StmtPart::Control(b) = part {
+                found |= b.iter().any(may_return);
+            }
+        });
+        found
+    }
+    let mut out = HashSet::new();
+    for s in body.iter().take_while(|s| !may_return(s)) {
+        if let Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, .. } = s {
+            if ident_name(object) == Some("self") {
+                out.insert(attr.as_str());
+            }
+        }
+    }
+    out
+}
+
 /// このモジュールで宣言した、インスタンスのフィールドを持たない trait（object_memory_plan.md 3-4 の ⅱ）: 同じ名前の宣言がどれも型引数を
 /// 持たず、本体に `Field` が無いもの。例外のクラスの型記述子（`class_descs`・`value::static_exception_desc`）が基を確かめるのに使う（スロットのレイアウトは
 /// `value::static_trait_fields` で求める・3-25 の ⅱ）。
@@ -588,6 +646,7 @@ declare double @llvm.sqrt.f64(double)
 declare double @llvm.fabs.f64(double)
 declare i64 @llvm.abs.i64(i64, i1)
 declare i64 @llvm.fptosi.sat.i64.f64(double)
+declare i64 @llvm.sadd.sat.i64(i64, i64)
 declare double @llvm.exp.f64(double)
 declare double @llvm.exp2.f64(double)
 declare double @llvm.log.f64(double)
@@ -1370,8 +1429,10 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> bool {
 
 fn expr_eligible<'s>(expr: &'s Expr, sc: &mut EligScope<'s>) -> bool {
     match expr {
-        Expr::Int(_) | Expr::Float(_) | Expr::ImaginaryLit(_)
-        | Expr::Str(_) | Expr::Bool(_) | Expr::None | Expr::Undefined => true,
+        Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => true,
+        // 複素数のリテラルと `Undefined` を作る生成コードは無い（VM で動かす）。⚠ 以前は適格として、生成側の最後のアームが黙って `None` に
+        // していた（full_compile_plan.md 2-2）
+        Expr::ImaginaryLit(_) | Expr::Undefined => false,
         Expr::Ident { .. } => true,
         Expr::BinOp { left, right, .. } => expr_eligible(left, sc) && expr_eligible(right, sc),
         Expr::UnaryOp { operand, .. } => expr_eligible(operand, sc),
@@ -1759,7 +1820,13 @@ fn eligible_fn<'a>(
         None => name.to_string(),
     };
     match stmt {
-        Stmt::FnDef { name, template_params, params, body, is_abstract, return_type, .. } => {
+        Stmt::FnDef { name, template_params, params, body, is_abstract, return_type, decorators, .. } => {
+            // 装飾子（`@dec`）のついた関数は、名前が指すのが装飾した後の値で、本体ではない。入口も直接呼び出しも名前で決まるので
+            // 対象にせず、呼び出しは名前の値（モジュールの大域・クラスのメソッド）を通す。以前は装飾の前の本体を呼んでいた
+            // （full_compile_plan.md 2-2）
+            if !decorators.is_empty() {
+                return None;
+            }
             let mut sc = EligScope::new(params, fns);
             sc.lifted = lifted.clone();
             if !template_params.is_empty() || *is_abstract || !body_eligible(body, &mut sc) {
@@ -1849,129 +1916,6 @@ fn ffi_type_needs_check(declared: &crate::type_check::InferredType) -> bool {
     !matches!(declared, crate::type_check::InferredType::Any | crate::type_check::InferredType::Unresolved)
 }
 
-/// 名前によるメソッド呼び出しの宣言型を、実行時に `InferredType::from_ann` で読み戻せない呼び出しを探す（11-3）。
-/// そういう呼び出しを含む関数はコンパイルしない（FFI の検査の宣言型を生成コードに埋め込めないので、黙って検査を
-/// 省く代わりにインタープリタで動かす）。見つけたら、その型の表示を返す。`new_type` の値を親の型の値として入れる式
-/// （型検査の `as_base` のフラグ・2-9）を見つけたら [`NEW_TYPE_AS_BASE`] を返す（生成コードは値の部分を取り出さない）。
-fn unembeddable_ffi_type(body: &[Stmt], annotations: &AstAnnotations) -> Option<String> {
-    fn walk_expr(e: &Expr, a: &AstAnnotations, out: &mut Option<String>) {
-        use crate::expr_walk::SubPart;
-        if out.is_some() {
-            return;
-        }
-        // 親の型を期待する所へ入れる `new_type` の値（型検査の `as_base` のフラグ・2-9）は、生成コードが値の部分を
-        // 取り出さないので、その関数はコンパイルしない（VM で動かす）
-        if e.node_id().is_some_and(|id| a.is_as_base(id)) {
-            *out = Some(NEW_TYPE_AS_BASE.to_string());
-            return;
-        }
-        // `if r.is_OK():` で絞り込んだ `Result` の読み（open_bugs.md #31）も、生成コードが中の値を取り出さないので VM で動かす
-        if e.result_inner().is_some() {
-            *out = Some(RESULT_INNER.to_string());
-            return;
-        }
-        // `uint` を `int` にしてから使う式（open_bugs.md #1）も、生成コードが変換しないので VM で動かす
-        if e.node_id().is_some_and(|id| a.is_uint_to_int(id)) {
-            *out = Some(UINT_TO_INT.to_string());
-            return;
-        }
-        // CPython のオブジェクトから読む属性の照合（open_bugs.md の #21）も宣言型を埋め込む
-        if let Expr::Attr { node_id, .. } = e {
-            if let Some(d) = a.py_read(*node_id) {
-                let shown = d.to_string();
-                if crate::type_check::InferredType::from_ann(&shown).as_ref() != Some(d) {
-                    *out = Some(shown);
-                    return;
-                }
-            }
-        }
-        if let Expr::Call { func, node_id, .. } = e {
-            if matches!(func.as_ref(), Expr::Attr { .. }) && *node_id != 0 {
-                if let Some(d) = a.resolved_type(*node_id).filter(|d| ffi_type_needs_check(d)) {
-                    let shown = d.to_string();
-                    if crate::type_check::InferredType::from_ann(&shown).as_ref() != Some(d) {
-                        *out = Some(shown);
-                        return;
-                    }
-                }
-            }
-        }
-        crate::expr_walk::each_subpart(e, &mut |part| match part {
-            SubPart::Plain(x) | SubPart::Control(x) | SubPart::MatchPattern(x) => walk_expr(x, a, out),
-            SubPart::Body(b) => walk_body(b, a, out),
-            SubPart::ForTarget(_) => {}
-        });
-    }
-    fn walk_body(stmts: &[Stmt], a: &AstAnnotations, out: &mut Option<String>) {
-        use crate::stmt_walk::StmtPart;
-        for s in stmts {
-            // `uint` の変数への複合代入（`u += 1`・文のフラグ・open_bugs.md #1）も、生成コードが読んだ値を変換しないので VM で動かす
-            if let Stmt::CompoundAssign { node_id, .. } = s {
-                if a.is_uint_to_int(*node_id) && out.is_none() {
-                    *out = Some(UINT_TO_INT.to_string());
-                }
-            }
-            crate::stmt_walk::each_subpart(s, &mut |part| match part {
-                StmtPart::Expr(x) | StmtPart::MatchPattern(x) => walk_expr(x, a, out),
-                StmtPart::Control(b) => walk_body(b, a, out),
-                StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) | StmtPart::TargetName(_) => {}
-                // 別の関数・クラス・モジュール・async の本体はこの関数の生成コードではない（コンパイルの対象外）
-                StmtPart::FnBody { .. }
-                | StmtPart::GenBody(_)
-                | StmtPart::TypeBody(_)
-                | StmtPart::ProtocolBody(_)
-                | StmtPart::ModuleBody(_)
-                | StmtPart::AsyncBody(_) => {}
-            });
-        }
-    }
-    let mut out = None;
-    walk_body(body, annotations, &mut out);
-    out
-}
-
-/// [`unembeddable_ffi_type`] が、`new_type` の値を親の型の値として入れる式（2-9）を見つけたときに返すフラグ。
-const NEW_TYPE_AS_BASE: &str = "<new_type stored as its base>";
-
-/// [`unembeddable_ffi_type`] が、`if r.is_OK():` で絞り込んだ `Result` の読み（open_bugs.md #31）を見つけたときに返すフラグ。
-const RESULT_INNER: &str = "<narrowed Result read>";
-
-/// [`unembeddable_ffi_type`] が、`uint` を `int` にしてから使う式（open_bugs.md #1）を見つけたときに返すフラグ。
-const UINT_TO_INT: &str = "<uint used as int>";
-
-/// [`unembeddable_ffi_type`] が見つけた関数を外し、外したことを出す（黙って外さない）。
-fn ffi_embeddable(e: &EligibleFn<'_>, annotations: &AstAnnotations) -> bool {
-    match unembeddable_ffi_type(e.body, annotations) {
-        None => true,
-        Some(t) if t == NEW_TYPE_AS_BASE => {
-            eprintln!(
-                "NativeLib: `{}` stays interpreted: it stores a new_type value into a list of its base type",
-                e.symbol
-            );
-            false
-        }
-        Some(t) if t == UINT_TO_INT => {
-            eprintln!("NativeLib: `{}` stays interpreted: it uses a uint value as an int", e.symbol);
-            false
-        }
-        Some(t) if t == RESULT_INNER => {
-            eprintln!(
-                "NativeLib: `{}` stays interpreted: it reads the value inside a Result narrowed by is_OK() / is_ERR()",
-                e.symbol
-            );
-            false
-        }
-        Some(t) => {
-            eprintln!(
-                "NativeLib: `{}` stays interpreted: the declared type `{t}` of a method call cannot be passed to compiled code \
-                 (FFI boundary check)",
-                e.symbol
-            );
-            false
-        }
-    }
-}
-
 /// 生成した IR が前提にするコールバックの表の大きさ（使うエントリの最大の番号 + 1・エントリを使わなければ 0）を、(インタープリターの表,
 /// 実行時の表) の対で。`.arc` の version 5 に書き、読み取りが exe の表（`arc_format::CALLBACK_TABLE_LEN` /
 /// `RUNTIME_TABLE_LEN`）と照らす（known_bugs.md #29・object_memory_plan.md 3-18）。
@@ -2011,6 +1955,7 @@ fn generate_llvm_module_with(
     //    メソッドはクラス本体順 — #82 で畳んだときもこの順序は変えていない。
     let plain_fns = call_args::plain_functions(stmts);
     let plain_methods = call_args::plain_methods(stmts);
+    let vm_only = vm_only::VmOnly::new(stmts, annotations, &plain_fns);
     let dispatch = std::rc::Rc::new(expr::dispatch::DispatchTables::new(stmts));
     // 入れ子の `fn` の持ち上げ（2-24・`lift.rs`）: 先に全部求めておく（下の対象の並びが借りる）
     let mut lifts: HashMap<*const Stmt, Vec<lift::Lifted>> = HashMap::new();
@@ -2045,7 +1990,7 @@ fn generate_llvm_module_with(
         match s {
             Stmt::FnDef { .. } | Stmt::GenDef { .. } => {
                 if let Some(e) = eligible_fn(s, None, &plain_fns, &lifted_names(s))
-                    .filter(|e| !top_overloads.contains(e.orig_name) && ffi_embeddable(e, annotations))
+                    .filter(|e| !top_overloads.contains(e.orig_name) && vm_only.allows(e))
                 {
                     push_with_lifted(&mut eligible, e, lifts.get(&(s as *const Stmt)), &plain_fns, &mut lifted_calls);
                 }
@@ -2055,7 +2000,7 @@ fn generate_llvm_module_with(
                 let overloads = overloaded_names(class_body);
                 for method_stmt in class_body {
                     if let Some(e) = eligible_fn(method_stmt, Some(class_name), &plain_fns, &lifted_names(method_stmt))
-                        .filter(|e| !overloads.contains(e.orig_name) && ffi_embeddable(e, annotations))
+                        .filter(|e| !overloads.contains(e.orig_name) && vm_only.allows(e))
                     {
                         push_with_lifted(&mut eligible, e, lifts.get(&(method_stmt as *const Stmt)), &plain_fns, &mut lifted_calls);
                     }
@@ -2100,6 +2045,8 @@ fn generate_llvm_module_with(
         })
         .collect();
     let class_fields: HashMap<String, HashMap<String, Ty>> = class_fields_with_traits(stmts, &class_fields_ord);
+    // 入口で先に読む・平たくして渡すフィールドは、必ず初期化されているものだけ
+    let class_fields_ord = initialized_fields(stmts, class_fields_ord);
     // All instance fields (including class-typed) for every non-template class.
     let all_class_fields: HashMap<String, Vec<(String, String)>> = stmts.iter()
         .filter_map(|s| {
@@ -2167,7 +2114,15 @@ fn generate_llvm_module_with(
     // `__freeze__` を持ちうるクラス（3-10 の ⅱ・`GenCtx::freeze_hook_classes`）
     let freeze_hook_classes = freeze_hook_classes(stmts);
 
-    let module_fns: HashSet<String> = eligible.iter().map(|f| f.symbol.clone()).collect();
+    // 直接呼べる関数。入れないもの（呼び出しは、名前の値・名前によるメソッドの呼び出しを通す・full_compile_plan.md 2-2）:
+    // - ジェネレータ: 生成コードの `gen` は値を先に全部作ってリストを返すので、`next` で 1 つずつ取る形・途中で変わる値が VM と違ってしまう
+    // - 組み込みと同じ名前の関数: 定義する前の呼び出しは組み込みを呼ぶ（呼ぶたびに名前を引いて決める）
+    let shadows_builtin = |f: &EligibleFn| {
+        crate::vm::compiler::VM_BUILTIN_NAMES.contains(&f.symbol.as_str())
+            || crate::type_check::BUILTIN_TYPE_NAMES.iter().any(|t| t.name == f.symbol)
+    };
+    let module_fns: HashSet<String> =
+        eligible.iter().filter(|f| !f.is_gen && !shadows_builtin(f)).map(|f| f.symbol.clone()).collect();
     let fn_sigs: HashMap<String, FnSig> = eligible.iter().map(|f| {
         (f.symbol.clone(), FnSig {
             ret: if f.is_gen { Ty::Handle } else { ann_ty(f.return_type) },
@@ -2564,6 +2519,7 @@ mod str_fields;
 mod tagged_stores;
 mod tagged_views;
 mod type_tests;
+mod vm_only;
 mod obj_lists;
 mod self_rewind;
 mod self_zero;

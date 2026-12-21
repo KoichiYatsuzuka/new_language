@@ -1,0 +1,13 @@
+# native_decorated.ar — コンパイル済みモジュールの装飾子（`@dec`）が効くことと、モジュールの本体の最上位の文がコンパイル済みの関数を
+# 呼べること（full_compile_plan.md 2-2）。
+# ⚠ 以前は、装飾した関数の名前が装飾の前の本体を指した（`g(1)` が 4 でなく 2・`call_g(1)` が 1004 でなく 1002。エラーも出ない）。
+from ..lib.check import check_eq
+
+import test_modules.native_decorated_module as m
+
+check_eq(m.g(1), 4, "a decorated function")
+check_eq(m.s(1), 6, "a decorator that returns the function itself")
+check_eq(m.call_g(1), 1004, "a decorated function called from compiled code")
+check_eq(m.Box(1).add(2), 7, "a decorated function called from a compiled method")
+check_eq(m.at_import, [10, 1004, 7], "calls made by the module body")
+check_eq([m.first, m.bump(), m.calls], [1, 2, 2], "a module variable changed by a compiled function")

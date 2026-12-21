@@ -1,0 +1,9 @@
+# native_same_meaning_types.ar — native_same_meaning_module.ar が import するクラス。
+class Holder[T]:
+    let v: T
+
+    fn get(let self) -> T:
+        return self.v
+
+class Tag:
+    let n: int

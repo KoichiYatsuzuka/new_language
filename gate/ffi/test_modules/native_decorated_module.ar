@@ -1,0 +1,42 @@
+# native_decorated_module.ar — native_decorated.ar の補助（コンパイル済み）。
+fn twice(f: function{let x: int}->int) -> function{let x: int}->int:
+    fn w(x: int) -> int:
+        return f(x) * 2
+    return w
+
+fn same(f: function{let x: int}->int) -> function{let x: int}->int:
+    return f
+
+@twice
+fn g(x: int) -> int:
+    return x + 1
+
+@same
+fn s(x: int) -> int:
+    return x + 5
+
+# コンパイル済みの関数から、装飾した関数を名前で呼ぶ
+fn call_g(x: int) -> int:
+    return g(x) + 1000
+
+class Box:
+    let base: int
+
+    fn add(let self, x: int) -> int:
+        return self.base + g(x)
+
+# 本体の最上位の文が、定義したばかりのコンパイル済みの関数・メソッドを呼ぶ
+fn total(n: int) -> int:
+    mut t = 0
+    for i in range(n):
+        t += i
+    return t
+
+let at_import = [total(5), call_g(1), Box(1).add(2)]
+mut calls = 0
+
+fn bump() -> int:
+    calls += 1
+    return calls
+
+let first = bump()

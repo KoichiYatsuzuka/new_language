@@ -426,7 +426,9 @@ fn construct_by_name(
             construct_class(interp, cls.rc().clone(), args_ptr, n_args, mut_mask, fresh)
         }
         Some(other) => {
-            let args: Vec<Value> = (0..n_args as usize).map(|i| clone_value_at(unsafe { *args_ptr.add(i) })).collect();
+            let args = (0..n_args as usize)
+                .map(|i| (None, clone_value_at(unsafe { *args_ptr.add(i) }), super::calls::arg_is_mut(mut_mask, i)))
+                .collect();
             finish_construct(interp.call_value_from_compiled(other, args))
         }
         None => finish_construct(Err(format!("NameError: '{name}' is not defined"))),

@@ -1160,7 +1160,17 @@ impl<'a> GenCtx<'a> {
         } else {
             let n   = handles.len();
             let arr = self.spill_handle_array(&handles, "cargs");
-            self.call_cb(CB_CALL_FN, &[format!("i64 {fn_h}"), format!("ptr {arr}"), format!("i32 {n}")])
+            let base = [format!("i64 {fn_h}"), format!("ptr {arr}"), format!("i32 {n}")];
+            // `mut` でないオブジェクトの引数があるときだけ、どれが `mut` かを渡す（`let` 仮引数へ写さずに渡せる・full_compile_plan.md 2-2）
+            let mask = self.method_mut_mask_args(args);
+            let shares = args.len() == n
+                && arg_exprs.iter().enumerate().any(|(i, (_, vt))| !matches!(vt, Ty::Int | Ty::Float) && i < 31 && mask >> (i + 1) & 1 == 0);
+            if shares {
+                let [f, a, c] = base;
+                self.call_cb(CB_CALL_FN_LET, &[f, a, c, format!("i32 {mask}")])
+            } else {
+                self.call_cb(CB_CALL_FN, &base)
+            }
         }
     }
 

@@ -153,6 +153,8 @@ pub struct AstAnnotations {
     /// `OverflowError`・[`crate::interpreter::Interpreter::uint_to_int`]）。VM は `Op::UIntToInt`。生成コードはこのフラグを持つ関数を
     /// コンパイルしない。⚠ `==` / `!=` の被演算子には付けない（実行時の昇格ラティスが `uint` と `int` を数として比べる）。
     uint_to_int: std::collections::HashSet<u32>,
+    /// `__cast__[T]` を持つクラスの名前（基の trait のものを含む）。
+    cast_classes: std::collections::HashSet<String>,
     /// 名前つき引数の呼び出しの、仮引数の順の配列（Call の node_id → 仮引数ごとに渡すもの・call_speed_plan.md 7-1）と、
     /// レイアウトを決めたときの仮引数の名前（debug ビルドの突き合わせ用）。呼び先が静的に 1 つに決まり（[`Self::baked_defaults`] と同じ
     /// 条件）、名前つき引数が 1 つ以上あり、省いた仮引数の既定値が全部文字どおりの値で、並べ直しても引数の式を評価する順が
@@ -334,6 +336,17 @@ impl AstAnnotations {
     /// `new_type` の値を基の型の値として入れる式が 1 つでもあるか（無ければ引かずに済ませる）。
     pub fn has_as_base(&self) -> bool {
         !self.as_base.is_empty()
+    }
+
+    /// `__cast__[T]` を持つクラスの名前を記録する（[`Self::has_cast_methods`]）。
+    pub fn set_cast_classes(&mut self, classes: std::collections::HashSet<String>) {
+        self.cast_classes = classes;
+    }
+
+    /// クラス `class` が `__cast__[T]` を持つか。`let` の仮引数へ渡すと変換が起きうるので、生成コードの判定（`llvm_codegen/vm_only.rs`）が使う
+    /// （full_compile_plan.md 2-2）。
+    pub fn has_cast_methods(&self, class: &str) -> bool {
+        self.cast_classes.contains(class)
     }
 
     /// `uint` の値を `int` にしてから使う式を記録する（[`Self::is_uint_to_int`]・node_id==0 は無視・open_bugs.md #1）。

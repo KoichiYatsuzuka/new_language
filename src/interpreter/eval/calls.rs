@@ -984,8 +984,7 @@ impl Interpreter {
     /// 生成コードのコールバック（`ar_call_fn` の汎用の経路・コンストラクタの名前がクラスでないとき）から呼ぶ（object_memory_plan.md 4-2 の ⅲ）。
     /// [`Self::call_value_with_args`] と同じだが、呼んだ側の枠を生成コードに任せ（`call_from_compiled`）、関数の枠の名前を関数自身の名前にする
     /// （以前は `<fn>`）。
-    pub(crate) fn call_value_from_compiled(&mut self, callee: Value, args: Vec<Value>) -> Result<Value, String> {
-        let evaled: Vec<(Option<String>, Value, bool)> = args.into_iter().map(|v| (None, v, true)).collect();
+    pub(crate) fn call_value_from_compiled(&mut self, callee: Value, evaled: Vec<(Option<String>, Value, bool)>) -> Result<Value, String> {
         // 名前は関数の値から借りる（`Rc` を 1 つ持っておく・文字列を写さない）
         let named = match &callee {
             Value::Function(f) => Some(f.rc().clone()),
@@ -1030,6 +1029,12 @@ impl Interpreter {
     ) -> Result<Value, String> {
         match callee {
             Value::Function(fn_val) => {
+                // コンパイル済みの関数は機械語を呼ぶ（full_compile_plan.md 2-2）。バイトコードに変換しないので、VM の速い経路
+                // （変換済みの関数だけ・`trivial_bind_chunk` など）には載らず、いつもここへ来る
+                if let Some(fn_ref) = fn_val.native.get() {
+                    let fn_ref = fn_ref.clone();
+                    return self.dispatch_native_evaled_flags(&fn_ref, evaled).map_err(|e| self.native_call_failed(e, call_span.as_ref()));
+                }
                 let r = self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, fn_name, call_span);
                 self.recycle_evaled(evaled);
                 r

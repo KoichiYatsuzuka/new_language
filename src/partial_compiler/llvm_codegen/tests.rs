@@ -1080,9 +1080,10 @@ fn local(let s: Any) -> Any:
     }
     // 番号を持たない名前は名前の入口
     assert_eq!(uses(&body_of("other"), super::CB_CALL_BUILTIN), 1);
-    // 隠した名前は番号で呼ばない（`max` はこのモジュールの関数・`int` は仮引数）
+    // 隠した名前は番号で呼ばない（`max` はこのモジュールの関数・`int` は仮引数）。`max` は定義する前の呼び出しが組み込みになるので、
+    // 直接は呼ばず、呼ぶたびに大域の値を引く（full_compile_plan.md 2-2）
     let body = body_of("shadowed");
-    assert_eq!((uses(&body, super::CB_CALL_FAST_BUILTIN), uses(&body, super::CB_NUM_OF)), (0, 0), "{body}");
+    assert_eq!((uses(&body, super::CB_CALL_FAST_BUILTIN), uses(&body, super::CB_CALL_FN), body.contains("@max_impl")), (0, 1, false), "{body}");
     assert_eq!(uses(&body_of("local"), super::CB_IS_TRUTHY), 1);
 }
 

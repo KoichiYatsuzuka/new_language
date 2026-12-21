@@ -624,6 +624,7 @@ impl TypeChecker {
         // 「このレシーバは `Value::Instance` だ」と断定してよいかの唯一の根拠。
         tc.annotations
             .set_arrow_classes(tc.registry.arrow_class_names().clone());
+        tc.annotations.set_cast_classes(tc.registry.cast_class_names());
         let annotations = std::mem::take(&mut tc.annotations);
         let instance_names = tc.registry.instance_names().clone();
         let records = EditorRecords {

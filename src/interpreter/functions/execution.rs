@@ -14,6 +14,19 @@ use {
 /// 呼び出し名のスタックで、生成コードの呼び出しを表す名前（[`Interpreter::call_from_compiled`]）。識別子にならない名前なので利用者の関数と重ならない。
 pub(crate) const COMPILED_CALLER: &str = "<compiled>";
 
+/// `__cast__[T]` を持つクラスを 1 つでも定義したか。コンパイル済みの関数へ渡す引数を、変換しうるときだけ束縛し直すために見る（下げない）。
+static CAST_METHODS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `__cast__[T]` を持つクラスを定義した。
+pub(crate) fn note_cast_method() {
+    CAST_METHODS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `__cast__[T]` を持つクラスが 1 つでもあるか。
+pub(crate) fn has_cast_methods() -> bool {
+    CAST_METHODS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl Interpreter {
     /// 引数の配列の `Vec` を領域から取る（無ければ新しく作る・6-3）。
     #[inline]
@@ -87,6 +100,19 @@ impl Interpreter {
     /// 数える・call_speed_plan.md 1-1）。
     pub(crate) fn call_name_depth(&self) -> usize {
         self.call_stack.len() + self.vm_frames.len()
+    }
+
+    /// コンパイル済みの関数の呼び出しがエラー `e` で抜けたとき、呼んだ側の枠がまだ無ければ（`native_frame_due`）、呼んだ位置 `call_span` の
+    /// 枠を足す（VM の関数の `vm_call_failed` と同じ枠）。足さなければ、呼んだフレームが抜けるときに文の先頭の位置で足される。
+    #[cold]
+    pub(crate) fn native_call_failed(&mut self, e: String, call_span: Option<&Span>) -> String {
+        if e == RAISE_SENTINEL && call_span.is_some() && self.current_exception.is_some() && std::mem::take(&mut self.native_frame_due) {
+            let frame = self.build_caller_frame(call_span);
+            if let Some(raised) = self.current_exception.as_mut() {
+                raised.frames.push(frame);
+            }
+        }
+        e
     }
 
     /// 呼び出し元スタックフレーム（トレースバック用）を構築する。
@@ -1905,6 +1931,21 @@ impl Interpreter {
             && matches!((&p.type_ann, v), (Some(ta), Value::Instance(rc)) if &rc.borrow().class().name != ta)
     }
 
+    /// `let` 仮引数 `p` へ束縛する値。型注釈とクラスの違うインスタンスが `__cast__[型]` を持てば、それを呼んだ結果（`mut` の仮引数は変換しない）。
+    /// VM の束縛（`exec_fn_bound`）とコンパイル済みの関数・メソッドの束縛（[`Self::bind_native_args`]）の唯一の規則。
+    fn cast_for_param(&mut self, p: &crate::ast::Param, v: Value) -> Result<Value, String> {
+        if !Self::may_cast_on_bind(p, &v) {
+            return Ok(v);
+        }
+        let (Value::Instance(rc), Some(ann)) = (&v, p.type_ann.as_deref()) else { return Ok(v) };
+        let class = rc.borrow().class().clone();
+        match self.lookup_method_in_class(&class, &format!("__cast__[{ann}]")) {
+            Some(ov) if ov.len() == 1 => self.exec_fn(ov[0].clone(), &[], Some(v), "__cast__", None),
+            Some(ov) => self.dispatch_overload(ov, &[], Some(v), None),
+            None => Ok(v),
+        }
+    }
+
     /// クロージャの不変キャプチャをフレームの slot へ書き込む（#27-d）。
     ///
     /// ツリーウォークが `captured_env` を base スコープへ注入するのと同じ位置づけ。
@@ -2075,7 +2116,8 @@ impl Interpreter {
                     crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::LetParam, v, true);
                 }
                 // 評価済みの引数の配列（`evaled`）が持つ 1 個は数えない（`bind_param_value` と同じ・2-2）
-                out.push(if !p.mutable && *arg_mut && !skip_copy { self.copy_value_held(v.clone(), 1)? } else { v.clone() });
+                let bound = if !p.mutable && *arg_mut && !skip_copy { self.copy_value_held(v.clone(), 1)? } else { v.clone() };
+                out.push(if has_cast_methods() { self.cast_for_param(p, bound)? } else { bound });
             }
             return Ok(out);
         }
@@ -2089,10 +2131,10 @@ impl Interpreter {
         for (name, val, param_mutable, arg_is_mutable) in bindings {
             Self::check_param_binding(param_mutable, &name, &val)?;
             // `exec_fn_evaled` の一般経路の複製ループと同じ規則
-            out.push(if !param_mutable && name != "self" && arg_is_mutable {
-                self.copy_value(val)?
-            } else {
-                val
+            let bound = if !param_mutable && name != "self" && arg_is_mutable { self.copy_value(val)? } else { val };
+            out.push(match params.iter().find(|p| p.name == name) {
+                Some(p) if has_cast_methods() && name != "self" => self.cast_for_param(p, bound)?,
+                _ => bound,
             });
         }
         Ok(out)
@@ -2378,45 +2420,15 @@ impl Interpreter {
         // 自動キャスト: `let` パラメータに型アノテーションがあり、渡された値がインスタンスで
         // かつ型が異なる場合、__cast__[TypeName] メソッドが定義されていれば自動的にキャストする。
         // `mut` パラメータは自動キャストしない。
-        {
-            // 第1パス: キャスト対象を特定する（self は除外）。params は借用のみ（clone しない）。
-            let mut cast_targets: Vec<(usize, String, Value)> = Vec::new();
-            for (idx, (name, val, mutable, _)) in bindings.iter().enumerate() {
+        if has_cast_methods() {
+            for (name, val, mutable, _) in &mut bindings {
                 if *mutable || name == "self" {
                     continue;
                 }
-                let type_ann = fn_val
-                    .params
-                    .iter()
-                    .find(|p| &p.name == name)
-                    .and_then(|p| p.type_ann.as_deref());
-                if let (Some(type_ann), Value::Instance(inst_rc)) = (type_ann, val) {
-                    let class = inst_rc.borrow().class().clone();
-                    if class.name != type_ann {
-                        let method_key = format!("__cast__[{}]", type_ann);
-                        if self.lookup_method_in_class(&class, &method_key).is_some() {
-                            cast_targets.push((idx, type_ann.to_string(), val.clone()));
-                        }
-                    }
+                if let Some(p) = fn_val.params.iter().find(|p| &p.name == name) {
+                    let taken = std::mem::replace(val, Value::None);
+                    *val = self.cast_for_param(p, taken)?;
                 }
-            }
-            // 第2パス: 実際にキャストを実行して binding を更新する
-            for (idx, type_ann, val) in cast_targets {
-                let class = match &bindings[idx].1 {
-                    Value::Instance(rc) => rc.borrow().class().clone(),
-                    _ => continue,
-                };
-                let method_key = format!("__cast__[{}]", type_ann);
-                let overloads = match self.lookup_method_in_class(&class, &method_key) {
-                    Some(ov) => ov,
-                    None => continue,
-                };
-                let cast_result = if overloads.len() == 1 {
-                    self.exec_fn(overloads[0].clone(), &[], Some(val), "__cast__", None)?
-                } else {
-                    self.dispatch_overload(overloads, &[], Some(val), None)?
-                };
-                bindings[idx].1 = cast_result;
             }
         }
 

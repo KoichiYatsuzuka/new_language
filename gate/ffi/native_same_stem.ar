@@ -1,0 +1,10 @@
+# native_same_stem.ar — 別のフォルダにある同じファイル名のコンパイル済みモジュール（`one/twin.arc` と `two/twin.arc`）が、それぞれ自分の
+# 機械語で走ること（full_compile_plan.md 2-2）。
+# ⚠ 以前は機械語をファイル名だけで控えていて、両方が後から読んだほう（`two`）の機械語を使い、`201 201` になった（エラーも出ない）。
+from ..lib.check import check_eq
+
+import same_stem_mods.one.twin as a
+import same_stem_mods.two.twin as b
+
+check_eq([a.who(1), b.who(1)], [101, 201], "functions")
+check_eq([a.Tag(3).show(), b.Tag(3).show()], ["one:3", "two:3"], "methods")

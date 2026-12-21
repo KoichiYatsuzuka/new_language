@@ -75,6 +75,10 @@ pub(super) fn lift_nested_fns<'a>(
         if own.contains(name.as_str()) {
             return None;
         }
+        // 定義が見えない所（定義のブロックの外・定義より前）で同じ名前を使えば、それは外側の束縛（組み込み・大域）
+        if used_where_hidden(body, d, name) {
+            return None;
+        }
         let mut referenced: HashSet<String> = HashSet::new();
         crate::interpreter::collect_referenced_names(fbody, &mut referenced);
         let mut captures: Vec<String> = referenced
@@ -115,6 +119,51 @@ pub(super) fn lift_nested_fns<'a>(
         });
     }
     Some(out)
+}
+
+/// `body` の中で、入れ子の定義 `def`（名前 `name`）が見えない所に `name` が現れるか。見えるのは、`def` と同じブロックの `def` から後ろだけ。
+/// ⚠ 以前は確かめず、`if c: fn float(..)` の後の `float(1)` が、組み込みでなく入れ子の `float` を呼んでいた（full_compile_plan.md 2-2）。
+fn used_where_hidden(body: &[Stmt], def: &Stmt, name: &str) -> bool {
+    count_visible(body, def, name) != Some(count_names(body, name))
+}
+
+/// 定義 `def` が見える文（`def` を直接含むブロックの、`def` から後ろ）に `name` が現れる数。`def` が無ければ `None`。
+fn count_visible(body: &[Stmt], def: &Stmt, name: &str) -> Option<usize> {
+    if let Some(i) = body.iter().position(|s| std::ptr::eq(s, def)) {
+        return Some(count_names(&body[i..], name));
+    }
+    body.iter().find_map(|s| {
+        let mut found = None;
+        crate::stmt_walk::each_subpart(s, &mut |part| {
+            if let (None, StmtPart::Control(b)) = (found, part) {
+                found = count_visible(b, def, name);
+            }
+        });
+        found
+    })
+}
+
+/// 文の並びの中に、識別子の式 `name` が現れる数（入れ子の `fn` の本体を含む）。
+fn count_names(stmts: &[Stmt], name: &str) -> usize {
+    fn in_expr(e: &Expr, name: &str) -> usize {
+        let mut n = usize::from(matches!(e, Expr::Ident { name: x, .. } if x == name));
+        crate::expr_walk::each_subpart(e, &mut |part| match part {
+            SubPart::Plain(x) | SubPart::Control(x) | SubPart::MatchPattern(x) => n += in_expr(x, name),
+            SubPart::Body(b) => n += count_names(b, name),
+            SubPart::ForTarget(_) => {}
+        });
+        n
+    }
+    let mut n = 0;
+    for s in stmts {
+        crate::stmt_walk::each_subpart(s, &mut |part| match part {
+            StmtPart::Expr(e) | StmtPart::MatchPattern(e) => n += in_expr(e, name),
+            StmtPart::Control(b) | StmtPart::FnBody { body: b, .. } | StmtPart::GenBody(b) | StmtPart::TypeBody(b)
+            | StmtPart::ProtocolBody(b) | StmtPart::ModuleBody(b) | StmtPart::AsyncBody(b) => n += count_names(b, name),
+            StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) | StmtPart::TargetName(_) => {}
+        });
+    }
+    n
 }
 
 /// 外の本体の、同じフレームの入れ子の定義（`fn` / `gen`）。制御構文の本体へは降り、式の中と定義の本体へは降りない。

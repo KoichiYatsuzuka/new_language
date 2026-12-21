@@ -220,8 +220,21 @@ thread_local! {
 }
 ```
 
-`take_native_bytes(module_name)` — consumed by `exec/modules.rs` when a module is imported, to attach native dispatch to eligible functions.
-`cache_native(module_name, exports, dll_bytes)` — used by `rs_loader` to pre-populate the cache for `import[rs]` modules.
+The key is the module's **program-wide unique name** (`pkg.util`, from the parser), not the name written in the `.arc` (its file stem):
+two `util.arc` files used to swap their machine code (known_bugs.md #117).
+
+`take_native_bytes(module_name)` — consumed when the module body is about to run.
+`cache_native(module_name, native)` — used by the import loader and by `rs_loader` (`import[rs]`).
+
+### Binding the DLL to the module (`src/interpreter/exec/native_module.rs`, full_compile_plan.md 2-2)
+
+The DLL is opened **before** the module body runs and pushed on `Interpreter::native_defs`; each top-level `fn` / `class` statement binds
+its own entry when it is defined (`native_fn_cell` → `FnValue::native`, `bind_native_methods`). `call_value_evaled` (VM) and
+`ar_call_fn` (generated code) dispatch through `FnValue::native`. So a decorated name keeps the decorator's value, and top-level
+statements of the body already call machine code.
+An **entry** `.arc` (`arrow x.arc`) uses the same mechanism (`begin_entry_native`). Only `gen` differs: the entry leaves generators to the VM,
+while an imported module's `gen` called from outside still returns its values computed eagerly.
+A failing native call adds the caller's frame at the call position (`native_call_failed`), as `vm_call_failed` does for VM functions.
 
 ---
 
@@ -236,6 +249,12 @@ The eligibility check recurses into nested `if`, `while`, `for`, `match`, and `b
 | A template itself (`template_params` non-empty) | No concrete types. Its instantiations are separate declarations (`Box[int]`) and are compiled |
 | An intersection type in the signature (`A & B`) | `ann_has_intersection` |
 | Abstract function (`is_abstract = true`) | No body to compile |
+| Decorated function (`@dec`) | The name is bound to the decorator's result |
+| A form listed in `llvm_codegen/vm_only.rs` (`VmReason`) | The syntax is supported but the generated code would not mean the same as the VM: `Self`, an argument that may be converted by `__cast__`, a narrowed `Result`, an instance of an imported template, a name imported more than once, a `new_type` stored as its base, `uint` used as `int`, an FFI-checked type that cannot be embedded. The reason is printed (``stays interpreted: ..``) |
+
+Two kinds of functions are compiled but **not called directly** by generated code (`module_fns`): generators (the call makes a VM generator)
+and functions named like a builtin (before the definition the name means the builtin, so it is looked up at each call).
+Only fields that `__init__` always assigns are read ahead or passed flat (`initialized_fields`).
 
 ### Ineligible statements — any occurrence in the body skips the whole function
 
@@ -260,6 +279,7 @@ The eligibility check recurses into nested `if`, `while`, `for`, `match`, and `b
 | `enumerate(xs, start=..)` and other keyword arguments to builtins | Only positional arguments (a list / set comprehension is a `for` expression and compiles) |
 | `yield` as an expression | N/A in compiled context |
 | `await` expression | Async semantics require the interpreter |
+| Complex literal (`2j`), `Undefined` | No representation in generated code (they used to become `None` silently) |
 
 ### Additional restrictions for `gen` functions
 

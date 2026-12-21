@@ -1,0 +1,40 @@
+# native_same_meaning.ar — コンパイル済みの関数の結果が、VM で動かしたときと同じになること（full_compile_plan.md 2-2）。
+# ⚠ どれも、入口の `.arc` の機械語を使うようにしたときに `arrow x.ar` と比べて見つけた食い違い。import したモジュールでは以前から
+#   違っていて、エラーも出なかった（一部は NameError）。表せない形は「stays interpreted」（VM で動く）にした。
+from ..lib.check import check_eq
+
+import test_modules.native_same_meaning_module as m
+
+# 制御構文: `block:` 文の `block_return`・`if` の式の中の `loop_yield`・int の端の近くの `range`
+check_eq([m.first_even([1, 4, 6]), m.first_even([1])], [4, 100], "block_return leaves the block statement")
+check_eq(m.yields_through_if([1, 3, 5]), [1, 100, 3, 100, 200, 1], "loop_yield inside an if expression")
+check_eq(m.range_to_the_limit(), [0, 3, 6], "a range that ends near the largest int")
+check_eq(m.range_down_to_the_limit(), 2, "a range that ends near the smallest int")
+
+# フィールド: まだ代入していないフィールドは、読んだ所でエラーになる（関数の入口で先に読まない）
+check_eq(m.read_missing(m.Partial(3)), "error", "an unset field read inside try")
+check_eq(m.reads_only_x(m.Partial(3), False), 3, "an unset field that is not read")
+
+# 値
+check_eq(m.complexes(), "[(1+2j), 3j]", "complex literals")
+check_eq([m.describe(m.lookup("c")), m.describe(m.lookup("x"))], ["int", "undefined"], "Undefined")
+check_eq(m.count_twice(m.Counter(1)), 3, "Self(..)")
+
+# `__cast__`: 外から渡した値も、コンパイル済みの関数どうしで渡した値も変換する
+check_eq(m.twice(m.Wrapper(4)), 8, "a cast at a call from the VM")
+check_eq(m.twice_wrapped(m.Wrapper(4)), 8, "a cast at a call from compiled code")
+
+# 名前: 組み込みと同じ名前の関数は、定義した後から見える。ブロックの中の `fn` は、そのブロックの中だけで見える
+check_eq([m.before, m.after], [[2, 3], ["max", "abs-3"]], "functions named like builtins")
+check_eq(m.shadow_in_block(True), ["mine", 1.0], "a nested function shadows a builtin only in its block")
+
+# ジェネレータ: コンパイル済みの関数から取り出すと、使った分だけ作る
+check_eq([m.first_of_numbers(), m.made], [0, [0]], "a generator used by a compiled function")
+
+check_eq([m.guarded_half(4), m.guarded_half(3)], [3, -1], "a narrowed Result captured by a nested function")
+check_eq(m.held(7), 7, "a template class of another module")
+
+check_eq([m.with_first, m.with_second], [True, [False, True]], "a class imported again under the same name")
+
+# `let` の値を関数の値の `let` 仮引数へ渡すときは写さず、`mut` の値は写す
+check_eq([m.shares([1, 2], m.same), m.copies(m.same)], [True, False], "let arguments are shared, mut arguments are copied")

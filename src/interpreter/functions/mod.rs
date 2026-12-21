@@ -5,3 +5,5 @@ mod execution;
 mod args;
 mod overload;
 mod deepcopy;
+
+pub(crate) use execution::{has_cast_methods, note_cast_method};

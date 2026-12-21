@@ -16,6 +16,6 @@ pub mod stub_gen;
 #[cfg(test)]
 pub(crate) use module_compiler::write_tlc_v0;
 pub use module_compiler::{
-    compile, load_tlc, materialize_native_lib, native_lib_ext, private_temp_dir, take_native_bytes,
+    cache_native, compile, load_tlc, materialize_native_lib, native_lib_ext, private_temp_dir, take_native_bytes,
     NativePayload,
 };

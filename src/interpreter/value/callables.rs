@@ -362,9 +362,9 @@ pub struct FnValue {
     /// **続けて定義した入れ子の関数の組**（[`FnGroup`]・name_scope_plan.md の 3-3）。組でなければ `None`。
     /// 組の相手の名前（`CapturedVar::Sibling`）は呼び出すときにここから引く。
     pub group: Option<Rc<FnGroup>>,
-    /// コンパイル済みモジュールの最上位の関数なら、その入口（speed_plan.md 2-12）。モジュールを読み込んだ後に付ける
-    /// （`exec_module`）。コンパイル済みコードが関数の値を呼ぶとき（`ar_call_fn` / `ar_fn_typed_ptr`）に、本体を VM で走らせずに
-    /// 使う。⚠ スレッドへ送る `deep_clone` では付けない（今までどおり VM で走る・結果は同じ）。
+    /// コンパイル済みモジュールの最上位の関数なら、その入口（speed_plan.md 2-12）。定義したときに付ける
+    /// （`exec/native_module.rs`）。VM（`call_value_evaled`）とコンパイル済みコード（`ar_call_fn` / `ar_fn_typed_ptr`）が関数の値を
+    /// 呼ぶときに、本体を VM で走らせずに使う。⚠ スレッドへ送る `deep_clone` では付けない（今までどおり VM で走る・結果は同じ）。
     pub native: std::cell::OnceCell<std::sync::Arc<crate::interpreter::NativeFnRef>>,
     /// 捕捉した変数を枠へ置く表（[`CapturePlan`]・`Interpreter::bind_captures` が最初の呼び出しで作る・call_speed_plan.md 5-1）。
     /// ⚠ `captured_env` は作った後に変わらないので、表も変わらない。チャンクが変わったら作り直す（[`CapturePlan::matches`]）。

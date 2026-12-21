@@ -107,14 +107,12 @@ fn a_dll_descriptor_is_adopted_once_and_only_when_it_agrees() {
     let bad: &'static ClassDesc = Box::leak(Box::new(wrong_words));
 
     let descs: HashMap<String, usize> = [("Adopt".to_string(), good.addr()), ("Bad".to_string(), bad as *const ClassDesc as usize)].into();
-    let (first, second, other_globals, bad_one) = with_module_descs(7, descs, || {
-        (
-            module_desc_for(7, "Adopt", &cv, &[]),
-            module_desc_for(7, "Adopt", &cv, &[]),
-            module_desc_for(8, "Adopt", &cv, &[]),
-            module_desc_for(7, "Bad", &cv, &[]),
-        )
-    });
+    let pushed = push_module_descs(7, descs);
+    let first = module_desc_for(7, "Adopt", &cv, &[]);
+    let second = module_desc_for(7, "Adopt", &cv, &[]);
+    let other_globals = module_desc_for(8, "Adopt", &cv, &[]);
+    let bad_one = module_desc_for(7, "Bad", &cv, &[]);
+    drop(pushed);
     assert_eq!(first, Some(good));
     assert_eq!(second, None, "a descriptor serves one definition");
     assert_eq!(other_globals, None);

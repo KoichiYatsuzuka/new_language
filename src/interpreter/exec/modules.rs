@@ -447,7 +447,7 @@ impl Interpreter {
         result
     }
 
-    /// モジュールの本体を今の大域で走らせる（`exec_module` / `try_load_native_module` 共通）。
+    /// モジュールの本体を今の大域で走らせる。
     ///
     /// #42: モジュール本体も**バイトコード VM で実行する**。以前はここが丸ごと
     /// ツリーウォークで、`for`/`if` などの制御フローがツリーウォークで動いていた
@@ -517,46 +517,10 @@ impl Interpreter {
             return Ok(ns);
         }
 
-        // ar-auto / arc / rs: native payload in cache → try to load natively
-        // ("tl-auto" / "tlc" は旧名の別名)
-        if lang == "ar-auto" || lang == "tl-auto" || lang == "arc" || lang == "tlc" || lang == "rs" {
-            let module_name = module.join(".");
-            // .arc files store only the stem as their module name; fall back to last segment.
-            // ⚠ ネイティブ払い出しの取り出しは `native` 限定（評価コア切り出し #6）。
-            //   評価コアには `partial_compiler` が無いので、常に「払い出し無し」とする。
-            #[cfg(feature = "native")]
-            let native_data = crate::partial_compiler::take_native_bytes(&module_name)
-                .or_else(|| {
-                    let stem = module.last().map(|s| s.as_str()).unwrap_or("");
-                    if stem != module_name { crate::partial_compiler::take_native_bytes(stem) } else { None }
-                });
-            #[cfg(not(feature = "native"))]
-            let native_data: Option<(Vec<String>, ())> = None;
-            // ⚠ ネイティブ払い出し（`.arc` 同梱 DLL）の読み込みは `native` 限定
-            //   （評価コア切り出し #2）。評価コアでは DLL を読めないので、
-            //   **ネイティブ部分を無視して通常のモジュールとして続行する**
-            //   （`.arc` は AST も持っているので解析は成立する）。
-            #[cfg(feature = "native")]
-            if let Some((_exports, payload)) = native_data
-            {
-                use crate::partial_compiler::NativePayload;
-                // ── DLL path (v1) ─────────────────────────────────────────────
-                let NativePayload::Dll(dll_bytes) = payload;
-                let stem = module.last().cloned().unwrap_or_default();
-                // 同じ中身の DLL が置いてあれば書き直さない（書き直すと読み込みのたびに検査を受ける・7-8）
-                match crate::partial_compiler::materialize_native_lib(&format!("{stem}_tl"), &dll_bytes) {
-                    Ok(tmp_path) => match self.try_load_native_module(module, body, &tmp_path) {
-                        Ok((ns, globals)) => {
-                            self.module_globals_ids.insert(cache_key.clone(), globals);
-                            self.module_cache.insert(cache_key, ModuleState::Loaded(ns.clone()));
-                            return Ok(ns);
-                        }
-                        Err(e) => eprintln!("NativeLoad(DLL): {e}"),
-                    },
-                    Err(e) => eprintln!("NativeLoad(DLL): cannot write temp DLL: {e}"),
-                }
-            }
-        }
+        // コンパイル済みの DLL があれば開く。本体の定義がそこから自分の入口を引く（`exec/native_module.rs`）。開けなければ本体は VM で走る
+        // ⚠ FFI 専用。`native` 限定（評価コア切り出し #2・#6）
+        #[cfg(feature = "native")]
+        let dll = self.open_imported_dll(lang, module);
 
         // ⚠⚠ **モジュールの本体は自分の大域で走らせる**（名前空間の分離・2026-09-26）。
         //   以前はスコープを 1 つ積んで走らせ、終わったらモジュールの名前を**呼び出し側の大域へ
@@ -574,10 +538,15 @@ impl Interpreter {
         let _mod_guard = crate::interpreter::tw_stats::enabled()
             .then(crate::interpreter::tw_stats::ModuleBodyGuard::new);
         let module_globals = crate::interpreter::resolver::toplevel_declared_globals(body);
+        #[cfg(feature = "native")]
+        let native = dll.map(|d| self.begin_native_defs(d));
         let result = self.run_module_body(body, &module_globals, "module initialization", module);
+        #[cfg(feature = "native")]
+        let native = native.map(|descs| self.end_native_defs(descs));
         // ⚠ モジュールの中の import で束縛した名前も名前空間のメンバー（再エクスポート・CPython 準拠）。
         //   2026-10-02 のフェーズ 2 では外していたが、フェーズ 4 で CPython と同じに戻した。
-        let members = self.module_members(&module_globals);
+        #[cfg_attr(not(feature = "native"), allow(unused_mut))]
+        let mut members = self.module_members(&module_globals);
         // `mut` の名前は今の値をモジュールの大域から読む（`NamespaceData::live`・10-11）。
         let mutable_names: std::collections::HashSet<String> = members
             .keys()
@@ -588,6 +557,10 @@ impl Interpreter {
             .then(|| crate::interpreter::value::NsLive::Globals(self.cur_globals, std::sync::Arc::new(mutable_names)));
         self.leave_module_frame(frame);
         result?;
+        #[cfg(feature = "native")]
+        if let Some(defs) = &native {
+            Self::export_native_members(defs, body, &mut members);
+        }
 
         let ns = crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
             name: module.join("."),
@@ -718,7 +691,7 @@ impl Interpreter {
     /// 例: `Self::init_native_lib(&lib, lib_path)?`
     // ⚠ FFI 専用。`native` 限定（評価コア切り出し #2）。
     #[cfg(feature = "native")]
-    fn init_native_lib(lib: &libloading::Library, lib_path: &std::path::Path) -> Result<(), String> {
+    pub(super) fn init_native_lib(lib: &libloading::Library, lib_path: &std::path::Path) -> Result<(), String> {
         use crate::interpreter::native_api::{get_callbacks, get_relay, get_runtime};
         use crate::interpreter::{ArCallbacks, ArRelay, ArRuntime};
         // SAFETY: どの初期化の関数も今の exe が書いたソース・IR から作られ、表のポインタを大域に置く（と、表から値を写す）だけ。表はプロセスの
@@ -742,212 +715,9 @@ impl Interpreter {
         Ok(())
     }
 
-    /// ネイティブ共有ライブラリをロードして、そのモジュールの `Namespace` と大域の番号を返す。
-    ///
-    /// ⚠⚠ 生成コードの関数・メソッドは**このモジュールの大域で走る**（`NativeFnRef::globals`・
-    /// `register_native_method` の番号・native_object_access_plan.md 1-7）。以前は大域を差し替えずに呼び、
-    /// 生成コードが名前（`CB_GET_GLOBAL`）でモジュールの `G` を引けるよう、**取り込み側の大域へモジュールの
-    /// 名前を `let` で写していた**。その結果、取り込み側が同じ名前を宣言すると `already declared`、
-    /// 同名があれば生成コードはそちらを読み、`mut` も失われていた（`exec_module` が 2026-09-26 に直した
-    /// 名前空間の侵食と同じもの）。
-    // ⚠ FFI 専用。`native` 限定（評価コア切り出し #2）。
-    #[cfg(feature = "native")]
-    pub(crate) fn try_load_native_module(
-        &mut self,
-        module: &[String],
-        body: &[Stmt],
-        lib_path: &std::path::Path,
-    ) -> Result<(crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, u32), String> {
-        let lib = unsafe { libloading::Library::new(lib_path) }
-            .map_err(|e| format!("libloading: {e}"))?;
-        // 診断 `AR_CB_COUNT`（object_memory_plan.md 3-15）: 回数の表を覚える
-        crate::cb_count::register(lib_path);
-
-        let lib_path_buf = lib_path.to_path_buf();
-        Self::init_native_lib(&lib, lib_path)?;
-
-        // #42: ネイティブモジュールのスタブ本体も同じ経路で実行する。
-        // ⚠ 自分の大域で走らせる（`exec_module` と同じ・名前空間の分離）。
-        let frame = self.enter_module_frame(module);
-        let globals_id = self.cur_globals;
-        let module_globals = crate::interpreter::resolver::toplevel_declared_globals(body);
-        // DLL のクラスの型記述子（3-19 の ⅲ）: 本体の `class` の定義が、レイアウトの同じ型記述子をそのクラスの型記述子に使う
-        let descs = Self::dll_class_descs(&lib, lib_path);
-        let result = crate::interpreter::value::with_module_descs(globals_id, descs, || {
-            self.run_module_body(body, &module_globals, "native module init", module)
-        });
-        let mut members = self.module_members(&module_globals);
-        // `mut` の名前は今の値をモジュールの大域から読む（`exec_module` と同じ・10-11）。
-        let mutable_names: std::collections::HashSet<String> = members
-            .keys()
-            .filter(|n| self.scopes[0].get(n.as_str()).is_some_and(|v| v.is_mutable()))
-            .cloned()
-            .collect();
-        let live = (!mutable_names.is_empty())
-            .then(|| crate::interpreter::value::NsLive::Globals(globals_id, std::sync::Arc::new(mutable_names)));
-        self.leave_module_frame(frame);
-        result?;
-
-        for stmt in body {
-            match stmt {
-                Stmt::FnDef { name, params, return_type, .. } => {
-                    let symbol_name = format!("{}_tl\0", crate::partial_compiler::llvm_codegen::dll_symbol(name));
-                    if let Ok(func) = unsafe {
-                        lib.get::<crate::interpreter::native_api::TlEntry>(symbol_name.as_bytes())
-                    } {
-                        let initial_ptr = *func as usize;
-                        // typed エントリ ({name}_typed): 統一 typed ABI。
-                        // シグネチャが全プリミティブの場合のみシンボルを探す。
-                        let typed_sig = Self::build_typed_sig(params, return_type.as_deref());
-                        let typed_ptr = if typed_sig.is_some() {
-                            let typed_symbol = format!("{}_typed\0", crate::partial_compiler::llvm_codegen::dll_symbol(name));
-                            match unsafe {
-                                lib.get::<unsafe extern "C" fn(
-                                    *const u64,
-                                    *mut u64,
-                                    *mut crate::interpreter::native_api::ErrSlot,
-                                ) -> u32>(typed_symbol.as_bytes())
-                            } {
-                                Ok(f) => *f as usize,
-                                Err(_) => 0,
-                            }
-                        } else {
-                            0
-                        };
-                        let fn_ref = Arc::new(NativeFnRef {
-                            lib_path: lib_path_buf.clone(),
-                            fn_name: name.clone(),
-                            n_params: params.len(),
-                            min_params: params.len(),
-                            param_defaults: Vec::new(),
-                            param_mutabilities: params.iter().map(|p| p.mutable).collect(),
-                            ptr_params: vec![crate::interpreter::PtrParam::None; params.len()],
-                            cached_fn_ptr: std::sync::atomic::AtomicUsize::new(initial_ptr),
-                            typed_fn_ptr: std::sync::atomic::AtomicUsize::new(typed_ptr),
-                            typed_sig: if typed_ptr != 0 { typed_sig } else { None },
-                            unavailable: None,
-                            globals: Some(globals_id),
-                        });
-                        // モジュールの大域にある関数の値にも入口を付ける（コンパイル済みコードが値として呼ぶとき・2-12）
-                        if let Some(Value::Function(f)) = members.get(name.as_str()) {
-                            let _ = f.native.set(Arc::clone(&fn_ref));
-                        }
-                        members.insert(name.clone(), Value::NativeFunction(fn_ref));
-                    }
-                }
-                Stmt::GenDef { name, params, .. } => {
-                    let symbol_name = format!("{}_tl\0", crate::partial_compiler::llvm_codegen::dll_symbol(name));
-                    if let Ok(func) = unsafe {
-                        lib.get::<crate::interpreter::native_api::TlEntry>(symbol_name.as_bytes())
-                    } {
-                        let initial_ptr = *func as usize;
-                        let fn_ref = Arc::new(NativeFnRef {
-                            lib_path: lib_path_buf.clone(),
-                            fn_name: name.clone(),
-                            n_params: params.len(),
-                            min_params: params.len(),
-                            param_defaults: Vec::new(),
-                            param_mutabilities: params.iter().map(|p| p.mutable).collect(),
-                            ptr_params: vec![crate::interpreter::PtrParam::None; params.len()],
-                            cached_fn_ptr: std::sync::atomic::AtomicUsize::new(initial_ptr),
-                            typed_fn_ptr: std::sync::atomic::AtomicUsize::new(0),
-                            typed_sig: None,
-                            unavailable: None,
-                            globals: Some(globals_id),
-                        });
-                        members.insert(name.clone(), Value::NativeFunction(fn_ref));
-                    }
-                }
-                // テンプレートのクラス（`Box[T]`）そのものはメソッドを持たない（具体化した `Box[int]` が持つ・3-25 の ⅲ）
-                Stmt::ClassDef { template_params, .. } if !template_params.is_empty() => {}
-                Stmt::ClassDef { name: class_name, body: class_body, .. } => {
-                    // 表はクラスの番号で引く（同じ名前の別のクラスと混ざらない・11-4）。スタブの本体を走らせた後なので
-                    // モジュールの名前空間にクラスがある。無ければ登録しない（メソッドはインタープリタで走る・値は同じ）
-                    let Some(Value::Class(cls)) = members.get(class_name.as_str()) else {
-                        eprintln!("NativeMethod: class `{class_name}` is not in the module's namespace; its methods stay interpreted");
-                        continue;
-                    };
-                    let class_desc = cls.desc;
-                    for method_stmt in class_body {
-                        let (mname, params) = match method_stmt {
-                            Stmt::FnDef { name, params, .. } => (name, params),
-                            Stmt::GenDef { name, params, .. } => (name, params),
-                            _ => continue,
-                        };
-                        // DLL の記号は書けない文字を変えた名前（`Box[int]__get` → `Box.5bint.5d__get`・3-25 の ⅲ）
-                        let symbol = crate::partial_compiler::llvm_codegen::dll_symbol(&crate::partial_compiler::llvm_codegen::method_symbol(class_name, mname));
-                        let symbol_name = format!("{symbol}_tl\0");
-                        if let Ok(func) = unsafe {
-                            lib.get::<crate::interpreter::native_api::TlEntry>(symbol_name.as_bytes())
-                        } {
-                            let fn_ptr = *func as usize;
-                            // レシーバのブロックも受け取る入口（レシーバのブロックを受け取るメソッドだけ・3-24 の ⅰ）
-                            let tlb = unsafe {
-                                lib.get::<crate::interpreter::native_api::TlBlockEntry>(format!("{symbol}_tlb\0").as_bytes())
-                            }
-                            .map_or(0, |f| *f as usize);
-                            // 数の仮引数を数のまま受け取る入口とそのフラグ（数の仮引数を持つメソッドだけ・3-24 の ⅳ）
-                            // SAFETY: `_tlk` は `.arc` が出す `i64` の定数（`function.rs` の `raw_arg_kinds`）
-                            let raw = unsafe {
-                                match (
-                                    lib.get::<crate::interpreter::native_api::TlBlockEntry>(format!("{symbol}_tlv\0").as_bytes()),
-                                    lib.get::<*const i64>(format!("{symbol}_tlk\0").as_bytes()),
-                                ) {
-                                    (Ok(f), Ok(k)) => (*f as usize, **k as u64),
-                                    _ => (0, 0),
-                                }
-                            };
-                            crate::interpreter::native_api::register_native_method(class_desc, mname, fn_ptr, globals_id, tlb, raw);
-                            eprintln!("NativeMethod: {class_name}.{mname} ({} param(s)) → native", params.len());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        self.native_libs.insert(lib_path_buf, std::sync::Arc::new(NativeLibWrapper(lib)));
-
-        let ns = crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
-            name: module.join("."),
-            members,
-            live,
-        });
-        Ok((ns, globals_id))
-    }
-
     // ---------------------------------------------------------------------------
     // C++ bridge module loading
     // ---------------------------------------------------------------------------
-
-    /// `.arc` の DLL が出したクラスの型記述子（`ar_class_descs`: 数と型記述子のポインタの配列・`llvm_codegen::class_descs`・3-19 の ⅲ）を、
-    /// クラスの名前 → ポインタにする。型記述子を出した DLL は**解放しない**（型記述子は解放しない・D-12）: 読み込みの数を 1 つ増やしたまま忘れる。
-    /// 出していない DLL（型記述子を出す前の arrow が作った `.arc`）は空。
-    #[cfg(feature = "native")]
-    fn dll_class_descs(lib: &libloading::Library, lib_path: &std::path::Path) -> std::collections::HashMap<String, usize> {
-        let mut out = std::collections::HashMap::new();
-        // SAFETY: `ar_class_descs` は生成コードが出す定数 `{ i64 数, [数 x ptr] }`（`.arc` の版は読み込みの前に照らした）
-        let Ok(table) = (unsafe { lib.get::<*const i64>(b"ar_class_descs\0") }) else { return out };
-        let table: *const i64 = *table;
-        // SAFETY: 上と同じ。ポインタの先は `ClassDesc` と同じレイアウトの定数（64 バイト境界）
-        unsafe {
-            let n = table.read() as usize;
-            let addrs = table.add(1).cast::<*const crate::interpreter::value::ClassDesc>();
-            for i in 0..n {
-                let d = addrs.add(i).read();
-                out.insert((*d).name().to_string(), d as usize);
-            }
-        }
-        if !out.is_empty() {
-            // SAFETY: 同じ DLL をもう一度開くだけ（読み込みの数を増やす）。初期化の関数は無い
-            if let Ok(pin) = unsafe { libloading::Library::new(lib_path) } {
-                std::mem::forget(pin);
-            } else {
-                return std::collections::HashMap::new();
-            }
-        }
-        out
-    }
 
     /// C++ ライブラリ（`cpp-lib`）または DLL（`cpp-dll`）を tl モジュールとしてロードする。
     /// ヘッダーをパースして関数シグネチャを収集し、ラッパー DLL を構築・ロードして名前空間を返す。

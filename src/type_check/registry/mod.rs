@@ -317,6 +317,12 @@ impl TypeRegistry {
         self.class_method_sigs.get(&*self.resolve(class))
     }
 
+    /// `__cast__[T]` を持つクラスの名前。
+    pub(super) fn cast_class_names(&self) -> std::collections::HashSet<String> {
+        let casts = |m: &HashMap<String, Vec<FnSig>>| m.keys().any(|k| k.starts_with("__cast__["));
+        self.class_method_sigs.iter().filter(|(_, m)| casts(m)).map(|(c, _)| c.clone()).collect()
+    }
+
     /// 今の Arrow から正しく呼べない外部言語のメソッドなら、その理由（2-1）。
     /// 戻り値は（`C# method` / `Rust method` …・理由）。
     pub(super) fn ffi_unsupported_method(&self, class: &str, method: &str) -> Option<(&'static str, &str)> {

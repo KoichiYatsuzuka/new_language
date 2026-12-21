@@ -15,7 +15,7 @@ use crate::type_check::AstAnnotations;
 
 // ---------------------------------------------------------------------------
 // Thread-local cache: module_name → (exports, NativePayload)
-// Populated by load_tlc(); consumed by exec.rs.
+// Populated by the parser (load_ar) and rs_loader; consumed by exec/native_module.rs.
 // ---------------------------------------------------------------------------
 
 /// Payload stored in the native cache and embedded in .arc v1 / v3.
@@ -30,17 +30,19 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
-/// Consume and return the cached native data for a module (if any).
-pub fn take_native_bytes(module_name: &str) -> Option<(Vec<codegen::FnExport>, NativePayload)> {
+/// `.arc` に埋め込んだ機械語（公開する関数と DLL）。
+pub type NativeData = (Vec<codegen::FnExport>, NativePayload);
+
+/// モジュール `module_name`（`a.util`）の機械語を取り出す（無ければ `None`）。
+pub fn take_native_bytes(module_name: &str) -> Option<NativeData> {
     NATIVE_CACHE.with(|c| c.borrow_mut().remove(module_name))
 }
 
-/// Insert pre-compiled native data (DLL bytes) into the cache (used by `rs_loader`).
-pub fn cache_native(module_name: &str, exports: Vec<codegen::FnExport>, dll_bytes: Vec<u8>) {
-    NATIVE_CACHE.with(|c| c.borrow_mut().insert(
-        module_name.to_string(),
-        (exports, NativePayload::Dll(dll_bytes)),
-    ));
+/// モジュールの機械語を、本体を走らせるまで置いておく。`module_name` は**プログラムの中で一意な名前**（パーサが決めるモジュールの名前）。
+/// ⚠ 以前は `.arc` に書いた名前（ファイル名だけ）で置いていたので、`a/util.arc` と `b/util.arc` を両方読むと、後から読んだ機械語を
+///   先のモジュールが使っていた（full_compile_plan.md 2-2）。
+pub fn cache_native(module_name: &str, native: NativeData) {
+    NATIVE_CACHE.with(|c| c.borrow_mut().insert(module_name.to_string(), native));
 }
 
 // ── public API ────────────────────────────────────────────────────────────────
@@ -264,38 +266,30 @@ fn sweep_stale_private_dirs(root: &Path, prefix: &str) {
     }
 }
 
-/// Load a `.arc` file and return `(module_name, source_text)`.
-///
-/// If the file is v1 / v3, the embedded native data is placed in the
-/// thread-local `NATIVE_CACHE` so that `exec.rs` can pick it up when
-/// the module is later imported.
-///
-/// ⚠ 「`.arc` が古いかどうか」の判定には使わない（古いと判った後に DLL がキャッシュに残る＝
-///   新しいソース × 古い DLL という最悪の組み合わせになる）。判定は形式を読むだけの
-///   `crate::arc_format::read` で行う（`parser/imports/ar_modules.rs`）。
+/// 読み込んだ `.arc`。
+pub struct LoadedArc {
+    /// `.arc` に書いた名前（ファイル名だけ。⚠ 一意ではない）
+    pub name: String,
+    pub source: String,
+    pub native: Option<NativeData>,
+}
+
+/// `.arc` を読む。
 ///
 /// ⚠ DLL がこの exe の表より大きいコールバックの表を前提にする（この exe より新しい arrow でコンパイルした）`.arc` は
 ///   読み取り（`arc_format::parse`）がエラーにするので、ここへは来ない（known_bugs.md #29）。以前は照らさず、DLL が
 ///   表の外のポインタを呼んでアクセス違反で落ちた。
-pub fn load_tlc(path: &Path) -> std::io::Result<(String, String)> {
+pub fn load_tlc(path: &Path) -> std::io::Result<LoadedArc> {
     let arc = crate::arc_format::read(path)?;
-    let name = arc.module_name;
-
     // 診断 `obj_census` の VM だけの実行（`AR_OBJ_CENSUS_VM_ONLY=1`・object_memory_plan.md 3-8）は、埋め込んだ機械語を使わず、
     // 埋め込んだソースだけを VM で走らせる（feature の無いビルドでは常に偽）
     // `assume` を確かめるモードも同じ（機械語は、`assume` を確かめない形でコンパイルしてある）
     let vm_only = crate::obj_census::vm_only() || crate::dep_syntax::checks_assumes();
-    if let (Some((exports, dll)), false) = (arc.native, vm_only) {
-        let exports = exports
-            .into_iter()
-            .map(|(name, n_params)| codegen::FnExport { name, n_params })
-            .collect();
-        NATIVE_CACHE.with(|c| {
-            c.borrow_mut().insert(name.clone(), (exports, NativePayload::Dll(dll)));
-        });
-    }
-
-    Ok((name, arc.source))
+    let native = arc.native.filter(|_| !vm_only).map(|(exports, dll)| {
+        let exports = exports.into_iter().map(|(name, n_params)| codegen::FnExport { name, n_params }).collect();
+        (exports, NativePayload::Dll(dll))
+    });
+    Ok(LoadedArc { name: arc.module_name, source: arc.source, native })
 }
 
 // ── native compilation ────────────────────────────────────────────────────────

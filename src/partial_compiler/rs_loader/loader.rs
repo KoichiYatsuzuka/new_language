@@ -4,7 +4,7 @@ use {
     std::path::{Path, PathBuf},
     crate::ast::Stmt,
     crate::partial_compiler::llvm_codegen::FnExport,
-    crate::partial_compiler::module_compiler::{cache_native, native_lib_ext},
+    crate::partial_compiler::module_compiler::{cache_native, native_lib_ext, NativePayload},
 };
 use super::*;
 
@@ -101,7 +101,7 @@ pub(crate) fn load(module_name: &str, search_dirs: &[PathBuf], version: Option<&
         }
     }
 
-    cache_native(module_name, exports, dll_bytes);
+    cache_native(module_name, (exports, NativePayload::Dll(dll_bytes)));
     Ok(make_stubs(&fns, &structs, &unsupported))
 }
 

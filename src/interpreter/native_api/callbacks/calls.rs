@@ -134,11 +134,29 @@ fn try_typed_fast_call(fn_val: &Value, args_ptr: *const i64, n_args: i32) -> Opt
     }
 }
 
-/// 関数ハンドルと引数ハンドル配列を受け取り関数を呼び出す C コールバック。
+/// 関数ハンドルと引数ハンドル配列を受け取り関数を呼び出す C コールバック（引数はどれも `mut` の値とみなす）。
+pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32) -> i64 {
+    call_fn_masked(fn_h, args_ptr, n_args, u32::MAX)
+}
+
+/// [`ar_call_fn`] の、どの引数が `mut` の値かを受け取る版（`mut_mask` の bit i+1 = 引数 i・`method_mut_mask_args`）。
+///
+/// 例: `let ys = pick(xs)`（`xs` は `let`・`fn pick(let v: list[int])` は `v` を返す）の `ys` は、VM と同じく `xs` と同じオブジェクト
+pub(super) extern "C" fn ar_call_fn_let(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
+    call_fn_masked(fn_h, args_ptr, n_args, mut_mask)
+}
+
+/// 引数 `i` が `mut` の値か（印は 31 個まで。入りきらない引数は `mut` とみなして写す）。
+pub(super) fn arg_is_mut(mut_mask: u32, i: usize) -> bool {
+    i >= 31 || mut_mask >> (i + 1) & 1 != 0
+}
+
+/// 関数の値の呼び出しの本体。
 ///
 /// Fast path: `Value::NativeFunction` はインタープリタを経由せず直接 DLL 関数を呼び出す。
 /// Slow path: クロージャ・ユーザー定義関数などは `call_value_from_compiled` に委譲する。
-pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32) -> i64 {
+#[inline(always)]
+fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
     use std::sync::atomic::Ordering;
 
     // Phase 1: extract fn_val and interp_ptr, check for pending error.
@@ -209,13 +227,13 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
                     }
                 }
             };
-            // `let` 仮引数は `copy_value` で複製してから渡す（6-2・D-8）。ここには引数の可変性が無いので保守的に
-            // `mut` とみなす。⚠ 以前はハンドルを素通しし、`let` で受けた値が呼び出し元の後の変更で変わりえた（1-5 と同じ形）。
+            // `let` 仮引数へ渡す `mut` の値は `copy_value` で複製してから渡す（6-2・D-8）。⚠ 以前はハンドルを素通しし、`let` で受けた値が呼び出し元の後の変更で変わりえた（1-5 と同じ形）。
             let mut owned: Vec<i64> = (0..n_args as usize).map(|i| unsafe { *args_ptr.add(i) }).collect();
             // 複製を作る前のアリーナの長さ（1-15）。呼び出しの後でここまで巻き戻し、複製を呼び出しごとに捨てる。
             let mut copied_from: Option<u64> = None;
             for (i, h) in owned.iter_mut().enumerate() {
-                if !fn_ref.param_mutabilities.get(i).copied().unwrap_or(true)
+                if arg_is_mut(mut_mask, i)
+                    && !fn_ref.param_mutabilities.get(i).copied().unwrap_or(true)
                     && fn_ref.ptr_params.get(i).copied().unwrap_or(crate::interpreter::PtrParam::None)
                         == crate::interpreter::PtrParam::None
                 {
@@ -257,8 +275,8 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
     }
 
     // Slow path: HV functions, closures, overloaded fns, etc.
-    let args: Vec<Value> = (0..n_args as usize)
-        .map(|i| clone_value_at(unsafe { *args_ptr.add(i) }))
+    let args: Vec<(Option<String>, Value, bool)> = (0..n_args as usize)
+        .map(|i| (None, clone_value_at(unsafe { *args_ptr.add(i) }), arg_is_mut(mut_mask, i)))
         .collect();
     if interp_ptr.is_null() {
         with_state(|s| s.borrow_mut().error.set(

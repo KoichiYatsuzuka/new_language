@@ -256,7 +256,7 @@ impl Parser {
 
         // ソースを取得: .arc はバイナリから埋め込みソースを抽出、.ar は直読み
         let (source, filename) = if is_compiled {
-            let (mod_name, src) = Self::load_arc_source(&shown_path)
+            let (mod_name, src) = Self::load_arc_source(&shown_path, &name)
                 .map_err(|e| format!("cannot load compiled module '{}': {e}", module.join(".")))?;
             (src, format!("<compiled:{mod_name}>"))
         } else {
@@ -273,11 +273,17 @@ impl Parser {
 impl Parser {
     /// `.arc` の名前と埋め込みソース。
     ///
-    /// CLI は実行時のために埋め込み DLL も登録する（`partial_compiler::load_tlc`）。拡張（`editor`）は
+    /// CLI は実行時のために埋め込み DLL も、モジュールの名前 `module`（ファイルごとに一意）で登録する。拡張（`editor`）は
     /// 型を読むだけなので形式を読むだけ（`crate::arc_format`・LLVM / DLL を扱う `partial_compiler` を持たない）。
-    fn load_arc_source(path: &Path) -> std::io::Result<(String, String)> {
+    fn load_arc_source(path: &Path, #[cfg_attr(feature = "editor", allow(unused_variables))] module: &[String]) -> std::io::Result<(String, String)> {
         #[cfg(not(feature = "editor"))]
-        return crate::partial_compiler::load_tlc(path);
+        {
+            let arc = crate::partial_compiler::load_tlc(path)?;
+            if let Some(native) = arc.native {
+                crate::partial_compiler::cache_native(&module.join("."), native);
+            }
+            Ok((arc.name, arc.source))
+        }
         #[cfg(feature = "editor")]
         return crate::arc_format::read(path).map(|arc| (arc.module_name, arc.source));
     }

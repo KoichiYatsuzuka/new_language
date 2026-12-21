@@ -608,6 +608,22 @@ impl<'a> GenCtx<'a> {
                     self.store_val(Ty::Handle, &frozen, &ptr);
                 }
             }
+            // `block:` 文は中の `block_return` の行き先（値は捨てる・VM の `compile_block_expr_inner` と同じ）。⚠ 以前は行き先に積まず、
+            // `block_return` が何もしない（囲むブロック式があればその式を抜ける）文になっていた（full_compile_plan.md 2-2）
+            Stmt::Block(body) if block_returns_from(body) => {
+                let result_al = format!("%_blk_res{}", self.blk);
+                self.blk += 1;
+                self.alloca_block_result(&result_al, Ty::Handle);
+                let exit = self.fresh_blk();
+                self.block_stack.push(BlockCtx {
+                    try_depth: self.try_stack.len(), result_al, result_ty: Ty::Handle, exit_label: exit.clone(), list_al: None,
+                    iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len(),
+                });
+                self.gen_stmts(body);
+                self.block_stack.pop();
+                self.br(&exit);
+                self.start_block(&exit);
+            }
             Stmt::Block(body) => self.gen_stmts(body),
 
             Stmt::BlockReturn(expr, _) => {
@@ -622,10 +638,10 @@ impl<'a> GenCtx<'a> {
             }
 
             Stmt::LoopYield(expr, _) => {
-                if let Some(ctx) = self.block_stack.last().cloned() {
-                    if let Some(la) = ctx.list_al.clone() {
-                        self.emit_accumulate(&la, expr);
-                    }
+                // 溜めるのは、いちばん内側の `for` / `while` の式（間の `if` の式・`block:` は素通しする・VM と同じ）。⚠ 以前はいちばん内側の式だけを
+                // 見て、間に `if` の式があると黙って捨てていた（full_compile_plan.md 2-2）
+                if let Some(la) = self.block_stack.iter().rev().find_map(|c| c.list_al.clone()) {
+                    self.emit_accumulate(&la, expr);
                 }
             }
 
@@ -1361,7 +1377,12 @@ impl<'a> GenCtx<'a> {
         self.start_block(&body_blk);
         self.ec(&format!("store i64 {c}, ptr {tgt}"));
         let next = self.fresh_reg();
-        self.ec(&format!("{next} = add i64 {c}, {step}"));
+        // 刻みが ±1 なら `c < stop` からあふれない。ほかは i64 の端で止める（端は `stop` を越えているので次の見出しで抜ける）。⚠ 以前は一回りして
+        // 回り続けた（full_compile_plan.md 2-2）
+        match step {
+            1 | -1 => self.ec(&format!("{next} = add i64 {c}, {step}")),
+            _ => self.ec(&format!("{next} = call i64 @llvm.sadd.sat.i64(i64 {c}, i64 {step})")),
+        }
         self.ec(&format!("store i64 {next}, ptr {cnt}"));
         self.loop_lazy = true; // 見出しは積まない（3-14 の ⅶ）
         self.gen_loop_body(body, header, exit, pre_pos, head, |_| {});
@@ -2814,6 +2835,24 @@ impl<'a> GenCtx<'a> {
 /// 例: `fuse_dirty("%_itsave20")` → `"%_itsave20d"`
 pub(super) fn fuse_dirty(slot: &str) -> String {
     format!("{slot}d")
+}
+
+/// `block:` 文の本体 `body` に、その文を抜ける `block_return` があるか（中の `block:` 文・ブロック式の `block_return` は、そちらを抜ける）。
+fn block_returns_from(body: &[Stmt]) -> bool {
+    use crate::stmt_walk::StmtPart;
+    body.iter().any(|s| match s {
+        Stmt::BlockReturn(..) => true,
+        Stmt::Block(_) => false,
+        s => {
+            let mut found = false;
+            crate::stmt_walk::each_subpart(s, &mut |part| {
+                if let StmtPart::Control(b) = part {
+                    found |= block_returns_from(b);
+                }
+            });
+            found
+        }
+    })
 }
 
 /// 属性の代入先を `(オブジェクト, trait 名, 属性名)` に分ける。

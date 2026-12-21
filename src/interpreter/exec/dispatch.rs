@@ -188,7 +188,14 @@ impl Interpreter {
                 body,
                 decorators,
                 dep: _, // クラスのものは、型検査の前に消えている
-            } => self.exec_class_def(name, template_params, bases, base_args, body, decorators),
+            } => {
+                let r = self.exec_class_def(name, template_params, bases, base_args, body, decorators)?;
+                // テンプレートのクラス（`Box[T]`）そのものはメソッドを持たない（具体化した `Box[int]` が持つ・3-25 の ⅲ）
+                if template_params.is_empty() {
+                    self.bind_native_methods(name, body);
+                }
+                Ok(r)
+            }
             Stmt::Freeze(name, span) => self.exec_freeze(name, span),
             Stmt::Raise { exc, span } => self.exec_raise(exc, span),
 

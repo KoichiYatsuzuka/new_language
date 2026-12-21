@@ -347,4 +347,7 @@ mod trait_vars;
 pub(crate) use trait_vars::{TraitVar, TraitVars};
 mod exceptions_async;
 mod modules;
+mod native_module;
+#[cfg(feature = "native")]
+pub(crate) use native_module::NativeDefs;
 mod blocks;

@@ -169,29 +169,35 @@ fn class_layout(class: &super::ClassValue) -> (u64, super::InstanceShape) {
 
 thread_local! {
     /// 読み込み中の `.arc` の DLL が出したクラスの型記述子（モジュールの大域の番号 → クラスの名前 → 型記述子のポインタ）。モジュールの本体を
-    /// 走らせる間だけ積む（[`with_module_descs`]・import の中の import のために積み重ねる）。
+    /// 走らせる間だけ積む（[`push_module_descs`]・import の中の import のために積み重ねる）。
     static MODULE_DESCS: RefCell<Vec<(u32, HashMap<String, usize>)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// DLL の型記述子のうち、`class` の定義が既に使ったもの（同じ型記述子を 2 つの定義が使えば同じクラスになってしまう）。
 static CLAIMED: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
 
-/// 大域 `globals` のモジュールの本体を、DLL のクラスの型記述子 `descs`（名前 → ポインタ）を引ける状態で走らせる（3-19 の ⅲ）。
-///
-/// 例: `with_module_descs(globals_id, descs, || self.run_module_body(..))`（`try_load_native_module`）
-pub(crate) fn with_module_descs<R>(globals: u32, descs: HashMap<String, usize>, run: impl FnOnce() -> R) -> R {
-    struct Pop;
-    impl Drop for Pop {
-        fn drop(&mut self) {
+/// [`push_module_descs`] が積んだ型記述子の表。落とすと降ろす。
+#[must_use]
+pub(crate) struct ModuleDescs(bool);
+
+impl Drop for ModuleDescs {
+    fn drop(&mut self) {
+        if self.0 {
             MODULE_DESCS.with(|m| m.borrow_mut().pop());
         }
     }
+}
+
+/// 大域 `globals` のモジュールの本体を走らせる間、DLL のクラスの型記述子 `descs`（名前 → ポインタ）を引けるようにする（3-19 の ⅲ）。
+/// 戻り値を落とすまで有効（積んだ順の逆に落とすこと）。
+///
+/// 例: `let descs = push_module_descs(globals, dll_class_descs(..));`（`exec/native_module.rs`）
+pub(crate) fn push_module_descs(globals: u32, descs: HashMap<String, usize>) -> ModuleDescs {
     if descs.is_empty() {
-        return run();
+        return ModuleDescs(false);
     }
     MODULE_DESCS.with(|m| m.borrow_mut().push((globals, descs)));
-    let _pop = Pop;
-    run()
+    ModuleDescs(true)
 }
 
 /// 大域 `globals` で走る `class` の定義（名前 `name`・型記述子のほかを埋め終えたクラス）に、読み込み中の DLL の型記述子を使えるか。使えるのは、
@@ -219,7 +225,7 @@ pub(crate) fn module_trait_desc_for(globals: u32, name: &str, protocol: bool) ->
 /// 読み込み中の DLL が大域 `globals` のモジュールに出した、名前 `name` の型記述子。
 fn module_desc_named(globals: u32, name: &str) -> Option<ClassPtr> {
     let addr = MODULE_DESCS.with(|m| m.borrow().iter().rev().find(|(g, _)| *g == globals).and_then(|(_, d)| d.get(name).copied()))?;
-    // SAFETY: ポインタは読み込んだ DLL の型記述子（`try_load_native_module` が DLL を解放しないようにした）
+    // SAFETY: ポインタは読み込んだ DLL の型記述子（`dll_class_descs` が DLL を解放しないようにした）
     unsafe { ClassPtr::from_addr(addr) }
 }
 

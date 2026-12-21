@@ -1,0 +1,10 @@
+class Tag:
+    let n: int
+    fn show(self) -> str:
+        ...
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+fn who(n: int) -> int:
+    ...

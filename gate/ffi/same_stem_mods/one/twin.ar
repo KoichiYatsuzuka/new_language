@@ -1,0 +1,9 @@
+# one/twin.ar — native_same_stem.ar の補助（コンパイル済み・同じファイル名のモジュールがもう 1 つある）。
+class Tag:
+    let n: int
+
+    fn show(let self) -> str:
+        return "one:" + str(self.n)
+
+fn who(n: int) -> int:
+    return n + 100
