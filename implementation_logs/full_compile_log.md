@@ -32,5 +32,9 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
 - `-C target-feature=+crt-static` でビルドした exe（`target/crtstatic`）は、VCRUNTIME への依存が消え、残る依存は `python312.dll`
   だけになった。同じ形の 623 件が全部基準と一致した（基準の gate/ もこの exe で走らせて落ちなかった）。大きさは 16.2 MB → 16.3 MB。
 - 生成コードの DLL は C ランタイムを使わないので、静的に含めるかどうかに関係しない。
-- 案: 静的に含める（`.cargo/config.toml` の `x86_64-pc-windows-msvc` に `+crt-static`）。目標 2 は exe 1 つなので、DLL を
-  同梱する形は取りにくい。→ 計画書の U-6。
+- 利用者の決定（計画書の D-2）: C の exe と同じ仕組みにする。Windows は Windows の機能を使い、ほかの OS はランタイムを同梱する。
+  Windows の C ランタイムは、OS に含まれる UCRT（`ucrtbase.dll`・`api-ms-win-crt-*`）と、OS に含まれない VCRUNTIME（再頒布可能
+  パッケージ）に分かれる。そこで UCRT は OS のものを使い、VCRUNTIME だけを静的に含める（ハイブリッド CRT）:
+  `RUSTFLAGS=-C target-feature=+crt-static -C link-arg=/NODEFAULTLIB:libucrt.lib -C link-arg=/DEFAULTLIB:ucrt.lib`。
+  この exe の import は OS の DLL と `api-ms-win-crt-*` と `python312.dll` だけになり、同じ形の 623 件が全部基準と一致した
+  （16.2 MB で、今の exe と同じ大きさ）。設定は 3-1 で `.cargo/config.toml` に入れる。

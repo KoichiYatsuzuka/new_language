@@ -40,7 +40,7 @@
 #   ./scripts/standalone_gate.ps1 -Goal 2         # 目標 2
 #   ./scripts/standalone_gate.ps1 -List           # 対象と対象外（外部言語のタグ）の一覧だけ
 #   ./scripts/standalone_gate.ps1 -Only 'lang\\basics\\'   # 相対パスの正規表現で絞る
-#   ./scripts/standalone_gate.ps1 -Min 870        # 動いた件数が 870 未満なら exit 1
+#   ./scripts/standalone_gate.ps1 -Min 623        # 動いた件数が 623 未満なら exit 1
 #   ./scripts/standalone_gate.ps1 -MockBuild [-LooseEnv] -Only '...'   # 試験そのものの確かめ
 # 最後の行は `STANDALONE-GATE (goal N): <動いた件数> / <対象の件数> passed …`。詳細は target/standalone_gate/report_g<N>.txt。
 # exit: 0 = 走り終えた（件数は最後の行）、1 = -Min を下回った・外部言語のテストがビルドできた（D-1 に反する）、

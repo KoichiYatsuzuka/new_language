@@ -27,13 +27,13 @@
 | U-3 | Python 連携の DLL の分け方 | 1-3 で調べて案を出す | 3-1 |
 | U-4 | dict・書式・組み込み関数など大きな処理の置き場 | (A) 付属 DLL に Rust のまま置く（D-24 の見直し）。(B) 機械語へ翻訳する | 6-1 |
 | U-5 | `Any` / Union・ジェネレータ・async の値。D-21 ではインタープリターに残す決まり | (A) 付属 DLL に移す。(B) 単独用のコンパイルでエラーにする | 5-7 |
-| U-6 | C ランタイムの扱い（1-2 で調べた） | (A) `+crt-static` で静的に含める（`arrow.exe` も含む・試して 623 件が一致）。(B) VCRUNTIME の DLL を同梱する | 3-3 |
 
 ## 3.1 決めたこと
 
 | # | 決めたこと |
 |---|---|
 | D-1 | §2 の完了条件は案のとおり。C / C++・C#・JS・Rust の import は最初は含めず、単独用のコンパイルでエラーにする（利用者 2026-12-21・元の U-1 の (A)） |
+| D-2 | C ランタイムは C の exe と同じ仕組みにする: Windows は Windows の機能（OS の UCRT）を使い、ほかの OS はランタイムを同梱する（利用者 2026-12-21）。Windows では OS に含まれない VCRUNTIME だけを静的に含める（`+crt-static` と `/NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib`・1-2 で 623 件が一致） |
 
 §3 の D-21・D-24 は [object_memory_log.md](../implementation_logs/object_memory_log.md) の番号（この計画書の D-1 とは別）。
 
@@ -64,7 +64,7 @@
 | # | 内容 |
 |---|---|
 | 1-1 | ✅ 目標に届いたかを確かめる試験 `scripts/standalone_gate.ps1`（外部言語の判定は `AR_DIAG_IMPORTS`・ソースを消し PATH と環境変数を絞って走らせる・PE の import を見る） |
-| 1-2 | ✅ 動かすのに要るものを洗い出す。要るのは exe・`.arc`・`python312.dll`・C ランタイムと `%TEMP%`（`.arc` の DLL を取り出す）だけ。設定ファイルと環境変数は要らない。C ランタイム → U-6 |
+| 1-2 | ✅ 動かすのに要るものを洗い出す。要るのは exe・`.arc`・`python312.dll`・C ランタイムと `%TEMP%`（`.arc` の DLL を取り出す）だけ。設定ファイルと環境変数は要らない。C ランタイム → D-2 |
 | 1-3 | Python 連携（pyo3 を使う 9 ファイル・feature の分岐 66 か所）を別の DLL に分ける方法を調べる → U-3 |
 
 ### フェーズ 2: 入口の `.arc` を正しく動かす
@@ -80,7 +80,7 @@
 
 | # | 内容 |
 |---|---|
-| 3-1 | feature `native` を DLL の読み込みと Python 連携に分け、Python なしのビルドが `python312.dll` なしで起動するようにする |
+| 3-1 | feature `native` を DLL の読み込みと Python 連携に分け、Python なしのビルドが `python312.dll` なしで起動するようにする。C ランタイムを D-2 の形にする（`.cargo/config.toml`） |
 | 3-2 | `main.rs` の中身を lib に移し、`arrow.exe` は薄い入口にする。VM の速さが落ちないかを `speed_modes.ps1` で確かめる |
 | 3-3 | VM を含む付属 DLL を作る。公開するのは「入口の `.arc` を実行する」C の関数と、`.arc` と合うかを確かめる版だけ |
 | 3-4 | 起動用 exe を作る（引数・終了コード・標準入出力を `arrow.exe` と同じにする） |
@@ -122,3 +122,7 @@
 | 6-5 | VM を含まない付属 DLL と exe を作り、目標 3 の完了条件を確かめる |
 | 6-6 | `.arc` と exe から元のソースを取り除く（エラー表示のソース行の扱いを決める） |
 | 6-7 | `.arc` の機械語を exe へ直接リンクする（U-2） |
+
+### 未起票
+
+- Windows 以外の OS でのビルドと、ランタイムの同梱（D-2）。今の試験とここまでのタスクは Windows だけを見ている。
