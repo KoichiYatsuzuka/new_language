@@ -193,6 +193,8 @@ fn test_overload_method_by_count() {
 
 /// 入口の `.arc` の機械語は、最上位の `fn` / `class` を定義したときに結び付く（full_compile_plan.md 2-2）。結び付かなくても VM で走って同じ
 /// 結果になり、ゲートでは気付けないので、機械語の入口を持つことを直に確かめる。装飾した関数の名前は、装飾子が返した値のまま。
+// ⚠ 拡張（feature `editor`）は `partial_compiler` を持たない
+#[cfg(not(feature = "editor"))]
 #[test]
 fn an_entry_arc_binds_its_native_functions() {
     let src = "\
@@ -225,7 +227,7 @@ let r = plain(1) * 100 + decorated(1) * 10 + C(1).get()
     };
 
     let (stmts, mut interp) = prepare(src).unwrap();
-    interp.begin_entry_native("entry_native", payload);
+    interp.begin_entry_native("entry_native", crate::partial_compiler::ModuleNative { payload, file: Some("entry_native.ar".to_string()) });
     for stmt in &stmts {
         interp.exec(stmt).unwrap();
     }

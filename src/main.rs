@@ -76,6 +76,9 @@ enum Mode {
     Run(String, std::collections::HashMap<String, String>),
     /// コンパイルモード: `.arc` (バイナリ) と `.ars` (スタブ) を生成する。
     Compile(String),
+    /// 単独で動くプログラムのビルド: 入口から届く全モジュールをコンパイルして 1 つのフォルダに出す（第 2 要素は出力のフォルダ・
+    /// full_compile_plan.md 2-3）。
+    Standalone(String, String),
     /// C# スタブ生成モード: .NET DLL から `.ars` スタブファイルを生成する。
     CompileCs(String),
     /// cs-dll の export 生成モード: .NET DLL（マネージド）から `[UnmanagedCallersOnly]` の中継関数の C# を生成する
@@ -115,6 +118,15 @@ fn parse_args() -> Mode {
                         eprintln!("Error: --compile requires a file path");
                         std::process::exit(1);
                     });
+            }
+            "--standalone" => {
+                let entry = args.get(i + 1).filter(|a| !a.starts_with('-'));
+                let out = args.get(i + 2).filter(|a| *a == "-o" || *a == "--out").and(args.get(i + 3));
+                let (Some(entry), Some(out)) = (entry, out) else {
+                    eprintln!("Error: usage: arrow --standalone <entry.ar> -o <output folder>");
+                    std::process::exit(1);
+                };
+                return Mode::Standalone(entry.clone(), out.clone());
             }
             "--gen-cs-exports" => {
                 let Some(dll) = args.get(i + 1) else {
@@ -364,8 +376,6 @@ fn format_static_errors(errors: &[type_check::StaticTypeError]) -> String {
 /// # 引数
 /// - `source`   : 実行するソースコード文字列（`.ar` ファイルの内容など）。
 /// - `filename` : エラーメッセージのスパン情報に使用するファイル名（例: `"script.ar"` や `"<stdin>"`）。
-/// - `source_dir`: 入口のファイルのディレクトリ（import の探索の起点）。空はカレントディレクトリ。
-/// - `native`   : 入口が `.arc` のとき、埋め込んだ機械語と `.arc` の名前。最上位の関数とメソッドを機械語で走らせる。
 ///
 /// # 戻り値
 /// - `Ok(())`    : プログラムが正常終了した場合。
@@ -376,13 +386,9 @@ fn format_static_errors(errors: &[type_check::StaticTypeError]) -> String {
 /// - `ParseError`      : 構文解析に失敗した場合。
 /// - `StaticTypeError` : 静的型検査で1件以上のエラーが検出された場合（全件を改行区切りで返す）。
 /// - 実行時エラー      : インタープリタが `Raise` または内部エラー文字列を返した場合。
-fn run_program(
-    source: &str,
-    filename: &str,
-    source_dir: Option<std::path::PathBuf>,
-    native: Option<(String, partial_compiler::NativePayload)>,
-    mut cli_args: std::collections::HashMap<String, String>,
-) -> Result<(), String> {
+fn run_program(entry: Entry, mut cli_args: std::collections::HashMap<String, String>) -> Result<(), String> {
+    let Entry { source, filename, source_dir, compiled, native } = entry;
+    let (source, filename) = (source.as_str(), filename.as_str());
     // #33: `--vm` は廃止した（実行経路はバイトコード VM 一本）。
     // 古いスクリプトが渡してきたら**黙って無視せず**警告する（無視すると
     // `--vm=off` を渡したつもりの比較が「同じものを 2 回実行」になって空回りする）。
@@ -404,6 +410,7 @@ fn run_program(
     #[cfg(feature = "prof")]
     let _p_parse = prof::Timer::new(prof::Phase::Parse);
     let mut parser = Parser::new(tokens, source_dir);
+    parser.compiled_entry = compiled;
     // ⚠ エラーに位置を添える（`Parser::error_location`・フェーズ10 10-17）。
     let mut stmts = match parser.parse_program() {
         Ok(s) => s,
@@ -707,7 +714,7 @@ fn interpreter_main() {
                 eprintln!("{e}");
                 std::process::exit(1);
             });
-            let result = run_program(&entry.source, &entry.filename, entry.source_dir, entry.native, cli_args);
+            let result = run_program(entry, cli_args);
             // ⚠ CPython の出力の残り（改行で終わらない分）は、エラーの文言より前に出す（CPython を後始末しないので、出さないと消える）
             interpreter::flush_python_stdio();
             if let Err(e) = result {
@@ -724,7 +731,14 @@ fn interpreter_main() {
             std::io::stdin()
                 .read_to_string(&mut buf)
                 .expect("failed to read stdin");
-            let result = run_program(&buf, "<stdin>", Some(std::path::PathBuf::new()), None, std::collections::HashMap::new());
+            let entry = Entry {
+                source: buf,
+                filename: "<stdin>".to_string(),
+                source_dir: Some(std::path::PathBuf::new()),
+                compiled: false,
+                native: None,
+            };
+            let result = run_program(entry, std::collections::HashMap::new());
             interpreter::flush_python_stdio();
             if let Err(e) = result {
                 eprintln!("{e}");
@@ -734,6 +748,13 @@ fn interpreter_main() {
 
         Mode::Compile(path) => {
             compile_module(&path);
+        }
+
+        Mode::Standalone(entry, out) => {
+            if let Err(e) = partial_compiler::standalone::build(std::path::Path::new(&entry), std::path::Path::new(&out)) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
         }
 
         Mode::GenCsExports(path, out) => {
@@ -776,27 +797,33 @@ fn interpreter_main() {
 /// 入口のファイル（`.ar` か `.arc`）を読んだ結果。
 struct Entry {
     source: String,
-    /// エラーの報告に出すファイル名。`.arc` は `<compiled:モジュール名>`（生成コードの報告と同じ名前）。
+    /// エラーの報告に出すファイル名。`.arc` でも `.ar` の名前（`arrow x.ar` と同じ・full_compile_plan.md 2-3）。
     filename: String,
     /// import の探索の起点。⚠ `filename` から求めないこと: `.arc` の `filename` はパスではなく、親が空（今のフォルダ）になる
     /// （別のフォルダから起動すると import 先が見つからなかった・full_compile_plan.md 2-1）。
     source_dir: Option<std::path::PathBuf>,
+    /// `.arc` を読んだか（`Parser::compiled_entry`）。
+    compiled: bool,
     /// `.arc` に埋め込んだ機械語と、その `.arc` の名前（無ければソースを VM で走らせる）。
-    native: Option<(String, partial_compiler::NativePayload)>,
+    native: Option<(String, partial_compiler::ModuleNative)>,
 }
 
 /// 入口のファイルを読む。`.arc` は埋め込みのソースを取り出す。
 fn load_entry(path: &str) -> Result<Entry, String> {
     let file = std::path::Path::new(path);
-    let (source, filename, native) = if path.ends_with(".arc") {
+    let compiled = path.ends_with(".arc");
+    let (source, filename, native) = if compiled {
         let arc = partial_compiler::load_tlc(file).map_err(|e| format!("Error loading {path}: {e}"))?;
-        let filename = format!("<compiled:{}>", arc.name);
-        (arc.source, filename, arc.native.map(|(_exports, payload)| (arc.name, payload)))
+        let filename = file.with_extension("ar").to_string_lossy().into_owned();
+        let native = arc.native.map(|(_exports, payload)| {
+            (arc.name, partial_compiler::ModuleNative { payload, file: Some(filename.clone()) })
+        });
+        (arc.source, filename, native)
     } else {
         let source = std::fs::read_to_string(file).map_err(|e| format!("Error reading {path}: {e}"))?;
         (source, path.to_string(), None)
     };
-    Ok(Entry { source, filename, source_dir: file.parent().map(|p| p.to_path_buf()), native })
+    Ok(Entry { source, filename, source_dir: file.parent().map(|p| p.to_path_buf()), compiled, native })
 }
 
 /// ファイルを読み込む。失敗したら stderr に出力して終了する。
@@ -867,48 +894,12 @@ fn gen_cs_exports(path: &str, out: Option<&str>) {
 /// `--compile` モード: ソースをパース・型検査して `.arc` と `.ars` を生成する。
 fn compile_module(path: &str) {
     let source = read_file(path);
-
-    let tokens = Lexer::new(&source, path).tokenize();
     let source_dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf());
-
-    let mut parser = Parser::new(tokens, source_dir);
-    let stmts = match parser.parse_program() {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("ParseError: {e}{}", parser.error_location(&e));
-            std::process::exit(1);
-        }
-    };
-    // ⚠ 置いたコードも**同じカウンタ**から採番する（設計書 §0.3 / タスク 2-1）。
-    let node_counter = parser.node_counter();
-    let known_traits = parser.known_traits();
-
-    // メタ関数の展開（タスク 2-2）。
-    // ⚠⚠ **通常実行と同じ場所に入れること。** 片方だけ直すと「実行では展開されるが
-    //    コンパイルでは展開されない」という最悪の食い違いになる（設計書 2-2）。
-    let mut stmts = meta_expand::expand_program(stmts, node_counter, known_traits).unwrap_or_else(|e| {
-        eprintln!("{e}");
-        std::process::exit(1);
-    });
-
-    // 型検査と同時に AST 型解決層の注釈を生成する（#16 段階(c)）。
-    // ネイティブ codegen はこの注釈を消費して自前の型再導出を置き換える。
-    // node-id はこのモジュールのパーサが採番したもので、codegen が扱うのも同じ
-    // トップレベル定義のみ（import 済みモジュールの body は `Stmt::Import` に入れ子で
-    // 型検査も codegen も踏み込まない）＝ node-id 空間が一致する。
-    // ⚠ 配線は 1 箇所（#88）。⚠ Phase R / R1 の解決は**コンパイル経路でも**要る（#11 R2-a）
-    // — 通していなかった頃はネイティブ codegen だけが「名前で自前解決した AST」を見ていた。
-    // ⚠ この入口は `Interpreter` を持たない（注釈は codegen が直接消費する）。
-    // 依存型の構文は型検査の入口で消える。`.ars` には書いたとおりに載せるので、消す前の写しを持つ。
-    let written = dep_syntax::seen().then(|| stmts.clone());
-    let (type_errors, _warnings, annotations) =
-        interpreter::resolver::resolve_and_annotate(&mut stmts);
-    if !type_errors.is_empty() {
-        for e in &type_errors {
+    let (stmts, annotations, written) =
+        partial_compiler::standalone::analyze_with_written(&source, path, source_dir, None, None).unwrap_or_else(|e| {
             eprintln!("{e}");
-        }
-        std::process::exit(1);
-    }
+            std::process::exit(1);
+        });
 
     let written = written.as_deref().unwrap_or(&stmts);
     match partial_compiler::compile(&source, written, &stmts, std::path::Path::new(path), &annotations) {
@@ -938,14 +929,14 @@ mod entry_tests {
         let source = "import entry_dep\nfrom .entry_dep import f\nimport entry_pkg.inner\n\
                       if entry_dep.f() + f() + entry_pkg.inner.g() + entry_pkg.base != 23:\n    raise ValueError(\"wrong modules\")\n";
         let arc = d.join("run.arc");
-        crate::partial_compiler::write_tlc_v0(source, "run", &arc).unwrap();
+        std::fs::write(&arc, crate::partial_compiler::arc_of_source(source, "run")).unwrap();
 
         let entry = super::load_entry(arc.to_str().unwrap()).unwrap();
-        assert_eq!((entry.filename.as_str(), entry.source_dir.as_deref()), ("<compiled:run>", Some(d.as_path())));
+        assert_eq!((entry.filename.as_str(), entry.source_dir.as_deref()), (d.join("run.ar").to_str().unwrap(), Some(d.as_path())));
         // debug ビルドの実行は深いので、本番と同じ大きさのスタックで走らせる
         let ran = std::thread::Builder::new()
             .stack_size(super::INTERP_STACK_SIZE)
-            .spawn(move || super::run_program(&entry.source, &entry.filename, entry.source_dir, entry.native, Default::default()))
+            .spawn(move || super::run_program(entry, Default::default()))
             .unwrap()
             .join()
             .unwrap();

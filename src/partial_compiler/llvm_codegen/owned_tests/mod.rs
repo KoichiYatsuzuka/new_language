@@ -26,7 +26,7 @@ fn ir_of(src: &str, owned_test: bool) -> String {
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     // 実行時の表のエントリを引く行は通し番号の `%ArCallbacks` の行に読み替える（`flat_cb_ir`・3-18）
-    super::flat_cb_ir(&generate_llvm_module_with(&stmts, &annotations, owned_test).expect("eligible functions").0)
+    super::flat_cb_ir(&generate_llvm_module_with(&stmts, &annotations, owned_test, "").expect("eligible functions").0)
 }
 
 /// IR の関数の本体（`define` の行から `}` まで）を、シンボルごとに。

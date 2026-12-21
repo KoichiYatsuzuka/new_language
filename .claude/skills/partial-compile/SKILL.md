@@ -84,6 +84,7 @@ requires MSVC-built LLVM dev libraries, which are not obtainable in this environ
 src/partial_compiler/
 ├── mod.rs             — public re-exports: compile, load_tlc, take_native_bytes, NativePayload
 ├── module_compiler.rs — writes the .arc, runs clang, thread-local cache of the native payloads
+├── standalone.rs      — `--standalone`: every module a program reaches, compiled into one folder
 ├── llvm_codegen/      — LLVM IR text generator (compiled to a DLL by clang)
 ├── stub_gen.rs        — .ars stub text generator
 └── rs_loader/         — import[rs] native Rust crate loader
@@ -195,28 +196,52 @@ interpreter needs (the class value, `mut` bits, "initialized" bits from field 48
 
 Entry point called by `main.rs` when `--compile` is given.
 
+`main.rs` and `standalone.rs` share `standalone::analyze` (parse → expand metafunctions → static check) in front of it.
+
 1. **Stub** — always runs first: calls `stub_gen::generate_stub(stmts)` and writes `{stem}.ars`.
-2. **Native** — calls `compile_native(stmts)`: `llvm_codegen::generate_llvm_module(stmts)` → `clang` → `NativePayload::Dll`
+2. **Native** — calls `compile_native(stmts)`: `llvm_codegen::generate_llvm_module_of_file(stmts, annotations, file)` → `clang` → `NativePayload::Dll`
    (development hooks: `AR_DUMP_LL=<path>` writes the generated IR; `AR_REPLACE_LL=<path>` hands that file to clang
    instead — for measuring hand-edited IR, e.g. checks removed; the export table and callback count stay the generated
    IR's, object_memory_plan.md 3-1 ⅵ ①)
-3. **Write** — `write_tlc_native(…)` (version 5) or `write_tlc_v0` (source only), depending on the outcome.
+3. **Write** — the bytes of `arc_with_native(…)` (version 5) or `arc_of_source` (source only), depending on the outcome.
 4. Returns the paths of the `.arc` and the `.ars`.
+
+`compile_to_bytes` is the variant for `--standalone`: it writes nothing and returns an error when native code cannot be made
+(a module with no eligible function is still a source-only `.arc`).
+
+### `--standalone <entry> -o <dir>` (`standalone.rs`, full_compile_plan.md 2-3)
+
+Compiles the entry and every Arrow module it reaches into `<dir>/modules/`, keeping their relative positions (from the common
+ancestor directory), and records the entry in `<dir>/modules/standalone.json`. The import rules (`src/module_path.rs`) therefore
+find the same modules under the same names. Run it with `arrow <dir>/modules/<entry>.arc` (the launcher comes with 3-4).
+
+- The modules are the files the import processing really read (`parser/imports/standalone.rs` `StandaloneScan`, carried by
+  `Parser::standalone`). Each is parsed again with the entry's directory as its root (`Parser::set_root_dir`), one per thread.
+- `import[cpp-*]` / `[cs-*]` / `[js-proc]` / `[rs]` anywhere in the program is an error with its position (D-1), raised before any
+  relay DLL is built. `import[py]` is allowed; Python modules are not copied yet (3-5).
+- Nothing is written unless everything compiles. A `modules` folder that `--standalone` did not make is never replaced.
+- `Parser::compiled_entry` (the entry is a `.arc`): `import[ar]` falls back to the `.arc`, since the folder has no `.ar`.
+
+### File names in errors (`llvm_codegen/src_names.rs`)
+
+A `.arc` shows the `.ar` name of the place it was loaded from, as `arrow x.ar` would. Generated code writes `<compiled:stem>` in
+`ArRaiseSite` (for code placed by another module's metafunction, the path relative to this module) and exports the addresses of these
+constants as `ar_src_names` (`{ i64 n, [n x { ptr, i64 }] }`). Opening the DLL maps each address to the shown name
+(`native_api::register_site_file`); the exceptions look it up (`site_file`). A `.arc` without the table keeps `<compiled:stem>`.
 
 ### `load_tlc(path)`
 
 Called by the parser/importer when a `.arc` file is found.
 
 1. Reads the file and parses it with `arc_format::parse` (refusals above).
-2. If it carries a DLL: inserts `(exports, NativePayload)` into `NATIVE_CACHE`. ⚠ Not when `--check-assume` / `AR_CHECK_ASSUME=1` is on:
+2. Returns `LoadedArc { name, source, native }`; the import loader puts the DLL into `NATIVE_CACHE` — the source is then parsed and type-checked normally. ⚠ `native` is `None` when `--check-assume` / `AR_CHECK_ASSUME=1` is on:
    the DLL was compiled without the checks, so every module runs in the VM.
-3. Returns `(module_name, source_text)` — the source is then parsed and type-checked normally.
 
 ### Thread-local cache
 
 ```rust
 thread_local! {
-    static NATIVE_CACHE: RefCell<HashMap<String, (Vec<FnExport>, NativePayload)>>;
+    static NATIVE_CACHE: RefCell<HashMap<String, ModuleNative>>; // the DLL and the file name to show in errors
 }
 ```
 
@@ -1746,7 +1771,7 @@ These integer sentinels are shared between native code and the interpreter:
 ### Exception propagation (known_bugs.md #27 / #28)
 
 A compiled `raise <value>` of an instance calls `CB_RAISE_AT` (object_memory_plan.md 3-20 ⅷ) with the
-instance's borrowed address (`CB_HANDLE_OBJ`) and a DLL constant `ArRaiseSite` (file `<compiled:module>`, line, column, and
+instance's borrowed address (`CB_HANDLE_OBJ`) and a DLL constant `ArRaiseSite` (file `<compiled:module>` — see "File names in errors" — line, column, and
 the function's **source** name, as the VM's frame shows it). The runtime builds the exception where it is raised
 (`interpreter/raise_site.rs` `build_raised_error`: position fields — visible through other names holding the same instance —
 and the frame; context lines come from the thread's registered sources) and stores it as `PendingError::Thrown`;

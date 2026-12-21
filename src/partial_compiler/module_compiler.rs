@@ -14,7 +14,7 @@ use crate::ast::Stmt;
 use crate::type_check::AstAnnotations;
 
 // ---------------------------------------------------------------------------
-// Thread-local cache: module_name → (exports, NativePayload)
+// Thread-local cache: module_name → ModuleNative
 // Populated by the parser (load_ar) and rs_loader; consumed by exec/native_module.rs.
 // ---------------------------------------------------------------------------
 
@@ -26,22 +26,28 @@ pub enum NativePayload {
 }
 
 thread_local! {
-    static NATIVE_CACHE: RefCell<HashMap<String, (Vec<codegen::FnExport>, NativePayload)>> =
-        RefCell::new(HashMap::new());
+    static NATIVE_CACHE: RefCell<HashMap<String, ModuleNative>> = RefCell::new(HashMap::new());
+}
+
+/// 読み込んだモジュールの機械語。
+pub struct ModuleNative {
+    pub payload: NativePayload,
+    /// `.arc` を読んだときの表示名（エラーに出すソースのファイル名・`llvm_codegen::src_names`）。`import[rs]` の中継は `None`。
+    pub file: Option<String>,
 }
 
 /// `.arc` に埋め込んだ機械語（公開する関数と DLL）。
 pub type NativeData = (Vec<codegen::FnExport>, NativePayload);
 
 /// モジュール `module_name`（`a.util`）の機械語を取り出す（無ければ `None`）。
-pub fn take_native_bytes(module_name: &str) -> Option<NativeData> {
+pub fn take_native_bytes(module_name: &str) -> Option<ModuleNative> {
     NATIVE_CACHE.with(|c| c.borrow_mut().remove(module_name))
 }
 
 /// モジュールの機械語を、本体を走らせるまで置いておく。`module_name` は**プログラムの中で一意な名前**（パーサが決めるモジュールの名前）。
 /// ⚠ 以前は `.arc` に書いた名前（ファイル名だけ）で置いていたので、`a/util.arc` と `b/util.arc` を両方読むと、後から読んだ機械語を
 ///   先のモジュールが使っていた（full_compile_plan.md 2-2）。
-pub fn cache_native(module_name: &str, native: NativeData) {
+pub fn cache_native(module_name: &str, native: ModuleNative) {
     NATIVE_CACHE.with(|c| c.borrow_mut().insert(module_name.to_string(), native));
 }
 
@@ -76,28 +82,51 @@ pub fn compile(
     let parent = source_path.parent().unwrap_or(Path::new("."));
 
     let tlc_path = parent.join(format!("{stem}.arc"));
+    let src_file = source_path.to_string_lossy();
     let tls_path = parent.join(format!("{stem}.ars"));
 
     let stub = stub_gen::generate_stub(written);
     std::fs::write(&tls_path, &stub)?;
 
     // Attempt native compilation.
-    match compile_native(stmts, annotations) {
+    let native = compile_native(stmts, annotations, &src_file, true)
+        .and_then(|n| n.ok_or_else(|| "no codegen-eligible functions".to_string()));
+    let arc = match native {
         Ok((payload, exports, callbacks)) => {
             let NativePayload::Dll(bytes) = &payload;
-            write_tlc_native(source, stem, &exports, bytes, callbacks, &tlc_path)?;
             println!(
                 "NativeLib: {} function(s) (DLL) embedded in {}",
                 exports.len(), tlc_path.display()
             );
+            arc_with_native(source, stem, &exports, bytes, callbacks)
         }
         Err(e) => {
             eprintln!("NativeLib: skipped ({e})");
-            write_tlc_v0(source, stem, &tlc_path)?;
+            arc_of_source(source, stem)
         }
-    }
+    };
+    std::fs::write(&tlc_path, arc)?;
 
     Ok((tlc_path, tls_path))
+}
+
+/// `compile` の、ファイルに書かずに `.arc` の中身と公開する関数の数を返す版（単独で動くプログラムのビルド・full_compile_plan.md 2-3）。
+///
+/// 違い: 機械語を作れなければ（clang が無い・失敗した）、ソースだけの `.arc` にせずエラーにする。コンパイルの対象の関数が 1 つも無い
+/// モジュールだけは、ソースだけの `.arc`（関数の数は 0）になる（最上位の文は、まだ VM が走らせる）。
+pub fn compile_to_bytes(
+    source: &str,
+    stmts: &[Stmt],
+    source_path: &Path,
+    annotations: &AstAnnotations,
+) -> Result<(Vec<u8>, usize), String> {
+    let stem = source_path.file_stem().and_then(|s| s.to_str()).unwrap_or("module");
+    Ok(match compile_native(stmts, annotations, &source_path.to_string_lossy(), false)? {
+        Some((NativePayload::Dll(dll), exports, callbacks)) => {
+            (arc_with_native(source, stem, &exports, &dll, callbacks), exports.len())
+        }
+        None => (arc_of_source(source, stem), 0),
+    })
 }
 
 /// Platform native-library extension (`dll` / `so` / `dylib`).
@@ -294,23 +323,29 @@ pub fn load_tlc(path: &Path) -> std::io::Result<LoadedArc> {
 
 // ── native compilation ────────────────────────────────────────────────────────
 
-/// Compile eligible functions to a `NativePayload`.
+/// Compile eligible functions to a `NativePayload` (`Ok(None)` when the module has none).
 ///
 /// [`compile_native`] の結果: (DLL, 公開する関数, 2 つのコールバックの表の大きさ〔インタープリターの表, 実行時の表〕・3-18)。
 type CompiledNative = (NativePayload, Vec<codegen::FnExport>, (u32, u32));
 
 /// Emits LLVM IR text via `llvm_codegen`, then compiles it to a shared library
-/// with the external `clang` driver.
+/// with the external `clang` driver. `src_file` は構文解析に渡したファイル名（送出の箇所のファイル名・`src_names`）、`echo` は
+/// 関数の一覧を標準エラーに出すか。
 fn compile_native(
     stmts: &[Stmt],
     annotations: &AstAnnotations,
-) -> Result<CompiledNative, String> {
-    let (llvm_ir, exports) = codegen::generate_llvm_module(stmts, annotations)
-        .ok_or_else(|| "no codegen-eligible functions".to_string())?;
+    src_file: &str,
+    echo: bool,
+) -> Result<Option<CompiledNative>, String> {
+    let Some((llvm_ir, exports)) = codegen::generate_llvm_module_of_file(stmts, annotations, src_file) else {
+        return Ok(None);
+    };
     let callbacks = codegen::callbacks_required(&llvm_ir)?;
 
-    let fn_names: Vec<&str> = exports.iter().map(|e| e.name.as_str()).collect();
-    eprintln!("NativeLib(clang): compiling {} function(s): {}", fn_names.len(), fn_names.join(", "));
+    if echo {
+        let fn_names: Vec<&str> = exports.iter().map(|e| e.name.as_str()).collect();
+        eprintln!("NativeLib(clang): compiling {} function(s): {}", fn_names.len(), fn_names.join(", "));
+    }
 
     // ⚠ このプロセスだけの作業ディレクトリ（同時に走る `--compile` が同じ名前を書き合わないように・`private_temp_dir`）
     let tmp_dir  = private_temp_dir("ar_native_module")
@@ -360,7 +395,7 @@ fn compile_native(
     });
     // clang の中間・出力ごと消す（読み込んでいないので消せる）
     let _ = std::fs::remove_dir_all(&tmp_dir);
-    Ok((NativePayload::Dll(dll_bytes?), exports, callbacks))
+    Ok(Some((NativePayload::Dll(dll_bytes?), exports, callbacks)))
 }
 
 /// Invoke `clang -O3 -shared` to compile `ll_path` → `dll_path`.
@@ -406,27 +441,26 @@ fn write_len_prefixed(buf: &mut Vec<u8>, bytes: &[u8]) {
     buf.extend_from_slice(bytes);
 }
 
-/// ソーステキストのみを埋め込んだ v0 形式の `.arc` ファイルを書き出す。
-pub(crate) fn write_tlc_v0(source: &str, module_name: &str, path: &Path) -> std::io::Result<()> {
+/// ソーステキストのみを埋め込んだ v0 形式の `.arc` の中身。
+pub(crate) fn arc_of_source(source: &str, module_name: &str) -> Vec<u8> {
     let mut buf = Vec::new();
     buf.extend_from_slice(MAGIC);
     buf.extend_from_slice(&VERSION_V0.to_le_bytes());
     write_len_prefixed(&mut buf, module_name.as_bytes());
     write_len_prefixed(&mut buf, source.as_bytes());
-    std::fs::write(path, buf)
+    buf
 }
 
-/// ネイティブペイロード(DLL バイト列)付きの `.arc`（version 5）を書き出す。`callbacks` は DLL が前提にする
+/// ネイティブペイロード(DLL バイト列)付きの `.arc`（version 5）の中身。`callbacks` は DLL が前提にする
 /// コールバックの表の大きさの (インタープリターの表, 実行時の表)（[`codegen::callbacks_required`]・known_bugs.md #29・
 /// object_memory_plan.md 3-18）。レイアウトの版は [`OBJECT_LAYOUT`]（2-1）。
-fn write_tlc_native(
+fn arc_with_native(
     source: &str,
     module_name: &str,
     exports: &[codegen::FnExport],
     payload: &[u8],
     callbacks: (u32, u32),
-    path: &Path,
-) -> std::io::Result<()> {
+) -> Vec<u8> {
     let mut buf = Vec::new();
     buf.extend_from_slice(MAGIC);
     buf.extend_from_slice(&VERSION_V5.to_le_bytes());
@@ -441,7 +475,7 @@ fn write_tlc_native(
         buf.extend_from_slice(&(exp.n_params as u32).to_le_bytes());
     }
     write_len_prefixed(&mut buf, payload);
-    std::fs::write(path, buf)
+    buf
 }
 
 #[cfg(test)]

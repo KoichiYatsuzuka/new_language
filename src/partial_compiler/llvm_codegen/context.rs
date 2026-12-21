@@ -57,6 +57,8 @@ impl<'a> GenCtx<'a> {
             cur_stmt_span:   None,
             cur_call_span:   None,
             frame_sites:     HashMap::new(),
+            src_file:        String::new(),
+            src_names:       Vec::new(),
             fn_fails:        HashSet::new(),
             fail_sites:      0,
             overflow_fns:    HashSet::new(),
@@ -1051,16 +1053,14 @@ impl<'a> GenCtx<'a> {
         let site = match self.frame_sites.get(&key) {
             Some(site) => site.clone(),
             None => {
-                let stem = std::path::Path::new(&*span.file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                // ファイル名は送出の箇所（`emit_raise_value`）と同じ、埋め込みのソースを VM が読むときの名前
-                let file = format!("<compiled:{stem}>");
                 let fn_name = self.cur_src_fn.clone();
-                let (file_ptr, fn_ptr) = (self.str_const(file.as_bytes()), self.str_const(fn_name.as_bytes()));
+                let (file_ptr, file_len) = self.src_file_const(&span.file);
+                let fn_ptr = self.str_const(fn_name.as_bytes());
                 let site = format!("_fs{}", self.str_ctr);
                 self.str_ctr += 1;
                 self.str_globals.push_str(&format!(
                     "@{site} = private unnamed_addr constant {{ ptr, i64, i64, i64, ptr, i64 }} {{ {file_ptr}, i64 {}, i64 {}, i64 {}, {fn_ptr}, i64 {} }}, align 8\n",
-                    file.len(), span.line, span.col, fn_name.len(),
+                    file_len, span.line, span.col, fn_name.len(),
                 ));
                 self.frame_sites.insert(key, site.clone());
                 site
@@ -1471,6 +1471,17 @@ impl<'a> GenCtx<'a> {
     }
 
     // ── String constant pool ──────────────────────────────────────────────────
+
+    /// 送出の箇所・枠の箇所に書くファイル名の定数（ポインタと長さ）。`file` は構文解析に渡したファイル名（`Span::file`）。
+    /// 書くのは `<compiled:名前>`（[`src_names::baked_name`]）で、読み込む側がこのポインタを表示名に結び付ける（`ar_src_names`）。
+    pub(super) fn src_file_const(&mut self, file: &str) -> (String, usize) {
+        let text = src_names::baked_name(&self.src_file, file);
+        let ptr = self.str_const(text.as_bytes());
+        if text != file && !self.src_names.iter().any(|(p, _)| *p == ptr) {
+            self.src_names.push((ptr.clone(), text.len()));
+        }
+        (ptr, text.len())
+    }
 
     pub(super) fn str_const(&mut self, bytes: &[u8]) -> String {
         if let Some(name) = self.str_consts.get(bytes) {

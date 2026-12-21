@@ -36,7 +36,7 @@ mod stmts;
 // ⚠ VS Code 拡張（`editor`・wasm）も**同じもの**を使う（editor_import_resolution_plan.md 3-2）。違うのは
 //   ファイルの読み方（`crate::import_fs`）と、実行時のためだけの処理（`rs` の `cargo build`・`.arc` の DLL の
 //   登録）をしないことだけ。以前は拡張だけ構文しか読まない別実装（`imports_editor.rs`）に差し替わっていた。
-mod imports;
+pub mod imports;
 // モジュール指定（`..a.b`）の構文。
 mod import_syntax;
 pub(crate) mod classes;
@@ -162,6 +162,12 @@ pub struct Parser {
     /// ファイル ↔ モジュール名の対応表（[`crate::module_path::ModuleNames`]）。
     /// **サブパーサと共有する**（プログラム全体で 1 つ。`node_counter` と同じ扱い）。
     module_names: std::rc::Rc<std::cell::RefCell<crate::module_path::ModuleNames>>,
+    /// 入口が `.arc` か（サブパーサにも引き継ぐ）。真なら `import[ar]` も、`.ar` が無ければ `.arc` を読む: 単独で動くプログラムの
+    /// フォルダには `.ar` を置かない（full_compile_plan.md 2-3）。
+    pub(crate) compiled_entry: bool,
+    /// 単独で動くプログラムのビルドの間だけ `Some`: 読んだモジュールの記録（[`imports::StandaloneScan`]・サブパーサと共有する）。
+    #[cfg(not(feature = "editor"))]
+    pub(crate) standalone: Option<std::rc::Rc<std::cell::RefCell<imports::StandaloneScan>>>,
     /// 今の文の**前に**置く文（CPython 準拠・2026-10-02）。`import a.b.c` は先にパッケージ `a` と
     /// `a.b` を読み込む（束縛しない `Stmt::Import` を足す）。`parse_program` が最上位の文の前へ並べる。
     /// ⚠ import は最上位にしか書けない（10-16）ので、溜めるのも出すのも最上位だけ。
@@ -263,6 +269,9 @@ impl Parser {
             py_raw_stubs: std::rc::Rc::default(),
             loading: HashSet::new(),
             module_names: std::rc::Rc::default(),
+            compiled_entry: false,
+            #[cfg(not(feature = "editor"))]
+            standalone: None,
             pending_stmts: Vec::new(),
             node_counter: std::rc::Rc::new(std::cell::Cell::new(0)),
             #[cfg(feature = "editor")]
@@ -270,6 +279,12 @@ impl Parser {
             #[cfg(feature = "editor")]
             recover_imports: false,
         }
+    }
+
+    /// import の探索の起点（ドット無し）とモジュールの名前の基準を、入口のディレクトリ `dir` にする。入口でないモジュールを、入口から
+    /// import したときと同じ名前・同じ探索で読むとき（単独で動くプログラムのビルド・full_compile_plan.md 2-3）。
+    pub fn set_root_dir(&mut self, dir: PathBuf) {
+        self.root_dir = dir;
     }
 
     /// トークン列を 1 度走査して `class X[...]` / `trait X[...]` の **X** を集める

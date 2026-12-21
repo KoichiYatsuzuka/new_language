@@ -60,7 +60,7 @@ import[js-proc] out_debug.analysis as ana    # Node.js IPC サブプロセス経
   `from . import util` か `import pkg.util` と書きます。
 - エントリのディレクトリは、実行したファイル（`arrow main.ar` の `main.ar`）のあるディレクトリです。
   REPL などファイルから読んでいないときはカレントディレクトリです。
-- `import a.b.c` は `a/b/c.arc` → `a/b/c.ar` → `a/b/c/__init__.ar` の順に探します（タグ無しの場合）。
+- `import a.b.c` は `a/b/c.arc` → `a/b/c.ar` → `a/b/c/__init__.arc` → `a/b/c/__init__.ar` の順に探します（タグ無しの場合）。
 
 **言語ごとの外部の探索先**（ドット無しの書き方のときだけ。ドット付きでは見ません）:
 

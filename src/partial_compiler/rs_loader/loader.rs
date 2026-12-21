@@ -3,8 +3,7 @@
 use {
     std::path::{Path, PathBuf},
     crate::ast::Stmt,
-    crate::partial_compiler::llvm_codegen::FnExport,
-    crate::partial_compiler::module_compiler::{cache_native, native_lib_ext, NativePayload},
+    crate::partial_compiler::module_compiler::{cache_native, native_lib_ext, ModuleNative, NativePayload},
 };
 use super::*;
 
@@ -75,33 +74,7 @@ pub(crate) fn load(module_name: &str, search_dirs: &[PathBuf], version: Option<&
         std::fs::read(&dll_path).map_err(|e| format!("cannot read DLL {dll_name}: {e}"))?;
     let _ = std::fs::remove_dir_all(&tmp);
 
-    // Build FnExport list: free functions + struct method exports
-    let mut exports: Vec<FnExport> = fns
-        .iter()
-        .map(|s| FnExport { name: s.name.clone(), n_params: s.params.len() })
-        .collect();
-    for st in &structs {
-        // __init__: self + ctor params
-        exports.push(FnExport {
-            name: "__init__".to_string(),
-            n_params: 1 + st.ctor_params.len(),
-        });
-        // drop: self only
-        exports.push(FnExport { name: "drop".to_string(), n_params: 1 });
-        // field getters/setters
-        for field in &st.fields {
-            let getter = format!("get_{}", field.name);
-            exports.push(FnExport { name: getter, n_params: 1 });
-            let setter = format!("set_{}", field.name);
-            exports.push(FnExport { name: setter, n_params: 2 });
-        }
-        // methods: self + params
-        for m in &st.methods {
-            exports.push(FnExport { name: m.name.clone(), n_params: 1 + m.params.len() });
-        }
-    }
-
-    cache_native(module_name, (exports, NativePayload::Dll(dll_bytes)));
+    cache_native(module_name, ModuleNative { payload: NativePayload::Dll(dll_bytes), file: None });
     Ok(make_stubs(&fns, &structs, &unsupported))
 }
 

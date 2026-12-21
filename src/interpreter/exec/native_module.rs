@@ -25,7 +25,7 @@ mod bound {
     use crate::interpreter::value::{push_module_descs, ModuleDescs};
     use crate::interpreter::{NativeLibWrapper, PtrParam, Value};
     use crate::partial_compiler::llvm_codegen::{dll_symbol, method_symbol};
-    use crate::partial_compiler::NativePayload;
+    use crate::partial_compiler::{ModuleNative, NativePayload};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
@@ -86,8 +86,8 @@ mod bound {
     impl Interpreter {
         /// `.arc` に埋め込んだ DLL を開いて初期化する。開けなければ理由を標準エラーに出して `None`（本体は VM で走る）。
         /// `stem` は一時ファイルの名前の頭。
-        fn open_module_dll(&mut self, stem: &str, payload: NativePayload) -> Option<ModuleDll> {
-            let NativePayload::Dll(bytes) = payload;
+        fn open_module_dll(&mut self, stem: &str, native: ModuleNative) -> Option<ModuleDll> {
+            let NativePayload::Dll(bytes) = native.payload;
             // 同じ中身の DLL が置いてあれば書き直さない（書き直すと読み込みのたびに検査を受ける・7-8）
             let path = match crate::partial_compiler::materialize_native_lib(&format!("{stem}_tl"), &bytes) {
                 Ok(p) => p,
@@ -104,6 +104,9 @@ mod bound {
             });
             match opened {
                 Ok(lib) => {
+                    if let Some(file) = &native.file {
+                        register_src_names(&lib, file);
+                    }
                     let lib = Arc::new(NativeLibWrapper(lib));
                     self.native_libs.insert(path.clone(), lib.clone());
                     Some(ModuleDll { lib, path })
@@ -121,8 +124,8 @@ mod bound {
             if !matches!(lang, "ar-auto" | "tl-auto" | "arc" | "tlc" | "rs") {
                 return None;
             }
-            let (_exports, payload) = crate::partial_compiler::take_native_bytes(&module.join("."))?;
-            self.open_module_dll(module.last().map_or("", String::as_str), payload)
+            let native = crate::partial_compiler::take_native_bytes(&module.join("."))?;
+            self.open_module_dll(module.last().map_or("", String::as_str), native)
         }
 
         /// 今の大域で走らせるモジュールの本体の定義を、`dll` に結び付け始める。戻り値は [`Self::end_native_defs`] に渡す。
@@ -146,8 +149,8 @@ mod bound {
 
         /// 入口の `.arc` に埋め込んだ機械語を使い始める（full_compile_plan.md 2-2）。最上位の文を走らせる前に 1 回呼ぶ。
         /// 入口の大域はプログラムの終わりまで使うので、結び付けは終わらせない。
-        pub(crate) fn begin_entry_native(&mut self, stem: &str, payload: NativePayload) {
-            if let Some(dll) = self.open_module_dll(stem, payload) {
+        pub(crate) fn begin_entry_native(&mut self, stem: &str, native: ModuleNative) {
+            if let Some(dll) = self.open_module_dll(stem, native) {
                 std::mem::forget(self.push_native_defs(dll, true));
             }
         }
@@ -175,9 +178,9 @@ mod bound {
             // 装飾子がクラスでない値に置き換えたときは登録しない（メソッドはインタープリタで走る・値は同じ）
             let Some(Value::Class(cls)) = self.scopes[0].get(class_name).map(|v| v.get_value()) else { return };
             for method in body {
-                let (mname, params) = match method {
-                    Stmt::FnDef { name, params, .. } => (name, params),
-                    Stmt::GenDef { name, params, .. } if !defs.entry => (name, params),
+                let mname = match method {
+                    Stmt::FnDef { name, .. } => name,
+                    Stmt::GenDef { name, .. } if !defs.entry => name,
                     _ => continue,
                 };
                 // DLL の記号は書けない文字を変えた名前（`Box[int]__get` → `Box.5bint.5d__get`・3-25 の ⅲ）
@@ -196,9 +199,6 @@ mod bound {
                     }
                 };
                 crate::interpreter::native_api::register_native_method(cls.desc, mname, entry as usize, defs.globals, tlb, raw);
-                if !defs.entry {
-                    eprintln!("NativeMethod: {class_name}.{mname} ({} param(s)) → native", params.len());
-                }
             }
         }
 
@@ -216,6 +216,25 @@ mod bound {
                 };
                 if let Some((name, r)) = fn_ref {
                     members.insert(name.clone(), Value::NativeFunction(r));
+                }
+            }
+        }
+    }
+
+    /// `.arc` の DLL の送出の箇所のファイル名（`ar_src_names`・`llvm_codegen::src_names`）を、`file` として読み込んだモジュールの表示名に
+    /// 結び付ける（full_compile_plan.md 2-3）。表を出していない DLL（箇所が無い・前の arrow が作った）は何もしない。
+    fn register_src_names(lib: &libloading::Library, file: &str) {
+        // SAFETY: `ar_src_names` は生成コードが出す定数 `{ i64 数, [数 x { ptr, i64 }] }`（`.arc` の版は読み込みの前に照らした）
+        let Ok(table) = (unsafe { lib.get::<*const i64>(b"ar_src_names\0") }) else { return };
+        let table: *const i64 = *table;
+        // SAFETY: 上と同じ。ポインタの先は書いてある長さの UTF-8 の定数
+        unsafe {
+            let names = table.add(1).cast::<*const u8>();
+            for i in 0..table.read() as usize {
+                let (ptr, len) = (names.add(i * 2).read(), names.add(i * 2 + 1).read() as usize);
+                let baked = String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len));
+                if let Some(shown) = crate::partial_compiler::llvm_codegen::src_names::shown_name(&baked, file) {
+                    crate::interpreter::native_api::register_site_file(ptr as usize, shown);
                 }
             }
         }

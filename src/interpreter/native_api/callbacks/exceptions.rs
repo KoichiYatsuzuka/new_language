@@ -37,6 +37,11 @@ pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
     TL_EXCEPTION
 }
 
+/// 送出の箇所のファイル名（DLL の定数）の表示名（`native_api::site_file`）。登録が無ければ書いてある文字列。
+fn site_file_name<'a>(ptr: *const u8, len: i32) -> &'a str {
+    crate::interpreter::native_api::site_file(ptr).or_else(|| native_str(ptr, len, "file name")).unwrap_or("<compiled>")
+}
+
 /// `raise_value`（known_bugs.md #62）: `raise <値>`。送出した値と位置をエラーのスロットに積む（3-20 の ⅱ）。インタープリターへ渡すとき
 /// （`take_error`）に VM の `raise` と同じ `vm_raise`（位置のフィールドを入れ、`current_exception` に置く）が例外にし、VM の `except` が
 /// 元の値を受け取る。先に積まれたエラーがあれば何もしない。生成コードはインスタンスでない値（CPython の例外）の `raise` にだけ使う（インスタンスは
@@ -51,7 +56,7 @@ pub(super) extern "C" fn ar_raise_value(h: i64, file_ptr: *const u8, file_len: i
     if has_err {
         return;
     }
-    let file = native_str(file_ptr, file_len, "file name").unwrap_or("<compiled>");
+    let file = site_file_name(file_ptr, file_len);
     let span = crate::token::Span { file: file.into(), line: line as usize, col: col as usize };
     crate::interpreter::native_api::set_raised_error(value, span);
 }
@@ -72,7 +77,7 @@ pub(super) extern "C" fn ar_raise_at(p: *mut u64, site: *const ArRaiseSite) {
     let value = unsafe { to_value(p, HeapKind::Instance) }.expect("an instance address always makes a value");
     // SAFETY: 生成コードが DLL の定数のポインタを渡す（`ArRaiseSite` のレイアウト・プロセスの終わりまで動かない）
     let site = unsafe { &*site };
-    let file = native_str(site.file, site.file_len as i32, "file name").unwrap_or("<compiled>");
+    let file = site_file_name(site.file, site.file_len as i32);
     let Some(fn_name) = native_str(site.fn_name, site.fn_len as i32, "function name") else { return };
     let span = crate::token::Span { file: file.into(), line: site.line as usize, col: site.col as usize };
     let raised = crate::interpreter::raise_site::build_raised_error(value, &span, fn_name);
@@ -89,7 +94,7 @@ pub(super) extern "C" fn ar_push_frame(site: *const ArRaiseSite) {
     }
     // SAFETY: 生成コードが DLL の定数のポインタを渡す（`ArRaiseSite` のレイアウト・プロセスの終わりまで動かない）
     let site = unsafe { &*site };
-    let file = native_str(site.file, site.file_len as i32, "file name").unwrap_or("<compiled>");
+    let file = site_file_name(site.file, site.file_len as i32);
     let fn_name = native_str(site.fn_name, site.fn_len as i32, "function name").unwrap_or("<compiled>");
     let span = crate::token::Span { file: file.into(), line: site.line as usize, col: site.col as usize };
     let context = crate::interpreter::raise_site::site_texts(&span).1;

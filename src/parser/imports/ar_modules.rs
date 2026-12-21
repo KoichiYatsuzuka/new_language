@@ -89,6 +89,11 @@ impl Parser {
         sub.root_dir = self.root_dir.clone();
         sub.module_names = std::rc::Rc::clone(&self.module_names);
         sub.py_raw_stubs = std::rc::Rc::clone(&self.py_raw_stubs);
+        sub.compiled_entry = self.compiled_entry;
+        #[cfg(not(feature = "editor"))]
+        {
+            sub.standalone = self.standalone.clone();
+        }
         // node-id はプログラム全体で一意にする（#16・C1）。共有しないとモジュール間で
         // 衝突し、消費側が別モジュールの注釈を読む（FFI 境界検査が誤検知する）。
         sub.node_counter = self.node_counter.clone();
@@ -112,12 +117,13 @@ impl Parser {
     /// 探索の起点（[`Self::module_search_dirs`]）で以下の優先順に試す:
     /// 1. `module.arc`         — コンパイル済みモジュール（埋め込みソース付きバイナリ）
     /// 2. `module.ar`          — ソースファイルモジュール
-    /// 3. `module/__init__.ar` — パッケージモジュール
+    /// 3. `module/__init__.arc` / `module/__init__.ar` — パッケージモジュール
     pub(crate) fn load_tl_module(&mut self, level: u32, module: &[String]) -> Result<LoadedModule, String> {
         self.load_ar(ArKind::Auto, level, module)
     }
 
-    /// `import[ar]`: `.ar` ソースのみをロードする。`.arc` があっても無視する。
+    /// `import[ar]`: `.ar` ソースのみをロードする。`.arc` があっても無視する（入口が `.arc` で `.ar` が無いときだけ `.arc` を読む・
+    /// `Parser::compiled_entry`）。
     pub(crate) fn load_tl_source_module(&mut self, level: u32, module: &[String]) -> Result<LoadedModule, String> {
         self.load_ar(ArKind::Source, level, module)
     }
@@ -134,7 +140,7 @@ impl Parser {
         let module_base: PathBuf = module.iter().collect();
         let kind = ArKind::of(lang);
         self.module_search_dirs(level).iter().any(|dir| {
-            kind.candidates(&module_base).iter().any(|(rel, _)| crate::import_fs::exists(&dir.join(rel)))
+            kind.candidates(&module_base, self.compiled_entry).iter().any(|(rel, _)| crate::import_fs::exists(&dir.join(rel)))
                 || crate::import_fs::is_dir(&dir.join(&module_base))
         })
     }
@@ -148,7 +154,7 @@ impl Parser {
         let candidates: Vec<(PathBuf, PathBuf, bool)> = search_dirs
             .iter()
             .flat_map(|dir| {
-                kind.candidates(&module_base)
+                kind.candidates(&module_base, self.compiled_entry)
                     .into_iter()
                     .map(move |(rel, compiled)| (dir.clone(), dir.join(rel), compiled))
             })
@@ -188,17 +194,19 @@ impl Parser {
     ) -> Result<LoadedModule, String> {
         let kind = ArKind::of(lang);
         let init = kind
-            .package_inits()
+            .package_inits(self.compiled_entry)
             .into_iter()
             .map(|(rel, compiled)| (dir.join(rel), compiled))
             .find(|(p, _)| crate::import_fs::exists(p));
         match init {
             Some((found, compiled)) => self.load_found_ar(kind, found, compiled, written),
-            None => Ok(LoadedModule {
-                body: Vec::new(),
-                name: self.name_module_dir(dir, written, true)?,
-                root: None,
-            }),
+            None => {
+                #[cfg(not(feature = "editor"))]
+                if let Some(scan) = &self.standalone {
+                    scan.borrow_mut().note_namespace_dir(module_path::absolute(dir));
+                }
+                Ok(LoadedModule { body: Vec::new(), name: self.name_module_dir(dir, written, true)?, root: None })
+            }
         }
     }
 
@@ -255,15 +263,20 @@ impl Parser {
         }
 
         // ソースを取得: .arc はバイナリから埋め込みソースを抽出、.ar は直読み
-        let (source, filename) = if is_compiled {
-            let (mod_name, src) = Self::load_arc_source(&shown_path, &name)
-                .map_err(|e| format!("cannot load compiled module '{}': {e}", module.join(".")))?;
-            (src, format!("<compiled:{mod_name}>"))
+        // エラーに出すファイル名は、どちらも `.ar` の名前（`.arc` を読んだかどうかで変えない・full_compile_plan.md 2-3）。
+        // ⚠ 以前は `.arc` なら `<compiled:モジュール名>` だった（コンパイルしただけで `e.file` やトレースバックが変わった）
+        let filename = shown_path.with_extension("ar").to_string_lossy().into_owned();
+        let source = if is_compiled {
+            Self::load_arc_source(&shown_path, &name, &filename)
+                .map_err(|e| format!("cannot load compiled module '{}': {e}", module.join(".")))?
         } else {
-            let src = crate::import_fs::read_to_string(&shown_path)
-                .map_err(|e| format!("cannot read module '{}': {e}", module.join(".")))?;
-            (src, shown_path.to_string_lossy().into_owned())
+            crate::import_fs::read_to_string(&shown_path)
+                .map_err(|e| format!("cannot read module '{}': {e}", module.join(".")))?
         };
+        #[cfg(not(feature = "editor"))]
+        if let Some(scan) = &self.standalone {
+            scan.borrow_mut().note_module(abs_path.clone(), &source, &filename);
+        }
 
         let body = self.parse_sub_module(&shown_path, &abs_path, &source, &filename, cache_key)?;
         Ok(LoadedModule { body, name, root: None })
@@ -271,21 +284,23 @@ impl Parser {
 }
 
 impl Parser {
-    /// `.arc` の名前と埋め込みソース。
+    /// `.arc` の埋め込みソース。
     ///
-    /// CLI は実行時のために埋め込み DLL も、モジュールの名前 `module`（ファイルごとに一意）で登録する。拡張（`editor`）は
+    /// CLI は実行時のために埋め込み DLL も、モジュールの名前 `module`（ファイルごとに一意）で登録する（`file` は表示名）。拡張（`editor`）は
     /// 型を読むだけなので形式を読むだけ（`crate::arc_format`・LLVM / DLL を扱う `partial_compiler` を持たない）。
-    fn load_arc_source(path: &Path, #[cfg_attr(feature = "editor", allow(unused_variables))] module: &[String]) -> std::io::Result<(String, String)> {
+    #[cfg_attr(feature = "editor", allow(unused_variables))]
+    fn load_arc_source(path: &Path, module: &[String], file: &str) -> std::io::Result<String> {
         #[cfg(not(feature = "editor"))]
         {
             let arc = crate::partial_compiler::load_tlc(path)?;
-            if let Some(native) = arc.native {
+            if let Some((_exports, payload)) = arc.native {
+                let native = crate::partial_compiler::ModuleNative { payload, file: Some(file.to_string()) };
                 crate::partial_compiler::cache_native(&module.join("."), native);
             }
-            Ok((arc.name, arc.source))
+            Ok(arc.source)
         }
         #[cfg(feature = "editor")]
-        return crate::arc_format::read(path).map(|arc| (arc.module_name, arc.source));
+        return crate::arc_format::read(path).map(|arc| arc.source);
     }
 }
 
@@ -322,23 +337,29 @@ impl ArKind {
         self.lang()
     }
 
-    /// `module`（`a/b`）の候補（パス, コンパイル済みか）。
-    fn candidates(self, module_base: &Path) -> Vec<(PathBuf, bool)> {
+    /// `module`（`a/b`）の候補（パス, コンパイル済みか）。`compiled_entry` は [`Parser::compiled_entry`]。
+    /// パッケージの `__init__` も、ほかのモジュールと同じくコンパイル済みのものを先に見る（⚠ 以前は `__init__.arc` を作っても読まなかった）。
+    fn candidates(self, module_base: &Path, compiled_entry: bool) -> Vec<(PathBuf, bool)> {
         let arc = (module_base.with_extension("arc"), true);
         let ar = (module_base.with_extension("ar"), false);
-        let init = (module_base.join("__init__.ar"), false);
+        let inits = self.package_inits(compiled_entry).into_iter().map(|(p, c)| (module_base.join(p), c));
         match self {
-            ArKind::Auto => vec![arc, ar, init],
-            ArKind::Source => vec![ar, init],
+            ArKind::Auto => [arc, ar].into_iter().chain(inits).collect(),
+            ArKind::Source if compiled_entry => [ar, arc].into_iter().chain(inits).collect(),
+            ArKind::Source => [ar].into_iter().chain(inits).collect(),
             ArKind::Compiled => vec![arc],
         }
     }
 
-    /// パッケージのディレクトリの中の `__init__` の候補（[`Self::candidates`] の `module/__init__.ar` と揃える）。
-    fn package_inits(self) -> Vec<(PathBuf, bool)> {
+    /// パッケージのディレクトリの中の `__init__` の候補。
+    fn package_inits(self, compiled_entry: bool) -> Vec<(PathBuf, bool)> {
+        let arc = (PathBuf::from("__init__.arc"), true);
+        let ar = (PathBuf::from("__init__.ar"), false);
         match self {
-            ArKind::Auto | ArKind::Source => vec![(PathBuf::from("__init__.ar"), false)],
-            ArKind::Compiled => vec![(PathBuf::from("__init__.arc"), true)],
+            ArKind::Auto => vec![arc, ar],
+            ArKind::Source if compiled_entry => vec![ar, arc],
+            ArKind::Source => vec![ar],
+            ArKind::Compiled => vec![arc],
         }
     }
 

@@ -881,6 +881,9 @@ struct GenCtx<'a> {
     cur_call_span: Option<crate::token::Span>,
     /// 枠の箇所の定数（`(関数の名前, 行, 列)` → `@_fsN`・同じ箇所は 1 つ）。
     frame_sites: HashMap<(String, usize, usize), String>,
+    /// コンパイルしているモジュールのファイル名（構文解析に渡したもの）と、箇所に書いたファイル名の定数（ポインタ・長さ・`src_names`）。
+    src_file: String,
+    src_names: Vec<(String, usize)>,
     /// モジュールの最上位で束縛される名前（関数・クラス・変数・import・5-2）。組み込み関数を隠しうるのは
     /// これとローカルだけ（1-7 以降、生成コードはモジュール自身の大域で走る）。
     top_names: HashSet<String>,
@@ -1935,11 +1938,22 @@ pub fn callbacks_required(ir: &str) -> Result<(u32, u32), String> {
     Ok((need, need_rt))
 }
 
+#[cfg(test)]
 pub fn generate_llvm_module(
     stmts: &[Stmt],
     annotations: &AstAnnotations,
 ) -> Option<(String, Vec<FnExport>)> {
-    generate_llvm_module_with(stmts, annotations, owned::owned_test_from_env())
+    generate_llvm_module_with(stmts, annotations, owned::owned_test_from_env(), "")
+}
+
+/// [`generate_llvm_module`] に、モジュールのファイル名 `src_file`（構文解析に渡したもの）を添える版。送出の箇所のファイル名を、
+/// 読み込む側が表示名に直せる形で書く（`src_names`）。
+pub fn generate_llvm_module_of_file(
+    stmts: &[Stmt],
+    annotations: &AstAnnotations,
+    src_file: &str,
+) -> Option<(String, Vec<FnExport>)> {
+    generate_llvm_module_with(stmts, annotations, owned::owned_test_from_env(), src_file)
 }
 
 /// [`generate_llvm_module`] の本体。`owned_test` は試験用のフラグ（object_memory_plan.md 3-9・`owned.rs`）: 真なら `let` / `mut` のオブジェクトを
@@ -1948,6 +1962,7 @@ fn generate_llvm_module_with(
     stmts: &[Stmt],
     annotations: &AstAnnotations,
     owned_test: bool,
+    src_file: &str,
 ) -> Option<(String, Vec<FnExport>)> {
     let top_overloads = overloaded_names(stmts);
 
@@ -2182,6 +2197,7 @@ fn generate_llvm_module_with(
     let mut zero_self: Option<HashSet<String>> = None;
     let mut ctx = loop {
         let mut ctx = GenCtx::new(&module_fns, &fn_sigs, &class_fields, &class_fields_ord, &all_class_fields, &fast_fns, annotations);
+        ctx.src_file = src_file.to_string();
         ctx.owned_test = owned_test;
         ctx.pushing_fns = pushing.clone();
         ctx.own_rewinding_fns = own_rewinding.clone();
@@ -2456,6 +2472,7 @@ fn generate_llvm_module_with(
     module.push_str(&module_header());
     module.push_str(&ctx.str_globals);
     module.push_str(&class_descs);
+    module.push_str(&src_names::src_names_ir(&ctx.src_names, cfg!(target_os = "windows")));
     module.push_str(&ctx.fn_defs);
     // 確保と解放の関数（3-23）は `str` のボックスを放す `@_ar_text_drop`（`text_ops`）を使うので、先に求める
     let heap_fns = heap_ops::heap_helpers(&ctx.fn_defs);
@@ -2494,6 +2511,7 @@ mod len_variant;
 mod text_ops;
 mod heap_ops;
 mod spec;
+pub(crate) mod src_names;
 mod coll_inline;
 mod dict_inline;
 mod pinned;

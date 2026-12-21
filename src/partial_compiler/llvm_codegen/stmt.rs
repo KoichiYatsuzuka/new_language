@@ -1946,19 +1946,18 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 例外の値 `h` を送出する（`CB_RAISE_AT`・3-20 の ⅷ）。インスタンスなら借りたポインタ（`CB_HANDLE_OBJ`）と送出の箇所（DLL の定数
-    /// `ArRaiseSite`: ファイル名は VM が埋め込みのソースを読むときの名前〔`<compiled:モジュール名>`〕、関数の名前はソースの名前〔VM の
+    /// `ArRaiseSite`: ファイル名は〔`<compiled:名前>`〕で、読み込む側が表示名に結び付ける〔`src_names`〕、関数の名前はソースの名前〔VM の
     /// 枠と同じ〕）を渡し、実行時の側が例外を組む。インスタンスでない（CPython の例外）なら今までどおり `CB_RAISE_VALUE`。
     /// ⚠ 以前は全部 `raise_value` に位置だけを渡し、関数の名前はインタープリターへ渡すときの呼び出しの名前だった。
     fn emit_raise_value(&mut self, h: &str, span: &crate::token::Span) {
-        let stem = std::path::Path::new(&*span.file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let file = format!("<compiled:{stem}>");
         let fn_name = self.cur_src_fn.clone();
-        let (file_ptr, fn_ptr) = (self.str_const(file.as_bytes()), self.str_const(fn_name.as_bytes()));
+        let (file_ptr, file_len) = self.src_file_const(&span.file);
+        let fn_ptr = self.str_const(fn_name.as_bytes());
         let site = format!("_rs{}", self.str_ctr);
         self.str_ctr += 1;
         self.str_globals.push_str(&format!(
             "@{site} = private unnamed_addr constant {{ ptr, i64, i64, i64, ptr, i64 }} {{ {file_ptr}, i64 {}, i64 {}, i64 {}, {fn_ptr}, i64 {} }}, align 8\n",
-            file.len(), span.line.max(1), span.col, fn_name.len(),
+            file_len, span.line.max(1), span.col, fn_name.len(),
         ));
         let addr = self.borrow_from_handle(h, super::owned::ObjTy::Instance(String::new()));
         let (b_inst, b_other, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
@@ -1970,7 +1969,7 @@ impl<'a> GenCtx<'a> {
         self.br(&b_done);
         self.start_block(&b_other);
         self.call_cb(CB_RAISE_VALUE, &[
-            format!("i64 {h}"), file_ptr, format!("i32 {}", file.len()), format!("i32 {}", span.line.max(1)), format!("i32 {}", span.col),
+            format!("i64 {h}"), file_ptr, format!("i32 {file_len}"), format!("i32 {}", span.line.max(1)), format!("i32 {}", span.col),
         ]);
         self.br(&b_done);
         self.start_block(&b_done);

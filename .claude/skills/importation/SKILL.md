@@ -63,7 +63,7 @@ Plan and decisions: `implementation_logs/IMPORT_RESOLUTION_PLAN.md`. The search 
 
 | Tag | Loads |
 |-----|-------|
-| *(none)* | `.arc` preferred, falls back to `.ar` or `__init__.ar` |
+| *(none)* | `.arc` preferred, falls back to `.ar`, then `__init__.arc` / `__init__.ar` |
 | `ar` / `arc` | Force `.ar` source only / force `.arc` compiled only |
 | `py` | `.pyi`→`.py` for type checking only; runtime: CPython via PyO3 (`import[py-int]` was removed: a parse error) |
 | `rs` | Rust crate — auto-compiles a wrapper DLL (requires `ar_config.json` with `rust.crates_path`) |
@@ -172,12 +172,13 @@ Candidates are tried in this order:
 ```
 1. {dir}/{module_path}.arc    ← compiled module (preferred)
 2. {dir}/{module_path}.ar     ← plain source
-3. {dir}/{module_path}/__init__.ar  ← package
+3. {dir}/{module_path}/__init__.arc  ← compiled package
+4. {dir}/{module_path}/__init__.ar  ← package
 ```
 
 The first candidate that `exists()` wins.
 
-**If `.arc`**: calls `partial_compiler::load_tlc()` to extract the embedded source text (and cache native bytes in a thread-local if v1/v2). The filename label becomes `<compiled:ModuleName>`.
+**If `.arc`**: calls `partial_compiler::load_tlc()` to extract the embedded source text (and cache native bytes in a thread-local if v1/v2). The file name shown in errors is the `.ar` name either way (full_compile_plan.md 2-3; it used to be `<compiled:ModuleName>`).
 
 **If `.ar`**: reads the file directly with `fs::read_to_string`.
 

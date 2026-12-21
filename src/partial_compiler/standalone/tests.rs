@@ -1,0 +1,112 @@
+use super::*;
+
+/// `files`（パス・中身）を置いた新しい一時フォルダ。
+fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("ar_standalone_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    for (path, text) in files {
+        let p = d.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    d
+}
+
+/// [`build`]。clang が無い環境では `None`（機械語を作れないモジュールはエラーになる）。
+fn build_or_skip(entry: &Path, out: &Path) -> Option<Result<(), String>> {
+    // debug ビルドの構文解析・検査は深いので、本番と同じ大きさのスタックで走らせる
+    let (entry, out) = (entry.to_path_buf(), out.to_path_buf());
+    let r = std::thread::Builder::new()
+        .stack_size(crate::INTERP_STACK_SIZE)
+        .spawn(move || build(&entry, &out))
+        .unwrap()
+        .join()
+        .unwrap();
+    if r.as_ref().is_err_and(|e| e.contains("clang not found")) {
+        eprintln!("SKIPPED: clang is not available");
+        return None;
+    }
+    Some(r)
+}
+
+/// 出来たフォルダの入口が、ソースなしで走る: 入口より上のモジュール・`__init__` のあるパッケージ・`__init__` の無い空のパッケージ・
+/// `import[ar]`・モジュールから入口のフォルダのモジュールを読む書き方。エラーに出すファイル名は `.ar` の名前。
+#[test]
+fn the_folder_runs_without_the_sources() {
+    let run = "\
+from ..lib.util import f, fail
+import pkg.inner
+import[ar] pkg as p
+import empty
+let n = f(1) + pkg.inner.g() + p.base
+if n != 112:
+    raise ValueError(f\"wrong modules: {n}\")
+try:
+    fail()
+except ValueError as e:
+    if not e.file.endswith(\"util.ar\") or e.line != 5:
+        raise ValueError(f\"wrong place: {e.file} {e.line}\")
+";
+    let d = project(
+        "run",
+        &[
+            ("app/run.ar", run),
+            ("lib/util.ar", "fn f(let x: int) -> int:\n    return x + 1\n\nfn fail() -> None:\n    raise ValueError(\"x\")\n"),
+            ("app/pkg/__init__.ar", "let base = 10\n"),
+            ("app/pkg/inner.ar", "import top\nfn g() -> int:\n    return top.t()\n"),
+            ("app/top.ar", "fn t() -> int:\n    return 100\n"),
+        ],
+    );
+    std::fs::create_dir_all(d.join("app/empty")).unwrap();
+    let out = d.join("out");
+    let Some(r) = build_or_skip(&d.join("app/run.ar"), &out) else { return };
+    r.unwrap();
+    for f in ["app/run.arc", "app/top.arc", "app/pkg/__init__.arc", "app/pkg/inner.arc", "lib/util.arc"] {
+        assert!(out.join(MODULES_DIR).join(f).is_file(), "{f}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(out.join(MODULES_DIR).join(MANIFEST)).unwrap(),
+        "{\"entry\":\"app/run.arc\",\"format\":1}\n"
+    );
+    // もう一度作ると置き換わる
+    build_or_skip(&d.join("app/run.ar"), &out).unwrap().unwrap();
+    std::fs::remove_dir_all(d.join("app")).unwrap();
+    std::fs::remove_dir_all(d.join("lib")).unwrap();
+
+    let entry = crate::load_entry(out.join("modules/app/run.arc").to_str().unwrap()).unwrap();
+    let ran = std::thread::Builder::new()
+        .stack_size(crate::INTERP_STACK_SIZE)
+        .spawn(move || crate::run_program(entry, Default::default()))
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(ran, Ok(()));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// 作れないプログラムは位置つきのエラーにし、フォルダを残さない。
+#[test]
+fn a_program_that_cannot_be_compiled_leaves_nothing() {
+    let d = project(
+        "bad",
+        &[
+            ("run.ar", "import util\n"),
+            ("util.ar", "let a = 1\nimport[rs] libm\n"),
+            ("typed.ar", "import wrong\n"),
+            ("wrong.ar", "let n: int = \"s\"\n"),
+            ("taken/modules/mine.txt", "x"),
+            ("ok.ar", "let a = 1\n"),
+        ],
+    );
+    let out = d.join("out");
+    let e = build_or_skip(&d.join("run.ar"), &out).unwrap().unwrap_err();
+    assert!(e.contains("`import[rs]` cannot be used in a standalone program") && e.contains("util.ar:2:"), "{e}");
+    let e = build_or_skip(&d.join("typed.ar"), &out).unwrap().unwrap_err();
+    assert!(e.contains("StaticTypeError") && e.contains("wrong.ar:1:"), "{e}");
+    assert!(!out.exists());
+    // ほかの人のフォルダは上書きしない
+    let e = build_or_skip(&d.join("ok.ar"), &d.join("taken")).unwrap().unwrap_err();
+    assert!(e.contains("was not made by `--standalone`"), "{e}");
+    assert!(d.join("taken/modules/mine.txt").is_file());
+    let _ = std::fs::remove_dir_all(&d);
+}

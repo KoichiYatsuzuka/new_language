@@ -3,6 +3,7 @@
 /// Submodules:
 ///   llvm_codegen    — LLVM IR text generator (compiled to a DLL by clang)
 ///   module_compiler — .arc (v0/v1) and .ars writer + runtime cache
+///   standalone      — `--standalone`: compiles every module a program reaches into one folder
 ///   stub_gen        — .ars stub text generator
 pub mod llvm_codegen;
 mod module_compiler;
@@ -13,9 +14,11 @@ mod module_compiler;
 pub mod rs_loader;
 pub mod stub_gen;
 
+pub mod standalone;
+
 #[cfg(test)]
-pub(crate) use module_compiler::write_tlc_v0;
+pub(crate) use module_compiler::arc_of_source;
 pub use module_compiler::{
-    cache_native, compile, load_tlc, materialize_native_lib, native_lib_ext, private_temp_dir, take_native_bytes,
-    NativePayload,
+    cache_native, compile, compile_to_bytes, load_tlc, materialize_native_lib, native_lib_ext, private_temp_dir, take_native_bytes,
+    ModuleNative, NativePayload,
 };

@@ -276,7 +276,13 @@ impl Parser {
         // 外部言語を使うテストを分けるための記録（`AR_DIAG_IMPORTS=1`・`diag_out` の冒頭の注・full_compile_plan.md 1-1）。
         // ⚠ 拡張（feature `editor`）は `diag_out` を持たない。
         #[cfg(not(feature = "editor"))]
-        crate::diag_out::import_lang(&lang, &span);
+        {
+            crate::diag_out::import_lang(&lang, &span);
+            // 単独で動くプログラムのビルド: 外部言語はここで断る（中継の DLL のビルドなどを始める前・full_compile_plan.md D-1）
+            if let Some(scan) = &self.standalone {
+                scan.borrow_mut().note_import_lang(&lang, &span)?;
+            }
+        }
         Ok(lang)
     }
 

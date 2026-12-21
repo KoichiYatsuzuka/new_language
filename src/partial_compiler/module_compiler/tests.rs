@@ -16,26 +16,26 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     let have = (crate::arc_format::CALLBACK_TABLE_LEN, crate::arc_format::RUNTIME_TABLE_LEN);
     let exports = vec![codegen::FnExport { name: "f".into(), n_params: 1 }];
     let ok = d.join("ok.arc");
-    write_tlc_native("fn f(let x: int) -> int:\n    return x\n", "ok", &exports, b"dll", have, &ok).unwrap();
+    std::fs::write(&ok, arc_with_native("fn f(let x: int) -> int:\n    return x\n", "ok", &exports, b"dll", have)).unwrap();
     let arc = crate::arc_format::read(&ok).unwrap();
     assert_eq!(arc.native.as_ref().map(|(e, dll)| (e.len(), dll.as_slice())), Some((1, &b"dll"[..])));
     let loaded = load_tlc(&ok).unwrap();
     assert_eq!((loaded.name.as_str(), loaded.native.is_some()), ("ok", true));
 
     let newer = d.join("newer.arc");
-    write_tlc_native("", "newer", &exports, b"dll", (have.0 + 1, have.1), &newer).unwrap();
+    std::fs::write(&newer, arc_with_native("", "newer", &exports, b"dll", (have.0 + 1, have.1))).unwrap();
     let err = load_tlc(&newer).err().unwrap().to_string();
     assert!(err.contains("compiled by a newer arrow") && err.contains("--compile"), "{err}");
     // 実行時の表が大きすぎる（3-18）
     let newer_rt = d.join("newer_rt.arc");
-    write_tlc_native("", "newer_rt", &exports, b"dll", (have.0, have.1 + 1), &newer_rt).unwrap();
+    std::fs::write(&newer_rt, arc_with_native("", "newer_rt", &exports, b"dll", (have.0, have.1 + 1))).unwrap();
     let err = load_tlc(&newer_rt).err().unwrap().to_string();
     assert!(err.contains("compiled by a newer arrow") && err.contains("runtime callbacks"), "{err}");
 
     // レイアウトの版が違う version 5（新しい・古い）: 作り直すよう知らせてエラー
     let layout_of = |layout: u32| {
         let p = d.join(format!("layout{layout}.arc"));
-        write_tlc_native("", "lay", &exports, b"dll", have, &p).unwrap();
+        std::fs::write(&p, arc_with_native("", "lay", &exports, b"dll", have)).unwrap();
         let mut bytes = std::fs::read(&p).unwrap();
         // 版は表の大きさの直後（magic 4・version 4・名前 4+3・ソース 4+0・表の大きさ 4 + 4）
         let at = 4 + 4 + (4 + 3) + 4 + 4 + 4;

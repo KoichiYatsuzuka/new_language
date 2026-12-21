@@ -139,10 +139,29 @@ impl ErrSlot {
     }
 }
 
+/// 送出の箇所のファイル名の定数のポインタ → 表示名（`.arc` の `ar_src_names`・`llvm_codegen::src_names`・full_compile_plan.md 2-3）。
+/// 引くのはエラーを組むときだけ。⚠ DLL を閉じても消さない: 別の DLL が同じ場所に読まれれば、その登録が置き換える。
+static SITE_FILES: std::sync::RwLock<Option<std::collections::HashMap<usize, &'static str>>> = std::sync::RwLock::new(None);
+
+/// 箇所のファイル名の定数 `ptr` を、表示名 `name` に結び付ける（`.arc` の DLL を開いたとき）。
+pub(crate) fn register_site_file(ptr: usize, name: String) {
+    // 毒された（ほかのスレッドが持ったまま panic した）ときも、中身は完成した登録だけなのでそのまま使ってよい
+    let mut files = SITE_FILES.write().unwrap_or_else(|e| e.into_inner());
+    // 名前は、枠が指すのでプロセスの終わりまで持つ（読み込んだモジュールごとに 1 つ）
+    files.get_or_insert_with(Default::default).insert(ptr, Box::leak(name.into_boxed_str()));
+}
+
+/// 箇所のファイル名の定数 `ptr` の表示名。登録が無ければ（`ar_src_names` を出さない前の arrow の `.arc`）`None`。
+fn site_file(ptr: *const u8) -> Option<&'static str> {
+    let files = SITE_FILES.read().unwrap_or_else(|e| e.into_inner());
+    files.as_ref()?.get(&(ptr as usize)).copied()
+}
+
 /// 箇所の定数 `site` の枠（文脈の行は送出の箇所と同じ `raise_site::site_texts`）。
 fn site_frame(site: &ArRaiseSite) -> crate::interpreter::StackFrame {
     let text = |p: *const u8, n: i64| Some(read_slot_text(p, n.max(0) as u64)).filter(|t| !t.is_empty()).unwrap_or_else(|| "<compiled>".to_string());
-    let (file, fn_name) = (text(site.file, site.file_len), text(site.fn_name, site.fn_len));
+    let file = site_file(site.file).map(str::to_string).unwrap_or_else(|| text(site.file, site.file_len));
+    let fn_name = text(site.fn_name, site.fn_len);
     let span = crate::token::Span { file: file.as_str().into(), line: site.line as usize, col: site.col as usize };
     let context = crate::interpreter::raise_site::site_texts(&span).1;
     crate::interpreter::StackFrame { file: span.file, line: span.line, col: span.col, fn_name, context }
@@ -1736,7 +1755,7 @@ pub struct ArRuntime {
 /// 生成コードの `raise <値>` の箇所（実行時の表の `raise_at` の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md
 /// 3-20 の ⅷ）。
 ///
-/// - `file` / `file_len`: ファイル名（`<compiled:モジュール名>`・埋め込みのソースを登録するときの名前）
+/// - `file` / `file_len`: ファイル名（`<compiled:名前>`。出すときは [`site_file`] が表示名に直す）
 /// - `line` / `col`: 位置（1 始まり）
 /// - `fn_name` / `fn_len`: 送出した関数の、ソースの名前（メソッドならメソッドの名前・VM の枠と同じ）
 #[repr(C)]
