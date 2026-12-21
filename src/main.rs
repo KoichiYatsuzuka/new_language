@@ -364,6 +364,7 @@ fn format_static_errors(errors: &[type_check::StaticTypeError]) -> String {
 /// # 引数
 /// - `source`   : 実行するソースコード文字列（`.ar` ファイルの内容など）。
 /// - `filename` : エラーメッセージのスパン情報に使用するファイル名（例: `"script.ar"` や `"<stdin>"`）。
+/// - `source_dir`: 入口のファイルのディレクトリ（import の探索の起点）。空はカレントディレクトリ。
 ///
 /// # 戻り値
 /// - `Ok(())`    : プログラムが正常終了した場合。
@@ -377,6 +378,7 @@ fn format_static_errors(errors: &[type_check::StaticTypeError]) -> String {
 fn run_program(
     source: &str,
     filename: &str,
+    source_dir: Option<std::path::PathBuf>,
     mut cli_args: std::collections::HashMap<String, String>,
 ) -> Result<(), String> {
     // #33: `--vm` は廃止した（実行経路はバイトコード VM 一本）。
@@ -396,15 +398,10 @@ fn run_program(
     #[cfg(feature = "prof")]
     drop(_p_lex);
 
-    // ソースファイルのディレクトリを解決する（import 時の検索基準）
-    let source_dir = std::path::Path::new(filename)
-        .parent()
-        .map(|p| p.to_path_buf());
-
     // --- 構文解析: トークン列を AST（Vec<Stmt>）に変換する ---
     #[cfg(feature = "prof")]
     let _p_parse = prof::Timer::new(prof::Phase::Parse);
-    let mut parser = Parser::new(tokens, source_dir.clone());
+    let mut parser = Parser::new(tokens, source_dir);
     // ⚠ エラーに位置を添える（`Parser::error_location`・フェーズ10 10-17）。
     let mut stmts = match parser.parse_program() {
         Ok(s) => s,
@@ -544,7 +541,6 @@ fn run_program(
     //   計測区間の並び（`prof::SUB_NAMES`）を変えないために区間だけ残してある。
     #[cfg(feature = "prof")]
     let _s_cfg = prof::SubTimer::new(prof::Sub::CfgWalk);
-    let _ = &source_dir;
     #[cfg(feature = "prof")]
     drop(_s_cfg);
     // CLIパラメータを `args` dict としてグローバルスコープに登録する
@@ -696,19 +692,11 @@ fn interpreter_main() {
     }
     match parse_args() {
         Mode::Run(path, cli_args) => {
-            // .arc: extract embedded source first, then run normally
-            let (source, filename) = if path.ends_with(".arc") {
-                match partial_compiler::load_tlc(std::path::Path::new(&path)) {
-                    Ok((name, src)) => (src, format!("<compiled:{name}>")),
-                    Err(e) => {
-                        eprintln!("Error loading {path}: {e}");
-                        std::process::exit(1);
-                    }
-                }
-            } else {
-                (read_file(&path), path)
-            };
-            let result = run_program(&source, &filename, cli_args);
+            let entry = load_entry(&path).unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(1);
+            });
+            let result = run_program(&entry.source, &entry.filename, entry.source_dir, cli_args);
             // ⚠ CPython の出力の残り（改行で終わらない分）は、エラーの文言より前に出す（CPython を後始末しないので、出さないと消える）
             interpreter::flush_python_stdio();
             if let Err(e) = result {
@@ -725,7 +713,7 @@ fn interpreter_main() {
             std::io::stdin()
                 .read_to_string(&mut buf)
                 .expect("failed to read stdin");
-            let result = run_program(&buf, "<stdin>", std::collections::HashMap::new());
+            let result = run_program(&buf, "<stdin>", Some(std::path::PathBuf::new()), std::collections::HashMap::new());
             interpreter::flush_python_stdio();
             if let Err(e) = result {
                 eprintln!("{e}");
@@ -772,6 +760,29 @@ fn interpreter_main() {
             }
         }
     }
+}
+
+/// 入口のファイル（`.ar` か `.arc`）を読んだ結果。
+struct Entry {
+    source: String,
+    /// エラーの報告に出すファイル名。`.arc` は `<compiled:モジュール名>`（生成コードの報告と同じ名前）。
+    filename: String,
+    /// import の探索の起点。⚠ `filename` から求めないこと: `.arc` の `filename` はパスではなく、親が空（今のフォルダ）になる
+    /// （別のフォルダから起動すると import 先が見つからなかった・full_compile_plan.md 2-1）。
+    source_dir: Option<std::path::PathBuf>,
+}
+
+/// 入口のファイルを読む。`.arc` は埋め込みのソースを取り出す。
+fn load_entry(path: &str) -> Result<Entry, String> {
+    let file = std::path::Path::new(path);
+    let (source, filename) = if path.ends_with(".arc") {
+        let (name, source) = partial_compiler::load_tlc(file).map_err(|e| format!("Error loading {path}: {e}"))?;
+        (source, format!("<compiled:{name}>"))
+    } else {
+        let source = std::fs::read_to_string(file).map_err(|e| format!("Error reading {path}: {e}"))?;
+        (source, path.to_string())
+    };
+    Ok(Entry { source, filename, source_dir: file.parent().map(|p| p.to_path_buf()) })
 }
 
 /// ファイルを読み込む。失敗したら stderr に出力して終了する。
@@ -895,5 +906,36 @@ fn compile_module(path: &str) {
             eprintln!("Compile error: {e}");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod entry_tests {
+    /// `.arc` を入口にしたとき、import はその `.arc` のフォルダから探す（カレントディレクトリではない）。
+    /// ドット無し・相対・パッケージの 3 つの書き方で確かめる（full_compile_plan.md 2-1）。
+    #[test]
+    fn arc_entry_imports_from_its_own_directory() {
+        let d = std::env::temp_dir().join(format!("ar_arc_entry_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("entry_pkg")).unwrap();
+        std::fs::write(d.join("entry_dep.ar"), "fn f() -> int:\n    return 7\n").unwrap();
+        std::fs::write(d.join("entry_pkg/__init__.ar"), "let base = 1\n").unwrap();
+        std::fs::write(d.join("entry_pkg/inner.ar"), "import entry_dep\nfn g() -> int:\n    return entry_dep.f() + 1\n").unwrap();
+        let source = "import entry_dep\nfrom .entry_dep import f\nimport entry_pkg.inner\n\
+                      if entry_dep.f() + f() + entry_pkg.inner.g() + entry_pkg.base != 23:\n    raise ValueError(\"wrong modules\")\n";
+        let arc = d.join("run.arc");
+        crate::partial_compiler::write_tlc_v0(source, "run", &arc).unwrap();
+
+        let entry = super::load_entry(arc.to_str().unwrap()).unwrap();
+        assert_eq!((entry.filename.as_str(), entry.source_dir.as_deref()), ("<compiled:run>", Some(d.as_path())));
+        // debug ビルドの実行は深いので、本番と同じ大きさのスタックで走らせる
+        let ran = std::thread::Builder::new()
+            .stack_size(super::INTERP_STACK_SIZE)
+            .spawn(move || super::run_program(&entry.source, &entry.filename, entry.source_dir, Default::default()))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(ran, Ok(()));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

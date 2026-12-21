@@ -413,7 +413,7 @@ fn write_len_prefixed(buf: &mut Vec<u8>, bytes: &[u8]) {
 }
 
 /// ソーステキストのみを埋め込んだ v0 形式の `.arc` ファイルを書き出す。
-fn write_tlc_v0(source: &str, module_name: &str, path: &Path) -> std::io::Result<()> {
+pub(crate) fn write_tlc_v0(source: &str, module_name: &str, path: &Path) -> std::io::Result<()> {
     let mut buf = Vec::new();
     buf.extend_from_slice(MAGIC);
     buf.extend_from_slice(&VERSION_V0.to_le_bytes());
