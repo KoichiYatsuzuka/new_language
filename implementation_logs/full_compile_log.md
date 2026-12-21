@@ -72,5 +72,6 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
 - Python が無いとき: `import[py]` のプログラムは `RuntimeError: this program uses Python (import[py]), but python312.dll was not found`・exit 1。
 - 速さ: `py_boundary_bench`（2 回の最小）の差は 27 行とも正負が混ざった -27〜+8 ns（負の対照は取っていない）。`print(1)` の起動は中央値 14.2 → 12.5 ms。
 - 大きさ: 16.27 MB。Python と FFI の両方を外した exe は 14.24 MB なので、使わないプログラムが余分に持つ Python の部分は 2 MB 以下。
-- 残る作業（(A) に決めたとき）: スロットの生成をビルドに組み込む・Python の場所の探し方（今は PATH だけ）・読み込みを `with_py` の入口で行い、
+- **利用者の決定（2026-12-21・計画書の D-3）: (A)。**
+- 残る作業（3-1 と 3-5）: スロットの生成をビルドに組み込む・Python の場所の探し方（今は PATH だけ）・読み込みを `with_py` の入口で行い、
   失敗を例外にする・起動時の型検査が `.pyi` / 標準ライブラリを探す処理（6-4 で無くなる）。
