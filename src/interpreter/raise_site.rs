@@ -1,7 +1,7 @@
 // raise_site.rs — 送出の箇所の文字列と、送出した例外の組み立て（object_memory_plan.md D-20・3-20 の ⅷ）。
 //
 // `raise <値>` は、例外のインスタンスへ位置のフィールド（`file` / `line` / `col` / `code_context`）を書き、送出の箇所の枠を 1 つ持つ
-// `RaisedError` を組む。ツリーウォーク・VM（`Interpreter::build_raised_error`）と、生成コードの `raise`（実行時のエントリ 17 `raise_at`）が
+// `RaisedError` を組む。ツリーウォーク・VM（`Interpreter::build_raised_error`）と、生成コードの `raise`（`raise_at`）が
 // 同じ [`build_raised_error`] を使う。違うのは関数の名前の出どころだけ（インタープリターは今の呼び出しの名前、生成コードはコンパイル時に
 // 決めた関数の名前）。
 // 評価コア（`native` なし）でも VM が使うので、`native_api` の外に置く。

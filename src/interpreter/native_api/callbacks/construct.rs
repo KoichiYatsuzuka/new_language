@@ -1,61 +1,12 @@
-// native_api/callbacks/construct.rs — インスタンスの生成・生成コードの直接呼び出しの文脈・新しい値の引き渡し。
+// native_api/callbacks/construct.rs — インスタンスの生成・生成コードの直接呼び出しのガード・新しい値の引き渡し。
 
 use super::*;
 
-// ── 生成コードの直接呼び出しの文脈（fields 62-63・native_object_access_plan.md 1-9） ──────────────
-//
-// ⚠ 今の生成コードは呼ばない（object_memory_plan.md 3-26・D-26: 文脈を読む `getattr` などの実行時の検査が無くなった）。古い `.arc`
-//   のためにスロットと中身を残す（切り替えても、今の実行時は文脈をアクセスの検査に使わない）。
-// 以前の生成コードは、モジュール内のメソッドを `_impl` で直接呼ぶとき、呼ばれるメソッドのクラスが呼ぶ側の文脈と違えば
-// その前後で入口のクラスの文脈をレシーバのクラスにした（インタープリタのメソッド呼び出しと同じ・`Interpreter::enter_class`）。
-// フラグは前の文脈を入れたボックス（`Box::into_raw`）で、`ar_leave_method_ctx` が受け取って戻す。生成コードは呼び出しと
-// 呼び出しの間で抜けない（`raise` は呼ばれた側の関数から戻るだけ）ので、`ar_enter_method_ctx` と
-// `ar_leave_method_ctx` は必ず対になる。
-// ⚠ 先に積まれたエラーがあっても文脈は切り替える（対を崩さない）。
-
-/// フラグ: 文脈を変えなかった（レシーバがインスタンスでない。直接呼び出しは型検査の結果なので来ないが、
-/// 来たら呼ばれた側の属性の読み書きがエラーにする）。
-const CTX_UNCHANGED: i64 = -1;
-
-pub(super) extern "C" fn ar_enter_method_ctx(obj_h: i64) -> i64 {
-    // private / protected のメンバーを持つクラスが 1 つも無い間は、文脈を読む者がいないので切り替えない（7-3）
-    if !crate::interpreter::value::restricted_members_exist() {
-        return CTX_UNCHANGED;
-    }
-    let (obj, interp_ptr) = with_state_once(|s| {
-        let st = s.borrow();
-        (st.clone_value(obj_h), st.interp_ptr)
-    });
-    let Value::Instance(rc) = obj else { return CTX_UNCHANGED };
-    if interp_ptr.is_null() {
-        with_state_once(|s| s.borrow_mut().error.set("NativeError: interpreter not set for enter_method_ctx".to_string()));
-        return CTX_UNCHANGED;
-    }
-    let interp = unsafe { &mut *interp_ptr };
-    let class = rc.borrow().class().clone();
-    let prev = interp.enter_class(Some(class));
-    Box::into_raw(Box::new(prev)) as i64
-}
-
-pub(super) extern "C" fn ar_leave_method_ctx(token: i64) {
-    if token == CTX_UNCHANGED {
-        return;
-    }
-    let interp_ptr = with_state_once(|s| s.borrow().interp_ptr);
-    // SAFETY: `token` は `ar_enter_method_ctx` が `Box::into_raw` で返したもの（`CTX_UNCHANGED` は上で抜けた）で、ここで 1 回だけ戻す。
-    let prev = *unsafe { Box::from_raw(token as *mut crate::interpreter::vm_toplevel::EntryClass) };
-    if interp_ptr.is_null() {
-        with_state_once(|s| s.borrow_mut().error.set("NativeError: interpreter not set for leave_method_ctx".to_string()));
-        return;
-    }
-    unsafe { &mut *interp_ptr }.leave_class(prev);
-}
-
-/// 型検査の注釈でレシーバのクラスを決めた直接呼び出しの前のガード（field 64・native_object_access_plan.md 3-2・D-2）。
+/// 型検査の注釈でレシーバのクラスを決めた直接呼び出しの前のガード（`method_guard`・native_object_access_plan.md 3-2・D-2）。
 ///
 /// 注釈はヒントであって意味論の根拠ではない（`list[T]` の要素・`new_type` など、実行時に保証されない型がある）
 /// ので、レシーバが本当にそのクラスのインスタンスか（クラスの型記述子）と、`mut self` のメソッドなら不変インスタンスでないかを
-/// 確かめる。外れたら 0 を返し、生成コードは名前による呼び出し（`ar_call_method_m`）へ回る（そちらが正しく
+/// 確かめる。外れたら 0 を返し、生成コードは名前による呼び出し（[`ar_call_method_ic`]）へ回る（そちらが正しく
 /// 振り分け、必要ならエラーを出す）。クラスの型記述子のポインタは箇所ごとのセルに 1 回だけ名前で引いて覚える（0 = まだ）。
 /// 名前で引けなければ（シャドウなど）0 のまま返す＝毎回名前による呼び出し（遅いが正しい）。
 pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class_len: i32, cell: *mut u64, need_mutable: i32) -> i32 {
@@ -106,7 +57,7 @@ pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class
     i32::from(class_addr == want && !(need_mutable != 0 && immutable))
 }
 
-/// モジュール内のクラスの生成（field 67・native_object_access_plan.md 5-1・D-4）。VM の `Call`（呼び先がクラス）と
+/// モジュール内のクラスの生成（`construct`・native_object_access_plan.md 5-1・D-4）。VM の `Call`（呼び先がクラス）と
 /// 同じ `instantiate_evaled` を直接呼ぶ。引数の可変性（`let` 仮引数の複製）は `mut_mask` から VM と同じ規則で渡す。
 /// ⚠ 以前の生成コードはクラスを `CB_GET_GLOBAL` で値として引き、`CB_CALL_FN` の低速パス（`call_value_with_args`）で
 ///   呼んでいた（呼び出しのたびにコールバック 2 回と値の振り分け）。
@@ -116,10 +67,10 @@ pub(super) extern "C" fn ar_construct(name_ptr: *const u8, name_len: i32, args_p
     construct_by_name(std::ptr::null_mut(), name_ptr, name_len, args_ptr, n_args, mut_mask, 0)
 }
 
-/// `Class(args)` の呼び出し箇所ごとのセルつき版（field 70・native_object_access_plan.md 10-2・D-11）。セルに前回の
+/// `Class(args)` の呼び出し箇所ごとのセルつき版（`construct_ic`・native_object_access_plan.md 10-2・D-11）。セルに前回の
 /// クラスの型記述子のポインタ（`ClassPtr::addr`）が入っていて、インタープリタの表（`native_classes`）にあれば、名前の検査も名前で引くことも
 /// しない。無ければ（最初の 1 回・ワーカーの最初の 1 回）`ar_construct` と同じく名前で引き、表とセルを埋める。
-/// ⚠ 以前（field 67）は生成のたびに名前を UTF-8 として検査し、`get_var` で引いていた（1 回 約 80 ns）。
+/// ⚠ 以前（`construct`）は生成のたびに名前を UTF-8 として検査し、`get_var` で引いていた（1 回 約 80 ns）。
 /// 同じ箇所の名前はいつも同じクラスを指す（モジュールの最上位のクラスは束縛し直せない・ローカルに同名があれば
 /// 生成コードはこの経路を使わない）。
 pub(super) extern "C" fn ar_construct_ic(
@@ -154,7 +105,7 @@ pub(super) extern "C" fn ar_construct_ic(
     construct_by_name(cell, name_ptr, name_len, args_ptr, n_args, mut_mask, fresh)
 }
 
-/// field 112（speed_plan.md 2-6）: [`ar_construct_ic`] と同じ生成で、数の引数はボックスに入れない。箇所のクラスが決まっていて合成した
+/// `construct_args`（speed_plan.md 2-6）: [`ar_construct_ic`] と同じ生成で、数の引数はボックスに入れない。箇所のクラスが決まっていて合成した
 /// `__init__` の直接格納で作れるなら、引数の配列も組み立てない。ほかは引数を積んで [`ar_construct_ic`] へ。
 pub(super) extern "C" fn ar_construct_args(
     cell: *mut u64,
@@ -168,7 +119,7 @@ pub(super) extern "C" fn ar_construct_args(
     ar_construct_args_built(cell, name_ptr, name_len, args, n_args, mut_mask, fresh, 0)
 }
 
-/// field 132（object_memory_plan.md 3-1 の ⅳ の ①）: [`ar_construct_args`] に、引数が生成の式の結果かのフラグ `built`（bit i = 引数 i・
+/// `construct_args_built`（object_memory_plan.md 3-1 の ⅳ の ①）: [`ar_construct_args`] に、引数が生成の式の結果かのフラグ `built`（bit i = 引数 i・
 /// 作りたてのフラグ `fresh` と違って bit 0 から）を足したもの。フラグの付いた引数は、入れ子の値まで誰とも共有していないと分かれば束縛と格納の
 /// 走査を省く（`Interpreter::store_auto_init`）。直接格納で作れないクラスはフラグを使わない（従来の経路）。
 #[allow(clippy::too_many_arguments)]
@@ -223,9 +174,9 @@ pub(super) extern "C" fn ar_construct_args_built(
     ar_construct_ic(cell, name_ptr, name_len, handles.as_ptr(), n_args, mut_mask)
 }
 
-/// field 133（object_memory_plan.md 3-1 の ⅳ の ②）: `ar_new_instance`（field 83）で作ったインスタンス `h` に、生成コードがポインタへ
+/// `init_slots`（object_memory_plan.md 3-1 の ⅳ の ②）: `ar_new_instance` で作ったインスタンス `h` に、生成コードがポインタへ
 /// 書かない引数（`skip` の bit i が 0 の引数 i）を、合成した `__init__` と同じ規則で格納する（`Interpreter::store_auto_rest`）。
-/// 引数の配列・`mut_mask`・`fresh`・`built` は field 132（`ar_construct_args_built`）と同じ。
+/// 引数の配列・`mut_mask`・`fresh`・`built` は `ar_construct_args_built` と同じ。
 /// 戻り値: 1 = 格納した（エラーが起きたら積んである）・0 = 何もしなかった（直接格納で作れないクラス・`__cast__` が起きうる引数。生成コードは
 /// 今までの生成の経路へ回る。作りかけのインスタンスは捨てる）。先に積まれたエラーがあれば何もせずに 1。
 #[allow(clippy::too_many_arguments)]
@@ -245,7 +196,7 @@ pub(super) extern "C" fn ar_init_slots(
     init_slots_of(inst, args, n_args, mut_mask, fresh, built, skip)
 }
 
-/// field 144: [`ar_init_slots`] と同じ格納を、アリーナに積んでいないインスタンス（[`ar_alloc_instance`] が返した持っているポインタ `p`）へ
+/// `init_slots_at`: [`ar_init_slots`] と同じ格納を、アリーナに積んでいないインスタンス（[`ar_alloc_instance`] が返した持っているポインタ `p`）へ
 /// 行う（object_memory_plan.md 3-10 の ⅰ）。ポインタの参照は生成コードが持ったまま（ここでは借りるだけ）。戻り値も同じ。
 pub(super) extern "C" fn ar_init_slots_at(
     p: *mut u64,
@@ -336,8 +287,8 @@ pub(super) fn take_handle(st: &mut crate::interpreter::native_api::NativeCallSta
     st.clone_value(h)
 }
 
-/// クラスを名前で引いて生成する（field 67 と field 70 の外れたときの経路）。`cell` があればクラスを表とセルに入れる。
-/// 直後の生成・名前によるメソッド呼び出しの「作りたての引数」のフラグを入れる（field 75・2-4）。
+/// クラスを名前で引いて生成する（`construct` と `construct_ic` の外れたときの経路）。`cell` があればクラスを表とセルに入れる。
+/// 直後の生成・名前によるメソッド呼び出しの「作りたての引数」のフラグを入れる（`set_fresh`・2-4）。
 pub(super) extern "C" fn ar_set_fresh(mask: u32) {
     with_state_once(|s| s.borrow_mut().fresh_mask = mask);
 }
@@ -367,7 +318,7 @@ fn arg_value_in(st: &mut crate::interpreter::native_api::NativeCallState, args_p
     st.clone_value(h)
 }
 
-/// 直接呼び出しの `let self` / `let` 仮引数へ渡す作りたての値（field 76・2-4）。`h` のスロットの 1 個は数えずに、
+/// 直接呼び出しの `let self` / `let` 仮引数へ渡す作りたての値（`copy_fresh`・2-4）。`h` のスロットの 1 個は数えずに、
 /// 誰とも共有していなければ複製しない（VM の `copy_value_held` / レシーバの `deep_copy_value` と同じ結果）。
 pub(super) extern "C" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
     let (has_err, val, interp_ptr) = with_state_once(|s| {
@@ -401,7 +352,7 @@ pub(super) extern "C" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
     }
 }
 
-/// 直接呼び出しの `let self` / `let` 仮引数へ渡す `mut` の値（field 77・4-4）。呼ぶ関数が読むだけで、走っている
+/// 直接呼び出しの `let self` / `let` 仮引数へ渡す `mut` の値（`borrow_or_copy`・4-4）。呼ぶ関数が読むだけで、走っている
 /// タスクが無ければ複製しない（VM の `try_fast_bind` と同じ判定・`Interpreter::may_borrow_for`）。
 /// ⚠ セルはプロセスに 1 つだが、覚えるのは「名前が読むだけの集合にあるか」だけ。非同期タスクのワーカーは
 ///   自分が走っているタスクなので、セルが 1 でも必ず複製する（`no_live_tasks` が偽）。
@@ -563,7 +514,7 @@ fn site_class(
     }
 }
 
-/// 合成した `__init__` で作るインスタンスを、引数を格納する前の状態で作ってアリーナに積む（field 83・
+/// 合成した `__init__` で作るインスタンスを、引数を格納する前の状態で作ってアリーナに積む（`new_instance`・
 /// copy_alloc_speed_plan.md 7-11）。生成コードはこのあと数値の引数をポインタ `*out` へ直接書き、初期化のフラグを立てる。これは
 /// `store_auto_init` が `store_field_checked` で行う格納と同じ結果になる: 作ったばかりのインスタンスは不変でなく、どの slot も
 /// まだ初期化されていないので格納の検査は通り、値の変換（幅への切り詰め・`float32` への丸め）は生成コードが
@@ -596,10 +547,10 @@ pub(super) extern "C" fn ar_new_instance(
     h
 }
 
-/// field 143: [`ar_new_instance`] と同じ確かめで、合成した `__init__` で作るインスタンスを引数を格納する前の状態で作り、アリーナに
+/// `alloc_instance`: [`ar_new_instance`] と同じ確かめで、合成した `__init__` で作るインスタンスを引数を格納する前の状態で作り、アリーナに
 /// 積まずに**持っているポインタ**（ブロックのバイト 0〜7・参照を 1 つ持つ）を返す（object_memory_plan.md 3-10 の ⅰ）。外れ・先に積まれたエラーは
 /// null（何も作らない）。生成コードは数の引数をポインタへ書いてから、残りを [`ar_init_slots_at`] で格納し、親のスロットへ移すか
-/// `ar_obj_give_handle`（field 145）でアリーナへ移す。
+/// `ar_obj_give_handle` でアリーナへ移す。
 #[allow(clippy::too_many_arguments)]
 pub(super) extern "C" fn ar_alloc_instance(
     cell: *mut u64,
@@ -616,13 +567,13 @@ pub(super) extern "C" fn ar_alloc_instance(
     }
 }
 
-/// 実行時の表のエントリ 15（object_memory_plan.md 3-19 の ⅳ）: クラスの型記述子 `desc`（DLL の定数・`class` の定義がそのクラスの型記述子に使った
+/// 実行時の表の `alloc_instance_desc`（object_memory_plan.md 3-19 の ⅳ）: クラスの型記述子 `desc`（DLL の定数・`class` の定義がそのクラスの型記述子に使った
 /// もの・3-19 の ⅲ）だけで、[`ar_alloc_instance`] と同じインスタンス（格納する前・持っているポインタ）を作る。インタープリターに触らない:
 /// プレフィックスのクラスは空で（クラスは型記述子でこのスレッドの表から引く・3-19 の ⅱ）、可変のフラグは生成コードが渡す `mut_bits`（合成した
 /// `__init__` の格納の順のスロットのうち `mut` のスロットの bit）。
 /// 作るのは、照合のセル `checked` が `desc` を覚えているとき（[`new_checked_instance`] が箇所のクラス・表・格納の順を確かめた: クラスの
-/// 型記述子が `desc` なら、フラグの bit も field 143 の計画と同じ）で、型記述子が既定値の無いクラスのもので、エラーが積まれていないときだけ。ほかは
-/// null を返して何もしない（生成コードは field 143 の従来の経路へ回る）。
+/// 型記述子が `desc` なら、フラグの bit も `alloc_instance` の計画と同じ）で、型記述子が既定値の無いクラスのもので、エラーが積まれていないときだけ。ほかは
+/// null を返して何もしない（生成コードは `alloc_instance` の従来の経路へ回る）。
 pub(super) extern "C" fn ar_alloc_instance_desc(
     desc: *const crate::interpreter::value::ClassDesc,
     checked: *const u64,

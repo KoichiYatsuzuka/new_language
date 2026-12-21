@@ -63,7 +63,7 @@ Tree-walk interpreter. `exec(stmt)` / `eval(expr)` dispatch on the AST recursive
 - **Attributes**: `obj.f(x)` with no method `f` reads the attribute and calls it (1-11); a class-level `const` / `static mut` holding an instance with `__get__` is a descriptor (`__get__` / `__set__`, CPython's order — 1-12, `eval/attrs.rs`); the built-in `property` is an Arrow class built on first use (6-1, `eval/py_builtins.rs`)
 - **Access control**: `public` / `private` / `protected` are checked by the type checker (`PrivateAccessError` / `ProtectedAccessError`); at runtime only the string-named `getattr` / `hasattr` / `setattr` check them (`AccessError`), against the class context derived from the top call frame (`Interpreter::class_context`; calls no longer switch a context — call_speed_plan.md 5-5)
 - **Async**: `mng <- async->T: body` spawns an OS thread (`std::thread::spawn`); `mut` captures share Rc, `let` captures are deep-cloned before crossing the thread boundary
-- **Native modules**: values cross the ABI as `i64` handles into a thread-local `VALUE_ARENA`; `ArCallbacks` struct passed to DLLs via `ar_init()`
+- **Native modules**: values cross the ABI as `i64` handles into a thread-local `VALUE_ARENA`; `ArCallbacks` / `ArRuntime` passed to compiled modules via `ar_init` / `ar_init_runtime`, `ArRelay` to cpp / rs relay DLLs via `ar_init_relay`
 - **Debugger**: `break_point` enters an interactive REPL; step mode driven by `DBG_MODE` thread-local
 
 For full details see the `interpreter-internals` skill.

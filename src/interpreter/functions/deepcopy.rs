@@ -24,7 +24,7 @@ impl Interpreter {
         Self::store_copy(val)
     }
 
-    /// [`Self::copy_for_store`] の本体（インタープリターの状態を使わない・生成コードがポインタで写すコールバック field 147 も呼ぶ・
+    /// [`Self::copy_for_store`] の本体（インタープリターの状態を使わない・生成コードがポインタで写すコールバック `copy_for_store` も呼ぶ・
     /// object_memory_plan.md 3-10 の ⅺ）。
     ///
     /// 格納した値は、元が `let` / 凍らせた値でも書ける（不変のフラグを外す・`mut` の束縛〔#51〕・`copy()` と同じ。open_bugs.md #73）。

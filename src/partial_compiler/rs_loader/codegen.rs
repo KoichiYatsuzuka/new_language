@@ -1,9 +1,11 @@
 // rs_loader/codegen.rs — ラッパー Rust ソース生成: ABI_HEADER 定数、lib_rs、struct/method ラッパー、arena、param/return 変換、fn/digest ラッパー。
 
 use super::*;
+use crate::interpreter::{relay_entry, relay_source};
 
 // ── Call-through lib.rs generation ───────────────────────────────────────────
 
+/// 中継のソースの先頭。表の宣言（`native_api/callbacks/relay.rs` の `relay_source`）は [`lib_rs`] がこの後に置く。
 const ABI_HEADER: &str = r#"// Auto-generated — do not edit.
 #![allow(dead_code, unused_variables, non_snake_case, unused_imports, unused_mut,
          clippy::missing_safety_doc)]
@@ -16,60 +18,6 @@ const TL_NONE:  i64 = 0;
 const TL_TRUE:  i64 = 1;
 const TL_FALSE: i64 = 2;
 const TL_EXCEPTION: i64 = -2;
-
-#[repr(C)]
-struct ArCallbacks {
-    make_int:      unsafe extern "C" fn(i64) -> i64,
-    make_float:    unsafe extern "C" fn(f64) -> i64,
-    make_bool:     unsafe extern "C" fn(i32) -> i64,
-    make_str:      unsafe extern "C" fn(*const u8, i32) -> i64,
-    make_list:     unsafe extern "C" fn(*const i64, i32) -> i64,
-    make_tuple:    unsafe extern "C" fn(*const i64, i32) -> i64,
-    make_dict:     unsafe extern "C" fn(*const i64, *const i64, i32) -> i64,
-    make_none:     unsafe extern "C" fn() -> i64,
-    is_truthy:     unsafe extern "C" fn(i64) -> i32,
-    binop:         unsafe extern "C" fn(i32, i64, i64) -> i64,
-    unop:          unsafe extern "C" fn(i32, i64) -> i64,
-    call_fn:       unsafe extern "C" fn(i64, *const i64, i32) -> i64,
-    get_attr:      unsafe extern "C" fn(i64, *const u8, i32) -> i64,
-    set_attr:      unsafe extern "C" fn(i64, *const u8, i32, i64),
-    subscript:     unsafe extern "C" fn(i64, i64) -> i64,
-    get_global:    unsafe extern "C" fn(*const u8, i32) -> i64,
-    iter_from:     unsafe extern "C" fn(i64) -> i64,
-    iter_next:     unsafe extern "C" fn(i64) -> i64,
-    is_type:       unsafe extern "C" fn(i64, *const u8, i32) -> i64,
-    arena_save:    unsafe extern "C" fn() -> u64,
-    arena_compact: unsafe extern "C" fn(i64, u64) -> i64,
-    compact_many:  unsafe extern "C" fn(*const i64, i32, u64, *mut i64),
-    to_int:        unsafe extern "C" fn(i64) -> i64,
-    to_float:      unsafe extern "C" fn(i64) -> f64,
-    deep_copy:     unsafe extern "C" fn(i64) -> i64,
-    to_cstr:       unsafe extern "C" fn(i64) -> *const u8,
-    write_handle:  unsafe extern "C" fn(i64, i64),
-    list_append:   unsafe extern "C" fn(i64, i64) -> i64,
-    raise_exc:     unsafe extern "C" fn(i64, i64) -> i64,
-    make_cell:     unsafe extern "C" fn(i64) -> i64,
-    get_cell:      unsafe extern "C" fn(i64) -> i64,
-    set_cell:      unsafe extern "C" fn(i64, i64),
-    call_method:   unsafe extern "C" fn(i64, *const u8, i32, *const i64, i32) -> i64,
-    // fields 33-37: not used by this wrapper (declared only to reach the fields after them)
-    _unused_33_37: [usize; 5],
-    to_bool:       unsafe extern "C" fn(i64) -> i32,
-    pending_error: unsafe extern "C" fn() -> i32,
-    // fields 40-49 (ffi_value_exchange_plan.md 5-4): bytes / ArPtrProtocol. 41-43 / 45 / 47-48 are not used here
-    make_bytes:    unsafe extern "C" fn(*const u8, i64) -> i64,
-    _unused_41_43: [usize; 3],
-    protocol_arg:  unsafe extern "C" fn(i64, *mut u8, i32),
-    _unused_45:    usize,
-    protocol_ret:  unsafe extern "C" fn(*const u8, *const u8, i32) -> i64,
-    _unused_47_48: [usize; 2],
-    bytes_buf_arg: unsafe extern "C" fn(i64, *mut i64) -> *mut u8,
-}
-
-static mut CB: *const ArCallbacks = std::ptr::null();
-
-#[no_mangle]
-pub unsafe extern "C" fn ar_init(cb: *const ArCallbacks) { CB = cb; }
 
 #[inline(always)] unsafe fn cb_make_int(n: i64) -> i64   { ((*CB).make_int)(n) }
 #[inline(always)] unsafe fn cb_make_float(f: f64) -> i64  { ((*CB).make_float)(f) }
@@ -262,7 +210,7 @@ unsafe fn _ptr_from_vec<T: _ArNum>(v: Vec<T>) -> i64 {
 "#;
 
 pub(crate) fn lib_rs(fns: &[RsFnSig], structs: &[RsStructSig], crate_ident: &str) -> String {
-    let mut out = ABI_HEADER.to_string();
+    let mut out = format!("{ABI_HEADER}{}", relay_source());
 
     // Struct arenas (one static arena + counter + adoption slot + field sync per struct)
     for st in structs {
@@ -365,6 +313,7 @@ pub(crate) fn struct_init_wrapper(st: &RsStructSig, crate_ident: &str) -> String
     let sync = sync_fn(name);
     // Symbol: method_symbol(name, "__init__") = "{name}____init__", + "_tl"
     let sym = format!("{name}____init___tl");
+    let entry = relay_entry(&sym);
 
     let mut construct = String::new();
     match &st.ctor_unsupported {
@@ -389,7 +338,7 @@ pub(crate) fn struct_init_wrapper(st: &RsStructSig, crate_ident: &str) -> String
     }
 
     format!(
-        "#[no_mangle]\npub unsafe extern \"C\" fn {sym}(args: *const i64, _n: i32) -> i64 {{\n    \
+        "{entry}unsafe fn {sym}_value(args: *const i64, _n: i32) -> i64 {{\n    \
          let self_h = *args.add(0);\n    \
          let _instance = match {adopt}.with(|a| a.borrow_mut().take()) {{\n        \
          Some(_v) => _v,\n        \
@@ -414,8 +363,9 @@ fn indent(code: &str, by: usize) -> String {
 pub(crate) fn struct_drop_wrapper(struct_name: &str) -> String {
     let arena = format!("{}()", arena_getter_fn(struct_name));
     let sym = format!("{struct_name}__drop_tl");
+    let entry = relay_entry(&sym);
     format!(
-        "#[no_mangle]\npub unsafe extern \"C\" fn {sym}(args: *const i64, _n: i32) -> i64 {{\n    \
+        "{entry}unsafe fn {sym}_value(args: *const i64, _n: i32) -> i64 {{\n    \
          let self_h = *args.add(0);\n    \
          let _key_h = cb_get_attr(self_h, b\"__rs_handle__\");\n    \
          let _key = cb_to_int(_key_h);\n    \
@@ -429,9 +379,10 @@ pub(crate) fn struct_getter_wrapper(struct_name: &str, field: &RsField) -> Strin
     let arena = format!("{}()", arena_getter_fn(struct_name));
     let fname = &field.name;
     let sym = format!("{struct_name}__get_{fname}_tl");
+    let entry = relay_entry(&sym);
     let result_expr = rust_value_to_handle_of(&format!("_obj.{fname}"), &field.rust_type, fname);
     format!(
-        "#[no_mangle]\npub unsafe extern \"C\" fn {sym}(args: *const i64, _n: i32) -> i64 {{\n    \
+        "{entry}unsafe fn {sym}_value(args: *const i64, _n: i32) -> i64 {{\n    \
          let self_h = *args.add(0);\n    \
          let _key_h = cb_get_attr(self_h, b\"__rs_handle__\");\n    \
          let _key = cb_to_int(_key_h);\n    \
@@ -450,10 +401,11 @@ pub(crate) fn struct_setter_wrapper(struct_name: &str, field: &RsField) -> Strin
     let arena = format!("{}()", arena_getter_fn(struct_name));
     let fname = &field.name;
     let sym = format!("{struct_name}__set_{fname}_tl");
+    let entry = relay_entry(&sym);
     let decode = format!("{}{PENDING_CHECK}", param_conversion(1, "_val", &field.rust_type));
     let val_handle = rust_value_to_handle_of("_val", &field.rust_type, fname);
     format!(
-        "#[no_mangle]\npub unsafe extern \"C\" fn {sym}(args: *const i64, _n: i32) -> i64 {{\n    \
+        "{entry}unsafe fn {sym}_value(args: *const i64, _n: i32) -> i64 {{\n    \
          let self_h = *args.add(0);\n{decode}    \
          let _fh = {val_handle};\n    \
          let _key_h = cb_get_attr(self_h, b\"__rs_handle__\");\n    \
@@ -477,10 +429,11 @@ pub(crate) fn struct_method_wrapper(struct_name: &str, m: &RsMethodSig, crate_id
     let sync = sync_fn(struct_name);
     let mname = &m.name;
     let sym = format!("{struct_name}__{mname}_tl");
+    let entry = relay_entry(&sym);
     let _ = crate_ident;
 
     let mut out = format!(
-        "#[no_mangle]\npub unsafe extern \"C\" fn {sym}(args: *const i64, _n: i32) -> i64 {{\n"
+        "{entry}unsafe fn {sym}_value(args: *const i64, _n: i32) -> i64 {{\n"
     );
     out.push_str("    let self_h = *args.add(0);\n");
     out.push_str("    let _key_h = cb_get_attr(self_h, b\"__rs_handle__\");\n");
@@ -681,8 +634,9 @@ pub(crate) fn fn_wrapper(sig: &RsFnSig, crate_ident: &str) -> String {
     }
 
     let name = &sig.name;
+    let entry = relay_entry(&format!("{name}_tl"));
     let mut out = format!(
-        "#[no_mangle]\npub unsafe extern \"C\" fn {name}_tl(args: *const i64, _n: i32) -> i64 {{\n"
+        "{entry}unsafe fn {name}_tl_value(args: *const i64, _n: i32) -> i64 {{\n"
     );
 
     for (i, p) in sig.params.iter().enumerate() {
@@ -700,9 +654,9 @@ pub(crate) fn fn_wrapper(sig: &RsFnSig, crate_ident: &str) -> String {
 /// Generate a one-shot hash wrapper for a RustCrypto Digest type alias.
 /// Calls `TypePath::digest(input.as_bytes())` and hex-encodes the result.
 pub(crate) fn digest_wrapper(fn_name: &str, type_path: &str) -> String {
+    let entry = relay_entry(&format!("{fn_name}_tl"));
     format!(
-        "#[no_mangle]\n\
-         pub unsafe extern \"C\" fn {fn_name}_tl(args: *const i64, _n: i32) -> i64 {{\n    \
+        "{entry}unsafe fn {fn_name}_tl_value(args: *const i64, _n: i32) -> i64 {{\n    \
          let _s: String = handle_to_string(*args.add(0));\n    \
          use {type_path} as _HvHasher;\n    \
          use digest::Digest as _HvDigest;\n    \

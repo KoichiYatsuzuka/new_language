@@ -79,7 +79,8 @@ fn drive() -> float:
     // 変種は `s.area()` をクラスを確かめずに直接呼ぶ（元の関数はレシーバのクラスを確かめる）
     let spec = body_of(&ir, "total$as.Square_fast");
     assert!(spec.contains("@Square__area_fast("), "{spec}");
-    assert!(body_of(&ir, "total_impl").contains("i32 64\n") || body_of(&ir, "total_impl").contains(", i32 64"), "the original keeps the guard");
+    let guarded = body_of(&ir, "total_impl").lines().any(|l| super::cb_field_of_gep(l).is_some_and(|(_, n)| n == Some(super::CB_METHOD_GUARD)));
+    assert!(guarded, "the original keeps the guard");
     assert!(!ir.contains("$as.Square_tl(") && !ir.contains("$as.Circle_tl("), "{ir}");
     assert!(exports.iter().all(|e| !e.contains('$')), "{exports:?}");
 }

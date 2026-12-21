@@ -410,7 +410,7 @@ impl<'a> GenCtx<'a> {
 
     /// `x.f.append(v)`（`f` は `x` のクラスのスロットの `list`・[`Self::gen_ref_slot_read`]）を、リストをアリーナに積まずにスロットのポインタで入れる
     /// （`CB_LIST_PUSH_NUM_AT` / `CB_LIST_PUSH_AT`・object_memory_plan.md 3-1 の ⅴ の ①）。引数 `arg_exprs` は評価済み（評価の順は今までと
-    /// 同じく引数 → レシーバ）。スロットが使えなければコールバックが今までの読み出しのハンドルで field 101 / 102 と同じことをする。
+    /// 同じく引数 → レシーバ）。スロットが使えなければコールバックが今までの読み出しのハンドルで `list_push` / `list_push_num` と同じことをする。
     /// 当てはまらなければ何も出さずに `None`。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_slot_list_append(
         &mut self,
@@ -507,7 +507,7 @@ impl<'a> GenCtx<'a> {
     /// `slot` はスロットのポインタ（`x.f.append`・空なら `lh` のリスト）。従来の経路で作った（ポインタが null）ならそのハンドルを生成の結果（2）として
     /// `CB_LIST_PUSH_AT` / `CB_LIST_PUSH` で入れる。どちらの経路でも、呼ぶ前に一時領域を空にする（コールバックが参照を受け取る）。
     /// `inline`（スロットのポインタがあり、作りたての値が何も共有しないクラス・3-11 の ⅵ）なら、まず `@_ar_list_push_obj` で容量の内に直接書き、
-    /// 書けなかったときだけ field 146（コールバックと同じく写さずに入れる）。
+    /// 書けなかったときだけ `list_push_owned`（コールバックと同じく写さずに入れる）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_list_push_owned(&mut self, slot: Option<&str>, lh: &str, v: &str, inline: bool) {
         let (blk, tmp) = self.owned_built.remove(v).expect("an owned construction");
         self.forget_owned_slot(&tmp);

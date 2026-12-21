@@ -84,11 +84,9 @@ status_entries! {
     handle subscript = ar_subscript(obj_h: i64, key_h: i64);
     num to_int = ar_to_int(h: i64);
     float to_float = ar_to_float(h: i64);
-    handle call_method = ar_call_method(obj_h: i64, name_ptr: *const u8, name_len: i32, args_ptr: *const i64, n_args: i32);
     handle call_builtin = ar_call_builtin(name_ptr: *const u8, name_len: i32, args_ptr: *const i64, n_args: i32);
     handle get_trait_attr = ar_get_trait_attr(obj_h: i64, trait_ptr: *const u8, trait_len: i32, name_ptr: *const u8, name_len: i32);
     unit assign_trait_attr = ar_assign_trait_attr(obj_h: i64, trait_ptr: *const u8, trait_len: i32, name_ptr: *const u8, name_len: i32, val_h: i64);
-    handle call_method_m = ar_call_method_m(obj_h: i64, name_ptr: *const u8, name_len: i32, args_ptr: *const i64, n_args: i32, mut_mask: u32);
     handle bind_value = ar_bind_value(mode: i32, h: i64);
     handle let_from_name = ar_let_from_name(name_ptr: *const u8, name_len: i32, h: i64);
     handle get_attr_ic = ar_get_attr_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64);

@@ -6,7 +6,7 @@
 // - 文字列の辺の中身は `text_cmp.rs` の [`GenCtx::text_operand`]（リテラル・見るだけの値・ポインタで持つ領域・ハンドルは借りる）
 // - 評価の順は書いた順（`k * s` は数が先）
 // - 結果が 4 GiB 以上（掛け算のあふれも）なら今までの演算（`CB_MAKE_STR` で文字列の辺を作り直して `CB_BINOP`）で作り、領域へ書く
-//   （field 150）。負の回数は空の文字列（CPython と同じ）
+//   （`str_concat_into_h`）。負の回数は空の文字列（CPython と同じ）
 
 use crate::ast::{BinOp, Expr};
 use crate::type_check::InferredType as T;

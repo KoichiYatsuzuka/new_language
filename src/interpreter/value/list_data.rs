@@ -29,11 +29,11 @@ mod num_vec;
 pub(crate) use num_vec::NumVec;
 pub(crate) use num_vec::{NUM_VEC_CAP_OFFSET, NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFFSET};
 
-/// field 92 `iter_begin_num` / 136 `iter_begin_num_at`（`for` の入口）の種類: 要素の文字列のボックスのポインタを並べる（`int` は 0・`float` は 1・
+/// `iter_begin_num` / 136 `iter_begin_num_at`（`for` の入口）の種類: 要素の文字列のボックスのポインタを並べる（`int` は 0・`float` は 1・
 /// object_memory_plan.md 3-21 の ⅳ）。
 pub(crate) const ITER_KIND_STR: i32 = 2;
 
-/// field 92 / 136 の種類: 要素をタグ付きの 16 バイト（タグと中身・参照を 1 つ足す）で並べる（`for x in <list[Any]>`・object_memory_plan.md 3-27 の ⅳ）。
+/// `iter_begin_num` / `iter_begin_num_at` の種類: 要素をタグ付きの 16 バイト（タグと中身・参照を 1 つ足す）で並べる（`for x in <list[Any]>`・object_memory_plan.md 3-27 の ⅳ）。
 pub(crate) const ITER_KIND_TAGGED: i32 = 3;
 
 /// 配列の種類のタグ（[`ListData`] の先頭の 8 バイト・object_memory_plan.md 3-3 の ⅰ）: `list[float]` の数の配列。生成コードが読んで比べる。

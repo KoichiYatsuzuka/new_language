@@ -77,7 +77,7 @@ pub mod block {
     /// flags の 8 バイトの、フィールド `idx`（48 未満）の初期化のフラグ。
     #[inline]
     pub const fn init_bit(idx: usize) -> u64 {
-        assert!(idx < INIT_IN_WORD, "the flags word holds the init marks of fields 0..48");
+        assert!(idx < INIT_IN_WORD, "the flags word holds the init marks of `make_int`..48");
         1u64 << (INIT_SHIFT + idx)
     }
 

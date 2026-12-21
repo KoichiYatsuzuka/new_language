@@ -134,9 +134,9 @@ impl GenCtx<'_> {
     /// （object_memory_plan.md 3-20 の ⅴ・D-23）: DLL に型記述子を出したモジュールのクラス・trait・protocol なら `ptrtoint (ptr @_cdN to i64)`、
     /// モジュールが束縛しない組み込みの名前（組み込みの例外・`object`・組み込みの protocol）なら `(番号 << 1) | 1`。
     /// 決められないもの（修飾名・import した名前・型記述子を出さないクラス〔例外のクラスなど〕・モジュールの大域の値）は `None`
-    /// （名前で照らす field 123 の経路）。
+    /// （名前で照らす `exc_match` の経路）。
     /// ⚠ 実行時の `Interpreter::except_target`（名前をモジュールの大域で引く）と同じものを指すこと。DLL の型記述子を定義が使わなかった
-    ///   ときは、照らすコールバック（field 161）が「決めない」を返す。
+    ///   ときは、照らすコールバック（`handled_is`）が「決めない」を返す。
     pub(super) fn except_entry(&self, name: &str) -> Option<String> {
         if let Some(i) = self.class_descs.iter().position(|(n, _)| n == name) {
             return Some(format!("ptrtoint (ptr @_cd{i} to i64)"));

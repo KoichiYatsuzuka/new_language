@@ -84,7 +84,7 @@ impl Interpreter {
         self.vm_raise_built(raised)
     }
 
-    /// 組み終えた例外 `raised` を送出する（`current_exception` に置き、`RAISE_SENTINEL` を返す）。生成コードの `raise`（実行時のエントリ 17）が
+    /// 組み終えた例外 `raised` を送出する（`current_exception` に置き、`RAISE_SENTINEL` を返す）。生成コードの `raise` が
     /// 実行時の側で組んだものを、インタープリターへ渡すとき（`take_error`）に使う（object_memory_plan.md 3-20 の ⅷ）。
     pub(crate) fn vm_raise_built(&mut self, raised: RaisedError) -> String {
         self.current_exception = Some(raised);

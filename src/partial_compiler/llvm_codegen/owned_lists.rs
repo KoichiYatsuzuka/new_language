@@ -2,9 +2,9 @@
 //
 // `mut xs: list[float] = [..]` / `mut xs: list[int] = [..]`（要素は展開の無い式・配列の種類は型検査が決めた `F64` / `I64`）の `xs` を、
 // アリーナに積まずに作った `list` の持っているポインタで持つ（名前の領域 `%_owN`・3-9 の後始末に載せる）。領域はブロックのポインタを 8 バイトで持つので、
-// インスタンスの `list` のスロットと同じ形（スロットのポインタ）として 3-3 の経路（`@_ar_list_push_num` / field 134・136）にそのまま渡せる:
-// - 作る: field 148 `alloc_list`（配列の種類・要素の数で空の `list` を確保・インタープリターの状態を使わない）→ 要素を末尾に書く
-// - `xs.append(<数>)`: `emit_inline_list_push_num`（容量の内ならその場で書き、外れたら field 134）
+// インスタンスの `list` のスロットと同じ形（スロットのポインタ）として 3-3 の経路（`@_ar_list_push_num` / `list_push_num_at`・`iter_begin_num_at`）にそのまま渡せる:
+// - 作る: `alloc_list`（配列の種類・要素の数で空の `list` を確保・インタープリターの状態を使わない）→ 要素を末尾に書く
+// - `xs.append(<数>)`: `emit_inline_list_push_num`（容量の内ならその場で書き、外れたら `list_push_num_at`）
 // - `len(xs)` / `xs[i]` / `xs[i] = v` / `xs[i] op= v`: `@_ar_list_len_num` / `@_ar_list_get_num` / `@_ar_list_set_num`（`coll_inline.rs`）。タグが
 //   違う・借用中・共有中・範囲の外・エラーが積まれていれば、ポインタからハンドルを作って従来の経路（エラーの文面も今までどおり）
 // - `for e in xs`: スロットのポインタで入る経路（`emit_num_for_view_at` / `emit_num_for_begin_at`）
@@ -29,7 +29,7 @@
 // 文字列の `list` のローカル `mut xs: list[str] = [<文字列のリテラル>..]`（3-24 の ⅹⅳ・[`AddrList::is_text`]）も同じ領域で持つ:
 // - 作る: 実行時の表の `CB_ALLOC_LIST`（値の配列）→ リテラルを末尾に足す
 // - `xs.append(s)`: 領域へ書ける文字列（連結・`str(..)`・ポインタで持つ `str` の名前など）は一時の `str` の領域へ書き、実行時の表の
-//   `CB_LIST_PUSH_TEXT` がボックスを `list` へ移す（書けなければ今までの `CB_PUSH_TEXT`）。ほかの値はハンドルで field 135
+//   `CB_LIST_PUSH_TEXT` がボックスを `list` へ移す（書けなければ今までの `CB_PUSH_TEXT`）。ほかの値はハンドルで `list_push_at`
 // - `len(xs)`: 実行時の表の `CB_LIST_LEN`（読めなければ今までの `CB_LEN`）
 // - `for s in xs`: スロットのポインタで入る経路（数の `list` と同じ）。添字・引数に渡す形は候補にしない
 //
@@ -456,7 +456,7 @@ impl<'a> GenCtx<'a> {
     /// `xs.append(a)`（`xs` はポインタで持つ文字列の `list` のローカル `l`・3-24 の ⅹⅳ）。領域へ書ける文字列（[`Self::str_slot_friendly`]）か
     /// ポインタで持つ `str` の名前なら、一時の `str` の領域へ書いて（名前は参照を 1 つ足して写す）実行時の表の `CB_LIST_PUSH_TEXT` でボックスを移す。
     /// ブロックが空（作る所でエラーが積まれていた）か `list` を書けなければ、今までの `CB_PUSH_TEXT`（`list` のハンドルはブロックから作る）。ほかの値は
-    /// ハンドルにして、領域をスロットのポインタとして field 135。
+    /// ハンドルにして、領域をスロットのポインタとして `list_push_at`。
     pub(super) fn gen_addr_text_list_append(&mut self, l: &AddrList, a: &Expr) {
         let held = self.str_slot_of(a);
         if held.is_none() && !self.str_slot_friendly(a) {
@@ -801,7 +801,7 @@ impl<'a> GenCtx<'a> {
         Some((slot, h))
     }
 
-    /// スロットのポインタが空のときだけ使うハンドル（`append` の field 134・`for` の入口は、スロットのポインタが空でなければそれを使う）: 仮引数はそのハンドル
+    /// スロットのポインタが空のときだけ使うハンドル（`append` の `list_push_num_at`・`for` の入口は、スロットのポインタが空でなければそれを使う）: 仮引数はそのハンドル
     /// （ポインタで渡されたなら 0 だが、そのときブロックが空なのは呼ぶ側にエラーが積まれていたときだけで、従来の経路は何もしない）、ローカルは 0
     /// （エラーが積まれている）。ポインタからハンドルを作らないので、アリーナへ積む箇所にならない。
     pub(super) fn addr_list_raw_handle(&mut self, l: &AddrList) -> String {

@@ -64,13 +64,11 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_MAKE_CELL, "MAKE_CELL", Handle),
     (CB_GET_CELL, "GET_CELL", Handle),
     (CB_SET_CELL, "SET_CELL", Handle),
-    (CB_CALL_METHOD, "CALL_METHOD", Handle),
     (CB_FLAT_DATA_PTR, "FLAT_DATA_PTR", Handle),
     (CB_FLAT_LEN, "FLAT_LEN", Handle),
     (CB_CALL_BUILTIN, "CALL_BUILTIN", Handle),
     (CB_GET_TRAIT_ATTR, "GET_TRAIT_ATTR", Handle),
     (CB_ASSIGN_TRAIT_ATTR, "ASSIGN_TRAIT_ATTR", Handle),
-    (CB_CALL_METHOD_M, "CALL_METHOD_M", Handle),
     (CB_BIND_VALUE, "BIND_VALUE", Handle),
     (CB_LET_FROM_NAME, "LET_FROM_NAME", Handle),
     (CB_GET_ATTR_IC, "GET_ATTR_IC", Handle),
@@ -150,7 +148,6 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_CALL_METHOD_FAST_LIT, "CALL_METHOD_FAST_LIT", Handle),
     (CB_CHECK_PY_ATTR, "CHECK_PY_ATTR", Handle),
     (CB_INT_OVERFLOW, "INT_OVERFLOW", Runtime),
-    (CB_RESTRICTED_MEMBERS, "RESTRICTED_MEMBERS", Runtime),
     (CB_DROP_TAGGED, "DROP_TAGGED", Runtime),
     (CB_STR_LIT_INTO, "STR_LIT_INTO", Runtime),
     (CB_TAGGED_OF, "TAGGED_OF", Runtime),
@@ -215,6 +212,8 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_TAGGED_HANDLE, "TAGGED_HANDLE", Bridge),
     (CB_HANDLE_TAGGED, "HANDLE_TAGGED", Bridge),
     (CB_COPY_NUM_LIST, "COPY_NUM_LIST", Runtime),
+    // 初期化（`ar_init_runtime`）で 1 度だけ呼ぶ
+    (CB_LIST_DESC, "LIST_DESC", Runtime),
 ];
 
 /// スロットの番号の (名前, 頼り方の名前)（実行時の回数の報告 `crate::cb_count` が使う）。表に無ければ `None`。
@@ -228,8 +227,8 @@ pub(crate) fn cb_name_kind(field: usize) -> Option<(&'static str, &'static str)>
 /// 引く行ごと（箇所ごと）の回数も `@_cb_sites`（箇所ごとの `i64`）へ足し、箇所 k の `関数\tスロットの番号` を k 行目に書いた表
 /// `@_cb_site_map`（0 で終わる文字列）を足す（関数ごとの実行時の回数・object_memory_plan.md 3-14 の ⅰ）。
 ///
-/// 例: `%_r5 = getelementptr inbounds %ArCallbacks, ptr %_r4, i32 0, i32 19` の後に
-/// `%_cbk0 = getelementptr inbounds [148 x i64], ptr @_cb_counts, i64 0, i64 19` と `atomicrmw add` の 2 行、箇所の 2 行
+/// 例: `%_r5 = getelementptr inbounds %ArCallbacks, ptr %_r4, i32 0, i32 11` の後に
+/// `%_cbk0 = getelementptr inbounds [<表の長さ> x i64], ptr @_cb_counts, i64 0, i64 11` と `atomicrmw add` の 2 行、箇所の 2 行
 pub(crate) fn cb_count_instrument(ir: &str) -> String {
     let len = CB_COUNT_LEN;
     let mut out = String::with_capacity(ir.len() + ir.len() / 4);
@@ -272,7 +271,7 @@ pub(super) fn cb_entry(field: usize) -> Option<(&'static str, CbUse)> {
 /// 表に無いエントリは名前 `?` と頼り方 `UNCLASSIFIED`。呼び出し箇所は [`GenCtx::call_cb`] が出す
 /// `getelementptr inbounds %ArCallbacks, ptr %x, i32 0, i32 N` の行で数える（包みの関数が直に書く同じ形の行も数える）。
 ///
-/// 例: `define i64 @f_impl(..) {` の中に field 19 の行が 1 つなら `f_impl\t19\tARENA_SAVE\tArena\t1`
+/// 例: `define i64 @f_impl(..) {` の中に `arena_save` の行が 1 つなら `f_impl\t19\tARENA_SAVE\tArena\t1`
 pub(crate) fn cb_census_tsv(ir: &str) -> String {
     let mut counts: BTreeMap<(String, usize), usize> = BTreeMap::new();
     let mut func = String::from("<module>");
@@ -314,16 +313,15 @@ mod tests {
     }
 
     /// 実行時の表（3-18）のエントリと、頼り方が `Runtime` のエントリは同じ。
-    /// 実行時の表へ移したエントリは全部が表に載り、インタープリターの表の空きエントリは表に載らない。
+    /// 2 つの表のエントリは全部が載っている（生成コードの引かないエントリは無い・4-3 の ⅱ）。
     #[test]
     fn runtime_table_holds_exactly_the_runtime_fields() {
         for &(n, name, u) in CB_TABLE {
             assert_eq!(n >= RT_BASE, u == Runtime, "{name} (field {n}) is {} but in the {} table", u.name(),
                 if n >= RT_BASE { "runtime" } else { "interpreter" });
         }
-        // 生成コードが引かなくなったエントリ（0 `pending_flag`・29 `list_desc`）は表に無い
-        for k in (0..crate::arc_format::RUNTIME_TABLE_LEN as usize).filter(|k| ![0, 29].contains(k)) {
-            assert!(cb_entry(RT_BASE + k).is_some(), "runtime field {k} is not listed");
+        for field in 0..CB_COUNT_LEN {
+            assert!(cb_entry(field).is_some(), "entry {field} is not listed");
         }
     }
 
@@ -331,12 +329,13 @@ mod tests {
     #[test]
     fn census_counts_runtime_table_lookups() {
         let ir = "define internal i64 @f_impl(i64 %_h0) {\n\
-                  \x20 %_r1 = getelementptr inbounds %ArRuntime, ptr %_r0, i32 0, i32 1\n\
-                  }\n";
-        let t = cb_census_tsv(ir);
-        assert_eq!(t, format!("f_impl\t{}\tEXC_PENDING\tRuntime\t1\n", RT_BASE + 1));
-        let c = cb_count_instrument(ir);
-        assert!(c.contains(&format!("ptr @_cb_counts, i64 0, i64 {}\n", RT_BASE + 1)), "{c}");
+                  \x20 %_r1 = getelementptr inbounds %ArRuntime, ptr %_r0, i32 0, i32 {EXC}\n\
+                  }\n"
+            .replace("{EXC}", &(CB_EXC_PENDING - RT_BASE).to_string());
+        let t = cb_census_tsv(&ir);
+        assert_eq!(t, format!("f_impl\t{CB_EXC_PENDING}\tEXC_PENDING\tRuntime\t1\n"));
+        let c = cb_count_instrument(&ir);
+        assert!(c.contains(&format!("ptr @_cb_counts, i64 0, i64 {CB_EXC_PENDING}\n")), "{c}");
     }
 
     /// 回数を数える版は、コールバックを引く行ごとに加算を 1 つ差し込み、表の定義を足す。
@@ -344,40 +343,50 @@ mod tests {
     fn count_instrument_adds_one_increment_per_lookup() {
         let ir = "define internal i64 @f_impl(i64 %_h0) {\n\
                   entry:\n\
-                  \x20 %_r1 = getelementptr inbounds %ArCallbacks, ptr %_r0, i32 0, i32 19\n\
+                  \x20 %_r1 = getelementptr inbounds %ArCallbacks, ptr %_r0, i32 0, i32 {SAVE}\n\
                   \x20 ret i64 0\n\
-                  }\n";
-        let t = cb_count_instrument(ir);
+                  }\n"
+            .replace("{SAVE}", &CB_ARENA_SAVE.to_string());
+        let t = cb_count_instrument(&ir);
         let len = CB_COUNT_LEN;
-        assert!(t.contains(&format!("%_cbk0 = getelementptr inbounds [{len} x i64], ptr @_cb_counts, i64 0, i64 19\n")), "{t}");
+        assert!(t.contains(&format!("%_cbk0 = getelementptr inbounds [{len} x i64], ptr @_cb_counts, i64 0, i64 {CB_ARENA_SAVE}\n")), "{t}");
         assert!(t.contains("%_cbv0 = atomicrmw add ptr %_cbk0, i64 1 monotonic\n"), "{t}");
         assert_eq!(t.matches("atomicrmw").count(), 2);
         assert!(t.contains("%_cbw0 = atomicrmw add ptr %_cbs0, i64 1 monotonic\n"), "{t}");
         assert!(t.contains(&format!("\n@_cb_counts = dllexport global [{len} x i64] zeroinitializer, align 8\n")), "{t}");
         assert!(t.contains("@_cb_sites = dllexport global [1 x i64] zeroinitializer, align 8\n"), "{t}");
-        // 箇所の表: `f_impl\t19\n`（英数字と `_` のほかは 16 進で逃がす）と終わりの 0
-        assert!(t.ends_with("@_cb_site_map = dllexport constant [11 x i8] c\"f_impl\\0919\\0A\\00\", align 1\n"), "{t}");
+        // 箇所の表: `f_impl\t11\n`（英数字と `_` のほかは 16 進で逃がす）と終わりの 0
+        let site = format!("f_impl\t{CB_ARENA_SAVE}\n");
+        assert!(
+            t.ends_with(&format!("@_cb_site_map = dllexport constant [{} x i8] c\"f_impl\\09{CB_ARENA_SAVE}\\0A\\00\", align 1\n", site.len() + 1)),
+            "{t}"
+        );
         // 数えるのは引く行だけ（差し込んだ行は %ArCallbacks を含まない）
-        assert_eq!(cb_census_tsv(&t), cb_census_tsv(ir));
+        assert_eq!(cb_census_tsv(&t), cb_census_tsv(&ir));
     }
 
     /// 生成 IR の関数ごとに数え、表に無いエントリは `UNCLASSIFIED` と出す。
     #[test]
     fn census_counts_calls_per_function() {
         let ir = "define internal i64 @f_impl(i64 %_h0) {\n\
-                  \x20 %_r1 = getelementptr inbounds %ArCallbacks, ptr %_r0, i32 0, i32 19\n\
-                  \x20 %_r3 = getelementptr inbounds %ArCallbacks, ptr %_r2, i32 0, i32 19\n\
+                  \x20 %_r1 = getelementptr inbounds %ArCallbacks, ptr %_r0, i32 0, i32 {SAVE}\n\
+                  \x20 %_r3 = getelementptr inbounds %ArCallbacks, ptr %_r2, i32 0, i32 {SAVE}\n\
                   }\n\
                   define dllexport i64 @g_tl(ptr %args, i32 %_n) {\n\
-                  \x20 %_fp = getelementptr inbounds %ArCallbacks, ptr %_cb, i32 0, i32 145\n\
-                  \x20 %_x = getelementptr inbounds %ArCallbacks, ptr %_cb, i32 0, i32 7\n\
-                  }\n";
-        let t = cb_census_tsv(ir);
+                  \x20 %_fp = getelementptr inbounds %ArCallbacks, ptr %_cb, i32 0, i32 {GIVE}\n\
+                  \x20 %_x = getelementptr inbounds %ArCallbacks, ptr %_cb, i32 0, i32 {UNKNOWN}\n\
+                  }\n"
+            .replace("{SAVE}", &CB_ARENA_SAVE.to_string())
+            .replace("{GIVE}", &CB_OBJ_GIVE_HANDLE.to_string())
+            .replace("{UNKNOWN}", "99999");
+        let t = cb_census_tsv(&ir);
         assert_eq!(
             t,
-            "f_impl\t19\tARENA_SAVE\tArena\t2\n\
-             g_tl\t7\t?\tUNCLASSIFIED\t1\n\
-             g_tl\t145\tOBJ_GIVE_HANDLE\tBridge\t1\n"
+            format!(
+                "f_impl\t{CB_ARENA_SAVE}\tARENA_SAVE\tArena\t2\n\
+                 g_tl\t{CB_OBJ_GIVE_HANDLE}\tOBJ_GIVE_HANDLE\tBridge\t1\n\
+                 g_tl\t99999\t?\tUNCLASSIFIED\t1\n"
+            )
         );
     }
 }

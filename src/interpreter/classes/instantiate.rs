@@ -324,7 +324,7 @@ impl Interpreter {
     }
 
     /// `class` のインスタンスを、コンパイル済みコードが [`Self::new_instance_data`] で作ってから数値の引数をポインタへ直接書いて
-    /// よいか（copy_alloc_speed_plan.md 7-11・field 83 の `ar_new_instance`）。よいのは、[`Self::instantiate_evaled`] が
+    /// よいか（copy_alloc_speed_plan.md 7-11・`new_instance` の `ar_new_instance`）。よいのは、[`Self::instantiate_evaled`] が
     /// `new_instance_data` の後で合成した `__init__` の直接格納だけを行うクラス（ふつうのクラスで、例外の階層でも C# の
     /// ブリッジでもない）で、その格納の順（フィールドの番号）が `slots`（生成コードが宣言から静的に求めた順）と同じとき。
     /// ⚠ 答えはクラスと `slots` だけで決まる（コールバックは箇所ごとのセルに覚えて 2 回目から引かない）。
@@ -356,7 +356,7 @@ impl Interpreter {
         inst
     }
 
-    /// コンパイル済みコードの生成（field 112・speed_plan.md 2-6）: ふつうのクラスを合成した `__init__` の直接格納で作れるなら作る。
+    /// コンパイル済みコードの生成（`construct_args`・speed_plan.md 2-6）: ふつうのクラスを合成した `__init__` の直接格納で作れるなら作る。
     /// 引数の配列を組み立てない（`take` が 1 つずつ取り出す。値の種類を先に見る `casts` は、`__cast__` が起きうるか）。作れないなら
     /// 何も取り出さずに `None`。
     /// `built` の bit i は、引数 i が生成の式の結果だと生成コードが知らせたもの（3-1 の ⅳ の ①・[`Self::store_auto_init`]）。
@@ -376,7 +376,7 @@ impl Interpreter {
         Some(self.store_auto_init(&plan.slots, &mut inst, take, built, 0).map(|()| Value::Instance(InstRef::new(inst))))
     }
 
-    /// コンパイル済みコードが合成した `__init__` の格納を自分で行うインスタンス（field 83 `ar_new_instance`・copy_alloc_speed_plan.md 7-11・
+    /// コンパイル済みコードが合成した `__init__` の格納を自分で行うインスタンス（`ar_new_instance`・copy_alloc_speed_plan.md 7-11・
     /// object_memory_plan.md 3-1 の ⅳ の ②）: [`Self::new_instance_data`] に加えて、スロットを持つクラスなら計画のスロットの可変のフラグを立てておく
     /// （生成コードはポインタへ値を書いて初期化のフラグを立てるが、可変のフラグはプレフィックスの前にあって書かない。`store_auto_init` がスロットごとに書くフラグと同じ）。
     /// ⚠ フラグは計画が8 バイトごとにまとめた bit（[`AutoInitPlan::mut_words`]）で書く（3-7。以前は計画のスロットを 1 つずつ書き、k5 の 3〜4% だった:
@@ -391,7 +391,7 @@ impl Interpreter {
         inst
     }
 
-    /// コンパイル済みコードの生成の残り（field 133 `ar_init_slots`・3-1 の ⅳ の ②）: [`Self::new_direct_instance`] で作ったインスタンス
+    /// コンパイル済みコードの生成の残り（`ar_init_slots`・3-1 の ⅳ の ②）: [`Self::new_direct_instance`] で作ったインスタンス
     /// `inst` に、生成コードがポインタへ書かなかった引数（`skip` の bit が 0 の引数）を、合成した `__init__` と同じ規則で格納する
     /// （[`Self::store_auto_init`]）。直接格納で作れないクラス・引数の数の違い・`__cast__` が起きうる引数（`casts`）があれば、何も取り出さず
     /// 何も書かずに `None`（呼ぶ側は今までの生成の経路へ回る）。`built` は [`Self::construct_direct`] と同じ。

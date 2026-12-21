@@ -246,7 +246,7 @@ fn match_exit(let n: int) -> str:
             return xs[0]
 ";
 
-/// フラグなしでは領域もコールバック（fields 140〜142）も出さない（生成 IR はフラグを入れる前と同じ・`compare_native_ir.ps1`）。
+/// フラグなしでは領域もコールバック（`obj_rc_slow`〜`handle_obj`）も出さない（生成 IR はフラグを入れる前と同じ・`compare_native_ir.ps1`）。
 #[test]
 fn no_owned_slots_without_the_test_flag() {
     // フラグなしの領域は、アリーナに積まずに作る生成（`CB_ALLOC_INSTANCE`）か、戻り値を持っているポインタで返す関数の呼び出し（`@f_own`）を

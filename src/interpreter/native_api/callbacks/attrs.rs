@@ -27,10 +27,10 @@ pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: 
     }
 }
 
-/// field 13。⚠ **`import[rs]` の中継コードが Arrow 側のコピーを更新する経路**（`set_attr_val`）。
+/// `set_attr`。⚠ **`import[rs]` の中継コードが Arrow 側のコピーを更新する経路**（`set_attr_val`）。
 /// 生成された `set_{field}` は Rust の値を書き換えた後でこれを呼ぶので、`attr_assign_evaled`
 /// （rs の setter へ振り分ける）にすると setter へ再入する。コンパイル済み Arrow コードの代入は
-/// `ar_assign_attr`（field 51・native_object_access_plan.md 1-4）。
+/// `ar_assign_attr_ic`（native_object_access_plan.md 1-4）。
 pub(super) extern "C" fn ar_set_attr(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64) {
     let Some(name) = native_str(name_ptr, name_len, "attribute name") else { return };
     let name = name.to_owned();
@@ -49,27 +49,7 @@ pub(super) extern "C" fn ar_set_attr(obj_h: i64, name_ptr: *const u8, name_len: 
     }
 }
 
-/// コンパイル済み Arrow コードの `obj.attr = v`（field 51・native_object_access_plan.md 1-4）。
-/// VM の `SetAttr` と同じ `attr_assign_evaled`。⚠ 以前は `set_attr_val` を通っていたので、
-/// `static mut` へのインスタンス経由の代入（`self.total = ..`）が「has no field」で落ちていた。
-pub(super) extern "C" fn ar_assign_attr(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64) {
-    let Some(name) = native_str(name_ptr, name_len, "attribute name") else { return };
-    let (has_err, obj, val, interp_ptr) = with_state(|s| {
-        let st = s.borrow();
-        (st.error.is_some(), st.clone_value(obj_h), st.clone_value(val_h), st.interp_ptr)
-    });
-    if has_err { return; }
-    if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for assign_attr".to_string()));
-        return;
-    }
-    let interp = unsafe { &mut *interp_ptr };
-    if let Err(e) = interp.attr_assign_evaled(obj, name, val) {
-        with_state(|s| s.borrow_mut().error.set(e));
-    }
-}
-
-/// `obj.attr = v`（IC 付き・field 61・native_object_access_plan.md 2-3）。VM の `SetAttr` と同じ `attr_assign_ic`。
+/// `obj.attr = v`（IC 付き・`assign_attr_ic`・native_object_access_plan.md 2-3）。VM の `SetAttr` と同じ `attr_assign_ic`。
 /// `cell` は生成コードの箇所ごとの書き込みの IC（読み出しとは別のセル）。`AtomicU64`（Relaxed）として読み書きし、
 /// 一時の `AttrCache` に写して渡し、埋まった値を書き戻す（`read_attr_ic` と同じ）。
 pub(super) extern "C" fn ar_assign_attr_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64, cell: *mut u64) {
@@ -77,7 +57,7 @@ pub(super) extern "C" fn ar_assign_attr_ic(obj_h: i64, name_ptr: *const u8, name
     assign_attr_ic_value(obj_h, name_ptr, name_len, val, cell);
 }
 
-/// field 113（speed_plan.md 2-6）: `val_h` が作りたての値を積んだばかりのスロット（生成コードのフラグ・12-1）。値をスロットから取り出すので、持ち手が
+/// `assign_attr_fresh`（speed_plan.md 2-6）: `val_h` が作りたての値を積んだばかりのスロット（生成コードのフラグ・12-1）。値をスロットから取り出すので、持ち手が
 /// 1 つになり、格納の前の複製が要らない（VM はスタックの値を渡し切る）。エラーが積まれていれば取り出さない（何もしない）。
 pub(super) extern "C" fn ar_assign_attr_fresh(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64, cell: *mut u64) {
     let val = with_state(|s| {
@@ -99,7 +79,7 @@ pub(super) extern "C" fn ar_assign_attr_fresh(obj_h: i64, name_ptr: *const u8, n
     }
 }
 
-/// `obj.attr = <int>`（IC 付き・field 65・4-2）。値はハンドルにせず `Value::Int` で渡す（中身は field 61 と同じ）。
+/// `obj.attr = <int>`（IC 付き・`assign_int_field_ic`・4-2）。値はハンドルにせず `Value::Int` で渡す（中身は `assign_attr_ic` と同じ）。
 pub(super) extern "C" fn ar_assign_int_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, v: i64, cell: *mut u64) {
     if assign_number_ic_hit(obj_h, name_ptr, name_len, Value::Int(v), cell) {
         return;
@@ -107,7 +87,7 @@ pub(super) extern "C" fn ar_assign_int_field_ic(obj_h: i64, name_ptr: *const u8,
     assign_attr_ic_value(obj_h, name_ptr, name_len, Value::Int(v), cell);
 }
 
-/// `obj.attr = <float>`（IC 付き・field 66・4-2）。
+/// `obj.attr = <float>`（IC 付き・`assign_float_field_ic`・4-2）。
 pub(super) extern "C" fn ar_assign_float_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, v: f64, cell: *mut u64) {
     if assign_number_ic_hit(obj_h, name_ptr, name_len, Value::Float(v), cell) {
         return;
@@ -123,7 +103,7 @@ pub(super) extern "C" fn ar_assign_float_field_ic(obj_h: i64, name_ptr: *const u
 /// - レシーバをアリーナから写さない（`Rc` の増減が無い）・インタープリタを取り出さない・一時の `AttrCache` を作らない
 /// - 格納の前の複製（`copy_for_store`）を呼ばない: 値は `int` / `float` で、複製しても同じ値
 /// ⚠ 以前は当たっても `attr_assign_ic` を通り、`b.mass = 2.0` が 1 回 42 ns かかっていた（読み出しは 12.5 ns・§0.7）。
-/// ⚠ 値がハンドルの書き込み（field 61）はここを通さない: 格納の前の複製にインタープリタが要る。
+/// ⚠ 値がハンドルの書き込み（`assign_attr_ic`）はここを通さない: 格納の前の複製にインタープリタが要る。
 pub(super) fn assign_number_ic_hit(obj_h: i64, name_ptr: *const u8, name_len: i32, val: Value, cell: *mut u64) -> bool {
     use std::sync::atomic::{AtomicU64, Ordering};
     debug_assert!(matches!(val, Value::Int(_) | Value::Float(_)));
@@ -164,8 +144,8 @@ pub(super) fn assign_number_ic_hit(obj_h: i64, name_ptr: *const u8, name_len: i3
     })
 }
 
-/// `a.b.c = v` を 1 回で行う（field 74・12-3・D-13）。途中の段は VM の `GetAttr` と同じ IC で読み（命中なら
-/// `ic_slot`、外れたら `get_attr_val(.., Some(cache))` がセルを埋める）、最後の段は fields 61 / 65 / 66 と同じ
+/// `a.b.c = v` を 1 回で行う（`assign_path_ic`・12-3・D-13）。途中の段は VM の `GetAttr` と同じ IC で読み（命中なら
+/// `ic_slot`、外れたら `get_attr_val(.., Some(cache))` がセルを埋める）、最後の段は `assign_attr_ic` / `assign_int_field_ic` / `assign_float_field_ic` と同じ
 /// `attr_assign_ic` で書く。途中の値はアリーナに積まない（積んで反復ごとに巻き戻していた分を省く）。
 /// 属性名はセルが空のときだけ検査する（`site_name`）。
 pub(super) extern "C" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_steps: i32, kind: i32, value: i64) {
@@ -247,7 +227,7 @@ pub(super) extern "C" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_ste
     }
 }
 
-/// fields 61 / 65 / 66 の本体（値の受け取り方だけが違う）。
+/// `assign_attr_ic` / `assign_int_field_ic` / `assign_float_field_ic` の本体（値の受け取り方だけが違う）。
 fn assign_attr_ic_value(obj_h: i64, name_ptr: *const u8, name_len: i32, val: Value, cell: *mut u64) {
     use std::sync::atomic::{AtomicU64, Ordering};
     let Some(name) = site_name(name_ptr, name_len, cell, "attribute name") else { return };
@@ -275,7 +255,7 @@ fn assign_attr_ic_value(obj_h: i64, name_ptr: *const u8, name_len: i32, val: Val
     }
 }
 
-/// `obj::Trait.attr`（field 52・1-4）。VM の `GetTraitAttr` と同じ `trait_access_evaled`。
+/// `obj::Trait.attr`（`get_trait_attr`・1-4）。VM の `GetTraitAttr` と同じ `trait_access_evaled`。
 pub(super) extern "C" fn ar_get_trait_attr(
     obj_h: i64,
     trait_ptr: *const u8,
@@ -304,7 +284,7 @@ pub(super) extern "C" fn ar_get_trait_attr(
     }
 }
 
-/// `obj::Trait.attr = v`（field 53・1-4）。VM の `SetTraitAttr` と同じ `trait_assign_evaled`。
+/// `obj::Trait.attr = v`（`assign_trait_attr`・1-4）。VM の `SetTraitAttr` と同じ `trait_assign_evaled`。
 pub(super) extern "C" fn ar_assign_trait_attr(
     obj_h: i64,
     trait_ptr: *const u8,
@@ -334,7 +314,7 @@ pub(super) extern "C" fn ar_subscript(obj_h: i64, key_h: i64) -> i64 {
     subscript_with(obj_h, NativeKey::Handle(key_h))
 }
 
-/// field 107（speed_plan.md 2-15）: ボックスを作らないキーの添字（生の整数・定数の文字列）。
+/// `subscript_key`（speed_plan.md 2-15）: ボックスを作らないキーの添字（生の整数・定数の文字列）。
 pub(super) extern "C" fn ar_subscript_key(obj_h: i64, key_kind: i32, a: i64, b: i64) -> i64 {
     match NativeKey::of(key_kind, a, b) {
         Some(key) => subscript_with(obj_h, key),
@@ -342,7 +322,7 @@ pub(super) extern "C" fn ar_subscript_key(obj_h: i64, key_kind: i32, a: i64, b: 
     }
 }
 
-/// field 108（speed_plan.md 2-15）: ボックスを作らないキーの `in`。借りたまま決まらない形は `apply_binop_dyn`（`ar_cond_binop` と同じ）。
+/// `contains_key`（speed_plan.md 2-15）: ボックスを作らないキーの `in`。借りたまま決まらない形は `apply_binop_dyn`（`ar_cond_binop` と同じ）。
 pub(super) extern "C" fn ar_contains_key(obj_h: i64, key_kind: i32, a: i64, b: i64) -> i32 {
     let Some(key) = NativeKey::of(key_kind, a, b) else { return 0 };
     let fast = with_state(|s| {
@@ -370,7 +350,7 @@ pub(super) extern "C" fn ar_contains_key(obj_h: i64, key_kind: i32, a: i64, b: i
     }
 }
 
-/// 生成コードが渡すキー（field 107・108）。
+/// 生成コードが渡すキー（`subscript_key`・`contains_key`）。
 #[derive(Clone, Copy)]
 enum NativeKey {
     Int(i64),
@@ -427,7 +407,7 @@ fn real_value(st: &NativeCallState, h: i64) -> Option<&Value> {
     st.arena.get(h as usize)
 }
 
-/// field 114（speed_plan.md 2-7）: `obj[key] = v`。数・文字列を今ある要素に差し替えるのは借りたまま、ほかは VM の `SetIndex` と同じ入口
+/// `set_item`（speed_plan.md 2-7）: `obj[key] = v`。数・文字列を今ある要素に差し替えるのは借りたまま、ほかは VM の `SetIndex` と同じ入口
 /// （`set_item_fast` → `eval_setitem`: 格納の複製・新しいキー・範囲外・`__setitem__`・CPython のオブジェクト）。
 pub(super) extern "C" fn ar_set_item(obj_h: i64, key_kind: i32, a: i64, b: i64, val_kind: i32, v: i64) {
     let Some(key) = NativeKey::of(key_kind, a, b) else { return };
@@ -487,7 +467,7 @@ fn set_item_slow(obj_h: i64, key: NativeKey, value: Option<Value>, v: i64, fresh
     }
 }
 
-/// field 115（speed_plan.md 2-7）: `xs[i] op= <数>` が読んで書く、数の要素のポインタ（[`num_item_ptr`]）。エラーが積まれていれば空。
+/// `elem_num_ptr`（speed_plan.md 2-7）: `xs[i] op= <数>` が読んで書く、数の要素のポインタ（[`num_item_ptr`]）。エラーが積まれていれば空。
 pub(super) extern "C" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i64, kind: i32) -> *mut u64 {
     let Some(key) = NativeKey::of(key_kind, a, b) else { return std::ptr::null_mut() };
     with_state(|s| {
@@ -500,7 +480,7 @@ pub(super) extern "C" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i
     .unwrap_or(std::ptr::null_mut())
 }
 
-/// field 118（speed_plan.md 2-21）: 切り出し。組み込みの値で境界が整数か省略なら、スライスの値を作らない。
+/// `subscript_slice`（speed_plan.md 2-21）: 切り出し。組み込みの値で境界が整数か省略なら、スライスの値を作らない。
 pub(super) extern "C" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64) -> i64 {
     // 状態を 1 回だけ借りてその場で積む（speed_plan.md 2-33）。リストは結果のボックスをスロットへ直接書く（[`push_with`]）
     let fast = with_state(|st| {
@@ -531,7 +511,7 @@ pub(super) extern "C" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i
     }
 }
 
-/// field 119（speed_plan.md 2-21）: スライスへの代入（VM の `SetIndex` と同じ `eval_setitem`）。
+/// `set_slice`（speed_plan.md 2-21）: スライスへの代入（VM の `SetIndex` と同じ `eval_setitem`）。
 pub(super) extern "C" fn ar_set_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64, v: i64) {
     let value = with_state(|st| st.borrow().clone_value(v));
     let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s]) else { return };
@@ -651,7 +631,7 @@ fn subscript_slow(obj_h: i64, key: NativeKey) -> Option<Value> {
     }
 }
 
-/// field 91（speed_plan.md 2-10）: 要素が数と分かっている添字。ボックスを作らずに数を返す。
+/// `subscript_num`（speed_plan.md 2-10）: 要素が数と分かっている添字。ボックスを作らずに数を返す。
 ///
 /// リストと生の `int` の添字は、その場で要素を見る（範囲の中・種類どおりのときだけ）。ほかは今までの添字
 /// （`eval_subscript`・範囲外やキーなしのエラー・`__getitem__`）を呼び、結果の型を確かめて取り出す。
@@ -692,7 +672,7 @@ fn num_item(st: &NativeCallState, obj_h: i64, key: NativeKey, kind: i32) -> Opti
     item_fast(real_value(st, obj_h)?, key.as_ref(st)?, |v| num_bits(v, kind))?
 }
 
-/// field 106（speed_plan.md 2-15）: [`ar_subscript_num`] の、定数の文字列のキー（`d["name"]`）の版。キーの文字列を作らない。
+/// `subscript_lit_num`（speed_plan.md 2-15）: [`ar_subscript_num`] の、定数の文字列のキー（`d["name"]`）の版。キーの文字列を作らない。
 pub(super) extern "C" fn ar_subscript_lit_num(obj_h: i64, ptr: *const u8, len: i32, kind: i32) -> i64 {
     let key = NativeKey::Lit(lit_key(ptr, len as usize));
     let fast = with_state(|s| {
@@ -743,8 +723,8 @@ fn global_name<'a>(ptr: *const u8, len: i32) -> &'a str {
     unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len as usize)) }
 }
 
-/// field 98（speed_plan.md 2-14）: モジュールの大域を読む（箇所のセルにスロットの番号を覚える）。
-/// ⚠ field 15（[`ar_get_global`]）は名前を `String` に写し、スコープの鎖を名前で引く。コンパイル済みのコードは自分のモジュールの
+/// `get_global_ic`（speed_plan.md 2-14）: モジュールの大域を読む（箇所のセルにスロットの番号を覚える）。
+/// ⚠ [`ar_get_global`] は名前を `String` に写し、スコープの鎖を名前で引く。コンパイル済みのコードは自分のモジュールの
 ///   大域で走る（`enter_native_globals`）ので、読むのは大域（`scopes[0]`）だけでよい（VM の `LoadGlobal` と同じ）。
 pub(super) extern "C" fn ar_get_global_ic(cell: *mut u64, name_ptr: *const u8, name_len: i32) -> i64 {
     let (has_err, interp_ptr) = with_state(|s| {
@@ -771,7 +751,7 @@ pub(super) extern "C" fn ar_get_global_ic(cell: *mut u64, name_ptr: *const u8, n
     }
 }
 
-/// field 99（speed_plan.md 2-14）: 静的な型が数の大域を、ボックスを作らずに読む。
+/// `get_global_num`（speed_plan.md 2-14）: 静的な型が数の大域を、ボックスを作らずに読む。
 pub(super) extern "C" fn ar_get_global_num(cell: *mut u64, name_ptr: *const u8, name_len: i32, kind: i32) -> i64 {
     let (has_err, interp_ptr) = with_state(|s| {
         let st = s.borrow();

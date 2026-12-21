@@ -15,25 +15,13 @@ fn collection_conversions() {
     assert!(o.contains("Some(_o) => cb_make_int(_o)") && o.contains("None => TL_NONE"), "{o}");
 }
 
-/// 中継 DLL の `ArCallbacks` のコピーは、本物（`native_api/mod.rs`）と同じ位置にエントリを置く。`[usize; N]` は N エントリ。
+/// 中継のソースは表の宣言（`relay_source`）を 1 つだけ持ち、公開の入口は値の本体（`_value`）を呼んで状態を返す（object_memory_plan.md 4-3 の ⅱ）。
 #[test]
-fn callback_mirror_keeps_the_positions() {
-    let body = ABI_HEADER.split("struct ArCallbacks {").nth(1).and_then(|b| b.split("
-}").next()).expect("struct");
-    let mut slot = 0usize;
-    let mut at = std::collections::HashMap::new();
-    for line in body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")) {
-        let (name, ty) = line.split_once(':').expect("field");
-        at.insert(name.trim().to_string(), slot);
-        slot += match ty.trim().strip_prefix("[usize;").and_then(|n| n.trim().strip_suffix("],")) {
-            Some(n) => n.trim().parse::<usize>().expect("count"),
-            None => 1,
-        };
-    }
-    assert_eq!(at["to_bool"], 38);
-    assert_eq!(at["pending_error"], 39);
-    assert_eq!(at["make_bytes"], 40);
-    assert_eq!(at["protocol_arg"], 44);
-    assert_eq!(at["protocol_ret"], 46);
-    assert_eq!(at["bytes_buf_arg"], 49);
+fn the_exported_entries_return_a_status() {
+    let sig = RsFnSig { name: "add".into(), params: vec![], return_type: Some("i64".into()), digest_type: None };
+    let src = lib_rs(&[sig], &[], "some_crate");
+    assert_eq!(src.matches("struct ArRelay {").count(), 1, "{src}");
+    assert!(src.contains("pub unsafe extern \"C\" fn add_tl(args: *const i64, n: i32, out: *mut i64) -> i32 { _finish(add_tl_value(args, n), out) }"), "{src}");
+    assert!(src.contains("unsafe fn add_tl_value(args: *const i64, _n: i32) -> i64 {"), "{src}");
+    assert!(!src.contains("ArCallbacks"), "{src}");
 }

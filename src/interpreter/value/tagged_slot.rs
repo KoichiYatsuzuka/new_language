@@ -39,7 +39,9 @@ pub(crate) mod tag {
     pub const GENERATOR: u64 = 17;
 }
 
-// 中身に置く参照は、どれもブロックのポインタ 1 つ（ビットのまま置く・読む）
+// 中身に置く参照は、どれもブロックのポインタ 1 つ（ビットのまま置く・読む）。照らすのは 64 bit のときだけ（VS Code 拡張の wasm は 32 bit で、
+// コンパイル済みコードを持たず、このスロットを使わない）
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     use std::mem::size_of;
     assert!(size_of::<SetRef>() == 8 && size_of::<ShRc<TupleData>>() == 8 && size_of::<ShRc<SetData>>() == 8);
@@ -201,7 +203,7 @@ impl Drop for TaggedRun {
 }
 
 /// タグ `tag` と中身 `body`（スロットから読み出した 16 バイト・スロットにはもう別の値を置いた）の値を捨てる（生成コードがタグ付きのスロットへ数などを
-/// 書いた後、前の値がポインタかボックスだったとき・実行時の表のエントリ 23・object_memory_plan.md 3-21 の ⅷ）。
+/// 書いた後、前の値がポインタかボックスだったとき・実行時の表の `drop_tagged`・object_memory_plan.md 3-21 の ⅷ）。
 ///
 /// # Safety
 /// `tag` と `body` は初期化済みのタグ付きのスロットから読み出した 16 バイトで、その値の参照（スロットが持っていたもの）はこの呼び出しへ移っていること

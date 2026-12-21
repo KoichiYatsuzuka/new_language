@@ -5,7 +5,7 @@
 // - `return e` は `e` を呼ぶ側の領域 `%_rs` へ書き（`str_locals.rs` の `emit_str_into`・前の値は手放す）、フラグ [`STR_WRITTEN`] を返す
 // - エラーで抜ける経路は今までどおりハンドル（`TL_EXCEPTION`）を返し、領域は書かない（前の値のまま）
 // - `@f_impl`（インタープリター・フラグの無い呼び出し）と `@f_pre`（ポインタで受け取る仮引数を持つとき）は、一時領域へ書かせてから
-//   field 154 `str_slot_give` でアリーナへ移したハンドルを返す包み（[`str_settle_wrapper`]）
+//   `str_slot_give` でアリーナへ移したハンドルを返す包み（[`str_settle_wrapper`]）
 // 呼ぶ側（[`GenCtx::emit_str_call_into`]）: ポインタで持つ `str` のローカルの束縛・束縛し直しの値がこの関数の呼び出しそのものなら、`@f_str` に
 // ローカルの領域のポインタを渡す（アリーナに積まない）。`return g(..)` も同じで、呼ぶ側の領域をそのまま渡す。
 //
@@ -206,7 +206,7 @@ impl GenCtx<'_> {
         true
     }
 
-    /// ハンドル `h` の文字列を領域へ書く（field 150 に部分 1 つ・文字列でなければ `TypeError`・エラーが積まれていれば何もしない）。
+    /// ハンドル `h` の文字列を領域へ書く（`str_concat_into_h` に部分 1 つ・文字列でなければ `TypeError`・エラーが積まれていれば何もしない）。
     pub(super) fn emit_handle_into_slot(&mut self, slot: &str, h: &str) {
         let arr = format!("%_text{}", self.reg);
         self.reg += 1;

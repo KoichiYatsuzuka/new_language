@@ -839,16 +839,6 @@ impl Interpreter {
             })
         };
 
-        // private / protected のメンバーを持つ最初のクラスなら、コンパイル済みコードが文脈の切り替えを省くのをやめる
-        // （copy_alloc_speed_plan.md 7-3）。⚠ 省いた呼び出しの途中で立つと、その呼び出しの残りが違う文脈で走る。
-        // クラスはモジュールの最上位にしか書けない（10-16）ので起きないはずだが、起きたら黙って続けずに止める。
-        if crate::interpreter::value::note_class_access(field_access.is_empty(), method_access.is_empty())
-            && crate::interpreter::native_api::native_call_active()
-        {
-            return Err(format!(
-                "RuntimeError: class '{name}' with private / protected members was defined during a call into compiled code"
-            ));
-        }
         // `__copy__` を持つクラスなら、コンパイル済みコードが値を見ずに複製を省くのをやめる（7-7）
         crate::interpreter::value::note_class_copy_hook(methods.contains_key("__copy__"));
         let mut class_value = crate::interpreter::ClassValue {

@@ -328,8 +328,8 @@ All values crossing the ABI boundary are `i64` handles into a thread-local `VALU
 | `-2` (`TL_EXCEPTION`) | returned after a raise; exceptions are detected from the native-call state (`take_error_or_raise` / `CB_EXC_PENDING`), not from this value (known_bugs.md #28) |
 | `>= 3` | index into `VALUE_ARENA` |
 
-`ArCallbacks` is a `#[repr(C)]` struct of function pointers covering `make_int`, `make_str`, `call_fn`, `get_attr`, `set_attr`, `binop`, `iter_from`, `iter_next`, `raise_exc`, etc.
-The struct pointer is passed to each native DLL via `ar_init(cb)`.
+`ArCallbacks` (needs the interpreter) and `ArRuntime` (does not) are `#[repr(C)]` structs of function pointers that a compiled module's DLL
+receives via `ar_init` / `ar_init_runtime`. The relay DLLs of cpp / rs imports receive `ArRelay` (`callbacks/relay.rs`) via `ar_init_relay`.
 `CURRENT_INTERP` is a thread-local `*mut Interpreter` set before calling into native code.
 
 For the typed-ABI pointer-argument extension used by `import[cpp-dll]`/`import[cpp-lib]` (`resolve_typed_ptr_arg`, zero-copy vs. shadow-conversion, write-back), see the `c-abi-interop` skill.

@@ -5,7 +5,7 @@
 //   （先頭のバイトから 1〜4 バイト）。ループ変数 `c` は文字の見るだけの値（ポインタ・長さの領域）で、文字列を作らない。今までは入口で全部の
 //   文字を文字列にしてアリーナへ積んでいた（`CB_ITER_BEGIN`）。領域はループを抜けると手放す（抜ける経路は 3-9 の後始末）
 // - `c == "x"` / `c != "x"`（リテラルとの比べ）: `@_ar_bytes_eq`（`coll_inline.rs`）で中身を比べる。ポインタで持つ `str` のローカルも同じ
-// - `len(c)` は 1（Python の文字列を回ると 1 文字の文字列）・`int(c)` は field 152 `int_of_text`（VM の `int(<str>)` と同じ規則）
+// - `len(c)` は 1（Python の文字列を回ると 1 文字の文字列）・`int(c)` は `int_of_text`（VM の `int(<str>)` と同じ規則）
 // - 連結の葉の `c`: 部分の種類 1（ポインタ・長さ）
 // - ほかの形で読む所（安全網）: `CB_MAKE_STR` で文字列を作ってハンドルにする
 // ループの形にするのは、本体での `c` の現れ方が全部上の形のときだけ（[`GenCtx::str_view_loop_ok`]・ほかの形が多いと反復ごとに文字列を作る）。
@@ -116,7 +116,7 @@ impl GenCtx<'_> {
     }
 
     /// `s[i] == lit` / `!=`（`v` は `s[i]`・`s` はポインタで持つ `str` のローカル）: 先頭から添字の文字までが ASCII で範囲の内なら、その 1 バイトと
-    /// リテラルを比べる（文字列を作らない・`@_ar_text_char_at`）。外れたら（負の添字・ASCII でない・範囲の外）field 159 で 1 文字のハンドルを
+    /// リテラルを比べる（文字列を作らない・`@_ar_text_char_at`）。外れたら（負の添字・ASCII でない・範囲の外）`str_char_at` で 1 文字のハンドルを
     /// 作って今までの比べ（範囲の外の `IndexError` も今までどおり）。
     fn gen_char_index_eq_lit(&mut self, op: &BinOp, v: &Expr, lit: &crate::shared_text::SharedText) -> (String, Ty) {
         let (object, index) = self.str_index_of(v).expect("checked by the caller");
@@ -165,7 +165,7 @@ impl GenCtx<'_> {
         ident_name(e).is_some_and(|n| self.char_views.contains_key(n)) || self.str_slot_of(e).is_some()
     }
 
-    /// `int(a)`（`a` は [`Self::text_view_of`] の値）なら `@_ar_int_of_text` で数にする（読めなければ実行時の表のエントリ 11 がエラーにする・3-22 の ⅲ）。
+    /// `int(a)`（`a` は [`Self::text_view_of`] の値）なら `@_ar_int_of_text` で数にする（読めなければ実行時の表の `int_of_text` がエラーにする・3-22 の ⅲ）。
     pub(super) fn gen_int_of_text(&mut self, a: &Expr) -> Option<String> {
         if !self.is_text_view(a) {
             return None;
@@ -432,11 +432,11 @@ impl GenCtx<'_> {
         ok
     }
 
-    /// `for target in <list[str]>` を、ループ変数を借りた `str` の領域で回る（3-21 の ⅳ）。入口（field 92 / 136 の種類
+    /// `for target in <list[str]>` を、ループ変数を借りた `str` の領域で回る（3-21 の ⅳ）。入口（`iter_begin_num` / `iter_begin_num_at` の種類
     /// [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)）が要素の文字列の参照を足してボックスのポインタを並べ（アリーナに積まない）、
     /// 反復ごとに次のボックスのポインタを領域へ写す（参照カウントは足さない・並びはループを抜けて `drop_iter_scope` が捨てるまで要素を生かす）。
     /// 領域はポインタで受け取る `str` の仮引数と同じく [`GenCtx::str_slots`] に載せるので、`len(x)`・リテラルとの比べ・`int(x)`・連結の葉は
-    /// 中身を読み、ほかの所（安全網）は field 151 でハンドルにする。`ih` は反復対象のハンドル、`slot_addr` はスロットのポインタで入るときのスロット。
+    /// 中身を読み、ほかの所（安全網）は `str_slot_handle` でハンドルにする。`ih` は反復対象のハンドル、`slot_addr` はスロットのポインタで入るときのスロット。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_str_elem_loop(
         &mut self,

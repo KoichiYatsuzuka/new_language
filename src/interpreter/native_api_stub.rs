@@ -82,7 +82,3 @@ pub fn try_dispatch_native_method_evaled(
     None
 }
 
-/// `native_api::native_call_active` と同じ。評価コアではコンパイル済みコードを呼ばないので常に `false`。
-pub fn native_call_active() -> bool {
-    false
-}

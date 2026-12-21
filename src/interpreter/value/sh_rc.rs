@@ -236,6 +236,8 @@ pub struct BytesData {
 pub(crate) const BYTES_PTR_OFFSET: usize = 16 + std::mem::offset_of!(BytesData, ptr);
 #[allow(dead_code)]
 pub(crate) const BYTES_LEN_OFFSET: usize = 16 + std::mem::offset_of!(BytesData, len);
+// 生成コードが読むのは 64 bit のときだけ（VS Code 拡張の wasm は 32 bit で、コンパイル済みコードを持たない）
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(BYTES_PTR_OFFSET == 16 && BYTES_LEN_OFFSET == 24);
 
 // SAFETY: 中身は作った後に変えないバイト列で、`BytesData` だけが持つ（`Box<[u8]>` と同じ）

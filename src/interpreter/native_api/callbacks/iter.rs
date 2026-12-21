@@ -74,9 +74,9 @@ fn push_iter(entry: NativeIter) -> i64 {
 /// [`ar_iter_begin`] がアリーナを伸ばすとき、要素の分に足すスロットの数（ループの本体が 1 回に積む一時値の分）。
 const RUN_SLACK: usize = 1024;
 
-/// field 87（copy_alloc_speed_plan.md 7-20）: `for` の入口。[`ar_iter_from`] と同じくイテレータのハンドルを返し、写す型なら
+/// `iter_begin`（copy_alloc_speed_plan.md 7-20）: `for` の入口。[`ar_iter_from`] と同じくイテレータのハンドルを返し、写す型なら
 /// 要素を**全部アリーナへ積んで**、そのハンドルの配列のポインタを `out[0]`・個数を `out[1]` へ書く。生成コードは反復ごとに並びを
-/// 読むだけで、要素を取るコールバックを呼ばない。写さない型は `out[1] = -1`（field 84 で 1 つずつ）。
+/// 読むだけで、要素を取るコールバックを呼ばない。写さない型は `out[1] = -1`（`iter_next_at` で 1 つずつ）。
 /// 失敗したら `TL_NONE`（エラーは積んである）と 0 個の配列（生成コードのループは 1 回もしない）。
 /// - 要素は `iter_from` のコピーと同じ値（リストの要素の参照を 1 つずつ足す）で、ハンドルは `push_value` と同じ（`None`・
 ///   真偽値・小さい整数は決まったハンドル）。積み方は [`push_run`]（7-21）。⚠ 積んだスロットはループの保存点より下にある
@@ -98,9 +98,9 @@ pub(super) extern "C" fn ar_iter_begin(obj_h: i64, out: *mut i64) -> i64 {
     iter_begin_of(obj, out)
 }
 
-/// field 139（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` はスロットを持つクラスの `list` のスロット・数の配列でない）の入口。
-/// `slot` が空でなければスロットのポインタで、リストをアリーナに積まずに入る（要素の積み方は field 87 と同じ）。空なら `obj_h`（今までの読み出しで
-/// 得た `<obj>.<f>` のハンドル）で field 87 と同じ。
+/// `iter_begin_at`（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` はスロットを持つクラスの `list` のスロット・数の配列でない）の入口。
+/// `slot` が空でなければスロットのポインタで、リストをアリーナに積まずに入る（要素の積み方は `iter_begin` と同じ）。空なら `obj_h`（今までの読み出しで
+/// 得た `<obj>.<f>` のハンドル）で `iter_begin` と同じ。
 pub(super) extern "C" fn ar_iter_begin_at(slot: *const u8, obj_h: i64, out: *mut i64) -> i64 {
     if slot.is_null() {
         return ar_iter_begin(obj_h, out);
@@ -152,7 +152,7 @@ fn iter_begin_of(obj: Value, out: &mut [i64]) -> i64 {
     push_iter(NativeIter::Run(hs))
 }
 
-/// field 92（speed_plan.md 2-10）: `for x in <list[int] / list[float]>` の入口。要素の数を全部並べ、ポインタを `out[0]`・個数を
+/// `iter_begin_num`（speed_plan.md 2-10）: `for x in <list[int] / list[float]>` の入口。要素の数を全部並べ、ポインタを `out[0]`・個数を
 /// `out[1]` へ書く。[`ar_iter_begin`] と同じく、並びは表の `NativeIter::Run` が持ち、`iter_drop` まで動かない。アリーナには
 /// 何も積まない（数なので、ハンドルも参照カウントも要らない）。
 /// 要素の型が違う・リストでない（静的な型が外れている値）なら `TypeError` を積み、0 個の配列（ループは 1 回もしない）。
@@ -227,9 +227,9 @@ fn text_run_of(l: &crate::interpreter::value::ListData, out: &mut [i64]) -> i64 
     push_iter(NativeIter::Texts(texts))
 }
 
-/// field 136（object_memory_plan.md 3-1 の ⅴ の ①）: `for x in <obj>.<f>`（`f` はスロットを持つクラスの `list[int]` / `list[float]` のスロット）の入口。
-/// `slot` が空でなければスロットのポインタで、リストをアリーナに積まずに読む（並べ方は field 92 と同じ）。空なら `obj_h`（今までの読み出しで
-/// 得た `<obj>.<f>` のハンドル）で field 92 と同じ。
+/// `iter_begin_num_at`（object_memory_plan.md 3-1 の ⅴ の ①）: `for x in <obj>.<f>`（`f` はスロットを持つクラスの `list[int]` / `list[float]` のスロット）の入口。
+/// `slot` が空でなければスロットのポインタで、リストをアリーナに積まずに読む（並べ方は `iter_begin_num` と同じ）。空なら `obj_h`（今までの読み出しで
+/// 得た `<obj>.<f>` のハンドル）で `iter_begin_num` と同じ。
 pub(super) extern "C" fn ar_iter_begin_num_at(slot: *const u8, obj_h: i64, kind: i32, out: *mut i64) -> i64 {
     if slot.is_null() {
         return ar_iter_begin_num(obj_h, kind, out);
@@ -246,7 +246,7 @@ pub(super) extern "C" fn ar_iter_begin_num_at(slot: *const u8, obj_h: i64, kind:
     num_run_of(l, kind, out)
 }
 
-/// field 117（speed_plan.md 2-20）: `for k, v in d.items()` の入口。キーと値を交互に並べる（VM の `d.items()` と同じく、入口の写し。組は
+/// `iter_begin_items`（speed_plan.md 2-20）: `for k, v in d.items()` の入口。キーと値を交互に並べる（VM の `d.items()` と同じく、入口の写し。組は
 /// 作らない）。種類 1 / 2 の値は数のまま、ほかは積んでハンドルにする。辞書でない・数の種類が違う（静的な型が外れている値）なら
 /// `TypeError` を積み、0 個の配列。
 pub(super) extern "C" fn ar_iter_begin_items(obj_h: i64, key_kind: i32, val_kind: i32, out: *mut i64) -> i64 {
@@ -294,7 +294,7 @@ pub(super) extern "C" fn ar_iter_begin_items(obj_h: i64, key_kind: i32, val_kind
     push_iter(NativeIter::Run(run))
 }
 
-/// field 116（speed_plan.md 2-20）: タプルの分解。VM の `let_tuple_values` / `unpack_tuple` と同じ検査・同じ文言・同じ束縛（`let` は共有して
+/// `unpack`（speed_plan.md 2-20）: タプルの分解。VM の `let_tuple_values` / `unpack_tuple` と同じ検査・同じ文言・同じ束縛（`let` は共有して
 /// `__freeze__`・`mut` は格納の複製・`for` の変数は共有で Python のオブジェクトを受けない）。
 pub(super) extern "C" fn ar_unpack(h: i64, spec: *const u8, n: i32, names: *const u8, names_len: i32, out: *mut i64) -> i32 {
     // SAFETY: 生成コードは `n + 1` 字の定数と、`n` 個の `i64` の領域を渡す
@@ -460,7 +460,7 @@ fn write_clone(v: &Value, slot: &mut std::mem::MaybeUninit<Value>) {
     }
 }
 
-/// `for` のループを抜けたときにイテレータを捨てる（field 71・11-1・D-12）。表を `iter_h` の位置まで縮めるので、
+/// `for` のループを抜けたときにイテレータを捨てる（`iter_drop`・11-1・D-12）。表を `iter_h` の位置まで縮めるので、
 /// このループの中で作り、`return` などで捨て損ねたイテレータも一緒に捨てる（ループは入れ子なので、後ろにあるのは
 /// 内側のものだけ）。
 /// ⚠ 表に無いハンドルは黙って無視しない。`ar_iter_from` が失敗した（`TL_NONE` を返した）ときは、エラーが既に
@@ -482,7 +482,7 @@ pub(super) extern "C" fn ar_iter_next(iter_h: i64) -> i64 {
     iter_next_impl(iter_h, None)
 }
 
-/// field 84（copy_alloc_speed_plan.md 7-15）: アリーナを保存点 `save`（0 以上のとき）まで巻き戻してから次の要素。
+/// `iter_next_at`（copy_alloc_speed_plan.md 7-15）: アリーナを保存点 `save`（0 以上のとき）まで巻き戻してから次の要素。
 /// 反復の終わりに残す値が無いループの巻き戻しを、次の反復の頭のこの呼び出しにまとめる。
 pub(super) extern "C" fn ar_iter_next_at(iter_h: i64, save: i64) -> i64 {
     iter_next_impl(iter_h, usize::try_from(save).ok())

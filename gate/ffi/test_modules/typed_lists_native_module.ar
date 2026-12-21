@@ -1,7 +1,7 @@
 # typed_lists_native_module.ar — typed_lists_native.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅲ の ②）
 #
 # 生成コードが作る `list`（型の付いた空の `[]`・リテラル・内包）も、型検査が書いた配列の種類（`f64` / `i64` / インスタンスのポインタ）で
-# 作る（field 131 `make_seq_of`）。配列の種類は値の意味を変えないので、VM で作った `list` と同じ値になり、VM の側で読み書き・
+# 作る（`make_seq_of`）。配列の種類は値の意味を変えないので、VM で作った `list` と同じ値になり、VM の側で読み書き・
 # 広い型の写しへ入れても同じになること。
 
 class P:

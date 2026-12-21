@@ -242,7 +242,7 @@ impl<'a> GenCtx<'a> {
         ok
     }
 
-    /// `for target in <list[Any]>` を、ループ変数をタグ付きの 16 バイトの借りた領域で回る（3-27 の ⅳ）。入口（field 92 / 136 の種類
+    /// `for target in <list[Any]>` を、ループ変数をタグ付きの 16 バイトの借りた領域で回る（3-27 の ⅳ）。入口（`iter_begin_num` / `iter_begin_num_at` の種類
     /// [`ITER_KIND_TAGGED`](crate::interpreter::value::ITER_KIND_TAGGED)）が要素の参照を足してタグと中身を並べ（アリーナに積まない）、反復ごとに
     /// 次の 16 バイトを領域へ写す（参照は足さない・並びはループを抜けて `drop_iter_scope` が捨てるまで要素を生かす）。`mut` でないループ変数は
     /// Python のオブジェクトを受けないので、ボックス入り（`BOXED`）の要素だけハンドルにして今までどおり確かめる（`CB_UNPACK` の `S`）。

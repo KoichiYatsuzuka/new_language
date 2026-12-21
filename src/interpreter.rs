@@ -110,6 +110,9 @@ mod native_api;
 #[cfg(not(feature = "native"))]
 #[path = "interpreter/native_api_stub.rs"]
 mod native_api;
+// 生成コードの番号の一覧（`llvm_codegen/cb_entries.rs`）が並びを照らす表の型と、中継 DLL のソースの部品（object_memory_plan.md 4-3 の ⅱ）
+#[cfg(feature = "native")]
+pub(crate) use native_api::{relay_entry, relay_source, ArCallbacks, ArRelay, ArRuntime};
 // ⚠ `pub(crate)`: `vm::op` のテストが `primitive_ann_matches`（実行時の唯一の型表・
 //    タスク 6.1）を引いて `TypeTag` とのずれを検査する。
 #[path = "interpreter/ops/mod.rs"]

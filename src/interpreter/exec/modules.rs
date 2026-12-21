@@ -707,6 +707,41 @@ impl Interpreter {
         Some(TypedSig { params: ptys, ret })
     }
 
+    /// ネイティブの DLL に、呼び返しに使う関数の表を渡す（object_memory_plan.md 4-3 の ⅱ）。クラスを登録する前に呼ぶ（失敗した DLL は閉じるので、型記述子を残さない）。
+    ///
+    /// - C / C++ / Rust のライブラリの中継 DLL は `ar_init_relay` を持ち、中継の表（`ArRelay`）だけを受け取る。`ar_init_cpp`（ヘッダの隣の DLL を
+    ///   読み込む・`import[cpp-dll]` だけが持つ）があれば続けて呼ぶ
+    /// - コンパイル済みモジュールは `ar_init`（インタープリターの表）と `ar_init_runtime`（実行時の表）の両方を持つ
+    ///
+    /// どちらでもない DLL はエラー（以前は黙って読み込み、最初の呼び出しで落ちた）。
+    ///
+    /// 例: `Self::init_native_lib(&lib, lib_path)?`
+    // ⚠ FFI 専用。`native` 限定（評価コア切り出し #2）。
+    #[cfg(feature = "native")]
+    fn init_native_lib(lib: &libloading::Library, lib_path: &std::path::Path) -> Result<(), String> {
+        use crate::interpreter::native_api::{get_callbacks, get_relay, get_runtime};
+        use crate::interpreter::{ArCallbacks, ArRelay, ArRuntime};
+        // SAFETY: どの初期化の関数も今の exe が書いたソース・IR から作られ、表のポインタを大域に置く（と、表から値を写す）だけ。表はプロセスの
+        // 終わりまで動かない静的な値
+        unsafe {
+            if let Ok(init) = lib.get::<unsafe extern "C" fn(*const ArRelay)>(b"ar_init_relay\0") {
+                init(get_relay());
+                if let Ok(load_dll) = lib.get::<unsafe extern "C" fn()>(b"ar_init_cpp\0") {
+                    load_dll();
+                }
+                return Ok(());
+            }
+            let init = lib.get::<unsafe extern "C" fn(*const ArCallbacks)>(b"ar_init\0");
+            let init_runtime = lib.get::<unsafe extern "C" fn(*const ArRuntime)>(b"ar_init_runtime\0");
+            let (Ok(init), Ok(init_runtime)) = (init, init_runtime) else {
+                return Err(format!("the native library '{}' has no initialisation function of this arrow", lib_path.display()));
+            };
+            init(get_callbacks());
+            init_runtime(get_runtime());
+        }
+        Ok(())
+    }
+
     /// ネイティブ共有ライブラリをロードして、そのモジュールの `Namespace` と大域の番号を返す。
     ///
     /// ⚠⚠ 生成コードの関数・メソッドは**このモジュールの大域で走る**（`NativeFnRef::globals`・
@@ -729,9 +764,7 @@ impl Interpreter {
         crate::cb_count::register(lib_path);
 
         let lib_path_buf = lib_path.to_path_buf();
-        // 公開の入口が状態を返す形の DLL か（いまの `.arc`・object_memory_plan.md 4-1 の ⅱ）。`import[rs]` の中継は記号を持たず、値を返す形のまま
-        let entry_sym = format!("{}\0", crate::partial_compiler::llvm_codegen::ENTRY_STATUS_SYMBOL);
-        let status_entry = unsafe { lib.get::<*const i32>(entry_sym.as_bytes()) }.is_ok();
+        Self::init_native_lib(&lib, lib_path)?;
 
         // #42: ネイティブモジュールのスタブ本体も同じ経路で実行する。
         // ⚠ 自分の大域で走らせる（`exec_module` と同じ・名前空間の分離）。
@@ -760,7 +793,7 @@ impl Interpreter {
                 Stmt::FnDef { name, params, return_type, .. } => {
                     let symbol_name = format!("{}_tl\0", crate::partial_compiler::llvm_codegen::dll_symbol(name));
                     if let Ok(func) = unsafe {
-                        lib.get::<unsafe extern "C" fn(*const i64, i32) -> i64>(symbol_name.as_bytes())
+                        lib.get::<crate::interpreter::native_api::TlEntry>(symbol_name.as_bytes())
                     } {
                         let initial_ptr = *func as usize;
                         // typed エントリ ({name}_typed): 統一 typed ABI。
@@ -794,7 +827,6 @@ impl Interpreter {
                             typed_sig: if typed_ptr != 0 { typed_sig } else { None },
                             unavailable: None,
                             globals: Some(globals_id),
-                            status_entry,
                         });
                         // モジュールの大域にある関数の値にも入口を付ける（コンパイル済みコードが値として呼ぶとき・2-12）
                         if let Some(Value::Function(f)) = members.get(name.as_str()) {
@@ -806,7 +838,7 @@ impl Interpreter {
                 Stmt::GenDef { name, params, .. } => {
                     let symbol_name = format!("{}_tl\0", crate::partial_compiler::llvm_codegen::dll_symbol(name));
                     if let Ok(func) = unsafe {
-                        lib.get::<unsafe extern "C" fn(*const i64, i32) -> i64>(symbol_name.as_bytes())
+                        lib.get::<crate::interpreter::native_api::TlEntry>(symbol_name.as_bytes())
                     } {
                         let initial_ptr = *func as usize;
                         let fn_ref = Arc::new(NativeFnRef {
@@ -822,7 +854,6 @@ impl Interpreter {
                             typed_sig: None,
                             unavailable: None,
                             globals: Some(globals_id),
-                            status_entry,
                         });
                         members.insert(name.clone(), Value::NativeFunction(fn_ref));
                     }
@@ -847,52 +878,31 @@ impl Interpreter {
                         let symbol = crate::partial_compiler::llvm_codegen::dll_symbol(&crate::partial_compiler::llvm_codegen::method_symbol(class_name, mname));
                         let symbol_name = format!("{symbol}_tl\0");
                         if let Ok(func) = unsafe {
-                            lib.get::<unsafe extern "C" fn(*const i64, i32) -> i64>(symbol_name.as_bytes())
+                            lib.get::<crate::interpreter::native_api::TlEntry>(symbol_name.as_bytes())
                         } {
                             let fn_ptr = *func as usize;
-                            // レシーバのブロックも受け取る入口（レシーバのブロックを受け取るメソッドだけ・古い `.arc` には無い・3-24 の ⅰ）
+                            // レシーバのブロックも受け取る入口（レシーバのブロックを受け取るメソッドだけ・3-24 の ⅰ）
                             let tlb = unsafe {
-                                lib.get::<unsafe extern "C" fn(*const i64, i32, *mut u64) -> i64>(format!("{symbol}_tlb\0").as_bytes())
+                                lib.get::<crate::interpreter::native_api::TlBlockEntry>(format!("{symbol}_tlb\0").as_bytes())
                             }
                             .map_or(0, |f| *f as usize);
-                            // 数の仮引数を数のまま受け取る入口とそのフラグ（数の仮引数を持つメソッドだけ・古い `.arc` には無い・3-24 の ⅳ）
+                            // 数の仮引数を数のまま受け取る入口とそのフラグ（数の仮引数を持つメソッドだけ・3-24 の ⅳ）
                             // SAFETY: `_tlk` は `.arc` が出す `i64` の定数（`function.rs` の `raw_arg_kinds`）
                             let raw = unsafe {
                                 match (
-                                    lib.get::<unsafe extern "C" fn(*const i64, i32, *mut u64) -> i64>(format!("{symbol}_tlv\0").as_bytes()),
+                                    lib.get::<crate::interpreter::native_api::TlBlockEntry>(format!("{symbol}_tlv\0").as_bytes()),
                                     lib.get::<*const i64>(format!("{symbol}_tlk\0").as_bytes()),
                                 ) {
                                     (Ok(f), Ok(k)) => (*f as usize, **k as u64),
                                     _ => (0, 0),
                                 }
                             };
-                            crate::interpreter::native_api::register_native_method(class_desc, mname, fn_ptr, globals_id, tlb, raw, status_entry);
+                            crate::interpreter::native_api::register_native_method(class_desc, mname, fn_ptr, globals_id, tlb, raw);
                             eprintln!("NativeMethod: {class_name}.{mname} ({} param(s)) → native", params.len());
                         }
                     }
                 }
                 _ => {}
-            }
-        }
-
-        {
-            let cb_ptr = crate::interpreter::native_api::get_callbacks();
-            let init_result = unsafe {
-                lib.get::<unsafe extern "C" fn(*const crate::interpreter::native_api::ArCallbacks)>(b"ar_init\0")
-            }.or_else(|_| unsafe {
-                // backward compat: DLLs compiled before rename still export hv_init
-                lib.get::<unsafe extern "C" fn(*const crate::interpreter::native_api::ArCallbacks)>(b"hv_init\0")
-            });
-            if let Ok(ar_init) = init_result {
-                unsafe { ar_init(cb_ptr) };
-            }
-            // 実行時の表（object_memory_plan.md D-18・3-18）: version 5 の `.arc` の DLL が出す。前の DLL・cpp / rs の中継は出さない
-            // （実行時の表のエントリを引く生成コードは version 5 からで、それより前の `.arc` は読み取りが断る）
-            // SAFETY: 生成コードの `@ar_init_runtime(ptr)` は表のポインタを大域に置くだけ。表はプロセスの終わりまで動かない静的な値
-            if let Ok(init_rt) = unsafe {
-                lib.get::<unsafe extern "C" fn(*const crate::interpreter::native_api::ArRuntime)>(b"ar_init_runtime\0")
-            } {
-                unsafe { init_rt(crate::interpreter::native_api::get_runtime()) };
             }
         }
 
@@ -1053,7 +1063,7 @@ impl Interpreter {
     }
 
     /// コンパイル済み C++ ラッパー DLL をロードして名前空間を構築する。
-    /// `ar_init_bridge`（あれば）でコールバックテーブルを初期化し、各関数を `NativeFunction` として登録する。
+    /// 中継の表を渡し（[`Self::init_native_lib`]）、各関数を `NativeFunction` として登録する。
     // ⚠ FFI 専用。`native` 限定（評価コア切り出し #2）。
     #[cfg(feature = "native")]
     pub(crate) fn load_cpp_wrapper_dll(
@@ -1068,24 +1078,7 @@ impl Interpreter {
 
         let lib_path_buf = lib_path.to_path_buf();
 
-        // Initialise: prefer ar_init_bridge (cpp-dll), fall back to ar_init / hv_init (compat)
-        let cb_ptr = crate::interpreter::native_api::get_callbacks();
-        let bridge_init = unsafe {
-            lib.get::<unsafe extern "C" fn(*const crate::interpreter::native_api::ArCallbacks)>(
-                b"ar_init_bridge\0",
-            )
-        }.or_else(|_| unsafe {
-            lib.get::<unsafe extern "C" fn(*const crate::interpreter::native_api::ArCallbacks)>(b"hv_init_bridge\0")
-        });
-        if let Ok(f) = bridge_init {
-            unsafe { f(cb_ptr) };
-        } else if let Ok(f) = unsafe {
-            lib.get::<unsafe extern "C" fn(*const crate::interpreter::native_api::ArCallbacks)>(b"ar_init\0")
-        }.or_else(|_| unsafe {
-            lib.get::<unsafe extern "C" fn(*const crate::interpreter::native_api::ArCallbacks)>(b"hv_init\0")
-        }) {
-            unsafe { f(cb_ptr) };
-        }
+        Self::init_native_lib(&lib, lib_path).map_err(|e| format!("CppImport: {e}"))?;
 
         let mut members: HashMap<String, Value> = HashMap::new();
 
@@ -1200,7 +1193,7 @@ impl Interpreter {
         for sig in sigs {
             let symbol = format!("{}_tl\0", sig.name);
             let has_sym = unsafe {
-                lib.get::<unsafe extern "C" fn(*const i64, i32) -> i64>(symbol.as_bytes())
+                lib.get::<crate::interpreter::native_api::TlEntry>(symbol.as_bytes())
                     .is_ok()
             };
             if has_sym {
@@ -1242,8 +1235,6 @@ impl Interpreter {
                     // C++ の関数は Arrow の名前を引かない（中継コードの `get_global` は下で取り込み側へ写した
                     // 名前を引く・1-7 の対象外）
                     globals: None,
-                    // C++ の中継は値だけを返す（4-1 の ⅱ）
-                    status_entry: false,
                 });
                 members.insert(sig.name.clone(), Value::NativeFunction(fn_ref));
             } else {
@@ -1267,8 +1258,6 @@ impl Interpreter {
                     typed_sig: None,
                     unavailable: Some(why),
                     globals: None,
-                    // C++ の中継は値だけを返す（4-1 の ⅱ）
-                    status_entry: false,
                 });
                 members.insert(sig.name.clone(), Value::NativeFunction(fn_ref));
             }

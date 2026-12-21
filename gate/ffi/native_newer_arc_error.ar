@@ -1,9 +1,9 @@
 # native_newer_arc_error.ar — この exe より新しい arrow でコンパイルした `.arc` を読むとエラーになる（負例・known_bugs.md #29）
 #
-# `.arc` の version 3 以降は、埋め込んだ DLL の生成コードが前提にするコールバックの表の大きさを持ち、読み取り
-# （`arc_format::parse`）がこの arrow の表（`CALLBACK_TABLE_LEN`）より大きければ import のエラーにする（何も実行しない）。
+# `.arc` は、埋め込んだ DLL の生成コードが前提にするオブジェクトのレイアウトとコールバックの表の版を持ち、読み取り（`arc_format::parse`）が
+# この arrow の版（`OBJECT_LAYOUT`）より大きければ import のエラーにする（何も実行しない）。同じ版で表だけが長い `.arc` もエラーにする（単体テスト）。
 # 以前は照らさず、表の外のポインタを呼んでアクセス違反で落ちた。VS Code 拡張も同じ読み取りなので同じエラーを出す。
-# `newer_arc/newer.arc` は `fn twice` を `--compile` した `.arc`（version 4・2026-12-04 に作り直した）の表の大きさを 9999 に書き換えたもの（元の `.ar` は置かない:
+# `newer_arc/newer.arc` は `fn twice` を `--compile` した `.arc` を version 5 の形にし、レイアウトの版を 9999 に書き換えたもの（object_memory_plan.md 4-3 の ⅱ。元の `.ar` は置かない:
 # 隣に `.ar` があると埋め込みソースと照らして `.ar` を使うことがある）。⚠ 作り直すとエラーにならなくなる。
 # もとは examples/interop/newer_arc_error.ar。
 

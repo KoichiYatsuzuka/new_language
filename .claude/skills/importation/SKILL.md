@@ -411,8 +411,8 @@ Vec<u8>  Vec<num>  Vec<String>  Option<scalar>                           — par
 (5-4 · D-16) bytes cross as `bytes` (`_bytes_arg` / `make_bytes`; they used to be a hex `str`). A numeric `Vec<T>` return
 becomes an owned `Ptr[T]` (`_ptr_from_vec`: boxed slice + `_release_vec` through `protocol_ret`); a numeric slice / Vec
 parameter takes a `Ptr[T]` of that element type (`protocol_arg`) or a list checked element by element (`_num_vec_arg`).
-`Vec<String>` / `Vec<bool>` are expanded to lists. The wrapper's `ArCallbacks` mirror now reaches field 49
-(`callback_mirror_keeps_the_positions` guards the positions). Stub types: `rust_type_to_ar` (returns / fields) and
+`Vec<String>` / `Vec<bool>` are expanded to lists. The wrapper declares the relay table `ArRelay`
+(`relay_source()`, generated from the same list as the table itself — object_memory_plan.md 4-3). Stub types: `rust_type_to_ar` (returns / fields) and
 `rust_param_type_to_ar` (parameters: `Union[Ptr[int32], list[int]]`).
 Integers are range-checked both ways (`try_from` in the wrapper → OverflowError; they used to wrap around with `as`).
 
@@ -426,8 +426,9 @@ If `lib.rs` re-exports `digest::Digest`, synthesises one-shot hash functions for
 
 Writes an auto-generated `lib.rs` to the temp project. The generated code:
 
-- Declares a `ArCallbacks` struct and a `static mut CB` pointer (set via `ar_init()`).
-- For each **free function**: exports `{fn_name}_tl(args: *const i64, n: i32) -> i64`. Decodes handles to Rust types, calls the real function, encodes the return value back to a handle.
+- Declares the `ArRelay` struct and a `static mut CB` pointer (set via `ar_init_relay()`).
+- For each **free function**: exports `{fn_name}_tl(args: *const i64, n: i32, out: *mut i64) -> i32` (0 = ok, 1 = an error is pending; the body is
+  `{fn_name}_tl_value`). Decodes handles to Rust types, calls the real function, encodes the return value back to a handle.
 - For each **struct**:
   - One static `OnceLock<Mutex<HashMap<i64, StructName>>>` arena + atomic counter.
   - `{StructName}____init___tl` — constructs the struct (or **adopts** a value a method returned, waiting in the

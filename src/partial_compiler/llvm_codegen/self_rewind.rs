@@ -105,8 +105,8 @@ pub(super) fn self_rewind_ret(ret_ann: Option<&str>) -> bool {
 
 /// 本体が呼んだ補助関数（`fn_defs` に呼び出しがあるもの）の定義。比べる部分は `alwaysinline`（LLVM が呼ぶ箇所へ展開する）、
 /// コールバックを呼ぶ部分は `noinline cold`。
-/// - `@_ar_lazy_save(ptr %slot)`: 領域が -1 なら保存点（field 19）を取って書く（`@_ar_take_save`）
-/// - `@_ar_lazy_rewind(ptr %slot)`: 領域が保存点（0 以上）ならそこまで巻き戻す（`@_ar_do_rewind`・field 20・残す値なし）
+/// - `@_ar_lazy_save(ptr %slot)`: 領域が -1 なら保存点（`arena_save`）を取って書く（`@_ar_take_save`）
+/// - `@_ar_lazy_rewind(ptr %slot)`: 領域が保存点（0 以上）ならそこまで巻き戻す（`@_ar_do_rewind`・`arena_compact`・残す値なし）
 pub(super) fn rewind_helpers(fn_defs: &str) -> String {
     let mut out = String::new();
     if fn_defs.contains("@_ar_lazy_save(") {

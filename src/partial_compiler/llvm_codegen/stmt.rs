@@ -1645,8 +1645,8 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 今処理している例外を送出し直す（VM の `Reraise`・実行時のエントリ 21 `CB_RERAISE`・3-20 の ⅸ）。
-    /// ⚠ 以前は field 121 の行 0（`vm_reraise` でインタープリターの `current_exception` に置いていた）。
+    /// 今処理している例外を送出し直す（VM の `Reraise`・`CB_RERAISE`・3-20 の ⅸ）。
+    /// ⚠ 以前は `raise_value` の行 0（`vm_reraise` でインタープリターの `current_exception` に置いていた）。
     fn emit_reraise(&mut self) {
         if self.terminated {
             return;
@@ -1790,10 +1790,10 @@ impl<'a> GenCtx<'a> {
         });
     }
 
-    /// 積まれたエラーを今処理している例外にする（3-20 の ⅸ）。まず実行時のエントリ 18（`CB_CATCH_PENDING`）が、インタープリターを引かずに
+    /// 積まれたエラーを今処理している例外にする（3-20 の ⅸ）。まず `CB_CATCH_PENDING` が、インタープリターを引かずに
     /// 例外にできる形（送出した場で組んだインスタンス・組み込みの例外の型記述子と文面）を処理に入れる。ほかの形（インタープリターの経路の
-    /// エラー・CPython の例外）は今までどおり field 122（`CB_CATCH_EXCEPTION`）が例外の値のハンドルにし、例外にできないエラーなら関数から
-    /// 戻る。返すのは例外のハンドルの領域（`i64`）: field 122 の経路ではそのハンドル、エントリ 18 の経路では 0（要るときに
+    /// エラー・CPython の例外）は今までどおり `CB_CATCH_EXCEPTION` が例外の値のハンドルにし、例外にできないエラーなら関数から
+    /// 戻る。返すのは例外のハンドルの領域（`i64`）: `catch_exception` の経路ではそのハンドル、実行時の表の `catch_pending` の経路では 0（要るときに
     /// [`Self::handled_handle`] が作る）。
     fn emit_catch(&mut self, region: &mut super::context::HandlerRegion) -> String {
         let slot = format!("%_exc{}", self.reg);
@@ -1824,7 +1824,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 今処理している例外のハンドル（`as e` の束縛と、名前での照合 `CB_EXC_MATCH` に渡す・3-20 の ⅸ）。領域 `slot`（[`Self::emit_catch`]）が
-    /// 0 なら、例外のインスタンスの借りたポインタ（実行時のエントリ 20 `CB_HANDLED_ADDR`）をハンドルにして（field 141・参照を 1 つ足してアリーナへ
+    /// 0 なら、例外のインスタンスの借りたポインタ（`CB_HANDLED_ADDR`）をハンドルにして（`obj_to_handle`・参照を 1 つ足してアリーナへ
     /// 積む）領域へ書く。ハンドルは `except` の経路の巻き戻し（`rewind_handler`）まで使える。
     fn handled_handle(&mut self, slot: &str) -> String {
         self.handled_handle_block(slot).0
@@ -1926,8 +1926,8 @@ impl<'a> GenCtx<'a> {
 
     /// 例外の値 `h` を送出する（`CB_RAISE_AT`・3-20 の ⅷ）。インスタンスなら借りたポインタ（`CB_HANDLE_OBJ`）と送出の箇所（DLL の定数
     /// `ArRaiseSite`: ファイル名は VM が埋め込みのソースを読むときの名前〔`<compiled:モジュール名>`〕、関数の名前はソースの名前〔VM の
-    /// 枠と同じ〕）を渡し、実行時の側が例外を組む。インスタンスでない（CPython の例外）なら今までどおり field 121（`CB_RAISE_VALUE`）。
-    /// ⚠ 以前は全部 field 121 に位置だけを渡し、関数の名前はインタープリターへ渡すときの呼び出しの名前だった。
+    /// 枠と同じ〕）を渡し、実行時の側が例外を組む。インスタンスでない（CPython の例外）なら今までどおり `CB_RAISE_VALUE`。
+    /// ⚠ 以前は全部 `raise_value` に位置だけを渡し、関数の名前はインタープリターへ渡すときの呼び出しの名前だった。
     fn emit_raise_value(&mut self, h: &str, span: &crate::token::Span) {
         let stem = std::path::Path::new(&*span.file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let file = format!("<compiled:{stem}>");
@@ -2932,7 +2932,7 @@ fn attr_parent_expr(e: &Expr) -> Option<&Expr> {
 
 impl GenCtx<'_> {
     /// 再代入 `name = value` のハンドルの値を束縛する（open_bugs.md #75・VM の `StoreLocalDeepCopy` と同じ規則）。数・文字列はそのまま。
-    /// 新しい値が作りたてのスロット（`head = Node(i, head)`）か代入先の属性の読み（`cur = cur.next`）なら、今の値と照らす field 164
+    /// 新しい値が作りたてのスロット（`head = Node(i, head)`）か代入先の属性の読み（`cur = cur.next`）なら、今の値と照らす `reassign_value`
     /// （`reassign_value`）で、写さずに入れられるものは写さない。ほかは宣言と同じ `bind_decl`（共有していれば写す）。
     pub(super) fn reassign_bind(&mut self, name: &str, ptr: &str, h: &str, vt: Ty, value: &Expr) -> String {
         if vt != Ty::Handle || self.sound_plain(value) || self.plain_seqs.contains(h) {

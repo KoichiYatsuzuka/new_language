@@ -6,15 +6,15 @@
 
 use std::collections::HashMap;
 
-use super::super::native_api::{TL_EXCEPTION, TL_FALSE, TL_NONE, TL_TRUE};
+use super::super::native_api::{relay_entry, relay_source, TL_EXCEPTION, TL_FALSE, TL_NONE, TL_TRUE};
 use crate::cpp_header::types::{CStructDef, CFnSig, CType};
 
 // ── Generated Rust source header ─────────────────────────────────────────────
 
-/// 中継コードの先頭（`WRAPPER_HEAD` + `wchar_t` の補助 + `WRAPPER_TAIL`）。`wchar_t` の補助だけが OS で変わる（7-32）。
-/// ⚠ Windows の出力は 7-32 より前と同じ字句にしてある（コミット済みの cpp-lib の中継 DLL を作り直させない）。
+/// 中継コードの先頭（表の宣言〔`native_api/callbacks/relay.rs` の `relay_source`〕 + `WRAPPER_HEAD` + `wchar_t` の補助 + `WRAPPER_TAIL`）。`wchar_t` の補助だけが
+/// OS で変わる（7-32）。⚠ ここの出力を変えると、コミット済みの cpp-lib の中継 DLL（`gate/ffi/test_modules/ar_*` など）は作り直しになる（ソースのハッシュで照らす）。
 pub(crate) fn wrapper_header() -> String {
-    format!("{WRAPPER_HEAD}{}{WRAPPER_TAIL}", wchar_helper())
+    format!("{WRAPPER_ATTRIBUTES}{}{WRAPPER_HEAD}{}{WRAPPER_TAIL}", relay_source(), wchar_helper())
 }
 
 /// `wchar_t*` を `bytes` にする補助（`_wstr_to_handle`）。D-9: どの OS でも UTF-16LE で受け取る。Windows の `wchar_t` は
@@ -61,56 +61,11 @@ const WCHAR_HELPER_UTF32: &str = r#"unsafe fn _wstr_to_handle(p: *const u32) -> 
 }
 "#;
 
-const WRAPPER_HEAD: &str = r#"// Auto-generated cpp bridge — do not edit.
+const WRAPPER_ATTRIBUTES: &str = r#"// Auto-generated cpp bridge — do not edit.
 #![allow(dead_code, unused_variables, non_snake_case, unused_unsafe, static_mut_refs)]
+"#;
 
-#[repr(C)]
-struct ArCallbacks {
-    make_int:      unsafe extern "C" fn(i64) -> i64,
-    make_float:    unsafe extern "C" fn(f64) -> i64,
-    make_bool:     unsafe extern "C" fn(i32) -> i64,
-    make_str:      unsafe extern "C" fn(*const u8, i32) -> i64,
-    make_list:     unsafe extern "C" fn(*const i64, i32) -> i64,
-    make_tuple:    unsafe extern "C" fn(*const i64, i32) -> i64,
-    make_dict:     unsafe extern "C" fn(*const i64, *const i64, i32) -> i64,
-    make_none:     unsafe extern "C" fn() -> i64,
-    is_truthy:     unsafe extern "C" fn(i64) -> i32,
-    binop:         unsafe extern "C" fn(i32, i64, i64) -> i64,
-    unop:          unsafe extern "C" fn(i32, i64) -> i64,
-    call_fn:       unsafe extern "C" fn(i64, *const i64, i32) -> i64,
-    get_attr:      unsafe extern "C" fn(i64, *const u8, i32) -> i64,
-    set_attr:      unsafe extern "C" fn(i64, *const u8, i32, i64),
-    subscript:     unsafe extern "C" fn(i64, i64) -> i64,
-    get_global:    unsafe extern "C" fn(*const u8, i32) -> i64,
-    iter_from:     unsafe extern "C" fn(i64) -> i64,
-    iter_next:     unsafe extern "C" fn(i64) -> i64,
-    is_type:       unsafe extern "C" fn(i64, *const u8, i32) -> i64,
-    arena_save:    unsafe extern "C" fn() -> u64,
-    arena_compact: unsafe extern "C" fn(i64, u64) -> i64,
-    compact_many:  unsafe extern "C" fn(*const i64, i32, u64, *mut i64),
-    to_int:        unsafe extern "C" fn(i64) -> i64,
-    to_float:      unsafe extern "C" fn(i64) -> f64,
-    deep_copy:     unsafe extern "C" fn(i64) -> i64,
-    to_cstr:       unsafe extern "C" fn(i64) -> *const u8,
-    write_handle:  unsafe extern "C" fn(i64, i64),
-    list_append:   unsafe extern "C" fn(i64, i64) -> i64,
-    raise_exc:     unsafe extern "C" fn(i64, i64) -> i64,
-    // fields 29-37: not used by this wrapper (declared only to reach the fields after them)
-    _unused_29_37: [usize; 9],
-    to_bool:       unsafe extern "C" fn(i64) -> i32,
-    pending_error: unsafe extern "C" fn() -> i32,
-    make_bytes:    unsafe extern "C" fn(*const u8, i64) -> i64,
-    make_ptr:      unsafe extern "C" fn(u64, *const u8, i32) -> i64,
-    bytes_arg:     unsafe extern "C" fn(i64) -> *const u8,
-    ptr_arg:       unsafe extern "C" fn(i64, *const u8, i32) -> u64,
-    protocol_arg:  unsafe extern "C" fn(i64, *mut u8, i32),
-    protocol_done: unsafe extern "C" fn(i64, u64),
-    protocol_ret:  unsafe extern "C" fn(*const u8, *const u8, i32) -> i64,
-    make_raw_instance: unsafe extern "C" fn(i64, *const u8, i64) -> i64,
-    make_instance: unsafe extern "C" fn(i64, *const i64, i32) -> i64,
-    bytes_buf_arg: unsafe extern "C" fn(i64, *mut i64) -> *mut u8,
-}
-
+const WRAPPER_HEAD: &str = r#"
 // ArPtrProtocol (bridge/ptr_protocol/ar_ptr_protocol.h, 4-1). Same layout as Arrow's PtrProtocolRaw; only passed through.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -133,11 +88,6 @@ unsafe fn _cstr_to_handle(p: *const u8) -> i64 {
 "#;
 
 const WRAPPER_TAIL: &str = r#"
-static mut CB: *const ArCallbacks = std::ptr::null();
-
-#[no_mangle]
-pub unsafe extern "C" fn ar_init(cb: *const ArCallbacks) { CB = cb; }
-
 // A C unsigned 64-bit value of 2^63 or more does not fit in Arrow's int (ffi_value_exchange_plan.md 1-6).
 const _U64_TYPE: &[u8] = b"OverflowError";
 const _U64_MSG: &[u8] = b"a C unsigned 64-bit value of 2^63 or more does not fit in int";
@@ -291,9 +241,9 @@ fn field_to_handle(ct: &CType, val: &str, structs: &str) -> String {
 // ── Dynamic DLL wrapper generator ────────────────────────────────────────────
 
 /// **動的** DLL 用のスタンドアロン Rust ラッパーを生成する。
-/// ラッパーは `ar_init` 時に `LoadLibraryA`/`dlopen` で DLL をロードし、各呼び出しで
+/// ラッパーは `ar_init_cpp` で `LoadLibraryA`/`dlopen` により DLL をロードし、各呼び出しで
 /// `GetProcAddress`/`dlsym` を使ってシンボルを解決する。
-/// すべての関数は `{name}_tl(argc, argv) -> i64` 規約に従う。
+/// すべての関数は `{name}_tl(argv, argc, out) -> i32` の規約（`.arc` の公開の入口と同じ・`relay_entry`）に従う。
 pub fn gen_dll_wrapper(
     dll_path: &str,
     sigs: &[CFnSig],
@@ -317,32 +267,19 @@ pub fn gen_dll_wrapper(
 
     src.push_str(PLATFORM_LOADER);
 
-    // Override ar_init to also load the original DLL
+    // Called by the interpreter after ar_init_relay: load the original DLL
     let escaped = dll_path.replace('\\', "\\\\");
     src.push_str(&format!(
         r#"
 const _DLL_PATH: &str = "{escaped}";
 
 #[no_mangle]
-pub unsafe extern "C" fn ar_init_cpp(cb: *const ArCallbacks) {{
-    CB = cb;
+pub unsafe extern "C" fn ar_init_cpp() {{
     _DLL_HANDLE = _loader::load(_DLL_PATH);
     if _DLL_HANDLE == 0 {{ panic!("cpp bridge: cannot load DLL: {{}}", _DLL_PATH); }}
 }}
 "#
     ));
-
-    // Re-export ar_init so the standard ar_init call also works
-    src.push_str(
-        r#"
-// Called by the interpreter at module load — initialise callbacks then load DLL.
-#[no_mangle]
-pub unsafe extern "C" fn ar_init_bridge(cb: *const ArCallbacks) {
-    ar_init(cb);
-    ar_init_cpp(cb);
-}
-"#,
-    );
 
     // Build a name→def map for O(1) lookup inside gen_dll_fn.
     let struct_map: HashMap<String, &CStructDef> =
@@ -354,7 +291,7 @@ pub unsafe extern "C" fn ar_init_bridge(cb: *const ArCallbacks) {
     src
 }
 
-/// 1 つの C 関数シグネチャに対して `{name}_tl(argc, argv) -> i64` 形式の Rust ラッパー関数ソースを生成する。
+/// 1 つの C 関数シグネチャの中継のソース: 値を返す本体 `{name}_tl_value(argv, argc) -> i64` と、公開の入口 `{name}_tl`（[`relay_entry`]）。
 fn gen_dll_fn(sig: &CFnSig, struct_defs: &HashMap<String, &CStructDef>, all_defs: &[CStructDef]) -> String {
     let mut s = String::new();
     let n = &sig.name;
@@ -387,8 +324,7 @@ fn gen_dll_fn(sig: &CFnSig, struct_defs: &HashMap<String, &CStructDef>, all_defs
 
     s.push_str(&format!(
         r#"
-#[no_mangle]
-pub unsafe extern "C" fn {n}_tl(argv: *const i64, _argc: i32) -> i64 {{
+unsafe fn {n}_tl_value(argv: *const i64, _argc: i32) -> i64 {{
     type _F = {fn_type};
     let _fp: _F = std::mem::transmute(_loader::sym(_dll(), "{n}"));
 "#
@@ -578,6 +514,7 @@ pub unsafe extern "C" fn {n}_tl(argv: *const i64, _argc: i32) -> i64 {{
         s.push_str("    _ret\n");
     }
     s.push_str("}\n");
+    s.push_str(&relay_entry(&format!("{n}_tl")));
 
     // 統一 typed ABI 変種を追加生成（全プリミティブ + raw レイアウト既知の構造体ポインタ／
     // by-value 構造体のシグネチャの場合のみ）

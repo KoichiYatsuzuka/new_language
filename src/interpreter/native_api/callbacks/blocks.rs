@@ -2,11 +2,11 @@
 
 use super::*;
 
-/// field 86（copy_alloc_speed_plan.md 7-18）: 同じ親の `n` 個のフィールドが持つインスタンスの先頭のブロックのポインタを、親を 1 回だけ
-/// たどって `out[i]` へ書く。1 件ごとの結果は field 79 を `reqs[i]` で呼んだのと同じ（読み出しの IC が当たり、slot が今持って
+/// `attr_blocks`（copy_alloc_speed_plan.md 7-18）: 同じ親の `n` 個のフィールドが持つインスタンスの先頭のブロックのポインタを、親を 1 回だけ
+/// たどって `out[i]` へ書く。1 件ごとの結果は `attr_block` を `reqs[i]` で呼んだのと同じ（読み出しの IC が当たり、slot が今持って
 /// いる値が表のとおりのクラスのインスタンスのときだけポインタ・ほかは空）。先に積まれたエラーがある・親がインスタンスでないなら
 /// 全部空。アリーナには積まない。
-/// ⚠ 外れた件をここで読み直さない（field 79 と同じ理由）。生成コードがその件の IC のセルで field 58 を呼んで埋める。
+/// ⚠ 外れた件をここで読み直さない（`attr_block` と同じ理由）。生成コードがその件の IC のセルで `get_attr_ic` を呼んで埋める。
 /// ⚠ 親も子も借りずに読む（`try_borrow_unguarded`・7-22）。可変に借りられているインスタンスはその件を空にする（従来の経路へ）。
 ///   以前は `borrow()` で借りていた: 借用のフラグを書いて戻す 2 回の書き込みと、`instance_block` の呼び出し・`out.fill` の
 ///   `memset` が、1 回ごとの固定費だった（借りられていたら panic だった）
@@ -64,7 +64,7 @@ pub(super) extern "C" fn ar_attr_blocks(parent_h: i64, n: i32, reqs: *const Attr
     })
 }
 
-/// field 85（copy_alloc_speed_plan.md 7-16）: `x.f op= v`（数値のフィールド）を生成コードが 1 回で行うための、フィールドの
+/// `num_field_ptr`（copy_alloc_speed_plan.md 7-16）: `x.f op= v`（数値のフィールド）を生成コードが 1 回で行うための、フィールドの
 /// 値のポインタ。返すのは、レシーバが raw レイアウトでないクラスのインスタンスで、読み出しの IC が当たり（アクセスレベルは問わない・
 /// 型検査が確かめた・call_speed_plan.md 5-5）、
 /// スロットが初期化済みで可変のフラグが立ち（`let` のフィールド・凍ったインスタンスはフラグがクリアされている）、`kind` どおりの
@@ -77,7 +77,7 @@ pub(super) extern "C" fn ar_num_field_ptr(obj_h: i64, name_ptr: *const u8, name_
     num_field_ptr::<true>(obj_h, name_ptr, name_len, cell, kind)
 }
 
-/// field 111（speed_plan.md 2-5）: 読み出しのためのポインタ。[`ar_num_field_ptr`] と同じ条件で、スロットの可変のフラグは見ない。
+/// `num_field_read_ptr`（speed_plan.md 2-5）: 読み出しのためのポインタ。[`ar_num_field_ptr`] と同じ条件で、スロットの可変のフラグは見ない。
 pub(super) extern "C" fn ar_num_field_read_ptr(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64, kind: i32) -> *mut u64 {
     num_field_ptr::<false>(obj_h, name_ptr, name_len, cell, kind)
 }
@@ -127,7 +127,7 @@ fn num_field_ptr<const WRITE: bool>(obj_h: i64, name_ptr: *const u8, name_len: i
     })
 }
 
-/// field 80（7-5）: ガードが外れて名前で呼んだメソッドの戻り値を、宣言の型どおりに開ける。
+/// `expect_ret`（7-5）: ガードが外れて名前で呼んだメソッドの戻り値を、宣言の型どおりに開ける。
 ///
 /// ガード付きの呼び出し（レシーバのクラスを型検査の注釈で決めた呼び出し）は、当たりの経路で `_impl` が返す生の `int` / `float`
 /// をそのまま使う。外れるのは注釈と違うクラスの値が来たとき（型検査の穴を通ったとき）だけで、そのとき呼んだ別のクラスの
@@ -171,12 +171,12 @@ pub(super) extern "C" fn ar_expect_ret(h: i64, kind: i32, name_ptr: *const u8, n
     0
 }
 
-/// field 79（8-7）: 親の `name` のフィールドが持っているインスタンスの先頭のブロックのポインタ。アリーナには積まない。
+/// `attr_block`（8-7）: 親の `name` のフィールドが持っているインスタンスの先頭のブロックのポインタ。アリーナには積まない。
 ///
 /// 返すのは、読み出しの IC が当たり（セルが空・クラスが違う・public でないなら当たらない）、その slot が**今持っている値**が
 /// 表のとおりのクラスのインスタンスのときだけ。外れたときにここで読み直さない: 外れたときの経路（`get_attr_val`）は一時値を返すことが
 /// あり（ディスクリプタ・`import[rs]` のフィールド）、積まずにポインタだけ返すと、持ち主のいないブロックを指す。外れたら空を返し、
-/// 生成コードが同じセルで field 58（`ar_get_attr_ic`）を呼ぶ（そちらがセルを埋め、値をアリーナに積む）。
+/// 生成コードが同じセルで `ar_get_attr_ic` を呼ぶ（そちらがセルを埋め、値をアリーナに積む）。
 pub(super) extern "C" fn ar_attr_block(
     parent_h: i64,
     name_ptr: *const u8,
@@ -210,7 +210,7 @@ pub(super) extern "C" fn ar_attr_block(
     })
 }
 
-// ── ポインタから直接読み書きする経路（field 78・copy_alloc_speed_plan.md 8-2・D-13） ──────────────
+// ── ポインタから直接読み書きする経路（copy_alloc_speed_plan.md 8-2・D-13） ──────────────
 
 /// セルに覚える値: 確かめたクラスの型記述子のポインタ（0 にならないので、0 の「まだ」と区別できる・object_memory_plan.md 2-1）。
 pub(super) fn direct_cell_value(desc: crate::interpreter::ClassPtr) -> u64 {
@@ -246,7 +246,7 @@ pub(super) unsafe fn read_direct_desc<'a>(
     Some((name, fields))
 }
 
-/// field 78 の本体: インスタンスのクラスが生成コードの表のとおりなら、先頭のブロックのポインタ。
+/// `inst_block` の本体: インスタンスのクラスが生成コードの表のとおりなら、先頭のブロックのポインタ。
 #[inline(always)]
 fn instance_block(
     rc: &crate::interpreter::value::InstRef,
@@ -287,14 +287,14 @@ fn fill_direct_cell(
     true
 }
 
-/// field 130（object_memory_plan.md 3-1 の ⅱ の ⑤）: `for x in <list[クラス]>` の入口で、要素をアリーナへ積まずに回る経路。
+/// `iter_begin_pinned`（object_memory_plan.md 3-1 の ⅱ の ⑤）: `for x in <list[クラス]>` の入口で、要素をアリーナへ積まずに回る経路。
 ///
 /// - `obj_h`: 反復対象（静的な型が `list[クラス]`）
 /// - `out`: 4 個の `i64` の領域。ピン留めの経路に入れたら `out[0]` = 要素のブロックのポインタの配列（`NativeIter::Pinned` のコピー）、
 ///   `out[1]` = 個数、`out[2]` = ピン留めのスロットの値の中の `InstRef` のスロットのポインタ（生成コードが反復ごとに要素のブロックのポインタを書く）、
 ///   `out[3]` = ピン留めのスロットのハンドル（ループ変数のハンドル）。入れなければ [`ar_iter_begin`] と同じ（`out[0]` / `out[1]`）で
 ///   `out[2]` = 0
-/// - `desc` / `cell`: field 78（`inst_block`）と同じ、クラスの型記述子の表と箇所ごとのセル
+/// - `desc` / `cell`: `inst_block` と同じ、クラスの型記述子の表と箇所ごとのセル
 ///
 /// ピン留めの経路に入れるのは、エラーが積まれておらず、リストの要素が 1 個以上で、全部の要素のクラスが表のとおり（[`instance_block`]）で、
 /// 空いたピン留めのスロットがあるときだけ。要素は入口で参照カウントを 1 つずつ足して写す（ループの中でリストを変えても入口の要素を回る・
@@ -329,9 +329,9 @@ pub(super) extern "C" fn ar_iter_begin_pinned(
     ar_iter_begin(obj_h, out)
 }
 
-/// field 138（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` はスロットを持つクラスの `list[クラス]` のスロット）をピン留めのスロットで回る
-/// 入口。`slot` が空でなければスロットのポインタで、リストをアリーナに積まずに入る（入れなければ field 139 と同じ経路）。空なら `obj_h`（今までの
-/// 読み出しで得た `<obj>.<f>` のハンドル）で field 130 と同じ。`out` / `desc` / `cell` は field 130 と同じ。
+/// `iter_begin_pinned_at`（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` はスロットを持つクラスの `list[クラス]` のスロット）をピン留めのスロットで回る
+/// 入口。`slot` が空でなければスロットのポインタで、リストをアリーナに積まずに入る（入れなければ `iter_begin_at` と同じ経路）。空なら `obj_h`（今までの
+/// 読み出しで得た `<obj>.<f>` のハンドル）で `iter_begin_pinned` と同じ。`out` / `desc` / `cell` は `iter_begin_pinned` と同じ。
 pub(super) extern "C" fn ar_iter_begin_pinned_at(
     slot: *const u8,
     obj_h: i64,
@@ -430,18 +430,18 @@ pub(super) extern "C" fn ar_inst_block(h: i64, desc: *const crate::interpreter::
     })
 }
 
-/// 実行時の表のエントリ 23（object_memory_plan.md 3-21 の ⅷ）: 生成コードがタグ付きのエントリ（`Any`・Union などのフィールド・D-13）へ数・真偽値・
+/// 実行時の表の `drop_tagged`（object_memory_plan.md 3-21 の ⅷ）: 生成コードがタグ付きのエントリ（`Any`・Union などのフィールド・D-13）へ数・真偽値・
 /// `None` をポインタで書いた後、スロットから読み出しておいた前の値（タグ `tag` と中身 `body`）を捨てる。前の値がポインタ（`str` / `list` / `dict` /
 /// インスタンス）かボックスのときだけ呼ばれる（数などは捨てるオブジェクトが無い）。インタープリターにもアリーナにも触らない。
 /// ⚠ 新しい値をスロットに置いてから捨てる（捨てることで動くコード〔Python のオブジェクトの後始末など〕がスロットを読んでも、前の値は見えない）。
-/// field 165（object_memory_plan.md 3-27 の ⅳ）: タグ付きの 16 バイト `p` の値をアリーナへ積み、ハンドルを返す（参照を 1 つ足す）。
+/// `tagged_handle`（object_memory_plan.md 3-27 の ⅳ）: タグ付きの 16 バイト `p` の値をアリーナへ積み、ハンドルを返す（参照を 1 つ足す）。
 pub(super) extern "C" fn ar_tagged_handle(p: *mut u64) -> i64 {
     // SAFETY: 生成コードは初期化済みのタグ付きの 16 バイト（ループの並びが持つ値を写した借りた領域など）だけを渡し、読む間は書き換えない
     let v = unsafe { (*crate::interpreter::value::view_tagged(p)).clone() };
     with_state(|s| s.borrow_mut().push_value(v))
 }
 
-/// field 166（object_memory_plan.md 3-27 の ⅸ）: ハンドル `h` の値のタグと中身を `out`（16 バイト）へ書く。参照は足さない（呼ぶ側は `h` が生きている間だけ
+/// `handle_tagged`（object_memory_plan.md 3-27 の ⅸ）: ハンドル `h` の値のタグと中身を `out`（16 バイト）へ書く。参照は足さない（呼ぶ側は `h` が生きている間だけ
 /// 使う）。`None` / `int` / `float` / `bool` / インスタンス（中身はブロックのポインタ）のほかはタグ `BOXED` と中身 0 で、呼ぶ側はハンドルのまま
 /// 今までの経路で扱う（分けるための判定で、値を取り違えない）。
 pub(super) extern "C" fn ar_handle_tagged(h: i64, out: *mut u64) {

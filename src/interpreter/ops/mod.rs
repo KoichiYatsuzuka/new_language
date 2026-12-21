@@ -37,7 +37,7 @@ pub(crate) fn py_floor_div(a: i64, b: i64) -> Option<i64> {
 }
 
 /// int の演算の結果が 64 bit に入らなかったときの文言（`OverflowError`・open_bugs.md の #22）。番号はコンパイル済みコードの
-/// field 128（`int_overflow`）にも焼き込まれるので、**足すときは末尾へ**（並べ替えない）。
+/// `int_overflow` にも焼き込まれるので、**足すときは末尾へ**（並べ替えない）。
 /// 以前は黙って折り返した（`10 ** 30` が `5076944270305263616`）。CPython の int は大きさに上限が無いので、64 bit の Arrow では
 /// Python から届く大きな整数（open_bugs.md の #21）と同じく `OverflowError` にする。
 pub(crate) const INT_OVERFLOW_MESSAGES: [&str; 8] = [
@@ -208,7 +208,7 @@ pub(crate) fn write_py_float(f: f64, add_dot_0: bool, out: &mut FloatBuf) -> &st
 
 /// ゼロ除算の文言（`ZeroDivisionError: ` の後ろ）。`int / int`・`int // int`・`int % int`・`float // float`・`float % float` の順。
 ///
-/// インタープリタ（`apply_binop`）と、コンパイル済みコード（コールバック field 89 の種類の番号・typed 変種の `ErrSlot`）が
+/// インタープリタ（`apply_binop`）と、コンパイル済みコード（コールバック `zero_div` の種類の番号・typed 変種の `ErrSlot`）が
 /// 共有する（known_bugs.md #43）。
 pub(crate) const ZERO_DIV_MESSAGES: [&str; 5] = [
     "division by zero",

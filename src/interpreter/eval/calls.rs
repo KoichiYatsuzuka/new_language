@@ -242,7 +242,7 @@ impl Interpreter {
         }
     }
 
-    /// [`Self::check_python_attr_at`] の本体: 宣言の型を注釈から引かずに受け取る（コンパイル済みコードの field 127 も使う）。
+    /// [`Self::check_python_attr_at`] の本体: 宣言の型を注釈から引かずに受け取る（コンパイル済みコードの `check_py_attr` も使う）。
     pub(crate) fn check_python_attr_value(
         &mut self,
         value: Value,

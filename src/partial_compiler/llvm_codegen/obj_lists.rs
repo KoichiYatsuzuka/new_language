@@ -11,8 +11,8 @@
 // 添字はスロットのポインタを得た後で評価するので、何も起こさない `int` の式だけ（`slot_list_index_ok`）。
 //
 // ポインタで持つインスタンスの配列のローカル（3-11 の ⅶ・`owned_lists.rs` の `AddrList::obj`）: `mut xs: list[C] = []` を `CB_ALLOC_LIST` で作って名前の
-// 領域に持ち、領域をスロットのポインタとして上と同じ経路を通る（`len(xs)`・`xs[i].a`・`for` は field 138）。`xs.append(C(..))` は作りたての値をポインタの
-// まま移し（3-11 の ⅵ の直接書く経路も）、ほかの値は field 135。外れたときの経路の `list` のハンドルは領域のブロックから作る（`addr_list_handle`）。
+// 領域に持ち、領域をスロットのポインタとして上と同じ経路を通る（`len(xs)`・`xs[i].a`・`for` は `iter_begin_pinned_at`）。`xs.append(C(..))` は作りたての値をポインタの
+// まま移し（3-11 の ⅵ の直接書く経路も）、ほかの値は `list_push_at`。外れたときの経路の `list` のハンドルは領域のブロックから作る（`addr_list_handle`）。
 //
 // 要素のメソッド `xs[i].m(..)`（3-11 の ⅸ）: `m` がポインタで呼ぶ変種（`@C__m_blk`）を持ち、結果が生の数か使わない値なら、`blk.rs` の
 // `emit_blk_method_call` が要素のブロックをレシーバとして渡す（`elem_receiver_class`・外れたときの経路は今までの呼び出しで、取った値は呼んだ後で巻き戻す）。
@@ -94,7 +94,7 @@ impl GenCtx<'_> {
     }
 
     /// `xs.append(a)`（`xs` はポインタで持つインスタンスの配列のローカル `l`・要素のクラス `class`・3-11 の ⅶ）。作りたての値はポインタのまま
-    /// 並びへ移し（作りたての値が何も共有しないクラスなら容量の内で直接書く・3-11 の ⅵ）、ほかの値は領域をスロットのポインタとして field 135。
+    /// 並びへ移し（作りたての値が何も共有しないクラスなら容量の内で直接書く・3-11 の ⅵ）、ほかの値は領域をスロットのポインタとして `list_push_at`。
     pub(super) fn gen_addr_obj_list_append(&mut self, l: &owned_lists::AddrList, class: &str, a: &Expr) -> String {
         let key = self.owned_append_key(a, class);
         if let Some(k) = key {

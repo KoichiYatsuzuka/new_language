@@ -22,7 +22,7 @@ pub(crate) type ObjMalloc = unsafe extern "C" fn(usize) -> *mut c_void;
 /// オブジェクトのボックスを放す関数。
 pub(crate) type ObjFree = unsafe extern "C" fn(*mut c_void);
 
-/// コンパイル済みモジュールの生成コードが直接呼ぶ、mimalloc の確保と解放の入口（実行時の表のエントリ 27・28・object_memory_plan.md D-25・
+/// コンパイル済みモジュールの生成コードが直接呼ぶ、mimalloc の確保と解放の入口（実行時の表の `obj_malloc`・`obj_free`・object_memory_plan.md D-25・
 /// 3-23）。exe のボックス（文字列のボックス・インスタンスのブロック）は [`Alloc`] がふつうの入口（`mi_malloc`）で取り、`mi_free` で返すので、生成コードが
 /// 同じ入口で作ったボックスを exe が放してよく、逆もよい。
 /// ⚠ 放したブロックにフラグを書くビルド（debug・feature `obj_census`: `obj_census::POISON_ON`）では空にして、生成コードに表の経路（数える・フラグを書く・

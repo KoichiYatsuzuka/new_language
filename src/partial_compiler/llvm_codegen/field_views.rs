@@ -485,7 +485,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `str` の束縛 `e` を値として読む所（安全網・走査が認めた形のほか）: 領域が空でなければその値をアリーナへ積んだハンドル
-    /// （field 151）、空なら変数のハンドル（`None` は 0）。
+    /// （`str_slot_handle`）、空なら変数のハンドル（`None` は 0）。
     pub(super) fn str_view_handle(&mut self, e: &Expr) -> Option<String> {
         let v = self.str_view_of(e)?;
         let p = self.fresh_reg();

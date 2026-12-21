@@ -1,4 +1,4 @@
-// native_api/callbacks/owned.rs — 生成コードが持つポインタ（object_memory_plan.md 3-9・D-8）のコールバック（fields 140〜142）:
+// native_api/callbacks/owned.rs — 生成コードが持つポインタ（object_memory_plan.md 3-9・D-8）のコールバック（`obj_rc_slow`〜`handle_obj`）:
 // 参照カウントの低速パス、ポインタからハンドルへ（アリーナへ積む）、ハンドルからポインタへ（借りる）。
 // 種類の番号とポインタの位置は `interpreter::value::owned_addr`。
 
@@ -13,7 +13,7 @@ fn unknown_kind(kind: i32) -> ! {
     std::process::abort();
 }
 
-/// field 140: 参照カウントの低速パス。生成コードは、共有中でなく生きていて上限に届かない管理用の 8 バイトなら命令で増減し、ほか（共有中・
+/// `obj_rc_slow`: 参照カウントの低速パス。生成コードは、共有中でなく生きていて上限に届かない管理用の 8 バイトなら命令で増減し、ほか（共有中・
 /// 最後の参照を手放す・放したオブジェクトのフラグ）ではここを呼ぶ。`delta` は 1（足す）か -1（手放す・0 になったら放す）。
 pub(super) extern "C" fn ar_obj_rc_slow(p: *mut u64, kind: i32, delta: i32) {
     let Some(kind) = HeapKind::from_code(kind) else { unknown_kind(kind) };
@@ -30,7 +30,7 @@ pub(super) extern "C" fn ar_obj_rc_slow(p: *mut u64, kind: i32, delta: i32) {
     }
 }
 
-/// field 141: 持っているポインタか借りたポインタ `p`（種類 `kind`）のオブジェクトをアリーナへ積み、ハンドルを返す（参照カウントを 1 足す。生成コードの
+/// `obj_to_handle`: 持っているポインタか借りたポインタ `p`（種類 `kind`）のオブジェクトをアリーナへ積み、ハンドルを返す（参照カウントを 1 足す。生成コードの
 /// ポインタはそのまま）。ハンドルを受けるコールバックへ渡すときの変換。文字列はポインタだけからは値に戻せないので、生成コードは呼ばない。
 pub(super) extern "C" fn ar_obj_to_handle(p: *mut u64, kind: i32) -> i64 {
     let Some(kind) = HeapKind::from_code(kind) else { unknown_kind(kind) };
@@ -42,7 +42,7 @@ pub(super) extern "C" fn ar_obj_to_handle(p: *mut u64, kind: i32) -> i64 {
     with_state(|s| s.borrow_mut().push_value(v))
 }
 
-/// field 142: ハンドル `h` の値が種類 `kind` のオブジェクトなら、そのポインタ（借りたポインタ・参照カウントは足さない）。ほかの値なら空。ポインタは、
+/// `handle_obj`: ハンドル `h` の値が種類 `kind` のオブジェクトなら、そのポインタ（借りたポインタ・参照カウントは足さない）。ほかの値なら空。ポインタは、
 /// そのハンドルのスロットが値を持っている間だけ使える。
 pub(super) extern "C" fn ar_handle_obj(h: i64, kind: i32) -> *mut u64 {
     let Some(kind) = HeapKind::from_code(kind) else { unknown_kind(kind) };
@@ -55,7 +55,7 @@ pub(super) extern "C" fn ar_handle_obj(h: i64, kind: i32) -> *mut u64 {
     })
 }
 
-/// field 145: 持っているポインタ `p`（種類 `kind`）の参照をアリーナの新しいスロットへ移し、ハンドルを返す（参照カウントは変えない。生成コードは
+/// `obj_give_handle`: 持っているポインタ `p`（種類 `kind`）の参照をアリーナの新しいスロットへ移し、ハンドルを返す（参照カウントは変えない。生成コードは
 /// 以後そのポインタを持たない・object_memory_plan.md 3-10 の ⅰ）。今はインスタンスだけ（`owned_addr::take_value`）。
 pub(super) extern "C" fn ar_obj_give_handle(p: *mut u64, kind: i32) -> i64 {
     let Some(kind) = HeapKind::from_code(kind) else { unknown_kind(kind) };

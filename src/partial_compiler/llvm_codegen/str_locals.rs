@@ -3,18 +3,18 @@
 // `str` のローカル `s` を、インスタンスの `str` のスロットと同じレイアウト（`SharedText`: ボックスのポインタだけの 8 バイト・長さはボックス・3-6）の領域 `%_osN` に持つ
 // （3-9 の後始末に載せる）。値は領域が持つ参照 1 つで、アリーナに積まない:
 // - 束縛・束縛し直し（`mut s = <str の式>`・`s = <str の式>`）と `s += <str の式>`: 式を連結の部分（`ArTextPart`）に分けて、
-//   field 149 / 150 `str_concat_into` が結果を領域へ書く（前の値は手放す・`s += ..` / `s = s + ..` は先頭の部分が領域そのもので、ボックスに
+//   `str_concat_into` / `str_concat_into_h` `str_concat_into` が結果を領域へ書く（前の値は手放す・`s += ..` / `s = s + ..` は先頭の部分が領域そのもので、ボックスに
 //   余白があれば書き足す）。部分にハンドルが無ければインタープリターの状態を使わない（149・3-15 の Runtime）
 // - 連結の葉（`a + s + b`）: 領域をスロットのポインタとして渡す（部分の種類 4・ローカルは後ろの葉の評価で変わらない）
 // - `len(s)`: `@_ar_text_len`（スロットのポインタと同じ）
 // - リテラルとの比べ・`int(s)`: 中身で行う（3-13 の ⅳ・`str_views.rs`）
 // - `obj.f = s`（`str` のスロット・`str` を受けるタグ付きのスロット）: ボックスの参照を足してスロットへ置く（3-24 の ⅸ・`str_fields.rs`）。`xs.append(s)` /
-//   `st.add(s)`（`list[str]` / `set[str]` の名前）: ボックスを一時領域へ写して field 163 `push_text`（足すだけの名前は外す・`prune_pushed`）
-// - `return s`・`for c in s`（ほかの形で読む所・安全網）: field 151 `str_slot_handle` でアリーナへ積んだハンドル
+//   `st.add(s)`（`list[str]` / `set[str]` の名前）: ボックスを一時領域へ写して `push_text`（足すだけの名前は外す・`prune_pushed`）
+// - `return s`・`for c in s`（ほかの形で読む所・安全網）: `str_slot_handle` でアリーナへ積んだハンドル
 // ボックスのポインタが空の領域（束縛でエラーが積まれていた）は値を持たない。読む経路は空なら従来の経路（エラーが積まれているので何もしない）。
 //
 // ポインタで受け取る `str` の仮引数（3-13 の ⅱ・[`GenCtx::bind_str_params`]）: 注釈が `str` で書き換えない仮引数（`let` も `mut` も）は、入口で
-// field 153 `str_borrow` が仮引数のハンドルの文字列を参照カウントを足さずに領域へコピー（借りた値・手放さない）、上と同じ経路で読む。自由関数の
+// `str_borrow` が仮引数のハンドルの文字列を参照カウントを足さずに領域へコピー（借りた値・手放さない）、上と同じ経路で読む。自由関数の
 // その仮引数は `GenCtx::addr_params` に `str` として載り、`_pre` の `ptr %_bpa{i}` で呼ぶ側の領域のポインタも受け取る（空でなければボックスのポインタを
 // 写すだけでコールバックを呼ばない）。呼ぶ側（`gen_addr_call_args`）はポインタで持つ `str` のローカル・仮引数をハンドル 0 と領域のポインタで渡す
 // （文字列は書き換わらないので共有してよい）。
@@ -70,7 +70,7 @@ struct SScan {
 }
 
 /// 文字列どうしの比べ・`in` の辺に現れる名前のうち、ループの外で 1 回だけ現れる名前を外す（3-24 の ⅹⅹ）: 領域で持つと入口・束縛で
-/// 1 回呼ぶ（仮引数を借りる field 153・ハンドルの値を領域へ写す）ので、汎用の比べの 1 回と変わらない。ほかに得のある形（`len(s)` など）が
+/// 1 回呼ぶ（仮引数を借りる `str_borrow`・ハンドルの値を領域へ写す）ので、汎用の比べの 1 回と変わらない。ほかに得のある形（`len(s)` など）が
 /// あっても、今までどおり外す（今まではこの形が名前を外していた）。
 fn prune_compared(s: &mut SScan) {
     for (n, w) in &s.compared {
@@ -177,7 +177,7 @@ impl GenCtx<'_> {
 
     /// 関数の入口: ポインタで受け取る `str` の仮引数（[`Self::str_param_candidates`]）の文字列を領域へ写し、[`Self::str_slots`] に登録する
     /// （借りた値・手放さない）。`_pre` でポインタを受け取る仮引数は、呼ぶ側の領域（`%_bpa{i}`）が空でなければそのボックスのポインタを写し、空なら
-    /// 仮引数のハンドルから借りる（field 153）。
+    /// 仮引数のハンドルから借りる（`str_borrow`）。
     pub(super) fn bind_str_params(&mut self, params: &[Param], body: &[Stmt]) {
         if self.typed_mode || self.blk_mode || self.terminated {
             return;
@@ -462,7 +462,7 @@ impl GenCtx<'_> {
     pub(super) fn str_slot_friendly(&self, e: &Expr) -> bool {
         match e {
             Expr::Str(_) => true,
-            // `s[i]`（3-3 の ⅵ・field 157 / 158 が領域へ書く）
+            // `s[i]`（3-3 の ⅵ・`str_char_into` / `str_char_into_h` が領域へ書く）
             e if self.str_index_of(e).is_some() => true,
             // `str` を呼ぶ側の領域へ書く関数の呼び出し（3-13 の ⅲ）
             e if self.str_ret_call(e).is_some() => true,
@@ -486,7 +486,7 @@ impl GenCtx<'_> {
         (int_index && self.value_ty(object) == Some(T::Str)).then_some((&**object, &**index))
     }
 
-    /// `s[i]`（`s` はポインタで持つ `str` のローカル）を値として読む: field 159 で 1 文字のハンドル（今までの添字と同じ 1 回のコールバック）。
+    /// `s[i]`（`s` はポインタで持つ `str` のローカル）を値として読む: `str_char_at` で 1 文字のハンドル（今までの添字と同じ 1 回のコールバック）。
     pub(super) fn gen_str_slot_index(&mut self, e: &Expr) -> Option<(String, Ty)> {
         let (object, index) = self.str_index_of(e)?;
         let slot = self.str_slot_of(object)?;
@@ -547,14 +547,14 @@ impl GenCtx<'_> {
         Some(self.emit_slot_text_len(&PartLen::Slot { addr, isnull, handle: "0".to_string(), miss: None }))
     }
 
-    /// ポインタで持つ `str` のローカル `e` を値として読む所（安全網）: 領域の値をアリーナへ積んだハンドル（field 151）。
+    /// ポインタで持つ `str` のローカル `e` を値として読む所（安全網）: 領域の値をアリーナへ積んだハンドル（`str_slot_handle`）。
     pub(super) fn str_local_handle(&mut self, e: &Expr) -> Option<String> {
         let slot = self.str_slot_of(e)?;
         Some(self.call_cb(CB_STR_SLOT_HANDLE, &[format!("ptr {slot}")]))
     }
 
     /// 領域 `slot` へ `prefix + e`（`prefix` は領域そのもの・`s += e`）か `e` を書く: `e` を連結の部分に分け（連結でない式は 1 つの部分）、
-    /// field 149 / 150 が結果を領域へ書く。部分は左から評価し、領域の値（`prefix`）はコールバックが最後に読む（ローカルは部分の評価で
+    /// `str_concat_into` / `str_concat_into_h` が結果を領域へ書く。部分は左から評価し、領域の値（`prefix`）はコールバックが最後に読む（ローカルは部分の評価で
     /// 変わらない）。
     /// 文字列のリテラル（中身 `bytes`）を `str` の領域 `slot` へ書く（前の値は手放す・object_memory_plan.md 3-21 の ⅹ）。生成コードの
     /// `@_ar_str_lit_into`（`heap_ops.rs`・3-22 の ⅴ）が exe の確保の関数でボックスを作って中身を写す。確保の関数が空のビルドは実行時の表の
@@ -573,7 +573,7 @@ impl GenCtx<'_> {
         if prefix.is_none() && self.emit_str_call_into(slot, e) {
             return;
         }
-        // `s[i]`（3-3 の ⅵ）: 1 文字を領域へ書く（`s` が領域なら field 157・ハンドルなら 158。容器 → 添字の順に評価する）
+        // `s[i]`（3-3 の ⅵ）: 1 文字を領域へ書く（`s` が領域なら `str_char_into`・ハンドルなら 158。容器 → 添字の順に評価する）
         if let Some((object, index)) = prefix.is_none().then(|| self.str_index_of(e)).flatten() {
             match self.str_slot_of(object) {
                 Some(src) => {

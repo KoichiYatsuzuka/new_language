@@ -4,7 +4,7 @@
 //   - `0 <= h < PINNED_BASE` … アリーナのスロット `vals[h]`（`Vec` の位置。巻き戻し・詰め直しで消える・動く）
 //   - `PINNED_BASE <= h < PINNED_BASE + PINNED_SLOTS` … ピン留めのスロット `pinned[h - PINNED_BASE]`
 //
-// ピン留めのスロットは `for x in <list[クラス]>` のループ変数のためのスロット（field 130 `iter_begin_pinned`）。スロットの値は要素を
+// ピン留めのスロットは `for x in <list[クラス]>` のループ変数のためのスロット（`iter_begin_pinned`）。スロットの値は要素を
 // **参照カウントを数えずに**指す `Value::Instance`（`InstRef::alias_unowned`）で、生成コードが反復ごとにスロットの `InstRef` へ要素のブロックの
 // ポインタを書く。要素は入口で取ったコピーの配列（`NativeIter::Pinned`）が生かす。スロットは巻き戻し・詰め直しで消えず動かないので、
 // 反復ごとに要素をアリーナへ積まずに、ハンドル（スロットの番号）を従来の経路（コールバック）へそのまま渡せる。

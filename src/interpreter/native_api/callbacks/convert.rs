@@ -281,7 +281,7 @@ pub(super) fn num_mismatch(kind: i32, got: &str) -> String {
     format!("TypeError: expected '{want}' (the static type of the value), but got '{got}' at run time")
 }
 
-/// field 90（speed_plan.md 2-10）: 静的な型が数の値のハンドルを取り出す。⚠ 先に積まれたエラー・例外があれば 0。
+/// `expect_num`（speed_plan.md 2-10）: 静的な型が数の値のハンドルを取り出す。⚠ 先に積まれたエラー・例外があれば 0。
 pub(super) extern "C" fn ar_expect_num(h: i64, kind: i32) -> i64 {
     if kind == 0 && h >= 3 && (h as usize) < INT_CACHE_BASE {
         return h - 3;

@@ -2,7 +2,7 @@
 //
 // `except` の本体・`finally` の例外の経路の中で「今処理している例外」と、その外側で処理していた例外の積み。裸の `raise` と、
 // どの `except` にも合わなかったとき・`finally` の後の送出し直しがこれを使う（known_bugs.md #63・CPython の例外の状態の積み重ね）。
-// VM のフレーム・ツリーウォーク・コンパイル済みコード（field 122 / 実行時のエントリ 16 `ar_end_handling`）が同じ積みを使う。
+// VM のフレーム・ツリーウォーク・コンパイル済みコード（`catch_exception` / `ar_end_handling`）が同じ積みを使う。
 // 評価コア（`native` なし）でも VM が使うので、`native_api` の外に置く。
 //
 // ⚠ 以前は `Interpreter` のスロット（`handled` / `handling`）で、生成コードが処理を抜けるたびに（END_HANDLING）インタープリターを引いていた。
@@ -37,8 +37,7 @@ thread_local! {
 
 /// 例外の処理に入る: `raised` を今処理している例外にし、それまでのものは外側に積む（[`end_handling`] で戻す）。
 ///
-/// 例: VM の `except` の入口（`vm_begin_handling`）・生成コードの `except` の入口（実行時のエントリ 18 `catch_pending`・古い `.arc` は
-/// field 122 `CATCH_EXCEPTION`）
+/// 例: VM の `except` の入口（`vm_begin_handling`）・生成コードの `except` の入口（`catch_pending` / `catch_exception`）
 pub(crate) fn begin_handling(raised: RaisedError) {
     HANDLING.with(|h| {
         let mut st = h.borrow_mut();

@@ -5,7 +5,7 @@
 
 use super::*;
 
-/// 本体 `b` の、数の配列の空の `list` を生成コードの `@_ar_list_new` で作る呼び出しの数（表のエントリ 6 `CB_ALLOC_LIST` はその関数の中だけ・
+/// 本体 `b` の、数の配列の空の `list` を生成コードの `@_ar_list_new` で作る呼び出しの数（`CB_ALLOC_LIST` はその関数の中だけ・
 /// object_memory_plan.md 3-23 の ⅴ）。
 fn list_news(b: &[String]) -> usize {
     b.iter().filter(|l| l.contains("call ptr @_ar_list_new(i64 ")).count()
@@ -271,7 +271,7 @@ class B:
 }
 
 /// 作りたてのインスタンスを `list[C]` のスロットへ足す（object_memory_plan.md 3-11 の ⅵ）: 作りたての値が何も共有しないクラス（継承が無く既定値が
-/// リテラルだけ）なら、まず `@_ar_list_push_obj` で容量の内に直接書き、書けなければ field 146。継承を持つクラスはコールバックだけ。
+/// リテラルだけ）なら、まず `@_ar_list_push_obj` で容量の内に直接書き、書けなければ `list_push_owned`。継承を持つクラスはコールバックだけ。
 #[test]
 fn owned_instances_are_appended_in_place() {
     const SRC: &str = "\
@@ -445,7 +445,7 @@ fn call(mut v: V, let d: float) -> None:
 }
 
 /// ポインタで持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）: 領域（16 バイト）を作り、`s += ..` / `s = s + ..` は連結を領域へ書く
-/// field 149（部分が定数・数・領域だけ）で、アリーナに積まない。`len(s)` は `@_ar_text_len`、`return s` は field 151。抜ける所で領域を
+/// `str_concat_into`（部分が定数・数・領域だけ）で、アリーナに積まない。`len(s)` は `@_ar_text_len`、`return s` は `str_slot_handle`。抜ける所で領域を
 /// 手放す。ループの中で呼び出しの結果を束縛する名前は今までどおりハンドル。
 #[test]
 fn str_locals_are_held_by_address() {
@@ -491,7 +491,7 @@ fn keep(let n: int) -> str:
 }
 
 /// 文字を回るループ・リテラルとの比べ（object_memory_plan.md 3-13 の ⅳ）: `for c in s` は入口のコールバックを呼ばずに中身のバイトを読み、
-/// `c != "x"` は `@_ar_bytes_eq`、`int(c)` は field 152。`c` を値として使うループは今までどおり。
+/// `c != "x"` は `@_ar_bytes_eq`、`int(c)` は `int_of_text`。`c` を値として使うループは今までどおり。
 #[test]
 fn str_loops_read_the_bytes() {
     const SRC: &str = "\
@@ -523,7 +523,7 @@ fn values(let s: str) -> list[str]:
 }
 
 /// ポインタで受け取る `str` の仮引数（object_memory_plan.md 3-13 の ⅱ）: 書き換えない `str` の仮引数は `_pre` で領域のポインタも受け取り、空なら
-/// field 153 で借りる。ポインタで持つ `str` のローカルを渡す呼び出しは領域のポインタとハンドル 0 を渡す。返す・ほかの関数へ渡す仮引数は今までどおり。
+/// `str_borrow` で借りる。ポインタで持つ `str` のローカルを渡す呼び出しは領域のポインタとハンドル 0 を渡す。返す・ほかの関数へ渡す仮引数は今までどおり。
 #[test]
 fn str_params_are_used_by_address() {
     const SRC: &str = "\
@@ -554,7 +554,7 @@ fn caller(let n: int) -> int:
 }
 
 /// `str` を呼ぶ側の領域へ書く関数（object_memory_plan.md 3-13 の ⅲ）: 本体は `@f_str(.., ptr %_rs)` で、`return` の値を `%_rs` へ書いて
-/// フラグ -7 を返す。`@f_impl` は一時領域へ書かせて field 154 でアリーナへ移す包み。ポインタで持つローカルの束縛し直し `k = word(i)` と
+/// フラグ -7 を返す。`@f_impl` は一時領域へ書かせて `str_slot_give` でアリーナへ移す包み。ポインタで持つローカルの束縛し直し `k = word(i)` と
 /// `return word(i)` は領域のポインタをそのまま渡す。終わりまで来うる関数・値の無い `return`・`try` を持つ関数は外す。
 #[test]
 fn str_returns_write_to_the_callers_slot() {

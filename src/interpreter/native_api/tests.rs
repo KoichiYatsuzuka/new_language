@@ -60,5 +60,4 @@ fn nested_native_calls_drop_what_they_pushed() {
     assert_eq!(arena_len(), before, "an aborted nested call leaves nothing behind");
     assert!(is_str(&clone_value_at(kept), "outer"), "what the outer call pushed stays");
     exit_native_call(TL_NONE, true);
-    assert!(!native_call_active());
 }

@@ -123,7 +123,7 @@ pub(super) fn compact_kept(arena: &mut Vec<Value>, ins: &[i64], outs: &mut [i64]
 
 // ── Typed value extraction ───────────────────────────────────────────────────
 
-/// `let` 仮引数へ `mut` の値を渡すときの複製（field 54・native_object_access_plan.md 1-5）。
+/// `let` 仮引数へ `mut` の値を渡すときの複製（`copy_arg`・native_object_access_plan.md 1-5）。
 /// VM の `try_fast_bind` と同じ `copy_value`（`__copy__` があればそれ・無ければ凍結を解いた deep copy）。
 /// ⚠ `ar_deep_copy`（`deep_copy_value`）は `let self` 用（VM も `self` には `__copy__` を呼ばない）。
 pub(super) extern "C" fn ar_copy_arg(h: i64) -> i64 {
@@ -146,7 +146,7 @@ pub(super) extern "C" fn ar_copy_arg(h: i64) -> i64 {
     }
 }
 
-/// 宣言の複製（field 56・native_object_access_plan.md 1-6）。`mode` は `BindCopy` の符号（0 = `mut` の
+/// 宣言の複製（`bind_value`・native_object_access_plan.md 1-6）。`mode` は `BindCopy` の符号（0 = `mut` の
 /// 深いコピー・1 = `let` の複製＋フリーズ）で、VM の `StoreLocalDeepCopy` / `StoreLocalCopyFreeze` /
 /// `StoreLocalFreezeInstance` と同じ `bind_copy` を呼ぶ。表に無い符号はエラー。
 /// ⚠ 以前の生成コードは宣言で何も複製せず、`mut q = o.inner; q.v = 7` が `o.inner` を書き換えていた。
@@ -202,7 +202,7 @@ pub(super) extern "C" fn ar_bind_value(mode: i32, h: i64) -> i64 {
     }
 }
 
-/// 再代入 `x = e` のコピー（field 164・open_bugs.md #75）: `x` の今の値 `old_h` と照らして、写さずに入れてよければ `new_h` のまま、
+/// 再代入 `x = e` のコピー（`reassign_value`・open_bugs.md #75）: `x` の今の値 `old_h` と照らして、写さずに入れてよければ `new_h` のまま、
 /// 共有していれば写して積む（VM の `StoreLocalDeepCopy` と同じ `Interpreter::reassign_keeps` / `bind_copy`）。
 /// ⚠ 生成コードが呼ぶのは、`new_h` がどの変数のスロットでもないとき（作りたての値・属性の読み）だけ。変数のスロットそのもの（`x = y`）だと、
 ///   参照カウントがスロット 1 つ分で、`y` と共有しているのを見抜けない（`ar_bind_value` の ⚠ と同じ）。参照カウントは、スロットと、ここで取り出したコピーの
@@ -233,7 +233,7 @@ pub(super) extern "C" fn ar_reassign_value(new_h: i64, old_h: i64) -> i64 {
     }
 }
 
-/// `let x = <名前>` で名前がこの関数のローカルでないとき（field 57・1-6）。ソースの可変性は値を引いた
+/// `let x = <名前>` で名前がこの関数のローカルでないとき（`let_from_name`・1-6）。ソースの可変性は値を引いた
 /// `ar_get_global` と同じ探し方（`get_var`）で引き、VM の `StoreLocalFromIdent` と同じ `vm_let_value_from_ident`
 /// で決める（`mut` → 複製＋フリーズ・`let` → そのまま・変数でない → 複製＋フリーズ）。
 pub(super) extern "C" fn ar_let_from_name(name_ptr: *const u8, name_len: i32, h: i64) -> i64 {

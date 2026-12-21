@@ -74,7 +74,7 @@ pub(crate) mod list_block {
     pub const BUSY_MIN: u64 = mgmt::READ1;
     const _: () = assert!(mgmt::READ_MASK | mgmt::WRITE | mgmt::SHARED == !(BUSY_MIN - 1));
 
-    /// 組み込みの `list` の型記述子のポインタ（`SharedColl::from_data` が [`DESC`] へ書くものと同じ・実行時のエントリ 29）。
+    /// 組み込みの `list` の型記述子のポインタ（`SharedColl::from_data` が [`DESC`] へ書くものと同じ・実行時の表の `list_desc`）。
     pub fn desc_addr() -> usize {
         <ListData as super::CollKind>::desc().addr()
     }

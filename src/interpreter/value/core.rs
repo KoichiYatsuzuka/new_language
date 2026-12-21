@@ -13,42 +13,13 @@ use crate::shared_text::SharedText;
 // Class definition flags
 // ---------------------------------------------------------------------------
 
-/// private / protected のメンバーを持つ Arrow のクラスが、このプロセスで 1 つでも定義されたか（copy_alloc_speed_plan.md 7-3）。
-///
-/// ⚠ 今は誰も読まない（object_memory_plan.md 3-26・D-26: `getattr` などは文脈を見ずに public のメンバーだけを見るので、生成コードは
-///   メソッドの文脈を切り替えない）。古い `.arc` が実行時の表のエントリ 22（と field 129）から読み、立っていれば直接呼び出しを
-///   `ar_enter_method_ctx` で包むので、フラグとスロットは残す。
-/// 以前: 実行時の文脈（`Interpreter::class_context`）を読むアクセスの検査は public でないメンバーを見るときだけだったので、
-///   このフラグが立っていない間は文脈の切り替えを省いていた。
-/// ⚠ 立てるのは [`note_class_access`] の 1 か所（クラスの定義 `exec_class_def`）。一度立てたら戻さない。
-/// ⚠ 文脈を読む所はほかに、ネストした関数の `owner_class`・タスクのクラスの文脈・`Self`（`LoadSelfClass`）があるが、
-///   どれもコンパイル済みコードの中には現れない（クロージャ・`async`・`Self` は適格でない）。VM の関数・メソッドの文脈は
-///   入口（`run_vm_method`）が張るか、コールスタックの段から決まる（`class_context`・call_speed_plan.md 5-5）。
-/// ⚠ コンパイル済みコードもポインタから読む（`ArRuntime::restricted_members`・speed_plan.md 5-2・object_memory_plan.md 3-21 の ⅵ）。
-pub static RESTRICTED_MEMBERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// private / protected のメンバーを持つクラスが定義されたことがあるか（[`RESTRICTED_MEMBERS`]）。
-#[inline]
-pub fn restricted_members_exist() -> bool {
-    RESTRICTED_MEMBERS.load(Ordering::Relaxed)
-}
-
-/// クラスを定義したときに呼ぶ: public でないメンバー（フィールド・メソッド・trait から受けたフィールド）があればフラグを立てる。
-/// 戻り値は「この呼び出しで初めて立てたか」。
-pub fn note_class_access(field_access_empty: bool, method_access_empty: bool) -> bool {
-    if field_access_empty && method_access_empty {
-        return false;
-    }
-    !RESTRICTED_MEMBERS.swap(true, Ordering::Relaxed)
-}
-
 /// `__copy__` を持つ Arrow のクラスが、このプロセスで 1 つでも定義されたか（copy_alloc_speed_plan.md 7-7）。
 ///
 /// 読むだけの関数の `let` 仮引数へ `mut` の値を写さずに渡せるのは、値のクラスが `__copy__` を持たないとき
 /// （`Interpreter::has_copy_hook`・持つなら今までどおり `__copy__` を呼ぶ）。コンパイル済みコードはこのフラグが立っていない
 /// 間だけ、値を見ずに写さないと決める（フラグが立っていればコールバックが値ごとに確かめる）。
 /// ⚠ 立てるのはクラスの定義（`exec_class_def`）の 1 か所。一度立てたら戻さない。生成コードはポインタを
-///   `ArCallbacks::copy_hooks` から読む。
+///   `ArRuntime::copy_hooks` から読む。
 pub static COPY_HOOKS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// クラスを定義したときに呼ぶ: `__copy__` を持てば [`COPY_HOOKS`] を立てる。

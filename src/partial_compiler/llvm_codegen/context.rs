@@ -213,8 +213,8 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 名前によるメソッド呼び出しの `mut_mask`（`CB_CALL_METHOD_M`）: bit 0 = レシーバ、bit i+1 = 引数 i が `mut` の値か。
-    /// ⚠ 31 個目より後の引数は保守的に `mut`（呼ばれる側の `ar_call_method_m` も同じ解釈）。
+    /// 名前によるメソッド呼び出しの `mut_mask`（`CB_CALL_METHOD_IC` など）: bit 0 = レシーバ、bit i+1 = 引数 i が `mut` の値か。
+    /// ⚠ 31 個目より後の引数は保守的に `mut`（呼ばれる側の `mask_arg_is_mut` も同じ解釈）。
     pub(super) fn method_mut_mask(&self, object: &Expr, args: &[CallArg]) -> u32 {
         let mut mask = u32::from(self.operand_is_mutable(object));
         for (i, a) in args.iter().enumerate().take(31) {
@@ -376,7 +376,7 @@ impl<'a> GenCtx<'a> {
         self.call_make_seq(0, elem, "ptr null".to_string(), 0, 0)
     }
 
-    /// field 120 / 131 の呼び出し。リストで配列の種類が `Val` でなければ field 131（`make_seq_of`）で、作った後にその種類へ詰める。
+    /// `make_seq` / `make_seq_of` の呼び出し。リストで配列の種類が `Val` でなければ `make_seq_of` で、作った後にその種類へ詰める。
     fn call_make_seq(&mut self, kind: i32, elem: crate::ast::ListElemKind, arr: String, n: usize, fresh: i32) -> String {
         let mut args = vec![format!("i32 {kind}"), arr, format!("i32 {n}"), format!("i32 {fresh}")];
         if kind == 0 && elem != crate::ast::ListElemKind::Val {
@@ -1030,7 +1030,7 @@ impl<'a> GenCtx<'a> {
         self.emit_exception_exit();
     }
 
-    /// 例外がこのフレームを伝わるとき、エラースタックへこのフレームの位置（今の関数の名前・文か呼び出しの位置）の枠を足す（実行時のエントリ 40
+    /// 例外がこのフレームを伝わるとき、エラースタックへこのフレームの位置（今の関数の名前・文か呼び出しの位置）の枠を足す（実行時の表の `push_frame`
     /// `CB_PUSH_FRAME`・箇所は DLL の定数 `ArRaiseSite`・object_memory_plan.md 4-2 の ⅰ）。エラーの経路でだけ通る。位置が分からなければ
     /// 足さない。typed の変種は TLS に触れないので足さない（4-2 の ⅱ）。
     /// ⚠ 以前は生成コードのフレームが枠を足さず、トレースバックに送出の箇所と VM のフレームしか出なかった（open_bugs.md #10）。
@@ -1488,7 +1488,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `obj.attr` を**箇所ごとの IC 付きで**読む（native_object_access_plan.md 2-2・D-1）。`ty` が `Float` / `Int` なら
-    /// その型で（変換規則は `get_float_field` / `get_int_field` と同じ）、ほかはハンドルで返す。
+    /// その型で（変換規則は `to_float` / `to_int` と同じ）、ほかはハンドルで返す。
     /// IC のセルは DLL 内の `i64` の大域（初期値 0）で、命中・ミスの判定は VM の `GetAttr` と同じ関数が行う。
     /// ⚠ 以前は IC を持たず、毎回 `get_attr_val` の名前引き（`format!` と全フィールドの走査を含む）を通っていた。
     pub(super) fn emit_attr_read(&mut self, h: &str, attr: &str, ty: Option<Ty>) -> (String, Ty) {
@@ -2867,7 +2867,7 @@ impl<'a> GenCtx<'a> {
         self.call_cb(cb, &[format!("i64 {oh}"), ptr, format!("i32 {}", attr.len()), format!("i64 {vh}"), cell]);
     }
 
-    /// `obj.attr = v` を値の型のまま書く（4-2）: `int` / `float` の生値はボックスに入れずに渡す（fields 65 / 66）、
+    /// `obj.attr = v` を値の型のまま書く（4-2）: `int` / `float` の生値はボックスに入れずに渡す（`assign_int_field_ic` / `assign_float_field_ic`）、
     /// ほかはハンドル（`emit_attr_assign`）。中身はどれも VM の `SetAttr` と同じ `attr_assign_ic`。
     pub(super) fn emit_attr_assign_typed(&mut self, oh: &str, attr: &str, v: &str, vt: Ty) {
         let (cb, val) = match vt {

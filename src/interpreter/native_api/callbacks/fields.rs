@@ -19,71 +19,13 @@ fn set_field_read_error(msg: String) {
     });
 }
 
-pub(super) extern "C" fn ar_get_float_field(obj_h: i64, name_ptr: *const u8, name_len: i32) -> f64 {
-    let Some(name) = native_str(name_ptr, name_len, "field name") else { return 0.0 };
-    let (has_err, obj, interp_ptr) = with_state(|s| {
-        let st = s.borrow();
-        (st.error.is_some(), st.clone_value(obj_h), st.interp_ptr)
-    });
-    if has_err { return 0.0; }
-    if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (get_float_field '{name}')")));
-        return 0.0;
-    }
-    let interp = unsafe { &mut *interp_ptr };
-    match interp.get_attr_val(obj, name, None) {
-        Ok(Value::Float(f)) => f,
-        Ok(Value::Int(n)) => n as f64,
-        Ok(Value::UInt(n)) => n as f64,
-        Ok(Value::Bool(b)) => b as u8 as f64,
-        Ok(other) => {
-            let got = interp.type_name(&other);
-            set_field_read_error(format!("TypeError: field '{name}' must be a number, not '{got}'"));
-            0.0
-        }
-        Err(e) => {
-            set_field_read_error(e);
-            0.0
-        }
-    }
-}
-
-pub(super) extern "C" fn ar_get_int_field(obj_h: i64, name_ptr: *const u8, name_len: i32) -> i64 {
-    let Some(name) = native_str(name_ptr, name_len, "field name") else { return 0 };
-    let (has_err, obj, interp_ptr) = with_state(|s| {
-        let st = s.borrow();
-        (st.error.is_some(), st.clone_value(obj_h), st.interp_ptr)
-    });
-    if has_err { return 0; }
-    if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (get_int_field '{name}')")));
-        return 0;
-    }
-    let interp = unsafe { &mut *interp_ptr };
-    match interp.get_attr_val(obj, name, None) {
-        Ok(Value::Int(n)) => n,
-        Ok(Value::UInt(n)) => n as i64,
-        Ok(Value::Float(f)) => f as i64,
-        Ok(Value::Bool(b)) => b as i64,
-        Ok(other) => {
-            let got = interp.type_name(&other);
-            set_field_read_error(format!("TypeError: field '{name}' must be a number, not '{got}'"));
-            0
-        }
-        Err(e) => {
-            set_field_read_error(e);
-            0
-        }
-    }
-}
-
-// ── IC 付きの属性読み出し（fields 58-60・native_object_access_plan.md 2-2・D-1） ──────────────────
+// ── IC 付きの属性読み出し（native_object_access_plan.md 2-2・D-1） ──────────────────
 //
 // 生成コードは属性を読む箇所ごとに IC のセル（DLL 内の `u64`、初期値 0）を持ち、そのポインタを渡す。
 // 命中判定は VM の `GetAttr` / `GetAttrLocal` と同じ `InstanceData::ic_slot`（アリーナ上のインスタンスを
 // 借りたまま読み、`Value` を複製しない）、外れたら VM と同じミス経路 `get_attr_val(.., Some(cache))` が
-// セルを埋める。⚠ 以前のネイティブの読み出し（fields 12 / 33 / 34）は IC を持たず、毎回 `get_attr_val` の
-// 名前引き（`format!` と全フィールドの走査を含む）を通っていた。古い `.arc` のためにそちらも残す。
+// セルを埋める。⚠ 以前のネイティブの読み出しは IC を持たず、毎回 `get_attr_val` の
+// 名前引き（`format!` と全フィールドの走査を含む）を通っていた。
 
 /// IC 付きの読み出しの結果。`Pending` は先に積まれたエラーがある（何もしない）。
 enum IcRead {
@@ -138,7 +80,7 @@ fn read_attr_ic(obj_h: i64, name: &str, cell: *mut u64) -> IcRead {
     }
 }
 
-/// `float` / `int` のフィールドで数値でない値が入っていたときのエラー（`get_float_field` / `get_int_field` と同じ文面）。
+/// `float` / `int` のフィールドで数値でない値が入っていたときのエラー。
 fn field_not_number(name: &str, got: &Value, interp_ptr: *mut crate::interpreter::Interpreter) {
     // `interp_ptr` は `read_attr_ic` が値と一緒に返したもの（命中経路でも空ではない: ネイティブ呼び出しの中でしか来ない）
     let got = if interp_ptr.is_null() { "unknown" } else { unsafe { &*interp_ptr }.type_name(got) };

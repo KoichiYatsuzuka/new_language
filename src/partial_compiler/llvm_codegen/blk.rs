@@ -462,7 +462,7 @@ impl<'a> GenCtx<'a> {
     /// 4. そろえば平たくするフィールドを読み（呼んだときのコピー）、`@X_blk` を呼ぶ。外れたら今までの呼び出し
     ///    （[`Self::gen_method_call_expr`]。ガード付きなら先にガードを呼んでセルを埋める）。結果は領域で合流する。
     /// ⚠ 外れたときの経路はレシーバと引数を AST からもう一度評価する（読むのは変数・属性・数の項だけで、何も起こさない）。
-    /// ⚠ `let self` のコピーは `__copy__` を呼ばない（`deep_copy`・7-7 の `ar_borrow_or_copy` と同じ）ので、レシーバは 3 の対象外。
+    /// ⚠ `let self` のコピーは `__copy__` を呼ばない（`deep_copy_value`・7-7 の `ar_borrow_or_copy` と同じ）ので、レシーバは 3 の対象外。
     pub(super) fn emit_blk_method_call(
         &mut self,
         func: &Expr,

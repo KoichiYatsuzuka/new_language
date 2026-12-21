@@ -70,7 +70,7 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     write_len_prefixed(&mut v3, b"dll");
     let err = crate::arc_format::parse(&v3).err().expect("a version 3 DLL must be refused");
     assert!(err.contains("compiled by an older arrow"), "{err}");
-    // version 4（1 つの表から全部のスロットを引く・今のレイアウトの版でも）: 作り直すよう知らせてエラー。表が大きすぎれば新しい arrow
+    // version 4（1 つの表から全部のスロットを引く・今のレイアウトの版でも・表の大きさに関わらず）: 作り直すよう知らせてエラー
     let v4 = |need: u32| {
         let mut v = Vec::new();
         v.extend_from_slice(MAGIC);
@@ -86,7 +86,26 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     let err = v4(have.0);
     assert!(err.contains("compiled by an older arrow") && err.contains("--compile"), "{err}");
     let err = v4(9999);
-    assert!(err.contains("compiled by a newer arrow"), "{err}");
+    assert!(err.contains("compiled by an older arrow"), "{err}");
+    // version 5 は、表の大きさより先に版を照らす: 今より長い表を前提にする古い版（4-3 の ⅱ で表が短くなった）は「古い arrow」
+    let v5 = |need: u32, need_rt: u32, layout: u32| {
+        let mut v = Vec::new();
+        v.extend_from_slice(MAGIC);
+        v.extend_from_slice(&crate::arc_format::VERSION_V5.to_le_bytes());
+        write_len_prefixed(&mut v, b"m");
+        write_len_prefixed(&mut v, b"");
+        for n in [need, need_rt, layout, 0] {
+            v.extend_from_slice(&n.to_le_bytes());
+        }
+        write_len_prefixed(&mut v, b"dll");
+        crate::arc_format::parse(&v).err().unwrap_or_default()
+    };
+    let now = crate::arc_format::OBJECT_LAYOUT;
+    assert_eq!(v5(have.0, have.1, now), "");
+    assert!(v5(9999, 9999, now - 1).contains("compiled by an older arrow"));
+    assert!(v5(0, 0, now + 1).contains("compiled by a newer arrow"));
+    assert!(v5(have.0 + 1, have.1, now).contains("compiled by a newer arrow"));
+    assert!(v5(have.0, have.1 + 1, now).contains("compiled by a newer arrow"));
     // 埋め込みソースだけの version 0 は読む
     let mut v0 = Vec::new();
     v0.extend_from_slice(MAGIC);
