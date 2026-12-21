@@ -693,14 +693,12 @@ impl<'a> GenCtx<'a> {
                 let pre_pos = self.loop_pre_pos();
                 self.br(&cond_blk);
                 self.start_block(&cond_blk);
-                let cb_from = self.cb_sites;
                 let cond_pushes = self.push_sites;
                 let cc = self.gen_cond(cond);
                 // 条件が積まなければ、保存点を遅らせて取る（3-14 の ⅶ）
                 let lazy = self.push_sites == cond_pushes;
                 self.br_cond(&cc, &body_blk, &exit_blk);
                 self.start_block(&body_blk);
-                self.loop_cb_from = Some(cb_from);
                 self.loop_lazy = lazy;
                 self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, &mut |_| {}, |_| {});
                 self.start_block(&exit_blk);
@@ -1660,7 +1658,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `try` / `except` / `finally`（speed_plan.md 2-23）。本体の中では、エラーを積みうるコールバック・直接の呼び出しの直後に確かめて
-    /// 飛ぶ（[`GenCtx::check_in_try`]・`check_exc_after_call`）ので、エラーの後の文は走らない。投げない経路に足すのはその確かめだけ。
+    /// 飛ぶ（[`GenCtx::check_cb_error`]・`check_exc_after_call`）ので、エラーの後の文は走らない。投げない経路に足すのはその確かめだけ。
     /// - 例外にできないエラー（`vm_begin_handling` が `None`）は、VM と同じく `finally` も走らせずに関数から戻る
     /// - `finally` の本体は、正常の経路・例外の経路と、`return` / `break` / `continue` / `block_return` で抜ける経路のそれぞれに出す（VM と同じ）
     fn gen_try(&mut self, body: &[Stmt], handlers: &[crate::ast::ExceptHandler], finally: Option<&[Stmt]>) {
@@ -1668,11 +1666,6 @@ impl<'a> GenCtx<'a> {
             self.typed_failed |= self.typed_mode;
             self.blk_failed |= self.blk_mode;
             return;
-        }
-        self.ensure_pend_flag();
-        // `try` の前のエラー（#38 で続きを走っている）を、この `except` が捕まえないように
-        if !self.in_try_body() {
-            self.emit_pending_now(false);
         }
         let Some(fin) = finally else { return self.gen_try_except(body, handlers) };
         let (land, done) = (self.fresh_blk(), self.fresh_blk());
@@ -2298,7 +2291,7 @@ impl<'a> GenCtx<'a> {
         let (pv, pt) = self.gen_expr(parent);
         let ph = self.to_handle(&pv, pt);
         // 親が変数でない（`xs[i].c.v += 2`）なら、親のブロックを 1 回だけ取り、読みと書きの両方で親のスロットから子を読む（3-24 の ⅵ。変数なら
-        // 領域に覚えたポインタを使うので要らない）。書く前にエラーが積まれていれば空にする（演算のあふれ・従来の経路が何もしない）。
+        // 領域に覚えたポインタを使うので要らない）。
         // 外れたときの経路は親のハンドル `ph` を使う（`real` を空にして `owned_inst_handle` がそのまま返す）
         let parent_blk = match pclass.as_deref() {
             Some(pc) if self.fresh_var_of(&ph).is_none() && self.inst_slot_of(pc, pattr, &class).is_some() => {
@@ -2322,8 +2315,7 @@ impl<'a> GenCtx<'a> {
             }
         };
         let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
-        let wr_p = rd_p.as_ref().map(|p| self.null_if_pending(p));
-        if !self.emit_direct_write(&class, src(&wr_p, &parent_blk, &ph, pattr, pclass.as_deref()), attr, &res, rest) {
+        if !self.emit_direct_write(&class, src(&rd_p, &parent_blk, &ph, pattr, pclass.as_deref()), attr, &res, rest) {
             let (oh, _) = self.emit_attr_read(&ph, pattr, None);
             self.emit_attr_assign_typed(&oh, attr, &res, rest);
         }
@@ -2641,7 +2633,6 @@ impl<'a> GenCtx<'a> {
         latch_extra: impl FnOnce(&mut Self),
     ) {
         let latch = self.fresh_blk();
-        let cb_from = self.loop_cb_from.take().unwrap_or(self.cb_sites);
         let pushes_before = self.push_sites;
         let log_before = self.handle_store_log.len();
         let declared_before = self.declared_log.len();
@@ -2688,9 +2679,6 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.pop();
         self.br(&latch);
         self.start_block(&latch);
-        if self.cb_sites > cb_from && !self.typed_mode && !self.terminated {
-            self.emit_loop_pending_check();
-        }
         latch_extra(self);
         // typed 変種はコールバックを使えない（積む箇所も無いので巻き戻しは要らない）
         if let (true, Some(pos), false) = (self.push_sites > pushes_before, pre_pos, self.typed_mode) {

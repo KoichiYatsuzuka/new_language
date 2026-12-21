@@ -416,7 +416,6 @@ impl<'a> GenCtx<'a> {
     pub(super) fn is_module_construct(&self, name: &str) -> bool {
         self.all_class_fields.contains_key(name)
             && !self.locals.contains_key(name)
-            && !self.fn_param_trampolines.contains_key(name)
             && !crate::vm::compiler::VM_BUILTIN_NAMES.contains(&name)
     }
 
@@ -586,10 +585,9 @@ impl<'a> GenCtx<'a> {
         let out = format!("%_lgo{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{out} = alloca i64, align 8"));
-        let pf = self.pending_flag_ptr();
         let slot = self.list_at_slot(at);
         let ok = self.fresh_reg();
-        self.ec(&format!("{ok} = call i1 @_ar_list_get_num(ptr {slot}, i64 {idx}, i64 {tag}, ptr {out}, ptr {pf})"));
+        self.ec(&format!("{ok} = call i1 @_ar_list_get_num(ptr {slot}, i64 {idx}, i64 {tag}, ptr {out})"));
         let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(&ok, &b_done, &b_slow);
         self.start_block(&b_slow);
@@ -612,10 +610,9 @@ impl<'a> GenCtx<'a> {
         let elem = at.elem();
         let tag = list_tag(elem);
         let bits = self.num_bits(v, vt, elem);
-        let pf = self.pending_flag_ptr();
         let slot = self.list_at_slot(at);
         let ok = self.fresh_reg();
-        self.ec(&format!("{ok} = call i1 @_ar_list_set_num(ptr {slot}, i64 {idx}, i64 {bits}, i64 {tag}, ptr {pf})"));
+        self.ec(&format!("{ok} = call i1 @_ar_list_set_num(ptr {slot}, i64 {idx}, i64 {bits}, i64 {tag})"));
         let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(&ok, &b_done, &b_slow);
         self.start_block(&b_slow);

@@ -30,7 +30,6 @@ impl<'a> GenCtx<'a> {
         self.loop_try_depth.clear();
         self.loop_owned_depth.clear();
         self.owned_scopes.clear();
-        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
@@ -62,7 +61,6 @@ impl<'a> GenCtx<'a> {
         self.fp_vars.clear();
         self.block_stack.clear();
         self.preread_fields.clear();
-        self.fn_param_trampolines.clear();
         self.let_fn_params.clear();
         self.fn_typed_ptr_cache.clear();
         self.in_init = name.ends_with("____init__");
@@ -80,12 +78,10 @@ impl<'a> GenCtx<'a> {
         let pushes_at_start = self.push_sites;
         // 結果がアリーナのスロットにならない関数は、本体が自分で巻き戻す（3-14 の ⅱ・`self_rewind.rs`）
         self.begin_self_rewind(ret_ann);
-        // `raise` しうるか（known_bugs.md #28）・エラーを積みうるか（#53）も数え始める
+        // エラーで戻りうるか（known_bugs.md #28）も数え始める
         let fails_at_start = self.fail_sites;
         let overflows_at_start = self.overflow_sites;
-        let cbs_at_start = self.cb_sites;
         self.cur_fn = name.to_string();
-        self.emit_recursion_check();
 
         // Populate param_classes for type-specialised field reads.
         self.param_classes.clear();
@@ -219,7 +215,7 @@ impl<'a> GenCtx<'a> {
 
         // ポインタで受け取る仮引数で本体が `p.c.f` を読むもの（3-10 の ⅵ）: 入口でブロックを取り（先読みで取ってあればそれ）、入れ子の読みと
         // ほかの形の読み（安全網）に使う
-        // `mut` の仮引数（3-10 の ⅶ）は全部: 読み書きのたびにブロックを使い、エラーが積まれていれば従来の経路へ回す
+        // `mut` の仮引数（3-10 の ⅶ）は全部: 読み書きのたびにブロックを使う
         for (i, p) in params.iter().enumerate() {
             let Some(class) = addr_ps.get(i).cloned().flatten() else { continue };
             // 数の `list` の仮引数（3-11 の ⅲ）は `bind_addr_list_params`、`str` の仮引数（3-13 の ⅱ）は `bind_str_params` が受け取る
@@ -236,32 +232,18 @@ impl<'a> GenCtx<'a> {
             };
             if let Some(b) = block {
                 if p.mutable {
-                    // 変数のブロックの領域をブロックで始める（エラーが積まれた後に呼ばれたら空: 従来の経路が何もしない・known_bugs.md #38）
-                    let pf = self.pending_flag_ptr();
-                    let flag = self.fresh_reg();
-                    self.ec(&format!("{flag} = load atomic i32, ptr {pf} monotonic, align 4"));
-                    let clear = self.fresh_reg();
-                    self.ec(&format!("{clear} = icmp eq i32 {flag}, 0"));
-                    let g = self.fresh_reg();
-                    self.ec(&format!("{g} = select i1 {clear}, ptr {b}, ptr null"));
-                    self.seed_block_cache(&format!("%_al_{}", p.name), &class, &g);
+                    // 変数のブロックの領域をブロックで始める
+                    self.seed_block_cache(&format!("%_al_{}", p.name), &class, &b);
                     self.mut_param_blocks.insert(p.name.clone());
                 }
                 self.addr_param_blocks.insert(p.name.clone(), (b, handle, class.clone()));
             }
         }
 
-        // Cache trampoline ptrs for `function[...]->R` typed parameters.
-        // Called once at function entry so the hot path avoids the ArCallbacks GEP chain.
-        for (i, p) in params.iter().enumerate() {
-            let Some(ann) = &p.type_ann else { continue };
-            if !ann.starts_with("function[") && !ann.starts_with("function{") { continue; }
-            let tp_al = format!("%_tp_{}", p.name);
-            self.alloca_buf.push_str(&format!("  {tp_al} = alloca ptr, align 8\n"));
-            let tp = self.call_cb(CB_FN_TRAMPOLINE, &[format!("i64 %_h{i}")]);
-            self.ec(&format!("store ptr {tp}, ptr {tp_al}"));
-            self.fn_param_trampolines.insert(p.name.clone(), tp_al);
-            if !p.mutable {
+        // 関数型の `let` の仮引数: 値は呼び出しの間変わらないので、typed の入口のポインタを初めの呼び出しで覚えられる（`gen_fn_value_call`）
+        for p in params {
+            let is_fn = p.type_ann.as_deref().is_some_and(|ann| ann.starts_with("function[") || ann.starts_with("function{"));
+            if is_fn && !p.mutable {
                 self.let_fn_params.insert(p.name.clone());
             }
         }
@@ -296,9 +278,6 @@ impl<'a> GenCtx<'a> {
         }
         if self.overflow_sites > overflows_at_start {
             self.fn_overflows.insert(name.to_string());
-        }
-        if self.cb_sites > cbs_at_start {
-            self.fn_has_cb.insert(name.to_string());
         }
         let (returns, fresh) = self.ret_counts;
         if ret_ty == Ty::Handle && returns > 0 && returns == fresh {
@@ -472,6 +451,7 @@ impl<'a> GenCtx<'a> {
                 _ => load_args.push(format!("i64 %_v{i}")),
             }
         }
+        wrapper.push_str(&arg_conversion_check(&ptys[..n]));
         let call_args_str = load_args.join(", ");
         // 引数を読む部分（`_tlb` も同じものを使う）
         let loads = wrapper.split_once('\n').map(|(_, rest)| rest.split_once('\n').map_or("", |(_, r)| r).to_string()).unwrap_or_default();
@@ -570,7 +550,7 @@ impl<'a> GenCtx<'a> {
     /// - 本体が変数のブロックの領域（`%_ip_x`）を同じクラスで持った仮引数を [`GenCtx::arg_blk_found`] に入れる（次の反復の `_pre` の形）。
     ///   レシーバ・ポインタで受け取る仮引数（`addr_ps`）・ブロックを読めないクラスの仮引数は外す。`$len` の変種は外す（`len_of.rs` が呼ぶ）
     /// - この反復の `_pre` が受け取る仮引数（`arg_blk`）の領域を、呼ぶ側のブロック `%_bpb{i}` で始める命令を返す（`PRE_BLOCKS_MARK` に入れる・
-    ///   エラーが積まれていれば空・入口の先読みが始めたもの〔`seeded`〕は除く）。領域が無ければ何もしない。
+    ///   入口の先読みが始めたもの〔`seeded`〕は除く）。領域が無ければ何もしない。
     ///
     /// 例: `fn grow(let self, mut other: Box)` の本体が `other.items` をブロックから読むなら、`other`（位置 1）を覚え、`%_ip_other` を
     /// `%_bpb1` で始める
@@ -598,11 +578,7 @@ impl<'a> GenCtx<'a> {
             }
             found[i] = Some(ann.to_string());
             if arg_blk.get(i).is_some_and(|c| c.as_deref() == Some(ann)) && !seeded.contains(&i) {
-                let pf = self.pending_flag_ptr();
-                init.push_str(&format!(
-                    "  %_bpbk{i} = load atomic i32, ptr {pf} monotonic, align 4\n  %_bpbc{i} = icmp eq i32 %_bpbk{i}, 0\n  \
-                     %_bpbs{i} = select i1 %_bpbc{i}, ptr %_bpb{i}, ptr null\n  store ptr %_bpbs{i}, ptr {ip}\n"
-                ));
+                init.push_str(&format!("  store ptr %_bpb{i}, ptr {ip}\n"));
             }
         }
         if found.iter().any(Option::is_some) && !len_variant::is_len_variant(name) {
@@ -671,7 +647,6 @@ call:
         // `_fast` が `raise` しうるか（known_bugs.md #28）は `_impl` と別に、この本体で決める
         let fails_at_start = self.fail_sites;
         let overflows_at_start = self.overflow_sites;
-        let cbs_at_start = self.cb_sites;
         self.cur_fn = fast_fail_key(name);
         self.fast_flattened.clear();
         // Build fast signature: for each param, if it's a class instance with
@@ -740,7 +715,6 @@ call:
         self.loop_try_depth.clear();
         self.loop_owned_depth.clear();
         self.owned_scopes.clear();
-        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
@@ -819,7 +793,6 @@ call:
 
         // `_impl` と同じく、本体が自分で巻き戻す（3-14 の ⅱ）。呼ぶ側は `_impl` の `pushing_fns` を見る
         self.begin_self_rewind(ret_ann);
-        self.emit_recursion_check();
         self.gen_stmts(body);
 
         if ret_ty == Ty::Float {
@@ -840,9 +813,6 @@ call:
             }
             if self.overflow_sites > overflows_at_start {
                 self.fn_overflows.insert(fast_fail_key(name));
-            }
-            if self.cb_sites > cbs_at_start {
-                self.fn_has_cb.insert(fast_fail_key(name));
             }
             self.finish_block_cache();
             // やめない: 呼ぶ側は `_impl` の `pushing_fns` を見るので、`_impl` が自分で巻き戻すなら `_fast` も巻き戻す
@@ -902,7 +872,6 @@ call:
         self.loop_try_depth.clear();
         self.loop_owned_depth.clear();
         self.owned_scopes.clear();
-        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
@@ -934,7 +903,6 @@ call:
         self.fp_vars.clear();
         self.block_stack.clear();
         self.preread_fields.clear();
-        self.fn_param_trampolines.clear();
         self.let_fn_params.clear();
         self.fn_typed_ptr_cache.clear();
         self.param_classes.clear();
@@ -1003,7 +971,6 @@ call:
         self.loop_try_depth.clear();
         self.loop_owned_depth.clear();
         self.owned_scopes.clear();
-        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
@@ -1039,6 +1006,9 @@ call:
             .map(|(i, _)| format!("i64 %_h{i}"))
             .collect();
 
+        // 仮引数の変換も失敗しうるので、その前から数える
+        let fails_at_start = self.fail_sites;
+        let overflows_at_start = self.overflow_sites;
         for (i, p) in params.iter().enumerate() {
             let pt = ann_ty(p.type_ann.as_deref());
             let st = store_ty(pt);
@@ -1068,17 +1038,9 @@ call:
             owned_depth: self.owned_scopes.len(),
         });
 
-        let fails_at_start = self.fail_sites;
-        let overflows_at_start = self.overflow_sites;
-        let cbs_at_start = self.cb_sites;
         self.cur_fn = name.to_string();
-        self.emit_recursion_check();
         self.gen_stmts(body);
         self.block_stack.pop();
-        // エラーを積みうるか（#53・溜める先のリストを作るだけなら数えない）
-        if self.cb_sites > cbs_at_start {
-            self.fn_has_cb.insert(name.to_string());
-        }
         // 本体が `raise` するか、`raise` しうる関数を直接呼んだ（known_bugs.md #28・`fn_fails`）。あふれ（speed_plan.md 3-15）も
         // ここでは `fn_fails` に数える（ジェネレータの戻り値のフラグを見る呼び出しは無い）
         if self.fail_sites > fails_at_start || self.overflow_sites > overflows_at_start {
@@ -1116,6 +1078,48 @@ call:
         self.fn_defs.push_str(&wrapper);
     }
 
+}
+
+/// 公開の入口（`_tl` / `_tlb`）が数の仮引数を変換した（`CB_TO_INT` / `CB_TO_FLOAT`・値は `%_u{i}`）後の確かめ: どれかが失敗したら本体を呼ばずに状態 1 で
+/// 戻る（object_memory_plan.md 4-3 の ⅰ）。失敗の値（`-2` / `-1.0`・[`cb_fail`]）は正しい値のこともあるので、そのときだけ `CB_EXC_PENDING` で確かめる。
+/// 数の仮引数が無ければ空。⚠ 以前は確かめずに、0 の値で本体を走らせていた。
+///
+/// 例: `[Ty::Int]` は `%_ub0 = icmp eq i64 %_u0, -2` と、`%_uask` / `%_uerr` / `%_uok` の 3 つの区画
+fn arg_conversion_check(ptys: &[Ty]) -> String {
+    let mut out = String::new();
+    let mut any: Option<String> = None;
+    for (i, t) in ptys.iter().enumerate() {
+        let cond = match t {
+            Ty::Int => format!("icmp eq i64 %_u{i}, {TL_EXCEPTION}"),
+            Ty::Float => format!("fcmp oeq double %_u{i}, -1.0"),
+            _ => continue,
+        };
+        out.push_str(&format!("  %_ub{i} = {cond}\n"));
+        any = Some(match any {
+            None => format!("%_ub{i}"),
+            Some(prev) => {
+                out.push_str(&format!("  %_uo{i} = or i1 {prev}, %_ub{i}\n"));
+                format!("%_uo{i}")
+            }
+        });
+    }
+    let Some(any) = any else { return out };
+    let (table_ty, table, idx) = cb_gep(CB_EXC_PENDING);
+    out.push_str(&format!(
+        "  br i1 {any}, label %_uask, label %_uok
+_uask:
+  %_uert = load ptr, ptr {table}
+  %_uep = getelementptr inbounds {table_ty}, ptr %_uert, i32 0, i32 {idx}
+  %_uef = load ptr, ptr %_uep
+  %_uen = call i32 () %_uef()
+  %_ues = icmp ne i32 %_uen, 0
+  br i1 %_ues, label %_uerr, label %_uok
+_uerr:
+  ret i32 1
+_uok:
+"
+    ));
+    out
 }
 
 /// 公開の入口（`_tl` / `_tlb` / `_tlv`）の終わり: 値 `%_res`（ハンドル）を出力の引数 `%out` へ書き、内部の変種の状態 `%_raw_s` を返す

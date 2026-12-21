@@ -1,0 +1,113 @@
+# callback_errors_stop_module.ar — コールバックが失敗した後の文を走らせないコンパイル済みの関数（object_memory_plan.md 4-3 の ⅰ）。
+# gate/ffi/callback_errors_stop.ar・compiled_frames_construct_error.ar が読む（行の番号を `# expect-frames:` が使う）。
+
+class Picky:
+    let n: int
+
+    fn __init__(mut self, let n: int) -> None:
+        if n < 0:
+            raise ValueError("negative")
+        self.n = n
+
+    fn __add__(let self, let other: Picky) -> Picky:
+        return Picky(self.n - other.n)
+
+    fn __bool__(let self) -> bool:
+        if self.n == 7:
+            raise ValueError("no truth")
+        return self.n != 0
+
+class Counter:
+    mut count: int
+    mut last: int
+
+    fn read(mut self, let text: str) -> None:
+        self.last = int(text)
+        self.count += 1
+
+    fn look(mut self, let d: dict[str, int], let k: str) -> None:
+        self.last = d[k]
+        self.count += 1
+
+fn key(let d: dict[str, str], let k: str, mut log: list[str]) -> str:
+    let v = d[k]
+    log.append("after")
+    return v
+
+fn build(let n: int, mut log: list[str]) -> int:
+    let p = Picky(n)
+    log.append("after")
+    return p.n
+
+fn add(let a: Picky, let b: Picky, mut log: list[str]) -> int:
+    let c = a + b
+    log.append("after")
+    return c.n
+
+fn truth(let a: Picky, mut log: list[str]) -> str:
+    if bool(a):
+        log.append("true")
+    else:
+        log.append("false")
+    log.append("after")
+    return "done"
+
+fn apply(let f: function[int]->int, let n: int, mut log: list[str]) -> int:
+    let r = f(n)
+    log.append("after")
+    return r
+
+fn apply_all(let f: function[int]->int, let n: int, mut log: list[str]) -> int:
+    mut total = 0
+    for i in range(n):
+        total += f(i)
+        log.append(str(i))
+    return total
+
+fn put(mut xs: list[str], let i: int, mut log: list[str]) -> None:
+    xs[i] = "new"
+    log.append("after")
+
+fn drop_last(mut xs: list[int], mut log: list[str]) -> None:
+    xs.pop()
+    log.append("after")
+
+fn cut(mut xs: list[int], mut log: list[str]) -> None:
+    xs[::2] = [1, 2, 3, 4, 5]
+    log.append("after")
+
+fn each(let v: Any, mut log: list[str]) -> int:
+    mut n = 0
+    for x in v mustbe list[int]:
+        n += x
+    log.append("after")
+    return n
+
+# 失敗の値（-2 / -1.0）と同じ、正しい値
+fn minus_two(let d: dict[str, int], let xs: list[int], let c: Counter) -> list[int]:
+    let a = d["k"]
+    let b = xs[0]
+    let e = int("-2")
+    let g: int = min(xs)
+    return [a, b, c.last, e, g, a + b]
+
+fn minus_one(let d: dict[str, float], let xs: list[float]) -> list[float]:
+    let a = d["k"]
+    let b = xs[0]
+    let c = float("-1.0")
+    return [a, b, c, a + b]
+
+fn call_minus(let f: function[int]->int, let g: function[float]->float) -> str:
+    let a = f(2)
+    let b = g(1.0)
+    return str(a) + " " + str(b)
+
+fn twice(let n: int, let x: float) -> str:
+    return str(n * 2) + " " + str(x)
+
+fn made(let n: int) -> int:
+    let p = Picky(n)
+    return p.n
+
+fn outer(let n: int) -> int:
+    return made(n) + 1

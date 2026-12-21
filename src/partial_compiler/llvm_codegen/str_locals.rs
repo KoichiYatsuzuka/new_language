@@ -564,9 +564,8 @@ impl GenCtx<'_> {
     pub(super) fn emit_str_lit_into(&mut self, slot: &str, bytes: &[u8]) {
         let ptr = self.str_const(bytes);
         let cell = self.ic_cell();
-        let pf = self.pending_flag_ptr();
         self.note_cb_use(CB_STR_LIT_INTO);
-        self.ec(&format!("call void @_ar_str_lit_into(ptr {slot}, {cell}, {ptr}, i32 {}, ptr {pf})", bytes.len()));
+        self.ec(&format!("call void @_ar_str_lit_into(ptr {slot}, {cell}, {ptr}, i32 {})", bytes.len()));
     }
 
     pub(super) fn emit_str_into(&mut self, slot: &str, prefix: Option<&str>, e: &Expr) {

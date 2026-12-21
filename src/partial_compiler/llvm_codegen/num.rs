@@ -899,9 +899,8 @@ impl<'a> GenCtx<'a> {
             None => self.call_cb(cb, &args),
             Some((slot, float_kind)) => {
                 let tag = if float_kind { crate::interpreter::value::LIST_TAG_F64 } else { crate::interpreter::value::LIST_TAG_I64 };
-                let pf = self.pending_flag_ptr();
                 let ok = self.fresh_reg();
-                self.ec(&format!("{ok} = call i1 @_ar_list_view_num(ptr {slot}, i64 {tag}, ptr {out}, ptr {pf})"));
+                self.ec(&format!("{ok} = call i1 @_ar_list_view_num(ptr {slot}, i64 {tag}, ptr {out})"));
                 let (b_slow, b_join) = (self.fresh_blk(), self.fresh_blk());
                 let b_view = self.cur_blk.clone();
                 self.br_cond(&ok, &b_join, &b_slow);

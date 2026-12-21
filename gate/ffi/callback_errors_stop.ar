@@ -1,0 +1,84 @@
+# callback_errors_stop.ar — コンパイル済みコードは、コールバックが失敗したらすぐ抜ける（object_memory_plan.md 4-3 の ⅰ）
+# 以前は `try` の外では続きを走り、エラーが積まれている間は書き込みとコールバックが何もしないことで VM と同じ結果にしていた（known_bugs.md #38）。
+# 失敗の値（int は -2・float は -1.0）と同じ正しい値は、エラーにならない。
+import test_modules.callback_errors_stop_module as m
+from ..lib.check import check_eq
+
+fn boom(n: int) -> int:
+    if n == 2:
+        raise KeyError("boom")
+    return n
+
+fn negate(n: int) -> int:
+    return -n
+
+fn negate_float(x: float) -> float:
+    return -x
+
+mut log: list[str] = []
+
+fn tell(let f: function[]->Any) -> str:
+    while len(log) > 0:
+        log.pop()
+    try:
+        return "no error: " + str(f()) + " " + str(log)
+    except Exception as e:
+        return type(e).__name__ + ": " + str(e) + " " + str(log)
+
+mut texts = ["a"]
+mut nums = [1, 2, 3]
+mut none: list[int] = []
+
+fn f_key() -> Any:
+    return m.key({"a": "x"}, "b", log)
+fn f_build() -> Any:
+    return m.build(-1, log)
+fn f_add() -> Any:
+    return m.add(m.Picky(1), m.Picky(2), log)
+fn f_truth() -> Any:
+    return m.truth(m.Picky(7), log)
+fn f_apply() -> Any:
+    return m.apply(boom, 2, log)
+fn f_apply_all() -> Any:
+    return m.apply_all(boom, 5, log)
+fn f_put() -> Any:
+    return m.put(texts, 3, log)
+fn f_drop() -> Any:
+    return m.drop_last(none, log)
+fn f_cut() -> Any:
+    return m.cut(nums, log)
+fn f_each() -> Any:
+    return m.each("text", log)
+
+check_eq(tell(f_key), "KeyError: 'b' []", "a missing key")
+check_eq(tell(f_build), "ValueError: negative []", "a constructor")
+check_eq(tell(f_add), "ValueError: negative []", "an operator method")
+check_eq(tell(f_truth), "ValueError: no truth []", "a truth value")
+check_eq(tell(f_apply), "KeyError: 'boom' []", "a function argument")
+check_eq(tell(f_apply_all), "KeyError: 'boom' ['0', '1']", "a function argument in a loop")
+check_eq(tell(f_put), "IndexError: list assignment index 3 out of range []", "an element assignment")
+check_eq(tell(f_drop), "IndexError: pop from empty list []", "a method")
+check_eq(tell(f_cut), "ValueError: attempt to assign sequence of size 5 to extended slice of size 2 []", "a slice assignment")
+check_eq(tell(f_each).startswith("TypeError"), True, "a cast")
+check_eq(log, [], "nothing after the cast")
+
+# レシーバのフィールドは、失敗した文までのまま
+mut c = m.Counter(count=0, last=5)
+fn f_read() -> Any:
+    return c.read("x1")
+fn f_look() -> Any:
+    return c.look({"a": 1}, "b")
+check_eq(tell(f_read), "ValueError: invalid literal for int(): 'x1' []", "int of a text")
+check_eq(tell(f_look), "KeyError: 'b' []", "a missing key in a method")
+check_eq([c.count, c.last], [0, 5], "the receiver is not written after the error")
+c.read("-2")
+check_eq([c.count, c.last], [1, -2], "the receiver is written without an error")
+
+# 失敗の値と同じ正しい値
+check_eq(m.minus_two({"k": -2}, [-2], c), [-2, -2, -2, -2, -2, -4], "-2 is a value")
+check_eq(m.minus_one({"k": -1.0}, [-1.0]), [-1.0, -1.0, -1.0, -2.0], "-1.0 is a value")
+check_eq(m.call_minus(negate, negate_float), "-2 -1.0", "values of function arguments")
+check_eq(m.twice(-2, -1.0), "-4 -1.0", "arguments of the entry")
+
+# エラーの無い経路
+check_eq([m.key({"a": "x"}, "a", log), log], ["x", ["after"]], "no error")

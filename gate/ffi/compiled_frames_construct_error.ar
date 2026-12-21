@@ -1,0 +1,6 @@
+# compiled_frames_construct_error.ar — `try` の外のクラスの生成が失敗したら、その位置で抜けて、トレースバックが呼んだ順の枠を持つこと
+# （object_memory_plan.md 4-3 の ⅰ: コールバックの失敗の直後に抜ける）。
+# expect-frames: <module>:6 outer:113 made:109 __init__:9
+import test_modules.callback_errors_stop_module as m
+
+let r = m.outer(-1)      # expect: runtime ValueError "negative"

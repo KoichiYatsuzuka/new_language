@@ -182,12 +182,9 @@ fn copies(mut v: V) -> str:
             // ブロックも受け取る仮引数を持つ関数は本体が `_pre`（object_memory_plan.md 3-24 の ⅲ）
             inside = ["@drive_impl(", "@drive_pre(", "@copies_impl(", "@copies_pre("].iter().any(|f| l.contains(f));
         }
-        // 呼び出しの直後に差し込むエラーのフラグの確かめ（`%_pfk` など・object_memory_plan.md 3-1 の ⅵ の ②）は数えない
-        let t = l.trim_start();
-        // 呼び出しの状態と中身の取り出し（object_memory_plan.md 4-1 の ⅰ）も数えない
-        let status = ["= extractvalue { i64, i64 } ", "= extractvalue { i64, double } ", "= extractvalue { i64, { ptr"].iter().any(|p| t.contains(p));
-        let inserted = status || t.starts_with("%_pf") || (t.starts_with("store ptr %_pfs") && t.contains(", ptr %_ip_"));
-        if inside && !inserted {
+        // 呼び出しの状態と中身の取り出し（object_memory_plan.md 4-1 の ⅰ）は数えない
+        let status = ["= extractvalue { i64, i64 } ", "= extractvalue { i64, double } ", "= extractvalue { i64, { ptr"].iter().any(|p| l.contains(p));
+        if inside && !status {
             lines.push(l);
         }
     }
@@ -290,21 +287,23 @@ fn after(mut p: P, let xs: list[int]) -> P:
         let next = body.get(i + 1).copied().unwrap_or("");
         match cb_field_of_call(line.trim_start(), &mut regs) {
             Some(CallKind::KeepsBlocks) => kept += 1,
-            // 変数の値のブロックは呼び出しの後も捨てない（object_memory_plan.md 3-1 の ⅱ）が、エラーが積まれていれば空にする（ⅵ の ②）:
-            // 直後にフラグを読み、領域を `select` で空か元のままにする
+            // 変数の値のブロックは呼び出しの後も捨てない（object_memory_plan.md 3-1 の ⅱ）。失敗したらブロックを使う前に抜ける（4-3 の ⅰ）:
+            // 直後に戻り値を失敗の値と比べて分かれる
             Some(CallKind::Other) => {
                 assert!(!next.contains("store ptr null, ptr %_ip_p"), "kept after {line}");
-                let after = body[i + 1..(i + 6).min(body.len())].join("\n");
-                assert!(after.contains("load atomic i32, ptr %_pfv monotonic") && after.contains("ptr null, ptr %_pfo"), "checked after {line}:\n{after}");
-                assert!(after.contains(", ptr %_ip_p"), "the block of p is cleared on an error after {line}:\n{after}");
-                others += 1;
+                // 失敗しうるもの（ハンドルを返す添字）だけ確かめる（値 0 の巻き戻しは失敗しない）
+                if line.contains("= call i64 (") && !line.contains("(i64 0, ") {
+                    let after = body[i + 1..(i + 6).min(body.len())].join("\n");
+                    assert!(after.contains("= icmp eq i64 ") && after.contains(", -2") && after.contains("br i1 "), "checked after {line}:\n{after}");
+                    others += 1;
+                }
             }
             None => {}
         }
     }
     assert!(kept >= 1, "the block of p is taken by CB_INST_BLOCK:\n{}", body.join("\n"));
     assert!(others >= 1, "the subscript is another call:\n{}", body.join("\n"));
-    // 覚えたポインタを読む所は、領域が空なら取り直す（エラーがあれば空が返り、従来の経路へ回る・#26）。フラグは読む所では見ない
+    // 覚えたポインタを読む所は、領域が空なら取り直す
     // 取り直して領域へ書く所（`store ptr %_rN, ptr %_ip_p`）ごとに、その前で領域が空かを見ている
     let refetches: Vec<usize> = body
         .iter()
@@ -316,9 +315,9 @@ fn after(mut p: P, let xs: list[int]) -> P:
     for i in &refetches {
         let window = body[i.saturating_sub(10)..*i].join("\n");
         assert!(window.contains("= load ptr, ptr %_ip_p") && window.contains("= icmp eq ptr "), "checked for an empty slot:\n{window}");
-        assert!(!window.contains("= or i1 "), "the flag is not read where the block is used:\n{window}");
     }
-    assert!(body.iter().any(|l| l.trim_start() == "%_pfv = call ptr @_pf_get()"), "{}", body.join("\n"));
+    // スレッドのエラーのフラグはどこでも読まない
+    assert!(!body.iter().any(|l| l.contains("load atomic i32")), "{}", body.join("\n"));
 }
 
 /// 入れ子のレシーバ `h.v` のポインタは（変数, 属性）ごとに 1 つの領域に覚え、領域が空のときだけ `CB_ATTR_BLOCK` を呼ぶ
@@ -804,7 +803,6 @@ fn doubled(let xs: list[str]) -> list[str]:
         // `list[C]` の仮引数はポインタで受け取るので、スロットのポインタで入る経路（field 138・object_memory_plan.md 3-11 の ⅹ）
         let (begin, words) = if f == "doubled" { (super::CB_ITER_BEGIN, 2) } else { (super::CB_ITER_BEGIN_PINNED_AT, 4) };
         assert_eq!(body.matches(&field(begin)).count(), 1, "{f}:\n{body}");
-        assert!(!body.contains(&field(super::CB_ITER_FROM)), "{f}:\n{body}");
         assert_eq!(body.matches(&field(super::CB_ITER_NEXT_AT)).count(), 1, "only the one-at-a-time path:\n{body}");
         assert!(body.contains("= getelementptr inbounds i64, ptr "), "the round reads the run:\n{body}");
         assert!(body.contains(&format!("= alloca [{words} x i64]")), "the run's address and count come back through memory:\n{body}");
@@ -853,7 +851,9 @@ fn other(let a: list[int], let b: list[int], let x: Any) -> Any:
         body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
     };
     let body = body_of("chain");
-    assert_eq!(body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks")).count(), 1, "{body}");
+    // 連結と、その失敗の経路がエラースタックへ足す枠
+    assert_eq!(body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks")).count(), 2, "{body}");
+    assert_eq!(uses(&body, super::CB_PUSH_FRAME), 1, "{body}");
     // `chain` は `-> str` で最後が値の `return` なので、呼ぶ側の領域 `%_rs` へ書く（3-13 の ⅲ・部分に `a` のハンドルがあるので 150）
     assert_eq!(uses(&body, super::CB_STR_CONCAT_INTO_H), 1, "{body}");
     assert!(body.contains("alloca [8 x { i64, i64, i64 }]"), "eight parts:\n{body}");
@@ -1142,9 +1142,7 @@ fn odd(let a: D, let b: D) -> str:
         assert_eq!(uses(&body, super::CB_IS_TYPE_IC), is_type, "{body}");
         // `CB_IS_TRUTHY` は、`bool` の変数が真偽値でなかったときの低速パスだけ（`texts` の `not e`）
         assert_eq!(uses(&body, super::CB_IS_TRUTHY), usize::from(f == "texts"), "{body}");
-        for cb in [super::CB_BINOP, super::CB_IS_TYPE] {
-            assert_eq!(uses(&body, cb), 0, "{f} uses callback {cb}:\n{body}");
-        }
+        assert_eq!(uses(&body, super::CB_BINOP), 0, "{f}:\n{body}");
     }
     let odd = body_of("odd");
     assert_eq!((uses(&odd, super::CB_BINOP), uses(&odd, super::CB_COND_BINOP)), (1, 1), "the value and the condition:\n{odd}");
@@ -1493,9 +1491,9 @@ fn call_labels(mut k: K) -> int:
     // 自分で巻き戻さず、今までどおり呼ぶ側が囲む（object_memory_plan.md 3-14 の ⅱ）
     assert_eq!(saves("call_labels"), 1, "labels$len pushes on every path:\n{}", body_of("call_labels"));
     assert!(!body_of("labels$len").contains("%_fsr"), "{}", body_of("labels$len"));
-    // 確かめられない式を書く（どの経路でも `h.v` を積む）: `None` を返す関数でも、今までどおり呼ぶ側が囲む（3-14 の ⅱ）
-    assert_eq!(saves("call_flips_named"), 1, "flips_named pushes h.v:\n{}", body_of("call_flips_named"));
-    assert!(!body_of("flips_named").contains("%_fsr"), "{}", body_of("flips_named"));
+    // 確かめられない式を書く（失敗しなければどの経路でも `h.v` を積む）: 積む前に失敗して戻る経路がある（4-3 の ⅰ）ので、自分で巻き戻す
+    assert_eq!(saves("call_flips_named"), 0, "flips_named rewinds itself:\n{}", body_of("call_flips_named"));
+    assert!(body_of("flips_named").contains("%_fsr"), "{}", body_of("flips_named"));
     // 低速パスだけが積む `reads` などは自分で巻き戻す
     assert!(body_of("reads").contains("call void @_ar_lazy_rewind(ptr %_fsr)\n  %_stw"), "{}", body_of("reads"));
 
@@ -1663,11 +1661,11 @@ fn elems(mut xs: list[Outer], let n: int) -> None:
             .unwrap_or_else(|| panic!("no {name}:\n{ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
-    // 領域へ書いた後に、ポインタ（エラーが積まれていれば空にした `select`）をブロックの領域へ入れる（`CB_INST_BLOCK` の結果を入れる取り直しと分ける）
+    // 領域へ書いた後に、ポインタをブロックの領域へ入れる（`CB_INST_BLOCK` の結果をそのまま入れる取り直しと分ける）
     let seeded_after = |body: &str, var: &str| -> bool {
         let lines: Vec<&str> = body.lines().collect();
-        let selects: Vec<&str> =
-            lines.iter().filter_map(|l| l.trim_start().split_once(" = select i1 ").map(|(r, _)| r)).collect();
+        let fetched: Vec<&str> =
+            lines.iter().filter_map(|l| l.trim_start().split_once(" = call ptr (i64, ptr, ptr) ").map(|(r, _)| r)).collect();
         lines.iter().enumerate().any(|(i, l)| {
             l.trim_start().starts_with("store i64 ")
                 && l.ends_with(&format!(", ptr %_al_{var}"))
@@ -1675,7 +1673,7 @@ fn elems(mut xs: list[Outer], let n: int) -> None:
                     n.trim_start()
                         .strip_prefix("store ptr ")
                         .and_then(|r| r.strip_suffix(&format!(", ptr %_ip_{var}")))
-                        .is_some_and(|r| selects.contains(&r))
+                        .is_some_and(|r| r != "null" && !fetched.contains(&r))
                 })
         })
     };
@@ -2068,7 +2066,7 @@ fn total(let xs: list[Any]) -> float:
     assert!(total.contains("alloca [2 x i64]") && total.contains("@_ist"), "{total}");
     assert_eq!(calls(super::CB_ITER_BEGIN_NUM), 1, "{total}");
     assert!(total.contains(&format!("i32 {}, ptr", crate::interpreter::value::ITER_KIND_TAGGED)), "{total}");
-    assert_eq!((calls(super::CB_ITER_BEGIN), calls(super::CB_ITER_NEXT)), (0, 0), "{total}");
+    assert_eq!(calls(super::CB_ITER_BEGIN), 0, "{total}");
 }
 
 /// `dict` / `set` のローカル（object_memory_plan.md 3-27 の ⅴ・`owned_dicts.rs`）: 実行時の表の `CB_ALLOC_COLL` が作ったブロックの持っているポインタで持ち、
@@ -2634,7 +2632,7 @@ class K:
 /// 例外を出しうる関数（`raise` を持つ関数）を直接呼んだ後だけ、呼び出しの状態（object_memory_plan.md 4-1 の ⅰ）を見て、0 でなければすぐ
 /// 戻る（known_bugs.md #28）。コールバックを呼ばない数値だけの関数の呼び出しには何も足さない（不動点で決める・呼ぶ側を呼ばれる側より先に
 /// 生成しても同じ）。`float` を返す関数の `raise` は `{ i64, double }` の状態 1 で戻る（#27・以前は `ret i64 -2` で clang が落ちた）。
-/// ⚠ 4-1 の ⅰ より前は、状態の代わりにエラーのフラグ（`%_pfv`）を読んでいた。
+/// ⚠ 4-1 の ⅰ より前は、状態の代わりにスレッドのエラーのフラグを読んでいた。
 #[test]
 fn direct_calls_check_pending_exceptions_only_after_failing_callees() {
     let src = "\
@@ -2671,7 +2669,7 @@ fn fail_f(let n: int) -> float:
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     // フラグはもう読まない（状態を見る）
-    let pending = "load atomic i32, ptr %_pfv monotonic";
+    let pending = "load atomic i32";
     // 数値だけの関数の呼び出しには足さない（float だけ。int の加減乗はあふれてエラーになりうる・open_bugs.md の #22）
     let pure = body_of("caller_pure");
     assert!(pure.contains("@sq_impl("), "{pure}");
@@ -2727,12 +2725,14 @@ fn g(x: int, s: str) -> int:
     };
     let pushes = |body: &str| body.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_PUSH_FRAME))).count();
     let h = body_of("h");
-    assert_eq!(pushes(&h), 0, "a raise carries its own frame:\n{h}");
+    // `raise` の分は無い。1 つは例外の値の生成 `ValueError(s)` が失敗して抜ける経路（4-3 の ⅰ）
+    assert_eq!(pushes(&h), 1, "a raise carries its own frame:\n{h}");
     let g = body_of("g");
     // 失敗した呼び出し・`3 + ..` のあふれ・`10 // y` のあふれと 0
     assert_eq!(pushes(&g), 4, "{g}");
     let sites: Vec<&str> = ir.lines().filter(|l| l.starts_with("@_fs")).collect();
-    assert_eq!(sites.len(), 3, "one constant per site: {sites:?}");
+    // `g` の 3 つと、`h` の `ValueError(s)` の生成
+    assert_eq!(sites.len(), 4, "one constant per site: {sites:?}");
     // `{ ファイル名, 長さ, 行, 列, 関数の名前, 長さ }`: 呼び出しは `h(` の位置（7 行・列は `Expr::Call` の位置）、演算のエラーは文の位置（7 行 5 列・8 行 5 列）
     assert!(sites.iter().any(|l| l.contains(", i64 7, i64 ") && !l.contains(", i64 7, i64 5, ")), "{sites:?}");
     assert!(sites.iter().any(|l| l.contains(", i64 7, i64 5, ")), "{sites:?}");
@@ -2741,7 +2741,7 @@ fn g(x: int, s: str) -> int:
 }
 
 /// int のあふれでだけエラーになる関数（`overflow_fns`・speed_plan.md 3-15）を直接呼んだ後も、`raise` する関数と同じく呼び出しの状態で確かめる
-/// （object_memory_plan.md 4-1 の ⅰ）。⚠ 4-1 の ⅰ より前は、戻り値がエラーのフラグ（`-2` / `0.0`）のときだけエラーのフラグ（`%_pfv`）を読んでいた。
+/// （object_memory_plan.md 4-1 の ⅰ）。⚠ 4-1 の ⅰ より前は、戻り値がエラーのフラグ（`-2` / `0.0`）のときだけスレッドのエラーのフラグを読んでいた。
 #[test]
 fn overflow_only_callees_are_checked_by_the_status() {
     let src = "\
@@ -2784,7 +2784,7 @@ fn in_try(let n: int) -> int:
         let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
-    let pending = "load atomic i32, ptr %_pfv monotonic";
+    let pending = "load atomic i32";
     let int_marks = |body: &str| body.lines().filter(|l| l.contains("= icmp eq i64 %") && l.ends_with(", -2")).count();
     // 呼び出しごとに状態の確かめが 1 つ。フラグも戻り値のフラグも見ない
     for f in ["use_int", "use_twice"] {
@@ -3048,8 +3048,9 @@ fn name_in(let d: dict[str, int], let k: str) -> int:
             .take_while(|l| *l != "}")
             .filter(|l| l.contains("getelementptr inbounds %ArCallbacks"))
             .map(|l| l.rsplit(' ').next().unwrap().parse().unwrap())
-            // int のあふれの外れ側（open_bugs.md の #22）と、その経路でエラースタックへ枠を足すもの（4-2 の ⅰ）は数えない
-            .filter(|&n: &usize| n != super::CB_INT_OVERFLOW && n != super::CB_PUSH_FRAME)
+            // int のあふれの外れ側（open_bugs.md の #22）と、失敗の経路でエラースタックへ枠を足すもの（4-2 の ⅰ）・失敗の値と同じ値を確かめる
+            // もの（4-3 の ⅰ）は数えない
+            .filter(|n: &usize| ![super::CB_INT_OVERFLOW, super::CB_PUSH_FRAME, super::CB_EXC_PENDING].contains(n))
             .collect()
     };
     // ブロックのポインタを持つ `dict`（object_memory_plan.md 3-3 の ⅳ）: 入口でポインタを取り、表を引く。コールバックは外れたときの経路だけ
@@ -3397,10 +3398,10 @@ fn add(let a: P, let b: P) -> float:
     assert!(body("add").iter().any(|l| l.contains("call { i64, { ptr, i64 } } @P____add___own(")), "{:?}", body("add"));
 }
 
-/// エラーを積みうるループの反復の終わりと、自分に戻る関数の入口で、エラーが積まれていないかを見る（known_bugs.md #53）。数だけのループ・
-/// 関数、エラーを積みうる呼び出しの無い再帰には何も足さない。
+/// エラーを積みうるコールバックと、エラーになりうる関数の直接呼び出しの直後だけで確かめて抜ける（object_memory_plan.md 4-3 の ⅰ）。ループの反復の
+/// 終わりと再帰の入口には何も足さない（#53 の確かめは、エラーの後も続きを走っていたときのもの）。数だけのループ・関数にも何も足さない。
 #[test]
-fn loops_and_recursion_stop_after_an_error() {
+fn errors_are_checked_right_after_the_call_that_raised() {
     let src = "fn scan(let xs: list[int]) -> int:
     mut i = 0
     while xs[i] == 0:
@@ -3462,30 +3463,29 @@ fn outer(let xs: list[int]) -> int:
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("
 ")
     };
-    // 確かめ: エラーのフラグの読み（ループ・入口）と、直接呼び出しの状態の確かめ（object_memory_plan.md 4-1 の ⅰ・以前はこれもフラグの読み）
-    let checks = |f: &str| body(f).matches("load atomic i32, ptr %_pfv monotonic").count() + status_checks(&body(f));
-    let at_entry = |f: &str| body(f).matches("@_rec_chk monotonic").count() / 2;
+    // (コールバックの戻り値の確かめ, 直接呼び出しの状態の確かめ)
+    let failed_marks = |f: &str| body(f).lines().filter(|l| l.contains("= icmp eq i64 %") && l.ends_with(", -2")).count();
     let got: Vec<(&str, usize, usize)> = ["scan", "numbers", "read", "calls", "calls_numbers", "down", "ping", "pong", "fact", "outer"]
         .into_iter()
-        .map(|f| (f, checks(f), at_entry(f)))
+        .map(|f| (f, failed_marks(f), status_checks(&body(f))))
         .collect();
     assert_eq!(
         got,
         [
             ("scan", 1, 0),
             ("numbers", 0, 0),
-            ("read", 0, 0),
-            // ⚠ ここから下は int の加減乗を持つ関数を呼ぶ: あふれて `OverflowError` で戻りうる（open_bugs.md の #22）ので、呼んだ後に
-            //   確かめる（あふれの外れ側はすぐ戻るので、ループの反復・再帰の入口の確かめは足さない・`cb_can_fail`）
-            ("calls", 1, 0),
-            ("calls_numbers", 1, 0),
-            ("down", 2, 1),
-            ("ping", 2, 1),
-            ("pong", 2, 1),
-            ("fact", 1, 0),
-            ("outer", 1, 0),
+            ("read", 1, 0),
+            // ⚠ ここから下は int の加減乗を持つ関数を呼ぶ: あふれて `OverflowError` で戻りうる（open_bugs.md の #22）ので、呼んだ後に確かめる
+            ("calls", 0, 1),
+            ("calls_numbers", 0, 1),
+            ("down", 0, 2),
+            ("ping", 1, 1),
+            ("pong", 0, 1),
+            ("fact", 0, 1),
+            ("outer", 0, 1),
         ]
     );
+    assert!(!ir.contains("load atomic i32, ptr %_pf"), "no pending flag is read");
 }
 
 /// 添字への代入と複合代入（speed_plan.md 2-7）: 数の要素はポインタへ書き、ほかは `CB_SET_ITEM`。容器とキーの評価が何も起こさない複合代入は
@@ -3544,7 +3544,7 @@ fn text(mut xs: list[str], let i: int, let s: str) -> None:
     assert_eq!(count("nums", super::CB_MAKE_FLOAT) + count("nums", super::CB_MAKE_STR_IC), 0);
     assert_eq!(all("mixed"), (0, 2, 0));
     // 作りたてのリストは取り出す（値の種類 3）
-    assert!(body("mixed").iter().any(|l| l.contains("call void") && l.contains(", i32 3, i64 ")));
+    assert!(body("mixed").iter().any(|l| l.contains("call i32") && l.contains(", i32 3, i64 ")));
     // `b.xs[i] -= 1.0` はスロットのポインタで読んで書く（外れたときの経路が `CB_SUBSCRIPT_NUM` / `CB_SET_ITEM`・object_memory_plan.md 3-11 の ⅳ）
     assert_eq!(all("fused"), (0, 4, 4));
     assert_eq!(count("fused", super::CB_GET_ATTR_IC), 1, "`b.xs` is read once (only when the slot is empty)");
@@ -3852,14 +3852,8 @@ fn nested(let n: int) -> int:
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
     let flags = |f: &str| body(f).iter().filter(|l| l.contains("load atomic i32")).count();
-    // 本体にエラーを積みうるものは無い: 入る前の確かめと、反復の終わりの 256 回に 1 回の確かめ（#53・送出し直す経路がある）だけ。フラグは入口で取り、
-    // コールバックは使わない。反復ごとの巻き戻しも無い
-    // フラグのポインタは本体の先頭で 1 度だけ取る（`@_pf_get`・スレッドごとに最初の 1 回だけ `CB_PENDING_FLAG` を聞く・3-1 の ⅱ）
-    let pf_gets = |f: &str| body(f).iter().filter(|l| l.contains("call ptr @_pf_get()")).count();
-    assert_eq!(
-        (pf_gets("numbers"), count("numbers", super::CB_PENDING_FLAG), flags("numbers"), count("numbers", super::CB_EXC_PENDING)),
-        (1, 0, 2, 0)
-    );
+    // 本体にエラーを積みうるものは無いので、確かめを何も足さない（スレッドのフラグはどこでも読まない・4-3 の ⅰ）。反復ごとの巻き戻しも無い
+    assert_eq!((flags("numbers"), count("numbers", super::CB_EXC_PENDING)), (0, 0));
     // 例外の処理を終えるのは、`except` の終わり・送出し直す前と、`except` の中の `acc += 1` があふれて戻る経路（open_bugs.md の #22）
     assert_eq!((count("numbers", super::CB_CATCH_EXCEPTION), count("numbers", super::CB_EXC_MATCH), count("numbers", super::CB_END_HANDLING)), (1, 1, 3));
     // `except` の入口はまず実行時の表のエントリ 18 で処理に入り、インタープリターの経路のエラーだけを field 122 へ回す（3-20 の ⅸ）。
@@ -3872,9 +3866,10 @@ fn nested(let n: int) -> int:
     assert_eq!((count("numbers", super::CB_ARENA_SAVE), count("numbers", super::CB_ARENA_COMPACT)), (1, 2));
     assert!(body("numbers").iter().any(|l| l.contains("call void @_ar_lazy_save(ptr %_ls")), "the loop takes its save point lazily");
     // 読み出しの後に確かめる。`s` はポインタで持つ `str` のローカル（3-13 の ⅰ）で、領域へ書く field 150 もエラーを積みうるので、その後にも
-    // 確かめる。`as e` の束縛のエラーでも処理を終える（照合・束縛のエラー・`return`・送出し直し）
-    assert_eq!(flags("lookups"), 3);
-    assert_eq!(count("lookups", super::CB_END_HANDLING), 3);
+    // 確かめる。`str(e)` の後と、`as e` の束縛のエラーも（束縛のエラーでも処理を終える: 照合・束縛のエラー・`return`・送出し直し）
+    assert_eq!(flags("lookups"), 0);
+    assert_eq!(body("lookups").iter().filter(|l| l.contains("= icmp slt i32 ") || l.ends_with(", -2")).count(), 4);
+    assert_eq!(count("lookups", super::CB_END_HANDLING), 4);
     // `finally` の複製: 正常・continue・break・return・例外の経路
     let finals = body("leaves").iter().filter(|l| l.contains("@abs_count_")).count();
     assert_eq!(finals, 5);
@@ -4151,11 +4146,7 @@ fn via_vm(mut ps: list[P]) -> float:
     assert!(lines[var_store + 2].ends_with(&format!(" = getelementptr inbounds i64, ptr {bp}, i64 1")), "{walk}");
     let sel = lines[var_store..].iter().position(|l| l.contains("select i1 ") && l.ends_with(&format!("ptr {bp}, ptr null"))).unwrap() + var_store;
     let chk = lines[sel].trim_start().split(' ').next().unwrap();
-    // エラーが積まれていれば空で始める（前の反復の呼び出しが積んだエラー・3-1 の ⅵ の ②）
-    assert!(lines[sel + 1].trim().ends_with("= load atomic i32, ptr %_pfv monotonic, align 4"), "{walk}");
-    assert!(lines[sel + 3].trim().ends_with(&format!("ptr null, ptr {chk}")), "{walk}");
-    let pend = lines[sel + 3].trim_start().split(' ').next().unwrap();
-    assert_eq!(lines[sel + 4].trim(), format!("store ptr {pend}, ptr %_ip_p"), "{walk}");
+    assert_eq!(lines[sel + 1].trim(), format!("store ptr {chk}, ptr %_ip_p"), "{walk}");
     assert!(lines[var_store..sel].iter().any(|l| l.contains("= icmp sge i64 ") && l.ends_with(", 0")), "the borrow bit is checked:
 {walk}");
     // ピン留めの経路に入れなかったループ（領域が空）は並びのハンドルを変数へ
@@ -4199,7 +4190,7 @@ fn plain(let n: int) -> int:
     let typed = body_of("typed");
     assert!(typed.contains(&format!("i32 {})", crate::ast::ListElemKind::Obj as u8)), "{typed}");
     // 数の配列は生成コードの `@_ar_list_new` が作る（3-23 の ⅴ）
-    assert!(typed.contains(&format!("@_ar_list_new(i64 {}, i64 4, ", crate::ast::ListElemKind::F64 as u8)), "{typed}");
+    assert!(typed.contains(&format!("@_ar_list_new(i64 {}, i64 4)", crate::ast::ListElemKind::F64 as u8)), "{typed}");
     assert_eq!(calls("plain", super::CB_MAKE_SEQ_OF), 0, "{}", body_of("plain"));
 }
 
@@ -4235,7 +4226,7 @@ fn f(mut hs: list[H]) -> int:
     let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
     assert_eq!((calls(super::CB_CONSTRUCT_ARGS_BUILT), calls(super::CB_CONSTRUCT_ARGS)), (1, 2), "{body}");
-    let pushes: Vec<&str> = body.lines().filter(|l| l.contains("call void (i64, i64, i32)")).collect();
+    let pushes: Vec<&str> = body.lines().filter(|l| l.contains("call i32 (i64, i64, i32)")).collect();
     assert_eq!(pushes.len(), 3, "{body}");
     // 生成の結果を 2 回・変数を 1 回
     assert_eq!(pushes.iter().filter(|l| l.ends_with("i32 2)")).count(), 2, "{pushes:?}");
@@ -4676,8 +4667,8 @@ fn run(mut a: A, mut b: A, let k: int) -> int:
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     assert!(ir.contains("define internal { i64, i64 } @A__absorb_pre(i64 %_h0, i64 %_h1, ptr %_bps, ptr %_bpb1)"), "{ir}");
     assert!(ir.contains("define internal { i64, i64 } @add_twice_pre(i64 %_h0, i64 %_h1, ptr %_bpb0, ptr %_bpb1)"), "{ir}");
-    // 呼ばれる側: 領域を受け取ったブロックで始める（エラーのフラグを見る）
-    assert!(ir.contains("%_bpbs1 = select i1 %_bpbc1, ptr %_bpb1, ptr null\n  store ptr %_bpbs1, ptr %_ip_other"), "{ir}");
+    // 呼ばれる側: 領域を受け取ったブロックで始める
+    assert!(ir.contains("  store ptr %_bpb1, ptr %_ip_other"), "{ir}");
     // `_impl` は空を渡す
     assert!(ir.contains("call { i64, i64 } @add_twice_pre(i64 %_h0, i64 %_h1, ptr null, ptr null)"), "{ir}");
     let start = body_start(&ir, "run").unwrap_or_else(|| panic!("run is compiled:\n{ir}"));
@@ -4821,8 +4812,8 @@ class R:
     let rec = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     let tries: Vec<&str> = rec.lines().filter(|l| l.contains("call i1 @_ar_list_push_num(")).collect();
     assert_eq!(tries.len(), 2, "{rec}");
-    assert!(tries[0].contains(&format!("i64 {LIST_TAG_F64}, ptr %_pfv")), "{rec}");
-    assert!(tries[1].contains(&format!("i64 {LIST_TAG_I64}, ptr %_pfv")), "{rec}");
+    assert!(tries[0].contains(&format!("i64 {LIST_TAG_F64})")), "{rec}");
+    assert!(tries[1].contains(&format!("i64 {LIST_TAG_I64})")), "{rec}");
     // 書けなかった経路のコールバックは追加ごとに 1 つ
     let cbs = rec.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {}", super::CB_LIST_PUSH_NUM_AT))).count();
     assert_eq!(cbs, 2, "{rec}");
@@ -5541,7 +5532,7 @@ fn fill(mut b: Box) -> None:
     assert!(fill.iter().any(|l| l.contains("call { i64, i64 } @Box__add_pre(")), "{ir}");
     // 関数の本体の表引き（`%_r`）。`ar_init_runtime` がエントリ 22 を大域へ写す（`%rt`）のは古い形のまま残る
     let gep = "getelementptr inbounds %ArCallbacks, ptr %_r";
-    for n in [super::CB_ENTER_METHOD_CTX, super::CB_LEAVE_METHOD_CTX, super::CB_RESTRICTED_MEMBERS, 129] {
+    for n in [62, 63, super::CB_RESTRICTED_MEMBERS, 129] {
         assert!(!ir.lines().any(|l| l.contains(gep) && l.ends_with(&format!("i32 {n}"))), "callback {n}: {ir}");
     }
 }
@@ -6044,7 +6035,6 @@ fn build(let n: int) -> str:
     let helper: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let mut fields: Vec<usize> = helper.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
     fields.sort_unstable();
-    // エラーのフラグは `@_pf_get` が引く（この関数の中には無い）
     // タスクの数は `ar_init_runtime` が写したポインタから読む（3-22 の ⅱ）。ボックスの確保と最後の参照の解放は `@_ar_text_new` /
     // `@_ar_text_drop`（3-23 の ⅰ）
     let mut want = vec![super::CB_OBJ_RC_SLOW, super::CB_STR_CONCAT_INTO];

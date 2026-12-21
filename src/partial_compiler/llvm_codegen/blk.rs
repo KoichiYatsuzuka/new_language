@@ -107,8 +107,8 @@ pub(super) fn blk_sig_of(
 
 /// ポインタで呼ぶ変種の本体が呼んでよいコールバック（object_memory_plan.md 3-1 の ⅵ の ④ の ②）: エラーを積むだけのもの。int のあふれ
 /// （`CB_INT_OVERFLOW`）と 0 での割り算（`CB_ZERO_DIV`）は、エラーの文面を作ってスレッドの状態に積むだけで、利用者のコードを走らせず、
-/// アリーナにもインスタンスにも触れない。本体は呼んだらすぐエラーのフラグを返して戻り（`emit_exception_return`）、呼ぶ側が戻り値のフラグと
-/// エラーのフラグを見て抜ける（`check_exc_after_call` と [`blk_fail_key`]）。
+/// アリーナにもインスタンスにも触れない。本体は呼んだらすぐ状態 1 を返して戻り（`emit_exception_return`）、呼ぶ側が状態を
+/// 見て抜ける（`check_exc_after_call` と [`blk_fail_key`]）。
 pub(super) fn blk_allowed_cb(field: usize) -> bool {
     matches!(field, CB_INT_OVERFLOW | CB_ZERO_DIV | CB_PUSH_FRAME)
 }
@@ -839,7 +839,6 @@ impl<'a> GenCtx<'a> {
         self.loop_try_depth.clear();
         self.loop_owned_depth.clear();
         self.owned_scopes.clear();
-        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
@@ -880,7 +879,7 @@ impl<'a> GenCtx<'a> {
         self.blk_self_mut = false;
         self.blk_cur_reqs.clear();
         // 本体がエラーを積みうるか（④ の ②）は、この本体の中で数えた分で決める（数は `_impl` の判定の後なので、終わったら戻す）
-        let counts_at_start = (self.fail_sites, self.overflow_sites, self.cb_sites, self.escape_sites);
+        let counts_at_start = (self.fail_sites, self.overflow_sites, self.escape_sites);
         // 平たくした仮引数とポインタで受けた `self` は値として表せない（使ったら `fast_failed`・`_fast` と同じ仕組み）
         self.fast_mode = true;
         self.fast_failed = false;
@@ -928,7 +927,7 @@ impl<'a> GenCtx<'a> {
 
         let ok = !self.blk_failed && !self.fast_failed && calls_only_intrinsics(&self.code_buf);
         if ok {
-            // エラーを積みうる変種: 呼ぶ側が戻り値のフラグとエラーのフラグを見る（`check_exc_after_call`・④ の ②）
+            // エラーを積みうる変種: 呼ぶ側が状態を見る（`check_exc_after_call`・④ の ②）
             if self.fail_sites > counts_at_start.0 {
                 self.fn_fails.insert(blk_fail_key(name));
             }
@@ -940,8 +939,6 @@ impl<'a> GenCtx<'a> {
             if !reqs.is_empty() {
                 self.blk_reqs_found.insert(name.to_string(), reqs);
             }
-            // フラグのポインタを取る命令（`@_pf_get`）はエラーを積まず、子も差し替えない（呼ぶ側の覚えたポインタはそのまま使える）
-            self.emit_pf_prelude();
             let impl_ret = if ret_ty == Ty::Float { "double" } else { "i64" };
             // 戻り値は状態との組（4-1 の ⅰ・`status_ret.rs`）
             let code = super::status_ret::wrap_status_rets(&self.code_buf, impl_ret);
@@ -957,7 +954,7 @@ impl<'a> GenCtx<'a> {
         self.blk_self = None;
         self.blk_self_mut = false;
         self.blk_cur_reqs.clear();
-        (self.fail_sites, self.overflow_sites, self.cb_sites, self.escape_sites) = counts_at_start;
+        (self.fail_sites, self.overflow_sites, self.escape_sites) = counts_at_start;
         self.fast_mode = false;
         self.fast_failed = false;
         self.fast_flattened.clear();

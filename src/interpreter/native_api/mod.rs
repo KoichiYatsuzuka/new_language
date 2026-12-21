@@ -1251,7 +1251,7 @@ pub struct ArCallbacks {
     pub get_trait_attr: extern "C" fn(i64, *const u8, i32, *const u8, i32) -> i64,
     /// `obj::Trait.attr = v`: VM の `SetTraitAttr` と同じ `trait_assign_evaled`。⚠ 以前の生成コードはこの代入を
     /// 黙って出さず、trait を実装したクラスの `__init__` が trait のフィールドを設定しなかった。
-    pub assign_trait_attr: extern "C" fn(i64, *const u8, i32, *const u8, i32, i64),
+    pub assign_trait_attr: extern "C" fn(i64, *const u8, i32, *const u8, i32, i64) -> i32,
 
     // ── Value passing of compiled Arrow code (fields 54-55・1-5・D-8) ──
     /// `let` 仮引数へ `mut` の値を渡すときの複製（VM の束縛と同じ `copy_value`）。
@@ -1276,7 +1276,7 @@ pub struct ArCallbacks {
     pub get_int_field_ic: extern "C" fn(i64, *const u8, i32, *mut u64) -> i64,
     /// `obj.attr = v`（IC 付き・field 61・2-3）。引数は (obj, 名前, 値, 箇所ごとの書き込みの IC のセル)。
     /// VM の `SetAttr` と同じ `attr_assign_ic`。
-    pub assign_attr_ic: extern "C" fn(i64, *const u8, i32, i64, *mut u64),
+    pub assign_attr_ic: extern "C" fn(i64, *const u8, i32, i64, *mut u64) -> i32,
 
     // ── Class context of direct method calls (fields 62-63・1-9) ──
     /// 生成コードがほかのクラスのメソッドを直接呼ぶ前に、入口のクラスの文脈をレシーバのクラスにする（`Interpreter::enter_class`）。戻り値は前の文脈のフラグ。
@@ -1291,9 +1291,9 @@ pub struct ArCallbacks {
 
     // ── Typed attribute writes (fields 65-66・4-2) ──
     /// `obj.attr = <int>`（IC 付き）。値をボックスに入れずに渡す。中身は `assign_attr_ic`（field 61）と同じ。
-    pub assign_int_field_ic: extern "C" fn(i64, *const u8, i32, i64, *mut u64),
+    pub assign_int_field_ic: extern "C" fn(i64, *const u8, i32, i64, *mut u64) -> i32,
     /// `obj.attr = <float>`（IC 付き）。
-    pub assign_float_field_ic: extern "C" fn(i64, *const u8, i32, f64, *mut u64),
+    pub assign_float_field_ic: extern "C" fn(i64, *const u8, i32, f64, *mut u64) -> i32,
 
     // ── Construction of module classes (field 67・5-1・D-4) ──
     /// `Class(args)`: VM の `Call` と同じ `instantiate_evaled` を直接呼ぶ。引数は (クラス名, 引数, 個数, `mut_mask`)。
@@ -1338,7 +1338,7 @@ pub struct ArCallbacks {
     /// IC で読み（アリーナに積まない）、最後は `attr_assign_ic` で書く。値の種類は 0 = ハンドル・1 = `int`・
     /// 2 = `float`（ビット列）。⚠ 生成コードは値を先に評価するので、値の評価が何も起こさない形（リテラル・変数・
     /// 数の演算）のときだけ使う（途中の読み出しの順が VM と入れ替わっても見分けられない）。
-    pub assign_path_ic: extern "C" fn(i64, *const i64, i32, i32, i64),
+    pub assign_path_ic: extern "C" fn(i64, *const i64, i32, i32, i64) -> i32,
 
     // ── Fresh temporaries (fields 75-76・copy_alloc_speed_plan.md 2-4) ──
     /// 直後の `construct_ic` / `call_method_ic` の引数のうち、作りたての値を積んだばかりのスロットのフラグ（bit i+1 = 引数 i）。
@@ -1484,9 +1484,9 @@ pub struct ArCallbacks {
     /// 結果のハンドル。名前で引く field 73（`call_method_ic`）と同じ結果。生成コードは、レシーバの静的な型が組み込みの値のときに使う。
     pub call_method_fast: extern "C" fn(i32, i64, *const i64, i32, u32) -> i64,
     /// (リスト, 値, 値が作りたてのスロットか) → `xs.append(v)`。値は積まない。
-    pub list_push: extern "C" fn(i64, i64, i32),
+    pub list_push: extern "C" fn(i64, i64, i32) -> i32,
     /// (リスト, 数のビット, 種類 0 = `int` / 1 = `float`) → `xs.append(v)`。値は積まない。
-    pub list_push_num: extern "C" fn(i64, i64, i32),
+    pub list_push_num: extern "C" fn(i64, i64, i32) -> i32,
 
     // ── 文字列の連結（field 103・speed_plan.md 2-2） ──
     /// (先頭のハンドルか -1, 部分の配列 [`ArTextPart`], 個数) → つないだ文字列のハンドル。先頭があれば `先頭 + (部分の連結)`
@@ -1525,12 +1525,12 @@ pub struct ArCallbacks {
     /// 数の引数はボックスに入れない（[`ArArg`]）。フラグの bit i+1 が引数 i。
     pub construct_args: extern "C" fn(*mut u64, *const u8, i32, *const ArArg, i32, u32, u32) -> i64,
     /// `obj.attr = v`（`assign_attr_ic`〔field 61〕と同じ引数）で、`v` が作りたての値を積んだばかりのスロット（値を取り出す）。
-    pub assign_attr_fresh: extern "C" fn(i64, *const u8, i32, i64, *mut u64),
+    pub assign_attr_fresh: extern "C" fn(i64, *const u8, i32, i64, *mut u64) -> i32,
 
     // ── 添字への代入（field 114・115・speed_plan.md 2-7） ──
     /// `obj[key] = v`: (容器, キーの種類, キーの 16 バイト〔`subscript_key`〔field 107〕と同じ〕, 値の種類, 値)。値の種類は 0 = ハンドル・
     /// 1 = `int`・2 = `float`（ビット）・3 = 作りたての値を積んだばかりのスロット（値を取り出す）。
-    pub set_item: extern "C" fn(i64, i32, i64, i64, i32, i64),
+    pub set_item: extern "C" fn(i64, i32, i64, i64, i32, i64) -> i32,
     /// `list` / `dict` の数の要素のポインタ（キーは `set_item` と同じ・種類 0 = `int`・1 = `float`）。種類どおりの数が入っていなければ空。
     pub elem_num_ptr: extern "C" fn(i64, i32, i64, i64, i32) -> *mut u64,
 
@@ -1547,7 +1547,7 @@ pub struct ArCallbacks {
     /// `obj[b:e:s]`: (容器, 境界の種類, b, e, s)。種類は 2 bit ずつ下から b・e・s: 0 = 省略・1 = `int`・2 = ハンドル。
     pub subscript_slice: extern "C" fn(i64, i32, i64, i64, i64) -> i64,
     /// `obj[b:e:s] = v`: (容器, 境界の種類, b, e, s, 値のハンドル)。
-    pub set_slice: extern "C" fn(i64, i32, i64, i64, i64, i64),
+    pub set_slice: extern "C" fn(i64, i32, i64, i64, i64, i64) -> i32,
 
     // ── 列のリテラル（field 120・speed_plan.md 2-26・2-22） ──
     /// (種類, 要素, 個数, 作りたてのフラグ〔bit i+1 が要素 i〕) → 作った値。種類は 0 = リスト・1 = タプル・2 = set。数の要素はボックスに入れない
@@ -1618,9 +1618,9 @@ pub struct ArCallbacks {
 
     // ── スロットのポインタで受け渡す `list` / `str`（fields 134〜137・object_memory_plan.md 3-1 の ⅴ の ①） ──
     /// (スロットのポインタか空, 空のときの `list` のハンドル, 数のビット, 種類 0 = `int`・1 = `float`)。field 102 のスロットのポインタの版。
-    pub list_push_num_at: extern "C" fn(*const u8, i64, i64, i32),
+    pub list_push_num_at: extern "C" fn(*const u8, i64, i64, i32) -> i32,
     /// (スロットのポインタか空, 空のときの `list` のハンドル, 値のハンドル, `fresh`)。field 101 のスロットのポインタの版。
-    pub list_push_at: extern "C" fn(*const u8, i64, i64, i32),
+    pub list_push_at: extern "C" fn(*const u8, i64, i64, i32) -> i32,
     /// (スロットのポインタか空, 空のときの `list` のハンドル, 種類, 領域)。field 92 のスロットのポインタの版。
     pub iter_begin_num_at: extern "C" fn(*const u8, i64, i32, *mut i64) -> i64,
     /// field 103 と同じ関数。部分の種類 4（`str` のスロットのポインタ）を使う生成コードが呼ぶ（前の exe が `.arc` を断るように）。
@@ -1652,7 +1652,7 @@ pub struct ArCallbacks {
 
     // ── 作りたてのインスタンスをポインタのままリストへ移す（field 146・object_memory_plan.md 3-10 の ⅴ） ──
     /// (スロットのポインタか空, 空のときの `list` のハンドル, 持っているポインタ)。field 101 / 135 の、生成の結果（2）をポインタで受ける版。
-    pub list_push_owned: extern "C" fn(*const u8, i64, *mut u64),
+    pub list_push_owned: extern "C" fn(*const u8, i64, *mut u64) -> i32,
 
     // ── 格納のコピーをポインタで作る（field 147・object_memory_plan.md 3-10 の ⅺ） ──
     /// 空きエントリ（field 147・`copy_for_store` は実行時の表 [`ArRuntime`] へ移した・object_memory_plan.md 3-18）
@@ -1666,13 +1666,13 @@ pub struct ArCallbacks {
     /// 空きエントリ（field 149・`str_concat_into` は実行時の表 [`ArRuntime`] へ移した・object_memory_plan.md 3-18）
     pub _moved_149: usize,
     /// 149 と同じ関数（部分にハンドルを含む生成コードが呼ぶ・3-15 の頼り方を分ける）
-    pub str_concat_into_h: extern "C" fn(*mut u8, *const ArTextPart, i32),
+    pub str_concat_into_h: extern "C" fn(*mut u8, *const ArTextPart, i32) -> i32,
     /// (領域) → 値をアリーナへ積んだハンドル
     pub str_slot_handle: extern "C" fn(*const u8) -> i64,
     /// 空きエントリ（field 152・`int_of_text` は実行時の表 [`ArRuntime`] へ移した・object_memory_plan.md 3-18）
     pub _moved_152: usize,
     /// (領域, ハンドル) → ハンドルの文字列を参照カウントを足さずに領域へ写す（field 153・3-13 の ⅱ）
-    pub str_borrow: extern "C" fn(*mut u8, i64),
+    pub str_borrow: extern "C" fn(*mut u8, i64) -> i32,
     /// (領域) → 値をアリーナへ移したハンドル（field 154・3-13 の ⅲ）
     pub str_slot_give: extern "C" fn(*mut u8) -> i64,
     /// 空きエントリ（field 155・`key_seeds` は実行時の表 [`ArRuntime`] へ移した・object_memory_plan.md 3-18）
@@ -1683,7 +1683,7 @@ pub struct ArCallbacks {
     /// 空きエントリ（field 157・`str_char_into` は実行時の表 [`ArRuntime`] へ移した・object_memory_plan.md 3-18）
     pub _moved_157: usize,
     /// (書く領域, 読むハンドル, 添字) → 同じ（読む `s` がハンドル）
-    pub str_char_into_h: extern "C" fn(*mut u8, i64, i64),
+    pub str_char_into_h: extern "C" fn(*mut u8, i64, i64) -> i32,
     /// (読む領域, 添字) → `s[i]` のハンドル
     pub str_char_at: extern "C" fn(*const u8, i64) -> i64,
     // ── 生成の引数の数の `list` のコピー（field 160・object_memory_plan.md 3-14 の ⅲ） ──
@@ -1694,10 +1694,10 @@ pub struct ArCallbacks {
     pub exc_is: extern "C" fn(i64, u64) -> i32,
     // ── `set` へ数を足す（field 162・object_memory_plan.md 3-14 の ⅸ） ──
     /// (`set` のハンドル, 生の整数) → `s.add(n)`。数をボックスに入れず、何も積まない（レシーバが `set` でなければ名前の呼び出しへ）
-    pub set_add_num: extern "C" fn(i64, i64),
+    pub set_add_num: extern "C" fn(i64, i64) -> i32,
     /// (レシーバのハンドル, `str` の領域, 種類) → 領域の文字列を取り出して `s.add(t)`（種類 0・`set[str]`）か `xs.append(t)`（種類 1・
     /// `list[str]`）。文字列をアリーナに積まない（field 163・object_memory_plan.md 3-14 の ⅹ）
-    pub push_text: extern "C" fn(i64, *mut u8, i32),
+    pub push_text: extern "C" fn(i64, *mut u8, i32) -> i32,
     // ── 再代入のコピー（field 164・open_bugs.md #75） ──
     /// (新しい値のハンドル, 代入先の今の値のハンドル) → 束縛するハンドル（`Interpreter::reassign_copy`: 写さなければ新しい値のハンドルの
     /// まま）。生成コードが、新しい値が作りたてのスロットか代入先の属性の読み（`cur = cur.next`）のときだけ使う
@@ -1790,7 +1790,7 @@ pub struct ArRuntime {
     pub str_concat_into: extern "C" fn(*mut u8, *const ArTextPart, i32),
     /// (書く領域, 読む領域, 添字) → `s[i]` の 1 文字を領域へ書く（読む `s` が領域・アリーナに積まない）
     /// （実行時のエントリ 10・もとはインタープリターの表の field 157）
-    pub str_char_into: extern "C" fn(*mut u8, *const u8, i64),
+    pub str_char_into: extern "C" fn(*mut u8, *const u8, i64) -> i32,
     /// (文字列の中身のポインタ, バイトの長さ) → `int(..)`（field 152・3-13 の ⅳ）
     /// （実行時のエントリ 11・もとはインタープリターの表の field 152）
     pub int_of_text: extern "C" fn(*const u8, i64) -> i64,
@@ -1879,11 +1879,11 @@ pub struct ArRuntime {
     /// （実行時のエントリ 35・object_memory_plan.md 3-27 の ⅴ）
     pub alloc_coll: extern "C" fn(i32, i32) -> *mut u64,
     /// (ポインタで持つ `dict` の領域, 生のキーの種類, a, n, 値の種類, ビット) → 書く（無いキーは足す）。（実行時のエントリ 36）
-    pub dict_put_at: extern "C" fn(*const u8, i32, i64, i64, i32, i64),
+    pub dict_put_at: extern "C" fn(*const u8, i32, i64, i64, i32, i64) -> i32,
     /// (ポインタで持つ `dict` / `set` の領域, `set` か, 生のキーの種類, a, n) → 位置・-1（無い）・-2（決まらない）。（実行時のエントリ 37）
     pub coll_find_at: extern "C" fn(*const u8, i32, i32, i64, i64) -> i64,
     /// (ポインタで持つ `set` の領域, 生のキーの種類, a, n) → 足す。（実行時のエントリ 38）
-    pub set_add_at: extern "C" fn(*const u8, i32, i64, i64),
+    pub set_add_at: extern "C" fn(*const u8, i32, i64, i64) -> i32,
     /// (ポインタで持つ `dict` / `set` の領域, `set` か) → 要素の数。（実行時のエントリ 39）
     pub coll_len_at: extern "C" fn(*const u8, i32) -> i64,
     /// 積まれたエラーのエラースタックへ、生成コードのフレームの位置（`ArRaiseSite`: ファイル名・行・列・関数の名前）を足す。

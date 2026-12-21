@@ -255,10 +255,7 @@ fn drive() -> int:
     );
     let (ir, _) = ir_and_exports(&src);
     let type_tests = |body: &str| {
-        [super::CB_IS_TYPE_IC, super::CB_IS_TYPE]
-            .iter()
-            .map(|n| body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count())
-            .sum::<usize>()
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {}", super::CB_IS_TYPE_IC))).count()
     };
     // 具体化した変種の仮引数（`Square`）はブロックも受け取るので本体は `_pre`（object_memory_plan.md 3-24 の ⅲ）
     assert_eq!(type_tests(&body_of(&ir, "kind$as.Square_pre")), 1, "only the protocol stays");

@@ -251,7 +251,8 @@ fn keep(mut b: B) -> B:
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     assert!(ir.contains("define internal { i64, i64 } @bump_pre(i64 %_h0, double %_h1, ptr %_bpa0)"), "a mut parameter by address");
     let b = body("bump_pre");
-    assert!(b.iter().any(|l| l.contains("select i1") && l.ends_with("ptr null")), "writes look at the pending flag:\n{b:?}");
+    assert!(b.iter().any(|l| l == "store ptr %_r5, ptr %_ip_b"), "the block starts the variable's slot:\n{b:?}");
+    assert!(!b.iter().any(|l| l.contains("load atomic i32")), "writes do not look at the thread's error flag:\n{b:?}");
     let r = body("run_impl");
     let calls: Vec<&String> = r.iter().filter(|l| l.contains("@bump_pre(")).collect();
     assert_eq!(calls.len(), 2, "{r:?}");
@@ -346,7 +347,8 @@ fn copied(mut b: B, let v: V) -> None:
     assert_eq!(calls(&p, super::super::CB_ALLOC_INSTANCE), 1, "{p:?}");
     // 古い子を手放す低速パスは `@_ar_inst_drop`（object_memory_plan.md 3-23 の ⅲ）
     let drops = |b: &[String]| b.iter().filter(|l| l.contains("call void @_ar_inst_drop(")).count();
-    assert_eq!((drops(&p), calls(&p, super::super::CB_OBJ_RC_SLOW)), (1, 0), "the old child is released: {p:?}");
+    // 古い子の 1 つと、子を持ったまま格納の経路が失敗して抜ける 2 つ（4-3 の ⅰ）
+    assert_eq!((drops(&p), calls(&p, super::super::CB_OBJ_RC_SLOW)), (3, 0), "the old child is released: {p:?}");
     assert_eq!(calls(&p, super::super::CB_ASSIGN_ATTR_FRESH), 1, "the slow path stores the handle: {p:?}");
     let l = body("local_impl");
     assert!(word_check(&l), "{l:?}");
@@ -443,7 +445,8 @@ fn keep(mut b: B, let v: V) -> None:
     assert_eq!(calls(&p, super::super::CB_COPY_FOR_STORE), 1, "{p:?}");
     // 古い子を手放す低速パスは `@_ar_inst_drop`（object_memory_plan.md 3-23 の ⅲ）
     let drops = p.iter().filter(|l| l.contains("call void @_ar_inst_drop(")).count();
-    assert_eq!((drops, calls(&p, super::super::CB_OBJ_RC_SLOW)), (1, 0), "the old child is released: {p:?}");
+    // 古い子の 1 つと、子を持ったまま格納の経路が失敗して抜ける 2 つ（4-3 の ⅰ）
+    assert_eq!((drops, calls(&p, super::super::CB_OBJ_RC_SLOW)), (3, 0), "the old child is released: {p:?}");
     let bad = slots_live_at_ret(&p);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     // `let v` はブロックだけ受け取る（`%_bpb1`・3-24 の ⅲ）

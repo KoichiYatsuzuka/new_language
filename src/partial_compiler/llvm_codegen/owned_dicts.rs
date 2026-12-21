@@ -369,11 +369,10 @@ impl GenCtx<'_> {
     fn owned_find(&mut self, d: &OwnedDict, key: &[String; 3]) -> (String, String) {
         let b = self.fresh_reg();
         self.ec(&format!("{b} = load ptr, ptr {}", d.al));
-        let pf = self.pending_flag_ptr();
         let [k, a, n] = key;
         let pos0 = self.fresh_reg();
         let f = if d.set { "@_ar_set_find" } else { "@_ar_dict_find" };
-        self.ec(&format!("{pos0} = call i64 {f}(ptr {b}, {k}, {a}, {n}, ptr {pf})"));
+        self.ec(&format!("{pos0} = call i64 {f}(ptr {b}, {k}, {a}, {n})"));
         let slow = self.fresh_reg();
         self.ec(&format!("{slow} = icmp eq i64 {pos0}, -2"));
         let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());

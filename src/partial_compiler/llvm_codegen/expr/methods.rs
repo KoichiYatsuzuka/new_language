@@ -522,9 +522,8 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("store ptr null, ptr {tmp}"));
         let sp = slot.map_or("null".to_string(), str::to_string);
         if inline && slot.is_some() {
-            let pf = self.pending_flag_ptr();
             let ok = self.fresh_reg();
-            self.ec(&format!("{ok} = call i1 @_ar_list_push_obj(ptr {sp}, ptr {blk}, ptr {pf})"));
+            self.ec(&format!("{ok} = call i1 @_ar_list_push_obj(ptr {sp}, ptr {blk})"));
             let b_cb = self.fresh_blk();
             self.br_cond(&ok, &b_join, &b_cb);
             self.start_block(&b_cb);

@@ -5,7 +5,7 @@
 // スロットのポインタ（3-1 の ⅴ の ①・`gen_ref_slot_read_saving`）からインラインの関数（`coll_inline.rs`）で読む:
 // - `len(x.f)`: `@_ar_list_len_obj`（タグが違う・スロットが空なら今までの `CB_LEN`）
 // - `x.f[i].a`（`a` は `C` の数のフィールド・読み）/ `x.f[i].a = v`（書き）: `@_ar_list_get_obj` で要素のブロックを取り（`list` が書ける状態・
-//   エラーが積まれていない・範囲の内・要素のクラスが照合のセルと同じ・要素を書くために借りている者がいない）、そのブロックから直接読み書きする
+//   範囲の内・要素のクラスが照合のセルと同じ・要素を書くために借りている者がいない）、そのブロックから直接読み書きする
 //   （`BlockSrc::Owned`・ブロックは `list` が生かす）。取れなければ従来の経路（`x.f[i]` を `CB_SUBSCRIPT_KEY` で読み、`CB_INST_BLOCK` が
 //   照合のセルを埋める）で、読んだ値は使い終えたら巻き戻す。
 // 添字はスロットのポインタを得た後で評価するので、何も起こさない `int` の式だけ（`slot_list_index_ok`）。
@@ -137,9 +137,8 @@ impl GenCtx<'_> {
         let (iv, it) = self.gen_expr(index);
         let idx = self.to_i64(&iv, it);
         let cell = self.ic_cell();
-        let pf = self.pending_flag_ptr();
         let fast = self.fresh_reg();
-        self.ec(&format!("{fast} = call ptr @_ar_list_get_obj(ptr {slot}, i64 {idx}, {cell}, ptr {pf})"));
+        self.ec(&format!("{fast} = call ptr @_ar_list_get_obj(ptr {slot}, i64 {idx}, {cell})"));
         let isnull = self.fresh_reg();
         self.ec(&format!("{isnull} = icmp eq ptr {fast}, null"));
         let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());

@@ -94,17 +94,9 @@ impl<'a> GenCtx<'a> {
         (hit, ans)
     }
 
-    /// IC `ic` の先頭へ「型記述子 `key` | 答え `ans`（`i1`）」を入れる（ほかは 1 つずつ後ろへ・末尾は捨てる）。このスレッドにエラーが積まれていれば
-    /// 入れない（名前を読めなかったときの偽を覚えない・`ar_is_type_ic` と同じ）。
+    /// IC `ic` の先頭へ「型記述子 `key` | 答え `ans`（`i1`）」を入れる（ほかは 1 つずつ後ろへ・末尾は捨てる）。名前を読めなかったときの偽は
+    /// 覚えない（答えを聞いたコールバックがエラーを積めば、その直後に抜けていてここへ来ない・`GenCtx::check_cb_error`）。
     fn emit_type_ic_insert(&mut self, ic: &str, key: &str, ans: &str) {
-        let pf = self.pending_flag_ptr();
-        let k = self.fresh_reg();
-        self.ec(&format!("{k} = load atomic i32, ptr {pf} monotonic, align 4"));
-        let ok = self.fresh_reg();
-        self.ec(&format!("{ok} = icmp eq i32 {k}, 0"));
-        let (b_ins, b_after) = (self.fresh_blk(), self.fresh_blk());
-        self.br_cond(&ok, &b_ins, &b_after);
-        self.start_block(&b_ins);
         for i in (1..IC_WAYS).rev() {
             let src = self.type_ic_entry(ic, i - 1);
             let dst = self.type_ic_entry(ic, i);
@@ -118,8 +110,6 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{v} = or i64 {key}, {z}"));
         let e0 = self.type_ic_entry(ic, 0);
         self.ec(&format!("store atomic i64 {v}, ptr {e0} monotonic, align 8"));
-        self.br(&b_after);
-        self.start_block(&b_after);
     }
 
     /// インスタンスのブロックのポインタ `p`（空でない）についての `x is t`（`i1`）。`class` はブロックのクラスが静的に決まるならそのクラス

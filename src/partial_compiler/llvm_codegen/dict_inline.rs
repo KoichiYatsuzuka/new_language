@@ -6,7 +6,7 @@
 // - `d[k]`（数の値）・`k in d` / `k not in d`・`len(d)`・既にあるキーへの `d[k] = v`（数の値）
 // キーは生の整数の式か、文字列のリテラル（`raw_key` の種類 0 / 2）。整数のキーは要素が 8 個を超えた表の索引も引く（ハッシュの種は
 // field 155 で 1 回だけ受け取って DLL の大域に覚える）。文字列のキーは 8 個以下の表だけ（前から比べる）。
-// 外れたときの経路（ポインタが空・借用中・共有中・エラーが積まれている・値の配列の種類が違う・キーが無い・大きな表の文字列のキー）は、今までの
+// 外れたときの経路（ポインタが空・借用中・共有中・値の配列の種類が違う・キーが無い・大きな表の文字列のキー）は、今までの
 // コールバック（`CB_SUBSCRIPT_NUM` など）を名前のハンドルで呼ぶ（キーが無いときの `KeyError` などは今までどおり）。
 // `set[int]` / `set[str]` の名前の `s.add(v)`（3-24 の ⅹⅴ・[`GenCtx::set_addr_slot`]）もポインタを取る形に数え、整数・領域へ書いた文字列を
 // ポインタの領域ごと実行時の表のエントリ 33 / 34 へ渡して足す（決まらなければ今までの `CB_SET_ADD_NUM` / `CB_PUSH_TEXT`）。
@@ -31,8 +31,8 @@ pub(super) struct DictAddr {
 
 /// 生成コードが `dict` を引く関数（`fn_defs` が使うものだけ・`coll_inline::coll_helpers` が呼ぶ）。
 ///
-/// - `@_ar_dict_find(ptr b, i32 kind, i64 a, i64 n, ptr pf) -> i64`: ブロック `b`（空なら外れ）の表で、キー（種類 0 = 整数 `a`・2 = 文字列の
-///   ポインタ `a`・長さ `n`）の位置。無ければ -1、外れ（借用・共有中・エラーが積まれている・ほかの種類・大きな表の文字列のキー）は -2
+/// - `@_ar_dict_find(ptr b, i32 kind, i64 a, i64 n) -> i64`: ブロック `b`（空なら外れ）の表で、キー（種類 0 = 整数 `a`・2 = 文字列の
+///   ポインタ `a`・長さ `n`）の位置。無ければ -1、外れ（借用・共有中・ほかの種類・大きな表の文字列のキー）は -2
 /// - `@_ar_dict_val(ptr b, i64 pos, i64 tag, ptr out) -> i1`: 位置が 0 以上で値の配列のタグが `tag` なら、その数のビットを `out` へ
 /// - `@_ar_dict_put(ptr b, i64 pos, i64 tag, i64 bits) -> i1`: 同じ確かめで、その位置へ書く
 /// - `@_ar_dict_len(ptr b) -> i64`: エントリの数（空なら -1）
@@ -66,7 +66,7 @@ done:
   ret ptr %r
 }}
 
-define internal i64 @_ar_dict_find(ptr %b, i32 %kind, i64 %a, i64 %n, ptr %pf) alwaysinline {{
+define internal i64 @_ar_dict_find(ptr %b, i32 %kind, i64 %a, i64 %n) alwaysinline {{
 entry:
   %nul = icmp eq ptr %b, null
   br i1 %nul, label %slow, label %blk
@@ -74,10 +74,7 @@ blk:
   %wp = getelementptr inbounds i8, ptr %b, i64 {WORD}
   %w = load i64, ptr %wp, align 8
   %busy = icmp uge i64 %w, {BUSY_MIN}
-  %pv = load atomic i32, ptr %pf monotonic, align 4
-  %pend = icmp ne i32 %pv, 0
-  %bad = or i1 %busy, %pend
-  br i1 %bad, label %slow, label %kinds
+  br i1 %busy, label %slow, label %kinds
 kinds:
   %epp = getelementptr inbounds i8, ptr %b, i64 {ENTRIES_PTR}
   %ep = load ptr, ptr %epp, align 8
@@ -281,9 +278,9 @@ no:
     out
 }
 
-/// `@_ar_set_find(ptr b, i32 kind, i64 a, i64 n, ptr pf) -> i64`: `set` のブロック `b` の要素のキーのコピー（`SetKeys`・3-3 の ⅴ）で、キー（種類 0 =
+/// `@_ar_set_find(ptr b, i32 kind, i64 a, i64 n) -> i64`: `set` のブロック `b` の要素のキーのコピー（`SetKeys`・3-3 の ⅴ）で、キー（種類 0 =
 /// 整数 `a`・2 = 文字列のポインタ `a`・長さ `n`）と等しい要素の位置。比べ方は set の規則（整数は同じ大きさの `float` の要素とも等しい）。
-/// 無ければ -1、外れ（コピーが無い・借用・共有中・エラーが積まれている・ほかの種類）は -2。ハッシュは `value::set_hash` と同じ計算。
+/// 無ければ -1、外れ（コピーが無い・借用・共有中・ほかの種類）は -2。ハッシュは `value::set_hash` と同じ計算。
 fn set_find_helper() -> String {
     use crate::interpreter::value::set_block::{BUSY_MIN, ENTRIES_LEN, ENTRIES_PTR, INDEX_LEN, INDEX_PTR, STATE, WORD};
     use crate::interpreter::value::tagged_tag::{FLOAT, INT, STR};
@@ -316,7 +313,7 @@ fn set_find_helper() -> String {
     let mix_str = mix("hs", "%fx");
     format!(
         "
-define internal i64 @_ar_set_find(ptr %b, i32 %kind, i64 %a, i64 %n, ptr %pf) alwaysinline {{
+define internal i64 @_ar_set_find(ptr %b, i32 %kind, i64 %a, i64 %n) alwaysinline {{
 entry:
   %nul = icmp eq ptr %b, null
   br i1 %nul, label %slow, label %blk
@@ -324,13 +321,10 @@ blk:
   %wp = getelementptr inbounds i8, ptr %b, i64 {WORD}
   %w = load i64, ptr %wp, align 8
   %busy = icmp uge i64 %w, {BUSY_MIN}
-  %pv = load atomic i32, ptr %pf monotonic, align 4
-  %pend = icmp ne i32 %pv, 0
   %stp = getelementptr inbounds i8, ptr %b, i64 {STATE}
   %st = load i64, ptr %stp, align 8
   %notready = icmp ne i64 %st, {SET_KEYS_READY}
-  %bad0 = or i1 %busy, %pend
-  %bad = or i1 %bad0, %notready
+  %bad = or i1 %busy, %notready
   br i1 %bad, label %slow, label %kinds
 kinds:
   %epp = getelementptr inbounds i8, ptr %b, i64 {ENTRIES_PTR}
@@ -677,11 +671,10 @@ impl GenCtx<'_> {
 
     /// 生のキー `key`（[`Self::raw_key`] の 3 つ組）で表（`set` は要素のキーのコピー）を引いた位置（-1 = 無い・-2 = 外れ）。
     fn emit_dict_find(&mut self, d: &DictAddr, b: &str, key: &[String; 3]) -> String {
-        let pf = self.pending_flag_ptr();
         let pos = self.fresh_reg();
         let [k, a, n] = key;
         let f = if d.set { "@_ar_set_find" } else { "@_ar_dict_find" };
-        self.ec(&format!("{pos} = call i64 {f}(ptr {b}, {k}, {a}, {n}, ptr {pf})"));
+        self.ec(&format!("{pos} = call i64 {f}(ptr {b}, {k}, {a}, {n})"));
         pos
     }
 

@@ -30,7 +30,6 @@ impl<'a> GenCtx<'a> {
         }
         self.note_cb_use(CB_STR_CONCAT_INTO);
         self.ec(&format!("call void @_ar_concat_into({})", args.join(", ")));
-        self.check_in_try(CB_STR_CONCAT_INTO);
     }
 
     /// `int(<str>)`（中身のポインタ `p` と長さ `len` の `i64` のレジスタ・`str_views.rs` の見るだけの値）の呼び出しを出し、結果のレジスタを返す。
@@ -41,7 +40,7 @@ impl<'a> GenCtx<'a> {
         self.note_cb_use(CB_INT_OF_TEXT);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = call i64 @_ar_int_of_text(ptr {p}, i64 {len})"));
-        self.check_in_try(CB_INT_OF_TEXT);
+        self.check_cb_error(CB_INT_OF_TEXT, &r);
         r
     }
 }
@@ -143,7 +142,6 @@ table:
 /// タスクの数は `ar_init_runtime` が写したポインタ（`@_rt_live_tasks`・3-22 の ⅱ）から読む。
 ///
 /// `@_ar_concat_into` の規則（`ar_str_concat_into` / `SharedText::join_as` と同じ・3-13 の ⅴ）:
-/// - エラーが積まれていれば何もしない
 /// - 部分の種類は 1（定数のポインタと長さ）・2（`int`）・4（`str` のスロット・領域のポインタ）だけを扱う。ほか（0 ハンドル・3 `float`）と空のボックスはコールバック
 /// - 先頭が領域そのもの（`s += ..`）なら: 足す長さ 0 は何もしない。ボックスを指す値が領域だけ（参照カウント 1・共有中でない）で、タスクが無く、
 ///   余白が足りれば、ボックスを伸ばして書き足す
@@ -243,10 +241,7 @@ end:
 ; 連結を `str` の領域へ書く（実行時の表の `ar_str_concat_into` を機械語にしたもの・object_memory_plan.md 3-22 の ⅰ）
 define internal void @_ar_concat_into(ptr %slot, ptr %parts, i32 %n32) {{
 entry:
-  %pf = call ptr @_pf_get()
-  %pv = load atomic i32, ptr %pf monotonic, align 4
-  %perr = icmp ne i32 %pv, 0
-  br i1 %perr, label %done, label %start
+  br label %start
 start:
   %n = sext i32 %n32 to i64
   %slot_i = ptrtoint ptr %slot to i64
@@ -421,7 +416,7 @@ done:
 
 /// `@_ar_int_of_text(ptr p, i64 len) -> i64` の定義（object_memory_plan.md 3-22 の ⅲ）: 中身 `[p, p + len)` の前後の ASCII の空白（`\t` `\n`
 /// `\v` `\f` `\r` と空白・Rust の `str::trim` のうち 1 バイトのもの）を除き、符号（`+` / `-`）と 10 進の数字を `i64` として読む（`ar_int_of_text`
-/// の `trim().parse::<i64>()` と同じ）。エラーが積まれていれば 0。読めないもの（空・数字でない文字・桁あふれ）と、空白を除いた端が ASCII で
+/// の `trim().parse::<i64>()` と同じ）。読めないもの（空・数字でない文字・桁あふれ）と、空白を除いた端が ASCII で
 /// ないもの（Unicode の空白は Rust が除く）は、エラーの文面を作るコールバック `CB_INT_OF_TEXT` に任せる。
 fn int_of_text_helper() -> String {
     let (table_ty, _, idx) = cb_gep(CB_INT_OF_TEXT);
@@ -430,10 +425,7 @@ fn int_of_text_helper() -> String {
 ; `int(<str>)`（実行時の表の `ar_int_of_text` を機械語にしたもの・object_memory_plan.md 3-22 の ⅲ）
 define internal i64 @_ar_int_of_text(ptr %p, i64 %len) {{
 entry:
-  %pf = call ptr @_pf_get()
-  %pv = load atomic i32, ptr %pf monotonic, align 4
-  %perr = icmp ne i32 %pv, 0
-  br i1 %perr, label %zero, label %lead
+  br label %lead
 lead:
   %i = phi i64 [ 0, %entry ], [ %i1, %lead_ws ]
   %lin = icmp slt i64 %i, %len
@@ -509,8 +501,6 @@ ret_pos:
   br i1 %po, label %slow, label %ret_pos2
 ret_pos2:
   ret i64 %pos
-zero:
-  ret i64 0
 slow:
   %rt = load ptr, ptr @RT
   %fa = getelementptr inbounds {table_ty}, ptr %rt, i32 0, i32 {idx}

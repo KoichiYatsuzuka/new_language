@@ -7,8 +7,9 @@
 // - [`GenCtx::inert_num_body`] と `GenCtx::emit_num_for_view_at`（`num.rs`）: 本体が何も動かさない `for e in x.f` は、スロットの数の
 //   リストを写さずに直接回る（3-3 の ⅱ。読む関数は `@_ar_list_view_num`）
 //
-// ⚠ 書いてよいのは、管理用の 8 バイトに借用のフラグも共有中のフラグも無く（`list_block::BUSY_MIN` 未満）、タグが値の種類と同じで、このスレッドに
-//   エラーが積まれていないときだけ（コールバック `ar_list_push_num_at` が積まれたエラーで何もしないのと同じにする）。
+// ⚠ 書いてよいのは、管理用の 8 バイトに借用のフラグも共有中のフラグも無く（`list_block::BUSY_MIN` 未満）、タグが値の種類と同じときだけ。
+//   エラーが積まれていないことは確かめない: 生成コードはエラーを積んだ呼び出しの直後に抜ける（`GenCtx::check_cb_error`・4-3 の ⅰ。以前は
+//   続きを走っていたので、どの関数もエラーのフラグのポインタ `pf` を受け取って見ていた）。
 
 use crate::ast::{BinOp, Expr, Stmt, UnaryOp};
 
@@ -16,9 +17,9 @@ use super::{GenCtx, Ty, CB_LIST_PUSH_NUM_AT};
 
 /// 生成コードが `list` の中身を読み書きする関数（`fn_defs` が使うものだけ）。
 ///
-/// - `@_ar_list_push_num(ptr slot, i64 bits, i64 tag, ptr pf) -> i1`: スロットのポインタ `slot`（空なら偽）の `list` がタグ `tag` の数の配列で、
-///   書けて（借用・共有中のフラグが無い）、容量の内で、エラーのフラグ `pf` が立っていなければ、`bits` を末尾に書いて真。ほかは何もせず偽
-/// - `@_ar_list_view_num(ptr slot, i64 tag, ptr out, ptr pf) -> i1`: 同じ確かめ（容量は見ない）が通れば、領域のポインタを `out[0]`・長さを
+/// - `@_ar_list_push_num(ptr slot, i64 bits, i64 tag) -> i1`: スロットのポインタ `slot`（空なら偽）の `list` がタグ `tag` の数の配列で、
+///   書けて（借用・共有中のフラグが無い）、容量の内なら、`bits` を末尾に書いて真。ほかは何もせず偽
+/// - `@_ar_list_view_num(ptr slot, i64 tag, ptr out) -> i1`: 同じ確かめ（容量は見ない）が通れば、領域のポインタを `out[0]`・長さを
 ///   `out[1]` へ書いて真（`CB_ITER_BEGIN_NUM_AT` の `out` と同じ形）。ほかは何も書かずに偽
 ///
 /// 例: `module.push_str(&coll_helpers(&ctx.fn_defs));`
@@ -27,7 +28,7 @@ pub(super) fn coll_helpers(fn_defs: &str) -> String {
     let mut out = String::new();
     if fn_defs.contains("@_ar_list_push_num(") {
         out.push_str(&format!(
-            "\ndefine internal i1 @_ar_list_push_num(ptr %slot, i64 %bits, i64 %tag, ptr %pf) alwaysinline {{
+            "\ndefine internal i1 @_ar_list_push_num(ptr %slot, i64 %bits, i64 %tag) alwaysinline {{
 entry:
   %nul = icmp eq ptr %slot, null
   br i1 %nul, label %no, label %blk
@@ -47,10 +48,7 @@ room:
   %cp = getelementptr inbounds i8, ptr %b, i64 {CAP}
   %cap = load i64, ptr %cp, align 8
   %full = icmp uge i64 %len, %cap
-  %pv = load atomic i32, ptr %pf monotonic, align 4
-  %pend = icmp ne i32 %pv, 0
-  %stop = or i1 %full, %pend
-  br i1 %stop, label %no, label %put
+  br i1 %full, label %no, label %put
 put:
   %dp = getelementptr inbounds i8, ptr %b, i64 {PTR}
   %data = load ptr, ptr %dp, align 8
@@ -68,7 +66,7 @@ no:
     if fn_defs.contains("@_ar_list_view_num(") {
         out.push_str(&format!(
             "
-define internal i1 @_ar_list_view_num(ptr %slot, i64 %tag, ptr %out, ptr %pf) alwaysinline {{
+define internal i1 @_ar_list_view_num(ptr %slot, i64 %tag, ptr %out) alwaysinline {{
 entry:
   %nul = icmp eq ptr %slot, null
   br i1 %nul, label %no, label %blk
@@ -80,10 +78,7 @@ blk:
   %tp = getelementptr inbounds i8, ptr %b, i64 {TAG}
   %t = load i64, ptr %tp, align 8
   %other = icmp ne i64 %t, %tag
-  %pv = load atomic i32, ptr %pf monotonic, align 4
-  %pend = icmp ne i32 %pv, 0
-  %bad0 = or i1 %busy, %other
-  %bad = or i1 %bad0, %pend
+  %bad = or i1 %busy, %other
   br i1 %bad, label %no, label %view
 view:
   %dp = getelementptr inbounds i8, ptr %b, i64 {PTR}
@@ -130,9 +125,9 @@ no:
             continue;
         }
         let (params, body) = if write {
-            ("ptr %slot, i64 %idx, i64 %bits, i64 %tag, ptr %pf", "  store i64 %bits, ptr %ep, align 8")
+            ("ptr %slot, i64 %idx, i64 %bits, i64 %tag", "  store i64 %bits, ptr %ep, align 8")
         } else {
-            ("ptr %slot, i64 %idx, i64 %tag, ptr %out, ptr %pf", "  %v = load i64, ptr %ep, align 8
+            ("ptr %slot, i64 %idx, i64 %tag, ptr %out", "  %v = load i64, ptr %ep, align 8
   store i64 %v, ptr %out, align 8")
         };
         out.push_str(&format!(
@@ -149,10 +144,7 @@ blk:
   %tp = getelementptr inbounds i8, ptr %b, i64 {TAG}
   %t = load i64, ptr %tp, align 8
   %other = icmp ne i64 %t, %tag
-  %pv = load atomic i32, ptr %pf monotonic, align 4
-  %pend = icmp ne i32 %pv, 0
-  %bad0 = or i1 %busy, %other
-  %bad = or i1 %bad0, %pend
+  %bad = or i1 %busy, %other
   br i1 %bad, label %no, label %range
 range:
   %lp = getelementptr inbounds i8, ptr %b, i64 {LEN}
@@ -363,12 +355,12 @@ no:
             ));
         }
         // 作りたてのインスタンスの持っているポインタ `e` を末尾に書く（3-11 の ⅵ）: `list` が書ける状態（借用・共有中のフラグが無い）で、タグがポインタの
-        // 並びで、エラーが積まれておらず、並びを `for` の入口と共有しておらず（共有の数が 1・`ObjRun::unique` と同じ読み）、容量の内なら、
+        // 並びで、並びを `for` の入口と共有しておらず（共有の数が 1・`ObjRun::unique` と同じ読み）、容量の内なら、
         // 書いて長さを 1 つ足して真（参照は並びへ移る）。ほかは何もせず偽（呼ぶ側が field 146 で入れる）
         if fn_defs.contains("@_ar_list_push_obj(") {
             out.push_str(&format!(
                 "
-define internal i1 @_ar_list_push_obj(ptr %slot, ptr %e, ptr %pf) alwaysinline {{
+define internal i1 @_ar_list_push_obj(ptr %slot, ptr %e) alwaysinline {{
 entry:
   %nul = icmp eq ptr %slot, null
   br i1 %nul, label %no, label %blk
@@ -380,10 +372,7 @@ blk:
   %tp = getelementptr inbounds i8, ptr %b, i64 {TAG}
   %t = load i64, ptr %tp, align 8
   %other = icmp ne i64 %t, {LIST_TAG_OBJ}
-  %pv = load atomic i32, ptr %pf monotonic, align 4
-  %pend = icmp ne i32 %pv, 0
-  %bad0 = or i1 %busy, %other
-  %bad = or i1 %bad0, %pend
+  %bad = or i1 %busy, %other
   br i1 %bad, label %no, label %run
 run:
   %bfp = getelementptr inbounds i8, ptr %b, i64 {OBJ_BUF}
@@ -412,12 +401,12 @@ no:
 "
             ));
         }
-        // 要素のブロック: `list` が書ける状態（借用・共有中のフラグが無い）で、エラーが積まれておらず、添字が範囲の内（負なら長さを足す）で、要素の
+        // 要素のブロック: `list` が書ける状態（借用・共有中のフラグが無い）で、添字が範囲の内（負なら長さを足す）で、要素の
         // バイト 8〜15（クラスの型記述子）が照合のセル `cell` と同じで、要素を書くために借りている者がいない（バイト 0〜7 が負でない）ときだけブロックのポインタ。ほかは空
         if fn_defs.contains("@_ar_list_get_obj(") {
             out.push_str(&format!(
                 "
-define internal ptr @_ar_list_get_obj(ptr %slot, i64 %idx, ptr %cell, ptr %pf) alwaysinline {{
+define internal ptr @_ar_list_get_obj(ptr %slot, i64 %idx, ptr %cell) alwaysinline {{
 entry:
   %nul = icmp eq ptr %slot, null
   br i1 %nul, label %no, label %blk
@@ -429,10 +418,7 @@ blk:
   %tp = getelementptr inbounds i8, ptr %b, i64 {TAG}
   %t = load i64, ptr %tp, align 8
   %other = icmp ne i64 %t, {LIST_TAG_OBJ}
-  %pv = load atomic i32, ptr %pf monotonic, align 4
-  %pend = icmp ne i32 %pv, 0
-  %bad0 = or i1 %busy, %other
-  %bad = or i1 %bad0, %pend
+  %bad = or i1 %busy, %other
   br i1 %bad, label %no, label %range
 range:
   %bfp = getelementptr inbounds i8, ptr %b, i64 {OBJ_BUF}
@@ -535,9 +521,8 @@ impl GenCtx<'_> {
     pub(super) fn emit_inline_list_push_num(&mut self, slot: &str, list_h: &str, bits: &str, float_kind: bool) {
         use crate::interpreter::value::{LIST_TAG_F64, LIST_TAG_I64};
         let tag = if float_kind { LIST_TAG_F64 } else { LIST_TAG_I64 };
-        let pf = self.pending_flag_ptr();
         let ok = self.fresh_reg();
-        self.ec(&format!("{ok} = call i1 @_ar_list_push_num(ptr {slot}, i64 {bits}, i64 {tag}, ptr {pf})"));
+        self.ec(&format!("{ok} = call i1 @_ar_list_push_num(ptr {slot}, i64 {bits}, i64 {tag})"));
         let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(&ok, &b_done, &b_slow);
         self.start_block(&b_slow);

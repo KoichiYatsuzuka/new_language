@@ -2937,3 +2937,50 @@ fn push_text_agrees_with_the_method_call() {
     assert!(!format!("{:?}", clone_value_at(fast)).contains("late"));
     with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
 }
+
+/// エラーを積みうるコールバックの、失敗を戻り値で伝える約束（`status.rs`）が、生成コードの見方（`cb_fail`）と 1 つ残らず合う
+/// （object_memory_plan.md 4-3 の ⅰ）。どちらかだけに足すと、生成コードはエラーの後を走るか、正しい値を失敗と読む。
+#[test]
+fn status_kinds_agree_with_codegen() {
+    let runtime: std::collections::BTreeMap<String, String> = super::status::STATUS_KINDS
+        .iter()
+        .map(|(name, kind)| {
+            let seen_by_codegen = match *kind {
+                "unit" | "flag" => "Flag",
+                "handle" => "Handle",
+                "iter" => "Iter",
+                "num" => "Num",
+                "float" => "Float",
+                "addr" => "Addr",
+                other => unreachable!("unknown kind {other}"),
+            };
+            (name.to_string(), seen_by_codegen.to_string())
+        })
+        .collect();
+    let codegen: std::collections::BTreeMap<String, String> = crate::partial_compiler::llvm_codegen::cb_failure_kinds().into_iter().collect();
+    assert_eq!(runtime, codegen);
+}
+
+/// 失敗した入口は、本体がどの経路でエラーを積んでも失敗の値を返し、エラーが無ければ本体の値をそのまま返す（object_memory_plan.md 4-3 の ⅰ）。
+#[test]
+fn status_entries_return_the_failure_value() {
+    use super::*;
+    let clear = || with_state(|s| s.borrow_mut().error.take());
+    clear();
+    let text = b"12x";
+    assert_eq!(status::int_of_text(text.as_ptr(), 2), 12);
+    assert_eq!(status::int_of_text(text.as_ptr(), 3), TL_EXCEPTION);
+    assert!(clear().is_some());
+    let negative = b"-2";
+    // 正しい値の -2 は失敗の値と同じなので、生成コードは `exc_pending` で確かめる
+    assert_eq!((status::int_of_text(negative.as_ptr(), 2), ar_exc_pending()), (-2, 0));
+    // 値を返さない本体: 成功は 0・失敗は -1
+    let mut slot = std::mem::MaybeUninit::<Option<crate::shared_text::SharedText>>::new(None);
+    let slot_ptr = slot.as_mut_ptr().cast::<u8>();
+    assert_eq!(status::str_borrow(slot_ptr, ar_make_str(text.as_ptr(), 3)), 0);
+    assert!(clear().is_none());
+    assert_eq!(status::str_borrow(slot_ptr, ar_make_int(1000)), -1);
+    assert!(clear().is_some());
+    // SAFETY: 領域は初めの値か `str_borrow` が書いた値を持つ
+    drop(unsafe { slot.assume_init() });
+}

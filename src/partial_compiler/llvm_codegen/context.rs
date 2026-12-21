@@ -28,7 +28,6 @@ impl<'a> GenCtx<'a> {
             try_stack:       Vec::new(),
             loop_try_depth:  Vec::new(),
             cur_blk:         "entry".to_string(),
-            pf_used:         false,
             err_exits:       Vec::new(),
             escape_sites:    0,
             iter_scopes:     Vec::new(),
@@ -53,12 +52,6 @@ impl<'a> GenCtx<'a> {
             fn_returns_fresh: HashSet::new(),
             ret_counts:      (0, 0),
             plain_seqs:      HashSet::new(),
-            cb_sites:        0,
-            loop_cb_from:    None,
-            cb_fns:          HashSet::new(),
-            fn_has_cb:       HashSet::new(),
-            rec_fns:         HashSet::new(),
-            fn_calls:        HashMap::new(),
             cur_fn:          String::new(),
             cur_src_fn:      String::new(),
             cur_stmt_span:   None,
@@ -147,7 +140,6 @@ impl<'a> GenCtx<'a> {
             declared_log:          Vec::new(),
             sound_locals:          HashMap::new(),
             flat_list_params:      HashMap::new(),
-            fn_param_trampolines:  HashMap::new(),
             let_fn_params:         HashSet::new(),
             fn_typed_ptr_cache:    HashMap::new(),
             typed_mode:            false,
@@ -871,28 +863,7 @@ impl<'a> GenCtx<'a> {
         if self.direct_class_desc(&class).is_none() {
             return;
         }
-        // エラーが積まれていれば空を入れる（領域は「エラーが積まれている間は空」・`finish_block_cache`）
-        let pf = self.pending_flag_ptr();
-        let k = self.fresh_reg();
-        self.ec(&format!("{k} = load atomic i32, ptr {pf} monotonic, align 4"));
-        let ok = self.fresh_reg();
-        self.ec(&format!("{ok} = icmp eq i32 {k}, 0"));
-        let p = self.fresh_reg();
-        self.ec(&format!("{p} = select i1 {ok}, ptr {blk}, ptr null"));
-        self.seed_block_cache(al, &class, &p);
-    }
-
-    /// ブロックのポインタ `p` を、このスレッドにエラーが積まれていれば空にしたポインタ（`select`）。先に取ったブロックを、エラーを積みうるコードの後で使うときに
-    /// 通す（取り直す `CB_INST_BLOCK` がエラーの後は空を返すのと同じにする・3-24 の ⅵ）。
-    pub(super) fn null_if_pending(&mut self, p: &str) -> String {
-        let pf = self.pending_flag_ptr();
-        let k = self.fresh_reg();
-        self.ec(&format!("{k} = load atomic i32, ptr {pf} monotonic, align 4"));
-        let ok = self.fresh_reg();
-        self.ec(&format!("{ok} = icmp eq i32 {k}, 0"));
-        let r = self.fresh_reg();
-        self.ec(&format!("{r} = select i1 {ok}, ptr {p}, ptr null"));
-        r
+        self.seed_block_cache(al, &class, &blk);
     }
 
     /// 変数の領域 `al` へ書いたハンドル `h` のオブジェクトのブロックのポインタ `p`（空でありうる・クラスは確かめていない）を、クラス `class` のブロックとして
@@ -931,14 +902,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bdone);
         let blk = self.fresh_reg();
         self.ec(&format!("{blk} = phi ptr [ null, %{bentry} ], [ {p}, %{bok} ], [ {q}, %{bslow_end} ]"));
-        let pf = self.pending_flag_ptr();
-        let k = self.fresh_reg();
-        self.ec(&format!("{k} = load atomic i32, ptr {pf} monotonic, align 4"));
-        let ok = self.fresh_reg();
-        self.ec(&format!("{ok} = icmp eq i32 {k}, 0"));
-        let s = self.fresh_reg();
-        self.ec(&format!("{s} = select i1 {ok}, ptr {blk}, ptr null"));
-        self.seed_block_cache(al, class, &s);
+        self.seed_block_cache(al, class, &blk);
     }
 
     /// Look up the native type of a field access on a known class instance.
@@ -1186,8 +1150,8 @@ impl<'a> GenCtx<'a> {
     /// （後の `print` もレシーバへの書き込みも走る）、呼ぶ側が普通に戻ると、戻り値のフラグ `-2` を持たない限り例外が消えていた。
     /// ⚠ 4-1 の ⅰ より前は、状態の代わりにスレッドの「エラーが積まれている」フラグを読み、あふれでだけエラーになる関数は戻り値がフラグ
     ///   （`-2` / `0.0`）のときだけ読んでいた。
-    /// `try` の中でコールバックがエラーを積みうる関数（`cb_fns`）を呼んだときは、今までどおりフラグを読む（コールバックが積んだエラーは状態に出ない・
-    /// known_bugs.md #38。フラグは `raise` でも立つので、状態は見なくてよい）。
+    /// コールバックが積んだエラーでも呼ばれた側はすぐ戻る（[`Self::check_cb_error`]）ので、状態だけを見ればよい（4-3 の ⅰ より前は、`try` の中で
+    /// コールバックを持つ関数を呼んだ後だけ、状態に出ないエラーのためにフラグを読んでいた）。
     /// ⚠ アリーナの巻き戻し（`rewind_after_call`）の**後**に置く。巻き戻しの経路は `phi` で合流するので、その前で区切ると
     ///   `phi` の入り口の区画の名前がずれる。
     /// typed 変種（zero-TLS）は `_impl` を呼ばず、`_typed` どうしの呼び出しが例外を `ErrSlot` の status で伝える
@@ -1195,23 +1159,9 @@ impl<'a> GenCtx<'a> {
     /// `blk_fail_key`）の後にだけ出し、状態 1 を返して戻る（object_memory_plan.md 3-1 の ⅵ の ④ の ②。ほかの直接の呼び出しは
     /// `calls_only_intrinsics` がその変種を捨てる）。
     pub(super) fn check_exc_after_call(&mut self, sym: &str, status: &str) {
-        // 直接の呼び出しの記録（#53）
-        if !self.typed_mode {
-            self.fn_calls.entry(self.cur_fn.clone()).or_default().insert(sym.to_string());
-            if self.cb_fns.contains(sym) {
-                self.cb_sites += 1;
-            }
-        }
         let raises = self.failing_fns.contains(sym);
         let overflows = self.overflow_fns.contains(sym);
-        // `try` の中では、コールバックがエラーを積みうる関数も確かめる（2-23）
-        let cb_in_try = self.cb_fns.contains(sym) && self.in_try_body();
-        if self.typed_mode || self.terminated || !(raises || overflows || cb_in_try) {
-            return;
-        }
-        if cb_in_try {
-            self.note_fail_site();
-            self.emit_pending_now(true);
+        if self.typed_mode || self.terminated || !(raises || overflows) {
             return;
         }
         let bad = self.fresh_reg();
@@ -1230,106 +1180,52 @@ impl<'a> GenCtx<'a> {
         self.start_block(&cont);
     }
 
-    /// エラー・例外が積まれていたらすぐ戻る確かめを、`ctr`（`i32` の領域）で数えて [`PENDING_CHECK_EVERY`] 回に 1 回だけ行う
-    /// （known_bugs.md #53）。コールバックが積んだエラーの後も生成コードは続きを走る（#38）ので、エラーの後の値（0・`None`）で
-    /// 終わらなくなるループと再帰を、ここで止める。
-    pub(super) fn emit_pending_check(&mut self, load: &str, store: &str, ctr: &str) {
-        let (n, n1, m, due) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
-        self.ec(&format!("{n} = load {load}, ptr {ctr}{}", if load.contains("atomic") { " monotonic, align 4" } else { "" }));
-        self.ec(&format!("{n1} = add i32 {n}, 1"));
-        self.ec(&format!("store {store} {n1}, ptr {ctr}{}", if store.contains("atomic") { " monotonic, align 4" } else { "" }));
-        self.ec(&format!("{m} = and i32 {n1}, {}", PENDING_CHECK_EVERY - 1));
-        self.ec(&format!("{due} = icmp eq i32 {m}, 0"));
-        let (check, exc, cont) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        self.br_cond(&due, &check, &cont);
-        self.start_block(&check);
-        let is_set = self.load_pending();
-        self.br_cond(&is_set, &exc, &cont);
-        self.start_block(&exc);
-        self.emit_exception_return();
-        self.start_block(&cont);
-    }
-
-    /// `try` の中で、エラーを積みうるコールバックの直後に確かめ、積まれていれば `except` / `finally` へ飛ぶ（speed_plan.md 2-23）。
-    /// エラーを積んだ後に続きを走らせない（#38 の「続きを走る」は `try` の外だけ）。必ず送出するものは、呼ぶ側がすぐ飛ぶ。
-    pub(super) fn check_in_try(&mut self, field: usize) {
-        if self.typed_mode
-            || self.blk_mode
-            || self.terminated
-            || !cb_can_fail(field)
-            || matches!(field, CB_RAISE_VALUE | CB_RAISE_AT | CB_RERAISE | CB_ZERO_DIV | CB_TYPED_ERROR)
-            || !self.in_try_body()
-        {
+    /// エラーを積みうるコールバックの直後に、戻り値 `r` で失敗を確かめ、失敗なら続きを走らせずに抜ける（`try` の中ならその `except` /
+    /// `finally` へ、外なら関数から戻る・object_memory_plan.md 4-3 の ⅰ）。失敗の値は [`cb_fail`]。必ず送出するものは、呼ぶ側がすぐ飛ぶ。
+    /// ⚠ 以前は `try` の中でだけスレッドのフラグを読んで確かめ、外では続きを走っていた（known_bugs.md #38 の 2026-11-24 の決定・エラーの後の
+    ///   レシーバへの書き込みや `print` が走った）。続きを走ると 0・`None` の値で終わらないループと再帰がありえたので、256 回に 1 回の確かめを
+    ///   足していた（#53）。
+    ///
+    /// ⚠ ほかのファイルが「エラーが積まれていれば空」と書いている領域・ポインタの空の確かめは、エラーの後に通ることはもう無い（値を移した後の
+    ///   空の領域・確保できなかったときのために残してある）。
+    ///
+    /// 例: `%h = call i64 ..`（`CB_BINOP`）の後に `icmp eq i64 %h, -2` と、抜ける経路
+    pub(super) fn check_cb_error(&mut self, field: usize, r: &str) {
+        if self.typed_mode || self.blk_mode || self.terminated {
             return;
         }
-        self.emit_pending_now(false);
-    }
-
-    /// エラーが積まれているか（`i1`）。フラグのポインタ（[`Self::pending_flag_ptr`]）から読む。
-    /// ⚠ 以前は `try` を持たない関数は聞いていた（`CB_EXC_PENDING`・約 2 ns）。
-    fn load_pending(&mut self) -> String {
-        let p = self.pending_flag_ptr();
-        let n = self.fresh_reg();
-        self.ec(&format!("{n} = load atomic i32, ptr {p} monotonic, align 4"));
-        let is_set = self.fresh_reg();
-        self.ec(&format!("{is_set} = icmp ne i32 {n}, 0"));
-        is_set
-    }
-
-    /// このスレッドの「エラーが積まれている」フラグ（`exc_pending` と同じ 0 / 1）のポインタのレジスタ（`%_pfv`）。本体の先頭で 1 度だけ
-    /// `@_pf_get`（DLL のスレッドごとの大域に覚えたポインタ・無ければ `CB_PENDING_FLAG` で聞く）を呼んで置く（[`Self::emit_pf_prelude`]）。
-    /// ⚠ 入口の確保（`ea`）の間には置かない: `@_pf_get` を展開すると区画が割れ、後ろの `alloca` が入口の区画から外れて
-    ///   レジスタにならない。typed の変種はコールバックも TLS も使わないので、使えば typed の変種を捨てる。
-    pub(super) fn pending_flag_ptr(&mut self) -> &'static str {
-        if self.typed_mode {
-            self.typed_failed = true;
-        }
-        self.pf_used = true;
-        "%_pfv"
-    }
-
-    /// `try` を出すときのフラグのポインタの準備（[`Self::pending_flag_ptr`] を使う）。
-    pub(super) fn ensure_pend_flag(&mut self) {
-        self.pending_flag_ptr();
-    }
-
-    /// 本体（`code_buf`）がフラグのポインタ（`%_pfv`）を使うなら、先頭に取る命令を置く。本体は入口の区画の確保の直後から始まるので、
-    /// どの使い方にも先立つ。
-    pub(super) fn emit_pf_prelude(&mut self) {
-        if std::mem::take(&mut self.pf_used) {
-            self.code_buf.insert_str(0, "  %_pfv = call ptr @_pf_get()\n");
-        }
-    }
-
-    /// エラーが積まれていたら、すぐ抜ける（`try` の中ならその `except` / `finally` へ、外なら関数から戻る）。
-    /// `at_call` は呼んだ関数の失敗か（エラースタックへ足す枠の位置・[`Self::emit_exception_return_at_call`]）。
-    pub(super) fn emit_pending_now(&mut self, at_call: bool) {
-        let is_set = self.load_pending();
+        let (cond, certain) = match cb_fail(field) {
+            CbFail::Never | CbFail::Always => return,
+            CbFail::Flag => (format!("icmp slt i32 {r}, 0"), true),
+            CbFail::Handle => (format!("icmp eq i64 {r}, {TL_EXCEPTION}"), true),
+            CbFail::Iter => (format!("icmp eq i64 {r}, 0"), true),
+            CbFail::Num => (format!("icmp eq i64 {r}, {TL_EXCEPTION}"), false),
+            CbFail::Float => (format!("fcmp oeq double {r}, -1.0"), false),
+            CbFail::Addr => (format!("icmp eq ptr {r}, null"), false),
+        };
+        self.note_fail_site();
+        let failed = self.fresh_reg();
+        self.ec(&format!("{failed} = {cond}"));
         let (exc, cont) = (self.fresh_blk(), self.fresh_blk());
-        self.br_cond(&is_set, &exc, &cont);
+        if certain {
+            self.br_cond(&failed, &exc, &cont);
+        } else {
+            // 正しい値と重なる値: スレッドにエラーが積まれているかを聞く（めったに通らない経路）
+            let ask = self.fresh_blk();
+            self.br_cond(&failed, &ask, &cont);
+            self.start_block(&ask);
+            let n = self.call_cb(CB_EXC_PENDING, &[]);
+            let is_set = self.fresh_reg();
+            self.ec(&format!("{is_set} = icmp ne i32 {n}, 0"));
+            self.br_cond(&is_set, &exc, &cont);
+        }
         self.start_block(&exc);
-        if at_call {
+        if cb_is_call(field) {
             self.emit_exception_return_at_call();
         } else {
             self.emit_exception_return();
         }
         self.start_block(&cont);
-    }
-
-    /// ループの反復の終わりの確かめ（#53）。
-    pub(super) fn emit_loop_pending_check(&mut self) {
-        let ctr = format!("%_chk{}", self.reg);
-        self.reg += 1;
-        self.ea(&format!("{ctr} = alloca i32, align 4"));
-        self.ea(&format!("store i32 0, ptr {ctr}"));
-        self.emit_pending_check("i32", "i32", &ctr);
-    }
-
-    /// 自分に戻りうる関数の入口の確かめ（#53）。数えるのはモジュールに 1 つの大域（スレッドをまたいでも、ずれるだけ）。
-    pub(super) fn emit_recursion_check(&mut self) {
-        if self.rec_fns.contains(&self.cur_fn) {
-            self.emit_pending_check("atomic i32", "atomic i32", "@_rec_chk");
-        }
     }
 
     // ── Typed ABI helpers ─────────────────────────────────────────────────────
@@ -1917,8 +1813,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// レシーバのブロックを受け取るメソッド（`_pre` の `ptr %_bps`・object_memory_plan.md 3-1 の ⅱ）の入口で、`self`（ハンドル `h`）のブロックを
-    /// 得る: 呼ぶ側が渡したブロックが空でなく、このスレッドにエラーが積まれていなければそれを使い、ほかは [`Self::emit_inst_block_once`] で取る
-    /// （エラーが積まれていれば空が返り、従来の経路へ回る・known_bugs.md #26）。呼ぶ側が渡すのは、表で確かめたレシーバそのもののブロックだけ。
+    /// 得る: 呼ぶ側が渡したブロックが空でなければそれを使い、ほかは [`Self::emit_inst_block_once`] で取る。呼ぶ側が渡すのは、表で確かめた
+    /// レシーバそのもののブロックだけ。
     pub(super) fn emit_passed_self_block(&mut self, class: &str, h: &str) -> Option<String> {
         self.emit_passed_block(class, h, "%_bps")
     }
@@ -1929,17 +1825,10 @@ impl<'a> GenCtx<'a> {
         if self.terminated || !self.block_readable_class(class) {
             return None;
         }
-        let pf = self.pending_flag_ptr();
         let nonnull = self.fresh_reg();
         self.ec(&format!("{nonnull} = icmp ne ptr {pin}, null"));
-        let flag = self.fresh_reg();
-        self.ec(&format!("{flag} = load atomic i32, ptr {pf} monotonic, align 4"));
-        let clear = self.fresh_reg();
-        self.ec(&format!("{clear} = icmp eq i32 {flag}, 0"));
-        let usable = self.fresh_reg();
-        self.ec(&format!("{usable} = and i1 {nonnull}, {clear}"));
         let (b_have, b_fetch, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        self.br_cond(&usable, &b_have, &b_fetch);
+        self.br_cond(&nonnull, &b_have, &b_fetch);
         self.start_block(&b_have);
         self.br(&b_join);
         self.start_block(&b_fetch);
@@ -2417,13 +2306,9 @@ impl<'a> GenCtx<'a> {
         Some(self.load_or_fetch_var_block(&ip, &args))
     }
 
-    /// 変数の値のブロックの領域 `ip`（`%_ip_x`）から読む。空なら `CB_INST_BLOCK` で取り直す（エラーが積まれていれば空が返り、呼ぶ側は
-    /// 従来の経路へ回る・known_bugs.md #26）。領域は呼び出しの後も捨てないが、エラーが積まれている間は空になっている
-    /// （エラーを積みうる呼び出しの直後と、ループ変数のブロックで始める所でフラグを見る・[`Self::finish_block_cache`]・object_memory_plan.md
-    /// 3-1 の ⅵ の ②）ので、ここではフラグを見ない。
+    /// 変数の値のブロックの領域 `ip`（`%_ip_x`）から読む。空なら `CB_INST_BLOCK` で取り直す（クラスが表と違えば空が返り、呼ぶ側は従来の経路へ
+    /// 回る）。領域は呼び出しの後も捨てない（[`Self::finish_block_cache`]・object_memory_plan.md 3-1 の ⅱ）。
     fn load_or_fetch_var_block(&mut self, ip: &str, args: &[String]) -> String {
-        // フラグは `finish_block_cache` が使う（typed の変種を捨てる判定も今までどおり）
-        self.pending_flag_ptr();
         let p0 = self.fresh_reg();
         self.ec(&format!("{p0} = load ptr, ptr {ip}"));
         let empty = self.fresh_reg();
@@ -2493,11 +2378,9 @@ impl<'a> GenCtx<'a> {
     /// （領域のポインタを外へ渡す所は今は無いが、できたときに古いポインタを読まないように）。
     ///
     /// **ポインタを取るコールバック（`CB_INST_BLOCK` / `CB_ATTR_BLOCK`）と LLVM の組み込み以外の `call` の直後でも、覚えた
-    /// ポインタを全部捨てる**（known_bugs.md #26）。覚えたポインタを使い回してよいのは、取ってからほかのコールバックを 1 つも
-    /// 呼んでいない間だけ: ほかのコールバック（と直接呼び出し）はエラーを積みうる。ポインタを取るコールバックは先に積まれた
-    /// エラーがあれば空を返し、生成コードを従来の経路（エラーがあれば何もしない）へ回すが、覚えたポインタを使うと、その守りを
-    /// 通らずに書いてしまう。⚠ 以前は変数へ書いたときだけ捨てていたので、`self.y = self.x + s`（`self.x` がまだ書かれて
-    /// いない）が `self.x` の読み出しのエラーを積んだ後で `self.y` を書いた（VM は書く前に例外を投げる）。
+    /// 子のポインタを全部捨てる**: ほかのコールバック（と直接呼び出し）は親のフィールドを差し替えうる。
+    /// ⚠ 呼び出しがエラーを積んだときは、その直後に抜ける（[`Self::check_cb_error`]・object_memory_plan.md 4-3 の ⅰ）ので、覚えたポインタを使って
+    ///   エラーの後に書くことは無い（known_bugs.md #26。以前は続きを走っていたので、呼び出しのたびにフラグを読んで領域を空にしていた）。
     /// どのコールバックかは文面から引く（`getelementptr inbounds %ArCallbacks, .., i32 N` → `load` → `call`・
     /// [`cb_field_of_call`]）。引けない呼び出し（関数の値・トランポリン・直接呼び出し）は捨てる側に倒す。
     ///
@@ -2515,7 +2398,6 @@ impl<'a> GenCtx<'a> {
             if self.code_buf.contains(&for_mark) {
                 self.code_buf = self.code_buf.lines().filter(|l| !l.starts_with(&for_mark)).map(|l| format!("{l}\n")).collect();
             }
-            self.emit_pf_prelude();
             return;
         }
         // ループ変数のブロックの領域（3-1 の ⅱ の ⑤・`FOR_BLOCK_MARK` を替える先）
@@ -2523,32 +2405,21 @@ impl<'a> GenCtx<'a> {
         // (変数の領域, ポインタの領域, 呼び出しの後で捨てるか)。入れ子のレシーバは親の変数の領域で並べる。差し込む順を決めるために
         // 並べ替える（表から取り出す順は実行ごとに変わり、生成 IR が毎回違ってしまう）。
         // 変数の値のブロック（`%_ip_x`）は呼び出しの後も捨てない（object_memory_plan.md 3-1 の ⅱ）: ブロックは変数のスロット（アリーナ）が生かしていて、
-        // 変数へ書くまで同じインスタンスを指す。呼び出しの後で捨てていた理由（known_bugs.md #26: エラーを積んだコールバックの後にポインタへ
-        // 書いた）は、エラーを積みうる呼び出しの直後にフラグを見て、積まれていれば空にすることで守る（3-1 の ⅵ の ②。以前は使うたびに
-        // フラグを見ていた）。⇒ 「エラーが積まれている間、領域は空」: フラグが立つのは呼び出しの中だけで、領域にブロックを入れる所（入口・
-        // `CB_INST_BLOCK` の結果・ループ変数のブロック）は、積まれていれば空を入れる。子のブロック（`%_apN`）と値のポインタ（`fp_vars`）は、
-        // 呼び出しが親のフィールドを差し替えうるので今までどおり捨てる。
+        // 変数へ書くまで同じインスタンスを指す。子のブロック（`%_apN`）と値のポインタ（`fp_vars`）は、呼び出しが親のフィールドを差し替えうるので捨てる。
         let mut vars: Vec<(String, String, bool)> = self.ip_vars.drain().map(|(al, (ip, _))| (al, ip, false)).collect();
         vars.extend(self.ap_vars.drain().map(|((al, _), (ap, _))| (al, ap, true)));
         vars.extend(self.fp_vars.drain().map(|((al, _, _), fp)| (al, fp, true)));
         vars.sort();
         let mut out = String::with_capacity(self.code_buf.len() + 64);
         let mut cb_regs: HashMap<String, usize> = HashMap::new();
-        // 差し込む命令のレジスタの番号（本体の `%_rN` と別の名前）
-        let mut pend_n = 0usize;
-        let pf = if vars.iter().any(|(_, _, after_calls)| !after_calls) { Some(self.pending_flag_ptr()) } else { None };
         for line in self.code_buf.lines() {
             if let Some(rest) = line.strip_prefix(&for_mark) {
                 // `<変数の領域> <クラス> <ブロック>`: 同じクラスで覚えた領域があればブロックを入れる（変数への `store` の後に領域を空にする
-                // 命令が入った後）。エラーが積まれていれば空を入れる（前の反復の呼び出しが積んだエラー・3-1 の ⅵ の ②）。無ければ消す
+                // 命令が入った後）。無ければ消す
                 let mut parts = rest.split(' ');
-                if let (Some(al), Some(class), Some(b), Some(pf)) = (parts.next(), parts.next(), parts.next(), pf) {
+                if let (Some(al), Some(class), Some(b)) = (parts.next(), parts.next(), parts.next()) {
                     if var_slots.get(al).is_some_and(|(_, c)| c == class) {
-                        out.push_str(&format!("  %_pfk{pend_n} = load atomic i32, ptr {pf} monotonic, align 4\n"));
-                        out.push_str(&format!("  %_pfn{pend_n} = icmp ne i32 %_pfk{pend_n}, 0\n"));
-                        out.push_str(&format!("  %_pfs{pend_n} = select i1 %_pfn{pend_n}, ptr null, ptr {b}\n"));
-                        out.push_str(&format!("  store ptr %_pfs{pend_n}, ptr {}\n", var_slots[al].0));
-                        pend_n += 1;
+                        out.push_str(&format!("  store ptr {b}, ptr {}\n", var_slots[al].0));
                     }
                 }
                 continue;
@@ -2560,18 +2431,6 @@ impl<'a> GenCtx<'a> {
                 if !matches!(callee, CallKind::KeepsBlocks) {
                     for (_, ip, _) in vars.iter().filter(|(_, _, after_calls)| *after_calls) {
                         out.push_str(&format!("  store ptr null, ptr {ip}\n"));
-                    }
-                    // エラーを積みうる呼び出しの直後: 積まれていれば変数のブロックの領域を空にする（3-1 の ⅵ の ②）
-                    if let Some(pf) = pf {
-                        let n = pend_n;
-                        pend_n += 1;
-                        out.push_str(&format!("  %_pfk{n} = load atomic i32, ptr {pf} monotonic, align 4\n"));
-                        out.push_str(&format!("  %_pfn{n} = icmp ne i32 %_pfk{n}, 0\n"));
-                        for (k, (_, ip, _)) in vars.iter().filter(|(_, _, after_calls)| !after_calls).enumerate() {
-                            out.push_str(&format!("  %_pfo{n}_{k} = load ptr, ptr {ip}\n"));
-                            out.push_str(&format!("  %_pfs{n}_{k} = select i1 %_pfn{n}, ptr null, ptr %_pfo{n}_{k}\n"));
-                            out.push_str(&format!("  store ptr %_pfs{n}_{k}, ptr {ip}\n"));
-                        }
                     }
                     continue;
                 }
@@ -2593,7 +2452,6 @@ impl<'a> GenCtx<'a> {
             }
         }
         self.code_buf = out;
-        self.emit_pf_prelude();
     }
 
     /// ブロック `p`（空でない）の管理用の 8 バイト（バイト 0〜7）を見て、借用の確かめ（D-1・object_memory_plan.md 3-12）が通るかの `i1` を出す: `write` なら
@@ -3074,8 +2932,8 @@ impl<'a> GenCtx<'a> {
             format!("{ret_ty} ({param_tys})")
         };
         if ret_ty == "void" {
+            debug_assert!(matches!(cb_fail(field), CbFail::Never | CbFail::Always), "a failing callback returns its status");
             self.ec(&format!("call {fn_ty} {fn_}({args_str})"));
-            self.check_in_try(field);
             "void".to_string()
         } else {
             let r = self.fresh_reg();
@@ -3094,13 +2952,13 @@ impl<'a> GenCtx<'a> {
                 | CB_CALL_FAST_BUILTIN | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_CALL_METHOD_FAST | CB_CALL_METHOD_FAST_LIT | CB_STR_CONCAT | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ | CB_MAKE_SEQ_OF) {
                 self.fresh_regs.insert(r.clone());
             }
-            self.check_in_try(field);
+            self.check_cb_error(field, &r);
             r
         }
     }
 
     /// コールバック `field`（か、それを機械語にした内部の関数・`text_ops.rs`）を呼ぶ箇所の覚え: typed の変種・ポインタで呼ぶ変種を作れない
-    /// ことと、エラーを積みうる箇所の数（[`Self::call_cb`] が呼ぶ）。
+    /// こと（[`Self::call_cb`] が呼ぶ）。
     pub(super) fn note_cb_use(&mut self, field: usize) {
         // typed モード中はコールバック禁止 — 必要になった時点で typed 変種を破棄する。
         // （typed エントリは TLS・アリーナに一切触れないことが保証されるため）
@@ -3111,9 +2969,6 @@ impl<'a> GenCtx<'a> {
         // 呼んでよい（呼んだらすぐフラグを返して戻る・object_memory_plan.md 3-1 の ⅵ の ④ の ②）
         if self.blk_mode && !super::blk::blk_allowed_cb(field) {
             self.blk_failed = true;
-        }
-        if cb_can_fail(field) {
-            self.cb_sites += 1;
         }
     }
 
@@ -3240,8 +3095,6 @@ pub(super) fn cb_field_of_call(body: &str, regs: &mut HashMap<String, usize>) ->
         // ポインタで呼ぶ変種（7-14）: 本体は何も呼ばず、渡されたブロックの数値のフィールドだけを読み書きする（子を差し替えず、エラーも
         // 積まない・作れなかった変種は呼ぶ側ごと作り直すので、呼び出しが残るのは作れた変種だけ）。覚えたポインタはそのまま使える（7-19）
         Some(name) if name.starts_with('@') && name.ends_with("_blk") => CallKind::KeepsBlocks,
-        // エラーのフラグのポインタを取るだけ（`@_pf_get`・3-1 の ⅱ）
-        Some("@_pf_get") => CallKind::KeepsBlocks,
         // 自分で巻き戻す本体の場所の保存点を取るだけ（`@_ar_lazy_save`・3-14 の ⅱ）
         Some("@_ar_lazy_save") => CallKind::KeepsBlocks,
         // `list` の中身をコールバックなしで読み書きするインラインの関数（`coll_inline.rs`・object_memory_plan.md 3-3 / 3-11）: 数の配列の

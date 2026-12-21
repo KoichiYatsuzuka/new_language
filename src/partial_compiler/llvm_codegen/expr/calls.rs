@@ -1061,32 +1061,6 @@ impl<'a> GenCtx<'a> {
             }
         }
 
-        // Fast path: function-typed param with a cached trampoline pointer.
-        // Loads one local ptr instead of the three-instruction ArCallbacks GEP chain,
-        // letting LLVM hoist the load out of loops and keep it in a register.
-        if let Some(name) = ident_name(func) {
-            if let Some(tp_al) = self.fn_param_trampolines.get(name).cloned() {
-                let (fn_h_val, fn_h_ty) = self.gen_expr(func);
-                let fn_h = self.to_handle(&fn_h_val, fn_h_ty);
-                let handles: Vec<String> = arg_exprs.iter()
-                    .map(|(v, vt)| self.to_handle(v, *vt))
-                    .collect();
-                let tp = self.fresh_reg();
-                self.ec(&format!("{tp} = load ptr, ptr {tp_al}"));
-                return if handles.is_empty() {
-                    let r = self.fresh_reg();
-                    self.ec(&format!("{r} = call i64 (i64, ptr, i32) {tp}(i64 {fn_h}, ptr null, i32 0)"));
-                    r
-                } else {
-                    let n   = handles.len();
-                    let arr = self.spill_handle_array(&handles, "targs");
-                    let r = self.fresh_reg();
-                    self.ec(&format!("{r} = call i64 (i64, ptr, i32) {tp}(i64 {fn_h}, ptr {arr}, i32 {n})"));
-                    r
-                };
-            }
-        }
-
         // 組み込み関数（VM が `CallBuiltin` を出す名前）: グローバルから値として引かず、VM と同じ入口
         // （`ar_call_builtin` → `call_builtin_by_name_evaled`）で呼ぶ（native_object_access_plan.md 1-3）。
         // 判定は VM のコンパイラと同じ: 未解決の識別子で、ローカルに同名が無いこと（グローバルの同名は

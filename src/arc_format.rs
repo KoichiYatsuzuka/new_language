@@ -116,7 +116,9 @@ pub const VERSION_V5: u32 = 5;
 ///   レイアウトは変えないが版を上げた）
 /// - 10: 4-2 の ⅱ（typed の入口の `ErrSlot` が送出の箇所と呼んだ位置の列〔[`ERR_SLOT_SITES`] 個まで〕を持つ。古い exe は 32 バイトの `ErrSlot` を
 ///   渡すので、新しい typed 変種が後ろへ書くと壊れる）
-pub const OBJECT_LAYOUT: u32 = 10;
+/// - 11: 4-3 の ⅰ（利用者のコードを呼びうるコールバックが、失敗を戻り値で伝える・`native_api/callbacks/status.rs`。値を返さなかったものは `i32` を返す。
+///   古い `.arc` はエラーの後も続きを走り、新しい exe の戻り値〔`-2` など〕を値として読むので、断って作り直させる）
+pub const OBJECT_LAYOUT: u32 = 11;
 
 /// typed の入口の `ErrSlot`（`interpreter::native_api::ErrSlot`）が持つ箇所の数（object_memory_plan.md 4-2 の ⅱ）。超えた分は数だけ数え、
 /// トレースバックには省いた数の枠を出す。⚠ 変えたら [`OBJECT_LAYOUT`] を上げる（生成コードと exe の `ErrSlot` の大きさ）。

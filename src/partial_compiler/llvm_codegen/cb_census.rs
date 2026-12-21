@@ -54,34 +54,22 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_BINOP, "BINOP", Handle),
     (CB_UNOP, "UNOP", Handle),
     (CB_CALL_FN, "CALL_FN", Handle),
-    (CB_GET_ATTR, "GET_ATTR", Handle),
-    (CB_SET_ATTR, "SET_ATTR", Handle),
     (CB_SUBSCRIPT, "SUBSCRIPT", Handle),
-    (CB_ITER_FROM, "ITER_FROM", Handle),
-    (CB_ITER_NEXT, "ITER_NEXT", Handle),
-    (CB_IS_TYPE, "IS_TYPE", Handle),
     (CB_ARENA_SAVE, "ARENA_SAVE", Arena),
     (CB_ARENA_COMPACT, "ARENA_COMPACT", Arena),
     (CB_COMPACT_MANY, "COMPACT_MANY", Arena),
     (CB_TO_INT, "TO_INT", Handle),
     (CB_TO_FLOAT, "TO_FLOAT", Handle),
-    (CB_DEEP_COPY, "DEEP_COPY", Handle),
     (CB_LIST_APPEND, "LIST_APPEND", Handle),
-    (CB_RAISE, "RAISE", Handle),
     (CB_MAKE_CELL, "MAKE_CELL", Handle),
     (CB_GET_CELL, "GET_CELL", Handle),
     (CB_SET_CELL, "SET_CELL", Handle),
     (CB_CALL_METHOD, "CALL_METHOD", Handle),
-    (CB_GET_FLOAT_FIELD, "GET_FLOAT_FIELD", Handle),
-    (CB_GET_INT_FIELD, "GET_INT_FIELD", Handle),
     (CB_FLAT_DATA_PTR, "FLAT_DATA_PTR", Handle),
     (CB_FLAT_LEN, "FLAT_LEN", Handle),
-    (CB_FN_TRAMPOLINE, "FN_TRAMPOLINE", Handle),
     (CB_CALL_BUILTIN, "CALL_BUILTIN", Handle),
-    (CB_ASSIGN_ATTR, "ASSIGN_ATTR", Handle),
     (CB_GET_TRAIT_ATTR, "GET_TRAIT_ATTR", Handle),
     (CB_ASSIGN_TRAIT_ATTR, "ASSIGN_TRAIT_ATTR", Handle),
-    (CB_COPY_ARG, "COPY_ARG", Handle),
     (CB_CALL_METHOD_M, "CALL_METHOD_M", Handle),
     (CB_BIND_VALUE, "BIND_VALUE", Handle),
     (CB_LET_FROM_NAME, "LET_FROM_NAME", Handle),
@@ -89,8 +77,6 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_GET_FLOAT_FIELD_IC, "GET_FLOAT_FIELD_IC", Handle),
     (CB_GET_INT_FIELD_IC, "GET_INT_FIELD_IC", Handle),
     (CB_ASSIGN_ATTR_IC, "ASSIGN_ATTR_IC", Handle),
-    (CB_ENTER_METHOD_CTX, "ENTER_METHOD_CTX", Handle),
-    (CB_LEAVE_METHOD_CTX, "LEAVE_METHOD_CTX", Interp),
     (CB_METHOD_GUARD, "METHOD_GUARD", Handle),
     (CB_ASSIGN_INT_FIELD_IC, "ASSIGN_INT_FIELD_IC", Handle),
     (CB_ASSIGN_FLOAT_FIELD_IC, "ASSIGN_FLOAT_FIELD_IC", Handle),
@@ -161,7 +147,6 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_RERAISE, "RERAISE", Runtime),
     // 処理している例外の積みを戻す（3-16 の調べで Runtime から Interp に直し、3-20 の ⅶ で積みをスレッドの状態へ移して Runtime に戻した）
     (CB_END_HANDLING, "END_HANDLING", Runtime),
-    (CB_PENDING_FLAG, "PENDING_FLAG", Runtime),
     (CB_CALL_METHOD_FAST_LIT, "CALL_METHOD_FAST_LIT", Handle),
     (CB_CHECK_PY_ATTR, "CHECK_PY_ATTR", Handle),
     (CB_INT_OVERFLOW, "INT_OVERFLOW", Runtime),
@@ -172,7 +157,6 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_TEXT_ALLOC, "TEXT_ALLOC", Runtime),
     (CB_OBJ_MALLOC, "OBJ_MALLOC", Runtime),
     (CB_OBJ_FREE, "OBJ_FREE", Runtime),
-    (CB_LIST_DESC, "LIST_DESC", Runtime),
     (CB_COPY_LET_SELF, "COPY_LET_SELF", Runtime),
     (CB_LIST_PUSH_TEXT, "LIST_PUSH_TEXT", Runtime),
     (CB_LIST_LEN, "LIST_LEN", Runtime),
@@ -337,7 +321,8 @@ mod tests {
             assert_eq!(n >= RT_BASE, u == Runtime, "{name} (field {n}) is {} but in the {} table", u.name(),
                 if n >= RT_BASE { "runtime" } else { "interpreter" });
         }
-        for k in 0..crate::arc_format::RUNTIME_TABLE_LEN as usize {
+        // 生成コードが引かなくなったエントリ（0 `pending_flag`・29 `list_desc`）は表に無い
+        for k in (0..crate::arc_format::RUNTIME_TABLE_LEN as usize).filter(|k| ![0, 29].contains(k)) {
             assert!(cb_entry(RT_BASE + k).is_some(), "runtime field {k} is not listed");
         }
     }
@@ -346,12 +331,12 @@ mod tests {
     #[test]
     fn census_counts_runtime_table_lookups() {
         let ir = "define internal i64 @f_impl(i64 %_h0) {\n\
-                  \x20 %_r1 = getelementptr inbounds %ArRuntime, ptr %_r0, i32 0, i32 0\n\
+                  \x20 %_r1 = getelementptr inbounds %ArRuntime, ptr %_r0, i32 0, i32 1\n\
                   }\n";
         let t = cb_census_tsv(ir);
-        assert_eq!(t, format!("f_impl\t{RT_BASE}\tPENDING_FLAG\tRuntime\t1\n"));
+        assert_eq!(t, format!("f_impl\t{}\tEXC_PENDING\tRuntime\t1\n", RT_BASE + 1));
         let c = cb_count_instrument(ir);
-        assert!(c.contains(&format!("ptr @_cb_counts, i64 0, i64 {RT_BASE}\n")), "{c}");
+        assert!(c.contains(&format!("ptr @_cb_counts, i64 0, i64 {}\n", RT_BASE + 1)), "{c}");
     }
 
     /// 回数を数える版は、コールバックを引く行ごとに加算を 1 つ差し込み、表の定義を足す。
@@ -395,4 +380,20 @@ mod tests {
              g_tl\t145\tOBJ_GIVE_HANDLE\tBridge\t1\n"
         );
     }
+}
+
+/// 生成コードが戻り値で失敗を確かめるコールバック（[`cb_fail`]）の (表の項目の名前, 失敗の伝え方)。実行時の側の約束
+/// （`interpreter/native_api/callbacks/status.rs` の `STATUS_KINDS`）と合うかの試験に使う。
+///
+/// 例: `("binop", "Handle")`
+#[cfg(test)]
+pub(crate) fn cb_failure_kinds() -> Vec<(String, String)> {
+    CB_TABLE
+        .iter()
+        // データのエントリ（関数でないもの）は呼ばない
+        .filter(|(field, _, _)| RT_DATA_GLOBALS.iter().all(|(data, _)| data != field))
+        .map(|(field, name, _)| (name.to_lowercase(), cb_fail(*field)))
+        .filter(|(_, kind)| !matches!(kind, CbFail::Never | CbFail::Always))
+        .map(|(name, kind)| (name, format!("{kind:?}")))
+        .collect()
 }

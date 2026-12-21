@@ -600,7 +600,6 @@ impl<'a> GenCtx<'a> {
                 let pre_pos = self.loop_pre_pos();
                 self.br(&cond_blk);
                 self.start_block(&cond_blk);
-                let cb_from = self.cb_sites;
                 let cond_pushes = self.push_sites;
                 let cc = self.gen_cond(cond);
                 // 条件が積まなければ、保存点を遅らせて取る（3-14 の ⅶ）
@@ -611,7 +610,6 @@ impl<'a> GenCtx<'a> {
                     try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
                     iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len(),
                 });
-                self.loop_cb_from = Some(cb_from);
                 self.loop_lazy = lazy;
                 self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, &mut |_| {}, |_| {});
                 self.block_stack.pop();

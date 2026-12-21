@@ -450,24 +450,6 @@ fn fast_fail_key(sym: &str) -> String {
     format!("{sym}#fast")
 }
 
-/// 直接の呼び出しをたどって自分に戻る関数のうち、エラーを積みうるもの（known_bugs.md #53）。
-fn recursive_fns(calls: &HashMap<String, HashSet<String>>, has_cb: &HashSet<String>) -> HashSet<String> {
-    let reaches_itself = |f: &String| {
-        let mut seen: HashSet<&String> = HashSet::new();
-        let mut todo: Vec<&String> = calls.get(f).into_iter().flatten().collect();
-        while let Some(g) = todo.pop() {
-            if g == f {
-                return true;
-            }
-            if seen.insert(g) {
-                todo.extend(calls.get(g).into_iter().flatten());
-            }
-        }
-        false
-    };
-    calls.keys().filter(|f| has_cb.contains(*f) && reaches_itself(f)).cloned().collect()
-}
-
 /// 実行時の表（`ArRuntime`・object_memory_plan.md D-18・3-18）のエントリの通し番号の基。生成コードのエントリの番号は 1 つの番号の配列で、
 /// `RT_BASE` 未満はインタープリターの表（`%ArCallbacks`・`@CB`）のエントリ、`RT_BASE + k` は実行時の表（`%ArRuntime`・`@RT`）のエントリ k。
 /// 表を選んでポインタを引くのは [`cb_gep`]、IR の行から番号へ戻すのは [`cb_field_of_gep`]。
@@ -530,20 +512,49 @@ pub(crate) fn cb_field_of_gep(line: &str) -> Option<(&str, Option<usize>)> {
     None
 }
 
-/// ループの反復・再帰の入口で、エラーが積まれていないかを見る間隔（known_bugs.md #53・2 の累乗）。
-const PENDING_CHECK_EVERY: u32 = 256;
-
-/// エラーを積みうるコールバックか（known_bugs.md #53）。ボックスを作る・保存点・ポインタ・確かめるだけのものは積まない。
-/// ⚠ `CB_INT_OVERFLOW`（open_bugs.md の #22）はエラーを積むが、生成コードは呼んだらすぐ戻る（`raise` と同じく `note_fail_site` で
-///   呼ぶ側に確かめさせる）ので、ここでは数えない。数えると int の演算を持つループ・再帰の全部に確かめが足された（区間 k1 が 1.1 倍）。
-fn cb_can_fail(field: usize) -> bool {
-    !matches!(
+/// 利用者の関数を呼びうる、呼び出しの式のコールバックか: 失敗したときにエラースタックへ足す枠の位置は、文ではなく呼び出しの位置
+/// （VM の `vm_call_failed` と同じ・`GenCtx::check_cb_error`）。
+fn cb_is_call(field: usize) -> bool {
+    matches!(
         field,
-        CB_INT_OVERFLOW |
+        CB_CALL_FN | CB_CALL_METHOD | CB_CALL_METHOD_M | CB_CALL_METHOD_IC | CB_CONSTRUCT | CB_CONSTRUCT_IC | CB_CONSTRUCT_ARGS | CB_CONSTRUCT_ARGS_BUILT
+    )
+}
+
+/// 失敗したコールバックが返すハンドル（`interpreter::native_api::TL_EXCEPTION` と同じ値。正しいハンドルは負にならない）。
+const TL_EXCEPTION: i64 = -2;
+
+/// コールバックが失敗（エラーを積んだこと）を戻り値で伝える約束（[`cb_fail`]・実行時の側は `callbacks/status.rs`・object_memory_plan.md 4-3 の ⅰ）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CbFail {
+    /// エラーを積まない（ボックスを作る・保存点・ポインタ・確かめるだけのもの）。
+    Never,
+    /// 必ず送出する。呼ぶ側が確かめずに抜ける。
+    Always,
+    /// 負（`i32`）なら失敗。
+    Flag,
+    /// `-2`（`TL_EXCEPTION`）なら失敗（ハンドル・長さ）。
+    Handle,
+    /// 0 なら失敗（イテレータのハンドル）。
+    Iter,
+    /// `-2` なら、正しい値かもしれないので `CB_EXC_PENDING` で確かめる（生の `int`）。
+    Num,
+    /// `-1.0` なら、同じく確かめる（生の `float`）。
+    Float,
+    /// null なら、同じく確かめる（ポインタ）。
+    Addr,
+}
+
+/// コールバック `field` の失敗の伝え方（生成コードが呼んだ直後に戻り値を確かめる・[`GenCtx::check_cb_error`]）。
+///
+/// 例: `cb_fail(CB_BINOP)` は `CbFail::Handle`（`%h = call i64 ..` の後の `icmp eq i64 %h, -2`）
+fn cb_fail(field: usize) -> CbFail {
+    use CbFail::*;
+    match field {
         CB_MAKE_INT | CB_MAKE_FLOAT | CB_MAKE_STR | CB_MAKE_STR_IC | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_ARENA_SAVE | CB_ARENA_COMPACT
-            | CB_COMPACT_MANY | CB_MAKE_CELL | CB_GET_CELL | CB_SET_CELL | CB_ENTER_METHOD_CTX | CB_LEAVE_METHOD_CTX | CB_METHOD_GUARD
+            | CB_COMPACT_MANY | CB_MAKE_CELL | CB_GET_CELL | CB_SET_CELL | CB_METHOD_GUARD
             | CB_SET_FRESH | CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_NEW_INSTANCE
-            | CB_ELEM_NUM_PTR | CB_ITER_DROP | CB_EXC_PENDING | CB_CATCH_EXCEPTION | CB_EXC_MATCH | CB_CATCH_PENDING | CB_HANDLED_IS | CB_HANDLED_ADDR | CB_END_HANDLING | CB_PENDING_FLAG | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_FN_TYPED_PTR | CB_LIST_APPEND
+            | CB_ELEM_NUM_PTR | CB_ITER_DROP | CB_EXC_PENDING | CB_CATCH_EXCEPTION | CB_EXC_MATCH | CB_CATCH_PENDING | CB_HANDLED_IS | CB_HANDLED_ADDR | CB_END_HANDLING | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_FN_TYPED_PTR | CB_LIST_APPEND
             | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_TAGGED_HANDLE | CB_HANDLE_TAGGED | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
             // 部分が定数・数・`str` のスロットや領域だけの連結（3-13 の ⅰ・文字列でない値が来ない）
             | CB_STR_CONCAT_INTO
@@ -561,7 +572,28 @@ fn cb_can_fail(field: usize) -> bool {
             | CB_SET_ADD_NUM_AT | CB_SET_ADD_TEXT_AT
             // ポインタで持つ `dict` / `set` を作る・引くだけ（3-27 の ⅴ）
             | CB_ALLOC_COLL | CB_COLL_FIND_AT
-    )
+            // 先に積まれたエラーがあるときに空を返すだけ（生成コードはエラーの後を走らない・4-3 の ⅰ）
+            | CB_ALLOC_LIST | CB_COPY_FOR_STORE | CB_COPY_LET_SELF | CB_KEY_SEEDS | CB_STR_SLOT_HANDLE
+            | CB_STR_SLOT_GIVE | CB_FLAT_DATA_PTR | CB_FLAT_LEN => Never,
+        CB_RAISE_VALUE | CB_RAISE_AT | CB_RERAISE | CB_ZERO_DIV | CB_TYPED_ERROR | CB_INT_OVERFLOW => Always,
+        CB_IS_TRUTHY | CB_ASSIGN_TRAIT_ATTR | CB_ASSIGN_ATTR_IC | CB_ASSIGN_INT_FIELD_IC | CB_ASSIGN_FLOAT_FIELD_IC | CB_ASSIGN_PATH_IC
+            | CB_COND_BINOP | CB_IS_TYPE_IC | CB_LIST_PUSH | CB_LIST_PUSH_NUM | CB_CONTAINS_KEY | CB_EQ_ENUM_MEMBER | CB_ASSIGN_ATTR_FRESH
+            | CB_SET_ITEM | CB_UNPACK | CB_SET_SLICE | CB_INIT_SLOTS | CB_LIST_PUSH_NUM_AT | CB_LIST_PUSH_AT | CB_INIT_SLOTS_AT | CB_LIST_PUSH_OWNED
+            | CB_STR_CONCAT_INTO_H | CB_STR_BORROW | CB_STR_CHAR_INTO_H | CB_SET_ADD_NUM | CB_PUSH_TEXT | CB_STR_CHAR_INTO | CB_TAGGED_OF
+            | CB_DICT_PUT_AT | CB_SET_ADD_AT => Flag,
+        CB_MAKE_DICT | CB_BINOP | CB_UNOP | CB_CALL_FN | CB_SUBSCRIPT | CB_CALL_METHOD | CB_CALL_BUILTIN | CB_GET_TRAIT_ATTR | CB_CALL_METHOD_M
+            | CB_BIND_VALUE | CB_LET_FROM_NAME | CB_GET_ATTR_IC | CB_CONSTRUCT | CB_LEN | CB_CONSTRUCT_IC | CB_CALL_METHOD_IC | CB_COPY_FRESH
+            | CB_BORROW_OR_COPY | CB_ITER_NEXT_AT | CB_CALL_FAST_BUILTIN | CB_GET_GLOBAL_IC | CB_CALL_METHOD_FAST | CB_STR_CONCAT | CB_SUBSCRIPT_KEY
+            | CB_ENUM_MEMBER_IC | CB_CONSTRUCT_ARGS | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ | CB_CALL_METHOD_FAST_LIT | CB_CHECK_PY_ATTR | CB_MAKE_SEQ_OF
+            | CB_CONSTRUCT_ARGS_BUILT | CB_STR_CONCAT_AT | CB_MAKE_DICT_OF | CB_STR_CHAR_AT | CB_REASSIGN_VALUE | CB_COLL_LEN_AT => Handle,
+        CB_ITER_BEGIN | CB_ITER_BEGIN_NUM | CB_ITER_BEGIN_ITEMS | CB_ITER_BEGIN_PINNED | CB_ITER_BEGIN_NUM_AT | CB_ITER_BEGIN_PINNED_AT
+            | CB_ITER_BEGIN_AT => Iter,
+        CB_TO_INT | CB_GET_INT_FIELD_IC | CB_EXPECT_RET | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_NUM_OF | CB_GET_GLOBAL_NUM | CB_SUBSCRIPT_LIT_NUM
+            | CB_INT_OF_TEXT => Num,
+        CB_TO_FLOAT | CB_GET_FLOAT_FIELD_IC => Float,
+        CB_COPY_NUM_LIST => Addr,
+        other => unreachable!("generated code does not call callback {other}"),
+    }
 }
 
 fn store_ty(t: Ty) -> Ty { if t == Ty::Bool { Ty::Handle } else { t } }
@@ -585,42 +617,30 @@ const CB_BINOP:         usize = 9;
 const CB_UNOP:          usize = 10;
 const CB_CALL_FN:       usize = 11;
 // 12 / 33 / 34 は IC の無い読み出し（以前の生成コード・中継コードが使う）。今の生成コードは 58-60（2-2）。
-const CB_GET_ATTR:      usize = 12;
-const CB_SET_ATTR:      usize = 13;
 const CB_SUBSCRIPT:     usize = 14;
-const CB_ITER_FROM:     usize = 16;
-const CB_ITER_NEXT:     usize = 17;
-const CB_IS_TYPE:       usize = 18;
 const CB_ARENA_SAVE:    usize = 19;
 const CB_ARENA_COMPACT: usize = 20;
 const CB_COMPACT_MANY:  usize = 21;
 const CB_TO_INT:        usize = 22;
 const CB_TO_FLOAT:      usize = 23;
-const CB_DEEP_COPY:     usize = 24;
 const CB_LIST_APPEND:   usize = 27;
-const CB_RAISE:         usize = 28;
 const CB_MAKE_CELL:       usize = 29;
 const CB_GET_CELL:        usize = 30;
 const CB_SET_CELL:        usize = 31;
 const CB_CALL_METHOD:     usize = 32;
-const CB_GET_FLOAT_FIELD: usize = 33;
-const CB_GET_INT_FIELD:   usize = 34;
 const CB_FLAT_DATA_PTR:   usize = 35;
 const CB_FLAT_LEN:        usize = 36;
-const CB_FN_TRAMPOLINE:   usize = 37;
 /// 組み込み関数を名前で呼ぶ（native_api `ArCallbacks::call_builtin`・native_object_access_plan.md 1-3）。
 /// ⚠ 38〜49 は中継コード（cpp / rs）用。LLVM の生成コードが引く添字は `module_header` の型の長さ（56）未満であること。
 const CB_CALL_BUILTIN:    usize = 50;
 /// コンパイル済み Arrow コードの `obj.attr = v`（VM の `SetAttr` と同じ `attr_assign_evaled`・1-4）。
 /// ⚠ `CB_SET_ATTR`（13）は `import[rs]` の中継コードがコピーを更新する経路なので、生成コードは使わない。
-const CB_ASSIGN_ATTR:     usize = 51;
 /// `obj::Trait.attr` の読み書き（VM の `GetTraitAttr` / `SetTraitAttr` と同じ `trait_access_evaled` /
 /// `trait_assign_evaled`・1-4）。
 const CB_GET_TRAIT_ATTR:    usize = 52;
 const CB_ASSIGN_TRAIT_ATTR: usize = 53;
 /// 値渡し（D-8・1-5）: `let` 仮引数 ← `mut` の値の複製（`copy_value`）と、レシーバ・引数の可変性つきの名前による
 /// メソッド呼び出し（呼ばれた側の `let self` / `let` 仮引数の分を複製する）。
-const CB_COPY_ARG:          usize = 54;
 const CB_CALL_METHOD_M:     usize = 55;
 const CB_BIND_VALUE:        usize = 56;
 const CB_LET_FROM_NAME:     usize = 57;
@@ -628,8 +648,6 @@ const CB_GET_ATTR_IC:       usize = 58;
 const CB_GET_FLOAT_FIELD_IC: usize = 59;
 const CB_GET_INT_FIELD_IC:  usize = 60;
 const CB_ASSIGN_ATTR_IC:    usize = 61;
-const CB_ENTER_METHOD_CTX:  usize = 62;
-const CB_LEAVE_METHOD_CTX:  usize = 63;
 const CB_METHOD_GUARD:      usize = 64;
 const CB_ASSIGN_INT_FIELD_IC:   usize = 65;
 const CB_ASSIGN_FLOAT_FIELD_IC: usize = 66;
@@ -667,7 +685,7 @@ const CB_NUM_FIELD_PTR:     usize = 85;
 const CB_ATTR_BLOCKS:       usize = 86;
 /// `for` の入口で要素を全部積み、ハンドルの配列のポインタと個数を返す（copy_alloc_speed_plan.md 7-20・`iter_begin`）
 const CB_ITER_BEGIN:        usize = 87;
-/// エラーか `raise` した例外が積まれているか（known_bugs.md #28・`exc_pending`）。例外を出しうる関数を直接呼んだ後に見る
+/// エラーか `raise` した例外が積まれているか（`exc_pending`）。コールバックの失敗の戻り値が正しい値とも重なるとき（[`CbFail::Num`] など）に確かめる
 const CB_EXC_PENDING:       usize = RT_BASE + 1; // 実行時の表（もとは field 88）
 /// 割る数が 0 だったときの `ZeroDivisionError` を積む（known_bugs.md #43・`zero_div`）
 const CB_ZERO_DIV:          usize = RT_BASE + 2; // 実行時の表（もとは field 89）
@@ -744,8 +762,6 @@ const CB_CATCH_EXCEPTION:   usize = 122;
 const CB_EXC_MATCH:         usize = 123;
 /// 例外の処理を抜ける（speed_plan.md 2-23・`end_handling`）
 const CB_END_HANDLING:      usize = RT_BASE + 16; // 実行時の表（もとは field 124・object_memory_plan.md 3-20 の ⅶ）
-/// 「エラーが積まれている」フラグのポインタ（speed_plan.md 2-23・`pending_flag`）
-const CB_PENDING_FLAG:      usize = RT_BASE; // 実行時の表（もとは field 125）
 /// 文字列のリテラルを引数に持つ番号で呼ぶメソッド（speed_plan.md 2-29・`call_method_fast_lit`）
 const CB_CALL_METHOD_FAST_LIT: usize = 126;
 /// CPython のオブジェクトから読んだ属性の値の照合（open_bugs.md の #21・`check_py_attr`）
@@ -766,7 +782,6 @@ const CB_OBJ_MALLOC: usize = RT_BASE + 27; // 実行時の表
 /// データのスロット（関数のポインタ・3-23 の ⅰ）: ボックスを放す関数（`mi_free`）か空。`ar_init_runtime` が `@_rt_free` へ写す
 const CB_OBJ_FREE: usize = RT_BASE + 28; // 実行時の表
 /// () → 組み込みの `list` の型記述子のポインタ（3-23 の ⅴ）。`ar_init_runtime` が 1 度だけ呼んで `@_rt_list_desc` へ書く
-const CB_LIST_DESC: usize = RT_BASE + 29; // 実行時の表
 /// (インスタンスのポインタ) → `let self` のレシーバのコピーの持っているポインタか空（3-24 の ⅱ・[`GenCtx::copy_for_let`] のポインタの経路）
 const CB_COPY_LET_SELF: usize = RT_BASE + 30; // 実行時の表
 /// (ポインタで持つ `list[str]` の領域, `str` の領域) → 足したか（3-24 の ⅹⅳ・[`GenCtx::gen_addr_text_list_append`]）
@@ -887,11 +902,10 @@ enum BlockSrc<'s> {
     /// ハンドル `h`（`p` が空でなければ 0 でありうる）、親のクラス `pclass`（スロットを持つクラス）。子のポインタは親のブロックのスロットから読み、外れたときの経路だけ
     /// 親をハンドルにして `CB_ATTR_BLOCK` / `CB_GET_ATTR_IC`。
     /// `cache` は子のポインタを覚える領域（空で始め、空なら読んで入れる。子は関数の中で差し替えられない）。`real` は外れたときの経路で親の
-    /// ハンドルを作るポインタ（`p` はエラーが積まれていれば空にしたポインタでありうる・[`BlockSrc::Gated`]。ほかは `p` と同じ）。
+    /// ハンドルを作るポインタ（[`BlockSrc::Gated`] の親は変数の領域から読んだポインタ。ほかは `p` と同じ）。
     OwnedField { p: &'s str, real: &'s str, h: &'s str, attr: &'s str, pclass: &'s str, cache: Option<&'s str> },
-    /// ポインタで受け取る `mut` 仮引数（3-10 の ⅶ）: 高速パスのポインタ `p`（入口で得たブロック。このスレッドにエラーが積まれていれば空）と、外れたときの経路で
-    /// ハンドルを作る本当のブロック `real`（空なら `h`）、仮引数のハンドル `h`（呼ぶ側がポインタを渡したら 0）。エラーの後に呼ぶ側と共有するオブジェクトへ
-    /// 書かない（従来の経路が何もしない・known_bugs.md #26）。
+    /// ポインタで受け取る `mut` 仮引数（3-10 の ⅶ）: 高速パスのポインタ `p`（入口で得たブロックを変数の領域から読んだもの）と、外れたときの経路で
+    /// ハンドルを作る本当のブロック `real`（空なら `h`）、仮引数のハンドル `h`（呼ぶ側がポインタを渡したら 0）。
     Gated { p: &'s str, real: &'s str, h: &'s str },
 }
 
@@ -916,46 +930,32 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_BINOP         => ("i64",    "i32, i64, i64"),
         CB_UNOP          => ("i64",    "i32, i64"),
         CB_CALL_FN       => ("i64",    "i64, ptr, i32"),
-        CB_GET_ATTR      => ("i64",    "i64, ptr, i32"),
-        CB_SET_ATTR      => ("void",   "i64, ptr, i32, i64"),
         CB_SUBSCRIPT     => ("i64",    "i64, i64"),
-        CB_ITER_FROM     => ("i64",    "i64"),
-        CB_ITER_NEXT     => ("i64",    "i64"),
-        CB_IS_TYPE       => ("i64",    "i64, ptr, i32"),
         CB_ARENA_SAVE    => ("i64",    ""),
         CB_ARENA_COMPACT => ("i64",    "i64, i64"),
         CB_COMPACT_MANY  => ("void",   "ptr, i32, i64, ptr"),
         CB_TO_INT        => ("i64",    "i64"),
         CB_TO_FLOAT      => ("double", "i64"),
-        CB_DEEP_COPY     => ("i64",    "i64"),
         CB_LIST_APPEND   => ("i64",    "i64, i64"),
-        CB_RAISE         => ("i64",    "i64, i64"),
         CB_MAKE_CELL     => ("i64",    "i64"),
         CB_GET_CELL      => ("i64",    "i64"),
         CB_SET_CELL      => ("void",   "i64, i64"),
         CB_CALL_METHOD      => ("i64",    "i64, ptr, i32, ptr, i32"),
-        CB_GET_FLOAT_FIELD  => ("double", "i64, ptr, i32"),
-        CB_GET_INT_FIELD    => ("i64",    "i64, ptr, i32"),
         CB_FLAT_DATA_PTR    => ("i64",    "i64"),
         CB_FLAT_LEN         => ("i64",    "i64"),
-        CB_FN_TRAMPOLINE    => ("ptr",    "i64"),
         CB_CALL_BUILTIN     => ("i64",    "ptr, i32, ptr, i32"),
-        CB_ASSIGN_ATTR      => ("void",   "i64, ptr, i32, i64"),
         CB_GET_TRAIT_ATTR   => ("i64",    "i64, ptr, i32, ptr, i32"),
-        CB_ASSIGN_TRAIT_ATTR => ("void",  "i64, ptr, i32, ptr, i32, i64"),
-        CB_COPY_ARG         => ("i64",    "i64"),
+        CB_ASSIGN_TRAIT_ATTR => ("i32",  "i64, ptr, i32, ptr, i32, i64"),
         CB_CALL_METHOD_M    => ("i64",    "i64, ptr, i32, ptr, i32, i32"),
         CB_BIND_VALUE       => ("i64",    "i32, i64"),
         CB_LET_FROM_NAME    => ("i64",    "ptr, i32, i64"),
         CB_GET_ATTR_IC      => ("i64",    "i64, ptr, i32, ptr"),
         CB_GET_FLOAT_FIELD_IC => ("double", "i64, ptr, i32, ptr"),
         CB_GET_INT_FIELD_IC => ("i64",    "i64, ptr, i32, ptr"),
-        CB_ASSIGN_ATTR_IC   => ("void",   "i64, ptr, i32, i64, ptr"),
-        CB_ENTER_METHOD_CTX => ("i64",    "i64"),
-        CB_LEAVE_METHOD_CTX => ("void",   "i64"),
+        CB_ASSIGN_ATTR_IC   => ("i32",   "i64, ptr, i32, i64, ptr"),
         CB_METHOD_GUARD     => ("i32",    "i64, ptr, i32, ptr, i32"),
-        CB_ASSIGN_INT_FIELD_IC   => ("void", "i64, ptr, i32, i64, ptr"),
-        CB_ASSIGN_FLOAT_FIELD_IC => ("void", "i64, ptr, i32, double, ptr"),
+        CB_ASSIGN_INT_FIELD_IC   => ("i32", "i64, ptr, i32, i64, ptr"),
+        CB_ASSIGN_FLOAT_FIELD_IC => ("i32", "i64, ptr, i32, double, ptr"),
         CB_CONSTRUCT        => ("i64",    "ptr, i32, ptr, i32, i32"),
         CB_LEN              => ("i64",    "i64"),
         CB_STR_OF_INT       => ("i64",    "i64"),
@@ -963,7 +963,7 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_ITER_DROP        => ("void",   "i64"),
         CB_MAKE_STR_IC      => ("i64",    "ptr, ptr, i32"),
         CB_CALL_METHOD_IC   => ("i64",    "ptr, i64, ptr, i32, ptr, i32, i32, ptr, i32"),
-        CB_ASSIGN_PATH_IC   => ("void",   "i64, ptr, i32, i32, i64"),
+        CB_ASSIGN_PATH_IC   => ("i32",   "i64, ptr, i32, i32, i64"),
         CB_SET_FRESH        => ("void",   "i32"),
         CB_COPY_FRESH       => ("i64",    "i64, i32"),
         CB_BORROW_OR_COPY   => ("i64",    "i64, i32, ptr, i32, ptr"),
@@ -979,8 +979,8 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_MAKE_SEQ_OF      => ("i64",    "i32, ptr, i32, i32, i32"),
         CB_CONSTRUCT_ARGS_BUILT => ("i64", "ptr, ptr, i32, ptr, i32, i32, i32, i32"),
         CB_INIT_SLOTS       => ("i32",    "i64, ptr, i32, i32, i32, i32, i32"),
-        CB_LIST_PUSH_NUM_AT => ("void",   "ptr, i64, i64, i32"),
-        CB_LIST_PUSH_AT     => ("void",   "ptr, i64, i64, i32"),
+        CB_LIST_PUSH_NUM_AT => ("i32",   "ptr, i64, i64, i32"),
+        CB_LIST_PUSH_AT     => ("i32",   "ptr, i64, i64, i32"),
         CB_ITER_BEGIN_NUM_AT => ("i64",   "ptr, i64, i32, ptr"),
         CB_STR_CONCAT_AT    => ("i64",    "i64, ptr, i32"),
         CB_ITER_BEGIN_PINNED_AT => ("i64", "ptr, i64, ptr, ptr, ptr"),
@@ -992,21 +992,21 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_ALLOC_INSTANCE_DESC => ("ptr", "ptr, ptr, i64"),
         CB_INIT_SLOTS_AT    => ("i32",    "ptr, ptr, i32, i32, i32, i32, i32"),
         CB_OBJ_GIVE_HANDLE  => ("i64",    "ptr, i32"),
-        CB_LIST_PUSH_OWNED  => ("void",   "ptr, i64, ptr"),
+        CB_LIST_PUSH_OWNED  => ("i32",   "ptr, i64, ptr"),
         CB_COPY_FOR_STORE   => ("ptr",    "ptr"),
         CB_ALLOC_LIST       => ("ptr",    "i32, i64"),
-        CB_STR_CONCAT_INTO | CB_STR_CONCAT_INTO_H => ("void", "ptr, ptr, i32"),
+        CB_STR_CONCAT_INTO | CB_STR_CONCAT_INTO_H => ("i32", "ptr, ptr, i32"),
         CB_STR_SLOT_HANDLE  => ("i64",    "ptr"),
         CB_INT_OF_TEXT      => ("i64",    "ptr, i64"),
-        CB_STR_BORROW       => ("void",   "ptr, i64"),
+        CB_STR_BORROW       => ("i32",   "ptr, i64"),
         CB_STR_SLOT_GIVE    => ("i64",    "ptr"),
         CB_KEY_SEEDS        => ("ptr",    ""),
         CB_MAKE_DICT_OF     => ("i64",    "ptr, ptr, i32, i32"),
-        CB_STR_CHAR_INTO    => ("void",   "ptr, ptr, i64"),
-        CB_STR_CHAR_INTO_H  => ("void",   "ptr, i64, i64"),
+        CB_STR_CHAR_INTO    => ("i32",   "ptr, ptr, i64"),
+        CB_STR_CHAR_INTO_H  => ("i32",   "ptr, i64, i64"),
         CB_STR_CHAR_AT      => ("i64",    "ptr, i64"),
-        CB_SET_ADD_NUM      => ("void",   "i64, i64"),
-        CB_PUSH_TEXT        => ("void",   "i64, ptr, i32"),
+        CB_SET_ADD_NUM      => ("i32",   "i64, i64"),
+        CB_PUSH_TEXT        => ("i32",   "i64, ptr, i32"),
         CB_REASSIGN_VALUE   => ("i64",    "i64, i64"),
         CB_TAGGED_HANDLE    => ("i64",    "ptr"),
         CB_HANDLE_TAGGED    => ("void",   "i64, ptr"),
@@ -1024,8 +1024,8 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_GET_GLOBAL_IC    => ("i64",    "ptr, ptr, i32"),
         CB_GET_GLOBAL_NUM   => ("i64",    "ptr, ptr, i32, i32"),
         CB_CALL_METHOD_FAST => ("i64",    "i32, i64, ptr, i32, i32"),
-        CB_LIST_PUSH        => ("void",   "i64, i64, i32"),
-        CB_LIST_PUSH_NUM    => ("void",   "i64, i64, i32"),
+        CB_LIST_PUSH        => ("i32",   "i64, i64, i32"),
+        CB_LIST_PUSH_NUM    => ("i32",   "i64, i64, i32"),
         CB_STR_CONCAT       => ("i64",    "i64, ptr, i32"),
         CB_FN_TYPED_PTR     => ("ptr",    "i64, i64"),
         CB_TYPED_ERROR      => ("void",   "ptr"),
@@ -1036,13 +1036,13 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_EQ_ENUM_MEMBER   => ("i32",    "i64, ptr, ptr, i32, ptr, i32"),
         CB_NUM_FIELD_READ_PTR => ("ptr",  "i64, ptr, i32, ptr, i32"),
         CB_CONSTRUCT_ARGS   => ("i64",    "ptr, ptr, i32, ptr, i32, i32, i32"),
-        CB_ASSIGN_ATTR_FRESH => ("void",  "i64, ptr, i32, i64, ptr"),
-        CB_SET_ITEM         => ("void",   "i64, i32, i64, i64, i32, i64"),
+        CB_ASSIGN_ATTR_FRESH => ("i32",  "i64, ptr, i32, i64, ptr"),
+        CB_SET_ITEM         => ("i32",   "i64, i32, i64, i64, i32, i64"),
         CB_ELEM_NUM_PTR     => ("ptr",    "i64, i32, i64, i64, i32"),
         CB_UNPACK           => ("i32",    "i64, ptr, i32, ptr, i32, ptr"),
         CB_ITER_BEGIN_ITEMS => ("i64",    "i64, i32, i32, ptr"),
         CB_SUBSCRIPT_SLICE  => ("i64",    "i64, i32, i64, i64, i64"),
-        CB_SET_SLICE        => ("void",   "i64, i32, i64, i64, i64, i64"),
+        CB_SET_SLICE        => ("i32",   "i64, i32, i64, i64, i64, i64"),
         CB_MAKE_SEQ         => ("i64",    "i32, ptr, i32, i32"),
         CB_RAISE_VALUE      => ("void",   "i64, ptr, i32, i32, i32"),
         CB_RAISE_AT         => ("void",   "ptr, ptr"),
@@ -1056,20 +1056,18 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_STR_LIT_INTO     => ("void",   "ptr, ptr, ptr, i32"),
         CB_TAGGED_OF        => ("i32",    "ptr, i32, ptr, i32, i32"),
         CB_TEXT_ALLOC       => ("ptr",    "i64"),
-        CB_LIST_DESC        => ("i64",    ""),
         CB_COPY_LET_SELF    => ("ptr",    "ptr"),
         CB_LIST_PUSH_TEXT   => ("i32",    "ptr, ptr"),
         CB_LIST_LEN         => ("i64",    "ptr"),
         CB_SET_ADD_NUM_AT   => ("i32",    "ptr, i64"),
         CB_SET_ADD_TEXT_AT  => ("i32",    "ptr, ptr"),
         CB_ALLOC_COLL       => ("ptr",    "i32, i32"),
-        CB_DICT_PUT_AT      => ("void",   "ptr, i32, i64, i64, i32, i64"),
+        CB_DICT_PUT_AT      => ("i32",   "ptr, i32, i64, i64, i32, i64"),
         CB_COLL_FIND_AT     => ("i64",    "ptr, i32, i32, i64, i64"),
-        CB_SET_ADD_AT       => ("void",   "ptr, i32, i64, i64"),
+        CB_SET_ADD_AT       => ("i32",   "ptr, i32, i64, i64"),
         CB_COLL_LEN_AT      => ("i64",    "ptr, i32"),
         CB_PUSH_FRAME       => ("void",   "ptr"),
         CB_END_HANDLING     => ("void",   ""),
-        CB_PENDING_FLAG     => ("ptr",    ""),
         CB_CALL_METHOD_FAST_LIT => ("i64", "i32, i64, ptr, i32, i32, i32"),
         CB_CHECK_PY_ATTR    => ("i64",    "i64, ptr, i32"),
         CB_INT_OVERFLOW     => ("void",   "i32"),
@@ -1094,27 +1092,6 @@ fn module_header() -> &'static str {
 
 @RT = internal global ptr null
 
-; 自分に戻りうる関数の入口でエラーを確かめる回数（known_bugs.md #53）
-@_rec_chk = internal global i32 0, align 4
-
-; このスレッドの「エラーが積まれている」フラグのポインタ（実行時の表のエントリ 0・もとは field 125）。スレッドごとに最初の 1 回だけ聞く（object_memory_plan.md 3-1 の ⅱ）。
-; 関数は入口で 1 度 `@_pf_get` を呼んで `%_pfv` に置き、確かめはポインタから読む（`GenCtx::pending_flag_ptr`）
-@_pf = internal thread_local global ptr null, align 8
-
-define internal ptr @_pf_get() alwaysinline {
-  %t = load ptr, ptr @_pf, align 8
-  %z = icmp eq ptr %t, null
-  br i1 %z, label %fetch, label %have
-fetch:
-  %rt = load ptr, ptr @RT
-  %fp = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 0
-  %f = load ptr, ptr %fp
-  %n = call ptr () %f()
-  store ptr %n, ptr @_pf, align 8
-  ret ptr %n
-have:
-  ret ptr %t
-}
 
 define void @ar_init(ptr %cb) {
   store ptr %cb, ptr @CB
@@ -1389,9 +1366,6 @@ struct GenCtx<'a> {
     /// エラーで関数から抜ける経路の行き先（いちばん外の `for` の反復の領域 → その反復を捨てて戻る区画・2-23）。経路ごとに捨てる命令を
     /// 出すと、ループの多い関数で clang の生成が変わり、k6_boundary が 4〜6% 遅くなった（同じ領域の経路は 1 つの区画に集める）。
     err_exits: Vec<(String, String)>,
-    /// 今の関数が「エラーが積まれている」フラグのポインタ（`%_pfv`・入口で `@_pf_get` が返す・2-23 / object_memory_plan.md 3-1 の ⅱ）を
-    /// 使うか。使うなら [`GenCtx::finish_block_cache`] / `emit_fn_blk` が本体の先頭に `%_pfv` を取る命令を置く。
-    pf_used: bool,
     /// 今出しているブロックの名前（`phi` の入り口。確かめで区切ると変わる・2-23）。
     cur_blk: String,
     // Block context stack for block_return / loop_yield
@@ -1449,13 +1423,11 @@ struct GenCtx<'a> {
     own_rewinding_fns: HashSet<String>,
     /// この反復で [`Self::own_rewinding_fns`] と分かった関数（不動点の出力）。
     fn_own_rewinds: HashSet<String>,
-    /// `raise` しうるモジュールの関数（known_bugs.md #28）。本体に `raise` があるか、ここにある関数を直接呼ぶもの。直接
-    /// 呼び出しの後で、呼ばれる側がここにあれば例外が積まれているか（`CB_EXC_PENDING`）を見て、積まれていればすぐ戻る
-    /// （`check_exc_after_call`）。`raise` の無い関数の呼び出しには何も足さない。`generate_llvm_module` が不動点で決めて渡す。
-    /// ⚠ コールバックが積んだエラー（`raise` でないもの: 属性が無い・呼んだインタープリタの関数の例外など）はここで数えない:
-    ///   以前からの決まりのとおり、積まれた後のコールバックは何もせず、入口（`eval/native.rs`）が取り出す。どのコールバックも
-    ///   エラーを積みうるので、それも数えるとほとんどの関数の呼び出しに確かめが付き、コンパイル済みの区間が 8〜12% 遅くなった
-    ///   （`scripts/speed_modes.ps1` の k1_step / k2_energy・2026-11-24）。
+    /// エラーで戻りうるモジュールの関数（known_bugs.md #28）。本体に `raise` か、エラーを積みうるコールバックがあるか、ここにある関数を直接
+    /// 呼ぶもの。直接の呼び出しの後で、呼ばれる側がここにあれば状態を見て、エラーならすぐ戻る（`check_exc_after_call`）。ほかの関数の呼び出しには
+    /// 何も足さない。`generate_llvm_module` が不動点で決めて渡す。
+    /// ⚠ object_memory_plan.md 4-3 の ⅰ より前は、コールバックが積んだエラーはここで数えず、生成コードは続きを走り、入口（`eval/native.rs`）が
+    ///   取り出していた（known_bugs.md #38。当時の確かめはコールバックの呼び出しで、数えると区間が 8〜12% 遅くなった・2026-11-24）。
     failing_fns: HashSet<String>,
     /// 結果が必ず作りたての値（`return` が全部、積んだばかりのスロットを返す）のモジュールの関数（speed_plan.md 2-6・不動点の入力）。
     fresh_fns: HashSet<String>,
@@ -1480,17 +1452,7 @@ struct GenCtx<'a> {
     /// 作りたての、数・文字列・真偽値だけのリスト・タプルのハンドル（列のリテラル・speed_plan.md 2-26）: 束縛しても写さず、フリーズするオブジェクトも
     /// 無いので、束縛のコールバックを呼ばない。
     plain_seqs: HashSet<String>,
-    /// これまでに出した、エラーを積みうる呼び出し（コールバックと、`cb_fns` の関数の直接呼び出し）の数（known_bugs.md #53）。
-    cb_sites: usize,
-    /// 今のループの条件を出す前の `cb_sites`（`while` が `gen_loop_body` へ渡す）。
-    loop_cb_from: Option<usize>,
-    /// エラーを積みうるコールバックを（呼んだ先も含めて）持つモジュールの関数（#53・不動点の入力）と、この反復で分かったもの（出力）。
-    cb_fns: HashSet<String>,
-    fn_has_cb: HashSet<String>,
-    /// 直接の呼び出しで自分に戻りうる `cb_fns` の関数（#53・不動点の入力）: 入口でエラーが積まれていないかを見る。
-    rec_fns: HashSet<String>,
-    /// 今の反復で出した直接の呼び出し（呼ぶ側 → 呼ばれる側）と、今の関数の名前（`_fast` は [`fast_fail_key`]）。
-    fn_calls: HashMap<String, HashSet<String>>,
+    /// 今の関数の名前（`_fast` は [`fast_fail_key`]）。
     cur_fn: String,
     /// 今の関数の、ソースの名前（メソッドならメソッドの名前・持ち上げた入れ子の `fn` ならその名前）。`raise` の箇所の関数の名前
     /// （VM の枠と同じ・object_memory_plan.md 3-20 の ⅷ）。
@@ -1631,7 +1593,7 @@ struct GenCtx<'a> {
     /// `%_h{i}`〔ポインタがあれば 0 でありうる〕, クラス)。入れ子の読みは親のブロックのスロットから子のポインタを読み、ほかの形で `p` を読む所はハンドルにする。
     /// ⚠ クラスは `param_classes` から引かない（数のフィールドを持たないクラスの仮引数は載らない）。
     addr_param_blocks: HashMap<String, (String, String, String)>,
-    /// `addr_param_blocks` のうち `mut` の仮引数（3-10 の ⅶ・読み書きのたびにエラーのフラグを見る・子のポインタを覚えない）。
+    /// `addr_param_blocks` のうち `mut` の仮引数（3-10 の ⅶ・ブロックは変数の領域から読む・子のポインタを覚えない）。
     mut_param_blocks: HashSet<String>,
     /// ポインタで受け取る `mut` 仮引数（3-10 の ⅶ）: (関数のシンボル, 位置)。呼ぶ側は `mut` のポインタで持つローカルを写さずに渡す。
     mut_addr_params: HashSet<(String, usize)>,
@@ -1671,10 +1633,7 @@ struct GenCtx<'a> {
     sound_locals: HashMap<String, Ty>,
     // `let fixed_list[ClassName]` params that can use the flat GEP iteration path.
     flat_list_params: HashMap<String, FlatListInfo>,
-    // `function[...]->R` typed params: param_name → alloca ptr holding the trampoline fn ptr.
-    // Populated at function entry; used by gen_call to avoid the ArCallbacks GEP chain.
-    fn_param_trampolines: HashMap<String, String>,
-    // そのうち `let` の仮引数（束縛し直せない・object_memory_plan.md 3-21 の ⅱ）。関数の値の typed 変種のポインタを呼び出しの間覚えてよい
+    // `let` の関数型の仮引数（束縛し直せない・object_memory_plan.md 3-21 の ⅱ）。関数の値の typed 変種のポインタを呼び出しの間覚えてよい
     let_fn_params: HashSet<String>,
     // (`let` の関数の仮引数, 形) → (取ったかのフラグ `i8` の領域, ポインタの領域)（入口の alloca・`gen_fn_value_call` が初めの呼び出しで取る）
     fn_typed_ptr_cache: HashMap<(String, i64), (String, String)>,
@@ -2893,9 +2852,6 @@ fn generate_llvm_module_with(
     let mut fresh_fns: HashSet<String> = HashSet::new();
     // 自分で巻き戻す `@f_own`（3-14 の ⅴ）も空から始める
     let mut own_rewinding: HashSet<String> = HashSet::new();
-    // エラーを積みうる関数・その中で直接の呼び出しが自分に戻るもの（known_bugs.md #53）も同じ不動点で増やす
-    let mut cb_fns: HashSet<String> = HashSet::new();
-    let mut rec_fns: HashSet<String> = HashSet::new();
     let mut pre_lists: HashMap<String, Vec<(String, String)>> = HashMap::new();
     // ブロックも受け取る仮引数（3-24 の ⅲ）も空から始める
     let mut arg_blk_params: HashMap<String, Vec<Option<String>>> = HashMap::new();
@@ -2919,8 +2875,6 @@ fn generate_llvm_module_with(
         ctx.failing_fns = failing.clone();
         ctx.overflow_fns = overflow.clone();
         ctx.fresh_fns = fresh_fns.clone();
-        ctx.cb_fns = cb_fns.clone();
-        ctx.rec_fns = rec_fns.clone();
         ctx.pre_lists = pre_lists.clone();
         ctx.arg_blk_params = arg_blk_params.clone();
         ctx.raw_classes = raw_classes.clone();
@@ -3056,7 +3010,6 @@ fn generate_llvm_module_with(
             }
             ctx.current_class = None;
         }
-        let rec_found = recursive_fns(&ctx.fn_calls, &ctx.fn_has_cb);
         let mut reqs_next = blk_reqs.clone();
         for (f, r) in &ctx.blk_reqs_found {
             merge_blk_reqs(reqs_next.entry(f.clone()).or_default(), r);
@@ -3064,8 +3017,6 @@ fn generate_llvm_module_with(
         reqs_next.retain(|_, r| !r.is_empty());
         if ctx.fn_pushes == pushing
             && ctx.fn_own_rewinds == own_rewinding
-            && ctx.fn_has_cb == cb_fns
-            && rec_found == rec_fns
             && ctx.fn_fails == failing
             && ctx.fn_overflows == overflow
             && ctx.blk_evicted.is_empty()
@@ -3082,8 +3033,6 @@ fn generate_llvm_module_with(
         failing = ctx.fn_fails.clone();
         overflow = ctx.fn_overflows.clone();
         fresh_fns = ctx.fn_returns_fresh.clone();
-        cb_fns = ctx.fn_has_cb.clone();
-        rec_fns = rec_found;
         // ポインタを受け取る変種の配列（7-19）: 本体の生成だけで決まる（呼ぶ側が `_pre` を呼ぶかに依らない）ので、次の反復で止まる
         pre_lists = ctx.pre_found.clone();
         // ブロックも受け取る仮引数（3-24 の ⅲ）: 本体が領域を持つかで決まる（呼ぶ側が渡すかに依らない）
@@ -3276,6 +3225,8 @@ mod text_cmp;
 mod text_repeat;
 mod cb_census;
 pub(crate) use cb_census::{cb_census_tsv, cb_count_instrument, cb_name_kind};
+#[cfg(test)]
+pub(crate) use cb_census::cb_failure_kinds;
 mod expr;
 mod stmt;
 mod function;
