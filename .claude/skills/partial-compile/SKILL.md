@@ -10,7 +10,7 @@ This produces two files next to the source:
 
 | Output file | Contents |
 |-------------|----------|
-| `{stem}.arc` | Compiled module: binary header + embedded source text, optionally with a native shared library embedded (v4 format; a v1 / v3 file with a DLL is refused — older object layout) |
+| `{stem}.arc` | Compiled module: binary header + embedded source text, optionally with a native shared library embedded (version 5; a DLL of an older version or another object layout is refused) |
 | `{stem}.ars` | Type stub: function/class/trait signatures with `...` bodies (used by the VS Code extension and the static type checker) |
 
 ## Canonical demo
@@ -37,7 +37,7 @@ cargo run --release -- examples/interop/importation.ar
 ## How the compiled module is used
 
 When a `.ar` file imports a module, the parser prefers `.arc` over `.ar`.
-If the `.arc` is v1, the embedded DLL is extracted to a temp file at runtime and loaded via `libloading`.
+If the `.arc` holds a DLL, it is extracted to a temp file at runtime and loaded via `libloading`.
 The file is `%TEMP%\{stem}_tl_{content hash}.dll` and is **not rewritten when an identical one exists**
 (`materialize_native_lib`, copy_alloc_speed_plan.md 7-8): loading a freshly written DLL costs 0.6–0.8 s (antivirus scan).
 One process never gets the same path twice (a second identical module gets its own copy, so DLL globals are not shared).
@@ -69,7 +69,7 @@ This section describes the partial compile subsystem (`src/partial_compiler/`) i
 
 There is a single native backend, with a source-only fallback:
 
-1. **clang** — emits LLVM IR text, then shells out to `clang -O3 -shared` → v4 `.arc` (DLL embedded)
+1. **clang** — emits LLVM IR text, then shells out to `clang -O3 -shared` → version 5 `.arc` (DLL embedded)
 2. **Source-only** — writes a v0 `.arc` (no native code) with a warning
 
 (An inkwell/JIT backend existed behind `feature = "llvm"`; it was removed — building it
@@ -82,39 +82,46 @@ requires MSVC-built LLVM dev libraries, which are not obtainable in this environ
 
 ```
 src/partial_compiler/
-├── mod.rs            — public re-exports: compile, load_tlc, take_native_bytes, NativePayload
-├── module_compiler.rs — .arc file format writer/reader + thread-local native cache
-├── llvm_codegen.rs   — LLVM IR text generator (compiled to a DLL by clang)
-├── stub_gen.rs       — .ars stub text generator
-└── rs_loader.rs      — import[rs] native Rust crate loader
+├── mod.rs             — public re-exports: compile, load_tlc, take_native_bytes, NativePayload
+├── module_compiler.rs — writes the .arc, runs clang, thread-local cache of the native payloads
+├── llvm_codegen/      — LLVM IR text generator (compiled to a DLL by clang)
+├── stub_gen.rs        — .ars stub text generator
+└── rs_loader/         — import[rs] native Rust crate loader
+src/arc_format.rs      — the .arc header: versions, OBJECT_LAYOUT, table lengths, `parse` (also used by the VS Code extension)
 ```
+
+Inside `llvm_codegen/` (each file starts with a comment saying what it covers; the full list is in the `codebase-map` skill):
+
+| Files | What they generate |
+|-------|--------------------|
+| `mod.rs`, `function.rs`, `context.rs`, `stmt.rs`, `expr.rs`, `expr/` | eligibility, one function and its entries, registers / arena / checks, statements, expressions |
+| `status_ret.rs`, `cb_entries.rs`, `cb_census.rs` | the `{status, value}` returns, the list of callbacks, which callbacks depend on the interpreter |
+| `class_descs.rs`, `heap_ops.rs` | class descriptors in the DLL, allocation / release helpers (`@_ar_*`) |
+| `blk.rs`, `spec.rs`, `len_variant.rs`, `lift.rs`, `tag_dispatch.rs`, `fn_aliases.rs` | function variants and which one a call goes to |
+| `owned*.rs`, `cursor_locals.rs`, `field_views.rs`, `pinned.rs`, `obj_lists.rs`, `coll_inline.rs`, `dict_inline.rs` | instances, lists, dicts and sets held by address |
+| `str_*.rs`, `text_*.rs`, `bytes_views.rs` | strings and bytes held by address, concatenation, comparison |
+| `tagged_*.rs`, `tuple_locals.rs`, `tup_returns.rs`, `type_tests.rs` | 16-byte tagged values, tuples, `x is T` |
+| `num.rs`, `self_rewind.rs`, `self_zero.rs`, `call_args.rs` | numbers of known types, arena rewinds, argument binding at compile time |
 
 ---
 
 ## The `.arc` Binary Format
 
-`MAGIC = b"TLC\x00"` — present at byte 0 of every valid `.arc` file.
-
-### Version 0 — source-only
+`src/arc_format.rs` is the only definition (its module comment gives every version field by field). `MAGIC = b"TLC\x00"` is at
+byte 0 of every valid file. This arrow writes two versions:
 
 ```
 [4 bytes]  magic    : b"TLC\x00"
-[4 bytes]  version  : u32 LE  (0)
+[4 bytes]  version  : u32 LE   (0 = source only, 5 = with a DLL)
 [4 bytes]  name_len : u32 LE
 [name_len] name     : UTF-8 module name
 [4 bytes]  src_len  : u32 LE
 [src_len]  source   : UTF-8 source text
-```
-
-Written when native compilation is skipped (no eligible functions, or compiler unavailable).
-
-### Version 1 — DLL embedded
-
-Extends v0 with a native shared library (`.dll` / `.so` / `.dylib`) compiled by clang.
-
-```
-... (v0 header) ...
-[4 bytes]  n_fns    : u32 LE
+-- version 5 only --
+[4 bytes]  n_callbacks   : u32 LE   entries of ArCallbacks (interpreter table) the DLL uses
+[4 bytes]  n_runtime     : u32 LE   entries of ArRuntime (runtime table) the DLL uses
+[4 bytes]  object_layout : u32 LE   arc_format::OBJECT_LAYOUT of the arrow that compiled it
+[4 bytes]  n_fns         : u32 LE
 for each fn:
   [4 bytes]      fn_name_len : u32 LE
   [fn_name_len]  fn_name     : UTF-8
@@ -123,77 +130,59 @@ for each fn:
 [dll_len]  dll_bytes: raw shared-library bytes
 ```
 
-Written by arrows before known_bugs.md #29; no longer written. Its DLL is refused now (object layout 0, see version 4);
-a v0 file (source only) is still read.
+Version 0 is written when native compilation is skipped (no eligible function, or no compiler).
 
-### Version 3 — DLL embedded, with the callback-table size
+**What `arc_format::parse` refuses** (a static import error, the same in the CLI and the VS Code extension; it says to recompile
+with `arrow --compile`):
 
-v1 plus the size of the callback table the DLL's generated code assumes (highest field it uses + 1,
-`llvm_codegen::callbacks_required`), right after the v0 header:
+| File | Reason given |
+|------|--------------|
+| a DLL of version 1 / 3 / 4 | compiled by an older arrow (version 2 is refused as unsupported: it was the format of a removed JIT backend) |
+| version 5 with another `object_layout` | compiled by an older / a newer arrow — compared **before** the table sizes |
+| version 5 with a larger table than this arrow has | compiled by a newer arrow |
 
-```
-... (v0 header, version 3) ...
-[4 bytes]  n_callbacks : u32 LE
-... (v1 from n_fns on) ...
-```
+**When to raise `OBJECT_LAYOUT`** (12 since 4-3 ⅱ; the constant's comment lists what each number changed): the bytes of an
+instance / `str` / `list` / `dict` / `set` / `bytes` block, of `ClassDesc`, `ErrSlot` or `ArArg`; the tag numbers; the signature or
+failure convention of a callback or of a public entry; inserting, removing or reordering a table entry. Generated code has all of
+these built in as numbers, so an unnoticed difference reads the wrong bytes. Appending an entry at the end of a table needs only
+`CALLBACK_TABLE_LEN` / `RUNTIME_TABLE_LEN` (a compile-time `assert!` in `native_api/mod.rs` stops the build otherwise).
 
-`arc_format::parse` refuses a v3 file whose `n_callbacks` exceeds `arc_format::CALLBACK_TABLE_LEN`
-("compiled by a newer arrow … recompile it with `arrow --compile`", a static import error in the CLI and the
-VS Code extension alike). The table only grows at the end, so before #29 an older exe reading a newer `.arc`
-called past its table and crashed (0xC0000005). ⚠ When you add a callback field, bump
-`CALLBACK_TABLE_LEN` — a compile-time `assert!` in `native_api/mod.rs` stops the build otherwise.
-⚠ Also list the new field in `CB_TABLE` (`llvm_codegen/cb_census.rs`) with how it depends on the interpreter (Handle / Arena / Bridge /
-Interp / Runtime). `scripts/handle_census.ps1` counts the call sites per kind in every native module's IR (the `.ll.cb.tsv` written next
-to an `AR_DUMP_LL` dump) and fails on an unclassified field (object_memory_plan.md 3-15: the goal is compiled code that runs without the
-interpreter).
-Exes before v3 refuse v3 files (`unsupported .arc version 3`) instead of crashing.
-No longer written; a v3 DLL is refused now (object layout 0, see version 4).
+`.arc` files are not tracked by git: `scripts/compile_arcs.ps1` makes them from the lists `gate/arc_modules.txt` /
+`examples/arc_modules.txt`, and `gates_every_time.ps1` calls it. Only the deliberately mismatched fixtures are tracked
+(`gate/ffi/native_older_arc_error.ar` / `native_newer_arc_error.ar`, `examples/interop/older_arc_error.ar` / `newer_arc_error.ar`).
+⚠ Two arrows with different layouts cannot run each other's `.arc`, so `compare_outputs.ps1 -A` and the other `-A` gates that read
+the same `gate/` do not work across a layout change: give the base arrow its own worktree with its own `.arc` files.
 
-### Version 4 — DLL embedded, with the callback-table size and the object layout
+---
 
-v3 plus the **object layout** the generated code assumes (`arc_format::OBJECT_LAYOUT`, object_memory_plan.md 2-1),
-right after `n_callbacks`:
+## Object Layouts the Generated Code Reads
 
-```
-... (v0 header, version 4) ...
-[4 bytes]  n_callbacks   : u32 LE
-[4 bytes]  object_layout : u32 LE
-... (v1 from n_fns on) ...
-```
+Generated code holds values by address and reads / writes them with plain `load` / `store` and reference counts in instructions
+(object_memory_plan.md D-1〜D-16). Every heap value starts with a **management word**, `value::inst_ref::mgmt`:
 
-The generated code reads and writes instance blocks by address (`interpreter::value::instance::block`: word 0 the
-management word, word 1 the class descriptor address `ClassPtr::addr`, word 2 the flags, fields from word 3), so a DLL
-built for another layout would read the wrong words. `arc_format::parse` refuses a file whose layout differs
-("compiled by an older / a newer arrow (its native code uses object layout N …); recompile it with `arrow --compile`")
-and treats a v1 / v3 DLL as layout 0. ⚠ When you change an object layout, bump `OBJECT_LAYOUT` and recompile the
-`.arc` files (`scripts/compile_arcs.ps1 -Force`; `.arc` files are not tracked by git since 2-1 — the modules to
-compile are listed in `gate/arc_modules.txt` / `examples/arc_modules.txt`, only the deliberately mismatched fixtures are tracked). `gate/ffi/native_older_arc_error.ar` /
-`native_newer_arc_error.ar` (and `examples/interop/older_arc_error.ar` / `newer_arc_error.ar`) are the refusals.
-No longer written; every DLL of a version before 5 is refused as "an older arrow".
+| Bits of the management word | Meaning |
+|------|---------|
+| 0–47 | reference count |
+| 48–61 | number of readers borrowing it |
+| 62 | shared with an async task: count with atomic instructions |
+| 63 | borrowed for writing |
 
-### Version 5 — two callback tables (object_memory_plan.md D-18 / 3-18)
+| Value | Bytes from the block's address | Defined in |
+|-------|-------------------------------|------------|
+| Instance | 0 management · 8 class descriptor (`ClassPtr::addr`) · 16 flags (low 16 bits: immutable / raw layout / exception / `new_type`) and the "initialized" bits of fields 0–47 (bits 16–63) · 24 fields | `value::instance::block` |
+| `list` | 0 management · 8 type descriptor · 16 kind of the array (0 any value, 1 `f64`, 2 `i64`, 3 instance addresses) · for a number array: 24 address · 32 length · 40 capacity | `coll_ref::list_block`, `list_data::Store` |
+| `dict` | 0 management · 8 type descriptor · 16 `DictData`: key table (`DictTable`: entries `{hash, tag, bits}` in insertion order and an open-addressing index above 8 entries), then the values as a `ListData` | `coll_ref::dict_block`, `dict_table.rs` |
+| `set` | 0 management · 8 type descriptor · 16 `SetData`, with a copy of the keys (`SetKeys`) the generated code searches | `coll_ref::set_block`, `collections.rs` |
+| `bytes` | 0 management · 8 type descriptor · 16 address of the bytes · 24 length (never changes) | `sh_rc::BytesData` |
+| `tuple`, `frozenset`, function, class … | 0 management · 8 type descriptor · 16 a Rust value: generated code only counts references and reads the descriptor | `sh_rc::ShBlock` |
+| `str` | one pointer to a box: 0 reference count (top bit = shared) · 8 length (`u32`) · 12 capacity (`u32`) · 16 the text | `shared_text.rs` |
 
-v4 with the size of **each** callback table the generated code assumes: the **interpreter table** (`ArCallbacks`, passed
-through `ar_init`) and the **runtime table** (`ArRuntime`, passed through `ar_init_runtime`; only what can be served without
-the interpreter: error state, reference-count slow path, `list` / `str` allocation and copies, hash seeds, task count).
+Fields of an instance: a class whose fields are all numbers (no trait, at most 24 fields) uses the C layout (`RawLayout`); any
+other class uses slots (`SlotKind`): 8 bytes for `float` / `int` / `bool` / `str` / `list` / `dict` / an Arrow class, and 16 bytes
+`{tag, body}` for a type that is not fixed (`Any`, `Union`, `tuple` …; the tags are `value::tagged_slot::tag`). What only the
+interpreter needs (the class value, `mut` bits, "initialized" bits from field 48 on) sits **before** the block, at negative offsets.
 
-```
-... (v0 header, version 5) ...
-[4 bytes]  n_callbacks   : u32 LE   (interpreter table)
-[4 bytes]  n_runtime     : u32 LE   (runtime table, checked against arc_format::RUNTIME_TABLE_LEN)
-[4 bytes]  object_layout : u32 LE
-... (v1 from n_fns on) ...
-```
-
-The generated code numbers callbacks in one sequence: below `llvm_codegen::RT_BASE` (= `CALLBACK_TABLE_LEN`) a field of
-`%ArCallbacks` / `@CB`, `RT_BASE + k` field k of `%ArRuntime` / `@RT` (`cb_gep` picks the table, `cb_field_of_gep` reads a
-lookup line back). The interpreter-table fields that moved are empty slots (kept so the cpp / rs wrappers' mirrors and the
-field numbers stay; the table is rebuilt in phase 4). ⚠ A new field that needs no interpreter goes to the end of
-`ArRuntime` (bump `RUNTIME_TABLE_LEN`; `CB_TABLE` kind `Runtime` — a unit test ties the kind to the table). A v5 file whose
-interpreter-table size is 0 does not need the interpreter (the future standalone runtime DLL will accept only those).
-
-⚠ **Version 2 is skipped** and still refused: a v2 format carrying LLVM bitcode existed for the removed inkwell
-JIT backend (dropped in `a8035d95`), so a leftover file must not be misread as the new layout.
+⚠ The generated code gets every offset from `offset_of!` constants of these files; do not write a number in the codegen.
 
 ---
 
@@ -208,15 +197,15 @@ Entry point called by `main.rs` when `--compile` is given.
    (development hooks: `AR_DUMP_LL=<path>` writes the generated IR; `AR_REPLACE_LL=<path>` hands that file to clang
    instead — for measuring hand-edited IR, e.g. checks removed; the export table and callback count stay the generated
    IR's, object_memory_plan.md 3-1 ⅵ ①)
-3. **Write** — calls `write_tlc_native(…)` (v4) or `write_tlc_v0` (source-only) depending on outcome.
-4. Returns `(hvc_path, hvs_path)`.
+3. **Write** — `write_tlc_native(…)` (version 5) or `write_tlc_v0` (source only), depending on the outcome.
+4. Returns the paths of the `.arc` and the `.ars`.
 
 ### `load_tlc(path)`
 
 Called by the parser/importer when a `.arc` file is found.
 
-1. Reads and parses binary data via `parse_tlc`.
-2. If it carries a DLL (v4 with this layout): inserts `(exports, NativePayload)` into `NATIVE_CACHE`.
+1. Reads the file and parses it with `arc_format::parse` (refusals above).
+2. If it carries a DLL: inserts `(exports, NativePayload)` into `NATIVE_CACHE`.
 3. Returns `(module_name, source_text)` — the source is then parsed and type-checked normally.
 
 ### Thread-local cache
@@ -227,12 +216,12 @@ thread_local! {
 }
 ```
 
-`take_native_bytes(module_name)` — consumed by `exec.rs` when a module is imported, to attach native dispatch to eligible functions.
+`take_native_bytes(module_name)` — consumed by `exec/modules.rs` when a module is imported, to attach native dispatch to eligible functions.
 `cache_native(module_name, exports, dll_bytes)` — used by `rs_loader` to pre-populate the cache for `import[rs]` modules.
 
 ---
 
-## Eligibility Rules (`llvm_codegen.rs` — `stmt_eligible` / `expr_eligible`)
+## Eligibility Rules (`llvm_codegen/mod.rs` — `eligible_fn` / `stmt_eligible` / `expr_eligible`)
 
 The eligibility check recurses into nested `if`, `while`, `for`, `match`, and `block` bodies. Control-flow expressions (`Expr::IfExpr`, `Expr::ForExpr`, etc.) are eligible and generate correct LLVM IR including `block_return` and `loop_yield` semantics.
 
@@ -240,9 +229,9 @@ The eligibility check recurses into nested `if`, `while`, `for`, `match`, and `b
 
 | Case | Reason |
 |------|--------|
-| Template function/gen (`template_params` non-empty) | Cannot monomorphize at compile time |
+| A template itself (`template_params` non-empty) | No concrete types. Its instantiations are separate declarations (`Box[int]`) and are compiled |
+| An intersection type in the signature (`A & B`) | `ann_has_intersection` |
 | Abstract function (`is_abstract = true`) | No body to compile |
-| Method inside a template class | Class is not instantiated at compile time |
 
 ### Ineligible statements — any occurrence in the body skips the whole function
 
@@ -283,13 +272,13 @@ These cases are **not** ineligible — the function compiles — but specific op
 
 | Situation | What is lost |
 |-----------|-------------|
-| Parameter annotated with a trait type (not a concrete class) | Treated as opaque `Handle`; no fast field reads (`CB_GET_FLOAT_FIELD` / `CB_GET_INT_FIELD`), no `_fast` variant, all method calls go through `CB_CALL_METHOD` |
+| Parameter annotated with a trait type (not a concrete class) | Treated as opaque `Handle`; no fast field reads, no `_fast` variant; method calls are guarded direct calls when the module has at most 4 implementing classes. A call whose argument's class is known statically uses a variant specialized to that class (`@f$as.C`, below) and loses nothing |
 | Class-instance parameter whose fields are written in the body | Pre-read optimization and `_fast` variant are suppressed for that parameter (purity check `body_writes_param` fails) |
 | `gen` function (any eligible gen) | Returns an eager list instead of a lazy generator; semantics differ from the interpreter's lazy protocol |
 
 ---
 
-## LLVM IR Code Generator (`llvm_codegen.rs`)
+## LLVM IR Code Generator (`llvm_codegen/`)
 
 ### Internal Type System
 
@@ -297,12 +286,13 @@ These cases are **not** ineligible — the function compiles — but specific op
 enum Ty { Int, Float, Bool, Handle }
 ```
 
-- `Int` → LLVM `i64` (directly)
-- `Float` → LLVM `double` (directly)
-- `Bool` → stored as LLVM `i64` handle (TL_TRUE = 1, TL_FALSE = 2); used as `i1` only for branches
-- `Handle` → opaque `i64` (a tag into `VALUE_ARENA`)
+- `Int` → LLVM `i64`, `Float` → `double`, `Bool` → `i1` (stored as the handle constants 1 / 2)
+- `Handle` → `i64`, an index into the arena of `Value`s (`VALUE_ARENA`)
 
-Type annotation `"int"` maps to `Ty::Int`; `"float"` maps to `Ty::Float`; anything else maps to `Ty::Handle`. This determines how the variable is stored in its alloca and how arithmetic is specialized.
+`Ty` is the type of an expression's **register**. A value whose static type decides its layout is normally not in the arena at all:
+the generated code holds its **address** in a slot of the function (`%_osN` and the others described below: instances, `str`, lists,
+dicts, sets, `bytes`, 16-byte tagged values, functions) and counts references itself. A handle is made only where the VM or a
+callback needs one, or where the static type does not decide the layout.
 
 ### Module Header
 
@@ -337,7 +327,7 @@ slot list `[n x { i32 word, i8 kind, i8 elem }]`) and exports `@ar_class_descs =
 before running the module body (`dll_class_descs`, which also pins the DLL: descriptors are never freed), and the body's
 `class` definition takes the DLL descriptor as the class's identity when it agrees with the runtime class
 (`ClassDesc::agrees_with`; each descriptor serves one definition — `module_desc_for`). Otherwise the class gets a new
-descriptor as before. The symbol is optional (older `.arc` files simply have none).
+descriptor as before. A module without such classes has no symbol.
 
 **Construction from the descriptor** (3-19 ⅳ, `expr/calls.rs` `emit_alloc_instance`): a construct site of a class with a DLL
 descriptor and no field defaults first calls `ALLOC_INSTANCE_DESC(desc, checked, mut_bits)`
@@ -395,28 +385,38 @@ What the entries below do (the history of each is on the struct):
 
 ### Generated Function Variants
 
-For each eligible function `f`, the codegen emits up to six LLVM functions (`@f_pre` — the body of a `mut self`
-method that receives remembered nested-receiver blocks, with `@f_impl` as its null-passing wrapper — is described
-under "Remembered Block Addresses", copy_alloc_speed_plan.md 7-19):
+For each eligible function `f`, the codegen emits the entries the exe calls (`@f_tl`, and `@f_tlb` / `@f_tlv` / `@f_typed` when
+they apply) and the internal variants that compiled code calls directly. When `@f_pre` / `@f_own` / `@f_str` / `@f_tup` holds the
+body, `@f_impl` is a wrapper around it.
 
 #### `@f_impl` (internal)
 
-The actual implementation. Receives parameters as `i64` handles (one per declared param).
-If the return type annotation is `float`, the ABI is `double` (no boxing/unboxing in the hot path).
-All other return types use `i64` handle ABI.
+The actual implementation. `int` / `float` parameters arrive as raw `i64` / `double`; every other parameter as a handle, with the
+object's address added in the `_pre` variant when the caller has it. The result is always the pair `{ i64 status, T value }`
+(`status_ret.rs`, object_memory_plan.md 4-1 ⅰ): status 1 means an exception left the function and the value is meaningless.
 
 ```llvm
-define internal i64 @f_impl(i64 %_h0, i64 %_h1, ...) {
+define internal { i64, i64 } @f_impl(i64 %_h0, double %_h1, ...) {
 entry:
   ; alloca declarations
-  ; parameter unwrapping (CB_TO_INT / CB_TO_FLOAT for typed params, store for handles)
   ; body
 }
 ```
 
+How a value crosses a call inside the module (the caller picks the variant from the static types):
+
+| Variant | What crosses by address | Where |
+|---------|------------------------|-------|
+| `@f_pre` | the receiver's and the arguments' blocks (`%_bps`, `%_bpaN`, `%_bpbN`), next to the handles | "Remembered Block Addresses" |
+| `@f_own` | the returned instance: `{ i64, { ptr, i64 } }` (address, or null and a handle) | `owned_returns.rs` |
+| `@f_str` / `@f_tup` | the returned `str` / tuple of numbers, written into the caller's slot | `str_returns.rs` / `tup_returns.rs` |
+| `@f_blk` | the receiver only; the body is loads and stores | below |
+| `@f_fast` | nothing: the fields of `let` parameters arrive as numbers | below |
+| `@f$as.C_…` | the same variants for a trait / protocol / Union parameter whose class the caller knows | below |
+
 #### `@f_tl` (public — called by the interpreter)
 
-Wrapper with the uniform calling convention expected by `exec.rs`:
+Wrapper with the uniform calling convention the exe expects (`native_api::call_tl_entry`):
 
 ```llvm
 define [dllexport] i32 @f_tl(ptr %args, i32 %_n, ptr %out) {
@@ -434,7 +434,7 @@ The status ABI (object_memory_plan.md 4-1 ⅱ, `ENTRY_TAIL` in `function.rs`) co
 
 #### `@f_fast` (internal — emitted when class params are present)
 
-Receives class instance fields as raw scalars instead of arena handles. This eliminates all `CB_GET_FLOAT_FIELD` / `CB_GET_INT_FIELD` callbacks in the hot path; the function is pure arithmetic and LLVM can inline and hoist it freely.
+Receives class instance fields as raw scalars instead of arena handles. The hot path then reads no field at all; the function is pure arithmetic and LLVM can inline and hoist it freely.
 
 A `_fast` variant is only emitted if:
 - At least one parameter is a class instance with typed (`int`/`float`) fields
@@ -476,12 +476,12 @@ receiver's slot and checks: class word = a per-site cell (non-zero), all child i
 table). `calls_only_intrinsics` accepts `@*_blk` callees. Gate: `gate/ffi/blk_slot_class.ar`.
 
 **Bodies that may raise (3-1 ⅵ ④ ②).** A `_blk` body may call the callbacks that only record an error
-(`blk_allowed_cb`: `CB_INT_OVERFLOW`, `CB_ZERO_DIV`; `call_cb` does not set `blk_failed` for them) and the pure helpers
-`BLK_PURE_HELPERS` (`@_tl_idiv` …); `calls_only_intrinsics` follows the `%ArCallbacks` field registers to allow exactly
-those. After the error the body returns the marker at once (`-2` / `0.0`, `emit_exception_return`). The variant goes into
+(`blk_allowed_cb`: `CB_INT_OVERFLOW`, `CB_ZERO_DIV`, `CB_PUSH_FRAME`; `call_cb` does not set `blk_failed` for them) and the pure helpers
+`BLK_PURE_HELPERS` (`@_tl_idiv` …); `calls_only_intrinsics` follows the registers loaded from the two tables to allow exactly
+those. After the error the body returns status 1 at once (`emit_exception_return`). The variant goes into
 `fn_fails` / `fn_overflows` under `blk_fail_key(sym)` (`X#blk`; `emit_fn_blk` counts its own sites and restores the
-counters), and every `_blk` call (outer fast path and inner calls) is followed by `check_exc_after_call(blk_fail_key(..))`:
-marker → pending flag → leave. The `_blk` call still keeps the remembered blocks (`cb_field_of_call`): after an error the
+counters), and every `_blk` call (outer fast path and inner calls) is followed by `check_exc_after_call(blk_fail_key(..), status)`:
+status ≠ 0 → leave. The `_blk` call still keeps the remembered blocks (`cb_field_of_call`): after an error the
 code leaves (or jumps to `except`) before using them. Gate: `gate/ffi/blk_overflow.ar`.
 
 #### `@f$as.C_impl` (internal — trait / protocol parameters specialized to a class, object_memory_plan.md 3-4 ⅰ)
@@ -533,7 +533,7 @@ define [dllexport] i32 @f_typed(ptr %_args, ptr %_ret, ptr %_err) {
 }
 ```
 
-**ErrSlot レイアウト**（`native_api.rs` の `#[repr(C)] ErrSlot` と一致必須）:
+**ErrSlot レイアウト**（`native_api/mod.rs` の `#[repr(C)] ErrSlot` と一致必須）:
 
 | offset | field | contents |
 |--------|-------|----------|
@@ -562,13 +562,13 @@ define [dllexport] i32 @f_typed(ptr %_args, ptr %_ret, ptr %_err) {
 - LLVM が typed 関数同士をインライン化できる（ネイティブ間呼び出しコストは実測 0ns）
 
 **適格条件**（`generate_llvm_module` の `typed_candidates` — インタープリタ側
-`exec.rs::build_typed_sig` と一致必須）:
+`exec/modules.rs::build_typed_sig` と一致必須）:
 - トップレベル関数（メソッド・ジェネレータは対象外）
 - 全パラメータが `let` かつ `int`/`float` 注釈、デフォルト値なし
 - 戻り値が `int`/`float`
 - 本体がコールバック不要（fixpoint: 破棄された typed 関数を呼ぶ関数も連鎖的に破棄）
 
-**インタープリタ側ディスパッチ**（`eval.rs dispatch_native_evaled` 冒頭）:
+**インタープリタ側ディスパッチ**（`eval/native.rs` の `dispatch_native_evaled` 冒頭）:
 モジュールロード時に `{name}_typed` シンボルを解決して `NativeFnRef.typed_fn_ptr` に
 キャッシュ。呼び出し時は引数を u64 スロット配列（スタック上 `[0u64; 16]`）に詰めて
 直接呼び出し、status != 0 なら `ErrSlot::into_typed_error()` で例外（箇所あり・`vm_raise_built` で送出し、
@@ -576,7 +576,7 @@ define [dllexport] i32 @f_typed(ptr %_args, ptr %_ret, ptr %_err) {
 
 **AST インラインキャッシュ（関数ポインタ焼き込み）**:
 `Expr::Call` は `cache: NativeCallCache`（`ast.rs`、`RefCell<Option<Arc<dyn Any>>>`）を持つ。
-`eval_call`（`eval.rs`）は呼び出し先が以下を満たすと初回実行時に `Arc<NativeFnRef>` を
+`eval_call`（`eval/calls.rs`）は呼び出し先が以下を満たすと初回実行時に `Arc<NativeFnRef>` を
 このスロットへ焼き込む:
 
 - `Expr::Ident` 呼び出しで、バインディングが**不変**（`let` / import 束縛）
@@ -599,7 +599,7 @@ define [dllexport] i32 @f_typed(ptr %_args, ptr %_ret, ptr %_err) {
 `cpp_bridge/codegen.rs` の `gen_dll_fn` は、全プリミティブシグネチャ
 （params ∈ {int, long, float, double}、ret ∈ {void, int, long, float, double}）の C 関数に
 `{name}_typed` ラッパーも生成する（`cpp_typed_eligible` — インタープリタ側
-`exec.rs::build_cpp_typed_sig` と条件一致必須）。
+`exec/modules.rs::build_cpp_typed_sig` と条件一致必須）。
 
 - シンボルは初回呼び出し時に static へキャッシュ（従来は毎呼び出し GetProcAddress）
 - 引数は u64 スロットからの純キャストで、CB コールバック（TLS）を一切通らない
@@ -612,14 +612,15 @@ CB_CALL_FN 経由で C 関数を呼ぶ場合、`ar_call_fn` は typed シグネ�
 直接呼ぶ。enter/exit_native_call・per-arg unmarshal CB・結果 marshal CB が消え、
 STATE アクセスは ~8回 → 1–2回になる（実測: DrawPixel 1回あたり 0.83µs → 0.42µs）。
 
-**キャッシュ注意**: ラッパー DLL（`ar_{stem}.dll`）は存在チェックのみの永続キャッシュ。
-codegen 変更後は削除して再生成させること（shim はソース比較で自動再利用される）。
+**キャッシュ**: ラッパー DLL（`ar_{stem}.dll`）は、生成するソース・ヘッダ・ビルドの設定から作るハッシュ（`cache_stamp`・隣の `.syms` に
+書く）が今のものと同じときだけ使い回し、違えば作り直す（MSVC が要る）。codegen を変えたら、コミットしているキャッシュ（`gate/` と
+`examples/`）も作り直してコミットする。
 
-### Approach-1 Pre-reads
+### Pre-reads of parameter fields
 
-At function entry, for each class-instance parameter that satisfies the purity condition, the codegen reads all typed fields once via a single callback per field, stores the values into stack allocas, and inserts them into `preread_fields`. Subsequent `Expr::Attr` accesses on those params emit plain `load` instructions instead of callback calls.
-
-This is the primary source of speedup for methods operating on typed class instances (e.g., physics simulations).
+At function entry, for each class-instance parameter that the body never writes (`body_writes_param`), the codegen reads the typed
+number fields once into stack slots (`preread_fields`), and later `param.field` expressions are plain `load`s of those slots. When the
+layout is static the reads go through the block address; otherwise through one callback per field.
 
 ### Type Specialization for Binary Operators
 
@@ -658,8 +659,8 @@ of typed containers, calls of function values / defaulted module functions / Arr
   `int` and is `0.5`, known_bugs.md #44), and narrowed `Any` variables are not proven either.
 - `mut x: <union / Any> = <number>` stays a handle (`decl_keeps_native`): the variable may hold a non-number later.
 
-The committed gate `.arc` files embed the codegen of the exe that made them, so the ordinary gates do **not** run the current
-codegen. After changing what generated code does, run `scripts/gate_fresh_arc.ps1`.
+The gate `.arc` files are not tracked; `gates_every_time.ps1` recompiles those older than the exe, so the ordinary gates run the
+current codegen (`scripts/gate_fresh_arc.ps1` forces a full recompile).
 
 ### Generator Functions (`gen f(...)`)
 
@@ -684,7 +685,7 @@ For example, `class Vec2D` → `fn dot` is exported as `Vec2D__dot_impl` / `Vec2
 
 When one eligible function calls another eligible function in the same module, the codegen emits a direct `call` to `@callee_impl` instead of routing through `CB_CALL_FN` or `CB_CALL_METHOD`. This eliminates the callback overhead for intra-module calls.
 
-For `let` (immutable) parameters, the codegen emits a `CB_DEEP_COPY` before the call, matching the interpreter's immutable-argument semantics.
+For `let` (immutable) parameters, an argument that may be changed through another holder is copied before the call, matching the interpreter (`copy_for_let`: by address when the class is static, else `CB_BORROW_OR_COPY` / `CB_COPY_FRESH`).
 
 Direct calls (functions and methods, every return type) are wrapped with `CB_ARENA_SAVE` / `CB_ARENA_COMPACT`
 to reclaim temporaries created inside the callee **only when the callee can push** (`pushing_fns`, a fixpoint
@@ -740,8 +741,8 @@ value is not observable. (`emit_nested_field_assign`, 8-7, still covers values t
 (value → receiver → read → op → write, known_bugs.md #71). ⚠ Before ⅴ the general path read `a.b` with `CB_GET_ATTR_IC`
 and called `CB_INST_BLOCK` on the child handle for the read and again for the write (`self.leaf.v += 1` once per call).
 A parent that is not a variable (`xs[i].c.v += 1`) has its block fetched once (`CB_INST_BLOCK`) and both the read and the
-write go through `BlockSrc::OwnedField` (the child read from that parent block; the write's block passes `null_if_pending`, so
-an overflow in the operation leaves the field unchanged as the general path does; 3-24 ⅵ).
+write go through `BlockSrc::OwnedField` (the child read from that parent block; an overflow in the
+operation leaves the function before the write, so the field is unchanged as on the general path; 3-24 ⅵ).
 
 **Seeded block caches (object_memory_plan.md 3-24 ⅵ).** A local's block cache (`%_ip_x`) can start filled when the binding
 already knows the block, so the first `x.f` calls no `CB_INST_BLOCK`:
@@ -1098,7 +1099,7 @@ and the callee refetched the block (`CB_INST_BLOCK`), twice per round in k4. Chi
 Such a method also exports `i32 @X_tlb(ptr %args, i32 %_n, ptr %bps, ptr %out)` (3-24 ⅰ, `GenCtx::tlb_wrapper`): the `_tl` argument
 loads, then `%bps` goes to `_pre` as the receiver block when it is non-null and its class word (`block::CLASS_OFFSET`)
 equals the entry's own cell; otherwise `CB_INST_BLOCK` takes the block from the receiver handle and fills that cell.
-The exe registers `_tlb` beside `_tl` (`NativeMethod::tlb`, looked up when the `.arc` is loaded; old `.arc` files lack it)
+The exe registers `_tlb` beside `_tl` (`NativeMethod::tlb`, looked up when the `.arc` is loaded; 0 when the method has none)
 and `call_native_entry` uses it with `recv_block` (the receiver's block when nobody holds a write borrow, else null) for
 methods called by the VM (`call_native_method_at`, constructions with a compiled `__init__` included) and by
 `call_method_common` (the copy's block when a `let self` receiver is copied).
@@ -1106,7 +1107,7 @@ A method with an `int` / `float` parameter also exports `i32 @X_tlv(ptr %args, i
 `@X_tlk` (`i64`, 2 bits per parameter: `RAW_ARG_INT` / `RAW_ARG_FLOAT`, else 0 = handle; at most `RAW_ARG_MAX` parameters;
 3-24 ⅳ, `raw_arg_kinds` / `raw_arg_loads` in `function.rs`): the same entry as `_tlb` (or, with no receiver block, `_impl`
 directly), except that those parameters arrive as the number itself (`f64` bits for `float`), so there is no `CB_TO_INT` /
-`CB_TO_FLOAT`. The exe looks up both when loading (`NativeMethod::tlv` / `tlk`; old `.arc` files lack them), and only the
+`CB_TO_FLOAT`. The exe looks up both when loading (`NativeMethod::tlv` / `tlk`; 0 when the method has none), and only the
 VM path (`call_native_method_at`) uses them: `raw_entry_ok` checks every numeric position with the callbacks' own rule
 (`native_int_of` / `native_float_of`, also used by `ar_to_int` / `ar_to_float`); if one is not a number, the call goes
 through `_tl` / `_tlb` and the generated code reports the error as before. `call_method_common` still passes handles.
@@ -1593,7 +1594,7 @@ Runtime) / 158 (handle source); `s[i] == "x"` compares the byte inline when the 
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is
   `emit_concat_call`) also yields a `PartLen` per part: literal → char count at compile time, `str(n)` / `format(n)` of a raw
   `int` → `@_ar_int_len` (sign + digits; `i64::MIN` via the unsigned negation), a `str` slot → `@_ar_text_len` (bytes that are
-  not `10xxxxxx` in the `SharedText`; offsets `shared_text::TEXT_HEAD_OFFSET` / `TEXT_LEN_OFFSET` / `TEXT_DATA_OFFSET` from
+  not `10xxxxxx` in the `SharedText`; offsets `shared_text::TEXT_HEAD_OFFSET` / `TEXT_USED_OFFSET` / `TEXT_DATA_OFFSET` from
   `offset_of!`, baked into the `.arc`). Any other part (`float`, a handle, an f-string) → the old concat + `CB_LEN`.
 - `len(x.f)` of a `str` slot → `@_ar_text_len`.
 - `len(f(..))` / `len(x.m(..))` (positional args only, not lifted) where the callee has a `$len` variant → call the variant.
@@ -1679,7 +1680,7 @@ If neither is found, native compilation is skipped and a v0 `.arc` is written.
 
 ---
 
-## `import[rs]` — Rust Crate Loader (`rs_loader.rs`)
+## `import[rs]` — Rust Crate Loader (`rs_loader/`)
 
 `import[rs] some_crate` (or `import[rs "1.2"] some_crate` for version pinning) loads a native Rust crate at import time, without a pre-compiled `.arc`. For the module-loading side of this (`load_rs_module`, cache keys, dispatch table), see the `importation` skill.
 
@@ -1689,7 +1690,7 @@ If neither is found, native compilation is skipped and a v0 `.arc` is written.
 2. **Scan signatures** — walks all `.rs` files, collecting `pub fn` and `pub struct` + `impl` blocks whose types are ABI-compatible.
 3. **ABI-compatible types** — `i*/u*`, `f32`, `f64`, `bool`, `String`, `&str`, `&[u8]`, `Vec<u8>`, `[u8; N]`.
 4. **RustCrypto Digest pattern** — if the crate re-exports `digest::Digest` and defines `pub type` aliases, synthesises one-shot hash functions (`sha256(input: str) -> str` returning lowercase hex).
-5. **Generate wrapper** — writes a temporary Cargo project (`ar_rs_{stem}/`) with a `lib.rs` containing `#[no_mangle] pub unsafe extern "C" fn {name}_tl(args, n) -> i64` wrappers for every compatible function, and struct arenas backed by `OnceLock<Mutex<HashMap<i64, T>>>`.
+5. **Generate wrapper** — writes a temporary Cargo project (`ar_rs_{stem}/`) with a `lib.rs` containing an exported `{name}_tl(args, n, out) -> i32 status` (`relay_entry`) around a generated `{name}_tl_value` for every compatible function, the relay table `ArRelay` (above), and struct arenas backed by `OnceLock<Mutex<HashMap<i64, T>>>`.
 6. **Compile** — runs `cargo build --release`.
 7. **Cache** — reads the resulting `.dll`/`.so`/`.dylib` bytes, calls `cache_native(module_name, exports, dll_bytes)`, then cleans up the temp directory.
 8. **Return stubs** — returns synthesised `Stmt::FnDef` / `Stmt::ClassDef` nodes for the type checker and interpreter to use.
@@ -1714,7 +1715,7 @@ These integer sentinels are shared between native code and the interpreter:
 | `1` | `True` |
 | `2` | `False` |
 | `-1` | `StopIteration` |
-| `-2` | `TL_EXCEPTION` (returned by a handle-returning `_impl` that raised; **not** how exceptions are detected) |
+| `-2` | `TL_EXCEPTION` (a handle-returning callback failed; in a compiled function's result the status says so, not this value) |
 | `≥ 3` | Dynamic value stored in `VALUE_ARENA` |
 
 ### Exception propagation (known_bugs.md #27 / #28)
@@ -1729,8 +1730,7 @@ calls `CB_RAISE_VALUE`, which stores the value and position (`PendingError::Rais
 handed over (3-20 ⅱ); the bare `raise` calls `CB_RERAISE`. Runtime
 errors (`ZERO_DIV` / `INT_OVERFLOW` / `TYPED_ERROR`) are stored as a built-in exception's class descriptor plus text
 (`PendingError::Builtin`, 3-20 ⅰ) and become `"<type>: <msg>"` there too. The compiled function
-then returns at once in its own return type (`emit_exception_return`: `ret double 0.0` for `float`, `ret i64 -2`
-otherwise). Receivers look at the **state**, never at the return value:
+then returns at once with status 1 (`emit_exception_return`; `status_ret.rs`). Receivers look at the **status**, never at the value:
 
 **Error stack frames** (object_memory_plan.md 4-2 ⅰ, D-7): `ErrorSlot` also holds `frames`, the positions the generated frames
 added while the exception travelled. Where an exception leaves (or is caught in) a compiled frame, the code calls
@@ -1745,7 +1745,7 @@ Typed entries (`_typed`, zero-TLS, 4-2 ⅱ) carry the same sites in the `ErrSlot
 the ErrSlot table). Callbacks that run Arrow code (`ar_call_fn`'s slow path, method calls, constructors) go through
 `Interpreter::call_from_compiled` (4-2 ⅲ): it pushes `COMPILED_CALLER` on the call-name stack, so `vm_call_failed` does not
 add the caller's (positionless) frame — the calling generated code adds its own. `call_value_from_compiled` also names the
-callee's frame after the function. ⚠ Not yet: callback errors outside `try` (#38, 4-3).
+callee's frame after the function. Callback errors add the frame of the failing call too (4-3 ⅰ).
 
 - **Interpreter entries** (`eval/native.rs`, both function paths, and the method entry `call_native_method_at`) call
   `take_error()` after every native call (one state read; the taking path is `#[cold]`). ⚠ Before #28 the function entries looked at the pending
@@ -1753,8 +1753,7 @@ callee's frame after the function. ⚠ Not yet: callback errors outside `try` (#
 - **Direct calls between compiled functions** (`call_impl` / `_pre` / `_fast` / `_blk` / `_own` / `_str` / `_tup`): every internal
   variant returns `{ i64 status, T }` (T = its old return type; object_memory_plan.md 4-1 ⅰ, `llvm_codegen/status_ret.rs`):
   status 1 marks an exception exit (the body's `ret` lines carry `; exc-ret`, `wrap_status_rets` turns them into the pair),
-  and the payload keeps the old flag value (`-2` / `0.0` / (null, -2)) so the `_tl` entries, which ignore the status, behave as
-  before. If the callee may raise, the caller compares the status with 0 right after the call (after `rewind_after_call`,
+  (the value is then `-2` / `0.0` / (null, -2) and nobody reads it); the public entries return the same status to the exe (4-1 ⅱ). If the callee may raise, the caller compares the status with 0 right after the call (after `rewind_after_call`,
   so the rewind's `phi` keeps its blocks) and returns at once when it is set (`check_exc_after_call`; before 4-1 it read the
   thread's pending flag). An error of a callback leaves through the same status (4-3 ⅰ). "May raise" (`failing_fns`) is a fixpoint in
   `generate_llvm_module`, next to `pushing_fns`: a function whose body has `raise`, or that directly calls a may-raise
@@ -1792,10 +1791,17 @@ callee's frame after the function. ⚠ Not yet: callback errors outside `try` (#
 
 ## Speedup Summary
 
-| Workload | Compiled vs. interpreted |
-|----------|-------------------------|
-| Pure `int`/`float` loop | 100–200× (direct LLVM arithmetic) |
-| Class-instance methods with typed fields + `_fast` | 10–50× (zero field-read callbacks) |
-| Handle-heavy workloads (lists, dicts, mixed types) | 2–5× (call overhead eliminated) |
+Measured 2026-12-21 on a Ryzen 7 7730U with `scripts/speed_modes.ps1` (0.14.3, object layout 12; the kernels of
+`examples/bench/speed_modes/`; medians of 7 runs):
 
-The primary bottleneck in handle-heavy code is the callback ABI itself (GEP + load + indirect call per operation). The `_fast` variant and approach-1 pre-reads eliminate this for typed class arithmetic.
+| Kernel | Compiled vs. VM | Compiled vs. CPython 3.12 |
+|--------|----------------:|--------------------------:|
+| k1 number methods of an instance | 148× | 93× |
+| k2 loop over `list[Body]` | 107× | 71× |
+| k3 appending to a `list[float]` | 43× | 24× |
+| k4 string concatenation | 28× | 21× |
+| k5 constructing instances | 5.0× | 8.6× |
+| k6 the VM calling compiled methods | 2.8× | 1.4× |
+
+What is still slow is what still goes through a callback: operations on values whose layout the static type does not decide, and
+`x in <list>`, list literals, enum comparisons, `raise` (about 0.7 µs with its `except`; CPython 0.14 µs). `scripts/handle_census.ps1 -Dynamic` counts the calls.

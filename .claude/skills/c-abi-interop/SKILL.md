@@ -63,9 +63,9 @@ memcpy（40–80B で ~2–5ns、C→C の同呼び出しと同額 = Arrow 固�
 ### InstanceData raw ブロック（Case C レイアウト）— P1 実装済み
 ```
 Box<[u64]>（8B アラインメント保証）
-slot 0      : 管理用の 8 バイト（object_memory_plan.md D-1・2-2 で参照カウント・借用を置く。今は 0）
+slot 0      : 管理用の 8 バイト（参照カウント・借用・共有中・object_memory_plan.md D-1・`inst_ref::mgmt`）
 slot 1      : クラスの型記述子へのポインタ（`ClassPtr::addr`・object_memory_plan.md 2-1）
-slot 2      : flags（上位 32 bit）・下位 32 bit は空き
+slot 2      : 下位 16 bit = flags・bit 16〜63 = フィールド 0〜47 の初期化のフラグ（2-6 の ⅱ）
 slot 3..    : フィールド（C ABI レイアウト: 宣言順 + C アラインメント規則）
 ```
 レイアウトの唯一の定義は `interpreter::value::instance::block`（`HEAD_WORDS` / `CLASS_WORD` / `FLAGS_WORD` / `FIELDS_OFFSET`）。

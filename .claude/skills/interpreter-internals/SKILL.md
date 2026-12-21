@@ -315,9 +315,12 @@ Exception propagation uses the error string `RAISE_SENTINEL = "\x00__raise__:...
 
 ---
 
-## Native API (`native_api.rs`)
+## Native API (`native_api/`)
 
-All values crossing the ABI boundary are `i64` handles into a thread-local `VALUE_ARENA: Vec<Value>`.
+A public entry of a compiled module or a relay DLL is `i32 entry(args, n, out)`: it returns a status (0 = ok, 1 = exception)
+and writes the value to `out` (`TlEntry` / `call_tl_entry`). Its arguments and results are `i64` handles into a thread-local
+`VALUE_ARENA: Vec<Value>` (`_tlv` entries take numbers and `str` directly). Inside a module, compiled code passes objects by
+address (layouts and variants: the `partial-compile` skill, "Object Layouts the Generated Code Reads").
 
 | Handle | Meaning |
 |--------|---------|
@@ -325,7 +328,7 @@ All values crossing the ABI boundary are `i64` handles into a thread-local `VALU
 | `1` (`TL_TRUE`) | `Value::Bool(true)` |
 | `2` (`TL_FALSE`) | `Value::Bool(false)` |
 | `-1` (`TL_STOP_ITER`) | iteration exhausted |
-| `-2` (`TL_EXCEPTION`) | returned after a raise; exceptions are detected from the native-call state (`take_error_or_raise` / `CB_EXC_PENDING`), not from this value (known_bugs.md #28) |
+| `-2` (`TL_EXCEPTION`) | a callback failed (object_memory_plan.md 4-3 ⅰ); a compiled function says so with its status, and the exe takes the error with `take_error` |
 | `>= 3` | index into `VALUE_ARENA` |
 
 `ArCallbacks` (needs the interpreter) and `ArRuntime` (does not) are `#[repr(C)]` structs of function pointers that a compiled module's DLL
@@ -349,6 +352,6 @@ For the typed-ABI pointer-argument extension used by `import[cpp-dll]`/`import[c
 | Lexical scope | `src/interpreter/scope.rs` | `push/pop_scope`, `assign_var` |
 | Exception machinery | `src/interpreter/exceptions.rs` | `make_error_class`, sentinel string |
 | Async task threads | `src/interpreter/async_mgr.rs` | `AsyncManagerData`, `SendableEnv` |
-| Native ABI handle table | `src/interpreter/native_api.rs` | `VALUE_ARENA`, `ArCallbacks` |
+| Native ABI: tables, arena, entries | `src/interpreter/native_api/mod.rs` + `callbacks/` | `ArCallbacks`, `ArRuntime`, `ArRelay`, `call_tl_entry` |
 | PyO3 interop | `src/interpreter/py_interop.rs` + `py_interop/` | `load_py_int_module`, value conversion |
 | Debugger | `src/interpreter/debugger.rs` | `break_point`, step mode |

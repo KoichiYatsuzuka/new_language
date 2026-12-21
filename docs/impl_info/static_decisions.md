@@ -123,13 +123,16 @@ VM は命令の `mut_mask` に `MASK_TRIVIAL_BIND` を立て、実行時は引�
 ### インスタンスのレイアウト（`InstanceData`・`src/interpreter/value/instance.rs`）
 
 ```text
-raw[0]       : bit 0〜31 = class_id、bit 32〜63 = flags（不変・raw レイアウト・例外・new_type・初期化済みのフラグ）
-raw[1..]     : raw レイアウトのクラスのフィールド（C のレイアウト・宣言の順）
-boxed_fields : それ以外のクラスのフィールド（Box<[Option<(Value, 可変か)>]>）
+バイト 0〜7   : 管理用の 8 バイト（参照カウント・借用・共有中のフラグ）
+バイト 8〜15  : クラスの型記述子へのポインタ（ClassPtr::addr）
+バイト 16〜23 : 下位 16 bit = flags（不変・raw レイアウト・例外・new_type）、bit 16〜63 = フィールド 0〜47 の初期化のフラグ
+バイト 24〜   : raw レイアウトのクラスのフィールド（C のレイアウト・宣言の順）か、ほかのクラスのスロット
 ```
 
 raw レイアウトになるのは、trait を実装せず、フィールドが全部数（`int` / `float` / `int32` などの C の型）で、24 個以下のクラス
-です（`RawLayout::for_class`）。位置は C の整列の規則で決めます。
+です（`RawLayout::for_class`）。位置は C の整列の規則で決めます。ほかのクラスのフィールドはスロットに置きます: 型が決まるもの
+（`float` / `int` / `bool` / `str` / `list` / `dict` / Arrow のクラス）は 8 バイト、決まらないもの（`Any`・`Union`・`tuple` など）は
+タグと中身の 16 バイトです（`SlotKind`）。インタープリタだけが使う情報は、このブロックより前に置きます。
 
 ### VM：箇所ごとのインラインキャッシュ
 
@@ -139,13 +142,13 @@ VM はフィールドの位置を、コンパイルのときには決めませ�
 1. コンパイラは `obj.f` を `GetAttr(name_idx, cache_idx)` にする。`Compiler::add_name` が名前ごとに `Chunk::attr_caches` の
    枠を 1 つ足すので、枠は箇所ごとに別になる
 2. 初めて通ると、キャッシュは空なので外れる。`get_attr_val` が `field_index` を名前で引いて値を読み、
-   `(class_id, 位置, アクセスレベル)` を 64 ビットに詰めて枠に書く（`AttrCache::fill`）
-3. 次からは、インスタンスの `class_id` が枠と同じなら、位置をそのまま使う（`InstanceData::ic_slot` → `field_value`）
+   `(型記述子のポインタを詰めた鍵 ClassPtr::ic_key, 位置, アクセスレベル)` を 64 ビットに詰めて枠に書く（`AttrCache::fill`）
+3. 次からは、インスタンスのクラスの鍵が枠と同じなら、位置をそのまま使う（`InstanceData::ic_slot` → `field_value`）
 4. 別のクラスのインスタンスが来れば外れて、2 をやり直す（枠は 1 クラス分だけ覚える）
 
 - 局所変数のレシーバは、写さずに読む超命令になります（`GetAttrLocal` / `GetAttrLocal2`（`a.b.c`）/ `SetAttrLocal`）。
 - 書き込みの当たりの経路も、フィールドの可変性と型のタグを確かめます（`set_attr_fast` → `store_field_checked`）。
-- メソッドの呼び出しも、同じ枠にレシーバの `class_id` を覚えます。多重定義でなく、ネイティブのメソッドでもない
+- メソッドの呼び出しも、同じ枠にレシーバのクラスの鍵を覚えます。多重定義でなく、ネイティブのメソッドでもない
   インスタンスメソッドだけです（`fill_method_ic`）。
 - ツリーウォーク（定義文の中の式）は `Expr::Attr` のノードの `cache` を使い、仕組みは同じです。
 
@@ -154,9 +157,9 @@ VM はフィールドの位置を、コンパイルのときには決めませ�
 `--compile` の生成コードは、AST から静的に並びを求め（`static_class_layout`。実行時の `RawLayout::for_class` と同じ判定）、
 次の条件をすべて満たすフィールドをポインタから直接読み書きします（`direct_read_plan`）。
 
-- 同じモジュールの raw レイアウトのクラス
-- フィールドが全部 `public`
-- 読む型が幅に合う
+- 同じモジュールの、raw レイアウトかスロットの位置が宣言だけで決まるクラス（`static_slot_layout`。`private` のメンバーがあってもよい。
+  アクセスは型検査が確かめている）
+- 読む型が幅かスロットの種類に合う
 
 1. クラスごとに、表（クラスの名前・フィールドごとの名前と `direct_field_info` = 位置 | 幅 << 16 | `mut` << 20）を DLL の
    定数として出す

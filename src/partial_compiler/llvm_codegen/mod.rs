@@ -1,13 +1,8 @@
-// llvm_codegen.rs — LLVM IR text generator for Arrow native compilation.
+// llvm_codegen/mod.rs — ネイティブコンパイルの LLVM IR の生成（`.ll` の文面。`module_compiler` が clang で DLL にする）。
 //
-// Replaces codegen.rs. Emits LLVM IR (.ll) instead of Rust source (.rs).
-// The .ll file is compiled to a shared library by module_compiler using clang.
-//
-// The handle-based ABI (all values as i64 tags) and ArCallbacks struct layout
-// are preserved exactly from the old codegen, so exec.rs/native_api.rs are
-// unchanged.
-//
-// Eligibility rules are identical to the old codegen.
+// ここにあるのは、内部の型（`Ty`・`FnSig`）、コンパイルできる関数の判定（`eligible_fn` / `stmt_eligible` / `expr_eligible`）と、
+// モジュール全体の組み立て（`generate_llvm_module`）。関数・文・式と、値をポインタで持つ経路は同じディレクトリの各ファイルにある
+// （一覧と、値のレイアウト・関数の変種・エラーの伝え方は `.claude/skills/partial-compile/SKILL.md`）。
 
 use std::collections::{HashMap, HashSet};
 use crate::ast::{BinOp, CallArg, Expr, MatchPattern, Param, Resolution, Stmt, TupleTarget};

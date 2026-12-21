@@ -123,6 +123,9 @@ python -m impl_python examples/basics/control_flow.ar
 - ⚠ **新しい検査の影響を `examples/` で測るときは母集団を 9 カテゴリに限ること**（7.5 でここを踏んだ）。
 
 ⚠ A/B 系（`-A`）は **「直前のタスクのコミット」からビルドしたバイナリ**を基準にすること。
+⚠ 2 つの exe の `.arc` の版（`arc_format::OBJECT_LAYOUT`）が違うと、互いの `.arc` を読めないので `-A` のゲートは使えない
+（object_memory_plan.md 4-3）。基準の exe に別の worktree を与え、それぞれが作った `.arc` で `gate/` を走らせて比べる。版を上げる
+場合（オブジェクトのバイトの並び・コールバックの表の途中や約束・公開の入口）は `partial-compile` スキルの「When to raise `OBJECT_LAYOUT`」。
 ⚠ A/B 系は exe ごとに 1 回だけ走らせ（[scripts/gate_ab.ps1](scripts/gate_ab.ps1)・gate_speed_plan.md フェーズ 6）、結果を exe のハッシュで
 保存する。`compare_outputs` と `compare_bytecode` は同じ実行（`AR_VM_DUMP=1`）を読み、新しい側（`target/release`）は
 `gates_every_time` が残した結果を読む。⇒ 基準の exe を 1 回走らせれば、あとは数秒。⚠ release の exe は同じソースから
@@ -212,5 +215,6 @@ Detailed, situational reference material lives in `.claude/skills/` and is loade
 ⚠ The full backlog — every remaining task with its rationale, prerequisites and implementation
 caveats — lives in [FUTURE_FEATURE.md](implementation_logs/FUTURE_FEATURE.md). Read it before picking up work.
 
-1. **Expand native compilation** — support closures, generators, and `block_return`/`loop_yield` in compiled functions
+1. **Expand native compilation** — functions that still stay in the VM: lambdas, nested functions that are stored or capture a `mut` variable,
+   `static mut`, `for mut`; and lazy (not eager-list) generators
 2. **Async enhancements** — `async` blocks inside native-compiled functions; shared mutable state via explicit `Mutex`-style primitives

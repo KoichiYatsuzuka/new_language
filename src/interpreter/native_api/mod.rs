@@ -832,9 +832,9 @@ fn take_error_slow() -> Option<String> {
 ///
 /// - `fn_ptr`: `@X_tl(ptr 引数のハンドル, i32 個数, ptr 値の出力) -> i32 状態`（[`TlEntry`]）
 /// - `globals`: クラスを定義したモジュールの大域の番号（呼ぶ間だけそこへ差し替える・1-7）
-/// - `tlb`: `@X_tlb(ptr 引数のハンドル, i32 個数, ptr レシーバのブロック) -> i64` か 0（レシーバのブロックを受け取るメソッドだけが持つ・
+/// - `tlb`: `@X_tlb(ptr 引数のハンドル, i32 個数, ptr レシーバのブロック, ptr 値の出力) -> i32 状態` か 0（レシーバのブロックを受け取るメソッドだけが持つ・
 ///   object_memory_plan.md 3-24 の ⅰ）。[`call_native_entry`] が選ぶ
-/// - `tlv`: `@X_tlv(ptr 引数, i32 個数, ptr レシーバのブロック) -> i64` か 0。数の仮引数を数のまま受け取る（`tlk` の 2 bit が
+/// - `tlv`: `@X_tlv(ptr 引数, i32 個数, ptr レシーバのブロック, ptr 値の出力) -> i32 状態` か 0。数の仮引数を数のまま受け取る（`tlk` の 2 bit が
 ///   `RAW_ARG_INT` / `RAW_ARG_FLOAT` の位置・ほかはハンドル）。数の仮引数を持つメソッドだけが持ち、VM から呼ぶ
 ///   [`call_native_method_at`] が使う（3-24 の ⅳ）
 #[derive(Clone, Copy)]

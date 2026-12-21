@@ -22,7 +22,7 @@
 #     **測る exe 自身で** sim_core / micro_core を --compile する（.arc は作った exe の codegen を埋め込むので、
 #     片方の .arc を他方が読むと比較にならない）
 #   * 参照のモード（exe によらないので 1 回に 1 回だけ走らせる・表の exe は `ref`）: `python` は python/*.py を PATH の python で、
-#     `cxx_val` / `cxx_heap` は cxx/*.cpp を clang++ -O2（ar_config.json の llvm.path）で。値で持つ形と 1 個ずつヒープに置く形
+#     `cxx_val` / `cxx_heap` は cxx/*.cpp を clang++ -O2（ar_config.json の llvm.path・無ければ PATH）で。値で持つ形と 1 個ずつヒープに置く形
 #     （speed_plan.md 1-1）。Python を測ると、最後の exe の interp / native と並べた `vs python` の表（比）も出す
 #   * C++ の DLL のモード（cpp）は sim_kernels.dll を MSVC で作る（ar_config.json の cpp.msvc）。作れなければそのモードを
 #     `SKIPPED cpp: <理由>` と出して飛ばす
@@ -117,8 +117,14 @@ function Prepare-Ref([string]$mode, [string]$kind) {
     }
     $cfg = Get-Content (Join-Path $repo 'ar_config.json') -Raw -Encoding utf8 | ConvertFrom-Json
     $clang = ''
-    if ($null -ne $cfg.llvm -and $null -ne $cfg.llvm.path) { $clang = Join-Path $cfg.llvm.path 'bin\clang++.exe' }
-    if ($clang -eq '' -or -not (Test-Path $clang)) { return 'ar_config.json has no usable llvm.path (clang++)' }
+    # ⚠ llvm.path は別のデバイスのドライブを指していることがある。Join-Path は無いドライブで止まるので、文字列でつなぐ
+    if ($null -ne $cfg.llvm -and $null -ne $cfg.llvm.path) { $clang = "$($cfg.llvm.path)\bin\clang++.exe" }
+    if ($clang -eq '' -or -not (Test-Path $clang)) {
+        # 無ければ PATH の clang++（arrow の --compile も PATH の clang を使う）
+        $onPath = Get-Command clang++ -ErrorAction SilentlyContinue
+        if ($null -eq $onPath) { return 'clang++ is neither in ar_config.json llvm.path nor on PATH' }
+        $clang = $onPath.Source
+    }
     if (-not (Test-Path (Join-Path $src "cxx\$kind.cpp"))) { return "no cxx\$kind.cpp" }
     Copy-Item (Join-Path $src 'cxx\*') $dir
     $argv = @('-O2', '-std=c++17')

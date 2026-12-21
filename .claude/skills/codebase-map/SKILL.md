@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (444 files, 201471 lines)
+src/  (444 files, 201466 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (250)
@@ -486,7 +486,7 @@ src/  (444 files, 201471 lines)
       heap_ops.rs (685)
       len_variant.rs (221)
       lift.rs (391)
-      mod.rs (2605)
+      mod.rs (2600)
       num.rs (983)
       obj_lists.rs (222)
       owned.rs (403)
@@ -767,7 +767,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   run_extension_debug.ps1 (92)
   scan_examples.ps1 (64)
   speed_milestones.ps1 (155)
-  speed_modes.ps1 (425)
+  speed_modes.ps1 (431)
   speed_vs_python.ps1 (188)
   stale_doc_refs.ps1 (169)
   str_append_bench.ps1 (31)
@@ -824,7 +824,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 
 (repo root)
   ar_config.json (38)
-  CLAUDE.md (216)
+  CLAUDE.md (220)
   README.md (317)
 ```
 _Generated 2026-12-21 by generate-codebase-map.ps1_
