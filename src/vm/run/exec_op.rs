@@ -452,6 +452,13 @@ fn uint_to_int_top(interp: &Interpreter, buf: &mut [Value]) -> Result<(), String
     Ok(())
 }
 
+/// `Op::BuildListOf` の本体（呼ぶ所に展開しない・object_memory_plan.md 4-6）: 頂上の `n` 個を種類 `kind` の配列の `list` に替える。
+#[inline(never)]
+fn build_list_of_top(buf: &mut Vec<Value>, n: usize, kind: u8) {
+    let data = crate::interpreter::ListData::take_top(buf, n, crate::ast::ListElemKind::from_u8(kind));
+    buf.push(Value::List(crate::interpreter::ListRef::from_data(data)));
+}
+
 /// `Op::PackElems` の本体（呼ぶ所に展開しない・object_memory_plan.md 2-4 の ② / ③）: 頂上の `list` の要素・`dict` の値を種類 `kind` の
 /// 配列に詰め直す。
 #[inline(never)]
@@ -2145,6 +2152,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let vals = buf.split_off(split);
             buf.push(interp.vm_build_list(vals));
         }
+        Op::BuildListOf(n, kind) => build_list_of_top(buf, *n as usize, *kind),
         Op::BuildTuple(n) => {
             let split = buf.len() - *n as usize;
             let vals = buf.split_off(split);

@@ -639,6 +639,10 @@ pub enum Op {
     MakeCode(u32),
     /// リテラルリスト構築: 末尾 N 要素を pop して `Value::List` を push（`[a, b, ..]`）。
     BuildList(u16),
+    /// 要素の種類の決まったリテラルリスト構築: 末尾 N 要素を pop して、種類 `u8`（`ast::ListElemKind` の数）の配列の `Value::List` を push
+    /// （`[1, 2, 3]`・`BuildList(N)` ＋ `PackElems` と同じ結果・object_memory_plan.md 4-6・`ListData::take_top`）。
+    /// フィールドは (要素の数, 種類)。
+    BuildListOf(u16, u8),
     /// リテラルタプル構築: 末尾 N 要素を pop して `Value::Tuple`（要素型名収集）を push（`(a, b, ..)`）。
     BuildTuple(u16),
     /// リテラル集合構築: 末尾 N 要素を pop して `Value::Set`（`set_insert` で重複排除）を push（`{a, b, ..}`）。
@@ -663,7 +667,7 @@ pub enum Op {
     /// 1 命令なので、**既存のバイトコードは変わらない**。
     SeqFinish(u8),
     /// 頂上の `list` の要素・`dict` の値を、型検査が書いた配列の種類（`ast::ListElemKind` の数・1 = `f64`・2 = `i64`）に詰め直す
-    /// （リテラル・内包・型の付いた空の `[]` / `{}` を作った直後・object_memory_plan.md 2-4 の ② / ③）。入らなければ何もしない（`ListData::pack`）。
+    /// （`*` の展開を含むリテラル・辞書のリテラルを作った直後・object_memory_plan.md 2-4 の ② / ③）。入らなければ何もしない（`ListData::pack`）。
     PackElems(u8),
     /// 種類 `u8`（`ast::ListElemKind` の数）の並びの空の `list` を push する（型の付いた空の `[]`・内包の蓄積先・2-4 の ②）。
     /// `BuildList(0)` / `BuildEmptyList` ＋ `PackElems` の 1 命令版（空の `list` を作るたびに 2 命令を回さない）。

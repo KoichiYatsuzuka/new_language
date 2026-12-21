@@ -138,6 +138,7 @@ pub const OP_NAMES: [&str; 125] = [
     "UIntToInt",
     "CopyForAssign",
     "FreshCell",
+    "BuildListOf",
 ];
 
 /// `Op` を宣言順のインデックスへ落とす。
@@ -274,5 +275,6 @@ pub fn op_index(op: &Op) -> u8 {
         Op::UIntToInt => 122,
         Op::CopyForAssign => 123,
         Op::FreshCell(_) => 124,
+        Op::BuildListOf(_, _) => 125,
     }
 }

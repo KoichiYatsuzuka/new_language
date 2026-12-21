@@ -640,6 +640,8 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::Subscript
             | Op::SetIndex
             | Op::BuildList(_)
+            // `BuildListOf` の `u8` は配列の種類（`ast::ListElemKind`）＝ slot でも cell でもない
+            | Op::BuildListOf(_, _)
             | Op::BuildTuple(_)
             | Op::BuildSet(_)
             | Op::BuildDict(_)

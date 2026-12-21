@@ -29,6 +29,35 @@ fn pack_makes_numeric_stores_only_when_every_element_fits() {
     assert_eq!(bools.kind(), ListElemKind::Val);
 }
 
+/// VM のリテラル（`take_top`・object_memory_plan.md 4-6）は、取り出した値を詰めた `list`（`packed`）と同じで、下の値を残す。
+#[test]
+fn take_top_builds_the_same_list_as_packing() {
+    let instance = || {
+        let class = std::rc::Rc::new(crate::interpreter::ClassValue::synthetic("Item", crate::interpreter::value::ClassPtr::new_user("Item")));
+        Value::Instance(InstRef::new(crate::interpreter::InstanceData::new_empty(class, 0)))
+    };
+    let tops = [
+        vec![],
+        vec![Value::Int(3), Value::Int(i64::MIN)],
+        vec![Value::Float(-0.0), Value::Float(f64::NAN)],
+        vec![Value::Float(1.0), Value::Int(2)],
+        vec![Value::Int(1), Value::str("a")],
+        vec![Value::Bool(true)],
+        vec![instance(), instance()],
+        vec![instance(), Value::None],
+    ];
+    for top in &tops {
+        for kind in [ListElemKind::Val, ListElemKind::F64, ListElemKind::I64, ListElemKind::Obj] {
+            let mut stack = vec![Value::str("below")];
+            stack.extend(top.iter().cloned());
+            let got = ListData::take_top(&mut stack, top.len(), kind);
+            let want = ListData::packed(top.clone(), kind);
+            assert_eq!((got.kind(), shown(&got)), (want.kind(), shown(&want)), "{kind:?}");
+            assert_eq!(format!("{stack:?}"), format!("{:?}", [Value::str("below")]));
+        }
+    }
+}
+
 #[test]
 fn numeric_store_reads_back_the_same_values() {
     let l = floats(&[1.0, 2.5, -3.0]);

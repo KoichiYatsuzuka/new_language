@@ -218,6 +218,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::MetaInfo(n) => format!("META_INFO {n}"),
         Op::MakeCode(c) => format!("MAKE_CODE {c}"),
         Op::BuildList(n) => format!("BUILD_LIST {n}"),
+        Op::BuildListOf(n, k) => format!("BUILD_LIST_OF {n} {k}"),
         Op::BuildTuple(n) => format!("BUILD_TUPLE {n}"),
         Op::BuildSlice => "BUILD_SLICE".to_string(),
         Op::SubscriptSlice => "SUBSCRIPT_SLICE".to_string(),

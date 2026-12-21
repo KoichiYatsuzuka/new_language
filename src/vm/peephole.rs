@@ -177,6 +177,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::SetIndex
         | Op::SetIndexLocal(_)
         | Op::BuildList(_)
+        | Op::BuildListOf(_, _)
         | Op::BuildTuple(_)
         | Op::BuildSet(_)
         | Op::BuildDict(_)

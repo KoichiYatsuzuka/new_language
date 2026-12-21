@@ -658,23 +658,25 @@ impl Compiler {
                 self.emit(Op::BuildSlice);
             }
             Expr::List(items, elem_kind) => {
-                // 展開が無ければ従来どおり 1 命令（**バイトコードを変えない**）。
+                // 型検査が決めた配列の種類（`list[float]` は `f64` の配列・2-4 の ②）
+                let kind = elem_kind.get();
+                let typed = kind != crate::ast::ListElemKind::Val;
+                // 展開が無ければ 1 命令
                 if items.iter().any(|e| e.is_spread()) {
                     self.compile_seq_spread(items)?;
                     self.emit(Op::SeqFinish(0));
-                } else if items.is_empty() && elem_kind.get() != crate::ast::ListElemKind::Val {
+                    if typed {
+                        self.emit(Op::PackElems(kind as u8));
+                    }
+                } else if items.is_empty() && typed {
                     // 型の付いた空の `[]`（`mut xs: list[float] = []`・2-4 の ②）
-                    self.emit(Op::BuildEmptyListOf(elem_kind.get() as u8));
+                    self.emit(Op::BuildEmptyListOf(kind as u8));
                 } else {
                     let n = u16::try_from(items.len()).ok()?;
                     for it in items {
                         self.compile_expr(it.expr())?;
                     }
-                    self.emit(Op::BuildList(n));
-                }
-                // 型検査が決めた配列の種類（`list[float]` は `f64` の配列・2-4 の ②）
-                if !items.is_empty() && elem_kind.get() != crate::ast::ListElemKind::Val {
-                    self.emit(Op::PackElems(elem_kind.get() as u8));
+                    self.emit(if typed { Op::BuildListOf(n, kind as u8) } else { Op::BuildList(n) });
                 }
             }
             Expr::Tuple(items) => {

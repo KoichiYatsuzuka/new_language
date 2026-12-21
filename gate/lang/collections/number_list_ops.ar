@@ -66,3 +66,39 @@ mng <- async->list[bool]:
 mng.wait_for_finish()
 check_eq(mng.results[0], [True, False, True, False, True, True], "in a task")
 check_eq([shared == Color.GREEN, 6 in ns], [True, True], "after the task")
+
+# リテラルを積み場から直接、数・インスタンスの配列にする（object_memory_plan.md 4-6）。どの回も新しい `list` で、書き換えても次の回に
+# 残らない。要素の式が関数を呼ぶもの・入れ子・`*` の展開・別の型を入れられる広い型も
+class Item:
+    mut n: int
+
+fn twice(let n: int) -> int:
+    return [n, n][1] * 2
+
+fn literals(let n: int) -> list[Any]:
+    mut out: list[Any] = []
+    for i in range(n):
+        mut a = [1, twice(i), i]
+        mut b = [0.5, float(i), -0.0]
+        mut items = [Item(i), Item(i + 1)]
+        mut mixed: list[Union[int, str]] = [i, 7]
+        let nested = [[i], [i, i + 1]]
+        a.append(i * 10)
+        b[0] = 2.5
+        items[1].n += 5
+        mixed.append("w")
+        out.append([a, b, items[1].n, mixed, nested, [*a, 9], [100, a[1], *[8]]])
+    return out
+
+check_eq(literals(2), [
+    [[1, 0, 0, 0], [2.5, 0.0, 0.0], 6, [0, 7, "w"], [[0], [0, 1]], [1, 0, 0, 0, 9], [100, 0, 8]],
+    [[1, 2, 1, 10], [2.5, 1.0, 0.0], 7, [1, 7, "w"], [[1], [1, 2]], [1, 2, 1, 10, 9], [100, 2, 8]],
+], "literals in a loop")
+fn second_fails(let n: int) -> list[int]:
+    return [1, 10 // n, 3]
+fn caught() -> list[int]:
+    try:
+        return second_fails(0)
+    except ZeroDivisionError:
+        return [4, 5]
+check_eq([caught(), second_fails(5)], [[4, 5], [1, 2, 3]], "an error between the elements")

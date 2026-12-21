@@ -315,26 +315,46 @@ impl ListData {
             return;
         }
         let Store::Val(items) = &self.store else { return };
-        let packed = match kind {
-            ListElemKind::Val | ListElemKind::Obj => return,
+        if let Some(packed) = Self::numbers_of(items, kind, items.capacity()) {
+            *self = packed;
+        }
+    }
+
+    /// `items` が全部、数の種類 `kind` の値なら、その数の配列の `list`（要素 `capacity` 個分の領域を取る）。ほかは `None`。
+    fn numbers_of(items: &[Value], kind: ListElemKind, capacity: usize) -> Option<Self> {
+        match kind {
+            ListElemKind::Val | ListElemKind::Obj => None,
             ListElemKind::F64 => {
-                let mut out = Vec::with_capacity(items.capacity());
+                let mut out = Vec::with_capacity(capacity);
                 for v in items {
-                    let Value::Float(f) = v else { return };
+                    let Value::Float(f) = v else { return None };
                     out.push(*f);
                 }
-                Store::F64(out.into())
+                Some(out.into())
             }
             ListElemKind::I64 => {
-                let mut out = Vec::with_capacity(items.capacity());
+                let mut out = Vec::with_capacity(capacity);
                 for v in items {
-                    let Value::Int(n) = v else { return };
+                    let Value::Int(n) = v else { return None };
                     out.push(*n);
                 }
-                Store::I64(out.into())
+                Some(out.into())
             }
-        };
-        self.store = packed;
+        }
+    }
+
+    /// `stack` の末尾の `n` 個を取り出して、種類 `kind` の配列の `list` にする（VM のリテラル・`Op::BuildListOf`）。結果は
+    /// [`Self::packed`] と同じで、数の `list` は途中に `Value` の配列を作らない（object_memory_plan.md 4-6）。
+    ///
+    /// 例: `let xs = ListData::take_top(buf, 3, ListElemKind::I64);`
+    pub fn take_top(stack: &mut Vec<Value>, n: usize, kind: ListElemKind) -> Self {
+        let at = stack.len() - n;
+        if let Some(numbers) = Self::numbers_of(&stack[at..], kind, n) {
+            // SAFETY: 末尾の `n` 個は全部 `int` か `float`（上で確かめた）で、捨てるときにすることが無い
+            unsafe { stack.set_len(at) };
+            return numbers;
+        }
+        Self::packed(stack.split_off(at), kind)
     }
 
     /// [`Self::pack`] のポインタの配列: 要素が全部インスタンスなら、参照を `Value` から移してポインタの配列にする（参照カウントは変えない）。
