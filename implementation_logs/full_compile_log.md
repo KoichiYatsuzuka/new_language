@@ -38,3 +38,39 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
   `RUSTFLAGS=-C target-feature=+crt-static -C link-arg=/NODEFAULTLIB:libucrt.lib -C link-arg=/DEFAULTLIB:ucrt.lib`。
   この exe の import は OS の DLL と `api-ms-win-crt-*` と `python312.dll` だけになり、同じ形の 623 件が全部基準と一致した
   （16.2 MB で、今の exe と同じ大きさ）。設定は 3-1 で `.cargo/config.toml` に入れる。
+
+## 1-3 Python 連携の分け方（2026-12-21）
+
+### 今のつなぎ目
+
+- インタープリターから Python への呼び出しは、`py_interop` の関数を通る（`native` なしのビルドには同じ関数の
+  `py_interop_stub.rs` がある）。例外は `ops/display.rs` の 2 か所（`with_py` を直接使う）と、`PyObjHandle` の中身・`Clone` / `Drop`。
+- 逆向き（Python からインタープリター）は、`Interpreter` のメソッド約 20 個（`call_value_evaled`・`get_attr_val`・`gen_next` など）と、
+  `Value` の中身（`ListData`・`DictRef`・`ShRc`・`ClassPtr` を直接作り、読む）。
+- `import[py]` が無くても、`=> py_list[int]` は CPython を使う。1-1 の試験はこの 2 件（`ffi/native_slices`・`lang/builtins/slices`）を
+  対象に数えていたので外した（対象 621・対象外 182）。「Python を使うプログラム」を import のタグだけで決めてはいけない。
+
+### 比べた方法
+
+| 方法 | 結果 |
+|---|---|
+| OS の遅延読み込み（`/DELAYLOAD`） | 使えない（LNK1194）。exe は `python312.dll` のデータを 22 個 import している（`PyExc_ValueError`・`_Py_NoneStruct` など） |
+| (A) 初めて使うときに読む | **動いた**（下） |
+| (B) 付属 DLL を Python なし・ありの 2 種類作る | 境界が増えず安全。約 16 MB の DLL が 2 種類になり、起動用 exe が先にどちらを読むか決める（`py_list` も見る必要がある）。目標 2 の出来合いの exe も 2 種類要る。feature `native` を分ける |
+| (C) Python の部分だけを DLL にする | 勧めない。両方の DLL が同じ Rust のコードを持つので、大域の状態が 2 組になる（型の記述子 `coll_ref` / `share_mark` の `DESC`・組み込みのクラスの表・dict のハッシュの種 `key_hash::SEEDS`・`NsId`・スレッドの番号・mimalloc）。1 つでも共有し忘れると、「入れたのに引けない辞書」のように黙って壊れる |
+| Rust の `dylib` で大域を共有する | 標準ライブラリも DLL になり、`+crt-static`（計画書の D-2）と両立しない。試していない |
+
+### (A) の作り方と結果
+
+- リンクする `python312.lib` を、自前のものに替える。中身は `python312.dll` の全 1,696 個の名前について、書き換えられるスロット
+  `__imp_<名前>` と、関数には `jmp [__imp_<名前>]` の入口。はじめは `__imp_Py_IsInitialized`（pyo3 が最初に呼ぶ関数）だけが自前の関数を指し、
+  そこで `LoadLibrary("python312.dll")` して全部のスロットを `GetProcAddress` で埋める。無ければ何が足りないかを出して終わる。
+  pyo3 には `PYO3_CONFIG_FILE` の `lib_dir` で渡す。**Arrow のソースは変えていない**（試作は C と MASM。名前は `dumpbin /headers python312.lib` から）。
+- C ランタイムは D-2 の形。exe の import は OS の DLL だけになった。
+- Python なしの環境（`standalone_gate.ps1 -MockBuild -MockExe`）: 621 / 621 が合格（DEPS を含む）。
+- Python ありの環境: `gate/` の `import[py]` を書いたテスト 193 件が全部合格。
+- Python が無いとき: `import[py]` のプログラムは `RuntimeError: this program uses Python (import[py]), but python312.dll was not found`・exit 1。
+- 速さ: `py_boundary_bench`（2 回の最小）の差は 27 行とも正負が混ざった -27〜+8 ns（負の対照は取っていない）。`print(1)` の起動は中央値 14.2 → 12.5 ms。
+- 大きさ: 16.27 MB。Python と FFI の両方を外した exe は 14.24 MB なので、使わないプログラムが余分に持つ Python の部分は 2 MB 以下。
+- 残る作業（(A) に決めたとき）: スロットの生成をビルドに組み込む・Python の場所の探し方（今は PATH だけ）・読み込みを `with_py` の入口で行い、
+  失敗を例外にする・起動時の型検査が `.pyi` / 標準ライブラリを探す処理（6-4 で無くなる）。

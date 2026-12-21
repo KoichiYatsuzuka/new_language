@@ -7,13 +7,13 @@
 #   1. 基準: gate/ を `gates_every_time.ps1` と同じ引数で走らせた結果（保存があれば読むだけ）。
 #   2. 対象を分ける: 正常系（名前が `_error` で終わらない）を `AR_CHECK_ONLY=1 AR_DIAG_IMPORTS=1` で検査だけ走らせ、
 #      import 先を含めて言語のタグを書いた import を集める（`src/diag_out.rs` の `import_lang`）。外部言語のタグ
-#      （$ForeignTags）が 1 つでもあれば対象外。知らないタグは止める（黙って振り分けない）。
+#      （$ForeignTags）が 1 つでもあれば対象外（`py_list` などの型を書いたテストも Python）。知らないタグは止める（黙って振り分けない）。
 #   3. 作業フォルダ（一時フォルダの下・祖先に ar_config.json が無いこと）に gate/ とリポジトリの ar_config.json
 #      （LLVM の場所）を写し、写しからテストごとにビルドする:
 #        目標 1: arrow.exe --standalone <テスト>.ar -o <出力のフォルダ>        → 起動用 exe・付属 DLL・.arc
 #        目標 2: arrow.exe --standalone-exe <テスト>.ar -o <出力のフォルダ>    → <名前>.exe 1 つだけ
-#      どちらも、走らせるのは <出力のフォルダ>\<テストの名前>.exe（引数なし）。外部言語を使うテストは、ビルドが
-#      エラーで止まることを確かめる（D-1）。
+#      どちらも、走らせるのは <出力のフォルダ>\<テストの名前>.exe（引数なし）。C / C++・C#・JS・Rust を
+#      使うテストは、ビルドがエラーで止まることを確かめる（D-1）。Python のテストは今は数えない（3-5 で足す）。
 #      ⚠ ビルドのコマンドはまだ無い（2-3・3-4・4-2 で作る。名前を変えたらここも変える）。最初の 1 件で
 #        <名前>.exe ができなければ、全部を「ビルドできない」と数えて終わる。
 #   4. ビルドが終わったら写した gate/ を消す（生成物にソースの絶対パスが残っていても読めないように）。
@@ -34,13 +34,15 @@
 #   （どちらの形でも合格には数えない）。
 #   `-ExtraPath <dir>,..` は、環境は絞ったまま PATH の前に足す（1-2 の調べ: python312.dll だけを見せて、ほかに何に
 #   頼るかを見る）。モックはコンパイルしないので、作業フォルダに ar_config.json を写さない（設定への依存が見える）。
+#   `-MockExe <exe>` は、置く exe だけを替える（基準は -Exe の保存した結果のまま。ビルドの形を変えた exe を、gate/ の
+#   `.arc` を作り直さずに確かめる・1-3）。
 #
 # 使い方:
 #   ./scripts/standalone_gate.ps1                 # 目標 1
 #   ./scripts/standalone_gate.ps1 -Goal 2         # 目標 2
 #   ./scripts/standalone_gate.ps1 -List           # 対象と対象外（外部言語のタグ）の一覧だけ
 #   ./scripts/standalone_gate.ps1 -Only 'lang\\basics\\'   # 相対パスの正規表現で絞る
-#   ./scripts/standalone_gate.ps1 -Min 623        # 動いた件数が 623 未満なら exit 1
+#   ./scripts/standalone_gate.ps1 -Min 621        # 動いた件数が 621 未満なら exit 1
 #   ./scripts/standalone_gate.ps1 -MockBuild [-LooseEnv] -Only '...'   # 試験そのものの確かめ
 # 最後の行は `STANDALONE-GATE (goal N): <動いた件数> / <対象の件数> passed …`。詳細は target/standalone_gate/report_g<N>.txt。
 # exit: 0 = 走り終えた（件数は最後の行）、1 = -Min を下回った・外部言語のテストがビルドできた（D-1 に反する）、
@@ -57,12 +59,13 @@ param(
     [switch]$MockBuild,
     [switch]$LooseEnv,
     [string[]]$ExtraPath = @(),
+    [string]$MockExe = '',
     [switch]$Keep,
     [switch]$List
 )
 
 $ErrorActionPreference = 'Stop'
-if (($ExtraPath.Count -gt 0 -or $LooseEnv) -and -not $MockBuild) { Write-Host '-ExtraPath / -LooseEnv weaken the check; use them only with -MockBuild' -ForegroundColor Red; exit 2 }
+if (($ExtraPath.Count -gt 0 -or $LooseEnv -or $MockExe) -and -not $MockBuild) { Write-Host '-ExtraPath / -LooseEnv / -MockExe weaken the check; use them only with -MockBuild' -ForegroundColor Red; exit 2 }
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $Exe) { $Exe = Join-Path $repo 'target\release\arrow.exe' }
 if (-not (Test-Path $Exe)) { Write-Host "not built: $Exe (run: cargo build --release)" -ForegroundColor Red; exit 2 }
@@ -76,6 +79,7 @@ $gateRoot = (Resolve-Path (Join-Path $repo 'gate')).Path
 # ⚠ どちらにも無いタグは止める（タグを足したら、どちらかに足す）。
 $ForeignTags = @('py', 'py-int', 'rs', 'cs-dll', 'cs-proc', 'js-proc', 'cpp-dll', 'cpp-lib')
 $ArrowTags = @('ar', 'tl', 'arc', 'tlc')
+$PythonTags = @('py', 'py-int')
 # フォルダの外に在ってはいけない DLL（Python・VC++ 再頒布可能パッケージ）。System32 に在っても頼ってはいけない。
 $DenyDll = '^(python\d*|libpython.*|vcruntime\d+(_\d+)?|msvcp\d+(_\w+)?|vcomp\d+|concrt\d+|vccorlib\d+|ucrtbased|vcruntime\d+d|msvcp\d+d)\.dll$'
 
@@ -247,6 +251,9 @@ foreach ($c in $cls) {
     $unknown = @($tags | Where-Object { ($ForeignTags -notcontains $_) -and ($ArrowTags -notcontains $_) })
     if ($unknown.Count -gt 0) { $clsErrors += "$($c.Rel): unknown import tag(s) $($unknown -join ', ') (add them to `$ForeignTags or `$ArrowTags)"; continue }
     $f = @($tags | Where-Object { $ForeignTags -contains $_ })
+    # `=> py_list[int]` などは、`import[py]` が無くても CPython のオブジェクトを作る（1-3 で 2 件がこの形だった）。
+    # ⚠ 見るのは入口の文だけ。import 先だけが使うテストを足すと対象に残るが、Python の無い環境で RUN が落ちるので分かる。
+    if ([IO.File]::ReadAllText((Join-Path $gateRoot $c.Rel)) -match '\bpy_(list|dict|set)\b') { $f = @($f + 'py' | Sort-Object -Unique) }
     if ($f.Count -gt 0) { $foreign[$c.Rel] = $f } else { $targets.Add($c.Rel) }
 }
 if ($clsErrors.Count -gt 0) {
@@ -310,7 +317,7 @@ if ($MockBuild) {
     Write-Host '== build: MOCK (arrow.exe as <name>.exe; the copied .ar is the argument) ==' -ForegroundColor Yellow
     $bin = Join-Path $base 'bin'
     $null = New-Item -ItemType Directory -Force $bin
-    Copy-Item $Exe (Join-Path $bin 'arrow.exe')
+    Copy-Item -LiteralPath $(if ($MockExe) { (Resolve-Path $MockExe).Path } else { $Exe }) -Destination (Join-Path $bin 'arrow.exe')
     foreach ($rel in $targets) {
         $e = $entries[$rel]
         $null = New-Item -ItemType Directory -Force $e.Out
@@ -340,6 +347,8 @@ $d1Violations = @()
 if ($buildAvailable -and -not $MockBuild) {
     foreach ($rel in $foreign.Keys) {
         $b = $entries[$rel].Build
+        # Python は D-1 の対象ではない（3-5 で動くようにする）。エラーで止めるのは C / C++・C#・JS・Rust
+        if (@($foreign[$rel] | Where-Object { $PythonTags -notcontains $_ }).Count -eq 0) { continue }
         if ((-not $b.TimedOut) -and $b.Exit -eq 0) { $d1Violations += $rel }
     }
 }
