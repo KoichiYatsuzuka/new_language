@@ -9,7 +9,7 @@
 
 
 use crate::shared_text::SharedText;
-use crate::interpreter::{ClassValue, Interpreter, KeyRef, Value};
+use crate::interpreter::{ClassValue, InstanceData, Interpreter, KeyRef, ListElems, Value};
 
 /// `obj[key]` の値を借りて `f` に渡す。
 #[inline]
@@ -229,20 +229,33 @@ impl Interpreter {
 /// enum のメンバーどうしの `==`（`values_eq_at` と同じ規則: 同じ enum なら `value` を比べる）。演算子のメソッドを持つ enum・違う enum・
 /// `value` が整数でも文字列でもないものは `None`（今までの入口が比べる）。
 pub(crate) fn enum_eq_fast(a: &crate::interpreter::InstRef, b: &crate::interpreter::InstRef) -> Option<bool> {
-    let x = a.try_borrow().ok()?;
-    if x.class().enum_of.is_none() || x.class().has_operator_method() {
+    // タスクと共有中のインスタンスは、ほかのスレッドが書かないよう読みの数を足して借りる
+    if a.is_shared() || b.is_shared() {
+        let (x, y) = (a.try_borrow().ok()?, b.try_borrow().ok()?);
+        return enum_members_eq(&x, &y);
+    }
+    // SAFETY: 共有中でないのでこのスレッドだけが触り、[`enum_members_eq`] は利用者のコードを呼ばないので、参照を使い終わるまで
+    //   誰も書くために借りない（object_memory_plan.md 4-5: 比べるたびに両方の読みの数を足して引いていた）
+    let (x, y) = unsafe { (a.try_borrow_unguarded().ok()?, b.try_borrow_unguarded().ok()?) };
+    enum_members_eq(x, y)
+}
+
+/// [`enum_eq_fast`] の本体。利用者のコードを呼ばない。
+#[inline(always)]
+fn enum_members_eq(x: &InstanceData, y: &InstanceData) -> Option<bool> {
+    let class = x.class();
+    if class.enum_of.is_none() || class.has_operator_method() {
         return None;
     }
-    if crate::interpreter::InstRef::ptr_eq(a, b) {
+    if std::ptr::eq(x, y) {
         return Some(true);
     }
-    let y = b.try_borrow().ok()?;
-    if x.class_desc() != y.class_desc() {
+    // メンバーのクラスはスロットが 1 つ（`value`）で、raw レイアウトではない
+    if x.class_desc() != y.class_desc() || class.field_count != 1 || x.has_raw_layout() {
         return None;
     }
-    // メンバーのクラスはスロットが 1 つ（`value`）で、raw レイアウトではない
-    if x.class().field_count != 1 || x.has_raw_layout() {
-        return None;
+    if let (Some(a), Some(b)) = (x.slot_int(0), y.slot_int(0)) {
+        return Some(a == b);
     }
     let (Some(a), Some(b)) = (x.field_ref(0), y.field_ref(0)) else { return None };
     match (&*a, &*b) {
@@ -317,7 +330,10 @@ pub(crate) fn contains_fast_inline(hay: &Value, needle: KeyRef<'_>) -> Option<bo
 fn contains_in_container(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
     match hay {
         Value::Dict(d) => d.try_borrow().ok()?.find_simple_inline(needle).map(|i| i.is_some()),
-        Value::List(items) => items.try_borrow().ok()?.with_slice(|xs| any_equal(xs, needle)),
+        Value::List(items) => {
+            let items = items.try_borrow().ok()?;
+            list_any_equal(&items, needle)
+        }
         // 小さい set は前から比べる（索引の経路を通らない・2-19）
         Value::Set(items) => {
             let items = items.try_borrow().ok()?;
@@ -364,6 +380,26 @@ pub(crate) fn set_any_equal(set: &crate::interpreter::SetData, needle: KeyRef<'_
         }
     }
     any_equal(set, needle)
+}
+
+/// `list` に `needle` と等しい要素があるか（[`any_equal`] と同じ答え）。数の配列は `Value` に直さずに数のまま比べる
+/// （object_memory_plan.md 4-5）。
+#[inline(always)]
+fn list_any_equal(items: &crate::interpreter::ListData, needle: KeyRef<'_>) -> Option<bool> {
+    match (items.elems(), needle) {
+        (ListElems::Val(xs), _) => any_equal(xs, needle),
+        (ListElems::I64(ns), KeyRef::Int(n)) => Some(ns.contains(&n)),
+        (ListElems::F64(fs), KeyRef::Int(n)) => Some(fs.contains(&(n as f64))),
+        (ListElems::I64(ns), KeyRef::Val(Value::Float(x))) => Some(ns.iter().any(|n| *n as f64 == *x)),
+        (ListElems::F64(fs), KeyRef::Val(Value::Float(x))) => Some(fs.contains(x)),
+        // 数は文字列・真偽値と等しくならない
+        (ListElems::I64(_) | ListElems::F64(_), KeyRef::Str(_) | KeyRef::Val(Value::Bool(_))) => Some(false),
+        // 残りのキー（`uint`・容器・インスタンスなど）は、`Value` の配列でも今までの入口が比べる
+        (ListElems::I64(_) | ListElems::F64(_), KeyRef::Val(_)) => None,
+        // インスタンスは `__eq__` を呼びうるので、要素があれば今までの入口が比べる
+        (ListElems::Obj(rs), _) if rs.is_empty() => any_equal(&[], needle),
+        (ListElems::Obj(_), _) => None,
+    }
 }
 
 /// ⚠ 整数のキーの走査だけを呼ぶ側に展開する（speed_plan.md 2-35・`4 in s`）。ほかのキーは [`any_equal_other`]。

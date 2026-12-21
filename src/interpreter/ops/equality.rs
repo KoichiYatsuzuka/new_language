@@ -2,7 +2,7 @@
 
 use {
     std::rc::Rc,
-    crate::interpreter::{Interpreter, Value},
+    crate::interpreter::{Interpreter, ListElems, Value},
 };
 
 impl Interpreter {
@@ -181,7 +181,13 @@ impl Interpreter {
                 if ar.len() != br.len() {
                     return Ok(false);
                 }
-                ar.with_slice(|xa| br.with_slice(|xb| Self::seq_eq(xa.iter().zip(xb.iter()), d)))?
+                match (ar.elems(), br.elems()) {
+                    // 数の配列どうしは `Value` に直さずに比べる（object_memory_plan.md 4-5）。深さの上限を越える所だけは、要素を比べる
+                    // 経路がエラーにする（入れ子の深さで答えが変わらないように）
+                    (ListElems::I64(xa), ListElems::I64(xb)) if d <= Self::EQ_MAX_DEPTH => xa == xb,
+                    (ListElems::F64(xa), ListElems::F64(xb)) if d <= Self::EQ_MAX_DEPTH => xa == xb,
+                    _ => Self::seq_eq(ar.iter().zip(br.iter()), d)?,
+                }
             }
             // `fixed_list` も**リストとして**構造比較する（`List` と規則を揃える）。
             // 要素はフラットバイト列なので、`reconstruct_item` で復元してから比べる。
@@ -353,12 +359,12 @@ impl Interpreter {
 
     /// ペアの列を短絡付きで全比較する。
     /// クロージャの中では `?` が使えないので、`all(..)` の代わりにこれを使う。
-    fn seq_eq<'v, I>(pairs: I, depth: u32) -> Result<bool, String>
+    fn seq_eq<V>(pairs: impl Iterator<Item = (V, V)>, depth: u32) -> Result<bool, String>
     where
-        I: Iterator<Item = (&'v Value, &'v Value)>,
+        V: std::ops::Deref<Target = Value>,
     {
         for (x, y) in pairs {
-            if !Self::values_eq_at(x, y, depth)? {
+            if !Self::values_eq_at(&x, &y, depth)? {
                 return Ok(false);
             }
         }
@@ -439,8 +445,17 @@ impl Interpreter {
     }
 
     pub(crate) fn contains_eq(&self, hay: &[Value], needle: &Value) -> Result<bool, String> {
+        self.contains_eq_iter(hay.iter(), needle)
+    }
+
+    /// [`Self::contains_eq`] を、要素の配列を作らずに順に見る形（`list` は `ListData::iter`）。
+    pub(crate) fn contains_eq_iter<V: std::ops::Deref<Target = Value>>(
+        &self,
+        hay: impl Iterator<Item = V>,
+        needle: &Value,
+    ) -> Result<bool, String> {
         for v in hay {
-            if self.values_eq_expr(v, needle)? {
+            if self.values_eq_expr(&v, needle)? {
                 return Ok(true);
             }
         }

@@ -4,7 +4,7 @@
 // 名前は 3 つの表に載せること（`BUILTIN_VALUE_NAMES`・`VM_BUILTIN_NAMES`・型検査の `RUNTIME_BUILTIN_NAMES`）。
 
 use crate::interpreter::InstRef;
-use crate::interpreter::{ClassValue, Interpreter, PairSource, Value};
+use crate::interpreter::{ClassValue, Interpreter, ListData, ListElems, PairSource, Value};
 
 impl Interpreter {
     /// `isinstance(x, spec)`（タスク 2-1）。CPython の `object_recursive_isinstance` と同じ考え方:
@@ -779,12 +779,12 @@ impl Interpreter {
         // 数だけ・文字列だけの列は、配列を写さずに鍵だけを並べる（`builtin_fast` の `sorted` と同じ）
         if key.is_none() {
             let fast = match &it {
-                Value::List(l) => l.borrow().with_slice(|xs| sort_plain_copy(xs, reverse)),
-                Value::Tuple(t) => sort_plain_copy(t.all_values(), reverse),
+                Value::List(l) => sort_plain_list(&l.borrow(), reverse),
+                Value::Tuple(t) => sort_plain_copy(t.all_values(), reverse).map(ListData::from),
                 _ => None,
             };
             if let Some(out) = fast {
-                return Ok(Value::List(packed_list(out, list_kind(&it))));
+                return Ok(Value::List(crate::interpreter::ListRef::from_data(out)));
             }
         }
         // 並べた `list` は元の配列の種類を保つ（2-4 の ②）
@@ -1853,10 +1853,48 @@ fn list_kind(v: &Value) -> crate::ast::ListElemKind {
     }
 }
 
-/// 比べる値（`key_of`）が全部 `int`・全部 `float`（NaN なし）・全部 `str` なら、並べて真。ほかは何もせずに偽。
+/// `list` を並べた、同じ種類の配列の新しい `list`（[`sort_plain_copy`] と同じ対象・同じ順）。数の配列は数のまま写して並べる
+/// （object_memory_plan.md 4-5: 全部の要素を `Value` に直してから鍵を取り出し、結果をまた数の配列へ詰めていた）。
 ///
-/// 比べる型を 1 回だけ決めるので、比較のたびに `apply_binop_dyn`（値のコピー・演算子の振り分け）を通らない。安定な並べ替えで、
-/// `reverse` でも等しいものの順は元のまま（CPython と同じ）。⚠ NaN は全順序でないので対象外（マージソートの比べる順で結果が決まる）。
+/// 例: `sort_plain_list(&xs.borrow(), false)`
+pub(crate) fn sort_plain_list(items: &ListData, reverse: bool) -> Option<ListData> {
+    match items.elems() {
+        ListElems::Val(xs) => sort_plain_copy(xs, reverse).map(ListData::from),
+        ListElems::I64(ns) => {
+            let mut ns = ns.to_vec();
+            sort_ints(&mut ns, reverse);
+            Some(ns.into())
+        }
+        ListElems::F64(fs) if fs.iter().any(|f| f.is_nan()) => None,
+        ListElems::F64(fs) => {
+            let mut fs = fs.to_vec();
+            sort_floats(&mut fs, reverse);
+            Some(fs.into())
+        }
+        // インスタンスは比べるメソッドを呼ぶ。空なら比べない
+        ListElems::Obj(rs) => rs.is_empty().then(|| items.empty_like(0)),
+    }
+}
+
+/// `int` を並べる（等しい値どうしを区別できないので、安定でない並べ替え）。
+fn sort_ints(ks: &mut [i64], reverse: bool) {
+    if reverse {
+        ks.sort_unstable_by(|a, b| b.cmp(a));
+    } else {
+        ks.sort_unstable();
+    }
+}
+
+/// NaN の無い `float` を並べる（`0.0` と `-0.0` の順を保つ安定な並べ替え）。
+fn sort_floats(ks: &mut [f64], reverse: bool) {
+    let cmp = |a: &f64, b: &f64| a.partial_cmp(b).expect("no NaN");
+    if reverse {
+        ks.sort_by(|a, b| cmp(b, a));
+    } else {
+        ks.sort_by(cmp);
+    }
+}
+
 /// 数だけ・文字列だけの並び（`key` なし）を並べた新しい順序。ほかの順序（混ざった型・NaN・容器）は `None`（[`sort_plain`] と同じ対象・
 /// 同じ結果）。
 ///
@@ -1873,11 +1911,7 @@ pub(crate) fn sort_plain_copy(items: &[Value], reverse: bool) -> Option<Vec<Valu
                 let Value::Int(k) = v else { return None };
                 ks.push(*k);
             }
-            if reverse {
-                ks.sort_unstable_by(|a, b| b.cmp(a));
-            } else {
-                ks.sort_unstable();
-            }
+            sort_ints(&mut ks, reverse);
             Some(ks.into_iter().map(Value::Int).collect())
         }
         Some(Value::Float(_)) => {
@@ -1888,12 +1922,7 @@ pub(crate) fn sort_plain_copy(items: &[Value], reverse: bool) -> Option<Vec<Valu
                     _ => return None,
                 }
             }
-            let cmp = |a: &f64, b: &f64| a.partial_cmp(b).expect("no NaN");
-            if reverse {
-                ks.sort_by(|a, b| cmp(b, a));
-            } else {
-                ks.sort_by(cmp);
-            }
+            sort_floats(&mut ks, reverse);
             Some(ks.into_iter().map(Value::Float).collect())
         }
         Some(Value::Str(_)) => {
@@ -1913,6 +1942,10 @@ pub(crate) fn sort_plain_copy(items: &[Value], reverse: bool) -> Option<Vec<Valu
     }
 }
 
+/// 比べる値（`key_of`）が全部 `int`・全部 `float`（NaN なし）・全部 `str` なら、並べて真。ほかは何もせずに偽。
+///
+/// 比べる型を 1 回だけ決めるので、比較のたびに `apply_binop_dyn`（値のコピー・演算子の振り分け）を通らない。安定な並べ替えで、
+/// `reverse` でも等しいものの順は元のまま（CPython と同じ）。⚠ NaN は全順序でないので対象外（マージソートの比べる順で結果が決まる）。
 fn sort_plain<T>(items: &mut [T], key_of: impl Fn(&T) -> &Value, reverse: bool) -> bool {
     use std::cmp::Ordering;
     fn by<T>(items: &mut [T], key_of: impl Fn(&T) -> &Value, reverse: bool, cmp: impl Fn(&Value, &Value) -> Ordering) {
@@ -2004,6 +2037,7 @@ mod sort_tests {
     /// 混ざった型・NaN・ほかの種類は `None`。
     #[test]
     fn plain_sort_copy_agrees_with_the_stable_order() {
+        use crate::ast::ListElemKind;
         let mut seed = 777u64;
         let mut next = || {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -2039,6 +2073,10 @@ mod sort_tests {
                     }
                     let shown = |v: &[Value]| v.iter().map(bits).collect::<Vec<_>>();
                     assert_eq!(shown(&got), shown(&expected), "kind {kind} of {n}, reverse {reverse}");
+                    // 数の配列の `list` も同じ順で、配列の種類を保つ（object_memory_plan.md 4-5）
+                    let elem = [ListElemKind::I64, ListElemKind::F64, ListElemKind::Val][kind];
+                    let sorted = sort_plain_list(&ListData::packed(keys.clone(), elem), reverse).expect("plain values");
+                    assert_eq!((sorted.kind(), shown(&sorted.to_vec())), (elem, shown(&expected)), "kind {kind} of {n}, reverse {reverse}");
                 }
             }
         }
@@ -2054,6 +2092,7 @@ mod sort_tests {
         ] {
             assert!(sort_plain_copy(&mixed, false).is_none(), "{mixed:?}");
             assert!(sort_plain_copy(&mixed, true).is_none(), "{mixed:?}");
+            assert!(sort_plain_list(&ListData::packed(mixed.clone(), ListElemKind::F64), false).is_none(), "{mixed:?}");
         }
     }
 }

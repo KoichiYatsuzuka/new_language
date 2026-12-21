@@ -187,6 +187,21 @@ pub(super) extern "C" fn ar_make_seq_of(kind: i32, args: *const ArArg, n: i32, f
     make_seq_with(kind, args, n, fresh, elem)
 }
 
+/// 配列の種類 `elem` が数で、`args` が全部その種類の数（ボックスに入れずに渡したもの）なら、その数の配列の `list`。ほかは `None`
+/// （ハンドルで渡した要素があるもの・ほかの種類は、呼ぶ側が値を取り出してから詰める）。
+///
+/// 例: `number_list_of(args, ListElemKind::I64)`
+#[inline(always)]
+fn number_list_of(args: &[ArArg], elem: crate::ast::ListElemKind) -> Option<crate::interpreter::ListData> {
+    use crate::ast::ListElemKind;
+    let all = |kind: i64| args.iter().all(|a| a.kind == kind);
+    match elem {
+        ListElemKind::I64 if all(1) => Some(args.iter().map(|a| a.a).collect::<Vec<i64>>().into()),
+        ListElemKind::F64 if all(2) => Some(args.iter().map(|a| f64::from_bits(a.a as u64)).collect::<Vec<f64>>().into()),
+        _ => None,
+    }
+}
+
 /// [`ar_make_seq`] / [`ar_make_seq_of`] の本体。`elem` はリストの配列の種類。
 fn make_seq_with(kind: i32, args: *const ArArg, n: i32, fresh: u32, elem: crate::ast::ListElemKind) -> i64 {
     // SAFETY: 生成コードが並べた `n` 個。
@@ -195,6 +210,12 @@ fn make_seq_with(kind: i32, args: *const ArArg, n: i32, fresh: u32, elem: crate:
         let mut st = s.borrow_mut();
         if st.error.is_some() {
             return Ok(TL_NONE);
+        }
+        // 数の `list` は、`Value` の配列を作らずに数の配列へ直接書く（object_memory_plan.md 4-5）
+        if kind == 0 {
+            if let Some(data) = number_list_of(args, elem) {
+                return Ok(push_with(&mut st.arena, || Value::List(crate::interpreter::ListRef::from_data(data))));
+            }
         }
         let mut items: Vec<Value> = Vec::with_capacity(args.len());
         // ⚠ 種類ごとに、要素の領域へ直接書く（一時の値にしてから写すと、書いた直後の値を 16 バイトで読み直して待つ・`write_clone` の注）

@@ -1364,6 +1364,22 @@ impl InstanceData {
         Some((d.kind, self.slot_ptr(d)))
     }
 
+    /// raw レイアウトでないクラスの、初期化済みのフィールド `idx` が `int` なら、その数（一時の値を作らない・object_memory_plan.md 4-5）。
+    ///
+    /// 例: `enum_member.slot_int(0) == Some(2)`
+    #[inline(always)]
+    pub(crate) fn slot_int(&self, idx: usize) -> Option<i64> {
+        let (kind, p) = self.slot_at(idx)?;
+        // SAFETY: 初期化済みのスロット。`I64` は 8 バイトの数、`Val` はタグと中身の 16 バイト（`tagged_slot`）
+        unsafe {
+            match kind {
+                SlotKind::I64 => Some(*(p as *const i64)),
+                SlotKind::Val if *p == super::tagged_slot::tag::INT => Some(*p.add(1) as i64),
+                _ => None,
+            }
+        }
+    }
+
     /// raw レイアウトでないクラスの、初期化済みのフィールド `idx` がインスタンスなら、そのインスタンス（参照カウントは足さない・
     /// 生成コードへ子のブロックのポインタを渡す経路 `ar_attr_block`）。
     #[inline(always)]

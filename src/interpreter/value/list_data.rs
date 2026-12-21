@@ -100,6 +100,16 @@ impl Default for Store {
     }
 }
 
+/// `list` の要素の配列を、種類ごとの型のまま借りたもの（[`ListData::elems`]）。要素を `Value` に直さずに、調べる・比べる・並べる経路が使う。
+///
+/// 例: `if let ListElems::I64(ns) = xs.elems() { ns.contains(&12) }`
+pub enum ListElems<'a> {
+    Val(&'a [Value]),
+    F64(&'a [f64]),
+    I64(&'a [i64]),
+    Obj(&'a [InstRef]),
+}
+
 /// 要素 1 つの読み出し: 配列の中の `Value` の参照か、数の配列から作った `Value`。`&Value` として使う（`Deref`）。
 ///
 /// 例: `if let Some(v) = xs.get(0) { print(&*v) }`
@@ -219,6 +229,20 @@ impl ExactSizeIterator for ListIter<'_> {}
 impl From<Vec<Value>> for ListData {
     fn from(items: Vec<Value>) -> Self {
         ListData { store: Store::Val(items) }
+    }
+}
+
+impl From<Vec<i64>> for ListData {
+    /// `int` の配列の `list`（領域を引き取る）。
+    fn from(items: Vec<i64>) -> Self {
+        ListData { store: Store::I64(items.into()) }
+    }
+}
+
+impl From<Vec<f64>> for ListData {
+    /// `float` の配列の `list`（領域を引き取る）。
+    fn from(items: Vec<f64>) -> Self {
+        ListData { store: Store::F64(items.into()) }
     }
 }
 
@@ -419,9 +443,23 @@ impl ListData {
         }
     }
 
+    /// 要素の配列を、種類ごとの型のまま借りる。
+    ///
+    /// 例: `match xs.elems() { ListElems::F64(fs) => fs.len(), _ => 0 }`
+    #[inline(always)]
+    pub fn elems(&self) -> ListElems<'_> {
+        match &self.store {
+            Store::Val(v) => ListElems::Val(v),
+            Store::F64(v) => ListElems::F64(v),
+            Store::I64(v) => ListElems::I64(v),
+            Store::Obj(v) => ListElems::Obj(v),
+        }
+    }
+
     /// 要素の配列を `&[Value]` として `f` に渡す。`Value` の配列はそのまま、数の配列は写した並び、ポインタの配列は参照カウントを足さずに
-    /// 見せる並びを渡す（読むだけの関数へ渡す経路。
-    /// 速さが要る経路は [`Self::iter`] / [`Self::get`] で読むこと）。
+    /// 見せる並びを渡す（読むだけの関数へ渡す経路）。
+    /// ⚠ 数とポインタの配列では**呼ぶたびに全部の要素の一時の配列を作る**。速さが要る経路（`in`・`==`・`max`・`sorted`）は
+    /// [`Self::elems`] / [`Self::iter`] / [`Self::get`] で読むこと（object_memory_plan.md 4-5: `12 in xs` が 4 倍遅くなっていた）。
     ///
     /// 例: `let n = xs.with_slice(|s| count_plain(s));`
     pub fn with_slice<R>(&self, f: impl FnOnce(&[Value]) -> R) -> R {

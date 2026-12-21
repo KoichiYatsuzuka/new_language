@@ -429,8 +429,7 @@ impl InstRef {
         mgmt::mark(self.block.as_ptr())
     }
 
-    /// 共有中の bit が立っているか（テストが見る）。
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// 共有中の bit（D-2）が立っているか。
     #[inline]
     pub(crate) fn is_shared(&self) -> bool {
         self.word() & mgmt::SHARED != 0

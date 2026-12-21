@@ -546,7 +546,7 @@ impl Interpreter {
             }
             // 包含検査 `in` / `not in`
             (BinOp::In, item, Value::List(lst)) => {
-                Ok(Value::Bool(lst.borrow().with_slice(|xs| self.contains_eq(xs, item))?))
+                Ok(Value::Bool(self.contains_eq_iter(lst.borrow().iter(), item)?))
             }
             (BinOp::In, item, Value::FrozenList { state, layout }) => {
                 let st = state.borrow();
@@ -574,7 +574,7 @@ impl Interpreter {
                 Ok(Value::Bool(self.contains_eq(t.all_values(), item)?))
             }
             (BinOp::NotIn, item, Value::List(lst)) => {
-                Ok(Value::Bool(!lst.borrow().with_slice(|xs| self.contains_eq(xs, item))?))
+                Ok(Value::Bool(!self.contains_eq_iter(lst.borrow().iter(), item)?))
             }
             (BinOp::NotIn, item, Value::FrozenList { state, layout }) => {
                 let st = state.borrow();

@@ -1,0 +1,43 @@
+enum Color:
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+
+enum Size:
+    S = 1
+    L = 3
+
+
+class Item:
+    mut n: int
+    fn __init__(mut self, mut n: int) -> None:
+        ...
+
+
+fn found_ints(xs: list[int]) -> list[bool]:
+    ...
+
+fn found_floats(xs: list[float]) -> list[bool]:
+    ...
+
+fn literals(n: int) -> list[Any]:
+    ...
+
+fn equal(a: list[int], b: list[int], f: list[float], g: list[float]) -> list[bool]:
+    ...
+
+fn extremes(xs: list[int], fs: list[float]) -> list[Any]:
+    ...
+
+fn ordered(xs: list[int], fs: list[float]) -> list[Any]:
+    ...
+
+fn reversed_order(xs: list[int], fs: list[float]) -> list[Any]:
+    ...
+
+fn colors(c: Color, d: Color, m: Size) -> list[bool]:
+    ...
+
+fn items() -> list[bool]:
+    ...

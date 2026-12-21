@@ -1,0 +1,68 @@
+# number_list_ops.ar — 数の `list` の `in`・`==`・`min` / `max`・`sorted` / `sort` と enum の比較（object_memory_plan.md 4-5）
+#
+# 数の配列を `Value` の配列へ直さずに読む。数の種類が違う組・空・NaN・`-0.0`・広い型の `list` へ写したもの・タスクの中での比較でも
+# 答えが変わらないこと。コンパイル済みのコードは gate/ffi/native_number_lists.ar
+from ...lib.check import check_eq
+
+enum Color:
+    RED = 1
+    GREEN = 2
+
+enum Size:
+    S = 1
+    L = 3
+
+let xs: list[int] = [7, 3, -2, 9007199254740993]
+let fs: list[float] = [1.5, 3.0, -0.0]
+let nan = float("nan")
+check_eq([7 in xs, -2 in xs, 8 in xs, 7.0 in xs, 7.5 in xs, 7 not in xs, 8 not in xs], [True, True, False, True, False, False, True], "in list[int]")
+let any_true: Any = True
+check_eq([[1, 2].count(any_true), xs == [7]], [0, False], "a bool is not an int")
+check_eq([1.5 in fs, 3 in fs, 0.0 in fs, 2 in fs, nan in [nan]], [True, True, True, False, False], "in list[float]")
+let wide: list[Any] = [7, "a", 1.5]
+check_eq(["a" in wide, 1.5 in wide, 7 in wide, "b" in wide], [True, True, True, False], "in list[Any]")
+let none: list[int] = []
+check_eq([1 in none, none == [], xs == none], [False, True, False], "an empty list")
+
+check_eq([xs == [7, 3, -2, 9007199254740993], xs == [7, 3, -2, 9007199254740992], fs == [1.5, 3.0, 0.0], [nan] == [nan]], [True, False, True, False], "equality")
+check_eq([[1, 2] != [1, 2], [1, 2] != [2, 1], [[1], [2]] == [[1], [2]], [[1.5]] == [[2.5]]], [False, True, True, False], "nested lists")
+
+check_eq([min(xs), max(xs), min(fs), max(fs)], [-2, 9007199254740993, -0.0, 3.0], "min and max")
+check_eq([repr(max([-0.0, 0.0])), repr(max([0.0, -0.0])), repr(min([nan, 1.0])), repr(min([1.0, nan]))], ["-0.0", "0.0", "nan", "1.0"], "the first of equal values stays")
+fn largest(let ns: list[int]) -> str:
+    try:
+        return str(max(ns))
+    except ValueError as e:
+        return "ValueError"
+check_eq([largest([4]), largest([])], ["4", "ValueError"], "max of an empty list")
+
+check_eq(sorted(xs), [-2, 3, 7, 9007199254740993], "sorted")
+check_eq(sorted(xs, reverse=True), [9007199254740993, 7, 3, -2], "sorted in reverse")
+check_eq(repr(sorted([0.0, 1.0, -0.0, -1.0])), "[-1.0, 0.0, -0.0, 1.0]", "equal floats keep their order")
+check_eq(repr(sorted([0.0, 1.0, -0.0, -1.0], reverse=True)), "[1.0, 0.0, -0.0, -1.0]", "in reverse too")
+fn distance(let n: int) -> int:
+    return (n - 2) * (n - 2)
+mut ys: list[int] = [3, 1, 2]
+ys.sort()
+ys.append(0)
+check_eq(ys, [1, 2, 3, 0], "sort in place")
+ys.sort(reverse=True)
+check_eq(ys, [3, 2, 1, 0], "sort in place in reverse")
+ys.sort(key=distance)
+check_eq(ys, [2, 3, 1, 0], "sort with a key")
+mut ws = ["b", "a", "é", ""]
+ws.sort()
+check_eq(ws, ["", "a", "b", "é"], "sort of texts")
+
+let c = Color.GREEN
+check_eq([c == Color.GREEN, c == Color.RED, c != Color.RED, Size.S == Size.S, Size.S == Size.L], [True, False, True, True, False], "enum members")
+
+# タスクと共有しているメンバーと数の `list`（借り方が変わる経路）
+mut shared = Color.GREEN
+mut ns: list[int] = [5, 6]
+mut mng = AsyncManager()
+mng <- async->list[bool]:
+    block_return [shared == Color.GREEN, shared == Color.RED, 6 in ns, 7 in ns, ns == [5, 6], max(ns) == 6]
+mng.wait_for_finish()
+check_eq(mng.results[0], [True, False, True, False, True, True], "in a task")
+check_eq([shared == Color.GREEN, 6 in ns], [True, True], "after the task")

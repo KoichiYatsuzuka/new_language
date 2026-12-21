@@ -2751,6 +2751,15 @@ fn sequence_literals_of_a_kind_pack_lists() {
     // 空のリストも種類を持つ（内包・`loop_yield` の蓄積先・型の付いた `[]`）
     assert_eq!(kind_of(make(0, &[], ListElemKind::F64)), Some(ListElemKind::F64));
     assert_eq!(kind_of(make(0, &[], ListElemKind::Obj)), Some(ListElemKind::Obj));
+    // 数の配列へ直接書いた値は、ハンドルで渡した同じ数を詰めたものと同じ（object_memory_plan.md 4-5）
+    for (raw, boxed, elem) in [
+        (vec![int(3), int(i64::MIN), int(-1)], vec![int(3), h(push_handle(Value::Int(i64::MIN))), int(-1)], ListElemKind::I64),
+        (vec![float(-0.0), float(f64::NAN)], vec![h(push_handle(Value::Float(-0.0))), float(f64::NAN)], ListElemKind::F64),
+    ] {
+        let (a, b) = (make(0, &raw, elem), make(0, &boxed, elem));
+        assert_eq!((kind_of(a), text(a)), (Some(elem), text(b)));
+        assert_eq!(kind_of(b), Some(elem));
+    }
     // 入らない要素があれば詰めない（値は `make_seq` と同じ）
     let mixed = [float(1.0), int(2)];
     let r = make(0, &mixed, ListElemKind::F64);

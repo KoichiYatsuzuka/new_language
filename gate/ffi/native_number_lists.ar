@@ -1,0 +1,21 @@
+# native_number_lists.ar — コンパイル済みコードで、数の `list` のリテラル・`in`・`==`・`min` / `max`・`sorted` / `sort` と enum の比較が
+# 正しい（object_memory_plan.md 4-5）。VM 側は gate/lang/collections/number_list_ops.ar
+import test_modules.native_number_lists_module as m
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(repr(m.found_ints), "<native function 'found_ints'>", "compiled")
+check_compiled(repr(m.ordered), "<native function 'ordered'>", "sorted is compiled")
+check_eq(m.found_ints([7, 3, -2]), [True, True, False, True, False, False], "in list[int]")
+check_eq(m.found_ints([]), [False, False, False, False, False, True], "in an empty list")
+check_eq(m.found_floats([1.5, 3.0, -0.0]), [True, True, True, False, True, False], "in list[float]")
+check_eq(m.literals(3), [[0, 2, 0, 0], [0.5, 0.0, 0.0, 2.5], [-1, 2, 1, 10], [0.5, 1.0, 0.0, 2.5], [-2, 2, 2, 20], [0.5, 2.0, 0.0, 2.5]], "literals in a loop")
+check_eq(m.equal([1, 2, 3], [1, 2, 3], [0.0, 1.5], [-0.0, 1.5]), [True, False, True, True, True, False, True, False], "equal lists")
+check_eq(m.equal([1, 2, 4], [1, 2, 3], [0.0, 1.5], [0.0, 1.0]), [False, True, False, False, True, False, True, False], "different lists")
+check_eq(m.extremes([4, -9, 12, 0], [2.5, -1.0, 7.25]), [-9, 12, -1.0, 7.25], "min and max")
+check_eq(m.ordered([4, -9, 12, 0], [2.5, -1.0, 7.25]), [[-9, 0, 4, 12], [-1.0, 2.5, 7.25], [1, 2, 3], [4, -9, 12, 0]], "sorted and sort")
+check_eq(m.reversed_order([4, -9, 12, 0], [2.5, -1.0, 7.25]), [[12, 4, 0, -9], [7.25, 2.5, -1.0], [2.0, 0.5, -1.5], [4, -9, 12, 0]], "in reverse")
+check_eq(m.colors(m.Color.GREEN, m.Color.BLUE, m.Size.S), [True, False, False, True, True, False], "enum members")
+check_eq(m.colors(m.Color.RED, m.Color.RED, m.Size.L), [False, True, True, False, False, True], "other enum members")
+check_eq(m.items(), [True, False, False, True, False], "lists of instances")
+let nan = float("nan")
+check_eq([nan in [nan, 1.0], [nan] == [nan]], [False, False], "nan is never equal")

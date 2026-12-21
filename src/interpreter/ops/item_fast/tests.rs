@@ -86,9 +86,11 @@ let e = Eq(1)
 /// `in` の高速パスは、要素を順に比べた答え（`contains_eq`）・辞書の汎用の経路と同じ。
 #[test]
 fn contains_fast_agrees_with_the_entry() {
+    use crate::ast::ListElemKind;
     let interp = Interpreter::new();
     let all = values();
     let mut decided = 0;
+    let mut packed = 0;
     for needle in &all {
         for n in 0..all.len() {
             // 1 要素と、後ろの全部
@@ -100,6 +102,16 @@ fn contains_fast_agrees_with_the_entry() {
                     Value::FrozenSet(crate::interpreter::ShRc::new(items.clone().into())),
                     Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(items.clone()))),
                 ];
+                // 数・ポインタの配列の `list` は、`Value` の配列の `list` と同じ答え（object_memory_plan.md 4-5）。要素が全部入る種類だけ詰まる。
+                // インスタンスの配列は、要素があれば今までの入口に任せる
+                for kind in [ListElemKind::F64, ListElemKind::I64, ListElemKind::Obj] {
+                    let data = crate::interpreter::ListData::packed(items.clone(), kind);
+                    packed += usize::from(data.kind() == kind);
+                    let hay = Value::List(crate::interpreter::ListRef::from_data(data));
+                    assert_eq!(contains_fast(&hay, KeyRef::of(needle)), contains_fast(&hays[0], KeyRef::of(needle)), "{needle:?} in {hay:?}");
+                    let entry = interp.apply_binop(&BinOp::In, needle.clone(), hay.clone()).unwrap();
+                    assert!(matches!(entry, Value::Bool(b) if b == slow), "{needle:?} in {hay:?}");
+                }
                 for hay in &hays {
                     // 展開する形（コンパイル済みのコールバック・2-35）も同じ答え
                     assert_eq!(contains_fast_inline(hay, KeyRef::of(needle)), contains_fast(hay, KeyRef::of(needle)));
@@ -120,6 +132,7 @@ fn contains_fast_agrees_with_the_entry() {
         }
     }
     assert!(decided > 2000, "the fast path is used ({decided})");
+    assert!(packed > 100, "number arrays are tried ({packed})");
     assert_eq!(contains_fast(&Value::Int(1), KeyRef::Int(1)), None);
     assert_eq!(any_equal(&[list(vec![]), Value::Int(1)], KeyRef::Int(1)), None, "containers are left to the entry");
     assert_eq!(any_equal(&[Value::Int(1), list(vec![])], KeyRef::Int(1)), Some(true), "found before it");
@@ -367,6 +380,18 @@ fn enum_members_and_class_constants_agree_with_the_entry() {
         }
     }
     assert!(decided >= 16, "members of one enum are decided ({decided})");
+    // 書くために借りている間は決めない（読みの数を足さずに借りる形でも・object_memory_plan.md 4-5）
+    let inst = |v: &Value| match Interpreter::deep_copy_value(v.clone()) {
+        Value::Instance(r) => r,
+        other => panic!("{other:?}"),
+    };
+    let (held, differs) = (inst(&members[0]), inst(&members[1]));
+    assert_eq!(enum_eq_fast(&held, &differs), Some(false));
+    {
+        let _writing = held.try_borrow_mut().ok().expect("nobody borrows it");
+        assert_eq!((enum_eq_fast(&held, &differs), enum_eq_fast(&differs, &held)), (None, None));
+    }
+    assert_eq!(enum_eq_fast(&held, &inst(&members[0])), Some(true));
     let Value::Instance(user) = &members[6] else { panic!() };
     assert_eq!(enum_eq_fast(user, user), None, "classes with __eq__ are left to the entry");
 }

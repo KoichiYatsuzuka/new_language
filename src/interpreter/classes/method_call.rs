@@ -301,6 +301,14 @@ impl Interpreter {
                                 None => return Err("TypeError: sort() takes no positional arguments".to_string()),
                             }
                         }
+                        // 数だけ・文字列だけの `list` は、要素を値に直さずに並べる（`sorted` と同じ・object_memory_plan.md 4-5）
+                        if key.is_none() {
+                            let sorted = crate::interpreter::eval::sort_plain_list(&items.borrow(), reverse);
+                            if let Some(sorted) = sorted {
+                                *items.borrow_mut() = sorted;
+                                return Ok(Value::None);
+                            }
+                        }
                         let current = items.borrow().to_vec();
                         let sorted = self.py_sort_values(current, key, reverse)?;
                         items.borrow_mut().replace_all(sorted);

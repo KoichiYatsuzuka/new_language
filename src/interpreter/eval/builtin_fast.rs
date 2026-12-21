@@ -13,7 +13,7 @@
 //   （`builtin_numbers_are_stable` が固定している）
 
 
-use crate::interpreter::{Interpreter, Value};
+use crate::interpreter::{Interpreter, ListData, ListElems, ListRef, Value};
 use crate::shared_text::SharedText;
 
 /// 番号で呼ぶ組み込み。`Other` は番号を持たない名前（名前の入口で呼ぶ）。
@@ -161,20 +161,17 @@ impl Interpreter {
             },
             // 引数 1 つの `min` / `max` は並びを回す（`key=` などはここに来ない）
             FastBuiltin::Min | FastBuiltin::Max => match x {
-                Value::List(items) => items.borrow().with_slice(|xs| fast_min_max(id, xs)),
+                Value::List(items) => fast_min_max_list(id, &items.borrow()),
                 _ => None,
             },
             // 混ざった型・NaN・容器・イテレータは名前の入口（`py_sorted`: 比べられない値のエラーもそちら）
             // 並べた `list` は元の配列の種類を保つ（`list[float]` は `f64` の配列・2-4 の ②）
             FastBuiltin::Sorted => match x {
-                Value::List(items) => {
-                    let items = items.borrow();
-                    items.with_slice(|xs| super::py_builtins::sort_plain_copy(xs, false)).map(|out| (out, items.kind()))
-                }
-                Value::Tuple(t) => super::py_builtins::sort_plain_copy(t.all_values(), false).map(|out| (out, Default::default())),
+                Value::List(items) => super::py_builtins::sort_plain_list(&items.borrow(), false),
+                Value::Tuple(t) => super::py_builtins::sort_plain_copy(t.all_values(), false).map(ListData::from),
                 _ => None,
             }
-            .map(|(out, kind)| Value::List(super::py_builtins::packed_list(out, kind))),
+            .map(|out| Value::List(ListRef::from_data(out))),
             FastBuiltin::Other => None,
         }
     }
@@ -239,6 +236,27 @@ pub(crate) fn fast_ord(x: &Value) -> Option<i64> {
     match (cs.next(), cs.next()) {
         (Some(c), None) => Some(c as i64),
         _ => None,
+    }
+}
+
+/// `min(xs)` / `max(xs)` の `list`（[`fast_min_max`] と同じ答え）。数の配列は `Value` に直さずに読む（object_memory_plan.md 4-5）。
+fn fast_min_max_list(id: FastBuiltin, items: &ListData) -> Option<Value> {
+    /// 先頭から順に、後の値が真に小さい（大きい）ときだけ取り替えた値。
+    fn best<T: PartialOrd + Copy>(xs: &[T], is_max: bool) -> Option<T> {
+        let (first, rest) = xs.split_first()?;
+        Some(rest.iter().fold(*first, |best, x| if if is_max { *x > best } else { *x < best } { *x } else { best }))
+    }
+    let is_max = match id {
+        FastBuiltin::Min => false,
+        FastBuiltin::Max => true,
+        _ => return None,
+    };
+    match items.elems() {
+        ListElems::Val(xs) => fast_min_max(id, xs),
+        ListElems::I64(ns) => best(ns, is_max).map(Value::Int),
+        ListElems::F64(fs) => best(fs, is_max).map(Value::Float),
+        // インスタンスは名前の入口（`__lt__`）
+        ListElems::Obj(_) => None,
     }
 }
 

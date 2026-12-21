@@ -133,6 +133,7 @@ fn float_text_is_the_python_repr() {
 /// `min` / `max` の高速パスは `py_min_max`（高速パスを通らない）と同じ値。NaN・同じ値・混ざった型も。
 #[test]
 fn fast_min_max_agrees_with_the_general_one() {
+    use crate::ast::ListElemKind;
     let mut interp = Interpreter::new();
     let nan = f64::NAN;
     let cases: Vec<Vec<Value>> = vec![
@@ -159,6 +160,13 @@ fn fast_min_max_agrees_with_the_general_one() {
             let list = Value::List(crate::interpreter::ListRef::new(args.clone()));
             let got = interp.builtin_fast(id, std::slice::from_ref(&list)).expect("a list of numbers");
             assert!(same(&got, &want));
+            // 数の配列の `list`（object_memory_plan.md 4-5）
+            let kind = if matches!(args[0], Value::Int(_)) { ListElemKind::I64 } else { ListElemKind::F64 };
+            let data = crate::interpreter::ListData::packed(args.clone(), kind);
+            assert_eq!(data.kind(), kind);
+            let list = Value::List(crate::interpreter::ListRef::from_data(data));
+            let got = interp.builtin_fast(id, std::slice::from_ref(&list)).expect("an array of numbers");
+            assert!(same(&got, &want), "{id:?} of {list:?}: {got:?}");
         }
     }
     // 結果をここで決めない形
