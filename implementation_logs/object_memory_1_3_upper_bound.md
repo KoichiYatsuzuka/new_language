@@ -1,6 +1,6 @@
 # object_memory_plan.md 1-3 — 上限の実験の記録（2026-12-04・7730U）
 
-[object_memory_plan.md](../implementation_plans/object_memory_plan.md) の 1-3。計画の並び（D-1・D-4・D-5・D-11）で、生成コードがポインタで
+[object_memory_plan.md](object_memory_log.md) の 1-3。計画の並び（D-1・D-4・D-5・D-11）で、生成コードがポインタで
 読み書きし、参照カウント・借用の確かめを命令で行ったときに、区間と単価がどこまで縮むかを測った。
 
 ## 1. 試作（コミットしない）

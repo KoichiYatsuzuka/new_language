@@ -178,6 +178,9 @@ python -m impl_python examples/basics/control_flow.ar
   未対応の不具合の一覧 [open_bugs.md](implementation_plans/open_bugs.md)。
 - **[implementation_logs/](implementation_logs/) は、対応済みのアーカイブ**: 済んだ計画書・実装の記録・測定の記録。新しいタスクや
   不具合はここに書き足さない。計画書のタスクが全部済んだら、計画書ごと implementation_logs/ へ移す。
+  - ⚠ ソース・スキル・この文書の「object_memory_plan.md X-Y」「D-N」は、[object_memory_log.md](implementation_logs/object_memory_log.md)
+    の番号（2026-12-21 に区切って移した）。残っているコールバックと未着手のタスクは
+    [remaining_callbacks_plan.md](implementation_plans/remaining_callbacks_plan.md)。
 - **不具合を見つけたら open_bugs.md に起票する**（表の末尾に次の番号・番号は使い回さない）。直したら、行を
   [implementation_logs/known_bugs.md](implementation_logs/known_bugs.md) の「open_bugs.md（2026-12-18 からの番号）から移したもの」へ移す。
   - ⚠ known_bugs.md の最初の表は 2026-12-01 までの記録（アーカイブ）。ソースのコメントの「known_bugs.md の #N」はその表の番号で、
