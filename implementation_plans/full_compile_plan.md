@@ -26,7 +26,6 @@
 | U-2 | 1 つの exe の作り方 | (A) まず出来合いの exe に `.arc` を付け足し、VM を外した後に機械語を直接リンクする（6-7）。(B) 初めから直接リンクする | 4-1 |
 | U-4 | dict・書式・組み込み関数など大きな処理の置き場 | (A) 付属 DLL に Rust のまま置く（D-24 の見直し）。(B) 機械語へ翻訳する | 6-1 |
 | U-5 | `Any` / Union・ジェネレータ・async の値。D-21 ではインタープリターに残す決まり | (A) 付属 DLL に移す。(B) 単独用のコンパイルでエラーにする | 5-7 |
-| U-6 | Python を使うプログラムの完了条件（§2 は外部言語を使わないテストだけ） | (A) `gate/` の正常系のうち外部言語が Python だけのテストも、Python のある環境で目標 1・2 の形で動き、Python が無ければ何が足りないかを示すエラーになる。(B) 完了条件に入れない | 3-5 |
 
 ## 3.1 決めたこと
 
@@ -36,6 +35,7 @@
 | D-2 | C ランタイムは C の exe と同じ仕組みにする: Windows は Windows の機能（OS の UCRT）を使い、ほかの OS はランタイムを同梱する（利用者 2026-12-21）。Windows では OS に含まれない VCRUNTIME だけを静的に含める（`+crt-static` と `/NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib`・1-2 で 623 件が一致） |
 | D-3 | Python 連携は DLL に分けず、`python312.dll` を初めて使うときに読む。付属 DLL も出来合いの exe も 1 種類（利用者 2026-12-21・元の U-3 の (A)。1-3 の試作で 621 件と Python の 193 件が合格） |
 | D-4 | D-2 の設定を書く `.cargo/config.toml` は追跡しない。ひな形 `.cargo/config_template.toml` を置き、README.md に写す手順を書く。無いときは `build.rs` が警告（利用者 2026-12-22・元の U-7 の (B)） |
+| D-5 | 外部言語が Python だけのテスト（137 件）も完了条件: Python のある環境で目標 1・2 の形で動き、無ければ足りないものを示すエラー（利用者 2026-12-22・元の U-6 の (A)） |
 
 §3 の D-21・D-24 は [object_memory_log.md](../implementation_logs/object_memory_log.md) の番号（この計画書の D-1 とは別）。
 
@@ -56,6 +56,7 @@
 | 2-3 | 2026-12-21 | 同上（`arrow.exe` で入口の `.arc` を走らせると、621 件中 617 件が `arrow x.ar` と同じ） |
 | 2-4〜3-3 | 2026-12-22 | 同上（numpy の 4 件は外した・open_bugs.md #2） |
 | 3-4 | 2026-12-22 | 623 / 624（`recursion_limit` が落ちる・open_bugs.md #1）・0 / 624 |
+| 3-5 | 2026-12-22 | 同上。Python のテスト（D-5）は 137 / 137・0 / 137 |
 
 調べた結果と測った数は [full_compile_log.md](../implementation_logs/full_compile_log.md)。
 
@@ -86,7 +87,7 @@
 | 3-2 | ✅ `main.rs` の中身を lib（`lib.rs`）に移し、`arrow.exe` は薄い入口にした |
 | 3-3 | ✅ VM を含む付属 DLL `arrow_runtime.dll`（`crates/arrow-runtime`）。公開は入口の `.arc` を実行する関数と版だけ。エラーのファイル名は入口からの相対 |
 | 3-4 | ✅ 起動用 exe（`crates/arrow-launcher`）。`--standalone` が `<入口の名前>.exe` と付属 DLL を写し、版を `standalone.json` に書いて照らす |
-| 3-5 | Python を使うプログラムを単独で動かす: `python312.dll` と標準ライブラリの探し方を決め（今は PATH だけ）、読めなければ何が足りないかを示す例外にする（U-6） |
+| 3-5 | ✅ Python を PATH の次に登録（PEP 514）から探し、無ければ足りない版を示す。プログラムの Python のモジュールを写す（D-5） |
 | 3-6 | 目標 1 の完了条件を確かめ、例題・スキル・`release.ps1` を合わせる |
 
 ### フェーズ 4: 1 つの exe にまとめる（目標 2）

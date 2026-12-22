@@ -57,6 +57,8 @@ $whitelist = @(
     # `build.rs` が作るアセンブリの記号（Python の DLL を初めて使うときに読む入口）と、Windows 以外の Python の共有ライブラリの名前
     # （full_compile_plan.md 3-1）。どちらも src の Rust の識別子ではない。
     '__ar_py_lazy_common','libpython',
+    # CPython の標準ライブラリ（partial_compiler/standalone.rs が使わない理由を書く・full_compile_plan.md 3-5）
+    'modulefinder','_find_module',
     # Rust 標準の整数のメソッド名。`ops::py_floor_div` / `ops::py_mod` の doc が「これを使ってはいけない
     # （割る数が負のとき CPython と食い違う）」と書くために言及する。src から呼ばないのが正しい状態。
     'div_euclid','rem_euclid',

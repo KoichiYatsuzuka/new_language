@@ -318,6 +318,18 @@ let arr = np.array([1, 2, 3, 4])
 let mean = np.mean(arr)
 ```
 
+使う Python は、Arrow をビルドした版（今は 3.12・64 bit）です。初めて Python を使うときに次の順で探します
+（full_compile_plan.md 3-5）。
+
+1. `python312.dll` を PATH などの既定の場所（プログラムのフォルダ・System32・PATH）。
+2. python.org のインストーラーが登録した Python 3.12（PATH に足していなくてよい）。
+
+どちらにも無ければ `RuntimeError: this program uses Python (import[py] math), but Python 3.12 was not found: …` になります
+（標準ライブラリの型が要る import は、起動前の `cannot find its types …; Python 3.12 was not found …`）。
+`arrow --standalone` で作ったプログラムも同じ規則で探します。プログラムの Python のモジュール（入口のフォルダ・
+`python.search_paths`・相対の import で見つけたものと、それらが import するもの）はフォルダに写し、Python の標準ライブラリと
+site-packages は写しません。
+
 ⚠ 2026-11-06（pandas_import_plan.md の 3-2）に読み方を 1 つにしました。以前の `import[py]` は Python のソースを Arrow の
 文へ変換して Arrow が実行し（C 拡張・標準ライブラリ・動的な仕掛けを扱えなかった）、CPython で実行する読み方は
 `import[py]` でした。今は `import[py]` が CPython で実行する読み方で、**`import[py]` は構文解析のエラー**です

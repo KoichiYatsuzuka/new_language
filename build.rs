@@ -37,8 +37,10 @@ fn main() {
              (+crt-static, full_compile_plan.md D-2) apply"
         );
     }
-    let (lib, dll) = python_import_lib();
+    let (lib, dll, version) = python_import_lib();
     println!("cargo:rerun-if-changed={}", lib.display());
+    // Python の版（`3.12`）: `python312.dll` が見つからないときに、登録された Python を探す（`import_fs::registered_python_dir`・3-5）
+    println!("cargo:rustc-env=ARROW_PY_VERSION={version}");
     let bytes = std::fs::read(&lib).unwrap_or_else(|e| panic!("build.rs: cannot read '{}': {e}", lib.display()));
     let imports = read_import_lib(&bytes, &lib);
     let src = generate(&imports, &dll, &lib);
@@ -91,12 +93,12 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// pyo3 がリンクする import ライブラリ（`<base_prefix>\libs\python3XY.lib`）と DLL の名前（`python3XY.dll`）。
+/// pyo3 がリンクする import ライブラリ（`<base_prefix>\libs\python3XY.lib`）・DLL の名前（`python3XY.dll`）・版（`3.12`）。
 /// Python は pyo3 と同じく `PYO3_PYTHON`（無ければ PATH の `python`）に尋ねる。
-fn python_import_lib() -> (PathBuf, String) {
+fn python_import_lib() -> (PathBuf, String, String) {
     let python = std::env::var("PYO3_PYTHON").unwrap_or_else(|_| "python".to_string());
     let out = Command::new(&python)
-        .args(["-c", "import sys; print(sys.base_prefix); print('%d%d' % sys.version_info[:2])"])
+        .args(["-c", "import sys; print(sys.base_prefix); print('%d.%d' % sys.version_info[:2])"])
         .output()
         .unwrap_or_else(|e| panic!("build.rs: cannot run '{python}': {e}"));
     if !out.status.success() {
@@ -107,8 +109,9 @@ fn python_import_lib() -> (PathBuf, String) {
     let (Some(prefix), Some(ver)) = (lines.next(), lines.next()) else {
         panic!("build.rs: unexpected output from '{python}': {text:?}");
     };
-    let lib = Path::new(prefix.trim()).join("libs").join(format!("python{}.lib", ver.trim()));
-    (lib, format!("python{}.dll", ver.trim()))
+    let (ver, digits) = (ver.trim(), ver.trim().replace('.', ""));
+    let lib = Path::new(prefix.trim()).join("libs").join(format!("python{digits}.lib"));
+    (lib, format!("python{digits}.dll"), ver.to_string())
 }
 
 /// import ライブラリの 1 つの名前。

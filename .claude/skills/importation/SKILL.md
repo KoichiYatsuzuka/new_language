@@ -295,6 +295,11 @@ plus `python.search_paths` for non-relative imports) at the front of `sys.path`.
 `py_interop/dll.rs` fills them with `LoadLibrary` the first time a program uses CPython (full_compile_plan.md 3-1). The places
 where Arrow starts using CPython (`load_py_int_module`, `cast_to_python`) call `require_python` first, so a missing DLL is a
 catchable `RuntimeError`; a new such place must call it too (otherwise a missing DLL ends the process).
+Finding Python (3-5): the DLL is looked up by `LoadLibrary`'s default order (PATH first, as before), then in the folder of the
+Python registered for this build's version (PEP 514, `import_fs::registered_python_dir`, used only when `Lib\os.py` is there).
+The parser's `import_fs::python_lib_dirs` asks `py` / `python` / `python3`, then that registered `python.exe`. When none is
+found, the error says `Python 3.12 was not found …` (runtime and the parser's `cannot find its types`). `AR_PY_NO_REGISTRY=1`
+ignores the registry (tests: a machine without Python).
 
 Parsing errors in `.pyi` / `.py` files are silently ignored (best-effort via `unwrap_or_default()`).
 

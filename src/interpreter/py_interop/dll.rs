@@ -8,8 +8,12 @@
 //     読めなければ例外（`RuntimeError`）にする。
 //   - それ以外の経路で pyo3 が CPython の関数を呼んだとき（関数のスロットははじめ読み込みの入口を指す）。読めなければ
 //     理由を出して終わる（exit 1）。⚠ 入口を通さずに CPython へ入る経路を作らないこと（例外にできない）。
-// ⚠ DLL の探し方は `LoadLibrary` の既定（exe のフォルダ・System32・PATH など）。今までの `arrow.exe` が起動時に探したのと同じ
-//   （Python の場所を探すのは 3-5）。
+// DLL の探し方（3-5）:
+//   1. `LoadLibrary` の既定（exe のフォルダ・System32・PATH など）。3-1 より前の `arrow.exe` が起動時に探したのと同じで、PATH で選べる。
+//   2. 無ければ、登録された Python（PEP 514・`import_fs::registered_python_dir`）のフォルダの DLL。python.org のインストーラーは PATH に
+//      足さなくても登録する。DLL が頼る `vcruntime140.dll` もそのフォルダから読む（`LOAD_WITH_ALTERED_SEARCH_PATH`）。
+// ⚠ 標準ライブラリは CPython が DLL の隣（`Lib\os.py`）に探す。2 は `Lib\os.py` が無ければ使わない（CPython の初期化は失敗すると
+//   プロセスごと止まり、例外にできない）。1 は確かめない（3-1 より前と同じ。PYTHONHOME などで CPython が別に見つけることがある）。
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -32,10 +36,40 @@ pub(crate) fn require_python(what: &str) -> Result<(), String> {
     }
 }
 
+/// このビルドが使う Python の版（`3.12`・`build.rs`）。
+const PY_VERSION: &str = env!("ARROW_PY_VERSION");
+
+/// `python3XY.dll` を探して読む（探し方はこのファイルの先頭）。見つからなければ、何が足りないかの説明。
+fn open_python_dll() -> Result<libloading::os::windows::Library, String> {
+    use libloading::os::windows::{Library, LOAD_WITH_ALTERED_SEARCH_PATH};
+    let on_path = match unsafe { Library::new(PY_DLL) } {
+        Ok(lib) => return Ok(lib),
+        Err(e) => load_error(&e),
+    };
+    let Some(dir) = crate::import_fs::registered_python_dir() else {
+        return Err(format!(
+            "Python {PY_VERSION} was not found: {PY_DLL} is not next to the program, in System32 or on PATH ({on_path}), \
+             and no Python {PY_VERSION} is registered (HKEY_CURRENT_USER or HKEY_LOCAL_MACHINE \
+             Software\\Python\\PythonCore\\{PY_VERSION}); install Python {PY_VERSION} (64-bit) from python.org"
+        ));
+    };
+    let landmark = dir.join("Lib").join("os.py");
+    if !landmark.is_file() {
+        return Err(format!(
+            "the Python {PY_VERSION} registered at '{}' has no standard library ('{}' is missing); reinstall Python {PY_VERSION}",
+            dir.display(),
+            landmark.display()
+        ));
+    }
+    let path = dir.join(PY_DLL);
+    unsafe { Library::load_with_flags(&path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map_err(|e| {
+        format!("{PY_DLL} of the Python {PY_VERSION} registered at '{}' could not be loaded ({})", dir.display(), load_error(&e))
+    })
+}
+
 fn load() -> Result<Vec<usize>, String> {
     // ⚠ 読んだ DLL は手放さない（CPython は終わるまで使い続ける）
-    let lib = unsafe { libloading::os::windows::Library::new(PY_DLL) }
-        .map_err(|e| format!("{PY_DLL} could not be loaded ({})", load_error(&e)))?;
+    let lib = open_python_dll()?;
     let mut missing = Vec::new();
     for (i, name) in PY_NAMES.iter().enumerate() {
         let addr =
@@ -102,10 +136,11 @@ mod tests {
                 let e = require_python("test").unwrap_err();
                 assert!(
                     e.starts_with(&format!(
-                        "RuntimeError: this program uses Python (test), but {PY_DLL} could not be loaded ("
+                        "RuntimeError: this program uses Python (test), but Python {PY_VERSION} was not found: {PY_DLL} is not"
                     )),
                     "{e}"
                 );
+                assert!(e.contains(&format!("install Python {PY_VERSION} (64-bit) from python.org")), "{e}");
                 pyo3::Python::with_gil(|_| ());
                 unreachable!("the lazy entry should have exited");
             }
@@ -113,30 +148,46 @@ mod tests {
         }
     }
 
-    fn run_child(mode: &str, path: Option<String>) -> std::process::Output {
+    /// `narrow`: PATH を System32 と Windows だけにする。`registry`: 登録された Python を見るか（見ないのは Python の無い機械の代わり）。
+    fn run_child(mode: &str, narrow: bool, registry: bool) -> std::process::Output {
         let name = format!("{}::child", module_path!().split_once("::").map_or(module_path!(), |(_, rest)| rest));
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         cmd.args(["--exact", &name, "--nocapture", "--test-threads=1"]).env("AR_PY_DLL_CHILD", mode);
-        if let Some(p) = path {
-            cmd.env("PATH", p);
+        if narrow {
+            let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+            cmd.env("PATH", format!(r"{root}\System32;{root}"));
+        }
+        if !registry {
+            cmd.env("AR_PY_NO_REGISTRY", "1");
         }
         cmd.output().unwrap()
     }
 
     #[test]
     fn python_dll_is_loaded_on_first_use() {
-        let out = run_child("lazy", None);
+        let out = run_child("lazy", false, true);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&out.stdout));
+    }
+
+    /// PATH に無くても、登録された Python（PEP 514）の DLL を読み、CPython が標準ライブラリを見つけて動く（3-5）。
+    #[test]
+    fn python_dll_is_found_through_the_registry() {
+        if crate::import_fs::registered_python_dir().is_none() {
+            println!("SKIPPED: no Python {PY_VERSION} is registered");
+            return;
+        }
+        let out = run_child("lazy", true, true);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&out.stdout));
     }
 
     #[test]
     fn a_missing_python_dll_is_reported() {
-        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
-        let out = run_child("missing", Some(format!(r"{root}\System32;{root}")));
+        let out = run_child("missing", true, false);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{stderr}");
         assert!(stderr.contains("RuntimeError: this program uses Python (it called '"), "{stderr}");
-        assert!(stderr.contains(&format!("but {PY_DLL} could not be loaded")), "{stderr}");
+        assert!(stderr.contains(&format!("but Python {PY_VERSION} was not found: {PY_DLL} is not")), "{stderr}");
     }
 }

@@ -25,6 +25,34 @@ impl Parser {
         }
     }
 
+    /// プログラムの Python のファイルの探索先（`--standalone` が写すもの・full_compile_plan.md 3-5）: ドット無しはエントリのディレクトリと
+    /// `python.search_paths`、ドット付きは起点。PYTHONPATH・Python の標準ライブラリと site-packages は、走らせる機械のもの。
+    #[cfg(not(feature = "editor"))]
+    fn python_program_dirs(&self, from_dir: &Path, level: u32) -> Vec<PathBuf> {
+        if !module_path::uses_external_paths(level) {
+            return vec![module_path::absolute(&module_path::search_base(from_dir, level))];
+        }
+        let mut dirs = vec![module_path::absolute(&self.root_dir)];
+        if let Some((cfg_path, base)) = crate::ar_config::find_ancestor_config(&self.root_dir) {
+            dirs.extend(crate::ar_config::read_python_search_paths(&cfg_path, &base).iter().map(|p| module_path::absolute(p)));
+        }
+        dirs
+    }
+
+    /// `--standalone` のビルドの間だけ: 探索先 `dir` で見つけた Python のファイル `file` を、プログラムのものなら記録する。
+    #[cfg(not(feature = "editor"))]
+    fn note_python_found(&self, from_dir: &Path, level: u32, dir: &Path, file: &Path) {
+        let Some(scan) = &self.standalone else { return };
+        let dir = module_path::absolute(dir);
+        if self.python_program_dirs(from_dir, level).contains(&dir) {
+            scan.borrow_mut().note_python_file(dir, module_path::absolute(file));
+        }
+    }
+
+    /// 拡張（feature `editor`）はビルドしない。
+    #[cfg(feature = "editor")]
+    fn note_python_found(&self, _from_dir: &Path, _level: u32, _dir: &Path, _file: &Path) {}
+
     /// `module` の `.py`（またはパッケージのディレクトリ）が探索先に在るか（読み込まない）。
     pub(crate) fn py_module_exists(&self, from_dir: &Path, level: u32, module: &[String]) -> bool {
         let module_base: PathBuf = module.iter().collect();
@@ -51,21 +79,22 @@ impl Parser {
         let search_dirs = self.python_import_dirs(&from_dir, level);
 
         // 候補パスを生成: module.pyi, module/__init__.pyi, module.py, module/__init__.py
-        let candidates: Vec<PathBuf> = {
+        let candidates: Vec<(&PathBuf, PathBuf)> = {
             let mut v = Vec::new();
             for dir in &search_dirs {
-                v.push(dir.join(module_base.with_extension("pyi")));
-                v.push(dir.join(module_base.join("__init__.pyi")));
+                v.push((dir, dir.join(module_base.with_extension("pyi"))));
+                v.push((dir, dir.join(module_base.join("__init__.pyi"))));
             }
             for dir in &search_dirs {
-                v.push(dir.join(module_base.with_extension("py")));
-                v.push(dir.join(module_base.join("__init__.py")));
+                v.push((dir, dir.join(module_base.with_extension("py"))));
+                v.push((dir, dir.join(module_base.join("__init__.py"))));
             }
             v
         };
 
-        for abs_path in candidates {
+        for (dir, abs_path) in candidates {
             if !crate::import_fs::exists(&abs_path) { continue; }
+            self.note_python_found(&from_dir, level, dir, &abs_path);
             return self.load_py_type_body(module, &module_path::normalize(&abs_path));
         }
         // ⚠⚠ **型の出所が無ければエラー**（`editor_import_resolution_plan.md` 1-2）。以前は黙って空の body
@@ -106,7 +135,11 @@ impl Parser {
             return self.build_py_type_body(module, &pseudo, src);
         }
 
-        Err(not_found())
+        // Python が見つからなければ、標準ライブラリと site-packages を探せていない。足りないのは Python（full_compile_plan.md 3-5）
+        match crate::import_fs::python_not_found() {
+            Some(hint) => Err(format!("{}; {hint}", not_found())),
+            None => Err(not_found()),
+        }
     }
 
     /// Python ソースファイル（`.pyi` / `.py`）から型検査用の body を生成する。
@@ -268,6 +301,7 @@ impl Parser {
             for dir in &dirs {
                 for (p, pkg) in [(dir.join(base.with_extension(ext)), false), (dir.join(base.join(format!("__init__.{ext}"))), true)] {
                     if crate::import_fs::exists(&p) {
+                        self.note_python_found(&from_dir, 0, dir, &p);
                         found = Some((p, pkg));
                         break 'search;
                     }

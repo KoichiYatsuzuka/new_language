@@ -337,3 +337,46 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
 - `gates_every_time`: 1,189 件中 1,183 件（numpy の 6 件・open_bugs.md #2）。3-2 の exe との `compare_outputs` と `compare_bytecode` は
   1,189 / 1,189 が同じ。DLL の公開は今も 2 つだけ。
 - 速さは測っていない（VM と生成コードの経路は変えていない。`compare_bytecode` が同じ）。
+
+## 3-5 Python を探し、プログラムの Python のモジュールを写す（2026-12-22）
+
+利用者の決定（計画書の D-5・元の U-6 の (A)）: 外部言語が Python だけのテストも完了条件に入れる。
+
+### Python の探し方
+
+- `python312.dll`（`py_interop/dll.rs` の `open_python_dll`）: ① `LoadLibrary` の既定（プログラムのフォルダ・System32・PATH。今までと同じ）、
+  ② 無ければ、このビルドの版（`build.rs` が `ARROW_PY_VERSION=3.12` を渡す）で登録された Python（PEP 514: `HKEY_CURRENT_USER`、次に
+  `HKEY_LOCAL_MACHINE` の `Software\Python\PythonCore\3.12\InstallPath`・`import_fs::registered_python_dir`）。python.org のインストーラーは
+  PATH に足さなくても必ず登録する。② は `LOAD_WITH_ALTERED_SEARCH_PATH` で読み、DLL が頼る `vcruntime140.dll` も Python のフォルダから読む。
+- 標準ライブラリは CPython が DLL の隣（`Lib\os.py`）に探す。② は `Lib\os.py` が無ければ使わない（CPython の初期化に失敗するとプロセスごと
+  止まり、例外にできない）。① は確かめない（今までと同じ）。
+- 型を読むための `import_fs::python_lib_dirs`: `py`・`python`・`python3` の次に、登録された Python の `python.exe` に尋ねる（実行時と同じ Python）。
+- 見つからないとき: 実行時は `RuntimeError: this program uses Python (import[py] x), but Python 3.12 was not found: python312.dll is not …,
+  and no Python 3.12 is registered (…); install Python 3.12 (64-bit) from python.org`。標準ライブラリの型が要る import は、起動前の
+  `cannot find its types` に `; Python 3.12 was not found (…)` を足す（拡張の wasm は版を知らないので足さない）。
+- 試験用に `AR_PY_NO_REGISTRY=1` で登録を見ない（Python の無い機械の代わり）。
+
+### プログラムの Python のモジュールを写す
+
+- パーサが型を読んだ Python のファイルのうち、エントリのディレクトリ・`python.search_paths`・相対の起点で見つけたもの
+  （`Parser::python_program_dirs`）を `StandaloneScan::python_files` に記録する。PYTHONPATH・標準ライブラリ・site-packages のものは
+  走らせる機械の Python が持つので写さない。
+- それらが import するモジュールを、`--standalone` が Python の `ast` でたどる（`PY_IMPORT_CLOSURE`・探索先はプログラムのディレクトリだけ・
+  関数の中の import も・親のパッケージの `__init__.py` も）。`modulefinder` は `__init__` の無いパッケージ（`gate/ffi/test_modules`）で
+  落ちた（最初の試行で 133 件中 93 件がビルドできなかった）。`.py` の隣の `.pyi` も写す。
+- `python.search_paths` から見つけたものがあれば、写した探索先だけを書いた `ar_config.json`（`python` だけ）を元の設定と同じ位置に作る。
+
+### 確かめ
+
+- `standalone_gate.ps1` に Python のテストを足した: 外部言語が Python だけのテスト（137 件）をビルドし、同じ絞った環境（PATH は System32 と
+  Windows だけ）で登録された Python で走らせて `arrow x.ar` と比べ、`AR_PY_NO_REGISTRY=1` でもう 1 回走らせて、exit が 0 でも落ちたのでも
+  なく `Python 3.12 was not found` が出ることを見る。作業ディレクトリには Python のモジュールと `ar_config.json` を写さない。
+- 結果: 目標 1 は **623 / 624**（3-4 と同じ）、Python は **137 / 137**。ビルド 200.8 秒・実行 94.4 秒。
+- 負の対照: 出来たフォルダから `chain_util.py`（`chain_top.py` だけが import する）を消すと `ModuleNotFoundError`、作った `ar_config.json` を
+  消すと `cannot find its types` で落ちる。
+- 単体テスト: `dll.rs` に、PATH を絞っても登録から読めるテストを足した。`standalone/tests.rs` に、型を読んだ `.py` と `.pyi`・関数の中で
+  import するモジュール・`python.search_paths` のモジュールを写し、使わない `.py` を写さず、設定は `python` だけになるテストを足した。
+  `cargo test`: 1,741 件中 1,740 件（DxLib の 1 件）。`cargo test -p arrow-runtime -p arrow-launcher`: 4 件・3 件。
+- `gates_every_time`: 1,189 件中 1,183 件（numpy の 6 件）。3-2 の exe との `compare_outputs` と `compare_bytecode` は 1,189 / 1,189 が同じ。
+  `compare_wasm_frontend`: 1,458 / 1,458 が同じ。
+- 速さは測っていない（Python が PATH にあるときの経路は変えていない）。

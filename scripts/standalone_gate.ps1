@@ -2,31 +2,37 @@
 #
 # gate/ の正常系のうち外部言語を使わないテスト（D-1）を、`arrow.exe` なしで動く形にビルドし、`arrow.exe` も `.ar` も
 # Python も VC++ 再頒布可能パッケージも無い環境で走らせ、exit と出力が `arrow <テスト>.ar` と同じかを数える。
+# 外部言語が Python だけのテスト（D-5・3-5）は別に数える: 同じ環境で、登録された Python（PEP 514。PATH には足さない）で走らせて
+# 同じかを見て、登録も見ない環境（`AR_PY_NO_REGISTRY=1`・Python の無い機械の代わり）では、足りない Python の版を出して止まるかを見る。
 #
 # ── 手順 ────────────────────────────────────────────────────────────────────
 #   1. 基準: gate/ を `gates_every_time.ps1` と同じ引数で走らせた結果（保存があれば読むだけ）。
 #   2. 対象を分ける: 正常系（名前が `_error` で終わらない）を `AR_CHECK_ONLY=1 AR_DIAG_IMPORTS=1` で検査だけ走らせ、
 #      import 先を含めて言語のタグを書いた import を集める（`src/diag_out.rs` の `import_lang`）。外部言語のタグ
-#      （$ForeignTags）が 1 つでもあれば対象外（`py_list` などの型を書いたテストも Python）。知らないタグは止める（黙って振り分けない）。
+#      （$ForeignTags）が 1 つでもあれば対象外（`py_list` などの型を書いたテストも Python）。ただし Python のタグだけなら
+#      Python のテスト。知らないタグは止める（黙って振り分けない）。
 #   3. 作業フォルダ（一時フォルダの下・祖先に ar_config.json が無いこと）に gate/ とリポジトリの ar_config.json
 #      （LLVM の場所）を写し、写しからテストごとにビルドする:
 #        目標 1: arrow.exe --standalone <テスト>.ar -o <出力のフォルダ>        → 起動用 exe・付属 DLL・.arc
 #        目標 2: arrow.exe --standalone-exe <テスト>.ar -o <出力のフォルダ>    → <名前>.exe 1 つだけ
 #      どちらも、走らせるのは <出力のフォルダ>\<テストの名前>.exe（引数なし）。C / C++・C#・JS・Rust を
-#      使うテストは、ビルドがエラーで止まることを確かめる（D-1）。Python のテストは今は数えない（3-5 で足す）。
+#      使うテストは、ビルドがエラーで止まることを確かめる（D-1）。
 #      ⚠ `--standalone` は -Exe の隣の起動用 exe（`arrow_launcher.exe`）を <名前>.exe として、付属 DLL（`arrow_runtime.dll`）と一緒に写す
 #        （3-4。先に `cargo build --release -p arrow-runtime -p arrow-launcher`）。`--standalone-exe` はまだ無い（4-2）。最初の 1 件で
 #        <名前>.exe ができなければ、全部を「ビルドできない」と数えて終わる。
 #   4. ビルドが終わったら写した gate/ を消す（生成物にソースの絶対パスが残っていても読めないように）。
 #   5. 出力のフォルダを確かめる:
-#        FILES: `.ar` / `.py` / `.pyi` / `.pyd` / `arrow.exe` が無いこと。目標 2 は `<名前>.exe` 1 つだけ。
+#        FILES: `.ar` / `.py` / `.pyi` / `.pyd` / `arrow.exe` が無いこと。目標 2 は `<名前>.exe` 1 つだけ。Python のテストは、
+#               プログラムの Python のモジュールと `python` だけを書いた ar_config.json はあってよい（3-5）。
 #        DEPS : フォルダの中の全ファイル（埋め込まれた DLL を含む）の PE の import が、フォルダの中か Windows の
 #               System32 で解決し、Python・VC++ 再頒布可能パッケージ（$DenyDll）に頼らないこと。
-#   6. 走らせる: 作業ディレクトリはテストのディレクトリのデータの写し（`.ar` / `.arc` / `.ars` を除く。テストが
-#      `"<名前>.ar"` と書いて開くファイルだけは写す）。環境変数は SystemRoot / windir / SystemDrive / TEMP / TMP / PATH
-#      （System32 と Windows だけ）。標準入力は NUL。
+#   6. 走らせる: 作業ディレクトリはテストのディレクトリのデータの写し（`.ar` / `.arc` / `.ars`・Python のモジュール・
+#      ar_config.json を除く。テストが `"<名前>.ar"` と書いて開くファイルだけは写す）。環境変数は SystemRoot / windir /
+#      SystemDrive / TEMP / TMP / PATH（System32 と Windows だけ）。標準入力は NUL。Python のテストは `AR_PY_NO_REGISTRY=1` を
+#      足してもう 1 回走らせる。
 #   7. 比べる: exit・stdout・stderr（両側から VM のダンプと静的な警告を除いたもの）。改行は LF にそろえる。
 #      ⚠ 静的な警告は除く: 型検査はビルドのときに走り、目標 3 では起動時に走らない（6-4）。
+#      Python の無い回（NOPY）: exit が 0 でも負（落ちた）でも 101（パニック）でもなく、出力に `Python <版> was not found` があること。
 #
 # ── 試験そのものの確かめ（-MockBuild）────────────────────────────────────────
 #   ビルドの代わりに arrow.exe を <名前>.exe として置き、写した `.ar` を引数に走らせる（写しは消さない）。
@@ -43,10 +49,11 @@
 #   ./scripts/standalone_gate.ps1 -Goal 2         # 目標 2
 #   ./scripts/standalone_gate.ps1 -List           # 対象と対象外（外部言語のタグ）の一覧だけ
 #   ./scripts/standalone_gate.ps1 -Only 'lang\\basics\\'   # 相対パスの正規表現で絞る
-#   ./scripts/standalone_gate.ps1 -Min 621        # 動いた件数が 621 未満なら exit 1
-#   ./scripts/standalone_gate.ps1 -MockBuild [-LooseEnv] -Only '...'   # 試験そのものの確かめ
-# 最後の行は `STANDALONE-GATE (goal N): <動いた件数> / <対象の件数> passed …`。詳細は target/standalone_gate/report_g<N>.txt。
-# exit: 0 = 走り終えた（件数は最後の行）、1 = -Min を下回った・外部言語のテストがビルドできた（D-1 に反する）、
+#   ./scripts/standalone_gate.ps1 -Min 621        # 動いた件数が 621 未満なら exit 1（-MinPython は Python のテストの件数）
+#   ./scripts/standalone_gate.ps1 -MockBuild [-LooseEnv] -Only '...'   # 試験そのものの確かめ（Python のテストは走らせない）
+# 最後の行は `STANDALONE-GATE (goal N): <動いた件数> / <対象の件数> passed; Python: <件数> / <件数> passed …`。
+# 詳細は target/standalone_gate/report_g<N>.txt（Python のテストは行末に [py]）。
+# exit: 0 = 走り終えた（件数は最後の行）、1 = -Min / -MinPython を下回った・外部言語のテストがビルドできた（D-1 に反する）、
 #       2 = 対象を分けられなかった・基準が落ちている。
 # ⚠ このファイルは日本語コメントを含むので UTF-8 BOM 付きで保存すること（PS5.1 は BOM 無しを ANSI で読む）。
 param(
@@ -57,6 +64,7 @@ param(
     [int]$TimeoutSec = 60,
     [int]$BuildTimeoutSec = 300,
     [int]$Min = -1,
+    [int]$MinPython = -1,
     [switch]$MockBuild,
     [switch]$LooseEnv,
     [string[]]$ExtraPath = @(),
@@ -243,6 +251,7 @@ Write-Host '== classify: language tags of every import reached (AR_DIAG_IMPORTS)
 $files = @($normal | ForEach-Object { Join-Path $gateRoot $_ })
 $cls = Invoke-GateRun -Exe $Exe -Root $gateRoot -Files $files -WorkDir 'file' -TimeoutSec 120 -Jobs $Jobs -ExtraEnv @{ AR_CHECK_ONLY = '1'; AR_DIAG_IMPORTS = '1' }
 $targets = New-Object System.Collections.Generic.List[string]
+$python = New-Object System.Collections.Generic.List[string]
 $foreign = [ordered]@{}
 $clsErrors = @()
 foreach ($c in $cls) {
@@ -255,22 +264,27 @@ foreach ($c in $cls) {
     # `=> py_list[int]` などは、`import[py]` が無くても CPython のオブジェクトを作る（1-3 で 2 件がこの形だった）。
     # ⚠ 見るのは入口の文だけ。import 先だけが使うテストを足すと対象に残るが、Python の無い環境で RUN が落ちるので分かる。
     if ([IO.File]::ReadAllText((Join-Path $gateRoot $c.Rel)) -match '\bpy_(list|dict|set)\b') { $f = @($f + 'py' | Sort-Object -Unique) }
-    if ($f.Count -gt 0) { $foreign[$c.Rel] = $f } else { $targets.Add($c.Rel) }
+    if ($f.Count -eq 0) { $targets.Add($c.Rel) }
+    elseif (@($f | Where-Object { $PythonTags -notcontains $_ }).Count -eq 0) { $python.Add($c.Rel) }
+    else { $foreign[$c.Rel] = $f }
 }
 if ($clsErrors.Count -gt 0) {
     foreach ($e in $clsErrors) { Write-Host "CLASSIFY  $e" -ForegroundColor Red }
     Write-Host 'STANDALONE-GATE: cannot classify the tests' -ForegroundColor Red
     exit 2
 }
-Write-Host ("normal tests: {0}, targets (no foreign language): {1}, foreign: {2}" -f $normal.Count, $targets.Count, $foreign.Count)
+# ⚠ モックはビルドしないので、Python のテスト（プログラムの Python のモジュールを写す）は走らせない
+if ($MockBuild) { $python.Clear() }
+Write-Host ("normal tests: {0}, targets (no foreign language): {1}, Python only: {2}, other foreign: {3}" -f $normal.Count, $targets.Count, $python.Count, $foreign.Count)
 if ($List) {
     foreach ($t in $targets) { Write-Host "TARGET   $t" }
+    foreach ($t in $python) { Write-Host "PYTHON   $t" }
     foreach ($k in $foreign.Keys) { Write-Host ("FOREIGN  {0}  [{1}]" -f $k, ($foreign[$k] -join ',')) }
     exit 0
 }
 
 # 基準が落ちているテストは比べられない（先に gates_every_time を直す）
-$refBad = @($targets | Where-Object { -not (Test-GateResult $ref[$_]).Pass })
+$refBad = @(@($targets) + @($python) | Where-Object { -not (Test-GateResult $ref[$_]).Pass })
 if ($refBad.Count -gt 0) {
     foreach ($t in $refBad) { Write-Host "REF-FAILED  $t" -ForegroundColor Red }
     Write-Host 'STANDALONE-GATE: the reference run fails (fix gates_every_time first)' -ForegroundColor Red
@@ -290,16 +304,16 @@ $null = & robocopy $gateRoot $srcGate /E /NFL /NDL /NJH /NJS /NP /XF '_tmp_*' 'a
 if ($LASTEXITCODE -ge 8) { Write-Host "robocopy failed ($LASTEXITCODE)" -ForegroundColor Red; exit 2 }
 if (-not $MockBuild) { Copy-Item (Join-Path $repo 'ar_config.json') (Join-Path $srcRoot 'ar_config.json') }
 
-# 番号はテストの並び（foreign は targets の後ろ）
-$all = @($targets) + @($foreign.Keys)
-$isForeign = @{}; foreach ($k in $foreign.Keys) { $isForeign[$k] = $true }
+# 番号はテストの並び（Python のテスト・ほかの外部言語のテストの順に targets の後ろ）
+$all = @($targets) + @($python) + @($foreign.Keys)
+$isPython = @{}; foreach ($k in $python) { $isPython[$k] = $true }
 $entries = @{}
 for ($i = 0; $i -lt $all.Count; $i++) {
     $rel = $all[$i]
     $entries[$rel] = [pscustomobject]@{
         Rel = $rel; N = ('{0:D4}' -f ($i + 1)); Stem = [IO.Path]::GetFileNameWithoutExtension($rel)
         Src = (Join-Path $srcGate $rel); Out = (Join-Path $base ('out\{0:D4}' -f ($i + 1)))
-        Status = ''; Reasons = @()
+        Status = ''; Reasons = @(); IsPython = $isPython.ContainsKey($rel)
     }
 }
 
@@ -348,8 +362,7 @@ $d1Violations = @()
 if ($buildAvailable -and -not $MockBuild) {
     foreach ($rel in $foreign.Keys) {
         $b = $entries[$rel].Build
-        # Python は D-1 の対象ではない（3-5 で動くようにする）。エラーで止めるのは C / C++・C#・JS・Rust
-        if (@($foreign[$rel] | Where-Object { $PythonTags -notcontains $_ }).Count -eq 0) { continue }
+        # Python だけのテストは $python（D-5 で動かす）。ここはほかの外部言語（C / C++・C#・JS・Rust）
         if ((-not $b.TimedOut) -and $b.Exit -eq 0) { $d1Violations += $rel }
     }
 }
@@ -391,8 +404,10 @@ function Test-SgDeps([string]$Dir) {
 }
 
 $forbiddenExt = @('.ar', '.py', '.pyi', '.pyd')
+# Python のテストは、プログラムの Python のモジュールと、それを探す設定（`python.search_paths` だけ）を写す（3-5）
+$forbiddenExtPython = @('.ar')
 $runnable = New-Object System.Collections.Generic.List[object]
-foreach ($rel in $targets) {
+foreach ($rel in (@($targets) + @($python))) {
     $e = $entries[$rel]
     if (-not $buildAvailable) { $e.Status = 'NOT-BUILT'; $e.Reasons = @($buildNote); continue }
     if (-not $MockBuild) {
@@ -406,9 +421,14 @@ foreach ($rel in $targets) {
     }
     $fr = @()
     $outFiles = @(Get-ChildItem -LiteralPath $e.Out -Recurse -File)
+    $deny = if ($e.IsPython) { $forbiddenExtPython } else { $forbiddenExt }
     foreach ($f in $outFiles) {
-        if ($forbiddenExt -contains $f.Extension.ToLowerInvariant()) { $fr += "the folder has $($f.Name)" }
+        if ($deny -contains $f.Extension.ToLowerInvariant()) { $fr += "the folder has $($f.Name)" }
         if ($f.Name -ieq 'arrow.exe') { $fr += 'the folder has arrow.exe' }
+        if ($f.Name -ieq 'ar_config.json') {
+            $keys = @(((Get-Content -Raw -LiteralPath $f.FullName) | ConvertFrom-Json).PSObject.Properties.Name)
+            if (-not $e.IsPython -or ($keys -join ',') -ne 'python') { $fr += "the folder has $($f.Name) with [$($keys -join ',')] (only Python's search_paths may be written)" }
+        }
     }
     if ($Goal -eq 2 -and ($outFiles.Count -ne 1)) { $fr += "goal 2 needs exactly one file ($($e.Stem).exe); the folder has $($outFiles.Count)" }
     $e.Reasons += @($fr | ForEach-Object { "FILES: $_" })
@@ -427,7 +447,9 @@ foreach ($e in $runnable) {
         $dd = Join-Path $base ("data\{0:D3}" -f $dataN)
         $null = New-Item -ItemType Directory -Force $dd
         foreach ($f in (Get-ChildItem -LiteralPath $srcDir -File)) {
-            if (@('.ar', '.arc', '.ars') -contains $f.Extension.ToLowerInvariant()) { continue }
+            # ⚠ Python のモジュールと設定も写さない（プログラムはビルドしたフォルダのものを使う・3-5）
+            if (@('.ar', '.arc', '.ars', '.py', '.pyi', '.pyd') -contains $f.Extension.ToLowerInvariant()) { continue }
+            if ($f.Name -ieq 'ar_config.json') { continue }
             if ($f.Name.StartsWith('_tmp_')) { continue }
             Copy-Item -LiteralPath $f.FullName -Destination $dd
         }
@@ -447,10 +469,17 @@ $runEnv = if ($LooseEnv) { $null } else {
     @{ SystemRoot = $env:SystemRoot; windir = $env:SystemRoot; SystemDrive = $env:SystemDrive
        TEMP = $tmpDir; TMP = $tmpDir; PATH = (@($ExtraPath) + @($sys32, $env:SystemRoot)) -join ';' }
 }
+# Python の無い機械の代わり: 登録された Python を見ない（`import_fs::registered_python_dir`）。PATH には元から無い
+$noPyEnv = if ($null -eq $runEnv) { $null } else { $h = @{}; foreach ($k in $runEnv.Keys) { $h[$k] = $runEnv[$k] }; $h['AR_PY_NO_REGISTRY'] = '1'; $h }
 $runItems = @($runnable | ForEach-Object {
     $argText = if ($MockBuild) { '"' + $_.Src + '"' } else { '' }
-    [pscustomobject]@{ E = $_; Exe = (Join-Path $_.Out "$($_.Stem).exe"); ArgText = $argText; WorkDir = $_.Data; Env = $runEnv
+    [pscustomobject]@{ E = $_; NoPy = $false; Exe = (Join-Path $_.Out "$($_.Stem).exe"); ArgText = $argText; WorkDir = $_.Data; Env = $runEnv
         Out = (Join-Path $base "res\$($_.N).out"); Err = (Join-Path $base "res\$($_.N).err") }
+    # Python のテストは、Python の無い環境でも走らせ、何が足りないかを示すエラーになることを見る（D-5）
+    if ($_.IsPython -and $null -ne $noPyEnv) {
+        [pscustomobject]@{ E = $_; NoPy = $true; Exe = (Join-Path $_.Out "$($_.Stem).exe"); ArgText = ''; WorkDir = $_.Data; Env = $noPyEnv
+            Out = (Join-Path $base "res\$($_.N).nopy.out"); Err = (Join-Path $base "res\$($_.N).nopy.err") }
+    }
 })
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if ($runItems.Count -gt 0) {
@@ -463,6 +492,20 @@ $tRun = $sw.Elapsed.TotalSeconds
 foreach ($it in $runItems) {
     $e = $it.E; $r = $ref[$e.Rel]
     $rr = @()
+    if ($it.NoPy) {
+        # exit が 0 でなく（落ちて止まるのは不合格: 0xC0000000 より上は負の数）、出力に足りない Python の版が出ること
+        $all2 = (Read-GateText $it.Out) + "`n" + (Read-GateText $it.Err)
+        if ($it.TimedOut) { $rr += 'NOPY: timed out' }
+        elseif ($it.Exit -eq 0) { $rr += 'NOPY: exit 0 without Python' }
+        elseif ($it.Exit -lt 0) { $rr += ('NOPY: crashed (0x{0:X8})' -f $it.Exit) }
+        elseif ($it.Exit -eq 101) { $rr += 'NOPY: panicked (exit 101)' }
+        if (-not $it.TimedOut -and $all2 -notmatch 'Python \d+\.\d+ was not found') {
+            $first = ((Read-GateText $it.Err) -split "`n" | Where-Object { $_ -match '\S' } | Select-Object -First 1)
+            $rr += "NOPY: the output does not say that Python is missing (got: $(ConvertTo-GateOneLine $first))"
+        }
+        $e.Reasons += $rr
+        continue
+    }
     if ($it.TimedOut) { $rr += 'RUN: timed out' }
     else {
         if ($it.Exit -ne $r.Exit) { $rr += ('RUN: exit {0} (0x{1:X8}), expected {2}' -f $it.Exit, $it.Exit, $r.Exit) }
@@ -487,9 +530,9 @@ $reportDir = Join-Path $repo 'target\standalone_gate'
 $null = New-Item -ItemType Directory -Force $reportDir
 $report = Join-Path $reportDir ("report_g{0}{1}.txt" -f $Goal, $(if ($MockBuild) { '_mock' } else { '' }))
 $lines = New-Object System.Collections.Generic.List[string]
-foreach ($rel in $targets) {
+foreach ($rel in (@($targets) + @($python))) {
     $e = $entries[$rel]
-    $lines.Add(("{0,-14} {1}" -f $e.Status, $rel))
+    $lines.Add(("{0,-14} {1}{2}" -f $e.Status, $rel, $(if ($e.IsPython) { '  [py]' } else { '' })))
     foreach ($x in $e.Reasons) { $lines.Add("    $x") }
 }
 foreach ($rel in $foreign.Keys) {
@@ -499,8 +542,9 @@ foreach ($rel in $foreign.Keys) {
 [IO.File]::WriteAllLines($report, $lines, (New-Object Text.UTF8Encoding($true)))
 
 $byStatus = $targets | ForEach-Object { $entries[$_].Status } | Group-Object | Sort-Object Count -Descending
+$byStatusPy = $python | ForEach-Object { $entries[$_].Status } | Group-Object | Sort-Object Count -Descending
 $shown = 0
-foreach ($rel in $targets) {
+foreach ($rel in (@($targets) + @($python))) {
     $e = $entries[$rel]
     if ($e.Status -eq 'PASS' -or $e.Status -eq 'NOT-BUILT') { continue }
     if ($shown -ge 20) { break }
@@ -511,13 +555,17 @@ foreach ($rel in $targets) {
 foreach ($rel in $d1Violations) { Write-Host "D1-VIOLATION   $rel  (a foreign-language test was built; D-1 says the build must stop with an error)" -ForegroundColor Red }
 Write-Host ''
 Write-Host ("  breakdown: {0}" -f (($byStatus | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', ')) -ForegroundColor DarkGray
-Write-Host ("  foreign-language tests excluded: {0}; build {1:N1} s, run {2:N1} s; report: {3}" -f $foreign.Count, $tBuild, $tRun, $report) -ForegroundColor DarkGray
+if ($python.Count -gt 0) { Write-Host ("  breakdown (Python): {0}" -f (($byStatusPy | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', ')) -ForegroundColor DarkGray }
+Write-Host ("  other foreign-language tests (must not build): {0}; build {1:N1} s, run {2:N1} s; report: {3}" -f $foreign.Count, $tBuild, $tRun, $report) -ForegroundColor DarkGray
 if (-not $Keep) { Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue } else { Write-Host "  work folder kept: $base" -ForegroundColor DarkGray }
 
 $pass = @($targets | Where-Object { $entries[$_].Status -eq 'PASS' }).Count
+$passPy = @($python | Where-Object { $entries[$_].Status -eq 'PASS' }).Count
 $label = if ($MockBuild) { 'STANDALONE-GATE (goal {0}, MOCK — not a result)' -f $Goal } else { 'STANDALONE-GATE (goal {0})' -f $Goal }
-$color = if ($pass -eq $targets.Count) { 'Green' } else { 'Yellow' }
-Write-Host ("{0}: {1} / {2} passed" -f $label, $pass, $targets.Count) -ForegroundColor $color
+$color = if ($pass -eq $targets.Count -and $passPy -eq $python.Count) { 'Green' } else { 'Yellow' }
+$pyText = if ($MockBuild) { '' } else { '; Python: {0} / {1} passed (with Python, and the missing Python reported without it)' -f $passPy, $python.Count }
+Write-Host ("{0}: {1} / {2} passed{3}" -f $label, $pass, $targets.Count, $pyText) -ForegroundColor $color
 if ($d1Violations.Count -gt 0) { exit 1 }
 if ($Min -ge 0 -and $pass -lt $Min) { Write-Host "fewer than -Min $Min" -ForegroundColor Red; exit 1 }
+if ($MinPython -ge 0 -and $passPy -lt $MinPython) { Write-Host "fewer than -MinPython $MinPython" -ForegroundColor Red; exit 1 }
 exit 0

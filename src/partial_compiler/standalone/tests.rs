@@ -92,6 +92,40 @@ except ValueError as e:
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// プログラムの Python のモジュールを写す（3-5）: 型を読んだもの（`.py` と隣の `.pyi`）・それが import するもの（関数の中の import も）・
+/// `python.search_paths` から見つけたもの。使わない `.py` は写さない。設定は、写した探索先だけを `python` に書いて元と同じ位置に作る。
+#[test]
+fn the_programs_python_modules_are_copied() {
+    if crate::import_fs::python_command().is_none() {
+        println!("SKIPPED: no Python");
+        return;
+    }
+    let d = project(
+        "python",
+        &[
+            ("app/run.ar", "import[py] helper\nimport[py] shared\nprint(helper.f() + shared.g())\n"),
+            ("app/ar_config.json", "{\"python\": {\"search_paths\": [\"../pylib\", \"../nowhere\"]}, \"rust\": {\"crates_path\": \"x\"}}\n"),
+            ("app/helper.py", "import side\n\ndef f():\n    import lazy_side\n    return side.K + lazy_side.K\n"),
+            ("app/helper.pyi", "def f() -> int: ...\n"),
+            ("app/side.py", "K = 1\n"),
+            ("app/lazy_side.py", "K = 2\n"),
+            ("app/unused.py", "K = 3\n"),
+            ("pylib/shared.py", "def g() -> int:\n    return 4\n"),
+        ],
+    );
+    let out = d.join("out");
+    let Some(r) = build_or_skip(&d.join("app/run.ar"), &out) else { return };
+    r.unwrap();
+    let m = out.join(MODULES_DIR);
+    for f in ["app/run.arc", "app/helper.py", "app/helper.pyi", "app/side.py", "app/lazy_side.py", "pylib/shared.py"] {
+        assert!(m.join(f).is_file(), "{f}");
+    }
+    assert!(!m.join("app/unused.py").exists());
+    let cfg: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(m.join("app/ar_config.json")).unwrap()).unwrap();
+    assert_eq!(cfg, serde_json::json!({ "python": { "search_paths": ["../pylib"] } }));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// 入口かどうかは、いちばん近い `standalone.json` が決める。読めない・形の違う `standalone.json` はエラー（full_compile_plan.md 2-4）。
 #[test]
 fn the_nearest_manifest_names_the_entry() {

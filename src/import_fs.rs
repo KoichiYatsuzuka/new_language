@@ -120,41 +120,140 @@ mod native {
     ///   `six` の型が見つからなかった（`import[py] dateutil.parser` が `cannot find its types`）。
     /// ⚠ 先頭は標準ライブラリ。
     pub fn python_lib_dirs() -> &'static [PathBuf] {
+        found_python().map_or(&[], |(_, dirs)| dirs.as_slice())
+    }
+
+    /// [`python_lib_dirs`] を答えた Python の実行ファイル（`py` / `python` / `python3` か、登録された Python の `python.exe`）。
+    /// `--standalone` がプログラムの Python のモジュールの import をたどるのに使う（full_compile_plan.md 3-5）。
+    pub fn python_command() -> Option<&'static std::ffi::OsStr> {
+        found_python().map(|(exe, _)| exe.as_os_str())
+    }
+
+    /// Python が見つからないとき（[`python_lib_dirs`] が空）の、何が足りないかの説明。見つかれば `None`。
+    pub fn python_not_found() -> Option<String> {
+        if found_python().is_some() {
+            return None;
+        }
+        let ver = python_version().map_or(String::new(), |v| format!(" {v}"));
+        let registry = match python_version() {
+            Some(v) if cfg!(windows) => format!(" and no Python{ver} is registered (Software\\Python\\PythonCore\\{v})"),
+            _ => String::new(),
+        };
+        Some(format!(
+            "Python{ver} was not found (no `py` / `python` / `python3` on PATH{registry}); install Python{ver} (64-bit) from python.org"
+        ))
+    }
+
+    /// このビルドの pyo3 が使う Python の版（`3.12`）。`build.rs` が `PYO3_PYTHON` から決める（Windows で feature `native` のときだけ。
+    /// ほか・`arrow-frontend` は `None`）。
+    pub fn python_version() -> Option<&'static str> {
+        option_env!("ARROW_PY_VERSION")
+    }
+
+    /// [`python_version`] の Python を登録した場所（PEP 514: `HKEY_CURRENT_USER`、次に `HKEY_LOCAL_MACHINE` の
+    /// `Software\Python\PythonCore\<版>\InstallPath` の既定の値）。python.org のインストーラーは PATH に足さなくても必ず書く。
+    /// 版が分からない・Windows でない・登録が無いなら `None`。
+    /// ⚠ 環境変数 `AR_PY_NO_REGISTRY=1` は登録を見ない（試験用: Python の入っていない機械の代わり。`standalone_gate.ps1`・`dll.rs` のテスト）。
+    pub fn registered_python_dir() -> Option<PathBuf> {
+        if std::env::var_os("AR_PY_NO_REGISTRY").is_some_and(|v| v == "1") {
+            return None;
+        }
+        let ver = python_version()?;
+        registry::install_path(&format!("Software\\Python\\PythonCore\\{ver}\\InstallPath"))
+    }
+
+    /// Python を 1 回だけ探し、プロセスを 1 回起動して `sysconfig` / `site` に尋ねる（`OnceLock` で保持する）。
+    /// 順は `py`・`python`・`python3`（PATH）、次に登録された Python（[`registered_python_dir`]・3-5）。
+    fn found_python() -> Option<&'static (PathBuf, Vec<PathBuf>)> {
         use std::sync::OnceLock;
-        static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
-        DIRS.get_or_init(|| {
-            let script = concat!(
-                "import os, site, sysconfig; ",
-                "u = site.getusersitepackages(); ",
-                "user = [u] if site.ENABLE_USER_SITE and os.path.isdir(u) else []; ",
-                "paths = [sysconfig.get_path('stdlib')] + user + [sysconfig.get_path('purelib')]; ",
-                "print('\\n'.join(p for p in paths if p))"
-            );
-            #[cfg(windows)]
-            let candidates = ["py", "python", "python3"];
-            #[cfg(not(windows))]
-            let candidates = ["python3", "python"];
-            for exe in candidates {
-                let Ok(out) = std::process::Command::new(exe).args(["-c", script]).output() else {
-                    continue;
-                };
-                if !out.status.success() {
-                    continue;
+        static FOUND: OnceLock<Option<(PathBuf, Vec<PathBuf>)>> = OnceLock::new();
+        FOUND
+            .get_or_init(|| {
+                let script = concat!(
+                    "import os, site, sysconfig; ",
+                    "u = site.getusersitepackages(); ",
+                    "user = [u] if site.ENABLE_USER_SITE and os.path.isdir(u) else []; ",
+                    "paths = [sysconfig.get_path('stdlib')] + user + [sysconfig.get_path('purelib')]; ",
+                    "print('\\n'.join(p for p in paths if p))"
+                );
+                #[cfg(windows)]
+                let mut candidates: Vec<PathBuf> = ["py", "python", "python3"].map(PathBuf::from).to_vec();
+                #[cfg(not(windows))]
+                let mut candidates: Vec<PathBuf> = ["python3", "python"].map(PathBuf::from).to_vec();
+                if let Some(dir) = registered_python_dir() {
+                    candidates.push(dir.join(format!("python{}", std::env::consts::EXE_SUFFIX)));
                 }
-                if let Ok(s) = String::from_utf8(out.stdout) {
-                    let dirs: Vec<PathBuf> = s
-                        .lines()
-                        .map(str::trim)
-                        .filter(|l| !l.is_empty())
-                        .map(PathBuf::from)
-                        .collect();
-                    if !dirs.is_empty() {
-                        return dirs;
+                for exe in candidates {
+                    let Ok(out) = std::process::Command::new(&exe).args(["-c", script]).output() else {
+                        continue;
+                    };
+                    if !out.status.success() {
+                        continue;
+                    }
+                    if let Ok(s) = String::from_utf8(out.stdout) {
+                        let dirs: Vec<PathBuf> =
+                            s.lines().map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).collect();
+                        if !dirs.is_empty() {
+                            return Some((exe, dirs));
+                        }
                     }
                 }
+                None
+            })
+            .as_ref()
+    }
+
+    /// レジストリの文字列の値（Windows だけ）。
+    #[cfg(windows)]
+    mod registry {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use std::path::PathBuf;
+
+        #[link(name = "advapi32")]
+        extern "system" {
+            fn RegGetValueW(
+                hkey: isize,
+                sub_key: *const u16,
+                value: *const u16,
+                flags: u32,
+                kind: *mut u32,
+                data: *mut u16,
+                bytes: *mut u32,
+            ) -> i32;
+        }
+        const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+        const HKEY_LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize;
+        const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+
+        /// `HKEY_CURRENT_USER`、次に `HKEY_LOCAL_MACHINE` の `key` の既定の値（文字列）。空・無いなら `None`。
+        pub(super) fn install_path(key: &str) -> Option<PathBuf> {
+            let key: Vec<u16> = std::ffi::OsStr::new(key).encode_wide().chain([0]).collect();
+            for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+                let mut buf = vec![0u16; 1024];
+                let mut bytes = (buf.len() * 2) as u32;
+                let r = unsafe {
+                    RegGetValueW(root, key.as_ptr(), std::ptr::null(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr(), &mut bytes)
+                };
+                if r != 0 {
+                    continue;
+                }
+                let len = (bytes as usize / 2).min(buf.len());
+                let s = std::ffi::OsString::from_wide(&buf[..len]);
+                let s = s.to_string_lossy();
+                let s = s.trim_end_matches('\0').trim();
+                if !s.is_empty() {
+                    return Some(PathBuf::from(s));
+                }
             }
-            vec![]
-        })
+            None
+        }
+    }
+
+    #[cfg(not(windows))]
+    mod registry {
+        pub(super) fn install_path(_key: &str) -> Option<std::path::PathBuf> {
+            None
+        }
     }
 }
 
@@ -310,6 +409,11 @@ mod host {
                 .map(|b| lines(b).into_iter().map(PathBuf::from).collect())
                 .unwrap_or_default()
         })
+    }
+
+    /// 拡張は何が足りないかを言わない（ホストが Python を探す。CLI の文面は版を含み、拡張は版を知らない）。
+    pub fn python_not_found() -> Option<String> {
+        None
     }
 }
 

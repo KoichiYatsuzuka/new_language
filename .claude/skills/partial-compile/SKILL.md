@@ -227,7 +227,12 @@ find the same modules under the same names. It also copies the launcher next to 
 - The modules are the files the import processing really read (`parser/imports/standalone.rs` `StandaloneScan`, carried by
   `Parser::standalone`). Each is parsed again with the entry's directory as its root (`Parser::set_root_dir`), one per thread.
 - `import[cpp-*]` / `[cs-*]` / `[js-proc]` / `[rs]` anywhere in the program is an error with its position (D-1), raised before any
-  relay DLL is built. `import[py]` is allowed; Python modules are not copied yet (3-5).
+  relay DLL is built. `import[py]` is allowed (D-5): the program's own Python files are copied (3-5, `python_part`) — the ones the
+  parser read types from in the entry directory, `python.search_paths` or a relative base (`StandaloneScan::python_files`), every
+  local module they import (`PY_IMPORT_CLOSURE`, a CPython `ast` walk limited to those directories; imports inside functions too;
+  not `modulefinder`, which fails on namespace packages) and the `.pyi` next to each `.py`. Python's stdlib / site-packages /
+  PYTHONPATH are not copied: the program needs Python where it runs. When a file came from `python.search_paths`, an `ar_config.json`
+  holding only those search paths is written where the original config was.
 - Nothing is written unless everything compiles. A `modules` folder that `--standalone` did not make is never replaced.
 - `Parser::compiled_entry` (the entry is a `.arc`): `import[ar]` falls back to the `.arc`, since the folder has no `.ar`.
 

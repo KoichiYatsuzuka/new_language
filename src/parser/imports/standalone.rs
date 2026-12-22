@@ -28,11 +28,21 @@ pub struct StandaloneScan {
     pub namespace_dirs: Vec<PathBuf>,
     /// 最初の `import[py]` の位置
     pub python_import: Option<Span>,
+    /// 型を読んだプログラムの Python のファイル（`.py` / `.pyi`）と、それを見つけた探索先（どちらも絶対パス・3-5）。探索先は
+    /// エントリのディレクトリ・`python.search_paths`・相対の起点だけ（`Parser::python_program_dirs`）。Python の標準ライブラリと
+    /// site-packages・PYTHONPATH のものは、走らせる機械の Python が持つので記録しない
+    pub python_files: Vec<(PathBuf, PathBuf)>,
 }
 
 impl StandaloneScan {
     pub(super) fn note_module(&mut self, path: PathBuf, source: &str, filename: &str) {
         self.modules.push(ScannedModule { path, source: source.to_string(), filename: filename.to_string() });
+    }
+
+    pub(super) fn note_python_file(&mut self, dir: PathBuf, file: PathBuf) {
+        if !self.python_files.iter().any(|(_, f)| *f == file) {
+            self.python_files.push((dir, file));
+        }
     }
 
     pub(super) fn note_namespace_dir(&mut self, dir: PathBuf) {

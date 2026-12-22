@@ -9,6 +9,8 @@
 // <フォルダ>/modules/standalone.json      {"entry": "app/run.arc", "format": 2, "runtime": "<付属 DLL の版>"}
 // <フォルダ>/modules/app/run.arc          入口
 // <フォルダ>/modules/lib/util.arc         import したモジュール
+// <フォルダ>/modules/app/helper.py        プログラムの Python のモジュール（3-5。Python の標準ライブラリと site-packages は写さない）
+// <フォルダ>/modules/app/ar_config.json   写した Python のモジュールを `python.search_paths` から見つけたときだけ（その探索先だけを書く）
 // ```
 //
 // `modules/` の下は、元のファイルの位置関係（全モジュールの共通の祖先のディレクトリから）をそのまま写す。import は入口・書いたファイルの
@@ -16,7 +18,8 @@
 // 変わらない。
 //
 // 流れ: 入口を読んで静的に検査しながら、読んだモジュールを記録する（`parser::imports::StandaloneScan`・外部言語の import はここでエラー）
-// → 1 つずつコンパイルする（スレッドで並列）→ 全部できてから書く。1 つでも失敗したら何も書かない。
+// → Python のモジュールが import するものをたどる（`python_part`）→ 1 つずつコンパイルする（スレッドで並列）→ 全部できてから書く。
+// 1 つでも失敗したら何も書かない。
 //
 // ⚠ `--compile` と違い、モジュールは入口から import したときと同じ起点で読む（ドット無しの import は入口のディレクトリから）。
 
@@ -193,15 +196,27 @@ pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>) -> Result
     let entry_abs = entry_module.path.clone();
     let mut modules = vec![entry_module];
     modules.extend(scan.modules);
-    let base = common_dir(&modules, &scan.namespace_dirs)?;
+    let python = python_part(&scan.python_files, &root_dir)?;
+    let mut dirs = scan.namespace_dirs.clone();
+    dirs.extend(python.files.iter().map(|f| f.parent().unwrap_or(Path::new("")).to_path_buf()));
+    dirs.extend(python.config.iter().map(|(dir, _)| dir.clone()));
+    let base = common_dir(&modules, &dirs)?;
     let jobs = distinct_modules(modules, &base)?;
     let built = compile_all(&jobs, &root_dir)?;
+    let mut copies_in = Vec::new();
+    for f in &python.files {
+        let bytes = std::fs::read(f).map_err(|e| format!("Error reading {}: {e}", f.display()))?;
+        copies_in.push((rel_under(f, &base), bytes));
+    }
+    if let Some((dir, text)) = &python.config {
+        copies_in.push((rel_under(dir, &base).join(CONFIG_FILE), text.clone().into_bytes()));
+    }
 
     // 書くのは全部できてから。隣に作ってから名前を変える（途中で失敗しても、前に作ったものは残る）
     let entry_rel = output_path(&entry_abs, &base);
     let existed = out.exists();
     let tmp = out.join(format!(".{MODULES_DIR}_{}.tmp", std::process::id()));
-    write_modules(&tmp, &built, &scan.namespace_dirs, &base, &entry_rel)
+    write_modules(&tmp, &built, &copies_in, &scan.namespace_dirs, &base, &entry_rel)
         .and_then(|()| if modules_dir.exists() { std::fs::remove_dir_all(&modules_dir) } else { Ok(()) })
         .and_then(|()| std::fs::rename(&tmp, &modules_dir))
         .map_err(|e| {
@@ -224,9 +239,14 @@ pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>) -> Result
     for b in &built {
         println!("Compiled : {} ({} function(s))", modules_dir.join(&b.rel).display(), b.functions);
     }
+    for (rel, _) in &copies_in {
+        println!("Copied   : {}", modules_dir.join(rel).display());
+    }
     if let Some(at) = &scan.python_import {
+        let ver = crate::import_fs::python_version().map_or(String::new(), |v| format!(" {v}"));
         println!(
-            "Note     : the program uses `import[py]` ({}:{}); Python and its modules are not copied into the folder",
+            "Note     : the program uses `import[py]` ({}:{}); it needs Python{ver} where it runs \
+             (Python's own modules and site-packages are not copied into the folder)",
             at.file, at.line
         );
     }
@@ -249,7 +269,159 @@ fn read_entry(entry: &Path) -> Result<ScannedModule, String> {
     Ok(ScannedModule { path: module_path::absolute(entry), source, filename })
 }
 
-/// 全モジュールと名前空間のディレクトリの、共通の祖先のディレクトリ。
+/// 写した Python のファイルのための設定ファイル（`python.search_paths` だけを書く）。
+const CONFIG_FILE: &str = "ar_config.json";
+
+/// プログラムの Python の部分（full_compile_plan.md 3-5・D-5）。
+struct PythonPart {
+    /// 写す Python のファイル（絶対パス・並べてある）
+    files: Vec<PathBuf>,
+    /// 写したファイルを `python.search_paths` から見つけたときの設定: 元の設定ファイルのディレクトリと、写した探索先だけを書いた中身
+    config: Option<(PathBuf, String)>,
+}
+
+/// プログラムの Python のモジュールが import するモジュールを、CPython の `ast` でたどる。引数は `{"path": [探索先], "modules": [名前]}`
+/// の JSON、出力は見つけたファイル（1 行に 1 つ）。
+/// - 拾う import は `ast.walk` の全部（関数の中・`try` の中も。CPython の `modulefinder` と同じ範囲）。相対の import も解く。
+/// - 探索先はプログラムのディレクトリだけ。標準ライブラリと site-packages のモジュールは見つからずに飛ばす（写さない）。
+/// - `a.b.c` を見つけたら、親のパッケージの `__init__.py` もたどる（CPython は先に実行する）。`__init__` の無いディレクトリは
+///   名前空間のパッケージ（ファイルは無い）。
+/// - 構文の誤りは落とす（ビルドのエラーにする。走らせても import で落ちる）。
+/// ⚠ `modulefinder` を使わないのは、名前空間のパッケージ（`gate/ffi/test_modules`）で落ちるため（3.12 の `_find_module`）。
+const PY_IMPORT_CLOSURE: &str = "\
+import ast, json, os, sys
+a = json.loads(sys.argv[1])
+roots = a['path']
+def find(name):
+    parts, namespace = name.split('.'), False
+    for r in roots:
+        d = os.path.join(r, *parts)
+        if os.path.isfile(os.path.join(d, '__init__.py')):
+            return os.path.join(d, '__init__.py'), True
+        if os.path.isfile(d + '.py'):
+            return d + '.py', False
+        namespace = namespace or os.path.isdir(d)
+    return (None, True) if namespace else None
+seen, files, queue = set(), [], list(a['modules'])
+while queue:
+    name = queue.pop()
+    if not name or name in seen:
+        continue
+    seen.add(name)
+    if '.' in name:
+        queue.append(name.rpartition('.')[0])
+    hit = find(name)
+    if hit is None or hit[0] is None:
+        continue
+    path, is_pkg = hit
+    files.append(os.path.abspath(path))
+    with open(path, 'rb') as f:
+        tree = ast.parse(f.read(), path)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            queue.extend(al.name for al in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                pkg = name if is_pkg else name.rpartition('.')[0]
+                for _ in range(node.level - 1):
+                    pkg = pkg.rpartition('.')[0]
+                base = '.'.join(p for p in (pkg, node.module) if p)
+            else:
+                base = node.module or ''
+            queue.append(base)
+            queue.extend(base + '.' + al.name if base else al.name for al in node.names if al.name != '*')
+for f in files:
+    print(f)
+";
+
+/// プログラムの Python のファイルを集める: パーサが型を読んだもの（`StandaloneScan::python_files`）・それらが import するもの
+/// （[`PY_IMPORT_CLOSURE`]・関数の中の import も）・`.py` の隣の `.pyi`。どれも元の位置関係のまま写すので、出来たフォルダでも同じ規則で届く。
+/// `python.search_paths` から見つけたものがあれば、その探索先を書いた設定ファイルを、元の設定ファイルと同じ位置に作る。
+fn python_part(found: &[(PathBuf, PathBuf)], root_dir: &Path) -> Result<PythonPart, String> {
+    if found.is_empty() {
+        return Ok(PythonPart { files: Vec::new(), config: None });
+    }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for (dir, file) in found {
+        if !dirs.contains(dir) {
+            dirs.push(dir.clone());
+        }
+        let mut parts: Vec<String> = file
+            .strip_prefix(dir)
+            .expect("a Python file is inside the directory it was found in")
+            .with_extension("")
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        if parts.last().is_some_and(|p| p == "__init__") {
+            parts.pop();
+        }
+        let name = parts.join(".");
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let python = crate::import_fs::python_command().ok_or_else(|| {
+        format!(
+            "Error: cannot follow the imports of the program's Python modules: {}",
+            crate::import_fs::python_not_found().unwrap_or_else(|| "Python was not found".to_string())
+        )
+    })?;
+    let arg = serde_json::json!({ "path": dirs.iter().map(|d| d.to_string_lossy()).collect::<Vec<_>>(), "modules": names });
+    let out = std::process::Command::new(python)
+        .args(["-I", "-X", "utf8", "-c", PY_IMPORT_CLOSURE, &arg.to_string()])
+        .output()
+        .map_err(|e| format!("Error: cannot run '{}': {e}", python.to_string_lossy()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "Error: cannot follow the imports of the program's Python modules ({}):\n{}",
+            names.join(", "),
+            String::from_utf8_lossy(&out.stderr).trim_end()
+        ));
+    }
+    let mut files: Vec<PathBuf> = found.iter().map(|(_, f)| f.clone()).collect();
+    for line in String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let f = module_path::absolute(Path::new(line));
+        // ⚠ 探索先の外は写さない（スクリプトは探索先の中しか探さない。念のため）
+        if dirs.iter().any(|d| f.starts_with(d)) {
+            files.push(f);
+        }
+    }
+    let stubs: Vec<PathBuf> = files
+        .iter()
+        .filter(|f| f.extension().is_some_and(|e| e == "py"))
+        .map(|f| f.with_extension("pyi"))
+        .filter(|f| f.is_file())
+        .collect();
+    files.extend(stubs);
+    files.sort();
+    files.dedup();
+
+    // `python.search_paths` の探索先のうち、写したファイルがあるものを、設定ファイルのディレクトリからの相対で書く
+    let mut config = None;
+    if let Some((cfg_path, cfg_dir)) = crate::ar_config::find_ancestor_config(&module_path::absolute(root_dir)) {
+        let cfg_dir = module_path::absolute(&cfg_dir);
+        let used: Vec<String> = crate::ar_config::read_python_search_paths(&cfg_path, &cfg_dir)
+            .iter()
+            .map(|p| module_path::absolute(p))
+            .filter(|p| dirs.contains(p))
+            .map(|p| module_path::relative_to(&p, &cfg_dir).to_string_lossy().replace('\\', "/"))
+            .collect();
+        if !used.is_empty() {
+            let text = serde_json::json!({ "python": { "search_paths": used } });
+            config = Some((cfg_dir, format!("{}\n", serde_json::to_string_pretty(&text).expect("JSON of strings"))));
+        }
+    }
+    Ok(PythonPart { files, config })
+}
+
+/// `base` の下での置き場所（拡張子は変えない）。
+fn rel_under(path: &Path, base: &Path) -> PathBuf {
+    path.strip_prefix(base).expect("the base is an ancestor of every file").to_path_buf()
+}
+
+/// 全モジュールと、ほかに写すもののディレクトリ（名前空間のパッケージ・Python のファイル・設定）の、共通の祖先のディレクトリ。
 fn common_dir(modules: &[ScannedModule], namespace_dirs: &[PathBuf]) -> Result<PathBuf, String> {
     let parent = |m: &ScannedModule| m.path.parent().unwrap_or(Path::new("")).to_path_buf();
     let mut common: Vec<Component> = Vec::new();
@@ -347,10 +519,11 @@ fn compile_one(m: &ScannedModule, root_dir: &Path) -> Result<(Vec<u8>, usize), S
         .map_err(|e| format!("Error: cannot compile '{}': {e}", m.filename))
 }
 
-/// `dir` に全部のモジュール・空の名前空間パッケージのディレクトリ・入口の記録を書く。
+/// `dir` に全部のモジュール・写すファイル（Python のファイルと設定・3-5）・空の名前空間パッケージのディレクトリ・入口の記録を書く。
 fn write_modules(
     dir: &Path,
     built: &[Built],
+    files: &[(PathBuf, Vec<u8>)],
     namespace_dirs: &[PathBuf],
     base: &Path,
     entry_rel: &Path,
@@ -359,10 +532,11 @@ fn write_modules(
     for d in namespace_dirs {
         std::fs::create_dir_all(dir.join(d.strip_prefix(base).expect("the base is an ancestor of every directory")))?;
     }
-    for b in built {
-        let path = dir.join(&b.rel);
+    let all = built.iter().map(|b| (&b.rel, &b.bytes)).chain(files.iter().map(|(rel, bytes)| (rel, bytes)));
+    for (rel, bytes) in all {
+        let path = dir.join(rel);
         std::fs::create_dir_all(path.parent().expect("a module is inside the folder"))?;
-        std::fs::write(&path, &b.bytes)?;
+        std::fs::write(&path, bytes)?;
     }
     let entry: Vec<_> = entry_rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     // `runtime` はこの arrow の版（写す付属 DLL と同じ・`RuntimeFiles::beside_this_exe` が照らした）
