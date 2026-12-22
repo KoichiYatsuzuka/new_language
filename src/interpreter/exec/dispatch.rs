@@ -109,8 +109,9 @@ impl Interpreter {
                 // スロットキャッシュ命中: スコープ検索なしの直接セル書き込み
                 if let Some(idx) = slot.get(self.slot_epoch) {
                     let value = self.eval(value)?;
-                    let value = self.assign_copy_cell(&self.global_slot_cells[idx].clone(), value)?;
-                    *self.global_slot_cells[idx].borrow_mut() = value;
+                    let cell = self.global_slot_cells[idx].clone();
+                    let value = self.assign_copy_cell(&cell, value)?;
+                    cell.set(value);
                     return Ok(ExecResult::Normal);
                 }
                 let value = self.eval(value)?;
@@ -196,7 +197,7 @@ impl Interpreter {
                 }
                 Ok(r)
             }
-            Stmt::Freeze(name, span) => self.exec_freeze(name, span),
+            Stmt::Freeze(name, _) => self.exec_freeze(name),
             Stmt::Raise { exc, span } => self.exec_raise(exc, span),
 
             // ⚠ 本体は `exec/modules.rs` の `exec_import`（#58 で 210 行のアームを切り出した）。

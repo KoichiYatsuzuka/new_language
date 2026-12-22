@@ -41,7 +41,7 @@ src/interpreter/
 ```rust
 pub struct Interpreter {
     scopes:         Vec<ScopeMap>,               // lexical scope stack (FxHash keys)
-    global_slot_cells: Vec<Rc<RefCell<Value>>>,  // slot registry for AST-burned assignments
+    global_slot_cells: Vec<GlobalStore>,         // slot registry for AST-burned assignments (a shared cell or a block cell)
     slot_epoch:     u32,                         // bumped on freeze → invalidates all SlotCaches
     module_cache:   HashMap<(String, PathBuf), ModuleState>,
     static_cells:   HashMap<(String, u32, u32), Rc<RefCell<Value>>>, // static mut keyed by Span
@@ -73,6 +73,11 @@ SipHash より ~5 倍速い)。Index 0 is global; the tail is the innermost loca
 `slot_epoch` をインクリメント → 全キャッシュ一括失効。`SlotCache::clone()` は空を返す
 （AST コピー・別インタープリタへの持ち出しごとに再解決）。ローカル変数は呼び出しごとに
 セルが変わるため対象外。
+
+**コンパイル済みモジュールの大域**（full_compile_plan.md 5-2・`global_block.rs`）: DLL が `ar_globals` を持つモジュールの大域は、最上位の
+変数の値を `GlobalBlock`（1 つ 24 バイトのセルの並び）に置き、束縛は `Var::Global(GlobalRef)` でセルを指す（`Scope::insert` が並びにある
+名前をセルへ束縛する）。生成コードは同じセルを直接読み書きする。⚠ `Var` を分ける所に `Global` の腕を足し忘れない。非同期のタスクは
+同じ並びの自分の置き場を持つ（`install_task_globals`）。クロージャと共有するセル（`Var::Cell`）は置き場に移さない。
 
 | Op | Behaviour |
 |----|-----------|

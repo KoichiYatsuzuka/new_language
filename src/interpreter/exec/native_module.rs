@@ -161,6 +161,10 @@ mod bound {
 
         fn push_native_defs(&mut self, dll: ModuleDll, entry: bool) -> ModuleDescs {
             let globals = self.cur_globals;
+            // 最上位の変数の置き場（full_compile_plan.md 5-2）。本体の宣言が入れていく
+            if let Some(layout) = dll_globals(&dll.lib) {
+                self.scopes[0].attach_block(layout);
+            }
             // DLL のクラスの型記述子（3-19 の ⅲ）: 本体の `class` の定義が、レイアウトの同じ型記述子をそのクラスの型記述子に使う
             let descs = push_module_descs(globals, dll_class_descs(&dll.lib, &dll.path));
             self.native_defs.push(Rc::new(NativeDefs { dll, globals, entry }));
@@ -273,6 +277,22 @@ mod bound {
                 }
             }
         }
+    }
+
+    /// `.arc` の DLL が出した最上位の変数の並び（`ar_globals`・`llvm_codegen::module_globals`・full_compile_plan.md 5-2）。出していない DLL
+    /// （変数が無い・前の arrow が作った・`import[rs]` の中継）は `None`。
+    fn dll_globals(lib: &NativeLibWrapper) -> Option<Arc<crate::interpreter::global_block::GlobalLayout>> {
+        // SAFETY: `ar_globals` は生成コードが出す定数 `{ i64 数, [数 x { ptr, i64 }] }`（`.arc` の版は読み込みの前に照らした）
+        let table = unsafe { lib.symbol::<*const i64>("ar_globals") }.ok()?;
+        // SAFETY: 上と同じ。ポインタの先は書いてある長さの UTF-8 の定数
+        let names = unsafe {
+            let entries = table.add(1).cast::<*const u8>();
+            (0..table.read() as usize).map(move |i| {
+                let (ptr, len) = (entries.add(i * 2).read(), entries.add(i * 2 + 1).read() as usize);
+                String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len)).into_owned()
+            })
+        };
+        Some(crate::interpreter::global_block::GlobalLayout::new(table as usize, names))
     }
 
     /// `.arc` の DLL が出したクラスの型記述子（`ar_class_descs`: 数と型記述子のポインタの配列・`llvm_codegen::class_descs`・3-19 の ⅲ）を、

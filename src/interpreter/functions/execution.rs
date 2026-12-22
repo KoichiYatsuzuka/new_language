@@ -892,6 +892,10 @@ impl Interpreter {
                 Value::Function(f) => Rc::clone(f.rc()),
                 _ => return Ok(crate::vm::run::EnterCall::NotTaken),
             },
+            Some(Var::Global(g)) => match g.get() {
+                Value::Function(f) => Rc::clone(f.rc()),
+                _ => return Ok(crate::vm::run::EnterCall::NotTaken),
+            },
             _ => return Ok(crate::vm::run::EnterCall::NotTaken),
         };
         // 既定値を省いた呼び出しは、関数の値を引数の下に置いて並べ直す入口へ（`Op::Call` と同じ形。戻り値の位置は `split` で同じ）。

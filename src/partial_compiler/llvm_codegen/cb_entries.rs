@@ -215,6 +215,12 @@ table_entries! {
     CB_HANDLE_TAGGED = handle_tagged;
     /// 引数の可変性つきの関数の値の呼び出し（full_compile_plan.md 2-2・`call_fn_let`）
     CB_CALL_FN_LET = call_fn_let;
+    /// モジュールの最上位の変数の置き場の先頭（full_compile_plan.md 5-2・`globals_block`）
+    CB_GLOBALS_BLOCK = globals_block;
+    /// 最上位の変数への代入（同・`store_global`）
+    CB_STORE_GLOBAL = store_global;
+    /// 最上位の変数の `freeze`（同・`freeze_global`）
+    CB_FREEZE_GLOBAL = freeze_global;
 }
 
 table_entries! {
@@ -429,7 +435,7 @@ pub(super) fn cb_fail(field: usize) -> CbFail {
             | CB_COND_BINOP | CB_IS_TYPE_IC | CB_LIST_PUSH | CB_LIST_PUSH_NUM | CB_CONTAINS_KEY | CB_EQ_ENUM_MEMBER | CB_ASSIGN_ATTR_FRESH
             | CB_SET_ITEM | CB_UNPACK | CB_SET_SLICE | CB_INIT_SLOTS | CB_LIST_PUSH_NUM_AT | CB_LIST_PUSH_AT | CB_INIT_SLOTS_AT | CB_LIST_PUSH_OWNED
             | CB_STR_CONCAT_INTO_H | CB_STR_BORROW | CB_STR_CHAR_INTO_H | CB_SET_ADD_NUM | CB_PUSH_TEXT | CB_STR_CHAR_INTO | CB_TAGGED_OF
-            | CB_DICT_PUT_AT | CB_SET_ADD_AT => Flag,
+            | CB_DICT_PUT_AT | CB_SET_ADD_AT | CB_STORE_GLOBAL | CB_FREEZE_GLOBAL => Flag,
         CB_MAKE_DICT | CB_BINOP | CB_UNOP | CB_CALL_FN | CB_CALL_FN_LET | CB_SUBSCRIPT | CB_CALL_BUILTIN | CB_GET_TRAIT_ATTR
             | CB_BIND_VALUE | CB_LET_FROM_NAME | CB_GET_ATTR_IC | CB_CONSTRUCT | CB_LEN | CB_CONSTRUCT_IC | CB_CALL_METHOD_IC | CB_COPY_FRESH
             | CB_BORROW_OR_COPY | CB_ITER_NEXT_AT | CB_CALL_FAST_BUILTIN | CB_GET_GLOBAL_IC | CB_CALL_METHOD_FAST | CB_STR_CONCAT | CB_SUBSCRIPT_KEY
@@ -440,7 +446,7 @@ pub(super) fn cb_fail(field: usize) -> CbFail {
         CB_TO_INT | CB_GET_INT_FIELD_IC | CB_EXPECT_RET | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_NUM_OF | CB_GET_GLOBAL_NUM | CB_SUBSCRIPT_LIT_NUM
             | CB_INT_OF_TEXT => Num,
         CB_TO_FLOAT | CB_GET_FLOAT_FIELD_IC => Float,
-        CB_COPY_NUM_LIST => Addr,
+        CB_COPY_NUM_LIST | CB_GLOBALS_BLOCK => Addr,
         other => unreachable!("generated code does not call callback {other}"),
     }
 }
@@ -459,6 +465,9 @@ pub(super) fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_UNOP          => ("i64",    "i32, i64"),
         CB_CALL_FN       => ("i64",    "i64, ptr, i32"),
         CB_CALL_FN_LET   => ("i64",    "i64, ptr, i32, i32"),
+        CB_GLOBALS_BLOCK => ("ptr",    "ptr"),
+        CB_STORE_GLOBAL  => ("i32",    "ptr, ptr, i32, i64, i64, i32"),
+        CB_FREEZE_GLOBAL => ("i32",    "ptr, i32"),
         CB_SUBSCRIPT     => ("i64",    "i64, i64"),
         CB_ARENA_SAVE    => ("i64",    ""),
         CB_ARENA_COMPACT => ("i64",    "i64, i64"),

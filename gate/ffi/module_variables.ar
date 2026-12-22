@@ -1,0 +1,114 @@
+# module_variables.ar — コンパイル済みのモジュールの関数が、最上位の変数を直接読み書きする（full_compile_plan.md 5-2・D-9）
+#
+# 変数の置き場は 1 か所で、次のどれから書いても、ほかのどれからも同じ値が見えること:
+#   コンパイルした関数・モジュールの最上位の文・`m.X`（この本体から）・VM に残る関数（`for mut`）
+# ほかに確かめること:
+#   - 数・真偽値・None・Union・文字列（書き足し・連結・右辺が同じ変数を書き換える形）・list / dict / インスタンス
+#   - `let` の値を入れた変数を書き換えても、元の値は変わらない
+#   - 束縛する前の読み書きは NameError・`freeze` の後の代入は TypeError
+#   - 後で宣言する変数と同じ名前のローカルは別の変数
+#   - 非同期のタスクは自分の置き場を持つ（タスクの代入は呼び出し元に見えない）
+from ..lib.check import check_eq, check_compiled
+
+import test_modules.module_variables_module as m
+from test_modules.module_variables_module import step, numbers
+
+# 代入する関数が機械語になっていること
+fn compiled(let f: Any) -> str:
+    return repr(f)[0:16]
+
+for f in [m.set_numbers, m.step, m.append_text, m.replace_items, m.push_node, m.set_pair, m.nested_write, m.freeze_it, m.write_late]:
+    check_compiled(compiled(f), "<native function", repr(f))
+
+# ── 束縛する前（モジュールの読み込みの途中の値） ──
+check_eq(m.late_read, "'late' is not defined", "read before the definition")
+check_eq(m.late_write, "'late' is not defined", "write before the definition")
+check_eq([m.late_after, m.late], [11, 11], "write after the definition")
+
+# ── 同じ名前のローカル ──
+check_eq([m.own_text(2), m.own_list(3), m.own_loop(4), m.add_shared(1), m.shared], ["m0m14", 3, 6, 1001, 1001], "locals named like a later variable")
+
+# ── 数・真偽値 ──
+m.set_numbers(5, 0.25)
+check_eq(numbers(), (5, 0.25, True), "numbers set by a function")
+check_eq([m.count, step(4), m.count], [5, 11, 11], "compound assignment")
+check_eq(m.ratio, 4.0, "float compound assignment")
+m.count = 100
+m.ratio = 0.5
+check_eq(numbers(), (100, 0.5, True), "numbers set through the module name")
+m.count += 1
+check_eq([step(3), m.for_mut(3), m.count], [104, 107, 107], "functions left to the interpreter use the same variable")
+check_eq(m.nested_write(7), 8, "a nested function writes the variable")
+mut stopped = False
+try:
+    m.overflow()
+except OverflowError:
+    stopped = True
+check_eq([stopped, m.count == 9223372036854775807], [True, True], "an overflowing result is not stored")
+
+# ── 値の種類が変わる ──
+mut kinds: list[Any] = []
+for k in [1, 2, 0, 1]:
+    m.swap_kind(k)
+    kinds.append(m.maybe)
+check_eq(kinds, [41, "text 2", None, 41], "Union variable")
+
+# ── 文字列 ──
+check_eq([m.append_text("bc"), m.text], [6, "abc-bc"], "append")
+let held = m.text
+check_eq(m.text_before_append(), "abc-bc", "a value read before the append")
+check_eq([held, m.text], ["abc-bc", "abc-bc!"], "the held string does not change")
+m.prefix_text()
+check_eq(m.text, "<abc-bc!>", "concatenation with itself")
+m.append_rewriting()
+check_eq(m.text, "<abc-bc!>+r", "the left value is read first")
+check_eq([m.grow(1000), len(m.text)], [2000, 2000], "append in a loop")
+m.text = "z"
+check_eq(m.append_text("w"), 4, "append after an assignment through the module name")
+
+# ── list / dict / インスタンス ──
+mut xs = [3, 4]
+m.replace_items(xs)
+xs.append(5)
+m.push_item(6)
+check_eq([xs, m.items], [[3, 4, 5], [6, 4, 6]], "the variable holds its own list")
+check_eq([m.take_fixed(), m.fixed, m.items], [[7, 8], [7, 8], [7, 8, 9]], "a `let` list is copied")
+m.extend_items()
+check_eq(m.items, [7, 8, 9, 5, 6], "list compound assignment")
+m.put("a", 1)
+m.table["b"] = 2
+check_eq(m.table, {"a": 1, "b": 2}, "dict written from both sides")
+for v in [1, 2, 3]:
+    m.push_node(v)
+check_eq([m.sum_nodes(), m.pop_node(), m.pop_node(), m.sum_nodes(), m.pop_node(), m.pop_node()], [6, 3, 2, 1, 1, -1], "linked nodes")
+check_eq(m.head, None, "the last node is gone")
+check_eq([m.set_pair(4, "q"), str(m.left) + m.right], ["4q", "4q"], "variables declared as a tuple")
+
+# ── freeze ──
+m.freeze_it()
+check_eq(m.write_frozen(), "cannot assign to immutable variable 'frozen'", "assignment after freeze")
+check_eq([m.read_frozen(), m.frozen], [[1], [1]], "the frozen value")
+mut froze_twice = "no error"
+try:
+    m.freeze_it()
+except TypeError as e:
+    froze_twice = str(e)
+check_eq(froze_twice, "cannot freeze immutable variable 'frozen'", "freeze twice")
+
+# ── 非同期のタスク ──
+m.set_numbers(1, 1.0)
+mut mng = AsyncManager(num_thread=2)
+fn task(let k: int) -> int:
+    m.set_numbers(k * 100, 0.0)
+    mut total = 0
+    for i in range(200):
+        total = m.step(2)
+    return total
+
+for k in range(4):
+    mng <- async->int:
+        block_return task(k)
+mng.wait_for_finish()
+check_eq([str(e) for e in mng.error_list], ["None", "None", "None", "None"], "no task failed")
+check_eq([str(r) for r in mng.results], ["200", "300", "400", "500"], "each task has its own variables")
+check_eq(m.count, 1, "the caller's variable is unchanged")

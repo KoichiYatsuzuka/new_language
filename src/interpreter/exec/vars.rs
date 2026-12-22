@@ -9,7 +9,7 @@ use {
     crate::token::Span,
     crate::interpreter::{
         ExecResult,
-        Interpreter, Value, Var,
+        GlobalStore, Interpreter, Value, Var,
     },
 };
 
@@ -465,11 +465,11 @@ impl Interpreter {
     }
 
     /// [`Self::assign_copy_var`] のセル版（スロットキャッシュに当たった代入）。
-    pub(crate) fn assign_copy_cell(&mut self, cell: &Rc<RefCell<Value>>, value: Value) -> Result<Value, String> {
+    pub(crate) fn assign_copy_cell(&mut self, cell: &GlobalStore, value: Value) -> Result<Value, String> {
         if Self::is_plain_scalar(&value) {
             return Ok(value);
         }
-        let old = cell.borrow().clone();
+        let old = cell.get();
         self.reassign_copy(value, 0, &old, 1)
     }
 
@@ -489,11 +489,11 @@ impl Interpreter {
         if let Some(idx) = slot.get(self.slot_epoch) {
             let rhs = self.eval(value)?;
             let cell = self.global_slot_cells[idx].clone();
-            let lhs = cell.borrow().clone();
+            let lhs = cell.get();
             let lhs = if to_int { self.uint_to_int(lhs)? } else { lhs };
             let result = self.apply_binop_dyn(op, lhs, rhs)?;
             let result = self.assign_copy_cell(&cell, result)?;
-            *cell.borrow_mut() = result;
+            cell.set(result);
             return Ok(ExecResult::Normal);
         }
         let rhs = self.eval(value)?;
@@ -532,13 +532,14 @@ impl Interpreter {
             return;
         };
         let cell = match var {
-            Var::SlotCell(rc) | Var::Cell(rc) => rc.clone(),
+            Var::SlotCell(rc) | Var::Cell(rc) => GlobalStore::Shared(rc.clone()),
+            Var::Global(g) if g.is_mutable() => GlobalStore::Block(*g),
             Var::Mutable(v) => {
                 let rc = Rc::new(RefCell::new(std::mem::replace(v, Value::None)));
                 *var = Var::SlotCell(rc.clone());
-                rc
+                GlobalStore::Shared(rc)
             }
-            Var::Immutable(_) => return,
+            Var::Immutable(_) | Var::Global(_) => return,
         };
         let idx = self.global_slot_cells.len();
         if idx >= (u32::MAX - 1) as usize {

@@ -545,11 +545,11 @@ pub enum Op {
     /// 同じ経路を通る。コンパイラは、束縛先が全部この関数の中で（`TupleDecl::exact`）、数が `n` と同じときだけ出す。
     /// フィールドは (tuple_decls の番号, n)。
     LetTupleParts(u32, u16),
-    /// `freeze x`（#27-c）。フィールドは (name_idx, span_idx)。
+    /// `freeze x`（#27-c）。フィールドは name_idx。
     ///
     /// 値はスタックに載せない。`exec_freeze` をそのまま呼ぶ（`__freeze__` の呼び出しや
     /// クロージャセル検査を含む意味論はツリーウォークと同一の 1 実装）。
-    FreezeVar(u32, u32),
+    FreezeVar(u32),
     /// `src on/once handler`（#27-c）。スタックは `[source, handler]`。
     /// フィールドは (is_once, is_async)。
     EventSubscribe(bool, bool),

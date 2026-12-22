@@ -1129,6 +1129,7 @@ impl Interpreter {
         match self.scopes[0].slot(idx) {
             Some(Var::Immutable(v) | Var::Mutable(v)) => read(v),
             Some(Var::Cell(rc) | Var::SlotCell(rc)) => read(&rc.borrow()),
+            Some(Var::Global(g)) => g.with(read),
             None => Err("undefined".to_string()),
         }
     }
@@ -1149,6 +1150,10 @@ impl Interpreter {
                     _ => None,
                 }
             }
+            crate::interpreter::Var::Global(g) => g.with(|v| match v {
+                Value::Int(n) => Some(*n),
+                _ => None,
+            }),
             _ => None,
         }
     }

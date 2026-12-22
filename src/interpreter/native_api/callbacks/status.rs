@@ -77,6 +77,9 @@ macro_rules! status_entries {
 
 status_entries! {
     handle make_dict = ar_make_dict(keys_ptr: *const i64, vals_ptr: *const i64, n: i32);
+    addr globals_block = ar_globals_block(table: *const i64);
+    unit store_global = ar_store_global(cell: *mut u64, name_ptr: *const u8, name_len: i32, h: i64, save: i64, fresh: i32);
+    unit freeze_global = ar_freeze_global(name_ptr: *const u8, name_len: i32);
     flag is_truthy = ar_is_truthy(h: i64);
     handle binop = ar_binop(op: i32, a: i64, b: i64);
     handle unop = ar_unop(op: i32, a: i64);

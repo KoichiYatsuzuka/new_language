@@ -5,7 +5,14 @@
 // 変数の検索は末尾（最内部）から先頭（グローバル）へ向かって行われる（レキシカルスコープ規則）。
 
 
+use super::global_block::GlobalLayout;
 use super::{Interpreter, Value, Var};
+use std::sync::Arc;
+
+/// 束縛 `v` が組み込み `name` の登録そのもの（同じ名前の `Value::Type`）でないか。
+fn shadows(v: &Var, name: &str) -> bool {
+    v.with_value(|v| !matches!(v, Value::Type(t) if t == name))
+}
 
 impl Interpreter {
     /// 組み込みだけを入れた大域（メインの大域と、各モジュールの大域の雛形）。
@@ -151,12 +158,9 @@ impl Interpreter {
     /// 非同期タスクへ送る各モジュールの大域の複製と、今の大域の添字と、各大域のモジュールの名前（`async_mgr::TaskEnv`）。
     #[allow(clippy::type_complexity)]
     pub(crate) fn snapshot_globals_for_task(&self) -> (Vec<Vec<(String, Value, bool)>>, u32, Vec<Option<String>>) {
-        let cur = self.cur_globals as usize;
         let globals = (0..self.global_scopes.len())
             .map(|i| {
-                // ⚠ 今の大域は `scopes[0]` にある（領域のその添字は空の置きオブジェクト）。
-                let scope = if i == cur { &self.scopes[0] } else { &self.global_scopes[i] };
-                scope
+                self.globals_scope(i)
                     .iter()
                     .map(|(n, v)| (n.clone(), super::async_mgr::clone_for_task(v), v.is_mutable()))
                     .collect()
@@ -167,6 +171,24 @@ impl Interpreter {
         (globals, self.cur_globals, module_names)
     }
 
+    /// 添字 `i` の大域。⚠ 今の大域は `scopes[0]` にある（領域のその添字は空の置きオブジェクト）。
+    fn globals_scope(&self, i: usize) -> &super::ScopeMap {
+        if i == self.cur_globals as usize { &self.scopes[0] } else { &self.global_scopes[i] }
+    }
+
+    /// 非同期タスクへ送る、各モジュールの最上位の変数の置き場の並び（full_compile_plan.md 5-2）。値は
+    /// [`Self::snapshot_globals_for_task`] が送り、ワーカーは同じ並びの自分の置き場に入れる。
+    pub(crate) fn global_layouts_for_task(&self) -> Vec<Option<Arc<GlobalLayout>>> {
+        (0..self.global_scopes.len()).map(|i| self.globals_scope(i).block().map(|b| b.layout().clone())).collect()
+    }
+
+    /// 表 `table` のモジュールの最上位の変数の置き場の先頭（生成コードに渡す・`ar_globals_block`）。ふつうは今の大域が持つ。
+    /// どの大域も持たなければ `None`。
+    pub(crate) fn global_block_of(&self, table: usize) -> Option<*mut u64> {
+        let base = |s: &super::ScopeMap| s.block().and_then(|b| b.base_of(table));
+        base(&self.scopes[0]).or_else(|| self.global_scopes.iter().find_map(base))
+    }
+
     /// 非同期タスクのワーカーに、送られてきた各モジュールの大域を**同じ添字で**置き、
     /// タスクを出したコードの大域へ切り替える（`async_mgr::TaskEnv`）。
     pub(crate) fn install_task_globals(
@@ -174,15 +196,22 @@ impl Interpreter {
         globals: Vec<Vec<(String, Value, bool)>>,
         cur: u32,
         module_names: Vec<Option<String>>,
+        layouts: Vec<Option<Arc<GlobalLayout>>>,
     ) {
         debug_assert_eq!(self.cur_globals, 0, "a fresh worker starts in its main globals");
-        for (i, entries) in globals.into_iter().enumerate() {
+        for ((i, entries), layout) in globals.into_iter().enumerate().zip(layouts) {
             if i == 0 {
+                if let Some(l) = layout {
+                    self.scopes[0].attach_block(l);
+                }
                 for (n, v, m) in entries {
                     self.scopes[0].insert(n, Var::new(v, m));
                 }
             } else {
                 let mut g = Self::builtin_global_scope(&self.event_loop_value);
+                if let Some(l) = layout {
+                    g.attach_block(l);
+                }
                 for (n, v, m) in entries {
                     g.insert(n, Var::new(v, m));
                 }
@@ -258,8 +287,7 @@ impl Interpreter {
     pub(crate) fn builtin_is_shadowed(&self, name: &str) -> bool {
         match self.get_var(name) {
             None => false,
-            Some(Var::Immutable(Value::Type(t)) | Var::Mutable(Value::Type(t))) => t != name,
-            Some(_) => true,
+            Some(v) => shadows(v, name),
         }
     }
 
@@ -269,8 +297,7 @@ impl Interpreter {
     pub(crate) fn builtin_is_shadowed_global(&self, name: &str) -> bool {
         match self.scopes[0].get(name) {
             None => false,
-            Some(Var::Immutable(Value::Type(t)) | Var::Mutable(Value::Type(t))) => t != name,
-            Some(_) => true,
+            Some(v) => shadows(v, name),
         }
     }
 
@@ -341,7 +368,7 @@ impl Interpreter {
 
     /// 変数を不変（`Immutable`）に変更する（`freeze` 文で使用）。
     /// `Cell` 変数（クロージャにキャプチャ済み）は freeze できない。
-    /// `SlotCell`（スロットキャッシュ昇格済み）は値スナップショットで `Immutable` に戻し、
+    /// `SlotCell`（スロットキャッシュ昇格済み）は値スナップショットで `Immutable` に戻し、`Global` は置き場のセルの状態を変え、
     /// `slot_epoch` を進めて全 AST スロットキャッシュを無効化する。
     pub(super) fn make_var_immutable(&mut self, name: &str) {
         // 対象スコープの index を先に確定する（現関数のローカル frame_floor.. を内側から、なければグローバル 0）。
@@ -358,6 +385,11 @@ impl Interpreter {
             None if self.scopes[0].contains_key(name) => 0,
             None => return,
         };
+        self.make_immutable_in(idx, name);
+    }
+
+    /// スコープ `idx` の変数を不変にする（[`Self::make_var_immutable`]）。
+    pub(super) fn make_immutable_in(&mut self, idx: usize, name: &str) {
         let mut freeze_slot = false;
         if let Some(v) = self.scopes[idx].get_mut(name) {
             match v {
@@ -369,7 +401,11 @@ impl Interpreter {
                     *v = Var::Immutable(snapshot);
                     freeze_slot = true;
                 }
-                _ => {}
+                Var::Global(g) if g.is_mutable() => {
+                    g.freeze();
+                    freeze_slot = true;
+                }
+                Var::Immutable(_) | Var::Cell(_) | Var::Global(_) => {}
             }
         }
         if freeze_slot {

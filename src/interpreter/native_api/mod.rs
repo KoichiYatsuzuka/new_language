@@ -1595,6 +1595,14 @@ pub struct ArCallbacks {
     /// (関数のハンドル, 引数のハンドルの配列, 個数, `mut` の引数の印) → 結果のハンドル。`call_fn` と同じで、`mut_mask` の bit i+1 が 0 の引数
     /// （`let` の値・式の結果）を `let` 仮引数へ渡すときに写さない（VM の呼び出しと同じ）
     pub call_fn_let: extern "C" fn(i64, *const i64, i32, u32) -> i64,
+
+    // ── モジュールの最上位の変数の置き場（full_compile_plan.md 5-2・`callbacks/globals.rs`） ──
+    /// (DLL の表 `ar_globals`) → そのモジュールの変数の置き場の先頭（セル `{ i64 状態, i64 タグ, i64 中身 }` の配列・`global_block.rs`）
+    pub globals_block: extern "C" fn(*const i64) -> *mut u64,
+    /// (セル, 名前, 長さ, 値のハンドル, 式を評価する前のアリーナの高さ, 作りたての値か) → 代入（共有していれば写す・高さが負なら写さない）
+    pub store_global: extern "C" fn(*mut u64, *const u8, i32, i64, i64, i32) -> i32,
+    /// (名前, 長さ) → `freeze`
+    pub freeze_global: extern "C" fn(*const u8, i32) -> i32,
 }
 
 /// `call_method_fast_lit` の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

@@ -218,8 +218,7 @@ impl Compiler {
             }
             Storage::Outside => {
                 let ni = self.out.add_name(name);
-                let si = self.out.add_span(span);
-                self.out.emit(Op::FreezeVar(ni, si));
+                self.out.emit(Op::FreezeVar(ni));
             }
         }
     }

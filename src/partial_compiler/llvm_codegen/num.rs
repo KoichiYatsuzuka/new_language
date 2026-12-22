@@ -817,21 +817,6 @@ impl<'a> GenCtx<'a> {
         num_ty(self.static_type(e)?)
     }
 
-    /// モジュールの大域を読む（箇所のセルにスロットの番号を覚える・`CB_GET_GLOBAL_IC`）。
-    pub(super) fn emit_get_global(&mut self, name: &str) -> String {
-        let cell = self.ic_cell();
-        let ptr = self.str_const(name.as_bytes());
-        self.call_cb(CB_GET_GLOBAL_IC, &[cell, ptr, format!("i32 {}", name.len())])
-    }
-
-    /// 静的な型が数の大域を読む（`CB_GET_GLOBAL_NUM`）。
-    pub(super) fn emit_get_global_num(&mut self, name: &str, t: Ty) -> (String, Ty) {
-        let cell = self.ic_cell();
-        let ptr = self.str_const(name.as_bytes());
-        let bits = self.call_cb(CB_GET_GLOBAL_NUM, &[cell, ptr, format!("i32 {}", name.len()), format!("i32 {}", kind_of(t))]);
-        self.num_from_bits(&bits, t)
-    }
-
     /// `for x in <list[int] / list[float]>` の入口（speed_plan.md 2-10）: 要素の数を全部並べたポインタと個数を受け取る。
     /// 並びはイテレータの表が持つ（出口の `drop_iter_scope` まで）。反復の意味は今までと同じ（入ったときの要素を回る）。
     /// 要素の型が違えば `TypeError` を積んで 0 個。

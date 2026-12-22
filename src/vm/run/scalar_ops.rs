@@ -515,12 +515,11 @@ pub(super) fn str_append_global_op(interp: &mut Interpreter, chunk: &Chunk, buf:
     let cache = &chunk.global_caches[ci as usize];
     if let Some(cell) = cache.get(interp.vm_slot_epoch()).and_then(|idx| interp.vm_global_cell(idx)).cloned() {
         // 部分の評価（利用者のコード）は済んでいて、文字列をつなぐ間は誰もセルを借りない
-        let done = append_in_place(&mut cell.borrow_mut(), &buf[from..]);
+        let done = cell.with_mut(|cur| append_in_place(cur, &buf[from..]));
         if !done {
             // ⚠ 汎用の `+` は利用者のコード（`__add__`）を呼びうるので、セルを借りずに計算してから書く
-            let cur = cell.borrow().clone();
-            let v = append_slow(interp, cur, &buf[from..])?;
-            *cell.borrow_mut() = v;
+            let v = append_slow(interp, cell.get(), &buf[from..])?;
+            cell.set(v);
         }
         buf.truncate(from);
         return Ok(());

@@ -310,6 +310,8 @@ its own entry when it is defined (`native_fn_cell` → `FnValue::native`, `bind_
 statements of the body already call machine code.
 An **entry** `.arc` (`arrow x.arc`) uses the same mechanism (`begin_entry_native`). Only `gen` differs: the entry leaves generators to the VM,
 while an imported module's `gen` called from outside still returns its values computed eagerly.
+`push_native_defs` also reads the table `ar_globals` of the DLL and attaches the storage of the module's variables to its globals
+(next section), before the first top-level statement binds one.
 A failing native call adds the caller's frame at the call position (`native_call_failed`), as `vm_call_failed` does for VM functions.
 
 ---
@@ -354,7 +356,7 @@ Only fields that `__init__` always assigns are read ahead or passed flat (`initi
 | `static mut` declaration | Shared global cell keyed by source position; not representable in LLVM IR |
 | `async` assignment (`target <- async->T: body`) | Thread-spawning semantics require the interpreter |
 | `for mut x in iter` (statement, expression, comprehension) | The variable is a copy of the element; left to the VM |
-| `x = ..` / `x += ..` / `freeze x` whose target is not a local (a module global) | The codegen only writes locals (`GenCtx::locals`). The check walks the body in order and allows a target only if it is a parameter or was declared earlier (`let` / `mut` / `const` / `for` target) — `EligScope` (known_bugs.md #23: the global write used to be silently dropped, and `+=` made clang fail for the whole module). `freeze` of a local is lowered like `let x = x` (`ar_bind_value` with `CopyFreeze`, so `__freeze__` runs; known_bugs.md #24 — it used to emit nothing) |
+| `x = ..` / `x += ..` / `freeze x` whose target is neither a local nor a `mut` variable of the module | The check walks the body in order: a target must be a parameter, declared earlier (`let` / `mut` / `const` / `for` target; `EligScope`), or a `mut` of the module (`ModuleGlobals::is_mut`, see "Module variables"). known_bugs.md #23: before that check the global write was silently dropped, and `+=` made clang fail for the whole module; until full_compile_plan.md 5-2 such functions stayed in the VM. `freeze` of a local is lowered like `let x = x` (`ar_bind_value` with `CopyFreeze`, so `__freeze__` runs; known_bugs.md #24 — it used to emit nothing) |
 
 ### Ineligible expressions — any occurrence in the body skips the whole function
 
@@ -1736,6 +1738,28 @@ locals and `+ - *` / negation — no call, attribute, subscript, declaration, ne
 `emit_num_for_view_at` calls `@_ar_list_view_num(slot, tag, out, %_pfv)` (same checks minus capacity; writes data ptr / len
 into the run's `out`) and only on failure `iter_begin_num_at`; the iterator alloca holds `VIEW_ITER` (-1) on the
 view path and `emit_iter_drop` skips `CB_ITER_DROP` for it (`GenCtx::view_iters`, cleared per function).
+
+### Module variables (`module_globals.rs`, full_compile_plan.md 5-2 / D-9)
+
+The DLL decides the **layout** of the module's top-level variables (`let` / `mut` / `const`, tuple targets; not functions, classes,
+imported names or `static mut`): the exported constant `ar_globals` = `{ i64 n, [n x { ptr, i64 }] }` lists the names in
+declaration order. The **memory** is one heap block per interpreter and module (`src/interpreter/global_block.rs`), cells of
+24 bytes `{ i64 state, i64 tag, i64 body }` (state 0 unbound, 1 `let`, 2 `mut`; tag and body as in `value/tagged_slot.rs`). Everything
+else that uses the variables (top-level statements, `m.X`, functions left in the VM) works on the same cells through
+`Var::Global`, so there is one copy of each value.
+
+- Not a static area of the DLL: each async task has its own globals, several interpreters may load one DLL, and a DLL loaded from
+  memory has no thread-local storage. `CB_GLOBALS_BLOCK` returns the block of the running interpreter; a function asks once and keeps
+  the pointer in `%_globals`.
+- Read: a number checks the tag and loads the body; other values check the state and go through `CB_TAGGED_HANDLE`. A `str` leaf of a
+  concatenation or `len` uses the cell's body as a `str` slot (`gen_global_str_slot`).
+- Assignment: numbers and bools are stored inline when the binding is `mut` and the old value owns nothing; `str` concatenation, `s += ..` and literals write
+  the cell's body in place; the rest calls `CB_STORE_GLOBAL`, which copies a shared value as the VM's `CopyForAssign` does
+  (`Interpreter::reassign_copy`; handles above `save` are temporaries of the expression, not holders). `freeze` calls `CB_FREEZE_GLOBAL`.
+- An unbound cell or another tag takes the by-name callbacks (`CB_GET_GLOBAL_IC` / `CB_GET_GLOBAL_NUM` / `CB_STORE_GLOBAL`): they raise
+  `NameError` / `TypeError`, or find a builtin of the same name.
+- An `.arc` without `ar_globals` (compiled before 5-2) keeps reading by name; `OBJECT_LAYOUT` did not change. The cell size, the state
+  numbers and the layout of the table are built into generated code: changing them needs a new `OBJECT_LAYOUT`.
 
 ### Short-circuit Operators
 

@@ -66,6 +66,8 @@ pub(super) struct TaskEnv {
     ///   ものなら名前を引かない（known_bugs.md #30）。以前はワーカーの表を `None` で埋めていたので、ワーカーでは
     ///   どのモジュールの中もメインに見え、モジュールの中の `x is V` が本体の `V` を通してしまう。
     pub(super) module_names: Vec<Option<String>>,
+    /// 各大域の最上位の変数の置き場の並び（コンパイル済みモジュールだけ・添字は `globals` と同じ・full_compile_plan.md 5-2）。
+    pub(super) layouts: Vec<Option<std::sync::Arc<crate::interpreter::global_block::GlobalLayout>>>,
     /// タスクを出したコードのクラスの文脈（`Interpreter::class_context` の深い複製）。
     ///
     /// ⚠ メソッドの中で出したタスクの本体はクラスの中のコード（型検査もそう扱う）。以前は
@@ -385,7 +387,7 @@ fn run_task(
     // 環境のディープコピーで作ったクラスのコピーも全部入れる（大域に名前の無いクラスも、終わりに `static mut` を捨てる・#79）
     crate::interpreter::value::register_classes(&env.class_copies);
     // 各モジュールの大域を同じ添字に置き、タスクを出したコードの大域へ切り替える（`TaskEnv` の doc）。
-    interp.install_task_globals(env.globals, env.cur_globals, env.module_names);
+    interp.install_task_globals(env.globals, env.cur_globals, env.module_names, env.layouts);
     // タスクの本体は段の無い入口から走る（段の数 0 が入口の高さ）
     let _ = interp.enter_class(env.class_ctx);
     for (parent, name, v) in env.submodules {
@@ -505,7 +507,8 @@ pub(super) fn capture_env(interp: &Interpreter) -> TaskEnv {
         let native_libs = interp.native_libs.iter().map(|(p, l)| (p.clone(), l.clone())).collect();
         let vars = capture_vars(interp, &globals[cur_globals as usize]);
         let trait_vars = interp.trait_vars_for_task();
-        TaskEnv { vars, globals, cur_globals, module_names, class_ctx, trait_vars, protocols: std::sync::Arc::clone(&interp.protocols), submodules, native_libs, class_copies: Vec::new() }
+        let layouts = interp.global_layouts_for_task();
+        TaskEnv { vars, globals, cur_globals, module_names, layouts, class_ctx, trait_vars, protocols: std::sync::Arc::clone(&interp.protocols), submodules, native_libs, class_copies: Vec::new() }
     });
     env.class_copies = copies;
     env

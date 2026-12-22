@@ -99,6 +99,10 @@ impl<'a> GenCtx<'a> {
         e: &Expr,
         kind: crate::interpreter::value::SlotKind,
     ) -> Option<(String, String)> {
+        // `str` の最上位の変数（full_compile_plan.md 5-2）
+        if kind == crate::interpreter::value::SlotKind::Str && !self.terminated && ident_name(e).is_some() {
+            return self.gen_global_str_slot(e);
+        }
         let Expr::Attr { object, attr, node_id, .. } = e else { return None };
         if self.terminated || self.blk_self.is_some() || self.annotations.py_read(*node_id).is_some() {
             return None;

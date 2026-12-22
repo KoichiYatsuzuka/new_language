@@ -149,7 +149,7 @@ pub(super) fn operands(op: &mut Op) -> OpOperands<'_> {
         | Op::EnumDef(_)
         | Op::LetTuple(_)
         | Op::LetTupleParts(_, _)
-        | Op::FreezeVar(_, _)
+        | Op::FreezeVar(_)
         | Op::EventSubscribe(_, _)
         | Op::EventUnsubscribe
         | Op::CallKw(_)

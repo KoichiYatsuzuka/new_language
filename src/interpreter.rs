@@ -87,6 +87,8 @@ mod eval;
 mod exceptions;
 #[path = "interpreter/handling.rs"]
 pub(crate) mod handling;
+/// コンパイル済みモジュールの最上位の変数の置き場（full_compile_plan.md 5-2）。
+pub(crate) mod global_block;
 #[path = "interpreter/raise_site.rs"]
 pub(crate) mod raise_site;
 #[path = "interpreter/exec/mod.rs"]
@@ -288,6 +290,9 @@ pub type NameSet = std::collections::HashSet<String, ops::key_hash::NameBuildHas
     /// （同じ名前の `Value::Type`）では立たない。宣言（[`Scope::insert`]）の時だけ見ればよい: 組み込みの登録は書き換えられない
     /// 束縛で、束縛を消す操作も無い。
     shadowed: u32,
+    /// コンパイル済みモジュールの大域だけが持つ、最上位の変数の置き場（full_compile_plan.md 5-2・D-9）。並びにある名前の束縛は
+    /// `Var::Global` で、値はここにある。
+    block: Option<global_block::GlobalBlock>,
 }
 
 /// このサイズを超えたスコープはハッシュ索引を構築する（グローバルスコープ想定）。
@@ -327,6 +332,43 @@ impl Scope {
         if id != eval::FastBuiltin::Other && !matches!(&var, Var::Immutable(Value::Type(t)) if *t == name) {
             self.shadowed |= id.bit();
         }
+        if let Some(cell) = self.block.as_ref().and_then(|b| b.cell(&name)) {
+            return self.insert_in_block(name, var, cell);
+        }
+        self.insert_var(name, var)
+    }
+
+    /// 置き場の並びにある名前の宣言（[`Self::insert`]）: 値はセルに置き、束縛はセルを指す。
+    ///
+    /// ⚠ クロージャと共有するセル（`Var::Cell` / `Var::SlotCell`）は移さずにそのまま置く（共有が切れるため）。置き場のセルは
+    ///   束縛なしのままなので、生成コードは名前で引く経路を通る。
+    fn insert_in_block(&mut self, name: String, var: Var, cell: global_block::GlobalRef) -> Option<Var> {
+        let (value, mutable) = match var {
+            Var::Immutable(v) => (v, false),
+            Var::Mutable(v) => (v, true),
+            var => return self.insert_var(name, var),
+        };
+        let in_cell = cell.declare(value, mutable).map(|(v, m)| Var::new(v, m));
+        match self.get(&name) {
+            Some(Var::Global(_)) => in_cell,
+            _ => self.insert_var(name, Var::Global(cell)),
+        }
+    }
+
+    /// モジュールの本体を走らせる前に、最上位の変数の置き場を付ける。もう付いていれば何もしない。
+    pub(self) fn attach_block(&mut self, layout: std::sync::Arc<global_block::GlobalLayout>) {
+        if self.block.is_none() {
+            self.block = Some(global_block::GlobalBlock::new(layout));
+        }
+    }
+
+    /// 最上位の変数の置き場。
+    pub(self) fn block(&self) -> Option<&global_block::GlobalBlock> {
+        self.block.as_ref()
+    }
+
+    /// 束縛 `var` を名前の slot に置く（[`Self::insert`]）。
+    fn insert_var(&mut self, name: String, var: Var) -> Option<Var> {
         if let Some(i) = self.find(&name) {
             return Some(std::mem::replace(&mut self.slots[i].1, var));
         }
@@ -392,11 +434,52 @@ impl Scope {
 /// - `Cell(Rc<RefCell<Value>>)`: クロージャにキャプチャされた可変変数。外側スコープと共有セルを通じて読み書きする。
 /// - `SlotCell(Rc<RefCell<Value>>)`: スロットキャッシュ（AST 焼き込み）に昇格したグローバル可変変数。
 ///   `freeze` されると `Immutable` に戻り `slot_epoch` が進む（キャッシュ一括無効化）。
+/// - `Global(GlobalRef)`: コンパイル済みモジュールの最上位の変数（`let` / `mut` / `const`）。値と、書き換えられるかは大域の置き場
+///   （[`global_block`]）にあり、生成コードが同じセルを読み書きする（full_compile_plan.md 5-2）。
  enum Var {
     Immutable(Value),
     Mutable(Value),
     Cell(Rc<RefCell<Value>>),
     SlotCell(Rc<RefCell<Value>>),
+    Global(global_block::GlobalRef),
+}
+
+/// VM・ツリーウォークの代入文のキャッシュが覚える、大域の変数の書き先（`Interpreter::global_slot_cells`）。
+#[derive(Clone)]
+pub(crate) enum GlobalStore {
+    /// クロージャと同じ共有セル（`Var::Cell` / `Var::SlotCell`）
+    Shared(Rc<RefCell<Value>>),
+    /// コンパイル済みモジュールの置き場のセル（`Var::Global`）
+    Block(global_block::GlobalRef),
+}
+
+impl GlobalStore {
+    /// 今の値。
+    #[inline]
+    pub(crate) fn get(&self) -> Value {
+        match self {
+            GlobalStore::Shared(rc) => rc.borrow().clone(),
+            GlobalStore::Block(g) => g.get(),
+        }
+    }
+
+    /// 値を差し替える。
+    #[inline]
+    pub(crate) fn set(&self, v: Value) {
+        match self {
+            GlobalStore::Shared(rc) => *rc.borrow_mut() = v,
+            GlobalStore::Block(g) => g.set(v),
+        }
+    }
+
+    /// 値をその場で書き換える。⚠ `f` は利用者のコードを走らせない。
+    #[inline]
+    pub(crate) fn with_mut<R>(&self, f: impl FnOnce(&mut Value) -> R) -> R {
+        match self {
+            GlobalStore::Shared(rc) => f(&mut rc.borrow_mut()),
+            GlobalStore::Block(g) => g.with_mut(f),
+        }
+    }
 }
 
 impl Var {
@@ -419,6 +502,7 @@ impl Var {
         match self {
             Var::Immutable(v) | Var::Mutable(v) => v.clone(),
             Var::Cell(rc) | Var::SlotCell(rc) => rc.borrow().clone(),
+            Var::Global(g) => g.get(),
         }
     }
 
@@ -427,6 +511,7 @@ impl Var {
         match self {
             Var::Immutable(v) | Var::Mutable(v) => f(v),
             Var::Cell(rc) | Var::SlotCell(rc) => f(&rc.borrow()),
+            Var::Global(g) => g.with(f),
         }
     }
 
@@ -435,12 +520,17 @@ impl Var {
         match self {
             Var::Immutable(v) | Var::Mutable(v) => *v = val,
             Var::Cell(rc) | Var::SlotCell(rc) => *rc.borrow_mut() = val,
+            Var::Global(g) => g.set(val),
         }
     }
 
     /// 変数が再代入可能かどうかを返す。
     pub(self) fn is_mutable(&self) -> bool {
-        matches!(self, Var::Mutable(_) | Var::Cell(_) | Var::SlotCell(_))
+        match self {
+            Var::Immutable(_) => false,
+            Var::Mutable(_) | Var::Cell(_) | Var::SlotCell(_) => true,
+            Var::Global(g) => g.is_mutable(),
+        }
     }
 
     /// クロージャ共有セルを返す。`Cell` / `SlotCell` でない場合は `None`。
@@ -495,7 +585,7 @@ pub struct Interpreter {
     pub(self) scopes: Vec<ScopeMap>,
     /// スロットキャッシュに昇格したグローバル変数のセルレジストリ（append-only、インデックス安定）。
     /// `Stmt::Assign` / `Stmt::CompoundAssign` の `SlotCache` がここへのインデックスを保持する。
-    pub(self) global_slot_cells: Vec<Rc<RefCell<Value>>>,
+    pub(self) global_slot_cells: Vec<GlobalStore>,
     /// スロットキャッシュの世代番号。`freeze`（SlotCell → Immutable 降格）時にインクリメントされ、
     /// 全 AST スロットキャッシュを一括無効化する。
     pub(self) slot_epoch: u32,

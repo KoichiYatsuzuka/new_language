@@ -1,10 +1,10 @@
 # compiled_global_assign.ar — コンパイル済みのモジュールの関数がモジュールの大域へ代入する（known_bugs.md #23）
 #
 # 以前は、`--compile` したモジュールの関数の中の大域への代入 `counter = v` をコンパイル済みコードが**何もせず**（黙って
-# 書き込みが消えた）、`counter += 1` があるとモジュール全体の DLL が作られなかった。大域へ代入する関数はコンパイルせずに
-# VM が動かす。次の場合も VM と同じ値になること:
+# 書き込みが消えた）、`counter += 1` があるとモジュール全体の DLL が作られなかった。大域へ代入する関数は VM が動かすようにし、
+# full_compile_plan.md 5-2 からコンパイルする（変数の置き場は module_variables.ar）。次の場合も VM と同じ値になること:
 #   - 大域への代入（`int` / `str`）・複合代入（`int` / `float`）・メソッドの中の大域への複合代入
-#   - ローカルだけに代入する関数（ブロック・ループの中で宣言したローカルを含む・コンパイルする）・大域を読むだけの関数
+#   - ローカルだけに代入する関数（ブロック・ループの中で宣言したローカルを含む）・大域を読むだけの関数
 # 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いたコピー（VM）の両方で走らせて同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/compiled_global_assign_module.ar
 #      cargo run --release -- --compile examples/interop/test_modules/compiled_global_compound_module.ar

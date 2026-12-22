@@ -227,3 +227,4 @@ native gate/ffi/same_stem_mods/one/twin.ar
 native gate/ffi/same_stem_mods/two/twin.ar
 native gate/ffi/test_modules/native_decorated_module.ar
 native gate/ffi/test_modules/native_same_meaning_module.ar
+native gate/ffi/test_modules/module_variables_module.ar

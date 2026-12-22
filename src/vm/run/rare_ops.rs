@@ -51,9 +51,9 @@ pub(super) fn exec_rare(
                 None => return Err("NameError: static variable is not initialized".to_string()),
             }
         }
-        Op::FreezeVar(ni, si) => {
-            // #27-c: `freeze x`。意味論はツリーウォークと同じ 1 実装。
-            interp.exec_freeze(&chunk.names[*ni as usize], &chunk.spans[*si as usize])?;
+        Op::FreezeVar(ni) => {
+            // #27-c: `freeze x`。意味論はツリーウォークと同じ 1 実装（エラーの位置は行の表から付く）。
+            interp.exec_freeze(&chunk.names[*ni as usize])?;
         }
         Op::EventSubscribe(once, is_async) => {
             // #27-c: `src on/once handler`。

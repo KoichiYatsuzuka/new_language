@@ -1,6 +1,6 @@
 # compiled_global_compound_module.ar — compiled_global_assign.ar のコンパイル済みの側・大域への複合代入（known_bugs.md #23）
 #
-# モジュールの大域へ複合代入する関数（メソッドも）はコンパイルしない（VM が動かす）。ほかの関数はコンパイルする。
+# モジュールの大域へ複合代入する関数（メソッドも）。full_compile_plan.md 5-2 からコンパイルする（それまでは VM が動かした）。
 # ⚠ 以前は複合代入の IR が未定義の値を読み、clang が落ちてこのモジュールの DLL が作られなかった
 #   （`check_native_ir_abi.ps1` が「DLL が埋め込まれなかった」で失敗にする）。
 

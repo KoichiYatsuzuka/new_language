@@ -14,6 +14,19 @@ use {
     },
 };
 
+/// `freeze name` で凍らせる変数 `var` の値。凍らせられなければエラーの文面。
+fn freezable_value(name: &str, var: Option<&Var>) -> Result<Value, String> {
+    let var = var.ok_or_else(|| format!("NameError: '{name}' is not defined"))?;
+    if !var.is_mutable() {
+        return Err(format!("TypeError: cannot freeze immutable variable '{name}'"));
+    }
+    if var.is_closure_cell() {
+        return Err(format!("TypeError: cannot freeze '{name}' because it is captured by a closure"));
+    }
+    // ⚠ 変数がまだ値を持っているので、写すとき（`bind_copy`）の「誰とも共有していなければ写さない」には当たらない（必ず写す）
+    Ok(var.get_value())
+}
+
 impl Interpreter {
     /// `freeze name` 文を実行する: `let name = name` と**同じ結果**にする（python_builtins_plan.md のタスク 1-9）。
     ///
@@ -22,26 +35,22 @@ impl Interpreter {
     /// 持つ相手（呼び出し側の `mut` の変数など）まで不変になり、`let` と結果が違っていた。
     /// ⚠ 関数の中の変数（VM の slot）はここを通らない。VM は `LoadLocal` + `StoreLocalCopyFreeze`
     ///   （`let x = <mut 変数>` と同じ命令）にする。ここへ来るのは最上位・モジュール本体・デバッガの変数。
-    pub(crate) fn exec_freeze(&mut self, name: &str, span: &Span) -> Result<ExecResult, String> {
-        let var = self
-            .get_var(name)
-            .ok_or_else(|| format!("{span}: NameError: '{name}' is not defined"))?;
-        if !var.is_mutable() {
-            return Err(format!(
-                "{span}: TypeError: cannot freeze immutable variable '{name}'"
-            ));
-        }
-        if var.is_closure_cell() {
-            return Err(format!(
-                "{span}: TypeError: cannot freeze '{name}' because it is captured by a closure"
-            ));
-        }
-        // ⚠ 変数がまだ値を持っているので `bind_copy` の「誰とも共有していなければ写さない」には当たらない（必ず写す）。
-        let frozen = self.bind_copy(crate::interpreter::BindCopy::CopyFreeze, var.get_value())?;
-        self.assign_var(name, frozen)
-            .map_err(|e| format!("{span}: {e}"))?;
+    pub(crate) fn exec_freeze(&mut self, name: &str) -> Result<ExecResult, String> {
+        let value = freezable_value(name, self.get_var(name))?;
+        let frozen = self.bind_copy(crate::interpreter::BindCopy::CopyFreeze, value)?;
+        self.assign_var(name, frozen)?;
         self.make_var_immutable(name);
         Ok(ExecResult::Normal)
+    }
+
+    /// [`Self::exec_freeze`] の、今の大域の変数だけを見る版（コンパイル済みコードの `freeze`・`ar_freeze_global`。呼び出し側のローカルを
+    /// 見ない）。
+    pub(crate) fn freeze_global(&mut self, name: &str) -> Result<(), String> {
+        let value = freezable_value(name, self.global_var(name))?;
+        let frozen = self.bind_copy(crate::interpreter::BindCopy::CopyFreeze, value)?;
+        self.vm_assign_global(name, frozen)?;
+        self.make_immutable_in(0, name);
+        Ok(())
     }
 
     /// `raise [exc]` 文を実行する。例外値を評価して `ExecResult::Raise` を返す。引数なしは再 raise。

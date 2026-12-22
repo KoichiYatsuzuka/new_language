@@ -575,3 +575,54 @@ exe の中の Python のモジュールは一時ファイルを作らずにメ�
 - `gates_every_time` OK。`cargo test --lib`: 1,748 件中 1,747 件（DxLib の 1 件）。新しい単体テスト `every_function_gets_an_outcome`。
   `stale_doc_refs` OK。clippy の新しい警告なし。
 - `standalone_gate.ps1 -Goal 2`: 623 / 624（`recursion_limit`・D-6）、Python 142 / 142。
+
+## 5-2 最上位の変数の置き場をモジュールの機械語の側に持つ（2026-12-23）
+
+### 決めたこと（計画書の D-9・利用者 2026-12-23）
+- 並び（どの変数が何番目か）は DLL が決め、名前の表 `ar_globals`（`{ i64 数, [数 x { ptr, i64 }] }`）を外へ出す。メモリはインタープリターごと・
+  モジュールごとに 1 つ確保する（`interpreter/global_block.rs`・1 つ 24 バイトのセル `{ 状態, タグ, 中身 }`）。DLL の静的な領域にしない理由:
+  タスクはスレッドごとに自分の大域を持つ・同じ DLL を複数のインタープリターが読む・メモリから読む DLL（D-8）は TLS を持てない。
+- 並びに入るのは最上位の `let` / `mut` / `const` と組の宣言。関数・クラス・import した名前・`static mut` は入れない（5-3 以降）。
+
+### 作り方
+- インタープリターの側: `Scope` が置き場を持ち、並びにある名前の束縛は `Var::Global(GlobalRef)`（セルを指す）。最上位の文・`m.X`・VM に残る関数は
+  これまでの入口のまま同じセルを読み書きする。クロージャと共有するセルは移さない。タスクは同じ並びの自分の置き場を作る（`TaskEnv::layouts`）。
+- 生成コードの側（`llvm_codegen/module_globals.rs`）: 置き場の先頭を関数で 1 回だけ受け取り、数はタグを確かめて直接読み書きする。`str` の
+  書き足し・連結・リテラルはセルの中身へその場で書く。list・インスタンスなどの代入は `store_global`（共有していれば写す・VM の `CopyForAssign` と
+  同じ `reassign_copy`）、`freeze` は `freeze_global`。束縛がまだ無いとき・タグが違うときは名前で引く経路（`NameError` などはそこで決まる）。
+- コールバックを 3 個、表の末尾に足した（`CALLBACK_TABLE_LEN` 117 → 120）。`OBJECT_LAYOUT` は 12 のまま。5-2 より前の `.arc` は `ar_globals` を
+  持たないので、今までどおり名前で読む。5-2 の `.arc` は前の `arrow.exe` では読めない（表が長い）。
+- `freeze` が実行時に失敗したときのエラー（`cannot freeze immutable variable 'x'` など）は、文の前に `ファイル:行:列:` を付けた文面をやめ、
+  ほかのエラーと同じトレースバックにした。`Op::FreezeVar` の使わなくなった位置の番号を外した。
+
+### 途中で見つけた誤り
+- 後で宣言する最上位の変数と同じ名前のローカルを、最上位の変数と取り違えた（`gate/lang/classes/slot_fields.ar` の `conditions` の `s`）。ローカルか
+  どうかを `GenCtx::locals` に無いことで決めていたが、ポインタで持つ `str` などは `locals` に入らない。関数が自分で宣言する名前を先に集めて
+  決めるようにした（`own_names`）。⚠ `gates_every_time` では見つからず、`standalone_gate`（入口も機械語にする）だけが見つけた。テストは
+  `gate/ffi/module_variables.ar` に足した。
+- 関数の中のブロックで宣言した変数と、後の最上位の変数が同じ名前のとき、ブロックの後の代入の行き先が違う（VM もコンパイル済みも・5-2 の前から）。
+  open_bugs.md #124 に起票した。
+
+### 結果
+- `native_coverage.ps1`: 6,639 個中 6,127 個が機械語・512 個が VM（5-1 は 6,603 / 6,058 / 545）。大域への代入が理由の 34 個は 0 個。
+- 速さ（1 回あたり ns・コンパイル済み・5-1 の exe → 今。各 3 回の中央の値）:
+
+| 操作 | 5-1 | 5-2 |
+|---|---|---|
+| `int` の読み | 9.9 | 0.74 |
+| `float` の読み | 9.9 | 0.75 |
+| `list` の要素の読み | 37.4 | 27.4 |
+| `int` の代入 | 16.6 | 0.80 |
+| `int` の `+= 1` | 21.7 | 1.06 |
+| `float` の `+= 0.5` | 34.5 | 3.18 |
+| `str` の `+= "x"` | 31.1 | 2.07 |
+
+  `speed_modes.ps1 -B`（最上位の変数を使わないベンチ）は VM・コンパイル済みとも測定のぶれの範囲。
+
+### 確かめ
+- 新しいテスト `gate/ffi/module_variables.ar`（コンパイルした関数・`m.X`・最上位の文・VM に残る関数から同じ変数を読み書きする・束縛の前・`freeze`・
+  タスク）。`gates_every_time` OK（1,192 件）。`obj_census`: 808 件とも OK（`-OwnedTest` も）。`check_native_ir_abi` ok。REPL・デバッガの golden は同じ。
+- 5-1 の exe との比較: 表の長さが違い互いの `.arc` を読めないので、それぞれの worktree で作った `.arc` を使い、1,415 件の exit・stdout・stderr が
+  全部同じ。`compare_bytecode -A` は `.arc` を読まない 1,174 件が同じ。
+- `cargo test --lib`: 1,753 件中 1,752 件（DxLib の 1 件）。`standalone_gate.ps1 -Goal 2`: 624 / 625（`recursion_limit`・D-6）、Python 142 / 142。
+- ⚠ `handle_census.ps1 -A` は、基準の exe とコールバックの表の長さが違うと、基準の側の番号を読み違える（種類ごとの差は当てにならない）。

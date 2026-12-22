@@ -67,13 +67,21 @@ fn plain(let x: int) -> int:
     assert!(!names.contains(&"twice") && !names.contains(&"__init__") && !names.contains(&"scale"), "{names:?}");
 }
 
-/// 大域へ代入・複合代入する関数とメソッドはコンパイルしない（known_bugs.md #23）。仮引数・ブロックや `for` の中で
-/// 宣言したローカルへの代入はコンパイルする。⚠ 以前は大域への `=` を黙って出さず、`+=` は未定義の値（`%_UNDEF`）を
-/// 読む IR になった（clang が落ちてモジュール全体がネイティブにならない）。
+/// モジュールの `mut` の変数へ代入・複合代入する関数とメソッドはコンパイルする（full_compile_plan.md 5-2。仮引数・ブロックや `for` の
+/// 中で宣言したローカルへの代入も）。モジュールの変数でもローカルでもない名前への代入は、コンパイルしない。
+/// ⚠ 以前は大域への `=` を黙って出さず、`+=` は未定義の値（`%_UNDEF`）を読む IR になり（known_bugs.md #23）、その後 5-2 までは
+/// 大域へ代入する関数をどれもインタープリターに残していた。
 #[test]
-fn functions_assigning_globals_are_left_to_the_interpreter() {
+fn functions_assigning_module_variables_are_compiled() {
     let src = "\
 mut counter = 0
+let fixed = 1
+
+fn set_unknown(let v: int) -> None:
+    unknown = v
+
+fn set_fixed(let v: int) -> None:
+    fixed = v
 
 fn set_c(let v: int) -> None:
     counter = v
@@ -118,12 +126,76 @@ fn read_only() -> int:
     let (ir, exports) = generate_llvm_module(&stmts, &AstAnnotations::default()).expect("eligible functions");
     assert!(!ir.contains("%_UNDEF"), "undefined value in the IR");
     let names: Vec<&str> = exports.iter().map(|e| e.name.as_str()).collect();
-    for compiled in ["locals", "read_only", "local"] {
+    for compiled in ["locals", "read_only", "local", "set_c", "bump", "in_block", "record"] {
         assert!(names.contains(&compiled), "{compiled} must be compiled: {names:?}");
     }
-    for left in ["set_c", "bump", "in_block", "record"] {
+    for left in ["set_unknown", "set_fixed"] {
         assert!(!names.contains(&left), "{left} must not be compiled: {names:?}");
     }
+}
+
+/// モジュールの最上位の変数は、DLL が出す表 `ar_globals` の並びのセルを直接読み書きする（full_compile_plan.md 5-2・D-9）。並びは宣言の順で、
+/// 関数・クラス・import した名前は入れない。置き場の先頭は関数で 1 回だけ受け取り、数の代入は型の分かる式ならコールバックに渡さない経路を
+/// 持つ。同じ名前のローカルはセルに触れない。
+#[test]
+fn module_variables_live_in_the_cells_of_the_module() {
+    let src = "\
+mut n: int = 0
+let name = \"a\"
+mut text = \"\"
+mut xs = [1]
+
+class C:
+    mut v: int
+
+fn numbers(let k: int) -> int:
+    n = k
+    n += 2
+    return n
+
+fn strings() -> int:
+    text += name
+    text = \"x\" + name
+    return len(text)
+
+fn lists(let k: int) -> None:
+    xs = [k]
+
+fn frozen() -> None:
+    freeze xs
+
+fn local(let k: int) -> str:
+    mut later = \"\"
+    for i in range(k):
+        later += \"a\"
+        later += str(i)
+    return later
+
+mut later: int = 0
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let table = ir.lines().find(|l| l.starts_with("@ar_globals = ")).unwrap_or_else(|| panic!("the table is defined:\n{ir}"));
+    assert!(table.contains("{ i64 5, [5 x { ptr, i64 }]"), "5 variables: {table}");
+    let body = |f: &str| -> String {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |b: &str, n: usize| b.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    // 数: 代入 2 回と読み 2 回。書けないとき（束縛がまだ無い）だけ `CB_STORE_GLOBAL`
+    let b = body("numbers");
+    assert_eq!((calls(&b, super::CB_STORE_GLOBAL), calls(&b, super::CB_GET_GLOBAL_NUM)), (2, 2), "{b}");
+    assert!(b.contains("store i64 ") && b.contains("%_globals = alloca ptr"), "{b}");
+    // 文字列: 書き足しと連結は、セルの中身へその場で書く経路を持つ
+    let b = body("strings");
+    assert_eq!(calls(&b, super::CB_STORE_GLOBAL), 2, "{b}");
+    assert_eq!(calls(&body("lists"), super::CB_STORE_GLOBAL), 1);
+    assert_eq!(calls(&body("frozen"), super::CB_FREEZE_GLOBAL), 1);
+    // 後で宣言する最上位の変数と同じ名前のローカル（ポインタで持つ `str`・`locals` には入らない）
+    assert_eq!(calls(&body("local"), super::CB_GLOBALS_BLOCK), 0);
 }
 
 /// 値を積まない関数（`pushing_fns` に無い）を `int` / ハンドルを返す直接呼び出しで呼ぶときは、被演算子を複製して
@@ -6388,7 +6460,7 @@ trait Named:
     let why = |w: &str| FnOutcome::Interpreted(w.to_string());
     let want = vec![
         ("ok".to_string(), FnOutcome::Native),
-        ("bump".to_string(), why("it assigns to 'counter', which is not its own local (a module variable)")),
+        ("bump".to_string(), FnOutcome::Native),
         (
             "nested".to_string(),
             why("a nested `fn` that is not lifted: 'add' captures 'k', which can change (a `mut` variable or a loop / except variable)"),

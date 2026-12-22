@@ -813,6 +813,12 @@ struct GenCtx<'a> {
     /// 数のリストを写さずに直接回る（`@_ar_list_view_num`・object_memory_plan.md 3-3 の ⅱ）ことがある `for` のイテレータの alloca。
     /// 直接回ったときは [`VIEW_ITER`] を置くので、捨てる所はそれを見て `CB_ITER_DROP` を呼ばない
     view_iters: HashSet<String>,
+    /// モジュールの最上位の変数の並び（full_compile_plan.md 5-2・`module_globals.rs`）
+    globals: std::rc::Rc<module_globals::ModuleGlobals>,
+    /// 今の関数が、置き場の先頭を持つ領域 `%_globals` を作ったか
+    globals_slot: bool,
+    /// 今の関数がどこかで宣言する名前（`module_globals.rs` の `begin_module_globals`）
+    own_names: HashSet<String>,
 
     // Module function metadata
     module_fns: &'a HashSet<String>,
@@ -1312,18 +1318,24 @@ pub(super) struct IdentHandleStats {
 /// （`GenCtx::locals`）で引ける名前か（仮引数か、それより前で宣言した名前か）を見るため、本体を前から順に歩いて
 /// 宣言した名前（仮引数・`let` / `mut` / `const`・`for` の変数）を覚える。
 ///
-/// 生成側（`stmt.rs`）は代入先をローカルの表でしか引かない（大域へ書くコードを持たない）。以前は代入先を見ずに
+/// 以前は代入先を見ずに
 /// 適格にしていて、大域への `x = ..` は**何も出さず**（黙って書き込みが消える）、`x += ..` は未定義の値（`%_UNDEF`）を
-/// 読む IR になって clang が落ち、モジュール全体の DLL が作られなかった。⇒ 代入先がローカルでない関数は適格にしない
-/// （VM が動かす）。
-/// ⚠ ローカルの表は関数に 1 つでブロックのスコープを持たない（ブロックを抜けても消えない）が、見えている名前と同じ名前の
-///   ローカルは宣言できない（型検査の `variable '..' is already declared in an accessible scope`。ブロックの中・`for` の
-///   変数も同じ）ので、関数の中で宣言した名前が大域を指すことは無い。
+/// 読む IR になって clang が落ち、モジュール全体の DLL が作られなかった。
+/// モジュールの最上位の `mut` 変数への代入は、変数の置き場へ書く（full_compile_plan.md 5-2・`module_globals.rs`）。どちらでもない名前
+/// （`static mut` など）へ代入する関数は適格にしない（VM が動かす）。
+/// ⚠ ローカルの表は関数に 1 つでブロックのスコープを持たない（ブロックを抜けても消えない）。関数より前にある最上位の変数と同じ名前の
+///   ローカルは宣言できない（型検査の `variable '..' is already declared in an accessible scope`。ブロックの中・`for` の変数も同じ）が、
+///   **後**にある変数とは同じ名前になりうる。同じ名前のローカルを持つ関数は、その最上位の変数へ代入できない（`own`・ブロックを抜けた後の
+///   代入は open_bugs.md #124）。
 struct EligScope<'s> {
     /// これまでに宣言した名前（仮引数を含む・ブロックを抜けても残す＝ローカルの表と同じ）。
     declared: HashSet<&'s str>,
+    /// 関数のどこかで宣言する名前（生成側の `GenCtx::own_names` と同じ）。
+    own: HashSet<String>,
     /// 名前つき引数の呼び出しを位置引数にそろえられるモジュールの関数（2-12・`call_args::plain_functions`）。
     fns: &'s HashMap<String, &'s [Param]>,
+    /// モジュールの最上位の変数（`mut` には代入できる・full_compile_plan.md 5-2）。
+    globals: &'s module_globals::ModuleGlobals,
     /// 今見ている `finally` の入れ子の深さ（2-23）。
     finally_nest: usize,
     /// 持ち上げる入れ子の `fn` の名前（speed_plan.md 2-24・`lift.rs`）。その定義の文は何も出さない。
@@ -1333,10 +1345,12 @@ struct EligScope<'s> {
 }
 
 impl<'s> EligScope<'s> {
-    fn new(params: &'s [Param], fns: &'s HashMap<String, &'s [Param]>) -> Self {
+    fn new(params: &'s [Param], body: &[Stmt], fns: &'s HashMap<String, &'s [Param]>, globals: &'s module_globals::ModuleGlobals) -> Self {
         EligScope {
             declared: params.iter().map(|p| p.name.as_str()).collect(),
+            own: owned_locals::declared_names(params, body),
             fns,
+            globals,
             finally_nest: 0,
             lifted: HashSet::new(),
             lift_why: None,
@@ -1354,9 +1368,9 @@ impl<'s> EligScope<'s> {
         self.declared.insert(name);
     }
 
-    /// 代入先 `name` をローカルの表で引けるか。
+    /// 代入先 `name` が、ローカルの表で引ける名前かモジュールの最上位の `mut` 変数か。
     fn assign_target_ok(&self, name: &str) -> bool {
-        self.declared.contains(name)
+        self.declared.contains(name) || (self.globals.is_mut(name) && !self.own.contains(name))
     }
 }
 
@@ -1413,10 +1427,10 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
             sc.declare(name);
             ok
         }
-        // 代入先は生成コードのローカルの表で引ける名前だけ（known_bugs.md #23・`EligScope`）
+        // 代入先はローカルかモジュールの最上位の `mut` 変数だけ（known_bugs.md #23・`EligScope`）
         Stmt::Assign { name, value, .. } | Stmt::CompoundAssign { name, value, .. } => {
             expr_eligible(value, sc)?;
-            elig_if(sc.assign_target_ok(name), || format!("it assigns to '{name}', which is not its own local (a module variable)"))
+            elig_if(sc.assign_target_ok(name), || format!("it assigns to '{name}', which is neither its own local nor a `mut` variable of the module"))
         }
         // ⚠ 代入先は `obj.attr` か `obj::T.attr` か `obj[key]`（speed_plan.md 2-7）だけ（生成側 `stmt.rs` はこの形しか書けない。
         //   以前はほかの形でも適格で、生成コードが代入を黙って出さなかった・native_object_access_plan.md 1-4）。スライスへの複合代入は
@@ -1441,9 +1455,8 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
         Stmt::Return(Some(e), _) => expr_eligible(e, sc),
         Stmt::Return(None, _) | Stmt::Pass | Stmt::Break(_) | Stmt::Continue(_) => Ok(()),
         Stmt::Expr(e, ..)    => expr_eligible(e, sc),
-        // 凍らせる名前もローカルの表で引ける名前だけ（生成側は束縛し直してローカルへ書く・known_bugs.md #24）。
-        // 大域・`static` の `freeze` は VM が動かす（`FreezeVar` / エラー）
-        Stmt::Freeze(name, _) => elig_if(sc.assign_target_ok(name), || format!("it freezes '{name}', which is not its own local")),
+        // 凍らせる名前も代入先と同じ（known_bugs.md #24）。`static` の `freeze` はエラー（VM が出す）
+        Stmt::Freeze(name, _) => elig_if(sc.assign_target_ok(name), || format!("it freezes '{name}', which is neither its own local nor a `mut` variable of the module")),
         Stmt::Block(ss)  => body_eligible(ss, sc),
         Stmt::BlockReturn(e, _) => expr_eligible(e, sc),
         Stmt::LoopYield(e, _)      => expr_eligible(e, sc),
@@ -1777,6 +1790,7 @@ fn push_with_lifted<'a>(
     e: EligibleFn<'a>,
     list: Option<&'a Vec<lift::Lifted<'a>>>,
     fns: &HashMap<String, &[Param]>,
+    globals: &module_globals::ModuleGlobals,
     lifted_calls: &mut lift::LiftedCalls,
 ) -> Elig {
     let Some(list) = list else {
@@ -1785,7 +1799,7 @@ fn push_with_lifted<'a>(
     };
     let mut inner = Vec::new();
     for l in list {
-        body_eligible(l.body, &mut EligScope::new(&l.params, fns))
+        body_eligible(l.body, &mut EligScope::new(&l.params, l.body, fns, globals))
             .and_then(|()| elig_if(!ann_has_intersection(&l.params, l.return_type), || "an `Intersection[..]` annotation".to_string()))
             .map_err(|why| format!("its nested `fn` '{}' is not compiled: {why}", l.name))?;
         inner.push(EligibleFn {
@@ -1937,6 +1951,7 @@ fn eligible_fn<'a>(
     stmt: &'a Stmt,
     class_name: Option<&str>,
     fns: &HashMap<String, &[Param]>,
+    globals: &module_globals::ModuleGlobals,
     lifted: &HashSet<&'a str>,
     lift_why: Option<&'a str>,
 ) -> Result<EligibleFn<'a>, Option<FnOutcome>> {
@@ -1960,7 +1975,7 @@ fn eligible_fn<'a>(
             if !decorators.is_empty() {
                 return Err(why("it has a decorator (`@`)".to_string()));
             }
-            let mut sc = EligScope::new(params, fns);
+            let mut sc = EligScope::new(params, body, fns, globals);
             sc.lifted = lifted.clone();
             sc.lift_why = lift_why;
             body_eligible(body, &mut sc).map_err(why)?;
@@ -1982,7 +1997,7 @@ fn eligible_fn<'a>(
             if !template_params.is_empty() {
                 return Err(Some(FnOutcome::Template));
             }
-            body_eligible_gen(body, &mut EligScope::new(params, fns)).map_err(why)?;
+            body_eligible_gen(body, &mut EligScope::new(params, body, fns, globals)).map_err(why)?;
             if ann_has_intersection(params, None) {
                 return Err(why("an `Intersection[..]` annotation".to_string()));
             }
@@ -2103,6 +2118,7 @@ fn generate_llvm_module_with<'s>(
     //    メソッドはクラス本体順 — #82 で畳んだときもこの順序は変えていない。
     let plain_fns = call_args::plain_functions(stmts);
     let plain_methods = call_args::plain_methods(stmts);
+    let globals = std::rc::Rc::new(module_globals::ModuleGlobals::new(stmts, annotations));
     let vm_only = vm_only::VmOnly::new(stmts, annotations, &plain_fns);
     let dispatch = std::rc::Rc::new(expr::dispatch::DispatchTables::new(stmts));
     // 入れ子の `fn` の持ち上げ（2-24・`lift.rs`）: 先に全部求めておく（下の対象の並びが借りる）
@@ -2146,13 +2162,13 @@ fn generate_llvm_module_with<'s>(
     let mut judge = |f: &'s Stmt, class_name: Option<&str>, overloads: &HashSet<&str>, eligible: &mut Vec<_>, report: &mut Vec<FnStatus>| {
         let (Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. }) = f else { return };
         let key = f as *const Stmt;
-        let outcome = match eligible_fn(f, class_name, &plain_fns, &lifted_names(f), lift_fail.get(&key).map(String::as_str)) {
+        let outcome = match eligible_fn(f, class_name, &plain_fns, &globals, &lifted_names(f), lift_fail.get(&key).map(String::as_str)) {
             Err(None) => return,
             Err(Some(o)) => o,
             Ok(e) => {
                 let checked = elig_if(!overloads.contains(e.orig_name), || format!("it is overloaded ('{name}' is defined more than once)"))
                     .and_then(|()| vm_only.check(&e))
-                    .and_then(|()| push_with_lifted(eligible, e, lifts.get(&key), &plain_fns, &mut lifted_calls));
+                    .and_then(|()| push_with_lifted(eligible, e, lifts.get(&key), &plain_fns, &globals, &mut lifted_calls));
                 match checked {
                     Ok(()) => FnOutcome::Native,
                     Err(why) => FnOutcome::Interpreted(why),
@@ -2392,6 +2408,7 @@ fn generate_llvm_module_with<'s>(
         ctx.freeze_hook_classes = freeze_hook_classes.clone();
         ctx.slot_fields = slot_fields.clone();
         ctx.plain_fns = plain_fns.clone();
+        ctx.globals = globals.clone();
         ctx.plain_methods = plain_methods.clone();
         ctx.dispatch = dispatch.clone();
         ctx.lifted_calls = std::rc::Rc::new(lifted_calls.clone());
@@ -2644,12 +2661,14 @@ fn generate_llvm_module_with<'s>(
 
     // モジュールのクラスの型記述子（3-19 の ⅲ）。名前の文字列は `str_globals` に入るので、それより先に作る
     let class_descs = class_descs::class_descs_ir(&mut ctx, cfg!(target_os = "windows"));
+    let global_names: Vec<(String, usize)> = globals.names().iter().map(|n| (ctx.str_const(n.as_bytes()), n.len())).collect();
 
     let mut module = String::new();
     module.push_str(&module_header());
     module.push_str(&ctx.str_globals);
     module.push_str(&class_descs);
     module.push_str(&src_names::src_names_ir(&ctx.src_names, cfg!(target_os = "windows")));
+    module.push_str(&globals.table_ir(&global_names, cfg!(target_os = "windows")));
     module.push_str(&ctx.fn_defs);
     // 確保と解放の関数（3-23）は `str` のボックスを放す `@_ar_text_drop`（`text_ops`）を使うので、先に求める
     let heap_fns = heap_ops::heap_helpers(&ctx.fn_defs);
@@ -2679,6 +2698,7 @@ fn generate_llvm_module_with<'s>(
 }
 
 mod blk;
+mod module_globals;
 mod class_descs;
 use blk::{blk_sig_of, merge_blk_reqs, BlkChildReq, BlkSig};
 mod call_args;

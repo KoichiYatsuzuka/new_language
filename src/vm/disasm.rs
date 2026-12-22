@@ -224,7 +224,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::BuildTuple(n) => format!("BUILD_TUPLE {n}"),
         Op::BuildSlice => "BUILD_SLICE".to_string(),
         Op::SubscriptSlice => "SUBSCRIPT_SLICE".to_string(),
-        Op::FreezeVar(n, _) => format!("FREEZE_VAR #{n}"),
+        Op::FreezeVar(n) => format!("FREEZE_VAR #{n}"),
         Op::LetTuple(i) => format!("LET_TUPLE decl#{i}"),
         Op::LetTupleParts(i, n) => format!("LET_TUPLE_PARTS decl#{i} n={n}"),
         Op::DictItems(t) => format!("DICT_ITEMS {t}"),

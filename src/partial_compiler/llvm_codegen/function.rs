@@ -12,6 +12,7 @@ impl<'a> GenCtx<'a> {
         self.alloca_buf.clear();
         self.code_buf.clear();
         self.view_iters.clear();
+        self.begin_module_globals(params, body);
         self.reg = 0;
         self.blk = 0;
         self.terminated = false;
@@ -697,6 +698,7 @@ call:
         self.alloca_buf.clear();
         self.code_buf.clear();
         self.view_iters.clear();
+        self.begin_module_globals(params, body);
         self.reg = 0;
         self.blk = 0;
         self.terminated = false;
@@ -854,6 +856,7 @@ call:
         self.alloca_buf.clear();
         self.code_buf.clear();
         self.view_iters.clear();
+        self.begin_module_globals(params, body);
         self.reg = 0;
         self.blk = 0;
         self.terminated = false;
@@ -955,6 +958,7 @@ call:
         self.alloca_buf.clear();
         self.code_buf.clear();
         self.view_iters.clear();
+        self.begin_module_globals(params, body);
         self.reg = 0; self.blk = 0; self.terminated = false;
         self.locals.clear();
         // 持ち上げた入れ子の `fn` の呼び出しを引く鍵（2-24・`lifted_call`）

@@ -718,7 +718,7 @@ fn global_slot(interp: &crate::interpreter::Interpreter, cell: *mut u64, name: &
 }
 
 /// 生成コードが DLL の定数として渡す名前（コンパイラが書いた UTF-8）。
-fn global_name<'a>(ptr: *const u8, len: i32) -> &'a str {
+pub(super) fn global_name<'a>(ptr: *const u8, len: i32) -> &'a str {
     // SAFETY: 生成コードが渡すのは DLL の中の定数で、長さも生成コードが書いた値。
     unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len as usize)) }
 }

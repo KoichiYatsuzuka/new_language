@@ -32,6 +32,9 @@ impl<'a> GenCtx<'a> {
             escape_sites:    0,
             iter_scopes:     Vec::new(),
             view_iters:      HashSet::new(),
+            globals:         Default::default(),
+            globals_slot:    false,
+            own_names:       HashSet::new(),
             module_fns,
             fn_sigs,
             str_consts:      HashMap::new(),
@@ -1708,13 +1711,27 @@ impl<'a> GenCtx<'a> {
         let ok = self.fresh_reg();
         self.ec(&format!("{ok} = and i1 {inited}, {free}"));
         self.br_cond(&ok, &bfast, &bslow);
+        let fast = |s: &mut Self| {
+            let fp = s.fresh_reg();
+            s.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
+            fp
+        };
+        self.emit_slot_paths((&bfast, &bslow, &bdone), fast, slow)
+    }
 
-        self.start_block(&bfast);
-        let fp = self.fresh_reg();
-        self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
-        self.br(&bdone);
+    /// スロットを読む 2 つの経路（ブロック `bfast` / `bslow` へは分岐済み）を出し、`bdone` で 1 つにする: `fast` はスロットのポインタ
+    /// （ハンドルは 0）、`slow` は値のハンドル（ポインタは空）を出す。
+    pub(super) fn emit_slot_paths(
+        &mut self,
+        (bfast, bslow, bdone): (&str, &str, &str),
+        fast: impl FnOnce(&mut Self) -> String,
+        slow: impl FnOnce(&mut Self) -> String,
+    ) -> (String, String) {
+        self.start_block(bfast);
+        let fp = fast(self);
+        self.br(bdone);
 
-        self.start_block(&bslow);
+        self.start_block(bslow);
         // スロットが空だったら読む前に保存点を取る（`slot_miss_save` を立てた呼ぶ側が、読んだ値を使い終えたら巻き戻す・3-1 の ⅴ の ⑤）
         let want_save = matches!(self.slot_miss_save, Some(None));
         let save = want_save.then(|| self.call_cb(CB_ARENA_SAVE, &[]));
@@ -1722,9 +1739,9 @@ impl<'a> GenCtx<'a> {
         let vh = slow(self);
         let read_pushes = self.push_sites - pushes;
         let bslow_end = self.cur_blk.clone();
-        self.br(&bdone);
+        self.br(bdone);
 
-        self.start_block(&bdone);
+        self.start_block(bdone);
         let a = self.fresh_reg();
         self.ec(&format!("{a} = phi ptr [ {fp}, %{bfast} ], [ null, %{bslow_end} ]"));
         let hh = self.fresh_reg();

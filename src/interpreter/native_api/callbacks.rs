@@ -15,6 +15,7 @@ mod fields;
 mod construct;
 mod blocks;
 mod owned;
+mod globals;
 pub(crate) mod relay;
 mod status;
 
@@ -29,6 +30,7 @@ use self::fields::*;
 use self::construct::*;
 use self::blocks::*;
 use self::owned::*;
+use self::globals::*;
 // 数を数のまま受け取る入口へ渡す値の規則（`call_native_method_at`・object_memory_plan.md 3-24 の ⅳ）
 pub(super) use self::convert::{native_float_of, native_int_of};
 
@@ -177,6 +179,9 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     tagged_handle: blocks::ar_tagged_handle,
     handle_tagged: blocks::ar_handle_tagged,
     call_fn_let: status::call_fn_let,
+    globals_block: status::globals_block,
+    store_global: status::store_global,
+    freeze_global: status::freeze_global,
     call_method_fast_lit: status::call_method_fast_lit,
     check_py_attr: status::check_py_attr,
     iter_begin_pinned: status::iter_begin_pinned,

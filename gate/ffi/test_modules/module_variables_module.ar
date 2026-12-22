@@ -1,0 +1,203 @@
+# module_variables_module.ar — module_variables.ar のコンパイル済みの側（full_compile_plan.md 5-2・D-9）
+#
+# 最上位の変数はモジュールの DLL が並びを決める置き場にあり、関数は番号で直接読み書きする。最上位の文・`m.X`・コンパイルの対象外の
+# 関数（`for_mut` のように VM に残るもの）も同じ置き場を使う。
+# ⚠ 5-2 より前は、最上位の変数へ代入する関数をどれも VM に残していた。
+
+mut count: int = 0
+mut ratio: float = 1.5
+mut flag = False
+mut maybe: Union[int, str, None] = None
+mut text = "a"
+mut items: list[int] = [1, 2]
+mut table: dict[str, int] = {}
+let fixed: list[int] = [7, 8]
+mut left, mut right = (1, "r")
+
+class Node:
+    mut v: int
+    mut next: Union[Node, None]
+
+mut head: Union[Node, None] = None
+
+# ── 数・真偽値・None ──
+fn set_numbers(let k: int, let x: float) -> None:
+    count = k
+    ratio = x
+    flag = k > 3
+
+fn step(let n: int) -> int:
+    for i in range(n):
+        count += i
+        ratio *= 2.0
+    return count
+
+fn swap_kind(let k: int) -> None:
+    if k == 0:
+        maybe = None
+    elif k == 1:
+        maybe = 41
+    else:
+        maybe = "text " + str(k)
+
+fn numbers() -> tuple[int, float, bool]:
+    return (count, ratio, flag)
+
+# あふれる値は書かれない
+fn overflow() -> None:
+    count = 9223372036854775807
+    count += 1
+
+# ── 文字列 ──
+fn append_text(let s: str) -> int:
+    text += s
+    text += "-" + s
+    return len(text)
+
+fn grow(let n: int) -> int:
+    text = ""
+    for i in range(n):
+        text += "xy"
+    return len(text)
+
+# 右辺が同じ変数を書き換える: 変数の値 → 右辺 → 連結 の順（左は書き換える前の値）
+fn rewrite_text() -> str:
+    text = "changed"
+    return "+r"
+
+fn append_rewriting() -> None:
+    text += rewrite_text()
+
+fn prefix_text() -> None:
+    text = "<" + text + ">"
+
+# 読んだ値は、後の書き足しで変わらない
+fn text_before_append() -> str:
+    let before = text
+    text += "!"
+    return before
+
+# ── list / dict / インスタンス ──
+fn replace_items(let xs: list[int]) -> None:
+    items = xs
+
+fn push_item(let k: int) -> None:
+    items.append(k)
+    items[0] = k
+
+# 不変の変数の中身を入れても、書き換えは元に届かない
+fn take_fixed() -> list[int]:
+    items = fixed
+    items.append(9)
+    return fixed
+
+fn extend_items() -> None:
+    items += [5, 6]
+
+fn put(let k: str, let v: int) -> None:
+    table[k] = v
+
+fn push_node(let v: int) -> None:
+    head = Node(v, head)
+
+fn pop_node() -> int:
+    let h = head
+    if h is Node:
+        head = h.next
+        return h.v
+    return -1
+
+fn sum_nodes() -> int:
+    mut t = 0
+    mut cur = head
+    while cur is Node:
+        t += cur.v
+        cur = cur.next
+    return t
+
+# ── 組で宣言した変数・入れ子の関数・コンパイルの対象外の関数 ──
+fn set_pair(let a: int, let b: str) -> str:
+    left = a
+    right = b
+    return str(left) + right
+
+fn nested_write(let k: int) -> int:
+    fn put_count(let x: int) -> None:
+        count = x + 1
+    put_count(k)
+    return count
+
+fn for_mut(let n: int) -> int:
+    for mut i in range(n):
+        count += i
+    return count
+
+# ── 後で宣言する変数と同じ名前のローカル（最上位の変数には触れない） ──
+fn own_text(let k: int) -> str:
+    mut shared = ""
+    for i in range(k):
+        shared += "m"
+        shared += str(i)
+    return shared + str(len(shared))
+
+fn own_list(let k: int) -> int:
+    mut shared: list[int] = []
+    for i in range(k):
+        shared.append(i)
+    return len(shared)
+
+fn own_loop(let k: int) -> int:
+    mut t = 0
+    for shared in range(k):
+        t += shared
+    return t
+
+mut shared: int = 1000
+
+fn add_shared(let k: int) -> int:
+    shared += k
+    return shared
+
+# ── 束縛がまだ無い変数 ──
+fn write_late(let v: int) -> None:
+    late = v
+
+fn read_late() -> int:
+    return late
+
+fn late_state() -> str:
+    try:
+        read_late()
+    except NameError as e:
+        return str(e)
+    return "bound"
+
+fn late_write_state() -> str:
+    try:
+        write_late(3)
+    except NameError as e:
+        return str(e)
+    return "bound"
+
+let late_read = late_state()
+let late_write = late_write_state()
+mut late: int = 10
+write_late(11)
+let late_after = read_late()
+
+# ── freeze ──
+mut frozen: list[int] = [1]
+
+# （`freeze` より後に書いた代入は静的なエラーなので、代入する関数を先に書く）
+fn write_frozen() -> str:
+    try:
+        frozen = [2]
+    except TypeError as e:
+        return str(e)
+    return "written"
+
+fn read_frozen() -> list[int]:
+    return frozen
+
+fn freeze_it() -> None:
+    freeze frozen

@@ -101,6 +101,10 @@ impl<'a> GenCtx<'a> {
                     self.seed_built_block(&ptr, &coerced);
                 }
             }
+            // モジュールの最上位の変数（full_compile_plan.md 5-2・`module_globals.rs`）
+            Stmt::Assign { name, value, .. } if self.module_global(name).is_some() => self.gen_global_assign(name, value),
+            Stmt::CompoundAssign { name, op, value, .. } if self.module_global(name).is_some() => self.gen_global_augassign(name, op, value),
+            Stmt::Freeze(name, _) if self.module_global(name).is_some() => self.gen_global_freeze(name),
             Stmt::Assign { name, value, .. } => {
                 // カーソルの `x = x.g`（3-24 の ⅻ・`cursor_locals.rs`）
                 if self.gen_cursor_step(name, value) {
@@ -595,7 +599,7 @@ impl<'a> GenCtx<'a> {
             // `__freeze__` も 1 回呼ばれ、呼んだ側の `mut` の値は凍らない（known_bugs.md #24）。
             // ⚠ 以前は何も出さず、`__freeze__` が呼ばれず、凍らせた後の `x` が呼んだ側の値と同じ実体のままだった。
             // `int` / `float` の生値は写しても同じなので何も出さない（`bind_decl` と同じ）。
-            // 名前は必ずローカルの表にある（適格判定が `assign_target_ok` で確かめる）。
+            // 名前は必ずローカルの表にある（適格判定が `assign_target_ok` で確かめる・最上位の変数は上の腕）。
             Stmt::Freeze(name, _) => {
                 let Some((ptr, st)) = self.locals.get(name).cloned() else {
                     unreachable!("stmt_eligible admits `freeze` only of a local ('{name}')");

@@ -435,7 +435,7 @@ impl Interpreter {
     pub(crate) fn vm_store_global_by_cell(&mut self, idx: usize, value: Value) -> Option<Value> {
         match self.global_slot_cells.get(idx) {
             Some(cell) => {
-                *cell.borrow_mut() = value;
+                cell.set(value);
                 None
             }
             None => Some(value),
@@ -444,7 +444,7 @@ impl Interpreter {
 
     /// `Op::StrAppendGlobal` の索引経路（object_memory_plan.md 3-13 の ⅴ）: 昇格済みのセル（`vm_store_global_by_cell` と同じ index・失効なら `None`）。
     #[inline]
-    pub(crate) fn vm_global_cell(&self, idx: usize) -> Option<&Rc<RefCell<Value>>> {
+    pub(crate) fn vm_global_cell(&self, idx: usize) -> Option<&crate::interpreter::GlobalStore> {
         self.global_slot_cells.get(idx)
     }
 
