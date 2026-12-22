@@ -56,28 +56,12 @@ impl Interpreter {
             }
             "discard" => {
                 let item = Self::one_arg_evaled(evaled, "set", "discard")?;
-                // ⚠ `__eq__` を尊重するため、借用を跨がないよう先に複製して探す（索引で引けるときは写さない）。
-                let pos = match self.indexed_position(&s, &item) {
-                    Some(found) => found?,
-                    None => self.position_eq_dyn(&s.borrow().to_vec(), &item)?,
-                };
-                if let Some(pos) = pos {
-                    s.borrow_mut().remove(pos);
-                }
+                self.set_remove(&s, &item)?;
                 Ok(Value::None)
             }
             "remove" => {
                 let item = Self::one_arg_evaled(evaled, "set", "remove")?;
-                let pos = match self.indexed_position(&s, &item) {
-                    Some(found) => found?,
-                    None => self.position_eq_dyn(&s.borrow().to_vec(), &item)?,
-                };
-                if let Some(pos) = pos {
-                    s.borrow_mut().remove(pos);
-                    Ok(Value::None)
-                } else {
-                    Err(self.key_error(&item))
-                }
+                if self.set_remove(&s, &item)? { Ok(Value::None) } else { Err(self.key_error(&item)) }
             }
             "pop" => {
                 Self::expect_no_args_evaled(&evaled, "set", "pop")?;
@@ -96,6 +80,22 @@ impl Interpreter {
                 "AttributeError: 'set' object has no method '{method_name}'"
             )),
         }
+    }
+
+    /// `item` と等しい要素を取り除く（あったか）。
+    /// ⚠ `__eq__` を尊重するため、借用を跨がないよう先に複製して探す（索引で引けるときは写さない）。
+    fn set_remove(&mut self, s: &crate::interpreter::SetRef, item: &Value) -> Result<bool, String> {
+        let pos = match self.indexed_position(s, item) {
+            Some(found) => found?,
+            None => {
+                let items = s.borrow().to_vec();
+                self.position_eq_dyn(&items, item)?
+            }
+        };
+        if let Some(pos) = pos {
+            s.borrow_mut().remove(pos);
+        }
+        Ok(pos.is_some())
     }
 
     /// 索引で引けるなら（数と文字列だけの大きな set・数か文字列の鍵）、`item` の位置。引けなければ `None`（2-19）。

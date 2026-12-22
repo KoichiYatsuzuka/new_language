@@ -88,56 +88,7 @@ impl Interpreter {
             // 一致しない場合は同じクラスかつ全フィールドが等値であれば真とする。
             // ⚠ 「同じ enum か」は `hash_into` と同じく enum の名前で見る（別のモジュールの同名の
             //   enum は区別しない。既存の挙動）。
-            (Value::Instance(a), Value::Instance(b)) => {
-                if crate::interpreter::InstRef::ptr_eq(a, b) {
-                    return Ok(true);
-                }
-                let a_borrow = a.borrow();
-                let b_borrow = b.borrow();
-                // `object()` は同一性で比べる（タスク 6-10・CPython の `object.__eq__` は同じオブジェクトだけを等しいとする）。
-                // 同じオブジェクトなら上の `ptr_eq` で済んでいるので、どちらかが `object()` なら等しくない。
-                // `Ellipsis` / `NotImplemented` は唯一の値なので、同じ種類なら同じオブジェクト（スレッドへ送った複製も・
-                // タスク 6-11 / 6-12）。
-                // ⚠ `hash_into` の同じ分岐（アドレス・種類でハッシュする）と対になっている。
-                use crate::interpreter::BuiltinClass as B;
-                match (a_borrow.class().builtin, b_borrow.class().builtin) {
-                    (B::Ordinary, B::Ordinary) => {}
-                    (B::Ellipsis, B::Ellipsis) | (B::NotImplemented, B::NotImplemented) => return Ok(true),
-                    (B::Object | B::Ellipsis | B::NotImplemented, _)
-                    | (_, B::Object | B::Ellipsis | B::NotImplemented) => return Ok(false),
-                }
-                if a_borrow.class().enum_of.is_some() && a_borrow.class().enum_of == b_borrow.class().enum_of {
-                    let slot = |inst: &crate::interpreter::InstanceData| inst.class().field_index.get("value").copied();
-                    let a_slot = slot(&a_borrow);
-                    // 同じクラスなら同じスロット（2-16）
-                    let b_slot = if a_borrow.class_desc() == b_borrow.class_desc() { a_slot } else { slot(&b_borrow) };
-                    let value = |inst: &crate::interpreter::InstanceData, slot: Option<usize>| slot.and_then(|i| inst.field_value(i));
-                    match (value(&a_borrow, a_slot), value(&b_borrow, b_slot)) {
-                        (Some(va), Some(vb)) => Self::values_eq_at(&va, &vb, d)?,
-                        _ => false,
-                    }
-                } else {
-                    // 構造的等値: 同じクラス名かつ全スロットが等値
-                    if a_borrow.class().name != b_borrow.class().name
-                        || a_borrow.field_count() != b_borrow.field_count()
-                    {
-                        return Ok(false);
-                    }
-                    let mut all = true;
-                    for i in 0..a_borrow.field_count() {
-                        let same = match (a_borrow.field_value(i), b_borrow.field_value(i)) {
-                            (Some(va), Some(vb)) => Self::values_eq_at(&va, &vb, d)?,
-                            (None, None) => true,
-                            _ => false,
-                        };
-                        if !same {
-                            all = false;
-                            break;
-                        }
-                    }
-                    all
-                }
-            }
+            (Value::Instance(a), Value::Instance(b)) => Self::instance_eq(a, b, d)?,
 
             // ── 型・トレイト・クラス ──────────────────────────────────────────
             (Value::Type(a), Value::Type(b)) => a == b,
@@ -233,34 +184,7 @@ impl Interpreter {
             // 辞書は要素数と、各キーに対応する値を再帰比較（順序無関係・B2）。
             // ⚠ キーは `DictKey` として既に一意なので、`a` の各キーが `b` にも在って
             //   値が等しいかだけ見ればよい（要素数が同じなら双方向を見る必要はない）。
-            (Value::Dict(a), Value::Dict(b)) => {
-                if crate::interpreter::DictRef::ptr_eq(a, b) {
-                    return Ok(true);
-                }
-                let ar = a.borrow();
-                let br = b.borrow();
-                if ar.len() != br.len() {
-                    return Ok(false);
-                }
-                let mut all = true;
-                for (hk, va) in ar.iter() {
-                    // ⚠ **保存済みハッシュをそのまま使う**。取り直す必要が無いだけでなく、
-                    //    等値判定に現在の深さ `d` を渡せるので**深さ上限が効いたまま**になる
-                    //    （`dict_get_pure` 経由だと深さが 0 に戻り、循環で止まらなくなる）。
-                    let idx = br.index_of_with(hk.hash, |stored| {
-                        Self::values_eq_at(&hk.key, stored, d)
-                    })?;
-                    let same = match idx.and_then(|i| br.value_at(i)) {
-                        Some(vb) => Self::values_eq_at(&va, &vb, d)?,
-                        None => false,
-                    };
-                    if !same {
-                        all = false;
-                        break;
-                    }
-                }
-                all
-            }
+            (Value::Dict(a), Value::Dict(b)) => Self::dict_eq(a, b, d)?,
 
             // ── 構造を持つその他の値 ──────────────────────────────────────────
             (Value::AsyncStatusVal(a), Value::AsyncStatusVal(b)) => a == b,
@@ -322,6 +246,81 @@ impl Interpreter {
             _ => false,
         };
         Ok(eq)
+    }
+
+    /// インスタンスどうしの等値（規則は [`Self::values_eq_at`] の `Value::Instance`）。`d` は中の値の深さ。
+    fn instance_eq(a: &crate::interpreter::InstRef, b: &crate::interpreter::InstRef, d: u32) -> Result<bool, String> {
+        if crate::interpreter::InstRef::ptr_eq(a, b) {
+            return Ok(true);
+        }
+        let a_borrow = a.borrow();
+        let b_borrow = b.borrow();
+        // `object()` は同一性で比べる（タスク 6-10・CPython の `object.__eq__` は同じオブジェクトだけを等しいとする）。
+        // 同じオブジェクトなら上の `ptr_eq` で済んでいるので、どちらかが `object()` なら等しくない。
+        // `Ellipsis` / `NotImplemented` は唯一の値なので、同じ種類なら同じオブジェクト（スレッドへ送った複製も・
+        // タスク 6-11 / 6-12）。
+        // ⚠ `hash_into` の同じ分岐（アドレス・種類でハッシュする）と対になっている。
+        use crate::interpreter::BuiltinClass as B;
+        match (a_borrow.class().builtin, b_borrow.class().builtin) {
+            (B::Ordinary, B::Ordinary) => {}
+            (B::Ellipsis, B::Ellipsis) | (B::NotImplemented, B::NotImplemented) => return Ok(true),
+            (B::Object | B::Ellipsis | B::NotImplemented, _)
+            | (_, B::Object | B::Ellipsis | B::NotImplemented) => return Ok(false),
+        }
+        if a_borrow.class().enum_of.is_some() && a_borrow.class().enum_of == b_borrow.class().enum_of {
+            let slot = |inst: &crate::interpreter::InstanceData| inst.class().field_index.get("value").copied();
+            let a_slot = slot(&a_borrow);
+            // 同じクラスなら同じスロット（2-16）
+            let b_slot = if a_borrow.class_desc() == b_borrow.class_desc() { a_slot } else { slot(&b_borrow) };
+            let value = |inst: &crate::interpreter::InstanceData, slot: Option<usize>| slot.and_then(|i| inst.field_value(i));
+            return match (value(&a_borrow, a_slot), value(&b_borrow, b_slot)) {
+                (Some(va), Some(vb)) => Self::values_eq_at(&va, &vb, d),
+                _ => Ok(false),
+            };
+        }
+        // 構造的等値: 同じクラス名かつ全スロットが等値
+        if a_borrow.class().name != b_borrow.class().name || a_borrow.field_count() != b_borrow.field_count() {
+            return Ok(false);
+        }
+        for i in 0..a_borrow.field_count() {
+            let same = match (a_borrow.field_value(i), b_borrow.field_value(i)) {
+                (Some(va), Some(vb)) => Self::values_eq_at(&va, &vb, d)?,
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// 辞書どうしの等値（順序無関係）。`d` は中の値の深さ。
+    fn dict_eq(a: &crate::interpreter::DictRef, b: &crate::interpreter::DictRef, d: u32) -> Result<bool, String> {
+        if crate::interpreter::DictRef::ptr_eq(a, b) {
+            return Ok(true);
+        }
+        let ar = a.borrow();
+        let br = b.borrow();
+        if ar.len() != br.len() {
+            return Ok(false);
+        }
+        for (hk, va) in ar.iter() {
+            // ⚠ **保存済みハッシュをそのまま使う**。取り直す必要が無いだけでなく、
+            //    等値判定に現在の深さ `d` を渡せるので**深さ上限が効いたまま**になる
+            //    （`dict_get_pure` 経由だと深さが 0 に戻り、循環で止まらなくなる）。
+            let idx = br.index_of_with(hk.hash, |stored| {
+                Self::values_eq_at(&hk.key, stored, d)
+            })?;
+            let same = match idx.and_then(|i| br.value_at(i)) {
+                Some(vb) => Self::values_eq_at(&va, &vb, d)?,
+                None => false,
+            };
+            if !same {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// 集合（`set` / `frozenset`）の要素どうしの等値: 要素数が同じで、`a` のどの要素も `b` にある（順序無関係）。

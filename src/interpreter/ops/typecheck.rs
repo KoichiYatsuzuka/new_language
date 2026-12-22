@@ -197,6 +197,37 @@ fn py_collection_is(val: &Value, kind: &str) -> bool {
     }
 }
 
+/// 組み込みの値（数・文字列・コレクション …）でない種類のパターン: 関数・クラス・インスタンス・ハンドルなど（いつも真で、
+/// 組み込みの表 `builtin_members` に無い）。`match` を網羅のまま 2 か所で書くためのマクロ（種類を足したらここへ）。
+macro_rules! object_like_value {
+    () => {
+        Value::Function(_)
+            | Value::OverloadedFn(_)
+            | Value::Class(_)
+            | Value::Instance(_)
+            | Value::Type(_)
+            | Value::Trait(_)
+            | Value::Protocol(_)
+            | Value::TemplateFn(_)
+            | Value::TemplateClass(_)
+            | Value::GeneratorFn(_)
+            | Value::TemplateGenFn(_)
+            | Value::Namespace(_)
+            | Value::FileObject(_)
+            | Value::NativeFunction(_)
+            // ⚠ NULL の `Ptr` は無い（NULL は `None`・D-8）ので常に真。解放済みでも真（使えばエラー）
+            | Value::Ptr(_)
+            | Value::Slice(_)
+            | Value::AsyncManager(_)
+            | Value::AsyncStatusVal(_)
+            | Value::Signal(_)
+            | Value::EventLoop(_)
+            | Value::CsObject(_)
+            | Value::JsProcFn(_)
+            | Value::ResultVal { .. }
+    };
+}
+
 impl Interpreter {
     /// 値の真偽判定を行う。
     ///
@@ -240,31 +271,7 @@ impl Interpreter {
             //   （`apply_unary` は `apply_unary_dyn` からだけ呼ばれ、そちらが CPython のオブジェクトを先に受ける）。
             Value::PyObject(_) => true,
             // 関数・クラス・インスタンス・ジェネレータ・名前空間等は常に真
-            Value::Function(_)
-            | Value::OverloadedFn(_)
-            | Value::Class(_)
-            | Value::Instance(_)
-            | Value::Type(_)
-            | Value::Trait(_)
-            | Value::Protocol(_)
-            | Value::TemplateFn(_)
-            | Value::TemplateClass(_)
-            | Value::GeneratorFn(_)
-            | Value::TemplateGenFn(_)
-            | Value::Generator(_)
-            | Value::Namespace(_)
-            | Value::FileObject(_)
-            | Value::NativeFunction(_)
-            // ⚠ NULL の `Ptr` は無い（NULL は `None`・D-8）ので常に真。解放済みでも真（使えばエラー）
-            | Value::Ptr(_)
-            | Value::Slice(_)
-            | Value::AsyncManager(_)
-            | Value::AsyncStatusVal(_)
-            | Value::Signal(_)
-            | Value::EventLoop(_)
-            | Value::CsObject(_)
-            | Value::JsProcFn(_)
-            | Value::ResultVal { .. } => true,
+            Value::Generator(_) | object_like_value!() => true,
         }
     }
 
@@ -366,33 +373,7 @@ impl Interpreter {
             Value::Set(_) => K::Set,
             Value::FrozenSet(_) => K::FrozenSet,
             Value::Generator(_) => K::Generator,
-            Value::Undefined
-            | Value::Code(_)
-            | Value::Meta(_)
-            | Value::Function(_)
-            | Value::OverloadedFn(_)
-            | Value::Class(_)
-            | Value::Instance(_)
-            | Value::Type(_)
-            | Value::Trait(_)
-            | Value::Protocol(_)
-            | Value::TemplateFn(_)
-            | Value::TemplateClass(_)
-            | Value::GeneratorFn(_)
-            | Value::TemplateGenFn(_)
-            | Value::Namespace(_)
-            | Value::PyObject(_)
-            | Value::FileObject(_)
-            | Value::NativeFunction(_)
-            | Value::Ptr(_)
-            | Value::Slice(_)
-            | Value::AsyncManager(_)
-            | Value::AsyncStatusVal(_)
-            | Value::Signal(_)
-            | Value::EventLoop(_)
-            | Value::CsObject(_)
-            | Value::JsProcFn(_)
-            | Value::ResultVal { .. } => return None,
+            Value::Undefined | Value::Code(_) | Value::Meta(_) | Value::PyObject(_) | object_like_value!() => return None,
         })
     }
 

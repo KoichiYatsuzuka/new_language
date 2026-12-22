@@ -188,13 +188,10 @@ pub enum Value {
     ResultVal { ok: bool, inner: Box<Value> },
 }
 
-/// よく出る種類は呼び出し元にその場で書き、ほかは 1 つの関数で複製する（speed_plan.md 2-27）。
-/// ⚠ 以前は `derive` の `clone`（呼び出し 1 回で、結果をメモリ経由で返す）だった。呼ぶ側はそれを 16 バイトずつ読み直して写すので、
-///   書いた直後の値を待つ（store forwarding の失敗）。
-impl Clone for Value {
-    #[inline]
-    fn clone(&self) -> Value {
-        match self {
+/// よく出る種類を先に並べた複製（[`Value::clone`] と [`Value::clone_other`] が同じ順で書く）。`$rest` は残りの種類のアーム。
+macro_rules! clone_value {
+    ($v:expr; $($rest:tt)*) => {
+        match $v {
             Value::Int(n) => Value::Int(*n),
             Value::Float(f) => Value::Float(*f),
             Value::Bool(b) => Value::Bool(*b),
@@ -202,8 +199,18 @@ impl Clone for Value {
             Value::Str(s) => Value::Str(s.clone()),
             Value::Instance(i) => Value::Instance(i.clone()),
             Value::List(l) => Value::List(l.clone()),
-            other => other.clone_other(),
+            $($rest)*
         }
+    };
+}
+
+/// よく出る種類は呼び出し元にその場で書き、ほかは 1 つの関数で複製する（speed_plan.md 2-27）。
+/// ⚠ 以前は `derive` の `clone`（呼び出し 1 回で、結果をメモリ経由で返す）だった。呼ぶ側はそれを 16 バイトずつ読み直して写すので、
+///   書いた直後の値を待つ（store forwarding の失敗）。
+impl Clone for Value {
+    #[inline]
+    fn clone(&self) -> Value {
+        clone_value!(self; other => other.clone_other(),)
     }
 }
 
@@ -211,14 +218,8 @@ impl Value {
     /// [`Value::clone`] の、その場で書かない種類（どの種類でも複製できる）。
     #[inline(never)]
     pub(crate) fn clone_other(&self) -> Value {
-        match self {
-            Value::Int(n) => Value::Int(*n),
-            Value::Float(f) => Value::Float(*f),
-            Value::Bool(b) => Value::Bool(*b),
-            Value::None => Value::None,
-            Value::Str(s) => Value::Str(s.clone()),
-            Value::Instance(i) => Value::Instance(i.clone()),
-            Value::List(l) => Value::List(l.clone()),
+        clone_value! {
+            self;
             Value::UInt(x0) => Value::UInt(x0.clone()),
             Value::Complex(x0, x1) => Value::Complex(x0.clone(), x1.clone()),
             Value::Bytes(x0) => Value::Bytes(x0.clone()),

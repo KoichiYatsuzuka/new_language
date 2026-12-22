@@ -292,6 +292,8 @@ pub(crate) mod typecheck;
 pub(crate) mod type_test;
 mod display;
 mod operators;
+mod scalar_binop;
+mod container_binop;
 pub(crate) use operators::{dunder_pair, OPERATOR_METHODS};
 mod equality;
 pub(crate) mod hash;

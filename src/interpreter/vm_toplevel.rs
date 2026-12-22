@@ -12,8 +12,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::interpreter::{ExecResult, Interpreter, Value, Var};
-use crate::interpreter::BindCopy;
+use crate::ast::{Expr, SlotCache, Stmt};
+use crate::interpreter::{BindCopy, ExecResult, Interpreter, Value, Var};
+use crate::vm::Chunk;
 
 /// 入口のクラスの文脈の前の値（[`Interpreter::enter_class`] が返し、[`Interpreter::leave_class`] が受け取る）。
 #[must_use]
@@ -62,52 +63,64 @@ impl Interpreter {
     /// off/auto でステッピングが食い違う（#1 で修正した既存バグと同じ形）。
     pub(crate) fn try_run_toplevel_stmt(
         &mut self,
-        stmt: &crate::ast::Stmt,
+        stmt: &Stmt,
     ) -> Result<Option<ExecResult>, String> {
         debug_assert!(self.toplevel_vm_candidate(), "caller must gate on toplevel_vm_candidate");
         // 対象外（定義文）は**失敗として数えない**。キャッシュにも入れない（#27-c）。
         if !crate::vm::is_toplevel_compile_target(stmt) {
             return Ok(None);
         }
-        let key = stmt as *const crate::ast::Stmt as usize;
-        let chunk = match self.vm_toplevel_chunks.get(&key) {
-            Some(cached) => cached.clone(),
-            None => {
-                let compiled = crate::vm::compile_toplevel_stmt(
-                    stmt,
-                    self.annotations.clone(),
-                    &self.toplevel_globals,
-                )
-                .map(Rc::new);
-                if crate::interpreter::tw_stats::enabled() {
-                    crate::interpreter::tw_stats::record_compile("toplevel", compiled.is_some());
-                }
-                self.vm_toplevel_chunks.insert(key, compiled.clone());
-                compiled
-            }
-        };
+        let chunk = self.toplevel_chunk(stmt, "toplevel", |me| {
+            crate::vm::compile_toplevel_stmt(stmt, me.annotations.clone(), &me.toplevel_globals)
+        });
         let Some(chunk) = chunk else {
             // フォールバックは存在しない（#3/#33）。落ちた箇所を位置つきで報告して止める。
             return Err(Self::vm_force_error("top-level statement", stmt));
         };
 
-        // フレームは Chunk のローカル数ぶんだけ。パラメータは無いので全て None で始める。
-        let mut buf = std::mem::take(&mut self.vm_stack);
-        let base = buf.len();
-        buf.resize(base + chunk.n_locals, Value::None);
         // この文の停止は `exec()` の冒頭で判定した。Chunk の入口でもう一度判定させない（同じ行で 2 回止まった・open_bugs.md の #4）
         let stepping = crate::interpreter::debugger::dbg_active();
         if stepping {
             crate::interpreter::debugger::skip_vm_entry_pause(true);
         }
-        let result = crate::vm::run(self, &chunk, &mut buf, base, None);
+        let result = self.run_toplevel_chunk(&chunk);
         if stepping {
             // 入口へ届かずに終わったとき（`run_stepping` に入らなかった）のフラグを残さない
             crate::interpreter::debugger::skip_vm_entry_pause(false);
         }
+        result
+    }
+
+    /// 最上位かモジュール本体の 1 文の Chunk（1 度だけコンパイルする。載らなければ `None` を覚える）。`kind` は統計の種類。
+    /// ⚠ キーは `Stmt` のアドレス（#36 の不変条件）。モジュール本体は `Stmt::Import` に
+    /// 埋め込まれておりプログラム AST と寿命が同じなので、アドレスは安定している。
+    fn toplevel_chunk(
+        &mut self,
+        stmt: &Stmt,
+        kind: &'static str,
+        compile: impl FnOnce(&Self) -> Option<Chunk>,
+    ) -> Option<Rc<Chunk>> {
+        let key = stmt as *const Stmt as usize;
+        if let Some(cached) = self.vm_toplevel_chunks.get(&key) {
+            return cached.clone();
+        }
+        let compiled = compile(self).map(Rc::new);
+        if crate::interpreter::tw_stats::enabled() {
+            crate::interpreter::tw_stats::record_compile(kind, compiled.is_some());
+        }
+        self.vm_toplevel_chunks.insert(key, compiled.clone());
+        compiled
+    }
+
+    /// 1 文の Chunk を走らせる。文は値を返さない（`ReturnNil`）ので、制御は必ず次の文へ進む。
+    fn run_toplevel_chunk(&mut self, chunk: &Chunk) -> Result<Option<ExecResult>, String> {
+        // フレームは Chunk のローカル数ぶんだけ。パラメータは無いので全て None で始める。
+        let mut buf = std::mem::take(&mut self.vm_stack);
+        let base = buf.len();
+        buf.resize(base + chunk.n_locals, Value::None);
+        let result = crate::vm::run(self, chunk, &mut buf, base, None);
         buf.truncate(base);
         self.vm_stack = buf;
-        // 最上位文は値を返さない（`ReturnNil`）。制御は必ず次の文へ進む。
         result.map(|_| Some(ExecResult::Normal))
     }
 
@@ -121,36 +134,19 @@ impl Interpreter {
     /// ⚠ **フォールバックは無い**。載らなければ `VmForceError` で止める。
     pub(crate) fn try_run_module_stmt(
         &mut self,
-        stmt: &crate::ast::Stmt,
+        stmt: &Stmt,
         module_globals: &std::collections::HashMap<String, bool>,
     ) -> Result<Option<ExecResult>, String> {
         if !crate::vm::is_toplevel_compile_target(stmt) {
             return Ok(None);
         }
-        // ⚠ キーは `Stmt` のアドレス（#36 の不変条件）。モジュール本体は `Stmt::Import` に
-        // 埋め込まれておりプログラム AST と寿命が同じなので、アドレスは安定している。
-        let key = stmt as *const crate::ast::Stmt as usize;
-        let chunk = match self.vm_toplevel_chunks.get(&key) {
-            Some(cached) => cached.clone(),
-            None => {
-                let compiled = crate::vm::compile_module_stmt(stmt, self.annotations.clone(), module_globals).map(Rc::new);
-                if crate::interpreter::tw_stats::enabled() {
-                    crate::interpreter::tw_stats::record_compile("module", compiled.is_some());
-                }
-                self.vm_toplevel_chunks.insert(key, compiled.clone());
-                compiled
-            }
-        };
+        let chunk = self.toplevel_chunk(stmt, "module", |me| {
+            crate::vm::compile_module_stmt(stmt, me.annotations.clone(), module_globals)
+        });
         let Some(chunk) = chunk else {
             return Err(Self::vm_force_error("module-body statement", stmt));
         };
-        let mut buf = std::mem::take(&mut self.vm_stack);
-        let base = buf.len();
-        buf.resize(base + chunk.n_locals, Value::None);
-        let result = crate::vm::run(self, &chunk, &mut buf, base, None);
-        buf.truncate(base);
-        self.vm_stack = buf;
-        result.map(|_| Some(ExecResult::Normal))
+        self.run_toplevel_chunk(&chunk)
     }
 
     /// **定義文脈の式**を VM で評価する（#41）。
@@ -165,7 +161,7 @@ impl Interpreter {
     /// ツリーウォークの `eval()` と同じ変数に当たる（import モジュール本体の中でも同じ）。
     pub(crate) fn eval_definition_expr(
         &mut self,
-        expr: &crate::ast::Expr,
+        expr: &Expr,
     ) -> Result<Value, String> {
         let Some(chunk) = crate::vm::compile_definition_expr(expr, self.annotations.clone())
         else {
@@ -226,7 +222,7 @@ impl Interpreter {
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
         node_id: u32,
-        chunk: &crate::vm::Chunk,
+        chunk: &Chunk,
     ) -> Result<Value, String> {
         let lang = Self::foreign_call_lang(&obj, method_name);
         let r = self.eval_method_call_evaled(obj, method_name, evaled)?;
@@ -249,7 +245,7 @@ impl Interpreter {
     /// **どこが載らなかったか**を位置つきで出す。理由（bail の種別）までは載せない
     /// — それは `AR_TW_STATS` の役目で、両者は役割が違う
     /// （こちらは「0 件かどうかを止めて判定するゲート」、あちらは「何件どこにあるかの計数」）。
-    pub(crate) fn vm_force_error(what: &str, stmt: &crate::ast::Stmt) -> String {
+    pub(crate) fn vm_force_error(what: &str, stmt: &Stmt) -> String {
         // 文種別は必ず出す（位置が取れない文が多いため。`Stmt::Expr` 等は Span を持たない）。
         let kind = crate::stmt_walk::stmt_kind_of(stmt);
         match crate::interpreter::debugger::stmt_span_of(stmt) {
@@ -454,7 +450,7 @@ impl Interpreter {
 
     /// `Op::StoreGlobal` のキャッシュ充填（#10-b）。ツリーウォークと同一の `try_fill_slot` へ委譲する。
     /// 昇格できない変数（`Var::Immutable` 等）では何も焼かれず、次回もこの経路を通る。
-    pub(crate) fn vm_fill_global_store_cache(&mut self, name: &str, cache: &crate::ast::SlotCache) {
+    pub(crate) fn vm_fill_global_store_cache(&mut self, name: &str, cache: &SlotCache) {
         self.try_fill_slot(name, cache);
     }
 }

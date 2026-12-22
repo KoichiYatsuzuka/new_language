@@ -1,14 +1,12 @@
-// eval/builtins.rs — 組み込み関数呼び出しの評価: eval_builtin_ident_call / eval_builtin_open。
+// eval/builtins.rs — 組み込み関数呼び出しの評価: `eval_builtin_ident_call` / `eval_builtin_evaled`。`open` は `open.rs`。
 
 
 use {
     crate::ast::CallArg,
     crate::interpreter::{
-        ByteModeRust, FileData, FileOpenModeRust,
         Interpreter, Value,
     },
 };
-use super::*;
 
 /// **値として使える**組み込みの名前（python_builtins_plan.md のタスク 1-7）。
 ///
@@ -33,38 +31,15 @@ pub(crate) const BUILTIN_VALUE_NAMES: &[&str] = &[
     "frozenset", "bytes",
 ];
 
-/// `next` の引数の数のエラー（CPython と同じ文言）。
-fn next_arity_error(n: usize) -> String {
-    if n == 0 {
-        "TypeError: next expected at least 1 argument, got 0".to_string()
-    } else {
-        format!("TypeError: next expected at most 2 arguments, got {n}")
-    }
-}
-
-/// `open` の失敗の例外の種類・errno・文言（CPython と同じ・python_builtins_plan.md のタスク 4-1 / known_bugs.md の #9）。
-/// errno と文言は C の値（Windows の CPython も `open` は C ランタイムの errno を出す: 無いファイルは 2、ディレクトリを
-/// 開くのは `PermissionError` の 13）。
-/// ⚠ この 5 種類のほかは `IOError` で、errno は OS のエラーの番号（Windows では Win32 の番号）、文言は OS の文言
-///   （CPython は C の errno の `OSError`・例えば `[Errno 22] Invalid argument`）。
-fn open_error_kind(e: &std::io::Error) -> (&'static str, Value, String) {
-    use std::io::ErrorKind as K;
-    let c = |class, errno, text: &str| (class, Value::Int(errno), text.to_string());
-    match e.kind() {
-        K::NotFound => c("FileNotFoundError", 2, "No such file or directory"),
-        K::PermissionDenied => c("PermissionError", 13, "Permission denied"),
-        K::AlreadyExists => c("FileExistsError", 17, "File exists"),
-        K::IsADirectory => c("IsADirectoryError", 21, "Is a directory"),
-        K::NotADirectory => c("NotADirectoryError", 20, "Not a directory"),
-        _ => {
-            let shown = e.to_string();
-            // Rust の文言の末尾の ` (os error 123)` は errno に入れるので外す。
-            let text = match shown.rfind(" (os error ") {
-                Some(at) => shown[..at].to_string(),
-                None => shown,
-            };
-            ("IOError", e.raw_os_error().map_or(Value::None, |n| Value::Int(i64::from(n))), text)
-        }
+/// 引数の数が決まっている組み込み `name` を `n` 個の引数で呼んだときのエラー（数が合うか、ここで数を見ない名前なら `None`）。
+/// `next` の文言は CPython と同じ。
+fn arity_error(name: &str, n: usize) -> Option<String> {
+    match name {
+        "len" | "repr" | "id" | "close" if n != 1 => Some(format!("TypeError: {name}() takes exactly one argument")),
+        "next" if n == 0 => Some("TypeError: next expected at least 1 argument, got 0".to_string()),
+        "next" if n > 2 => Some(format!("TypeError: next expected at most 2 arguments, got {n}")),
+        "getenv" if n == 0 || n > 2 => Some("TypeError: getenv() takes 1 or 2 arguments (name[, default])".to_string()),
+        _ => None,
     }
 }
 
@@ -76,14 +51,6 @@ pub(crate) fn is_builtin_function_name(name: &str) -> bool {
 }
 
 impl Interpreter {
-    /// `open` の失敗を例外の文字列にする（`[Errno 2] No such file or directory: 'p'`・`args` は `(errno, strerror)`・
-    /// `filename` はパス。`open_error_kind` / `os_error`・known_bugs.md の #9）。
-    /// ⚠ 以前の文言は `cannot open '..': <OS の文言>` で、`errno` / `strerror` / `filename` は無かった。
-    fn open_error(&mut self, e: &std::io::Error, file_path: &str) -> String {
-        let (class, errno, strerror) = open_error_kind(e);
-        self.os_error(class, errno, &strerror, file_path)
-    }
-
     /// `enumerate(iterable, start=0)` の引数（3 つの入口で同じ解釈・python_builtins_plan.md のタスク 3-5）。
     /// `start` は位置でもキーワードでも渡せる（CPython と同じ）。文言も CPython と同じ。
     /// ⚠ 以前は 3 つの入口が別々に書かれ、どれも位置の `start`（`enumerate(xs, 1)`）を受けなかった。
@@ -127,7 +94,7 @@ impl Interpreter {
         if name == "NotImplemented" {
             return Some(self.builtin_singleton(crate::interpreter::BuiltinClass::NotImplemented));
         }
-        if super::py_builtins::PY_BUILTIN_CLASS_NAMES.contains(&name) {
+        if super::builtin_classes::PY_BUILTIN_CLASS_NAMES.contains(&name) {
             return match self.py_builtin_class(name) {
                 Ok(class) => Some(class),
                 Err(e) => {
@@ -217,6 +184,9 @@ impl Interpreter {
         if let Some(e) = self.meta_forbidden_builtin(name) {
             return Some(Err(e));
         }
+        if let Some(e) = arity_error(name, args.len()) {
+            return Some(Err(e));
+        }
         match name {
             "print" => {
                 let mut parts: Vec<String> = Vec::with_capacity(args.len());
@@ -291,11 +261,6 @@ impl Interpreter {
                 self.eval_builtin_open_evaled(args.into_iter().map(|v| (None, v, true)).collect()),
             ),
             "close" => {
-                if args.len() != 1 {
-                    return Some(Err(
-                        "TypeError: close() takes exactly one argument".to_string()
-                    ));
-                }
                 let val = args.into_iter().next().unwrap();
                 Some(match val {
                     Value::FileObject(fd_rc) => {
@@ -314,32 +279,20 @@ impl Interpreter {
             }
             "range" => Some(range_list(&args)),
             "len" => {
-                if args.len() != 1 {
-                    return Some(Err("TypeError: len() takes exactly one argument".to_string()));
-                }
                 let val = args.into_iter().next().unwrap();
                 Some(self.len_of(val))
             }
             // `next(it)` / `next(it, default)`（本体は `py_next`・タスク 3-5）。
             "next" => {
-                if args.is_empty() || args.len() > 2 {
-                    return Some(Err(next_arity_error(args.len())));
-                }
                 let mut it = args.into_iter();
                 let v = it.next().expect("len >= 1");
                 Some(self.py_next(v, it.next()))
             }
             "repr" => {
-                if args.len() != 1 {
-                    return Some(Err("TypeError: repr() takes exactly one argument".to_string()));
-                }
                 let val = args.into_iter().next().unwrap();
                 Some(self.repr_val(&val).map(Value::str))
             }
             "id" => {
-                if args.len() != 1 {
-                    return Some(Err("TypeError: id() takes exactly one argument".to_string()));
-                }
                 let val = args.into_iter().next().unwrap();
                 Some(self.call_type_by_name_evaled("id", vec![val]))
             }
@@ -349,11 +302,6 @@ impl Interpreter {
             ),
             "zip" => Some(self.py_zip(args)),
             "getenv" => {
-                if args.is_empty() || args.len() > 2 {
-                    return Some(Err(
-                        "TypeError: getenv() takes 1 or 2 arguments (name[, default])".to_string(),
-                    ));
-                }
                 let mut it = args.into_iter();
                 let name = match it.next().unwrap() {
                     Value::Str(s) => s,
@@ -382,6 +330,8 @@ impl Interpreter {
         }
     }
 
+    /// 引数が式のままの組み込みの呼び出し（ツリーウォークの入口）。引数を評価して [`Self::eval_builtin_evaled`] へ渡す
+    /// （評価済みの入口とずれた実装を作らない）。未知の名前は `None`。
     pub(crate) fn eval_builtin_ident_call(
         &mut self,
         name: &str,
@@ -399,234 +349,71 @@ impl Interpreter {
                 // ⚠ アームのガード（`"print" if ..`）にしないこと。`checker_knows_every_runtime_builtin_name` が
                 //   `"名前" =>` の行を名前の表として読む。
                 if args.iter().any(|a| matches!(a, CallArg::Keyword { .. })) {
-                    let mut named: Vec<(Option<String>, Value)> = Vec::with_capacity(args.len());
-                    for a in args {
-                        let (key, e) = match a {
-                            CallArg::Keyword { name, value } => (Some(name.clone()), value),
-                            other => (None, other.expr()),
-                        };
-                        match self.eval(e) {
-                            Ok(v) => named.push((key, v)),
-                            Err(e) => return Some(Err(e)),
-                        }
-                    }
-                    return Some(self.py_print(named));
+                    return Some(self.named_args(args).and_then(|named| self.py_print(named)));
                 }
-                let mut parts: Vec<String> = Vec::new();
-                for a in args {
-                    let v = match self.eval(a.expr()) {
-                        Ok(v) => v,
-                        Err(e) => return Some(Err(e)),
-                    };
-                    let s = match self.display_str(&v) {
-                        Ok(s) => s,
-                        Err(e) => return Some(Err(e)),
-                    };
-                    parts.push(s);
-                }
-                self.emit_print(&parts.join(" "));
-                Some(Ok(Value::None))
-            }
-            // `next(it)` / `next(it, default)`（評価済みの入口と同じ本体 `py_next`・タスク 3-5）。
-            "next" => {
-                if args.is_empty() || args.len() > 2 {
-                    return Some(Err(next_arity_error(args.len())));
-                }
-                let mut vals = Vec::with_capacity(args.len());
-                for a in args {
-                    match self.eval(a.expr()) {
-                        Ok(v) => vals.push(v),
-                        Err(e) => return Some(Err(e)),
-                    }
-                }
-                let mut it = vals.into_iter();
-                let v = it.next().expect("len >= 1");
-                Some(self.py_next(v, it.next()))
-            }
-            "repr" => {
-                if args.len() != 1 {
-                    return Some(Err(
-                        "TypeError: repr() takes exactly one argument".to_string()
-                    ));
-                }
-                let val = match self.eval(args[0].expr()) {
-                    Ok(v) => v,
-                    Err(e) => return Some(Err(e)),
-                };
-                Some(self.repr_val(&val).map(Value::str))
-            }
-            "range" => {
-                let evaled: Result<Vec<_>, _> = args.iter().map(|a| self.eval(a.expr())).collect();
-                let evaled = match evaled {
-                    Ok(v) => v,
-                    Err(e) => return Some(Err(e)),
-                };
-                Some(range_list(&evaled))
-            }
-            "len" => {
-                if args.len() != 1 {
-                    return Some(Err(
-                        "TypeError: len() takes exactly one argument".to_string()
-                    ));
-                }
-                let val = match self.eval(args[0].expr()) {
-                    Ok(v) => v,
-                    Err(e) => return Some(Err(e)),
-                };
-                Some(self.len_of(val))
-            }
-            // ── mutable flat-list built-ins ───────────────────────────────────
-            // 本体は `eval_builtin_flat_evaled`（評価済み引数版）に 1 本化してある（#27-c）。
-            // ここは引数を評価して委譲するだけ（`*_evaled` とずれた実装を作らない — #22 系列）。
-            "create_flat_int_list" | "flat_get_int" | "flat_set_int" => {
-                let mut vals = Vec::with_capacity(args.len());
-                for a in args {
-                    match self.eval(a.expr()) {
-                        Ok(v) => vals.push(v),
-                        Err(e) => return Some(Err(e)),
-                    }
-                }
-                Some(self.eval_builtin_flat_evaled(name, vals))
-            }
-            // ─────────────────────────────────────────────────────────────────
-            "id" => {
-                if args.len() != 1 {
-                    return Some(Err("TypeError: id() takes exactly one argument".to_string()));
-                }
-                let val = match self.eval(args[0].expr()) {
-                    Ok(v) => v,
-                    Err(e) => return Some(Err(e)),
-                };
-                Some(self.call_type_by_name_evaled("id", vec![val]))
+                self.eval_positional_builtin(name, args)
             }
             "open" => Some(self.eval_builtin_open(args)),
-            "close" => {
-                if args.len() != 1 {
-                    return Some(Err(
-                        "TypeError: close() takes exactly one argument".to_string()
-                    ));
-                }
-                let val = match self.eval(args[0].expr()) {
-                    Ok(v) => v,
-                    Err(e) => return Some(Err(e)),
-                };
-                Some(match val {
-                    Value::FileObject(fd_rc) => {
-                        // タスクへ送った複製（7-19）
-                        if fd_rc.borrow().detached {
-                            return Some(crate::interpreter::async_mgr::ensure_attached(&Value::FileObject(fd_rc)).map(|_| Value::None));
-                        }
-                        fd_rc.borrow_mut().close();
-                        Ok(Value::None)
-                    }
-                    other => Err(format!(
-                        "TypeError: close() argument must be FileObject, not '{}'",
-                        self.type_name(&other)
-                    )),
-                })
-            }
-            "enumerate" => {
-                let mut positional: Vec<Value> = Vec::new();
-                let mut start_val: Option<Value> = None;
-                for arg in args {
-                    match arg {
-                        CallArg::Positional(e) => match self.eval(e) {
-                            Ok(v) => positional.push(v),
-                            Err(e) => return Some(Err(e)),
-                        },
-                        CallArg::Keyword { name, value } if name == "start" => {
-                            match self.eval(value) {
-                                Ok(v) => start_val = Some(v),
-                                Err(e) => return Some(Err(e)),
-                            }
-                        }
-                        CallArg::Keyword { name, .. } => {
-                            return Some(Err(format!(
-                                "TypeError: enumerate() got unexpected keyword argument '{name}'"
-                            )));
-                        }
-                        CallArg::Variadic(_) => {
-                            return Some(Err(
-                                "TypeError: enumerate() does not support variadic arguments".to_string()
-                            ));
-                        }
-                        // ⚠ `enumerate` は引数を自前で読むので展開を扱えない。
-                        //   黙って捨てず明示エラーにする（`enumerate(*xs)` は稀）。
-                        CallArg::Spread(_) | CallArg::KwSpread(_) => {
-                            return Some(Err(
-                                "TypeError: enumerate() does not support `*`/`**` argument unpacking"
-                                    .to_string(),
-                            ));
-                        }
-                    }
-                }
-                Some(self.enumerate_args(positional, start_val).and_then(|(it, start)| self.py_enumerate(it, start)))
-            }
+            "enumerate" => Some(self.enumerate_call(args)),
             "zip" => {
-                for arg in args.iter() {
-                    if matches!(arg, CallArg::Keyword { .. }) {
-                        return Some(Err(
-                            "TypeError: zip() takes no keyword arguments".to_string()
-                        ));
-                    }
+                if args.iter().any(|a| matches!(a, CallArg::Keyword { .. })) {
+                    return Some(Err("TypeError: zip() takes no keyword arguments".to_string()));
                 }
-                let mut iters_vals: Vec<Value> = Vec::new();
-                for arg in args.iter() {
-                    match self.eval(arg.expr()) {
-                        Ok(v) => iters_vals.push(v),
-                        Err(e) => return Some(Err(e)),
-                    }
-                }
-                Some(self.py_zip(iters_vals))
+                self.eval_positional_builtin(name, args)
             }
-            "getenv" => {
-                if args.is_empty() || args.len() > 2 {
-                    return Some(Err(
-                        "TypeError: getenv() takes 1 or 2 arguments (name[, default])".to_string(),
-                    ));
-                }
-                let name = match self.eval(args[0].expr()) {
-                    Ok(Value::Str(s)) => s,
-                    Ok(other) => {
-                        return Some(Err(format!(
-                            "TypeError: getenv() name must be str, not '{}'",
-                            self.type_name(&other)
-                        )))
-                    }
-                    Err(e) => return Some(Err(e)),
-                };
-                let default = if args.len() > 1 {
-                    match self.eval(args[1].expr()) {
-                        Ok(Value::Str(s)) => s,
-                        Ok(other) => {
-                            return Some(Err(format!(
-                                "TypeError: getenv() default must be str, not '{}'",
-                                self.type_name(&other)
-                            )))
-                        }
-                        Err(e) => return Some(Err(e)),
-                    }
-                } else {
-                    "".into()
-                };
-                Some(Ok(Value::str(
-                    std::env::var(&*name).unwrap_or_else(|_| default.to_string()),
-                )))
+            "range" | "len" | "next" | "repr" | "id" | "close" | "getenv" | "parse_ar" => {
+                self.eval_positional_builtin(name, args)
             }
-            // `parse_ar`（#56）。**唯一の実装は `eval_builtin_evaled` 側**。ここは引数を評価して
-            // 委譲するだけにする（`*_evaled` 版とずれた実装を作らない — 実バグ 4 回の教訓）。
-            "parse_ar" => {
-                let mut vals: Vec<Value> = Vec::with_capacity(args.len());
-                for a in args {
-                    match self.eval(a.expr()) {
-                        Ok(v) => vals.push(v),
-                        Err(e) => return Some(Err(e)),
-                    }
-                }
-                self.eval_builtin_evaled("parse_ar", vals)
-            }
+            "create_flat_int_list" | "flat_get_int" | "flat_set_int" => self.eval_positional_builtin(name, args),
             _ => None,
         }
+    }
+
+    /// 引数を位置の順に評価して、評価済みの入口（[`Self::eval_builtin_evaled`]）で呼ぶ。引数の数が合わなければ評価しない。
+    fn eval_positional_builtin(&mut self, name: &str, args: &[CallArg]) -> Option<Result<Value, String>> {
+        if let Some(e) = arity_error(name, args.len()) {
+            return Some(Err(e));
+        }
+        let vals: Result<Vec<Value>, String> = args.iter().map(|a| self.eval(a.expr())).collect();
+        match vals {
+            Ok(vals) => self.eval_builtin_evaled(name, vals),
+            Err(e) => Some(Err(e)),
+        }
+    }
+
+    /// 引数を評価して、名前（キーワード引数だけ）と値の組にする。
+    fn named_args(&mut self, args: &[CallArg]) -> Result<Vec<(Option<String>, Value)>, String> {
+        args.iter()
+            .map(|a| match a {
+                CallArg::Keyword { name, value } => Ok((Some(name.clone()), self.eval(value)?)),
+                other => Ok((None, self.eval(other.expr())?)),
+            })
+            .collect()
+    }
+
+    /// `enumerate(..)` の、引数が式のままの呼び出し。
+    fn enumerate_call(&mut self, args: &[CallArg]) -> Result<Value, String> {
+        let mut positional: Vec<Value> = Vec::new();
+        let mut start_val: Option<Value> = None;
+        for arg in args {
+            match arg {
+                CallArg::Positional(e) => positional.push(self.eval(e)?),
+                CallArg::Keyword { name, value } if name == "start" => start_val = Some(self.eval(value)?),
+                CallArg::Keyword { name, .. } => {
+                    return Err(format!("TypeError: enumerate() got unexpected keyword argument '{name}'"));
+                }
+                CallArg::Variadic(_) => {
+                    return Err("TypeError: enumerate() does not support variadic arguments".to_string());
+                }
+                // ⚠ `enumerate` は引数を自前で読むので展開を扱えない。
+                //   黙って捨てず明示エラーにする（`enumerate(*xs)` は稀）。
+                CallArg::Spread(_) | CallArg::KwSpread(_) => {
+                    return Err("TypeError: enumerate() does not support `*`/`**` argument unpacking".to_string());
+                }
+            }
+        }
+        let (it, start) = self.enumerate_args(positional, start_val)?;
+        self.py_enumerate(it, start)
     }
 
     /// `parse_ar(source[, path])` の**唯一の実装**（#56）。
@@ -870,175 +657,6 @@ impl Interpreter {
             other => Err(format!("NameError: '{other}' is not defined")),
         }
     }
-
-    /// 組み込み関数 `open()` を実行してファイルオブジェクト (`Value::FileObject`) を返す。
-    /// 引数 `file_path`, `open_mode`, `start_point`, `byte_recognizing`, `encoding`, `exclusion` を解析し、
-    /// 対応する `std::fs::OpenOptions` を構築してファイルを開く。
-    pub(crate) fn eval_builtin_open(&mut self, args: &[CallArg]) -> Result<Value, String> {
-        let evaled = self.eval_call_args(args)?;
-        self.eval_builtin_open_evaled(evaled)
-    }
-
-    /// 評価済み引数版の `open()`（VM の `CallBuiltin` 用・#27-c）。`eval_builtin_open` の本体。
-    pub(crate) fn eval_builtin_open_evaled(
-        &mut self,
-        evaled: Vec<(Option<String>, Value, bool)>,
-    ) -> Result<Value, String> {
-        use std::collections::HashMap as HMap;
-        use std::fs::OpenOptions;
-        use std::io::Read as IoRead;
-        let mut kw: HMap<String, Value> = HMap::new();
-        let mut pos: Vec<Value> = Vec::new();
-        for (k, v, _) in evaled {
-            match k {
-                Some(n) => {
-                    kw.insert(n, v);
-                }
-                None => pos.push(v),
-            }
-        }
-        // Python の形（`open(path, "w", encoding="utf-8")`・タスク 5-2）は Arrow の列挙の値へ写して同じ経路を通す。
-        let py_form = super::py_builtins::py_open_form(&pos, &kw)?;
-        let file_path = extract_path_str(
-            get_arg(&pos, &kw, 0, "file_path")
-                .or_else(|| py_form.as_ref().and_then(|_| kw.get("file")))
-                .ok_or("TypeError: open() missing required argument 'file_path'")?,
-        )?;
-        let open_mode_int = match &py_form {
-            Some(f) => f.open_mode_for(&file_path),
-            None => extract_enum_int(
-                get_arg(&pos, &kw, 1, "open_mode")
-                    .ok_or("TypeError: open() missing required argument 'open_mode'")?,
-                "FileOpenMode",
-            )?,
-        };
-        let start_point_int: i64 = match &py_form {
-            Some(f) => f.start_point_for(&file_path),
-            None => get_arg(&pos, &kw, 2, "start_point")
-                .map(|v| extract_enum_int(v, "StartPoint"))
-                .transpose()?
-                .unwrap_or(0),
-        };
-        let byte_mode_int: i64 = match &py_form {
-            Some(f) => i64::from(!f.binary),
-            None => get_arg(&pos, &kw, 3, "byte_recognizing")
-                .map(|v| extract_enum_int(v, "ByteRecognizingMode"))
-                .transpose()?
-                .unwrap_or(1),
-        };
-        let enc_int: i64 = match &py_form {
-            Some(f) => f.enc_int,
-            None => get_arg(&pos, &kw, 4, "encoding")
-                .map(|v| extract_enum_int(v, "Encoding"))
-                .transpose()?
-                .unwrap_or(1),
-        };
-        if enc_int == 3 {
-            return Err("NotImplementedError: Shift-JIS encoding is not yet supported".to_string());
-        }
-        // ⚠ Python の形の 6 番目は `newline`（`py_open_form` が見た）。
-        let _exclusion: bool = get_arg(&pos, &kw, 5, "exclusion")
-            .filter(|_| py_form.is_none())
-            .map(|v| match v {
-                Value::Bool(b) => Ok(*b),
-                _ => Err("TypeError: open() 'exclusion' must be bool".to_string()),
-            })
-            .transpose()?
-            .unwrap_or(true);
-
-        let mode = match open_mode_int {
-            0 => FileOpenModeRust::Write,
-            1 => FileOpenModeRust::Rewrite,
-            2 => FileOpenModeRust::Read,
-            3 => FileOpenModeRust::MakeAndWrite,
-            n => return Err(format!("TypeError: invalid FileOpenMode value {n}")),
-        };
-        let byte_mode = if byte_mode_int == 0 {
-            ByteModeRust::Byte
-        } else {
-            ByteModeRust::Text
-        };
-
-        let std_path = std::path::Path::new(&file_path);
-        // ⚠ Python の形の `"x"` は CPython と同じ `FileExistsError`（`create_new` の失敗・`open_error`）にする。
-        if mode == FileOpenModeRust::MakeAndWrite && std_path.exists() && py_form.is_none() {
-            return Err(format!(
-                "RuntimeError: open() make_and_write: file '{}' already exists",
-                file_path
-            ));
-        }
-
-        let (file, content) = match mode {
-            FileOpenModeRust::Read => {
-                let mut f = OpenOptions::new()
-                    .read(true)
-                    .open(std_path)
-                    .map_err(|e| self.open_error(&e, &file_path))?;
-                let mut c = Vec::new();
-                f.read_to_end(&mut c)
-                    .map_err(|e| self.open_error(&e, &file_path))?;
-                (f, c)
-            }
-            FileOpenModeRust::Write => {
-                let mut f = OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open(std_path)
-                    .map_err(|e| self.open_error(&e, &file_path))?;
-                let mut c = Vec::new();
-                f.read_to_end(&mut c)
-                    .map_err(|e| self.open_error(&e, &file_path))?;
-                (f, c)
-            }
-            FileOpenModeRust::Rewrite => {
-                let f = OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .open(std_path)
-                    .map_err(|e| self.open_error(&e, &file_path))?;
-                (f, Vec::new())
-            }
-            FileOpenModeRust::MakeAndWrite => {
-                let f = OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .create_new(true)
-                    .open(std_path)
-                    .map_err(|e| self.open_error(&e, &file_path))?;
-                (f, Vec::new())
-            }
-        };
-
-        let (content, bom_skip) = if enc_int == 2 && content.starts_with(&[0xEF, 0xBB, 0xBF]) {
-            (content[3..].to_vec(), 3usize)
-        } else {
-            (content, 0usize)
-        };
-        let _ = bom_skip;
-        let pointer = if start_point_int == 1 {
-            content.len()
-        } else {
-            0
-        };
-
-        let fd = FileData {
-            path: file_path,
-            mode,
-            byte_mode,
-            content,
-            pointer,
-            is_closed: false,
-            file_handle: Some(file),
-            detached: false,
-            owner: 0,
-            // Python の形で開いたファイルは read / write を CPython の意味にする（タスク 5-4）。
-            py_mode: py_form.map(|f| f.mode),
-        };
-        Ok(Value::FileObject(crate::interpreter::value::SharedColl::from_data(fd)))
-    }
-
 }
 
 impl Interpreter {

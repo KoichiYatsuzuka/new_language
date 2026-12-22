@@ -196,15 +196,7 @@ impl Interpreter {
             "read" => {
                 let backward = file_bool_arg(evaled, "backward", false)?;
                 let mut fd = fd_rc.borrow_mut();
-                if fd.is_closed {
-                    return Err("IOError: I/O operation on closed file".to_string());
-                }
-                if !backward && fd.pointer == fd.content.len() {
-                    return Err("EOFError: EOF".to_string());
-                }
-                if backward && fd.pointer == 0 {
-                    return Err("BOFError: BOF".to_string());
-                }
+                file_check_readable(&fd, backward)?;
                 let data: Vec<u8> = if backward {
                     let result = fd.content[..fd.pointer].to_vec();
                     fd.pointer = 0;
@@ -219,15 +211,7 @@ impl Interpreter {
             "read_line" => {
                 let backward = file_bool_arg(evaled, "backward", false)?;
                 let mut fd = fd_rc.borrow_mut();
-                if fd.is_closed {
-                    return Err("IOError: I/O operation on closed file".to_string());
-                }
-                if !backward && fd.pointer == fd.content.len() {
-                    return Err("EOFError: EOF".to_string());
-                }
-                if backward && fd.pointer == 0 {
-                    return Err("BOFError: BOF".to_string());
-                }
+                file_check_readable(&fd, backward)?;
                 if !backward {
                     // 次の \n を探してその位置（含む）まで返す
                     let offset = fd.content[fd.pointer..].iter().position(|&b| b == b'\n');
@@ -259,15 +243,7 @@ impl Interpreter {
             "read_letter" => {
                 let backward = file_bool_arg(evaled, "backward", false)?;
                 let mut fd = fd_rc.borrow_mut();
-                if fd.is_closed {
-                    return Err("IOError: I/O operation on closed file".to_string());
-                }
-                if !backward && fd.pointer == fd.content.len() {
-                    return Err("EOFError: EOF".to_string());
-                }
-                if backward && fd.pointer == 0 {
-                    return Err("BOFError: BOF".to_string());
-                }
+                file_check_readable(&fd, backward)?;
                 match fd.byte_mode {
                     ByteModeRust::Byte => {
                         if !backward {

@@ -8,7 +8,7 @@
 //   呼ぶ側を変えずに済むように・2-2 の `InstanceData` と同じ考え）。
 //   - 読む: `get` / `iter` は [`ElemRef`]（`Value` の参照か、数から作った `Value`。`Deref` で `&Value` として使える）
 //   - 書く: `push` / `set` / `insert` / `extend` / `splice` / `replace_all`。数の配列に入らない値を書くと、並びを `Value` の配列に
-//     広げてから書く（[`ListData::widen`]）。
+//     広げてから書く（[`Store::widen`]）。
 //
 // ⚠ 広げるのは値を置き換えることではない（要素の値はそのまま・配列の表現だけが変わる）ので、regulations.md の「黙って置き換えない」
 //   には当たらない。広がるのは、静的な型が広いコピー（`let a: list[float]` を `mut e: list[Any] = a` で写すと、コピーは `list[Any]` に
@@ -259,14 +259,95 @@ impl std::fmt::Debug for ListData {
     }
 }
 
-/// 値 `v` が種類 `kind` の並びに入るか。
-#[inline(always)]
-fn fits_kind(store: &Store, v: &Value) -> bool {
-    match store {
-        Store::Val(_) => true,
-        Store::F64(_) => matches!(v, Value::Float(_)),
-        Store::I64(_) => matches!(v, Value::Int(_)),
-        Store::Obj(_) => matches!(v, Value::Instance(_)),
+impl Store {
+    /// 種類 `kind` の空の配列（要素 `n` 個分の領域を先に取る）。
+    fn with_kind(kind: ListElemKind, n: usize) -> Self {
+        match kind {
+            ListElemKind::Val => Store::Val(Vec::with_capacity(n)),
+            ListElemKind::F64 => Store::F64(NumVec::with_capacity(n)),
+            ListElemKind::I64 => Store::I64(NumVec::with_capacity(n)),
+            ListElemKind::Obj => Store::Obj(ObjRun::with_capacity(n)),
+        }
+    }
+
+    /// 配列の種類。
+    #[inline]
+    fn kind(&self) -> ListElemKind {
+        match self {
+            Store::Val(_) => ListElemKind::Val,
+            Store::F64(_) => ListElemKind::F64,
+            Store::I64(_) => ListElemKind::I64,
+            Store::Obj(_) => ListElemKind::Obj,
+        }
+    }
+
+    /// 値 `v` がこの種類の並びに入るか。
+    #[inline(always)]
+    fn fits(&self, v: &Value) -> bool {
+        match self {
+            Store::Val(_) => true,
+            Store::F64(_) => matches!(v, Value::Float(_)),
+            Store::I64(_) => matches!(v, Value::Int(_)),
+            Store::Obj(_) => matches!(v, Value::Instance(_)),
+        }
+    }
+
+    /// `items` が全部、数の種類 `kind` の値なら、その数の配列（要素 `capacity` 個分の領域を取る）。ほかは `None`。
+    fn numbers_of(items: &[Value], kind: ListElemKind, capacity: usize) -> Option<Self> {
+        match kind {
+            ListElemKind::Val | ListElemKind::Obj => None,
+            ListElemKind::F64 => {
+                let mut out = Vec::with_capacity(capacity);
+                for v in items {
+                    let Value::Float(f) = v else { return None };
+                    out.push(*f);
+                }
+                Some(Store::F64(NumVec::from(out)))
+            }
+            ListElemKind::I64 => {
+                let mut out = Vec::with_capacity(capacity);
+                for v in items {
+                    let Value::Int(n) = v else { return None };
+                    out.push(*n);
+                }
+                Some(Store::I64(NumVec::from(out)))
+            }
+        }
+    }
+
+    /// 数・ポインタの配列を `Value` の配列に広げる（入らない値を書く前・モジュールの頭の説明）。
+    #[cold]
+    #[inline(never)]
+    fn widen(&mut self) {
+        let vals: Vec<Value> = match self {
+            Store::Val(_) => return,
+            Store::F64(v) => v.iter().map(|f| Value::Float(*f)).collect(),
+            Store::I64(v) => v.iter().map(|n| Value::Int(*n)).collect(),
+            // 参照は移す（数を変えない）
+            Store::Obj(v) => std::mem::replace(v, ObjRun::with_capacity(0)).into_vec().into_iter().map(Value::Instance).collect(),
+        };
+        *self = Store::Val(vals);
+    }
+
+    /// [`ListData::replace_at`] の本体。
+    #[inline]
+    fn replace_at(&mut self, i: usize, v: Value) -> Result<Value, Value> {
+        // ⚠ 配列の種類で先に分ける（値と組にして照らすと、`Value` の配列の経路でも値を余計に動かす）
+        match self {
+            Store::Val(items) => Ok(std::mem::replace(&mut items[i], v)),
+            Store::F64(items) => match v {
+                Value::Float(f) => Ok(Value::Float(std::mem::replace(&mut items[i], f))),
+                v => Err(v),
+            },
+            Store::I64(items) => match v {
+                Value::Int(n) => Ok(Value::Int(std::mem::replace(&mut items[i], n))),
+                v => Err(v),
+            },
+            Store::Obj(items) => match v {
+                Value::Instance(r) => Ok(Value::Instance(std::mem::replace(&mut items.slice_mut()[i], r))),
+                v => Err(v),
+            },
+        }
     }
 }
 
@@ -275,13 +356,7 @@ impl ListData {
     ///
     /// 例: `let xs = ListData::with_kind(ListElemKind::F64, 4);`
     pub fn with_kind(kind: ListElemKind, n: usize) -> Self {
-        let store = match kind {
-            ListElemKind::Val => Store::Val(Vec::with_capacity(n)),
-            ListElemKind::F64 => Store::F64(NumVec::with_capacity(n)),
-            ListElemKind::I64 => Store::I64(NumVec::with_capacity(n)),
-            ListElemKind::Obj => Store::Obj(ObjRun::with_capacity(n)),
-        };
-        ListData { store }
+        ListData { store: Store::with_kind(kind, n) }
     }
 
     /// 値の列 `items` を種類 `kind` の並びにした `list`（入らない値があれば `Value` の配列のまま・[`Self::pack`]）。
@@ -296,12 +371,7 @@ impl ListData {
     /// 配列の種類。
     #[inline]
     pub fn kind(&self) -> ListElemKind {
-        match &self.store {
-            Store::Val(_) => ListElemKind::Val,
-            Store::F64(_) => ListElemKind::F64,
-            Store::I64(_) => ListElemKind::I64,
-            Store::Obj(_) => ListElemKind::Obj,
-        }
+        self.store.kind()
     }
 
     /// `Value` の配列を種類 `kind` の配列に詰め直す（作る所が、型検査の書いた種類で呼ぶ・D-16）。要素が全部その種類に入るときだけ
@@ -315,31 +385,8 @@ impl ListData {
             return;
         }
         let Store::Val(items) = &self.store else { return };
-        if let Some(packed) = Self::numbers_of(items, kind, items.capacity()) {
-            *self = packed;
-        }
-    }
-
-    /// `items` が全部、数の種類 `kind` の値なら、その数の配列の `list`（要素 `capacity` 個分の領域を取る）。ほかは `None`。
-    fn numbers_of(items: &[Value], kind: ListElemKind, capacity: usize) -> Option<Self> {
-        match kind {
-            ListElemKind::Val | ListElemKind::Obj => None,
-            ListElemKind::F64 => {
-                let mut out = Vec::with_capacity(capacity);
-                for v in items {
-                    let Value::Float(f) = v else { return None };
-                    out.push(*f);
-                }
-                Some(out.into())
-            }
-            ListElemKind::I64 => {
-                let mut out = Vec::with_capacity(capacity);
-                for v in items {
-                    let Value::Int(n) = v else { return None };
-                    out.push(*n);
-                }
-                Some(out.into())
-            }
+        if let Some(packed) = Store::numbers_of(items, kind, items.capacity()) {
+            self.store = packed;
         }
     }
 
@@ -349,10 +396,10 @@ impl ListData {
     /// 例: `let xs = ListData::take_top(buf, 3, ListElemKind::I64);`
     pub fn take_top(stack: &mut Vec<Value>, n: usize, kind: ListElemKind) -> Self {
         let at = stack.len() - n;
-        if let Some(numbers) = Self::numbers_of(&stack[at..], kind, n) {
+        if let Some(store) = Store::numbers_of(&stack[at..], kind, n) {
             // SAFETY: 末尾の `n` 個は全部 `int` か `float`（上で確かめた）で、捨てるときにすることが無い
             unsafe { stack.set_len(at) };
-            return numbers;
+            return ListData { store };
         }
         Self::packed(stack.split_off(at), kind)
     }
@@ -374,25 +421,11 @@ impl ListData {
         self.store = Store::Obj(ObjRun::from_vec(refs));
     }
 
-    /// 数・ポインタの配列を `Value` の配列に広げる（入らない値を書く前・モジュールの頭の説明）。
-    #[cold]
-    #[inline(never)]
-    fn widen(&mut self) {
-        let vals: Vec<Value> = match &mut self.store {
-            Store::Val(_) => return,
-            Store::F64(v) => v.iter().map(|f| Value::Float(*f)).collect(),
-            Store::I64(v) => v.iter().map(|n| Value::Int(*n)).collect(),
-            // 参照は移す（数を変えない）
-            Store::Obj(v) => std::mem::replace(v, ObjRun::with_capacity(0)).into_vec().into_iter().map(Value::Instance).collect(),
-        };
-        self.store = Store::Val(vals);
-    }
-
     /// 値 `v` を書く前に、入らなければ広げる。
     #[inline(always)]
     fn make_room_for(&mut self, v: &Value) {
-        if !fits_kind(&self.store, v) {
-            self.widen();
+        if !self.store.fits(v) {
+            self.store.widen();
         }
     }
 
@@ -562,29 +595,14 @@ impl ListData {
     /// 値 `v` が今の配列に（広げずに）入るか。
     #[inline]
     pub fn fits(&self, v: &Value) -> bool {
-        fits_kind(&self.store, v)
+        self.store.fits(v)
     }
 
     /// 要素 `i`（範囲の内）を `v` に替え、前の値を返す。今の配列に入らない値なら替えずに `v` を返す（高速パスが今までの入口へ回す・
     /// 入口が広げて書く）。
     #[inline]
     pub fn replace_at(&mut self, i: usize, v: Value) -> Result<Value, Value> {
-        // ⚠ 配列の種類で先に分ける（値と組にして照らすと、`Value` の配列の経路でも値を余計に動かす）
-        match &mut self.store {
-            Store::Val(items) => Ok(std::mem::replace(&mut items[i], v)),
-            Store::F64(items) => match v {
-                Value::Float(f) => Ok(Value::Float(std::mem::replace(&mut items[i], f))),
-                v => Err(v),
-            },
-            Store::I64(items) => match v {
-                Value::Int(n) => Ok(Value::Int(std::mem::replace(&mut items[i], n))),
-                v => Err(v),
-            },
-            Store::Obj(items) => match v {
-                Value::Instance(r) => Ok(Value::Instance(std::mem::replace(&mut items.slice_mut()[i], r))),
-                v => Err(v),
-            },
-        }
+        self.store.replace_at(i, v)
     }
 
     /// [`Self::replace_at`] の、範囲の外も `v` を返す形（辞書の高速パスが使う・範囲の確かめを 1 回で済ませる）。
@@ -624,7 +642,7 @@ impl ListData {
     #[inline]
     pub fn push(&mut self, v: Value) {
         if let Err(v) = self.try_push(v) {
-            self.widen();
+            self.store.widen();
             self.try_push(v).unwrap_or_else(|_| unreachable!("a list of values takes any value"));
         }
     }
@@ -670,7 +688,7 @@ impl ListData {
     /// 範囲 `range` を `vals` に置き換える（範囲は呼ぶ側が確かめる・入らない値があれば配列を広げてから）。
     pub fn splice(&mut self, range: std::ops::Range<usize>, vals: Vec<Value>) {
         if vals.iter().any(|v| !self.fits(v)) {
-            self.widen();
+            self.store.widen();
         }
         match &mut self.store {
             Store::Val(items) => {

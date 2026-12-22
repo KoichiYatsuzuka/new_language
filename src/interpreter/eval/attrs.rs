@@ -222,156 +222,8 @@ impl Interpreter {
         // タスクへ送った、スレッドに縛られる値の複製（7-19。`mng.results` が空のリストを黙って返していた）
         crate::interpreter::async_mgr::ensure_attached(&obj)?;
         match &obj {
-            Value::Instance(inst_rc) => {
-                let inst = inst_rc.borrow();
-                let cls = inst.class().clone();
-                // ① クラス側のデータディスクリプタ（property など）はフィールドより先（タスク 1-12）。
-                if let Some(desc) = Self::class_level_value(&cls, attr) {
-                    if Self::descriptor_kind(&desc) == Some(true) {
-                        drop(inst);
-                        return self.descriptor_get(desc, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
-                    }
-                }
-                if let Some(&idx) = cls.field_index.get(attr) {
-                    if let Some(v) = inst.field_value(idx) {
-                        // アクセスキーの決定: trait 由来フィールドは修飾名で検索する（`field_access_key`）。
-                        let access_key = Self::field_access_key(&cls, attr, idx);
-                        // アクセスレベルを確定して IC に焼く（R3）。
-                        let level = {
-                            let acc = cls.field_access.get(access_key)
-                                .or_else(|| cls.method_access.get(access_key))
-                                .cloned()
-                                .unwrap_or(Accessibility::Public);
-                            Self::access_level(&acc)
-                        };
-                        if let Some(c) = cache {
-                            c.fill(cls.desc.ic_key(), idx, level);
-                        }
-                        return Ok(v);
-                    }
-                }
-                // 無修飾の名前で trait 由来のフィールドを探す（基底の無いクラスには無い・上と同じ理由）
-                if !cls.bases.is_empty() {
-                    let suffix = format!("::{attr}");
-                    let mut trait_matches = cls.field_index.iter()
-                        .filter(|(k, _)| k.ends_with(suffix.as_str()));
-                    if let Some((_, &idx)) = trait_matches.next() {
-                        if trait_matches.next().is_some() {
-                            // 2 つの trait が同名のフィールドを持つ（別々のスロット・open_bugs.md #43）。型検査が `AmbiguousTraitField` で
-                            // 止めるが、型の分からないレシーバ（`Any`）からの読みはここに来る
-                            return Err(format!(
-                                "AttributeError: unqualified access to field '{attr}' on '{}' is \
-                                 ambiguous (inherited from multiple traits); \
-                                 use explicit trait access e.g. `obj::TraitName.{attr}`",
-                                cls.name
-                            ));
-                        }
-                        if let Some(v) = inst.field_value(idx) {
-                            return Ok(v);
-                        }
-                    }
-                }
-                if let Some(v) = Self::lookup_class_var(&cls, attr) {
-                    drop(inst);
-                    // ③ 非データディスクリプタ（`__get__` だけ）はフィールドの後（タスク 1-12）。
-                    if Self::descriptor_kind(&v).is_some() {
-                        return self.descriptor_get(v, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
-                    }
-                    return Ok(v);
-                }
-                if let Some(cell) = cls.static_vars.get(attr).cloned() {
-                    drop(inst);
-                    let v = cell.borrow().clone();
-                    if Self::descriptor_kind(&v).is_some() {
-                        return self.descriptor_get(v, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
-                    }
-                    return Ok(v);
-                }
-                if cls.methods.contains_key(attr) {
-                    if cls.static_method_names.contains(attr) {
-                        drop(inst);
-                        return Err(format!(
-                            "AttributeError: static method '{}' is not accessible on an instance of '{}'; use '{}.{}'",
-                            attr, cls.name, cls.name, attr
-                        ));
-                    }
-                    if cls.class_method_names.contains(attr) {
-                        drop(inst);
-                        return Err(format!(
-                            "AttributeError: class method '{}' is not accessible on an instance of '{}'; use '{}.{}'",
-                            attr, cls.name, cls.name, attr
-                        ));
-                    }
-                    // 束縛メソッド（タスク 1-8）。以前は束縛しない関数を返し、呼ぶと
-                    // `missing argument 'self'` / `function takes 1 argument(s), got 0` だった。
-                    // ⚠ アクセス制御は**ここで**見る（呼ぶ時点では見ない・`call_bound_method` の doc）。
-                    let overloads = cls.methods.get(attr).unwrap().clone();
-                    drop(inst);
-                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
-                        obj.clone(),
-                        crate::interpreter::value::BoundTarget::Methods(overloads),
-                    ))));
-                }
-                // `gen` メソッド（タスク 1-10）。呼ぶとジェネレータ（`obj.gen_m(..)` と同じ）。
-                if let Some(gen_fn) = cls.gen_methods.get(attr).cloned() {
-                    drop(inst);
-                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
-                        obj.clone(),
-                        crate::interpreter::value::BoundTarget::Gen(gen_fn),
-                    ))));
-                }
-                Err(format!(
-                    "AttributeError: '{}' object has no attribute '{attr}'",
-                    cls.name
-                ))
-            }
-            Value::Class(cls) => {
-                // `__name__` / `__qualname__` は Python の名前（`type(x).__name__`・python_builtins_plan.md のタスク 2-2）。
-                // ⚠ 表示名（素の名前）を返す。モジュールの修飾名（`zoo.Dog`）は `__module__` 側の情報で、ここでは付けない。
-                if matches!(attr, "__name__" | "__qualname__") {
-                    return Ok(Value::str(cls.name.as_str()));
-                }
-                // クラスから読むディスクリプタは `__get__(None, C)`（property は自分自身を返す・タスク 1-12）。
-                if let Some(v) = Self::lookup_class_var(cls.rc(), attr) {
-                    if Self::descriptor_kind(&v).is_some() {
-                        return self.descriptor_get(v, Value::None, obj.clone());
-                    }
-                    return Ok(v);
-                }
-                if let Some(cell) = cls.static_vars.get(attr) {
-                    let v = cell.borrow().clone();
-                    if Self::descriptor_kind(&v).is_some() {
-                        return self.descriptor_get(v, Value::None, obj.clone());
-                    }
-                    return Ok(v);
-                }
-                // C# のスタブのクラスのメソッド（`bridge.Calculator.Sqrt`）を値として読むと、クラスをレシーバに束縛した関数。
-                // 呼ぶと `bridge.Calculator.Sqrt(..)` と同じ入口（`eval_class_method`）で C# へ届く（open_bugs.md #50 の ①。
-                // 以前はスタブの空の本体の関数になり、`s on bridge.Calculator.Sqrt` の `emit` が黙って何もしなかった）。
-                if cls.methods.contains_key(attr) && crate::interpreter::cs_values::bridge_path_of(cls.rc()).is_some() {
-                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
-                        obj.clone(),
-                        crate::interpreter::value::BoundTarget::Builtin(attr.to_string()),
-                    ))));
-                }
-                if let Some(overloads) = cls.methods.get(attr) {
-                    return Ok(if overloads.len() == 1 {
-                        Value::Function(crate::interpreter::PtRef::new(overloads[0].clone()))
-                    } else {
-                        Value::OverloadedFn(crate::interpreter::PtRef::new(std::rc::Rc::new(crate::interpreter::OverloadSet(overloads.clone()))))
-                    });
-                }
-                // Arrow の `C.name`（クラスの名前）は、同じ名前のメンバーが無いときだけ（タスク 6-1）。
-                // ⚠ 以前はメンバーより先に見ていたので、Python のクラス属性 `name`（`@property def name`・
-                //   `name = "x"`）がクラスから読めなかった（型検査はメンバーの型を付けていた）。
-                if attr == "name" {
-                    return Ok(Value::str(cls.name.as_str()));
-                }
-                Err(format!(
-                    "AttributeError: class '{}' has no attribute '{attr}'",
-                    cls.name
-                ))
-            }
+            Value::Instance(inst_rc) => self.instance_attr(&obj, inst_rc, attr, cache),
+            Value::Class(cls) => self.class_attr(&obj, cls, attr),
             // メタ情報への射影（設計書 §1.5 / タスク 4-0）。
             // ⚠⚠ **射影の一覧はここ 1 箇所**（D12）。増やすときは `meta_projection` を直す。
             Value::Meta(m) => match crate::interpreter::value::Projection::from_name(attr) {
@@ -408,111 +260,15 @@ impl Interpreter {
                 "step" => Ok(s.step.clone().unwrap_or(Value::None)),
                 _ => Err(format!("AttributeError: 'slice' has no attribute '{attr}'")),
             },
-            Value::Signal(sig_rc) => {
-                // Signal[T] には read-only プロパティのみ。メソッドは eval_method_call が処理する。
-                match attr {
-                    "handler_count" => Ok(Value::Int(sig_rc.borrow().handlers.len() as i64)),
-                    "external_id" => {
-                        // 初回アクセス時に発番して external_handler_registry に登録する。
-                        // 以後は同じ ID を返す（外部スレッドは ar_event_fire(id, ...) で発火できる）。
-                        let existing = sig_rc.borrow().external_id;
-                        if let Some(id) = existing {
-                            return Ok(Value::Int(id as i64));
-                        }
-                        let id = self.events.next_external_id;
-                        self.events.next_external_id += 1;
-                        sig_rc.borrow_mut().external_id = Some(id);
-                        self.events.external_handlers.insert(id, sig_rc.clone());
-                        Ok(Value::Int(id as i64))
-                    }
-                    _ => Err(format!(
-                        "AttributeError: 'Signal' object has no attribute '{attr}'"
-                    )),
-                }
-            }
+            Value::Signal(sig_rc) => self.signal_attr(sig_rc, attr),
             Value::EventLoop(_) => {
                 // EventLoop のメソッドは eval_method_call が処理する。属性アクセスのみここ。
                 Err(format!(
                     "AttributeError: 'EventLoop' object has no attribute '{attr}' (use EventLoop.run() / EventLoop.post())"
                 ))
             }
-            Value::AsyncManager(mgr_rc) => {
-                let mgr = mgr_rc.borrow();
-                match attr {
-                    "num_thread" => Ok(Value::UInt(mgr.num_thread as u64)),
-                    "raise_immediately" => Ok(Value::Bool(mgr.raise_immediately)),
-                    "thread_status" => {
-                        let running: Vec<Value> = mgr
-                            .progress
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, s)| **s == crate::interpreter::async_mgr::AsyncStatus::Running)
-                            .map(|(i, _)| Value::Int(i as i64))
-                            .collect();
-                        Ok(Value::List(crate::interpreter::ListRef::new(running)))
-                    }
-                    "progress_status" => {
-                        let statuses: Vec<Value> = mgr
-                            .progress
-                            .iter()
-                            .map(|s| Value::AsyncStatusVal(s.clone()))
-                            .collect();
-                        Ok(Value::List(crate::interpreter::ListRef::new(statuses)))
-                    }
-                    "results" => Ok(Value::List(crate::interpreter::ListRef::new(mgr.results.clone()))),
-                    "error_list" => {
-                        let errs: Vec<Value> = mgr
-                            .error_list
-                            .iter()
-                            .map(|e| match e {
-                                Some(s) => Value::str(s.as_str()),
-                                None => Value::None,
-                            })
-                            .collect();
-                        Ok(Value::List(crate::interpreter::ListRef::new(errs)))
-                    }
-                    _ => Err(format!(
-                        "AttributeError: 'AsyncManager' has no attribute '{attr}'"
-                    )),
-                }
-            }
-            Value::CsObject(obj_data) => {
-                // 引数を取るインスタンスメソッド（`acc.Accumulate`）を値として読むと、オブジェクトをレシーバに束縛した関数
-                // （呼ぶと `acc.Accumulate(..)` と同じ入口・open_bugs.md #50 の ①。以前は下のプロパティの読みとして引数なしで
-                // 呼んでいた）。⚠ 引数を取らないメンバーはプロパティの getter とスタブで見分けられないので、読むと呼ぶ（従来どおり）。
-                let takes_args = obj_data.class.methods.get(attr).is_some_and(|ov| {
-                    ov.iter().all(|f| f.params.iter().any(|p| p.name != "self"))
-                });
-                if takes_args {
-                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
-                        obj.clone(),
-                        crate::interpreter::value::BoundTarget::Builtin(attr.to_string()),
-                    ))));
-                }
-                // C# property getter: dispatch as zero-arg instance method.
-                let class_name = obj_data.class_name.clone();
-                let handle = obj_data.handle;
-                let bp = obj_data.bridge_path.clone();
-                let is_proc = obj_data.is_proc;
-                let class = obj_data.class.clone();
-                let (param_types, ret_type) = crate::interpreter::cs_values::method_types(&class, attr);
-                if is_proc {
-                    crate::interpreter::cs_proc_runtime::call_instance(
-                        &bp, &class_name, handle, attr, &[],
-                        ret_type.as_deref(),
-                    ).map_err(|e| crate::interpreter::cs_values::tag_error(
-                        &format!("CsProc: property '{attr}' on '{class_name}'"), e))
-                } else {
-                    match crate::interpreter::cs_dll_runtime::get_bridge(&bp) {
-                        Some(bridge) => crate::interpreter::cs_dll_runtime::call_instance(
-                            &bridge, &class_name, handle, attr, &[],
-                            &param_types, ret_type.as_deref(),
-                        ).map_err(|e| crate::interpreter::cs_values::tag_error(
-                            &format!("CsDll: property '{attr}' on '{class_name}'"), e)),
-                        None => Err(format!("CsDll: bridge DLL not loaded for '{class_name}'")),
-                    }
-                }
-            }
+            Value::AsyncManager(mgr_rc) => async_manager_attr(&mgr_rc.borrow(), attr),
+            Value::CsObject(obj_data) => cs_object_attr(&obj, obj_data, attr),
             // ファイルの属性（python_builtins_plan.md のタスク 5-4）。`mode` は Python の形で開いたときのモードの文字列
             // （Arrow の形には無い）。メソッドを値として読む形（`f.readline`）は下のアームが束縛メソッドにする。
             Value::FileObject(fd) if matches!(attr, "closed" | "name" | "mode") => {
@@ -547,6 +303,191 @@ impl Interpreter {
                 }
                 Err(format!("AttributeError: '{kind}' object has no attribute '{attr}'"))
             }
+        }
+    }
+
+    /// インスタンスの属性（[`Self::get_attr_val`] のアーム・`obj` は `inst_rc` の値）。
+    #[inline]
+    fn instance_attr(
+        &mut self,
+        obj: &Value,
+        inst_rc: &crate::interpreter::InstRef,
+        attr: &str,
+        cache: Option<&crate::ast::AttrCache>,
+    ) -> Result<Value, String> {
+        let inst = inst_rc.borrow();
+        let cls = inst.class().clone();
+        // ① クラス側のデータディスクリプタ（property など）はフィールドより先（タスク 1-12）。
+        if let Some(desc) = Self::class_level_value(&cls, attr) {
+            if Self::descriptor_kind(&desc) == Some(true) {
+                drop(inst);
+                return self.descriptor_get(desc, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
+            }
+        }
+        if let Some(&idx) = cls.field_index.get(attr) {
+            if let Some(v) = inst.field_value(idx) {
+                // アクセスキーの決定: trait 由来フィールドは修飾名で検索する（`field_access_key`）。
+                let access_key = Self::field_access_key(&cls, attr, idx);
+                // アクセスレベルを確定して IC に焼く（R3）。
+                let level = {
+                    let acc = cls.field_access.get(access_key)
+                        .or_else(|| cls.method_access.get(access_key))
+                        .cloned()
+                        .unwrap_or(Accessibility::Public);
+                    Self::access_level(&acc)
+                };
+                if let Some(c) = cache {
+                    c.fill(cls.desc.ic_key(), idx, level);
+                }
+                return Ok(v);
+            }
+        }
+        // 無修飾の名前で trait 由来のフィールドを探す（基底の無いクラスには無い・上と同じ理由）
+        if !cls.bases.is_empty() {
+            let suffix = format!("::{attr}");
+            let mut trait_matches = cls.field_index.iter()
+                .filter(|(k, _)| k.ends_with(suffix.as_str()));
+            if let Some((_, &idx)) = trait_matches.next() {
+                if trait_matches.next().is_some() {
+                    // 2 つの trait が同名のフィールドを持つ（別々のスロット・open_bugs.md #43）。型検査が `AmbiguousTraitField` で
+                    // 止めるが、型の分からないレシーバ（`Any`）からの読みはここに来る
+                    return Err(format!(
+                        "AttributeError: unqualified access to field '{attr}' on '{}' is \
+                         ambiguous (inherited from multiple traits); \
+                         use explicit trait access e.g. `obj::TraitName.{attr}`",
+                        cls.name
+                    ));
+                }
+                if let Some(v) = inst.field_value(idx) {
+                    return Ok(v);
+                }
+            }
+        }
+        if let Some(v) = Self::lookup_class_var(&cls, attr) {
+            drop(inst);
+            // ③ 非データディスクリプタ（`__get__` だけ）はフィールドの後（タスク 1-12）。
+            if Self::descriptor_kind(&v).is_some() {
+                return self.descriptor_get(v, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
+            }
+            return Ok(v);
+        }
+        if let Some(cell) = cls.static_vars.get(attr).cloned() {
+            drop(inst);
+            let v = cell.borrow().clone();
+            if Self::descriptor_kind(&v).is_some() {
+                return self.descriptor_get(v, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
+            }
+            return Ok(v);
+        }
+        if cls.methods.contains_key(attr) {
+            if cls.static_method_names.contains(attr) {
+                drop(inst);
+                return Err(format!(
+                    "AttributeError: static method '{}' is not accessible on an instance of '{}'; use '{}.{}'",
+                    attr, cls.name, cls.name, attr
+                ));
+            }
+            if cls.class_method_names.contains(attr) {
+                drop(inst);
+                return Err(format!(
+                    "AttributeError: class method '{}' is not accessible on an instance of '{}'; use '{}.{}'",
+                    attr, cls.name, cls.name, attr
+                ));
+            }
+            // 束縛メソッド（タスク 1-8）。以前は束縛しない関数を返し、呼ぶと
+            // `missing argument 'self'` / `function takes 1 argument(s), got 0` だった。
+            // ⚠ アクセス制御は**ここで**見る（呼ぶ時点では見ない・`call_bound_method` の doc）。
+            let overloads = cls.methods.get(attr).unwrap().clone();
+            drop(inst);
+            return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
+                obj.clone(),
+                crate::interpreter::value::BoundTarget::Methods(overloads),
+            ))));
+        }
+        // `gen` メソッド（タスク 1-10）。呼ぶとジェネレータ（`obj.gen_m(..)` と同じ）。
+        if let Some(gen_fn) = cls.gen_methods.get(attr).cloned() {
+            drop(inst);
+            return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
+                obj.clone(),
+                crate::interpreter::value::BoundTarget::Gen(gen_fn),
+            ))));
+        }
+        Err(format!(
+            "AttributeError: '{}' object has no attribute '{attr}'",
+            cls.name
+        ))
+    }
+
+    /// クラスから読む属性（[`Self::get_attr_val`] のアーム・`obj` は `cls` の値）。
+    fn class_attr(&mut self, obj: &Value, cls: &crate::interpreter::PtRef<crate::interpreter::ClassValue>, attr: &str) -> Result<Value, String> {
+        // `__name__` / `__qualname__` は Python の名前（`type(x).__name__`・python_builtins_plan.md のタスク 2-2）。
+        // ⚠ 表示名（素の名前）を返す。モジュールの修飾名（`zoo.Dog`）は `__module__` 側の情報で、ここでは付けない。
+        if matches!(attr, "__name__" | "__qualname__") {
+            return Ok(Value::str(cls.name.as_str()));
+        }
+        // クラスから読むディスクリプタは `__get__(None, C)`（property は自分自身を返す・タスク 1-12）。
+        if let Some(v) = Self::lookup_class_var(cls.rc(), attr) {
+            if Self::descriptor_kind(&v).is_some() {
+                return self.descriptor_get(v, Value::None, obj.clone());
+            }
+            return Ok(v);
+        }
+        if let Some(cell) = cls.static_vars.get(attr) {
+            let v = cell.borrow().clone();
+            if Self::descriptor_kind(&v).is_some() {
+                return self.descriptor_get(v, Value::None, obj.clone());
+            }
+            return Ok(v);
+        }
+        // C# のスタブのクラスのメソッド（`bridge.Calculator.Sqrt`）を値として読むと、クラスをレシーバに束縛した関数。
+        // 呼ぶと `bridge.Calculator.Sqrt(..)` と同じ入口（`eval_class_method`）で C# へ届く（open_bugs.md #50 の ①。
+        // 以前はスタブの空の本体の関数になり、`s on bridge.Calculator.Sqrt` の `emit` が黙って何もしなかった）。
+        if cls.methods.contains_key(attr) && crate::interpreter::cs_values::bridge_path_of(cls.rc()).is_some() {
+            return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
+                obj.clone(),
+                crate::interpreter::value::BoundTarget::Builtin(attr.to_string()),
+            ))));
+        }
+        if let Some(overloads) = cls.methods.get(attr) {
+            return Ok(if overloads.len() == 1 {
+                Value::Function(crate::interpreter::PtRef::new(overloads[0].clone()))
+            } else {
+                Value::OverloadedFn(crate::interpreter::PtRef::new(std::rc::Rc::new(crate::interpreter::OverloadSet(overloads.clone()))))
+            });
+        }
+        // Arrow の `C.name`（クラスの名前）は、同じ名前のメンバーが無いときだけ（タスク 6-1）。
+        // ⚠ 以前はメンバーより先に見ていたので、Python のクラス属性 `name`（`@property def name`・
+        //   `name = "x"`）がクラスから読めなかった（型検査はメンバーの型を付けていた）。
+        if attr == "name" {
+            return Ok(Value::str(cls.name.as_str()));
+        }
+        Err(format!(
+            "AttributeError: class '{}' has no attribute '{attr}'",
+            cls.name
+        ))
+    }
+
+    /// `Signal` の属性。
+    fn signal_attr(&mut self, sig_rc: &crate::interpreter::value::SignalRef, attr: &str) -> Result<Value, String> {
+        // Signal[T] には read-only プロパティのみ。メソッドは eval_method_call が処理する。
+        match attr {
+            "handler_count" => Ok(Value::Int(sig_rc.borrow().handlers.len() as i64)),
+            "external_id" => {
+                // 初回アクセス時に発番して external_handler_registry に登録する。
+                // 以後は同じ ID を返す（外部スレッドは ar_event_fire(id, ...) で発火できる）。
+                let existing = sig_rc.borrow().external_id;
+                if let Some(id) = existing {
+                    return Ok(Value::Int(id as i64));
+                }
+                let id = self.events.next_external_id;
+                self.events.next_external_id += 1;
+                sig_rc.borrow_mut().external_id = Some(id);
+                self.events.external_handlers.insert(id, sig_rc.clone());
+                Ok(Value::Int(id as i64))
+            }
+            _ => Err(format!(
+                "AttributeError: 'Signal' object has no attribute '{attr}'"
+            )),
         }
     }
 
@@ -965,4 +906,84 @@ impl Interpreter {
         }
     }
 
+}
+
+/// `AsyncManager` の属性。
+fn async_manager_attr(mgr: &crate::interpreter::async_mgr::AsyncManagerData, attr: &str) -> Result<Value, String> {
+    match attr {
+        "num_thread" => Ok(Value::UInt(mgr.num_thread as u64)),
+        "raise_immediately" => Ok(Value::Bool(mgr.raise_immediately)),
+        "thread_status" => {
+            let running: Vec<Value> = mgr
+                .progress
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| **s == crate::interpreter::async_mgr::AsyncStatus::Running)
+                .map(|(i, _)| Value::Int(i as i64))
+                .collect();
+            Ok(Value::List(crate::interpreter::ListRef::new(running)))
+        }
+        "progress_status" => {
+            let statuses: Vec<Value> = mgr
+                .progress
+                .iter()
+                .map(|s| Value::AsyncStatusVal(s.clone()))
+                .collect();
+            Ok(Value::List(crate::interpreter::ListRef::new(statuses)))
+        }
+        "results" => Ok(Value::List(crate::interpreter::ListRef::new(mgr.results.clone()))),
+        "error_list" => {
+            let errs: Vec<Value> = mgr
+                .error_list
+                .iter()
+                .map(|e| match e {
+                    Some(s) => Value::str(s.as_str()),
+                    None => Value::None,
+                })
+                .collect();
+            Ok(Value::List(crate::interpreter::ListRef::new(errs)))
+        }
+        _ => Err(format!(
+            "AttributeError: 'AsyncManager' has no attribute '{attr}'"
+        )),
+    }
+}
+
+/// C# のオブジェクトの属性（`obj` は `obj_data` の値）。
+fn cs_object_attr(obj: &Value, obj_data: &crate::interpreter::value::CsObjectData, attr: &str) -> Result<Value, String> {
+    // 引数を取るインスタンスメソッド（`acc.Accumulate`）を値として読むと、オブジェクトをレシーバに束縛した関数
+    // （呼ぶと `acc.Accumulate(..)` と同じ入口・open_bugs.md #50 の ①。以前は下のプロパティの読みとして引数なしで
+    // 呼んでいた）。⚠ 引数を取らないメンバーはプロパティの getter とスタブで見分けられないので、読むと呼ぶ（従来どおり）。
+    let takes_args = obj_data.class.methods.get(attr).is_some_and(|ov| {
+        ov.iter().all(|f| f.params.iter().any(|p| p.name != "self"))
+    });
+    if takes_args {
+        return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
+            obj.clone(),
+            crate::interpreter::value::BoundTarget::Builtin(attr.to_string()),
+        ))));
+    }
+    // C# property getter: dispatch as zero-arg instance method.
+    let class_name = obj_data.class_name.clone();
+    let handle = obj_data.handle;
+    let bp = obj_data.bridge_path.clone();
+    let is_proc = obj_data.is_proc;
+    let class = obj_data.class.clone();
+    let (param_types, ret_type) = crate::interpreter::cs_values::method_types(&class, attr);
+    if is_proc {
+        crate::interpreter::cs_proc_runtime::call_instance(
+            &bp, &class_name, handle, attr, &[],
+            ret_type.as_deref(),
+        ).map_err(|e| crate::interpreter::cs_values::tag_error(
+            &format!("CsProc: property '{attr}' on '{class_name}'"), e))
+    } else {
+        match crate::interpreter::cs_dll_runtime::get_bridge(&bp) {
+            Some(bridge) => crate::interpreter::cs_dll_runtime::call_instance(
+                &bridge, &class_name, handle, attr, &[],
+                &param_types, ret_type.as_deref(),
+            ).map_err(|e| crate::interpreter::cs_values::tag_error(
+                &format!("CsDll: property '{attr}' on '{class_name}'"), e)),
+            None => Err(format!("CsDll: bridge DLL not loaded for '{class_name}'")),
+        }
+    }
 }

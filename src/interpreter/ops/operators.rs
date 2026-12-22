@@ -2,6 +2,7 @@
 
 use {
     std::rc::Rc,
+    super::scalar_binop::scalar_binop,
     crate::ast::{BinOp, UnaryOp},
     crate::interpreter::str_methods::{percent_format, PercentText},
     crate::interpreter::{Interpreter, Value},
@@ -43,15 +44,6 @@ pub(crate) const OPERATOR_METHODS: [&str; 30] = [
     "__rxor__", "__lshift__", "__rlshift__", "__rshift__", "__rrshift__", "__eq__", "__ne__", "__lt__", "__gt__",
     "__le__", "__ge__",
 ];
-
-/// `set` / `frozenset` の要素（どちらでもなければ `None`）。集合の演算子・比較・メソッドの引数が使う（タスク 3-1）。
-pub(crate) fn set_like_items(v: &Value) -> Option<Vec<Value>> {
-    match v {
-        Value::Set(s) => Some(s.borrow().to_vec()),
-        Value::FrozenSet(s) => Some(s.to_vec()),
-        _ => None,
-    }
-}
 
 impl Interpreter {
     /// 単項演算子を適用した結果の値を返す。
@@ -211,7 +203,7 @@ impl Interpreter {
     }
 
     /// `str % 値` の値の配列（組なら要素、ほかは値 1 つ）。
-    fn percent_args(rv: &Value) -> Vec<Value> {
+    pub(super) fn percent_args(rv: &Value) -> Vec<Value> {
         match rv {
             Value::Tuple(t) => t.all_values().to_vec(),
             other => vec![other.clone()],
@@ -220,7 +212,7 @@ impl Interpreter {
 
     /// `%` の右辺が写像か（CPython の `PyMapping_Check`: `__getitem__` を持つ。tuple と str は除く）。写像なら余った引数を
     /// エラーにしない（CPython の `"x" % [1]` は `'x'`・`percent_format` の `mapping`）。
-    fn percent_rhs_is_mapping(rv: &Value) -> bool {
+    pub(super) fn percent_rhs_is_mapping(rv: &Value) -> bool {
         match rv {
             Value::List(_) | Value::FrozenList { .. } | Value::Dict(_) | Value::Bytes(_) => true,
             Value::Instance(inst) => inst.borrow().class().methods.contains_key("__getitem__"),
@@ -465,9 +457,8 @@ impl Interpreter {
     ///
     /// サポートする演算カテゴリ:
     /// - 算術: `+`, `-`, `*`, `/`, `//`, `%`, `**`（int/float 混在時は昇格）
-    /// - 文字列連結: `+`（str + str）
-    /// - 比較: `==`, `!=`, `<`, `>`, `<=`, `>=`
-    /// - ビット演算: `&`, `|`, `^`, `<<`, `>>`（int のみ）
+    /// - 比較: `==`, `!=`, `<`, `>`, `<=`, `>=` と包含 `in` / `not in`（`contains_value`）
+    /// - 数・文字列・bytes どうし（`scalar_binop`）と、list・tuple・集合の連結・繰り返し・集合演算（`container_binop`）
     ///
     /// - `op`: 適用する二項演算子
     /// - `lv`: 左オペランドの値（評価済み）
@@ -495,469 +486,30 @@ impl Interpreter {
         if let Value::PyObject(h) = &rv {
             return crate::interpreter::py_interop::py_rbinop(h, op, &lv);
         }
-        match (op, &lv, &rv) {
-            // セット演算（算術演算より先にチェック）。`set` と `frozenset` はどう組んでもよく、結果は**左の種類**
-            // （`frozenset | set` は frozenset・CPython と同じ・タスク 3-1）。
-            (BinOp::BitOr | BinOp::BitAnd | BinOp::Sub | BinOp::BitXor, l, r)
-                if set_like_items(l).is_some() && set_like_items(r).is_some() =>
-            {
-                let a = set_like_items(l).expect("guarded");
-                let b = set_like_items(r).expect("guarded");
-                let result = match op {
-                    BinOp::BitOr => {
-                        let mut out = a;
-                        for v in b {
-                            if !self.contains_eq(&out, &v)? {
-                                out.push(v);
-                            }
-                        }
-                        out
-                    }
-                    BinOp::BitAnd => self.filter_by_membership(&a, &b, true)?,
-                    BinOp::Sub => self.filter_by_membership(&a, &b, false)?,
-                    _ => {
-                        let mut out = self.filter_by_membership(&a, &b, false)?;
-                        for v in &b {
-                            if !self.contains_eq(&a, v)? {
-                                out.push(v.clone());
-                            }
-                        }
-                        out
-                    }
-                };
-                Ok(if matches!(l, Value::FrozenSet(_)) {
-                    Value::FrozenSet(crate::interpreter::ShRc::new(result.into()))
-                } else {
-                    Value::Set(crate::interpreter::SetRef::new(result.into()))
-                })
-            }
-            // 集合の大小比較は包含関係（`a <= b` は部分集合・`a < b` は真部分集合・CPython と同じ・タスク 3-1）。
-            (BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq, l, r)
-                if set_like_items(l).is_some() && set_like_items(r).is_some() =>
-            {
-                let a = set_like_items(l).expect("guarded");
-                let b = set_like_items(r).expect("guarded");
-                Ok(Value::Bool(match op {
-                    BinOp::LtEq => self.all_contained(&a, &b)?,
-                    BinOp::Lt => a.len() < b.len() && self.all_contained(&a, &b)?,
-                    BinOp::GtEq => self.all_contained(&b, &a)?,
-                    _ => a.len() > b.len() && self.all_contained(&b, &a)?,
-                }))
-            }
-            // 包含検査 `in` / `not in`
-            (BinOp::In, item, Value::List(lst)) => {
-                Ok(Value::Bool(self.contains_eq_iter(lst.borrow().iter(), item)?))
-            }
-            (BinOp::In, item, Value::FrozenList { state, layout }) => {
-                let st = state.borrow();
-                let items: Vec<Value> =
-                    (0..st.len).map(|i| layout.reconstruct_item(&st.data, i)).collect();
-                Ok(Value::Bool(self.contains_eq(&items, item)?))
-            }
-            (BinOp::In, item, Value::Set(s)) => {
-                Ok(Value::Bool(self.set_contains(&s.borrow(), item)?))
-            }
-            (BinOp::In, item, Value::FrozenSet(s)) => Ok(Value::Bool(self.set_contains(s, item)?)),
-            (BinOp::In, Value::Str(sub), Value::Str(s)) => {
-                Ok(Value::Bool(s.contains(&**sub)))
-            }
-            // バイト列（3-1・Python と同じ）: 部分列か、0〜255 の整数がバイトとして含まれるか
-            (BinOp::In, Value::Bytes(sub), Value::Bytes(s)) => Ok(Value::Bool(bytes_contains(s, sub))),
-            (BinOp::In, Value::Int(n), Value::Bytes(s)) => Ok(Value::Bool(s.contains(&byte_of(*n)?))),
-            // ⚠ キーにできない値の包含検査は `false` ではなく**エラー**（B1-a）。
-            // ⚠ `apply_binop` は `&self` なので `__hash__` / `__eq__` を回せない。
-            //    ⇒ 純粋な経路で引く。ディスパッチが要る形は `apply_binop_dyn` が先に処理する。
-            (BinOp::In, item, Value::Dict(d)) => {
-                Ok(Value::Bool(Self::dict_get_pure(&d.borrow(), item)?.is_some()))
-            }
-            (BinOp::In, item, Value::Tuple(t)) => {
-                Ok(Value::Bool(self.contains_eq(t.all_values(), item)?))
-            }
-            (BinOp::NotIn, item, Value::List(lst)) => {
-                Ok(Value::Bool(!self.contains_eq_iter(lst.borrow().iter(), item)?))
-            }
-            (BinOp::NotIn, item, Value::FrozenList { state, layout }) => {
-                let st = state.borrow();
-                let items: Vec<Value> =
-                    (0..st.len).map(|i| layout.reconstruct_item(&st.data, i)).collect();
-                Ok(Value::Bool(!self.contains_eq(&items, item)?))
-            }
-            (BinOp::NotIn, item, Value::Set(s)) => {
-                Ok(Value::Bool(!self.set_contains(&s.borrow(), item)?))
-            }
-            (BinOp::NotIn, item, Value::FrozenSet(s)) => Ok(Value::Bool(!self.set_contains(s, item)?)),
-            (BinOp::NotIn, Value::Str(sub), Value::Str(s)) => {
-                Ok(Value::Bool(!s.contains(&**sub)))
-            }
-            (BinOp::NotIn, Value::Bytes(sub), Value::Bytes(s)) => Ok(Value::Bool(!bytes_contains(s, sub))),
-            (BinOp::NotIn, Value::Int(n), Value::Bytes(s)) => Ok(Value::Bool(!s.contains(&byte_of(*n)?))),
-            (BinOp::NotIn, item, Value::Dict(d)) => {
-                Ok(Value::Bool(Self::dict_get_pure(&d.borrow(), item)?.is_none()))
-            }
-            (BinOp::NotIn, item, Value::Tuple(t)) => {
-                Ok(Value::Bool(!self.contains_eq(t.all_values(), item)?))
-            }
-            // bytes の包含（タスク 3-1）: 0〜255 の int か、部分列の bytes。文言は CPython と同じ。
-            (BinOp::In | BinOp::NotIn, item, Value::Bytes(hay)) => {
-                let found = match item {
-                    Value::Int(n) => {
-                        if !(0..=255).contains(n) {
-                            return Err("ValueError: byte must be in range(0, 256)".to_string());
-                        }
-                        hay.contains(&(*n as u8))
-                    }
-                    Value::Bytes(needle) => {
-                        needle.is_empty() || hay.windows(needle.len()).any(|w| w == &needle[..])
-                    }
-                    other => {
-                        return Err(format!(
-                            "TypeError: a bytes-like object is required, not '{}'",
-                            self.type_name(other)
-                        ))
-                    }
-                };
-                Ok(Value::Bool(found == matches!(op, BinOp::In)))
-            }
-            (BinOp::In, _, rv) => Err(format!(
-                "TypeError: argument of type '{}' is not iterable",
-                self.type_name(rv)
-            )),
-            (BinOp::NotIn, _, rv) => Err(format!(
-                "TypeError: argument of type '{}' is not iterable",
-                self.type_name(rv)
-            )),
-            // 算術演算
-            // int の加減乗冪とシフトは 64 bit に入らなければ `OverflowError`（open_bugs.md の #22・以前は折り返した）
-            (BinOp::Add, Value::Int(a), Value::Int(b)) => a.checked_add(*b).map(Value::Int).ok_or_else(|| super::int_overflow(0)),
-            (BinOp::Add, Value::Float(a), Value::Float(b)) => Ok(Value::Float(*a + *b)),
-            (BinOp::Add, Value::Int(a), Value::Float(b)) => Ok(Value::Float(*a as f64 + *b)),
-            (BinOp::Add, Value::Float(a), Value::Int(b)) => Ok(Value::Float(*a + *b as f64)),
-            (BinOp::Add, Value::Str(a), Value::Str(b)) => Ok(Value::Str(super::text::concat2(a, b))),
-            // ── bytes（タスク 3-1）: 連結・繰り返し・包含・大小（辞書順）。文言は CPython と同じ ──
-            (BinOp::Add, Value::Bytes(a), Value::Bytes(b)) => Ok(Value::Bytes([&a[..], &b[..]].concat().into())),
-            (BinOp::Add, Value::Bytes(_), other) => {
-                Err(format!("TypeError: can't concat {} to bytes", self.type_name(other)))
-            }
-            (BinOp::Mul, Value::Bytes(b), Value::Int(n)) | (BinOp::Mul, Value::Int(n), Value::Bytes(b)) => {
-                Ok(Value::Bytes(b.repeat((*n).max(0) as usize).into()))
-            }
-            (BinOp::Lt, Value::Bytes(a), Value::Bytes(b)) => Ok(Value::Bool(a < b)),
-            (BinOp::Gt, Value::Bytes(a), Value::Bytes(b)) => Ok(Value::Bool(a > b)),
-            (BinOp::LtEq, Value::Bytes(a), Value::Bytes(b)) => Ok(Value::Bool(a <= b)),
-            (BinOp::GtEq, Value::Bytes(a), Value::Bytes(b)) => Ok(Value::Bool(a >= b)),
-            // `Code + Code` — 行の連結（設計書 §1.2 / タスク 2-10）。
-            // ⚠ 新しい `Code` を作る（左辺を壊さない）。`str` / `list` の連結と同じ。
-            (BinOp::Add, Value::Code(a), Value::Code(b)) => {
-                Ok(Value::Code(crate::interpreter::value::ShRc::new(crate::meta_expand::code_concat(a, b))))
-            }
-            // str * int / int * str → repeat
-            (BinOp::Mul, Value::Str(s), Value::Int(n)) => {
-                Ok(Value::str(s.repeat((*n).max(0) as usize)))
-            }
-            (BinOp::Mul, Value::Int(n), Value::Str(s)) => {
-                Ok(Value::str(s.repeat((*n).max(0) as usize)))
-            }
-            // ── list / tuple の連結・繰り返し（B5）────────────────────────────
-            //
-            // ⚠⚠ **必ず新しいコレクションを作る**（左辺を破壊しない）。
-            //    `xs += ys` は複合代入で `xs = xs + ys` に落ちるので、破壊的に実装すると
-            //    `xs` を共有している別名にまで波及する。
-            // ⚠ 要素は `clone`（`Rc` の共有）で運ぶ。`str` の連結と同じで、
-            //    連結そのものは要素を複製しない。
-            // ⚠ 結果の配列の種類は左辺と同じ（同じ静的な型どうしの連結・D-16）
-            (BinOp::Add, Value::List(a), Value::List(b)) => {
-                let mut out = a.borrow().clone();
-                out.extend(b.borrow().iter_values());
-                Ok(Value::List(crate::interpreter::ListRef::from_data(out)))
-            }
-            (BinOp::Add, Value::Tuple(a), Value::Tuple(b)) => {
-                let mut vals = a.all_values().to_vec();
-                vals.extend(b.all_values().iter().cloned());
-                Ok(self.vm_build_tuple(vals))
-            }
-            // ⚠ 繰り返し回数の**負数・0 は空**（`str` の `.max(0)` と同じ・Python も同じ）。
-            (BinOp::Mul, Value::List(l), Value::Int(n))
-            | (BinOp::Mul, Value::Int(n), Value::List(l)) => {
-                let src = l.borrow();
-                let times = (*n).max(0) as usize;
-                // ⚠ 結果の配列の種類は元と同じ（D-16）
-                let mut out = src.empty_like(src.len() * times);
-                for _ in 0..times {
-                    out.extend(src.iter_values());
-                }
-                Ok(Value::List(crate::interpreter::ListRef::from_data(out)))
-            }
-            (BinOp::Mul, Value::Tuple(t), Value::Int(n))
-            | (BinOp::Mul, Value::Int(n), Value::Tuple(t)) => {
-                let src = t.all_values();
-                let times = (*n).max(0) as usize;
-                let mut vals: Vec<Value> = Vec::with_capacity(src.len() * times);
-                for _ in 0..times {
-                    vals.extend(src.iter().cloned());
-                }
-                Ok(self.vm_build_tuple(vals))
-            }
-
-            // str % args → printf-style format
-            // ⚠ インタプリタを回せない経路（ネイティブのコールバック）用。`__str__` / `__repr__` は呼ばない
-            //   （既定の表示・repr）。普通の実行は `apply_binop_dyn` が先に受ける（呼ぶ・known_bugs.md の #4）。
-            (BinOp::Mod, Value::Str(fmt), rv) => {
-                let mut text_of = |v: &Value, how: PercentText| {
-                    Ok(match how {
-                        PercentText::Str => self.display(v),
-                        PercentText::Repr => self.display_repr(v),
-                    })
-                };
-                let mapping = Self::percent_rhs_is_mapping(rv);
-                let result = percent_format(fmt, &Self::percent_args(rv), mapping, &mut text_of)?;
-                Ok(Value::str(result))
-            }
-            (BinOp::Sub, Value::Int(a), Value::Int(b)) => a.checked_sub(*b).map(Value::Int).ok_or_else(|| super::int_overflow(1)),
-            (BinOp::Sub, Value::Float(a), Value::Float(b)) => Ok(Value::Float(*a - *b)),
-            (BinOp::Sub, Value::Int(a), Value::Float(b)) => Ok(Value::Float(*a as f64 - *b)),
-            (BinOp::Sub, Value::Float(a), Value::Int(b)) => Ok(Value::Float(*a - *b as f64)),
-            (BinOp::Mul, Value::Int(a), Value::Int(b)) => a.checked_mul(*b).map(Value::Int).ok_or_else(|| super::int_overflow(2)),
-            (BinOp::Mul, Value::Float(a), Value::Float(b)) => Ok(Value::Float(*a * *b)),
-            (BinOp::Mul, Value::Int(a), Value::Float(b)) => Ok(Value::Float(*a as f64 * *b)),
-            (BinOp::Mul, Value::Float(a), Value::Int(b)) => Ok(Value::Float(*a * *b as f64)),
-            (BinOp::Div, Value::Int(a), Value::Int(b)) => {
-                if *b == 0 {
-                    return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[0]));
-                }
-                Ok(Value::Float(*a as f64 / *b as f64))
-            }
-            (BinOp::Div, Value::Float(a), Value::Float(b)) => Ok(Value::Float(*a / *b)),
-            (BinOp::Div, Value::Int(a), Value::Float(b)) => Ok(Value::Float(*a as f64 / *b)),
-            (BinOp::Div, Value::Float(a), Value::Int(b)) => Ok(Value::Float(*a / *b as f64)),
-            (BinOp::FloorDiv, Value::Int(a), Value::Int(b)) => {
-                if *b == 0 {
-                    return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[1]));
-                }
-                super::py_floor_div(*a, *b).map(Value::Int).ok_or_else(|| super::int_overflow(5))
-            }
-            (BinOp::Mod, Value::Int(a), Value::Int(b)) => {
-                if *b == 0 {
-                    return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[2]));
-                }
-                Ok(Value::Int(super::py_mod(*a, *b)))
-            }
-            // float の `//` / `%`（int との混在は float へ寄せる・CPython の `CONVERT_TO_DOUBLE`）。
-            // 計算は `ops::py_float_div_mod`（CPython の `_float_div_mod`）。文言も CPython 3.12 に合わせる。
-            (BinOp::FloorDiv | BinOp::Mod, Value::Float(_) | Value::Int(_), Value::Float(_) | Value::Int(_))
-                if matches!(lv, Value::Float(_)) || matches!(rv, Value::Float(_)) =>
-            {
-                let as_f = |v: &Value| match v {
-                    Value::Float(f) => *f,
-                    Value::Int(i) => *i as f64,
-                    _ => unreachable!("guarded by the pattern"),
-                };
-                let (a, b) = (as_f(&lv), as_f(&rv));
-                if b == 0.0 {
-                    let kind = if matches!(op, BinOp::FloorDiv) { 3 } else { 4 };
-                    return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[kind]));
-                }
-                let (q, m) = super::py_float_div_mod(a, b);
-                Ok(Value::Float(if matches!(op, BinOp::FloorDiv) { q } else { m }))
-            }
-            (BinOp::Pow, Value::Int(a), Value::Int(b)) => {
-                if *b >= 0 {
-                    super::int_pow(*a, *b).map(Value::Int).ok_or_else(|| super::int_overflow(3))
-                } else {
-                    Ok(Value::Float((*a as f64).powi(*b as i32)))
-                }
-            }
-            (BinOp::Pow, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a.powf(*b))),
-            (BinOp::Pow, Value::Int(a), Value::Float(b)) => Ok(Value::Float((*a as f64).powf(*b))),
-            (BinOp::Pow, Value::Float(a), Value::Int(b)) => Ok(Value::Float(a.powi(*b as i32))),
-            // 比較演算
+        match op {
+            BinOp::RefEq => return Ok(Value::Bool(self.values_ref_eq(&lv, &rv)?)),
             // ⚠ `==` / `!=` は**数値の昇格ラティスを先に通す**（B2-b）。`values_eq` 自体は
             //    型厳密なので、ここで昇格しないと `1 == 1.0` が False になる。
-            //    昇格は算術・大小比較が既に `(Int, Float)` のアームで行っているのと同じ規則で、
+            //    昇格は算術・大小比較（`scalar_binop`）が int と float の組で行っているのと同じ規則で、
             //    「式としての演算子はキャストする／値の等値は厳密」という二層に分けてある。
-            (BinOp::Eq, _, _) => Ok(Value::Bool(self.values_eq_expr(&lv, &rv)?)),
-            (BinOp::RefEq, _, _) => Ok(Value::Bool(self.values_ref_eq(&lv, &rv)?)),
-            (BinOp::NotEq, _, _) => Ok(Value::Bool(!self.values_eq_expr(&lv, &rv)?)),
-            (BinOp::Lt, Value::Int(a), Value::Int(b)) => Ok(Value::Bool(*a < *b)),
-            (BinOp::Lt, Value::Float(a), Value::Float(b)) => Ok(Value::Bool(*a < *b)),
-            (BinOp::Lt, Value::Int(a), Value::Float(b)) => Ok(Value::Bool((*a as f64) < *b)),
-            (BinOp::Lt, Value::Float(a), Value::Int(b)) => Ok(Value::Bool(*a < (*b as f64))),
-            (BinOp::Gt, Value::Int(a), Value::Int(b)) => Ok(Value::Bool(*a > *b)),
-            (BinOp::Gt, Value::Float(a), Value::Float(b)) => Ok(Value::Bool(*a > *b)),
-            (BinOp::Gt, Value::Int(a), Value::Float(b)) => Ok(Value::Bool((*a as f64) > *b)),
-            (BinOp::Gt, Value::Float(a), Value::Int(b)) => Ok(Value::Bool(*a > (*b as f64))),
-            (BinOp::LtEq, Value::Int(a), Value::Int(b)) => Ok(Value::Bool(*a <= *b)),
-            (BinOp::LtEq, Value::Float(a), Value::Float(b)) => Ok(Value::Bool(*a <= *b)),
-            (BinOp::GtEq, Value::Int(a), Value::Int(b)) => Ok(Value::Bool(*a >= *b)),
-            (BinOp::GtEq, Value::Float(a), Value::Float(b)) => Ok(Value::Bool(*a >= *b)),
-            // ── タスク #18: 静的型検査と実行時の食い違いを解消する ──
-            // 型検査の `ordered_comparable`（[type_check/binop.rs]）は `<` `>` `<=` `>=` の
-            // **すべて**について `(Int,Float)` / `(Float,Int)` / `(Str,Str)` を許可している。
-            // ところが実行時は `<` `>` の混在アームと int/float 同士しか実装しておらず、
-            // `i <= f` や `"a" < "b"` が「検査は通るのに実行時 TypeError」になっていた。
-            // 検査器側の許可リストを仕様とみなし、実行時をそれに合わせる。
-            (BinOp::LtEq, Value::Int(a), Value::Float(b)) => Ok(Value::Bool((*a as f64) <= *b)),
-            (BinOp::LtEq, Value::Float(a), Value::Int(b)) => Ok(Value::Bool(*a <= (*b as f64))),
-            (BinOp::GtEq, Value::Int(a), Value::Float(b)) => Ok(Value::Bool((*a as f64) >= *b)),
-            (BinOp::GtEq, Value::Float(a), Value::Int(b)) => Ok(Value::Bool(*a >= (*b as f64))),
-            // 文字列同士の順序比較（辞書順）。
-            (BinOp::Lt, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a < b)),
-            (BinOp::Gt, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a > b)),
-            (BinOp::LtEq, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a <= b)),
-            (BinOp::GtEq, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a >= b)),
-            // uint 算術・比較。⚠ 型検査は `uint` の被演算子を `int` にする（#1）ので、ここへ来るのはフラグを付けられない形だけ。
-            // 0 未満・64 ビットを超える結果は黙って折り返さず `OverflowError`（open_bugs.md #62）。
-            (BinOp::Add, Value::UInt(a), Value::UInt(b)) => a.checked_add(*b).map(Value::UInt).ok_or_else(|| uint_overflow("+")),
-            (BinOp::Sub, Value::UInt(a), Value::UInt(b)) => a.checked_sub(*b).map(Value::UInt).ok_or_else(|| uint_overflow("-")),
-            (BinOp::Mul, Value::UInt(a), Value::UInt(b)) => a.checked_mul(*b).map(Value::UInt).ok_or_else(|| uint_overflow("*")),
-            (BinOp::Div, Value::UInt(a), Value::UInt(b)) => {
-                if *b == 0 {
-                    return Err("ZeroDivisionError: division by zero".to_string());
-                }
-                Ok(Value::UInt(*a / *b))
-            }
-            (BinOp::FloorDiv, Value::UInt(a), Value::UInt(b)) => {
-                if *b == 0 {
-                    return Err("ZeroDivisionError: integer division by zero".to_string());
-                }
-                Ok(Value::UInt(*a / *b))
-            }
-            (BinOp::Mod, Value::UInt(a), Value::UInt(b)) => {
-                if *b == 0 {
-                    return Err("ZeroDivisionError: modulo by zero".to_string());
-                }
-                Ok(Value::UInt(*a % *b))
-            }
-            (BinOp::Lt, Value::UInt(a), Value::UInt(b)) => Ok(Value::Bool(*a < *b)),
-            (BinOp::LtEq, Value::UInt(a), Value::UInt(b)) => Ok(Value::Bool(*a <= *b)),
-            (BinOp::Gt, Value::UInt(a), Value::UInt(b)) => Ok(Value::Bool(*a > *b)),
-            (BinOp::GtEq, Value::UInt(a), Value::UInt(b)) => Ok(Value::Bool(*a >= *b)),
-            (BinOp::BitAnd, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(*a & *b)),
-            (BinOp::BitOr, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(*a | *b)),
-            (BinOp::BitXor, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(*a ^ *b)),
-            (BinOp::LShift, Value::UInt(a), Value::UInt(b)) => match u32::try_from(*b) {
-                Ok(s) if s < 64 && (*a << s) >> s == *a => Ok(Value::UInt(*a << s)),
-                _ if *a == 0 => Ok(Value::UInt(0)),
-                _ => Err(uint_overflow("<<")),
-            },
-            (BinOp::RShift, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(if *b >= 64 { 0 } else { *a >> *b })),
-            // ビット演算（int のみ対応）
-            (BinOp::BitAnd, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a & *b)),
-            (BinOp::BitOr, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a | *b)),
-            (BinOp::BitXor, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a ^ *b)),
-            (BinOp::LShift | BinOp::RShift, Value::Int(_), Value::Int(b)) if *b < 0 => Err(super::negative_shift()),
-            (BinOp::LShift, Value::Int(a), Value::Int(b)) => super::int_shl(*a, *b).map(Value::Int).ok_or_else(|| super::int_overflow(4)),
-            (BinOp::RShift, Value::Int(a), Value::Int(b)) => Ok(Value::Int(super::int_shr(*a, *b))),
-            // 複素数算術（complex との加減乗除）
-            (BinOp::Add, Value::Complex(r1, i1), Value::Complex(r2, i2)) => {
-                Ok(Value::Complex(r1 + r2, i1 + i2))
-            }
-            (BinOp::Sub, Value::Complex(r1, i1), Value::Complex(r2, i2)) => {
-                Ok(Value::Complex(r1 - r2, i1 - i2))
-            }
-            (BinOp::Mul, Value::Complex(r1, i1), Value::Complex(r2, i2)) => {
-                Ok(Value::Complex(r1 * r2 - i1 * i2, r1 * i2 + i1 * r2))
-            }
-            (BinOp::Div, Value::Complex(r1, i1), Value::Complex(r2, i2)) => {
-                let denom = r2 * r2 + i2 * i2;
-                if denom == 0.0 {
-                    return Err("ZeroDivisionError: complex division by zero".to_string());
-                }
-                Ok(Value::Complex(
-                    (r1 * r2 + i1 * i2) / denom,
-                    (i1 * r2 - r1 * i2) / denom,
-                ))
-            }
-            // complex と scalar の混合
-            (BinOp::Add, Value::Complex(re, im), Value::Float(s)) => {
-                Ok(Value::Complex(re + s, *im))
-            }
-            (BinOp::Add, Value::Float(s), Value::Complex(re, im)) => {
-                Ok(Value::Complex(s + re, *im))
-            }
-            (BinOp::Add, Value::Complex(re, im), Value::Int(n)) => {
-                Ok(Value::Complex(re + *n as f64, *im))
-            }
-            (BinOp::Add, Value::Int(n), Value::Complex(re, im)) => {
-                Ok(Value::Complex(*n as f64 + re, *im))
-            }
-            (BinOp::Sub, Value::Complex(re, im), Value::Float(s)) => {
-                Ok(Value::Complex(re - s, *im))
-            }
-            // ⚠ 虚部は `0.0 - im`（`-im` ではない）。CPython は実数を `complex(s, 0.0)` にして成分ごとに引くので、
-            //   `1.5 - 0j` の虚部は `0.0 - 0.0` = `+0.0`（`-im` だと `-0.0` になり `(1.5-0j)` と出る・タスク 1-5 で実測）。
-            (BinOp::Sub, Value::Float(s), Value::Complex(re, im)) => {
-                Ok(Value::Complex(s - re, 0.0 - im))
-            }
-            (BinOp::Sub, Value::Complex(re, im), Value::Int(n)) => {
-                Ok(Value::Complex(re - *n as f64, *im))
-            }
-            (BinOp::Sub, Value::Int(n), Value::Complex(re, im)) => {
-                Ok(Value::Complex(*n as f64 - re, 0.0 - im))
-            }
-            (BinOp::Mul, Value::Complex(re, im), Value::Float(s)) => {
-                Ok(Value::Complex(re * s, im * s))
-            }
-            (BinOp::Mul, Value::Float(s), Value::Complex(re, im)) => {
-                Ok(Value::Complex(s * re, s * im))
-            }
-            (BinOp::Mul, Value::Complex(re, im), Value::Int(n)) => {
-                let ns = *n as f64;
-                Ok(Value::Complex(re * ns, im * ns))
-            }
-            (BinOp::Mul, Value::Int(n), Value::Complex(re, im)) => {
-                let ns = *n as f64;
-                Ok(Value::Complex(ns * re, ns * im))
-            }
-            (BinOp::Div, Value::Complex(re, im), Value::Float(s)) => {
-                if *s == 0.0 {
-                    return Err("ZeroDivisionError: complex division by zero".to_string());
-                }
-                Ok(Value::Complex(re / s, im / s))
-            }
-            (BinOp::Div, Value::Float(s), Value::Complex(re, im)) => {
-                let denom = re * re + im * im;
-                if denom == 0.0 {
-                    return Err("ZeroDivisionError: complex division by zero".to_string());
-                }
-                Ok(Value::Complex(s * re / denom, -s * im / denom))
-            }
-            (BinOp::Div, Value::Complex(re, im), Value::Int(n)) => {
-                let ns = *n as f64;
-                if ns == 0.0 {
-                    return Err("ZeroDivisionError: complex division by zero".to_string());
-                }
-                Ok(Value::Complex(re / ns, im / ns))
-            }
-            (BinOp::Div, Value::Int(n), Value::Complex(re, im)) => {
-                let ns = *n as f64;
-                let denom = re * re + im * im;
-                if denom == 0.0 {
-                    return Err("ZeroDivisionError: complex division by zero".to_string());
-                }
-                Ok(Value::Complex(ns * re / denom, -ns * im / denom))
-            }
-            _ => Err(format!(
-                "TypeError: unsupported operand types for `{op:?}`: {} and {}",
-                self.type_name(&lv),
-                self.type_name(&rv)
-            )),
+            BinOp::Eq => return Ok(Value::Bool(self.values_eq_expr(&lv, &rv)?)),
+            BinOp::NotEq => return Ok(Value::Bool(!self.values_eq_expr(&lv, &rv)?)),
+            // ⚠ `apply_binop` は `&self` なので `__hash__` / `__eq__` を回せない。
+            //    ディスパッチが要る形は `apply_binop_dyn` が先に処理する。
+            BinOp::In => return Ok(Value::Bool(self.contains_value(&lv, &rv)?)),
+            BinOp::NotIn => return Ok(Value::Bool(!self.contains_value(&lv, &rv)?)),
+            _ => {}
         }
+        if let Some(r) = scalar_binop(op, &lv, &rv) {
+            return r;
+        }
+        if let Some(v) = self.container_binop(op, &lv, &rv)? {
+            return Ok(v);
+        }
+        Err(format!(
+            "TypeError: unsupported operand types for `{op:?}`: {} and {}",
+            self.type_name(&lv),
+            self.type_name(&rv)
+        ))
     }
-
-}
-
-/// `sub` が `s` の部分列か（`b"bc" in b"abc"`・3-1）。空の列はどこにでも含まれる（Python と同じ）。
-fn bytes_contains(s: &[u8], sub: &[u8]) -> bool {
-    sub.is_empty() || s.windows(sub.len()).any(|w| w == sub)
-}
-
-/// バイトとして扱う整数（0〜255。範囲外は Python と同じく ValueError・3-1）。
-pub(crate) fn byte_of(n: i64) -> Result<u8, String> {
-    u8::try_from(n).map_err(|_| format!("ValueError: byte must be in range(0, 256), not {n}"))
-}
-
-/// `uint` どうしの演算の結果が `uint`（0 以上 2^64 未満）に入らない（open_bugs.md #62・黙って折り返さない）。
-#[cold]
-fn uint_overflow(op: &str) -> String {
-    format!("OverflowError: the result of `{op}` does not fit in `uint` (0 to 2^64-1)")
 }

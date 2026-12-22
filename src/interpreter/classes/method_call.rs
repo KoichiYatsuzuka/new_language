@@ -4,7 +4,7 @@ use {
     std::rc::Rc,
     crate::ast::CallArg,
     crate::interpreter::{
-        FnValue, GeneratorState,
+        FnValue,
         // ⚠ `RaisedError` / `RAISE_SENTINEL` は #63 で `async_manager_methods.rs` へ移った。
         Interpreter, Value,
     },
@@ -263,71 +263,7 @@ impl Interpreter {
             return result;
         }
         match &obj {
-            Value::List(items) => {
-                match method_name {
-                    "__iter__" => {
-                        Self::expect_no_args_evaled(&evaled, "list", "__iter__")?;
-                        return Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(items.borrow().to_vec()))));
-                    }
-                    "append" => {
-                        let item = Self::one_arg_evaled(evaled, "list", "append")?;
-                        // ⚠⚠ **格納する値は複製する**（L4）。「共有するのは `let → let` の
-                        //    ときだけ」という規則をコンテナへの格納にも通す。共有したままだと
-                        //    `let a = [1]; mut lst = []; lst.append(a)` のあと
-                        //    `lst[0].append(9)` で **`let` の `a` が変わる**（実測）。
-                        // ⚠⚠ **複製は借用の外で行う。** `borrow_mut()` を握ったまま
-                        //    `deep_copy_value` を呼ぶと、`a.append(a)` のように自分自身を
-                        //    渡された瞬間に `RefCell already mutably borrowed` でパニックする
-                        //    （set の `add` で踏んだのと同型）。
-                        let copied = self.copy_for_store(item);
-                        items.borrow_mut().push(copied);
-                        return Ok(Value::None);
-                    }
-                    // `xs.sort(key=None, reverse=False)`（python_builtins_plan.md のタスク 3-2）。
-                    // 並べ方は `sorted` と同じ実装（`py_sort_values`・安定）。キーワード引数だけを受ける（CPython と同じ）。
-                    // ⚠ 並べ替えの途中で比較が失敗したら、リストは元のまま（並べ終えてから書き戻す）。
-                    "sort" => {
-                        let mut key = None;
-                        let mut reverse = false;
-                        for (k, v, _) in evaled {
-                            match k.as_deref() {
-                                Some("key") => key = Some(v).filter(|f| !matches!(f, Value::None)),
-                                Some("reverse") => reverse = self.eval_truthy(&v)?,
-                                Some(other) => {
-                                    return Err(format!(
-                                        "TypeError: '{other}' is an invalid keyword argument for sort()"
-                                    ))
-                                }
-                                None => return Err("TypeError: sort() takes no positional arguments".to_string()),
-                            }
-                        }
-                        // 数だけ・文字列だけの `list` は、要素を値に直さずに並べる（`sorted` と同じ・object_memory_plan.md 4-5）
-                        if key.is_none() {
-                            let sorted = crate::interpreter::eval::sort_plain_list(&items.borrow(), reverse);
-                            if let Some(sorted) = sorted {
-                                *items.borrow_mut() = sorted;
-                                return Ok(Value::None);
-                            }
-                        }
-                        let current = items.borrow().to_vec();
-                        let sorted = self.py_sort_values(current, key, reverse)?;
-                        items.borrow_mut().replace_all(sorted);
-                        return Ok(Value::None);
-                    }
-                    "pop" => {
-                        Self::expect_no_args_evaled(&evaled, "list", "pop")?;
-                        let mut v = items.borrow_mut();
-                        if v.is_empty() {
-                            return Err("IndexError: pop from empty list".to_string());
-                        }
-                        return Ok(v.pop().unwrap());
-                    }
-                    _ => {}
-                }
-                Err(format!(
-                    "AttributeError: 'list' object has no method '{method_name}'"
-                ))
-            }
+            Value::List(items) => self.eval_list_method(items, method_name, evaled),
             Value::FrozenList { ref state, ref layout } => {
                 self.eval_frozen_list_method(
                     state.clone(),
@@ -401,82 +337,9 @@ impl Interpreter {
             Value::Dict(d) => self.eval_dict_method(d.clone(), method_name, evaled),
             Value::Set(s) => self.eval_set_method(s.clone(), method_name, evaled),
             Value::FrozenSet(s) => self.eval_frozenset_method(s.clone(), method_name, evaled),
-            Value::Generator(state) => {
-                // `close()`: 中断点へ `GeneratorExit` を投げ込み `finally` を走らせる（B13 段階 D）。
-                if method_name == "close" {
-                    Self::expect_no_args_evaled(&evaled, "Generator", "close")?;
-                    let st = state.clone();
-                    self.gen_close(&st)?;
-                    return Ok(Value::None);
-                }
-                // `g.__iter__()` — ジェネレータは自分自身を返す（タスク 1-4・CPython の `PyObject_SelfIter`）。
-                // ⚠ コピーを作らない。返した値で進めると元のジェネレータも進む（`iter(g) is g`）。
-                if method_name == "__iter__" {
-                    Self::expect_no_args_evaled(&evaled, "Generator", "__iter__")?;
-                    return Ok(obj.clone());
-                }
-                if method_name != "next" {
-                    return Err(format!(
-                        "AttributeError: Generator object has no method '{method_name}'"
-                    ));
-                }
-                Self::expect_no_args_evaled(&evaled, "Generator", "next")?;
-                // ⚠ 借用を握らず `gen_next` へ委ねる（B13）。中断中の本体を走らせるので、
-                //   ここで `borrow_mut()` を握ると再入で落ちる。
-                let st = state.clone();
-                match self.gen_next(&st)? {
-                    Some(val) => Ok(val),
-                    // ジェネレータが枯渇した: for ループはこのエラーでループを終了する
-                    None => Err("EndOfIteration: generator is exhausted".to_string()),
-                }
-            }
-            Value::Namespace(ns) => {
-                // `import[py]` のモジュール: CPython の `m.f(..)` と同じく、属性を読んでそのまま呼ぶ（1 回の GIL の中・
-                // レシーバのモジュールの参照も呼び出しの間だけ持つ）。⚠ `namespace_member`（`py_getattr`）で読んでから呼ぶと
-                // GIL を 2 回取り、1 回の呼び出しが 0.6〜0.9 µs 遅くなった（pandas_import_plan.md の 1-4・実測）。
-                // 無い名前は Python の `AttributeError`（同じ名前の Arrow の例外・2-1）
-                if let Some(crate::interpreter::value::NsLive::Python(module)) = &ns.live {
-                    // 引数の Arrow の関数を Python が呼び戻す先（2-5）
-                    crate::interpreter::py_interop::register_interpreter(self);
-                    // ⚠ 評価コア・wasm では `PyObjHandle` を作れない（中身が `Infallible`）ので、ここへは来ない
-                    #[allow(unreachable_code, unused_variables)]
-                    let result = crate::interpreter::py_interop::call_py_module_fn(module, method_name, evaled);
-                    return result;
-                }
-                // モジュール名前空間の場合: メンバを取り出して関数として呼び出す
-                let member = self.namespace_member(ns, method_name).ok_or_else(|| {
-                    format!(
-                        "AttributeError: module '{}' has no attribute '{method_name}'",
-                        ns.name
-                    )
-                })?;
-                // ── C 軸（実行方式）へ委譲する（#22-c）──
-                // ここは 22-a 時点で `eval_call` / `call_value_evaled` と並ぶ **3 つ目の**
-                // 実行方式ディスパッチだった。アーム集合が微妙にずれており
-                // （`Type`/`Instance` が無い一方 `Namespace` だけ有る）、
-                // その種のずれが実バグになった（#22-a の `JsProcFn` 欠落）。
-                //
-                // ⚠ `NativeFunction` だけは委譲できない。`mut` ポインタの write-back に
-                // **引数の式**が要るため（評価済みの値からは書き戻し先の変数が判らない）。
-                // これは `eval_call` 側に残した例外と同じ理由で、引数メタデータを
-                // 運べるようにする改修（B 軸）が済めば解消できる。
-                //
-                // FFI 境界検査の `node_id` に 0 を渡すのは意図的。`mod.func()` の戻り値検査は
-                // 呼び出し元の `eval_call`（`Expr::Attr` 分岐）が行うので、ここで検査すると二重になる。
-                match member {
-                    // 引数の可変性も渡す（`let` 仮引数は `mut` の値のときだけ複製・6-2）
-                    Value::NativeFunction(fn_ref) => self.dispatch_native_evaled_flags(&fn_ref, evaled),
-                    other => {
-                        let evaled = evaled;
-                        self.call_value_evaled(other, evaled, method_name, None, 0)
-                    }
-                }
-            }
-            Value::FileObject(fd_rc) => {
-                let fd_rc = fd_rc.clone();
-                let evaled = evaled;
-                self.exec_file_method(fd_rc, method_name, &evaled)
-            }
+            Value::Generator(state) => self.eval_generator_method(&obj, state, method_name, evaled),
+            Value::Namespace(ns) => self.call_namespace_member(ns, method_name, evaled),
+            Value::FileObject(fd_rc) => self.exec_file_method(fd_rc.clone(), method_name, &evaled),
             Value::AsyncManager(mgr_rc) => {
                 self.eval_async_manager_method(mgr_rc.clone(), method_name, evaled)
             }
@@ -486,35 +349,94 @@ impl Interpreter {
             Value::EventLoop(el_rc) => {
                 self.exec_event_loop_method(el_rc.clone(), method_name, evaled)
             }
-            Value::CsObject(obj_data) => {
-                let class_name = obj_data.class_name.clone();
-                let handle = obj_data.handle;
-                let bp = obj_data.bridge_path.clone();
-                let is_proc = obj_data.is_proc;
-                let class = obj_data.class.clone();
-                let (param_types, ret_type) =
-                    crate::interpreter::cs_values::method_types(&class, method_name);
-                let evaled = evaled;
-                let arg_vals: Vec<Value> = evaled.into_iter().map(|(_, v, _)| v).collect();
-                if is_proc {
-                    crate::interpreter::cs_proc_runtime::call_instance(
-                        &bp, &class_name, handle, method_name, &arg_vals,
-                        ret_type.as_deref(),
-                    ).map_err(|e| crate::interpreter::cs_values::tag_error("CsProc", e))
-                } else {
-                    match crate::interpreter::cs_dll_runtime::get_bridge(&bp) {
-                        Some(bridge) => crate::interpreter::cs_dll_runtime::call_instance(
-                            &bridge, &class_name, handle, method_name, &arg_vals,
-                            &param_types, ret_type.as_deref(),
-                        ).map_err(|e| crate::interpreter::cs_values::tag_error("CsDll", e)),
-                        None => Err(format!("CsDll: bridge DLL not loaded for '{class_name}'")),
-                    }
-                }
-            }
+            Value::CsObject(obj_data) => call_cs_method(obj_data, method_name, evaled),
             _ => Err(format!(
                 "AttributeError: '{}' object has no method '{method_name}'",
                 self.type_name(&obj)
             )),
+        }
+    }
+
+    /// ジェネレータのメソッド（`next` / `close` / `__iter__`）。`obj` は `state` を包んだ値。
+    fn eval_generator_method(
+        &mut self,
+        obj: &Value,
+        state: &crate::interpreter::value::GenRef,
+        method_name: &str,
+        evaled: Vec<(Option<String>, Value, bool)>,
+    ) -> Result<Value, String> {
+        // `close()`: 中断点へ `GeneratorExit` を投げ込み `finally` を走らせる（B13 段階 D）。
+        if method_name == "close" {
+            Self::expect_no_args_evaled(&evaled, "Generator", "close")?;
+            let st = state.clone();
+            self.gen_close(&st)?;
+            return Ok(Value::None);
+        }
+        // `g.__iter__()` — ジェネレータは自分自身を返す（タスク 1-4・CPython の `PyObject_SelfIter`）。
+        // ⚠ コピーを作らない。返した値で進めると元のジェネレータも進む（`iter(g) is g`）。
+        if method_name == "__iter__" {
+            Self::expect_no_args_evaled(&evaled, "Generator", "__iter__")?;
+            return Ok(obj.clone());
+        }
+        if method_name != "next" {
+            return Err(format!(
+                "AttributeError: Generator object has no method '{method_name}'"
+            ));
+        }
+        Self::expect_no_args_evaled(&evaled, "Generator", "next")?;
+        // ⚠ 借用を握らず `gen_next` へ委ねる（B13）。中断中の本体を走らせるので、
+        //   ここで `borrow_mut()` を握ると再入で落ちる。
+        let st = state.clone();
+        match self.gen_next(&st)? {
+            Some(val) => Ok(val),
+            // ジェネレータが枯渇した: for ループはこのエラーでループを終了する
+            None => Err("EndOfIteration: generator is exhausted".to_string()),
+        }
+    }
+
+    /// モジュールのメンバーの呼び出し（`m.f(..)`）。
+    fn call_namespace_member(
+        &mut self,
+        ns: &crate::interpreter::ShRc<crate::interpreter::NamespaceData>,
+        method_name: &str,
+        evaled: Vec<(Option<String>, Value, bool)>,
+    ) -> Result<Value, String> {
+        // `import[py]` のモジュール: CPython の `m.f(..)` と同じく、属性を読んでそのまま呼ぶ（1 回の GIL の中・
+        // レシーバのモジュールの参照も呼び出しの間だけ持つ）。⚠ `namespace_member`（`py_getattr`）で読んでから呼ぶと
+        // GIL を 2 回取り、1 回の呼び出しが 0.6〜0.9 µs 遅くなった（pandas_import_plan.md の 1-4・実測）。
+        // 無い名前は Python の `AttributeError`（同じ名前の Arrow の例外・2-1）
+        if let Some(crate::interpreter::value::NsLive::Python(module)) = &ns.live {
+            // 引数の Arrow の関数を Python が呼び戻す先（2-5）
+            crate::interpreter::py_interop::register_interpreter(self);
+            // ⚠ 評価コア・wasm では `PyObjHandle` を作れない（中身が `Infallible`）ので、ここへは来ない
+            #[allow(unreachable_code, unused_variables)]
+            let result = crate::interpreter::py_interop::call_py_module_fn(module, method_name, evaled);
+            return result;
+        }
+        // モジュール名前空間の場合: メンバを取り出して関数として呼び出す
+        let member = self.namespace_member(ns, method_name).ok_or_else(|| {
+            format!(
+                "AttributeError: module '{}' has no attribute '{method_name}'",
+                ns.name
+            )
+        })?;
+        // ── C 軸（実行方式）へ委譲する（#22-c）──
+        // ここは 22-a 時点で `eval_call` / `call_value_evaled` と並ぶ **3 つ目の**
+        // 実行方式ディスパッチだった。アーム集合が微妙にずれており
+        // （`Type`/`Instance` が無い一方 `Namespace` だけ有る）、
+        // その種のずれが実バグになった（#22-a の `JsProcFn` 欠落）。
+        //
+        // ⚠ `NativeFunction` だけは委譲できない。`mut` ポインタの write-back に
+        // **引数の式**が要るため（評価済みの値からは書き戻し先の変数が判らない）。
+        // これは `eval_call` 側に残した例外と同じ理由で、引数メタデータを
+        // 運べるようにする改修（B 軸）が済めば解消できる。
+        //
+        // FFI 境界検査の `node_id` に 0 を渡すのは意図的。`mod.func()` の戻り値検査は
+        // 呼び出し元の `eval_call`（`Expr::Attr` 分岐）が行うので、ここで検査すると二重になる。
+        match member {
+            // 引数の可変性も渡す（`let` 仮引数は `mut` の値のときだけ複製・6-2）
+            Value::NativeFunction(fn_ref) => self.dispatch_native_evaled_flags(&fn_ref, evaled),
+            other => self.call_value_evaled(other, evaled, method_name, None, 0),
         }
     }
 
@@ -552,9 +474,34 @@ impl Interpreter {
         }
         Ok(evaled.into_iter().next().unwrap().1)
     }
+}
 
-    // ---------------------------------------------------------------------------
-    // Signal メソッド
-    // ---------------------------------------------------------------------------
-
+/// C# のオブジェクトのメソッド（cs-proc はホストのプロセス、cs-dll は読み込んだブリッジで呼ぶ）。
+fn call_cs_method(
+    obj_data: &crate::interpreter::value::CsObjectData,
+    method_name: &str,
+    evaled: Vec<(Option<String>, Value, bool)>,
+) -> Result<Value, String> {
+    let class_name = obj_data.class_name.clone();
+    let handle = obj_data.handle;
+    let bp = obj_data.bridge_path.clone();
+    let is_proc = obj_data.is_proc;
+    let class = obj_data.class.clone();
+    let (param_types, ret_type) =
+        crate::interpreter::cs_values::method_types(&class, method_name);
+    let arg_vals: Vec<Value> = evaled.into_iter().map(|(_, v, _)| v).collect();
+    if is_proc {
+        crate::interpreter::cs_proc_runtime::call_instance(
+            &bp, &class_name, handle, method_name, &arg_vals,
+            ret_type.as_deref(),
+        ).map_err(|e| crate::interpreter::cs_values::tag_error("CsProc", e))
+    } else {
+        match crate::interpreter::cs_dll_runtime::get_bridge(&bp) {
+            Some(bridge) => crate::interpreter::cs_dll_runtime::call_instance(
+                &bridge, &class_name, handle, method_name, &arg_vals,
+                &param_types, ret_type.as_deref(),
+            ).map_err(|e| crate::interpreter::cs_values::tag_error("CsDll", e)),
+            None => Err(format!("CsDll: bridge DLL not loaded for '{class_name}'")),
+        }
+    }
 }

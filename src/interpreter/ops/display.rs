@@ -50,25 +50,7 @@ impl Interpreter {
                     .collect();
                 format!("[{}]", parts.join(", "))
             }
-            // 束縛メソッド（タスク 1-8）は CPython と同じ形（`<bound method C.m of <C object at 0x..>>`）。
-            // 組み込みの値のメソッド（タスク 1-10）も CPython と同じ形（`<built-in method append of list object at 0x..>`）。
-            Value::Function(fn_rc) if fn_rc.bound.is_some() => {
-                let b = fn_rc.bound.as_ref().expect("guarded");
-                if let crate::interpreter::value::BoundTarget::Builtin(name) = &b.target {
-                    let addr = fn_rc.rc().identity_ptr() as usize;
-                    return format!("<built-in method {name} of {} object at 0x{addr:x}>", self.type_name(&b.receiver));
-                }
-                let owner = match &b.receiver {
-                    Value::Instance(i) => i.borrow().class().name.clone(),
-                    other => self.type_name(other).to_string(),
-                };
-                format!("<bound method {owner}.{} of {}>", fn_rc.name, self.display_repr(&b.receiver))
-            }
-            Value::Function(fn_rc) => {
-                let addr = fn_rc.addr();
-                let sig = format_fn_params(&fn_rc.params);
-                format!("<function '{}'({}) at 0x{:x}>", fn_rc.name, sig, addr)
-            }
+            Value::Function(fn_rc) => self.display_function(fn_rc),
             Value::OverloadedFn(fns) => {
                 let first = &fns[0];
                 let addr = Rc::as_ptr(first) as usize;
@@ -80,24 +62,7 @@ impl Interpreter {
                 )
             }
             Value::Class(c) => format!("<class '{}'>", c.name),
-            Value::Instance(i) => {
-                let inst = i.borrow();
-                // 唯一の値の名前（`Ellipsis` / `NotImplemented`・タスク 6-11 / 6-12）。`str` も `repr` も同じ（CPython と同じ）。
-                match inst.class().builtin {
-                    crate::interpreter::BuiltinClass::Ellipsis => return "Ellipsis".to_string(),
-                    crate::interpreter::BuiltinClass::NotImplemented => return "NotImplemented".to_string(),
-                    crate::interpreter::BuiltinClass::Ordinary | crate::interpreter::BuiltinClass::Object => {}
-                }
-                // 例外はメッセージ（Python の `str(e)` と同じ）。⚠ 以前は `<ValueError object at 0x…>` で、アドレスが
-                //   実行のたびに変わった（ffi_value_exchange_plan.md 7-3）。メッセージが無い（`ValueError()`）ときは空文字列。
-                // 組み込みの例外の階層（`GeneratorExit` も）は `message` に CPython の `str(e)` が入れてある（タスク 4-2）。
-                if Self::in_exception_hierarchy(&inst.class()) || inst.class().is_a("Exception") {
-                    return exception_message(&inst).map(|m| self.display(&m)).unwrap_or_default();
-                }
-                let class_name = inst.class().name.clone();
-                let addr = i.addr();
-                format!("<{} object at 0x{:x}>", class_name, addr)
-            }
+            Value::Instance(i) => self.display_instance(i),
             // 組み込み関数を値として取り出したもの（`repr` / `len` …・タスク 1-7）は CPython と同じ表示。
             Value::Type(name) if crate::interpreter::eval::is_builtin_function_name(name) => {
                 format!("<built-in function {name}>")
@@ -227,6 +192,47 @@ impl Interpreter {
                 format!("[{}]", parts.join(", "))
             }
         }
+    }
+
+    /// 関数の表示。
+    ///
+    /// 束縛メソッド（タスク 1-8）は CPython と同じ形（`<bound method C.m of <C object at 0x..>>`）。
+    /// 組み込みの値のメソッド（タスク 1-10）も CPython と同じ形（`<built-in method append of list object at 0x..>`）。
+    fn display_function(&self, fn_rc: &crate::interpreter::PtRef<crate::interpreter::FnValue>) -> String {
+        if let Some(b) = &fn_rc.bound {
+            if let crate::interpreter::value::BoundTarget::Builtin(name) = &b.target {
+                let addr = fn_rc.rc().identity_ptr() as usize;
+                return format!("<built-in method {name} of {} object at 0x{addr:x}>", self.type_name(&b.receiver));
+            }
+            let owner = match &b.receiver {
+                Value::Instance(i) => i.borrow().class().name.clone(),
+                other => self.type_name(other).to_string(),
+            };
+            return format!("<bound method {owner}.{} of {}>", fn_rc.name, self.display_repr(&b.receiver));
+        }
+        let addr = fn_rc.addr();
+        let sig = format_fn_params(&fn_rc.params);
+        format!("<function '{}'({}) at 0x{:x}>", fn_rc.name, sig, addr)
+    }
+
+    /// インスタンスの表示（例外はメッセージ、ほかは `<C object at 0x..>`。`__str__` は呼ばない）。
+    fn display_instance(&self, i: &crate::interpreter::InstRef) -> String {
+        let inst = i.borrow();
+        // 唯一の値の名前（`Ellipsis` / `NotImplemented`・タスク 6-11 / 6-12）。`str` も `repr` も同じ（CPython と同じ）。
+        match inst.class().builtin {
+            crate::interpreter::BuiltinClass::Ellipsis => return "Ellipsis".to_string(),
+            crate::interpreter::BuiltinClass::NotImplemented => return "NotImplemented".to_string(),
+            crate::interpreter::BuiltinClass::Ordinary | crate::interpreter::BuiltinClass::Object => {}
+        }
+        // 例外はメッセージ（Python の `str(e)` と同じ）。⚠ 以前は `<ValueError object at 0x…>` で、アドレスが
+        //   実行のたびに変わった（ffi_value_exchange_plan.md 7-3）。メッセージが無い（`ValueError()`）ときは空文字列。
+        // 組み込みの例外の階層（`GeneratorExit` も）は `message` に CPython の `str(e)` が入れてある（タスク 4-2）。
+        if Self::in_exception_hierarchy(&inst.class()) || inst.class().is_a("Exception") {
+            return exception_message(&inst).map(|m| self.display(&m)).unwrap_or_default();
+        }
+        let class_name = inst.class().name.clone();
+        let addr = i.addr();
+        format!("<{} object at 0x{:x}>", class_name, addr)
     }
 
     /// 値をコレクション内要素の表示用文字列に変換する。

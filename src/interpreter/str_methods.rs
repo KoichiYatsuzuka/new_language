@@ -425,24 +425,14 @@ pub fn percent_format(
                 }
                 pad_str(&s, width, left_align, ' ')
             }
-            'x' => {
+            'x' | 'X' | 'o' | 'b' => {
                 let n = to_i64(arg)?;
-                let s = format!("{:x}", n);
-                pad_str(&s, width, left_align, if zero_pad { '0' } else { ' ' })
-            }
-            'X' => {
-                let n = to_i64(arg)?;
-                let s = format!("{:X}", n);
-                pad_str(&s, width, left_align, if zero_pad { '0' } else { ' ' })
-            }
-            'o' => {
-                let n = to_i64(arg)?;
-                let s = format!("{:o}", n);
-                pad_str(&s, width, left_align, if zero_pad { '0' } else { ' ' })
-            }
-            'b' => {
-                let n = to_i64(arg)?;
-                let s = format!("{:b}", n);
+                let s = match spec {
+                    'x' => format!("{n:x}"),
+                    'X' => format!("{n:X}"),
+                    'o' => format!("{n:o}"),
+                    _ => format!("{n:b}"),
+                };
                 pad_str(&s, width, left_align, if zero_pad { '0' } else { ' ' })
             }
             'c' => {

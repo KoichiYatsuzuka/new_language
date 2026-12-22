@@ -13,7 +13,7 @@
   `setattr` だけ。
 - **束縛メソッド**（`obj.m` を値として読む）は `FnValue::bound`（`BoundMethod { receiver, target }`・`target` は `Methods` / `Gen` /
   `Builtin`）。`Value` に種類を足さず、呼ぶと `exec_fn_evaled` の入口で `call_bound_method` へ回る。
-- 組み込みの `property` は Arrow で書いたクラス（`eval/py_builtins.rs` の `PY_PROPERTY_SRC`）で、名前を初めて引いたときに組み立てる。
+- 組み込みの `property` は Arrow で書いたクラス（`eval/builtin_classes.rs` の `PY_PROPERTY_SRC`）で、名前を初めて引いたときに組み立てる。
 - 組み込みの値の特殊メソッド（`[1].__len__()`・protocol の照合）の表は `src/type_check/builtin_members.rs` の `members_of` 1 つ。
 
 ## 例外
@@ -35,7 +35,7 @@
 | 組み込みの名前（実行時） | `src/interpreter/eval/builtins.rs` の `BUILTIN_VALUE_NAMES`・`vm::compiler::VM_BUILTIN_NAMES`（テスト `checker_knows_every_runtime_builtin_name` が型検査の表と照らす） |
 | 組み込みの例外の階層（名前と親） | `src/type_check/names.rs` の `BUILTIN_EXCEPTIONS`（実行時の登録・型検査が同じ表を読む） |
 | 組み込みの protocol の宣言 | `src/built_in_stab/builtins.ars` |
-| Python 互換の組み込みの本体 | `src/interpreter/eval/py_builtins.rs` |
+| Python 互換の組み込みの本体 | `src/interpreter/eval/py_builtins.rs`（数は `numeric.rs`・並べ替えは `sorting.rs`・`open` は `open.rs`・クラスは `builtin_classes.rs`） |
 | 書式指定の小言語 | `src/interpreter/ops/format_spec.rs` |
 | 文字コード | `src/interpreter/ops/codecs.rs` |
 | 表示できる文字の判定（`isprintable`・`repr`） | `src/interpreter/ops/unicode_printable.rs`（CPython 3.12.2 から生成） |

@@ -113,6 +113,25 @@ impl HashError {
     }
 }
 
+/// ポインタを 4bit 右回転して混ぜる。
+/// アラインメントで下位ビットが常に 0 になるのを散らす（CPython の `_Py_HashPointer` と同じ手）。
+fn ptr_hash<H: Hasher>(h: &mut H, p: *const ()) {
+    let y = p as usize as u64;
+    h.write_u8(Tag::Pointer as u8);
+    h.write_u64(y.rotate_right(4));
+}
+
+/// タスクの状態の、ハッシュに混ぜる番号（`AsyncStatus` は `Copy` ではないので数値へ写す）。`values_eq` が `==` で比べるのと
+/// 同じ区別になっていればよい。
+fn async_status_code(s: &crate::interpreter::async_mgr::AsyncStatus) -> u8 {
+    use crate::interpreter::async_mgr::AsyncStatus;
+    match s {
+        AsyncStatus::Waiting => 0,
+        AsyncStatus::Running => 1,
+        AsyncStatus::Done => 2,
+    }
+}
+
 impl Interpreter {
     /// すべての `Value` に対する既定のハッシュ。
     ///
@@ -202,62 +221,7 @@ impl Interpreter {
             //   ポインタでハッシュすると等値なのにハッシュが違う組が生まれる。
             // ⚠ 構造ハッシュなので **`deep_clone` がハッシュを保存する**。これが
             //   「複製経路は保存済みハッシュをそのままコピーしてよい」根拠になる（B1-c）。
-            Value::Instance(rc) => {
-                // `object()` はアドレスでハッシュする（タスク 6-10）。`values_eq` が同一性で比べる（写さずに共有するので
-                // 同じオブジェクトはいつも同じ `Rc`）のと対。⚠ スレッドへ送る複製は別のオブジェクトになる（`dict_copy_with` が取り直す）。
-                match rc.borrow().class().builtin {
-                    crate::interpreter::BuiltinClass::Ordinary => {}
-                    crate::interpreter::BuiltinClass::Object => {
-                        ptr_hash(h, rc.addr() as *const ());
-                        return Ok(());
-                    }
-                    // 唯一の値（`Ellipsis` / `NotImplemented`・タスク 6-11 / 6-12）は種類でハッシュする
-                    // （`values_eq` が種類で比べるのと対）。
-                    crate::interpreter::BuiltinClass::Ellipsis => {
-                        h.write_u8(Tag::Instance as u8);
-                        h.write(b"\0Ellipsis");
-                        return Ok(());
-                    }
-                    crate::interpreter::BuiltinClass::NotImplemented => {
-                        h.write_u8(Tag::Instance as u8);
-                        h.write(b"\0NotImplemented");
-                        return Ok(());
-                    }
-                }
-                // ⚠⚠ `__hash__` の呼び出しはインタプリタを回すので、**借用を解いてから**渡す。
-                //    握ったままだと、ハンドラが自分自身を読んだ瞬間に `RefCell` が壊れる。
-                let has_dunder = rc.borrow().class().methods.contains_key("__hash__");
-                if has_dunder {
-                    let hv = disp(v)?;
-                    h.write_u8(Tag::DunderHash as u8);
-                    h.write_u64(hv);
-                    return Ok(());
-                }
-                let inst = rc.borrow();
-                if inst.class().enum_of.is_some() {
-                    // enum のメンバーは `values_eq` が `value` フィールドだけを見る。
-                    // ⚠ メンバーのクラス名は enum の名前から一意に決まるので、`enum_of` が等しい 2 値は
-                    //   書き込む名前も等しい（等値の判定とずれない）。
-                    h.write_u8(Tag::EnumItem as u8);
-                    h.write(inst.class().name.as_bytes());
-                    match inst.class().field_index.get("value").and_then(|&i| inst.field_value(i)) {
-                        Some(val) => Self::hash_into(&val, h, d, disp)?,
-                        None => h.write_u8(Tag::Absent as u8),
-                    }
-                } else {
-                    h.write_u8(Tag::Instance as u8);
-                    h.write(inst.class().name.as_bytes());
-                    h.write_usize(inst.field_count());
-                    // ⚠ `values_eq` は未初期化スロット（`None`）も突き合わせるので、こちらも
-                    //   「無い」ことを混ぜる。片方だけ見ると等値な組でハッシュがずれる。
-                    for i in 0..inst.field_count() {
-                        match inst.field_value(i) {
-                            Some(val) => Self::hash_into(&val, h, d, disp)?,
-                            None => h.write_u8(Tag::Absent as u8),
-                        }
-                    }
-                }
-            }
+            Value::Instance(rc) => Self::hash_instance_into(v, rc, h, d, disp)?,
 
             // ── 型・トレイト・クラス ─────────────────────────────────────────
             Value::Type(s) => {
@@ -313,50 +277,23 @@ impl Interpreter {
             //   弱いので、Python の frozenset と同じく 1 段撹拌を挟む。
             Value::Set(rc) => {
                 h.write_u8(Tag::Set as u8);
-                let items = rc.borrow();
-                let mut acc: u64 = 0;
-                for x in items.iter() {
-                    acc ^= scramble(sub_hash(x, d, disp)?);
-                }
-                h.write_usize(items.len());
-                h.write_u64(acc);
+                Self::hash_unordered_into(&rc.borrow(), h, d, disp)?;
             }
             // frozenset（タスク 3-1）。`set` と同じく可換に畳む。判別子が違うのは `values_eq` が
             // `Set` と `FrozenSet` を等値にしない（型厳密）ため。`set` はそもそも辞書のキーにできない。
             Value::FrozenSet(items) => {
                 h.write_u8(Tag::FrozenSet as u8);
-                let mut acc: u64 = 0;
-                for x in items.iter() {
-                    acc ^= scramble(sub_hash(x, d, disp)?);
-                }
-                h.write_usize(items.len());
-                h.write_u64(acc);
+                Self::hash_unordered_into(items, h, d, disp)?;
             }
             Value::Dict(rc) => {
                 h.write_u8(Tag::Dict as u8);
-                let dict = rc.borrow();
-                let mut acc: u64 = 0;
-                for (k, val) in dict.all_keys().into_iter().zip(dict.all_items()) {
-                    // キーと値をまとめて 1 要素として撹拌する（対応関係を保つため）。
-                    let mut pair = KeyHasher::new();
-                    Self::hash_into(&k, &mut pair, d, disp)?;
-                    Self::hash_into(&val, &mut pair, d, disp)?;
-                    acc ^= scramble(pair.finish());
-                }
-                h.write_usize(dict.len());
-                h.write_u64(acc);
+                Self::hash_dict_into(&rc.borrow(), h, d, disp)?;
             }
 
             // ── 構造を持つその他の値 ─────────────────────────────────────────
             Value::AsyncStatusVal(s) => {
                 h.write_u8(Tag::AsyncStatus as u8);
-                // ⚠ `AsyncStatus` は `Copy` ではないので、バリアントを数値へ写して混ぜる。
-                //   `values_eq` が `==` で比べるのと同じ区別になっていればよい。
-                h.write_u8(match s {
-                    crate::interpreter::async_mgr::AsyncStatus::Waiting => 0,
-                    crate::interpreter::async_mgr::AsyncStatus::Running => 1,
-                    crate::interpreter::async_mgr::AsyncStatus::Done => 2,
-                });
+                h.write_u8(async_status_code(s));
             }
             Value::ResultVal { ok, inner } => {
                 h.write_u8(Tag::Result as u8);
@@ -428,6 +365,102 @@ impl Interpreter {
         }
         Ok(())
     }
+
+    /// インスタンスを `h` に混ぜ込む（[`Self::hash_into`] の `Value::Instance`。`v` は `rc` を包んだ値で、`__hash__` のレシーバ・`d` は中の値の深さ）。
+    fn hash_instance_into<H: Hasher>(
+        v: &Value,
+        rc: &crate::interpreter::InstRef,
+        h: &mut H,
+        d: u32,
+        disp: HashDispatch<'_>,
+    ) -> Result<(), HashError> {
+        // `object()` はアドレスでハッシュする（タスク 6-10）。`values_eq` が同一性で比べる（写さずに共有するので
+        // 同じオブジェクトはいつも同じ `Rc`）のと対。⚠ スレッドへ送る複製は別のオブジェクトになる（`dict_copy_with` が取り直す）。
+        match rc.borrow().class().builtin {
+            crate::interpreter::BuiltinClass::Ordinary => {}
+            crate::interpreter::BuiltinClass::Object => {
+                ptr_hash(h, rc.addr() as *const ());
+                return Ok(());
+            }
+            // 唯一の値（`Ellipsis` / `NotImplemented`・タスク 6-11 / 6-12）は種類でハッシュする
+            // （`values_eq` が種類で比べるのと対）。
+            crate::interpreter::BuiltinClass::Ellipsis => {
+                h.write_u8(Tag::Instance as u8);
+                h.write(b"\0Ellipsis");
+                return Ok(());
+            }
+            crate::interpreter::BuiltinClass::NotImplemented => {
+                h.write_u8(Tag::Instance as u8);
+                h.write(b"\0NotImplemented");
+                return Ok(());
+            }
+        }
+        // ⚠⚠ `__hash__` の呼び出しはインタプリタを回すので、**借用を解いてから**渡す。
+        //    握ったままだと、ハンドラが自分自身を読んだ瞬間に `RefCell` が壊れる。
+        let has_dunder = rc.borrow().class().methods.contains_key("__hash__");
+        if has_dunder {
+            let hv = disp(v)?;
+            h.write_u8(Tag::DunderHash as u8);
+            h.write_u64(hv);
+            return Ok(());
+        }
+        let inst = rc.borrow();
+        if inst.class().enum_of.is_some() {
+            // enum のメンバーは `values_eq` が `value` フィールドだけを見る。
+            // ⚠ メンバーのクラス名は enum の名前から一意に決まるので、`enum_of` が等しい 2 値は
+            //   書き込む名前も等しい（等値の判定とずれない）。
+            h.write_u8(Tag::EnumItem as u8);
+            h.write(inst.class().name.as_bytes());
+            match inst.class().field_index.get("value").and_then(|&i| inst.field_value(i)) {
+                Some(val) => Self::hash_into(&val, h, d, disp)?,
+                None => h.write_u8(Tag::Absent as u8),
+            }
+        } else {
+            h.write_u8(Tag::Instance as u8);
+            h.write(inst.class().name.as_bytes());
+            h.write_usize(inst.field_count());
+            // ⚠ `values_eq` は未初期化スロット（`None`）も突き合わせるので、こちらも
+            //   「無い」ことを混ぜる。片方だけ見ると等値な組でハッシュがずれる。
+            for i in 0..inst.field_count() {
+                match inst.field_value(i) {
+                    Some(val) => Self::hash_into(&val, h, d, disp)?,
+                    None => h.write_u8(Tag::Absent as u8),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 辞書の中身を可換に畳む（順序に依存しない・[`Self::hash_into`] のアーム）。
+    fn hash_dict_into<H: Hasher>(
+        dict: &crate::interpreter::DictData,
+        h: &mut H,
+        d: u32,
+        disp: HashDispatch<'_>,
+    ) -> Result<(), HashError> {
+        let mut acc: u64 = 0;
+        for (k, val) in dict.all_keys().into_iter().zip(dict.all_items()) {
+            // キーと値をまとめて 1 要素として撹拌する（対応関係を保つため）。
+            let mut pair = KeyHasher::new();
+            Self::hash_into(&k, &mut pair, d, disp)?;
+            Self::hash_into(&val, &mut pair, d, disp)?;
+            acc ^= scramble(pair.finish());
+        }
+        h.write_usize(dict.len());
+        h.write_u64(acc);
+        Ok(())
+    }
+
+    /// 集合の要素を順序に依存しない形で `h` に混ぜ込む（`set` / `frozenset`）。
+    fn hash_unordered_into<H: Hasher>(items: &[Value], h: &mut H, d: u32, disp: HashDispatch<'_>) -> Result<(), HashError> {
+        let mut acc: u64 = 0;
+        for x in items {
+            acc ^= scramble(sub_hash(x, d, disp)?);
+        }
+        h.write_usize(items.len());
+        h.write_u64(acc);
+        Ok(())
+    }
 }
 
 /// 部分ハッシュ（順序なしの畳み込みで、要素ごとに独立した値が要るとき）。
@@ -438,14 +471,6 @@ fn sub_hash(v: &Value, depth: u32, disp: HashDispatch<'_>) -> Result<u64, HashEr
     let mut h = KeyHasher::new();
     Interpreter::hash_into(v, &mut h, depth, disp)?;
     Ok(h.finish())
-}
-
-/// ポインタを 4bit 右回転して混ぜる。
-/// アラインメントで下位ビットが常に 0 になるのを散らす（CPython の `_Py_HashPointer` と同じ手）。
-fn ptr_hash<H: Hasher>(h: &mut H, p: *const ()) {
-    let y = p as usize as u64;
-    h.write_u8(Tag::Pointer as u8);
-    h.write_u64(y.rotate_right(4));
 }
 
 /// XOR で畳む前の撹拌（Python の frozenset と同じ形）。

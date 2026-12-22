@@ -167,8 +167,8 @@ impl Interpreter {
             // 混ざった型・NaN・容器・イテレータは名前の入口（`py_sorted`: 比べられない値のエラーもそちら）
             // 並べた `list` は元の配列の種類を保つ（`list[float]` は `f64` の配列・2-4 の ②）
             FastBuiltin::Sorted => match x {
-                Value::List(items) => super::py_builtins::sort_plain_list(&items.borrow(), false),
-                Value::Tuple(t) => super::py_builtins::sort_plain_copy(t.all_values(), false).map(ListData::from),
+                Value::List(items) => super::sorting::sort_plain_list(&items.borrow(), false),
+                Value::Tuple(t) => super::sorting::sort_plain_copy(t.all_values(), false).map(ListData::from),
                 _ => None,
             }
             .map(|out| Value::List(ListRef::from_data(out))),

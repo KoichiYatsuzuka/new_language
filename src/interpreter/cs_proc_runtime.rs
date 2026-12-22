@@ -73,21 +73,7 @@ pub fn call_static(
     args: &[Value],
     ret_type: Option<&str>,
 ) -> Result<Value, String> {
-    let what = format!("{class_name}.{method}");
-    let decl = cs_values::decl_of(ret_type)?;
-    let args = encode_args(proc_path, args, &what)?;
-    with_bridge(proc_path, |bridge| {
-        let ok = bridge.send_recv(
-            serde_json::json!({
-                "op": "static",
-                "cls": class_name,
-                "mth": method,
-                "args": args,
-            }),
-            TAG,
-        )?;
-        decode_result(&ok, &decl, proc_path, &what)
-    })
+    call_method(proc_path, class_name, None, method, args, ret_type)
 }
 
 /// Call a constructor via the proc bridge; returns a raw handle.
@@ -124,20 +110,32 @@ pub fn call_instance(
     args: &[Value],
     ret_type: Option<&str>,
 ) -> Result<Value, String> {
+    call_method(proc_path, class_name, Some(handle), method, args, ret_type)
+}
+
+/// メソッドを呼ぶ（`handle` があればそのオブジェクトのメソッド、無ければ静的メソッド）。
+fn call_method(
+    proc_path: &Path,
+    class_name: &str,
+    handle: Option<i64>,
+    method: &str,
+    args: &[Value],
+    ret_type: Option<&str>,
+) -> Result<Value, String> {
     let what = format!("{class_name}.{method}");
     let decl = cs_values::decl_of(ret_type)?;
     let args = encode_args(proc_path, args, &what)?;
+    let mut request = serde_json::json!({
+        "op": if handle.is_some() { "inst" } else { "static" },
+        "cls": class_name,
+        "mth": method,
+        "args": args,
+    });
+    if let Some(handle) = handle {
+        request["hnd"] = handle.into();
+    }
     with_bridge(proc_path, |bridge| {
-        let ok = bridge.send_recv(
-            serde_json::json!({
-                "op": "inst",
-                "cls": class_name,
-                "hnd": handle,
-                "mth": method,
-                "args": args,
-            }),
-            TAG,
-        )?;
+        let ok = bridge.send_recv(request, TAG)?;
         decode_result(&ok, &decl, proc_path, &what)
     })
 }

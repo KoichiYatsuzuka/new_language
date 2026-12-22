@@ -78,7 +78,7 @@ pub(crate) const RUNTIME_BUILTIN_NAMES: &[&str] = &[
     "Ellipsis",
     // 唯一の値 `NotImplemented`（演算子メソッドが返すと反対側を試す・タスク 6-12）。
     "NotImplemented",
-    // Arrow で書いた組み込みのクラス（`eval/py_builtins.rs` の `PY_BUILTIN_CLASS_NAMES`・タスク 6-1）
+    // Arrow で書いた組み込みのクラス（`eval/builtin_classes.rs` の `PY_BUILTIN_CLASS_NAMES`・タスク 6-1）
     "property",
 ];
 

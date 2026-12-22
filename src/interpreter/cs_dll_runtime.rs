@@ -203,11 +203,8 @@ pub fn call_static(
     ret_type: Option<&str>,
 ) -> Result<Value, String> {
     let sym_name = format!("{class_name}_{method}");
-    let ptr = bridge.sym_ptr(&sym_name).ok_or_else(|| {
-        format!("CsDll: bridge has no export '{sym_name}'")
-    })?;
     let what = format!("{class_name}.{method}");
-    call_typed(bridge, ptr, args, param_types, ret_type, None, &what)
+    call_typed(bridge, &sym_name, args, param_types, ret_type, None, &what)
 }
 
 // ---------------------------------------------------------------------------
@@ -226,11 +223,8 @@ pub fn call_instance(
     ret_type: Option<&str>,
 ) -> Result<Value, String> {
     let sym_name = format!("{class_name}_inst_{method}");
-    let ptr = bridge.sym_ptr(&sym_name).ok_or_else(|| {
-        format!("CsDll: bridge has no export '{sym_name}'")
-    })?;
     let what = format!("{class_name}.{method}");
-    call_typed(bridge, ptr, args, param_types, ret_type, Some(handle), &what)
+    call_typed(bridge, &sym_name, args, param_types, ret_type, Some(handle), &what)
 }
 
 // ---------------------------------------------------------------------------
@@ -243,13 +237,14 @@ pub fn call_instance(
 ///   副作用だけが起きる。
 fn call_typed(
     bridge: &BridgeLib,
-    ptr: usize,
+    sym_name: &str,
     args: &[Value],
     param_types: &[Option<String>],
     ret_type: Option<&str>,
     self_handle: Option<i64>,
     what: &str,
 ) -> Result<Value, String> {
+    let ptr = bridge.sym_ptr(sym_name).ok_or_else(|| format!("CsDll: bridge has no export '{sym_name}'"))?;
     let decl = dll_decl(ret_type, what)?;
     match (&decl.kind, decl.optional) {
         // 数値・bool の null を表す取り決めがブリッジに無い（手書きの export は値をそのまま返す）

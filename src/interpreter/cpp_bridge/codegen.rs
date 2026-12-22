@@ -332,75 +332,7 @@ unsafe fn {n}_tl_value(argv: *const i64, _argc: i32) -> i64 {{
 
     // Marshal each argument
     for (i, (pname, ptype)) in sig.params.iter().enumerate() {
-        let h = format!("*argv.offset({i})");
-        match ptype {
-            CType::Ptr { inner, mutable: true } => {
-                s.push_str(&format!(
-                    "    let mut _ptr_{pname}: {} = {};\n",
-                    inner.rust_extern_type(),
-                    inner.from_handle(&h)
-                ));
-            }
-            CType::Ptr { inner, mutable: false } => {
-                s.push_str(&format!(
-                    "    let _ptr_{pname}: {} = {};\n",
-                    inner.rust_extern_type(),
-                    inner.from_handle(&h)
-                ));
-            }
-            // `char*`（書き込み用）は出力バッファ（4-7・D-14）: `bytes` のコピーを渡し、呼び出しの後で同じ長さの `bytes` として
-            // 書き戻す（下の書き戻し）。名前つきの `mut` 変数なら呼び出し元の変数へ戻る（`PtrParam::MutPtr`）
-            CType::CharPtr { wide: false, mutable: true } => {
-                s.push_str(&format!(
-                    "    let mut _n_{pname}: i64 = 0;\n    let _{pname} = ((*CB).bytes_buf_arg)({h}, &mut _n_{pname});\n"
-                ));
-            }
-            CType::CharPtr { .. } => {
-                // `const char*` は `bytes` か `None`（NULL・4-3・D-13）。`str` や NUL を含む `bytes` は `bytes_arg` が
-                // エラーを設定し、下の `pending_error` で C 関数を呼ばずに戻る（呼び出しの後でエラーが例外になる）。
-                // ⚠ 以前は `str` を UTF-8 で渡していた（Shift-JIS のライブラリで黙って文字化けする・D-13）
-                s.push_str(&format!("    let _{pname} = {};\n", ptype.from_handle(&h)));
-            }
-            // `ArPtrProtocol`（4-4）: `Ptr` か `None` から構造体を組み立てる。書き込み用ポインタは呼び出しの後で、C が
-            // `address` を 0 に書き戻したかを伝える（下の `protocol_done`）
-            CType::PtrProtocol { by_pointer, mutable } => {
-                let writable = *by_pointer && *mutable;
-                s.push_str(&format!(
-                    "    let mut _{pname}: _ArPtrProtocol = std::mem::zeroed();\n    ((*CB).protocol_arg)({h}, &mut _{pname} as *mut _ArPtrProtocol as *mut u8, {});\n",
-                    writable as i32
-                ));
-            }
-            CType::ByValueStruct { type_name } => {
-                // 冒頭の `CFnSig::unsupported_reason` で、C と同じレイアウトの分かる構造体だけが来る
-                let def = struct_defs[type_name.as_str()];
-                // Read each field from the Arrow instance via get_attr and build the C struct (by value).
-                // ポインタのフィールドは D-7 の規則（4-6・`field_from_handle`）。エラーは下の `pending_error` で拾う
-                for (fname, ftype) in &def.fields {
-                    let attr_h = format!("((*CB).get_attr)({h}, b\"{fname}\\0\".as_ptr(), {})", fname.len());
-                    if let CType::PtrProtocol { by_pointer: false, .. } = ftype {
-                        s.push_str(&format!(
-                            "    let mut _{pname}_{fname}: _ArPtrProtocol = std::mem::zeroed();\n    ((*CB).protocol_arg)({attr_h}, &mut _{pname}_{fname} as *mut _ArPtrProtocol as *mut u8, 0);\n"
-                        ));
-                        continue;
-                    }
-                    s.push_str(&format!(
-                        "    let _{pname}_{fname}: {} = {};\n",
-                        ctype_to_rust_field(ftype).unwrap(),
-                        field_from_handle(ftype, &attr_h)
-                    ));
-                }
-                let field_inits: String = def.fields.iter()
-                    .map(|(f, _)| format!("{f}: _{pname}_{f}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                s.push_str(&format!(
-                    "    let _{pname} = _Struct_{type_name} {{ {field_inits} }};\n"
-                ));
-            }
-            _ => {
-                s.push_str(&format!("    let _{pname} = {};\n", ptype.from_handle(&h)));
-            }
-        }
+        s.push_str(&gen_arg(i, pname, ptype, struct_defs));
     }
 
     // 引数の変換（`to_int` / `to_float` / `to_bool` / 構造体のフィールド）でエラーが出たら、C 関数を呼ばずに戻る
@@ -422,15 +354,112 @@ unsafe fn {n}_tl_value(argv: *const i64, _argc: i32) -> i64 {{
         })
         .collect();
 
-    // Invoke and convert return value
+    s.push_str(&gen_call(sig, &args.join(", "), struct_defs, all_defs));
+
+    s.push_str(&gen_write_back(sig));
+
     if sig.ret == CType::Void {
-        s.push_str(&format!("    _fp({});\n", args.join(", ")));
+        s.push_str("    0i64\n");
+    } else {
+        s.push_str("    _ret\n");
+    }
+    s.push_str("}\n");
+    s.push_str(&relay_entry(&format!("{n}_tl")));
+
+    // 統一 typed ABI 変種を追加生成（全プリミティブ + raw レイアウト既知の構造体ポインタ／
+    // by-value 構造体のシグネチャの場合のみ）
+    if cpp_typed_eligible(sig, all_defs) {
+        s.push_str(&gen_dll_fn_typed(sig, struct_defs));
+    }
+    s
+}
+
+/// 引数 1 つ（`argv` の `i` 番目のハンドル）を C の値 `_{pname}` に変換するコード。
+fn gen_arg(i: usize, pname: &str, ptype: &CType, struct_defs: &HashMap<String, &CStructDef>) -> String {
+    let mut s = String::new();
+    let h = format!("*argv.offset({i})");
+    match ptype {
+        CType::Ptr { inner, mutable: true } => {
+            s.push_str(&format!(
+                "    let mut _ptr_{pname}: {} = {};\n",
+                inner.rust_extern_type(),
+                inner.from_handle(&h)
+            ));
+        }
+        CType::Ptr { inner, mutable: false } => {
+            s.push_str(&format!(
+                "    let _ptr_{pname}: {} = {};\n",
+                inner.rust_extern_type(),
+                inner.from_handle(&h)
+            ));
+        }
+        // `char*`（書き込み用）は出力バッファ（4-7・D-14）: `bytes` のコピーを渡し、呼び出しの後で同じ長さの `bytes` として
+        // 書き戻す（下の書き戻し）。名前つきの `mut` 変数なら呼び出し元の変数へ戻る（`PtrParam::MutPtr`）
+        CType::CharPtr { wide: false, mutable: true } => {
+            s.push_str(&format!(
+                "    let mut _n_{pname}: i64 = 0;\n    let _{pname} = ((*CB).bytes_buf_arg)({h}, &mut _n_{pname});\n"
+            ));
+        }
+        CType::CharPtr { .. } => {
+            // `const char*` は `bytes` か `None`（NULL・4-3・D-13）。`str` や NUL を含む `bytes` は `bytes_arg` が
+            // エラーを設定し、下の `pending_error` で C 関数を呼ばずに戻る（呼び出しの後でエラーが例外になる）。
+            // ⚠ 以前は `str` を UTF-8 で渡していた（Shift-JIS のライブラリで黙って文字化けする・D-13）
+            s.push_str(&format!("    let _{pname} = {};\n", ptype.from_handle(&h)));
+        }
+        // `ArPtrProtocol`（4-4）: `Ptr` か `None` から構造体を組み立てる。書き込み用ポインタは呼び出しの後で、C が
+        // `address` を 0 に書き戻したかを伝える（下の `protocol_done`）
+        CType::PtrProtocol { by_pointer, mutable } => {
+            let writable = *by_pointer && *mutable;
+            s.push_str(&format!(
+                "    let mut _{pname}: _ArPtrProtocol = std::mem::zeroed();\n    ((*CB).protocol_arg)({h}, &mut _{pname} as *mut _ArPtrProtocol as *mut u8, {});\n",
+                writable as i32
+            ));
+        }
+        CType::ByValueStruct { type_name } => {
+            // 冒頭の `CFnSig::unsupported_reason` で、C と同じレイアウトの分かる構造体だけが来る
+            let def = struct_defs[type_name.as_str()];
+            // Read each field from the Arrow instance via get_attr and build the C struct (by value).
+            // ポインタのフィールドは D-7 の規則（4-6・`field_from_handle`）。エラーは下の `pending_error` で拾う
+            for (fname, ftype) in &def.fields {
+                let attr_h = format!("((*CB).get_attr)({h}, b\"{fname}\\0\".as_ptr(), {})", fname.len());
+                if let CType::PtrProtocol { by_pointer: false, .. } = ftype {
+                    s.push_str(&format!(
+                        "    let mut _{pname}_{fname}: _ArPtrProtocol = std::mem::zeroed();\n    ((*CB).protocol_arg)({attr_h}, &mut _{pname}_{fname} as *mut _ArPtrProtocol as *mut u8, 0);\n"
+                    ));
+                    continue;
+                }
+                s.push_str(&format!(
+                    "    let _{pname}_{fname}: {} = {};\n",
+                    ctype_to_rust_field(ftype).unwrap(),
+                    field_from_handle(ftype, &attr_h)
+                ));
+            }
+            let field_inits: String = def.fields.iter()
+                .map(|(f, _)| format!("{f}: _{pname}_{f}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            s.push_str(&format!(
+                "    let _{pname} = _Struct_{type_name} {{ {field_inits} }};\n"
+            ));
+        }
+        _ => {
+            s.push_str(&format!("    let _{pname} = {};\n", ptype.from_handle(&h)));
+        }
+    }
+    s
+}
+
+/// C 関数を呼び、戻り値をハンドル `_ret` に変換するコード（`args`: 引数の列・`void` なら `_ret` は作らない）。
+fn gen_call(sig: &CFnSig, args: &str, struct_defs: &HashMap<String, &CStructDef>, all_defs: &[CStructDef]) -> String {
+    let mut s = String::new();
+    if sig.ret == CType::Void {
+        s.push_str(&format!("    _fp({});\n", args));
     } else if let CType::ByValueStruct { type_name } = &sig.ret {
         // 戻り値も値のまま受け取る（冒頭の `CFnSig::unsupported_reason` で、C と同じレイアウトの分かる構造体だけが来る）
         let def = struct_defs[type_name.as_str()];
         s.push_str(&format!(
             "    let _raw_r: _Struct_{type_name} = _fp({});\n",
-            args.join(", ")
+            args
         ));
         // コンストラクタは呼ばない（4-6）: 正確なレイアウトなら C のバイト列をそのまま写し、ポインタのフィールドを持つ
         // 構造体は D-7 の規則で変換したフィールドを宣言順に入れる。⚠ 以前はフィールドをコンストラクタへ渡して作り直していた
@@ -466,15 +495,21 @@ unsafe fn {n}_tl_value(argv: *const i64, _argc: i32) -> i64 {{
     } else if let CType::PtrProtocol { by_pointer: false, .. } = &sig.ret {
         // `ArPtrProtocol` の値返し（4-5）: `Ptr` にする（要素の型名はこのヘッダの構造体と照合する）
         let names = all_defs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>().join(",");
-        s.push_str(&format!("    let _r: _ArPtrProtocol = _fp({});\n", args.join(", ")));
+        s.push_str(&format!("    let _r: _ArPtrProtocol = _fp({});\n", args));
         s.push_str(&format!(
             "    let _ret = ((*CB).protocol_ret)(&_r as *const _ArPtrProtocol as *const u8, b\"{names}\".as_ptr(), {});\n",
             names.len()
         ));
     } else {
-        s.push_str(&format!("    let _r = _fp({});\n", args.join(", ")));
+        s.push_str(&format!("    let _r = _fp({});\n", args));
         s.push_str(&format!("    let _ret = {};\n", sig.ret.to_handle("_r")));
     }
+    s
+}
+
+/// 呼び出しの後で、C が書き換えた引数を呼び出し元へ戻すコード。
+fn gen_write_back(sig: &CFnSig) -> String {
+    let mut s = String::new();
 
     // `ArPtrProtocol*`（C の側で解放できる）: `address` が 0 に書き戻されていたら Arrow の `Ptr` を使えなくする（4-4）
     for (i, (pname, ptype)) in sig.params.iter().enumerate() {
@@ -506,20 +541,6 @@ unsafe fn {n}_tl_value(argv: *const i64, _argc: i32) -> i64 {{
                 s.push_str(&format!("    ((*CB).write_handle)({h}, {new_h});\n"));
             }
         }
-    }
-
-    if sig.ret == CType::Void {
-        s.push_str("    0i64\n");
-    } else {
-        s.push_str("    _ret\n");
-    }
-    s.push_str("}\n");
-    s.push_str(&relay_entry(&format!("{n}_tl")));
-
-    // 統一 typed ABI 変種を追加生成（全プリミティブ + raw レイアウト既知の構造体ポインタ／
-    // by-value 構造体のシグネチャの場合のみ）
-    if cpp_typed_eligible(sig, all_defs) {
-        s.push_str(&gen_dll_fn_typed(sig, struct_defs));
     }
     s
 }

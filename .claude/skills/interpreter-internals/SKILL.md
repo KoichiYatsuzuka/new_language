@@ -22,7 +22,7 @@ src/interpreter/
 ├── exec.rs        — stmt execution: exec() dispatch + all statement handlers
 ├── functions.rs   — fn/gen call, argument binding, overload dispatch, auto-cast
 ├── classes.rs     — class instantiation, method lookup, built-in type method dispatch
-├── ops.rs         — is_truthy, type_name, display/repr, apply_unary, apply_binop, values_eq
+├── ops/           — operators.rs (apply_unary, apply_binop → scalar_binop.rs / container_binop.rs), equality.rs, hash.rs, display.rs, typecheck.rs
 ├── str_methods.rs — str method dispatch (split, join, format, regex, ...)
 ├── scope.rs       — push/pop scope, get_var, declare_var, assign_var, freeze_var
 ├── exceptions.rs  — get_context_lines, exc_matches, exc_set_args (built-in exception args / str(e))
@@ -141,7 +141,7 @@ Whether a class has `__copy__` / `__freeze__` is answered by `ClassValue::has_co
 - **Identifiers**: `get_val(name)` — lexical scope lookup
 - **Literals**: int, float, str, bool, None, f-string (re-lexed inline)
 - **Collections**: list `[...]`, dict `{k:v}`, set `{v}`, tuple `(a,b)`
-- **BinOp**: delegated to `apply_binop` (ops.rs); handles `in`/`not in` via collection membership
+- **BinOp**: delegated to `apply_binop` (`ops/operators.rs`); handles `in`/`not in` via collection membership
 - **UnaryOp**: delegated to `apply_unary`
 - **Call**: evaluates callee + args, dispatches to `exec_fn_evaled` / `instantiate` / native / PyO3
 - **Attr**: field lookup on `Instance`, `Namespace`, `Class`, or built-in type
@@ -295,7 +295,7 @@ Descriptors (1-12): `eval/attrs.rs` is the only place — `get_attr_val` (instan
 
 `frozenset` / `bytes` (3-1): `Value::FrozenSet(Rc<Vec<Value>>)` shares the read-only set methods with `set` (`classes/set_methods.rs` `eval_set_query`; operators keep the left operand's kind; `set == frozenset` only in `values_eq_expr`). `Value::Bytes(Rc<[u8]>)` has its methods in `classes/bytes_methods.rs`, the codecs in `ops/codecs.rs` (the only implementation: utf-8 / ascii / latin-1 with CPython's messages, utf-16-le / -be, Shift_JIS and the WHATWG names via encoding_rs; strict / ignore / replace for all), and `b'..'` display in `ops/display.rs` `bytes_repr`; `str.encode` returns bytes. `str` repr is `ops::py_str_repr` with the printable table `ops/unicode_printable.rs` (1-13).
 
-Built-in `property` (6-1): an Arrow class (`eval/py_builtins.rs` `PY_PROPERTY_SRC`) built on the first lookup of the name `property` (`builtin_value`, now `&mut self`, which `vm_load_name` also calls) by `py_property_class` in its own module frame (`enter_module_frame(&[])`, so the class is unqualified and its methods see only builtins) and cached in `Interpreter::py_property`. `__get__` takes `mut self` so `C.x` returns the stored property itself (a non-`mut` `self` would be returned as a copy).
+Built-in `property` (6-1): an Arrow class (`eval/builtin_classes.rs` `PY_PROPERTY_SRC`) built on the first lookup of the name `property` (`builtin_value`, now `&mut self`, which `vm_load_name` also calls) by `py_builtin_class` in its own module frame (`enter_module_frame(&[])`, so the class is unqualified and its methods see only builtins) and cached in `Interpreter::py_property`. `__get__` takes `mut self` so `C.x` returns the stored property itself (a non-`mut` `self` would be returned as a copy).
 
 Exception propagation uses the error string `RAISE_SENTINEL = "\x00__raise__:..."` threading through Rust's `Result<_, String>`. The VM's exception table (`Chunk::try_ranges`: instruction ranges of `try` bodies → landing pads, looked up only when an error happens; speed_plan.md 3-12 replaced `SetupTry` / `PopTry`) and `ExcMatch` (the tree-walk `exec_try` was removed in #33) catch any error containing the sentinel, match it against the `except` handlers via `vm_exc_matches`, run the matching handler, and always run `finally`.
 
@@ -348,7 +348,7 @@ For the typed-ABI pointer-argument extension used by `import[cpp-dll]`/`import[c
 | Expression evaluation | `src/interpreter/eval.rs` | `eval()` + slice helpers |
 | Function call + closure | `src/interpreter/functions.rs` | `exec_fn_evaled`, `bind_args`, closure capture |
 | Class instantiation + method dispatch | `src/interpreter/classes.rs` | `instantiate`, `lookup_method_in_class` |
-| Operators + display | `src/interpreter/ops.rs` | `apply_binop`, `is_truthy`, `type_name` |
+| Operators + display | `src/interpreter/ops/` | `apply_binop`, `is_truthy`, `type_name` |
 | Lexical scope | `src/interpreter/scope.rs` | `push/pop_scope`, `assign_var` |
 | Exception machinery | `src/interpreter/exceptions.rs` | `make_error_class`, sentinel string |
 | Async task threads | `src/interpreter/async_mgr.rs` | `AsyncManagerData`, `SendableEnv` |

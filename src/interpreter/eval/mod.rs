@@ -138,71 +138,6 @@ pub(crate) fn compute_slice_indices(len: i64, begin: Option<i64>, end: Option<i6
     result
 }
 
-// ---------------------------------------------------------------------------
-// open() / close() ヘルパー
-// ---------------------------------------------------------------------------
-
-/// str または `Path` インスタンスからファイルパス文字列を取り出す。
-fn extract_path_str(val: &Value) -> Result<String, String> {
-    match val {
-        Value::Str(s) => Ok(s.to_string()),
-        Value::Instance(inst_rc) => {
-            let inst = inst_rc.borrow();
-            if inst.class().name == "Path" {
-                if let Some(&idx) = inst.class().field_index.get("value") {
-                    if let Some(Value::Str(s)) = inst.field_value(idx) {
-                        return Ok(s.to_string());
-                    }
-                }
-            }
-            Err(format!(
-                "TypeError: open() 'file_path' must be str or Path, got instance of '{}'",
-                inst.class().name
-            ))
-        }
-        other => Err(format!(
-            "TypeError: open() 'file_path' must be str or path, got '{}'",
-            match other {
-                Value::Int(_) => "int",
-                Value::Float(_) => "float",
-                Value::Bool(_) => "bool",
-                Value::None => "NoneType",
-                _ => "other",
-            }
-        )),
-    }
-}
-
-/// enum `expected_enum` のメンバーの整数値を取り出す。そのメンバーでなければエラー。
-/// ⚠ メンバーかどうかは `ClassValue::enum_of` で見る（クラス名では見ない）。
-fn extract_enum_int(val: &Value, expected_enum: &str) -> Result<i64, String> {
-    if let Value::Instance(inst_rc) = val {
-        let inst = inst_rc.borrow();
-        if inst.class().enum_of.as_deref() == Some(expected_enum) {
-            if let Some(&idx) = inst.class().field_index.get("value") {
-                if let Some(Value::Int(n)) = inst.field_value(idx) {
-                    return Ok(n);
-                }
-            }
-        }
-        return Err(format!(
-            "TypeError: expected {expected_enum} instance, got instance of '{}'",
-            inst.class().name
-        ));
-    }
-    Err(format!("TypeError: expected {expected_enum} instance"))
-}
-
-/// 位置引数とキーワード引数のどちらからでも値を取り出すヘルパー。
-fn get_arg<'a>(
-    pos: &'a [Value],
-    kw: &'a std::collections::HashMap<String, Value>,
-    idx: usize,
-    name: &str,
-) -> Option<&'a Value> {
-    kw.get(name).or_else(|| pos.get(idx))
-}
-
 mod core;
 mod calls;
 mod builtins;
@@ -210,8 +145,12 @@ mod builtins;
 mod builtin_fast;
 pub(crate) use builtin_fast::FastBuiltin;
 pub(crate) use builtin_fast::{fast_float, fast_int, fast_len, fast_ord, float_text, int_digits, int_text};
+mod builtin_classes;
+mod numeric;
+mod open;
 mod py_builtins;
-pub(crate) use py_builtins::sort_plain_list;
+mod sorting;
+pub(crate) use sorting::sort_plain_list;
 // 値として使える組み込みの名前（タスク 1-7）。表示（`ops/display.rs`）・型検査の名前の表の突き合わせが使う。
 pub(crate) use builtins::is_builtin_function_name;
 // `range` の数の配列の規則（VM の `for t in range(..)` が共有する・speed_plan.md 3-8）

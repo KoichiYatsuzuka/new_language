@@ -2,19 +2,11 @@
  "file": {
   "src/interpreter.rs": {
    "max": 1469,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後（2-1 で +6: meta_expand → vm を切る入口 meta_declare）"
-  },
-  "src/interpreter/eval/builtins.rs": {
-   "max": 1115,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/eval/calls.rs": {
    "max": 1214,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/eval/py_builtins.rs": {
-   "max": 2098,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/modules.rs": {
    "max": 1288,
@@ -40,17 +32,9 @@
    "max": 1776,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
-  "src/interpreter/tests/classes.rs": {
-   "max": 1141,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/tests/expressions.rs": {
-   "max": 1211,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
   "src/interpreter/value/callables.rs": {
    "max": 1244,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/value/instance.rs": {
    "max": 1937,
@@ -86,69 +70,25 @@
   }
  },
  "fn": {
-  "src/interpreter/ast_value.rs::stmt_to_value": {
-   "max": 349,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/classes/bytes_methods.rs::eval_bytes_method": {
-   "max": 281,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/classes/method_call.rs::eval_method_call_full": {
-   "max": 297,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/classes/string_methods.rs::eval_str_method": {
-   "max": 666,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/cpp_bridge/codegen.rs::gen_dll_fn": {
-   "max": 231,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/eval/attrs.rs::get_attr_val": {
-   "max": 336,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/eval/builtins.rs::eval_builtin_ident_call": {
-   "max": 246,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
   "src/interpreter/eval/calls.rs::call_type_by_name_evaled": {
    "max": 206,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/eval/native.rs::call_native_function": {
    "max": 206,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/definitions.rs::exec_class_def": {
    "max": 283,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/dispatch.rs::exec": {
    "max": 231,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/modules.rs::load_cpp_wrapper_dll": {
    "max": 214,
    "reason": "フェーズ 7: full_compile が触る範囲"
-  },
-  "src/interpreter/ops/display.rs::display": {
-   "max": 215,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/ops/equality.rs::values_eq_at": {
-   "max": 266,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/ops/hash.rs::hash_into": {
-   "max": 278,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/ops/operators.rs::apply_binop": {
-   "max": 469,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/main.rs::run_program": {
    "max": 277,
@@ -214,43 +154,19 @@
  "dup": {
   "src/interpreter/built_in_types.rs": {
    "max": 9,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/classes/object_methods.rs": {
-   "max": 26,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/classes/set_methods.rs": {
-   "max": 15,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/classes/string_methods.rs": {
-   "max": 50,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/cs_dll_runtime.rs": {
-   "max": 18,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/cs_proc_runtime.rs": {
-   "max": 22,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/eval/builtins.rs": {
-   "max": 16,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "フェーズ 7: 重複の相手 exec/definitions.rs が full_compile の触る範囲"
   },
   "src/interpreter/eval/native.rs": {
    "max": 122,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/definitions.rs": {
    "max": 49,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/mod.rs": {
    "max": 8,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "消さない（structure_plan.md D-5）: DeclOrigin の一覧は使う側がそれぞれ全部の種類を書く"
   },
   "src/interpreter/exec/modules.rs": {
    "max": 34,
@@ -264,29 +180,13 @@
    "max": 32,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
-  "src/interpreter/ops/typecheck.rs": {
-   "max": 32,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
   "src/interpreter/resolver.rs": {
    "max": 8,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/str_methods.rs": {
-   "max": 12,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
-  },
-  "src/interpreter/value/core.rs": {
-   "max": 16,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "消さない（structure_plan.md D-5）: DeclOrigin の一覧は使う側がそれぞれ全部の種類を書く"
   },
   "src/interpreter/value/instance.rs": {
    "max": 38,
    "reason": "フェーズ 7: full_compile が触る範囲"
-  },
-  "src/interpreter/vm_toplevel.rs": {
-   "max": 18,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/partial_compiler/llvm_codegen/blk.rs": {
    "max": 68,
@@ -392,7 +292,7 @@
  "type": {
   "ClassValue": {
    "max": 516,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "Compiler": {
    "max": 3558,
@@ -407,12 +307,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "Interpreter": {
-   "max": 22755,
+   "max": 21412,
    "reason": "500 行にしない（利用者 2026-12-22）"
-  },
-  "ListData": {
-   "max": 556,
-   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "Op": {
    "max": 563,
@@ -438,6 +334,6 @@
  },
  "refs": {
   "dirs": 912,
-  "interpreter": 831
+  "interpreter": 828
  }
 }

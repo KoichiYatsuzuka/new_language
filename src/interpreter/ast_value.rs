@@ -264,91 +264,45 @@ pub fn stmts_to_value(stmts: &[Stmt]) -> Value {
 // Statement conversion
 // ---------------------------------------------------------------------------
 
+/// `name` と式 1 つを持つ文（宣言と代入）。
+fn named_expr(type_name: &str, name: &str, field: &str, expr: &Expr) -> Value {
+    ns(type_name, vec![("name", Value::str(name)), (field, expr_to_value(expr))])
+}
+
 pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
     match stmt {
         Stmt::Expr(expr, ..) => ns("StmtExpr", vec![("expr", expr_to_value(expr))]),
 
-        Stmt::Let(name, _, expr, _) => ns(
-            "StmtLet",
-            vec![
-                ("name", Value::str(name.as_str())),
-                ("expr", expr_to_value(expr)),
-            ],
-        ),
-        Stmt::Const(name, _, expr, _) => ns(
-            "StmtConst",
-            vec![
-                ("name", Value::str(name.as_str())),
-                ("expr", expr_to_value(expr)),
-            ],
-        ),
-        Stmt::Mut(name, _, expr, _) => ns(
-            "StmtMut",
-            vec![
-                ("name", Value::str(name.as_str())),
-                ("expr", expr_to_value(expr)),
-            ],
-        ),
-        Stmt::Static(name, expr, _) => ns(
-            "StmtStatic",
-            vec![
-                ("name", Value::str(name.as_str())),
-                ("expr", expr_to_value(expr)),
-            ],
-        ),
-        Stmt::LetTuple { targets, value, .. } => ns(
-            "StmtLetTuple",
-            vec![
-                ("targets", tuple_targets_list(targets)),
-                ("value", expr_to_value(value)),
-            ],
-        ),
-
-        Stmt::Assign { name, value, .. } => ns(
-            "StmtAssign",
-            vec![
-                ("name", Value::str(name.as_str())),
-                ("value", expr_to_value(value)),
-            ],
-        ),
-        Stmt::AttrAssign { target, value, span: _ } => ns(
-            "StmtAttrAssign",
-            vec![
-                ("target", expr_to_value(target)),
-                ("value", expr_to_value(value)),
-            ],
-        ),
+        // ── 宣言と代入 ──
+        Stmt::Let(name, _, expr, _) => named_expr("StmtLet", name, "expr", expr),
+        Stmt::Const(name, _, expr, _) => named_expr("StmtConst", name, "expr", expr),
+        Stmt::Mut(name, _, expr, _) => named_expr("StmtMut", name, "expr", expr),
+        Stmt::Static(name, expr, _) => named_expr("StmtStatic", name, "expr", expr),
+        Stmt::DebugLet(name, expr) => named_expr("StmtDebugLet", name, "expr", expr),
+        Stmt::LetTuple { targets, value, .. } => {
+            ns("StmtLetTuple", vec![("targets", tuple_targets_list(targets)), ("value", expr_to_value(value))])
+        }
+        Stmt::Assign { name, value, .. } => named_expr("StmtAssign", name, "value", value),
+        Stmt::AttrAssign { target, value, span: _ } => {
+            ns("StmtAttrAssign", vec![("target", expr_to_value(target)), ("value", expr_to_value(value))])
+        }
         Stmt::AttrCompoundAssign { target, op, value, span: _ } => ns(
             "StmtAttrCompoundAssign",
-            vec![
-                ("target", expr_to_value(target)),
-                ("op", binop_str(op)),
-                ("value", expr_to_value(value)),
-            ],
+            vec![("target", expr_to_value(target)), ("op", binop_str(op)), ("value", expr_to_value(value))],
         ),
         Stmt::CompoundAssign { name, op, value, .. } => ns(
             "StmtCompoundAssign",
-            vec![
-                ("name", Value::str(name.as_str())),
-                ("op", binop_str(op)),
-                ("value", expr_to_value(value)),
-            ],
+            vec![("name", Value::str(name.as_str())), ("op", binop_str(op)), ("value", expr_to_value(value))],
         ),
+        Stmt::Freeze(name, _) => ns("StmtFreeze", vec![("name", Value::str(name.as_str()))]),
 
-        Stmt::If { branches, else_body, span: _ } => ns(
-            "StmtIf",
-            vec![
-                ("branches", branches_list(branches)),
-                ("else_body", opt_stmts(else_body.as_ref())),
-            ],
-        ),
-        Stmt::While { cond, body, span: _ } => ns(
-            "StmtWhile",
-            vec![
-                ("cond", expr_to_value(cond)),
-                ("body", stmts_list(body)),
-            ],
-        ),
+        // ── 制御 ──
+        Stmt::If { branches, else_body, span: _ } => {
+            ns("StmtIf", vec![("branches", branches_list(branches)), ("else_body", opt_stmts(else_body.as_ref()))])
+        }
+        Stmt::While { cond, body, span: _ } => {
+            ns("StmtWhile", vec![("cond", expr_to_value(cond)), ("body", stmts_list(body))])
+        }
         Stmt::For { targets, mut_targets, iter, body, span: _ } => ns(
             "StmtFor",
             vec![
@@ -358,27 +312,83 @@ pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
                 ("body", stmts_list(body)),
             ],
         ),
-        Stmt::Match { subject, arms, .. } => ns(
-            "StmtMatch",
-            vec![
-                ("subject", expr_to_value(subject)),
-                ("arms", match_arms_list(arms)),
-            ],
-        ),
+        Stmt::Match { subject, arms, .. } => {
+            ns("StmtMatch", vec![("subject", expr_to_value(subject)), ("arms", match_arms_list(arms))])
+        }
         Stmt::Block(stmts) => ns("StmtBlock", vec![("stmts", stmts_list(stmts))]),
-
         Stmt::Return(e, _) => ns("StmtReturn", vec![("expr", opt_expr(e.as_ref()))]),
         Stmt::Break(_) => ns("StmtBreak", vec![]),
         Stmt::Continue(_) => ns("StmtContinue", vec![]),
         Stmt::Pass => ns("StmtPass", vec![]),
-
-        Stmt::BlockReturn(expr, _) => {
-            ns("StmtBlockReturn", vec![("expr", expr_to_value(expr))])
-        }
+        Stmt::BlockReturn(expr, _) => ns("StmtBlockReturn", vec![("expr", expr_to_value(expr))]),
         Stmt::LoopYield(expr, _) => ns("StmtLoopYield", vec![("expr", expr_to_value(expr))]),
         Stmt::Yield(expr, _) => ns("StmtYield", vec![("expr", expr_to_value(expr))]),
-        Stmt::Freeze(name, _) => ns("StmtFreeze", vec![("name", Value::str(name.as_str()))]),
+        Stmt::Try { body, handlers, finally_body, span: _ } => ns(
+            "StmtTry",
+            vec![
+                ("body", stmts_list(body)),
+                ("handlers", handlers_list(handlers)),
+                ("finally_body", opt_stmts(finally_body.as_ref())),
+            ],
+        ),
+        Stmt::Raise { exc, .. } => ns("StmtRaise", vec![("exc", opt_expr(exc.as_ref()))]),
+        Stmt::AsyncAssign { target, return_type, stmts } => ns(
+            "StmtAsyncAssign",
+            vec![
+                ("target", Value::str(target.as_str())),
+                ("return_type", opt_str(return_type)),
+                ("stmts", stmts_list(stmts)),
+            ],
+        ),
 
+        // ── 定義 ──
+        Stmt::FnDef { .. }
+        | Stmt::GenDef { .. }
+        | Stmt::ClassDef { .. }
+        | Stmt::TraitDef { .. }
+        | Stmt::ProtocolDef { .. }
+        | Stmt::Field { .. }
+        | Stmt::MetaDecorated { .. }
+        | Stmt::MetaFnDef { .. }
+        | Stmt::NewTypeDef { .. }
+        | Stmt::EnumDef { .. } => definition_to_value(stmt),
+        Stmt::Quote(e) => ns("StmtQuote", vec![("value", expr_to_value(e))]),
+
+        // ── import・イベント・デバッグ ──
+        Stmt::Import { lang, module, alias, .. } => ns(
+            "StmtImport",
+            vec![("lang", Value::str(lang.as_str())), ("module", str_list(module)), ("alias", opt_str(alias))],
+        ),
+        Stmt::FromImport { lang, module, names, .. } => {
+            let names = names.iter().map(|(nm, al)| pair(Value::str(nm.as_str()), opt_str(al))).collect();
+            ns(
+                "StmtFromImport",
+                vec![
+                    ("lang", Value::str(lang.as_str())),
+                    ("module", str_list(module)),
+                    ("names", Value::List(crate::interpreter::ListRef::new(names))),
+                ],
+            )
+        }
+        Stmt::EventSubscribe { source, handler, is_once, is_async, .. } => ns(
+            "StmtEventSubscribe",
+            vec![
+                ("source", expr_to_value(source)),
+                ("handler", expr_to_value(handler)),
+                ("is_once", Value::Bool(*is_once)),
+                ("is_async", Value::Bool(*is_async)),
+            ],
+        ),
+        Stmt::EventUnsubscribe { source, handler, .. } => {
+            ns("StmtEventUnsubscribe", vec![("source", expr_to_value(source)), ("handler", expr_to_value(handler))])
+        }
+        Stmt::BreakPoint { .. } => ns("StmtBreakPoint", vec![]),
+    }
+}
+
+/// 定義の文（[`stmt_to_value`] が定義の種類だけを渡す）。
+fn definition_to_value(stmt: &Stmt) -> Value {
+    match stmt {
         Stmt::FnDef {
             name,
             template_params,
@@ -496,7 +506,6 @@ pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
                 ("is_placing", Value::Bool(*is_placing)),
             ],
         ),
-        Stmt::Quote(e) => ns("StmtQuote", vec![("value", expr_to_value(e))]),
         Stmt::NewTypeDef { name, original } => ns(
             "StmtNewTypeDef",
             vec![
@@ -524,93 +533,7 @@ pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
                 ],
             )
         }
-        Stmt::Try {
-            body,
-            handlers,
-            finally_body,
-            span: _,
-        } => ns(
-            "StmtTry",
-            vec![
-                ("body", stmts_list(body)),
-                ("handlers", handlers_list(handlers)),
-                ("finally_body", opt_stmts(finally_body.as_ref())),
-            ],
-        ),
-        Stmt::Raise { exc, .. } => ns("StmtRaise", vec![("exc", opt_expr(exc.as_ref()))]),
-
-        Stmt::Import {
-            lang,
-            module,
-            alias,
-            ..
-        } => ns(
-            "StmtImport",
-            vec![
-                ("lang", Value::str(lang.as_str())),
-                ("module", str_list(module)),
-                ("alias", opt_str(alias)),
-            ],
-        ),
-        Stmt::FromImport {
-            lang,
-            module,
-            names,
-            ..
-        } => {
-            let names_val = Value::List(crate::interpreter::ListRef::new(
-                names
-                    .iter()
-                    .map(|(nm, al)| pair(Value::str(nm.as_str()), opt_str(al)))
-                    .collect(),
-            ));
-            ns(
-                "StmtFromImport",
-                vec![
-                    ("lang", Value::str(lang.as_str())),
-                    ("module", str_list(module)),
-                    ("names", names_val),
-                ],
-            )
-        }
-        Stmt::AsyncAssign {
-            target,
-            return_type,
-            stmts,
-        } => ns(
-            "StmtAsyncAssign",
-            vec![
-                ("target", Value::str(target.as_str())),
-                ("return_type", opt_str(return_type)),
-                ("stmts", stmts_list(stmts)),
-            ],
-        ),
-
-        Stmt::BreakPoint { .. } => ns("StmtBreakPoint", vec![]),
-        Stmt::DebugLet(name, expr) => ns(
-            "StmtDebugLet",
-            vec![
-                ("name", Value::str(name.as_str())),
-                ("expr", expr_to_value(expr)),
-            ],
-        ),
-
-        Stmt::EventSubscribe { source, handler, is_once, is_async, .. } => ns(
-            "StmtEventSubscribe",
-            vec![
-                ("source", expr_to_value(source)),
-                ("handler", expr_to_value(handler)),
-                ("is_once", Value::Bool(*is_once)),
-                ("is_async", Value::Bool(*is_async)),
-            ],
-        ),
-        Stmt::EventUnsubscribe { source, handler, .. } => ns(
-            "StmtEventUnsubscribe",
-            vec![
-                ("source", expr_to_value(source)),
-                ("handler", expr_to_value(handler)),
-            ],
-        ),
+        _ => unreachable!("stmt_to_value passes only definitions"),
     }
 }
 

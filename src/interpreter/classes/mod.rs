@@ -3,6 +3,7 @@
 // クラスのインスタンス化、メソッド呼び出し、継承チェーン探索、組み込み型メソッドディスパッチを提供する。
 // このファイルは共有の自由ヘルパー(ファイル引数解析・バイト変換)を保持し、役割別サブモジュールを宣言する。
 
+use crate::interpreter::ops::{codecs, typecheck::runtime_type_name};
 use super::{ByteModeRust, Value};
 
 // ---------------------------------------------------------------------------
@@ -30,6 +31,20 @@ fn file_bool_arg(
         }
         _ => Err(format!("TypeError: {name}() takes at most one argument")),
     }
+}
+
+/// Arrow の形の読み（`read` / `read_line` / `read_letter`）の前の確かめ: 閉じていれば `IOError`、読む向きの端なら `EOFError` / `BOFError`。
+fn file_check_readable(fd: &super::FileData, backward: bool) -> Result<(), String> {
+    if fd.is_closed {
+        return Err("IOError: I/O operation on closed file".to_string());
+    }
+    if !backward && fd.pointer == fd.content.len() {
+        return Err("EOFError: EOF".to_string());
+    }
+    if backward && fd.pointer == 0 {
+        return Err("BOFError: BOF".to_string());
+    }
+    Ok(())
 }
 
 /// `(content)` 形式の単一引数を解析して値への参照を返す。
@@ -112,7 +127,7 @@ fn file_size_arg(
                 Value::Bool(b) => Ok(Some(usize::from(*b))),
                 other => Err(format!(
                     "TypeError: argument should be integer or None, not '{}'",
-                    crate::interpreter::ops::typecheck::runtime_type_name(other)
+                    runtime_type_name(other)
                 )),
             }
         }
@@ -153,7 +168,7 @@ fn file_read_end(fd: &super::FileData, size: Option<usize>, line: bool) -> usize
 fn file_bytes_value(data: &[u8], fd: &super::FileData) -> Result<Value, String> {
     match (&fd.byte_mode, fd.py_mode.is_some()) {
         (ByteModeRust::Text, true) => {
-            crate::interpreter::ops::codecs::decode(data, crate::interpreter::ops::codecs::Codec::Utf8, "strict")
+            codecs::decode(data, codecs::Codec::Utf8, "strict")
                 .map(Value::str)
         }
         (mode, _) => bytes_to_value(data, mode),
@@ -162,7 +177,7 @@ fn file_bytes_value(data: &[u8], fd: &super::FileData) -> Result<Value, String> 
 
 /// 書く値をバイトにする。返すのは（バイト, 書いた数＝テキストは文字・バイト列はバイト）。
 fn file_encode(val: &Value, fd: &super::FileData) -> Result<(Vec<u8>, usize), String> {
-    let type_name = crate::interpreter::ops::typecheck::runtime_type_name(val);
+    let type_name = runtime_type_name(val);
     match (&fd.byte_mode, val) {
         (ByteModeRust::Text, Value::Str(s)) => Ok((s.as_bytes().to_vec(), s.chars().count())),
         (ByteModeRust::Byte, Value::Bytes(b)) if fd.py_mode.is_some() => Ok((b.to_vec(), b.len())),
@@ -203,6 +218,7 @@ mod ptr_methods;
 mod class_methods;
 mod dict_methods;
 mod frozen_list_methods;
+mod list_methods;
 mod object_methods;
 mod set_methods;
 // 番号で呼ぶ組み込みの値のメソッド（speed_plan.md 2-4）
