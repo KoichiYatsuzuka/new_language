@@ -358,6 +358,11 @@ site-packages は写しません。
     `tuple[str, str]`・書かなければ `Any`）。別名を使う別名と、ほかのモジュールから import した別名もたどる（numpy の
     `np.zeros(shape)` の `_ShapeLike` は `Union[SupportsIndex, Sequence[SupportsIndex]]`）。値の代入（`MAX = 10` / `x = f()`）は
     別名ではない。⚠ 以前は別名を読まず、別名を書いた引数・戻り値は `Any` だった
+  - **PEP 695 の型引数**（Python 3.12・`def f[T](x: T) -> T` / `class Box[T: (int, str)](Base)`・numpy 2.x の型スタブ）: 型引数は
+    関数・メソッドの名前に含めず、注釈の中の型引数は `Any`（`TypeVar` で書いた型変数と同じく、Arrow では検査しない・`mustbe` で
+    絞る）。`@overload` の形も同じ名前にそろい、クラスの基底・protocol の型引数も読む（`gate/ffi/py_pep695_generics.ar`・`_error`）。
+    ⚠ 以前は `(` の手前までを名前にしていたので、numpy 2.x を import すると型スタブの作り方の都合のエラーが import の行に何千件も
+    出ていた（open_bugs.md #2・numpy 1.x の型スタブは `TypeVar` で書くので出なかった）
   - **小文字のクラスと総称のクラス**（6-11・`examples/interop/py_numpy_types.ar`・`_error`）: そのファイルが宣言した小文字のクラス
     （numpy の `ndarray` / `dtype`）も型になり、総称のクラスの注釈（`ndarray[Any, dtype[...]]` / `Box[int]`）は型引数を落とした
     クラスの型（Python の総称のクラスは Arrow のテンプレートではない）。⇒ `np.arange(3)` / `np.zeros(..)` / `a.reshape(..)` は

@@ -1,0 +1,29 @@
+# py_pep695_generics.ar — PEP 695 の型引数（`def f[T](..)` / `class Box[T: (int, str)](Base)`）を持つ Python のモジュール
+# （open_bugs.md #2・numpy 2.x の型スタブがこの書き方）
+#
+# - 型引数は関数・メソッドの名前に含めない（以前は `pick[S: int]` が名前になり、型スタブの作り方の都合のエラーが import の行に
+#   出ていた。`@overload` の無い `same` は名前が合わず `has no member` だった）
+# - 注釈の中の型引数は `Any`（モジュールの `TypeVar` と同じ）。`@overload` の形は名前がそろい、最初に当てはまる形を選ぶ
+# - クラスの型引数の中の括弧（制約の組）を基底の並びと取り違えない（`b.hello()` は基底のメソッド）
+# - 複数行の型引数の並び（`def twice[\n    W: (int, str),\n](x: W)`）
+from ..lib.check import check_eq
+
+import[py] test_modules.py_pep695_generics as g
+
+mut b = g.Box(3)
+check_eq(b.hello(), "hello", "the base after the type parameters")
+check_eq(b.count(1), 2, "a plain method of a generic class")
+
+# `@overload` の形で戻り値の型が決まる（最初に当てはまる形。総称の形の `S` は `Any`）
+let s: str = b.pick("a")
+let n = b.pick(4) mustbe int
+check_eq(s, "a", "the str variant of pick")
+check_eq(n, 4, "the generic variant of pick")
+
+# 型引数だけの注釈は `Any`（使う前に絞る）
+let v = b.same(5) mustbe int
+check_eq(v + 1, 6, "a generic method without overloads")
+let w = g.ident("x") mustbe str
+check_eq(w, "x", "a generic module function")
+let t = g.twice(21) mustbe int
+check_eq(t, 42, "type parameters over several lines")

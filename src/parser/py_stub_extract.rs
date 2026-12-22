@@ -621,6 +621,26 @@ fn py_line_indent(line: &str) -> usize {
     line.chars().take_while(|c| c.is_whitespace()).count()
 }
 
+/// `class` の行の、クラス名と PEP 695 の型引数（`class Box[T: int]`）の後ろ（基底の並びから）。型引数が無ければクラス名の後ろ。
+fn py_header_after_type_params(header: &str) -> &str {
+    let Some(rest) = header.strip_prefix("class ") else { return header };
+    let rest = rest.trim_start();
+    let name_end = rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len());
+    let after = &rest[name_end..];
+    match py_type_param_list(after) {
+        Some((_, next)) => &after[next..],
+        None => after,
+    }
+}
+
+/// `class` の行の PEP 695 の型引数の名前（`class Box[T: int, U]` の `T`・`U`）。無ければ空。
+fn py_header_type_params(header: &str) -> Vec<String> {
+    let Some(rest) = header.strip_prefix("class ") else { return Vec::new() };
+    let rest = rest.trim_start();
+    let name_end = rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len());
+    py_type_param_list(&rest[name_end..]).map(|(names, _)| names).unwrap_or_default()
+}
+
 /// `class Foo` や `class Foo(Base):` からクラス名を取り出す。
 fn py_parse_class_name(trimmed: &str) -> Option<String> {
     let rest = trimmed.strip_prefix("class ")?;
@@ -631,8 +651,79 @@ fn py_parse_class_name(trimmed: &str) -> Option<String> {
     if name.is_empty() { None } else { Some(name.to_string()) }
 }
 
+/// PEP 695 の型引数の並び（`[T: int, *Ts, **P]`）。`text` は `[` で始まる。型引数の名前と、対応する `]` の次の位置を返す。
+///
+/// ⚠ 制約の組（`[T: (int, str)]`）や既定値（PEP 696 の `[T = int]`）の中の括弧も数える。`[` で始まらない・閉じないなら `None`。
+fn py_type_param_list(text: &str) -> Option<(Vec<String>, usize)> {
+    if !text.starts_with('[') {
+        return None;
+    }
+    let mut depth = 0i32;
+    for (k, ch) in text.char_indices() {
+        match ch {
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    let names = split_top_level(&text[1..k], ',')
+                        .into_iter()
+                        .filter_map(|p| {
+                            let p = p.trim().trim_start_matches('*').trim_start();
+                            let end = p.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(p.len());
+                            (end > 0).then(|| p[..end].to_string())
+                        })
+                        .collect();
+                    return Some((names, k + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 注釈の綴りの中の型引数の名前（識別子として現れたもの・`x.T` の属性は除く）を `Any` にする（PEP 695 の関数の型引数）。
+fn py_type_params_to_any(text: &str, names: &[String]) -> String {
+    if names.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut word = String::new();
+    let mut prev: Option<char> = None;
+    let flush = |word: &mut String, out: &mut String, before: Option<char>| {
+        if !word.is_empty() {
+            if before != Some('.') && names.iter().any(|n| n == word) {
+                out.push_str("Any");
+            } else {
+                out.push_str(word);
+            }
+            word.clear();
+        }
+    };
+    let mut word_before: Option<char> = None;
+    for ch in text.chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            if word.is_empty() {
+                word_before = prev;
+            }
+            word.push(ch);
+        } else {
+            flush(&mut word, &mut out, word_before);
+            out.push(ch);
+        }
+        prev = Some(ch);
+    }
+    flush(&mut word, &mut out, word_before);
+    out
+}
+
 /// `def` / `async def` をパースして `(名前, 戻り値アノテーション, 引数の配列, body_start_idx, func_indent)` を返す。
-/// 複数行シグネチャはブラケット深さを追跡して結合する（最大 40 行）。
+/// 複数行シグネチャはブラケット深さを追跡して結合する。
+///
+/// PEP 695 の型引数（`def __new__[ScalarT: generic](..)`）は名前に含めず、引数と戻り値の注釈の中の型引数は `Any` にする
+/// （モジュールの `TypeVar` と同じく、型の検査器が呼び出しごとに決める型で、Arrow では検査しない）。
+/// ⚠ 以前は `(` の手前までを名前にしていたので、名前が `__new__[ScalarT: generic]` になり、型検査がテンプレートの具体化と
+///   みなして、スタブの作り方の都合のエラーを import の行に何千件も出していた（numpy 2.x・open_bugs.md #2）。
 fn py_parse_func_def(
     lines: &[&str],
     start: usize,
@@ -640,14 +731,9 @@ fn py_parse_func_def(
     let start_line = lines[start];
     let func_indent = py_line_indent(start_line);
     let trimmed = start_line.trim_start();
-
-    // 関数名を取り出す
-    let after_def = trimmed
-        .strip_prefix("async def ")
-        .or_else(|| trimmed.strip_prefix("def "))?;
-    let paren = after_def.find('(')?;
-    let name = after_def[..paren].trim().to_string();
-    if name.is_empty() { return None; }
+    if !(trimmed.starts_with("def ") || trimmed.starts_with("async def ")) {
+        return None;
+    }
 
     // 複数行シグネチャを1行に結合（括弧が閉じるまで）
     // ⚠ 以前は 40 行で打ち切っていたので、引数の多い関数（pandas の `read_csv` は約 60 行）が閉じ括弧に届かず、宣言ごと
@@ -672,8 +758,24 @@ fn py_parse_func_def(
         }
     }
 
+    // 関数名と PEP 695 の型引数（型引数の並びは複数行のことがある・numpy の `def reshape[`）
+    let after_def = combined
+        .strip_prefix("async def ")
+        .or_else(|| combined.strip_prefix("def "))?
+        .trim_start();
+    let name_len = after_def.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(after_def.len());
+    let name = after_def[..name_len].to_string();
+    if name.is_empty() { return None; }
+    let mut rest = after_def[name_len..].trim_start();
+    let mut type_params: Vec<String> = Vec::new();
+    if let Some((names, next)) = py_type_param_list(rest) {
+        type_params = names;
+        rest = rest[next..].trim_start();
+    }
+    if !rest.starts_with('(') { return None; }
+
     // 閉じ括弧の位置を探す
-    let open = combined.find('(')?;
+    let open = combined.len() - rest.len();
     let mut pd = 0i32;
     let mut close = None;
     for (k, ch) in combined[open..].char_indices() {
@@ -687,7 +789,7 @@ fn py_parse_func_def(
         }
     }
     let close = close?;
-    let params = combined[open + 1..close].to_string();
+    let params = py_type_params_to_any(&combined[open + 1..close], &type_params);
     let after = combined[close + 1..].trim();
 
     // `-> ReturnType:` の形式から戻り値アノテーションを取り出す。
@@ -715,7 +817,7 @@ fn py_parse_func_def(
             }
         }
         let s = s[..end].trim();
-        if s.is_empty() { None } else { Some(s.to_string()) }
+        if s.is_empty() { None } else { Some(py_type_params_to_any(s, &type_params)) }
     } else {
         None
     };

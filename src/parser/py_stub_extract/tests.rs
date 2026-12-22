@@ -409,3 +409,55 @@ fn annotated_module_globals_are_declared() {
         ]
     );
 }
+
+/// PEP 695 の型引数（numpy 2.x の型スタブ・open_bugs.md #2）: 名前に含めず、注釈の中の型引数は `Any`。制約の組・複数行の並び・
+/// `@overload` の形も同じ名前にそろう。クラスの型引数の中の括弧を基底と取り違えない
+#[test]
+fn pep695_type_params_are_not_part_of_the_name() {
+    use crate::ast::Stmt;
+    let src = "class Base:\n    def hello(self) -> str: ...\n\n\
+               class Box[T: (int, str)](Base):\n    \
+                   @overload\n    def make[S: int](self, x: S, meta: dict[str, Any] = ...) -> S: ...\n    \
+                   @overload\n    def make(self, x: str) -> str: ...\n    \
+                   def make(self, x): return x\n    \
+                   def keep[U](self, x: U, n: T) -> list[U]: ...\n\n\
+               def ident[V](x: V, /) -> V: ...\n\
+               def pick[\n    W: (int, str),\n](x: W, y: np.W) -> W: ...\n";
+    let stmts = extract_py_type_stubs(src);
+    let (_, methods, _) = class_parts(&stmts, "Box");
+    let names: Vec<&str> = methods.iter().map(|(n, _, _)| n.as_str()).collect();
+    assert!(names.contains(&"hello"), "the base after the type parameters is read: {names:?}");
+    assert!(names.contains(&"make") && names.contains(&"keep"), "{names:?}");
+    assert!(!names.iter().any(|n| n.contains('[')), "{names:?}");
+    let keep = methods.iter().find(|(n, _, _)| n == "keep").unwrap();
+    assert_eq!(keep.1, vec!["self:".to_string(), "x:Any".to_string(), "n:Any".to_string()]);
+    assert_eq!(keep.2, "py_list[Any]", "a stub's list[T] reads as py_list[T]");
+    // `@overload` の形は本体の `make` の中に入る（別の宣言として残らない）
+    let Some(Stmt::ClassDef { body, .. }) = stmts.iter().find(|s| matches!(s, Stmt::ClassDef { name, .. } if name == "Box")) else { panic!() };
+    let make: Vec<&Stmt> = body.iter().filter(|s| matches!(s, Stmt::FnDef { name, .. } if name == "make")).collect();
+    assert_eq!(make.len(), 1);
+    let Stmt::FnDef { body: variants, .. } = make[0] else { panic!() };
+    assert_eq!(variants.len(), 2, "both overload variants are attached to the body");
+    let fns: Vec<(String, Vec<String>, String)> = stmts
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::FnDef { name, params, return_type, .. } => Some((
+                name.clone(),
+                params.iter().map(|p| p.type_ann.clone().unwrap_or_default()).collect(),
+                return_type.clone().unwrap_or_default(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert!(fns.contains(&("ident".to_string(), vec!["Any".to_string()], "Any".to_string())), "{fns:?}");
+    // 複数行の型引数の並び。属性（`np.W`）の `W` は型引数ではない（このファイルに無い名前なので結局 `Any`）
+    assert!(fns.iter().any(|(n, ps, r)| n == "pick" && ps.len() == 2 && r == "Any"), "{fns:?}");
+}
+
+/// 型引数を `Any` にするのは識別子だけ（属性・ほかの名前の一部は残す）
+#[test]
+fn pep695_type_params_to_any_replaces_whole_identifiers() {
+    let names = vec!["T".to_string()];
+    assert_eq!(py_type_params_to_any("x: T, y: list[T], z: np.T, w: Tx, v: \"T\"", &names), "x: Any, y: list[Any], z: np.T, w: Tx, v: \"Any\"");
+    assert_eq!(py_type_param_list("[T: (int, str), *Ts, **P, D = int](x)"), Some((vec!["T".to_string(), "Ts".to_string(), "P".to_string(), "D".to_string()], 34)));
+}

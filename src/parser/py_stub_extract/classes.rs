@@ -2,7 +2,10 @@
 
 use super::type_text::{py_type_to_arrow, union_of};
 use crate::parser::types::split_top_level;
-use super::{py_attr_decl, py_block_end, py_line_indent, py_mark_overload, py_method, py_open_params, py_params, py_parse_class_name, py_parse_func_def, py_strip_comment, py_unquote};
+use super::{
+    py_attr_decl, py_block_end, py_header_after_type_params, py_header_type_params, py_line_indent, py_mark_overload, py_method, py_open_params,
+    py_params, py_parse_class_name, py_parse_func_def, py_strip_comment, py_unquote,
+};
 
 /// Python のクラスに付けるフラグ（クラスの宣言のデコレータ）: メンバーの顔ぶれが分からない（`members_unresolved`）。
 /// 型検査は外部言語のクラスにデコレータがあるとメンバー存在検査を黙らせる（`TypeRegistryBuilder` の `foreign_depth`）。
@@ -49,6 +52,10 @@ fn py_protocol_params(header: &str) -> Option<Vec<String>> {
         if let Some(generic) = bases.iter().find(|b| head(b) == "Generic") {
             params = args(generic);
         }
+    }
+    // PEP 695 の protocol（`class SupportsX[T](Protocol):`）は型引数をクラス名の後ろに書く
+    if params.is_empty() {
+        params = py_header_type_params(header);
     }
     Some(params)
 }
@@ -155,6 +162,8 @@ fn py_class_stub_named(
 
 /// `class` の行に書いた基底（`object` とキーワード引数 `metaclass=..` を除く・書いた綴り）。
 fn py_header_bases(header: &str) -> Vec<String> {
+    // PEP 695 の型引数（`class C[T: (int, str)](Base):`）は基底ではない。その中の括弧を基底の並びと取り違えない
+    let header = py_header_after_type_params(header);
     match (header.find('('), header.rfind(')')) {
         (Some(o), Some(c)) if o < c => split_top_level(&header[o + 1..c], ',')
             .into_iter()

@@ -381,7 +381,7 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
   `compare_wasm_frontend`: 1,458 / 1,458 が同じ。
 - 速さは測っていない（Python が PATH にあるときの経路は変えていない）。
 
-## 3-6 目標 1 の完了条件を確かめ、`release.ps1`・スキル・文書を合わせる（2026-12-22・判定は U-8 待ち）
+## 3-6 目標 1 の完了条件を確かめ、`release.ps1`・スキル・文書を合わせる（2026-12-22・D-6）
 
 ### 完了条件の確かめ（3-5 の exe・`standalone_gate.ps1`）
 
@@ -407,3 +407,18 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
 - `release` スキル（2・5・6 段と報告）、README のクイックスタート（`--standalone` と 3 つのビルド）、`docs/grammar/00_overview.md`
   （`--standalone` の行）。README の例（`examples/basics/variable.ar`）は、出来た exe の出力が `arrow` と同じことを確かめた。
 - 例題は足していない: `--standalone` は文法ではなく、例題（`examples/`）は `arrow x.ar` で走らせる見本のため。
+
+### 判定（D-6）と numpy 2.x の型スタブ（open_bugs.md #2）
+
+- 利用者の決定（2026-12-22）: `recursion_limit` の落ち方は仕様（ガードページで止まり、ほかのプロセスには届かない）。numpy の 4 件は直してから判定する。
+- 原因: numpy 2.x の型スタブは PEP 695 の総称のメソッド（`def __new__[ScalarT: generic](..)`・2.5.4 の `.pyi` に 1,619 個、1.26.4 は 0 個）で書かれ、
+  抽出器が `(` の手前までを名前にしたので、名前が `]` で終わり、型検査がテンプレートの具体化とみなして、スタブの作り方の都合のエラーを
+  import の行に出していた。機械によって出たり出なかったりしたのは numpy の版の違い（この環境は 3.12.3・2.5.4、起票した環境は 1.26.4）。
+- 直したこと: `py_parse_func_def` が型引数の並び（制約の組・複数行の並び・`*Ts` / `**P` / 既定値）を名前から外し、注釈の中の型引数を `Any`
+  にする。クラスの型引数の中の括弧を基底の並びと取り違えない・PEP 695 の protocol の型引数も読む。`gate/ffi/py_pep695_generics.ar`・`_error`。
+- 確かめ: `gates_every_time` 1191 / 1191（numpy の 6 件も通った）、`compare_outputs -A`（3-5 の exe）の差は numpy の 6 件と新しい 2 件だけ、
+  `compare_wasm_frontend` の差 0、`cargo test --lib` は既知の DxLib の 1 件だけ不合格、`check_examples` 846 件中 845 件（落ちたのは環境の
+  `event_external_handler` だけ。⇒ 次のリリースで numpy のために `-AllowExampleFailures` は要らない）。
+- 完了条件: `standalone_gate` は 624 件中 623 件（落ちるのは仕様の `recursion_limit` だけ）、Python のテストは 142 / 142（numpy の 4 件と新しい
+  1 件を含む。`-Only` で外すものは無くなった）。⇒ 目標 1 は D-6 のもとで達した。
+- 計画書から移した注: §2 の起票のときの「1,056 中 870」は import される側のファイルも数えた数。

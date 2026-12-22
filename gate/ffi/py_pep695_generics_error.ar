@@ -1,0 +1,10 @@
+# py_pep695_generics_error.ar — PEP 695 の型引数を持つ Python のメソッドも、名前で引けて型が付く（open_bugs.md #2）
+#
+# 期待されるエラー（StaticTypeError・実行の前）:
+#   選んだ `@overload` の形（`pick(x: str) -> str`）の戻り値は str なので、int の変数に入らない
+#   引数の数が合わない（以前は名前が `same[U]` になり、`has no member 'same'` だった）
+import[py] test_modules.py_pep695_generics as g
+
+mut b = g.Box(3)
+let x: int = b.pick("a")   # expect: static VarTypeMismatch
+b.same(1, 2)   # expect: static CallArgCountMismatch
