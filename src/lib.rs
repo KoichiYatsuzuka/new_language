@@ -89,6 +89,8 @@ enum Mode {
     /// 単独で動くプログラムのビルド: 入口から届く全モジュールをコンパイルして 1 つのフォルダに出す（第 2 要素は出力のフォルダ・
     /// full_compile_plan.md 2-3）。
     Standalone(String, String),
+    /// 同じものを 1 つの exe にする（第 2 要素は exe を置くフォルダ・full_compile_plan.md 4-2）。
+    StandaloneExe(String, String),
     /// `--standalone` のフォルダ（第 1 要素）を 1 つの exe（第 2 要素）にまとめる（full_compile_plan.md 4-1）。
     Bundle(String, String),
     /// C# スタブ生成モード: .NET DLL から `.ars` スタブファイルを生成する。
@@ -130,14 +132,18 @@ fn parse_args() -> Mode {
                         std::process::exit(1);
                     });
             }
-            "--standalone" => {
+            flag @ ("--standalone" | "--standalone-exe") => {
                 let entry = args.get(i + 1).filter(|a| !a.starts_with('-'));
                 let out = args.get(i + 2).filter(|a| *a == "-o" || *a == "--out").and(args.get(i + 3));
                 let (Some(entry), Some(out)) = (entry, out) else {
-                    eprintln!("Error: usage: arrow --standalone <entry.ar> -o <output folder>");
+                    eprintln!("Error: usage: arrow {flag} <entry.ar> -o <output folder>");
                     std::process::exit(1);
                 };
-                return Mode::Standalone(entry.clone(), out.clone());
+                return if flag == "--standalone" {
+                    Mode::Standalone(entry.clone(), out.clone())
+                } else {
+                    Mode::StandaloneExe(entry.clone(), out.clone())
+                };
             }
             "--bundle" => {
                 let folder = args.get(i + 1).filter(|a| !a.starts_with('-'));
@@ -794,22 +800,19 @@ fn interpreter_main() {
             }
         }
 
+        Mode::StandaloneExe(entry, out) => {
+            let built = partial_compiler::standalone::standalone_exe_beside_this_exe().and_then(|base| {
+                partial_compiler::standalone::build_exe(std::path::Path::new(&entry), std::path::Path::new(&out), &base)
+            });
+            if let Err(e) = built {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+
         Mode::Bundle(folder, out) => {
             // 出来合いの exe はこの `arrow.exe` の隣のもの（起動用 exe・付属 DLL と同じ・`RuntimeFiles::beside_this_exe`）
-            let base = std::env::current_exe()
-                .map_err(|e| format!("Error: cannot find arrow's own file: {e}"))
-                .map(|exe| exe.with_file_name(partial_compiler::standalone::standalone_exe_name()))
-                .and_then(|base| {
-                    if base.is_file() {
-                        Ok(base)
-                    } else {
-                        Err(format!(
-                            "Error: '{}' is not next to arrow; build it with `cargo build --release -p arrow-standalone`",
-                            base.display()
-                        ))
-                    }
-                });
-            let built = base.and_then(|base| {
+            let built = partial_compiler::standalone::standalone_exe_beside_this_exe().and_then(|base| {
                 partial_compiler::standalone::bundle_folder(std::path::Path::new(&folder), &base, std::path::Path::new(&out))
             });
             if let Err(e) = built {
@@ -959,6 +962,19 @@ pub fn run_bundled_exe() -> i32 {
 /// `out` に書く（`partial_compiler::standalone::bundle_folder`。`crates/arrow-standalone` のテストも使う）。エラーは表示する文字列。
 pub fn bundle_folder(folder: &std::path::Path, base: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
     partial_compiler::standalone::bundle_folder(folder, base, out)
+}
+
+/// `arrow --standalone-exe`（full_compile_plan.md 4-2）: 入口 `entry` から届く全モジュールをコンパイルし、出来合いの exe `base` の後ろに付けて
+/// `out/<入口の名前>.exe` に書く（`partial_compiler::standalone::build_exe`。`crates/arrow-standalone` のテストも使う）。
+/// 構文解析と検査は深いので、`arrow.exe` と同じ大きさのスタックのスレッドで走らせる。エラーは表示する文字列。
+pub fn build_standalone_exe(entry: &std::path::Path, out: &std::path::Path, base: &std::path::Path) -> Result<(), String> {
+    let (entry, out, base) = (entry.to_path_buf(), out.to_path_buf(), base.to_path_buf());
+    std::thread::Builder::new()
+        .stack_size(INTERP_STACK_SIZE)
+        .spawn(move || partial_compiler::standalone::build_exe(&entry, &out, &base))
+        .map_err(|e| format!("Error: failed to spawn the build thread: {e}"))?
+        .join()
+        .map_err(|_| "Error: the build panicked".to_string())?
 }
 
 fn run_bundled_exe_inner() -> Result<i32, String> {

@@ -236,12 +236,16 @@ find the same modules under the same names. It also copies the launcher next to 
 - Nothing is written unless everything compiles. A `modules` folder that `--standalone` did not make is never replaced.
 - `Parser::compiled_entry` (the entry is a `.arc`): `import[ar]` falls back to the `.arc`, since the folder has no `.ar`.
 
-### `--bundle <dir> -o <file.exe>`: one exe (`standalone.rs` `bundle_folder`, `src/bundle.rs`, full_compile_plan.md 4-1 / D-7)
+### `--standalone-exe <entry> -o <dir>` / `--bundle <dir> -o <file.exe>`: one exe (`standalone.rs` `build_exe` / `bundle_folder`, `src/bundle.rs`, full_compile_plan.md 4-1 / 4-2 / D-7)
 
-Packs every file of a `--standalone` folder's `modules/` (`ARBF` header, name + bytes per file, trailer `len | ARBUNDLE`) onto a copy
-of `arrow_standalone.exe` next to `arrow.exe` (`crates/arrow-standalone`, the `arrow` lib linked statically — the VM included).
-`bundle_folder` refuses a base that already carries a bundle, and one whose version (the bare exe answers `--arrow-runtime-version`)
-differs from the manifest's `runtime`.
+`--standalone-exe` compiles exactly as `--standalone` (`compile_program`) but writes nothing but `<dir>/<entry stem>.exe`: the
+`modules/` contents, packed (`ARBF` header, version 2, name + bytes per file, trailer `len | ARBUNDLE`), appended to a copy of
+`arrow_standalone.exe` next to `arrow.exe` (`crates/arrow-standalone`, the `arrow` lib linked statically — the VM included).
+`--bundle` packs an existing `--standalone` folder's `modules/` the same way. Both refuse a base that already carries a bundle, and
+one whose version (the bare exe answers `--arrow-runtime-version`) differs from this arrow's / the manifest's `runtime`.
+`--standalone-exe` replaces only an exe that carries a bundle (one it made); any other file of that name stays.
+
+- A name ending in `/` is an empty directory (an `__init__`-less package with no files, `import empty`; bundle version 2).
 
 - At start (`arrow::run_bundled_exe`) the exe reads only its trailer and the bundle, and `import_fs::mount`s it at
   `<exe dir>/modules`: every `import_fs` query under that directory is answered from memory, never from disk, so paths, module names

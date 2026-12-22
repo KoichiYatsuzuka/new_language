@@ -17,9 +17,13 @@
 // ディレクトリから探すので（`crate::module_path`）、同じ規則のまま同じモジュールに届き、モジュールの名前（`__parent__.lib.util`）も
 // 変わらない。
 //
+// `arrow --standalone-exe <入口> -o <フォルダ>`（4-2・`build_exe`）は、同じ `modules/` の中身をフォルダに書かず、出来合いの exe
+// （`arrow_standalone.exe`・VM を含む）の後ろに付けて `<フォルダ>/<入口の名前>.exe` 1 つにする（`crate::bundle`）。exe は束を自分のフォルダの
+// `modules` に置いたものとして読むので、上と同じ規則で同じモジュールに届く。
+//
 // 流れ: 入口を読んで静的に検査しながら、読んだモジュールを記録する（`parser::imports::StandaloneScan`・外部言語の import はここでエラー）
-// → Python のモジュールが import するものをたどる（`python_part`）→ 1 つずつコンパイルする（スレッドで並列）→ 全部できてから書く。
-// 1 つでも失敗したら何も書かない。
+// → Python のモジュールが import するものをたどる（`python_part`）→ 1 つずつコンパイルする（スレッドで並列・`compile_program`）→
+// 全部できてから書く。1 つでも失敗したら何も書かない。
 //
 // ⚠ `--compile` と違い、モジュールは入口から import したときと同じ起点で読む（ドット無しの import は入口のディレクトリから）。
 
@@ -159,6 +163,69 @@ struct Built {
     functions: usize,
 }
 
+/// コンパイルしたプログラム: `modules/` に置く全部（[`build`] はフォルダに書き、[`build_exe`] は出来合いの exe に付ける）。
+struct Program {
+    built: Vec<Built>,
+    /// 写すファイル（Python のファイルと設定・3-5）。`modules/` からの相対
+    copies_in: Vec<(PathBuf, Vec<u8>)>,
+    /// `__init__` の無い空のパッケージのディレクトリ（`modules/` からの相対。ファイルが無いので別に作る）
+    namespace_dirs: Vec<PathBuf>,
+    /// 入口の `.arc`（`modules/` からの相対）
+    entry_rel: PathBuf,
+    /// 最初の `import[py]` の位置
+    python_import: Option<crate::token::Span>,
+}
+
+/// 入口 `entry`（`.ar` か `.arc`）を検査しながら届くモジュールを記録し、全部をコンパイルする（何も書かない）。
+fn compile_program(entry: &Path) -> Result<Program, String> {
+    // 静的なエラーは import 先の分も入口の検査で出る
+    let entry_module = read_entry(entry)?;
+    let root_dir = entry.parent().unwrap_or(Path::new("")).to_path_buf();
+    let scan = Rc::new(RefCell::new(StandaloneScan::default()));
+    analyze(&entry_module.source, &entry_module.filename, Some(root_dir.clone()), None, Some(&scan))?;
+    let scan = scan.take();
+
+    let entry_abs = entry_module.path.clone();
+    let mut modules = vec![entry_module];
+    modules.extend(scan.modules);
+    let python = python_part(&scan.python_files, &root_dir)?;
+    let mut dirs = scan.namespace_dirs.clone();
+    dirs.extend(python.files.iter().map(|f| f.parent().unwrap_or(Path::new("")).to_path_buf()));
+    dirs.extend(python.config.iter().map(|(dir, _)| dir.clone()));
+    let base = common_dir(&modules, &dirs)?;
+    let jobs = distinct_modules(modules, &base)?;
+    let built = compile_all(&jobs, &root_dir)?;
+    let mut copies_in = Vec::new();
+    for f in &python.files {
+        let bytes = std::fs::read(f).map_err(|e| format!("Error reading {}: {e}", f.display()))?;
+        copies_in.push((rel_under(f, &base), bytes));
+    }
+    if let Some((dir, text)) = &python.config {
+        copies_in.push((rel_under(dir, &base).join(CONFIG_FILE), text.clone().into_bytes()));
+    }
+    let namespace_dirs = scan.namespace_dirs.iter().map(|d| rel_under(d, &base)).collect();
+    Ok(Program { built, copies_in, namespace_dirs, entry_rel: output_path(&entry_abs, &base), python_import: scan.python_import })
+}
+
+/// 何を作ったかを表示する。`shown` は `modules/` の中のパスを表示する形、`where_` は Python の注意の「どこに写さないか」。
+fn report(program: &Program, shown: impl Fn(&Path) -> String, where_: &str) {
+    for b in &program.built {
+        println!("Compiled : {} ({} function(s))", shown(&b.rel), b.functions);
+    }
+    for (rel, _) in &program.copies_in {
+        println!("Copied   : {}", shown(rel));
+    }
+    if let Some(at) = &program.python_import {
+        let ver = crate::import_fs::python_version().map_or(String::new(), |v| format!(" {v}"));
+        println!(
+            "Note     : the program uses `import[py]` ({}:{}); it needs Python{ver} where it runs \
+             (Python's own modules and site-packages are not copied into {where_})",
+            at.file, at.line
+        );
+    }
+    println!("Entry    : {}", shown(&program.entry_rel));
+}
+
 /// 入口 `entry`（`.ar` か `.arc`）から届く全モジュールをコンパイルして、`out/modules/` に置く。`runtime` があれば、起動用 exe を
 /// `out/<入口の名前>.exe`、付属 DLL を `out/` に写す（`None` はモジュールだけ・単体テスト）。
 pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>) -> Result<(), String> {
@@ -186,37 +253,12 @@ pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>) -> Result
         ));
     }
 
-    // 入口を検査しながら、届くモジュールを記録する。静的なエラーは import 先の分も入口の検査で出る
-    let entry_module = read_entry(entry)?;
-    let root_dir = entry.parent().unwrap_or(Path::new("")).to_path_buf();
-    let scan = Rc::new(RefCell::new(StandaloneScan::default()));
-    analyze(&entry_module.source, &entry_module.filename, Some(root_dir.clone()), None, Some(&scan))?;
-    let scan = scan.take();
-
-    let entry_abs = entry_module.path.clone();
-    let mut modules = vec![entry_module];
-    modules.extend(scan.modules);
-    let python = python_part(&scan.python_files, &root_dir)?;
-    let mut dirs = scan.namespace_dirs.clone();
-    dirs.extend(python.files.iter().map(|f| f.parent().unwrap_or(Path::new("")).to_path_buf()));
-    dirs.extend(python.config.iter().map(|(dir, _)| dir.clone()));
-    let base = common_dir(&modules, &dirs)?;
-    let jobs = distinct_modules(modules, &base)?;
-    let built = compile_all(&jobs, &root_dir)?;
-    let mut copies_in = Vec::new();
-    for f in &python.files {
-        let bytes = std::fs::read(f).map_err(|e| format!("Error reading {}: {e}", f.display()))?;
-        copies_in.push((rel_under(f, &base), bytes));
-    }
-    if let Some((dir, text)) = &python.config {
-        copies_in.push((rel_under(dir, &base).join(CONFIG_FILE), text.clone().into_bytes()));
-    }
+    let program = compile_program(entry)?;
 
     // 書くのは全部できてから。隣に作ってから名前を変える（途中で失敗しても、前に作ったものは残る）
-    let entry_rel = output_path(&entry_abs, &base);
     let existed = out.exists();
     let tmp = out.join(format!(".{MODULES_DIR}_{}.tmp", std::process::id()));
-    write_modules(&tmp, &built, &copies_in, &scan.namespace_dirs, &base, &entry_rel)
+    write_modules(&tmp, &program)
         .and_then(|()| if modules_dir.exists() { std::fs::remove_dir_all(&modules_dir) } else { Ok(()) })
         .and_then(|()| std::fs::rename(&tmp, &modules_dir))
         .map_err(|e| {
@@ -236,21 +278,7 @@ pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>) -> Result
         })?;
     }
 
-    for b in &built {
-        println!("Compiled : {} ({} function(s))", modules_dir.join(&b.rel).display(), b.functions);
-    }
-    for (rel, _) in &copies_in {
-        println!("Copied   : {}", modules_dir.join(rel).display());
-    }
-    if let Some(at) = &scan.python_import {
-        let ver = crate::import_fs::python_version().map_or(String::new(), |v| format!(" {v}"));
-        println!(
-            "Note     : the program uses `import[py]` ({}:{}); it needs Python{ver} where it runs \
-             (Python's own modules and site-packages are not copied into the folder)",
-            at.file, at.line
-        );
-    }
-    println!("Entry    : {}", modules_dir.join(&entry_rel).display());
+    report(&program, |rel| modules_dir.join(rel).display().to_string(), "the folder");
     if let Some((_, exe)) = copies.first() {
         println!("Program  : {}", exe.display());
     }
@@ -520,29 +548,31 @@ fn compile_one(m: &ScannedModule, root_dir: &Path) -> Result<(Vec<u8>, usize), S
 }
 
 /// `dir` に全部のモジュール・写すファイル（Python のファイルと設定・3-5）・空の名前空間パッケージのディレクトリ・入口の記録を書く。
-fn write_modules(
-    dir: &Path,
-    built: &[Built],
-    files: &[(PathBuf, Vec<u8>)],
-    namespace_dirs: &[PathBuf],
-    base: &Path,
-    entry_rel: &Path,
-) -> std::io::Result<()> {
+fn write_modules(dir: &Path, program: &Program) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    for d in namespace_dirs {
-        std::fs::create_dir_all(dir.join(d.strip_prefix(base).expect("the base is an ancestor of every directory")))?;
+    for d in &program.namespace_dirs {
+        std::fs::create_dir_all(dir.join(d))?;
     }
-    let all = built.iter().map(|b| (&b.rel, &b.bytes)).chain(files.iter().map(|(rel, bytes)| (rel, bytes)));
-    for (rel, bytes) in all {
+    for (rel, bytes) in program_files(program) {
         let path = dir.join(rel);
         std::fs::create_dir_all(path.parent().expect("a module is inside the folder"))?;
         std::fs::write(&path, bytes)?;
     }
+    std::fs::write(dir.join(MANIFEST), manifest_text(&program.entry_rel))
+}
+
+/// プログラムのファイル（コンパイルしたモジュールと写すファイル）の、`modules/` からの相対のパスと中身。
+fn program_files(program: &Program) -> impl Iterator<Item = (&PathBuf, &Vec<u8>)> {
+    program.built.iter().map(|b| (&b.rel, &b.bytes)).chain(program.copies_in.iter().map(|(rel, bytes)| (rel, bytes)))
+}
+
+/// `standalone.json` の中身。入口は `/` で区切った `modules/` からの相対。
+/// `runtime` はこの arrow の版（写す付属 DLL・付ける出来合いの exe と同じ。`RuntimeFiles::beside_this_exe` と [`build_exe`] が照らした）。
+fn manifest_text(entry_rel: &Path) -> String {
     let entry: Vec<_> = entry_rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    // `runtime` はこの arrow の版（写す付属 DLL と同じ・`RuntimeFiles::beside_this_exe` が照らした）
     let runtime = crate::runtime_version().to_string_lossy();
     let manifest = serde_json::json!({ "format": MANIFEST_FORMAT, "entry": entry.join("/"), "runtime": runtime });
-    std::fs::write(dir.join(MANIFEST), format!("{manifest}\n"))
+    format!("{manifest}\n")
 }
 
 /// `arc` が `--standalone` で作ったフォルダの入口か: 祖先のディレクトリのうちいちばん近い `standalone.json` が、`arc` を入口に書いているか。
@@ -582,6 +612,85 @@ pub fn standalone_exe_name() -> String {
     format!("arrow_standalone{}", std::env::consts::EXE_SUFFIX)
 }
 
+/// この `arrow.exe` の隣の出来合いの exe（起動用 exe・付属 DLL と同じ置き場・[`RuntimeFiles::beside_this_exe`]）。無ければエラー。
+pub fn standalone_exe_beside_this_exe() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Error: cannot find arrow's own file: {e}"))?;
+    let base = exe.with_file_name(standalone_exe_name());
+    if base.is_file() {
+        Ok(base)
+    } else {
+        Err(format!("Error: '{}' is not next to arrow; build it with `cargo build --release -p arrow-standalone`", base.display()))
+    }
+}
+
+/// `arrow --standalone-exe <入口> -o <フォルダ>`（full_compile_plan.md 4-2）: 入口から届く全モジュールをコンパイルし（[`build`] と同じ）、
+/// 出来合いの exe `base` の後ろに付けて `out/<入口の名前>.exe` に書く。フォルダに置くのはこの exe 1 つだけ（目標 2）。
+/// ⚠ `base` の版はこの arrow と同じか（`base --arrow-runtime-version`）をコンパイルの前に確かめる。前に `--standalone-exe` が作った exe
+/// （束の付いた exe）だけを置き換え、ほかのファイルは上書きしない。
+pub fn build_exe(entry: &Path, out: &Path, base: &Path) -> Result<(), String> {
+    let stem = entry.file_stem().ok_or_else(|| format!("Error: '{}' has no file name", entry.display()))?;
+    let exe = out.join(format!("{}{}", stem.to_string_lossy(), std::env::consts::EXE_SUFFIX));
+    if exe.exists() && !matches!(crate::bundle::read_from_file(&exe), Ok(Some(_))) {
+        return Err(format!(
+            "Error: '{}' already exists and was not made by `--standalone-exe`; choose another output folder",
+            exe.display()
+        ));
+    }
+    let mut bytes = check_base(base, &crate::runtime_version().to_string_lossy(), "this arrow")?;
+
+    let program = compile_program(entry)?;
+    let name = |rel: &Path| -> Result<String, String> {
+        let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
+        parts.map(|p| p.join("/")).ok_or_else(|| format!("Error: '{}' is not a Unicode path; it cannot go into an exe", rel.display()))
+    };
+    let mut files = crate::bundle::Files::new();
+    for (rel, data) in program_files(&program) {
+        files.push((name(rel)?, data.clone()));
+    }
+    // 空のパッケージのディレクトリは `/` で終わる名前（`modules/` 自身は要らない）
+    for d in program.namespace_dirs.iter().filter(|d| !d.as_os_str().is_empty()) {
+        files.push((format!("{}/", name(d)?), Vec::new()));
+    }
+    files.push((MANIFEST.to_string(), manifest_text(&program.entry_rel).into_bytes()));
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    bytes.extend(crate::bundle::pack(&files));
+
+    // 隣に書いてから名前を変える（途中で失敗しても、前に作った exe は残る。走っている exe は置き換えられずエラー）
+    let existed = out.exists();
+    let tmp = exe.with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::create_dir_all(out).and_then(|()| std::fs::write(&tmp, &bytes)).and_then(|()| std::fs::rename(&tmp, &exe)).map_err(
+        |e| {
+            // ⚠ 片付けの失敗は無視してよい（元のエラーを知らせる）
+            let _ = std::fs::remove_file(&tmp);
+            if !existed {
+                let _ = std::fs::remove_dir(out);
+            }
+            format!("Error: cannot write '{}': {e}", exe.display())
+        },
+    )?;
+    let in_exe = |rel: &Path| format!("{} > {}", MODULES_DIR, rel.display());
+    report(&program, in_exe, "the program");
+    println!("Program  : {}", exe.display());
+    Ok(())
+}
+
+/// 出来合いの exe `base` を読み、束が付いていないことと、版が `want` であることを確かめて中身を返す（`whose` は `want` の持ち主・エラーに出す）。
+fn check_base(base: &Path, want: &str, whose: &str) -> Result<Vec<u8>, String> {
+    let bytes = std::fs::read(base).map_err(|e| format!("Error: cannot read '{}': {e}", base.display()))?;
+    if crate::bundle::find(&bytes).is_some() {
+        return Err(format!("Error: '{}' already carries a program; use arrow's own '{}'", base.display(), standalone_exe_name()));
+    }
+    let have = exe_runtime_version(base)?;
+    if have != want {
+        return Err(format!(
+            "Error: '{}' is version '{have}', but {whose} is '{want}' (they were built from different sources or settings); \
+             build them with the same arrow",
+            base.display()
+        ));
+    }
+    Ok(bytes)
+}
+
 /// `arrow --bundle <フォルダ> -o <exe>`（full_compile_plan.md 4-1）: `--standalone` で作ったフォルダ（目標 1）の `modules/` を 1 つにまとめ、
 /// 出来合いの exe `base`（`arrow_standalone.exe`）の後ろに付けて `out` に書く。できた exe は 1 つだけで動く（目標 2）: `modules/` を
 /// 自分のフォルダの `modules` に置いたものとして読む（`import_fs::mount`）。
@@ -589,18 +698,7 @@ pub fn standalone_exe_name() -> String {
 pub fn bundle_folder(folder: &Path, base: &Path, out: &Path) -> Result<(), String> {
     let modules = folder.join(MODULES_DIR);
     let (_entry, runtime) = read_manifest(&modules)?;
-    let mut bytes = std::fs::read(base).map_err(|e| format!("Error: cannot read '{}': {e}", base.display()))?;
-    if crate::bundle::find(&bytes).is_some() {
-        return Err(format!("Error: '{}' already carries a program; use arrow's own '{}'", base.display(), standalone_exe_name()));
-    }
-    let have = exe_runtime_version(base)?;
-    if have != runtime {
-        return Err(format!(
-            "Error: '{}' is version '{have}', but '{}' was built for '{runtime}'; build both with the same arrow",
-            base.display(),
-            folder.display()
-        ));
-    }
+    let mut bytes = check_base(base, &runtime, &format!("'{}'", folder.display()))?;
     let files = crate::bundle::collect_folder(&modules).map_err(|e| format!("Error: cannot read '{}': {e}", modules.display()))?;
     bytes.extend(crate::bundle::pack(&files));
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {

@@ -459,3 +459,28 @@ exe の中の Python のモジュールは一時ファイルを作らずにメ�
 - `gates_every_time` 1191 / 1191。`compare_outputs -A`（3-5 の exe）の差は 3-6 と同じ 8 件（numpy と PEP 695 のテスト）だけ。
   `compare_wasm_frontend` の差 0（1,460 件）。
 - 速さは測っていない（表が無いときは `OnceLock` を 1 回読むだけ）。
+
+## 4-2 入口の `.ar` から exe 1 つを作る（2026-12-22）
+
+### 作り方
+
+- `arrow --standalone-exe <入口> -o <フォルダ>`: `--standalone` と同じコンパイル（`standalone::compile_program` に切り出した）をし、`modules/` の
+  中身をフォルダに書かずに束にして、`arrow.exe` の隣の `arrow_standalone.exe` の写しの後ろに付ける。フォルダに置くのは
+  `<入口の名前>.exe` だけ。1-1 の試験が前から前提としていた形。出来合いの exe の版はコンパイルの前に照らす。前に `--standalone-exe` が作った exe
+  （束の付いた exe）だけを置き換え、ほかのファイルは上書きしない。`--bundle` は残した（`--standalone` のフォルダから作る道）。
+- 4-1 で落ちていたもの: `__init__` の無い空のパッケージ（ファイルが無いディレクトリ）は束に入らず、exe の中で `import empty` が見つからなかった
+  （gate/ にはこの形が無く、`standalone` の単体テストだけが書いていた）。束の版を 2 にし、名前が `/` で終わる空の項目をディレクトリとした
+  （`--standalone-exe` は空のパッケージを、`--bundle` は空のディレクトリを入れる・`import_fs::mount` が読む）。
+- `standalone_gate.ps1` の `-ViaBundle`（4-1 の 2 段のビルド）を外し、`-Goal 2` は `--standalone-exe` で 1 段にビルドする。
+- `release_smoke.ps1` に `--standalone-exe` の確かめを足した（exe だけができ、PATH を絞って `3` が出るか）。
+
+### 確かめ
+
+- `standalone_gate.ps1 -Goal 2`: **624 件中 623 件**（落ちるのは仕様の `recursion_limit` だけ・D-6）、Python は **142 / 142**。ビルド 230.2 秒
+  （4-1 の 2 段では 338.4 秒）・実行 82.8 秒。- `standalone_gate.ps1 -Goal 1`（`build` を `compile_program` に分けた後）: 623 / 624・142 / 142 のまま。
+- `cargo test -p arrow-standalone`: 3 件（新しい `the_entry_becomes_one_exe`: `.ar` から機械語つきの exe を作り、フォルダは exe 1 つだけ・
+  作り直すと置き換わる・ほかの exe は上書きしない・ソースを消して空のパッケージと入口より上のモジュールが動く。4-1 の試験にも空のパッケージを
+  足した）。`src/bundle.rs` の単体テストに空のディレクトリの項目を足した。`cargo test --lib`: 1,744 件中 1,743 件（DxLib の 1 件）。
+  `cargo test -p arrow-runtime -p arrow-launcher`: 4 件・3 件。
+- `gates_every_time` 1191 / 1191。`release_smoke.ps1` ok（`--standalone-exe` の確かめを含む）。`stale_doc_refs` OK。
+- `compare_outputs -A` と `compare_wasm_frontend` は走らせていない: `arrow <テスト>.ar` の経路と wasm で読む部分（`import_fs` の wasm 版）は変えていない。

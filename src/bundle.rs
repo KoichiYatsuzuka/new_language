@@ -1,7 +1,8 @@
 // bundle.rs — 1 つの exe にまとめたプログラムのモジュールの束（full_compile_plan.md 4-1）。
 //
-// 出来合いの exe（`arrow_standalone.exe`）の後ろに、`--standalone` のフォルダの `modules/` の全ファイルを 1 つにまとめて付ける。
-// exe は起動すると自分のファイルの末尾から束を探し、`import_fs::mount` で exe のフォルダの `modules` に置いたものとして読む。
+// 出来合いの exe（`arrow_standalone.exe`）の後ろに、`--standalone` のフォルダの `modules/` の全ファイルを 1 つにまとめて付ける
+// （`arrow --bundle`・`arrow --standalone-exe` は 4-2）。exe は起動すると自分のファイルの末尾から束を探し、`import_fs::mount` で exe の
+// フォルダの `modules` に置いたものとして読む。
 //
 // ```text
 // 束      = b"ARBF" | 版 u32 | 個数 u32 | 項目 × 個数
@@ -9,13 +10,17 @@
 // 末尾    = 束の長さ u64（`ARBF` から項目の終わりまで）| b"ARBUNDLE"
 // ```
 //
+// 名前が `/` で終わる項目は空のディレクトリ（中身は空）。`__init__` の無い空のパッケージ（`import empty`）は、ファイルが無いので
+// これで残す（版 2・4-2。版 1 では落ちていた）。
+//
 // 数は全部リトルエンディアン。exe の後ろに付けても exe は動く（Windows のローダーは PE の後ろを読まない）。
 // ⚠ 中身は読み込むたびに全部メモリに載せる（`.arc` は数 MB まで。大きくなったら写像に変える）。
 
 use std::path::Path;
 
 const HEAD: &[u8; 4] = b"ARBF";
-const VERSION: u32 = 1;
+/// 2: 空のディレクトリの項目（名前が `/` で終わる）を足した（4-2）。
+const VERSION: u32 = 2;
 const TRAILER_MAGIC: &[u8; 8] = b"ARBUNDLE";
 const TRAILER_LEN: usize = 16;
 
@@ -108,10 +113,13 @@ pub fn read_from_file(exe: &Path) -> Result<Option<Files>, String> {
     parse(&bytes).map(Some).map_err(|e| format!("'{}': {e}", exe.display()))
 }
 
-/// ディレクトリ `dir` の下の全ファイル（`dir` からの相対の名前・`/` 区切り・名前の順）。
+/// ディレクトリ `dir` の下の全ファイル（`dir` からの相対の名前・`/` 区切り・名前の順）。空のディレクトリは `/` で終わる名前の空の項目。
 pub fn collect_folder(dir: &Path) -> std::io::Result<Files> {
     fn walk(dir: &Path, prefix: &str, out: &mut Files) -> std::io::Result<()> {
         let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
+        if entries.is_empty() && !prefix.is_empty() {
+            out.push((format!("{prefix}/"), Vec::new()));
+        }
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
             let name = e.file_name().into_string().map_err(|n| {
@@ -138,7 +146,11 @@ mod tests {
     /// 束は exe の後ろに付けても読め、付いていないものは `None`。壊れた束はエラー。
     #[test]
     fn packs_and_finds_after_an_exe() {
-        let files: Files = vec![("standalone.json".into(), b"{}".to_vec()), ("app/x.arc".into(), vec![0, 1, 2, 255])];
+        let files: Files = vec![
+            ("standalone.json".into(), b"{}".to_vec()),
+            ("app/x.arc".into(), vec![0, 1, 2, 255]),
+            ("app/empty/".into(), Vec::new()),
+        ];
         let mut exe = b"MZ fake exe".to_vec();
         assert_eq!(find(&exe), None);
         exe.extend(pack(&files));

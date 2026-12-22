@@ -1,6 +1,7 @@
-//! 出来合いの exe の試験（full_compile_plan.md 4-1）: `--standalone` と同じ形のフォルダ（`modules/`）を作って `arrow::bundle_folder` で
+//! 出来合いの exe の試験（full_compile_plan.md 4-1・4-2）: `--standalone` と同じ形のフォルダ（`modules/`）を作って `arrow::bundle_folder` で
 //! 1 つの exe にまとめ、フォルダを消してから、別の作業ディレクトリで exe だけを走らせる。`.arc` は埋め込みのソースだけの形（version 0）で
-//! 書く（機械語を含む本物は `standalone_gate.ps1 -Goal 2 -ViaBundle` が `arrow <テスト>.ar` と比べる）。
+//! 書く。`--standalone-exe`（`arrow::build_standalone_exe`）は `.ar` から機械語つきの exe を作る（clang が要る）。全部のテストを
+//! `arrow <テスト>.ar` と比べるのは `standalone_gate.ps1 -Goal 2`。
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -41,8 +42,10 @@ fn bundled(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
     write_arc(
         &modules.join("app/hello.arc"),
         "hello",
-        "import sub.m\nprint(args)\nprint(sub.m.f(21))\nif \"fail\" in args:\n    print(sub.m.f(-1))\n",
+        "import sub.m\nimport empty\nprint(args)\nprint(sub.m.f(21))\nif \"fail\" in args:\n    print(sub.m.f(-1))\n",
     );
+    // `__init__` の無い空のパッケージ（ファイルが無いので、束には `/` で終わる名前で入る）
+    std::fs::create_dir_all(modules.join("app/empty")).unwrap();
     let manifest = serde_json::json!({ "entry": "app/hello.arc", "format": 2, "runtime": base_version() });
     std::fs::write(modules.join("standalone.json"), manifest.to_string()).unwrap();
     let exe = root.join("out").join("hello.exe");
@@ -77,8 +80,7 @@ fn runs_the_bundled_entry_alone() {
     assert_eq!(r.code, Some(1), "{}", r.stderr);
     assert_eq!(r.stdout, "{'fail': 'true'}\n42\n");
     let m = Path::new("sub").join("m.ar");
-    for want in [format!("File \"{}\", line 3", m.display()), "ValueError: negative".to_string()] {
-        assert!(r.stderr.contains(&want), "missing {want:?} in:\n{}", r.stderr);
+    for want in [format!("File \"{}\", line 3", m.display()), "ValueError: negative".to_string()] {        assert!(r.stderr.contains(&want), "missing {want:?} in:\n{}", r.stderr);
     }
     assert!(!r.stderr.contains(&root.display().to_string()), "an absolute path in:\n{}", r.stderr);
 
@@ -104,5 +106,48 @@ fn the_bare_exe_tells_its_version_only() {
     std::fs::write(folder.join("modules/standalone.json"), manifest.to_string()).unwrap();
     let e = arrow::bundle_folder(&folder, &exe, &root.join("again.exe")).unwrap_err();
     assert!(e.contains("already carries a program"), "{e}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `--standalone-exe`（4-2）: 入口の `.ar` から、フォルダに exe 1 つだけを作る。ソースを消しても動き（空のパッケージ・入口より上の
+/// モジュールを含む）、作り直すと置き換わる。`--standalone-exe` が作っていない exe は上書きしない。
+#[test]
+fn the_entry_becomes_one_exe() {
+    let root = std::env::temp_dir().join(format!("ar_standalone_exe_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let files = [
+        ("app/run.ar", "from ..lib.util import f\nimport empty\nprint(f(41))\nprint(args)\n"),
+        ("lib/util.ar", "fn f(let x: int) -> int:\n    return x + 1\n"),
+        ("taken/run.exe", "mine"),
+    ];
+    for (path, text) in files {
+        let p = root.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    std::fs::create_dir_all(root.join("app/empty")).unwrap();
+    let (entry, out) = (root.join("app/run.ar"), root.join("out"));
+    match arrow::build_standalone_exe(&entry, &out, Path::new(BASE)) {
+        Err(e) if e.contains("clang not found") => {
+            eprintln!("SKIPPED: clang is not available");
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        r => r.unwrap(),
+    }
+    // 作り直すと置き換わる（一時ファイルは残らない）
+    arrow::build_standalone_exe(&entry, &out, Path::new(BASE)).unwrap();
+    let names: Vec<_> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, ["run.exe"]);
+    let e = arrow::build_standalone_exe(&entry, &root.join("taken"), Path::new(BASE)).unwrap_err();
+    assert!(e.contains("was not made by `--standalone-exe`"), "{e}");
+    assert_eq!(std::fs::read_to_string(root.join("taken/run.exe")).unwrap(), "mine");
+
+    std::fs::remove_dir_all(root.join("app")).unwrap();
+    std::fs::remove_dir_all(root.join("lib")).unwrap();
+    let cwd = root.join("cwd");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let r = run(&out.join("run.exe"), &["--x", "1"], &cwd);
+    assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (Some(0), "42\n{'x': '1'}\n", ""));
     let _ = std::fs::remove_dir_all(&root);
 }

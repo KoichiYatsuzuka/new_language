@@ -54,6 +54,7 @@ mod native {
     /// この表だけで答える（同じ場所にディスクのファイルがあっても見ない）。1 つの exe にまとめたプログラム（full_compile_plan.md 4-1）が、
     /// 目標 1 のフォルダの `modules/` と同じ場所（exe のフォルダの `modules`）に置く。import の探索・モジュールの名前・エラーに出す
     /// ファイル名は、ディスクから読む目標 1 と同じになる。
+    /// `/` で終わる名前は空のディレクトリ（中身は空・`crate::bundle`）。
     /// ⚠ 1 つのプロセスで 1 回だけ（2 回目はエラー）。`..` を含む・空の名前はエラー。
     pub fn mount(root: &Path, files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
         let root = crate::module_path::absolute(root);
@@ -61,15 +62,19 @@ mod native {
         let mut table = Mount { root_key: root_key.clone(), files: HashMap::new(), dirs: HashMap::new() };
         table.dirs.insert(root_key, (root.clone(), Vec::new()));
         for (rel, bytes) in files {
-            let parts: Vec<&str> = rel.split('/').collect();
-            if parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..") {
+            let (name, is_dir) = match rel.strip_suffix('/') {
+                Some(d) => (d, true),
+                None => (rel.as_str(), false),
+            };
+            let parts: Vec<&str> = name.split('/').collect();
+            if parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..") || (is_dir && !bytes.is_empty()) {
                 return Err(format!("a bundled file has a bad name: '{rel}'"));
             }
             let mut dir = root.clone();
             for (i, part) in parts.iter().enumerate() {
                 let path = dir.join(part);
                 let k = key(&path);
-                let last = i + 1 == parts.len();
+                let last = i + 1 == parts.len() && !is_dir;
                 let parent = table.dirs.get_mut(&key(&dir)).expect("the parent is registered first");
                 if !parent.1.contains(&path) {
                     parent.1.push(path.clone());

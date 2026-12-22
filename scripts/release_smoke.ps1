@@ -7,6 +7,9 @@
 #    (<name>.exe = arrow_launcher.exe + arrow_runtime.dll, full_compile_plan.md 3-4) prints 3 with PATH narrowed to
 #    System32 (no arrow.exe, no .ar). This catches a deploy folder whose arrow_runtime.dll / arrow_launcher.exe are
 #    missing or come from another build (--standalone refuses them).
+# 3. arrow.exe --standalone-exe builds it into a second folder as one exe (arrow_standalone.exe + the modules,
+#    full_compile_plan.md 4-2), which prints 3 alone in that folder, PATH narrowed the same way. This catches a missing
+#    or stale arrow_standalone.exe.
 # The script and the temporary folder are removed afterwards. Last line: RELEASE-SMOKE: ok; exit 1 on a failure.
 #
 # ASCII-only on purpose (see release.ps1).
@@ -69,6 +72,13 @@ try {
     $narrow = @{ SystemRoot = $env:SystemRoot; windir = $env:SystemRoot; SystemDrive = $env:SystemDrive
                  TEMP = $env:TEMP; TMP = $env:TEMP; PATH = "$sys32;$env:SystemRoot" }
     Assert-Three (Invoke-Smoke (Join-Path $out "$stem.exe") '' $out $narrow) "the program built by --standalone ($stem.exe)"
+
+    $one = Join-Path $out 'one'
+    $b = Invoke-Smoke $exe ('--standalone-exe "{0}" -o "{1}"' -f $smoke, $one) $ArrowDir $null
+    if ($b.Code -ne 0) { Write-Host $b.Out; Write-Host $b.Err -ForegroundColor Red; throw "arrow.exe --standalone-exe failed (exit $($b.Code))" }
+    $made = @(Get-ChildItem -LiteralPath $one -Force | ForEach-Object Name)
+    if ($made.Count -ne 1 -or $made[0] -ne "$stem.exe") { throw "--standalone-exe made '$($made -join ', ')' instead of $stem.exe alone" }
+    Assert-Three (Invoke-Smoke (Join-Path $one "$stem.exe") '' $one $narrow) "the one exe built by --standalone-exe ($stem.exe)"
 } catch {
     Write-Host "RELEASE-SMOKE: FAILED ($($_.Exception.Message))" -ForegroundColor Red
     exit 1
