@@ -76,6 +76,34 @@ pub(crate) fn trait_info_from_body(
     crate::parser::TraitInfo { template_params: template_params.to_vec(), fields, virtual_methods, default_methods, deferred }
 }
 
+/// trait の型変数 → クラスが基底に書いた型引数（`class I(H[int])` なら `T` → `int`）。個数が違えばエラー（以前は、足りない型変数は
+/// そのまま残り、余りは捨てていた・open_bugs.md #35）。
+/// ⚠ 型引数を書かない `class C(H)` は照合せず、何も置き換えない（`gate/lang/classes/trait_template_args.ar`・型検査の
+///   `subst_trait_params` も同じ）。
+///
+/// 例: `trait_type_map(&info, "I", "H", &["int".to_string()])`
+fn trait_type_map(
+    info: &crate::parser::TraitInfo,
+    class_name: &str,
+    base: &str,
+    args: &[String],
+) -> Result<HashMap<String, String>, String> {
+    let params = &info.template_params;
+    if !args.is_empty() && params.len() != args.len() {
+        return Err(format!(
+            "StaticTypeError: class `{class_name}` gives {} type argument(s) to trait `{base}`, which takes {}{}",
+            args.len(),
+            params.len(),
+            if params.is_empty() {
+                String::new()
+            } else {
+                format!(" (`{base}[{}]`)", params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "))
+            }
+        ));
+    }
+    Ok(params.iter().map(|p| p.name.clone()).zip(args.iter().cloned()).collect())
+}
+
 /// クラス本体の**仕上げ**（タスク 2-4）。次の 3 つを正しい順で行う:
 ///
 /// 1. トレイト必須フィールドの収集と仮想メソッドのオーバーライド検証
@@ -93,10 +121,11 @@ pub(crate) fn finalize_class_body(
     class_name: &str,
     bases_with_args: &[(String, Vec<String>)],
     body: &mut Vec<Stmt>,
+    node_counter: &std::rc::Rc<std::cell::Cell<u32>>,
 ) -> Result<(), String> {
     let trait_required =
         collect_trait_fields_and_check_virtuals(known_traits, class_name, bases_with_args, body)?;
-    inject_trait_default_methods(known_traits, class_name, bases_with_args, body)?;
+    inject_trait_default_methods(known_traits, class_name, bases_with_args, body, node_counter)?;
     // クラス自身のデフォルトなし mut/let フィールドを収集
     let class_required: Vec<(String, String, bool)> = body
         .iter()
@@ -177,14 +206,8 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
         .collect();
     for (base, concrete_args) in bases_with_args {
         if let Some(info) = known_traits.get(base).cloned() {
-            let (trait_tparams, trait_fields, virtual_methods) =
-                (info.template_params, info.fields, info.virtual_methods);
-            // テンプレートパラメータ → 具体型 の変換マップを構築
-            let type_map: HashMap<String, String> = trait_tparams
-                .iter()
-                .zip(concrete_args.iter())
-                .map(|(tp, arg)| (tp.name.clone(), arg.clone()))
-                .collect();
+            let type_map = trait_type_map(&info, class_name, base, concrete_args)?;
+            let (trait_fields, virtual_methods) = (info.fields, info.virtual_methods);
             // 各仮想メソッドがクラス本体でオーバーライドされているか確認
             for virt in &virtual_methods {
                 let overridden = body.iter().any(|s| {
@@ -223,10 +246,9 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
                     ));
                 }
                 if !has_default {
-                    let resolved = type_map
-                        .get(ftype)
-                        .cloned()
-                        .unwrap_or_else(|| ftype.clone());
+                    // ⚠ `list[T]` のような合成型の中の型変数も置き換える（以前は注釈が型変数そのもののときだけで、`mut xs: list[T]` の
+                    //   引数が `'T' is not a known type` になっていた・open_bugs.md #35）
+                    let resolved = crate::template_subst::subst_type(ftype, &type_map);
                     trait_required.push((base.clone(), fname.clone(), resolved, *kind == FieldKind::Mut));
                 }
             }
@@ -253,16 +275,16 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
 /// ⚠ クラスが同名メソッドを定義していれば**そちらが勝つ**（override）。
 /// ⚠ 複数の trait が同名のデフォルト実装を持つ場合は、どちらが効くか決められないので
 ///   静的エラーにする（フィールドの名前衝突と同じ方針）。
-/// ⚠ 注入するのは AST の複製なので `node_id` が trait と各実装クラスで共有される。
-///   注釈は最適化ヒントであって意味論の根拠ではないので正しさには影響しない
-///   （テンプレート実体化と同じ状況）。`SlotCache`/`AttrCache` は `Clone` が空を返すため
-///   クラスごとに再解決される。
+/// ⚠ 注入するのは AST の複製で、**型引数で置き換え、ノードに新しい番号を振る**（`subst_stmt_renumbered`・open_bugs.md #35）。
+///   `class I(H[int])` に入れる本体の `T` は `int`。型検査の注釈は番号で引くので、番号を共有すると、後に検査したクラスの
+///   型が前のクラスの本体にも効く（単相化のコピーと同じ・タスク 2-13）。
 /// 基底 trait のデフォルト実装を、クラスが定義していないものだけ注入する（自由関数版・タスク 2-4）。
 pub(crate) fn inject_trait_default_methods(
     known_traits: &std::collections::HashMap<String, crate::parser::TraitInfo>,
     class_name: &str,
     bases_with_args: &[(String, Vec<String>)],
     body: &mut Vec<Stmt>,
+    node_counter: &std::rc::Rc<std::cell::Cell<u32>>,
 ) -> Result<(), String> {
     // クラス自身が定義しているメソッド名（これらは override なので注入しない）。
     let own_methods: Vec<String> = body
@@ -275,18 +297,20 @@ pub(crate) fn inject_trait_default_methods(
     // メソッド名 → 供給元の trait 名（複数 trait からの衝突検出）。
     let mut seen: HashMap<String, String> = HashMap::new();
     let mut to_add: Vec<Stmt> = Vec::new();
-    for (base, _args) in bases_with_args {
+    for (base, args) in bases_with_args {
         let Some(info) = known_traits.get(base).cloned() else {
             continue;
         };
+        let type_map = trait_type_map(&info, class_name, base, args)?;
         for m in &info.default_methods {
             let Stmt::FnDef { name: mname, .. } = m else {
                 continue;
             };
+            let copy = || crate::template_subst::subst_stmt_renumbered(m, &type_map, node_counter);
             // trait の既定の実装は、上書きしても同名が 2 つの trait にあっても `Trait::name` の名前でも入れる（`obj::Trait.name()`
             // で呼ぶ・open_bugs.md #40・2026-12-13 の利用者の決定「①」）。trait のフィールドの `Trait::name` の鍵と同じ綴りで、
             // 生成コードの `obj::Trait.m()` も `Trait::m` のメソッドを呼ぶ。⚠ 名前に `::` を含むので、ソースから `obj.name` では引けない
-            let mut qualified = m.clone();
+            let mut qualified = copy();
             if let Stmt::FnDef { name: q, .. } = &mut qualified {
                 *q = format!("{base}::{mname}");
             }
@@ -296,11 +320,13 @@ pub(crate) fn inject_trait_default_methods(
             }
             if let Some(prev) = seen.get(mname) {
                 return Err(format!(
-                    "StaticTypeError: class `{class_name}` inherits a default                          implementation of `{mname}` from both `{prev}` and `{base}`;                          override it in `{class_name}` to resolve the ambiguity"
+                    "StaticTypeError: class `{class_name}` inherits a default \
+                     implementation of `{mname}` from both `{prev}` and `{base}`; \
+                     override it in `{class_name}` to resolve the ambiguity"
                 ));
             }
             seen.insert(mname.clone(), base.clone());
-            to_add.push(m.clone());
+            to_add.push(copy());
         }
     }
     body.extend(to_add);

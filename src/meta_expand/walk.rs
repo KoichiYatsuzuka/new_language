@@ -128,6 +128,7 @@ fn expand_class_body(
             name,
             &bases_with_args,
             &mut body,
+            &ex.node_counter,
         )
         .map_err(|e| format!("MetaError: while finishing class '{name}': {e}"))?;
     }

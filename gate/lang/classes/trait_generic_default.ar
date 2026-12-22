@@ -1,0 +1,63 @@
+# trait_generic_default.ar — 型引数を持つ trait の既定のメソッドは、クラスの書いた型引数で置き換えてクラスへ入る（open_bugs.md の #35）
+#
+# 対になる禁止の形: trait_generic_default_error.ar / trait_type_arg_count_error.ar
+#
+# ⚠ 以前は型変数のまま入り、`parameter x of mk is annotated 'T', which is not a known type` で止まった。
+
+from ...lib.check import check_eq
+
+class Box[T]:
+    mut v: T
+
+trait Holder[T]:
+    mut item: T
+    mut log: list[T]
+
+    fn swap(mut self, let x: T) -> T:
+        let old: T = self.item
+        self.item = x
+        self.log.append(old)
+        return old
+
+    fn boxed(let self) -> Box[T]:
+        return Box[T](self.item)
+
+trait Doubler[T]:
+    mut seed: T
+
+    fn double(let self) -> T:
+        return self.seed + self.seed
+
+class IntBox(Holder[int], Doubler[int]):
+    mut k: int
+
+class StrBox(Holder[str], Doubler[str]):
+    mut k: int
+
+class Gen[U](Holder[U]):
+    mut k: int
+
+class Both[A, B](Holder[dict[A, B]]):
+    mut k: int
+
+mut a = IntBox(1, [], 3, 0)
+mut b = StrBox("a", [], "s", 0)
+let before: int = a.swap(5)
+check_eq([before, a.item, a.log, a.boxed().v, a.double()], [1, 5, [1], 5, 6], "T is int")
+check_eq([b.swap("b"), b.log, b.boxed().v, b.double()], ["a", ["a"], "b", "ss"], "T is str")
+check_eq([a::Holder.swap(7), a.item], [5, 7], "the qualified name")
+mut g = Gen[float](1.5, [], 0)
+check_eq([g.swap(2.5), g.boxed().v], [1.5, 2.5], "a generic class gives its own type parameter")
+mut d = Both[str, int]({"a": 1}, [], 0)
+check_eq([d.swap({"b": 2}), d.log, d.boxed().v], [{"a": 1}, [{"a": 1}], {"b": 2}], "T is a container")
+
+# 本体に置くメタ関数の呼び出しがあるクラス（クラスの仕上げは展開の後）
+exprconst !fn add_tag() -> None:
+    quote code:
+        mut tag: str
+
+class Tagged(Holder[int]):
+    add_tag()
+
+mut t = Tagged(3, [], "t")
+check_eq([t.swap(4), t.boxed().v, t.tag], [3, 4, "t"], "a class finished after expansion")

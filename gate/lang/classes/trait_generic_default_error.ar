@@ -1,0 +1,25 @@
+# trait_generic_default_error.ar — 型引数で置き換えた既定のメソッドの本体と呼び出しの型が合わない形（open_bugs.md の #35）
+#
+# 対になる正常系: trait_generic_default.ar
+
+trait Holder[T]:
+    mut item: T
+
+    fn double(let self) -> T:
+        return self.item * 2  # expect: static IncompatibleBinOp
+
+    fn swap(mut self, let x: T) -> T:
+        let old: T = self.item
+        self.item = x
+        return old
+
+class IntBox(Holder[int]):
+    mut k: int
+
+class ListBox(Holder[dict[str, int]]):
+    mut k: int
+
+mut a = IntBox(1, 0)
+a.swap("s")  # expect: static CallArgTypeMismatch
+let s: str = a.swap(2)  # expect: static VarTypeMismatch
+let wrong = IntBox("s", 0)  # expect: static CallArgTypeMismatch

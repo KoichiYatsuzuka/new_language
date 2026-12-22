@@ -154,7 +154,7 @@ impl Parser {
         // ⚠ 配置メタ関数の呼び出し（`Stmt::Expr`・open_bugs.md #29）もメンバーを足すので同じく保留する。
         // ⚠ 展開で増えるメンバーを持つ trait（`TraitInfo::deferred`）を継ぐクラスも保留する（trait の顔ぶれが展開の後に決まる・#60）。
         if !class_finalize_deferred(&self.known_traits, &bases, &body) {
-            finalize_class_body(&self.known_traits, &name, &bases_with_args, &mut body)?;
+            finalize_class_body(&self.known_traits, &name, &bases_with_args, &mut body, &self.node_counter)?;
         }
 
         Ok(Stmt::ClassDef { src: None,

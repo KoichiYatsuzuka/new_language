@@ -1,0 +1,12 @@
+# trait_type_arg_count_error.ar — クラスが trait に渡す型引数の個数が違えばエラー（open_bugs.md の #35）
+#
+# 対になる正常系: trait_generic_default.ar。型引数を書かない `class C(Holder)` は照合しない（trait_template_args.ar）
+#
+# ⚠ 以前は余った型引数を黙って捨てていた。
+
+trait Holder[T]:
+    mut item: T
+
+class C(Holder[int, str]):
+    mut k: int
+print("not reached")  # expect: parse - "gives 2 type argument(s) to trait `Holder`, which takes 1"
