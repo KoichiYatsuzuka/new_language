@@ -72,12 +72,16 @@ use interpreter::{ExecResult, Interpreter};
 use lexer::Lexer;
 use parser::Parser;
 
+/// 利用者の引数（`--key value`）。スクリプトの `args` の dict になり、並びはコマンドラインに書いた順（open_bugs.md #123）。
+/// ⚠ `HashMap` にしないこと: 種がプロセスごとに変わり、`args` の並びが走らせるたびに変わっていた。
+type CliArgs = indexmap::IndexMap<String, String>;
+
 /// インタープリタの実行モードを表す列挙型。
 ///
 /// `parse_args()` が返す値として使われ、`main()` がモードに応じた処理へ分岐する。
 enum Mode {
     /// 通常実行モード: ソースファイルをパースして実行する。第2要素はユーザー定義CLIパラメータ。
-    Run(String, std::collections::HashMap<String, String>),
+    Run(String, CliArgs),
     /// コンパイルモード: `.arc` (バイナリ) と `.ars` (スタブ) を生成する。
     Compile(String),
     /// 単独で動くプログラムのビルド: 入口から届く全モジュールをコンパイルして 1 つのフォルダに出す（第 2 要素は出力のフォルダ・
@@ -109,8 +113,7 @@ fn parse_args() -> Mode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     let mut file_path: Option<String> = None;
-    let mut cli_params: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
+    let mut cli_params = CliArgs::new();
 
     while i < args.len() {
         match args[i].as_str() {
@@ -196,7 +199,7 @@ fn parse_args() -> Mode {
 
 /// `args[i]`（`--` で始まる）を利用者の引数として `out` に入れ、次に読む位置を返す。`arrow.exe` と付属 DLL が同じ規則で読む
 /// （full_compile_plan.md 3-3）。
-fn take_user_param(args: &[String], i: usize, out: &mut std::collections::HashMap<String, String>) -> usize {
+fn take_user_param(args: &[String], i: usize, out: &mut CliArgs) -> usize {
     let arg = args[i].as_str();
     // バイトコード VM モード: `--vm=off|auto|force` または `--vm off` 形式（Phase V・廃止したので `run_program` が警告する）。
     if arg == "--vm" || arg.starts_with("--vm=") {
@@ -395,13 +398,13 @@ fn format_static_errors(errors: &[type_check::StaticTypeError]) -> String {
 /// - `ParseError`      : 構文解析に失敗した場合。
 /// - `StaticTypeError` : 静的型検査で1件以上のエラーが検出された場合（全件を改行区切りで返す）。
 /// - 実行時エラー      : インタープリタが `Raise` または内部エラー文字列を返した場合。
-fn run_program(entry: Entry, mut cli_args: std::collections::HashMap<String, String>) -> Result<(), String> {
+fn run_program(entry: Entry, mut cli_args: CliArgs) -> Result<(), String> {
     let Entry { source, filename, source_dir, shown_root, compiled, native, standalone } = entry;
     let (source, filename) = (source.as_str(), filename.as_str());
     // #33: `--vm` は廃止した（実行経路はバイトコード VM 一本）。
     // 古いスクリプトが渡してきたら**黙って無視せず**警告する（無視すると
     // `--vm=off` を渡したつもりの比較が「同じものを 2 回実行」になって空回りする）。
-    if let Some(mode) = cli_args.remove("__vm__") {
+    if let Some(mode) = cli_args.shift_remove("__vm__") {
         eprintln!("Warning: --vm={mode} is no longer supported (the tree-walk path was removed); ignoring");
     }
     // 実行時間分布の計測（`--features prof`）。既定ビルドでは全部消える。
@@ -755,7 +758,7 @@ fn interpreter_main() {
                 native: None,
                 standalone: false,
             };
-            let result = run_program(entry, std::collections::HashMap::new());
+            let result = run_program(entry, CliArgs::new());
             interpreter::flush_python_stdio();
             if let Err(e) = result {
                 eprintln!("{e}");
@@ -902,7 +905,7 @@ fn run_entry_on_thread(entry: &str, args: &[String]) -> i32 {
         eprintln!("Error: the entry must be a compiled module (.arc): {entry}");
         return 1;
     }
-    let mut cli_args = std::collections::HashMap::new();
+    let mut cli_args = CliArgs::new();
     let mut i = 0;
     while i < args.len() {
         // `arrow.exe` は `-` で始まらない引数を入口のファイルと読み、2 つ目からは捨てる。ここに入口は来ないので全部捨てる
@@ -1047,5 +1050,18 @@ mod entry_tests {
             .unwrap();
         assert_eq!(ran, Ok(()));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 利用者の引数はコマンドラインに書いた順に並ぶ（同じキーは値が後のもの・位置が初めのもの。open_bugs.md #123）。
+    #[test]
+    fn user_params_keep_the_command_line_order() {
+        let args: Vec<String> = ["--zeta", "1", "--flag", "--alpha", "2", "--zeta", "3"].map(String::from).to_vec();
+        let mut out = super::CliArgs::new();
+        let mut i = 0;
+        while i < args.len() {
+            i = super::take_user_param(&args, i, &mut out);
+        }
+        let got: Vec<(&str, &str)> = out.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(got, [("zeta", "3"), ("flag", "true"), ("alpha", "2")]);
     }
 }

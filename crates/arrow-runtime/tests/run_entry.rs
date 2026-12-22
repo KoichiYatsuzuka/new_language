@@ -108,11 +108,12 @@ fn run(entry: &Path, args: &[&str], cwd: &Path) -> Ran {
     Ran { code: out.status.code(), stdout: text(&out.stdout), stderr: text(&out.stderr) }
 }
 
-/// 入口が import した 2 つのモジュールを読み、利用者の引数が `args` に入り、改行で終わらない最後の出力も消えない。
+/// 入口が import した 2 つのモジュールを読み、利用者の引数が書いた順に `args` に入り、改行で終わらない最後の出力も消えない。
 fn runs_the_entry_with_user_args() {
     let (root, cwd) = program("args");
-    let r = run(&root.join("app/main.arc"), &["--name", "x"], &cwd);
-    assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (Some(0), "{'name': 'x'}\n42\nno newline", ""));
+    let r = run(&root.join("app/main.arc"), &["--name", "x", "--alpha", "--b", "2"], &cwd);
+    let want = "{'name': 'x', 'alpha': 'true', 'b': '2'}\n42\nno newline";
+    assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (Some(0), want, ""));
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -946,7 +946,7 @@ impl Interpreter {
         self.toplevel_globals.extend(names);
     }
 
-    /// AST 型解決層の注釈（タスク #16）を注入する。`check_program` が生成したものを main.rs が渡す。
+    /// AST 型解決層の注釈（タスク #16）を注入する。`check_program` が生成したものを lib.rs が渡す。
     /// メインプログラムの node-id 索引。段階(b)/(c) の消費側（VM コンパイラ/eval/codegen）が参照する。
     fn set_annotations(&mut self, annotations: std::rc::Rc<crate::type_check::AstAnnotations>) {
         self.set_conforming(std::sync::Arc::clone(&annotations.conforming));
@@ -955,7 +955,8 @@ impl Interpreter {
 
     /// CLIパラメータをグローバルスコープの `args` dict として登録する。
     /// スクリプト内では `args["key"]` でアクセスできる。
-    pub fn set_cli_args(&mut self, params: HashMap<String, String>) {
+    /// dict の並びはコマンドラインに書いた順（同じキーを 2 度書けば、値は後のもの・位置は初めのもの。open_bugs.md #23）。
+    pub fn set_cli_args(&mut self, params: indexmap::IndexMap<String, String>) {
         let mut dict = DictData::new("str".to_string(), "str".to_string());
         for (k, v) in params {
             // キーは常に `str` なので `reject_key` を通らない（B1-a）。
