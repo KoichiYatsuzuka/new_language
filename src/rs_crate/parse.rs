@@ -263,25 +263,38 @@ pub(crate) fn parse_fn_sigs(source: &str) -> (Vec<RsFnSig>, Vec<RsUnsupported>) 
     (ok, bad)
 }
 
-/// 1 行にまとめたシグネチャを読む。名前すら読めなければ `None`。
-pub(crate) fn classify_fn_sig(text: &str) -> Option<Result<RsFnSig, RsUnsupported>> {
-    let name = fn_name_of(text)?;
-    let unsupported = |params: Vec<RsParam>, ret: Option<String>, reason: String| {
-        Some(Err(RsUnsupported { name: name.clone(), params, return_type: ret, reason }))
-    };
+/// 1 行にまとめたシグネチャ（関数の名前は `name`）を、引数の並びの字句と戻り値の型に分ける。
+/// 総称の関数と読めないシグネチャは `Err`（分かった引数, 理由）。`pub fn` で始まらなければ `None`。
+#[allow(clippy::type_complexity)]
+fn split_signature<'t>(
+    text: &'t str,
+    name: &str,
+) -> Option<Result<(&'t str, Option<String>), (Vec<RsParam>, String)>> {
     let rest = text.trim().strip_prefix("pub fn ")?[name.len()..].trim_start();
     if rest.starts_with('<') {
         // 引数の個数は型スタブに出す（型は `Any`）。出さないと「引数の個数が違う」という偽のエラーが重なる。
         let after = find_matching(rest, '<', '>').map_or("", |e| rest[e + 1..].trim_start());
         let params = find_matching(after, '(', ')').map(|e| parse_params(&after[1..e])).unwrap_or_default();
         let params = params.into_iter().filter(|p| !matches!(p.name.as_str(), "self")).collect();
-        return unsupported(params, None, "it is generic".to_string());
+        return Some(Err((params, "it is generic".to_string())));
     }
     let Some(paren_end) = rest.starts_with('(').then(|| find_matching(rest, '(', ')')).flatten() else {
-        return unsupported(vec![], None, "its signature could not be read".to_string());
+        return Some(Err((vec![], "its signature could not be read".to_string())));
     };
-    let params = parse_params(&rest[1..paren_end]);
-    let return_type = return_type_of(&rest[paren_end + 1..]);
+    Some(Ok((&rest[1..paren_end], return_type_of(&rest[paren_end + 1..]))))
+}
+
+/// 1 行にまとめたシグネチャを読む。名前すら読めなければ `None`。
+pub(crate) fn classify_fn_sig(text: &str) -> Option<Result<RsFnSig, RsUnsupported>> {
+    let name = fn_name_of(text)?;
+    let unsupported = |params: Vec<RsParam>, ret: Option<String>, reason: String| {
+        Some(Err(RsUnsupported { name: name.clone(), params, return_type: ret, reason }))
+    };
+    let (params_str, return_type) = match split_signature(text, &name)? {
+        Ok(parts) => parts,
+        Err((params, reason)) => return unsupported(params, None, reason),
+    };
+    let params = parse_params(params_str);
     if let Some(rt) = &return_type {
         if !is_return_type(rt) {
             let why = format!("it returns {}", type_problem(rt));
@@ -602,19 +615,10 @@ pub(crate) fn classify_method(text: &str, struct_name: &str, known_structs: &[St
     let unsupported = |params: Vec<RsParam>, ret: Option<String>, reason: String| {
         Some(MethodKind::Unsupported(RsUnsupported { name: name.clone(), params, return_type: ret, reason }))
     };
-    let rest = text.trim().strip_prefix("pub fn ")?[name.len()..].trim_start();
-    if rest.starts_with('<') {
-        // 引数の個数は型スタブに出す（型は `Any`）。出さないと「引数の個数が違う」という偽のエラーが重なる。
-        let after = find_matching(rest, '<', '>').map_or("", |e| rest[e + 1..].trim_start());
-        let params = find_matching(after, '(', ')').map(|e| parse_params(&after[1..e])).unwrap_or_default();
-        let params = params.into_iter().filter(|p| !matches!(p.name.as_str(), "self")).collect();
-        return unsupported(params, None, "it is generic".to_string());
-    }
-    let Some(paren_end) = rest.starts_with('(').then(|| find_matching(rest, '(', ')')).flatten() else {
-        return unsupported(vec![], None, "its signature could not be read".to_string());
+    let (params_str, return_type) = match split_signature(text, &name)? {
+        Ok(parts) => parts,
+        Err((params, reason)) => return unsupported(params, None, reason),
     };
-    let params_str = &rest[1..paren_end];
-    let return_type = return_type_of(&rest[paren_end + 1..]);
     let returns_self = return_type.as_deref().is_some_and(|t| t == "Self" || t == struct_name);
 
     let Some((self_mutable, by_value, params_without_self)) = parse_self_params(params_str) else {

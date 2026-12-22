@@ -177,6 +177,31 @@ impl Parser {
         })
     }
 
+    /// 省略できる型注釈 `: 型` をパースする。
+    pub(super) fn parse_opt_type_ann(&mut self) -> Result<Option<String>, String> {
+        if *self.current() != Token::Colon {
+            return Ok(None);
+        }
+        self.advance();
+        self.parse_type_expr().map(Some)
+    }
+
+    /// 仮引数リスト `(p1, p2, ..)` をパースする（`(` と `)` を含む）。
+    pub(super) fn parse_param_list(&mut self) -> Result<Vec<Param>, String> {
+        self.eat(&Token::LParen)?;
+        let mut params: Vec<Param> = Vec::new();
+        while *self.current() != Token::RParen && *self.current() != Token::Eof {
+            params.push(self.parse_param()?);
+            if *self.current() == Token::Comma {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        self.eat(&Token::RParen)?;
+        Ok(params)
+    }
+
     /// 型アノテーション文字列をパースして基底型名を返す。
     ///
     /// ジェネリック引数（`list[int]`・`dict[str, int]` 等）はスキップし基底型名のみ返す。
@@ -197,73 +222,131 @@ impl Parser {
     /// 型名として認識できないトークンが現れた場合、
     /// または `Union` に2つ未満の型引数を指定した場合
     pub(super) fn parse_type_expr(&mut self) -> Result<String, String> {
-        match self.current().clone() {
-            Token::Union => {
-                self.advance();
-                if *self.current() != Token::LBracket {
-                    return Err(
-                        "Union requires type arguments: Union[Type1, Type2, ...]".to_string()
-                    );
-                }
-                self.advance(); // consume '['
-                let mut args = Vec::new();
-                while *self.current() != Token::RBracket && *self.current() != Token::Eof {
-                    args.push(self.parse_type_expr()?);
-                    if *self.current() == Token::Comma {
-                        self.advance();
-                    }
-                }
-                self.eat(&Token::RBracket)?;
-                if args.len() < 2 {
-                    return Err(format!(
-                        "Union requires at least 2 type arguments, got {}",
-                        args.len()
-                    ));
-                }
-                return Ok(format!("Union[{}]", args.join(",")));
-            }
-            Token::Intersection => {
-                self.advance();
-                if *self.current() != Token::LBracket {
-                    return Err(
-                        "Intersection requires type arguments: Intersection[Type1, Type2, ...]"
-                            .to_string(),
-                    );
-                }
-                self.advance(); // consume '['
-                let mut args = Vec::new();
-                while *self.current() != Token::RBracket && *self.current() != Token::Eof {
-                    args.push(self.parse_type_expr()?);
-                    if *self.current() == Token::Comma {
-                        self.advance();
-                    }
-                }
-                self.eat(&Token::RBracket)?;
-                if args.len() < 2 {
-                    return Err(format!(
-                        "Intersection requires at least 2 type arguments, got {}",
-                        args.len()
-                    ));
-                }
-                return Ok(format!("Intersection[{}]", args.join(",")));
-            }
+        match self.current() {
+            Token::Union => return self.parse_combined_type("Union"),
+            Token::Intersection => return self.parse_combined_type("Intersection"),
             Token::Option => {
                 self.advance();
                 if *self.current() != Token::LBracket {
                     return Err("Option requires a type argument: Option[Type]".to_string());
                 }
-                self.advance(); // consume '['
-                let inner = self.parse_type_expr()?;
-                if *self.current() == Token::Comma {
-                    self.advance();
-                }
-                self.eat(&Token::RBracket)?;
+                let [inner] = self.parse_bracketed_types()?;
                 return Ok(format!("Option[{inner}]"));
+            }
+            // 別名（alias）は型位置では保存トークンを型として再パースして展開する。
+            // 右辺が型式でない（例: `block` 式）場合はここでエラーになる。
+            Token::Ident(name) if *self.peek1() != Token::Dot => {
+                if let Some(toks) = self.aliases.get(name).map(|e| e.tokens.clone()) {
+                    let name = name.clone();
+                    self.advance();
+                    self.note_type_ref(&name);
+                    return self.expand_alias_as_type(&name, toks);
+                }
             }
             _ => {}
         }
+        let base = self.parse_type_name()?;
+        match base.as_str() {
+            // function, function[params]->ret, function{params}->ret
+            "function" => self.parse_function_type_ann(),
+            _ if *self.current() != Token::LBracket => Ok(base),
+            "type" | "list" | "fixed_list" | "list_like" | "set" => {
+                let [elem] = self.parse_bracketed_types()?;
+                Ok(format!("{base}[{elem}]"))
+            }
+            "dict" => {
+                let [key, val] = self.parse_bracketed_types()?;
+                Ok(format!("dict[{key},{val}]"))
+            }
+            "Result" => {
+                let [ok_ty, err_ty] = self.parse_bracketed_types()?;
+                Ok(format!("Result[{ok_ty}, {err_ty}]"))
+            }
+            // `tuple[..]` と、利用者のテンプレートの具体化（`Box[int]`）。
+            //
+            // ── ユーザ定義ジェネリクスの具体化を **1 つの型名**として運ぶ ──────────────
+            //
+            // ⚠⚠ **以前はこの直後の読み飛ばしループで `[...]` を捨てていた。** そのため
+            //    `let x: Box[int]` の注釈が `"Box"` になり、型検査はフィールド型を
+            //    `class_field_details("Box")` から引いて**置換前の `T`** を得ていた。
+            //    `T` は使用箇所では見えない型変数なので、0-2/0-3 の照合が
+            //    `field 'v' of class 'Box' is declared 'T'` という**偽陽性**を出していた（実測）。
+            //
+            // ⚠⚠ **`known_templates` で絞らない**（タスク 9.7 の退行修正・2026-09-20）。
+            //
+            //    9.7 は「テンプレート名以外に `[...]` が付いていたら弾く」ことにしたが、
+            //    **パーサには判定材料が無い**。`known_templates` は
+            //    [`Self::scan_template_names`] が**自分のファイルのトークンだけ**を走査して
+            //    作るので、import 先で定義されたテンプレートは載らない。結果:
+            //
+            //      from tmod import[ar] Box      # tmod.ar に class Box[T]
+            //      let b: Box[int] = Box[int](3) # ⛔ ParseError になっていた（実測）
+            //
+            //    パースエラーなのでプログラムが動かないだけでなく、**エディタがその
+            //    ファイルを一切解析できない**（hover も診断も出ない）。
+            //
+            //    ⇒ **判定は型検査へ移した。** ここは型引数を保って `Base[Args]` という
+            //      文字列にするだけにし、「`Base` は型引数を取れるのか」は
+            //      レジストリを持つ型検査側（`check_ann_takes_no_type_args`）が決める。
+            //      そちらは import 先も読んでいるので正しく判定できる。
+            //
+            // ⚠ 旧コメントは「キャスト位置から呼ばれるので `x => list[0]` が壊れる」ことを
+            //   絞り込みの理由にしていたが、`list[` 等は**上で既に厳密パース**しているので
+            //   その例は絞り込みの有無に関係なくエラーになる（9.7 で確認済み）。
+            _ => {
+                let args = self.parse_type_list()?;
+                Ok(format!("{base}[{}]", args.join(",")))
+            }
+        }
+    }
 
-        let base = match self.current().clone() {
+    /// `Union[T1, T2, ..]` / `Intersection[T1, T2, ..]` を読む（現在のトークンは `name` のキーワード）。
+    fn parse_combined_type(&mut self, name: &str) -> Result<String, String> {
+        self.advance();
+        if *self.current() != Token::LBracket {
+            return Err(format!("{name} requires type arguments: {name}[Type1, Type2, ...]"));
+        }
+        let args = self.parse_type_list()?;
+        if args.len() < 2 {
+            return Err(format!("{name} requires at least 2 type arguments, got {}", args.len()));
+        }
+        Ok(format!("{name}[{}]", args.join(",")))
+    }
+
+    /// `[T1, T2, ..]` を読む（現在のトークンは `[`・個数は問わない）。
+    fn parse_type_list(&mut self) -> Result<Vec<String>, String> {
+        self.advance(); // consume '['
+        let mut args = Vec::new();
+        while *self.current() != Token::RBracket && *self.current() != Token::Eof {
+            args.push(self.parse_type_expr()?);
+            self.skip_comma();
+        }
+        self.eat(&Token::RBracket)?;
+        Ok(args)
+    }
+
+    /// ちょうど `N` 個の型を書く `[..]` を読む（現在のトークンは `[`）。
+    fn parse_bracketed_types<const N: usize>(&mut self) -> Result<[String; N], String> {
+        self.advance(); // consume '['
+        let mut args = std::array::from_fn(|_| String::new());
+        for arg in &mut args {
+            *arg = self.parse_type_expr()?;
+            self.skip_comma();
+        }
+        self.eat(&Token::RBracket)?;
+        Ok(args)
+    }
+
+    /// 現在のトークンがカンマなら読み進める。
+    fn skip_comma(&mut self) {
+        if *self.current() == Token::Comma {
+            self.advance();
+        }
+    }
+
+    /// 型の名前（型引数の前まで）を読む。
+    fn parse_type_name(&mut self) -> Result<String, String> {
+        let name = match self.current().clone() {
             // モジュールの型（`t.Tag` / `tags.Tag`・フェーズ10 10-8）。以前は `.` で ParseError だった。
             // ⚠ 別名（`alias`）の展開は素の名前だけ。型として控えるのは最後の名前（先頭はモジュール）。
             Token::Ident(name) if *self.peek1() == Token::Dot => {
@@ -285,24 +368,16 @@ impl Parser {
                 // ここが「この識別子は型位置にある」と言える唯一の場所。控えないと拡張が
                 // 名前引きで `int` を組み込み関数と誤認する（`note_type_ref` の doc 参照）。
                 self.note_type_ref(&name);
-                // 別名（alias）は型位置では保存トークンを型として再パースして展開する。
-                // 右辺が型式でない（例: `block` 式）場合はここでエラーになる。
-                if let Some(toks) = self.aliases.get(&name).map(|e| e.tokens.clone()) {
-                    return self.expand_alias_as_type(&name, toks);
-                }
                 name
             }
-            Token::None => {
+            Token::None | Token::Undefined | Token::Any => {
+                let name = match self.current() {
+                    Token::None => "None",
+                    Token::Undefined => "Undefined",
+                    _ => "Any",
+                };
                 self.advance();
-                "None".to_string()
-            }
-            Token::Undefined => {
-                self.advance();
-                "Undefined".to_string()
-            }
-            Token::Any => {
-                self.advance();
-                "Any".to_string()
+                name.to_string()
             }
             Token::SelfType => {
                 if self.class_or_trait_depth == 0 {
@@ -316,140 +391,7 @@ impl Parser {
             }
             tok => return Err(format!("expected type name, got `{tok}`")),
         };
-        // type[T] — preserve inner type for TypeValOf checking in the type checker.
-        if base == "type" && *self.current() == Token::LBracket {
-            self.advance(); // consume '['
-            let inner = self.parse_type_expr()?;
-            if *self.current() == Token::Comma {
-                self.advance();
-            }
-            self.eat(&Token::RBracket)?;
-            return Ok(format!("type[{inner}]"));
-        }
-        // tuple[T1, T2, ...] — preserve element types for the type checker.
-        if base == "tuple" && *self.current() == Token::LBracket {
-            self.advance(); // consume '['
-            let mut args = Vec::new();
-            while *self.current() != Token::RBracket && *self.current() != Token::Eof {
-                args.push(self.parse_type_expr()?);
-                if *self.current() == Token::Comma {
-                    self.advance();
-                }
-            }
-            self.eat(&Token::RBracket)?;
-            return Ok(format!("tuple[{}]", args.join(",")));
-        }
-        // function type — function, function[params]->ret, function{params}->ret
-        if base == "function" {
-            return self.parse_function_type_ann();
-        }
-        // list[T] — preserve element type
-        if base == "list" && *self.current() == Token::LBracket {
-            self.advance(); // consume '['
-            let elem = self.parse_type_expr()?;
-            if *self.current() == Token::Comma {
-                self.advance();
-            }
-            self.eat(&Token::RBracket)?;
-            return Ok(format!("list[{elem}]"));
-        }
-        // fixed_list[T] — preserve element type
-        if base == "fixed_list" && *self.current() == Token::LBracket {
-            self.advance();
-            let elem = self.parse_type_expr()?;
-            if *self.current() == Token::Comma { self.advance(); }
-            self.eat(&Token::RBracket)?;
-            return Ok(format!("fixed_list[{elem}]"));
-        }
-        // list_like[T] — preserve element type
-        if base == "list_like" && *self.current() == Token::LBracket {
-            self.advance();
-            let elem = self.parse_type_expr()?;
-            if *self.current() == Token::Comma { self.advance(); }
-            self.eat(&Token::RBracket)?;
-            return Ok(format!("list_like[{elem}]"));
-        }
-        // set[T] — preserve element type
-        if base == "set" && *self.current() == Token::LBracket {
-            self.advance(); // consume '['
-            let elem = self.parse_type_expr()?;
-            if *self.current() == Token::Comma {
-                self.advance();
-            }
-            self.eat(&Token::RBracket)?;
-            return Ok(format!("set[{elem}]"));
-        }
-        // dict[K, V] — preserve key and value types
-        if base == "dict" && *self.current() == Token::LBracket {
-            self.advance(); // consume '['
-            let key = self.parse_type_expr()?;
-            if *self.current() == Token::Comma {
-                self.advance();
-            }
-            let val = self.parse_type_expr()?;
-            if *self.current() == Token::Comma {
-                self.advance();
-            }
-            self.eat(&Token::RBracket)?;
-            return Ok(format!("dict[{key},{val}]"));
-        }
-        // Result[T, E] — preserve Ok type and Err type
-        if base == "Result" && *self.current() == Token::LBracket {
-            self.advance(); // consume '['
-            let ok_ty = self.parse_type_expr()?;
-            if *self.current() == Token::Comma {
-                self.advance();
-            }
-            let err_ty = self.parse_type_expr()?;
-            if *self.current() == Token::Comma {
-                self.advance();
-            }
-            self.eat(&Token::RBracket)?;
-            return Ok(format!("Result[{ok_ty}, {err_ty}]"));
-        }
-        // Skip optional generic parameters for all other types (custom classes, etc.)
-        // ── ユーザ定義ジェネリクスの具体化を **1 つの型名**として運ぶ ──────────────
-        //
-        // ⚠⚠ **以前はこの直後の読み飛ばしループで `[...]` を捨てていた。** そのため
-        //    `let x: Box[int]` の注釈が `"Box"` になり、型検査はフィールド型を
-        //    `class_field_details("Box")` から引いて**置換前の `T`** を得ていた。
-        //    `T` は使用箇所では見えない型変数なので、0-2/0-3 の照合が
-        //    `field 'v' of class 'Box' is declared 'T'` という**偽陽性**を出していた（実測）。
-        //
-        // ⚠⚠ **`known_templates` で絞らない**（タスク 9.7 の退行修正・2026-09-20）。
-        //
-        //    9.7 は「テンプレート名以外に `[...]` が付いていたら弾く」ことにしたが、
-        //    **パーサには判定材料が無い**。`known_templates` は
-        //    [`Self::scan_template_names`] が**自分のファイルのトークンだけ**を走査して
-        //    作るので、import 先で定義されたテンプレートは載らない。結果:
-        //
-        //      from tmod import[ar] Box      # tmod.ar に class Box[T]
-        //      let b: Box[int] = Box[int](3) # ⛔ ParseError になっていた（実測）
-        //
-        //    パースエラーなのでプログラムが動かないだけでなく、**エディタがその
-        //    ファイルを一切解析できない**（hover も診断も出ない）。
-        //
-        //    ⇒ **判定は型検査へ移した。** ここは型引数を保って `Base[Args]` という
-        //      文字列にするだけにし、「`Base` は型引数を取れるのか」は
-        //      レジストリを持つ型検査側（`check_ann_takes_no_type_args`）が決める。
-        //      そちらは import 先も読んでいるので正しく判定できる。
-        //
-        // ⚠ 旧コメントは「キャスト位置から呼ばれるので `x => list[0]` が壊れる」ことを
-        //   絞り込みの理由にしていたが、`list[` 等は**上で既に厳密パース**しているので
-        //   その例は絞り込みの有無に関係なくエラーになる（9.7 で確認済み）。
-        if *self.current() == Token::LBracket {
-            self.advance(); // consume '['
-            let mut args = Vec::new();
-            while *self.current() != Token::RBracket && *self.current() != Token::Eof {
-                args.push(self.parse_type_expr()?);
-                if *self.current() == Token::Comma {
-                    self.advance();
-                }
-            }
-            self.eat(&Token::RBracket)?;
-            return Ok(format!("{base}[{}]", args.join(",")));
-        }
-        Ok(base)
+        Ok(name)
     }
 
     /// 別名（alias）を型注釈位置で展開する。保存済みの右辺トークン列を一時的に
@@ -496,6 +438,15 @@ impl Parser {
         Ok(ty)
     }
 
+    /// 関数型の引数の `mut` / `let`（省略すると `let`）。
+    fn parse_mut_or_let(&mut self) -> &'static str {
+        let mutable = *self.current() == Token::Mut;
+        if mutable || *self.current() == Token::Let {
+            self.advance();
+        }
+        if mutable { "mut" } else { "let" }
+    }
+
     /// `function` キーワードを消費済みの状態で呼び出し、関数型アノテーション文字列を返す。
     ///
     /// 構文:
@@ -511,24 +462,11 @@ impl Parser {
                 let mut params = Vec::new();
                 let mut auto_idx = 1usize;
                 while *self.current() != Token::RBracket && *self.current() != Token::Eof {
-                    let mutable = match self.current() {
-                        Token::Mut => {
-                            self.advance();
-                            true
-                        }
-                        Token::Let => {
-                            self.advance();
-                            false
-                        }
-                        _ => false,
-                    };
+                    let prefix = self.parse_mut_or_let();
                     let ty = self.parse_type_expr()?;
-                    let prefix = if mutable { "mut" } else { "let" };
                     params.push(format!("{prefix} param{auto_idx}:{ty}"));
                     auto_idx += 1;
-                    if *self.current() == Token::Comma {
-                        self.advance();
-                    }
+                    self.skip_comma();
                 }
                 self.eat(&Token::RBracket)?;
                 Some(format!("[{}]", params.join(",")))
@@ -538,25 +476,12 @@ impl Parser {
                 self.advance(); // consume '{'
                 let mut params = Vec::new();
                 while *self.current() != Token::RBrace && *self.current() != Token::Eof {
-                    let mutable = match self.current() {
-                        Token::Mut => {
-                            self.advance();
-                            true
-                        }
-                        Token::Let => {
-                            self.advance();
-                            false
-                        }
-                        _ => false,
-                    };
+                    let prefix = self.parse_mut_or_let();
                     let name = self.expect_ident()?;
                     self.eat(&Token::Colon)?;
                     let ty = self.parse_type_expr()?;
-                    let prefix = if mutable { "mut" } else { "let" };
                     params.push(format!("{prefix} {name}:{ty}"));
-                    if *self.current() == Token::Comma {
-                        self.advance();
-                    }
+                    self.skip_comma();
                 }
                 self.eat(&Token::RBrace)?;
                 Some(format!("{{{}}}", params.join(",")))
@@ -710,4 +635,24 @@ pub(crate) fn canonical_type_text(text: &str) -> Result<String, String> {
         return Err(format!("unexpected `{}` after the type", p.current()));
     }
     Ok(t)
+}
+
+/// `sep` で区切る。角括弧・丸括弧の中の `sep` では区切らない（`dict[str, tuple[int, int]]` の中の `,` など）。
+pub(super) fn split_top_level(s: &str, sep: char) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    for (i, c) in s.char_indices() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth -= 1,
+            c if c == sep && depth == 0 => {
+                out.push(s[start..i].trim());
+                start = i + c.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    out.push(s[start..].trim());
+    out
 }

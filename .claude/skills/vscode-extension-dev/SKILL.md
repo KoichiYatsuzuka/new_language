@@ -45,7 +45,9 @@ Rust frontend and expose it through the analysis JSON.
 | `extension.ts` | Entry point (`activate`): loads the wasm frontend + the built-in prelude (from the wasm), registers the seven providers and the Send-to-REPL command, schedules debounced diagnostics |
 | `frontend.ts` | Loads `arrow_frontend.wasm` and exposes `analyze(source, fsPath?) → JSON` and `invalidateModules()`. Owns the raw C ABI (`ar_alloc` / `ar_analyze_at` / `ar_result_ptr` / …) |
 | `wasm_host.ts` | The host functions the wasm imports (`arrow_host`: stat / read / read_dir / realpath / env_path / cwd / python_lib_dirs / path / take) and the path-form conversion. No `vscode` dependency — `crates/arrow-frontend/dump_diags.js` (the `compare_wasm_frontend` gate) drives the wasm through it too |
-| `wasm_providers.ts` | All seven providers, built on the analysis JSON: hover, inlay hints, semantic tokens, completion, signature help, go-to-definition, document symbols, diagnostics. Also the scope walk and the built-in prelude (`loadPrelude`, text from `builtinsSource()`) |
+| `wasm_providers.ts` | All seven providers, built on the analysis JSON: hover, inlay hints, semantic tokens, completion, signature help, go-to-definition, document symbols, diagnostics |
+| `analysis_store.ts` | The JSON types, the per-document analysis cache (`getAnalysis`), the built-in prelude (`loadPrelude`, text from `builtinsSource()`), the scope walk (`visibleSymbols` / `lookup`), token lookup, and the member tables per type (`membersOf`) |
+| `receiver_types.ts` | The type of the expression before a `.` (`receiverTypeAt`), narrowed types at a use (`narrowedTypeAt`) |
 | `debug_runner.ts` / `vscode_mock.ts` | Standalone CLI harness (see `vscode-debug-runner` skill) — `vscode_mock.ts` is used exclusively by `debug_runner.ts`, never by extension code |
 
 Rust side of the same feature:
@@ -54,6 +56,7 @@ Rust side of the same feature:
 |------|-----------------|
 | `crates/arrow-frontend/src/lib.rs` | `#[path]` declarations that pull `src/lexer`, `src/parser`, `src/type_check` into a dependency-light crate |
 | `crates/arrow-frontend/src/analyze.rs` | Builds the analysis JSON (diagnostics / symbols / scopes / exprTypes / members) |
+| `crates/arrow-frontend/src/analyze/` | The parts of that JSON: `diagnostics.rs`, `tables.rs` (symbols / scopes / exprTypes / uses / typeRefs / tokens), `members.rs` (`.` completion), `recover.rs` (re-parsing after a syntax error) |
 | `crates/arrow-frontend/src/wasm.rs` | The wasm C ABI. No `wasm-bindgen` — plain `extern "C"` + linear memory, so no extra toolchain is needed |
 | `src/parser/editor_index.rs` | The declaration + scope + node-span side tables. **`editor` feature only**; the AST is not modified |
 | `src/parser/editor_hooks.rs` | `note_var` / `note_def` / `note_field` / … — empty functions in the normal build |
@@ -71,10 +74,10 @@ Rust side of the same feature:
 | Signature help | `symbols[].signature` and `members[].params` |
 | Go to definition | `uses` first, then `symbols[].at` |
 
-### How a *use* of a name finds its declaration (`lookup` in `wasm_providers.ts`)
+### How a *use* of a name finds its declaration (`lookup` in `analysis_store.ts`)
 
 1. **`uses`** (name_scope_plan.md 2-2): the type checker records, per identifier node, the binding it resolved to
-   (`NameUse` → `BindingRecord` → declaration position, via `bound_types` in `analyze.rs`) or `decl: null` when the name
+   (`NameUse` → `BindingRecord` → declaration position, via `bound_types` in `analyze/tables.rs`) or `decl: null` when the name
    is **not visible there** (it reported `UndefinedName` / `BareClassMember`). `null` means: no hover, no definition, no
    colour, and no fallback type. Only variables with a binding record are resolved this way.
 2. Otherwise the parser's scope tree (`visibleSymbols`). ⚠ It knows neither block scopes nor declaration order, which is
@@ -142,7 +145,7 @@ renders as `let`, a writable one as `mut`, and `mut self` keeps its `mut`. This 
   It is the single source for both the type checker (return types and argument checks of `open` /
   `repr` / … — `src/type_check/builtins.rs` embeds it with `include_str!`) and the
   extension's hover/completion/signature help (the wasm hands the same text over via
-  `ar_builtins` → `frontend.ts` `builtinsSource()` → `wasm_providers.ts` `loadPrelude()`).
+  `ar_builtins` → `frontend.ts` `builtinsSource()` → `analysis_store.ts` `loadPrelude()`).
   It is no longer copied into the VSIX. It also declares built-in **types** (`enum FileOpenMode`,
   `class FileObject` …); their members reach `.` completion through `preludeMembers`, and hover on
   `expr.name` resolves `name` through the receiver type (`receiverTypeAt` + `membersOf`, the same path

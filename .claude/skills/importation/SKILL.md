@@ -818,7 +818,7 @@ print(mng.results[0])   # "List[int]"
 |---------|------|-----------|
 | **Search rule / module identity (single definition)** | `src/module_path.rs` | header doc, `search_base`, `ModuleNames` |
 | Module-path syntax `..a.b` (CLI + editor) | `src/parser/import_syntax.rs` | `parse_module_ref` |
-| AST node definitions | `src/ast.rs` | `Stmt::Import` / `Stmt::FromImport` / `ImportOrigin` |
+| AST node definitions | `src/ast/stmt.rs` | `Stmt::Import` / `Stmt::FromImport` / `ImportOrigin` |
 | Import parsing entry points | `src/parser/imports/dispatch.rs` / `cpp.rs` | `parse_import_stmt` / `parse_from_import_stmt` |
 | Module loader dispatch | `src/parser/imports/dispatch.rs` | `load_module`, `name_module_file` |
 | `.ar`/`.arc` file resolution | `src/parser/imports/ar_modules.rs` | `load_tl_module` … |

@@ -26,7 +26,7 @@ Two layers, maintained differently:
 
 ### src/ — Rust implementation (primary)
 - Root files: `main.rs` entry point / CLI; `repl.rs` REPL; `token.rs` Token enum + Span;
-  `ast.rs` AST node definitions; `interpreter.rs` re-export shim for `interpreter/`;
+  `ast/` AST node definitions; `interpreter.rs` re-export shim for `interpreter/`;
   `module_path.rs` **the import search rule** (CPython: absolute from the entry dir, relative from the
   file) and per-file module names — shared by the parser (every `[lang]`) and the runtime;
   `import_fs.rs` **the only place import processing touches the outside world** (files, env vars,
@@ -115,14 +115,13 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (475 files, 202366 lines)
+src/  (493 files, 201676 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (250)
-  ast.rs (1937)
   builtin_names.rs (162)
   cb_count.rs (125)
-  decl_names.rs (246)
+  decl_names.rs (243)
   diag_out.rs (285)
   expr_walk.rs (200)
   import_fs.rs (344)
@@ -139,8 +138,13 @@ src/  (475 files, 202366 lines)
   shared_text.rs (493)
   stmt_walk.rs (389)
   syntax_cov.rs (383)
-  template_subst.rs (838)
+  template_subst.rs (822)
   token.rs (579)
+  ast/
+    cells.rs (321)
+    expr.rs (518)
+    mod.rs (384)
+    stmt.rs (646)
   built_in_stab/
     basic_traits.ars (96)
     built_in_const.ars (2)
@@ -169,7 +173,11 @@ src/  (475 files, 202366 lines)
   frontend_tests/
     lexer_tests.rs (440)
     mod.rs (6)
-    parser_tests.rs (1754)
+    parser_tests.rs (873)
+    parser_tests/
+      alias.rs (182)
+      metafn.rs (366)
+      traits.rs (346)
     type_check_tests/
       access.rs (258)
       annotations.rs (449)
@@ -413,42 +421,55 @@ src/  (475 files, 202366 lines)
       thread_values/
         tests.rs (96)
   lexer/
-    chars.rs (45)
+    chars.rs (103)
     editor_tokens.rs (153)
-    keyword.rs (165)
-    literal.rs (457)
+    keyword.rs (162)
+    literal.rs (430)
     math.rs (328)
     mod.rs (26)
-    scan.rs (492)
-    symbol.rs (279)
+    scan.rs (456)
+    symbol.rs (69)
   meta_expand/
-    mod.rs (1483)
+    code.rs (315)
+    mod.rs (669)
     modules.rs (142)
     monomorph.rs (759)
     ordinary.rs (376)
-    tests.rs (2262)
+    tests.rs (537)
+    walk.rs (557)
+    tests/
+      code.rs (420)
+      modules.rs (169)
+      projections.rs (610)
+      templates.rs (549)
   parser/
-    classes.rs (1239)
+    classes.rs (603)
     editor_hooks.rs (543)
     editor_index.rs (424)
-    exprs.rs (1555)
+    exprs.rs (965)
     import_syntax.rs (87)
     mod.rs (477)
     py_import_links.rs (226)
-    py_stub_extract.rs (1604)
+    py_stub_extract.rs (743)
     subscript_call.rs (253)
-    types.rs (713)
+    types.rs (658)
+    classes/
+      annotations.rs (171)
+      finalize.rs (461)
     cs_assembly/
-      export_gen.rs (710)
+      export_gen.rs (422)
       metadata.rs (318)
       mod.rs (307)
       model.rs (284)
-      parse.rs (410)
+      parse.rs (381)
       signature.rs (373)
-      stub_gen.rs (397)
+      stub_gen.rs (377)
       xml_docs.rs (115)
       parse/
         probe_tests.rs (148)
+    exprs/
+      fstring.rs (294)
+      literals.rs (283)
     imports/
       ar_modules.rs (366)
       cpp.rs (402)
@@ -459,14 +480,16 @@ src/  (475 files, 202366 lines)
       packages.rs (295)
       py_modules.rs (587)
     py_stub_extract/
+      classes.rs (490)
       tests.rs (411)
+      type_text.rs (344)
     stmts/
       assignment.rs (195)
-      control_flow.rs (158)
-      core.rs (493)
+      control_flow.rs (187)
+      core.rs (446)
       definitions.rs (268)
-      functions.rs (321)
-      metafn.rs (364)
+      functions.rs (310)
+      metafn.rs (346)
       mod.rs (37)
   partial_compiler/
     mod.rs (19)
@@ -547,7 +570,7 @@ src/  (475 files, 202366 lines)
     tests.rs (179)
   rs_crate/
     mod.rs (216)
-    parse.rs (853)
+    parse.rs (857)
     stubs.rs (220)
     parse/
       probe_tests.rs (80)
@@ -725,14 +748,16 @@ impl_python/  (50 files, 16992 lines)
     type_utils.py (82)
     types.py (335)
 
-vscode-extension/  (8 files, 3549 lines; src/ + syntaxes/ only)
+vscode-extension/  (10 files, 3579 lines; src/ + syntaxes/ only)
   src/
+    analysis_store.ts (562)
     debug_runner.ts (352)
     extension.ts (266)
     frontend.ts (288)
+    receiver_types.ts (138)
     vscode_mock.ts (292)
     wasm_host.ts (220)
-    wasm_providers.ts (1504)
+    wasm_providers.ts (834)
   syntaxes/
     arrow.tmLanguage.json (619)
     arrow-stub.tmLanguage.json (8)
@@ -801,7 +826,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   speed_milestones.ps1 (158)
   speed_modes.ps1 (431)
   speed_vs_python.ps1 (188)
-  stale_doc_refs.ps1 (171)
+  stale_doc_refs.ps1 (173)
   str_append_bench.ps1 (31)
   structure_check.ps1 (23)
   syntax_cov.ps1 (220)

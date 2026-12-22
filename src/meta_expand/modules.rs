@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast::Stmt;
-use crate::interpreter::value::Value;
+use super::Value;
 
 use super::{expand_stmts, ordinary, Context, Expander};
 

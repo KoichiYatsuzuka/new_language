@@ -79,14 +79,14 @@
 
 | # | 内容 |
 |---|---|
-| 4-1 | 重複を消す |
-| 4-2 | `template_subst.rs`・`meta_expand/` の関数とファイル |
-| 4-3 | `parser/`（`imports/` を除く）の関数とファイル |
-| 4-4 | `lexer/`: `lex_symbol` と `Lexer` |
-| 4-5 | `ast.rs`: `Stmt` とファイル |
-| 4-6 | `crates/arrow-frontend` と VS Code 拡張（`wasm_providers.ts`） |
-| 4-7 | テストのファイル（`parser_tests.rs`・`meta_expand/tests.rs`） |
-| 4-8 | フェーズの終わりの確認（速度を含む） |
+| 4-1 | ✅ 重複を消す |
+| 4-2 | ✅ `template_subst.rs`・`meta_expand/` の関数とファイル |
+| 4-3 | ✅ `parser/`（`imports/` を除く）の関数とファイル |
+| 4-4 | ✅ `lexer/`: `lex_symbol`（262 → 約 60 行）と `Lexer`（文字の位置とリテラルを `Cursor` に分けた） |
+| 4-5 | ✅ `ast.rs` を `ast/` に分け、`Stmt` を 500 行以内にする。`ast` への参照は、前と同じく共有のモジュールとして数える（`check.py` の `SHARED`） |
+| 4-6 | ✅ `crates/arrow-frontend` と VS Code 拡張（`wasm_providers.ts`） |
+| 4-7 | ✅ テストのファイル（`parser_tests.rs`・`meta_expand/tests.rs`） |
+| 4-8 | ✅ フェーズの終わりの確認: 出力・バイトコード 1188/1188 一致、拡張の解析結果は 2,427 ファイルで一致。速さは VM 0.99〜1.05 倍・コンパイル済み 0.97〜1.03 倍、構文解析と型検査の時間は 1.01〜1.03 倍 |
 
 ### フェーズ 5: `interpreter/`（`full_compile` が master に入った後）
 

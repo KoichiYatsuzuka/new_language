@@ -126,7 +126,7 @@ Checks `tokens[pos..pos+2]` for `Newline Indent Ellipsis` — used for trait vir
 
 ---
 
-## Expression Parsing (`exprs.rs`)
+## Expression Parsing (`exprs.rs`; f-strings in `exprs/fstring.rs`, collection literals in `exprs/literals.rs`)
 
 Precedence chain (lowest → highest):
 
@@ -183,7 +183,7 @@ items make an `Expr::Tuple` (`a[1:, 0]`; pandas_import_plan.md 2-3). ⚠ A postf
 
 ---
 
-## Class and Trait Parsing (`classes.rs`)
+## Class and Trait Parsing (`classes.rs`; the generated `__init__` and trait checks in `classes/finalize.rs`, comparing annotation spellings in `classes/annotations.rs`)
 
 `parse_trait_def()` — parses `trait Name[T: C]:` body; registers into `known_traits` on success. Enforces that all methods have type annotations (return type + parameter types).
 

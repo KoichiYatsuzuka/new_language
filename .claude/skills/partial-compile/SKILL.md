@@ -575,7 +575,7 @@ define [dllexport] i32 @f_typed(ptr %_args, ptr %_ret, ptr %_err) {
 `native_frame_due` を立てる）か `"TypeName: msg"` 形式の文字列にして既存の raise 経路へ合流する。実行時型が合わなければハンドル経路へフォールバック。
 
 **AST インラインキャッシュ（関数ポインタ焼き込み）**:
-`Expr::Call` は `cache: NativeCallCache`（`ast.rs`、`RefCell<Option<Arc<dyn Any>>>`）を持つ。
+`Expr::Call` は `cache: NativeCallCache`（`ast/cells.rs`、`RefCell<Option<Arc<dyn Any>>>`）を持つ。
 `eval_call`（`eval/calls.rs`）は呼び出し先が以下を満たすと初回実行時に `Arc<NativeFnRef>` を
 このスロットへ焼き込む:
 

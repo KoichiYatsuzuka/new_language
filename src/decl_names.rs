@@ -81,6 +81,18 @@ pub enum DeclOrigin {
     FromImport,
 }
 
+impl DeclOrigin {
+    /// `import` で束縛した名前か（ほかはそのファイル自身の宣言）。
+    pub fn is_import(self) -> bool {
+        use DeclOrigin::*;
+        match self {
+            Import | FromImport => true,
+            Let | Mut | Static | TupleLet | TupleMut => false,
+            Fn | Gen | Class | Trait | Protocol | Enum | NewType => false,
+        }
+    }
+}
+
 /// `stmt` が**その場のスコープに直接束縛する名前**を、**宣言順に**列挙する（#59）。
 ///
 /// 引数の `f` は `(名前, 出どころ, 型注釈)` を受け取る。型注釈は `let`/`mut`/`static` のみ
@@ -202,24 +214,9 @@ pub struct ModuleExports {
 pub fn module_exports(body: &[Stmt]) -> ModuleExports {
     let mut out = ModuleExports::default();
     for st in body {
-        each_declared_name(st, &mut |name, origin, _| match origin {
-            DeclOrigin::Import | DeclOrigin::FromImport => {
-                out.imported.insert(name.to_string());
-            }
-            DeclOrigin::Let
-            | DeclOrigin::Mut
-            | DeclOrigin::Static
-            | DeclOrigin::TupleLet
-            | DeclOrigin::TupleMut
-            | DeclOrigin::Fn
-            | DeclOrigin::Gen
-            | DeclOrigin::Class
-            | DeclOrigin::Trait
-            | DeclOrigin::Protocol
-            | DeclOrigin::Enum
-            | DeclOrigin::NewType => {
-                out.defined.insert(name.to_string());
-            }
+        each_declared_name(st, &mut |name, origin, _| {
+            let names = if origin.is_import() { &mut out.imported } else { &mut out.defined };
+            names.insert(name.to_string());
         });
     }
     // 同じ名前を宣言し直していればメンバー（宣言が勝つ）。

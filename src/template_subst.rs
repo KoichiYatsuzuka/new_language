@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{CallArg, ExceptHandler, Expr, MatchArm, MatchPattern, Param, Stmt};
+use crate::ast::{CallArg, CodeLine, CodePiece, ExceptHandler, Expr, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
 
 // ---------------------------------------------------------------------------
 // AST 置換ヘルパー（テンプレート実体化用）
@@ -174,7 +174,7 @@ pub(crate) fn subst_params(params: &[Param], type_map: &HashMap<String, String>)
         .map(|p| Param {
             name: p.name.clone(),
             mutable: p.mutable,
-            type_ann: p.type_ann.as_ref().map(|t| subst_type(t, type_map)),
+            type_ann: subst_opt_type(&p.type_ann, type_map),
             default: p.default.as_ref().map(|e| subst_expr(e, type_map)),
             variadic: p.variadic,
         })
@@ -197,6 +197,67 @@ pub(crate) fn subst_call_arg(arg: &CallArg, type_map: &HashMap<String, String>) 
     }
 }
 
+/// 省略できる型注釈。
+fn subst_opt_type(ann: &Option<String>, type_map: &HashMap<String, String>) -> Option<String> {
+    ann.as_ref().map(|t| subst_type(t, type_map))
+}
+
+/// 省略できる本体（`else:` / `finally:`）。
+fn subst_opt_stmts(body: &Option<Vec<Stmt>>, type_map: &HashMap<String, String>) -> Option<Vec<Stmt>> {
+    body.as_ref().map(|b| subst_stmts(b, type_map))
+}
+
+/// list / tuple / set のリテラルの要素。
+fn subst_entries(items: &[SeqEntry], type_map: &HashMap<String, String>) -> Vec<SeqEntry> {
+    items
+        .iter()
+        .map(|x| match x {
+            SeqEntry::Item(e) => SeqEntry::Item(subst_expr(e, type_map)),
+            SeqEntry::Spread(e) => SeqEntry::Spread(subst_expr(e, type_map)),
+        })
+        .collect()
+}
+
+/// `if` の条件と本体の並び。
+fn subst_branches(
+    branches: &[(Expr, Vec<Stmt>)],
+    type_map: &HashMap<String, String>,
+) -> Vec<(Expr, Vec<Stmt>)> {
+    branches.iter().map(|(cond, body)| (subst_expr(cond, type_map), subst_stmts(body, type_map))).collect()
+}
+
+/// `match` のアーム。
+fn subst_arms(arms: &[MatchArm], type_map: &HashMap<String, String>) -> Vec<MatchArm> {
+    arms.iter()
+        .map(|arm| MatchArm {
+            pattern: match &arm.pattern {
+                MatchPattern::Case(e) => MatchPattern::Case(subst_expr(e, type_map)),
+                MatchPattern::IsType(t) => MatchPattern::IsType(subst_type(t, type_map)),
+            },
+            body: subst_stmts(&arm.body, type_map),
+        })
+        .collect()
+}
+
+/// `code:` の行。`<! !>` の中の式だけを置換する（地のトークンはそのまま）。
+fn subst_code(lines: &[CodeLine], type_map: &HashMap<String, String>) -> Vec<CodeLine> {
+    lines
+        .iter()
+        .map(|line| CodeLine {
+            pieces: line
+                .pieces
+                .iter()
+                .map(|p| match p {
+                    CodePiece::Token(t) => CodePiece::Token(t.clone()),
+                    CodePiece::Splice(e) => CodePiece::Splice(subst_expr(e, type_map)),
+                })
+                .collect(),
+            indent: line.indent,
+            span: line.span.clone(),
+        })
+        .collect()
+}
+
 /// 式内の型変数名を具体型名に置換した新しい `Expr` を返す。
 /// リテラル・識別子などは変更せず、再帰的にサブ式を置換する。
 pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Expr {
@@ -212,27 +273,7 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
         // ⚠ `code:` の**地の文**はトークン列で、型注釈の置換対象にならない（未パース）。
         //   ⇒ そのまま複製する。単相化（D35）で扱うのは展開**後**の AST。
         //   ただし `<! !>` の中は普通の式なので、ここは置換して降りる。
-        Expr::CodeBlock(lines) => Expr::CodeBlock(
-            lines
-                .iter()
-                .map(|line| crate::ast::CodeLine {
-                    pieces: line
-                        .pieces
-                        .iter()
-                        .map(|p| match p {
-                            crate::ast::CodePiece::Token(t) => {
-                                crate::ast::CodePiece::Token(t.clone())
-                            }
-                            crate::ast::CodePiece::Splice(e) => {
-                                crate::ast::CodePiece::Splice(subst_expr(e, type_map))
-                            }
-                        })
-                        .collect(),
-                    indent: line.indent,
-                    span: line.span.clone(),
-                })
-                .collect(),
-        ),
+        Expr::CodeBlock(lines) => Expr::CodeBlock(subst_code(lines, type_map)),
         // `^対象` の対象は普通の式なので、型注釈の置換はそのまま降りる。
         Expr::MetaInfo(target) => Expr::MetaInfo(Box::new(subst_expr(target, type_map))),
         Expr::Ident { name, node_id, konst, res, span } => Expr::Ident {
@@ -243,20 +284,7 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
             res: res.clone(),
             span: span.clone(),
         },
-        Expr::List(items, _) => Expr::List(
-            items
-                .iter()
-                .map(|x| match x {
-                    crate::ast::SeqEntry::Item(e) => {
-                        crate::ast::SeqEntry::Item(subst_expr(e, type_map))
-                    }
-                    crate::ast::SeqEntry::Spread(e) => {
-                        crate::ast::SeqEntry::Spread(subst_expr(e, type_map))
-                    }
-                })
-                .collect(),
-            Default::default(),
-        ),
+        Expr::List(items, _) => Expr::List(subst_entries(items, type_map), Default::default()),
         Expr::Attr { object, attr, span, attr_span, node_id, .. } => Expr::Attr {
             object: Box::new(subst_expr(object, type_map)),
             attr: attr.clone(),
@@ -327,19 +355,7 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
                 .collect(),
             Default::default(),
         ),
-        Expr::Tuple(items) => Expr::Tuple(
-            items
-                .iter()
-                .map(|x| match x {
-                    crate::ast::SeqEntry::Item(e) => {
-                        crate::ast::SeqEntry::Item(subst_expr(e, type_map))
-                    }
-                    crate::ast::SeqEntry::Spread(e) => {
-                        crate::ast::SeqEntry::Spread(subst_expr(e, type_map))
-                    }
-                })
-                .collect(),
-        ),
+        Expr::Tuple(items) => Expr::Tuple(subst_entries(items, type_map)),
         Expr::IsType {
             expr,
             negated,
@@ -355,19 +371,16 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
         },
         Expr::Block { stmts, return_type } => Expr::Block {
             stmts: subst_stmts(stmts, type_map),
-            return_type: return_type.as_ref().map(|t| subst_type(t, type_map)),
+            return_type: subst_opt_type(return_type, type_map),
         },
         Expr::IfExpr {
             branches,
             else_body,
             return_type,
         } => Expr::IfExpr {
-            branches: branches
-                .iter()
-                .map(|(c, b)| (subst_expr(c, type_map), subst_stmts(b, type_map)))
-                .collect(),
-            else_body: else_body.as_ref().map(|b| subst_stmts(b, type_map)),
-            return_type: return_type.as_ref().map(|t| subst_type(t, type_map)),
+            branches: subst_branches(branches, type_map),
+            else_body: subst_opt_stmts(else_body, type_map),
+            return_type: subst_opt_type(return_type, type_map),
         },
         Expr::ForExpr {
             targets,
@@ -382,7 +395,7 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
             mut_targets: *mut_targets,
             iter: Box::new(subst_expr(iter, type_map)),
             body: subst_stmts(body, type_map),
-            return_type: return_type.as_ref().map(|t| subst_type(t, type_map)),
+            return_type: subst_opt_type(return_type, type_map),
             comprehension: *comprehension,
             elem_kind: Default::default(),
         },
@@ -393,7 +406,7 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
         } => Expr::WhileExpr {
             cond: Box::new(subst_expr(cond, type_map)),
             body: subst_stmts(body, type_map),
-            return_type: return_type.as_ref().map(|t| subst_type(t, type_map)),
+            return_type: subst_opt_type(return_type, type_map),
         },
         Expr::MatchExpr {
             subject,
@@ -401,31 +414,10 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
             return_type,
         } => Expr::MatchExpr {
             subject: Box::new(subst_expr(subject, type_map)),
-            arms: arms
-                .iter()
-                .map(|arm| MatchArm {
-                    pattern: match &arm.pattern {
-                        MatchPattern::Case(e) => MatchPattern::Case(subst_expr(e, type_map)),
-                        MatchPattern::IsType(t) => MatchPattern::IsType(subst_type(t, type_map)),
-                    },
-                    body: subst_stmts(&arm.body, type_map),
-                })
-                .collect(),
-            return_type: return_type.as_ref().map(|t| subst_type(t, type_map)),
+            arms: subst_arms(arms, type_map),
+            return_type: subst_opt_type(return_type, type_map),
         },
-        Expr::Set(items) => Expr::Set(
-            items
-                .iter()
-                .map(|x| match x {
-                    crate::ast::SeqEntry::Item(e) => {
-                        crate::ast::SeqEntry::Item(subst_expr(e, type_map))
-                    }
-                    crate::ast::SeqEntry::Spread(e) => {
-                        crate::ast::SeqEntry::Spread(subst_expr(e, type_map))
-                    }
-                })
-                .collect(),
-        ),
+        Expr::Set(items) => Expr::Set(subst_entries(items, type_map)),
         Expr::Cast {
             object,
             type_name,
@@ -463,19 +455,19 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
         //   テンプレートの本体の `let x: T = ..` が具体化しても `T` のまま残った。
         Stmt::Let(name, ann, e, sp) => Stmt::Let(
             name.clone(),
-            ann.as_ref().map(|t| subst_type(t, type_map)),
+            subst_opt_type(ann, type_map),
             subst_expr(e, type_map),
             sp.clone(),
         ),
         Stmt::Const(name, ann, e, sp) => Stmt::Const(
             name.clone(),
-            ann.as_ref().map(|t| subst_type(t, type_map)),
+            subst_opt_type(ann, type_map),
             subst_expr(e, type_map),
             sp.clone(),
         ),
         Stmt::Mut(name, ann, e, sp) => Stmt::Mut(
             name.clone(),
-            ann.as_ref().map(|t| subst_type(t, type_map)),
+            subst_opt_type(ann, type_map),
             subst_expr(e, type_map),
             sp.clone(),
         ),
@@ -527,11 +519,8 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
             else_body,
             span,
         } => Stmt::If {
-            branches: branches
-                .iter()
-                .map(|(cond, body)| (subst_expr(cond, type_map), subst_stmts(body, type_map)))
-                .collect(),
-            else_body: else_body.as_ref().map(|b| subst_stmts(b, type_map)),
+            branches: subst_branches(branches, type_map),
+            else_body: subst_opt_stmts(else_body, type_map),
             span: span.clone(),
         },
         Stmt::While { cond, body, span } => Stmt::While {
@@ -560,6 +549,94 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
         Stmt::BlockReturn(e, span) => Stmt::BlockReturn(subst_expr(e, type_map), span.clone()),
         Stmt::LoopYield(e, sp) => Stmt::LoopYield(subst_expr(e, type_map), sp.clone()),
         Stmt::Yield(e, sp) => Stmt::Yield(subst_expr(e, type_map), sp.clone()),
+        Stmt::Quote(e) => Stmt::Quote(subst_expr(e, type_map)),
+        Stmt::Freeze(name, span) => Stmt::Freeze(name.clone(), span.clone()),
+        Stmt::Static(name, e, span) => {
+            Stmt::Static(name.clone(), subst_expr(e, type_map), span.clone())
+        }
+        Stmt::Try {
+            body,
+            handlers,
+            finally_body,
+            span,
+        } => Stmt::Try {
+            span: span.clone(),
+            body: subst_stmts(body, type_map),
+            handlers: handlers
+                .iter()
+                .map(|h| ExceptHandler {
+                    exc_type: h.exc_type.clone(),
+                    name: h.name.clone(),
+                    name_mut: h.name_mut,
+                    body: subst_stmts(&h.body, type_map),
+                })
+                .collect(),
+            finally_body: subst_opt_stmts(finally_body, type_map),
+        },
+        Stmt::Raise { exc, span } => Stmt::Raise {
+            exc: exc.as_ref().map(|e| subst_expr(e, type_map)),
+            span: span.clone(),
+        },
+        Stmt::Match {
+            subject,
+            arms,
+            span,
+        } => Stmt::Match {
+            subject: subst_expr(subject, type_map),
+            arms: subst_arms(arms, type_map),
+            span: span.clone(),
+        },
+        Stmt::AsyncAssign {
+            target,
+            return_type,
+            stmts,
+        } => Stmt::AsyncAssign {
+            target: target.clone(),
+            return_type: subst_opt_type(return_type, type_map),
+            stmts: subst_stmts(stmts, type_map),
+        },
+        Stmt::BreakPoint { span } => Stmt::BreakPoint { span: span.clone() },
+        Stmt::DebugLet(name, e) => Stmt::DebugLet(name.clone(), subst_expr(e, type_map)),
+        Stmt::EventSubscribe {
+            source,
+            handler,
+            is_once,
+            is_async,
+            span,
+        } => Stmt::EventSubscribe {
+            source: subst_expr(source, type_map),
+            handler: subst_expr(handler, type_map),
+            is_once: *is_once,
+            is_async: *is_async,
+            span: span.clone(),
+        },
+        Stmt::EventUnsubscribe {
+            source,
+            handler,
+            span,
+        } => Stmt::EventUnsubscribe {
+            source: subst_expr(source, type_map),
+            handler: subst_expr(handler, type_map),
+            span: span.clone(),
+        },
+        Stmt::MetaDecorated { .. }
+        | Stmt::MetaFnDef { .. }
+        | Stmt::GenDef { .. }
+        | Stmt::FnDef { .. }
+        | Stmt::ClassDef { .. }
+        | Stmt::TraitDef { .. }
+        | Stmt::ProtocolDef { .. }
+        | Stmt::Field { .. }
+        | Stmt::NewTypeDef { .. }
+        | Stmt::EnumDef { .. }
+        | Stmt::Import { .. }
+        | Stmt::FromImport { .. } => subst_decl(stmt, type_map),
+    }
+}
+
+/// 宣言（関数・クラス・フィールド・`import` …）の置換。[`subst_stmt`] が宣言だけを渡す。
+fn subst_decl(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stmt {
+    match stmt {
         Stmt::GenDef { src,
             name,
             template_params,
@@ -574,7 +651,7 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
             //   単相化した `gen take[int]` が `list[T]` の仮引数を持ったままになった（実測）。
             //   実行時の具体化は `subst_params(&tmpl.params)` を別に呼んでいたので表に出なかった。
             params: subst_params(params, type_map),
-            yield_type: yield_type.as_ref().map(|t| subst_type(t, type_map)),
+            yield_type: subst_opt_type(yield_type, type_map),
             body: subst_stmts(body, type_map),
             access: access.clone(),
         },
@@ -588,11 +665,10 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
         Stmt::MetaFnDef { name, params, return_type, body, is_placing } => Stmt::MetaFnDef {
             name: name.clone(),
             params: subst_params(params, type_map),
-            return_type: return_type.as_ref().map(|t| subst_type(t, type_map)),
+            return_type: subst_opt_type(return_type, type_map),
             body: subst_stmts(body, type_map),
             is_placing: *is_placing,
         },
-        Stmt::Quote(e) => Stmt::Quote(subst_expr(e, type_map)),
         Stmt::FnDef { src,
             name,
             template_params,
@@ -608,7 +684,7 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
             name: name.clone(),
             template_params: template_params.clone(),
             params: subst_params(params, type_map),
-            return_type: return_type.as_ref().map(|t| subst_type(t, type_map)),
+            return_type: subst_opt_type(return_type, type_map),
             body: subst_stmts(body, type_map),
             is_abstract: *is_abstract,
             is_static: *is_static,
@@ -667,10 +743,6 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
             default: default.as_ref().map(|e| subst_expr(e, type_map)),
             access: access.clone(),
         },
-        Stmt::Freeze(name, span) => Stmt::Freeze(name.clone(), span.clone()),
-        Stmt::Static(name, e, span) => {
-            Stmt::Static(name.clone(), subst_expr(e, type_map), span.clone())
-        }
         Stmt::NewTypeDef { name, original } => Stmt::NewTypeDef {
             name: name.clone(),
             original: subst_type(original, type_map),
@@ -686,29 +758,6 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
                     )
                 })
                 .collect(),
-        },
-        Stmt::Try {
-            body,
-            handlers,
-            finally_body,
-            span,
-        } => Stmt::Try {
-            span: span.clone(),
-            body: subst_stmts(body, type_map),
-            handlers: handlers
-                .iter()
-                .map(|h| ExceptHandler {
-                    exc_type: h.exc_type.clone(),
-                    name: h.name.clone(),
-                    name_mut: h.name_mut,
-                    body: subst_stmts(&h.body, type_map),
-                })
-                .collect(),
-            finally_body: finally_body.as_ref().map(|b| subst_stmts(b, type_map)),
-        },
-        Stmt::Raise { exc, span } => Stmt::Raise {
-            exc: exc.as_ref().map(|e| subst_expr(e, type_map)),
-            span: span.clone(),
         },
         // Import 文は型変数置換の対象外（body はパース時に解決済み）
         Stmt::Import {
@@ -743,57 +792,7 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
             body: subst_stmts(body, type_map),
             origin: origin.clone(),
         },
-        Stmt::Match {
-            subject,
-            arms,
-            span,
-        } => Stmt::Match {
-            subject: subst_expr(subject, type_map),
-            arms: arms
-                .iter()
-                .map(|arm| MatchArm {
-                    pattern: match &arm.pattern {
-                        MatchPattern::Case(e) => MatchPattern::Case(subst_expr(e, type_map)),
-                        MatchPattern::IsType(t) => MatchPattern::IsType(subst_type(t, type_map)),
-                    },
-                    body: subst_stmts(&arm.body, type_map),
-                })
-                .collect(),
-            span: span.clone(),
-        },
-        Stmt::AsyncAssign {
-            target,
-            return_type,
-            stmts,
-        } => Stmt::AsyncAssign {
-            target: target.clone(),
-            return_type: return_type.as_ref().map(|t| subst_type(t, type_map)),
-            stmts: subst_stmts(stmts, type_map),
-        },
-        Stmt::BreakPoint { span } => Stmt::BreakPoint { span: span.clone() },
-        Stmt::DebugLet(name, e) => Stmt::DebugLet(name.clone(), subst_expr(e, type_map)),
-        Stmt::EventSubscribe {
-            source,
-            handler,
-            is_once,
-            is_async,
-            span,
-        } => Stmt::EventSubscribe {
-            source: subst_expr(source, type_map),
-            handler: subst_expr(handler, type_map),
-            is_once: *is_once,
-            is_async: *is_async,
-            span: span.clone(),
-        },
-        Stmt::EventUnsubscribe {
-            source,
-            handler,
-            span,
-        } => Stmt::EventUnsubscribe {
-            source: subst_expr(source, type_map),
-            handler: subst_expr(handler, type_map),
-            span: span.clone(),
-        },
+        other => unreachable!("subst_stmt passes only declarations here: {other:?}"),
     }
 }
 
@@ -818,21 +817,6 @@ pub(crate) fn unshare_params(params: &[Param]) -> Vec<Param> {
 }
 
 /// `code:` の行のコピー（`<! !>` の中の式を作り直す・[`unshare_stmts`]）。地のトークンは `Rc` を持たない。
-pub(crate) fn unshare_code(lines: &[crate::ast::CodeLine]) -> Vec<crate::ast::CodeLine> {
-    let empty = HashMap::new();
-    lines
-        .iter()
-        .map(|line| crate::ast::CodeLine {
-            pieces: line
-                .pieces
-                .iter()
-                .map(|p| match p {
-                    crate::ast::CodePiece::Token(t) => crate::ast::CodePiece::Token(t.clone()),
-                    crate::ast::CodePiece::Splice(e) => crate::ast::CodePiece::Splice(subst_expr(e, &empty)),
-                })
-                .collect(),
-            indent: line.indent,
-            span: line.span.clone(),
-        })
-        .collect()
+pub(crate) fn unshare_code(lines: &[CodeLine]) -> Vec<CodeLine> {
+    subst_code(lines, &HashMap::new())
 }

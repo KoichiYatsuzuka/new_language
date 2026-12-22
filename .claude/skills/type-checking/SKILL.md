@@ -672,7 +672,7 @@ start point (`file / line / col`; line 0 = unknown). The rules come from
    - failing that, the **position of the statement being checked** (`stmt_pos`, set by `check_stmt`).
    ⚠ If the anchor is in a different file from the statement (an `alias` expanded into this file),
    the statement's position is used, so the error is not reported in a file the editor isn't showing.
-2. **The anchor** is `Expr::anchor_span()` (`ast.rs`). `infer` (the body is `infer_inner`) sets it
+2. **The anchor** is `Expr::anchor_span()` (`ast/expr.rs`). `infer` (the body is `infer_inner`) sets it
    for every expression and restores the outer anchor afterwards:
 
    | Expression | Anchor |

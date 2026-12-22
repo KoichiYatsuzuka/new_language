@@ -45,6 +45,8 @@ $whitelist = @(
     'cb_call_fn','snake_case','stubgen','extend_','_inner','ar_init','ar_event_fire',
     # 外部クレートの API 名（indexmap の raw_entry_v1）。src に同名の識別子は無くて当然。
     'raw_entry',
+    # C の演算子。`CStructLayout::size` の説明が指す。
+    'sizeof',
     # Rust 標準の内部関数名（`Rc` の解放・`RefCell` の借用の失敗）。インスタンスの参照カウントと借用を同じ形（呼ぶ所に展開しない）で
     # 書いた理由を説明するために言及する（object_memory_plan.md 2-2）。
     'drop_slow','panic_already_borrowed',

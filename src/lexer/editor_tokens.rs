@@ -117,9 +117,9 @@ pub fn tokenize_with_spans(
     let mut spans: Vec<EditorTokenSpan> = Vec::new();
 
     loop {
-        let before = lexer.pos;
+        let before = lexer.cur.pos;
         let spanned = lexer.next_token();
-        let after = lexer.pos;
+        let after = lexer.cur.pos;
         let done = spanned.token == Token::Eof;
 
         // 文字を 1 つも消費していないトークン（`pending` 由来の INDENT/DEDENT）は、

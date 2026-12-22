@@ -66,7 +66,7 @@ pub struct Interpreter {
 SipHash より ~5 倍速い)。Index 0 is global; the tail is the innermost local scope.
 
 **変数スロット化（AST 焼き込み）**: `Stmt::Assign` / `Stmt::CompoundAssign` は
-`SlotCache`（`ast.rs`、`Cell<u64>` = epoch<<32 | idx+1）を持つ。対象がグローバル可変変数と
+`SlotCache`（`ast/cells.rs`、`Cell<u64>` = epoch<<32 | idx+1）を持つ。対象がグローバル可変変数と
 初回解決されたとき `Var::Mutable` → `Var::SlotCell(Rc<RefCell<Value>>)` に昇格し、セルを
 `global_slot_cells` に登録してインデックスを焼き込む。以後はハッシュ・スコープ検索なしの
 直接 Vec アクセス。`freeze`（`make_var_immutable`）は SlotCell を `Immutable` に降格させ

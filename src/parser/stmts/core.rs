@@ -2,7 +2,7 @@
 
 use {
     crate::parser::Parser,
-    crate::ast::{Stmt, TupleTarget},
+    crate::ast::{Expr, Stmt, TupleTarget},
     crate::token::Token,
 };
 
@@ -214,6 +214,56 @@ impl Parser {
         Ok(stmt)
     }
 
+    /// 変数の宣言の名前より後 `[: 型] = 式` をパースし、（型注釈, 初期値の式）を返す。`h` はエディタ索引の宣言。
+    fn parse_var_init(&mut self, h: usize) -> Result<(Option<String>, Expr), String> {
+        let type_ann = self.parse_opt_type_ann()?;
+        self.note_type_ann(h, type_ann.as_deref());
+        self.eat(&Token::Eq)?;
+        let init = self.parse_expr()?;
+        self.note_bound(h);
+        Ok((type_ann, init))
+    }
+
+    /// 行の残りに式があれば読む（`return [式]` / `raise [式]`）。
+    fn parse_opt_value(&mut self) -> Result<Option<Expr>, String> {
+        if matches!(self.current(), Token::Newline | Token::Eof | Token::Semicolon | Token::Dedent) {
+            return Ok(None);
+        }
+        self.parse_expr().map(Some)
+    }
+
+    /// `@装飾子` の行と、それに続く `fn` / `class` を読む。
+    fn parse_decorated_def(&mut self) -> Result<Stmt, String> {
+        let decorators = self.parse_decorators()?;
+        match self.current().clone() {
+            Token::Fn => self.parse_fn_def_decorated(decorators),
+            Token::Class if self.block_depth > 0 && self.metafn_depth == 0 => Err(self.nested_definition_error()),
+            Token::Class => self.parse_class_def_decorated(decorators),
+            tok => Err(format!(
+                "ParseError: '@' decorator must be followed by 'fn' or 'class', got `{tok}`"
+            )),
+        }
+    }
+
+    /// 関数・ブロックの中に書いた型の定義・`import`（現在のトークン）のエラーの文面。
+    fn nested_definition_error(&self) -> String {
+        let what = match self.current() {
+            Token::Import | Token::From => {
+                return "`import` must be at the top level of a module; it cannot be written inside a function or a block"
+                    .to_string()
+            }
+            Token::Class => "class",
+            Token::Trait => "trait",
+            Token::Protocol => "protocol",
+            _ => "new_type",
+        };
+        format!(
+            "a `{what}` must be defined at the top level of a module; it cannot be defined \
+             inside a function or a block (only code translated from Python may define \
+             classes inside functions)"
+        )
+    }
+
     fn parse_stmt_inner(&mut self) -> Result<Stmt, String> {
         match self.current().clone() {
             // `let 変数名 [: 型] = 式` — イミュータブル変数宣言
@@ -234,17 +284,7 @@ impl Parser {
                 }
                 // エディタ索引は名前トークンの直後に控える（位置がずれるため）。
                 let h = self.note_var(&name, "let");
-                // 型アノテーションを保存する（Protocol 型検査で使用）
-                let type_ann = if *self.current() == Token::Colon {
-                    self.advance();
-                    Some(self.parse_type_expr()?)
-                } else {
-                    None
-                };
-                self.note_type_ann(h, type_ann.as_deref());
-                self.eat(&Token::Eq)?;
-                let init = self.parse_expr()?;
-                self.note_bound(h);
+                let (type_ann, init) = self.parse_var_init(h)?;
                 Ok(Stmt::Let(name, type_ann, init, crate::token::Span::unknown()))
             }
             // `const 変数名 [: 型] = 式` — 定数宣言
@@ -252,16 +292,7 @@ impl Parser {
                 self.advance();
                 let name = self.expect_ident()?;
                 let h = self.note_var(&name, "const");
-                let type_ann = if *self.current() == Token::Colon {
-                    self.advance();
-                    Some(self.parse_type_expr()?)
-                } else {
-                    None
-                };
-                self.note_type_ann(h, type_ann.as_deref());
-                self.eat(&Token::Eq)?;
-                let init = self.parse_expr()?;
-                self.note_bound(h);
+                let (type_ann, init) = self.parse_var_init(h)?;
                 Ok(Stmt::Const(name, type_ann, init, crate::token::Span::unknown()))
             }
             // `mut 変数名 [: 型] = 式` — ミュータブル変数宣言
@@ -273,16 +304,7 @@ impl Parser {
                     return self.parse_tuple_unpack(TupleTarget::Mut(name));
                 }
                 let h = self.note_var(&name, "mut");
-                let type_ann = if *self.current() == Token::Colon {
-                    self.advance();
-                    Some(self.parse_type_expr()?)
-                } else {
-                    None
-                };
-                self.note_type_ann(h, type_ann.as_deref());
-                self.eat(&Token::Eq)?;
-                let init = self.parse_expr()?;
-                self.note_bound(h);
+                let (type_ann, init) = self.parse_var_init(h)?;
                 Ok(Stmt::Mut(name, type_ann, init, crate::token::Span::unknown()))
             }
             // `static mut 変数名 [: 型] = 式` — 静的可変変数宣言（全呼び出しでセル共有）
@@ -292,14 +314,7 @@ impl Parser {
                 self.eat(&Token::Mut)?;
                 let name = self.expect_ident()?;
                 let h = self.note_var(&name, "static mut");
-                if *self.current() == Token::Colon {
-                    self.advance();
-                    let t = self.parse_type_expr()?;
-                    self.note_type_ann(h, Some(&t));
-                }
-                self.eat(&Token::Eq)?;
-                let init = self.parse_expr()?;
-                self.note_bound(h);
+                let (_, init) = self.parse_var_init(h)?;
                 Ok(Stmt::Static(name, init, span))
             }
             // `freeze 変数名` — 変数をイミュータブルに凍結
@@ -326,16 +341,7 @@ impl Parser {
             // `return [式]` — 値なし return と値あり return を区別
             Token::Return => {
                 self.advance();
-                if matches!(
-                    self.current(),
-                    Token::Newline | Token::Eof | Token::Semicolon | Token::Dedent
-                ) {
-                    // 値なし return
-                    Ok(Stmt::Return(None, crate::token::Span::unknown()))
-                } else {
-                    // 値あり return
-                    Ok(Stmt::Return(Some(self.parse_expr()?), crate::token::Span::unknown()))
-                }
+                Ok(Stmt::Return(self.parse_opt_value()?, crate::token::Span::unknown()))
             }
             // `block_return 式` / `loop_yield 式` — block/loop スコープからの脱出
             Token::BlockReturn => {
@@ -369,25 +375,11 @@ impl Parser {
             }
             Token::For => {
                 self.advance();
-                // `for mut x in ..`（D-11・2-10）: ループ変数を可変の束縛にする（`for mut k, v` はすべて）
-                let mut_targets = self.eat_mut_marker();
-                let first_tok = self.pos;
-                let first = self.expect_ident()?;
-                let mut targets = vec![first];
-                while *self.current() == Token::Comma {
-                    self.advance();
-                    targets.push(self.expect_ident()?);
-                }
-                self.eat(&Token::In)?;
-                let iter = self.parse_expr()?;
-                let _ = self.parse_opt_return_type()?; // stmt level: parse and discard
-                self.eat(&Token::Colon)?;
-                // ループ変数は本体のスコープの変数（本体を読む直前に控える・`note_loop_targets`）。
-                self.note_loop_targets(first_tok, &targets);
+                let head = self.parse_for_head()?; // stmt level: the return type is discarded
                 Ok(Stmt::For {
-                    targets,
-                    mut_targets,
-                    iter,
+                    targets: head.targets,
+                    mut_targets: head.mut_targets,
+                    iter: head.iter,
                     body: self.parse_block()?,
                     span: crate::token::Span::unknown(),
                 })
@@ -410,32 +402,10 @@ impl Parser {
                 let span = self.current_span();
                 self.advance();
                 // 送出する例外式がなければ None（再 raise 相当）
-                let exc = if matches!(
-                    self.current(),
-                    Token::Newline | Token::Eof | Token::Semicolon | Token::Dedent
-                ) {
-                    None
-                } else {
-                    Some(self.parse_expr()?)
-                };
+                let exc = self.parse_opt_value()?;
                 Ok(Stmt::Raise { exc, span })
             }
-            Token::At => {
-                let decorators = self.parse_decorators()?;
-                match self.current().clone() {
-                    Token::Fn => self.parse_fn_def_decorated(decorators),
-                    Token::Class if self.block_depth > 0 && self.metafn_depth == 0 => Err(
-                        "a `class` must be defined at the top level of a module; it cannot be defined \
-                         inside a function or a block (only code translated from Python may define \
-                         classes inside functions)"
-                            .to_string(),
-                    ),
-                    Token::Class => self.parse_class_def_decorated(decorators),
-                    tok => Err(format!(
-                        "ParseError: '@' decorator must be followed by 'fn' or 'class', got `{tok}`"
-                    )),
-                }
-            }
+            Token::At => self.parse_decorated_def(),
             // ── メタ関数（コンパイル時展開）─────────────────────────
             Token::ExprConst => self.parse_meta_fn_def(),
             // `!装飾子` — `@` と違い、対象はクラス・関数・フィールド・変数束縛まで広い（§1.6）。
@@ -448,24 +418,7 @@ impl Parser {
             Token::Class | Token::Trait | Token::Protocol | Token::NewType | Token::Import | Token::From
                 if self.block_depth > 0 && self.metafn_depth == 0 =>
             {
-                let what = match self.current() {
-                    Token::Import | Token::From => {
-                        return Err(
-                            "`import` must be at the top level of a module; it cannot be written \
-                             inside a function or a block"
-                                .to_string(),
-                        )
-                    }
-                    Token::Class => "class",
-                    Token::Trait => "trait",
-                    Token::Protocol => "protocol",
-                    _ => "new_type",
-                };
-                Err(format!(
-                    "a `{what}` must be defined at the top level of a module; it cannot be defined \
-                     inside a function or a block (only code translated from Python may define \
-                     classes inside functions)"
-                ))
+                Err(self.nested_definition_error())
             }
             Token::Fn => self.parse_fn_def(),
             Token::Gen => self.parse_gen_def(),

@@ -7,7 +7,7 @@
   dup    … 8 行以上続けて同じ行（ファイルごとの行数。空行・コメント・括弧だけの行は除き、文字列の中身は見ない）  上限 0
   cycle  … ディレクトリ（src/ の直下の名前）の間の参照が作る循環。例外の辺を除いて循環が無いこと
   refs   … ほかのディレクトリ（src/X/ があるもの）への参照の総数（dirs）と、src/interpreter/ の中のディレクトリの間の参照の
-           総数（interpreter）。1 ファイルだけの共有のモジュール（ast.rs・token.rs …）への参照は上限に入れず、数だけ出す
+           総数（interpreter）。1 ファイルだけの共有のモジュール（ast・token.rs …）への参照は上限に入れず、数だけ出す
 
 ⚠ 構文解析器ではなく、文字列とコメントを空白にした字面を見る。マクロが作るコードと、`pub use` を通した間接の参照は見えない。
 """
@@ -18,6 +18,8 @@ import os
 import re
 import sys
 
+# ディレクトリに分けてあるが、どこからでも参照する共有のモジュール（1 ファイルだったときと同じ数え方をする）
+SHARED = {"ast"}
 LIMITS = {"file": 1000, "fn": 200, "type": 500, "dup": 0}
 DUP_WINDOW = 8       # 続けて同じ行の数
 DUP_MIN_CHARS = 120  # 窓の中の英数字の数（短い行だけの並びは数えない）
@@ -286,7 +288,7 @@ def main():
     }
     now["dup"], pairs = duplicates(src)
     edges, inner, where = coupling(src)
-    dirs = {p.split("/")[1] for p in src if p.startswith("src/") and p.count("/") > 1}
+    dirs = {p.split("/")[1] for p in src if p.startswith("src/") and p.count("/") > 1} - SHARED
     now["refs"] = {"dirs": sum(n for (_, b), n in edges.items() if b in dirs), "interpreter": inner}
 
     exc = {"cycle": {}, "refs": {}}

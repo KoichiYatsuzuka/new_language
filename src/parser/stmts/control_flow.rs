@@ -6,7 +6,36 @@ use {
     crate::token::Token,
 };
 
+/// `for` の見出し `for [mut] a, b in iter [->Type]:` を読んだもの。
+pub(crate) struct ForHead {
+    pub(crate) targets: Vec<String>,
+    /// `for mut x in ..`（D-11・2-10）: ループ変数を可変の束縛にする（`for mut k, v` はすべて）。
+    pub(crate) mut_targets: bool,
+    pub(crate) iter: Expr,
+    pub(crate) return_type: Option<String>,
+}
+
 impl Parser {
+    /// `for` の見出しを、`for` の後から `:` まで読む（文と式で共通）。
+    pub(crate) fn parse_for_head(&mut self) -> Result<ForHead, String> {
+        // ⚠ `for k, v in d.items() -> list[T]:` のように**多ターゲット**を許す
+        //   （`Stmt::For` は元から対応していた。式側だけが単一名だった）。
+        let mut_targets = self.eat_mut_marker();
+        let first_tok = self.pos;
+        let mut targets = vec![self.expect_ident()?];
+        while *self.current() == Token::Comma {
+            self.advance();
+            targets.push(self.expect_ident()?);
+        }
+        self.eat(&Token::In)?;
+        let iter = self.parse_expr()?;
+        let return_type = self.parse_opt_return_type()?;
+        self.eat(&Token::Colon)?;
+        // ループ変数は本体のスコープの変数（本体を読む直前に控える・`note_loop_targets`）。
+        self.note_loop_targets(first_tok, &targets);
+        Ok(ForHead { targets, mut_targets, iter, return_type })
+    }
+
     /// `->Type` アノテーションを省略可能な形でパースして返す。
     ///
     /// 現在トークンが `->` の場合のみ型アノテーション文字列を返し、それ以外は `None`。

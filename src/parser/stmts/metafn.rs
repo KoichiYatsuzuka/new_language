@@ -18,7 +18,7 @@
 // リテラルの中にも書けるので、**境界を正しく決められるのはパーサだけ**。
 
 use {
-    crate::ast::{CodeLine, CodePiece, Param, Stmt},
+    crate::ast::{CodeLine, CodePiece, Stmt},
     crate::parser::Parser,
     crate::token::Token,
 };
@@ -343,22 +343,4 @@ fn is_decoratable(stmt: &Stmt) -> bool {
             // 入れ子の装飾子（`!a` の対象がさらに装飾された宣言）も通す。
             | Stmt::MetaDecorated { .. }
     )
-}
-
-/// 仮引数リストのパース補助。`parse_fn_def_with_flags` と同じ形（`parse_param` のループ）。
-impl Parser {
-    fn parse_param_list(&mut self) -> Result<Vec<Param>, String> {
-        self.eat(&Token::LParen)?;
-        let mut params: Vec<Param> = Vec::new();
-        while *self.current() != Token::RParen && *self.current() != Token::Eof {
-            params.push(self.parse_param()?);
-            if *self.current() == Token::Comma {
-                self.advance();
-            } else {
-                break;
-            }
-        }
-        self.eat(&Token::RParen)?;
-        Ok(params)
-    }
 }

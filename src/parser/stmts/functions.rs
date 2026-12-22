@@ -2,7 +2,7 @@
 
 use {
     crate::parser::Parser,
-    crate::ast::{Accessibility, Expr, Param, Stmt},
+    crate::ast::{Accessibility, Expr, Stmt},
     crate::token::Token,
 };
 
@@ -76,18 +76,7 @@ impl Parser {
         if !template_params.is_empty() {
             self.known_templates.insert(name.clone());
         }
-        self.eat(&Token::LParen)?;
-        let mut params: Vec<Param> = Vec::new();
-        // 引数リストをカンマ区切りでパース
-        while *self.current() != Token::RParen && *self.current() != Token::Eof {
-            params.push(self.parse_param()?);
-            if *self.current() == Token::Comma {
-                self.advance();
-            } else {
-                break;
-            }
-        }
-        self.eat(&Token::RParen)?;
+        let params = self.parse_param_list()?;
         // 可変長パラメータは1つのみ・末尾にのみ配置可能
         let variadic_count = params.iter().filter(|p| p.variadic).count();
         if variadic_count > 1 {

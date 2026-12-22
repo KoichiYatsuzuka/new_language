@@ -130,7 +130,7 @@ print(describe[Point](p))
 Arrow/
 ├── src/                    # Rust 実装 (Rust implementation)
 │   ├── main.rs             # CLI と実行フロー (CLI and execution flow)
-│   ├── token.rs / ast.rs   # Token / Span / Spanned・AST 定義 (AST definitions)
+│   ├── token.rs / ast/     # Token / Span / Spanned・AST 定義 (AST definitions)
 │   ├── lexer/              # 字句解析器 (Lexical analyzer)
 │   ├── parser/             # 再帰下降パーサー・import 解決 (Recursive descent parser, import resolution)
 │   ├── type_check/         # 静的型検査 ＋ AST 型注釈 (Static type checker + AST annotations)

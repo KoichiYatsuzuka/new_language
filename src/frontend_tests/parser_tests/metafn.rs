@@ -1,0 +1,366 @@
+// frontend_tests/parser_tests/metafn.rs — メタ関数・`code:`・スプライス・`^`・装飾子の構文。
+
+use super::*;
+
+// ── メタ関数（コンパイル時展開）の構文 ─────────────────────────────────
+// 設計は implementation_logs/comptime_metafn_design.md §1。タスク 1-1。
+
+/// `exprconst fn` が純粋メタ関数として、`exprconst !fn` が配置メタ関数として解析されること。
+#[test]
+fn metafn_def_distinguishes_pure_and_placing() {
+    use crate::ast::Stmt;
+    let stmts = parse("exprconst fn pure() -> Code:\n    pass\nexprconst !fn place() -> None:\n    pass\n");
+    let flags: Vec<(String, bool)> = stmts
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::MetaFnDef { name, is_placing, .. } => Some((name.clone(), *is_placing)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(flags, vec![("pure".to_string(), false), ("place".to_string(), true)]);
+}
+
+/// ⚠ `code:` の中身は**パースされない**。本体の無い `if` のような未完の断片が書けることが要件。
+/// 行とインデント段数だけが取れていればよい。
+#[test]
+fn code_block_keeps_unparsable_fragment_as_lines() {
+    use crate::ast::{Expr, Stmt};
+    let stmts = parse("exprconst fn f() -> Code:\n    let a = code:\n        if x == None:\n            pass\n    return a\n");
+    let Stmt::MetaFnDef { body, .. } = &stmts[0] else { panic!("MetaFnDef を期待") };
+    let Stmt::Let(_, _, Expr::CodeBlock(lines), _) = &body[0] else { panic!("CodeBlock を期待") };
+    assert_eq!(lines.len(), 2, "`if` 行と `pass` 行の 2 行");
+    assert_eq!(lines[0].indent, 0, "断片先頭からの相対インデント");
+    assert_eq!(lines[1].indent, 1, "`pass` は 1 段深い");
+}
+
+/// 空の `code:`（直後にインデントが来ない）は**空の Code** になる。設計書 §1.2 の B-2。
+#[test]
+fn empty_code_block_is_allowed() {
+    use crate::ast::{Expr, Stmt};
+    let stmts = parse("exprconst fn f() -> Code:\n    let e = code:\n    return e\n");
+    let Stmt::MetaFnDef { body, .. } = &stmts[0] else { panic!("MetaFnDef を期待") };
+    let Stmt::Let(_, _, Expr::CodeBlock(lines), _) = &body[0] else { panic!("CodeBlock を期待") };
+    assert!(lines.is_empty(), "空ブロックは 0 行");
+}
+
+/// ⚠ `code:` の入れ子は禁止。素通しすると「中身は評価されない」規則と相まって、
+/// 内側がただのテキストとして埋まる（書いた人の意図と無関係な結果になる）。
+#[test]
+fn nested_code_block_is_rejected() {
+    let err = parse_fails("exprconst fn f() -> Code:\n    let a = code:\n        code:\n            pass\n    return a\n");
+    assert!(err.contains("cannot be nested"), "実際のエラー: {err}");
+}
+
+/// `exprconst` の後は `fn` か `!fn` だけ。
+#[test]
+fn exprconst_requires_fn() {
+    let err = parse_fails("exprconst class C:\n    let v: int\n");
+    assert!(err.contains("must be followed by `fn` or `!fn`"), "実際のエラー: {err}");
+}
+
+/// ⚠ メタ関数にテンプレート型パラメータは持たせない。展開はテンプレート実体化より前に走る。
+#[test]
+fn metafn_rejects_template_params() {
+    let err = parse_fails("exprconst fn f[T]() -> Code:\n    pass\n");
+    assert!(err.contains("cannot have template parameters"), "実際のエラー: {err}");
+}
+
+/// `quote` は配置する `Code` を必ず伴う。
+#[test]
+fn quote_requires_a_value() {
+    let err = parse_fails("exprconst !fn f() -> None:\n    quote\n");
+    assert!(err.contains("requires a `Code` value"), "実際のエラー: {err}");
+}
+
+/// ⚠⚠ `quote` は**メタ関数の外では書けない**（タスク 1-6）。`Op::Return` に落ちるので、
+/// 素通しすると囲む関数を**黙って抜ける**（最上位ならプログラムが exit 0 で終わる。実測）。
+#[test]
+fn quote_outside_a_metafunction_is_rejected() {
+    for src in [
+        "quote code:\n    pass\n",
+        "fn g() -> None:\n    quote code:\n        pass\n    print(1)\n",
+    ] {
+        let err = parse_fails(src);
+        assert!(
+            err.contains("`quote` can only be written inside a metafunction"),
+            "実際のエラー: {err}"
+        );
+    }
+}
+
+/// ⚠⚠ `code:` も**メタ関数の外では書けない**（タスク 1-6）。式文として書いた `code:` は
+/// 型検査の束縛点（1-5）を通らないので、**中身が一度も走らずに黙って完走した**（実測）。
+#[test]
+fn code_block_outside_a_metafunction_is_rejected() {
+    for src in ["code:\n    print(1)\n", "fn g() -> None:\n    code:\n        print(1)\n"] {
+        let err = parse_fails(src);
+        assert!(
+            err.contains("`code:` blocks can only be written inside a metafunction"),
+            "実際のエラー: {err}"
+        );
+    }
+}
+
+/// ⚠ メタ関数の中の**入れ子関数**では書ける（装飾子ファクトリが返すクロージャ・4-8）。
+#[test]
+fn quote_and_code_are_accepted_in_a_closure_inside_a_metafunction() {
+    let stmts = parse(concat!(
+        "exprconst fn factory():\n",
+        "    fn deco(m) -> None:\n",
+        "        quote code:\n",
+        "            pass\n",
+        "    return deco\n",
+    ));
+    assert_eq!(stmts.len(), 1);
+}
+
+/// `<! 式 !>` は `code:` の中で**唯一パースされる**場所（設計書 §1.4 / タスク 1-2）。
+/// 地の文はトークンのまま、スプライスだけが式として取れていること。
+#[test]
+fn splice_inside_code_block_is_parsed_as_an_expression() {
+    use crate::ast::{CodePiece, Expr, Stmt};
+    let stmts = parse(
+        "exprconst fn f(n) -> Code:\n    let a = code:\n        let <! n !> = 1\n    return a\n",
+    );
+    let Stmt::MetaFnDef { body, .. } = &stmts[0] else { panic!("MetaFnDef を期待") };
+    let Stmt::Let(_, _, Expr::CodeBlock(lines), _) = &body[0] else { panic!("CodeBlock を期待") };
+    assert_eq!(lines.len(), 1, "1 行");
+    let splices: Vec<&Expr> = lines[0]
+        .pieces
+        .iter()
+        .filter_map(|p| match p {
+            CodePiece::Splice(e) => Some(e),
+            CodePiece::Token(_) => None,
+        })
+        .collect();
+    assert_eq!(splices.len(), 1, "スプライスは 1 つ");
+    let Expr::Ident { name, .. } = splices[0] else { panic!("Ident を期待") };
+    assert_eq!(name, "n");
+    // 地の文（`let` / `=` / `1`）はトークンのまま残る。
+    let tokens = lines[0].pieces.iter().filter(|p| matches!(p, CodePiece::Token(_))).count();
+    assert_eq!(tokens, 3, "`let` `=` `1` の 3 トークン");
+}
+
+/// ⚠ スプライスの中は**式**なので、呼び出しや演算も書ける。
+/// ここが式として取れていないと、展開器が評価すべきものを見失う。
+#[test]
+fn splice_accepts_a_full_expression() {
+    use crate::ast::{CodePiece, Expr, Stmt};
+    let stmts = parse(
+        "exprconst fn f(n) -> Code:\n    let a = code:\n        <! prefix(n) + \"_x\" !>()\n    return a\n",
+    );
+    let Stmt::MetaFnDef { body, .. } = &stmts[0] else { panic!("MetaFnDef を期待") };
+    let Stmt::Let(_, _, Expr::CodeBlock(lines), _) = &body[0] else { panic!("CodeBlock を期待") };
+    let CodePiece::Splice(e) = &lines[0].pieces[0] else { panic!("先頭はスプライス") };
+    assert!(matches!(e, Expr::BinOp { .. }), "二項演算として取れていること");
+}
+
+/// ⚠ 空のスプライスは書き損じである方が多いので弾く。
+#[test]
+fn empty_splice_is_rejected() {
+    let err =
+        parse_fails("exprconst fn f() -> Code:\n    let a = code:\n        <!!>\n    return a\n");
+    assert!(err.contains("must contain an expression"), "実際のエラー: {err}");
+}
+
+/// ⚠ 閉じ忘れを「地の文」として飲み込まない。
+#[test]
+fn unclosed_splice_is_rejected() {
+    let err = parse_fails(
+        "exprconst fn f(n) -> Code:\n    let a = code:\n        let <! n = 1\n    return a\n",
+    );
+    assert!(err.contains("expected `!>` to close the splice"), "実際のエラー: {err}");
+}
+
+/// ⚠ 対応する `<!` の無い `!>` も弾く。素通しすると地の文に紛れて消える。
+#[test]
+fn unmatched_splice_close_is_rejected() {
+    let err = parse_fails(
+        "exprconst fn f() -> Code:\n    let a = code:\n        let x = 1 !>\n    return a\n",
+    );
+    assert!(err.contains("no matching `<!`"), "実際のエラー: {err}");
+}
+
+/// `<! !>` を書けるのは `code:` の中だけ（設計書 §1.4）。
+/// ⚠ `unexpected token` だけだと「どこでなら書けるのか」が分からないので名指しする。
+#[test]
+fn splice_outside_a_code_block_is_rejected() {
+    let err = parse_fails("let x = <! 1 !>\n");
+    assert!(err.contains("can only appear inside a `code:` block"), "実際のエラー: {err}");
+}
+
+/// ⚠⚠ `^` は `.` より**強く**束縛する（設計書 §1.5 / 参考B）。
+/// `^T.fields` は `(^T).fields`（メタ情報への射影）であって `^(T.fields)` ではない。
+/// ここが逆だと参考B の射影一覧がすべて別の意味になる。
+#[test]
+fn meta_info_binds_tighter_than_attribute_access() {
+    use crate::ast::{Expr, Stmt};
+    let stmts = parse("exprconst fn f(t) -> Code:\n    let a = ^t.fields\n    return code:\n");
+    let Stmt::MetaFnDef { body, .. } = &stmts[0] else { panic!("MetaFnDef を期待") };
+    let Stmt::Let(_, _, Expr::Attr { object, attr, .. }, _) = &body[0] else {
+        panic!("最外は Attr（射影）を期待")
+    };
+    assert_eq!(attr, "fields");
+    assert!(matches!(**object, Expr::MetaInfo(_)), "その内側が `^t`");
+}
+
+/// `^Box[int].fields` — テンプレート実体化は**対象側**に含める。
+/// ⚠ `[...]` を後置チェーンに任せると `(^Box)[int]` になり、別物になる。
+#[test]
+fn meta_info_takes_template_instantiation_as_its_target() {
+    use crate::ast::{Expr, Stmt};
+    let stmts =
+        parse("exprconst fn f() -> Code:\n    let a = ^Box[int].fields\n    return code:\n");
+    let Stmt::MetaFnDef { body, .. } = &stmts[0] else { panic!("MetaFnDef を期待") };
+    let Stmt::Let(_, _, Expr::Attr { object, .. }, _) = &body[0] else { panic!("Attr を期待") };
+    let Expr::MetaInfo(target) = &**object else { panic!("`^` が外側にあること") };
+    assert!(
+        matches!(**target, Expr::TemplateInstantiate { .. } | Expr::Subscript { .. }),
+        "対象に `Box[int]` まで含まれること"
+    );
+}
+
+/// ⚠ 既存の二項 `^`（ビット XOR）を奪っていないこと。前置と中置は位置で区別される。
+#[test]
+fn caret_is_still_binary_xor_in_infix_position() {
+    use crate::ast::{BinOp, Expr, Stmt};
+    let stmts = parse("let a = 6 ^ 3\n");
+    let Stmt::Let(_, _, Expr::BinOp { op, .. }, _) = &stmts[0] else { panic!("BinOp を期待") };
+    assert_eq!(*op, BinOp::BitXor);
+}
+
+/// `^` を書けるのは**メタ関数の中か、呼び出しの実引数の中**だけ（設計書 §1.5）。
+#[test]
+fn meta_info_is_allowed_in_a_call_argument() {
+    use crate::ast::{CallArg, Expr, Stmt};
+    let stmts = parse("let y = g(^x)\n");
+    let Stmt::Let(_, _, Expr::Call { args, .. }, _) = &stmts[0] else { panic!("Call を期待") };
+    let CallArg::Positional(arg) = &args[0] else { panic!("位置引数を期待") };
+    assert!(matches!(arg, Expr::MetaInfo(_)));
+}
+
+/// ⚠ 普通のコードで `^` を書いたら弾く。書ける場所を名指しする。
+#[test]
+fn meta_info_outside_a_metafn_or_call_argument_is_rejected() {
+    let err = parse_fails("let x = 1\nlet y = ^x\n");
+    assert!(err.contains("can only be written inside a metafunction"), "実際のエラー: {err}");
+}
+
+/// ⚠ `^^` は D10 で廃止。素通しすると `^(^x)` として通ってしまう。
+#[test]
+fn double_caret_is_rejected() {
+    let err = parse_fails("exprconst fn f(x) -> Code:\n    let a = ^^x\n    return code:\n");
+    assert!(err.contains("`^^` was removed"), "実際のエラー: {err}");
+}
+
+/// `!装飾子` は対象の宣言を**包む**（設計書 §1.6 / タスク 1-4）。
+/// ⚠ `@` の `decorators` スロットとは別物。あちらは実行時クロージャ装飾子で据え置き。
+#[test]
+fn meta_decorator_wraps_its_target() {
+    use crate::ast::{Expr, Stmt};
+    let stmts = parse("!deco\nclass C:\n    mut x: int\n");
+    let Stmt::MetaDecorated { decorators, target, .. } = &stmts[0] else {
+        panic!("MetaDecorated を期待")
+    };
+    assert_eq!(decorators.len(), 1);
+    assert!(matches!(&decorators[0], Expr::Ident { name, .. } if name == "deco"));
+    assert!(matches!(**target, Stmt::ClassDef { .. }));
+}
+
+/// 対象は**変数束縛**でもよい（§1.6）。`@` は `fn` / `class` しか取らない。
+#[test]
+fn meta_decorator_accepts_a_variable_binding() {
+    use crate::ast::Stmt;
+    let stmts = parse("!deco\nlet v = 1\n");
+    let Stmt::MetaDecorated { target, .. } = &stmts[0] else { panic!("MetaDecorated を期待") };
+    assert!(matches!(**target, Stmt::Let(..)));
+}
+
+/// 対象は**クラスフィールド**でもよい（§1.6）。
+#[test]
+fn meta_decorator_accepts_a_class_field() {
+    use crate::ast::Stmt;
+    let stmts = parse("class C:\n    !deco\n    mut x: int\n");
+    let Stmt::ClassDef { body, .. } = &stmts[0] else { panic!("ClassDef を期待") };
+    let Stmt::MetaDecorated { target, .. } = &body[0] else { panic!("MetaDecorated を期待") };
+    assert!(matches!(**target, Stmt::Field { .. }));
+}
+
+/// 引数付きの装飾子（`!deco(1, "x")`）も書ける。呼び出し式としてパースされる。
+#[test]
+fn meta_decorator_can_take_arguments() {
+    use crate::ast::{Expr, Stmt};
+    let stmts = parse("!deco(1, \"x\")\nfn g() -> int:\n    return 1\n");
+    let Stmt::MetaDecorated { decorators, .. } = &stmts[0] else { panic!("MetaDecorated を期待") };
+    assert!(matches!(&decorators[0], Expr::Call { .. }));
+}
+
+/// 複数の装飾子は 1 つの `MetaDecorated` にまとまる（上から順）。
+#[test]
+fn stacked_meta_decorators_collect_into_one_wrapper() {
+    use crate::ast::{Expr, Stmt};
+    let stmts = parse("!a\n!b\nfn g() -> int:\n    return 1\n");
+    let Stmt::MetaDecorated { decorators, target, .. } = &stmts[0] else {
+        panic!("MetaDecorated を期待")
+    };
+    let names: Vec<&str> = decorators
+        .iter()
+        .map(|d| match d {
+            Expr::Ident { name, .. } => name.as_str(),
+            _ => panic!("Ident を期待"),
+        })
+        .collect();
+    assert_eq!(names, vec!["a", "b"], "書いた順に並ぶ");
+    assert!(matches!(**target, Stmt::FnDef { .. }));
+}
+
+/// ⚠ 対象にできない文を黙って包まない。包むと展開器が扱えない形が AST に入る。
+#[test]
+fn meta_decorator_on_a_non_declaration_is_rejected() {
+    let err = parse_fails("!deco\nprint(1)\n");
+    assert!(
+        err.contains("can only be applied to a class, function, field or variable binding"),
+        "実際のエラー: {err}"
+    );
+}
+
+/// ⚠ `private:` 節の中の装飾子付きフィールドにもアクセス指定が効くこと。
+/// 包みを剥がさずに access を入れると、装飾したフィールドだけ public のまま残る。
+#[test]
+fn access_section_reaches_through_a_meta_decorator() {
+    use crate::ast::{Accessibility, Stmt};
+    let stmts = parse("class C:\n    private:\n    !deco\n    mut secret: int\n");
+    let Stmt::ClassDef { body, .. } = &stmts[0] else { panic!("ClassDef を期待") };
+    let Stmt::MetaDecorated { target, .. } = &body[0] else { panic!("MetaDecorated を期待") };
+    let Stmt::Field { access, .. } = &**target else { panic!("Field を期待") };
+    assert_eq!(*access, Accessibility::Private);
+}
+
+/// ⚠⚠ `quote` は関数を抜ける（設計書 §1.3）。同じブロックのそれ以降は**決して走らない**。
+/// 黙って捨てると「書いたのに動かない」——メタ関数で一番避けたい失敗形になる（タスク 3-5）。
+#[test]
+fn a_statement_after_quote_is_rejected() {
+    let err = parse_fails("exprconst !fn f() -> None:\n    quote code:\n        pass\n    print(1)\n");
+    assert!(err.contains("never runs"), "実際のエラー: {err}");
+}
+
+/// ⚠ **`if` の枝の中の `quote` の後に、その `if` より後ろの文が続くのは正常**。
+/// 枝を通らなければ走る。⇒ 見るのは「同じブロックの後ろ」だけ。
+#[test]
+fn a_quote_inside_an_if_does_not_make_the_rest_unreachable() {
+    use crate::ast::Stmt;
+    let stmts = parse(
+        "exprconst !fn f(n: int) -> None:\n    if n > 0:\n        quote code:\n            pass\n    quote code:\n",
+    );
+    let Stmt::MetaFnDef { body, .. } = &stmts[0] else { panic!("MetaFnDef を期待") };
+    assert_eq!(body.len(), 2, "`if` と後続の `quote` の 2 文");
+}
+
+/// 入れ子のブロックの中でも同じ規則が効くこと。
+#[test]
+fn a_statement_after_quote_inside_a_nested_block_is_rejected() {
+    let err = parse_fails(
+        "exprconst !fn f(n: int) -> None:\n    if n > 0:\n        quote code:\n            pass\n        print(1)\n    quote code:\n",
+    );
+    assert!(err.contains("never runs"), "実際のエラー: {err}");
+}

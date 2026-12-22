@@ -301,7 +301,7 @@ fn type_reason(ty: &str, ctx: &TypeCtx) -> Option<String> {
         },
         // cs-proc: 中身も受け渡せるなら運ぶ（5-2）
         "list" | "dict" | "set" | "tuple" => match args {
-            Some(a) => split_type_args(a)
+            Some(a) => crate::parser::types::split_top_level(a, ',')
                 .into_iter()
                 .find_map(|t| type_reason(t, ctx).map(|why| format!("a C# collection of `{t}`, {why}"))),
             None => Some("a C# collection without element types".to_string()),
@@ -315,26 +315,6 @@ fn type_reason(ty: &str, ctx: &TypeCtx) -> Option<String> {
         _ => Some("which is not a public class of this assembly".to_string()),
     }
 }
-
-/// `int,dict[str,int]` を最上位のカンマで分ける。
-fn split_type_args(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut depth, mut start) = (0usize, 0usize);
-    for (i, c) in s.char_indices() {
-        match c {
-            '[' => depth += 1,
-            ']' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(s[start..].trim());
-    out
-}
-
 
 /// 未対応のメソッドの本体に、理由を書いた文字列（`FFI_UNSUPPORTED_MARK` で始まる docstring）を置く（2-1）。
 /// 型検査がそれを読み、使った箇所を静的エラーにする。

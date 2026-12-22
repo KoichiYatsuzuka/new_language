@@ -1,0 +1,315 @@
+// meta_expand/code.rs — `Code`（トークン行）の値の操作: スプライスの埋め込み・連結・字下げと、文の列への読み戻し。
+
+use super::Value;
+use crate::ast::{CodeLine, CodePiece, Stmt};
+use crate::token::{Span, Spanned, Token};
+
+/// 雛形に残っているスプライス（`<! !>`）の数。
+///
+/// ⚠ `Op::MakeCode` はこの数だけスタックから値を取る。**コンパイラが積む順と
+/// ここが数える順は同じ**（行→要素の出現順）でなければならない。
+pub fn splice_count(lines: &[CodeLine]) -> usize {
+    lines
+        .iter()
+        .flat_map(|l| l.pieces.iter())
+        .filter(|p| matches!(p, CodePiece::Splice(_)))
+        .count()
+}
+
+/// 雛形のスプライス穴へ、評価済みの値を**出現順に**差し込む（設計書 §1.4）。
+///
+/// | 値 | 差し込まれるもの |
+/// |---|---|
+/// | `str` | 識別子 1 つ（変数名・関数名・型名） |
+/// | `int` / `float` / `bool` | そのリテラル |
+/// | 型の値（`int` / `m.type` / `list[t]`） | その型（字句の並び・型として読めることを確かめる） |
+///
+/// ⚠ **列はまだ扱えない**（設計書 §1.4 の「列」・引数シグネチャの列は 4-1）。⇒ 明示エラーにして、
+/// 「黙って変なトークンが埋まる」ことを避ける。
+pub fn fill_splices(lines: &[CodeLine], values: &[Value]) -> Result<Vec<CodeLine>, String> {
+    let mut it = values.iter();
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let mut pieces = Vec::with_capacity(line.pieces.len());
+        for piece in &line.pieces {
+            match piece {
+                CodePiece::Token(t) => pieces.push(CodePiece::Token(t.clone())),
+                CodePiece::Splice(_) => {
+                    let v = it.next().ok_or_else(|| {
+                        "internal — fewer spliced values than holes".to_string()
+                    })?;
+                    // ⚠ 差し込むトークンには元の位置が無い。⇒ **行の位置**を使う（タスク 2-3）。
+                    // ⚠ 型の値は字句が複数になる（`list [ int ]`・タスク 4-2）。
+                    for t in splice_tokens(v, &line.span)? {
+                        pieces.push(CodePiece::Token(t));
+                    }
+                }
+            }
+        }
+        out.push(CodeLine { pieces, indent: line.indent, span: line.span.clone() });
+    }
+    Ok(out)
+}
+
+/// スプライスされた 1 つの値をトークンへ写す。
+///
+/// ⚠ 位置は**差し込まれる行の位置**（タスク 2-3）。値の側には位置が無いので、
+/// これが「どこに差し込まれたか」を指せる唯一の手がかり。
+fn splice_tokens(v: &Value, span: &Span) -> Result<Vec<Spanned>, String> {
+    // ⚠⚠ **型の値は型として差し込む**（D23・タスク 4-2 / 4-3 の後半・2026-09-27）。
+    //   `^` の `.type` は型の値を返すので、`let x: <! m.type !> = ...` がそのまま書ける。
+    //   型として読めることを確かめてから、本物の字句解析器で字句に分ける（型の文字列を
+    //   組み立てて差し込む経路は 4-3 で塞いである・壊れた型が黙って通らない）。
+    if let Value::Type(t) = v {
+        let t = canonical_type(t)?;
+        return Ok(crate::lexer::Lexer::new(&t, "<splice>")
+            .tokenize()
+            .into_iter()
+            .filter(|tok| !matches!(tok.token, Token::Newline | Token::Eof))
+            .map(|tok| Spanned { token: tok.token, span: span.clone() })
+            .collect());
+    }
+    let token = match v {
+        // ⚠ `str` は**識別子**になる（文字列リテラルではない）。設計書 §1.4 の一段目。
+        //   名前を組み立てて差し込むのがスプライスの主用途なので、ここが既定。
+        // ⚠⚠ **識別子として正しいかを確かめる**（タスク 4-3）。確かめないと
+        //   `"a b"` から空白入りの変数が**黙って作られ**、`"list[int]"` を型の位置へ
+        //   差し込めてしまう（どちらも実測で完走した）。後者は D23 が
+        //   「壊れた型文字列が黙って通る経路」と名指しした穴そのもの。
+        Value::Str(s) => Token::Ident(checked_identifier(s)?),
+        Value::Int(n) => Token::Int(*n),
+        Value::Float(f) => Token::Float(*f),
+        Value::Bool(b) => {
+            if *b {
+                Token::True
+            } else {
+                Token::False
+            }
+        }
+        other => {
+            return Err(format!(
+                "`<! !>` cannot splice a '{}' \
+                 (str / int / float / bool and types are supported)",
+                crate::interpreter::ops::typecheck::runtime_type_name(other)
+            ))
+        }
+    };
+    Ok(vec![Spanned { token, span: span.clone() }])
+}
+
+/// 型の値の文字列が**型として読める**ことを確かめ、正規の綴りを返す（D23・タスク 4-3 の後半）。
+///
+/// 型の合成（`list[t]`）・差し込み（`<! t !>`）・`^` の射影がここを通る。読めなければ展開時の
+/// エラー（壊れた型を黙って置かない）。⚠ 読み方は型注釈と同じパーサ、判定は型検査と同じ `from_ann`
+/// （自前の規則を書かない）。綴りを揃えるので、同じ型の値どうしは `==` で等しい。
+pub(crate) fn canonical_type(t: &str) -> Result<String, String> {
+    let not_a_type = |why: String| format!("TypeError: '{t}' is not a type ({why})");
+    let canon = crate::parser::canonical_type_text(t).map_err(not_a_type)?;
+    match crate::type_check::InferredType::from_ann(&canon) {
+        Some(ty) if !matches!(ty, crate::type_check::InferredType::Unresolved) => Ok(canon),
+        _ => Err(not_a_type("the type checker cannot read it".to_string())),
+    }
+}
+
+// ── `Code` の演算（設計書 §1.2 / タスク 2-10）─────────────────────────────
+
+/// `a + b` — 行を**そのまま**つなぐ（設計書 §1.2）。
+///
+/// ⚠ 段数は各断片の先頭からの相対なので、**同じ段から始まる断片どうし**なら何も直さずに
+/// つなげる。段をずらしたいときは `.indent()` を先にかける（メソッド形なので `+` より強く
+/// 結合する —— `a + b.indent()` は `a + (b.indent())`）。
+pub fn code_concat(a: &[CodeLine], b: &[CodeLine]) -> Vec<CodeLine> {
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    out.extend_from_slice(a);
+    out.extend_from_slice(b);
+    out
+}
+
+/// `.indent()` / `.dedent()` — 全行の段数を `delta` だけずらす（設計書 §1.2）。
+///
+/// ⚠⚠ **0 未満になる行が生じる操作はエラー**（§1.2）。黙って 0 で止めると、
+/// 入れ子の関係が崩れた断片が「それらしく」置かれてしまう。
+pub fn code_shift(lines: &[CodeLine], delta: i32) -> Result<Vec<CodeLine>, String> {
+    let mut out = Vec::with_capacity(lines.len());
+    for l in lines {
+        let indent = l.indent + delta;
+        if indent < 0 {
+            return Err(format!(
+                "`.dedent()` would move a line of this `Code` left of its start \
+                 (line indent {} - 1 < 0); dedent only what was indented",
+                l.indent
+            ));
+        }
+        out.push(CodeLine { pieces: l.pieces.clone(), indent, span: l.span.clone() });
+    }
+    Ok(out)
+}
+
+/// 1 行ずつの反復（設計書 §1.2）。各要素は**1 行だけの `Code`**。
+///
+/// ⚠ 段数はそのまま運ぶ（相対のまま）。行ごとに `.indent()` してつなぎ直す、のような
+/// 使い方で、元の入れ子を保てるように。
+pub fn code_lines_as_values(lines: &[CodeLine]) -> Vec<Value> {
+    lines
+        .iter()
+        .map(|l| Value::Code(crate::interpreter::value::ShRc::new(vec![l.clone()])))
+        .collect()
+}
+
+/// スプライスした `str` が**そのまま 1 つの識別子として字句解析される**ことを確かめる（タスク 4-3）。
+///
+/// ⚠⚠ **字句規則を自前で書き直さない。** 本物の字句解析器にかけて「`Ident` がちょうど
+/// 1 つだけ出る」ことを見る。こうすれば空白・記号・予約語（`if` は `Ident` ではなく
+/// `Token::If` になる）・Unicode の扱いが**言語と食い違わない**。
+///
+/// ⚠ 型を差し込みたいとき（`list[int]` など）はここで弾かれる。それは正しい ——
+/// 文字列を型の位置へ差し込む経路は D23 が塞ぐと決めた経路で、正式な手段は
+/// 型の値（`m.type` / `list[t]`・タスク 4-2）を差し込むこと。
+fn checked_identifier(s: &str) -> Result<String, String> {
+    let toks = crate::lexer::Lexer::new(s, "<splice>").tokenize();
+    let mut meaningful = toks
+        .iter()
+        .filter(|t| !matches!(t.token, Token::Newline | Token::Eof));
+    let ok = matches!(
+        (meaningful.next(), meaningful.next()),
+        (Some(Spanned { token: Token::Ident(name), .. }), None) if name == s
+    );
+    if ok {
+        return Ok(s.to_string());
+    }
+    Err(format!(
+        "`<! !>` spliced the str {s:?}, which is not a single identifier. \
+         A spliced str becomes a name (a variable, function or type name); \
+         composite types such as `list[int]` cannot be built from a str"
+    ))
+}
+
+/// 置き先の文脈。**読み方が変わる**ので区別が要る（タスク 2-0）。
+///
+/// ⚠⚠ `mut x: int` は最上位では「初期値の無い変数宣言」でエラー、クラス本体では
+/// フィールド宣言。⇒ 同じ `Code` でも置き先によってパースし分けなければならない。
+/// ⚠ クラス本体に置ける種別の適合検査（`field`/`fn`/`gen` のみ等）は 2-5。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Context {
+    /// 最上位・関数本体など、普通の文が書ける場所。
+    TopLevel,
+    /// クラス／トレイト本体。
+    TypeBody,
+}
+
+/// `Code`（未パースのトークン行）を文の列へ戻す（設計書 §1.2 / タスク 4-5 の①）。
+///
+/// ⚠⚠ **パースはここ 1 回だけ**。`code:` の中身を書いた時点ではパースしていないので、
+/// 未完の断片（本体の無い `if` など）を組み立てられる。組み上がったものを最後に一度
+/// パースする、というのが §1.2 の設計。
+///
+/// ⚠ 行に持っているのは**断片先頭からの相対インデント**なので、`Indent` / `Dedent` を
+/// ここで作り直す。字句解析はやり直さない（トークンはもう持っている）。
+///
+/// 置き先の文脈と **node-id カウンタ**を指定する（タスク 2-1）。
+///
+/// ⚠⚠ **カウンタを渡さないと採番が 0 から始まり、本体の node-id と衝突する。**
+/// node-id はプログラム全体で一意という前提で注釈が引かれる（設計書 §0.3）ので、
+/// 衝突すると**別のノードの注釈を読む**。⇒ 展開器は必ず渡す。
+/// ⚠ 同じ `Code` を 2 回置いても、そのたびにパースし直すので採番は自然に分かれる
+/// （AST を複製して配り回さないので「クローン時の再採番」が要らない設計になっている）。
+pub fn code_to_stmts_with(
+    lines: &[CodeLine],
+    ctx: Context,
+    counter: Option<std::rc::Rc<std::cell::Cell<u32>>>,
+) -> Result<Vec<Stmt>, String> {
+    let mut tokens: Vec<Spanned> = Vec::new();
+    let mut depth: i32 = 0;
+    // 末尾の `Dedent` / `Eof` に使う位置。⚠ 位置不明のまま出すと、置いたコードの
+    // 構文エラーが「どこで間違えたのか分からない」診断になる（タスク 2-3）。
+    let mut last_span = Span::unknown();
+    for line in lines {
+        last_span = line.span.clone();
+        while depth < line.indent {
+            tokens.push(Spanned { token: Token::Indent, span: line.span.clone() });
+            depth += 1;
+        }
+        while depth > line.indent {
+            tokens.push(Spanned { token: Token::Dedent, span: line.span.clone() });
+            depth -= 1;
+        }
+        for piece in &line.pieces {
+            match piece {
+                CodePiece::Token(t) => tokens.push(t.clone()),
+                // `Op::MakeCode` を通っていれば穴は残らない。残っているのは
+                // 「スプライス付きの `Code` を評価せずに配置しようとした」ときだけ。
+                CodePiece::Splice(_) => {
+                    return Err(
+                        "MetaError: this `Code` still has an unevaluated `<! !>` splice".to_string()
+                    )
+                }
+            }
+        }
+        tokens.push(Spanned { token: Token::Newline, span: line.span.clone() });
+    }
+    while depth > 0 {
+        tokens.push(Spanned { token: Token::Dedent, span: last_span.clone() });
+        depth -= 1;
+    }
+    tokens.push(Spanned { token: Token::Eof, span: last_span });
+
+    let mut parser = crate::parser::Parser::new(tokens, None);
+    if let Some(c) = counter {
+        parser.set_node_counter(c);
+    }
+    let parsed = match ctx {
+        Context::TopLevel => parser.parse_program(),
+        Context::TypeBody => parser.parse_class_body_fragment(),
+    };
+    // ⚠⚠ 止まった位置を添える（タスク 5-1 で発見）。置いたトークンは `code:` に**書かれた位置**を
+    //   持っている（2-3）のに、この文面では使っておらず、呼び出し位置しか出ていなかった ——
+    //   `code:` が幾つもあると、どの断片が壊れているのか分からない。
+    let stmts = match parsed {
+        Ok(stmts) => stmts,
+        Err(e) => {
+            let at = parser.current_span();
+            return Err(if at.line == 0 {
+                format!("MetaError: the placed `Code` does not parse: {e}")
+            } else {
+                format!(
+                    "MetaError: the placed `Code` does not parse: {e} \
+                     (at {at}, inside the `code:` block)"
+                )
+            });
+        }
+    };
+    if ctx == Context::TypeBody {
+        check_type_body_members(&stmts)?;
+    }
+    Ok(stmts)
+}
+
+/// クラス／トレイト本体へ置いた `Code` が**メンバー宣言だけ**でできているか（タスク 2-5）。
+///
+/// 置けるのは**フィールド宣言・メソッド定義（`fn` / `gen`、`static` / `class_method` 込み）**だけ。
+///
+/// ⚠⚠ **`pass` を弾くのがここの主目的。** `parse_class_stmt` は手書きの空クラスのために
+/// `pass` を受け付けるので、素通しすると「装飾子が `pass` を置いてメンバーが**黙って消える**」
+/// という形になる（実測）。メンバーを消したいなら**空の `Code`** を `quote` する
+/// （設計書 §1.2 の B-2）。そちらは「意図して何も置かない」と読める。
+///
+/// ⚠ `!装飾子` は通す。置いた直後に同じ前向き走査が展開する。
+fn check_type_body_members(stmts: &[Stmt]) -> Result<(), String> {
+    for st in stmts {
+        match st {
+            Stmt::Field { .. }
+            | Stmt::FnDef { .. }
+            | Stmt::GenDef { .. }
+            | Stmt::MetaDecorated { .. } => {}
+            other => {
+                return Err(format!(
+                    "MetaError: `{}` cannot be placed in a class or trait body \
+                     (only field declarations and `fn` / `gen` methods can); \
+                     to remove the member instead, `quote` an empty `code:` block",
+                    crate::stmt_walk::stmt_kind_of(other)
+                ))
+            }
+        }
+    }
+    Ok(())
+}

@@ -8,7 +8,7 @@ description: Use when working on C/C++ ABI interop — passing values/structs to
 外部言語（C/C++ DLL）との値・構造体受け渡しを、AST 作成時の型解決に基づいて
 ゼロコピー（または最小コピー）で行うための確定仕様。
 
-This document is referenced directly from source comments across the codebase (`src/interpreter/value/instance.rs`, `src/ast.rs`, `src/interpreter.rs`, `src/interpreter/value/native.rs`, `src/interpreter/native_api/callbacks.rs`, `src/partial_compiler/{inkwell_codegen,llvm_codegen}/mod.rs`, `src/interpreter/classes/freeze.rs`, `src/interpreter/exec/definitions.rs`, `src/interpreter/eval/native.rs`, `src/parser/imports/cpp.rs`, and example files) via the path `.claude/skills/c-abi-interop/SKILL.md`.
+This document is referenced directly from source comments across the codebase (`src/interpreter/value/instance.rs`, `src/ast/mod.rs`, `src/interpreter.rs`, `src/interpreter/value/native.rs`, `src/interpreter/native_api/callbacks.rs`, `src/partial_compiler/{inkwell_codegen,llvm_codegen}/mod.rs`, `src/interpreter/classes/freeze.rs`, `src/interpreter/exec/definitions.rs`, `src/interpreter/eval/native.rs`, `src/parser/imports/cpp.rs`, and example files) via the path `.claude/skills/c-abi-interop/SKILL.md`.
 
 ## 確定仕様（ユーザー決定事項）
 
@@ -251,7 +251,7 @@ libloading で解決）ため、スタブの mutability 変更は実行時挙動
 全外部言語ブリッジの「書き込み可能参照」を Arrow の `mut` パラメータとして統一的に
 型検査するようにした（Arrow ネイティブ関数の `CallMutParamWithImmutableArg` と同一規則）。
 
-**共通コンストラクタ `Param::bridge(name, type_ann, writable_ref)`**（`src/ast.rs`）:
+**共通コンストラクタ `Param::bridge(name, type_ann, writable_ref)`**（`src/ast/mod.rs`）:
 各ブリッジのスタブ生成はこれを経由する。`writable_ref` の対応:
 | 言語 | writable_ref = true | 実装箇所 |
 |---|---|---|

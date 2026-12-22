@@ -31,7 +31,7 @@ Add the `Token` and `Stmt`/`Expr` variants, then `cargo build`. Most dispatch ma
 |---|---|---|
 | Token enum | `src/token.rs` — variant list, doc-comment block near top, keyword→str map in the reverse-lookup match (`Token::X => Some("kw")`) | |
 | Lexer | `src/lexer/keyword.rs` — `lex_word()` match arm `"kw" => Token::X` | two-word keywords use `maybe_two_word()` |
-| AST | `src/ast.rs` — `Stmt`/`Expr` variant + entry in the doc-comment variant list | |
+| AST | `src/ast/stmt.rs` (`Stmt`) / `src/ast/expr.rs` (`Expr`) — the variant + entry in the doc-comment variant list | |
 | Parser dispatch | `src/parser/stmts/core.rs` — `parse_stmt()` match arm | expression forms: precedence chain in `src/parser/exprs.rs` (see `parser-internals`) |
 | Parser impl | `src/parser/stmts/definitions.rs` (declarations) or the topic-matching sibling module | |
 | Type check | `src/type_check/stmt/check.rs` — `check_stmt()` match arm (exhaustive) | name visible before use? add a pre-pass in `src/type_check/mod.rs` (see `NewTypeDef` pre-pass there) |
@@ -41,7 +41,7 @@ Add the `Token` and `Stmt`/`Expr` variants, then `cargo build`. Most dispatch ma
 
 **Statement position** (task 10-17): a new statement kind should carry its position
 (`span: Span` field, or a trailing `Span` in a tuple variant) and be listed in
-`Stmt::position` and `Stmt::fill_position` (`src/ast.rs`). Construct it with
+`Stmt::position` and `Stmt::fill_position` (`src/ast/stmt.rs`). Construct it with
 `Span::unknown()` in the parser — `parse_stmt` fills it from the statement's first token
 (`Parser::attach_position`). Without a position, type errors inside it fall back to the enclosing
 statement's position, the debugger shows the previous line, and a runtime error raised in it has no

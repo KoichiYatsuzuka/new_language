@@ -1,279 +1,69 @@
-/// 記号・演算子トークン解析メソッド。
-///
-/// `Lexer` の実装を機能単位に分割した補助ファイル。
-/// メソッドは `scan.rs` で定義された `Lexer` に対する `impl` ブロックとして提供する。
+// lexer/symbol.rs — 演算子・区切り記号のトークン。
+
+use super::chars::Cursor;
 use crate::token::Token;
 
-use super::scan::Lexer;
-
-impl Lexer {
-    /// 記号文字から演算子・区切り記号トークンを生成する。
-    ///
-    /// 先頭文字を消費したうえで、複数文字からなるトークン（`==`, `->`, `**=` など）は
-    /// 1 文字先読みをして確定させる。括弧文字では `bracket_depth` の更新も行う。
-    ///
-    /// # 戻り値
-    /// 対応する `Token`。未知の文字の場合は `Token::Unknown(char)`
-    pub(super) fn lex_symbol(&mut self) -> Token {
-        let ch = self.bump().unwrap();
-        match ch {
-            // 開き括弧：bracket_depth をインクリメントする
-            '(' => {
-                self.bracket_depth += 1;
-                Token::LParen
-            }
-            // 閉じ括弧：bracket_depth が 0 を下回らないようにデクリメントする
-            ')' => {
-                if self.bracket_depth > 0 {
-                    self.bracket_depth -= 1;
-                }
-                Token::RParen
-            }
-            '[' => {
-                self.bracket_depth += 1;
-                Token::LBracket
-            }
-            ']' => {
-                if self.bracket_depth > 0 {
-                    self.bracket_depth -= 1;
-                }
-                Token::RBracket
-            }
-            '{' => {
-                self.bracket_depth += 1;
-                Token::LBrace
-            }
-            '}' => {
-                if self.bracket_depth > 0 {
-                    self.bracket_depth -= 1;
-                }
-                Token::RBrace
-            }
-
-            // `+` または `+=`
-            '+' => {
-                if self.ch() == Some('=') {
-                    self.pos += 1;
-                    Token::PlusEq
-                } else {
-                    Token::Plus
-                }
-            }
-
-            // `-` / `-=` / `->` の 3 種を判定する
-            '-' => match self.ch() {
-                Some('=') => {
-                    self.pos += 1;
-                    Token::MinusEq
-                }
-                Some('>') => {
-                    self.pos += 1;
-                    Token::Arrow
-                }
-                _ => Token::Minus,
-            },
-
-            // `*` / `*=` / `**` / `**=` の 4 種を判定する
-            '*' => match self.ch() {
-                Some('*') => {
-                    self.pos += 1;
-                    if self.ch() == Some('=') {
-                        self.pos += 1;
-                        Token::StarStarEq
-                    } else {
-                        Token::StarStar
-                    }
-                }
-                Some('=') => {
-                    self.pos += 1;
-                    Token::StarEq
-                }
-                _ => Token::Star,
-            },
-
-            // `/` / `/=` / `//` / `//=` の 4 種を判定する
-            '/' => match self.ch() {
-                Some('/') => {
-                    self.pos += 1;
-                    if self.ch() == Some('=') {
-                        self.pos += 1;
-                        Token::SlashSlashEq
-                    } else {
-                        Token::SlashSlash
-                    }
-                }
-                Some('=') => {
-                    self.pos += 1;
-                    Token::SlashEq
-                }
-                _ => Token::Slash,
-            },
-
-            // `%` または `%=`
-            '%' => {
-                if self.ch() == Some('=') {
-                    self.pos += 1;
-                    Token::PercentEq
-                } else {
-                    Token::Percent
-                }
-            }
-
-            // `@` または `@=`
-            '@' => {
-                if self.ch() == Some('=') {
-                    self.pos += 1;
-                    Token::AtEq
-                } else {
-                    Token::At
-                }
-            }
-
-            // `=` / `==` / `===` / `=>`
-            '=' => {
-                if self.ch() == Some('=') {
-                    self.pos += 1;
-                    if self.ch() == Some('=') {
-                        self.pos += 1;
-                        Token::EqEqEq
-                    } else {
-                        Token::EqEq
-                    }
-                } else if self.ch() == Some('>') {
-                    self.pos += 1;
-                    Token::FatArrow
-                } else {
-                    Token::Eq
-                }
-            }
-
-            // `!=` / `!>`（スプライス終了）/ `!` 単独（メタ関数の目印）
-            // ⚠ **判定順が意味を持つ**: `=` → `>` → 単独。`!>` を 2 文字で取らないと
-            //   `>` が後続の `=` / `>` を貪欲に食い、`<!name!>= 3` が `>=` になって壊れる
-            //   （comptime_metafn_design.md 参考E）。
-            '!' => {
-                match self.ch() {
-                    Some('=') => {
-                        self.pos += 1;
-                        Token::NotEq
-                    }
-                    Some('>') => {
-                        self.pos += 1;
-                        Token::SpliceClose
-                    }
-                    // ⚠ 従来は `Unknown('!')` で必ずパースエラーだった。トークンにしても
-                    //   受理する構文はまだ無いので、**既存コードの挙動は変わらない**。
-                    _ => Token::Bang,
-                }
-            }
-
-            // `<` / `<=` / `<<` / `<<=` / `<-` / `<!`（スプライス開始）の 6 種を判定する
-            '<' => match self.ch() {
-                // ⚠ `<` は `<` / `=` / `-` としか結合しないので、`<!` を足しても
-                //   既存の並びを奪わない（comptime_metafn_design.md 参考E）。
-                Some('!') => {
-                    self.pos += 1;
-                    Token::SpliceOpen
-                }
-                Some('<') => {
-                    self.pos += 1;
-                    if self.ch() == Some('=') {
-                        self.pos += 1;
-                        Token::LtLtEq
-                    } else {
-                        Token::LtLt
-                    }
-                }
-                Some('=') => {
-                    self.pos += 1;
-                    Token::LtEq
-                }
-                Some('-') => {
-                    self.pos += 1;
-                    Token::LeftArrow
-                }
-                _ => Token::Lt,
-            },
-
-            // `>` / `>=` / `>>` / `>>=` の 4 種を判定する
-            '>' => match self.ch() {
-                Some('>') => {
-                    self.pos += 1;
-                    if self.ch() == Some('=') {
-                        self.pos += 1;
-                        Token::GtGtEq
-                    } else {
-                        Token::GtGt
-                    }
-                }
-                Some('=') => {
-                    self.pos += 1;
-                    Token::GtEq
-                }
-                _ => Token::Gt,
-            },
-
-            // `&` または `&=`
-            '&' => {
-                if self.ch() == Some('=') {
-                    self.pos += 1;
-                    Token::AmpEq
-                } else {
-                    Token::Amp
-                }
-            }
-
-            // `|` または `|=`
-            '|' => {
-                if self.ch() == Some('=') {
-                    self.pos += 1;
-                    Token::PipeEq
-                } else {
-                    Token::Pipe
-                }
-            }
-
-            // `^` または `^=`
-            '^' => {
-                if self.ch() == Some('=') {
-                    self.pos += 1;
-                    Token::CaretEq
-                } else {
-                    Token::Caret
-                }
-            }
-
-            // `~`（単独のみ）
-            '~' => Token::Tilde,
-
-            // `:` / `::` / `:=` の 3 種を判定する
-            ':' => {
-                if self.ch() == Some(':') {
-                    self.pos += 1;
-                    Token::ColonColon
-                } else if self.ch() == Some('=') {
-                    self.pos += 1;
-                    Token::ColonEq
-                } else {
-                    Token::Colon
-                }
-            }
-
-            ',' => Token::Comma,
-            ';' => Token::Semicolon,
-
-            // `.` または `...`（`..` は存在しない）
-            '.' => {
-                if self.ch() == Some('.') && self.ch1() == Some('.') {
-                    self.pos += 2;
-                    Token::Ellipsis
-                } else {
-                    Token::Dot
-                }
-            }
-
-            // 上記以外はすべて未知文字として返す
-            other => Token::Unknown(other),
+/// 記号文字から演算子・区切り記号のトークンを作る。
+///
+/// 先頭の文字を消費し、複数の文字から成るトークン（`==`, `->`, `**=` など）は 1 文字先を見て決める。
+///
+/// # 戻り値
+/// 対応する `Token`。知らない文字なら `Token::Unknown(char)`
+pub(super) fn lex_symbol(cur: &mut Cursor) -> Token {
+    // 次が `=` なら消費して複合代入などの形、そうでなければ単独の形
+    let with_eq = |cur: &mut Cursor, eq: Token, plain: Token| if cur.eat('=') { eq } else { plain };
+    match cur.bump().unwrap() {
+        '(' => Token::LParen,
+        ')' => Token::RParen,
+        '[' => Token::LBracket,
+        ']' => Token::RBracket,
+        '{' => Token::LBrace,
+        '}' => Token::RBrace,
+        '+' => with_eq(cur, Token::PlusEq, Token::Plus),
+        // `-` / `-=` / `->`
+        '-' if cur.eat('>') => Token::Arrow,
+        '-' => with_eq(cur, Token::MinusEq, Token::Minus),
+        // `*` / `*=` / `**` / `**=`
+        '*' if cur.eat('*') => with_eq(cur, Token::StarStarEq, Token::StarStar),
+        '*' => with_eq(cur, Token::StarEq, Token::Star),
+        // `/` / `/=` / `//` / `//=`
+        '/' if cur.eat('/') => with_eq(cur, Token::SlashSlashEq, Token::SlashSlash),
+        '/' => with_eq(cur, Token::SlashEq, Token::Slash),
+        '%' => with_eq(cur, Token::PercentEq, Token::Percent),
+        '@' => with_eq(cur, Token::AtEq, Token::At),
+        // `=` / `==` / `===` / `=>`
+        '=' if cur.eat('=') => with_eq(cur, Token::EqEqEq, Token::EqEq),
+        '=' if cur.eat('>') => Token::FatArrow,
+        '=' => Token::Eq,
+        // `!=` / `!>`（スプライス終了）/ `!` 単独（メタ関数の目印）
+        // ⚠ `!>` を 2 文字で取らないと `>` が後続の `=` / `>` を貪欲に食い、`<!name!>= 3` が `>=` になって壊れる
+        //   （comptime_metafn_design.md 参考E）。
+        '!' if cur.eat('>') => Token::SpliceClose,
+        '!' => with_eq(cur, Token::NotEq, Token::Bang),
+        // `<` / `<=` / `<<` / `<<=` / `<-` / `<!`（スプライス開始）
+        // ⚠ `<` は `<` / `=` / `-` としか結合しないので、`<!` を足しても既存の並びを奪わない（同上）。
+        '<' if cur.eat('!') => Token::SpliceOpen,
+        '<' if cur.eat('<') => with_eq(cur, Token::LtLtEq, Token::LtLt),
+        '<' if cur.eat('-') => Token::LeftArrow,
+        '<' => with_eq(cur, Token::LtEq, Token::Lt),
+        // `>` / `>=` / `>>` / `>>=`
+        '>' if cur.eat('>') => with_eq(cur, Token::GtGtEq, Token::GtGt),
+        '>' => with_eq(cur, Token::GtEq, Token::Gt),
+        '&' => with_eq(cur, Token::AmpEq, Token::Amp),
+        '|' => with_eq(cur, Token::PipeEq, Token::Pipe),
+        '^' => with_eq(cur, Token::CaretEq, Token::Caret),
+        '~' => Token::Tilde,
+        // `:` / `::` / `:=`
+        ':' if cur.eat(':') => Token::ColonColon,
+        ':' => with_eq(cur, Token::ColonEq, Token::Colon),
+        ',' => Token::Comma,
+        ';' => Token::Semicolon,
+        // `.` / `...`（`..` は無い）
+        '.' if cur.ch() == Some('.') && cur.ch1() == Some('.') => {
+            cur.pos += 2;
+            Token::Ellipsis
         }
+        '.' => Token::Dot,
+        other => Token::Unknown(other),
     }
 }

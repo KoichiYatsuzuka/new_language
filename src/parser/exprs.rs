@@ -1,10 +1,12 @@
 // exprs.rs — expression parsing (precedence chain, literals, subscript, f-strings).
 
 use super::Parser;
-use crate::ast::{BinOp, CallArg, DictEntry, Expr, SeqEntry, UnaryOp, Resolution};
-use crate::token::{FStrPart, Span, Token};
-use crate::lexer;
+use crate::ast::{BinOp, CallArg, Expr, UnaryOp, Resolution};
+use crate::token::{Span, Token};
 use crate::shared_text::SharedText;
+
+mod fstring;
+mod literals;
 
 impl Parser {
     // --- 式のパース（優先順位昇順）---
@@ -594,17 +596,7 @@ impl Parser {
 
     /// `expr[型, ...]` を**必ず** `Expr::TemplateInstantiate` として読む（`^Box[int]` 用・タスク 2-8）。
     fn parse_type_arg_suffix(&mut self, expr: Expr) -> Result<Expr, String> {
-        self.advance(); // `[` を消費
-        let mut type_args = Vec::new();
-        while *self.current() != Token::RBracket && *self.current() != Token::Eof {
-            type_args.push(self.parse_type_expr()?);
-            if *self.current() == Token::Comma {
-                self.advance();
-            } else {
-                break;
-            }
-        }
-        self.eat(&Token::RBracket)?;
+        let type_args = self.parse_type_args()?;
         Ok(Expr::TemplateInstantiate { base: Box::new(expr), type_args })
     }
 
@@ -636,21 +628,7 @@ impl Parser {
             || (self.is_template_instantiation() && !self.bracket_holds_non_type() && !self.base_is_variable(&expr))
         {
             // テンプレート呼び出し: 型引数リストをパース
-            self.advance(); // `[` を消費
-            let mut type_args = Vec::new();
-            while *self.current() != Token::RBracket && *self.current() != Token::Eof {
-                type_args.push(self.parse_type_expr()?);
-                if *self.current() == Token::Comma {
-                    self.advance();
-                } else {
-                    break;
-                }
-            }
-            self.eat(&Token::RBracket)?;
-            Ok(Expr::TemplateInstantiate {
-                base: Box::new(expr),
-                type_args,
-            })
+            self.parse_type_arg_suffix(expr)
         } else {
             self.advance(); // `[` を消費
 
@@ -755,168 +733,85 @@ impl Parser {
         }
     }
 
-    /// f-string パーツ列を文字列連結式（`BinOp::Add`）にデシュガーする。
-    ///
-    /// `f"Hello {name}!"` → `"Hello " + format(name) + "!"`（`format(x)` は `__format__` の無い値なら `str(x)` と同じ）。置換フィールドは Python と同じ
-    /// `{式[=][!変換][:書式指定]}`（python_builtins_plan.md のタスク 3-4）:
-    /// - `{x:.2f}` → `format(x, ".2f")`（書式指定の中の `{w}` は文字列の連結にする: `{x:>{w}}` → `format(x, ">" + str(w))`）
-    /// - `{x!r}` / `{x!s}` / `{x!a}` → `repr(x)` / `str(x)` / `ascii(x)`（書式指定があればその後で `format`）
-    /// - `{x=}` → `"x=" + repr(x)`（書式指定があれば `format`・式の文字と空白はそのまま出す）
-    ///
-    /// ⚠ 以前は `:` / `!` から後ろを**黙って捨てていた**（`f"{x:.2f}"` が `3.14159`）。式の後ろに
-    ///   読めない字句が残ればエラーにする。
-    ///
-    /// `at` は f-string のトークンの位置。置換フィールドの式はこの位置を持つ（[`Self::parse_fstring_expr`]）。
-    fn desugar_fstring(&mut self, parts: Vec<FStrPart>, at: &Span) -> Result<Expr, String> {
-        if parts.is_empty() {
-            return Ok(Expr::Str(SharedText::from("")));
-        }
-        let span = Span::unknown();
-        let mut exprs: Vec<Expr> = Vec::new();
-        for part in parts {
-            match part {
-                FStrPart::Lit(s) => exprs.push(Expr::Str(SharedText::from(s.as_str()))),
-                FStrPart::Expr(src) => {
-                    let field = split_fstring_field(&src)?;
-                    let expr = self.parse_fstring_expr(field.expr, at)?;
-                    if let Some(text) = field.debug_text {
-                        exprs.push(Expr::Str(SharedText::from(text)));
-                    }
-                    // `{x=}` は書式指定も変換も無ければ `repr`（CPython と同じ）。
-                    let conversion = match (field.conversion, field.debug_text.is_some() && field.spec.is_none()) {
-                        (Some(c), _) => Some(c),
-                        (None, true) => Some('r'),
-                        (None, false) => None,
-                    };
-                    let value = match conversion {
-                        None => expr,
-                        Some(c) => {
-                            let func = match c {
-                                'r' => "repr",
-                                's' => "str",
-                                'a' => "ascii",
-                                other => {
-                                    return Err(format!(
-                                        "f-string: invalid conversion character '{other}': expected 's', 'r', or 'a'"
-                                    ))
-                                }
-                            };
-                            self.fstring_call(func, vec![expr], &span)
-                        }
-                    };
-                    let piece = match field.spec {
-                        Some(spec) => {
-                            let spec_expr = self.desugar_fstring_spec(spec, at)?;
-                            self.fstring_call("format", vec![value, spec_expr], &span)
-                        }
-                        None if conversion.is_some() => value,
-                        // 書式指定の無い `{x}` も CPython と同じ `format(x, '')`（`__format__` を持つクラスはそれが効く。
-                        // ほかの値は `str(x)` と同じ）。
-                        None => self.fstring_call("format", vec![value], &span),
-                    };
-                    exprs.push(piece);
-                }
-            }
-        }
-        // Fold into left-associative BinOp::Add chain
-        let mut iter = exprs.into_iter();
-        let first = iter.next().unwrap();
-        let result = iter.fold(first, |acc, e| Expr::BinOp {
-            op: BinOp::Add,
-            left: Box::new(acc),
-            right: Box::new(e),
-            span: span.clone(),
-            // クロージャ内で self 不可＝node-id 未採番（合成連結。#16 注釈対象外で可）。
-            node_id: 0,
-        });
-        Ok(result)
-    }
-
-    /// f-string の置換フィールドの式を読む。式の後ろに字句が残ればエラー（以前は黙って捨てていた）。
-    ///
-    /// ⚠ 式は別に字句解析するので、トークンの位置は `<fstring>` という名前の別のファイルの 1 行目になる。
-    ///   **全部を f-string のトークンの位置 `at` に置き換える**（diagnostic_position_plan.md の 2-5）。字句は
-    ///   置換フィールドの文字列上の位置を持たない（`{{` や逃がし文字で列がずれる）ので、フィールドの中の
-    ///   列までは指せない。置き換えないと、型検査のエラーは文の位置に戻り（錨のファイルが違う）、
-    ///   実行時のエラーは `<fstring>:1:2` を指していた。
-    fn parse_fstring_expr(&mut self, src: &str, at: &Span) -> Result<Expr, String> {
-        let mut tokens = lexer::Lexer::new(src, "<fstring>").tokenize();
-        if at.line != 0 {
-            for t in &mut tokens {
-                t.span = at.clone();
-            }
-        }
-        let mut sub_parser = Parser::new(tokens, None);
-        // ⚠ 式の番号（node-id）は親と共有する。以前は 1 から振り直していて、プログラムの先頭の式と番号が衝突し、型検査の
-        //   注釈（型・「不変の経路」のフラグなど）を取り違えていた（known_bugs.md #49）。
-        sub_parser.node_counter = self.node_counter.clone();
-        let expr = sub_parser.parse_expr()?;
-        while *sub_parser.current() == Token::Newline {
-            sub_parser.advance();
-        }
-        if *sub_parser.current() != Token::Eof {
-            return Err(format!("f-string: invalid expression '{}'", src.trim()));
-        }
-        Ok(expr)
-    }
-
-    /// f-string の脱糖が作る組み込みの呼び出し（`str(x)` / `format(x, spec)` / `repr(x)` …）。
-    fn fstring_call(&mut self, func: &str, args: Vec<Expr>, span: &Span) -> Expr {
-        Expr::Call {
-            // 名前は f-string が書いたものではないので、f-string の位置を付ける。
-            func: Box::new(Expr::Ident {
-                name: func.to_string(),
-                node_id: self.next_node_id(),
-                konst: Default::default(), res: Resolution::Unresolved,
-                span: span.clone(),
-            }),
-            args: args.into_iter().map(crate::ast::CallArg::Positional).collect(),
-            span: span.clone(),
-            cache: Default::default(),
+    /// 型のキーワード・`Self` を名前の式として読む。
+    fn keyword_name_expr(&mut self, name: &str) -> Expr {
+        let span = self.current_span();
+        self.advance();
+        Expr::Ident {
+            name: name.to_string(),
             node_id: self.next_node_id(),
+            konst: Default::default(),
+            res: Resolution::Unresolved,
+            span,
         }
     }
 
-    /// 書式指定（`:` の後ろ）を式にする。中の置換フィールド（`{w}`）は f-string と同じに脱糖して連結する。
-    fn desugar_fstring_spec(&mut self, spec: &str, at: &Span) -> Result<Expr, String> {
-        if !spec.contains('{') {
-            return Ok(Expr::Str(SharedText::from(spec)));
+    /// 本体を持つ式（`if` / `for` / `while` / `match` / `block`）を読む。[`Self::parse_primary`] がそのトークンで呼ぶ。
+    fn parse_compound_expr(&mut self) -> Result<Expr, String> {
+        match self.current() {
+            // `if cond [->Type]: body [elif/else]` — if 式
+            Token::If => {
+                self.advance();
+                let (branches, else_body, return_type) = self.parse_if_components()?;
+                Ok(Expr::IfExpr {
+                    branches,
+                    else_body,
+                    return_type,
+                })
+            }
+            // `for target in iter [->Type]: body` — for 式
+            Token::For => {
+                self.advance();
+                let head = self.parse_for_head()?;
+                Ok(Expr::ForExpr {
+                    targets: head.targets,
+                    mut_targets: head.mut_targets,
+                    iter: Box::new(head.iter),
+                    body: self.parse_block()?,
+                    return_type: head.return_type,
+                    comprehension: false,
+                    elem_kind: Default::default(),
+                })
+            }
+            // `while cond [->Type]: body` — while 式
+            Token::While => {
+                self.advance();
+                let cond = self.parse_expr()?;
+                let return_type = self.parse_opt_return_type()?;
+                self.eat(&Token::Colon)?;
+                Ok(Expr::WhileExpr {
+                    cond: Box::new(cond),
+                    body: self.parse_block()?,
+                    return_type,
+                })
+            }
+            // `match subject [->Type]: arms` — match 式
+            Token::Match => {
+                self.advance();
+                let subject = self.parse_expr()?;
+                let return_type = self.parse_opt_return_type()?;
+                self.eat(&Token::Colon)?;
+                self.eat(&Token::Newline)?;
+                self.eat(&Token::Indent)?;
+                let arms = self.parse_match_arms()?;
+                Ok(Expr::MatchExpr {
+                    subject: Box::new(subject),
+                    arms,
+                    return_type,
+                })
+            }
+            // `block [->Type]: body` — ブロック式。block_return/block_yield で値を返す。
+            Token::Block => {
+                self.advance(); // `block` を消費
+                let return_type = self.parse_opt_return_type()?;
+                self.eat(&Token::Colon)?;
+                Ok(Expr::Block {
+                    stmts: self.parse_block()?,
+                    return_type,
+                })
+            }
+            other => unreachable!("parse_primary passes only if / for / while / match / block here: {other:?}"),
         }
-        let mut parts = Vec::new();
-        let mut lit = String::new();
-        let mut chars = spec.chars();
-        while let Some(c) = chars.next() {
-            if c != '{' {
-                lit.push(c);
-                continue;
-            }
-            if !lit.is_empty() {
-                parts.push(FStrPart::Lit(std::mem::take(&mut lit)));
-            }
-            let mut depth = 1;
-            let mut inner = String::new();
-            for d in chars.by_ref() {
-                match d {
-                    '{' => depth += 1,
-                    '}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-                inner.push(d);
-            }
-            if depth != 0 {
-                return Err("f-string: expecting '}'".to_string());
-            }
-            parts.push(FStrPart::Expr(inner));
-        }
-        if !lit.is_empty() {
-            parts.push(FStrPart::Lit(lit));
-        }
-        self.desugar_fstring(parts, at)
     }
 
     /// 基本式（リテラル・識別子・括弧式・リスト・辞書）をパースする。
@@ -991,21 +886,9 @@ impl Parser {
                 self.advance();
                 Ok(Expr::Undefined)
             }
-            Token::Any => {
-                let span = self.current_span();
-                self.advance();
-                Ok(Expr::Ident { name: "Any".to_string(), node_id: self.next_node_id(), konst: Default::default(), res: Resolution::Unresolved, span })
-            }
-            Token::Union => {
-                let span = self.current_span();
-                self.advance();
-                Ok(Expr::Ident { name: "Union".to_string(), node_id: self.next_node_id(), konst: Default::default(), res: Resolution::Unresolved, span })
-            }
-            Token::Option => {
-                let span = self.current_span();
-                self.advance();
-                Ok(Expr::Ident { name: "Option".to_string(), node_id: self.next_node_id(), konst: Default::default(), res: Resolution::Unresolved, span })
-            }
+            Token::Any => Ok(self.keyword_name_expr("Any")),
+            Token::Union => Ok(self.keyword_name_expr("Union")),
+            Token::Option => Ok(self.keyword_name_expr("Option")),
             Token::Ident(name) if name == "dbg" => {
                 self.advance();
                 if *self.current() == Token::ColonColon {
@@ -1043,90 +926,14 @@ impl Parser {
                             .to_string(),
                     );
                 }
-                let span = self.current_span();
-                self.advance();
-                Ok(Expr::Ident { name: "Self".to_string(), node_id: self.next_node_id(), konst: Default::default(), res: Resolution::Unresolved, span })
+                Ok(self.keyword_name_expr("Self"))
             }
             // `code:` — 中身を**パースせず**トークン列で持つ `Code` 値（メタ関数 1-1）。
             Token::Code => Ok(crate::ast::Expr::CodeBlock(self.parse_code_block()?)),
             Token::LParen => self.parse_paren_expr(),
             Token::LBracket => self.parse_list_literal(),
             Token::LBrace => self.parse_dict_or_set_literal(),
-            // `if cond [->Type]: body [elif/else]` — if 式
-            Token::If => {
-                self.advance();
-                let (branches, else_body, return_type) = self.parse_if_components()?;
-                Ok(Expr::IfExpr {
-                    branches,
-                    else_body,
-                    return_type,
-                })
-            }
-            // `for target in iter [->Type]: body` — for 式
-            Token::For => {
-                self.advance();
-                // ⚠ `for k, v in d.items() -> list[T]:` のように**多ターゲット**を許す
-                //   （`Stmt::For` は元から対応していた。式側だけが単一名だった）。
-                let mut_targets = self.eat_mut_marker();
-                let first_tok = self.pos;
-                let mut targets = vec![self.expect_ident()?];
-                while *self.current() == Token::Comma {
-                    self.advance();
-                    targets.push(self.expect_ident()?);
-                }
-                self.eat(&Token::In)?;
-                let iter = self.parse_expr()?;
-                let return_type = self.parse_opt_return_type()?;
-                self.eat(&Token::Colon)?;
-                // ループ変数は本体のスコープの変数（本体を読む直前に控える・`note_loop_targets`）。
-                self.note_loop_targets(first_tok, &targets);
-                Ok(Expr::ForExpr {
-                    targets,
-                    mut_targets,
-                    iter: Box::new(iter),
-                    body: self.parse_block()?,
-                    return_type,
-                    comprehension: false,
-                    elem_kind: Default::default(),
-                })
-            }
-            // `while cond [->Type]: body` — while 式
-            Token::While => {
-                self.advance();
-                let cond = self.parse_expr()?;
-                let return_type = self.parse_opt_return_type()?;
-                self.eat(&Token::Colon)?;
-                Ok(Expr::WhileExpr {
-                    cond: Box::new(cond),
-                    body: self.parse_block()?,
-                    return_type,
-                })
-            }
-            // `match subject [->Type]: arms` — match 式
-            Token::Match => {
-                self.advance();
-                let subject = self.parse_expr()?;
-                let return_type = self.parse_opt_return_type()?;
-                self.eat(&Token::Colon)?;
-                self.eat(&Token::Newline)?;
-                self.eat(&Token::Indent)?;
-                let arms = self.parse_match_arms()?;
-                Ok(Expr::MatchExpr {
-                    subject: Box::new(subject),
-                    arms,
-                    return_type,
-                })
-            }
-            // `block [->Type]: body` — ブロック式。block_return/block_yield で値を返す。
-            Token::Block => {
-                self.advance(); // `block` を消費
-                let return_type = self.parse_opt_return_type()?;
-                self.eat(&Token::Colon)?;
-                Ok(Expr::Block {
-                    stmts: self.parse_block()?,
-                    return_type,
-                })
-            }
+            Token::If | Token::For | Token::While | Token::Match | Token::Block => self.parse_compound_expr(),
             // `<! !>` は `code:` ブロックの中でしか書けない（設計書 §1.4）。
             // ⚠ ここへ来たということは `code:` の外。`unexpected token: `<!`` だけだと
             // 「どこでなら書けるのか」が分からないので、置ける場所を名指しする。
@@ -1142,405 +949,8 @@ impl Parser {
             tok => Err(format!("unexpected token: `{tok}`")),
         }
     }
-
-    /// `(...)` をパースし、グループ式またはタプルを返す。
-    ///
-    /// 判定ルール:
-    /// - `()` → 空タプル（`Expr::Tuple([])`）
-    /// - `(expr)` → グループ式（タプルではない。`expr` をそのまま返す）
-    /// - `(expr,)` → 単要素タプル（末尾カンマ必須）
-    /// - `(expr, expr, ...)` → 多要素タプル
-    ///
-    /// 括弧内では改行がスキップされるため、多行タプルリテラルも有効。
-    ///
-    /// # 戻り値
-    /// グループ式の場合はその式、タプルの場合は `Expr::Tuple(items)`
-    ///
-    /// # エラー
-    /// 内部式または `)` のパースに失敗した場合
-    /// 列リテラルの 1 要素（`expr` または `*expr`）を読む。
-    ///
-    /// ⚠ `*other` は**展開元の全要素をその位置に**挿入する。要素型は展開元から持ち込む
-    /// （`seq_entry_elem_types`）ので、型検査は要素ごとに見たときと同じ厳しさになる。
-    fn parse_seq_entry(&mut self) -> Result<SeqEntry, String> {
-        if *self.current() == Token::Star {
-            self.advance();
-            return Ok(SeqEntry::Spread(self.parse_expr()?));
-        }
-        Ok(SeqEntry::Item(self.parse_expr()?))
-    }
-
-    fn parse_paren_expr(&mut self) -> Result<Expr, String> {
-        self.advance(); // `(` を消費
-                        // 空タプル `()` を処理
-        if *self.current() == Token::RParen {
-            self.advance();
-            return Ok(Expr::Tuple(vec![]));
-        }
-        // ★ 先頭が `*expr` なら**必ずタプル**（グループ式にはなりえない）。
-        if *self.current() == Token::Star {
-            let mut items = vec![self.parse_seq_entry()?];
-            while *self.current() == Token::Comma {
-                self.advance();
-                if *self.current() == Token::RParen {
-                    break;
-                }
-                items.push(self.parse_seq_entry()?);
-            }
-            self.eat(&Token::RParen)?;
-            return Ok(Expr::Tuple(items));
-        }
-        let first = self.parse_expr()?;
-        // `)` が続けばグループ式（タプルではない）
-        if *self.current() == Token::RParen {
-            self.advance();
-            return Ok(first);
-        }
-        // `,` が続けば単要素タプルまたは多要素タプル
-        self.eat(&Token::Comma)?;
-        let mut items = vec![SeqEntry::Item(first)];
-        while *self.current() != Token::RParen && *self.current() != Token::Eof {
-            items.push(self.parse_seq_entry()?);
-            // 末尾カンマがあればスキップ
-            if *self.current() == Token::Comma {
-                self.advance();
-            } else {
-                break;
-            }
-        }
-        self.eat(&Token::RParen)?;
-        Ok(Expr::Tuple(items))
-    }
-
-    /// `[expr, ...]` リストリテラルをパースして `Expr::List` を返す。
-    ///
-    /// 空リスト `[]` も有効。
-    ///
-    /// # エラー
-    /// 内部式または `]` のパースに失敗した場合
-    fn parse_list_literal(&mut self) -> Result<Expr, String> {
-        self.advance(); // consume `[`
-        let mut items = Vec::new();
-        while *self.current() != Token::RBracket && *self.current() != Token::Eof {
-            // ★ `*other` の展開。内包表記の判定より先に見る（`[*a for ...]` は無い）。
-            if *self.current() == Token::Star {
-                items.push(self.parse_seq_entry()?);
-                if *self.current() == Token::Comma {
-                    self.advance();
-                    continue;
-                }
-                break;
-            }
-            let item = self.parse_expr()?;
-            // ★ 最初の要素の直後が `for` なら**リスト内包表記**。
-            //   `[elt for x in xs if c]` を `for` 式 + `loop_yield` に脱糖する
-            //   （脱糖器は `ast::build_list_comprehension`。Python からの変換と**同じ関数**を通す）。
-            if items.is_empty() && *self.current() == Token::For {
-                let comp = self.parse_comprehension_tail(item, &Token::RBracket, "list")?;
-                return Ok(comp);
-            }
-            items.push(SeqEntry::Item(item));
-            if *self.current() == Token::Comma {
-                self.advance();
-            } else {
-                break;
-            }
-        }
-        self.eat(&Token::RBracket)?;
-        Ok(Expr::List(items, Default::default()))
-    }
-
-    /// 内包表記の `for` 以降をパースして、`for` 式 + `loop_yield` へ脱糖した式を返す。
-    ///
-    /// 呼び出し時点で「要素式」は読み終わっていて、現在トークンが `for` であること。
-    /// `close` は閉じ括弧（`]` か `}`）。`kind` は `"list"` / `"set"` でエラー文言と
-    /// 最終的な包み方を切り替える。
-    ///
-    /// 文法: `<elt> for <name> in <expr> [if <expr>]... [for <name> in <expr> [if <expr>]...]... <close>`
-    ///
-    /// ⚠ `for x in <iter>` の `<iter>` を `parse_expr` で読んでも、続く `if` / `for` は
-    ///   **中置演算子ではない**ので飲み込まれない（`if` は前置位置でのみ式になる）。
-    /// ⚠ タプル展開（`for k, v in ...`）は未対応。`Stmt::For` 側と同じ制限。
-    fn parse_comprehension_tail(
-        &mut self,
-        elt: Expr,
-        close: &Token,
-        kind: &str,
-    ) -> Result<Expr, String> {
-        let mut clauses: Vec<crate::ast::ComprehensionClause> = Vec::new();
-        while *self.current() == Token::For {
-            self.advance(); // consume `for`
-            // ★ `[k for k, v in d.items()]` — 内包表記のターゲットも多ターゲット可。
-            //   ⚠ 以前は**先頭の節だけ**が単一名に縛られていた（2 つ目以降は
-            //     `Stmt::For` になるので通っていた）という非対称があった。
-            let mut_targets = self.eat_mut_marker();
-            let mut targets = vec![self.expect_ident()?];
-            while *self.current() == Token::Comma {
-                self.advance();
-                targets.push(self.expect_ident()?);
-            }
-            self.eat(&Token::In)?;
-            let iter = self.parse_expr()?;
-            let mut ifs = Vec::new();
-            while *self.current() == Token::If {
-                self.advance(); // consume `if`
-                ifs.push(self.parse_expr()?);
-            }
-            clauses.push(crate::ast::ComprehensionClause { targets, mut_targets, iter, ifs });
-        }
-        self.eat(close)?;
-        let list_expr = crate::ast::build_list_comprehension(elt, clauses).ok_or_else(|| {
-            format!("ParseError: {kind} comprehension needs at least one `for` clause")
-        })?;
-        if kind == "set" {
-            // セット内包は「リスト内包の結果を `set(...)` に通す」形にする
-            // （Arrow の `set()` はリストを受け取れる）。
-            return Ok(Expr::Call {
-                func: Box::new(Expr::Ident {
-                    name: "set".to_string(),
-                    node_id: self.next_node_id(),
-                    konst: Default::default(), res: crate::ast::Resolution::Unresolved,
-                    span: Span::unknown(), // 合成した呼び出し（呼び出しの側も位置を持たない）
-                }),
-                args: vec![crate::ast::CallArg::Positional(list_expr)],
-                span: Span::unknown(),
-                cache: Default::default(),
-                node_id: self.next_node_id(),
-            });
-        }
-        Ok(list_expr)
-    }
-
-    /// `{...}` をパースして辞書またはセットリテラルを返す。
-    ///
-    /// - `{}` → 空辞書 `Expr::Dict([])`
-    /// - `{key: val, ...}` → 辞書 `Expr::Dict([...])`
-    /// - `{val, val, ...}` → セット `Expr::Set([...])`
-    ///
-    /// 最初の式の後に `:` が続けば辞書、`,` または `}` が続けばセットとして扱う。
-    /// 括弧内では改行がスキップされるため、多行リテラルも有効。
-    ///
-    /// # エラー
-    /// 式または `}` のパースに失敗した場合
-    /// 辞書リテラルの残りの要素を読み、`}` まで進めて `Expr::Dict` を返す。
-    ///
-    /// `first` は「既に読んだ 1 つ目」（先頭が `**` のときは `None`）。
-    /// 各要素は `key: value` か `**expr`。
-    ///
-    /// ⚠ **後から来たキーが勝つ**（Python と同じ）。順序はそのまま AST に残し、
-    /// 合成の意味は評価側（`DictEntry::Spread`）が決める。
-    fn parse_dict_entries(&mut self, first: Option<DictEntry>) -> Result<Expr, String> {
-        let mut entries: Vec<DictEntry> = first.into_iter().collect();
-        // 先頭が `**` のときはまだ 1 つも読んでいないので、カンマを待たずに 1 つ読む。
-        if entries.is_empty() {
-            entries.push(self.parse_dict_entry()?);
-        }
-        while *self.current() == Token::Comma {
-            self.advance();
-            if *self.current() == Token::RBrace {
-                break;
-            }
-            entries.push(self.parse_dict_entry()?);
-        }
-        self.eat(&Token::RBrace)?;
-        Ok(Expr::Dict(entries, Default::default()))
-    }
-
-    /// 辞書リテラルの 1 要素（`key: value` または `**expr`）を読む。
-    fn parse_dict_entry(&mut self) -> Result<DictEntry, String> {
-        if *self.current() == Token::StarStar {
-            self.advance();
-            return Ok(DictEntry::Spread(self.parse_expr()?));
-        }
-        let key = self.parse_expr()?;
-        self.eat(&Token::Colon)?;
-        let val = self.parse_expr()?;
-        Ok(DictEntry::Pair(key, val))
-    }
-
-    fn parse_dict_or_set_literal(&mut self) -> Result<Expr, String> {
-        self.advance(); // consume `{`
-                        // Empty braces → empty dict
-        if *self.current() == Token::RBrace {
-            self.advance();
-            return Ok(Expr::Dict(vec![], Default::default()));
-        }
-        // ★ 先頭が `**expr` なら**辞書の合成**（`{**a, "x": 1}`）。
-        //   セットには `**` が無いので、これが来た時点で辞書と確定する。
-        if *self.current() == Token::StarStar {
-            return self.parse_dict_entries(None);
-        }
-        // ★ 先頭が `*expr` なら**セットの展開**（`{*a, 1}`）。
-        //   辞書には `*`（1 個）が無いので、これが来た時点でセットと確定する。
-        if *self.current() == Token::Star {
-            let mut items = vec![self.parse_seq_entry()?];
-            while *self.current() == Token::Comma {
-                self.advance();
-                if *self.current() == Token::RBrace {
-                    break;
-                }
-                items.push(self.parse_seq_entry()?);
-            }
-            self.eat(&Token::RBrace)?;
-            return Ok(Expr::Set(items));
-        }
-        // Parse first expression to determine dict vs set
-        let first = self.parse_expr()?;
-        // ★ 最初の要素の直後が `for` なら**セット内包表記**。
-        if *self.current() == Token::For {
-            return self.parse_comprehension_tail(first, &Token::RBrace, "set");
-        }
-        if *self.current() == Token::Colon {
-            // Dict path
-            self.advance(); // consume `:`
-            let val = self.parse_expr()?;
-            // ⚠ **辞書内包は未対応**（Arrow に「ペアのリストから dict を作る」手段が無い。
-            //   `dict(pairs)` は呼べない）。黙って落とさず明示エラーにする。
-            //   将来の方針は implementation_logs/FUTURE_FEATURE.md を参照。
-            if *self.current() == Token::For {
-                return Err(
-                    "ParseError: dict comprehension is not supported (list and set comprehensions are)"
-                        .to_string(),
-                );
-            }
-            self.parse_dict_entries(Some(DictEntry::Pair(first, val)))
-        } else {
-            // Set path
-            let mut items = vec![SeqEntry::Item(first)];
-            while *self.current() == Token::Comma {
-                self.advance();
-                if *self.current() == Token::RBrace {
-                    break;
-                }
-                items.push(self.parse_seq_entry()?);
-            }
-            self.eat(&Token::RBrace)?;
-            Ok(Expr::Set(items))
-        }
-    }
 }
 
-
-/// f-string の置換フィールドの中身（`{` と `}` の間）を分けたもの（python_builtins_plan.md のタスク 3-4）。
-struct FStringField<'a> {
-    /// 式の文字（`=` / `!` / `:` の手前）。
-    expr: &'a str,
-    /// `{x = }` のとき出す文字（式・`=`・その後の空白。CPython の自己記述の式）。
-    debug_text: Option<&'a str>,
-    /// `!r` / `!s` / `!a` の文字。
-    conversion: Option<char>,
-    /// `:` の後ろ（書式指定。空もありうる）。
-    spec: Option<&'a str>,
-}
-
-/// `b[at..]` が（空白を飛ばして）名前と `.` で始まるか（f-string の置換フィールドの `::` が trait 修飾アクセスか・#74）。
-fn trait_access_follows(b: &[(usize, char)], at: usize) -> bool {
-    let mut m = at;
-    while m < b.len() && b[m].1.is_whitespace() {
-        m += 1;
-    }
-    if !b.get(m).is_some_and(|&(_, c)| c.is_alphabetic() || c == '_') {
-        return false;
-    }
-    while m < b.len() && (b[m].1.is_alphanumeric() || b[m].1 == '_') {
-        m += 1;
-    }
-    while m < b.len() && b[m].1.is_whitespace() {
-        m += 1;
-    }
-    b.get(m).is_some_and(|&(_, c)| c == '.')
-}
-
-/// 置換フィールドを `式[=][!変換][:書式指定]` に分ける。括弧の中と文字列の中の `!` / `:` / `=` は式の一部
-/// （`d["a:b"]` / `x[1:2]` / `f(a=1)`）。`!=` / `==` / `<=` / `>=` は演算子。
-fn split_fstring_field(src: &str) -> Result<FStringField<'_>, String> {
-    let b: Vec<(usize, char)> = src.char_indices().collect();
-    let mut depth = 0i32;
-    let mut quote: Option<char> = None;
-    let mut k = 0;
-    // 式の終わり（`!` / `:` / `=` の位置か末尾）と、後ろの部分の始まり。
-    let mut expr_end = src.len();
-    let mut debug_end = None;
-    let mut tail = b.len();
-    while k < b.len() {
-        let (pos, c) = b[k];
-        if let Some(q) = quote {
-            if c == '\\' {
-                k += 2;
-                continue;
-            }
-            if c == q {
-                quote = None;
-            }
-            k += 1;
-            continue;
-        }
-        let next = b.get(k + 1).map(|x| x.1);
-        match c {
-            '\'' | '"' => quote = Some(c),
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth -= 1,
-            '=' if depth == 0 && next == Some('=') => {
-                k += 2;
-                continue;
-            }
-            '=' if depth == 0 && !matches!(k.checked_sub(1).map(|p| b[p].1), Some('=' | '!' | '<' | '>')) => {
-                // 自己記述の `=`: 後ろが空白だけで終わるか `!` / `:` が続くときだけ。
-                let mut m = k + 1;
-                while m < b.len() && b[m].1.is_whitespace() {
-                    m += 1;
-                }
-                if m == b.len() || matches!(b[m].1, '!' | ':') {
-                    expr_end = pos;
-                    debug_end = Some(if m == b.len() { src.len() } else { b[m].0 });
-                    tail = m;
-                    break;
-                }
-            }
-            '!' if depth == 0 && next != Some('=') => {
-                expr_end = pos;
-                tail = k;
-                break;
-            }
-            // `x::T.n`（trait 修飾アクセス）の `::` は式の一部（open_bugs.md #74）。式の構文解析と同じく、`::` の後ろに
-            // 名前と `.` が続くときだけ（空白は字句の間なので飛ばす）。書式指定は名前と `.` で始まれない（埋め字の後ろは
-            // 揃えの字 `<` / `>` / `=` / `^`）ので、`{x::>10}`（埋め字 `:`）などとはぶつからない
-            ':' if depth == 0 && next == Some(':') && trait_access_follows(&b, k + 2) => {
-                k += 2;
-                continue;
-            }
-            ':' if depth == 0 => {
-                expr_end = pos;
-                tail = k;
-                break;
-            }
-            _ => {}
-        }
-        k += 1;
-    }
-    let mut conversion = None;
-    let mut spec = None;
-    let mut t = tail;
-    if t < b.len() && b[t].1 == '!' {
-        let Some(&(_, c)) = b.get(t + 1) else {
-            return Err("f-string: missing conversion character".to_string());
-        };
-        conversion = Some(c);
-        t += 2;
-        if t < b.len() && b[t].1 != ':' {
-            return Err("f-string: expecting '}'".to_string());
-        }
-    }
-    if t < b.len() && b[t].1 == ':' {
-        spec = Some(&src[b[t].0 + 1..]);
-    }
-    Ok(FStringField {
-        expr: &src[..expr_end],
-        debug_text: debug_end.map(|e| &src[..e]),
-        conversion,
-        spec,
-    })
-}
 
 /// `int` に入らなかった整数リテラル（`Token::InvalidInt` の綴り）の値。`0x` / `0o` / `0b` も読む。読めなければ `None`。
 fn int_literal_value(text: &str) -> Option<u128> {
