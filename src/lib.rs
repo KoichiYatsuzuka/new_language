@@ -3,7 +3,8 @@
 //! パイプラインは以下の順序で処理を行う:
 //!   ソースファイル → Lexer（字句解析）→ Parser（構文解析）→ TypeChecker（静的型検査）→ Interpreter（実行）
 //!
-//! ⚠ 公開するのは [`main`] だけ（ほかのモジュールはクレートの中で使う）。付属 DLL（3-3）もこの lib から作る。
+//! ⚠ 公開するのは [`main`] と、付属 DLL（`crates/arrow-runtime`・3-3）が使う [`run_entry`] / [`runtime_version`] だけ
+//!   （ほかのモジュールはクレートの中で使う）。
 #[cfg(feature = "fast_alloc")]
 mod alloc;
 // `ar_config.json` の読み取り（#72）。**探索方針は呼び出し側ごと**で、その地図も doc にある。
@@ -170,31 +171,8 @@ fn parse_args() -> Mode {
             "--repl" => return Mode::Repl,
             // `x assume Sorted` の場所で述語を走らせて確かめる（dependent_types_plan.md の D-12。環境変数 `AR_CHECK_ASSUME` と同じ）
             "--check-assume" => dep_syntax::check_assumes(),
-            // バイトコード VM モード: `--vm=off|auto|force` または `--vm off` 形式（Phase V）。
-            arg if arg == "--vm" || arg.starts_with("--vm=") => {
-                let mode_str = if let Some(eq) = arg.strip_prefix("--vm=") {
-                    eq.to_string()
-                } else {
-                    let m = args.get(i + 1).cloned().unwrap_or_default();
-                    i += 1;
-                    m
-                };
-                cli_params.insert("__vm__".to_string(), mode_str);
-                i += 1;
-                continue;
-            }
             arg if arg.starts_with("--") => {
-                // User-defined parameter: --key [value]
-                let key = arg[2..].to_string();
-                let next = args.get(i + 1);
-                // If the next token exists and does not itself look like a flag, treat it as the value.
-                if let Some(val) = next.filter(|v| !v.starts_with("--")) {
-                    cli_params.insert(key, val.clone());
-                    i += 2;
-                } else {
-                    cli_params.insert(key, "true".to_string());
-                    i += 1;
-                }
+                i = take_user_param(&args, i, &mut cli_params);
                 continue;
             }
             arg if !arg.starts_with('-') => {
@@ -213,6 +191,34 @@ fn parse_args() -> Mode {
     match file_path {
         Some(path) => Mode::Run(path, cli_params),
         None => Mode::Stdin,
+    }
+}
+
+/// `args[i]`（`--` で始まる）を利用者の引数として `out` に入れ、次に読む位置を返す。`arrow.exe` と付属 DLL が同じ規則で読む
+/// （full_compile_plan.md 3-3）。
+fn take_user_param(args: &[String], i: usize, out: &mut std::collections::HashMap<String, String>) -> usize {
+    let arg = args[i].as_str();
+    // バイトコード VM モード: `--vm=off|auto|force` または `--vm off` 形式（Phase V・廃止したので `run_program` が警告する）。
+    if arg == "--vm" || arg.starts_with("--vm=") {
+        let (mode, next) = match arg.strip_prefix("--vm=") {
+            Some(eq) => (eq.to_string(), i + 1),
+            None => (args.get(i + 1).cloned().unwrap_or_default(), i + 2),
+        };
+        out.insert("__vm__".to_string(), mode);
+        return next;
+    }
+    // User-defined parameter: --key [value]
+    let key = arg[2..].to_string();
+    // If the next token exists and does not itself look like a flag, treat it as the value.
+    match args.get(i + 1).filter(|v| !v.starts_with("--")) {
+        Some(val) => {
+            out.insert(key, val.clone());
+            i + 2
+        }
+        None => {
+            out.insert(key, "true".to_string());
+            i + 1
+        }
     }
 }
 
@@ -390,7 +396,7 @@ fn format_static_errors(errors: &[type_check::StaticTypeError]) -> String {
 /// - `StaticTypeError` : 静的型検査で1件以上のエラーが検出された場合（全件を改行区切りで返す）。
 /// - 実行時エラー      : インタープリタが `Raise` または内部エラー文字列を返した場合。
 fn run_program(entry: Entry, mut cli_args: std::collections::HashMap<String, String>) -> Result<(), String> {
-    let Entry { source, filename, source_dir, compiled, native, standalone } = entry;
+    let Entry { source, filename, source_dir, shown_root, compiled, native, standalone } = entry;
     let (source, filename) = (source.as_str(), filename.as_str());
     // #33: `--vm` は廃止した（実行経路はバイトコード VM 一本）。
     // 古いスクリプトが渡してきたら**黙って無視せず**警告する（無視すると
@@ -414,6 +420,7 @@ fn run_program(entry: Entry, mut cli_args: std::collections::HashMap<String, Str
     let _p_parse = prof::Timer::new(prof::Phase::Parse);
     let mut parser = Parser::new(tokens, source_dir);
     parser.compiled_entry = compiled;
+    parser.shown_root = shown_root;
     // ⚠ エラーに位置を添える（`Parser::error_location`・フェーズ10 10-17）。
     let mut stmts = match parser.parse_program() {
         Ok(s) => s,
@@ -718,7 +725,7 @@ fn interpreter_main() {
     }
     match parse_args() {
         Mode::Run(path, cli_args) => {
-            let entry = load_entry(&path).unwrap_or_else(|e| {
+            let entry = load_entry(&path, false).unwrap_or_else(|e| {
                 eprintln!("{e}");
                 std::process::exit(1);
             });
@@ -743,6 +750,7 @@ fn interpreter_main() {
                 source: buf,
                 filename: "<stdin>".to_string(),
                 source_dir: Some(std::path::PathBuf::new()),
+                shown_root: None,
                 compiled: false,
                 native: None,
                 standalone: false,
@@ -811,6 +819,8 @@ struct Entry {
     /// import の探索の起点。⚠ `filename` から求めないこと: `.arc` の `filename` はパスではなく、親が空（今のフォルダ）になる
     /// （別のフォルダから起動すると import 先が見つからなかった・full_compile_plan.md 2-1）。
     source_dir: Option<std::path::PathBuf>,
+    /// エラーに出すファイル名の基準（`Parser::shown_root`）。付属 DLL だけが入口のディレクトリを入れる。
+    shown_root: Option<std::path::PathBuf>,
     /// `.arc` を読んだか（`Parser::compiled_entry`）。
     compiled: bool,
     /// `.arc` に埋め込んだ機械語と、その `.arc` の名前（無ければソースを VM で走らせる）。
@@ -820,22 +830,105 @@ struct Entry {
 }
 
 /// 入口のファイルを読む。`.arc` は埋め込みのソースを取り出す。
-fn load_entry(path: &str) -> Result<Entry, String> {
+///
+/// `relative_names` が真なら（付属 DLL）、エラーに出すファイル名を入口のディレクトリからの相対にする（入口は名前だけ・import した
+/// モジュールは `sub\m.ar` / `..\lib\util.ar`）。作業ディレクトリによらない（full_compile_plan.md 3-3）。偽なら（`arrow.exe`）渡されたパスのまま。
+fn load_entry(path: &str, relative_names: bool) -> Result<Entry, String> {
     let file = std::path::Path::new(path);
     let compiled = path.ends_with(".arc");
     let standalone = compiled && partial_compiler::standalone::is_build_entry(file)?;
+    // 付属 DLL は、起点を絶対パスにしておく（作業ディレクトリが変わっても同じモジュールに届く）
+    let source_dir = match file.parent() {
+        Some(p) if relative_names => Some(module_path::absolute(p)),
+        p => p.map(|p| p.to_path_buf()),
+    };
+    let shown_root = if relative_names { source_dir.clone() } else { None };
+    let shown = if relative_names { std::path::Path::new(file.file_name().unwrap_or_default()) } else { file };
     let (source, filename, native) = if compiled {
-        let arc = partial_compiler::load_tlc(file).map_err(|e| format!("Error loading {path}: {e}"))?;
-        let filename = file.with_extension("ar").to_string_lossy().into_owned();
+        let arc = partial_compiler::load_tlc(file).map_err(|e| format!("Error loading {}: {e}", shown.display()))?;
+        let filename = shown.with_extension("ar").to_string_lossy().into_owned();
         let native = arc.native.map(|(_exports, payload)| {
             (arc.name, partial_compiler::ModuleNative { payload, file: Some(filename.clone()) })
         });
         (arc.source, filename, native)
     } else {
-        let source = std::fs::read_to_string(file).map_err(|e| format!("Error reading {path}: {e}"))?;
-        (source, path.to_string(), None)
+        let source = std::fs::read_to_string(file).map_err(|e| format!("Error reading {}: {e}", shown.display()))?;
+        (source, shown.to_string_lossy().into_owned(), None)
     };
-    Ok(Entry { source, filename, source_dir: file.parent().map(|p| p.to_path_buf()), compiled, native, standalone })
+    Ok(Entry { source, filename, source_dir, shown_root, compiled, native, standalone })
+}
+
+/// 付属 DLL（`crates/arrow-runtime`・full_compile_plan.md 3-3）から呼ぶ: 入口の `.arc` を実行し、プロセスの終了コードを返す。
+///
+/// - `entry` は入口の `.arc` のパス（`.arc` でなければエラー）。`args` は利用者の引数（起動用 exe の引数・`arrow.exe` の入口より後と
+///   同じ規則で `args` の dict になる。`--compile` などの `arrow.exe` のコマンドも利用者の引数として読む）。
+/// - エラーに出すファイル名は入口のディレクトリからの相対（[`load_entry`] の `relative_names`）。
+/// - 終了コードは `arrow.exe` と同じ: 正常に終われば 0、エラーなら stderr に報告して 1、パニックなら 101。
+/// - ⚠ 1 つのプロセスで 1 回だけ呼ぶこと（クラスの `static mut`・読み込んだ DLL などのプロセスの状態を初めに戻さない）。
+/// - ⚠ `arrow.exe` と同じく、途中で `std::process::exit` で終わる経路がある（Python の DLL が無いなど）。この DLL の stdout は終わるときに
+///   書き出す（`process::exit` も同じ）。
+pub fn run_entry(entry: &str, args: &[String]) -> i32 {
+    let (entry, args) = (entry.to_string(), args.to_vec());
+    let child = std::thread::Builder::new()
+        .stack_size(INTERP_STACK_SIZE)
+        .name("arrow-main".to_string())
+        .spawn(move || run_entry_on_thread(&entry, &args));
+    let code = match child.map(|c| c.join()) {
+        Ok(Ok(code)) => code,
+        // ⚠ パニックの内容は子スレッドが既に報告している（`main` と同じ 101）
+        Ok(Err(_)) => 101,
+        Err(e) => {
+            eprintln!("Error: failed to spawn the interpreter thread: {e}");
+            1
+        }
+    };
+    if obj_census::enabled() {
+        obj_census::dump();
+    }
+    if cb_count::enabled() {
+        cb_count::dump();
+    }
+    // ⚠ この DLL の stdout は呼んだ exe の stdout と別のバッファ。改行で終わらない残りは、戻る前に書き出さないと消える
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    code
+}
+
+fn run_entry_on_thread(entry: &str, args: &[String]) -> i32 {
+    #[cfg(feature = "prof")]
+    prof::mark_start();
+    diag_out::init();
+    if !entry.ends_with(".arc") {
+        eprintln!("Error: the entry must be a compiled module (.arc): {entry}");
+        return 1;
+    }
+    let mut cli_args = std::collections::HashMap::new();
+    let mut i = 0;
+    while i < args.len() {
+        // `arrow.exe` は `-` で始まらない引数を入口のファイルと読み、2 つ目からは捨てる。ここに入口は来ないので全部捨てる
+        i = if args[i].starts_with("--") { take_user_param(args, i, &mut cli_args) } else { i + 1 };
+    }
+    let result = load_entry(entry, true).and_then(|e| run_program(e, cli_args));
+    interpreter::flush_python_stdio();
+    match result {
+        Ok(()) => 0,
+        Err(e) => {
+            #[cfg(feature = "prof")]
+            prof::dump();
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+/// 付属 DLL の版（`arrow_runtime_version`）: クレートの版と、`.arc` の生成コードが前提にするオブジェクトのレイアウトの版
+/// （[`arc_format::OBJECT_LAYOUT`]）。起動用 exe が、ビルドしたときの版と照らす（3-4）。
+pub fn runtime_version() -> &'static std::ffi::CStr {
+    static VERSION: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
+    VERSION.get_or_init(|| {
+        let v = format!("{} layout {}", env!("CARGO_PKG_VERSION"), arc_format::OBJECT_LAYOUT);
+        std::ffi::CString::new(v).expect("the version has no NUL")
+    })
 }
 
 /// ファイルを読み込む。失敗したら stderr に出力して終了する。
@@ -943,7 +1036,7 @@ mod entry_tests {
         let arc = d.join("run.arc");
         std::fs::write(&arc, crate::partial_compiler::arc_of_source(source, "run")).unwrap();
 
-        let entry = super::load_entry(arc.to_str().unwrap()).unwrap();
+        let entry = super::load_entry(arc.to_str().unwrap(), false).unwrap();
         assert_eq!((entry.filename.as_str(), entry.source_dir.as_deref()), (d.join("run.ar").to_str().unwrap(), Some(d.as_path())));
         // debug ビルドの実行は深いので、本番と同じ大きさのスタックで走らせる
         let ran = std::thread::Builder::new()

@@ -90,6 +90,7 @@ impl Parser {
         sub.module_names = std::rc::Rc::clone(&self.module_names);
         sub.py_raw_stubs = std::rc::Rc::clone(&self.py_raw_stubs);
         sub.compiled_entry = self.compiled_entry;
+        sub.shown_root = self.shown_root.clone();
         #[cfg(not(feature = "editor"))]
         {
             sub.standalone = self.standalone.clone();
@@ -265,7 +266,12 @@ impl Parser {
         // ソースを取得: .arc はバイナリから埋め込みソースを抽出、.ar は直読み
         // エラーに出すファイル名は、どちらも `.ar` の名前（`.arc` を読んだかどうかで変えない・full_compile_plan.md 2-3）。
         // ⚠ 以前は `.arc` なら `<compiled:モジュール名>` だった（コンパイルしただけで `e.file` やトレースバックが変わった）
-        let filename = shown_path.with_extension("ar").to_string_lossy().into_owned();
+        // 付属 DLL（`shown_root` が `Some`）は、入口のディレクトリからの相対にする（作業ディレクトリによらない・3-3）
+        let shown_name = match &self.shown_root {
+            Some(root) => module_path::relative_to(&abs_path, root),
+            None => shown_path.clone(),
+        };
+        let filename = shown_name.with_extension("ar").to_string_lossy().into_owned();
         let source = if is_compiled {
             Self::load_arc_source(&shown_path, &name, &filename)
                 .map_err(|e| format!("cannot load compiled module '{}': {e}", module.join(".")))?

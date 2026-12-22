@@ -8,6 +8,11 @@
 #    除外しておけば arrow-frontend は自分の profile と target ディレクトリを持ち、
 #    ルート側のビルドは**一切影響を受けない**。
 exclude = ["crates/arrow-frontend"]
+# `crates/arrow-runtime` は付属 DLL（full_compile_plan.md 3-3）。`arrow.exe` と同じ target・同じ設定でビルドするのでメンバーにする。
+# ⚠ ルートにパッケージがあるので、`cargo build` / `cargo test` はルートだけを見る（DLL は `-p arrow-runtime`）。
+# ⚠ `"."` を書かないこと（ルートのパッケージは書かなくてもメンバー）。書くと、その下の `crates/arrow-frontend` が「明示したメンバーの
+#   下」になり、上の exclude が効かなくなる（拡張の wasm がビルドできなくなった）。
+members = ["crates/arrow-runtime"]
 
 [package]
 name = "arrow"

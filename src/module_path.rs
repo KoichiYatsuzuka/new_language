@@ -74,6 +74,27 @@ pub fn absolute(p: &Path) -> PathBuf {
     }
 }
 
+/// `path` をディレクトリ `base` からの相対にする（字句的に・fs は引かない。`base` より上は `..`）。エラーに出すファイル名を作業
+/// ディレクトリによらない形にする（付属 DLL・full_compile_plan.md 3-3）。
+/// ⚠ 先頭（ドライブ・ルート）を共有しないとき（別のドライブ）は、相対にできないので絶対パスのまま返す。
+pub fn relative_to(path: &Path, base: &Path) -> PathBuf {
+    let (path, base) = (absolute(path), absolute(base));
+    let file: Vec<Component> = path.components().collect();
+    let dir: Vec<Component> = base.components().collect();
+    let common = file.iter().zip(&dir).take_while(|(a, b)| a == b).count();
+    if common == 0 {
+        return path;
+    }
+    let mut out = PathBuf::new();
+    for _ in common..dir.len() {
+        out.push("..");
+    }
+    for c in &file[common..] {
+        out.push(c.as_os_str());
+    }
+    out
+}
+
 /// import の探索の起点（[`search_base`] とエントリのディレクトリの使い分け）。
 ///
 /// - `level` 0（ドット無し）… `entry_dir`（CPython の `sys.path[0]`）
@@ -245,6 +266,22 @@ mod tests {
         assert_eq!(search_base(&p("pkg"), 2), p(""));
         assert_eq!(search_base(&p("pkg"), 3), p(".."));
         assert_eq!(search_base(&p("a/b"), 3), p(""));
+    }
+
+    #[test]
+    fn relative_to_goes_up_with_parent_components() {
+        let root = absolute(&p("proj/app"));
+        assert_eq!(relative_to(&root.join("run.ar"), &root), p("run.ar"));
+        assert_eq!(relative_to(&root.join("sub/m.ar"), &root), p("sub/m.ar"));
+        assert_eq!(relative_to(&absolute(&p("proj/lib/util.ar")), &root), p("../lib/util.ar"));
+        // 相対で渡しても、作業ディレクトリからの絶対パスとして比べる
+        assert_eq!(relative_to(&p("proj/lib/util.ar"), &p("proj/app")), p("../lib/util.ar"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn relative_to_keeps_another_drive_absolute() {
+        assert_eq!(relative_to(&p(r"Z:\x\m.ar"), &p(r"Y:\app")), p(r"Z:\x\m.ar"));
     }
 
     #[test]

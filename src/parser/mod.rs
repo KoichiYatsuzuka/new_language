@@ -165,6 +165,10 @@ pub struct Parser {
     /// 入口が `.arc` か（サブパーサにも引き継ぐ）。真なら `import[ar]` も、`.ar` が無ければ `.arc` を読む: 単独で動くプログラムの
     /// フォルダには `.ar` を置かない（full_compile_plan.md 2-3）。
     pub(crate) compiled_entry: bool,
+    /// エラーに出すファイル名の基準（絶対パスのディレクトリ・サブパーサにも引き継ぐ）。`Some` なら、import したモジュールの名前を
+    /// ここからの相対にする（作業ディレクトリによらない）。`None` なら探索したパスのまま（`arrow x.ar`）。付属 DLL が入口の
+    /// ディレクトリを入れる（full_compile_plan.md 3-3）。
+    pub(crate) shown_root: Option<PathBuf>,
     /// 単独で動くプログラムのビルドの間だけ `Some`: 読んだモジュールの記録（[`imports::StandaloneScan`]・サブパーサと共有する）。
     #[cfg(not(feature = "editor"))]
     pub(crate) standalone: Option<std::rc::Rc<std::cell::RefCell<imports::StandaloneScan>>>,
@@ -270,6 +274,7 @@ impl Parser {
             loading: HashSet::new(),
             module_names: std::rc::Rc::default(),
             compiled_entry: false,
+            shown_root: None,
             #[cfg(not(feature = "editor"))]
             standalone: None,
             pending_stmts: Vec::new(),

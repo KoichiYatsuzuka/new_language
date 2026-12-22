@@ -134,7 +134,7 @@ fn read_short_import(data: &[u8]) -> Result<Import, String> {
 /// - `__ar_py_slots`: スロットの並び（関数が先、データが後）。関数のスロットは、はじめはその関数の `__ar_py_lazy_<i>` を指す。
 ///   データのスロットははじめ 0（データは関数を呼んで GIL を取った後にしか読まれない）。
 /// - `<名前>`: `jmp [__imp_<名前>]`。`__ar_py_lazy_<i>`: スロットの番地を持って `__ar_py_lazy_common` へ。
-/// - `__ar_py_lazy_common`: 引数のレジスタ（rcx / rdx / r8 / r9・xmm0〜3）を残して `dll.rs` の `__ar_py_lazy_load(スロット)` を呼び、
+/// - `__ar_py_lazy_common`: 引数のレジスタ（rcx / rdx / r8 / r9・xmm0〜3）を残して `dll.rs` の `__ar_py_lazy_load(スロット)`（`sym` で渡す）を呼び、
 ///   埋まったスロットへ飛び直す。スタックの引数は触らない（可変長の引数の関数も同じ）。
 fn generate(imports: &[Import], dll: &str, lib: &Path) -> String {
     let mut funcs: Vec<&Import> = imports.iter().filter(|i| !i.data).collect();
@@ -186,7 +186,7 @@ __ar_py_lazy_common:
     movdqu xmmword ptr [rsp + 80], xmm3
     .seh_endprologue
     mov rcx, rax
-    call __ar_py_lazy_load
+    call {lazy}
     movdqu xmm0, xmmword ptr [rsp + 32]
     movdqu xmm1, xmmword ptr [rsp + 48]
     movdqu xmm2, xmmword ptr [rsp + 64]
@@ -214,6 +214,7 @@ __ar_py_lazy_common:
         let _ = writeln!(src, "    c{:?},", imp.name);
     }
     src.push_str("];\n");
-    let _ = writeln!(src, "::core::arch::global_asm!({asm:?});");
+    // `__ar_py_lazy_load` は名前でなく `sym` で引く: `#[no_mangle]` にすると、付属 DLL（cdylib）が公開してしまう（3-3）
+    let _ = writeln!(src, "::core::arch::global_asm!({asm:?}, lazy = sym __ar_py_lazy_load);");
     src
 }

@@ -93,6 +93,11 @@ built for `wasm32-unknown-unknown`. A separate crate because the root package de
 `analyze.rs` turns a parse + type-check into the JSON the extension consumes; `wasm.rs` is the
 plain `extern "C"` ABI (no `wasm-bindgen`, so no extra toolchain).
 
+### crates/arrow-runtime/ — the auxiliary DLL (`arrow_runtime.dll`)
+A workspace member (`cargo build --release -p arrow-runtime`) that wraps the root lib as a cdylib exporting only
+`arrow_run_entry` (run an entry `.arc`) and `arrow_runtime_version` (full_compile_plan.md 3-3). All logic is `arrow::run_entry` /
+`arrow::runtime_version` in `src/lib.rs`. `tests/run_entry.rs` loads the DLL like the launcher will (`cargo test -p arrow-runtime`).
+
 ### vscode-extension/
 **Contains no Arrow-language logic** — all analysis comes from the wasm frontend above.
 - `src/` — `extension.ts` activation/wiring; `frontend.ts` wasm loader; `wasm_providers.ts` all
@@ -115,7 +120,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (452 files, 203266 lines)
+src/  (452 files, 203397 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (250)
@@ -127,9 +132,9 @@ src/  (452 files, 203266 lines)
   expr_walk.rs (208)
   import_fs.rs (344)
   interpreter.rs (1474)
-  lib.rs (947)
+  lib.rs (1040)
   main.rs (5)
-  module_path.rs (295)
+  module_path.rs (332)
   obj_census.rs (111)
   prof.rs (558)
   py_stubs.rs (63)
@@ -208,7 +213,7 @@ src/  (452 files, 203266 lines)
     cs_proc_runtime_stub.rs (52)
     cs_values.rs (505)
     debugger.rs (569)
-    event_loop.rs (301)
+    event_loop.rs (291)
     exceptions.rs (333)
     ffi_boundary.rs (617)
     handling.rs (145)
@@ -466,7 +471,7 @@ src/  (452 files, 203266 lines)
     editor_index.rs (427)
     exprs.rs (968)
     import_syntax.rs (87)
-    mod.rs (492)
+    mod.rs (497)
     py_import_links.rs (226)
     py_stub_extract.rs (743)
     subscript_call.rs (253)
@@ -489,7 +494,7 @@ src/  (452 files, 203266 lines)
       fstring.rs (294)
       literals.rs (283)
     imports/
-      ar_modules.rs (393)
+      ar_modules.rs (399)
       cpp.rs (402)
       cs_js_modules.rs (258)
       dispatch.rs (414)
@@ -935,7 +940,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (245)
+  full_compile_log.md (275)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
@@ -972,7 +977,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 
 (repo root)
   ar_config.json (38)
-  CLAUDE.md (238)
+  CLAUDE.md (240)
   README.md (325)
 ```
 _Generated 2026-12-22 by generate-codebase-map.ps1_

@@ -222,6 +222,17 @@ find the same modules under the same names. Run it with `arrow <dir>/modules/<en
 - Nothing is written unless everything compiles. A `modules` folder that `--standalone` did not make is never replaced.
 - `Parser::compiled_entry` (the entry is a `.arc`): `import[ar]` falls back to the `.arc`, since the folder has no `.ar`.
 
+### The auxiliary DLL `arrow_runtime.dll` (`crates/arrow-runtime`, full_compile_plan.md 3-3)
+
+Contains the VM and runs an entry `.arc`: `int32_t arrow_run_entry(const char *entry, int32_t argc, const char *const *argv)`
+(UTF-8; returns the exit code like `arrow.exe`: 0 / 1 / 101; once per process) and `const char *arrow_runtime_version(void)`
+(`"<arrow version> layout <OBJECT_LAYOUT>"`). Nothing else is exported.
+- ⚠ A cdylib exports every `#[no_mangle]` function of the crates it links, so the root lib has none: `ar_event_fire` is handed to
+  bridges as a pointer, and `build.rs`'s assembly calls `__ar_py_lazy_load` through `sym`. Check `dumpbin /exports` after adding one.
+- File names in errors are relative to the entry's directory, whatever the working directory (`Parser::shown_root`,
+  `module_path::relative_to`: `main.ar`, `sub\m.ar`, `..\lib\util.ar`). `arrow.exe` keeps the path it searched.
+- User arguments follow `arrow.exe`'s `--key [value]` rule (`take_user_param`); `--compile` etc. are user arguments here.
+
 ### File names in errors (`llvm_codegen/src_names.rs`)
 
 A `.arc` shows the `.ar` name of the place it was loaded from, as `arrow x.ar` would. Generated code writes `<compiled:stem>` in

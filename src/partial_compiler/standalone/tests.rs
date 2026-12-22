@@ -73,10 +73,10 @@ except ValueError as e:
     std::fs::remove_dir_all(d.join("app")).unwrap();
     std::fs::remove_dir_all(d.join("lib")).unwrap();
 
-    let entry = crate::load_entry(out.join("modules/app/run.arc").to_str().unwrap()).unwrap();
+    let entry = crate::load_entry(out.join("modules/app/run.arc").to_str().unwrap(), false).unwrap();
     // 入口は単独で動くプログラムとして走る（DLL を開けなければエラー）。入口でないモジュールを直に走らせるときは違う
     assert!(entry.standalone);
-    assert!(!crate::load_entry(out.join("modules/lib/util.arc").to_str().unwrap()).unwrap().standalone);
+    assert!(!crate::load_entry(out.join("modules/lib/util.arc").to_str().unwrap(), false).unwrap().standalone);
     let ran = std::thread::Builder::new()
         .stack_size(crate::INTERP_STACK_SIZE)
         .spawn(move || crate::run_program(entry, Default::default()))

@@ -273,3 +273,37 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
   k1_step だけ同じ exe 同士の差（3%）より大きかったので、k1 だけを 21 回測り直した: 0.1800・0.1843・0.1843（lib に移した exe は写しと同じ）。
   コンパイル済みのモード（11 回）は、lib に移した exe が 2 つの 3-1 の exe より遅い区間は無い（同じ exe 同士の差は最大 5%）。最初の 7 回の測定は同じ exe 同士で最大 32% 違い、使えなかった。
   ⇒ VM の速さは落ちていない。
+
+## 3-3 VM を含む付属 DLL を作る（2026-12-22）
+
+### 作り方
+
+- 別のクレート `crates/arrow-runtime`（ワークスペースのメンバー・cdylib）が、ルートの lib の `arrow::run_entry` / `arrow::runtime_version` を
+  C の形で公開する。ビルドは `cargo build --release -p arrow-runtime` → `target/release/arrow_runtime.dll`（12.8 MB。`arrow.exe` は 17.2 MB で、
+  `--compile` などのコマンドの分が入らない）。ルートの `cargo build` / `cargo test` はこのクレートをビルドしない。
+  - ルートの lib を cdylib にもする形は取らなかった: `arrow.exe` と `arrow.dll` の `.pdb` の名前がぶつかり、`cargo test` のたびに DLL もリンクする。
+  - ⚠ `members` に `"."` を書くと、その下の `crates/arrow-frontend` の exclude が効かなくなり、拡張の wasm がビルドできなくなった。書かない。
+- 公開する関数（`dumpbin /exports` で 2 つだけ）:
+  - `int32_t arrow_run_entry(const char *entry, int32_t argc, const char *const *argv)`: 文字列は UTF-8。終了コード（0・エラーは 1・パニックは 101）を
+    返す。本体は 64 MB のスタックのスレッドで走らせ（`main` と同じ）、戻る前に DLL の stdout を書き出す（改行で終わらない残りが消えるため）。
+    1 つのプロセスで 1 回だけ呼ぶ。`.arc` でない入口はエラー。利用者の引数は `arrow.exe` と同じ規則（`take_user_param` に切り出した）。
+  - `const char *arrow_runtime_version(void)`: `"0.14.3 layout 12"`（クレートの版と `OBJECT_LAYOUT`）。照らすのは起動用 exe（3-4）。
+- ⚠ cdylib は、リンクするクレートの `#[no_mangle]` の関数を全部公開する。初めのビルドでは `ar_event_fire`・`ar_channel_send`・
+  `__ar_py_lazy_load` も出ていた。`ar_event_fire` は関数のポインタで渡すだけなので `#[no_mangle]` を外し、`__ar_py_lazy_load` は
+  `build.rs` のアセンブリから `sym` で引くようにした。`ar_channel_send` は何もしない関数で、どこからも呼ばれていなかったので消した。
+- エラーに出すファイル名: 付属 DLL は入口のディレクトリを `Parser::shown_root` に入れ、import したモジュールの名前をそこからの相対にする
+  （`module_path::relative_to`・`main.ar`・`sub\m.ar`・`..\lib\util.ar`）。探索の起点も絶対パスにした。`arrow.exe` は今までどおり探索したパスを出す
+  （`arrow <絶対パス>.ar` は絶対パスのまま）。
+
+### 確かめ
+
+- `cargo test -p arrow-runtime`（`tests/run_entry.rs`）: テストの exe が起動用 exe と同じく `LoadLibrary` で DLL を読み、別の作業ディレクトリから
+  埋め込みのソースだけの `.arc` を走らせる。引数・改行で終わらない出力・入口より上のモジュールのエラーのファイル名・`.arc` でない入口・版の 4 件が合格。
+  負の対照: 相対にしない（`load_entry(entry, false)`）と、ファイル名の 1 件が落ちる。
+- 1-1 の試験の対象 624 件を `--standalone` でビルドし、試しの起動用 exe（読み込んで呼ぶだけ）で入口の `.arc` を DLL に走らせた（作業ディレクトリは
+  テストのディレクトリ・PATH は System32 と Windows だけ）。`arrow <テスト>.ar` と exit・stdout・stderr（静的な警告を除く）が同じなのは 623 件。
+  残りは `recursion_limit`（open_bugs.md #1・2-4 と同じ）で、その報告のファイル名は `recursion_limit.ar`・`..\..\lib\check.ar` になった。
+- `gates_every_time`: 1,189 件中 1,183 件（numpy の 6 件）。3-2 の exe との `compare_outputs` と `compare_bytecode` は 1,189 / 1,189 が同じ
+  （負の対照も 1,189 / 1,189）。`cargo test`: 1,737 件中 1,736 件（DxLib の 1 件）。拡張の wasm もビルドできる。1-1 の試験は 0 / 624（起動用 exe が無い）。
+- 速さは測っていない（VM と生成コードの経路は変えていない。`compare_bytecode` が同じ）。
+- 見つけて起票したもの: open_bugs.md #123（`args` の並びが走らせるたびに変わる・`arrow.exe` も同じ）。

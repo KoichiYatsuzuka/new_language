@@ -61,7 +61,7 @@ fn load_error(e: &libloading::Error) -> String {
 
 /// 関数のスロットがまだ読み込みの入口を指しているときに、`build.rs` の `__ar_py_lazy_common` から呼ばれる。`slot` はそのスロットの番地。
 /// 戻ると、埋まったスロットへ飛び直す。読めない・DLL にその関数が無いときは理由を出して終わる（ここからは例外にできない）。
-#[no_mangle]
+/// ⚠ `#[no_mangle]` にしない: アセンブリは `sym` で引き（`build.rs`）、名前を固定すると付属 DLL がこの関数を公開してしまう（3-3）。
 extern "C" fn __ar_py_lazy_load(slot: *const AtomicUsize) {
     let base = unsafe { __ar_py_slots.as_ptr() };
     let index = (slot as usize - base as usize) / std::mem::size_of::<AtomicUsize>();

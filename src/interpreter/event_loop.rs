@@ -272,9 +272,11 @@ pub fn global_ext_queue() -> ExternalEventQueue {
 /// `ar_event_fire(handler_id, data_ptr, len)` C ABI 実装。
 /// 外部スレッド（C#/Go ブリッジ）から呼ばれ、グローバルキューにイベントを積む。
 ///
+/// ⚠ 名前では引かれない（ブリッジの DLL には関数のポインタを渡す・`cs_dll_runtime.rs`）。`#[no_mangle]` にすると付属 DLL（cdylib）が
+///   公開してしまうので付けない（full_compile_plan.md 3-3）。
+///
 /// # Safety
 /// `data_ptr` は `len` バイト以上の有効なメモリを指していなければならない。
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ar_event_fire(handler_id: u64, data_ptr: *const u8, len: usize) {
     let data = if data_ptr.is_null() || len == 0 {
         Vec::new()
@@ -286,16 +288,4 @@ pub unsafe extern "C" fn ar_event_fire(handler_id: u64, data_ptr: *const u8, len
             guard.push_back(ExternalEvent { handler_id, data });
         }
     }
-}
-
-/// C# チャネルへの送信（逆方向: Arrow → Go/C# チャネル）。
-/// 現時点では stub のみ（実装は C# ブリッジ側に依存）。
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ar_channel_send(
-    _name_ptr: *const u8,
-    _name_len: usize,
-    _data_ptr: *const u8,
-    _data_len: usize,
-) {
-    // TODO: look up the channel write callback registered by the Go bridge and call it
 }
