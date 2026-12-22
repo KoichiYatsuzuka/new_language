@@ -1,0 +1,75 @@
+# shared_write_while_reading.ar — タスクが `mut` の値に書いている間に呼び出し元が読んでも、止まらないこと（open_bugs.md の #9・
+# 2026-12-23）。以前は 2 つの借用がぶつかるとどちらかのスレッドがパニックし、exit 101 で終わるか、タスクの結果が None になった。
+# ⚠ 見えた値は、書いた順のどこかの値（同期はしない・言語の決まり）。範囲だけを確かめる。
+from ..lib.check import check, check_eq
+
+class Body:
+    mut n: int
+    mut xs: list[int]
+    fn energy(self) -> int:
+        return self.n
+    fn bump(mut self) -> None:
+        self.n = self.n + 1
+
+const ROUNDS: int = 60000
+
+# インスタンス: タスクがフィールドに書き、呼び出し元が読むだけのメソッドを呼ぶ
+fn instance_case() -> None:
+    mut shared = Body(0, [1, 2])
+    mut mng = AsyncManager(num_thread=1)
+    mng <- async->int:
+        for i in range(ROUNDS):
+            shared.n = shared.n + 1
+        block_return ROUNDS
+    mut bad = 0
+    for i in range(ROUNDS // 2):
+        let e = shared.energy()
+        if e < 0 or e > ROUNDS:
+            bad += 1
+    mng.wait_for_finish()
+    check_eq(mng.results[0], ROUNDS, "the task finished")
+    check_eq(bad, 0, "values seen while the task wrote")
+    check_eq(shared.n, ROUNDS, "all writes arrived")
+
+# list と dict: タスクが要素を置き換えて足し、呼び出し元が長さと要素を読む
+fn collection_case() -> None:
+    mut xs: list[int] = [0]
+    mut d: dict[str, int] = {"k": 0}
+    mut mng = AsyncManager(num_thread=1)
+    mng <- async->int:
+        for i in range(ROUNDS):
+            xs[0] = i
+            d["k"] = i
+            if i % 100 == 0:
+                xs.append(i)
+        block_return ROUNDS
+    mut bad = 0
+    for i in range(ROUNDS // 2):
+        if len(xs) < 1 or xs[0] < 0 or d["k"] >= ROUNDS or not ("k" in d):
+            bad += 1
+    mng.wait_for_finish()
+    check_eq(mng.results[0], ROUNDS, "the task finished (collections)")
+    check_eq(bad, 0, "values seen while the task wrote (collections)")
+    check_eq([len(xs), xs[0], d["k"]], [1 + ROUNDS // 100, ROUNDS - 1, ROUNDS - 1], "all writes arrived (collections)")
+
+# 2 つのタスクが同じ値に書く。呼び出し元も書く
+fn writers_case() -> None:
+    mut shared = Body(0, [])
+    mut mng = AsyncManager(num_thread=2)
+    mng <- async->int:
+        for i in range(ROUNDS // 4):
+            shared.bump()
+        block_return 1
+    mng <- async->int:
+        for i in range(ROUNDS // 4):
+            shared.xs.append(i)
+        block_return 2
+    for i in range(ROUNDS // 4):
+        shared.xs.append(-1)
+    mng.wait_for_finish()
+    check_eq(sorted([mng.results[0], mng.results[1]]), [1, 2], "both tasks finished")
+    check_eq([shared.n, len(shared.xs)], [ROUNDS // 4, ROUNDS // 2], "each append and each write arrived once")
+
+instance_case()
+collection_case()
+writers_case()

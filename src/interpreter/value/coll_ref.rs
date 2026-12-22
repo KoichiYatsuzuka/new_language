@@ -346,6 +346,15 @@ impl<T: CollKind> SharedColl<T> {
         Ok(CollReadGuard { data: self.data_nn(), word: self.word_ptr(), _life: PhantomData })
     }
 
+    /// [`Self::try_borrow`] と同じ。ただし共有中でも、書くために借りている者を待たない。
+    /// このスレッド自身が書くために借りている間に来うる所が使う（待つと返る者がいない）。
+    pub(crate) fn try_borrow_now(&self) -> Result<CollReadGuard<'_, T>, CollBorrowError> {
+        if !mgmt::try_read_now(self.word_ptr()) {
+            return Err(CollBorrowError);
+        }
+        Ok(CollReadGuard { data: self.data_nn(), word: self.word_ptr(), _life: PhantomData })
+    }
+
     /// 書くために借りる。誰かが借りていれば `Err`（パニックしない）。
     #[inline]
     pub fn try_borrow_mut(&self) -> Result<CollWriteGuard<'_, T>, CollBorrowError> {
@@ -364,7 +373,7 @@ impl<T: CollKind> SharedColl<T> {
     /// 返した参照を使い終わるまで、誰もこの中身を書くために借りないこと。
     #[inline]
     pub unsafe fn try_borrow_unguarded(&self) -> Result<&T, CollBorrowError> {
-        if self.word() & mgmt::WRITE != 0 {
+        if !mgmt::unwritten(self.word_ptr()) {
             return Err(CollBorrowError);
         }
         // SAFETY: 呼ぶ側が上の条件を守る
@@ -522,7 +531,7 @@ impl<T: CollKind> SharedColl<T> {
 impl<T: CollKind + std::fmt::Debug> std::fmt::Debug for SharedColl<T> {
     /// 包む前（`Rc<RefCell<..>>` の `Debug`）と同じ形に出す。
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.try_borrow() {
+        match self.try_borrow_now() {
             Ok(data) => f.debug_struct("RefCell").field("value", &*data).finish(),
             Err(_) => f.write_str("RefCell { value: <borrowed> }"),
         }

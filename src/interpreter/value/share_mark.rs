@@ -45,7 +45,7 @@ impl Value {
                 if r.mark_shared() {
                     // ⚠ 借りられないのは、このスレッドが書くために借りているとき（共有していない値なので）。その借用を返すときに
                     //   中を走査する（`CollWriteGuard` の `scan`: 借りた時点で共有中でなかった）
-                    if let Ok(d) = r.try_borrow() {
+                    if let Ok(d) = r.try_borrow_now() {
                         mark_list_contents(&d);
                     }
                 }
@@ -53,7 +53,7 @@ impl Value {
             Value::Dict(r) => {
                 if r.mark_shared() {
                     // 借りられないときは上と同じ
-                    if let Ok(d) = r.try_borrow() {
+                    if let Ok(d) = r.try_borrow_now() {
                         mark_dict_contents(&d);
                     }
                 }
@@ -61,7 +61,7 @@ impl Value {
             Value::Set(r) => {
                 if r.mark_shared() {
                     // 借りられないときは上と同じ
-                    if let Ok(d) = r.try_borrow() {
+                    if let Ok(d) = r.try_borrow_now() {
                         mark_set_contents(&d);
                     }
                 }
@@ -69,7 +69,7 @@ impl Value {
             Value::Instance(r) => {
                 if r.mark_shared() {
                     // 借りられないときは、その書く借用を返すときに中を走査する（`InstWriteGuard` は共有中なら毎回走査する）
-                    if let Ok(inst) = r.try_borrow() {
+                    if let Ok(inst) = r.try_borrow_now() {
                         mark_inst_contents(&inst);
                     }
                 }

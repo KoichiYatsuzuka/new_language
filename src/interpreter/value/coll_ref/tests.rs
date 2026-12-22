@@ -142,6 +142,61 @@ fn a_list_marked_while_written_is_scanned_when_released() {
     assert_eq!(list.word() & (mgmt::WRITE | mgmt::READ_MASK), 0);
 }
 
+/// 共有中の list の借用がほかのスレッドの借用とぶつかったら、返るのを待つ（open_bugs.md の #9・2026-12-23）。以前は書いている間の読み・
+/// 読んでいる間の書きがパニックした。書きは 1 つずつ行われる（足した数が合う）。
+#[test]
+fn a_shared_list_waits_for_the_other_threads_borrow() {
+    let list = ListRef::new(vec![Value::Int(0)]);
+    Value::List(list.clone()).mark_shared();
+    struct SendPtr(*const ListRef);
+    // SAFETY: 共有中の list の借用は原子的に数える（このテストが確かめること）。`list` は join まで生きている
+    unsafe impl Send for SendPtr {}
+    let handles: Vec<_> = (0..4)
+        .map(|k| {
+            let p = SendPtr(&list);
+            std::thread::spawn(move || {
+                let p = p;
+                // SAFETY: 上と同じ
+                let list = unsafe { &*p.0 };
+                for _ in 0..20_000 {
+                    if k < 2 {
+                        let mut g = list.borrow_mut();
+                        let n = match g.get(0).as_deref() {
+                            Some(Value::Int(n)) => *n,
+                            _ => panic!("an int"),
+                        };
+                        g.set(0, Value::Int(n + 1));
+                    } else {
+                        assert_eq!(list.borrow().len(), 1);
+                        // SAFETY: 長さは変わらない（どのスレッドも要素を置き換えるだけ）
+                        assert_eq!(unsafe { list.try_borrow_unguarded() }.unwrap().len(), 1);
+                    }
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert!(matches!(list.borrow().get(0).as_deref(), Some(Value::Int(40_000))), "{list:?}");
+    assert_eq!(list.word() & (mgmt::WRITE | mgmt::READ_MASK), 0);
+}
+
+/// このスレッド自身が借りているときは、共有中でもいつまでも待たない（上限を過ぎたら `Err`）。`try_borrow_now` は待たない。
+#[test]
+fn a_shared_list_does_not_wait_forever_for_its_own_borrow() {
+    let list = ListRef::new(vec![Value::Int(1)]);
+    Value::List(list.clone()).mark_shared();
+    let g = list.borrow_mut();
+    let start = std::time::Instant::now();
+    assert!(list.try_borrow_now().is_err());
+    assert!(start.elapsed() < std::time::Duration::from_millis(500), "no wait");
+    assert!(list.try_borrow().is_err());
+    drop(g);
+    let _r = list.borrow();
+    assert!(list.try_borrow_mut().is_err());
+}
+
 /// フラグを立てた list は 2 つのスレッドから同時に複製・解放・読む借用をしても数と借用のフラグが合う。
 #[test]
 fn a_shared_list_counts_atomically_across_threads() {

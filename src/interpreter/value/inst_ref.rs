@@ -118,6 +118,7 @@ pub(crate) mod mgmt {
     }
 
     /// 読むために借りる（書くために借りている者がいれば偽）。読みの数があふれたら止める。
+    /// 共有中の値は、ほかのスレッドが書いている間は待つ（[`wait_while`]）。
     #[inline(always)]
     pub fn try_read(p: *mut u64) -> bool {
         let w = load(p);
@@ -134,13 +135,64 @@ pub(crate) mod mgmt {
         true
     }
 
+    /// 共有中の値の借用がぶつかったとき、借りている者が返すのを待つ上限。
+    ///
+    /// 借用はどれも 1 つの操作の間だけなので（利用者のコードを呼ぶ間は持たない）、ほかのスレッドの借用はすぐ返る。上限まで待つのは、このスレッド
+    /// 自身が借りているとき（インタープリターの不具合）だけで、そのときは今までどおり借りられなかったことにする。短くしすぎないこと: 借りたまま
+    /// OS に止められたスレッドが動き出すまで（込んだ機械で数百ミリ秒）は待つ。
+    const CONFLICT_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+
+    /// 共有中の値の `busy` の bit が全部倒れるまで待つ。倒れたら真、[`CONFLICT_WAIT`] を過ぎたら偽。
+    ///
+    /// ⚠ 以前は待たずに借りられなかったことにしたので、タスクが書いている間に本体が読むとパニックした（open_bugs.md の #9・2026-12-23）。
+    #[cold]
+    #[inline(never)]
+    fn wait_while(p: *mut u64, busy: u64) -> bool {
+        for _ in 0..64 {
+            std::hint::spin_loop();
+            if load(p) & busy == 0 {
+                return true;
+            }
+        }
+        let start = std::time::Instant::now();
+        while load(p) & busy != 0 {
+            let waited = start.elapsed();
+            if waited >= CONFLICT_WAIT {
+                return false;
+            }
+            if waited < std::time::Duration::from_millis(1) {
+                std::thread::yield_now();
+            } else {
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+        }
+        true
+    }
+
+    /// 書くために借りている者がいないか。共有中の値なら、ほかのスレッドの書く借用が返るのを待つ（借用のフラグを立てずに読む前に見る）。
+    #[inline(always)]
+    pub fn unwritten(p: *mut u64) -> bool {
+        let w = load(p);
+        w & WRITE == 0 || (w & SHARED != 0 && wait_while(p, WRITE))
+    }
+
+    /// [`try_read`] と同じ。ただし共有中の値でも待たない（このスレッドが書くために借りている間に来うる所が使う）。
+    pub fn try_read_now(p: *mut u64) -> bool {
+        load(p) & WRITE == 0 && try_read(p)
+    }
+
+    /// 共有中の値を読むために借りる。ほかのスレッドが書いている間は待つ。
     #[cold]
     #[inline(never)]
     fn try_read_shared(p: *mut u64) -> bool {
         let mut w = load(p);
         loop {
             if w & WRITE != 0 {
-                return false;
+                if !wait_while(p, WRITE) {
+                    return false;
+                }
+                w = load(p);
+                continue;
             }
             if w & READ_MASK == READ_MASK {
                 super::borrow_failed("too many simultaneous reads");
@@ -152,12 +204,12 @@ pub(crate) mod mgmt {
         }
     }
 
-    /// 書くために借りる（誰かが借りていれば偽）。
+    /// 書くために借りる（誰かが借りていれば偽）。共有中の値は、ほかのスレッドが借りている間は待つ（[`wait_while`]）。
     #[inline(always)]
     pub fn try_write(p: *mut u64) -> bool {
         let w = load(p);
         if w & (WRITE | READ_MASK) != 0 {
-            return false;
+            return w & SHARED != 0 && try_write_shared(p);
         }
         if w & SHARED != 0 {
             return atom(p).compare_exchange(w, w | WRITE, Ordering::Acquire, Ordering::Relaxed).is_ok()
@@ -167,13 +219,18 @@ pub(crate) mod mgmt {
         true
     }
 
+    /// 共有中の値を書くために借りる。ほかのスレッドが読み書きしている間は待つ。
     #[cold]
     #[inline(never)]
     fn try_write_shared(p: *mut u64) -> bool {
         let mut w = load(p);
         loop {
             if w & (WRITE | READ_MASK) != 0 {
-                return false;
+                if !wait_while(p, WRITE | READ_MASK) {
+                    return false;
+                }
+                w = load(p);
+                continue;
             }
             match atom(p).compare_exchange_weak(w, w | WRITE, Ordering::Acquire, Ordering::Relaxed) {
                 Ok(_) => return true,
@@ -505,6 +562,15 @@ impl InstRef {
         Ok(InstReadGuard { data: self.prefix_nn(), block: self.block, _life: PhantomData })
     }
 
+    /// [`Self::try_borrow`] と同じ。ただし共有中でも、書くために借りている者を待たない。
+    /// このスレッド自身が書くために借りている間に来うる所が使う（待つと返る者がいない）。
+    pub(crate) fn try_borrow_now(&self) -> Result<InstReadGuard<'_>, InstBorrowError> {
+        if !mgmt::try_read_now(self.block.as_ptr()) {
+            return Err(InstBorrowError);
+        }
+        Ok(InstReadGuard { data: self.prefix_nn(), block: self.block, _life: PhantomData })
+    }
+
     /// 書くために借りる。誰かが借りていれば `Err`（パニックしない）。
     ///
     /// 例: `let Ok(mut inst) = r.try_borrow_mut() else { return false };`
@@ -524,7 +590,7 @@ impl InstRef {
     #[cfg_attr(not(feature = "native"), allow(dead_code))]
     #[inline]
     pub unsafe fn try_borrow_unguarded(&self) -> Result<&InstanceData, InstBorrowError> {
-        if self.word() & mgmt::WRITE != 0 {
+        if !mgmt::unwritten(self.block.as_ptr()) {
             return Err(InstBorrowError);
         }
         // SAFETY: 呼ぶ側が上の条件を守る
@@ -671,7 +737,7 @@ impl Drop for InstRef {
 impl std::fmt::Debug for InstRef {
     /// 包む前（`Rc<RefCell<InstanceData>>` の `Debug`）と同じ形に出す。
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.try_borrow() {
+        match self.try_borrow_now() {
             Ok(inst) => f.debug_struct("RefCell").field("value", &*inst).finish(),
             Err(_) => f.write_str("RefCell { value: <borrowed> }"),
         }
