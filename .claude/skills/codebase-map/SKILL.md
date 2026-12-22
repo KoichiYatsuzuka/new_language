@@ -771,6 +771,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   speed_vs_python.ps1 (188)
   stale_doc_refs.ps1 (171)
   str_append_bench.ps1 (31)
+  structure_check.ps1 (23)
   syntax_cov.ps1 (220)
   test_build_gate.ps1 (72)
   tw_stats.ps1 (108)
