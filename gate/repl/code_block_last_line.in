@@ -1,0 +1,10 @@
+# code_block_last_line.in — 対話 REPL: `code:` の中のブロックで終わるメタ関数の定義だけを送る（open_bugs.md #34）。
+##REPL_EXEC##
+exprconst !fn mk() -> None:
+    quote code:
+        if True:
+            print(5)
+            print(6)
+##REPL_EXEC##
+mk()
+##REPL_EXEC##

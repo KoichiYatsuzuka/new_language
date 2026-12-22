@@ -185,6 +185,15 @@ impl Parser {
                     self.advance();
                 }
                 Token::Dedent => {
+                    // 末尾に改行の無いファイル（と対話 REPL のブロック）では、最後の行の後に `NEWLINE` が来ずに `Dedent` が来る。段を減らす前に
+                    // 積む（以前は減らした後の段で積み、`if` の中の最後の行がその外へ出ていた・open_bugs.md #34）
+                    if !current.is_empty() {
+                        lines.push(CodeLine {
+                            pieces: std::mem::take(&mut current),
+                            indent,
+                            span: line_span.take().unwrap_or_else(crate::token::Span::unknown),
+                        });
+                    }
                     if indent == 0 {
                         // 最初の `Indent` に対応する `Dedent` ＝ ブロックの終わり。
                         self.advance();
@@ -211,13 +220,6 @@ impl Parser {
                     self.advance();
                 }
             }
-        }
-        if !current.is_empty() {
-            lines.push(CodeLine {
-                pieces: current,
-                indent,
-                span: line_span.unwrap_or_else(crate::token::Span::unknown),
-            });
         }
         Ok(lines)
     }

@@ -1,0 +1,17 @@
+# metafn_no_final_newline.ar — 末尾に改行の無いファイルの最後の行が `code:` の中にあっても、その行の字下げは残る（open_bugs.md の #34）
+#
+# REPL（ブロックの末尾に改行が付かない）: gate/repl/code_block_last_line.in
+#
+# ⚠ 以前は最後の行が `code:` の先頭の段で積まれ、`MetaError: the placed Code does not parse: expected INDENT` になった。
+
+from ...lib.check import check, check_eq
+from metafn_no_final_newline_mods.last_line import seen, mk
+
+let f = open("metafn_no_final_newline_mods/last_line.ar", FileOpenMode.read)
+let text = f.read()
+close(f)
+check(not text.endswith("\n"), "the module has no newline at the end")
+mk(True)
+check_eq(seen, [1, 2], "the last line stays in the loop")
+mk(False)
+check_eq(seen, [1, 2], "and in the if")

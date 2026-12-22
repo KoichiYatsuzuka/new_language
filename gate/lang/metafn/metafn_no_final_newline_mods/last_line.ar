@@ -1,0 +1,7 @@
+# last_line.ar — このファイルは末尾に改行が無い（metafn_no_final_newline.ar・エディタが改行を足さないよう注意）
+mut seen: list[int] = []
+exprconst !fn mk(let flag: bool) -> None:
+    quote code:
+        if <! flag !>:
+            for i in [1, 2]:
+                seen.append(i)
