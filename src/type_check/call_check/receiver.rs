@@ -148,7 +148,7 @@ impl TypeChecker {
                     //   引いていたので、`z.Dog()` がメインの同名クラスの `__init__` で検査されていた（実測）。
                     Some(InferredType::Namespace(..) | InferredType::PyNamespace(..)) => {
                         // ⚠ 外部言語のモジュール（cpp / cs …）は素の名前で登録したまま。
-                        Some(self.registry.module_member(name, attr).unwrap_or_else(|| attr.clone()))
+                        Some(self.registry.scopes.module_member(name, attr).unwrap_or_else(|| attr.clone()))
                     }
                     // ⚠ 型の分からないレシーバ（エディタで読めていない `import` の別名など）の `x.f(..)` を、
                     //   素の名前 `f` でレジストリから引かない（10-8）。引くとメインの同名クラス・関数を

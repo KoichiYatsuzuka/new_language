@@ -12,14 +12,20 @@
 // ここに検査ロジック（エラーを出す判断）を置いてはならない。索引を引くだけ。
 
 pub(super) mod builder;
+mod builtin_entries;
+mod collect_import;
+mod declarations;
+mod scopes;
+mod signature;
+mod value_types;
 
 use std::borrow::Cow;
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{Accessibility, FieldKind};
 
 use super::types::{FnSig, InferredType, ProtocolInfo};
+use scopes::ModuleScopes;
 
 /// クラス・trait・protocol・関数の宣言情報。収集パス後は不変。
 pub(super) struct TypeRegistry {
@@ -113,41 +119,14 @@ pub(super) struct TypeRegistry {
     /// 以前は型変数名がレジストリに無く、`Expr::TemplateInstantiate` の呼び出しは
     /// `func_name` が `None` になって検査経路に入らないまま素通りしていた。
     template_params: HashMap<String, Vec<String>>,
-    /// **名前の解決の文脈**（フェーズ10 10-8）。0 がメインのプログラム、1 から先がモジュールごと。
-    ///
-    /// ⚠⚠ モジュール（Arrow のソース・`import[py]` で変換した Python のソース）で宣言したクラス・関数などは
-    ///   `tags.Tag` の名前で登録する（どの `lang` が対象かは `builder::names_types_by_module`）
-    ///   （収集パスが本体を書き換えたコピーを読む・`builder::qualify_module_body`）。以前は素の名前で
-    ///   登録していたので、メインと同名のクラスがあると混ざった（`t.Tag(1).who()` がメインの `Tag` の
-    ///   `who` の型を返していた・実測）。
-    ///   素の名前・別名から修飾名へは、今の文脈の表で引き直す（[`Self::resolve`]）:
-    ///   - モジュールの中の素の `Tag` → `tags.Tag`（自分の宣言）
-    ///   - `from tags import Tag` した `Tag` → `tags.Tag`
-    ///   - `import tags as t` した `t.Tag` → `tags.Tag`
-    name_scopes: Vec<NameScope>,
-    /// モジュールの修飾名（tags / `a.b`）→ `name_scopes` の添字。
-    module_scope_index: HashMap<String, usize>,
-    /// 今の文脈。型検査がモジュールの本体を検査する間だけ切り替える（`enter_module_scope`）。
-    current_scope: Cell<usize>,
+    /// 名前の解決の文脈（メインとモジュールごと・フェーズ10 10-8）。
+    pub(super) scopes: ModuleScopes,
     /// メインのプログラムの最上位で宣言した `fn` / `gen` の名前（素の名前で `fn_sigs` に載る・open_bugs.md #10）。
     ///
     /// ⚠ モジュールの本体からは見えない（実行時もモジュールの大域は組み込みとそのモジュールの名前だけ）。
     ///   以前は `fn_sigs` を名前だけで引いたので、メインで `fn len(xs: list[int])` を宣言すると、import した
     ///   モジュールの `len(names)` までそのシグネチャで検査され、偽のエラーが出ていた（実測）。
     main_fn_names: HashSet<String>,
-}
-
-/// 1 つの文脈（メイン・モジュール）の名前の表（フェーズ10 10-8）。
-#[derive(Default, Clone)]
-pub(super) struct NameScope {
-    /// 素の名前 → 修飾名（自分の宣言・`from m import x` した名前）。
-    pub(super) names: HashMap<String, String>,
-    /// モジュールの別名 → モジュールの修飾名（`import tags as t` の t → tags）。
-    pub(super) modules: HashMap<String, String>,
-    /// 外部言語のモジュールの別名 → そのスタブが宣言するクラスの素の名前（`import[cs-proc] cs_probe as cp` の
-    /// cp → {Probe, Person}・ffi_value_exchange_plan.md 7-6）。外部言語のクラスは素の名前で登録したまま（10-8）なので、
-    /// 型の位置の `cp.Person` は `Person` へ引き直す。⚠ 以前は `x is cp.Person` / `let p: cp.Person` が「知らない型」だった
-    pub(super) foreign: HashMap<String, HashSet<String>>,
 }
 
 impl TypeRegistry {
@@ -184,7 +163,7 @@ impl TypeRegistry {
     }
 
     fn resolve_word<'a>(&'a self, name: &'a str) -> Cow<'a, str> {
-        let Some(scope) = self.name_scopes.get(self.current_scope.get()) else {
+        let Some(scope) = self.scopes.current() else {
             return Cow::Borrowed(name);
         };
         if let Some(q) = scope.names.get(name) {
@@ -213,9 +192,7 @@ impl TypeRegistry {
         let mut cur = q;
         for _ in 0..16 {
             let Some((m, x)) = cur.rsplit_once('.') else { break };
-            let Some(scope) = self.module_scope_index.get(m).and_then(|&i| self.name_scopes.get(i)) else {
-                break;
-            };
+            let Some(scope) = self.scopes.of_module(m) else { break };
             // ⚠ `m` が `import other` で束縛した名前空間を通る綴り（`m.other.X`）は下で扱う。
             match scope.names.get(x).map(String::as_str) {
                 Some(n) if n != cur.as_ref() => cur = Cow::Owned(n.to_string()),
@@ -224,8 +201,8 @@ impl TypeRegistry {
         }
         // `m.alias.X`（`m` が `import other as alias` した名前空間を通る綴り）: 頭の 2 つを引き直す。
         if !self.knows_type(&cur) {
-            if let Some((m, rest)) = Self::split_module_prefix(&cur, &self.module_scope_index) {
-                if let Some(scope) = self.module_scope_index.get(m).and_then(|&i| self.name_scopes.get(i)) {
+            if let Some((m, rest)) = self.scopes.split_module_prefix(&cur) {
+                if let Some(scope) = self.scopes.of_module(m) {
                     if let Some((head, tail)) = rest.split_once('.') {
                         if let Some(target) = scope.modules.get(head) {
                             let next = format!("{target}.{tail}");
@@ -246,17 +223,6 @@ impl TypeRegistry {
             || self.trait_method_sigs.contains_key(name)
             || self.known_protocols.contains_key(name)
             || self.fn_sigs.contains_key(name)
-    }
-
-    /// `a.b.c.X` を、いちばん長いモジュールの接頭辞（`a.b`）と残り（`c.X`）に分ける。
-    fn split_module_prefix<'n>(
-        name: &'n str,
-        modules: &HashMap<String, usize>,
-    ) -> Option<(&'n str, &'n str)> {
-        name.match_indices('.')
-            .map(|(i, _)| (&name[..i], &name[i + 1..]))
-            .filter(|(p, _)| modules.contains_key(*p))
-            .last()
     }
 
     /// 型の綴り（`Box[Tag, list[Other]]`）の中の名前をすべて引き直す。
@@ -280,83 +246,6 @@ impl TypeRegistry {
         out
     }
 
-    /// `alias.member`（`import tags as t` の `t.Tag`）が **型を修飾するモジュールのメンバー**なら、その修飾名
-    /// （`tags.Tag`）。今の文脈で `alias` がモジュールの別名でなければ `None`（外部言語のモジュールは
-    /// 素の名前で登録したまま・10-8。`import[py]` は修飾する・`builder::names_types_by_module`）。
-    pub(super) fn module_member(&self, alias: &str, member: &str) -> Option<String> {
-        let scope = self.name_scopes.get(self.current_scope.get())?;
-        scope.modules.get(alias).map(|m| format!("{m}.{member}"))
-    }
-
-    /// 今の文脈で `alias` が束縛している Arrow のモジュールの名前（`import a.b` の `a` → `a`）。
-    pub(super) fn module_of_alias(&self, alias: &str) -> Option<&str> {
-        let scope = self.name_scopes.get(self.current_scope.get())?;
-        scope.modules.get(alias).map(String::as_str)
-    }
-
-    /// `path`（`a.b`）が型レジストリの知っている Arrow のモジュールか。
-    pub(super) fn is_module(&self, path: &str) -> bool {
-        self.module_scope_index.contains_key(path)
-    }
-
-    /// 書いた型名 `name`（`util.Tag`）が、**今の文脈から届かない**モジュールの型を指しているか
-    /// （import していないモジュールの型・2026-10-02）。
-    ///
-    /// 届かないなら `Some((モジュールの名前, 今の文脈でのそのモジュールの別名))`。別名は、
-    /// そのモジュールを別の名前で import していればその名前（`import tags as t` の `t`）。
-    ///
-    /// ⚠⚠ レジストリは型をプログラム全体の表に**修飾名**（`util.Tag`）で持つので、
-    ///   [`Self::resolve`] で引き直せない綴りもそのまま表を引けてしまう。以前はそのせいで、
-    ///   メインが import していない（import したモジュールがさらに import した）`util` の型を
-    ///   `let t: util.Tag` と書けた。
-    /// ⚠ 頭がモジュールの別名（`t.Tag`）・`from` で取り込んだ名前・自分の宣言は届く。
-    /// ⚠ モジュールの名前の接頭辞を持たない綴り（Python の入れ子クラス `Outer.Inner` など）は
-    ///   対象外（`None`）。ここが答えるのは「どのモジュールの型か」が綴りから判るものだけ。
-    pub(super) fn unreachable_module_type(&self, name: &str) -> Option<(String, Option<String>)> {
-        if !name.contains('.') {
-            return None;
-        }
-        let scope = self.name_scopes.get(self.current_scope.get())?;
-        if scope.names.contains_key(name) {
-            return None;
-        }
-        if let Some((head, _)) = name.split_once('.') {
-            if scope.modules.contains_key(head) {
-                return None;
-            }
-        }
-        // いちばん長いモジュールの接頭辞（`a.b.Tag` は `a.b`）。
-        let module = name
-            .match_indices('.')
-            .map(|(i, _)| &name[..i])
-            .filter(|p| self.module_scope_index.contains_key(*p))
-            .last()?
-            .to_string();
-        let alias = scope
-            .modules
-            .iter()
-            .filter(|(_, m)| **m == module)
-            .map(|(a, _)| a.clone())
-            .min();
-        Some((module, alias))
-    }
-
-    /// モジュール `module` の本体を検査する間、名前をその文脈で引く。戻り値は元の文脈（`leave_module_scope` へ）。
-    /// ⚠ 知らないモジュール（外部言語・読み込めていない）は文脈を変えない。
-    pub(super) fn enter_module_scope(&self, module: &str) -> usize {
-        let prev = self.current_scope.get();
-        if let Some(&i) = self.module_scope_index.get(module) {
-            self.current_scope.set(i);
-        }
-        prev
-    }
-
-    /// [`Self::enter_module_scope`] と対で呼ぶ。
-    pub(super) fn leave_module_scope(&self, prev: usize) {
-        self.current_scope.set(prev);
-    }
-
-
     // ── 関数 ──────────────────────────────────────────────────────────────────
 
     /// 関数名のオーバーロード候補（最上位の関数とモジュールの関数・テンプレート）。
@@ -366,7 +255,7 @@ impl TypeRegistry {
     pub(super) fn fn_sigs(&self, name: &str) -> Option<&Vec<FnSig>> {
         let resolved = self.resolve(name);
         // モジュールの本体で、引き直せなかった素の名前がメインの関数を指すなら見せない（`main_fn_names` の doc）。
-        if self.current_scope.get() != 0 && resolved.as_ref() == name && self.main_fn_names.contains(name) {
+        if !self.scopes.in_main() && resolved.as_ref() == name && self.main_fn_names.contains(name) {
             return None;
         }
         self.fn_sigs.get(&*resolved)
@@ -375,7 +264,7 @@ impl TypeRegistry {
     /// 仮引数と結果の型からシグネチャを作る（ビルダーと同じ規則・入れ子の関数用・1-7）。
     /// 検査器が本体を読む関数なので Arrow のソース（可変長は `... =` でしか受けない）。
     pub(super) fn sig_of(&self, params: &[crate::ast::Param], ret: Option<InferredType>) -> FnSig {
-        builder::TypeRegistryBuilder::sig_from(params, ret, &|t| self.resolve_protocol_ann(t), true)
+        signature::sig_from(params, ret, &|t| self.resolve_protocol_ann(t), true)
     }
 
     /// 注釈の型を protocol の型へ読み替える（ビルダーの `resolve_protocol_type` と同じ）。

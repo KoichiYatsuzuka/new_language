@@ -79,6 +79,54 @@ impl TypeChecker {
         self.with_anchor(anchor, |c| c.check_attr_assign_value(target, value, compound_op, target_ty, value_ty));
     }
 
+    /// モジュールのグローバル変数への代入 `m.x = v` の値を、その変数の型で検査する（ふつうの変数の付け替えと同じ
+    /// `VarTypeMismatch`）。`recv` は `m` の型（名前空間）。
+    ///
+    /// - Arrow などのモジュール（`Namespace`）: `mut` の変数だけ（ほかの属性は別の検査が止める）。
+    /// - `import[py]` のモジュール（`PyNamespace`・pandas_import_plan.md の 2-9）: Python ではどの大域も外から書き換えられる。
+    ///   型スタブに型のある大域変数（`count: int`）はその型で検査する。⚠ 関数・クラスの付け替え（モンキーパッチ）と型の
+    ///   分からない名前は検査しない（型スタブに値の型が無い）。
+    #[allow(clippy::too_many_arguments)]
+    fn check_module_global_assign(
+        &mut self,
+        recv: &InferredType,
+        object: &Expr,
+        attr: &str,
+        span: &Span,
+        value: &Expr,
+        target_ty: InferredType,
+        value_ty: InferredType,
+    ) {
+        if matches!(target_ty, InferredType::Unresolved | InferredType::Any) {
+            return;
+        }
+        let (name, err_span) = match recv {
+            InferredType::Namespace(_, _, vars) => {
+                if !matches!(vars.attrs.get(attr), Some(crate::type_check::types::VarAttr::Mut)) {
+                    return;
+                }
+                (format!("{}.{attr}", vars.name), None)
+            }
+            _ => {
+                if matches!(target_ty, InferredType::Function { .. } | InferredType::TypeValOf(_)) {
+                    return;
+                }
+                let module = if let Expr::Ident { name, .. } = object { name.as_str() } else { "module" };
+                (format!("{module}.{attr}"), Some(span.clone()))
+            }
+        };
+        let ctx = format!("variable `{name}`");
+        // `new_type` の値は値の部分を入れる（D-17・2-9）。Python のモジュールの変数へは入れない
+        let fits = self.check_expected(&value_ty, &target_ty, false, &ctx)
+            || (matches!(recv, InferredType::Namespace(..)) && self.accept_as_base(value, &value_ty, &target_ty));
+        if !fits {
+            self.report_error(StaticTypeError {
+                kind: TypeErrorKind::VarTypeMismatch { name, expected: target_ty, got: value_ty },
+                span: err_span,
+            });
+        }
+    }
+
     /// [`Self::check_attr_assign`] の後半: 代入する値の型（`value_ty`）を代入先（`target_ty`）と照合する。
     fn check_attr_assign_value(
         &mut self,
@@ -145,55 +193,11 @@ impl TypeChecker {
         };
         // 属性のエラーは**属性名**を指す（`.` ではない・diagnostic_position_plan.md の 3-5）。合成した属性参照（位置 0）は `.`。
         let span = if attr_span.line != 0 { attr_span } else { span };
-        // ⚠ import したモジュールの `mut` のグローバル変数への代入（`g.MK = v`）は、その変数の型で検査する
-        //   （ふつうの変数の付け替えと同じ `VarTypeMismatch`）。
-        if let InferredType::Namespace(_, _, vars) = self.infer_quietly(object) {
-            if compound_op.is_none()
-                && matches!(vars.attrs.get(attr.as_str()), Some(crate::type_check::types::VarAttr::Mut))
-                && !matches!(target_ty, InferredType::Unresolved | InferredType::Any)
-            {
-                let ctx = format!("variable `{}.{attr}`", vars.name);
-                // `new_type` の値は値の部分を入れる（D-17・2-9）
-                if !self.check_expected(&value_ty, &target_ty, false, &ctx)
-                    && !self.accept_as_base(value, &value_ty, &target_ty)
-                {
-                    self.report_error(StaticTypeError {
-                        kind: TypeErrorKind::VarTypeMismatch {
-                            name: format!("{}.{attr}", vars.name),
-                            expected: target_ty,
-                            got: value_ty,
-                        },
-                        span: None,
-                    });
-                }
-            }
-            return;
-        }
-        // `import[py]` のモジュールの大域への代入（`gm.count = 5`・pandas_import_plan.md の 2-9）: Python ではどの大域も
-        // 外から書き換えられる。型スタブに型のある大域変数（`count: int`）はその型で検査する（上の `mut` と同じ）。
-        // ⚠ 関数・クラスの付け替え（モンキーパッチ）と型の分からない名前は検査しない（型スタブに値の型が無い）
-        if let InferredType::PyNamespace(..) = self.infer_quietly(object) {
-            if compound_op.is_none()
-                && !matches!(
-                    target_ty,
-                    InferredType::Unresolved | InferredType::Any | InferredType::Function { .. } | InferredType::TypeValOf(_)
-                )
-            {
-                let module = match object.as_ref() {
-                    Expr::Ident { name, .. } => name.clone(),
-                    _ => "module".to_string(),
-                };
-                let ctx = format!("variable `{module}.{attr}`");
-                if !self.check_expected(&value_ty, &target_ty, false, &ctx) {
-                    self.report_error(StaticTypeError {
-                        kind: TypeErrorKind::VarTypeMismatch {
-                            name: format!("{module}.{attr}"),
-                            expected: target_ty,
-                            got: value_ty,
-                        },
-                        span: Some(span.clone()),
-                    });
-                }
+        let recv = self.infer_quietly(object);
+        if matches!(recv, InferredType::Namespace(..) | InferredType::PyNamespace(..)) {
+            // 複合代入（`m.x += v`）はここでは検査しない
+            if compound_op.is_none() {
+                self.check_module_global_assign(&recv, object, attr, span, value, target_ty, value_ty);
             }
             return;
         }

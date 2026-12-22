@@ -481,6 +481,84 @@ impl TypeChecker {
         self.type_matches_exact(arg_ty, expected)
     }
 
+    /// コンテナ・テンプレートの具体化・`Ptr` の組の照合（[`Self::type_matches_exact`] の一部）。ほかの組なら `None`。
+    fn container_matches(&self, arg_ty: &InferredType, expected: &InferredType) -> Option<bool> {
+        // list_like accepts both list and fixed_list
+        let is_list_like = |t: &InferredType| matches!(
+            t, InferredType::List | InferredType::ListOf(_)
+              | InferredType::FixedList | InferredType::FixedListOf(_)
+        );
+        match (arg_ty, expected) {
+            // ⚠ テンプレート実体 → 素のテンプレート名は**型引数を忘れる方向**なので
+            //    アップキャストとして許す（タスク 2.1）。`list[int]` → `list` と同じ扱い。
+            //    例: `mut bare: Box = Box[str]("x")`
+            //    ⚠⚠ **逆は許さない**（`Box` → `Box[int]` は情報が増えるダウンキャスト）。
+            //    素の容器の双方向特例（下の `(List, ListOf(_))` 等）は D-3 / タスク 4.1 で
+            //    撤去する予定なので、ここを**双方向にしないこと**。
+            (
+                InferredType::GenericInstance { name: a, .. },
+                InferredType::NamedInstance(e),
+            ) if a == e => Some(true),
+            // ── 素の容器と型引数つき容器は**一方向だけ**（D-3・タスク 4.1）──────
+            //
+            // ⚠⚠ **以前は双方向だった**（`(List, ListOf(_)) => true` も在った）。素の `list` が
+            //    `list[任意]` と適合するため、要素型を捨てることが「**何でも通す**」になっていた
+            //    （根本原因②の実装本体）。タスク 2.7 で推論側を直し、ここで規則を片方向にした。
+            // ⚠ 許すのは「**型引数を忘れる**」方向だけ（`list[int]` → `list`）。
+            //    逆（`list` → `list[int]`）は情報が増えるダウンキャストなので許さない。
+            (InferredType::ListOf(_), InferredType::List) => Some(true),
+            (InferredType::ListOf(a), InferredType::ListOf(e)) => Some(self.type_matches_exact(a, e)),
+            // fixed_list compatibility
+            (InferredType::FixedListOf(_), InferredType::FixedList) => Some(true),
+            (InferredType::FixedListOf(a), InferredType::FixedListOf(e)) => Some(self.type_matches_exact(a, e)),
+            // list_like accepts list or fixed_list (with or without inner type)
+            (a, InferredType::ListLike) if is_list_like(a) => Some(true),
+            (a, InferredType::ListLikeOf(e)) if is_list_like(a) => {
+                let a_inner = match a {
+                    InferredType::ListOf(i) | InferredType::FixedListOf(i) => Some(i.as_ref()),
+                    _ => None,
+                };
+                // ⚠ 要素型を持たない側（素の `list` / `fixed_list`）から `list_like[T]` へは
+                //    **情報が増えるダウンキャスト**なので許さない（D-3・タスク 4.1）。
+                //    以前は `is_none_or` で通していた（上の 4 つの双方向特例と同じ形）。
+                match a_inner {
+                    Some(ai) => Some(self.type_matches_exact(ai, e)),
+                    None => Some(false),
+                }
+            }
+            // ⚠ `tuple[...]` → 素の `tuple` の一方向だけ（タスク 8.3）。上の
+            //    `list` / `fixed_list` / `set` / `dict` と同じ規則（D-3）。
+            (InferredType::Tuple(_), InferredType::TupleAny) => Some(true),
+            (InferredType::SetOf(_), InferredType::Set) => Some(true),
+            (InferredType::SetOf(a), InferredType::SetOf(e)) => Some(self.type_matches_exact(a, e)),
+            // frozenset も同じ規則（タスク 3-1）。set と frozenset は互いに代入できない（別の型）。
+            (InferredType::FrozenSetOf(_), InferredType::FrozenSet) => Some(true),
+            (InferredType::FrozenSetOf(a), InferredType::FrozenSetOf(e)) => Some(self.type_matches_exact(a, e)),
+            (InferredType::DictOf(_, _), InferredType::Dict) => Some(true),
+            (InferredType::DictOf(ak, av), InferredType::DictOf(ek, ev)) => {
+                Some(self.type_matches_exact(ak, ek) && self.type_matches_exact(av, ev))
+            }
+            // 中身が CPython のオブジェクトのコレクション（D-12・2-7）。Arrow の list などと同じく要素で比べ、型引数を書かない側
+            // （`x is py_list` で絞った値）へは何でも入る。⚠ Arrow の list / dict / set とは互いに入らない（`=>` で写す）
+            (InferredType::PyList(_), InferredType::PyList(e)) | (InferredType::PySet(_), InferredType::PySet(e))
+                if **e == InferredType::Unresolved =>
+            {
+                Some(true)
+            }
+            (InferredType::PyDict(..), InferredType::PyDict(ek, _)) if **ek == InferredType::Unresolved => Some(true),
+            (InferredType::PyList(a), InferredType::PyList(e)) | (InferredType::PySet(a), InferredType::PySet(e)) => {
+                Some(self.type_matches_exact(a, e))
+            }
+            (InferredType::PyDict(ak, av), InferredType::PyDict(ek, ev)) => {
+                Some(self.type_matches_exact(ak, ek) && self.type_matches_exact(av, ev))
+            }
+            // `Ptr[T]`（3-3）: 同じ要素型どうしと、どの `Ptr` から `Ptr[void]` へ（`void*` の引数）。
+            // ⚠ 逆（`Ptr[void]` → `Ptr[T]`）は許さない。`mustbe Ptr[T]` で検査して変換する（D-3）
+            (InferredType::Ptr(a), InferredType::Ptr(e)) => Some(e.accepts(a)),
+            _ => None,
+        }
+    }
+
     /// `int` → `float` の拡大を**許さない**互換判定。
     ///
     /// 要素型の再帰と `mut` パラメータはこちらを使う（理由は [`Self::type_matches`] の doc）。
@@ -555,11 +633,6 @@ impl TypeChecker {
             }
             _ => {}
         }
-        // list_like accepts both list and fixed_list
-        let is_list_like = |t: &InferredType| matches!(
-            t, InferredType::List | InferredType::ListOf(_)
-              | InferredType::FixedList | InferredType::FixedListOf(_)
-        );
         // ── 関数型の比較（D-13・タスク 2.2）─────────────────────────────────
         //
         // ⚠⚠ **引数名は比較に使わない。** `FnTypeParam` は `PartialEq` を derive しており
@@ -593,74 +666,8 @@ impl TypeChecker {
                 };
             }
         }
-        match (arg_ty, expected) {
-            // ⚠ テンプレート実体 → 素のテンプレート名は**型引数を忘れる方向**なので
-            //    アップキャストとして許す（タスク 2.1）。`list[int]` → `list` と同じ扱い。
-            //    例: `mut bare: Box = Box[str]("x")`
-            //    ⚠⚠ **逆は許さない**（`Box` → `Box[int]` は情報が増えるダウンキャスト）。
-            //    素の容器の双方向特例（下の `(List, ListOf(_))` 等）は D-3 / タスク 4.1 で
-            //    撤去する予定なので、ここを**双方向にしないこと**。
-            (
-                InferredType::GenericInstance { name: a, .. },
-                InferredType::NamedInstance(e),
-            ) if a == e => return true,
-            // ── 素の容器と型引数つき容器は**一方向だけ**（D-3・タスク 4.1）──────
-            //
-            // ⚠⚠ **以前は双方向だった**（`(List, ListOf(_)) => true` も在った）。素の `list` が
-            //    `list[任意]` と適合するため、要素型を捨てることが「**何でも通す**」になっていた
-            //    （根本原因②の実装本体）。タスク 2.7 で推論側を直し、ここで規則を片方向にした。
-            // ⚠ 許すのは「**型引数を忘れる**」方向だけ（`list[int]` → `list`）。
-            //    逆（`list` → `list[int]`）は情報が増えるダウンキャストなので許さない。
-            (InferredType::ListOf(_), InferredType::List) => return true,
-            (InferredType::ListOf(a), InferredType::ListOf(e)) => return self.type_matches_exact(a, e),
-            // fixed_list compatibility
-            (InferredType::FixedListOf(_), InferredType::FixedList) => return true,
-            (InferredType::FixedListOf(a), InferredType::FixedListOf(e)) => return self.type_matches_exact(a, e),
-            // list_like accepts list or fixed_list (with or without inner type)
-            (a, InferredType::ListLike) if is_list_like(a) => return true,
-            (a, InferredType::ListLikeOf(e)) if is_list_like(a) => {
-                let a_inner = match a {
-                    InferredType::ListOf(i) | InferredType::FixedListOf(i) => Some(i.as_ref()),
-                    _ => None,
-                };
-                // ⚠ 要素型を持たない側（素の `list` / `fixed_list`）から `list_like[T]` へは
-                //    **情報が増えるダウンキャスト**なので許さない（D-3・タスク 4.1）。
-                //    以前は `is_none_or` で通していた（上の 4 つの双方向特例と同じ形）。
-                return match a_inner {
-                    Some(ai) => self.type_matches_exact(ai, e),
-                    None => false,
-                };
-            }
-            // ⚠ `tuple[...]` → 素の `tuple` の一方向だけ（タスク 8.3）。上の
-            //    `list` / `fixed_list` / `set` / `dict` と同じ規則（D-3）。
-            (InferredType::Tuple(_), InferredType::TupleAny) => return true,
-            (InferredType::SetOf(_), InferredType::Set) => return true,
-            (InferredType::SetOf(a), InferredType::SetOf(e)) => return self.type_matches_exact(a, e),
-            // frozenset も同じ規則（タスク 3-1）。set と frozenset は互いに代入できない（別の型）。
-            (InferredType::FrozenSetOf(_), InferredType::FrozenSet) => return true,
-            (InferredType::FrozenSetOf(a), InferredType::FrozenSetOf(e)) => return self.type_matches_exact(a, e),
-            (InferredType::DictOf(_, _), InferredType::Dict) => return true,
-            (InferredType::DictOf(ak, av), InferredType::DictOf(ek, ev)) => {
-                return self.type_matches_exact(ak, ek) && self.type_matches_exact(av, ev);
-            }
-            // 中身が CPython のオブジェクトのコレクション（D-12・2-7）。Arrow の list などと同じく要素で比べ、型引数を書かない側
-            // （`x is py_list` で絞った値）へは何でも入る。⚠ Arrow の list / dict / set とは互いに入らない（`=>` で写す）
-            (InferredType::PyList(_), InferredType::PyList(e)) | (InferredType::PySet(_), InferredType::PySet(e))
-                if **e == InferredType::Unresolved =>
-            {
-                return true
-            }
-            (InferredType::PyDict(..), InferredType::PyDict(ek, _)) if **ek == InferredType::Unresolved => return true,
-            (InferredType::PyList(a), InferredType::PyList(e)) | (InferredType::PySet(a), InferredType::PySet(e)) => {
-                return self.type_matches_exact(a, e)
-            }
-            (InferredType::PyDict(ak, av), InferredType::PyDict(ek, ev)) => {
-                return self.type_matches_exact(ak, ek) && self.type_matches_exact(av, ev);
-            }
-            // `Ptr[T]`（3-3）: 同じ要素型どうしと、どの `Ptr` から `Ptr[void]` へ（`void*` の引数）。
-            // ⚠ 逆（`Ptr[void]` → `Ptr[T]`）は許さない。`mustbe Ptr[T]` で検査して変換する（D-3）
-            (InferredType::Ptr(a), InferredType::Ptr(e)) => return e.accepts(a),
-            _ => {}
+        if let Some(fits) = self.container_matches(arg_ty, expected) {
+            return fits;
         }
         // ── `Union` の実引数は**どの構成型も**期待に合えばよい（7-15）──────────────
         //

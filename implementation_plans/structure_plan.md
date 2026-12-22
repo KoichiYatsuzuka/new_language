@@ -71,9 +71,9 @@
 | 3-3 | ✅ `infer_inner`（664 → 97 行）を式の種類ごとに分ける |
 | 3-4 | ✅ `infer_call_inner`（614 → 約 140 行）を段ごとに分け、`self` を使わない規則を `TypeChecker` の外の関数にする |
 | 3-5 | ✅ `errors.rs`: 種類の定義・文面を 6 つの組（呼び出し・可変性・注釈・宣言・演算・警告）に分け、`TypeErrorKind`・`StaticTypeError` を 500 行以内にする |
-| 3-6 | `TypeRegistryBuilder`・`TypeRegistry`・`InferredType` を 500 行以内にする |
-| 3-7 | 残りの関数とファイルを上限に収める |
-| 3-8 | フェーズの終わりの確認（速度を含む） |
+| 3-6 | ✅ `TypeRegistryBuilder`・`TypeRegistry`・`InferredType` を 500 行以内にする |
+| 3-7 | ✅ 残りの関数とファイルを上限に収める |
+| 3-8 | ✅ フェーズの終わりの確認（ゲート全部・出力とバイトコード 1188/1188 一致・速度は全区間が基準の ±4% 以内） |
 
 ### フェーズ 4: パーサ・展開・字句・拡張
 

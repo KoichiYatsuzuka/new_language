@@ -54,12 +54,12 @@ impl TypeChecker {
                 if !is_ns {
                     return None;
                 }
-                self.registry.module_of_alias(name).map(str::to_string)
+                self.registry.scopes.module_of_alias(name).map(str::to_string)
             }
             Expr::Attr { object, attr, .. } => {
                 let p = self.module_path_of_expr(object)?;
                 let path = format!("{p}.{attr}");
-                self.registry.is_module(&path).then_some(path)
+                self.registry.scopes.is_module(&path).then_some(path)
             }
             _ => None,
         }
@@ -78,7 +78,7 @@ impl TypeChecker {
                 let Expr::Ident { name, .. } = object.as_ref() else { return None };
                 match self.lookup(name).map(|v| &v.ty) {
                     Some(InferredType::Namespace(members, _, _)) if members.contains_key(attr) => {
-                        Some(self.registry.module_member(name, attr).unwrap_or_else(|| attr.clone()))
+                        Some(self.registry.scopes.module_member(name, attr).unwrap_or_else(|| attr.clone()))
                     }
                     _ => None,
                 }

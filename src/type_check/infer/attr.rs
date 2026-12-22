@@ -12,7 +12,83 @@ use super::*;
 /// 正しいコードが「存在しないメンバー」で落ちる。
 const UNIVERSAL_INSTANCE_METHODS: &[&str] = &["copy"];
 
+/// 名前と docstring の属性の型（`C.__name__` / `f.__doc__`）。ほかの属性・ほかの値なら `None`。
+///
+/// - クラス・型の値（`type(x).__name__` / `C.__name__`・python_builtins_plan.md のタスク 2-2）。⚠ dunder の名前だけ。
+///   `name` はクラス変数の名前とぶつかりうるので従来の経路に任せる。
+/// - 関数の値（python_builtins_plan.md のタスク 1-14）。実行時は `Interpreter::function_attr`。docstring が無ければ `None`。
+fn name_attr_type(obj_ty: &InferredType, attr: &str) -> Option<InferredType> {
+    match (obj_ty, attr) {
+        (InferredType::TypeValOf(_) | InferredType::Function { .. }, "__name__" | "__qualname__") => Some(InferredType::Str),
+        (InferredType::Function { .. }, "__doc__") => Some(InferredType::Union(vec![InferredType::Str, InferredType::None])),
+        _ => None,
+    }
+}
+
 impl TypeChecker {
+    /// ⚠⚠ **組み込みの値の属性**（フェーズ10 10-14）。以前は何も見ておらず、`x.name`（`x: int`）が
+    ///    実行時の `AttributeError` まで通っていた（テンプレートの具体化の本体も同じ）。
+    ///    - **読み**: 組み込みの値は読める属性を持たない。実行時の属性の読み（`get_attr_val`）は
+    ///      インスタンス・クラス・名前空間などにしかアームが無く、`int` も `str` も `list` も必ず
+    ///      `AttributeError` になる（メソッドは呼び出しの形でだけ使える）。
+    ///    - **呼び出し**: `int` / `float` / `bool` / `None` はメソッドを 1 つも持たない（実行時の
+    ///      メソッド呼び出しにアームが無い）。`complex` は `real` / `imag` / `angle` だけ。
+    ///      `str` / `list` などのメソッドの有無はここでは決めない（表を二重に持つとずれる）。
+    fn check_builtin_value_attr(&mut self, obj_ty: &InferredType, attr: &str, is_callee: bool, span: &Span) {
+        if let Some(type_name) = crate::type_check::builtin_method_types::builtin_value_type(obj_ty) {
+            // 呼び出しの形は実行時に任せる（従来どおり）。**値として読む**形は、組み込みの値のメソッドの表
+            // （`names::BUILTIN_VALUE_METHODS`・実行時が束縛メソッドを作る表と同じ）にある名前だけ（タスク 1-11）。
+            let known_method = if let Some(kind) = crate::type_check::builtin_method_types::py_collection_kind(obj_ty) {
+                // `py_list` などは呼ぶ形も値として読む形も同じ表（中身は CPython のオブジェクト・D-12・2-7）
+                crate::type_check::names::is_py_collection_method(kind, attr)
+            } else if is_callee {
+                crate::type_check::builtin_method_types::builtin_may_have_method(obj_ty, attr)
+            } else {
+                crate::type_check::builtin_method_types::builtin_method_kinds(obj_ty)
+                    .iter()
+                    .any(|k| crate::type_check::names::is_builtin_value_method(k, attr))
+            };
+            if !known_method {
+                self.report_error(StaticTypeError {
+                    kind: TypeErrorKind::NoSuchMember {
+                        class_name: type_name,
+                        member: attr.to_string(),
+                    },
+                    span: Some(span.clone()),
+                });
+            }
+        }
+    }
+
+    /// ⚠⚠ **enum の型の値から引けるのはメンバーだけ**（タスク 2-1）。`Color.BLUE` はメンバーの表
+    ///    （`registry.enum_members`）を引く。`Color.value` のようなインスタンスのフィールドは
+    ///    引けない（実行時も `AttributeError: class 'Color' has no attribute 'value'`）。
+    ///    逆にインスタンス（`m: Color`）から引けるのは `value` だけで、[`Self::infer_attr`] の一般の経路が
+    ///    `class_field_details` を引く（`m.BLUE` は `NoSuchMember`）。
+    fn enum_member_type(&mut self, obj_ty: &InferredType, attr: &str, span: &Span) -> Option<InferredType> {
+        if let InferredType::TypeValOf(inner) = obj_ty {
+            if let InferredType::NamedInstance(enum_name) = inner.as_ref() {
+                if let Some(members) = self.registry.enum_members(enum_name) {
+                    let ty = match members.get(attr) {
+                        Some(ty) => ty.clone(),
+                        None => {
+                            self.report_error(StaticTypeError {
+                                kind: TypeErrorKind::NoSuchMember {
+                                    class_name: enum_name.clone(),
+                                    member: attr.to_string(),
+                                },
+                                span: Some(span.clone()),
+                            });
+                            InferredType::Unresolved
+                        }
+                    };
+                    return Some(ty);
+                }
+            }
+        }
+        None
+    }
+
     /// 属性アクセス `obj.attr` の型を推論する。`Any`/`Union`/`Result` への
     /// アクセスは診断し、名前空間メンバーはその型を直接返す。
     pub(super) fn infer_attr(
@@ -30,81 +106,14 @@ impl TypeChecker {
         if let Expr::Ident { name, .. } = object {
             self.check_ffi_unsupported_use(&format!("{name}.{attr}"), name, Some(span.clone()));
         }
-        // クラス・型の値の名前（`type(x).__name__` / `C.__name__`・python_builtins_plan.md のタスク 2-2）。
-        // ⚠ dunder の名前だけ。`name` はクラス変数の名前とぶつかりうるので従来の経路に任せる。
-        if matches!(obj_ty, InferredType::TypeValOf(_)) && matches!(attr, "__name__" | "__qualname__") {
-            self.annotations.set_resolved(node_id, InferredType::Str);
-            return InferredType::Str;
+        if let Some(ty) = name_attr_type(&obj_ty, attr) {
+            self.annotations.set_resolved(node_id, ty.clone());
+            return ty;
         }
-        // 関数の値の名前と docstring（`f.__name__` / `f.__doc__`・python_builtins_plan.md のタスク 1-14）。
-        // 実行時は `Interpreter::function_attr`。docstring が無ければ `None`。
-        if matches!(obj_ty, InferredType::Function { .. }) {
-            let ty = match attr {
-                "__name__" | "__qualname__" => Some(InferredType::Str),
-                "__doc__" => Some(InferredType::Union(vec![InferredType::Str, InferredType::None])),
-                _ => None,
-            };
-            if let Some(ty) = ty {
-                self.annotations.set_resolved(node_id, ty.clone());
-                return ty;
-            }
-        }
-        // ⚠⚠ **組み込みの値の属性**（フェーズ10 10-14）。以前は何も見ておらず、`x.name`（`x: int`）が
-        //    実行時の `AttributeError` まで通っていた（テンプレートの具体化の本体も同じ）。
-        //    - **読み**: 組み込みの値は読める属性を持たない。実行時の属性の読み（`get_attr_val`）は
-        //      インスタンス・クラス・名前空間などにしかアームが無く、`int` も `str` も `list` も必ず
-        //      `AttributeError` になる（メソッドは呼び出しの形でだけ使える）。
-        //    - **呼び出し**: `int` / `float` / `bool` / `None` はメソッドを 1 つも持たない（実行時の
-        //      メソッド呼び出しにアームが無い）。`complex` は `real` / `imag` / `angle` だけ。
-        //      `str` / `list` などのメソッドの有無はここでは決めない（表を二重に持つとずれる）。
-        if let Some(type_name) = crate::type_check::builtin_method_types::builtin_value_type(&obj_ty) {
-            // 呼び出しの形は実行時に任せる（従来どおり）。**値として読む**形は、組み込みの値のメソッドの表
-            // （`names::BUILTIN_VALUE_METHODS`・実行時が束縛メソッドを作る表と同じ）にある名前だけ（タスク 1-11）。
-            let known_method = if let Some(kind) = crate::type_check::builtin_method_types::py_collection_kind(&obj_ty) {
-                // `py_list` などは呼ぶ形も値として読む形も同じ表（中身は CPython のオブジェクト・D-12・2-7）
-                crate::type_check::names::is_py_collection_method(kind, attr)
-            } else if is_callee {
-                crate::type_check::builtin_method_types::builtin_may_have_method(&obj_ty, attr)
-            } else {
-                crate::type_check::builtin_method_types::builtin_method_kinds(&obj_ty)
-                    .iter()
-                    .any(|k| crate::type_check::names::is_builtin_value_method(k, attr))
-            };
-            if !known_method {
-                self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::NoSuchMember {
-                        class_name: type_name,
-                        member: attr.to_string(),
-                    },
-                    span: Some(span.clone()),
-                });
-            }
-        }
-        // ⚠⚠ **enum の型の値から引けるのはメンバーだけ**（タスク 2-1）。`Color.BLUE` はメンバーの表
-        //    （`registry.enum_members`）を引く。`Color.value` のようなインスタンスのフィールドは
-        //    引けない（実行時も `AttributeError: class 'Color' has no attribute 'value'`）。
-        //    逆にインスタンス（`m: Color`）から引けるのは `value` だけで、下の一般の経路が
-        //    `class_field_details` を引く（`m.BLUE` は `NoSuchMember`）。
-        if let InferredType::TypeValOf(inner) = &obj_ty {
-            if let InferredType::NamedInstance(enum_name) = inner.as_ref() {
-                if let Some(members) = self.registry.enum_members(enum_name) {
-                    let ty = match members.get(attr) {
-                        Some(ty) => ty.clone(),
-                        None => {
-                            self.report_error(StaticTypeError {
-                                kind: TypeErrorKind::NoSuchMember {
-                                    class_name: enum_name.clone(),
-                                    member: attr.to_string(),
-                                },
-                                span: Some(span.clone()),
-                            });
-                            InferredType::Unresolved
-                        }
-                    };
-                    self.annotations.set_resolved(node_id, ty.clone());
-                    return ty;
-                }
-            }
+        self.check_builtin_value_attr(&obj_ty, attr, is_callee, span);
+        if let Some(ty) = self.enum_member_type(&obj_ty, attr, span) {
+            self.annotations.set_resolved(node_id, ty.clone());
+            return ty;
         }
         // ⚠ `GenericInstance{Box,[int]}` も**クラスとして扱う**（A-2）。あわせて
         //    型変数 → 具体型の置換表を取り出しておき、メンバーの型を置換してから返す。

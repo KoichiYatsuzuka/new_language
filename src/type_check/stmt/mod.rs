@@ -2,5 +2,6 @@
 // 役割別サブモジュール(check/resolve/protocol)を宣言する。
 
 pub(in crate::type_check) mod check;
+mod modules;
 mod resolve;
 mod protocol;

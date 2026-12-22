@@ -116,18 +116,6 @@
    "max": 6332,
    "reason": "フェーズ 6: full_compile が触る範囲"
   },
-  "src/type_check/registry/builder.rs": {
-   "max": 1079,
-   "reason": "フェーズ 3 で直す"
-  },
-  "src/type_check/stmt/resolve.rs": {
-   "max": 1023,
-   "reason": "フェーズ 3 で直す"
-  },
-  "src/type_check/types.rs": {
-   "max": 1197,
-   "reason": "フェーズ 3 で直す"
-  },
   "src/vm/compiler/stmt.rs": {
    "max": 1133,
    "reason": "フェーズ 6: full_compile が触る範囲"
@@ -297,26 +285,6 @@
   "src/template_subst.rs::subst_stmt": {
    "max": 340,
    "reason": "フェーズ 4 で直す"
-  },
-  "src/type_check/infer/attr.rs::infer_attr": {
-   "max": 241,
-   "reason": "フェーズ 3 で直す"
-  },
-  "src/type_check/registry/builder.rs::collect": {
-   "max": 353,
-   "reason": "フェーズ 3 で直す"
-  },
-  "src/type_check/stmt/check/assign.rs::check_attr_assign_value": {
-   "max": 221,
-   "reason": "フェーズ 3 で直す"
-  },
-  "src/type_check/type_utils.rs::type_matches_exact": {
-   "max": 257,
-   "reason": "フェーズ 3 で直す"
-  },
-  "src/type_check/types.rs::from_ann": {
-   "max": 304,
-   "reason": "フェーズ 3 で直す"
   },
   "src/vm/compiler/entry.rs::compile_fn_inner": {
    "max": 301,
@@ -606,10 +574,6 @@
    "max": 21046,
    "reason": "500 行にしない（利用者 2026-12-22）"
   },
-  "InferredType": {
-   "max": 804,
-   "reason": "フェーズ 3 で直す"
-  },
   "InstanceData": {
    "max": 909,
    "reason": "フェーズ 6: full_compile が触る範囲"
@@ -639,16 +603,8 @@
    "reason": "フェーズ 4 で直す"
   },
   "TypeChecker": {
-   "max": 12593,
+   "max": 12586,
    "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす"
-  },
-  "TypeRegistry": {
-   "max": 522,
-   "reason": "フェーズ 3 で直す"
-  },
-  "TypeRegistryBuilder": {
-   "max": 928,
-   "reason": "フェーズ 3 で直す"
   }
  },
  "cycle": {

@@ -12,6 +12,10 @@ Reference for the static type checker (`src/type_check/`). Describes the interna
 ## Internal Type Representation (`InferredType`)
 
 The type checker works with the `InferredType` enum defined in `src/type_check/types.rs`.
+An annotation string is parsed by `InferredType::from_ann`, implemented in `types/annotation.rs`. The error kinds are grouped by subject in
+`errors/` (`call` / `mutability` / `annotation` / `definition` / `operation` / `warning`; `TypeErrorKind` in `errors.rs` wraps
+them). Name resolution per module (`is_module`, `module_member`, `enter` / `leave`) is `ModuleScopes` (`registry/scopes.rs`,
+reached as `registry.scopes`).
 
 | Variant | Meaning |
 |---------|---------|
