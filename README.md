@@ -66,6 +66,13 @@ overloadを実装しています。型注釈用のものではなく、インス
 
 ## クイックスタート（Quick Start）
 
+⚠ **ビルドの前に `.cargo/config.toml` を作ってください。** [.cargo/config_template.toml](.cargo/config_template.toml) を `.cargo/config.toml` に写し、
+`<...>` の部分（Python 3.12 の `python.exe` の絶対パス）を自分の環境の値に書き換えます。このファイルは機械ごとに違うので git で追跡しません。
+C ランタイムの設定もこのファイルにあるので、無いままビルドすると `arrow.exe` が VC++ 再頒布可能パッケージ（`VCRUNTIME140.dll`）を要るようになります。/
+**Before building, create `.cargo/config.toml`**: copy [.cargo/config_template.toml](.cargo/config_template.toml) to `.cargo/config.toml` and replace the
+`<...>` part (the absolute path of Python 3.12's `python.exe`) with your own. The file is per machine and not tracked by git. It also holds the C runtime
+setting; without it, `arrow.exe` needs the VC++ Redistributable (`VCRUNTIME140.dll`).
+
 ```bash
 cargo build
 cargo run -- -src examples/archived/showcase.ar

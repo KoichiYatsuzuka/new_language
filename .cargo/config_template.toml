@@ -1,10 +1,11 @@
 # .cargo/config_template.toml — `.cargo/config.toml` のひな形（full_compile_plan.md D-4・layout_plan.md 1-1）。
 #
 # ⚠ `.cargo/config.toml` は機械ごとのパスを書くので git で追跡しない（`.gitignore`）。clone したら、このファイルを
-#   `.cargo/config.toml` に写し、<...> を自分の環境の値に書き換えること。
+#   `.cargo/config.toml` に写し、<...> を自分の環境の値に書き換えること（README.md の「クイックスタート」）。
 
 [env]
-# pyo3 が使う Python（3.12）の python.exe の絶対パス。`\` は `\\` と書く。
+# pyo3 と build.rs が使う Python（3.12）の python.exe の絶対パス。`\` は `\\` と書く。
+# 例: "C:\\Users\\<ユーザー名>\\AppData\\Local\\Programs\\Python\\Python312\\python.exe"
 PYO3_PYTHON = "<python.exe の絶対パス>"
 
 # ── ループの先頭を 32 バイトに揃える ────────────────────────────────────────────────────────────
@@ -20,5 +21,19 @@ PYO3_PYTHON = "<python.exe の絶対パス>"
 # ⚠ 環境変数 `RUSTFLAGS` があるとこの rustflags は使われない（cargo の優先順位）。測る exe を `RUSTFLAGS` 付きで作るときは
 #   この揃えも書き足すこと（`scripts/test_build_gate.ps1` の `cargo check` は別の target ディレクトリなので影響しない）。
 # ⚠ このファイルより前の commit（worktree などリポジトリの外で作るもの・`speed_milestones.ps1`）は揃えずに作られる。
+
+# ── C ランタイム ────────────────────────────────────────────────────────────────────────────
+# （full_compile_plan.md D-2・3-1）C の exe と同じく、Windows では OS に含まれる UCRT（`ucrtbase.dll`・`api-ms-win-crt-*`）を使い、
+# OS に含まれない VCRUNTIME（VC++ 再頒布可能パッケージ）だけを静的に含める（ハイブリッド CRT）。⇒ `arrow.exe` は再頒布可能パッケージ無しで動く。
+# ⚠ 環境変数 RUSTFLAGS を設定したビルドの exe は VCRUNTIME140.dll に頼り、build.rs が警告を出す（下の rustflags が使われないため）。
+#
+# ⚠ 下の rustflags は書き換えずにそのまま写す（上の 2 つの設定の両方。片方だけにしない）。
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "llvm-args=-align-loops=32"]
+rustflags = [
+    # ループの先頭の揃え
+    "-C", "llvm-args=-align-loops=32",
+    # C ランタイム
+    "-C", "target-feature=+crt-static",
+    "-C", "link-arg=/NODEFAULTLIB:libucrt.lib",
+    "-C", "link-arg=/DEFAULTLIB:ucrt.lib",
+]

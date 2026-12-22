@@ -25,12 +25,14 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("x86_64") {
         panic!("build.rs: the lazy loading of python3XY.dll is written for x86_64 only (full_compile_plan.md 3-1)");
     }
-    // C ランタイム（D-2）は `.cargo/config.toml` の rustflags で決める。環境変数 RUSTFLAGS があると使われず、exe が VCRUNTIME140.dll に頼る
+    // C ランタイム（D-2）は `.cargo/config.toml` の rustflags で決める。このファイルは追跡しない（D-4・ひな形は `.cargo/config_template.toml`）。
+    // ファイルが無い・環境変数 RUSTFLAGS があると使われず、exe が VCRUNTIME140.dll に頼る
     let features = std::env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();
     if !features.split(',').any(|f| f == "crt-static") {
         println!(
-            "cargo:warning=this arrow.exe will need VCRUNTIME140.dll: build without RUSTFLAGS so that the rustflags \
-             of .cargo/config.toml (+crt-static, full_compile_plan.md D-2) apply"
+            "cargo:warning=this arrow.exe will need VCRUNTIME140.dll: copy .cargo/config_template.toml to \
+             .cargo/config.toml (README.md) and build without RUSTFLAGS, so that its rustflags \
+             (+crt-static, full_compile_plan.md D-2) apply"
         );
     }
     let (lib, dll) = python_import_lib();

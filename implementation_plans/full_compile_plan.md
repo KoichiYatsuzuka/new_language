@@ -26,7 +26,6 @@
 | U-2 | 1 つの exe の作り方 | (A) まず出来合いの exe に `.arc` を付け足し、VM を外した後に機械語を直接リンクする（6-7）。(B) 初めから直接リンクする | 4-1 |
 | U-4 | dict・書式・組み込み関数など大きな処理の置き場 | (A) 付属 DLL に Rust のまま置く（D-24 の見直し）。(B) 機械語へ翻訳する | 6-1 |
 | U-5 | `Any` / Union・ジェネレータ・async の値。D-21 ではインタープリターに残す決まり | (A) 付属 DLL に移す。(B) 単独用のコンパイルでエラーにする | 5-7 |
-| U-7 | D-2 の設定を書いた `.cargo/config.toml` は git で追跡していない（`PYO3_PYTHON` の機械ごとのパスがあるため） | (A) 追跡する。(B) 追跡せず、`build.rs` の警告だけにする | 3-6 |
 | U-6 | Python を使うプログラムの完了条件（§2 は外部言語を使わないテストだけ） | (A) `gate/` の正常系のうち外部言語が Python だけのテストも、Python のある環境で目標 1・2 の形で動き、Python が無ければ何が足りないかを示すエラーになる。(B) 完了条件に入れない | 3-5 |
 
 ## 3.1 決めたこと
@@ -36,6 +35,7 @@
 | D-1 | §2 の完了条件は案のとおり。C / C++・C#・JS・Rust の import は最初は含めず、単独用のコンパイルでエラーにする（利用者 2026-12-21・元の U-1 の (A)） |
 | D-2 | C ランタイムは C の exe と同じ仕組みにする: Windows は Windows の機能（OS の UCRT）を使い、ほかの OS はランタイムを同梱する（利用者 2026-12-21）。Windows では OS に含まれない VCRUNTIME だけを静的に含める（`+crt-static` と `/NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib`・1-2 で 623 件が一致） |
 | D-3 | Python 連携は DLL に分けず、`python312.dll` を初めて使うときに読む。付属 DLL も出来合いの exe も 1 種類（利用者 2026-12-21・元の U-3 の (A)。1-3 の試作で 621 件と Python の 193 件が合格） |
+| D-4 | D-2 の設定を書く `.cargo/config.toml` は追跡しない。ひな形 `.cargo/config_template.toml` を置き、README.md に写す手順を書く。無いときは `build.rs` が警告（利用者 2026-12-22・元の U-7 の (B)） |
 
 §3 の D-21・D-24 は [object_memory_log.md](../implementation_logs/object_memory_log.md) の番号（この計画書の D-1 とは別）。
 

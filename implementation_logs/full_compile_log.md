@@ -227,7 +227,8 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
   DLL に無い関数（版の違う DLL）は、呼んだときに名前を出して exit 1。
 - DLL の探し方は `LoadLibrary` の既定（今までの起動時と同じ）。Python の場所を探すのは 3-5。
 - C ランタイム: `.cargo/config.toml` の `[target.x86_64-pc-windows-msvc] rustflags` に D-2 の 3 つの引数を書いた。⚠ このファイルは git で
-  追跡していない（`.gitignore`・`PYO3_PYTHON` の機械ごとのパスがある）→ 計画書の U-7。環境変数 RUSTFLAGS があると使われないので、
+  追跡していない（`.gitignore`・`PYO3_PYTHON` の機械ごとのパスがある）。利用者の決定（計画書の D-4）: 追跡せず、ひな形
+  `.cargo/config_template.toml` を置いて README.md に写す手順を書く。環境変数 RUSTFLAGS があると使われないので、
   そのときは `build.rs` が警告を出す（確かめた）。
 
 ### 確かめ
