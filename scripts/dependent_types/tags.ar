@@ -1,0 +1,27 @@
+# tags.ar — タグの付いた値を使う関数が、値も正しく返す（dependent_types_examples.md の 7 節）
+#
+# 禁止の形: tags_error.ar
+
+from ...gate.lib.check import check_eq
+
+fn is_sorted(let xs: list[int]) -> bool:
+    for i in range(1, len(xs)):
+        if xs[i - 1] > xs[i]:
+            return False
+    return True
+
+tag Sorted by is_sorted
+
+fn sort(let xs: list[int]) -> Intersection[list[int], Sorted]:
+    return sorted(xs) assume Sorted
+
+fn search(let xs: Intersection[list[int], Sorted], let key: int) -> int:
+    return xs.index(key)
+
+fn search_any(let raw: list[int], let key: int) -> int:
+    if is_sorted(raw):
+        return search(raw, key)
+    return search(sort(raw), key) + 100
+
+check_eq(sort([3, 1, 2]), [1, 2, 3], "sort")
+check_eq([search_any([1, 2, 3], 3), search_any([3, 1, 2], 3)], [2, 102], "search")

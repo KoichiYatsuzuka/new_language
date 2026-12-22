@@ -1,0 +1,19 @@
+# preconditions_error.ar — 前提条件 `{..}`（dependent_types_examples.md の 2 節）
+#
+# 値で確かめる正常系は preconditions.ar。`# OK` の行は、エラーが出ないこと。
+
+fn mean<|N: int|>(let xs: list[float]<|N|>) {N > 0} -> float:
+    return sum(xs) / float(len(xs))
+
+fn get<|N: int|>(let a: list[int]<|N|>, let i: int) {0 <= i and i < N} -> int:
+    return a[i]
+
+fn uses(let p: list[float], let j: int) -> None:
+    mean([])                                               # expect: static ConditionFalse
+    mean(p)                                                # expect: static ConditionUnproven
+    if len(p) > 0:
+        mean(p)                                            # OK
+    get([1, 2, 3], 3)                                      # expect: static ConditionFalse
+    get([1, 2, 3], j)                                      # expect: static ConditionUnproven
+    if j >= 0 and j < 3:
+        get([1, 2, 3], j)                                  # OK

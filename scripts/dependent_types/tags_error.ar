@@ -1,0 +1,26 @@
+# tags_error.ar — 式で判定できない性質のタグ（dependent_types_examples.md の 7 節）
+#
+# 値で確かめる正常系は tags.ar。`# OK` の行は、エラーが出ないこと。
+
+fn is_sorted(let xs: list[int]) -> bool:
+    for i in range(1, len(xs)):
+        if xs[i - 1] > xs[i]:
+            return False
+    return True
+
+tag Sorted by is_sorted
+
+fn sort(let xs: list[int]) -> Intersection[list[int], Sorted]:
+    return sorted(xs) assume Sorted                        # OK
+
+fn search(let xs: Intersection[list[int], Sorted], let key: int) -> int:
+    return xs.index(key)
+
+fn uses(let raw: list[int]) -> None:
+    search(sort(raw), 5)                                   # OK
+    if is_sorted(raw):
+        search(raw, 5)                                     # OK
+    search(raw, 5)                                         # expect: static CallArgTypeMismatch
+    mut ys = sort(raw)
+    ys.append(0)
+    search(ys, 0)                                          # expect: static CallArgTypeMismatch

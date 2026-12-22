@@ -81,6 +81,7 @@ python -m impl_python examples/basics/control_flow.ar
 | `scan_examples.ps1` | `gate/` の正常系が失敗しないか（タイムアウト付き）。`-Root examples` で利用者向けの例題 | **毎回**（`gates_every_time` の判定が含む） |
 | `force_gate.ps1` | VM に載らない構文が無いか（`VmForceError` 0 件）。既定は `gate/`、`-Root examples` で例題（GUI を含む） | **毎回**（`gates_every_time` に含む） |
 | `gate_kinds.ps1` | 静的なエラーと警告の**全部の種類**（`TypeErrorKind` / `TypeWarningKind`）に、`gate/` で期待を持つテストがあるか。届かない種類は理由つきの一覧 | **毎回**（`gates_every_time` に含む）。**種類を足したら**テストを足す |
+| `dependent_types.ps1 [-Reasons]` | 制限付き依存型の受け入れ試験の「期待どおり n / 全 m」（`scripts/dependent_types/`・通ったものは `gate/lang/dependent/`） | **依存型（`<\|N\|>`・`{}`・`tag`）**を触ったとき（`dependent_types_plan.md` 1-3） |
 | `check_examples.ps1` | 利用者向けの例題（`examples/` の 9 カテゴリ）: 正常の例題は exit 0、`_error` は exit が 0 でない | **リリースのとき**（`release.ps1` が版を上げる前に呼ぶ）。例題を直したとき |
 | `compare_python_impl.ps1` | 参照実装 `impl_python` との stdout 差分 | **凍結中**（2026-11-23・`impl_python` の更新を止めているため。理由はスクリプトの先頭） |
 | `structure_check.ps1 [-Update] [-Pairs] [-Edges [-From a -To b]]` | ソースの大きさ（ファイル 1000 行・関数 200 行・型 500 行）・重複（8 行以上の完全一致）・ディレクトリの間の循環と参照の総数が、上限と例外の一覧（`scripts/structure_check/exceptions.json`・理由つき）に収まるか（structure_plan.md・約 5 秒） | **`src/` を変えたとき**。減ったら `-Update` で例外の上限を下げる |
@@ -155,6 +156,7 @@ python -m impl_python examples/basics/control_flow.ar
 | `ab_bench_modes.ps1 -A <a> -B <b>` | 実行モード別（非コンパイル / native / C DLL）の A/B |
 | `speed_modes.ps1 [-B <b>] [-Micro] [-Modes ..]` | 速度の調査のベンチ（`examples/bench/speed_modes/`）を 3 モードで: 区間ごとの時間・1 操作の単価（ns）・`-B` で A/B（各 exe が自分で `.arc` を作る）。モード間の `CHECK` の一致も見る。`-Modes interp,native,python,cxx_val,cxx_heap` で CPython・C++ の移しと並べ、Python との比を出す。コンパイルの対象外の関数（丸ごと VM で動く）は `NOT COMPILED` に出る。`-Ops` は `micro` に無い操作 60 個 |
 | `speed_vs_python.ps1 [-Only ..] [-TableOnly]` | 区間・単価・操作・起動を VM / コンパイル済み / CPython で測り、**Python より遅い過程・コンパイルすると VM より遅い過程**を分類した表を作る（`speed_plan.md` の優先順位・約 6 分） |
+| `check_time.ps1 -A <base.exe> [-B <exe>]` | **型検査（構文解析・展開を含む）の時間**を 2 つの exe で比べる: `scripts/check_time/block.ar` を 150 個並べた約 1 万行を `AR_CHECK_ONLY=1` で交互に走らせ、起動の時間を引く。A どうしの対照つき・約 10 秒（`dependent_types_plan.md` 1-4） |
 | `speed_milestones.ps1` | 計画書のマイルストーン（初期・途中経過・現在）の commit を worktree で作り、`speed_modes.ps1 -Exes` で**同じセッションで並べて**測る（区間・1 操作の単価・CSV） |
 | `native_slowdown.ps1 [-B <b>]` | コンパイルすると VM より遅くなる操作を分解して測る（`examples/bench/speed_modes/slowdown*.ar`・VM / コンパイル済み / 差）。`-B` で実験用の exe の列を足す（`implementation_logs/native_slowdown_analysis.md`） |
 | `py_boundary_bench.ps1 [-A <a>] [-B <b>]` | Python（`import[py]`）との境界の単価（ns/要素・ns/呼び出し）: `=> list[T]` / `=> py_list[T]` のコピー・`py_list` の読み出し・関数の呼び出し・numpy の配列の `=> list[float]`（`scripts/py_boundary/bench.ar`）。`-B` で 2 つの exe を交互に走らせ差を出す（`pandas_import_plan.md` の 6.9） |

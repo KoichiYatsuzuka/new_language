@@ -1,0 +1,71 @@
+# check_time.ps1 が 1 つのファイルに何回も並べる塊（@N@ は番号）。型検査がよく通る形を一通り持つ: クラス・trait・
+# 条件の絞り込み・ループ・添字・内包表記・辞書・呼び出し。
+trait Shape@N@:
+    mut name: str
+    fn area(let self) -> float:
+        ...
+    fn describe(let self) -> str:
+        return self.name + ": " + str(self.area())
+
+class Rect@N@(Shape@N@):
+    mut w: float
+    mut h: float
+    fn area(let self) -> float:
+        return self.w * self.h
+    fn grow(mut self, let k: float) -> None:
+        self.w *= k
+        self.h *= k
+
+fn dot@N@(let a: list[float], let b: list[float]) -> float:
+    if len(a) != len(b):
+        raise ValueError("length")
+    mut s = 0.0
+    for i in range(len(a)):
+        s += a[i] * b[i]
+    return s
+
+fn find@N@(let xs: list[int], let key: int) -> int:
+    mut lo = 0
+    mut hi = len(xs)
+    while lo < hi:
+        let mid = (lo + hi) // 2
+        if xs[mid] < key:
+            lo = mid + 1
+        elif xs[mid] > key:
+            hi = mid
+        else:
+            return mid
+    return -1
+
+fn count@N@(let words: list[str]) -> dict[str, int]:
+    mut out: dict[str, int] = {}
+    for w in words:
+        if w in out:
+            out[w] += 1
+        else:
+            out[w] = 1
+    return out
+
+fn narrow@N@(let v: Union[int, str, None]) -> int:
+    if v is None:
+        return 0
+    elif v is int:
+        return v + 1
+    return len(v)
+
+fn use@N@(let n: int) -> float:
+    let xs = [float(i) * 0.5 for i in range(n) if i % 3 != 0]
+    let ys = [x + 1.0 for x in xs]
+    mut r = Rect@N@("r", 1.0, 2.0)
+    r.grow(2.0)
+    let shapes: list[Shape@N@] = [r, Rect@N@("q", 3.0, 4.0)]
+    mut total = dot@N@(xs, ys)
+    for s in shapes:
+        total += s.area()
+    let c = count@N@(["a", "b", "a"])
+    let k = find@N@([1, 2, 3, 5, 8], 5)
+    let z = if k >= 0 and n > 0 ->int:
+        block_return c["a"] + narrow@N@(k)
+    else:
+        block_return narrow@N@("abc")
+    return total + float(z)

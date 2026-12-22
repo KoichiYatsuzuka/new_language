@@ -1,0 +1,24 @@
+# preconditions.ar — 前提条件 `{..}` を持つ関数が、値も正しく返す（dependent_types_examples.md の 2 節）
+#
+# 禁止の形: preconditions_error.ar
+
+from ...gate.lib.check import check_eq
+
+fn mean<|N: int|>(let xs: list[float]<|N|>) {N > 0} -> float:
+    return sum(xs) / float(len(xs))
+
+fn get<|N: int|>(let a: list[int]<|N|>, let i: int) {0 <= i and i < N} -> int:
+    return a[i]
+
+fn mean_or_zero(let p: list[float]) -> float:
+    if len(p) > 0:
+        return mean(p)
+    return 0.0
+
+fn at(let p: list[int], let j: int) -> Option[int]:
+    if j >= 0 and j < len(p):
+        return get(p, j)
+    return None
+
+check_eq([mean([1.0, 2.0]), mean_or_zero([]), mean_or_zero([4.0])], [1.5, 0.0, 4.0], "mean")
+check_eq([at([5, 6], 1), at([5, 6], 2), at([5, 6], -1)], [6, None, None], "get")

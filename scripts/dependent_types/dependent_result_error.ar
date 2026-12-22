@@ -1,0 +1,20 @@
+# dependent_result_error.ar — 引数の値が結果の型に現れる（dependent_types_examples.md の 3 節）
+#
+# 値で確かめる正常系は dependent_result.ar。`# OK` の行は、エラーが出ないこと。
+
+fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
+    mut s = 0.0
+    for i in range(len(a)):
+        s += a[i] * b[i]
+    return s
+
+fn zeros(let n: int) {n >= 0} -> list[float]<|n|>:
+    return [0.0 for i in range(n)]                         # OK
+
+fn zeros_bad(let n: int) -> list[float]<|n|>:
+    return [0.0 for i in range(n)]                         # expect: static ConditionUnproven
+
+fn uses(let p: list[float], let k: int) -> None:
+    dot(zeros(len(p)), p)                                  # OK
+    dot(zeros(len(p) + 1), p)                              # expect: static ConditionFalse
+    zeros(k)                                               # expect: static ConditionUnproven

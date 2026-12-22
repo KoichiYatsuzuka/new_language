@@ -1,0 +1,45 @@
+# lengths.ar — 配列の長さを書いた関数が、値も正しく返す（dependent_types_examples.md の 1 節・4 節）
+#
+# 禁止の形: lengths_error.ar
+
+from ...gate.lib.check import check_eq
+
+fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
+    mut s = 0.0
+    for i in range(len(a)):
+        s += a[i] * b[i]
+    return s
+
+fn scale<|N: int|>(let a: list[float]<|N|>, let k: float) -> list[float]<|N|>:
+    return [x * k for x in a]
+
+fn concat<|N: int, M: int|>(let a: list[float]<|N|>, let b: list[float]<|M|>) -> list[float]<|N + M|>:
+    return a + b
+
+fn dot3(let a: list[float]<|3|>, let b: list[float]<|3|>) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+fn dot_any<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
+    if len(a) == 3:
+        return dot3(a, b)
+    return dot(a, b)
+
+fn safe_dot(let p: list[float], let q: list[float]) -> float:
+    if len(p) != len(q):
+        raise ValueError("length")
+    return dot(p, q)
+
+let p = [1.0, 2.0]
+let q = [3.0, 4.0, 5.0]
+check_eq(dot(p, scale(p, 2.0)), 10.0, "dot scale")
+check_eq(dot<|2|>(p, p), 5.0, "explicit value argument")
+check_eq(concat(p, q), [1.0, 2.0, 3.0, 4.0, 5.0], "concat")
+check_eq(dot(concat(p, q), concat(p, q)), 55.0, "dot concat")
+check_eq([dot_any(q, q), dot_any(p, p)], [50.0, 5.0], "dispatch by length")
+check_eq(safe_dot(p, [1.0, 1.0]), 3.0, "checked by if")
+mut caught = ""
+try:
+    safe_dot(p, q)
+except ValueError as e:
+    caught = str(e)
+check_eq(caught, "length", "raise on mismatch")

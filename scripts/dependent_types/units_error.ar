@@ -1,0 +1,24 @@
+# units_error.ar — 単位の次数と行列の形（dependent_types_examples.md の 6 節）
+#
+# 値で確かめる正常系は units.ar。`# OK` の行は、エラーが出ないこと。
+
+class Quantity<|L: int, T: int|>:
+    let v: float
+
+    fn __add__(let self, let o: Quantity<|L, T|>) -> Quantity<|L, T|>:
+        return Quantity<|L, T|>(self.v + o.v)
+
+    fn __mul__<|L2: int, T2: int|>(let self, let o: Quantity<|L2, T2|>) -> Quantity<|L + L2, T + T2|>:
+        return Quantity<|L + L2, T + T2|>(self.v * o.v)
+
+let w = Quantity<|1, 0|>(3.0)
+let area = w * w                                           # OK
+area + w * w                                               # OK
+area + w                                                   # expect: static ConditionFalse
+Quantity(3.0)                                              # expect: static ValueArgUndetermined
+
+class Mat<|R: int, C: int|>:
+    let a: list[float]<|R * C|>
+
+Mat<|2, 3|>([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])                # OK
+Mat<|2, 3|>([1.0, 2.0, 3.0, 4.0, 5.0])                     # expect: static ConditionFalse

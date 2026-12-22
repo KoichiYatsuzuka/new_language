@@ -1,0 +1,17 @@
+# class_fields_error.ar — 複数の配列を持つクラス（dependent_types_examples.md の 5 節）
+#
+# 値で確かめる正常系は class_fields.ar。`# OK` の行は、エラーが出ないこと。
+
+class Particles<|N: int|>:
+    mut x: list[float]<|N|>
+    mut v: list[float]<|N|>
+
+    fn step(mut self, let dt: float) -> None:
+        for i in range(self.N):
+            self.x[i] += self.v[i] * dt
+
+mut p = Particles([0.0, 0.0], [1.0, 2.0])                  # OK
+p.x[0] = 5.0                                               # OK
+Particles([0.0], [1.0, 2.0])                               # expect: static ConditionFalse
+p.x.append(1.0)                                            # expect: static SizedListResize
+p.x = [1.0]                                                # expect: static ConditionUnproven

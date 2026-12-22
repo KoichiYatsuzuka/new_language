@@ -1,0 +1,15 @@
+# dependent_result.ar — 引数の値が結果の型に現れる関数が、値も正しく返す（dependent_types_examples.md の 3 節）
+#
+# 禁止の形: dependent_result_error.ar
+
+from ...gate.lib.check import check_eq
+
+fn zeros(let n: int) {n >= 0} -> list[float]<|n|>:
+    return [0.0 for i in range(n)]
+
+fn add<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> list[float]<|N|>:
+    return [a[i] + b[i] for i in range(len(a))]
+
+let p = [1.0, 2.0, 3.0]
+check_eq(zeros(2), [0.0, 0.0], "zeros")
+check_eq(add(zeros(len(p)), p), p, "zeros of the same length")
