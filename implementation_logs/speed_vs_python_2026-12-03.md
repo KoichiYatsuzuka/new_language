@@ -2,7 +2,7 @@
 
 速度の作業（speed_plan.md）を区切るときの測り直し。exe は `e3e41c83`（0.13.0 の後・speed_plan.md のフェーズ 5 を区切った時点）の release を
 **ループの先頭を 64 バイトに揃えて**作ったもの（`RUSTFLAGS='-C llvm-args=-align-loops=64'`・[2026-11-30](speed_vs_python_2026-11-30.md) と同じ作り方・
-配置の最適化は [layout_plan.md](../implementation_plans/layout_plan.md)）。Ryzen 5 5600X・CPython 3.12.2・C++ は clang++ `-O2`（`cxx_val` は値で持つ形、
+配置の最適化は [layout_plan.md](layout_plan.md)）。Ryzen 5 5600X・CPython 3.12.2・C++ は clang++ `-O2`（`cxx_val` は値で持つ形、
 `cxx_heap` は 1 個ずつヒープに置く形）。区間と単価は 5 回の中央値（1 周目は捨てる・交互に実行・`CHECK` は全モードで一致）。
 
 - 測り方: 区間と単価（micro）は `speed_modes.ps1 -Modes interp,native,python,cxx_val,cxx_heap`、操作（ops）と起動は `speed_vs_python.ps1 -Only ops,startup`
