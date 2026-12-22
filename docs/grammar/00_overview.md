@@ -55,6 +55,7 @@
 | 通常の実行（ファイル・標準入力） | 上の全段階 |
 | `--compile <file.ar>` | 展開と型検査まで同じ。実行はせず、`.arc`（ソースとネイティブコード）と `.ars`（型スタブ）を書き出す |
 | `--standalone <file.ar> -o <dir>` | `--compile` と同じことを、import で届く全モジュールに行い、1 つのフォルダにまとめる。`<dir>/<file>.exe` を走らせると、`arrow.exe` も `.ar` も無しで `arrow <file.ar>` と同じに動く（引数・終了コードも同じ）。`arrow.exe` の隣の `arrow_runtime.dll` と `arrow_launcher.exe` を写すので、3 つを同じフォルダに置いておく。Python のモジュールはプログラムのものだけを写す（[09_imports.md](09_imports.md)）。C / C++・C#・JS・Rust の import はエラー |
+| `--standalone-exe <file.ar> -o <dir>` | `--standalone` と同じプログラムを、`<dir>/<file>.exe` の 1 つだけにする（モジュールは exe の中にあり、そこから読む）。`arrow.exe` の隣の `arrow_standalone.exe` に付け足して作る。Python のモジュールも exe の中から読む（例題 `examples/apps/one_exe.ar`） |
 | `--repl` | 入力したブロックごとに展開・型検査して実行する。型検査は前のブロックで実行した変数・関数・クラスを知っている。静的なエラーがあればそのブロックを実行しない（エラーは `<repl:N>:行:列: StaticTypeError: ..` の 1 行ずつ。`N` はブロックの番号）。警告は表示して実行する。関数・クラスは後のブロックで定義し直せる（変数の宣言し直しはファイルと同じくエラー）。実行時のエラーはトレースバックを出す（open_bugs.md の #5） |
 | デバッガ（`break_point`） | 実行を止めて対話する。止まった中で入力したコードには展開器は走らない（[10_special_features.md](10_special_features.md)） |
 | VS Code 拡張 | 字句解析から型検査までを同じコード（wasm）で行う。実行はしない |
@@ -88,6 +89,8 @@ arrow                                  # 標準入力のソースを実行する
 arrow --repl                           # 対話 REPL
 arrow --compile <file.ar>              # .arc / .ars を作る（ネイティブコードには clang が要る）
 arrow --standalone <file.ar> -o <dir>  # 届く全モジュールを <dir>/modules/ にコンパイルし、<dir>/<file>.exe を作る
+arrow --standalone-exe <file.ar> -o <dir>  # 同じプログラムを exe 1 つ（<dir>/<file>.exe）にまとめる
+arrow --bundle <dir> -o <file.exe>     # --standalone のフォルダの modules/ を exe 1 つにまとめる
 arrow --compile-cs <file.dll>          # .NET の DLL から .ars スタブを作る
 arrow --gen-cs-exports <managed.dll> [-o <file.cs>]   # cs-dll の export（C#）を作る
 arrow <file.ar> --key value --flag     # スクリプトに引数を渡す

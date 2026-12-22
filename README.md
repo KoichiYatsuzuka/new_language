@@ -89,12 +89,15 @@ arrow.exe examples/basics/variable.ar //ファイル実行
 arrow.exe --repl //対話画面起動
 arrow.exe --compile examples/interop/test_modules/physics.ar //モジュールとしてコンパイル
 arrow.exe --standalone examples/basics/variable.ar -o out //arrow.exe なしで動くプログラム out/variable.exe を作る
+arrow.exe --standalone-exe examples/apps/one_exe.ar -o out //同じプログラムを 1 つの exe out/one_exe.exe にまとめる
 ```
 
-`--standalone` は `arrow.exe` の隣にある `arrow_runtime.dll` と `arrow_launcher.exe` を出力のフォルダに写します。ソースからビルドしたときは
-`cargo build --release -p arrow -p arrow-runtime -p arrow-launcher` で 3 つを `target/release` に作ってください。/
-`--standalone` builds a program that runs without `arrow.exe`; it copies `arrow_runtime.dll` and `arrow_launcher.exe` from next to `arrow.exe`
-(build all three with `cargo build --release -p arrow -p arrow-runtime -p arrow-launcher`).
+`--standalone` は `arrow.exe` の隣にある `arrow_runtime.dll` と `arrow_launcher.exe` を出力のフォルダに写します。`--standalone-exe` は
+`arrow.exe` の隣にある `arrow_standalone.exe` に全モジュールを付け足し、exe 1 つだけを作ります。ソースからビルドしたときは
+`cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone` で 4 つを `target/release` に作ってください。/
+`--standalone` builds a program that runs without `arrow.exe`; it copies `arrow_runtime.dll` and `arrow_launcher.exe` from next to `arrow.exe`.
+`--standalone-exe` packs every module onto a copy of `arrow_standalone.exe` (next to `arrow.exe`) and writes one exe
+(build all four with `cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone`).
 ---
 
 ## サンプル（Examples）

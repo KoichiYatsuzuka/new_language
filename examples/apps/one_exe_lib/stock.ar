@@ -1,0 +1,24 @@
+# one_exe_lib/stock.ar — `one_exe.ar` が import するモジュール（在庫の表）。
+#
+# `arrow --standalone-exe` は、入口から import で届くモジュールを全部コンパイルして exe に入れる。この関数とメソッドは機械語になる。
+
+class Inventory:
+    mut counts: dict[str, int]
+
+    fn add(mut self, let name: str, let n: int) -> None:
+        if n <= 0:
+            raise ValueError(f"the count of {name} must be positive: {n}")
+        self.counts[name] = self.counts.get(name, 0) + n
+
+    fn take(mut self, let name: str, let n: int) -> int:
+        let have = self.counts.get(name, 0)
+        if n > have:
+            raise ValueError(f"only {have} {name} left, {n} asked")
+        self.counts[name] = have - n
+        return have - n
+
+fn report(let inv: Inventory) -> str:
+    mut lines: list[str] = []
+    for name in sorted(inv.counts.keys()):
+        lines.append(f"{name}: {inv.counts[name]}")
+    return "\n".join(lines)

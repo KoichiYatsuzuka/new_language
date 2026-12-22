@@ -1,0 +1,25 @@
+# one_exe.ar — 1 つの exe にまとめて配るプログラムの見本（full_compile_plan.md 4-4）。
+#
+#   arrow --standalone-exe examples/apps/one_exe.ar -o out
+#   out\one_exe.exe --item apple --count 3
+#
+# `out` には `one_exe.exe` だけができる。import したモジュール（`one_exe_lib/stock.ar`）も exe の中に入り、`arrow.exe` もソースも
+# 無いフォルダ・PC で動く。引数（`args`）・標準出力・終了コードは `arrow examples/apps/one_exe.ar --item apple --count 3` と同じ。
+# 在庫より多く取ると例外で終わり、終了コードは 1（`--item pear --count 9`）。
+#
+# - exe を作るには `arrow.exe` の隣に `arrow_standalone.exe` が要る（配布物には入っている。ソースからは
+#   `cargo build --release -p arrow -p arrow-standalone`）。機械語を作るので clang も要る。
+# - `arrow --standalone`（`-exe` なし）は、同じプログラムを exe と付属 DLL と `modules/` のフォルダにする。
+# - C / C++・C#・JS・Rust の import は、exe を作るときにエラーになる。`import[py]` は使えるが、動かす PC に Python 3.12 が要る。
+
+import one_exe_lib.stock as stock
+
+mut inv = stock.Inventory({})
+inv.add("apple", 5)
+inv.add("pear", 2)
+
+let item = args.get("item", "apple")
+let count = int(args.get("count", "1"))
+let left = inv.take(item, count)
+print(f"took {count} {item}; {left} left")
+print(stock.report(inv))

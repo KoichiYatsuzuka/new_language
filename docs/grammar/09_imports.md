@@ -328,7 +328,8 @@ let mean = np.mean(arr)
 （標準ライブラリの型が要る import は、起動前の `cannot find its types …; Python 3.12 was not found …`）。
 `arrow --standalone` で作ったプログラムも同じ規則で探します。プログラムの Python のモジュール（入口のフォルダ・
 `python.search_paths`・相対の import で見つけたものと、それらが import するもの）はフォルダに写し、Python の標準ライブラリと
-site-packages は写しません。
+site-packages は写しません。`arrow --standalone-exe` で作った exe 1 つのプログラムでは、プログラムの Python のモジュールを exe の
+中に入れ、そこから読みます（Python 3.12 そのものは同じ規則で探します）。
 
 ⚠ 2026-11-06（pandas_import_plan.md の 3-2）に読み方を 1 つにしました。以前の `import[py]` は Python のソースを Arrow の
 文へ変換して Arrow が実行し（C 拡張・標準ライブラリ・動的な仕掛けを扱えなかった）、CPython で実行する読み方は

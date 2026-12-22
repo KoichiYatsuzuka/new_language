@@ -519,3 +519,19 @@ exe の中の Python のモジュールは一時ファイルを作らずにメ�
 - `cargo test --lib`: 1,747 件中 1,746 件（DxLib の 1 件）。`mem_dll` の単体テスト 3 件（clang で作った C の DLL を 2 回読み込み、大域が別々・
   C ランタイムの `malloc` / `snprintf` が動く。DLL でないもの・exe・TLS を使う DLL・切れた DLL は断る）。単独で動く入口が DLL を開けないときの
   エラーの文言のテストを直した。`cargo test -p arrow-runtime -p arrow-launcher -p arrow-standalone`: 4 / 3 / 3 件。`release_smoke` ok。
+
+## 4-4 目標 2 の完了条件を確かめ、例題を足す（2026-12-23）
+
+- `standalone_gate.ps1 -Goal 2`（4-3 と同じ exe）: 624 件中 623 件（落ちるのは D-6 で仕様とした `recursion_limit` だけ）、Python は 142 / 142
+  （Python の無い回で足りない Python を示すことを含む）。FILES・DEPS・TEMP の確かめで落ちたものは無い。ビルド 175.8 秒・実行 75.9 秒。
+  ⇒ 目標 2 は D-6 の条件で届いた。
+- 例題 `examples/apps/one_exe.ar`（`import one_exe_lib.stock`・`args` で品目と数を受け取る・在庫より多いと `ValueError`）。
+  `--standalone-exe` で出力のフォルダに `one_exe.exe`（12.9 MB）だけができ、`%TEMP%` から PATH を System32 だけにして走らせると、引数なし・
+  `--item pear --count 2`・`--item pear --count 9` の 3 通りで exit と標準出力が `arrow examples/apps/one_exe.ar` と同じ。
+  `--count 9` の stderr はトレースバックの入口の枠だけ違う（`arrow` は `File "", in <module>`（open_bugs.md #11）、exe は `line 23, col 1`
+  （呼び出しの列は 12・#122 に追記））。`arrow` の側は 4-2 のコミットの exe でも同じ。
+- C++ の import（`gate/ffi/async_native_call.ar`）は `--standalone-exe` が ParseError で止める（D-1）。
+- README.md・`docs/grammar/00_overview.md`（入口の表と CLI の一覧に `--standalone-exe` / `--bundle`）・`docs/grammar/09_imports.md`
+  （exe 1 つのときの Python のモジュール）に書いた。
+- `gates_every_time` OK。`check_examples` 847 件中 846 件（落ちたのは `event_external_handler`: この PC の `ar_config.json` に Rust の
+  crate `libm` の場所が無い・使い方の `-Allow` の例と同じもの）。
