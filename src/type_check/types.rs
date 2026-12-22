@@ -19,6 +19,12 @@ pub struct BuiltinTypeName {
     pub doc: &'static str,
 }
 
+// ルートの bin は使わない（[`BuiltinTypeName`] と同じ）
+#[allow(dead_code)]
+const fn builtin_type(name: &'static str, form: &'static str, arity: usize, doc: &'static str) -> BuiltinTypeName {
+    BuiltinTypeName { name, form, arity, doc }
+}
+
 /// **型注釈に書ける組み込みの型名の一覧**（VS Code 拡張の補完が wasm 経由で受け取る・`ar_builtin_types`）。
 ///
 /// `builtins.ars` では `int` / `str` / `float` … が**変換関数**（`fn int(..)`）として宣言されているので、
@@ -31,41 +37,41 @@ pub struct BuiltinTypeName {
 // ルートの bin は使わない（使うのは `arrow-frontend` の `ar_builtin_types` とテスト）
 #[allow(dead_code)]
 pub const BUILTIN_TYPE_NAMES: &[BuiltinTypeName] = &[
-    BuiltinTypeName { name: "int", form: "int", arity: 0, doc: "整数（i64）" },
-    BuiltinTypeName { name: "uint", form: "uint", arity: 0, doc: "符号なし整数（int の所へは int にして入る）" },
-    BuiltinTypeName { name: "float", form: "float", arity: 0, doc: "浮動小数点数（f64）" },
-    BuiltinTypeName { name: "complex", form: "complex", arity: 0, doc: "複素数" },
-    BuiltinTypeName { name: "str", form: "str", arity: 0, doc: "文字列" },
-    BuiltinTypeName { name: "bytes", form: "bytes", arity: 0, doc: "バイト列" },
-    BuiltinTypeName { name: "bool", form: "bool", arity: 0, doc: "真偽値" },
-    BuiltinTypeName { name: "None", form: "None", arity: 0, doc: "値が無いこと" },
-    BuiltinTypeName { name: "Undefined", form: "Undefined", arity: 0, doc: "未定義の値" },
-    BuiltinTypeName { name: "Any", form: "Any", arity: 0, doc: "任意の型（使う前に型を確かめる）" },
-    BuiltinTypeName { name: "object", form: "object", arity: 0, doc: "すべての値の基底（静的には Any と同じ）" },
-    BuiltinTypeName { name: "Self", form: "Self", arity: 0, doc: "このクラス自身の型" },
-    BuiltinTypeName { name: "list", form: "list[T]", arity: 1, doc: "リスト" },
-    BuiltinTypeName { name: "dict", form: "dict[K, V]", arity: 2, doc: "辞書" },
-    BuiltinTypeName { name: "set", form: "set[T]", arity: 1, doc: "集合" },
-    BuiltinTypeName { name: "frozenset", form: "frozenset[T]", arity: 1, doc: "変更できない集合" },
-    BuiltinTypeName { name: "tuple", form: "tuple[T, ...]", arity: 1, doc: "タプル" },
-    BuiltinTypeName { name: "fixed_list", form: "fixed_list[T]", arity: 1, doc: "長さを変えないリスト" },
-    BuiltinTypeName { name: "list_like", form: "list_like[T]", arity: 1, doc: "list / fixed_list のどちらも受ける" },
-    BuiltinTypeName { name: "py_list", form: "py_list[T]", arity: 1, doc: "CPython の list（`=>` で変換）" },
-    BuiltinTypeName { name: "py_dict", form: "py_dict[K, V]", arity: 2, doc: "CPython の dict（`=>` で変換）" },
-    BuiltinTypeName { name: "py_set", form: "py_set[T]", arity: 1, doc: "CPython の set（`=>` で変換）" },
-    BuiltinTypeName { name: "Option", form: "Option[T]", arity: 1, doc: "T か None" },
-    BuiltinTypeName { name: "Result", form: "Result[T, E]", arity: 2, doc: "成功の値かエラー" },
-    BuiltinTypeName { name: "Union", form: "Union[A, B, ...]", arity: 2, doc: "いずれかの型" },
-    BuiltinTypeName { name: "Intersection", form: "Intersection[A, B, ...]", arity: 2, doc: "すべての型を満たす" },
-    BuiltinTypeName { name: "type", form: "type[T]", arity: 1, doc: "型そのもの" },
-    BuiltinTypeName { name: "generator", form: "generator[T]", arity: 1, doc: "gen 関数が返すジェネレータ" },
-    BuiltinTypeName { name: "function", form: "function[params] -> R", arity: 0, doc: "関数" },
-    BuiltinTypeName { name: "Ptr", form: "Ptr[T]", arity: 1, doc: "C のポインタ" },
-    BuiltinTypeName { name: "Code", form: "Code", arity: 0, doc: "コード片（メタプログラミング）" },
-    BuiltinTypeName { name: "meta_instance", form: "meta_instance", arity: 0, doc: "インスタンスのメタ情報" },
-    BuiltinTypeName { name: "meta_function", form: "meta_function", arity: 0, doc: "関数のメタ情報" },
-    BuiltinTypeName { name: "meta_class", form: "meta_class", arity: 0, doc: "クラスのメタ情報" },
-    BuiltinTypeName { name: "meta_member", form: "meta_member", arity: 0, doc: "メンバのメタ情報" },
+    builtin_type("int", "int", 0, "整数（i64）"),
+    builtin_type("uint", "uint", 0, "符号なし整数（int の所へは int にして入る）"),
+    builtin_type("float", "float", 0, "浮動小数点数（f64）"),
+    builtin_type("complex", "complex", 0, "複素数"),
+    builtin_type("str", "str", 0, "文字列"),
+    builtin_type("bytes", "bytes", 0, "バイト列"),
+    builtin_type("bool", "bool", 0, "真偽値"),
+    builtin_type("None", "None", 0, "値が無いこと"),
+    builtin_type("Undefined", "Undefined", 0, "未定義の値"),
+    builtin_type("Any", "Any", 0, "任意の型（使う前に型を確かめる）"),
+    builtin_type("object", "object", 0, "すべての値の基底（静的には Any と同じ）"),
+    builtin_type("Self", "Self", 0, "このクラス自身の型"),
+    builtin_type("list", "list[T]", 1, "リスト"),
+    builtin_type("dict", "dict[K, V]", 2, "辞書"),
+    builtin_type("set", "set[T]", 1, "集合"),
+    builtin_type("frozenset", "frozenset[T]", 1, "変更できない集合"),
+    builtin_type("tuple", "tuple[T, ...]", 1, "タプル"),
+    builtin_type("fixed_list", "fixed_list[T]", 1, "長さを変えないリスト"),
+    builtin_type("list_like", "list_like[T]", 1, "list / fixed_list のどちらも受ける"),
+    builtin_type("py_list", "py_list[T]", 1, "CPython の list（`=>` で変換）"),
+    builtin_type("py_dict", "py_dict[K, V]", 2, "CPython の dict（`=>` で変換）"),
+    builtin_type("py_set", "py_set[T]", 1, "CPython の set（`=>` で変換）"),
+    builtin_type("Option", "Option[T]", 1, "T か None"),
+    builtin_type("Result", "Result[T, E]", 2, "成功の値かエラー"),
+    builtin_type("Union", "Union[A, B, ...]", 2, "いずれかの型"),
+    builtin_type("Intersection", "Intersection[A, B, ...]", 2, "すべての型を満たす"),
+    builtin_type("type", "type[T]", 1, "型そのもの"),
+    builtin_type("generator", "generator[T]", 1, "gen 関数が返すジェネレータ"),
+    builtin_type("function", "function[params] -> R", 0, "関数"),
+    builtin_type("Ptr", "Ptr[T]", 1, "C のポインタ"),
+    builtin_type("Code", "Code", 0, "コード片（メタプログラミング）"),
+    builtin_type("meta_instance", "meta_instance", 0, "インスタンスのメタ情報"),
+    builtin_type("meta_function", "meta_function", 0, "関数のメタ情報"),
+    builtin_type("meta_class", "meta_class", 0, "クラスのメタ情報"),
+    builtin_type("meta_member", "meta_member", 0, "メンバのメタ情報"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -922,69 +928,39 @@ impl InferredType {
 
     /// `function[...]->R` または `function{...}->R` 形式の関数型アノテーションを解析する。
     fn parse_fn_type_ann(rest: &str) -> Option<Self> {
-        let (params, after_params) = if rest.starts_with('[') {
-            let close = Self::find_closing_bracket(rest, '[', ']')?;
-            let inner = &rest[1..close];
-            let after = &rest[close + 1..];
-            let params = if inner.trim().is_empty() {
-                vec![]
-            } else {
-                let parts = split_top_level_commas_fn(inner);
+        // `[型, ..]` は名前を省ける（1 から順に番号を付けて名付ける）。`{名前: 型, ..}` は名前が要る
+        let brackets = match rest.chars().next() {
+            Some('[') => Some(('[', ']')),
+            Some('{') => Some(('{', '}')),
+            _ => None,
+        };
+        let (params, after_params) = match brackets {
+            Some((open, close)) => {
+                let end = Self::find_closing_bracket(rest, open, close)?;
+                let inner = &rest[1..end];
+                let parts = if inner.trim().is_empty() { Vec::new() } else { split_top_level_commas_fn(inner) };
                 let mut out = Vec::new();
                 for (i, part) in parts.iter().enumerate() {
                     let p = part.trim();
-                    let (mutable, type_str) = if let Some(t) = p.strip_prefix("mut ") {
+                    let (mutable, decl) = if let Some(t) = p.strip_prefix("mut ") {
                         (true, t.trim())
                     } else if let Some(t) = p.strip_prefix("let ") {
                         (false, t.trim())
                     } else {
                         (false, p)
                     };
-                    let (name, ty_s) = if let Some(colon) = type_str.find(':') {
-                        (
-                            type_str[..colon].trim().to_string(),
-                            type_str[colon + 1..].trim(),
-                        )
-                    } else {
-                        (format!("param{}", i + 1), type_str)
+                    let (name, ty_s) = match decl.split_once(':') {
+                        Some((n, t)) => (n.trim().to_string(), t.trim()),
+                        None if open == '[' => (format!("param{}", i + 1), decl),
+                        None => return None,
                     };
                     let ty = Self::from_ann(ty_s).unwrap_or(Self::Any);
                     // 型注釈にデフォルト値は書けないので常に `has_default: false`。
                     out.push(FnTypeParam { name, mutable, ty, has_default: false });
                 }
-                out
-            };
-            (Some(params), after)
-        } else if rest.starts_with('{') {
-            let close = Self::find_closing_bracket(rest, '{', '}')?;
-            let inner = &rest[1..close];
-            let after = &rest[close + 1..];
-            let params = if inner.trim().is_empty() {
-                vec![]
-            } else {
-                let parts = split_top_level_commas_fn(inner);
-                let mut out = Vec::new();
-                for part in parts.iter() {
-                    let p = part.trim();
-                    let (mutable, rest_p) = if let Some(t) = p.strip_prefix("mut ") {
-                        (true, t.trim())
-                    } else if let Some(t) = p.strip_prefix("let ") {
-                        (false, t.trim())
-                    } else {
-                        (false, p)
-                    };
-                    let colon = rest_p.find(':')?;
-                    let name = rest_p[..colon].trim().to_string();
-                    let ty_s = rest_p[colon + 1..].trim();
-                    let ty = Self::from_ann(ty_s).unwrap_or(Self::Any);
-                    // 型注釈にデフォルト値は書けないので常に `has_default: false`。
-                    out.push(FnTypeParam { name, mutable, ty, has_default: false });
-                }
-                out
-            };
-            (Some(params), after)
-        } else {
-            (None, rest)
+                (Some(out), &rest[end + 1..])
+            }
+            None => (None, rest),
         };
 
         let return_type = if let Some(ret_s) = after_params.strip_prefix("->") {

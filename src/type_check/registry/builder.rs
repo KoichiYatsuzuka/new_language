@@ -175,7 +175,7 @@ fn names_types_by_module(lang: &str) -> bool {
 }
 
 /// 展開器が置いたテンプレートの具体化（`Box[int]` のような名前の宣言）なら、その名前（タスク 2-16）。
-fn instance_decl_name(st: &Stmt) -> Option<&str> {
+pub(in crate::type_check) fn instance_decl_name(st: &Stmt) -> Option<&str> {
     match st {
         Stmt::ClassDef { name, template_params, .. }
         | Stmt::FnDef { name, template_params, .. }
@@ -394,18 +394,7 @@ impl TypeRegistryBuilder {
                         .and_then(InferredType::from_ann)
                         .map(|t| self.resolve_protocol_type(t));
                     let sig = self.sig_of(params, ret);
-                    if self.fn_depth == 0 || !template_params.is_empty() {
-                        self.note_main_fn(name);
-                        self.reg.fn_sigs.entry(name.clone()).or_default().push(sig);
-                    }
-                    // 実体化呼び出しの引数検査に要る（型変数名と並び）。
-                    if !template_params.is_empty() {
-                        self.reg.template_params.insert(
-                            name.clone(),
-                            template_params.iter().map(|p| p.name.clone()).collect(),
-                        );
-                    }
-                    self.collect_fn_body(body);
+                    self.register_fn(name, sig, template_params, body);
                 }
                 // ⚠⚠ **`gen` も関数と同じく登録する**（フェーズ10 10-7）。以前は登録が無く、
                 //    `gen` の名前は `Unresolved` だったので、呼び出しの結果の型が分からず
@@ -420,17 +409,7 @@ impl TypeRegistryBuilder {
                         .and_then(InferredType::from_ann)
                         .map(|t| InferredType::IteratorOf(Box::new(self.resolve_protocol_type(t))));
                     let sig = self.sig_of(params, ret);
-                    if self.fn_depth == 0 || !template_params.is_empty() {
-                        self.note_main_fn(name);
-                        self.reg.fn_sigs.entry(name.clone()).or_default().push(sig);
-                    }
-                    if !template_params.is_empty() {
-                        self.reg.template_params.insert(
-                            name.clone(),
-                            template_params.iter().map(|p| p.name.clone()).collect(),
-                        );
-                    }
-                    self.collect_fn_body(body);
+                    self.register_fn(name, sig, template_params, body);
                 }
                 Stmt::ClassDef {
                     name, bases, base_args, body, template_params, decorators, ..
@@ -855,6 +834,27 @@ impl TypeRegistryBuilder {
         }
     }
 
+    /// クラスのメソッドのシグネチャ。最上位の関数（[`Self::sig_of`]）と違い、注釈を protocol の型へ読み替えず、既定値の値も
+    /// 持たない（呼ぶ側に焼き入れない・call_speed_plan.md 5-1）。
+    fn method_sig(&self, params: &[Param], ret: Option<InferredType>) -> FnSig {
+        FnSig { literal_defaults: Vec::new(), ..Self::sig_from(params, ret, &|t| t, self.arrow_source()) }
+    }
+
+    /// 最上位（とテンプレート）の `fn` / `gen` をシグネチャの表に登録し、本体の中の宣言を集める。
+    fn register_fn(&mut self, name: &str, sig: FnSig, template_params: &[crate::ast::TemplateParam], body: &[Stmt]) {
+        if self.fn_depth == 0 || !template_params.is_empty() {
+            self.note_main_fn(name);
+            self.reg.fn_sigs.entry(name.to_string()).or_default().push(sig);
+        }
+        // 実体化呼び出しの引数検査に要る（型変数名と並び）。
+        if !template_params.is_empty() {
+            self.reg
+                .template_params
+                .insert(name.to_string(), template_params.iter().map(|p| p.name.clone()).collect());
+        }
+        self.collect_fn_body(body);
+    }
+
     /// クラス本体のメソッドシグネチャを収集して `class_method_sigs` に登録する。
     fn collect_class_methods(&mut self, name: &str, body: &[Stmt]) {
         let mut cls_methods: HashMap<String, Vec<FnSig>> = HashMap::new();
@@ -872,41 +872,7 @@ impl TypeRegistryBuilder {
                 } else {
                     mname.clone()
                 };
-                let variadic_param = params.iter().find(|p| p.variadic);
-                let open_arity = Self::has_open_arity(params);
-                let sig = FnSig {
-                    // 既定値の値は持たない（呼ぶ側に焼き入れない・call_speed_plan.md 5-1）
-                    literal_defaults: Vec::new(),
-                    // ⚠ `params` と**同じ絞り込み**で並べること（B11）。
-                    param_mutable: params
-                        .iter()
-                        .filter(|p| Self::is_normal_param(p))
-                        .map(|p| p.mutable)
-                        .collect(),
-                    params: params
-                        .iter()
-                        .filter(|p| Self::is_normal_param(p))
-                        .map(|p| {
-                            (
-                                p.name.clone(),
-                                p.type_ann.as_deref().and_then(InferredType::from_ann),
-                            )
-                        })
-                        .collect(),
-                    required_count: params
-                        .iter()
-                        .filter(|p| {
-                            Self::is_normal_param(p) && p.default.is_none()
-                        })
-                        .count(),
-                    return_type: return_type
-                        .as_deref()
-                        .and_then(InferredType::from_ann),
-                    variadic_type: variadic_param
-                        .and_then(|p| p.type_ann.as_deref().and_then(InferredType::from_ann))
-                        .or(if open_arity { Some(InferredType::Any) } else { None }),
-                    variadic_keyword_only: self.arrow_source(),
-                };
+                let sig = self.method_sig(params, return_type.as_deref().and_then(InferredType::from_ann));
                 cls_methods.entry(storage_name).or_default().push(sig);
             }
             // ⚠⚠ **`gen` メソッドがここに登録されていなかった**（既存のドリフト）。
@@ -923,43 +889,12 @@ impl TypeRegistryBuilder {
                 ..
             } = s
             {
-                let variadic_param = params.iter().find(|p| p.variadic);
-                let open_arity = Self::has_open_arity(params);
-                let sig = FnSig {
-                    // 既定値の値は持たない（呼ぶ側に焼き入れない・call_speed_plan.md 5-1）
-                    literal_defaults: Vec::new(),
-                    // ⚠ `params` と**同じ絞り込み**で並べること（B11）。
-                    param_mutable: params
-                        .iter()
-                        .filter(|p| Self::is_normal_param(p))
-                        .map(|p| p.mutable)
-                        .collect(),
-                    params: params
-                        .iter()
-                        .filter(|p| Self::is_normal_param(p))
-                        .map(|p| {
-                            (
-                                p.name.clone(),
-                                p.type_ann.as_deref().and_then(InferredType::from_ann),
-                            )
-                        })
-                        .collect(),
-                    required_count: params
-                        .iter()
-                        .filter(|p| Self::is_normal_param(p) && p.default.is_none())
-                        .count(),
-                    return_type: Some(
-                        yield_type
-                            .as_deref()
-                            .and_then(InferredType::from_ann)
-                            .map(|t| InferredType::IteratorOf(Box::new(t)))
-                            .unwrap_or_else(|| InferredType::NamedInstance("generator".to_string())),
-                    ),
-                    variadic_type: variadic_param
-                        .and_then(|p| p.type_ann.as_deref().and_then(InferredType::from_ann))
-                        .or(if open_arity { Some(InferredType::Any) } else { None }),
-                    variadic_keyword_only: self.arrow_source(),
-                };
+                let ret = yield_type
+                    .as_deref()
+                    .and_then(InferredType::from_ann)
+                    .map(|t| InferredType::IteratorOf(Box::new(t)))
+                    .unwrap_or_else(|| InferredType::NamedInstance("generator".to_string()));
+                let sig = self.method_sig(params, Some(ret));
                 cls_methods.entry(mname.clone()).or_default().push(sig);
             }
         }

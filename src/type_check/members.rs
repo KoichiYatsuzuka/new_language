@@ -90,14 +90,37 @@ impl TypeChecker {
         members
     }
 
+    /// 交差型の 2 つの構成型のメンバー `name` が両立しないことを報告する。
+    fn report_member_conflict(&mut self, name: &str, type_a: &str, type_b: &str, reason: String, span: Option<crate::token::Span>) {
+        self.report_error(errors::StaticTypeError {
+            kind: errors::TypeErrorKind::IntersectionMemberConflict {
+                member_name: name.to_string(),
+                type_a: type_a.to_string(),
+                type_b: type_b.to_string(),
+                reason,
+            },
+            span,
+        });
+    }
+
+    /// 交差型の 2 つの構成型が同じ名前のメンバー `name` を持つことを警告する。
+    fn report_member_duplicate(&mut self, name: &str, type_a: &str, type_b: &str, span: Option<crate::token::Span>) {
+        self.report_warning(errors::StaticTypeWarning {
+            kind: errors::TypeWarningKind::IntersectionMemberDuplicate {
+                member_name: name.to_string(),
+                type_a: type_a.to_string(),
+                type_b: type_b.to_string(),
+            },
+            span,
+        });
+    }
+
     /// 交差型の構成型間のメンバー互換性を検査し、重複は警告、競合はエラーを収集する。
     pub(crate) fn check_intersection_members(
         &mut self,
         types: &[InferredType],
         span: Option<crate::token::Span>,
     ) {
-        use errors::{StaticTypeError, StaticTypeWarning, TypeErrorKind, TypeWarningKind};
-
         if types.len() < 2 {
             return;
         }
@@ -139,24 +162,9 @@ impl TypeChecker {
                             } else {
                                 format!("field qualifier differs: {:?} vs {:?}", ka, kb)
                             };
-                            self.report_error(StaticTypeError {
-                                kind: TypeErrorKind::IntersectionMemberConflict {
-                                    member_name: name.clone(),
-                                    type_a: type_a.clone(),
-                                    type_b: type_b.to_string(),
-                                    reason,
-                                },
-                                span: span.clone(),
-                            });
+                            self.report_member_conflict(name, type_a, type_b, reason, span.clone());
                         } else {
-                            self.report_warning(StaticTypeWarning {
-                                kind: TypeWarningKind::IntersectionMemberDuplicate {
-                                    member_name: name.clone(),
-                                    type_a: type_a.clone(),
-                                    type_b: type_b.to_string(),
-                                },
-                                span: span.clone(),
-                            });
+                            self.report_member_duplicate(name, type_a, type_b, span.clone());
                         }
                     }
                     (MemberKind::Method { sigs: sigs_a, .. },
@@ -164,7 +172,6 @@ impl TypeChecker {
                         // Check if any sig from A is identical to any sig from B (same types)
                         // or if there's a non-overloadable conflict
                         let mut found_conflict = false;
-                        let mut found_duplicate = false;
                         'outer: for sig_a in sigs_a {
                             for sig_b in sigs_b {
                                 // Compare params (ignoring self)
@@ -188,54 +195,18 @@ impl TypeChecker {
                                     found_conflict = true;
                                     break 'outer;
                                 }
-                                // Identical → duplicate warning
-                                if sig_a.return_type == sig_b.return_type {
-                                    found_duplicate = true;
-                                }
                             }
                         }
                         if found_conflict {
-                            self.report_error(StaticTypeError {
-                                kind: TypeErrorKind::IntersectionMemberConflict {
-                                    member_name: name.clone(),
-                                    type_a: type_a.clone(),
-                                    type_b: type_b.to_string(),
-                                    reason: "method signatures have same parameter types but different parameter names (non-overloadable)".to_string(),
-                                },
-                                span: span.clone(),
-                            });
-                        } else if found_duplicate {
-                            self.report_warning(StaticTypeWarning {
-                                kind: TypeWarningKind::IntersectionMemberDuplicate {
-                                    member_name: name.clone(),
-                                    type_a: type_a.clone(),
-                                    type_b: type_b.to_string(),
-                                },
-                                span: span.clone(),
-                            });
+                            self.report_member_conflict(name, type_a, type_b, "method signatures have same parameter types but different parameter names (non-overloadable)".to_string(), span.clone());
                         } else {
-                            // Different signatures (overloadable) → warning
-                            self.report_warning(StaticTypeWarning {
-                                kind: TypeWarningKind::IntersectionMemberDuplicate {
-                                    member_name: name.clone(),
-                                    type_a: type_a.clone(),
-                                    type_b: type_b.to_string(),
-                                },
-                                span: span.clone(),
-                            });
+                            // 同じシグネチャでも、違うシグネチャ（多重定義できる）でも警告だけ
+                            self.report_member_duplicate(name, type_a, type_b, span.clone());
                         }
                     }
                     _ => {
                         // One is a field, the other is a method — conflict
-                        self.report_error(StaticTypeError {
-                            kind: TypeErrorKind::IntersectionMemberConflict {
-                                member_name: name.clone(),
-                                type_a: type_a.clone(),
-                                type_b: type_b.to_string(),
-                                reason: "member is a field in one type and a method in another".to_string(),
-                            },
-                            span: span.clone(),
-                        });
+                        self.report_member_conflict(name, type_a, type_b, "member is a field in one type and a method in another".to_string(), span.clone());
                     }
                 }
             }

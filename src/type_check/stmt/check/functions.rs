@@ -151,20 +151,7 @@ impl TypeChecker {
             // 装飾子のエラーは装飾子の式を指す（diagnostic_position_plan.md の 3-4）。
             self.with_anchor_at(dec, |c| c.check_decorator(dec, true, name));
         }
-        for param in params.iter() {
-            if param.name == "self" || param.variadic {
-                continue;
-            }
-            if param.type_ann.is_none() {
-                self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::MissingParamTypeAnn {
-                        func_name: name.to_string(),
-                        param_name: param.name.clone(),
-                    },
-                    span: None,
-                });
-            }
-        }
+        self.check_params_annotated(name, params);
         match return_type {
             None => self.report_error(StaticTypeError {
                 kind: TypeErrorKind::MissingReturnTypeAnn { func_name: name.to_string() },
@@ -203,22 +190,9 @@ impl TypeChecker {
         //    が黙って通っていた。引数・戻り値は `fn_sigs` に揃っている。
         //    ⚠ `fn_value_type` が `None` を返す場合（オーバーロード・テンプレート関数）は
         //    従来どおり `Unresolved`。関数値としての型が 1 つに決まらないため。
-        // ⚠ メソッド（クラス・trait の本体の直下）は宣言しない（1-3・`Stmt::Field` のアームと同じ理由）。
-        if let Some(i) = self.group_predeclared.iter().position(|n| n == name) {
-            // 組の名前として先に宣言済み（`predeclare_fn_group`・3-2）。
-            self.group_predeclared.remove(i);
-        } else if !self.state.in_class_body() {
-            // 入れ子の関数のシグネチャは、ここでこのスコープへ積む（name_scope_plan.md の 1-7・`CheckState::declare_local_fn`）。
-            if self.state.in_deferred_body() && template_params.is_empty() {
-                let ret = return_type
-                    .and_then(InferredType::from_ann)
-                    .map(|t| self.registry.resolve_protocol_ann(t));
-                let sig = self.registry.sig_of(params, ret);
-                self.state.declare_local_fn(name.to_string(), sig);
-            }
-            let self_ty = self.fn_value_type(name).unwrap_or(InferredType::Unresolved);
-            self.declare(name.to_string(), self_ty, false);
-        }
+        self.declare_fn_value(name, params, template_params, |c| {
+            return_type.and_then(InferredType::from_ann).map(|t| c.registry.resolve_protocol_ann(t))
+        });
         self.push_scope();
         // ⚠ 関数自身の型変数（`fn f[T]`）を積む。囲みクラスの型変数は `ClassDef` 側が
         //    既に積んでいるので、ここでは追加するだけでよい。
@@ -227,14 +201,7 @@ impl TypeChecker {
         // ⚠⚠ **注釈の妥当性検査は型変数を積んだ後で行う**（タスク 8.1 / 8.5）。
         //    `is_type_param` は**スコープ状態**なので、積む前に見ると `fn f[T](x: T)` の
         //    `T` を「存在しない型名」と誤判定する（8.5 の計測で実測した）。
-        for param in params.iter() {
-            if let Some(ann) = param.type_ann.as_deref() {
-                self.check_ann_not_bare(
-                    ann,
-                    &format!("parameter `{}` of `{name}`", param.name),
-                );
-            }
-        }
+        self.check_param_anns(params, &format!("`{name}`"));
         if let Some(rt) = return_type {
             self.check_ann_not_bare(rt, &format!("return type of `{name}`"));
         }
@@ -294,20 +261,7 @@ impl TypeChecker {
         yield_type: Option<&str>,
         body: &[Stmt],
     ) {
-        for param in params.iter() {
-            if param.name == "self" || param.variadic {
-                continue;
-            }
-            if param.type_ann.is_none() {
-                self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::MissingParamTypeAnn {
-                        func_name: name.to_string(),
-                        param_name: param.name.clone(),
-                    },
-                    span: None,
-                });
-            }
-        }
+        self.check_params_annotated(name, params);
         if yield_type.is_none() {
             self.report_error(StaticTypeError {
                 kind: TypeErrorKind::MissingReturnTypeAnn { func_name: name.to_string() },
@@ -317,22 +271,10 @@ impl TypeChecker {
         // ⚠ `gen` の名前も関数値としての型で宣言する（`check_fn_def` と同じ・フェーズ10 10-7）。
         //   結果の型は `generator[T]`。以前は `Unresolved` だったので、入れ子の `gen` を呼んだ結果に
         //   型が付かなかった。
-        // ⚠ メソッド（クラス・trait の本体の直下）は宣言しない（1-3・`Stmt::Field` のアームと同じ理由）。
-        if let Some(i) = self.group_predeclared.iter().position(|n| n == name) {
-            // 組の名前として先に宣言済み（`predeclare_fn_group`・3-2）。
-            self.group_predeclared.remove(i);
-        } else if !self.state.in_class_body() {
-            // 入れ子の `gen` も入れ子の関数と同じ（1-7）。結果の型はジェネレータ（`registry/builder.rs` の `GenDef` と同じ）。
-            if self.state.in_deferred_body() && template_params.is_empty() {
-                let ret = yield_type
-                    .and_then(InferredType::from_ann)
-                    .map(|t| InferredType::IteratorOf(Box::new(self.registry.resolve_protocol_ann(t))));
-                let sig = self.registry.sig_of(params, ret);
-                self.state.declare_local_fn(name.to_string(), sig);
-            }
-            let self_ty = self.fn_value_type(name).unwrap_or(InferredType::Unresolved);
-            self.declare(name.to_string(), self_ty, false);
-        }
+        // 結果の型はジェネレータ（`registry/builder.rs` の `GenDef` と同じ）。
+        self.declare_fn_value(name, params, template_params, |c| {
+            yield_type.and_then(InferredType::from_ann).map(|t| InferredType::IteratorOf(Box::new(c.registry.resolve_protocol_ann(t))))
+        });
         self.push_scope();
         // ⚠⚠ **`gen` 自身の型変数（`gen take[T]`）を積んでから注釈を検査する**（フェーズ10 10-1）。
         //    以前は「`gen` には型変数の投入が無いので、ここで検査してよい」と書いてあったがエラーで、
@@ -340,14 +282,7 @@ impl TypeChecker {
         //    「`T` は知らない型」と誤って弾かれた。囲みクラスの型変数は `ClassDef` 側が積んでいる。
         let saved_tp =
             self.state.push_type_params(template_params.iter().map(|p| p.name.clone()));
-        for param in params.iter() {
-            if let Some(ann) = param.type_ann.as_deref() {
-                self.check_ann_not_bare(
-                    ann,
-                    &format!("parameter `{}` of gen `{name}`", param.name),
-                );
-            }
-        }
+        self.check_param_anns(params, &format!("gen `{name}`"));
         if let Some(yt) = yield_type {
             self.check_ann_not_bare(yt, &format!("yield type of gen `{name}`"));
         }
@@ -374,6 +309,52 @@ impl TypeChecker {
         self.state.exit_gen_body(prev_gen);
         self.state.pop_type_params(saved_tp);
         self.pop_scope();
+    }
+
+    /// 注釈の無い仮引数を報告する（`self` と可変長は除く）。`fn` と `gen` で共通。
+    fn check_params_annotated(&mut self, func_name: &str, params: &[Param]) {
+        for param in params.iter().filter(|p| p.name != "self" && !p.variadic && p.type_ann.is_none()) {
+            self.report_error(StaticTypeError {
+                kind: TypeErrorKind::MissingParamTypeAnn {
+                    func_name: func_name.to_string(),
+                    param_name: param.name.clone(),
+                },
+                span: None,
+            });
+        }
+    }
+
+    /// 仮引数の注釈の妥当性を検査する。`owner` はエラーに出す持ち主（`` `f` `` / ``gen `g` ``）。
+    fn check_param_anns(&mut self, params: &[Param], owner: &str) {
+        for param in params {
+            if let Some(ann) = param.type_ann.as_deref() {
+                self.check_ann_not_bare(ann, &format!("parameter `{}` of {owner}", param.name));
+            }
+        }
+    }
+
+    /// `fn` / `gen` の名前を、関数の値としての型で今のスコープに宣言する。`result` は呼び出しの結果の型を注釈から作る。
+    /// ⚠ メソッド（クラス・trait の本体の直下）は宣言しない（1-3・`Stmt::Field` のアームと同じ理由）。
+    fn declare_fn_value(
+        &mut self,
+        name: &str,
+        params: &[Param],
+        template_params: &[crate::ast::TemplateParam],
+        result: impl FnOnce(&Self) -> Option<InferredType>,
+    ) {
+        if let Some(i) = self.group_predeclared.iter().position(|n| n == name) {
+            // 組の名前として先に宣言済み（`predeclare_fn_group`・3-2）。
+            self.group_predeclared.remove(i);
+        } else if !self.state.in_class_body() {
+            // 入れ子の関数のシグネチャは、ここでこのスコープへ積む（name_scope_plan.md の 1-7・`CheckState::declare_local_fn`）。
+            if self.state.in_deferred_body() && template_params.is_empty() {
+                let ret = result(self);
+                let sig = self.registry.sig_of(params, ret);
+                self.state.declare_local_fn(name.to_string(), sig);
+            }
+            let self_ty = self.fn_value_type(name).unwrap_or(InferredType::Unresolved);
+            self.declare(name.to_string(), self_ty, false);
+        }
     }
 
     /// 関数パラメータ1つをスコープに束縛する（`self`・可変長・通常引数を区別）。`in_gen` はジェネレータ関数の引数か。`binding` は Python のオブジェクトを

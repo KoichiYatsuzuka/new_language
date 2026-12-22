@@ -3,23 +3,10 @@
 use {
     crate::ast::{Expr, Stmt, TupleTarget},
     crate::type_check::errors::{StaticTypeError, TypeErrorKind},
+    crate::type_check::registry::builder::instance_decl_name,
     crate::type_check::types::{FnTypeParam, InferredType},
     crate::type_check::TypeChecker,
 };
-
-/// 展開器が置いたテンプレートの具体化（`Box[int]` のような名前の宣言）なら、その名前（タスク 2-16）。
-fn instance_decl_name(st: &Stmt) -> Option<&str> {
-    match st {
-        Stmt::ClassDef { name, template_params, .. }
-        | Stmt::FnDef { name, template_params, .. }
-        | Stmt::GenDef { name, template_params, .. }
-            if template_params.is_empty() && name.ends_with(']') =>
-        {
-            Some(name)
-        }
-        _ => None,
-    }
-}
 
 /// テンプレートの宣言か。
 fn is_template_decl(st: &Stmt) -> bool {

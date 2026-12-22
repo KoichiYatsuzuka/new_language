@@ -164,82 +164,52 @@ impl TypeChecker {
                         },
                         span: None,
                     }),
-                    Some(param_pos) => {
-                        let param = &params[param_pos];
-                        // ⚠ `mut` 引数（write-back）は拡大を許さない（`type_matches` の doc）。
-                        let ok = if param.mutable {
-                            self.types_compatible(arg_ty, &param.ty, Site::MutParam)
-                        } else {
-                            self.types_compatible(arg_ty, &param.ty, Site::LetParam)
-                        };
-                        // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
-                        if param.ty != InferredType::Any
-                            && !ok
-                            && !self.accept_as_base_arg(Some(arg_expr), arg_ty, &param.ty, param.mutable)
-                        {
-                            self.report_error_at(arg_expr, StaticTypeError {
-                                kind: TypeErrorKind::CallArgTypeMismatch {
-                                    func_name: func_name.to_string(),
-                                    param_index: param_pos,
-                                    expected: param.ty.clone(),
-                                    got: arg_ty.clone(),
-                                },
-                                span: None,
-                            });
-                        }
-                        if param.mutable
-                            && self.path_is_mutable(arg_expr) == Some(false)
-                            && !Self::mut_arg_exempt(arg_ty)
-                        {
-                            self.report_error_at(arg_expr, StaticTypeError {
-                                kind: TypeErrorKind::CallMutParamWithImmutableArg {
-                                    func_name: func_name.to_string(),
-                                    param_name: param.name.clone(),
-                                },
-                                span: None,
-                            });
-                        }
-                    }
+                    Some(param_pos) => self.check_fn_type_arg(func_name, param_pos, &params[param_pos], arg_expr, arg_ty),
                 },
                 None => {
                     if let Some(param) = params.get(positional_idx) {
-                        // ⚠ `mut` 引数（write-back）は拡大を許さない（`type_matches` の doc）。
-                        let ok = if param.mutable {
-                            self.types_compatible(arg_ty, &param.ty, Site::MutParam)
-                        } else {
-                            self.types_compatible(arg_ty, &param.ty, Site::LetParam)
-                        };
-                        // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
-                        if param.ty != InferredType::Any
-                            && !ok
-                            && !self.accept_as_base_arg(Some(arg_expr), arg_ty, &param.ty, param.mutable)
-                        {
-                            self.report_error_at(arg_expr, StaticTypeError {
-                                kind: TypeErrorKind::CallArgTypeMismatch {
-                                    func_name: func_name.to_string(),
-                                    param_index: positional_idx,
-                                    expected: param.ty.clone(),
-                                    got: arg_ty.clone(),
-                                },
-                                span: None,
-                            });
-                        }
-                        if param.mutable
-                            && self.path_is_mutable(arg_expr) == Some(false)
-                            && !Self::mut_arg_exempt(arg_ty)
-                        {
-                            self.report_error_at(arg_expr, StaticTypeError {
-                                kind: TypeErrorKind::CallMutParamWithImmutableArg {
-                                    func_name: func_name.to_string(),
-                                    param_name: param.name.clone(),
-                                },
-                                span: None,
-                            });
-                        }
+                        self.check_fn_type_arg(func_name, positional_idx, param, arg_expr, arg_ty);
                     }
                     positional_idx += 1;
                 }
             }
+        }
+    }
+
+    /// 関数の型の値への引数 1 つ（`param_index` 番目の仮引数 `param` に渡す `arg_expr`）の型と可変性を検査する。
+    fn check_fn_type_arg(
+        &mut self,
+        func_name: &str,
+        param_index: usize,
+        param: &FnTypeParam,
+        arg_expr: &Expr,
+        arg_ty: &InferredType,
+    ) {
+        // ⚠ `mut` 引数（write-back）は拡大を許さない（`type_matches` の doc）。
+        let site = if param.mutable { Site::MutParam } else { Site::LetParam };
+        // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
+        if !self.types_compatible(arg_ty, &param.ty, site)
+            && param.ty != InferredType::Any
+            && !self.accept_as_base_arg(Some(arg_expr), arg_ty, &param.ty, param.mutable)
+        {
+            self.report_error_at(arg_expr, StaticTypeError {
+                kind: TypeErrorKind::CallArgTypeMismatch {
+                    func_name: func_name.to_string(),
+                    param_index,
+                    expected: param.ty.clone(),
+                    got: arg_ty.clone(),
+                },
+                span: None,
+            });
+        }
+        if param.mutable && self.path_is_mutable(arg_expr) == Some(false) && !Self::mut_arg_exempt(arg_ty) {
+            self.report_error_at(arg_expr, StaticTypeError {
+                kind: TypeErrorKind::CallMutParamWithImmutableArg {
+                    func_name: func_name.to_string(),
+                    param_name: param.name.clone(),
+                },
+                span: None,
+            });
         }
     }
 }
