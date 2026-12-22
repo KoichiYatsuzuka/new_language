@@ -21,6 +21,7 @@ pub mod op;
 /// op → 宣言順インデックス / 名前表（`--features prof` 専用・自動生成）。
 #[cfg(feature = "prof")]
 pub mod op_prof;
+mod operands;
 pub mod peephole;
 pub mod run;
 

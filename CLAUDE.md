@@ -137,12 +137,11 @@ python -m impl_python examples/basics/control_flow.ar
 ⚠ **使う前に同一 exe 同士で負の対照**（差分 0 になること）を取る。`-A` と `-B` に同じ exe を渡すと、B を別の保存先に走らせ直して
 独立した 2 回を比べる（同じ保存を 2 回読んで「一致」とは言わない）。
 ⚠ ゲートは `target/release` を見る。**自分で走らせて緑**を確かめる（報告を信じない）。
-⚠⚠ **上のゲートは全部 `target/release` を見る。** `vm/compiler/mod.rs` の
-`storage_operands` は `cfg(debug_assertions)` なので **release には存在せず**、
-`Op` の登録を忘れても**全ゲートが緑のまま `cargo test` だけがビルド不能**になる
-（`15aa677` で 73 コミット・`c06254f`/`8c61d07` で 8 コミット見逃した）。
+⚠⚠ **上のゲートは全部 `target/release` を見る。** `cfg(debug_assertions)` / `cfg(test)` のコードが壊れても
+**全ゲートが緑のまま `cargo test` だけがビルド不能**になる（以前は命令の索引の表が debug 限定で、`15aa677` で 73 コミット・
+`c06254f`/`8c61d07` で 8 コミット見逃した。表は `src/vm/operands.rs` の 1 つになり、登録を忘れると release のビルドも止まる）。
 ⇒ **`test_build_gate.ps1` が前段でこれを止める**（`gates_every_time` / `scan_examples` / `force_gate` が自動で呼ぶ）。
-⚠ **`cargo test --release` は網にならない**（強制点がコンパイルされない）。
+⚠ **`cargo test --release` は網にならない**（debug 限定の検査がコンパイルされない）。
 テストの**合否**まで見たいときは `--release` を付けずに `cargo test` を走らせること。
 
 **Measurement — before filing a speed task**

@@ -19,16 +19,26 @@ use crate::interpreter::BindCopy;
 use super::chunk::{Chunk, TryDepth};
 use super::op::{Op, Operand};
 
+mod attr_ops;
+mod call_ops;
 mod exec_op;
 mod hot;
-mod scalar_ops;
+mod item_ops;
+mod iter_ops;
 mod op_helpers;
 mod rare_ops;
+mod scalar_ops;
+mod test_ops;
 
+use self::attr_ops::*;
+use self::call_ops::*;
 use self::exec_op::*;
-use self::scalar_ops::*;
+use self::item_ops::*;
+use self::iter_ops::*;
 use self::op_helpers::*;
 use self::rare_ops::*;
+use self::scalar_ops::*;
+use self::test_ops::*;
 
 /// 1 命令実行後の制御フロー。
 enum Flow {
@@ -499,7 +509,7 @@ fn run_dispatch(
 ) -> Result<RunOutcome, String> {
     // 展開中（メタ関数の本体）は命令数を数えるループへ（D5・`meta_ops_left` の doc）。
     if interp.is_meta_expanding() {
-        run_budgeted(interp, chunk, buf, base, ip, handlers, cells)
+        run_budgeted(interp, buf, Resume { chunk, base, ip, handlers, cells })
     } else {
         run_normal(interp, chunk, buf, base, ip, handlers, cells)
     }
@@ -521,7 +531,7 @@ fn run_normal(
     // ⚠ **通常経路には何も足さない**のがこの分岐の目的。文境界ごとの停止判定を
     // このループに入れると、#12/#2b/#2a で削ったコストを毎命令ぶん戻すことになる。
     if crate::interpreter::debugger::dbg_active() {
-        return run_stepping(interp, chunk, buf, base, ip, handlers, cells);
+        return run_stepping(interp, buf, Resume { chunk, base, ip, handlers, cells });
     }
     // このループが扱うのは、ここより上に積んだ段だけ
     let floor = interp.vm_frames.len();
@@ -820,15 +830,15 @@ fn run_stepping_frames(
 ) -> Result<RunOutcome, String> {
     let mut r = Resume { chunk, base, ip, handlers, cells };
     loop {
-        let base = r.base;
-        let out = run_stepping(interp, r.chunk, buf, base, r.ip, r.handlers, r.cells);
+        let (chunk, base) = (r.chunk, r.base);
+        let out = run_stepping(interp, buf, r);
         if interp.vm_frames.len() == floor {
             return out;
         }
         // `run_stepping` が抜けた段のハンドラ・セルは捨て終えている
         r = match out {
             Ok(RunOutcome::Done(v)) => {
-                let mut s = Resume { chunk: r.chunk, base, ip: 0, handlers: Vec::new(), cells: Vec::new() };
+                let mut s = Resume { chunk, base, ip: 0, handlers: Vec::new(), cells: Vec::new() };
                 let v = pop_frame_ok(interp, buf, &mut s.chunk, &mut s.base, &mut s.ip, &mut s.handlers, &mut s.cells, v);
                 buf.push(v);
                 s.ip += 1;
@@ -879,29 +889,22 @@ fn stmt_site(chunk: &Chunk, ip: usize) -> Option<crate::token::Span> {
     }
 }
 
-/// **命令数を数える**ディスパッチループ（展開中だけ・D5・タスク 5-0）。
+/// 命令のたびに `before` を呼ぶディスパッチループ（[`run_budgeted`] / [`run_stepping`] の共通部）。`before` のエラーはそのまま返す
+/// （利用者の `try` では受けない）。
 ///
-/// 通常の `run` と同じ `exec_op` を回し、命令のたびに残りの命令数を減らす。使い切ったら
-/// 終わらないメタ関数とみなして止める（エディタは打つたびに展開するので、止めないと解析が固まる）。
-/// ⚠ 呼び出し先のフレームもそれぞれこのループで回る（入口の判定は `run_dispatch` ごと）。
-fn run_budgeted(
+/// 通常の [`run_normal`] と同じ `exec_op` を回すが、段は積まない（`exec_op::<false>`・呼び出しは Rust の再帰）。
+/// ⚠ インライン展開する（[`run_dispatch`] と同じ理由: ループ関数から別のループ関数を呼ぶと、再帰の 1 段ごとに大きなフレームが
+///   2 つ積まれる）。
+#[inline(always)]
+fn run_observed(
     interp: &mut Interpreter,
-    chunk: &Chunk,
     buf: &mut Vec<Value>,
-    base: usize,
-    mut ip: usize,
-    mut handlers: Vec<Handler>,
-    mut cells: Vec<Rc<RefCell<Value>>>,
+    r: Resume,
+    mut before: impl FnMut(&mut Interpreter, &mut Vec<Value>, usize) -> Result<(), String>,
 ) -> Result<RunOutcome, String> {
+    let Resume { chunk, base, mut ip, mut handlers, mut cells } = r;
     loop {
-        if interp.meta_ops_left == 0 {
-            return Err(format!(
-                "MetaError: a metafunction did not finish within {} steps — it probably loops forever \
-                 (the compile-time expander stops it so that the build and the editor do not hang)",
-                crate::interpreter::META_OPS_BUDGET
-            ));
-        }
-        interp.meta_ops_left -= 1;
+        before(interp, buf, ip)?;
         match exec_op::<false>(interp, chunk, &chunk.code, buf, base, ip, &mut handlers, &mut cells) {
             Ok(Flow::Next) | Ok(Flow::NextAfterCall) => ip += 1,
             Ok(Flow::Jump(t)) => ip = t,
@@ -921,9 +924,28 @@ fn run_budgeted(
     }
 }
 
+/// **命令数を数える**ディスパッチループ（展開中だけ・D5・タスク 5-0）。
+///
+/// 命令のたびに残りの命令数を減らす。使い切ったら
+/// 終わらないメタ関数とみなして止める（エディタは打つたびに展開するので、止めないと解析が固まる）。
+/// ⚠ 呼び出し先のフレームもそれぞれこのループで回る（入口の判定は `run_dispatch` ごと）。
+fn run_budgeted(interp: &mut Interpreter, buf: &mut Vec<Value>, r: Resume) -> Result<RunOutcome, String> {
+    run_observed(interp, buf, r, |interp, _, _| {
+        if interp.meta_ops_left == 0 {
+            return Err(format!(
+                "MetaError: a metafunction did not finish within {} steps — it probably loops forever \
+                 (the compile-time expander stops it so that the build and the editor do not hang)",
+                crate::interpreter::META_OPS_BUDGET
+            ));
+        }
+        interp.meta_ops_left -= 1;
+        Ok(())
+    })
+}
+
 /// **文単位のステップ判定つき**ディスパッチループ（#1）。
 ///
-/// 通常の `run` と同じ `exec_op` を回し、各命令の実行前に
+/// 各命令の実行前に
 /// 「その ip が文の先頭なら停止判定」を挟むだけ。位置は**ツリーウォークの `exec()` 冒頭と同じ**
 /// （文を実行する前）なので、`--vm=off` と同じ順序で止まる。
 ///
@@ -933,49 +955,28 @@ fn run_budgeted(
 ///
 /// ⚠ 通常経路（`run` のループ）には停止判定を**一切入れない**。入れると全命令に
 /// 分岐が乗り、#12/#2b/#2a で削ったコストが戻る。
-fn run_stepping(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    buf: &mut Vec<Value>,
-    base: usize,
-    // ⚠ B13 段階 B: 通常ループから**所有権ごと**引き継ぐ（切り出し前と同じ形）。
-    mut ip: usize,
-    mut handlers: Vec<Handler>,
-    mut cells: Vec<Rc<RefCell<Value>>>,
-) -> Result<RunOutcome, String> {
+fn run_stepping(interp: &mut Interpreter, buf: &mut Vec<Value>, r: Resume) -> Result<RunOutcome, String> {
+    let (chunk, base) = (r.chunk, r.base);
     // 最上位の文の Chunk は、入口の文境界を `exec()` がもう判定した（`skip_vm_entry_pause`・open_bugs.md の #4）
     let mut skip_entry = crate::interpreter::debugger::take_vm_entry_pause_skip();
-    loop {
+    run_observed(interp, buf, r, |interp, buf, ip| {
+        if std::mem::take(&mut skip_entry) {
+            return Ok(());
+        }
         // 文の先頭か？（行テーブルは code と 1:1 なので O(1)）
         // 命令を持たない文（`try:`）が先・その位置の命令の文が後（`Chunk::bare_stmt_starts`）
-        if !std::mem::take(&mut skip_entry) {
-            let bare = chunk.bare_stmt_starts.partition_point(|&(at, _)| (at as usize) < ip);
-            let here = chunk.bare_stmt_starts[bare..].iter().take_while(|&&(at, _)| at as usize == ip).map(|&(_, s)| s);
-            for span_idx in here.chain(chunk.stmt_spans.get(ip).copied()) {
-                if span_idx != super::chunk::NOT_STMT {
-                    if let Some(span) = interp.vm_should_pause(chunk, span_idx) {
-                        let declared = declared_slots(chunk, ip);
-                        let at = crate::interpreter::debugger::PauseAt::BeforeStmt;
-                        interp.vm_debug_pause(chunk, buf, base, &span, &declared, at)?;
-                    }
-                }
+        let bare = chunk.bare_stmt_starts.partition_point(|&(at, _)| (at as usize) < ip);
+        let here = chunk.bare_stmt_starts[bare..].iter().take_while(|&&(at, _)| at as usize == ip).map(|&(_, s)| s);
+        for span_idx in here.chain(chunk.stmt_spans.get(ip).copied()) {
+            if span_idx == super::chunk::NOT_STMT {
+                continue;
+            }
+            if let Some(span) = interp.vm_should_pause(chunk, span_idx) {
+                let declared = declared_slots(chunk, ip);
+                let at = crate::interpreter::debugger::PauseAt::BeforeStmt;
+                interp.vm_debug_pause(chunk, buf, base, &span, &declared, at)?;
             }
         }
-        match exec_op::<false>(interp, chunk, &chunk.code, buf, base, ip, &mut handlers, &mut cells) {
-            Ok(Flow::Next) | Ok(Flow::NextAfterCall) => ip += 1,
-            Ok(Flow::Jump(t)) => ip = t,
-            Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
-            Ok(Flow::Enter) => unreachable!("exec_op::<false> does not push frames"),
-            Ok(Flow::Suspend(v)) => {
-                return Ok(RunOutcome::Suspended(v, suspend(ip + 1, handlers, cells)))
-            }
-            Err(e) => match unwind_to_handler(interp, chunk, buf, base, ip, &mut handlers, &e) {
-                Some(landing) => ip = landing,
-                None => {
-                    note_error_site(interp, chunk, ip, &e);
-                    return Err(e);
-                }
-            },
-        }
-    }
+        Ok(())
+    })
 }

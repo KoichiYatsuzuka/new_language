@@ -38,7 +38,7 @@
 //
 // ## ⚠⚠ 列挙の順序を変えないこと
 //
-// slot の採番はこの順序に依存する（`collect_expr_decls` がここを歩いて `add_decl` する）。
+// slot の採番はこの順序に依存する（`collect_expr_decls` がここを歩いて `SlotTable::declare` する）。
 // 並べ替えると **`LoadLocal` が別の変数を読む**。
 
 use crate::ast::{CallArg, Expr, Stmt};

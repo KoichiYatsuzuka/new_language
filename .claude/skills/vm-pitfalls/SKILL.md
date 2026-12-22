@@ -257,7 +257,7 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   呼ばれるので `OnceLock` の atomic 読み 1 回でも **11% 退行** した
   （`cfg!(feature=..)` を先に見て定数 false にする）。
 - **⚠⚠ 採番のずれは #86 以降デバッグビルドが止める。ただし「止まらなかった＝正しい」ではない**。
-  網は 2 本で、**壊れ方が 2 通りある**から: ①**別の変数を読む**（`Compiler::local_slot` が
+  網は 2 本で、**壊れ方が 2 通りある**から: ①**別の変数を読む**（`NameScopes::local_slot` が
   コンパイル時にリゾルバの `Resolution::Local` と `slots` を突き合わせる）②**範囲外を読む**
   （`into_chunk` の `verify_storage_indices` が全命令の記憶域索引を検査）。
   ⚠ **どちらも `debug_assert` なので release では消える** — ゲートを `target/release` で
@@ -278,19 +278,19 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
 - **⚠ 記憶域が 2 種類あるなら索引も分けて検査する**（#86）。ローカル slot は `n_locals`、
   **セル索引は `n_cells`** で縛られる別の記憶域。1 つの上限でまとめて検査すると
   **`LoadCell` が別の値を読む形を見逃す**。
-- **⚠ コード索引を持つ op は `peephole::code_target_mut` に登録する**（#27-d）。
+- **⚠ コード索引（飛び先）を持つ op は、索引の表 `vm/operands.rs` に登録する**（#27-d）。
   `ForIter` の exit・（以前の）`SetupTry` の handler・`StaticInit` の after。⚠ 命令の外にあるコード索引（例外の表
   `Chunk::try_ranges`・`implicit_for_targets`・`bare_stmt_starts`）は `optimize_with` に渡して同じ写像で詰める（ここは強制されない）。
   ⇒ **#87 で exhaustive 化した**ので、**op を足すとコンパイルが止まる**ようになった
   （`Op` +1 で止まる箇所は #86 の 3 → **4**）。⚠ **`_` を書き足して無効化しないこと。**
 - **⚠⚠ exhaustive 化が守るのは「新しく足す」側だけ — 「既存の登録を外す」側は別の網が要る**（#87）。
-  実測したら **`StaticInit` を `code_target_mut` から外しても 750 テストが全部通った**
+  実測したら **`StaticInit` を飛び先の表から外しても 750 テストが全部通った**
   （＝ #27-d の実バグがそのまま再演できる状態だった）。`ForIter` / `SetupTry` は
   単体テストが FAIL したのに、`StaticInit` だけ網が無かった。
   ⇒ **登録した op は 1 つずつ「外したら落ちるか」を実測する**。落ちないならテストを足す。
 - **⚠ doc からの機械抽出は「否定表現」を読めない**（#87）。「飛び先を持つ op」を doc の
   キーワードで拾ったら **`Op::Fail` が偽陽性**で挙がった — その doc は
-  「⚠ **飛び先索引を持たない**ので `code_target_mut` は不要」と**持たないことを明記**している。
+  「⚠ **飛び先索引を持たない**」と**持たないことを明記**している。
   ⇒ 候補は「**人間が 1 件ずつ判断するための入力**」であって答えではない。
   分類表には「**言及しているが持たない**」の受け皿と理由を置く。
 - **⚠⚠ 採番はリゾルバと同順・同数**。`push_base` される名前は `slots` に入れなくても
@@ -299,7 +299,7 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   **必ず採番側（`collect_nested_decls`）も見る**（#27-c で 2 回踏んだ）。
 - **⚠⚠ `slots` に名前がある ≠ その名前が今見える**（name_scope_plan.md の R-1）。枠は本体の宣言を
   入れ子のブロックまで**先に全部**振り、初期値は `Value::None`。見え方はコンパイラの
-  [visibility.rs](../../../src/vm/compiler/visibility.rs) が持つ。⇒ **ブロックの本体を回すときは
+  [names.rs](../../../src/vm/compiler/names.rs) が持つ。⇒ **ブロックの本体を回すときは
   `for s in body { self.compile_stmt(s)?; }` と直接書かず `compile_block_body` を通す**（直接書くと、その
   本体の宣言がブロックの外へ漏れる。以前は関数の中だけ `if True: let y = 1` の後の `y` が読め、
   ループで前の反復の値を黙って読んでいた）。名前を読む新しい経路を足したら `is_unbound_local` も見ること。
@@ -465,8 +465,8 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   減った**ことだけ。⇒ **置換は「何を消すか」を assert できる形に切る**
   （アンカーを前後 2 つ取る／`assert old.strip().startswith(...)` を書く）。
   ⇒ **リファクタ後は必ずテスト件数を前後で比べる**（合否だけ見ていると減っても気づけない）。
-- **⚠⚠ `cargo test --release` は `storage_operands` の網羅 `match` を検査しない**（2026-09-19）。
-  この強制点は `#[cfg(debug_assertions)]` なので **release ビルドには存在しない**。
+- **⚠⚠ `cargo test --release` は debug 限定の検査を見ない**（2026-09-19）。命令の索引の表は、今は `vm/operands.rs` の 1 つで
+  release のビルドも止まる（2026-12-23）が、当時の記憶域の表は `#[cfg(debug_assertions)]` で **release ビルドには存在しなかった**。
   `Op::SeqExtend` / `SeqFinish` / `DictMerge` を足したとき登録を忘れたが、
   **`cargo test --release` が「784 passed」を出した**ので網を通ったつもりになっていた。
   実際は `cargo test`（debug）が**ビルド不能**で、`scripts/*.ps1` のゲートは
@@ -481,7 +481,7 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   ⚠ `target/debug/arrow.exe` は `cargo test --no-run` では**更新されない**。
   古い debug バイナリで例題を回すと、直したはずの構文が `ParseError` で落ちて
   偽の失敗に見える（`cargo build` を別に打つこと）。
-- **⚠⚠ op を分類する表は「名前」で作らない — doc で作る**（#86）。`storage_operands` の
+- **⚠⚠ op を分類する表は「名前」で作らない — doc で作る**（#86）。命令の索引の表の
   初版は **op 名に `local`/`slot` を含むものだけ**を拾い、`IntBinLL` / `IntBinLC` /
   `FloatBinLL` / `FloatBinLC` / `UnpackTuple` の **5 つを「slot を持たない」と分類**していた
   （`LL` = `local[a] <op> local[b]`）。⚠ **exhaustive な match でも防げない** —

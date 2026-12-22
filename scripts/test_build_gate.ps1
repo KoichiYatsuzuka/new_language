@@ -1,14 +1,13 @@
 ﻿# test_build_gate.ps1 — `cargo test`（**debug**）がビルドできるかだけを見るゲート。
 #
-# ⚠⚠ **なぜ要るのか**: `src/vm/compiler/mod.rs` の `storage_operands`（op の網羅 `match`）は
-#   `#[cfg(debug_assertions)]` なので **release ビルドには存在しない**。
+# ⚠⚠ **なぜ要るのか**: `#[cfg(debug_assertions)]` / `#[cfg(test)]` のコードは **release ビルドには存在しない**。
 #   `scripts/*.ps1` のゲートは全部 `target/release` を見るので、
-#   **`Op` を足し忘れても全ゲートが緑のまま `cargo test` だけがビルド不能**になる。
-#   同じ踏み方が 2 回起きている:
+#   **そこが壊れても全ゲートが緑のまま `cargo test` だけがビルド不能**になる。
+#   命令の索引の表が debug 限定だったとき（今は `src/vm/operands.rs` で release でも止まる）に、`Op` の足し忘れで 2 回起きている:
 #     - 2026-09-08 `15aa677`  `Op::CoerceFloat`                         … **73 コミット**気づかず
 #     - 2026-09-19 `c06254f` / `8c61d07`  `SeqExtend`/`SeqFinish`/`DictMerge` … **8 コミット**気づかず
 #
-# ⚠⚠ **`cargo test --release` は網にならない。** 強制点そのものがコンパイルされないので、
+# ⚠⚠ **`cargo test --release` は網にならない。** debug 限定のコードがコンパイルされないので、
 #   `--release` 付きだと「784 passed」と出たまま通ってしまう（2 回目はこれで見逃した）。
 #   ⇒ **このスクリプトは `--release` を付けない。**
 #
@@ -56,8 +55,8 @@ if ($code -ne 0) {
     Write-Host ''
     Write-Host 'TEST-BUILD-GATE: FAILED — cargo test (debug) がビルドできない' -ForegroundColor Red
     Write-Host '  ⚠ release ゲートは全部緑のままになるので、ここで止めること。' -ForegroundColor Yellow
-    Write-Host '  よくある原因: 新しい Op を vm/compiler/mod.rs の storage_operands に' -ForegroundColor Yellow
-    Write-Host '                登録し忘れ / AST 変更に src/frontend_tests/ が追随していない。' -ForegroundColor Yellow
+    Write-Host '  よくある原因: 新しい Op を src/vm/operands.rs に登録し忘れ /' -ForegroundColor Yellow
+    Write-Host '                AST 変更に src/frontend_tests/ が追随していない。' -ForegroundColor Yellow
     exit 1
 }
 if ($coreCode -ne 0) {

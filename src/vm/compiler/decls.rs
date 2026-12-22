@@ -7,10 +7,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{
-    Expr, Stmt,
-};
+use crate::ast::{Expr, Stmt};
 
+use super::slots::SlotTable;
 
 /// 本体の**入れ子 `fn` が自由変数として参照する名前**をすべて集める（#27-d 段階 2b）。
 ///
@@ -95,41 +94,6 @@ pub(super) fn nested_fn_free_names(body: &[Stmt]) -> HashSet<String> {
     out
 }
 
-/// slot テーブルへ1つ宣言を追加する（既出名・`_` はスキップ）。
-///
-/// ⚠ `ty` は `Option<&String>`（#59）。[`crate::decl_names::each_declared_name`] が
-/// この形で型注釈を渡すので、変換を挟まずそのまま流せるようにしてある。
-pub(super) fn add_decl(
-    name: &str,
-    ty: Option<&String>,
-    mutable: bool,
-    slots: &mut HashMap<String, u16>,
-    slot_mut: &mut Vec<bool>,
-    slot_type: &mut Vec<Option<String>>,
-    n: &mut u16,
-) -> Option<()> {
-    if name == "_" {
-        return Some(());
-    }
-    match slots.get(name) {
-        // 同じ名前の 2 つ目の宣言（兄弟のブロックの `let a` と `mut a`）は同じ slot。どれかが `mut` なら可変とみなす
-        // （known_bugs.md #58）。⚠ 以前は先の宣言だけを見ていたので、`let a` の後の兄弟のブロックの `mut a` から
-        // `let b = a` が写さずに共有し、`a` を書き換えると `b` も変わった。
-        Some(&s) => {
-            if let Some(m) = slot_mut.get_mut(s as usize) {
-                *m |= mutable;
-            }
-        }
-        None => {
-            slots.insert(name.to_string(), *n);
-            slot_mut.push(mutable);
-            slot_type.push(ty.cloned());
-            *n = n.checked_add(1)?;
-        }
-    }
-    Some(())
-}
-
 /// `let x = e` で値をどう束縛するか（[`let_bind`] の答え・native_object_access_plan.md 1-6）。
 ///
 /// 実行時の複製は `Interpreter::bind_copy`（`CopyFreeze*` は `BindCopy::CopyFreeze`）。
@@ -177,23 +141,17 @@ pub(crate) fn let_bind<'e>(e: &'e Expr, local_mut: impl FnOnce(&'e Expr) -> Opti
 /// ⚠ 表に無い名前（グローバル・`static mut`・slot の溢れで打ち切った後の名前）は呼ぶ側が `mut` とみなす
 ///   （VM の `unwrap_or(true)` と同じ。複製が多すぎるだけで結果は変わらない）。
 pub(crate) fn binding_mutability(params: &[crate::ast::Param], body: &[Stmt]) -> HashMap<String, bool> {
-    let mut slots: HashMap<String, u16> = HashMap::new();
-    let mut slot_mut: Vec<bool> = Vec::new();
-    let mut slot_type: Vec<Option<String>> = Vec::new();
-    let mut n: u16 = 0;
+    let mut slots = SlotTable::default();
     for p in params {
-        // 可変長は VM と同じく `local::args` の名前で 1 つ（`compile_fn_inner`）
+        // 可変長は VM と同じく `local::args` の名前で 1 つ（`entry::fn_names`）
         let name = if p.variadic { "local::args" } else { p.name.as_str() };
-        if add_decl(name, p.type_ann.as_ref(), p.mutable, &mut slots, &mut slot_mut, &mut slot_type, &mut n).is_none() {
+        if slots.declare(name, p.type_ann.as_ref(), p.mutable).is_none() {
             break;
         }
     }
     // 溢れたら（`None`）そこまでの表を返す（残りの名前は呼ぶ側が `mut` とみなす）
-    let _ = collect_nested_decls(body, &mut slots, &mut slot_mut, &mut slot_type, &mut n);
-    slots
-        .into_iter()
-        .filter_map(|(name, s)| slot_mut.get(s as usize).map(|&m| (name, m)))
-        .collect()
+    let _ = collect_nested_decls(body, &mut slots);
+    slots.into_mutability()
 }
 
 /// `stmt` が**直接束縛する名前**のうち、VM がフレーム slot を持たせるものだけ採番する（#59）。
@@ -206,13 +164,7 @@ pub(crate) fn binding_mutability(params: &[crate::ast::Param], body: &[Stmt]) ->
 /// ⚠ **`for` ターゲットと `except ... as` の別名はここでは振らない**。
 /// `collect_nested_decls` の `Try` アームは「try 本体 → 別名 → handler 本体」の順に振るので、
 /// ここで先に振ると **slot 番号がずれる**（`decl_names` のモジュール doc 参照）。
-fn declare_stmt_slots(
-    stmt: &Stmt,
-    slots: &mut HashMap<String, u16>,
-    slot_mut: &mut Vec<bool>,
-    slot_type: &mut Vec<Option<String>>,
-    n: &mut u16,
-) -> Option<()> {
+pub(super) fn declare_stmt_slots(stmt: &Stmt, slots: &mut SlotTable) -> Option<()> {
     // ⚠ クロージャからは `?` で抜けられないので、slot 数の溢れはフラグで持ち帰る。
     let mut overflow = false;
     crate::decl_names::each_declared_name(stmt, &mut |name, origin, ty| {
@@ -227,7 +179,7 @@ fn declare_stmt_slots(
             // `if:` の中の `enum` が、それぞれ「slot にもグローバルにも無い識別子」として
             // bail していた — **採番 walker と `compile_stmt` の walker がずれていた**典型例。
             // ⚠ `gen` も同じ（open_bugs.md #76）。以前は振らなかったので、ブロックの中の入れ子の `gen` が `decl-no-slot` で
-            //   `VmForceError` になった（関数の本体の直下の `gen` は `compile_fn_inner` が振るので動いた）。
+            //   `VmForceError` になった（関数の本体の直下の `gen` は `entry::fn_names` が振るので動いた）。
             D::Fn | D::Gen | D::Enum => false,
             // ⚠ **slot を振らないもの**（振っても使われない or 振ってはいけない）:
             // - `static mut` は記憶域が `Interpreter::static_cells`（span がキー）で slot を持たない
@@ -242,7 +194,7 @@ fn declare_stmt_slots(
             | D::Import
             | D::FromImport => return,
         };
-        if add_decl(name, ty, mutable, slots, slot_mut, slot_type, n).is_none() {
+        if slots.declare(name, ty, mutable).is_none() {
             overflow = true;
         }
     });
@@ -257,20 +209,14 @@ fn declare_stmt_slots(
 /// コンパイラが本体をコンパイルできる構文（if/while/match/for/try）と、**ブロック式**
 /// （式の中の `block:`/if/while/for/match 式の本体宣言）にも踏み込む。
 /// 既出名（トップレベル decl・別ブロックの同名）はスキップ（slot 再利用）。
-pub(super) fn collect_nested_decls(
-    body: &[Stmt],
-    slots: &mut HashMap<String, u16>,
-    slot_mut: &mut Vec<bool>,
-    slot_type: &mut Vec<Option<String>>,
-    n: &mut u16,
-) -> Option<()> {
+pub(super) fn collect_nested_decls(body: &[Stmt], slots: &mut SlotTable) -> Option<()> {
     for stmt in body {
         // ① この 1 文が直接束縛する名前に slot を振る（判断は [`crate::decl_names`]・#59）。
         //
         // ⚠⚠ **②より先に呼ぶこと。** 従来の採番順は「その文の宣言 → 部分式 → 本体」で、
         // `each_declared_name` は宣言順に報告するので、この順序でのみ **slot 番号が一致する**
         // （ずれると `LoadLocal` が別の変数を読む — プランの「採番はリゾルバと同順・同数」）。
-        declare_stmt_slots(stmt, slots, slot_mut, slot_type, n)?;
+        declare_stmt_slots(stmt, slots)?;
 
         // ② どこへ降りるか＋入れ子スコープの束縛（**この walker 固有**・#84）。
         //
@@ -278,7 +224,7 @@ pub(super) fn collect_nested_decls(
         // 「ターゲット → iter → 本体」、`Try` を「本体 → 別名 → handler 本体 → finally」の
         // 順に返す（#84 以前の手書きと同じ順序）。崩すと `LoadLocal` が別の変数を読む。
         //
-        // ⚠ `add_decl` は slot が溢れると `None` を返して**打ち切る**。クロージャからは `?` で
+        // ⚠ `SlotTable::declare` は slot が溢れると `None` を返して**打ち切る**。クロージャからは `?` で
         // 抜けられないので、`ok` が落ちたら以降は**何もしない**（`collect_expr_decls` と同じ）。
         let mut ok = Some(());
         crate::stmt_walk::each_subpart(stmt, &mut |part| {
@@ -290,15 +236,15 @@ pub(super) fn collect_nested_decls(
                 // ⚠ 初期化式・条件・`raise` の例外式などの中にも**ブロック式**がありうる。
                 // #84 以前は `Stmt::Static` のアームが無く、`static mut s = block ->T: …` の
                 // 本体宣言が slot を取れずに `decl-no-slot` で bail していた（実バグ）。
-                P::Expr(e) => collect_expr_decls(e, slots, slot_mut, slot_type, n),
+                P::Expr(e) => collect_expr_decls(e, slots),
                 // 同じフレームの制御フロー本体。⚠ `block:` 文の中の `let` も slot を持つ（#27-c）。
-                P::Control(b) => collect_nested_decls(b, slots, slot_mut, slot_type, n),
+                P::Control(b) => collect_nested_decls(b, slots),
                 // ループ変数は可変（tree-walk は `Var::new(item, true)`）。型注釈なし。
                 // ⚠ 同じ名前の宣言の可変性には混ぜない（ループ変数は自分の temp に入り、この slot を使わない）。
-                P::ForTarget(t) if slots.contains_key(t) => Some(()),
-                P::ForTarget(t) => add_decl(t, None, true, slots, slot_mut, slot_type, n),
+                P::ForTarget(t) if slots.contains(t) => Some(()),
+                P::ForTarget(t) => slots.declare(t, None, true),
                 // `except E as e:` の別名は不変束縛（tree-walk は `Var::new(exc, false)`）。
-                P::ExceptAlias(a) => add_decl(a, None, false, slots, slot_mut, slot_type, n),
+                P::ExceptAlias(a) => slots.declare(a, None, false),
                 // 別フレーム。ローカルも slot も独立なので採番しない
                 // （`compile_stmt` が本体を別 Chunk としてコンパイルする）。
                 P::FnBody { .. }
@@ -321,20 +267,14 @@ pub(super) fn collect_nested_decls(
 
 /// 式の中の**ブロック式**（`block:`/if/while/for/match 式）の本体宣言に slot を割り当てる（再帰）。
 /// ブロック式でない部分式も辿り、入れ子のブロック式を漏れなく採番する。
-pub(super) fn collect_expr_decls(
-    e: &Expr,
-    slots: &mut HashMap<String, u16>,
-    slot_mut: &mut Vec<bool>,
-    slot_type: &mut Vec<Option<String>>,
-    n: &mut u16,
-) -> Option<()> {
+pub(super) fn collect_expr_decls(e: &Expr, slots: &mut SlotTable) -> Option<()> {
     // 部分式の構造は 1 箇所（#81）。⚠ **`_ => {}` を書かない**。
     //
     // ⚠⚠ **列挙の順序＝採番の順序**。`each_subpart` は `ForExpr` を
     // `target` → `iter` → `body` の順に返す（#81 以前の手書きと同じ順序）。
     // ここを崩すと `LoadLocal` が別の変数を読む（プランの「採番はリゾルバと同順・同数」）。
     //
-    // ⚠ `add_decl` は slot が溢れると `None` を返して**打ち切る**。クロージャからは `?` で
+    // ⚠ `SlotTable::declare` は slot が溢れると `None` を返して**打ち切る**。クロージャからは `?` で
     // 抜けられないので、`ok` が落ちたら以降は**何もしない**（＝ 以後 slot を増やさない）。
     // #81 以前の `?` による早期 return と同じ効果。
     let mut ok = Some(());
@@ -344,11 +284,11 @@ pub(super) fn collect_expr_decls(
             return;
         }
         ok = match part {
-            P::Plain(x) | P::Control(x) => collect_expr_decls(x, slots, slot_mut, slot_type, n),
-            P::Body(b) => collect_nested_decls(b, slots, slot_mut, slot_type, n),
+            P::Plain(x) | P::Control(x) => collect_expr_decls(x, slots),
+            P::Body(b) => collect_nested_decls(b, slots),
             // `for` ターゲットはこの式が宣言する名前（この walker 固有の判断）。
-            P::ForTarget(t) if slots.contains_key(t) => Some(()),
-            P::ForTarget(t) => add_decl(t, None, true, slots, slot_mut, slot_type, n),
+            P::ForTarget(t) if slots.contains(t) => Some(()),
+            P::ForTarget(t) => slots.declare(t, None, true),
             // ⚠⚠ パターンへは**降りない**。降りるとパターン内のブロック式が slot を取り、
             // **採番がずれる**（#81 以前も見ていない。挙動不変を優先）。
             P::MatchPattern(_) => Some(()),

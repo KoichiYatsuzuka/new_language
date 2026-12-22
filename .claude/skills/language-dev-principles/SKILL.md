@@ -67,7 +67,7 @@ Phase R（AST 解決層）＋ Phase V（バイトコード VM）の系列（#1�
 - **⚠⚠ 採番するものが 2 系統あるなら「同順・同数」を不変条件として明示する。**
   リゾルバとコンパイラは**独立に**ローカル slot を採番する。ずれると
   **別の変数を読む**か**範囲外を読む**（どちらも黙って間違う）。
-  ⇒ **デバッグビルドで突き合わせる**（`Compiler::local_slot` がコンパイル時、
+  ⇒ **デバッグビルドで突き合わせる**（`NameScopes::local_slot` がコンパイル時、
   `verify_storage_indices` が Chunk 完成時）。**release では消える**ので速度に影響しない。
 
 - **⚠ 「この形のときだけ載せる」条件を外すときは、理由を 3 通りに分類してから外す。**
@@ -99,8 +99,7 @@ Phase R（AST 解決層）＋ Phase V（バイトコード VM）の系列（#1�
 | この**文**はどの名前を束縛するか | `src/decl_names.rs`（`each_declared_name` ＋ `DeclOrigin`） |
 | この**式**の直下に何があるか | `src/expr_walk.rs`（`each_subpart` ＋ `SubPart`） |
 | この**文**の下にどの本体・部分式があるか | `src/stmt_walk.rs`（`each_subpart` ＋ `StmtPart`） |
-| この **op** はどの記憶域索引を持つか | `vm/compiler/mod.rs`（`storage_operands`） |
-| この **op** は飛び先を持つか | `vm/peephole.rs`（`code_target_mut`） |
+| この **op** はどの索引（スロット・セル・飛び先）を持つか | `src/vm/operands.rs`（`operands`） |
 
 ### ⚠⚠ 強制には**守れない範囲**がある（3 つとも実際に踏んだ）
 

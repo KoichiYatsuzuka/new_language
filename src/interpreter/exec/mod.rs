@@ -94,7 +94,7 @@ fn simple_hash(s: &str) -> u64 {
 ///
 /// ⚠⚠ **自由変数の定義はここ 1 箇所**（B7）。消費者は 3 つ
 /// （`exec::blocks::capture_env` / `vm::compiler::decls::nested_fn_free_names` /
-/// `vm::compiler::calls::nested_fn_captures`）で、以前は 3 箇所が**同じ式を手写し**していた。
+/// `vm::compiler::names` の `nested_fn_captures`）で、以前は 3 箇所が**同じ式を手写し**していた。
 /// 揃っていないと「片方だけ直して閉包変数が黙って消える」形になるので、必ずここを通すこと。
 ///
 /// ⚠ **可変長パラメータは `local::args` という名前で束縛される。** `Param::name` は
@@ -116,7 +116,7 @@ pub(crate) fn fn_own_names(
 /// 本体が**自前で束縛する名前**を集める（クロージャの自由変数分析）。
 ///
 /// 消費者は 3 つ（`exec::blocks::capture_env` / `vm::compiler::decls::nested_fn_free_names` /
-/// `vm::compiler::calls`）で、いずれも「参照名 − 自前名 ＝ 捕捉すべき自由変数」を出すのに使う。
+/// `vm::compiler::names`）で、いずれも「参照名 − 自前名 ＝ 捕捉すべき自由変数」を出すのに使う。
 ///
 /// ⚠ **直接の束縛の判断は [`crate::decl_names`] に集約してある**（#59）。
 /// ここが持つのは「**どこへ降りるか**」と「入れ子スコープの束縛（`for` ターゲット・
@@ -213,7 +213,7 @@ fn collect_declared_in_expr(expr: &Expr, out: &mut HashSet<String>) {
 ///
 /// 消費者は 3 系統ともクロージャの捕捉:
 /// [`crate::interpreter::exec::blocks`] の `capture_env`（ツリーウォークの捕捉）、
-/// `vm::compiler::calls`（VM の捕捉 slot）、`vm::compiler::decls::nested_fn_free_names`。
+/// `vm::compiler::names`（VM の捕捉 slot）、`vm::compiler::decls::nested_fn_free_names`。
 ///
 /// ⚠⚠ **`_ => {}` を足さないこと**（#75 の実バグ）。この 2 本の walker は #75 まで
 /// `_ => {}` で終わっており、`Expr` 30 variant のうち 8 個・`Stmt` 40 variant のうち 6 個を

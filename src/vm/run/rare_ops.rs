@@ -23,68 +23,7 @@ pub(super) fn exec_rare(
     op: &Op,
 ) -> Result<bool, String> {
     match op {
-        // キーワード引数つきの組み込み呼び出し（#27-c）。`CallBuiltin` と同じ経路だが、
-        // 引数名を一緒に渡して `eval_builtin_evaled_named` に解釈させる。
-        Op::CallBuiltinKw(kw_idx) => {
-            let kw = &chunk.kw_calls[*kw_idx as usize];
-            let n = kw.argc as usize;
-            let split = buf.len() - n;
-            let args = buf.split_off(split); // arg0..argN-1（順序保持）
-            let name = &chunk.names[kw.name_idx as usize];
-            if interp.builtin_is_shadowed_global(name) {
-                // グローバルにユーザー束縛があれば組み込みではなくそちらを呼ぶ（`CallBuiltin` と同じ）。
-                let callee = interp
-                    .vm_load_name(name)
-                    .ok_or_else(|| format!("NameError: '{name}' is not defined"))?;
-                let evaled = args
-                    .into_iter()
-                    .zip(kw.arg_names.iter())
-                    .map(|(v, k)| (k.clone(), v, false))
-                    .collect();
-                let name = name.clone(); // interp の可変借用のため名前を退避する
-                buf.push(interp.call_value_evaled(callee, evaled, &name, None, 0)?);
-            } else {
-                let named: Vec<(Option<String>, Value)> =
-                    args.into_iter().zip(kw.arg_names.iter()).map(|(v, k)| (k.clone(), v)).collect();
-                match interp.eval_builtin_evaled_named(name, named) {
-                    Some(r) => buf.push(r?),
-                    None => return Err(format!("NameError: '{name}' is not defined")),
-                }
-            }
-        }
-        // キーワード／可変長引数つきのメソッド呼び出し（#27-c）。
-        // `CallMethod` との違いは**引数名を添えること**だけ（dispatcher は同一）。
-        Op::CallMethodKw(kw_idx) => {
-            let kw = &chunk.kw_calls[*kw_idx as usize];
-            let n = kw.argc as usize;
-            let split = buf.len() - n;
-            let arg_vals = buf.split_off(split);
-            let obj = buf.pop().unwrap();
-            // レシーバの可変性は展開前の引数の個数で読む（6-1）
-            let recv_mut = crate::vm::op::recv_is_mut(kw.mut_mask, n);
-            let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
-                .into_iter()
-                .enumerate()
-                .map(|(i, v)| (kw.arg_names[i].clone(), v, crate::vm::op::arg_is_mut(kw.mut_mask, i)))
-                .collect();
-            // ★ メソッド呼び出しの `o.m(*xs)` / `o.m(**d)` も同じ規則で広げる。
-            let evaled = interp.expand_spread_args(evaled)?;
-            let name = &chunk.names[kw.name_idx as usize];
-            let r = if matches!(obj, Value::Instance(_)) {
-                interp.call_instance_method_evaled(
-                    obj,
-                    name,
-                    evaled,
-                    Some(&chunk.attr_caches[kw.name_idx as usize]),
-                    None,
-                    recv_mut,
-                )?
-            } else {
-                interp.vm_method_call_other(obj, name, evaled, kw.node_id, chunk)?
-            };
-            buf.push(r);
-            return Ok(true); // #1
-        }
+        Op::CallBuiltinKw(..) | Op::CallMethodKw(..) | Op::CallKw(..) | Op::CallTemplate(..) => return exec_rare_call(interp, chunk, buf, op),
         Op::DeclareName(name_idx) => {
             let v = buf.pop().unwrap();
             interp.vm_declare_debug(&chunk.names[*name_idx as usize], v)?;
@@ -111,51 +50,6 @@ pub(super) fn exec_rare(
                 Some(cell) => *cell.borrow_mut() = v,
                 None => return Err("NameError: static variable is not initialized".to_string()),
             }
-        }
-        Op::CallKw(i) => {
-            let kc = &chunk.kw_calls[*i as usize];
-            let n = kc.argc as usize;
-            let split = buf.len() - n;
-            let arg_vals = buf.split_off(split);
-            let callee = buf.pop().unwrap();
-            let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
-                .into_iter()
-                .enumerate()
-                .map(|(j, v)| (kc.arg_names[j].clone(), v, crate::vm::op::arg_is_mut(kc.mut_mask, j)))
-                .collect();
-            // ★ `f(*xs)` / `f(**d)` の番兵を実際の引数列へ広げる（ツリーウォークと同じ規則）。
-            let evaled = interp.expand_spread_args(evaled)?;
-            let r = interp.call_value_evaled(
-                callee,
-                evaled,
-                &chunk.names[kc.name_idx as usize],
-                Some(chunk.spans[kc.span_idx as usize].clone()),
-                kc.node_id,
-            )?;
-            buf.push(r);
-            return Ok(true);
-        }
-        Op::CallTemplate(t, argc, mut_mask) => {
-            // #27-c: `Tmpl[T](args)`。引数の作り方は `Op::Call` と同じ。名前付き引数の名前は副表
-            // （`type_arg_kw_names`・open_bugs.md #58）から取り、`Op::CallKw` と同じく番兵を広げる。
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            let arg_vals = buf.split_off(split);
-            let tmpl = buf.pop().unwrap();
-            let names = chunk.type_arg_kw_names[*t as usize].as_ref();
-            let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
-                .into_iter()
-                .enumerate()
-                .map(|(i, v)| (names.and_then(|ns| ns[i].clone()), v, crate::vm::op::arg_is_mut(*mut_mask, i)))
-                .collect();
-            let evaled = if names.is_some() { interp.expand_spread_args(evaled)? } else { evaled };
-            let r = interp.instantiate_template_evaled(
-                tmpl,
-                &chunk.type_arg_lists[*t as usize],
-                evaled,
-            )?;
-            buf.push(r);
-            return Ok(true); // 呼び出し中に debug が始まった可能性を拾う
         }
         Op::FreezeVar(ni, si) => {
             // #27-c: `freeze x`。意味論はツリーウォークと同じ 1 実装。
@@ -254,4 +148,118 @@ pub(super) fn exec_rare(
         _ => unreachable!("exec_rare: not a rare op: {op:?}"),
     }
     Ok(false)
+}
+
+/// 引数の名前を副表から取る呼び出し。[`exec_rare`] と同じ値を返す（関数の呼び出しの後は `Ok(true)`: 呼び出し中に debug が始まった
+/// 可能性を拾う・#1）。
+fn exec_rare_call(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, op: &Op) -> Result<bool, String> {
+    match op {
+        // キーワード引数つきの組み込み呼び出し（#27-c）。`CallBuiltin` と同じ経路だが、
+        // 引数名を一緒に渡して `eval_builtin_evaled_named` に解釈させる。
+        Op::CallBuiltinKw(kw_idx) => {
+            let kw = &chunk.kw_calls[*kw_idx as usize];
+            let n = kw.argc as usize;
+            let split = buf.len() - n;
+            let args = buf.split_off(split); // arg0..argN-1（順序保持）
+            let name = &chunk.names[kw.name_idx as usize];
+            if interp.builtin_is_shadowed_global(name) {
+                // グローバルにユーザー束縛があれば組み込みではなくそちらを呼ぶ（`CallBuiltin` と同じ）。
+                let callee = interp
+                    .vm_load_name(name)
+                    .ok_or_else(|| format!("NameError: '{name}' is not defined"))?;
+                let evaled = args
+                    .into_iter()
+                    .zip(kw.arg_names.iter())
+                    .map(|(v, k)| (k.clone(), v, false))
+                    .collect();
+                let name = name.clone(); // interp の可変借用のため名前を退避する
+                buf.push(interp.call_value_evaled(callee, evaled, &name, None, 0)?);
+            } else {
+                let named: Vec<(Option<String>, Value)> =
+                    args.into_iter().zip(kw.arg_names.iter()).map(|(v, k)| (k.clone(), v)).collect();
+                match interp.eval_builtin_evaled_named(name, named) {
+                    Some(r) => buf.push(r?),
+                    None => return Err(format!("NameError: '{name}' is not defined")),
+                }
+            }
+            return Ok(false);
+        }
+        // キーワード／可変長引数つきのメソッド呼び出し（#27-c）。
+        // `CallMethod` との違いは**引数名を添えること**だけ（dispatcher は同一）。
+        Op::CallMethodKw(kw_idx) => {
+            let kw = &chunk.kw_calls[*kw_idx as usize];
+            let n = kw.argc as usize;
+            let split = buf.len() - n;
+            let arg_vals = buf.split_off(split);
+            let obj = buf.pop().unwrap();
+            // レシーバの可変性は展開前の引数の個数で読む（6-1）
+            let recv_mut = crate::vm::op::recv_is_mut(kw.mut_mask, n);
+            let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| (kw.arg_names[i].clone(), v, crate::vm::op::arg_is_mut(kw.mut_mask, i)))
+                .collect();
+            // ★ メソッド呼び出しの `o.m(*xs)` / `o.m(**d)` も同じ規則で広げる。
+            let evaled = interp.expand_spread_args(evaled)?;
+            let name = &chunk.names[kw.name_idx as usize];
+            let r = if matches!(obj, Value::Instance(_)) {
+                interp.call_instance_method_evaled(
+                    obj,
+                    name,
+                    evaled,
+                    Some(&chunk.attr_caches[kw.name_idx as usize]),
+                    None,
+                    recv_mut,
+                )?
+            } else {
+                interp.vm_method_call_other(obj, name, evaled, kw.node_id, chunk)?
+            };
+            buf.push(r);
+        }
+        Op::CallKw(i) => {
+            let kc = &chunk.kw_calls[*i as usize];
+            let n = kc.argc as usize;
+            let split = buf.len() - n;
+            let arg_vals = buf.split_off(split);
+            let callee = buf.pop().unwrap();
+            let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
+                .into_iter()
+                .enumerate()
+                .map(|(j, v)| (kc.arg_names[j].clone(), v, crate::vm::op::arg_is_mut(kc.mut_mask, j)))
+                .collect();
+            // ★ `f(*xs)` / `f(**d)` の番兵を実際の引数列へ広げる（ツリーウォークと同じ規則）。
+            let evaled = interp.expand_spread_args(evaled)?;
+            let r = interp.call_value_evaled(
+                callee,
+                evaled,
+                &chunk.names[kc.name_idx as usize],
+                Some(chunk.spans[kc.span_idx as usize].clone()),
+                kc.node_id,
+            )?;
+            buf.push(r);
+        }
+        Op::CallTemplate(t, argc, mut_mask) => {
+            // #27-c: `Tmpl[T](args)`。引数の作り方は `Op::Call` と同じ。名前付き引数の名前は副表
+            // （`type_arg_kw_names`・open_bugs.md #58）から取り、`Op::CallKw` と同じく番兵を広げる。
+            let n = *argc as usize;
+            let split = buf.len() - n;
+            let arg_vals = buf.split_off(split);
+            let tmpl = buf.pop().unwrap();
+            let names = chunk.type_arg_kw_names[*t as usize].as_ref();
+            let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| (names.and_then(|ns| ns[i].clone()), v, crate::vm::op::arg_is_mut(*mut_mask, i)))
+                .collect();
+            let evaled = if names.is_some() { interp.expand_spread_args(evaled)? } else { evaled };
+            let r = interp.instantiate_template_evaled(
+                tmpl,
+                &chunk.type_arg_lists[*t as usize],
+                evaled,
+            )?;
+            buf.push(r);
+        }
+        _ => unreachable!("exec_rare_call: not a call: {op:?}"),
+    }
+    Ok(true)
 }

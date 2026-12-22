@@ -53,7 +53,7 @@
 //
 // ## ⚠⚠ 列挙の順序を変えないこと
 //
-// slot の採番はこの順序に依存する（`collect_nested_decls` がここを歩いて `add_decl` する）。
+// slot の採番はこの順序に依存する（`collect_nested_decls` がここを歩いて `SlotTable::declare` する）。
 // 特に **`For` は「ターゲット → iter → 本体」**、**`Try` は「本体 → 別名 → handler 本体 →
 // finally」**。並べ替えると **`LoadLocal` が別の変数を読む**
 // （プランの「採番はリゾルバと同順・同数」）。
@@ -341,7 +341,7 @@ pub(crate) fn stmt_kind_of(stmt: &Stmt) -> &'static str {
 /// `block:` / `try`、**入れ子の `for` / `while` 文**と、文の中の `if` / `match` / `block` **式**を透過して一番内側の `for` / `while`
 /// **式**へ積まれる（内包表記の 2 つ目の節は本体の中の `for` 文になる）。入れ子の `for` / `while` 式（内包表記も）・関数・非同期の
 /// タスクの中は数えない。
-/// ⚠ VM（`compile_for_expr_inner` / `compile_while_expr_inner`）と生成コード（`llvm_codegen` の `Expr::ForExpr`）と型検査が同じ
+/// ⚠ VM（`compile_for_expr` / `compile_while_expr`）と生成コード（`llvm_codegen` の `Expr::ForExpr`）と型検査が同じ
 /// 判定を使う。以前の生成コードの判定は入れ子の `for` 文と `match` に降りず、`[x for xs in xss for x in xs]` が `None` になった。
 /// 式（`let _ = if c ->int: loop_yield i ..`）にも降りないと、要素が無いときの値が `[]` でなく `None` になる（open_bugs.md #34 で発見）。
 pub fn body_has_loop_yield(stmts: &[Stmt]) -> bool {

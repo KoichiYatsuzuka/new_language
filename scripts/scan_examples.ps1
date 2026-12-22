@@ -16,8 +16,7 @@ param([string]$Exe = '', [int]$TimeoutSec = 45, [switch]$SkipTestBuild, [string]
 
 # ── 前段: `cargo test`（debug）がビルドできるか（`test_build_gate.ps1`）────────────
 # ⚠⚠ **このゲートは `target/release` しか見ない**ので、`cfg(debug_assertions)` の
-#   強制点（`vm/compiler/mod.rs` の `storage_operands`）に `Op` を足し忘れても
-#   最後まで緑で通ってしまう。実際に 2 回踏んでいる（`15aa677` / `c06254f`+`8c61d07`）。
+#   コードや単体テストが壊れても最後まで緑で通ってしまう。実際に 2 回踏んでいる（`15aa677` / `c06254f`+`8c61d07`）。
 #   ⇒ **走り出す前に debug のテストビルドだけ通す**（キャッシュが効けば 1 秒未満）。
 #   ⚠ 合否ではなく**ビルドの可否**だけを見る。テスト本体は `cargo test` を別に。
 if (-not $SkipTestBuild) {

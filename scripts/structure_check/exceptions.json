@@ -2,449 +2,401 @@
  "file": {
   "src/interpreter.rs": {
    "max": 1469,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後（2-1 で +6: meta_expand → vm を切る入口 meta_declare）"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後（2-1 で +6: meta_expand → vm を切る入口 meta_declare）"
   },
   "src/interpreter/eval/builtins.rs": {
    "max": 1115,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/eval/calls.rs": {
    "max": 1214,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/eval/py_builtins.rs": {
    "max": 2098,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/exec/modules.rs": {
    "max": 1288,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/functions/execution.rs": {
    "max": 2662,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/native_api/callbacks/calls.rs": {
    "max": 1236,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/native_api/callbacks/tests.rs": {
    "max": 2994,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/native_api/callbacks/values.rs": {
    "max": 1168,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/native_api/mod.rs": {
    "max": 1776,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/tests/classes.rs": {
    "max": 1141,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/tests/expressions.rs": {
    "max": 1211,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/value/callables.rs": {
    "max": 1244,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/value/instance.rs": {
    "max": 1937,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/context.rs": {
    "max": 3126,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs": {
    "max": 1139,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/function.rs": {
    "max": 1173,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/mod.rs": {
    "max": 2600,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/owned_locals.rs": {
    "max": 1151,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/stmt.rs": {
    "max": 2951,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/tests.rs": {
    "max": 6332,
-   "reason": "フェーズ 6: full_compile が触る範囲"
-  },
-  "src/vm/compiler/stmt.rs": {
-   "max": 1133,
-   "reason": "フェーズ 6: full_compile が触る範囲"
-  },
-  "src/vm/run/exec_op.rs": {
-   "max": 2129,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   }
  },
  "fn": {
   "src/interpreter/ast_value.rs::stmt_to_value": {
    "max": 349,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/classes/bytes_methods.rs::eval_bytes_method": {
    "max": 281,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/classes/method_call.rs::eval_method_call_full": {
    "max": 297,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/classes/string_methods.rs::eval_str_method": {
    "max": 666,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/cpp_bridge/codegen.rs::gen_dll_fn": {
    "max": 231,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/eval/attrs.rs::get_attr_val": {
    "max": 336,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/eval/builtins.rs::eval_builtin_ident_call": {
    "max": 246,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/eval/calls.rs::call_type_by_name_evaled": {
    "max": 206,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/eval/native.rs::call_native_function": {
    "max": 206,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/exec/definitions.rs::exec_class_def": {
    "max": 283,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/exec/dispatch.rs::exec": {
    "max": 231,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/exec/modules.rs::load_cpp_wrapper_dll": {
    "max": 214,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/ops/display.rs::display": {
    "max": 215,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/ops/equality.rs::values_eq_at": {
    "max": 266,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/ops/hash.rs::hash_into": {
    "max": 278,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/ops/operators.rs::apply_binop": {
    "max": 469,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/main.rs::run_program": {
    "max": 277,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/parser/imports/cpp.rs::parse_cpp_import": {
    "max": 262,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/blk.rs::emit_blk_method_call": {
    "max": 347,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/coll_inline.rs::coll_helpers": {
    "max": 431,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/dict_inline.rs::dict_helpers": {
    "max": 241,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/dict_inline.rs::set_find_helper": {
    "max": 209,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr.rs::gen_expr_inner": {
    "max": 538,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs::emit_slot_construct": {
    "max": 296,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/function.rs::emit_fn": {
    "max": 540,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/heap_ops.rs::inst_drop_helpers": {
    "max": 241,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/mod.rs::generate_llvm_module_with": {
    "max": 528,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/stmt.rs::gen_stmt_at": {
    "max": 801,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/text_ops.rs::concat_helpers": {
    "max": 266,
-   "reason": "フェーズ 6: full_compile が触る範囲"
-  },
-  "src/vm/compiler/entry.rs::compile_fn_inner": {
-   "max": 301,
-   "reason": "フェーズ 6: full_compile が触る範囲"
-  },
-  "src/vm/compiler/expr.rs::compile_expr_inner": {
-   "max": 718,
-   "reason": "フェーズ 6: full_compile が触る範囲"
-  },
-  "src/vm/compiler/stmt.rs::compile_stmt": {
-   "max": 456,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/vm/run/exec_op.rs::exec_op": {
    "max": 840,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "分けない（structure_plan.md D-3）: 命令ごとに 2 段目の振り分けが要り、よく通る命令が遅くなる"
   },
   "src/vm/run/hot.rs::run_hot": {
    "max": 351,
-   "reason": "フェーズ 6: full_compile が触る範囲"
-  },
-  "src/vm/run/rare_ops.rs::exec_rare": {
-   "max": 240,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "分けない（structure_plan.md D-3）: アームの増減と関数呼び出しで命令の単価が変わる"
   }
  },
  "dup": {
   "src/interpreter/built_in_types.rs": {
    "max": 9,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/classes/object_methods.rs": {
    "max": 26,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/classes/set_methods.rs": {
    "max": 15,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/classes/string_methods.rs": {
    "max": 50,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/cs_dll_runtime.rs": {
    "max": 18,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/cs_proc_runtime.rs": {
    "max": 22,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/eval/builtins.rs": {
    "max": 16,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/eval/native.rs": {
    "max": 122,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/exec/definitions.rs": {
    "max": 49,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/exec/mod.rs": {
    "max": 8,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/exec/modules.rs": {
    "max": 34,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/functions/execution.rs": {
    "max": 32,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/native_api/callbacks/attrs.rs": {
    "max": 32,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/ops/typecheck.rs": {
    "max": 32,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/resolver.rs": {
    "max": 8,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/str_methods.rs": {
    "max": 12,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/value/core.rs": {
    "max": 16,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/interpreter/value/instance.rs": {
    "max": 38,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/vm_toplevel.rs": {
    "max": 18,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "src/partial_compiler/llvm_codegen/blk.rs": {
    "max": 68,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/context.rs": {
    "max": 58,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/cursor_locals.rs": {
    "max": 34,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/dict_inline.rs": {
    "max": 9,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr.rs": {
    "max": 39,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs": {
    "max": 16,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr/direct_calls.rs": {
    "max": 38,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr/ops.rs": {
    "max": 34,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/field_views.rs": {
    "max": 47,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/function.rs": {
    "max": 222,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/len_variant.rs": {
    "max": 18,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/obj_lists.rs": {
    "max": 17,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/owned_dicts.rs": {
    "max": 9,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/owned_lists.rs": {
    "max": 41,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/owned_locals.rs": {
    "max": 25,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/owned_returns.rs": {
    "max": 8,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/owned_stores.rs": {
    "max": 40,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/spec.rs": {
    "max": 9,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/stmt.rs": {
    "max": 19,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/str_locals.rs": {
    "max": 18,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/str_returns.rs": {
    "max": 8,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/str_views.rs": {
    "max": 16,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/tagged_views.rs": {
    "max": 17,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/tup_returns.rs": {
    "max": 8,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/stub_gen.rs": {
    "max": 16,
-   "reason": "フェーズ 6: full_compile が触る範囲"
-  },
-  "src/vm/compiler/block_expr.rs": {
-   "max": 97,
-   "reason": "フェーズ 6: full_compile が触る範囲"
-  },
-  "src/vm/compiler/entry.rs": {
-   "max": 99,
-   "reason": "フェーズ 6: full_compile が触る範囲"
-  },
-  "src/vm/compiler/mod.rs": {
-   "max": 12,
-   "reason": "フェーズ 6: full_compile が触る範囲"
-  },
-  "src/vm/compiler/stmt.rs": {
-   "max": 25,
-   "reason": "フェーズ 6: full_compile が触る範囲"
-  },
-  "src/vm/peephole.rs": {
-   "max": 12,
-   "reason": "フェーズ 6: full_compile が触る範囲"
-  },
-  "src/vm/run.rs": {
-   "max": 48,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   }
  },
  "type": {
   "ClassValue": {
    "max": 516,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "Compiler": {
-   "max": 5106,
-   "reason": "フェーズ 6: vm/ の範囲（扱いは U-1）"
+   "max": 3558,
+   "reason": "500 行にしない（structure_plan.md D-1）。開始時点より減らす"
   },
   "GenCtx": {
    "max": 21046,
@@ -452,7 +404,7 @@
   },
   "InstanceData": {
    "max": 909,
-   "reason": "フェーズ 6: full_compile が触る範囲"
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "Interpreter": {
    "max": 22755,
@@ -460,11 +412,11 @@
   },
   "ListData": {
    "max": 556,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "reason": "フェーズ 6: interpreter/ は full_compile の後"
   },
   "Op": {
    "max": 563,
-   "reason": "フェーズ 6: vm/ の範囲"
+   "reason": "分けない（structure_plan.md D-3）: 命令の一覧は 1 つの enum で、大半は各命令の説明"
   },
   "Parser": {
    "max": 7252,
@@ -476,16 +428,16 @@
   }
  },
  "cycle": {
-  "interpreter -> cb_count": "フェーズ 6: 実行時の状態を共有する",
-  "interpreter -> meta_expand": "フェーズ 6: 実行時の状態を共有する",
-  "interpreter -> partial_compiler": "フェーズ 6: 実行時の状態を共有する",
-  "interpreter -> prof": "フェーズ 6: 実行時の状態を共有する",
-  "interpreter -> vm": "フェーズ 6: 実行時の状態を共有する",
-  "parser -> partial_compiler": "フェーズ 6: parser/imports が .arc と Rust の crate を読む",
-  "vm -> prof": "フェーズ 6: 実行時の状態を共有する"
+  "interpreter -> cb_count": "フェーズ 7: 実行時の状態を共有する",
+  "interpreter -> meta_expand": "フェーズ 7: 実行時の状態を共有する",
+  "interpreter -> partial_compiler": "フェーズ 7: 実行時の状態を共有する",
+  "interpreter -> prof": "フェーズ 7: 実行時の状態を共有する",
+  "interpreter -> vm": "フェーズ 7: 実行時の状態を共有する",
+  "parser -> partial_compiler": "フェーズ 7: parser/imports が .arc と Rust の crate を読む",
+  "vm -> prof": "フェーズ 7: 実行時の状態を共有する"
  },
  "refs": {
-  "dirs": 948,
+  "dirs": 912,
   "interpreter": 831
  }
 }

@@ -23,8 +23,8 @@
 // ⚠ **命令を消すとインデックスがずれるので、コード索引を持つ op を全て再マップする必要がある**。
 // 再マップ対象は「飛び先を持つ op」だけではない: `ForIter` の exit_ip と、例外の表（`Chunk::try_ranges`・`try` の本体の範囲と
 // landing pad・speed_plan.md 3-12）も**コード索引**なので、漏らすと例外ハンドラやループ脱出が壊れる。
-// 新しくコード索引を持つ op を足したら **`code_target_mut` に登録すること**（唯一の窓口）。
-// ⚠ 忘れてもテストも例題も通ってしまう（#27-d: `StaticInit` の飛び先を忘れた実例）。
+// 新しくコード索引を持つ op を足したら **`vm/operands.rs` の表に登録すること**（唯一の窓口）。
+// ⚠ 間違えてもテストも例題も通ってしまう（#27-d: `StaticInit` の飛び先を忘れた実例）。
 //
 // ⚠ `Chunk::spans` は**プール**（op が索引を持つ）であって per-op の行テーブルではないので、
 // 命令の削除でずれない。一方 `Chunk::stmt_spans`（文境界の行テーブル・#1）は code と 1:1 なので、
@@ -40,162 +40,11 @@ const MAX_CHAIN: usize = 64;
 /// あるため反復するが、実際は 1〜2 回で収束する。
 const MAX_PASSES: usize = 8;
 
-/// op が持つ**コード索引**への可変参照を返す（持たなければ `None`）。
+/// op が持つ**コード索引**への可変参照を返す（持たなければ `None`）。飛び先の書き換えは必ずここを通す。
 ///
-/// コード索引を持つ op を一箇所に集約するための関数。飛び先の書き換えは必ずここを通す。
-///
-/// ⚠⚠ **`match` は exhaustive**（#87）。`_ => None` だった頃は
-/// **op を足しても何も強制されず**、`ForIter` の exit・（以前の）`SetupTry` の handler・
-/// `StaticInit` の after を登録し忘れても **テストも例題も通ってしまった**（#27-d が実例）。
-/// ⇒ 今は op を足すとここが止まり、「**この op は飛び先を持つのか**」を必ず決めさせられる。
-/// ⚠ **`_` を書き足してこの仕掛けを無効化しないこと。** 持たないなら列挙側へ足す。
-///
-/// ⚠ **1 op につき飛び先は 1 つ**という前提の API（`Option<&mut u32>`）。
-/// 2 つ持つ op を足すときは**まずこの戻り値の型から直す**こと
-/// （再マップする [`collapse_jump_chains`] と [`remove_jumps_to_next`] も同時に見直しが要る）。
-///
-/// ⚠ 分類は **op の doc を機械抽出して突き合わせた**（#86 の教訓 — 名前で分類すると取りこぼす）。
-/// 生成器は `doc が飛び先に言及しているのに分類されていない op` があれば落ちる。
+/// どの命令が持つかは [`super::operands`] の表が決める（命令を足すとそこでビルドが止まる・#87）。
 fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
-    match op {
-        Op::Jump(t)
-        | Op::JumpIfFalse(t)
-        | Op::JumpIfFalseOrPop(t)
-        | Op::JumpIfTrueOrPop(t)
-        => Some(t),
-        Op::StaticInit(_, t) => Some(t),
-        Op::ForIter(_, _, t) => Some(t),
-        Op::ForIterPair(_, _, t) => Some(t),
-        Op::DictItems(t) => Some(t),
-        Op::ForRange(_, _, t) => Some(t),
-        // ── コード索引を持たない op ──
-        // ⚠⚠ **`_` を書かない**。op を足すとここが止まり、
-        //    「この op は飛び先を持つのか」を必ず決めさせられる（#87）。
-        //    #27-d で `StaticInit` の飛び先を登録し忘れた実例があり、
-        //    **テストも例題も通ってしまった**（たまたま除去対象が無かっただけ）。
-        // ⚠ `Fail`: doc に「**飛び先索引を持たない**ので `code_target_mut` は不要」と明記（u32 は名前プール索引）。
-        Op::Const(_)
-        // `MakeCode` の被演算子は**定数番号**、`MetaInfo` は**名前プール索引**（どちらも飛び先ではない）。
-        | Op::MakeCode(_)
-        | Op::MetaInfo(_)
-        | Op::Nil
-        | Op::LoadLocal(_)
-        | Op::TakeLocal(_)
-        | Op::LoadGlobal(_, _)
-        | Op::StoreGlobal(_, _)
-        | Op::StoreName(_)
-        | Op::StoreLocal(_)
-        | Op::StoreLocalDeepCopy(_)
-        | Op::StoreLocalCopyFreeze(_)
-        | Op::StoreLocalFreezeInstance(_)
-        | Op::StoreLocalFromIdent(_, _)
-        | Op::StoreLocalImplicit(_, _)
-        | Op::CallBuiltinKw(_)
-        | Op::CallMethodKw(_)
-        | Op::StaticStore(_)
-        | Op::LoadStatic(_)
-        | Op::StoreStatic(_)
-        | Op::LoadCell(_)
-        | Op::StoreCell(_)
-        | Op::StoreCellDeepCopy(_)
-        | Op::FreshCell(_)
-        | Op::Pop
-        | Op::CoerceFloat
-        | Op::Bin(_)
-        | Op::BinLocalLocal(_, _, _)
-        | Op::BinLocalConst(_, _, _)
-        | Op::Test(_, _, _)
-        | Op::IntBinLL(_, _, _)
-        | Op::IntBinLC(_, _, _)
-        | Op::IntBinGG(_, _, _)
-        | Op::IntBinGC(_, _, _)
-        | Op::FloatBinLL(_, _, _)
-        | Op::FloatBinLC(_, _, _)
-        | Op::IntBinSS(_)
-        | Op::FloatBinSS(_)
-        | Op::Un(_)
-        | Op::GetAttr(_, _)
-        | Op::SetAttr(_, _)
-        | Op::SetAttrLocal(_, _)
-        | Op::Swap
-        | Op::CallMethodLocal(_, _, _, _, _, _)
-        | Op::GetAttrLocal(_, _, _)
-        | Op::GetAttrLocal2(_, _, _)
-        | Op::IsType(_, _)
-        | Op::MustBe(_, _)
-        | Op::Cast(_)
-        | Op::CallBuiltin(_, _, _)
-        | Op::CallBuiltin1(_, _, _)
-        | Op::CallType(_, _, _, _, _)
-        | Op::GetIter
-        | Op::GetIterChecked(_)
-        | Op::ForRangePrep(_, _)
-        | Op::CheckPyRead(_)
-        | Op::CheckPyAttr(..)
-        | Op::StrConcat(_)
-        | Op::StrAppendLocal(_, _)
-        | Op::StrAppendGlobal(_, _, _)
-        | Op::Call(_, _, _, _, _)
-        | Op::CallLocal(_, _, _, _, _, _)
-        | Op::CallGlobal(_, _, _, _, _, _)
-        | Op::CallMethod(_, _, _, _, _)
-        | Op::Return
-        | Op::ReturnNil
-        | Op::EndHandling
-        | Op::SaveStackLen(_)
-        | Op::Raise(_)
-        | Op::Reraise
-        | Op::Dup
-        | Op::ExcMatch(_)
-        | Op::CheckBlockReturn(_, _)
-        | Op::CheckLoopYield(_, _)
-        | Op::Fail(_)
-        | Op::BuildEmptyList
-        | Op::ListAppendLocal(_)
-        | Op::ListOrNone
-        | Op::LoadName(_)
-        | Op::DeclareName(_)
-        | Op::MakeFn(_)
-        | Op::EnumDef(_)
-        | Op::UnpackTuple(_, _)
-        | Op::LetTuple(_)
-        | Op::LetTupleParts(_, _)
-        | Op::FreezeVar(_, _)
-        | Op::EventSubscribe(_, _)
-        | Op::EventUnsubscribe
-        | Op::CallKw(_)
-        | Op::CallTemplate(_, _, _)
-        | Op::BuildSlice
-        | Op::SubscriptSlice
-        | Op::DeclareGlobal(_, _)
-        | Op::LoadSelfClass
-        | Op::GetTraitAttr(_, _)
-        | Op::SetTraitAttr(_, _)
-        | Op::BreakPoint(_)
-        | Op::Subscript
-        | Op::SubscriptLocal(_)
-        | Op::SetIndex
-        | Op::SetIndexLocal(_)
-        | Op::SubscriptLocalConst(_, _)
-        | Op::SetAttrLocal2(_, _, _)
-        | Op::BuildList(_)
-        | Op::BuildListOf(_, _)
-        | Op::BuildTuple(_)
-        | Op::BuildSet(_)
-        | Op::BuildDict(_)
-        | Op::DictMerge
-        | Op::SeqExtend
-        | Op::SeqFinish(_)
-        | Op::PackElems(_)
-        | Op::BuildEmptyListOf(_)
-        | Op::NewTypeValue(_)
-        | Op::ResultInner(_)
-        | Op::UIntToInt
-        | Op::CopyForAssign
-        | Op::Yield
-        | Op::AsyncSubmit(_)
-        => None,
-    }
+    super::operands::operands(op).target
 }
 
 /// `code` を覗き穴最適化する（意味論不変）。

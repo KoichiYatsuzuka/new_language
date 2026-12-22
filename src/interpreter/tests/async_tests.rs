@@ -283,7 +283,7 @@ fn test_template_instance_in_a_task_matches_its_template() {
 }
 
 /// タスクの本体で、本体の `mut` 変数を捕まえる入れ子の関数（ffi_value_exchange_plan.md 7-22）。変数はセルに置く
-/// （`compile_fn_inner` と同じ）。⚠ 以前はタスクの本体がセルを持たず、`VmForceError` でタスクが失敗した。
+/// （`compile_fn` と同じ）。⚠ 以前はタスクの本体がセルを持たず、`VmForceError` でタスクが失敗した。
 #[test]
 fn test_task_body_closure_over_a_mut_local() {
     let src = concat!(

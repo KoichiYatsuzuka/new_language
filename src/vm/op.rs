@@ -146,8 +146,7 @@ pub enum Operand {
 }
 
 impl Operand {
-    /// 局所変数のスロットの番号（ほかの場所なら `None`）。debug ビルドのスロットの検査（`storage_operands`）が使う。
-    #[cfg(debug_assertions)]
+    /// 局所変数のスロットの番号（ほかの場所なら `None`）。命令の索引の表（`operands.rs`）が使う。
     pub fn slot(self) -> Option<u16> {
         match self {
             Operand::Local(s) => Some(s),
@@ -292,7 +291,7 @@ pub enum Op {
     /// 読み、結果の真偽値を push する。`左; 右; Bin(op)` と同じ結果で、局所変数・定数を写して積まない（`Rc` の増減と命令の振り分けが
     /// 消える）。借りたまま決まる形（`eq_fast` / `contains_fast`）だけを計算し、ほか（演算子のメソッド・CPython のオブジェクト・エラー）は値を
     /// 写して `apply_binop_dyn`（型検査の注釈は使わない）。
-    /// ⚠ 左を積まない形は、右の評価が局所変数を束縛し直せないときだけ出す（`Compiler::may_rebind_locals`）。
+    /// ⚠ 左を積まない形は、右の評価が局所変数を束縛し直せないときだけ出す（`compiler::kinds::may_rebind_locals`）。
     Test(BinOp, Operand, Operand),
     // ── 型特化二項演算（#16 段階(b)/plan A）──
     // 型検査が両オペランド int/float と確定した箇所で emit。オペランドを **clone せず参照で読み**、
@@ -418,11 +417,11 @@ pub enum Op {
     ForRange(u16, u16, u32),
     /// 超命令（speed_plan.md 3-8）: `locals[slot][key]`。スタックは `[key]`（→ `[value]`）。`LoadLocal(slot); <key>; Subscript` と
     /// 同じ結果で、容器を写さずに frame から借りて読む。⚠ 容器は鍵の**後に**読むので、コンパイラは鍵の評価が局所変数を
-    /// 束縛し直せない形（`Compiler::may_rebind_locals`）でだけ出す（そのとき容器は前後で同じ）。
+    /// 束縛し直せない形（`compiler::kinds::may_rebind_locals`）でだけ出す（そのとき容器は前後で同じ）。
     SubscriptLocal(u16),
     /// 超命令（speed_plan.md 3-8）: `locals[slot][key] = value`。スタックは `[value, key]`（→ `[]`）。`LoadLocal(slot); <key>; <value>;
     /// SetIndex` と同じ書き込みで、容器を写さずに frame から借りて書く。⚠ 容器は鍵の**後に**読むので、コンパイラは鍵の評価が
-    /// 局所変数を束縛し直せない形（`Compiler::may_rebind_locals`）でだけ出す（値は今までどおり先に評価する）。
+    /// 局所変数を束縛し直せない形（`compiler::kinds::may_rebind_locals`）でだけ出す（値は今までどおり先に評価する）。
     SetIndexLocal(u16),
     /// 超命令（layout_plan.md 2-4）: `locals[slot][consts[k]]`（鍵が文字列の定数）。スタックは `[]`（→ `[value]`）。
     /// `Const(k); SubscriptLocal(slot)` と同じ結果で、鍵を積まずに定数から借りて引く（`d["k"]` の鍵の複製・積む・捨てるを省く）。
@@ -498,7 +497,7 @@ pub enum Op {
     ///
     /// 用途は「**実行時に必ず失敗すると分かっている文**」を、コンパイル失敗（`VmForceError`）ではなく
     /// **ツリーウォークと同じメッセージ**で落とすこと。現在の発行元は囲むループの無い
-    /// `break`/`continue` だけ。⚠ **飛び先索引を持たない**ので `peephole::code_target_mut` は不要。
+    /// `break`/`continue` だけ。⚠ **飛び先索引を持たない**ので `operands.rs` の表に飛び先を書かない。
     Fail(u32),
     // ── ブロック式（Phase V-C） ──
     /// 空の `Value::List` を push する（loop_yield の蓄積先の初期化）。
@@ -717,7 +716,7 @@ pub enum Op {
     /// 積まずに frame から読む（関数の値の複製・捨てる手間と命令 1 つが消える）。スタックは `[arg0, .., argN-1]`（→ `[result]`）。
     /// フィールド: (slot, argc, name_idx, mut_mask, span_idx, node_id)。`name_idx` は `u16`（`Op` の大きさを 20 バイトに保つ。
     /// 入らなければコンパイラは `Call` を出す）。
-    /// ⚠ 関数は引数の**後に**読むので、コンパイラは引数の評価が局所変数を束縛し直せない形（`Compiler::may_rebind_locals`）でだけ出す。
+    /// ⚠ 関数は引数の**後に**読むので、コンパイラは引数の評価が局所変数を束縛し直せない形（`compiler::kinds::may_rebind_locals`）でだけ出す。
     CallLocal(u16, u16, u16, u32, u32, u32),
     /// 超命令（call_speed_plan.md 3-1）: 大域の関数を呼ぶ。`LoadGlobal(name_idx, cache_idx); ...args...; Call(..)` と同じ結果だが、
     /// 関数の値を積まずに大域から読む。スタックは `[arg0, .., argN-1]`（→ `[result]`）。

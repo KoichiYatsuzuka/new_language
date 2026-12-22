@@ -103,7 +103,7 @@ VM は命令の `mut_mask` に `MASK_TRIVIAL_BIND` を立て、実行時は引�
 
 - `Unresolved` でも、VM のコンパイラが自分で局所変数を数えて（`collect_nested_decls`）、その関数の局所変数なら
   `LoadLocal` を出します。メソッドの局所変数も配列で読みます。番号はリゾルバと同じ順・同じ数でなければならず、
-  debug ビルドが突き合わせます（`Compiler::local_slot`）。
+  debug ビルドが突き合わせます（`src/vm/compiler/names.rs` の `NameScopes::local_slot`）。
 - `SlotCache` は `(slot_epoch, 位置)` を覚えます。`freeze` が epoch を進めると、全部のキャッシュが外れて引き直します。
 - `konst`: 名前がモジュールの最上位の `const`（数・真偽値）を指し、その宣言が読む文より前にあれば、型検査が値を書きます。
   VM はその名前の読みを定数（`Op::Const`）にします。
