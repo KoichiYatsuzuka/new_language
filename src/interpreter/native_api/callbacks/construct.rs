@@ -362,7 +362,7 @@ pub(super) extern "C" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
 /// 関数（`ReadonlyFns::is_confined_writer`）でも複製しない。
 pub(super) extern "C" fn ar_borrow_or_copy(h: i64, is_self: i32, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> i64 {
     use std::sync::atomic::{AtomicU64, Ordering};
-    if !cell.is_null() && h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 && crate::interpreter::async_mgr::no_live_tasks() {
+    if !cell.is_null() && h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 && crate::live_tasks::no_live_tasks() {
         // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
         let cell = unsafe { &*(cell as *const AtomicU64) };
         let mut known = cell.load(Ordering::Relaxed);

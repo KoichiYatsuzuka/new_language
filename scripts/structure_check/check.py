@@ -6,7 +6,8 @@
   type   … 型の定義と、テストでない全部の `impl` の行数の合計（.rs。`impl Trait for T` は T に数える）   上限 500
   dup    … 8 行以上続けて同じ行（ファイルごとの行数。空行・コメント・括弧だけの行は除き、文字列の中身は見ない）  上限 0
   cycle  … ディレクトリ（src/ の直下の名前）の間の参照が作る循環。例外の辺を除いて循環が無いこと
-  refs   … ディレクトリの間の参照の総数（top）と、src/interpreter/ の中のディレクトリの間の参照の総数（interpreter）
+  refs   … ほかのディレクトリ（src/X/ があるもの）への参照の総数（dirs）と、src/interpreter/ の中のディレクトリの間の参照の
+           総数（interpreter）。1 ファイルだけの共有のモジュール（ast.rs・token.rs …）への参照は上限に入れず、数だけ出す
 
 ⚠ 構文解析器ではなく、文字列とコメントを空白にした字面を見る。マクロが作るコードと、`pub use` を通した間接の参照は見えない。
 """
@@ -285,7 +286,8 @@ def main():
     }
     now["dup"], pairs = duplicates(src)
     edges, inner, where = coupling(src)
-    now["refs"] = {"top": sum(edges.values()), "interpreter": inner}
+    dirs = {p.split("/")[1] for p in src if p.startswith("src/") and p.count("/") > 1}
+    now["refs"] = {"dirs": sum(n for (_, b), n in edges.items() if b in dirs), "interpreter": inner}
 
     exc = {"cycle": {}, "refs": {}}
     if os.path.exists(EXC_PATH):
@@ -332,7 +334,7 @@ def main():
         elif v < cap:
             lower.append(("refs", k, v))
     summary.append(f"cycle: 例外の辺 {len(allowed)}・残りの循環 {len(left)}")
-    summary.append(f"refs: top {now['refs']['top']}・interpreter の中 {inner}")
+    summary.append(f"refs: ディレクトリへ {now['refs']['dirs']}・interpreter の中 {inner}（共有のファイルへ {sum(edges.values()) - now['refs']['dirs']}）")
 
     if "--update" in args:
         # ⚠ 上限を下げる・要らない例外を消すだけ。新しい例外と、上限を上げることは手で書く

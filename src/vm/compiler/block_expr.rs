@@ -366,7 +366,7 @@ impl Compiler {
         self.emit(Op::TakeLocal(yield_slot));
         // `loop_yield` を持つ式の値は積んだリスト（要素が無ければ `[]`・内包表記も）。持たない式は値なし（`None`・型検査が `->T` の
         // `T` に `None` が入ることを確かめる）（open_bugs.md #32・生成コードと同じ判定）
-        if !crate::ast::body_has_loop_yield(body) {
+        if !crate::stmt_walk::body_has_loop_yield(body) {
             self.emit(Op::ListOrNone);
         }
         let after_normal = self.emit(Op::Jump(0)); // → EXPR_END
@@ -446,7 +446,7 @@ impl Compiler {
         let block_ctx = self.block_ctxs.pop().unwrap();
         self.emit(Op::TakeLocal(yield_slot));
         // `for` 式と同じ（`loop_yield` を持てば積んだリスト・open_bugs.md #32）
-        if !crate::ast::body_has_loop_yield(body) {
+        if !crate::stmt_walk::body_has_loop_yield(body) {
             self.emit(Op::ListOrNone);
         }
         let after_normal = self.emit(Op::Jump(0));

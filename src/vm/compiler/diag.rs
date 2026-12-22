@@ -16,7 +16,7 @@ pub(super) fn bail(site: &'static str, stmt: Option<&Stmt>) {
         return;
     }
     let detail = stmt
-        .map(crate::interpreter::tw_stats::stmt_kind_of)
+        .map(crate::stmt_walk::stmt_kind_of)
         .unwrap_or("-");
     crate::interpreter::tw_stats::record_bail(site, detail);
 }

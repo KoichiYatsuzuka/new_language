@@ -173,7 +173,7 @@ impl SharedText {
     /// 別の値）。例: `s.push_replacing(1, |w| w.push("x"))`。
     #[inline(always)]
     pub(crate) fn push_replacing(&mut self, add: usize, fill: impl FnOnce(&mut TextWriter<'_>)) {
-        if !(crate::interpreter::async_mgr::no_live_tasks() && self.can_grow(add)) {
+        if !(crate::live_tasks::no_live_tasks() && self.can_grow(add)) {
             *self = self.copy_with_room(add);
         }
         // SAFETY: ボックスを指す値は `self` だけ（伸ばす場合）か新しいボックスで、書いた所の後ろに `add` バイト入る。`fill` がパニックしても `used` は
@@ -193,7 +193,7 @@ impl SharedText {
     /// 1 か所に展開する: 2 か所に展開すると、生成コードの連結のコールバックが 4〜8% 遅くなった）。
     #[inline(always)]
     pub(crate) fn join_as(head: Option<&SharedText>, replacing: bool, add: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> SharedText {
-        let grow = replacing && crate::interpreter::async_mgr::no_live_tasks();
+        let grow = replacing && crate::live_tasks::no_live_tasks();
         Self::join_sharing(grow, head, add, fill)
     }
 

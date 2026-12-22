@@ -46,6 +46,10 @@ mod repl;
 mod obj_census;
 // 診断 `AR_CB_COUNT=1`: コンパイル済みのコードがコールバックを呼んだ回数（object_memory_plan.md 3-15）。
 mod cb_count;
+// 走っている非同期タスクのスレッドの数（評価器と `shared_text` が読む）。
+mod live_tasks;
+// 組み込みの名前の表（パーサ・型検査・評価器が引く）。
+mod builtin_names;
 mod shared_text;
 mod token;
 mod type_check;

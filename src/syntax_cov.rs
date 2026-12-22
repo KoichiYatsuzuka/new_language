@@ -39,7 +39,7 @@
 // ## ⚠ 走査そのものは自前で持たない
 //
 // 木の歩き方は [`crate::stmt_walk`]（#84）・[`crate::expr_walk`]（#81）・
-// [`crate::interpreter::tw_stats::stmt_kind_of`]・[`crate::vm::compiler::expr_kind`] に**既にある**。
+// [`crate::stmt_walk::stmt_kind_of`]・[`crate::vm::compiler::expr_kind`] に**既にある**。
 // ⇒ ここは**それを歩いて数えるだけ**。variant を足すと `each_subpart` 側が
 // コンパイルエラーになるので、**この計測が古くなることは無い**（#59/#81/#84 の 2 段の強制に乗る）。
 //
@@ -163,7 +163,7 @@ impl Acc {
 }
 
 fn stmt_kind(s: &Stmt) -> &'static str {
-    crate::interpreter::tw_stats::stmt_kind_of(s)
+    crate::stmt_walk::stmt_kind_of(s)
 }
 
 fn expr_kind(e: &Expr) -> &'static str {

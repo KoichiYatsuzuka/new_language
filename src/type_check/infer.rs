@@ -892,7 +892,7 @@ impl TypeChecker {
                 }));
                 // `loop_yield` の無い `for` 式は、要素が無ければ（`block_return` に届かなければ）値が `None`（open_bugs.md #32）。
                 // `loop_yield` を持つ式（内包表記も）の値は積んだリストで、要素が無ければ `[]`
-                let may_end = !*comprehension && !crate::ast::body_has_loop_yield(body);
+                let may_end = !*comprehension && !crate::stmt_walk::body_has_loop_yield(body);
                 self.check_expr_ends_with_value("for", return_type, may_end, at);
                 // 内包表記の型は要素の式の型から（known_bugs.md の #15・`Expr::ForExpr` の `comprehension`）
                 let t = if *comprehension && !yields.is_empty() {

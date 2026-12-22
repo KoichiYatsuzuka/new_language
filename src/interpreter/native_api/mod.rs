@@ -1641,7 +1641,7 @@ pub struct ArRuntime {
     pub int_of_text: extern "C" fn(*const u8, i64) -> i64,
     /// () → 辞書のキーのハッシュの種（32 バイト）のポインタ（`key_seeds`・3-3 の ⅳ）
     pub key_seeds: extern "C" fn() -> *const u64,
-    /// 走っているタスクのスレッドの数（`async_mgr::LIVE_TASKS`）のポインタ。⚠ 関数ではなくデータのポインタ。
+    /// 走っているタスクのスレッドの数（`live_tasks::LIVE_TASKS`）のポインタ。⚠ 関数ではなくデータのポインタ。
     pub live_tasks: *const std::sync::atomic::AtomicUsize,
     /// `__copy__` を持つクラスが定義されたかのフラグ（`value::COPY_HOOKS`）のポインタ。⚠ 関数ではなくデータのポインタ。
     /// 生成コードはこの 2 つと箇所ごとのセルを読み、読むだけの関数へ `mut` の値を渡すときに、そろえば `CB_BORROW_OR_COPY`

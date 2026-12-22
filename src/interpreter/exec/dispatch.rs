@@ -147,7 +147,7 @@ impl Interpreter {
             | Stmt::Block(_)
             | Stmt::Try { .. } => Err(format!(
                 "VmForceError: control-flow statement `{}` reached the tree-walk executor",
-                crate::interpreter::tw_stats::stmt_kind_of(stmt)
+                crate::stmt_walk::stmt_kind_of(stmt)
             )),
             Stmt::FnDef {
                 name,

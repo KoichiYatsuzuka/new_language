@@ -105,7 +105,7 @@ fn one_buffer_is_one_object() {
 #[test]
 fn replacing_does_not_grow_while_a_task_is_running() {
     use std::sync::atomic::Ordering;
-    let live = &crate::interpreter::async_mgr::LIVE_TASKS;
+    let live = &crate::live_tasks::LIVE_TASKS;
     let a = replace_add(&SharedText::from("abc"), "d");
     live.fetch_add(1, Ordering::SeqCst);
     let b = SharedText::join_as(Some(&a), true, 1, |w| w.push("e"));

@@ -458,7 +458,7 @@ fn check_type_body_members(stmts: &[Stmt]) -> Result<(), String> {
                     "MetaError: `{}` cannot be placed in a class or trait body \
                      (only field declarations and `fn` / `gen` methods can); \
                      to remove the member instead, `quote` an empty `code:` block",
-                    crate::interpreter::tw_stats::stmt_kind_of(other)
+                    crate::stmt_walk::stmt_kind_of(other)
                 ))
             }
         }
@@ -649,12 +649,7 @@ impl Expander {
         // ⚠ フラグは Rust 側で宣言する。前口上に `mut` の最上位宣言を書いて `exec` へ渡すと、
         //   最上位の文は VM 経由で走る決まりなので `VmForceError` になる（3-6 で実測）。
         self.interp
-            .vm_declare_global(
-                PLACING_ARMED,
-                crate::vm::op::DeclKind::Mut,
-                &[],
-                Value::Bool(false),
-            )
+            .meta_declare(PLACING_ARMED, true, Value::Bool(false))
             .map_err(|e| format!("MetaError: internal — {e}"))?;
         let tokens = crate::lexer::Lexer::new(PRELUDE, "<meta-prelude>").tokenize();
         let mut parser = crate::parser::Parser::new(tokens, None);
@@ -674,12 +669,7 @@ impl Expander {
         //   使った `list` が「既に宣言されている」になる。
         for ctor in TYPE_CONSTRUCTORS {
             self.interp
-                .vm_declare_global(
-                    ctor,
-                    crate::vm::op::DeclKind::Const,
-                    &[],
-                    Value::Type(ctor.to_string()),
-                )
+                .meta_declare(ctor, false, Value::Type(ctor.to_string()))
                 .map_err(|e| format!("MetaError: internal — {e}"))?;
         }
         // ⚠ モジュールの展開の枠にも前口上を置く（枠ごとに大域が分かれている・名前空間の分離）。

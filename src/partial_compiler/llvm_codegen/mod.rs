@@ -1280,10 +1280,10 @@ fn for_body_eligible<'s>(targets: &'s [String], body: &'s [Stmt], sc: &mut EligS
     body_eligible(body, sc)
 }
 
-// `for` / `while` 式の本体が `loop_yield` を持つかは `crate::ast::body_has_loop_yield`（VM と同じ判定・open_bugs.md #32）。
+// `for` / `while` 式の本体が `loop_yield` を持つかは `crate::stmt_walk::body_has_loop_yield`（VM と同じ判定・open_bugs.md #32）。
 // ⚠ 以前はここに入れ子の `for` 文と `match` へ降りない判定があり、`[x for xs in xss for x in xs]` が `None` になった
 //   （`loop_yield` は入れ子の `for` 文を透過して外側の `for` 式へ積まれる）。
-use crate::ast::body_has_loop_yield;
+use crate::stmt_walk::body_has_loop_yield;
 
 fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> bool {
     match stmt {

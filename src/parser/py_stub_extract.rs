@@ -606,7 +606,7 @@ fn py_type_names_to_any(
         !py_class_like_name(word)
             || ARROW_TYPE_NAMES.contains(&word)
             || known.contains(word)
-            || crate::type_check::builtins::is_builtin_protocol(word)
+            || crate::builtin_names::is_builtin_protocol(word)
     };
     let chars: Vec<char> = ty.chars().collect();
     let mut out = String::with_capacity(ty.len());
@@ -910,7 +910,7 @@ fn py_exception_base(lines: &[&str], bases: &[String], depth: u32) -> Option<Str
     for b in bases {
         let bare = b.split('[').next().unwrap_or(b).trim();
         let last = bare.rsplit('.').next().unwrap_or(bare);
-        if crate::type_check::names::BUILTIN_EXCEPTIONS.iter().any(|(n, _)| *n == last) && (bare == last || bare == format!("builtins.{last}")) {
+        if crate::builtin_names::is_builtin_exception(last) && (bare == last || bare == format!("builtins.{last}")) {
             return Some(last.to_string());
         }
         if let Some(j) = py_find_class(lines, bare) {
@@ -941,7 +941,7 @@ fn py_same_file_bases(lines: &[&str], start: usize, bases: &[String], siblings: 
 
 /// 組み込みの例外の名前（`ValueError` など・Arrow の `BUILTIN_EXCEPTIONS`）か。
 pub(crate) fn is_builtin_exception_name(name: &str) -> bool {
-    crate::type_check::names::BUILTIN_EXCEPTIONS.iter().any(|(n, _)| *n == name)
+    crate::builtin_names::is_builtin_exception(name)
 }
 
 /// 同じファイルのトップレベルの `class name` の行。
@@ -1499,10 +1499,10 @@ fn py_type_to_arrow(ann: &str) -> String {
             ("Tuple" | "tuple", ts) if !ts.is_empty() => format!("tuple[{}]", ts.join(", ")),
             // `typing` / `collections.abc` の `Sequence[int]` などは組み込みの protocol（構造で照合する・
             // pandas_import_plan.md の 6-8）。⚠ 型引数の個数が宣言と違えば検査しない（`Any`）
-            (b, ts) if crate::type_check::builtins::protocol_arity(b).is_some_and(|n| n == ts.len() && n > 0) => {
+            (b, ts) if crate::builtin_names::protocol_arity(b).is_some_and(|n| n == ts.len() && n > 0) => {
                 format!("{b}[{}]", ts.join(", "))
             }
-            (b, _) if crate::type_check::builtins::protocol_arity(b).is_some() => "Any".to_string(),
+            (b, _) if crate::builtin_names::protocol_arity(b).is_some() => "Any".to_string(),
             // クラス・protocol らしい名前（`_NestedSequence[T]` / `Box[int]` / `a.B[int]`）は型引数ごと残し、このモジュールが
             // 宣言した名前かを `py_unknown_types_to_any` が決める（知らなければ丸ごと `Any`・6-9）。
             // ⚠ 知らないジェネリクス（`Callable[...]` / `Literal[...]`）もここを通り、そこで `Any` になる
@@ -1527,7 +1527,7 @@ fn py_type_to_arrow(ann: &str) -> String {
         // `Any` で埋める（Python の素の `Sequence` は `Sequence[Any]`）
         _ if py_builtin_protocol_name(a).is_some() => {
             let name = py_builtin_protocol_name(a).expect("checked");
-            match crate::type_check::builtins::protocol_arity(name).unwrap_or(0) {
+            match crate::builtin_names::protocol_arity(name).unwrap_or(0) {
                 0 => name.to_string(),
                 n => format!("{name}[{}]", vec!["Any"; n].join(", ")),
             }
@@ -1542,7 +1542,7 @@ fn py_type_to_arrow(ann: &str) -> String {
 
 /// クラス・protocol らしい名前か（大文字・`_` で始まる名前・修飾した名前 `a.B`・小文字のクラス `ndarray` / `dtype`・
 /// pandas_import_plan.md の 6-11）。⚠ 小文字の Arrow の型の名前（`int` / `py_list` / `tuple` …・
-/// [`crate::type_check::builtins::is_conversion`]）は含めない。大文字の名前（`Self` / `Any`）はクラスらしい名前のまま（`Self` は
+/// [`crate::builtin_names::is_lowercase_type_name`]）は含めない。大文字の名前（`Self` / `Any`）はクラスらしい名前のまま（`Self` は
 /// クラスの名前に置き換え、`Any` などは `py_type_names_to_any` が残す）。
 fn py_class_like_name(a: &str) -> bool {
     !a.is_empty()
@@ -1550,7 +1550,7 @@ fn py_class_like_name(a: &str) -> bool {
         && a.split('.').all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_'))
         && (a.contains('.')
             || a.starts_with(|c: char| c.is_ascii_uppercase() || c == '_')
-            || !crate::type_check::builtins::is_conversion(a))
+            || !crate::builtin_names::is_lowercase_type_name(a))
 }
 
 /// 注釈の名前 `a`（`Sequence` / `typing.Sized` / `collections.abc.Iterable` / `abc.Mapping`）が組み込みの protocol なら、その名前
@@ -1564,7 +1564,7 @@ fn py_builtin_protocol_name(a: &str) -> Option<&str> {
     if !matches!(prefix, None | Some("typing" | "typing_extensions" | "collections.abc" | "abc")) {
         return None;
     }
-    crate::type_check::builtins::is_builtin_protocol(name).then_some(name)
+    crate::builtin_names::is_builtin_protocol(name).then_some(name)
 }
 
 /// 型の選択肢を Arrow の型にする: `None` との 2 択は `Option[T]`、`Any` を含めば `Any`（どの値も入る）。

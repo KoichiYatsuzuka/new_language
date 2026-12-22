@@ -31,6 +31,9 @@
 pub mod ast;
 #[path = "../../../src/token.rs"]
 pub mod token;
+// 組み込みの名前の表（パーサ・型検査・評価器が引く）
+#[path = "../../../src/builtin_names.rs"]
+pub mod builtin_names;
 #[path = "../../../src/decl_names.rs"]
 pub mod decl_names;
 #[path = "../../../src/expr_walk.rs"]
@@ -67,6 +70,9 @@ pub mod rs_crate;
 // 文字列の値の中身（AST の文字列リテラルとインタープリタの `Value::Str`・speed_plan.md 2-32）
 #[path = "../../../src/shared_text.rs"]
 pub mod shared_text;
+// 走っている非同期タスクのスレッドの数（`shared_text` と評価コアが読む）
+#[path = "../../../src/live_tasks.rs"]
+pub mod live_tasks;
 // 診断 `obj_census`（object_memory_plan.md 3-8）。`shared_text` と評価コアが数える。拡張では feature を立てないので何もしない
 #[path = "../../../src/obj_census.rs"]
 pub mod obj_census;

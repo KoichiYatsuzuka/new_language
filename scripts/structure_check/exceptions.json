@@ -5,7 +5,7 @@
    "reason": "フェーズ 4 で直す"
   },
   "src/ast.rs": {
-   "max": 1963,
+   "max": 1937,
    "reason": "フェーズ 4 で直す"
   },
   "src/frontend_tests/parser_tests.rs": {
@@ -13,8 +13,8 @@
    "reason": "フェーズ 4 で直す"
   },
   "src/interpreter.rs": {
-   "max": 1463,
-   "reason": "フェーズ 5: interpreter/ は full_compile の後"
+   "max": 1469,
+   "reason": "フェーズ 5: interpreter/ は full_compile の後（2-1 で +6: meta_expand → vm を切る入口 meta_declare）"
   },
   "src/interpreter/eval/builtins.rs": {
    "max": 1115,
@@ -65,11 +65,11 @@
    "reason": "フェーズ 5: interpreter/ は full_compile の後"
   },
   "src/interpreter/value/instance.rs": {
-   "max": 1965,
+   "max": 1937,
    "reason": "フェーズ 6: full_compile が触る範囲"
   },
   "src/meta_expand/mod.rs": {
-   "max": 1493,
+   "max": 1483,
    "reason": "フェーズ 4 で直す"
   },
   "src/meta_expand/tests.rs": {
@@ -663,7 +663,7 @@
    "reason": "フェーズ 6: full_compile が触る範囲"
   },
   "Interpreter": {
-   "max": 22749,
+   "max": 22755,
    "reason": "500 行にしない（利用者 2026-12-22）"
   },
   "Lexer": {
@@ -708,23 +708,16 @@
   }
  },
  "cycle": {
-  "ast -> expr_walk": "フェーズ 2 で切る",
-  "ast -> stmt_walk": "フェーズ 2 で切る",
   "interpreter -> cb_count": "フェーズ 6: 実行時の状態を共有する",
   "interpreter -> meta_expand": "フェーズ 6: 実行時の状態を共有する",
   "interpreter -> partial_compiler": "フェーズ 6: 実行時の状態を共有する",
   "interpreter -> prof": "フェーズ 6: 実行時の状態を共有する",
   "interpreter -> vm": "フェーズ 6: 実行時の状態を共有する",
-  "meta_expand -> vm": "フェーズ 2 で切る",
-  "parser -> interpreter": "フェーズ 2 で切る",
   "parser -> partial_compiler": "フェーズ 6: parser/imports が .arc と Rust の crate を読む",
-  "readonly_fns -> interpreter": "フェーズ 2 で切る",
-  "shared_text -> interpreter": "フェーズ 2 で切る",
-  "type_check -> parser": "フェーズ 2 で切る",
   "vm -> prof": "フェーズ 6: 実行時の状態を共有する"
  },
  "refs": {
-  "top": 2497,
-  "interpreter": 840
+  "dirs": 948,
+  "interpreter": 831
  }
 }

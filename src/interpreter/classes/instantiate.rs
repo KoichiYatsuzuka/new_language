@@ -278,7 +278,7 @@ impl Interpreter {
             return None;
         }
         // 合成したものかの判定はコンパイル済みコードの直接の生成と同じ関数（copy_alloc_speed_plan.md 7-11）
-        let names = crate::interpreter::value::synthesized_init_fields(&f.params, &f.body)?;
+        let names = crate::ast::synthesized_init_fields(&f.params, &f.body)?;
         let mut slots = Vec::with_capacity(names.len());
         for (attr, p) in names.into_iter().zip(&f.params[1..]) {
             // `static mut`・クラス変数への代入は格納ではない（外れたときの経路が扱う）

@@ -76,59 +76,6 @@ pub fn c_abi_base_type(ann: &str) -> Option<&'static str> {
     }
 }
 
-/// `for` / `while` 式の本体 `stmts` に、その式へ積む `loop_yield` があるか（open_bugs.md #32）。あれば式の値は積んだリスト
-/// （要素が無ければ `[]`）、無ければ値は `block_return` の値か（届かなければ）値なし。`loop_yield` は文の `if` / `match` /
-/// `block:` / `try`、**入れ子の `for` / `while` 文**と、文の中の `if` / `match` / `block` **式**を透過して一番内側の `for` / `while`
-/// **式**へ積まれる（内包表記の 2 つ目の節は本体の中の `for` 文になる）。入れ子の `for` / `while` 式（内包表記も）・関数・非同期の
-/// タスクの中は数えない。
-/// ⚠ VM（`compile_for_expr_inner` / `compile_while_expr_inner`）と生成コード（`llvm_codegen` の `Expr::ForExpr`）と型検査が同じ
-/// 判定を使う。以前の生成コードの判定は入れ子の `for` 文と `match` に降りず、`[x for xs in xss for x in xs]` が `None` になった。
-/// 式（`let _ = if c ->int: loop_yield i ..`）にも降りないと、要素が無いときの値が `[]` でなく `None` になる（open_bugs.md #34 で発見）。
-pub fn body_has_loop_yield(stmts: &[Stmt]) -> bool {
-    use crate::stmt_walk::StmtPart;
-    stmts.iter().any(|s| {
-        if matches!(s, Stmt::LoopYield(..)) {
-            return true;
-        }
-        let mut found = false;
-        crate::stmt_walk::each_subpart(s, &mut |part| {
-            found = found
-                || match part {
-                    StmtPart::Expr(e) | StmtPart::MatchPattern(e) => expr_has_loop_yield(e),
-                    StmtPart::Control(b) => body_has_loop_yield(b),
-                    // 別のフレーム・別のモジュール・別のスレッドのタスクの `loop_yield` は、このループの式のものではない
-                    StmtPart::FnBody { .. }
-                    | StmtPart::GenBody(_)
-                    | StmtPart::TypeBody(_)
-                    | StmtPart::ProtocolBody(_)
-                    | StmtPart::ModuleBody(_)
-                    | StmtPart::AsyncBody(_) => false,
-                    StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) | StmtPart::TargetName(_) => false,
-                };
-        });
-        found
-    })
-}
-
-/// 式 `e` の中に、外の `for` / `while` 式へ積む `loop_yield` があるか（[`body_has_loop_yield`] の式の側）。入れ子の `for` / `while`
-/// 式の `loop_yield` はその式のもの。
-fn expr_has_loop_yield(e: &Expr) -> bool {
-    use crate::expr_walk::SubPart;
-    if matches!(e, Expr::ForExpr { .. } | Expr::WhileExpr { .. }) {
-        return false;
-    }
-    let mut found = false;
-    crate::expr_walk::each_subpart(e, &mut |part| {
-        found = found
-            || match part {
-                SubPart::Plain(x) | SubPart::Control(x) | SubPart::MatchPattern(x) => expr_has_loop_yield(x),
-                SubPart::Body(b) => body_has_loop_yield(b),
-                SubPart::ForTarget(_) => false,
-            };
-    });
-    found
-}
-
 /// C ABI 型の名前と基底型名の表（[`c_abi_base_type`] と同じ中身）。
 /// VS Code 拡張の補完がこの表を受け取る（`type_check::types::BUILTIN_TYPE_NAMES` と並べて `ar_builtin_types`）。
 // ルートの bin は使わない（使うのは `arrow-frontend` の `ar_builtin_types` とテスト）
@@ -145,6 +92,33 @@ pub const C_ABI_TYPES: &[(&str, &str)] = &[
     ("float32", "float"),
     ("float64", "float"),
 ];
+
+/// `__init__`（仮引数 `params`・本体 `body`）がパーサの合成したもの（`parser::classes::generate_auto_init_if_needed`）なら、
+/// 仮引数（`self` を除く）の順に、格納するフィールドの名前（`self.f = f` の `f`）。合成したものでなければ `None`。
+/// 実行時の直接格納の計画（`Interpreter::build_auto_init_plan`）と、コンパイル済みコードの直接の生成（copy_alloc_speed_plan.md
+/// 7-11・`static_class_layout`）が同じ判定を使う。
+/// ⚠ 合成したものに限る（native_object_access_plan.md U-4 案 1）: 利用者が書いた同じ形の `__init__` は今までどおり呼ぶ
+///   （トレースバック・デバッガに出る）。目印は文の位置: 合成した文はすべて `Span::unknown()`（行 0）で、パーサが読んだ文は
+///   必ず位置を持つ。トレイトのフィールドへの格納（`self::T.f = f`）を含むものは `None`。
+pub fn synthesized_init_fields<'p>(params: &'p [Param], body: &[Stmt]) -> Option<Vec<&'p str>> {
+    if !params.first().is_some_and(|p| p.name == "self") {
+        return None;
+    }
+    let params = &params[1..];
+    if params.iter().any(|p| p.variadic || p.default.is_some()) || body.len() != params.len() {
+        return None;
+    }
+    body.iter()
+        .zip(params)
+        .map(|(st, p)| {
+            let Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value: Expr::Ident { name, .. }, span } = st else {
+                return None;
+            };
+            let self_obj = matches!(object.as_ref(), Expr::Ident { name: s, .. } if s == "self");
+            (self_obj && span.line == 0 && attr == &p.name && name == &p.name).then_some(p.name.as_str())
+        })
+        .collect()
+}
 
 /// 変数スロットキャッシュ（代入文の AST 焼き込み）。
 ///

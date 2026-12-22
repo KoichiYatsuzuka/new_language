@@ -195,7 +195,7 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     str_char_into: status::str_char_into,
     int_of_text: status::int_of_text,
     key_seeds: ar_key_seeds,
-    live_tasks: &crate::interpreter::async_mgr::LIVE_TASKS,
+    live_tasks: &crate::live_tasks::LIVE_TASKS,
     copy_hooks: &crate::interpreter::value::COPY_HOOKS,
     alloc_instance_desc: construct::ar_alloc_instance_desc,
     end_handling: ar_end_handling,

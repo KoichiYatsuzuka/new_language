@@ -1208,6 +1208,12 @@ impl Interpreter {
         members
     }
 
+    /// 展開用の大域に変数を宣言する（`mutable` なら `mut`、でなければ `const`）。展開器が VM の宣言の種類を知らずに済むための入口。
+    pub(crate) fn meta_declare(&mut self, name: &str, mutable: bool, value: Value) -> Result<(), String> {
+        let kind = if mutable { crate::vm::op::DeclKind::Mut } else { crate::vm::op::DeclKind::Const };
+        self.vm_declare_global(name, kind, &[], value)
+    }
+
     /// 展開器専用: 今の枠に名前を束縛する（`const` の値・import したモジュール・タスク 2-12）。
     ///
     /// ⚠ 見るのは**今の枠だけ**。外側に同じ名前があっても隠して束縛する —— 別のモジュールに

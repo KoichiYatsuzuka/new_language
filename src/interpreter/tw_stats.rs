@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use crate::ast::Stmt;
+use crate::stmt_walk::stmt_kind_of;
 
 /// 収集先。async のワーカースレッドからも計上されるため TLS ではなく共有ロックにする。
 static COUNTS: OnceLock<Mutex<HashMap<(&'static str, String), u64>>> = OnceLock::new();
@@ -65,7 +66,7 @@ pub(crate) fn record_stmt(stmt: &Stmt) {
     } else {
         "toplevel"
     };
-    bump(cat, stmt_kind(stmt));
+    bump(cat, stmt_kind_of(stmt));
 }
 
 // import モジュール本体を実行中の深さ（#10-d）。
@@ -124,7 +125,7 @@ impl ToplevelCompileGuard {
     /// 種別で切れないと優先度を決められない。
     pub(crate) fn new(stmt: &Stmt) -> Self {
         let prev = COMPILING_TOPLEVEL.with(|c| c.replace(true));
-        let kind = stmt_kind(stmt);
+        let kind = stmt_kind_of(stmt);
         let prev_kind = TOPLEVEL_STMT_KIND.with(|k| k.replace(kind));
         ToplevelCompileGuard(prev, prev_kind)
     }
@@ -145,11 +146,6 @@ thread_local! {
 /// これまでに記録した bail 件数を返す。
 pub(crate) fn bail_count() -> u64 {
     BAIL_COUNT.with(|c| c.get())
-}
-
-/// `Stmt` バリアント名を公開する（VM コンパイラの bail 計上用）。
-pub(crate) fn stmt_kind_of(stmt: &Stmt) -> &'static str {
-    stmt_kind(stmt)
 }
 
 /// **VM に載せる前に弾かれた**関数呼び出しを計上する（#27）。
@@ -259,53 +255,4 @@ pub(crate) fn dump() {
         .map(|(i, n)| format!("{n}={}", SITE_HITS[i].load(std::sync::atomic::Ordering::Relaxed)))
         .collect();
     eprintln!("TwStats[tw_eval] total={evals} {}", sites.join(" "));
-}
-
-/// `Stmt` バリアント名（計上キー）。
-fn stmt_kind(stmt: &Stmt) -> &'static str {
-    match stmt {
-        Stmt::Expr(_, ..) => "Expr",
-        Stmt::MetaFnDef { .. } => "MetaFnDef",
-        Stmt::MetaDecorated { .. } => "MetaDecorated",
-        Stmt::Quote(_) => "Quote",
-        Stmt::Let(..) => "Let",
-        Stmt::Const(..) => "Const",
-        Stmt::Mut(..) => "Mut",
-        Stmt::LetTuple { .. } => "LetTuple",
-        Stmt::Static(..) => "Static",
-        Stmt::Assign { .. } => "Assign",
-        Stmt::AttrAssign { .. } => "AttrAssign",
-        Stmt::AttrCompoundAssign { .. } => "AttrCompoundAssign",
-        Stmt::CompoundAssign { .. } => "CompoundAssign",
-        Stmt::If { .. } => "If",
-        Stmt::Match { .. } => "Match",
-        Stmt::While { .. } => "While",
-        Stmt::For { .. } => "For",
-        Stmt::Block(_) => "Block",
-        Stmt::Return(_, _) => "Return",
-        Stmt::Break(_) => "Break",
-        Stmt::Continue(_) => "Continue",
-        Stmt::Pass => "Pass",
-        Stmt::BlockReturn(..) => "BlockReturn",
-        Stmt::LoopYield(_, _) => "LoopYield",
-        Stmt::Yield(_, _) => "Yield",
-        Stmt::Freeze(..) => "Freeze",
-        Stmt::FnDef { .. } => "FnDef",
-        Stmt::GenDef { .. } => "GenDef",
-        Stmt::ClassDef { .. } => "ClassDef",
-        Stmt::TraitDef { .. } => "TraitDef",
-        Stmt::ProtocolDef { .. } => "ProtocolDef",
-        Stmt::Field { .. } => "Field",
-        Stmt::NewTypeDef { .. } => "NewTypeDef",
-        Stmt::EnumDef { .. } => "EnumDef",
-        Stmt::Try { .. } => "Try",
-        Stmt::Raise { .. } => "Raise",
-        Stmt::Import { .. } => "Import",
-        Stmt::FromImport { .. } => "FromImport",
-        Stmt::AsyncAssign { .. } => "AsyncAssign",
-        Stmt::BreakPoint { .. } => "BreakPoint",
-        Stmt::DebugLet { .. } => "DebugLet",
-        Stmt::EventSubscribe { .. } => "EventSubscribe",
-        Stmt::EventUnsubscribe { .. } => "EventUnsubscribe",
-    }
 }

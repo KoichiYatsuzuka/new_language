@@ -251,7 +251,7 @@ impl Interpreter {
     /// （こちらは「0 件かどうかを止めて判定するゲート」、あちらは「何件どこにあるかの計数」）。
     pub(crate) fn vm_force_error(what: &str, stmt: &crate::ast::Stmt) -> String {
         // 文種別は必ず出す（位置が取れない文が多いため。`Stmt::Expr` 等は Span を持たない）。
-        let kind = crate::interpreter::tw_stats::stmt_kind_of(stmt);
+        let kind = crate::stmt_walk::stmt_kind_of(stmt);
         match crate::interpreter::debugger::stmt_span_of(stmt) {
             Some(sp) => format!("VmForceError: cannot compile {what} `{kind}` to bytecode at {sp}"),
             None => format!("VmForceError: cannot compile {what} `{kind}` to bytecode"),

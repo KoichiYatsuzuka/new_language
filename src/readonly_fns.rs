@@ -206,7 +206,7 @@ fn signature_ok(d: &Def<'_>, classes: &HashSet<&str>) -> bool {
 }
 
 /// 「数だけのクラス」: 基底もデコレータもテンプレートも無く、インスタンスのフィールドが全部数・真偽値・文字列で、`__init__` が
-/// パーサの合成したもの 1 つだけ（`crate::interpreter::value::synthesized_init_fields`）。生成は利用者のコードを走らせず
+/// パーサの合成したもの 1 つだけ（`crate::ast::synthesized_init_fields`）。生成は利用者のコードを走らせず
 /// （仮引数への `__cast__` は特殊メソッドの条件が見る）、できたオブジェクトは受けた値の中身を指さない。
 fn is_scalar_class(body: &[Stmt]) -> bool {
     use crate::ast::FieldKind;
@@ -218,7 +218,7 @@ fn is_scalar_class(body: &[Stmt]) -> bool {
         }
         Stmt::FnDef { name, params, body, .. } if name == "__init__" => {
             inits += 1;
-            crate::interpreter::value::synthesized_init_fields(params, body).is_some()
+            crate::ast::synthesized_init_fields(params, body).is_some()
         }
         _ => true,
     }) && inits == 1

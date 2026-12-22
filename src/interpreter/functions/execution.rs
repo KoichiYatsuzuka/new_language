@@ -1652,7 +1652,7 @@ impl Interpreter {
         let params = &fn_val.params;
         let has_self = HAS_SELF;
         let bind_params = if has_self { &params[1..] } else { &params[..] };
-        let borrow = wants_copy && chunk.readonly_name && crate::interpreter::async_mgr::no_live_tasks();
+        let borrow = wants_copy && chunk.readonly_name && crate::live_tasks::no_live_tasks();
         let base = buf.len();
         buf.resize(base + chunk.n_locals, Value::None);
         let mut slot = 0usize;
@@ -1707,7 +1707,7 @@ impl Interpreter {
     ) -> Result<(), String> {
         let params = &fn_val.params;
         let skip = usize::from(HAS_SELF);
-        let borrow = wants_copy && chunk.readonly_name && crate::interpreter::async_mgr::no_live_tasks();
+        let borrow = wants_copy && chunk.readonly_name && crate::live_tasks::no_live_tasks();
         if HAS_SELF {
             buf[base] = Self::bind_self_slot(params, self_val.as_ref().unwrap(), borrow, recv_mut);
         }
@@ -1861,7 +1861,7 @@ impl Interpreter {
         let mut skip_copy = borrow && !p.mutable && arg_mut && !self.has_copy_hook(&v);
         // 自分の `mut` 仮引数だけを書き換える関数へ、レシーバ・ほかの引数と重ならない値を渡す（4-6）
         if !skip_copy && !p.mutable && arg_mut && disjoint {
-            skip_copy = chunk.confined_writer_name && crate::interpreter::async_mgr::no_live_tasks() && !self.has_copy_hook(&v);
+            skip_copy = chunk.confined_writer_name && crate::live_tasks::no_live_tasks() && !self.has_copy_hook(&v);
         }
         if skip_copy {
             use crate::interpreter::copy_stats::{record, CopyKind};
@@ -2035,7 +2035,7 @@ impl Interpreter {
     /// 読むだけの関数（`crate::readonly_fns`）で、走っているタスクが無い（D-8）。
     /// ⚠ 名前の集合を引くので、**複製が起きる呼び出しでだけ**呼ぶこと。
     pub(crate) fn may_borrow_for(&self, name: &str) -> bool {
-        crate::interpreter::async_mgr::no_live_tasks() && self.readonly_fns.contains(name)
+        crate::live_tasks::no_live_tasks() && self.readonly_fns.contains(name)
     }
 
     pub(crate) fn bind_native_args(

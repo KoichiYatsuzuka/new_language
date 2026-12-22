@@ -3,7 +3,7 @@ use super::*;
 /// ソースを展開して、残った文の種別名を並べたものを返す。
 fn expand_kinds(src: &str) -> Result<Vec<&'static str>, String> {
     let out = expand(src)?;
-    Ok(out.iter().map(crate::interpreter::tw_stats::stmt_kind_of).collect())
+    Ok(out.iter().map(crate::stmt_walk::stmt_kind_of).collect())
 }
 
 /// パースして、文の列と**そのパーサが使った node-id カウンタ**を返す。
@@ -49,7 +49,7 @@ fn a_placing_metafn_call_is_replaced_by_its_code() {
     assert!(
         matches!(&out[0], Stmt::Let(name, _, _, _) if name == "placed"),
         "置かれたのは `let placed = 1`: {:?}",
-        crate::interpreter::tw_stats::stmt_kind_of(&out[0])
+        crate::stmt_walk::stmt_kind_of(&out[0])
     );
 }
 
@@ -159,7 +159,7 @@ fn a_const_bound_to_a_metafn_works_as_a_decorator_and_vanishes() {
         "    return 1\n",
     ))
     .expect("expand");
-    let kinds: Vec<&str> = out.iter().map(crate::interpreter::tw_stats::stmt_kind_of).collect();
+    let kinds: Vec<&str> = out.iter().map(crate::stmt_walk::stmt_kind_of).collect();
     assert_eq!(kinds, vec!["Let"], "`const my_deco` が残っていない・装飾子が効いていること");
 }
 
@@ -1723,7 +1723,7 @@ fn caret_builds_meta_info_from_an_earlier_declaration() {
     assert!(
         out.iter().any(|s| matches!(s, Stmt::Let(n, _, _, _) if n == "Point")),
         "`.name` が射影されていない: {:?}",
-        out.iter().map(crate::interpreter::tw_stats::stmt_kind_of).collect::<Vec<_>>()
+        out.iter().map(crate::stmt_walk::stmt_kind_of).collect::<Vec<_>>()
     );
 }
 

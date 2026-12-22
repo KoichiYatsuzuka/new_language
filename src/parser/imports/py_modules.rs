@@ -318,7 +318,7 @@ impl Parser {
         //   の 6-8）。写すとただのクラスになり、`def idx(i: SupportsIndex)` に `3` を渡すと `expects 'm.SupportsIndex'
         //   but got 'int'` の偽のエラーだった（`typing.py` の `class SupportsIndex(Protocol)`）。
         if py_is_typing_module(&ctx.module)
-            && (name == "Any" || crate::type_check::builtins::is_builtin_protocol(name))
+            && (name == "Any" || crate::builtin_names::is_builtin_protocol(name))
         {
             return None;
         }
@@ -354,7 +354,7 @@ impl Parser {
                 (target, link.name.clone()?)
             }
         };
-        (py_is_typing_module(&head) && crate::type_check::builtins::is_builtin_protocol(&orig)).then_some(orig)
+        (py_is_typing_module(&head) && crate::builtin_names::is_builtin_protocol(&orig)).then_some(orig)
     }
 
     /// クラスの宣言 `class`（`home` のモジュールで書かれたもの）に、ほかのファイルの基底のメンバーを写す。基底の注釈の名前は
@@ -563,7 +563,7 @@ fn py_maybe_type_ref(w: &str) -> bool {
         && w.split('.').all(|p| !p.is_empty())
         && (w.contains('.')
             || w.starts_with(|c: char| c.is_ascii_uppercase() || c == '_')
-            || !crate::type_check::builtins::is_conversion(w))
+            || !crate::builtin_names::is_lowercase_type_name(w))
 }
 
 /// よそのモジュール `home` から写したクラスの宣言に、家（宣言したモジュールで修飾した名前）のフラグを付ける（6-12）。型検査は同じ家の

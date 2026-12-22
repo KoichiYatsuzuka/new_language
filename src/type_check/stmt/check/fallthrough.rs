@@ -66,7 +66,7 @@ impl TypeChecker {
     /// `while` 式（本体 `body`・条件 `cond`）が `loop_yield` を持たず、反復を終えて抜けうるか（`while True:` で `break` が無ければ
     /// 抜けない）。
     pub(in crate::type_check) fn while_expr_may_end(cond: &Expr, body: &[Stmt]) -> bool {
-        !crate::ast::body_has_loop_yield(body) && (!matches!(cond, Expr::Bool(true)) || breaks_loop(body))
+        !crate::stmt_walk::body_has_loop_yield(body) && (!matches!(cond, Expr::Bool(true)) || breaks_loop(body))
     }
 
     /// `match` のアームのどれかに必ず入るか（対象の型 `subject_ty`）。`_` のアームがあるか、対象が enum で全部の値のアームがあるか、対象が

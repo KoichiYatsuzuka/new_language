@@ -278,7 +278,7 @@ impl Parser {
             return Err(format!(
                 "`!` decorators can only be applied to a class, function, field or \
                  variable binding, got `{}`",
-                crate::interpreter::tw_stats::stmt_kind_of(&target)
+                crate::stmt_walk::stmt_kind_of(&target)
             ));
         }
         Ok(Stmt::MetaDecorated { decorators, spans, target: Box::new(target) })
