@@ -32,39 +32,157 @@ pub use native::*;
 pub use host::*;
 
 /// CLI（と、ネイティブでビルドした `arrow-frontend` のテスト）: `std::fs` / `std::env` をそのまま使う。
+/// [`mount`] したディレクトリの下だけは、メモリの中のファイルの表で答える（1 つの exe にまとめたプログラム・full_compile_plan.md 4-1）。
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
+    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+
+    /// メモリの中のファイルの表（[`mount`]）。鍵は [`key`] の形。
+    struct Mount {
+        /// 表を置いたディレクトリの鍵（`root_key` の下のパスは表だけで答え、ディスクを見ない）。
+        root_key: String,
+        files: HashMap<String, (PathBuf, Vec<u8>)>,
+        /// ディレクトリ（`root` 自身と、ファイルの祖先で `root` の下のもの）→ 中の項目のパス。
+        dirs: HashMap<String, (PathBuf, Vec<PathBuf>)>,
+    }
+
+    static MOUNT: OnceLock<Mount> = OnceLock::new();
+
+    /// ディレクトリ `root` の下に、メモリの中のファイル `files`（`root` からの相対のパス・`/` 区切り）を置く。以後 `root` の下のパスは
+    /// この表だけで答える（同じ場所にディスクのファイルがあっても見ない）。1 つの exe にまとめたプログラム（full_compile_plan.md 4-1）が、
+    /// 目標 1 のフォルダの `modules/` と同じ場所（exe のフォルダの `modules`）に置く。import の探索・モジュールの名前・エラーに出す
+    /// ファイル名は、ディスクから読む目標 1 と同じになる。
+    /// ⚠ 1 つのプロセスで 1 回だけ（2 回目はエラー）。`..` を含む・空の名前はエラー。
+    pub fn mount(root: &Path, files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        let root = crate::module_path::absolute(root);
+        let root_key = key(&root);
+        let mut table = Mount { root_key: root_key.clone(), files: HashMap::new(), dirs: HashMap::new() };
+        table.dirs.insert(root_key, (root.clone(), Vec::new()));
+        for (rel, bytes) in files {
+            let parts: Vec<&str> = rel.split('/').collect();
+            if parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..") {
+                return Err(format!("a bundled file has a bad name: '{rel}'"));
+            }
+            let mut dir = root.clone();
+            for (i, part) in parts.iter().enumerate() {
+                let path = dir.join(part);
+                let k = key(&path);
+                let last = i + 1 == parts.len();
+                let parent = table.dirs.get_mut(&key(&dir)).expect("the parent is registered first");
+                if !parent.1.contains(&path) {
+                    parent.1.push(path.clone());
+                }
+                if last {
+                    if table.dirs.contains_key(&k) || table.files.insert(k, (path.clone(), bytes.clone())).is_some() {
+                        return Err(format!("a bundled file is given twice: '{rel}'"));
+                    }
+                } else {
+                    if table.files.contains_key(&k) {
+                        return Err(format!("a bundled file is also a folder: '{rel}'"));
+                    }
+                    table.dirs.entry(k).or_insert_with(|| (path.clone(), Vec::new()));
+                }
+                dir = path;
+            }
+        }
+        MOUNT.set(table).map_err(|_| "the bundled files are already mounted".to_string())
+    }
+
+    /// [`mount`] した表の、`.py` のファイル（パスと中身）。Python がメモリから import するのに使う（`py_interop`）。表が無ければ `None`。
+    pub fn mounted_python_files() -> Option<(PathBuf, Vec<(PathBuf, &'static [u8])>)> {
+        let m = MOUNT.get()?;
+        let root = m.dirs.get(&m.root_key).map(|(p, _)| p.clone())?;
+        let files = m
+            .files
+            .values()
+            .filter(|(p, _)| p.extension().is_some_and(|e| e == "py"))
+            .map(|(p, b)| (p.clone(), b.as_slice()))
+            .collect();
+        Some((root, files))
+    }
+
+    /// 表で答えるパスの鍵（絶対パスにして `.` / `..` を解き、Windows は `\\?\` を外して小文字にする）。
+    fn key(p: &Path) -> String {
+        let s = crate::module_path::absolute(p).to_string_lossy().into_owned();
+        if cfg!(windows) {
+            let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+            s.replace('/', "\\").to_lowercase()
+        } else {
+            s
+        }
+    }
+
+    /// `p` が表の下なら、表（と `p` の鍵）。
+    fn mounted(p: &Path) -> Option<(&'static Mount, String)> {
+        let m = MOUNT.get()?;
+        let k = key(p);
+        let sep = if cfg!(windows) { '\\' } else { '/' };
+        let under = k == m.root_key || (k.starts_with(&m.root_key) && k[m.root_key.len()..].starts_with(sep));
+        under.then_some((m, k))
+    }
+
+    fn not_found(p: &Path) -> std::io::Error {
+        std::io::Error::new(std::io::ErrorKind::NotFound, format!("'{}' is not in the bundled files", p.display()))
+    }
 
     /// `p` が在るか（ファイルでもディレクトリでも）。
     pub fn exists(p: &Path) -> bool {
-        p.exists()
+        match mounted(p) {
+            Some((m, k)) => m.files.contains_key(&k) || m.dirs.contains_key(&k),
+            None => p.exists(),
+        }
     }
 
     /// `p` がディレクトリか。
     pub fn is_dir(p: &Path) -> bool {
-        p.is_dir()
+        match mounted(p) {
+            Some((m, k)) => m.dirs.contains_key(&k),
+            None => p.is_dir(),
+        }
+    }
+
+    /// `p` がファイルか。
+    pub fn is_file(p: &Path) -> bool {
+        match mounted(p) {
+            Some((m, k)) => m.files.contains_key(&k),
+            None => p.is_file(),
+        }
     }
 
     /// `p` を絶対パスにし、シンボリックリンクなどを解いた形（同じファイルを 1 回だけ読むための鍵）。
-    /// 取れなければ `None`（呼び出し側は元のパスを使う）。
+    /// 取れなければ `None`（呼び出し側は元のパスを使う）。表の下は、表に置いたときのパス（`\\?\` は付かない）。
     pub fn canonicalize(p: &Path) -> Option<PathBuf> {
-        std::fs::canonicalize(p).ok()
+        match mounted(p) {
+            Some((m, k)) => m.files.get(&k).map(|(p, _)| p).or_else(|| m.dirs.get(&k).map(|(p, _)| p)).cloned(),
+            None => std::fs::canonicalize(p).ok(),
+        }
     }
 
     /// ディレクトリ `p` の中の項目のパス（順不同）。
     pub fn read_dir(p: &Path) -> std::io::Result<Vec<PathBuf>> {
-        Ok(std::fs::read_dir(p)?.flatten().map(|e| e.path()).collect())
+        match mounted(p) {
+            Some((m, k)) => m.dirs.get(&k).map(|(_, items)| items.clone()).ok_or_else(|| not_found(p)),
+            None => Ok(std::fs::read_dir(p)?.flatten().map(|e| e.path()).collect()),
+        }
     }
 
     /// `p` の中身（バイト列）。
     pub fn read(p: &Path) -> std::io::Result<Vec<u8>> {
-        std::fs::read(p)
+        match mounted(p) {
+            Some((m, k)) => m.files.get(&k).map(|(_, b)| b.clone()).ok_or_else(|| not_found(p)),
+            None => std::fs::read(p),
+        }
     }
 
     /// `p` の中身（UTF-8 のテキスト）。
     pub fn read_to_string(p: &Path) -> std::io::Result<String> {
-        std::fs::read_to_string(p)
+        if mounted(p).is_none() {
+            return std::fs::read_to_string(p);
+        }
+        String::from_utf8(read(p)?)
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))
     }
 
     /// テキストに書かれたパス（設定ファイルの値など）を `PathBuf` にする（冒頭 doc）。
@@ -327,6 +445,10 @@ mod host {
 
     pub fn is_dir(p: &Path) -> bool {
         call(host_stat, p) == 2
+    }
+
+    pub fn is_file(p: &Path) -> bool {
+        call(host_stat, p) == 1
     }
 
     pub fn canonicalize(p: &Path) -> Option<PathBuf> {

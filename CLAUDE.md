@@ -31,8 +31,9 @@ cargo clippy                       # Lint
 cargo fmt                          # Format
 cargo run -- --compile <file.ar>   # Partially compile a module (see partial-compile skill)
 cargo run -- --standalone <file.ar> -o <dir> # Compile the entry and every module it reaches into <dir>/modules/ and copy the launcher as <dir>/<entry>.exe + the DLL (full_compile_plan.md 2-3 / 3-4)
-cargo build --release -p arrow-runtime -p arrow-launcher  # The auxiliary DLL arrow_runtime.dll (VM; 3-3) and the launcher arrow_launcher.exe (3-4) next to arrow.exe — `--standalone` copies them
-cargo test -p arrow-runtime -p arrow-launcher  # Run .arc entries through the DLL / a launcher folder (not part of `cargo test`)
+cargo run -- --bundle <dir> -o <file.exe> # Pack the modules/ of a --standalone folder onto a copy of arrow_standalone.exe: one exe that runs alone (full_compile_plan.md 4-1)
+cargo build --release -p arrow-runtime -p arrow-launcher -p arrow-standalone  # The auxiliary DLL arrow_runtime.dll (VM; 3-3), the launcher arrow_launcher.exe (3-4) and the one-exe base arrow_standalone.exe (VM; 4-1) next to arrow.exe — `--standalone` copies the first two, `--bundle` the third
+cargo test -p arrow-runtime -p arrow-launcher -p arrow-standalone  # Run .arc entries through the DLL / a launcher folder / a bundled exe (not part of `cargo test`)
 cargo run -- --compile-cs <file.dll> # Generate .ars stub from a .NET DLL (import[cs-dll]/import[cs-proc])
 cargo run -- --gen-cs-exports <managed.dll> -o <file.cs> # Generate the cs-dll [UnmanagedCallersOnly] exports (C#)
 ```

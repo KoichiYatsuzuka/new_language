@@ -20,6 +20,9 @@
 #      ⚠ `--standalone` は -Exe の隣の起動用 exe（`arrow_launcher.exe`）を <名前>.exe として、付属 DLL（`arrow_runtime.dll`）と一緒に写す
 #        （3-4。先に `cargo build --release -p arrow-runtime -p arrow-launcher`）。`--standalone-exe` はまだ無い（4-2）。最初の 1 件で
 #        <名前>.exe ができなければ、全部を「ビルドできない」と数えて終わる。
+#      ⚠ `-Goal 2 -ViaBundle` は 2 段でビルドする（4-1）: `--standalone` で <出力のフォルダ>.g1 に目標 1 の形を作り、
+#        `arrow --bundle <出力のフォルダ>.g1 -o <出力のフォルダ>\<名前>.exe` で 1 つにまとめ（-Exe の隣の `arrow_standalone.exe` に
+#        モジュールを付ける。先に `cargo build --release -p arrow-standalone`）、.g1 を消す。どちらかが失敗すればビルドの失敗。
 #   4. ビルドが終わったら写した gate/ を消す（生成物にソースの絶対パスが残っていても読めないように）。
 #   5. 出力のフォルダを確かめる:
 #        FILES: `.ar` / `.py` / `.pyi` / `.pyd` / `arrow.exe` が無いこと。目標 2 は `<名前>.exe` 1 つだけ。Python のテストは、
@@ -47,6 +50,7 @@
 # 使い方:
 #   ./scripts/standalone_gate.ps1                 # 目標 1
 #   ./scripts/standalone_gate.ps1 -Goal 2         # 目標 2
+#   ./scripts/standalone_gate.ps1 -Goal 2 -ViaBundle   # 目標 2 を `--standalone` と `--bundle` の 2 段で（4-1）
 #   ./scripts/standalone_gate.ps1 -List           # 対象と対象外（外部言語のタグ）の一覧だけ
 #   ./scripts/standalone_gate.ps1 -Only 'lang\\basics\\'   # 相対パスの正規表現で絞る
 #   ./scripts/standalone_gate.ps1 -Min 621        # 動いた件数が 621 未満なら exit 1（-MinPython は Python のテストの件数）
@@ -66,6 +70,7 @@ param(
     [int]$Min = -1,
     [int]$MinPython = -1,
     [switch]$MockBuild,
+    [switch]$ViaBundle,
     [switch]$LooseEnv,
     [string[]]$ExtraPath = @(),
     [string]$MockExe = '',
@@ -74,6 +79,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($ViaBundle -and ($Goal -ne 2 -or $MockBuild)) { Write-Host '-ViaBundle builds goal 2 in two steps; use it with -Goal 2 and without -MockBuild' -ForegroundColor Red; exit 2 }
 if (($ExtraPath.Count -gt 0 -or $LooseEnv -or $MockExe) -and -not $MockBuild) { Write-Host '-ExtraPath / -LooseEnv / -MockExe weaken the check; use them only with -MockBuild' -ForegroundColor Red; exit 2 }
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $Exe) { $Exe = Join-Path $repo 'target\release\arrow.exe' }
@@ -318,12 +324,31 @@ for ($i = 0; $i -lt $all.Count; $i++) {
 }
 
 # ── ビルド ───────────────────────────────────────────────────────────────────
-$buildFlag = if ($Goal -eq 1) { '--standalone' } else { '--standalone-exe' }
+$buildFlag = if ($Goal -eq 1 -or $ViaBundle) { '--standalone' } else { '--standalone-exe' }
+# -ViaBundle: 目標 1 のフォルダを <出力のフォルダ>.g1 に作り、`--bundle` で <出力のフォルダ>\<名前>.exe にまとめてから消す（4-1）
+function Get-SgBuildDir($e) { if ($ViaBundle) { "$($e.Out).g1" } else { $e.Out } }
 function New-SgBuildItem($e) {
     $null = New-Item -ItemType Directory -Force $e.Out
-    return [pscustomobject]@{ E = $e; Exe = $Exe; ArgText = ('{0} "{1}" -o "{2}"' -f $buildFlag, $e.Src, $e.Out)
+    return [pscustomobject]@{ E = $e; Exe = $Exe; ArgText = ('{0} "{1}" -o "{2}"' -f $buildFlag, $e.Src, (Get-SgBuildDir $e))
         WorkDir = (Split-Path -Parent $e.Src); Env = $null
         Out = (Join-Path $base "log\$($e.N).build.out"); Err = (Join-Path $base "log\$($e.N).build.err") }
+}
+# -ViaBundle の 2 段目: ビルドできたものを `--bundle` でまとめ、失敗したらその結果をビルドの結果にする。目標 1 のフォルダは消す
+function Invoke-SgBundle($Items) {
+    if (-not $ViaBundle) { return }
+    $ok = @($Items | Where-Object { (-not $_.TimedOut) -and $_.Exit -eq 0 })
+    $bundles = @($ok | ForEach-Object {
+        [pscustomobject]@{ Build = $_; Exe = $Exe; ArgText = ('--bundle "{0}" -o "{1}"' -f (Get-SgBuildDir $_.E), (Join-Path $_.E.Out "$($_.E.Stem).exe"))
+            WorkDir = $base; Env = $null
+            Out = (Join-Path $base "log\$($_.E.N).bundle.out"); Err = (Join-Path $base "log\$($_.E.N).bundle.err") }
+    })
+    if ($bundles.Count -gt 0) { Invoke-SgProcesses $bundles $Jobs $BuildTimeoutSec }
+    foreach ($b in $bundles) {
+        if ($b.TimedOut -or $b.Exit -ne 0) {
+            foreach ($p in 'TimedOut', 'Exit', 'Err') { $b.Build | Add-Member -Force NoteProperty $p $b.$p }
+        }
+    }
+    foreach ($it in $Items) { $d = Get-SgBuildDir $it.E; if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
 }
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $buildAvailable = $true
@@ -343,6 +368,7 @@ if ($MockBuild) {
     # 最初の 1 件で、ビルドのコマンドがあるかを見る（無い exe は `--standalone` を利用者の引数として読み、別のエラーで止まる）
     $probe = New-SgBuildItem $entries[$targets[0]]
     Invoke-SgProcesses @($probe) 1 $BuildTimeoutSec
+    Invoke-SgBundle @($probe)
     if (-not (Test-Path (Join-Path $probe.E.Out "$($probe.E.Stem).exe"))) {
         $buildAvailable = $false
         $tail = ((Read-GateText $probe.Err) -split "`n" | Where-Object { $_ -match '\S' } | Select-Object -Last 2) -join ' | '
@@ -351,6 +377,7 @@ if ($MockBuild) {
     } else {
         $items = @($all | Select-Object -Skip 1 | ForEach-Object { New-SgBuildItem $entries[$_] })
         Invoke-SgProcesses $items $Jobs $BuildTimeoutSec
+        Invoke-SgBundle $items
         $items = @($probe) + $items
         foreach ($it in $items) { $it.E | Add-Member -Force NoteProperty Build $it }
     }

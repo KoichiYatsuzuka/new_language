@@ -236,6 +236,21 @@ find the same modules under the same names. It also copies the launcher next to 
 - Nothing is written unless everything compiles. A `modules` folder that `--standalone` did not make is never replaced.
 - `Parser::compiled_entry` (the entry is a `.arc`): `import[ar]` falls back to the `.arc`, since the folder has no `.ar`.
 
+### `--bundle <dir> -o <file.exe>`: one exe (`standalone.rs` `bundle_folder`, `src/bundle.rs`, full_compile_plan.md 4-1 / D-7)
+
+Packs every file of a `--standalone` folder's `modules/` (`ARBF` header, name + bytes per file, trailer `len | ARBUNDLE`) onto a copy
+of `arrow_standalone.exe` next to `arrow.exe` (`crates/arrow-standalone`, the `arrow` lib linked statically — the VM included).
+`bundle_folder` refuses a base that already carries a bundle, and one whose version (the bare exe answers `--arrow-runtime-version`)
+differs from the manifest's `runtime`.
+
+- At start (`arrow::run_bundled_exe`) the exe reads only its trailer and the bundle, and `import_fs::mount`s it at
+  `<exe dir>/modules`: every `import_fs` query under that directory is answered from memory, never from disk, so paths, module names
+  and error file names are those of the `--standalone` folder. ⚠ Anything the run path reads from `modules/` must go through
+  `import_fs` (`is_build_entry` / `read_manifest` do).
+- Python files in the bundle are imported from memory: `install_bundle_importer` (`py_interop/modules.rs`) puts a `sys.path_hooks`
+  hook first that owns the mounted paths (`SourceLoader`, packages and namespace packages). No `.pyd`.
+- The `.arc` native code is still written to `%TEMP%` by `materialize_native_lib` (clean-up is 4-3).
+
 ### The auxiliary DLL `arrow_runtime.dll` (`crates/arrow-runtime`, full_compile_plan.md 3-3)
 
 Contains the VM and runs an entry `.arc`: `int32_t arrow_run_entry(const char *entry, int32_t argc, const char *const *argv)`

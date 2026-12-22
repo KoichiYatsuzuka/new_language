@@ -549,19 +549,80 @@ fn write_modules(
 /// 入口なら、単独で動くプログラムとして走らせる（`.arc` の DLL を開けなければ VM へ回らずエラー・full_compile_plan.md 2-4）。
 ///
 /// 読めない・形の違う `standalone.json` はエラー（入口かどうかを黙って決めない）。
+/// ⚠ ファイルは `import_fs` で読む（1 つの exe にまとめたプログラムは、`modules/` をメモリの中の表で答える・full_compile_plan.md 4-1）。
 pub fn is_build_entry(arc: &Path) -> Result<bool, String> {
-    let Ok(arc) = std::fs::canonicalize(arc) else { return Ok(false) };
-    let Some(dir) = arc.ancestors().skip(1).find(|d| d.join(MANIFEST).is_file()) else { return Ok(false) };
-    let manifest = dir.join(MANIFEST);
+    use crate::import_fs;
+    let Some(arc) = import_fs::canonicalize(arc) else { return Ok(false) };
+    let Some(dir) = arc.ancestors().skip(1).find(|d| import_fs::is_file(&d.join(MANIFEST))) else { return Ok(false) };
+    let (entry, _runtime) = read_manifest(dir)?;
+    // 入口に書いたファイルが無ければ、`arc` はそのフォルダの入口ではない
+    Ok(import_fs::canonicalize(&entry).is_some_and(|e| e == arc))
+}
+
+/// `modules/standalone.json`（`modules` はそのディレクトリ）から、入口の `.arc` のパスと、`.arc` を作った arrow の版（`runtime`）を読む。
+/// 読めない・形の違うものはエラー。⚠ `import_fs` で読む（[`is_build_entry`] と同じ）。
+pub fn read_manifest(modules: &Path) -> Result<(PathBuf, String), String> {
+    let manifest = modules.join(MANIFEST);
     let broken = |why: String| format!("Error: cannot read '{}': {why}", manifest.display());
-    let text = std::fs::read_to_string(&manifest).map_err(|e| broken(e.to_string()))?;
+    let text = crate::import_fs::read_to_string(&manifest).map_err(|e| broken(e.to_string()))?;
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| broken(e.to_string()))?;
     if json.get("format").and_then(serde_json::Value::as_u64) != Some(u64::from(MANIFEST_FORMAT)) {
         return Err(broken(format!("expected \"format\": {MANIFEST_FORMAT}")));
     }
-    let entry = json.get("entry").and_then(serde_json::Value::as_str).ok_or_else(|| broken("no \"entry\"".to_string()))?;
-    // 入口に書いたファイルが無ければ、`arc` はそのフォルダの入口ではない
-    Ok(std::fs::canonicalize(dir.join(entry)).is_ok_and(|e| e == arc))
+    let field =
+        |name: &str| json.get(name).and_then(serde_json::Value::as_str).ok_or_else(|| broken(format!("no \"{name}\"")));
+    // 入口は `/` で区切った `modules/` からの相対
+    let entry = field("entry")?.split('/').fold(modules.to_path_buf(), |p, part| p.join(part));
+    Ok((entry, field("runtime")?.to_string()))
+}
+
+/// 1 つの exe にまとめるときの元の exe（VM を含む出来合いの exe `arrow_standalone.exe`・`crates/arrow-standalone`・full_compile_plan.md 4-1）
+/// のファイル名。
+pub fn standalone_exe_name() -> String {
+    format!("arrow_standalone{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// `arrow --bundle <フォルダ> -o <exe>`（full_compile_plan.md 4-1）: `--standalone` で作ったフォルダ（目標 1）の `modules/` を 1 つにまとめ、
+/// 出来合いの exe `base`（`arrow_standalone.exe`）の後ろに付けて `out` に書く。できた exe は 1 つだけで動く（目標 2）: `modules/` を
+/// 自分のフォルダの `modules` に置いたものとして読む（`import_fs::mount`）。
+/// ⚠ `base` は `standalone.json` の `runtime` と同じ版か（`base --arrow-runtime-version` が答える）を確かめる。`folder` は変えない。
+pub fn bundle_folder(folder: &Path, base: &Path, out: &Path) -> Result<(), String> {
+    let modules = folder.join(MODULES_DIR);
+    let (_entry, runtime) = read_manifest(&modules)?;
+    let mut bytes = std::fs::read(base).map_err(|e| format!("Error: cannot read '{}': {e}", base.display()))?;
+    if crate::bundle::find(&bytes).is_some() {
+        return Err(format!("Error: '{}' already carries a program; use arrow's own '{}'", base.display(), standalone_exe_name()));
+    }
+    let have = exe_runtime_version(base)?;
+    if have != runtime {
+        return Err(format!(
+            "Error: '{}' is version '{have}', but '{}' was built for '{runtime}'; build both with the same arrow",
+            base.display(),
+            folder.display()
+        ));
+    }
+    let files = crate::bundle::collect_folder(&modules).map_err(|e| format!("Error: cannot read '{}': {e}", modules.display()))?;
+    bytes.extend(crate::bundle::pack(&files));
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Error: cannot create '{}': {e}", dir.display()))?;
+    }
+    std::fs::write(out, bytes).map_err(|e| format!("Error: cannot write '{}': {e}", out.display()))
+}
+
+/// 出来合いの exe の版（何も付けていない exe を `--arrow-runtime-version` で走らせた出力・[`crate::run_bundled_exe`]）。
+fn exe_runtime_version(exe: &Path) -> Result<String, String> {
+    let out = std::process::Command::new(exe)
+        .arg("--arrow-runtime-version")
+        .output()
+        .map_err(|e| format!("Error: cannot run '{}': {e}", exe.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "Error: '{}' did not tell its version: {}",
+            exe.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 #[cfg(test)]

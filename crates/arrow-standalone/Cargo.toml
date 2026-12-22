@@ -1,0 +1,21 @@
+# 出来合いの exe `arrow_standalone.exe`（full_compile_plan.md 4-1・U-2 の (A)）: VM を含み（ルートの `arrow` を静的にリンクする）、
+# 自分のファイルの末尾に付いたモジュールの束を実行する。`arrow --bundle <フォルダ> -o <exe>` がこの exe の写しの後ろに束を付ける。
+#
+# ビルド: `cargo build --release -p arrow-standalone` → `target/release/arrow_standalone.exe`
+# ⚠ ルートのワークスペースのメンバー（`arrow.exe` と同じ target・同じ設定〔`.cargo/config.toml` の C ランタイム・D-2〕でビルドする）。
+# ⚠ 目標 3（VM を外す）の後は、`.arc` の機械語を exe へ直接リンクする（6-7）。それまでの形。
+[package]
+name = "arrow-standalone"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "arrow_standalone"
+path = "src/main.rs"
+
+[dependencies]
+arrow = { path = "../.." }
+
+[dev-dependencies]
+serde_json = "1"

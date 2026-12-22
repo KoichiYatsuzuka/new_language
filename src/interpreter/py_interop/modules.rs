@@ -49,6 +49,85 @@ pub fn py_class_mro(h: &PyObjHandle) -> Vec<(String, String)> {
 // モジュールロード
 // ---------------------------------------------------------------------------
 
+/// 1 つの exe にまとめたプログラム（full_compile_plan.md 4-1）: exe の中の `.py`（`import_fs::mount` の表）を、一時ファイルを作らずに
+/// CPython に import させる。表の下のパス（exe のフォルダの `modules` の下）を `sys.path` に足すと、`sys.path_hooks` の先頭に置いた
+/// フックがその探索を受け持ち、表から読む（モジュールのファイル名は表のパス・トレースバックのソース行も表から）。表が無ければ何もしない。
+/// プロセスで 1 回だけ置く。
+/// ⚠ 拡張モジュール（`.pyd`）はメモリから読めない（`--standalone` も写さない）。
+fn install_bundle_importer(py: Python<'_>) -> PyResult<()> {
+    static INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if INSTALLED.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(());
+    }
+    let Some((root, files)) = crate::import_fs::mounted_python_files() else {
+        INSTALLED.store(true, std::sync::atomic::Ordering::Relaxed);
+        return Ok(());
+    };
+    let table = pyo3::types::PyDict::new_bound(py);
+    for (path, bytes) in files {
+        table.set_item(path.to_string_lossy().as_ref(), pyo3::types::PyBytes::new_bound(py, bytes))?;
+    }
+    const CODE: &str = r#"
+import importlib.abc, importlib.machinery, importlib.util, os, sys
+
+def install(root, table):
+    norm = lambda p: os.path.normcase(os.path.normpath(os.path.abspath(p)))
+    root = norm(root)
+    files = {norm(k): v for k, v in table.items()}
+    dirs = set()
+    for k in files:
+        d = os.path.dirname(k)
+        while d.startswith(root) and d not in dirs:
+            dirs.add(d)
+            d = os.path.dirname(d)
+
+    def under(p):
+        p = norm(p)
+        return p == root or p.startswith(root + os.sep)
+
+    class Loader(importlib.abc.SourceLoader):
+        def __init__(self, path):
+            self.path = path
+        def get_filename(self, fullname):
+            return self.path
+        def get_data(self, path):
+            try:
+                return files[norm(path)]
+            except KeyError:
+                raise OSError(f"'{path}' is not in the bundled files") from None
+
+    class Finder:
+        def __init__(self, path):
+            self.path = path
+        def find_spec(self, fullname, target=None):
+            base = os.path.join(self.path, fullname.rpartition('.')[2])
+            init = os.path.join(base, '__init__.py')
+            if norm(init) in files:
+                return importlib.util.spec_from_file_location(fullname, init, loader=Loader(init), submodule_search_locations=[base])
+            if norm(base + '.py') in files:
+                return importlib.util.spec_from_file_location(fullname, base + '.py', loader=Loader(base + '.py'))
+            if norm(base) in dirs:
+                spec = importlib.machinery.ModuleSpec(fullname, None)
+                spec.submodule_search_locations = [base]
+                return spec
+            return None
+        def invalidate_caches(self):
+            pass
+
+    def hook(path):
+        if under(path):
+            return Finder(path)
+        raise ImportError('not in the bundled files')
+
+    sys.path_hooks.insert(0, hook)
+    sys.path_importer_cache.clear()
+"#;
+    let module = PyModule::from_code_bound(py, CODE, "<arrow bundle importer>", "_arrow_bundle_importer")?;
+    module.getattr("install")?.call1((root.to_string_lossy().as_ref(), table))?;
+    INSTALLED.store(true, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
 /// Python モジュールを PyO3 でロードして `NamespaceData` を構築する。
 ///
 /// - `module_path`: モジュール名パーツ（例: `["numpy"]`, `["os", "path"]`）
@@ -60,6 +139,7 @@ pub fn load_py_int_module(
     let module_name = module_path.join(".");
     super::require_python(&format!("import[py] {module_name}"))?;
     with_py(|py| -> PyResult<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>> {
+        install_bundle_importer(py)?;
         // extra_search_dirs を sys.path の先頭に追加する
         let sys = py.import_bound("sys")?;
         let sys_path = sys.getattr("path")?;

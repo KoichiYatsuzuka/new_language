@@ -8,12 +8,13 @@
 #    除外しておけば arrow-frontend は自分の profile と target ディレクトリを持ち、
 #    ルート側のビルドは**一切影響を受けない**。
 exclude = ["crates/arrow-frontend"]
-# `crates/arrow-runtime` は付属 DLL（full_compile_plan.md 3-3）、`crates/arrow-launcher` は起動用 exe（3-4）。`arrow.exe` と同じ target・
-# 同じ設定でビルドするのでメンバーにする。`arrow --standalone` は `arrow.exe` の隣の 2 つを写す。
-# ⚠ ルートにパッケージがあるので、`cargo build` / `cargo test` はルートだけを見る（`-p arrow-runtime -p arrow-launcher`）。
+# `crates/arrow-runtime` は付属 DLL（full_compile_plan.md 3-3）、`crates/arrow-launcher` は起動用 exe（3-4）、`crates/arrow-standalone` は
+# 1 つにまとめる exe の元（4-1）。`arrow.exe` と同じ target・同じ設定でビルドするのでメンバーにする。`arrow --standalone` は
+# `arrow.exe` の隣の起動用 exe と付属 DLL を写し、`arrow --bundle` は隣の `arrow_standalone.exe` に束を付ける。
+# ⚠ ルートにパッケージがあるので、`cargo build` / `cargo test` はルートだけを見る（`-p arrow-runtime -p arrow-launcher -p arrow-standalone`）。
 # ⚠ `"."` を書かないこと（ルートのパッケージは書かなくてもメンバー）。書くと、その下の `crates/arrow-frontend` が「明示したメンバーの
 #   下」になり、上の exclude が効かなくなる（拡張の wasm がビルドできなくなった）。
-members = ["crates/arrow-runtime", "crates/arrow-launcher"]
+members = ["crates/arrow-runtime", "crates/arrow-launcher", "crates/arrow-standalone"]
 
 [package]
 name = "arrow"

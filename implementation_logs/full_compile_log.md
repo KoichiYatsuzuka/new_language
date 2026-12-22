@@ -422,3 +422,40 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
 - 完了条件: `standalone_gate` は 624 件中 623 件（落ちるのは仕様の `recursion_limit` だけ）、Python のテストは 142 / 142（numpy の 4 件と新しい
   1 件を含む。`-Only` で外すものは無くなった）。⇒ 目標 1 は D-6 のもとで達した。
 - 計画書から移した注: §2 の起票のときの「1,056 中 870」は import される側のファイルも数えた数。
+
+## 4-1 exe の中のモジュールを import が読めるようにする（2026-12-22・D-7）
+
+利用者の決定（計画書の D-7・元の U-2 の (A)）: あとで VM を不要にする前提で、まず VM を含む出来合いの exe の後ろにモジュールを付け足す。
+exe の中の Python のモジュールは一時ファイルを作らずにメモリから CPython に読ませる。
+
+### 作り方
+
+- `import_fs::mount`（native だけ）: メモリの中のファイルの表を、あるディレクトリ（exe のフォルダの `modules`）の下に置く。その下のパスの
+  `exists`・`is_dir`・`is_file`（新しく足した・wasm 版も）・`canonicalize`・`read_dir`・`read`・`read_to_string` は表だけで答え、ディスクを見ない。
+  パスは目標 1 のフォルダと同じなので、import の探索・モジュールの名前・エラーに出すファイル名は変わらない。
+- `standalone::is_build_entry` と `standalone.json` の読み（`read_manifest`・起動用 exe と同じ読み方）を `import_fs` に通した。`.arc` と Python の
+  `ar_config.json` は前から `import_fs` で読んでいた。`.arc` の機械語は今までどおりメモリから一時フォルダに置く（後始末は 4-3）。
+- 束の形（`src/bundle.rs`）: `ARBF`・版・個数・（名前・中身）の並び、末尾に長さと `ARBUNDLE`。exe の後ろに付けても exe は動く。
+  起動時は末尾 16 バイトを読み、束の部分だけを読む。
+- 出来合いの exe `arrow_standalone.exe`（`crates/arrow-standalone`・ルートの `arrow` を静的にリンク・12.6 MB）: `arrow::run_bundled_exe` が
+  束を読んで表に置き、`standalone.json` の入口を `run_entry` で実行する。束の `runtime` が自分の版と違えば走らせない。束の無い exe は
+  `--arrow-runtime-version` で版を答える（ほかはエラー）。
+- `arrow --bundle <--standalone のフォルダ> -o <exe>`: `modules/` を束にし、`arrow.exe` の隣の `arrow_standalone.exe` の写しの後ろに付ける。
+  版を照らし、束の付いた exe を元にしない。フォルダは変えない。4-2 の `--standalone-exe` はこれを使う。
+- Python（`py_interop/modules.rs` の `install_bundle_importer`）: 表があれば、初めて Python のモジュールを読むときに `sys.path_hooks` の先頭に
+  フックを置く。表の下のパスを受け持ち、`importlib.abc.SourceLoader` で表から読む（パッケージ・`__init__` の無いパッケージも）。`.pyd` は読めない。
+- `release.ps1` のビルドと配る組に `arrow_standalone.exe` を足した。
+
+### 確かめ
+
+- `standalone_gate.ps1 -Goal 2 -ViaBundle`（新しい切り替え: `--standalone` で作ったフォルダを `--bundle` で 1 つにまとめ、元のフォルダを消す）:
+  **624 件中 623 件**（落ちるのは仕様の `recursion_limit` だけ・D-6）、Python は **142 / 142**。出力のフォルダは exe 1 つだけ（FILES の確かめ）、
+  PE の import に Python・VCRUNTIME が無い（DEPS）。Python のモジュールはディスクのどこにも無いので、合格はメモリから読めたことを示す。
+  ビルド 338.4 秒・実行 80.9 秒。目標 1（`-Goal 1`）も 623 / 624・142 / 142 のまま。
+- `cargo test -p arrow-standalone`（`tests/bundled.rs`）: 2 件。exe 1 つだけを別の作業ディレクトリで走らせ、引数の並び・exit 0 / 1・エラーの
+  ファイル名が入口からの相対（絶対パスが出ない）・exe の隣にディスクの `modules/` を置いても読まない。束の無い exe は版だけを答え、束の付いた
+  exe を元にすると断る。`src/bundle.rs` の単体テスト 1 件。`cargo test --lib`: 1,744 件中 1,743 件（DxLib の 1 件）。
+  `cargo test -p arrow-runtime -p arrow-launcher`: 4 件・3 件。
+- `gates_every_time` 1191 / 1191。`compare_outputs -A`（3-5 の exe）の差は 3-6 と同じ 8 件（numpy と PEP 695 のテスト）だけ。
+  `compare_wasm_frontend` の差 0（1,460 件）。
+- 速さは測っていない（表が無いときは `OnceLock` を 1 回読むだけ）。

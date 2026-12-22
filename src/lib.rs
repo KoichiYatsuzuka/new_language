@@ -34,6 +34,8 @@ mod module_path;
 mod import_fs;
 // コンパイル済みモジュール（`.arc`）の形式の読み取り（import の処理と拡張の wasm が使う・3-2）。
 mod arc_format;
+// 1 つの exe にまとめたプログラムのモジュールの束（full_compile_plan.md 4-1）。
+mod bundle;
 // C/C++ のヘッダから型の情報を読む部分（`interpreter/cpp_bridge` から切り出した・2-2）。
 mod cpp_header;
 // Rust crate のソースから型の情報を読む部分（`partial_compiler/rs_loader` から切り出した・2-2）。
@@ -87,6 +89,8 @@ enum Mode {
     /// 単独で動くプログラムのビルド: 入口から届く全モジュールをコンパイルして 1 つのフォルダに出す（第 2 要素は出力のフォルダ・
     /// full_compile_plan.md 2-3）。
     Standalone(String, String),
+    /// `--standalone` のフォルダ（第 1 要素）を 1 つの exe（第 2 要素）にまとめる（full_compile_plan.md 4-1）。
+    Bundle(String, String),
     /// C# スタブ生成モード: .NET DLL から `.ars` スタブファイルを生成する。
     CompileCs(String),
     /// cs-dll の export 生成モード: .NET DLL（マネージド）から `[UnmanagedCallersOnly]` の中継関数の C# を生成する
@@ -134,6 +138,15 @@ fn parse_args() -> Mode {
                     std::process::exit(1);
                 };
                 return Mode::Standalone(entry.clone(), out.clone());
+            }
+            "--bundle" => {
+                let folder = args.get(i + 1).filter(|a| !a.starts_with('-'));
+                let out = args.get(i + 2).filter(|a| *a == "-o" || *a == "--out").and(args.get(i + 3));
+                let (Some(folder), Some(out)) = (folder, out) else {
+                    eprintln!("Error: usage: arrow --bundle <folder made by --standalone> -o <program.exe>");
+                    std::process::exit(1);
+                };
+                return Mode::Bundle(folder.clone(), out.clone());
             }
             "--gen-cs-exports" => {
                 let Some(dll) = args.get(i + 1) else {
@@ -781,6 +794,30 @@ fn interpreter_main() {
             }
         }
 
+        Mode::Bundle(folder, out) => {
+            // 出来合いの exe はこの `arrow.exe` の隣のもの（起動用 exe・付属 DLL と同じ・`RuntimeFiles::beside_this_exe`）
+            let base = std::env::current_exe()
+                .map_err(|e| format!("Error: cannot find arrow's own file: {e}"))
+                .map(|exe| exe.with_file_name(partial_compiler::standalone::standalone_exe_name()))
+                .and_then(|base| {
+                    if base.is_file() {
+                        Ok(base)
+                    } else {
+                        Err(format!(
+                            "Error: '{}' is not next to arrow; build it with `cargo build --release -p arrow-standalone`",
+                            base.display()
+                        ))
+                    }
+                });
+            let built = base.and_then(|base| {
+                partial_compiler::standalone::bundle_folder(std::path::Path::new(&folder), &base, std::path::Path::new(&out))
+            });
+            if let Err(e) = built {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+
         Mode::GenCsExports(path, out) => {
             #[cfg(not(feature = "editor"))]
             gen_cs_exports(&path, out.as_deref());
@@ -899,6 +936,58 @@ pub fn run_entry(entry: &str, args: &[String]) -> i32 {
     use std::io::Write;
     let _ = std::io::stdout().flush();
     code
+}
+
+/// 出来合いの exe `arrow_standalone.exe`（`crates/arrow-standalone`・full_compile_plan.md 4-1）の `main`: 自分のファイルの末尾に付いた
+/// モジュールの束（`arrow --bundle`）を、自分のフォルダの `modules` に置いたものとして読み（`import_fs::mount`）、その `standalone.json` の
+/// 入口を [`run_entry`] で実行する。終了コードを返す。
+///
+/// - 引数は全部利用者の引数（起動用 exe と同じ）。UTF-8 でない引数はエラー。
+/// - 束の `runtime` がこの exe の版（[`runtime_version`]）と違えば走らせない。
+/// - 束が付いていない exe は、引数が `--arrow-runtime-version` だけなら版を出して 0（`arrow --bundle` が確かめる）。ほかはエラー。
+pub fn run_bundled_exe() -> i32 {
+    match run_bundled_exe_inner() {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            1
+        }
+    }
+}
+
+/// `arrow --bundle`（full_compile_plan.md 4-1）: `--standalone` のフォルダ `folder` の `modules/` を、出来合いの exe `base` の後ろに付けて
+/// `out` に書く（`partial_compiler::standalone::bundle_folder`。`crates/arrow-standalone` のテストも使う）。エラーは表示する文字列。
+pub fn bundle_folder(folder: &std::path::Path, base: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
+    partial_compiler::standalone::bundle_folder(folder, base, out)
+}
+
+fn run_bundled_exe_inner() -> Result<i32, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find this program's own file: {e}"))?;
+    let args = std::env::args_os()
+        .skip(1)
+        .enumerate()
+        .map(|(i, a)| a.into_string().map_err(|a| format!("argument {} is not valid Unicode: {a:?}", i + 1)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(files) = bundle::read_from_file(&exe)? else {
+        if args == ["--arrow-runtime-version"] {
+            println!("{}", runtime_version().to_string_lossy());
+            return Ok(0);
+        }
+        return Err(format!(
+            "'{}' carries no program; make one with `arrow --bundle <folder made by --standalone> -o <program.exe>`",
+            exe.display()
+        ));
+    };
+    let modules = exe.with_file_name(partial_compiler::standalone::MODULES_DIR);
+    import_fs::mount(&modules, files)?;
+    let (entry, runtime) = partial_compiler::standalone::read_manifest(&modules).map_err(|e| {
+        e.strip_prefix("Error: ").map(str::to_string).unwrap_or(e)
+    })?;
+    let have = runtime_version().to_string_lossy();
+    if have != runtime {
+        return Err(format!("this program's modules were built for '{runtime}', but it runs them with '{have}'; build it again"));
+    }
+    Ok(run_entry(&entry.to_string_lossy(), &args))
 }
 
 fn run_entry_on_thread(entry: &str, args: &[String]) -> i32 {
