@@ -518,9 +518,10 @@ impl Interpreter {
         }
 
         // コンパイル済みの DLL があれば開く。本体の定義がそこから自分の入口を引く（`exec/native_module.rs`）。開けなければ本体は VM で走る
+        // （単独で動くプログラムではエラー・full_compile_plan.md 2-4）
         // ⚠ FFI 専用。`native` 限定（評価コア切り出し #2・#6）
         #[cfg(feature = "native")]
-        let dll = self.open_imported_dll(lang, module);
+        let dll = self.open_imported_dll(lang, module)?;
 
         // ⚠⚠ **モジュールの本体は自分の大域で走らせる**（名前空間の分離・2026-09-26）。
         //   以前はスコープを 1 つ積んで走らせ、終わったらモジュールの名前を**呼び出し側の大域へ

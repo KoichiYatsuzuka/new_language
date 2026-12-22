@@ -387,7 +387,7 @@ fn format_static_errors(errors: &[type_check::StaticTypeError]) -> String {
 /// - `StaticTypeError` : 静的型検査で1件以上のエラーが検出された場合（全件を改行区切りで返す）。
 /// - 実行時エラー      : インタープリタが `Raise` または内部エラー文字列を返した場合。
 fn run_program(entry: Entry, mut cli_args: std::collections::HashMap<String, String>) -> Result<(), String> {
-    let Entry { source, filename, source_dir, compiled, native } = entry;
+    let Entry { source, filename, source_dir, compiled, native, standalone } = entry;
     let (source, filename) = (source.as_str(), filename.as_str());
     // #33: `--vm` は廃止した（実行経路はバイトコード VM 一本）。
     // 古いスクリプトが渡してきたら**黙って無視せず**警告する（無視すると
@@ -588,12 +588,16 @@ fn run_program(entry: Entry, mut cli_args: std::collections::HashMap<String, Str
 
     // 入口の `.arc` の機械語を開く。このあとの最上位の `fn` / `class` が、定義したときに自分の入口を引く
     // （DLL を読めない評価コアだけのビルドでは、本体のソースを VM で走らせる）
+    // 単独で動くプログラムは、入口と import する `.arc` の DLL を開けなければエラーで止まる（full_compile_plan.md 2-4）
     #[cfg(feature = "native")]
-    if let Some((name, payload)) = native {
-        interp.begin_entry_native(&name, payload);
+    {
+        interp.native_required = standalone;
+        if let Some((name, payload)) = native {
+            interp.begin_entry_native(&name, payload)?;
+        }
     }
     #[cfg(not(feature = "native"))]
-    drop(native);
+    drop((native, standalone));
 
     // --- 各トップレベル文を順番に実行する ---
     #[cfg(feature = "prof")]
@@ -737,6 +741,7 @@ fn interpreter_main() {
                 source_dir: Some(std::path::PathBuf::new()),
                 compiled: false,
                 native: None,
+                standalone: false,
             };
             let result = run_program(entry, std::collections::HashMap::new());
             interpreter::flush_python_stdio();
@@ -806,12 +811,15 @@ struct Entry {
     compiled: bool,
     /// `.arc` に埋め込んだ機械語と、その `.arc` の名前（無ければソースを VM で走らせる）。
     native: Option<(String, partial_compiler::ModuleNative)>,
+    /// `--standalone` で作ったフォルダの入口か（`standalone::is_build_entry`）。`.arc` の DLL を開けなければエラーにする（full_compile_plan.md 2-4）。
+    standalone: bool,
 }
 
 /// 入口のファイルを読む。`.arc` は埋め込みのソースを取り出す。
 fn load_entry(path: &str) -> Result<Entry, String> {
     let file = std::path::Path::new(path);
     let compiled = path.ends_with(".arc");
+    let standalone = compiled && partial_compiler::standalone::is_build_entry(file)?;
     let (source, filename, native) = if compiled {
         let arc = partial_compiler::load_tlc(file).map_err(|e| format!("Error loading {path}: {e}"))?;
         let filename = file.with_extension("ar").to_string_lossy().into_owned();
@@ -823,7 +831,7 @@ fn load_entry(path: &str) -> Result<Entry, String> {
         let source = std::fs::read_to_string(file).map_err(|e| format!("Error reading {path}: {e}"))?;
         (source, path.to_string(), None)
     };
-    Ok(Entry { source, filename, source_dir: file.parent().map(|p| p.to_path_buf()), compiled, native })
+    Ok(Entry { source, filename, source_dir: file.parent().map(|p| p.to_path_buf()), compiled, native, standalone })
 }
 
 /// ファイルを読み込む。失敗したら stderr に出力して終了する。

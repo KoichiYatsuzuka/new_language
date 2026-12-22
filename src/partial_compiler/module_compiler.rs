@@ -184,25 +184,53 @@ pub fn materialize_native_lib(prefix: &str, bytes: &[u8]) -> std::io::Result<std
 
 /// `dir/name` に中身 `bytes` のファイルを置く。同じ中身が既にあれば書かずに更新日時だけ新しくする。
 /// 書いたら `true`（`materialize_native_lib`）。
+///
+/// ⚠⚠ **ほかのプロセスが読み込んでいるかもしれないファイルを、書ける形で開かない・置き換えない**（full_compile_plan.md 2-4・
+///   open_bugs.md #5 / #14）。Windows の `LoadLibrary` は、ほかの誰かが書ける形で開いている DLL を開けない（os error 32）。
+///   以前は更新日時を変えるために書ける形で開き、同時に起動したプロセスの読み込みがまれに失敗して、モジュールが黙って VM で動いた
+///   （書ける形で開いたままの DLL を読むと必ず失敗することを確かめた）。今は属性だけを書ける形で開く。置くときも、別名に書いてから
+///   既にあるファイルを置き換えないリンクで名前を付ける（同じ名前は同じ中身なので、先に置いたプロセスのものをそのまま使う）。
 fn place_native_lib(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<bool> {
     let path = dir.join(name);
     if same_contents(&path, bytes) {
         // ⚠ 失敗は無視してよい: 更新日時は古いファイルを消す目安にしか使わない（消されたら次に書き直すだけ）
-        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&path) {
+        if let Ok(f) = open_to_touch(&path) {
             let _ = f.set_modified(std::time::SystemTime::now());
         }
         return Ok(false);
     }
     let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
     std::fs::write(&tmp, bytes)?;
-    if let Err(e) = std::fs::rename(&tmp, &path) {
-        // ⚠ 片付けの失敗は無視してよい（一時ファイルが残るだけ）
-        let _ = std::fs::remove_file(&tmp);
-        if !same_contents(&path, bytes) {
-            return Err(e);
-        }
+    let linked = std::fs::hard_link(&tmp, &path);
+    // ⚠ 片付けの失敗は無視してよい（一時ファイルが残るだけ）
+    let _ = std::fs::remove_file(&tmp);
+    if linked.is_ok() || same_contents(&path, bytes) {
+        // リンクできた・先にほかのプロセスが置いた（同じ名前は同じ中身）
+        return Ok(true);
     }
-    Ok(true)
+    // 中身の違うファイル（壊れた古いもの）がある・リンクを作れないファイルシステム: 置き換える名前の変更
+    std::fs::write(&tmp, bytes)?;
+    let renamed = std::fs::rename(&tmp, &path);
+    let _ = std::fs::remove_file(&tmp);
+    match renamed {
+        Ok(()) => Ok(true),
+        Err(_) if same_contents(&path, bytes) => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
+/// 更新日時を変えるためにファイルを開く。Windows では属性だけを書ける形にする（`place_native_lib` の ⚠⚠）。
+fn open_to_touch(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        options.access_mode(FILE_WRITE_ATTRIBUTES);
+    }
+    #[cfg(not(windows))]
+    options.write(true);
+    options.open(path)
 }
 
 fn same_contents(path: &Path, bytes: &[u8]) -> bool {

@@ -173,3 +173,40 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
 - 見つけて起票したもの: open_bugs.md #121（コンパイル済みの関数が Python のオブジェクトを `let` の仮引数で受け取る）・#122（枠の列）。どちらも import した
   `.arc` では以前から起きていた。
 - 2-2 で足した単体テストが拡張のテスト（`arrow-frontend`）のビルドを壊していたのを直した。
+
+## 2-4 埋め込みの DLL の読み込みの失敗を直し、単独で動かすときはエラーにする（2026-12-22）
+
+### 原因（open_bugs.md #5・#14）
+
+- 置いてある DLL を使い直すとき、更新日時を変えるために**書ける形で開いていた**（`module_compiler.rs` の `place_native_lib`）。Windows の
+  `LoadLibrary` は、ほかの誰かが書ける形で開いている DLL を開けない（os error 32）。同じモジュールを読むプロセスが同時に走ると、1 つが
+  更新日時を変えている間に別の 1 つが読み込んで失敗し、そのモジュールが VM で動いた。
+- 確かめ: DLL を書ける形で開いたまま `arrow` を走らせると毎回 `LoadLibraryExW failed: .. (os error 32)` で VM に回り、属性だけを書ける形で
+  開いたままなら機械語で動く。
+- 再現の数: #14 の手順（DLL を消して 8 並列 × 25 回）・16 並列 × 30 回・中身を毎回変えて 10 並列 × 10 回・DLL を置いたまま 16 並列 × 30 回は、
+  この機械では直す前の exe でも 0 回。直す前の exe の `compare_outputs`（`gate/` を 2 回）では 1 回起きた（`ffi/native_str_literals.ar`・#5 と同じ
+  テスト）。直した exe は `gate/` を 3 回走らせて 0 回。
+
+### 直したこと
+
+- 更新日時は属性だけを書ける形で開いて変える（`open_to_touch`・Windows の `FILE_WRITE_ATTRIBUTES`）。
+- 新しく置くときも、別名に書いてから**置き換えないリンク**（`hard_link`）で名前を付ける。同じ名前は同じ中身なので、先に置いたプロセスの
+  ものを使う。中身の違うファイル（壊れた古いもの）があるときと、リンクを作れないファイルシステムだけ、以前の置き換える名前の変更にする
+  （#5 で推測した、読み込み中のファイルを置き換える経路も無くなる）。
+- 読み込めなかったときの表示に OS のエラーを足した（`libloading` の表示は `LoadLibraryExW failed` だけ）。
+
+### 単独で動かすときはエラーにする
+
+- `--standalone` で作ったフォルダの入口（いちばん近い `standalone.json` が入口に書いた `.arc`・`standalone::is_build_entry`）を走らせるときは、
+  入口と import する `.arc` の DLL を開けなければ、VM へ回らず `NativeLoadError: cannot load the compiled code of '<モジュール>': ..` で exit 1
+  （`Interpreter::native_required`）。`--compile` で作った `.arc` は今までどおり表示を出して VM で動く。読めない・形の違う `standalone.json` は
+  エラー。起動用 exe（3-4）でも同じ印を立てる。
+- 確かめ: `--standalone` のフォルダと `--compile` の `.arc` で、入口・import 先の DLL を書ける形で開いたまま走らせた。前者は `NativeLoadError`
+  で exit 1、後者は VM で同じ結果。1-1 の対象の 624 件を `--standalone` でビルドして入口の `.arc` を走らせると（6 並列）、DLL の読み込みの
+  失敗は 0 件、exit と stdout が `arrow x.ar` と同じなのは 623 件（残りは `recursion_limit`・open_bugs.md #1）。
+
+### ゲート
+
+- `gates_every_time`: 1,189 件中 1,183 件が合格。不合格の 6 件は numpy を import するテストで、2-3 の exe でも同じ（この機械の numpy 2.5.4 の
+  型スタブが静的なエラーになる・open_bugs.md #2 に書き足した）。1-1 の試験も同じ理由で対象を分けられないので、その 4 件を `-Only` で外した。
+- `compare_outputs -A <2-3 の exe>`: 違いは上の 1 件（直す前の exe の側の読み込みの失敗）だけ。負の対照（2-3 の exe 同士）も同じ 1 件。

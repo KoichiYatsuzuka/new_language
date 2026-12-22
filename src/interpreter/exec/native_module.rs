@@ -84,48 +84,54 @@ mod bound {
     }
 
     impl Interpreter {
-        /// `.arc` に埋め込んだ DLL を開いて初期化する。開けなければ理由を標準エラーに出して `None`（本体は VM で走る）。
-        /// `stem` は一時ファイルの名前の頭。
-        fn open_module_dll(&mut self, stem: &str, native: ModuleNative) -> Option<ModuleDll> {
-            let NativePayload::Dll(bytes) = native.payload;
-            // 同じ中身の DLL が置いてあれば書き直さない（書き直すと読み込みのたびに検査を受ける・7-8）
-            let path = match crate::partial_compiler::materialize_native_lib(&format!("{stem}_tl"), &bytes) {
-                Ok(p) => p,
-                Err(e) => {
-                    eprintln!("NativeLoad(DLL): cannot write temp DLL: {e}");
-                    return None;
-                }
-            };
-            // SAFETY: 今の exe か、版の合う arrow が作った DLL（`.arc` の版は読み込みの前に照らした）
-            let opened = unsafe { libloading::Library::new(&path) }.map_err(|e| format!("libloading: {e}")).and_then(|lib| {
-                // 診断 `AR_CB_COUNT`（object_memory_plan.md 3-15）: 回数の表を覚える
-                crate::cb_count::register(&path);
-                Self::init_native_lib(&lib, &path).map(|()| lib)
-            });
-            match opened {
-                Ok(lib) => {
-                    if let Some(file) = &native.file {
-                        register_src_names(&lib, file);
-                    }
-                    let lib = Arc::new(NativeLibWrapper(lib));
-                    self.native_libs.insert(path.clone(), lib.clone());
-                    Some(ModuleDll { lib, path })
+        /// `.arc` に埋め込んだ DLL を開いて初期化する。`stem` は一時ファイルの名前の頭、`what` はエラーに出すモジュールの名前。
+        ///
+        /// 開けなければ、理由を標準エラーに出して `Ok(None)`（本体は VM で走る）。単独で動くプログラム（`native_required`）では
+        /// `Err`: 機械語で動くはずのモジュールが黙って VM で動かないようにする（full_compile_plan.md 2-4）。
+        fn open_module_dll(&mut self, stem: &str, what: &str, native: ModuleNative) -> Result<Option<ModuleDll>, String> {
+            match self.load_module_dll(stem, native) {
+                Ok(dll) => Ok(Some(dll)),
+                Err(e) if self.native_required => {
+                    Err(format!("NativeLoadError: cannot load the compiled code of '{what}': {e}"))
                 }
                 Err(e) => {
                     eprintln!("NativeLoad(DLL): {e}");
-                    None
+                    Ok(None)
                 }
             }
         }
 
-        /// import したモジュール `module` の DLL（`.arc` に埋め込んだもの・`import[rs]` の中継）を開く。無ければ `None`。
-        pub(in crate::interpreter::exec) fn open_imported_dll(&mut self, lang: &str, module: &[String]) -> Option<ModuleDll> {
+        fn load_module_dll(&mut self, stem: &str, native: ModuleNative) -> Result<ModuleDll, String> {
+            let NativePayload::Dll(bytes) = native.payload;
+            // 同じ中身の DLL が置いてあれば書き直さない（書き直すと読み込みのたびに検査を受ける・7-8）
+            let path = crate::partial_compiler::materialize_native_lib(&format!("{stem}_tl"), &bytes)
+                .map_err(|e| format!("cannot write temp DLL: {e}"))?;
+            // SAFETY: 今の exe か、版の合う arrow が作った DLL（`.arc` の版は読み込みの前に照らした）
+            let lib = unsafe { libloading::Library::new(&path) }.map_err(|e| load_error(&e))?;
+            // 診断 `AR_CB_COUNT`（object_memory_plan.md 3-15）: 回数の表を覚える
+            crate::cb_count::register(&path);
+            Self::init_native_lib(&lib, &path)?;
+            if let Some(file) = &native.file {
+                register_src_names(&lib, file);
+            }
+            let lib = Arc::new(NativeLibWrapper(lib));
+            self.native_libs.insert(path.clone(), lib.clone());
+            Ok(ModuleDll { lib, path })
+        }
+
+        /// import したモジュール `module` の DLL（`.arc` に埋め込んだもの・`import[rs]` の中継）を開く。無ければ `Ok(None)`。
+        /// 開けないときは [`Self::open_module_dll`]。
+        pub(in crate::interpreter::exec) fn open_imported_dll(
+            &mut self,
+            lang: &str,
+            module: &[String],
+        ) -> Result<Option<ModuleDll>, String> {
             // "tl-auto" / "tlc" は旧名の別名
             if !matches!(lang, "ar-auto" | "tl-auto" | "arc" | "tlc" | "rs") {
-                return None;
+                return Ok(None);
             }
-            let native = crate::partial_compiler::take_native_bytes(&module.join("."))?;
-            self.open_module_dll(module.last().map_or("", String::as_str), native)
+            let Some(native) = crate::partial_compiler::take_native_bytes(&module.join(".")) else { return Ok(None) };
+            self.open_module_dll(module.last().map_or("", String::as_str), &module.join("."), native)
         }
 
         /// 今の大域で走らせるモジュールの本体の定義を、`dll` に結び付け始める。戻り値は [`Self::end_native_defs`] に渡す。
@@ -148,11 +154,13 @@ mod bound {
         }
 
         /// 入口の `.arc` に埋め込んだ機械語を使い始める（full_compile_plan.md 2-2）。最上位の文を走らせる前に 1 回呼ぶ。
-        /// 入口の大域はプログラムの終わりまで使うので、結び付けは終わらせない。
-        pub(crate) fn begin_entry_native(&mut self, stem: &str, native: ModuleNative) {
-            if let Some(dll) = self.open_module_dll(stem, native) {
+        /// 入口の大域はプログラムの終わりまで使うので、結び付けは終わらせない。DLL を開けないときは [`Self::open_module_dll`]。
+        pub(crate) fn begin_entry_native(&mut self, stem: &str, native: ModuleNative) -> Result<(), String> {
+            let what = native.file.clone().unwrap_or_else(|| stem.to_string());
+            if let Some(dll) = self.open_module_dll(stem, &what, native)? {
                 std::mem::forget(self.push_native_defs(dll, true));
             }
+            Ok(())
         }
 
         /// 今走っている最上位の定義を結び付ける DLL。モジュールの最上位でなければ `None`。
@@ -218,6 +226,14 @@ mod bound {
                     members.insert(name.clone(), Value::NativeFunction(r));
                 }
             }
+        }
+    }
+
+    /// DLL を開けなかった理由（OS のエラーまで）。`libloading` の表示は `LoadLibraryExW failed` だけで、OS のエラーは `source` にある。
+    fn load_error(e: &libloading::Error) -> String {
+        match std::error::Error::source(e) {
+            Some(os) => format!("libloading: {e}: {os}"),
+            None => format!("libloading: {e}"),
         }
     }
 

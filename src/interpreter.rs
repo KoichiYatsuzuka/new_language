@@ -729,6 +729,10 @@ pub struct Interpreter {
     /// 今走らせているモジュールの本体が定義を結び付ける DLL（内側ほど後ろ・`exec/native_module.rs`）。先頭は入口の `.arc` のもの。
     #[cfg(feature = "native")]
     pub(self) native_defs: Vec<Rc<exec::NativeDefs>>,
+    /// 単独で動くプログラム（`--standalone` の出力）を走らせているか。`.arc` の DLL を開けなければ、VM へ回らずエラーにする
+    /// （full_compile_plan.md 2-4）。
+    #[cfg(feature = "native")]
+    pub(crate) native_required: bool,
     /// コンパイル済みコードが生成したクラス（型記述子のポインタ → クラス）。生成の呼び出し箇所ごとのセル（DLL の中・プロセスに
     /// 1 つ）には型記述子のポインタ（`ClassPtr::addr`）だけを入れ、クラスはインタープリタごとのこの表から引く（native_object_access_plan.md 10-2）。
     /// ⚠ セルに表の添字を入れないのは、非同期タスクのワーカーが別のインタープリタで同じ DLL を使うため（型記述子は
@@ -874,6 +878,8 @@ impl Interpreter {
             native_libs: HashMap::new(),
             #[cfg(feature = "native")]
             native_defs: Vec::new(),
+            #[cfg(feature = "native")]
+            native_required: false,
             native_classes: ClassMap::default(),
             readonly_fns: Rc::new(crate::readonly_fns::ReadonlyFns::default()),
             pending_disjoint: (0, 0),

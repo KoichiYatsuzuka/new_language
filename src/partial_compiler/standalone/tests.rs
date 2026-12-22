@@ -74,6 +74,9 @@ except ValueError as e:
     std::fs::remove_dir_all(d.join("lib")).unwrap();
 
     let entry = crate::load_entry(out.join("modules/app/run.arc").to_str().unwrap()).unwrap();
+    // 入口は単独で動くプログラムとして走る（DLL を開けなければエラー）。入口でないモジュールを直に走らせるときは違う
+    assert!(entry.standalone);
+    assert!(!crate::load_entry(out.join("modules/lib/util.arc").to_str().unwrap()).unwrap().standalone);
     let ran = std::thread::Builder::new()
         .stack_size(crate::INTERP_STACK_SIZE)
         .spawn(move || crate::run_program(entry, Default::default()))
@@ -81,6 +84,30 @@ except ValueError as e:
         .join()
         .unwrap();
     assert_eq!(ran, Ok(()));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// 入口かどうかは、いちばん近い `standalone.json` が決める。読めない・形の違う `standalone.json` はエラー（full_compile_plan.md 2-4）。
+#[test]
+fn the_nearest_manifest_names_the_entry() {
+    let d = project(
+        "manifest",
+        &[
+            ("ok/modules/standalone.json", "{\"entry\":\"app/run.arc\",\"format\":1}\n"),
+            ("ok/modules/app/run.arc", ""),
+            ("ok/modules/app/other.arc", ""),
+            ("old/modules/standalone.json", "{\"entry\":\"run.arc\",\"format\":0}\n"),
+            ("old/modules/run.arc", ""),
+            ("bad/modules/standalone.json", "{\"entry\":"),
+            ("bad/modules/run.arc", ""),
+            ("none/run.arc", ""),
+        ],
+    );
+    assert_eq!(is_build_entry(&d.join("ok/modules/app/run.arc")), Ok(true));
+    assert_eq!(is_build_entry(&d.join("ok/modules/app/other.arc")), Ok(false));
+    assert!(is_build_entry(&d.join("old/modules/run.arc")).is_err_and(|e| e.contains("\"format\": 1")));
+    assert!(is_build_entry(&d.join("bad/modules/run.arc")).is_err());
+    assert_eq!(is_build_entry(&d.join("none/run.arc")), Ok(false));
     let _ = std::fs::remove_dir_all(&d);
 }
 

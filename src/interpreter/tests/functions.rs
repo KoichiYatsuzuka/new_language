@@ -227,7 +227,9 @@ let r = plain(1) * 100 + decorated(1) * 10 + C(1).get()
     };
 
     let (stmts, mut interp) = prepare(src).unwrap();
-    interp.begin_entry_native("entry_native", crate::partial_compiler::ModuleNative { payload, file: Some("entry_native.ar".to_string()) });
+    interp
+        .begin_entry_native("entry_native", crate::partial_compiler::ModuleNative { payload, file: Some("entry_native.ar".to_string()) })
+        .unwrap();
     for stmt in &stmts {
         interp.exec(stmt).unwrap();
     }
@@ -237,4 +239,20 @@ let r = plain(1) * 100 + decorated(1) * 10 + C(1).get()
     };
     assert_eq!((is_native(&interp, "plain"), is_native(&interp, "decorated")), (true, false));
     assert!(matches!(interp.get_val("r"), Some(Value::Int(242))));
+}
+
+/// 単独で動くプログラム（`native_required`）は、入口の `.arc` の DLL を開けなければ VM へ回らずエラーにする（full_compile_plan.md 2-4）。
+/// そうでなければ、本体は VM で走る。
+#[cfg(not(feature = "editor"))]
+#[test]
+fn a_standalone_entry_stops_when_its_dll_cannot_be_loaded() {
+    let broken = || crate::partial_compiler::ModuleNative {
+        payload: crate::partial_compiler::NativePayload::Dll(b"not a dll".to_vec()),
+        file: Some("broken.ar".to_string()),
+    };
+    let (_, mut interp) = prepare("let x = 1\n").unwrap();
+    assert_eq!(interp.begin_entry_native("broken", broken()), Ok(()));
+    interp.native_required = true;
+    let e = interp.begin_entry_native("broken", broken()).unwrap_err();
+    assert!(e.starts_with("NativeLoadError: cannot load the compiled code of 'broken.ar': libloading:"), "{e}");
 }

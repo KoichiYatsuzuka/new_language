@@ -160,6 +160,37 @@ fn place_native_lib_rewrites_only_changed_contents() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// 置いてある DLL を使い直すときに開いても、ほかのプロセスはその DLL を読み込める（`LoadLibrary` と同じ共有の形で開ける）。
+/// 逆に読み込んでいる最中でも、更新日時は新しくなる（full_compile_plan.md 2-4・open_bugs.md #5 / #14）
+#[cfg(windows)]
+#[test]
+fn reusing_a_native_lib_does_not_block_loading_it() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    const FILE_SHARE_DELETE: u32 = 4;
+    let d = scratch("touch");
+    let path = d.join("m_tl_x.dll");
+    std::fs::write(&path, b"abc").unwrap();
+    let open_like_loader = || std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE).open(&path);
+    // 負の対照: 書ける形で開いていると読み込めない（以前の開き方）
+    {
+        let _writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        assert!(open_like_loader().is_err());
+    }
+    {
+        let _touching = open_to_touch(&path).unwrap();
+        assert!(open_like_loader().is_ok(), "a DLL being touched can be loaded");
+    }
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    open_to_touch(&path).unwrap().set_modified(old).unwrap();
+    let _loading = open_like_loader().unwrap();
+    assert!(!place_native_lib(&d, "m_tl_x.dll", b"abc").unwrap());
+    let touched = std::fs::metadata(&path).unwrap().modified().unwrap();
+    assert!(touched > old, "a DLL being loaded is touched");
+    drop(_loading);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// 古いものだけ・同じ prefix の 16 桁のハッシュの名前だけを消す
 #[test]
 fn remove_stale_native_libs_keeps_recent_and_foreign_files() {

@@ -280,5 +280,24 @@ fn write_modules(
     std::fs::write(dir.join(MANIFEST), format!("{manifest}\n"))
 }
 
+/// `arc` が `--standalone` で作ったフォルダの入口か: 祖先のディレクトリのうちいちばん近い `standalone.json` が、`arc` を入口に書いているか。
+/// 入口なら、単独で動くプログラムとして走らせる（`.arc` の DLL を開けなければ VM へ回らずエラー・full_compile_plan.md 2-4）。
+///
+/// 読めない・形の違う `standalone.json` はエラー（入口かどうかを黙って決めない）。
+pub fn is_build_entry(arc: &Path) -> Result<bool, String> {
+    let Ok(arc) = std::fs::canonicalize(arc) else { return Ok(false) };
+    let Some(dir) = arc.ancestors().skip(1).find(|d| d.join(MANIFEST).is_file()) else { return Ok(false) };
+    let manifest = dir.join(MANIFEST);
+    let broken = |why: String| format!("Error: cannot read '{}': {why}", manifest.display());
+    let text = std::fs::read_to_string(&manifest).map_err(|e| broken(e.to_string()))?;
+    let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| broken(e.to_string()))?;
+    if json.get("format").and_then(serde_json::Value::as_u64) != Some(u64::from(MANIFEST_FORMAT)) {
+        return Err(broken(format!("expected \"format\": {MANIFEST_FORMAT}")));
+    }
+    let entry = json.get("entry").and_then(serde_json::Value::as_str).ok_or_else(|| broken("no \"entry\"".to_string()))?;
+    // 入口に書いたファイルが無ければ、`arc` はそのフォルダの入口ではない
+    Ok(std::fs::canonicalize(dir.join(entry)).is_ok_and(|e| e == arc))
+}
+
 #[cfg(test)]
 mod tests;
