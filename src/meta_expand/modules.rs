@@ -78,10 +78,9 @@ pub(super) fn expand_module(
         templates: std::mem::take(&mut ex.mono.templates),
     };
     super::prescan_runtime_names(ex, &body);
-    // ⚠ モジュールがテンプレートを宣言していれば単相化を有効にする（一度有効になったら戻さない）。
-    if super::monomorph::declares_template(&body) {
-        ex.mono.enabled = true;
-    }
+    // ⚠ 単相化は有効になっている（メタ関数を持つモジュールだけがここへ来て、そのプログラムは `expand_with` が最初から
+    //   有効にする・open_bugs.md #18）。
+    debug_assert!(ex.mono.enabled, "メタ関数を持つモジュールの展開で単相化が無効");
     ex.interp.meta_push_module_frame();
 
     let expanded = expand_stmts(ex, body, Context::TopLevel, Rc::new(Vec::new()))

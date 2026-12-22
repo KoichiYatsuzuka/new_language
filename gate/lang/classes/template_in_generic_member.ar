@@ -1,0 +1,26 @@
+# template_in_generic_member.ar — 型引数を持つ trait・protocol のメンバーの型に、別のテンプレートを型変数で書く（`-> Box[T]`）
+#
+# ⚠ 以前は trait と protocol の本体の注釈から型変数のままの `Box[T]` を具体化し、`class Box` の宣言の行に
+#   `field `v` is annotated 'T', which is not a known type` の誤ったエラーが出た（open_bugs.md の #18 を直すときに見つけた）。
+from ...lib.check import check_eq
+
+class Box[T]:
+    mut v: T
+
+trait Maker[T]:
+    fn make(let self) -> Box[T]:
+        ...
+
+protocol Boxed[T]:
+    fn make(let self) -> Box[T]:
+        ...
+
+class Ints(Maker[int]):
+    mut k: int
+    fn make(let self) -> Box[int]:
+        return Box[int](self.k)
+
+fn open_box(let m: Boxed[int]) -> int:
+    return m.make().v
+
+check_eq([Ints(3).make().v, open_box(Ints(4))], [3, 4], "a template in the members of a generic trait and protocol")

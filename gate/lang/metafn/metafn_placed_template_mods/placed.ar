@@ -1,0 +1,18 @@
+# placed.ar — metafn_placed_template.ar の補助: テンプレートの宣言を持たず、メタ関数がテンプレートを置くモジュール
+exprconst !fn make_all() -> None:
+    quote code:
+        class Cell[T]:
+            mut v: T
+        fn echo[T](let x: T) -> T:
+            return x
+
+make_all()
+
+# モジュールの中の具体化
+fn inside() -> int:
+    return echo[int](7)
+
+exprconst !fn make_pick() -> None:
+    quote code:
+        fn pick[T](let xs: list[T], let i: int) -> T:
+            return xs[i]

@@ -1,0 +1,18 @@
+# metafn_placed_template_error.ar — メタ関数が置いたテンプレートの具体化も、普通のテンプレートと同じく型検査にかかる（open_bugs.md の #18）
+#
+# 対になる正常系: metafn_placed_template.ar
+#
+# ⚠ 以前は具体化が作られず、型検査は何も言わずに、実行時に `TemplateError: 'id_of[int]' is not instantiated` になった。
+
+exprconst !fn make_templates() -> None:
+    quote code:
+        fn id_of[T](let x: T) -> T:
+            return x
+        class Box[T]:
+            mut v: T
+
+make_templates()
+print(id_of[int]("s"))  # expect: static CallArgTypeMismatch
+mut b = Box[int](1)
+b.v = "s"  # expect: static FieldTypeMismatch
+let s: str = id_of[int](2)  # expect: static VarTypeMismatch

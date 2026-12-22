@@ -1,0 +1,84 @@
+# metafn_placed_template.ar — メタ関数が置いた（`!装飾子` を付けた）テンプレートの具体化（open_bugs.md の #18）
+#
+# 対になる禁止の形: metafn_placed_template_error.ar。REPL: gate/repl/placed_template.in
+#
+# ⚠ このファイルには、メタ関数を通らないテンプレートの宣言を書かないこと。1 つでもあると、以前の exe でも単相化が有効になって通る。
+# ⚠ 以前は、単相化を行うかを展開の前の文の列にテンプレートの宣言があるかで決めていたので、置いたテンプレートの具体化がどこにも作られず、
+#   実行時に `TemplateError: 'id_of[int]' is not instantiated` になった。
+from ...lib.check import check_eq
+import metafn_placed_template_mods.placed as placed
+from metafn_placed_template_mods.placed import Cell, echo, make_pick
+
+# 置いたテンプレート（関数・クラス・ほかのテンプレートを使うクラス）
+exprconst !fn make_templates() -> None:
+    quote code:
+        fn id_of[T](let x: T) -> T:
+            return x
+        class Box[T]:
+            mut v: T
+        class Pair[T]:
+            mut a: Box[T]
+            mut b: Box[T]
+
+# 置く前に書いた具体化（関数の本体の中）
+fn early() -> int:
+    return id_of[int](3)
+
+make_templates()
+check_eq([early(), id_of[int](4), len(id_of[str]("abc"))], [3, 4, 3], "a placed template function")
+mut b = Box[int](5)
+b.v += 1
+let p = Pair[str](Box[str]("x"), Box[str]("y"))
+check_eq([b.v, p.a.v + p.b.v], [6, "xy"], "placed template classes")
+
+# 名前と型をスプライスで差し込む
+exprconst !fn make_named(name: str, t: type) -> None:
+    quote code:
+        class <! name !>[T]:
+            mut v: T
+        let <! name + "_value" !>: <! name !>[<! t !>] = <! name !>[<! t !>](8)
+
+make_named("Holder", int)
+check_eq([Holder_value.v, Holder[int](9).v], [8, 9], "a spliced name and type")
+
+# `!装飾子` を付けたテンプレート
+exprconst !fn as_is(m) -> None:
+    quote m.code()
+
+!as_is
+fn twice[T](let x: T) -> list[T]:
+    return [x, x]
+check_eq(twice[int](1), [1, 1], "a decorated template function")
+
+# 自分自身を型に書くクラス（型変数のままの `Node[T]` を具体化しない）
+!as_is
+class Node[T]:
+    mut v: T
+    mut next: Option[Node[T]]
+
+    fn push(let self, let x: T) -> Node[T]:
+        return Node[T](x, self)
+let n = Node[int](1, None).push(2)
+check_eq(n.v, 2, "a decorated class that names itself")
+let rest = n.next
+if rest is not None:
+    check_eq(rest.v, 1, "the linked node")
+
+# 制約付き
+trait Scored:
+    fn score(let self) -> int:
+        ...
+
+!as_is
+class Best[T: Scored]:
+    mut item: T
+class Game(Scored):
+    mut points: int
+    fn score(let self) -> int:
+        return self.points
+check_eq(Best[Game](Game(30)).item.score(), 30, "a decorated template with a constraint")
+
+# モジュールの中で置いたテンプレートと、モジュールのメタ関数がここに置いたテンプレート
+make_pick()
+check_eq([placed.inside(), Cell[int](1).v, echo[int](2), placed.Cell[int](3).v], [7, 1, 2, 3], "templates placed in a module")
+check_eq(pick[str](["a", "b"], 1), "b", "a template placed by an imported metafunction")

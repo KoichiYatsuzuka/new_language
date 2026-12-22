@@ -83,7 +83,8 @@ pub(super) struct Mono {
     count: usize,
     /// プログラム全体の node-id カウンタ。コピーの node-id を振り直すのに使う（タスク 2-13）。
     counter: std::rc::Rc<std::cell::Cell<u32>>,
-    /// このプログラム（か、読み込んだモジュール）がテンプレートを宣言しているか。
+    /// このプログラム（か、読み込んだモジュール）がテンプレートを宣言しているか、宣言しうるか（メタ関数の構文があれば、
+    /// 展開で置いたコードが宣言しうる・open_bugs.md #18）。
     ///
     /// ⚠ 偽なら具体化の場所を探さない（全文の走査を省く）。テンプレートの宣言より前の具体化も
     /// 保留しておく必要がある（タスク 2-14）ので、「まだテンプレートに出会っていない」では判定できない。
@@ -110,6 +111,23 @@ fn is_template_decl(s: &Stmt) -> bool {
         Stmt::ClassDef { template_params, .. }
         | Stmt::FnDef { template_params, .. }
         | Stmt::GenDef { template_params, .. } if !template_params.is_empty())
+}
+
+/// 型引数を持つ宣言か（中の型は型変数のままなので、具体化を拾わない）。`!装飾子` に包まれた宣言は中身を見る。
+///
+/// ⚠ 具体化を作る対象の判定（[`is_template_decl`]）と違い、trait・protocol も数える。以前は注釈を集める側が
+///   `class` / `fn` / `gen` だけを除いたので、`trait H[T]:` の `-> Box[T]` や、装飾子を付けた `class Box[T]:` の中の `Box[T]` から
+///   型変数のままの `Box[T]` を作り、「annotated 'T', which is not a known type」の誤ったエラーになった（open_bugs.md #18）。
+fn has_type_params(s: &Stmt) -> bool {
+    match s {
+        Stmt::MetaDecorated { target, .. } => has_type_params(target),
+        Stmt::ClassDef { template_params, .. }
+        | Stmt::FnDef { template_params, .. }
+        | Stmt::GenDef { template_params, .. }
+        | Stmt::TraitDef { template_params, .. }
+        | Stmt::ProtocolDef { template_params, .. } => !template_params.is_empty(),
+        _ => false,
+    }
 }
 
 /// Arrow のソースを読み込む `import` か（型検査のレジストリの `is_arrow_source_lang` と同じ）。
@@ -599,10 +617,7 @@ fn collect_sites_stmt(stmt: &Stmt, sites: &mut Vec<(String, Vec<String>)>) {
     //   型注釈にしか現れない具体化は、以前は作られず、型検査がテンプレートの宣言を型引数で置き換えて
     //   読む特例（`class_and_subst` の置換表）で扱っていた。作っておけば、具体的な型引数の具体化は
     //   いつも普通のクラスとして引ける。⚠ テンプレートの宣言の中（型変数のまま）は下で見送る。
-    if !matches!(stmt,
-        Stmt::ClassDef { template_params, .. }
-        | Stmt::FnDef { template_params, .. }
-        | Stmt::GenDef { template_params, .. } if !template_params.is_empty())
+    if !has_type_params(stmt)
         && !matches!(stmt, Stmt::MetaFnDef { .. })
         // ⚠ `import` の本体（モジュールの中身）へは降りない。置換の走査は降りるので、そのままだと
         //   モジュールのテンプレートの宣言の中の `Box[V]`（型変数のまま）を拾って具体化してしまった
@@ -695,17 +710,9 @@ fn split_top_level(s: &str) -> Vec<String> {
 }
 
 fn collect_expr_sites_stmt(stmt: &Stmt, sites: &mut Vec<(String, Vec<String>)>) {
-    match stmt {
-        // テンプレートの宣言の中は型変数のまま。メタ関数の本体は展開時に走るコード。
-        Stmt::ClassDef { template_params, .. }
-        | Stmt::FnDef { template_params, .. }
-        | Stmt::GenDef { template_params, .. }
-            if !template_params.is_empty() =>
-        {
-            return
-        }
-        Stmt::MetaFnDef { .. } => return,
-        _ => {}
+    // テンプレートの宣言の中は型変数のまま。メタ関数の本体は展開時に走るコード。
+    if has_type_params(stmt) || matches!(stmt, Stmt::MetaFnDef { .. }) {
+        return;
     }
     crate::stmt_walk::each_subpart(stmt, &mut |part| {
         use crate::stmt_walk::StmtPart as P;

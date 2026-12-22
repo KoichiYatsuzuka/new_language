@@ -622,7 +622,7 @@ impl Session {
         }
         // ⚠ 前のブロックでメタ関数・テンプレートに出会っていれば、この先も有効のまま。
         ex.has_metafns = ex.has_metafns || ordinary::mentions_meta(&stmts);
-        ex.mono.enabled = ex.mono.enabled || monomorph::declares_template(&stmts);
+        ex.mono.enabled = ex.mono.enabled || ex.has_metafns || monomorph::declares_template(&stmts);
         expand_body(ex, stmts)
     }
 }
@@ -634,7 +634,10 @@ fn expand_with(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
     //     （全プログラムで AST を複製するのは割に合わない）。
     // ⚠ 最上位だけでなく入れ子・`import` 先まで見る（タスク 2-11。`ordinary::mentions_meta`）。
     ex.has_metafns = ordinary::mentions_meta(&stmts);
-    ex.mono.enabled = monomorph::declares_template(&stmts);
+    // ⚠ メタ関数の構文があれば、テンプレートの宣言は展開で初めて現れうる（`quote` で置いたもの・`!装飾子` を付けたもの）ので、
+    //   展開の前の文の列だけでは決められない。以前は宣言だけを見て、置いたテンプレートの具体化がどこにも作られず、実行時に
+    //   `TemplateError: 'id[int]' is not instantiated` になった（open_bugs.md #18）。
+    ex.mono.enabled = ex.has_metafns || monomorph::declares_template(&stmts);
     expand_body(ex, stmts)
 }
 
