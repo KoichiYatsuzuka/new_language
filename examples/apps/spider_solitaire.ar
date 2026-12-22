@@ -124,6 +124,7 @@ class Game:
             self.message = "Error: no valid sequence at col " + str(from_col + 1) + " row " + str(from_row + 1)
             return False
 
+        # Read-only views of the two columns before the move (`let` copies; the move itself writes to self.tableau)
         let src = self.tableau[from_col]
         let dst = self.tableau[to_col]
         let moving_rank: int = src[from_row].rank
@@ -139,11 +140,11 @@ class Game:
         let end_row: int = from_row + move_count
         mut i: int = from_row
         while i < end_row:
-            dst.append(src[i])
+            self.tableau[to_col].append(src[i])
             i += 1
         mut ri: int = 0
         while ri < move_count:
-            src.pop()
+            self.tableau[from_col].pop()
             ri += 1
 
         # Reveal the new top card of the source column
@@ -176,7 +177,7 @@ class Game:
         # Remove the 13 cards
         mut ri: int = 0
         while ri < 13:
-            col.pop()
+            self.tableau[col_idx].pop()
             ri += 1
         self.foundation += 1
         self.score += 100

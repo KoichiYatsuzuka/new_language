@@ -7,6 +7,8 @@
 #   - 正常の例題（名前の末尾が `_error` / `_errors` でないもの）は exit 0 で終わる
 #   - 禁止の例題（名前の末尾が `_error` / `_errors`）は exit が 0 でない（どのエラーで止まるかは照らさない・D-16）
 #   - どれも時間切れにならない
+#   - 走らせない例題（ウィンドウを出す・対話など）は、型検査だけして（`AR_CHECK_ONLY=1`）静的なエラーが無い。以前は何も確かめず、
+#     `apps/spider_render.ar` が静的なエラー 42 件のまま気づかれなかった（open_bugs.md の #23・2026-12-23）
 #   ⚠ 名前が `_error` で終わるのに正常に終わる例題（主題が例外を捕まえること）は下の $successNamedError に理由つきで
 #     載せ、正常の側で確かめる。
 # 1 つでも合わなければ exit 1。最後の行は `CHECK-EXAMPLES: <合った数> ok, <合わない数> failed[, <許した数> allowed]`。
@@ -29,6 +31,11 @@ if (-not $Exe) { $Exe = Join-Path $repo 'target\release\arrow.exe' }
 $successNamedError = [ordered]@{
     'eof_error'            = 'ファイルの EOFError / BOFError を捕まえる例題（主題が例外の名前）'
     'py_int_foreign_error' = 'Python が投げた例外を Arrow で捕まえる例題（主題が例外の名前）'
+}
+
+# 型検査だけの確かめでも落ちると分かっている例題（理由つき。直したら外す）
+$checkOnlyKnown = [ordered]@{
+    'importation' = 'open_bugs.md の #61（古い書き方の静的なエラー。外部のクレート sha2 も要る）'
 }
 
 # 例題の .arc を今の exe で作る（.arc は git で追跡しない・compile_arcs.ps1。外部の資源が要る practical_examples は作れなくても通す）
@@ -56,6 +63,26 @@ foreach ($r in ($res | Sort-Object Rel)) {
     $bad++
     Write-Host ("FAILED   {0}  ({1})" -f $r.Rel, $why) -ForegroundColor Red
 }
+
+# 走らせない例題は型検査だけする（実行しないので、ウィンドウは出ず、外部のプロセスも起こさない）
+$checkOnly = @($script:GateExampleCategories | ForEach-Object { Get-ChildItem "$repo\examples\$_\*.ar" -ErrorAction SilentlyContinue } |
+    Where-Object { $script:GateExampleSkip -contains $_.BaseName } | Sort-Object FullName)
+$checked = Invoke-GateRun -Exe $Exe -Root (Join-Path $repo 'examples') -Files @($checkOnly | ForEach-Object { $_.FullName }) -WorkDir $repo `
+    -ExtraEnv @{ AR_CHECK_ONLY = '1' } -TimeoutSec $TimeoutSec -Jobs $Jobs -Fresh:$Fresh -TreeExclude '^(DxLib|archived|practical_examples)\\'
+foreach ($r in ($checked | Sort-Object Rel)) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($r.File)
+    if (-not $r.TimedOut -and $r.Exit -eq 0) {
+        $ok++
+        if ($checkOnlyKnown.Contains($name)) { Write-Host "NOTE     $($r.Rel) passes the type check now: remove it from `$checkOnlyKnown" -ForegroundColor Yellow }
+        continue
+    }
+    if ($checkOnlyKnown.Contains($name)) { $allowed++; Write-Host ("KNOWN    {0}  ({1})" -f $r.Rel, $checkOnlyKnown[$name]) -ForegroundColor DarkYellow; continue }
+    $why = if ($r.TimedOut) { 'type check only: timed out' } else { "type check only: exit $($r.Exit)" }
+    if ($Allow -contains $name) { $allowed++; Write-Host ("ALLOWED  {0}  ({1})" -f $r.Rel, $why) -ForegroundColor DarkYellow; continue }
+    $bad++
+    Write-Host ("FAILED   {0}  ({1}; see it with AR_CHECK_ONLY=1)" -f $r.Rel, $why) -ForegroundColor Red
+}
+$files = @($files) + @($checkOnly)
 foreach ($a in $Allow) { if (-not ($files | Where-Object { $_.BaseName -eq $a })) { Write-Host "ALLOW    $a is not an example that runs here (typo?)" -ForegroundColor Red; $bad++ } }
 $tail = if ($allowed -gt 0) { ", $allowed allowed" } else { '' }
 $color = if ($bad -eq 0) { 'Green' } else { 'Red' }

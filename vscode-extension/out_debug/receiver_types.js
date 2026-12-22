@@ -49,18 +49,12 @@ exports.receiverTypeAt = receiverTypeAt;
  * 型検査器が**トークン `t` で終わる式**に付けた型（`exprTypes`）。
  *
  * 式の node の位置は末尾のトークンの先頭（`f()` なら `)`・`a.b` なら `b`）。⚠ 近くの別の式の
- * 型を拾わないよう、位置が一致するものだけを見る。同じ位置に複数あれば型名として引けるものを選ぶ。
+ * 型を拾わないよう、位置が一致するものだけを見る。1 つの位置に来るのはいちばん内側の式だけ（`a == b` の `b` の位置には
+ * `b` の型・`crates/arrow-frontend` の `expr_types_json`・open_bugs.md の #30・2026-12-23）。
  */
 function exprTypeOfToken(analysis, t) {
-    let found;
-    for (const e of analysis.exprTypes) {
-        if (e.at.line !== t.line || e.at.col !== t.col)
-            continue;
-        if ((0, analysis_store_1.knownType)(analysis, e.type))
-            return e.type;
-        found !== null && found !== void 0 ? found : (found = e.type);
-    }
-    return found;
+    var _a;
+    return (_a = analysis.exprTypes.find(e => e.at.line === t.line && e.at.col === t.col)) === null || _a === void 0 ? void 0 : _a.type;
 }
 exports.exprTypeOfToken = exprTypeOfToken;
 /**

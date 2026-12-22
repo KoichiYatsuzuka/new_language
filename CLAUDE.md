@@ -88,7 +88,7 @@ python -m impl_python examples/basics/control_flow.ar
 | `force_gate.ps1` | VM に載らない構文が無いか（`VmForceError` 0 件）。既定は `gate/`、`-Root examples` で例題（GUI を含む） | **毎回**（`gates_every_time` に含む） |
 | `gate_kinds.ps1` | 静的なエラーと警告の**全部の種類**（`TypeErrorKind` / `TypeWarningKind`）に、`gate/` で期待を持つテストがあるか。届かない種類は理由つきの一覧 | **毎回**（`gates_every_time` に含む）。**種類を足したら**テストを足す |
 | `dependent_types.ps1 [-Reasons]` | 制限付き依存型の受け入れ試験の「期待どおり n / 全 m」（全部 `gate/lang/dependent/` にある。まだ通らない試験を足すときは `scripts/dependent_types/` に置く） | **依存型（`<\|N\|>`・`{}`・`tag`）**を触ったとき（`dependent_types_plan.md` 1-3） |
-| `check_examples.ps1` | 利用者向けの例題（`examples/` の 9 カテゴリ）: 正常の例題は exit 0、`_error` は exit が 0 でない | **リリースのとき**（`release.ps1` が版を上げる前に呼ぶ）。例題を直したとき |
+| `check_examples.ps1` | 利用者向けの例題（`examples/` の 9 カテゴリ）: 正常の例題は exit 0、`_error` は exit が 0 でない。走らせない例題（ウィンドウ・対話など）は型検査だけする（`AR_CHECK_ONLY=1`） | **リリースのとき**（`release.ps1` が版を上げる前に呼ぶ）。例題を直したとき |
 | `compare_python_impl.ps1` | 参照実装 `impl_python` との stdout 差分 | **凍結中**（2026-11-23・`impl_python` の更新を止めているため。理由はスクリプトの先頭） |
 | `structure_check.ps1 [-Update] [-Pairs] [-Edges [-From a -To b]]` | ソースの大きさ（ファイル 1000 行・関数 200 行・型 500 行）・重複（8 行以上の完全一致）・ディレクトリの間の循環と参照の総数が、上限と例外の一覧（`scripts/structure_check/exceptions.json`・理由つき）に収まるか（structure_plan.md・約 5 秒） | **`src/` を変えたとき**。減ったら `-Update` で例外の上限を下げる |
 | `stale_doc_refs.ps1` | コメント中の識別子が src に実在するか | **識別子を改名・削除したら必ず** |
