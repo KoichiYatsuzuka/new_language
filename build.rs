@@ -1,0 +1,217 @@
+// build.rs — `python312.dll` を初めて使うときに読むための、関数の入口と書き換えるスロットを作る（full_compile_plan.md 3-1・D-3）。
+//
+// ⚠⚠ pyo3 は `python312.lib`（Python の `libs` にある import ライブラリ）をリンクするので、そのままでは `arrow.exe` が起動するときに
+//   OS が `python312.dll` を読み、無ければ起動しない（0xC0000135）。OS の遅延読み込み（`/DELAYLOAD`）は、pyo3 が `PyExc_ValueError` などの
+//   データを import しているので使えない（LNK1194・full_compile_log.md 1-3）。
+//   そこで import ライブラリの全部の名前について、pyo3 が参照する `__imp_<名前>`（DLL の関数・データの番地を入れるスロット）と、
+//   関数には `<名前>`（スロットへ飛ぶ入口）を、このクレートのオブジェクトに定義する。リンカーはオブジェクトの定義を先に使うので、
+//   `python312.lib` の中身は 1 つも使われず、exe の import から `python312.dll` が消える。スロットは
+//   `src/interpreter/py_interop/dll.rs` が `LoadLibrary` と `GetProcAddress` で埋める。
+// ⚠ 名前は import ライブラリから読む（pyo3 がリンクするのと同じファイル）。DLL の版が違っても名前が同じなら動き、DLL に無い名前は
+//   呼んだときにその名前を出して止まる（`dll.rs`）。
+// ⚠ Windows で feature `native` のときだけ作る。ほかの OS は今までどおり（Windows 以外のビルドは計画書の未起票の作業）。
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=PYO3_PYTHON");
+    let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    if !windows || std::env::var_os("CARGO_FEATURE_NATIVE").is_none() {
+        return;
+    }
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("x86_64") {
+        panic!("build.rs: the lazy loading of python3XY.dll is written for x86_64 only (full_compile_plan.md 3-1)");
+    }
+    // C ランタイム（D-2）は `.cargo/config.toml` の rustflags で決める。環境変数 RUSTFLAGS があると使われず、exe が VCRUNTIME140.dll に頼る
+    let features = std::env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();
+    if !features.split(',').any(|f| f == "crt-static") {
+        println!(
+            "cargo:warning=this arrow.exe will need VCRUNTIME140.dll: build without RUSTFLAGS so that the rustflags \
+             of .cargo/config.toml (+crt-static, full_compile_plan.md D-2) apply"
+        );
+    }
+    let (lib, dll) = python_import_lib();
+    println!("cargo:rerun-if-changed={}", lib.display());
+    let bytes = std::fs::read(&lib).unwrap_or_else(|e| panic!("build.rs: cannot read '{}': {e}", lib.display()));
+    let imports = read_import_lib(&bytes, &lib);
+    let src = generate(&imports, &dll, &lib);
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("py_dll_slots.rs");
+    std::fs::write(&out, src).unwrap_or_else(|e| panic!("build.rs: cannot write '{}': {e}", out.display()));
+}
+
+/// pyo3 がリンクする import ライブラリ（`<base_prefix>\libs\python3XY.lib`）と DLL の名前（`python3XY.dll`）。
+/// Python は pyo3 と同じく `PYO3_PYTHON`（無ければ PATH の `python`）に尋ねる。
+fn python_import_lib() -> (PathBuf, String) {
+    let python = std::env::var("PYO3_PYTHON").unwrap_or_else(|_| "python".to_string());
+    let out = Command::new(&python)
+        .args(["-c", "import sys; print(sys.base_prefix); print('%d%d' % sys.version_info[:2])"])
+        .output()
+        .unwrap_or_else(|e| panic!("build.rs: cannot run '{python}': {e}"));
+    if !out.status.success() {
+        panic!("build.rs: '{python}' failed: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let text = String::from_utf8(out.stdout).expect("build.rs: Python printed non-UTF-8 text");
+    let mut lines = text.lines();
+    let (Some(prefix), Some(ver)) = (lines.next(), lines.next()) else {
+        panic!("build.rs: unexpected output from '{python}': {text:?}");
+    };
+    let lib = Path::new(prefix.trim()).join("libs").join(format!("python{}.lib", ver.trim()));
+    (lib, format!("python{}.dll", ver.trim()))
+}
+
+/// import ライブラリの 1 つの名前。
+struct Import {
+    /// リンカーが探す名前（`__imp_` を付ける前）。
+    symbol: String,
+    /// `GetProcAddress` に渡す名前。
+    name: String,
+    data: bool,
+}
+
+/// import ライブラリ（`!<arch>` の中の短い import の記述）から名前を全部読む。
+/// ⚠ 読めない形（序数だけの import・知らない種類）は止める（黙って飛ばすと、その名前だけ `python312.dll` の import が残る）。
+fn read_import_lib(bytes: &[u8], path: &Path) -> Vec<Import> {
+    let bad = |what: &str| -> ! {
+        panic!("build.rs: '{}' is not an import library this script reads: {what}", path.display())
+    };
+    if !bytes.starts_with(b"!<arch>\n") {
+        bad("no '!<arch>' header");
+    }
+    let mut pos = 8;
+    let mut imports = Vec::new();
+    while pos + 60 <= bytes.len() {
+        let header = &bytes[pos..pos + 60];
+        let size: usize = std::str::from_utf8(&header[48..58])
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or_else(|| bad("member size"));
+        let start = pos + 60;
+        let end = start.checked_add(size).filter(|&e| e <= bytes.len()).unwrap_or_else(|| bad("member past the end"));
+        let data = &bytes[start..end];
+        // 短い import の記述（Sig1 = 0・Sig2 = 0xFFFF）。ほかの member（リンカーの索引・import の記述子）は使わない
+        if data.len() >= 20 && data[0..2] == [0, 0] && data[2..4] == [0xFF, 0xFF] {
+            imports.push(read_short_import(data).unwrap_or_else(|e| bad(&e)));
+        }
+        pos = end + (size & 1);
+    }
+    if imports.is_empty() {
+        bad("no import entries");
+    }
+    imports
+}
+
+fn read_short_import(data: &[u8]) -> Result<Import, String> {
+    let info = u16::from_le_bytes([data[18], data[19]]);
+    let kind = info & 3;
+    let name_type = (info >> 2) & 7;
+    let rest = &data[20..];
+    let nul = rest.iter().position(|&b| b == 0).ok_or("unterminated symbol name")?;
+    let symbol = std::str::from_utf8(&rest[..nul]).map_err(|_| "symbol name is not UTF-8")?.to_string();
+    if symbol.is_empty() || !symbol.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return Err(format!("symbol name '{symbol}' is not a plain identifier"));
+    }
+    let data_kind = match kind {
+        0 => false,    // IMPORT_OBJECT_CODE
+        1 | 2 => true, // IMPORT_OBJECT_DATA / CONST
+        k => return Err(format!("unknown import type {k} for '{symbol}'")),
+    };
+    let name = match name_type {
+        1 => symbol.clone(),                                         // IMPORT_OBJECT_NAME
+        2 => symbol.trim_start_matches(['?', '@', '_']).to_string(), // NAME_NOPREFIX（先頭の 1 文字を落とす）
+        3 => symbol.trim_start_matches(['?', '@', '_']).split('@').next().unwrap_or("").to_string(), // NAME_UNDECORATE
+        t => return Err(format!("import by ordinal or name type {t} for '{symbol}'")),
+    };
+    Ok(Import { symbol, name, data: data_kind })
+}
+
+/// スロットと入口のアセンブリと、名前の表の Rust のソース。
+///
+/// - `__ar_py_slots`: スロットの並び（関数が先、データが後）。関数のスロットは、はじめはその関数の `__ar_py_lazy_<i>` を指す。
+///   データのスロットははじめ 0（データは関数を呼んで GIL を取った後にしか読まれない）。
+/// - `<名前>`: `jmp [__imp_<名前>]`。`__ar_py_lazy_<i>`: スロットの番地を持って `__ar_py_lazy_common` へ。
+/// - `__ar_py_lazy_common`: 引数のレジスタ（rcx / rdx / r8 / r9・xmm0〜3）を残して `dll.rs` の `__ar_py_lazy_load(スロット)` を呼び、
+///   埋まったスロットへ飛び直す。スタックの引数は触らない（可変長の引数の関数も同じ）。
+fn generate(imports: &[Import], dll: &str, lib: &Path) -> String {
+    let mut funcs: Vec<&Import> = imports.iter().filter(|i| !i.data).collect();
+    let mut datas: Vec<&Import> = imports.iter().filter(|i| i.data).collect();
+    funcs.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+    datas.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+    funcs.dedup_by(|a, b| a.symbol == b.symbol);
+    datas.dedup_by(|a, b| a.symbol == b.symbol);
+    let all: Vec<&Import> = funcs.iter().chain(datas.iter()).copied().collect();
+
+    let mut asm = String::new();
+    asm.push_str("    .data\n    .p2align 3\n    .globl __ar_py_slots\n__ar_py_slots:\n");
+    for (i, imp) in all.iter().enumerate() {
+        let init = if imp.data { "0".to_string() } else { format!("__ar_py_lazy_{i}") };
+        let _ = writeln!(asm, "    .globl __imp_{0}\n__imp_{0}:\n    .quad {init}", imp.symbol);
+    }
+    asm.push_str("    .text\n");
+    for (i, imp) in funcs.iter().enumerate() {
+        let _ = writeln!(
+            asm,
+            "    .globl {0}\n    .p2align 4\n{0}:\n    jmp qword ptr [rip + __imp_{0}]\n__ar_py_lazy_{i}:\n    lea rax, [rip + __imp_{0}]\n    jmp __ar_py_lazy_common",
+            imp.symbol
+        );
+    }
+    // 入口で rsp ≡ 8 (mod 16)。5 回積んで 0、96 バイト（呼び出しの影の領域 32 + xmm 4 本 64）引いても 0 のまま。
+    asm.push_str(
+        "    .p2align 4
+    .def __ar_py_lazy_common
+    .scl 3
+    .type 32
+    .endef
+    .seh_proc __ar_py_lazy_common
+__ar_py_lazy_common:
+    push rcx
+    .seh_pushreg rcx
+    push rdx
+    .seh_pushreg rdx
+    push r8
+    .seh_pushreg r8
+    push r9
+    .seh_pushreg r9
+    push rax
+    .seh_pushreg rax
+    sub rsp, 96
+    .seh_stackalloc 96
+    movdqu xmmword ptr [rsp + 32], xmm0
+    movdqu xmmword ptr [rsp + 48], xmm1
+    movdqu xmmword ptr [rsp + 64], xmm2
+    movdqu xmmword ptr [rsp + 80], xmm3
+    .seh_endprologue
+    mov rcx, rax
+    call __ar_py_lazy_load
+    movdqu xmm0, xmmword ptr [rsp + 32]
+    movdqu xmm1, xmmword ptr [rsp + 48]
+    movdqu xmm2, xmmword ptr [rsp + 64]
+    movdqu xmm3, xmmword ptr [rsp + 80]
+    add rsp, 96
+    pop rax
+    pop r9
+    pop r8
+    pop rdx
+    pop rcx
+    jmp qword ptr [rax]
+    .seh_endproc
+",
+    );
+
+    let mut src = String::new();
+    let _ = writeln!(src, "// build.rs が '{}' から作った（手で直さない）。", lib.display());
+    let _ = writeln!(src, "pub(super) const PY_DLL: &str = {dll:?};");
+    let _ = writeln!(src, "/// スロットの数（関数が先の {} 個、データが後の {} 個）。", funcs.len(), datas.len());
+    let _ = writeln!(src, "pub(super) const PY_SLOTS: usize = {};", all.len());
+    let _ = writeln!(src, "pub(super) const PY_FUNCS: usize = {};", funcs.len());
+    let _ = writeln!(src, "/// `GetProcAddress` に渡す名前（スロットと同じ順）。");
+    let _ = writeln!(src, "pub(super) static PY_NAMES: [&::core::ffi::CStr; PY_SLOTS] = [");
+    for imp in &all {
+        let _ = writeln!(src, "    c{:?},", imp.name);
+    }
+    src.push_str("];\n");
+    let _ = writeln!(src, "::core::arch::global_asm!({asm:?});");
+    src
+}

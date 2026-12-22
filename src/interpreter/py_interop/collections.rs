@@ -50,6 +50,7 @@ pub fn py_dict_pairs(h: &PyObjHandle) -> Option<Vec<(Value, Value)>> {
 /// `val => target`（`target` は `py_list[T]` / `py_dict[K, V]` / `py_set[T]`）。Arrow のコレクションは写し、CPython のオブジェクトは
 /// 照合して同じオブジェクトを返す。
 pub fn cast_to_python(val: &Value, target: &crate::type_check::InferredType) -> Result<Value, String> {
+    super::require_python(&format!("the cast to '{target}'"))?;
     with_py(|py| {
         let obj = to_python_as(py, val, target).map_err(|e| cast_error(target, e))?;
         Ok(Value::PyObject(PyObjHandle::from_owned(obj)))

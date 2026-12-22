@@ -58,6 +58,7 @@ pub fn load_py_int_module(
     extra_search_dirs: &[PathBuf],
 ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
     let module_name = module_path.join(".");
+    super::require_python(&format!("import[py] {module_name}"))?;
     with_py(|py| -> PyResult<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>> {
         // extra_search_dirs を sys.path の先頭に追加する
         let sys = py.import_bound("sys")?;

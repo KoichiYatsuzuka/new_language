@@ -52,6 +52,18 @@ mod errors;
 mod calls;
 #[path = "py_interop/ops.rs"]
 mod ops;
+#[cfg(windows)]
+#[path = "py_interop/dll.rs"]
+mod dll;
+
+/// CPython を使い始める入口（`import[py]`・`=> py_list[T]` など）で、`python3XY.dll` を読む（Windows だけ・`py_interop/dll.rs`）。
+#[cfg(windows)]
+pub(crate) use self::dll::require_python;
+/// Windows 以外は今までどおり起動時に `libpython` を読むので、何もしない。
+#[cfg(not(windows))]
+pub(crate) fn require_python(_what: &str) -> Result<(), String> {
+    Ok(())
+}
 
 pub(crate) use self::gil::*;
 pub(crate) use self::convert::*;

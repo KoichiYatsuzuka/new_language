@@ -210,3 +210,35 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
 - `gates_every_time`: 1,189 件中 1,183 件が合格。不合格の 6 件は numpy を import するテストで、2-3 の exe でも同じ（この機械の numpy 2.5.4 の
   型スタブが静的なエラーになる・open_bugs.md #2 に書き足した）。1-1 の試験も同じ理由で対象を分けられないので、その 4 件を `-Only` で外した。
 - `compare_outputs -A <2-3 の exe>`: 違いは上の 1 件（直す前の exe の側の読み込みの失敗）だけ。負の対照（2-3 の exe 同士）も同じ 1 件。
+
+## 3-1 `python312.dll` を初めて使うときに読み、C ランタイムを D-2 の形にする（2026-12-22）
+
+### 作り方
+
+- 1-3 の試作は C と MASM で `python312.lib` を作り替えたが、試作のファイルは残っていなかった。ビルドに組み込むにあたり、MASM と
+  `PYO3_CONFIG_FILE` を要らない形に変えた: `build.rs` が pyo3 のリンクする `python312.lib`（`PYO3_PYTHON` の `sys.base_prefix\libs`）の
+  短い import の記述を全部読み（関数 1,485・データ 211）、`__imp_<名前>` のスロットと関数の入口 `<名前>`（`jmp [__imp_<名前>]`）を
+  `global_asm!` でこのクレートのオブジェクトに定義する。リンカーはオブジェクトの定義を先に使うので、`python312.lib` の中身は使われない。
+- 関数のスロットは、はじめはその関数の読み込みの入口を指す。入口は引数のレジスタを残して `py_interop/dll.rs` の `__ar_py_lazy_load` を呼び、
+  埋まったスロットへ飛び直す（試作は `Py_IsInitialized` の 1 つだけ）。データのスロットははじめ 0。
+- Arrow が CPython を使い始める入口は `load_py_int_module`（`import[py]`）と `cast_to_python`（`=> py_list[T]` など）の 2 か所で、どちらも先に
+  `require_python` を呼ぶ。読めなければ `RuntimeError: this program uses Python (import[py] math), but python312.dll could not be loaded (..)`
+  （`try` で捕まえられる）。ほかの経路で pyo3 が CPython の関数を呼んだときは読み込みの入口が読み、読めなければ同じ理由を出して exit 1。
+  DLL に無い関数（版の違う DLL）は、呼んだときに名前を出して exit 1。
+- DLL の探し方は `LoadLibrary` の既定（今までの起動時と同じ）。Python の場所を探すのは 3-5。
+- C ランタイム: `.cargo/config.toml` の `[target.x86_64-pc-windows-msvc] rustflags` に D-2 の 3 つの引数を書いた。⚠ このファイルは git で
+  追跡していない（`.gitignore`・`PYO3_PYTHON` の機械ごとのパスがある）→ 計画書の U-7。環境変数 RUSTFLAGS があると使われないので、
+  そのときは `build.rs` が警告を出す（確かめた）。
+
+### 確かめ
+
+- exe の import（`dumpbin /dependents`）: OS の DLL と `api-ms-win-crt-*` だけ。`python312.dll`・`VCRUNTIME140.dll` が消えた。17.02 → 17.18 MB。
+- PATH を System32 と Windows だけにした: Python を使わないプログラムは動き、`import[py] math` は上の `RuntimeError` で exit 1、`try` の中の
+  `=> py_list[int]` は `except RuntimeError` で捕まる。Python を PATH に足すと 3 つとも今までと同じ。2-4 の exe は 3 つとも起動しない（0xC0000135）。
+- 単体テスト 3 つ（`dll.rs`・テストの exe を子のプロセスで走らせる）: `require_python` を通らずに pyo3 が CPython へ入っても読み込まれる
+  （読み込みの入口の経路）・DLL が無いと入口は例外の文を返し、ほかの経路は exit 1。
+- `standalone_gate -MockBuild`（`arrow.exe` を置いて、絞った環境で走らせる）: 624 / 624（DEPS と RUN を含む）。負の対照の 2-4 の exe は
+  `lang\` の 349 件が全部 DEPS と RUN で落ちる。
+- `gates_every_time`: 1,189 件中 1,183 件（不合格は 2-4 と同じ numpy の 6 件）。`compare_outputs -A <2-4 の exe>`: 1,189 / 1,189 が同じ
+  （負の対照も 1,189 / 1,189）。1-1 の試験は 0 / 624（起動用 exe が無い）。`cargo test`: 1,735 件中 1,734 件（DxLib のヘッダが無い 1 件）。
+- 速さは測っていない（Python の関数は今までと同じくスロットから呼ぶ。VM の速さは 3-2 で `speed_modes.ps1` を取る）。

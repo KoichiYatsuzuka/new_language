@@ -291,6 +291,10 @@ are errors for every language since 2026-10-08 (`implementation_plans/editor_imp
 used to fall back to an empty body (no type checking) for `py` / `cpp-*` / `cs-*` / `js-proc`.
 At runtime `py_interop::load_py_int_module` inserts `Interpreter::import_search_dirs(origin)` (the search base,
 plus `python.search_paths` for non-relative imports) at the front of `sys.path`.
+⚠ On Windows `arrow.exe` does not import `python312.dll`: `build.rs` defines the `__imp_*` slots pyo3 links against, and
+`py_interop/dll.rs` fills them with `LoadLibrary` the first time a program uses CPython (full_compile_plan.md 3-1). The places
+where Arrow starts using CPython (`load_py_int_module`, `cast_to_python`) call `require_python` first, so a missing DLL is a
+catchable `RuntimeError`; a new such place must call it too (otherwise a missing DLL ends the process).
 
 Parsing errors in `.pyi` / `.py` files are silently ignored (best-effort via `unwrap_or_default()`).
 
