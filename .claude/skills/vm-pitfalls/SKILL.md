@@ -77,7 +77,7 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   変えていない版で、4 種を混ぜた順序の傾きが 4.4 → 5.5 ns・空のループが 9.2 → 12.4 ns になり、`RUSTFLAGS='-C llvm-args=-align-loops=64'`
   で揃えてビルドすると HEAD と同じに戻った。5-1 の段階 2 で「命令を足すと軽い命令が遅くなる」と見たのも、これだった見込み。
   ⇒ 内側のループに触れない変更で軽い命令が動いたら、**両方を揃えてビルドし直して**比べる（揃えても、ほかの関数の配置による ±10% は残る）。
-  ⚠ 2026-12-18 から既定のビルドは揃えている（リポジトリの `.cargo/config.toml` の `-align-loops=32`・layout_plan.md 1-1）。
+  ⚠ 2026-12-18 から既定のビルドは揃えている（`.cargo/config_template.toml` の `-align-loops=32` を `.cargo/config.toml` に写す・layout_plan.md 1-1）。
   ⚠ 環境変数 `RUSTFLAGS` を付けて作ると config の rustflags は使われない（揃えが外れる）。1-1 より前の commit を worktree など
   リポジトリの外で作ると揃っていない ⇒ 新旧を比べるときは、両方を `RUSTFLAGS='-C llvm-args=-align-loops=32'` で作る。
   ⚠ 同じく 2026-12-18 から release は `codegen-units = 1`（`Cargo.toml`・layout_plan.md 1-2。VM の区間が約 8.5% 速い）。それより前の

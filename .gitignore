@@ -3,6 +3,7 @@ Cargo.lock
 */__pycache__
 vscode-extension/node_modules/
 vscode-extension/out/
+.cargo/config.toml
 
 examples/DxLib
 Log.txt

@@ -1,8 +1,12 @@
-# リポジトリで共有するビルドの設定（implementation_logs/layout_plan.md 1-1・2026-12-18）。
+# .cargo/config_template.toml — `.cargo/config.toml` のひな形（full_compile_plan.md D-4・layout_plan.md 1-1）。
 #
-# ⚠ 手元だけの設定（PYO3_PYTHON など PC ごとのパス）はここに書かず、`~/.cargo/config.toml`（%USERPROFILE%\.cargo\config.toml）か
-#   環境変数に置く。cargo は両方を読んで合わせる。
-#
+# ⚠ `.cargo/config.toml` は機械ごとのパスを書くので git で追跡しない（`.gitignore`）。clone したら、このファイルを
+#   `.cargo/config.toml` に写し、<...> を自分の環境の値に書き換えること。
+
+[env]
+# pyo3 が使う Python（3.12）の python.exe の絶対パス。`\` は `\\` と書く。
+PYO3_PYTHON = "<python.exe の絶対パス>"
+
 # ── ループの先頭を 32 バイトに揃える ────────────────────────────────────────────────────────────
 # VM の内側のループ（`run_hot`）の 1 反復の時間は、ループの先頭がどこに来るかで大きく変わる。既定のビルドでは、ソースを
 # 少し動かしただけで空のループが 13 → 26 ns になった（speed_plan.md 3-16・`a65c3293`）。揃えると 13.1 ns に戻る。
