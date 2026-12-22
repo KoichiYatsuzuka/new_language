@@ -1641,12 +1641,12 @@ pub enum FieldTypeName {
     Other,
 }
 
-/// trait の名前 → インスタンスのフィールド（宣言の順: (名前, 書けるか（`mut` / `static mut`）, 型)）。実行時の `Interpreter::trait_field_order` と同じ形
+/// trait の名前 → インスタンスのフィールド（宣言の順: (名前, 書けるか（`mut`）, 型)）。実行時の `Interpreter::trait_field_order` と同じ形
 /// （[`static_trait_fields`] が宣言から作り、[`static_slot_layout`] が基の trait のフィールドを引く）。フィールドの無い trait は空の配列。
 pub type StaticTraitFields = std::collections::HashMap<String, Vec<(String, bool, String)>>;
 
 /// モジュールの宣言 `stmts` の trait（型引数の無いもの）のフィールドを、実行時の `exec_trait_def` と同じ規則で求める（object_memory_plan.md
-/// 3-25 の ⅱ）: 本体の `Field` を**全部**（`const` / `static mut` も・実行時がそう積む）宣言の順に。同じ名前の trait を 2 度宣言するものは
+/// 3-25 の ⅱ）: 本体の `let` / `mut` のフィールドを宣言の順に（`const` / `static mut` はインスタンスのフィールドではない・open_bugs.md #32）。同じ名前の trait を 2 度宣言するものは
 /// 入れない（どちらが基になるかは実行の順で決まる）。組み込みの `Error` は [`ERROR_TRAIT_FIELDS`]（どれも `let`）で入れる（モジュールが
 /// `Error` という名前のクラスか trait を宣言するときは入れない）。ここに無い名前（import した trait・テンプレートの trait）は分からない。
 ///
@@ -1667,8 +1667,8 @@ pub fn static_trait_fields(stmts: &[crate::ast::Stmt]) -> StaticTraitFields {
                 let fields = body
                     .iter()
                     .filter_map(|m| match m {
-                        Stmt::Field { name, kind, type_ann, .. } => {
-                            Some((name.clone(), matches!(kind, FieldKind::Mut | FieldKind::StaticMut), type_ann.clone()))
+                        Stmt::Field { name, kind: kind @ (FieldKind::Mut | FieldKind::Let), type_ann, .. } => {
+                            Some((name.clone(), *kind == FieldKind::Mut, type_ann.clone()))
                         }
                         _ => None,
                     })

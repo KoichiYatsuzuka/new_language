@@ -87,7 +87,7 @@ impl Interpreter {
         let mut it = args.into_iter();
         let (obj, name, default) = (it.next().expect("n >= 2"), it.next().expect("n >= 2"), it.next());
         let name = self.attr_name_arg(&name)?;
-        match (Self::by_name_access(&obj, &name).and_then(|()| self.get_attr_val(obj, &name, None)), default) {
+        match (self.by_name_access(&obj, &name).and_then(|()| self.get_attr_val(obj, &name, None)), default) {
             (Err(e), Some(d)) if self.is_attribute_error(&e) => Ok(d),
             (r, _) => r,
         }
@@ -100,7 +100,7 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: hasattr expected 2 arguments, got {}", a.len()))?;
         let name = self.attr_name_arg(&name)?;
-        match Self::by_name_access(&obj, &name).and_then(|()| self.get_attr_val(obj, &name, None)) {
+        match self.by_name_access(&obj, &name).and_then(|()| self.get_attr_val(obj, &name, None)) {
             Ok(_) => Ok(Value::Bool(true)),
             Err(e) if self.is_attribute_error(&e) => Ok(Value::Bool(false)),
             Err(e) => Err(e),
@@ -116,7 +116,7 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: setattr expected 3 arguments, got {}", a.len()))?;
         let name = self.attr_name_arg(&name)?;
-        Self::by_name_access(&obj, &name)?;
+        self.by_name_access(&obj, &name)?;
         self.set_attr_val(obj, &name, val)?;
         Ok(Value::None)
     }
@@ -128,8 +128,13 @@ impl Interpreter {
     /// ⚠ 検査は読み書きの**前**に 1 度だけ: 読み書きが呼ぶ利用者のコード（ディスクリプタの `__get__` など）の中の `self.x` は
     ///   型検査が確かめた形なので止めない（以前の `access_dynamic` はその間も続いていた）。
     /// 例: `hasattr(v, "secret")`（private）は偽、`getattr(v, "secret", 0)` は 0。
-    fn by_name_access(obj: &Value, name: &str) -> Result<(), String> {
-        match Self::non_public_member(obj, name) {
+    fn by_name_access(&self, obj: &Value, name: &str) -> Result<(), String> {
+        let hidden = match obj {
+            // trait の値の `const` / `static mut`（`getattr(T, "K")`・open_bugs.md #32）
+            Value::Trait(desc) => self.trait_var_hidden(*desc, name).map(|kind| (kind, desc.name().to_string())),
+            _ => Self::non_public_member(obj, name),
+        };
+        match hidden {
             None => Ok(()),
             Some((kind, class)) => Err(format!(
                 "AttributeError: '{name}' is {kind} in the Arrow class '{class}'; getattr / hasattr / setattr see only public members"

@@ -1,0 +1,32 @@
+# native_trait_vars_module.ar — コンパイル済みのモジュールの中の、trait の `const` / `static mut`（gate/ffi/native_trait_vars.ar が使う）
+
+trait Counted:
+    const LIMIT: int = 4
+    static mut count: int = 0
+    mut n: int
+
+    fn total(let self) -> int:
+        return self.LIMIT + self.n + self.count
+
+class A(Counted):
+    mut k: int
+
+    fn bump(mut self) -> int:
+        self.count += 1
+        self::Counted.count += 1
+        return self.count * 100 + self.LIMIT * 10 + self::Counted.LIMIT
+
+class B(Counted):
+    mut k: float
+
+fn reads(let n: int) -> list[int]:
+    mut x = A(n, 2)
+    let b = x.bump()
+    return [b, A.LIMIT, A.count, Counted.LIMIT, Counted.count, B.count, x.total(), x.n, x.k]
+
+fn loop_bump(let n: int) -> int:
+    mut x = A(1, 2)
+    for i in range(n):
+        x.count += i
+        Counted.count += 1
+    return B(1, 2.0).count

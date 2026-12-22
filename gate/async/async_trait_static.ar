@@ -1,0 +1,38 @@
+# async_trait_static.ar — trait の `static mut` を使うタスク（open_bugs.md の #32）
+#
+# タスクの中では、写したクラスと trait が同じ写しを共有する（実装するクラスの全部で 1 つのまま）。呼び出し側の値は変わらない。
+# 1 つの処理の中の形は gate/lang/classes/trait_const_static.ar。
+
+from ..lib.check import check_eq
+
+trait Counted:
+    const LIMIT: int = 4
+    const NAMES: list[str] = ["a", "b"]
+    static mut count: int = 6
+    static mut log: list[int] = [1]
+    mut n: int
+
+    fn bump(mut self) -> int:
+        self.count += 1
+        return self.count
+
+class A(Counted):
+    mut k: int
+
+class B(Counted):
+    mut k: int
+
+let mng = AsyncManager()
+mng <- async->list[int]:
+    mut p = A(1, 1)
+    mut q = B(1, 1)
+    p.count = 100
+    q.bump()
+    Counted.count += 1
+    Counted.log.append(2)
+    block_return [p.count, q.count, A.count, B.count, Counted.count, len(A.log), len(B.NAMES), B(1, 1)::Counted.LIMIT]
+mng.wait_for_finish()
+check_eq(mng.error_list, [None], "no error in the task")
+check_eq(mng.results, [[102, 102, 102, 102, 102, 2, 2, 4]], "one cell in the task")
+check_eq([A.count, B.count, Counted.count], [6, 6, 6], "the caller keeps its value")
+check_eq([A.log, Counted.log], [[1], [1]], "the caller keeps its list")

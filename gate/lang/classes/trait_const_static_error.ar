@@ -1,0 +1,30 @@
+# trait_const_static_error.ar — trait の `const` / `static mut` への、できない読み書き（open_bugs.md の #32）
+#
+# 正常系は trait_const_static.ar
+
+trait Counted:
+    const LIMIT: int = 4
+    const NAMES: list[str] = ["a"]
+    static mut count: int = 0
+    private:
+    const SECRET: int = 9
+    public:
+    mut n: int
+
+class A(Counted):
+    mut k: int
+
+mut a = A(1, 2)
+a.LIMIT = 5                         # ⛔ const への代入   # expect: static AssignToConst
+A.LIMIT = 5                         # expect: static AssignToConst
+a::Counted.LIMIT = 5                # expect: static AssignToConst
+Counted.LIMIT = 5                   # expect: static AssignToConst
+A.NAMES.append("b")                 # ⛔ const の中身   # expect: static ModifyConst
+Counted.NAMES.append("b")           # expect: static ModifyConst
+a.count = "s"                       # ⛔ count は int   # expect: static FieldTypeMismatch
+A.count = "s"                       # expect: static FieldTypeMismatch
+Counted.count = "s"                 # expect: static FieldTypeMismatch
+let s: str = Counted.LIMIT          # ⛔ LIMIT は int   # expect: static VarTypeMismatch
+let t: str = a.LIMIT                # expect: static VarTypeMismatch
+let u: int = a.SECRET               # ⛔ private   # expect: static PrivateAccessError
+let w: int = Counted.SECRET         # expect: static PrivateAccessError

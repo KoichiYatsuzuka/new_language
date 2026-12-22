@@ -1,0 +1,20 @@
+# native_trait_vars.ar — コンパイル済みのコードから、trait の `const` / `static mut` を読み書きする（open_bugs.md の #32）
+#
+# インタープリターだけの形は gate/lang/classes/trait_const_static.ar。
+#
+# ⚠ 以前は `const` / `static mut` もインスタンスのスロットに積んでいた（コンパイル済みのレイアウトも同じ並び）。後ろのフィールド `n` / `k` の
+#   位置がインタープリターとずれないことも、ここで確かめる。
+
+from ..lib.check import check_eq
+import .test_modules.native_trait_vars_module as m
+
+check_eq(m.reads(7), [244, 4, 2, 4, 2, 2, 13, 7, 2], "reads")
+check_eq([m.A.count, m.B.count, m.Counted.count, m.Counted.LIMIT], [2, 2, 2, 4], "after_reads")
+m.Counted.count = 50
+check_eq(m.reads(1), [5244, 4, 52, 4, 52, 52, 57, 1, 2], "reads_again")
+mut a = m.A(1, 2)
+a.count += 1
+check_eq([a.total(), m.Counted.count, a.bump()], [58, 53, 5544], "instance_write")
+m.Counted.count = 0
+check_eq(m.loop_bump(5), 15, "loop_bump")
+check_eq(m.B(3, 1.5).total(), 22, "other_layout")

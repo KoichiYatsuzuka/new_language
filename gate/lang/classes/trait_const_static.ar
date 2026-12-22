@@ -1,0 +1,120 @@
+# trait_const_static.ar — trait の `const` / `static mut` は trait ごとに 1 つで、実装するクラスから読み書きできる（open_bugs.md の #32）
+#
+# 対になる禁止の形: trait_const_static_error.ar / コンパイル済みコード: gate/ffi/native_trait_vars.ar / タスク: gate/async/async_trait_static.ar
+#
+# ⚠ 以前は、`c.K` / `C.K` / `c::T.K` / `T.K` が型検査を通り、実行時に AttributeError になった。`static mut` は書くとインスタンスごとの
+#   別の値になった。
+
+from ...lib.check import check_eq
+
+trait Counted:
+    const LIMIT: int = 4
+    const NAMES: list[str] = ["a", "b"]
+    static mut count: int = 0
+    static mut log: list[int] = []
+    private:
+    const SECRET: int = 9
+    public:
+    mut n: int
+
+    fn bump(mut self) -> int:
+        self.count += 1
+        self::Counted.count += 1
+        self.log.append(self.n)
+        return self.count * 10 + self.LIMIT
+
+    fn secret(self) -> int:
+        return self.SECRET
+
+class A(Counted):
+    mut k: int
+
+class B(Counted):
+    mut k: int
+
+# 読む: インスタンス・クラス・修飾した名前・trait のどれも同じ値
+mut a = A(1, 2)
+mut b = B(3, 4)
+check_eq([a.LIMIT, A.LIMIT, a::Counted.LIMIT, Counted.LIMIT, B.LIMIT, b.LIMIT], [4, 4, 4, 4, 4, 4], "const_all_paths")
+check_eq([a.n, a.k, b.n, b.k], [1, 2, 3, 4], "fields")
+check_eq(A.NAMES + Counted.NAMES, ["a", "b", "a", "b"], "const_list")
+check_eq(a.secret(), 9, "private_inside")
+
+# 書く: どの経路で書いても、実装するクラスの全部で共有する
+check_eq(a.bump(), 24, "bump")
+check_eq([a.count, b.count, A.count, B.count, Counted.count], [2, 2, 2, 2, 2], "static_shared")
+A.count = 10
+check_eq([b.count, Counted.count], [10, 10], "write_class")
+Counted.count = 20
+check_eq([a.count, B.count], [20, 20], "write_trait")
+b.count += 1
+check_eq([a.count, Counted.count], [21, 21], "write_instance")
+b::Counted.count = 30
+check_eq([A.count, B.count, Counted.count], [30, 30, 30], "write_qualified")
+Counted.log.append(7)
+check_eq([A.log, b.log, Counted.log], [[1, 7], [1, 7], [1, 7]], "static_list")
+
+# `const` / `static mut` はフィールドではない: 自動の `__init__` の引数にも、等値にも、コピーにも入らない
+mut c = a.copy()
+c.count = 5
+check_eq(a.count, 5, "copy_shares")
+check_eq(a == A(1, 2), True, "eq_ignores")
+
+# 名前の文字列で読む: public のものだけ
+check_eq([getattr(a, "LIMIT"), getattr(A, "LIMIT"), getattr(Counted, "LIMIT"), getattr(Counted, "count")], [4, 4, 4, 5], "getattr_public")
+check_eq([hasattr(a, "SECRET"), hasattr(A, "SECRET"), hasattr(Counted, "SECRET"), hasattr(Counted, "none")],
+         [False, False, False, False], "hasattr_private")
+
+# 2 つの trait が同じ名前を持つとき: 修飾した名前で読み書きする
+trait Left:
+    const TAG: str = "left"
+    static mut hits: int = 1
+
+trait Right:
+    const TAG: str = "right"
+    static mut hits: int = 2
+
+class Both(Left, Right):
+    mut v: int
+
+mut x = Both(0)
+x::Left.hits += 10
+x::Right.hits += 20
+check_eq([x::Left.TAG, x::Right.TAG], ["left", "right"], "two_traits_const")
+check_eq([Left.hits, Right.hits], [11, 22], "two_traits_static")
+
+# 型引数を持つ trait: 型引数ごとに 1 つ
+trait Pool[T]:
+    const SIZE: int = 3
+    static mut items: list[T] = []
+    mut owner: str
+
+    fn put(mut self, let v: T) -> int:
+        self.items.append(v)
+        return len(self.items)
+
+class IntPool(Pool[int]):
+    mut k: int
+
+class OtherIntPool(Pool[int]):
+    mut k: int
+
+class StrPool(Pool[str]):
+    mut k: int
+
+mut ip = IntPool("i", 0)
+mut op = OtherIntPool("o", 0)
+mut sp = StrPool("s", 0)
+check_eq([ip.put(1), op.put(2), sp.put("x")], [1, 2, 1], "pool_put")
+check_eq(IntPool.items, [1, 2], "pool_int")
+check_eq(StrPool.items, ["x"], "pool_str")
+check_eq([IntPool.SIZE, sp.SIZE], [3, 3], "pool_const")
+
+# テンプレートのクラスが実装する
+class Cell[T](Counted):
+    mut value: T
+
+mut cell = Cell[int](8, 9)
+check_eq(cell.count, 5, "template_static")
+cell.count += 1
+check_eq([A.count, Cell[str].count, cell.LIMIT], [6, 6, 4], "template_shared")

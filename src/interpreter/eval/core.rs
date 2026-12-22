@@ -527,6 +527,15 @@ impl Interpreter {
                         return Ok(v);
                     }
                 }
+                // trait の `const` / `static mut`（修飾した名前でもクラスの表に入っている・open_bugs.md #32）
+                if let Some(v) = Self::class_level_value(inst.class(), &key) {
+                    let cls = inst.class().clone();
+                    drop(inst);
+                    if Self::descriptor_kind(&v).is_some() {
+                        return self.descriptor_get(v, Value::Instance(inst_rc), Value::Class(crate::interpreter::PtRef::new(cls)));
+                    }
+                    return Ok(v);
+                }
                 // trait の既定の実装（`Trait::name` の名前でクラスに入っている・open_bugs.md #40）。束縛メソッドを返す（`obj.m` と同じ）。
                 // アクセス制御は修飾しない名前で見る（クラスに入った同名のメソッドと同じ）
                 let cls = inst.class().clone();

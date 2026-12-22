@@ -262,6 +262,7 @@ impl Interpreter {
         reject_unexpanded_member_decorators("trait", name, body)?;
         let mut trait_access: HashMap<String, Accessibility> = HashMap::new();
         let mut field_order: Vec<(String, bool, String)> = Vec::new();
+        let mut has_vars = false;
         for stmt in body {
             if let Stmt::Field {
                 name: fname,
@@ -271,9 +272,15 @@ impl Interpreter {
                 ..
             } = stmt
             {
-                // ⚠ 型注釈も運ぶ。`build_field_index` が slot 順の `field_tags`
-                //   （実行時型判定）を組むのに要る。
-                field_order.push((fname.clone(), matches!(kind, FieldKind::Mut | FieldKind::StaticMut), type_ann.clone()));
+                // `const` / `static mut` はインスタンスのフィールドではない（`define_trait_vars`・open_bugs.md #32）。コンパイル済みコードの
+                // 静的なレイアウト（`value::static_trait_fields`）も同じ規則
+                if matches!(kind, FieldKind::Const | FieldKind::StaticMut) {
+                    has_vars = true;
+                } else {
+                    // ⚠ 型注釈も運ぶ。`build_field_index` が slot 順の `field_tags`
+                    //   （実行時型判定）を組むのに要る。
+                    field_order.push((fname.clone(), *kind == FieldKind::Mut, type_ann.clone()));
+                }
                 if *access != Accessibility::Public {
                     trait_access.insert(fname.clone(), access.clone());
                 }
@@ -299,6 +306,9 @@ impl Interpreter {
         // `.arc` のモジュールでは DLL が出した trait の型記述子を使う（生成コードが型記述子のポインタで指せる・3-20 の ⅳ）
         let desc = crate::interpreter::value::module_trait_desc_for(self.cur_globals, name, false)
             .unwrap_or_else(|| crate::interpreter::ClassPtr::new_trait(name, false));
+        if has_vars {
+            self.define_trait_vars(desc, body)?;
+        }
         self.declare_var(name.to_string(), Var::new(Value::Trait(desc), false));
         Ok(ExecResult::Normal)
     }
@@ -625,6 +635,7 @@ impl Interpreter {
         name: &str,
         template_params: &[TemplateParam],
         bases: &[String],
+        base_args: &[Vec<String>],
         body: &[Stmt],
         decorators: &[Expr],
     ) -> Result<ExecResult, String> {
@@ -822,6 +833,8 @@ impl Interpreter {
 
         let (field_index, field_mutability_vec, field_tags, field_checks, field_count) =
             self.build_field_index(&own_field_order, bases);
+        // 基底の trait の `const` / `static mut`（open_bugs.md #32）
+        self.inherit_trait_vars(bases, base_args, &mut class_vars, &mut static_vars);
         // 名前で書く経路が引く表に、trait のフィールドも入れる（修飾した名前と、曖昧でない無修飾の名前）。スロットの表から作るので
         // IC・生成コードの経路と同じ可変性になる。以前は自分のフィールドだけで、無い名前を可変とみなす側に倒れ、trait の `let` の
         // フィールドが何度でも書けた（open_bugs.md #4）。

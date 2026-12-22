@@ -685,6 +685,8 @@ pub struct Interpreter {
     /// （slot 順の実行時型判定タグ）を**同じ順序で**組み立てるため。これが無いと
     /// trait 由来のスロットだけ実行時検査が抜ける。
     pub(self) trait_field_order: HashMap<String, Vec<(String, bool, String)>>,
+    /// trait の `const` / `static mut`（`exec/trait_vars.rs`・open_bugs.md #25）。
+    pub(crate) trait_vars: exec::TraitVars,
     /// プロトコル名 → 必須メンバー名リスト（ProtocolDef 実行時に収集）。
     /// `is Protocol` 実行時チェックで使用する。
     pub(self) protocol_required_members: NameMap<Vec<String>>,
@@ -856,6 +858,7 @@ impl Interpreter {
                 );
                 m
             },
+            trait_vars: Default::default(),
             protocol_required_members: Self::builtin_protocol_members(),
             meta_expanding: false,
             meta_ops_left: 0,

@@ -177,16 +177,16 @@ impl Interpreter {
             Stmt::ProtocolDef { name, body, .. } => self.exec_protocol_def(name, body),
             Stmt::NewTypeDef { name, original } => self.exec_new_type_def(name, original),
             Stmt::EnumDef { src: _, name, variants, .. } => self.exec_enum_def(name, variants),
-            // ⚠ `base_args`（基底 trait の具体型引数・タスク 9.9）は**静的検査専用**。
-            //   実行時のフィールド索引は `bases` の名前だけで決まる。
+            // ⚠ 実行時のフィールド索引は `bases` の名前だけで決まる。`base_args`（基底 trait の具体型引数・タスク 9.9）は、型引数ごとに別の値を
+            //   持つ trait の `const` / `static mut` を選ぶのにだけ使う（open_bugs.md #32）。
             Stmt::ClassDef { src: _,
                 name,
                 template_params,
                 bases,
-                base_args: _,
+                base_args,
                 body,
                 decorators,
-            } => self.exec_class_def(name, template_params, bases, body, decorators),
+            } => self.exec_class_def(name, template_params, bases, base_args, body, decorators),
             Stmt::Freeze(name, span) => self.exec_freeze(name, span),
             Stmt::Raise { exc, span } => self.exec_raise(exc, span),
 

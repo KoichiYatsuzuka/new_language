@@ -41,12 +41,16 @@ impl Interpreter {
                 let suffix = format!("::{name}");
                 class.field_access.iter().find(|(k, _)| k.ends_with(suffix.as_str())).map(|(_, a)| a)
             })?;
-        let kind = match access {
-            Accessibility::Public => return None,
-            Accessibility::Private => "private",
-            Accessibility::Protected => "protected",
-        };
-        Some((kind, class.name.clone()))
+        Some((Self::non_public_kind(access)?, class.name.clone()))
+    }
+
+    /// public でないアクセス可能性の名前（`"private"` / `"protected"`・public なら `None`）。
+    pub(crate) fn non_public_kind(access: &Accessibility) -> Option<&'static str> {
+        match access {
+            Accessibility::Public => None,
+            Accessibility::Private => Some("private"),
+            Accessibility::Protected => Some("protected"),
+        }
     }
 
     /// フィールド `attr`（スロット `idx`）のアクセス可能性を引くキー。trait 由来のフィールドは修飾名（`Trait::f`）。
@@ -124,7 +128,7 @@ impl Interpreter {
     // ⚠ VM の `GetAttr` のキャッシュはフィールドにしか張られないので、ディスクリプタの読みは毎回ここへ来る。
 
     /// クラス側の値（`static mut` / クラス定数）。
-    fn class_level_value(cls: &crate::interpreter::ClassValue, attr: &str) -> Option<Value> {
+    pub(super) fn class_level_value(cls: &crate::interpreter::ClassValue, attr: &str) -> Option<Value> {
         if let Some(cell) = cls.static_vars.get(attr) {
             return Some(cell.borrow().clone());
         }
@@ -144,7 +148,7 @@ impl Interpreter {
 
     /// `desc.__get__(instance, owner)`（クラスから読んだときの `instance` は `None`）。
     /// ⚠ 引数は写さずに渡す（`let` の仮引数でもレシーバの書き換えが元へ届くように。`obj.m()` の `self` と同じ）。
-    fn descriptor_get(&mut self, desc: Value, instance: Value, owner: Value) -> Result<Value, String> {
+    pub(super) fn descriptor_get(&mut self, desc: Value, instance: Value, owner: Value) -> Result<Value, String> {
         self.eval_method_call_full(desc, "__get__", vec![(None, instance, false), (None, owner, false)], None)
     }
 
@@ -223,6 +227,12 @@ impl Interpreter {
         crate::interpreter::async_mgr::ensure_attached(&obj)?;
         match &obj {
             Value::Instance(inst_rc) => self.instance_attr(&obj, inst_rc, attr, cache),
+            // trait の `const` / `static mut`（`T.K`・open_bugs.md #32）
+            Value::Trait(desc) => match self.trait_var(*desc, attr) {
+                Some(crate::interpreter::exec::TraitVar::Const(v)) => Ok(v.clone()),
+                Some(crate::interpreter::exec::TraitVar::Static(cell)) => Ok(cell.borrow().clone()),
+                None => Err(format!("AttributeError: trait '{}' has no attribute '{attr}'", desc.name())),
+            },
             Value::Class(cls) => self.class_attr(&obj, cls, attr),
             // メタ情報への射影（設計書 §1.5 / タスク 4-0）。
             // ⚠⚠ **射影の一覧はここ 1 箇所**（D12）。増やすときは `meta_projection` を直す。
@@ -682,6 +692,18 @@ impl Interpreter {
                 }
                 Ok(())
             }
+            // trait の `T.c = v`（`static mut` だけ・open_bugs.md #32）
+            Value::Trait(desc) => match self.trait_var(desc, attr) {
+                Some(crate::interpreter::exec::TraitVar::Static(cell)) => {
+                    let cell = cell.clone();
+                    *cell.borrow_mut() = rhs;
+                    Ok(())
+                }
+                Some(crate::interpreter::exec::TraitVar::Const(_)) => {
+                    Err(format!("TypeError: cannot assign to class variable '{attr}' (declared const)"))
+                }
+                None => Err(format!("AttributeError: trait '{}' has no static field '{attr}'", desc.name())),
+            },
             Value::Class(cls) => {
                 // クラスオブジェクトへの代入: static mut 変数のみ許可
                 if let Some(cell) = cls.static_vars.get(attr).cloned() {
@@ -852,6 +874,14 @@ impl Interpreter {
                     let inst_class = inst_rc.borrow().class().clone();
                     // アクセス制御チェック（トレイトフィールドのキーで検索）
                     let Some(&idx) = inst_class.field_index.get(&key) else {
+                        // trait の `static mut`: 実装するクラスの全部で共有するセルを書き換える（open_bugs.md #32）
+                        if let Some(cell) = inst_class.static_vars.get(&key) {
+                            *cell.borrow_mut() = rhs;
+                            return Ok(());
+                        }
+                        if inst_class.class_vars.contains_key(&key) {
+                            return Err(format!("TypeError: cannot assign to class variable '{attr}' (declared const)"));
+                        }
                         return Err(format!(
                             "AttributeError: trait field '{trait_name}::{attr}' not found on '{}'",
                             inst_class.name

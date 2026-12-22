@@ -224,6 +224,9 @@ trait Named:
 - 本体が `...` のメソッドは trait にだけ書けます（クラスに書くと `VirtualMethodInClass`）。
 - trait のフィールドは、実装するクラスのフィールドになります（自動の `__init__` の引数にも、trait のフィールドが先に並ぶ）。
   クラスが trait のフィールドを同じ名前で宣言し直すことはできません（`ParseError`）。
+- trait の `const` / `static mut` は**trait ごとに 1 つ**で、実装するクラスの全部が同じものを使います（`static mut` はどこで書いても
+  全部のクラスから見えます）。`c.K`・`C.K`・`c::T.K`・`T.K` のどれでも読めます。型引数を持つ trait は、型引数ごとに 1 つです
+  （`Pool[int]` を継ぐクラスどうしは共有し、`Pool[str]` を継ぐクラスとは別）。
 - 2 つの trait が同じ名前のフィールドを持つとき、両方を実装するクラスは**別々のフィールド**として持ちます。どちらかを
   `obj::Creature.hp` / `obj::Item.hp` で書き分けて読み書きし、無修飾の `obj.hp` は静的なエラー `AmbiguousTraitField` です
   （open_bugs.md の #43）。自動の `__init__` は同じ名前の仮引数を 2 つ持てないので、両方とも既定の値の無い（必須の）

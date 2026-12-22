@@ -641,6 +641,9 @@ pub struct NewTypeParent {
 struct ClassCopies {
     copies: std::collections::HashMap<usize, Rc<ClassValue>>,
     made: Vec<Rc<ClassValue>>,
+    /// `static mut` のセル（元のポインタ → コピーと、中身を写し始めたか）。trait の `static mut` は実装するクラスの全部で 1 つのセルを共有し、`new_type` は元の
+    /// クラスとセルを共有するので、コピーの中でも共有したままにする（open_bugs.md #32）。
+    cells: std::collections::HashMap<*const RefCell<Value>, (Rc<RefCell<Value>>, bool)>,
 }
 
 thread_local! {
@@ -659,7 +662,7 @@ pub(crate) fn class_copy_session<R>(f: impl FnOnce() -> R) -> (R, Vec<Rc<ClassVa
         if s.is_some() {
             return false;
         }
-        *s = Some(ClassCopies { copies: Default::default(), made: Vec::new() });
+        *s = Some(ClassCopies { copies: Default::default(), made: Vec::new(), cells: Default::default() });
         true
     });
     /// パニックで抜けても会を閉じる（次のコピーが古い表を引かない）。
@@ -682,6 +685,41 @@ pub(crate) fn class_copy_session<R>(f: impl FnOnce() -> R) -> (R, Vec<Rc<ClassVa
         Vec::new()
     };
     (r, made)
+}
+
+/// `static mut` のセル `cell` の、今のセッション（[`class_copy_session`]）でのコピー（中身は `None`・[`fill_static_cell`] が入れる）。同じ
+/// セルには同じコピーを返す。
+///
+/// # Panics
+/// セッションの外で呼んだとき（内部のエラー）。
+fn static_cell_copy(cell: &Rc<RefCell<Value>>) -> Rc<RefCell<Value>> {
+    CLASS_COPIES.with(|s| {
+        let mut s = s.borrow_mut();
+        let s = s.as_mut().expect("internal error: static cells are copied inside class_copy_session");
+        s.cells.entry(Rc::as_ptr(cell)).or_insert_with(|| (Rc::new(RefCell::new(Value::None)), false)).0.clone()
+    })
+}
+
+/// [`static_cell_copy`] のコピーに中身のディープコピーを入れる（同じセルは 1 回だけ）。クラスのコピーを表に入れた後で呼ぶ（中身のインスタンスが
+/// 同じクラスを指してもよい・#81）。
+fn fill_static_cell(cell: &Rc<RefCell<Value>>) {
+    let copy = CLASS_COPIES.with(|s| {
+        let mut s = s.borrow_mut();
+        let (copy, filled) = s.as_mut()?.cells.get_mut(&Rc::as_ptr(cell))?;
+        (!std::mem::replace(filled, true)).then(|| copy.clone())
+    });
+    let Some(copy) = copy else { return };
+    // ⚠ 写すのは借用を返してから（コピーの途中で同じ `static mut` を読む）
+    let v = cell.borrow().clone();
+    let v = v.deep_clone();
+    *copy.borrow_mut() = v;
+}
+
+/// trait の `static mut` のセル `cell` を、今のセッションの中で写す（実装するクラスのコピーが持つセルと同じになる・open_bugs.md #32）。
+pub(crate) fn copy_static_cell(cell: &Rc<RefCell<Value>>) -> Rc<RefCell<Value>> {
+    let copy = static_cell_copy(cell);
+    fill_static_cell(cell);
+    copy
 }
 
 /// 今開いている会（[`class_copy_session`]）の外で、新しい会として `f` を走らせる（終わったら元のセッションに戻す）。共有中のインスタンスの
@@ -1094,7 +1132,7 @@ impl ClassValue {
     pub fn deep_clone(&self) -> ClassValue {
         class_copy_session(|| {
             let copy = self.copy_shell();
-            copy.fill_statics_from(self);
+            self.fill_static_copies();
             copy
         })
         .0
@@ -1118,21 +1156,16 @@ impl ClassValue {
                     s.made.push(copy.clone());
                 }
             });
-            copy.fill_statics_from(self);
+            self.fill_static_copies();
             copy
         })
         .0
     }
 
-    /// `static mut` の中身を `src` のディープコピーにする（[`Self::copy_shell`] の後・スロットの名前は同じ）。
-    fn fill_statics_from(&self, src: &ClassValue) {
-        for (name, cell) in self.static_vars.iter() {
-            if let Some(from) = src.static_vars.get(name) {
-                // ⚠ 写すのは借用を返してから（コピーの途中で同じクラスの `static mut` を読む）
-                let v = from.borrow().clone();
-                let v = v.deep_clone();
-                *cell.borrow_mut() = v;
-            }
+    /// [`Self::copy_shell`] で作ったコピーの `static mut` に、このクラスの中身のディープコピーを入れる。
+    fn fill_static_copies(&self) {
+        for cell in self.static_vars.values() {
+            fill_static_cell(cell);
         }
     }
 
@@ -1195,8 +1228,8 @@ impl ClassValue {
             .iter()
             .map(|(k, v)| (k.clone(), v.deep_clone()))
             .collect();
-        // 中身は呼ぶ側が入れる（`fill_statics_from`・自分のクラスのインスタンスを持つと輪になる・#81）
-        let static_vars = self.static_vars.keys().map(|k| (k.clone(), Rc::new(RefCell::new(Value::None)))).collect();
+        // 中身は呼ぶ側が入れる（`fill_static_copies`・自分のクラスのインスタンスを持つと輪になる・#81）
+        let static_vars = self.static_vars.iter().map(|(k, cell)| (k.clone(), static_cell_copy(cell))).collect();
         let field_defaults = self
             .field_defaults
             .iter()
