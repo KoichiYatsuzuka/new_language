@@ -25,7 +25,7 @@ Two layers, maintained differently:
 - `scripts/` — 検証・計測スクリプト（何をいつ走らせるかは `CLAUDE.md`）。`generate-codebase-map.ps1` もここ
 
 ### src/ — Rust implementation (primary)
-- Root files: `main.rs` entry point / CLI; `repl.rs` REPL; `token.rs` Token enum + Span;
+- Root files: `main.rs` thin entry of `arrow.exe` (calls `lib.rs`'s `main`); `lib.rs` module tree, CLI and run pipeline (`run_program`); `repl.rs` REPL; `token.rs` Token enum + Span;
   `ast/` AST node definitions; `interpreter.rs` re-export shim for `interpreter/`;
   `module_path.rs` **the import search rule** (CPython: absolute from the entry dir, relative from the
   file) and per-file module names — shared by the parser (every `[lang]`) and the runtime;
@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (451 files, 203257 lines)
+src/  (452 files, 203266 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (250)
@@ -127,7 +127,8 @@ src/  (451 files, 203257 lines)
   expr_walk.rs (208)
   import_fs.rs (344)
   interpreter.rs (1474)
-  main.rs (943)
+  lib.rs (947)
+  main.rs (5)
   module_path.rs (295)
   obj_census.rs (111)
   prof.rs (558)
@@ -934,7 +935,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (212)
+  full_compile_log.md (245)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
@@ -972,7 +973,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 (repo root)
   ar_config.json (38)
   CLAUDE.md (238)
-  README.md (317)
+  README.md (325)
 ```
 _Generated 2026-12-22 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

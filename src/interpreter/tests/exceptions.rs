@@ -603,7 +603,7 @@ fn test_file_eof_and_bof_are_catchable() {
     assert!(matches!(interp.get_val("generic"), Some(Value::Bool(true))));
     let _ = std::fs::remove_file(path);
 }
-/// 捕まえないエラーの、いちばん内側のフレームの (行, 列)（`main.rs` と同じ流れ: 文ごとに `forget_error_site`、
+/// 捕まえないエラーの、いちばん内側のフレームの (行, 列)（`lib.rs` と同じ流れ: 文ごとに `forget_error_site`、
 /// 内部のエラーは `uncaught_error` でトレースバックにする）。
 fn innermost_frame(src: &str) -> (usize, usize) {
     let (stmts, mut interp) = prepare(src).unwrap();

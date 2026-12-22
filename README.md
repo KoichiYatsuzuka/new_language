@@ -136,7 +136,8 @@ print(describe[Point](p))
 ```text
 Arrow/
 ├── src/                    # Rust 実装 (Rust implementation)
-│   ├── main.rs             # CLI と実行フロー (CLI and execution flow)
+│   ├── main.rs             # arrow.exe の入口（lib.rs を呼ぶだけ）(Entry of arrow.exe)
+│   ├── lib.rs              # CLI と実行フロー (CLI and execution flow)
 │   ├── token.rs / ast/     # Token / Span / Spanned・AST 定義 (AST definitions)
 │   ├── lexer/              # 字句解析器 (Lexical analyzer)
 │   ├── parser/             # 再帰下降パーサー・import 解決 (Recursive descent parser, import resolution)

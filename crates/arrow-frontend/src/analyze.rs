@@ -335,7 +335,7 @@ pub fn analyze_json(source: &str, filename: &str) -> String {
 
 /// ファイル `path` のソースとして解析する（`analyze_json` と同じ JSON）。
 ///
-/// CLI（`arrow <path>`・`src/main.rs`）と同じく、`path` をファイル名に、その親を import の探索の起点
+/// CLI（`arrow <path>`・`src/lib.rs`）と同じく、`path` をファイル名に、その親を import の探索の起点
 /// （`Parser::new` の `source_dir`）にする。⚠ wasm ではパスは `/D:/a/b.ar` の形
 /// （`src/import_fs.rs` の「wasm 版のパスの形」）。
 pub fn analyze_file_json(source: &str, path: &str) -> String {

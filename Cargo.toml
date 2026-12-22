@@ -38,7 +38,7 @@ mimalloc = { version = "0.1", default-features = false, optional = true }
 # 「評価コアだけ」のビルドになる（`cargo build --no-default-features`）。
 default = ["native", "fast_alloc"]
 native = ["dep:pyo3", "dep:libloading"]
-# exe のアロケータを mimalloc にする（src/main.rs の `#[global_allocator]`・copy_alloc_speed_plan.md 5-1）。
+# exe のアロケータを mimalloc にする（src/lib.rs の `#[global_allocator]`・copy_alloc_speed_plan.md 5-1）。
 # 外すと Rust の既定（Windows のプロセスのヒープ）に戻る: `cargo build --release --no-default-features --features native`
 # （アロケータを疑うとき・メモリの使い方を比べるときに使う）。評価コア（`--no-default-features`）には入らない。
 fast_alloc = ["dep:mimalloc"]

@@ -1,10 +1,10 @@
 # 処理の流れ
 
-入口は `src/main.rs` の `run_program`（実行）と `compile_module`（`--compile`）。
+入口は `src/lib.rs` の `run_program`（実行）と `compile_module`（`--compile`）。
 
 | 段階 | 処理 | 場所 |
 |---|---|---|
-| 読み込み | `.arc` なら埋め込みのソースを取り出す（`partial_compiler::load_tlc`） | `main.rs` |
+| 読み込み | `.arc` なら埋め込みのソースを取り出す（`partial_compiler::load_tlc`） | `lib.rs` |
 | 字句解析 | BOM を飛ばし改行を LF にそろえ、`Vec<Spanned>` にする | `src/lexer/`（[lexer.md](lexer.md)） |
 | 構文解析 | 再帰下降で `Vec<Stmt>` を作る。import 先もここで読んで `Stmt::Import.body` に埋め込む。エラーは最初の 1 件で止まる | `src/parser/`（[imports.md](imports.md)） |
 | 展開 | メタ関数・`!装飾子`・テンプレートの具体化を処理し、普通の AST にする。ノードの番号は構文解析と同じカウンタで振る | `src/meta_expand/`（具体化は `monomorph.rs`） |
@@ -42,7 +42,7 @@
 
 | 役割 | 場所 |
 |---|---|
-| 入口・段階の配線 | `src/main.rs` |
+| 入口・段階の配線 | `src/lib.rs`（`arrow.exe` の `src/main.rs` は呼ぶだけ） |
 | 字句 / 構文 / import | `src/lexer/` / `src/parser/` / `src/parser/imports/`（探索の規則は `src/module_path.rs`） |
 | 展開 | `src/meta_expand/` |
 | 型検査（エラーの種類は `errors.rs`） | `src/type_check/` |

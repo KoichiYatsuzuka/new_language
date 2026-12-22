@@ -194,9 +194,9 @@ interpreter needs (the class value, `mut` bits, "initialized" bits from field 48
 
 ### `compile(source, stmts, source_path)`
 
-Entry point called by `main.rs` when `--compile` is given.
+Entry point called by `lib.rs` when `--compile` is given.
 
-`main.rs` and `standalone.rs` share `standalone::analyze` (parse → expand metafunctions → static check) in front of it.
+`lib.rs` and `standalone.rs` share `standalone::analyze` (parse → expand metafunctions → static check) in front of it.
 
 1. **Stub** — always runs first: calls `stub_gen::generate_stub(stmts)` and writes `{stem}.ars`.
 2. **Native** — calls `compile_native(stmts)`: `llvm_codegen::generate_llvm_module_of_file(stmts, annotations, file)` → `clang` → `NativePayload::Dll`

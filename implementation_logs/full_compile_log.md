@@ -243,3 +243,33 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
 - `gates_every_time`: 1,189 件中 1,183 件（不合格は 2-4 と同じ numpy の 6 件）。`compare_outputs -A <2-4 の exe>`: 1,189 / 1,189 が同じ
   （負の対照も 1,189 / 1,189）。1-1 の試験は 0 / 624（起動用 exe が無い）。`cargo test`: 1,735 件中 1,734 件（DxLib のヘッダが無い 1 件）。
 - 速さは測っていない（Python の関数は今までと同じくスロットから呼ぶ。VM の速さは 3-2 で `speed_modes.ps1` を取る）。
+
+## 3-2 `main.rs` の中身を lib に移し、`arrow.exe` を薄い入口にする（2026-12-22）
+
+- `src/main.rs` を `src/lib.rs` に移し（`git mv`）、`fn main` を `pub fn main` にした。新しい `src/main.rs` は `arrow::main()` を呼ぶだけ。
+  公開するのは `main` だけで、モジュールは今までどおりクレートの中で使う。mimalloc の `#[global_allocator]` も lib に置いた（lib をリンクした
+  exe 全部に効く・テストも今までどおり mimalloc）。lib と exe は同じ名前 `arrow`。
+- 3-1 のスロット（`global_asm!`）は lib の rlib に入り、リンカーが rlib から引く。`python312.dll` は exe の import に戻らなかった（`dumpbin`）。
+  Python を PATH から外した 3 つの確かめも 3-1 と同じ結果。exe は 17.18 → 17.02 MB。
+- 文書の `main.rs` を `lib.rs` に直した（スキル 3 つ・README・`docs/impl_info/pipeline.md`・ソースのコメント）。
+
+### 確かめ
+
+- `cargo test`: lib のテストとして 1,735 件中 1,734 件（DxLib の 1 件）。doctest は 0 件（10 件は ignore）。
+- `gates_every_time`: 1,189 件中 1,183 件（numpy の 6 件）。3-1 の exe との `compare_outputs` と `compare_bytecode` は 1,189 / 1,189 が同じ
+  （負の対照も 1,189 / 1,189）。1-1 の試験は 0 / 624、`-MockBuild` は 624 / 624。
+- 速さ（`speed_modes.ps1 -Exes`・3-1 の exe を 2 つ写して負の対照にした・秒の中央値）:
+
+| 区間（VM・11 回） | 3-1 の exe | 3-1 の exe（写し） | lib に移した exe |
+|---|---|---|---|
+| k1_step | 0.1931 | 0.1879 | 0.2041 |
+| k2_energy | 0.0779 | 0.0762 | 0.0784 |
+| k3_record | 0.0605 | 0.0606 | 0.0603 |
+| k4_labels | 0.0324 | 0.0312 | 0.0318 |
+| k5_spawn | 0.1476 | 0.1385 | 0.1409 |
+| k6_boundary | 0.1993 | 0.1925 | 0.1895 |
+| process_wall | 0.8278 | 0.8188 | 0.8496 |
+
+  k1_step だけ同じ exe 同士の差（3%）より大きかったので、k1 だけを 21 回測り直した: 0.1800・0.1843・0.1843（lib に移した exe は写しと同じ）。
+  コンパイル済みのモード（11 回）は、lib に移した exe が 2 つの 3-1 の exe より遅い区間は無い（同じ exe 同士の差は最大 5%）。最初の 7 回の測定は同じ exe 同士で最大 32% 違い、使えなかった。
+  ⇒ VM の速さは落ちていない。

@@ -230,7 +230,7 @@ if ($PerFile) {
 }
 Write-Host ("wasm: analysed {0} file(s) in {1:N1}s ({2})" -f $wasmByFile.Count, $swWasm.Elapsed.TotalSeconds, $(if ($PerFile) { 'one process per file' } else { 'one process' })) -ForegroundColor DarkGray
 
-# --- exe side: arrow.exe stops after the static checks (AR_CHECK_ONLY=1, src/main.rs) -- nothing is executed.
+# --- exe side: arrow.exe stops after the static checks (AR_CHECK_ONLY=1, src/lib.rs) -- nothing is executed.
 # Common runner (7-2): files in parallel, output to files, results saved by the exe's hash.
 $exeRes = @(Invoke-GateRun -Exe $exe -Root $rootDir -Files @($files | ForEach-Object { $_.FullName }) -WorkDir file `
     -ExtraEnv @{ AR_CHECK_ONLY = '1' } -TimeoutSec $TimeoutSec -Jobs $Jobs -Fresh:$Fresh)

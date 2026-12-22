@@ -149,7 +149,7 @@ pub(crate) fn register_classes(classes: &[Rc<ClassValue>]) {
 /// コピー → `static mut` → インスタンス → コピーの輪になり、タスクごとに放されずに残った。タスクが返した値のインスタンスは、
 /// 受け取ったスレッドのクラスに付け替える（`async_mgr::rehome_result`）ので、コピーの `static mut` を後から読む者はいない。
 /// ⚠ 値を捨てるのは借用と表の借用を返してから（捨てた値の後始末が表を引くことがある）。
-/// メインのスレッドでも終わるときに呼ぶ（予備から写したクラス・`main.rs` の `ClearClassStatics`）。
+/// メインのスレッドでも終わるときに呼ぶ（予備から写したクラス・`lib.rs` の `ClearClassStatics`）。
 pub(crate) fn clear_own_statics() {
     let mut classes: Vec<Rc<ClassValue>> = OWN.with(|own| own.borrow().values().map(|b| (**b).clone()).collect());
     classes.extend(ADOPTED.with(|a| a.borrow().clone()));

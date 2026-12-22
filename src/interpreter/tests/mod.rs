@@ -8,7 +8,7 @@ use crate::parser::Parser;
 
 /// テストソースを**本番と同じ配線**でパースし、実行可能なインタプリタを作る（#36）。
 ///
-/// `run_program`（main.rs）と同じ 4 点を揃える。1 つでも欠けると、正しいコードでも
+/// `run_program`（lib.rs）と同じ 4 点を揃える。1 つでも欠けると、正しいコードでも
 /// `VmForceError` になる（`--vm=on` は「解決情報が揃っている」前提の経路）:
 ///
 /// 1. `resolve_program` … ローカル slot・グローバル参照の解決（Phase R）
