@@ -120,8 +120,13 @@ BaseException
 | `file` | `str` | ファイル名 |
 | `line` | `int` | 行番号 |
 | `col` | `int` | 列番号 |
+| `errno` / `strerror` / `filename` / `filename2` | `int` / `str` / `Any` / `Any` か `None` | `OSError` とその派生だけ |
 
 `code_context`/`file`/`line`/`col` は `raise` 実行時にインタープリタが自動設定します。
+
+フィールドはどれも `let` です（open_bugs.md の #31）。利用者の例外クラスの `__init__` で 1 度だけ代入でき、作った後の
+`e.message = ..` は `mut e` でも静的なエラー `AssignToImmutableField` です（`setattr` は実行時の `TypeError`）。書き換えたい値は、
+クラス自身の `mut` のフィールドに持ちます。⚠ CPython の例外の属性は代入できます（Arrow との違い）。
 
 ### 組み込みの例外を作る・表示する
 

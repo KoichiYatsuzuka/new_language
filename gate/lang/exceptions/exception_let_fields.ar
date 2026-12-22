@@ -1,0 +1,69 @@
+# exception_let_fields.ar — 例外のフィールドは `let`: `__init__` で 1 度だけ書け、作った後は書き換えられない
+# （open_bugs.md の #31・2026-12-23 の利用者の決定）
+#
+# 対になる禁止の形: exception_let_fields_error.ar。コンパイル済みコード: gate/ffi/native_trait_field_stores.ar
+#
+# ⚠ CPython の例外の属性は書き換えられるが、Arrow では `let`。以前は型の表では `let` なのに、静的にも実行時にも書けた。
+
+from ...lib.check import check_eq
+
+class MyErr(Error):
+    mut num: int
+
+    fn __init__(mut self, let c: int) -> None:
+        self.num = c
+        self.message = "m" + str(c)
+
+class Qualified(Error):
+    fn __init__(mut self) -> None:
+        self::Error.message = "q"
+
+class Twice(Error):
+    fn __init__(mut self, let qualified: bool) -> None:
+        self.message = "a"
+        if qualified:
+            self::Error.message = "b"
+        else:
+            self.message = "b"
+
+mut e = MyErr(3)
+e.num += 1
+check_eq([e.num, e.message, Qualified().message], [4, "m3", "q"], "the first assignment, and the class's own mut field")
+
+# 静的には分からない書き込み（`setattr`）も実行時に止まる
+fn set_error(mut x: Any, let name: str, let value: Any) -> str:
+    try:
+        setattr(x, name, value)
+    except TypeError as t:
+        return t.message
+    return "written"
+
+check_eq(set_error(e, "message", "z"), "cannot assign to immutable field 'message'", "a user exception")
+mut v = ValueError("m", 1)
+check_eq(set_error(v, "message", "z"), "cannot assign to immutable field 'message'", "a built-in exception")
+check_eq(set_error(v, "args", (2,)), "cannot assign to immutable field 'args'", "args")
+mut o = OSError(2, "x", "f")
+check_eq(set_error(o, "errno", 5), "cannot assign to immutable field 'errno'", "errno of an OSError")
+check_eq([v.message, o.errno, o.message], ["('m', 1)", 2, "[Errno 2] x: 'f'"], "nothing was written")
+
+# `__init__` の中の 2 度目の代入も実行時に止まる（クラスの `let` と同じ）
+fn twice(let qualified: bool) -> str:
+    try:
+        let t = Twice(qualified)
+        return t.message
+    except TypeError as t:
+        return t.message
+
+check_eq(twice(False), "cannot assign to immutable field 'message'", "the second write")
+check_eq(twice(True), "cannot assign to immutable trait field 'message'", "the second write, qualified")
+
+# 送出し直すと、位置のフィールドはインタープリターが入れ直す（利用者の代入ではない）
+fn raise_at(let first: bool) -> int:
+    try:
+        if first:
+            raise e
+        raise e
+    except MyErr as x:
+        return x.line
+
+check_eq(raise_at(False) - raise_at(True), 1, "raise fills line every time")

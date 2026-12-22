@@ -825,12 +825,9 @@ impl Interpreter {
         // 名前で書く経路が引く表に、trait のフィールドも入れる（修飾した名前と、曖昧でない無修飾の名前）。スロットの表から作るので
         // IC・生成コードの経路と同じ可変性になる。以前は自分のフィールドだけで、無い名前を可変とみなす側に倒れ、trait の `let` の
         // フィールドが何度でも書けた（open_bugs.md #4）。
-        // ⚠ 組み込みの `Error` のフィールドは入れない（`e.message = ..` は今までどおり書ける・open_bugs.md #31）。
+        // 組み込みの `Error` のフィールド（`message` …）も同じ（`let`・open_bugs.md #31）。
         for (fname, &idx) in &field_index {
-            let error_field = crate::interpreter::value::ERROR_TRAIT_FIELDS
-                .iter()
-                .any(|(n, _)| field_index.get(format!("Error::{n}").as_str()) == Some(&idx));
-            if !error_field && !field_mutability.contains_key(fname) {
+            if !field_mutability.contains_key(fname) {
                 field_mutability.insert(fname.clone(), field_mutability_vec[idx]);
             }
         }

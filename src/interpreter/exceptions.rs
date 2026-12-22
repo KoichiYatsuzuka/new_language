@@ -201,8 +201,8 @@ impl Interpreter {
     ///
     /// `str(e)` は CPython の `BaseException_str` / `KeyError_str` と同じ: 引数が無ければ `''`、
     /// 1 つならその `str`（`KeyError` だけは `repr`）、2 つ以上なら `args` の組の `repr`。
-    /// ⚠ 可変（`true`）で入れる。Python の `__init__` が `self.message = ..` と書いても通るように
-    ///   （CPython の例外の属性は書き換えられる）。Arrow のソースからの書き換えは型検査が `let` として止める。
+    /// 不変（`false`）で入れる: 例外のフィールドは `let`（open_bugs.md #31・2026-12-23 の利用者の決定）。静的に分からない書き込み
+    /// （`setattr(e, "message", ..)`）も実行時に止まる。
     pub(crate) fn exc_set_args(
         &mut self,
         inst: &InstRef,
@@ -215,10 +215,10 @@ impl Interpreter {
             let mut data = inst.borrow_mut();
             Self::store_os_error_attrs(&mut data, &os);
             if let Some(&idx) = cls.field_index.get("message") {
-                data.store_field(idx, Value::str(message), true);
+                data.store_field(idx, Value::str(message), false);
             }
             if let Some(&idx) = cls.field_index.get("args") {
-                data.store_field(idx, self.tuple_of(os.args), true);
+                data.store_field(idx, self.tuple_of(os.args), false);
             }
             return Ok(());
         }
@@ -238,9 +238,9 @@ impl Interpreter {
         let mut data = inst.borrow_mut();
         for (idx, val) in [(slots.message, message), (slots.args, args_tuple)] {
             match idx {
-                Some(i) if slots.exc_trusted => data.store_field_trusted(i, val, true),
+                Some(i) if slots.exc_trusted => data.store_field_trusted(i, val, false),
                 Some(i) => {
-                    data.store_field(i, val, true);
+                    data.store_field(i, val, false);
                 }
                 None => {}
             }
@@ -275,7 +275,7 @@ impl Interpreter {
 
     /// `OSError` の `str(e)`（CPython の `OSError_str`）: `[Errno 2] No such file or directory: 'p'`。`filename` が
     /// `None` なら `[Errno 2] No such file or directory`、`filename2` があれば `: 'a' -> 'b'`。
-    /// ⚠ 作るときに決める（`message`）。作った後で `e.errno = ..` と書き換えても `str(e)` は変わらない（CPython は変わる）。
+    /// ⚠ 作るときに決める（`message`）。CPython と違い、作った後の `e.errno = ..` は書けない（`let`・open_bugs.md #31）。
     fn os_error_message(&mut self, os: &OsErrorArgs) -> Result<String, String> {
         let mut out = format!("[Errno {}] {}", self.display_str(&os.errno)?, self.display_str(&os.strerror)?);
         if !matches!(os.filename, Value::None) {
@@ -294,7 +294,7 @@ impl Interpreter {
         let values = [&os.errno, &os.strerror, &os.filename, &os.filename2];
         for (name, v) in super::built_in_types::OS_ERROR_FIELDS.iter().zip(values) {
             if let Some(&idx) = data.class().field_index.get(*name) {
-                data.store_field(idx, v.clone(), true);
+                data.store_field(idx, v.clone(), false);
             }
         }
     }

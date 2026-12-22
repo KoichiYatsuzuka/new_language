@@ -110,11 +110,11 @@ pub(super) fn make_error_class(class_name: &str, bases: Vec<String>) -> Rc<Class
     let os_group = class_name == "OSError" || bases.iter().any(|b| b == "OSError");
     if os_group {
         for name in OS_ERROR_FIELDS {
-            field_defaults.push((name.to_string(), Value::None, true));
+            field_defaults.push((name.to_string(), Value::None, false));
         }
     }
 
-    // フィールドの可変フラグ: `OSError` のスロットのほかは `let`（不変）
+    // フィールドの可変フラグ: どれも `let`（不変・open_bugs.md #31）
     // フィールドレイアウト: message=0, code_context=1, file=2, line=3, col=4, args=5（`OSError` は errno=6 …）
     let field_mutability: NameMap<bool> =
         field_defaults.iter().map(|(name, _, mutable)| (name.clone(), *mutable)).collect();

@@ -1,0 +1,40 @@
+# exception_let_fields_error.ar — 例外のフィールド（`message` / `args` / 位置 / `OSError` の `errno` …）は書き換えられない
+# （open_bugs.md の #31・2026-12-23 の利用者の決定）
+#
+# 対になる正常系: exception_let_fields.ar
+#
+# ⚠ 以前は、組み込みの `Error` のフィールドが書き込みの検査の引く表に無く、どれも静的に通って実行時にも書けた。
+
+class MyErr(Error):
+    mut num: int
+
+    fn __init__(mut self, let c: int) -> None:
+        self.num = c
+        self.message = "m"
+
+    fn rename(mut self) -> None:
+        self.message = "x"  # expect: static AssignToImmutableField
+
+mut e = MyErr(1)
+e.num = 2
+e.message = "z"  # expect: static AssignToImmutableField
+e.message += "z"  # expect: static AssignToImmutableField
+e::Error.message = "z"  # expect: static AssignToImmutableField
+e::Error.line = 3  # expect: static AssignToImmutableField
+
+mut v = ValueError("m")
+v.message = "z"  # expect: static AssignToImmutableField
+v.args = (1,)  # expect: static AssignToImmutableField
+
+mut o = OSError(2, "x")
+o.errno = 3  # expect: static AssignToImmutableField
+o.filename = "f"  # expect: static AssignToImmutableField
+
+fn through_base(mut x: Exception) -> None:
+    x.message = "z"  # expect: static AssignToImmutableField
+
+try:
+    raise v
+except ValueError as mut w:
+    w.message = "q"  # expect: static AssignToImmutableField
+    w.line = 3  # expect: static AssignToImmutableField

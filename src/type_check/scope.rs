@@ -780,7 +780,8 @@ impl TypeChecker {
     /// ⚠ 以前は書き込みの検査がクラス自身の表（`registry.field_is_mutable`）だけを引いたので、trait の `let` の
     ///   フィールドへの代入（`q.name = ..`・`self.name = ..`・`q.items.append(..)`）が通っていた（open_bugs.md #4）。
     /// ⚠ 2 つの trait が同じ名前を持つときの無修飾の名前は `None`（`AmbiguousTraitField` が知らせる）。
-    /// ⚠ 組み込みの `Error` のフィールド（`e.message = ..`）は trait の表に載っていないので `None`（書ける・open_bugs.md #31）。
+    /// ⚠ 組み込みの `Error` と組み込みの例外のフィールド（`e.message = ..`・`e.args = ..`）は `class_field_details` にだけ載っているので、
+    ///   最後にそこを見る（どれも `let`。以前は見ておらず、書き換えが通っていた・open_bugs.md #31・2026-12-23 の利用者の決定）。
     pub(super) fn instance_field_mutable(&self, owner: &str, field: &str) -> Option<bool> {
         if let Some(m) = self.registry.field_is_mutable(owner, field) {
             return Some(m);

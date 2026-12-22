@@ -54,6 +54,22 @@ fn twice(let qualified: bool) -> str:
     except TypeError as e:
         return e.message
 
+# 例外の `message` も `let`（open_bugs.md #31）
+class TwiceErr(Error):
+    fn __init__(mut self, let qualified: bool) -> None:
+        self.message = "a"
+        if qualified:
+            self::Error.message = "b"
+        else:
+            self.message = "b"
+
+fn twice_error(let qualified: bool) -> str:
+    try:
+        let t = TwiceErr(qualified)
+        return t.message
+    except TypeError as e:
+        return e.message
+
 # 注釈で決めたレシーバ
 fn set_through(mut c: Counter, let s: str, let k: int) -> None:
     c::HasN.label = s
