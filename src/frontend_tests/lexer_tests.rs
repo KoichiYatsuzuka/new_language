@@ -369,6 +369,45 @@
         assert!(lex("x = 1 + \\# c\n2\n").contains(&Token::Unknown('\\')));
     }
 
+    /// 指数の桁が無い小数・虚数は `Token::InvalidFloat`（綴りのまま・open_bugs.md の #28・2026-12-23）。以前は黙って `0.0`。
+    #[test]
+    fn test_float_literals_without_exponent_digits() {
+        let tokens = lex("1e 1e+ 2.5E- 1ej 1e3 1e-2j");
+        for (i, s) in ["1e", "1e+", "2.5E-", "1ej"].iter().enumerate() {
+            assert_eq!(tokens[i], Token::InvalidFloat(s.to_string()));
+        }
+        assert_eq!(tokens[4], Token::Float(1000.0));
+        assert_eq!(tokens[5], Token::ImaginaryFloat(0.01));
+    }
+
+    /// 閉じないままファイルの終わりに達した文字列は `Token::InvalidStr`（パーサがエラーにする・open_bugs.md の #19・2026-12-23）。文面は
+    /// 足りない引用符を言い、トークンの位置は開く引用符。
+    #[test]
+    fn test_unterminated_strings_are_errors() {
+        for (src, closing) in [
+            ("\"abc\nx = 1\n", "\""),
+            ("'abc", "'"),
+            ("\"\"\"abc\"\" ", "\"\"\""),
+            ("r\"abc", "\""),
+            ("f\"abc {x}", "\""),
+            ("f\"abc {x", "\""),
+            ("f'''abc {x}''", "'''"),
+            ("m\"abc", "\""),
+            ("$ abc", "$"),
+            ("\"abc\\", "\""),
+        ] {
+            let spanned = Lexer::new(&format!("let s = {src}"), "").tokenize();
+            let Token::InvalidStr(e) = &spanned[3].token else { panic!("{src:?}: {:?}", spanned[3].token) };
+            assert!(e.starts_with(&format!("unterminated string literal: the closing {closing} is missing")), "{src:?}: {e}");
+            assert_eq!((spanned[3].span.line, spanned[3].span.col), (1, 9), "{src:?}");
+            assert_eq!(spanned.last().map(|t| &t.token), Some(&Token::Eof), "{src:?}");
+        }
+        assert!(matches!(&lex("b\"abc")[0], Token::Bytes(Err(e)) if e.starts_with("unterminated string literal")));
+        // 閉じた文字列はファイルの終わりでもよい
+        assert_eq!(lex("\"\"")[0], Token::Str(String::new()));
+        assert_eq!(lex("\"\"\"a\"\"\"")[0], Token::Str("a".to_string()));
+    }
+
     /// 文字列・f-string の読めないエスケープは `Token::InvalidStr`（パーサがエラーにする・open_bugs.md の #26）。文面はエスケープの行と列、
     /// トークンの位置は文字列の始まり。文字列は閉じる引用符まで読むので、後ろのトークンは壊れない。生の文字列は読まない。
     #[test]

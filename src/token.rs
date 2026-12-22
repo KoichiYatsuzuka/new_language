@@ -159,7 +159,8 @@ pub enum FStrPart {
 /// ## その他
 /// - `Unknown(char)` — 未知の文字（エラー回復用）
 /// - `InvalidInt(String)` — `int`（64 ビット）に入らない・桁の無い整数リテラル（書いた綴り）。パーサがエラーにする
-/// - `InvalidStr(String)` — 不正なエスケープを含む文字列・f-string のリテラル（エラーの文面）。パーサがエラーにする
+/// - `InvalidFloat(String)` — 指数の桁の無い小数リテラル（書いた綴り）。パーサがエラーにする
+/// - `InvalidStr(String)` — 閉じていない・不正なエスケープを含む文字列・f-string のリテラル（エラーの文面）。パーサがエラーにする
 /// - `Eof`           — 入力終端
 #[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
@@ -393,7 +394,9 @@ pub enum Token {
     /// `int`（i64）に入らない整数リテラル（`18446744073709551615`・`0xFFFF_FFFF_FFFF_FFFF`）と桁の無い `0x`。綴りのまま。
     /// ⚠ 以前は黙って `0` になっていた（known_bugs.md の #16）。
     InvalidInt(String),
-    /// 不正なエスケープ（`\q` / `\x41` …）を含む文字列・f-string のリテラル。エラーの文面（最初の 1 つ・位置つき）を持ち、パーサがエラーに
+    /// 指数の桁の無い小数・虚数リテラル（`1e` / `1e+` / `1ej`）。綴りのまま。⚠ 以前は黙って `0.0` になっていた（open_bugs.md の #28・2026-12-23）。
+    InvalidFloat(String),
+    /// 閉じないままファイルの終わりに達した（open_bugs.md の #19・2026-12-23）か、不正なエスケープ（`\q` / `\x41` …）を含む文字列・f-string のリテラル。エラーの文面（最初の 1 つ・位置つき）を持ち、パーサがエラーに
     /// する。字句解析は文字列を閉じる引用符まで読むので、後ろのトークンは壊れない（open_bugs.md の #26）。
     /// ⚠ 以前は知らないエスケープを黙って `\` と文字のまま残した（`len("\x41")` が 4）。
     InvalidStr(String),
@@ -581,7 +584,7 @@ impl std::fmt::Display for Token {
             Token::Indent => write!(f, "INDENT"),
             Token::Dedent => write!(f, "DEDENT"),
             Token::Unknown(c) => write!(f, "?{c}"),
-            Token::InvalidInt(s) => write!(f, "{s}"),
+            Token::InvalidInt(s) | Token::InvalidFloat(s) => write!(f, "{s}"),
             Token::InvalidStr(e) => write!(f, "<invalid string literal: {e}>"),
             Token::Eof => write!(f, "EOF"),
             _ => unreachable!("keyword token should have been handled by keyword_str()"),

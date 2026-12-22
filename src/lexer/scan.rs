@@ -170,7 +170,7 @@ impl Lexer {
 
             // 引用符で始まる文字列リテラルを解析する
             Some('"') | Some('\'') => {
-                let tok = self.cur.lex_string();
+                let tok = self.cur.lex_string(false);
                 self.spanned(tok, start)
             }
 
@@ -182,9 +182,12 @@ impl Lexer {
                 self.cur.pos += 1;
                 let tok = match ch {
                     'f' => self.cur.lex_fstring(false),
-                    'r' => Token::Str(self.cur.lex_raw_string_inner()),
+                    'r' => self.cur.lex_string(true),
                     // Math strings use raw mode so \alpha, \times etc. reach render_math_str intact
-                    'm' => Token::Str(render_math_str(&self.cur.lex_raw_string_inner())),
+                    'm' => match self.cur.lex_string(true) {
+                        Token::Str(s) => Token::Str(render_math_str(&s)),
+                        invalid => invalid,
+                    },
                     // ⚠ 以前は `b` を読み捨てて `str` にしていた（`type(b"ab")` が `str`・known_bugs.md の #18）
                     _ => Token::Bytes(self.cur.lex_bytes(false)),
                 };
@@ -216,15 +219,15 @@ impl Lexer {
             Some('$') => {
                 self.cur.pos += 1;
                 let mut s = String::new();
-                while let Some(ch) = self.cur.ch() {
-                    if ch == '$' {
-                        self.cur.pos += 1;
-                        break;
+                let tok = loop {
+                    match self.cur.bump() {
+                        Some('$') => break Token::Str(render_math_str(&s)),
+                        Some(ch) => s.push(ch),
+                        // 閉じる `$` が無い（open_bugs.md の #19・2026-12-23）
+                        None => break Token::InvalidStr(Cursor::unterminated("$")),
                     }
-                    s.push(ch);
-                    self.cur.pos += 1;
-                }
-                self.spanned(Token::Str(render_math_str(&s)), start)
+                };
+                self.spanned(tok, start)
             }
 
             // 数字で始まる数値リテラルを解析する

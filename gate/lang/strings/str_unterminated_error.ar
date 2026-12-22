@@ -1,0 +1,7 @@
+# str_unterminated_error.ar — 閉じる引用符の無い文字列は構文のエラー（open_bugs.md の #19・2026-12-23）。
+# 以前は後ろの行を全部文字列として読み、診断を出さずに exit 0 で終わった。エラーの位置は開く引用符。
+# 対になる正常系: str_escapes.ar
+
+let a = 1
+let w = 'abc   # expect: parse - "unterminated string literal"
+print(undefined_name)

@@ -1,0 +1,6 @@
+# str_unterminated_triple_error.ar — 閉じる三重の引用符の無い文字列は構文のエラー（open_bugs.md の #19・2026-12-23）。
+# 対になる正常系: str_escapes.ar
+
+let a = 1
+let w = """abc   # expect: parse - "unterminated string literal"
+print(undefined_name)

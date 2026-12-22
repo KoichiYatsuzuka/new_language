@@ -850,6 +850,7 @@ impl Parser {
                 self.advance();
                 Ok(Expr::Float(f))
             }
+            Token::InvalidFloat(s) => Err(format!("invalid float literal '{s}' (no digits in the exponent)")),
             Token::ImaginaryFloat(f) => {
                 self.advance();
                 Ok(Expr::ImaginaryLit(f))
@@ -858,7 +859,8 @@ impl Parser {
                 self.advance();
                 Ok(Expr::Str(SharedText::from(s.as_str())))
             }
-            // 不正なエスケープ（open_bugs.md の #26）。進めずに止まるので、エラーの位置は文字列の始まり（文面はエスケープの行と列を持つ）
+            // 閉じていない文字列（open_bugs.md の #19・2026-12-23）か、不正なエスケープ（open_bugs.md の #26・2026-12-04）。進めずに止まるので、エラーの位置は
+            // 文字列の始まり（エスケープの文面はその行と列を持つ）
             Token::InvalidStr(e) => Err(e),
             // `b"..."` は組み込みの `bytes([..])` の呼び出し（f-string の脱糖と同じ形・known_bugs.md の #18）
             Token::Bytes(bytes) => {

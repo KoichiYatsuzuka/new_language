@@ -1,0 +1,6 @@
+# math_unterminated_error.ar — 閉じる `$` の無い数式の文字列は構文のエラー（open_bugs.md の #19・2026-12-23）。
+# 対になる正常系: ../numbers/math_string.ar
+
+let a = 1
+let w = $ hello   # expect: parse - "unterminated string literal"
+print(undefined_name)

@@ -92,7 +92,7 @@ fn classify(token: &Token) -> Option<EditorTokenKind> {
         Token::Ident(_) => Some(EditorTokenKind::Ident),
         // 不正なエスケープを含む文字列（`InvalidStr`）も、閉じる引用符までが文字列（TextMate 文法と同じ範囲）
         Token::Str(_) | Token::FStr(_) | Token::Bytes(_) | Token::InvalidStr(_) => Some(EditorTokenKind::Str),
-        Token::Int(_) | Token::Float(_) | Token::InvalidInt(_) => Some(EditorTokenKind::Num),
+        Token::Int(_) | Token::Float(_) | Token::InvalidInt(_) | Token::InvalidFloat(_) => Some(EditorTokenKind::Num),
         other => Some(if other.keyword_str().is_some() {
             EditorTokenKind::Keyword
         } else {

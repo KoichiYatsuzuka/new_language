@@ -109,6 +109,18 @@ impl Cursor {
         )
     }
 
+    /// 閉じないままファイルの終わりに達した文字列のエラーの文面（open_bugs.md の #19・2026-12-23）。位置は付けない（パーサがリテラルの始まり
+    /// ＝開く引用符の行と列で報告する）。
+    /// ⚠ 以前はそこまでを文字列として返したので、後ろの行が全部文字列の中身になり、診断も実行もされずに exit 0 で終わった。
+    pub(super) fn unterminated(closing: &str) -> String {
+        format!("unterminated string literal: the closing {closing} is missing (the rest of the file was read as the string)")
+    }
+
+    /// 引用符 `quote`（`triple` なら 3 つ）で閉じる文字列が閉じていないときのエラーの文面。
+    fn unterminated_quote(quote: char, triple: bool) -> String {
+        Self::unterminated(&quote.to_string().repeat(if triple { 3 } else { 1 }))
+    }
+
     /// 開く引用符を読み、（引用符, 三重か）を返す。
     fn open_quote(&mut self) -> (char, bool) {
         let quote = self.bump().unwrap();
@@ -128,7 +140,8 @@ impl Cursor {
         true
     }
 
-    /// f-string の置換フィールドの中身を、`{` の後から対応する `}` まで読む（`}` は消費し、含めない）。
+    /// f-string の置換フィールドの中身を、`{` の後から対応する `}` まで読む（`}` は消費し、含めない）。対応する `}` が無ければ
+    /// ファイルの終わりまで読む（呼ぶ側が、文字列が閉じていないエラーにする）。
     fn fstring_field(&mut self) -> String {
         let mut src = String::new();
         let mut depth = 1usize;
@@ -146,14 +159,6 @@ impl Cursor {
         src
     }
 
-    /// 生の文字列（`r"..."` / `m"..."` / バイト列の下読み）の内容。エスケープを読まないのでエラーは無い。
-    pub(super) fn lex_raw_string_inner(&mut self) -> String {
-        match self.lex_string_inner(true) {
-            Ok(s) => s,
-            Err(e) => unreachable!("a raw string reads no escapes: {e}"),
-        }
-    }
-
     /// 文字列の内容を読み取って `String` として返す共通ルーティン。
     ///
     /// `raw=true` のときはバックスラッシュエスケープを処理せずそのまま保持する。
@@ -163,7 +168,8 @@ impl Cursor {
     /// - `raw` — `true` のときエスケープ処理をスキップする（raw 文字列モード）
     ///
     /// # 戻り値
-    /// 解析した文字列の内容。読めないエスケープ（[`STR_ESCAPES`] の外）があれば、最初の 1 つのエラーの文面を `Err` で返す。
+    /// 解析した文字列の内容。閉じる引用符が無い（ファイルの終わりに達した）か、読めないエスケープ（[`STR_ESCAPES`] の外）があれば、
+    /// エラーの文面を `Err` で返す（エスケープは最初の 1 つ。閉じていないほうを先に言う）。
     /// ⚠ エラーがあっても閉じる引用符まで読み進める（後ろのトークンを壊さない・エディタの色付けも同じ範囲）。
     /// ⚠ 以前は知らないエスケープを黙って `\` と文字のまま残した（`len("\x41")` が 4・open_bugs.md の #26。利用者の決定
     ///   2026-12-04: 今の 7 つのまま、ほかはエラーにする）。
@@ -173,11 +179,11 @@ impl Cursor {
         let mut bad: Option<String> = None;
         loop {
             match self.ch() {
-                None => break,
+                None => return Err(Self::unterminated_quote(quote, triple)),
                 Some('\\') if !raw => {
                     let at = self.pos;
                     self.pos += 1;
-                    let Some(ch) = self.bump() else { break };
+                    let Some(ch) = self.bump() else { continue };
                     match escaped_char(ch, false) {
                         Some(c) => s.push(c),
                         None if bad.is_none() => bad = Some(self.bad_escape(at, ch, false)),
@@ -210,12 +216,13 @@ impl Cursor {
     /// エスケープは `\n` `\t` `\r` `\\` `\'` `\"` `\0`〜`\377`（8 進）`\xNN` `\a` `\b` `\f` `\v` と行末の `\`（行を続ける）。ほかの
     /// `\c`（`\u` も）はエラー（open_bugs.md の #26）。`raw` はエスケープを読まない。
     pub(super) fn lex_bytes(&mut self, raw: bool) -> Result<Vec<u8>, String> {
-        decode_bytes(&self.lex_raw_string_inner(), raw)
+        decode_bytes(&self.lex_string_inner(true)?, raw)
     }
 
-    /// 文字列のリテラル。不正なエスケープがあれば `Token::InvalidStr`（パーサがエラーにする・open_bugs.md の #26）。
-    pub(super) fn lex_string(&mut self) -> Token {
-        match self.lex_string_inner(false) {
+    /// 文字列のリテラル（`raw` は `r"..."`）。閉じていないか不正なエスケープがあれば `Token::InvalidStr`（パーサがエラーにする・
+    /// open_bugs.md の #26〔2026-12-04〕と #19〔2026-12-23〕）。
+    pub(super) fn lex_string(&mut self, raw: bool) -> Token {
+        match self.lex_string_inner(raw) {
             Ok(s) => Token::Str(s),
             Err(e) => Token::InvalidStr(e),
         }
@@ -230,7 +237,7 @@ impl Cursor {
     /// - `raw` — `true` のときエスケープ処理をスキップする（`fr""` / `rf""` 用）
     ///
     /// # 戻り値
-    /// `Token::FStr(Vec<FStrPart>)`
+    /// `Token::FStr(Vec<FStrPart>)`。閉じていないか不正なエスケープがあれば `Token::InvalidStr`
     pub(super) fn lex_fstring(&mut self, raw: bool) -> Token {
         let (quote, triple) = self.open_quote();
         let mut parts: Vec<FStrPart> = Vec::new();
@@ -239,11 +246,11 @@ impl Cursor {
         let mut bad: Option<String> = None;
         loop {
             match self.ch() {
-                None => break,
+                None => return Token::InvalidStr(Self::unterminated_quote(quote, triple)),
                 Some('\\') if !raw => {
                     let at = self.pos;
                     self.pos += 1;
-                    let Some(ch) = self.bump() else { break };
+                    let Some(ch) = self.bump() else { continue };
                     match escaped_char(ch, true) {
                         Some(c) => lit.push(c),
                         None if bad.is_none() => bad = Some(self.bad_escape(at, ch, true)),
@@ -368,7 +375,7 @@ impl Cursor {
     /// - `token_start` — トークン開始位置（`chars` のインデックス）
     ///
     /// # 戻り値
-    /// - 浮動小数点部が含まれる場合: `Token::Float(f64)`（パース失敗時は `0.0`）
+    /// - 浮動小数点部が含まれる場合: `Token::Float(f64)`（指数の桁が無ければ `Token::InvalidFloat`・綴りのまま）
     /// - 整数のみの場合:             `Token::Int(i64)`（`i64` に入らなければ `Token::InvalidInt`）
     fn lex_decimal_number(&mut self, token_start: usize) -> Token {
         // 整数部を消費する
@@ -413,13 +420,19 @@ impl Cursor {
             if !next_is_alnum {
                 self.pos += 1; // `j` を消費する
                 // 虚数は float なので、桁の多い整数も float として読む（⚠ 以前は `i64` に入らないと `0` だった）
-                let imag: f64 = clean.parse().unwrap_or(0.0);
-                return Token::ImaginaryFloat(imag);
+                return match clean.parse() {
+                    Ok(imag) => Token::ImaginaryFloat(imag),
+                    Err(_) => Token::InvalidFloat(format!("{raw}j")),
+                };
             }
         }
 
         if is_float {
-            Token::Float(clean.parse().unwrap_or(0.0))
+            // 読めないのは指数の桁が無い形（`1e` / `1e+`）だけ。⚠ 以前は黙って `0.0` だった（open_bugs.md の #28・2026-12-23）
+            match clean.parse() {
+                Ok(x) => Token::Float(x),
+                Err(_) => Token::InvalidFloat(raw),
+            }
         } else {
             match clean.parse() {
                 Ok(n) => Token::Int(n),

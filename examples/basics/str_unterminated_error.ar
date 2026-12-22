@@ -1,0 +1,8 @@
+# str_unterminated_error.ar — 閉じる引用符の無い文字列は構文のエラー（open_bugs.md の #19・2026-12-23）
+#
+# 三連引用符（"""）・f-string・バイト列・数学文字列（$...$）も同じ。⚠ 以前はエラーにならず、ファイルの残りが全部文字列の中身になった。
+# 期待: ParseError: unterminated string literal: the closing ' is missing ...（位置は開いた引用符）
+# 対になる正常系: str_escapes.ar
+
+let name = 'Arrow
+print(name)
