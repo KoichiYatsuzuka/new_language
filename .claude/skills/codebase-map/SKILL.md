@@ -96,7 +96,12 @@ plain `extern "C"` ABI (no `wasm-bindgen`, so no extra toolchain).
 ### crates/arrow-runtime/ — the auxiliary DLL (`arrow_runtime.dll`)
 A workspace member (`cargo build --release -p arrow-runtime`) that wraps the root lib as a cdylib exporting only
 `arrow_run_entry` (run an entry `.arc`) and `arrow_runtime_version` (full_compile_plan.md 3-3). All logic is `arrow::run_entry` /
-`arrow::runtime_version` in `src/lib.rs`. `tests/run_entry.rs` loads the DLL like the launcher will (`cargo test -p arrow-runtime`).
+`arrow::runtime_version` in `src/lib.rs`. `tests/run_entry.rs` loads the DLL like the launcher does (`cargo test -p arrow-runtime`).
+
+### crates/arrow-launcher/ — the launcher (`arrow_launcher.exe`)
+A workspace member without the VM (does not depend on `arrow`; full_compile_plan.md 3-4). `arrow --standalone` copies it into the
+output folder as `<entry>.exe`; it reads `modules/standalone.json` next to itself, checks the DLL's version and calls
+`arrow_run_entry`. `tests/launch.rs` builds such a folder by hand (`cargo test -p arrow-launcher`).
 
 ### vscode-extension/
 **Contains no Arrow-language logic** — all analysis comes from the wasm frontend above.
@@ -120,7 +125,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (452 files, 203397 lines)
+src/  (452 files, 203547 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (250)
@@ -131,8 +136,8 @@ src/  (452 files, 203397 lines)
   diag_out.rs (302)
   expr_walk.rs (208)
   import_fs.rs (344)
-  interpreter.rs (1474)
-  lib.rs (1040)
+  interpreter.rs (1475)
+  lib.rs (1062)
   main.rs (5)
   module_path.rs (332)
   obj_census.rs (111)
@@ -518,7 +523,7 @@ src/  (452 files, 203397 lines)
   partial_compiler/
     mod.rs (24)
     module_compiler.rs (508)
-    standalone.rs (290)
+    standalone.rs (381)
     stub_gen.rs (358)
     llvm_codegen/
       blk.rs (967)
@@ -594,7 +599,7 @@ src/  (452 files, 203397 lines)
       codegen/
         tests.rs (27)
     standalone/
-      tests.rs (139)
+      tests.rs (175)
   readonly_fns/
     tests.rs (179)
   rs_crate/
@@ -913,8 +918,8 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   speed_milestones.ps1 (158)
   speed_modes.ps1 (431)
   speed_vs_python.ps1 (188)
-  stale_doc_refs.ps1 (169)
-  standalone_gate.ps1 (522)
+  stale_doc_refs.ps1 (172)
+  standalone_gate.ps1 (523)
   str_append_bench.ps1 (31)
   structure_check.ps1 (23)
   syntax_cov.ps1 (220)
@@ -940,12 +945,12 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (275)
+  full_compile_log.md (309)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
   IMPORT_RESOLUTION_PLAN.md (103)
-  known_bugs.md (261)
+  known_bugs.md (262)
   KNOWN_BUGS_LOG.md (285)
   known_problems.md (12)
   layout_plan.md (52)

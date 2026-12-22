@@ -142,7 +142,7 @@ fn rejects_an_entry_that_is_not_arc() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 版は `<arrow の版> layout <レイアウトの版>`。
+/// 版は `<arrow の版> layout <レイアウトの版> build <ビルドの識別子（16 桁の 16 進）>`。
 fn reports_its_version() {
     let out = Command::new(std::env::current_exe().unwrap())
         .env("AR_RT_HOST_DLL", dll_path())
@@ -152,7 +152,8 @@ fn reports_its_version() {
     let v = String::from_utf8(out.stdout).unwrap();
     let parts: Vec<&str> = v.split(' ').collect();
     assert!(
-        matches!(parts.as_slice(), [ver, "layout", n] if ver.split('.').count() == 3 && n.parse::<u32>().is_ok()),
+        matches!(parts.as_slice(), [ver, "layout", n, "build", id]
+            if ver.split('.').count() == 3 && n.parse::<u32>().is_ok() && id.len() == 16 && u64::from_str_radix(id, 16).is_ok()),
         "{v:?}"
     );
 }

@@ -14,11 +14,16 @@ fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
 
 /// [`build`]。clang が無い環境では `None`（機械語を作れないモジュールはエラーになる）。
 fn build_or_skip(entry: &Path, out: &Path) -> Option<Result<(), String>> {
+    build_with(entry, out, None)
+}
+
+/// [`build_or_skip`] に、写す起動用 exe と付属 DLL を渡す形。
+fn build_with(entry: &Path, out: &Path, runtime: Option<RuntimeFiles>) -> Option<Result<(), String>> {
     // debug ビルドの構文解析・検査は深いので、本番と同じ大きさのスタックで走らせる
     let (entry, out) = (entry.to_path_buf(), out.to_path_buf());
     let r = std::thread::Builder::new()
         .stack_size(crate::INTERP_STACK_SIZE)
-        .spawn(move || build(&entry, &out))
+        .spawn(move || build(&entry, &out, runtime.as_ref()))
         .unwrap()
         .join()
         .unwrap();
@@ -66,7 +71,7 @@ except ValueError as e:
     }
     assert_eq!(
         std::fs::read_to_string(out.join(MODULES_DIR).join(MANIFEST)).unwrap(),
-        "{\"entry\":\"app/run.arc\",\"format\":1}\n"
+        format!("{{\"entry\":\"app/run.arc\",\"format\":2,\"runtime\":\"{}\"}}\n", crate::runtime_version().to_string_lossy())
     );
     // もう一度作ると置き換わる
     build_or_skip(&d.join("app/run.ar"), &out).unwrap().unwrap();
@@ -93,10 +98,10 @@ fn the_nearest_manifest_names_the_entry() {
     let d = project(
         "manifest",
         &[
-            ("ok/modules/standalone.json", "{\"entry\":\"app/run.arc\",\"format\":1}\n"),
+            ("ok/modules/standalone.json", "{\"entry\":\"app/run.arc\",\"format\":2,\"runtime\":\"x\"}\n"),
             ("ok/modules/app/run.arc", ""),
             ("ok/modules/app/other.arc", ""),
-            ("old/modules/standalone.json", "{\"entry\":\"run.arc\",\"format\":0}\n"),
+            ("old/modules/standalone.json", "{\"entry\":\"run.arc\",\"format\":1}\n"),
             ("old/modules/run.arc", ""),
             ("bad/modules/standalone.json", "{\"entry\":"),
             ("bad/modules/run.arc", ""),
@@ -105,9 +110,40 @@ fn the_nearest_manifest_names_the_entry() {
     );
     assert_eq!(is_build_entry(&d.join("ok/modules/app/run.arc")), Ok(true));
     assert_eq!(is_build_entry(&d.join("ok/modules/app/other.arc")), Ok(false));
-    assert!(is_build_entry(&d.join("old/modules/run.arc")).is_err_and(|e| e.contains("\"format\": 1")));
+    assert!(is_build_entry(&d.join("old/modules/run.arc")).is_err_and(|e| e.contains("\"format\": 2")));
     assert!(is_build_entry(&d.join("bad/modules/run.arc")).is_err());
     assert_eq!(is_build_entry(&d.join("none/run.arc")), Ok(false));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// 起動用 exe を入口の名前で、付属 DLL をそのままの名前で写す。作り直すと置き換わり、ほかの人のフォルダのファイルは上書きしない（3-4）。
+/// 写すファイルの中身は見ない（版を照らすのは `RuntimeFiles::beside_this_exe`）ので、ここでは文字列のファイルで代える。
+#[test]
+fn the_launcher_and_the_dll_are_copied_into_the_folder() {
+    let d = project(
+        "runtime",
+        &[("app/hello.ar", "print(1)\n"), ("taken/hello.exe", "mine"), ("bin/launcher", "L1"), ("bin/dll", "D1")],
+    );
+    let runtime = RuntimeFiles { launcher: d.join("bin/launcher"), dll: d.join("bin/dll") };
+    let out = d.join("out");
+    let Some(r) = build_with(&d.join("app/hello.ar"), &out, Some(runtime.clone())) else { return };
+    r.unwrap();
+    let exe = out.join(format!("hello{}", std::env::consts::EXE_SUFFIX));
+    let dll = out.join(dll_file_name());
+    assert_eq!((std::fs::read_to_string(&exe).unwrap(), std::fs::read_to_string(&dll).unwrap()), ("L1".into(), "D1".into()));
+    assert!(out.join(MODULES_DIR).join("hello.arc").is_file());
+    // 作り直すと置き換わる（一時ファイルは残らない）
+    std::fs::write(d.join("bin/launcher"), "L2").unwrap();
+    build_with(&d.join("app/hello.ar"), &out, Some(runtime.clone())).unwrap().unwrap();
+    assert_eq!(std::fs::read_to_string(&exe).unwrap(), "L2");
+    let mut names: Vec<String> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    assert_eq!(names, [dll_file_name(), format!("hello{}", std::env::consts::EXE_SUFFIX), MODULES_DIR.to_string()]);
+    // `--standalone` が作っていないフォルダの exe は上書きしない
+    let e = build_with(&d.join("app/hello.ar"), &d.join("taken"), Some(runtime)).unwrap().unwrap_err();
+    assert!(e.contains("was not made by `--standalone`") && e.contains("hello"), "{e}");
+    assert_eq!(std::fs::read_to_string(d.join("taken/hello.exe")).unwrap(), "mine");
+    assert!(!d.join("taken").join(MODULES_DIR).exists());
     let _ = std::fs::remove_dir_all(&d);
 }
 

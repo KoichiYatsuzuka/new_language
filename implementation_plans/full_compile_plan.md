@@ -53,12 +53,13 @@
 | 済み | 日付 | 試験（目標 1 / 2） |
 |---|---|---|
 | 1-1〜2-2 | 2026-12-21 | 0 / 624・0 / 624（ビルドのコマンドが無い） |
-| 2-3 | 2026-12-21 | 同上（起動用 exe が無い。`arrow.exe` で入口の `.arc` を走らせると、621 件中 617 件が `arrow x.ar` と同じ） |
-| 2-4〜3-3 | 2026-12-22 | 同上（numpy の 4 件は外した・open_bugs.md #2）。3-3 の DLL で入口の `.arc` を走らせると 624 件中 623 件が同じ |
+| 2-3 | 2026-12-21 | 同上（`arrow.exe` で入口の `.arc` を走らせると、621 件中 617 件が `arrow x.ar` と同じ） |
+| 2-4〜3-3 | 2026-12-22 | 同上（numpy の 4 件は外した・open_bugs.md #2） |
+| 3-4 | 2026-12-22 | 623 / 624（`recursion_limit` が落ちる・open_bugs.md #1）・0 / 624 |
 
 調べた結果と測った数は [full_compile_log.md](../implementation_logs/full_compile_log.md)。
 
-1-1 の試験が前提とするビルドの形（3-4・4-2 はこれに合わせるか、試験を直す）: `arrow --standalone <入口>.ar -o <dir>`（目標 1）/ `--standalone-exe`（目標 2）が `<dir>` に全部を出し、`<dir>\<入口の名前>.exe` を引数なしで走らせる。
+1-1 の試験が前提とするビルドの形（4-2 はこれに合わせるか、試験を直す）: `arrow --standalone <入口>.ar -o <dir>`（目標 1）/ `--standalone-exe`（目標 2）が `<dir>` に全部を出し、`<dir>\<入口の名前>.exe` を引数なしで走らせる。
 
 ### フェーズ 1: 試験と調べ
 
@@ -84,7 +85,7 @@
 | 3-1 | ✅ `python312.dll` を初めて使うときに読む（D-3）。C ランタイムを D-2 の形にした |
 | 3-2 | ✅ `main.rs` の中身を lib（`lib.rs`）に移し、`arrow.exe` は薄い入口にした |
 | 3-3 | ✅ VM を含む付属 DLL `arrow_runtime.dll`（`crates/arrow-runtime`）。公開は入口の `.arc` を実行する関数と版だけ。エラーのファイル名は入口からの相対 |
-| 3-4 | 起動用 exe を作る（引数・終了コード・標準入出力を `arrow.exe` と同じにする）。`--standalone` が exe と付属 DLL を出力のフォルダに写し、版を `standalone.json` に書いて照らす |
+| 3-4 | ✅ 起動用 exe（`crates/arrow-launcher`）。`--standalone` が `<入口の名前>.exe` と付属 DLL を写し、版を `standalone.json` に書いて照らす |
 | 3-5 | Python を使うプログラムを単独で動かす: `python312.dll` と標準ライブラリの探し方を決め（今は PATH だけ）、読めなければ何が足りないかを示す例外にする（U-6） |
 | 3-6 | 目標 1 の完了条件を確かめ、例題・スキル・`release.ps1` を合わせる |
 

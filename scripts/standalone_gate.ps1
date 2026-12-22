@@ -14,7 +14,8 @@
 #        目標 2: arrow.exe --standalone-exe <テスト>.ar -o <出力のフォルダ>    → <名前>.exe 1 つだけ
 #      どちらも、走らせるのは <出力のフォルダ>\<テストの名前>.exe（引数なし）。C / C++・C#・JS・Rust を
 #      使うテストは、ビルドがエラーで止まることを確かめる（D-1）。Python のテストは今は数えない（3-5 で足す）。
-#      ⚠ `--standalone` は `.arc` の一式だけを出す（2-3）。起動用 exe はまだ無い（3-4・4-2 で作る。名前を変えたらここも変える）。最初の 1 件で
+#      ⚠ `--standalone` は -Exe の隣の起動用 exe（`arrow_launcher.exe`）を <名前>.exe として、付属 DLL（`arrow_runtime.dll`）と一緒に写す
+#        （3-4。先に `cargo build --release -p arrow-runtime -p arrow-launcher`）。`--standalone-exe` はまだ無い（4-2）。最初の 1 件で
 #        <名前>.exe ができなければ、全部を「ビルドできない」と数えて終わる。
 #   4. ビルドが終わったら写した gate/ を消す（生成物にソースの絶対パスが残っていても読めないように）。
 #   5. 出力のフォルダを確かめる:

@@ -213,7 +213,16 @@ Entry point called by `lib.rs` when `--compile` is given.
 
 Compiles the entry and every Arrow module it reaches into `<dir>/modules/`, keeping their relative positions (from the common
 ancestor directory), and records the entry in `<dir>/modules/standalone.json`. The import rules (`src/module_path.rs`) therefore
-find the same modules under the same names. Run it with `arrow <dir>/modules/<entry>.arc` (the launcher comes with 3-4).
+find the same modules under the same names. It also copies the launcher next to `arrow.exe` (`arrow_launcher.exe`) as
+`<dir>/<entry stem>.exe` and the auxiliary DLL as `<dir>/arrow_runtime.dll` (3-4): run `<dir>/<entry stem>.exe [args]`
+(`arrow <dir>/modules/<entry>.arc` still works).
+
+- `standalone.json` is `{"entry": "app/run.arc", "format": 2, "runtime": "<runtime_version>"}`. `RuntimeFiles::beside_this_exe`
+  refuses to build when the launcher or the DLL is missing, or when the DLL's `arrow_runtime_version` differs from this arrow's
+  (`build <id>` is `build.rs`'s `ARROW_BUILD_ID`, a hash of `src/`, `Cargo.*`, features, profile — a stale DLL is caught). The launcher
+  (`crates/arrow-launcher`, no VM) reads the manifest next to itself, loads the DLL from its own folder only, refuses a DLL whose
+  version differs from `runtime`, passes every argument as a user argument and exits with the DLL's code.
+- Files in an output folder that `--standalone` did not make (no manifest) are never overwritten, the `<stem>.exe` included.
 
 - The modules are the files the import processing really read (`parser/imports/standalone.rs` `StandaloneScan`, carried by
   `Parser::standalone`). Each is parsed again with the entry's directory as its root (`Parser::set_root_dir`), one per thread.
@@ -226,7 +235,7 @@ find the same modules under the same names. Run it with `arrow <dir>/modules/<en
 
 Contains the VM and runs an entry `.arc`: `int32_t arrow_run_entry(const char *entry, int32_t argc, const char *const *argv)`
 (UTF-8; returns the exit code like `arrow.exe`: 0 / 1 / 101; once per process) and `const char *arrow_runtime_version(void)`
-(`"<arrow version> layout <OBJECT_LAYOUT>"`). Nothing else is exported.
+(`"<arrow version> layout <OBJECT_LAYOUT> build <ARROW_BUILD_ID>"`). Nothing else is exported.
 - ⚠ A cdylib exports every `#[no_mangle]` function of the crates it links, so the root lib has none: `ar_event_fire` is handed to
   bridges as a pointer, and `build.rs`'s assembly calls `__ar_py_lazy_load` through `sym`. Check `dumpbin /exports` after adding one.
 - File names in errors are relative to the entry's directory, whatever the working directory (`Parser::shown_root`,

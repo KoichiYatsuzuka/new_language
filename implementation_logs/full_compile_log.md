@@ -307,3 +307,33 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
   （負の対照も 1,189 / 1,189）。`cargo test`: 1,737 件中 1,736 件（DxLib の 1 件）。拡張の wasm もビルドできる。1-1 の試験は 0 / 624（起動用 exe が無い）。
 - 速さは測っていない（VM と生成コードの経路は変えていない。`compare_bytecode` が同じ）。
 - 見つけて起票したもの: open_bugs.md #123（`args` の並びが走らせるたびに変わる・`arrow.exe` も同じ）。
+
+## 3-4 起動用 exe を作り、`--standalone` が exe と付属 DLL を写す（2026-12-22）
+
+### 作り方
+
+- 別のクレート `crates/arrow-launcher`（ワークスペースのメンバー・bin `arrow_launcher`・依存は libloading と serde_json だけ）。
+  `cargo build --release -p arrow-runtime -p arrow-launcher` で `arrow.exe` の隣に `arrow_launcher.exe`（248 KB）と DLL ができる。
+  PE の import は kernel32・ntdll・api-ms-win-crt だけ（VCRUNTIME も Python も無い）。
+- 起動用 exe がすること: 自分のフォルダの `modules/standalone.json` を読み、同じフォルダの `arrow_runtime.dll` を読み（作業ディレクトリや PATH の
+  DLL は使わない）、DLL の版と `standalone.json` の `runtime` を照らし、`arrow_run_entry` に入口と引数を渡して、その終了コードで終わる。
+  引数は UTF-8 でなければエラー。どの失敗も `Error: …` を出して exit 1。
+- `standalone.json` は format 2: `{"entry":"app/run.arc","format":2,"runtime":"<版>"}`。版は `"0.14.3 layout 12 build 510e4deb7eb4efd2"`。
+  - `build` は `build.rs` の `emit_build_id` が作る: src/ の全ファイル・`build.rs`・`Cargo.toml`・`Cargo.lock`・feature・profile・target の
+    FNV-1a 64。クレートの版と `OBJECT_LAYOUT` だけだと、ソースを直して作り直した DLL と古い `.arc` の組み合わせを見分けられないため。
+- `--standalone` は `arrow.exe` の隣の `arrow_launcher.exe` と DLL を、`<dir>/<入口の名前>.exe` と `<dir>/arrow_runtime.dll` に写す
+  （`RuntimeFiles::beside_this_exe`）。隣に無いとき・DLL の版が `arrow.exe` と違うとき（debug の DLL など）はビルドの前にエラーにする。
+  - 写し先に同じ名前のファイルがあり、そのフォルダに自分の `standalone.json` が無いときは上書きしない（利用者のファイルを消さない）。
+  - 写しは `<名前>.<pid>.tmp` に書いてから名前を変える（途中で止まっても壊れた exe を残さない）。
+
+### 確かめ
+
+- `cargo test -p arrow-launcher`（`tests/launch.rs`）: 手で組んだフォルダ（起動用 exe・DLL・ソースだけの `.arc`）を別の作業ディレクトリから走らせる。
+  引数の並び・exit 0 / 1・モジュールのエラーのファイル名が `sub\m.ar`（絶対パスが出ない）・版の違う DLL を断る・壊れたフォルダ（format が違う・
+  `standalone.json` が無い・作業ディレクトリに置いた DLL は使わない）の 3 件が合格。`<module>` の行の `File ""` は open_bugs.md #11 なので見ない。
+- `cargo test --lib standalone`: 5 件（偽の exe と DLL を写し、作り直しで置き換わり `.tmp` が残らないこと・他人のフォルダの `hello.exe` を
+  上書きしないことを含む）。`cargo test -p arrow-runtime`: 4 件。`cargo test`: 1,739 件中 1,738 件（DxLib の 1 件）。
+- 1-1 の試験（目標 1）: **624 件中 623 件**。残りは `recursion_limit`（open_bugs.md #1）。ビルド 244.6 秒・実行 70.1 秒。目標 2 は 0 / 624。
+- `gates_every_time`: 1,189 件中 1,183 件（numpy の 6 件・open_bugs.md #2）。3-2 の exe との `compare_outputs` と `compare_bytecode` は
+  1,189 / 1,189 が同じ。DLL の公開は今も 2 つだけ。
+- 速さは測っていない（VM と生成コードの経路は変えていない。`compare_bytecode` が同じ）。

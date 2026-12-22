@@ -1,4 +1,5 @@
 // build.rs — `python312.dll` を初めて使うときに読むための、関数の入口と書き換えるスロットを作る（full_compile_plan.md 3-1・D-3）。
+// ビルドの識別子 `ARROW_BUILD_ID` も作る（`emit_build_id`・3-4）。
 //
 // ⚠⚠ pyo3 は `python312.lib`（Python の `libs` にある import ライブラリ）をリンクするので、そのままでは `arrow.exe` が起動するときに
 //   OS が `python312.dll` を読み、無ければ起動しない（0xC0000135）。OS の遅延読み込み（`/DELAYLOAD`）は、pyo3 が `PyExc_ValueError` などの
@@ -18,6 +19,7 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=PYO3_PYTHON");
+    emit_build_id();
     let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
     if !windows || std::env::var_os("CARGO_FEATURE_NATIVE").is_none() {
         return;
@@ -42,6 +44,51 @@ fn main() {
     let src = generate(&imports, &dll, &lib);
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("py_dll_slots.rs");
     std::fs::write(&out, src).unwrap_or_else(|e| panic!("build.rs: cannot write '{}': {e}", out.display()));
+}
+
+/// ビルドの識別子 `ARROW_BUILD_ID`（`arrow::runtime_version` に入る・full_compile_plan.md 3-4）: `src/` の全ファイル・`build.rs`・
+/// `Cargo.toml`・`Cargo.lock`・有効な feature・プロファイル・ターゲットの FNV-1a（64 bit）。`arrow.exe` と付属 DLL は同じ lib から
+/// 作るので、同じソースから作れば同じになる。`--standalone` が付属 DLL の古さを見分け、起動用 exe が `.arc` を作った arrow と DLL を照らす。
+/// ⚠ `src/` の何を変えても、このスクリプトは走り直す（ディレクトリの `rerun-if-changed` は下を全部見る）。
+fn emit_build_id() {
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    collect_files(&root.join("src"), &mut files);
+    files.sort();
+    files.extend(["build.rs", "Cargo.toml", "Cargo.lock"].map(|f| root.join(f)).into_iter().filter(|p| p.is_file()));
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for b in bytes.iter().chain([&0u8]) {
+            hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for f in &files {
+        let rel = f.strip_prefix(&root).unwrap_or(f);
+        feed(rel.to_string_lossy().as_bytes());
+        feed(&std::fs::read(f).unwrap_or_else(|e| panic!("build.rs: cannot read '{}': {e}", f.display())));
+    }
+    let mut keys: Vec<String> = std::env::vars().map(|(k, _)| k).filter(|k| k.starts_with("CARGO_FEATURE_")).collect();
+    keys.sort();
+    keys.extend(["PROFILE", "TARGET"].map(|k| std::env::var(k).unwrap_or_default()));
+    for k in &keys {
+        feed(k.as_bytes());
+    }
+    println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed=Cargo.lock");
+    println!("cargo:rustc-env=ARROW_BUILD_ID={hash:016x}");
+}
+
+fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("build.rs: cannot read '{}': {e}", dir.display()));
+    for e in entries {
+        let path = e.unwrap_or_else(|e| panic!("build.rs: cannot read '{}': {e}", dir.display())).path();
+        if path.is_dir() {
+            collect_files(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
 }
 
 /// pyo3 がリンクする import ライブラリ（`<base_prefix>\libs\python3XY.lib`）と DLL の名前（`python3XY.dll`）。

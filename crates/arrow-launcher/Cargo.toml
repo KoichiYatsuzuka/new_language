@@ -1,0 +1,22 @@
+# 起動用 exe `arrow_launcher.exe`（full_compile_plan.md 3-4）。`arrow --standalone` が出力のフォルダに `<入口の名前>.exe` として写す。
+# 隣の付属 DLL（`arrow_runtime.dll`・crates/arrow-runtime）を読み、`modules/standalone.json` の入口の `.arc` を走らせる。
+#
+# ビルド: `cargo build --release -p arrow-launcher` → `target/release/arrow_launcher.exe`
+# ⚠ VM を含まない（ルートの `arrow` に依存しない）。ルートのワークスペースのメンバー（同じ target・同じ C ランタイムの設定・D-2）。
+[package]
+name = "arrow-launcher"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "arrow_launcher"
+path = "src/main.rs"
+
+[dependencies]
+libloading = "0.8"
+serde_json = "1"
+
+[dev-dependencies]
+# 結合テストが付属 DLL を使う（テストの前に DLL がビルドされる）
+arrow-runtime = { path = "../arrow-runtime" }

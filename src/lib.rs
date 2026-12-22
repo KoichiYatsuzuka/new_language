@@ -771,7 +771,11 @@ fn interpreter_main() {
         }
 
         Mode::Standalone(entry, out) => {
-            if let Err(e) = partial_compiler::standalone::build(std::path::Path::new(&entry), std::path::Path::new(&out)) {
+            // 起動用 exe と付属 DLL は、コンパイルする前に確かめる（無い・古いならすぐ止める）
+            let built = partial_compiler::standalone::RuntimeFiles::beside_this_exe().and_then(|runtime| {
+                partial_compiler::standalone::build(std::path::Path::new(&entry), std::path::Path::new(&out), Some(&runtime))
+            });
+            if let Err(e) = built {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
@@ -924,12 +928,14 @@ fn run_entry_on_thread(entry: &str, args: &[String]) -> i32 {
     }
 }
 
-/// 付属 DLL の版（`arrow_runtime_version`）: クレートの版と、`.arc` の生成コードが前提にするオブジェクトのレイアウトの版
-/// （[`arc_format::OBJECT_LAYOUT`]）。起動用 exe が、ビルドしたときの版と照らす（3-4）。
+/// 付属 DLL の版（`arrow_runtime_version`）: クレートの版・`.arc` の生成コードが前提にするオブジェクトのレイアウトの版
+/// （[`arc_format::OBJECT_LAYOUT`]）・ビルドの識別子（`build.rs` が作る `ARROW_BUILD_ID`。同じソースと設定から作れば同じ）。
+/// `--standalone` は隣の付属 DLL がこの `arrow.exe` と同じかを照らしてから写し、この版を `standalone.json` に書く。起動用 exe は
+/// 読み込んだ DLL の版と照らす（3-4）。
 pub fn runtime_version() -> &'static std::ffi::CStr {
     static VERSION: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
     VERSION.get_or_init(|| {
-        let v = format!("{} layout {}", env!("CARGO_PKG_VERSION"), arc_format::OBJECT_LAYOUT);
+        let v = format!("{} layout {} build {}", env!("CARGO_PKG_VERSION"), arc_format::OBJECT_LAYOUT, env!("ARROW_BUILD_ID"));
         std::ffi::CString::new(v).expect("the version has no NUL")
     })
 }

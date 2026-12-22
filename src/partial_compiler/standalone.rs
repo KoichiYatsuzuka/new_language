@@ -4,7 +4,9 @@
 // 出すもの:
 //
 // ```text
-// <フォルダ>/modules/standalone.json      {"format": 1, "entry": "app/run.arc"}
+// <フォルダ>/run.exe                      起動用 exe（`arrow.exe` の隣の `arrow_launcher.exe` を入口の名前で写す・3-4）
+// <フォルダ>/arrow_runtime.dll            付属 DLL（`arrow.exe` の隣のもの。VM を含む・3-3）
+// <フォルダ>/modules/standalone.json      {"entry": "app/run.arc", "format": 2, "runtime": "<付属 DLL の版>"}
 // <フォルダ>/modules/app/run.arc          入口
 // <フォルダ>/modules/lib/util.arc         import したモジュール
 // ```
@@ -31,7 +33,66 @@ use std::rc::Rc;
 /// 出力のフォルダの中の、モジュールを置くディレクトリと、その中の入口の記録。
 pub const MODULES_DIR: &str = "modules";
 pub const MANIFEST: &str = "standalone.json";
-const MANIFEST_FORMAT: u32 = 1;
+/// `standalone.json` の形の版。2: 付属 DLL の版 `runtime` を足した（3-4・起動用 exe が照らす。`crates/arrow-launcher` も同じ値）。
+const MANIFEST_FORMAT: u32 = 2;
+
+/// 出力のフォルダに写す起動用 exe と付属 DLL（full_compile_plan.md 3-4）。
+#[derive(Clone)]
+pub struct RuntimeFiles {
+    pub launcher: PathBuf,
+    pub dll: PathBuf,
+}
+
+/// 付属 DLL のファイル名（`arrow_runtime.dll`）。起動用 exe が自分のフォルダで探す名前。
+fn dll_file_name() -> String {
+    format!("{}arrow_runtime{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX)
+}
+
+impl RuntimeFiles {
+    /// この `arrow.exe` の隣にある起動用 exe と付属 DLL。無い・付属 DLL がこの `arrow.exe` と別のソースから作ったもの（版が違う）ならエラー。
+    /// ⚠ 開発中も配布の形も、3 つは同じフォルダに置く（`target/release`・`release.ps1` の配布先）。
+    pub fn beside_this_exe() -> Result<Self, String> {
+        let exe = std::env::current_exe().map_err(|e| format!("Error: cannot find arrow's own file: {e}"))?;
+        let dir = exe.parent().unwrap_or(Path::new(""));
+        let files = RuntimeFiles {
+            launcher: dir.join(format!("arrow_launcher{}", std::env::consts::EXE_SUFFIX)),
+            dll: dir.join(dll_file_name()),
+        };
+        const HOW: &str = "build them with `cargo build --release -p arrow-runtime -p arrow-launcher`";
+        for f in [&files.launcher, &files.dll] {
+            if !f.is_file() {
+                return Err(format!("Error: '{}' is not next to arrow; {HOW}", f.display()));
+            }
+        }
+        let have = dll_version(&files.dll)?;
+        let want = crate::runtime_version().to_string_lossy();
+        if have != want {
+            return Err(format!(
+                "Error: '{}' is version '{have}', but this arrow is '{want}' (they were built from different sources or settings); {HOW}",
+                files.dll.display()
+            ));
+        }
+        Ok(files)
+    }
+}
+
+/// 付属 DLL の `arrow_runtime_version`。
+/// ⚠ 読んだ DLL は手放さない（Rust の DLL を手放すと、DLL の中の後始末が走る時期を決められない。`--standalone` の 1 回だけ）。
+#[cfg(feature = "native")]
+fn dll_version(dll: &Path) -> Result<String, String> {
+    type Version = unsafe extern "C" fn() -> *const std::ffi::c_char;
+    let lib = unsafe { libloading::Library::new(dll) }.map_err(|e| format!("Error: cannot load '{}': {e}", dll.display()))?;
+    let f = unsafe { lib.get::<Version>(b"arrow_runtime_version\0") }
+        .map_err(|e| format!("Error: '{}' is not arrow's auxiliary DLL: {e}", dll.display()))?;
+    let v = unsafe { std::ffi::CStr::from_ptr(f()) }.to_string_lossy().into_owned();
+    std::mem::forget(lib);
+    Ok(v)
+}
+
+#[cfg(not(feature = "native"))]
+fn dll_version(dll: &Path) -> Result<String, String> {
+    Err(format!("Error: this arrow cannot load DLLs (no feature `native`), so it cannot check '{}'", dll.display()))
+}
 
 /// ソースを構文解析・展開・静的に検査して、コンパイルに渡す形にする（`--compile` と `--standalone` が使う）。
 ///
@@ -95,13 +156,30 @@ struct Built {
     functions: usize,
 }
 
-/// 入口 `entry`（`.ar` か `.arc`）から届く全モジュールをコンパイルして、`out/modules/` に置く。
-pub fn build(entry: &Path, out: &Path) -> Result<(), String> {
+/// 入口 `entry`（`.ar` か `.arc`）から届く全モジュールをコンパイルして、`out/modules/` に置く。`runtime` があれば、起動用 exe を
+/// `out/<入口の名前>.exe`、付属 DLL を `out/` に写す（`None` はモジュールだけ・単体テスト）。
+pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>) -> Result<(), String> {
     let modules_dir = out.join(MODULES_DIR);
-    if modules_dir.exists() && !modules_dir.join(MANIFEST).is_file() {
+    let ours = modules_dir.join(MANIFEST).is_file();
+    if modules_dir.exists() && !ours {
         return Err(format!(
             "Error: '{}' already exists and was not made by `--standalone`; choose another output folder",
             modules_dir.display()
+        ));
+    }
+    let stem = entry.file_stem().ok_or_else(|| format!("Error: '{}' has no file name", entry.display()))?;
+    let copies: Vec<(&Path, PathBuf)> = match runtime {
+        Some(r) => vec![
+            (r.launcher.as_path(), out.join(format!("{}{}", stem.to_string_lossy(), std::env::consts::EXE_SUFFIX))),
+            (r.dll.as_path(), out.join(dll_file_name())),
+        ],
+        None => Vec::new(),
+    };
+    // ⚠ `--standalone` が作っていないフォルダのファイルは上書きしない（`modules` と同じ）
+    if let Some((_, to)) = copies.iter().find(|(_, to)| !ours && to.exists()) {
+        return Err(format!(
+            "Error: '{}' already exists and was not made by `--standalone`; choose another output folder",
+            to.display()
         ));
     }
 
@@ -134,6 +212,14 @@ pub fn build(entry: &Path, out: &Path) -> Result<(), String> {
             }
             format!("Error: cannot write to '{}': {e}", out.display())
         })?;
+    // 起動用 exe と付属 DLL。隣に写してから名前を変える（前に作ったものを置き換える。走っている exe は置き換えられずエラー）
+    for (from, to) in &copies {
+        let tmp = to.with_extension(format!("{}.tmp", std::process::id()));
+        std::fs::copy(from, &tmp).and_then(|_| std::fs::rename(&tmp, to)).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("Error: cannot write '{}': {e}", to.display())
+        })?;
+    }
 
     for b in &built {
         println!("Compiled : {} ({} function(s))", modules_dir.join(&b.rel).display(), b.functions);
@@ -145,6 +231,9 @@ pub fn build(entry: &Path, out: &Path) -> Result<(), String> {
         );
     }
     println!("Entry    : {}", modules_dir.join(&entry_rel).display());
+    if let Some((_, exe)) = copies.first() {
+        println!("Program  : {}", exe.display());
+    }
     Ok(())
 }
 
@@ -276,7 +365,9 @@ fn write_modules(
         std::fs::write(&path, &b.bytes)?;
     }
     let entry: Vec<_> = entry_rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    let manifest = serde_json::json!({ "format": MANIFEST_FORMAT, "entry": entry.join("/") });
+    // `runtime` はこの arrow の版（写す付属 DLL と同じ・`RuntimeFiles::beside_this_exe` が照らした）
+    let runtime = crate::runtime_version().to_string_lossy();
+    let manifest = serde_json::json!({ "format": MANIFEST_FORMAT, "entry": entry.join("/"), "runtime": runtime });
     std::fs::write(dir.join(MANIFEST), format!("{manifest}\n"))
 }
 

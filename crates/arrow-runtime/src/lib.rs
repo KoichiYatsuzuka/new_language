@@ -6,7 +6,8 @@
 //! // 入口の .arc を実行し、プロセスの終了コード（0 = 正常・1 = エラー・101 = パニック）を返す。
 //! // argv は利用者の引数（起動用 exe の引数から exe の名前を除いたもの）。1 つのプロセスで 1 回だけ呼ぶこと。
 //! int32_t arrow_run_entry(const char *entry, int32_t argc, const char *const *argv);
-//! // この DLL の版（"<arrow の版> layout <オブジェクトのレイアウトの版>"）。.arc と合うかを確かめるのに使う。
+//! // この DLL の版（"<arrow の版> layout <オブジェクトのレイアウトの版> build <ビルドの識別子>"）。.arc と合うかを確かめるのに使う
+//! // （起動用 exe が standalone.json の runtime と照らす・3-4）。
 //! const char *arrow_runtime_version(void);
 //! ```
 //!
