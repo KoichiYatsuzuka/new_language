@@ -116,20 +116,12 @@
    "max": 6332,
    "reason": "フェーズ 6: full_compile が触る範囲"
   },
-  "src/type_check/errors.rs": {
-   "max": 1524,
-   "reason": "フェーズ 3 で直す"
-  },
-  "src/type_check/infer.rs": {
-   "max": 1093,
-   "reason": "フェーズ 3 で直す"
-  },
   "src/type_check/registry/builder.rs": {
    "max": 1079,
    "reason": "フェーズ 3 で直す"
   },
   "src/type_check/stmt/resolve.rs": {
-   "max": 1054,
+   "max": 1023,
    "reason": "フェーズ 3 で直す"
   },
   "src/type_check/types.rs": {
@@ -306,28 +298,12 @@
    "max": 340,
    "reason": "フェーズ 4 で直す"
   },
-  "src/type_check/call_check.rs::infer_call_inner": {
-   "max": 614,
-   "reason": "フェーズ 3 で直す"
-  },
-  "src/type_check/errors.rs::detail_str": {
-   "max": 520,
-   "reason": "フェーズ 3 で直す"
-  },
-  "src/type_check/infer.rs::infer_inner": {
-   "max": 664,
-   "reason": "フェーズ 3 で直す"
-  },
   "src/type_check/infer/attr.rs::infer_attr": {
    "max": 241,
    "reason": "フェーズ 3 で直す"
   },
   "src/type_check/registry/builder.rs::collect": {
    "max": 353,
-   "reason": "フェーズ 3 で直す"
-  },
-  "src/type_check/stmt/check.rs::check_stmt_inner": {
-   "max": 837,
    "reason": "フェーズ 3 で直す"
   },
   "src/type_check/stmt/check/assign.rs::check_attr_assign_value": {
@@ -658,21 +634,13 @@
    "max": 7439,
    "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす"
   },
-  "StaticTypeError": {
-   "max": 583,
-   "reason": "フェーズ 3 で直す"
-  },
   "Stmt": {
    "max": 590,
    "reason": "フェーズ 4 で直す"
   },
   "TypeChecker": {
-   "max": 13250,
+   "max": 12593,
    "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす"
-  },
-  "TypeErrorKind": {
-   "max": 804,
-   "reason": "フェーズ 3 で直す"
   },
   "TypeRegistry": {
    "max": 522,

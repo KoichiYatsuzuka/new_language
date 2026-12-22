@@ -282,7 +282,7 @@ fn parse_c_int(t: &str) -> Option<i64> {
 // ── What can cross the boundary today (ffi_value_exchange_plan.md 1-2) ──────
 
 /// 型スタブで「この関数は今は使えない」を表すデコレータ（`Expr::Str`）の接頭辞。続きが理由。
-/// パーサ（`parser/imports/cpp.rs`）が付け、型検査（`TypeErrorKind::FfiUnsupported`）が読む。
+/// パーサ（`parser/imports/cpp.rs`）が付け、型検査（`CallError::FfiUnsupported`）が読む。
 /// ⚠ C/C++ のスタブは実行時には実行されないので、この文字列のデコレータが評価されることはない。
 pub const FFI_UNSUPPORTED_MARK: &str = "ffi-unsupported: ";
 

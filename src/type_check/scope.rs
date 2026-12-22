@@ -1,7 +1,7 @@
 use crate::ast::{Accessibility, Expr};
 use crate::token::Span;
 
-use super::errors::{StaticTypeError, StaticTypeWarning, TypeErrorKind};
+use super::errors::{MutabilityError, StaticTypeError, StaticTypeWarning, TypeErrorKind};
 use super::types::{InferredType, ModuleVars, VarAttr, VarInfo};
 use super::TypeChecker;
 
@@ -524,14 +524,14 @@ impl TypeChecker {
         match self.readonly_on_path(object) {
             Some(ReadOnly::Const { owner, member }) => {
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::ModifyConst { owner, member },
+                    kind: TypeErrorKind::Mutability(MutabilityError::ModifyConst { owner, member }),
                     span: Some(span.clone()),
                 });
                 return;
             }
             Some(ReadOnly::Immutable { name }) => {
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::MutatingMethodOnImmutable { method: attr.to_string(), root_name: name },
+                    kind: TypeErrorKind::Mutability(MutabilityError::MutatingMethodOnImmutable { method: attr.to_string(), root_name: name }),
                     span: Some(span.clone()),
                 });
                 return;
@@ -547,10 +547,10 @@ impl TypeChecker {
         }
         let root_name = Self::path_root_ident(object).unwrap_or("").to_string();
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::MutatingMethodOnImmutable {
+            kind: TypeErrorKind::Mutability(MutabilityError::MutatingMethodOnImmutable {
                 method: attr.to_string(),
                 root_name,
-            },
+            }),
             span: Some(span.clone()),
         });
     }
@@ -586,7 +586,7 @@ impl TypeChecker {
         // `let` フィールドの先（`p.a.bump()`）は、根の変数ではなくそのフィールドを示す（embedded_let_plan.md D-1）
         if let Some(ReadOnly::LetField { class_name, field_name }) = self.readonly_on_path(object) {
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::ModifyLetField { class_name, field_name },
+                kind: TypeErrorKind::Mutability(MutabilityError::ModifyLetField { class_name, field_name }),
                 span: Some(span.clone()),
             });
             return;
@@ -596,10 +596,10 @@ impl TypeChecker {
         }
         let root_name = Self::path_root_ident(object).unwrap_or("").to_string();
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::MutatingMethodOnImmutable {
+            kind: TypeErrorKind::Mutability(MutabilityError::MutatingMethodOnImmutable {
                 method: method.to_string(),
                 root_name,
-            },
+            }),
             span: Some(span.clone()),
         });
     }
@@ -709,20 +709,20 @@ impl TypeChecker {
         if let (Some((o, _)), Some(attr)) = (&owner, attr) {
             let kind = match o {
                 MemberOwner::Class(c) if self.is_const_member(c, attr) && !data_descriptor => {
-                    Some(TypeErrorKind::AssignToConst { owner: c.clone(), member: attr.to_string() })
+                    Some(TypeErrorKind::Mutability(MutabilityError::AssignToConst { owner: c.clone(), member: attr.to_string() }))
                 }
                 MemberOwner::Class(_) => None,
                 MemberOwner::Module { members, vars } => match vars.attrs.get(attr) {
                     Some(VarAttr::Const) => {
-                        Some(TypeErrorKind::AssignToConst { owner: vars.name.clone(), member: attr.to_string() })
+                        Some(TypeErrorKind::Mutability(MutabilityError::AssignToConst { owner: vars.name.clone(), member: attr.to_string() }))
                     }
                     Some(VarAttr::Mut) => None,
                     Some(VarAttr::Let | VarAttr::Imported { .. }) => {
-                        Some(TypeErrorKind::AssignToImmutable { name: format!("{}.{attr}", vars.name) })
+                        Some(TypeErrorKind::Mutability(MutabilityError::AssignToImmutable { name: format!("{}.{attr}", vars.name) }))
                     }
                     // 変数でないメンバー（関数・クラス・サブモジュール）は付け替えられない。
                     None if members.contains(attr) => {
-                        Some(TypeErrorKind::AssignToImmutable { name: format!("{}.{attr}", vars.name) })
+                        Some(TypeErrorKind::Mutability(MutabilityError::AssignToImmutable { name: format!("{}.{attr}", vars.name) }))
                     }
                     None => None,
                 },
@@ -747,10 +747,10 @@ impl TypeChecker {
         }
         if self.registry.field_is_mutable(&class_name, attr) == Some(false) {
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::AssignToImmutableField {
+                kind: TypeErrorKind::Mutability(MutabilityError::AssignToImmutableField {
                     field_name: attr.to_string(),
                     class_name,
-                },
+                }),
                 span,
             });
         }
@@ -822,9 +822,9 @@ impl ReadOnly {
     /// 経路の途中のこれを書き換えようとしたときのエラー。
     pub(super) fn modify_error(self) -> TypeErrorKind {
         match self {
-            ReadOnly::Const { owner, member } => TypeErrorKind::ModifyConst { owner, member },
-            ReadOnly::Immutable { name } => TypeErrorKind::AssignToImmutable { name },
-            ReadOnly::LetField { class_name, field_name } => TypeErrorKind::ModifyLetField { class_name, field_name },
+            ReadOnly::Const { owner, member } => TypeErrorKind::Mutability(MutabilityError::ModifyConst { owner, member }),
+            ReadOnly::Immutable { name } => TypeErrorKind::Mutability(MutabilityError::AssignToImmutable { name }),
+            ReadOnly::LetField { class_name, field_name } => TypeErrorKind::Mutability(MutabilityError::ModifyLetField { class_name, field_name }),
         }
     }
 }

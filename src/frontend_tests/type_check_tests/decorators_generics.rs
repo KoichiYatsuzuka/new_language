@@ -28,7 +28,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::InvalidDecorator { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Definition(DefinitionError::InvalidDecorator { .. }))));
     }
 
     /// decorator_fn_wrong_return_type_err のテスト。
@@ -43,7 +43,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::InvalidDecorator { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Definition(DefinitionError::InvalidDecorator { .. }))));
     }
 
     /// decorator_fn_no_params_err のテスト。
@@ -58,7 +58,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::InvalidDecorator { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Definition(DefinitionError::InvalidDecorator { .. }))));
     }
 
     /// decorator_class_correct_signature_ok のテスト。
@@ -92,7 +92,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::InvalidDecorator { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Definition(DefinitionError::InvalidDecorator { .. }))));
     }
 
     /// decorator_class_call_wrong_return_err のテスト。
@@ -110,7 +110,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::InvalidDecorator { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Definition(DefinitionError::InvalidDecorator { .. }))));
     }
 
     /// decorator_fn_on_fn_class_decorator_ok のテスト。
@@ -159,7 +159,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::InvalidDecorator { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Definition(DefinitionError::InvalidDecorator { .. }))));
     }
 
     // --- Collection generics type checking ---

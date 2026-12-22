@@ -57,16 +57,16 @@ impl TypeChecker {
         //    - **呼び出し**: `int` / `float` / `bool` / `None` はメソッドを 1 つも持たない（実行時の
         //      メソッド呼び出しにアームが無い）。`complex` は `real` / `imag` / `angle` だけ。
         //      `str` / `list` などのメソッドの有無はここでは決めない（表を二重に持つとずれる）。
-        if let Some(type_name) = Self::builtin_value_type(&obj_ty) {
+        if let Some(type_name) = crate::type_check::builtin_method_types::builtin_value_type(&obj_ty) {
             // 呼び出しの形は実行時に任せる（従来どおり）。**値として読む**形は、組み込みの値のメソッドの表
             // （`names::BUILTIN_VALUE_METHODS`・実行時が束縛メソッドを作る表と同じ）にある名前だけ（タスク 1-11）。
-            let known_method = if let Some(kind) = Self::py_collection_kind(&obj_ty) {
+            let known_method = if let Some(kind) = crate::type_check::builtin_method_types::py_collection_kind(&obj_ty) {
                 // `py_list` などは呼ぶ形も値として読む形も同じ表（中身は CPython のオブジェクト・D-12・2-7）
                 crate::type_check::names::is_py_collection_method(kind, attr)
             } else if is_callee {
-                Self::builtin_may_have_method(&obj_ty, attr)
+                crate::type_check::builtin_method_types::builtin_may_have_method(&obj_ty, attr)
             } else {
-                Self::builtin_method_kinds(&obj_ty)
+                crate::type_check::builtin_method_types::builtin_method_kinds(&obj_ty)
                     .iter()
                     .any(|k| crate::type_check::names::is_builtin_value_method(k, attr))
             };
@@ -132,17 +132,17 @@ impl TypeChecker {
         let class_name_opt = class_subst.as_ref().map(|(c, _)| c.clone());
         match &obj_ty {
             InferredType::Any => self.report_error(StaticTypeError {
-                kind: TypeErrorKind::OperationOnAny {
+                kind: TypeErrorKind::Operation(OperationError::OperationOnAny {
                     op: "attribute access".to_string(),
-                },
+                }),
                 span: Some(span.clone()),
             }),
             InferredType::Union(_) | InferredType::Result(_, _) => {
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::OperationOnUnion {
+                    kind: TypeErrorKind::Operation(OperationError::OperationOnUnion {
                         union_type: obj_ty.to_string(),
                         op: "attribute access".to_string(),
-                    },
+                    }),
                     span: Some(span.clone()),
                 });
             }
@@ -221,15 +221,15 @@ impl TypeChecker {
         let field = class_subst.as_ref().and_then(|(class, map)| {
             // クラス側のディスクリプタは `__get__` の戻り値（インスタンスから読んでもクラスから読んでも・タスク 1-12）。
             if let Some(d) = self.class_descriptor(class, attr) {
-                return Some(Self::subst_type_params(&d.read, map));
+                return Some(crate::type_check::type_subst::subst_type_params(&d.read, map));
             }
             self.registry
                 .class_field_details(class)
                 .and_then(|m| m.get(attr))
-                .map(|(_, ty)| Self::subst_type_params(ty, map))
+                .map(|(_, ty)| crate::type_check::type_subst::subst_type_params(ty, map))
                 // 基の trait のフィールド（`obj.id`・`e.message`）も宣言の型（`declared_field_type` が trait の型引数も置き換える・
                 // object_memory_plan.md 3-25 の ⅱ）。以前は `Unresolved` で、生成コードが `self.tag + "t"` を文字列の連結と分からなかった
-                .or_else(|| self.declared_field_type_pub(class, attr).map(|ty| Self::subst_type_params(&ty, map)))
+                .or_else(|| self.declared_field_type_pub(class, attr).map(|ty| crate::type_check::type_subst::subst_type_params(&ty, map)))
         });
         // protocol の型の値のフィールド（`h.n`・`h: HasN[int]`）は、型引数で読んだ要求の型（6-5）。
         let field = field.or_else(|| match self.resolve_protocols(&obj_ty) {
@@ -317,34 +317,6 @@ impl TypeChecker {
             write: set.map(|s| s.params.get(2).and_then(|(_, t)| t.clone()).unwrap_or(InferredType::Unresolved)),
             declared: ty,
         })
-    }
-
-    /// `py_list` / `py_dict` / `py_set` なら、メソッドの表（`names::PY_COLLECTION_METHODS`）を引く種類の名前（D-12・2-7）。
-    pub(in crate::type_check) fn py_collection_kind(ty: &InferredType) -> Option<&'static str> {
-        match ty {
-            InferredType::PyList(_) => Some("py_list"),
-            InferredType::PyDict(..) => Some("py_dict"),
-            InferredType::PySet(_) => Some("py_set"),
-            _ => None,
-        }
-    }
-
-    /// 組み込みの値のメソッドの表（`names::BUILTIN_VALUE_METHODS`）を引く種類の名前。`list_like` は
-    /// 実行時に list か fixed_list なので両方。メソッドを読めない型は空。
-    pub(super) fn builtin_method_kinds(ty: &InferredType) -> &'static [&'static str] {
-        use InferredType as T;
-        match ty {
-            T::Str => &["str"],
-            T::Bytes => &["bytes"],
-            T::List | T::ListOf(_) => &["list"],
-            T::FixedList | T::FixedListOf(_) => &["fixed_list"],
-            T::ListLike | T::ListLikeOf(_) => &["list", "fixed_list"],
-            T::Dict | T::DictOf(_, _) => &["dict"],
-            T::Set | T::SetOf(_) => &["set"],
-            T::FrozenSet | T::FrozenSetOf(_) => &["frozenset"],
-            T::IteratorOf(_) => &["generator"],
-            _ => &[],
-        }
     }
 
     /// `class_name` が `member` を持つか（タスク 7.5・検体 `M1` / `M2`）。
@@ -446,58 +418,6 @@ impl TypeChecker {
         !self.member_set_is_closed(class_name)
     }
 
-    /// 属性を読めない組み込みの値の型なら、その表示名（`int` / `list[int]` …・10-14）。
-    ///
-    /// ⚠ `generator`（`NamedInstance`）・クラス・名前空間・`Any` / `Unresolved` などは対象外。
-    fn builtin_value_type(ty: &InferredType) -> Option<String> {
-        use InferredType as T;
-        match ty {
-            T::Int
-            | T::Float
-            | T::Complex
-            | T::Bool
-            | T::Str
-            | T::None
-            | T::List
-            | T::ListOf(_)
-            | T::FixedList
-            | T::FixedListOf(_)
-            | T::ListLike
-            | T::ListLikeOf(_)
-            | T::Dict
-            | T::DictOf(_, _)
-            | T::Set
-            | T::SetOf(_)
-            | T::FrozenSet
-            | T::FrozenSetOf(_)
-            | T::Tuple(_)
-            | T::TupleAny
-            | T::IteratorOf(_)
-            | T::PyList(_)
-            | T::PyDict(..)
-            | T::PySet(_) => Some(ty.to_string()),
-            _ => None,
-        }
-    }
-
-    /// 組み込みの値のメソッドとして**ありうるか**（10-14）。`false` は「実行時に必ず無い」。
-    fn builtin_may_have_method(ty: &InferredType, method: &str) -> bool {
-        use InferredType as T;
-        // 組み込みの値の表のメンバー（`(5).__index__()` など・6-6）は呼べる（実行時は `call_builtin_member`）
-        if crate::type_check::builtin_members::shape_of(ty)
-            .is_some_and(|s| crate::type_check::builtin_members::has_member(s.kind, method))
-        {
-            return true;
-        }
-        match ty {
-            // 実行時のメソッド呼び出し（`eval_method_call_full`）にアームが無い。
-            T::Int | T::Float | T::Bool | T::None => false,
-            T::Complex => matches!(method, "real" | "imag" | "angle"),
-            // `str` / 容器のメソッドの表は実行時にしか無いので、ここでは決めない。
-            _ => true,
-        }
-    }
-
     /// クラスの**メンバー集合が閉じている**か（タスク 7.5 / 7.8）。
     ///
     /// ⚠⚠ **真偽値に潰さずクラス単位の性質として持つこと。** 外部言語のスタブが入ったとき、
@@ -513,5 +433,42 @@ impl TypeChecker {
                 .registry
                 .class_bases(class_name)
                 .is_some_and(|b| !b.is_empty())
+    }
+
+    /// ⚠⚠ **trait 修飾アクセス `o::T.f` は型を返していなかった**（タスク 5.2d・検体 `F3`）。
+    ///    `Unresolved` は「何でも通る」ので、読みも代入も**丸ごと無検査**だった
+    ///    （`c::T.n = "s"` は A-3 で入れた実行時検査だけが止めていた）。
+    ///    宣言は `trait_field_details` に揃っているので、そこから引く。
+    /// ⚠ メソッド（`o::T.m()`）はここでは解決しない。呼び出しの検査は
+    ///    `infer_call` の別経路で、そちらを変えると影響範囲が広い。
+    /// ⚠ メソッド（`o::T.m()`）は、クラスに `T::m` の名前で入った trait の既定の実装の束縛メソッド（open_bugs.md #40・
+    ///    `inject_trait_default_methods`）。呼び出しは関数の値の呼び出しとして引数を照らす。以前は `Unresolved` で、
+    ///    実行時の `AttributeError: trait field ..` まで通っていた。
+    pub(super) fn infer_trait_access(&mut self, object: &Expr, trait_name: &str, attr: &str) -> InferredType {
+        let obj_ty = self.infer(object);
+        if let Some((_, ty)) =
+            self.registry.trait_field_details(trait_name).and_then(|f| f.get(attr))
+        {
+            return ty.clone();
+        }
+        let class_subst = self.class_and_subst(&obj_ty);
+        let qualified = format!("{trait_name}::{attr}");
+        if let Some(ty) = self.bound_method_type(object, &obj_ty, &qualified, class_subst.as_ref()) {
+            return ty;
+        }
+        // レシーバのクラスが分かるのに、trait のフィールドでも、クラスが継いだ trait の既定の実装でもない（本体が `...` の
+        // メソッド・継いでいない trait・無い名前）。⚠ メンバーをレジストリが知っている trait だけ（組み込みの `Error` の
+        // フィールドは載っていない。合成した `__init__` が `self::Error.message = ..` と書く）
+        let members_known = self.registry.trait_field_details(trait_name).is_some()
+            || self.registry.trait_methods(trait_name).is_some();
+        if let Some((class, _)) = class_subst {
+            if !self.registry_incomplete && members_known {
+                self.report_error(StaticTypeError {
+                    kind: TypeErrorKind::NoSuchMember { class_name: format!("{class}::{trait_name}"), member: attr.to_string() },
+                    span: None,
+                });
+            }
+        }
+        InferredType::Unresolved
     }
 }

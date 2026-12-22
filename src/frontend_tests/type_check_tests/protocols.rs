@@ -20,7 +20,7 @@ fn generic_protocol_conforms_with_type_args() {
     assert!(ok(&format!("{HOLDER}let a: Holder[int] = IntBox()\nlet b: Holder[str] = StrBox()\n")));
     let errs = check(&format!("{HOLDER}let a: Holder[int] = StrBox()\n"));
     assert!(
-        errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::ProtocolConformanceFailed { protocol_name, .. }
+        errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::Definition(DefinitionError::ProtocolConformanceFailed { protocol_name, .. })
             if protocol_name == "Holder[int]")),
         "{errs:?}"
     );
@@ -101,12 +101,12 @@ fn self_referential_protocol_terminates() {
 fn protocol_type_arg_count_is_checked() {
     let bare = check(&format!("{HOLDER}fn f(h: Holder) -> None:\n    pass\n"));
     assert!(
-        bare.iter().any(|e| matches!(&e.kind, TypeErrorKind::ProtocolTypeArgCount { expected: 1, got: 0, .. })),
+        bare.iter().any(|e| matches!(&e.kind, TypeErrorKind::Annotation(AnnotationError::ProtocolTypeArgCount { expected: 1, got: 0, .. }))),
         "{bare:?}"
     );
     let two = check(&format!("{HOLDER}let h: Holder[int, str] = IntBox()\n"));
     assert!(
-        two.iter().any(|e| matches!(&e.kind, TypeErrorKind::ProtocolTypeArgCount { expected: 1, got: 2, .. })),
+        two.iter().any(|e| matches!(&e.kind, TypeErrorKind::Annotation(AnnotationError::ProtocolTypeArgCount { expected: 1, got: 2, .. }))),
         "{two:?}"
     );
 }
@@ -117,7 +117,7 @@ fn generic_protocol_in_type_guard() {
     assert!(ok(&format!("{HOLDER}let b = IntBox()\nlet t = b is Holder\n")));
     let errs = check(&format!("{HOLDER}let b = IntBox()\nlet t = b is Holder[int]\n"));
     assert!(
-        errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::GuardTypeNotTestable { .. })),
+        errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::Annotation(AnnotationError::GuardTypeNotTestable { .. }))),
         "{errs:?}"
     );
 }

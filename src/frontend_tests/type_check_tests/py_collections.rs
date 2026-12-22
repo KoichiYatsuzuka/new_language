@@ -55,7 +55,7 @@ fn not_interchangeable_with_arrow_collections() {
 fn python_collections_are_bound_with_mut() {
     assert!(kinds("let h = [1] => py_list[int]\n")
         .iter()
-        .any(|k| matches!(k, TypeErrorKind::ImmutablePythonObject { .. })));
+        .any(|k| matches!(k, TypeErrorKind::Mutability(MutabilityError::ImmutablePythonObject { .. }))));
     assert!(err("fn f(h: py_list[int]) -> None:\n    pass\n"));
     assert!(ok("fn f(mut h: py_list[int]) -> int:\n    return len(h)\n"));
 }
@@ -69,10 +69,10 @@ fn casts_convert_to_the_depth_of_the_target() {
     // Arrow の list は CPython のオブジェクトの要素に置けない
     assert!(kinds("mut g = [[1]] => py_list[list[int]]\n")
         .iter()
-        .any(|k| matches!(k, TypeErrorKind::ArrowCollectionInPython { .. })));
+        .any(|k| matches!(k, TypeErrorKind::Annotation(AnnotationError::ArrowCollectionInPython { .. }))));
     assert!(kinds("mut g: py_dict[str, list[int]] = {} => py_dict[str, py_list[int]]\n")
         .iter()
-        .any(|k| matches!(k, TypeErrorKind::ArrowCollectionInPython { .. })));
+        .any(|k| matches!(k, TypeErrorKind::Annotation(AnnotationError::ArrowCollectionInPython { .. }))));
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn bare_python_collections_only_in_type_tests() {
 fn arrow_collections_need_a_cast_to_reach_python() {
     // `py_list` のメソッド・CPython のオブジェクトの演算は、Arrow の list をキャストせずに受けない（2-11）
     let to_python = |src: &str| {
-        kinds(src).iter().any(|k| matches!(k, TypeErrorKind::ArrowCollectionToPython { .. }))
+        kinds(src).iter().any(|k| matches!(k, TypeErrorKind::Operation(OperationError::ArrowCollectionToPython { .. })))
     };
     assert!(to_python("mut h = [1] => py_list[Any]\nh.append([1])\n"));
     assert!(to_python("mut h = [1] => py_list[Any]\nh.extend([2])\n"));
@@ -98,13 +98,13 @@ fn arrow_collections_need_a_cast_to_reach_python() {
 
 #[test]
 fn the_suggested_conversion_names_python_collections() {
-    use crate::type_check::TypeChecker;
+    use crate::type_check::builtin_method_types::arrow_collection_as_python;
     let t = InferredType::from_ann("tuple[list[int], dict[str, set[str]], int]").unwrap();
     assert_eq!(
-        TypeChecker::arrow_collection_as_python(&t).map(|t| t.to_string()).as_deref(),
+        arrow_collection_as_python(&t).map(|t| t.to_string()).as_deref(),
         Some("tuple[py_list[int], py_dict[str, py_set[str]], int]")
     );
-    assert!(TypeChecker::arrow_collection_as_python(&InferredType::from_ann("tuple[int, str]").unwrap()).is_none());
+    assert!(arrow_collection_as_python(&InferredType::from_ann("tuple[int, str]").unwrap()).is_none());
 }
 
 #[test]

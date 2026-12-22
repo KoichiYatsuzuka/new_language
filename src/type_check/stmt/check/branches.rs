@@ -29,10 +29,10 @@ impl TypeChecker {
         // プリミティブ・`Any` 等は `from_ann` が解釈できるので、それで判定する。
         // ⚠ `from_ann` は**大文字始まりの未知の識別子をクラス名にする**ので、
         //    `Some(..)` でも「在る」ことの証明にはならない（`NamedInstance` は要確認）。
-        let untestable = |outer: Option<&str>| TypeErrorKind::GuardTypeNotTestable {
+        let untestable = |outer: Option<&str>| TypeErrorKind::Annotation(AnnotationError::GuardTypeNotTestable {
             type_name: type_name.to_string(),
             outer: outer.map(str::to_string),
-        };
+        });
         match InferredType::from_ann(type_name) {
             Some(InferredType::NamedInstance(n)) => {
                 // ⚠ import していないモジュールの型は書けない（2026-10-02）。
@@ -44,7 +44,7 @@ impl TypeChecker {
                     return;
                 }
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::UnknownGuardType { type_name: type_name.to_string() },
+                    kind: TypeErrorKind::Annotation(AnnotationError::UnknownGuardType { type_name: type_name.to_string() }),
                     span: None,
                 });
             }
@@ -68,7 +68,7 @@ impl TypeChecker {
                     return;
                 }
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::UnknownGuardType { type_name: type_name.to_string() },
+                    kind: TypeErrorKind::Annotation(AnnotationError::UnknownGuardType { type_name: type_name.to_string() }),
                     span: None,
                 });
             }
@@ -78,7 +78,7 @@ impl TypeChecker {
                 let crate::type_check::PtrElem::Type(t) = &**e else { return };
                 if !matches!(t, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. }) {
                     self.report_error(StaticTypeError {
-                        kind: TypeErrorKind::PtrElemNotCType { elem: t.clone(), what: "type guard".to_string() },
+                        kind: TypeErrorKind::Annotation(AnnotationError::PtrElemNotCType { elem: t.clone(), what: "type guard".to_string() }),
                         span: None,
                     });
                     return;
@@ -88,7 +88,7 @@ impl TypeChecker {
                 for n in names {
                     if !self.report_unimported_module_type(&n) && !self.type_name_exists(&n) {
                         self.report_error(StaticTypeError {
-                            kind: TypeErrorKind::UnknownGuardType { type_name: type_name.to_string() },
+                            kind: TypeErrorKind::Annotation(AnnotationError::UnknownGuardType { type_name: type_name.to_string() }),
                             span: None,
                         });
                     }
@@ -116,7 +116,7 @@ impl TypeChecker {
             Some(_) => {}
             // `from_ann` が解釈できない綴りは未知として扱う。
             None => self.report_error(StaticTypeError {
-                kind: TypeErrorKind::UnknownGuardType { type_name: type_name.to_string() },
+                kind: TypeErrorKind::Annotation(AnnotationError::UnknownGuardType { type_name: type_name.to_string() }),
                 span: None,
             }),
         }
@@ -320,10 +320,10 @@ impl TypeChecker {
             return;
         }
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::CasePatternNeverMatches {
+            kind: TypeErrorKind::Operation(OperationError::CasePatternNeverMatches {
                 subject: subject_ty.clone(),
                 pattern: pat_ty.clone(),
-            },
+            }),
             span: None,
         });
     }
@@ -394,7 +394,7 @@ impl TypeChecker {
 
             if let Some((var_name, var_type, span)) = error_info {
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::IsNotOnNonUnion { var_name, var_type },
+                    kind: TypeErrorKind::Operation(OperationError::IsNotOnNonUnion { var_name, var_type }),
                     span: Some(span),
                 });
             }
@@ -445,7 +445,7 @@ impl TypeChecker {
         let (narrowed, error_info) = self.narrow_by_type_guard(Self::detect_type_guard(cond));
         if let Some((var_name, var_type, span)) = error_info {
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::IsNotOnNonUnion { var_name, var_type },
+                kind: TypeErrorKind::Operation(OperationError::IsNotOnNonUnion { var_name, var_type }),
                 span: Some(span),
             });
         }

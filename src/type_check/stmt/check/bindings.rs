@@ -196,10 +196,30 @@ impl TypeChecker {
     pub(crate) fn require_mut_for_python_object(&mut self, name: &str, binding: &'static str, ty: &InferredType) {
         if self.holds_cpython_object(ty) {
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::ImmutablePythonObject { name: name.to_string(), binding },
+                kind: TypeErrorKind::Mutability(MutabilityError::ImmutablePythonObject { name: name.to_string(), binding }),
                 span: None,
             });
         }
+    }
+
+    /// `static mut x = v` を検査する。書けるのは関数の本体の直下とクラスの本体だけ。
+    pub(super) fn check_static(&mut self, name: &str, expr: &Expr, span: &Span) {
+        // 関数の外の `static mut` はエラー（open_bugs.md #49・以前は実行時の `VmForceError`）。クラスの本体は書ける。
+        if !self.state.in_deferred_body() && !self.state.in_class_body() {
+            self.report_error(StaticTypeError {
+                kind: TypeErrorKind::Definition(DefinitionError::StaticOutsideFunction { name: name.to_string() }),
+                span: Some(span.clone()),
+            });
+        } else if self.state.in_deferred_body() && !self.state.in_fn_body_top() && !self.state.in_class_body() {
+            // 本体の入れ子のブロックの `static mut` はエラー（open_bugs.md #59・本体の直下にしか書けない）
+            self.report_error(StaticTypeError {
+                kind: TypeErrorKind::Definition(DefinitionError::StaticInNestedBlock { name: name.to_string() }),
+                span: Some(span.clone()),
+            });
+        }
+        let ty = self.infer(expr);
+        self.note_binding(name, &ty);
+        self.declare(name.to_string(), ty, true);
     }
 }
 

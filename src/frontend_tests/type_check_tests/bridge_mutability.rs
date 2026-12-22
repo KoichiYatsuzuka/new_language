@@ -33,7 +33,7 @@ fn cpp_struct_ptr_let_rejected() {
     assert!(
         errors.iter().any(|e| matches!(
             &e.kind,
-            TypeErrorKind::CallMutParamWithImmutableArg { func_name, param_name }
+            TypeErrorKind::Call(CallError::CallMutParamWithImmutableArg { func_name, param_name })
                 if func_name == "v3_add" && param_name == "out"
         )),
         "expected CallMutParamWithImmutableArg for 'out', got: {errors:?}"
@@ -100,7 +100,7 @@ fn cpp_prim_ptr_let_rejected() {
     assert!(
         errors.iter().any(|e| matches!(
             &e.kind,
-            TypeErrorKind::CallMutParamWithImmutableArg { func_name, param_name }
+            TypeErrorKind::Call(CallError::CallMutParamWithImmutableArg { func_name, param_name })
                 if func_name == "v3_norm" && param_name == "out_len"
         )),
         "expected CallMutParamWithImmutableArg for 'out_len', got: {errors:?}"
@@ -120,7 +120,7 @@ fn cpp_prim_ptr_int_arg_type_mismatch() {
     assert!(
         errors.iter().any(|e| matches!(
             &e.kind,
-            TypeErrorKind::CallArgTypeMismatch { func_name, .. } if func_name == "v3_norm"
+            TypeErrorKind::Call(CallError::CallArgTypeMismatch { func_name, .. }) if func_name == "v3_norm"
         )),
         "expected CallArgTypeMismatch for v3_norm, got: {errors:?}"
     );

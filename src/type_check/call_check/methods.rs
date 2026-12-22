@@ -169,13 +169,13 @@ impl TypeChecker {
             let implicit = usize::from(!is_static);
             if sigs.len() == 1 {
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::CallArgCountMismatch {
+                    kind: TypeErrorKind::Call(CallError::CallArgCountMismatch {
                         func_name: format!("{cls_name}.{method_name}"),
                         expected_min: sigs[0].required_count.saturating_sub(implicit),
                         expected_max: sigs[0].params.len().saturating_sub(implicit),
                         got: normal_args.len(),
                         keyword_variadic: sigs[0].keyword_variadic(),
-                    },
+                    }),
                     span: None,
                 });
             } else {
@@ -184,11 +184,11 @@ impl TypeChecker {
                     .map(|s| s.params.len().saturating_sub(implicit))
                     .collect();
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::NoMatchingOverload {
+                    kind: TypeErrorKind::Call(CallError::NoMatchingOverload {
                         func_name: format!("{cls_name}.{method_name}"),
                         got: normal_args.len(),
                         available,
-                    },
+                    }),
                     span: None,
                 });
             }
@@ -213,12 +213,12 @@ impl TypeChecker {
             //    `__cast__` は挟まらない）ので `Site::Other`。
             if !self.types_compatible(elem_ty, expected_elem_ty, Site::Other) {
                 self.report_error_at_opt(Self::variadic_arg_expr(args), StaticTypeError {
-                    kind: TypeErrorKind::CallArgTypeMismatch {
+                    kind: TypeErrorKind::Call(CallError::CallArgTypeMismatch {
                         func_name: format!("{cls_name}.{method_name}"),
                         param_index: usize::MAX,
                         expected: expected_elem_ty.clone(),
                         got: *elem_ty.clone(),
-                    },
+                    }),
                     span: None,
                 });
             }
@@ -262,13 +262,13 @@ impl TypeChecker {
                 && !self.accept_as_base_arg(Self::arg_expr(args, arg_i), arg_ty, &expected, mutable)
             {
                 self.report_error_at_opt(Self::arg_expr(args, arg_i), StaticTypeError {
-                    kind: TypeErrorKind::CallArgTypeMismatch {
+                    kind: TypeErrorKind::Call(CallError::CallArgTypeMismatch {
                         func_name: format!("{cls_name}.{method_name}"),
                         // 呼び出し側から見た位置に直す（`self` を数えない）。
                         param_index: param_idx.saturating_sub(implicit),
                         expected,
                         got: (*arg_ty).clone(),
-                    },
+                    }),
                     span: None,
                 });
             }
@@ -279,12 +279,12 @@ impl TypeChecker {
                 if let InferredType::NamedInstance(got_cls) = arg_ty {
                     if got_cls != cls_name {
                         self.report_error_at_opt(Self::arg_expr(args, arg_idx), StaticTypeError {
-                            kind: TypeErrorKind::SelfTypeMismatch {
+                            kind: TypeErrorKind::Call(CallError::SelfTypeMismatch {
                                 method: method_name.to_string(),
                                 param_name: param_name.clone(),
                                 expected_class: cls_name.to_string(),
                                 got_class: got_cls.clone(),
-                            },
+                            }),
                             span: None,
                         });
                     }
@@ -295,6 +295,6 @@ impl TypeChecker {
         //   `let n: M = M.make()`（`class_method fn make(cls: type[Self]) -> Self`）・`let b: M = a.dup()` が
         //   `initialized with 'Self'` の静的なエラーだった（open_bugs.md の #37）
         let map = std::collections::HashMap::from([("Self".to_string(), Self::instance_type_of(cls_name))]);
-        sig.return_type.as_ref().map(|t| Self::subst_type_params(t, &map))
+        sig.return_type.as_ref().map(|t| crate::type_check::type_subst::subst_type_params(t, &map))
     }
 }

@@ -1,6 +1,7 @@
 // type_check/infer/containers.rs — 容器の要素の型・添字・反復の検査。
 
 use super::*;
+use crate::ast::{DictEntry, ElemKindCell, SeqEntry};
 
 impl TypeChecker {
     /// `->Type` 注釈があれば解決した型を、なければ `Unresolved` を返す。
@@ -91,10 +92,10 @@ impl TypeChecker {
                         // 展開する式を指す（diagnostic_position_plan.md の 3-4。リストの表示は錨を持たない）。
                         other => {
                             self.report_error_at(x, StaticTypeError {
-                                kind: TypeErrorKind::SpreadArgNotIterable {
+                                kind: TypeErrorKind::Call(CallError::SpreadArgNotIterable {
                                     got: other.to_string(),
                                     kw: false,
-                                },
+                                }),
                                 span: None,
                             });
                             IT::Any
@@ -132,9 +133,9 @@ impl TypeChecker {
             // 展開する式を指す（3-4）。
             other => {
                 self.report_error_at(src, StaticTypeError {
-                    kind: TypeErrorKind::DictSpreadNotADict {
+                    kind: TypeErrorKind::Call(CallError::DictSpreadNotADict {
                         got: other.to_string(),
-                    },
+                    }),
                     span: None,
                 });
                 (InferredType::Any, InferredType::Any)
@@ -165,17 +166,17 @@ impl TypeChecker {
                     return;
                 }
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::SubscriptTypeMismatch {
+                    kind: TypeErrorKind::Operation(OperationError::SubscriptTypeMismatch {
                         context: format!("key of `{obj_ty}`"),
                         expected: (**key).clone(),
                         got: idx_ty.clone(),
-                    },
+                    }),
                     span: None,
                 });
             }
             T::Set | T::SetOf(_) | T::FrozenSet | T::FrozenSetOf(_) | T::PySet(_) => {
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::NotSubscriptable { container: obj_ty.clone() },
+                    kind: TypeErrorKind::Operation(OperationError::NotSubscriptable { container: obj_ty.clone() }),
                     span: None,
                 });
             }
@@ -191,11 +192,11 @@ impl TypeChecker {
             return;
         }
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::SubscriptTypeMismatch {
+            kind: TypeErrorKind::Operation(OperationError::SubscriptTypeMismatch {
                 context: context.to_string(),
                 expected: InferredType::Int,
                 got: ty.clone(),
-            },
+            }),
             span: None,
         });
     }
@@ -308,7 +309,7 @@ impl TypeChecker {
                 .unwrap_or(InferredType::Unresolved),
             None => {
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::NotSubscriptable { container: obj_ty.clone() },
+                    kind: TypeErrorKind::Operation(OperationError::NotSubscriptable { container: obj_ty.clone() }),
                     span: None,
                 });
                 InferredType::Unresolved
@@ -350,8 +351,78 @@ impl TypeChecker {
             return;
         }
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::NotIterable { ty: iter_ty.clone() },
+            kind: TypeErrorKind::Operation(OperationError::NotIterable { ty: iter_ty.clone() }),
             span,
         });
+    }
+
+    /// リストのリテラルの型。
+    ///
+    /// ⚠⚠ 要素型は**合成する**（タスク 2.7・原因②の修正）。以前は
+    ///    「全要素が同型でなければ素の `List` に落とす」実装だったが、素の `List` は
+    ///    `is_list_like` 規則で `ListOf(任意)` と適合するため、
+    ///    **捨てることが「何でも通す」になっていた**:
+    ///      let xs: list[int]   = [1, "s"]   # 通っていた
+    ///      let xs: list[str]   = [1, "s"]   # 通っていた
+    ///      let xs: list[float] = [1, "s"]   # 通っていた
+    ///    ⇒ 混在は `Union` へ合成する（`join_elem_types`）。
+    pub(super) fn infer_list(&mut self, elems: &[SeqEntry], elem_kind: &ElemKindCell) -> InferredType {
+        if elems.is_empty() {
+            // ⚠⚠ 空リテラルの要素型は **`Never`（⊥）**（D-11・タスク 4.1）。
+            //    `Never` はあらゆる型へアップキャストできるので
+            //    `mut xs: list[int] = []` が通る。
+            //    ⚠ `Any`（上端）にしてはいけない — `list[Any]` は `list[int]` の
+            //    スーパータイプなので、D-3（アップキャストのみ）のもとでは
+            //    `list[Any]` → `list[int]` がダウンキャストになって落ちる。
+            InferredType::ListOf(Box::new(InferredType::Never))
+        } else {
+            let types = self.seq_entry_elem_types(elems);
+            let t = InferredType::ListOf(Box::new(self.join_elem_types(types)));
+            // 作る配列の種類（2-4 の ②）。⚠ 受ける所の型で決めた種類（`note_list_kind`）は上書きしない
+            if elem_kind.get() == crate::ast::ListElemKind::Val {
+                elem_kind.set(list_elem_kind(&t));
+            }
+            t
+        }
+    }
+
+    /// 辞書のリテラルの型。
+    pub(super) fn infer_dict(&mut self, entries: &[DictEntry], elem_kind: &ElemKindCell) -> InferredType {
+        if entries.is_empty() {
+            InferredType::DictOf(
+                Box::new(InferredType::Never),
+                Box::new(InferredType::Never),
+            )
+        } else {
+            // ⚠ キー・値それぞれを合成する（タスク 2.7）。以前はどちらかが
+            //    揃わないだけで素の `Dict` に落ち、`dict[任意, 任意]` と適合していた。
+            // ★ `**other`（`DictEntry::Spread`）は**展開元の要素型を持ち込む**。
+            //    合成に混ぜることで `{**b, 3.0: 2}` のようなキー型の食い違いが
+            //    そのまま代入時の検査で捕まる。
+            let mut key_types: Vec<InferredType> = Vec::new();
+            let mut val_types: Vec<InferredType> = Vec::new();
+            for e in entries {
+                match e {
+                    DictEntry::Pair(k, v) => {
+                        key_types.push(self.infer(k));
+                        val_types.push(self.infer(v));
+                    }
+                    DictEntry::Spread(src) => {
+                        let (kt, vt) = self.dict_spread_elem_types(src);
+                        key_types.push(kt);
+                        val_types.push(vt);
+                    }
+                }
+            }
+            let t = InferredType::DictOf(
+                Box::new(self.join_elem_types(key_types)),
+                Box::new(self.join_elem_types(val_types)),
+            );
+            // 作る値の配列の種類（2-4 の ③）。⚠ 受ける所の型で決めた種類（`note_list_kind`）は上書きしない
+            if elem_kind.get() == crate::ast::ListElemKind::Val {
+                elem_kind.set(list_elem_kind(&t));
+            }
+            t
+        }
     }
 }

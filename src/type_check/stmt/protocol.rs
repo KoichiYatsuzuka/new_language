@@ -2,7 +2,7 @@
 
 use {
     crate::token::Span,
-    crate::type_check::errors::{StaticTypeError, TypeErrorKind},
+    crate::type_check::errors::{DefinitionError, StaticTypeError, TypeErrorKind},
     crate::type_check::types::{FnSig, InferredType},
     crate::type_check::TypeChecker,
 };
@@ -51,11 +51,11 @@ impl TypeChecker {
         };
         for m in misses {
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::ProtocolConformanceFailed {
+                kind: TypeErrorKind::Definition(DefinitionError::ProtocolConformanceFailed {
                     type_name: m.type_name.unwrap_or_else(|| context.to_string()),
                     protocol_name: protocol_name.clone(),
                     reason: m.reason,
-                },
+                }),
                 span: span.clone(),
             });
         }
@@ -142,7 +142,7 @@ impl TypeChecker {
     )> {
         let proto = self.registry.protocol(proto_name)?;
         let subst = self.protocol_subst(proto_name, args)?;
-        let sub = |t: &InferredType| Self::subst_type_params(t, &subst);
+        let sub = |t: &InferredType| crate::type_check::type_subst::subst_type_params(t, &subst);
         let fields = proto.fields.iter().map(|f| (f.name.clone(), (f.kind.clone(), sub(&f.ty)))).collect();
         let methods = proto
             .methods
@@ -228,7 +228,7 @@ impl TypeChecker {
         let miss = |reason: String| ProtocolMiss { type_name: owner.clone(), reason };
         let mut misses = Vec::new();
         for req in &proto.fields {
-            let req_ty = Self::subst_type_params(&req.ty, subst);
+            let req_ty = crate::type_check::type_subst::subst_type_params(&req.ty, subst);
             match fields.get(&req.name) {
                 None => misses.push(miss(format!(
                     "missing field `{}` (expected {:?}: {})",
@@ -257,9 +257,9 @@ impl TypeChecker {
                 params: req
                     .params
                     .iter()
-                    .map(|(n, m, t)| (n.clone(), *m, Self::subst_type_params(t, subst)))
+                    .map(|(n, m, t)| (n.clone(), *m, crate::type_check::type_subst::subst_type_params(t, subst)))
                     .collect(),
-                return_type: Self::subst_type_params(&req.return_type, subst),
+                return_type: crate::type_check::type_subst::subst_type_params(&req.return_type, subst),
             };
             match methods.get(&req.name) {
                 None => misses.push(miss(format!("missing method `{}`", req.name))),
@@ -481,11 +481,11 @@ impl TypeChecker {
 
     fn report_trait_error(&mut self, class_name: &str, trait_name: &str, reason: String) {
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::TraitConformanceFailed {
+            kind: TypeErrorKind::Definition(DefinitionError::TraitConformanceFailed {
                 class_name: class_name.to_string(),
                 trait_name: trait_name.to_string(),
                 reason,
-            },
+            }),
             span: None,
         });
     }

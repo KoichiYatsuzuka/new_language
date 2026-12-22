@@ -2,7 +2,7 @@
 
 use {
     crate::ast::{Expr, Stmt, TupleTarget},
-    crate::type_check::errors::{StaticTypeError, TypeErrorKind},
+    crate::type_check::errors::{AnnotationError, OperationError, StaticTypeError, TypeErrorKind},
     crate::type_check::registry::builder::instance_decl_name,
     crate::type_check::types::{FnTypeParam, InferredType},
     crate::type_check::TypeChecker,
@@ -606,37 +606,6 @@ impl TypeChecker {
     // Protocol helpers
     // ---------------------------------------------------------------------------
 
-    /// 型アノテーション付き変数宣言の型を解決する。
-    /// アノテーションがプロトコル名の場合、RHS 型の適合チェックを行い Protocol 型を返す。
-    /// 型の中の `Never`（⊥）を `Any` へ開く（D-11 / U-6・タスク 4.1）。
-    ///
-    /// 空コレクションリテラルの要素型は `Never` だが、**注釈が無い束縛**ではそのまま
-    /// 残すと「要素を足せない空リスト」になる。既定値として上端 `Any` へ開く。
-    /// ⚠ 注釈がある場合は注釈が勝つので開く必要はない（`Never` は何へでもアップキャスト可）。
-    fn open_never_to_any(ty: InferredType) -> InferredType {
-        use InferredType as T;
-        let rec = |t: &T| Box::new(Self::open_never_to_any(t.clone()));
-        match &ty {
-            T::Never => T::Any,
-            T::ListOf(t) => T::ListOf(rec(t)),
-            T::FixedListOf(t) => T::FixedListOf(rec(t)),
-            T::ListLikeOf(t) => T::ListLikeOf(rec(t)),
-            T::SetOf(t) => T::SetOf(rec(t)),
-            T::FrozenSetOf(t) => T::FrozenSetOf(rec(t)),
-            T::DictOf(k, v) => T::DictOf(rec(k), rec(v)),
-            T::Tuple(ts) => T::Tuple(
-                ts.iter().map(|t| Self::open_never_to_any(t.clone())).collect(),
-            ),
-            // `Ok(x)` / `Err(x)` の片側（open_bugs.md の #44）は `Unresolved` へ開く（`Any` にすると、注釈の無い
-            // `mut r = Ok(1)` のエラーの側の値を使う式が全部 `OperationOnAny` になる。以前は `Ok(..)` 全体が `Unresolved`）
-            T::Result(a, b) => {
-                let open = |t: &T| Box::new(if *t == T::Never { T::Unresolved } else { Self::open_never_to_any(t.clone()) });
-                T::Result(open(a), open(b))
-            }
-            _ => ty,
-        }
-    }
-
     /// コレクションリテラルの**判っている要素だけ**を宣言型と照合する
     /// （タスク 7.7・検体 `L17`）。
     ///
@@ -716,11 +685,11 @@ impl TypeChecker {
             }
             // ⚠ 要素の不一致は添字代入（5.2b）と同じ種別に寄せる。文言が揃う。
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::SubscriptTypeMismatch {
+                kind: TypeErrorKind::Operation(OperationError::SubscriptTypeMismatch {
                     context: format!("element of `{ann}`"),
                     expected: expected.clone(),
                     got: lit_ty,
-                },
+                }),
                 span: None,
             });
         }
@@ -767,14 +736,14 @@ impl TypeChecker {
         ty.collect_bad_ptr_elems(&mut bad);
         for elem in bad {
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::PtrElemNotCType { elem, what: what.to_string() },
+                kind: TypeErrorKind::Annotation(AnnotationError::PtrElemNotCType { elem, what: what.to_string() }),
                 span: None,
             });
         }
         // `py_list[list[int]]`（D-12・2-7）
         if let Some(elem) = ty.arrow_collection_in_python() {
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::ArrowCollectionInPython { elem, what: what.to_string() },
+                kind: TypeErrorKind::Annotation(AnnotationError::ArrowCollectionInPython { elem, what: what.to_string() }),
                 span: None,
             });
         }
@@ -782,10 +751,10 @@ impl TypeChecker {
             return;
         }
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::BareContainerAnnotation {
+            kind: TypeErrorKind::Annotation(AnnotationError::BareContainerAnnotation {
                 ann: ty.to_string(),
                 what: what.to_string(),
-            },
+            }),
             span: None,
         });
     }
@@ -838,11 +807,11 @@ impl TypeChecker {
             return false;
         }
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::TypeTakesNoTypeArgs {
+            kind: TypeErrorKind::Annotation(AnnotationError::TypeTakesNoTypeArgs {
                 name: name.clone(),
                 ann: ann.to_string(),
                 what: what.to_string(),
-            },
+            }),
             span: None,
         });
         true
@@ -871,13 +840,13 @@ impl TypeChecker {
                 continue;
             }
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::ProtocolTypeArgCount {
+                kind: TypeErrorKind::Annotation(AnnotationError::ProtocolTypeArgCount {
                     name,
                     expected,
                     got,
                     ann: ann.to_string(),
                     what: what.to_string(),
-                },
+                }),
                 span: None,
             });
         }
@@ -899,18 +868,18 @@ impl TypeChecker {
                 continue;
             }
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::UnknownTypeName {
+                kind: TypeErrorKind::Annotation(AnnotationError::UnknownTypeName {
                     name,
                     ann: ann.to_string(),
                     what: what.to_string(),
-                },
+                }),
                 span: None,
             });
         }
     }
 
     /// `name` が import していないモジュールの型なら報告して `true`
-    /// （[`TypeErrorKind::UnimportedModuleType`]・2026-10-02）。
+    /// （[`AnnotationError::UnimportedModuleType`]・2026-10-02）。
     ///
     /// ⚠ 注釈・型テストの**書いた綴り**に対して呼ぶこと。推論で流れてきた修飾名
     ///   （`module_member_types` が引き直した `util.Tag`）に呼ぶと、届く型まで弾く。
@@ -923,7 +892,7 @@ impl TypeChecker {
             return false;
         };
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::UnimportedModuleType { name: name.to_string(), module, alias },
+            kind: TypeErrorKind::Annotation(AnnotationError::UnimportedModuleType { name: name.to_string(), module, alias }),
             span: None,
         });
         true
@@ -959,7 +928,7 @@ impl TypeChecker {
             //      let xs = []        # → list[Any]（何でも入れられる）
             //      mut xs: list[int] = []   # → list[int]（注釈が勝つ。`Never` はそこへ
             //                               #    アップキャストできるので通る）
-            None => return Self::open_never_to_any(rhs_ty),
+            None => return crate::type_check::type_subst::open_never_to_any(rhs_ty),
             Some(a) => a,
         };
         // ⚠ 素の容器型注釈は弾く（タスク 8.1・案 A）。

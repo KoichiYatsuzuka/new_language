@@ -1,7 +1,7 @@
 ﻿# gate_kinds.ps1 — 静的なエラーと警告の種類（TypeErrorKind / TypeWarningKind）の全部に、gate/ の中で期待を持つテストが
 # 1 件以上あるかを数える網（gate_speed_plan.md 5-2。type_obligations と同じ形）。
 #
-# - 種類の一覧は src/type_check/errors.rs の `fn name()`（網羅の match・種類を足すとコンパイルが通らない）から読む。
+# - 種類の一覧は src/type_check/errors.rs と errors/*.rs の `fn name()`（網羅の match・種類を足すとコンパイルが通らない）から読む。
 #   ここに一覧を書くと、種類を足したときに黙って古くなるため。
 # - gate/ の `# expect: static <種類>` / `# expect: warning <種類>`（expect-file も）を数える。
 # - 届かない種類は下の $unreachable に**理由つきで**載せる（黙って外さない）。載っているのにテストがある・もう無い種類が
@@ -25,8 +25,10 @@ $unreachable = [ordered]@{
     'UnexpandedMemberDecorator' = 'メンバーに残った !装飾子 は展開が先に処理する。型検査で出会うのは展開が漏れたときだけの守り（src/type_check/stmt/check.rs のコメント）'
 }
 
-# ── 種類の一覧（errors.rs の name()）─────────────────────────────────────────
-$src = [IO.File]::ReadAllText((Join-Path $repo 'src\type_check\errors.rs'), [Text.Encoding]::UTF8)
+# ── 種類の一覧（errors.rs と errors/*.rs の name()）─────────────────────────────────────────
+$errDir = Join-Path $repo 'src\type_check'
+$errFiles = @(Join-Path $errDir 'errors.rs') + @(Get-ChildItem (Join-Path $errDir 'errors') -Filter *.rs | ForEach-Object { $_.FullName })
+$src = ($errFiles | ForEach-Object { [IO.File]::ReadAllText($_, [Text.Encoding]::UTF8) }) -join "`n"
 $kinds = New-Object System.Collections.Generic.SortedSet[string]
 foreach ($m in [regex]::Matches($src, 'Self::([A-Za-z]+)(?: \{ \.\. \})? => "([A-Za-z]+)"')) {
     if ($m.Groups[1].Value -ne $m.Groups[2].Value) { throw "name() のアームが種類の名前と違う: $($m.Value)" }

@@ -3,64 +3,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// 型の中の**テンプレート型変数を具体型へ置換**する（`T` → `int`、`list[T]` → `list[int]`）。
-    ///
-    /// 実体化呼び出し `Box[int]("s")` の引数を検査するには、シグネチャに書かれた `T` を
-    /// 呼び出し点の型引数へ写す必要がある。置換表に無い名前はそのまま残す。
-    pub(in crate::type_check) fn subst_type_params(
-        ty: &InferredType,
-        map: &std::collections::HashMap<String, InferredType>,
-    ) -> InferredType {
-        use InferredType as T;
-        let rec = |t: &T| Box::new(Self::subst_type_params(t, map));
-        match ty {
-            T::NamedInstance(n) => map.get(n).cloned().unwrap_or_else(|| ty.clone()),
-            // `Self` は表の "Self" で置き換える（メソッドの呼び出しの結果をレシーバのクラスで読む・open_bugs.md の #37）
-            T::SelfType => map.get("Self").cloned().unwrap_or_else(|| ty.clone()),
-            T::GenericInstance { name, args } => T::GenericInstance {
-                name: name.clone(),
-                args: args.iter().map(|a| Self::subst_type_params(a, map)).collect(),
-            },
-            // 総称の protocol の型引数（`Holder[T]` の要求を `Holder[int]` で読む・6-5）
-            T::Protocol(name, args) => {
-                T::Protocol(name.clone(), args.iter().map(|a| Self::subst_type_params(a, map)).collect())
-            }
-            T::PyList(t) => T::PyList(rec(t)),
-            T::PySet(t) => T::PySet(rec(t)),
-            T::PyDict(k, v) => T::PyDict(rec(k), rec(v)),
-            T::ListOf(t) => T::ListOf(rec(t)),
-            T::FixedListOf(t) => T::FixedListOf(rec(t)),
-            T::ListLikeOf(t) => T::ListLikeOf(rec(t)),
-            T::SetOf(t) => T::SetOf(rec(t)),
-            T::FrozenSetOf(t) => T::FrozenSetOf(rec(t)),
-            T::TypeValOf(t) => T::TypeValOf(rec(t)),
-            T::DictOf(k, v) => T::DictOf(rec(k), rec(v)),
-            T::Result(a, b) => T::Result(rec(a), rec(b)),
-            T::Union(ts) => T::Union(ts.iter().map(|t| Self::subst_type_params(t, map)).collect()),
-            T::Intersection(ts) => {
-                T::Intersection(ts.iter().map(|t| Self::subst_type_params(t, map)).collect())
-            }
-            T::Tuple(ts) => T::Tuple(ts.iter().map(|t| Self::subst_type_params(t, map)).collect()),
-            // ⚠ 関数型・イテレータ型の内側も置換する（タスク 2-15）。抜けていたので
-            //   `fn adder[T](..) -> function[T]->T` の `adder[int](1)` が `function[T]->T` のまま
-            //   外へ出て、`f(2)` が「`T` を期待したのに `int`」という偽のエラーになっていた（実測）。
-            T::IteratorOf(t) => T::IteratorOf(rec(t)),
-            T::Function { params, return_type, mutates_immutable } => T::Function {
-                mutates_immutable: mutates_immutable.clone(),
-                params: params.as_ref().map(|ps| {
-                    ps.iter()
-                        .map(|p| FnTypeParam {
-                            ty: Self::subst_type_params(&p.ty, map),
-                            ..p.clone()
-                        })
-                        .collect()
-                }),
-                return_type: rec(return_type),
-            },
-            _ => ty.clone(),
-        }
-    }
-
     /// テンプレートの実体化呼び出し（`f[int](…)` / `Box[int](…)`）の**引数型**を検査する。
     ///
     /// ⚠⚠ **ここが無いと実体化呼び出しは丸ごと素通りする。** `infer_call_inner` の
@@ -235,19 +177,19 @@ impl TypeChecker {
         if matching.is_empty() {
             let func_name = if implicit == 1 { format!("{inst}.__init__") } else { inst.clone() };
             let kind = if candidates.len() == 1 {
-                TypeErrorKind::CallArgCountMismatch {
+                TypeErrorKind::Call(CallError::CallArgCountMismatch {
                     func_name,
                     expected_min: candidates[0].required_count.saturating_sub(implicit),
                     expected_max: candidates[0].params.len().saturating_sub(implicit),
                     got: normal.len(),
                     keyword_variadic: candidates[0].keyword_variadic(),
-                }
+                })
             } else {
-                TypeErrorKind::NoMatchingOverload {
+                TypeErrorKind::Call(CallError::NoMatchingOverload {
                     func_name,
                     got: normal.len(),
                     available: candidates.iter().map(|s| s.params.len().saturating_sub(implicit)).collect(),
-                }
+                })
             };
             self.report_error(StaticTypeError { kind, span: None });
             return;
@@ -283,12 +225,12 @@ impl TypeChecker {
                 && !self.accept_as_base_arg(Self::arg_expr(args, arg_i), arg_ty, &expected, mutable)
             {
                 self.report_error_at_opt(Self::arg_expr(args, arg_i), StaticTypeError {
-                    kind: TypeErrorKind::CallArgTypeMismatch {
+                    kind: TypeErrorKind::Call(CallError::CallArgTypeMismatch {
                         func_name: inst.clone(),
                         param_index: param_idx.saturating_sub(implicit),
                         expected,
                         got: arg_ty.clone(),
-                    },
+                    }),
                     span: None,
                 });
             }

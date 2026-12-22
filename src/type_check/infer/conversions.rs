@@ -43,10 +43,10 @@ impl TypeChecker {
             return;
         }
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::MustBeCanNeverSucceed {
+            kind: TypeErrorKind::Operation(OperationError::MustBeCanNeverSucceed {
                 from: src_ty.clone(),
                 to: target_ty.clone(),
-            },
+            }),
             span: Some(span.clone()),
         });
     }
@@ -115,14 +115,14 @@ impl TypeChecker {
         if let Some(verdict) = self.py_collection_cast(src_ty, target_ty) {
             if let Some(elem) = target_ty.arrow_collection_in_python() {
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::ArrowCollectionInPython { elem, what: "cast".to_string() },
+                    kind: TypeErrorKind::Annotation(AnnotationError::ArrowCollectionInPython { elem, what: "cast".to_string() }),
                     span: Some(span.clone()),
                 });
                 return;
             }
             if let Err(reason) = verdict {
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::CastCanNeverSucceed { from: src_ty.clone(), to: target_name.to_string(), reason },
+                    kind: TypeErrorKind::Operation(OperationError::CastCanNeverSucceed { from: src_ty.clone(), to: target_name.to_string(), reason }),
                     span: Some(span.clone()),
                 });
             }
@@ -157,11 +157,11 @@ impl TypeChecker {
                 return;
             }
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::CastCanNeverSucceed {
+                kind: TypeErrorKind::Operation(OperationError::CastCanNeverSucceed {
                     from: src_ty.clone(),
                     to: target_name.to_string(),
                     reason: format!("no `{key}` method defined"),
-                },
+                }),
                 span: Some(span.clone()),
             });
             return;
@@ -181,11 +181,11 @@ impl TypeChecker {
         }
         // ここまで来たら「インスタンスでもなく、先が new_type でも fixed_list でもない」。
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::CastCanNeverSucceed {
+            kind: TypeErrorKind::Operation(OperationError::CastCanNeverSucceed {
                 from: src_ty.clone(),
                 to: target_name.to_string(),
                 reason: "`=>` requires an instance source or a new_type target".to_string(),
-            },
+            }),
             span: Some(span.clone()),
         });
     }
@@ -305,6 +305,24 @@ impl TypeChecker {
         if let Some(kind) = warn_kind {
             self.report_warning(StaticTypeWarning { kind, span: Some(span.clone()) });
         }
+        resolved
+    }
+
+    /// キャスト `object => type_name` の型。
+    pub(super) fn infer_cast(&mut self, object: &Expr, type_name: &str, span: &Span, node_id: u32) -> InferredType {
+        // ⚠ タスク 7.3 で**対象式も推論する**ようにした（以前は「挙動不変」のため
+        //    推論していなかった）。成功しうる組み合わせが 1 つも無いキャストを
+        //    弾くのに元の型が要る。
+        let src_ty = self.infer(object);
+        let resolved =
+            InferredType::from_ann(type_name).unwrap_or(InferredType::Unresolved);
+        self.check_cast_possible(&src_ty, type_name, &resolved, span);
+        // ── AST 型解決層（#16）── cast は動的ディスパッチ（__cast__/変換）を伴うので
+        // 解決型＝ターゲット型、検査指示＝CheckBefore(ターゲット型)。
+        let tid = self.annotations.intern(resolved.clone());
+        self.annotations.set_resolved(node_id, resolved.clone());
+        self.annotations
+            .set_directive(node_id, crate::type_check::annotations::Directive::CheckBefore(tid));
         resolved
     }
 }

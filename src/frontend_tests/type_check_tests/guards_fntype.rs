@@ -24,7 +24,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::OperationOnUnion { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnUnion { .. }))));
     }
 
     /// type_guard_is_not_narrows_in_if_body_ok のテスト。
@@ -43,7 +43,7 @@ use super::*;
         let errors = check(concat!("let x = 5\n", "if x is not str:\n    pass\n",));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::IsNotOnNonUnion { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::IsNotOnNonUnion { .. }))));
     }
 
     /// type_guard_elif_narrows_ok のテスト。
@@ -78,7 +78,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::IsNotOnNonUnion { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::IsNotOnNonUnion { .. }))));
     }
 
     // --- function type ---
@@ -131,7 +131,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgTypeMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. }))));
     }
 
     /// function_type_wrong_arg_count_err のテスト。
@@ -147,7 +147,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgCountMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgCountMismatch { .. }))));
     }
 
     /// function_type_named_param_keyword_ok のテスト。
@@ -176,7 +176,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::UnknownKeywordArg { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::UnknownKeywordArg { .. }))));
     }
 
     /// function_type_mut_param_with_immutable_arg_err のテスト。
@@ -193,7 +193,7 @@ use super::*;
         ));
         assert!(errors.iter().any(|error| matches!(
             &error.kind,
-            TypeErrorKind::CallMutParamWithImmutableArg { .. }
+            TypeErrorKind::Call(CallError::CallMutParamWithImmutableArg { .. })
         )));
     }
 
@@ -249,7 +249,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgCountMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgCountMismatch { .. }))));
     }
 
     // --- type[T] ---
@@ -272,7 +272,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgTypeMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. }))));
     }
 
     /// type_val_of_new_type_upcast_ok のテスト。
@@ -306,7 +306,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgTypeMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. }))));
     }
 
     /// type_val_of_trait_upcast_ok のテスト。
@@ -331,7 +331,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgTypeMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. }))));
     }
 
     /// type_val_bare_accepts_any_type_value_ok のテスト。
@@ -376,14 +376,14 @@ use super::*;
     #[test]
     fn is_unknown_type_in_if_err() {
         let errs = check("let x: int = 1\nif x is NoSuch:\n    print(1)\n");
-        assert!(errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::UnknownGuardType { .. })), "{errs:?}");
+        assert!(errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::Annotation(AnnotationError::UnknownGuardType { .. }))), "{errs:?}");
     }
 
     /// 式の `x is Nope` も同じ。
     #[test]
     fn is_unknown_type_in_expr_err() {
         let errs = check("let x: int = 1\nlet b = x is Nope\n");
-        assert!(errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::UnknownGuardType { .. })), "{errs:?}");
+        assert!(errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::Annotation(AnnotationError::UnknownGuardType { .. }))), "{errs:?}");
     }
 
     /// 要素型つきの組み込みの容器は判定できない（`is list` と書く）。
@@ -391,7 +391,7 @@ use super::*;
     fn is_container_with_element_type_err() {
         let errs = check("let x: Union[list[str], int] = 1\nlet b = x is list[int]\n");
         assert!(
-            errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::GuardTypeNotTestable { outer: Some(o), .. } if o == "list")),
+            errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::Annotation(AnnotationError::GuardTypeNotTestable { outer: Some(o), .. }) if o == "list")),
             "{errs:?}"
         );
     }
@@ -400,7 +400,7 @@ use super::*;
     #[test]
     fn is_non_template_with_args_err() {
         let errs = check("let x: int = 1\nlet b = x is str[int]\n");
-        assert!(errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::UnknownGuardType { .. })), "{errs:?}");
+        assert!(errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::Annotation(AnnotationError::UnknownGuardType { .. }))), "{errs:?}");
     }
 
     /// `[` の無い綴りは従来どおり正当（`list` / `function` / `generator` / `None`）。

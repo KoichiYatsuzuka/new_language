@@ -11,7 +11,7 @@ fn kinds(source: &str) -> Vec<TypeErrorKind> {
 fn has_ptr_method_error(source: &str, method: &str) -> bool {
     kinds(source)
         .iter()
-        .any(|k| matches!(k, TypeErrorKind::PtrMethodUnavailable { method: m, .. } if m == method))
+        .any(|k| matches!(k, TypeErrorKind::Operation(OperationError::PtrMethodUnavailable { method: m, .. }) if m == method))
 }
 
 #[test]
@@ -66,13 +66,13 @@ fn distinct_struct_pointers_are_distinct_types() {
 #[test]
 fn mustbe_between_known_element_types_can_never_succeed() {
     let ks = kinds("fn f(let p: Ptr[int32]) -> None:\n    let q = p mustbe Ptr[float64]\n");
-    assert!(ks.iter().any(|k| matches!(k, TypeErrorKind::MustBeCanNeverSucceed { .. })), "{ks:?}");
+    assert!(ks.iter().any(|k| matches!(k, TypeErrorKind::Operation(OperationError::MustBeCanNeverSucceed { .. }))), "{ks:?}");
 }
 
 #[test]
 fn element_must_be_a_c_type() {
     let ks = kinds("fn f(let p: Ptr[int]) -> None:\n    return\n");
-    assert!(ks.iter().any(|k| matches!(k, TypeErrorKind::PtrElemNotCType { .. })), "{ks:?}");
+    assert!(ks.iter().any(|k| matches!(k, TypeErrorKind::Annotation(AnnotationError::PtrElemNotCType { .. }))), "{ks:?}");
     assert!(err("fn f(let p: Ptr[str]) -> None:\n    return\n"));
     assert!(err("fn f(let p: Ptr[NoSuchStruct]) -> None:\n    return\n"));
 }
@@ -80,7 +80,7 @@ fn element_must_be_a_c_type() {
 #[test]
 fn bare_ptr_annotation_is_rejected_but_type_test_is_fine() {
     let ks = kinds("fn f(let p: Ptr) -> None:\n    return\n");
-    assert!(ks.iter().any(|k| matches!(k, TypeErrorKind::BareContainerAnnotation { .. })), "{ks:?}");
+    assert!(ks.iter().any(|k| matches!(k, TypeErrorKind::Annotation(AnnotationError::BareContainerAnnotation { .. }))), "{ks:?}");
     assert!(ok("fn f(let x: Any) -> bool:\n    return x is Ptr\n"));
 }
 

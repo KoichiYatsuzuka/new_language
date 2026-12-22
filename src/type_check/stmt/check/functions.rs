@@ -154,7 +154,7 @@ impl TypeChecker {
         self.check_params_annotated(name, params);
         match return_type {
             None => self.report_error(StaticTypeError {
-                kind: TypeErrorKind::MissingReturnTypeAnn { func_name: name.to_string() },
+                kind: TypeErrorKind::Annotation(AnnotationError::MissingReturnTypeAnn { func_name: name.to_string() }),
                 span: None,
             }),
             Some(rt) if self.registry.is_protocol(rt) => {
@@ -264,7 +264,7 @@ impl TypeChecker {
         self.check_params_annotated(name, params);
         if yield_type.is_none() {
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::MissingReturnTypeAnn { func_name: name.to_string() },
+                kind: TypeErrorKind::Annotation(AnnotationError::MissingReturnTypeAnn { func_name: name.to_string() }),
                 span: None,
             });
         }
@@ -315,10 +315,10 @@ impl TypeChecker {
     fn check_params_annotated(&mut self, func_name: &str, params: &[Param]) {
         for param in params.iter().filter(|p| p.name != "self" && !p.variadic && p.type_ann.is_none()) {
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::MissingParamTypeAnn {
+                kind: TypeErrorKind::Annotation(AnnotationError::MissingParamTypeAnn {
                     func_name: func_name.to_string(),
                     param_name: param.name.clone(),
-                },
+                }),
                 span: None,
             });
         }

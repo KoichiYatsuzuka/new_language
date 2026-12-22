@@ -54,34 +54,7 @@ impl TypeChecker {
         if params.is_empty() {
             return false;
         }
-        Self::mentions_any_name(ty, params)
-    }
-
-    /// `ty` が `names` のいずれかを**クラス名の位置**に含むか（再帰）。
-    fn mentions_any_name(ty: &InferredType, names: &[String]) -> bool {
-        match ty {
-            InferredType::NamedInstance(n) => names.iter().any(|p| p == n),
-            InferredType::GenericInstance { args, .. } => {
-                args.iter().any(|a| Self::mentions_any_name(a, names))
-            }
-            InferredType::ListOf(t)
-            | InferredType::FixedListOf(t)
-            | InferredType::ListLikeOf(t)
-            | InferredType::SetOf(t)
-            | InferredType::FrozenSetOf(t)
-            | InferredType::IteratorOf(t)
-            | InferredType::TypeValOf(t) => Self::mentions_any_name(t, names),
-            InferredType::DictOf(k, v) => {
-                Self::mentions_any_name(k, names) || Self::mentions_any_name(v, names)
-            }
-            InferredType::Result(a, b) => {
-                Self::mentions_any_name(a, names) || Self::mentions_any_name(b, names)
-            }
-            InferredType::Union(ts) | InferredType::Intersection(ts) | InferredType::Tuple(ts) => {
-                ts.iter().any(|t| Self::mentions_any_name(t, names))
-            }
-            _ => false,
-        }
+        crate::type_check::type_subst::mentions_any_name(ty, params)
     }
 
     /// 型注釈中の `Self` を現在のクラスへ解決する（クラス外ならそのまま）。型の中の `Self`（`Option[Self]` / `list[Self]`）も
@@ -91,7 +64,7 @@ impl TypeChecker {
         match self.state.current_class() {
             Some(cls) => {
                 let map = std::collections::HashMap::from([("Self".to_string(), Self::instance_type_of(cls))]);
-                Self::subst_type_params(&ty, &map)
+                crate::type_check::type_subst::subst_type_params(&ty, &map)
             }
             None => ty,
         }
@@ -174,6 +147,6 @@ impl TypeChecker {
                     .map(|a| InferredType::from_ann(a).unwrap_or(InferredType::Unresolved)),
             )
             .collect();
-        Self::subst_type_params(ty, &subst)
+        crate::type_check::type_subst::subst_type_params(ty, &subst)
     }
 }

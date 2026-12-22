@@ -52,7 +52,7 @@ impl TypeChecker {
                     //   `X` は付け替えられないが、元が `mut` なら中身は書き換えられる。
                     if is_value_binding && !info.contents_mutable {
                         self.report_error(StaticTypeError {
-                            kind: TypeErrorKind::AssignToImmutable { name: name.to_string() },
+                            kind: TypeErrorKind::Mutability(MutabilityError::AssignToImmutable { name: name.to_string() }),
                             span: None,
                         });
                     }
@@ -249,7 +249,7 @@ impl TypeChecker {
                 //   `declared 'T'` という偽陽性になる（実測）。
                 match self
                     .declared_field_type(&class_name, attr)
-                    .map(|t| Self::subst_type_params(&t, &subst))
+                    .map(|t| crate::type_check::type_subst::subst_type_params(&t, &subst))
                 {
                     Some(ty) => ty,
                     None => return, // フィールドでない（メソッド名など）
@@ -406,11 +406,11 @@ impl TypeChecker {
             return;
         }
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::SubscriptTypeMismatch {
+            kind: TypeErrorKind::Operation(OperationError::SubscriptTypeMismatch {
                 context: format!("element of {container}"),
                 expected: expected.clone(),
                 got: value_ty.clone(),
-            },
+            }),
             span: None,
         });
     }
@@ -439,6 +439,120 @@ impl TypeChecker {
         match object {
             Expr::Ident { name, .. } => name.clone(),
             _ => "<expr>".to_string(),
+        }
+    }
+
+    /// 名前への代入 `x = v` を検査する: 左辺が可変で見えているか・値の型が変数の型に入るか。
+    pub(super) fn check_assign(&mut self, name: &str, value: &Expr, span: &Span) {
+        self.check_assign_target(name, span);
+        // ⚠ `freeze` 済みの名前への再束縛も**上の `!info.mutable` で捕まる**
+        //    （タスク 9.2 で `freeze` を可変フラグの降格にしたため）。
+        //    以前はここに `is_frozen` の別検査があったが、同じ問いに 2 つの
+        //    実装がある状態だったので撤去した。
+        let rhs_ty = self.infer(value);
+        // 値のエラーは**右辺**を指す（diagnostic_position_plan.md の 3-3）。右辺が錨を持たなければ文の位置
+        // （＝左辺の名前）。
+        if rhs_ty == InferredType::Undefined {
+            self.report_error_at(value, StaticTypeError {
+                kind: TypeErrorKind::AssignUndefined,
+                span: None,
+            });
+        }
+        // ── 再代入の型検査（0-7）────────────────────────────────────
+        // ⚠ 0-1 で「変数を**注釈の型で束縛する**」ようにして初めて成立する。
+        //    それ以前は束縛型が右辺の推論型だったので、照合しても意味が無かった。
+        // ⚠ protocol 型の変数への再代入もここを通る（`check_expected` が
+        //    適合検査へ回す）。ここが無いと `mut x: Pr = Good(1); x = Bad(...)` が
+        //    素通りする（実測）。
+        // ⚠⚠ **注釈の有無で緩めない。** Arrow では型注釈は補助的なもので、
+        //    注釈が無い束縛にも推論型で同じ厳格さを適用する。
+        //      mut y = [1]   # y は list[int]
+        //      y = [y]       # list[list[int]] ⇒ エラー
+        //    検査を緩めて例題の失敗を避けるのではなく、例題側を直す
+        //    （`equality_depth_limit_error.ar` は `mut y: list` へ直した）。
+        // 型ガードで絞り込んだ変数は、絞り込む前の型で照らす（open_bugs.md #33）。絞り込んだ型と違う型の値を入れたら、
+        // ここから後ろは絞り込む前の型（`while cur is not None: .. cur = cur.next` の後ろの `cur`）
+        let (declared, narrowed) = match self.lookup(name) {
+            // `Result` の中の値に絞り込んだスロットは付け替えられない（上の `AssignToImmutable`）ので、今までどおり中の値の型で照らす
+            Some(i) => match &i.narrowed_from {
+                Some(from) if i.result_inner.is_none() => (Some(from.clone()), Some(i.ty.clone())),
+                _ => (Some(i.ty.clone()), None),
+            },
+            None => (None, None),
+        };
+        if narrowed.is_some_and(|n| n != rhs_ty) {
+            self.state.widen_narrowed(name);
+        }
+        if let Some(declared) = declared {
+            if !matches!(declared, InferredType::Unresolved | InferredType::Any)
+                && !self.mentions_type_param(&declared)
+            {
+                let ctx = format!("variable `{name}`");
+                // 右辺がリストのリテラル・内包なら、作る配列の種類を変数の型で決める（`xs = []`・2-4 の ②）
+                crate::type_check::infer::note_list_kind(value, &declared);
+                // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+                if !self.negative_into_uint(value, &declared)
+                    && !self.with_anchor_at(value, |c| c.check_expected(&rhs_ty, &declared, false, &ctx))
+                    && !self.accept_as_base(value, &rhs_ty, &declared)
+                {
+                    self.report_error_at(value, StaticTypeError {
+                        kind: TypeErrorKind::VarTypeMismatch {
+                            name: name.to_string(),
+                            expected: declared,
+                            got: rhs_ty,
+                        },
+                        span: None,
+                    });
+                }
+            }
+        }
+    }
+
+    /// 名前への複合代入 `x op= v` を検査し、二項演算と同じくオペランドの種別を焼く。
+    pub(super) fn check_compound_assign_stmt(&mut self, name: &str, op: &BinOp, value: &Expr, span: &Span, node_id: u32) {
+        self.check_assign_target(name, span);
+        let lt = self.lookup(name).map(|i| i.ty.clone());
+        // `uint` の変数への複合代入（`u += 1`）は `u = u + 1` と同じく、読んだ値を `int` にしてから使う（open_bugs.md #1）。
+        // フラグは文の node-id に付ける（VM は融合しない命令列にする・`compile_compound_assign`）。結果の `int` は `uint` の変数へ入る
+        let lt = match lt {
+            Some(InferredType::UInt) if node_id != 0 => {
+                self.annotations.set_uint_to_int(node_id);
+                Some(InferredType::Int)
+            }
+            other => other,
+        };
+        // 左の変数の型がクラスなら、文の node-id にその型を焼く（生成コードが `x op= e` を左のクラスの演算子のメソッドの
+        // 直接呼び出しにする・object_memory_plan.md 3-24 の ⅹⅸ）。ほかの型は焼かない（文の node-id は binop_kind の鍵でもある）
+        if let (Some(t @ InferredType::NamedInstance(_)), true) = (lt.as_ref(), node_id != 0) {
+            self.annotations.set_resolved(node_id, t.clone());
+        }
+        let rt = self.infer(value);
+        // 右辺の `uint` も `int` にしてから使う（#1）
+        let rt = self.uint_operand(op, value, rt);
+        // ⚠⚠ **二段検査**（D-8・タスク 5.1）。`x + "s"` は静的エラーなのに
+        //    `x += "s"` は実行時まで判らなかった（検体 `B6`）。
+        if let Some(lt) = lt.as_ref() {
+            self.check_compound_assign(name, op, lt, &rt, Some(value), Some(span.clone()));
+        }
+        // ── AST 型解決層（#16 / #2b）── `x <op>= e` は `x <op> e` と同じ二項演算なので、
+        // `Expr::BinOp` と同じ基準でオペランド種別を焼き、VM が型特化 op を選べるようにする。
+        // 焼かないと複合代入だけが汎用 `Bin` に落ちる（実測 1.9x 遅い）。
+        if let Some(k) = lt.as_ref().and_then(|lt| BinOperandKind::of(lt, &rt)) {
+            self.annotations.set_binop_kind(node_id, k);
+        }
+    }
+
+    /// 代入の左辺の名前が、見えていて付け替えられるか。
+    fn check_assign_target(&mut self, name: &str, span: &Span) {
+        if let Some(info) = self.lookup(name) {
+            if !info.mutable {
+                self.report_error(StaticTypeError::assign_immutable(name, span.clone()));
+            }
+        } else {
+            // 見えない名前への代入（name_scope_plan.md の 1-3）。実行時は `NameError`。読みと同じ判定
+            // （`check_name_defined`）を通す。以前は代入の左辺だけ検査が無く、`opened += 1`
+            // （クラスの `static mut` を裸で書く）が静的に通っていた。
+            let _ = self.check_name_defined(name);
         }
     }
 }

@@ -119,11 +119,11 @@ use super::*;
         let errors = check("fn f(x):\n    x < 1\n");
         assert!(!errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::IncompatibleComparison { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::IncompatibleComparison { .. }))));
         let errors = check("fn f(x):\n    x < \"hello\"\n");
         assert!(!errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::IncompatibleComparison { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::IncompatibleComparison { .. }))));
     }
 
     /// int_str_lt_is_error のテスト。
@@ -178,7 +178,7 @@ use super::*;
     fn binop_errors(src: &str) -> usize {
         check(src)
             .iter()
-            .filter(|e| matches!(&e.kind, TypeErrorKind::IncompatibleBinOp { .. }))
+            .filter(|e| matches!(&e.kind, TypeErrorKind::Operation(OperationError::IncompatibleBinOp { .. })))
             .count()
     }
 

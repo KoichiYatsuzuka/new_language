@@ -46,7 +46,7 @@ impl TypeChecker {
     /// | 残った候補 | 動作 |
     /// |---|---|
     /// | ちょうど 1 つ | それを使う（以降の引数検査が普通に走る） |
-    /// | 0 個 | [`TypeErrorKind::NoOverloadForArgTypes`] を報告 |
+    /// | 0 個 | [`CallError::NoOverloadForArgTypes`] を報告 |
     /// | 2 つ以上 | **絞り込まない**（どれを選んでも嘘になりうる） |
     ///
     /// ⚠ 安全側に倒す条件（いずれかに当たれば絞り込まない）:
@@ -245,10 +245,10 @@ impl TypeChecker {
             1 => accepted,
             0 => {
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::NoOverloadForArgTypes {
+                    kind: TypeErrorKind::Call(CallError::NoOverloadForArgTypes {
                         func_name: func_name.to_string(),
                         got: arg_types,
-                    },
+                    }),
                     span: None,
                 });
                 Vec::new()

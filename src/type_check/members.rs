@@ -93,12 +93,12 @@ impl TypeChecker {
     /// 交差型の 2 つの構成型のメンバー `name` が両立しないことを報告する。
     fn report_member_conflict(&mut self, name: &str, type_a: &str, type_b: &str, reason: String, span: Option<crate::token::Span>) {
         self.report_error(errors::StaticTypeError {
-            kind: errors::TypeErrorKind::IntersectionMemberConflict {
+            kind: errors::TypeErrorKind::Annotation(errors::AnnotationError::IntersectionMemberConflict {
                 member_name: name.to_string(),
                 type_a: type_a.to_string(),
                 type_b: type_b.to_string(),
                 reason,
-            },
+            }),
             span,
         });
     }
@@ -221,7 +221,7 @@ impl TypeChecker {
         intersection_types: &[InferredType],
         span: Option<crate::token::Span>,
     ) -> bool {
-        use errors::{StaticTypeError, TypeErrorKind};
+        use errors::{AnnotationError, StaticTypeError, TypeErrorKind};
         let mut ok = true;
         for ty in intersection_types {
             let ty_name = match ty {
@@ -239,11 +239,11 @@ impl TypeChecker {
                 let intersection_str = format!("Intersection[{}]",
                     intersection_types.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", "));
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::IntersectionGuardTypeFails {
+                    kind: TypeErrorKind::Annotation(AnnotationError::IntersectionGuardTypeFails {
                         guard_type: guard_type.to_string(),
                         intersection_type: intersection_str,
                         reason: format!("'{}' does not satisfy constraint '{}'", guard_type, ty_name),
-                    },
+                    }),
                     span: span.clone(),
                 });
                 ok = false;

@@ -1,6 +1,6 @@
 use crate::ast::Expr;
 
-use super::errors::{StaticTypeError, TypeErrorKind};
+use super::errors::{DefinitionError, StaticTypeError, TypeErrorKind};
 use super::types::InferredType;
 use super::TypeChecker;
 
@@ -44,24 +44,24 @@ impl TypeChecker {
             match sig.params.first() {
                 None => {
                     self.report_error(StaticTypeError {
-                        kind: TypeErrorKind::InvalidDecorator {
+                        kind: TypeErrorKind::Definition(DefinitionError::InvalidDecorator {
                             reason: format!(
                                 "decorator '{dec_name}' applied to {target_kind} '{target_name}': \
                                  must have at least one parameter of '{expected_what}' type"
                             ),
-                        },
+                        }),
                         span: None,
                     });
                 }
                 Some((_, Some(first_param_ty))) => {
                     if !kind_matches(first_param_ty) {
                         self.report_error(StaticTypeError {
-                            kind: TypeErrorKind::InvalidDecorator {
+                            kind: TypeErrorKind::Definition(DefinitionError::InvalidDecorator {
                                 reason: format!(
                                     "decorator '{dec_name}' applied to {target_kind} '{target_name}': \
                                      first parameter must be '{expected_what}' type, got '{first_param_ty}'"
                                 ),
-                            },
+                            }),
                             span: None,
                         });
                     }
@@ -72,12 +72,12 @@ impl TypeChecker {
             if let Some(return_ty) = &sig.return_type.clone() {
                 if !kind_matches(return_ty) {
                     self.report_error(StaticTypeError {
-                        kind: TypeErrorKind::InvalidDecorator {
+                        kind: TypeErrorKind::Definition(DefinitionError::InvalidDecorator {
                             reason: format!(
                                 "decorator '{dec_name}' applied to {target_kind} '{target_name}': \
                                  return type must be '{expected_what}', got '{return_ty}'"
                             ),
-                        },
+                        }),
                         span: None,
                     });
                 }
@@ -97,12 +97,12 @@ impl TypeChecker {
                     if let Some((_, Some(second_ty))) = init_sigs[0].params.get(1) {
                         if !kind_matches(second_ty) {
                             self.report_error(StaticTypeError {
-                                kind: TypeErrorKind::InvalidDecorator {
+                                kind: TypeErrorKind::Definition(DefinitionError::InvalidDecorator {
                                     reason: format!(
                                         "class decorator '{dec_name}' applied to {target_kind} '{target_name}': \
                                          '__init__' second parameter must be '{expected_what}' type, got '{second_ty}'"
                                     ),
-                                },
+                                }),
                                 span: None,
                             });
                         }
@@ -115,12 +115,12 @@ impl TypeChecker {
                     if let Some(return_ty) = &call_sigs[0].return_type.clone() {
                         if !kind_matches(return_ty) {
                             self.report_error(StaticTypeError {
-                                kind: TypeErrorKind::InvalidDecorator {
+                                kind: TypeErrorKind::Definition(DefinitionError::InvalidDecorator {
                                     reason: format!(
                                         "class decorator '{dec_name}' applied to {target_kind} '{target_name}': \
                                          '__call__' return type must be '{expected_what}', got '{return_ty}'"
                                     ),
-                                },
+                                }),
                                 span: None,
                             });
                         }

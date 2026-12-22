@@ -3,7 +3,10 @@
 
     use crate::lexer::Lexer;
     use crate::parser::Parser;
-    use crate::type_check::{InferredType, StaticTypeError, TypeChecker, TypeErrorKind};
+    use crate::type_check::{
+        AnnotationError, CallError, DefinitionError, InferredType, MutabilityError, OperationError, StaticTypeError,
+        TypeChecker, TypeErrorKind,
+    };
 
     /// ソースコードを字句解析・構文解析・型検査して、検出されたエラーの一覧を返すヘルパー。
     fn check(source: &str) -> Vec<StaticTypeError> {

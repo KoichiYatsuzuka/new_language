@@ -38,7 +38,7 @@ use super::*;
         let errors = check("fn f(x, y):\n    pass\nf(1, \"hello\")\n");
         assert!(!errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgTypeMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. }))));
     }
 
     /// call_unknown_arg_skipped_ok のテスト。
@@ -230,7 +230,7 @@ use super::*;
         ));
         assert!(errors.iter().any(|error| matches!(
             &error.kind,
-            TypeErrorKind::NoMatchingOverload { got: 3, .. }
+            TypeErrorKind::Call(CallError::NoMatchingOverload { got: 3, .. })
         )));
     }
 
@@ -240,7 +240,7 @@ use super::*;
         let errors = check("fn f(a: int) -> None:\n    pass\nf(1, 2)\n");
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgCountMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgCountMismatch { .. }))));
     }
 
     /// overload_multiple_count_match_skips_type_check のテスト。
@@ -253,7 +253,7 @@ use super::*;
         ));
         assert!(!errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgTypeMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. }))));
     }
 
     /// overload_display_no_matching のテスト。
@@ -266,7 +266,7 @@ use super::*;
         ));
         let msg = errors
             .iter()
-            .find(|error| matches!(&error.kind, TypeErrorKind::NoMatchingOverload { .. }))
+            .find(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::NoMatchingOverload { .. })))
             .unwrap()
             .to_string();
         assert!(msg.contains("StaticTypeError"));

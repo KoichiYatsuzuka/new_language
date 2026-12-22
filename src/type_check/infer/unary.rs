@@ -15,19 +15,19 @@ impl TypeChecker {
             // 単項演算のエラーは**対象の式**を指す（3-4。単項演算の式は錨を持たない）。
             InferredType::Any => {
                 self.report_error_at(operand, StaticTypeError {
-                    kind: TypeErrorKind::OperationOnAny {
+                    kind: TypeErrorKind::Operation(OperationError::OperationOnAny {
                         op: op_str.to_string(),
-                    },
+                    }),
                     span: None,
                 });
                 return InferredType::Unresolved;
             }
             InferredType::Union(_) => {
                 self.report_error_at(operand, StaticTypeError {
-                    kind: TypeErrorKind::OperationOnUnion {
+                    kind: TypeErrorKind::Operation(OperationError::OperationOnUnion {
                         union_type: ty.to_string(),
                         op: op_str.to_string(),
-                    },
+                    }),
                     span: None,
                 });
                 return InferredType::Unresolved;
@@ -82,10 +82,10 @@ impl TypeChecker {
             Some(t) => t,
             None => {
                 self.report_error_at(operand, StaticTypeError {
-                    kind: TypeErrorKind::IncompatibleUnaryOp {
+                    kind: TypeErrorKind::Operation(OperationError::IncompatibleUnaryOp {
                         op: op_str.to_string(),
                         operand: ty,
-                    },
+                    }),
                     span: None,
                 });
                 InferredType::Unresolved

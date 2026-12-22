@@ -191,7 +191,7 @@ impl Parser {
                 }
                 for sig in sigs {
                     // 今の Arrow から正しく呼べない関数は、理由を書いた文字列のデコレータでフラグを付ける。
-                    // 型検査がそれを読み、使った箇所を静的エラーにする（`TypeErrorKind::FfiUnsupported`・1-2）。
+                    // 型検査がそれを読み、使った箇所を静的エラーにする（`CallError::FfiUnsupported`・1-2）。
                     // 実行時は同じ判定で中継 DLL に入れない（`gen_dll_fn` / `compile_tl_dll`）。
                     let unsupported = sig.unsupported_reason(&struct_defs);
                     let decorators: Vec<Expr> = match &unsupported {

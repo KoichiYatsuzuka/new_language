@@ -67,10 +67,10 @@
 | # | 内容 |
 |---|---|
 | 3-1 | ✅ 重複を消す（10 組 → 0・差し引き約 180 行減） |
-| 3-2 | `check_stmt_inner`（837 行）を文の種類ごとに分ける |
-| 3-3 | `infer_inner`（664 行）を式の種類ごとに分ける |
-| 3-4 | `infer_call_inner`（614 行）を段ごとに分ける |
-| 3-5 | `errors.rs`: 種類の定義・文面を分け、`TypeErrorKind`・`StaticTypeError` を 500 行以内にする |
+| 3-2 | ✅ `check_stmt_inner`（837 → 171 行）を文の種類ごとに分ける |
+| 3-3 | ✅ `infer_inner`（664 → 97 行）を式の種類ごとに分ける |
+| 3-4 | ✅ `infer_call_inner`（614 → 約 140 行）を段ごとに分け、`self` を使わない規則を `TypeChecker` の外の関数にする |
+| 3-5 | ✅ `errors.rs`: 種類の定義・文面を 6 つの組（呼び出し・可変性・注釈・宣言・演算・警告）に分け、`TypeErrorKind`・`StaticTypeError` を 500 行以内にする |
 | 3-6 | `TypeRegistryBuilder`・`TypeRegistry`・`InferredType` を 500 行以内にする |
 | 3-7 | 残りの関数とファイルを上限に収める |
 | 3-8 | フェーズの終わりの確認（速度を含む） |

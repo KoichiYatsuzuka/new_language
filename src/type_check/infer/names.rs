@@ -1,6 +1,7 @@
 // type_check/infer/names.rs — 名前の検査: 未定義の名前・裸のクラスメンバー・呼べない外部関数。
 
 use super::*;
+use crate::ast::ConstCell;
 
 impl TypeChecker {
     /// 今の Arrow から正しく呼べない C/C++ の関数を使っていたらエラーにする（ffi_value_exchange_plan.md 1-2）。
@@ -16,7 +17,7 @@ impl TypeChecker {
         let (function, reason, what) = (shown.clone(), reason.clone(), what.to_string());
         self.report_error(StaticTypeError {
             // フラグの付いたモジュールの関数は C/C++ と Rust のスタブ（クラスのメソッドは `TypeRegistry::ffi_unsupported_method` が引く）
-            kind: TypeErrorKind::FfiUnsupported { what, function, reason },
+            kind: TypeErrorKind::Call(CallError::FfiUnsupported { what, function, reason }),
             span,
         });
     }
@@ -122,5 +123,86 @@ impl TypeChecker {
             return None;
         };
         Some((class.to_string(), spelled))
+    }
+
+    /// 名前の読みの型。
+    ///
+    /// 記憶域の解決（`res`）はリゾルバが型検査の後に書くので、ここでは常に未解決。
+    /// 型検査は名前でスコープを引くだけで `res` を見ない。
+    pub(super) fn infer_ident(&mut self, name: &str, node_id: u32, konst: &ConstCell) -> InferredType {
+        // 最上位の `const` の値を読みのノードへ写す（speed_plan.md 2-14）
+        if let Some(lit) = self.lookup(name).and_then(|v| v.konst) {
+            konst.set(lit);
+        }
+        // `if r.is_OK():` で絞り込んだ `Result` の読みに、中の値を取り出すフラグを付ける（open_bugs.md #31）
+        // ⚠ `r.is_OK()` のレシーバ（`keep_result_read`）は元の `Result` の値として読む（open_bugs.md #33）
+        let keep_result = self.keep_result_read && self.lookup(name).is_some_and(|v| v.result_inner.is_some());
+        if let Some(ok) = self.lookup(name).and_then(|v| v.result_inner) {
+            if !keep_result {
+                konst.set_result_inner(ok);
+            }
+        }
+        let in_scope = self.lookup(name).map(|v| match (&v.narrowed_from, keep_result) {
+            (Some(from), true) => from.clone(),
+            _ => v.ty.clone(),
+        });
+        let binding = self.lookup(name).and_then(|v| v.binding);
+        // どのスコープにも無い名前（フェーズ10 10-12）。以前は `Unresolved` に倒して素通しにしていた。
+        // ⚠ 関数表（`fn_sigs`）で型が引けても見る（name_scope_plan.md の 1-4）。関数表はプログラム全体の
+        //   表で、別の関数の中の入れ子の関数・後で定義する関数も載っている（§0 の A7・B3）。
+        let visible = in_scope.is_some() || self.check_name_defined(name);
+        // 使っている位置の結び付き（エディタだけ・2-2）。束縛の記録がある変数と、見えない名前だけを記録する。
+        if !self.in_instance_decl() {
+            if let Some(uses) = self.uses.as_mut() {
+                if !visible {
+                    uses.push(crate::type_check::NameUse { node_id: node_id, binding: None });
+                } else if let Some(b) = binding {
+                    uses.push(crate::type_check::NameUse { node_id: node_id, binding: Some(b) });
+                }
+            }
+        }
+        let found = in_scope
+            // ⚠⚠ **変数スコープに無ければ関数を探す**（タスク 2.2）。
+            //    以前はここで `Unresolved` に倒していたため、`fn` を名前で参照した
+            //    **関数値に型が付いていなかった**。`Unresolved` は
+            //    `type_matches_exact` の万能受容体なので
+            //      let x: int = wrong                       # int 変数に関数が入る
+            //      let f: function[int]->int = takes_str    # シグネチャ違いが通る
+            //    が黙って通っていた。引数・戻り値は `fn_sigs` に揃っている。
+            .or_else(|| self.fn_value_type(name))
+            // CLI の引数の `args`（エントリのファイルだけ・open_bugs.md の #30）
+            .or_else(|| self.cli_args_type(name));
+
+        // `from h import[cpp-dll] f` した、今の Arrow から呼べない C の関数（1-2）。
+        self.check_ffi_unsupported_use(name, name, None);
+        let result = found.unwrap_or(InferredType::Unresolved);
+        // ── AST 型解決層（#15b）── 参照サイトごとの型を焼く。
+        // 変数単位ではなく**参照位置単位**なのが要点で、型ガード絞り込みは
+        // 分岐スコープでの再 `declare` として実装されているため、同じ変数でも
+        // 参照位置によって `lookup` の答えが変わる。
+        self.annotations.set_resolved(node_id, result.clone());
+        result
+    }
+
+    /// `local::名前` の読みの型。
+    ///
+    /// `local::` の名前空間に束縛されるのは可変長パラメータの `local::args` だけ（`declare_param_in`）。
+    /// ⚠ 見つからない名前は静的なエラー（known_bugs.md #22）。以前は `Unresolved` に倒して素通しにしていたので、
+    ///   `local::calls`（`static mut calls` のつもり）が型検査を通り、VM のコンパイラが枠に載せられず
+    ///   `VmForceError` で落ちていた。
+    pub(super) fn infer_local_var(&mut self, name: &str) -> InferredType {
+        let key = format!("local::{}", name);
+        match self.lookup(&key).map(|v| v.ty.clone()) {
+            Some(ty) => ty,
+            None => {
+                if !self.registry_incomplete && !self.already_reported_undefined(&key) {
+                    self.report_error(StaticTypeError {
+                        kind: TypeErrorKind::UndefinedName { name: key },
+                        span: None,
+                    });
+                }
+                InferredType::Unresolved
+            }
+        }
     }
 }

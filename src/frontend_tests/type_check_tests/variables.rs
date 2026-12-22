@@ -201,7 +201,7 @@ use super::*;
         );
         let is_limit = |errs: &[StaticTypeError]| {
             errs.iter().any(|e| matches!(&e.kind,
-                TypeErrorKind::AssignToConst { owner, member } if owner == "Counter" && member == "LIMIT"))
+                TypeErrorKind::Mutability(MutabilityError::AssignToConst { owner, member }) if owner == "Counter" && member == "LIMIT"))
         };
         for (body, what) in [
             ("Counter.LIMIT = 5\n", "class name"),
@@ -243,7 +243,7 @@ use super::*;
         );
         let is_modify = |errs: &[StaticTypeError], member: &str| {
             errs.iter().any(|e| matches!(&e.kind,
-                TypeErrorKind::ModifyConst { owner, member: m } if owner == "C" && m == member))
+                TypeErrorKind::Mutability(MutabilityError::ModifyConst { owner, member: m }) if owner == "C" && m == member))
         };
         for (body, member) in [
             ("C.L[0] = 2\n", "L"),
@@ -263,7 +263,7 @@ use super::*;
         // trait の `const` への代入はクラスの `const` と同じ `AssignToConst`。
         let errs = check(&format!("{SRC}mut c = C(1)\nc.TL = [2]\n"));
         assert!(
-            errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::AssignToConst { member, .. } if member == "TL")),
+            errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::Mutability(MutabilityError::AssignToConst { member, .. }) if member == "TL")),
             "trait const: expected AssignToConst, got {errs:?}"
         );
         // `mut` の仮引数へは渡せない（書き戻しで中身が変わる）。
@@ -707,12 +707,12 @@ fn meta_kinds_are_distinct_types() {
         assert!(err(&format!("{class}mut c = Counter(1)\nlet a = c.add\nlet y = a(\"x\")\n")));
         let errs = check(&format!("{class}let fixed = Counter(2)\nlet fa = fixed.add\nlet r = fa(1)\n"));
         assert!(
-            errs.iter().any(|e| matches!(e.kind, TypeErrorKind::MutatingMethodOnImmutable { .. })),
+            errs.iter().any(|e| matches!(e.kind, TypeErrorKind::Mutability(MutabilityError::MutatingMethodOnImmutable { .. }))),
             "{errs:?}"
         );
         let errs = check("let ys: list[int] = [1]\nlet p = ys.append\np(2)\n");
         assert!(
-            errs.iter().any(|e| matches!(e.kind, TypeErrorKind::MutatingMethodOnImmutable { .. })),
+            errs.iter().any(|e| matches!(e.kind, TypeErrorKind::Mutability(MutabilityError::MutatingMethodOnImmutable { .. }))),
             "{errs:?}"
         );
         let errs = check("mut zs: list[int] = [1]\nlet f = zs.no_such\n");

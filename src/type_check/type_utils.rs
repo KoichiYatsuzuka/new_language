@@ -60,10 +60,10 @@ impl TypeChecker {
     ) {
         if ok_ty == err_ty {
             self.report_error(super::errors::StaticTypeError {
-                kind: super::errors::TypeErrorKind::ResultSameTypes {
+                kind: super::errors::TypeErrorKind::Annotation(super::errors::AnnotationError::ResultSameTypes {
                     ok_type: ok_ty.clone(),
                     err_type: err_ty.clone(),
-                },
+                }),
                 span,
             });
         }

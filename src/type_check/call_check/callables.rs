@@ -48,7 +48,7 @@ impl TypeChecker {
             return;
         }
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::NotCallable { ty: func_type.clone() },
+            kind: TypeErrorKind::Call(CallError::NotCallable { ty: func_type.clone() }),
             span: None,
         });
     }
@@ -114,12 +114,12 @@ impl TypeChecker {
             return;
         }
         self.report_error_at_opt(Self::arg_expr(args, 0), StaticTypeError {
-            kind: TypeErrorKind::CallArgTypeMismatch {
+            kind: TypeErrorKind::Call(CallError::CallArgTypeMismatch {
                 func_name: name.to_string(),
                 param_index: 0,
                 expected,
                 got: got.clone(),
-            },
+            }),
             span: None,
         });
     }
@@ -140,13 +140,13 @@ impl TypeChecker {
         let required = params.iter().filter(|p| !p.has_default).count();
         if arg_data.len() < required || arg_data.len() > params.len() {
             self.report_error(StaticTypeError {
-                kind: TypeErrorKind::CallArgCountMismatch {
+                kind: TypeErrorKind::Call(CallError::CallArgCountMismatch {
                     func_name: func_name.to_string(),
                     expected_min: required,
                     expected_max: params.len(),
                     got: arg_data.len(),
                     keyword_variadic: false,
-                },
+                }),
                 span: None,
             });
             return;
@@ -158,10 +158,10 @@ impl TypeChecker {
             match key {
                 Some(kwarg_name) => match params.iter().position(|p| &p.name == kwarg_name) {
                     None => self.report_error_at(arg_expr, StaticTypeError {
-                        kind: TypeErrorKind::UnknownKeywordArg {
+                        kind: TypeErrorKind::Call(CallError::UnknownKeywordArg {
                             func_name: func_name.to_string(),
                             arg_name: kwarg_name.clone(),
-                        },
+                        }),
                         span: None,
                     }),
                     Some(param_pos) => self.check_fn_type_arg(func_name, param_pos, &params[param_pos], arg_expr, arg_ty),
@@ -193,21 +193,21 @@ impl TypeChecker {
             && !self.accept_as_base_arg(Some(arg_expr), arg_ty, &param.ty, param.mutable)
         {
             self.report_error_at(arg_expr, StaticTypeError {
-                kind: TypeErrorKind::CallArgTypeMismatch {
+                kind: TypeErrorKind::Call(CallError::CallArgTypeMismatch {
                     func_name: func_name.to_string(),
                     param_index,
                     expected: param.ty.clone(),
                     got: arg_ty.clone(),
-                },
+                }),
                 span: None,
             });
         }
         if param.mutable && self.path_is_mutable(arg_expr) == Some(false) && !Self::mut_arg_exempt(arg_ty) {
             self.report_error_at(arg_expr, StaticTypeError {
-                kind: TypeErrorKind::CallMutParamWithImmutableArg {
+                kind: TypeErrorKind::Call(CallError::CallMutParamWithImmutableArg {
                     func_name: func_name.to_string(),
                     param_name: param.name.clone(),
-                },
+                }),
                 span: None,
             });
         }

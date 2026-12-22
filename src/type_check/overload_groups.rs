@@ -19,7 +19,7 @@ use crate::ast::Stmt;
 
 use super::type_utils::Site;
 use super::types::FnSig;
-use super::{InferredType, StaticTypeError, TypeChecker, TypeErrorKind};
+use super::{CallError, InferredType, StaticTypeError, TypeChecker, TypeErrorKind};
 
 impl TypeChecker {
     /// `stmts`（1 つのブロック）のオーバーロードの組を比べ、前の候補と重なる定義をエラーにする（[モジュールの doc](self)）。
@@ -43,10 +43,10 @@ impl TypeChecker {
                     None => (there, None),
                 };
                 self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::OverloadNotDistinguishable {
+                    kind: TypeErrorKind::Call(CallError::OverloadNotDistinguishable {
                         func_name: name.clone(),
                         other_line: other.map_or(0, |p| p.line),
-                    },
+                    }),
                     span: at.cloned(),
                 });
             }

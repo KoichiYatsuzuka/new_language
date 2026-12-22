@@ -85,7 +85,7 @@ impl TypeChecker {
             (this.path_is_mutable(object) == Some(false))
                 .then(|| Self::path_root_ident(object).unwrap_or("").to_string())
         };
-        let kinds = Self::builtin_method_kinds(obj_ty);
+        let kinds = crate::type_check::builtin_method_types::builtin_method_kinds(obj_ty);
         if !kinds.is_empty() {
             if !kinds.iter().any(|k| crate::type_check::names::is_builtin_value_method(k, attr)) {
                 return None;
@@ -96,7 +96,7 @@ impl TypeChecker {
                 params: None,
                 return_type: Box::new(
                     // ⚠ 引数はまだ無い（束縛メソッドの値）。引数で型が決まるメソッド（`get` など）は分からない。
-                    Self::builtin_collection_method_return(obj_ty, attr, &[]).unwrap_or(InferredType::Unresolved),
+                    crate::type_check::builtin_method_types::builtin_collection_method_return(obj_ty, attr, &[]).unwrap_or(InferredType::Unresolved),
                 ),
                 mutates_immutable: if mutates {
                     immutable_root(self).map(|root| Box::new((attr.to_string(), root)))
@@ -118,7 +118,7 @@ impl TypeChecker {
             [sig] => Self::fn_type_of_sig(sig, skip),
             _ => None,
         }
-        .map(|t| Self::subst_type_params(&t, map))
+        .map(|t| crate::type_check::type_subst::subst_type_params(&t, map))
         .unwrap_or(InferredType::Function {
             params: None,
             return_type: Box::new(InferredType::Unresolved),
@@ -137,5 +137,39 @@ impl TypeChecker {
             },
             other => other,
         })
+    }
+
+    /// `Box[int]` を**呼び出さずに**値として使う形（`let c = Box[int]` 等）。
+    /// ⚠ 呼び出し `Box[int](..)` の結果型は `template_call_result_type`（タスク 2.1）。
+    ///    こちらは**型値**なので、素のクラス名 `C` が `TypeValOf(NamedInstance("C"))`
+    ///    になるのと揃えて `TypeValOf(GenericInstance{..})` を返す。
+    pub(super) fn infer_template_value(&mut self, base: &Expr, type_args: &[String]) -> InferredType {
+        self.walk(base);
+        // `m.Box[int]` も `Box` と読む（タスク 2-15・`template_base_name` の doc）。
+        let Some(name) = self.template_base_name(base) else {
+            return InferredType::Unresolved;
+        };
+        let name = name.to_string();
+        if !self.registry.is_known_class(name.as_str()) {
+            // テンプレート関数の型値。シグネチャの決定は呼び出し点に任せる。
+            return InferredType::Unresolved;
+        }
+        let Some(tparams) = self.registry.template_params(name.as_str()) else {
+            return InferredType::Unresolved;
+        };
+        if tparams.len() != type_args.len() {
+            return InferredType::Unresolved;
+        }
+        let mut args = Vec::with_capacity(type_args.len());
+        for a in type_args {
+            match InferredType::from_ann(a) {
+                Some(t) if !matches!(t, InferredType::Unresolved) => args.push(t),
+                _ => return InferredType::Unresolved,
+            }
+        }
+        InferredType::TypeValOf(Box::new(InferredType::GenericInstance {
+            name: name.clone(),
+            args,
+        }))
     }
 }

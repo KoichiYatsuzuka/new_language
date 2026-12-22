@@ -10,6 +10,9 @@ mod infer;
 mod type_utils;
 mod call_check;
 mod binop;
+mod binop_types;
+mod type_subst;
+pub(crate) mod builtin_method_types;
 mod decorator;
 // 同じブロックの同名の `fn` が実引数で見分けられるか（known_bugs.md #67）
 mod overload_groups;
@@ -32,7 +35,10 @@ pub use annotations::{
     arg_is_disjoint, ArgAnnotation, AstAnnotations, BinOperandKind, CallInfo, Directive, TypeId,
 };
 #[allow(unused_imports)]
-pub use errors::{StaticTypeError, StaticTypeWarning, TypeErrorKind, TypeWarningKind};
+pub use errors::{
+    AnnotationError, CallError, DefinitionError, MutabilityError, OperationError, StaticTypeError, StaticTypeWarning,
+    TypeErrorKind, TypeWarningKind,
+};
 /// 静的な型から `list` / `dict` の要素の配列の種類（object_memory_plan.md D-16・実行時に外から届いた容器にも使う・2-8）
 pub(crate) use infer::list_elem_kind;
 use types::VarInfo;

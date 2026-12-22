@@ -190,7 +190,7 @@ use super::*;
         let errs = TypeChecker::check(&stmts);
         assert_eq!(errs.len(), 1, "{errs:?}");
         assert!(
-            matches!(&errs[0].kind, TypeErrorKind::UnimportedModuleType { module, alias: None, .. } if module == "inner"),
+            matches!(&errs[0].kind, TypeErrorKind::Annotation(AnnotationError::UnimportedModuleType { module, alias: None, .. }) if module == "inner"),
             "{errs:?}"
         );
     }
@@ -355,12 +355,12 @@ use super::*;
         let main = "fn f(mut a: z.Animal) -> int:\n    return 1\nfn g(mut d: z.Dog) -> int:\n    return f(d)\n";
         let errs = check_with_py_module(zoo, Some("z"), main);
         assert_eq!(errs.len(), 1, "{errs:?}");
-        assert!(matches!(&errs[0].kind, TypeErrorKind::CallArgTypeMismatch { .. }), "{errs:?}");
+        assert!(matches!(&errs[0].kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. })), "{errs:?}");
     }
 
     /// 存在しない名前は従来どおり弾く（修飾名なら何でも通すわけではない）。
     #[test]
     fn py_module_unknown_class_is_still_an_error() {
         let errs = check_with_py_module(ZOO, Some("z"), "mut d = z.Dog()\nlet a = d is z.Cat\n");
-        assert!(errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::UnknownGuardType { .. })), "{errs:?}");
+        assert!(errs.iter().any(|e| matches!(&e.kind, TypeErrorKind::Annotation(AnnotationError::UnknownGuardType { .. }))), "{errs:?}");
     }

@@ -23,7 +23,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgTypeMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. }))));
     }
 
     /// union_param_accepts_same_union_ok のテスト。
@@ -55,7 +55,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgTypeMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. }))));
     }
 
     /// `Option[Ptr[T]]` は `Option[Ptr[void]]`（C の `void*` の引数）へ渡せる。逆は弾く（7-15・3-3）。
@@ -71,7 +71,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgTypeMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. }))));
     }
 
     /// union_value_binary_op_err のテスト。
@@ -82,7 +82,7 @@ use super::*;
             "    let y = x + 1\n",
         ));
         assert!(errors.iter().any(
-            |error| matches!(&error.kind, TypeErrorKind::OperationOnUnion { op, .. } if op == "+")
+            |error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnUnion { op, .. }) if op == "+")
         ));
     }
 
@@ -95,7 +95,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::OperationOnUnion { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnUnion { .. }))));
     }
 
     /// union_value_to_typed_param_err のテスト。
@@ -107,7 +107,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgTypeMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. }))));
     }
 
     /// union_value_attr_access_err のテスト。
@@ -119,7 +119,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::OperationOnUnion { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnUnion { .. }))));
     }
 
     /// union_display_format のテスト。
@@ -131,7 +131,7 @@ use super::*;
         ));
         let msg = errors
             .iter()
-            .find(|error| matches!(&error.kind, TypeErrorKind::OperationOnUnion { .. }))
+            .find(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnUnion { .. })))
             .unwrap()
             .to_string();
         assert!(msg.contains("Union[int, str]"));
@@ -157,7 +157,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgTypeMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. }))));
     }
 
     /// option_value_binary_op_err のテスト。
@@ -169,7 +169,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::OperationOnUnion { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnUnion { .. }))));
     }
 
     /// option_display_shows_option_format のテスト。
@@ -181,7 +181,7 @@ use super::*;
         ));
         let msg = errors
             .iter()
-            .find(|error| matches!(&error.kind, TypeErrorKind::OperationOnUnion { .. }))
+            .find(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnUnion { .. })))
             .unwrap()
             .to_string();
         assert!(msg.contains("Option[int]"));
@@ -218,7 +218,7 @@ use super::*;
         let errors = check(concat!("fn f(x: Any) -> None:\n", "    let y = x + 1\n",));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::OperationOnAny { op } if op == "+")));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnAny { op }) if op == "+")));
     }
 
     /// any_typed_var_comparison_err のテスト。
@@ -227,7 +227,7 @@ use super::*;
         let errors = check(concat!("fn f(x: Any) -> None:\n", "    let y = x < 10\n",));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::OperationOnAny { op } if op == "<")));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnAny { op }) if op == "<")));
     }
 
     /// any_typed_var_eq_err のテスト。
@@ -235,7 +235,7 @@ use super::*;
     fn any_typed_var_eq_err() {
         let errors = check(concat!("fn f(x: Any) -> None:\n", "    let y = x == 1\n",));
         assert!(errors.iter().any(
-            |error| matches!(&error.kind, TypeErrorKind::OperationOnAny { op } if op == "==")
+            |error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnAny { op }) if op == "==")
         ));
     }
 
@@ -248,7 +248,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::OperationOnAny { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnAny { .. }))));
     }
 
     /// any_typed_var_unary_neg_err のテスト。
@@ -257,14 +257,14 @@ use super::*;
         let errors = check(concat!("fn f(x: Any) -> None:\n", "    let y = -x\n",));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::OperationOnAny { op } if op == "-")));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnAny { op }) if op == "-")));
     }
 
     /// any_typed_var_attr_access_err のテスト。
     #[test]
     fn any_typed_var_attr_access_err() {
         let errors = check(concat!("fn f(x: Any) -> None:\n", "    let y = x.value\n",));
-        assert!(errors.iter().any(|error| matches!(&error.kind, TypeErrorKind::OperationOnAny { op } if op == "attribute access")));
+        assert!(errors.iter().any(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnAny { op }) if op == "attribute access")));
     }
 
     /// passing_any_to_typed_param_err のテスト。
@@ -278,7 +278,7 @@ use super::*;
         ));
         assert!(errors.iter().any(|error| matches!(
             &error.kind,
-            TypeErrorKind::CallArgTypeMismatch { expected, got, .. }
+            TypeErrorKind::Call(CallError::CallArgTypeMismatch { expected, got, .. })
             if *expected == InferredType::Int && *got == InferredType::Any
         )));
     }
@@ -300,7 +300,7 @@ use super::*;
         let errors = check(concat!("fn f(x: Any) -> None:\n", "    let y = x + 1\n",));
         let msg = errors
             .iter()
-            .find(|error| matches!(&error.kind, TypeErrorKind::OperationOnAny { .. }))
+            .find(|error| matches!(&error.kind, TypeErrorKind::Operation(OperationError::OperationOnAny { .. })))
             .unwrap()
             .to_string();
         assert!(msg.contains("StaticTypeError"));
@@ -364,11 +364,11 @@ use super::*;
         ));
         assert!(errors.iter().any(|error| matches!(
             &error.kind,
-            TypeErrorKind::SelfTypeMismatch {
+            TypeErrorKind::Call(CallError::SelfTypeMismatch {
                 expected_class,
                 got_class,
                 ..
-            } if expected_class == "Foo" && got_class == "FooAlias"
+            }) if expected_class == "Foo" && got_class == "FooAlias"
         )));
     }
 
@@ -387,11 +387,11 @@ use super::*;
         ));
         assert!(errors.iter().any(|error| matches!(
             &error.kind,
-            TypeErrorKind::SelfTypeMismatch {
+            TypeErrorKind::Call(CallError::SelfTypeMismatch {
                 expected_class,
                 got_class,
                 ..
-            } if expected_class == "FooAlias" && got_class == "Foo"
+            }) if expected_class == "FooAlias" && got_class == "Foo"
         )));
     }
 
@@ -410,7 +410,7 @@ use super::*;
         ));
         let msg = errors
             .iter()
-            .find(|error| matches!(&error.kind, TypeErrorKind::SelfTypeMismatch { .. }))
+            .find(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::SelfTypeMismatch { .. })))
             .unwrap()
             .to_string();
         assert!(msg.contains("StaticTypeError"));
@@ -482,7 +482,7 @@ use super::*;
         ));
         assert!(errors
             .iter()
-            .any(|error| matches!(&error.kind, TypeErrorKind::CallArgTypeMismatch { .. })));
+            .any(|error| matches!(&error.kind, TypeErrorKind::Call(CallError::CallArgTypeMismatch { .. }))));
     }
 
     /// raise_builtin_error_instance_ok のテスト。

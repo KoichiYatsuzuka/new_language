@@ -247,7 +247,7 @@ pub(crate) fn stub_class_names(typedefs: &[CsTypeDef]) -> HashSet<String> {
 /// 受け渡せるのは `int` / `float` / `bool` / `str` / `None` / `Any`（`object`）と、このアセンブリの公開クラス
 /// （`CsObject`）、およびそれらの `Option[T]`。cs-proc はさらにコレクション（`list` / `tuple` / `dict` / `set`・中身も
 /// 受け渡せる型のもの）と `bytes` をコピーで運ぶ（5-2）。デリゲート・型変数・他のアセンブリの型・インターフェース
-/// （と cs-dll のコレクション）は、使った箇所を静的エラーにする（`TypeErrorKind::FfiUnsupported`）。
+/// （と cs-dll のコレクション）は、使った箇所を静的エラーにする（`CallError::FfiUnsupported`）。
 /// ⚠ 以前はコレクションやオブジェクトの戻り値が整数（ホスト側のハンドル番号）になり、リストの引数は C# に
 ///   `null` が届いていた（型スタブは `list[str]` / `Person` と宣言していた）。
 pub(crate) fn cs_unsupported_reason(

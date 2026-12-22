@@ -136,7 +136,7 @@ fn test_enum_member_class_is_the_enum() {
 ///   **共有のメンバーそのものを書き換えていた**。
 #[test]
 fn test_enum_member_is_a_value_statically() {
-    use crate::type_check::TypeErrorKind as K;
+    use crate::type_check::{MutabilityError as M, TypeErrorKind as K};
     let head = "enum Color:\n    Red\n    Green\n";
     for (body, what) in [
         ("Color.Red = Color.Green\n", "assign"),
@@ -145,7 +145,7 @@ fn test_enum_member_is_a_value_statically() {
         let errs = static_errors(&format!("{head}{body}"));
         assert!(
             errs.iter().any(|e| matches!(&e.kind,
-                K::AssignToConst { owner, member } if owner == "Color" && member == "Red")),
+                K::Mutability(M::AssignToConst { owner, member }) if owner == "Color" && member == "Red")),
             "{what}: expected AssignToConst, got: {errs:?}"
         );
     }
@@ -153,7 +153,7 @@ fn test_enum_member_is_a_value_statically() {
     let errs = static_errors(&format!("{head}Color.Red.value = 5\n"));
     assert!(
         errs.iter().any(|e| matches!(&e.kind,
-            K::ModifyConst { owner, member } if owner == "Color" && member == "Red")),
+            K::Mutability(M::ModifyConst { owner, member }) if owner == "Color" && member == "Red")),
         "Color.Red.value: expected ModifyConst, got: {errs:?}"
     );
     // 変数に入れたコピーの `value` は不変のフィールド（`AssignToImmutableField`）。
@@ -161,7 +161,7 @@ fn test_enum_member_is_a_value_statically() {
         let errs = static_errors(&format!("{head}{body}"));
         assert!(
             errs.iter().any(|e| matches!(&e.kind,
-                K::AssignToImmutableField { field_name, class_name } if field_name == "value" && class_name == "Color")),
+                K::Mutability(M::AssignToImmutableField { field_name, class_name }) if field_name == "value" && class_name == "Color")),
             "{body:?}: expected AssignToImmutableField, got: {errs:?}"
         );
     }
