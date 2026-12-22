@@ -22,6 +22,9 @@ pub(crate) mod builtin_members;
 pub mod builtin_method_sigs;
 pub mod annotations;
 pub mod builtins;
+// 制限付き依存型の検査。構文が入る（dependent_types_plan.md のフェーズ 3）までは、単体テストだけが使う。
+#[allow(dead_code)]
+pub(crate) mod refine;
 
 // 型チェッカの公開 API 面。`FnTypeParam` / `TypeErrorKind` / `TypeWarningKind` は
 // bin からは未使用だが frontend_tests が使うため、narrowing しないこと。
