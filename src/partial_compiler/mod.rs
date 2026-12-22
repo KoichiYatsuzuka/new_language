@@ -19,6 +19,7 @@ pub mod standalone;
 #[cfg(test)]
 pub(crate) use module_compiler::arc_of_source;
 pub use module_compiler::{
-    cache_native, compile, compile_to_bytes, load_tlc, materialize_native_lib, native_lib_ext, private_temp_dir, take_native_bytes,
+    cache_native, compile, compile_to_bytes, load_tlc, materialize_native_lib, memory_native_lib_name, native_from_file, native_lib_ext,
+    private_temp_dir, take_native_bytes,
     ModuleNative, NativePayload,
 };

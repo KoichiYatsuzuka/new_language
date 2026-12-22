@@ -43,6 +43,9 @@ mod rs_crate;
 mod parser;
 #[cfg(feature = "prof")]
 mod prof;
+// `.arc` の DLL をファイルに書かずにメモリから読み込む（Windows・full_compile_plan.md 4-3・D-8）。
+#[cfg(all(windows, feature = "native", any(target_arch = "x86_64", target_arch = "aarch64")))]
+mod mem_dll;
 mod partial_compiler;
 mod py_stubs;
 // 「読むだけの関数」の解析（copy_alloc_speed_plan.md 4-1）。

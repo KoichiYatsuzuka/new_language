@@ -8,7 +8,7 @@
 //   `CB-COUNT\t<スロット>\t<名前>\t<頼り方>\t<回数>` を出す（[`dump`]・回数が 0 のスロットは出さない）
 // - 関数ごとの回数も出す（object_memory_plan.md 3-14 の ⅰ）: 箇所ごとの表 `_cb_sites` と、箇所の `関数\tスロット` の表 `_cb_site_map` を読み、
 //   `CB-SITE\t<.arc の名前>\t<関数>\t<スロット>\t<名前>\t<頼り方>\t<回数>` を出す（.arc・関数・スロットごとに足す・回数が 0 のものは出さない）
-// ⚠ 表を読むのはインタープリターのスレッドが終わった後なので、DLL を読み込み直して参照を残し（`forget`）、解放されないようにする。
+// ⚠ 表を読むのはインタープリターのスレッドが終わった後なので、DLL を解放されないようにする（`NativeLibWrapper::pin`）。
 // ⚠ エラーで `process::exit` した実行は出さない（`obj_census` と同じ）。
 
 use std::collections::BTreeMap;
@@ -41,21 +41,18 @@ pub(crate) fn enabled() -> bool {
     std::env::var("AR_CB_COUNT").is_ok_and(|v| !v.is_empty())
 }
 
-/// 読み込んだ `.arc`（`lib_path`）に回数の表があれば覚える（無ければ何もしない: `AR_CB_COUNT` を付けずにコンパイルしたもの）。
+/// 読み込んだ `.arc` の DLL `lib`（名前は `lib_path`）に回数の表があれば覚える（無ければ何もしない: `AR_CB_COUNT` を付けずにコンパイルしたもの）。
 #[cfg(feature = "native")]
-pub(crate) fn register(lib_path: &std::path::Path) {
+pub(crate) fn register(lib_path: &std::path::Path, lib: &crate::interpreter::NativeLibWrapper) {
     if !enabled() {
         return;
     }
-    // 終わりまで解放させない参照（読み込み直すと参照カウントが増えるだけ・同じポインタに載る）
-    // SAFETY: 既に読み込んだ DLL をもう一度読み込むだけ（初期化は走り終えている）
-    let Ok(lib) = (unsafe { libloading::Library::new(lib_path) }) else { return };
     // SAFETY: 表は生成コードが `[N x i64]` の大域として出す。ポインタだけを覚える
-    let table = unsafe { lib.get::<*mut u64>(b"_cb_counts\0") }.ok().map(|s| *s as usize);
+    let table = unsafe { lib.symbol::<*mut u64>("_cb_counts") }.ok().map(|p| p as usize);
     // SAFETY: 箇所の表は `[K x i64]` の大域、箇所の対応は 0 で終わる `[L x i8]` の定数（`cb_count_instrument`）
     let sites = unsafe {
-        let counts = lib.get::<*mut u64>(b"_cb_sites\0").ok().map(|s| *s as usize);
-        let map = lib.get::<*const std::ffi::c_char>(b"_cb_site_map\0").ok().map(|s| *s);
+        let counts = lib.symbol::<*mut u64>("_cb_sites").ok().map(|p| p as usize);
+        let map = lib.symbol::<*const std::ffi::c_char>("_cb_site_map").ok();
         match (counts, map) {
             (Some(counts), Some(map)) => {
                 let text = std::ffi::CStr::from_ptr(map).to_string_lossy();
@@ -64,9 +61,10 @@ pub(crate) fn register(lib_path: &std::path::Path) {
             _ => None,
         }
     };
-    if let Some(t) = table {
+    // 終わりまで解放させない（表を読むのはインタープリターのスレッドが終わった後）
+    // SAFETY: `lib_path` は `lib` を読み込んだファイル（メモリの DLL は元から解放しない）
+    if let (Some(t), Ok(())) = (table, unsafe { lib.pin(lib_path) }) {
         TABLES.lock().unwrap_or_else(|e| e.into_inner()).push((lib_path.display().to_string(), t, sites));
-        std::mem::forget(lib);
     }
 }
 

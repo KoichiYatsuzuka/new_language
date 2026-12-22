@@ -484,3 +484,38 @@ exe の中の Python のモジュールは一時ファイルを作らずにメ�
   `cargo test -p arrow-runtime -p arrow-launcher`: 4 件・3 件。
 - `gates_every_time` 1191 / 1191。`release_smoke.ps1` ok（`--standalone-exe` の確かめを含む）。`stale_doc_refs` OK。
 - `compare_outputs -A` と `compare_wasm_frontend` は走らせていない: `arrow <テスト>.ar` の経路と wasm で読む部分（`import_fs` の wasm 版）は変えていない。
+
+## 4-3 `.arc` の機械語をメモリから読み込む（2026-12-23・D-8）
+
+### 決める前に調べたこと
+
+- それまでは `%TEMP%\<モジュール>_tl_<中身のハッシュ>.dll` に書いて読み、プロセスをまたいで使い回していた。同じモジュール名の DLL を新しく
+  書いたときだけ、7 日使われていないものを消していた。この PC の `%TEMP%` には 13,262 個（1.8 GB）あり、ほとんどはこの 1 週間のゲートのもの。
+- 5 モジュールの exe の起動: DLL が無い（書いてから読む）と 527〜551 ms、有る（使い回す）と 20〜29 ms。差はウイルス対策の検査（1 個約 0.1 秒）。
+- 走っている間は読み込んだ DLL を消せない。`FILE_FLAG_DELETE_ON_CLOSE` で開いたまま `LoadLibrary` すると読めるが、プロセスが終わっても
+  ファイルは残った（イメージとして写したファイルは消されない）。
+- 案: (A) 使い回しのまま専用のフォルダで古いものを消す、(B) メモリから読み込む、(C) 起動ごとに書いて次の起動で消す。利用者は (B)。
+
+### 作り方
+
+- `src/mem_dll.rs`（Windows の x64 / ARM64）: OS のローダーの代わり。節を写し、`IMAGE_REL_BASED_DIR64` の再配置、`LoadLibraryA` /
+  `GetProcAddress` で import を埋め、節ごとの保護、`.pdata` を `RtlAddFunctionTable` で登録、入口（静的にリンクした C ランタイムの
+  `_DllMainCRTStartup`）を `DLL_PROCESS_ATTACH` で呼び、export の表から記号を引く。生成コードの DLL は KERNEL32 だけを import し、TLS の表が無い。
+  TLS・遅延 import・forwarder・ほかの種類の再配置・ページ未満の節の境界はエラー（黙ってファイルへ回さない）。解放しない。
+- `NativeLibWrapper` をファイルの DLL（`libloading`）とメモリの DLL の 2 種類にし、記号は `symbol`、解放させないのは `pin` で引く。
+  `.arc` の DLL（`import` した `.arc` と入口の `.arc`）はメモリから、`import[rs]` の中継（Rust の DLL・TLS を使う）と C / C++ の中継はファイルから。
+  メモリの DLL の名前（`native_libs` の鍵・エラーの表示）は `<memory>\<stem>_tl_<中身のハッシュ>.dll`（同じプロセスで同じ名前を 2 回使わない）。
+- `AR_NATIVE_FROM_FILE=1` で前のとおりファイルから読む（メモリの DLL はデバッガ・スタックのサンプリングにモジュールとして見えない）。
+  `prof_stacks.ps1` が付ける。Windows 以外は今までどおりファイル（計画書の未起票）。
+- `arrow.exe` も同じ（`.arc` の読み込みは 1 つの経路）。ゲートの `.arc` も全部メモリから読むので、`gates_every_time` がローダーの試験になる。
+- `standalone_gate.ps1`: 一時フォルダを走らせるごとに別の空のフォルダにし、終わった後に何か残っていれば `TEMP:` で落とす。
+
+### 確かめ
+- `standalone_gate.ps1 -Goal 2`: 624 件中 623 件（落ちるのは仕様の `recursion_limit` だけ）、Python は 142 / 142（Python の無い回を含む）。
+  新しい `TEMP:` の確かめで落ちたものは無い（走らせた 908 回とも一時フォルダは空）。ビルド 181.5 秒・実行 74.6 秒。`-Goal 1` も 623 / 624・142 / 142。
+- 負の対照: 同じ exe を空の一時フォルダで走らせると、メモリからなら 0 個、`AR_NATIVE_FROM_FILE=1` なら 5 個の DLL が残る。
+- 同時の起動: 5 モジュールの exe を 16 個同時に起動して 10 回、160 回とも exit 0・出力 `182`・stderr 空。起動は 23〜25 ms（使い回しの 20〜29 ms と同じ）。
+- `gates_every_time` 1191 / 1191（`arrow.exe` も `.arc` をメモリから読む）。`compare_outputs -A`（4-2 のコミットの exe）: 1191 / 1191 が同じ。
+- `cargo test --lib`: 1,747 件中 1,746 件（DxLib の 1 件）。`mem_dll` の単体テスト 3 件（clang で作った C の DLL を 2 回読み込み、大域が別々・
+  C ランタイムの `malloc` / `snprintf` が動く。DLL でないもの・exe・TLS を使う DLL・切れた DLL は断る）。単独で動く入口が DLL を開けないときの
+  エラーの文言のテストを直した。`cargo test -p arrow-runtime -p arrow-launcher -p arrow-standalone`: 4 / 3 / 3 件。`release_smoke` ok。

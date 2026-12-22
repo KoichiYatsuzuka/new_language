@@ -692,21 +692,21 @@ impl Interpreter {
     /// 例: `Self::init_native_lib(&lib, lib_path)?`
     // ⚠ FFI 専用。`native` 限定（評価コア切り出し #2）。
     #[cfg(feature = "native")]
-    pub(super) fn init_native_lib(lib: &libloading::Library, lib_path: &std::path::Path) -> Result<(), String> {
+    pub(super) fn init_native_lib(lib: &NativeLibWrapper, lib_path: &std::path::Path) -> Result<(), String> {
         use crate::interpreter::native_api::{get_callbacks, get_relay, get_runtime};
         use crate::interpreter::{ArCallbacks, ArRelay, ArRuntime};
         // SAFETY: どの初期化の関数も今の exe が書いたソース・IR から作られ、表のポインタを大域に置く（と、表から値を写す）だけ。表はプロセスの
         // 終わりまで動かない静的な値
         unsafe {
-            if let Ok(init) = lib.get::<unsafe extern "C" fn(*const ArRelay)>(b"ar_init_relay\0") {
+            if let Ok(init) = lib.symbol::<unsafe extern "C" fn(*const ArRelay)>("ar_init_relay") {
                 init(get_relay());
-                if let Ok(load_dll) = lib.get::<unsafe extern "C" fn()>(b"ar_init_cpp\0") {
+                if let Ok(load_dll) = lib.symbol::<unsafe extern "C" fn()>("ar_init_cpp") {
                     load_dll();
                 }
                 return Ok(());
             }
-            let init = lib.get::<unsafe extern "C" fn(*const ArCallbacks)>(b"ar_init\0");
-            let init_runtime = lib.get::<unsafe extern "C" fn(*const ArRuntime)>(b"ar_init_runtime\0");
+            let init = lib.symbol::<unsafe extern "C" fn(*const ArCallbacks)>("ar_init");
+            let init_runtime = lib.symbol::<unsafe extern "C" fn(*const ArRuntime)>("ar_init_runtime");
             let (Ok(init), Ok(init_runtime)) = (init, init_runtime) else {
                 return Err(format!("the native library '{}' has no initialisation function of this arrow", lib_path.display()));
             };
@@ -845,6 +845,7 @@ impl Interpreter {
         module_name: &str,
     ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
         let lib = unsafe { libloading::Library::new(lib_path) }
+            .map(NativeLibWrapper::File)
             .map_err(|e| format!("CppImport: cannot load wrapper DLL: {e}"))?;
 
         let lib_path_buf = lib_path.to_path_buf();
@@ -962,11 +963,7 @@ impl Interpreter {
         }
 
         for sig in sigs {
-            let symbol = format!("{}_tl\0", sig.name);
-            let has_sym = unsafe {
-                lib.get::<crate::interpreter::native_api::TlEntry>(symbol.as_bytes())
-                    .is_ok()
-            };
+            let has_sym = unsafe { lib.symbol::<crate::interpreter::native_api::TlEntry>(&format!("{}_tl", sig.name)).is_ok() };
             if has_sym {
                 let ptr_params: Vec<crate::interpreter::PtrParam> = sig
                     .params
@@ -977,15 +974,9 @@ impl Interpreter {
                 // {name}_typed を解決する
                 let typed_sig = Self::build_cpp_typed_sig(sig, &raw_layouts, &struct_names);
                 let typed_ptr = if typed_sig.is_some() {
-                    let tsym = format!("{}_typed\0", sig.name);
-                    match unsafe {
-                        lib.get::<unsafe extern "C" fn(
-                            *const u64,
-                            *mut u64,
-                            *mut crate::interpreter::native_api::ErrSlot,
-                        ) -> u32>(tsym.as_bytes())
-                    } {
-                        Ok(f) => *f as usize,
+                    type Typed = unsafe extern "C" fn(*const u64, *mut u64, *mut crate::interpreter::native_api::ErrSlot) -> u32;
+                    match unsafe { lib.symbol::<Typed>(&format!("{}_typed", sig.name)) } {
+                        Ok(f) => f as usize,
                         Err(_) => 0,
                     }
                 } else {
@@ -1043,7 +1034,7 @@ impl Interpreter {
             }
         }
 
-        self.native_libs.insert(lib_path_buf, std::sync::Arc::new(NativeLibWrapper(lib)));
+        self.native_libs.insert(lib_path_buf, std::sync::Arc::new(lib));
 
         Ok(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
             name: module_name.to_string(),

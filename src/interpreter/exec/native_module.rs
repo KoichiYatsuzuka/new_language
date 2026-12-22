@@ -51,7 +51,7 @@ mod bound {
         /// # Safety
         /// `T` は記号の実際の型（関数ポインタ）であること。
         unsafe fn symbol<T: Copy>(&self, name: &str) -> Option<T> {
-            self.dll.lib.0.get::<T>(format!("{name}\0").as_bytes()).ok().map(|s| *s)
+            self.dll.lib.symbol::<T>(name).ok()
         }
 
         /// 関数 `name` の入口。DLL が持たない（コンパイルの対象外・多重定義）なら `None`。
@@ -84,12 +84,19 @@ mod bound {
     }
 
     impl Interpreter {
-        /// `.arc` に埋め込んだ DLL を開いて初期化する。`stem` は一時ファイルの名前の頭、`what` はエラーに出すモジュールの名前。
+        /// `.arc` に埋め込んだ DLL を開いて初期化する。`stem` は DLL の名前の頭、`what` はエラーに出すモジュールの名前。`from_memory` は
+        /// メモリから読み込むか（[`Self::load_module_dll`]）。
         ///
         /// 開けなければ、理由を標準エラーに出して `Ok(None)`（本体は VM で走る）。単独で動くプログラム（`native_required`）では
         /// `Err`: 機械語で動くはずのモジュールが黙って VM で動かないようにする（full_compile_plan.md 2-4）。
-        fn open_module_dll(&mut self, stem: &str, what: &str, native: ModuleNative) -> Result<Option<ModuleDll>, String> {
-            match self.load_module_dll(stem, native) {
+        fn open_module_dll(
+            &mut self,
+            stem: &str,
+            what: &str,
+            native: ModuleNative,
+            from_memory: bool,
+        ) -> Result<Option<ModuleDll>, String> {
+            match self.load_module_dll(stem, native, from_memory) {
                 Ok(dll) => Ok(Some(dll)),
                 Err(e) if self.native_required => {
                     Err(format!("NativeLoadError: cannot load the compiled code of '{what}': {e}"))
@@ -101,20 +108,32 @@ mod bound {
             }
         }
 
-        fn load_module_dll(&mut self, stem: &str, native: ModuleNative) -> Result<ModuleDll, String> {
+        /// DLL を読み込んで初期化する。
+        ///
+        /// - `from_memory` なら（`.arc` の生成コード）、Windows ではファイルに書かずにメモリから読み込む（`crate::mem_dll`・full_compile_plan.md
+        ///   4-3・D-8）。名前（`native_libs` の鍵・エラーの表示）は `<memory>\<stem>_tl_<中身のハッシュ>.dll`。`AR_NATIVE_FROM_FILE=1` と
+        ///   Windows 以外は下と同じくファイルから読む
+        /// - そうでなければ（`import[rs]` の中継は TLS を使う）、一時ディレクトリに置いて OS のローダーで読む。同じ中身の DLL が置いてあれば
+        ///   書き直さない（書き直すと読み込みのたびに検査を受ける・copy_alloc_speed_plan.md 7-8）
+        fn load_module_dll(&mut self, stem: &str, native: ModuleNative, from_memory: bool) -> Result<ModuleDll, String> {
             let NativePayload::Dll(bytes) = native.payload;
-            // 同じ中身の DLL が置いてあれば書き直さない（書き直すと読み込みのたびに検査を受ける・7-8）
-            let path = crate::partial_compiler::materialize_native_lib(&format!("{stem}_tl"), &bytes)
-                .map_err(|e| format!("cannot write temp DLL: {e}"))?;
-            // SAFETY: 今の exe か、版の合う arrow が作った DLL（`.arc` の版は読み込みの前に照らした）
-            let lib = unsafe { libloading::Library::new(&path) }.map_err(|e| load_error(&e))?;
+            let prefix = format!("{stem}_tl");
+            let (lib, path) = if from_memory && !crate::partial_compiler::native_from_file() {
+                load_from_memory(&prefix, &bytes)?
+            } else {
+                let path = crate::partial_compiler::materialize_native_lib(&prefix, &bytes)
+                    .map_err(|e| format!("cannot write temp DLL: {e}"))?;
+                // SAFETY: 今の exe か、版の合う arrow が作った DLL（`.arc` の版は読み込みの前に照らした）
+                let lib = unsafe { libloading::Library::new(&path) }.map_err(|e| load_error(&e))?;
+                (NativeLibWrapper::File(lib), path)
+            };
             // 診断 `AR_CB_COUNT`（object_memory_plan.md 3-15）: 回数の表を覚える
-            crate::cb_count::register(&path);
+            crate::cb_count::register(&path, &lib);
             Self::init_native_lib(&lib, &path)?;
             if let Some(file) = &native.file {
                 register_src_names(&lib, file);
             }
-            let lib = Arc::new(NativeLibWrapper(lib));
+            let lib = Arc::new(lib);
             self.native_libs.insert(path.clone(), lib.clone());
             Ok(ModuleDll { lib, path })
         }
@@ -131,7 +150,8 @@ mod bound {
                 return Ok(None);
             }
             let Some(native) = crate::partial_compiler::take_native_bytes(&module.join(".")) else { return Ok(None) };
-            self.open_module_dll(module.last().map_or("", String::as_str), &module.join("."), native)
+            // `import[rs]` の中継は Rust の DLL（TLS を使う）なのでファイルから読む
+            self.open_module_dll(module.last().map_or("", String::as_str), &module.join("."), native, lang != "rs")
         }
 
         /// 今の大域で走らせるモジュールの本体の定義を、`dll` に結び付け始める。戻り値は [`Self::end_native_defs`] に渡す。
@@ -142,7 +162,7 @@ mod bound {
         fn push_native_defs(&mut self, dll: ModuleDll, entry: bool) -> ModuleDescs {
             let globals = self.cur_globals;
             // DLL のクラスの型記述子（3-19 の ⅲ）: 本体の `class` の定義が、レイアウトの同じ型記述子をそのクラスの型記述子に使う
-            let descs = push_module_descs(globals, dll_class_descs(&dll.lib.0, &dll.path));
+            let descs = push_module_descs(globals, dll_class_descs(&dll.lib, &dll.path));
             self.native_defs.push(Rc::new(NativeDefs { dll, globals, entry }));
             descs
         }
@@ -157,7 +177,7 @@ mod bound {
         /// 入口の大域はプログラムの終わりまで使うので、結び付けは終わらせない。DLL を開けないときは [`Self::open_module_dll`]。
         pub(crate) fn begin_entry_native(&mut self, stem: &str, native: ModuleNative) -> Result<(), String> {
             let what = native.file.clone().unwrap_or_else(|| stem.to_string());
-            if let Some(dll) = self.open_module_dll(stem, &what, native)? {
+            if let Some(dll) = self.open_module_dll(stem, &what, native, true)? {
                 std::mem::forget(self.push_native_defs(dll, true));
             }
             Ok(())
@@ -239,10 +259,9 @@ mod bound {
 
     /// `.arc` の DLL の送出の箇所のファイル名（`ar_src_names`・`llvm_codegen::src_names`）を、`file` として読み込んだモジュールの表示名に
     /// 結び付ける（full_compile_plan.md 2-3）。表を出していない DLL（箇所が無い・前の arrow が作った）は何もしない。
-    fn register_src_names(lib: &libloading::Library, file: &str) {
+    fn register_src_names(lib: &NativeLibWrapper, file: &str) {
         // SAFETY: `ar_src_names` は生成コードが出す定数 `{ i64 数, [数 x { ptr, i64 }] }`（`.arc` の版は読み込みの前に照らした）
-        let Ok(table) = (unsafe { lib.get::<*const i64>(b"ar_src_names\0") }) else { return };
-        let table: *const i64 = *table;
+        let Ok(table) = (unsafe { lib.symbol::<*const i64>("ar_src_names") }) else { return };
         // SAFETY: 上と同じ。ポインタの先は書いてある長さの UTF-8 の定数
         unsafe {
             let names = table.add(1).cast::<*const u8>();
@@ -259,11 +278,10 @@ mod bound {
     /// `.arc` の DLL が出したクラスの型記述子（`ar_class_descs`: 数と型記述子のポインタの配列・`llvm_codegen::class_descs`・3-19 の ⅲ）を、
     /// クラスの名前 → ポインタにする。型記述子を出した DLL は**解放しない**（型記述子は解放しない・D-12）: 読み込みの数を 1 つ増やしたまま忘れる。
     /// 出していない DLL（型記述子を出す前の arrow が作った `.arc`）は空。
-    fn dll_class_descs(lib: &libloading::Library, lib_path: &Path) -> HashMap<String, usize> {
+    fn dll_class_descs(lib: &NativeLibWrapper, lib_path: &Path) -> HashMap<String, usize> {
         let mut out = HashMap::new();
         // SAFETY: `ar_class_descs` は生成コードが出す定数 `{ i64 数, [数 x ptr] }`（`.arc` の版は読み込みの前に照らした）
-        let Ok(table) = (unsafe { lib.get::<*const i64>(b"ar_class_descs\0") }) else { return out };
-        let table: *const i64 = *table;
+        let Ok(table) = (unsafe { lib.symbol::<*const i64>("ar_class_descs") }) else { return out };
         // SAFETY: 上と同じ。ポインタの先は `ClassDesc` と同じレイアウトの定数（64 バイト境界）
         unsafe {
             let n = table.read() as usize;
@@ -273,15 +291,29 @@ mod bound {
                 out.insert((*d).name().to_string(), d as usize);
             }
         }
-        if !out.is_empty() {
-            // SAFETY: 同じ DLL をもう一度開くだけ（読み込みの数を増やす）。初期化の関数は無い
-            if let Ok(pin) = unsafe { libloading::Library::new(lib_path) } {
-                std::mem::forget(pin);
-            } else {
-                return HashMap::new();
-            }
+        // SAFETY: `lib_path` は `lib` を読み込んだファイル（メモリの DLL は元から解放しない）
+        if !out.is_empty() && unsafe { lib.pin(lib_path) }.is_err() {
+            return HashMap::new();
         }
         out
+    }
+
+    /// `.arc` の DLL の中身 `bytes` をメモリから読み込む（Windows・`crate::mem_dll`）。名前は `<memory>\{prefix}_<中身のハッシュ>.dll`
+    /// （1 つのプロセスで同じ名前を 2 回使わない・`partial_compiler::memory_native_lib_name`）。
+    #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
+    fn load_from_memory(prefix: &str, bytes: &[u8]) -> Result<(NativeLibWrapper, PathBuf), String> {
+        // SAFETY: 今の exe か、版の合う arrow が作った DLL（`.arc` の版は読み込みの前に照らした）
+        let dll = unsafe { crate::mem_dll::MemoryDll::load(bytes) }.map_err(|e| format!("cannot load from memory: {e}"))?;
+        Ok((NativeLibWrapper::Memory(dll), crate::partial_compiler::memory_native_lib_name(prefix, bytes)))
+    }
+
+    /// Windows 以外はまだメモリから読み込めない（full_compile_plan.md の未起票: Windows 以外の OS）。ファイルから読む。
+    #[cfg(not(all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    fn load_from_memory(prefix: &str, bytes: &[u8]) -> Result<(NativeLibWrapper, PathBuf), String> {
+        let path = crate::partial_compiler::materialize_native_lib(prefix, bytes).map_err(|e| format!("cannot write temp DLL: {e}"))?;
+        // SAFETY: 今の exe か、版の合う arrow が作った DLL（`.arc` の版は読み込みの前に照らした）
+        let lib = unsafe { libloading::Library::new(&path) }.map_err(|e| load_error(&e))?;
+        Ok((NativeLibWrapper::File(lib), path))
     }
 }
 

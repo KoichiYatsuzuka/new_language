@@ -37,10 +37,16 @@ cargo run --release -- examples/interop/importation.ar
 ## How the compiled module is used
 
 When a `.ar` file imports a module, the parser prefers `.arc` over `.ar`.
-If the `.arc` holds a DLL, it is extracted to a temp file at runtime and loaded via `libloading`.
-The file is `%TEMP%\{stem}_tl_{content hash}.dll` and is **not rewritten when an identical one exists**
-(`materialize_native_lib`, copy_alloc_speed_plan.md 7-8): loading a freshly written DLL costs 0.6–0.8 s (antivirus scan).
-One process never gets the same path twice (a second identical module gets its own copy, so DLL globals are not shared).
+If the `.arc` holds a DLL, on Windows it is **loaded from memory, no file written** (`src/mem_dll.rs`, full_compile_plan.md 4-3 /
+D-8): sections mapped, `DIR64` relocations, imports via `LoadLibraryA`/`GetProcAddress`, page protections, `.pdata` registered with
+`RtlAddFunctionTable`, `DllMain(PROCESS_ATTACH)`, then the export table. It refuses (an error, never a silent fallback) a TLS
+directory, delay imports, forwarders, other relocation kinds, section alignment below a page. Never unloaded; the OS does not know
+the module (no `DLL_THREAD_ATTACH`; invisible to debuggers and stack samplers). Its name in `native_libs` / errors is
+`<memory>\{stem}_tl_{content hash}.dll` (`memory_native_lib_name`); one process never gets the same name twice, and each load is a
+separate instance, so DLL globals are not shared.
+`AR_NATIVE_FROM_FILE=1` (set by `prof_stacks.ps1`), non-Windows targets and `import[rs]` relays (Rust DLLs use TLS) use the old way:
+`%TEMP%\{stem}_tl_{content hash}.dll`, not rewritten when an identical one exists (`materialize_native_lib`, copy_alloc_speed_plan.md
+7-8: loading a freshly written DLL costs 0.1–0.8 s of antivirus scan), loaded via `libloading`.
 Eligible functions are dispatched natively; all other functions tree-walk as usual.
 
 ```
@@ -253,7 +259,8 @@ one whose version (the bare exe answers `--arrow-runtime-version`) differs from 
   `import_fs` (`is_build_entry` / `read_manifest` do).
 - Python files in the bundle are imported from memory: `install_bundle_importer` (`py_interop/modules.rs`) puts a `sys.path_hooks`
   hook first that owns the mounted paths (`SourceLoader`, packages and namespace packages). No `.pyd`.
-- The `.arc` native code is still written to `%TEMP%` by `materialize_native_lib` (clean-up is 4-3).
+- The `.arc` native code is loaded from memory (4-3, above): a bundled program writes nothing to `%TEMP%` (`standalone_gate.ps1`
+  checks that each run's own temporary folder stays empty).
 
 ### The auxiliary DLL `arrow_runtime.dll` (`crates/arrow-runtime`, full_compile_plan.md 3-3)
 

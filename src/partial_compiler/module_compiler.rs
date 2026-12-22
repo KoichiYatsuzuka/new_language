@@ -159,9 +159,33 @@ pub fn native_lib_ext() -> &'static str {
 ///   別のインタープリタ〔`cargo test` のスレッド〕）。2 回目からはコピーの番号を混ぜた名前の別のファイルにする
 ///   （以前はここで、読み込み中の DLL を書けずにツリーウォークに落ちていた）。
 pub fn materialize_native_lib(prefix: &str, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    let dir = std::env::temp_dir();
+    let name = hand_out_native_lib_name(&dir, prefix, bytes);
+    if place_native_lib(&dir, &name, bytes)? {
+        remove_stale_native_libs(&dir, prefix, &name);
+    }
+    Ok(dir.join(name))
+}
+
+/// メモリから読み込んだ `.arc` の DLL（`crate::mem_dll`・full_compile_plan.md 4-3）の名前: `<memory>\{prefix}_{中身のハッシュ}.{ext}`。
+/// 読み込んだ DLL の表（`Interpreter::native_libs`）の鍵とエラーの表示に使う。ファイルは無い。名前の付け方は
+/// [`materialize_native_lib`] と同じで、1 つのプロセスで同じ名前を 2 回返さない（2 回読み込んだ同じ中身を別のものとして持つ）。
+pub fn memory_native_lib_name(prefix: &str, bytes: &[u8]) -> std::path::PathBuf {
+    let dir = Path::new("<memory>");
+    dir.join(hand_out_native_lib_name(dir, prefix, bytes))
+}
+
+/// `AR_NATIVE_FROM_FILE` が空でない値で設定されているか: `.arc` の DLL をメモリからでなく、前のとおり一時ディレクトリのファイルから読む
+/// （デバッガ・スタックのサンプリング〔`scripts/prof_stacks.ps1`〕がモジュールとして見られるように・full_compile_plan.md 4-3）。
+pub fn native_from_file() -> bool {
+    std::env::var("AR_NATIVE_FROM_FILE").is_ok_and(|v| !v.is_empty())
+}
+
+/// `dir` の DLL の名前 `{prefix}_{中身のハッシュ}.{ext}` を決める。このプロセスで既に返したパスなら、コピーの番号を混ぜたハッシュにする
+/// （[`materialize_native_lib`] の ⚠）。
+fn hand_out_native_lib_name(dir: &Path, prefix: &str, bytes: &[u8]) -> String {
     static HANDED_OUT: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
     let fnv = |h: u64, b: u8| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
-    let dir = std::env::temp_dir();
     let base = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| fnv(h, b));
     // ⚠ 毒された（ほかのスレッドが持ったまま panic した）ときも中身はパスの一覧なので、そのまま使ってよい
     let mut handed = HANDED_OUT.lock().unwrap_or_else(|e| e.into_inner());
@@ -174,11 +198,8 @@ pub fn materialize_native_lib(prefix: &str, bytes: &[u8]) -> std::io::Result<std
             copy += 1;
             continue;
         }
-        if place_native_lib(&dir, &name, bytes)? {
-            remove_stale_native_libs(&dir, prefix, &name);
-        }
-        handed.push(path.clone());
-        return Ok(path);
+        handed.push(path);
+        return name;
     }
 }
 

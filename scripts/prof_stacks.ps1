@@ -119,7 +119,9 @@ Write-Host "exe: $Exe"
 # 1 回測って集計を出す
 function Measure-One([string]$name, [string]$cwd, [string]$script, [int]$m) {
     $folded = Join-Path $outDir "$name.folded"
-    $r = Invoke-Bounded $samplerExe @($folded, "$TimeoutSec", $Exe, $script) $cwd ($TimeoutSec + 60) @{ AR_PROF_M = $m } "sampler $name"
+    # AR_NATIVE_FROM_FILE: `.arc` の機械語をファイルから読む（メモリから読むとモジュールとして見えず、生成コードのフレームを分けられない・
+    # full_compile_plan.md 4-3）
+    $r = Invoke-Bounded $samplerExe @($folded, "$TimeoutSec", $Exe, $script) $cwd ($TimeoutSec + 60) @{ AR_PROF_M = $m; AR_NATIVE_FROM_FILE = '1' } "sampler $name"
     if ($r.Code -eq 3) { Write-Host "ABNORMAL TERMINATION: $name exceeded $TimeoutSec s (killed)" -ForegroundColor Red; exit 1 }
     if ($r.Code -ne 0) { Write-Host "FAIL sampler $name exit=$($r.Code)`n$($r.Out)`n$($r.Err)" -ForegroundColor Red; exit 1 }
     if ($r.Out -notmatch 'exit=0') {

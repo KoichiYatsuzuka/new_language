@@ -29,8 +29,9 @@
 #               System32 で解決し、Python・VC++ 再頒布可能パッケージ（$DenyDll）に頼らないこと。
 #   6. 走らせる: 作業ディレクトリはテストのディレクトリのデータの写し（`.ar` / `.arc` / `.ars`・Python のモジュール・
 #      ar_config.json を除く。テストが `"<名前>.ar"` と書いて開くファイルだけは写す）。環境変数は SystemRoot / windir /
-#      SystemDrive / TEMP / TMP / PATH（System32 と Windows だけ）。標準入力は NUL。Python のテストは `AR_PY_NO_REGISTRY=1` を
-#      足してもう 1 回走らせる。
+#      SystemDrive / TEMP / TMP / PATH（System32 と Windows だけ）。TEMP / TMP は走らせるごとに別の空のフォルダ。標準入力は NUL。
+#      Python のテストは `AR_PY_NO_REGISTRY=1` を足してもう 1 回走らせる。
+#      TEMP: 終わった後に一時フォルダが空であること（`.arc` の機械語はメモリから読む・4-3）。
 #   7. 比べる: exit・stdout・stderr（両側から VM のダンプと静的な警告を除いたもの）。改行は LF にそろえる。
 #      ⚠ 静的な警告は除く: 型検査はビルドのときに走り、目標 3 では起動時に走らない（6-4）。
 #      Python の無い回（NOPY）: exit が 0 でも負（落ちた）でも 101（パニック）でもなく、出力に `Python <版> was not found` があること。
@@ -465,20 +466,27 @@ foreach ($e in $runnable) {
     $e | Add-Member -Force NoteProperty Data $dd
 }
 
-$tmpDir = Join-Path $base 'tmp'
-$runEnv = if ($LooseEnv) { $null } else {
-    @{ SystemRoot = $env:SystemRoot; windir = $env:SystemRoot; SystemDrive = $env:SystemDrive
-       TEMP = $tmpDir; TMP = $tmpDir; PATH = (@($ExtraPath) + @($sys32, $env:SystemRoot)) -join ';' }
+# 一時フォルダは走らせるごとに別の空のフォルダ（終わった後に何も残っていないかを見る・4-3）
+function New-SgRunEnv([string]$tmp, [bool]$noPy) {
+    if ($LooseEnv) { return $null }
+    $null = New-Item -ItemType Directory -Force $tmp
+    $h = @{ SystemRoot = $env:SystemRoot; windir = $env:SystemRoot; SystemDrive = $env:SystemDrive
+            TEMP = $tmp; TMP = $tmp; PATH = (@($ExtraPath) + @($sys32, $env:SystemRoot)) -join ';' }
+    # Python の無い機械の代わり: 登録された Python を見ない（`import_fs::registered_python_dir`）。PATH には元から無い
+    if ($noPy) { $h['AR_PY_NO_REGISTRY'] = '1' }
+    return $h
 }
-# Python の無い機械の代わり: 登録された Python を見ない（`import_fs::registered_python_dir`）。PATH には元から無い
-$noPyEnv = if ($null -eq $runEnv) { $null } else { $h = @{}; foreach ($k in $runEnv.Keys) { $h[$k] = $runEnv[$k] }; $h['AR_PY_NO_REGISTRY'] = '1'; $h }
 $runItems = @($runnable | ForEach-Object {
     $argText = if ($MockBuild) { '"' + $_.Src + '"' } else { '' }
-    [pscustomobject]@{ E = $_; NoPy = $false; Exe = (Join-Path $_.Out "$($_.Stem).exe"); ArgText = $argText; WorkDir = $_.Data; Env = $runEnv
+    $tmp = Join-Path $base "tmp\$($_.N)"
+    [pscustomobject]@{ E = $_; NoPy = $false; Exe = (Join-Path $_.Out "$($_.Stem).exe"); ArgText = $argText; WorkDir = $_.Data
+        Env = (New-SgRunEnv $tmp $false); Tmp = $tmp
         Out = (Join-Path $base "res\$($_.N).out"); Err = (Join-Path $base "res\$($_.N).err") }
     # Python のテストは、Python の無い環境でも走らせ、何が足りないかを示すエラーになることを見る（D-5）
-    if ($_.IsPython -and $null -ne $noPyEnv) {
-        [pscustomobject]@{ E = $_; NoPy = $true; Exe = (Join-Path $_.Out "$($_.Stem).exe"); ArgText = ''; WorkDir = $_.Data; Env = $noPyEnv
+    if ($_.IsPython -and -not $LooseEnv) {
+        $tmp = Join-Path $base "tmp\$($_.N).nopy"
+        [pscustomobject]@{ E = $_; NoPy = $true; Exe = (Join-Path $_.Out "$($_.Stem).exe"); ArgText = ''; WorkDir = $_.Data
+            Env = (New-SgRunEnv $tmp $true); Tmp = $tmp
             Out = (Join-Path $base "res\$($_.N).nopy.out"); Err = (Join-Path $base "res\$($_.N).nopy.err") }
     }
 })
@@ -493,6 +501,11 @@ $tRun = $sw.Elapsed.TotalSeconds
 foreach ($it in $runItems) {
     $e = $it.E; $r = $ref[$e.Rel]
     $rr = @()
+    # 一時フォルダに残したもの（`.arc` の機械語はメモリから読むので、ファイルを書かない・4-3）
+    if ($it.Tmp -and (Test-Path -LiteralPath $it.Tmp)) {
+        $left = @(Get-ChildItem -LiteralPath $it.Tmp -Recurse -Force | ForEach-Object { $_.FullName.Substring($it.Tmp.Length + 1) })
+        if ($left.Count -gt 0) { $rr += "TEMP: left $($left.Count) item(s) in the temporary folder$(if ($it.NoPy) { ' (without Python)' }): $(($left | Select-Object -First 3) -join ', ')" }
+    }
     if ($it.NoPy) {
         # exit が 0 でなく（落ちて止まるのは不合格: 0xC0000000 より上は負の数）、出力に足りない Python の版が出ること
         $all2 = (Read-GateText $it.Out) + "`n" + (Read-GateText $it.Err)

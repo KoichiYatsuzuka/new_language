@@ -213,12 +213,10 @@ impl Interpreter {
                         ));
                     }
                 };
-                let symbol_name = format!("{}_tl\0", crate::partial_compiler::llvm_codegen::dll_symbol(&fn_ref.fn_name));
-                match unsafe {
-                    lib.0.get::<crate::interpreter::native_api::TlEntry>(symbol_name.as_bytes())
-                } {
+                let symbol_name = format!("{}_tl", crate::partial_compiler::llvm_codegen::dll_symbol(&fn_ref.fn_name));
+                match unsafe { lib.symbol::<crate::interpreter::native_api::TlEntry>(&symbol_name) } {
                     Ok(func) => {
-                        let fp = *func as usize;
+                        let fp = func as usize;
                         fn_ref.cached_fn_ptr.store(fp, Ordering::Relaxed);
                         fp
                     }
@@ -546,12 +544,10 @@ impl Interpreter {
                         ));
                     }
                 };
-                let symbol_name = format!("{}_tl\0", crate::partial_compiler::llvm_codegen::dll_symbol(&fn_ref.fn_name));
-                match unsafe {
-                    lib.0.get::<crate::interpreter::native_api::TlEntry>(symbol_name.as_bytes())
-                } {
+                let symbol_name = format!("{}_tl", crate::partial_compiler::llvm_codegen::dll_symbol(&fn_ref.fn_name));
+                match unsafe { lib.symbol::<crate::interpreter::native_api::TlEntry>(&symbol_name) } {
                     Ok(func) => {
-                        let fp = *func as usize;
+                        let fp = func as usize;
                         fn_ref.cached_fn_ptr.store(fp, Ordering::Relaxed);
                         fp
                     }

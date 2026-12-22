@@ -589,13 +589,56 @@ impl Clone for NativeFnRef {
 }
 
 
-/// Wrapper around `libloading::Library` that implements `Debug`.
+/// 読み込んだネイティブのライブラリ（`Debug` を持つ包み）。ファイルから OS のローダーで読んだもの（C / C++ の中継・`import[rs]`・
+/// `AR_NATIVE_FROM_FILE`）か、`.arc` の DLL をメモリから読んだもの（Windows・`crate::mem_dll`・full_compile_plan.md 4-3）。
 ///
 /// ⚠ 評価コアビルド（`native` 無効）では `libloading` が無いので**構築不能な空型**にする
 /// （評価コア切り出し #2）。`Value::NativeFunction` の variant 自体は残すので、
 /// 網羅 `match` には触らない。
 #[cfg(feature = "native")]
-pub struct NativeLibWrapper(pub libloading::Library);
+pub enum NativeLibWrapper {
+    File(libloading::Library),
+    #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
+    Memory(crate::mem_dll::MemoryDll),
+}
+
+#[cfg(feature = "native")]
+impl NativeLibWrapper {
+    /// 記号 `name`（0 で終わらない名前）の値。無ければ理由つきのエラー。
+    ///
+    /// # Safety
+    /// `T` は記号の実際の型（関数ポインタか、大域を指すポインタ）であること。
+    pub unsafe fn symbol<T: Copy>(&self, name: &str) -> Result<T, String> {
+        assert_eq!(std::mem::size_of::<T>(), std::mem::size_of::<usize>(), "a symbol is one pointer");
+        match self {
+            NativeLibWrapper::File(lib) => {
+                lib.get::<T>(format!("{name}\0").as_bytes()).map(|s| *s).map_err(|e| e.to_string())
+            }
+            #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
+            NativeLibWrapper::Memory(dll) => match dll.symbol(name) {
+                // SAFETY: `T` はポインタ 1 つの大きさ（上で確かめた）
+                Some(p) => Ok(std::mem::transmute_copy::<*const std::ffi::c_void, T>(&p)),
+                None => Err(format!("the compiled module has no symbol '{name}'")),
+            },
+        }
+    }
+
+    /// プロセスの終わりまで解放させない（この包みを放しても記号のポインタが生きる）。ファイルの DLL は `path` をもう一度読み込んで
+    /// 読み込みの数を 1 つ増やしたまま忘れる。メモリの DLL は元から解放しない。
+    ///
+    /// # Safety
+    /// `path` はこの包みが読み込んだファイル（初期化は走り終えている）。
+    pub unsafe fn pin(&self, path: &std::path::Path) -> Result<(), String> {
+        match self {
+            NativeLibWrapper::File(_) => {
+                std::mem::forget(libloading::Library::new(path).map_err(|e| e.to_string())?);
+                Ok(())
+            }
+            #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
+            NativeLibWrapper::Memory(_) => Ok(()),
+        }
+    }
+}
 
 /// 評価コアビルドの `NativeLibWrapper`。構築不能。
 #[cfg(not(feature = "native"))]

@@ -196,17 +196,13 @@ fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -
             let fn_ptr = if cached != 0 {
                 cached
             } else {
-                let sym_name = format!("{}_tl\0", crate::partial_compiler::llvm_codegen::dll_symbol(&fn_ref.fn_name));
+                let sym_name = format!("{}_tl", crate::partial_compiler::llvm_codegen::dll_symbol(&fn_ref.fn_name));
                 let interp = unsafe { &*interp_ptr };
                 match interp.native_libs.get(&fn_ref.lib_path) {
                     Some(lib) => {
-                        match unsafe {
-                            lib.0.get::<unsafe extern "C" fn(*const i64, i32) -> i64>(
-                                sym_name.as_bytes(),
-                            )
-                        } {
+                        match unsafe { lib.symbol::<unsafe extern "C" fn(*const i64, i32) -> i64>(&sym_name) } {
                             Ok(f) => {
-                                let fp = *f as usize;
+                                let fp = f as usize;
                                 fn_ref.cached_fn_ptr.store(fp, Ordering::Relaxed);
                                 fp
                             }
