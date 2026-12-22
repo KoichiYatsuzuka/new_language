@@ -9,7 +9,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::linear::{self, Atom, Cond, Poly, Verdict};
-use crate::ast::{BinOp, Expr, UnaryOp};
+use crate::ast::BinOp;
 
 /// 変わらない値の番号。
 pub(crate) type ValueId = u32;
@@ -23,14 +23,18 @@ pub(crate) enum Term {
     Len(ValueId),
     /// 0 以上の整数の値（`uint`・ループの回数）
     Count(ValueId),
+    /// インスタンスの値の引数（`q.N`）
+    Field(ValueId, String),
+    /// 真偽の値（真が 1、偽が 0）
+    Bool(ValueId),
+    /// 値にタグが付いているか（付いているなら 1）
+    Tag(ValueId, String),
     /// `a // b`（切り捨て）
     Div(Poly, Poly),
     /// `a % b`（符号は `b` に合わせる）
     Mod(Poly, Poly),
     Min(Poly, Poly),
     Max(Poly, Poly),
-    /// 値の引数（`<|N|>`）
-    Param(String),
 }
 
 /// 記号の表。
@@ -55,6 +59,14 @@ impl Terms {
 
     pub(crate) fn poly(&mut self, t: Term) -> Poly {
         Poly::atom(self.atom(t))
+    }
+
+    /// 記号の中に出てくる値と、入れ子の式の記号を渡す。
+    pub(crate) fn parts(&self, a: Atom) -> (Option<ValueId>, Vec<Atom>) {
+        match self.term(a) {
+            Term::Int(v) | Term::Len(v) | Term::Count(v) | Term::Field(v, _) | Term::Bool(v) | Term::Tag(v, _) => (Some(*v), Vec::new()),
+            Term::Div(x, y) | Term::Mod(x, y) | Term::Min(x, y) | Term::Max(x, y) => (None, x.atoms().chain(y.atoms()).collect()),
+        }
     }
 
     pub(crate) fn term(&self, a: Atom) -> &Term {
@@ -135,59 +147,17 @@ impl Terms {
         }
     }
 
-    // ── 名前だけの式 ──────────────────────────────────────────────────────────
-    // 型の `<|N + 1|>` と前提条件 `{..}` は、値の引数と仮引数だけを使う式なので、文脈（変数の表・分岐）なしに読める。
-    // `leaf` が、名前・`len(..)`・`x.N` などの葉を多項式にする。関数の本体の式は `flow.rs` が読む（呼び出しの検査が要る）。
-
-    /// 整数の式を多項式に直す。
-    pub(crate) fn poly_of(&mut self, e: &Expr, leaf: &mut dyn FnMut(&mut Terms, &Expr) -> Option<Poly>) -> Option<Poly> {
-        match e {
-            Expr::Int(k) => Some(Poly::constant(i128::from(*k))),
-            Expr::UnaryOp { op: UnaryOp::Neg, operand } => self.poly_of(operand, leaf)?.neg(),
-            Expr::BinOp { op, left, right, .. } => {
-                let a = self.poly_of(left, leaf)?;
-                let b = self.poly_of(right, leaf)?;
-                self.arith(op, &a, &b)
-            }
-            _ => leaf(self, e),
-        }
-    }
-
-    /// 条件の式を条件に直す。整数の条件でないところは `leaf` の答え（`Cond::Opaque` でよい）。
-    pub(crate) fn cond_of(
-        &mut self,
-        e: &Expr,
-        leaf: &mut dyn FnMut(&mut Terms, &Expr) -> Option<Poly>,
-        opaque: &mut dyn FnMut(&mut Terms, &Expr) -> Cond,
-    ) -> Cond {
-        match e {
-            Expr::Bool(true) => Cond::True,
-            Expr::Bool(false) => Cond::False,
-            Expr::UnaryOp { op: UnaryOp::Not, operand } => self.cond_of(operand, leaf, opaque).negate(),
-            Expr::BinOp { op: BinOp::And, left, right, .. } => {
-                Cond::And(vec![self.cond_of(left, leaf, opaque), self.cond_of(right, leaf, opaque)])
-            }
-            Expr::BinOp { op: BinOp::Or, left, right, .. } => {
-                Cond::Or(vec![self.cond_of(left, leaf, opaque), self.cond_of(right, leaf, opaque)])
-            }
-            Expr::BinOp { op, left, right, .. } => {
-                match (self.poly_of(left, leaf), self.poly_of(right, leaf)) {
-                    (Some(a), Some(b)) => compare(op, &a, &b),
-                    _ => opaque(self, e),
-                }
-            }
-            _ => opaque(self, e),
-        }
-    }
-
     // ── 判定 ──────────────────────────────────────────────────────────────────
 
     /// 記号 `a` だけから言える性質。
     fn lemma(&self, a: Atom) -> Option<Cond> {
         let me = Poly::atom(a);
         Some(match self.term(a) {
-            Term::Int(_) | Term::Param(_) => return None,
+            Term::Int(_) | Term::Field(..) => return None,
             Term::Len(_) | Term::Count(_) => Cond::Ge(me),
+            Term::Bool(_) | Term::Tag(..) => {
+                Cond::And(vec![Cond::Ge(me.clone()), Cond::le(&me, &Poly::constant(1))])
+            }
             Term::Min(x, y) => Cond::And(vec![
                 Cond::le(&me, x),
                 Cond::le(&me, y),
@@ -246,13 +216,14 @@ impl Terms {
     pub(crate) fn show_atom(&self, a: Atom) -> String {
         let name = |v: &ValueId| self.label_of(*v).unwrap_or("?").to_string();
         match self.term(a) {
-            Term::Int(v) | Term::Count(v) => name(v),
+            Term::Int(v) | Term::Count(v) | Term::Bool(v) => name(v),
             Term::Len(v) => format!("len({})", name(v)),
+            Term::Field(v, n) => format!("{}.{n}", name(v)),
+            Term::Tag(v, t) => format!("{} is {t}", name(v)),
             Term::Div(x, y) => format!("({}) // ({})", self.show(x), self.show(y)),
             Term::Mod(x, y) => format!("({}) % ({})", self.show(x), self.show(y)),
             Term::Min(x, y) => format!("min({}, {})", self.show(x), self.show(y)),
             Term::Max(x, y) => format!("max({}, {})", self.show(x), self.show(y)),
-            Term::Param(n) => n.clone(),
         }
     }
 

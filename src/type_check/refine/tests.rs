@@ -1,8 +1,8 @@
 // type_check/refine/tests.rs — 制限付き依存型の判定器の単体テスト（dependent_types_plan.md の 2-1）。
 
 use super::linear::{Cond, Poly, Verdict};
-use super::terms::{Term, Terms};
-use crate::ast::{CallArg, Expr, Stmt};
+use super::terms::{compare, Term, Terms};
+use crate::ast::{BinOp, CallArg, Expr, Stmt, UnaryOp};
 
 /// 式の文字列を構文木にする。
 fn expr(src: &str) -> Expr {
@@ -14,17 +14,27 @@ fn expr(src: &str) -> Expr {
     }
 }
 
-/// どの名前も整数の記号とみなす。`len(xs)` は長さの記号。
-fn leaf(t: &mut Terms, e: &Expr) -> Option<Poly> {
+/// 名前ごとの番号（長さと整数で同じ番号を使ってよい）。
+fn id(name: &str) -> u32 {
+    name.bytes().fold(0, |h: u32, b| h * 31 + u32::from(b))
+}
+
+/// 整数の式。どの名前も整数の記号とみなし、`len(xs)` は長さの記号にする。
+fn poly(t: &mut Terms, e: &Expr) -> Option<Poly> {
     match e {
-        Expr::Ident { name, .. } => Some(t.poly(Term::Param(name.clone()))),
+        Expr::Int(k) => Some(Poly::constant(i128::from(*k))),
+        Expr::Ident { name, .. } => Some(t.poly(Term::Int(id(name)))),
+        Expr::UnaryOp { op: UnaryOp::Neg, operand } => poly(t, operand)?.neg(),
+        Expr::BinOp { op, left, right, .. } => {
+            let (a, b) = (poly(t, left)?, poly(t, right)?);
+            t.arith(op, &a, &b)
+        }
         Expr::Call { func, args, .. } => match (func.as_ref(), args.as_slice()) {
             (Expr::Ident { name: f, .. }, [CallArg::Positional(Expr::Ident { name, .. })]) if f == "len" => {
-                let v = name.bytes().fold(0, |h: u32, b| h * 31 + u32::from(b));
-                Some(t.poly(Term::Len(v)))
+                Some(t.poly(Term::Len(id(name))))
             }
             (Expr::Ident { name: f, .. }, [CallArg::Positional(a), CallArg::Positional(b)]) if f == "min" || f == "max" => {
-                let (a, b) = (t.poly_of(a, &mut leaf)?, t.poly_of(b, &mut leaf)?);
+                let (a, b) = (poly(t, a)?, poly(t, b)?);
                 Some(if f == "min" { t.min(a, b) } else { t.max(a, b) })
             }
             _ => None,
@@ -33,11 +43,24 @@ fn leaf(t: &mut Terms, e: &Expr) -> Option<Poly> {
     }
 }
 
+/// 条件の式。整数の条件でないところは「判定できない条件」。
+fn cond(t: &mut Terms, e: &Expr) -> Cond {
+    match e {
+        Expr::UnaryOp { op: UnaryOp::Not, operand } => cond(t, operand).negate(),
+        Expr::BinOp { op: BinOp::And, left, right, .. } => Cond::And(vec![cond(t, left), cond(t, right)]),
+        Expr::BinOp { op: BinOp::Or, left, right, .. } => Cond::Or(vec![cond(t, left), cond(t, right)]),
+        Expr::BinOp { op, left, right, .. } => match (poly(t, left), poly(t, right)) {
+            (Some(a), Some(b)) => compare(op, &a, &b),
+            _ => Cond::Opaque,
+        },
+        _ => Cond::Opaque,
+    }
+}
+
 fn judge(facts: &[&str], goal: &str) -> Verdict {
     let mut t = Terms::default();
-    let mut cond = |src: &str| t.cond_of(&expr(src), &mut leaf, &mut |_, _| Cond::Opaque);
-    let facts: Vec<Cond> = facts.iter().map(|f| cond(f)).collect();
-    let goal = cond(goal);
+    let facts: Vec<Cond> = facts.iter().map(|f| cond(&mut t, &expr(f))).collect();
+    let goal = cond(&mut t, &expr(goal));
     t.judge(&facts, &goal)
 }
 

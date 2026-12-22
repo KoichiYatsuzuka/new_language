@@ -1,0 +1,356 @@
+// type_check/refine/value.rs — 値ごとに分かっていること（整数の式・長さ・条件・値の引数・フィールド・要素）。
+//
+// 値は**変わらないもの**として番号（[`ValueId`]）で持つ。`mut` の変数の中身を書き換えると、変数は「書き換えた後の値」の新しい番号を
+// 指す。型が何かは、使っている場所の注釈（型検査の結果）から分かった時点で足す（[`Flow::typed`]）。
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use super::flow::Flow;
+use super::linear::{Cond, Poly};
+use super::sigs::ClassInfo;
+use super::terms::{Term, ValueId};
+use super::ty::{strip_values, Shape};
+use crate::ast::FieldKind;
+use crate::type_check::types::InferredType;
+
+/// 回す値の、取り出し方。
+#[derive(Debug, Clone)]
+pub(super) enum Seq {
+    /// `range(start, stop, step)`（`step` は 0 でない定数）
+    Range { start: Poly, stop: Poly, step: i128 },
+    /// `enumerate(inner, start)`
+    Enumerate { inner: ValueId, start: Poly },
+    Zip(Vec<ValueId>),
+}
+
+/// 長さを持つ値の種類。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// 長さを持たない・分からない
+    #[default]
+    Unknown,
+    List,
+    Tuple,
+    /// `str` / `bytes`（書き換えられない）
+    Text,
+    /// `set` / `dict`（添字で順に引けない）
+    Bag,
+}
+
+/// 長さを持つ組み込みの型の種類。`mut` の Python のオブジェクトの長さは、いつ変わるか分からないので数えない。
+pub(super) fn kind_of(t: &InferredType) -> Kind {
+    use InferredType as T;
+    match t {
+        T::List | T::ListOf(_) => Kind::List,
+        T::Tuple(_) | T::TupleAny => Kind::Tuple,
+        T::Str | T::Bytes => Kind::Text,
+        T::Set | T::SetOf(_) | T::FrozenSet | T::FrozenSetOf(_) | T::Dict | T::DictOf(..) => Kind::Bag,
+        _ => Kind::Unknown,
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct Info {
+    pub(super) int: Option<Poly>,
+    pub(super) len: Option<Poly>,
+    pub(super) cond: Option<Cond>,
+    pub(super) class: Option<Rc<ClassInfo>>,
+    /// クラスの値の引数（`q.N`）
+    pub(super) args: BTreeMap<String, Poly>,
+    /// 宣言から分かっている型の形
+    pub(super) shape: Option<Rc<Shape>>,
+    /// リテラルの要素（タプル・リスト）
+    pub(super) items: Option<Rc<Vec<ValueId>>>,
+    pub(super) seq: Option<Seq>,
+    pub(super) fields: BTreeMap<String, ValueId>,
+    /// 読んだ要素（添字ごと）
+    pub(super) elems: Vec<(Poly, ValueId)>,
+    pub(super) kind: Kind,
+    /// `None` のリテラル
+    pub(super) is_none: bool,
+    /// 作った所のループの深さ（外側のループから見て、回るたびに変わる値かを見分ける）
+    pub(super) depth: u32,
+}
+
+impl Flow<'_> {
+    pub(super) fn info(&self, v: ValueId) -> &Info {
+        &self.vals[v as usize]
+    }
+
+    pub(super) fn info_mut(&mut self, v: ValueId) -> &mut Info {
+        &mut self.vals[v as usize]
+    }
+
+    pub(super) fn new_value(&mut self, mut info: Info) -> ValueId {
+        info.depth = self.depth;
+        self.push_value(info)
+    }
+
+    fn push_value(&mut self, info: Info) -> ValueId {
+        let id = self.vals.len() as ValueId;
+        self.vals.push(info);
+        id
+    }
+
+    /// 何も分からない値。
+    pub(super) fn unknown(&mut self) -> ValueId {
+        self.new_value(Info::default())
+    }
+
+    pub(super) fn int_value(&mut self, p: Option<Poly>) -> ValueId {
+        let v = self.new_value(Info { int: p.clone(), ..Info::default() });
+        if p.is_none() {
+            self.info_mut(v).int = Some(Poly::default());
+            let atom = self.terms.poly(Term::Int(v));
+            self.info_mut(v).int = Some(atom);
+        }
+        v
+    }
+
+    pub(super) fn bool_value(&mut self, c: Cond) -> ValueId {
+        self.new_value(Info { cond: Some(c), ..Info::default() })
+    }
+
+    /// 真偽の分からない条件（同じ値を 2 回見れば同じ答えになる）。
+    pub(super) fn opaque_bool(&mut self) -> ValueId {
+        let v = self.unknown();
+        self.info_mut(v).cond = Some(self.flag(Term::Bool(v)));
+        v
+    }
+
+    /// 0 か 1 の記号が 1 である、という条件。
+    pub(super) fn flag(&mut self, t: Term) -> Cond {
+        let a = self.terms.poly(t);
+        Cond::eq(&a, &Poly::constant(1))
+    }
+
+    /// 長さ `len` の容器。
+    pub(super) fn sized_value(&mut self, kind: Kind, len: Option<Poly>) -> ValueId {
+        let v = self.new_value(Info { kind, len: len.clone(), ..Info::default() });
+        if len.is_none() {
+            let atom = self.terms.poly(Term::Len(v));
+            self.info_mut(v).len = Some(atom);
+        }
+        v
+    }
+
+    /// 値 `v` の型が `t` だと分かったので、その型の値が持つものを足す（もうあるものは変えない）。
+    ///
+    /// 型は使っている場所の注釈から来るので、`if x is not None:` の中の `x` のように、絞り込んだ後の型も同じ値に足される。
+    pub(super) fn typed(&mut self, v: ValueId, t: &InferredType) {
+        match t {
+            InferredType::Int if self.info(v).int.is_none() => {
+                let p = self.terms.poly(Term::Int(v));
+                self.info_mut(v).int = Some(p);
+            }
+            InferredType::UInt if self.info(v).int.is_none() => {
+                let p = self.terms.poly(Term::Count(v));
+                self.info_mut(v).int = Some(p);
+            }
+            InferredType::Bool if self.info(v).cond.is_none() => {
+                let c = self.flag(Term::Bool(v));
+                self.info_mut(v).cond = Some(c);
+            }
+            InferredType::Tuple(items) if self.info(v).len.is_none() => {
+                self.info_mut(v).len = Some(Poly::constant(items.len() as i128));
+                self.info_mut(v).kind = Kind::Tuple;
+            }
+            t if kind_of(t) != Kind::Unknown => {
+                self.need_len(v);
+                if self.info(v).kind == Kind::Unknown {
+                    self.info_mut(v).kind = kind_of(t);
+                }
+            }
+            InferredType::NamedInstance(name) if self.info(v).class.is_none() => self.instance_of(v, name),
+            InferredType::GenericInstance { .. } if self.info(v).class.is_none() => {
+                let name = t.to_string();
+                self.instance_of(v, &name);
+            }
+            _ => {}
+        }
+    }
+
+    /// 長さを持つ値として扱う（宣言した長さがあればそれ、無ければ記号）。
+    pub(super) fn need_len(&mut self, v: ValueId) {
+        if self.info(v).len.is_some() {
+            return;
+        }
+        let declared = self.shape_member(v, |s| match s {
+            Shape::Named { name, values: Some(vs), .. } if name == "list" => vs.first().cloned().flatten(),
+            _ => None,
+        });
+        let p = declared.unwrap_or_else(|| self.terms.poly(Term::Len(v)));
+        self.info_mut(v).len = Some(p);
+    }
+
+    /// 宣言の形のうち `pick` に合うもの（`Union` は中を探す）。
+    fn shape_member<T>(&self, v: ValueId, pick: impl Fn(&Shape) -> Option<T>) -> Option<T> {
+        fn go<T>(s: &Shape, pick: &dyn Fn(&Shape) -> Option<T>) -> Option<T> {
+            match s {
+                Shape::Union(ts) => ts.iter().find_map(|t| go(t, pick)),
+                s => pick(s),
+            }
+        }
+        go(self.info(v).shape.as_deref()?, &pick)
+    }
+
+    /// クラス `name` のインスタンスとして扱う。
+    pub(super) fn instance_of(&mut self, v: ValueId, name: &str) {
+        let Some(ci) = self.class_named(name) else { return };
+        for (i, n) in ci.values.iter().enumerate() {
+            if self.info(v).args.contains_key(n) {
+                continue;
+            }
+            let declared = self.shape_member(v, |s| match s {
+                Shape::Named { name, values: Some(vs), .. } if **name == *ci.name => vs.get(i).cloned().flatten(),
+                _ => None,
+            });
+            let p = declared.unwrap_or_else(|| self.terms.poly(Term::Field(v, n.clone())));
+            self.info_mut(v).args.insert(n.clone(), p);
+        }
+        self.info_mut(v).class = Some(ci);
+    }
+
+    /// `v` の写し（`mut` への束縛・格納）。値としては等しいが、書き換えられるのでタグは引き継がない（D-11）。注釈の無い `mut` に
+    /// 長さの決まりも引き継がない（D-6。長さそのものは分かったまま）。
+    pub(super) fn copy_of(&mut self, v: ValueId) -> ValueId {
+        let mut info = self.info(v).clone();
+        info.seq = None;
+        self.new_value(info)
+    }
+
+    /// `v` のフィールドを読んだ値。`None` は、読むたびに同じとは言えないもの（ディスクリプタ・`static mut`・知らないクラス）。
+    pub(super) fn field_of(&mut self, v: ValueId, name: &str) -> Option<ValueId> {
+        if let Some(f) = self.info(v).fields.get(name) {
+            return Some(*f);
+        }
+        let ci = self.info(v).class.clone()?;
+        let f = if let Some(p) = self.info(v).args.get(name).cloned() {
+            self.push_value(Info { int: Some(p), depth: self.info(v).depth, ..Info::default() })
+        } else {
+            let field = ci.fields.get(name)?;
+            match field.kind {
+                FieldKind::StaticMut => return None,
+                // クラスの `const` がディスクリプタなら、読むと `__get__` が走る
+                FieldKind::Const if self.class_named(&field.ann).is_some_and(|c| c.methods.contains_key("__get__")) => return None,
+                FieldKind::Const => {
+                    let k = self.tables.consts.get(&format!("{}.{name}", ci.name)).copied();
+                    self.push_value(Info { int: k.map(Poly::constant), ..Info::default() })
+                }
+                FieldKind::Let | FieldKind::Mut => {
+                    let shape = self.shape_in_instance(&field.ty, v);
+                    let f = self.push_value(Info { depth: self.info(v).depth, shape: Some(Rc::new(shape)), ..Info::default() });
+                    self.typed_by_ann(f, &field.ann, &ci.module);
+                    f
+                }
+            }
+        };
+        if let Some(label) = self.terms.label_of(v).map(str::to_string) {
+            self.terms.label(f, || format!("{label}.{name}"));
+        }
+        self.info_mut(v).fields.insert(name.to_string(), f);
+        Some(f)
+    }
+
+    /// `v` の `i` 番目（0 から数える）の要素。
+    pub(super) fn elem_of(&mut self, v: ValueId, i: &Poly) -> ValueId {
+        if let Some((_, e)) = self.info(v).elems.iter().find(|(p, _)| p == i) {
+            return *e;
+        }
+        if let (Some(items), Some(k)) = (&self.info(v).items, i.as_const()) {
+            if let Some(e) = usize::try_from(k).ok().and_then(|k| items.get(k)) {
+                return *e;
+            }
+        }
+        let shape = self.elem_shape(v);
+        let depth = i.atoms().map(|a| self.atom_depth(a)).fold(self.info(v).depth, u32::max);
+        let e = self.push_value(Info { shape, depth, ..Info::default() });
+        self.info_mut(v).elems.push((i.clone(), e));
+        e
+    }
+
+    /// 要素の型の形（`list[C<|3|>]` なら `C<|3|>`）。
+    pub(super) fn elem_shape(&self, v: ValueId) -> Option<Rc<Shape>> {
+        self.shape_member(v, |s| match s {
+            Shape::Named { name, args, .. } if matches!(name.as_str(), "list" | "set" | "frozenset" | "fixed_list") => {
+                args.first().filter(|a| a.refined()).cloned()
+            }
+            _ => None,
+        })
+        .map(Rc::new)
+    }
+
+    /// `dict` の値の型の形。
+    pub(super) fn dict_value_shape(&self, v: ValueId) -> Option<Rc<Shape>> {
+        self.shape_member(v, |s| match s {
+            Shape::Named { name, args, .. } if name == "dict" => args.get(1).filter(|a| a.refined()).cloned(),
+            _ => None,
+        })
+        .map(Rc::new)
+    }
+
+    /// 型注釈の文字列から分かる型を足す。
+    pub(super) fn typed_by_ann(&mut self, v: ValueId, ann: &str, module: &str) {
+        let ann = strip_values(ann);
+        // よく出る型は、型の表を作らずに見分ける
+        let t = match ann.as_ref() {
+            "int" | "int64" | "int32" => InferredType::Int,
+            "uint" => InferredType::UInt,
+            "bool" => InferredType::Bool,
+            a if a.starts_with("list[") => InferredType::List,
+            "str" => InferredType::Str,
+            a => match InferredType::from_ann(a) {
+                Some(InferredType::NamedInstance(name)) => {
+                    self.instance_in(v, &name, module);
+                    return;
+                }
+                Some(t) => t,
+                None => return,
+            },
+        };
+        self.typed(v, &t);
+    }
+
+    fn instance_in(&mut self, v: ValueId, name: &str, module: &str) {
+        let q = super::sigs::qualify(module, name);
+        if self.tables.classes.contains_key(&q) {
+            self.instance_of(v, &q);
+        } else {
+            self.instance_of(v, name);
+        }
+    }
+
+    /// クラスを名前（型検査の綴り）で引く。
+    pub(super) fn class_named(&self, name: &str) -> Option<Rc<ClassInfo>> {
+        if let Some(c) = self.tables.classes.get(name) {
+            return Some(Rc::clone(c));
+        }
+        self.tables.classes.get(&*self.reg.resolve(name)).cloned()
+    }
+
+    /// 値の形を、分かっている値の引数から作る（要素の型・結果の型に使う）。
+    pub(super) fn describe(&self, v: ValueId) -> Shape {
+        let info = self.info(v);
+        if let Some(ci) = info.class.as_ref().filter(|c| !c.values.is_empty()) {
+            return Shape::Named {
+                name: ci.name.to_string(),
+                args: Vec::new(),
+                values: Some(ci.values.iter().map(|n| info.args.get(n).cloned()).collect()),
+                tags: Vec::new(),
+            };
+        }
+        info.shape.as_deref().cloned().unwrap_or(Shape::Any)
+    }
+
+    /// 記号の値を作った所の、ループの深さ。
+    pub(super) fn atom_depth(&self, a: super::linear::Atom) -> u32 {
+        let (v, inner) = self.terms.parts(a);
+        inner.into_iter().map(|x| self.atom_depth(x)).fold(v.map_or(0, |v| self.info(v).depth), u32::max)
+    }
+
+    /// 記号が、ループ `depth` の中で回るたびに変わりうるか。
+    pub(super) fn varies(&self, a: super::linear::Atom, depth: u32) -> bool {
+        self.atom_depth(a) >= depth
+    }
+}

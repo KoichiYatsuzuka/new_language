@@ -1,0 +1,1049 @@
+// type_check/refine/flow.rs — 文を順に歩き、事実を集めながら条件を照らす（dependent_types_plan.md の D-2・D-3）。
+//
+// 1 つの関数の本体を上から歩く。変数は値の番号を指し（`state.rs`）、`if` の条件は枝の中の事実になる。枝が合流したら、枝ごとに違う
+// 値を新しい番号の値にして「どちらかの枝の値と同じ」という事実を足す。`return` / `raise` で終わる枝は合流しないので、その後の文では
+// 条件の否定が事実として残る。
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
+
+use super::linear::{Cond, Poly, Verdict};
+use super::sigs::{FnInfo, Tables};
+use super::state::{Facts, Slot, State, VarDecl};
+use super::terms::{Term, Terms, ValueId};
+use super::ty::{Shape, Ty, TyCache};
+use super::value::Info;
+use crate::ast::{BinOp, Expr, Stmt, TupleTarget};
+use crate::token::Span;
+use crate::type_check::annotations::AstAnnotations;
+use crate::type_check::registry::TypeRegistry;
+
+/// 見つけた問題（静的エラーになる）。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ProblemKind {
+    /// 条件が決して成り立たない（「合わない」）。`what` は求めたもの、`got` は分かっていること。
+    Fails { what: String, got: String },
+    /// 条件が成り立つと示せない（「不明」）。
+    Unproven { what: String, got: String },
+    /// 値の引数が決まらない。
+    Undetermined { value: String, func: String },
+    /// 長さを固定したリストの長さを変える操作。
+    Resize { place: String, op: String },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Problem {
+    pub(crate) kind: ProblemKind,
+    pub(crate) span: Option<Span>,
+}
+
+/// `block_return` / `loop_yield` / `break` などの行き先。
+pub(super) enum Frame {
+    /// 関数の本体。戻り値の型の形。
+    Fn { ret: Option<Rc<Shape>> },
+    Loop {
+        depth: usize,
+        breaks: Vec<State>,
+        continues: Vec<State>,
+        /// `loop_yield` の値（値を集めるループの式だけ）
+        yields: Option<Vec<ValueId>>,
+    },
+    /// 値を返すブロックの式。
+    Value { depth: usize, outs: Vec<(State, ValueId)> },
+}
+
+/// 宣言の式（型の `<| |>`・前提条件）の名前を引く表。
+#[derive(Default, Clone)]
+pub(super) struct Env {
+    /// 仮引数と `self`
+    pub(super) names: HashMap<Rc<str>, ValueId>,
+    /// 値の引数
+    pub(super) values: HashMap<String, Poly>,
+    pub(super) module: Rc<str>,
+}
+
+pub(super) struct Flow<'a> {
+    pub(super) reg: &'a TypeRegistry,
+    pub(super) ann: &'a AstAnnotations,
+    pub(super) tables: &'a Tables,
+    pub(super) terms: Terms,
+    pub(super) vals: Vec<Info>,
+    pub(super) tys: TyCache,
+    pub(super) problems: Vec<Problem>,
+    /// 1 以上なら、条件を照らさない（ループの間も成り立つ条件を探す試し歩き）
+    pub(super) quiet: u32,
+    /// ループの入れ子の深さ
+    pub(super) depth: u32,
+    pub(super) frames: Vec<Frame>,
+    /// 試し歩きに使ってよい残りの文の数（尽きたら、ループの条件を探さない）
+    pub(super) fuel: u32,
+    pub(super) module: Rc<str>,
+    /// 歩いている関数ごとの、入れ子の関数・非同期のタスクが書き換える名前
+    unstable_names: Vec<Names>,
+    /// 最上位の関数の定義と、表の中のシグネチャ
+    top_fns: HashMap<*const Stmt, Rc<FnInfo>>,
+    /// 歩き終えたモジュール
+    modules_done: HashSet<String>,
+    /// 今の文の位置（位置を持たない式の問題はここを指す）
+    stmt_pos: Option<Span>,
+}
+
+/// 1 つの関数の試し歩きで歩いてよい文の数。
+const FUEL: u32 = 20_000;
+
+impl<'a> Flow<'a> {
+    pub(super) fn new(reg: &'a TypeRegistry, ann: &'a AstAnnotations, tables: &'a Tables) -> Self {
+        Flow {
+            reg,
+            ann,
+            tables,
+            terms: Terms::default(),
+            vals: Vec::new(),
+            tys: TyCache::default(),
+            problems: Vec::new(),
+            quiet: 0,
+            depth: 0,
+            frames: Vec::new(),
+            fuel: FUEL,
+            module: Rc::from(""),
+            unstable_names: Vec::new(),
+            top_fns: HashMap::new(),
+            modules_done: HashSet::new(),
+            stmt_pos: None,
+        }
+    }
+
+    // ── 問題の報告と判定 ──────────────────────────────────────────────────────
+
+    pub(super) fn report(&mut self, at: Option<&Span>, kind: ProblemKind) {
+        if self.quiet > 0 {
+            return;
+        }
+        let span = at.or(self.stmt_pos.as_ref()).cloned();
+        self.problems.push(Problem { kind, span });
+    }
+
+    pub(super) fn holds(&self, st: &State, c: &Cond) -> bool {
+        self.terms.holds(&st.facts.to_vec(), c)
+    }
+
+    /// 条件 `c` を照らす。`what` は求めたこと、`got` は分かっていることの説明。
+    pub(super) fn demand(&mut self, st: &State, c: &Cond, at: Option<&Span>, what: impl FnOnce(&Self) -> (String, String)) {
+        if self.quiet > 0 {
+            return;
+        }
+        match self.terms.judge(&st.facts.to_vec(), c) {
+            Verdict::Holds => {}
+            Verdict::Fails => {
+                let (what, got) = what(self);
+                self.report(at, ProblemKind::Fails { what, got });
+            }
+            Verdict::Unknown => {
+                let (what, got) = what(self);
+                self.report(at, ProblemKind::Unproven { what, got });
+            }
+        }
+    }
+
+    // ── 宣言の式 ──────────────────────────────────────────────────────────────
+    // 型の `<|N + 1|>` と前提条件 `{..}` は、値の引数・仮引数・定数だけを使う式（ほかの式は 3-3 で静的エラーにする）。
+
+    pub(super) fn decl_poly(&mut self, e: &Expr, env: &Env) -> Option<Poly> {
+        match e {
+            Expr::Int(k) => Some(Poly::constant(i128::from(*k))),
+            Expr::UnaryOp { op: crate::ast::UnaryOp::Neg, operand } => self.decl_poly(operand, env)?.neg(),
+            Expr::BinOp { op, left, right, .. } => {
+                let a = self.decl_poly(left, env)?;
+                let b = self.decl_poly(right, env)?;
+                self.terms.arith(op, &a, &b)
+            }
+            Expr::Ident { name, .. } => match env.values.get(name) {
+                Some(p) => Some(p.clone()),
+                None => match env.names.get(name.as_str()) {
+                    Some(v) => self.info(*v).int.clone(),
+                    None => self.const_named(&env.module, name),
+                },
+            },
+            Expr::Call { func, args, .. } => {
+                let Expr::Ident { name, .. } = func.as_ref() else { return None };
+                match (name.as_str(), args.as_slice()) {
+                    ("len", [x]) => {
+                        let v = self.decl_value(x.expr(), env)?;
+                        self.need_len(v);
+                        self.info(v).len.clone()
+                    }
+                    ("min" | "max", [a, b]) => {
+                        let a = self.decl_poly(a.expr(), env)?;
+                        let b = self.decl_poly(b.expr(), env)?;
+                        Some(if name == "min" { self.terms.min(a, b) } else { self.terms.max(a, b) })
+                    }
+                    _ => None,
+                }
+            }
+            Expr::Attr { object, attr, .. } => {
+                if let Expr::Ident { name, .. } = object.as_ref() {
+                    if !env.names.contains_key(name.as_str()) {
+                        return self.const_named(&env.module, &format!("{name}.{attr}"));
+                    }
+                }
+                let v = self.decl_value(e, env)?;
+                self.info(v).int.clone()
+            }
+            _ => None,
+        }
+    }
+
+    /// 宣言の式の中の、名前とフィールドの値。
+    fn decl_value(&mut self, e: &Expr, env: &Env) -> Option<ValueId> {
+        match e {
+            Expr::Ident { name, .. } => env.names.get(name.as_str()).copied(),
+            Expr::Attr { object, attr, .. } => {
+                let v = self.decl_value(object, env)?;
+                self.field_of(v, attr)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn decl_cond(&mut self, e: &Expr, env: &Env) -> Cond {
+        match e {
+            Expr::Bool(true) => Cond::True,
+            Expr::Bool(false) => Cond::False,
+            Expr::UnaryOp { op: crate::ast::UnaryOp::Not, operand } => self.decl_cond(operand, env).negate(),
+            Expr::BinOp { op: BinOp::And, left, right, .. } => {
+                Cond::And(vec![self.decl_cond(left, env), self.decl_cond(right, env)])
+            }
+            Expr::BinOp { op: BinOp::Or, left, right, .. } => {
+                Cond::Or(vec![self.decl_cond(left, env), self.decl_cond(right, env)])
+            }
+            Expr::BinOp { op, left, right, .. } => match (self.decl_poly(left, env), self.decl_poly(right, env)) {
+                (Some(a), Some(b)) => super::terms::compare(op, &a, &b),
+                _ => Cond::Opaque,
+            },
+            e => match self.decl_value(e, env) {
+                Some(v) => self.info(v).cond.clone().unwrap_or(Cond::Opaque),
+                None => Cond::Opaque,
+            },
+        }
+    }
+
+    /// 整数の定数（モジュール `module` から見た名前）。
+    pub(super) fn const_named(&self, module: &str, name: &str) -> Option<Poly> {
+        let q = super::sigs::qualify(module, name);
+        let hit = self.tables.consts.get(&q).or_else(|| self.tables.consts.get(&*self.reg.resolve(name)));
+        hit.copied().map(Poly::constant)
+    }
+
+    /// 型注釈の形を計算する。
+    pub(super) fn shape_of(&mut self, t: &Ty, env: &Env) -> Shape {
+        match t {
+            Ty::Plain(_) => Shape::Any,
+            Ty::Union(ts) => Shape::Union(ts.iter().map(|t| self.shape_of(t, env)).collect()),
+            // タグは 5-1 で足す
+            Ty::Intersection(ts) => ts.first().map_or(Shape::Any, |t| self.shape_of(t, env)),
+            Ty::Named { name, args, values } => {
+                let args = args.iter().map(|t| self.shape_of(t, env)).collect();
+                let values: Option<Vec<Option<Poly>>> =
+                    values.as_ref().map(|vs| vs.iter().map(|e| self.decl_poly(e, env)).collect());
+                let name = match self.class_in(name, &env.module) {
+                    Some(c) => c.name.to_string(),
+                    None => name.clone(),
+                };
+                Shape::Named { name, args, values, tags: Vec::new() }
+            }
+        }
+    }
+
+    fn class_in(&self, name: &str, module: &str) -> Option<Rc<super::sigs::ClassInfo>> {
+        self.tables.classes.get(&super::sigs::qualify(module, name)).cloned().or_else(|| self.class_named(name))
+    }
+
+    /// クラスの宣言の中の型（フィールドの型）を、インスタンス `v` の値の引数で計算する。
+    pub(super) fn shape_in_instance(&mut self, t: &Ty, v: ValueId) -> Shape {
+        if !t.has_values() {
+            // 中のクラスの名前だけ（要素の型）が要る
+            return self.shape_of(t, &Env::default());
+        }
+        let info = self.info(v);
+        let env = Env {
+            names: HashMap::from([(Rc::from("self"), v)]),
+            values: info.args.iter().map(|(k, p)| (k.clone(), p.clone())).collect(),
+            module: info.class.as_ref().map(|c| Rc::clone(&c.module)).unwrap_or_default(),
+        };
+        self.shape_of(t, &env)
+    }
+
+    /// 今の状態で見える名前の表（関数の中に書いた注釈 `let ys: list[int]<|n|>` 用）。
+    pub(super) fn local_env(&self, st: &State) -> Env {
+        Env {
+            names: st.slots.iter().filter(|s| !s.decl.mutable).map(|s| (Rc::clone(&s.decl.name), s.val)).collect(),
+            values: HashMap::new(),
+            module: Rc::clone(&self.module),
+        }
+    }
+
+    // ── 値が型の形に合うか ────────────────────────────────────────────────────
+
+    /// 値 `v` が形 `want` に合うことを照らす。`what` は「何の」か（`argument `b` of `dot``）。
+    pub(super) fn check_fits(&mut self, st: &State, v: ValueId, want: &Shape, at: Option<&Span>, what: &str) {
+        if self.quiet > 0 || !want.refined() {
+            return;
+        }
+        match want {
+            Shape::Any => {}
+            Shape::Union(ts) => {
+                if self.info(v).is_none {
+                    return;
+                }
+                // 値の型がどれか 1 つに決まるなら、それと照らす（`Option[list[int]<|N|>]` にリストを渡す）
+                let refined: Vec<&Shape> = ts.iter().filter(|t| t.refined()).collect();
+                if let Some(Shape::Union(have)) = self.info(v).shape.as_deref().cloned() {
+                    if self.info(v).len.is_none() && self.info(v).class.is_none() {
+                        for t in refined {
+                            let h = have.iter().find(|h| same_head(h, t)).cloned().unwrap_or(Shape::Any);
+                            self.check_shape(st, &h, t, at, what);
+                        }
+                        return;
+                    }
+                }
+                let hit = refined.iter().find(|t| self.head_matches(v, t)).copied().cloned();
+                if let Some(t) = hit {
+                    self.check_fits(st, v, &t, at, what);
+                }
+            }
+            Shape::Named { name, args, values, .. } => {
+                if let Some(vs) = values {
+                    if name == "list" {
+                        self.need_len(v);
+                        let have = self.info(v).len.clone();
+                        self.check_value(st, have.as_ref(), vs.first().and_then(|p| p.as_ref()), at, what, "length");
+                    } else {
+                        self.instance_of(v, name);
+                        let names = self.class_named(name).map(|c| c.values.clone()).unwrap_or_default();
+                        for (n, p) in names.iter().zip(vs) {
+                            let have = self.info(v).args.get(n).cloned();
+                            self.check_value(st, have.as_ref(), p.as_ref(), at, what, &format!("`{n}`"));
+                        }
+                    }
+                }
+                if args.iter().any(Shape::refined) {
+                    // 要素: リテラルなら 1 つずつ、そうでなければ分かっている形と比べる
+                    match self.info(v).items.clone() {
+                        Some(items) if args.len() == 1 => {
+                            for e in items.iter() {
+                                self.check_fits(st, *e, &args[0], at, &format!("an element of {what}"));
+                            }
+                        }
+                        Some(items) if args.len() == items.len() => {
+                            for (e, t) in items.iter().zip(args) {
+                                self.check_fits(st, *e, t, at, &format!("an element of {what}"));
+                            }
+                        }
+                        _ => {
+                            let have = self.info(v).shape.as_deref().cloned().unwrap_or(Shape::Any);
+                            for (i, t) in args.iter().enumerate().filter(|(_, t)| t.refined()) {
+                                let h = have.arg(i).cloned().unwrap_or(Shape::Any);
+                                self.check_shape(st, &h, t, at, &format!("an element of {what}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 値の種類（リスト・クラス）が形の頭と合うか。
+    pub(super) fn head_matches(&self, v: ValueId, t: &Shape) -> bool {
+        let Shape::Named { name, .. } = t else { return false };
+        match &self.info(v).class {
+            Some(c) => **name == *c.name,
+            None => name == "list" && self.info(v).len.is_some(),
+        }
+    }
+
+    /// 形 `have` の値が `want` に合うか（値そのものが無いとき: 要素の型・`Option` の中身）。
+    fn check_shape(&mut self, st: &State, have: &Shape, want: &Shape, at: Option<&Span>, what: &str) {
+        let Shape::Named { name, args, values, .. } = want else { return };
+        let (h_args, h_values) = match have {
+            Shape::Named { name: h, args, values, .. } if h == name => (args.clone(), values.clone()),
+            _ => (Vec::new(), None),
+        };
+        if let Some(vs) = values {
+            let names = match name == "list" {
+                true => vec!["length".to_string()],
+                false => self.class_named(name).map(|c| c.values.iter().map(|n| format!("`{n}`")).collect()).unwrap_or_default(),
+            };
+            for (i, (n, p)) in names.iter().zip(vs).enumerate() {
+                let h = h_values.as_ref().and_then(|h| h.get(i).cloned().flatten());
+                self.check_value(st, h.as_ref(), p.as_ref(), at, what, n);
+            }
+        }
+        for (i, t) in args.iter().enumerate().filter(|(_, t)| t.refined()) {
+            let h = h_args.get(i).cloned().unwrap_or(Shape::Any);
+            self.check_shape(st, &h, t, at, &format!("an element of {what}"));
+        }
+    }
+
+    /// 値の引数 1 つ: `have == want` を照らす。
+    #[allow(clippy::too_many_arguments)]
+    fn check_value(&mut self, st: &State, have: Option<&Poly>, want: Option<&Poly>, at: Option<&Span>, what: &str, of: &str) {
+        let c = match (have, want) {
+            (Some(h), Some(w)) => Cond::eq(h, w),
+            _ => Cond::Opaque,
+        };
+        self.demand(st, &c, at, |f| {
+            let show = |p: Option<&Poly>| p.map_or("unknown".to_string(), |p| f.terms.show(p));
+            (format!("{what} must have {of} {}", show(want)), format!("its {of} is {}", show(have)))
+        });
+    }
+
+    // ── 枝の合流 ──────────────────────────────────────────────────────────────
+
+    /// 枝を出た状態をまとめる。
+    pub(super) fn join_all(&mut self, states: Vec<State>) -> State {
+        let mut it = states.into_iter();
+        let Some(mut acc) = it.next() else { return State { dead: true, ..State::default() } };
+        for s in it {
+            acc = self.join(acc, s);
+        }
+        acc
+    }
+
+    pub(super) fn join(&mut self, a: State, b: State) -> State {
+        if a.dead {
+            return b;
+        }
+        if b.dead {
+            return a;
+        }
+        let (facts, mut only_a, mut only_b) = Facts::split(&a.facts, &b.facts);
+        let mut slots = Vec::with_capacity(a.slots.len());
+        let (mut eq_a, mut eq_b) = (Vec::new(), Vec::new());
+        let mut done: BTreeMap<(ValueId, ValueId), ValueId> = BTreeMap::new();
+        for (x, y) in a.slots.iter().zip(&b.slots) {
+            // `freeze` した枝としない枝: どちらでも書き換えられるとは限らないので、不変とみなさない
+            let decl = if x.decl.mutable { Rc::clone(&x.decl) } else { Rc::clone(&y.decl) };
+            let val = match x.val == y.val {
+                true => x.val,
+                false => self.merge_values(x.val, y.val, 2, &mut eq_a, &mut eq_b, &mut done),
+            };
+            slots.push(Slot { decl, val });
+        }
+        let mut out = State { slots, facts, dead: false };
+        // どちらの枝でも成り立つ条件
+        only_a.retain(|c| {
+            let both = only_b.contains(c);
+            if both {
+                out.facts.push(c.clone());
+                only_b.retain(|d| d != c);
+            }
+            !both
+        });
+        if !eq_a.is_empty() || !eq_b.is_empty() {
+            let (a, b) = (branch_facts(only_a, eq_a), branch_facts(only_b, eq_b));
+            out.facts.push(Cond::Or(vec![a, b]));
+        }
+        out
+    }
+
+    /// 枝ごとに違う値を 1 つの新しい値にする。`eq_a` / `eq_b` に、それぞれの枝で成り立つ等式を足す。
+    fn merge_values(
+        &mut self,
+        a: ValueId,
+        b: ValueId,
+        nest: u32,
+        eq_a: &mut Vec<Cond>,
+        eq_b: &mut Vec<Cond>,
+        done: &mut BTreeMap<(ValueId, ValueId), ValueId>,
+    ) -> ValueId {
+        if a == b {
+            return a;
+        }
+        if let Some(v) = done.get(&(a, b)) {
+            return *v;
+        }
+        let v = self.unknown();
+        done.insert((a, b), v);
+        let (x, y) = (self.info(a).clone(), self.info(b).clone());
+        let mut poly = |f: &mut Self, p: Option<Poly>, q: Option<Poly>, t: Term| -> Option<Poly> {
+            let (p, q) = (p?, q?);
+            if p == q {
+                return Some(p);
+            }
+            let me = f.terms.poly(t);
+            eq_a.push(Cond::eq(&me, &p));
+            eq_b.push(Cond::eq(&me, &q));
+            Some(me)
+        };
+        let int = poly(self, x.int, y.int, Term::Int(v));
+        let len = poly(self, x.len, y.len, Term::Len(v));
+        let class = x.class.filter(|c| y.class.as_ref().is_some_and(|d| d.name == c.name));
+        let mut args = BTreeMap::new();
+        if class.is_some() {
+            for (n, p) in x.args {
+                let q = y.args.get(&n).cloned();
+                if let Some(p) = poly(self, Some(p), q, Term::Field(v, n.clone())) {
+                    args.insert(n, p);
+                }
+            }
+        }
+        let cond = match (x.cond, y.cond) {
+            (Some(p), Some(q)) if p == q => Some(p),
+            (Some(p), Some(q)) => {
+                let me = self.flag(Term::Bool(v));
+                // 片方が定数なら（`ok = False` で始めて途中で書き換える旗）、枝と真偽の関係を残す
+                if matches!(p, Cond::True | Cond::False) || matches!(q, Cond::True | Cond::False) {
+                    eq_a.push(iff(&me, &p));
+                    eq_b.push(iff(&me, &q));
+                }
+                Some(me)
+            }
+            _ => None,
+        };
+        let mut fields = BTreeMap::new();
+        if nest > 0 {
+            for (n, p) in x.fields {
+                if let Some(q) = y.fields.get(&n) {
+                    let f = self.merge_values(p, *q, nest - 1, eq_a, eq_b, done);
+                    fields.insert(n, f);
+                }
+            }
+        }
+        let shape = x.shape.filter(|s| y.shape.as_ref() == Some(s));
+        let is_none = x.is_none && y.is_none;
+        let info = self.info_mut(v);
+        (info.int, info.len, info.cond, info.class) = (int, len, cond, class);
+        (info.args, info.fields, info.shape, info.is_none) = (args, fields, shape, is_none);
+        v
+    }
+
+    // ── 文 ────────────────────────────────────────────────────────────────────
+
+    pub(super) fn exec_body(&mut self, st: &mut State, body: &[Stmt]) {
+        for s in body {
+            if st.dead {
+                return;
+            }
+            self.exec(st, s);
+        }
+    }
+
+    /// ブロックの本体（中で宣言した名前は、出たら消える）。
+    pub(super) fn exec_block(&mut self, st: &mut State, body: &[Stmt]) {
+        let depth = st.slots.len();
+        self.exec_body(st, body);
+        st.leave(depth);
+    }
+
+    fn exec(&mut self, st: &mut State, s: &Stmt) {
+        if self.quiet > 0 {
+            self.fuel = self.fuel.saturating_sub(1);
+        }
+        if let Some(p) = s.position() {
+            self.stmt_pos = Some(p.clone());
+        }
+        match s {
+            Stmt::Expr(e, _) => {
+                self.eval(st, e);
+            }
+            Stmt::Let(name, ann, e, _) | Stmt::Const(name, ann, e, _) => {
+                let v = self.eval(st, e);
+                self.bind(st, name, ann.as_deref(), v, false, e);
+            }
+            Stmt::Mut(name, ann, e, _) => {
+                let v = self.eval(st, e);
+                self.bind(st, name, ann.as_deref(), v, true, e);
+            }
+            Stmt::LetTuple { targets, value, .. } => {
+                let v = self.eval(st, value);
+                for (i, t) in targets.iter().enumerate() {
+                    let (name, mutable) = match t {
+                        TupleTarget::Let(n) | TupleTarget::Bare(n) => (n, false),
+                        TupleTarget::Mut(n) => (n, true),
+                        TupleTarget::Wildcard => continue,
+                    };
+                    let e = self.elem_of(v, &Poly::constant(i as i128));
+                    let e = if mutable { self.copy_of(e) } else { e };
+                    self.terms.label(e, || name.clone());
+                    st.declare(VarDecl { unstable: mutable && self.is_unstable(name), ..VarDecl::new(name, mutable) }, e);
+                }
+            }
+            Stmt::Static(name, e, _) => {
+                self.eval(st, e);
+                let v = self.unknown();
+                st.declare(VarDecl { unstable: true, ..VarDecl::new(name, true) }, v);
+            }
+            Stmt::Assign { name, value, .. } => {
+                let v = self.eval(st, value);
+                self.assign_var(st, name, v, value.anchor_span(), None);
+            }
+            Stmt::CompoundAssign { name, op, value, .. } => {
+                let cur = self.read_var(st, name);
+                let v = self.eval(st, value);
+                let r = self.binary(st, op, cur, v, None);
+                let sized = st.find(name).is_some_and(|i| st.slots[i].decl.shape.as_deref().is_some_and(is_sized_list));
+                match sized {
+                    true => self.report(value.anchor_span(), ProblemKind::Resize { place: name.clone(), op: format!("{}=", op.as_str()) }),
+                    false => self.assign_var(st, name, r, value.anchor_span(), Some(op)),
+                }
+            }
+            Stmt::AttrAssign { target, value, .. } => {
+                let v = self.eval(st, value);
+                self.write_place(st, target, v, value.anchor_span().or(target.anchor_span()));
+            }
+            Stmt::AttrCompoundAssign { target, op, value, .. } => {
+                let cur = self.eval(st, target);
+                let v = self.eval(st, value);
+                let r = self.binary(st, op, cur, v, None);
+                let sized = self.place_shape(st, target).as_ref().is_some_and(is_sized_list);
+                match sized {
+                    true => self.report(
+                        target.anchor_span(),
+                        ProblemKind::Resize { place: super::eval::text(target), op: format!("{}=", op.as_str()) },
+                    ),
+                    false => self.write_place(st, target, r, target.anchor_span()),
+                }
+            }
+            Stmt::If { branches, else_body, .. } => self.exec_if(st, branches, else_body.as_deref()),
+            Stmt::Match { subject, arms, .. } => self.exec_match(st, subject, arms),
+            Stmt::While { cond, body, .. } => {
+                self.exec_while(st, cond, body, false);
+            }
+            Stmt::For { targets, mut_targets, iter, body, .. } => {
+                self.exec_for(st, targets, *mut_targets, iter, body, false);
+            }
+            Stmt::Block(body) => self.exec_block(st, body),
+            Stmt::Return(e, _) => {
+                let v = match e {
+                    Some(e) => self.eval(st, e),
+                    None => self.new_value(Info { is_none: true, ..Info::default() }),
+                };
+                let ret = self.frames.iter().rev().find_map(|f| match f {
+                    Frame::Fn { ret } => Some(ret.clone()),
+                    _ => None,
+                });
+                if let Some(Some(shape)) = ret {
+                    let at = e.as_ref().and_then(Expr::anchor_span);
+                    self.check_fits(st, v, &shape, at, "the return value");
+                }
+                st.dead = true;
+            }
+            Stmt::Raise { exc, .. } => {
+                if let Some(e) = exc {
+                    self.eval(st, e);
+                }
+                st.dead = true;
+            }
+            Stmt::Break(_) => self.jump(st, true),
+            Stmt::Continue(_) => self.jump(st, false),
+            Stmt::BlockReturn(e, _) => {
+                let v = self.eval(st, e);
+                let at = self.frames.iter().rposition(|f| matches!(f, Frame::Value { .. } | Frame::Fn { .. }));
+                if let Some(Frame::Value { depth, outs }) = at.map(|i| &mut self.frames[i]) {
+                    let mut out = st.clone();
+                    out.leave(*depth);
+                    outs.push((out, v));
+                }
+                st.dead = true;
+            }
+            Stmt::LoopYield(e, _) => {
+                let v = self.eval(st, e);
+                self.count_yield(st, v);
+            }
+            Stmt::Yield(e, _) => {
+                let v = self.eval(st, e);
+                self.expose(st, e, v);
+            }
+            Stmt::Freeze(name, _) => {
+                if let Some(i) = st.find(name) {
+                    let v = self.read_var(st, name);
+                    let mut decl = (*st.slots[i].decl).clone();
+                    (decl.mutable, decl.unstable, decl.shared) = (false, false, false);
+                    st.slots[i] = Slot { decl: Rc::new(decl), val: v };
+                }
+            }
+            // 最上位の関数は表にある（変数にしない。オーバーロードと、後ろで定義した関数の呼び出しも表で引く）
+            Stmt::FnDef { .. } if self.top_fns.contains_key(&std::ptr::from_ref(s)) => {
+                let info = Rc::clone(&self.top_fns[&std::ptr::from_ref(s)]);
+                self.check_fn(st, s, &info, None);
+            }
+            Stmt::FnDef { name, .. } => {
+                let mut tables = Tables::default();
+                let info = Rc::new(tables.fn_info(s, &self.module.clone(), None));
+                let v = self.unknown();
+                st.declare(VarDecl { func: Some(Rc::clone(&info)), ..VarDecl::new(name, false) }, v);
+                self.check_fn(st, s, &info, None);
+            }
+            Stmt::Try { body, handlers, finally_body, .. } => {
+                // 本体の途中のどこからでも `except` へ来るので、本体が触る変数は何も分からないとみなす
+                let mut at_raise = st.clone();
+                let names = self.writes(body, None);
+                let touched = self.touched(st, &names);
+                self.forget(&mut at_raise, &touched);
+                self.exec_block(st, body);
+                let depth = at_raise.slots.len();
+                let mut outs = vec![std::mem::take(st)];
+                for h in handlers {
+                    let mut s = at_raise.clone();
+                    if let Some(name) = &h.name {
+                        let v = self.unknown();
+                        s.declare(VarDecl::new(name, h.name_mut), v);
+                    }
+                    self.exec_body(&mut s, &h.body);
+                    s.leave(depth);
+                    outs.push(s);
+                }
+                let mut out = self.join_all(outs);
+                if let Some(f) = finally_body {
+                    if out.dead {
+                        // `return` / `raise` で出るときも `finally` は走る
+                        self.exec_block(&mut at_raise, f);
+                    } else {
+                        self.exec_block(&mut out, f);
+                    }
+                }
+                *st = out;
+            }
+            // 別のスレッドで走る本体。`mut` は共有され、`let` は写される
+            Stmt::AsyncAssign { stmts, .. } => {
+                let outer = self.enter_scope(st);
+                self.nested_body(outer, stmts);
+            }
+            Stmt::GenDef { body, params, .. } => {
+                let mut inner = self.enter_scope(st);
+                for p in params {
+                    let v = self.unknown();
+                    inner.declare(VarDecl::new(&p.name, p.mutable), v);
+                }
+                self.nested_body(inner, body);
+            }
+            Stmt::ClassDef { name, body, .. } => self.check_class(st, name, body),
+            Stmt::Import { module, body, bind, .. } => {
+                self.check_module(&module.join("."), body);
+                if let Some(b) = bind {
+                    self.declare_unknown(st, &b.name);
+                }
+            }
+            Stmt::FromImport { module, body, names, .. } => {
+                self.check_module(&module.join("."), body);
+                for (orig, alias) in names {
+                    let name = alias.as_ref().unwrap_or(orig);
+                    // 表に載っている関数・クラスは、表から引く（変数にすると見えなくなる）
+                    let known = self.reg.resolve(name);
+                    if !self.tables.fns.contains_key(&*known) && !self.tables.classes.contains_key(&*known) {
+                        self.declare_unknown(st, name);
+                    }
+                }
+            }
+            // 式だけを持つ文
+            Stmt::EventSubscribe { source, handler, .. } | Stmt::EventUnsubscribe { source, handler, .. } => {
+                self.eval(st, source);
+                self.eval(st, handler);
+            }
+            Stmt::DebugLet(_, e) => {
+                self.eval(st, e);
+            }
+            // trait の本体は、クラスに入れた写しで見る
+            Stmt::TraitDef { .. } | Stmt::ProtocolDef { .. } | Stmt::EnumDef { .. } | Stmt::NewTypeDef { .. } => {}
+            // クラスの本体のフィールドは `check_class` が見る
+            Stmt::Field { .. } | Stmt::Pass | Stmt::BreakPoint { .. } => {}
+            // 展開の後には残らない
+            Stmt::MetaFnDef { .. } | Stmt::Quote(_) | Stmt::MetaDecorated { .. } => {}
+        }
+    }
+
+    fn declare_unknown(&mut self, st: &mut State, name: &str) {
+        if st.find(name).is_none() {
+            let v = self.unknown();
+            st.declare(VarDecl::new(name, false), v);
+        }
+    }
+
+    /// `let` / `mut` / `const` の束縛。
+    fn bind(&mut self, st: &mut State, name: &str, ann: Option<&str>, v: ValueId, mutable: bool, e: &Expr) {
+        let mut decl = VarDecl::new(name, mutable);
+        let module = Rc::clone(&self.module);
+        if let Some(a) = ann {
+            let ty = self.tys.get(a);
+            if ty.has_values() {
+                let env = self.local_env(st);
+                let shape = self.shape_of(&ty, &env);
+                self.check_fits(st, v, &shape, e.anchor_span(), &format!("`{name}`"));
+                decl.shape = Some(Rc::new(shape));
+            }
+        }
+        decl.unstable = mutable && self.is_unstable(name);
+        let v = if mutable { self.copy_of(v) } else { v };
+        if let Some(a) = ann {
+            if decl.shape.is_some() {
+                self.info_mut(v).shape = decl.shape.clone();
+            }
+            self.typed_by_ann(v, a, &module);
+        }
+        self.terms.label(v, || name.to_string());
+        st.declare(decl, v);
+    }
+
+    /// `name = v`（複合代入の結果も）。
+    fn assign_var(&mut self, st: &mut State, name: &str, v: ValueId, at: Option<&Span>, _op: Option<&BinOp>) {
+        let Some(i) = st.find(name) else { return };
+        if let Some(shape) = st.slots[i].decl.shape.clone() {
+            self.check_fits(st, v, &shape, at, &format!("`{name}`"));
+        }
+        let v = self.copy_of(v);
+        self.apply_declared(st, i, v);
+        st.slots[i].val = v;
+    }
+
+    pub(super) fn exec_if(&mut self, st: &mut State, branches: &[(Expr, Vec<Stmt>)], else_body: Option<&[Stmt]>) {
+        let depth = st.slots.len();
+        let mut cur = std::mem::take(st);
+        let mut outs = Vec::with_capacity(branches.len() + 1);
+        for (cond, body) in branches {
+            let v = self.eval(&mut cur, cond);
+            let c = self.info(v).cond.clone().unwrap_or(Cond::Opaque);
+            let mut then = cur.clone();
+            then.assume(c.clone());
+            self.exec_body(&mut then, body);
+            then.leave(depth);
+            outs.push(then);
+            cur.assume(c.negate());
+        }
+        if let Some(body) = else_body {
+            self.exec_body(&mut cur, body);
+            cur.leave(depth);
+        }
+        outs.push(cur);
+        *st = self.join_all(outs);
+    }
+
+    pub(super) fn exec_match(&mut self, st: &mut State, subject: &Expr, arms: &[crate::ast::MatchArm]) {
+        use crate::ast::MatchPattern;
+        let depth = st.slots.len();
+        let subj = self.eval(st, subject);
+        let mut cur = std::mem::take(st);
+        let mut outs = Vec::with_capacity(arms.len() + 1);
+        for arm in arms {
+            let c = match &arm.pattern {
+                // `case _:` は残り全部
+                MatchPattern::Case(Expr::Ident { name, .. }) if name == "_" => Cond::True,
+                MatchPattern::Case(p) => {
+                    let v = self.eval(&mut cur, p);
+                    match (&self.info(subj).int, &self.info(v).int) {
+                        (Some(a), Some(b)) => Cond::eq(a, b),
+                        _ => Cond::Opaque,
+                    }
+                }
+                MatchPattern::IsType(t) => self.is_type(subj, t),
+            };
+            let mut then = cur.clone();
+            then.assume(c.clone());
+            self.exec_body(&mut then, &arm.body);
+            then.leave(depth);
+            outs.push(then);
+            if matches!(c, Cond::True) {
+                cur.dead = true;
+                break;
+            }
+            cur.assume(c.negate());
+        }
+        outs.push(cur);
+        *st = self.join_all(outs);
+    }
+
+    /// `break` / `continue`。
+    fn jump(&mut self, st: &mut State, is_break: bool) {
+        let at = self.frames.iter().rposition(|f| matches!(f, Frame::Loop { .. } | Frame::Fn { .. }));
+        if let Some(Frame::Loop { depth, breaks, continues, .. }) = at.map(|i| &mut self.frames[i]) {
+            let mut out = st.clone();
+            out.leave(*depth);
+            if is_break { breaks.push(out) } else { continues.push(out) }
+        }
+        st.dead = true;
+    }
+
+    // ── 定義 ──────────────────────────────────────────────────────────────────
+
+    /// 名前が、今の関数の入れ子の関数・非同期のタスクから書き換えられるか。
+    pub(super) fn is_unstable(&self, name: &str) -> bool {
+        self.unstable_names.last().is_some_and(|s| s.contains(name))
+    }
+
+    /// 入れ子の本体（関数・タスク）から見た外側の状態: `mut` はいつ書き換わるか分からない。
+    fn enter_scope(&mut self, st: &State) -> State {
+        let mut out = st.clone();
+        for s in &mut out.slots {
+            if s.decl.mutable && !s.decl.unstable {
+                let mut d = (*s.decl).clone();
+                d.unstable = true;
+                s.decl = Rc::new(d);
+            }
+        }
+        out
+    }
+
+    /// 別のフレームの本体を、値を返さない関数として歩く。
+    fn nested_body(&mut self, mut st: State, body: &[Stmt]) {
+        if self.quiet > 0 {
+            return;
+        }
+        self.run_frame(&mut st, body, None);
+    }
+
+    /// 関数の本体を歩く（ループの深さ・行き先・試し歩きの残りを切り替える）。
+    fn run_frame(&mut self, st: &mut State, body: &[Stmt], ret: Option<Rc<Shape>>) {
+        let depth = std::mem::replace(&mut self.depth, 0);
+        let fuel = std::mem::replace(&mut self.fuel, FUEL);
+        let pos = self.stmt_pos.clone();
+        let frames = std::mem::replace(&mut self.frames, vec![Frame::Fn { ret }]);
+        let names = self.written_by_nested(body);
+        self.unstable_names.push(names);
+        self.exec_body(st, body);
+        self.unstable_names.pop();
+        (self.depth, self.fuel, self.stmt_pos, self.frames) = (depth, fuel, pos, frames);
+    }
+
+    /// 関数・メソッドの本体を照らす。`this` はメソッドの `self` のクラスの修飾名。
+    pub(super) fn check_fn(&mut self, outer: &State, def: &Stmt, info: &Rc<FnInfo>, this: Option<&str>) {
+        let Stmt::FnDef { body, .. } = def else { return };
+        if self.quiet > 0 {
+            return;
+        }
+        let mut st = self.enter_scope(outer);
+        let mut env = Env { module: Rc::clone(&info.module), ..Env::default() };
+        for n in &info.values {
+            let v = self.unknown();
+            self.terms.label(v, || n.clone());
+            let p = self.terms.poly(Term::Int(v));
+            self.info_mut(v).int = Some(p.clone());
+            env.values.insert(n.clone(), p);
+            st.declare(VarDecl::new(n, false), v);
+        }
+        let mut params = Vec::with_capacity(info.params.len());
+        for p in &info.params {
+            let v = self.unknown();
+            self.terms.label(v, || p.name.to_string());
+            if &*p.name == "self" && !info.is_static {
+                if let Some(c) = this {
+                    self.instance_of(v, c);
+                    let args = self.info(v).args.clone();
+                    env.values.extend(args);
+                }
+            }
+            env.names.insert(Rc::clone(&p.name), v);
+            params.push(v);
+        }
+        // 値の式はほかの仮引数を見る（`list[float]<|n|>`）ので、整数の仮引数を先に決める
+        for pass in 0..2 {
+            for (p, v) in info.params.iter().zip(&params) {
+                let sized = p.ty.as_deref().is_some_and(Ty::has_values);
+                if (pass == 0) == sized || p.variadic {
+                    continue;
+                }
+                if let Some(t) = &p.ty {
+                    let shape = self.shape_of(t, &env);
+                    if shape.refined() {
+                        self.info_mut(*v).shape = Some(Rc::new(shape));
+                    }
+                }
+                if let Some(a) = &p.ann {
+                    self.typed_by_ann(*v, a, &info.module);
+                }
+            }
+        }
+        for c in &info.conds {
+            let c = self.decl_cond(c, &env);
+            st.assume(c);
+        }
+        for (p, v) in info.params.iter().zip(&params) {
+            // 長さは 0 以上（`<|N|>` の `N` は長さの記号そのものではないので、ここで足す）
+            if let Some(len) = self.info(*v).len.clone() {
+                st.assume(Cond::Ge(len));
+            }
+            let shape = p.ty.as_deref().filter(|t| t.has_values()).and(self.info(*v).shape.clone());
+            let name = if p.variadic { "local::args" } else { &*p.name };
+            st.declare(VarDecl { shared: p.mutable, shape, ..VarDecl::new(name, p.mutable) }, *v);
+        }
+        let ret = info.ret.as_deref().map(|t| self.shape_of(t, &env)).filter(Shape::refined).map(Rc::new);
+        self.run_frame(&mut st, body, ret);
+    }
+
+    fn check_class(&mut self, st: &State, name: &str, body: &[Stmt]) {
+        if self.quiet > 0 {
+            return;
+        }
+        let qualified = super::sigs::qualify(&self.module, name);
+        let Some(ci) = self.tables.classes.get(&qualified).cloned() else { return };
+        let mut nth: HashMap<&str, usize> = HashMap::new();
+        for m in body {
+            let Stmt::FnDef { name, .. } = m else { continue };
+            let k = nth.entry(name.as_str()).or_default();
+            let info = ci.methods.get(name).and_then(|ms| ms.get(*k)).cloned();
+            *k += 1;
+            if let Some(info) = info {
+                self.check_fn(st, m, &info, Some(&qualified));
+            }
+        }
+    }
+
+    /// 取り込んだモジュールの本体（1 回だけ）。モジュールの大域は、取り込む側から見えない。
+    fn check_module(&mut self, key: &str, body: &[Stmt]) {
+        if key.is_empty() || body.is_empty() || !self.modules_done.insert(key.to_string()) {
+            return;
+        }
+        let prev = self.reg.scopes.enter(key);
+        let module = std::mem::replace(&mut self.module, Rc::from(key));
+        self.run_module(body);
+        self.module = module;
+        self.reg.scopes.leave(prev);
+    }
+
+    /// モジュール（かメインのプログラム）の最上位を歩く。
+    pub(super) fn run_module(&mut self, body: &[Stmt]) {
+        let mut nth: HashMap<&str, usize> = HashMap::new();
+        for s in body {
+            if let Stmt::FnDef { name, .. } = s {
+                let k = nth.entry(name.as_str()).or_default();
+                let info = self.tables.fns.get(&super::sigs::qualify(&self.module, name)).and_then(|fs| fs.get(*k));
+                self.top_fns.extend(info.map(|i| (std::ptr::from_ref(s), Rc::clone(i))));
+                *k += 1;
+            }
+        }
+        let mut st = State::default();
+        self.run_frame(&mut st, body, None);
+    }
+}
+
+/// 枝だけで成り立つ条件（多すぎれば、新しい値についての等式だけを残す）。
+fn branch_facts(mut only: Vec<Cond>, eqs: Vec<Cond>) -> Cond {
+    if only.len() > 12 {
+        only.clear();
+    }
+    only.extend(eqs);
+    Cond::And(only)
+}
+
+/// `a` と `b` の真偽が同じ。
+fn iff(a: &Cond, b: &Cond) -> Cond {
+    match b {
+        Cond::True => a.clone(),
+        Cond::False => a.negate(),
+        b => Cond::Or(vec![Cond::And(vec![a.clone(), b.clone()]), Cond::And(vec![a.negate(), b.negate()])]),
+    }
+}
+
+/// 長さを書いたリストの形か。
+pub(super) fn is_sized_list(s: &Shape) -> bool {
+    match s {
+        Shape::Named { name, values: Some(_), .. } => name == "list",
+        Shape::Union(ts) => ts.iter().any(is_sized_list),
+        _ => false,
+    }
+}
+
+fn same_head(a: &Shape, b: &Shape) -> bool {
+    matches!((a, b), (Shape::Named { name: x, .. }, Shape::Named { name: y, .. }) if x == y)
+}
+
+/// 名前の集まり。
+pub(super) type Names = HashSet<String>;

@@ -1,0 +1,645 @@
+// type_check/refine/eval.rs — 式を評価して、分かることを値に付ける（長さ・整数の式・真偽の条件）。
+//
+// 分からない式は「何も分からない値」にし、型検査が付けた型（`AstAnnotations`）から種類だけを足す。どの式も、中の呼び出しの条件を
+// 照らすために部分式を全部評価する。
+
+use std::rc::Rc;
+
+use super::effects::YIELDS;
+use super::flow::{Env, Flow, Frame};
+use super::linear::{Cond, Poly};
+use super::state::{State, VarDecl};
+use super::terms::{compare, Term, ValueId};
+use super::ty::Shape;
+use super::value::{Info, Kind, Seq};
+use crate::ast::{BinOp, DictEntry, Expr, SeqEntry, UnaryOp};
+use crate::type_check::types::InferredType;
+
+/// リテラルの要素を 1 つずつ覚える数の上限。
+const MAX_ITEMS: usize = 256;
+
+impl<'a> Flow<'a> {
+    /// 型検査がこの式に付けた型。
+    pub(super) fn type_at(&self, e: &Expr) -> Option<&'a InferredType> {
+        self.ann.resolved_type(e.node_id().filter(|id| *id != 0)?)
+    }
+
+    pub(super) fn eval(&mut self, st: &mut State, e: &Expr) -> ValueId {
+        if st.dead {
+            return self.unknown();
+        }
+        let v = self.eval_inner(st, e);
+        if let Some(t) = self.type_at(e) {
+            self.typed(v, t);
+        }
+        // 名前の無い値は、式の書き方で呼ぶ（エラーの文面用）
+        if matches!(e, Expr::Call { .. } | Expr::Subscript { .. } | Expr::Attr { .. }) {
+            self.terms.label(v, || text(e));
+        }
+        v
+    }
+
+    fn eval_inner(&mut self, st: &mut State, e: &Expr) -> ValueId {
+        match e {
+            Expr::Int(k) => self.int_value(Some(Poly::constant(i128::from(*k)))),
+            Expr::Str(s) => self.sized_value(Kind::Text, Some(Poly::constant(s.chars().count() as i128))),
+            Expr::Bool(b) => self.bool_value(if *b { Cond::True } else { Cond::False }),
+            Expr::None => self.new_value(Info { is_none: true, ..Info::default() }),
+            Expr::Ident { name, .. } => {
+                let v = self.read_var(st, name);
+                match e.result_inner() {
+                    // `if r.is_OK():` の中の `r` は、中の値を読む
+                    Some(ok) => self.inner_of(v, if ok { "<ok>" } else { "<err>" }),
+                    None => v,
+                }
+            }
+            Expr::LocalVar(name) if name == "args" => self.read_var(st, "local::args"),
+            Expr::List(items, _) => self.literal(st, items, Kind::List),
+            Expr::Tuple(items) => self.literal(st, items, Kind::Tuple),
+            Expr::Set(items) => {
+                items.iter().for_each(|i| {
+                    self.eval(st, i.expr());
+                });
+                self.sized_value(Kind::Bag, None)
+            }
+            Expr::Dict(entries, _) => {
+                for d in entries {
+                    match d {
+                        DictEntry::Pair(k, v) => {
+                            self.eval(st, k);
+                            self.eval(st, v);
+                        }
+                        DictEntry::Spread(e) => {
+                            self.eval(st, e);
+                        }
+                    }
+                }
+                // 同じ鍵は 1 つになるので、空のときだけ長さが分かる
+                self.sized_value(Kind::Bag, entries.is_empty().then(Poly::default))
+            }
+            Expr::Attr { object, attr, .. } => self.attr(st, object, attr),
+            Expr::TraitAccess { object, attr, .. } => {
+                let o = self.eval(st, object);
+                self.field_of(o, attr).unwrap_or_else(|| self.unknown())
+            }
+            Expr::BinOp { op: BinOp::And, left, right, .. } => self.short_circuit(st, left, right, true),
+            Expr::BinOp { op: BinOp::Or, left, right, .. } => self.short_circuit(st, left, right, false),
+            Expr::BinOp { op, left, right, span, .. } => {
+                let a = self.eval(st, left);
+                let b = self.eval(st, right);
+                self.binary(st, op, a, b, Some(span))
+            }
+            Expr::UnaryOp { op, operand } => {
+                let v = self.eval(st, operand);
+                match op {
+                    UnaryOp::Not => {
+                        let c = self.info(v).cond.clone().unwrap_or(Cond::Opaque).negate();
+                        self.bool_value(c)
+                    }
+                    UnaryOp::Neg => match self.info(v).int.as_ref().map(Poly::neg) {
+                        Some(p) => self.int_value(p),
+                        None => self.unknown(),
+                    },
+                    // ~x == -x - 1
+                    UnaryOp::BitNot => match self.info(v).int.as_ref().map(|p| p.neg()?.add_const(-1)) {
+                        Some(p) => self.int_value(p),
+                        None => self.unknown(),
+                    },
+                }
+            }
+            Expr::Call { .. } => self.call(st, e),
+            Expr::TemplateInstantiate { base, .. } => {
+                self.eval(st, base);
+                self.unknown()
+            }
+            Expr::Subscript { object, index, .. } => self.subscript(st, object, index),
+            Expr::Slice { begin, end, step } => {
+                for e in [begin, end, step].into_iter().flatten() {
+                    self.eval(st, e);
+                }
+                self.unknown()
+            }
+            Expr::Block { stmts, .. } => self.value_of(st, |f, st| f.exec_body(st, stmts)),
+            Expr::IfExpr { branches, else_body, .. } => self.value_of(st, |f, st| f.exec_if(st, branches, else_body.as_deref())),
+            Expr::MatchExpr { subject, arms, .. } => self.value_of(st, |f, st| f.exec_match(st, subject, arms)),
+            Expr::ForExpr { targets, mut_targets, iter, body, .. } => {
+                self.collect_loop(st, |f, st| f.exec_for(st, targets, *mut_targets, iter, body, true))
+            }
+            Expr::WhileExpr { cond, body, .. } => self.collect_loop(st, |f, st| f.exec_while(st, cond, body, true)),
+            Expr::Cast { object, type_name, .. } => {
+                let v = self.eval(st, object);
+                self.cast(v, type_name)
+            }
+            Expr::IsType { expr, negated, type_name, .. } => {
+                let v = self.eval(st, expr);
+                let c = self.is_type(v, type_name);
+                self.bool_value(if *negated { c.negate() } else { c })
+            }
+            // 同じ値を、絞り込んだ型で読む（型は注釈から付く）
+            Expr::MustBe { expr, .. } => self.eval(st, expr),
+            Expr::Float(_)
+            | Expr::ImaginaryLit(_)
+            | Expr::Undefined
+            | Expr::CodeBlock(_)
+            | Expr::MetaInfo(_)
+            | Expr::DebugVar(_)
+            | Expr::LocalVar(_) => self.unknown(),
+        }
+    }
+
+    pub(super) fn read_var(&mut self, st: &State, name: &str) -> ValueId {
+        let Some(s) = st.find(name).map(|i| &st.slots[i]) else {
+            let k = self.const_named(&self.module, name);
+            let v = self.new_value(Info { int: k, ..Info::default() });
+            self.terms.label(v, || name.to_string());
+            return v;
+        };
+        if !s.decl.unstable {
+            return s.val;
+        }
+        // いつ書き換わるか分からないので、読むたびに新しい値。宣言した長さだけは、書き換えのたびに照らしているので使える
+        let shape = s.decl.shape.clone();
+        let v = self.new_value(Info { shape, ..Info::default() });
+        self.terms.label(v, || name.to_string());
+        v
+    }
+
+    /// 値に結びついた、名前の無い中身（`Result` の中の値）。
+    fn inner_of(&mut self, v: ValueId, key: &str) -> ValueId {
+        if let Some(f) = self.info(v).fields.get(key) {
+            return *f;
+        }
+        let f = self.unknown();
+        self.info_mut(v).fields.insert(key.to_string(), f);
+        f
+    }
+
+    fn literal(&mut self, st: &mut State, items: &[SeqEntry], kind: Kind) -> ValueId {
+        let mut vals = Vec::with_capacity(items.len());
+        let mut len = Some(Poly::default());
+        let mut whole = items.len() <= MAX_ITEMS;
+        for i in items {
+            let v = self.eval(st, i.expr());
+            let n = if i.is_spread() {
+                whole = false;
+                self.info(v).len.clone()
+            } else {
+                Some(Poly::constant(1))
+            };
+            vals.push(v);
+            len = len.and_then(|l| l.add(&n?));
+        }
+        let v = self.sized_value(kind, len);
+        if whole {
+            self.info_mut(v).items = Some(Rc::new(vals));
+        }
+        v
+    }
+
+    fn attr(&mut self, st: &mut State, object: &Expr, attr: &str) -> ValueId {
+        // `m.K`（モジュールの定数）・`C.K`（クラスの定数）
+        if let Some(path) = dotted(object) {
+            let var = st.find(path.split('.').next().unwrap_or_default());
+            let module = self.reg.scopes.module_member(&path, attr);
+            let class = var.is_none().then(|| self.class_named(&path)).flatten().map(|c| format!("{}.{attr}", c.name));
+            if let Some(q) = module.or(class) {
+                let k = self.tables.consts.get(&q).copied();
+                return self.new_value(Info { int: k.map(Poly::constant), ..Info::default() });
+            }
+        }
+        let o = self.eval(st, object);
+        self.field_of(o, attr).unwrap_or_else(|| self.unknown())
+    }
+
+    /// `a and b` / `a or b`。`b` を見るのは、`a` が真（`or` なら偽）のときだけ。
+    fn short_circuit(&mut self, st: &mut State, left: &Expr, right: &Expr, and: bool) -> ValueId {
+        let l = self.eval(st, left);
+        let a = self.info(l).cond.clone().unwrap_or(Cond::Opaque);
+        let mut go = st.clone();
+        go.assume(if and { a.clone() } else { a.negate() });
+        let r = self.eval(&mut go, right);
+        let b = self.info(r).cond.clone().unwrap_or(Cond::Opaque);
+        // 右側が変数を書き換えていなければ、状態は左側を見た後のまま
+        if !go.dead && go.slots.iter().zip(&st.slots).any(|(x, y)| x.val != y.val) {
+            let mut skip = std::mem::take(st);
+            skip.assume(if and { a.negate() } else { a.clone() });
+            *st = self.join(go, skip);
+        }
+        self.bool_value(if and { Cond::And(vec![a, b]) } else { Cond::Or(vec![a, b]) })
+    }
+
+    pub(super) fn binary(&mut self, st: &mut State, op: &BinOp, a: ValueId, b: ValueId, at: Option<&crate::token::Span>) -> ValueId {
+        if let Some(v) = self.operator_method(st, op, a, b, at) {
+            return v;
+        }
+        let (x, y) = (self.info(a).clone(), self.info(b).clone());
+        match op {
+            BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq => {
+                if let (Some(p), Some(q)) = (&x.int, &y.int) {
+                    return self.bool_value(compare(op, p, q));
+                }
+                let v = self.opaque_bool();
+                if !matches!(op, BinOp::Eq | BinOp::NotEq) {
+                    return v;
+                }
+                let same = self.info(v).cond.clone().unwrap_or(Cond::Opaque);
+                let eq = match (&x.cond, &y.cond) {
+                    (Some(p), Some(q)) => Cond::Or(vec![
+                        Cond::And(vec![p.clone(), q.clone()]),
+                        Cond::And(vec![p.negate(), q.negate()]),
+                    ]),
+                    // 等しい容器は、長さも等しい
+                    _ => match (&x.len, &y.len) {
+                        (Some(m), Some(n)) if x.kind == y.kind => Cond::And(vec![same, Cond::eq(m, n)]),
+                        _ => same,
+                    },
+                };
+                self.bool_value(if *op == BinOp::Eq { eq } else { eq.negate() })
+            }
+            BinOp::In | BinOp::NotIn => {
+                let c = self.contains(&x, &y);
+                self.bool_value(if *op == BinOp::In { c } else { c.negate() })
+            }
+            BinOp::And | BinOp::Or | BinOp::RefEq => self.opaque_bool(),
+            BinOp::Add if x.len.is_some() && x.kind == y.kind && x.kind != Kind::Bag => {
+                let len = x.len.as_ref().zip(y.len.as_ref()).and_then(|(m, n)| m.add(n));
+                let v = self.sized_value(x.kind, len);
+                self.info_mut(v).items = match (x.items, y.items) {
+                    (Some(p), Some(q)) if p.len() + q.len() <= MAX_ITEMS => Some(Rc::new([&p[..], &q[..]].concat())),
+                    _ => None,
+                };
+                self.keep_elem_shape(v, &[a, b]);
+                v
+            }
+            BinOp::Mul if x.kind != Kind::Unknown || y.kind != Kind::Unknown => {
+                let (seq, n) = if x.kind != Kind::Unknown { (a, y.int) } else { (b, x.int) };
+                let times = n.map(|n| self.at_least_zero(st, n));
+                let len = self.info(seq).len.clone().zip(times).and_then(|(l, n)| l.mul(&n));
+                let v = self.sized_value(self.info(seq).kind, len);
+                self.keep_elem_shape(v, &[seq]);
+                v
+            }
+            _ => match (&x.int, &y.int) {
+                (Some(p), Some(q)) if *op != BinOp::Div => {
+                    let r = self.terms.arith(op, p, q);
+                    // 負の指数の `**` は整数にならない
+                    if r.is_none() && *op == BinOp::Pow { self.unknown() } else { self.int_value(r) }
+                }
+                _ => self.unknown(),
+            },
+        }
+    }
+
+    /// `x in y`。
+    fn contains(&mut self, x: &Info, y: &Info) -> Cond {
+        if let (Some(i), Some(Seq::Range { start, stop, step })) = (&x.int, &y.seq) {
+            let (lo, hi) = if *step > 0 {
+                (Cond::le(start, i), Cond::lt(i, stop))
+            } else {
+                (Cond::le(i, start), Cond::lt(stop, i))
+            };
+            let mut all = vec![lo, hi];
+            if step.abs() != 1 {
+                let v = self.opaque_bool();
+                all.push(self.info(v).cond.clone().unwrap_or(Cond::Opaque));
+            }
+            return Cond::And(all);
+        }
+        if let (Some(i), Some(items)) = (&x.int, &y.items) {
+            let each: Option<Vec<Cond>> = items.iter().map(|e| self.info(*e).int.as_ref().map(|p| Cond::eq(i, p))).collect();
+            if let Some(each) = each.filter(|e| (1..=8).contains(&e.len())) {
+                return Cond::Or(each);
+            }
+        }
+        let v = self.opaque_bool();
+        let hit = self.info(v).cond.clone().unwrap_or(Cond::Opaque);
+        // 空の容器には何も入っていない（空の文字列は、どの文字列にも入っている）
+        match &y.len {
+            Some(n) if y.kind != Kind::Text => Cond::And(vec![hit, Cond::lt(&Poly::default(), n)]),
+            _ => hit,
+        }
+    }
+
+    /// `max(n, 0)`。`n >= 0`（か `n <= 0`）と示せるなら、簡単にする。
+    pub(super) fn at_least_zero(&mut self, st: &State, n: Poly) -> Poly {
+        let zero = Poly::default();
+        if self.holds(st, &Cond::Ge(n.clone())) {
+            n
+        } else if self.holds(st, &Cond::le(&n, &zero)) {
+            zero
+        } else {
+            self.terms.max(n, zero)
+        }
+    }
+
+    /// 要素の型の形が `from` の全部で同じなら、`v` の要素の形にする。
+    pub(super) fn keep_elem_shape(&mut self, v: ValueId, from: &[ValueId]) {
+        let mut shapes = from.iter().map(|f| self.common_elem(*f));
+        let Some(Some(first)) = shapes.next() else { return };
+        if first.refined() && shapes.all(|s| s.as_ref() == Some(&first)) {
+            self.info_mut(v).shape =
+                Some(Rc::new(Shape::Named { name: "list".to_string(), args: vec![first], values: None, tags: Vec::new() }));
+        }
+    }
+
+    /// 要素に共通の形。
+    fn common_elem(&self, v: ValueId) -> Option<Shape> {
+        if let Some(s) = self.elem_shape(v) {
+            return Some((*s).clone());
+        }
+        let items = self.info(v).items.clone()?;
+        let mut shapes = items.iter().map(|e| self.describe(*e));
+        let first = shapes.next()?;
+        shapes.all(|s| s == first).then_some(first)
+    }
+
+    fn subscript(&mut self, st: &mut State, object: &Expr, index: &Expr) -> ValueId {
+        let o = self.eval(st, object);
+        if let Expr::Slice { begin, end, step } = index {
+            return self.slice(st, o, begin.as_deref(), end.as_deref(), step.as_deref());
+        }
+        let i = self.eval(st, index);
+        let (kind, len) = (self.info(o).kind, self.info(o).len.clone());
+        if kind == Kind::Bag {
+            let shape = self.dict_value_shape(o);
+            return self.new_value(Info { shape, ..Info::default() });
+        }
+        let Some(p) = self.info(i).int.clone() else { return self.unknown() };
+        match (kind, len) {
+            (Kind::List | Kind::Tuple | Kind::Text, Some(n)) => {
+                // 範囲の外なら実行時に例外になるので、ここを過ぎれば範囲の中
+                if let Some(low) = n.neg() {
+                    st.assume(Cond::le(&low, &p));
+                }
+                st.assume(Cond::lt(&p, &n));
+                if kind == Kind::Text {
+                    let bytes = matches!(self.type_at(object), Some(InferredType::Bytes));
+                    return if bytes { self.unknown() } else { self.sized_value(Kind::Text, Some(Poly::constant(1))) };
+                }
+                let p = self.index_from_front(o, p);
+                self.elem_of(o, &p)
+            }
+            _ => self.unknown(),
+        }
+    }
+
+    /// `o[begin:end:step]`。
+    fn slice(&mut self, st: &mut State, o: ValueId, begin: Option<&Expr>, end: Option<&Expr>, step: Option<&Expr>) -> ValueId {
+        let mut bound = |f: &mut Self, e: Option<&Expr>| -> Option<Option<Poly>> {
+            match e {
+                None => Some(None),
+                Some(e) => {
+                    let v = f.eval(st, e);
+                    // `last` / `begin` のような添字の値は数えない
+                    f.info(v).int.clone().map(Some)
+                }
+            }
+        };
+        let (b, e, s) = (bound(self, begin), bound(self, end), bound(self, step));
+        let kind = self.info(o).kind;
+        let Some(n) = self.info(o).len.clone().filter(|_| kind != Kind::Bag && kind != Kind::Unknown) else { return self.unknown() };
+        let len = match (b, e, s) {
+            (Some(b), Some(e), Some(s)) => self.slice_len(st, &n, b, e, s),
+            _ => None,
+        };
+        let v = self.sized_value(kind, len.clone());
+        if len.is_none() {
+            // 長さは元を超えない
+            if let Some(l) = self.info(v).len.clone() {
+                st.assume(Cond::le(&l, &n));
+            }
+        }
+        self.keep_elem_shape(v, &[o]);
+        v
+    }
+
+    fn slice_len(&mut self, st: &State, n: &Poly, b: Option<Poly>, e: Option<Poly>, s: Option<Poly>) -> Option<Poly> {
+        let step = s.map_or(Some(1), |s| s.as_const())?;
+        if step == -1 && b.is_none() && e.is_none() {
+            return Some(n.clone());
+        }
+        if step < 1 {
+            return None;
+        }
+        let zero = Poly::default();
+        let b = b.map_or_else(|| Some(zero.clone()), |b| self.clamp(st, b, n))?;
+        let e = e.map_or_else(|| Some(n.clone()), |e| self.clamp(st, e, n))?;
+        let d = e.sub(&b)?;
+        let d = self.at_least_zero(st, d);
+        // 切り上げの割り算
+        self.terms.floor_div(d.add_const(step - 1)?, Poly::constant(step))
+    }
+
+    /// スライスの端: 負なら後ろから数え、`0..=n` に収める。どちらか示せなければ `None`。
+    fn clamp(&mut self, st: &State, p: Poly, n: &Poly) -> Option<Poly> {
+        let zero = Poly::default();
+        if self.holds(st, &Cond::Ge(p.clone())) {
+            return Some(if self.holds(st, &Cond::le(&p, n)) { p } else { self.terms.min(p, n.clone()) });
+        }
+        if self.holds(st, &Cond::lt(&p, &zero)) {
+            let q = p.add(n)?;
+            return Some(self.at_least_zero(st, q));
+        }
+        None
+    }
+
+    // ── 値を返すブロック ────────────────────────────────────────────────────────
+
+    /// `block_return` で値を返す本体を走らせる。
+    pub(super) fn value_of(&mut self, st: &mut State, run: impl FnOnce(&mut Self, &mut State)) -> ValueId {
+        let depth = st.slots.len();
+        self.frames.push(Frame::Value { depth, outs: Vec::new() });
+        run(self, st);
+        let mut outs = match self.frames.pop() {
+            Some(Frame::Value { outs, .. }) => outs,
+            _ => Vec::new(),
+        };
+        st.leave(depth);
+        if !st.dead {
+            let none = self.new_value(Info { is_none: true, ..Info::default() });
+            outs.push((std::mem::take(st), none));
+        }
+        self.join_values(st, outs)
+    }
+
+    /// 値を持って出てきた枝をまとめる。
+    fn join_values(&mut self, st: &mut State, outs: Vec<(State, ValueId)>) -> ValueId {
+        let states: Vec<State> = outs
+            .into_iter()
+            .map(|(mut s, v)| {
+                s.declare(VarDecl::new("<value>", false), v);
+                s
+            })
+            .collect();
+        *st = self.join_all(states);
+        match st.slots.pop() {
+            Some(s) if !st.dead => s.val,
+            _ => self.unknown(),
+        }
+    }
+
+    /// 値を集めるループの式（内包表記も）。結果は、集めた数だけの長さの `list`。
+    fn collect_loop(&mut self, st: &mut State, run: impl FnOnce(&mut Self, &mut State) -> Vec<ValueId>) -> ValueId {
+        let depth = st.slots.len();
+        let zero = self.int_value(Some(Poly::default()));
+        st.declare(VarDecl::new(YIELDS, true), zero);
+        self.frames.push(Frame::Value { depth, outs: Vec::new() });
+        let yields = run(self, st);
+        let mut outs = match self.frames.pop() {
+            Some(Frame::Value { outs, .. }) => outs,
+            _ => Vec::new(),
+        };
+        if !st.dead {
+            let count = st.find(YIELDS).and_then(|i| self.info(st.slots[i].val).int.clone());
+            let v = self.sized_value(Kind::List, count);
+            // 要素の形が全部同じで、ループの外でも意味を持つなら残す
+            let mut shapes = yields.iter().map(|y| self.describe(*y));
+            if let Some(first) = shapes.next().filter(|s| s.refined() && !self.shape_varies(s)) {
+                if shapes.all(|s| s == first) {
+                    self.info_mut(v).shape =
+                        Some(Rc::new(Shape::Named { name: "list".to_string(), args: vec![first], values: None, tags: Vec::new() }));
+                }
+            }
+            st.leave(depth);
+            outs.push((std::mem::take(st), v));
+        }
+        self.join_values(st, outs)
+    }
+
+    /// 形の値の引数が、今より深いループの中で作られた値を使っているか。
+    fn shape_varies(&self, s: &Shape) -> bool {
+        match s {
+            Shape::Any => false,
+            Shape::Union(ts) => ts.iter().any(|t| self.shape_varies(t)),
+            Shape::Named { args, values, .. } => {
+                args.iter().any(|t| self.shape_varies(t))
+                    || values.iter().flatten().flatten().any(|p| p.atoms().any(|a| self.varies(a, self.depth + 1)))
+            }
+        }
+    }
+
+    pub(super) fn count_yield(&mut self, st: &mut State, v: ValueId) {
+        if let Some(Frame::Loop { yields: Some(ys), .. }) =
+            self.frames.iter_mut().rev().find(|f| matches!(f, Frame::Loop { yields: Some(_), .. }))
+        {
+            ys.push(v);
+        }
+        if let Some(i) = st.find(YIELDS) {
+            let n = self.info(st.slots[i].val).int.as_ref().and_then(|p| p.add_const(1));
+            st.slots[i].val = self.int_value(n);
+        }
+    }
+
+    // ── 型 ────────────────────────────────────────────────────────────────────
+
+    /// `v is T`。
+    pub(super) fn is_type(&mut self, v: ValueId, t: &str) -> Cond {
+        // ⚠ 「`None` ではない」とは言わない。値が持つもの（長さ・クラス）は、別の枝で絞り込んだ型から付いたものかもしれない
+        if t == "None" && self.info(v).is_none {
+            return Cond::True;
+        }
+        let c = self.flag(Term::Tag(v, t.to_string()));
+        let ty = self.tys.get(t);
+        if !ty.has_values() {
+            return c;
+        }
+        // `x is C<|3|>` は、`C` で、値の引数も一致すること
+        let env = Env { module: Rc::clone(&self.module), ..Env::default() };
+        match self.shape_of(&ty, &env) {
+            Shape::Named { name, values: Some(vs), .. } => {
+                let mut all = vec![c];
+                if name == "list" {
+                    self.need_len(v);
+                } else {
+                    self.instance_of(v, &name);
+                }
+                let names = self.class_named(&name).map(|c| c.values.clone()).unwrap_or_default();
+                for (i, p) in vs.iter().enumerate() {
+                    let have = if name == "list" { self.info(v).len.as_ref() } else { names.get(i).and_then(|n| self.info(v).args.get(n)) };
+                    all.push(match (have, p) {
+                        (Some(h), Some(p)) => Cond::eq(h, p),
+                        _ => Cond::Opaque,
+                    });
+                }
+                Cond::And(all)
+            }
+            _ => c,
+        }
+    }
+
+    /// `v => T`。
+    fn cast(&mut self, v: ValueId, t: &str) -> ValueId {
+        let i = self.info(v);
+        let (int, len, kind) = (i.int.clone(), i.len.clone(), i.kind);
+        match t {
+            "int" if int.is_some() => self.int_value(int),
+            _ if kind == Kind::List && t.starts_with("list[") => self.sized_value(Kind::List, len),
+            _ => self.unknown(),
+        }
+    }
+}
+
+/// `a.b.c`（名前だけの道）の書き方。
+pub(super) fn dotted(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Ident { name, .. } => Some(name.clone()),
+        Expr::Attr { object, attr, .. } => Some(format!("{}.{attr}", dotted(object)?)),
+        _ => None,
+    }
+}
+
+/// 式の短い書き方（エラーの文面用）。
+pub(super) fn text(e: &Expr) -> String {
+    let args = |xs: &[crate::ast::CallArg]| {
+        let xs: Vec<String> = xs
+            .iter()
+            .map(|a| match a {
+                crate::ast::CallArg::Positional(e) => text(e),
+                crate::ast::CallArg::Keyword { name, value } => format!("{name} = {}", text(value)),
+                crate::ast::CallArg::Spread(e) => format!("*{}", text(e)),
+                crate::ast::CallArg::KwSpread(e) => format!("**{}", text(e)),
+                crate::ast::CallArg::Variadic(_) => "..".to_string(),
+            })
+            .collect();
+        xs.join(", ")
+    };
+    match e {
+        Expr::Int(k) => k.to_string(),
+        Expr::Float(x) => format!("{x:?}"),
+        Expr::Bool(b) => if *b { "True" } else { "False" }.to_string(),
+        Expr::None => "None".to_string(),
+        Expr::Str(s) if s.chars().count() <= 20 => format!("\"{s}\""),
+        Expr::Str(_) => "\"..\"".to_string(),
+        Expr::Ident { name, .. } => name.clone(),
+        Expr::LocalVar(n) => format!("local::{n}"),
+        Expr::Attr { object, attr, .. } => format!("{}.{attr}", text(object)),
+        Expr::Subscript { object, index, .. } => format!("{}[{}]", text(object), text(index)),
+        Expr::Slice { begin, end, step } => {
+            let part = |e: &Option<Box<Expr>>| e.as_deref().map(text).unwrap_or_default();
+            let tail = step.as_deref().map(|s| format!(":{}", text(s))).unwrap_or_default();
+            format!("{}:{}{tail}", part(begin), part(end))
+        }
+        Expr::Call { func, args: xs, .. } => format!("{}({})", text(func), args(xs)),
+        Expr::BinOp { op, left, right, .. } => {
+            let side = |x: &Expr| match x {
+                Expr::BinOp { op: inner, .. } if inner != op => format!("({})", text(x)),
+                x => text(x),
+            };
+            format!("{} {} {}", side(left), op.as_str(), side(right))
+        }
+        Expr::UnaryOp { op, operand } => {
+            let o = match operand.as_ref() {
+                Expr::BinOp { .. } => format!("({})", text(operand)),
+                x => text(x),
+            };
+            match op {
+                UnaryOp::Neg => format!("-{o}"),
+                UnaryOp::Not => format!("not {o}"),
+                UnaryOp::BitNot => format!("~{o}"),
+            }
+        }
+        Expr::List(xs, _) if xs.len() <= 4 => format!("[{}]", xs.iter().map(|x| text(x.expr())).collect::<Vec<_>>().join(", ")),
+        Expr::List(..) => "[..]".to_string(),
+        _ => "..".to_string(),
+    }
+}

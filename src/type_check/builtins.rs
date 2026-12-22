@@ -140,6 +140,11 @@ pub(crate) fn call_decl(name: &str) -> Option<BuiltinFn> {
     TABLE.with(|t| t.fns.get(name).cloned())
 }
 
+/// `builtins.ars` が宣言している関数か（型の変換 `int(x)` なども含む）。
+pub(super) fn is_declared(name: &str) -> bool {
+    TABLE.with(|t| t.fns.contains_key(name))
+}
+
 /// 組み込み関数 `name` の関数型（仮引数つき）。大域に登録する [`GLOBAL_FNS`] 用。
 pub(super) fn fn_type(name: &str) -> Option<InferredType> {
     TABLE.with(|t| {

@@ -142,6 +142,25 @@ impl Poly {
         Some(out)
     }
 
+    /// いくつもの記号を**同時に**置き換える（置き換えた後の式に、置き換える記号が出てきてよい）。
+    pub(crate) fn subst_all(&self, map: &BTreeMap<Atom, Poly>) -> Option<Poly> {
+        if !self.atoms().any(|a| map.contains_key(&a)) {
+            return Some(self.clone());
+        }
+        let mut out = Poly::default();
+        for (m, c) in &self.0 {
+            let mut term = Poly::constant(*c);
+            for x in m {
+                term = match map.get(x) {
+                    Some(by) => term.mul(by)?,
+                    None => term.mul(&Poly::atom(*x))?,
+                };
+            }
+            out = out.add(&term)?;
+        }
+        Some(out)
+    }
+
     /// 表示（`name` は記号の書き方）。エラーの文面が使う。
     pub(crate) fn show(&self, name: &dyn Fn(Atom) -> String) -> String {
         if self.0.is_empty() {

@@ -1,0 +1,492 @@
+// type_check/refine/loops.rs — ループの間も成り立つ条件を見つける（dependent_types_plan.md の 2-3）。
+//
+// ループの本体は何度も走るので、本体が書き換える変数は「何回目かの頭の値」として新しい記号にする。その記号について言えそうな条件
+// （`i >= i0`・`i == i0 + 2 * k`・`i <= n` …。`k` は回った数）を候補として並べ、
+//   1. ループに入る時に成り立ち、
+//   2. 頭で成り立つなら、本体を 1 回走らせた後も成り立つ
+// ものだけを残す（残った全部を仮定して 2 を確かめ、落ちなくなるまで繰り返す）。本体の中の条件は、残ったものを仮定して照らす。
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use super::effects::root_name;
+use super::flow::{Flow, Frame, Names};
+use super::linear::{Atom, Cond, Poly};
+use super::state::{State, VarDecl};
+use super::terms::{Term, ValueId};
+use super::value::{Info, Kind, Seq};
+use crate::ast::{Expr, FieldKind, Stmt};
+
+/// 頭の値のうち、条件を探す量の数の上限。
+const MAX_MEASURES: usize = 16;
+/// 量どうしの関係を探す、量の数の上限。
+const MAX_PAIRED: usize = 6;
+/// 候補を絞る繰り返しの上限。超えたら、条件なしで進む。
+const MAX_ROUNDS: usize = 8;
+
+/// 値の中の量。
+#[derive(Debug, Clone)]
+enum Part {
+    Int,
+    Len,
+    /// クラスの値の引数
+    Arg(String),
+    Field(String, Box<Part>),
+}
+
+/// ループの頭で新しい記号にした量。
+struct Measure {
+    slot: usize,
+    part: Part,
+    /// 頭での記号
+    head: Atom,
+    /// 入る時の値
+    entry: Poly,
+}
+
+/// ループの間も成り立つ条件の候補。
+struct Candidate {
+    cond: Cond,
+    /// `量 == 式` の形なら、その量の記号と式
+    exact: Option<(Atom, Poly)>,
+}
+
+/// 1 回走らせた結果。
+#[derive(Default)]
+struct Round {
+    /// 次の回へ進む状態（本体の終わりと `continue`）
+    next: Vec<State>,
+    breaks: Vec<State>,
+    yields: Vec<ValueId>,
+}
+
+type Step<'s, 'a> = &'s mut dyn FnMut(&mut Flow<'a>, &mut State, &Poly);
+
+impl<'a> Flow<'a> {
+    pub(super) fn exec_while(&mut self, st: &mut State, cond: &Expr, body: &[Stmt], collect: bool) -> Vec<ValueId> {
+        let names = self.writes(body, Some(cond));
+        let truth = |f: &mut Flow<'a>, st: &mut State| {
+            let v = f.eval(st, cond);
+            f.info(v).cond.clone().unwrap_or(Cond::Opaque)
+        };
+        self.run_loop(
+            st,
+            names,
+            collect,
+            &mut |f, st, _| {
+                let c = truth(f, st);
+                st.assume(c);
+                f.exec_body(st, body);
+            },
+            None,
+            Some(&mut |f, st| truth(f, st)),
+        )
+    }
+
+    pub(super) fn exec_for(
+        &mut self,
+        st: &mut State,
+        targets: &[String],
+        mut_targets: bool,
+        iter: &Expr,
+        body: &[Stmt],
+        collect: bool,
+    ) -> Vec<ValueId> {
+        let it = self.eval(st, iter);
+        let mut roots = Vec::new();
+        iter_roots(iter, &mut roots);
+        let mut names = self.writes(body, None);
+        if targets.iter().any(|t| names.contains(t)) {
+            names.extend(roots.iter().map(|r| r.to_string()));
+        }
+        // 回すものを本体が書き換えるなら、何回回るかも、何番目が何かも分からない
+        let hit = self.touched(st, &names);
+        let steady = !roots.iter().filter_map(|r| st.find(r)).any(|i| hit.contains(&i) || st.slots[i].decl.unstable);
+        let count = self.info(it).len.clone().filter(|_| steady);
+        let known = count.is_some();
+        let alias = (!mut_targets && !roots.is_empty()).then(|| Rc::new(roots));
+        let n = count.clone();
+        self.run_loop(
+            st,
+            names,
+            collect,
+            &mut |f, st, k| {
+                if let Some(n) = &n {
+                    st.assume(Cond::lt(k, n));
+                }
+                let vals = f.round_values(st, it, k, known, targets.len());
+                for (name, v) in targets.iter().zip(vals) {
+                    let v = if mut_targets { f.copy_of(v) } else { v };
+                    f.terms.label(v, || name.clone());
+                    let decl = VarDecl {
+                        alias_of: alias.clone(),
+                        unstable: mut_targets && f.is_unstable(name),
+                        ..VarDecl::new(name, mut_targets)
+                    };
+                    st.declare(decl, v);
+                }
+                f.exec_body(st, body);
+            },
+            count.as_ref(),
+            None,
+        )
+    }
+
+    /// `k` 回目（0 から）に、ループ変数へ入る値。
+    fn round_values(&mut self, st: &mut State, it: ValueId, k: &Poly, known: bool, n: usize) -> Vec<ValueId> {
+        let whole = self.round_value(st, it, k, known);
+        if n == 1 {
+            return vec![whole];
+        }
+        (0..n).map(|j| self.elem_of(whole, &Poly::constant(j as i128))).collect()
+    }
+
+    fn round_value(&mut self, st: &mut State, it: ValueId, k: &Poly, known: bool) -> ValueId {
+        match self.info(it).seq.clone() {
+            Some(Seq::Range { start, stop, step }) => {
+                let i = k.mul(&Poly::constant(step)).and_then(|d| start.add(&d));
+                if let (Some(i), true) = (&i, known) {
+                    st.assume(if step > 0 { Cond::lt(i, &stop) } else { Cond::lt(&stop, i) });
+                }
+                self.int_value(i)
+            }
+            Some(Seq::Enumerate { inner, start }) => {
+                let i = start.add(k);
+                let i = self.int_value(i);
+                let e = self.round_value(st, inner, k, known);
+                self.tuple_of(vec![i, e])
+            }
+            Some(Seq::Zip(parts)) => {
+                let vals = parts.iter().map(|p| self.round_value(st, *p, k, known)).collect();
+                self.tuple_of(vals)
+            }
+            None => match self.info(it).kind {
+                Kind::List | Kind::Tuple if known => self.elem_of(it, k),
+                Kind::Text => self.sized_value(Kind::Text, Some(Poly::constant(1))),
+                _ => {
+                    let shape = self.elem_shape(it);
+                    self.new_value(Info { shape, ..Info::default() })
+                }
+            },
+        }
+    }
+
+    fn tuple_of(&mut self, vals: Vec<ValueId>) -> ValueId {
+        let v = self.sized_value(Kind::Tuple, Some(Poly::constant(vals.len() as i128)));
+        self.info_mut(v).items = Some(Rc::new(vals));
+        v
+    }
+
+    // ── 共通の骨組み ────────────────────────────────────────────────────────────
+
+    /// ループを 1 つ歩く。`step` は 1 回分の本体、`count` は（`break` しなければ）回る数、`truth` は `while` の条件。
+    /// 戻り値は `loop_yield` した値。
+    fn run_loop(
+        &mut self,
+        st: &mut State,
+        names: Names,
+        collect: bool,
+        step: Step<'_, 'a>,
+        count: Option<&Poly>,
+        mut truth: Option<&mut dyn FnMut(&mut Flow<'a>, &mut State) -> Cond>,
+    ) -> Vec<ValueId> {
+        let entry = std::mem::take(st);
+        let mut touched = self.touched(&entry, &names);
+        self.depth += 1;
+        let k = {
+            let v = self.unknown();
+            self.terms.label(v, || "the number of finished rounds".to_string());
+            self.terms.poly(Term::Count(v))
+        };
+        // 書き換わる変数を頭の記号にして、試しに 1 回走らせる。ほかの変数も書き換わっていたら、それも足してやり直す
+        let (head, first) = loop {
+            let mut head = entry.clone();
+            self.forget(&mut head, &touched);
+            let round = self.try_round(&head, collect, &k, step);
+            let more: Vec<usize> = (0..head.slots.len())
+                .filter(|i| !touched.contains(i))
+                .filter(|&i| round.next.iter().any(|s| s.slots[i].val != head.slots[i].val))
+                .collect();
+            if more.is_empty() {
+                break (head, round);
+            }
+            touched.extend(more);
+        };
+        let mut head = head;
+        if self.fuel > 0 {
+            let cond = truth.as_mut().map(|t| {
+                self.quiet += 1;
+                let c = t(self, &mut head.clone());
+                self.quiet -= 1;
+                c
+            });
+            let measures = self.measures(&entry, &head, &touched);
+            let inv = self.invariants(&entry, &head, &measures, &first, &k, cond.as_ref(), collect, step);
+            for c in inv {
+                if let Some((atom, total)) = &c.exact {
+                    // `i == i0 + 2 * k` が分かったので、頭の値をその式で持つ（後で比べるのに、事実をたどらずに済む）
+                    for m in measures.iter().filter(|m| m.head == *atom) {
+                        self.store(head.slots[m.slot].val, &m.part, total);
+                    }
+                }
+                head.assume(c.cond);
+            }
+        }
+        // 見つけた条件を仮定して、本体を照らす
+        let last = self.round(&head, collect, &k, step);
+        let mut out = head;
+        if let Some(t) = truth {
+            self.quiet += 1;
+            let c = t(self, &mut out);
+            self.quiet -= 1;
+            out.assume(c.negate());
+        }
+        self.depth -= 1;
+        if let Some(n) = count {
+            out.assume(Cond::eq(&k, n));
+            let last = k.as_atom().map(|a| (a, n.clone())).into_iter().collect();
+            for &i in &touched {
+                out.slots[i].val = self.with_count(out.slots[i].val, &last);
+            }
+        }
+        let mut outs = vec![out];
+        outs.extend(last.breaks);
+        *st = self.join_all(outs);
+        last.yields
+    }
+
+    /// 値の整数と長さの式の、回った数を置き換えた値。
+    fn with_count(&mut self, v: ValueId, last: &BTreeMap<Atom, Poly>) -> ValueId {
+        let i = self.info(v);
+        let int = i.int.as_ref().and_then(|p| p.subst_all(last));
+        let len = i.len.as_ref().and_then(|p| p.subst_all(last));
+        if (int.is_none() || int == i.int) && (len.is_none() || len == i.len) {
+            return v;
+        }
+        let mut info = i.clone();
+        (info.int, info.len) = (int.or(info.int), len.or(info.len));
+        let label = self.terms.label_of(v).map(str::to_string);
+        let new = self.new_value(info);
+        if let Some(l) = label {
+            self.terms.label(new, || l);
+        }
+        new
+    }
+
+    /// 条件を照らさずに 1 回走らせる。
+    fn try_round(&mut self, head: &State, collect: bool, k: &Poly, step: Step<'_, 'a>) -> Round {
+        self.quiet += 1;
+        let r = self.round(head, collect, k, step);
+        self.quiet -= 1;
+        r
+    }
+
+    fn round(&mut self, head: &State, collect: bool, k: &Poly, step: Step<'_, 'a>) -> Round {
+        let depth = head.slots.len();
+        self.frames.push(Frame::Loop { depth, breaks: Vec::new(), continues: Vec::new(), yields: collect.then(Vec::new) });
+        let mut st = head.clone();
+        step(self, &mut st, k);
+        st.leave(depth);
+        let Some(Frame::Loop { breaks, mut continues, yields, .. }) = self.frames.pop() else { return Round::default() };
+        if !st.dead {
+            continues.push(st);
+        }
+        Round { next: continues, breaks, yields: yields.unwrap_or_default() }
+    }
+
+    // ── 成り立ち続ける条件 ──────────────────────────────────────────────────────
+
+    #[allow(clippy::too_many_arguments)]
+    fn invariants(
+        &mut self,
+        entry: &State,
+        head: &State,
+        measures: &[Measure],
+        first: &Round,
+        k: &Poly,
+        cond: Option<&Cond>,
+        collect: bool,
+        step: Step<'_, 'a>,
+    ) -> Vec<Candidate> {
+        let at_entry: BTreeMap<Atom, Poly> = measures
+            .iter()
+            .map(|m| (m.head, m.entry.clone()))
+            .chain(k.as_atom().map(|a| (a, Poly::default())))
+            .collect();
+        let mut inv = self.candidates(measures, first, k, cond);
+        inv.retain(|c| self.holds(entry, &c.cond.map_polys(&|p| p.subst_all(&at_entry))));
+        for _ in 0..MAX_ROUNDS {
+            if inv.is_empty() || self.fuel == 0 {
+                return Vec::new();
+            }
+            let mut s = head.clone();
+            inv.iter().for_each(|c| s.assume(c.cond.clone()));
+            let r = self.try_round(&s, collect, k, step);
+            let before = inv.len();
+            for out in &r.next {
+                let after = self.after(measures, out, k);
+                inv.retain(|c| {
+                    let next = c.cond.map_polys(&|p| p.subst_all(&after));
+                    // 本体が触らない量だけの条件は、そのまま成り立つ
+                    next == c.cond || self.holds(out, &next)
+                });
+            }
+            if inv.len() == before {
+                return inv;
+            }
+        }
+        Vec::new()
+    }
+
+    /// 頭の記号を、1 回走った後の値に置き換える表。量を失ったものは、何とも結びつかない新しい記号にする。
+    fn after(&mut self, measures: &[Measure], out: &State, k: &Poly) -> BTreeMap<Atom, Poly> {
+        let mut map: BTreeMap<Atom, Poly> = BTreeMap::new();
+        for m in measures {
+            let p = self.fetch(out.slots[m.slot].val, &m.part).unwrap_or_else(|| {
+                let v = self.unknown();
+                self.terms.poly(Term::Int(v))
+            });
+            map.insert(m.head, p);
+        }
+        map.extend(k.as_atom().zip(k.add_const(1)));
+        map
+    }
+
+    fn fetch(&mut self, v: ValueId, part: &Part) -> Option<Poly> {
+        match part {
+            Part::Int => self.info(v).int.clone(),
+            Part::Len => self.info(v).len.clone(),
+            Part::Arg(n) => self.info(v).args.get(n).cloned(),
+            Part::Field(n, p) => {
+                let f = self.field_of(v, n)?;
+                self.fetch(f, p)
+            }
+        }
+    }
+
+    /// 量 `part` の式を `p` にする（ループの頭で作った値だけに使う）。
+    fn store(&mut self, v: ValueId, part: &Part, p: &Poly) {
+        match part {
+            Part::Int => self.info_mut(v).int = Some(p.clone()),
+            Part::Len => self.info_mut(v).len = Some(p.clone()),
+            Part::Arg(n) => {
+                self.info_mut(v).args.insert(n.clone(), p.clone());
+            }
+            Part::Field(n, inner) => {
+                if let Some(f) = self.field_of(v, n) {
+                    self.store(f, inner, p);
+                }
+            }
+        }
+    }
+
+    fn measures(&mut self, entry: &State, head: &State, touched: &[usize]) -> Vec<Measure> {
+        let mut out = Vec::new();
+        for &slot in touched {
+            let v = head.slots[slot].val;
+            let mut parts = vec![Part::Int, Part::Len];
+            if let Some(c) = self.info(v).class.clone() {
+                parts.extend(c.values.iter().map(|n| Part::Arg(n.clone())));
+                let mut names: Vec<&String> = c.fields.keys().collect();
+                names.sort();
+                for n in names {
+                    let f = &c.fields[n];
+                    if !matches!(f.kind, FieldKind::Let | FieldKind::Mut) {
+                        continue;
+                    }
+                    if matches!(f.ann.as_str(), "int" | "uint") {
+                        parts.push(Part::Field(n.clone(), Box::new(Part::Int)));
+                    } else if f.ann.starts_with("list[") {
+                        parts.push(Part::Field(n.clone(), Box::new(Part::Len)));
+                    }
+                }
+            }
+            for part in parts {
+                if out.len() >= MAX_MEASURES {
+                    return out;
+                }
+                let Some(at) = self.fetch(v, &part).and_then(|p| p.as_atom()) else { continue };
+                if let Some(entry) = self.fetch(entry.slots[slot].val, &part) {
+                    out.push(Measure { slot, part, head: at, entry });
+                }
+            }
+        }
+        out
+    }
+
+    fn candidates(&mut self, measures: &[Measure], first: &Round, k: &Poly, cond: Option<&Cond>) -> Vec<Candidate> {
+        let afters: Vec<BTreeMap<Atom, Poly>> = first.next.iter().map(|s| self.after(measures, s, k)).collect();
+        let mut exact = Vec::new();
+        let mut out = Vec::new();
+        // 1 回ごとの増え方が決まらない量
+        let mut loose: Vec<&Measure> = Vec::new();
+        for m in measures {
+            let x = Poly::atom(m.head);
+            let steps: Option<Vec<Poly>> = afters.iter().map(|a| a[&m.head].sub(&x)).collect();
+            let steps = steps.unwrap_or_default();
+            let same = steps.first().filter(|d| steps.iter().all(|e| e == *d) && !d.atoms().any(|a| self.varies(a, self.depth)));
+            if let Some(total) = same.and_then(|d| m.entry.add(&d.mul(k)?)) {
+                exact.push(Candidate { cond: Cond::eq(&x, &total), exact: Some((m.head, total)) });
+                continue;
+            }
+            loose.push(m);
+            out.push(Cond::Ge(x.clone()));
+            out.push(Cond::le(&m.entry, &x));
+            out.push(Cond::le(&x, &m.entry));
+            // 1 回に増える・減る数の範囲（枝ごとに違うときは 1 ずつとみて試す）
+            let consts: Option<Vec<i128>> = steps.iter().map(Poly::as_const).collect();
+            let (lo, hi) = match consts.as_deref() {
+                Some(cs) if !cs.is_empty() => (cs.iter().copied().min().unwrap_or(-1), cs.iter().copied().max().unwrap_or(1)),
+                _ => (-1, 1),
+            };
+            let bound = |d: i128| k.mul(&Poly::constant(d)).and_then(|t| m.entry.add(&t));
+            out.extend(bound(lo).map(|b| Cond::le(&b, &x)));
+            out.extend(bound(hi).map(|b| Cond::le(&x, &b)));
+        }
+        // `while i < n` の条件を、1 回進んだ分だけ緩めたもの（`i <= n`）
+        for p in cond.into_iter().flat_map(conjuncts) {
+            let change = afters.iter().map(|a| p.subst_all(a)?.sub(p)?.as_const()).collect::<Option<Vec<i128>>>();
+            let slack = change.and_then(|c| c.into_iter().min()).map_or(1, |d| (-d).max(0));
+            out.extend(p.add_const(slack).map(Cond::Ge));
+            if slack != 0 {
+                out.push(Cond::Ge(p.clone()));
+            }
+        }
+        if loose.len() <= MAX_PAIRED && measures.len() <= 2 * MAX_PAIRED {
+            for (i, a) in loose.iter().enumerate() {
+                let x = Poly::atom(a.head);
+                for b in measures.iter().filter(|b| b.head != a.head) {
+                    let y = Poly::atom(b.head);
+                    out.push(Cond::le(&x, &y));
+                    out.push(Cond::le(&y, &x));
+                    if loose.iter().skip(i + 1).any(|c| c.head == b.head) {
+                        for sign in [1, -1] {
+                            if let (Some(p), Some(q)) = (x.add_scaled(&y, sign), a.entry.add_scaled(&b.entry, sign)) {
+                                out.push(Cond::eq(&p, &q));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        exact.extend(out.into_iter().filter(|c| !matches!(c, Cond::Opaque)).map(|cond| Candidate { cond, exact: None }));
+        exact
+    }
+}
+
+/// `and` でつながった `p >= 0` の `p`。
+fn conjuncts(c: &Cond) -> Vec<&Poly> {
+    match c {
+        Cond::Ge(p) => vec![p],
+        Cond::And(cs) => cs.iter().flat_map(conjuncts).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// 回すものの根の変数（`xs`・`enumerate(self.items)`・`zip(xs, ys)`）。ループ変数はこれらの要素そのもの。
+fn iter_roots(e: &Expr, out: &mut Vec<Rc<str>>) {
+    match e {
+        Expr::Call { args, .. } => args.iter().for_each(|a| iter_roots(a.expr(), out)),
+        e => out.extend(root_name(e).map(Rc::from)),
+    }
+}
