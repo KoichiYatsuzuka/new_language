@@ -178,7 +178,7 @@ impl TypeChecker {
                 self.annotations.set_resolved(node_id, ty.clone());
                 return ty;
             }
-            if !self.member_exists(class_name, attr) {
+            if !self.member_exists(class_name, attr) && !self.is_trait_self(object) {
                 self.report_error(StaticTypeError {
                     kind: TypeErrorKind::NoSuchMember {
                         class_name: class_name.clone(),
@@ -471,7 +471,7 @@ impl TypeChecker {
         let members_known = self.registry.trait_field_details(trait_name).is_some()
             || self.registry.trait_methods(trait_name).is_some();
         if let Some((class, _)) = class_subst {
-            if !self.registry_incomplete && members_known {
+            if !self.registry_incomplete && members_known && !self.is_trait_self(object) {
                 self.report_error(StaticTypeError {
                     kind: TypeErrorKind::NoSuchMember { class_name: format!("{class}::{trait_name}"), member: attr.to_string() },
                     span: None,

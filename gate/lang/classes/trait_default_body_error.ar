@@ -1,0 +1,45 @@
+# trait_default_body_error.ar — trait の既定のメソッドの本体のエラーは、実装するクラスの数によらず 1 回だけ出る（open_bugs.md の #33）
+#
+# 対になる正常系: trait_default_body.ar。件数: src/frontend_tests/type_check_tests/decorators_generics.rs
+#
+# ⚠ 以前は、`self` を通るエラーがクラスへ入れた写し（`T::m` と `m`）でだけ見つかったので、実装するクラスごとに 2 回ずつ出て、実装する
+#   クラスが無いと 1 回も出なかった。trait の型の値のフィールドの型も見ておらず、`t.n = "s"` が実行時まで通った。
+
+# 実装するクラスが無い trait
+trait Unused:
+    mut n: int
+    let m: int
+
+    fn write(mut self) -> None:
+        self.n = "s"  # expect: static FieldTypeMismatch
+
+    fn write_let(mut self) -> None:
+        self.m = 3  # expect: static AssignToImmutableField
+
+    fn read(let self) -> str:
+        return self.n  # expect: static ReturnTypeMismatch
+
+# 2 つのクラスが実装する trait
+trait Shared:
+    mut n: int
+
+    fn write(mut self) -> None:
+        self.n = "s"  # expect: static FieldTypeMismatch
+
+    fn local(let self) -> int:
+        let x: int = "s"  # expect: static VarTypeMismatch
+        return x + self.n
+
+    fn width(let self) -> int:
+        return self.w + self.n  # expect: static NoSuchMember "'D' has no member 'w'"
+
+class C(Shared):
+    mut w: int
+
+class D(Shared):
+    mut k: int
+
+# trait の型の値を通した読み書き
+fn through_trait(mut t: Shared) -> str:
+    t.n = "s"  # expect: static FieldTypeMismatch
+    return t.n  # expect: static ReturnTypeMismatch

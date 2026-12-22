@@ -1,0 +1,52 @@
+# trait_default_body.ar — trait の既定のメソッドの本体は、`self` を trait の型として検査し、クラスごとの写しで走る（open_bugs.md の #33）
+#
+# 対になる禁止の形: trait_default_body_error.ar
+
+from ...lib.check import check_eq
+
+trait Shape:
+    mut n: int
+    let tag: str
+
+    fn area(let self) -> int:
+        ...
+
+    fn twice(let self) -> int:
+        return self.area() * 2 + self.n
+
+    fn grow(mut self, let by: int) -> Self:
+        self.n += by
+        self::Shape.n += by
+        return self
+
+    fn same(let self, let other: Self) -> bool:
+        return self.tag == other.tag
+
+    # trait が宣言していないメンバーは、実装するクラスが持っていれば使える（クラスごとに検査する）
+    fn label(let self) -> str:
+        return self.tag + str(self.extra)
+
+class Sq(Shape):
+    mut extra: int
+
+    fn area(let self) -> int:
+        return self.extra * self.extra
+
+class Re(Shape):
+    mut extra: str
+
+    fn area(let self) -> int:
+        return len(self.extra)
+
+mut s = Sq(1, "s", 3)
+mut r = Re(2, "s", "abcd")
+check_eq([s.twice(), r.twice(), s.label(), r.label()], [19, 10, "s3", "sabcd"], "one body, two field types")
+check_eq([s.grow(2).extra, r.grow(5).extra, s.n, r.n], [3, "abcd", 5, 12], "Self is the implementing class")
+check_eq(s.same(Sq(0, "s", 0)), True, "a Self parameter")
+
+fn through_trait(mut t: Shape) -> int:
+    t.n = 4
+    let n: int = t.n
+    return n + t.twice()
+
+check_eq([through_trait(s), s.n], [26, 4], "fields of a trait-typed value have the declared type")

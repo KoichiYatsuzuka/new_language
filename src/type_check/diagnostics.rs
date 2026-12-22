@@ -5,8 +5,31 @@
 // この性質を保つため、ここに検査ロジック（「条件を調べてエラーを積む」処理）を
 // 置いてはならない。積むかどうかの判断は呼び出し側（TypeChecker）の責務。
 
-use super::errors::{StaticTypeError, StaticTypeWarning};
+use super::errors::{StaticTypeError, StaticTypeWarning, TypeErrorKind};
 use crate::token::Span;
+
+/// trait の既定のメソッドの本体で報告した診断の印（種類の名前・クラスごとの部分・位置）の集まり（open_bugs.md #33）。
+///
+/// クラスごとの部分は `NoSuchMember` のクラスの名前だけ: trait に無いメンバーを使う既定のメソッドは、メンバーを持つクラスでは正しく、
+/// 持たないクラスでだけエラーなので、クラスごとに知らせる。ほかの種類は最初の 1 件だけ。
+#[derive(Default)]
+pub(super) struct TraitBodyReported(std::collections::HashSet<(&'static str, String, String, usize, usize)>);
+
+impl TraitBodyReported {
+    /// 位置の無い診断は印を作れない（`None`・まとめない）。
+    fn key(name: &'static str, class: &str, span: Option<&Span>) -> Option<(&'static str, String, String, usize, usize)> {
+        let s = span.filter(|s| s.line > 0)?;
+        Some((name, class.to_string(), s.file.to_string(), s.line as usize, s.col as usize))
+    }
+
+    fn error_key(e: &StaticTypeError) -> Option<(&'static str, String, String, usize, usize)> {
+        let class = match &e.kind {
+            TypeErrorKind::NoSuchMember { class_name, .. } => class_name.as_str(),
+            _ => "",
+        };
+        Self::key(e.kind.name(), class, e.span.as_ref())
+    }
+}
 
 /// 型検査中に収集された診断。`TypeChecker::check*` の最終段で取り出される。
 #[derive(Default)]
@@ -54,6 +77,38 @@ impl Diagnostics {
         self.from_instance.truncate(mark.0);
         self.stmt_at.truncate(mark.0);
         self.warnings.truncate(mark.1);
+    }
+
+    /// [`Diagnostics::mark`] の後に積んだ診断のうち、`seen`（trait の既定のメソッドの本体で報告済み）にあるものを捨てる。`add` なら、
+    /// 残したものを `seen` に足す（trait の本体と、クラスへ `Trait::name` の名前で入れた写し）。
+    pub(super) fn merge_trait_body(&mut self, mark: (usize, usize), seen: &mut TraitBodyReported, add: bool) {
+        let mut added = Vec::new();
+        let mut i = mark.0;
+        while i < self.errors.len() {
+            let key = TraitBodyReported::error_key(&self.errors[i]);
+            if key.as_ref().is_some_and(|k| seen.0.contains(k)) {
+                self.errors.remove(i);
+                self.from_instance.remove(i);
+                self.stmt_at.remove(i);
+                continue;
+            }
+            added.extend(key);
+            i += 1;
+        }
+        let mut i = mark.1;
+        while i < self.warnings.len() {
+            let w = &self.warnings[i];
+            let key = TraitBodyReported::key(w.kind.name(), "", w.span.as_ref());
+            if key.as_ref().is_some_and(|k| seen.0.contains(k)) {
+                self.warnings.remove(i);
+                continue;
+            }
+            added.extend(key);
+            i += 1;
+        }
+        if add {
+            seen.0.extend(added);
+        }
     }
 
     /// 収集結果を `(エラー, 警告)` として取り出す。

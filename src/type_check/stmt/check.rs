@@ -26,6 +26,23 @@ pub(crate) use imports::closed_module;
 pub(in crate::type_check) use loops::ForHead;
 
 impl TypeChecker {
+    /// クラス・trait の本体のメソッド `name` の検査 `f` を走らせ、trait の既定のメソッドの本体のエラーを 1 回だけにする
+    /// （open_bugs.md #33）。
+    ///
+    /// 既定のメソッドの本体は、trait の本体（`self` は trait の型）と、実装するクラスごとの 2 つの写し（`T::m` と `m`・
+    /// `inject_trait_default_methods`）で検査する。写しは元と同じ位置を持つので、同じ種類・位置の診断は最初の 1 件だけ残す
+    /// （以前は写しの数だけ並んだ）。クラスが自分で書いたメソッドは位置が違うので、まとめる対象にならない。
+    /// ⚠ 写しの検査は省けない: クラスごとの型の注釈（コードを作る元）を焼き、trait に無いメンバーを使う本体は写しでだけ照らせる。
+    fn with_trait_body_dedup(&mut self, name: &str, f: impl FnOnce(&mut Self)) {
+        if !self.state.in_class_body() {
+            return f(self);
+        }
+        let mark = self.diags.mark();
+        f(self);
+        let add = self.state.current_trait().is_some() || name.contains("::");
+        self.diags.merge_trait_body(mark, &mut self.trait_body_reported, add);
+    }
+
     /// 文のスライスを順に型検査する。
     pub(crate) fn check_stmts(&mut self, stmts: &[Stmt]) {
         // 同じブロックの同名の `fn` が実引数で見分けられるか（known_bugs.md #67）
@@ -168,7 +185,9 @@ impl TypeChecker {
 
             // --- 関数定義 ---
             Stmt::FnDef { name, params, return_type, body, decorators, template_params, .. } => {
-                self.check_fn_def(name, params, return_type.as_deref(), body, decorators, template_params);
+                self.with_trait_body_dedup(name, |c| {
+                    c.check_fn_def(name, params, return_type.as_deref(), body, decorators, template_params)
+                });
             }
 
             // --- クラス・trait 定義 ---

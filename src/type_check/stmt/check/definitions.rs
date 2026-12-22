@@ -107,7 +107,13 @@ impl TypeChecker {
             self.state.push_type_params(template_params.iter().map(|p| p.name.to_string()));
         self.push_scope();
         self.state.enter_class_body();
+        // 既定のメソッドの `self` は trait 自身の型（以前は型が無く、`self` を通るエラーは実装するクラスの写しでだけ見つかった。
+        // 実装するクラスが無ければ 1 回も出なかった・open_bugs.md #33）
+        let prev_class = self.state.enter_class(name.to_string());
+        let prev_trait = self.state.enter_trait_body(Some(name.to_string()));
         self.check_stmts(body);
+        self.state.enter_trait_body(prev_trait);
+        self.state.exit_class(prev_class);
         self.state.exit_class_body();
         self.pop_scope();
         self.state.pop_type_params(saved_tp);

@@ -305,3 +305,32 @@ use super::*;
         ));
         assert!(errs.is_empty(), "{errs:?}");
     }
+
+/// trait の既定のメソッドの本体のエラーは、実装するクラスの数（0 / 1 / 2）によらず 1 回だけ出る（open_bugs.md #33）。
+/// ⚠ 以前は、クラスへ入れた 2 つの写し（`T::m` と `m`）の分だけ、クラスごとに並んだ（クラスが無いと 0 回）。
+#[test]
+fn trait_default_body_error_is_reported_once() {
+    let base = concat!(
+        "trait T:\n",
+        "    mut n: int\n",
+        "    fn re(mut self) -> None:\n",
+        "        self.n = \"s\"\n",
+        "        let x: int = \"s\"\n",
+    );
+    for classes in ["", "class C(T):\n    mut k: int\n", "class C(T):\n    mut k: int\nclass D(T):\n    mut k: int\n"] {
+        let errs = check(&format!("{base}{classes}"));
+        let names: Vec<&str> = errs.iter().map(|e| e.kind.name()).collect();
+        assert_eq!(names, ["FieldTypeMismatch", "VarTypeMismatch"], "{classes}");
+    }
+}
+
+/// trait に無いメンバーを使う既定のメソッドは、そのメンバーを持たないクラスごとに 1 回ずつ知らせる（trait の本体では知らせない）。
+#[test]
+fn trait_default_body_missing_member_is_reported_per_class() {
+    let base = "trait T:\n    fn w2(let self) -> int:\n        return self.w * 2\n";
+    assert!(ok(base));
+    assert!(ok(&format!("{base}class C(T):\n    mut w: int\n")));
+    let errs = check(&format!("{base}class C(T):\n    mut a: int\nclass D(T):\n    mut b: int\n"));
+    let missing = errs.iter().filter(|e| matches!(e.kind, TypeErrorKind::NoSuchMember { .. })).count();
+    assert_eq!((errs.len(), missing), (2, 2), "{errs:?}");
+}

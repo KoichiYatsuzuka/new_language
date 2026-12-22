@@ -122,7 +122,9 @@ impl TypeChecker {
                 return Some(self.subst_trait_params(base, class_name, ty));
             }
         }
-        None
+        // `class_name` が trait（`fn f(mut x: T)` の `x`・trait の本体の `self`）なら、その宣言。以前は見ておらず、`x.n = "s"` も
+        // `let q: str = x.n` も静的に通っていた（open_bugs.md #33）。
+        self.registry.trait_field_details(class_name).and_then(|m| m.get(field)).map(|(_, ty)| ty.clone())
     }
 
     /// 基底 `base`（trait）の**型変数を、`class_name` が渡した具体型へ**置換する（9.9）。

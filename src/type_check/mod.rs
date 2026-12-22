@@ -99,6 +99,8 @@ pub struct TypeChecker {
     /// 収集された静的型エラー・警告。`check()` が返す前にここへ蓄積される。
     /// 追加は `report_error` / `report_warning`（scope.rs）経由で行う。
     diags: Diagnostics,
+    /// trait の既定のメソッドの本体で報告済みの診断（[`Self::with_trait_body_dedup`]・open_bugs.md #33）。
+    trait_body_reported: diagnostics::TraitBodyReported,
     /// AST 型解決層の注釈（タスク #16・段階(a)）。検査走査中に `infer`/`check` が node-id 索引で
     /// 型・検査指示を焼く。`check_program` が取り出す（`check` は注釈を捨てる）。
     annotations: annotations::AstAnnotations,
@@ -400,6 +402,7 @@ impl TypeChecker {
             state: CheckState::new(global),
             registry: builder.build(),
             diags: Diagnostics::default(),
+            trait_body_reported: Default::default(),
             annotations: annotations::AstAnnotations::default(),
             registry_incomplete: Self::has_unloaded_import(stmts),
             protocol_assumptions: std::cell::RefCell::new(Vec::new()),

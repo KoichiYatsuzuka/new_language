@@ -130,6 +130,9 @@
   - Built-in exceptions follow **CPython 3.12's hierarchy** (`except LookupError` catches `KeyError`;
     `GeneratorExit` is not an `Exception`), take any positional arguments (`e.args`, CPython's
     `str(e)` / `repr(e)`), and `except m.Err:` names a module's exception (python_builtins_plan.md 4-1〜4-3).
+  - An exception's fields (`message` / `args` / `line` / `OSError`'s `errno` …) are `let` (open_bugs.md #31, decided 2026-12-23):
+    written once in the class's `__init__`, never after (`e.message = ..` is `AssignToImmutableField`, `setattr` a `TypeError`),
+    unlike CPython.
   - Exceptions raised by CPython (`import[py]`; pandas_import_plan.md 2-1): a built-in one arrives as the Arrow exception
     of the same name (`except ValueError:`); one defined in Python stays a CPython object, caught by `except m.Err:` and by
     the built-in exceptions it inherits (CPython's `isinstance`). They used to all be `ForeignError`.

@@ -289,6 +289,12 @@ impl TypeChecker {
         }
     }
 
+    /// `object` が、検査中の trait の本体の `self` か。trait の既定のメソッドは、trait が宣言していないメンバーも使ってよい（実装するクラスが
+    /// 持っていれば動く）ので、無いメンバーのエラーは trait の本体では出さず、クラスへ入れた写しの検査で出す（open_bugs.md #33）。
+    pub(super) fn is_trait_self(&self, object: &Expr) -> bool {
+        self.state.current_trait().is_some() && matches!(object, Expr::Ident { name, .. } if name == "self")
+    }
+
     /// 今、単相化した具体化（`Box[int]` / `ident[str]`）の本体を検査しているか（タスク 2-8 段階 2）。
     pub(super) fn in_instance_decl(&self) -> bool {
         self.state.current_class().is_some_and(|c| c.contains('['))
@@ -793,6 +799,10 @@ impl TypeChecker {
             .chain(self.registry.class_bases(owner).unwrap_or(&[]).iter().map(String::as_str))
             .find_map(|t| self.registry.trait_field_details(t)?.get(field))
             .map(|(kind, _)| !matches!(kind, crate::ast::FieldKind::Let))
+            .or_else(|| match self.collect_class_field_details(owner).get(field) {
+                Some((crate::ast::FieldKind::Let, _)) => Some(false),
+                _ => None,
+            })
     }
 
     /// `owner.member` が **`const` なメンバー**か（代入できないメンバー）。

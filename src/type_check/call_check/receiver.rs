@@ -117,7 +117,7 @@ impl TypeChecker {
             //    `M2`（メソッドの呼び出し）はこの経路なので別に閉じる。
             // ⚠ `__getattr__` を上書きした Python のクラスのインスタンスは、無い名前も上書きが答える（読んで呼ぶ・#11）。
             let answered_by_hook = is_instance && self.getattr_hook_type(&cls_name).is_some();
-            if !self.member_exists(&cls_name, attr) && !answered_by_hook {
+            if !self.member_exists(&cls_name, attr) && !answered_by_hook && !self.is_trait_self(object) {
                 self.report_error(StaticTypeError {
                     kind: TypeErrorKind::NoSuchMember {
                         class_name: cls_name.clone(),

@@ -30,6 +30,8 @@ pub(super) struct CheckState {
     current_fn_return: Option<InferredType>,
     /// 現在型検査中のクラス名。`None` はクラス外を示す。
     current_class_name: Option<String>,
+    /// 検査中の trait の本体の名前（[`Self::enter_trait_body`]）。クラスの本体（trait の既定のメソッドの写しを含む）では `None`。
+    current_trait: Option<String>,
     /// **`gen` 本体の直下を検査中か**（bug_fix.md B13）。
     ///
     /// ⚠⚠ `yield` は**自分のフレームにしか現れてはいけない**。これが崩れると
@@ -125,6 +127,7 @@ impl CheckState {
             current_fn_name: None,
             current_fn_return: None,
             current_class_name: None,
+            current_trait: None,
             in_gen_body: false,
             block_return_forbidden_depth: 0,
             jump_frames: Vec::new(),
@@ -347,6 +350,16 @@ impl CheckState {
     /// クラス本体の検査に入る。戻り値は退出時に `exit_class` へ渡すこと。
     pub(super) fn enter_class(&mut self, name: String) -> Option<String> {
         self.current_class_name.replace(name)
+    }
+
+    /// trait の本体の検査に入る（`Some(名前)`）・抜ける（前の値を渡す）。前の値を返す。
+    pub(super) fn enter_trait_body(&mut self, name: Option<String>) -> Option<String> {
+        std::mem::replace(&mut self.current_trait, name)
+    }
+
+    /// 検査中の trait の本体の名前（クラスへ入れた写しの検査では `None`）。
+    pub(super) fn current_trait(&self) -> Option<&str> {
+        self.current_trait.as_deref()
     }
 
     /// 今のスコープ（`push_scope` 直後）をクラス・trait の本体としてフラグを付ける。抜けるときに

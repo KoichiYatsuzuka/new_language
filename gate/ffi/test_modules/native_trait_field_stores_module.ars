@@ -39,6 +39,16 @@ class Twice(Named):
 fn twice(qualified: bool) -> str:
     ...
 
+class TwiceErr(Error):
+    fn __init__(mut self, qualified: bool) -> None:
+        ...
+    fn __init__(mut self, message: str) -> None:
+        ...
+
+
+fn twice_error(qualified: bool) -> str:
+    ...
+
 fn set_through(mut c: Counter, s: str, k: int) -> None:
     ...
 
