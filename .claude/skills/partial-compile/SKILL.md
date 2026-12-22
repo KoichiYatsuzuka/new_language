@@ -318,6 +318,15 @@ A failing native call adds the caller's frame at the call position (`native_call
 
 The eligibility check recurses into nested `if`, `while`, `for`, `match`, and `block` bodies. Control-flow expressions (`Expr::IfExpr`, `Expr::ForExpr`, etc.) are eligible and generate correct LLVM IR including `block_return` and `loop_yield` semantics.
 
+**Every function gets an outcome** (full_compile_plan.md 5-1): the checks return `Elig = Result<(), String>` (the reason), and
+`generate_llvm_module_of_file` fills a `Vec<FnStatus>` (`Native` / `Interpreted(reason)` / `Template`) for every top-level `fn` / `gen`
+and every method with a body in a class or trait (abstract methods are not counted). `module_compiler::compile_native` prints each
+`Interpreted` one (``NativeLib: `f` stays interpreted: <reason>``), turns `Native` into `Interpreted` when clang fails, and with
+`AR_NATIVE_REPORT=<file>` appends one line per function (`file \t name \t native|interpreted|template \t reason`).
+`scripts/native_coverage.ps1` compiles every `.ar` of `gate/` in a temp copy and prints the count and the reasons by kind.
+⚠ In a reason, the parts that vary (names, types) go in `'..'` and syntax goes in backticks: the script groups reasons by masking `'..'`.
+The statement and expression checks name every variant (no `_ =>` arm), so a new variant must be given a reason.
+
 ### Function-level — entire function skipped
 
 | Case | Reason |
@@ -326,7 +335,9 @@ The eligibility check recurses into nested `if`, `while`, `for`, `match`, and `b
 | An intersection type in the signature (`A & B`) | `ann_has_intersection` |
 | Abstract function (`is_abstract = true`) | No body to compile |
 | Decorated function (`@dec`) | The name is bound to the decorator's result |
-| A form listed in `llvm_codegen/vm_only.rs` (`VmReason`) | The syntax is supported but the generated code would not mean the same as the VM: `Self`, an argument that may be converted by `__cast__`, a narrowed `Result`, an instance of an imported template, a name imported more than once, a `new_type` stored as its base, `uint` used as `int`, an FFI-checked type that cannot be embedded. The reason is printed (``stays interpreted: ..``) |
+| A form listed in `llvm_codegen/vm_only.rs` (`VmReason`) | The syntax is supported but the generated code would not mean the same as the VM: `Self`, an argument that may be converted by `__cast__`, a narrowed `Result`, an instance of an imported template, a name imported more than once, a `new_type` stored as its base, `uint` used as `int`, an FFI-checked type that cannot be embedded. `VmOnly::check` returns the reason (printed like every other reason) |
+| A trait method with a body | Not generated (classes use the VM body; full_compile_plan.md 5-6) |
+| An overloaded name | `overloaded_names`: the DLL symbol and the method table are keyed by name |
 
 Two kinds of functions are compiled but **not called directly** by generated code (`module_fns`): generators (the call makes a VM generator)
 and functions named like a builtin (before the definition the name means the builtin, so it is looked up at each call).

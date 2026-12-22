@@ -32,18 +32,21 @@ pub(super) struct Lifted<'a> {
 }
 
 /// 外の関数（シンボル `outer`・仮引数 `params`・本体 `body`）の入れ子の `fn` を全部持ち上げられるなら、その並び。入れ子の `fn` が
-/// 無い・1 つでも持ち上げられないなら `None`。
+/// 無いなら `Ok(None)`、1 つでも持ち上げられないなら、その理由（`--compile` が出す・full_compile_plan.md 5-1）。
 pub(super) fn lift_nested_fns<'a>(
     outer: &str,
     params: &[Param],
     body: &'a [Stmt],
     annotations: &AstAnnotations,
-) -> Option<Vec<Lifted<'a>>> {
+) -> Result<Option<Vec<Lifted<'a>>>, String> {
     let mut defs: Vec<&'a Stmt> = Vec::new();
     collect_defs(body, &mut defs);
     // ブロック式の中の定義など、上で辿らない所にある定義（と `gen`）があれば持ち上げない
-    if defs.is_empty() || count_defs(body) != defs.len() {
-        return None;
+    if defs.is_empty() && count_defs(body) == 0 {
+        return Ok(None);
+    }
+    if count_defs(body) != defs.len() {
+        return Err("a nested `fn` / `gen` inside an expression or a nested `gen`".to_string());
     }
     let names: Vec<&str> = defs.iter().filter_map(|d| match d {
         Stmt::FnDef { name, .. } => Some(name.as_str()),
@@ -51,7 +54,7 @@ pub(super) fn lift_nested_fns<'a>(
     }).collect();
     let unique: HashSet<&str> = names.iter().copied().collect();
     if names.len() != defs.len() || unique.len() != names.len() {
-        return None;
+        return Err("a nested `gen`, or two nested `fn` of the same name".to_string());
     }
     let outer_names = crate::interpreter::fn_own_names(params, body);
     let mutability = crate::vm::compiler::binding_mutability(params, body);
@@ -60,24 +63,24 @@ pub(super) fn lift_nested_fns<'a>(
     let mut out = Vec::new();
     for d in &defs {
         let Stmt::FnDef { name, template_params, params: fparams, return_type, body: fbody, is_abstract, is_static, is_class_method, decorators, .. } = d else {
-            return None;
+            return Err("a nested `gen`".to_string());
         };
         if !template_params.is_empty() || *is_abstract || *is_static || *is_class_method || !decorators.is_empty()
             || fparams.iter().any(|p| p.variadic || p.default.is_some())
         {
-            return None;
+            return Err(format!("'{name}' is a template / static / decorated, or has a default or variadic parameter"));
         }
         // 同じ名前の外の変数・仮引数があれば、どちらを指すかを読み分けない
         if params.iter().any(|p| p.name == *name) || mutability.contains_key(name.as_str()) && !is_only_def(body, name) {
-            return None;
+            return Err(format!("'{name}' is also the name of a parameter or another variable"));
         }
         let own = crate::interpreter::fn_own_names(fparams, fbody);
         if own.contains(name.as_str()) {
-            return None;
+            return Err(format!("'{name}' binds its own name inside"));
         }
         // 定義が見えない所（定義のブロックの外・定義より前）で同じ名前を使えば、それは外側の束縛（組み込み・大域）
         if used_where_hidden(body, d, name) {
-            return None;
+            return Err(format!("'{name}' is used where its definition is not visible"));
         }
         let mut referenced: HashSet<String> = HashSet::new();
         crate::interpreter::collect_referenced_names(fbody, &mut referenced);
@@ -88,16 +91,16 @@ pub(super) fn lift_nested_fns<'a>(
         captures.sort();
         // ほかの入れ子の `fn` を呼ぶ・捕まえる形は持ち上げない（その関数の捕まえた値が要る）
         if captures.iter().any(|c| unique.contains(c.as_str())) {
-            return None;
+            return Err(format!("'{name}' calls or captures another nested `fn`"));
         }
         // 捕まえるのは書き換えられない束縛だけ（表に無い名前は VM と同じく `mut` とみなす）
-        if captures.iter().any(|c| mutability.get(c).copied().unwrap_or(true) || loop_names.contains(c)) {
-            return None;
+        if let Some(c) = captures.iter().find(|c| mutability.get(*c).copied().unwrap_or(true) || loop_names.contains(*c)) {
+            return Err(format!("'{name}' captures '{c}', which can change (a `mut` variable or a loop / except variable)"));
         }
         let n = fparams.len();
         // `f` の使い方: 外の本体と自分の本体では直接の呼び出しだけ、ほかの入れ子の `fn` では使わない
         if !uses_ok(body, name, n, name) || !uses_ok(fbody, name, n, name) {
-            return None;
+            return Err(format!("'{name}' is used as a value (not only called directly)"));
         }
         let mut lifted_params = fparams.clone();
         for c in &captures {
@@ -118,7 +121,7 @@ pub(super) fn lift_nested_fns<'a>(
             body: fbody,
         });
     }
-    Some(out)
+    Ok(Some(out))
 }
 
 /// `body` の中で、入れ子の定義 `def`（名前 `name`）が見えない所に `name` が現れるか。見えるのは、`def` と同じブロックの `def` から後ろだけ。

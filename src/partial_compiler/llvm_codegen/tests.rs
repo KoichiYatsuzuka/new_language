@@ -6331,3 +6331,75 @@ fn listed(let vs: list[V]) -> int:
     let b = body("listed");
     assert!(!b.contains("_own("), "{b}");
 }
+
+/// 関数ごとの結果（full_compile_plan.md 5-1）: 数える関数は全部 1 行ずつ、機械語にならなければ理由つき。テンプレートの定義と trait の本体を
+/// 持つメソッドも載り、抽象メソッドは載らない。理由は `--compile` が出し、`scripts/native_coverage.ps1` が数える。
+#[test]
+fn every_function_gets_an_outcome() {
+    use super::{FnOutcome, FnStatus};
+    let src = "\
+mut counter: int = 0
+
+fn ok(let a: int) -> int:
+    return a + 1
+
+fn bump() -> None:
+    counter += 1
+
+fn nested(let n: int) -> int:
+    mut k = n
+    fn add(let x: int) -> int:
+        return x + k
+    return add(1)
+
+fn lifted(let n: int) -> int:
+    fn add(let x: int) -> int:
+        return x + n
+    return add(1)
+
+fn twice[T](let x: T) -> T:
+    return x
+
+fn dup(let x: int) -> int:
+    return x
+
+fn dup(let x: str) -> str:
+    return x
+
+class P:
+    mut x: int
+    fn pr(let self) -> None:
+        for mut v in [1, 2]:
+            print(v)
+
+trait Named:
+    fn name(let self) -> str:
+        ...
+    fn hello(let self) -> str:
+        return \"hi\"
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut report: Vec<FnStatus> = Vec::new();
+    super::generate_llvm_module_of_file(&stmts, &annotations, "", &mut report).expect("eligible functions");
+    let got: Vec<(String, FnOutcome)> = report.into_iter().map(|s| (s.name, s.outcome)).collect();
+    let why = |w: &str| FnOutcome::Interpreted(w.to_string());
+    let want = vec![
+        ("ok".to_string(), FnOutcome::Native),
+        ("bump".to_string(), why("it assigns to 'counter', which is not its own local (a module variable)")),
+        (
+            "nested".to_string(),
+            why("a nested `fn` that is not lifted: 'add' captures 'k', which can change (a `mut` variable or a loop / except variable)"),
+        ),
+        ("lifted".to_string(), FnOutcome::Native),
+        ("twice".to_string(), FnOutcome::Template),
+        ("dup".to_string(), why("it is overloaded ('dup' is defined more than once)")),
+        ("dup".to_string(), why("it is overloaded ('dup' is defined more than once)")),
+        ("P.pr".to_string(), why("`for mut`")),
+        ("P.__init__".to_string(), FnOutcome::Native),
+        ("Named.hello".to_string(), why("a method body in a trait")),
+    ];
+    assert_eq!(got, want);
+}

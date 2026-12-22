@@ -380,13 +380,64 @@ type CompiledNative = (NativePayload, Vec<codegen::FnExport>, (u32, u32));
 /// Emits LLVM IR text via `llvm_codegen`, then compiles it to a shared library
 /// with the external `clang` driver. `src_file` は構文解析に渡したファイル名（送出の箇所のファイル名・`src_names`）、`echo` は
 /// 関数の一覧を標準エラーに出すか。
+///
+/// 機械語にならない関数は、理由を 1 行ずつ標準エラーに出す（`NativeLib: `f` stays interpreted: ..`・full_compile_plan.md 5-1）。
+/// 環境変数 `AR_NATIVE_REPORT=<file>` があれば、全部の関数の結果を 1 行 1 つ（`ファイル \t 名前 \t native|interpreted|template \t 理由`）
+/// でそのファイルに足す（`scripts/native_coverage.ps1` が数える）。clang が失敗したら、IR を作った関数も `interpreted` と書く。
 fn compile_native(
     stmts: &[Stmt],
     annotations: &AstAnnotations,
     src_file: &str,
     echo: bool,
 ) -> Result<Option<CompiledNative>, String> {
-    let Some((llvm_ir, exports)) = codegen::generate_llvm_module_of_file(stmts, annotations, src_file) else {
+    let mut report = Vec::new();
+    let result = compile_native_reporting(stmts, annotations, src_file, echo, &mut report);
+    if let Err(e) = &result {
+        let first = e.lines().next().unwrap_or_default();
+        for s in &mut report {
+            if s.outcome == codegen::FnOutcome::Native {
+                s.outcome = codegen::FnOutcome::Interpreted(format!("the module's DLL could not be built ('{first}')"));
+            }
+        }
+    }
+    if let Err(e) = write_native_report(src_file, &report) {
+        eprintln!("NativeLib: cannot write AR_NATIVE_REPORT: {e}");
+    }
+    result
+}
+
+/// `AR_NATIVE_REPORT` のファイルに `report` を足す（無ければ何もしない・[`compile_native`]）。
+fn write_native_report(src_file: &str, report: &[codegen::FnStatus]) -> std::io::Result<()> {
+    let Some(path) = std::env::var_os("AR_NATIVE_REPORT").filter(|p| !p.is_empty()) else { return Ok(()) };
+    let mut text = String::new();
+    for s in report {
+        let (kind, why) = match &s.outcome {
+            codegen::FnOutcome::Native => ("native", ""),
+            codegen::FnOutcome::Interpreted(w) => ("interpreted", w.as_str()),
+            codegen::FnOutcome::Template => ("template", ""),
+        };
+        // 区切りのタブと改行は理由に現れない（理由はここで作る文）。名前・ファイルにも現れない
+        text.push_str(&format!("{src_file}\t{}\t{kind}\t{}\n", s.name, why.replace(['\t', '\n'], " ")));
+    }
+    use std::io::Write as _;
+    std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(text.as_bytes())
+}
+
+/// [`compile_native`] の本体。`report` に関数ごとの結果を足す。
+fn compile_native_reporting(
+    stmts: &[Stmt],
+    annotations: &AstAnnotations,
+    src_file: &str,
+    echo: bool,
+    report: &mut Vec<codegen::FnStatus>,
+) -> Result<Option<CompiledNative>, String> {
+    let generated = codegen::generate_llvm_module_of_file(stmts, annotations, src_file, report);
+    for s in report.iter() {
+        if let codegen::FnOutcome::Interpreted(why) = &s.outcome {
+            eprintln!("NativeLib: `{}` stays interpreted: {why}", s.name);
+        }
+    }
+    let Some((llvm_ir, exports)) = generated else {
         return Ok(None);
     };
     let callbacks = codegen::callbacks_required(&llvm_ir)?;

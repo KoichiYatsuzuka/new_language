@@ -535,3 +535,43 @@ exe の中の Python のモジュールは一時ファイルを作らずにメ�
   （exe 1 つのときの Python のモジュール）に書いた。
 - `gates_every_time` OK。`check_examples` 847 件中 846 件（落ちたのは `event_external_handler`: この PC の `ar_config.json` に Rust の
   crate `libm` の場所が無い・使い方の `-Allow` の例と同じもの）。
+## 5-1 機械語にならない関数の理由を `--compile` が出す（2026-12-23）
+
+### 作り方
+- 適格判定（`stmt_eligible` / `expr_eligible` / `eligible_fn`）を `bool` から `Elig = Result<(), String>`（理由）にした。文と式の判定は全部の
+  変種を名前で書く（`_ =>` が無い）ので、変種を足すと理由を決めないとビルドが通らない。入れ子の `fn` を持ち上げられない理由（`lift.rs`）・
+  オーバーロード・`vm_only.rs`（`VmOnly::check`）・持ち上げた `fn` の理由も同じ文字列にした。
+- `generate_llvm_module_of_file` が関数ごとの結果 `FnStatus`（`Native` / `Interpreted(理由)` / `Template`）を返す。数えるのは最上位の
+  `fn` / `gen` と、クラス・trait の本体を持つメソッド（抽象メソッドは数えない）。テンプレートの定義（テンプレートのクラスのメソッドを含む）は
+  `Template`。trait の本体を持つメソッドは生成しないので `Interpreted`（理由 `a method body in a trait`）。
+- `module_compiler::compile_native` が `Interpreted` を 1 行ずつ出す（`NativeLib:  stays interpreted: ..`・`--compile` と `--standalone`）。clang が
+  失敗したら `Native` を `Interpreted` に直す。`AR_NATIVE_REPORT=<file>` で全部の関数を 1 行ずつ書く。
+- 理由の文の変わる部分（名前・型）は `'..'`、構文は `  ` で囲む。`scripts/native_coverage.ps1` が `gate/` を一時フォルダに写して全部の `.ar`
+  （`_error` を除く 1,074 件）を `--compile` し、`'..'` を伏せて種類ごとに数える（約 100 秒）。
+
+### 結果（`gate/`・`native_coverage.ps1`）
+
+6,603 個中 6,058 個が機械語、545 個が VM（理由は 38 種類）。テンプレートの定義 126 個は数えない。コンパイルできないファイルは 3 件
+（`gate/modules/module_errors/` のわざと静的なエラーを持つモジュール）。計画書の 7,725 / 7,005（2026-12-21）は数え方が記録に無く、比べられない。
+
+| 理由 | 数 | 計画書のタスク |
+|---|---|---|
+| オーバーロード（うち明示の `__init__` とパーサが作る `__init__` が並ぶもの 118・open_bugs.md #3） | 156 | 5-6 |
+| 入れ子の `fn`（持ち上げられない: `mut` を捕まえる 51・値として使う 40・テンプレート / 静的 / 既定値 12 ほか） | 131 | 5-5 |
+| `vm_only.rs` の理由（`Result` の中の値 13・`Self` 9・`new_type` 5・2 度の import 4・`uint` 4 ほか） | 39 | 5-6 |
+| `mustbe` | 37 | 5-6 |
+| モジュールの大域への代入（`x = ..` / `x += ..`） | 34 | 5-2 |
+| 名前つき引数（このモジュールの関数でないものへ 24）・可変長の引数 2 | 26 | 5-6 |
+| `for mut` | 25 | 5-5 |
+| trait の本体を持つメソッド | 24 | 5-6 |
+| `dbg::` / `local::` の名前 15・`break_point` 8 | 23 | 5-6 |
+| 入れ子の `gen` | 12 | 5-5 / 5-7 |
+| `static mut` | 11 | 5-5 |
+| 関数の中の `enum` | 9 | 5-6 |
+| ほか（装飾子 6・キャスト `=>` 5・複素数 2・`Undefined` 2・交差型・`*` の展開・`Name[T]` でない具体化 各 1） | 18 | 5-6 |
+
+### 確かめ
+- `compare_native_ir -A`（4-4 のコミットの exe）: 290 モジュールの生成 IR が同じ（判定の書き換えで対象の関数は変わらない）。
+- `gates_every_time` OK。`cargo test --lib`: 1,748 件中 1,747 件（DxLib の 1 件）。新しい単体テスト `every_function_gets_an_outcome`。
+  `stale_doc_refs` OK。clippy の新しい警告なし。
+- `standalone_gate.ps1 -Goal 2`: 623 / 624（`recursion_limit`・D-6）、Python 142 / 142。

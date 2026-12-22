@@ -1,7 +1,7 @@
 // llvm_codegen/vm_only.rs — 文と式は生成できても、生成コードでは VM と同じ意味にならない関数を見つけて、VM に残す。
 //
 // `eligible_fn`（`stmt_eligible` / `expr_eligible`）は構文だけを見る。ここは型検査の結果とモジュールの宣言を見る。1 つでも当てはまれば
-// 関数ごと VM で走らせ、理由を標準エラーに出す（黙って外さない）。
+// 関数ごと VM で走らせ、理由を返す（`--compile` が標準エラーに出す・黙って外さない・`FnStatus`）。
 // ⚠ 全部のコードを機械語にする段（full_compile_plan.md のフェーズ 5）では、ここの理由を 1 つずつ無くす。
 
 use super::*;
@@ -33,15 +33,15 @@ impl std::fmt::Display for VmReason {
         match self {
             VmReason::FfiType(t) => write!(
                 f,
-                "the declared type `{t}` of a method call cannot be passed to compiled code (FFI boundary check)"
+                "the declared type '{t}' of a method call cannot be passed to compiled code (FFI boundary check)"
             ),
             VmReason::NewTypeAsBase => write!(f, "it stores a new_type value into a list of its base type"),
             VmReason::ResultInner => write!(f, "it reads the value inside a Result narrowed by is_OK() / is_ERR()"),
             VmReason::UintToInt => write!(f, "it uses a uint value as an int"),
             VmReason::SelfClass => write!(f, "it uses `Self`"),
-            VmReason::ImplicitCast(c) => write!(f, "it passes a `{c}` that may be converted by `__cast__`"),
-            VmReason::ReboundImport(n) => write!(f, "it uses `{n}`, which the module imports more than once"),
-            VmReason::ImportedTemplate(n) => write!(f, "it uses `{n}`, an instance of an imported template"),
+            VmReason::ImplicitCast(c) => write!(f, "it passes a '{c}' that may be converted by `__cast__`"),
+            VmReason::ReboundImport(n) => write!(f, "it uses '{n}', which the module imports more than once"),
+            VmReason::ImportedTemplate(n) => write!(f, "it uses '{n}', an instance of an imported template"),
         }
     }
 }
@@ -76,14 +76,11 @@ impl<'a> VmOnly<'a> {
         VmOnly { annotations, plain_fns, declared, rebound }
     }
 
-    /// 関数 `e` を生成してよいか。VM に残すなら理由を標準エラーに出して偽。
-    pub(super) fn allows(&self, e: &EligibleFn<'_>) -> bool {
+    /// 関数 `e` を生成してよいか。VM に残すなら理由（呼ぶ側が [`FnStatus`] に入れ、`--compile` が出す・full_compile_plan.md 5-1）。
+    pub(super) fn check(&self, e: &EligibleFn<'_>) -> Elig {
         match self.in_body(e.body) {
-            None => true,
-            Some(why) => {
-                eprintln!("NativeLib: `{}` stays interpreted: {why}", e.symbol);
-                false
-            }
+            None => Ok(()),
+            Some(why) => Err(why.to_string()),
         }
     }
 

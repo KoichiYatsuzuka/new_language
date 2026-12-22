@@ -19,6 +19,26 @@ pub struct FnExport {
     pub n_params:   usize,
 }
 
+/// モジュールの関数 1 つが機械語になったか（`--compile` が出す・full_compile_plan.md 5-1）。
+/// 数えるのは、最上位の `fn` / `gen` と、クラス・trait の本体を持つメソッド（抽象メソッドは数えない）。
+#[derive(Debug, Clone)]
+pub struct FnStatus {
+    /// 表示名: 最上位の関数は名前、メソッドは `クラス.名前`
+    pub name: String,
+    pub outcome: FnOutcome,
+}
+
+/// [`FnStatus`] の結果。
+#[derive(Debug, Clone, PartialEq)]
+pub enum FnOutcome {
+    /// 機械語になった（clang が失敗すれば、呼ぶ側が [`FnOutcome::Interpreted`] に直す）
+    Native,
+    /// VM で動く。理由の文（`'..'` で囲んだ名前・型を除いて、種類ごとに 1 つの形・[`Elig`]）
+    Interpreted(String),
+    /// テンプレートの定義（テンプレートのクラスのメソッドを含む）。具体化した宣言が別に数えられる
+    Template,
+}
+
 // ── Internal type system ──────────────────────────────────────────────────────
 
 /// コードジェネレータ内部で使用する型区分。
@@ -1308,11 +1328,19 @@ struct EligScope<'s> {
     finally_nest: usize,
     /// 持ち上げる入れ子の `fn` の名前（speed_plan.md 2-24・`lift.rs`）。その定義の文は何も出さない。
     lifted: HashSet<&'s str>,
+    /// 入れ子の `fn` を持ち上げられなかった理由（`lift.rs`）。入れ子の `fn` の理由に添える（5-1）
+    lift_why: Option<&'s str>,
 }
 
 impl<'s> EligScope<'s> {
     fn new(params: &'s [Param], fns: &'s HashMap<String, &'s [Param]>) -> Self {
-        EligScope { declared: params.iter().map(|p| p.name.as_str()).collect(), fns, finally_nest: 0, lifted: HashSet::new() }
+        EligScope {
+            declared: params.iter().map(|p| p.name.as_str()).collect(),
+            fns,
+            finally_nest: 0,
+            lifted: HashSet::new(),
+            lift_why: None,
+        }
     }
 
     /// 名前つき引数を含む呼び出しが、位置引数の呼び出しに直せるか（生成側 `GenCtx::normalized_args` と同じ判定）。
@@ -1332,10 +1360,21 @@ impl<'s> EligScope<'s> {
     }
 }
 
-fn body_eligible<'s>(stmts: &'s [Stmt], sc: &mut EligScope<'s>) -> bool { stmts.iter().all(|s| stmt_eligible(s, sc)) }
+/// 適格判定の結果: 機械語にできなければ、その理由（`--compile` が関数ごとに出す・full_compile_plan.md 5-1・[`FnStatus`]）。
+/// ⚠ 理由の文の形は種類ごとに 1 つ。変わる部分（名前・型）は `'..'` で囲み、構文は `` ` `` で囲む（`scripts/native_coverage.ps1` が `'..'` の中を伏せて数える）。
+type Elig = Result<(), String>;
+
+/// `true` なら適格、偽なら理由 `why`。
+fn elig_if(ok: bool, why: impl FnOnce() -> String) -> Elig {
+    if ok { Ok(()) } else { Err(why()) }
+}
+
+fn body_eligible<'s>(stmts: &'s [Stmt], sc: &mut EligScope<'s>) -> Elig {
+    stmts.iter().try_for_each(|s| stmt_eligible(s, sc))
+}
 
 /// `for` の変数を宣言してから本体を見る。
-fn for_body_eligible<'s>(targets: &'s [String], body: &'s [Stmt], sc: &mut EligScope<'s>) -> bool {
+fn for_body_eligible<'s>(targets: &'s [String], body: &'s [Stmt], sc: &mut EligScope<'s>) -> Elig {
     for t in targets {
         sc.declare(t);
     }
@@ -1347,7 +1386,27 @@ fn for_body_eligible<'s>(targets: &'s [String], body: &'s [Stmt], sc: &mut EligS
 //   （`loop_yield` は入れ子の `for` 文を透過して外側の `for` 式へ積まれる）。
 use crate::stmt_walk::body_has_loop_yield;
 
-fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> bool {
+/// `match` の腕の型の検査の名前と本体。
+fn arms_eligible<'s>(arms: &'s [crate::ast::MatchArm], sc: &mut EligScope<'s>) -> Elig {
+    arms.iter().try_for_each(|a| {
+        match &a.pattern {
+            MatchPattern::Case(e) => expr_eligible(e, sc)?,
+            MatchPattern::IsType(_) => {}
+        }
+        body_eligible(&a.body, sc)
+    })
+}
+
+/// `if` の分岐（文と式で同じ）。
+fn branches_eligible<'s>(branches: &'s [(Expr, Vec<Stmt>)], else_body: &'s Option<Vec<Stmt>>, sc: &mut EligScope<'s>) -> Elig {
+    for (c, b) in branches {
+        expr_eligible(c, sc)?;
+        body_eligible(b, sc)?;
+    }
+    else_body.as_ref().map_or(Ok(()), |b| body_eligible(b, sc))
+}
+
+fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
     match stmt {
         Stmt::Let(name, _, e, _) | Stmt::Mut(name, _, e, _) | Stmt::Const(name, _, e, _) => {
             let ok = expr_eligible(e, sc);
@@ -1355,58 +1414,72 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> bool {
             ok
         }
         // 代入先は生成コードのローカルの表で引ける名前だけ（known_bugs.md #23・`EligScope`）
-        Stmt::Assign { name, value, .. } | Stmt::CompoundAssign { name, value, .. } =>
-            expr_eligible(value, sc) && sc.assign_target_ok(name),
+        Stmt::Assign { name, value, .. } | Stmt::CompoundAssign { name, value, .. } => {
+            expr_eligible(value, sc)?;
+            elig_if(sc.assign_target_ok(name), || format!("it assigns to '{name}', which is not its own local (a module variable)"))
+        }
         // ⚠ 代入先は `obj.attr` か `obj::T.attr` か `obj[key]`（speed_plan.md 2-7）だけ（生成側 `stmt.rs` はこの形しか書けない。
         //   以前はほかの形でも適格で、生成コードが代入を黙って出さなかった・native_object_access_plan.md 1-4）。スライスへの複合代入は
         //   VM が動かす（2-21）。
-        Stmt::AttrAssign { target, value, span: _ } =>
-            matches!(target, Expr::Attr { .. } | Expr::TraitAccess { .. } | Expr::Subscript { .. })
-                && expr_eligible(target, sc)
-                && expr_eligible(value, sc),
+        Stmt::AttrAssign { target, value, span: _ } => {
+            elig_if(matches!(target, Expr::Attr { .. } | Expr::TraitAccess { .. } | Expr::Subscript { .. }), || {
+                "it assigns to a target other than `obj.attr` / `obj[key]`".to_string()
+            })?;
+            expr_eligible(target, sc)?;
+            expr_eligible(value, sc)
+        }
         Stmt::AttrCompoundAssign { target, value, .. } => {
             let shape_ok = match target {
                 Expr::Attr { .. } | Expr::TraitAccess { .. } => true,
                 Expr::Subscript { index, .. } => !matches!(**index, Expr::Slice { .. }),
                 _ => false,
             };
-            shape_ok && expr_eligible(target, sc) && expr_eligible(value, sc)
+            elig_if(shape_ok, || "a compound assignment to a slice or to a target other than `obj.attr` / `obj[key]`".to_string())?;
+            expr_eligible(target, sc)?;
+            expr_eligible(value, sc)
         }
         Stmt::Return(Some(e), _) => expr_eligible(e, sc),
-        Stmt::Return(None, _) | Stmt::Pass | Stmt::Break(_) | Stmt::Continue(_) => true,
+        Stmt::Return(None, _) | Stmt::Pass | Stmt::Break(_) | Stmt::Continue(_) => Ok(()),
         Stmt::Expr(e, ..)    => expr_eligible(e, sc),
         // 凍らせる名前もローカルの表で引ける名前だけ（生成側は束縛し直してローカルへ書く・known_bugs.md #24）。
         // 大域・`static` の `freeze` は VM が動かす（`FreezeVar` / エラー）
-        Stmt::Freeze(name, _) => sc.assign_target_ok(name),
+        Stmt::Freeze(name, _) => elig_if(sc.assign_target_ok(name), || format!("it freezes '{name}', which is not its own local")),
         Stmt::Block(ss)  => body_eligible(ss, sc),
         Stmt::BlockReturn(e, _) => expr_eligible(e, sc),
         Stmt::LoopYield(e, _)      => expr_eligible(e, sc),
         Stmt::Yield(e, _)          => expr_eligible(e, sc),
         Stmt::Raise { exc: Some(e), .. } => expr_eligible(e, sc),
-        Stmt::Raise { exc: None, .. } => true,
+        Stmt::Raise { exc: None, .. } => Ok(()),
         // `try` / `except` / `finally`（speed_plan.md 2-23）
-        Stmt::Try { body, handlers, finally_body, span: _ } =>
+        Stmt::Try { body, handlers, finally_body, span: _ } => {
+            body_eligible(body, sc)?;
+            for h in handlers {
+                if let Some(n) = &h.name {
+                    sc.declare(n);
+                }
+                body_eligible(&h.body, sc)?;
+            }
+            let Some(b) = finally_body else { return Ok(()) };
+            // 複製は入れ子の深さで増えるので、VM と同じ所で止める（`MAX_FINALLY_NEST`）
+            sc.finally_nest += 1;
+            let ok = elig_if(sc.finally_nest <= crate::vm::compiler::MAX_FINALLY_NEST, || {
+                format!("`finally` is nested more than '{}' deep", crate::vm::compiler::MAX_FINALLY_NEST)
+            })
+            .and_then(|()| body_eligible(b, sc));
+            sc.finally_nest -= 1;
+            ok
+        }
+        Stmt::If { branches, else_body, span: _ } => branches_eligible(branches, else_body, sc),
+        Stmt::While { cond, body, span: _ } => {
+            expr_eligible(cond, sc)?;
             body_eligible(body, sc)
-                && handlers.iter().all(|h| {
-                    if let Some(n) = &h.name {
-                        sc.declare(n);
-                    }
-                    body_eligible(&h.body, sc)
-                })
-                && finally_body.as_ref().is_none_or(|b| {
-                    // 複製は入れ子の深さで増えるので、VM と同じ所で止める（`MAX_FINALLY_NEST`）
-                    sc.finally_nest += 1;
-                    let ok = sc.finally_nest <= crate::vm::compiler::MAX_FINALLY_NEST && body_eligible(b, sc);
-                    sc.finally_nest -= 1;
-                    ok
-                }),
-        Stmt::If { branches, else_body, span: _ } =>
-            branches.iter().all(|(c, b)| expr_eligible(c, sc) && body_eligible(b, sc))
-            && else_body.as_ref().is_none_or(|b| body_eligible(b, sc)),
-        Stmt::While { cond, body, span: _ } => expr_eligible(cond, sc) && body_eligible(body, sc),
+        }
         // `for mut x in ..`（D-11）は要素を写す束縛なので、ネイティブには載せない（VM が写す）
-        Stmt::For { targets, mut_targets, iter, body, span: _ } =>
-            !*mut_targets && expr_eligible(iter, sc) && for_body_eligible(targets, body, sc),
+        Stmt::For { targets, mut_targets, iter, body, span: _ } => {
+            elig_if(!*mut_targets, || "`for mut`".to_string())?;
+            expr_eligible(iter, sc)?;
+            for_body_eligible(targets, body, sc)
+        }
         // `let a, mut b = t`（speed_plan.md 2-20）
         Stmt::LetTuple { targets, value, .. } => {
             let ok = expr_eligible(value, sc);
@@ -1417,73 +1490,118 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> bool {
             }
             ok
         }
-        Stmt::Match { subject, arms, .. } =>
-            expr_eligible(subject, sc) && arms.iter().all(|a| {
-                (match &a.pattern {
-                    MatchPattern::Case(e) => expr_eligible(e, sc),
-                    MatchPattern::IsType(_) => true,
-                }) && body_eligible(&a.body, sc)
-            }),
-        // 持ち上げる入れ子の `fn`（2-24）: 本体は別の関数としてコンパイルし、呼び出しは直接の呼び出しにする
-        Stmt::FnDef { name, .. } => sc.lifted.contains(name.as_str()),
-        _ => false,
+        Stmt::Match { subject, arms, .. } => {
+            expr_eligible(subject, sc)?;
+            arms_eligible(arms, sc)
+        }
+        // 持ち上げる入れ子の `fn`（2-24）: 本体は別の関数としてコンパイルし、呼び出しは直接の呼び出しにする。持ち上げられない理由は
+        // `lift_nested_fns` が先に返す（[`eligible_fn`]）ので、ここへ来るのはその理由を持たない場合だけ
+        Stmt::FnDef { name, .. } => elig_if(sc.lifted.contains(name.as_str()), || match sc.lift_why {
+            Some(w) => format!("a nested `fn` that is not lifted: {w}"),
+            None => format!("a nested `fn` '{name}'"),
+        }),
+        Stmt::GenDef { name, .. } => Err(format!("a nested `gen` '{name}'")),
+        Stmt::Static(name, ..) => Err(format!("`static mut` '{name}'")),
+        Stmt::EnumDef { name, .. } => Err(format!("an `enum` '{name}' declared inside a function")),
+        Stmt::AsyncAssign { .. } => Err("an `async` task (`mng <- async`)".to_string()),
+        Stmt::EventSubscribe { .. } | Stmt::EventUnsubscribe { .. } => Err("an event subscription (`on` / `once` / `off`)".to_string()),
+        Stmt::BreakPoint { .. } | Stmt::DebugLet(..) => Err("a debugger statement (`break_point` / `dbg::`)".to_string()),
+        // 関数の本体には書けない文（構文解析のエラー）か、展開や型検査が消す文（メタ関数・`quote`・`!装飾子`・`tag`）。来たら名前だけ出す
+        Stmt::ClassDef { .. }
+        | Stmt::TraitDef { .. }
+        | Stmt::ProtocolDef { .. }
+        | Stmt::Field { .. }
+        | Stmt::NewTypeDef { .. }
+        | Stmt::Import { .. }
+        | Stmt::FromImport { .. }
+        | Stmt::MetaFnDef { .. }
+        | Stmt::Quote(_)
+        | Stmt::MetaDecorated { .. }
+        | Stmt::TagDef { .. } => Err("a declaration or meta statement inside a function".to_string()),
     }
 }
 
-fn expr_eligible<'s>(expr: &'s Expr, sc: &mut EligScope<'s>) -> bool {
+fn expr_eligible<'s>(expr: &'s Expr, sc: &mut EligScope<'s>) -> Elig {
     match expr {
-        Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => true,
+        Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => Ok(()),
         // 複素数のリテラルと `Undefined` を作る生成コードは無い（VM で動かす）。⚠ 以前は適格として、生成側の最後のアームが黙って `None` に
         // していた（full_compile_plan.md 2-2）
-        Expr::ImaginaryLit(_) | Expr::Undefined => false,
-        Expr::Ident { .. } => true,
-        Expr::BinOp { left, right, .. } => expr_eligible(left, sc) && expr_eligible(right, sc),
+        Expr::ImaginaryLit(_) => Err("a complex literal".to_string()),
+        Expr::Undefined => Err("`Undefined`".to_string()),
+        Expr::Ident { .. } => Ok(()),
+        Expr::BinOp { left, right, .. } => {
+            expr_eligible(left, sc)?;
+            expr_eligible(right, sc)
+        }
         Expr::UnaryOp { operand, .. } => expr_eligible(operand, sc),
         // ⚠ `*other` を含む列リテラルは**ネイティブ非適格**（展開後の長さが実行時決定で、
         //   「N 要素を alloca して渡す」形に載らない）。`Dict` の `**` と同じ判断。
-        Expr::List(items, _) | Expr::Tuple(items) | Expr::Set(items) => items
-            .iter()
-            .all(|e| !e.is_spread() && expr_eligible(e.expr(), sc)),
+        Expr::List(items, _) | Expr::Tuple(items) | Expr::Set(items) => items.iter().try_for_each(|e| {
+            elig_if(!e.is_spread(), || "a `*` spread in a list / tuple / set literal".to_string())?;
+            expr_eligible(e.expr(), sc)
+        }),
         // ⚠ `**other` を含む辞書リテラルは**ネイティブ非適格**にする（合成は実行時の
         //   辞書操作で、`gen_expr` の「キー配列 / 値配列を alloca して渡す」形に載らない）。
-        Expr::Dict(entries, _) => entries.iter().all(|e| match e {
-            crate::ast::DictEntry::Pair(k, v) => expr_eligible(k, sc) && expr_eligible(v, sc),
-            crate::ast::DictEntry::Spread(_) => false,
+        Expr::Dict(entries, _) => entries.iter().try_for_each(|e| match e {
+            crate::ast::DictEntry::Pair(k, v) => {
+                expr_eligible(k, sc)?;
+                expr_eligible(v, sc)
+            }
+            crate::ast::DictEntry::Spread(_) => Err("a `**` spread in a dict literal".to_string()),
         }),
         Expr::Call { func, args, .. } => {
-            let shape_ok = args.iter().all(|a| matches!(a, CallArg::Positional(_))) || sc.keyword_call_ok(func, args);
-            shape_ok && expr_eligible(func, sc) && args.iter().all(|a| expr_eligible(a.expr(), sc))
+            let positional = args.iter().all(|a| matches!(a, CallArg::Positional(_)));
+            if !positional && !sc.keyword_call_ok(func, args) {
+                return Err(if args.iter().any(|a| matches!(a, CallArg::Spread(_) | CallArg::KwSpread(_))) {
+                    "a call with `*` / `**` arguments".to_string()
+                } else if args.iter().any(|a| matches!(a, CallArg::Variadic(_))) {
+                    "a call with variadic arguments (`... = a, b`)".to_string()
+                } else {
+                    "a call with keyword arguments to something other than a function of this module".to_string()
+                });
+            }
+            expr_eligible(func, sc)?;
+            args.iter().try_for_each(|a| expr_eligible(a.expr(), sc))
         }
         Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } => expr_eligible(object, sc),
         // `obj[b:e:s]`（2-21）。添字の直下のスライスだけ（`a[1:, 0]` の組の中は VM が動かす）
         Expr::Subscript { object, index, .. } => {
-            expr_eligible(object, sc)
-                && match &**index {
-                    Expr::Slice { begin, end, step } => [begin, end, step].into_iter().flatten().all(|e| expr_eligible(e, sc)),
-                    index => expr_eligible(index, sc),
-                }
+            expr_eligible(object, sc)?;
+            match &**index {
+                Expr::Slice { begin, end, step } => [begin, end, step].into_iter().flatten().try_for_each(|e| expr_eligible(e, sc)),
+                index => expr_eligible(index, sc),
+            }
         }
+        Expr::Slice { .. } => Err("a slice inside a subscript tuple (`a[1:, 0]`)".to_string()),
         Expr::IsType { expr, .. } => expr_eligible(expr, sc),
         // `Name[T, ..]` だけ（展開が宣言した名前を読む・[`template_instance_ident`]）。ほかの形は VM が動かす
-        Expr::TemplateInstantiate { .. } => template_instance_ident(expr).is_some(),
+        Expr::TemplateInstantiate { .. } => {
+            elig_if(template_instance_ident(expr).is_some(), || "a template instantiation other than `Name[T]`".to_string())
+        }
         // Control-flow expressions (block_return / loop_yield inside these is also handled)
         Expr::Block { stmts, .. } => body_eligible(stmts, sc),
-        Expr::IfExpr { branches, else_body, .. } =>
-            branches.iter().all(|(c, b)| expr_eligible(c, sc) && body_eligible(b, sc))
-            && else_body.as_ref().is_none_or(|b| body_eligible(b, sc)),
+        Expr::IfExpr { branches, else_body, .. } => branches_eligible(branches, else_body, sc),
         // ⚠ `for mut x in ..` は要素を写す束縛なので載せない（文の `for` と同じ・VM が写す）
         Expr::ForExpr { targets, mut_targets, iter, body, .. } => {
-            !*mut_targets && expr_eligible(iter, sc) && for_body_eligible(targets, body, sc)
+            elig_if(!*mut_targets, || "`for mut`".to_string())?;
+            expr_eligible(iter, sc)?;
+            for_body_eligible(targets, body, sc)
         }
-        Expr::WhileExpr { cond, body, .. } => expr_eligible(cond, sc) && body_eligible(body, sc),
-        Expr::MatchExpr { subject, arms, .. } =>
-            expr_eligible(subject, sc) && arms.iter().all(|a| {
-                (match &a.pattern {
-                    MatchPattern::Case(e) => expr_eligible(e, sc),
-                    MatchPattern::IsType(_) => true,
-                }) && body_eligible(&a.body, sc)
-            }),
-        _ => false,
+        Expr::WhileExpr { cond, body, .. } => {
+            expr_eligible(cond, sc)?;
+            body_eligible(body, sc)
+        }
+        Expr::MatchExpr { subject, arms, .. } => {
+            expr_eligible(subject, sc)?;
+            arms_eligible(arms, sc)
+        }
+        Expr::Cast { .. } => Err("a cast (`=>`)".to_string()),
+        Expr::MustBe { .. } => Err("`mustbe`".to_string()),
+        Expr::DebugVar(_) | Expr::LocalVar(_) => Err("a `dbg::` / `local::` name".to_string()),
+        // 展開が消す式（`code:` ブロック・`^`）。来たら名前だけ出す
+        Expr::CodeBlock(_) | Expr::MetaInfo(_) => Err("a meta expression (`code:` / `^`)".to_string()),
+        // 型検査の入口が消す式（依存型の構文・`type_check/refine/lower.rs`）。来たら型検査を通っていない
+        Expr::Dep(_) => Err("a dependent-type expression (`assume` / `<|..|>`)".to_string()),
     }
 }
 
@@ -1639,36 +1757,37 @@ fn escape_for_llvm(bytes: &[u8]) -> String {
 // ── Public entry point ────────────────────────────────────────────────────────
 
 /// Generator body is eligible if it uses only yield, not block_return/loop_yield
-fn body_eligible_gen<'s>(stmts: &'s [Stmt], sc: &mut EligScope<'s>) -> bool {
-    stmts.iter().all(|s| stmt_eligible_gen(s, sc))
+fn body_eligible_gen<'s>(stmts: &'s [Stmt], sc: &mut EligScope<'s>) -> Elig {
+    stmts.iter().try_for_each(|s| stmt_eligible_gen(s, sc))
 }
 
-fn stmt_eligible_gen<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> bool {
+fn stmt_eligible_gen<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
     match stmt {
         Stmt::Yield(e, _) => expr_eligible(e, sc),
-        Stmt::LoopYield(_, _) | Stmt::BlockReturn(..) => false, // only yield allowed in gen bodies
+        // only yield allowed in gen bodies
+        Stmt::LoopYield(_, _) | Stmt::BlockReturn(..) => Err("`loop_yield` / `block_return` directly in a `gen` body".to_string()),
         other => stmt_eligible(other, sc),
     }
 }
 
 /// 外の関数 `e` と、その持ち上げた入れ子の `fn`（`list`・2-24）を対象に足す。持ち上げた `fn` が 1 つでも対象にならなければ、外の関数も
-/// 対象にしない（外の本体の呼び出しが、無い関数を呼ぶことになる）。
+/// 対象にしない（外の本体の呼び出しが、無い関数を呼ぶことになる）。そのときは理由を返し、何も足さない。
 fn push_with_lifted<'a>(
     eligible: &mut Vec<EligibleFn<'a>>,
     e: EligibleFn<'a>,
     list: Option<&'a Vec<lift::Lifted<'a>>>,
     fns: &HashMap<String, &[Param]>,
     lifted_calls: &mut lift::LiftedCalls,
-) {
+) -> Elig {
     let Some(list) = list else {
         eligible.push(e);
-        return;
+        return Ok(());
     };
     let mut inner = Vec::new();
     for l in list {
-        if !body_eligible(l.body, &mut EligScope::new(&l.params, fns)) || ann_has_intersection(&l.params, l.return_type) {
-            return;
-        }
+        body_eligible(l.body, &mut EligScope::new(&l.params, fns))
+            .and_then(|()| elig_if(!ann_has_intersection(&l.params, l.return_type), || "an `Intersection[..]` annotation".to_string()))
+            .map_err(|why| format!("its nested `fn` '{}' is not compiled: {why}", l.name))?;
         inner.push(EligibleFn {
             symbol: l.symbol.clone(),
             orig_name: l.name,
@@ -1690,6 +1809,7 @@ fn push_with_lifted<'a>(
     lifted_calls.insert(e.symbol.clone(), calls);
     eligible.push(e);
     eligible.extend(inner);
+    Ok(())
 }
 
 fn ann_has_intersection(params: &[crate::ast::Param], return_type: Option<&str>) -> bool {
@@ -1802,7 +1922,8 @@ fn mangle_ir_symbols<'s>(ir: String, symbols: impl Iterator<Item = &'s str>) -> 
 /// `FnDef` / `GenDef` がネイティブ codegen の対象かを判定し、対象なら [`EligibleFn`] を組む（#82）。
 ///
 /// `class_name` が `Some` ならメソッド（シンボルを [`method_symbol`] でクラス修飾する）、
-/// `None` なら最上位関数。`FnDef`/`GenDef` 以外は `None`。
+/// `None` なら最上位関数。対象でなければ、数える関数なら結果（[`FnOutcome`]・5-1）、数えないもの（`FnDef`/`GenDef` 以外・抽象メソッド）は `None`。
+/// `lift_why` は入れ子の `fn` を持ち上げられなかった理由（[`lift::lift_nested_fns`]）。
 ///
 /// ⚠⚠ **#82 以前はこの判定が 4 箇所に手書きされていた**
 /// （最上位 × クラス本体 の 2 通り × `fn` / `gen` の 2 通り）。
@@ -1817,28 +1938,36 @@ fn eligible_fn<'a>(
     class_name: Option<&str>,
     fns: &HashMap<String, &[Param]>,
     lifted: &HashSet<&'a str>,
-) -> Option<EligibleFn<'a>> {
+    lift_why: Option<&'a str>,
+) -> Result<EligibleFn<'a>, Option<FnOutcome>> {
     let symbolize = |name: &str| match class_name {
         Some(c) => method_symbol(c, name),
         None => name.to_string(),
     };
+    let why = |w: String| Some(FnOutcome::Interpreted(w));
     match stmt {
         Stmt::FnDef { name, template_params, params, body, is_abstract, return_type, decorators, .. } => {
+            // 抽象メソッドは本体が無い（数えない）。テンプレートは具体化した宣言（展開が足す）が別にコンパイルされる
+            if *is_abstract {
+                return Err(None);
+            }
+            if !template_params.is_empty() {
+                return Err(Some(FnOutcome::Template));
+            }
             // 装飾子（`@dec`）のついた関数は、名前が指すのが装飾した後の値で、本体ではない。入口も直接呼び出しも名前で決まるので
             // 対象にせず、呼び出しは名前の値（モジュールの大域・クラスのメソッド）を通す。以前は装飾の前の本体を呼んでいた
             // （full_compile_plan.md 2-2）
             if !decorators.is_empty() {
-                return None;
+                return Err(why("it has a decorator (`@`)".to_string()));
             }
             let mut sc = EligScope::new(params, fns);
             sc.lifted = lifted.clone();
-            if !template_params.is_empty() || *is_abstract || !body_eligible(body, &mut sc) {
-                return None;
-            }
+            sc.lift_why = lift_why;
+            body_eligible(body, &mut sc).map_err(why)?;
             if ann_has_intersection(params, return_type.as_deref()) {
-                return None;
+                return Err(why("an `Intersection[..]` annotation".to_string()));
             }
-            Some(EligibleFn {
+            Ok(EligibleFn {
                 symbol: symbolize(name),
                 orig_name: name,
                 class_name: class_name.map(str::to_string),
@@ -1850,13 +1979,14 @@ fn eligible_fn<'a>(
             })
         }
         Stmt::GenDef { name, template_params, params, body, .. } => {
-            if !template_params.is_empty() || !body_eligible_gen(body, &mut EligScope::new(params, fns)) {
-                return None;
+            if !template_params.is_empty() {
+                return Err(Some(FnOutcome::Template));
             }
+            body_eligible_gen(body, &mut EligScope::new(params, fns)).map_err(why)?;
             if ann_has_intersection(params, None) {
-                return None;
+                return Err(why("an `Intersection[..]` annotation".to_string()));
             }
-            Some(EligibleFn {
+            Ok(EligibleFn {
                 symbol: symbolize(name),
                 orig_name: name,
                 class_name: class_name.map(str::to_string),
@@ -1867,7 +1997,7 @@ fn eligible_fn<'a>(
                 internal: false,
             })
         }
-        _ => None,
+        _ => Err(None),
     }
 }
 
@@ -1943,26 +2073,29 @@ pub fn generate_llvm_module(
     stmts: &[Stmt],
     annotations: &AstAnnotations,
 ) -> Option<(String, Vec<FnExport>)> {
-    generate_llvm_module_with(stmts, annotations, owned::owned_test_from_env(), "")
+    generate_llvm_module_with(stmts, annotations, owned::owned_test_from_env(), "", &mut Vec::new())
 }
 
 /// [`generate_llvm_module`] に、モジュールのファイル名 `src_file`（構文解析に渡したもの）を添える版。送出の箇所のファイル名を、
-/// 読み込む側が表示名に直せる形で書く（`src_names`）。
+/// 読み込む側が表示名に直せる形で書く（`src_names`）。関数ごとの結果（機械語になったか・ならない理由）を `report` に足す（5-1）。
+/// ⚠ 結果の `Native` は IR を作った関数。clang が失敗したら呼ぶ側が直す（`module_compiler::compile_native`）。
 pub fn generate_llvm_module_of_file(
     stmts: &[Stmt],
     annotations: &AstAnnotations,
     src_file: &str,
+    report: &mut Vec<FnStatus>,
 ) -> Option<(String, Vec<FnExport>)> {
-    generate_llvm_module_with(stmts, annotations, owned::owned_test_from_env(), src_file)
+    generate_llvm_module_with(stmts, annotations, owned::owned_test_from_env(), src_file, report)
 }
 
 /// [`generate_llvm_module`] の本体。`owned_test` は試験用のフラグ（object_memory_plan.md 3-9・`owned.rs`）: 真なら `let` / `mut` のオブジェクトを
 /// 持っているポインタでも持ち、後始末の経路を通す（動作は変えない）。偽なら生成 IR はフラグを入れる前と同じ。
-fn generate_llvm_module_with(
-    stmts: &[Stmt],
+fn generate_llvm_module_with<'s>(
+    stmts: &'s [Stmt],
     annotations: &AstAnnotations,
     owned_test: bool,
     src_file: &str,
+    report: &mut Vec<FnStatus>,
 ) -> Option<(String, Vec<FnExport>)> {
     let top_overloads = overloaded_names(stmts);
 
@@ -1974,6 +2107,8 @@ fn generate_llvm_module_with(
     let dispatch = std::rc::Rc::new(expr::dispatch::DispatchTables::new(stmts));
     // 入れ子の `fn` の持ち上げ（2-24・`lift.rs`）: 先に全部求めておく（下の対象の並びが借りる）
     let mut lifts: HashMap<*const Stmt, Vec<lift::Lifted>> = HashMap::new();
+    // 持ち上げられなかった理由（5-1・入れ子の `fn` の理由に添える）
+    let mut lift_fail: HashMap<*const Stmt, String> = HashMap::new();
     for s in stmts {
         let fns: Vec<(&Stmt, String)> = match s {
             Stmt::FnDef { name, .. } => vec![(s, name.clone())],
@@ -1988,8 +2123,14 @@ fn generate_llvm_module_with(
         };
         for (f, symbol) in fns {
             if let Stmt::FnDef { params, body, .. } = f {
-                if let Some(l) = lift::lift_nested_fns(&symbol, params, body, annotations) {
-                    lifts.insert(f as *const Stmt, l);
+                match lift::lift_nested_fns(&symbol, params, body, annotations) {
+                    Ok(Some(l)) => {
+                        lifts.insert(f as *const Stmt, l);
+                    }
+                    Ok(None) => {}
+                    Err(why) => {
+                        lift_fail.insert(f as *const Stmt, why);
+                    }
                 }
             }
         }
@@ -2001,25 +2142,61 @@ fn generate_llvm_module_with(
     let lifted_names = |s: &Stmt| -> HashSet<&str> {
         lifts.get(&(s as *const Stmt)).map(|l| l.iter().map(|x| x.name).collect()).unwrap_or_default()
     };
-    for s in stmts {
-        match s {
-            Stmt::FnDef { .. } | Stmt::GenDef { .. } => {
-                if let Some(e) = eligible_fn(s, None, &plain_fns, &lifted_names(s))
-                    .filter(|e| !top_overloads.contains(e.orig_name) && vm_only.allows(e))
-                {
-                    push_with_lifted(&mut eligible, e, lifts.get(&(s as *const Stmt)), &plain_fns, &mut lifted_calls);
+    // 関数 1 つを判定し、対象なら `eligible` に足して、結果を `report` に書く（5-1）。`class_name` はメソッドのクラス
+    let mut judge = |f: &'s Stmt, class_name: Option<&str>, overloads: &HashSet<&str>, eligible: &mut Vec<_>, report: &mut Vec<FnStatus>| {
+        let (Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. }) = f else { return };
+        let key = f as *const Stmt;
+        let outcome = match eligible_fn(f, class_name, &plain_fns, &lifted_names(f), lift_fail.get(&key).map(String::as_str)) {
+            Err(None) => return,
+            Err(Some(o)) => o,
+            Ok(e) => {
+                let checked = elig_if(!overloads.contains(e.orig_name), || format!("it is overloaded ('{name}' is defined more than once)"))
+                    .and_then(|()| vm_only.check(&e))
+                    .and_then(|()| push_with_lifted(eligible, e, lifts.get(&key), &plain_fns, &mut lifted_calls));
+                match checked {
+                    Ok(()) => FnOutcome::Native,
+                    Err(why) => FnOutcome::Interpreted(why),
                 }
             }
+        };
+        let name = match class_name {
+            Some(c) => format!("{c}.{name}"),
+            None => name.clone(),
+        };
+        report.push(FnStatus { name, outcome });
+    };
+    for s in stmts {
+        match s {
+            Stmt::FnDef { .. } | Stmt::GenDef { .. } => judge(s, None, &top_overloads, &mut eligible, report),
             Stmt::ClassDef { name: class_name, body: class_body, template_params, .. } => {
-                if !template_params.is_empty() { continue; }
+                if !template_params.is_empty() {
+                    // テンプレートのクラスのメソッド: 具体化したクラス（展開が足す）のメソッドが別に数えられる
+                    report.extend(class_body.iter().filter_map(|m| match m {
+                        Stmt::FnDef { name, is_abstract: false, .. } | Stmt::GenDef { name, .. } => {
+                            Some(FnStatus { name: format!("{class_name}.{name}"), outcome: FnOutcome::Template })
+                        }
+                        _ => None,
+                    }));
+                    continue;
+                }
                 let overloads = overloaded_names(class_body);
                 for method_stmt in class_body {
-                    if let Some(e) = eligible_fn(method_stmt, Some(class_name), &plain_fns, &lifted_names(method_stmt))
-                        .filter(|e| !overloads.contains(e.orig_name) && vm_only.allows(e))
-                    {
-                        push_with_lifted(&mut eligible, e, lifts.get(&(method_stmt as *const Stmt)), &plain_fns, &mut lifted_calls);
-                    }
+                    judge(method_stmt, Some(class_name), &overloads, &mut eligible, report);
                 }
+            }
+            // trait の本体を持つメソッドは生成しない（クラスがそのまま VM の本体を使う・full_compile_plan.md 5-6）
+            Stmt::TraitDef { name: trait_name, body, template_params, .. } => {
+                report.extend(body.iter().filter_map(|m| match m {
+                    Stmt::FnDef { name, is_abstract: false, .. } | Stmt::GenDef { name, .. } => Some(FnStatus {
+                        name: format!("{trait_name}.{name}"),
+                        outcome: if template_params.is_empty() {
+                            FnOutcome::Interpreted("a method body in a trait".to_string())
+                        } else {
+                            FnOutcome::Template
+                        },
+                    }),
+                    _ => None,
+                }));
             }
             // ⚠ これは `Stmt` を歩く **5 本目の walker**（#59 の `decl_names` は
             //    「束縛する名前」だけを強制化しており、ここは対象外）。
