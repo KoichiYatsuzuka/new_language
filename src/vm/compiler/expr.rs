@@ -633,8 +633,15 @@ impl Compiler {
                     _ => self.as_local(object).filter(|_| !Self::may_rebind_locals(index)),
                 };
                 if let Some(slot) = local {
-                    self.compile_expr(index)?;
-                    self.emit(Op::SubscriptLocal(slot));
+                    // 鍵が文字列の定数なら、鍵を積まない命令にする（`SubscriptLocalConst`・layout_plan.md 2-4）。
+                    // ⚠ 整数の定数（`xs[0]`）は対象にしない（`SubscriptLocal` は内側のループ〔`run_hot`〕が扱う）
+                    if let Expr::Str(s) = index.as_ref() {
+                        let c = self.add_const(Value::Str(s.clone()));
+                        self.emit(Op::SubscriptLocalConst(slot, c));
+                    } else {
+                        self.compile_expr(index)?;
+                        self.emit(Op::SubscriptLocal(slot));
+                    }
                     if self.annotations.py_read(*node_id).is_some() {
                         self.emit(Op::CheckPyRead(*node_id));
                     }

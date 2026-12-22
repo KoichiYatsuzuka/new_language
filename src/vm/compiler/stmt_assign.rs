@@ -237,6 +237,18 @@ impl Compiler {
                 if let Some(slot) = self.as_local(object) {
                     // レシーバが局所変数なら、積まずに値の後で frame から参照で読む（`SetAttrLocal`・speed_plan.md 3-2）
                     self.emit(Op::SetAttrLocal(slot, ni));
+                } else if let Some((slot, inner)) = match object.as_ref() {
+                    // `local.a.b = value`: 途中のレシーバを積まずに 1 命令で書く（`SetAttrLocal2`・layout_plan.md 2-4。読みの
+                    // `GetAttrLocal2` と同じ条件: 途中の読みを照合する〔CPython のオブジェクトから読む・#21〕なら融合しない）
+                    Expr::Attr { object: base, attr: inner, node_id: inner_id, .. }
+                        if self.annotations.py_read(*inner_id).is_none() =>
+                    {
+                        self.as_local(base).map(|s| (s, inner))
+                    }
+                    _ => None,
+                } {
+                    let inner_idx = self.add_name(inner);
+                    self.emit(Op::SetAttrLocal2(slot, inner_idx, ni));
                 } else {
                     // #34: レシーバの評価中は値が 1 つ積まれている
                     self.pending = self.stmt_base.map(|d| d + 1);

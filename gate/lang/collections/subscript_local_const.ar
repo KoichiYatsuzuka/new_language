@@ -1,0 +1,79 @@
+# subscript_local_const.ar — 容器が局所変数で鍵が文字列の定数の添字の読み `d["k"]`（layout_plan.md 2-4 の `SubscriptLocalConst`）が、
+# 鍵を積む形（`Const; SubscriptLocal`）と同じ結果になること: 小さい辞書・大きい辞書（索引を持つ・9 個以上）・値が数でない辞書（読んだ
+# 値はコピー）・無い鍵のエラー（文面も同じ）・`__getitem__` を持つクラス（汎用の経路へ回る）・鍵の型が合わない辞書・何度も読む。
+# 比べる相手は、同じ鍵を変数に入れて読む形（鍵を積む命令になる）。
+from ...lib.check import check_eq
+
+class Table:
+    mut names: list[str]
+
+    fn __getitem__(let self, let k: str) -> int:
+        return len(k) * 100 + len(self.names)
+
+fn small(let d: dict[str, float]) -> float:
+    return d["gamma"] + d["alpha"]
+
+fn small_var(let d: dict[str, float]) -> float:
+    let g = "gamma"
+    let a = "alpha"
+    return d[g] + d[a]
+
+fn big(let d: dict[str, int]) -> int:
+    return d["k0"] + d["k5"] + d["k11"]
+
+fn big_var(let d: dict[str, int]) -> int:
+    let a = "k0"
+    let b = "k5"
+    let c = "k11"
+    return d[a] + d[b] + d[c]
+
+fn lists(let d: dict[str, list[int]]) -> list[int]:
+    mut xs = d["xs"]
+    xs.append(9)
+    return xs
+
+fn missing(let d: dict[str, int]) -> str:
+    try:
+        return str(d["nope"])
+    except KeyError as e:
+        return "KeyError: " + str(e)
+
+fn missing_var(let d: dict[str, int]) -> str:
+    let k = "nope"
+    try:
+        return str(d[k])
+    except KeyError as e:
+        return "KeyError: " + str(e)
+
+fn custom(let t: Table) -> int:
+    return t["abc"] + t["z"]
+
+# 鍵の型が `Any` の辞書: 文字列の "1" と整数の 1 は別の鍵
+fn any_keys(let d: dict[Any, str]) -> str:
+    return d["1"]
+
+fn many(let d: dict[str, float], let n: int) -> float:
+    mut acc = 0.0
+    for i in range(n):
+        acc += d["beta"]
+    return acc
+
+mut d: dict[str, float] = {"alpha": 1.0, "beta": 2.0, "gamma": 3.0}
+mut b: dict[str, int] = {}
+for i in range(12):
+    b["k" + str(i)] = i * 10
+mut ls: dict[str, list[int]] = {"xs": [1, 2]}
+mut k = 0
+while k < 2:
+    check_eq(small(d), 4.0, "small dict")
+    check_eq(small(d), small_var(d), "small dict = key on the stack")
+    check_eq(big(b), 160, "big dict")
+    check_eq(big(b), big_var(b), "big dict = key on the stack")
+    check_eq(lists(ls), [1, 2, 9], "a read value is a copy")
+    check_eq(ls["xs"], [1, 2], "the dict is unchanged")
+    check_eq(missing(b), missing_var(b), "missing key: same message")
+    check_eq(missing({"a": 1}), "KeyError: 'nope'", "missing key")
+    check_eq(custom(Table(["a", "b"])), 302 + 102, "__getitem__")
+    check_eq(any_keys({1: "int", "1": "str"}), "str", "str key vs int key")
+    check_eq(many(d, 1000), 2000.0, "repeated reads")
+    k += 1
