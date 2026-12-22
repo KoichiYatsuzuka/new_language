@@ -1,0 +1,73 @@
+# trait_let_field_error.ar — trait が宣言した `let` のフィールドは、`__init__` の外で付け替えることも中身を書き換えることもできない
+# （open_bugs.md の #4）
+#
+# 対になる正常系: trait_let_field.ar
+#
+# ⚠ 以前は、書き込みの検査がクラス自身のフィールドの表だけを引いたので、次の形がどれも静的にも実行時にも通った。修飾した書き方
+#   （`q::Named.f = ..`）は、根の変数が `let` でも trait の `const` でも静的に止まらなかった。
+
+trait Named:
+    let name: str
+    let items: list[int]
+    mut n: int
+    const K: list[int] = [1]
+
+    fn reset(mut self) -> None:
+        self.n = 0
+
+class Q(Named):
+    fn __init__(mut self, let s: str) -> None:
+        self.name = s
+        self.items = [1]
+        self.n = 0
+
+    fn rename(mut self) -> None:
+        self.name = "re"  # expect: static AssignToImmutableField
+
+    fn rename_qualified(mut self) -> None:
+        self::Named.name = "re"  # expect: static AssignToImmutableField
+
+mut q = Q("a")
+q.name = "out"  # expect: static AssignToImmutableField
+q.name += "!"  # expect: static AssignToImmutableField
+q::Named.name = "out"  # expect: static AssignToImmutableField
+q::Named.name += "!"  # expect: static AssignToImmutableField
+
+# trait 型の値を通しても同じ
+fn through_trait(mut t: Named) -> None:
+    t.name = "x"  # expect: static AssignToImmutableField
+
+# 中身の書き換え
+fn grow(mut xs: list[int]) -> None:
+    xs.append(7)
+q.items.append(2)  # expect: static ModifyLetField
+q.items[0] = 9  # expect: static ModifyLetField
+q::Named.items.append(2)  # expect: static ModifyLetField
+q::Named.items[0] = 9  # expect: static ModifyLetField
+grow(q.items)  # expect: static CallMutParamWithImmutableArg
+grow(q::Named.items)  # expect: static CallMutParamWithImmutableArg
+
+# 型引数を持つ trait
+trait Holder[T]:
+    let item: T
+class IntBox(Holder[int]):
+    mut k: int
+mut b = IntBox(1, 2)
+b.item = 5  # expect: static AssignToImmutableField
+
+# trait の `const` を修飾した名前で書く
+q::Named.K = [3]  # expect: static AssignToConst
+q::Named.K.append(3)  # expect: static ModifyConst
+
+# 根の変数が `let` なら、修飾した名前でも `mut` のフィールドに書けない
+class Outer:
+    mut q: Q
+let fixed = Q("a")
+let outer = Outer(Q("b"))
+fixed::Named.n = 5  # expect: static AssignToImmutable
+fixed::Named.n += 5  # expect: static AssignToImmutable
+outer.q::Named.n = 4  # expect: static AssignToImmutable
+
+# `mut` のフィールドは書ける
+q.n = 1
+q::Named.n = 2

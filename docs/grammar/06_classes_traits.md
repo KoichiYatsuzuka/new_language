@@ -71,6 +71,8 @@ Config.call_count += 1
 `p.a.bump()`）は静的エラー `cannot modify the contents of immutable field 'a' of class 'P'`（`ModifyLetField`）、`mut` の
 仮引数に渡すのは `CallMutParamWithImmutableArg`。メソッドの中（`self.a.x = ..`）と、`__init__` の中で最初に代入した後も同じ。
 読む・コピーを作る（`mut w = p.a`）・`let` の仮引数に渡すのは通る（`gate/lang/classes/let_field_contents.ar`）。
+実装する trait が宣言した `let` フィールドも同じ（`q.name = ..`・修飾した `q::Named.name = ..`・trait 型の値を通した `t.name = ..`・
+`gate/lang/classes/trait_let_field_error.ar`）。
 ⚠ 実行時はまだ見ない（`Any` を通した書き換えは通る・embedded_let_plan.md 3-2）。
 
 **`const` は値ごと不変**（クラス・trait・enum のメンバー・モジュールの `const` のどれでも同じ）。

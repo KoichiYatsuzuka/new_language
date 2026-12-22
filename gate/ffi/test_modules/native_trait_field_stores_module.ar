@@ -38,6 +38,22 @@ class Auto(HasN):
 class Oops(Error):
     mut num: int
 
+# `__init__` の中で trait の `let` を 2 度書く（2 度目は TypeError・open_bugs.md #4）
+class Twice(Named):
+    fn __init__(mut self, let qualified: bool) -> None:
+        self.name = "a"
+        if qualified:
+            self::Named.name = "b"
+        else:
+            self.name = "b"
+
+fn twice(let qualified: bool) -> str:
+    try:
+        let t = Twice(qualified)
+        return t.name
+    except TypeError as e:
+        return e.message
+
 # 注釈で決めたレシーバ
 fn set_through(mut c: Counter, let s: str, let k: int) -> None:
     c::HasN.label = s

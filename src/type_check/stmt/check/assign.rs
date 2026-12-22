@@ -31,7 +31,7 @@ impl TypeChecker {
         // | `m.x = 1` | import したモジュール | モジュールは `mutable: false` で束縛されている |
         //
         // これらは「不変な変数の中身を書き換えている」のではなく、**名前空間のメンバーへの代入**。
-        if matches!(target, Expr::Subscript { .. } | Expr::Attr { .. }) {
+        if matches!(target, Expr::Subscript { .. } | Expr::Attr { .. } | Expr::TraitAccess { .. }) {
             if let Some(name) = Self::path_root_ident(target) {
                 if let Some(info) = self.lookup(name) {
                     // ⚠⚠ **`Unresolved` / `Any` も除外する。** `compare_wasm_frontend` が

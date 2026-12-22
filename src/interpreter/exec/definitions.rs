@@ -273,7 +273,7 @@ impl Interpreter {
             {
                 // ⚠ 型注釈も運ぶ。`build_field_index` が slot 順の `field_tags`
                 //   （実行時型判定）を組むのに要る。
-                field_order.push((fname.clone(), *kind == FieldKind::Mut, type_ann.clone()));
+                field_order.push((fname.clone(), matches!(kind, FieldKind::Mut | FieldKind::StaticMut), type_ann.clone()));
                 if *access != Accessibility::Public {
                     trait_access.insert(fname.clone(), access.clone());
                 }
@@ -822,6 +822,18 @@ impl Interpreter {
 
         let (field_index, field_mutability_vec, field_tags, field_checks, field_count) =
             self.build_field_index(&own_field_order, bases);
+        // 名前で書く経路が引く表に、trait のフィールドも入れる（修飾した名前と、曖昧でない無修飾の名前）。スロットの表から作るので
+        // IC・生成コードの経路と同じ可変性になる。以前は自分のフィールドだけで、無い名前を可変とみなす側に倒れ、trait の `let` の
+        // フィールドが何度でも書けた（open_bugs.md #4）。
+        // ⚠ 組み込みの `Error` のフィールドは入れない（`e.message = ..` は今までどおり書ける・open_bugs.md #31）。
+        for (fname, &idx) in &field_index {
+            let error_field = crate::interpreter::value::ERROR_TRAIT_FIELDS
+                .iter()
+                .any(|(n, _)| field_index.get(format!("Error::{n}").as_str()) == Some(&idx));
+            if !error_field && !field_mutability.contains_key(fname) {
+                field_mutability.insert(fname.clone(), field_mutability_vec[idx]);
+            }
+        }
 
         // raw ブロックレイアウト（.claude/skills/c-abi-interop/SKILL.md P1）:
         // trait 継承なし・全フィールドがプリミティブ（int/float/C ABI 型）・24 フィールド以下の

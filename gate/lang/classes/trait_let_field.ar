@@ -1,0 +1,95 @@
+# trait_let_field.ar — trait が宣言した `let` のフィールドは、クラス自身の `let` のフィールドと同じく `__init__` で 1 度だけ書ける
+# （open_bugs.md の #4）
+#
+# 対になる禁止の形: trait_let_field_error.ar。コンパイル済みコード: gate/ffi/native_trait_field_stores.ar
+#
+# ⚠ 以前は、名前で書く経路の表が trait のフィールドを持たず、trait の `let` を可変として書いていた（`setattr` でも、`__init__` の中の
+#   2 度目の代入でも通り、コンパイル済みコードとも違った）。
+
+from ...lib.check import check, check_eq
+
+trait Named:
+    let name: str
+    let items: list[int]
+    mut n: int
+
+# 明示した `__init__`: 修飾しない名前でも修飾した名前でも、最初の代入は通る
+class Q(Named):
+    let own: str
+
+    fn __init__(mut self, let s: str) -> None:
+        self.name = s
+        self::Named.items = [1, 2]
+        self.n = 0
+        self.own = s
+
+    fn bump(mut self) -> None:
+        self.n += 1
+        self::Named.n += 1
+
+# 合成した `__init__`
+class Auto(Named):
+    mut extra: int
+
+mut q = Q("a")
+q.bump()
+q.n += 5
+q::Named.n = q.n + 1
+check_eq([q.name, q::Named.name, q.items, q.n, q.own], ["a", "a", [1, 2], 8, "a"], "the first assignment, and mut fields stay writable")
+mut a = Auto("b", [3], 4, 5)
+a.n = 6
+check_eq([a.name, a.items, a.n, a.extra], ["b", [3], 6, 5], "the synthesized __init__")
+
+# 読む・コピーを作る・`let` の仮引数に渡すのは通る
+fn total(let xs: list[int]) -> int:
+    return sum(xs)
+mut mine = q.items
+mine.append(3)
+check_eq([mine, q.items, total(q.items), total(q::Named.items)], [[1, 2, 3], [1, 2], 3, 3], "reading and copying")
+
+# trait 型の値でも `mut` のフィールドは書ける
+fn set_n(mut t: Named, let k: int) -> None:
+    t.n = k
+set_n(q, 30)
+check_eq(q.n, 30, "a mut field through a trait-typed parameter")
+
+# 2 つの trait が同じ名前を持ち、片方だけが `let`: もう片方は書ける
+trait A:
+    let hp: int
+trait B:
+    mut hp: int
+class G(A, B):
+    fn __init__(mut self) -> None:
+        self::A.hp = 1
+        self::B.hp = 2
+mut g = G()
+g::B.hp = 5
+check_eq([g::A.hp, g::B.hp], [1, 5], "the same name in two traits")
+
+# 名前で書く形は実行時に止まる
+mut caught = ""
+try:
+    setattr(q, "name", "z")
+except TypeError as e:
+    caught = str(e)
+check_eq([caught, q.name], ["cannot assign to immutable field 'name'", "a"], "setattr on a let trait field")
+setattr(q, "n", 31)
+check_eq(q.n, 31, "setattr on a mut trait field")
+
+# `__init__` の中の 2 度目の代入も、クラス自身の `let` と同じく実行時に止まる
+class Twice(Named):
+    fn __init__(mut self, let qualified: bool) -> None:
+        self.name = "a"
+        if qualified:
+            self::Named.name = "b"
+        else:
+            self.name = "b"
+
+for how in [False, True]:
+    mut stopped = False
+    try:
+        print(Twice(how))
+    except TypeError as e:
+        stopped = True
+        check("cannot assign to immutable" in str(e), "the message of the second assignment")
+    check(stopped, "the second assignment in __init__")

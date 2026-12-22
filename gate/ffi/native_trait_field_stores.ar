@@ -14,3 +14,5 @@ check_eq(m.auto_loop(100), 5150, "the synthesized __init__ writes trait fields")
 mut a = m.Auto(1, 2.0, "a", None, 3)
 check_eq([a.n, a.w, a.label, a.any, a.own], [1, 2.0, "a", None, 3], "the synthesized __init__ called from the VM")
 check_eq(m.oops_loop(10), [45, "m9"], "the synthesized __init__ of an exception writes message")
+# trait の `let` への 2 度目の代入は VM と同じく止まる（open_bugs.md #4）
+check_eq([m.twice(False), m.twice(True)], ["cannot assign to immutable field 'name'", "cannot assign to immutable trait field 'name'"], "the second write of a let trait field")

@@ -29,6 +29,16 @@ class Oops(Error):
         ...
 
 
+class Twice(Named):
+    fn __init__(mut self, qualified: bool) -> None:
+        ...
+    fn __init__(mut self, name: str) -> None:
+        ...
+
+
+fn twice(qualified: bool) -> str:
+    ...
+
 fn set_through(mut c: Counter, s: str, k: int) -> None:
     ...
 

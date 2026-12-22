@@ -305,7 +305,9 @@ impl TypeChecker {
         match expr {
             Expr::Ident { name, .. } => Some(name.as_str()),
             Expr::Subscript { object, .. } => Self::path_root_ident(object),
-            Expr::Attr { object, .. } => Self::path_root_ident(object),
+            // `o::T.f`（trait 修飾）も同じ経路。以前は `None`（一時値）に倒れ、`let q` の `q::T.n = 5` が静的に止まらなかった
+            // （open_bugs.md #4）。
+            Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } => Self::path_root_ident(object),
             _ => None,
         }
     }
@@ -454,7 +456,7 @@ impl TypeChecker {
                         return Some(ReadOnly::Const { owner: c, member: attr.clone() });
                     }
                     // インスタンスの `let` フィールド: 中身も書き換えられない（embedded_let_plan.md D-1）
-                    Some((MemberOwner::Class(c), false)) if self.registry.field_is_mutable(&c, attr) == Some(false) => {
+                    Some((MemberOwner::Class(c), false)) if self.instance_field_mutable(&c, attr) == Some(false) => {
                         return Some(ReadOnly::LetField { class_name: c, field_name: attr.clone() });
                     }
                     Some((MemberOwner::Module { vars, .. }, _)) => {
@@ -469,6 +471,16 @@ impl TypeChecker {
                         }
                     }
                     _ => {}
+                }
+                self.readonly_on_path(object)
+            }
+            // `o::T.f`: 持ち主は trait `T`（open_bugs.md #4）
+            Expr::TraitAccess { object, trait_name, attr } => {
+                if self.is_const_member(trait_name, attr) {
+                    return Some(ReadOnly::Const { owner: trait_name.clone(), member: attr.clone() });
+                }
+                if self.instance_field_mutable(trait_name, attr) == Some(false) {
+                    return Some(ReadOnly::LetField { class_name: trait_name.clone(), field_name: attr.clone() });
                 }
                 self.readonly_on_path(object)
             }
@@ -680,6 +692,9 @@ impl TypeChecker {
     /// 2. 書き込む先の**入れ物の経路に書き換えられないもの**がある（`C.L[0] = ..` / `C.O.x = ..` /
     ///    `g.LL[0] = ..`）なら `ModifyConst` / `AssignToImmutable`（[`Self::readonly_on_path`]）。
     /// 3. `obj.attr = ..` で `attr` が `let` フィールドなら `AssignToImmutableField`（`__init__` の中の `self` は除く）。
+    ///    実装する trait が宣言した `let` フィールドも同じ（[`Self::instance_field_mutable`]）。
+    ///
+    /// `obj::T.attr = ..`（trait 修飾）は、持ち主を trait `T` として同じ 1〜3 を見る（open_bugs.md #4）。
     ///
     /// ⚠⚠ **1・2 は `__init__` の免除より先に見る**。`__init__` で許すのは `let` フィールドの初回代入で、
     ///    `const` は `__init__` の中でも書き換えられない（実行時も `TypeError: cannot assign to class
@@ -692,12 +707,15 @@ impl TypeChecker {
                 let at = if attr_span.line != 0 { attr_span } else { span };
                 (object.as_ref(), Some(attr.as_str()), Some(at.clone()))
             }
+            // ⚠ `Expr::TraitAccess` も位置を持たない（文の位置で知らせる）。
+            Expr::TraitAccess { object, attr, .. } => (object.as_ref(), Some(attr.as_str()), None),
             Expr::Subscript { object, .. } => (object.as_ref(), None, None),
             _ => return,
         };
-        let owner = match attr {
-            Some(_) => self.member_owner(object),
-            None => None,
+        let owner = match (target, attr) {
+            (Expr::TraitAccess { trait_name, .. }, _) => Some((MemberOwner::Class(trait_name.clone()), false)),
+            (_, Some(_)) => self.member_owner(object),
+            (_, None) => None,
         };
         // インスタンス経由のデータディスクリプタへの代入は `__set__` を呼ぶだけでメンバーを書き換えない
         // （python_builtins_plan.md のタスク 1-12）。`const` に置いたディスクリプタでもエラーにしない。
@@ -745,7 +763,7 @@ impl TypeChecker {
         if via_type_value || data_descriptor || (is_self && self.state.current_fn() == Some("__init__")) {
             return;
         }
-        if self.registry.field_is_mutable(&class_name, attr) == Some(false) {
+        if self.instance_field_mutable(&class_name, attr) == Some(false) {
             self.report_error(StaticTypeError {
                 kind: TypeErrorKind::Mutability(MutabilityError::AssignToImmutableField {
                     field_name: attr.to_string(),
@@ -754,6 +772,26 @@ impl TypeChecker {
                 span,
             });
         }
+    }
+
+    /// インスタンスのフィールド `owner.field` が `mut` 宣言か。`owner` がクラスなら、自分の宣言と**実装する trait の宣言**
+    /// （`declared_field_type` と同じ範囲）、trait ならその宣言を見る。宣言が見つからなければ `None`。
+    ///
+    /// ⚠ 以前は書き込みの検査がクラス自身の表（`registry.field_is_mutable`）だけを引いたので、trait の `let` の
+    ///   フィールドへの代入（`q.name = ..`・`self.name = ..`・`q.items.append(..)`）が通っていた（open_bugs.md #4）。
+    /// ⚠ 2 つの trait が同じ名前を持つときの無修飾の名前は `None`（`AmbiguousTraitField` が知らせる）。
+    /// ⚠ 組み込みの `Error` のフィールド（`e.message = ..`）は trait の表に載っていないので `None`（書ける・open_bugs.md #31）。
+    pub(super) fn instance_field_mutable(&self, owner: &str, field: &str) -> Option<bool> {
+        if let Some(m) = self.registry.field_is_mutable(owner, field) {
+            return Some(m);
+        }
+        if self.ambiguous_trait_field(owner, field).is_some() {
+            return None;
+        }
+        std::iter::once(owner)
+            .chain(self.registry.class_bases(owner).unwrap_or(&[]).iter().map(String::as_str))
+            .find_map(|t| self.registry.trait_field_details(t)?.get(field))
+            .map(|(kind, _)| !matches!(kind, crate::ast::FieldKind::Let))
     }
 
     /// `owner.member` が **`const` なメンバー**か（代入できないメンバー）。
