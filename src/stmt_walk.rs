@@ -390,3 +390,29 @@ fn expr_has_loop_yield(e: &Expr) -> bool {
     });
     found
 }
+
+/// 文の列 `stmts` のどこかに、この本体から抜ける `return` があるか（`gen` の本体に書けないことの確かめ）。入れ子の `fn` / `gen` /
+/// クラス・非同期のタスクの中は別の本体なので数えない。
+/// ⚠ 式の中（`let y = if c ->int: return 5`）へは降りない: そこの `return` はどの関数でも書けず、型検査が位置つきで弾く。
+/// ⚠ 以前はパーサが自前で数え、`match` のアームと `try` の本体・`except`・`finally` へ降りなかった（open_bugs.md の #27・2026-12-23）。
+pub fn body_has_return(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| {
+        if matches!(s, Stmt::Return(..)) {
+            return true;
+        }
+        let mut found = false;
+        each_subpart(s, &mut |part| {
+            found = found
+                || match part {
+                    StmtPart::Control(b) => body_has_return(b),
+                    // 別の本体
+                    StmtPart::FnBody { .. } | StmtPart::GenBody(_) | StmtPart::AsyncBody(_) => false,
+                    StmtPart::TypeBody(_) | StmtPart::ProtocolBody(_) | StmtPart::ModuleBody(_) => false,
+                    // 式（上の ⚠）と、文が束縛する名前
+                    StmtPart::Expr(_) | StmtPart::MatchPattern(_) => false,
+                    StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) | StmtPart::TargetName(_) => false,
+                };
+        });
+        found
+    })
+}

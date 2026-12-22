@@ -11,7 +11,7 @@
 fn takes_ints(let p: Ptr[int32]) -> None:
     return
 
-fn wrong_elem(let p: Ptr[int]) -> None:   # expect: static PtrElemNotCType
+fn wrong_elem(let p: Ptr[int]) -> None:   # expect: static PtrElemNotCType "a C type with its width (int8"
     return
 
 fn bare(let p: Ptr) -> None:   # expect: static BareContainerAnnotation

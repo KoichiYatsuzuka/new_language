@@ -258,7 +258,7 @@ impl AnnotationError {
                 )
             }
             Self::PtrElemNotCType { elem, what } => format!(
-                "{what}: {} cannot be the element of a Ptr; write a C type with its width                  (int8 … int64, uint8 … uint64, float32, float64), a struct, or void",
+                "{what}: {} cannot be the element of a Ptr; write a C type with its width (int8 … int64, uint8 … uint64, float32, float64), a struct, or void",
                 hl_q(&elem.to_string()),
             ),
             Self::ArrowCollectionInPython { elem, what } => format!(

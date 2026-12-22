@@ -1,0 +1,8 @@
+# py_typing_names_error.ar — Python のクラスのメソッドの `Union[..]` の仮引数が、入らない型を静的に止めること
+# （open_bugs.md の #55・2026-12-23。正常系は py_typing_names.ar）。
+import[py] test_modules.py_typing_names as m
+
+mut f = m.Font()
+f.render(1.5, 2)   # expect: static CallArgTypeMismatch "expects 'Union[str, bytes, None]' but got 'float'"
+f.render("a", "b")   # expect: static CallArgTypeMismatch "expects 'Union[int, float]' but got 'str'"
+f.spacing("c")   # expect: static CallArgTypeMismatch "but got 'str'"

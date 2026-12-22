@@ -447,3 +447,20 @@ fn new_type_value_is_not_passed_to_a_mut_parameter() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(!ann.has_as_base(), "a mut parameter must not receive the value part");
 }
+
+/// エラーの文面に、改行をまたいで書いた文字列の字下げが残らないこと（open_bugs.md の #29・2026-12-23）。
+#[test]
+fn messages_keep_no_indentation_of_the_source() {
+    let sources = [
+        "class Node:\n    let v: int\n    let next: Node\n",
+        "class C:\n    mut n: int\n    fn f(self) -> int:\n        ...\n",
+        "fn f(let p: Ptr[str]) -> None:\n    pass\n",
+    ];
+    let mut messages: Vec<String> = sources.iter().flat_map(|s| super::check(s)).map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), sources.len(), "{messages:?}");
+    let ambiguous = "trait A:\n    fn f(self) -> int:\n        return 1\ntrait B:\n    fn f(self) -> int:\n        return 2\nclass C(A, B):\n    mut n: int\n";
+    messages.push(Parser::new(Lexer::new(ambiguous, "").tokenize(), None).parse_program().expect_err("ambiguous").to_string());
+    for m in messages {
+        assert!(!m.contains("  "), "{m:?}");
+    }
+}

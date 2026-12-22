@@ -1,0 +1,11 @@
+# gen_return_in_try_error.ar — `gen` の中の値つきの `return` は、`try` の `finally` の中でもエラー（open_bugs.md の #27・2026-12-23）。
+# 対になる正常系: generator_nesting.ar
+
+gen h() -> int:
+    yield 1
+    try:
+        pass
+    finally:
+        return 5
+
+print("unreachable")   # expect: parse - "must not contain a `return` statement"

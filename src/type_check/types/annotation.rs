@@ -2,28 +2,26 @@
 
 use super::{FnTypeParam, InferredType, MetaKind, PtrElem};
 
-/// 文字列 `s` を、括弧（`open` / `close` の字）の深さ 0 のカンマで分割する。
-fn split_commas<'a>(s: &'a str, open: &[char], close: &[char]) -> Vec<&'a str> {
+/// 文字列 `s` を、括弧（`[..]` と `function{..}` の `{..}`）の外のカンマで分割する。
+/// ⚠ 以前は型引数の分割だけ `{..}` を数えず、`Union[function{a: int, b: int}->int, None]` が仮引数のカンマで切れて型として読めなく
+///   なり、値の型が検査されなかった（open_bugs.md の #26・2026-12-23）。
+fn split_top_level_commas(s: &str) -> Vec<&str> {
     let mut result = Vec::new();
     let mut depth = 0usize;
     let mut start = 0;
     for (i, c) in s.char_indices() {
-        if open.contains(&c) {
-            depth += 1;
-        } else if close.contains(&c) {
-            depth = depth.saturating_sub(1);
-        } else if c == ',' && depth == 0 {
-            result.push(&s[start..i]);
-            start = i + 1;
+        match c {
+            '[' | '{' => depth += 1,
+            ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                result.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
         }
     }
     result.push(&s[start..]);
     result
-}
-
-/// 型引数の並びを分割する（`[` `]` だけを数える）。
-fn split_top_level_commas(s: &str) -> Vec<&str> {
-    split_commas(s, &['['], &[']'])
 }
 
 /// `ann` が `名前[中身]` の形なら中身。`prefix` は `[` まで（`"list["`）。
@@ -59,7 +57,7 @@ pub(super) fn parse(ann: &str) -> Option<InferredType> {
     if let Some(ty) = parse_container(ann) {
         return Some(ty);
     }
-    if let Some(rest) = ann.strip_prefix("function") {
+    if let Some(rest) = crate::builtin_names::fn_type_rest(ann) {
         return parse_fn_type(rest);
     }
     // C ABI 型（int32 等）は基底型（int/float）の別名として扱う
@@ -298,7 +296,7 @@ fn parse_fn_type(rest: &str) -> Option<InferredType> {
         Some((open, close)) => {
             let end = find_closing_bracket(rest, open, close)?;
             let inner = &rest[1..end];
-            let parts = if inner.trim().is_empty() { Vec::new() } else { split_commas(inner, &['[', '{'], &[']', '}']) };
+            let parts = if inner.trim().is_empty() { Vec::new() } else { split_top_level_commas(inner) };
             let mut out = Vec::new();
             for (i, part) in parts.iter().enumerate() {
                 let p = part.trim();

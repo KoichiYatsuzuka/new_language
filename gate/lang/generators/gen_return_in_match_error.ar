@@ -1,0 +1,11 @@
+# gen_return_in_match_error.ar — `gen` の中の値つきの `return` は、`match` のアームの中でもエラー（open_bugs.md の #27・2026-12-23）。
+# 以前は `if` / `for` / `while` の中だけを見ていた。対になる正常系: generator_nesting.ar
+
+gen g(let n: int) -> int:
+    yield 1
+    match n:
+        case 1:
+            return 5
+    yield 2
+
+print("unreachable")   # expect: parse - "must not contain a `return` statement"

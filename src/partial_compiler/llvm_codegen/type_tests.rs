@@ -45,7 +45,7 @@ pub(super) fn tag_answer(tag: u64, t: &str) -> Option<bool> {
 /// 例: `inst_answer("None")` は `Some(false)`、`inst_answer("object")` は `Some(true)`、`inst_answer("Node")` は `None`
 pub(super) fn inst_answer(t: &str) -> Option<bool> {
     let t = t.trim();
-    if t == "function" || t.starts_with("function[") || t.starts_with("function->") {
+    if crate::builtin_names::fn_type_rest(t).is_some() {
         return None;
     }
     if t == "Undefined" {

@@ -1,0 +1,23 @@
+# nested_field_assign.ar — 入れ子のフィールドへの代入（`b.pos.x = v`）（open_bugs.md の #17・2026-12-23）。
+# 対になる禁止の形: nested_field_assign_error.ar
+from ...lib.check import check_eq
+
+class Vec2:
+    mut x: float
+    mut y: float
+
+class Body:
+    mut pos: Vec2
+    mut tags: list[Vec2]
+
+mut b = Body(Vec2(1.0, 2.0), [Vec2(3.0, 4.0)])
+b.pos.x = 1.5
+b.pos.y = 7.0
+b.pos.x += 1.0
+b.tags[0].y = 9.0
+check_eq([b.pos.x, b.pos.y, b.tags[0].y], [2.5, 7.0, 9.0], "nested writes")
+b.pos = Vec2(0.0, 0.5)
+check_eq([b.pos.x, b.pos.y], [0.0, 0.5], "the whole field")
+mut bs = [b]
+bs[0].pos.x = 8.0
+check_eq(bs[0].pos.x, 8.0, "through a subscript")

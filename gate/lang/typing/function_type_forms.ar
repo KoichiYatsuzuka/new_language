@@ -1,0 +1,34 @@
+# function_type_forms.ar — 注釈の `function{..}->T` を Union の中と別の名前から見分けること（open_bugs.md の #25・#26・2026-12-23）。
+# 名前が `function` で始まるクラスは関数の型ではない。`{..}` の中の `,` は Union の区切りではない。
+# 対になる禁止の形: function_type_forms_error.ar
+from ...lib.check import check, check_eq
+
+class functional:
+    mut n: int
+
+fn read(let f: functional) -> int:
+    return f.n
+
+let x: functional = functional(3)
+check_eq(read(x), 3, "a class whose name starts with function")
+check(x is functional, "is functional")
+check(not (x is function), "an instance is not a function")
+
+fn add(let a: int, let b: int) -> int:
+    return a + b
+
+let k: Union[function{let a: int, let b: int}->int, None] = add
+check(k is function, "the function member of a Union")
+if k is function:
+    check_eq(k(1, 2), 3, "call after the type test")
+
+let none: Union[function{let a: int, let b: int}->int, None] = None
+check(none is None, "the None member of a Union")
+
+fn pick(let f: Union[function{let a: int, let b: int}->int, int]) -> int:
+    if f is int:
+        return f
+    return f(20, 3)
+
+check_eq(pick(add), 23, "Union parameter, function")
+check_eq(pick(7), 7, "Union parameter, int")

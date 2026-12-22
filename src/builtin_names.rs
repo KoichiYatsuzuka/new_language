@@ -146,15 +146,25 @@ pub(crate) fn protocol_arity(name: &str) -> Option<usize> {
 /// 小文字で始まる組み込みの型の名前（C ABI の型は `ast::c_abi_base_type`）。
 const LOWERCASE_TYPE_NAMES: &[&str] = &[
     "int", "uint", "float", "complex", "str", "bytes", "bool", "list", "fixed_list", "list_like", "dict", "set",
-    "frozenset", "py_list", "py_set", "py_dict", "tuple", "type", "object", "meta_instance", "meta_function",
+    "frozenset", "py_list", "py_set", "py_dict", "tuple", "type", "object", "function", "meta_instance", "meta_function",
     "meta_class", "meta_member",
 ];
 
+/// 型の注釈 `ann` が関数の型（`function`・`function[..]->R`・`function{..}->R`・`function->R`）なら、`function` の後ろ。
+/// 型検査・実行時の型の照合・生成コードの全部が、関数の型かをこれで見分ける。
+///
+/// 例: `fn_type_rest("function[int]->str")` は `Some("[int]->str")`、`fn_type_rest("functional")` は `None`
+/// ⚠ 以前は `function` で始まる名前を全部、関数の型と読んだ（クラス `functional` を注釈に書くと静的なエラー・open_bugs.md の #25・
+///   2026-12-23）。実行時の側は `function{..}` を知らず、クラスの名前として探した。
+pub(crate) fn fn_type_rest(ann: &str) -> Option<&str> {
+    let rest = ann.strip_prefix("function")?;
+    (rest.is_empty() || rest.starts_with(['[', '{']) || rest.starts_with("->")).then_some(rest)
+}
+
 /// 小文字で始まる名前 `name` が、組み込みの型の名前か（`int` / `py_list` / `int32` …）。
 /// ⚠ 大文字で始まる名前（`Any` / `Self` …）は見ない。型検査器の `builtins::is_conversion` は両方を見る。
-/// ⚠ `function` で始まる名前は全部、関数の型と読む（`InferredType::from_ann` と同じ・open_bugs.md #25）。
 pub(crate) fn is_lowercase_type_name(name: &str) -> bool {
-    name.starts_with("function") || LOWERCASE_TYPE_NAMES.contains(&name) || crate::ast::c_abi_base_type(name).is_some()
+    LOWERCASE_TYPE_NAMES.contains(&name) || crate::ast::c_abi_base_type(name).is_some()
 }
 
 #[cfg(test)]

@@ -81,12 +81,12 @@ fn counts(mut h: H, let k: int) -> int:
         i += 1
     return h.n.n
 
-# `int` の値を `float` のフィールドへ（書くときに変換する）
+# `int` の計算を `float` のフィールドへ（`float(..)` を書く。`int` のまま書くのは静的なエラー・open_bugs.md の #17・2026-12-23）
 fn promotes(mut h: H, let k: int) -> float:
     mut s = 0.0
     mut i = 0
     while i < k:
-        h.w.y = h.n.n + i
+        h.w.y = float(h.n.n + i)
         s = s + h.w.y
         i += 1
     return s

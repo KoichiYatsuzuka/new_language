@@ -240,7 +240,7 @@ impl Parser {
             self.note_doc(decl_h, doc);
         }
         // ジェネレータ本体に return 文が含まれていないか検証
-        if Self::body_has_return(&body) {
+        if crate::stmt_walk::body_has_return(&body) {
             return Err(format!(
                 "ParseError: generator function `{name}` must not contain a `return` statement"
             ));
@@ -253,42 +253,6 @@ impl Parser {
             body,
             access: Accessibility::Public,
         })
-    }
-
-    /// 文のリストに `return` 文が含まれるかを再帰的に検査する。
-    ///
-    /// ネストされた `fn`/`gen` 定義の内部には降りない（それらは独自の return スコープを持つ）。
-    ///
-    /// # 引数
-    /// - `stmts`: 検査対象の文のスライス
-    ///
-    /// # 戻り値
-    /// `return` 文が見つかれば `true`、見つからなければ `false`
-    pub(crate) fn body_has_return(stmts: &[Stmt]) -> bool {
-        for stmt in stmts {
-            match stmt {
-                Stmt::Return(_, _) => return true,
-                Stmt::If {
-                    branches,
-                    else_body,
-                    span: _,
-                } => {
-                    if branches.iter().any(|(_, b)| Self::body_has_return(b)) {
-                        return true;
-                    }
-                    if else_body.as_deref().is_some_and(Self::body_has_return) {
-                        return true;
-                    }
-                }
-                Stmt::While { body, .. } | Stmt::For { body, .. } | Stmt::Block(body)
-                    if Self::body_has_return(body) => {
-                        return true;
-                    }
-                // Do not descend into nested fn/gen — they have their own return scope.
-                _ => {}
-            }
-        }
-        false
     }
 
     /// 現在位置から `NEWLINE INDENT ELLIPSIS` の列が続くかを確認する。

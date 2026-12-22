@@ -121,8 +121,8 @@ pub(super) fn union_members(ann: &str) -> Option<Vec<String>> {
     let (mut depth, mut start) = (0i32, 0);
     for (i, ch) in body.char_indices() {
         match ch {
-            '[' => depth += 1,
-            ']' => depth -= 1,
+            '[' | '{' => depth += 1,
+            ']' | '}' => depth -= 1,
             c if c == sep && depth == 0 => {
                 out.push(body[start..i].trim().to_string());
                 start = i + 1;

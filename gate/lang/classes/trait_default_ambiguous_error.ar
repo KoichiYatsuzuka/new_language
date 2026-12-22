@@ -1,0 +1,16 @@
+# trait_default_ambiguous_error.ar — 2 つの trait から同じ名前の既定の実装を受け継ぐクラスはエラー。
+# エラーはクラスの本体を読み終えた所（次の文）で出る。文面は open_bugs.md の #29（2026-12-23）で直した。
+# 対になる正常系: trait_conformance.ar
+
+trait A:
+    fn f(self) -> int:
+        return 1
+
+trait B:
+    fn f(self) -> int:
+        return 2
+
+class C(A, B):
+    mut n: int
+
+print("unreachable")   # expect: parse - "inherits a default implementation of `f` from both `A` and `B`"

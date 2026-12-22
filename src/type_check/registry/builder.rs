@@ -78,7 +78,12 @@ pub(in crate::type_check) struct TypeRegistryBuilder {
 ///   置き換わってしまう。モジュールが同名の宣言を持ちつつ別名で別モジュールの同名を指す形だけの穴）。
 pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt]) -> (Vec<Stmt>, NameScope) {
     let mut scope = NameScope::default();
+    // 関数の名前（型ではないので、型注釈の中の同じ綴りは置き換えない）
+    let mut functions: HashSet<&str> = HashSet::new();
     for st in body {
+        if let Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } = st {
+            functions.insert(name.as_str());
+        }
         match st {
             Stmt::ClassDef { name, .. }
             | Stmt::TraitDef { name, .. }
@@ -110,13 +115,19 @@ pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt]) -> (Vec<Stmt>, Na
     }
     let map = &scope.names;
     let q = |s: &str| crate::template_subst::subst_type(s, map);
+    // ⚠⚠ 型注釈に使う表には関数の名前を入れない（open_bugs.md の #55・2026-12-23）。Python の `typing.Union` / `typing.Self` は
+    //   関数（`@_SpecialForm def Union(..)`）なので、`from typing import Union` したモジュールではその宣言が写され、メソッドの
+    //   仮引数の `Union[str, None]` が `m.Union[str, None]` という別の型になって、正しい呼び出しがすべてエラーだった。
+    //   `def set(..)` のように組み込みの型と同じ名前の関数を持つモジュールも同じ。
+    let types: HashMap<String, String> =
+        map.iter().filter(|(k, _)| !functions.contains(k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
     let out = body
         .iter()
         .map(|st| {
             if matches!(st, Stmt::Import { .. } | Stmt::FromImport { .. }) {
                 return st.clone();
             }
-            let mut st = crate::template_subst::subst_stmts(std::slice::from_ref(st), map)
+            let mut st = crate::template_subst::subst_stmts(std::slice::from_ref(st), &types)
                 .pop()
                 .unwrap_or_else(|| st.clone());
             match &mut st {

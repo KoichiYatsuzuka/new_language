@@ -121,7 +121,7 @@ impl DefinitionError {
                 hl_q(type_name), hl_q(protocol_name), reason
             ),
             Self::SelfReferentialField { class_name, field_name } => format!(
-                "field {} of class {} cannot hold {} by value (the structure would be infinitely nested);                  wrap it — {} or {} — so the nesting can terminate",
+                "field {} of class {} cannot hold {} by value (the structure would be infinitely nested); wrap it — {} or {} — so the nesting can terminate",
                 hl_q(field_name), hl_q(class_name), hl_q(class_name),
                 hl_q(&format!("Option[{class_name}]")), hl_q(&format!("list[{class_name}]"))
             ),
@@ -130,7 +130,7 @@ impl DefinitionError {
                 hl_q(decorator), hl_q(type_name)
             ),
             Self::VirtualMethodInClass { class_name, method_name } => format!(
-                "class {} cannot declare virtual method {} (a `...` body);                  virtual methods belong to traits — give it a real body,                  or move the declaration into a trait that {} implements",
+                "class {} cannot declare virtual method {} (a `...` body); virtual methods belong to traits — give it a real body, or move the declaration into a trait that {} implements",
                 hl_q(class_name), hl_q(method_name), hl_q(class_name)
             ),
             Self::TraitConformanceFailed { class_name, trait_name, reason } => format!(

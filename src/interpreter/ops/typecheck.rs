@@ -133,7 +133,7 @@ pub(crate) fn primitive_ann_matches(ann: &str, val: &Value) -> Option<bool> {
         // ⚠ 引数と戻り値の型を書いた形（`function[int]->str`・`function->int`）も、ほかの容器と同じく外側だけ見る（呼べるか）。
         //    署名は静的検査の担当。以前は書いた形が `value_is_type` へ落ちて関数の値に合わず、`loop_yield one` を
         //    `->list[function[]->int]` に積むと `TypeError` になった（open_bugs.md #82）。
-        _ if ann == "function" || ann.starts_with("function[") || ann.starts_with("function->") => match val {
+        _ if crate::builtin_names::fn_type_rest(ann).is_some() => match val {
             Value::Function(_)
             | Value::OverloadedFn(_)
             | Value::GeneratorFn(_)

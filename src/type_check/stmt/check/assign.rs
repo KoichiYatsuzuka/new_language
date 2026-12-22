@@ -201,9 +201,9 @@ impl TypeChecker {
             }
             return;
         }
-        // レシーバのクラス名。**推論を伴わない**スコープ引きで求める（`self` も
-        // `NamedInstance(現在のクラス)` として束縛されているので同じ経路で引ける）。
-        // 識別子以外のレシーバ（`f().x = v` など）は保守的に検査しない。
+        // レシーバのクラス名。識別子は**推論を伴わない**スコープ引きで求める（`self` も `NamedInstance(現在のクラス)` として束縛されている
+        // ので同じ経路で引ける。変数として引けないクラス名もここ）。ほかの式（`b.pos.x = v` / `xs[0].x = v` / `f().x = v`）は推論した型。
+        // ⚠ 以前は識別子でないレシーバを丸ごと見送り、`b.pos.y = 7`（`float` のフィールド）が通った（open_bugs.md の #17・2026-12-23）。
         // ⚠ `GenericInstance{Box,[int]}` も取りこぼさないこと（A-2）。`NamedInstance` だけを
         //    見ていると、テンプレートクラスのインスタンスに対する検査が**黙って消える**。
         let (class_name, subst) = match object.as_ref() {
@@ -211,7 +211,13 @@ impl TypeChecker {
                 Some(pair) => pair,
                 None => return,
             },
-            _ => return,
+            _ => {
+                let instance = if let InferredType::TypeValOf(inner) = &recv { inner } else { &recv };
+                match self.class_and_subst(instance) {
+                    Some(pair) => pair,
+                    None => return,
+                }
+            }
         };
         // `__setattr__` を上書きした Python のクラスへの代入は、値を上書きの仮引数が受ける（宣言型と突き合わせない・#10）。
         if self.class_has_setattr_hook(&class_name) {
@@ -234,7 +240,7 @@ impl TypeChecker {
                     Some(info) => matches!(info.ty, InferredType::TypeValOf(_)),
                     None => true, // 変数として引けないクラス名（`receiver_class` の doc）
                 },
-                _ => false,
+                _ => matches!(recv, InferredType::TypeValOf(_)),
             };
             if d.is_data && !via_class {
                 d.write.unwrap_or(InferredType::Unresolved)

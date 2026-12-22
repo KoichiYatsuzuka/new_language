@@ -1,0 +1,20 @@
+# py_typing_names.ar — Python のクラスのメソッドの注釈の `Union[..]` / `Self` を、モジュールの型と取り違えないこと
+# （open_bugs.md の #55・2026-12-23）。`typing.Union` は関数なので、`from typing import Union` したモジュールではその宣言が写され、
+# メソッドの仮引数の型が `test_modules.py_typing_names.Union[str, bytes, None]` になって、正しい呼び出しがすべて静的なエラーだった。
+# モジュールが `set` のような組み込みの型と同じ名前の関数を持つときも同じ。
+#
+# 対になるエラーの例: py_typing_names_error.ar
+from ..lib.check import check_eq
+import[py] test_modules.py_typing_names as m
+
+mut f = m.Font()
+check_eq(f.render("abc", 2), 6, "str and int")
+check_eq(f.render(None, 1.5), 0, "None and float")
+check_eq(f.spacing(4), 4, "Optional parameter")
+check_eq(f.spacing(), "none", "Union result")
+check_eq(f.bigger().render("ab", 1), 2, "Self result")
+mut sizes: py_set[int] = f.sizes()
+check_eq(len(sizes), 2, "set[int] next to a function named set")
+check_eq(m.set("a", 1), "a=1", "a function named set")
+let size: Option[int] = f.size
+check_eq(size, 3, "Union attribute")

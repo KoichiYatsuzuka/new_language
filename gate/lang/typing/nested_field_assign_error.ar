@@ -1,0 +1,20 @@
+# nested_field_assign_error.ar — 入れ子のフィールドへの代入も、値の型をフィールドの宣言と照らす（open_bugs.md の #17・2026-12-23）。
+# 以前は `b.x = "s"` のような 1 段の代入だけを照らしていた。
+# 対になる正常系: nested_field_assign.ar
+
+class Vec2:
+    mut x: float
+    mut y: float
+
+class Body:
+    mut pos: Vec2
+
+fn field(mut b: Body) -> None:
+    b.pos.x = "s"   # expect: static FieldTypeMismatch
+
+fn subscript(mut bs: list[Body]) -> None:
+    bs[0].pos.x = "s"   # expect: static FieldTypeMismatch
+    bs[0].pos = 3   # expect: static FieldTypeMismatch
+
+fn augmented(mut b: Body) -> None:
+    b.pos.x += "q"   # expect: static IncompatibleBinOp

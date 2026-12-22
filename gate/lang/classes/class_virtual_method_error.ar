@@ -20,7 +20,7 @@
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-2）: もとは examples/classes/class_virtual_method_error.ar。行末の期待（expect のコメント）は写したときのエラーから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
-class C:   # expect: static VirtualMethodInClass
+class C:   # expect: static VirtualMethodInClass "virtual methods belong to traits — give it a real body, or move the declaration into a trait"
     mut n: int
 
     fn f(self) -> int:

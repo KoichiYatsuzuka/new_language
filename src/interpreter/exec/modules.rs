@@ -51,7 +51,7 @@ impl Interpreter {
             "cpp-dll" | "cpp-lib" | "cs-dll" | "cs-proc" | "js-proc" => {
                 let _ = source_module;
                 return Err(format!(
-                    "ImportError: `import[{lang}]` is not available in the evaluation core                      build (FFI is excluded; rebuild with the `native` feature)"
+                    "ImportError: `import[{lang}]` is not available in the evaluation core build (FFI is excluded; rebuild with the `native` feature)"
                 ));
             }
             _ => self.exec_module(lang, module, body, origin)?,

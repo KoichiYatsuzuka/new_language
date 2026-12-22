@@ -645,15 +645,15 @@ pub(crate) fn canonical_type_text(text: &str) -> Result<String, String> {
     Ok(t)
 }
 
-/// `sep` で区切る。角括弧・丸括弧の中の `sep` では区切らない（`dict[str, tuple[int, int]]` の中の `,` など）。
+/// `sep` で区切る。括弧の中の `sep` では区切らない（`dict[str, tuple[int, int]]` や `function{a: int, b: int}->int` の中の `,` など）。
 pub(super) fn split_top_level(s: &str, sep: char) -> Vec<&str> {
     let mut out = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;
     for (i, c) in s.char_indices() {
         match c {
-            '[' | '(' => depth += 1,
-            ']' | ')' => depth -= 1,
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth -= 1,
             c if c == sep && depth == 0 => {
                 out.push(s[start..i].trim());
                 start = i + c.len_utf8();
