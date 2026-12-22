@@ -7,15 +7,18 @@
 #               non-zero (gate_speed_plan.md D-16). Stops before anything is changed.
 #   1. bump    the version in Cargo.toml, crates/arrow-frontend/Cargo.toml, vscode-extension/package.json,
 #               package-lock.json and make-vsix.ps1 (scripts/release_files.py bump; stops if any site moved)
-#   2. build    cargo build --release (arrow.exe) and make-vsix.ps1 (arrow-<Version>.vsix, wasm included)
+#   2. build    cargo build --release -p arrow -p arrow-runtime -p arrow-launcher (arrow.exe and, for --standalone,
+#               arrow_runtime.dll / arrow_launcher.exe; full_compile_plan.md 3-6) and make-vsix.ps1 (arrow-<Version>.vsix)
 #   3. commit   the bump and the new VSIX (the old VSIX is removed from git), on the current branch; no push
 #   4. tag      an annotated tag on that commit
-#   5. deploy   move <DeployDir>\{arrow.exe, arrow-<prev>.vsix, ar_config.json} to <DeployDir>\old\v<prev>\,
-#               then copy the new exe / VSIX and a deploy config (scripts/release_files.py config: the repo's
+#   5. deploy   move <DeployDir>\{arrow.exe, arrow-<prev>.vsix, ar_config.json} (and arrow_runtime.dll /
+#               arrow_launcher.exe when there) to <DeployDir>\old\v<prev>\,
+#               then copy the new exe / DLL / launcher / VSIX and a deploy config (scripts/release_files.py config: the repo's
 #               ar_config.json, keeping the deployed machine-specific values, without the "test" section).
 #               bridge\js_bridge.cjs is replaced too when it changed (the old one goes to old\v<prev>\bridge\).
 #               third_party\LICENSE-typeshed.txt is (re)written: arrow.exe embeds stubs made from typeshed (Apache-2.0).
-#   6. smoke    run the deployed exe once from <DeployDir>
+#   6. smoke    scripts/release_smoke.ps1 -ArrowDir <DeployDir>: the deployed exe runs a one-line script, and
+#               --standalone builds it into a program that runs without arrow.exe
 #   7. push tag git push <Remote> <Tag> -- the tag only, never a branch (-NoPushTag skips it).
 #               Done last, so a failed build / deploy never publishes a tag.
 #
@@ -51,6 +54,10 @@ $helper = Join-Path $PSScriptRoot 'release_files.py'
 $vsixRel = "vscode-extension/arrow-$Version.vsix"
 $vsix = Join-Path $repo $vsixRel
 $exe  = Join-Path $repo 'target\release\arrow.exe'
+# --standalone copies these two from next to arrow.exe (full_compile_plan.md 3-4); they are deployed with it.
+# Not required in the deploy folder before the first release that ships them (moved to the backup only when there).
+$runtimeFiles = @('arrow_runtime.dll', 'arrow_launcher.exe')
+$cargoBuild = 'build --release -p arrow -p arrow-runtime -p arrow-launcher'
 
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "-Version must look like 0.4.1 (got '$Version')" }
 
@@ -155,7 +162,7 @@ try {
     # built first (a no-op when target/release is up to date). Pass -AllowExampleFailures name1,name2 only for an
     # example known to fail on this machine (say why in the release notes).
     Step 'check examples/ (scripts/check_examples.ps1)'
-    Invoke-Limited 'cargo' 'build --release'
+    Invoke-Limited 'cargo' $cargoBuild
     $allowArg = if ($AllowExampleFailures.Count -gt 0) { '-Allow ' + ($AllowExampleFailures -join ',') } else { '' }
     Invoke-Limited 'powershell' ('-NoProfile -ExecutionPolicy Bypass -File "{0}" {1}' -f (Join-Path $PSScriptRoot 'check_examples.ps1'), $allowArg)
 
@@ -172,9 +179,12 @@ try {
     }
 
     # ------------------------------------------------------------ 2. build
-    Step 'cargo build --release'
-    Invoke-Limited 'cargo' 'build --release'
-    if (-not (Test-Path $exe)) { throw "arrow.exe not produced: $exe" }
+    Step "cargo $cargoBuild"
+    Invoke-Limited 'cargo' $cargoBuild
+    foreach ($f in @('arrow.exe') + $runtimeFiles) {
+        $p = Join-Path $repo "target\release\$f"
+        if (-not (Test-Path $p)) { throw "$f not produced: $p" }
+    }
 
     if ($bumped) {
         Step 'make-vsix.ps1'
@@ -212,12 +222,26 @@ foreach ($f in @('arrow.exe', "arrow-$PrevVersion.vsix", 'ar_config.json')) {
     Move-Item (Join-Path $DeployDir $f) (Join-Path $backup $f)
     Write-Host "  moved $f"
 }
+foreach ($f in $runtimeFiles) {
+    if (Test-Path (Join-Path $DeployDir $f)) {
+        Move-Item (Join-Path $DeployDir $f) (Join-Path $backup $f)
+        Write-Host "  moved $f"
+    } else {
+        Write-Host "  $f was not deployed yet (nothing to move)"
+    }
+}
 
 Step "deploy $Version -> $DeployDir"
 Copy-Item $exe  (Join-Path $DeployDir 'arrow.exe')
 Copy-Item $vsix (Join-Path $DeployDir "arrow-$Version.vsix")
+$pairs = @(@($exe, 'arrow.exe'), @($vsix, "arrow-$Version.vsix"))
+foreach ($f in $runtimeFiles) {
+    $src = Join-Path $repo "target\release\$f"
+    Copy-Item $src (Join-Path $DeployDir $f)
+    $pairs += , @($src, $f)
+}
 Invoke-Limited 'python' ('-X utf8 "{0}" config "{1}" "{2}" "{3}"' -f $helper, (Join-Path $repo 'ar_config.json'), (Join-Path $backup 'ar_config.json'), (Join-Path $DeployDir 'ar_config.json'))
-foreach ($pair in @(@($exe, 'arrow.exe'), @($vsix, "arrow-$Version.vsix"))) {
+foreach ($pair in $pairs) {
     $a = (Get-FileHash $pair[0]).Hash; $b = (Get-FileHash (Join-Path $DeployDir $pair[1])).Hash
     if ($a -ne $b) { throw "copy mismatch: $($pair[1])" }
     Write-Host "  copied $($pair[1])"
@@ -242,14 +266,8 @@ Copy-Item (Join-Path $repo 'stubs\generated\LICENSE-typeshed.txt') (Join-Path $t
 Write-Host '  third_party\LICENSE-typeshed.txt written'
 
 # ---------------------------------------------------------------- 6. smoke
-Step 'smoke run of the deployed exe'
-$smoke = Join-Path $DeployDir '__release_smoke.ar'
-[System.IO.File]::WriteAllText($smoke, "let x: int = 1 + 2`nprint(x)`n", (New-Object System.Text.UTF8Encoding($false)))
-try {
-    $r = Invoke-Captured (Join-Path $DeployDir 'arrow.exe') ('"{0}"' -f $smoke) $DeployDir
-    if ($r.Code -ne 0 -or $r.Out.Trim() -ne '3') { Write-Host $r.Out; Write-Host $r.Err -ForegroundColor Red; throw "smoke run failed (exit $($r.Code))" }
-    Write-Host '  ok (printed 3)'
-} finally { Remove-Item $smoke -ErrorAction SilentlyContinue }
+Step 'smoke run of the deployed exe and of a --standalone program (scripts/release_smoke.ps1)'
+Invoke-Limited 'powershell' ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -ArrowDir "{1}"' -f (Join-Path $PSScriptRoot 'release_smoke.ps1'), $DeployDir)
 
 # ---------------------------------------------------------------- 7. push the tag
 if ($NoPushTag) {

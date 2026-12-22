@@ -25,11 +25,11 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 | 0 | 前提の確認 | 作業ツリーがきれい（未コミットの変更があれば止まる）・配布先に `arrow.exe` / `arrow-<前の版>.vsix` / `ar_config.json` がある・`old/v<前の版>/` が空・タグが無いか HEAD にある |
 | 0' | 例題の確かめ | `cargo build --release` してから `scripts/check_examples.ps1`: 利用者向けの例題（`examples/` の 9 カテゴリ）のうち正常のものは exit 0、名前の末尾が `_error` / `_errors` のものは exit が 0 でないこと（どのエラーで止まるかは照らさない）。1 件でも合わなければ**版を上げる前に**止まる（元に戻すものが無い）。`examples/` は「毎回」のゲート（`gates_every_time.ps1`）の対象ではないので、ここが唯一の確かめ（gate_speed_plan.md D-16 / 5-4）。この環境でだけ落ちる例題は `-AllowExampleFailures <名前>` で許す（許したものは `ALLOWED` と出る。理由をリリースの報告に書く） |
 | 1 | 版を上げる | `scripts/release_files.py bump`: `Cargo.toml`・`crates/arrow-frontend/Cargo.toml`・`vscode-extension/package.json`・`package-lock.json`・`make-vsix.ps1`（VSIX のファイル名と manifest の `Version`）。**どこか 1 か所でも一致の数が違えば、何も書かずに止まる** |
-| 2 | リリースビルド | `cargo build --release`（`target/release/arrow.exe`）と `make-vsix.ps1`（tsc・wasm の再ビルド込み・`arrow-<版>.vsix`）。どちらも時間制限つき（`-TimeoutSec`・既定 1 時間・超えたらプロセスの木ごと kill） |
+| 2 | リリースビルド | `cargo build --release -p arrow -p arrow-runtime -p arrow-launcher`（`arrow.exe` と、`--standalone` が写す付属 DLL `arrow_runtime.dll`・起動用 exe `arrow_launcher.exe`。full_compile_plan.md 3-6）と `make-vsix.ps1`（tsc・wasm の再ビルド込み・`arrow-<版>.vsix`）。どちらも時間制限つき（`-TimeoutSec`・既定 1 時間・超えたらプロセスの木ごと kill） |
 | 3 | コミット | 版上げ・新しい VSIX・`out/` の追跡済み JS を今のブランチにコミット（古い VSIX は `git rm`）。**push しない** |
 | 4 | タグ | そのコミットに注釈つきタグ（`git tag -a <Tag> -m "Arrow <版>"`） |
-| 5 | 退避と配置 | 配布先の `arrow.exe`・`arrow-<前の版>.vsix`・`ar_config.json` を `old/v<前の版>/` へ**移動**し、新しい exe・VSIX・配布用の `ar_config.json` を置く。`bridge/js_bridge.cjs` が変わっていればそれも差し替える（古いものは `old/v<前の版>/bridge/`）。`third_party/LICENSE-typeshed.txt` を書く（exe が typeshed から作った型スタブを埋め込むため・Apache-2.0） |
-| 6 | 動作確認 | 配布先の exe で 1 行のスクリプトを実行（`3` が出るか） |
+| 5 | 退避と配置 | 配布先の `arrow.exe`・`arrow-<前の版>.vsix`・`ar_config.json`（と、あれば `arrow_runtime.dll`・`arrow_launcher.exe`）を `old/v<前の版>/` へ**移動**し、新しい exe・付属 DLL・起動用 exe・VSIX・配布用の `ar_config.json` を置く。付属 DLL と起動用 exe は `arrow.exe` と同じビルドのものでないと `--standalone` が断る（版を照らす）ので、3 つは必ず一緒に置く。`bridge/js_bridge.cjs` が変わっていればそれも差し替える（古いものは `old/v<前の版>/bridge/`）。`third_party/LICENSE-typeshed.txt` を書く（exe が typeshed から作った型スタブを埋め込むため・Apache-2.0） |
+| 6 | 動作確認 | `scripts/release_smoke.ps1 -ArrowDir <DeployDir>`: 配布先の exe で 1 行のスクリプトを実行し（`3` が出るか）、同じスクリプトを `--standalone` で一時フォルダにビルドして、PATH を System32 だけにして出来た `<名前>.exe` を走らせる（`3` が出るか）。付属 DLL・起動用 exe が無い・別のビルドのものなら落ちる。単独でも走らせられる（既定は `target/release`） |
 | 7 | タグの push | `git push <Remote> refs/tags/<Tag>:refs/tags/<Tag>`。**タグだけで、ブランチは push しない**。リモートに同じコミットのタグがもうあれば飛ばす。違うコミットのタグがあれば上書きせずに止まる。最後の段なので、ビルドや配置が失敗したときはタグが公開されない。`-NoPushTag` で飛ばせる |
 
 ## 名前の決まり
@@ -75,6 +75,7 @@ description: Use when the user asks to raise Arrow's version (e.g. "v0.4.1 に�
 
 - 例題の確かめの結果（`CHECK-EXAMPLES: …` の行）と、許した例題があればその名前と理由。
 - 新しいコミットとタグ（`git log --oneline -1`・`git tag --points-at HEAD`）。
-- 配布先と退避先の中身（`Get-ChildItem <DeployDir>, <DeployDir>\old\<前の版>`）。
+- 配布先と退避先の中身（`Get-ChildItem <DeployDir>, <DeployDir>\old\<前の版>`）。付属 DLL・起動用 exe を初めて置いた版では、退避先に無いのが正しい。
+- 動作確認の結果（`RELEASE-SMOKE: ok`）。
 - `ar_config.json` で残した値・消した値（スクリプトの表示）。
 - タグを push したこと（`git ls-remote --tags origin <Tag>`）と、ブランチは push していないこと。

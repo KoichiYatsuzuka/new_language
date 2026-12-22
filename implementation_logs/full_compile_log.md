@@ -380,3 +380,30 @@ Windows・Python のフォルダ。`ar_config.json` を置かない）で 623 �
 - `gates_every_time`: 1,189 件中 1,183 件（numpy の 6 件）。3-2 の exe との `compare_outputs` と `compare_bytecode` は 1,189 / 1,189 が同じ。
   `compare_wasm_frontend`: 1,458 / 1,458 が同じ。
 - 速さは測っていない（Python が PATH にあるときの経路は変えていない）。
+
+## 3-6 目標 1 の完了条件を確かめ、`release.ps1`・スキル・文書を合わせる（2026-12-22・判定は U-8 待ち）
+
+### 完了条件の確かめ（3-5 の exe・`standalone_gate.ps1`）
+
+- 外部言語を使わないテスト: 624 件中 623 件。落ちるのは `lang\functions\recursion_limit.ar` だけ: 単独で動かすと入口の `.arc` の機械語を
+  使うので、深すぎる再帰が `RecursionError` にならない（open_bugs.md #1。利用者は 2026-12-04 と 12-15 に「見送る」と決めた）。
+- 外部言語が Python だけのテスト（D-5）: 137 / 137。ほかに numpy の 4 件（`py_array_cast` など）は `arrow x.ar` でも型検査で落ちる
+  （open_bugs.md #2・ゲートの 6 件の不合格と同じ）ので比べられず、`-Only` で外している。
+- ⇒ §2 の条件（全部が同じ）には届いていない。この 5 件の扱いを未決事項 U-8 に載せた。
+
+### `release.ps1`
+
+- ビルドを `cargo build --release -p arrow -p arrow-runtime -p arrow-launcher` にし、付属 DLL と起動用 exe も配布先に置く（`--standalone` が
+  `arrow.exe` の隣から写し、版が違えば断るので、3 つは同じビルドのものを一緒に置く）。前の版の配布先に無い（初めて置く版）ときは退避を飛ばす。
+- 動作確認を `scripts/release_smoke.ps1` に分けた（単独でも走らせられる・既定は `target/release`）: `arrow.exe` で 1 行のスクリプトを走らせ、
+  同じスクリプトを `--standalone` で一時フォルダにビルドし、PATH を System32 だけにして出来た exe を走らせる（どちらも `3` が出るか）。
+- 確かめ: `target/release` で `RELEASE-SMOKE: ok`。負の対照: 付属 DLL を置かないフォルダでは `--standalone` が断って `FAILED`、DLL を足すと ok。
+  `release.ps1` の全体は走らせていない（版を上げ、タグを付けるため）。構文の解析は 0 件・ASCII だけ。配る組の配列の扱いは単独で確かめた。
+- `check_examples.ps1`（リリースの 0' 段）: 846 件中 841 件。落ちたのは環境の `event_external_handler`（スキルに書いてある既知のもの）と
+  numpy の 4 件（open_bugs.md #2）。⇒ 次のリリースは、#2 が直るまで `-AllowExampleFailures` でこの 4 件も許す必要がある。
+
+### スキル・文書
+
+- `release` スキル（2・5・6 段と報告）、README のクイックスタート（`--standalone` と 3 つのビルド）、`docs/grammar/00_overview.md`
+  （`--standalone` の行）。README の例（`examples/basics/variable.ar`）は、出来た exe の出力が `arrow` と同じことを確かめた。
+- 例題は足していない: `--standalone` は文法ではなく、例題（`examples/`）は `arrow x.ar` で走らせる見本のため。

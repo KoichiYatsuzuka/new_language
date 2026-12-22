@@ -88,8 +88,13 @@ cargo test
 arrow.exe examples/basics/variable.ar //ファイル実行
 arrow.exe --repl //対話画面起動
 arrow.exe --compile examples/interop/test_modules/physics.ar //モジュールとしてコンパイル
-
+arrow.exe --standalone examples/basics/variable.ar -o out //arrow.exe なしで動くプログラム out/variable.exe を作る
 ```
+
+`--standalone` は `arrow.exe` の隣にある `arrow_runtime.dll` と `arrow_launcher.exe` を出力のフォルダに写します。ソースからビルドしたときは
+`cargo build --release -p arrow -p arrow-runtime -p arrow-launcher` で 3 つを `target/release` に作ってください。/
+`--standalone` builds a program that runs without `arrow.exe`; it copies `arrow_runtime.dll` and `arrow_launcher.exe` from next to `arrow.exe`
+(build all three with `cargo build --release -p arrow -p arrow-runtime -p arrow-launcher`).
 ---
 
 ## サンプル（Examples）
