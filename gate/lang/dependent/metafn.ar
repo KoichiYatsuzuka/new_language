@@ -1,0 +1,44 @@
+# metafn.ar — メタ関数と値の引数・前提条件（dependent_types_plan.md 2 節の後半）
+#
+# `^` の `.type` は値の引数を含まない。`code:` の中には `<| |>` をそのまま書け、中へ値を差し込める。
+# 禁止の形: metafn_error.ar / metafn_value_error.ar / metafn_condition_error.ar
+from ...lib.check import check_eq
+
+exprconst !fn keep_as_is(m) -> None:
+    quote m.code()
+
+exprconst !fn length_of_first(m) -> None:
+    let t = m.fields[0].type
+    let name = m.name + "_length"
+    quote code:
+        fn <! name !>(let x: <! t !>) -> int:
+            return len(x)
+
+exprconst !fn zeros_named(name: str, n: int) -> None:
+    quote code:
+        let <! name !> = zeros<|<! n !>|>()
+
+fn zeros<|N: int|>() {N >= 0} -> list[int]<|N|>:
+    return [0 for i in range(N)]
+
+!keep_as_is
+fn last<|N: int|>(let xs: list[int]<|N|>) {N > 0} -> int:
+    return xs[N - 1]
+
+!keep_as_is
+class V<|N: int|>:
+    let x: list[int]<|N|>
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> int:
+        return self.x[i]
+
+check_eq(last([1, 2]), 2, "a decorated function")
+check_eq(V([1, 2]).at(1), 2, "a decorated class")
+
+# `.type` は `list[int]`: 別の長さも渡せる
+length_of_first(^V)
+check_eq(V_length([1, 2, 3, 4]), 4, ".type has no value arguments")
+
+zeros_named("seven", 7)
+let fixed: list[int]<|7|> = seven
+check_eq(len(fixed), 7, "a spliced value argument")

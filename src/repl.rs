@@ -175,8 +175,10 @@ fn run_block(
     let redeclared = redefined_names(&stmts);
     let mut combined: Vec<Stmt> = history.stmts.iter().filter(|s| !declares_any(s, &redeclared)).cloned().collect();
     let prefix_len = combined.len();
+    // 依存型の構文は、検査で消える（実行するのは消した形）。履歴には消す前の形を残す（後のブロックの検査が `<| |>` を見る）
+    let surface = crate::dep_syntax::seen().then(|| stmts.clone());
     combined.extend(stmts);
-    let (errors, warnings, annotations) = crate::type_check::TypeChecker::check_program(&mut combined);
+    let (errors, warnings, annotations) = crate::type_check::TypeChecker::check_and_lower(&mut combined);
     let mut stmts = combined.split_off(prefix_len);
     drop(combined);
     // このブロックの診断か: このブロックのファイル、位置の無いもの、ブロック以外のファイル（このブロックが import した
@@ -228,6 +230,6 @@ fn run_block(
     let done = &stmts[..executed];
     let redeclared = redefined_names(done);
     history.stmts.retain(|s| !declares_any(s, &redeclared));
-    history.stmts.extend(done.iter().cloned());
+    history.stmts.extend(surface.as_deref().unwrap_or(&stmts)[..executed].iter().cloned());
     Some(stmts)
 }

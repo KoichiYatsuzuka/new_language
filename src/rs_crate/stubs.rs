@@ -19,7 +19,7 @@ fn unsupported_fn_stub(u: &RsUnsupported, receiver: Option<bool>) -> Stmt {
         None => vec![],
     };
     params.extend(u.params.iter().map(|p| Param::bridge(&p.name, Some(rust_param_type_to_ar(&p.rust_type)), false)));
-    Stmt::FnDef { src: None,
+    Stmt::FnDef { dep: None, src: None,
         name: u.name.clone(),
         template_params: vec![],
         params,
@@ -48,7 +48,7 @@ pub(crate) fn make_stubs(fns: &[RsFnSig], structs: &[RsStructSig], unsupported: 
         let params: Vec<Param> = sig.params.iter()
             .map(|p| Param::bridge(&p.name, Some(rust_param_type_to_ar(&p.rust_type)), false))
             .collect();
-        stmts.push(Stmt::FnDef { src: None,
+        stmts.push(Stmt::FnDef { dep: None, src: None,
             name: sig.name.clone(),
             template_params: vec![],
             params,
@@ -104,7 +104,7 @@ pub(crate) fn make_stubs(fns: &[RsFnSig], structs: &[RsStructSig], unsupported: 
                     variadic: false,
                 });
             }
-            class_body.push(Stmt::FnDef { src: None,
+            class_body.push(Stmt::FnDef { dep: None, src: None,
                 name: "__init__".to_string(),
                 template_params: vec![],
                 params,
@@ -120,7 +120,7 @@ pub(crate) fn make_stubs(fns: &[RsFnSig], structs: &[RsStructSig], unsupported: 
         }
 
         // drop stub
-        class_body.push(Stmt::FnDef { src: None,
+        class_body.push(Stmt::FnDef { dep: None, src: None,
             name: "drop".to_string(),
             template_params: vec![],
             params: vec![Param { name: "self".to_string(), mutable: true, type_ann: None, default: None, variadic: false }],
@@ -136,7 +136,7 @@ pub(crate) fn make_stubs(fns: &[RsFnSig], structs: &[RsStructSig], unsupported: 
         // Field getter stubs: get_{field}(let self) -> T
         for field in &st.fields {
             let getter_name = format!("get_{}", field.name);
-            class_body.push(Stmt::FnDef { src: None,
+            class_body.push(Stmt::FnDef { dep: None, src: None,
                 name: getter_name,
                 template_params: vec![],
                 params: vec![Param { name: "self".to_string(), mutable: false, type_ann: None, default: None, variadic: false }],
@@ -153,7 +153,7 @@ pub(crate) fn make_stubs(fns: &[RsFnSig], structs: &[RsStructSig], unsupported: 
         // Field setter stubs: set_{field}(mut self, val: T)
         for field in &st.fields {
             let setter_name = format!("set_{}", field.name);
-            class_body.push(Stmt::FnDef { src: None,
+            class_body.push(Stmt::FnDef { dep: None, src: None,
                 name: setter_name,
                 template_params: vec![],
                 params: vec![
@@ -185,7 +185,7 @@ pub(crate) fn make_stubs(fns: &[RsFnSig], structs: &[RsStructSig], unsupported: 
             // Return type: primitive or a struct class name
             let ret_type_str = m.return_type.as_deref().map(|r| rust_type_to_ar(r).to_string())
                 .or_else(|| m.return_struct.clone());
-            class_body.push(Stmt::FnDef { src: None,
+            class_body.push(Stmt::FnDef { dep: None, src: None,
                 name: m.name.clone(),
                 template_params: vec![],
                 params,
@@ -204,7 +204,7 @@ pub(crate) fn make_stubs(fns: &[RsFnSig], structs: &[RsStructSig], unsupported: 
             class_body.push(unsupported_fn_stub(u, Some(false)));
         }
 
-        stmts.push(Stmt::ClassDef { src: None,
+        stmts.push(Stmt::ClassDef { dep: None, src: None,
             name: st.name.clone(),
             template_params: vec![],
             bases: vec![],

@@ -2,7 +2,7 @@
 #
 # 禁止の形: units_error.ar
 
-from ...gate.lib.check import check_eq
+from ...lib.check import check_eq
 
 class Quantity<|L: int, T: int|>:
     let v: float

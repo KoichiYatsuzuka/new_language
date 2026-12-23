@@ -384,6 +384,12 @@ fn hidden_member(obj: &Value, name: &str) -> Option<PyErr> {
     )))
 }
 
+/// 呼ぶ側が示す条件を持つメソッドなら、条件を実行時に確かめる入口の名前（dependent_types_plan.md の 3-4）。
+fn checked_entry(obj: &Value, name: &str) -> Option<String> {
+    let Value::Instance(inst) = obj else { return None };
+    inst.borrow().class().checked_entry(name)
+}
+
 /// `name` を Python に見せるか（`__dir__`・[`hidden_member`] と同じ規則）。
 fn public_member(class: &crate::interpreter::ClassValue, name: &str) -> bool {
     matches!(
@@ -431,8 +437,10 @@ impl ArrowObject {
             return Err(e);
         }
         let blocked = self.blocked(&obj, name);
-        let v = interp.get_attr_val(obj, name, None).map_err(|e| arrow_error_to_py(py, interp, e))?;
+        let checked = checked_entry(&obj, name);
+        let v = interp.get_attr_val(obj, checked.as_deref().unwrap_or(name), None).map_err(|e| arrow_error_to_py(py, interp, e))?;
         match (&v, blocked) {
+            (Value::Function(_), blocked) if checked.is_some() => wrap_arrow_function_with(py, &v, name.to_string(), blocked),
             (Value::Function(f), Some(reason)) => wrap_arrow_function_with(py, &v, f.name.clone(), Some(reason)),
             _ => to_py_shared(py, &v, self.writable),
         }
@@ -452,7 +460,10 @@ impl ArrowObject {
         }
         // フィールドの宣言の型と照合してから格納する（open_bugs.md の #21）
         let v = interp.check_python_field(&obj, name, py_to_tl(py, value)).map_err(|e| arrow_error_to_py(py, interp, e))?;
-        interp.attr_assign_ic(obj, name, v, None).map_err(|e| arrow_error_to_py(py, interp, e))
+        // 型に `<| |>` を持つフィールドは、長さを確かめてから書く（dependent_types_plan.md の 3-4）
+        let sized = matches!(&obj, Value::Instance(i) if i.borrow().class().checked_setter(name).is_some());
+        let done = if sized { interp.set_attr_checked(obj, name, v) } else { interp.attr_assign_ic(obj, name, v, None) };
+        done.map_err(|e| arrow_error_to_py(py, interp, e))
     }
 
     fn __delattr__(&self, name: &str) -> PyResult<()> {
@@ -502,7 +513,7 @@ impl ArrowObject {
             .field_index
             .keys()
             .chain(class.methods.keys())
-            .filter(|n| public_member(class, n))
+            .filter(|n| public_member(class, n) && !crate::dep_syntax::is_checked_entry(n))
             .cloned()
             .collect();
         names.sort();
@@ -530,6 +541,8 @@ impl ArrowObject {
                 evaled.push((Some(k.extract::<String>()?), py_to_tl(py, &v), true));
             }
         }
+        let checked = checked_entry(&obj, name);
+        let name = checked.as_deref().unwrap_or(name);
         // 引数をメソッドの仮引数の注釈と照合する（open_bugs.md の #21）
         if let Err(e) = interp.check_python_method_args(&obj, name, &mut evaled) {
             return Err(arrow_error_to_py(py, interp, e));

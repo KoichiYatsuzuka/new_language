@@ -77,6 +77,24 @@ impl ModuleScopes {
         idx
     }
 
+    /// `from pkg import sub` のうち、`sub` が `pkg` の中の名前でなくサブモジュールのものを、モジュールの別名にする。
+    /// ⚠ しないと `sub.Tag` が型の名前として引けず（「知らない型」）、`sub.f(..)` の前提条件も照らせない。
+    pub(super) fn link_submodule_names(&mut self) {
+        let mut found = Vec::new();
+        for (i, scope) in self.tables.iter().enumerate() {
+            for (alias, q) in &scope.names {
+                let Some((pkg, name)) = q.rsplit_once('.') else { continue };
+                let taken = self.of_module(pkg).is_some_and(|p| p.names.contains_key(name));
+                if self.is_module(q) && !taken {
+                    found.push((i, alias.clone(), q.clone()));
+                }
+            }
+        }
+        for (i, alias, q) in found {
+            self.tables[i].modules.entry(alias).or_insert(q);
+        }
+    }
+
     /// `a.b.c.X` を、いちばん長いモジュールの接頭辞（`a.b`）と残り（`c.X`）に分ける。
     pub(super) fn split_module_prefix<'n>(&self, name: &'n str) -> Option<(&'n str, &'n str)> {
         name.match_indices('.')

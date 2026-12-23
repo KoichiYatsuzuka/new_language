@@ -148,6 +148,9 @@ pub struct AstAnnotations {
     /// ⚠ VM のコンパイラはこれを信じて位置引数の呼び出しを出す（利用者の決定 2026-12-04・5-4 と同じ扱い）。debug ビルドは、
     ///   実際に呼んだ関数の仮引数の名前と突き合わせて止まる（`Interpreter::vm_enter_fn_owned`）。
     arg_orders: HashMap<u32, (Vec<crate::ast::ArgSource>, Vec<String>)>,
+    /// 絞り込んだ `Result` の読み（Ident の node_id → `Ok` の側か）。依存型の検査は型検査とは別の構文木を歩くので、ノードのフラグ
+    /// （[`crate::ast::Expr::result_inner`]）の代わりにここを見る。依存型を使うプログラムのときだけ `Some`。
+    result_reads: Option<HashMap<u32, bool>>,
 }
 
 /// `binop_kind` が付かなかった二項演算の理由別件数（診断用）。
@@ -166,6 +169,21 @@ pub struct BinopMissStats {
 // ランタイム/codegen が消費する。intern/set_* は型検査（infer_mustbe）で既に使用中。
 #[allow(dead_code)]
 impl AstAnnotations {
+    /// 絞り込んだ `Result` の読みを控える（依存型の検査をするとき）。
+    pub(super) fn track_result_reads(&mut self) {
+        self.result_reads = Some(HashMap::new());
+    }
+
+    pub(super) fn note_result_read(&mut self, node_id: u32, ok: bool) {
+        if let Some(m) = self.result_reads.as_mut().filter(|_| node_id != 0) {
+            m.insert(node_id, ok);
+        }
+    }
+
+    pub(super) fn result_read(&self, node_id: u32) -> Option<bool> {
+        self.result_reads.as_ref()?.get(&node_id).copied()
+    }
+
     /// 型を型インターン表へ登録して `TypeId` を返す（重複は既存 index を再利用）。
     pub fn intern(&mut self, ty: InferredType) -> TypeId {
         if let Some(i) = self.intern.iter().position(|t| *t == ty) {

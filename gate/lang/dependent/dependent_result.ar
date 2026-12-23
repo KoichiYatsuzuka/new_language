@@ -2,7 +2,7 @@
 #
 # 禁止の形: dependent_result_error.ar
 
-from ...gate.lib.check import check_eq
+from ...lib.check import check_eq
 
 fn zeros(let n: int) {n >= 0} -> list[float]<|n|>:
     return [0.0 for i in range(n)]

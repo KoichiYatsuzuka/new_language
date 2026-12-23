@@ -488,7 +488,10 @@ fn list(items: Vec<Value>) -> Value {
 fn type_value(t: &str) -> Value {
     // ⚠ 綴りを揃える（`canonical_type`）。展開時型推論の結果（型検査の表示）は `dict[str, int]` の
     //   ように型注釈と綴りが違うことがある。読めない綴りはそのまま（差し込むときに弾かれる）。
-    Value::Type(crate::meta_expand::canonical_type(t).unwrap_or_else(|_| t.to_string()))
+    // ⚠ 値の引数（`list[int]<|N|>`）は型の値に含めない（dependent_types_plan.md 2 節の後半）。中の式は宣言した場所の名前を
+    //   読むので、差し込んだ先では別のものを指しうる。
+    let t = crate::type_check::without_values(t);
+    Value::Type(crate::meta_expand::canonical_type(&t).unwrap_or_else(|_| t.to_string()))
 }
 
 fn record(type_name: &str, fields: Vec<(&str, Value)>) -> Value {

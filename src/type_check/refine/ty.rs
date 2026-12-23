@@ -31,6 +31,32 @@ impl Ty {
         }
     }
 
+    /// 値の引数を除いた綴り（`Mat[float]<|2, 3|>` → `Mat[float]`）。
+    pub(crate) fn head(&self) -> String {
+        let list = |ts: &[Ty]| ts.iter().map(Ty::head).collect::<Vec<_>>().join(", ");
+        match self {
+            Ty::Named { name, args, .. } if args.is_empty() => name.clone(),
+            Ty::Named { name, args, .. } => format!("{name}[{}]", list(args)),
+            Ty::Union(ts) => format!("Union[{}]", list(ts)),
+            Ty::Intersection(ts) => format!("Intersection[{}]", list(ts)),
+            Ty::Plain(s) => s.clone(),
+        }
+    }
+
+    /// `Self` をクラスの名前に置き換えた写し（クラスの宣言の中の型）。
+    pub(crate) fn with_self(&self, class: &str) -> Ty {
+        let all = |ts: &[Ty]| ts.iter().map(|t| t.with_self(class)).collect();
+        match self {
+            Ty::Named { name, args, values } => {
+                let name = if name == "Self" { class.to_string() } else { name.clone() };
+                Ty::Named { name, args: all(args), values: values.clone() }
+            }
+            Ty::Union(ts) => Ty::Union(all(ts)),
+            Ty::Intersection(ts) => Ty::Intersection(all(ts)),
+            Ty::Plain(s) => Ty::Plain(s.clone()),
+        }
+    }
+
     /// 値の引数の式を全部 `f` に渡す。
     pub(crate) fn each_value<'a>(&'a self, f: &mut dyn FnMut(&'a Expr)) {
         match self {
@@ -39,18 +65,6 @@ impl Ty {
                 args.iter().for_each(|t| t.each_value(f));
             }
             Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().for_each(|t| t.each_value(f)),
-            Ty::Plain(_) => {}
-        }
-    }
-
-    /// 型の名前を全部 `f` に渡す（タグを探すのに使う）。
-    pub(crate) fn each_name<'a>(&'a self, f: &mut dyn FnMut(&'a str)) {
-        match self {
-            Ty::Named { name, args, .. } => {
-                f(name);
-                args.iter().for_each(|t| t.each_name(f));
-            }
-            Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().for_each(|t| t.each_name(f)),
             Ty::Plain(_) => {}
         }
     }

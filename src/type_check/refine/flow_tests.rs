@@ -31,7 +31,7 @@ fn check(src: &str) {
         span: crate::token::Span::unknown(),
     };
     Rc::get_mut(prove).expect("not shared yet").conds.push(c);
-    let mut flow = Flow::new(&tc.registry, &tc.annotations, &tables);
+    let mut flow = Flow::new(&tc.registry, &tc.annotations, &tables, &stmts);
     flow.run_module(&stmts);
     let mut wrong = Vec::new();
     for (i, line) in full.lines().enumerate().skip(PRELUDE.lines().count()) {
@@ -196,8 +196,14 @@ fn f() -> None:
         prove(c == 5)  # H
         prove(k == 4)  # U
     prove(k == 4)  # H
-    prove(n == 3)  # U
+    prove(n == 3)  # H
     bump()
+    prove(n == 3)  # U
+    prove(k == 4)  # H
+    n = 3
+    let later: function[]->None = bump
+    prove(n == 3)  # H
+    later()
     prove(n == 3)  # U
     prove(k == 4)  # H
     k = 6

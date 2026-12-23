@@ -1511,7 +1511,7 @@ impl<'a> GenCtx<'a> {
             return Some(format!("ptr @{g}"));
         }
         // (名前, `mut` か, 表の `info`)。raw レイアウトのクラスは位置と幅、スロットを持つクラスは位置とスロットの種類（3-1 の ⅰ）
-        let (fields, auto_init): (Vec<(String, bool, u64)>, Option<Vec<usize>>) = match self.raw_classes.get(class) {
+        let (fields, auto_init, mark): (Vec<(String, bool, u64)>, Option<Vec<usize>>, i64) = match self.raw_classes.get(class) {
             Some(rc) => (
                 rc.fields
                     .iter()
@@ -1519,6 +1519,7 @@ impl<'a> GenCtx<'a> {
                     .map(|((f, m), d)| (f.clone(), *m, crate::interpreter::value::direct_field_info(*d, *m)))
                     .collect(),
                 rc.auto_init.clone(),
+                0,
             ),
             None => {
                 let sc = self.slot_classes.get(class)?;
@@ -1528,7 +1529,8 @@ impl<'a> GenCtx<'a> {
                     .zip(&sc.slots)
                     .map(|((f, m), d)| (f.clone(), *m, crate::interpreter::value::direct_slot_field_info(*d, *m)))
                     .collect();
-                (fields, sc.auto_init.clone())
+                let mark = crate::interpreter::value::init_calc_mark(sc.calcs.iter().map(|(i, c)| (*i, c)));
+                (fields, sc.auto_init.clone(), mark)
             }
         };
         let n = fields.len();
@@ -1546,7 +1548,9 @@ impl<'a> GenCtx<'a> {
         ));
         if let Some(order) = auto_init.as_ref().filter(|o| !o.is_empty()) {
             let k = order.len();
-            let slots: Vec<String> = order.iter().map(|i| format!("i64 {i}")).collect();
+            // 先頭の項目の上の 32 ビットは、続けて計算するフィールドの印（`auto_init_direct_ok` が照らす）
+            let slots: Vec<String> =
+                order.iter().enumerate().map(|(k, i)| format!("i64 {}", *i as i64 | if k == 0 { mark } else { 0 })).collect();
             self.str_globals.push_str(&format!("@{g}_ord = private constant [{k} x i64] [{}], align 8\n", slots.join(", ")));
         }
         self.direct_descs.insert(class.to_string(), g.clone());

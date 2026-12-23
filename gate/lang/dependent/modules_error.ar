@@ -1,0 +1,17 @@
+# modules_error.ar — 取り込んだモジュールの関数・クラス・変数の、条件に合わない使い方
+from .module_mods import shapes
+from .module_mods.shapes import Q, twice, fixed, SIZE
+
+fn need3(let a: list[int]<|3|>) -> int:
+    return a[2]
+
+let a = Q<|1|>(2.0)
+let b = twice(a)
+b + a                                               # expect: static ConditionFalse
+let c: shapes.Q<|3|> = shapes.twice(b)              # expect: static ConditionFalse
+shapes.fixed = [1]                                  # expect: static ConditionFalse
+shapes.fixed.append(1)                              # expect: static SizedListResize
+fixed.append(1)                                     # expect: static SizedListResize
+shapes.pick([1, 2, 3, 4, 5], SIZE)                  # expect: static ConditionFalse
+need3(shapes.free)                                  # expect: static ConditionUnproven
+shapes.join<|1|>([1.0], [2.0])                      # expect: static MisplacedValueArgs

@@ -1,0 +1,80 @@
+# dependent_module.ar — 値の引数と前提条件を持つ関数・クラス（native_dependent.ar がコンパイル済みで使う）
+const TOP = 4
+
+fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
+    mut s = 0.0
+    for i in range(N):
+        s += a[i] * b[i]
+    return s
+
+fn zeros<|N: int|>() {N >= 0} -> list[float]<|N|>:
+    return [0.0 for i in range(N)]
+
+fn at(let xs: list[int], let i: int) {0 <= i and i < len(xs)} -> int:
+    return xs[i]
+
+class Mat<|R: int, C: int|>:
+    mut data: list[float]<|R * C|>
+
+    fn at(let self, let i: int, let j: int) {0 <= i and i < R and 0 <= j and j < C} -> float:
+        return self.data[i * self.C + j]
+
+    fn row(let self, let i: int) {0 <= i and i < R and C >= 0} -> list[float]<|C|>:
+        return [self.data[i * self.C + j] for j in range(self.C)]
+
+    fn total(let self) {C >= 0} -> float:
+        mut s = 0.0
+        for i in range(self.R):
+            s += dot(self.row(i), [1.0 for k in range(self.C)])
+        return s
+
+class Vec<|N: int|>:
+    let xs: list[float]<|N|>
+
+    fn __init__(mut self, let n: int, let v: float) {n >= 0} -> None:
+        self.N = n
+        self.xs = [v for i in range(n)]
+
+    fn __getitem__(let self, let i: int) {0 <= i and i < N} -> float:
+        return self.xs[i]
+
+# 自動の `__init__` が値の引数を計算するクラスを、生成コードの中で作る（どの引数もポインタで入る・一部だけ・計算が続く）
+class Words<|N: int|>:
+    let ws: list[str]<|N|>
+    let tag: int
+
+class Split<|M: int, N: int|>:
+    let left: list[float]<|M|>
+    let both: list[int]<|M + N|>
+    mut mark: str
+
+class Hold<|N: int|>:
+    let v: Words<|N|>
+    let k: float
+
+fn make_words(let n: int) -> int:
+    let base = ["a", "bb", "ccc"]
+    mut s = 0
+    for i in range(n):
+        let w = Words(base, i)
+        s += w.N * 10 + w.tag + len(w.ws[2])
+    return s
+
+fn make_split(let n: int) -> int:
+    let l = [1.0, 2.0]
+    let b = [1, 2, 3, 4, 5]
+    mut s = 0
+    for i in range(n):
+        let p = Split(l, b, "m" + str(i))
+        s += p.M * 100 + p.N * 10 + len(p.mark)
+    return s
+
+fn split_of(let l: list[float], let b: list[int]) {len(l) <= len(b)} -> Split:
+    return Split(l, b, "x")
+
+fn make_hold(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        let h = Hold(Words(["p", "q"], i), 0.5)
+        s += h.k + float(h.N + h.v.N)
+    return s

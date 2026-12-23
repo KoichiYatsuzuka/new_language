@@ -1,0 +1,3 @@
+# name_field_error.ar — 値の引数とフィールドに同じ名前は使えない
+class C<|N: int|>:                                # expect: parse - "same name as a field"
+    let N: int

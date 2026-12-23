@@ -36,6 +36,9 @@ pub mod token;
 pub mod builtin_names;
 #[path = "../../../src/decl_names.rs"]
 pub mod decl_names;
+// 制限付き依存型の構文木（dependent_types_plan.md）。
+#[path = "../../../src/dep_syntax.rs"]
+pub mod dep_syntax;
 #[path = "../../../src/expr_walk.rs"]
 pub mod expr_walk;
 #[path = "../../../src/stmt_walk.rs"]

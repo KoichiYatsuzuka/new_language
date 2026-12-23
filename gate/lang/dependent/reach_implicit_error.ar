@@ -1,0 +1,41 @@
+# reach_implicit_error.ar — 書かなくても走る本体（特殊メソッド・ジェネレータ）が、引数に無いものを書き換える形（D-3）
+fn at3(let xs: list[int]) {len(xs) == 3} -> int:
+    return xs[2]
+
+mut log = [1, 2, 3]
+
+class Num:
+    let n: int
+
+    fn __add__(let self, let o: Num) -> Num:
+        log.append(1)
+        return Num(self.n + o.n)
+
+fn operator(mut xs: list[int]) -> None:
+    let a = Num(1)
+    if len(log) == 3:
+        let b = a + a
+        at3(log)                                    # expect: static ConditionUnproven
+    if len(xs) == 3:
+        let b = a + a
+        at3(xs)                                     # expect: static ConditionUnproven
+
+gen walk() -> int:
+    for i in range(3):
+        yield i
+        log.append(i)
+
+fn generator() -> None:
+    if len(log) == 3:
+        for i in walk():
+            at3(log)                                # expect: static ConditionUnproven
+
+gen own() -> int:
+    mut xs = [1, 2, 3]
+    yield at3(xs)
+    yield at3(xs)
+
+gen reads_log() -> int:
+    if len(log) == 3:
+        yield 1
+        yield at3(log)                              # expect: static ConditionUnproven

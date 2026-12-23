@@ -1,0 +1,51 @@
+# py_dependent.ar — 前提条件と値の引数を持つクラスを Python へ渡す（dependent_types_plan.md の D-8）
+#
+# Python の側は静的に照らせないので、Python からの呼び出しと `getattr` / `setattr` は実行時に確かめる。
+from ..lib.check import check_eq
+import[py] py_libs.dependent as d
+
+class P<|N: int|>:
+    mut x: list[float]<|N|>
+    mut n: int
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        return self.x[i]
+
+    fn __getitem__(let self, let i: int) {0 <= i and i < N} -> float:
+        return self.x[i]
+
+    fn first<|K: int|>(let self, let ys: list[float]<|N + K|>) {K >= 0} -> int:
+        return K
+
+fn error_of(let f: function[]->None) -> str:
+    try:
+        f()
+    except ValueError as e:
+        return "ValueError"
+    return "no error"
+
+mut p = P([1.0, 2.0], 7)
+check_eq(p.first([1.0, 2.0, 3.0]), 1, "p.first([1.0")
+
+# ── Python から呼ぶ
+check_eq(d.at(p, 1) mustbe float, 2.0, "d.at(p, 1)")
+check_eq(d.item(p, 0) mustbe float, 1.0, "d.item(p, 0)")
+fn past_end() -> None:
+    let v = d.at(p, 2) mustbe float
+fn past_item() -> None:
+    let v = d.item(p, 5) mustbe float
+check_eq(error_of(past_end), "ValueError", "error_of(past_end)")
+check_eq(error_of(past_item), "ValueError", "error_of(past_item)")
+# 実行時に確かめる入口は、Python の一覧に出ない
+check_eq(d.names(p) => list[str], [], "d.names(p)")
+
+# ── `getattr` / `setattr`
+fn by_name() -> None:
+    let v = getattr(p, "at")(2)
+check_eq(error_of(by_name), "ValueError", "getattr(p, 'at')(2)")
+setattr(p, "x", [3.0, 4.0])
+check_eq(p.x, [3.0, 4.0], "same length")
+fn shorter() -> None:
+    setattr(p, "x", [1.0])
+check_eq(error_of(shorter), "ValueError", "another length")
+check_eq(p.x, [3.0, 4.0], "not written")

@@ -125,7 +125,7 @@ pub(crate) fn make_fn_stub(
     is_abstract: bool,
     template_params: Vec<TemplateParam>,
 ) -> Stmt {
-    Stmt::FnDef { src: None,
+    Stmt::FnDef { dep: None, src: None,
         name: name.to_string(),
         template_params,
         params,
@@ -198,7 +198,7 @@ pub(crate) fn generate_stubs(pa: &ParsedAssembly, bridge: CsBridge) -> Result<Ve
                 body: body_stmts,
             });
         } else {
-            stmts.push(Stmt::ClassDef { src: None,
+            stmts.push(Stmt::ClassDef { dep: None, src: None,
                 name: c.name,
                 template_params,
                 // ⚠ C# スタブの基底は型引数を持たせていない（タスク 9.9）。
@@ -325,12 +325,12 @@ fn mark_unsupported(stub: Stmt, reason: Option<String>) -> Stmt {
     let Some(reason) = reason else { return stub };
     match stub {
         Stmt::FnDef { src, name, template_params, params, return_type, mut body, is_abstract, is_static,
-                      is_class_method, decorators, access } => {
+                      is_class_method, decorators, access, dep } => {
             body.insert(0, Stmt::Expr(Expr::Str(
                 format!("{}{reason}", crate::cpp_header::FFI_UNSUPPORTED_MARK).into(),
             ), crate::token::Span::unknown()));
             Stmt::FnDef { src, name, template_params, params, return_type, body, is_abstract, is_static,
-                          is_class_method, decorators, access }
+                          is_class_method, decorators, access, dep }
         }
         other => other,
     }

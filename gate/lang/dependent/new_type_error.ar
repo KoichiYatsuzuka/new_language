@@ -1,0 +1,2 @@
+# new_type_error.ar — `new_type` の元の型に値の引数は書けない（作るときに照らさない）
+new_type Three: list[int]<|3|>                    # expect: parse - "cannot be written in `new_type`"

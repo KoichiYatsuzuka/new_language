@@ -1,0 +1,22 @@
+# metafn_error.ar — メタ関数が置いた宣言と呼び出しの条件も照らす（正常系は metafn.ar）
+exprconst !fn keep_as_is(m) -> None:
+    quote m.code()
+
+exprconst !fn zeros_named(name: str, n: int) -> None:
+    quote code:
+        let <! name !> = zeros<|<! n !>|>()         # expect: static ConditionFalse
+
+fn zeros<|N: int|>() {N >= 0} -> list[int]<|N|>:
+    return [0 for i in range(N)]
+
+!keep_as_is
+fn last<|N: int|>(let xs: list[int]<|N|>) {N > 0} -> int:
+    return xs[N - 1]
+
+last([])                                            # expect: static ConditionFalse
+
+zeros_named("seven", 7)
+let other: list[int]<|8|> = seven                   # expect: static ConditionFalse
+
+# 差し込んだ値が条件に合わない
+zeros_named("negative", -1)

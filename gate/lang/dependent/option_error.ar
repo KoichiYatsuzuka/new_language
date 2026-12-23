@@ -1,0 +1,26 @@
+# option_error.ar — `Option` / `Union` の中の値の引数が示せない形（正常系は option.ar）
+class V<|N: int|>:
+    mut x: list[int]<|N|>
+
+fn first(let v: Option[V<|3|>]) -> int:
+    return 1
+
+fn refill(mut v: Option[V<|3|>]) -> None:
+    pass
+
+fn pair(let v: Union[int, list[int]<|2|>]) -> int:
+    return 1
+
+fn make(let i: int) -> Option[V]:
+    return V([i])
+
+fn uses(let o: Option[V], let two: Option[V<|2|>], let l: Union[int, list[int]], mut m: Option[V]) -> None:
+    first(o)                                        # expect: static ConditionUnproven
+    first(two)                                      # expect: static ConditionFalse
+    first(make(1))                                  # expect: static ConditionUnproven
+    first(V([1, 2]))                                # expect: static ConditionFalse
+    pair(l)                                         # expect: static ConditionUnproven
+    pair([1])                                       # expect: static ConditionFalse
+    refill(m)                                       # expect: static ConditionUnproven
+    if o is not None:
+        first(o)                                    # expect: static ConditionUnproven

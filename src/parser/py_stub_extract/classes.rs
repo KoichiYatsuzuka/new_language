@@ -134,7 +134,7 @@ fn py_class_stub_named(
     } else {
         Vec::new()
     };
-    hoisted.push(Stmt::ClassDef {
+    hoisted.push(Stmt::ClassDef { dep: None,
         src: None,
         name,
         template_params: vec![],

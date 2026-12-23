@@ -1,0 +1,18 @@
+# submodule_types.ar — `from pkg import sub` したサブモジュールの型を `sub.Tag` と書ける
+#
+# 以前は `import pkg.sub as sub` のときだけ書け、`from pkg import sub` では「知らない型」になった
+# （2026-12-23・dependent_types_plan.md のフェーズ 3 で見つけた）。
+from ..lib.check import check_eq
+from .submodule_types_mods.pk import tags
+from .submodule_types_mods.pk import tags as t
+
+let a: tags.Tag = tags.mk(1)
+let b: t.Tag = a
+
+fn num(let x: t.Tag) -> int:
+    return x.n
+
+fn is_tag(let x: Any) -> bool:
+    return x is tags.Tag
+
+check_eq((num(a), num(b), is_tag(a), is_tag(1)), (1, 1, True, False), "submodule types")

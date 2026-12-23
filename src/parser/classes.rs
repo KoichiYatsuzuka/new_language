@@ -102,6 +102,8 @@ impl Parser {
         if !template_params.is_empty() {
             self.known_templates.insert(name.clone());
         }
+        // 値の引数の宣言 `<|N: int|>`（依存型）は基底の前
+        let values = self.parse_value_params()?;
         // 基底トレイトリストとそれぞれの型引数を収集する
         // bases_with_args: (トレイト名, 具体型引数リスト)
         let mut bases_with_args: Vec<(String, Vec<String>)> = Vec::new();
@@ -144,6 +146,8 @@ impl Parser {
             self.note_doc(decl_h, doc);
         }
         self.class_or_trait_depth -= 1;
+        self.reject_same_names(&values, template_params.iter().map(|t| ("a type parameter", t.name.as_str())))?;
+        self.reject_same_names(&values, body.iter().flat_map(crate::parser::dependent::member_names))?;
 
         // ⚠⚠ **メンバーに装飾子が残っていたらここでは仕上げない**（タスク 2-4）。
         //   自動 `__init__` 生成も trait デフォルト実装の注入も**メンバーの顔ぶれ**から
@@ -166,6 +170,7 @@ impl Parser {
             bases,
             body,
             decorators,
+            dep: (!values.is_empty()).then(|| Box::new(crate::dep_syntax::DepSig { values, cond: None })),
         })
     }
 

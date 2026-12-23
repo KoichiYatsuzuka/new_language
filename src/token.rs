@@ -314,6 +314,10 @@ pub enum Token {
     /// ⚠ **2 文字で取ることが必須。** `!` と `>` を別トークンにすると `>` が後続の
     ///   `=` / `>` を貪欲に食い、`<!name!>= 3` が `>=` になって壊れる（参考E）。
     SpliceClose, // !>
+    /// `<|` — 値の引数（依存型）の開始（`list[int]<|N|>`・dependent_types_plan.md の D-5）。
+    ValueOpen,   // <|
+    /// `|>` — 値の引数の終了。
+    ValueClose,  // |>
 
     // Bitwise operators
     Amp,   // &
@@ -518,6 +522,8 @@ impl std::fmt::Display for Token {
             Token::Bang => write!(f, "!"),
             Token::SpliceOpen => write!(f, "<!"),
             Token::SpliceClose => write!(f, "!>"),
+            Token::ValueOpen => write!(f, "<|"),
+            Token::ValueClose => write!(f, "|>"),
             Token::Lt => write!(f, "<"),
             Token::Gt => write!(f, ">"),
             Token::LtEq => write!(f, "<="),

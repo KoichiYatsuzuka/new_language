@@ -1,0 +1,4 @@
+# metafn_value_error.ar — メタ関数に値の引数は宣言できない（値は普通の引数で渡す）
+exprconst fn three<|N: int|>() -> Code:           # expect: parse - "cannot take value parameters"
+    return code:
+        3

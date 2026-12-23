@@ -1,0 +1,194 @@
+# reach_error.ar — 書いた場所からは見えない書き換えで、分かっていたことが消える形（dependent_types_plan.md の D-3）
+#
+# 実行するとどれも本当に長さや値が変わっている。残る形は reach.ar。
+from .reach_mods import state as st
+from .reach_mods.state import shared, grow_shared
+
+fn at3(let xs: list[int]) {len(xs) == 3} -> int:
+    return xs[2]
+
+fn small(let n: int) {n < 10} -> int:
+    return n
+
+fn touch(mut xs: list[int]) -> None:
+    xs.append(9)
+
+mut ys = [1, 2, 3]
+mut k = 3
+
+fn grow() -> None:
+    ys.append(1)
+
+fn reset() -> None:
+    ys = [1]
+    k = 50
+
+# ── 渡した先が持ち続ける
+fn make(mut xs: list[int]) -> function[]->None:
+    fn g() -> None:
+        xs.append(1)
+    return g
+
+fn make_again(mut xs: list[int]) -> function[]->None:
+    return make(xs)
+
+fn kept_by_closure() -> None:
+    mut zs = [1, 2, 3]
+    let h = make_again(zs)
+    if len(zs) == 3:
+        at3(zs)
+        h()
+        at3(zs)                                     # expect: static ConditionUnproven
+
+class Hook:
+    mut f: function[]->None
+
+fn hook(mut h: Hook, mut xs: list[int]) -> None:
+    fn g() -> None:
+        xs.append(1)
+    h.f = g
+
+fn kept_in_field(mut h: Hook) -> None:
+    mut zs = [1, 2, 3]
+    hook(h, zs)
+    if len(zs) == 3:
+        h.f()
+        at3(zs)                                     # expect: static ConditionUnproven
+
+fn bound_method() -> None:
+    mut zs = [1, 2, 3]
+    let push = zs.append
+    if len(zs) == 3:
+        push(1)
+        at3(zs)                                     # expect: static ConditionUnproven
+
+# ── 一時値を通した書き換え
+class Data:
+    mut xs: list[int]
+
+    fn data(mut self) -> list[int]:
+        return self.xs
+
+fn same(mut xs: list[int]) -> list[int]:
+    return xs
+
+fn global_list() -> list[int]:
+    return ys
+
+fn temporaries() -> None:
+    mut q = Data([1, 2, 3])
+    if len(q.xs) == 3:
+        q.data().append(1)
+        at3(q.xs)                                   # expect: static ConditionUnproven
+    mut zs = [1, 2, 3]
+    touch(same(zs))
+    at3(zs)                                         # expect: static ConditionUnproven
+    if len(ys) == 3:
+        global_list().append(1)
+        at3(ys)                                     # expect: static ConditionUnproven
+    fn give() -> list[int]:
+        return zs
+    if len(zs) == 3:
+        touch(give())
+        at3(zs)                                     # expect: static ConditionUnproven
+    let h: function[]->list[int] = give
+    if len(zs) == 3:
+        touch(h())
+        at3(zs)                                     # expect: static ConditionUnproven
+
+# ── 引数に無いものを書き換える関数
+fn calls_grow(mut xs: list[int]) -> None:
+    if len(xs) == 3:
+        grow()
+        at3(xs)                                     # expect: static ConditionUnproven
+
+fn own_closure(mut xs: list[int]) -> None:
+    fn g() -> None:
+        xs.append(1)
+    if len(xs) == 3:
+        g()
+        at3(xs)                                     # expect: static ConditionUnproven
+
+fn rebinds() -> None:
+    if len(ys) == 3 and k < 10:
+        reset()
+        small(k)                                    # expect: static ConditionUnproven
+        at3(ys)                                     # expect: static ConditionUnproven
+
+fn recursion(let n: int) -> None:
+    if len(ys) == 3 and n > 0:
+        recursion(n - 1)
+        at3(ys)                                     # expect: static ConditionUnproven
+        ys.append(1)
+
+fn in_loop() -> None:
+    if len(ys) == 3:
+        for i in range(2):
+            at3(ys)                                 # expect: static ConditionUnproven
+            reset()
+
+fn in_try() -> None:
+    try:
+        if len(ys) == 3:
+            reset()
+            raise ValueError("x")
+    except ValueError:
+        at3(ys)                                     # expect: static ConditionUnproven
+
+# ── 組み込みの関数が呼ぶ関数
+fn hit(let x: int) -> int:
+    ys.append(x)
+    return x
+
+fn callbacks(let f: function[let int]->int) -> None:
+    if len(ys) == 3:
+        sorted([2, 1], key = hit)
+        at3(ys)                                     # expect: static ConditionUnproven
+    if len(ys) == 3:
+        mut zs = [2, 1]
+        zs.sort(key = hit)
+        at3(ys)                                     # expect: static ConditionUnproven
+    if len(ys) == 3:
+        sorted([2, 1], key = f)
+        at3(ys)                                     # expect: static ConditionUnproven
+
+# ── 同じものを指しうる `mut` の仮引数
+fn overlap(mut q: Data, mut xs: list[int]) -> None:
+    if len(xs) == 3:
+        q.data().append(1)
+        at3(xs)                                     # expect: static ConditionUnproven
+
+# ── タスク・シグナル
+fn task() -> None:
+    let m = AsyncManager()
+    mut zs = [1, 2, 3]
+    if len(zs) == 3:
+        m <- async:
+            zs.append(1)
+        m.wait_for_finish()
+        at3(zs)                                     # expect: static ConditionUnproven
+
+fn signal() -> None:
+    let s = Signal()
+    mut zs = [1, 2, 3]
+    fn hear() -> None:
+        zs.append(1)
+    s.connect(hear)
+    if len(zs) == 3:
+        s.emit()
+        at3(zs)                                     # expect: static ConditionUnproven
+
+# ── 取り込んだモジュールの変数
+fn modules(mut xs: list[int]) -> None:
+    if len(st.shared) == 3 and st.count < 10:
+        grow_shared()
+        at3(st.shared)                              # expect: static ConditionUnproven
+        small(st.count)                             # expect: static ConditionUnproven
+    if len(st.shared) == 3:
+        xs.append(1)
+        at3(st.shared)                              # expect: static ConditionUnproven
+    if len(shared) == 3:
+        st.shared.append(1)
+        at3(shared)                                 # expect: static ConditionUnproven
+    st.count = 50
+    small(st.count)                                 # expect: static ConditionFalse

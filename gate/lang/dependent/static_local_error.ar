@@ -1,0 +1,4 @@
+# static_local_error.ar — 関数の `static mut` の型に `<| |>` は書けない（照らさない場所）
+fn f() -> int:
+    static mut xs: list[int]<|3|> = [1, 2, 3]     # expect: parse - "cannot have value arguments"
+    return 1

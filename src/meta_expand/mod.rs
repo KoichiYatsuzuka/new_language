@@ -403,7 +403,7 @@ impl Expander {
             body = prologue;
         }
         // ⚠ メタ関数のコピーは展開専用の内部表現。元のソース範囲は持たない。
-        let as_fn = Stmt::FnDef { src: None,
+        let as_fn = Stmt::FnDef { dep: None, src: None,
             name: name.clone(),
             template_params: Vec::new(),
             params: params.clone(),

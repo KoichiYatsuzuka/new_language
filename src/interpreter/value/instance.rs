@@ -1531,7 +1531,7 @@ pub struct StaticRawClass {
     pub layout: RawLayout,
     /// インスタンスのフィールド（宣言順 = slot 順）: (名前, `mut` か)。
     pub fields: Vec<(String, bool)>,
-    /// `__init__` がパーサの合成したもの（[`crate::ast::synthesized_init_fields`]）なら、仮引数の順に格納するフィールドの slot。
+    /// `__init__` がパーサの合成したもの（[`crate::ast::synthesized_init`]）なら、仮引数の順に格納するフィールドの slot。
     /// 生成コードが数値の引数をポインタへ直接書いて作るのに使う（copy_alloc_speed_plan.md 7-11）。⚠ ヒントであり、実行時の
     /// 計画と同じ順かは生成のコールバック（`ar_new_instance`）が確かめる。
     pub auto_init: Option<Vec<usize>>,
@@ -1557,23 +1557,28 @@ pub fn static_class_layout(bases: &[String], body: &[crate::ast::Stmt]) -> Optio
     }
     let layout = RawLayout::for_class(bases.is_empty(), &own, own.len())?;
     // 合成した `__init__` の格納の順（7-11）
-    let auto_init = static_auto_init(body, &fields);
+    // 計算が続くもの（値の引数）は従来の経路
+    let auto_init = static_auto_init(body, &fields).filter(|(_, calcs)| calcs.is_empty()).map(|(order, _)| order);
     Some(StaticRawClass { layout, fields, auto_init })
 }
 
-/// クラスの本体 `body` の `__init__` が合成したもの（[`crate::ast::synthesized_init_fields`]）なら、仮引数の順に格納するフィールドの slot
+/// クラスの本体 `body` の `__init__` が合成したもの（[`crate::ast::synthesized_init`]）なら、仮引数の順に格納するフィールドの slot
 /// （`fields` の位置）。`__init__` が 1 つだけで、格納先がどれもインスタンスのフィールドのとき（`const` / `static mut` への格納は
-/// 格納ではない・実行時の計画と同じ）。
-fn static_auto_init(body: &[crate::ast::Stmt], fields: &[(String, bool)]) -> Option<Vec<usize>> {
+/// 格納ではない・実行時の計画と同じ）。2 つ目は、続けて計算するフィールド（クラスの値の引数）。
+fn static_auto_init(body: &[crate::ast::Stmt], fields: &[(String, bool)]) -> Option<(Vec<usize>, Vec<(usize, InitCalc)>)> {
     use crate::ast::Stmt;
     let mut inits = body.iter().filter_map(|st| match st {
         Stmt::FnDef { name, params, body, .. } if name == "__init__" => Some((params, body)),
         _ => None,
     });
     match (inits.next(), inits.next()) {
-        (Some((params, fbody)), None) => crate::ast::synthesized_init_fields(params, fbody).and_then(|names| {
-            names.iter().map(|n| fields.iter().position(|(f, _)| f == n)).collect::<Option<Vec<usize>>>()
-        }),
+        (Some((params, fbody)), None) => {
+            let slot = |n: &str| fields.iter().position(|(f, _)| f == n);
+            let (names, values) = crate::ast::synthesized_init(params, fbody)?;
+            let order = names.iter().map(|n| slot(n)).collect::<Option<_>>()?;
+            let calcs = values.iter().map(|(n, e)| Some((slot(n)?, InitCalc::new(e, &slot)?))).collect::<Option<_>>()?;
+            Some((order, calcs))
+        }
         _ => None,
     }
 }
@@ -1626,6 +1631,8 @@ pub struct StaticSlotClass {
     pub inst_types: Vec<Option<String>>,
     /// [`StaticRawClass::auto_init`] と同じ（合成した `__init__` の格納の順）。
     pub auto_init: Option<Vec<usize>>,
+    /// `auto_init` の格納に続けて計算するフィールド（値の引数・どれも `let` の `int`）。あふれないと分かるものだけ（ほかは `auto_init` が `None`）。
+    pub calcs: Vec<(usize, InitCalc)>,
     /// 基の trait のフィールド（(trait の名前, フィールドの名前)・基の順）。修飾した名前 `x::T.f` は、修飾しない `f` と同じスロットを指す
     /// （2 つの trait が同じ名前を持つクラスはスロットのレイアウトを持たない・上の規則）。生成コードが `x::T.f` をポインタで読み書きするのに使う
     /// （object_memory_plan.md 3-24 の ⅹ）。
@@ -1758,7 +1765,7 @@ pub fn static_slot_layout(
     }
     // 全部が `Value` のスロットのクラスは、実行時も 32 バイトずつのレイアウト（`SlotDesc::value_at`）
     let mut word = 0u32;
-    let slots = kinds
+    let slots: Vec<SlotDesc> = kinds
         .into_iter()
         .zip(elems)
         .map(|(kind, elem)| {
@@ -1767,8 +1774,15 @@ pub fn static_slot_layout(
             d
         })
         .collect();
-    let auto_init = if bases.iter().any(|b| b == "Error") { None } else { static_auto_init(body, &fields) };
-    Some(StaticSlotClass { fields, slots, inst_types, auto_init, trait_fields: qualified })
+    let init = if bases.iter().any(|b| b == "Error") { None } else { static_auto_init(body, &fields) };
+    let init = init.filter(|(_, calcs)| {
+        let mut known: Vec<(usize, i64)> = Vec::with_capacity(calcs.len());
+        calcs.iter().all(|(idx, c)| {
+            slots[*idx].kind == SlotKind::I64 && c.reads_lists(&slots) && c.bound(&known).map(|b| known.push((*idx, b))).is_some()
+        })
+    });
+    let (auto_init, calcs) = init.map_or((None, Vec::new()), |(order, calcs)| (Some(order), calcs));
+    Some(StaticSlotClass { fields, slots, inst_types, auto_init, calcs, trait_fields: qualified })
 }
 
 /// 宣言の型 `type_ann` のフィールドのスロットの種類と `list` の要素の配列（[`static_slot_layout`] と [`static_exception_desc`] の 1 つの定義）。

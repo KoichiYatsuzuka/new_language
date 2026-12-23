@@ -22,9 +22,10 @@ pub(crate) mod builtin_members;
 pub mod builtin_method_sigs;
 pub mod annotations;
 pub mod builtins;
-// 制限付き依存型の検査。構文が入る（dependent_types_plan.md のフェーズ 3）までは、単体テストだけが使う。
-#[allow(dead_code)]
+// 制限付き依存型の検査（dependent_types_plan.md）。
 pub(crate) mod refine;
+/// 型の文字列から値の引数 `<|..|>` を除く。
+pub(crate) use refine::ty::strip_values as without_values;
 
 // 型チェッカの公開 API 面。`FnTypeParam` / `TypeErrorKind` / `TypeWarningKind` は
 // bin からは未使用だが frontend_tests が使うため、narrowing しないこと。
@@ -473,6 +474,9 @@ impl TypeChecker {
     // 現在この最小版はテストからのみ呼ばれる。
     #[allow(dead_code)]
     pub fn check(stmts: &[Stmt]) -> Vec<StaticTypeError> {
+        if refine::lower::lowered(stmts).is_some() {
+            return Self::check_program(stmts).0;
+        }
         let mut tc = Self::new(stmts);
         tc.check_stmts(stmts);
         tc.diags.into_parts().0
@@ -490,6 +494,9 @@ impl TypeChecker {
     /// ⚠ 推論できなかった（`Unresolved`）ときは `None` を返す。**`unknown` という文字列を
     /// 型として返さない** —— 型名として差し込まれると壊れた型注釈が黙って通る。
     pub fn binding_type_after(prefix: &[Stmt], name: &str) -> Option<InferredType> {
+        // 依存型は消してから推論する（`<| |>` は型の値に入らない・dependent_types_plan.md の 2 節）
+        let lowered = refine::lower::lowered(prefix);
+        let prefix = lowered.as_ref().map_or(prefix, |l| &l.core);
         let mut tc = Self::new(prefix);
         tc.check_stmts(prefix);
         let ty = tc.lookup(name)?.ty.clone();
@@ -513,8 +520,49 @@ impl TypeChecker {
         Vec<StaticTypeWarning>,
         annotations::AstAnnotations,
     ) {
-        let (errors, warnings, annotations, _) = Self::check_program_inner(stmts, false);
+        let (errors, warnings, annotations, _) = Self::check_either(stmts, false);
         (errors, warnings, annotations)
+    }
+
+    /// [`Self::check_program`] と同じ検査をし、`stmts` を**依存型の構文を消した形**に書き換える（実行・コンパイルする入口が使う。
+    /// 消す前の構文木は VM・ネイティブコンパイルが読めない）。依存型を使わないプログラムは何も書き換えない。
+    pub(crate) fn check_and_lower(
+        stmts: &mut [Stmt],
+    ) -> (
+        Vec<StaticTypeError>,
+        Vec<StaticTypeWarning>,
+        annotations::AstAnnotations,
+    ) {
+        let (errors, warnings, annotations, _) = match refine::lower::lowered(stmts) {
+            None => Self::check_program_inner(stmts, None, false),
+            Some(mut l) => {
+                // `stmts` を消した形に、`l.core` を元の形に入れ替える
+                l.core.iter_mut().zip(stmts.iter_mut()).for_each(|(c, s)| std::mem::swap(c, s));
+                let original = std::mem::take(&mut l.core);
+                let (_, surface) = l.split(&original);
+                Self::check_program_inner(stmts, Some(surface), false)
+            }
+        };
+        (errors, warnings, annotations)
+    }
+
+    /// 依存型を使うプログラムなら、消した写しを型検査して、元の構文木で依存型を検査する。
+    fn check_either(
+        stmts: &[Stmt],
+        record_bindings: bool,
+    ) -> (
+        Vec<StaticTypeError>,
+        Vec<StaticTypeWarning>,
+        annotations::AstAnnotations,
+        EditorRecords,
+    ) {
+        match refine::lower::lowered(stmts) {
+            None => Self::check_program_inner(stmts, None, record_bindings),
+            Some(l) => {
+                let (core, surface) = l.split(stmts);
+                Self::check_program_inner(&core, Some(surface), record_bindings)
+            }
+        }
     }
 
     /// [`Self::check_program`] に、変数を束縛した記録（[`BindingRecord`]）を足して返す。
@@ -530,11 +578,13 @@ impl TypeChecker {
         annotations::AstAnnotations,
         EditorRecords,
     ) {
-        Self::check_program_inner(stmts, true)
+        Self::check_either(stmts, true)
     }
 
+    /// `surface`: 依存型の構文を消す前の構文木（依存型を使うときだけ。`stmts` は消した後）。
     fn check_program_inner(
         stmts: &[Stmt],
+        surface: Option<refine::Surface>,
         record_bindings: bool,
     ) -> (
         Vec<StaticTypeError>,
@@ -547,7 +597,11 @@ impl TypeChecker {
             tc.bindings = Some(Vec::new());
             tc.uses = Some(Vec::new());
         }
+        if surface.is_some() {
+            tc.annotations.track_result_reads();
+        }
         tc.check_stmts(stmts);
+        let refined = surface.map(|s| refine::check(s, &tc.registry, &tc.annotations)).unwrap_or_default();
         // Arrow ソース由来のクラス名を注釈へ移す（#27-a）。VM コンパイラが
         // 「このレシーバは `Value::Instance` だ」と断定してよいかの唯一の根拠。
         tc.annotations
@@ -559,7 +613,8 @@ impl TypeChecker {
             uses: tc.uses.take().unwrap_or_default(),
         };
         let (errors, warnings) = tc.diags.into_parts_tagged();
-        let errors = Self::merge_instance_errors(errors, &instance_names);
+        let mut errors = Self::merge_instance_errors(errors, &instance_names);
+        refine::add_problems(&mut errors, refined);
         (errors, warnings, annotations, records)
     }
 

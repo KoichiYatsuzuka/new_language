@@ -8,16 +8,20 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::effects::{is_builtin, root_name, MUTATING_BUILTINS};
-use super::eval::{dotted, text};
+use super::decl::Place;
+use super::eval::{dotted, template_spelling};
+use crate::dep_syntax::{shown as text, DepExpr};
 use super::flow::{is_sized_list, Env, Flow, ProblemKind};
 use super::linear::{Cond, Poly};
 use super::sigs::{ClassInfo, FnInfo};
-use super::state::State;
+use super::state::{Open, State};
 use super::terms::{Term, ValueId};
-use super::ty::{Shape, Ty};
+use super::ty::{strip_values, Shape, Ty};
 use super::value::{Info, Kind, Seq};
 use crate::ast::{BinOp, CallArg, Expr};
 use crate::token::Span;
+use crate::type_check::errors::{CallError, TypeErrorKind};
+use crate::type_check::types::InferredType;
 
 /// 評価した引数。
 pub(super) struct Arg<'e> {
@@ -27,6 +31,13 @@ pub(super) struct Arg<'e> {
     val: ValueId,
     /// `*xs` / `**d` / `... = ..`: どの仮引数に入るか分からない
     loose: bool,
+}
+
+impl<'e> Arg<'e> {
+    /// 位置で渡した引数。
+    pub(super) fn plain(expr: &'e Expr, val: ValueId) -> Self {
+        Arg { name: None, expr, val, loose: false }
+    }
 }
 
 /// 呼び先。
@@ -43,10 +54,22 @@ enum Callee {
 impl<'a> Flow<'a> {
     pub(super) fn call(&mut self, st: &mut State, e: &Expr) -> ValueId {
         let Expr::Call { func, args, .. } = e else { return self.unknown() };
+        // `dot<|3|>(..)`: 値の引数の明示
+        let (func, given) = match func.as_ref() {
+            Expr::Dep(d) => match &**d {
+                DepExpr::ValueArgs { base, values } => (base, &values[..]),
+                DepExpr::Assume { .. } => (&**func, &[][..]),
+            },
+            f => (f, &[][..]),
+        };
+        let explicit = self.explicit_values(st, given);
         let mut callee = self.callee(st, func);
-        let args = self.eval_args(st, args);
+        let names_classes = matches!(&callee, Callee::Builtin(n) if n == "isinstance" || n == "issubclass");
+        let given_args = args;
+        let args = self.eval_args(st, args, names_classes);
         let at = e.anchor_span();
-        let recv = match func.as_ref() {
+        self.check_explicit(&callee, given, at);
+        let recv = match func {
             Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } => Some(object.as_ref()),
             _ => None,
         };
@@ -54,24 +77,114 @@ impl<'a> Flow<'a> {
         if let (Callee::Method(v, _) | Callee::Fns(_, Some(v)), Some(o)) = (&mut callee, recv) {
             *v = self.settled(st, o, *v);
         }
-        match callee {
+        let result = match callee {
             Callee::Builtin(name) => self.builtin(st, &name, &args),
             Callee::Method(v, name) => self.value_method(st, recv, v, &name, &args, at),
-            Callee::Class(c) => self.construct(st, &c, &[], &args, at),
-            Callee::Fns(fs, this) => self.call_known(st, &fs, this, recv, &[], &args, at),
+            Callee::Class(c) => self.construct(st, &c, &explicit, &args, at),
+            Callee::Fns(fs, this) => self.call_known(st, &fs, this, recv, &explicit, &args, at),
             Callee::Unknown => {
-                self.clobber_args(st, &args);
-                if let Some(o) = recv {
-                    if let Some(v) = self.peek(st, o) {
-                        self.clobber(st, o, v, false);
+                self.check_class_value_call(func, at);
+                let mut written: Vec<*const Expr> = Vec::new();
+                self.reach.written_args(&self.module, func, given_args, &mut |e| written.push(std::ptr::from_ref(e)));
+                let is_written = |e: &Expr| written.contains(&std::ptr::from_ref(e));
+                for a in args.iter().filter(|a| is_written(a.expr)) {
+                    if let Some(place) = self.sized_place(st, a.expr) {
+                        self.report(a.expr.anchor_span().or(at), ProblemKind::Resize { place, op: "passing it to a function value".to_string() });
                     }
+                    self.clobber(st, a.expr, a.val, false);
+                }
+                if let Some(o) = recv.filter(|o| is_written(o)) {
+                    let v = self.peek(st, o).unwrap_or_else(|| self.unknown());
+                    self.clobber(st, o, v, false);
                 }
                 self.unknown()
             }
+        };
+        if self.reach.outer_call(&self.module, func, given_args) {
+            self.outer_call(st);
+        }
+        result
+    }
+
+    /// 長さを宣言した場所か、一時値を通して変わりうるもの。
+    fn sized_place(&mut self, st: &mut State, e: &Expr) -> Option<String> {
+        if root_name(e).is_none() {
+            return self.sized_root(st, e);
+        }
+        self.place_shape(st, e).as_ref().is_some_and(is_sized_list).then(|| text(e))
+    }
+
+    /// 明示した値の引数 `<|3, n + 1|>` の値。計算できないものは報告して、決まらないままの記号にする。
+    fn explicit_values(&mut self, st: &State, given: &[Expr]) -> Vec<Poly> {
+        if given.is_empty() {
+            return Vec::new();
+        }
+        let env = self.local_env(st, true);
+        let place = Place { env: &env, params: &[], in_type: false };
+        given
+            .iter()
+            .map(|e| {
+                self.check_value_decl(e, &place);
+                self.decl_poly(e, &env).unwrap_or_else(|| {
+                    let v = self.unknown();
+                    self.terms.poly(Term::Int(v))
+                })
+            })
+            .collect()
+    }
+
+    /// 明示した値の引数の個数。
+    fn check_explicit(&mut self, callee: &Callee, given: &[Expr], at: Option<&Span>) {
+        if given.is_empty() {
+            return;
+        }
+        let (name, want) = match callee {
+            Callee::Fns(fs, _) => (fs[0].shown.clone(), fs[0].values.len()),
+            Callee::Class(c) => (c.name.to_string(), c.values.len()),
+            Callee::Builtin(n) | Callee::Method(_, n) => (n.clone(), 0),
+            Callee::Unknown => ("this call".to_string(), 0),
+        };
+        if want != given.len() {
+            let why = match want {
+                0 => "it declares no value parameter".to_string(),
+                n => format!("it takes {n} value argument(s), got {}", given.len()),
+            };
+            self.report(at, ProblemKind::BadPlace { ty: name, why });
         }
     }
 
-    fn eval_args<'e>(&mut self, st: &mut State, args: &'e [CallArg]) -> Vec<Arg<'e>> {
+    /// 呼ぶクラスが値で決まる呼び出し（`type(m)(..)`・`fn g(let c: type)` の `c(..)`）。値の引数・前提条件を持つクラスかもしれないなら、
+    /// 照らせない。
+    fn check_class_value_call(&mut self, func: &Expr, at: Option<&Span>) {
+        use crate::type_check::types::InferredType as T;
+        let class = match self.type_at(func) {
+            Some(T::TypeValOf(t)) => match t.as_ref() {
+                T::NamedInstance(n) => self.class_named(n).map_or_else(|| self.refined_implementer(n), |c| c.construction_refined().then(|| c.name.to_string())),
+                _ => None,
+            },
+            Some(T::TypeVal | T::Any) => self.refined_implementer("object"),
+            _ => None,
+        };
+        if let Some(c) = class {
+            let what = format!("a call to a class value, which may be `{c}` (it has value arguments or a precondition)");
+            self.report(at, ProblemKind::Unproven { what, got: "the class is only known at run time".to_string() });
+        }
+    }
+
+    /// trait `t`（`object` なら何でも）を実装する、値の引数・前提条件を持つクラス。
+    fn refined_implementer(&self, t: &str) -> Option<String> {
+        let t = self.reg.resolve(t);
+        let implements = |c: &ClassInfo| {
+            *t == *"object" || self.reg.class_bases(&c.name).is_some_and(|bs| bs.iter().any(|b| *self.reg.resolve(b.split('[').next().unwrap_or(b)) == *t))
+        };
+        let mut hits: Vec<&str> =
+            self.tables.classes.values().filter(|c| c.construction_refined() && implements(c)).map(|c| &*c.name).collect();
+        hits.sort_unstable();
+        hits.first().map(|n| n.to_string())
+    }
+
+    /// `names_classes`: クラスの名前を比べるだけの関数（`isinstance`）の引数。
+    fn eval_args<'e>(&mut self, st: &mut State, args: &'e [CallArg], names_classes: bool) -> Vec<Arg<'e>> {
         let mut out = Vec::with_capacity(args.len());
         for a in args {
             let (name, loose, exprs) = match a {
@@ -81,7 +194,7 @@ impl<'a> Flow<'a> {
                 CallArg::Variadic(es) => (None, true, &es[..]),
             };
             for expr in exprs {
-                let val = self.eval(st, expr);
+                let val = if names_classes { self.eval_class_operand(st, expr) } else { self.eval(st, expr) };
                 out.push(Arg { name, expr, val, loose });
             }
         }
@@ -93,7 +206,7 @@ impl<'a> Flow<'a> {
 
     /// 評価した後に、ほかの引数の式が中身を書き換えたなら、どちらの時の中身か分からない値にする。
     fn settled(&mut self, st: &mut State, e: &Expr, v: ValueId) -> ValueId {
-        let stable = root_name(e).and_then(|n| st.find(n)).is_some_and(|i| !st.slots[i].decl.unstable);
+        let stable = root_name(e).and_then(|n| st.find(n)).is_some_and(|i| !st.slots[i].decl.always);
         match stable.then(|| self.peek(st, e)).flatten() {
             Some(now) if now != v => self.havoc(v, false),
             _ => v,
@@ -104,10 +217,14 @@ impl<'a> Flow<'a> {
         match func {
             Expr::Ident { name, .. } => {
                 if let Some(i) = st.find(name) {
-                    return match &st.slots[i].decl.func {
-                        Some(f) => Callee::Fns(vec![Rc::clone(f)], None),
-                        None => Callee::Unknown,
-                    };
+                    if let Some(f) = &st.slots[i].decl.func {
+                        return Callee::Fns(vec![Rc::clone(f)], None);
+                    }
+                    let v = self.eval(st, func);
+                    return self.callable_value(v, func.anchor_span());
+                }
+                if name == "Self" {
+                    return self.self_class.clone().map_or(Callee::Unknown, Callee::Class);
                 }
                 let q = self.reg.resolve(name);
                 if let Some(fs) = self.tables.fns.get(&*q) {
@@ -140,12 +257,14 @@ impl<'a> Flow<'a> {
                 if let Some(c) = &info.class {
                     return match c.methods.get(attr) {
                         Some(fs) => Callee::Fns(fs.clone(), Some(v)),
-                        None => Callee::Unknown,
+                        // フィールドの値を呼ぶ
+                        None => self.field_of(v, attr).map_or(Callee::Unknown, |f| self.callable_value(f, func.anchor_span())),
                     };
                 }
                 if info.kind != Kind::Unknown || info.int.is_some() {
                     return Callee::Method(v, attr.clone());
                 }
+                self.check_untyped(v, attr, func.anchor_span());
                 Callee::Unknown
             }
             Expr::TraitAccess { object, .. } => {
@@ -154,13 +273,40 @@ impl<'a> Flow<'a> {
             }
             // `Box[int](..)`: 具体化したクラス
             Expr::TemplateInstantiate { base, type_args } => {
-                let name = format!("{}[{}]", dotted(base).unwrap_or_default(), type_args.join(", "));
-                self.class_named(&name).map_or(Callee::Unknown, Callee::Class)
+                self.class_named(&template_spelling(base, type_args)).map_or(Callee::Unknown, Callee::Class)
             }
             f => {
-                self.eval(st, f);
+                let v = self.eval(st, f);
+                self.callable_value(v, func.anchor_span())
+            }
+        }
+    }
+
+    /// 値を呼ぶ（`__call__` を持つインスタンス）。
+    fn callable_value(&mut self, v: ValueId, at: Option<&Span>) -> Callee {
+        match self.info(v).class.as_ref().and_then(|c| c.methods.get("__call__")) {
+            Some(fs) => Callee::Fns(fs.clone(), Some(v)),
+            None => {
+                self.check_untyped(v, "__call__", at);
                 Callee::Unknown
             }
+        }
+    }
+
+    /// 型の分からない値のメンバー `name` を使っている。呼ぶ側が示すもののある `name` を持つクラスがあれば、そのクラスの値かもしれない
+    /// ので照らせない。黙って通さず、型を書かせる。
+    pub(super) fn check_untyped(&mut self, v: ValueId, name: &str, at: Option<&Span>) {
+        let i = self.info(v);
+        if self.quiet > 0 || !i.untyped || i.class.is_some() || i.int.is_some() || i.kind != Kind::Unknown {
+            return;
+        }
+        let demands = |c: &ClassInfo| c.methods.get(name).is_some_and(|fs| fs.iter().any(|f| f.demanding()));
+        let mut hits: Vec<&str> = self.tables.classes.values().filter(|c| demands(c)).map(|c| &*c.name).collect();
+        hits.sort_unstable();
+        if let Some(c) = hits.first() {
+            let what = format!("the use of `{name}`, which may be `{c}.{name}` (it has value arguments or a precondition)");
+            let got = "the type of the value is not known; annotate it".to_string();
+            self.report(at, ProblemKind::Unproven { what, got });
         }
     }
 
@@ -171,6 +317,37 @@ impl<'a> Flow<'a> {
     }
 
     // ── 表にある関数 ────────────────────────────────────────────────────────────
+
+    /// `args` を受けられないと分かっている候補を外す（数・`str`・`bool`・容器の種類が違うもの）。
+    fn narrow_by_kind<'f>(&self, fit: Vec<&'f Rc<FnInfo>>, bound: usize, args: &[Arg]) -> Vec<&'f Rc<FnInfo>> {
+        if fit.len() < 2 {
+            return fit;
+        }
+        let takes = |f: &FnInfo| {
+            let to = bind(f, bound, args);
+            f.params.iter().zip(&to).all(|(p, a)| {
+                let (Some(ann), Some(i)) = (&p.ann, a) else { return true };
+                match (InferredType::from_ann(&strip_values(ann)).as_ref().and_then(sort), self.sort_of(&args[*i])) {
+                    (Some(want), Some(have)) => want == have,
+                    _ => true,
+                }
+            })
+        };
+        fit.into_iter().filter(|f| takes(f)).collect()
+    }
+
+    fn sort_of(&self, a: &Arg) -> Option<&'static str> {
+        let i = self.info(a.val);
+        match (self.type_at(a.expr).and_then(sort), i.kind) {
+            (Some(s), _) => Some(s),
+            (_, Kind::List) => Some("list"),
+            (_, Kind::Tuple) => Some("tuple"),
+            _ if matches!(a.expr, Expr::Str(_)) => Some("str"),
+            _ if i.cond.is_some() => Some("bool"),
+            _ if i.int.is_some() => Some("number"),
+            _ => None,
+        }
+    }
 
     /// 実引数 `args` を受けられる候補か（個数と名前だけで見る）。
     fn accepts(f: &FnInfo, bound: bool, args: &[Arg]) -> bool {
@@ -255,15 +432,23 @@ impl<'a> Flow<'a> {
                 env.names.insert(Rc::clone(&p.name), v);
             }
         }
+        self.check_hidden_args(f, skip, &to, args, at);
         if f.refined() {
             let given = f.params.iter().zip(&to).filter_map(|(p, a)| Some((Rc::clone(p.ty.as_ref()?), args[(*a)?].val)));
             let given: Vec<(Rc<Ty>, ValueId)> = given.collect();
-            if !self.solve(&f.values, explicit, &given, &mut env, &f.shown, at) {
+            let hidden = self.tables.hidden_values(f);
+            let wanted = Wanted { names: &f.values, hidden: &hidden, conds: &f.conds, func: &f.shown };
+            if !self.solve(&wanted, explicit, &given, &mut env, at) {
                 self.effects(st, f, skip, &to, args, recv, this);
                 return (self.unknown(), env);
             }
+            // 1 つの呼び出しで報告するのは、最初の 1 つだけ
+            let before = self.problems.len();
             for (p, a) in f.params.iter().zip(&to) {
                 let (Some(t), Some(i)) = (p.ty.as_deref().filter(|t| t.has_values()), a) else { continue };
+                if self.problems.len() > before {
+                    break;
+                }
                 let want = self.shape_of(t, &env);
                 let a = &args[*i];
                 self.check_fits(st, a.val, &want, a.expr.anchor_span().or(at), &format!("argument `{}` of `{}`", p.name, f.shown));
@@ -276,6 +461,9 @@ impl<'a> Flow<'a> {
                 self.report(at, ProblemKind::Unproven { what, got: "the arguments are spread with `*` / `**`".to_string() });
             }
             for c in &f.conds {
+                if self.problems.len() > before {
+                    break;
+                }
                 self.demand_decl(st, c, &env, at, &f.shown);
             }
         }
@@ -283,6 +471,27 @@ impl<'a> Flow<'a> {
         let ret = f.ret.clone().filter(|t| t.has_values()).map(|t| self.shape_of(&t, &env));
         let v = self.returned(st, ret);
         (v, env)
+    }
+
+    /// 値の引数の隠れた引数（`super::lower`）に入ってしまう引数。型検査には、受け取れる引数に見える。
+    fn check_hidden_args(&mut self, f: &FnInfo, skip: usize, to: &[Option<usize>], args: &[Arg], at: Option<&Span>) {
+        if self.quiet > 0 || f.params.iter().any(|p| p.variadic) {
+            return;
+        }
+        for (i, a) in args.iter().enumerate().filter(|(i, a)| !a.loose && !to.contains(&Some(*i))) {
+            let kind = match a.name {
+                Some(n) if f.params.iter().any(|p| &*p.name == n) => continue,
+                Some(n) => TypeErrorKind::Call(CallError::UnknownKeywordArg { func_name: f.shown.clone(), arg_name: n.to_string() }),
+                None => TypeErrorKind::Call(CallError::CallArgCountMismatch {
+                    func_name: f.shown.clone(),
+                    expected_min: f.params.iter().skip(skip).filter(|p| p.default.is_none()).count(),
+                    expected_max: f.params.len() - skip,
+                    got: args.len(),
+                    keyword_variadic: false,
+                }),
+            };
+            self.report(args[i].expr.anchor_span().or(at), ProblemKind::Core(Box::new(kind)));
+        }
     }
 
     /// 宣言の型 `shape` の、新しい値。
@@ -345,18 +554,26 @@ impl<'a> Flow<'a> {
         if self.quiet > 0 {
             return;
         }
-        if self.place_shape(st, a.expr).is_some_and(|declared| loses_values(&declared, ty, true)) {
-            self.report(a.expr.anchor_span(), ProblemKind::Resize { place: text(a.expr), op: format!("passing it to {what}") });
+        let place = match self.place_shape(st, a.expr) {
+            Some(declared) => loses_values(&declared, ty, true).then(|| text(a.expr)),
+            None if ty.is_some_and(sized_list) => None,
+            None => self.sized_root(st, a.expr),
+        };
+        if let Some(place) = place {
+            self.report(a.expr.anchor_span(), ProblemKind::Resize { place, op: format!("passing it to {what}") });
         }
     }
 
     /// 呼び先が書き換えうるもの。
     #[allow(clippy::too_many_arguments)]
     fn effects(&mut self, st: &mut State, f: &FnInfo, skip: usize, to: &[Option<usize>], args: &[Arg], recv: Option<&Expr>, this: Option<ValueId>) {
+        if self.quiet == 0 {
+            self.check_steady(st, f, to, args, recv.filter(|_| skip == 1));
+        }
         for (p, a) in f.params.iter().zip(to) {
             if let (true, Some(i)) = (p.mutable, a) {
                 let a = &args[*i];
-                let sized = p.ty.as_deref().is_some_and(|t| matches!(t, Ty::Named { name, values: Some(_), .. } if name == "list"));
+                let sized = p.ty.as_deref().is_some_and(sized_list);
                 self.check_mut_place(st, a, p.ty.as_deref(), &format!("argument `{}` of `{}`", p.name, f.shown));
                 self.clobber(st, a.expr, a.val, sized);
             }
@@ -372,20 +589,64 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// 長さを書いた `mut` の仮引数（`mut xs: list[int]<|N|>`）に、長さを宣言していない変数を渡すなら、呼んでいる間にほかの所から
+    /// 長さを変えられてはいけない（呼び先は、宣言した長さを信じて本体を照らしている）。
+    fn check_steady(&mut self, st: &mut State, f: &FnInfo, to: &[Option<usize>], args: &[Arg], recv: Option<&Expr>) {
+        for (k, (p, a)) in f.params.iter().zip(to).enumerate() {
+            let (true, true, Some(i)) = (p.mutable, p.ty.as_deref().is_some_and(sized_list), a) else { continue };
+            let a = &args[*i];
+            if self.place_shape(st, a.expr).as_ref().is_some_and(is_sized_list) {
+                continue;
+            }
+            let mine = self.roots_of(st, a.expr);
+            let outside = mine.iter().any(|i| st.slots[*i].decl.open > Open::Never);
+            let mut got = (outside && self.reach.outer_fn(f)).then(|| format!("`{}` may also be changed by other code that `{}` runs", text(a.expr), f.shown));
+            for (j, (q, b)) in f.params.iter().zip(to).enumerate() {
+                let (true, Some(b)) = (j != k && q.mutable && !q.ty.as_deref().is_some_and(sized_list), b) else { continue };
+                if self.roots_of(st, args[*b].expr).iter().any(|i| mine.contains(i)) {
+                    got = Some(format!("`{}` is also passed to argument `{}`", text(a.expr), q.name));
+                }
+            }
+            if let (Some(o), true) = (recv, f.params.first().is_some_and(|p| p.mutable)) {
+                if self.roots_of(st, o).iter().any(|i| mine.contains(i)) {
+                    got = Some(format!("`{}` belongs to `{}`, which the method may change", text(a.expr), text(o)));
+                }
+            }
+            if let Some(got) = got {
+                let what = format!("argument `{}` of `{}` must keep its length during the call", p.name, f.shown);
+                self.report(a.expr.anchor_span(), ProblemKind::Unproven { what, got });
+                return;
+            }
+        }
+    }
+
+    /// 式の値を指しうる変数の番号（`for v in xs` の `v` なら `xs` も）。
+    fn roots_of(&mut self, st: &State, e: &Expr) -> Vec<usize> {
+        let mut names = super::flow::Names::new();
+        self.reach.roots(&self.module, e, &mut names);
+        let mut out: Vec<usize> = names.iter().filter_map(|n| st.find(n)).collect();
+        let mut i = 0;
+        while let Some(&k) = out.get(i) {
+            let up = st.slots[k].decl.alias_of.iter().flat_map(|r| r.iter()).filter_map(|n| st.find(n)).filter(|j| !out.contains(j));
+            out.extend(up.collect::<Vec<_>>());
+            i += 1;
+        }
+        out
+    }
+
     // ── 値の引数を決める ────────────────────────────────────────────────────────
 
-    /// 値の引数 `names` を、明示した値 `explicit` と、仮引数の型 `given` から決めて `env` に入れる。決まらなければ報告して `false`。
-    fn solve(
-        &mut self,
-        names: &[String],
-        explicit: &[Poly],
-        given: &[(Rc<Ty>, ValueId)],
-        env: &mut Env,
-        shown: &str,
-        at: Option<&Span>,
-    ) -> bool {
+    /// 値の引数 `w.names` を、明示した値 `explicit` と、仮引数の型 `given`・前提条件の等式から決めて `env` に入れる。
+    /// 決まらなければ報告して `false`。
+    fn solve(&mut self, w: &Wanted, explicit: &[Poly], given: &[(Rc<Ty>, ValueId)], env: &mut Env, at: Option<&Span>) -> bool {
+        let names = w.names;
         for (n, p) in names.iter().zip(explicit) {
             env.values.insert(n.clone(), p.clone());
+        }
+        // 隠れた引数で受け取るものは、呼ぶ側が書いた値しか渡らない
+        if let Some(value) = w.hidden.iter().find(|n| !env.values.contains_key(*n)).cloned() {
+            self.report(at, ProblemKind::Undetermined { value, func: w.func.to_string(), hint: explicit_hint(w.func) });
+            return false;
         }
         let missing = |env: &Env| names.iter().find(|n| !env.values.contains_key(*n)).cloned();
         if missing(env).is_none() {
@@ -393,7 +654,7 @@ impl<'a> Flow<'a> {
         }
         let mut pairs: Vec<(Expr, Poly)> = Vec::new();
         for (t, v) in given {
-            self.pairs(t, *v, &mut pairs);
+            self.pairs(t, *v, &env.module, &mut pairs);
         }
         // `<|N|>` のような名前だけのものが先。`<|N + 1|>` は、残りが 1 つになってから解く
         for (e, have) in &pairs {
@@ -412,10 +673,22 @@ impl<'a> Flow<'a> {
                     again = true;
                 }
             }
+            // `{n == N}`: 前提条件が値の引数を決める
+            for c in w.conds {
+                let Expr::BinOp { op: BinOp::Eq, left, right, .. } = c else { continue };
+                for (e, other) in [(left, right), (right, left)] {
+                    let open = names.iter().any(|n| !env.values.contains_key(n) && super::build::mentions(other, n));
+                    let Some(have) = (!open).then(|| self.decl_poly(other, env)).flatten() else { continue };
+                    if let Some((n, p)) = self.solve_linear(names, e, &have, env) {
+                        env.values.insert(n, p);
+                        again = true;
+                    }
+                }
+            }
         }
         match missing(env) {
             Some(value) => {
-                self.report(at, ProblemKind::Undetermined { value, func: shown.to_string() });
+                self.report(at, ProblemKind::Undetermined { value, func: w.func.to_string(), hint: explicit_hint(w.func) });
                 false
             }
             None => true,
@@ -447,15 +720,15 @@ impl<'a> Flow<'a> {
     }
 
     /// 仮引数の型の値の引数と、実引数で分かっている値の組。
-    fn pairs(&mut self, t: &Ty, v: ValueId, out: &mut Vec<(Expr, Poly)>) {
+    fn pairs(&mut self, t: &Ty, v: ValueId, module: &str, out: &mut Vec<(Expr, Poly)>) {
         match t {
             Ty::Plain(_) => {}
-            Ty::Intersection(ts) => ts.iter().for_each(|t| self.pairs(t, v, out)),
+            Ty::Intersection(ts) => ts.iter().for_each(|t| self.pairs(t, v, module, out)),
             Ty::Union(ts) => {
                 if !self.info(v).is_none {
                     let named: Vec<&Ty> = ts.iter().filter(|t| t.has_values()).collect();
                     if let [t] = named[..] {
-                        self.pairs(t, v, out);
+                        self.pairs(t, v, module, out);
                     }
                 }
             }
@@ -464,10 +737,9 @@ impl<'a> Flow<'a> {
                     if name == "list" {
                         self.need_len(v);
                         out.extend(vs.first().cloned().zip(self.info(v).len.clone()));
-                    } else {
-                        let names = self.class_named(name).map(|c| c.values.clone()).unwrap_or_default();
-                        self.instance_of(v, name);
-                        for (n, e) in names.iter().zip(vs) {
+                    } else if let Some(c) = self.class_in(&t.head(), module) {
+                        self.instance_of(v, &c.name);
+                        for (n, e) in c.values.iter().zip(vs) {
                             out.extend(self.info(v).args.get(n).cloned().map(|p| (e.clone(), p)));
                         }
                     }
@@ -475,10 +747,10 @@ impl<'a> Flow<'a> {
                 let [arg] = &args[..] else { return };
                 if arg.has_values() {
                     if let Some(first) = self.info(v).items.as_ref().and_then(|i| i.first().copied()) {
-                        self.pairs(arg, first, out);
+                        self.pairs(arg, first, module, out);
                     } else if let Some(shape) = self.elem_shape(v) {
                         let e = self.new_value(Info { shape: Some(shape), ..Info::default() });
-                        self.pairs(arg, e, out);
+                        self.pairs(arg, e, module, out);
                     }
                 }
             }
@@ -491,7 +763,8 @@ impl<'a> Flow<'a> {
     fn construct(&mut self, st: &mut State, c: &Rc<ClassInfo>, explicit: &[Poly], args: &[Arg], at: Option<&Span>) -> ValueId {
         let new = self.new_value(Info { class: Some(Rc::clone(c)), ..Info::default() });
         let inits = c.methods.get("__init__").cloned().unwrap_or_default();
-        let mut fit: Vec<&Rc<FnInfo>> = inits.iter().filter(|f| Self::accepts(f, true, args)).collect();
+        let fit: Vec<&Rc<FnInfo>> = inits.iter().filter(|f| Self::accepts(f, true, args)).collect();
+        let mut fit = self.narrow_by_kind(fit, 1, args);
         if fit.is_empty() {
             fit = inits.iter().collect();
         }
@@ -499,7 +772,8 @@ impl<'a> Flow<'a> {
             if inits.is_empty() {
                 // フィールドの無いクラス: 値の引数は書いてあるものだけ
                 let mut env = Env::default();
-                if self.solve(&c.values, explicit, &[], &mut env, &c.name, at) {
+                let wanted = Wanted { names: &c.values, hidden: &c.values, conds: &[], func: &c.name };
+                if self.solve(&wanted, explicit, &[], &mut env, at) {
                     self.info_mut(new).args = env.values.into_iter().collect();
                 }
             } else if !c.values.is_empty() || fit.iter().any(|f| f.refined()) {
@@ -515,7 +789,11 @@ impl<'a> Flow<'a> {
         if !c.values.is_empty() {
             let given: Vec<(Rc<Ty>, ValueId)> =
                 f.params.iter().zip(&to).filter_map(|(p, a)| Some((Rc::clone(p.ty.as_ref()?), args[(*a)?].val))).collect();
-            if !self.solve(&c.values, explicit, &given, &mut env, &c.name, at) {
+            // 前提条件は仮引数の名前も使う
+            env.names = f.params.iter().zip(&to).filter_map(|(p, a)| Some((Rc::clone(&p.name), args[(*a)?].val))).collect();
+            let hidden = self.tables.constructor(c, &super::build::At(Span::unknown())).hidden;
+            let wanted = Wanted { names: &c.values, hidden: &hidden, conds: &f.conds, func: &c.name };
+            if !self.solve(&wanted, explicit, &given, &mut env, at) {
                 self.clobber_args(st, args);
                 return new;
             }
@@ -537,7 +815,6 @@ impl<'a> Flow<'a> {
 
     /// 演算子を定義したクラスの値の演算（`a + b` は `a.__add__(b)`）。
     pub(super) fn operator_method(&mut self, st: &mut State, op: &BinOp, a: ValueId, b: ValueId, at: Option<&Span>) -> Option<ValueId> {
-        let c = self.info(a).class.clone()?;
         let name = match op {
             BinOp::Add => "__add__",
             BinOp::Sub => "__sub__",
@@ -559,19 +836,67 @@ impl<'a> Flow<'a> {
             BinOp::NotEq => "__ne__",
             _ => return None,
         };
+        let Some(c) = self.info(a).class.clone() else {
+            self.check_untyped(a, name, at);
+            return None;
+        };
         let fs = c.methods.get(name)?.clone();
-        // 演算子の項は値なので、書き換えの行き先（変数）は無い
         let none = Expr::None;
-        let args = [Arg { name: None, expr: &none, val: b, loose: false }];
-        Some(self.call_known(st, &fs, Some(a), None, &[], &args, at))
+        Some(self.special_call(st, &fs, a, &[Arg::plain(&none, b)], at))
+    }
+
+    /// 演算子の式が呼ぶメソッド。項は値なので、書き換えの行き先（変数）は無い。
+    pub(super) fn special_call(&mut self, st: &mut State, fs: &[Rc<FnInfo>], this: ValueId, args: &[Arg], at: Option<&Span>) -> ValueId {
+        let v = self.call_known(st, fs, Some(this), None, &[], args, at);
+        // 型検査は、クラスの演算子の結果の型を決めない（open_bugs.md #8）。宣言から分かる
+        if let [f] = fs {
+            match f.ret_ann.as_deref() {
+                Some(ann) if &*strip_values(ann) == "Self" => {
+                    if let Some(c) = &f.class {
+                        self.instance_of(v, c);
+                    }
+                }
+                Some(ann) => self.typed_by_ann(v, ann, &f.module),
+                None => {}
+            }
+        }
+        v
     }
 
     // ── 組み込み ────────────────────────────────────────────────────────────────
+
+    /// `getattr(m, "f")`: モジュールの関数・クラスを値として読む。名前が分からなければ、条件を持つものが 1 つでもあれば照らせない。
+    fn check_getattr(&mut self, args: &[Arg]) {
+        let Some(path) = args.first().and_then(|a| dotted(a.expr)) else { return };
+        let name = match args.get(1).map(|a| a.expr) {
+            Some(Expr::Str(s)) => Some(s.to_string()),
+            _ => None,
+        };
+        let member = |q: &str| {
+            let (_, n) = q.rsplit_once('.')?;
+            let wanted = name.as_ref().is_none_or(|w| w == n);
+            (wanted && self.reg.scopes.module_member(&path, n).as_deref() == Some(q)).then(|| q.to_string())
+        };
+        let mut hits: Vec<String> = self.tables.fns.keys().chain(self.tables.classes.keys()).filter_map(|q| member(q)).collect();
+        hits.sort_unstable();
+        for q in hits {
+            let fns = self.tables.fns.get(&q).cloned().unwrap_or_default();
+            let class = self.tables.classes.get(&q).cloned();
+            let before = self.problems.len();
+            self.check_value_use(&fns, class.as_ref(), args[0].expr.anchor_span());
+            if self.problems.len() > before {
+                return;
+            }
+        }
+    }
 
     fn builtin(&mut self, st: &mut State, name: &str, args: &[Arg]) -> ValueId {
         if MUTATING_BUILTINS.contains(&name) {
             self.clobber_args(st, args);
             return self.unknown();
+        }
+        if name == "getattr" {
+            self.check_getattr(args);
         }
         let plain = args.iter().all(|a| a.name.is_none() && !a.loose);
         let pos: Vec<ValueId> = args.iter().filter(|a| a.name.is_none() && !a.loose).map(|a| a.val).collect();
@@ -744,18 +1069,13 @@ impl<'a> Flow<'a> {
             _ => self.unknown(),
         };
         let Some(o) = recv else { return result };
-        if name != "sort" {
-            if self.place_shape(st, o).as_ref().is_some_and(is_sized_list) {
-                self.report(at, ProblemKind::Resize { place: text(o), op: format!("{name}()") });
+        if name != "sort" && info.kind == Kind::List {
+            if let Some(place) = self.sized_place(st, o) {
+                self.report(at, ProblemKind::Resize { place, op: format!("{name}()") });
                 return result;
             }
         }
-        // 足す要素が、宣言した要素の型に合うか（`list[C<|3|>]` への `append`）
-        if let ("append", Some(want)) = (name, self.place_shape(st, o).and_then(|s| s.arg(0).cloned())) {
-            for a in args {
-                self.check_fits(st, a.val, &want, a.expr.anchor_span().or(at), &format!("an element of `{}`", text(o)));
-            }
-        }
+        self.check_added(st, o, info.kind, name, args, at);
         let new = self.havoc(v, false);
         if new != v {
             let len = changed.unwrap_or_else(|| self.terms.poly(Term::Len(new)));
@@ -776,16 +1096,50 @@ impl<'a> Flow<'a> {
         result
     }
 
+    /// 足す要素が、宣言した要素の型に合うか（`mut cs: list[C<|3|>]` への `append`）。
+    fn check_added(&mut self, st: &mut State, o: &Expr, kind: Kind, name: &str, args: &[Arg], at: Option<&Span>) {
+        let Some(Shape::Named { name: head, args: ts, .. }) = self.place_shape(st, o) else { return };
+        let Some(want) = ts.get(usize::from(head == "dict")).filter(|t| t.refined()).cloned() else { return };
+        let what = format!("an element of `{}`", text(o));
+        // 足す要素を引数で 1 つ受けるもの・足さないもの。ほかは、まとめて足す（`extend` / `update` …）
+        let one = match (kind, name) {
+            (Kind::List, "append") => 0,
+            (Kind::List, "insert") | (Kind::Bag, "setdefault") => 1,
+            (_, "pop" | "sort" | "remove" | "clear" | "reverse" | "popitem" | "discard") => return,
+            (Kind::List, "extend") if args.len() == 1 => {
+                let whole = Shape::Named { name: "list".to_string(), args: vec![want], values: None, tags: Vec::new() };
+                self.check_fits(st, args[0].val, &whole, args[0].expr.anchor_span().or(at), &format!("the argument of `{}.extend`", text(o)));
+                return;
+            }
+            _ => usize::MAX,
+        };
+        match args.get(one).filter(|a| !a.loose && a.name.is_none()) {
+            Some(a) => self.check_fits(st, a.val, &want, a.expr.anchor_span().or(at), &what),
+            None => self.report(at, ProblemKind::Unproven { what: format!("{what} must have the declared value arguments"), got: format!("`{name}` adds them all at once") }),
+        }
+    }
+
     /// 代入先を評価し、宣言した型と照らして書き込む（`obj.x = v`・`xs[i] = v`）。
     pub(super) fn write_place(&mut self, st: &mut State, target: &Expr, v: ValueId, at: Option<&Span>) {
         let shape = self.place_shape(st, target);
         match target {
-            Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } => {
-                self.eval(st, object);
+            Expr::Attr { object, attr, .. } | Expr::TraitAccess { object, attr, .. } => {
+                let o = self.eval(st, object);
+                // 書いた `__init__` の `self.N = ..`
+                if let Some(n) = self.info(o).args.get(attr).cloned() {
+                    let have = self.info(v).int.clone();
+                    self.check_value(st, have.as_ref(), Some(&n), at, &format!("`{}`", text(target)), "the value");
+                    return;
+                }
             }
             Expr::Subscript { object, index, .. } => {
                 let o = self.eval(st, object);
-                self.eval(st, index);
+                let i = self.eval(st, index);
+                if let Some(fs) = self.info(o).class.as_ref().and_then(|c| c.methods.get("__setitem__")).cloned() {
+                    let none = Expr::None;
+                    self.call_known(st, &fs, Some(o), Some(object), &[], &[Arg::plain(index, i), Arg::plain(&none, v)], at);
+                    return;
+                }
                 let kind = self.info(o).kind;
                 if matches!(index.as_ref(), Expr::Slice { .. }) || matches!(kind, Kind::Bag | Kind::Unknown) {
                     // スライスへの代入は長さを変えうる。`dict` は鍵が増えうる
@@ -812,6 +1166,26 @@ impl<'a> Flow<'a> {
         self.terms.label(new, || text(target));
         self.set_at(st, target, new, true);
     }
+}
+
+/// 決める値の引数。
+struct Wanted<'w> {
+    names: &'w [String],
+    /// 引数から実行時に計算できないもの（呼ぶ側が明示する）
+    hidden: &'w [String],
+    /// 前提条件
+    conds: &'w [Expr],
+    /// 関数・クラスの呼び名
+    func: &'w str,
+}
+
+/// 長さを書いたリストの型か。
+fn sized_list(t: &Ty) -> bool {
+    matches!(t, Ty::Named { name, values: Some(_), .. } if name == "list")
+}
+
+fn explicit_hint(func: &str) -> String {
+    format!("write it explicitly: `{func}<|..|>(..)`")
 }
 
 /// 宣言した形 `declared` の変数を、型 `ty` の `mut` の仮引数に渡すと、宣言した値の引数を呼び先が崩せるか。
@@ -863,4 +1237,19 @@ fn bind(f: &FnInfo, skip: usize, args: &[Arg]) -> Vec<Option<usize>> {
         }
     }
     to
+}
+
+/// 引数だけでオーバーロードを見分けるための、型の大まかな種類。分からないもの（クラス・`Union`・`Any` など）は `None`。
+fn sort(t: &InferredType) -> Option<&'static str> {
+    use InferredType as T;
+    match t {
+        T::Int | T::UInt | T::Float => Some("number"),
+        T::Str => Some("str"),
+        T::Bool => Some("bool"),
+        T::List | T::ListOf(_) => Some("list"),
+        T::Tuple(_) | T::TupleAny => Some("tuple"),
+        T::Dict | T::DictOf(..) => Some("dict"),
+        T::Set | T::SetOf(_) => Some("set"),
+        _ => None,
+    }
 }

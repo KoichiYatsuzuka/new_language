@@ -5,6 +5,7 @@
 mod core;
 mod exceptions;
 mod callables;
+mod init_calc;
 mod instance;
 mod inst_ref;
 mod coll_ref;
@@ -31,6 +32,7 @@ pub use meta::*;
 pub use meta_projection::*;
 pub use exceptions::*;
 pub use callables::*;
+pub use init_calc::*;
 pub use instance::*;
 pub use inst_ref::*;
 pub use coll_ref::*;

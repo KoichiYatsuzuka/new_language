@@ -208,7 +208,9 @@ impl Interpreter {
                 Value::Instance(i) => i.borrow().class().name.clone(),
                 other => self.type_name(other).to_string(),
             };
-            return format!("<bound method {owner}.{} of {}>", fn_rc.name, self.display_repr(&b.receiver));
+            // `getattr` が返す、条件を確かめる入口（dependent_types_plan.md の 3-4）は、元のメソッドの名前で見せる
+            let name = fn_rc.name.strip_prefix(crate::dep_syntax::CHECKED).unwrap_or(&fn_rc.name);
+            return format!("<bound method {owner}.{name} of {}>", self.display_repr(&b.receiver));
         }
         let addr = fn_rc.addr();
         let sig = format_fn_params(&fn_rc.params);

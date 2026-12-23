@@ -4,6 +4,7 @@ use crate::token::Span;
 mod annotation;
 mod call;
 mod definition;
+mod dependent;
 mod mutability;
 mod operation;
 mod warning;
@@ -11,6 +12,7 @@ mod warning;
 pub use annotation::AnnotationError;
 pub use call::CallError;
 pub use definition::DefinitionError;
+pub use dependent::DependentError;
 pub use mutability::MutabilityError;
 pub use operation::OperationError;
 pub use warning::{StaticTypeWarning, TypeWarningKind};
@@ -34,6 +36,8 @@ pub enum TypeErrorKind {
     Definition(DefinitionError),
     /// 値への操作: 演算・比較・添字・反復・キャスト・Python への受け渡し。
     Operation(OperationError),
+    /// 依存型: 前提条件 `{..}`・値の引数 `<|N|>`。
+    Dependent(DependentError),
     /// 戻り値の型（`None` を許さない）を宣言した関数の本体が、`return` に届かずに終わりうる（open_bugs.md #35・mypy の
     /// `Missing return statement`）。終わりに届くと `None` を返し、宣言した型と食い違う。
     MissingReturn {
@@ -223,6 +227,7 @@ impl TypeErrorKind {
             Self::Annotation(e) => e.name(),
             Self::Definition(e) => e.name(),
             Self::Operation(e) => e.name(),
+            Self::Dependent(e) => e.name(),
             Self::MissingReturn { .. } => "MissingReturn",
             Self::TupleUnpackMissingQualifier { .. } => "TupleUnpackMissingQualifier",
             Self::TupleUnpackArityMismatch { .. } => "TupleUnpackArityMismatch",
@@ -261,6 +266,7 @@ impl TypeErrorKind {
             Self::Annotation(e) => e.detail(),
             Self::Definition(e) => e.detail(),
             Self::Operation(e) => e.detail(),
+            Self::Dependent(e) => e.detail(),
             Self::MissingReturn { func_name, expected } => format!(
                 "missing return statement: {} is declared to return {} but can reach the end of its body, where it would return None",
                 hl_q(func_name),

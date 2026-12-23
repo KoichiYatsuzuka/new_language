@@ -454,6 +454,7 @@ pub(crate) fn generate_auto_init_if_needed(
         is_class_method: false,
         decorators: vec![],
         access: Accessibility::Public,
+        dep: None,
     });
 }
 

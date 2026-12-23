@@ -1,0 +1,64 @@
+fn dot<|N: int|>(a: list[float]<|N|>, b: list[float]<|N|>) -> float:
+    ...
+
+fn zeros<|N: int|>() {N >= 0} -> list[float]<|N|>:
+    ...
+
+fn at(xs: list[int], i: int) {0 <= i and i < len(xs)} -> int:
+    ...
+
+class Mat<|R: int, C: int|>:
+    mut data: list[float]<|R * C|>
+    fn at(self, i: int, j: int) {0 <= i and i < R and 0 <= j and j < C} -> float:
+        ...
+    fn row(self, i: int) {0 <= i and i < R and C >= 0} -> list[float]<|C|>:
+        ...
+    fn total(self) {C >= 0} -> float:
+        ...
+    fn __init__(mut self, mut data: list[float]<|R * C|>) -> None:
+        ...
+
+
+class Vec<|N: int|>:
+    let xs: list[float]<|N|>
+    fn __init__(mut self, n: int, v: float) {n >= 0} -> None:
+        ...
+    fn __getitem__(self, i: int) {0 <= i and i < N} -> float:
+        ...
+    fn __init__(mut self, xs: list[float]<|N|>) -> None:
+        ...
+
+
+class Words<|N: int|>:
+    let ws: list[str]<|N|>
+    let tag: int
+    fn __init__(mut self, ws: list[str]<|N|>, tag: int) -> None:
+        ...
+
+
+class Split<|M: int, N: int|>:
+    let left: list[float]<|M|>
+    let both: list[int]<|M + N|>
+    mut mark: str
+    fn __init__(mut self, left: list[float]<|M|>, both: list[int]<|M + N|>, mut mark: str) -> None:
+        ...
+
+
+class Hold<|N: int|>:
+    let v: Words<|N|>
+    let k: float
+    fn __init__(mut self, v: Words<|N|>, k: float) -> None:
+        ...
+
+
+fn make_words(n: int) -> int:
+    ...
+
+fn make_split(n: int) -> int:
+    ...
+
+fn split_of(l: list[float], b: list[int]) {len(l) <= len(b)} -> Split:
+    ...
+
+fn make_hold(n: int) -> float:
+    ...

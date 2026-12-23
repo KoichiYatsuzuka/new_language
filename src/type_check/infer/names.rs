@@ -140,6 +140,7 @@ impl TypeChecker {
         if let Some(ok) = self.lookup(name).and_then(|v| v.result_inner) {
             if !keep_result {
                 konst.set_result_inner(ok);
+                self.annotations.note_result_read(node_id, ok);
             }
         }
         let in_scope = self.lookup(name).map(|v| match (&v.narrowed_from, keep_result) {

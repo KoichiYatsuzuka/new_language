@@ -121,13 +121,13 @@ impl Parser {
                         let reason = format!(
                             "struct `{name}` is opaque (the header does not show its fields); the C side creates it and Arrow passes it as Ptr[{name}]"
                         );
-                        stmts.push(Stmt::ClassDef { src: None,
+                        stmts.push(Stmt::ClassDef { dep: None, src: None,
                             name: name.clone(),
                             template_params: vec![],
                             bases: vec![],
                             base_args: vec![],
                             decorators: vec![],
-                            body: vec![Stmt::FnDef { src: None,
+                            body: vec![Stmt::FnDef { dep: None, src: None,
                                 name: "__init__".to_string(),
                                 template_params: vec![],
                                 params: vec![Param {
@@ -167,7 +167,7 @@ impl Parser {
                     init_params.extend(sdef.fields.iter().map(|(fname, fct)| {
                         Param::bridge(fname.clone(), Some(ctype_to_tl_str(fct, super::CPos::Field, &struct_defs)), false)
                     }));
-                    field_stmts.push(Stmt::FnDef { src: None,
+                    field_stmts.push(Stmt::FnDef { dep: None, src: None,
                         name: "__init__".to_string(),
                         template_params: vec![],
                         params: init_params,
@@ -179,7 +179,7 @@ impl Parser {
                         decorators: vec![],
                         access: Accessibility::Public,
                     });
-                    stmts.push(Stmt::ClassDef { src: None,
+                    stmts.push(Stmt::ClassDef { dep: None, src: None,
                         name: sdef.name.clone(),
                         template_params: vec![],
                         bases: vec![],
@@ -240,7 +240,7 @@ impl Parser {
                             param
                         })
                         .collect();
-                    stmts.push(Stmt::FnDef { src: None,
+                    stmts.push(Stmt::FnDef { dep: None, src: None,
                         name: sig.name,
                         template_params: vec![],
                         params,

@@ -10,6 +10,7 @@
     { "include": "#function-def" },
     { "include": "#class-def" },
     { "include": "#new-type-def" },
+    { "include": "#tag-def" },
     { "include": "#from-import-decl" },
     { "include": "#import-decl" },
     { "include": "#mustbe-assertion" },
@@ -466,6 +467,28 @@
         "2": { "name": "entity.name.type.ar" }
       }
     },
+    "tag-def": {
+      "patterns": [
+        {
+          "comment": "`tag Sorted by is_sorted` — `tag` and `by` are not reserved words, so only this form is coloured",
+          "match": "^\\s*(tag)\\s+([\\p{L}_]\\w*)\\s+(by)\\s+([\\p{L}_]\\w*)",
+          "captures": {
+            "1": { "name": "storage.type.class.ar" },
+            "2": { "name": "entity.name.type.class.ar" },
+            "3": { "name": "storage.type.class.ar" },
+            "4": { "name": "entity.name.function.ar" }
+          }
+        },
+        {
+          "comment": "`x assume Sorted` — not a reserved word: it is followed by the name of a tag, never by an operator or `=`",
+          "match": "(?<=[\\w\\])}]\\s)\\s*(assume)\\s+([\\p{L}_][\\w.]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.ar" },
+            "2": { "name": "entity.name.type.ar" }
+          }
+        }
+      ]
+    },
     "mustbe-assertion": {
       "comment": "mustbe type assertion — expr mustbe TypeExpr. The type is names joined by `[` `]` `,` `|` `->` only, so it always stops at `#`, a quote or `)` (where the type ends is the parser's business). ⚠ The old class `[\\w\\[\\], ->]` read ` ->` as the RANGE space..`>`, which swallowed `#`, quotes and parentheses.",
       "match": "\\b(mustbe)\\s+([\\p{L}_][\\w.]*(?:(?:\\[|\\]|\\s*,\\s*|\\s*\\|\\s*|\\s*->\\s*)[\\w.]*)*)",
@@ -592,6 +615,11 @@
           "comment": "splice delimiters — must precede the comparison rule so `<!` is not eaten as `<`",
           "match": "<!|!>",
           "name": "keyword.operator.splice.ar"
+        },
+        {
+          "comment": "value arguments `list[int]<|N|>` — must precede the comparison and `|` rules (the lexer reads `<|` / `|>` as one token)",
+          "match": "<\\||\\|>",
+          "name": "punctuation.definition.value-arguments.ar"
         },
         {
           "match": "->",

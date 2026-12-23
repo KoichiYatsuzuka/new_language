@@ -1,0 +1,155 @@
+// type_check/refine/build.rs — 依存型を消した構文木に足す式・文の組み立て（dependent_types_plan.md の D-5・D-7）。
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use crate::ast::{BinOp, CallArg, Expr, Param, Resolution, Stmt, UnaryOp};
+use crate::token::Span;
+
+/// 足したノードの番号。パーサが振った番号（1 から・モジュールをまたいで続く）とは重ならない所から始める。
+/// ⚠ 0（未採番）のままにすると型検査の注釈が付かず、VM・ネイティブコンパイルが型を知らない式として扱う。
+static NEXT: AtomicU32 = AtomicU32::new(crate::dep_syntax::FIRST_NODE);
+
+fn id() -> u32 {
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// 足す式・文の位置（元の宣言・呼び出しの位置）。
+#[derive(Clone)]
+pub(super) struct At(pub(super) Span);
+
+impl At {
+    pub(super) fn ident(&self, name: &str) -> Expr {
+        Expr::Ident {
+            name: name.to_string(),
+            node_id: id(),
+            konst: Default::default(),
+            res: Resolution::Unresolved,
+            span: self.0.clone(),
+        }
+    }
+
+    pub(super) fn attr(&self, object: Expr, attr: &str) -> Expr {
+        Expr::Attr {
+            object: Box::new(object),
+            attr: attr.to_string(),
+            span: self.0.clone(),
+            attr_span: self.0.clone(),
+            cache: Default::default(),
+            node_id: id(),
+        }
+    }
+
+    pub(super) fn call(&self, func: Expr, args: Vec<CallArg>) -> Expr {
+        Expr::Call { func: Box::new(func), args, span: self.0.clone(), cache: Default::default(), node_id: id() }
+    }
+
+    pub(super) fn len(&self, x: Expr) -> Expr {
+        self.call(self.ident("len"), vec![CallArg::Positional(x)])
+    }
+
+    pub(super) fn index(&self, object: Expr, k: usize) -> Expr {
+        Expr::Subscript { object: Box::new(object), index: Box::new(Expr::Int(k as i64)), node_id: id() }
+    }
+
+    pub(super) fn bin(&self, op: BinOp, left: Expr, right: Expr) -> Expr {
+        Expr::BinOp { op, left: Box::new(left), right: Box::new(right), span: self.0.clone(), node_id: id() }
+    }
+
+    /// `x mustbe t`
+    pub(super) fn must_be(&self, x: Expr, t: &str) -> Expr {
+        Expr::MustBe { expr: Box::new(x), guard_type: t.to_string(), span: self.0.clone(), node_id: id() }
+    }
+
+    /// `e` の写し。番号は振り直す（同じ番号の式が 2 つあると、後から検査したほうの型で両方が読まれる）。
+    pub(super) fn copy(&self, e: &Expr) -> Expr {
+        match e {
+            Expr::Ident { name, .. } => self.ident(name),
+            Expr::Attr { object, attr, .. } => self.attr(self.copy(object), attr),
+            Expr::BinOp { op, left, right, .. } => self.bin(op.clone(), self.copy(left), self.copy(right)),
+            Expr::UnaryOp { op, operand } => Expr::UnaryOp { op: op.clone(), operand: Box::new(self.copy(operand)) },
+            Expr::Call { func, args, .. } => {
+                let args = args.iter().map(|a| CallArg::Positional(self.copy(a.expr()))).collect();
+                self.call(self.copy(func), args)
+            }
+            Expr::Subscript { object, index, .. } => {
+                Expr::Subscript { object: Box::new(self.copy(object)), index: Box::new(self.copy(index)), node_id: id() }
+            }
+            // 値の引数・前提条件の式は上の形だけ（`decl.rs`）
+            e => e.clone(),
+        }
+    }
+
+    pub(super) fn neg(&self, e: Expr) -> Expr {
+        Expr::UnaryOp { op: UnaryOp::Neg, operand: Box::new(e) }
+    }
+
+    pub(super) fn not(&self, e: Expr) -> Expr {
+        Expr::UnaryOp { op: UnaryOp::Not, operand: Box::new(e) }
+    }
+
+    /// `let name: int = e`
+    pub(super) fn let_int(&self, name: &str, e: Expr) -> Stmt {
+        Stmt::Let(name.to_string(), Some("int".to_string()), e, self.0.clone())
+    }
+
+    /// `self.name = e`
+    pub(super) fn store(&self, name: &str, e: Expr) -> Stmt {
+        Stmt::AttrAssign { target: self.attr(self.ident("self"), name), value: e, span: self.0.clone() }
+    }
+
+    /// `raise exc(message)`
+    pub(super) fn raise(&self, exc: &str, message: String) -> Stmt {
+        let exc = self.call(self.ident(exc), vec![CallArg::Positional(Expr::Str(message.into()))]);
+        Stmt::Raise { exc: Some(exc), span: self.0.clone() }
+    }
+
+    /// `if not cond: raise ValueError(message)`
+    pub(super) fn require(&self, cond: Expr, message: String) -> Stmt {
+        Stmt::If {
+            branches: vec![(self.not(cond), vec![self.raise("ValueError", message)])],
+            else_body: None,
+            span: self.0.clone(),
+        }
+    }
+}
+
+/// 隠れた引数 `name: int = 0`（省いた呼び出しは、依存型の検査が静的エラーにする）。
+pub(super) fn hidden_param(name: &str) -> Param {
+    Param { name: name.to_string(), mutable: false, type_ann: Some("int".to_string()), default: Some(Expr::Int(0)), variadic: false }
+}
+
+/// `target == e` を、名前 `name` について解いた式。`e` の中に `name` が 1 度だけ、`+` / `-` だけの道で出てくるときだけ解ける。
+///
+/// 例: `len(a) == N + 1` → `len(a) - 1`
+pub(super) fn solve_for(at: &At, name: &str, e: &Expr, target: Expr) -> Option<Expr> {
+    match e {
+        Expr::Ident { name: n, .. } if n == name => Some(target),
+        Expr::UnaryOp { op: UnaryOp::Neg, operand } => solve_for(at, name, operand, at.neg(target)),
+        Expr::BinOp { op: op @ (BinOp::Add | BinOp::Sub), left, right, .. } => {
+            let plus = matches!(op, BinOp::Add);
+            match (mentions(left, name), mentions(right, name)) {
+                // l + r == t → l == t - r、l - r == t → l == t + r
+                (true, false) => {
+                    let op = if plus { BinOp::Sub } else { BinOp::Add };
+                    solve_for(at, name, left, at.bin(op, target, at.copy(right)))
+                }
+                // l + r == t → r == t - l、l - r == t → r == l - t
+                (false, true) if plus => solve_for(at, name, right, at.bin(BinOp::Sub, target, at.copy(left))),
+                (false, true) => solve_for(at, name, right, at.bin(BinOp::Sub, at.copy(left), target)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `e` の中に名前 `name` が出てくるか（値の引数・前提条件の式だけ）。
+pub(super) fn mentions(e: &Expr, name: &str) -> bool {
+    let mut hit = matches!(e, Expr::Ident { name: n, .. } if n == name);
+    crate::expr_walk::each_subpart(e, &mut |p| {
+        if let crate::expr_walk::SubPart::Plain(e) | crate::expr_walk::SubPart::Control(e) = p {
+            hit |= mentions(e, name);
+        }
+    });
+    hit
+}

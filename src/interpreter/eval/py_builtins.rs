@@ -86,8 +86,16 @@ impl Interpreter {
         }
         let mut it = args.into_iter();
         let (obj, name, default) = (it.next().expect("n >= 2"), it.next().expect("n >= 2"), it.next());
-        let name = self.attr_name_arg(&name)?;
-        match (self.by_name_access(&obj, &name).and_then(|()| self.get_attr_val(obj, &name, None)), default) {
+        let mut name = self.attr_name_arg(&name)?;
+        let access = self.by_name_access(&obj, &name);
+        // 呼ぶ側が示す条件を持つメソッドは、条件を確かめる入口を読む（dependent_types_plan.md の 3-4）
+        let checked = match &obj {
+            Value::Instance(i) => i.borrow().class().checked_entry(&name),
+            Value::Class(c) => c.checked_entry(&name),
+            _ => None,
+        };
+        name = checked.unwrap_or(name);
+        match (access.and_then(|()| self.get_attr_val(obj, &name, None)), default) {
             (Err(e), Some(d)) if self.is_attribute_error(&e) => Ok(d),
             (r, _) => r,
         }
@@ -117,8 +125,21 @@ impl Interpreter {
             .map_err(|a: Vec<Value>| format!("TypeError: setattr expected 3 arguments, got {}", a.len()))?;
         let name = self.attr_name_arg(&name)?;
         self.by_name_access(&obj, &name)?;
-        self.set_attr_val(obj, &name, val)?;
+        self.set_attr_checked(obj, &name, val)?;
         Ok(Value::None)
+    }
+
+    /// `obj.name = val` を、型検査を通らない所（`setattr`・Python）から行う。型に `<| |>` を持つフィールドは、長さを確かめる入口を通す
+    /// （dependent_types_plan.md の 3-4）。
+    pub(crate) fn set_attr_checked(&mut self, obj: Value, name: &str, val: Value) -> Result<(), String> {
+        let setter = match &obj {
+            Value::Instance(i) => i.borrow().class().checked_setter(name),
+            _ => None,
+        };
+        match setter {
+            Some(m) => self.call_instance_method_evaled(obj, &m, vec![(None, val, true)], None, None, true).map(|_| ()),
+            None => self.set_attr_val(obj, name, val),
+        }
     }
 
     /// 名前が文字列の属性の読み書き（`getattr` / `hasattr` / `setattr`）は、Arrow のインスタンス・クラスの public のメンバーだけを

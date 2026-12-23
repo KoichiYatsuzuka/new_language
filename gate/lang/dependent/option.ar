@@ -1,0 +1,44 @@
+# option.ar — `Option` / `Union` の中の値の引数と長さ（dependent_types_plan.md の D-6・D-9）
+#
+# 禁止の形: option_error.ar
+from ...lib.check import check_eq
+
+class V<|N: int|>:
+    mut x: list[int]<|N|>
+
+fn first(let v: Option[V<|3|>]) -> int:
+    if v is not None:
+        return v.x[0]
+    return -1
+
+fn refill(mut v: Option[V<|3|>]) -> None:
+    if v is not None:
+        v.x = [7, 8, 9]
+
+fn size_of(let v: Union[float, str, Path, V<|3|>, list[int]<|2|>]) -> int:
+    if v is V:
+        return len(v.x)
+    if v is list:
+        return len(v)
+    return 0
+
+fn make(let i: int) -> Option[V]:
+    if i == 0:
+        return None
+    return V([i, i, i])
+
+check_eq([first(None), first(V([1, 2, 3]))], [-1, 1], "first")
+mut v: Option[V<|3|>] = V([1, 2, 3])
+refill(v)
+check_eq(first(v), 7, "refill")
+
+# 値の種類が決まれば、合うものだけと照らす
+check_eq([size_of(1.0), size_of("a"), size_of(Path("p")), size_of([1, 2]), size_of(V([1, 2, 3]))], [0, 0, 0, 2, 3], "size_of")
+
+# 絞り込んで確かめれば渡せる
+let a = make(4)
+mut got = 0
+if a is not None:
+    if a.N == 3:
+        got = first(a)
+check_eq(got, 4, "narrowed")

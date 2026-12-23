@@ -1,0 +1,10 @@
+# templates_error.ar — 値の引数を持つテンプレートの禁止の形
+class Mat[T]<|R: int, C: int|>:
+    let data: list[T]<|R * C|>
+
+    fn at(let self, let i: int, let j: int) {0 <= i and i < R and 0 <= j and j < C} -> T:
+        return self.data[i * self.C + j]
+
+let m = Mat[float]<|2, 3|>([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+m.at(2, 0)                                          # expect: static ConditionFalse
+Mat[float]<|2, 3|>([1.0])                           # expect: static ConditionFalse

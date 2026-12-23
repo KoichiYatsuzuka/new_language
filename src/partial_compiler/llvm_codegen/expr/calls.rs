@@ -197,6 +197,62 @@ impl<'a> GenCtx<'a> {
         p
     }
 
+    /// 作りかけのインスタンスのブロック `p` のフィールドから `calc` を計算する（`i64`）。あふれないと分かっている（`StaticSlotClass::calcs`）。
+    fn emit_init_calc(&mut self, p: &str, slots: &[crate::interpreter::value::SlotDesc], calc: &crate::interpreter::value::InitCalc) -> String {
+        use crate::ast::ListElemKind;
+        use crate::interpreter::value::{block, InitCalc};
+        let at = |c: &mut Self, i: usize| {
+            let fp = c.fresh_reg();
+            c.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {}", block::field_offset(slots[i].word as usize * 8)));
+            fp
+        };
+        match calc {
+            InitCalc::Int(n) => n.to_string(),
+            InitCalc::Slot(i) => {
+                let fp = at(self, *i);
+                let r = self.fresh_reg();
+                self.ec(&format!("{r} = load i64, ptr {fp}, align 8"));
+                r
+            }
+            InitCalc::Len(i) => {
+                let fp = at(self, *i);
+                let elem = match slots[*i].elem {
+                    ListElemKind::F64 => Ty::Float,
+                    ListElemKind::I64 => Ty::Int,
+                    ListElemKind::Val | ListElemKind::Obj => return self.call_cb(CB_LIST_LEN, &[format!("ptr {fp}")]),
+                };
+                let (n, neg) = (self.fresh_reg(), self.fresh_reg());
+                let tag = super::super::owned_lists::list_tag(elem);
+                self.ec(&format!("{n} = call i64 @_ar_list_len_num(ptr {fp}, i64 {tag})"));
+                self.ec(&format!("{neg} = icmp slt i64 {n}, 0"));
+                // 数の配列に詰めていない `list`
+                let (b_other, b_done) = (self.fresh_blk(), self.fresh_blk());
+                let from = self.cur_blk.clone();
+                self.br_cond(&neg, &b_other, &b_done);
+                self.start_block(&b_other);
+                let m = self.call_cb(CB_LIST_LEN, &[format!("ptr {fp}")]);
+                let other_end = self.cur_blk.clone();
+                self.br(&b_done);
+                self.start_block(&b_done);
+                let r = self.fresh_reg();
+                self.ec(&format!("{r} = phi i64 [ {n}, %{from} ], [ {m}, %{other_end} ]"));
+                r
+            }
+            InitCalc::Neg(e) => {
+                let v = self.emit_init_calc(p, slots, e);
+                let r = self.fresh_reg();
+                self.ec(&format!("{r} = sub i64 0, {v}"));
+                r
+            }
+            InitCalc::Sum(l, minus, rhs) => {
+                let (l, rhs) = (self.emit_init_calc(p, slots, l), self.emit_init_calc(p, slots, rhs));
+                let r = self.fresh_reg();
+                self.ec(&format!("{r} = {} i64 {l}, {rhs}", if *minus { "sub" } else { "add" }));
+                r
+            }
+        }
+    }
+
     fn emit_slot_construct(&mut self, class: &str, arg_exprs: &[(String, Ty)], mask: u32, owned: bool) -> Option<String> {
         use crate::interpreter::value::{block, SlotKind};
         use super::super::owned::ObjTy;
@@ -217,6 +273,8 @@ impl<'a> GenCtx<'a> {
             return None;
         }
         let sc = self.slot_classes.get(class)?;
+        let calcs: Vec<_> = sc.calcs.iter().map(|(i, c)| (sc.slots[*i].word, *i, c.clone())).collect();
+        let slots = if calcs.is_empty() { Vec::new() } else { sc.slots.clone() };
         let order = sc.auto_init.clone().filter(|o| !o.is_empty() && o.len() == arg_exprs.len() && o.len() <= 31)?;
         let mut puts = Vec::with_capacity(order.len());
         // タグ付きのスロットへ移す子・`str` のタグ（3-21 の ⅺ・`Put::Move` / `Put::StrMove` のスロットがタグ付きのとき）
@@ -443,6 +501,14 @@ impl<'a> GenCtx<'a> {
                 }
                 _ => {}
             }
+        }
+        // 引数を全部書いた後で、値の引数を計算して書く（`store_auto_init` と同じ順）
+        for (word, idx, calc) in &calcs {
+            let v = self.emit_init_calc(&p, &slots, calc);
+            let fp = self.fresh_reg();
+            self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {}", block::field_offset(*word as usize * 8)));
+            self.ec(&format!("store i64 {v}, ptr {fp}, align 8"));
+            init_bits |= block::init_bit(*idx);
         }
         let flp = self.block_flags_ptr(&p);
         let (head, head2) = (self.fresh_reg(), self.fresh_reg());

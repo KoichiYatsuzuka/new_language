@@ -2,7 +2,7 @@
 #
 # 禁止の形: preconditions_error.ar
 
-from ...gate.lib.check import check_eq
+from ...lib.check import check_eq
 
 fn mean<|N: int|>(let xs: list[float]<|N|>) {N > 0} -> float:
     return sum(xs) / float(len(xs))

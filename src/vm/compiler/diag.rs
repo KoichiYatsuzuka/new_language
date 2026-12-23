@@ -35,6 +35,7 @@ pub fn expr_kind(expr: &Expr) -> &'static str {
         Expr::Int(..) => "Int",
         Expr::CodeBlock(..) => "CodeBlock",
         Expr::MetaInfo(..) => "MetaInfo",
+        Expr::Dep(..) => "Dep",
         Expr::Float(..) => "Float",
         Expr::ImaginaryLit(..) => "ImaginaryLit",
         Expr::Str(..) => "Str",

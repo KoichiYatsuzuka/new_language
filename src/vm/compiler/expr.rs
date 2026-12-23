@@ -159,8 +159,8 @@ impl Compiler {
                 self.out.emit(Op::Cast(ni));
             }
 
-            // それ以外は非対応。
-            Expr::DebugVar { .. } => return self.refuse(expr),
+            // それ以外は非対応（依存型の式は型検査の前に消えている）。
+            Expr::DebugVar { .. } | Expr::Dep(_) => return self.refuse(expr),
         }
         Some(())
     }

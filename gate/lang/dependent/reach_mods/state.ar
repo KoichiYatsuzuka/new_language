@@ -1,0 +1,7 @@
+# state.ar — reach.ar / reach_error.ar が取り込む、書き換えられる大域を持つモジュール
+mut shared: list[int] = [1, 2, 3]
+mut count: int = 3
+
+fn grow_shared() -> None:
+    shared.append(1)
+    count = count + 100

@@ -14,4 +14,4 @@ mut p = Particles([0.0, 0.0], [1.0, 2.0])                  # OK
 p.x[0] = 5.0                                               # OK
 Particles([0.0], [1.0, 2.0])                               # expect: static ConditionFalse
 p.x.append(1.0)                                            # expect: static SizedListResize
-p.x = [1.0]                                                # expect: static ConditionUnproven
+p.x = [1.0]                                                # expect: static ConditionFalse

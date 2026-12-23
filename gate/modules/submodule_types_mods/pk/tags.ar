@@ -1,0 +1,6 @@
+# tags.ar — submodule_types.ar が `from pk import tags` で取り込むサブモジュール
+class Tag:
+    let n: int
+
+fn mk(let n: int) -> Tag:
+    return Tag(n)

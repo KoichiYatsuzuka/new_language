@@ -90,6 +90,7 @@ impl Parser {
     /// 比較演算子がない場合は `parse_bitor()` に委譲する。
     fn parse_comparison(&mut self) -> Result<Expr, String> {
         let left = self.parse_bitor()?;
+        let left = self.parse_assume_suffix(left)?;
         let span = self.current_span();
         // `is` / `is not` 型ガード: 右辺は型名（識別子または None キーワード）のみ受け付ける
         if *self.current() == Token::Is {
@@ -529,6 +530,8 @@ impl Parser {
                     // `[` の後がテンプレート呼び出しか subscript かを判定して処理
                     expr = self.parse_bracket_suffix(expr)?;
                 }
+                // `dot<|3|>(..)`: 値の引数（依存型）
+                Token::ValueOpen => expr = self.parse_value_args_suffix(expr)?,
                 Token::FatArrow => {
                     // `expr => Type` — キャスト式。`=>` を消費して型名をパースする。
                     let span = self.current_span();

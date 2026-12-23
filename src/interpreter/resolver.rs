@@ -75,7 +75,7 @@ pub(crate) fn resolve_and_annotate(
     // **読むようになった瞬間に入口ごとの挙動差になる**ので 1 箇所に固定する。
     #[cfg(feature = "prof")]
     let _p_tc = crate::prof::Timer::new(crate::prof::Phase::TypeCheck);
-    let (errors, warnings, annotations) = crate::type_check::TypeChecker::check_program(stmts);
+    let (errors, warnings, annotations) = crate::type_check::TypeChecker::check_and_lower(stmts);
     #[cfg(feature = "prof")]
     drop(_p_tc);
 

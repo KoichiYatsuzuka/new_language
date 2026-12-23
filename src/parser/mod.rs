@@ -45,6 +45,7 @@ mod types;
 pub(crate) use types::canonical_type_text;
 mod exprs;
 mod subscript_call;
+mod dependent;
 // Python ソースからの行ベース型スタブ抽出（`imports/` の py の読み込みが使う）。
 pub(crate) mod py_stub_extract;
 pub(crate) mod py_import_links;

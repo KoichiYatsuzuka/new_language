@@ -221,6 +221,8 @@ pub enum Stmt {
         access: Accessibility,
         /// 元のソースの範囲（タスク 4-7）。合成された宣言は `None`。
         src: Option<SrcRange>,
+        /// 値の引数 `<|N: int|>` と前提条件 `{..}`（依存型）。型検査の前に消えて `None` になる
+        dep: Option<Box<crate::dep_syntax::DepSig>>,
     },
     /// ジェネレータ関数定義: `gen name[T: Trait](params) -> YieldType:`。
     ///
@@ -265,6 +267,8 @@ pub enum Stmt {
         body: Vec<Stmt>,
         /// 元のソースの範囲（タスク 4-7）。合成された宣言は `None`。
         src: Option<SrcRange>,
+        /// 値の引数 `<|N: int|>`（依存型）。型検査の前に消えて `None` になる
+        dep: Option<Box<crate::dep_syntax::DepSig>>,
     },
     /// `trait` トレイト定義。
     TraitDef {
@@ -336,6 +340,9 @@ pub enum Stmt {
         /// `true` なら配置メタ関数（`exprconst !fn`）。`quote` で配置し `return` を使えない。
         is_placing: bool,
     },
+    /// `tag Sorted by is_sorted` — 式で判定できない性質の名前（依存型・dependent_types_plan.md の D-11）。型検査の前に
+    /// `pass` になる。
+    TagDef { name: String, by: String, span: Span },
     /// `quote <Code 型の式>` — `Code` を AST に変換して**呼び出し位置へ配置**する。
     ///
     /// ⚠ **`quote` は関数を抜ける**（設計書 §1.3）。以降の文は到達不能。

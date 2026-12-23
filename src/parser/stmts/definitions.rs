@@ -258,7 +258,12 @@ impl Parser {
         let name = self.expect_ident()?;
         let decl_h = self.note_def(&name, crate::parser::editor_hooks::EditorKind::NewType);
         self.eat(&Token::Colon)?;
+        let at = self.pos;
         let original = self.parse_type_expr()?;
+        if original.contains("<|") {
+            self.pos = at;
+            return Err(format!("the value arguments `<|..|>` of `{original}` cannot be written in `new_type` (making a `{name}` would not check them)"));
+        }
         self.note_type_ann(decl_h, Some(&original));
         self.note_signature(decl_h, &name);
         // 名前を登録して再代入を禁止する

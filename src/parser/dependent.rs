@@ -1,0 +1,191 @@
+// parser/dependent.rs — 制限付き依存型の構文（dependent_types_plan.md の D-4・D-5・D-11・D-12）。
+//
+//   値の引数の宣言  fn dot<|N: int|>(..) / class Mat<|R: int, C: int|>(Base):
+//   値の引数        list[float]<|N + 1|> / Mat<|2, 3|> / dot<|3|>(a, b)
+//   前提条件        fn get(let i: int) {0 <= i} -> int:
+//   タグ            tag Sorted by is_sorted / sorted(xs) assume Sorted
+
+use super::Parser;
+use crate::ast::{Expr, Stmt};
+use crate::dep_syntax::{self, DepExpr, DepSig, ValueParam};
+use crate::token::Token;
+
+impl Parser {
+    /// 値の引数の宣言 `<|N: int, M: int|>`。無ければ空。
+    pub(super) fn parse_value_params(&mut self) -> Result<Vec<ValueParam>, String> {
+        if *self.current() != Token::ValueOpen {
+            return Ok(Vec::new());
+        }
+        dep_syntax::note();
+        self.advance();
+        let mut out: Vec<ValueParam> = Vec::new();
+        while *self.current() != Token::ValueClose {
+            let span = self.current_span();
+            let name = self.expect_ident()?;
+            if out.iter().any(|p| p.name == name) {
+                return Err(format!("the value parameter `{name}` is declared twice"));
+            }
+            if *self.current() != Token::Colon {
+                return Err(format!("the value parameter `{name}` needs a type: write `<|{name}: int|>`"));
+            }
+            self.advance();
+            let ty = self.parse_type_expr()?;
+            if ty != "int" {
+                return Err(format!("the value parameter `{name}` must be `int` (got `{ty}`)"));
+            }
+            out.push(ValueParam { name, span });
+            if *self.current() != Token::Comma {
+                break;
+            }
+            self.advance();
+        }
+        self.eat(&Token::ValueClose)?;
+        if out.is_empty() {
+            return Err("`<||>` declares no value parameter".to_string());
+        }
+        Ok(out)
+    }
+
+    /// 前提条件 `{条件}`。無ければ `None`。
+    fn parse_precondition(&mut self) -> Result<Option<Expr>, String> {
+        if *self.current() != Token::LBrace {
+            return Ok(None);
+        }
+        dep_syntax::note();
+        self.advance();
+        if *self.current() == Token::RBrace {
+            return Err("the precondition `{}` is empty".to_string());
+        }
+        let cond = self.parse_expr()?;
+        self.eat(&Token::RBrace)?;
+        Ok(Some(cond))
+    }
+
+    /// 関数の値の引数の宣言と前提条件をまとめる。`values` は名前の後で読んだもの、前提条件は `)` の後の今の位置で読む。
+    pub(super) fn parse_dep_sig(&mut self, values: Vec<ValueParam>) -> Result<Option<Box<DepSig>>, String> {
+        let cond = self.parse_precondition()?;
+        Ok((!values.is_empty() || cond.is_some()).then(|| Box::new(DepSig { values, cond })))
+    }
+
+    /// 値の引数と同じ名前の宣言を拒む（条件の中の `N` がどちらを指すか分からなくなる）。`others`: 種類と名前。エラーの位置は値の引数の宣言。
+    pub(super) fn reject_same_names<'n>(&mut self, values: &[ValueParam], others: impl Iterator<Item = (&'static str, &'n str)>) -> Result<(), String> {
+        if values.is_empty() {
+            return Ok(());
+        }
+        for (what, name) in others {
+            if let Some(v) = values.iter().find(|v| v.name == name) {
+                let declared = |t: &crate::token::Spanned| (t.span.line, t.span.col) == (v.span.line, v.span.col);
+                self.pos = self.tokens[..self.pos].iter().rposition(declared).unwrap_or(self.pos);
+                return Err(format!("the value parameter `{name}` has the same name as {what}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// `gen` は値の引数も前提条件も取れない（呼び出しの時点では本体が走らず、本体が前提にできることが決まっていない）。
+    pub(super) fn reject_dep_sig(&self, what: &str) -> Result<(), String> {
+        match self.current() {
+            Token::ValueOpen => Err(format!("{what} cannot take value parameters `<|..|>`")),
+            Token::LBrace => Err(format!("{what} cannot have a precondition `{{..}}`")),
+            _ => Ok(()),
+        }
+    }
+
+    /// 値の引数 `<|N + 1, 3|>`（`<|` の位置で呼ぶ）。
+    pub(super) fn parse_value_args(&mut self) -> Result<Vec<Expr>, String> {
+        dep_syntax::note();
+        self.eat(&Token::ValueOpen)?;
+        let mut out = Vec::new();
+        while *self.current() != Token::ValueClose {
+            out.push(self.parse_expr()?);
+            if *self.current() != Token::Comma {
+                break;
+            }
+            self.advance();
+        }
+        self.eat(&Token::ValueClose)?;
+        if out.is_empty() {
+            return Err("`<||>` has no value argument".to_string());
+        }
+        Ok(out)
+    }
+
+    /// 型の後の値の引数を型の文字列に足す（`list[float]` → `list[float]<|N + 1|>`）。
+    pub(super) fn with_value_args(&mut self, ty: String) -> Result<String, String> {
+        if *self.current() != Token::ValueOpen {
+            return Ok(ty);
+        }
+        let head = ty.split('[').next().unwrap_or_default();
+        if matches!(head, "Union" | "Option" | "Intersection" | "function" | "None" | "Any" | "type") {
+            return Err(format!("`{ty}` cannot take value arguments `<|..|>` (only a list type or a class can)"));
+        }
+        let values = self.parse_value_args()?;
+        let text = dep_syntax::values_text(&values, false)
+            .ok_or("a value argument must be an integer expression of names, integers, operators and calls such as `len(xs)`")?;
+        Ok(format!("{ty}<|{text}|>"))
+    }
+
+    /// 呼び先の値の引数: `dot<|3|>(..)`。
+    pub(super) fn parse_value_args_suffix(&mut self, base: Expr) -> Result<Expr, String> {
+        let values = self.parse_value_args()?;
+        if *self.current() != Token::LParen {
+            return Err("value arguments `<|..|>` on an expression must be followed by a call `(..)`".to_string());
+        }
+        Ok(Expr::Dep(Box::new(DepExpr::ValueArgs { base, values })))
+    }
+
+    /// `x assume Sorted`。`assume` は予約語ではない（続きが名前のときだけ。以前は構文エラーだった並び）。
+    pub(super) fn parse_assume_suffix(&mut self, mut value: Expr) -> Result<Expr, String> {
+        while matches!(self.current(), Token::Ident(n) if n == "assume") && matches!(self.peek1(), Token::Ident(_)) {
+            dep_syntax::note();
+            let span = self.current_span();
+            self.advance();
+            let tag = self.parse_type_expr()?;
+            value = Expr::Dep(Box::new(DepExpr::Assume { value, tag, span }));
+        }
+        Ok(value)
+    }
+
+    /// `tag 名前 by 述語` の始まりか。`tag` も `by` も予約語ではない（以前は構文エラーだった並び）。
+    pub(super) fn at_tag_def(&self) -> bool {
+        matches!(self.current(), Token::Ident(n) if n == "tag") && matches!(self.peek1(), Token::Ident(_))
+    }
+
+    /// `tag Sorted by is_sorted`
+    pub(super) fn parse_tag_def(&mut self) -> Result<Stmt, String> {
+        dep_syntax::note();
+        let span = self.current_span();
+        self.advance();
+        if self.block_depth > 0 {
+            return Err("a `tag` must be defined at the top level of a module".to_string());
+        }
+        let name = self.expect_ident()?;
+        let decl_h = self.note_def(&name, crate::parser::editor_hooks::EditorKind::NewType);
+        if !matches!(self.current(), Token::Ident(n) if n == "by") {
+            return Err(format!("`tag {name}` needs the function that tests it: write `tag {name} by is_valid`"));
+        }
+        self.advance();
+        let by = self.expect_ident()?;
+        self.note_signature(decl_h, &format!("tag {name} by {by}"));
+        Ok(Stmt::TagDef { name, by, span })
+    }
+}
+
+/// クラスの本体の 1 文が宣言する名前（フィールド・メソッドと、メソッドの値の引数・仮引数）。
+pub(super) fn member_names(s: &Stmt) -> Vec<(&'static str, &str)> {
+    match s {
+        Stmt::Field { name, .. } => vec![("a field", name.as_str())],
+        Stmt::FnDef { name, params, dep, .. } => {
+            let mut out = vec![("a method", name.as_str())];
+            out.extend(dep.iter().flat_map(|d| &d.values).map(|v| ("a value parameter of a method", v.name.as_str())));
+            out.extend(params.iter().map(|p| ("a parameter of a method", p.name.as_str())));
+            out
+        }
+        Stmt::GenDef { name, params, .. } => {
+            let mut out = vec![("a method", name.as_str())];
+            out.extend(params.iter().map(|p| ("a parameter of a method", p.name.as_str())));
+            out
+        }
+        _ => Vec::new(),
+    }
+}

@@ -69,6 +69,10 @@ pub(super) struct Info {
     pub(super) kind: Kind,
     /// `None` のリテラル
     pub(super) is_none: bool,
+    /// 型検査が型を決められなかった式の値（[`Flow::check_untyped`]）
+    pub(super) untyped: bool,
+    /// 型は分かっていて、ここで追うもの（整数・長さ・クラス）ではない
+    pub(super) other: bool,
     /// 作った所のループの深さ（外側のループから見て、回るたびに変わる値かを見分ける）
     pub(super) depth: u32,
 }
@@ -162,13 +166,40 @@ impl Flow<'_> {
                     self.info_mut(v).kind = kind_of(t);
                 }
             }
-            InferredType::NamedInstance(name) if self.info(v).class.is_none() => self.instance_of(v, name),
-            InferredType::GenericInstance { .. } if self.info(v).class.is_none() => {
-                let name = t.to_string();
-                self.instance_of(v, &name);
+            InferredType::NamedInstance(_) | InferredType::GenericInstance { .. } if self.info(v).class.is_none() => {
+                self.instance_of(v, &t.to_string());
+                // 表に無いクラス・trait・`new_type`
+                self.info_mut(v).other = self.info(v).class.is_none();
             }
-            _ => {}
+            InferredType::Union(ts) if self.info(v).shape.is_none() => {
+                let shape = ts.iter().map(|t| self.shape_of_type(t)).collect::<Option<Vec<_>>>();
+                self.info_mut(v).shape = shape.map(|s| Rc::new(Shape::Union(s)));
+            }
+            InferredType::Any | InferredType::Unresolved | InferredType::Protocol(..) | InferredType::Union(_) | InferredType::Intersection(_) => {}
+            _ => self.info_mut(v).other = true,
         }
+    }
+
+    /// 型検査の型の形（値の引数は分からない）。何の値か決まらない型は `None`。
+    fn shape_of_type(&self, t: &InferredType) -> Option<Shape> {
+        let named = |name: String, args: Vec<Shape>| Some(Shape::Named { name, args, values: None, tags: Vec::new() });
+        match t {
+            InferredType::Any | InferredType::Unresolved | InferredType::Protocol(..) => None,
+            InferredType::NamedInstance(_) | InferredType::GenericInstance { .. } => {
+                let name = t.to_string();
+                let class = self.class_named(&name).map(|c| c.name.to_string());
+                named(class.unwrap_or(name), Vec::new())
+            }
+            InferredType::List => named("list".to_string(), Vec::new()),
+            InferredType::ListOf(e) => named("list".to_string(), vec![self.shape_of_type(e).unwrap_or(Shape::Any)]),
+            _ => Some(Shape::Any),
+        }
+    }
+
+    /// 何の値か（整数・容器・クラスのどれか、または追わない型だと）分かっているか。
+    pub(super) fn known_kind(&self, v: ValueId) -> bool {
+        let i = self.info(v);
+        i.other || i.is_none || i.class.is_some() || i.len.is_some() || i.int.is_some() || i.cond.is_some() || i.kind != Kind::Unknown
     }
 
     /// 長さを持つ値として扱う（宣言した長さがあればそれ、無ければ記号）。
@@ -263,7 +294,7 @@ impl Flow<'_> {
                 return *e;
             }
         }
-        let shape = self.elem_shape(v);
+        let shape = self.elem_shape(v).or_else(|| self.tuple_item_shape(v, i));
         let depth = i.atoms().map(|a| self.atom_depth(a)).fold(self.info(v).depth, u32::max);
         let e = self.push_value(Info { shape, depth, ..Info::default() });
         self.info_mut(v).elems.push((i.clone(), e));
@@ -276,6 +307,16 @@ impl Flow<'_> {
             Shape::Named { name, args, .. } if matches!(name.as_str(), "list" | "set" | "frozenset" | "fixed_list") => {
                 args.first().filter(|a| a.refined()).cloned()
             }
+            _ => None,
+        })
+        .map(Rc::new)
+    }
+
+    /// タプルの `i` 番目の型の形。
+    fn tuple_item_shape(&self, v: ValueId, i: &Poly) -> Option<Rc<Shape>> {
+        let k = usize::try_from(i.as_const()?).ok()?;
+        self.shape_member(v, |s| match s {
+            Shape::Named { name, args, .. } if name == "tuple" => args.get(k).filter(|a| a.refined()).cloned(),
             _ => None,
         })
         .map(Rc::new)
@@ -313,11 +354,8 @@ impl Flow<'_> {
     }
 
     fn instance_in(&mut self, v: ValueId, name: &str, module: &str) {
-        let q = super::sigs::qualify(module, name);
-        if self.tables.classes.contains_key(&q) {
-            self.instance_of(v, &q);
-        } else {
-            self.instance_of(v, name);
+        if let Some(c) = self.class_in(name, module) {
+            self.instance_of(v, &c.name);
         }
     }
 

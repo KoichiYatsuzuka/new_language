@@ -578,7 +578,7 @@ fn py_params(text: &str, with_self: bool) -> Option<Vec<crate::ast::Param>> {
 
 /// 型スタブのトップレベルの関数の宣言（本体は空・7-30）。
 fn py_function(name: &str, params: Vec<crate::ast::Param>, ret: String) -> crate::ast::Stmt {
-    crate::ast::Stmt::FnDef {
+    crate::ast::Stmt::FnDef { dep: None,
         src: None,
         name: name.to_string(),
         template_params: vec![],
@@ -601,7 +601,7 @@ fn py_method(name: &str, params: Vec<crate::ast::Param>, ret: Option<String>, is
         all.push(Param { name: "self".to_string(), mutable: false, type_ann: None, default: None, variadic: false });
     }
     all.extend(params);
-    Stmt::FnDef {
+    Stmt::FnDef { dep: None,
         src: None,
         name: name.to_string(),
         template_params: vec![],

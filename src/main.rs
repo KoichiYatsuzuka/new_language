@@ -11,6 +11,7 @@ mod diag_out;
 mod ast;
 // 「この文はどの名前を束縛するか」の唯一の定義（#59）。resolver / exec / vm-compiler が共有する。
 mod decl_names;
+mod dep_syntax;
 mod expr_walk;
 mod stmt_walk;
 // テンプレートの型変数を具体型へ置き換える AST 置換（タスク 2-7）。実行時・展開時・型検査で共有する。
@@ -868,6 +869,8 @@ fn compile_module(path: &str) {
     // ⚠ 配線は 1 箇所（#88）。⚠ Phase R / R1 の解決は**コンパイル経路でも**要る（#11 R2-a）
     // — 通していなかった頃はネイティブ codegen だけが「名前で自前解決した AST」を見ていた。
     // ⚠ この入口は `Interpreter` を持たない（注釈は codegen が直接消費する）。
+    // 依存型の構文は型検査の入口で消える。`.ars` には書いたとおりに載せるので、消す前の写しを持つ。
+    let written = dep_syntax::seen().then(|| stmts.clone());
     let (type_errors, _warnings, annotations) =
         interpreter::resolver::resolve_and_annotate(&mut stmts);
     if !type_errors.is_empty() {
@@ -877,7 +880,8 @@ fn compile_module(path: &str) {
         std::process::exit(1);
     }
 
-    match partial_compiler::compile(&source, &stmts, std::path::Path::new(path), &annotations) {
+    let written = written.as_deref().unwrap_or(&stmts);
+    match partial_compiler::compile(&source, written, &stmts, std::path::Path::new(path), &annotations) {
         Ok((tlc, tls)) => {
             println!("Compiled : {}", tlc.display());
             println!("Stub     : {}", tls.display());

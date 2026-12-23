@@ -381,13 +381,13 @@ impl TypeChecker {
                     self.declare_narrowed(name.clone(), ty.clone());
                 }
             }
-            let guard_opt = Self::detect_type_guard(cond);
+            let (guard_opt, partial) = Self::detect_type_guard(cond);
             // Result 型ガード (`x.is_OK()` / `x.is_ERR()`) は type_guard より優先する。
             let result_guard = self.detect_result_guard(cond);
             // この条件が偽のときに分かる型（後ろの `elif` / `else` へ持ち越す）
-            let false_side = self.guard_false_side(guard_opt.as_ref());
+            let false_side = self.guard_false_side(guard_opt.as_ref().filter(|g| !partial || g.2));
             let result_false_side = self.result_guard_false_side(cond);
-            let (narrowed, error_info) = self.narrow_by_type_guard(guard_opt);
+            let (narrowed, error_info) = self.narrow_by_type_guard(guard_opt.filter(|g| !partial || !g.2));
 
             // ⚠ 条件は `bool` でなければならない（D-12・検体 K1）。
             self.check_condition_is_bool(cond, "if");
@@ -442,7 +442,8 @@ impl TypeChecker {
     pub(crate) fn check_while_cond(&mut self, cond: &Expr) {
         // ⚠ 条件は `bool` でなければならない（D-12・検体 K2）。
         self.check_condition_is_bool(cond, "while");
-        let (narrowed, error_info) = self.narrow_by_type_guard(Self::detect_type_guard(cond));
+        let (guard, partial) = Self::detect_type_guard(cond);
+        let (narrowed, error_info) = self.narrow_by_type_guard(guard.filter(|g| !partial || !g.2));
         if let Some((var_name, var_type, span)) = error_info {
             self.report_error(StaticTypeError {
                 kind: TypeErrorKind::Operation(OperationError::IsNotOnNonUnion { var_name, var_type }),
@@ -493,17 +494,34 @@ impl TypeChecker {
     }
 
     /// 条件式が `is Type` ガードなら `(変数名, 型名, 否定か, span)` を返す。
-    fn detect_type_guard(cond: &Expr) -> Option<(String, String, bool, Span)> {
-        let Expr::IsType { expr, type_name, negated, span, .. } = cond else {
-            return None;
+    ///
+    /// 2 つ目は、型のほかの条件も付いているか: `x is C<|3|>` を消した `x is C and ..`（`refine::lower` の `sized_test`）は、真なら
+    /// `x` は `C` だが、偽でも `C` かもしれない。⚠ 利用者が書いた `and` は絞り込まない（足したノードの番号で見分ける）。
+    #[allow(clippy::type_complexity)]
+    fn detect_type_guard(cond: &Expr) -> (Option<(String, String, bool, Span)>, bool) {
+        let (mut test, mut partial, mut flipped) = (cond, false, false);
+        if let Expr::UnaryOp { op: crate::ast::UnaryOp::Not, operand } = cond {
+            (test, flipped) = (operand, true);
+        }
+        while let Expr::BinOp { op: crate::ast::BinOp::And, left, node_id, .. } = test {
+            if *node_id < crate::dep_syntax::FIRST_NODE {
+                break;
+            }
+            (test, partial) = (left, true);
+        }
+        let Expr::IsType { expr, type_name, negated, span, .. } = test else {
+            return (None, false);
         };
+        if flipped && !partial {
+            return (None, false);
+        }
         let var_name = match expr.as_ref() {
             Expr::Ident { name, .. } => name.clone(),
             // `if local::args is not None:` も絞り込む（型検査は `local::args` を名前 `local::args` で引く・open_bugs.md #57）
             Expr::LocalVar(name) => format!("local::{name}"),
-            _ => return None,
+            _ => return (None, false),
         };
-        Some((var_name, type_name.clone(), *negated, span.clone()))
+        (Some((var_name, type_name.clone(), *negated || flipped, span.clone())), partial)
     }
 
     /// 条件式が Result 型ガード (`x.is_OK()` / `x.is_ERR()`) なら、絞り込んだ

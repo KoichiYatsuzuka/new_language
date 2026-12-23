@@ -1,0 +1,76 @@
+# py_dependent_error.ar — Python に渡して持ち続けられうるものは、事実が残らない（dependent_types_plan.md の D-3）
+import[py] py_libs.dependent as d
+
+class Q:
+    mut n: int
+
+protocol Holds:
+    fn hold(mut self, mut q: Q) -> None:
+        ...
+
+fn small(let n: int) {n < 10} -> int:
+    return n
+
+fn at3(let xs: list[int]) {len(xs) == 3} -> int:
+    return xs[2]
+
+# ── Python が持ち続ける（直接・Arrow の関数を通して・Python のオブジェクトのメソッド）
+fn kept() -> None:
+    mut q = Q(3)
+    d.keep(q)
+    if q.n == 3:
+        d.bump()
+        small(q.n)                                  # expect: static ConditionUnproven
+
+fn hand(mut q: Q) -> None:
+    d.keep(q)
+
+fn handed() -> None:
+    mut q = Q(3)
+    hand(q)
+    if q.n == 3:
+        d.bump()
+        small(q.n)                                  # expect: static ConditionUnproven
+
+fn held() -> None:
+    mut q = Q(3)
+    mut h = d.Holder()
+    h.hold(q)
+    if q.n == 3:
+        h.poke()
+        small(q.n)                                  # expect: static ConditionUnproven
+
+# ── 何が呼ばれるか分からないもの（関数の値・protocol）
+fn by_value(let f: function[mut Q]->None) -> None:
+    mut q = Q(3)
+    f(q)
+    if q.n == 3:
+        d.bump()
+        small(q.n)                                  # expect: static ConditionUnproven
+
+fn by_protocol(mut h: Holds) -> None:
+    mut q = Q(3)
+    h.hold(q)
+    if q.n == 3:
+        d.bump()
+        small(q.n)                                  # expect: static ConditionUnproven
+
+# ── Python が Arrow の関数を呼び返す
+mut ys = [1, 2, 3]
+fn grow() -> None:
+    ys.append(1)
+
+fn called_back() -> None:
+    if len(ys) == 3:
+        at3(ys)
+        d.call(grow)
+        at3(ys)                                     # expect: static ConditionUnproven
+
+# ── `let` に写したものは変わらない
+fn copied() -> None:
+    mut q = Q(3)
+    d.keep(q)
+    let n = q.n
+    if n == 3:
+        d.bump()
+        small(n)

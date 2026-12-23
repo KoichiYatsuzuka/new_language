@@ -1,0 +1,145 @@
+# reach.ar — 書き換えと、`if` で分かったことの寿命（値で確かめる正常系・dependent_types_plan.md の D-3）
+#
+# 分かったことを捨てるのは、書き換えうる呼び出しをしたときだけ。書き換えない呼び出しや、関係の無い変数の書き換えでは残る。
+# 捨てられる形は reach_error.ar。
+from ...lib.check import check_eq
+from .reach_mods import state as st
+from .reach_mods.state import shared, grow_shared
+
+fn at3(let xs: list[int]) {len(xs) == 3} -> int:
+    return xs[2]
+
+fn small(let n: int) {n < 10} -> int:
+    return n
+
+class Buf<|N: int|>:
+    mut xs: list[float]<|N|>
+    mut used: int
+
+    fn put(mut self, let v: float) {0 <= self.used and self.used < N} -> None:
+        self.xs[self.used] = v
+        self.used += 1
+
+    fn scale(mut self, let k: float) -> None:
+        for i in range(len(self.xs)):
+            self.xs[i] = self.xs[i] * k
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        return self.xs[i]
+
+    fn sum(let self) {N >= 0} -> float:
+        mut s = 0.0
+        for i in range(self.N):
+            s += self.at(i)
+        return s
+
+class Counter:
+    mut n: int
+
+    fn bump(mut self) -> None:
+        self.n += 1
+
+    fn get(let self) -> int:
+        return self.n
+
+fn fill<|N: int|>(mut xs: list[float]<|N|>, let v: float) -> None:
+    for i in range(len(xs)):
+        xs[i] = v
+
+fn first(let xs: list[float]) {len(xs) > 0} -> float:
+    return xs[0]
+
+fn push_all(mut out: list[float], let xs: list[float]) -> None:
+    for x in xs:
+        out.append(x)
+
+# ── 長さを変えない書き換え・書き足した後の確かめ直し
+fn buffers() -> None:
+    mut b = Buf([0.0, 0.0, 0.0], 0)
+    b.put(1.0)
+    b.scale(2.0)
+    check_eq(b.sum(), 2.0, "sum")
+    check_eq(b.at(0), 2.0, "at")
+    mut ys = [1.0, 2.0]
+    fill(ys, 3.0)
+    push_all(ys, [1.0])
+    if len(ys) > 0:
+        check_eq(first(ys), 3.0, "first after push_all")
+        fill(ys, 1.0)
+        check_eq(first(ys), 1.0, "first after fill")
+buffers()
+
+# ── 大域: 書き換える関数があっても、呼ばなければ残る
+mut ys = [1, 2, 3]
+mut k = 3
+
+fn grow() -> None:
+    ys.append(1)
+    k = 100
+
+fn plus_one(let n: int) -> int:
+    return n + 1
+
+fn read_ys() -> list[int]:
+    return ys
+
+fn uses_globals() -> None:
+    if len(ys) == 3 and k < 5:
+        check_eq(at3(ys), 3, "global list")
+        check_eq((plus_one(2), read_ys()), (3, [1, 2, 3]), "calls that change nothing")
+        check_eq((at3(ys), small(k)), (3, 3), "globals after the calls")
+    # 後ろで宣言した大域
+    if later_k < 5 and len(later_xs) == 3:
+        check_eq((small(later_k), at3(later_xs)), (4, 6), "globals declared later")
+
+check_eq(at3(ys), 3, "top level")
+if len(ys) == 3:
+    check_eq(plus_one(3), 4, "plus_one")
+    check_eq(at3(ys), 3, "top level after a call")
+
+mut later_xs = [4, 5, 6]
+mut later_k = 4
+uses_globals()
+
+# ── `mut` の仮引数が 2 つ: 型から見て同じものを指さない
+fn two(mut xs: list[int], mut c: Counter) -> int:
+    if len(xs) == 3:
+        c.bump()
+        let a = at3(xs)
+        check_eq((sorted(xs), max(xs), str(xs)), ([1, 2, 3], 3, "[1, 2, 3]"), "built-ins")
+        if c.n < 10:
+            xs[0] = 9
+            return a + small(c.n) + c.get()
+    return 0
+check_eq(two(ys, Counter(3)), 11, "two mut parameters")
+check_eq(ys, [9, 2, 3], "written through the parameter")
+
+grow()
+if len(ys) == 3:
+    check_eq(True, False, "not reached")
+if len(ys) == 4:
+    check_eq(ys[3], 1, "after grow")
+
+# ── 取り込んだモジュールの変数
+if st.count < 10:
+    check_eq((small(st.count), len(st.shared)), (3, 3), "module variable")
+    check_eq(small(st.count), 3, "module variable, again")
+if len(shared) == 3:
+    check_eq(at3(shared), 3, "imported name")
+st.count = 5
+check_eq(small(st.count), 5, "assigned module variable")
+grow_shared()
+if st.count < 200 and len(st.shared) == 4:
+    check_eq((st.count, st.shared[3]), (105, 1), "after grow_shared")
+
+# ── 入れ子の関数が書き換えるもの
+fn closures() -> int:
+    mut n = 3
+    fn bump() -> None:
+        n += 1
+    let a = small(n)
+    bump()
+    if n < 10:
+        return a * 10 + small(n)
+    return 0
+check_eq(closures(), 34, "closures")

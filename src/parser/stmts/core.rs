@@ -314,7 +314,13 @@ impl Parser {
                 self.eat(&Token::Mut)?;
                 let name = self.expect_ident()?;
                 let h = self.note_var(&name, "static mut");
-                let (_, init) = self.parse_var_init(h)?;
+                let at = self.pos;
+                let (type_ann, init) = self.parse_var_init(h)?;
+                // `static mut` の注釈は照合に使わないので、書いた長さが確かめられたように見えてしまう
+                if type_ann.is_some_and(|t| t.contains("<|")) {
+                    self.pos = at;
+                    return Err(format!("the type of `static mut {name}` cannot have value arguments `<|..|>` (they are not checked)"));
+                }
                 Ok(Stmt::Static(name, init, span))
             }
             // `freeze 変数名` — 変数をイミュータブルに凍結
@@ -430,6 +436,7 @@ impl Parser {
             Token::Alias => self.parse_alias_def(),
             Token::Import => self.parse_import_stmt(),
             Token::From => self.parse_from_import_stmt(),
+            Token::Ident(_) if self.at_tag_def() => self.parse_tag_def(),
             Token::Ident(_) => self.parse_ident_stmt(),
             _ => {
                 let span = self.current_span();

@@ -56,3 +56,12 @@ let c11 = (x mustbe int)  # コメント
 let z11 = (1)
 let c11s = (x mustbe int) == "s"
 let z11s = (1)
+
+# 12: 値の引数 `<| |>`・前提条件 `{}`・タグ（括弧の中の文字列・コメント・比較の `<` `|`）
+fn g12<|N: int|>(let xs: list[int]<|N|>, let i: int) {0 <= i and i < N} -> int:  # コメント
+    return xs[i]
+let c12 = g12<|3|>([1, 2, 3], 0) < 5 | 1  # "コメント"
+let z12 = (1)
+tag T12 by g12  # コメント
+let s12 = (x assume T12) == "s"
+let z12s = (1)

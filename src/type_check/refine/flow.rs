@@ -8,27 +8,40 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::linear::{Cond, Poly, Verdict};
-use super::sigs::{FnInfo, Tables};
-use super::state::{Facts, Slot, State, VarDecl};
+use super::decl::Place;
+use super::reach::{Reach, Unsettled};
+use super::sigs::{ClassInfo, FnInfo, Parts, Tables};
+use super::state::{Facts, Open, Owner, Slot, State, VarDecl};
 use super::terms::{Term, Terms, ValueId};
-use super::ty::{Shape, Ty, TyCache};
-use super::value::Info;
+use super::ty::{strip_values, Shape, Ty, TyCache};
+use super::value::{Info, Kind};
 use crate::ast::{BinOp, Expr, Stmt, TupleTarget};
+use crate::decl_names::DeclOrigin;
 use crate::token::Span;
 use crate::type_check::annotations::AstAnnotations;
+use crate::type_check::errors::TypeErrorKind;
 use crate::type_check::registry::TypeRegistry;
+use crate::type_check::types::InferredType;
 
 /// 見つけた問題（静的エラーになる）。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) enum ProblemKind {
     /// 条件が決して成り立たない（「合わない」）。`what` は求めたもの、`got` は分かっていること。
     Fails { what: String, got: String },
     /// 条件が成り立つと示せない（「不明」）。
     Unproven { what: String, got: String },
     /// 値の引数が決まらない。
-    Undetermined { value: String, func: String },
+    Undetermined { value: String, func: String, hint: String },
     /// 長さを固定したリストの長さを変える操作。
     Resize { place: String, op: String },
+    /// 前提条件・値の引数に書けない式。
+    BadExpr { what: String, why: String },
+    /// `<| |>` を書けない場所・合わない個数。
+    BadPlace { ty: String, why: String },
+    /// 型検査と同じ種類のエラー（隠れた引数のせいで、型検査が見逃す呼び出しなど）。
+    Core(Box<TypeErrorKind>),
+    /// 条件が消える使い方。
+    Lost { func: String, why: String },
 }
 
 #[derive(Debug, Clone)]
@@ -78,8 +91,16 @@ pub(super) struct Flow<'a> {
     /// 試し歩きに使ってよい残りの文の数（尽きたら、ループの条件を探さない）
     pub(super) fuel: u32,
     pub(super) module: Rc<str>,
-    /// 歩いている関数ごとの、入れ子の関数・非同期のタスクが書き換える名前
-    unstable_names: Vec<Names>,
+    /// 今の関数（とその外側の関数・クラス）の値の引数。関数の中に書いた `<| |>` から見える
+    pub(super) values: HashMap<String, Poly>,
+    /// 今歩いているメソッドのクラス（`Self(..)`）
+    pub(super) self_class: Option<Rc<ClassInfo>>,
+    /// 呼び出しが何に届くか
+    pub(super) reach: Rc<Reach<'a>>,
+    /// 歩いている関数ごとの、見えない所で書き換わりうる名前（[`Reach::unsettled`]）
+    unsettled: Vec<Unsettled>,
+    /// 今のモジュールの最上位で宣言する名前と、その型（書いた注釈・初期値の型）
+    toplevel: Rc<HashMap<String, (DeclOrigin, Option<String>, Option<InferredType>)>>,
     /// 最上位の関数の定義と、表の中のシグネチャ
     top_fns: HashMap<*const Stmt, Rc<FnInfo>>,
     /// 歩き終えたモジュール
@@ -92,8 +113,9 @@ pub(super) struct Flow<'a> {
 const FUEL: u32 = 20_000;
 
 impl<'a> Flow<'a> {
-    pub(super) fn new(reg: &'a TypeRegistry, ann: &'a AstAnnotations, tables: &'a Tables) -> Self {
+    pub(super) fn new(reg: &'a TypeRegistry, ann: &'a AstAnnotations, tables: &'a Tables, stmts: &[Stmt]) -> Self {
         Flow {
+            reach: Rc::new(Reach::new(stmts, reg, tables, ann)),
             reg,
             ann,
             tables,
@@ -106,7 +128,10 @@ impl<'a> Flow<'a> {
             frames: Vec::new(),
             fuel: FUEL,
             module: Rc::from(""),
-            unstable_names: Vec::new(),
+            values: HashMap::new(),
+            self_class: None,
+            unsettled: Vec::new(),
+            toplevel: Rc::default(),
             top_fns: HashMap::new(),
             modules_done: HashSet::new(),
             stmt_pos: None,
@@ -146,7 +171,7 @@ impl<'a> Flow<'a> {
     }
 
     // ── 宣言の式 ──────────────────────────────────────────────────────────────
-    // 型の `<|N + 1|>` と前提条件 `{..}` は、値の引数・仮引数・定数だけを使う式（ほかの式は 3-3 で静的エラーにする）。
+    // 型の `<|N + 1|>` と前提条件 `{..}` は、値の引数・仮引数・定数だけを使う式（ほかの式は `decl.rs` が静的エラーにする）。
 
     pub(super) fn decl_poly(&mut self, e: &Expr, env: &Env) -> Option<Poly> {
         match e {
@@ -194,7 +219,7 @@ impl<'a> Flow<'a> {
     }
 
     /// 宣言の式の中の、名前とフィールドの値。
-    fn decl_value(&mut self, e: &Expr, env: &Env) -> Option<ValueId> {
+    pub(super) fn decl_value(&mut self, e: &Expr, env: &Env) -> Option<ValueId> {
         match e {
             Expr::Ident { name, .. } => env.names.get(name.as_str()).copied(),
             Expr::Attr { object, attr, .. } => {
@@ -242,20 +267,21 @@ impl<'a> Flow<'a> {
             // タグは 5-1 で足す
             Ty::Intersection(ts) => ts.first().map_or(Shape::Any, |t| self.shape_of(t, env)),
             Ty::Named { name, args, values } => {
-                let args = args.iter().map(|t| self.shape_of(t, env)).collect();
                 let values: Option<Vec<Option<Poly>>> =
                     values.as_ref().map(|vs| vs.iter().map(|e| self.decl_poly(e, env)).collect());
-                let name = match self.class_in(name, &env.module) {
-                    Some(c) => c.name.to_string(),
-                    None => name.clone(),
+                // テンプレートの型引数（`Mat[float]`）は、クラスの名前のうち
+                let class = if name == "list" { None } else { self.class_in(&t.head(), &env.module) };
+                let (name, args) = match class {
+                    Some(c) => (c.name.to_string(), Vec::new()),
+                    None => (name.clone(), args.iter().map(|t| self.shape_of(t, env)).collect()),
                 };
                 Shape::Named { name, args, values, tags: Vec::new() }
             }
         }
     }
 
-    fn class_in(&self, name: &str, module: &str) -> Option<Rc<super::sigs::ClassInfo>> {
-        self.tables.classes.get(&super::sigs::qualify(module, name)).cloned().or_else(|| self.class_named(name))
+    pub(super) fn class_in(&self, name: &str, module: &str) -> Option<Rc<ClassInfo>> {
+        self.tables.class_in(module, name).cloned().or_else(|| self.class_named(name))
     }
 
     /// クラスの宣言の中の型（フィールドの型）を、インスタンス `v` の値の引数で計算する。
@@ -273,11 +299,13 @@ impl<'a> Flow<'a> {
         self.shape_of(t, &env)
     }
 
-    /// 今の状態で見える名前の表（関数の中に書いた注釈 `let ys: list[int]<|n|>` 用）。
-    pub(super) fn local_env(&self, st: &State) -> Env {
+    /// 今の状態で見える名前の表（関数の中に書いた `<| |>` 用）。型注釈（`let ys: list[int]<|n|>`）は後の文でも成り立たなければ
+    /// ならないので、書き換えられない変数だけ。`now`: 今の値だけを使うもの（`Mat<|r, c|>(..)`）なら `mut` の変数も使える。
+    pub(super) fn local_env(&self, st: &State, now: bool) -> Env {
+        let visible = |s: &&Slot| !s.decl.mutable || (now && !s.decl.always);
         Env {
-            names: st.slots.iter().filter(|s| !s.decl.mutable).map(|s| (Rc::clone(&s.decl.name), s.val)).collect(),
-            values: HashMap::new(),
+            names: st.slots.iter().filter(visible).map(|s| (Rc::clone(&s.decl.name), s.val)).collect(),
+            values: self.values.clone(),
             module: Rc::clone(&self.module),
         }
     }
@@ -292,23 +320,24 @@ impl<'a> Flow<'a> {
         match want {
             Shape::Any => {}
             Shape::Union(ts) => {
-                if self.info(v).is_none {
+                // 値の型がどれか 1 つに決まるなら、それと照らす（`Option[list[int]<|N|>]` にリストを渡す）
+                let mut refined = ts.iter().filter(|t| t.refined());
+                if self.known_kind(v) {
+                    if let Some(t) = refined.find(|t| self.head_matches(v, t)) {
+                        self.check_fits(st, v, t, at, what);
+                    }
                     return;
                 }
-                // 値の型がどれか 1 つに決まるなら、それと照らす（`Option[list[int]<|N|>]` にリストを渡す）
-                let refined: Vec<&Shape> = ts.iter().filter(|t| t.refined()).collect();
-                if let Some(Shape::Union(have)) = self.info(v).shape.as_deref().cloned() {
-                    if self.info(v).len.is_none() && self.info(v).class.is_none() {
+                match self.info(v).shape.as_deref().cloned() {
+                    // 値がなりうるもの全部と照らす。どれでもないもの（`None` など）は、型検査が見ている
+                    Some(Shape::Union(have)) => {
                         for t in refined {
-                            let h = have.iter().find(|h| same_head(h, t)).cloned().unwrap_or(Shape::Any);
-                            self.check_shape(st, &h, t, at, what);
+                            if let Some(h) = have.iter().find(|h| same_head(h, t)) {
+                                self.check_shape(st, h, t, at, what);
+                            }
                         }
-                        return;
                     }
-                }
-                let hit = refined.iter().find(|t| self.head_matches(v, t)).copied().cloned();
-                if let Some(t) = hit {
-                    self.check_fits(st, v, &t, at, what);
+                    _ => refined.for_each(|t| self.check_shape(st, &Shape::Any, t, at, what)),
                 }
             }
             Shape::Named { name, args, values, .. } => {
@@ -357,7 +386,7 @@ impl<'a> Flow<'a> {
         let Shape::Named { name, .. } = t else { return false };
         match &self.info(v).class {
             Some(c) => **name == *c.name,
-            None => name == "list" && self.info(v).len.is_some(),
+            None => name == "list" && self.info(v).len.is_some() && matches!(self.info(v).kind, Kind::List | Kind::Unknown),
         }
     }
 
@@ -386,7 +415,7 @@ impl<'a> Flow<'a> {
 
     /// 値の引数 1 つ: `have == want` を照らす。
     #[allow(clippy::too_many_arguments)]
-    fn check_value(&mut self, st: &State, have: Option<&Poly>, want: Option<&Poly>, at: Option<&Span>, what: &str, of: &str) {
+    pub(super) fn check_value(&mut self, st: &State, have: Option<&Poly>, want: Option<&Poly>, at: Option<&Span>, what: &str, of: &str) {
         let c = match (have, want) {
             (Some(h), Some(w)) => Cond::eq(h, w),
             _ => Cond::Opaque,
@@ -565,13 +594,13 @@ impl<'a> Flow<'a> {
                     let e = self.elem_of(v, &Poly::constant(i as i128));
                     let e = if mutable { self.copy_of(e) } else { e };
                     self.terms.label(e, || name.clone());
-                    st.declare(VarDecl { unstable: mutable && self.is_unstable(name), ..VarDecl::new(name, mutable) }, e);
+                    st.declare(self.var(name, mutable), e);
                 }
             }
             Stmt::Static(name, e, _) => {
                 self.eval(st, e);
                 let v = self.unknown();
-                st.declare(VarDecl { unstable: true, ..VarDecl::new(name, true) }, v);
+                st.declare(VarDecl { open: Open::Rebound, always: true, owner: Owner::Outer, ..VarDecl::new(name, true) }, v);
             }
             Stmt::Assign { name, value, .. } => {
                 let v = self.eval(st, value);
@@ -599,7 +628,7 @@ impl<'a> Flow<'a> {
                 match sized {
                     true => self.report(
                         target.anchor_span(),
-                        ProblemKind::Resize { place: super::eval::text(target), op: format!("{}=", op.as_str()) },
+                        ProblemKind::Resize { place: crate::dep_syntax::shown(target), op: format!("{}=", op.as_str()) },
                     ),
                     false => self.write_place(st, target, r, target.anchor_span()),
                 }
@@ -651,25 +680,30 @@ impl<'a> Flow<'a> {
                 self.count_yield(st, v);
             }
             Stmt::Yield(e, _) => {
-                let v = self.eval(st, e);
-                self.expose(st, e, v);
+                self.eval(st, e);
+                // 続きが走るまでの間に、使う側の文が走る
+                self.outer_call(st);
             }
             Stmt::Freeze(name, _) => {
                 if let Some(i) = st.find(name) {
                     let v = self.read_var(st, name);
                     let mut decl = (*st.slots[i].decl).clone();
-                    (decl.mutable, decl.unstable, decl.shared) = (false, false, false);
+                    (decl.mutable, decl.open, decl.always, decl.owner) = (false, Open::Never, false, Owner::Here);
                     st.slots[i] = Slot { decl: Rc::new(decl), val: v };
                 }
             }
             // 最上位の関数は表にある（変数にしない。オーバーロードと、後ろで定義した関数の呼び出しも表で引く）
             Stmt::FnDef { .. } if self.top_fns.contains_key(&std::ptr::from_ref(s)) => {
                 let info = Rc::clone(&self.top_fns[&std::ptr::from_ref(s)]);
+                let same = self.tables.fns.get(&super::sigs::qualify(&self.module, &info.name)).map_or(1, Vec::len);
+                self.check_fn_uses(&info, same, has_decorators(s), s.position());
                 self.check_fn(st, s, &info, None);
             }
             Stmt::FnDef { name, .. } => {
                 let mut tables = Tables::default();
                 let info = Rc::new(tables.fn_info(s, &self.module.clone(), None));
+                let same = st.find(name).is_some_and(|i| st.slots[i].decl.func.is_some());
+                self.check_fn_uses(&info, 1 + usize::from(same), has_decorators(s), s.position());
                 let v = self.unknown();
                 st.declare(VarDecl { func: Some(Rc::clone(&info)), ..VarDecl::new(name, false) }, v);
                 self.check_fn(st, s, &info, None);
@@ -677,7 +711,7 @@ impl<'a> Flow<'a> {
             Stmt::Try { body, handlers, finally_body, .. } => {
                 // 本体の途中のどこからでも `except` へ来るので、本体が触る変数は何も分からないとみなす
                 let mut at_raise = st.clone();
-                let names = self.writes(body, None);
+                let names = self.reach.writes(&self.module, body, None);
                 let touched = self.touched(st, &names);
                 self.forget(&mut at_raise, &touched);
                 self.exec_block(st, body);
@@ -706,18 +740,20 @@ impl<'a> Flow<'a> {
             }
             // 別のスレッドで走る本体。`mut` は共有され、`let` は写される
             Stmt::AsyncAssign { stmts, .. } => {
-                let outer = self.enter_scope(st);
-                self.nested_body(outer, stmts);
+                let inner = self.enter_scope(st, true);
+                self.nested_body(inner, stmts);
+                let names = self.reach.task_writes(&self.module, stmts);
+                self.scramble(st, &names, false);
             }
             Stmt::GenDef { body, params, .. } => {
-                let mut inner = self.enter_scope(st);
+                let mut inner = self.enter_scope(st, true);
                 for p in params {
                     let v = self.unknown();
                     inner.declare(VarDecl::new(&p.name, p.mutable), v);
                 }
                 self.nested_body(inner, body);
             }
-            Stmt::ClassDef { name, body, .. } => self.check_class(st, name, body),
+            Stmt::ClassDef { name, body, decorators, .. } => self.check_class(st, s, name, body, !decorators.is_empty()),
             Stmt::Import { module, body, bind, .. } => {
                 self.check_module(&module.join("."), body);
                 if let Some(b) = bind {
@@ -727,12 +763,7 @@ impl<'a> Flow<'a> {
             Stmt::FromImport { module, body, names, .. } => {
                 self.check_module(&module.join("."), body);
                 for (orig, alias) in names {
-                    let name = alias.as_ref().unwrap_or(orig);
-                    // 表に載っている関数・クラスは、表から引く（変数にすると見えなくなる）
-                    let known = self.reg.resolve(name);
-                    if !self.tables.fns.contains_key(&*known) && !self.tables.classes.contains_key(&*known) {
-                        self.declare_unknown(st, name);
-                    }
+                    self.declare_imported(st, alias.as_ref().unwrap_or(orig));
                 }
             }
             // 式だけを持つ文
@@ -749,6 +780,102 @@ impl<'a> Flow<'a> {
             Stmt::Field { .. } | Stmt::Pass | Stmt::BreakPoint { .. } => {}
             // 展開の後には残らない
             Stmt::MetaFnDef { .. } | Stmt::Quote(_) | Stmt::MetaDecorated { .. } => {}
+            Stmt::TagDef { .. } => {}
+        }
+        if self.reach.stmt_runs_python(s) {
+            self.outer_call(st);
+        }
+    }
+
+    /// 型に `<| |>` を書いた、モジュールの最上位の変数 `q`（修飾名）の宣言の形。
+    pub(super) fn global_shape(&mut self, q: &str) -> Option<Shape> {
+        let (module, ty) = self.tables.globals.get(q).cloned()?;
+        Some(self.shape_of(&ty, &Env { module, ..Env::default() }))
+    }
+
+    /// `from m import name` が束縛する変数。表に載っている関数・クラスは、表から引く（変数にすると見えなくなる）。
+    fn declare_imported(&mut self, st: &mut State, name: &str) {
+        let known = self.reg.resolve(name);
+        if self.tables.fns.contains_key(&*known) || self.tables.classes.contains_key(&*known) || st.find(name).is_some() {
+            return;
+        }
+        let q = self.tables.resolve_in(&self.module, name);
+        let shape = self.global_shape(&q).map(Rc::new);
+        let int = self.tables.consts.get(&q).copied().map(Poly::constant);
+        // 中身は、取り込んだ先の関数が書き換えうる
+        let open = if int.is_some() { Open::Never } else { Open::Contents };
+        let always = open > Open::Never && self.reach.outer_implicit();
+        let v = self.new_value(Info { int, shape: shape.clone(), ..Info::default() });
+        self.terms.label(v, || name.to_string());
+        st.declare(VarDecl { open, always, owner: Owner::Shared, shape, ..VarDecl::new(name, false) }, v);
+    }
+
+    /// 本体 `body` が読む、まだ宣言されていない外側の変数: 取り込んだモジュールの変数（`m.x`）と、`later` なら関数の定義より後ろで
+    /// 宣言した大域。読むたびに別の値にしないために、本体の頭で宣言しておく。
+    fn declare_outside(&mut self, st: &mut State, body: &[Stmt], later: bool) {
+        let mut names: Vec<String> = Vec::new();
+        let mut vars: Vec<(String, String)> = Vec::new();
+        super::reach::each_expr(body, &mut |e| match e {
+            Expr::Ident { name, .. } if later && self.toplevel.contains_key(name) && !names.contains(name) => names.push(name.clone()),
+            Expr::Attr { object, attr, .. } => {
+                let Some(path) = super::eval::dotted(object) else { return };
+                let Some(q) = self.reg.scopes.module_member(&path, attr).filter(|_| self.names_module(object)) else { return };
+                let t = self.tables;
+                if !t.fns.contains_key(&q) && !t.classes.contains_key(&q) && !t.consts.contains_key(&q) {
+                    let root = path.split('.').next().unwrap_or_default().to_string();
+                    if !vars.contains(&(q.clone(), root.clone())) {
+                        vars.push((q, root));
+                    }
+                }
+            }
+            _ => {}
+        });
+        for name in names {
+            if st.find(&name).is_some() || self.const_named(&self.module, &name).is_some() {
+                continue;
+            }
+            let (origin, ann, init) = self.toplevel[&name].clone();
+            let mutable = match origin {
+                DeclOrigin::Mut | DeclOrigin::TupleMut => true,
+                DeclOrigin::Let | DeclOrigin::TupleLet => false,
+                DeclOrigin::FromImport => {
+                    self.declare_imported(st, &name);
+                    continue;
+                }
+                _ => continue,
+            };
+            let shape = self.global_shape(&super::sigs::qualify(&self.module, &name)).map(Rc::new);
+            let v = self.new_value(Info { shape: shape.clone(), ..Info::default() });
+            self.terms.label(v, || name.clone());
+            let parts = self.parts_of(ann.as_deref(), init.as_ref());
+            let module = Rc::clone(&self.module);
+            match (ann, init) {
+                (Some(a), _) => self.typed_by_ann(v, &a, &module),
+                (None, Some(t)) => self.typed(v, &t),
+                (None, None) => {}
+            }
+            let mut decl = VarDecl { shape, parts, ..VarDecl::new(&name, mutable) };
+            if mutable {
+                (decl.open, decl.owner, decl.always) = (Open::Rebound, Owner::Outer, self.reach.outer_implicit());
+            }
+            st.declare(decl, v);
+        }
+        for (q, root) in vars {
+            if let Some(i) = st.find(&q) {
+                let mut decl = (*st.slots[i].decl).clone();
+                let mut via = decl.via.as_deref().cloned().unwrap_or_default();
+                if !via.contains(&root) {
+                    via.push(root);
+                    decl.via = Some(Rc::new(via));
+                    st.slots[i].decl = Rc::new(decl);
+                }
+                continue;
+            }
+            let shape = self.global_shape(&q).map(Rc::new);
+            let v = self.new_value(Info { shape: shape.clone(), ..Info::default() });
+            self.terms.label(v, || q.clone());
+            let (open, always, owner, via) = (Open::Rebound, self.reach.outer_implicit(), Owner::Shared, Some(Rc::new(vec![root])));
+            st.declare(VarDecl { open, always, owner, via, shape, ..VarDecl::new(&q, true) }, v);
         }
     }
 
@@ -759,20 +886,31 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// 注釈 `ann`（無ければ初期値の型）の値から届くものの種類。
+    fn parts_of(&self, ann: Option<&str>, init: Option<&InferredType>) -> Option<Rc<Parts>> {
+        match ann {
+            Some(a) => self.tables.parts(&self.module, &InferredType::from_ann(&strip_values(a))?),
+            None => self.tables.parts(&self.module, init?),
+        }
+    }
+
     /// `let` / `mut` / `const` の束縛。
     fn bind(&mut self, st: &mut State, name: &str, ann: Option<&str>, v: ValueId, mutable: bool, e: &Expr) {
-        let mut decl = VarDecl::new(name, mutable);
+        let mut decl = self.var(name, mutable);
+        if mutable {
+            decl.parts = self.parts_of(ann, self.reach.type_of(e).as_ref());
+        }
         let module = Rc::clone(&self.module);
         if let Some(a) = ann {
             let ty = self.tys.get(a);
             if ty.has_values() {
-                let env = self.local_env(st);
+                let env = self.local_env(st, false);
+                self.check_ann(&ty, None, &Place { env: &env, params: &[], in_type: true });
                 let shape = self.shape_of(&ty, &env);
                 self.check_fits(st, v, &shape, e.anchor_span(), &format!("`{name}`"));
                 decl.shape = Some(Rc::new(shape));
             }
         }
-        decl.unstable = mutable && self.is_unstable(name);
         let v = if mutable { self.copy_of(v) } else { v };
         if let Some(a) = ann {
             if decl.shape.is_some() {
@@ -821,6 +959,8 @@ impl<'a> Flow<'a> {
         use crate::ast::MatchPattern;
         let depth = st.slots.len();
         let subj = self.eval(st, subject);
+        // `case` の比較は、Python のものなら `__eq__` を呼ぶ
+        let python = self.reach.maybe_python(subject);
         let mut cur = std::mem::take(st);
         let mut outs = Vec::with_capacity(arms.len() + 1);
         for arm in arms {
@@ -829,12 +969,15 @@ impl<'a> Flow<'a> {
                 MatchPattern::Case(Expr::Ident { name, .. }) if name == "_" => Cond::True,
                 MatchPattern::Case(p) => {
                     let v = self.eval(&mut cur, p);
+                    if python {
+                        self.outer_call(&mut cur);
+                    }
                     match (&self.info(subj).int, &self.info(v).int) {
                         (Some(a), Some(b)) => Cond::eq(a, b),
                         _ => Cond::Opaque,
                     }
                 }
-                MatchPattern::IsType(t) => self.is_type(subj, t),
+                MatchPattern::IsType(t) => self.is_type(&cur, subj, t),
             };
             let mut then = cur.clone();
             then.assume(c.clone());
@@ -864,20 +1007,36 @@ impl<'a> Flow<'a> {
 
     // ── 定義 ──────────────────────────────────────────────────────────────────
 
-    /// 名前が、今の関数の入れ子の関数・非同期のタスクから書き換えられるか。
-    pub(super) fn is_unstable(&self, name: &str) -> bool {
-        self.unstable_names.last().is_some_and(|s| s.contains(name))
+    /// 今の関数の中で宣言する変数。
+    pub(super) fn var(&self, name: &str, mutable: bool) -> VarDecl {
+        let mut d = VarDecl::new(name, mutable);
+        if let (true, Some(names)) = (mutable, self.unsettled.last()) {
+            d.open = names.open(name);
+            d.always = names.always.contains(name) || (d.open > Open::Never && self.reach.outer_implicit());
+        }
+        d
     }
 
-    /// 入れ子の本体（関数・タスク）から見た外側の状態: `mut` はいつ書き換わるか分からない。
-    fn enter_scope(&mut self, st: &State) -> State {
+    /// 入れ子の本体（関数・タスク）から見た外側の状態: `mut` は、本体が走る時には別の値になっているかもしれない。
+    /// `interleaved`: 本体の途中で外側の文も走る（ジェネレータ・タスク）。
+    fn enter_scope(&mut self, st: &State, interleaved: bool) -> State {
         let mut out = st.clone();
-        for s in &mut out.slots {
-            if s.decl.mutable && !s.decl.unstable {
-                let mut d = (*s.decl).clone();
-                d.unstable = true;
-                s.decl = Rc::new(d);
+        for i in 0..out.slots.len() {
+            let mut d = (*out.slots[i].decl).clone();
+            if !d.mutable && d.open == Open::Never {
+                continue;
             }
+            let rebound = |s: &Unsettled| s.rebound.contains(&*d.name);
+            // `self` は付け替えられない（値の引数はそのまま）
+            let bound = !d.mutable || &*d.name == "self";
+            let again = !bound && (interleaved || d.via.is_some() || self.unsettled.last().is_none_or(rebound));
+            d.open = if again { Open::Rebound } else { Open::Contents.max(d.open) };
+            d.owner = if d.owner == Owner::Here { Owner::Outer } else { d.owner };
+            d.always |= self.reach.outer_implicit();
+            out.slots[i].decl = Rc::new(d);
+            let v = if bound { self.havoc(out.slots[i].val, false) } else { self.unknown() };
+            self.apply_declared(&out, i, v);
+            out.slots[i].val = v;
         }
         out
     }
@@ -887,19 +1046,20 @@ impl<'a> Flow<'a> {
         if self.quiet > 0 {
             return;
         }
-        self.run_frame(&mut st, body, None);
+        let names = self.reach.unsettled(&self.module, body);
+        self.declare_outside(&mut st, body, true);
+        self.run_frame(&mut st, body, None, names);
     }
 
     /// 関数の本体を歩く（ループの深さ・行き先・試し歩きの残りを切り替える）。
-    fn run_frame(&mut self, st: &mut State, body: &[Stmt], ret: Option<Rc<Shape>>) {
+    fn run_frame(&mut self, st: &mut State, body: &[Stmt], ret: Option<Rc<Shape>>, names: Unsettled) {
         let depth = std::mem::replace(&mut self.depth, 0);
         let fuel = std::mem::replace(&mut self.fuel, FUEL);
         let pos = self.stmt_pos.clone();
         let frames = std::mem::replace(&mut self.frames, vec![Frame::Fn { ret }]);
-        let names = self.written_by_nested(body);
-        self.unstable_names.push(names);
+        self.unsettled.push(names);
         self.exec_body(st, body);
-        self.unstable_names.pop();
+        self.unsettled.pop();
         (self.depth, self.fuel, self.stmt_pos, self.frames) = (depth, fuel, pos, frames);
     }
 
@@ -909,7 +1069,8 @@ impl<'a> Flow<'a> {
         if self.quiet > 0 {
             return;
         }
-        let mut st = self.enter_scope(outer);
+        let mut st = self.enter_scope(outer, false);
+        let names = self.reach.unsettled(&info.module, body);
         let mut env = Env { module: Rc::clone(&info.module), ..Env::default() };
         for n in &info.values {
             let v = self.unknown();
@@ -951,6 +1112,9 @@ impl<'a> Flow<'a> {
                 }
             }
         }
+        if info.refined() {
+            self.check_fn_decl(info, &env, def.position());
+        }
         for c in &info.conds {
             let c = self.decl_cond(c, &env);
             st.assume(c);
@@ -960,20 +1124,43 @@ impl<'a> Flow<'a> {
             if let Some(len) = self.info(*v).len.clone() {
                 st.assume(Cond::Ge(len));
             }
-            let shape = p.ty.as_deref().filter(|t| t.has_values()).and(self.info(*v).shape.clone());
+            let mut shape = p.ty.as_deref().filter(|t| t.has_values()).and(self.info(*v).shape.clone());
             let name = if p.variadic { "local::args" } else { &*p.name };
-            st.declare(VarDecl { shared: p.mutable, shape, ..VarDecl::new(name, p.mutable) }, *v);
+            if &*p.name == "self" && self.info(*v).class.as_ref().is_some_and(|c| !c.values.is_empty()) {
+                // `self` は付け替えられないので、値の引数は変わらない
+                shape = shape.or_else(|| Some(Rc::new(self.describe(*v))));
+            }
+            let mut decl = VarDecl { shape, ..VarDecl::new(name, p.mutable) };
+            if p.mutable {
+                decl.open = names.open(name).max(Open::Contents);
+                decl.always = names.always.contains(name) || self.reach.outer_implicit();
+                decl.owner = Owner::Shared;
+                decl.parts = match this {
+                    Some(c) if name == "self" => self.tables.parts(&info.module, &InferredType::NamedInstance(c.to_string())),
+                    _ => p.ann.as_deref().filter(|_| !p.variadic).and_then(|a| self.parts_of(Some(a), None)),
+                };
+            }
+            st.declare(decl, *v);
         }
+        self.declare_outside(&mut st, body, true);
         let ret = info.ret.as_deref().map(|t| self.shape_of(t, &env)).filter(Shape::refined).map(Rc::new);
-        self.run_frame(&mut st, body, ret);
+        let outer_values = self.values.clone();
+        self.values.extend(env.values);
+        self.run_frame(&mut st, body, ret, names);
+        self.values = outer_values;
     }
 
-    fn check_class(&mut self, st: &State, name: &str, body: &[Stmt]) {
+    fn check_class(&mut self, st: &State, def: &Stmt, name: &str, body: &[Stmt], decorated: bool) {
         if self.quiet > 0 {
             return;
         }
         let qualified = super::sigs::qualify(&self.module, name);
         let Some(ci) = self.tables.classes.get(&qualified).cloned() else { return };
+        if decorated && (ci.construction_refined() || ci.methods.values().flatten().any(|f| f.demanding())) {
+            self.lost(name, "cannot be decorated with `@` (the decorator receives it as a plain class)", def.position());
+        }
+        self.check_fields(&ci, body);
+        let outer = self.self_class.replace(Rc::clone(&ci));
         let mut nth: HashMap<&str, usize> = HashMap::new();
         for m in body {
             let Stmt::FnDef { name, .. } = m else { continue };
@@ -981,7 +1168,31 @@ impl<'a> Flow<'a> {
             let info = ci.methods.get(name).and_then(|ms| ms.get(*k)).cloned();
             *k += 1;
             if let Some(info) = info {
+                self.stmt_pos = m.position().cloned().or(self.stmt_pos.take());
+                let same = ci.methods.get(name).map_or(1, Vec::len);
+                self.check_fn_uses(&info, same, has_decorators(m), m.position());
+                self.check_method_uses(&ci, &info, m.position());
+                if let Stmt::FnDef { body, .. } = m {
+                    self.check_value_inits(&ci, &info, body, m.position());
+                }
                 self.check_fn(st, m, &info, Some(&qualified));
+            }
+        }
+        self.self_class = outer;
+    }
+
+    /// フィールドの型の `<| |>`: クラスの値の引数と定数だけを使える。
+    fn check_fields(&mut self, ci: &Rc<ClassInfo>, body: &[Stmt]) {
+        let mut env = Env { module: Rc::clone(&ci.module), ..Env::default() };
+        for n in &ci.values {
+            let v = self.unknown();
+            self.terms.label(v, || n.clone());
+            env.values.insert(n.clone(), self.terms.poly(Term::Int(v)));
+        }
+        for m in body {
+            let Stmt::Field { name, .. } = m else { continue };
+            if let Some(f) = ci.fields.get(name) {
+                self.check_ann(&f.ty, m.position(), &Place { env: &env, params: &[], in_type: true });
             }
         }
     }
@@ -1009,8 +1220,22 @@ impl<'a> Flow<'a> {
                 *k += 1;
             }
         }
+        let mut toplevel = HashMap::new();
+        for s in body {
+            let init = match s {
+                Stmt::Let(_, _, e, _) | Stmt::Mut(_, _, e, _) => self.reach.type_of(e),
+                _ => None,
+            };
+            crate::decl_names::each_declared_name(s, &mut |n, origin, ann| {
+                toplevel.insert(n.to_string(), (origin, ann.cloned(), init.clone()));
+            });
+        }
+        let outer = std::mem::replace(&mut self.toplevel, Rc::new(toplevel));
         let mut st = State::default();
-        self.run_frame(&mut st, body, None);
+        let names = self.reach.unsettled(&self.module, body);
+        self.declare_outside(&mut st, body, false);
+        self.run_frame(&mut st, body, None, names);
+        self.toplevel = outer;
     }
 }
 
@@ -1039,6 +1264,11 @@ pub(super) fn is_sized_list(s: &Shape) -> bool {
         Shape::Union(ts) => ts.iter().any(is_sized_list),
         _ => false,
     }
+}
+
+/// 関数の定義に `@装飾子` が付いているか。
+fn has_decorators(def: &Stmt) -> bool {
+    matches!(def, Stmt::FnDef { decorators, .. } if !decorators.is_empty())
 }
 
 fn same_head(a: &Shape, b: &Shape) -> bool {

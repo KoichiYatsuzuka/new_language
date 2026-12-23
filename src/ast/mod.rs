@@ -1,14 +1,17 @@
 // ast/mod.rs — 抽象構文木（AST）の定義。
 //
+// - `auto_init` — 合成した `__init__` の判定
 // - `cells` — ノードが持つ実行時のキャッシュと、解析の結果を焼き込むセル
 // - `expr`  — 式
 // - `stmt`  — 文
 // - ここ    — 式と文の両方が使うもの（仮引数・演算子・コードの断片・C ABI の型の名前）
 
+mod auto_init;
 mod cells;
 mod expr;
 mod stmt;
 
+pub use auto_init::*;
 pub use cells::*;
 pub use expr::*;
 pub use stmt::*;
@@ -68,33 +71,6 @@ pub const C_ABI_TYPES: &[(&str, &str)] = &[
     ("float32", "float"),
     ("float64", "float"),
 ];
-
-/// `__init__`（仮引数 `params`・本体 `body`）がパーサの合成したもの（`parser::classes::generate_auto_init_if_needed`）なら、
-/// 仮引数（`self` を除く）の順に、格納するフィールドの名前（`self.f = f` の `f`）。合成したものでなければ `None`。
-/// 実行時の直接格納の計画（`Interpreter::build_auto_init_plan`）と、コンパイル済みコードの直接の生成（copy_alloc_speed_plan.md
-/// 7-11・`static_class_layout`）が同じ判定を使う。
-/// ⚠ 合成したものに限る（native_object_access_plan.md U-4 案 1）: 利用者が書いた同じ形の `__init__` は今までどおり呼ぶ
-///   （トレースバック・デバッガに出る）。目印は文の位置: 合成した文はすべて `Span::unknown()`（行 0）で、パーサが読んだ文は
-///   必ず位置を持つ。トレイトのフィールドへの格納（`self::T.f = f`）を含むものは `None`。
-pub fn synthesized_init_fields<'p>(params: &'p [Param], body: &[Stmt]) -> Option<Vec<&'p str>> {
-    if !params.first().is_some_and(|p| p.name == "self") {
-        return None;
-    }
-    let params = &params[1..];
-    if params.iter().any(|p| p.variadic || p.default.is_some()) || body.len() != params.len() {
-        return None;
-    }
-    body.iter()
-        .zip(params)
-        .map(|(st, p)| {
-            let Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value: Expr::Ident { name, .. }, span } = st else {
-                return None;
-            };
-            let self_obj = matches!(object.as_ref(), Expr::Ident { name: s, .. } if s == "self");
-            (self_obj && span.line == 0 && attr == &p.name && name == &p.name).then_some(p.name.as_str())
-        })
-        .collect()
-}
 
 /// 宣言が**元のソースのどのトークン列から作られたか**（設計書 §1.5 / タスク 4-7）。
 ///

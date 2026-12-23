@@ -9,10 +9,9 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use super::effects::root_name;
 use super::flow::{Flow, Frame, Names};
 use super::linear::{Atom, Cond, Poly};
-use super::state::{State, VarDecl};
+use super::state::{Open, State, VarDecl};
 use super::terms::{Term, ValueId};
 use super::value::{Info, Kind, Seq};
 use crate::ast::{Expr, FieldKind, Stmt};
@@ -64,7 +63,7 @@ type Step<'s, 'a> = &'s mut dyn FnMut(&mut Flow<'a>, &mut State, &Poly);
 
 impl<'a> Flow<'a> {
     pub(super) fn exec_while(&mut self, st: &mut State, cond: &Expr, body: &[Stmt], collect: bool) -> Vec<ValueId> {
-        let names = self.writes(body, Some(cond));
+        let names = self.reach.writes(&self.module, body, Some(cond));
         let truth = |f: &mut Flow<'a>, st: &mut State| {
             let v = f.eval(st, cond);
             f.info(v).cond.clone().unwrap_or(Cond::Opaque)
@@ -93,24 +92,32 @@ impl<'a> Flow<'a> {
         collect: bool,
     ) -> Vec<ValueId> {
         let it = self.eval(st, iter);
-        let mut roots = Vec::new();
-        iter_roots(iter, &mut roots);
-        let mut names = self.writes(body, None);
+        // ループ変数は、これらの要素そのもの
+        let mut roots = Names::new();
+        self.reach.roots(&self.module, iter, &mut roots);
+        let mut names = self.reach.writes(&self.module, body, None);
         if targets.iter().any(|t| names.contains(t)) {
-            names.extend(roots.iter().map(|r| r.to_string()));
+            names.extend(roots.iter().cloned());
         }
         // 回すものを本体が書き換えるなら、何回回るかも、何番目が何かも分からない
         let hit = self.touched(st, &names);
-        let steady = !roots.iter().filter_map(|r| st.find(r)).any(|i| hit.contains(&i) || st.slots[i].decl.unstable);
+        let steady = !roots.iter().filter_map(|r| st.find(r)).any(|i| hit.contains(&i) || st.slots[i].decl.always);
+        // 要素は、回しているものと一緒に変わる
+        let open = roots.iter().filter_map(|r| st.find(r)).any(|i| st.slots[i].decl.open > Open::Never);
+        let always = roots.iter().filter_map(|r| st.find(r)).any(|i| st.slots[i].decl.always);
         let count = self.info(it).len.clone().filter(|_| steady);
         let known = count.is_some();
-        let alias = (!mut_targets && !roots.is_empty()).then(|| Rc::new(roots));
+        let alias = (!mut_targets && !roots.is_empty()).then(|| Rc::new(roots.iter().map(|r| Rc::from(r.as_str())).collect()));
         let n = count.clone();
         self.run_loop(
             st,
             names,
             collect,
             &mut |f, st, k| {
+                // 回すのが Python のものなら、その `__next__` が走る
+                if f.reach.maybe_python(iter) {
+                    f.outer_call(st);
+                }
                 if let Some(n) = &n {
                     st.assume(Cond::lt(k, n));
                 }
@@ -118,10 +125,12 @@ impl<'a> Flow<'a> {
                 for (name, v) in targets.iter().zip(vals) {
                     let v = if mut_targets { f.copy_of(v) } else { v };
                     f.terms.label(v, || name.clone());
-                    let decl = VarDecl {
-                        alias_of: alias.clone(),
-                        unstable: mut_targets && f.is_unstable(name),
-                        ..VarDecl::new(name, mut_targets)
+                    let decl = match mut_targets {
+                        true => f.var(name, true),
+                        false => {
+                            let open = if open { Open::Contents } else { Open::Never };
+                            VarDecl { alias_of: alias.clone(), open, always, ..VarDecl::new(name, false) }
+                        }
                     };
                     st.declare(decl, v);
                 }
@@ -480,13 +489,5 @@ fn conjuncts(c: &Cond) -> Vec<&Poly> {
         Cond::Ge(p) => vec![p],
         Cond::And(cs) => cs.iter().flat_map(conjuncts).collect(),
         _ => Vec::new(),
-    }
-}
-
-/// 回すものの根の変数（`xs`・`enumerate(self.items)`・`zip(xs, ys)`）。ループ変数はこれらの要素そのもの。
-fn iter_roots(e: &Expr, out: &mut Vec<Rc<str>>) {
-    match e {
-        Expr::Call { args, .. } => args.iter().for_each(|a| iter_roots(a.expr(), out)),
-        e => out.extend(root_name(e).map(Rc::from)),
     }
 }

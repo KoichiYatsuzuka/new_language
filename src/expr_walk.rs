@@ -181,6 +181,14 @@ pub fn each_subpart(expr: &Expr, f: &mut impl FnMut(SubPart<'_>)) {
             }
         }
         Expr::TemplateInstantiate { base, .. } => f(SubPart::Plain(base)),
+        // 依存型の式（型検査の前に消える）。値の引数も普通の式
+        Expr::Dep(d) => match &**d {
+            crate::dep_syntax::DepExpr::ValueArgs { base, values } => {
+                f(SubPart::Plain(base));
+                values.iter().for_each(|v| f(SubPart::Plain(v)));
+            }
+            crate::dep_syntax::DepExpr::Assume { value, .. } => f(SubPart::Plain(value)),
+        },
         Expr::IsType { expr, .. } | Expr::MustBe { expr, .. } => f(SubPart::Plain(expr)),
         Expr::Cast { object, .. } => f(SubPart::Plain(object)),
 

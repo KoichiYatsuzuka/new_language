@@ -350,6 +350,7 @@ pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
         | Stmt::Field { .. }
         | Stmt::MetaDecorated { .. }
         | Stmt::MetaFnDef { .. }
+        | Stmt::TagDef { .. }
         | Stmt::NewTypeDef { .. }
         | Stmt::EnumDef { .. } => definition_to_value(stmt),
         Stmt::Quote(e) => ns("StmtQuote", vec![("value", expr_to_value(e))]),
@@ -441,6 +442,7 @@ fn definition_to_value(stmt: &Stmt) -> Value {
             base_args: _,
             decorators,
             body,
+            dep: _,
         } => ns(
             "StmtClassDef",
             vec![
@@ -506,6 +508,9 @@ fn definition_to_value(stmt: &Stmt) -> Value {
                 ("is_placing", Value::Bool(*is_placing)),
             ],
         ),
+        Stmt::TagDef { name, by, .. } => {
+            ns("StmtTagDef", vec![("name", Value::str(name.as_str())), ("by", Value::str(by.as_str()))])
+        }
         Stmt::NewTypeDef { name, original } => ns(
             "StmtNewTypeDef",
             vec![
@@ -552,6 +557,14 @@ fn expr_to_value(expr: &Expr) -> Value {
         Expr::Bool(v) => ns("ExprBool", vec![("value", Value::Bool(*v))]),
         Expr::None => ns("ExprNone", vec![]),
         Expr::Undefined => ns("ExprUndefined", vec![]),
+        Expr::Dep(d) => match &**d {
+            crate::dep_syntax::DepExpr::ValueArgs { base, values } => {
+                ns("ExprValueArgs", vec![("base", expr_to_value(base)), ("values", exprs_list(values))])
+            }
+            crate::dep_syntax::DepExpr::Assume { value, tag, .. } => {
+                ns("ExprAssume", vec![("value", expr_to_value(value)), ("tag", Value::str(tag.as_str()))])
+            }
+        },
         // 解決状態（`res`）は AST 値としては見せない（parse_ar は実行時に新規パースするので常に未解決）。
         Expr::CodeBlock(lines) => ns(
             "ExprCodeBlock",

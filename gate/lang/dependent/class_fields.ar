@@ -2,7 +2,7 @@
 #
 # 禁止の形: class_fields_error.ar
 
-from ...gate.lib.check import check_eq
+from ...lib.check import check_eq
 
 class Particles<|N: int|>:
     mut x: list[float]<|N|>

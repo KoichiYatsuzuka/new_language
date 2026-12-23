@@ -251,7 +251,18 @@ impl TypeChecker {
                 Some(_) => {}
             }
         }
+        // 呼ぶ側が示す条件を持つメンバーは、protocol を通すと照らせない（dependent_types_plan.md の 3-4）
+        let checked = |prefix: &str, n: &str| crate::dep_syntax::seen() && methods.contains_key(&format!("{prefix}{n}"));
+        for req in &proto.fields {
+            if req.kind == crate::ast::FieldKind::Mut && checked(crate::dep_syntax::CHECKED_SET, &req.name) {
+                misses.push(miss(format!("the value arguments in the type of field `{}` would not be checked through the protocol", req.name)));
+            }
+        }
         for req in &proto.methods {
+            if checked(crate::dep_syntax::CHECKED, &req.name) {
+                misses.push(miss(format!("the value arguments or the precondition of `{}` would not be checked through the protocol", req.name)));
+                continue;
+            }
             let req_sig = crate::type_check::types::ProtocolMethod {
                 name: req.name.clone(),
                 params: req

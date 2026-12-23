@@ -1,0 +1,17 @@
+# reach_lazy_error.ar — `map` に渡した関数は、結果を回したときに走る（reach_error.ar の続き）
+#
+# いつ走るかは書いた場所から分からないので、そういう関数がプログラムにあると、書き換えられる大域について分かったことは残らない。
+fn at3(let xs: list[int]) {len(xs) == 3} -> int:
+    return xs[2]
+
+mut ys = [1, 2, 3]
+
+fn hit(let x: int) -> int:
+    ys.append(x)
+    return x
+
+fn lazy() -> None:
+    let it = map(hit, [1, 2])
+    if len(ys) == 3:
+        list(it)
+        at3(ys)                                     # expect: static ConditionUnproven

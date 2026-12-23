@@ -284,6 +284,8 @@ pub fn each_subpart(stmt: &Stmt, f: &mut impl FnMut(StmtPart<'_>)) {
         Stmt::Freeze(name, _) => f(P::TargetName(name)),
         // 型の別名定義。原型は**型名の文字列**であって式ではない。
         Stmt::NewTypeDef { .. } => {}
+        // `tag X by f`: `f` は名前だけ（依存型の検査が確かめる）。型検査の前に、メンバーの無い trait になる。
+        Stmt::TagDef { .. } => {}
     }
 }
 
@@ -294,6 +296,7 @@ pub(crate) fn stmt_kind_of(stmt: &Stmt) -> &'static str {
         Stmt::MetaFnDef { .. } => "MetaFnDef",
         Stmt::MetaDecorated { .. } => "MetaDecorated",
         Stmt::Quote(_) => "Quote",
+        Stmt::TagDef { .. } => "TagDef",
         Stmt::Let(..) => "Let",
         Stmt::Const(..) => "Const",
         Stmt::Mut(..) => "Mut",

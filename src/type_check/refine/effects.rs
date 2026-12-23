@@ -10,16 +10,13 @@ use std::rc::Rc;
 
 use super::flow::{Flow, Names};
 use super::linear::Poly;
-use super::sigs::Tables;
-use super::state::State;
+use super::reach::OUTER;
+use super::state::{Open, Owner, State, VarDecl};
 use super::terms::{Term, ValueId};
 use super::ty::Shape;
 use super::value::{Info, Kind};
-use crate::ast::{CallArg, Expr, FieldKind, Stmt};
-use crate::expr_walk::{self, SubPart};
-use crate::stmt_walk::{self, StmtPart};
-use crate::type_check::registry::TypeRegistry;
-use crate::type_check::TypeChecker;
+use crate::ast::{Expr, FieldKind};
+use crate::type_check::types::InferredType;
 
 /// `loop_yield` が増やす、隠れた変数（集めた値の数）。
 pub(super) const YIELDS: &str = "<yield>";
@@ -46,133 +43,7 @@ pub(super) fn root_name(e: &Expr) -> Option<&str> {
     }
 }
 
-// ── 書き換わりうる名前（構文だけから・多めに数える） ─────────────────────────────
-
-/// 本体が書き換えうる変数の名前を集める。
-pub(super) struct Writes<'t> {
-    pub(super) tables: &'t Tables,
-    pub(super) reg: &'t TypeRegistry,
-    pub(super) out: Names,
-}
-
-impl Writes<'_> {
-    fn add(&mut self, e: &Expr) {
-        if let Some(n) = root_name(e) {
-            self.out.insert(n.to_string());
-        }
-    }
-
-    pub(super) fn body(&mut self, body: &[Stmt]) {
-        for s in body {
-            self.stmt(s);
-        }
-    }
-
-    fn stmt(&mut self, s: &Stmt) {
-        match s {
-            Stmt::Assign { name, .. } | Stmt::CompoundAssign { name, .. } | Stmt::Freeze(name, _) => {
-                self.out.insert(name.clone());
-            }
-            Stmt::AttrAssign { target, .. } | Stmt::AttrCompoundAssign { target, .. } => self.add(target),
-            Stmt::LoopYield(..) => {
-                self.out.insert(YIELDS.to_string());
-            }
-            _ => {}
-        }
-        stmt_walk::each_subpart(s, &mut |p| match p {
-            StmtPart::Expr(e) | StmtPart::MatchPattern(e) => self.expr(e),
-            StmtPart::Control(b) | StmtPart::FnBody { body: b, .. } | StmtPart::GenBody(b) | StmtPart::TypeBody(b) | StmtPart::AsyncBody(b) => {
-                self.body(b)
-            }
-            // 束縛・名指しだけ（書き換えは上で拾った）／別のモジュール・宣言だけの本体
-            StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) | StmtPart::TargetName(_) | StmtPart::ProtocolBody(_) | StmtPart::ModuleBody(_) => {}
-        });
-        if let Stmt::For { targets, iter, .. } = s {
-            self.loop_alias(targets, iter);
-        }
-    }
-
-    /// `for v in xs` の `v` の中身を書き換えると、`xs` の要素も変わる。
-    fn loop_alias(&mut self, targets: &[String], iter: &Expr) {
-        if targets.iter().any(|t| self.out.contains(t)) {
-            self.expr_roots(iter);
-        }
-    }
-
-    /// `xs`・`enumerate(xs)`・`zip(xs, ys)` の根を全部足す。
-    fn expr_roots(&mut self, e: &Expr) {
-        self.add(e);
-        if let Expr::Call { args, .. } = e {
-            args.iter().for_each(|a| self.expr_roots(a.expr()));
-        }
-    }
-
-    pub(super) fn expr(&mut self, e: &Expr) {
-        if let Expr::Call { func, args, .. } = e {
-            self.call(func, args);
-        }
-        expr_walk::each_subpart(e, &mut |p| match p {
-            SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => self.expr(e),
-            SubPart::Body(b) => self.body(b),
-            SubPart::ForTarget(_) => {}
-        });
-        if let Expr::ForExpr { targets, iter, .. } = e {
-            self.loop_alias(targets, iter);
-        }
-    }
-
-    fn call(&mut self, func: &Expr, args: &[CallArg]) {
-        // 仮引数の `i` 番目が `mut` か（分からなければ `true`）
-        let writes: Box<dyn Fn(usize) -> bool> = match func {
-            Expr::Ident { name, .. } => {
-                let q = self.reg.resolve(name);
-                if let Some(fs) = self.tables.fns.get(&*q) {
-                    let fs = fs.clone();
-                    Box::new(move |i| fs.iter().any(|f| f.params.get(i).is_none_or(|p| p.mutable)))
-                } else if self.tables.classes.contains_key(&*q) {
-                    // コンストラクタは引数を写して持つ（利用者の `__init__` の `mut` の仮引数は書き換えうる）
-                    let inits = self.tables.classes[&*q].methods.get("__init__").cloned().unwrap_or_default();
-                    Box::new(move |i| inits.iter().any(|f| f.stores.is_none() && f.params.get(i + 1).is_none_or(|p| p.mutable)))
-                } else if is_builtin(name) {
-                    let w = MUTATING_BUILTINS.contains(&name.as_str());
-                    Box::new(move |_| w)
-                } else {
-                    Box::new(|_| true)
-                }
-            }
-            Expr::Attr { object, attr, .. } => match self.tables.method_writes.get(attr) {
-                Some(w) if !self.tables.foreign => {
-                    if w.receiver || TypeChecker::MUTATING_COLLECTION_METHODS.contains(&attr.as_str()) {
-                        self.add(object);
-                    }
-                    let params = w.params.clone();
-                    Box::new(move |i| params.get(i).copied().unwrap_or(false))
-                }
-                None if !self.tables.foreign && is_builtin_method(attr) => {
-                    if TypeChecker::MUTATING_COLLECTION_METHODS.contains(&attr.as_str()) {
-                        self.add(object);
-                    }
-                    Box::new(|_| false)
-                }
-                _ => {
-                    self.add(object);
-                    Box::new(|_| true)
-                }
-            },
-            _ => Box::new(|_| true),
-        };
-        for (i, a) in args.iter().enumerate() {
-            match a {
-                CallArg::Positional(e) if !writes(i) => {}
-                // 名前つき・展開は、どの仮引数か数えない
-                CallArg::Keyword { value: e, .. } | CallArg::Positional(e) | CallArg::Spread(e) | CallArg::KwSpread(e) => self.add(e),
-                CallArg::Variadic(es) => es.iter().for_each(|e| self.add(e)),
-            }
-        }
-    }
-}
-
-fn is_builtin_method(name: &str) -> bool {
+pub(super) fn is_builtin_method(name: &str) -> bool {
     crate::type_check::names::BUILTIN_VALUE_METHODS.iter().any(|(_, ms)| ms.contains(&name))
 }
 
@@ -184,56 +55,47 @@ pub(super) fn is_builtin(name: &str) -> bool {
 // ── 書き換えた後の値 ────────────────────────────────────────────────────────
 
 impl Flow<'_> {
-    /// `body` が書き換えうる変数の名前。
-    pub(super) fn writes(&self, body: &[Stmt], also: Option<&Expr>) -> Names {
-        let mut w = Writes { tables: self.tables, reg: self.reg, out: Names::new() };
-        w.body(body);
-        if let Some(e) = also {
-            w.expr(e);
-        }
-        w.out
-    }
-
-    /// 入れ子の関数・ジェネレータ・クラス・非同期のタスクの本体が書き換えうる名前。
-    pub(super) fn written_by_nested(&self, body: &[Stmt]) -> Names {
-        let mut w = Writes { tables: self.tables, reg: self.reg, out: Names::new() };
-        nested(body, &mut w);
-        w.out
-    }
-
     /// `names` を書き換えると変わりうる変数の番号（同じものを指しうる変数も含む）。
     pub(super) fn touched(&self, st: &State, names: &Names) -> Vec<usize> {
-        let mut hit: Vec<bool> = st.slots.iter().map(|s| names.contains(&*s.decl.name)).collect();
-        loop {
-            let mut grew = false;
-            for i in 0..hit.len() {
-                if hit[i] {
-                    for j in self.aliases(st, i) {
-                        grew |= !std::mem::replace(&mut hit[j], true);
+        let outer = names.contains(OUTER);
+        let hits = |d: &VarDecl| {
+            names.contains(&*d.name) || (outer && d.open > Open::Never) || d.via.as_ref().is_some_and(|v| v.iter().any(|n| names.contains(n)))
+        };
+        self.aliases(st, (0..st.slots.len()).filter(|i| hits(&st.slots[*i].decl)).collect())
+    }
+
+    /// 変数 `of` と、そのどれかと同じもの（かその中身）を指しうる変数。
+    fn aliases(&self, st: &State, of: Vec<usize>) -> Vec<usize> {
+        // `for v in f():` の `v` は、`f` が返した、外側のどれかの要素かもしれない
+        let element = |v: &VarDecl, of: &VarDecl| {
+            v.alias_of.as_ref().is_some_and(|r| r.iter().any(|n| *n == of.name || (&**n == OUTER && of.open > Open::Never)))
+        };
+        let meets = |a: &VarDecl, b: &VarDecl| match (&a.parts, &b.parts) {
+            (Some(a), Some(b)) => !a.is_disjoint(b),
+            _ => true,
+        };
+        let same = |a: &VarDecl, b: &VarDecl| a.owner == Owner::Shared && b.owner != Owner::Here && meets(a, b);
+        let mut hit = vec![false; st.slots.len()];
+        of.iter().for_each(|i| hit[*i] = true);
+        // 同じものを指すことは 1 段で足りる（`a` と `b`、`b` と `c` が同じなら、`a` と `c` を直接比べている）。要素の関係はたどる
+        let grow = |hit: &mut Vec<bool>, link: &dyn Fn(&VarDecl, &VarDecl) -> bool, deep: bool| {
+            let mut todo: Vec<usize> = (0..hit.len()).filter(|i| hit[*i]).collect();
+            while let Some(i) = todo.pop() {
+                let d = &st.slots[i].decl;
+                for (j, s) in st.slots.iter().enumerate() {
+                    if !hit[j] && (link(d, &s.decl) || link(&s.decl, d)) {
+                        hit[j] = true;
+                        if deep {
+                            todo.push(j);
+                        }
                     }
                 }
             }
-            if !grew {
-                break;
-            }
-        }
+        };
+        grow(&mut hit, &element, true);
+        grow(&mut hit, &same, false);
+        grow(&mut hit, &element, true);
         (0..hit.len()).filter(|i| hit[*i]).collect()
-    }
-
-    /// 変数 `i` と同じもの（かその中身）を指しうる変数。
-    fn aliases(&self, st: &State, i: usize) -> Vec<usize> {
-        let d = &st.slots[i].decl;
-        st.slots
-            .iter()
-            .enumerate()
-            .filter(|(j, s)| {
-                *j != i
-                    && ((d.shared && s.decl.shared)
-                        || d.alias_of.as_ref().is_some_and(|r| r.contains(&s.decl.name))
-                        || s.decl.alias_of.as_ref().is_some_and(|r| r.contains(&d.name)))
-            })
-            .map(|(j, _)| j)
-            .collect()
     }
 
     /// 変数を「何が入っているか分からない」にする（型は宣言から分かる）。
@@ -316,6 +178,7 @@ impl Flow<'_> {
         match e {
             Expr::Ident { name, .. } => Some((st.find(name)?, Vec::new())),
             Expr::LocalVar(name) if name == "args" => Some((st.find("local::args")?, Vec::new())),
+            Expr::Attr { object, attr, .. } if self.module_slot(st, object, attr).is_some() => Some((self.module_slot(st, object, attr)?, Vec::new())),
             Expr::Attr { object, attr, .. } | Expr::TraitAccess { object, attr, .. } => {
                 let (root, mut steps) = self.place(st, object)?;
                 steps.push(Step::Field(attr.clone()));
@@ -338,7 +201,7 @@ impl Flow<'_> {
             Expr::Int(k) => Some(Poly::constant(i128::from(*k))),
             Expr::Ident { name, .. } => {
                 let s = &st.slots[st.find(name)?];
-                if s.decl.unstable { None } else { self.info(s.val).int.clone() }
+                if s.decl.always { None } else { self.info(s.val).int.clone() }
             }
             Expr::BinOp { op, left, right, .. } => {
                 let (a, b) = (self.pure_int(st, left)?, self.pure_int(st, right)?);
@@ -350,7 +213,12 @@ impl Flow<'_> {
 
     /// `e` の指す場所を値 `new` に替える。`keep_len` は、`e` の指すものの長さが変わらないとき（別名の側で長さを残せる）。
     pub(super) fn set_at(&mut self, st: &mut State, e: &Expr, new: ValueId, keep_len: bool) {
-        let Some((root, steps)) = self.place(st, e) else { return };
+        let Some((root, steps)) = self.place(st, e) else {
+            if root_name(e).is_none() {
+                self.clobber_roots(st, e, keep_len);
+            }
+            return;
+        };
         // 変数そのものの付け替えは、ほかの変数に影響しない（中身の書き換えだけが別名に見える）
         st.slots[root].val = self.rebuild(st.slots[root].val, &steps, new);
         // `v` は `xs` の要素なので、`v` の長さが変わっても `xs` の長さは変わらない
@@ -361,16 +229,9 @@ impl Flow<'_> {
             above.extend(up.iter().flat_map(|r| r.iter()).filter_map(|n| st.find(n)).filter(|j| !above.contains(j)).collect::<Vec<_>>());
             i += 1;
         }
-        let mut seen = vec![root];
-        let mut todo = self.aliases(st, root);
-        while let Some(j) = todo.pop() {
-            if seen.contains(&j) {
-                continue;
-            }
-            seen.push(j);
+        for j in self.aliases(st, vec![root]).into_iter().filter(|j| *j != root) {
             let v = self.havoc(st.slots[j].val, keep_len || above.contains(&j));
             st.slots[j].val = v;
-            todo.extend(self.aliases(st, j));
         }
     }
 
@@ -421,6 +282,11 @@ impl Flow<'_> {
     /// `mut` の仮引数に渡した引数: 呼び先が中身を書き換えたかもしれない。
     pub(super) fn clobber(&mut self, st: &mut State, e: &Expr, v: ValueId, keep_len: bool) {
         if root_name(e).is_none() {
+            return self.clobber_roots(st, e, keep_len);
+        }
+        // `let` の中身は、渡した先からも書き換えられない（ループ変数は、書き換えられる要素そのものかもしれない）
+        let fixed = |d: &VarDecl| !d.mutable && d.alias_of.is_none() && d.open == Open::Never;
+        if self.place(st, e).is_some_and(|(i, _)| fixed(&st.slots[i].decl)) {
             return;
         }
         let new = self.havoc(v, keep_len);
@@ -429,11 +295,68 @@ impl Flow<'_> {
         }
     }
 
-    /// 値が外から見えるようになった（`yield xs`）: `mut` の変数なら、いつ書き換えられるか分からない。
-    pub(super) fn expose(&mut self, st: &mut State, e: &Expr, v: ValueId) {
-        if root_name(e).and_then(|n| st.find(n)).is_some_and(|i| st.slots[i].decl.mutable) {
-            self.clobber(st, e, v, false);
+    /// 一時値 `e` の中身を書き換えた: 指しうる変数の、どの部分かは分からない。
+    fn clobber_roots(&mut self, st: &mut State, e: &Expr, keep_len: bool) {
+        let mut names = Names::new();
+        self.reach.roots(&self.module, e, &mut names);
+        self.scramble(st, &names, keep_len);
+    }
+
+    /// 引数に無いものを書き換えうる関数を呼んだ: 呼び出しで変わりうる変数（[`VarDecl::open`]）は、変わったかもしれない。
+    pub(super) fn outer_call(&mut self, st: &mut State) {
+        for i in self.touched(st, &Names::from([OUTER.to_string()])) {
+            self.moved(st, i);
         }
+    }
+
+    /// 変数 `i` が、見えない所で書き換わったかもしれない。
+    pub(super) fn moved(&mut self, st: &mut State, i: usize) {
+        let old = st.slots[i].val;
+        let v = if st.slots[i].decl.open == Open::Rebound { self.unknown() } else { self.havoc(old, false) };
+        if v != old {
+            self.apply_declared(st, i, v);
+            st.slots[i].val = v;
+        }
+    }
+
+    /// `names` の中身が書き換わった（どの部分かは分からない）。
+    pub(super) fn scramble(&mut self, st: &mut State, names: &Names, keep_len: bool) {
+        for i in self.touched(st, names) {
+            let v = self.havoc(st.slots[i].val, keep_len);
+            if v != st.slots[i].val {
+                self.apply_declared(st, i, v);
+                st.slots[i].val = v;
+            }
+        }
+    }
+
+    /// 一時値 `e` を通して長さが変わりうる、長さを宣言した変数。
+    pub(super) fn sized_root(&mut self, st: &State, e: &Expr) -> Option<String> {
+        // インスタンスを通した書き換えは、クラスの宣言と照らしている
+        if root_name(e).is_some() || self.type_at(e).is_some_and(|t| matches!(t, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. })) {
+            return None;
+        }
+        let mut names = Names::new();
+        self.reach.roots(&self.module, e, &mut names);
+        let mut names: Vec<String> = names.into_iter().collect();
+        names.sort_unstable();
+        let sized = |s: &super::state::Slot| {
+            let class = self.info(s.val).class.as_ref();
+            s.decl.shape.as_deref().is_some_and(super::flow::is_sized_list) || class.is_some_and(|c| self.reach.class_holds_sized(c, &mut Vec::new()))
+        };
+        let hit = names.into_iter().find(|n| st.find(n).is_some_and(|i| sized(&st.slots[i])));
+        hit.or_else(|| self.reach.sized_result(&self.module, e))
+    }
+
+    /// 取り込んだモジュールの変数 `object.attr` の番号（[`Flow::declare_outside`] が宣言している）。
+    pub(super) fn module_slot(&self, st: &State, object: &Expr, attr: &str) -> Option<usize> {
+        let q = self.reg.scopes.module_member(&super::eval::dotted(object)?, attr)?;
+        self.names_module(object).then(|| st.find(&q)).flatten()
+    }
+
+    /// 式がモジュールを指すか（同じ名前の変数に隠されていないか）。
+    pub(super) fn names_module(&self, e: &Expr) -> bool {
+        matches!(self.type_at(e), None | Some(InferredType::Unresolved | InferredType::Namespace(..)))
     }
 
     /// 場所の**宣言した**型の形（`p.x` のフィールドの型・`mut xs: list[int]<|3|>` の `xs`）。
@@ -442,17 +365,50 @@ impl Flow<'_> {
             Expr::Ident { name, .. } => st.slots[st.find(name)?].decl.shape.as_deref().cloned(),
             Expr::MustBe { expr, .. } => self.place_shape(st, expr),
             Expr::Attr { object, attr, .. } => {
-                let o = self.peek(st, object)?;
+                // `m.X`（モジュールの変数）
+                if let Some(q) = super::eval::dotted(object).and_then(|p| self.reg.scopes.module_member(&p, attr)) {
+                    return self.global_shape(&q);
+                }
+                let o = self.owner(st, object, attr)?;
                 let ci = self.info(o).class.clone()?;
                 let ty = Rc::clone(&ci.fields.get(attr)?.ty);
                 ty.has_values().then(|| self.shape_in_instance(&ty, o))
             }
-            Expr::Subscript { object, .. } => match self.place_shape(st, object)? {
+            Expr::Subscript { object, index, .. } => match self.place_shape(st, object)? {
+                Shape::Named { name, args, .. } if name == "tuple" => {
+                    let k = self.pure_int(st, index)?.as_const()?;
+                    let k = if k < 0 { k + args.len() as i128 } else { k };
+                    args.into_iter().nth(usize::try_from(k).ok()?)
+                }
                 Shape::Named { name, args, .. } => args.into_iter().nth(usize::from(name == "dict")),
                 _ => None,
             },
             _ => None,
         }
+    }
+
+    /// フィールド `attr` を持つ `e` の値。変数から辿れない式（`p.inner().x`）は、同じクラスの知らない値とみなす（値の引数は記号の
+    /// ままなので、宣言した長さは示せない）。型検査が型を決められなかった式は、`<| |>` のある `attr` を持つクラスのどれかとみなす。
+    fn owner(&mut self, st: &mut State, e: &Expr, attr: &str) -> Option<ValueId> {
+        let known = self.peek(st, e);
+        if let Some(v) = known.filter(|v| self.info(*v).class.is_some()) {
+            return Some(v);
+        }
+        // `if v is not None:` の中の `v` は、ここで初めてクラスが分かる
+        let v = known.unwrap_or_else(|| {
+            let v = self.unknown();
+            self.terms.label(v, || crate::dep_syntax::shown(e));
+            v
+        });
+        match self.type_at(e) {
+            Some(InferredType::Unresolved) | None => {
+                let sized = |c: &&Rc<super::sigs::ClassInfo>| c.fields.get(attr).is_some_and(|f| f.ty.has_values());
+                let class = self.tables.classes.values().filter(sized).map(|c| c.name.to_string()).min()?;
+                self.instance_of(v, &class);
+            }
+            Some(t) => self.typed(v, t),
+        }
+        Some(v)
     }
 
     /// 後ろから数えた定数の添字（`xs[-1]`）を、前からの添字にする。
@@ -473,25 +429,6 @@ impl Flow<'_> {
                 Some(self.elem_of(v, &i))
             }
         })
-    }
-}
-
-/// 入れ子の本体だけを `w` に渡す。
-fn nested(body: &[Stmt], w: &mut Writes) {
-    fn in_expr(e: &Expr, w: &mut Writes) {
-        expr_walk::each_subpart(e, &mut |p| match p {
-            SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => in_expr(e, w),
-            SubPart::Body(b) => nested(b, w),
-            SubPart::ForTarget(_) => {}
-        });
-    }
-    for s in body {
-        stmt_walk::each_subpart(s, &mut |p| match p {
-            StmtPart::FnBody { body, .. } | StmtPart::GenBody(body) | StmtPart::TypeBody(body) | StmtPart::AsyncBody(body) => w.body(body),
-            StmtPart::Control(b) => nested(b, w),
-            StmtPart::Expr(e) | StmtPart::MatchPattern(e) => in_expr(e, w),
-            StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) | StmtPart::TargetName(_) | StmtPart::ProtocolBody(_) | StmtPart::ModuleBody(_) => {}
-        });
     }
 }
 

@@ -1,0 +1,83 @@
+// type_check/errors/dependent.rs — 依存型（`type_check/refine/`・dependent_types_plan.md）のエラーの種類と文面。
+
+use super::hl_q;
+
+/// 依存型のエラー: 前提条件 `{..}`・値の引数 `<|N|>`。
+#[derive(Debug, Clone)]
+pub enum DependentError {
+    /// 前提条件 `{..}`・値の引数 `<|N|>` の条件が決して成り立たない（「合わない」・D-1）。
+    /// `what` は求めたこと、`got` はここで分かっていること。
+    ConditionFalse {
+        what: String,
+        got: String,
+    },
+    /// 条件が成り立つと示せない（「不明」・D-1）。
+    ConditionUnproven {
+        what: String,
+        got: String,
+    },
+    /// 値の引数が引数から決まらない（`Quantity(3.0)` の `L`・D-7）。
+    ValueArgUndetermined {
+        value: String,
+        func: String,
+        hint: String,
+    },
+    /// 長さを書いたリスト（`mut x: list[float]<|N|>`）の長さを変える操作（D-9）。
+    SizedListResize {
+        place: String,
+        op: String,
+    },
+    /// 前提条件・値の引数に書けない式（自作の関数の呼び出し・`float` の比較 …）。
+    UnsupportedCondition {
+        what: String,
+        why: String,
+    },
+    /// `<|..|>` を書けない場所（関数型の中 …）・合わない個数。
+    MisplacedValueArgs {
+        ty: String,
+        why: String,
+    },
+    /// 値の引数・前提条件を持つ関数やクラスを、条件が消える形で使った（関数の値・`@装飾子`・オーバーロード …）。
+    ConditionLost {
+        func: String,
+        why: String,
+    },
+}
+
+impl DependentError {
+    /// 種類の名前（列挙子の名前そのもの・`TypeErrorKind::name` と同じ）。
+    pub(super) fn name(&self) -> &'static str {
+        match self {
+            Self::ConditionFalse { .. } => "ConditionFalse",
+            Self::ConditionUnproven { .. } => "ConditionUnproven",
+            Self::ValueArgUndetermined { .. } => "ValueArgUndetermined",
+            Self::SizedListResize { .. } => "SizedListResize",
+            Self::UnsupportedCondition { .. } => "UnsupportedCondition",
+            Self::MisplacedValueArgs { .. } => "MisplacedValueArgs",
+            Self::ConditionLost { .. } => "ConditionLost",
+        }
+    }
+
+    /// 詳細メッセージ（ANSI の装飾つき）。
+    pub(super) fn detail(&self) -> String {
+        match self {
+            Self::ConditionFalse { what, got } => format!("condition not satisfied: {what}, but {got}"),
+            Self::ConditionUnproven { what, got } => {
+                format!("cannot prove the condition: {what}, and {got} (check it with `if` first)")
+            }
+            Self::ValueArgUndetermined { value, func, hint } => {
+                format!("cannot determine the value argument {} of {} from the arguments; {hint}", hl_q(value), hl_q(func))
+            }
+            Self::UnsupportedCondition { what, why } => {
+                format!("{} cannot be used in a precondition or a value argument: {why}", hl_q(what))
+            }
+            Self::MisplacedValueArgs { ty, why } => format!("value arguments `<|..|>` cannot be written on {}: {why}", hl_q(ty)),
+            Self::ConditionLost { func, why } => {
+                format!("{} has value arguments or a precondition, so it {why}", hl_q(func))
+            }
+            Self::SizedListResize { place, op } => {
+                format!("{op} may change the length of {}, whose length is fixed by `<|..|>`", hl_q(place))
+            }
+        }
+    }
+}

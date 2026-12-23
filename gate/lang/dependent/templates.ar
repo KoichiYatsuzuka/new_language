@@ -1,0 +1,18 @@
+# templates.ar — 値の引数と型引数（テンプレート）を一緒に使う
+from ...lib.check import check_eq
+
+class Mat[T]<|R: int, C: int|>:
+    let data: list[T]<|R * C|>
+
+    fn at(let self, let i: int, let j: int) {0 <= i and i < R and 0 <= j and j < C} -> T:
+        return self.data[i * self.C + j]
+
+fn count[T]<|N: int|>(let a: list[T]<|N|>, let b: list[T]<|N|>) -> int:
+    return N
+
+fn corner(let m: Mat[float]<|2, 3|>) -> float:
+    return m.at(0, 2)
+
+let m = Mat[float]<|2, 3|>([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+check_eq((m.at(1, 2), m.R, corner(m)), (6.0, 2, 3.0), "class template")
+check_eq(count[int]([1, 2], [3, 4]), 2, "function template")

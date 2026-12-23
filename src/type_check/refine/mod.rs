@@ -7,19 +7,78 @@
 // - `terms`: 記号の表と、記号そのものの性質（長さは 0 以上 …）。
 // - `ty`: 型注釈の `<| |>` の構造。`sigs`: 関数・クラスのシグネチャの表。
 // - `value` / `state`: 値ごとに分かっていることと、実行のある時点で成り立つ条件。
+// - `decl`: 宣言に書いた条件・値の引数が、検査できる形か。
 // - `flow`: 文を順に歩く（`eval`: 式・`calls`: 呼び出し・`effects`: 書き換え・`loops`: ループ）。
 
+mod build;
 mod calls;
+mod decl;
 mod effects;
 mod eval;
 mod flow;
 pub(crate) mod linear;
+pub(crate) mod lower;
 mod loops;
+mod reach;
 mod sigs;
 mod state;
 pub(crate) mod terms;
-mod ty;
+pub(crate) mod ty;
 mod value;
+
+use super::annotations::AstAnnotations;
+use super::errors::{DependentError, StaticTypeError, TypeErrorKind};
+use super::registry::TypeRegistry;
+use crate::ast::Stmt;
+
+/// 依存型を検査する元。
+pub(crate) struct Surface<'a> {
+    /// 依存型の構文を消す前の構文木
+    stmts: &'a [Stmt],
+    tables: sigs::Tables,
+    problems: Vec<flow::Problem>,
+}
+
+impl lower::Lowered {
+    /// 消した後の構文木と、検査する元（`stmts` は消す前の構文木）に分ける。
+    pub(crate) fn split(self, stmts: &[Stmt]) -> (Vec<Stmt>, Surface<'_>) {
+        (self.core, Surface { stmts, tables: self.tables, problems: self.problems })
+    }
+}
+
+/// 依存型を検査する。`reg` と `ann` は、依存型の構文を消した後の構文木の型検査の結果。
+pub(super) fn check(surface: Surface, reg: &TypeRegistry, ann: &AstAnnotations) -> Vec<StaticTypeError> {
+    let mut flow = flow::Flow::new(reg, ann, &surface.tables, surface.stmts);
+    flow.run_module(surface.stmts);
+    surface.problems.into_iter().chain(flow.problems).map(|p| StaticTypeError { kind: kind_of(p.kind), span: p.span }).collect()
+}
+
+fn kind_of(k: flow::ProblemKind) -> TypeErrorKind {
+    use flow::ProblemKind as P;
+    match k {
+        P::Fails { what, got } => TypeErrorKind::Dependent(DependentError::ConditionFalse { what, got }),
+        P::Unproven { what, got } => TypeErrorKind::Dependent(DependentError::ConditionUnproven { what, got }),
+        P::Undetermined { value, func, hint } => TypeErrorKind::Dependent(DependentError::ValueArgUndetermined { value, func, hint }),
+        P::Resize { place, op } => TypeErrorKind::Dependent(DependentError::SizedListResize { place, op }),
+        P::BadExpr { what, why } => TypeErrorKind::Dependent(DependentError::UnsupportedCondition { what, why }),
+        P::BadPlace { ty, why } => TypeErrorKind::Dependent(DependentError::MisplacedValueArgs { ty, why }),
+        P::Core(k) => *k,
+        P::Lost { func, why } => TypeErrorKind::Dependent(DependentError::ConditionLost { func, why }),
+    }
+}
+
+/// 依存型のエラーを型検査のエラーに足す。型検査がもうエラーを出した行と、テンプレートの具体化ごとに同じものは除く
+/// （引数の数が違う呼び出しなどは、条件を照らしても的外れになる）。
+pub(crate) fn add_problems(errors: &mut Vec<StaticTypeError>, problems: Vec<StaticTypeError>) {
+    let line = |e: &StaticTypeError| e.span.as_ref().map(|s| (std::sync::Arc::clone(&s.file), s.line));
+    let known: std::collections::HashSet<_> = errors.iter().filter_map(line).collect();
+    let mut seen = std::collections::HashSet::new();
+    for p in problems {
+        if line(&p).is_none_or(|l| !known.contains(&l)) && seen.insert(p.to_string()) {
+            errors.push(p);
+        }
+    }
+}
 
 #[cfg(test)]
 mod flow_tests;

@@ -295,6 +295,7 @@ pub(super) fn expand_stmts(
                 base_args,
                 body,
                 decorators,
+                dep,
             } => {
                 let body = expand_class_body(ex, &name, &bases, &base_args, body, &here)?;
                 out.push(Stmt::ClassDef { src: src.clone(),
@@ -304,6 +305,7 @@ pub(super) fn expand_stmts(
                     base_args,
                     body,
                     decorators,
+                    dep,
                 });
             }
             Stmt::TraitDef { src, name, template_params, body } => {

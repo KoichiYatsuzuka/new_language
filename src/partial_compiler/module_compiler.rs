@@ -55,10 +55,13 @@ pub fn cache_native(module_name: &str, exports: Vec<codegen::FnExport>, dll_byte
 ///
 /// Returns the paths of the two output files (`.arc`, `.ars`) on success.
 ///
+/// `written` は依存型の構文を消す前の構文木（`.ars` には書いたとおりの `<|N|>`・`{..}` を載せる）。
+///
 /// `annotations` は型検査が生成した AST 型解決層の注釈（#16 段階(c)）。codegen が
 /// node-id 索引で解決型を引き、自前の型再導出を置き換えるために使う。
 pub fn compile(
     source: &str,
+    written: &[Stmt],
     stmts: &[Stmt],
     source_path: &Path,
     annotations: &AstAnnotations,
@@ -73,7 +76,7 @@ pub fn compile(
     let tlc_path = parent.join(format!("{stem}.arc"));
     let tls_path = parent.join(format!("{stem}.ars"));
 
-    let stub = stub_gen::generate_stub(stmts);
+    let stub = stub_gen::generate_stub(written);
     std::fs::write(&tls_path, &stub)?;
 
     // Attempt native compilation.

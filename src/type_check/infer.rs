@@ -310,6 +310,8 @@ impl TypeChecker {
             // `code:` が作るのは `Code`（設計書 §1.2）。
             // ⚠ メタ関数の外へは持ち出せない。束縛点で弾く（`check_var_decl`）。
             Expr::CodeBlock(_) => InferredType::Code,
+            // 依存型の式は型検査の前に消えている（`refine::lower`）
+            Expr::Dep(_) => unreachable!("{}", crate::dep_syntax::not_lowered()),
             // ⚠ `meta_*` 型は 1-5 で入れる。それまでは未解決（嘘の型を作らない）。
             Expr::MetaInfo(_) => InferredType::Unresolved,
             Expr::Int(_) => InferredType::Int,

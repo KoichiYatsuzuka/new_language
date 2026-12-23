@@ -144,7 +144,10 @@ with `arrow --compile`):
 **When to raise `OBJECT_LAYOUT`** (12 since 4-3 ⅱ; the constant's comment lists what each number changed): the bytes of an
 instance / `str` / `list` / `dict` / `set` / `bytes` block, of `ClassDesc`, `ErrSlot` or `ArArg`; the tag numbers; the signature or
 failure convention of a callback or of a public entry; inserting, removing or reordering a table entry. Generated code has all of
-these built in as numbers, so an unnoticed difference reads the wrong bytes. Appending an entry at the end of a table needs only
+these built in as numbers, so an unnoticed difference reads the wrong bytes. So does changing what `type_check/refine/lower.rs` turns
+the dependent-type syntax into (hidden arguments, the `let N: int` field of `class C<|N: int|>`): the importer lowers the embedded
+source itself and must get the fields and entries the DLL was compiled for. The fields a generated `__init__` computes
+(`value::InitCalc`) are checked at load through the mark in the first item of the `_ord` table (`init_calc_mark`). Appending an entry at the end of a table needs only
 `CALLBACK_TABLE_LEN` / `RUNTIME_TABLE_LEN` (a compile-time `assert!` in `native_api/mod.rs` stops the build otherwise).
 
 `.arc` files are not tracked by git: `scripts/compile_arcs.ps1` makes them from the lists `gate/arc_modules.txt` /

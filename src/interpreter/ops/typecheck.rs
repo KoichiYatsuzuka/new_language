@@ -400,9 +400,12 @@ impl Interpreter {
             return match val {
                 Value::Instance(inst_rc) => {
                     let inst = inst_rc.borrow();
-                    required
-                        .iter()
-                        .all(|m| inst.class().field_index.contains_key(m.as_str()) || inst.class().methods.contains_key(m))
+                    required.iter().all(|m| {
+                        // 条件を持つメンバーは、protocol を通すと照らせない（型検査の `protocol_misses` と同じ）
+                        (inst.class().field_index.contains_key(m.as_str()) || inst.class().methods.contains_key(m))
+                            && inst.class().checked_entry(m).is_none()
+                            && inst.class().checked_setter(m).is_none()
+                    })
                 }
                 // CPython のオブジェクトは CPython 3.12 の `isinstance(x, Protocol)` と同じく、属性を静的に引く（6-6）
                 Value::PyObject(h) => {

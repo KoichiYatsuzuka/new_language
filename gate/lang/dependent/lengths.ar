@@ -2,7 +2,7 @@
 #
 # 禁止の形: lengths_error.ar
 
-from ...gate.lib.check import check_eq
+from ...lib.check import check_eq
 
 fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
     mut s = 0.0

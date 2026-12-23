@@ -222,6 +222,13 @@ impl Parser {
     /// 型名として認識できないトークンが現れた場合、
     /// または `Union` に2つ未満の型引数を指定した場合
     pub(super) fn parse_type_expr(&mut self) -> Result<String, String> {
+        let ty = self.parse_type_head()?;
+        // 依存型の値の引数 `<|N|>`（parser/dependent.rs）
+        self.with_value_args(ty)
+    }
+
+    /// 値の引数 `<|N|>` を除いた型式。
+    fn parse_type_head(&mut self) -> Result<String, String> {
         match self.current() {
             Token::Union => return self.parse_combined_type("Union"),
             Token::Intersection => return self.parse_combined_type("Intersection"),
@@ -527,9 +534,10 @@ impl Parser {
                 Token::RBracket => {
                     depth -= 1;
                     if depth == 0 {
+                        // 値の引数の付いた呼び出し `Box[int]<|3|>(..)` も
                         return matches!(
                             self.tokens.get(i + 1).map(|s| &s.token),
-                            Some(Token::LParen)
+                            Some(Token::LParen | Token::ValueOpen)
                         );
                     }
                 }
@@ -585,7 +593,7 @@ impl Parser {
             //   import 先のテンプレートを知らないので、ここで弾くと別モジュールの `Box[int]` まで落ちる
             //   （9.7 の退行と同じ形）。
             // モジュールの型（`x is t.Tag`・フェーズ10 10-8）も型式として読む。
-            Token::Ident(_) if matches!(self.peek1(), Token::LBracket | Token::Dot) => self.parse_type_expr(),
+            Token::Ident(_) if matches!(self.peek1(), Token::LBracket | Token::Dot | Token::ValueOpen) => self.parse_type_expr(),
             Token::Ident(name) => {
                 self.advance();
                 // `x is int` の `int` も型位置。式位置と同じ扱いにすると関数色になる。

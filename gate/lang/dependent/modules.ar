@@ -1,0 +1,20 @@
+# modules.ar — 取り込んだモジュールの関数・クラス・変数でも、同じ条件が照らされる
+from ...lib.check import check_eq
+from .module_mods import shapes
+from .module_mods import shapes as sh
+from .module_mods.shapes import Q, twice, fixed, SIZE
+from .module_mods.shapes import join as glue
+
+fn need3(let a: list[int]<|3|>) -> int:
+    return a[2]
+
+let a = Q<|1|>(2.0)
+let b = twice(a)
+check_eq(((b + twice(a)).v, b.L), (8.0, 2), "operators of an imported class")
+let c: Q<|4|> = twice(b)
+let d: sh.Q<|4|> = shapes.twice(b)
+check_eq((c.v, d.v), (16.0, 16.0), "types named by the module")
+let e: list[float]<|3|> = shapes.join([1.0], [2.0, 3.0])
+check_eq((e, glue([1.0], [2.0])), ([1.0, 2.0, 3.0], [1.0, 2.0]), "lengths")
+check_eq((need3(shapes.fixed), need3(fixed)), (3, 3), "module variables with a length")
+check_eq(shapes.pick([1, 2, 3, 4], SIZE - 1), 4, "module constant")

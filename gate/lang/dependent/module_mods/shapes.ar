@@ -1,0 +1,23 @@
+# shapes.ar — modules.ar / modules_error.ar が取り込む、値の引数・前提条件を持つモジュール
+const SIZE = 4
+
+mut fixed: list[int]<|3|> = [1, 2, 3]
+mut free: list[int] = [1]
+
+class Q<|L: int|>:
+    let v: float
+
+    fn __add__(let self, let o: Q<|L|>) -> Q<|L|>:
+        return Q<|L|>(self.v + o.v)
+
+    fn __mul__<|K: int|>(let self, let o: Q<|K|>) -> Q<|L + K|>:
+        return Q<|L + K|>(self.v * o.v)
+
+fn twice<|N: int|>(let q: Q<|N|>) -> Q<|2 * N|>:
+    return q * q
+
+fn join<|N: int, M: int|>(let a: list[float]<|N|>, let b: list[float]<|M|>) -> list[float]<|N + M|>:
+    return a + b
+
+fn pick(let xs: list[int], let i: int) {0 <= i and i < len(xs) and i < SIZE} -> int:
+    return xs[i]

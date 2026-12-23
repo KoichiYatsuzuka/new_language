@@ -1,0 +1,29 @@
+# init_error.ar — 値の引数を持つクラスの、作り方と型のテストの禁止の形
+class M<|R: int, C: int|>:
+    let data: list[float]<|R * C|>
+
+    fn __init__(mut self, let rows: int, let cols: int) {rows >= 0 and cols >= 0 and rows == R and cols == C} -> None:
+        self.R = rows
+        self.C = cols
+        self.data = [0.0 for i in range(rows * cols)]
+
+# `self.R` を代入していない
+class NoAssign<|R: int|>:
+    let data: list[float]
+
+    fn __init__(mut self, let rows: int) {rows == R} -> None:  # expect: static ValueArgUndetermined
+        self.data = [0.0]
+
+class Vec<|N: int|>:
+    let xs: list[float]<|N|>
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        return self.xs[i]
+
+fn f(let v: Union[Vec, int], let k: int) -> float:
+    if v is Vec<|k|>:
+        return v.at(k - 1)                          # expect: static ConditionUnproven
+    return 0.0
+
+M<|2, 4|>(2, 3)                                     # expect: static ConditionFalse
+Vec([1.0, 2.0]).at(2)                               # expect: static ConditionFalse

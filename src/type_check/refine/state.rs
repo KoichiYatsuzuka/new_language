@@ -8,17 +8,43 @@ use std::rc::Rc;
 use super::linear::Cond;
 use super::terms::ValueId;
 use super::ty::Shape;
-use super::sigs::FnInfo;
+use super::sigs::{FnInfo, Parts};
+
+/// 自分の文のほかに、変数の何が変わりうるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Open {
+    Never,
+    /// 指しているものの中身
+    Contents,
+    /// 変数そのものも付け替えられうる
+    Rebound,
+}
+
+/// 変数が指すものを、ほかのどの変数が指しうるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Owner {
+    /// この関数が作ったもの（格納のたびに写すので、ほかの変数とは別のもの）
+    Here,
+    /// 外側の関数・モジュールの変数
+    Outer,
+    /// どこかの変数と同じもの（`mut` の仮引数・取り込んだモジュールの変数）
+    Shared,
+}
 
 /// 変数の、書き換えても変わらない性質。
 #[derive(Debug, Clone)]
 pub(super) struct VarDecl {
     pub(super) name: Rc<str>,
     pub(super) mutable: bool,
-    /// 読むたびに別の値かもしれない（入れ子の関数・非同期のタスクが書き換える `mut`・外側の `mut`）。
-    pub(super) unstable: bool,
-    /// `mut` の仮引数（呼び出し元や、ほかの `mut` の仮引数と同じものかもしれない）。
-    pub(super) shared: bool,
+    /// 引数に無いものを書き換えうる関数（`Reach::outer_call`）を呼んだら、何が変わりうるか。
+    pub(super) open: Open,
+    /// 呼び出しでなくても変わりうる（`static mut`・Python が持ち続けるもの）ので、読むたびに別の値とみなす。
+    pub(super) always: bool,
+    pub(super) owner: Owner,
+    /// 値から届く、書き換えられるものの種類（分からなければ `None`）。重ならない 2 つの変数は、同じものを指さない。
+    pub(super) parts: Option<Rc<Parts>>,
+    /// 取り込んだモジュールの変数 `m.x` なら、根の名前（`m`）。
+    pub(super) via: Option<Rc<Vec<String>>>,
     /// 宣言した型の `<| |>`。書き換えた後も成り立っていなければならない（D-9）。
     pub(super) shape: Option<Rc<Shape>>,
     /// 関数の定義が作った名前なら、そのシグネチャ。
@@ -159,8 +185,11 @@ impl VarDecl {
         VarDecl {
             name: Rc::from(name),
             mutable,
-            unstable: false,
-            shared: false,
+            open: Open::Never,
+            always: false,
+            owner: Owner::Here,
+            parts: None,
+            via: None,
             shape: None,
             func: None,
             alias_of: None,

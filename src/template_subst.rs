@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 
 use crate::ast::{CallArg, CodeLine, CodePiece, ExceptHandler, Expr, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
+use crate::dep_syntax::{DepExpr, DepSig};
 
 // ---------------------------------------------------------------------------
 // AST 置換ヘルパー（テンプレート実体化用）
@@ -179,6 +180,13 @@ pub(crate) fn subst_params(params: &[Param], type_map: &HashMap<String, String>)
             variadic: p.variadic,
         })
         .collect()
+}
+
+/// 値の引数の宣言と前提条件（依存型）。
+fn subst_dep(dep: &Option<Box<DepSig>>, type_map: &HashMap<String, String>) -> Option<Box<DepSig>> {
+    dep.as_ref().map(|d| {
+        Box::new(DepSig { values: d.values.clone(), cond: d.cond.as_ref().map(|c| subst_expr(c, type_map)) })
+    })
 }
 
 /// 呼び出し引数の式部分を置換した新しい `CallArg` を返す。
@@ -429,6 +437,17 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
             span: span.clone(),
             node_id: fresh_node_id(*node_id),
         },
+        Expr::Dep(d) => Expr::Dep(Box::new(match &**d {
+            DepExpr::ValueArgs { base, values } => DepExpr::ValueArgs {
+                base: subst_expr(base, type_map),
+                values: values.iter().map(|v| subst_expr(v, type_map)).collect(),
+            },
+            DepExpr::Assume { value, tag, span } => DepExpr::Assume {
+                value: subst_expr(value, type_map),
+                tag: subst_type(tag, type_map),
+                span: span.clone(),
+            },
+        })),
         Expr::DebugVar(name) => Expr::DebugVar(name.clone()),
         Expr::LocalVar(name) => Expr::LocalVar(name.clone()),
         Expr::MustBe { expr, guard_type, span, node_id } => Expr::MustBe {
@@ -621,6 +640,7 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
         },
         Stmt::MetaDecorated { .. }
         | Stmt::MetaFnDef { .. }
+        | Stmt::TagDef { .. }
         | Stmt::GenDef { .. }
         | Stmt::FnDef { .. }
         | Stmt::ClassDef { .. }
@@ -669,6 +689,7 @@ fn subst_decl(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stmt {
             body: subst_stmts(body, type_map),
             is_placing: *is_placing,
         },
+        Stmt::TagDef { name, by, span } => Stmt::TagDef { name: name.clone(), by: by.clone(), span: span.clone() },
         Stmt::FnDef { src,
             name,
             template_params,
@@ -680,7 +701,9 @@ fn subst_decl(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stmt {
             is_class_method,
             decorators,
             access,
+            dep,
         } => Stmt::FnDef { src: src.clone(),
+            dep: subst_dep(dep, type_map),
             name: name.clone(),
             template_params: template_params.clone(),
             params: subst_params(params, type_map),
@@ -699,7 +722,9 @@ fn subst_decl(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stmt {
             base_args,
             body,
             decorators,
+            dep,
         } => Stmt::ClassDef { src: src.clone(),
+            dep: subst_dep(dep, type_map),
             name: name.clone(),
             template_params: template_params.clone(),
             bases: bases.clone(),

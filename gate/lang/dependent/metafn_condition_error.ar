@@ -1,0 +1,4 @@
+# metafn_condition_error.ar — メタ関数に前提条件は書けない（照らす呼び出しが無い）
+exprconst fn three(n: int) {n > 0} -> Code:       # expect: parse - "cannot have a precondition"
+    return code:
+        3

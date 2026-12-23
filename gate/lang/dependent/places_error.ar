@@ -1,0 +1,65 @@
+# places_error.ar — `<| |>` と `{}` を書けない場所・使い方（dependent_types_plan.md の D-8〜D-11）
+#
+# どれも、書けると条件が照らされないまま黙って通ってしまう所。
+class V<|N: int|>:
+    mut x: list[int]<|N|>
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> int:
+        return self.x[i]
+
+    fn size(let self) -> int:
+        return self.N
+
+fn at3(let xs: list[int]) {len(xs) == 3} -> int:
+    return xs[2]
+
+# ── 照らせない場所の `<| |>`
+class Shared:
+    static mut xs: list[int]<|3|> = [1, 2, 3]       # expect: static MisplacedValueArgs
+
+fn cast(let v: Any) -> None:
+    let a = v mustbe list[int]<|3|>                 # expect: static MisplacedValueArgs; warning MustBeElemTypeUnchecked
+    let b = v => list[int]<|3|>                     # expect: static MisplacedValueArgs
+
+gen g(let xs: list[int]<|3|>) -> int:               # expect: static MisplacedValueArgs
+    yield xs[0]
+
+# ── 個数が合わない
+fn counts(let v: V<|1, 2|>) -> int:                 # expect: static MisplacedValueArgs
+    return 1
+
+len<|3|>([1])                                       # expect: static MisplacedValueArgs
+
+# ── 前提条件に書けない式
+fn call_in_condition(let xs: list[int]) {sum(xs) > 0} -> int:  # expect: static UnsupportedCondition
+    return 1
+
+fn text_condition(let s: str) {s == "a"} -> int:    # expect: static UnsupportedCondition
+    return 1
+
+# ── 条件が消える使い方: 関数の値・装飾子
+let f = at3                                         # expect: static ConditionLost
+
+fn deco(let f: function) -> function:
+    return f
+
+@deco                                               # expect: static ConditionLost
+fn decorated(let n: int) {n > 0} -> int:
+    return n
+
+# ── protocol を通すと照らせない
+protocol HasAt:
+    fn at(let self, let i: int) -> int:
+        ...
+
+protocol HasX:
+    mut x: list[int]
+
+protocol HasSize:
+    fn size(let self) -> int:
+        ...
+
+mut p = V([1, 2])
+let ok: HasSize = p
+let by_method: HasAt = p                            # expect: static ProtocolConformanceFailed
+let by_field: HasX = p                              # expect: static ProtocolConformanceFailed

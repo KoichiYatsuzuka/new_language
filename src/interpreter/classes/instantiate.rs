@@ -4,7 +4,7 @@ use crate::interpreter::InstRef;
 use {
     std::rc::Rc,
     crate::interpreter::{
-        ClassValue, InstanceData,
+        value::InitCalc, ClassValue, InstanceData,
         Interpreter, Value,
     },
 };
@@ -82,7 +82,7 @@ impl Interpreter {
         // ふつうのクラスなら、インスタンスを包む前に格納する（speed_plan.md 2-6。以前はフィールドごとに `RefCell` を借りていた）
         if let Some(plan) = Self::auto_init_plan(&class).filter(|p| p.direct && Self::auto_init_accepts(p, &evaled)) {
             let mut inst = Self::new_instance_data(&class);
-            let r = self.store_auto_init(&plan.slots, &mut inst, |i| take_arg(&mut evaled, i), 0, 0);
+            let r = self.store_auto_init(plan, &mut inst, |i| take_arg(&mut evaled, i), 0, 0);
             self.recycle_evaled(evaled);
             return r.map(|()| Value::Instance(InstRef::new(inst)));
         }
@@ -181,7 +181,7 @@ impl Interpreter {
                 //   置いたので取り出せない。万一届けば、借用のエラーになる〔黙って壊れない〕）
                 let r = {
                     let mut inst = rc.borrow_mut();
-                    self.store_auto_init(&plan.slots, &mut inst, |i| take_arg(&mut evaled, i), 0, 0)
+                    self.store_auto_init(plan, &mut inst, |i| take_arg(&mut evaled, i), 0, 0)
                 };
                 self.recycle_evaled(evaled);
                 return r.map(|()| inst_val);
@@ -239,10 +239,40 @@ pub(crate) struct AutoInitSlot {
     tag: crate::vm::op::TypeTag,
 }
 
+/// [`AutoInitPlan::computed`] の 1 項目（いつも `let` の `int`）。
+#[derive(Debug)]
+struct ComputedSlot {
+    name: String,
+    idx: usize,
+    value: InitCalc,
+}
+
+/// `calc` の値: 引数を格納し終えた `inst` から計算する。64 ビットを超えたら、VM と同じ `OverflowError`。
+fn eval_calc(calc: &InitCalc, inst: &InstanceData) -> Result<i64, String> {
+    use crate::interpreter::ops::int_overflow;
+    let read = |idx: usize, pick: fn(&Value) -> Option<i64>| {
+        inst.with_field(idx, pick).flatten().ok_or_else(|| "InternalError: a value argument reads a field of another type".to_string())
+    };
+    match calc {
+        InitCalc::Int(n) => Ok(*n),
+        InitCalc::Slot(i) => read(*i, |v| if let Value::Int(n) = v { Some(*n) } else { None }),
+        InitCalc::Len(i) => read(*i, |v| if let Value::List(l) = v { i64::try_from(l.borrow().len()).ok() } else { None }),
+        InitCalc::Neg(e) => eval_calc(e, inst)?.checked_neg().ok_or_else(|| int_overflow(6)),
+        InitCalc::Sum(l, minus, r) => {
+            let (l, r) = (eval_calc(l, inst)?, eval_calc(r, inst)?);
+            if *minus { l.checked_sub(r) } else { l.checked_add(r) }.ok_or_else(|| int_overflow(usize::from(*minus)))
+        }
+    }
+}
+
 /// 合成した `__init__` の直接格納の計画（クラスごとに 1 回作る・クラスの [`crate::interpreter::value::ClassSlots`] が持つ）。
 #[derive(Debug)]
 pub(crate) struct AutoInitPlan {
     slots: Vec<AutoInitSlot>,
+    /// 引数を格納した後に計算して格納するフィールド（クラスの値の引数 `N`・dependent_types_plan.md の D-7）。
+    computed: Box<[ComputedSlot]>,
+    /// `computed` の印（[`crate::interpreter::value::init_calc_mark`]）。生成コードが同じ計算をするかを照らす
+    calc_mark: i64,
     /// ふつうのクラス（[`Interpreter::instantiate_evaled`] が `new_instance_data` の後で格納だけを行う。例外の階層でも C# の
     /// ブリッジでもない）。
     direct: bool,
@@ -278,7 +308,7 @@ impl Interpreter {
             return None;
         }
         // 合成したものかの判定はコンパイル済みコードの直接の生成と同じ関数（copy_alloc_speed_plan.md 7-11）
-        let names = crate::ast::synthesized_init_fields(&f.params, &f.body)?;
+        let (names, values) = crate::ast::synthesized_init(&f.params, &f.body)?;
         let mut slots = Vec::with_capacity(names.len());
         for (attr, p) in names.into_iter().zip(&f.params[1..]) {
             // `static mut`・クラス変数への代入は格納ではない（外れたときの経路が扱う）
@@ -291,6 +321,14 @@ impl Interpreter {
             let tag = class.field_tags.get(idx).copied().unwrap_or(crate::vm::op::TypeTag::Other);
             slots.push(AutoInitSlot { param: p.clone(), idx, is_mutable, to_float, tag });
         }
+        let computed = values
+            .iter()
+            .map(|(n, e)| {
+                let slot = |n: &str| class.field_index.get(n).copied();
+                Some(ComputedSlot { name: n.to_string(), idx: slot(n)?, value: InitCalc::new(e, &slot)? })
+            })
+            .collect::<Option<Box<[ComputedSlot]>>>()?;
+        let calc_mark = crate::interpreter::value::init_calc_mark(computed.iter().map(|c| (c.idx, &c.value)));
         let direct = class.builtin == crate::interpreter::BuiltinClass::Ordinary
             && !Self::in_exception_hierarchy(class)
             && !class.class_vars.contains_key("__cs_bridge_path__")
@@ -305,7 +343,7 @@ impl Interpreter {
                 }
             }
         }
-        Some(Box::new(AutoInitPlan { slots, direct, fresh_unshared, mut_words: mut_words.into_boxed_slice() }))
+        Some(Box::new(AutoInitPlan { slots, computed, calc_mark, direct, fresh_unshared, mut_words: mut_words.into_boxed_slice() }))
     }
 
     /// `v` が、生成の式の結果をそのまま受け取ったインスタンスとして、入れ子の値まで誰とも共有していないか（3-1 の ⅳ の ①）。
@@ -330,7 +368,11 @@ impl Interpreter {
     /// ⚠ 答えはクラスと `slots` だけで決まる（コールバックは箇所ごとのセルに覚えて 2 回目から引かない）。
     pub(crate) fn auto_init_direct_ok(&mut self, class: &Rc<ClassValue>, slots: &[i64]) -> bool {
         Self::auto_init_plan(class).is_some_and(|plan| {
-            plan.direct && plan.slots.len() == slots.len() && plan.slots.iter().zip(slots).all(|(s, &want)| s.idx as i64 == want)
+            // 先頭の項目の上の 32 ビットは、続けて計算するフィールドの印
+            let mark = |i: usize| if i == 0 { plan.calc_mark } else { 0 };
+            plan.direct
+                && plan.slots.len() == slots.len()
+                && plan.slots.iter().zip(slots).enumerate().all(|(i, (s, &want))| s.idx as i64 | mark(i) == want)
         })
     }
 
@@ -373,7 +415,7 @@ impl Interpreter {
             return None;
         }
         let mut inst = Self::new_instance_data(class);
-        Some(self.store_auto_init(&plan.slots, &mut inst, take, built, 0).map(|()| Value::Instance(InstRef::new(inst))))
+        Some(self.store_auto_init(plan, &mut inst, take, built, 0).map(|()| Value::Instance(InstRef::new(inst))))
     }
 
     /// コンパイル済みコードが合成した `__init__` の格納を自分で行うインスタンス（`ar_new_instance`・copy_alloc_speed_plan.md 7-11・
@@ -395,6 +437,7 @@ impl Interpreter {
     /// `inst` に、生成コードがポインタへ書かなかった引数（`skip` の bit が 0 の引数）を、合成した `__init__` と同じ規則で格納する
     /// （[`Self::store_auto_init`]）。直接格納で作れないクラス・引数の数の違い・`__cast__` が起きうる引数（`casts`）があれば、何も取り出さず
     /// 何も書かずに `None`（呼ぶ側は今までの生成の経路へ回る）。`built` は [`Self::construct_direct`] と同じ。
+    /// ⚠ 値の引数の計算（[`AutoInitPlan::computed`]）はしない。生成コードが、自分の書くフィールドも書き終えてから行う。
     pub(crate) fn store_auto_rest(
         &mut self,
         inst: &mut InstanceData,
@@ -413,7 +456,7 @@ impl Interpreter {
         {
             return None;
         }
-        Some(self.store_auto_init(&plan.slots, inst, take, built, skip))
+        Some(self.store_auto_params(plan, inst, take, built, skip))
     }
 
     /// VM の呼び出し（呼ぶオブジェクトがクラス・位置引数だけ・speed_plan.md 3-5）: 合成した `__init__` の直接格納で作れるなら、積み場の引数 `args`
@@ -433,7 +476,7 @@ impl Interpreter {
         }
         let mut inst = Self::new_instance_data(class);
         let take = |i: usize| (std::mem::replace(&mut args[i], Value::None), crate::vm::op::arg_is_mut(mut_mask, i));
-        Some(self.store_auto_init(&plan.slots, &mut inst, take, 0, 0).map(|()| Value::Instance(InstRef::new(inst))))
+        Some(self.store_auto_init(plan, &mut inst, take, 0, 0).map(|()| Value::Instance(InstRef::new(inst))))
     }
 
     /// 合成した `__init__` の直接格納で作れる引数か。偽は `__init__` を呼ぶ経路へ回す: 名前つき引数・個数の違い・`__cast__` が
@@ -441,6 +484,25 @@ impl Interpreter {
     fn auto_init_accepts(plan: &AutoInitPlan, evaled: &[(Option<String>, Value, bool)]) -> bool {
         evaled.len() == plan.slots.len()
             && plan.slots.iter().zip(evaled).all(|(s, (k, v, _))| k.is_none() && !Self::may_cast_on_bind(&s.param, v))
+    }
+
+    /// 合成した `__init__` の格納の全部: 引数（[`Self::store_auto_params`]）と、続けて計算するフィールド（クラスの値の引数）。
+    fn store_auto_init(
+        &mut self,
+        plan: &AutoInitPlan,
+        inst: &mut InstanceData,
+        take: impl FnMut(usize) -> (Value, bool),
+        built: u32,
+        skip: u32,
+    ) -> Result<(), String> {
+        self.store_auto_params(plan, inst, take, built, skip)?;
+        for c in &plan.computed {
+            let n = Value::Int(eval_calc(&c.value, inst)?);
+            if let Err(n) = inst.fill_empty_field(c.idx, n, false) {
+                Self::store_field_checked(inst, c.idx, &c.name, n, false)?;
+            }
+        }
+        Ok(())
     }
 
     /// 合成した `__init__` を呼ぶ代わりに、VM と同じ規則で引数をフィールドへ格納する（[`Self::auto_init_accepts`] の後）。引数は
@@ -454,9 +516,9 @@ impl Interpreter {
     /// - `built` の bit i（i < 32）: 引数 i は生成の式の結果（3-1 の ⅳ の ①）。[`Self::is_fresh_construct_unshared`] が真なら、
     ///   束縛と格納の「共有していないか」の入れ子の走査を省く（答えは同じ「共有していない」。`__copy__` とフリーズの解除は今までどおり）
     /// - `skip` の bit i（i < 32）: 引数 i は生成コードがポインタへ書いた（3-1 の ⅳ の ②・[`Self::store_auto_rest`]）。取り出さず、格納もしない
-    fn store_auto_init(
+    fn store_auto_params(
         &mut self,
-        slots: &[AutoInitSlot],
+        plan: &AutoInitPlan,
         inst: &mut InstanceData,
         mut take: impl FnMut(usize) -> (Value, bool),
         built: u32,
@@ -465,7 +527,7 @@ impl Interpreter {
         use crate::interpreter::copy_stats::{record, CopyKind};
         use crate::vm::op::TypeTag;
         let boxed = !inst.has_raw_layout();
-        for (i, s) in slots.iter().enumerate() {
+        for (i, s) in plan.slots.iter().enumerate() {
             if i < 32 && skip & (1 << i) != 0 {
                 continue;
             }

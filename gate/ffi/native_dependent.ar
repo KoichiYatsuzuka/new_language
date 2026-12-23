@@ -1,0 +1,36 @@
+# native_dependent.ar — 依存型の構文を持つモジュールをコンパイルして使う（dependent_types_plan.md の D-4・D-7）
+#
+# 生成コードは構文を消した後の木だけを見る。引数から計算できない値の引数は、隠れた引数で渡る（`zeros<|3|>()`）。
+from ..lib.check import check, check_eq
+import test_modules.dependent_module as v
+from test_modules.dependent_module import Mat, Vec, zeros
+
+let m = Mat<|2, 3|>([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+check_eq(v.dot([1.0, 2.0], [3.0, 4.0]), 11.0, "v.dot([1.0")
+check_eq(zeros<|3|>(), [0.0, 0.0, 0.0], "zeros<|3|>()")
+check_eq(v.at([1, 2, 3], 2), 3, "v.at([1")
+check_eq(m.at(1, 2), 6.0, "m.at(1")
+check_eq(m.row(1), [4.0, 5.0, 6.0], "m.row(1)")
+check_eq(m.total(), 21.0, "m.total()")
+check_eq((m.R, m.C), (2, 3), "(m.R")
+let w = Vec(4, 2.5)
+check_eq(w[3], 2.5, "w[3]")
+check_eq(w.N, 4, "w.N")
+check_eq(v.dot(w.xs, zeros<|4|>()), 0.0, "v.dot(w.xs")
+
+mut k = Mat<|1, 2|>([1.0, 2.0])
+k.data = [5.0, 6.0]
+check_eq(k.row(0), [5.0, 6.0], "k.row(0)")
+mut refused = False
+try:
+    setattr(k, "data", [1.0])
+except ValueError as e:
+    refused = True
+check(refused, "setattr must check the length")
+check_eq(k.data, [5.0, 6.0], "k.data")
+
+check_eq(v.make_words(4), 138, "make_words")
+check_eq(v.make_split(12), 2786, "make_split")
+check_eq(v.make_hold(3), 13.5, "make_hold")
+let sp = v.split_of([1.0], [7, 8, 9])
+check_eq((sp.M, sp.N, sp.mark, sp.both), (1, 2, "x", [7, 8, 9]), "split_of")

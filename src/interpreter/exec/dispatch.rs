@@ -72,6 +72,7 @@ impl Interpreter {
             }
             // ⚠ メタ関数の外の `quote` はパースで弾く（1-6）ので、ここへ来るのは
             //   展開されなかったメタ関数の中身だけ。
+            Stmt::TagDef { .. } => Err(crate::dep_syntax::not_lowered()),
             Stmt::Quote(_) => Err(
                 "MetaError: `quote` reached run time (it is only valid inside a metafunction, \
                  which the expander removes before the program runs)"
@@ -186,6 +187,7 @@ impl Interpreter {
                 base_args,
                 body,
                 decorators,
+                dep: _, // 型検査の前に消えている
             } => self.exec_class_def(name, template_params, bases, base_args, body, decorators),
             Stmt::Freeze(name, span) => self.exec_freeze(name, span),
             Stmt::Raise { exc, span } => self.exec_raise(exc, span),

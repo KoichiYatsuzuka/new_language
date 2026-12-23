@@ -40,9 +40,11 @@ pub(super) fn lex_symbol(cur: &mut Cursor) -> Token {
         //   （comptime_metafn_design.md 参考E）。
         '!' if cur.eat('>') => Token::SpliceClose,
         '!' => with_eq(cur, Token::NotEq, Token::Bang),
-        // `<` / `<=` / `<<` / `<<=` / `<-` / `<!`（スプライス開始）
+        // `<` / `<=` / `<<` / `<<=` / `<-` / `<!`（スプライス開始）/ `<|`（値の引数の開始）
         // ⚠ `<` は `<` / `=` / `-` としか結合しないので、`<!` を足しても既存の並びを奪わない（同上）。
         '<' if cur.eat('!') => Token::SpliceOpen,
+        // ⚠ `|` は前置の演算子ではないので、`<|` を足しても既存の並びを奪わない
+        '<' if cur.eat('|') => Token::ValueOpen,
         '<' if cur.eat('<') => with_eq(cur, Token::LtLtEq, Token::LtLt),
         '<' if cur.eat('-') => Token::LeftArrow,
         '<' => with_eq(cur, Token::LtEq, Token::Lt),
@@ -50,6 +52,8 @@ pub(super) fn lex_symbol(cur: &mut Cursor) -> Token {
         '>' if cur.eat('>') => with_eq(cur, Token::GtGtEq, Token::GtGt),
         '>' => with_eq(cur, Token::GtEq, Token::Gt),
         '&' => with_eq(cur, Token::AmpEq, Token::Amp),
+        // `|` / `|=` / `|>`（値の引数の終了）
+        '|' if cur.eat('>') => Token::ValueClose,
         '|' => with_eq(cur, Token::PipeEq, Token::Pipe),
         '^' => with_eq(cur, Token::CaretEq, Token::Caret),
         '~' => Token::Tilde,

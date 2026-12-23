@@ -1,0 +1,42 @@
+# protocols.ar — 値の引数・前提条件を持つメンバーは、protocol を通すと照らせないので「合わない」。ほかのメンバーは使える
+from ...lib.check import check_eq
+
+class P<|N: int|>:
+    mut x: list[float]<|N|>
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        return self.x[i]
+
+    fn size(let self) -> int:
+        return self.N
+
+protocol HasAt:
+    fn at(let self, let i: int) -> float:
+        ...
+
+protocol HasSize:
+    fn size(let self) -> int:
+        ...
+
+mut p = P([1.0, 2.0])
+let s: HasSize = p
+check_eq(s.size(), 2, "through a protocol")
+let xs: list[Any] = [p]
+check_eq((xs[0] is HasAt, xs[0] is HasSize), (False, True), "is at run time")
+
+# ── 実行時の入口（`getattr` / `setattr`）は、実行時に条件を確かめる
+fn message(let k: int) -> str:
+    let at = getattr(p, "at")
+    try:
+        return str(at(k))
+    except ValueError as e:
+        return str(e)
+
+check_eq((message(1), message(2)), ("2.0", "`P.at` requires `i < N`"), "getattr")
+setattr(p, "x", [4.0, 5.0])
+mut got = ""
+try:
+    setattr(p, "x", [4.0])
+except ValueError as e:
+    got = str(e)
+check_eq((p.x, got), ([4.0, 5.0], "`len(P.x) == N` is required"), "setattr")

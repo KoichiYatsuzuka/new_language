@@ -5,14 +5,17 @@
 
 use std::rc::Rc;
 
+use super::calls::Arg;
 use super::effects::YIELDS;
-use super::flow::{Env, Flow, Frame};
+use super::decl::Place;
+use super::flow::{Flow, Frame};
 use super::linear::{Cond, Poly};
-use super::state::{State, VarDecl};
+use super::state::{Open, State, VarDecl};
 use super::terms::{compare, Term, ValueId};
 use super::ty::Shape;
 use super::value::{Info, Kind, Seq};
 use crate::ast::{BinOp, DictEntry, Expr, SeqEntry, UnaryOp};
+use crate::dep_syntax::{shown as text, DepExpr};
 use crate::type_check::types::InferredType;
 
 /// リテラルの要素を 1 つずつ覚える数の上限。
@@ -29,8 +32,15 @@ impl<'a> Flow<'a> {
             return self.unknown();
         }
         let v = self.eval_inner(st, e);
-        if let Some(t) = self.type_at(e) {
-            self.typed(v, t);
+        match self.type_at(e) {
+            Some(InferredType::Unresolved) | None => self.info_mut(v).untyped = true,
+            Some(t) => {
+                self.info_mut(v).untyped = false;
+                self.typed(v, t);
+            }
+        }
+        if self.reach.runs_python(e) {
+            self.outer_call(st);
         }
         // 名前の無い値は、式の書き方で呼ぶ（エラーの文面用）
         if matches!(e, Expr::Call { .. } | Expr::Subscript { .. } | Expr::Attr { .. }) {
@@ -45,9 +55,10 @@ impl<'a> Flow<'a> {
             Expr::Str(s) => self.sized_value(Kind::Text, Some(Poly::constant(s.chars().count() as i128))),
             Expr::Bool(b) => self.bool_value(if *b { Cond::True } else { Cond::False }),
             Expr::None => self.new_value(Info { is_none: true, ..Info::default() }),
-            Expr::Ident { name, .. } => {
+            Expr::Ident { name, node_id, .. } => {
+                self.name_as_value(st, e, name);
                 let v = self.read_var(st, name);
-                match e.result_inner() {
+                match self.ann.result_read(*node_id).or(e.result_inner()) {
                     // `if r.is_OK():` の中の `r` は、中の値を読む
                     Some(ok) => self.inner_of(v, if ok { "<ok>" } else { "<err>" }),
                     None => v,
@@ -77,7 +88,7 @@ impl<'a> Flow<'a> {
                 // 同じ鍵は 1 つになるので、空のときだけ長さが分かる
                 self.sized_value(Kind::Bag, entries.is_empty().then(Poly::default))
             }
-            Expr::Attr { object, attr, .. } => self.attr(st, object, attr),
+            Expr::Attr { object, attr, .. } => self.attr(st, object, attr, e.anchor_span()),
             Expr::TraitAccess { object, attr, .. } => {
                 let o = self.eval(st, object);
                 self.field_of(o, attr).unwrap_or_else(|| self.unknown())
@@ -85,12 +96,21 @@ impl<'a> Flow<'a> {
             Expr::BinOp { op: BinOp::And, left, right, .. } => self.short_circuit(st, left, right, true),
             Expr::BinOp { op: BinOp::Or, left, right, .. } => self.short_circuit(st, left, right, false),
             Expr::BinOp { op, left, right, span, .. } => {
-                let a = self.eval(st, left);
-                let b = self.eval(st, right);
+                let same = matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::RefEq);
+                let a = if same { self.eval_class_operand(st, left) } else { self.eval(st, left) };
+                let b = if same { self.eval_class_operand(st, right) } else { self.eval(st, right) };
                 self.binary(st, op, a, b, Some(span))
             }
             Expr::UnaryOp { op, operand } => {
                 let v = self.eval(st, operand);
+                let name = match op {
+                    UnaryOp::Neg => Some("__neg__"),
+                    UnaryOp::BitNot => Some("__invert__"),
+                    UnaryOp::Not => None,
+                };
+                if let Some(fs) = name.and_then(|n| self.info(v).class.as_ref()?.methods.get(n)).cloned() {
+                    return self.special_call(st, &fs, v, &[], operand.anchor_span());
+                }
                 match op {
                     UnaryOp::Not => {
                         let c = self.info(v).cond.clone().unwrap_or(Cond::Opaque).negate();
@@ -98,7 +118,8 @@ impl<'a> Flow<'a> {
                     }
                     UnaryOp::Neg => match self.info(v).int.as_ref().map(Poly::neg) {
                         Some(p) => self.int_value(p),
-                        None => self.unknown(),
+                        // `-1.5` には型検査の印が無い
+                        None => self.new_value(Info { other: self.info(v).other, ..Info::default() }),
                     },
                     // ~x == -x - 1
                     UnaryOp::BitNot => match self.info(v).int.as_ref().map(|p| p.neg()?.add_const(-1)) {
@@ -108,8 +129,10 @@ impl<'a> Flow<'a> {
                 }
             }
             Expr::Call { .. } => self.call(st, e),
-            Expr::TemplateInstantiate { base, .. } => {
+            Expr::TemplateInstantiate { base, type_args } => {
                 self.eval(st, base);
+                let class = self.class_named(&template_spelling(base, type_args));
+                self.check_value_use(&[], class.as_ref(), e.anchor_span());
                 self.unknown()
             }
             Expr::Subscript { object, index, .. } => self.subscript(st, object, index),
@@ -132,14 +155,18 @@ impl<'a> Flow<'a> {
             }
             Expr::IsType { expr, negated, type_name, .. } => {
                 let v = self.eval(st, expr);
-                let c = self.is_type(v, type_name);
+                let c = self.is_type(st, v, type_name);
                 self.bool_value(if *negated { c.negate() } else { c })
             }
             // 同じ値を、絞り込んだ型で読む（型は注釈から付く）
             Expr::MustBe { expr, .. } => self.eval(st, expr),
-            Expr::Float(_)
-            | Expr::ImaginaryLit(_)
-            | Expr::Undefined
+            // 呼び先の値の引数は `call` が読む
+            Expr::Dep(d) => match &**d {
+                DepExpr::ValueArgs { base, .. } => self.eval(st, base),
+                DepExpr::Assume { value, .. } => self.eval(st, value),
+            },
+            Expr::Float(_) | Expr::ImaginaryLit(_) => self.new_value(Info { other: true, ..Info::default() }),
+            Expr::Undefined
             | Expr::CodeBlock(_)
             | Expr::MetaInfo(_)
             | Expr::DebugVar(_)
@@ -148,19 +175,27 @@ impl<'a> Flow<'a> {
     }
 
     pub(super) fn read_var(&mut self, st: &State, name: &str) -> ValueId {
-        let Some(s) = st.find(name).map(|i| &st.slots[i]) else {
+        let Some(i) = st.find(name) else {
             let k = self.const_named(&self.module, name);
             let v = self.new_value(Info { int: k, ..Info::default() });
             self.terms.label(v, || name.to_string());
             return v;
         };
-        if !s.decl.unstable {
+        self.read_slot(st, i)
+    }
+
+    fn read_slot(&mut self, st: &State, i: usize) -> ValueId {
+        let s = &st.slots[i];
+        if !s.decl.always {
             return s.val;
         }
-        // いつ書き換わるか分からないので、読むたびに新しい値。宣言した長さだけは、書き換えのたびに照らしているので使える
-        let shape = s.decl.shape.clone();
-        let v = self.new_value(Info { shape, ..Info::default() });
-        self.terms.label(v, || name.to_string());
+        // いつ書き換わるか分からないので、読むたびに新しい値。宣言した長さだけは、書き換えのたびに照らしているので使える。
+        // 中身だけが変わりうるなら、クラスの値の引数・`let` のフィールドもそのまま
+        let (old, open) = (s.val, s.decl.open);
+        let v = if open == Open::Rebound { self.unknown() } else { self.havoc(old, false) };
+        if v != old {
+            self.apply_declared(st, i, v);
+        }
         v
     }
 
@@ -196,19 +231,62 @@ impl<'a> Flow<'a> {
         v
     }
 
-    fn attr(&mut self, st: &mut State, object: &Expr, attr: &str) -> ValueId {
+    fn attr(&mut self, st: &mut State, object: &Expr, attr: &str, at: Option<&crate::token::Span>) -> ValueId {
+        if let Some(i) = self.module_slot(st, object, attr) {
+            return self.read_slot(st, i);
+        }
         // `m.K`（モジュールの定数）・`C.K`（クラスの定数）
         if let Some(path) = dotted(object) {
             let var = st.find(path.split('.').next().unwrap_or_default());
             let module = self.reg.scopes.module_member(&path, attr);
-            let class = var.is_none().then(|| self.class_named(&path)).flatten().map(|c| format!("{}.{attr}", c.name));
+            let class = var.is_none().then(|| self.class_named(&path)).flatten();
+            let methods = class.as_ref().and_then(|c| c.methods.get(attr)).cloned().unwrap_or_default();
+            let class = class.map(|c| format!("{}.{attr}", c.name));
             if let Some(q) = module.or(class) {
+                let fns = self.tables.fns.get(&q).cloned().unwrap_or(methods);
+                let c = self.tables.classes.get(&q).cloned();
+                self.check_value_use(&fns, c.as_ref(), at);
                 let k = self.tables.consts.get(&q).copied();
-                return self.new_value(Info { int: k.map(Poly::constant), ..Info::default() });
+                let shape = self.global_shape(&q).map(Rc::new);
+                return self.new_value(Info { int: k.map(Poly::constant), shape, ..Info::default() });
             }
         }
         let o = self.eval(st, object);
+        if let Some(fs) = self.info(o).class.as_ref().and_then(|c| c.methods.get(attr)).cloned() {
+            self.check_value_use(&fs, None, at);
+        }
+        self.check_untyped(o, attr, at);
         self.field_of(o, attr).unwrap_or_else(|| self.unknown())
+    }
+
+    /// 関数・クラスの名前を、値として読んでいる。
+    fn name_as_value(&mut self, st: &State, e: &Expr, name: &str) {
+        if let Some(i) = st.find(name) {
+            if let Some(f) = st.slots[i].decl.func.clone() {
+                self.check_value_use(&[f], None, e.anchor_span());
+            }
+            return;
+        }
+        let fns = self.tables.fns.get(&*self.reg.resolve(name)).cloned().unwrap_or_default();
+        let class = if name == "Self" { self.self_class.clone() } else { self.class_named(name) };
+        self.check_value_use(&fns, class.as_ref(), e.anchor_span());
+    }
+
+    /// クラスの名前を比べるだけの所（`isinstance(x, C)`・`type(x) == C`）の式。値として渡してはいない。
+    pub(super) fn eval_class_operand(&mut self, st: &mut State, e: &Expr) -> ValueId {
+        match e {
+            Expr::Ident { name, .. } if st.find(name).is_none() && self.class_named(name).is_some() => self.unknown(),
+            Expr::Attr { object, attr, .. } if dotted(object).and_then(|p| self.reg.scopes.module_member(&p, attr)).is_some_and(|q| self.tables.classes.contains_key(&q)) => {
+                self.unknown()
+            }
+            Expr::Tuple(items) => {
+                items.iter().for_each(|i| {
+                    self.eval_class_operand(st, i.expr());
+                });
+                self.unknown()
+            }
+            e => self.eval(st, e),
+        }
     }
 
     /// `a and b` / `a or b`。`b` を見るのは、`a` が真（`or` なら偽）のときだけ。
@@ -355,6 +433,11 @@ impl<'a> Flow<'a> {
 
     fn subscript(&mut self, st: &mut State, object: &Expr, index: &Expr) -> ValueId {
         let o = self.eval(st, object);
+        if let Some(fs) = self.info(o).class.as_ref().and_then(|c| c.methods.get("__getitem__")).cloned() {
+            let i = self.eval(st, index);
+            return self.call_known(st, &fs, Some(o), Some(object), &[], &[Arg::plain(index, i)], object.anchor_span());
+        }
+        self.check_untyped(o, "__getitem__", object.anchor_span());
         if let Expr::Slice { begin, end, step } = index {
             return self.slice(st, o, begin.as_deref(), end.as_deref(), step.as_deref());
         }
@@ -533,7 +616,7 @@ impl<'a> Flow<'a> {
     // ── 型 ────────────────────────────────────────────────────────────────────
 
     /// `v is T`。
-    pub(super) fn is_type(&mut self, v: ValueId, t: &str) -> Cond {
+    pub(super) fn is_type(&mut self, st: &State, v: ValueId, t: &str) -> Cond {
         // ⚠ 「`None` ではない」とは言わない。値が持つもの（長さ・クラス）は、別の枝で絞り込んだ型から付いたものかもしれない
         if t == "None" && self.info(v).is_none {
             return Cond::True;
@@ -544,7 +627,8 @@ impl<'a> Flow<'a> {
             return c;
         }
         // `x is C<|3|>` は、`C` で、値の引数も一致すること
-        let env = Env { module: Rc::clone(&self.module), ..Env::default() };
+        let env = self.local_env(st, true);
+        self.check_ann(&ty, None, &Place { env: &env, params: &[], in_type: false });
         match self.shape_of(&ty, &env) {
             Shape::Named { name, values: Some(vs), .. } => {
                 let mut all = vec![c];
@@ -579,67 +663,16 @@ impl<'a> Flow<'a> {
     }
 }
 
+/// `Box[int]` の綴り（型検査が具体化したクラスの名前）。
+pub(super) fn template_spelling(base: &Expr, type_args: &[String]) -> String {
+    format!("{}[{}]", dotted(base).unwrap_or_default(), type_args.join(", "))
+}
+
 /// `a.b.c`（名前だけの道）の書き方。
 pub(super) fn dotted(e: &Expr) -> Option<String> {
     match e {
         Expr::Ident { name, .. } => Some(name.clone()),
         Expr::Attr { object, attr, .. } => Some(format!("{}.{attr}", dotted(object)?)),
         _ => None,
-    }
-}
-
-/// 式の短い書き方（エラーの文面用）。
-pub(super) fn text(e: &Expr) -> String {
-    let args = |xs: &[crate::ast::CallArg]| {
-        let xs: Vec<String> = xs
-            .iter()
-            .map(|a| match a {
-                crate::ast::CallArg::Positional(e) => text(e),
-                crate::ast::CallArg::Keyword { name, value } => format!("{name} = {}", text(value)),
-                crate::ast::CallArg::Spread(e) => format!("*{}", text(e)),
-                crate::ast::CallArg::KwSpread(e) => format!("**{}", text(e)),
-                crate::ast::CallArg::Variadic(_) => "..".to_string(),
-            })
-            .collect();
-        xs.join(", ")
-    };
-    match e {
-        Expr::Int(k) => k.to_string(),
-        Expr::Float(x) => format!("{x:?}"),
-        Expr::Bool(b) => if *b { "True" } else { "False" }.to_string(),
-        Expr::None => "None".to_string(),
-        Expr::Str(s) if s.chars().count() <= 20 => format!("\"{s}\""),
-        Expr::Str(_) => "\"..\"".to_string(),
-        Expr::Ident { name, .. } => name.clone(),
-        Expr::LocalVar(n) => format!("local::{n}"),
-        Expr::Attr { object, attr, .. } => format!("{}.{attr}", text(object)),
-        Expr::Subscript { object, index, .. } => format!("{}[{}]", text(object), text(index)),
-        Expr::Slice { begin, end, step } => {
-            let part = |e: &Option<Box<Expr>>| e.as_deref().map(text).unwrap_or_default();
-            let tail = step.as_deref().map(|s| format!(":{}", text(s))).unwrap_or_default();
-            format!("{}:{}{tail}", part(begin), part(end))
-        }
-        Expr::Call { func, args: xs, .. } => format!("{}({})", text(func), args(xs)),
-        Expr::BinOp { op, left, right, .. } => {
-            let side = |x: &Expr| match x {
-                Expr::BinOp { op: inner, .. } if inner != op => format!("({})", text(x)),
-                x => text(x),
-            };
-            format!("{} {} {}", side(left), op.as_str(), side(right))
-        }
-        Expr::UnaryOp { op, operand } => {
-            let o = match operand.as_ref() {
-                Expr::BinOp { .. } => format!("({})", text(operand)),
-                x => text(x),
-            };
-            match op {
-                UnaryOp::Neg => format!("-{o}"),
-                UnaryOp::Not => format!("not {o}"),
-                UnaryOp::BitNot => format!("~{o}"),
-            }
-        }
-        Expr::List(xs, _) if xs.len() <= 4 => format!("[{}]", xs.iter().map(|x| text(x.expr())).collect::<Vec<_>>().join(", ")),
-        Expr::List(..) => "[..]".to_string(),
-        _ => "..".to_string(),
     }
 }

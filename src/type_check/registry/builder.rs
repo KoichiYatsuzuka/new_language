@@ -204,6 +204,7 @@ impl TypeRegistryBuilder {
     /// 収集を終えてレジストリを凍結する。
     pub(in crate::type_check) fn build(mut self) -> TypeRegistry {
         self.reg.link_py_class_homes();
+        self.reg.scopes.link_submodule_names();
         self.reg
     }
 

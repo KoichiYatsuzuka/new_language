@@ -4,6 +4,7 @@
 /// The output is valid `.ar` syntax and is used by the type checker and VS Code
 /// extension to inspect a compiled module without its implementation.
 use crate::ast::{Accessibility, FieldKind, Param, Stmt, TemplateParam};
+use crate::dep_syntax::{self, DepSig};
 
 /// Generate a `.ars` stub string from a parsed program's top-level statements.
 pub fn generate_stub(stmts: &[Stmt]) -> String {
@@ -80,7 +81,7 @@ fn top_level_stub(stmt: &Stmt) -> Option<String> {
             template_params,
             params,
             return_type,
-            is_abstract,
+            dep,
             ..
         } => Some(fn_stub(
             name,
@@ -88,7 +89,7 @@ fn top_level_stub(stmt: &Stmt) -> Option<String> {
             params,
             return_type.as_deref(),
             0,
-            *is_abstract,
+            dep.as_deref(),
             false, // トップレベル関数に static は無い
         )),
 
@@ -111,8 +112,11 @@ fn top_level_stub(stmt: &Stmt) -> Option<String> {
             template_params,
             bases,
             body,
+            dep,
             ..
-        } => Some(class_stub(name, template_params, bases, body)),
+        } => Some(class_stub(name, template_params, dep.as_deref(), bases, body)),
+
+        Stmt::TagDef { name, by, span: _ } => Some(format!("tag {name} by {by}\n")),
 
         Stmt::TraitDef { src: _,
             name,
@@ -137,16 +141,18 @@ fn fn_stub(
     params: &[Param],
     return_type: Option<&str>,
     indent_level: usize,
-    _is_abstract: bool,
+    dep: Option<&DepSig>,
     is_static: bool,
 ) -> String {
     let i = ind(indent_level);
-    let tparams = template_params_str(template_params);
+    let tparams = template_params_str(template_params) + &dep.map(dep_syntax::params_text).unwrap_or_default();
+    // 前提条件（`{0 <= i}`）は `)` の後
+    let cond = dep.and_then(|d| d.cond.as_ref()).and_then(dep_syntax::text).map(|c| format!(" {{{c}}}")).unwrap_or_default();
     let pstr = params_str(params);
     let ret = return_type.map(|r| format!(" -> {r}")).unwrap_or_default();
     let body_i = ind(indent_level + 1);
     let stat = if is_static { "static " } else { "" };
-    format!("{i}{stat}fn {name}{tparams}({pstr}){ret}:\n{body_i}...\n")
+    format!("{i}{stat}fn {name}{tparams}({pstr}){cond}{ret}:\n{body_i}...\n")
 }
 
 /// ジェネレータ定義のスタブ文字列（`gen name(...) -> T:\n    ...`）を生成する。
@@ -171,10 +177,11 @@ fn gen_stub(
 fn class_stub(
     name: &str,
     template_params: &[TemplateParam],
+    dep: Option<&DepSig>,
     bases: &[String],
     body: &[Stmt],
 ) -> String {
-    let tparams = template_params_str(template_params);
+    let tparams = template_params_str(template_params) + &dep.map(dep_syntax::params_text).unwrap_or_default();
     let bases_str = if bases.is_empty() {
         String::new()
     } else {
@@ -286,7 +293,7 @@ fn class_body_item_stub(stmt: &Stmt, indent_level: usize) -> Option<(Accessibili
             template_params,
             params,
             return_type,
-            is_abstract,
+            dep,
             is_static,
             access,
             ..
@@ -307,7 +314,7 @@ fn class_body_item_stub(stmt: &Stmt, indent_level: usize) -> Option<(Accessibili
                 params,
                 return_type.as_deref(),
                 indent_level,
-                *is_abstract,
+                dep.as_deref(),
                 *is_static,
             );
             Some((access.clone(), text))

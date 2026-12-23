@@ -940,6 +940,24 @@ pub struct ClassSlots {
 
 
 impl ClassValue {
+    /// 呼ぶ側が示す条件を持つメソッド `name` の、条件を実行時に確かめる入口の名前（dependent_types_plan.md の 3-4）。
+    /// 依存型の構文を読んでいなければ、表を引かない。
+    pub(crate) fn checked_entry(&self, name: &str) -> Option<String> {
+        self.entry_named(crate::dep_syntax::CHECKED, name)
+    }
+
+    /// 型に `<| |>` を持つ `mut` フィールド `name` の、長さを確かめてから書く入口の名前。
+    pub(crate) fn checked_setter(&self, name: &str) -> Option<String> {
+        self.entry_named(crate::dep_syntax::CHECKED_SET, name)
+    }
+
+    fn entry_named(&self, prefix: &str, name: &str) -> Option<String> {
+        if !crate::dep_syntax::seen() {
+            return None;
+        }
+        Some(format!("{prefix}{name}")).filter(|n| self.methods.contains_key(n))
+    }
+
     /// このクラスが `type_name` か、その派生か（`except` の照合・`x is T`・フィールドの型検査）。
     ///
     /// ⚠⚠ **`Exception` はすべての例外の基底**（フェーズ10 10-19・Python と同じ）。組み込みの例外

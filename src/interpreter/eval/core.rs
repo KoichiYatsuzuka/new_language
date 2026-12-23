@@ -243,6 +243,7 @@ impl Interpreter {
             // ⚠ メタ関数の外の `code:` はパースで弾く（1-6）ので、ここへ来るのは
             //   展開されなかったメタ関数の中身だけ。黙って無視せず明示エラーにする。
             //   ⚠ 以前の文面は行継続が壊れて改行と空白の連続が混ざっていた（3-9）。
+            Expr::Dep(_) => Err(crate::dep_syntax::not_lowered()),
             Expr::CodeBlock(_) => Err(
                 "MetaError: a `code:` block reached run time (it is only valid inside a \
                  metafunction, which the expander removes before the program runs)"

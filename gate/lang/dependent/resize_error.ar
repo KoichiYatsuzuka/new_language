@@ -1,0 +1,72 @@
+# resize_error.ar — 長さを宣言したものの長さは、一時値や呼び先を通しても変えられない（dependent_types_plan.md の D-9）
+fn at3(let xs: list[int]) {len(xs) == 3} -> int:
+    return xs[2]
+
+mut ys: list[int]<|3|> = [1, 2, 3]
+
+fn low() -> list[int]:
+    return ys
+
+fn touch(mut xs: list[int]) -> None:
+    xs.append(9)
+
+fn same(mut xs: list[int]) -> list[int]:
+    return xs
+
+class Q<|N: int|>:
+    mut xs: list[int]<|N|>
+
+    fn data(mut self) -> list[int]:
+        return self.xs
+
+fn temporaries() -> None:
+    low().append(1)                                 # expect: static SizedListResize
+    touch(low())                                    # expect: static SizedListResize
+    mut q = Q([1, 2, 3])
+    touch(q.data())                                 # expect: static SizedListResize
+    q.data().append(2)                              # expect: static SizedListResize
+    touch(ys)                                       # expect: static SizedListResize
+    ys += [1]                                       # expect: static SizedListResize
+    ys[0:1] = [4, 5]                                # expect: static SizedListResize
+    mut copy = q.data()        # 束縛は写すので、長さを変えてよい
+    touch(copy)
+
+# ── 長さを書いた `mut` の仮引数は、呼んでいる間に外から長さが変わってはいけない
+mut free = [1, 2, 3]
+
+fn grow() -> None:
+    free.append(1)
+
+fn needs3<|N: int|>(mut xs: list[int]<|N|>) {N == 3} -> int:
+    grow()
+    return at3(xs)                                  # expect: static ConditionUnproven
+
+fn pair<|N: int|>(mut xs: list[int]<|N|>, mut zs: list[int]) -> None:
+    zs.append(1)
+    xs[0] = 1
+
+class Box:
+    mut xs: list[int]
+
+    fn fill<|N: int|>(mut self, mut v: list[int]<|N|>) -> None:
+        self.xs.append(1)
+
+fn steady() -> None:
+    if len(free) == 3:
+        needs3(free)                                # expect: static ConditionUnproven
+    mut a = [1, 2]
+    pair(a, a)                                      # expect: static ConditionUnproven
+    mut b = Box([1])
+    b.fill(b.xs)                                    # expect: static ConditionUnproven
+
+# ── 入れ子のクラスのフィールド
+class Outer:
+    mut q: Q<|2|>
+
+    fn inner(mut self) -> Q<|2|>:
+        return self.q
+
+fn nested() -> None:
+    mut p = Outer(Q([1, 2]))
+    p.inner().xs.append(3)                          # expect: static SizedListResize
+    p.q.xs = [1, 2, 3]                              # expect: static ConditionFalse

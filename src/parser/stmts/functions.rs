@@ -76,6 +76,7 @@ impl Parser {
         if !template_params.is_empty() {
             self.known_templates.insert(name.clone());
         }
+        let values = self.parse_value_params()?;
         let params = self.parse_param_list()?;
         // 可変長パラメータは1つのみ・末尾にのみ配置可能
         let variadic_count = params.iter().filter(|p| p.variadic).count();
@@ -91,6 +92,9 @@ impl Parser {
         }
         // デフォルト値なしのパラメータがデフォルト値ありのパラメータの後に来ていないか検証
         Self::validate_param_defaults(&params)?;
+        self.reject_same_names(&values, params.iter().map(|p| ("a parameter", p.name.as_str())))?;
+        self.reject_same_names(&values, template_params.iter().map(|t| ("a type parameter", t.name.as_str())))?;
+        let dep = self.parse_dep_sig(values)?;
         // `-> 戻り値型` があればパース
         let return_type = if *self.current() == Token::Arrow {
             self.advance();
@@ -151,6 +155,7 @@ impl Parser {
             is_class_method,
             decorators,
             access: Accessibility::Public,
+            dep,
         })
     }
 
@@ -172,6 +177,7 @@ impl Parser {
         let decl_h = self.note_def(&name, crate::parser::editor_hooks::EditorKind::Generator);
         // テンプレートパラメータをパース（なければ空 Vec）
         let template_params = self.parse_template_params()?;
+        self.reject_dep_sig("a generator function")?;
         self.eat(&Token::LParen)?;
         let mut params = Vec::new();
         // 引数リストをパース。self 以外の mut パラメータはエラー
@@ -205,6 +211,7 @@ impl Parser {
             ));
         }
         Self::validate_param_defaults(&params)?;
+        self.reject_dep_sig("a generator function")?;
         // `-> yield型` があればパース
         let yield_type = if *self.current() == Token::Arrow {
             self.advance();
