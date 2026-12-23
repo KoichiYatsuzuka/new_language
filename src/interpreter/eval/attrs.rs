@@ -3,7 +3,7 @@
 use {
     crate::ast::{Accessibility, Expr},
     crate::interpreter::{
-        Interpreter, Value,
+        value::BoundTarget, Interpreter, Value,
     },
 };
 
@@ -182,11 +182,10 @@ impl Interpreter {
     /// - 束縛メソッドは呼び先のもの。組み込みの値のメソッド（`xs.append`）は `append` / `list.append` / `None`
     ///   （CPython と同じ）。多重定義は最初の定義のもの
     fn function_attr(&self, f: &Value, attr: &str) -> Value {
-        use crate::interpreter::value::BoundTarget;
         let (name, qualname, body): (&str, Option<&str>, &[crate::ast::Stmt]) = match f {
             Value::Function(fv) => match fv.bound.as_deref() {
                 Some(b) => match &b.target {
-                    BoundTarget::Methods(ms) => {
+                    BoundTarget::Methods(ms) | BoundTarget::Class(ms) => {
                         return self.function_attr(&Value::Function(crate::interpreter::PtRef::new(ms[0].clone())), attr)
                     }
                     BoundTarget::Gen(g) => return self.function_attr(&Value::GeneratorFn(crate::interpreter::PtRef::new(g.clone())), attr),
@@ -315,10 +314,7 @@ impl Interpreter {
                 // 読める名前は型検査と同じ表（`names::BUILTIN_VALUE_METHODS`）。呼ぶと `eval_method_call_full`。
                 let kind = self.type_name(&obj);
                 if crate::type_check::names::is_builtin_value_method(kind, attr) {
-                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
-                        obj.clone(),
-                        crate::interpreter::value::BoundTarget::Builtin(attr.to_string()),
-                    ))));
+                    return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Builtin(attr.to_string())));
                 }
                 Err(format!("AttributeError: '{kind}' object has no attribute '{attr}'"))
             }
@@ -420,18 +416,12 @@ impl Interpreter {
             // ⚠ アクセス制御は**ここで**見る（呼ぶ時点では見ない・`call_bound_method` の doc）。
             let overloads = cls.methods.get(attr).unwrap().clone();
             drop(inst);
-            return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
-                obj.clone(),
-                crate::interpreter::value::BoundTarget::Methods(overloads),
-            ))));
+            return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Methods(overloads)));
         }
         // `gen` メソッド（タスク 1-10）。呼ぶとジェネレータ（`obj.gen_m(..)` と同じ）。
         if let Some(gen_fn) = cls.gen_methods.get(attr).cloned() {
             drop(inst);
-            return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
-                obj.clone(),
-                crate::interpreter::value::BoundTarget::Gen(gen_fn),
-            ))));
+            return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Gen(gen_fn)));
         }
         Err(format!(
             "AttributeError: '{}' object has no attribute '{attr}'",
@@ -464,12 +454,13 @@ impl Interpreter {
         // 呼ぶと `bridge.Calculator.Sqrt(..)` と同じ入口（`eval_class_method`）で C# へ届く（open_bugs.md #50 の ①。
         // 以前はスタブの空の本体の関数になり、`s on bridge.Calculator.Sqrt` の `emit` が黙って何もしなかった）。
         if cls.methods.contains_key(attr) && crate::interpreter::cs_values::bridge_path_of(cls.rc()).is_some() {
-            return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
-                obj.clone(),
-                crate::interpreter::value::BoundTarget::Builtin(attr.to_string()),
-            ))));
+            return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Builtin(attr.to_string())));
         }
         if let Some(overloads) = cls.methods.get(attr) {
+            // `class_method` はクラスを束縛した関数（open_bugs.md の #82）
+            if cls.class_method_names.contains(attr) {
+                return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Class(overloads.clone())));
+            }
             return Ok(if overloads.len() == 1 {
                 Value::Function(crate::interpreter::PtRef::new(overloads[0].clone()))
             } else {
@@ -939,10 +930,7 @@ fn cs_object_attr(obj: &Value, obj_data: &crate::interpreter::value::CsObjectDat
         ov.iter().all(|f| f.params.iter().any(|p| p.name != "self"))
     });
     if takes_args {
-        return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
-            obj.clone(),
-            crate::interpreter::value::BoundTarget::Builtin(attr.to_string()),
-        ))));
+        return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Builtin(attr.to_string())));
     }
     // C# property getter: dispatch as zero-arg instance method.
     let class_name = obj_data.class_name.clone();

@@ -488,7 +488,10 @@ A `const` is immutable as a whole: writing into it (element / field / mutating m
 
 ### Static methods
 
-A `static` method called on an instance → `StaticMethodOnInstance` error. Static methods must be called on the class name directly.
+A `static` or `class_method` function called on (or read from) an instance → `StaticMethodOnInstance` error
+(`check_class_function_on_instance`; not for CPython classes). They must be reached through the class name. Read as a value, `C.m` is typed
+by `class_function_type` (open_bugs.md #82, 2026-12-23): `class_method` without `cls`, `static` as written, an ordinary method with the
+instance as the first parameter.
 
 ### `Self` type
 
@@ -765,7 +768,7 @@ position change shows up there as an intended diff.
 | `ModifyConst { owner, member }` | Writing **into** a `const` — element / field / mutating method — wherever the `const` sits on the path (`C.L[0] = ..`, `c.O.x = ..`, `self.L.append(..)`, `m.L[0] = ..`). `const_on_path` (`scope.rs`); `path_is_mutable` also answers "immutable" for such paths, so passing them to a `mut` parameter fails too |
 | `PrivateAccessError { member_name, class_name }` | Accessing a `private` member from outside the class |
 | `ProtectedAccessError { member_name, class_name }` | Accessing a `protected` member from a non-subclass |
-| `StaticMethodOnInstance { method_name, class_name }` | Calling a `static` method on an instance |
+| `StaticMethodOnInstance { method_name, class_name, class_method }` | Calling or reading a `static` / `class_method` function on an instance |
 | `BlockReturnInLoopExpr` | `block_return` used directly in a `for`/`while` expression body |
 | `InvalidRaiseType { got }` | `raise expr` where `expr` does not implement trait `Error` |
 | `FieldsNotInitialized { class_name, fields, return_line }` | A user-written `__init__` can finish (end of the body or a `return`) without assigning a `let` / `mut` field — own, trait's, or `Error.message` (`stmt/check/field_init.rs`, open_bugs.md #21). Only `self.f = ..` / `self::T.f = ..` written in `__init__` count; paths ending in `raise` are ignored |

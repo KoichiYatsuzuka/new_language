@@ -61,6 +61,7 @@ fn copy_class_members(reg: &mut TypeRegistry, name: &str, original: &str) {
     copy(&mut reg.class_field_details, name, original);
     copy(&mut reg.class_member_access, name, original);
     copy(&mut reg.class_static_methods, name, original);
+    copy(&mut reg.class_class_methods, name, original);
     copy(&mut reg.class_bases, name, original);
     copy(&mut reg.class_base_args, name, original);
 }

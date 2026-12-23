@@ -223,6 +223,7 @@ impl Interpreter {
             }
             let owner = match &b.receiver {
                 Value::Instance(i) => i.borrow().class().name.clone(),
+                Value::Class(c) => c.name.clone(),
                 other => self.type_name(other).to_string(),
             };
             // `getattr` が返す、条件を確かめる入口（dependent_types_plan.md の 3-4）は、元のメソッドの名前で見せる

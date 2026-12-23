@@ -19,6 +19,7 @@ pub(super) struct ClassMembers {
     pub(super) access: HashMap<String, Accessibility>,
     /// `static` のメソッド名。
     pub(super) static_methods: HashSet<String>,
+    pub(super) class_method_names: HashSet<String>,
 }
 
 /// trait の本体のメンバー。
@@ -117,6 +118,7 @@ pub(super) fn class_members(body: &[Stmt]) -> ClassMembers {
             Stmt::FnDef {
                 name: mname,
                 is_static,
+                is_class_method,
                 access,
                 ..
             } => {
@@ -125,6 +127,9 @@ pub(super) fn class_members(body: &[Stmt]) -> ClassMembers {
                 }
                 if *is_static {
                     out.static_methods.insert(mname.clone());
+                }
+                if *is_class_method {
+                    out.class_method_names.insert(mname.clone());
                 }
             }
             // ⚠ `gen` メソッドのアクセス指定。`Stmt::GenDef` に `is_static` は

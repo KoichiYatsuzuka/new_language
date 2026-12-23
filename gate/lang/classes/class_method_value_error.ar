@@ -1,0 +1,34 @@
+# class_method_value_error.ar — `class_method` / `static fn` をインスタンスから使う形と、値の型の違い（open_bugs.md の #82）
+#
+# 対になる正常系: class_method_value.ar
+#
+# インスタンスからは呼べないし読めない（クラスから読む）。以前は `class_method` のほうだけ型検査を通り、実行時に必ず
+# `AttributeError` になった。クラスから読んだ関数の値の引数と戻り値も、以前は検査しなかった。
+
+class C:
+    let v: int
+    class_method fn who(let cls: type[Self]) -> str:
+        return cls.__name__
+    class_method fn add(let cls: type[Self], let n: int) -> int:
+        return n
+    static fn s(let a: int) -> int:
+        return a + 1
+    fn plus(self, let n: int) -> int:
+        return self.v + n
+    fn inner(self) -> str:
+        return self.who()   # expect: static StaticMethodOnInstance
+
+let c = C(1)
+c.who()   # expect: static StaticMethodOnInstance
+let h = c.who   # expect: static StaticMethodOnInstance
+let g = c.s   # expect: static StaticMethodOnInstance
+
+let add = C.add
+add("x")   # expect: static CallArgTypeMismatch
+add()   # expect: static CallArgCountMismatch
+let t: str = add(1)   # expect: static AnnotationMismatch
+let s = C.s
+s("x")   # expect: static CallArgTypeMismatch
+let plus = C.plus
+plus(3, 1)   # expect: static CallArgTypeMismatch
+let f: function[let int]->str = C.add   # expect: static AnnotationMismatch

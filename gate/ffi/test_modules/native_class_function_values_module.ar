@@ -1,0 +1,58 @@
+# native_class_function_values_module.ar — ../native_class_function_values.ar の部品（コンパイル済み）。クラスから読んだ関数の値（`C.m`）を
+# 機械語の関数の中で使う（open_bugs.md の #82）
+class C:
+    let v: int
+    class_method fn who(let cls: type[Self]) -> str:
+        return cls.__name__
+    class_method fn add(let cls: type[Self], let n: int, let m: int = 10) -> int:
+        return n + m
+    class_method fn one(let cls: type[Self], let n: int) -> int:
+        return n + 100
+    class_method fn mk(let cls: type[Self], let v: int) -> Self:
+        return cls(v)
+    static fn s(let a: int) -> int:
+        return a + 1
+    fn plus(self, let n: int) -> int:
+        return self.v + n
+
+fn f_who() -> str:
+    let h = C.who
+    return h()
+
+fn f_add(let n: int) -> int:
+    let h = C.add
+    return h(n) + h(n, 1)
+
+fn f_mk(let n: int) -> int:
+    let h = C.mk
+    let c = h(n)
+    return c.v
+
+fn f_s(let n: int) -> int:
+    let h = C.s
+    return h(n)
+
+fn f_plus(let n: int) -> int:
+    let h = C.plus
+    return h(C(n), 5)
+
+fn apply(let f: function[let int]->int, let n: int) -> int:
+    return f(n)
+
+fn f_pass(let n: int) -> int:
+    return apply(C.one, n) + apply(C.s, n)
+
+fn f_map(let xs: list[int]) -> list[int]:
+    mut out: list[int] = []
+    for v in map(C.s, xs):
+        out.append(v)
+    for v in map(C.one, xs):
+        out.append(v)
+    return out
+
+fn f_list() -> list[int]:
+    let fs = [C.one, C.s]
+    return [f(1) for f in fs]
+
+fn f_ret() -> function[let int]->int:
+    return C.one

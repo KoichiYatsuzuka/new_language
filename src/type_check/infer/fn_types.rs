@@ -84,7 +84,7 @@ impl TypeChecker {
     /// - **レシーバが不変**（パスの根が `let` / `freeze`）で、メソッドがレシーバを書き換える（`mut self` /
     ///   `MUTATING_COLLECTION_METHODS`）なら `mutates_immutable` を付ける。呼ぶと `MutatingMethodOnImmutable`
     ///   （`c.add(1)` と同じエラー）。束縛すること自体はエラーにしない
-    /// - クラスの値から読む `C.m` は束縛しない関数なので対象外（`None`）
+    /// - クラスの値から読む `C.m` は [`Self::class_function_type`]
     pub(super) fn bound_method_type(
         &mut self,
         object: &Expr,
@@ -118,7 +118,7 @@ impl TypeChecker {
             });
         }
         if matches!(obj_ty, InferredType::TypeValOf(_)) {
-            return None;
+            return self.class_function_type(&class_subst?.0, attr);
         }
         let (class, map) = class_subst?;
         let sigs = self.collect_class_method_sigs(class).remove(attr)?;
@@ -130,7 +130,12 @@ impl TypeChecker {
             [sig] => Self::fn_type_of_sig(sig, skip),
             _ => None,
         }
-        .map(|t| crate::type_check::type_subst::subst_type_params(&t, map))
+        .map(|t| {
+            // `Self` はレシーバのクラス（直接の呼び出しの結果と同じ・`methods.rs`）
+            let mut map = map.clone();
+            map.insert("Self".to_string(), Self::instance_type_of(class));
+            crate::type_check::type_subst::subst_type_params(&t, &map)
+        })
         .unwrap_or(InferredType::Function {
             params: None,
             return_type: Box::new(InferredType::Unresolved),
@@ -149,6 +154,31 @@ impl TypeChecker {
             },
             other => other,
         })
+    }
+
+    /// クラスの値から読んだ関数 `C.m` の型: `class_method` は `cls` を除いた仮引数（クラスを束縛した値になる）、`static` はそのまま、
+    /// ふつうのメソッドは第 1 引数が `C` の関数（束縛しない）。多重定義・可変長はシグネチャ未確定の関数型。Python のクラスは対象外。
+    ///
+    /// ⚠ 以前は `Unresolved` で、`let h = C.add` のあとの `h("x")` も `let f: function[let int]->str = C.add` も検査を通っていた
+    ///   （open_bugs.md の #82・2026-12-23）
+    fn class_function_type(&self, class: &str, attr: &str) -> Option<InferredType> {
+        if self.registry.is_cpython_class(class) {
+            return None;
+        }
+        let sigs = self.collect_class_method_sigs(class).remove(attr)?;
+        let unknown = InferredType::Function { params: None, return_type: Box::new(InferredType::Unresolved), mutates_immutable: None };
+        let [sig] = sigs.as_slice() else { return Some(unknown) };
+        let class_method = self.registry.is_class_method(class, attr);
+        let mut ty = Self::fn_type_of_sig(sig, usize::from(class_method));
+        if let (false, false, Some(InferredType::Function { params: Some(ps), .. })) =
+            (class_method, self.registry.is_static_method(class, attr), &mut ty)
+        {
+            if let Some(receiver) = ps.first_mut() {
+                receiver.ty = Self::instance_type_of(class);
+            }
+        }
+        let map = std::collections::HashMap::from([("Self".to_string(), Self::instance_type_of(class))]);
+        Some(ty.map(|t| crate::type_check::type_subst::subst_type_params(&t, &map)).unwrap_or(unknown))
     }
 
     /// `Box[int]` を**呼び出さずに**値として使う形（`let c = Box[int]` 等）。

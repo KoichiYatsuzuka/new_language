@@ -751,7 +751,8 @@ print(c.get == c.get)                # True（同じレシーバの同じメソ�
   束縛した関数の値が不変（`let add = ..`）であることと、それがレシーバを書き換えることは別の話です。
 - アクセス制御は**読んだ時点で**見ます（クラスの中で `self._key` を取り出してコールバックに渡せば、外で呼ばれても通る）。
 - 表示は `<bound method Counter.add of <Counter object at 0x..>>`。シグナルの `off` も同じ照合で外れます。
-- クラスから読む `C.method` は従来どおり束縛しない関数です（`C.method(obj, ..)` で呼ぶ）。
+- クラスから読む `C.method` は束縛しない関数です（第 1 引数がインスタンス・`let f = C.method` のあと `f(obj, ..)`）。
+  `class_method` はクラスを束縛した関数になります（[05_functions.md](05_functions.md) の「`static fn` と `class_method fn`」）。
 - `gen` メソッドも読めます（呼ぶとジェネレータ）。組み込みの値のメソッドも読めます（`push = out.append` /
   `"s".upper` / `d.items` / `seen.add`。同じ値を書き換えます。`complex` の `real` のような値の属性は読めません）。表示は `<built-in method append of list object at 0x..>`。
 - **型**: `c.add` は `self` を除いたシグネチャの関数型（`function{let k: int}->int`）で、引数・戻り値を静的に検査します

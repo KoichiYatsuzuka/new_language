@@ -19,6 +19,26 @@ pub(super) struct Receiver {
 }
 
 impl TypeChecker {
+    /// `class` のインスタンスから、クラスの関数 `attr`（`static fn` / `class_method fn`）を呼ぶ・読むのは `StaticMethodOnInstance`。
+    ///
+    /// ⚠ Python のクラスの静的メソッド・クラスメソッドはインスタンスからも使える（CPython と同じ・known_bugs.md の #5）。
+    /// ⚠ 以前は `static fn` の呼び出しだけを見ていて、`c.who()`（`class_method`）と値としての読み（`let f = c.who`）は、型検査を通って
+    ///   必ず実行時の `AttributeError` になっていた（open_bugs.md の #82・2026-12-23）。
+    pub(in crate::type_check) fn check_class_function_on_instance(&mut self, class: &str, attr: &str, span: &Span) {
+        let class_method = self.registry.is_class_method(class, attr);
+        if !(class_method || self.registry.is_static_method(class, attr)) || self.registry.is_cpython_class(class) {
+            return;
+        }
+        self.report_error(StaticTypeError {
+            kind: TypeErrorKind::Call(CallError::StaticMethodOnInstance {
+                method_name: attr.to_string(),
+                class_name: class.to_string(),
+                class_method,
+            }),
+            span: Some(span.clone()),
+        });
+    }
+
     /// `x.f(..)` のレシーバ `x` を 1 度だけ推論し、メソッドの有無・アクセス制御・可変性を検査する。
     ///
     /// 対象: インスタンスのメソッド（`obj.method()`）・クラスのメソッド（`ClassName.method()`）・メソッドの連鎖
@@ -90,17 +110,8 @@ impl TypeChecker {
             _ => None,
         };
         if let Some(cls_name) = cls_name_opt {
-            let is_static = self.registry.is_static_method(&cls_name, attr.as_str());
-            // StaticMethodOnInstance: only report when called on an instance
-            // ⚠ Python のクラスの静的メソッドはインスタンスからも呼べる（CPython と同じ・known_bugs.md の #5）。
-            if is_static && is_instance && !self.registry.is_cpython_class(&cls_name) {
-                self.report_error(StaticTypeError {
-                    kind: TypeErrorKind::Call(CallError::StaticMethodOnInstance {
-                        method_name: attr.clone(),
-                        class_name: cls_name.clone(),
-                    }),
-                    span: Some(span.clone()),
-                });
+            if is_instance {
+                self.check_class_function_on_instance(&cls_name, attr, span);
             }
             // アクセス制御（`infer` の属性の読みと同じ）。⚠ クラス経由の呼び出し
             // （`Cls.m()`・静的メソッド）も同じく見る（10-6）。

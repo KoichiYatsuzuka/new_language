@@ -88,6 +88,8 @@ pub(super) struct TypeRegistry {
     trait_field_access: HashMap<String, HashMap<String, Accessibility>>,
     /// `static fn` で定義されたスタティックメソッド名。
     class_static_methods: HashMap<String, HashSet<String>>,
+    /// `class_method fn` で定義されたメソッド名（クラスから呼ぶ・`static` と同じくインスタンスからは使えない）。
+    class_class_methods: HashMap<String, HashSet<String>>,
     /// インスタンスが **CPython のオブジェクト**（実行時の `Value::PyObject`）になるクラス。`import[py]` のモジュール
     /// （CPython で実行する）で宣言したもの。Python のオブジェクトは `mut` で受ける（pandas_import_plan.md の D-3・1-2）。
     cpython_class_names: HashSet<String>,
@@ -424,6 +426,11 @@ impl TypeRegistry {
         self.class_static_methods
             .get(&*self.resolve(class))
             .is_some_and(|s| s.contains(method))
+    }
+
+    /// `class.method` が `class_method fn` として定義されているか。
+    pub(super) fn is_class_method(&self, class: &str, method: &str) -> bool {
+        self.class_class_methods.get(&*self.resolve(class)).is_some_and(|s| s.contains(method))
     }
 
     /// インスタンスが CPython のオブジェクトになるクラスか（[`Self::cpython_class_names`]）。

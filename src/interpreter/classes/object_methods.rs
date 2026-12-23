@@ -13,7 +13,8 @@ impl Interpreter {
     /// 関数など）は照らさない（呼ばれた側が受ける）。照らし方は `block_return` の実行時の照合と同じ（`value_matches_type_ann`）。
     fn check_signal_handler_arg(&self, func: &Value, val: &Value) -> Result<(), String> {
         let Value::Function(f) = func else { return Ok(()) };
-        if let Some(crate::interpreter::value::BoundTarget::Methods(fs)) = f.bound.as_deref().map(|b| &b.target) {
+        use crate::interpreter::value::BoundTarget as T;
+        if let Some(T::Methods(fs) | T::Class(fs)) = f.bound.as_deref().map(|b| &b.target) {
             if fs.len() > 1 {
                 return Ok(());
             }

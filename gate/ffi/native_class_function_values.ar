@@ -1,0 +1,24 @@
+# native_class_function_values.ar — クラスから読んだ関数の値（`C.m`）を使う関数が機械語になり、VM と同じ答えを出す（open_bugs.md の #82）
+#
+# `class_method` の値はクラスを束縛した関数（`cls` を渡さずに呼ぶ）。`static fn` はそのまま、ふつうのメソッドは第 1 引数がインスタンス。
+from ..lib.check import check_eq, check_compiled
+
+import .test_modules.native_class_function_values_module as m
+
+check_compiled([str(m.f_who), str(m.f_add), str(m.f_mk), str(m.f_s), str(m.f_plus), str(m.f_pass), str(m.f_map), str(m.f_list), str(m.f_ret)],
+    ["<native function 'f_who'>", "<native function 'f_add'>", "<native function 'f_mk'>", "<native function 'f_s'>",
+        "<native function 'f_plus'>", "<native function 'f_pass'>", "<native function 'f_map'>", "<native function 'f_list'>",
+        "<native function 'f_ret'>"], "functions that read a function from a class are compiled")
+
+check_eq(m.f_who(), "C", "the class is bound")
+check_eq(m.f_add(1), 13, "default argument")
+check_eq(m.f_mk(7), 7, "a constructor")
+check_eq(m.f_s(1), 2, "a static function")
+check_eq(m.f_plus(1), 6, "a method that takes the instance")
+check_eq(m.f_pass(1), 103, "passed as function arguments")
+check_eq(m.f_map([1, 2]), [2, 3, 101, 102], "map")
+check_eq(m.f_list(), [101, 2], "in a list")
+check_eq(m.f_ret()(3), 103, "returned from a compiled function")
+let add = m.C.add
+check_eq(add(5), 15, "read from outside the module")
+check_eq(m.apply(m.C.one, 6), 106, "passed from outside the module")

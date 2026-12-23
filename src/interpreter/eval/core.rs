@@ -561,17 +561,11 @@ impl Interpreter {
                 let cls = inst.class().clone();
                 if let Some(overloads) = cls.methods.get(&key).cloned() {
                     drop(inst);
-                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
-                        Value::Instance(inst_rc.clone()),
-                        crate::interpreter::value::BoundTarget::Methods(overloads),
-                    ))));
+                    return Ok(crate::interpreter::FnValue::bind(Value::Instance(inst_rc.clone()), crate::interpreter::value::BoundTarget::Methods(overloads)));
                 }
                 if let Some(gen_fn) = cls.gen_methods.get(&key).cloned() {
                     drop(inst);
-                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
-                        Value::Instance(inst_rc.clone()),
-                        crate::interpreter::value::BoundTarget::Gen(gen_fn),
-                    ))));
+                    return Ok(crate::interpreter::FnValue::bind(Value::Instance(inst_rc.clone()), crate::interpreter::value::BoundTarget::Gen(gen_fn)));
                 }
                 Err(format!(
                     "AttributeError: trait field '{trait_name}::{attr}' not found on '{}'",

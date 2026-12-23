@@ -67,10 +67,12 @@ pub enum CallError {
         func_name: String,
         param_name: String,
     },
-    /// `static` メソッドをインスタンス経由で呼び出した（クラス名経由でのみ呼び出せる）。
+    /// `static` / `class_method` のメソッドをインスタンス経由で呼び出した・値として読んだ（クラス名経由でのみ使える）。
     StaticMethodOnInstance {
         method_name: String,
         class_name: String,
+        /// `class_method fn` か（`static fn` でなく）
+        class_method: bool,
     },
     /// `__freeze__` メソッドを直接呼び出した（`freeze` キーワード経由でのみ使用可能）。
     DirectFreezeCall,
@@ -234,8 +236,9 @@ impl CallError {
                 "parameter {} of {} expects a mutable argument, but got an immutable value",
                 hl_q(param_name), hl_q(func_name)
             ),
-            Self::StaticMethodOnInstance { method_name, class_name } => format!(
-                "static method {} must be called on {}, not an instance",
+            Self::StaticMethodOnInstance { method_name, class_name, class_method } => format!(
+                "{} method {} must be called on {}, not an instance",
+                if *class_method { "class" } else { "static" },
                 hl_q(method_name), hl_bt(class_name)
             ),
             Self::DirectFreezeCall => format!(

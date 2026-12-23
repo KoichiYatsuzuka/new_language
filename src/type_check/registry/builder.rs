@@ -543,6 +543,9 @@ impl TypeRegistryBuilder {
         self.reg.class_fields.insert(name.to_string(), members.fields);
         self.reg.class_field_details.insert(name.to_string(), members.field_details);
         self.reg.class_member_access.insert(name.to_string(), members.access);
+        if !members.class_method_names.is_empty() {
+            self.reg.class_class_methods.insert(name.to_string(), members.class_method_names);
+        }
         if !members.static_methods.is_empty() {
             self.reg
                 .class_static_methods

@@ -470,7 +470,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `OverloadNotDistinguishable` | 同じブロックの同名の `fn` が実引数で見分けられない |
 | `TemplateMissingTypeArgs` | テンプレートを型引数なしで呼んだ |
 | `InvalidDecorator` | `@` デコレータの型が合わない |
-| `StaticMethodOnInstance` | `static fn` をインスタンスから呼んだ |
+| `StaticMethodOnInstance` | `static fn` / `class_method fn` をインスタンスから呼んだ・読んだ |
 | `SelfTypeMismatch` | `Self` 型の仮引数に別のクラス（・`new_type`）の値を渡した |
 | `NotCallable` | 呼べない値を呼んだ |
 | `YieldOutsideGenerator` | `gen` の本体の外で `yield` |

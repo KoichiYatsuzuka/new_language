@@ -334,8 +334,10 @@ pub(crate) fn copy_fn_value(rc: &FnValue, keep_return_type: bool, receiver: fn(&
         // 束縛メソッド（タスク 1-8）はレシーバもメソッドの実体も複製する（レシーバは `receiver` の写し方）。
         bound: rc.bound.as_ref().map(|b| {
             use super::BoundTarget as T;
+            let copy = |ms: &[Rc<FnValue>]| ms.iter().map(|m| Rc::new(copy_fn_value(m, false, receiver))).collect();
             let target = match &b.target {
-                T::Methods(ms) => T::Methods(ms.iter().map(|m| Rc::new(copy_fn_value(m, false, receiver))).collect()),
+                T::Methods(ms) => T::Methods(copy(ms)),
+                T::Class(ms) => T::Class(copy(ms)),
                 T::Gen(g) => T::Gen(Rc::new(g.thread_copy())),
                 T::Builtin(n) => T::Builtin(n.clone()),
             };

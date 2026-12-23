@@ -448,7 +448,10 @@ let h = MathHelper.create()
 
 - `static fn` は `self` を受けない、クラスに属する関数です。クラスの名前で呼びます。インスタンスから呼ぶと静的なエラー
   `StaticMethodOnInstance` です（型が分からないときは実行時の `AttributeError`）。
-- `class_method fn` は第 1 引数にクラス自体（`cls: type[Self]`）を受けます。
+- `class_method fn` は第 1 引数にクラス自体（`cls: type[Self]`）を受けます。`static fn` と同じく、クラスの名前で呼びます
+  （インスタンスから呼ぶ・読むと `StaticMethodOnInstance`）。
+- どちらも値として読めます。`class_method` の値はクラスを束縛した関数で、`cls` を渡さずに呼びます
+  （`let make = MathHelper.create` のあと `make()`）。引数と戻り値は静的に検査します。
 - 戻り値の `Self`（`-> Self`・`-> Option[Self]` など）は、呼ぶ側ではレシーバのクラスの型です
   （`let h: MathHelper = MathHelper.create()`）。インスタンスのメソッドも同じです。
 - ⚠ Python のモジュール（`import[py]`）のクラスの静的メソッド・クラスメソッドは、CPython と同じくインスタンスからも
@@ -481,7 +484,7 @@ let h = MathHelper.create()
 | 型引数を書かずにテンプレートを呼ぶ | 静的 |
 | 型引数が制約を満たさない | 展開時 `TemplateError` |
 | デコレータの型が合わない | 静的 `InvalidDecorator` |
-| インスタンスから `static fn` を呼ぶ | 静的 `StaticMethodOnInstance` |
+| インスタンスから `static fn` / `class_method fn` を呼ぶ・読む | 静的 `StaticMethodOnInstance` |
 | 深すぎる再帰 | 実行時 `RecursionError` |
 | `lambda`・`*args`・`/`・`yield from` | `ParseError` |
 

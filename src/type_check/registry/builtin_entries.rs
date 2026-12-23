@@ -105,6 +105,7 @@ pub(super) fn builtin_registry() -> TypeRegistry {
         class_member_access: HashMap::new(),
         trait_field_access: HashMap::new(),
         class_static_methods: HashMap::new(),
+        class_class_methods: HashMap::new(),
         cpython_class_names: HashSet::new(),
         known_protocols: HashMap::new(),
         builtin_protocols: HashSet::new(),

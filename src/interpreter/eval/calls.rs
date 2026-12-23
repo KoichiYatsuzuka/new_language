@@ -268,10 +268,11 @@ impl Interpreter {
         args: &mut [(Option<String>, Value, bool)],
         name: &str,
     ) -> Result<(), String> {
+        use crate::interpreter::value::BoundTarget;
         let params: &[crate::ast::Param] = match callee {
-            // 束縛メソッドの包みの仮引数は `self` を除いた最初の実体のもの（`FnValue::bind`）。多重定義は照合しない
+            // 束縛メソッドの包みの仮引数は `self`（`class_method` は `cls`）を除いた最初の実体のもの（`FnValue::bind`）。多重定義は照合しない
             Value::Function(f) => match f.bound.as_deref().map(|b| &b.target) {
-                Some(crate::interpreter::value::BoundTarget::Methods(fs)) if fs.len() > 1 => return Ok(()),
+                Some(BoundTarget::Methods(fs) | BoundTarget::Class(fs)) if fs.len() > 1 => return Ok(()),
                 _ => &f.params,
             },
             Value::GeneratorFn(g) => &g.params,

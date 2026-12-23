@@ -251,6 +251,9 @@ impl TypeChecker {
         });
         // メソッドを**値として**読む形（束縛メソッド・タスク 1-11）。フィールドが先（同名なら実行時もフィールド）。
         let bound = if field.is_none() && !is_callee {
+            if let (Some((class, _)), false) = (&class_subst, matches!(obj_ty, InferredType::TypeValOf(_))) {
+                self.check_class_function_on_instance(class, attr, span);
+            }
             self.bound_method_type(object, &obj_ty, attr, class_subst.as_ref())
         } else {
             None

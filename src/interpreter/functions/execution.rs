@@ -2628,6 +2628,8 @@ impl Interpreter {
         let receiver = bound.receiver.clone();
         let methods = match &bound.target {
             BoundTarget::Methods(m) => m,
+            // `class_method` は `C.m(..)` と同じ入口（クラスを第 1 引数に足す・open_bugs.md の #82）
+            BoundTarget::Class(m) => return self.eval_method_call_full(receiver, &m[0].name, evaled.to_vec(), None),
             // `gen` メソッドは `obj.gen_m(..)` と同じく不変性で振り分けない（直接呼びも振り分けない）。
             // レシーバが `mut` の値かは分からないので `let self` は保守的に複製する（`exec_fn_evaled` と同じ `true`・6-1）。
             BoundTarget::Gen(g) => return self.exec_generator_evaled(g.clone(), evaled.to_vec(), Some(receiver), true),

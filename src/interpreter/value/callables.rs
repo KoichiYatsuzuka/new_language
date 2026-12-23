@@ -572,7 +572,7 @@ impl CapturePlan {
 /// `__self__` と `__func__` を持つのと同じ）。
 #[derive(Debug)]
 pub struct BoundMethod {
-    /// レシーバ（`self` になるインスタンス・組み込みの値）。
+    /// レシーバ（`self` になるインスタンス・`cls` になるクラス・組み込みの値）。
     pub receiver: Value,
     /// 呼び先。
     pub target: BoundTarget,
@@ -583,6 +583,10 @@ pub struct BoundMethod {
 pub enum BoundTarget {
     /// クラスのメソッドの実体（1 つ以上・オーバーロードなら宣言順に全部）。
     Methods(Vec<Rc<FnValue>>),
+    /// `class_method`（レシーバはクラスの値・1 つ以上）。呼ぶと `C.m(..)` と同じ入口（`eval_class_method`）へ回り、クラスが第 1 引数に
+    /// なる。⚠ 以前は `C.m` を値として読むと束縛しない関数で、型検査は `cls` を除いた型を付けるのに、呼ぶと引数が 1 つ足りなかった
+    /// （open_bugs.md の #82・2026-12-23）。
+    Class(Vec<Rc<FnValue>>),
     /// クラスの `gen` メソッド（呼ぶとジェネレータ・タスク 1-10）。
     Gen(Rc<GeneratorFnValue>),
     /// 組み込みの値のメソッド（`xs.append` / `s.upper` / `d.items`・タスク 1-10）。名前で
@@ -594,7 +598,7 @@ impl BoundTarget {
     /// 呼び先の同一性（等値・ハッシュ）。組み込みのメソッドは名前で比べるので `None`。
     fn ptr(&self) -> Option<*const ()> {
         match self {
-            BoundTarget::Methods(m) => Some(Rc::as_ptr(&m[0]) as *const ()),
+            BoundTarget::Methods(m) | BoundTarget::Class(m) => Some(Rc::as_ptr(&m[0]) as *const ()),
             BoundTarget::Gen(g) => Some(Rc::as_ptr(g) as *const ()),
             BoundTarget::Builtin(_) => None,
         }
@@ -626,16 +630,20 @@ impl FnValue {
     /// 返すのは**本体を持たない包み**で、呼ぶと `exec_fn_evaled` の入口で
     /// `Interpreter::call_bound_method` へ回り、`receiver` が `self` になる（`obj.method(..)` と同じ実行）。
     /// 名前・仮引数（`self` を除く）・戻り値の注釈は表示と内省のために写す。
-    pub(crate) fn bind(receiver: Value, target: BoundTarget) -> Rc<FnValue> {
+    pub(crate) fn bind(receiver: Value, target: BoundTarget) -> Value {
         let (name, params, return_type, globals) = match &target {
             BoundTarget::Methods(m) => {
                 let f = &m[0];
                 (f.name.clone(), Self::params_without_self(&f.params), f.return_type.clone(), f.globals)
             }
+            BoundTarget::Class(m) => {
+                let f = &m[0];
+                (f.name.clone(), f.params.get(1..).unwrap_or_default().to_vec(), f.return_type.clone(), f.globals)
+            }
             BoundTarget::Gen(g) => (g.name.clone(), Self::params_without_self(&g.params), None, g.globals),
             BoundTarget::Builtin(n) => (n.clone(), Vec::new(), None, GLOBALS_OF_CALLER),
         };
-        Rc::new(FnValue {
+        Value::Function(super::PtRef::new(Rc::new(FnValue {
             native: Default::default(),
             capture_plan: Default::default(),
             closure: None,
@@ -651,7 +659,7 @@ impl FnValue {
             // 束縛メソッドの `__qualname__` は呼び先のもの（`Interpreter::function_attr`）。
             qualname: None,
             group: None,
-        })
+        })))
     }
 
     fn params_without_self(params: &[Param]) -> Vec<Param> {

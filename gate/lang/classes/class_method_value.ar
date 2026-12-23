@@ -1,0 +1,134 @@
+# class_method_value.ar — クラスから読んだ関数（`C.m`）の値（open_bugs.md の #82）
+#
+# 対になる禁止の形: class_method_value_error.ar
+#
+# `class_method` はクラスを束縛した関数になり、`cls` を渡さずに呼べる（CPython と同じ）。以前は束縛しない関数で、
+# 型検査は通るのに、呼ぶと引数が 1 つ足りなかった。`static fn` はそのまま、ふつうのメソッドは第 1 引数がインスタンスの関数。
+
+from ...lib.check import check_eq
+
+trait Named:
+    fn label(self) -> str:
+        return "named"
+
+class C(Named):
+    let v: int
+    static mut made: int = 0
+
+    class_method fn who(let cls: type[Self]) -> str:
+        return cls.__name__
+
+    class_method fn mk(let cls: type[Self], let v: int) -> Self:
+        cls.made += 1
+        return cls(v)
+
+    class_method fn scaled(let cls: type[Self], let v: int, let by: int = 10) -> int:
+        return v * by
+
+    class_method fn many(let cls: type[Self], let ...: int) -> int:
+        if local::args is not None:
+            return len(local::args)
+        return 0
+
+    static fn s(let a: int) -> int:
+        return a + 1
+
+    fn plus(self, let n: int) -> Self:
+        return C(self.v + n)
+
+    fn from_method(self) -> str:
+        let h = Self.who
+        return h()
+
+new_type D: C
+
+# ── 呼ぶ ──
+let who = C.who
+check_eq(who(), "C", "class bound as the first argument")
+let mk = C.mk
+let c: C = mk(3)
+check_eq(c.v, 3, "result is an instance of C")
+check_eq(C.made, 1, "the static of the class itself is changed")
+let scaled = C.scaled
+check_eq(scaled(2) + scaled(2, 3), 26, "default argument")
+let many = C.many
+check_eq(many(... = 1, 2, 3), 3, "variadic")
+check_eq(c.from_method(), "C", "read through Self in a method")
+
+# ── `new_type` から読むと、そのクラスが束縛される ──
+let dw = D.who
+let dmk = D.mk
+let d: D = dmk(4)
+check_eq(dw(), "D", "new_type is the bound class")
+check_eq(d.v, 4, "instance of the new_type")
+
+# ── `static` とふつうのメソッド ──
+let s = C.s
+let n: int = s(1)
+check_eq(n, 2, "static function")
+let plus = C.plus
+let moved: C = plus(c, 5)
+check_eq(moved.v, 8, "the first argument is the instance")
+let label = C.label
+check_eq(label(c), "named", "method of a trait")
+let bound = c.plus
+let again: C = bound(1)
+check_eq(again.v, 4, "bound method returning Self")
+
+# ── 値として渡す ──
+fn apply(let f: function[let int]->int, let x: int) -> int:
+    return f(x)
+
+class E:
+    class_method fn twice(let cls: type[Self], let x: int) -> int:
+        return x * 2
+    static fn thrice(let x: int) -> int:
+        return x * 3
+
+check_eq(apply(E.twice, 4) + apply(E.thrice, 4), 20, "as function arguments")
+check_eq([f(5) for f in [E.twice, E.thrice]], [10, 15], "in a list")
+check_eq([x for x in map(E.twice, [1, 2])], [2, 4], "map")
+check_eq([x.v for x in map(C.mk, [7, 8])], [7, 8], "map with a constructor")
+let table: dict[str, function[let int]->int] = {"twice": E.twice, "thrice": E.thrice}
+check_eq(table["twice"](6), 12, "in a dict")
+check_eq(getattr(E, "twice")(9), 18, "getattr")
+
+# ── 同じクラスの同じ関数は等しい ──
+check_eq(C.who == who, True, "same class")
+check_eq(C.who == D.who, False, "another class")
+check_eq(str(D.who), "<bound method D.who of <class 'D'>>", "display")
+
+# ── テンプレートクラス ──
+class Box[T]:
+    let item: T
+    class_method fn make(let cls: type[Self], let x: T) -> Self:
+        return cls(x)
+    static fn pair(let x: T) -> list[T]:
+        return [x, x]
+
+let make = Box[int].make
+let b: int = make(5).item
+check_eq(b, 5, "class_method of a template instance")
+let pair = Box[str].pair
+let pairs: list[str] = pair("a")
+check_eq(pairs, ["a", "a"], "static function of a template instance")
+
+# ── 多重定義 ──
+class O:
+    let v: int
+    class_method fn of(let cls: type[Self], let v: int) -> Self:
+        return cls(v)
+    class_method fn of(let cls: type[Self], let v: str) -> Self:
+        return cls(len(v))
+
+let of = O.of
+check_eq(of("abc").v, 3, "overload chosen at the call")
+check_eq(of(5).v, 5, "overload chosen at the call (int)")
+
+# ── `async` のタスクへ渡す ──
+let mng = AsyncManager(num_thread=1)
+mng <- async->int:
+    let f = scaled
+    block_return f(3)
+mng.wait_for_finish()
+check_eq(mng.results, [30], "in a task")
