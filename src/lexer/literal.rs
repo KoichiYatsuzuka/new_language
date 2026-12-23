@@ -3,6 +3,7 @@
 use crate::token::{FStrPart, Token};
 
 use super::chars::Cursor;
+use super::fstring_scan::field_end;
 
 /// 文字列のリテラルが読むエスケープ（`docs/grammar/01_lexer.md` の表）。f-string はさらに `\{` / `\}`。
 const STR_ESCAPES: &str = r#"\n \t \r \\ \' \" \0"#;
@@ -140,23 +141,13 @@ impl Cursor {
         true
     }
 
-    /// f-string の置換フィールドの中身を、`{` の後から対応する `}` まで読む（`}` は消費し、含めない）。対応する `}` が無ければ
-    /// ファイルの終わりまで読む（呼ぶ側が、文字列が閉じていないエラーにする）。
+    /// f-string の置換フィールドの中身を、`{` の後から対応する `}` まで読む（`}` は消費し、含めない・[`field_end`]）。対応する `}` が
+    /// 無ければファイルの終わりまで読む（呼ぶ側が、文字列が閉じていないエラーにする）。
     fn fstring_field(&mut self) -> String {
-        let mut src = String::new();
-        let mut depth = 1usize;
-        while let Some(ch) = self.bump() {
-            match ch {
-                '{' => depth += 1,
-                '}' => depth -= 1,
-                _ => {}
-            }
-            if depth == 0 {
-                break;
-            }
-            src.push(ch);
-        }
-        src
+        let start = self.pos;
+        let end = field_end(&self.chars, start).unwrap_or(self.chars.len());
+        self.pos = (end + 1).min(self.chars.len());
+        self.chars[start..end].iter().collect()
     }
 
     /// 文字列の内容を読み取って `String` として返す共通ルーティン。

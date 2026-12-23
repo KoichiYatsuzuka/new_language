@@ -86,27 +86,52 @@
       "name": "comment.line.number-sign.ar"
     },
     "string-interpolation": {
-      "comment": "`{expr}` of an f-string. lex_fstring reads up to the matching `}` counting nested braces and NOTHING else: a quote or `#` inside does not end it, so strings / comments are not included here.",
+      "comment": "`{expr[!conv][:spec]}` of an f-string (src/lexer/fstring_scan.rs `field_end`). Strings in the expression part are skipped as a whole (`{'{'}`, `{d[\"a\"]}` with the same quotes); in the spec a quote is an ordinary character (`{x:'>10}`).",
       "name": "meta.template.expression.ar",
       "begin": "\\{",
       "end": "\\}",
       "beginCaptures": { "0": { "name": "punctuation.definition.template-expression.begin.ar" } },
       "endCaptures": { "0": { "name": "punctuation.definition.template-expression.end.ar" } },
-      "patterns": [{ "include": "#fstring-expr" }]
+      "patterns": [
+        {
+          "comment": "`!r` right before `:` or the closing `}`",
+          "match": "![rsa](?=[:}])",
+          "name": "constant.other.format-spec.ar"
+        },
+        {
+          "comment": "`x::T.n` (trait access) is part of the expression, not a spec",
+          "match": "::(?=\\s*[\\p{L}_]\\w*\\s*\\.)",
+          "name": "keyword.operator.ar"
+        },
+        {
+          "comment": "the format spec, with its nested fields. A `:` inside brackets does not come here (fstring-expr keeps brackets as regions).",
+          "name": "constant.other.format-spec.ar",
+          "begin": ":",
+          "end": "(?=\\})",
+          "patterns": [{ "include": "#string-interpolation" }]
+        },
+        { "include": "#fstring-expr" }
+      ]
     },
     "fstring-expr": {
       "patterns": [
         {
-          "comment": "nested braces (`{ {1: 2}[1] }`) — counted like lex_fstring's depth",
+          "comment": "nested braces (`{ {1: 2}[1] }`)",
           "begin": "\\{",
           "end": "\\}",
           "patterns": [{ "include": "#fstring-expr" }]
         },
         {
-          "comment": "`!r` / `:spec` right before the closing `}`. Only when the spec has no brackets, so `a[1:2]` is not taken for one.",
-          "match": "(?:![rsa](?::[^{}\\[\\]()'\"]*)?|:[^{}\\[\\]()'\"]*)(?=\\})",
-          "name": "constant.other.format-spec.ar"
+          "comment": "brackets: a `:` inside is not the format spec. The field still ends at its `}` when a bracket is not closed.",
+          "begin": "[(\\[]",
+          "end": "[)\\]]|(?=\\})",
+          "patterns": [{ "include": "#fstring-expr" }]
         },
+        {
+          "comment": "a quote that is not closed on its line is an ordinary character (`string_end`), so it does not carry a string into the next line",
+          "match": "(?:fr|rf|rb|br|[frbm])?(?:'(?!'')(?!(?:[^'\\\\]|\\\\.)*')|\"(?!\"\")(?!(?:[^\"\\\\]|\\\\.)*\"))"
+        },
+        { "include": "#string" },
         { "include": "#keyword" },
         { "include": "#constant" },
         { "include": "#number" },

@@ -1,0 +1,6 @@
+# fstring_nested_strings_error.ar — `{式}` の中の閉じていない引用符は、式のエラーになる（後ろの行の引用符とは組にならない）
+#
+# 1 行に書いた `f"{'}"` は、`'` に対応する引用符が無いので `}` で置換フィールドが終わる。
+
+let a = f"{'}"  # expect: parse - "unterminated string literal"
+let b = 'x'

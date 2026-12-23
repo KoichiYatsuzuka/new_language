@@ -1,0 +1,34 @@
+# fstring_nested_strings.ar — f-string の `{式}` の中の文字列は、`{` / `}` も引用符も中身として読む（CPython 3.12・open_bugs.md の #56）
+#
+# 以前は文字列の中の `{` / `}` も対応を数え、`f"{'{'}"` が「文字列が閉じていない」という合わないエラーになった。
+
+from ...lib.check import check_eq
+
+let d = {"a": 1, "}": 2}
+let x = 7
+let w = 4
+
+# 括弧を含む文字列
+check_eq(f"{'{'}", "{", "an opening brace")
+check_eq(f"{'}'}", "}", "a closing brace")
+check_eq(f"<{'{' + str(x) + '}'}>", "<{7}>", "both, joined")
+check_eq(f"{d['}']}", "2", "a key")
+check_eq(f'{"{"}|{"}"}', "{|}", "the other quotes")
+
+# 外側と同じ引用符
+check_eq(f"{d["a"]}", "1", "the same quotes")
+check_eq(f"{"}"}{x}", "}7", "the same quotes around a brace")
+check_eq(f"{'''}'}'''}", "}'}", "a triple-quoted string")
+
+# エスケープ・raw・入れ子の f-string
+check_eq(f"{'\'}'}", "'}", "an escaped quote")
+check_eq(f"{len(r'\'}')}", "3", "a raw string keeps the backslash")
+check_eq(f"{f"{'}'}{x}"}", "}7", "a nested f-string")
+check_eq(f"{f'{{{x}}}'}", "{7}", "doubled braces in a nested f-string")
+
+# 書式指定の引用符はただの文字、中の置換フィールドは式
+check_eq(f"[{x:'>5}]", "[''''7]", "a quote as the fill character")
+check_eq(f"[{x:{'}'}>{w}}]", "[}}}7]", "a brace from a nested field")
+check_eq(f"{'}'!r:>{w}}|", " '}'|", "conversion and format spec")
+check_eq(f"{'{'=}", "'{'='{'", "self-documenting")
+check_eq(f"it's {x} o'clock", "it's 7 o'clock", "quotes outside the fields")

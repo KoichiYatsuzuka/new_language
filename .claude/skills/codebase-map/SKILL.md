@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (521 files, 202503 lines)
+src/  (522 files, 202585 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (250)
@@ -435,10 +435,11 @@ src/  (521 files, 202503 lines)
   lexer/
     chars.rs (103)
     editor_tokens.rs (153)
+    fstring_scan.rs (127)
     keyword.rs (162)
-    literal.rs (443)
+    literal.rs (434)
     math.rs (328)
-    mod.rs (26)
+    mod.rs (29)
     scan.rs (459)
     symbol.rs (69)
   meta_expand/
@@ -480,7 +481,7 @@ src/  (521 files, 202503 lines)
       parse/
         probe_tests.rs (148)
     exprs/
-      fstring.rs (294)
+      fstring.rs (255)
       literals.rs (283)
     imports/
       ar_modules.rs (366)
@@ -778,7 +779,7 @@ impl_python/  (50 files, 16992 lines)
     type_utils.py (82)
     types.py (335)
 
-vscode-extension/  (10 files, 3574 lines; src/ + syntaxes/ only)
+vscode-extension/  (10 files, 3599 lines; src/ + syntaxes/ only)
   src/
     analysis_store.ts (562)
     debug_runner.ts (352)
@@ -789,7 +790,7 @@ vscode-extension/  (10 files, 3574 lines; src/ + syntaxes/ only)
     wasm_host.ts (220)
     wasm_providers.ts (834)
   syntaxes/
-    arrow.tmLanguage.json (619)
+    arrow.tmLanguage.json (644)
     arrow-stub.tmLanguage.json (8)
 
 examples/  (recursive .ar counts per category)
@@ -883,7 +884,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
   IMPORT_RESOLUTION_PLAN.md (103)
-  known_bugs.md (282)
+  known_bugs.md (283)
   KNOWN_BUGS_LOG.md (285)
   known_problems.md (12)
   layout_plan.md (52)

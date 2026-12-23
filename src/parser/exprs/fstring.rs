@@ -1,7 +1,7 @@
 // parser/exprs/fstring.rs — f-string の脱糖（置換フィールドの分割・書式指定）。
 
 use crate::ast::{BinOp, Expr, Resolution};
-use crate::lexer;
+use crate::lexer::{self, field_end, string_end, trait_access_follows};
 use crate::parser::Parser;
 use crate::shared_text::SharedText;
 use crate::token::{FStrPart, Span, Token};
@@ -136,8 +136,10 @@ impl Parser {
         }
         let mut parts = Vec::new();
         let mut lit = String::new();
-        let mut chars = spec.chars();
-        while let Some(c) = chars.next() {
+        let chars: Vec<char> = spec.chars().collect();
+        let mut k = 0;
+        while let Some(&c) = chars.get(k) {
+            k += 1;
             if c != '{' {
                 lit.push(c);
                 continue;
@@ -145,25 +147,9 @@ impl Parser {
             if !lit.is_empty() {
                 parts.push(FStrPart::Lit(std::mem::take(&mut lit)));
             }
-            let mut depth = 1;
-            let mut inner = String::new();
-            for d in chars.by_ref() {
-                match d {
-                    '{' => depth += 1,
-                    '}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-                inner.push(d);
-            }
-            if depth != 0 {
-                return Err("f-string: expecting '}'".to_string());
-            }
-            parts.push(FStrPart::Expr(inner));
+            let end = field_end(&chars, k).ok_or("f-string: expecting '}'")?;
+            parts.push(FStrPart::Expr(chars[k..end].iter().collect()));
+            k = end + 1;
         }
         if !lit.is_empty() {
             parts.push(FStrPart::Lit(lit));
@@ -184,30 +170,12 @@ struct FStringField<'a> {
     spec: Option<&'a str>,
 }
 
-/// `b[at..]` が（空白を飛ばして）名前と `.` で始まるか（f-string の置換フィールドの `::` が trait 修飾アクセスか・#74）。
-fn trait_access_follows(b: &[(usize, char)], at: usize) -> bool {
-    let mut m = at;
-    while m < b.len() && b[m].1.is_whitespace() {
-        m += 1;
-    }
-    if !b.get(m).is_some_and(|&(_, c)| c.is_alphabetic() || c == '_') {
-        return false;
-    }
-    while m < b.len() && (b[m].1.is_alphanumeric() || b[m].1 == '_') {
-        m += 1;
-    }
-    while m < b.len() && b[m].1.is_whitespace() {
-        m += 1;
-    }
-    b.get(m).is_some_and(|&(_, c)| c == '.')
-}
-
 /// 置換フィールドを `式[=][!変換][:書式指定]` に分ける。括弧の中と文字列の中の `!` / `:` / `=` は式の一部
 /// （`d["a:b"]` / `x[1:2]` / `f(a=1)`）。`!=` / `==` / `<=` / `>=` は演算子。
 fn split_fstring_field(src: &str) -> Result<FStringField<'_>, String> {
     let b: Vec<(usize, char)> = src.char_indices().collect();
+    let chars: Vec<char> = src.chars().collect();
     let mut depth = 0i32;
-    let mut quote: Option<char> = None;
     let mut k = 0;
     // 式の終わり（`!` / `:` / `=` の位置か末尾）と、後ろの部分の始まり。
     let mut expr_end = src.len();
@@ -215,20 +183,13 @@ fn split_fstring_field(src: &str) -> Result<FStringField<'_>, String> {
     let mut tail = b.len();
     while k < b.len() {
         let (pos, c) = b[k];
-        if let Some(q) = quote {
-            if c == '\\' {
-                k += 2;
-                continue;
-            }
-            if c == q {
-                quote = None;
-            }
-            k += 1;
-            continue;
-        }
         let next = b.get(k + 1).map(|x| x.1);
         match c {
-            '\'' | '"' => quote = Some(c),
+            '\'' | '"' => {
+                // 閉じていなければ残り全部が式（式を読むときにエラーになる）
+                k = string_end(&chars, k, true).unwrap_or(b.len());
+                continue;
+            }
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => depth -= 1,
             '=' if depth == 0 && next == Some('=') => {
@@ -256,7 +217,7 @@ fn split_fstring_field(src: &str) -> Result<FStringField<'_>, String> {
             // `x::T.n`（trait 修飾アクセス）の `::` は式の一部（open_bugs.md #74）。式の構文解析と同じく、`::` の後ろに
             // 名前と `.` が続くときだけ（空白は字句の間なので飛ばす）。書式指定は名前と `.` で始まれない（埋め字の後ろは
             // 揃えの字 `<` / `>` / `=` / `^`）ので、`{x::>10}`（埋め字 `:`）などとはぶつからない
-            ':' if depth == 0 && next == Some(':') && trait_access_follows(&b, k + 2) => {
+            ':' if depth == 0 && next == Some(':') && trait_access_follows(&chars, k + 2) => {
                 k += 2;
                 continue;
             }
