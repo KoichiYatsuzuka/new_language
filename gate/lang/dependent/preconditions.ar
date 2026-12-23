@@ -29,3 +29,21 @@ fn add3(let a: int, let b: int, let c: int) -> int:
 let two = (1, 2)
 let rest = {"c": 3}
 check_eq([add3(*two, 3), add3(1, *two), add3(*two, **rest)], [123, 112, 123], "spread")
+
+# ── 静的メソッド・クラスメソッド: クラスの値を通して呼んでも照らす
+class Maker:
+    let v: int
+
+    static fn half(let n: int) {n >= 0} -> int:
+        return n // 2
+
+    class_method fn make(let cls: type[Self], let n: int) {n >= 0} -> Self:
+        return cls(n)
+
+    class_method fn or_zero(let cls: type[Self], let n: int) -> Self:
+        if n >= 0:
+            return cls.make(n)
+        return cls.make(0)
+
+let maker: type[Maker] = Maker
+check_eq((maker.half(5), maker.make(3).v, Maker.or_zero(-1).v, type(maker.make(1)).half(8)), (2, 3, 0, 4), "class values")

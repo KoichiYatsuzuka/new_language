@@ -1,0 +1,66 @@
+# gate/lang/dependent/definitions.ar — 定義に書く式（仮引数の既定値・クラスの初期値・`@装飾子`）と `gen` メソッドの中で、条件つきの
+# 関数を呼ぶ。条件が合えば、書いた呼び出しと同じに動く。
+from ...lib.check import check_eq
+
+fn half(let n: int) {n >= 0} -> int:
+    return n // 2
+
+let base = 7
+
+# 既定値は呼び出しのたびに、関数の外側の名前で計算する
+fn scaled(let x: int, let by: int = half(base)) -> int:
+    return x * by
+check_eq((scaled(2), scaled(2, 5)), (6, 10), "defaults")
+
+# 同じ名前の仮引数があっても、既定値が見るのは外側の変数
+fn shadowed(let base: int = half(base)) -> int:
+    return base
+check_eq((shadowed(), shadowed(1)), (3, 1), "a default does not see the parameters")
+
+class Table:
+    const ROWS: int = half(9)
+    static mut made: int = half(4)
+    let v: int
+
+    fn part(let self, let n: int) {n >= 0} -> int:
+        return self.v + n
+
+    fn at(let self, let n: int = half(6)) -> int:
+        return self.part(3) + n
+
+    gen parts(let self, let n: int) -> int:
+        if n >= 0:
+            yield self.part(n)
+        for i in range(2):
+            yield self.part(i)
+let t = Table(10)
+check_eq((Table.ROWS, Table.made, t.at()), (4, 2, 16), "class members")
+check_eq([p for p in t.parts(5)], [15, 10, 11], "a gen method")
+check_eq([p for p in t.parts(-5)], [10, 11], "a gen method, checked with if")
+
+gen halves(let n: int = half(8)) -> int:
+    if n >= 0:
+        yield half(n)
+check_eq([h for h in halves()], [2], "the default of a generator")
+
+# 装飾子の引数。装飾子を付けた関数を呼んでも、書き換えられないものの事実は残る
+fn times(let n: int) {n > 0} -> function[function]->function:
+    fn wrap(let f: function) -> function:
+        fn run(let x: int) -> int:
+            mut out = 0
+            for i in range(n):
+                out += f(x) mustbe int
+            return out
+        return run
+    return wrap
+
+@times(3)
+fn one(let x: int) -> int:
+    return x
+
+fn decorated(let n: int) -> int:
+    if n >= 0:
+        let a = one(n)
+        return a + half(n)
+    return 0
+check_eq(decorated(4), 14, "a decorated function")

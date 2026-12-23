@@ -775,6 +775,12 @@ design and measurements: `implementation_logs/dependent_types_log.md`.
   `__checked__<name>` / `__checked_set__<name>`. `--check-assume` (`AR_CHECK_ASSUME=1`) lowers `x assume T` to `T.__checked__assumed(x, place)`.
 - Errors: `ConditionFalse`, `ConditionUnproven`, `SizedListResize`, `ValueArgUndetermined`, `UnsupportedCondition`,
   `MisplacedValueArgs`, `MisplacedTag`, `ConditionLost`; a missing tag on an argument is `CallArgTypeMismatch`.
+- `!checked` and the metafunction projection `.conditions` are built by `refine/checked.rs` during metafunction expansion, before
+  any type checking: it sees only the declaration, the expanded statements before it and the enclosing class. What is tested at run
+  time comes from one place, `Tables::runtime_checks` / `definitions` (also used by the entries Python and `getattr` call).
+- A call through a class value (`cls.f(..)`, `type(x).f(..)`, `let c: type[A]`) resolves with `Flow::class_value`; an instantiated
+  template (`last[int](..)`) with `Tables::fns_in` / `class_in`. A callee that is not resolved is checked against **nothing**, so a
+  new way to name a function must be added there.
 - Tests: `gate/lang/dependent/`, `scripts/dependent_types.ps1`, unit tests in `refine/tests.rs` and `refine/flow_tests.rs`.
 
 ---

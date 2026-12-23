@@ -15,4 +15,24 @@ fn corner(let m: Mat[float]<|2, 3|>) -> float:
 
 let m = Mat[float]<|2, 3|>([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
 check_eq((m.at(1, 2), m.R, corner(m)), (6.0, 2, 3.0), "class template")
+
+# ── 条件を持つテンプレートの関数と、それを呼ぶテンプレート（定義の中の `last[T]` も照らす）
+fn last[T]<|N: int|>(let xs: list[T]<|N|>) {N > 0} -> T:
+    return xs[N - 1]
+
+fn last_or[T]<|N: int|>(let xs: list[T]<|N|>, let other: T) -> T:
+    if len(xs) > 0:
+        return last[T](xs)
+    return other
+
+fn ends[T](let xs: list[T]) -> tuple[T, T]:
+    if len(xs) == 0:
+        raise ValueError("empty")
+    return (xs[0], last[T](xs))
+
+fn cell[T]<|R: int, C: int|>(let m: Mat[T]<|R, C|>) {R > 0 and C > 0} -> T:
+    return m.at(0, 0)
+
+check_eq((last[int]([1, 2]), last_or[str]([], "none"), last_or[str](["a", "b"], "none")), (2, "none", "b"), "last")
+check_eq((ends[float]([1.5, 2.5]), cell[float](m)), ((1.5, 2.5), 1.0), "a template in a template")
 check_eq(count[int]([1, 2], [3, 4]), 2, "function template")

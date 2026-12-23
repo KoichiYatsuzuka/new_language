@@ -15,7 +15,7 @@ use super::state::{Facts, Open, Owner, Slot, State, VarDecl};
 use super::terms::{Term, Terms, ValueId};
 use super::ty::{Shape, Touch, Ty};
 use super::value::Info;
-use crate::ast::{BinOp, Expr, FieldKind, Stmt, TupleTarget};
+use crate::ast::{BinOp, Expr, FieldKind, Param, Stmt, TupleTarget};
 use crate::decl_names::DeclOrigin;
 use crate::token::Span;
 use crate::type_check::annotations::AstAnnotations;
@@ -362,6 +362,13 @@ impl<'a> Flow<'a> {
                                 self.check_fits(st, *e, t, at, &format!("an element of {what}"));
                             }
                         }
+                        // タプルの要素は、`if len(p[0]) == 2:` で確かめたことも使う
+                        _ if name == "tuple" => {
+                            for (i, t) in args.iter().enumerate().filter(|(_, t)| t.refined()) {
+                                let e = self.elem_of(v, &Poly::constant(i as i128));
+                                self.check_fits(st, e, t, at, &format!("an element of {what}"));
+                            }
+                        }
                         _ => {
                             let have = self.info(v).shape.as_deref().cloned().unwrap_or(Shape::Any);
                             for (i, t) in args.iter().enumerate().filter(|(_, t)| t.refined()) {
@@ -458,6 +465,25 @@ impl<'a> Flow<'a> {
         self.demand(st, &c, at, |f| {
             let show = |p: Option<&Poly>| p.map_or("unknown".to_string(), |p| f.terms.show(p));
             (format!("{what} must have {of} {}", show(want)), format!("its {of} is {}", show(have)))
+        });
+    }
+
+    /// `__init__` の `self.N = 式`: `N` がリストの長さなら 0 以上。ほかのメソッドは 0 以上だと思って照らしてあり、フィールドを
+    /// 代入する前でも呼べるので、ここで照らす。
+    fn check_size_init(&mut self, st: &State, target: &Expr, v: ValueId, at: Option<&Span>) {
+        let Expr::Attr { object, attr, .. } = target else { return };
+        if self.quiet > 0 || !matches!(object.as_ref(), Expr::Ident { name, .. } if name == "self") {
+            return;
+        }
+        let class = st.find("self").and_then(|i| self.info(st.slots[i].val).class.clone());
+        if !class.is_some_and(|c| c.sizes().any(|n| n == attr)) {
+            return;
+        }
+        let have = self.info(v).int.clone();
+        let c = have.clone().map_or(Cond::Opaque, Cond::Ge);
+        self.demand(st, &c, at, |f| {
+            let got = have.map_or("unknown".to_string(), |p| f.terms.show(&p));
+            (format!("`self.{attr}` is the length of a field and must be at least 0"), format!("it is {got}"))
         });
     }
 
@@ -617,6 +643,12 @@ impl<'a> Flow<'a> {
         if let Some(p) = s.position() {
             self.stmt_pos = Some(p.clone());
         }
+        for d in super::reach::decorators(s) {
+            self.eval(st, d);
+            if self.reach.outer_call(&self.module, d, &[]) {
+                self.outer_call(st);
+            }
+        }
         match s {
             Stmt::Expr(e, _) => {
                 self.eval(st, e);
@@ -664,6 +696,7 @@ impl<'a> Flow<'a> {
             }
             Stmt::AttrAssign { target, value, .. } => {
                 let v = self.eval(st, value);
+                self.check_size_init(st, target, v, value.anchor_span().or(target.anchor_span()));
                 self.write_place(st, target, v, value.anchor_span().or(target.anchor_span()));
             }
             Stmt::AttrCompoundAssign { target, op, value, .. } => {
@@ -790,15 +823,17 @@ impl<'a> Flow<'a> {
                 let names = self.reach.task_writes(&self.module, stmts);
                 self.scramble(st, &names, Touch::All);
             }
-            Stmt::GenDef { body, params, .. } => {
-                let mut inner = self.enter_scope(st, true);
-                for p in params {
-                    let v = self.unknown();
-                    inner.declare(VarDecl::new(&p.name, p.mutable), v);
-                }
-                self.nested_body(inner, body);
+            Stmt::GenDef { body, params, .. } => self.check_gen(st, params, body, None),
+            Stmt::ClassDef { name, body, .. } => {
+                super::reach::field_inits(body).for_each(|e| {
+                    self.eval(st, e);
+                });
+                self.check_class(st, s, name, body);
             }
-            Stmt::ClassDef { name, body, decorators, .. } => self.check_class(st, s, name, body, !decorators.is_empty()),
+            // 本体のメソッドは、クラスに入れた写しで見る
+            Stmt::TraitDef { body, .. } => super::reach::field_inits(body).for_each(|e| {
+                self.eval(st, e);
+            }),
             Stmt::Import { module, body, bind, .. } => {
                 self.check_module(&module.join("."), body);
                 if let Some(b) = bind {
@@ -819,8 +854,7 @@ impl<'a> Flow<'a> {
             Stmt::DebugLet(_, e) => {
                 self.eval(st, e);
             }
-            // trait の本体は、クラスに入れた写しで見る
-            Stmt::TraitDef { .. } | Stmt::ProtocolDef { .. } | Stmt::EnumDef { .. } | Stmt::NewTypeDef { .. } => {}
+            Stmt::ProtocolDef { .. } | Stmt::EnumDef { .. } | Stmt::NewTypeDef { .. } => {}
             // クラスの本体のフィールドは `check_class` が見る
             Stmt::Field { .. } | Stmt::Pass | Stmt::BreakPoint { .. } => {}
             // 展開の後には残らない
@@ -1100,6 +1134,38 @@ impl<'a> Flow<'a> {
         self.run_frame(&mut st, body, None, names);
     }
 
+    /// ジェネレータの本体。`this` はメソッドの `self` のクラスの修飾名。
+    fn check_gen(&mut self, outer: &State, params: &[Param], body: &[Stmt], this: Option<&str>) {
+        let mut st = self.enter_scope(outer, true);
+        self.check_defaults(&st, params);
+        for p in params {
+            let v = self.unknown();
+            self.terms.label(v, || p.name.clone());
+            if let Some(c) = this.filter(|_| p.name == "self") {
+                self.instance_of(v, c);
+            }
+            st.declare(VarDecl::new(&p.name, p.mutable), v);
+        }
+        self.nested_body(st, body);
+    }
+
+    /// 仮引数の既定値。呼び出しのたびに、関数の外側の名前で計算する（`st` は仮引数を宣言する前の状態）。
+    fn check_defaults(&mut self, st: &State, params: &[Param]) {
+        let body: Vec<Stmt> = super::reach::defaults(params).map(|(_, e)| Stmt::Expr(e.clone(), Span::unknown())).collect();
+        if body.is_empty() || self.quiet > 0 {
+            return;
+        }
+        self.nested_body(st.clone(), &body);
+        // `mut` の仮引数は既定値を写さない
+        let mut st = st.clone();
+        self.declare_outside(&mut st, &body, true);
+        for (p, e) in super::reach::defaults(params).filter(|(p, _)| p.mutable) {
+            if let Some(b) = self.breakable_place(&mut st, e) {
+                self.report(e.anchor_span(), b.problem(format!("binding it to the `mut` parameter `{}` as the default", p.name)));
+            }
+        }
+    }
+
     /// 関数の本体を歩く（ループの深さ・行き先・試し歩きの残りを切り替える）。
     fn run_frame(&mut self, st: &mut State, body: &[Stmt], ret: Option<Rc<Shape>>, names: Unsettled) {
         let depth = std::mem::replace(&mut self.depth, 0);
@@ -1114,11 +1180,12 @@ impl<'a> Flow<'a> {
 
     /// 関数・メソッドの本体を照らす。`this` はメソッドの `self` のクラスの修飾名。
     pub(super) fn check_fn(&mut self, outer: &State, def: &Stmt, info: &Rc<FnInfo>, this: Option<&str>) {
-        let Stmt::FnDef { body, .. } = def else { return };
+        let Stmt::FnDef { body, params: written, .. } = def else { return };
         if self.quiet > 0 {
             return;
         }
         let mut st = self.enter_scope(outer, false);
+        self.check_defaults(&st, written);
         let names = self.reach.unsettled(&info.module, body);
         let mut env = Env { module: Rc::clone(&info.module), ..Env::default() };
         for n in &info.values {
@@ -1173,6 +1240,14 @@ impl<'a> Flow<'a> {
             if let Some(len) = self.info(*v).len.clone() {
                 st.assume(Cond::Ge(len));
             }
+            // インスタンスの、リストの長さになっている値の引数も。`__init__` の `self` はまだ組み立てている途中（`check_size_init`）
+            if let Some(c) = self.info(*v).class.clone().filter(|_| !(info.name == "__init__" && &*p.name == "self")) {
+                for n in c.sizes() {
+                    if let Some(p) = self.info(*v).args.get(n).cloned() {
+                        st.assume(Cond::Ge(p));
+                    }
+                }
+            }
             let mut shape = p.ty.as_deref().filter(|t| t.refined()).and(self.info(*v).shape.clone());
             let name = if p.variadic { "local::args" } else { &*p.name };
             if &*p.name == "self" && self.info(*v).class.as_ref().is_some_and(|c| !c.values.is_empty()) {
@@ -1200,19 +1275,22 @@ impl<'a> Flow<'a> {
         self.values = outer_values;
     }
 
-    fn check_class(&mut self, st: &State, def: &Stmt, name: &str, body: &[Stmt], decorated: bool) {
+    fn check_class(&mut self, st: &State, def: &Stmt, name: &str, body: &[Stmt]) {
         if self.quiet > 0 {
             return;
         }
         let qualified = super::sigs::qualify(&self.module, name);
         let Some(ci) = self.tables.classes.get(&qualified).cloned() else { return };
-        if decorated && (ci.construction_refined() || ci.methods.values().flatten().any(|f| f.demanding())) {
+        if ci.decorated && ci.refined() {
             self.lost(name, "cannot be decorated with `@` (the decorator receives it as a plain class)", def.position());
         }
         self.check_fields(&ci, body);
         let outer = self.self_class.replace(Rc::clone(&ci));
         let mut nth: HashMap<&str, usize> = HashMap::new();
         for m in body {
+            if let Stmt::GenDef { params, body, .. } = m {
+                self.check_gen(st, params, body, Some(&qualified));
+            }
             let Stmt::FnDef { name, .. } = m else { continue };
             let k = nth.entry(name.as_str()).or_default();
             let info = ci.methods.get(name).and_then(|ms| ms.get(*k)).cloned();

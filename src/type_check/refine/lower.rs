@@ -339,7 +339,7 @@ impl Lower<'_> {
             // 表の中のシグネチャと同じものを作る（オーバーロードの何番目かを数えずに済む）
             Rc::new(self.tables.fn_info(s, &self.module, method.map(|c| &*c.name)))
         });
-        let Stmt::FnDef { params, return_type, body, decorators, dep, is_static, .. } = &mut *s else { return None };
+        let Stmt::FnDef { params, return_type, body, decorators, dep, is_static, is_class_method, .. } = &mut *s else { return None };
         let written = dep.take();
         self.changed |= written.is_some();
         self.params(params, None);
@@ -347,7 +347,7 @@ impl Lower<'_> {
         decorators.iter_mut().for_each(|d| self.expr(d));
         let outer = self.method;
         if method.is_some() {
-            self.method = Some(!*is_static);
+            self.method = Some(!*is_static && !*is_class_method);
         }
         self.depth += 1;
         self.stmts(body);
@@ -413,7 +413,9 @@ impl Lower<'_> {
         body.extend(checks.tags.iter().map(|(path, t)| self.require_tag(path, t, format!("`{}` requires `{}` to be `{}`", f.shown, shown(path), t.written), &at)));
         body.extend(f.conds.iter().map(|e| at.require(self.class_values(e, &at), format!("`{}` requires `{}`", f.shown, shown(e)))));
         let args = params.iter().skip(1).map(|p| CallArg::Positional(at.ident(&p.name))).collect();
-        let call = at.call(at.attr(at.ident("self"), &f.name), args);
+        // `class_method` の受け手は `self` という名前とは限らない
+        let this = params.first().map_or("self", |p| &*p.name);
+        let call = at.call(at.attr(at.ident(this), &f.name), args);
         body.push(match return_type.as_deref() {
             None | Some("None") => Stmt::Expr(call, at.0.clone()),
             Some(_) => Stmt::Return(Some(call), at.0.clone()),
@@ -490,7 +492,7 @@ impl Lower<'_> {
                 positional = !ctor.written && args.len() == written && args.iter().all(|a| matches!(a, CallArg::Positional(_)));
                 (c.values.clone(), ctor.hidden)
             }
-            None => match self.tables.fns.get(&self.tables.resolve_in(&self.module, &name)).and_then(|fs| fs.first()) {
+            None => match self.tables.fns_in(&self.module, &name).and_then(|fs| fs.first()) {
                 Some(f) => (f.values.clone(), self.tables.hidden_values(f)),
                 None => return Vec::new(),
             },
@@ -816,7 +818,7 @@ fn expr_names(e: &Expr, out: &mut HashSet<String>) {
 }
 
 /// 値の引数の式の中の名前を置き換える（`f` が `None` を返したものはそのまま）。
-fn replace_names(e: &mut Expr, f: &dyn Fn(&str) -> Option<Expr>) {
+pub(super) fn replace_names(e: &mut Expr, f: &dyn Fn(&str) -> Option<Expr>) {
     match e {
         Expr::Ident { name, .. } => {
             if let Some(new) = f(name) {

@@ -1,0 +1,120 @@
+# conditions.ar — メタ関数で条件を読む（`(^f).conditions`・dependent_types_plan.md の D-14）
+#
+# 要素は `code`（確かめる式・1 行の `Code`）・`text`（書いたままの形）・`message`（文面の文字列リテラル）。1 行の `Code` は式や
+# 仮引数の並びの途中に差し込める。`!checked` では足りない形（例外の代わりに `None` を返すなど）を自分で作るときに使う。
+# 禁止の形: conditions_error.ar。
+from ...lib.check import check_eq
+
+# 仮引数の並び（`typed` なら `xs: list[int], key: int`、でなければ `xs, key`）
+exprconst fn listed(m, typed: bool) -> Code:
+    mut out = code:
+    mut first = True
+    for p in m.params:
+        mut item = code:
+            <! p.name !>
+        if typed:
+            item = code:
+                <! item !>: <! p.type !>
+        if first:
+            out = item
+        else:
+            out = code:
+                <! out !>, <! item !>
+        first = False
+    return out
+
+# 条件が合わなければ `None` を返す版
+exprconst !fn or_none(m) -> None:
+    let head = code:
+        fn <! m.name + "_or_none" !>(<! listed(m, True) !>) -> Option[<! m.return_type !>]:
+    mut body = code:
+    for c in m.conditions:
+        body = body + code:
+            if not <! c.code !>:
+                return None
+    let last = code:
+        return <! m.name !>(<! listed(m, False) !>)
+    quote m.code() + head + (body + last).indent()
+
+# 条件の書いたままの形と文面を、文字列の値として置く
+exprconst !fn described(name: str, m) -> None:
+    mut out = code:
+        ""
+    for c in m.conditions:
+        out = code:
+            <! out !> + <! c.message !> + ";"
+    quote code:
+        let <! name !> = <! out !>
+        let <! name + "_count" !> = <! len(m.conditions) !>
+
+exprconst !fn has_condition(name: str, m, text: str) -> None:
+    mut found = False
+    for c in m.conditions:
+        if c.text == text:
+            found = True
+    quote code:
+        let <! name !> = <! found !>
+
+# 条件が合うかを答えるメソッド・関数を足す
+exprconst !fn testable(m) -> None:
+    mut all = code:
+        True
+    for c in m.conditions:
+        all = code:
+            <! all !> and <! c.code !>
+    let tail = if m.name == "at":
+        block_return code:
+            fn at_ok(let self, let i: int) -> bool:
+                return <! all !>
+    else:
+        block_return code:
+            fn position_ok(let xs: list[int], let key: int) -> bool:
+                return <! all !>
+    quote m.code() + tail
+
+fn is_sorted(let xs: list[int]) -> bool:
+    return xs == sorted(xs)
+tag Sorted by is_sorted
+
+!or_none
+fn mean<|N: int|>(let xs: list[int]<|N|>) {N > 0} -> float:
+    return sum(xs) / N
+
+!or_none
+fn pick(let xs: list[int], let key: int) {0 <= key and key < len(xs) or key == -1} -> int:
+    return key
+
+!testable
+fn position(let xs: Intersection[list[int], Sorted], let key: int) {key >= 0 or key == -1} -> int:
+    return key
+
+class Row<|N: int|>:
+    let xs: list[int]<|N|>
+
+    !testable
+    fn at(let self, let i: int) {0 <= i and i < N} -> int:
+        return self.xs[i]
+
+fn plain(let n: int) -> int:
+    return n
+
+gen counted(let n: int) -> int:
+    yield n
+
+check_eq((mean_or_none([]), mean_or_none([1, 2])), (None, 1.5), "or_none")
+check_eq([pick_or_none([1, 2], 1), pick_or_none([1, 2], 2), pick_or_none([], -1)], [1, None, -1], "`or` under `not`")
+check_eq([position_ok([1, 2], 1), position_ok([2, 1], 1), position_ok([], -2)], [True, False, False], "a tag and `or`")
+let row = Row([1, 2])
+check_eq([row.at_ok(1), row.at_ok(2)], [True, False], "a method")
+
+described("mean_text", ^mean)
+check_eq((mean_text, mean_text_count), ("`mean` requires `N > 0`;", 1), "message")
+described("position_text", ^position)
+check_eq(position_text, "`position` requires `xs` to be `Sorted`;`position` requires `key >= 0 or key == -1`;", "messages")
+described("plain_text", ^plain)
+described("counted_text", ^counted)
+check_eq((plain_text, plain_text_count, counted_text_count), ("", 0, 0), "no conditions")
+has_condition("by_text", ^mean, "N > 0")
+has_condition("by_tag", ^position, "is_sorted(xs)")
+has_condition("missing", ^mean, "N > 1")
+check_eq((by_text, by_tag, missing), (True, True, False), "text")

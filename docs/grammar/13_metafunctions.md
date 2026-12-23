@@ -185,6 +185,7 @@ guarded(True)                      # inside
 | `str` | **識別子 1 つ**（変数名・関数名・型名）。⚠ 文字列リテラルではない |
 | `int` / `float` / `bool` | そのリテラル |
 | 型の値（`int` / `m.type` / `list[t]`） | その型（[6](#6-型の値)） |
+| 1 行までの `Code` | その行の字句（空の `Code` なら何も差し込まない）。式の一部や、引数の並びを組み立てるときに使う |
 
 ```ar
 exprconst !fn bind(name: str, value: int) -> None:
@@ -199,8 +200,26 @@ print(answer)     # 42
   `MetaError`。型を差し込みたいときは文字列ではなく型の値を使います。
 - 差し込みは**字句の単位**です。`<! x !>_kind` は連結されず 2 つの字句になります。名前はメタ関数の中で
   組み立ててから差し込みます（`let n = m.name + "_kind"` → `<! n !>`）。
-- 上の表にない値（`list` など）は差し込めません（`MetaError`）。複数行の合成は `+` と `.indent()` で行います。
-- ⚠ 文字列リテラルを置く手段はまだありません（`str` は識別子になる）。
+- 上の表にない値（`list` など）と 2 行以上の `Code` は差し込めません（`MetaError`）。複数行の合成は `+` と `.indent()` で行います。
+- ⚠ `str` の値を文字列リテラルとして置く手段はまだありません（`str` は識別子になる）。
+
+`Code` を差し込むと、数の決まらない並びを組み立てられます。
+
+```ar
+exprconst fn arguments(m) -> Code:
+    mut out = code:
+    mut first = True
+    for p in m.params:
+        if first:
+            out = code:
+                <! p.name !>
+        else:
+            out = code:
+                <! out !>, <! p.name !>
+        first = False
+    return out                       # fn f(a: int, b: int) なら a, b
+```
+
 - `<!` は `code:` の中でしか書けません（`ParseError`）。
 
 ---
@@ -248,6 +267,7 @@ print(Point_info)     # 2
 | `.params` | `meta_function` | 仮引数の列。各要素は `.name` / `.type` / `.mutable` / `.has_default` / `.variadic` |
 | `.return_type` | `meta_function` | 戻り値の型（型の値。注釈が無ければ `None`） |
 | `.is_static` / `.is_class_method` / `.is_abstract` | `meta_function` | `bool` |
+| `.conditions` | `meta_function` | 呼ぶ側が示す条件の列（[5.4](#54-条件-conditions)） |
 | `.access` | `meta_function` / `meta_member` | `"public"` / `"private"` / `"protected"` |
 | `.decorators` | `meta_function` | `@` 装飾子の名前の列（`!` 装飾子は展開で消えるので出ない） |
 | `.fields` | `meta_class` | フィールドの列（`meta_member`） |
@@ -303,6 +323,41 @@ print(meta_class_meta_function)          # 1
 - ⚠ **変数の束縛は `.code()` を持ちません**（元のコードを記録しない）。束縛の装飾子は、`.name` と `.type` から
   宣言を作り直すことになります。
 
+### 5.4 条件 `.conditions`
+
+関数の `.conditions` は、[依存型](14_dependent_types.md)で呼ぶ側が示すこと（前提条件・長さの一致・タグ）を、書いた順の列で返します。
+条件の無い関数では空です。
+
+| 要素の属性 | 値 | `fn mean<\|N: int\|>(let xs: list[int]<\|N\|>) {N > 0}` では |
+|---|---|---|
+| `.code` | 実行時に確かめる式（1 行の `Code`。値の引数は、引数から求める式に直してある） | `(len(xs) > 0)` |
+| `.text` | 書いたままの形（`str`） | `"N > 0"` |
+| `.message` | 合わないときの文面の文字列リテラル（1 行の `Code`） | ``"`mean` requires `N > 0`"`` |
+
+```ar
+# 条件が合わなければ -1 を返す版を足す
+exprconst !fn or_minus_one(m) -> None:
+    let head = code:
+        fn <! m.name + "_or" !>(xs: list[int]) -> int:
+    mut body = code:
+    for c in m.conditions:
+        body = body + code:
+            if not <! c.code !>:
+                return -1
+    let last = code:
+        return <! m.name !>(xs)
+    quote m.code() + head + (body + last).indent()
+
+!or_minus_one
+fn last<|N: int|>(let xs: list[int]<|N|>) {N > 0} -> int:
+    return xs[N - 1]
+
+print(last_or([1, 2]), last_or([]))      # 2 -1
+```
+
+実行時に確かめられない条件（`list` の要素の中の長さなど）があれば `MetaError` です。例外を投げる版でよければ、組み込みの
+装飾子 `!checked` が使えます（[14_dependent_types.md 5.1](14_dependent_types.md#51-checked)）。
+
 ---
 
 ## 6. 型の値
@@ -348,6 +403,8 @@ print(xs, maybe)      # [1, 2] None
 - 重ねたときは**内側（下）から**適用します。内側の装飾子が宣言を 1 つに保たなかった（2 つの文を置いた）とき、
   外側は適用できず `MetaError` です。
 - 対象を消したいときは空の `Code` を `quote` します。
+- 組み込みの装飾子は `!checked` だけです（[14_dependent_types.md 5.1](14_dependent_types.md#51-checked)）。同じファイルに `checked` という
+  メタ関数を書くと、そちらを使います。
 
 ⚠ **`@装飾子` は別物です。** `@` は実行時のクロージャ装飾子（[05_functions.md](05_functions.md) の「デコレータ」）で、
 今もそのまま使えます。

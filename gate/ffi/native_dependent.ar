@@ -62,3 +62,13 @@ try:
 except ValueError as e:
     refused = True
 check(refused, "getattr must test the tag")
+
+# ── `!checked`
+fn message(let k: int, let xs: list[int]) -> str:
+    try:
+        return str(v.tail_sum_checked(xs, k)) + str(v.first_key_checked(xs))
+    except ValueError as e:
+        return str(e)
+check_eq(message(1, [1, 2, 3]), "51", "checked")
+check_eq(message(3, [1, 2, 3]), "`tail_sum` requires `k < N`", "tail_sum_checked")
+check_eq(message(0, [2, 1]), "`first_key` requires `xs` to be `Sorted`", "first_key_checked")

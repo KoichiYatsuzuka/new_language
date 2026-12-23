@@ -1,0 +1,17 @@
+# checked_own.ar — 同じ名前のメタ関数を自分で書くと、組み込みの `!checked` より優先する（dependent_types_plan.md の D-14）
+from ...lib.check import check_eq
+
+exprconst !fn checked(m) -> None:
+    quote m.code() + code:
+        let <! m.name + "_seen" !> = <! len(m.conditions) !>
+
+!checked
+fn half(let n: int) {n % 2 == 0} -> int:
+    return n // 2
+
+# 条件の無い関数にも、自分のものなら付けられる
+!checked
+fn same(let n: int) -> int:
+    return n
+
+check_eq((half(4), half_seen, same(1), same_seen), (2, 1, 1, 0), "the user's own `checked`")

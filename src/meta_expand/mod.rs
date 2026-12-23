@@ -38,7 +38,7 @@ mod ordinary;
 
 pub use code::{code_concat, code_lines_as_values, code_shift, code_to_stmts_with, fill_splices, splice_count, Context};
 pub(crate) use code::canonical_type;
-use walk::{decorator_label, expand_stmts};
+use walk::{decorator_label, expand_stmts, CHECKED};
 
 use crate::ast::{CodeLine, Stmt};
 use crate::interpreter::{Interpreter, Value};
@@ -269,6 +269,10 @@ struct Expander {
     ///
     /// ⚠ モジュールは**初めて読み込まれるとき**に 1 回だけ展開する（§1.7・2026-09-25 確定）。
     module_cache: std::collections::HashMap<String, std::rc::Rc<modules::ExpandedModule>>,
+    /// 本体を展開しているクラス（本体は空）。メンバーの装飾子が、クラスの値の引数を読む。
+    owner: Option<std::rc::Rc<Stmt>>,
+    /// 今のファイルがどこかで `checked` というメタ関数を宣言しているか（組み込みの [`CHECKED`] より優先する）。
+    own_checked: bool,
     /// 展開時の単相化の状態（タスク 2-8）。テンプレートは**枠ごと**、具体化の数は全体で 1 つ。
     mono: monomorph::Mono,
 }
@@ -291,6 +295,8 @@ impl Expander {
             placing_fns: Vec::new(),
             modules: std::collections::HashMap::new(),
             module_cache: std::collections::HashMap::new(),
+            owner: None,
+            own_checked: false,
             mono,
         }
     }
@@ -657,6 +663,12 @@ fn expand_body(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
 ///
 /// ⚠ モジュールの枠でも同じものを作る（タスク 2-12）。枠ごとに入れ替える。
 fn prescan_runtime_names(ex: &mut Expander, stmts: &[Stmt]) {
+    let tags = stmts.iter().filter_map(|st| match st {
+        Stmt::TagDef { name, .. } => Some(name.clone()),
+        _ => None,
+    });
+    ex.interp.meta_swap_tags(tags.collect());
+    ex.own_checked = stmts.iter().any(|st| matches!(st, Stmt::MetaFnDef { name, .. } if name == CHECKED));
     for st in stmts {
         // ⚠ `const` は展開時に読めるはず（設計書 §1.7）なので**実行時の名前ではない**。
         if matches!(st, Stmt::Const(..)) {

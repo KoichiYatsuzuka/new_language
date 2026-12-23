@@ -192,3 +192,22 @@ fn modules(mut xs: list[int]) -> None:
         at3(shared)                                 # expect: static ConditionUnproven
     st.count = 50
     small(st.count)                                 # expect: static ConditionFalse
+
+# ── 関数の値。型に `let` と書いてあっても、`mut` の仮引数を持つ関数が入っている（open_bugs.md #47）
+fn shorten(mut xs: list[int]) -> int:
+    return xs.pop()
+fn through_value(let f: function{let xs:list[int]}->int) -> None:
+    mut ws = [1, 2, 3]
+    f(ws)
+    at3(ws)                                         # expect: static ConditionUnproven
+through_value(shorten)
+fn shortened(let f: function) -> function:
+    return shorten
+@shortened
+fn count(let xs: list[int]) -> int:
+    return len(xs)
+fn through_decorated() -> None:
+    mut ws = [1, 2, 3]
+    let f = count
+    f(ws)
+    at3(ws)                                         # expect: static ConditionUnproven

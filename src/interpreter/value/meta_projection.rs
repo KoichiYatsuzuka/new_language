@@ -47,6 +47,8 @@ pub enum Projection {
     IsAbstract,
     /// アクセス可能性（`public` / `private` / `protected`）。
     Access,
+    /// 呼ぶ側が示す条件の列（依存型の前提条件・長さ・タグ）。各要素は `code` / `text` / `message`。
+    Conditions,
     /// `@` 装飾子の名前の列。⚠ `!装飾子` は展開で消えるのでここには出ない。
     Decorators,
 
@@ -91,6 +93,7 @@ impl Projection {
             "is_class_method" => Self::IsClassMethod,
             "is_abstract" => Self::IsAbstract,
             "access" => Self::Access,
+            "conditions" => Self::Conditions,
             "decorators" => Self::Decorators,
             "fields" => Self::Fields,
             "methods" => Self::Methods,
@@ -111,8 +114,9 @@ impl Projection {
 /// 射影を引く（参考B・D12）。
 ///
 /// ⚠⚠ **`match` は網羅**。射影を足すとここが止まる。`_ =>` を書かないこと。
+/// `interp` は前の文を読むため（`.conditions` のタグとクラス）。
 /// ⚠ 種別と噛み合わない射影は **`Err`**。空リストを返すと「0 個」と読めて間違いが通る。
-pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>, p: Projection) -> Result<Value, String> {
+pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>, p: Projection, interp: &crate::interpreter::Interpreter) -> Result<Value, String> {
     match p {
         Projection::Name => Ok(Value::str(m.name.as_str())),
         Projection::Kind => Ok(Value::str(kind_name(m.kind))),
@@ -126,6 +130,16 @@ pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Me
         Projection::IsClassMethod => Ok(Value::Bool(fn_of(m)?.3)),
         Projection::IsAbstract => Ok(Value::Bool(fn_of(m)?.4)),
         Projection::Access => Ok(Value::str(access_name(fn_or_field_access(m)?))),
+        Projection::Conditions => match &*m.decl {
+            // `gen` に条件は書けない
+            Stmt::GenDef { .. } => Ok(list(Vec::new())),
+            Stmt::FnDef { .. } => {
+                let found = interp.meta_scene(m.owner.as_deref(), |scene| crate::type_check::refine::checked::conditions(scene, &m.decl));
+                let records = found.map_err(|why| format!("MetaError: {why}"))?.into_iter().map(|c| condition_record(m, c));
+                Ok(list(records.collect::<Result<_, _>>()?))
+            }
+            _ => Err(wrong_kind(m, "a function or generator")),
+        },
         Projection::Decorators => Ok(list(
             fn_of(m)?.5.iter().map(|d| Value::str(decorator_name(d))).collect(),
         )),
@@ -342,6 +356,7 @@ fn members_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::Met
             // ⚠ クラス本体のメンバーはフィールドとメソッドだけ。フィールドは型注釈が必須なので
             //   推論は要らない。
             binding_type: None,
+            owner: Some(Rc::clone(&m.decl)),
         })));
     }
     Ok(out)
@@ -523,6 +538,35 @@ fn param_record(p: &Param) -> Value {
             ("variadic", Value::Bool(p.variadic)),
         ],
     )
+}
+
+/// 呼ぶ側が示す条件 1 つの記録。
+///
+/// `code` は確かめる式（`if not <! c.code !>:` と差し込む）、`text` は書いたままの形、`message` は文面の文字列リテラル
+/// （`raise ValueError(<! c.message !>)`）。
+fn condition_record(m: &MetaValue, c: crate::type_check::refine::checked::Condition) -> Result<Value, String> {
+    use crate::ast::{CodeLine, CodePiece};
+    use crate::token::{Span, Spanned, Token};
+    let span = match &*m.decl {
+        Stmt::FnDef { src: Some(r), .. } => r.tokens[r.start].span.clone(),
+        _ => Span::unknown(),
+    };
+    let code = |tokens: Vec<Token>| {
+        let pieces = tokens.into_iter().map(|token| CodePiece::Token(Spanned { token, span: span.clone() })).collect();
+        Value::Code(crate::interpreter::value::ShRc::new(vec![CodeLine { pieces, indent: 0, span: span.clone() }]))
+    };
+    let Some(source) = crate::dep_syntax::enclosed(&c.code) else {
+        return Err(format!("MetaError: the condition `{}` of '{}' is not one that can be checked", c.text, m.name));
+    };
+    let tokens = crate::lexer::Lexer::new(&source, "<condition>").tokenize().into_iter().map(|t| t.token);
+    Ok(record(
+        "Condition",
+        vec![
+            ("code", code(tokens.filter(|t| !matches!(t, Token::Newline | Token::Eof)).collect())),
+            ("text", Value::str(c.text.as_str())),
+            ("message", code(vec![Token::Str(c.message)])),
+        ],
+    ))
 }
 
 /// テンプレート型パラメータ 1 つの記録（参考B #3）。

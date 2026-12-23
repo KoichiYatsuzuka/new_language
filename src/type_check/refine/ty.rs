@@ -128,6 +128,22 @@ impl Ty {
         }
     }
 
+    /// タグだけを除いた綴り（`Intersection[list[int]<|N|>, Sorted]` → `list[int]<|N|>`）。
+    pub(crate) fn without_tags(&self) -> String {
+        let list = |ts: &[Ty]| ts.iter().map(Ty::without_tags).collect::<Vec<_>>().join(", ");
+        match self {
+            Ty::Named { name, args, values } => {
+                let args = if args.is_empty() { String::new() } else { format!("[{}]", list(args)) };
+                let values = values.as_ref().and_then(|vs| crate::dep_syntax::values_text(vs, false)).map_or_else(String::new, |v| format!("<|{v}|>"));
+                format!("{name}{args}{values}")
+            }
+            Ty::Union(ts) => format!("Union[{}]", list(ts)),
+            Ty::Intersection(ts) => format!("Intersection[{}]", list(ts)),
+            Ty::Tagged(t, _) => t.without_tags(),
+            Ty::Plain(s) => s.clone(),
+        }
+    }
+
     /// `Self` をクラスの名前に置き換えた写し（クラスの宣言の中の型）。
     pub(crate) fn with_self(&self, class: &str) -> Ty {
         let all = |ts: &[Ty]| ts.iter().map(|t| t.with_self(class)).collect();

@@ -43,3 +43,16 @@ try:
 except ValueError as e:
     caught = str(e)
 check_eq(caught, "length", "raise on mismatch")
+
+# ── タプルの要素の長さも `if` で確かめられる
+fn dot_pair(let p: tuple[list[float]<|2|>, int]) -> float:
+    return p[0][0] + p[0][1] + float(p[1])
+
+fn by_length(let p: tuple[list[float], int], let xs: list[float]) -> float:
+    if len(p[0]) == 2:
+        return dot_pair(p)
+    if len(xs) == 2:
+        return dot_pair((xs, 0))
+    return 0.0
+
+check_eq((by_length((p, 1), q), by_length((q, 1), p), by_length((q, 1), q)), (4.0, 3.0, 0.0), "a tuple element")

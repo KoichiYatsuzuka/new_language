@@ -39,6 +39,19 @@ fn get_or(let xs: list[int], let i: int, let other: int) -> int:
 
 print(get([10, 20, 30], 2), get_or([10, 20], 5, -1))    # 30 -1
 
+# `!checked` は、条件を実行時に確かめる版 `<名前>_checked` を足す
+!checked
+fn average<|N: int|>(let xs: list[float]<|N|>) {N > 0} -> float:
+    return sum(xs) / float(N)
+
+fn report(let xs: list[float]) -> str:
+    try:
+        return str(average_checked(xs))
+    except ValueError as e:
+        return str(e)
+
+print(report([1.0, 3.0]), report([]))                   # 2.0 `average` requires `N > 0`
+
 # クラスの値の引数。2 つのリストの長さが同じことを、クラスが保つ
 class Particles<|N: int|>:
     mut x: list[float]<|N|>

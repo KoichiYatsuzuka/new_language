@@ -63,7 +63,12 @@ impl<'a> Flow<'a> {
             f => (f, &[][..]),
         };
         let explicit = self.explicit_values(st, given);
-        let mut callee = self.callee(st, func);
+        let mut callee = match self.callee(st, func) {
+            // 走るのは、装飾子の返したもの
+            Callee::Fns(fs, _) if fs.iter().any(|f| f.decorated) => Callee::Unknown,
+            Callee::Class(c) if c.decorated => Callee::Unknown,
+            c => c,
+        };
         let names_classes = matches!(&callee, Callee::Builtin(n) if n == "isinstance" || n == "issubclass");
         let given_args = args;
         let args = self.eval_args(st, args, names_classes);
@@ -208,9 +213,32 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// クラスの値の式（`cls`・`type(x)`・`let c: type[A]` の `c`）が表すクラス。クラスはほかのクラスを継げないので、1 つに決まる。
+    pub(super) fn class_value(&self, e: &Expr) -> Option<Rc<ClassInfo>> {
+        match self.type_at(e)? {
+            InferredType::TypeValOf(t) => match t.as_ref() {
+                InferredType::SelfType => self.self_class.clone(),
+                t => self.class_named(&t.to_string()),
+            },
+            _ => None,
+        }
+    }
+
+    /// クラス `c` を通した呼び出し `C.make(..)`（静的メソッド・クラスメソッド）。
+    fn class_member(&mut self, c: &ClassInfo, name: &str) -> Callee {
+        let Some(fs) = c.methods.get(name).cloned() else { return Callee::Unknown };
+        // クラスメソッドの最初の仮引数はクラス
+        let class = fs.iter().any(|f| f.is_class_method).then(|| self.unknown());
+        Callee::Fns(fs, class)
+    }
+
     fn callee(&mut self, st: &mut State, func: &Expr) -> Callee {
         match func {
             Expr::Ident { name, .. } => {
+                // `cls(..)`
+                if matches!(self.type_at(func), Some(InferredType::TypeValOf(t)) if **t == InferredType::SelfType) {
+                    return self.self_class.clone().map_or(Callee::Unknown, Callee::Class);
+                }
                 if let Some(i) = st.find(name) {
                     if let Some(f) = &st.slots[i].decl.func {
                         return Callee::Fns(vec![Rc::clone(f)], None);
@@ -240,10 +268,10 @@ impl<'a> Flow<'a> {
                         }
                         return self.tables.classes.get(&q).map_or(Callee::Unknown, |c| Callee::Class(Rc::clone(c)));
                     }
-                    // `C.make(..)`（静的メソッド）
+                    // `C.make(..)`（静的メソッド・クラスメソッド）
                     if st.find(path.split('.').next().unwrap_or_default()).is_none() {
                         if let Some(c) = self.class_named(&path) {
-                            return c.methods.get(attr).map_or(Callee::Unknown, |fs| Callee::Fns(fs.clone(), None));
+                            return self.class_member(&c, attr);
                         }
                     }
                 }
@@ -259,6 +287,10 @@ impl<'a> Flow<'a> {
                 if info.kind != Kind::Unknown || info.int.is_some() {
                     return Callee::Method(v, attr.clone());
                 }
+                if let Some(c) = self.class_value(object) {
+                    return self.class_member(&c, attr);
+                }
+                self.check_any_class(object, attr, func.anchor_span());
                 self.check_untyped(v, attr, func.anchor_span());
                 Callee::Unknown
             }
@@ -266,9 +298,13 @@ impl<'a> Flow<'a> {
                 self.eval(st, object);
                 Callee::Unknown
             }
-            // `Box[int](..)`: 具体化したクラス
+            // `Box[int](..)`・`last[int](..)`: 具体化したクラスと関数
             Expr::TemplateInstantiate { base, type_args } => {
-                self.class_named(&template_spelling(base, type_args)).map_or(Callee::Unknown, Callee::Class)
+                let written = template_spelling(base, type_args);
+                match self.tables.fns_in(&self.module, &written) {
+                    Some(fs) => Callee::Fns(fs.clone(), None),
+                    None => self.class_named(&written).map_or(Callee::Unknown, Callee::Class),
+                }
             }
             f => {
                 let v = self.eval(st, f);
@@ -292,7 +328,20 @@ impl<'a> Flow<'a> {
     /// ので照らせない。黙って通さず、型を書かせる。
     pub(super) fn check_untyped(&mut self, v: ValueId, name: &str, at: Option<&Span>) {
         let i = self.info(v);
-        if self.quiet > 0 || !i.untyped || i.class.is_some() || i.int.is_some() || i.kind != Kind::Unknown {
+        if i.untyped && i.class.is_none() && i.int.is_none() && i.kind == Kind::Unknown {
+            self.check_member(name, at);
+        }
+    }
+
+    /// どのクラスか分からない値 `e: type` のメンバー `name` を使っている（[`Self::check_untyped`] と同じ）。
+    pub(super) fn check_any_class(&mut self, e: &Expr, name: &str, at: Option<&Span>) {
+        if matches!(self.type_at(e), Some(InferredType::TypeVal)) {
+            self.check_member(name, at);
+        }
+    }
+
+    fn check_member(&mut self, name: &str, at: Option<&Span>) {
+        if self.quiet > 0 {
             return;
         }
         let demands = |c: &ClassInfo| c.methods.get(name).is_some_and(|fs| fs.iter().any(|f| f.demanding()));

@@ -614,6 +614,7 @@ impl Value {
             Value::Code(rc) => Value::Code(crate::interpreter::value::ShRc::new(crate::template_subst::unshare_code(rc))),
             Value::Meta(rc) => Value::Meta(crate::interpreter::value::ShRc::new(MetaValue {
                 decl: Rc::new(crate::template_subst::unshare_stmt(&rc.decl)),
+                owner: rc.owner.as_ref().map(|c| Rc::new(crate::template_subst::unshare_stmt(c))),
                 ..(**rc).clone()
             })),
             // スレッドに縛られる値（ファイル・`AsyncManager`・`Signal`・`EventLoop`）は、中身を運べないので切り離した

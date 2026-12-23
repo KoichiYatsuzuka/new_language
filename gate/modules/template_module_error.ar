@@ -35,4 +35,8 @@ let s = Box[str](0)   # expect: static CallArgTypeMismatch
 
 let n: str = first[int]([1])   # expect: static VarTypeMismatch
 
+from template_modules import containers
+mut d = containers.Box[int](1)
+d.set("wrong")   # expect: static CallArgTypeMismatch
+
 let k = c.Counter[str]("x")

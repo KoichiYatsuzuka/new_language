@@ -1,0 +1,46 @@
+# checked_modules.ar — `!checked` とモジュール: 取り込んだ `<名前>_checked` を呼ぶ・取り込んだタグとクラスを条件に使う
+from ...lib.check import check_eq
+from .module_mods import checks as c
+from .module_mods.checks import first_checked, Bag
+from .module_mods import tags as m
+from .module_mods.tags import Pos, is_pos
+
+!checked
+fn square(let n: Intersection[int, Pos]) -> int:
+    return m.root(n) * m.root(n)
+
+!checked
+fn square_too(let n: Intersection[int, m.Pos]) -> int:
+    return m.root(n)
+
+!checked
+fn pair(let b: Bag<|2|>, let d: c.Bag<|2|>) -> int:
+    return b.at(1) + d.at(0)
+
+fn error_of(let f: function[]->None) -> str:
+    try:
+        f()
+    except ValueError as e:
+        return str(e)
+    return "no error"
+
+fn no_first() -> None:
+    first_checked([])
+fn no_last() -> None:
+    c.last_checked[str]([])
+fn no_root() -> None:
+    c.root_of_checked(-1)
+fn no_square() -> None:
+    square_checked(0)
+fn no_at() -> None:
+    Bag([1]).at_checked(1)
+fn no_pair() -> None:
+    pair_checked(Bag([1, 2]), Bag([1]))
+check_eq([first_checked([5]), c.last_checked[int]([1, 2]), c.root_of_checked(4), Bag([1]).at_checked(0)], [5, 2, m.root(4 assume Pos), 1], "module")
+check_eq((square_too_checked(4), pair_checked(Bag([1, 2]), c.Bag([3, 4]))), (m.root(4 assume Pos), 5), "imported")
+check_eq(error_of(no_first), "`first` requires `N > 0`", "no_first")
+check_eq(error_of(no_last), "`last` requires `N > 0`", "no_last")
+check_eq(error_of(no_root), "`root_of` requires `n` to be `t.Pos`", "no_root")
+check_eq(error_of(no_square), "`square` requires `n` to be `Pos`", "no_square")
+check_eq(error_of(no_at), "`Bag.at` requires `i < N`", "no_at")
+check_eq(error_of(no_pair), "`pair` requires `d.N == 2`", "no_pair")

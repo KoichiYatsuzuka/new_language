@@ -1,0 +1,11 @@
+# metafn_splice_lines_error.ar — 1 行より長い `Code` は、行の途中に差し込めない（1 行なら差し込める: gate/lang/dependent/conditions.ar）
+# expect-file: expand MetaError "`<! !>` cannot splice a `Code` of 2 lines into a line"
+
+exprconst !fn two_lines() -> None:
+    let c = code:
+        1
+        2
+    quote code:
+        let x = <! c !>
+
+two_lines()

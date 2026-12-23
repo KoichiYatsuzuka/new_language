@@ -44,6 +44,8 @@ pub(crate) struct FnInfo {
     pub(crate) class: Option<String>,
     /// `self` を受けない（`static fn`）
     pub(crate) is_static: bool,
+    /// 最初の仮引数でクラスを受ける（`class_method fn`）
+    pub(crate) is_class_method: bool,
     /// 定義したモジュール（定数を引くのに使う）
     pub(crate) module: Rc<str>,
     /// 本体が `self.x = x` だけの `__init__` なら、（フィールド, 仮引数）の並び。フィールドから自動で作ったものはこの形
@@ -52,6 +54,8 @@ pub(crate) struct FnInfo {
     pub(crate) generated: bool,
     /// 型引数を取る（テンプレート）
     pub(crate) generic: bool,
+    /// `@装飾子` が付いている（呼ぶと、この定義ではなく装飾子の返した関数が走る）
+    pub(crate) decorated: bool,
 }
 
 /// タグの宣言 `tag Sorted by is_sorted`。
@@ -103,12 +107,33 @@ pub(crate) struct ClassInfo {
     pub(crate) fields: HashMap<String, FieldInfo>,
     pub(crate) methods: HashMap<String, Vec<Rc<FnInfo>>>,
     pub(crate) module: Rc<str>,
+    /// `@装飾子` が付いている
+    pub(crate) decorated: bool,
 }
 
 impl ClassInfo {
+    /// 値の引数のうち、長さがちょうどその値のリストのフィールド（`let xs: list[int]<|N|>`）があるもの。どのインスタンスでも 0 以上。
+    pub(super) fn sizes(&self) -> impl Iterator<Item = &String> {
+        let is_size = |n: &str| {
+            self.fields.values().any(|f| {
+                let ty = match &*f.ty {
+                    Ty::Tagged(t, _) => t,
+                    t => t,
+                };
+                matches!(ty, Ty::Named { name, values: Some(vs), .. } if name == "list" && matches!(&vs[..], [Expr::Ident { name, .. }] if name == n))
+            })
+        };
+        self.values.iter().filter(move |n| is_size(n))
+    }
+
     /// `C(..)` で照らすものを持つか。
     pub(crate) fn construction_refined(&self) -> bool {
         !self.values.is_empty() || self.methods.get("__init__").is_some_and(|fs| fs.iter().any(|f| f.demanding()))
+    }
+
+    /// 値の引数・前提条件・型の `<| |>` とタグを、どこかに書いたか。
+    pub(super) fn refined(&self) -> bool {
+        !self.values.is_empty() || self.methods.values().flatten().any(|f| f.refined()) || self.fields.values().any(|f| f.ty.refined())
     }
 }
 
@@ -337,6 +362,21 @@ impl Tables {
         for_each_module(stmts, seen, &mut |key, body, seen| self.collect_module(key, body, seen));
     }
 
+    /// クラスの宣言 `def` を足す（メタ関数の展開の途中で、まだ前の文に入っていないクラス）。クラスでなければ `None`。
+    pub(super) fn add_class(&mut self, def: &Stmt) -> Option<Rc<ClassInfo>> {
+        let Stmt::ClassDef { name, body, .. } = def else { return None };
+        self.scopes.entry(String::new()).or_default().names.insert(name.clone(), name.clone());
+        let info = Rc::new(self.class_info(def, name, body, &Rc::from("")));
+        self.classes.insert(name.clone(), Rc::clone(&info));
+        Some(info)
+    }
+
+    /// 修飾名 `q` のものを、モジュール `module` の中で指す名前（`from m import is_sorted as ok` なら `ok`）。
+    pub(super) fn name_for(&self, module: &str, q: &str) -> Option<String> {
+        let scope = self.scopes.get(module)?;
+        scope.names.keys().filter(|n| self.resolve_in(module, n) == q).min().cloned()
+    }
+
     // ── 型の文字列 ──────────────────────────────────────────────────────────────
 
     /// モジュール `module` に書いた型注釈の構造。
@@ -513,7 +553,22 @@ impl Tables {
 
     /// モジュール `module` の中で `written` と書いたクラス。
     pub(crate) fn class_in(&self, module: &str, written: &str) -> Option<&Rc<ClassInfo>> {
-        self.classes.get(&self.resolve_in(module, written))
+        self.instance(&self.classes, module, written)
+    }
+
+    /// モジュール `module` の中で `written`（`last`・`m.last`・`last[int]`）と書いた最上位の関数。
+    pub(crate) fn fns_in(&self, module: &str, written: &str) -> Option<&Vec<Rc<FnInfo>>> {
+        self.instance(&self.fns, module, written)
+    }
+
+    /// 具体化（`last[Tag]`）は、テンプレートのあるモジュールに、書いたままの型引数の名前で置かれる（`meta_expand` の `monomorph`）。
+    /// テンプレートの定義の中の `last[T]` は具体化されないので、テンプレートそのもの（照らすことは同じ）。
+    fn instance<'t, T>(&self, all: &'t HashMap<String, T>, module: &str, written: &str) -> Option<&'t T> {
+        all.get(&self.resolve_in(module, written)).or_else(|| {
+            let (base, args) = written.split_at(written.find('[')?);
+            let base = self.resolve_in(module, base);
+            all.get(&format!("{base}{args}")).or_else(|| all.get(&*base))
+        })
     }
 
     // ── 値の引数を実行時に求める式 ──────────────────────────────────────────────
@@ -615,12 +670,18 @@ impl Tables {
 
     /// 関数の定義（[`Stmt::FnDef`]）のシグネチャ。
     pub(crate) fn fn_info(&self, def: &Stmt, module: &Rc<str>, class: Option<&str>) -> FnInfo {
-        let Stmt::FnDef { name, params, return_type, is_static, body, dep, src, template_params, .. } = def else {
+        let Stmt::FnDef { name, params, return_type, is_static, is_class_method, body, dep, src, template_params, decorators, .. } = def else {
             unreachable!("fn_info is called with a function definition");
         };
-        let short = class.map(|c| c.rsplit('.').next().unwrap_or(c));
+        // `m.Box[a.Tag]` → `Box[a.Tag]`
+        let short = class.map(|c| &c[c[..c.find('[').unwrap_or(c.len())].rfind('.').map_or(0, |i| i + 1)..]);
+        // 文面では、具体化もテンプレートの名前で出す（定義と具体化で同じエラーを 1 つにまとめるため）
+        let shown = match short {
+            Some(c) => format!("{}.{name}", crate::template_subst::display_name(c)),
+            None => crate::template_subst::display_name(name).to_string(),
+        };
         FnInfo {
-            shown: short.map_or_else(|| name.clone(), |c| format!("{c}.{name}")),
+            shown,
             name: name.clone(),
             params: params.iter().map(|p| self.param_info(p, module, short)).collect(),
             values: value_names(dep),
@@ -629,10 +690,12 @@ impl Tables {
             ret_ann: return_type.clone(),
             class: class.map(str::to_string),
             is_static: *is_static,
+            is_class_method: *is_class_method,
             module: Rc::clone(module),
             stores: if name == "__init__" { field_stores(body) } else { None },
             generated: name == "__init__" && src.is_none(),
             generic: !template_params.is_empty(),
+            decorated: !decorators.is_empty(),
         }
     }
 
@@ -657,7 +720,7 @@ impl Tables {
     }
 
     fn class_info(&mut self, def: &Stmt, name: &str, body: &[Stmt], module: &Rc<str>) -> ClassInfo {
-        let Stmt::ClassDef { dep, .. } = def else { unreachable!("class_info is called with a class definition") };
+        let Stmt::ClassDef { dep, decorators, .. } = def else { unreachable!("class_info is called with a class definition") };
         let qualified = qualify(module, name);
         let name_of_class = name;
         let mut fields = HashMap::new();
@@ -682,6 +745,7 @@ impl Tables {
                 _ => {}
             }
         }
-        ClassInfo { name: Rc::from(qualified.as_str()), values: value_names(dep), fields, methods, module: Rc::clone(module) }
+        let (name, values, decorated) = (Rc::from(qualified.as_str()), value_names(dep), !decorators.is_empty());
+        ClassInfo { name, values, fields, methods, module: Rc::clone(module), decorated }
     }
 }

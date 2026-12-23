@@ -297,7 +297,22 @@ pub(super) fn expand_stmts(
                 decorators,
                 dep,
             } => {
-                let body = expand_class_body(ex, &name, &bases, &base_args, body, &here)?;
+                let owner = ex.has_metafns.then(|| {
+                    std::rc::Rc::new(Stmt::ClassDef {
+                        src: None,
+                        name: name.clone(),
+                        template_params: template_params.clone(),
+                        bases: bases.clone(),
+                        base_args: base_args.clone(),
+                        body: Vec::new(),
+                        decorators: Vec::new(),
+                        dep: dep.clone(),
+                    })
+                });
+                let outer = std::mem::replace(&mut ex.owner, owner);
+                let body = expand_class_body(ex, &name, &bases, &base_args, body, &here);
+                ex.owner = outer;
+                let body = body?;
                 out.push(Stmt::ClassDef { src: src.clone(),
                     name,
                     template_params,
@@ -425,7 +440,7 @@ fn meta_value_for(ex: &Expander, decl: &Stmt) -> Option<Value> {
     let name = crate::interpreter::value::MetaValue::name_of(decl)?;
     // ⚠ 装飾される宣言は**まだ展開済みの文に入っていない**（これから置き換える）。
     //   ⇒ 推論の前提に足して推論させる（タスク 4-4）。
-    ex.interp.make_meta_value(&name, std::rc::Rc::new(decl.clone()), true)
+    ex.interp.make_meta_value(&name, std::rc::Rc::new(decl.clone()), true, ex.owner.clone())
 }
 
 /// 実引数を展開時に評価する。
@@ -504,12 +519,20 @@ fn apply_decorators(
                 }
             },
         };
-        let Some(callee) = callee else {
+        let builtin = matches!(&deco, Expr::Ident { name, .. } if name == CHECKED) && callee.is_none() && !ex.own_checked;
+        if builtin && current.len() == 1 {
+            let added = checked_version(ex, &current[0]).map_err(|why| {
+                format!("MetaError: decorator '!{name}' cannot be applied: {why}") + &render_trail(&frames)
+            })?;
+            current.push(added);
+            continue;
+        }
+        let Some(callee) = callee.or(builtin.then_some(Value::None)) else {
             return Err(format!(
                 "MetaError: decorator '!{name}' is not a metafunction declared before this point"
             ) + &render_trail(&frames));
         };
-        if !is_callable(&callee) {
+        if !builtin && !is_callable(&callee) {
             return Err(format!(
                 "MetaError: decorator '!{name}' did not produce something callable \
                  (got '{}'); a decorator must be a metafunction, or an expression that \
@@ -539,6 +562,18 @@ fn apply_decorators(
         current = ex.place(&code, ctx).map_err(|e| e + &render_trail(&frames))?;
     }
     Ok(current)
+}
+
+/// 組み込みの装飾子 `!checked`（dependent_types_plan.md の D-14）。条件を実行時に確かめる版 `<名前>_checked` を、元の関数の後に足す。
+///
+/// ⚠ Arrow の前口上（[`PRELUDE`]）ではなくここで作る。既定値や型引数まで写すので、元の宣言の構文木が要る。
+pub(super) const CHECKED: &str = "checked";
+
+/// `!checked` が足す関数。作れないなら、その理由。
+fn checked_version(ex: &Expander, decl: &Stmt) -> Result<Stmt, String> {
+    let made = ex.interp.meta_scene(ex.owner.as_deref(), |scene| crate::type_check::refine::checked::checked_fn(scene, decl))?;
+    // 写した既定値が元の式と番号を分け合わないように、ファイルの番号を振り直す（設計書 §0.3）
+    Ok(crate::template_subst::subst_stmt_renumbered(&made, &std::collections::HashMap::new(), &ex.node_counter))
 }
 
 /// 装飾子式の呼び名（診断用・タスク 4-8）。`!repeat(3)` なら `repeat(...)`。

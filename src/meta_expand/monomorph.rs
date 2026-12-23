@@ -339,6 +339,19 @@ pub(super) fn note_decls(m: &mut Mono, out: &mut Vec<Stmt>, from: usize) -> Resu
                 }
             }
             Stmt::FromImport { lang, module, names, body, .. } if is_arrow_source(lang) => {
+                // `from pkg import sub` の `sub` がサブモジュールなら、`sub.Box[int]` と綴る。枠は、パーサが手前に足した
+                // 束縛しない `import pkg.sub`（`from_import_submodules`）を処理したときに作ってある。
+                for (orig, alias) in names {
+                    let path = format!("{lang}:{}/{orig}", module.join("/"));
+                    let Some(&idx) = m.templates.module_ids.get(&path) else { continue };
+                    let spelled = alias.as_ref().unwrap_or(orig);
+                    let found: Vec<String> = m.templates.modules[idx].1.decls.keys().cloned().collect();
+                    for name in found {
+                        let key = format!("{spelled}.{name}");
+                        m.templates.imports.insert(key.clone(), (idx, name));
+                        noted.push(key);
+                    }
+                }
                 let Some(idx) = module_frame(m, lang, module, body, from + i) else { continue };
                 for (orig, alias) in names {
                     if m.templates.modules[idx].1.decls.contains_key(orig) {

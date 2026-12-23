@@ -1,0 +1,25 @@
+# checked_static_error.ar — `!checked` が足した関数にも、残した型と元の関数の条件は静的に照らす（正常系は checked.ar）
+
+!checked
+fn mean<|N: int|>(let xs: list[float]<|N|>) {N > 0} -> float:
+    return sum(xs) / float(N)
+
+!checked
+fn zeros<|N: int|>() {N >= 0} -> list[int]<|N|>:
+    return [0 for i in range(N)]
+
+!checked
+fn add<|N: int|>(let a: list[int]<|N|>, let b: list[int]<|N|>) -> list[int]<|N|>:
+    return [a[i] + b[i] for i in range(N)]
+
+fn of(let xs: list[float]) -> float:
+    mean_checked("a")                               # expect: static CallArgTypeMismatch
+    mean_checked(xs)
+    return mean(xs)                                 # expect: static ConditionUnproven
+
+# 引数から決まらない値の引数は、確かめる版でも書く
+zeros_checked()                                     # expect: static ValueArgUndetermined
+# 結果の長さは残る
+let three: list[int]<|3|> = add_checked([1, 2], [3, 4])  # expect: static ConditionFalse
+# 値の引数の残った関数は、値として使えない
+let f = zeros_checked                               # expect: static ConditionLost

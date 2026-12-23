@@ -92,8 +92,9 @@ enum Target {
     Builtin(String),
     /// 組み込みの値のメソッド
     Method(String),
-    /// 関数の値。仮引数が `mut` か（分からなければ `None`）
-    Value(Option<Vec<Par>>),
+    /// 関数の値。型に書いた `let` は当てにならない（`mut` の仮引数を持つ関数も入る・open_bugs.md #47）ので、渡したものはどれも
+    /// 書き換え、持ち続けうるとみなす
+    Value,
 }
 
 /// `mut` で渡したものを、呼び先がどう使うか。
@@ -178,6 +179,8 @@ pub(super) struct Reach<'a> {
     fn_vars: HashSet<(String, String)>,
     /// 入れ子の関数（モジュールと名前）
     nested: HashSet<(String, String)>,
+    /// `@装飾子` を付けた関数・クラス（修飾名）。呼ぶと、装飾子の返したものが走る
+    decorated: Names,
     /// `Effect::gives` を求め終えたか
     given: bool,
 }
@@ -289,6 +292,8 @@ fn into_mut(args: &[CallArg], params: &[Par], skip: usize, f: &mut dyn FnMut(&Ex
 // ── 構文木の歩き方 ──────────────────────────────────────────────────────────
 
 /// 1 つのフレームの文と式を全部渡す（入れ子の本体には降りない）。
+///
+/// 定義の文では、定義した所で計算する式（`@装飾子` と、クラス・trait の本体の初期値）だけを渡す。
 struct InFrame<'f> {
     stmt: &'f mut dyn FnMut(&Stmt),
     expr: &'f mut dyn FnMut(&Expr),
@@ -301,11 +306,13 @@ impl InFrame<'_> {
 
     fn one(&mut self, s: &Stmt) {
         (self.stmt)(s);
+        decorators(s).iter().for_each(|d| self.value(d));
         stmt_walk::each_subpart(s, &mut |p| match p {
             StmtPart::Expr(e) | StmtPart::MatchPattern(e) => self.value(e),
             StmtPart::Control(b) => self.body(b),
+            StmtPart::TypeBody(b) => field_inits(b).for_each(|e| self.value(e)),
             // 別のフレーム（[`frames`]）・別のモジュール・宣言だけの本体
-            StmtPart::FnBody { .. } | StmtPart::GenBody(_) | StmtPart::TypeBody(_) | StmtPart::AsyncBody(_) => {}
+            StmtPart::FnBody { .. } | StmtPart::GenBody(_) | StmtPart::AsyncBody(_) => {}
             StmtPart::ProtocolBody(_) | StmtPart::ModuleBody(_) => {}
             StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) | StmtPart::TargetName(_) => {}
         });
@@ -321,13 +328,52 @@ impl InFrame<'_> {
     }
 }
 
-/// `body` の直下のフレーム（クラスのメソッドも）。
+/// 定義に付けた `@装飾子` の式。
+pub(super) fn decorators(s: &Stmt) -> &[Expr] {
+    match s {
+        Stmt::FnDef { decorators, .. } | Stmt::ClassDef { decorators, .. } => decorators,
+        _ => &[],
+    }
+}
+
+/// クラス・trait の本体の `const` / `static mut` の初期値。
+pub(super) fn field_inits(body: &[Stmt]) -> impl Iterator<Item = &Expr> {
+    body.iter().filter_map(|m| match m {
+        Stmt::Field { default, .. } => default.as_ref(),
+        _ => None,
+    })
+}
+
+/// 仮引数の既定値のうち、計算するもの（呼び出しのたびに、関数の外側の名前で計算する）。
+pub(super) fn defaults(params: &[Param]) -> impl Iterator<Item = (&Param, &Expr)> {
+    let literal = |e: &Expr| matches!(e, Expr::Int(_) | Expr::Float(_) | Expr::ImaginaryLit(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None);
+    params.iter().filter_map(|p| Some((p, p.default.as_ref()?))).filter(move |(_, e)| !literal(e))
+}
+
+/// 既定値の計算を、仮引数の見えない本体として渡す。
+fn default_frame(kind: FrameKind, params: &[Param], f: &mut dyn FnMut(&Frame)) {
+    let at = crate::token::Span::unknown;
+    let body: Vec<Stmt> = defaults(params)
+        .map(|(p, e)| match p.mutable {
+            // 写さずに束縛するので、本体が書き換え、持ち続けうる
+            true => Stmt::Yield(e.clone(), at()),
+            false => Stmt::Expr(e.clone(), at()),
+        })
+        .collect();
+    if !body.is_empty() {
+        f(&Frame { kind, params: &[], body: &body, alias: false });
+    }
+}
+
+/// `body` の直下のフレーム（クラスのメソッドも）。既定値の計算は、同じ関数のもう 1 つのフレームにする。
 fn frames(body: &[Stmt], f: &mut dyn FnMut(&Frame)) {
     let mut on = |s: &Stmt| match s {
         Stmt::FnDef { name, params, body, return_type, .. } => {
+            default_frame(FrameKind::Fn(name), params, f);
             f(&Frame { kind: FrameKind::Fn(name), params, body, alias: !inert_ann(return_type.as_deref()) });
         }
         Stmt::GenDef { params, body, yield_type, .. } => {
+            default_frame(FrameKind::Gen, params, f);
             f(&Frame { kind: FrameKind::Gen, params, body, alias: !inert_ann(yield_type.as_deref()) });
         }
         Stmt::AsyncAssign { stmts, .. } => f(&Frame { kind: FrameKind::Task, params: &[], body: stmts, alias: false }),
@@ -373,7 +419,7 @@ pub(super) fn each_expr(body: &[Stmt], f: &mut dyn FnMut(&Expr)) {
 impl<'a> Reach<'a> {
     /// プログラム（と、そこから取り込む Arrow のモジュール）の関数の影響を求める。
     pub(super) fn new(stmts: &[Stmt], reg: &'a TypeRegistry, tables: &'a Tables, ann: &'a AstAnnotations) -> Self {
-        let mut r = Reach { reg, tables, ann, effects: HashMap::new(), breakable_names: HashMap::new(), python_names: Names::new(), fn_vars: HashSet::new(), nested: HashSet::new(), given: false };
+        let mut r = Reach { reg, tables, ann, effects: HashMap::new(), breakable_names: HashMap::new(), python_names: Names::new(), fn_vars: HashSet::new(), nested: HashSet::new(), decorated: Names::new(), given: false };
         r.effects.insert(Key::Implicit, Effect::default());
         let mut modules: Vec<(String, &[Stmt])> = vec![(String::new(), stmts)];
         let mut i = 0;
@@ -412,6 +458,7 @@ impl<'a> Reach<'a> {
         // 関数の値が入りうる変数
         let holds_fn = |ann: &str| T::from_ann(&tables.core_ann(module, ann)).is_none_or(|t| !builtin_value(&t));
         let mut vars: Vec<String> = Vec::new();
+        let mut decorated = Names::new();
         let mut loop_vars: Vec<String> = Vec::new();
         InFrame {
             stmt: &mut |s| {
@@ -419,6 +466,11 @@ impl<'a> Reach<'a> {
                     Stmt::Let(_, _, e, _) | Stmt::Mut(_, _, e, _) | Stmt::Const(_, _, e, _) | Stmt::Static(_, e, _) => self.type_of(e).is_some_and(|t| builtin_value(&t)),
                     _ => false,
                 };
+                if !decorators(s).is_empty() {
+                    each_declared_name(s, &mut |n, _, _| {
+                        decorated.insert(qualify(module, n));
+                    });
+                }
                 match s {
                     Stmt::For { targets, iter, .. } if !self.type_of(iter).is_some_and(|t| fn_free(&t)) => vars.extend(targets.iter().cloned()),
                     Stmt::Try { handlers, .. } => vars.extend(handlers.iter().filter_map(|h| h.name.clone())),
@@ -461,6 +513,7 @@ impl<'a> Reach<'a> {
         }
         .body(body);
         self.python_names.extend(python);
+        self.decorated.extend(decorated);
         self.fn_vars.extend(vars.into_iter().chain(loop_vars).map(|n| (module.to_string(), n)));
         frames(body, &mut |f| {
             let params = f.params.iter().filter(|p| p.type_ann.as_deref().is_none_or(holds_fn));
@@ -631,7 +684,7 @@ impl<'a> Reach<'a> {
             Target::Fns(fs, _) => e.calls.extend(fs.iter().map(|f| Key::Fn(Rc::as_ptr(f)))),
             Target::Nested(n) => e.calls.push(Key::Nested(n.clone())),
             Target::Class(c) => e.calls.extend(written_inits(c).map(|f| Key::Fn(Rc::as_ptr(f)))),
-            Target::Value(_) => e.outer = true,
+            Target::Value => e.outer = true,
             Target::Builtin(n) | Target::Method(n) => {
                 for a in args.iter().flat_map(arg_exprs) {
                     e.outer |= self.maybe_python(a);
@@ -896,7 +949,7 @@ impl<'a> Reach<'a> {
                     out.insert(OUTER.to_string());
                     self.roots(module, e, out);
                 }
-                Target::Builtin(_) | Target::Method(_) | Target::Value(None) => {
+                Target::Builtin(_) | Target::Method(_) | Target::Value => {
                     if !matches!(callee_expr(func), Expr::Ident { .. }) {
                         self.roots(module, receiver(func), out);
                     }
@@ -925,7 +978,7 @@ impl<'a> Reach<'a> {
             _ if !self.given => true,
             Target::Fns(fs, _) => fs.iter().any(|f| gives(&Key::Fn(Rc::as_ptr(f)))),
             Target::Nested(n) => gives(&Key::Nested(n.clone())),
-            Target::Value(_) => true,
+            Target::Value => true,
         }
     }
 
@@ -1000,6 +1053,9 @@ impl<'a> Reach<'a> {
         match callee_expr(func) {
             f @ Expr::Ident { name, .. } => {
                 let q = self.tables.resolve_in(module, name);
+                if self.decorated.contains(&q) || self.decorated.contains(&qualify(module, name)) {
+                    return Target::Value;
+                }
                 // 同じ名前の変数や入れ子の関数があると、どれを呼ぶのか決まらない
                 let here = (module.to_string(), name.clone());
                 let listed = self.tables.fns.contains_key(&q) || self.tables.classes.contains_key(&q);
@@ -1017,7 +1073,7 @@ impl<'a> Reach<'a> {
                 }
                 match name {
                     n if self.effects.contains_key(&Key::Nested(n.clone())) => Target::Nested(n.clone()),
-                    _ if self.tables.is_foreign(&q) => Target::Value(None),
+                    _ if self.tables.is_foreign(&q) => Target::Value,
                     n if is_builtin(n) => Target::Builtin(n.clone()),
                     _ => self.value(f),
                 }
@@ -1025,6 +1081,9 @@ impl<'a> Reach<'a> {
             f @ (Expr::Attr { object, attr, .. } | Expr::TraitAccess { object, attr, .. }) => {
                 if let Some(path) = dotted(object) {
                     let q = self.tables.resolve_in(module, &format!("{path}.{attr}"));
+                    if self.decorated.contains(&q) {
+                        return Target::Value;
+                    }
                     if let Some(fs) = self.tables.fns.get(&q) {
                         return Target::Fns(fs.clone(), false);
                     }
@@ -1039,7 +1098,7 @@ impl<'a> Reach<'a> {
                     }
                     if matches!(self.type_at(object), Some(T::Namespace(..))) {
                         // モジュールの変数が持つ関数の値か、外部言語の関数
-                        return if self.tables.is_foreign(&q) { Target::Value(None) } else { self.value(f) };
+                        return if self.tables.is_foreign(&q) { Target::Value } else { self.value(f) };
                     }
                 }
                 let ty = self.type_at(object);
@@ -1051,11 +1110,11 @@ impl<'a> Reach<'a> {
                 }
                 // 登録した関数を呼ぶ
                 if matches!(ty, Some(T::NamedInstance(n)) if matches!(n.as_str(), "Signal" | "EventLoop" | "AsyncManager")) {
-                    return Target::Value(Some(Vec::new()));
+                    return Target::Value;
                 }
                 // 外部言語のオブジェクトかもしれない（trait は Arrow のクラスだけが実装する）。スタブの仮引数の `mut` は当てにならない
                 if self.tables.foreign && !matches!(ty, Some(T::NamedInstance(n)) if self.reg.is_known_trait(n)) {
-                    return Target::Value(None);
+                    return Target::Value;
                 }
                 // trait・protocol・型の分からない受け手: 同じ名前のメソッドのどれか
                 let fs: Vec<_> = self.tables.classes.values().filter_map(|c| c.methods.get(attr)).flatten().cloned().collect();
@@ -1066,7 +1125,12 @@ impl<'a> Reach<'a> {
                 }
             }
             f @ Expr::TemplateInstantiate { base, type_args } => {
-                self.tables.class_in(module, &template_spelling(base, type_args)).map_or_else(|| self.value(f), |c| Target::Class(Rc::clone(c)))
+                let written = template_spelling(base, type_args);
+                match (self.tables.fns_in(module, &written), self.tables.class_in(module, &written)) {
+                    (Some(fs), _) => Target::Fns(fs.clone(), false),
+                    (None, Some(c)) => Target::Class(Rc::clone(c)),
+                    (None, None) => self.value(f),
+                }
             }
             f => self.value(f),
         }
@@ -1092,18 +1156,8 @@ impl<'a> Reach<'a> {
 
     /// 関数の値。`__call__` を持つインスタンスも。
     fn value(&self, func: &Expr) -> Target {
-        let ty = self.type_at(func);
-        if let Some(fs) = ty.and_then(|t| self.class_of(t)).and_then(|c| c.methods.get("__call__")) {
-            return Target::Fns(fs.clone(), true);
-        }
-        Target::Value(match ty {
-            // Python の関数の値の型は、スタブの仮引数（どれも `mut` でない）から付く
-            _ if self.tables.foreign => None,
-            Some(T::Function { params: Some(ps), .. }) => {
-                Some(ps.iter().map(|p| Par { name: p.name.clone(), mutable: p.mutable, variadic: false }).collect())
-            }
-            _ => None,
-        })
+        let call = self.type_at(func).and_then(|t| self.class_of(t)).and_then(|c| c.methods.get("__call__"));
+        call.map_or(Target::Value, |fs| Target::Fns(fs.clone(), true))
     }
 
     fn uses(&self, t: &Target, func: &Expr, args: &[CallArg], f: &mut dyn FnMut(&Expr, Use)) {
@@ -1149,8 +1203,7 @@ impl<'a> Reach<'a> {
                     f(recv, Use::Write);
                 }
             }
-            Target::Value(Some(params)) => into_mut(args, params, 0, &mut |e, _| f(e, Use::Keep)),
-            Target::Value(None) => {
+            Target::Value => {
                 if !matches!(callee_expr(func), Expr::Ident { .. }) {
                     f(recv, Use::Keep);
                 }
@@ -1177,13 +1230,18 @@ impl<'a> Reach<'a> {
                 Stmt::AsyncAssign { stmts, .. } => self.task_writes(module, stmts).iter().for_each(|n| f(Event::Assign(n))),
                 _ => {}
             }
+            for d in decorators(s) {
+                self.events_of(module, d, f);
+                f(Event::Call(self.target(module, d), d, &[]));
+            }
             if self.stmt_runs_python(s) {
                 f(Event::Python);
             }
             stmt_walk::each_subpart(s, &mut |p| match p {
                 StmtPart::Expr(e) | StmtPart::MatchPattern(e) => self.events_of(module, e, f),
                 StmtPart::Control(b) => self.events(module, b, f),
-                StmtPart::FnBody { .. } | StmtPart::GenBody(_) | StmtPart::TypeBody(_) | StmtPart::AsyncBody(_) => {}
+                StmtPart::TypeBody(b) => field_inits(b).for_each(|e| self.events_of(module, e, f)),
+                StmtPart::FnBody { .. } | StmtPart::GenBody(_) | StmtPart::AsyncBody(_) => {}
                 StmtPart::ProtocolBody(_) | StmtPart::ModuleBody(_) => {}
                 StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) | StmtPart::TargetName(_) => {}
             });

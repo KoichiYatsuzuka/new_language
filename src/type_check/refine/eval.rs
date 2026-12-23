@@ -141,8 +141,10 @@ impl<'a> Flow<'a> {
             Expr::Call { .. } => self.call(st, e),
             Expr::TemplateInstantiate { base, type_args } => {
                 self.eval(st, base);
-                let class = self.class_named(&template_spelling(base, type_args));
-                self.check_value_use(&[], class.as_ref(), e.anchor_span());
+                let written = template_spelling(base, type_args);
+                let class = self.class_named(&written);
+                let fs = self.tables.fns_in(&self.module, &written).cloned().unwrap_or_default();
+                self.check_value_use(&fs, class.as_ref(), e.anchor_span());
                 self.unknown()
             }
             Expr::Subscript { object, index, .. } => self.subscript(st, object, index),
@@ -311,6 +313,10 @@ impl<'a> Flow<'a> {
         if let Some(fs) = self.info(o).class.as_ref().and_then(|c| c.methods.get(attr)).cloned() {
             self.check_value_use(&fs, None, at);
         }
+        if let Some(fs) = self.class_value(object).and_then(|c| c.methods.get(attr).cloned()) {
+            self.check_value_use(&fs, None, at);
+        }
+        self.check_any_class(object, attr, at);
         self.check_untyped(o, attr, at);
         self.field_of(o, attr).unwrap_or_else(|| self.unknown())
     }

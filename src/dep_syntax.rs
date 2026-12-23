@@ -88,6 +88,11 @@ pub(crate) fn text(e: &Expr) -> Option<String> {
     render(e, false)
 }
 
+/// [`text`] と同じ。ほかの式の中へそのまま置けるように、要るときは括弧で包む（`not` の後の `a or b`）。
+pub(crate) fn enclosed(e: &Expr) -> Option<String> {
+    text(e).map(|t| if strength(e) < ATOM { format!("({t})") } else { t })
+}
+
 /// 式の短い書き方（エラーの文面）。長いもの・書けない形は `..` にする。
 pub(crate) fn shown(e: &Expr) -> String {
     render(e, true).unwrap_or_else(|| "..".to_string())

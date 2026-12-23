@@ -8,3 +8,19 @@ class Mat[T]<|R: int, C: int|>:
 let m = Mat[float]<|2, 3|>([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
 m.at(2, 0)                                          # expect: static ConditionFalse
 Mat[float]<|2, 3|>([1.0])                           # expect: static ConditionFalse
+
+# 条件を持つテンプレートの関数: 具体化を呼ぶ所と、別のテンプレートの定義の中（具体化がいくつあっても 1 回）
+fn last[T]<|N: int|>(let xs: list[T]<|N|>) {N > 0} -> T:
+    return xs[N - 1]
+
+fn ends[T](let xs: list[T]) -> T:
+    return last[T](xs)                              # expect: static ConditionUnproven
+
+ends[int]([1])
+ends[str](["a"])
+
+fn unchecked(let xs: list[str]) -> str:
+    return last[str](xs)                            # expect: static ConditionUnproven
+
+last[int]([])                                       # expect: static ConditionFalse
+let as_value = last[int]                            # expect: static ConditionLost

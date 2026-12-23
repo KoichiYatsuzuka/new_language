@@ -8,10 +8,12 @@
 // - `ty`: 型注釈の `<| |>` の構造。`sigs`: 関数・クラスのシグネチャの表。
 // - `value` / `state`: 値ごとに分かっていることと、実行のある時点で成り立つ条件。
 // - `decl`: 宣言に書いた条件・値の引数が、検査できる形か。
+// - `checked`: 条件を実行時に確かめる式と `!checked`（メタ関数の展開から呼ばれる）。
 // - `flow`: 文を順に歩く（`eval`: 式・`calls`: 呼び出し・`effects`: 書き換え・`loops`: ループ）。
 
 mod build;
 mod calls;
+pub(crate) mod checked;
 mod decl;
 mod effects;
 mod eval;

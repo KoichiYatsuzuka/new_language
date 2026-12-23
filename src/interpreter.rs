@@ -720,6 +720,8 @@ pub struct Interpreter {
     /// ⚠ メタ関数を 1 つも持たないプログラムでは**展開器は足さない**（推論が起きえない
     ///   ので、AST を複製する手間をかけない）。
     pub(self) meta_prefix: Rc<RefCell<Vec<crate::ast::Stmt>>>,
+    /// 展開中のファイルのどこかで宣言しているタグ（`!checked` が、後ろで宣言したタグを見分ける）。
+    meta_tags: std::collections::HashSet<String>,
     /// 読み込んだ DLL。⚠ `Arc` なのは、DLL の中のメモリを指す `Ptr`（3-2）が DLL を生かしておくため
     /// （`PtrHandle` の `lib`。インタプリタより長く残った `Ptr` が解放関数を呼ぶ）。
     pub(self) native_libs: HashMap<PathBuf, std::sync::Arc<NativeLibWrapper>>,
@@ -864,6 +866,7 @@ impl Interpreter {
             meta_ops_left: 0,
             meta_decls: std::collections::HashMap::new(),
             meta_prefix: Rc::new(RefCell::new(Vec::new())),
+            meta_tags: Default::default(),
             native_libs: HashMap::new(),
             native_classes: ClassMap::default(),
             readonly_fns: Rc::new(crate::readonly_fns::ReadonlyFns::default()),
@@ -1139,7 +1142,22 @@ impl Interpreter {
         };
         // ⚠ `^x` の `x` は**もう前の文に入っている**（前方のみ参照・§1.7）。
         //   ⇒ 推論の前提に自分の宣言を足さない（足すと再宣言になる）。
-        self.make_meta_value(name, Rc::clone(decl), false)
+        self.make_meta_value(name, Rc::clone(decl), false, None)
+    }
+
+    /// 展開器専用: 展開するファイルのタグの名前を差し替え、元のものを返す。
+    pub(crate) fn meta_swap_tags(&mut self, tags: std::collections::HashSet<String>) -> std::collections::HashSet<String> {
+        std::mem::replace(&mut self.meta_tags, tags)
+    }
+
+    /// 関数の条件を読むための、今までに展開した文（`owner`: メソッドならそのクラス）。
+    pub(crate) fn meta_scene<R>(
+        &self,
+        owner: Option<&crate::ast::Stmt>,
+        read: impl FnOnce(crate::type_check::refine::checked::Scene) -> R,
+    ) -> R {
+        let before = self.meta_prefix.borrow();
+        read(crate::type_check::refine::checked::Scene { before: &before, owner, tags: &self.meta_tags })
     }
 
     /// 展開器専用: 展開済みの最上位の文を共有する（タスク 4-4）。
@@ -1242,6 +1260,7 @@ impl Interpreter {
         name: &str,
         decl: Rc<crate::ast::Stmt>,
         decl_not_in_prefix: bool,
+        owner: Option<Rc<crate::ast::Stmt>>,
     ) -> Option<Value> {
         use crate::ast::Stmt;
         let kind = crate::interpreter::value::MetaValue::kind_of(&decl)?;
@@ -1267,6 +1286,7 @@ impl Interpreter {
             name: name.to_string(),
             decl,
             binding_type,
+            owner,
         })))
     }
 

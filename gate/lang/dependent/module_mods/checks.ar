@@ -1,0 +1,22 @@
+# checks.ar — 取り込まれる側の `!checked`（checked_modules.ar が使う）
+from . import tags as t
+from .tags import is_pos
+
+!checked
+fn first<|N: int|>(let xs: list[int]<|N|>) {N > 0} -> int:
+    return xs[0]
+
+!checked
+fn root_of(let n: Intersection[int, t.Pos]) -> int:
+    return t.root(n)
+
+!checked
+fn last[T]<|N: int|>(let xs: list[T]<|N|>) {N > 0} -> T:
+    return xs[N - 1]
+
+class Bag<|N: int|>:
+    let xs: list[int]<|N|>
+
+    !checked
+    fn at(let self, let i: int) {0 <= i and i < N} -> int:
+        return self.xs[i]

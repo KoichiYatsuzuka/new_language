@@ -1,0 +1,124 @@
+# gate/lang/dependent/definitions_error.ar — 定義に書く式（仮引数の既定値・クラスの初期値・`@装飾子`）と `gen` メソッドの本体も、
+# 書いた呼び出しと同じに照らす。そこで起きる書き換えも、見えない所の書き換えに数える。
+fn half(let n: int) {n >= 0} -> int:
+    return n // 2
+
+# ── 既定値
+fn plain(let k: int = half(-1)) -> int:             # expect: static ConditionFalse
+    return k
+gen each(let k: int = half(-2)) -> int:             # expect: static ConditionFalse
+    yield k
+fn outer() -> int:
+    fn inner(let k: int = half(-3)) -> int:         # expect: static ConditionFalse
+        return k
+    return inner()
+mut start = 3
+# 既定値が見るのは外側の `n` で、仮引数の `start` ではない
+fn shadowed(let start: int = half(start)) {start >= 0} -> int:  # expect: static ConditionUnproven
+    return start
+
+# ── クラスと trait の本体
+class Members:
+    const K: int = half(-1)                         # expect: static ConditionFalse
+    static mut made: int = half(-2)                 # expect: static ConditionFalse
+    let v: int
+
+    fn m(let self, let k: int = half(-3)) -> int:   # expect: static ConditionFalse
+        return k
+
+    static fn st(let k: int = half(-4)) -> int:     # expect: static ConditionFalse
+        return k
+
+    fn part(let self, let n: int) {n >= 0} -> int:
+        return n
+
+    gen parts(let self, let n: int) -> int:
+        yield half(-5)                              # expect: static ConditionFalse
+        yield self.part(n)                          # expect: static ConditionUnproven
+trait Limits:
+    const Q: int = half(-1)                         # expect: static ConditionFalse
+
+# ── 装飾子の引数
+fn times(let n: int) {n > 0} -> function[function]->function:
+    fn wrap(let f: function) -> function:
+        return f
+    return wrap
+@times(0)                                           # expect: static ConditionFalse
+fn never() -> int:
+    return 1
+
+# ── 既定値の計算が書き換える
+fn small(let k: int) {k < 10} -> int:
+    return k
+fn bump() -> int:
+    start = 100
+    return 1
+fn bumping(let k: int = bump()) -> int:
+    return k
+fn by_default() -> int:
+    if start < 10:
+        bumping()
+        return small(start)                         # expect: static ConditionUnproven
+    return 0
+fn by_nested_default() -> int:
+    mut z = 3
+    fn grow() -> int:
+        z = 100
+        return 1
+    fn use(let k: int = grow()) -> int:
+        return k
+    if z < 10:
+        use()
+        return small(z)                             # expect: static ConditionUnproven
+    return 0
+
+# `mut` の仮引数は、既定値を写さない
+fn at2(let xs: list[int]) {len(xs) > 2} -> int:
+    return xs[2]
+mut shared = [1, 2, 3]
+fn shorten(mut xs: list[int] = shared) -> int:
+    return xs.pop()
+fn by_shared_default() -> int:
+    if len(shared) == 3:
+        shorten()
+        return at2(shared)                          # expect: static ConditionUnproven
+    return 0
+mut fixed: list[int]<|3|> = [1, 2, 3]
+fn cut(mut xs: list[int] = fixed) -> int:           # expect: static SizedListResize
+    return xs.pop()
+
+# ── 装飾子を付けた関数を呼ぶと、装飾子の返した関数が走る
+fn popping(let f: function) -> function:
+    fn run(mut xs: list[int]) -> int:
+        start = 100
+        return xs.pop()
+    return run
+@popping
+fn size(let xs: list[int]) -> int:
+    return len(xs)
+fn by_decorated() -> int:
+    mut ys = [1, 2, 3]
+    if start < 10:
+        size(ys)
+        small(start)                                # expect: static ConditionUnproven
+    return at2(ys)                                  # expect: static ConditionUnproven
+
+# ── 装飾子を付けた所で、装飾子が走る
+fn by_decorating() -> int:
+    mut z = 3
+    fn note(let f: function) -> function:
+        z = 100
+        return f
+    if z < 10:
+        @note
+        fn q() -> int:
+            return 1
+        return small(z)                             # expect: static ConditionUnproven
+    return 0
+
+# 型に書いた条件も、装飾子を付けると確かめられない
+fn same(let c: type) -> type:
+    return c
+@same                                               # expect: static ConditionLost
+class Sized:
+    let xs: list[int]<|3|>

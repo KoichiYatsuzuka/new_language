@@ -1,0 +1,8 @@
+# checked_error.ar — `!checked` を付けられない宣言（正常系は checked.ar。ほかの理由は src/meta_expand/tests.rs）
+#
+# 位置は `!checked` の行を文面の 2 行目で示す。
+# expect-file: expand MetaError "decorator '!checked' cannot be applied: `twice` has no condition to check"
+
+!checked
+fn twice(let n: int) -> int:
+    return n * 2

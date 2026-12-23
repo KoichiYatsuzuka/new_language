@@ -1,0 +1,175 @@
+# checked.ar — `!checked`: 条件を実行時に確かめる版 `<名前>_checked` を足す組み込みの装飾子（dependent_types_plan.md の D-14）
+#
+# 禁止の形: checked_error.ar / checked_static_error.ar。`.conditions` を使うメタ関数: conditions.ar
+from ...lib.check import check_eq
+
+fn error_of(let f: function[]->None) -> str:
+    try:
+        f()
+    except ValueError as e:
+        return str(e)
+    return "no error"
+
+# ── 前提条件と、値の引数を決める仮引数
+!checked
+fn mean<|N: int|>(let xs: list[float]<|N|>) {N > 0} -> float:
+    return sum(xs) / float(N)
+
+fn numbers(let n: int) -> list[float]:
+    return [float(i) for i in range(n)]
+
+fn empty() -> None:
+    mean_checked(numbers(0))
+check_eq(mean_checked(numbers(3)), 1.0, "mean_checked")
+check_eq(mean([2.0, 4.0]), 3.0, "the original stays")
+check_eq(error_of(empty), "`mean` requires `N > 0`", "an empty list")
+
+# ── 長さが同じ・結果の長さは残る
+!checked
+fn add<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> list[float]<|N|>:
+    return [a[i] + b[i] for i in range(N)]
+
+fn total(let a: list[float], let b: list[float]) -> float:
+    return mean_checked(add(a, add_checked(a, b)))
+
+fn other_length() -> None:
+    add_checked(numbers(2), numbers(3))
+check_eq(total(numbers(3), numbers(3)), 3.0, "the result keeps its length")
+check_eq(error_of(other_length), "`add` requires `len(b) == N`", "other lengths")
+
+# ── 引数から決まらない値の引数は、呼ぶ所に書く。既定値も同じ
+!checked
+fn filled<|N: int|>(let v: float = 1.5) {N >= 0} -> list[float]<|N|>:
+    return [v for i in range(N)]
+
+fn negative() -> None:
+    let n = len(numbers(2)) - 3
+    filled_checked<|n|>()
+check_eq(filled_checked<|2|>(), [1.5, 1.5], "a value argument and a default")
+check_eq(filled_checked<|1|>(v = 2.0), [2.0], "a keyword")
+check_eq(error_of(negative), "`filled` requires `N >= 0`", "negative")
+
+# ── 前提条件が決める値の引数・式の長さ・`mut`
+!checked
+fn grid<|N: int|>(let n: int, let cells: list[int]<|N * N|>) {n == N and n > 1} -> int:
+    return cells[N * N - 1]
+
+!checked
+fn windows<|N: int|>(let xs: list[int]<|N + 2|>, mut out: list[int]<|N|>) {N > 0} -> None:
+    for i in range(N):
+        out[i] = xs[i] + xs[i + 1] + xs[i + 2]
+
+fn not_square() -> None:
+    grid_checked(2, [1, 2, 3])
+fn too_small() -> None:
+    grid_checked(1, [1])
+fn wrong_out() -> None:
+    mut out = [0]
+    windows_checked([1, 2, 3, 4], out)
+mut out = [0, 0]
+windows_checked([1, 2, 3, 4], out)
+check_eq(out, [6, 9], "mut")
+check_eq(grid_checked(2, [1, 2, 3, 4]), 4, "grid_checked")
+check_eq(error_of(not_square), "`grid` requires `len(cells) == N * N`", "not a square")
+check_eq(error_of(too_small), "`grid` requires `n > 1`", "too small")
+check_eq(error_of(wrong_out), "`windows` requires `len(out) == N`", "wrong out")
+
+# ── タグ
+fn is_sorted(let xs: list[int]) -> bool:
+    return xs == sorted(xs)
+
+fn is_even(let n: int) -> bool:
+    return n % 2 == 0
+
+tag Sorted by is_sorted
+tag Even by is_even
+
+!checked
+fn search(let xs: Intersection[list[int], Sorted], let key: int) {len(xs) > 0} -> int:
+    return xs.index(key)
+
+!checked
+fn half(let n: Intersection[int, Even]) -> int:
+    return n // 2
+
+!checked
+fn merged<|N: int|>(let xs: Intersection[list[int]<|N|>, Sorted]) {N > 0} -> Intersection[list[int]<|N|>, Sorted]:
+    return xs
+
+fn unsorted() -> None:
+    search_checked([2, 1], 1)
+fn odd() -> None:
+    half_checked(3)
+check_eq(search_checked([1, 5], 5), 1, "search_checked")
+check_eq(half_checked(8), 4, "half_checked")
+check_eq(search(merged_checked([1, 5, 7]), 7), 2, "the result keeps its tag")
+check_eq(error_of(unsorted), "`search` requires `xs` to be `Sorted`", "unsorted")
+check_eq(error_of(odd), "`half` requires `n` to be `Even`", "odd")
+
+# ── メソッド（`self`・`static`・`class_method`・`private`）
+class Ring<|N: int|>:
+    let xs: list[int]<|N|>
+    private:
+    !checked
+    fn raw(let self, let i: int) {0 <= i and i < N} -> int:
+        return self.xs[i]
+    public:
+    !checked
+    fn at(let self, let i: int) {0 <= i and i < N} -> int:
+        return self.xs[i]
+
+    !checked
+    fn plus(let self, let o: Ring<|N|>) -> Ring<|N|>:
+        return Ring<|N|>([self.xs[i] + o.xs[i] for i in range(len(self.xs))])
+
+    !checked
+    static fn first<|K: int|>(let xs: list[int]<|K|>) {K > 0} -> int:
+        return xs[0]
+
+    !checked
+    class_method fn of(let cls: type[Self], let n: int) {n >= 0} -> int:
+        return n
+
+    fn via_raw(let self, let i: int) -> int:
+        return self.raw_checked(i)
+
+let r = Ring([1, 2, 3])
+let short = Ring([1])
+fn past() -> None:
+    r.at_checked(3)
+fn past_raw() -> None:
+    r.via_raw(-1)
+fn other_ring() -> None:
+    r.plus_checked(short)
+fn no_first() -> None:
+    Ring.first_checked([])
+fn below() -> None:
+    Ring.of_checked(-1)
+check_eq([r.at_checked(2), r.via_raw(0), Ring.first_checked([7]), Ring.of_checked(4)], [3, 1, 7, 4], "methods")
+check_eq(r.plus_checked(r).at_checked(1), 4, "plus_checked")
+check_eq(error_of(past), "`Ring.at` requires `i < N`", "past")
+check_eq(error_of(past_raw), "`Ring.raw` requires `0 <= i`", "past_raw")
+check_eq(error_of(other_ring), "`Ring.plus` requires `o.N == N`", "other_ring")
+check_eq(error_of(no_first), "`Ring.first` requires `K > 0`", "no_first")
+check_eq(error_of(below), "`Ring.of` requires `n >= 0`", "below")
+
+# ── 型引数・クラスの値の引数・タプルの中
+!checked
+fn last[T]<|N: int|>(let xs: list[T]<|N|>) {N > 0} -> T:
+    return xs[N - 1]
+
+!checked
+fn three(let r: Ring<|3|>, let p: tuple[list[int]<|2|>, int]) -> int:
+    return r.xs[2] + p[0][1]
+
+fn no_last() -> None:
+    last_checked[str]([])
+fn two() -> None:
+    three_checked(short, ([1, 2], 3))
+fn pair() -> None:
+    three_checked(r, ([1], 3))
+check_eq([last_checked[str](["a", "b"]), last_checked[str](["c"])], ["b", "c"], "a template")
+check_eq(three_checked(r, ([4, 5], 6)), 8, "a class and a tuple")
+check_eq(error_of(no_last), "`last` requires `N > 0`", "no_last")
+check_eq(error_of(two), "`three` requires `r.N == 3`", "two")
+check_eq(error_of(pair), "`three` requires `len(p[0]) == 2`", "pair")

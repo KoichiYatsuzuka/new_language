@@ -608,3 +608,38 @@ fn the_auto_init_sees_fields_added_by_a_decorator() {
         "装飾子が足した `hits` が引数に入り、置き換えられた `placeholder` は消えていること"
     );
 }
+
+/// 組み込みの `!checked` を付けられない宣言は、理由を言う（dependent_types_plan.md の D-14）。
+#[test]
+fn checked_says_why_it_cannot_be_applied() {
+    let cases = [
+        ("!checked\nfn f(let n: int) -> int:\n    return n\n", "`f` has no condition to check"),
+        ("!checked\ngen f(let n: int) -> int:\n    yield n\n", "only a function (`fn`)"),
+        ("!checked\nclass C:\n    let n: int\n", "only a function (`fn`)"),
+        ("!checked\nlet x: int = 1\n", "only a function (`fn`)"),
+        ("!checked\nfn f(let n: int, let ...: int) {n > 0} -> int:\n    return n\n", "the `...` parameter of `f`"),
+        ("!checked\nfn f(let xs: list[list[int]<|2|>]) -> int:\n    return 1\n", "cannot be checked at run time"),
+        ("!checked\nfn f(let c: C<|3|>) -> int:\n    return 1\nclass C<|N: int|>:\n    let xs: list[int]<|N|>\n", "the class `C` must be declared before `f`"),
+        ("!checked\nfn f(let n: Intersection[int, Pos]) -> int:\n    return n\nfn is_pos(let n: int) -> bool:\n    return n > 0\ntag Pos by is_pos\n", "the tag `Pos` must be declared before `f`"),
+        ("class C<|N: int|>:\n    let xs: list[int]<|N|>\n    !checked\n    fn __init__(mut self, let n: int) {n == 0} -> None:\n        self.N = n\n        self.xs = []\n", "a constructor"),
+        ("trait T:\n    !checked\n    fn f(let self, let n: int) {n > 0} -> int:\n        ...\n", "`f` has no body"),
+        ("!checked\n!checked\nfn f(let n: int) {n > 0} -> int:\n    return n\n", "produced 2 statements"),
+    ];
+    for (src, why) in cases {
+        let e = expand(src).err().unwrap_or_else(|| panic!("エラーになるはず: {src}"));
+        assert!(e.contains(why), "{src}\n{e}");
+    }
+}
+
+/// `!checked` は元の宣言の後に `<名前>_checked` を置く。前提条件は本体に移る。
+#[test]
+fn checked_adds_a_function_after_the_original() {
+    let out = expand("!checked\nfn f(let n: int, let k: int = 2) {n > 0 and k > n} -> int:\n    return n\n").expect("expand");
+    let [Stmt::FnDef { name: a, .. }, Stmt::FnDef { name: b, params, body, dep, .. }] = &out[..] else {
+        panic!("関数 2 つを期待");
+    };
+    assert_eq!((a.as_str(), b.as_str()), ("f", "f_checked"));
+    assert!(dep.is_none(), "確かめる版は呼ぶ側に何も求めない");
+    assert!(params[1].default.is_some(), "既定値を写す");
+    assert_eq!(body.len(), 3, "条件 2 つと `return`");
+}

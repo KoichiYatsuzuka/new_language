@@ -41,3 +41,14 @@ fn dot_loose(let a: list[float], let b: list[float]) -> float:
     if len(a) == 3:
         return dot3(a, b)                                  # expect: static ConditionUnproven
     return 0.0
+
+fn dot_pair(let p: tuple[list[float]<|2|>, int]) -> float:
+    return p[0][0] + p[0][1]
+
+fn by_length(let p: tuple[list[float], int], mut q: tuple[list[float], int]) -> float:
+    if len(q[0]) == 2:
+        q[0].append(1.0)
+        return dot_pair(q)                                 # expect: static ConditionFalse
+    if len(p[0]) == 2:
+        return dot_pair(p)                                 # OK
+    return dot_pair(p)                                     # expect: static ConditionFalse

@@ -49,6 +49,9 @@ struct FrameState {
     decls: HashMap<String, crate::interpreter::value::MetaDecl>,
     prefix: Vec<Stmt>,
     templates: super::monomorph::Templates,
+    tags: std::collections::HashSet<String>,
+    own_checked: bool,
+    owner: Option<Rc<Stmt>>,
 }
 
 /// モジュールを（初めてなら）展開して返す（タスク 2-12）。
@@ -76,6 +79,9 @@ pub(super) fn expand_module(
         decls: ex.interp.meta_swap_decls(HashMap::new()),
         prefix: std::mem::take(&mut *prefix_handle.borrow_mut()),
         templates: std::mem::take(&mut ex.mono.templates),
+        tags: ex.interp.meta_swap_tags(Default::default()),
+        own_checked: ex.own_checked,
+        owner: ex.owner.take(),
     };
     super::prescan_runtime_names(ex, &body);
     // ⚠ 単相化は有効になっている（メタ関数を持つモジュールだけがここへ来て、そのプログラムは `expand_with` が最初から
@@ -98,6 +104,8 @@ pub(super) fn expand_module(
     ex.modules = saved.modules;
     ex.runtime_names = saved.runtime_names;
     ex.mono.templates = saved.templates;
+    ex.interp.meta_swap_tags(saved.tags);
+    (ex.own_checked, ex.owner) = (saved.own_checked, saved.owner);
     ex.interp.meta_swap_decls(saved.decls);
     *prefix_handle.borrow_mut() = saved.prefix;
 

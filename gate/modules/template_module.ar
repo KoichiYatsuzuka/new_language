@@ -49,6 +49,12 @@ class Tag[T]:
 emit([str(Tag[int](1).who())])    # main Tag
 emit([str(c.Tag[int](1).who())])  # containers.Tag
 
+# ── `from <パッケージ> import <サブモジュール>` で取り込んだ綴り ──
+# ⚠ 以前は具体化が作られず、実行時に TemplateError になった。
+from template_modules import containers
+from template_modules import containers as again
+emit([str(containers.first[str](["x"])), str(again.Box[float](2.5).get())])  # x 2.5
+
 # ── 出力を照らす ──
 check_output([
     "2",
@@ -59,5 +65,6 @@ check_output([
     "0",
     "main Tag",
     "containers.Tag",
+    "x 2.5",
     "",
 ], "template_module")

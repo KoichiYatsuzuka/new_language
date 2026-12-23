@@ -48,6 +48,8 @@
   `fn get(let xs: list[int], let i: int) {0 <= i and i < len(xs)} -> int`, tags `tag Sorted by is_sorted` with
   `Intersection[list[int], Sorted]` and `x assume Sorted`. They are checked before running; what cannot be shown is a static error
   (test it with `if` first). A function that has them cannot be used as a value, decorated with `@` or overloaded.
+  The built-in decorator `!checked` before a `fn` adds `<name>_checked`, which tests the conditions when it runs (`ValueError`);
+  a metafunction named `checked` in the same file replaces it. `m.conditions` gives metafunctions the same conditions.
 - **`int` is 64-bit and never wraps** (open_bugs.md #22, decided 2026-12-02): a result of `+` / `-` / `*` / `**` / `<<` /
   `//` (the lowest int `// -1`) / unary `-` / `abs()` / `divmod()` / `sum()` that does not fit is `OverflowError` (CPython's
   int is unbounded, so there is no Python error to copy). Shifts follow CPython otherwise: a negative count is

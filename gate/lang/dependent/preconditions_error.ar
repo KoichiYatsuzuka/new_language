@@ -21,3 +21,33 @@ fn uses(let p: list[float], let j: int) -> None:
 # 展開で渡すと、どの仮引数に入るか分からない
 fn spread(let xs: list[int], let where: tuple[int]) -> int:
     return get(xs, *where)  # expect: static ConditionUnproven
+
+# クラスの値を通して呼ぶメソッド
+class Maker:
+    let v: int
+
+    static fn half(let n: int) {n >= 0} -> int:
+        return n // 2
+
+    class_method fn make(let cls: type[Self], let n: int) {n >= 0} -> Self:
+        return cls(n)
+
+    class_method fn any(let cls: type[Self], let n: int) -> Self:
+        return cls.make(n)  # expect: static ConditionUnproven
+
+fn through(let c: type[Maker], let k: type, let n: int) -> int:
+    c.half(n)               # expect: static ConditionUnproven
+    let f = c.half          # expect: static ConditionLost
+    return k.half(n)        # expect: static ConditionUnproven
+
+type(Maker(1)).make(-1)     # expect: static ConditionFalse
+
+# `cls(..)` は、そのクラスの `__init__` の条件を照らす
+class Size:
+    let n: int
+
+    fn __init__(mut self, let n: int) {n > 0} -> None:
+        self.n = n
+
+    class_method fn of(let cls: type[Self], let n: int) -> Self:
+        return cls(n)       # expect: static ConditionUnproven

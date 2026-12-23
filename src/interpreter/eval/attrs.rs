@@ -238,7 +238,7 @@ impl Interpreter {
             // ⚠⚠ **射影の一覧はここ 1 箇所**（D12）。増やすときは `meta_projection` を直す。
             Value::Meta(m) => match crate::interpreter::value::Projection::from_name(attr) {
                 // ⚠ 種別違いの文面に**どの射影か**を書き込む（タスク 3-9）。
-                Some(p) => crate::interpreter::value::project(m, p).map_err(|e| {
+                Some(p) => crate::interpreter::value::project(m, p, self).map_err(|e| {
                     crate::interpreter::value::name_the_projection(e, &format!(".{attr}"))
                 }),
                 // ⚠ 未知の射影は**黙って `None` を返さない**。綴り間違いが通ってしまう。
@@ -390,18 +390,20 @@ impl Interpreter {
             return Ok(v);
         }
         if cls.methods.contains_key(attr) {
+            // 条件を確かめる入口（`getattr` が引く）の名前は、文面に出さない
+            let shown = attr.strip_prefix(crate::dep_syntax::CHECKED).unwrap_or(attr);
             if cls.static_method_names.contains(attr) {
                 drop(inst);
                 return Err(format!(
                     "AttributeError: static method '{}' is not accessible on an instance of '{}'; use '{}.{}'",
-                    attr, cls.name, cls.name, attr
+                    shown, cls.name, cls.name, shown
                 ));
             }
             if cls.class_method_names.contains(attr) {
                 drop(inst);
                 return Err(format!(
                     "AttributeError: class method '{}' is not accessible on an instance of '{}'; use '{}.{}'",
-                    attr, cls.name, cls.name, attr
+                    shown, cls.name, cls.name, shown
                 ));
             }
             // 束縛メソッド（タスク 1-8）。以前は束縛しない関数を返し、呼ぶと

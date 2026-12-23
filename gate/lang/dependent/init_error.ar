@@ -27,3 +27,26 @@ fn f(let v: Union[Vec, int], let k: int) -> float:
 
 M<|2, 4|>(2, 3)                                     # expect: static ConditionFalse
 Vec([1.0, 2.0]).at(2)                               # expect: static ConditionFalse
+
+# リストの長さになる `N` は 0 以上でなければならない（ほかのメソッドはそう思って照らしてある）
+class Row<|N: int|>:
+    let xs: list[int]<|N|>
+
+    fn __init__(mut self, let n: int) -> None:
+        self.N = n                                  # expect: static ConditionUnproven
+        self.xs = self.zeros()
+
+    fn zeros(let self) -> list[int]<|N|>:
+        return [0 for i in range(self.N)]
+
+    class_method fn sized(let cls: type[Self], let n: int) {n >= 0} -> list[int]<|n|>:
+        return [1 for i in range(n)]
+
+# 積は、それぞれが 0 以上とは言えない
+class Grid<|R: int, C: int|>:
+    let cells: list[int]<|R * C|>
+
+    fn row(let self) -> list[int]<|C|>:
+        return [0 for i in range(self.C)]           # expect: static ConditionUnproven
+
+Row.sized(-1)                                       # expect: static ConditionFalse
