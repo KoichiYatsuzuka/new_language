@@ -1,0 +1,14 @@
+# import_tags_same_file.ar が 2 つのタグで読むモジュール
+mut total: int = 0
+
+fn step(let n: int) -> int:
+    total = total + n
+    return total
+
+class Box[T]:
+    let v: T
+    fn __init__(mut self, let v: T) -> None:
+        self.v = v
+
+    fn get(let self) -> T:
+        return self.v

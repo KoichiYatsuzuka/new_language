@@ -31,9 +31,11 @@ use crate::ast::Stmt;
 use crate::lexer::Lexer;
 use crate::parser::imports::{ScannedModule, StandaloneScan};
 use crate::parser::Parser;
-use crate::type_check::AstAnnotations;
+use crate::meta_expand::shared_instances::{self, SharedInstances};
+use crate::type_check::{AstAnnotations, StaticTypeError, TypeChecker};
 use crate::{interpreter, meta_expand, module_path, partial_compiler};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
@@ -107,25 +109,30 @@ fn dll_version(dll: &Path) -> Result<String, String> {
 /// - `scan`: 読んだモジュールの記録先
 ///
 /// エラーは表示する文字列（静的なエラーは 1 行に 1 つ）。
+///
+/// 3 つめは、書いたとおりの文。依存型の構文は型検査の入口で消えるが、`.ars` には書いたとおりに載せるので、依存型を書いたプログラムでは
+/// 消す前の写しを返す（書いていなければ `None`: 検査した後の文と同じ）。
 pub fn analyze(
     source: &str,
     filename: &str,
     source_dir: Option<PathBuf>,
     root_dir: Option<&Path>,
     scan: Option<&Rc<RefCell<StandaloneScan>>>,
-) -> Result<(Vec<Stmt>, AstAnnotations), String> {
-    analyze_with_written(source, filename, source_dir, root_dir, scan).map(|(stmts, annotations, _)| (stmts, annotations))
+) -> Result<(Vec<Stmt>, AstAnnotations, Option<Vec<Stmt>>), String> {
+    let (mut stmts, _) = parse_and_expand(source, filename, source_dir, root_dir, scan)?;
+    let written = crate::dep_syntax::seen().then(|| stmts.clone());
+    let annotations = check(&mut stmts)?;
+    Ok((stmts, annotations, written))
 }
 
-/// [`analyze`] の結果に、書いたとおりの文を足したもの。依存型の構文は型検査の入口で消えるが、`.ars` には書いたとおりに載せるので、
-/// 依存型を書いたプログラムでは消す前の写しを返す（書いていなければ `None`: 検査した後の文と同じ）。
-pub fn analyze_with_written(
+/// [`analyze`] の構文解析と展開。戻り値は展開した文と、式の番号のカウンタ。
+fn parse_and_expand(
     source: &str,
     filename: &str,
     source_dir: Option<PathBuf>,
     root_dir: Option<&Path>,
     scan: Option<&Rc<RefCell<StandaloneScan>>>,
-) -> Result<(Vec<Stmt>, AstAnnotations, Option<Vec<Stmt>>), String> {
+) -> Result<(Vec<Stmt>, Rc<Cell<u32>>), String> {
     let mut parser = Parser::new(Lexer::new(source, filename).tokenize(), source_dir);
     if let Some(root) = root_dir {
         parser.set_root_dir(root.to_path_buf());
@@ -138,8 +145,12 @@ pub fn analyze_with_written(
     // メタ関数の展開（タスク 2-2）。
     // ⚠⚠ **通常実行と同じ場所に入れること。** 片方だけ直すと「実行では展開されるが
     //    コンパイルでは展開されない」という最悪の食い違いになる（設計書 2-2）。
-    let mut stmts = meta_expand::expand_program(stmts, node_counter, known_traits)?;
+    let stmts = meta_expand::expand_program(stmts, Rc::clone(&node_counter), known_traits)?;
+    Ok((stmts, node_counter))
+}
 
+/// [`analyze`] の静的な検査。
+fn check(stmts: &mut [Stmt]) -> Result<AstAnnotations, String> {
     // 型検査と同時に AST 型解決層の注釈を生成する（#16 段階(c)）。
     // ネイティブ codegen はこの注釈を消費して自前の型再導出を置き換える。
     // node-id はこのモジュールのパーサが採番したもので、codegen が扱うのも同じ
@@ -148,12 +159,70 @@ pub fn analyze_with_written(
     // ⚠ 配線は 1 箇所（#88）。⚠ Phase R / R1 の解決は**コンパイル経路でも**要る（#11 R2-a）
     // — 通していなかった頃はネイティブ codegen だけが「名前で自前解決した AST」を見ていた。
     // ⚠ この入口は `Interpreter` を持たない（注釈は codegen が直接消費する）。
-    let written = crate::dep_syntax::seen().then(|| stmts.clone());
-    let (type_errors, _warnings, annotations) = interpreter::resolver::resolve_and_annotate(&mut stmts);
-    if !type_errors.is_empty() {
-        return Err(type_errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"));
+    let (type_errors, _warnings, annotations) = interpreter::resolver::resolve_and_annotate(stmts);
+    no_errors(&type_errors)?;
+    Ok(annotations)
+}
+
+fn no_errors(errors: &[StaticTypeError]) -> Result<(), String> {
+    if errors.is_empty() {
+        return Ok(());
     }
-    Ok((stmts, annotations, written))
+    Err(errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))
+}
+
+/// モジュールの `.arc` に足す、プログラムのほかのモジュールが使う具体化（`m.Box[int]`・`meta_expand::shared_instances`・full_compile_plan.md 6-1）。
+struct UsedInstances {
+    shared: SharedInstances,
+    /// 型引数になる入口のクラスを束縛する `import` 文（検査だけが読む）。そういう型引数が無ければ `None`
+    users: Option<Stmt>,
+}
+
+/// 展開した入口 `entry` の全部の `import` 文から、モジュールの名前ごとの具体化を集める（`import` 文の本体はそろえる）。
+fn used_instances(entry: &mut [Stmt]) -> HashMap<String, UsedInstances> {
+    let shared = shared_instances::share_instances(entry);
+    let mine = shared_instances::declared_types(entry);
+    let with_users = |(module, shared): (String, SharedInstances)| {
+        // ⚠ 型引数に書けるのは組み込みの型・モジュール自身の型・入口が宣言した型（ほかのモジュールの型は静的なエラーになる）。モジュール自身も
+        //   同じ名前を宣言している具体化（`ambiguous`）の名前は、入口のものと決められないので束縛しない
+        let names: HashSet<&str> = shared
+            .decls
+            .iter()
+            .filter_map(shared_instances::instance_name)
+            .filter(|n| !shared.ambiguous.contains(*n))
+            .flat_map(shared_instances::type_arg_names)
+            .filter(|n| mine.contains(n))
+            .collect();
+        let users = (!names.is_empty()).then(|| type_import(entry, names.into_iter().map(str::to_string).collect()));
+        (module, UsedInstances { shared, users })
+    };
+    shared.into_iter().map(with_users).collect()
+}
+
+/// 入口 `entry` の型 `names` を束縛する `from __main__ import ..`。本体は、型の宣言と、それが使う名前の import だけ。
+fn type_import(entry: &[Stmt], mut names: Vec<String>) -> Stmt {
+    names.sort();
+    let is_type = |s: &&Stmt| {
+        matches!(
+            s,
+            Stmt::Import { .. }
+                | Stmt::FromImport { .. }
+                | Stmt::ClassDef { .. }
+                | Stmt::TraitDef { .. }
+                | Stmt::ProtocolDef { .. }
+                | Stmt::EnumDef { .. }
+                | Stmt::NewTypeDef { .. }
+                | Stmt::TagDef { .. }
+        )
+    };
+    Stmt::FromImport {
+        lang: "ar-auto".to_string(),
+        module: vec!["__main__".to_string()],
+        names: names.into_iter().map(|n| (n, None)).collect(),
+        body: entry.iter().filter(is_type).cloned().collect(),
+        source_module: None,
+        origin: Default::default(),
+    }
 }
 
 /// コンパイルしたモジュール 1 つ（`modules/` からの相対のパス・`.arc` の中身・コンパイルした関数の数）。
@@ -182,7 +251,11 @@ fn compile_program(entry: &Path) -> Result<Program, String> {
     let entry_module = read_entry(entry)?;
     let root_dir = entry.parent().unwrap_or(Path::new("")).to_path_buf();
     let scan = Rc::new(RefCell::new(StandaloneScan::default()));
-    analyze(&entry_module.source, &entry_module.filename, Some(root_dir.clone()), None, Some(&scan))?;
+    let (mut stmts, _) =
+        parse_and_expand(&entry_module.source, &entry_module.filename, Some(root_dir.clone()), None, Some(&scan))?;
+    let instances = used_instances(&mut stmts);
+    check(&mut stmts)?;
+    drop(stmts);
     let scan = scan.take();
 
     let entry_abs = entry_module.path.clone();
@@ -194,7 +267,7 @@ fn compile_program(entry: &Path) -> Result<Program, String> {
     dirs.extend(python.config.iter().map(|(dir, _)| dir.clone()));
     let base = common_dir(&modules, &dirs)?;
     let jobs = distinct_modules(modules, &base)?;
-    let built = compile_all(&jobs, &root_dir)?;
+    let built = compile_all(&jobs, instances, &root_dir)?;
     let mut copies_in = Vec::new();
     for f in &python.files {
         let bytes = std::fs::read(f).map_err(|e| format!("Error reading {}: {e}", f.display()))?;
@@ -294,7 +367,7 @@ fn read_entry(entry: &Path) -> Result<ScannedModule, String> {
         std::fs::read_to_string(entry).map_err(read)?
     };
     let filename = entry.with_extension("ar").to_string_lossy().into_owned();
-    Ok(ScannedModule { path: module_path::absolute(entry), source, filename })
+    Ok(ScannedModule { path: module_path::absolute(entry), source, filename, name: String::new() })
 }
 
 /// 写した Python のファイルのための設定ファイル（`python.search_paths` だけを書く）。
@@ -497,14 +570,21 @@ fn distinct_modules(modules: Vec<ScannedModule>, base: &Path) -> Result<Vec<(Pat
 }
 
 /// 1 つずつコンパイルする（スレッドで並列）。失敗したモジュールのエラーは全部並べる。
-fn compile_all(jobs: &[(PathBuf, ScannedModule)], root_dir: &Path) -> Result<Vec<Built>, String> {
+///
+/// ほかのモジュールが使う具体化 `instances` を足すモジュールは、このスレッドでコンパイルする（構文木は別のスレッドへ渡せない）。
+fn compile_all(
+    modules: &[(PathBuf, ScannedModule)],
+    mut instances: HashMap<String, UsedInstances>,
+    root_dir: &Path,
+) -> Result<Vec<Built>, String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    let (here, jobs): (Vec<_>, Vec<_>) = modules.iter().partition(|(_, m)| instances.contains_key(&m.name));
     let next = AtomicUsize::new(0);
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(jobs.len());
     let worker = || {
         let mut done = Vec::new();
         while let Some((rel, m)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-            done.push((rel.clone(), compile_one(m, rel, root_dir)));
+            done.push((rel.clone(), compile_one(m, rel, None, root_dir)));
         }
         done
     };
@@ -517,7 +597,8 @@ fn compile_all(jobs: &[(PathBuf, ScannedModule)], root_dir: &Path) -> Result<Vec
                     .map_err(|e| format!("Error: cannot start a compiler thread: {e}"))
             })
             .collect::<Result<_, String>>()?;
-        let mut all = Vec::new();
+        let mut all: Vec<_> =
+            here.iter().map(|(rel, m)| (rel.clone(), compile_one(m, rel, instances.remove(&m.name), root_dir))).collect();
         for t in threads {
             all.extend(t.join().map_err(|_| "Error: a compiler thread panicked".to_string())?);
         }
@@ -539,14 +620,45 @@ fn compile_all(jobs: &[(PathBuf, ScannedModule)], root_dir: &Path) -> Result<Vec
     }
 }
 
-/// モジュール `m` をコンパイルする。`rel` は `modules/` からの相対のパスで、`.arc` に書く名前（DLL の記号の頭）はそこから作る。
-fn compile_one(m: &ScannedModule, rel: &Path, root_dir: &Path) -> Result<(Vec<u8>, usize), String> {
+/// モジュール `m` を、ほかのモジュールが使う具体化 `used` を足してコンパイルする。`rel` は `modules/` からの相対のパスで、`.arc` に書く名前
+/// （DLL の記号の頭）はそこから作る。
+fn compile_one(
+    m: &ScannedModule,
+    rel: &Path,
+    used: Option<UsedInstances>,
+    root_dir: &Path,
+) -> Result<(Vec<u8>, usize), String> {
     let file = Path::new(&m.filename);
     let dir = file.parent().map(Path::to_path_buf);
-    let (stmts, annotations) = analyze(&m.source, &m.filename, dir, Some(root_dir), None)?;
+    let (mut stmts, counter) = parse_and_expand(&m.source, &m.filename, dir, Some(root_dir), None)?;
+    let annotations = match used {
+        Some(used) => check_with_instances(&mut stmts, used, &counter)?,
+        None => check(&mut stmts)?,
+    };
     let parts: Vec<_> = rel.with_extension("").components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     partial_compiler::compile_to_bytes(&m.source, &stmts, file, &parts.join("."), &annotations)
         .map_err(|e| format!("Error: cannot compile '{}': {e}", m.filename))
+}
+
+/// モジュールの文 `stmts` の末尾に、ほかのモジュールが使う具体化 `used` を足して検査する。走らせるときの本体
+/// （[`shared_instances::share_instances`] がそろえたもの）と同じ並びになる。
+fn check_with_instances(stmts: &mut Vec<Stmt>, used: UsedInstances, counter: &Rc<Cell<u32>>) -> Result<AstAnnotations, String> {
+    let UsedInstances { shared: SharedInstances { decls, mut ambiguous }, users } = used;
+    let own: HashSet<String> = stmts.iter().filter_map(shared_instances::instance_name).map(str::to_string).collect();
+    // モジュール自身も書いている具体化の型引数は、モジュールの中の名前
+    ambiguous.retain(|n| !own.contains(n));
+    // 式の番号は入口のものなので、このモジュールの番号に振り直す
+    stmts.extend(
+        decls
+            .iter()
+            .filter(|d| shared_instances::instance_name(d).is_some_and(|n| !own.contains(n)))
+            .map(|d| crate::template_subst::subst_stmt_renumbered(d, &HashMap::new(), counter)),
+    );
+    let (errors, mut annotations) = TypeChecker::check_module_with_instances(stmts, users.as_ref());
+    no_errors(&errors)?;
+    interpreter::resolver::resolve_program(stmts);
+    annotations.set_ambiguous_instances(ambiguous);
+    Ok(annotations)
 }
 
 /// `dir` に全部のモジュール・写すファイル（Python のファイルと設定・3-5）・空の名前空間パッケージのディレクトリ・入口の記録を書く。

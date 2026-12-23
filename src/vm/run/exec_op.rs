@@ -212,7 +212,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         // `vm_let_value_from_ident`（`DeclKind::LetFromIdent` と**同一の実装**）へ委譲する。
         Op::StoreLocalImplicit(s, ni) => {
             let v = buf.pop().unwrap();
-            if matches!(v, Value::PyObject(_)) && !chunk.builtin_prelude {
+            if matches!(v, Value::PyObject(_)) {
                 implicit_binding_check(interp, &chunk.names[*ni as usize], &v)?;
             }
             set_slot(&mut buf[base + *s as usize], v);

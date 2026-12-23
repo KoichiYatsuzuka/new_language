@@ -65,7 +65,7 @@ mod bound {
             [dll_symbol(&detached_symbol(symbol, nth)), dll_symbol(symbol)].iter().find_map(|name| {
                 // SAFETY: どちらの入口もポインタとして覚えるだけ（呼ぶ側が `fn` か `gen` かで型を決める）
                 let entry = unsafe { self.symbol::<TlEntry>(&format!("{name}_{suffix}")) }?;
-                Some(Rc::new(crate::interpreter::NativeClosure { entry: entry as usize, captures: Vec::new() }))
+                Some(Rc::new(crate::interpreter::NativeClosure::machine(entry as usize, Vec::new())))
             })
         }
 
@@ -165,17 +165,30 @@ mod bound {
 
         /// import したモジュール `module` の DLL（`.arc` に埋め込んだもの・`import[rs]` の中継）を開く。無ければ `Ok(None)`。
         /// 開けないときは [`Self::open_module_dll`]。
+        ///
+        /// `import[ar]` は `.ar` を読むので、普段は機械語が無い。`.ar` の無い所で入口の `.arc` を走らせるときだけ `.arc` を読み（`Parser::compiled_entry`）、
+        /// 機械語がある（6-1。⚠ 以前は使わずに VM で走らせていた）。
         pub(in crate::interpreter::exec) fn open_imported_dll(
             &mut self,
             lang: &str,
             module: &[String],
             body: &[Stmt],
         ) -> Result<Option<ModuleDll>, String> {
-            // "tl-auto" / "tlc" は旧名の別名
-            if !matches!(lang, "ar-auto" | "tl-auto" | "arc" | "tlc" | "rs") {
+            // "tl-auto" / "tl" / "tlc" は旧名の別名
+            let lang = match lang {
+                "ar-auto" | "tl-auto" => "ar-auto",
+                "ar" | "tl" => "ar",
+                "arc" | "tlc" => "arc",
+                "rs" => "rs",
+                _ => return Ok(None),
+            };
+            let Some(native) = crate::partial_compiler::take_native_bytes(lang, &module.join(".")) else {
+                // 単独で動くプログラムのモジュールは全部機械語を持つ（文が 1 つも無ければ何も走らない）。黙って VM で走らせない（6-1）
+                if self.native_required && lang != "rs" && !body.is_empty() {
+                    return Err(format!("NativeLoadError: the module '{}' has no compiled code", module.join(".")));
+                }
                 return Ok(None);
-            }
-            let Some(native) = crate::partial_compiler::take_native_bytes(&module.join(".")) else { return Ok(None) };
+            };
             // `import[rs]` の中継は Rust の DLL（TLS を使う）なのでファイルから読む
             self.open_module_dll(module.last().map_or("", String::as_str), &module.join("."), native, lang != "rs", body)
         }

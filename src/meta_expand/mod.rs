@@ -35,6 +35,9 @@ mod walk;
 #[allow(unused_imports)]
 pub use monomorph::monomorphize;
 mod ordinary;
+// 単独で動くプログラム（`--standalone` のビルドと実行）だけが使う。
+#[cfg_attr(feature = "editor", allow(dead_code))]
+pub mod shared_instances;
 
 pub use code::{code_concat, code_lines_as_values, code_shift, code_to_stmts_with, fill_splices, splice_count, Context};
 pub(crate) use code::canonical_type;

@@ -545,10 +545,10 @@ impl Value {
                 //    意味のある複製が無い（CPython も generator の deepcopy を拒否する）。
                 //    `deep_clone` はエラーを返せないので**フラグだけ付けて最初の取り出しで落とす**。
                 //    フラグが無いと「黙って枯渇したジェネレータ」になり 🔴 サイレントに空を返す。
-                //    CPython の反復子（2-4）も同じ（取り出し途中の生成器は写せない）。`enumerate` / `zip`（3-7）も、元の反復子と
+                //    CPython の反復子（2-4）も同じ（取り出し途中の生成器は写せない）。`enumerate` / `zip` / `map` など（3-7）も、元の反復子と
                 //    位置を共有しているので同じ。
                 // Arrow の反復子のインスタンス（#46）も同じ（位置はインスタンスの中にあり、コピーと元が別々に進むと食い違う）
-                let poisoned = b.producer.is_some() || b.py_iter.is_some() || b.pairs.is_some() || b.obj_iter.is_some();
+                let poisoned = b.producer.is_some() || b.py_iter.is_some() || b.pairs.is_some() || b.lazy.is_some() || b.obj_iter.is_some();
                 Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState {
                     values: vals,
                     index: b.index,
@@ -558,6 +558,7 @@ impl Value {
                     py_iter: None,
                     py_check: None,
                     pairs: None,
+                    lazy: None,
                     obj_iter: None,
                     owner: 0,
                 }))

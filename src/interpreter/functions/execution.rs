@@ -223,7 +223,6 @@ impl Interpreter {
             &mut_captures,
         )
         .map(|mut c| {
-            c.builtin_prelude = fn_val.globals == crate::interpreter::value::GLOBALS_OF_CALLER;
             c.readonly_name = self.readonly_fns.contains(&fn_val.name);
             c.confined_writer_name = self.readonly_fns.is_confined_writer(&fn_val.name);
             // 仮引数ごとの束縛の形（`Chunk::param_plain` / `param_float`・speed_plan.md 3-10）
@@ -275,7 +274,6 @@ impl Interpreter {
                     &mut_captures,
                 )
                 .map(|mut c| {
-                    c.builtin_prelude = gen_fn.globals == crate::interpreter::value::GLOBALS_OF_CALLER;
                     // 入れ子の関数の `__qualname__`（`compile_fn_value` と同じ・タスク 1-14）。
                     c.set_nested_qualnames(gen_fn.qualname.as_deref().unwrap_or(&gen_fn.name));
                     Rc::new(c)
@@ -401,6 +399,12 @@ impl Interpreter {
                     _ => None,
                 });
             }
+            // `map` / `filter` など（full_compile_plan.md 6-1）。⚠ 借用を落としてから利用者の関数を呼ぶ
+            if let Some(lazy) = s.lazy.take() {
+                s.running = true;
+                drop(s);
+                return self.lazy_iter_step(state, lazy);
+            }
             match s.producer.take() {
                 Some(p) => {
                     s.running = true;
@@ -504,6 +508,100 @@ impl Interpreter {
         Ok(true)
     }
 
+    /// 組み込みの遅延の反復子を 1 つ進める（[`GeneratorState::lazy`]・full_compile_plan.md 6-1）。尽きるかエラーになれば手放す
+    /// （ジェネレータの本体がエラーで終わったときと同じ）。
+    fn lazy_iter_step(
+        &mut self,
+        state: &crate::interpreter::value::GenRef,
+        mut source: Box<crate::interpreter::LazySource>,
+    ) -> Result<Option<Value>, String> {
+        // 元の反復子も `map` なら入れ子に Rust の関数を呼ぶので、呼び出しの深さを数える（止めないとスタックが溢れる）
+        let stepped = crate::vm::run::enter_depth(self).and_then(|()| {
+            let r = self.step_lazy(&mut source);
+            self.call_depth -= 1;
+            r
+        });
+        let mut s = state.borrow_mut();
+        s.running = false;
+        if let Ok(Some(_)) = stepped {
+            s.lazy = Some(source);
+        }
+        stepped
+    }
+
+    /// [`Self::lazy_iter_step`] の本体: `source` の次の値（尽きたら `None`）。
+    ///
+    /// 取り出した要素は、利用者が `mut` の変数を渡したときと同じに渡す（`let` の仮引数は写しを受ける・`mut` の仮引数は要素そのもの）。
+    fn step_lazy(&mut self, source: &mut crate::interpreter::LazySource) -> Result<Option<Value>, String> {
+        use crate::interpreter::LazySource as L;
+        match source {
+            L::Map { f, source } => match self.gen_next(source)? {
+                Some(x) => self.call_for_lazy(f, vec![x]).map(Some),
+                None => Ok(None),
+            },
+            L::MapMany { f, sources } => match self.next_of_each(sources)? {
+                Some(row) => self.call_for_lazy(f, row).map(Some),
+                None => Ok(None),
+            },
+            L::Filter { f, source } => {
+                while let Some(x) = self.gen_next(source)? {
+                    let keep = match f {
+                        Some(f) => {
+                            let r = self.call_for_lazy(f, vec![x.clone()])?;
+                            self.eval_truthy(&r)?
+                        }
+                        None => self.eval_truthy(&x)?,
+                    };
+                    if keep {
+                        return Ok(Some(x));
+                    }
+                }
+                Ok(None)
+            }
+            L::CallUntil { f, sentinel } => {
+                let v = self.call_for_lazy(f, Vec::new())?;
+                let differs = self.apply_binop_dyn(&crate::ast::BinOp::NotEq, v.clone(), sentinel.clone())?;
+                Ok(self.eval_truthy(&differs)?.then_some(v))
+            }
+            L::Zip { sources } => Ok(self
+                .next_of_each(sources)?
+                .map(|row| Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(row))))),
+            L::FileLines { file } => {
+                let line = self.eval_method_call_evaled(file.clone(), "readline", vec![])?;
+                match &line {
+                    Value::Str(s) if s.is_empty() => Ok(None),
+                    Value::Bytes(b) if b.is_empty() => Ok(None),
+                    Value::Str(_) | Value::Bytes(_) => Ok(Some(line)),
+                    other => Err(format!("TypeError: readline() should have returned str or bytes, not {}", self.type_name(other))),
+                }
+            }
+        }
+    }
+
+    /// 反復子 `sources` を前から順に 1 つずつ進めた値。どれかが尽きる（`StopIteration` を出すのも同じ）とそこで `None`（それより後ろは
+    /// 進めない・CPython の `zip` と同じ）。列が無ければ `None`。
+    fn next_of_each(&mut self, sources: &[crate::interpreter::value::GenRef]) -> Result<Option<Vec<Value>>, String> {
+        let mut row = Vec::with_capacity(sources.len());
+        for source in sources {
+            match self.gen_next(source) {
+                Ok(Some(v)) => row.push(v),
+                Ok(None) => return Ok(None),
+                Err(e) if self.is_stop_iteration(&e) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok((!row.is_empty()).then_some(row))
+    }
+
+    /// 遅延の反復子が、渡された関数 `f` を位置引数 `args` で呼ぶ。
+    fn call_for_lazy(&mut self, f: &Value, args: Vec<Value>) -> Result<Value, String> {
+        let name = match f {
+            Value::Function(v) => v.name.clone(),
+            _ => "f".to_string(),
+        };
+        self.call_value_evaled(f.clone(), args.into_iter().map(|v| (None, v, true)).collect(), &name, None, 0)
+    }
+
     /// CPython の反復子を 1 つ進める（[`GeneratorState::py_iter`]・2-4）。尽きたら反復子を離す。`__next__` が投げたら
     /// 反復子は残す（CPython と同じく、もう一度取り出せば反復子が答える）。
     fn py_iter_step(
@@ -578,6 +676,7 @@ impl Interpreter {
             s.index = 0;
             s.py_iter = None;
             s.pairs = None;
+            s.lazy = None;
             s.obj_iter = None;
             match s.producer.take() {
                 Some(p) => {
@@ -2206,6 +2305,14 @@ impl Interpreter {
         call_span: Option<Span>,
         owner: Option<Rc<crate::interpreter::ClassValue>>,
     ) -> Result<Value, String> {
+        // Rust で書いた本体（組み込みのクラスのメソッド・full_compile_plan.md 6-1）
+        if let Some(body) = fn_val.closure.as_ref().and_then(|c| c.rust) {
+            let vals = self.bind_native_args(fn_name, &fn_val.params, fn_val.globals, evaled, self_val, recv_mut, Some(&fn_val))?;
+            crate::vm::run::enter_depth(self)?;
+            let r = body(self, vals);
+            self.call_depth -= 1;
+            return r;
+        }
         // 機械語の本体を持つ関数は、それを走らせる（full_compile_plan.md 5-5・5-6）
         #[cfg(feature = "native")]
         if let (Some(c), None | Some(Value::Instance(_))) = (&fn_val.closure, &self_val) {
@@ -2324,6 +2431,10 @@ impl Interpreter {
         expr: &crate::ast::Expr,
         captured: Option<DefaultScope<'_>>,
     ) -> Result<Value, String> {
+        // 式を走らせるまでもない `= None`（Rust で書いた本体の省ける引数もこの形）
+        if matches!(expr, crate::ast::Expr::None) {
+            return Ok(Value::None);
+        }
         let (env, group) = match captured {
             Some(DefaultScope::Fn(f)) => (&f.captured_env, f.group.as_ref()),
             Some(DefaultScope::Gen(g)) => (&g.captured_env, g.group.as_ref()),

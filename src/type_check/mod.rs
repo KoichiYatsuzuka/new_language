@@ -568,6 +568,43 @@ impl TypeChecker {
         }
     }
 
+    /// 単独で動くプログラムのモジュール `stmts` を検査し、依存型の構文を消した形に書き換える。末尾に、プログラムのほかのモジュールが使う
+    /// 具体化を足してある（`meta_expand::shared_instances`・full_compile_plan.md 6-1）。`users` は、具体化の型引数になる入口のクラスを束縛する
+    /// `import` 文（モジュールのソースには無いので、名前と型だけを読ませる）。
+    ///
+    /// エラーは、具体化の本体のものと依存型のものを除いて返す: 入口の検査が、import した全部のモジュールの本体と具体化を検査し終えている。
+    /// ここで単独に検査すると、`users` の側の型の名前（`lib.Item`）とモジュール自身の名前（`Item`）が違うので、正しい具体化にもエラーが出うる。
+    pub fn check_module_with_instances(
+        stmts: &mut [Stmt],
+        users: Option<&Stmt>,
+    ) -> (Vec<StaticTypeError>, annotations::AstAnnotations) {
+        let all: Vec<Stmt> = users.into_iter().chain(stmts.iter()).cloned().collect();
+        let (core, surface) = match refine::lower::lowered(&all) {
+            None => (all, None),
+            Some(l) => {
+                let (core, surface) = l.split(stmts);
+                (core, Some(surface))
+            }
+        };
+        let (users, own) = core.split_at(users.is_some() as usize);
+        let (tc, _) = Self::check_refined(&core, surface.as_ref(), |tc| {
+            if !users.is_empty() {
+                tc.check_stmts(users);
+                // 別の構文木の注釈（番号がこのモジュールのものと重なる）と診断は捨てる
+                tc.annotations = Default::default();
+                if surface.is_some() {
+                    tc.annotations.track_result_reads();
+                }
+                tc.diags = Default::default();
+            }
+            tc.check_stmts(own);
+        });
+        let (errors, _, annotations, _) = tc.into_results();
+        let errors = errors.into_iter().filter(|(_, from_instance)| !from_instance).map(|(e, _)| e).collect();
+        stmts.clone_from_slice(own);
+        (errors, annotations)
+    }
+
     /// [`Self::check_program`] に、変数を束縛した記録（[`BindingRecord`]）を足して返す。
     ///
     /// VS Code 拡張（`crates/arrow-frontend`）専用。記録は束縛のたびに型を複製するので、
@@ -595,23 +632,40 @@ impl TypeChecker {
         annotations::AstAnnotations,
         EditorRecords,
     ) {
-        let mut broken = HashMap::new();
-        let (mut tc, refined) = loop {
-            let mut tc = Self::new(stmts);
+        let (tc, refined) = Self::check_refined(stmts, surface.as_ref(), |tc| {
             if record_bindings {
                 tc.bindings = Some(Vec::new());
                 tc.uses = Some(Vec::new());
             }
+            tc.check_stmts(stmts);
+        });
+        let instance_names = tc.registry.instance_names().clone();
+        let (errors, warnings, annotations, records) = tc.into_results();
+        let mut errors = Self::merge_instance_errors(errors, &instance_names);
+        refine::add_problems(&mut errors, refined);
+        (errors, warnings, annotations, records)
+    }
+
+    /// `stmts` の名前を集めた型検査で `check` を行い、続けて依存型の検査をする（`surface`: 依存型の構文を消す前の構文木。使うときだけ）。
+    /// 戻り値は、検査し終えた型検査と、依存型の検査で見つけたエラー。
+    fn check_refined(
+        stmts: &[Stmt],
+        surface: Option<&refine::Surface>,
+        check: impl Fn(&mut TypeChecker),
+    ) -> (TypeChecker, Vec<StaticTypeError>) {
+        let mut broken = HashMap::new();
+        loop {
+            let mut tc = Self::new(stmts);
             if surface.is_some() {
                 tc.annotations.track_result_reads();
             }
             tc.promises.get_mut().broken = std::mem::take(&mut broken);
-            tc.check_stmts(stmts);
-            let Some(s) = &surface else { break (tc, Vec::new()) };
+            check(&mut tc);
+            let Some(s) = surface else { return (tc, Vec::new()) };
             match refine::check(s, &tc) {
                 Ok((problems, conforming)) => {
                     tc.annotations.conforming = std::sync::Arc::new(conforming);
-                    break (tc, problems);
+                    return (tc, problems);
                 }
                 // 条件まで照らすと protocol を満たさない組がある（見つかるたびに増えるので、いつか終わる）
                 Err(found) => {
@@ -619,7 +673,19 @@ impl TypeChecker {
                     broken.extend(found);
                 }
             }
-        };
+        }
+    }
+
+    /// 検査し終えた型検査から、診断・注釈・記録を取り出す。エラーは「具体化の本体で見つかったか」のフラグつき。
+    fn into_results(
+        mut self,
+    ) -> (
+        Vec<(StaticTypeError, bool)>,
+        Vec<StaticTypeWarning>,
+        annotations::AstAnnotations,
+        EditorRecords,
+    ) {
+        let tc = &mut self;
         // Arrow ソース由来のクラス名を注釈へ移す（#27-a）。VM コンパイラが
         // 「このレシーバは `Value::Instance` だ」と断定してよいかの唯一の根拠。
         tc.annotations
@@ -627,14 +693,11 @@ impl TypeChecker {
         tc.annotations.set_cpython_classes(tc.registry.cpython_class_names().clone());
         tc.annotations.set_cast_classes(tc.registry.cast_class_names());
         let annotations = std::mem::take(&mut tc.annotations);
-        let instance_names = tc.registry.instance_names().clone();
         let records = EditorRecords {
             bindings: tc.bindings.take().unwrap_or_default(),
             uses: tc.uses.take().unwrap_or_default(),
         };
-        let (errors, warnings) = tc.diags.into_parts_tagged();
-        let mut errors = Self::merge_instance_errors(errors, &instance_names);
-        refine::add_problems(&mut errors, refined);
+        let (errors, warnings) = self.diags.into_parts_tagged();
         (errors, warnings, annotations, records)
     }
 

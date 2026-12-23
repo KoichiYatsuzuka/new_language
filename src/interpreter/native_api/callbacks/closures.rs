@@ -213,7 +213,7 @@ impl ClosureTemplate {
         };
         let native = (entry != 0).then(|| {
             let names = captures.iter().filter(|(_, k)| k & a::CAPTURE_ENV_ONLY == 0).map(|(n, _)| n.clone());
-            Rc::new(NativeClosure { entry, captures: names.collect() })
+            Rc::new(NativeClosure::machine(entry, names.collect()))
         });
         let is_gen = matches!(stmt, Stmt::GenDef { .. });
         let (name, params, body, return_type) = match stmt {

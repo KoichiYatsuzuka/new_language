@@ -241,7 +241,22 @@ find the same modules under the same names. It also copies the launcher next to 
   PYTHONPATH are not copied: the program needs Python where it runs. When a file came from `python.search_paths`, an `ar_config.json`
   holding only those search paths is written where the original config was.
 - Nothing is written unless everything compiles. A `modules` folder that `--standalone` did not make is never replaced.
-- `Parser::compiled_entry` (the entry is a `.arc`): `import[ar]` falls back to the `.arc`, since the folder has no `.ar`.
+- `Parser::compiled_entry` (the entry is a `.arc`): `import[ar]` falls back to the `.arc`, since the folder has no `.ar`, and binds
+  its machine code (6-1). `import m` and `import[ar] m` are two modules, so `NATIVE_CACHE` is keyed by the tag too.
+- **Template instances requested by other modules** (6-1, `src/meta_expand/shared_instances.rs`): the expander puts `m.Box[int]` at the
+  end of the *requesting* `import m` statement's body, while `m.arc` is compiled from `m`'s own source. `share_instances` collects the
+  trailing instances of every import body in the expanded program and gives every body of a module the same list. The build
+  (`standalone.rs` `used_instances` → `check_with_instances`) appends that list to the module before checking and compiling it, and
+  `run_program` calls the same function when the program is standalone, so the statement lists agree (`ar_module_body` checks labels).
+  - The module's source does not know the entry's classes used as type arguments (`m.Box[Cat]`): `TypeChecker::check_module_with_instances`
+    first checks a synthetic `from __main__ import Cat` whose body is the entry's type declarations, then drops its annotations. Errors
+    inside instance bodies are not reported there; the entry's check already covered them.
+  - ⚠ If the requesting module and `m` both declare the class name, the name inside the instance is ambiguous (open_bugs.md #145); such
+    instances are left to the VM (`AstAnnotations::is_ambiguous_instance`).
+  - `arrow --compile` does not know the program: instances requested by other modules still run in the VM there.
+- A standalone module without machine code is an error (`NativeLoadError: the module '..' has no compiled code`), never a silent VM run.
+- `AR_VM_RUNS=1` prints `VM-RUN <expand|run> <call|resume> <file>:<line>` for every chunk the VM runs (`src/vm/run_report.rs`);
+  `standalone_gate.ps1` counts the programs that print one.
 
 ### `--standalone-exe <entry> -o <dir>` / `--bundle <dir> -o <file.exe>`: one exe (`standalone.rs` `build_exe` / `bundle_folder`, `src/bundle.rs`, full_compile_plan.md 4-1 / 4-2 / D-7)
 
@@ -293,15 +308,15 @@ Called by the parser/importer when a `.arc` file is found.
 
 ```rust
 thread_local! {
-    static NATIVE_CACHE: RefCell<HashMap<String, ModuleNative>>; // the DLL and the file name to show in errors
+    static NATIVE_CACHE: RefCell<HashMap<(String, String), ModuleNative>>; // (import tag, module) -> the DLL and the file name to show in errors
 }
 ```
 
-The key is the module's **program-wide unique name** (`pkg.util`, from the parser), not the name written in the `.arc` (its file stem):
+The key is the import tag (`ar-auto` / `ar` / `arc` / `rs`) and the module's **program-wide unique name** (`pkg.util`, from the parser), not the name written in the `.arc` (its file stem):
 two `util.arc` files used to swap their machine code (known_bugs.md #117).
 
-`take_native_bytes(module_name)` — consumed when the module body is about to run.
-`cache_native(module_name, native)` — used by the import loader and by `rs_loader` (`import[rs]`).
+`take_native_bytes(lang, module_name)` — consumed when the module body is about to run.
+`cache_native(lang, module_name, native)` — used by the import loader and by `rs_loader` (`import[rs]`).
 
 ### Binding the DLL to the module (`src/interpreter/exec/native_module.rs`, full_compile_plan.md 2-2)
 

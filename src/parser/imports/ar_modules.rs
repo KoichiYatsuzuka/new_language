@@ -273,7 +273,7 @@ impl Parser {
         };
         let filename = shown_name.with_extension("ar").to_string_lossy().into_owned();
         let source = if is_compiled {
-            Self::load_arc_source(&shown_path, &name, &filename)
+            Self::load_arc_source(kind.lang(), &shown_path, &name, &filename)
                 .map_err(|e| format!("cannot load compiled module '{}': {e}", module.join(".")))?
         } else {
             crate::import_fs::read_to_string(&shown_path)
@@ -281,7 +281,7 @@ impl Parser {
         };
         #[cfg(not(feature = "editor"))]
         if let Some(scan) = &self.standalone {
-            scan.borrow_mut().note_module(abs_path.clone(), &source, &filename);
+            scan.borrow_mut().note_module(abs_path.clone(), &source, &filename, &name);
         }
 
         let body = self.parse_sub_module(&shown_path, &abs_path, &source, &filename, cache_key)?;
@@ -292,16 +292,16 @@ impl Parser {
 impl Parser {
     /// `.arc` の埋め込みソース。
     ///
-    /// CLI は実行時のために埋め込み DLL も、モジュールの名前 `module`（ファイルごとに一意）で登録する（`file` は表示名）。拡張（`editor`）は
+    /// CLI は実行時のために埋め込み DLL も、import のタグ `lang` とモジュールの名前 `module`（ファイルごとに一意）で登録する（`file` は表示名）。拡張（`editor`）は
     /// 型を読むだけなので形式を読むだけ（`crate::arc_format`・LLVM / DLL を扱う `partial_compiler` を持たない）。
     #[cfg_attr(feature = "editor", allow(unused_variables))]
-    fn load_arc_source(path: &Path, module: &[String], file: &str) -> std::io::Result<String> {
+    fn load_arc_source(lang: &str, path: &Path, module: &[String], file: &str) -> std::io::Result<String> {
         #[cfg(not(feature = "editor"))]
         {
             let arc = crate::partial_compiler::load_tlc(path)?;
             if let Some((_exports, payload)) = arc.native {
                 let native = crate::partial_compiler::ModuleNative { payload, module: Some(arc.name), file: Some(file.to_string()) };
-                crate::partial_compiler::cache_native(&module.join("."), native);
+                crate::partial_compiler::cache_native(lang, &module.join("."), native);
             }
             Ok(arc.source)
         }

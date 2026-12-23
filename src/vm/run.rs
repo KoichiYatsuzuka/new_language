@@ -325,6 +325,7 @@ pub fn run(
     base: usize,
     captured_env: Option<&std::collections::HashMap<String, crate::interpreter::CapturedVar>>,
 ) -> Result<Value, String> {
+    super::run_report::note(interp, chunk, "call");
     enter_depth(interp)?;
     // 実行時間分布の計測（`--features prof`）: 抜けるとき呼び出し元の op へ戻す。
     // ⚠ B13 段階 B で `run_inner` を統合（`run_inner` は削除済み）したとき一度落としてしまった。
@@ -393,6 +394,7 @@ pub(crate) fn resume_frame(
     //    再帰するジェネレータは入れ子の分だけここを通るので、`run` だけ守っても
     //    **スタックが満ちてプロセスごと落ちる**。B13 の実装中に実際に再発させ、
     //    `recursion_limit.ar` §5 が捕まえた。
+    super::run_report::note(interp, chunk, "resume");
     enter_depth(interp)?;
     resume_handling(&mut frame);
     let r = run_dispatch(interp, chunk, buf, base, frame.ip, frame.handlers, frame.cells);

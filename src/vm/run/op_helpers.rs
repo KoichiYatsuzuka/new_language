@@ -47,9 +47,6 @@ pub(super) fn declared_slots(chunk: &Chunk, ip: usize) -> Vec<bool> {
 /// ⚠ `#[inline(never)]`（`exec_op` は `#[inline(always)]`・低速パスを本体に入れない）。
 #[inline(never)]
 pub(super) fn for_target_check(interp: &Interpreter, chunk: &Chunk, ip: usize, value: &Value) -> Result<(), String> {
-    if chunk.builtin_prelude {
-        return Ok(());
-    }
     match chunk.implicit_for_targets.binary_search_by_key(&(ip as u32), |(at, _)| *at) {
         Ok(k) => implicit_binding_check(interp, &chunk.names[chunk.implicit_for_targets[k].1 as usize], value),
         Err(_) => Ok(()),

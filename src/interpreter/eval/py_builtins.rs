@@ -3,7 +3,7 @@
 // 振り分けは `eval/builtins.rs` の `eval_builtin_evaled` のアーム。ここと `numeric.rs`・`sorting.rs`・`open.rs`・`builtin_classes.rs` には本体だけを置く。
 // 名前は 3 つの表に載せること（`BUILTIN_VALUE_NAMES`・`VM_BUILTIN_NAMES`・型検査の `RUNTIME_BUILTIN_NAMES`）。
 
-use crate::interpreter::{ClassValue, Interpreter, PairSource, Value};
+use crate::interpreter::{ClassValue, Interpreter, LazySource, PairSource, Value};
 
 impl Interpreter {
     /// `isinstance(x, spec)`（タスク 2-1）。CPython の `object_recursive_isinstance` と同じ考え方:
@@ -479,16 +479,9 @@ impl Interpreter {
 
     // ── 変換・遅延の組み込み（タスク 3-3）──────────────────────────────────────
 
-    /// 遅延の組み込みの本体（`py_lazy_prelude`）を呼んでジェネレータを得る。
-    fn py_call_lazy(&mut self, gen_name: &str, args: Vec<Value>, shown: &str) -> Result<Value, String> {
-        let gen_fn = py_lazy_prelude(gen_name)?;
-        let evaled = args.into_iter().map(|v| (None, v, false)).collect();
-        self.call_value_evaled(gen_fn, evaled, shown, None, 0)
-    }
-
-    /// 回す値を**先に**イテレータにする（`map(f, 5)` を呼んだ時点で `TypeError`・CPython と同じ）。
-    fn py_eager_iter(&mut self, v: Value) -> Result<Value, String> {
-        Ok(Value::Generator(self.py_iter_state(v)?))
+    /// 取り出すたびに 1 つ作る組み込みの反復子の値（`map` / `filter` …・full_compile_plan.md 6-1）。
+    fn lazy_iterator(source: LazySource) -> Value {
+        Value::Generator(crate::interpreter::value::SharedColl::from_data(crate::interpreter::GeneratorState::lazy(source)))
     }
 
     /// `enumerate(it, start=0)`。**遅延**のジェネレータ（python_builtins_plan.md のタスク 3-5）。
@@ -512,17 +505,11 @@ impl Interpreter {
     /// ⚠ 以前は全部の列を**先に最後まで取り出して**いた（長い方・無限の列も回し切った）。
     pub(crate) fn py_zip(&mut self, iterables: Vec<Value>) -> Result<Value, String> {
         let its = iterables.into_iter().map(|v| self.py_iter_state(v)).collect::<Result<Vec<_>, _>>()?;
-        // 2 つの列（いちばん多い形）は、組を作る Rust の反復子（3-7）。ほかは Arrow で書いたジェネレータ。
-        if let [first, second] = its.as_slice() {
-            let (first, second) = (first.clone(), second.clone());
-            return Ok(Self::pair_iterator(PairSource::Zip { first, second }));
-        }
-        let its = its.into_iter().map(Value::Generator).collect();
-        self.py_call_lazy(
-            "__py_zip",
-            vec![Value::List(crate::interpreter::ListRef::new(its))],
-            "zip",
-        )
+        // 2 つの列（いちばん多い形）は、組を作らずに回せる反復子（3-7）
+        Ok(match <[_; 2]>::try_from(its) {
+            Ok([first, second]) => Self::pair_iterator(PairSource::Zip { first, second }),
+            Err(sources) => Self::lazy_iterator(LazySource::Zip { sources }),
+        })
     }
 
     /// `next(it)` / `next(it, default)`（タスク 3-5）。尽きていれば `default` を返す（無ければ `EndOfIteration`・
@@ -587,21 +574,18 @@ impl Interpreter {
     }
 
     /// `map(f, *iterables)`。**遅延**（取り出すたびに `f` を呼ぶ・CPython と同じ）。
-    /// 回す値が 2 つ以上のときは `zip`（遅延・タスク 3-5）で組にしてから呼ぶ。
+    /// 回す値は**先に**イテレータにする（`map(f, 5)` を呼んだ時点で `TypeError`・CPython と同じ）。
     pub(crate) fn py_map(&mut self, args: Vec<Value>) -> Result<Value, String> {
         if args.len() < 2 {
             return Err("TypeError: map() must have at least two arguments.".to_string());
         }
         let mut it = args.into_iter();
         let f = it.next().expect("len >= 2");
-        let rest: Vec<Value> = it.collect();
-        if rest.len() == 1 {
-            let src = self.py_eager_iter(rest.into_iter().next().expect("len 1"))?;
-            self.py_call_lazy("__py_map", vec![f, src], "map")
-        } else {
-            let zipped = self.py_zip(rest)?;
-            self.py_call_lazy("__py_map_star", vec![f, zipped], "map")
-        }
+        let sources = it.map(|v| self.py_iter_state(v)).collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::lazy_iterator(match <[_; 1]>::try_from(sources) {
+            Ok([source]) => LazySource::Map { f, source },
+            Err(sources) => LazySource::MapMany { f, sources },
+        }))
     }
 
     /// `filter(f, it)`。**遅延**。`f` が `None` なら値の真偽で選ぶ（CPython と同じ）。
@@ -609,11 +593,9 @@ impl Interpreter {
         let [f, it]: [Value; 2] = args
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: filter expected 2 arguments, got {}", a.len()))?;
-        let src = self.py_eager_iter(it)?;
-        match f {
-            Value::None => self.py_call_lazy("__py_filter_truthy", vec![src], "filter"),
-            f => self.py_call_lazy("__py_filter", vec![f, src], "filter"),
-        }
+        let source = self.py_iter_state(it)?;
+        let f = (!matches!(f, Value::None)).then_some(f);
+        Ok(Self::lazy_iterator(LazySource::Filter { f, source }))
     }
 
     /// `iter(x)` / `iter(f, sentinel)`。1 引数は `for` と同じイテレータ（ジェネレータは自分自身）。
@@ -624,10 +606,10 @@ impl Interpreter {
                 if !self.py_callable(&f) {
                     return Err("TypeError: iter(v, w): v must be callable".to_string());
                 }
-                self.py_call_lazy("__py_iter_call", vec![f, sentinel], "iter")
+                Ok(Self::lazy_iterator(LazySource::CallUntil { f, sentinel }))
             }
             Err(args) => match <[Value; 1]>::try_from(args) {
-                Ok([x]) => self.py_eager_iter(x),
+                Ok([x]) => Ok(Value::Generator(self.py_iter_state(x)?)),
                 Err(a) => Err(format!("TypeError: iter expected at most 2 arguments, got {}", a.len())),
             },
         }
@@ -647,7 +629,7 @@ impl Interpreter {
                 });
             }
         }
-        self.py_call_lazy("__py_file_lines", vec![file], "file")
+        Ok(Self::lazy_iterator(LazySource::FileLines { file }))
     }
 
     /// `hash(x)`。辞書・集合の鍵と同じ値（`hash_value`）。⚠ 値そのものは CPython と違う（文字列の乱数化なども無い）。
@@ -843,101 +825,6 @@ pub(crate) fn split_named(args: Vec<(Option<String>, Value)>) -> (Vec<Value>, Ve
         }
     }
     (pos, kw)
-}
-
-/// 遅延の組み込み（`map` / `filter` / `iter(f, sentinel)`）の本体（タスク 3-3）。
-///
-/// CPython の `map` / `filter` は取り出すたびに `f` を呼ぶ**遅延**のイテレータ。同じ振る舞いを、
-/// Arrow の `gen`（中断できる本体を持つジェネレータ・B13）で書いて既存の仕組みに載せる
-/// （Rust で中断できるイテレータを足すとジェネレータの仕組みごと作り直しになる）。
-/// ⚠ 型検査は通さない（仮引数に型が無い）。名前の解決は呼び出し側の大域（`GLOBALS_OF_CALLER`）だが、
-///   本体は仮引数と `for` の変数しか読まないので、利用者の名前に左右されない。
-const PY_LAZY_PRELUDE: &str = "\
-gen __py_map(f, it) -> Any:
-    for x in it:
-        yield f(x)
-
-gen __py_map_star(f, it) -> Any:
-    for args in it:
-        yield f(*args)
-
-gen __py_filter(f, it) -> Any:
-    for x in it:
-        if f(x):
-            yield x
-
-gen __py_filter_truthy(it) -> Any:
-    for x in it:
-        if x:
-            yield x
-
-gen __py_iter_call(f, sentinel) -> Any:
-    mut v = f()
-    while v != sentinel:
-        yield v
-        v = f()
-
-gen __py_zip(its) -> Any:
-    mut going = len(its) > 0
-    while going:
-        mut row = []
-        for it in its:
-            if going:
-                try:
-                    row.append(next(it))
-                except StopIteration:
-                    going = False
-        if going:
-            yield tuple(row)
-
-gen __py_file_lines(f) -> Any:
-    mut line = f.readline()
-    while len(line) > 0:
-        yield line
-        line = f.readline()
-";
-
-thread_local! {
-    /// 読み込んだ前置きのジェネレータ関数（スレッドごとに 1 度だけ作る）。
-    static PY_LAZY: std::cell::RefCell<Option<std::collections::HashMap<String, Value>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// 前置きのジェネレータ関数 `name` の値（初回だけ読み込む）。
-fn py_lazy_prelude(name: &str) -> Result<Value, String> {
-    PY_LAZY.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        if slot.is_none() {
-            let tokens = crate::lexer::Lexer::new(PY_LAZY_PRELUDE, "<py-prelude>").tokenize();
-            let mut parser = crate::parser::Parser::new(tokens, None);
-            parser.use_detached_node_ids();
-            let stmts = parser
-                .parse_program()
-                .map_err(|e| format!("RuntimeError: internal — the Python prelude does not parse: {e}"))?;
-            let mut table = std::collections::HashMap::new();
-            for st in stmts {
-                if let crate::ast::Stmt::GenDef { name, params, body, .. } = st {
-                    let value = Value::GeneratorFn(crate::interpreter::PtRef::new(std::rc::Rc::new(crate::interpreter::GeneratorFnValue {
-                        globals: crate::interpreter::value::GLOBALS_OF_CALLER,
-                        owner_class: None,
-                        name: name.clone(),
-                        params,
-                        body,
-                        captured_env: std::collections::HashMap::new(),
-                        qualname: None,
-                        // ⚠ 前置き（`PY_LAZY_PRELUDE`）は Arrow の構文で書いた Arrow のコード。
-                        group: None,
-                        closure: None,
-                    })));
-                    table.insert(name, value);
-                }
-            }
-            *slot = Some(table);
-        }
-        slot.as_ref()
-            .and_then(|t| t.get(name).cloned())
-            .ok_or_else(|| format!("RuntimeError: internal — '{name}' is not in the Python prelude"))
-    })
 }
 
 impl Interpreter {

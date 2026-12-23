@@ -107,7 +107,6 @@ impl Interpreter {
     ///
     /// ⚠ 値そのものだけを見る（コレクションの中は見ない）。呼び出しのたびに要素の数だけ走ると遅くなるため。中に
     ///   Python のオブジェクトを持つ Arrow の list などは、型が分かれば型検査が止める。
-    /// ⚠ 呼ぶ側は、前置き（`py_lazy_prelude` の生成器・`GLOBALS_OF_CALLER`）を除く。組み込みの実装で、何でも受ける。
     pub(crate) fn check_param_binding(param_mutable: bool, name: &str, value: &Value) -> Result<(), String> {
         if !param_mutable && name != "self" && matches!(value, Value::PyObject(_)) {
             return Err(format!(

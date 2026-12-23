@@ -492,6 +492,10 @@ fn run_program(entry: Entry, mut cli_args: CliArgs) -> Result<(), String> {
             e
         })?;
     stmts = expanded;
+    // 単独で動くプログラムのモジュールの `.arc` は、プログラムの全部が使う具体化を持つ（作ったときと同じ並びにそろえる・full_compile_plan.md 6-1）
+    if standalone {
+        meta_expand::shared_instances::share_instances(&mut stmts);
+    }
 
     // --- 静的型検査（#16 段階(a)）＋ Phase R / R1 のローカル slot 解決 ---
     // ⚠ **配線は 1 箇所**（#88。`resolve_and_annotate` の doc に「畳んだ差」と
@@ -630,8 +634,13 @@ fn run_program(entry: Entry, mut cli_args: CliArgs) -> Result<(), String> {
     #[cfg(feature = "native")]
     {
         interp.native_required = standalone;
-        if let Some((name, payload)) = native {
-            interp.begin_entry_native(&name, payload, &stmts)?;
+        match native {
+            Some((name, payload)) => interp.begin_entry_native(&name, payload, &stmts)?,
+            // import したモジュールと同じ（`open_imported_dll`）: 黙って VM で走らせない（full_compile_plan.md 6-1）
+            None if standalone && !stmts.is_empty() => {
+                return Err("NativeLoadError: the entry of this program has no compiled code".to_string());
+            }
+            None => {}
         }
     }
     #[cfg(not(feature = "native"))]
@@ -978,9 +987,19 @@ pub fn bundle_folder(folder: &std::path::Path, base: &std::path::Path, out: &std
 /// 構文解析と検査は深いので、`arrow.exe` と同じ大きさのスタックのスレッドで走らせる。エラーは表示する文字列。
 pub fn build_standalone_exe(entry: &std::path::Path, out: &std::path::Path, base: &std::path::Path) -> Result<(), String> {
     let (entry, out, base) = (entry.to_path_buf(), out.to_path_buf(), base.to_path_buf());
+    on_build_thread(move || partial_compiler::standalone::build_exe(&entry, &out, &base))
+}
+
+/// `arrow --standalone` の `modules/` だけを `out` に作る（起動用 exe と付属 DLL は写さない）。`crates/` の付属の exe のテストが使う。
+pub fn build_standalone_modules(entry: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
+    let (entry, out) = (entry.to_path_buf(), out.to_path_buf());
+    on_build_thread(move || partial_compiler::standalone::build(&entry, &out, None))
+}
+
+fn on_build_thread(build: impl FnOnce() -> Result<(), String> + Send + 'static) -> Result<(), String> {
     std::thread::Builder::new()
         .stack_size(INTERP_STACK_SIZE)
-        .spawn(move || partial_compiler::standalone::build_exe(&entry, &out, &base))
+        .spawn(build)
         .map_err(|e| format!("Error: failed to spawn the build thread: {e}"))?
         .join()
         .map_err(|_| "Error: the build panicked".to_string())?
@@ -1124,7 +1143,7 @@ fn compile_module(path: &str) {
     let source = read_file(path);
     let source_dir = std::path::Path::new(path).parent().map(|p| p.to_path_buf());
     let (stmts, annotations, written) =
-        partial_compiler::standalone::analyze_with_written(&source, path, source_dir, None, None).unwrap_or_else(|e| {
+        partial_compiler::standalone::analyze(&source, path, source_dir, None, None).unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(1);
         });

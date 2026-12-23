@@ -20,3 +20,5 @@ serde_json = "1"
 [dev-dependencies]
 # 結合テストが付属 DLL を使う（テストの前に DLL がビルドされる）
 arrow-runtime = { path = "../arrow-runtime" }
+# 結合テストが走らせるモジュールを `.ar` から作る（テストだけ。起動用 exe は依存しない）
+arrow = { path = "../.." }

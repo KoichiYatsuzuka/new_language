@@ -399,11 +399,6 @@ pub struct Chunk {
     /// `try` の文と本体の最初の文が同じ位置から始まる・speed_plan.md 3-12）。`stmt_spans` は 1 つの位置に 1 つの文しか持てないので、
     /// ここに分けて持つ。⚠ デバッガのステップ実行だけが読む（その位置の命令の前に、`stmt_spans` の文より先に止まる）。
     pub bare_stmt_starts: Vec<(u32, u32)>,
-    /// 呼んだ側の大域で走る組み込みの実装（`GLOBALS_OF_CALLER`・`py_lazy_prelude` の `enumerate` / `zip` など）の本体か。
-    /// 暗黙の束縛の検査（D-11）をしない: 渡された要素をそのまま流す実装で、利用者の束縛ではない（仮引数の検査を飛ばす
-    /// `check_param_binding` の呼び出し側と同じ判断）。⚠ 以前は `for mut i, fr in enumerate(..)` が実装の中の `for x in it`
-    /// でエラーになった（実測）。
-    pub builtin_prelude: bool,
     /// この関数の名前が読むだけの関数か・自分の `mut` 仮引数だけを書き換える関数か（`crate::readonly_fns` を
     /// コンパイルのときに 1 度だけ引いた結果・speed_plan.md 3-1）。名前の集合は走らせる前に決まり、変わらない。
     /// ⚠ 以前は複製の起きうる呼び出しのたびに名前をハッシュして引いていた（`let self` のレシーバが `mut` のメソッド・

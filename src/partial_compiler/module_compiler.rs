@@ -26,7 +26,7 @@ pub enum NativePayload {
 }
 
 thread_local! {
-    static NATIVE_CACHE: RefCell<HashMap<String, ModuleNative>> = RefCell::new(HashMap::new());
+    static NATIVE_CACHE: RefCell<HashMap<(String, String), ModuleNative>> = RefCell::new(HashMap::new());
 }
 
 /// 読み込んだモジュールの機械語。
@@ -41,16 +41,18 @@ pub struct ModuleNative {
 /// `.arc` に埋め込んだ機械語（公開する関数と DLL）。
 pub type NativeData = (Vec<codegen::FnExport>, NativePayload);
 
-/// モジュール `module_name`（`a.util`）の機械語を取り出す（無ければ `None`）。
-pub fn take_native_bytes(module_name: &str) -> Option<ModuleNative> {
-    NATIVE_CACHE.with(|c| c.borrow_mut().remove(module_name))
+/// import のタグ `lang`（`ar-auto` / `ar` / `arc` / `rs`）で読んだモジュール `module_name`（`a.util`）の機械語を取り出す（無ければ `None`）。
+pub fn take_native_bytes(lang: &str, module_name: &str) -> Option<ModuleNative> {
+    NATIVE_CACHE.with(|c| c.borrow_mut().remove(&(lang.to_string(), module_name.to_string())))
 }
 
 /// モジュールの機械語を、本体を走らせるまで置いておく。`module_name` は**プログラムの中で一意な名前**（パーサが決めるモジュールの名前）。
 /// ⚠ 以前は `.arc` に書いた名前（ファイル名だけ）で置いていたので、`a/util.arc` と `b/util.arc` を両方読むと、後から読んだ機械語を
 ///   先のモジュールが使っていた（full_compile_plan.md 2-2）。
-pub fn cache_native(module_name: &str, native: ModuleNative) {
-    NATIVE_CACHE.with(|c| c.borrow_mut().insert(module_name.to_string(), native));
+/// ⚠ `lang` も鍵にするのは、同じファイルを `import m` と `import[ar] m` で読むと別々のモジュールになるから（本体は 2 回走り、機械語も
+///   1 つずつ要る・6-1）。
+pub fn cache_native(lang: &str, module_name: &str, native: ModuleNative) {
+    NATIVE_CACHE.with(|c| c.borrow_mut().insert((lang.to_string(), module_name.to_string()), native));
 }
 
 // ── public API ────────────────────────────────────────────────────────────────

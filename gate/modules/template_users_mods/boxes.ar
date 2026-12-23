@@ -1,0 +1,54 @@
+# template_users.ar が使うモジュール: ほかのモジュールが具体化するテンプレート
+fn limit() -> int:
+    return len("abc")
+
+class Box[T]:
+    const LIMIT: int = limit() * 2
+    mut v: T
+    fn __init__(mut self, let v: T) -> None:
+        self.v = v
+
+    fn get(let self) -> T:
+        return self.v
+
+    fn holds(let self, let o: Any) -> bool:
+        return o is T
+
+    # 値として持つ入れ子の関数
+    fn read(let self) -> T:
+        let v = self.v
+        fn inner() -> T:
+            return v
+        let readers = [inner]
+        return readers[0]()
+
+    gen repeat(let self, let n: int) -> T:
+        for i in range(n):
+            yield self.v
+
+class Pair[A, B]:
+    let a: A
+    let b: B
+    fn __init__(mut self, let a: A, let b: B) -> None:
+        self.a = a
+        self.b = b
+
+    fn left(let self) -> Box[A]:
+        return Box[A](self.a)
+
+fn first[T](let xs: list[T]) -> T:
+    return xs[0]
+
+gen each[T](let xs: list[T]) -> T:
+    for x in xs:
+        yield x
+
+# `new_type` を型引数にすると、基の型の値として入る
+fn as_float[T](let x: T) -> float:
+    let f: float = x
+    return f
+
+# モジュール自身の具体化
+fn own() -> list[int]:
+    let b = Box[int](5)
+    return [b.get(), b.LIMIT]

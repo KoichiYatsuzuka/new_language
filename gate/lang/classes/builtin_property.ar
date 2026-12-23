@@ -1,0 +1,80 @@
+# builtin_property.ar — 組み込みの `property`（CPython の組み込みのクラス）を Arrow のコードから使う（full_compile_plan.md 6-1）
+#
+# ⚠ `property` は以前は Arrow で書いたクラスで、メソッドは VM で走っていた。今は Rust の関数（`eval/py_property.rs`）。
+from ...lib.check import check, check_eq, fail
+
+class Holder:
+    mut n: int
+
+fn getn(mut h: Holder) -> int:
+    return h.n * 2
+
+fn setn(mut h: Holder, let v: int) -> None:
+    h.n = v
+
+fn deln(mut h: Holder) -> None:
+    h.n = -1
+
+fn bad(mut h: Holder) -> int:
+    raise ValueError("bad getter")
+
+# ── 3 つの関数を別々に呼ぶ ──
+mut p = property(getn, setn, doc="the doc")
+mut h = Holder(3)
+check_eq([p.__get__(h), p.__doc__, p.fdel is None, type(p).__name__], [6, "the doc", True, "property"], "the getter and the attributes")
+p.__set__(h, 8)
+check_eq(h.n, 8, "the setter")
+p.__set_name__(Holder, "size")
+mut q = p.deleter(deln)
+q.__delete__(h)
+check_eq(h.n, -1, "a copy with a deleter")
+check(p.__get__(None) === p, "`__get__(None)` returns the property itself")
+check(isinstance(p, property), "isinstance")
+
+# ── 関数の無い操作 ──
+fn message(let action: str) -> str:
+    try:
+        if action == "delete":
+            p.__delete__(h)
+        elif action == "set":
+            q.setter(None).__set__(h, 1)
+        else:
+            property().__get__(h)
+    except AttributeError as e:
+        return e.message
+    return "no error"
+
+check_eq([message("delete"), message("set"), message("get")],
+    ["property 'size' of 'Holder' object has no deleter", "property 'size' of 'Holder' object has no setter", "property of 'Holder' object has no getter"],
+    "a missing function")
+
+# ── クラスの属性に置くと、読み書きが関数を通る ──
+class C:
+    mut n: int
+    static mut p: Any = property()
+
+fn cget(mut c: C) -> int:
+    return c.n + 1
+
+fn cset(mut c: C, let v: int) -> None:
+    c.n = v * 10
+
+C.p = property(cget, cset)
+mut c = C(1)
+check_eq(c.p, 2, "reading through the class attribute")
+c.p = 5
+check_eq([c.p, c.n], [51, 50], "writing through the class attribute")
+
+# ── 引数の数の違い・関数の中のエラー ──
+let P: Any = property
+try:
+    P(1, 2, 3, 4, 5)
+    fail("5 arguments")
+except TypeError as e:
+    check_eq(e.message, "function takes 0 to 4 argument(s), got 5", "too many arguments")
+mut b = property(bad)
+try:
+    b.__get__(h)
+    fail("the getter raises")
+except ValueError as e:
+    check_eq(e.message, "bad getter", "an error of the getter")

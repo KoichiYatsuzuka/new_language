@@ -24,6 +24,7 @@ pub mod op_prof;
 mod operands;
 pub mod peephole;
 pub mod run;
+mod run_report;
 
 pub use chunk::Chunk;
 pub use compiler::{

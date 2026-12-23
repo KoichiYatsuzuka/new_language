@@ -1,6 +1,7 @@
 //! 起動用 exe の試験（full_compile_plan.md 3-4）: `--standalone` と同じ形のフォルダ（起動用 exe・付属 DLL・`modules/`）を作り、
-//! 別の作業ディレクトリから起動用 exe を走らせる。`.arc` は埋め込みのソースだけの形（version 0）で書く（機械語を含む本物のフォルダは
-//! `standalone_gate.ps1` が `arrow <テスト>.ar` と比べる）。
+//! 別の作業ディレクトリから起動用 exe を走らせる。走らせるモジュールは `.ar` から作る（`arrow::build_standalone_modules`・clang が要る）。
+//! 走る前に止まることを見るテストは、埋め込みのソースだけの `.arc`（version 0）で足りる。全部のテストを `arrow <テスト>.ar` と比べるのは
+//! `standalone_gate.ps1`。
 
 use std::ffi::{c_char, CStr};
 use std::path::{Path, PathBuf};
@@ -40,22 +41,32 @@ fn write_arc(path: &Path, module: &str, source: &str) {
     std::fs::write(path, b).unwrap();
 }
 
-/// `<root>/hello.exe`・`arrow_runtime.dll`・`modules/`（入口 `app/hello.arc` と `app/sub/m.arc`）を作り、作業ディレクトリ用の別のフォルダと返す。
-/// `runtime` は `standalone.json` に書く版。
+const SUB_M: &str = "fn f(x: int) -> int:\n    if x < 0:\n        raise ValueError(\"negative\")\n    return x * 2\n";
+const HELLO: &str = "import sub.m\nprint(args)\nprint(sub.m.f(21))\nif \"fail\" in args:\n    print(sub.m.f(-1))\n";
+
+/// `root` の `modules/` を、同じソースから機械語つきで作り直す（ソースは残さない）。clang が無ければ偽。
+fn compile_modules(root: &Path) -> bool {
+    let source = root.join("source");
+    std::fs::create_dir_all(source.join("sub")).unwrap();
+    std::fs::write(source.join("hello.ar"), HELLO).unwrap();
+    std::fs::write(source.join("sub/m.ar"), SUB_M).unwrap();
+    std::fs::remove_dir_all(root.join("modules")).unwrap();
+    match arrow::build_standalone_modules(&source.join("hello.ar"), root) {
+        Err(e) if e.contains("clang not found") => return false,
+        r => r.unwrap(),
+    }
+    std::fs::remove_dir_all(&source).unwrap();
+    true
+}
+
+/// `<root>/hello.exe`・`arrow_runtime.dll`・`modules/`（入口 `app/hello.arc` と `app/sub/m.arc`・ソースだけ）を作り、作業ディレクトリ用の
+/// 別のフォルダと返す。`runtime` は `standalone.json` に書く版。
 fn folder(tag: &str, runtime: &str) -> (PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("ar_launcher_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let modules = root.join("modules");
-    write_arc(
-        &modules.join("app/sub/m.arc"),
-        "sub.m",
-        "fn f(x: int) -> int:\n    if x < 0:\n        raise ValueError(\"negative\")\n    return x * 2\n",
-    );
-    write_arc(
-        &modules.join("app/hello.arc"),
-        "hello",
-        "import sub.m\nprint(args)\nprint(sub.m.f(21))\nif \"fail\" in args:\n    print(sub.m.f(-1))\n",
-    );
+    write_arc(&modules.join("app/sub/m.arc"), "sub.m", SUB_M);
+    write_arc(&modules.join("app/hello.arc"), "hello", HELLO);
     let manifest = serde_json::json!({ "entry": "app/hello.arc", "format": 2, "runtime": runtime });
     std::fs::write(modules.join("standalone.json"), manifest.to_string()).unwrap();
     std::fs::copy(env!("CARGO_BIN_EXE_arrow_launcher"), root.join("hello.exe")).unwrap();
@@ -81,6 +92,11 @@ fn run(root: &Path, args: &[&str], cwd: &Path) -> Ran {
 #[test]
 fn runs_the_entry_of_its_folder() {
     let (root, cwd) = folder("ok", &dll_version());
+    if !compile_modules(&root) {
+        eprintln!("SKIPPED: clang is not available");
+        let _ = std::fs::remove_dir_all(&root);
+        return;
+    }
     let r = run(&root, &["--b", "1", "--a"], &cwd);
     assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (Some(0), "{'b': '1', 'a': 'true'}\n42\n", ""));
     let r = run(&root, &["--fail"], &cwd);
@@ -92,6 +108,16 @@ fn runs_the_entry_of_its_folder() {
         assert!(r.stderr.contains(&want), "missing {want:?} in:\n{}", r.stderr);
     }
     assert!(!r.stderr.contains(&root.display().to_string()), "an absolute path in:\n{}", r.stderr);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 機械語の無いモジュールは、VM で走らせずにエラーで止まる（full_compile_plan.md 6-1）。
+#[test]
+fn refuses_modules_without_compiled_code() {
+    let (root, cwd) = folder("source_only", &dll_version());
+    let r = run(&root, &[], &cwd);
+    assert_eq!((r.code, r.stdout.as_str()), (Some(1), ""));
+    assert!(r.stderr.contains("NativeLoadError: the entry of this program has no compiled code"), "{}", r.stderr);
     let _ = std::fs::remove_dir_all(&root);
 }
 

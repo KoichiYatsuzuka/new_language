@@ -727,9 +727,8 @@ pub struct Interpreter {
     /// 控え、例外にするときに**文言が完全に一致すれば**この `args` を使う（一致しなければ文言の `args`）。
     /// ⚠ 変換のたびに取り去る。Rust の中で捨てたエラーの控えは残るが、拾うのは同じ文言（＝同じ `repr` のキー）だけ。
     pub(crate) error_args: Option<(String, Vec<Value>)>,
-    /// Arrow で書いた組み込みのクラス（`property`・python_builtins_plan.md のタスク 6-1）。
-    /// どれかの名前を初めて引いたときにまとめて組み立てる（`Interpreter::py_builtin_class`）。
-    pub(self) py_builtin_classes: Option<HashMap<String, Value>>,
+    /// 組み込みのクラス `property`（python_builtins_plan.md のタスク 6-1）。初めて引いたときに作る（`eval/py_property.rs`）。
+    pub(self) property_class: Option<Rc<ClassValue>>,
     /// 組み込みのクラス `object`（python_builtins_plan.md のタスク 6-10）。初めて引いたときに作る（`Interpreter::object_class`）。
     pub(self) object_class: Option<Rc<ClassValue>>,
     /// 唯一の値 `Ellipsis`（タスク 6-11）。初めて引いたときに作る（`Interpreter::builtin_singleton`）。
@@ -947,7 +946,7 @@ impl Interpreter {
             live_generators: Vec::new(),
             module_cache: HashMap::new(),
             error_args: None,
-            py_builtin_classes: None,
+            property_class: None,
             object_class: None,
             ellipsis: None,
             not_implemented: None,

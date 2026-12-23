@@ -1,6 +1,6 @@
-//! 出来合いの exe の試験（full_compile_plan.md 4-1・4-2）: `--standalone` と同じ形のフォルダ（`modules/`）を作って `arrow::bundle_folder` で
-//! 1 つの exe にまとめ、フォルダを消してから、別の作業ディレクトリで exe だけを走らせる。`.arc` は埋め込みのソースだけの形（version 0）で
-//! 書く。`--standalone-exe`（`arrow::build_standalone_exe`）は `.ar` から機械語つきの exe を作る（clang が要る）。全部のテストを
+//! 出来合いの exe の試験（full_compile_plan.md 4-1・4-2）: `.ar` から `--standalone` と同じ形のフォルダ（`modules/`）を作って
+//! （`arrow::build_standalone_modules`・clang が要る）`arrow::bundle_folder` で 1 つの exe にまとめ、フォルダを消してから、別の作業
+//! ディレクトリで exe だけを走らせる。`--standalone-exe`（`arrow::build_standalone_exe`）は `.ar` から exe を直接作る。全部のテストを
 //! `arrow <テスト>.ar` と比べるのは `standalone_gate.ps1 -Goal 2`。
 
 use std::path::{Path, PathBuf};
@@ -27,33 +27,41 @@ fn write_arc(path: &Path, module: &str, source: &str) {
     std::fs::write(path, b).unwrap();
 }
 
-/// `<root>/folder/modules/`（入口 `app/hello.arc` と `app/sub/m.arc`）を作り、`<root>/out/hello.exe` にまとめ、`folder` を消す。
-/// 作業ディレクトリ用の別のフォルダと、exe のパスを返す。
-fn bundled(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+/// `<root>/folder/modules/`（入口 `hello.arc` と `sub/m.arc`）を作り、`<root>/out/hello.exe` にまとめ、`folder` とソースを消す。
+/// 作業ディレクトリ用の別のフォルダと、exe のパスを返す。clang が無ければ `None`。
+fn bundled(tag: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
     let root = std::env::temp_dir().join(format!("ar_bundled_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let folder = root.join("folder");
-    let modules = folder.join("modules");
-    write_arc(
-        &modules.join("app/sub/m.arc"),
-        "sub.m",
+    let (source, folder) = (root.join("source"), root.join("folder"));
+    std::fs::create_dir_all(source.join("sub")).unwrap();
+    std::fs::write(
+        source.join("sub/m.ar"),
         "fn f(x: int) -> int:\n    if x < 0:\n        raise ValueError(\"negative\")\n    return x * 2\n",
-    );
-    write_arc(
-        &modules.join("app/hello.arc"),
-        "hello",
+    )
+    .unwrap();
+    std::fs::write(
+        source.join("hello.ar"),
         "import sub.m\nimport empty\nprint(args)\nprint(sub.m.f(21))\nif \"fail\" in args:\n    print(sub.m.f(-1))\n",
-    );
+    )
+    .unwrap();
     // `__init__` の無い空のパッケージ（ファイルが無いので、束には `/` で終わる名前で入る）
-    std::fs::create_dir_all(modules.join("app/empty")).unwrap();
-    let manifest = serde_json::json!({ "entry": "app/hello.arc", "format": 2, "runtime": base_version() });
-    std::fs::write(modules.join("standalone.json"), manifest.to_string()).unwrap();
+    std::fs::create_dir_all(source.join("empty")).unwrap();
+    match arrow::build_standalone_modules(&source.join("hello.ar"), &folder) {
+        Err(e) if e.contains("clang not found") => {
+            eprintln!("SKIPPED: clang is not available");
+            let _ = std::fs::remove_dir_all(&root);
+            return None;
+        }
+        r => r.unwrap(),
+    }
+    assert!(folder.join("modules/sub/m.arc").is_file());
     let exe = root.join("out").join("hello.exe");
     arrow::bundle_folder(&folder, Path::new(BASE), &exe).unwrap();
     std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::remove_dir_all(&source).unwrap();
     let cwd = root.join("cwd");
     std::fs::create_dir_all(&cwd).unwrap();
-    (root, exe, cwd)
+    Some((root, exe, cwd))
 }
 
 struct Ran {
@@ -72,7 +80,7 @@ fn run(exe: &Path, args: &[&str], cwd: &Path) -> Ran {
 /// （目標 1 の起動用 exe と同じ）。exe の隣にディスクの `modules/` があっても読まない。
 #[test]
 fn runs_the_bundled_entry_alone() {
-    let (root, exe, cwd) = bundled("ok");
+    let Some((root, exe, cwd)) = bundled("ok") else { return };
     assert_eq!(std::fs::read_dir(exe.parent().unwrap()).unwrap().count(), 1, "the output folder has only the exe");
     let r = run(&exe, &["--b", "1", "--a"], &cwd);
     assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (Some(0), "{'b': '1', 'a': 'true'}\n42\n", ""));
@@ -80,12 +88,13 @@ fn runs_the_bundled_entry_alone() {
     assert_eq!(r.code, Some(1), "{}", r.stderr);
     assert_eq!(r.stdout, "{'fail': 'true'}\n42\n");
     let m = Path::new("sub").join("m.ar");
-    for want in [format!("File \"{}\", line 3", m.display()), "ValueError: negative".to_string()] {        assert!(r.stderr.contains(&want), "missing {want:?} in:\n{}", r.stderr);
+    for want in [format!("File \"{}\", line 3", m.display()), "ValueError: negative".to_string()] {
+        assert!(r.stderr.contains(&want), "missing {want:?} in:\n{}", r.stderr);
     }
     assert!(!r.stderr.contains(&root.display().to_string()), "an absolute path in:\n{}", r.stderr);
 
     // 同じ場所のディスクのモジュールは見ない（束だけで答える）
-    write_arc(&exe.parent().unwrap().join("modules/app/sub/m.arc"), "sub.m", "fn f(x: int) -> int:\n    return 0\n");
+    write_arc(&exe.parent().unwrap().join("modules/sub/m.arc"), "sub.m", "fn f(x: int) -> int:\n    return 0\n");
     let r = run(&exe, &[], &cwd);
     assert_eq!((r.code, r.stdout.as_str()), (Some(0), "{}\n42\n"), "{}", r.stderr);
     let _ = std::fs::remove_dir_all(&root);
@@ -97,7 +106,7 @@ fn the_bare_exe_tells_its_version_only() {
     let cwd = std::env::temp_dir();
     let r = run(Path::new(BASE), &[], &cwd);
     assert!(r.code == Some(1) && r.stderr.contains("carries no program"), "{}", r.stderr);
-    let (root, exe, _cwd) = bundled("twice");
+    let Some((root, exe, _cwd)) = bundled("twice") else { return };
     let r = run(&exe, &["--arrow-runtime-version"], &cwd);
     assert_eq!((r.code, r.stdout.as_str()), (Some(0), "{'arrow-runtime-version': 'true'}\n42\n"), "{}", r.stderr);
     let folder = root.join("folder");

@@ -1,0 +1,6 @@
+# template_users.ar が先に import するモジュール: 同じテンプレートを、入口と違う型引数で具体化する
+from .boxes import Box, first
+
+fn words() -> list[Any]:
+    let b = Box[str]("w")
+    return [b.get(), b.holds("x"), b.holds(1), first[str](["p", "q"])]

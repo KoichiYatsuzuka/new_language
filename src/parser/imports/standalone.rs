@@ -17,6 +17,8 @@ pub struct ScannedModule {
     pub source: String,
     /// 構文解析に渡したファイル名（エラーに出す `.ar` の名前）
     pub filename: String,
+    /// `import` 文の本体につく名前（`pkg.util`・[`crate::module_path`]）。入口のファイルは空
+    pub name: String,
 }
 
 /// 入口から届くものの記録。
@@ -35,8 +37,8 @@ pub struct StandaloneScan {
 }
 
 impl StandaloneScan {
-    pub(super) fn note_module(&mut self, path: PathBuf, source: &str, filename: &str) {
-        self.modules.push(ScannedModule { path, source: source.to_string(), filename: filename.to_string() });
+    pub(super) fn note_module(&mut self, path: PathBuf, source: &str, filename: &str, name: &[String]) {
+        self.modules.push(ScannedModule { path, source: source.to_string(), filename: filename.to_string(), name: name.join(".") });
     }
 
     pub(super) fn note_python_file(&mut self, dir: PathBuf, file: PathBuf) {

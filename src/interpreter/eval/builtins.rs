@@ -94,14 +94,8 @@ impl Interpreter {
         if name == "NotImplemented" {
             return Some(self.builtin_singleton(crate::interpreter::BuiltinClass::NotImplemented));
         }
-        if super::builtin_classes::PY_BUILTIN_CLASS_NAMES.contains(&name) {
-            return match self.py_builtin_class(name) {
-                Ok(class) => Some(class),
-                Err(e) => {
-                    eprintln!("{e}");
-                    None
-                }
-            };
+        if name == "property" {
+            return Some(self.property_class_value());
         }
         BUILTIN_VALUE_NAMES.contains(&name).then(|| Value::Type(name.to_string()))
     }

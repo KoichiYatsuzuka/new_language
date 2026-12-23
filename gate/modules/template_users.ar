@@ -1,0 +1,45 @@
+# template_users.ar — 別々のモジュールが、同じモジュールのテンプレートを違う型引数で具体化する（full_compile_plan.md 6-1）
+#
+# テンプレートを宣言したモジュールは、2 つの import を通して使う（`middle` の中で先に読み込まれる）。入口のクラス・enum・`new_type` も型引数にする。
+# 単独の実行ファイルにしたとき、どの具体化も機械語になる（`scripts/standalone_gate.ps1`）。
+from ..lib.check import check_eq
+
+import template_users_mods.middle as middle
+import template_users_mods.boxes as bx
+from template_users_mods.boxes import Box, each
+
+class Cat:
+    let name: str
+    fn __init__(mut self, let name: str) -> None:
+        self.name = name
+
+    fn __eq__(let self, let o: Cat) -> bool:
+        return self.name == o.name
+
+class Kitten[T]:
+    let toy: T
+    fn __init__(mut self, let toy: T) -> None:
+        self.toy = toy
+
+enum Color:
+    RED = 1
+    BLUE = 2
+
+new_type Meter: float
+
+check_eq(middle.words(), ["w", True, False, "p"], "instances of another module")
+check_eq(bx.own(), [5, 6], "instances of the module itself")
+
+let c = bx.Box[Cat](Cat("tama"))
+check_eq([c.get().name, c.holds(Cat("x")), c.holds("x"), c.read().name], ["tama", True, False, "tama"], "a class of the entry")
+check_eq([k.name for k in c.repeat(2)], ["tama", "tama"], "a generator method")
+check_eq([c.LIMIT, bx.Box[Color](Color.RED).LIMIT], [6, 6], "a constant of an instance")
+check_eq([bx.Box[Color](Color.BLUE).get() == Color.BLUE, bx.Box[Color](Color.RED).holds(1)], [True, False], "an enum of the entry")
+check_eq(bx.as_float[Meter](Meter(1.5)) + 1.0, 2.5, "a new_type of the entry")
+check_eq(bx.first[list[Cat]]([[Cat("a")], []])[0].name, "a", "a list of a class of the entry")
+check_eq(bx.Box[Kitten[int]](Kitten[int](7)).get().toy, 7, "an instance of a template of the entry")
+
+let p = bx.Pair[Cat, str](Cat("mi"), "s")
+check_eq([p.left().get().name, p.b], ["mi", "s"], "an instance made inside the imported template")
+check_eq([x.name for x in each[Cat]([Cat("a"), Cat("b")])], ["a", "b"], "a generator function")
+check_eq(Box[int](3).get(), 3, "an instance the module also uses")

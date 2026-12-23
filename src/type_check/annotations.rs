@@ -168,6 +168,9 @@ pub struct AstAnnotations {
     /// 絞り込んだ `Result` の読み（Ident の node_id → `Ok` の側か）。依存型の検査は型検査とは別の構文木を歩くので、ノードのフラグ
     /// （[`crate::ast::Expr::result_inner`]）の代わりにここを見る。依存型を使うプログラムのときだけ `Some`。
     result_reads: Option<HashMap<u32, bool>>,
+    /// 型引数の名前がどのクラスを指すか決まらない具体化（`meta_expand::shared_instances`・full_compile_plan.md 6-1）。本体の型を信じて
+    /// 機械語にすると、別のクラスの並びで読みうるので、生成コードは作らない。
+    ambiguous_instances: std::collections::HashSet<String>,
 }
 
 /// `binop_kind` が付かなかった二項演算の理由別件数（診断用）。
@@ -199,6 +202,16 @@ impl AstAnnotations {
 
     pub(super) fn result_read(&self, node_id: u32) -> Option<bool> {
         self.result_reads.as_ref()?.get(&node_id).copied()
+    }
+
+    /// 型引数の名前がどのクラスを指すか決まらない具体化の名前を入れる。
+    pub fn set_ambiguous_instances(&mut self, names: std::collections::HashSet<String>) {
+        self.ambiguous_instances = names;
+    }
+
+    /// `name`（最上位のクラス・関数）が、型引数の指すクラスの決まらない具体化か。
+    pub fn is_ambiguous_instance(&self, name: &str) -> bool {
+        self.ambiguous_instances.contains(name)
     }
 
     /// 型を型インターン表へ登録して `TypeId` を返す（重複は既存 index を再利用）。

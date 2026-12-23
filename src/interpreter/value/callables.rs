@@ -83,13 +83,30 @@ impl Value {
     }
 }
 
-/// 入れ子の関数の機械語の本体（full_compile_plan.md 5-5）。
+/// Rust で書いた本体。引数は、宣言（`FnValue::params`）どおりに束縛した値（`self` を含む）。
+pub type RustBody = fn(&mut crate::interpreter::Interpreter, Vec<Value>) -> Result<Value, String>;
+
+/// VM を使わない本体: 機械語（full_compile_plan.md 5-5）か、組み込みのクラスのメソッドの Rust の関数（6-1）。
 #[derive(Debug, Clone)]
 pub struct NativeClosure {
+    /// Rust で書いた本体。`Some` なら `entry` と `captures` は使わない
+    pub rust: Option<RustBody>,
     /// 入口（`fn` は `native_api::TlEntry`、`gen` は `native_api::gen_frames` の `GenEntry`）。引数は宣言の順の仮引数と、その後ろに `captures`
     pub entry: usize,
     /// 仮引数の後ろに渡す、捕まえた名前（`captured_env` から引く）
     pub captures: Vec<String>,
+}
+
+impl NativeClosure {
+    /// 機械語の入口 `entry` の本体。
+    pub(crate) fn machine(entry: usize, captures: Vec<String>) -> NativeClosure {
+        NativeClosure { rust: None, entry, captures }
+    }
+
+    /// Rust の関数 `body` の本体。
+    pub(crate) fn rust(body: RustBody) -> NativeClosure {
+        NativeClosure { rust: Some(body), entry: 0, captures: Vec::new() }
+    }
 }
 
 /// 組のメンバー（組を持たないコピー）。
@@ -249,6 +266,9 @@ pub struct GeneratorState {
     /// **尽きたら `None`**。
     /// 進めるのは `Interpreter::gen_next_pair` だけ（進めている間は取り出してあり、`running` が真）。
     pub(crate) pairs: Option<Box<PairSource>>,
+    /// 取り出すたびに関数を呼ぶなどして 1 つずつ作る組み込みの反復子（`map` / `filter` / `iter(f, sentinel)` / 3 つ以上の `zip` / ファイルの行・
+    /// full_compile_plan.md 6-1）。**尽きたら `None`**（関数がエラーを出したときも尽きる）。
+    pub(crate) lazy: Option<Box<LazySource>>,
     /// `__iter__` が返した、`__next__` を持つ Arrow のインスタンス（CPython の反復子の形・`fn __iter__(self) -> It: return self`）。
     /// 取り出すたびに `__next__()` を呼び、`StopIteration`（`EndOfIteration` を含む）で尽きる（**尽きたら `None`**・open_bugs.md の
     /// #46）。⚠ 以前は `for` が `__iter__` の結果の `next()` メソッドを探して `AttributeError` だった。
@@ -256,6 +276,26 @@ pub struct GeneratorState {
     /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときにフラグを立てたスレッドが
     /// 書く。ほかのスレッドが使うとエラー（object_memory_plan.md 2-10 の ⅳ）。
     pub(crate) owner: u64,
+}
+
+/// 組み込みの遅延の反復子（[`GeneratorState::lazy`]）。進めるのは `Interpreter::lazy_iter_step` だけ。
+///
+/// ⚠ 以前は Arrow の構文で書いたジェネレータ（前置き `<py-prelude>`）で、初めて使うときに構文解析し、VM で走らせていた。単独で動くプログラムに
+///   VM を含めない（full_compile_plan.md の目標 3）ので、Rust にした。
+#[derive(Debug)]
+pub(crate) enum LazySource {
+    /// `map(f, source)`
+    Map { f: Value, source: crate::interpreter::value::GenRef },
+    /// `map(f, a, b, ..)`: 列を [`Self::Zip`] と同じに 1 つずつ進め、`f(x, y, ..)` を呼ぶ
+    MapMany { f: Value, sources: Vec<crate::interpreter::value::GenRef> },
+    /// `filter(f, source)`。`f` が `None` なら値の真偽で選ぶ
+    Filter { f: Option<Value>, source: crate::interpreter::value::GenRef },
+    /// `iter(f, sentinel)`: `f()` が `sentinel` と等しくなるまで
+    CallUntil { f: Value, sentinel: Value },
+    /// `zip(..)`（列が 2 つのときは [`PairSource::Zip`]）。列が無ければすぐ尽きる
+    Zip { sources: Vec<crate::interpreter::value::GenRef> },
+    /// `for line in f`: `f.readline()` が空を返すまで
+    FileLines { file: Value },
 }
 
 /// 2 つの値の組を 1 つずつ作る反復子（[`GeneratorState::pairs`]）。組（`tuple`）を作るかは取り出す側が決める
@@ -317,6 +357,11 @@ impl GeneratorState {
         GeneratorState { pairs: Some(Box::new(source)), ..Self::materialized(Vec::new()) }
     }
 
+    /// 組み込みの遅延の反復子（full_compile_plan.md 6-1）。
+    pub(crate) fn lazy(source: LazySource) -> Self {
+        GeneratorState { lazy: Some(Box::new(source)), ..Self::materialized(Vec::new()) }
+    }
+
     /// CPython の反復子から 1 つずつ取り出すイテレータ（2-4）。
     pub(crate) fn python(iterator: PyObjHandle) -> Self {
         GeneratorState { py_iter: Some(iterator), ..Self::materialized(Vec::new()) }
@@ -332,7 +377,7 @@ impl GeneratorState {
     /// ⚠ フィールドを直接並べる形は 14 箇所あり、B13 だけで 3 回（`producer` /
     /// `running` / `poisoned`）全箇所を触った。**新しいフィールドはここだけ**で済ませる。
     pub(crate) fn materialized(values: Vec<Value>) -> Self {
-        GeneratorState { values, index: 0, producer: None, running: false, poisoned: false, py_iter: None, py_check: None, pairs: None, obj_iter: None, owner: 0 }
+        GeneratorState { values, index: 0, producer: None, running: false, poisoned: false, py_iter: None, py_check: None, pairs: None, lazy: None, obj_iter: None, owner: 0 }
     }
 }
 

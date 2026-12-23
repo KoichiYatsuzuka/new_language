@@ -149,6 +149,7 @@ mod builtin_classes;
 mod numeric;
 mod open;
 mod py_builtins;
+mod py_property;
 mod sorting;
 pub(crate) use sorting::sort_plain_list;
 // 値として使える組み込みの名前（タスク 1-7）。表示（`ops/display.rs`）・型検査の名前の表の突き合わせが使う。

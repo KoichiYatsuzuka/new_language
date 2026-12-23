@@ -50,7 +50,8 @@
 
 ## 3. 未着手・保留のタスク
 
-#2〜#5 は [full_compile_plan.md](full_compile_plan.md) の 6-1・6-2 で行う（2026-12-21）。ここだけを先に進めても、`.arc` は単独では動かない。
+#5 は [full_compile_plan.md](full_compile_plan.md) の 6-3 で行う。#1〜#4（ハンドルを減らす）は、その目標（VM を含めない）には要らないので、速度の改善として
+ここに残す（同 D-18・利用者 2026-12-24）。
 再開は利用者の指示を待つ。生成コードを触る段の検査は `gates_every_time`・`obj_census`（`-OwnedTest` も）・`check_native_ir_abi`・`handle_census -Dynamic`・`compare_outputs -A`。
 
 | # | 内容 | 前の番号・状態 | 前提 |
