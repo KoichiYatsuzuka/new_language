@@ -1,0 +1,25 @@
+# py_union_cast.ar — 要素の型が Union のコレクションの、Python とのキャスト（open_bugs.md の #77・2026-12-23）
+#
+# ⚠ 以前は、`{"a": ["x"], "b": [1]}` を Python へ渡したときのエラーが勧める `=> py_dict[str, Union[py_list[str], py_list[int]]]` が、
+#   `an element of type `Union[list[str], list[int]]` cannot become ..` の静的なエラーになった（実行時は前から写せた）。
+from ..lib.check import check_eq
+import[py] py_union_cast as pu
+
+let table = {"name": ["a", "b"], "age": [1, 2]}
+mut t = table => py_dict[str, Union[py_list[str], py_list[int]]]
+check_eq(str(pu.kinds(t)), "name:list age:list", "a dict of lists of two types")
+check_eq((str(t["name"][0]), str(t["age"][1])), ("a", "2"), "the elements")
+
+let holes: list[Option[int]] = [1, None, 3]
+mut h = holes => py_list[Option[int]]
+check_eq((len(h), h[1] is None), (3, True), "Option elements")
+let wide: list[Union[list[int], str]] = [[1], "s"]
+mut w = wide => py_list[Union[py_list[int], str, None]]
+check_eq((len(w), str(w[1])), (2, "s"), "a wider Union")
+
+# Python から
+mut m = pu.mixed()
+let back = m => dict[str, Union[list[int], str, None]]
+check_eq(str(back), "{'a': [1, 2], 'b': 'x', 'c': None}", "from Python")
+let again = t => dict[str, Union[list[str], list[int]]]
+check_eq(again == table, True, "there and back")

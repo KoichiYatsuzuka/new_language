@@ -79,25 +79,28 @@ w.simplefilter("ignore")   # suppress pandas CoW FutureWarning
 
 import[py] pandas as pd
 
+# An Arrow list / dict is passed to Python with a cast (`=> py_list[..]` / `=> py_dict[..]`), and a Python object
+# is bound with `mut` (Python code may change it through other references).
+
 mut df = pd.DataFrame({
     "name":  ["Alice", "Bob", "Charlie", "Diana", "Eve"],
     "age":   [25, 30, 35, 28, 22],
     "score": [85, 92, 78, 95, 88]
-})
+} => py_dict[str, Union[py_list[str], py_list[int]]])
 
 print("=== DataFrame ===")
 print(df)
 print("shape:", df.shape)
 print("rows :", len(df))
 
-let scores = df["score"]
+mut scores = df["score"]
 print("score mean:", scores.mean())
 print("score max :", scores.max())
 print("describe  :")
 print(df.describe())
 
-let mask = scores > 88
-let high = df[mask]
+mut mask = scores > 88
+mut high = df[mask]
 print("score > 88 rows:")
 print(high)
 
@@ -109,7 +112,7 @@ print("score values:")
 for v in scores:
     print(v)
 
-let sorted_df = df.sort_values("score", ascending=False)
+mut sorted_df = df.sort_values("score", ascending=False)
 print("top 3 by score:")
 print(sorted_df.head(3))
 
@@ -118,16 +121,16 @@ print(sorted_df.head(3))
 import[py] test_modules.py_calculator as calc
 
 # binary operators
-let c = calc.make_container([1, 2])
-let c2 = c * 3               # Container.__mul__
+mut c = calc.make_container([1, 2] => py_list[int])
+mut c2 = c * 3               # Container.__mul__
 print(len(c2))               # 6
 
-let c3 = 3 * c               # Container.__rmul__
+mut c3 = 3 * c               # Container.__rmul__
 print(len(c3))               # 6
 
-let a = calc.make_container([1, 2])
-let b = calc.make_container([3, 4, 5])
-let ab = a + b               # Container.__add__
+mut a = calc.make_container([1, 2] => py_list[int])
+mut b = calc.make_container([3, 4, 5] => py_list[int])
+mut ab = a + b               # Container.__add__
 print(len(ab))               # 5
 
 mut total = 0
@@ -136,13 +139,13 @@ for v in ab:
 print(total)                 # 15
 
 # iteration
-let c_iter = calc.make_container([10, 20, 30, 40])
+mut c_iter = calc.make_container([10, 20, 30, 40] => py_list[int])
 mut sum_iter = 0
 for x in c_iter:
     sum_iter += x
 print(sum_iter)              # 100
 
-let outer = calc.make_container([1, 2, 3])
+mut outer = calc.make_container([1, 2, 3] => py_list[int])
 mut result = 0
 for v2 in outer:
     result += v2 * 10
@@ -218,15 +221,7 @@ while ri < 5:
     print(f"  coin={rand.random_bool(0.5)}  one_in_six={rand.random_ratio(1, 6)}")
     ri += 1
 
-# sha2 — SHA-256/512 hashing (Digest-trait pattern: pub type Sha256 = CoreWrapper<...>)
-import[rs] sha2
-
-let hmsg = "hello, world"
-print("=== sha2 ===")
-let h256: str = sha2.sha256(hmsg)
-print(f"SHA-256({hmsg}) = {h256}")
-let h512: str = sha2.sha512(hmsg)
-print(f"SHA-512({hmsg}) = {h512}")
+# sha2 (SHA-256/512) needs a crate that is not always in the registry: examples/practical_examples/rust_sha2/rust_sha2.ar
 
 # ── 6. import[rs] with struct — vec2 ─────────────────────────────────────────
 #

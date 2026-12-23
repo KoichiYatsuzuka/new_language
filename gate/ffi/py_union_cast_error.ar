@@ -1,0 +1,7 @@
+# py_union_cast_error.ar — Union の種類のうち、キャスト先のどれにもなれないものがあれば静的なエラー（open_bugs.md の #77）。
+# 正常系は py_union_cast.ar
+let xs: list[Union[list[int], str]] = [[1], "s"]
+mut a = xs => py_list[Union[py_list[int], int]]     # ⛔ `str` の行き先が無い   # expect: static CastCanNeverSucceed
+mut b = xs => py_list[py_list[int]]                 # expect: static CastCanNeverSucceed
+let ys = [[1.5]]
+mut c = ys => py_list[Union[py_list[int], str]]     # expect: static CastCanNeverSucceed

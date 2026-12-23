@@ -6,6 +6,7 @@
 
 - `DxLib/` … DxLib の DLL と **GUI ウィンドウ**（CI でも headless でも完走しない）
 - `pd_numpy_pyplot/` … Python の `pandas` / `numpy` / `matplotlib`
+- `rust_sha2/` … crates.io の `sha2`（`cargo fetch` で取っておく。手元に無いと `import[rs]` が構文解析のときにエラーになる）
 
 ⇒ 「環境が揃っていないから落ちた」と「コードが壊れているから落ちた」を
 ゲートが区別できないので、`scan_examples.ps1` の対象から外してある。
@@ -33,6 +34,7 @@
 | `DxLib/langtons_ant.ar` ・ `langtons_ant_profile.ar` ・ `life_game.ar` | ⏱ GUI ウィンドウで待つ（閉じるまで動く。タイムアウト＝想定どおり） |
 | `DxLib/matrix_progress.ar` | ⏱ GUI ウィンドウで待つ（閉じるまで動く。Python のクラスに型が付くようになった・7-27） |
 | `pd_numpy_pyplot/data_analysis.ar` | ✅ 成功（グラフを `data/sales_analysis.png` へ書く） |
+| `rust_sha2/rust_sha2.ar` | − この機械には `sha2` が無いので確かめていない（2026-12-23 に `examples/interop/importation.ar` から分けた・open_bugs.md #61） |
 
 **DxLib の SDK の置き場所**: `examples/DxLib/`（`DxLib.h` と `.lib`・git の対象外）。例題は
 `import[cpp-lib] ...DxLib.DxLib`（2 つ上のディレクトリ）で読む。`TCHAR` などの Windows の型は `ar_config.json` の

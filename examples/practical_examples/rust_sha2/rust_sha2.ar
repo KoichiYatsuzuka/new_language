@@ -1,0 +1,10 @@
+# rust_sha2.ar — import[rs] for the sha2 crate (SHA-256 / SHA-512, the Digest-trait pattern).
+#
+# Needs the crate's source under one of the directories of `rust.crates_path` in ar_config.json (e.g. the cargo registry).
+# If it is not there, download it once:  cargo new tmp && cd tmp && cargo add sha2 && cargo fetch
+import[rs] sha2
+
+let message = "hello, world"
+print("=== sha2 ===")
+print(f"SHA-256({message}) = {sha2.sha256(message)}")
+print(f"SHA-512({message}) = {sha2.sha512(message)}")

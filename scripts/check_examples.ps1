@@ -35,7 +35,6 @@ $successNamedError = [ordered]@{
 
 # 型検査だけの確かめでも落ちると分かっている例題（理由つき。直したら外す）
 $checkOnlyKnown = [ordered]@{
-    'importation' = 'open_bugs.md の #61（古い書き方の静的なエラー。外部のクレート sha2 も要る）'
 }
 
 # 例題の .arc を今の exe で作る（.arc は git で追跡しない・compile_arcs.ps1。外部の資源が要る practical_examples は作れなくても通す）

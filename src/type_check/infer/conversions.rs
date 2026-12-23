@@ -232,6 +232,10 @@ impl TypeChecker {
             )
         };
         match (s, d) {
+            // Union: 元の種類のどれが来ても、先の種類のどれかになれること（実行時の `to_python_as` / `from_python_as` と同じ規則）。
+            // ⚠ 以前は Union を見ず、`ArrowCollectionToPython` の文面が勧めるキャストがエラーになった（open_bugs.md の #77・2026-12-23）
+            (T::Union(ss), d) => ss.iter().try_for_each(|s| self.py_element_convertible(s, d)),
+            (s, T::Union(ds)) if ds.iter().any(|d| self.py_element_convertible(s, d).is_ok()) => Ok(()),
             _ if collection(s) && collection(d) => self.py_collection_convertible(s, d),
             (T::Tuple(ss), T::Tuple(ds)) if ss.len() == ds.len() => {
                 ss.iter().zip(ds).try_for_each(|(s, d)| self.py_element_convertible(s, d))
