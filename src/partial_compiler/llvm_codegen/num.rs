@@ -176,6 +176,8 @@ impl<'a> GenCtx<'a> {
                     code::FORM_UINT_TO_INT | code::FORM_MUSTBE => true,
                     _ => false,
                 }),
+                // import したモジュールの関数（`extern_fns.rs`）: このモジュールの関数と同じく、宣言した型の値を返す
+                f if extern_fns::row_index(f).is_some() => extern_fns::row_index(f).is_some_and(|k| self.externs[k].returns_num()),
                 // 組み込みの型・関数の呼び出し（同名の束縛が無いとき）
                 f if matches!(ident_name(f), Some("int" | "float" | "str" | "repr" | "chr" | "len" | "ord" | "format")) => {
                     let name = ident_name(f).unwrap_or_default();

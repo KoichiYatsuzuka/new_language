@@ -175,14 +175,26 @@ pub(super) fn arg_is_mut(mut_mask: u32, i: usize) -> bool {
 /// Slow path: クロージャ・ユーザー定義関数などは `call_value_from_compiled` に委譲する。`ffi` は外部言語の関数の戻り値を照合する情報。
 #[inline(always)]
 fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32, ffi: Option<&str>, fresh: u32) -> i64 {
-    use std::sync::atomic::Ordering;
-
-    // Phase 1: extract fn_val and interp_ptr, check for pending error.
     let (has_err, fn_val, interp_ptr) = with_state(|s| {
         let st = s.borrow();
         (st.error.is_some(), st.clone_value(fn_h), st.interp_ptr)
     });
     if has_err { return TL_NONE; }
+    call_value_masked(fn_val, interp_ptr, args_ptr, n_args, mut_mask, ffi, fresh)
+}
+
+/// [`call_fn_masked`] の、関数の値と走らせているインタープリターを受け取る版（先に積まれたエラーが無いことは呼ぶ側が確かめる）。
+#[inline(always)]
+pub(super) fn call_value_masked(
+    fn_val: Value,
+    interp_ptr: *mut crate::interpreter::Interpreter,
+    args_ptr: *const i64,
+    n_args: i32,
+    mut_mask: u32,
+    ffi: Option<&str>,
+    fresh: u32,
+) -> i64 {
+    use std::sync::atomic::Ordering;
 
     // コンパイル済みモジュールの関数の値（モジュールの大域から読んだもの）は、その入口を呼ぶ（2-12）。
     // ⚠ 以前は本体を VM で走らせていた（1 回 約 190 ns）。個数が合わない呼び出し（既定値）は今までどおり宣言どおりに束縛する。
@@ -326,39 +338,44 @@ fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32, f
 
 /// `fn_typed_ptr`（speed_plan.md 2-12）: 関数の値の typed 変種のポインタ。形が違う・コンパイル済みでない・エラーが積まれているなら 0。
 pub(super) extern "C-unwind" fn ar_fn_typed_ptr(fn_h: i64, shape: i64) -> usize {
-    use crate::interpreter::value::AbiTy;
     with_state(|s| {
         let st = s.borrow();
         if st.error.is_some() {
             return 0;
         }
-        let r = match st.arena.get(fn_h as usize) {
-            Some(Value::Function(f)) => match f.native.get() {
-                Some(r) => r,
-                None => return 0,
-            },
-            // `.arc` の関数だけ（C / C++ の関数は例外の伝え方が違う）
-            Some(Value::NativeFunction(r)) if r.globals.is_some() => r,
-            _ => return 0,
-        };
-        let Some(sig) = &r.typed_sig else { return 0 };
-        let code = |t: &AbiTy| match t {
-            AbiTy::I64 => 1,
-            AbiTy::F64 => 2,
-            _ => 3,
-        };
-        let mut rest = shape;
-        for t in std::iter::once(&sig.ret).chain(&sig.params) {
-            if rest & 3 != code(t) {
-                return 0;
-            }
-            rest >>= 2;
-        }
-        if rest != 0 {
+        st.arena.get(fn_h as usize).map_or(0, |f| typed_entry(f, shape))
+    })
+}
+
+/// 関数の値 `f` の、形 `shape` の typed 変種のポインタ。形が違う・コンパイル済みでないなら 0。
+pub(super) fn typed_entry(f: &Value, shape: i64) -> usize {
+    use crate::interpreter::value::AbiTy;
+    let r = match f {
+        Value::Function(f) => match f.native.get() {
+            Some(r) => r,
+            None => return 0,
+        },
+        // `.arc` の関数だけ（C / C++ の関数は例外の伝え方が違う）
+        Value::NativeFunction(r) if r.globals.is_some() => r,
+        _ => return 0,
+    };
+    let Some(sig) = &r.typed_sig else { return 0 };
+    let code = |t: &AbiTy| match t {
+        AbiTy::I64 => 1,
+        AbiTy::F64 => 2,
+        _ => 3,
+    };
+    let mut rest = shape;
+    for t in std::iter::once(&sig.ret).chain(&sig.params) {
+        if rest & 3 != code(t) {
             return 0;
         }
-        r.typed_fn_ptr.load(std::sync::atomic::Ordering::Relaxed)
-    })
+        rest >>= 2;
+    }
+    if rest != 0 {
+        return 0;
+    }
+    r.typed_fn_ptr.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// `typed_error`（speed_plan.md 2-12）: typed 変種の例外を積む（既にエラーがあれば上書きしない）。

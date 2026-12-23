@@ -595,8 +595,17 @@ impl Clone for NativeFnRef {
 /// ⚠ 評価コアビルド（`native` 無効）では `libloading` が無いので**構築不能な空型**にする
 /// （評価コア切り出し #2）。`Value::NativeFunction` の variant 自体は残すので、
 /// 網羅 `match` には触らない。
+///
+/// `.arc` の DLL の記号には、モジュールの名前の頭（`ar$lib$`）が付いている（`llvm_codegen::public_names`・full_compile_plan.md 5-8）。
+/// 引く側は頭の無い名前（`f_tl`）で引く。中継の DLL の頭は空。
 #[cfg(feature = "native")]
-pub enum NativeLibWrapper {
+pub struct NativeLibWrapper {
+    lib: NativeLib,
+    head: String,
+}
+
+#[cfg(feature = "native")]
+enum NativeLib {
     File(libloading::Library),
     #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
     Memory(crate::mem_dll::MemoryDll),
@@ -604,18 +613,30 @@ pub enum NativeLibWrapper {
 
 #[cfg(feature = "native")]
 impl NativeLibWrapper {
-    /// 記号 `name`（0 で終わらない名前）の値。無ければ理由つきのエラー。
+    /// ファイルから読み込んだ DLL。`head` は記号の頭。
+    pub fn from_file(lib: libloading::Library, head: String) -> Self {
+        NativeLibWrapper { lib: NativeLib::File(lib), head }
+    }
+
+    /// メモリから読み込んだ DLL。`head` は記号の頭。
+    #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
+    pub fn from_memory(dll: crate::mem_dll::MemoryDll, head: String) -> Self {
+        NativeLibWrapper { lib: NativeLib::Memory(dll), head }
+    }
+
+    /// 記号 `name`（頭を付けない・0 で終わらない名前）の値。無ければ理由つきのエラー。
     ///
     /// # Safety
     /// `T` は記号の実際の型（関数ポインタか、大域を指すポインタ）であること。
     pub unsafe fn symbol<T: Copy>(&self, name: &str) -> Result<T, String> {
         assert_eq!(std::mem::size_of::<T>(), std::mem::size_of::<usize>(), "a symbol is one pointer");
-        match self {
-            NativeLibWrapper::File(lib) => {
+        let name = format!("{}{name}", self.head);
+        match &self.lib {
+            NativeLib::File(lib) => {
                 lib.get::<T>(format!("{name}\0").as_bytes()).map(|s| *s).map_err(|e| e.to_string())
             }
             #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
-            NativeLibWrapper::Memory(dll) => match dll.symbol(name) {
+            NativeLib::Memory(dll) => match dll.symbol(&name) {
                 // SAFETY: `T` はポインタ 1 つの大きさ（上で確かめた）
                 Some(p) => Ok(std::mem::transmute_copy::<*const std::ffi::c_void, T>(&p)),
                 None => Err(format!("the compiled module has no symbol '{name}'")),
@@ -629,13 +650,13 @@ impl NativeLibWrapper {
     /// # Safety
     /// `path` はこの包みが読み込んだファイル（初期化は走り終えている）。
     pub unsafe fn pin(&self, path: &std::path::Path) -> Result<(), String> {
-        match self {
-            NativeLibWrapper::File(_) => {
+        match &self.lib {
+            NativeLib::File(_) => {
                 std::mem::forget(libloading::Library::new(path).map_err(|e| e.to_string())?);
                 Ok(())
             }
             #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
-            NativeLibWrapper::Memory(_) => Ok(()),
+            NativeLib::Memory(_) => Ok(()),
         }
     }
 }

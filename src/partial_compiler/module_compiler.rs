@@ -32,6 +32,8 @@ thread_local! {
 /// 読み込んだモジュールの機械語。
 pub struct ModuleNative {
     pub payload: NativePayload,
+    /// `.arc` に書いたモジュールの名前（DLL の記号の頭・`llvm_codegen::public_names`）。`import[rs]` の中継は `None`（頭が無い）。
+    pub module: Option<String>,
     /// `.arc` を読んだときの表示名（エラーに出すソースのファイル名・`llvm_codegen::src_names`）。`import[rs]` の中継は `None`。
     pub file: Option<String>,
 }
@@ -89,7 +91,7 @@ pub fn compile(
     std::fs::write(&tls_path, &stub)?;
 
     // Attempt native compilation.
-    let native = compile_native(stmts, annotations, &src_file, true)
+    let native = compile_native(stmts, annotations, &src_file, stem, true)
         .and_then(|n| n.ok_or_else(|| "the module is empty".to_string()));
     let arc = match native {
         Ok((payload, exports, callbacks, functions)) => {
@@ -113,19 +115,19 @@ pub fn compile(
 /// `compile` の、ファイルに書かずに `.arc` の中身と公開する関数の数を返す版（単独で動くプログラムのビルド・full_compile_plan.md 2-3）。
 ///
 /// 違い: 機械語を作れなければ（clang が無い・失敗した）、ソースだけの `.arc` にせずエラーにする。文の無いモジュールだけは、
-/// ソースだけの `.arc`（関数の数は 0）になる。
+/// ソースだけの `.arc`（関数の数は 0）になる。`module` は `.arc` に書く名前（DLL の記号の頭にもなる・プログラムの中で一意にする）。
 pub fn compile_to_bytes(
     source: &str,
     stmts: &[Stmt],
     source_path: &Path,
+    module: &str,
     annotations: &AstAnnotations,
 ) -> Result<(Vec<u8>, usize), String> {
-    let stem = source_path.file_stem().and_then(|s| s.to_str()).unwrap_or("module");
-    Ok(match compile_native(stmts, annotations, &source_path.to_string_lossy(), false)? {
+    Ok(match compile_native(stmts, annotations, &source_path.to_string_lossy(), module, false)? {
         Some((NativePayload::Dll(dll), exports, callbacks, functions)) => {
-            (arc_with_native(source, stem, &exports, &dll, callbacks), functions)
+            (arc_with_native(source, module, &exports, &dll, callbacks), functions)
         }
-        None => (arc_of_source(source, stem), 0),
+        None => (arc_of_source(source, module), 0),
     })
 }
 
@@ -346,7 +348,7 @@ fn sweep_stale_private_dirs(root: &Path, prefix: &str) {
 
 /// 読み込んだ `.arc`。
 pub struct LoadedArc {
-    /// `.arc` に書いた名前（ファイル名だけ。⚠ 一意ではない）
+    /// `.arc` に書いた名前（`arrow --compile` はファイル名だけ。⚠ 一意ではない）
     pub name: String,
     pub source: String,
     pub native: Option<NativeData>,
@@ -378,7 +380,8 @@ pub fn load_tlc(path: &Path) -> std::io::Result<LoadedArc> {
 type CompiledNative = (NativePayload, Vec<codegen::FnExport>, (u32, u32), usize);
 
 /// Emits LLVM IR text via `llvm_codegen`, then compiles it to a shared library
-/// with the external `clang` driver. `src_file` は構文解析に渡したファイル名（送出の箇所のファイル名・`src_names`）、`echo` は
+/// with the external `clang` driver. `src_file` は構文解析に渡したファイル名（送出の箇所のファイル名・`src_names`）、`module` は
+/// 公開の記号の頭にする名前（`public_names`）、`echo` は
 /// 関数の一覧を標準エラーに出すか。
 ///
 /// 機械語にならない関数は、理由を 1 行ずつ標準エラーに出す（`NativeLib: `f` stays interpreted: ..`・full_compile_plan.md 5-1）。
@@ -388,10 +391,11 @@ fn compile_native(
     stmts: &[Stmt],
     annotations: &AstAnnotations,
     src_file: &str,
+    module: &str,
     echo: bool,
 ) -> Result<Option<CompiledNative>, String> {
     let mut report = Vec::new();
-    let result = compile_native_reporting(stmts, annotations, src_file, echo, &mut report);
+    let result = compile_native_reporting(stmts, annotations, src_file, module, echo, &mut report);
     if let Err(e) = &result {
         let first = e.lines().next().unwrap_or_default();
         for s in &mut report {
@@ -444,6 +448,7 @@ fn compile_native_reporting(
     stmts: &[Stmt],
     annotations: &AstAnnotations,
     src_file: &str,
+    module: &str,
     echo: bool,
     report: &mut Vec<codegen::FnStatus>,
 ) -> Result<Option<CompiledNative>, String> {
@@ -496,6 +501,8 @@ fn compile_native_reporting(
         Ok(v) if !v.is_empty() => super::llvm_codegen::cb_count_instrument(&llvm_ir),
         _ => llvm_ir,
     };
+    // 公開の記号にモジュールの名前を付ける（full_compile_plan.md 5-8）
+    let llvm_ir = super::llvm_codegen::public_names::with_module_names(&llvm_ir, module);
     std::fs::write(&ll_path, &llvm_ir)
         .map_err(|e| format!("cannot write LLVM IR: {e}"))?;
 

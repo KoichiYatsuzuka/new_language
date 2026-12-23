@@ -520,7 +520,7 @@ impl Interpreter {
         // （単独で動くプログラムではエラー・full_compile_plan.md 2-4）
         // ⚠ FFI 専用。`native` 限定（評価コア切り出し #2・#6）
         #[cfg(feature = "native")]
-        let dll = self.open_imported_dll(lang, module)?;
+        let dll = self.open_imported_dll(lang, module, body)?;
 
         // ⚠⚠ **モジュールの本体は自分の大域で走らせる**（名前空間の分離・2026-09-26）。
         //   以前はスコープを 1 つ積んで走らせ、終わったらモジュールの名前を**呼び出し側の大域へ
@@ -849,7 +849,7 @@ impl Interpreter {
         module_name: &str,
     ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
         let lib = unsafe { libloading::Library::new(lib_path) }
-            .map(NativeLibWrapper::File)
+            .map(|lib| NativeLibWrapper::from_file(lib, String::new()))
             .map_err(|e| format!("CppImport: cannot load wrapper DLL: {e}"))?;
 
         let lib_path_buf = lib_path.to_path_buf();

@@ -228,7 +228,7 @@ let r = plain(1) * 100 + decorated(1) * 10 + C(1).get()
 
     let (stmts, mut interp) = prepare(src).unwrap();
     interp
-        .begin_entry_native("entry_native", crate::partial_compiler::ModuleNative { payload, file: Some("entry_native.ar".to_string()) }, &stmts)
+        .begin_entry_native("entry_native", crate::partial_compiler::ModuleNative { payload, module: Some("entry_native".to_string()), file: Some("entry_native.ar".to_string()) }, &stmts)
         .unwrap();
     for stmt in &stmts {
         interp.exec(stmt).unwrap();
@@ -248,6 +248,7 @@ let r = plain(1) * 100 + decorated(1) * 10 + C(1).get()
 fn a_standalone_entry_stops_when_its_dll_cannot_be_loaded() {
     let broken = || crate::partial_compiler::ModuleNative {
         payload: crate::partial_compiler::NativePayload::Dll(b"not a dll".to_vec()),
+        module: Some("broken".to_string()),
         file: Some("broken.ar".to_string()),
     };
     let (_, mut interp) = prepare("let x = 1\n").unwrap();

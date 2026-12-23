@@ -1,0 +1,87 @@
+# extern_mods/shapes.ar — native_extern_calls.ar の補助（コンパイル済み）。users.ar が関数を直接呼ぶ側のモジュール（full_compile_plan.md 5-8）。
+class Point:
+    public:
+    mut x: int
+    mut y: int
+
+    fn __init__(mut self, x: int, y: int) -> None:
+        self.x = x
+        self.y = y
+
+class Wrapped:
+    public:
+    let n: int
+
+    fn __init__(mut self, n: int) -> None:
+        self.n = n
+
+    fn __cast__[int](let self) -> int:
+        return self.n * 100
+
+mut calls = 0
+const STEP = 5
+
+# 数だけの関数（typed の入口）
+fn add(a: int, b: int) -> int:
+    return a + b
+
+fn half(x: float) -> float:
+    return x / 2.0
+
+fn divide(a: int, b: int) -> int:
+    return a // b
+
+fn scaled(x: float, k: int = 3) -> float:
+    return x * float(k)
+
+# 大域変数を書く
+fn count(n: int) -> int:
+    calls += n
+    return calls
+
+# オブジェクト・文字列・リスト
+fn total(p: Point) -> int:
+    return p.x + p.y
+
+fn grow(mut p: Point, n: int) -> None:
+    p.x += n
+
+fn push(mut xs: list[int], v: int) -> None:
+    xs.append(v)
+
+fn grown(xs: list[int], v: int) -> list[int]:
+    mut ys = xs
+    ys.append(v)
+    return ys
+
+fn label(s: str, n: int = 2, tail: str = "!") -> str:
+    return s + str(n) + tail
+
+# 数と文字列のほかの既定値は、呼ばれた側が求める
+fn stepped(n: int, step: int = STEP) -> int:
+    return n + step
+
+fn joined(sep: str, let ...: str) -> str:
+    if local::args is None:
+        return sep
+    return sep.join(local::args)
+
+fn fails(name: str) -> int:
+    raise ValueError("no " + name)
+
+fn nothing() -> None:
+    calls += 1
+
+# 多重定義・テンプレートの関数と `gen` は、今までの経路で呼ぶ
+fn kind(x: int) -> str:
+    return "int"
+
+fn kind(x: str) -> str:
+    return "str"
+
+fn first[T](xs: list[T]) -> T:
+    return xs[0]
+
+gen upto(n: int) -> int:
+    for i in range(n):
+        yield i

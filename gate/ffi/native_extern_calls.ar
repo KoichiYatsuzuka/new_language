@@ -1,0 +1,41 @@
+# native_extern_calls.ar — コンパイル済みのモジュールが、ほかのモジュールの関数を直接呼ぶ（full_compile_plan.md 5-8・D-16）。
+#
+# 呼ぶ側は extern_mods/users.ar。.ar のままでも同じ値になること。
+# 見ること: `import .. as`・`from .. import ..`・別名・入れ子のパッケージ・同じファイル名のモジュール・VM で動く相手・既定値とキーワード引数・
+# `mut` の共有と `let` の写し・大域変数・例外・タスク・名前を隠す束縛。
+from ..lib.check import check_eq
+
+import extern_mods.users as m
+import extern_mods.shapes as s
+import extern_mods.plain as plain
+
+fn product(let a: int, let b: int) -> int:
+    return a * b
+
+mut round = 0
+while round < 2:
+    # 1 回目は呼び先を引き、2 回目は覚えたものを使う
+    check_eq(m.numbers(4), 16, "numbers")
+    check_eq(m.floats(4.0), 10.0, "floats and defaults")
+    check_eq(m.same_names(2, 3), [5, 2003, 5], "functions of the same name in three modules")
+    check_eq(m.texts(), ["a2!", "b5!", "c2?", "d7!", "deep e", "ff", "pack"], "strings, defaults and keywords")
+    check_eq(m.objects(), [3, 113, 111], "instances: a mut parameter shares")
+    check_eq(m.lists(), [[1, 2, 3], [1, 2, 3, 4]], "lists: mut shares, let does not")
+    check_eq(m.defaults(), [6, 2, 4], "a default that names a const")
+    check_eq(m.others(), ["a-b", "str", 7, 0, 1, 2], "the calls that keep their old path")
+    check_eq(m.casts(), [304, 301, 501, 301, 501], "__cast__ at the call")
+    check_eq([m.caught("raise"), m.caught("divide")], ["value no raise", "zero integer division by zero"], "exceptions")
+    check_eq([m.hidden(product), m.hidden_nested()], [6, 14], "names that hide an import")
+    check_eq(m.nested(10), [10, 11, 12, 1, 2], "nested functions and comprehensions")
+    check_eq([v for v in m.sums(3)], [0, 2, 4], "a generator")
+    check_eq(m.in_tasks(3), [10, 22, 34], "tasks")
+    check_eq(m.Holder(4).sum(5), 10, "methods")
+    round += 1
+
+check_eq([m.at_top, m.text_at_top], [42, "top2!"], "top-level statements")
+check_eq(plain.seen, [2, 2], "the module left in the VM")
+
+# 呼び先の大域変数は、どこから呼んでも同じもの
+check_eq([m.counted(10), s.calls], [32, 21], "the callee's own globals")
+s.calls = 100
+check_eq([m.counted(1), s.calls], [205, 103], "a global set from outside")

@@ -253,3 +253,45 @@ fn a_dotted_import_binds_the_package_and_attaches_the_submodule() {
     // 末尾の `mod` は束縛されない。
     assert!(interp.get_val("mod").is_none());
 }
+
+/// コンパイル済みのモジュールが直接呼ぶ import 先の関数の宣言が、コンパイルした後で変わったら、その機械語は使わない
+/// （既定値は呼ぶ側の機械語に写してある・full_compile_plan.md 5-8）。VM で走って、今の宣言どおりの値になる。
+#[test]
+#[cfg(not(feature = "editor"))]
+fn a_module_compiled_against_an_older_import_is_not_used() {
+    let d = std::env::temp_dir().join(format!("ar_stale_extern_{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let write = |name: &str, src: &str| std::fs::write(d.join(name), src).unwrap();
+    let compile = |name: &str| {
+        let path = d.join(name);
+        let src = std::fs::read_to_string(&path).unwrap();
+        let mut parsed = Parser::new(Lexer::new(&src, "").tokenize(), Some(d.clone())).parse_program().unwrap();
+        let (errors, _, annotations) = super::super::resolver::resolve_and_annotate(&mut parsed);
+        assert!(errors.is_empty(), "{errors:?}");
+        crate::partial_compiler::compile(&src, &parsed, &path, &annotations).unwrap().0
+    };
+    // 結果と、機械語を読み込めたモジュールの数
+    let run_it = || {
+        let (stmts, mut interp) = prepare_at("import used_by as u\nlet r = u.f()\n", Some(d.clone())).unwrap();
+        for s in &stmts {
+            interp.exec(s).unwrap();
+        }
+        let Some(Value::Str(r)) = interp.get_val("r") else { panic!("not a str") };
+        (r.to_string(), interp.native_libs.len())
+    };
+    write("used_lib.ar", "fn ok(s: str, k: int = 1) -> str:\n    return s + str(k)\n");
+    write("used_by.ar", "import used_lib as l\nfn f() -> str:\n    return l.ok(\"q\")\n");
+    let arc = compile("used_by.ar");
+    if crate::partial_compiler::load_tlc(&arc).unwrap().native.is_none() {
+        let _ = std::fs::remove_dir_all(&d);
+        eprintln!("SKIPPED: clang is not available");
+        return;
+    }
+    assert_eq!(run_it(), ("q1".to_string(), 1));
+    // 本体だけの変更は、そのまま使える
+    write("used_lib.ar", "fn ok(s: str, k: int = 1) -> str:\n    return s + \"-\" + str(k)\n");
+    assert_eq!(run_it(), ("q-1".to_string(), 1));
+    write("used_lib.ar", "fn ok(s: str, k: int = 9) -> str:\n    return s + str(k)\n");
+    assert_eq!(run_it(), ("q9".to_string(), 0));
+    let _ = std::fs::remove_dir_all(&d);
+}

@@ -1,0 +1,6 @@
+# extern_mods/pack/shapes.ar — native_extern_calls.ar の補助（コンパイル済み・親のフォルダの shapes.ar と同じファイル名）。
+fn add(a: int, b: int) -> int:
+    return a * 1000 + b
+
+fn label(s: str) -> str:
+    return "deep " + s

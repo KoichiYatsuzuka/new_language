@@ -771,6 +771,10 @@ impl<'a> GenCtx<'a> {
             self.typed_failed = true;
             return ("0".to_string(), Ty::Handle);
         }
+        // ── import したモジュールの関数（full_compile_plan.md 5-8・`extern_fns.rs`） ──
+        if let Some(r) = self.gen_extern_call(func, args) {
+            return r;
+        }
         // ── 関数の値（`function[float]->float`）: コンパイル済みなら typed 変種をポインタで呼ぶ（2-12） ──
         if let Some(r) = self.gen_fn_value_call(func, args, site) {
             return r;
@@ -849,26 +853,55 @@ impl<'a> GenCtx<'a> {
             let (v, vt) = self.gen_expr(a.expr());
             vals.push(self.unbox_num(&v, vt).0);
         }
-        // 形: 下位から 2 ビットずつ、戻り値・仮引数の順（1 = int・2 = float）
-        let code = |t: Ty| if t == Ty::Float { 2i64 } else { 1 };
-        let shape = tys.iter().rev().fold(0i64, |acc, t| acc << 2 | code(*t)) << 2 | code(ret);
+        let shape = Self::typed_shape(&tys, ret);
+        let r = self.gen_typed_ptr_call(
+            &vals,
+            &tys,
+            ret,
+            |c| {
+                let tp = c.fn_typed_ptr(func, &fn_h, shape);
+                let has = c.fresh_reg();
+                c.ec(&format!("{has} = icmp ne ptr {tp}, null"));
+                (tp, has)
+            },
+            |c, handles| {
+                let arr = c.spill_handle_array(handles, "fvargs");
+                c.emit_fn_value_call(func, &fn_h, &format!("ptr {arr}"), handles, None, site)
+            },
+        );
+        Some((r, ret))
+    }
 
+    /// 数の仮引数 `tys`・数の戻り値 `ret` の typed の入口の形: 下位から 2 ビットずつ、戻り値・仮引数の順（1 = int・2 = float）。
+    pub(in crate::partial_compiler::llvm_codegen) fn typed_shape(tys: &[Ty], ret: Ty) -> i64 {
+        let code = |t: Ty| if t == Ty::Float { 2i64 } else { 1 };
+        tys.iter().rev().fold(0i64, |acc, t| acc << 2 | code(*t)) << 2 | code(ret)
+    }
+
+    /// typed の入口をポインタで呼ぶ。`entry` は（ポインタ, 使えるか〔`i1`〕）を出し、使えなければ `boxed` が、ボックスに入れた引数のハンドルで呼んで
+    /// 戻り値のハンドルを返す。結果は数 `ret` のレジスタ。
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_typed_ptr_call(
+        &mut self,
+        vals: &[String],
+        tys: &[Ty],
+        ret: Ty,
+        entry: impl FnOnce(&mut Self) -> (String, String),
+        boxed: impl FnOnce(&mut Self, &[String]) -> String,
+    ) -> String {
         let id = self.reg;
         self.reg += 1;
         let n = vals.len();
         let (args_al, ret_al) = (format!("%_fva{id}"), format!("%_fvr{id}"));
         self.ea(&format!("{args_al} = alloca [{n} x i64], align 8"));
         self.ea(&format!("{ret_al} = alloca i64, align 8"));
-        let tp = self.fn_typed_ptr(func, &fn_h, shape);
-        let has = self.fresh_reg();
-        self.ec(&format!("{has} = icmp ne ptr {tp}, null"));
+        let (tp, has) = entry(self);
         let (b_fast, b_slow, b_ok, b_err, b_done) =
             (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         self.br_cond(&has, &b_fast, &b_slow);
 
         // ポインタで呼ぶ
         self.start_block(&b_fast);
-        for (i, (v, t)) in vals.iter().zip(&tys).enumerate() {
+        for (i, (v, t)) in vals.iter().zip(tys).enumerate() {
             let slot = self.fresh_reg();
             self.ec(&format!("{slot} = getelementptr inbounds [{n} x i64], ptr {args_al}, i32 0, i32 {i}"));
             self.ec(&format!("store {} {v}, ptr {slot}", llvm_ty(*t)));
@@ -888,9 +921,8 @@ impl<'a> GenCtx<'a> {
 
         // 今までの呼び出し（ボックスに入れて渡し、数として受ける）
         self.start_block(&b_slow);
-        let handles: Vec<String> = vals.iter().zip(&tys).map(|(v, t)| self.to_handle(v, *t)).collect();
-        let arr = self.spill_handle_array(&handles, "fvargs");
-        let h = self.emit_fn_value_call(func, &fn_h, &format!("ptr {arr}"), &handles, None, site);
+        let handles: Vec<String> = vals.iter().zip(tys).map(|(v, t)| self.to_handle(v, *t)).collect();
+        let h = boxed(self, &handles);
         let bits = self.call_cb(CB_EXPECT_NUM, &[format!("i64 {h}"), format!("i32 {}", i32::from(ret == Ty::Float))]);
         self.ec(&format!("store i64 {bits}, ptr {ret_al}"));
         self.br(&b_done);
@@ -898,7 +930,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_done);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = load {}, ptr {ret_al}", llvm_ty(ret)));
-        Some((r, ret))
+        r
     }
 
     /// 関数の値 `fn_h`（式 `func`）の形 `shape` の typed 変種のポインタ（無ければ null・`CB_FN_TYPED_PTR`）。`func` が `let` の関数の仮引数
@@ -1023,6 +1055,9 @@ impl<'a> GenCtx<'a> {
     pub(in crate::partial_compiler::llvm_codegen) fn gen_call(&mut self, func: &Expr, args: &[CallArg], site: CallSite<'_>) -> String {
         if let Some(r) = self.gen_form(func, args) {
             return r;
+        }
+        if let Some((v, t)) = self.gen_extern_call(func, args) {
+            return self.to_handle(&v, t);
         }
         // 番号で呼ぶメソッドの文字列のリテラルの引数は評価せずに渡す（speed_plan.md 2-29）
         if let Some(r) = self.gen_fast_method_lit(func, args, site) {

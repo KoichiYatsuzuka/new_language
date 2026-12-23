@@ -42,7 +42,8 @@ pub(super) fn site_index(func: &Expr) -> Option<usize> {
 }
 
 /// `stmts`（モジュールの最上位の文 `original` の写し）の、生成コードに無い形を全部書き直す。
-pub(super) fn lower(stmts: &mut [Stmt], original: &[Stmt], annotations: &AstAnnotations) -> Vec<FormSite> {
+/// import したモジュールの関数の呼び出しは、内部の名前 `$x番号` の呼び出しにする（full_compile_plan.md 5-8・`extern_fns.rs`）。2 つ目の結果はその行。
+pub(super) fn lower(stmts: &mut [Stmt], original: &[Stmt], annotations: &AstAnnotations) -> (Vec<FormSite>, Vec<extern_fns::ExternRow>) {
     let mut declared = HashSet::new();
     for s in original {
         crate::decl_names::each_declared_name(s, &mut |n, _, _| {
@@ -64,9 +65,11 @@ pub(super) fn lower(stmts: &mut [Stmt], original: &[Stmt], annotations: &AstAnno
         fns: Vec::new(),
         types: Vec::new(),
         sites: Vec::new(),
+        externs: extern_fns::ExternFns::new(original),
+        extern_rows: Vec::new(),
     };
     rewrite::in_stmts(&mut f, stmts);
-    f.sites
+    (f.sites, f.extern_rows)
 }
 
 /// C / C++ の関数を（import 先のモジュールの中のものも含めて）読み込む文か。
@@ -102,6 +105,9 @@ struct Forms<'a> {
     /// 今いる型の定義の並び: その外の関数の数（`fns` の長さ）
     types: Vec<usize>,
     sites: Vec<FormSite>,
+    /// import したモジュールの関数と、そのうち呼んだもの
+    externs: extern_fns::ExternFns<'a>,
+    extern_rows: Vec<extern_fns::ExternRow>,
 }
 
 struct FnScope {
@@ -280,6 +286,24 @@ impl Forms<'_> {
         };
         let named = !args.iter().all(|a| matches!(a, CallArg::Positional(_)));
         let cast = self.may_cast(func, args);
+        if !template && !cast {
+            // import した Arrow の関数（C の関数と違って、変数へ書き戻す値は無い）
+            if let Some((path, given)) = self.externs.resolve(func, args, |n| self.is_own(n)) {
+                let row = self.extern_rows.iter().position(|r| r.path() == path).unwrap_or_else(|| {
+                    self.extern_rows.push(extern_fns::ExternRow::new(&self.externs, &path));
+                    self.extern_rows.len() - 1
+                });
+                *args = given;
+                **func = Expr::Ident {
+                    name: extern_fns::call_name(row),
+                    node_id: 0,
+                    konst: Default::default(),
+                    res: Resolution::Unresolved,
+                    span: Span::unknown(),
+                };
+                return;
+            }
+        }
         let written = self.written_vars(func, args);
         if !template && !cast && written.is_empty() {
             // 位置引数だけか、位置引数にそろえられる（`GenCtx::normalized_args`）

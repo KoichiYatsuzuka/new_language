@@ -300,7 +300,7 @@ impl Parser {
         {
             let arc = crate::partial_compiler::load_tlc(path)?;
             if let Some((_exports, payload)) = arc.native {
-                let native = crate::partial_compiler::ModuleNative { payload, file: Some(file.to_string()) };
+                let native = crate::partial_compiler::ModuleNative { payload, module: Some(arc.name), file: Some(file.to_string()) };
                 crate::partial_compiler::cache_native(&module.join("."), native);
             }
             Ok(arc.source)

@@ -74,6 +74,7 @@ impl<'a> GenCtx<'a> {
             plain_fns:       HashMap::new(),
             plain_methods:   HashMap::new(),
             forms:           Default::default(),
+            externs:         Default::default(),
             rebound:         Default::default(),
             dispatch:        Default::default(),
             lifted_calls:    Default::default(),

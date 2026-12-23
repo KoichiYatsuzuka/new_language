@@ -616,6 +616,9 @@ pub struct Interpreter {
     /// （リークなし・古い Chunk の誤用を防ぐ, Phase V-D）。
     /// インタープリタの番号（プロセスで一意）。スレッドの状態に覚えた値が、どのインタープリタのものかを見分ける（2-16）。
     pub(crate) uid: u64,
+    /// コンパイル済みコードが呼ぶ、import したモジュールの関数（生成コードの行のポインタ → 呼ぶ側の大域の番号と関数の値・full_compile_plan.md
+    /// 5-8・`native_api/callbacks/extern_calls.rs`）
+    pub(crate) extern_fns: HashMap<usize, (u32, Value), FxBuildHasher>,
     pub(self) vm_chunks: HashMap<usize, (std::rc::Weak<FnValue>, Option<Rc<crate::vm::Chunk>>)>,
     /// ジェネレータ関数本体の Chunk キャッシュ（タスク #8）。キー = `Rc::as_ptr(gen_fn)`。
     /// `vm_chunks` と同型だが `GeneratorFnValue` を指すため別テーブル。`Weak` でアドレス再利用を弾く。
@@ -915,6 +918,7 @@ impl Interpreter {
                 static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
                 NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             },
+            extern_fns: HashMap::default(),
             vm_chunks: HashMap::new(),
             vm_gen_chunks: HashMap::new(),
             vm_toplevel_chunks: HashMap::new(),

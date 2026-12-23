@@ -118,7 +118,8 @@ pub const VERSION_V5: u32 = 5;
 /// - 11: 4-3 の ⅰ（利用者のコードを呼びうるコールバックが、失敗を戻り値で伝える・`native_api/callbacks/status.rs`。値を返さなかったものは `i32` を返す。
 ///   古い `.arc` はエラーの後も続きを走り、新しい exe の戻り値〔`-2` など〕を値として読むので、断って作り直させる）
 /// - 12: 4-3 の ⅱ（2 つのコールバックの表から使わないエントリを除き、番号を詰めた。古い `.arc` は古い番号で別の関数を呼ぶ）
-pub const OBJECT_LAYOUT: u32 = 12;
+/// - 13: full_compile_plan.md 5-8（DLL の公開の記号にモジュールの名前が付いた・`llvm_codegen::public_names`。古い `.arc` の記号は引けない）
+pub const OBJECT_LAYOUT: u32 = 13;
 
 /// typed の入口の `ErrSlot`（`interpreter::native_api::ErrSlot`）が持つ箇所の数（object_memory_plan.md 4-2 の ⅱ）。超えた分は数だけ数え、
 /// トレースバックには省いた数の枠を出す。⚠ 変えたら [`OBJECT_LAYOUT`] を上げる（生成コードと exe の `ErrSlot` の大きさ）。
@@ -129,7 +130,7 @@ pub const ERR_SLOT_SITES: usize = 16;
 /// ⚠ 表にスロットを足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
 /// 形式の読み取りに置くのは、VS Code 拡張（wasm・`ArCallbacks` を持たない）も CLI と同じエラーを出すため
 /// （`compare_wasm_frontend`）。
-pub const CALLBACK_TABLE_LEN: u32 = 132;
+pub const CALLBACK_TABLE_LEN: u32 = 134;
 
 // 生成コードに専用の経路が無い形の種類（`value_form` / `call_form` の 1 つ目の引数・full_compile_plan.md 5-6）。値を並べるのは
 // `llvm_codegen/forms.rs`、走らせるのは `callbacks/forms.rs`。⚠ 番号は `.arc` に入るので、変えずに末尾へ足す。

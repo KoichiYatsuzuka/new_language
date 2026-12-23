@@ -241,6 +241,9 @@ table_entries! {
     CB_CALL_FORM = call_form;
     /// `async` のタスクを登録する（full_compile_plan.md 5-7・`tasks.rs`・`async_submit`）
     CB_ASYNC_SUBMIT = async_submit;
+    /// import したモジュールの関数（full_compile_plan.md 5-8・`extern_fns.rs`）: typed の入口を引く（`extern_typed`）・呼ぶ（`call_extern`）
+    CB_EXTERN_TYPED = extern_typed;
+    CB_CALL_EXTERN = call_extern;
 }
 
 table_entries! {
@@ -392,7 +395,7 @@ pub(crate) fn cb_field_of_gep(line: &str) -> Option<(&str, Option<usize>)> {
 pub(super) fn cb_is_call(field: usize) -> bool {
     matches!(
         field,
-        CB_CALL_FN | CB_CALL_FN_LET | CB_CALL_FN_CHECKED | CB_CALL_METHOD_IC | CB_CONSTRUCT | CB_CONSTRUCT_IC | CB_CONSTRUCT_ARGS | CB_CONSTRUCT_ARGS_BUILT | CB_CALL_FORM
+        CB_CALL_FN | CB_CALL_FN_LET | CB_CALL_FN_CHECKED | CB_CALL_EXTERN | CB_CALL_METHOD_IC | CB_CONSTRUCT | CB_CONSTRUCT_IC | CB_CONSTRUCT_ARGS | CB_CONSTRUCT_ARGS_BUILT | CB_CALL_FORM
     )
 }
 
@@ -433,6 +436,8 @@ pub(super) fn cb_fail(field: usize) -> CbFail {
             | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_TAGGED_HANDLE | CB_HANDLE_TAGGED | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
             // 止まった理由は初期化関数の引数の先（`ModuleRun`）が持ち、スレッドの状態には積まない（full_compile_plan.md 5-3）
             | CB_MODULE_STMT
+            // 引けなければ「無い」を返す（続く `CB_CALL_EXTERN` がエラーにする・5-8）
+            | CB_EXTERN_TYPED
             | CB_CELL_NEW | CB_CELL_DROP | CB_CELL_HANDLE | CB_STATIC_CELL | CB_LINK_FNS
             // 部分が定数・数・`str` のスロットや領域だけの連結（3-13 の ⅰ・文字列でない値が来ない）
             | CB_STR_CONCAT_INTO
@@ -461,7 +466,7 @@ pub(super) fn cb_fail(field: usize) -> CbFail {
             | CB_SET_ITEM | CB_UNPACK | CB_SET_SLICE | CB_INIT_SLOTS | CB_LIST_PUSH_NUM_AT | CB_LIST_PUSH_AT | CB_INIT_SLOTS_AT | CB_LIST_PUSH_OWNED
             | CB_STR_CONCAT_INTO_H | CB_STR_BORROW | CB_STR_CHAR_INTO_H | CB_SET_ADD_NUM | CB_PUSH_TEXT | CB_STR_CHAR_INTO | CB_TAGGED_OF
             | CB_DICT_PUT_AT | CB_SET_ADD_AT | CB_STORE_GLOBAL | CB_STORE_CELL | CB_FREEZE_GLOBAL | CB_ASYNC_SUBMIT => Flag,
-        CB_MAKE_FN | CB_VALUE_FORM | CB_CALL_FORM | CB_MAKE_DICT | CB_BINOP | CB_UNOP | CB_CALL_FN | CB_CALL_FN_LET | CB_CALL_FN_CHECKED | CB_SUBSCRIPT | CB_CALL_BUILTIN | CB_GET_TRAIT_ATTR
+        CB_MAKE_FN | CB_VALUE_FORM | CB_CALL_FORM | CB_MAKE_DICT | CB_BINOP | CB_UNOP | CB_CALL_FN | CB_CALL_FN_LET | CB_CALL_FN_CHECKED | CB_CALL_EXTERN | CB_SUBSCRIPT | CB_CALL_BUILTIN | CB_GET_TRAIT_ATTR
             | CB_BIND_VALUE | CB_LET_FROM_NAME | CB_GET_ATTR_IC | CB_CONSTRUCT | CB_LEN | CB_CONSTRUCT_IC | CB_CALL_METHOD_IC | CB_COPY_FRESH
             | CB_BORROW_OR_COPY | CB_ITER_NEXT_AT | CB_CALL_FAST_BUILTIN | CB_GET_GLOBAL_IC | CB_CALL_METHOD_FAST | CB_STR_CONCAT | CB_SUBSCRIPT_KEY
             | CB_ENUM_MEMBER_IC | CB_CONSTRUCT_ARGS | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ | CB_CALL_METHOD_FAST_LIT | CB_CHECK_PY_ATTR | CB_MAKE_SEQ_OF
@@ -491,6 +496,8 @@ pub(super) fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_CALL_FN       => ("i64",    "i64, ptr, i32"),
         CB_CALL_FN_LET   => ("i64",    "i64, ptr, i32, i32"),
         CB_CALL_FN_CHECKED => ("i64",  "i64, ptr, i32, i32, ptr, i32"),
+        CB_EXTERN_TYPED  => ("i64",    "ptr, i64"),
+        CB_CALL_EXTERN   => ("i64",    "ptr, ptr, i32, i32"),
         CB_GLOBALS_BLOCK => ("ptr",    "ptr"),
         CB_STORE_GLOBAL  => ("i32",    "ptr, ptr, i32, i64, i64, i32"),
         CB_CELL_NEW      => ("ptr",    "i64"),

@@ -1,0 +1,6 @@
+# native_extern_calls_error.ar — ほかのモジュールの関数を直接呼んだ先の例外を捕まえないと、呼ばれた関数と呼んだ関数の枠を持つこと
+# （full_compile_plan.md 5-8）。
+# expect-frames: <module>:6 passes_through:72 divide:32
+import extern_mods.users as m
+
+let r = m.passes_through(3)      # expect: runtime ZeroDivisionError

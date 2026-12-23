@@ -241,5 +241,5 @@ Detailed, situational reference material lives in `.claude/skills/` and is loade
 caveats — lives in [FUTURE_FEATURE.md](implementation_logs/FUTURE_FEATURE.md). Read it before picking up work.
 
 1. **Remove the VM from standalone programs** — every function except those with debugger statements is machine code; what remains is
-   full_compile_plan.md 5-8 and phase 6 (the interpreter's callbacks, parsing at start-up)
+   full_compile_plan.md phase 6 (the interpreter's callbacks, parsing at start-up)
 2. **Async enhancements** — shared mutable state via explicit `Mutex`-style primitives

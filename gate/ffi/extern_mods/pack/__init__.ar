@@ -1,0 +1,3 @@
+# extern_mods/pack/__init__.ar — native_extern_calls.ar の補助（コンパイル済み）。
+fn where_am_i() -> str:
+    return "pack"

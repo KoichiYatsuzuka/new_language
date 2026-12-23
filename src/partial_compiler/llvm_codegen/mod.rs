@@ -932,6 +932,8 @@ struct GenCtx<'a> {
     plain_methods: HashMap<String, &'a [Param]>,
     /// 書き直した形（full_compile_plan.md 5-6・`forms.rs`）。
     forms: std::rc::Rc<Vec<forms::FormSite>>,
+    /// 呼ぶ import 先の関数（full_compile_plan.md 5-8・`extern_fns.rs`）。
+    externs: std::rc::Rc<Vec<extern_fns::ExternRow>>,
     /// 2 度以上 import で束縛する名前（[`vm_only::rebound_imports`]）。
     rebound: std::rc::Rc<HashSet<String>>,
     /// trait の実装と演算子のメソッドの表（2-16）。
@@ -2203,16 +2205,17 @@ fn generate_llvm_module_with(
     let mut lowered = stmts.to_vec();
     tasks::lower(&mut lowered);
     for_mut::lower(&mut lowered);
-    let sites = forms::lower(&mut lowered, stmts, annotations);
+    let (sites, externs) = forms::lower(&mut lowered, stmts, annotations);
     distinct_names::lower(&mut lowered, &sites);
-    generate_lowered(&lowered, annotations, std::rc::Rc::new(sites), owned_test, src_file, report)
+    generate_lowered(&lowered, annotations, std::rc::Rc::new(sites), std::rc::Rc::new(externs), owned_test, src_file, report)
 }
 
-/// 書き直した後の [`generate_llvm_module_with`]。`forms` は書き直した所の並び（`forms.rs`）。
+/// 書き直した後の [`generate_llvm_module_with`]。`forms` は書き直した所の並び（`forms.rs`）、`externs` は呼んだ import 先の関数（`extern_fns.rs`）。
 fn generate_lowered<'s>(
     stmts: &'s [Stmt],
     annotations: &AstAnnotations,
     forms: std::rc::Rc<Vec<forms::FormSite>>,
+    externs: std::rc::Rc<Vec<extern_fns::ExternRow>>,
     owned_test: bool,
     src_file: &str,
     report: &mut Vec<FnStatus>,
@@ -2533,6 +2536,7 @@ fn generate_lowered<'s>(
         ctx.plain_fns = plain_fns.clone();
         ctx.globals = globals.clone();
         ctx.forms = forms.clone();
+        ctx.externs = externs.clone();
         ctx.rebound = rebound.clone();
         ctx.plain_methods = plain_methods.clone();
         ctx.dispatch = dispatch.clone();
@@ -2796,6 +2800,7 @@ fn generate_lowered<'s>(
     let closures_ir = cells::rows_ir(&closure_rows, |n| ctx.str_const(n.as_bytes()), cfg!(target_os = "windows"));
     let tasks_ir = tasks::rows_ir(&task_rows, |n| ctx.str_const(n.as_bytes()));
     let init_ir = init.body_ir(&init_ok, |label| ctx.str_const(label.as_bytes()), cfg!(target_os = "windows"));
+    let externs_ir = extern_fns::rows_ir(&externs, |n| ctx.str_const(n.as_bytes()), cfg!(target_os = "windows"));
     let global_names: Vec<(String, usize)> = globals.names().iter().map(|n| (ctx.str_const(n.as_bytes()), n.len())).collect();
 
     let mut module = String::new();
@@ -2806,6 +2811,7 @@ fn generate_lowered<'s>(
     module.push_str(&globals.table_ir(&global_names, cfg!(target_os = "windows")));
     module.push_str(&closures_ir);
     module.push_str(&tasks_ir);
+    module.push_str(&externs_ir);
     module.push_str(&ctx.fn_defs);
     module.push_str(&init_ir);
     // 確保と解放の関数（3-23）は `str` のボックスを放す `@_ar_text_drop`（`text_ops`）を使うので、先に求める
@@ -2847,6 +2853,8 @@ mod lift;
 mod cells;
 mod tasks;
 mod distinct_names;
+pub(crate) mod extern_fns;
+pub(crate) mod public_names;
 mod for_mut;
 mod forms;
 mod rewrite;

@@ -149,7 +149,7 @@ with `arrow --compile`):
 | version 5 with another `object_layout` | compiled by an older / a newer arrow — compared **before** the table sizes |
 | version 5 with a larger table than this arrow has | compiled by a newer arrow |
 
-**When to raise `OBJECT_LAYOUT`** (12 since 4-3 ⅱ; the constant's comment lists what each number changed): the bytes of an
+**When to raise `OBJECT_LAYOUT`** (13 since full_compile_plan.md 5-8: every exported name carries the module name; the constant's comment lists what each number changed): the bytes of an
 instance / `str` / `list` / `dict` / `set` / `bytes` block, of `ClassDesc`, `ErrSlot` or `ArArg`; the tag numbers; the signature or
 failure convention of a callback or of a public entry; inserting, removing or reordering a table entry. Generated code has all of
 these built in as numbers, so an unnoticed difference reads the wrong bytes. So does changing what `type_check/refine/lower.rs` turns
@@ -374,7 +374,7 @@ Only fields that `__init__` always assigns are read ahead or passed flat (`initi
 
 | Statement | Notes |
 |-----------|-------|
-| `import` | No cross-module inlining |
+| `import` | Allowed only at the top level of a module. Functions of imported Arrow modules are called directly ("Calls between modules" below), never inlined |
 | A nested `fn` / `gen` in one of these forms | Template, `static` or decorated; written inside a `finally`. (Names used for more than one variable are told apart first, "Rewriting before generation" below.) Every other nested definition is compiled ("Nested functions" below) |
 | Nested `class` / `trait` definition | Type-system structure, not native-compilable |
 | `try` / `finally` nested more than 4 deep inside `finally` bodies | Same limit as the VM (`MAX_FINALLY_NEST`): every escape copies the `finally` bodies it crosses |
@@ -822,6 +822,30 @@ Class methods are exported using a name-mangled symbol:
 ```
 
 For example, `class Vec2D` → `fn dot` is exported as `Vec2D__dot_impl` / `Vec2D__dot_tl`.
+
+**Every exported name starts with the module** (`public_names.rs`, full_compile_plan.md 5-8): `ar$<module>$f_tl`, `ar$<module>$ar_init`, … so that the
+objects of a program can be linked together later (6-7). The generator writes the short names; `with_module_names` renames all definitions that are not
+`internal` / `private` in one pass over the finished IR, just before clang. `<module>` is the name in the `.arc` header: the file stem with `arrow --compile`, the
+program-wide name (`pkg.util`) with `--standalone`. The loader asks for short names and `NativeLibWrapper::symbol` adds the head. The names in this document are
+the short ones. `import[rs]` relays have no head (`ModuleNative::module` is `None`).
+
+### Calls between modules (`extern_fns.rs`, `callbacks/extern_calls.rs`, full_compile_plan.md 5-8 / D-16)
+
+`ExternFns` lists the plain top-level functions of the Arrow modules this module imports, by the path the caller writes (`l.add`, `a.b.f`, `n` of
+`from lib import norm as n`). Not listed, so on the old path: overloaded, decorated, variadic, template functions, `gen`, classes and their methods, and
+names that another top-level statement binds too. `forms::lower` rewrites a call of a listed function to `$x{row}(args)` with the arguments in
+declaration order; `gen_extern_call` then emits
+
+- **numbers in, number out**: a call through the callee's `_typed` entry. The pointer is looked up once (`CB_EXTERN_TYPED`) and kept in the row `@_ar_ext{row}`
+  (0 = not looked up, 1 = the callee has none);
+- **anything else** (and callees that run in the VM): `CB_CALL_EXTERN` with the row. The interpreter keeps the callee's value per row
+  (`Interpreter::extern_fns`), so there is no lookup by name. Argument copies, the switch of globals and errors are those of `CB_CALL_FN_LET`.
+
+⚠ The argument order and **literal** defaults are fixed when the caller is compiled. The DLL therefore exports `ar_externs` (path and declaration of each used
+function); the loader compares it with the import's current source (`stale_extern`) and, when a declaration changed, does not use the machine code: a warning
+and the VM with `arrow`, an error in a standalone program. A change of the body alone is fine. Defaults that are not literals (a `const` name too) are evaluated by
+the callee: such a call with the argument left out keeps the old path. ⚠ A `_typed` body cannot make these calls (the variant is dropped, as for any callback).
+Gate: `gate/ffi/native_extern_calls.ar`.
 
 ### Intra-module Direct Calls
 

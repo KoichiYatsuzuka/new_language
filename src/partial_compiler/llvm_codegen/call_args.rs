@@ -54,6 +54,11 @@ pub(super) fn plain_methods(stmts: &[Stmt]) -> HashMap<String, &[Param]> {
 /// 呼び出しの引数を、宣言 `params` の順の位置引数にそろえる。そろえる必要が無い（位置引数だけで個数が合う）・そろえられないなら
 /// `None`。
 pub(super) fn positional_args(params: &[Param], args: &[CallArg]) -> Option<Vec<CallArg>> {
+    positional_args_with(params, args, constant_default)
+}
+
+/// [`positional_args`] の、省いた引数へ写してよい既定値を `fills` が決める版。
+pub(super) fn positional_args_with(params: &[Param], args: &[CallArg], fills: impl Fn(&Expr) -> bool) -> Option<Vec<CallArg>> {
     if params.iter().any(|p| p.variadic) || (args.len() == params.len() && args.iter().all(is_positional)) {
         return None;
     }
@@ -82,7 +87,7 @@ pub(super) fn positional_args(params: &[Param], args: &[CallArg]) -> Option<Vec<
         .zip(params)
         .map(|(g, p)| match (g, &p.default) {
             (Some(e), _) => Some(CallArg::Positional(e.clone())),
-            (None, Some(d)) if constant_default(d) => Some(CallArg::Positional(d.clone())),
+            (None, Some(d)) if fills(d) => Some(CallArg::Positional(d.clone())),
             _ => None,
         })
         .collect()

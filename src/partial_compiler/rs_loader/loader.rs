@@ -74,7 +74,7 @@ pub(crate) fn load(module_name: &str, search_dirs: &[PathBuf], version: Option<&
         std::fs::read(&dll_path).map_err(|e| format!("cannot read DLL {dll_name}: {e}"))?;
     let _ = std::fs::remove_dir_all(&tmp);
 
-    cache_native(module_name, ModuleNative { payload: NativePayload::Dll(dll_bytes), file: None });
+    cache_native(module_name, ModuleNative { payload: NativePayload::Dll(dll_bytes), module: None, file: None });
     Ok(make_stubs(&fns, &structs, &unsupported))
 }
 

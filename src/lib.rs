@@ -903,7 +903,8 @@ fn load_entry(path: &str, relative_names: bool) -> Result<Entry, String> {
         let arc = partial_compiler::load_tlc(file).map_err(|e| format!("Error loading {}: {e}", shown.display()))?;
         let filename = shown.with_extension("ar").to_string_lossy().into_owned();
         let native = arc.native.map(|(_exports, payload)| {
-            (arc.name, partial_compiler::ModuleNative { payload, file: Some(filename.clone()) })
+            let module = Some(arc.name.clone());
+            (arc.name, partial_compiler::ModuleNative { payload, module, file: Some(filename.clone()) })
         });
         (arc.source, filename, native)
     } else {

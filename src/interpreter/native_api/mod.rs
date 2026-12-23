@@ -1658,6 +1658,10 @@ pub struct ArCallbacks {
     /// (タスクの行, `AsyncManager` のハンドル, 仮引数の値のハンドルの配列, 個数) → `async` のタスクを登録する（full_compile_plan.md 5-7・
     /// `callbacks/tasks.rs`）
     pub async_submit: extern "C-unwind" fn(*const callbacks::tasks::TaskRow, i64, *const i64, i32) -> i32,
+    /// (呼び先の行, 形) → import したモジュールの関数の typed の入口か 1（full_compile_plan.md 5-8・`callbacks/extern_calls.rs`）
+    pub extern_typed: extern "C-unwind" fn(*const callbacks::extern_calls::ExternFnRow, i64) -> i64,
+    /// (呼び先の行, 引数のハンドルの配列, 個数, `mut` の引数の印) → 結果のハンドル（引数は [`Self::call_fn_let`] と同じ）
+    pub call_extern: extern "C-unwind" fn(*const callbacks::extern_calls::ExternFnRow, *const i64, i32, u32) -> i64,
 }
 
 /// `call_method_fast_lit` の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

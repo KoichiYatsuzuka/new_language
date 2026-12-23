@@ -1,0 +1,9 @@
+# extern_mods/plain.ar — native_extern_calls.ar の補助（⚠ コンパイルしない。機械語から、VM で動く関数を呼ぶ）。
+mut seen: list[int] = []
+
+fn add(a: int, b: int) -> int:
+    seen.append(a)
+    return a + b
+
+fn twice(s: str) -> str:
+    return s + s

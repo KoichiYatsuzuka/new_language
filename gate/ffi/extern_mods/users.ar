@@ -1,0 +1,114 @@
+# extern_mods/users.ar — native_extern_calls.ar の補助（コンパイル済み）。ほかのモジュールの関数を呼ぶ側（full_compile_plan.md 5-8）。
+import .shapes as s
+import .plain as plain
+import .pack.shapes as deep
+from . import pack
+from .shapes import add, add as plus, half, label, grow, push, Point, Wrapped
+
+fn numbers(n: int) -> int:
+    mut t = 0
+    for i in range(n):
+        t = s.add(t, add(i, plus(i, 1)))
+    return t
+
+fn floats(x: float) -> float:
+    return s.scaled(s.half(x)) + s.scaled(k = 2, x = half(x))
+
+fn same_names(a: int, b: int) -> list[int]:
+    return [s.add(a, b), deep.add(a, b), plain.add(a, b)]
+
+fn texts() -> list[str]:
+    return [label("a"), s.label("b", 5), s.label("c", tail = "?"), s.label(n = 7, s = "d"), deep.label("e"), plain.twice("f"), pack.where_am_i()]
+
+fn counted(n: int) -> int:
+    s.nothing()
+    return s.count(n) + s.count(n)
+
+fn objects() -> list[int]:
+    mut p = Point(1, 2)
+    let before = s.total(p)
+    grow(p, 10)
+    s.grow(p, 100)
+    return [before, s.total(p), p.x]
+
+# `mut` の仮引数は共有し、`let` の仮引数は写しを受け取る
+fn lists() -> list[list[int]]:
+    mut xs = [1]
+    push(xs, 2)
+    s.push(xs, 3)
+    let ys = s.grown(xs, 4)
+    return [xs, ys]
+
+fn defaults() -> list[int]:
+    return [s.stepped(1), s.stepped(1, 1), s.stepped(step = 2, n = 2)]
+
+fn others() -> list[Any]:
+    mut out: list[Any] = [s.joined("-", ... = "a", "b"), s.kind("x"), s.first[int]([7, 8])]
+    for v in s.upto(3):
+        out.append(v)
+    return out
+
+fn own(n: int) -> int:
+    return n + 1
+
+fn casts() -> list[int]:
+    let w = Wrapped(3)
+    let other: s.Wrapped = s.Wrapped(5)
+    return [s.add(Wrapped(3), 4), add(1, w), s.add(other, b = 1), own(w), own(other)]
+
+fn caught(kind: str) -> str:
+    try:
+        if kind == "raise":
+            s.fails(kind)
+        else:
+            s.divide(1, 0)
+    except ValueError as e:
+        return "value " + str(e)
+    except ZeroDivisionError as e:
+        return "zero " + str(e)
+    return "nothing"
+
+fn passes_through(a: int) -> int:
+    return s.divide(a, a - a)
+
+# 名前を隠す: 引数・入れ子の関数の名前は、import した関数ではない
+fn hidden(add: function{let a: int, let b: int}->int) -> int:
+    return add(2, 3)
+
+fn hidden_nested() -> int:
+    fn half(x: int) -> int:
+        return x * 7
+    return half(2)
+
+# 入れ子の関数・内包表記・ジェネレータ・タスクの中から
+fn nested(k: int) -> list[int]:
+    fn shifted(v: int) -> int:
+        return s.add(v, k)
+    return [shifted(v) for v in range(3)] + [s.add(v, 1) for v in range(2)]
+
+gen sums(n: int) -> int:
+    for i in range(n):
+        yield s.add(i, i)
+
+# タスクは自分の大域を持つので、`count` は 0 から始まる
+fn in_tasks(n: int) -> list[Any]:
+    mut mng = AsyncManager(3)
+    for i in range(n):
+        mng <- async->int:
+            block_return s.add(i, 1) * 10 + s.total(Point(i, i))
+    mng.wait_for_finish()
+    return mng.results
+
+# 最上位の文から
+let at_top = s.add(20, 22)
+let text_at_top = s.label("top")
+
+class Holder:
+    public:
+    let v: int
+
+    fn __init__(mut self, v: int) -> None:
+        self.v = s.add(v, 1)
+
+    fn sum(let self, n: int) -> int:
+        return add(self.v, n)

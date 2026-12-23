@@ -73,7 +73,15 @@ $warn = @()
 $queue = New-Object System.Collections.Queue
 $todo | ForEach-Object { $queue.Enqueue($_) }
 $running = @()
-while ($queue.Count -gt 0 -or $running.Count -gt 0) {
+# .arc の版（arc_format::OBJECT_LAYOUT）を上げた後は、import 先の古い .arc を読めずに失敗しうる。ほかが済んでからもう 1 度だけ作る
+$later = @()
+$retried = $false
+while ($queue.Count -gt 0 -or $running.Count -gt 0 -or $later.Count -gt 0) {
+    if ($queue.Count -eq 0 -and $running.Count -eq 0) {
+        $later | ForEach-Object { $queue.Enqueue($_) }
+        $later = @()
+        $retried = $true
+    }
     while ($running.Count -lt $Jobs -and $queue.Count -gt 0) {
         $it = $queue.Dequeue()
         $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -100,7 +108,9 @@ while ($queue.Count -gt 0 -or $running.Count -gt 0) {
         }
         $r.P.WaitForExit()
         $text = $r.Out.Result + $r.Err.Result
-        if ($r.P.ExitCode -ne 0 -and $r.It.Mode -eq 'optional') {
+        if ($r.P.ExitCode -ne 0 -and -not $retried -and $text -match 'its native code uses object layout') {
+            $later += $r.It
+        } elseif ($r.P.ExitCode -ne 0 -and $r.It.Mode -eq 'optional') {
             $warn += $r.It.Rel
             Write-Host "SKIPPED (optional) --compile $($r.It.Rel)`n$text" -ForegroundColor Yellow
         } elseif ($r.P.ExitCode -ne 0) {

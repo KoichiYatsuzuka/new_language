@@ -244,3 +244,7 @@ native gate/ffi/test_modules/native_forms_module.ar
 native gate/ffi/test_modules/native_c_out_param_module.ar
 native gate/ffi/test_modules/native_generators_module.ar
 native gate/ffi/test_modules/native_async_module.ar
+native gate/ffi/extern_mods/shapes.ar
+native gate/ffi/extern_mods/pack/__init__.ar
+native gate/ffi/extern_mods/pack/shapes.ar
+native gate/ffi/extern_mods/users.ar

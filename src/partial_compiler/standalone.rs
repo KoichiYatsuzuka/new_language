@@ -504,7 +504,7 @@ fn compile_all(jobs: &[(PathBuf, ScannedModule)], root_dir: &Path) -> Result<Vec
     let worker = || {
         let mut done = Vec::new();
         while let Some((rel, m)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-            done.push((rel.clone(), compile_one(m, root_dir)));
+            done.push((rel.clone(), compile_one(m, rel, root_dir)));
         }
         done
     };
@@ -539,11 +539,13 @@ fn compile_all(jobs: &[(PathBuf, ScannedModule)], root_dir: &Path) -> Result<Vec
     }
 }
 
-fn compile_one(m: &ScannedModule, root_dir: &Path) -> Result<(Vec<u8>, usize), String> {
+/// モジュール `m` をコンパイルする。`rel` は `modules/` からの相対のパスで、`.arc` に書く名前（DLL の記号の頭）はそこから作る。
+fn compile_one(m: &ScannedModule, rel: &Path, root_dir: &Path) -> Result<(Vec<u8>, usize), String> {
     let file = Path::new(&m.filename);
     let dir = file.parent().map(Path::to_path_buf);
     let (stmts, annotations) = analyze(&m.source, &m.filename, dir, Some(root_dir), None)?;
-    partial_compiler::compile_to_bytes(&m.source, &stmts, file, &annotations)
+    let parts: Vec<_> = rel.with_extension("").components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    partial_compiler::compile_to_bytes(&m.source, &stmts, file, &parts.join("."), &annotations)
         .map_err(|e| format!("Error: cannot compile '{}': {e}", m.filename))
 }
 
