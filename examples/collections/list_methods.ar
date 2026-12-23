@@ -1,0 +1,49 @@
+# list_methods.ar — list のメソッド（open_bugs.md の #7）
+#
+# CPython と同じ list のメソッド:
+#   append(x) / pop([i]) / insert(i, x) / extend(it) / remove(x) / reverse() / clear() / copy() /
+#   sort(key=, reverse=) / count(x) / index(x)
+#
+# ⚠ `copy()` は Arrow では要素も写す（`mut ys = xs`・`dict` の `copy()` と同じ。CPython は要素を共有する）。
+# ⚠ 並びを書き換えるメソッドは `let` の list には呼べない（list_methods_error.ar）。
+
+fn check(let ok: bool, let what: str) -> None:
+    if not ok:
+        raise ValueError(f"failed: {what}")
+
+# pop: 省略は末尾。位置を渡せばその要素（負は後ろから）
+mut queue = ["a", "b", "c", "d"]
+check(queue.pop() == "d" and queue.pop(0) == "a" and queue == ["b", "c"], "pop")
+
+# insert: 位置の前に入れる。範囲の外は端に寄せる
+queue.insert(0, "first")
+queue.insert(99, "last")
+print(queue)                       # ['first', 'b', 'c', 'last']
+check(queue == ["first", "b", "c", "last"], "insert")
+
+# extend: for で回せるものなら何でも足す
+mut nums = [1, 2]
+nums.extend([3, 4])
+nums.extend(range(5, 7))
+nums.extend((1, 80))
+print(nums)                        # [1, 2, 3, 4, 5, 6, 1, 80]
+check(nums == [1, 2, 3, 4, 5, 6, 1, 80], "extend")
+
+# remove: 最初に等しい 1 つを除く。無ければ ValueError
+nums.remove(1)
+check(nums == [2, 3, 4, 5, 6, 1, 80], "remove")
+mut message = ""
+try:
+    nums.remove(999)
+except ValueError as e:
+    message = str(e)
+print(message)                     # list.remove(x): x not in list
+check(message == "list.remove(x): x not in list", "remove a missing value")
+
+# reverse / clear / copy
+let before = nums.copy()
+nums.reverse()
+check(nums == [80, 1, 6, 5, 4, 3, 2] and before[0] == 2, "reverse and copy")
+nums.clear()
+check(len(nums) == 0 and len(before) == 7, "clear")
+print("list_methods OK")

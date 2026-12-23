@@ -1,0 +1,43 @@
+# list_methods_native.ar — list のメソッド（pop(i) / insert / extend / remove / reverse / clear / copy）をコンパイル済みの関数から呼ぶ
+# （open_bugs.md の #7・2026-12-23）
+#
+# 数・文字列・インスタンス・Any・入れ子の list を、ローカル・フィールド・mut の仮引数で書き換える。期待の値は CPython 3.12 の結果
+# （`copy()` だけは要素も写す Arrow の規則）で、VM でもコンパイル済みでも同じ。
+from ..lib.check import check_eq, check_compiled
+import test_modules.list_methods_native_module as m
+from test_modules.list_methods_native_module import queue_sum
+
+check_compiled(repr(queue_sum), "<native function 'queue_sum'>", "the module is compiled")
+
+check_eq([m.queue_sum(n) for n in (0, 1, 6, 40)], [0, 0, 225186, 736169], "ints")
+check_eq([m.floats(4), m.floats(9)], [1.5, 3.890625], "floats")
+check_eq(m.words(3), ["w1w2", "2!", "1!", "0!", "b", "w0"], "strings")
+check_eq(m.objects(5), [5, 4, 2, 1, -1, 2, 1, 0, 0, 20, 1040, 3, 1, 1, 1, 1, 1, 1], "instances")
+check_eq([str(x) for x in m.anys()], ["None", "a", "2.5", "1"], "list[Any]")
+mut b = m.Bag(4)
+check_eq((b.shuffle(), b.items, [p.name for p in b.ps]), (7003, [8, 3, 2, 0, 100], ["p2", "p1", "new", "p0"]), "fields")
+
+mut xs = [1, 2, 3]
+mut ps = [m.P(1, "one")]
+check_eq((m.edit(xs, ps), xs, [p.n for p in ps]), (54, [2, 1, 3, 5, 6], [77, 1, 9, 1]), "mut parameters")
+
+fn error_of(let i: int) -> str:
+    mut ys = [1, 2]
+    try:
+        m.pop_at(ys, i)
+    except IndexError as e:
+        return str(e) + str(ys)
+    return str(ys)
+
+check_eq([error_of(1), error_of(-2), error_of(2), error_of(-3)],
+         ["[1]", "[2]", "pop index out of range[1, 2]", "pop index out of range[1, 2]"], "pop errors")
+mut ws = ["a", "b"]
+check_eq(m.drop_value(ws, "a"), 1, "remove")
+mut msg = ""
+try:
+    m.drop_value(ws, "zzz")
+except ValueError as e:
+    msg = str(e)
+check_eq((msg, ws), ("list.remove(x): x not in list", ["b"]), "remove a missing value")
+check_eq(m.grid(3), [[], [2, 1, 0, 0, 1, 2], [2, 3, 4]], "nested lists")
+print("list methods in compiled code: ok")

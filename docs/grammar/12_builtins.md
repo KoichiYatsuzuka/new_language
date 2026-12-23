@@ -67,6 +67,35 @@ let b = open("out.txt", mode="rb")   # バイト列
   `[Errno 2] No such file or directory: 'p'` で、例外は `errno` / `strerror` / `filename` を持つ（`e.errno` は `int | None`・
   [07_exceptions.md](07_exceptions.md) の「`OSError` の系統」・known_bugs.md の #9。以前は `cannot open 'p': <OS の文言>`）
 
+### `list` のメソッド
+
+CPython 3.12 と同じ名前・同じエラーの文言です（open_bugs.md の #7・2026-12-23 に `pop(i)` から下を足した）:
+
+| メソッド | メモ |
+|---|---|
+| `append(x)` / `sort(key=, reverse=)` / `count(x)` / `index(x[, start[, stop]])` | |
+| `pop([i])` | 省略は末尾。`i` は負なら後ろから。範囲の外は `IndexError` |
+| `insert(i, x)` | 範囲の外の位置は端に寄せる |
+| `extend(it)` | `for` で回せるものなら何でも。回し終えてから足すので、途中で例外が出たら元のまま（CPython は途中まで足す） |
+| `remove(x)` | `==` で等しい最初の 1 つを除く。無ければ `ValueError` |
+| `reverse()` / `clear()` | |
+| `copy()` | ⚠ 要素も写す（`mut ys = xs`・`dict` / `set` の `copy()` と同じ。CPython は並びだけを写し、要素を共有する） |
+
+```ar
+mut xs = [3, 1]
+xs.insert(0, 9)          # [9, 3, 1]
+xs.extend([4, 1])        # [9, 3, 1, 4, 1]
+xs.remove(1)             # [9, 3, 4, 1]
+print(xs.pop(0))         # 9
+xs.reverse()             # [1, 4, 3]
+```
+
+- 入れる値は `append` と同じく写します（元の値とは分かれる）。値と位置の型は静的に照らします（`xs.insert(0, "a")` は
+  `list[int]` ならエラー）。
+- 並びを書き換えるメソッド（`copy` / `count` / `index` 以外）は、`let` の list には呼べません（`MutatingMethodOnImmutable`）。
+- **組み込みの値（`str` / `list` / `dict` / `set` / `tuple` / `bytes` …）に無い名前は静的なエラー**です
+  （`xs.push(1)` → `NoSuchMember`）。⚠ 2026-12-23 より前は、呼び出しの形だけ実行時の `AttributeError` まで通っていました。
+
 ### ファイルのメソッド
 
 どのファイル（Arrow の形でも Python の形でも）にも次があります（python_builtins_plan.md のタスク 5-4）:

@@ -97,9 +97,7 @@ impl Interpreter {
             //   `let` の辞書の中のリストをコピーの側から書き換えさせない）。
             "copy" => {
                 Self::dict_no_args(&evaled, "copy")?;
-                let v = Value::Dict(d);
-                crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Explicit, &v, false);
-                Ok(Self::deep_copy_unfrozen(v))
+                Ok(Self::explicit_copy(Value::Dict(d)))
             }
             _ => Err(format!("AttributeError: 'dict' object has no method '{method_name}'")),
         }

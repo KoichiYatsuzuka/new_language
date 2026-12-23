@@ -1,0 +1,36 @@
+# list_methods_error.ar — list のメソッドの静的なエラーと、組み込みの値に無いメソッド（open_bugs.md の #7・2026-12-23）
+#
+# - `insert` / `extend` / `reverse` … は並びを書き換えるので、`let` の list には呼べない（`append` と同じ）
+# - 入れる値・位置の型は、list の要素の型・`int` と照らす
+# - 組み込みの値（str / list / dict / set / tuple / bytes …）に無い名前は、呼び出しの形でも静的なエラー
+#   （以前は実行時の `AttributeError` まで通っていた）
+
+let fixed = [1, 2]
+fixed.insert(0, 3)       # expect: static MutatingMethodOnImmutable
+fixed.extend([3])        # expect: static MutatingMethodOnImmutable
+fixed.reverse()          # expect: static MutatingMethodOnImmutable
+fixed.clear()            # expect: static MutatingMethodOnImmutable
+fixed.remove(1)          # expect: static MutatingMethodOnImmutable
+
+mut xs = [1, 2]
+xs.insert(0, "a")        # expect: static SubscriptTypeMismatch
+xs.insert("a", 1)        # expect: static SubscriptTypeMismatch
+xs.pop("a")              # expect: static SubscriptTypeMismatch
+xs.remove("a")           # expect: static SubscriptTypeMismatch
+xs.extend(["a"])         # expect: static SubscriptTypeMismatch
+xs.extend("ab")          # expect: static SubscriptTypeMismatch
+let s: str = xs.pop(0)   # expect: static VarTypeMismatch
+
+xs.push(3)               # expect: static NoSuchMember
+xs.foo()                 # expect: static NoSuchMember
+"abc".foo()              # expect: static NoSuchMember
+(1, 2).append(3)         # expect: static NoSuchMember
+b"ab".foo()              # expect: static NoSuchMember
+mut d = {"a": 1}
+d.has_key("a")           # expect: static NoSuchMember
+mut st = {1, 2}
+st.append(3)             # expect: static NoSuchMember
+frozenset([1]).add(2)    # expect: static NoSuchMember
+
+fn first(let ys: list[int]) -> int:
+    return ys.first()    # expect: static NoSuchMember

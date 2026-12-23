@@ -257,3 +257,4 @@ native gate/modules/import_tags_mods/counter.ar
 native gate/modules/default_functions_mods/defs.ar
 native gate/modules/value_literals_mods/keys.ar
 native gate/ffi/test_modules/native_list_building_module.ar
+native gate/ffi/test_modules/list_methods_native_module.ar

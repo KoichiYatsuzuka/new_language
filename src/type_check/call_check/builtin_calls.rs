@@ -227,13 +227,33 @@ impl TypeChecker {
             self.check_ptr_method(recv_ty, elem, method, arg_data, span);
             return;
         }
+        // 位置の引数（`xs.insert(i, x)` の `i`・`xs.pop(i)`・open_bugs.md の #7・2026-12-23）
+        if matches!((recv_ty, method), (T::ListOf(_) | T::List | T::PyList(_), "insert" | "pop")) {
+            if let Some((None, got)) = arg_data.first() {
+                if !self.check_expected(got, &T::Int, false, &format!("argument of `{method}`")) {
+                    self.report_method_arg_mismatch(format!("index argument of `{recv_ty}.{method}()`"), &T::Int, got, span);
+                }
+            }
+        }
+        // `xs.extend(it)`: 足すのは `it` の要素なので、要素の型どうしを照らす（要素の型が分からなければ触らない）
+        if let (T::ListOf(e), "extend", [(None, got)]) = (recv_ty, method, arg_data) {
+            let item = self.iter_element_type(got);
+            if !matches!(**e, T::Unresolved | T::Any | T::Never)
+                && !self.mentions_type_param(e)
+                && item != T::Unresolved
+                && !self.check_expected(&item, e, false, "argument of `extend`")
+            {
+                self.report_method_arg_mismatch(format!("an element of the argument of `{recv_ty}.extend()`"), e, &item, span);
+            }
+            return;
+        }
         let elem = match (recv_ty, method) {
-            (T::ListOf(e), "append")
+            (T::ListOf(e), "append" | "remove" | "insert")
             | (T::FixedListOf(e), "append")
             | (T::ListLikeOf(e), "append") => e,
             (T::SetOf(e), "add") | (T::SetOf(e), "discard") | (T::SetOf(e), "remove") => e,
-            // `py_list` / `py_set`（D-12・2-7）。⚠ `insert(i, x)` は引数が 2 つなので下の 1 引数の照合に乗らない
-            (T::PyList(e), "append" | "remove" | "index" | "count") | (T::PySet(e), "add" | "discard" | "remove") => e,
+            // `py_list` / `py_set`（D-12・2-7）
+            (T::PyList(e), "append" | "remove" | "index" | "count" | "insert") | (T::PySet(e), "add" | "discard" | "remove") => e,
             // 要素型の判らない素の `list` / `set`、クラス、その他のメソッドは対象外。
             _ => return,
         };
@@ -241,27 +261,34 @@ impl TypeChecker {
         if matches!(**elem, T::Unresolved | T::Any | T::Never) || self.mentions_type_param(elem) {
             return;
         }
-        // ⚠ 引数が 1 つの位置引数でなければ、実装側が個数エラーを出す形。ここでは触らない。
-        let [(None, got)] = arg_data else { return };
+        // ⚠ 位置引数の数が合わなければ、実装側が個数エラーを出す形。ここでは触らない。
+        let (at, got) = match (method, arg_data) {
+            ("insert", [(None, _), (None, got)]) => (1, got),
+            ("insert", _) => return,
+            (_, [(None, got)]) => (0, got),
+            _ => return,
+        };
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("argument of `{method}`");
         if self.check_expected(got, elem, false, &ctx) {
             return;
         }
-        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9・Arrow の `list` の `append` と `set` の `add` / `discard` / `remove`）
-        if matches!((recv_ty, method), (T::ListOf(_), "append") | (T::SetOf(_), "add" | "discard" | "remove")) {
-            if let Some(arg) = Self::arg_expr(args, 0) {
+        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9・Arrow の `list` の `append` / `insert` / `remove` と `set` の `add` /
+        // `discard` / `remove`）
+        if matches!((recv_ty, method), (T::ListOf(_), "append" | "insert" | "remove") | (T::SetOf(_), "add" | "discard" | "remove")) {
+            if let Some(arg) = Self::arg_expr(args, at) {
                 if self.accept_as_base(arg, got, elem) {
                     return;
                 }
             }
         }
+        self.report_method_arg_mismatch(format!("argument of `{recv_ty}.{method}()`"), elem, got, span);
+    }
+
+    /// 組み込みコレクションのメソッドの引数の型違い（[`Self::check_builtin_collection_method_args`]）。
+    fn report_method_arg_mismatch(&mut self, context: String, expected: &InferredType, got: &InferredType, span: &crate::token::Span) {
         self.report_error(StaticTypeError {
-            kind: TypeErrorKind::Operation(OperationError::SubscriptTypeMismatch {
-                context: format!("argument of `{recv_ty}.{method}()`"),
-                expected: (**elem).clone(),
-                got: got.clone(),
-            }),
+            kind: TypeErrorKind::Operation(OperationError::SubscriptTypeMismatch { context, expected: expected.clone(), got: got.clone() }),
             span: Some(span.clone()),
         });
     }

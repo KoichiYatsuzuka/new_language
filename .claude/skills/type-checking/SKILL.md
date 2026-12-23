@@ -571,6 +571,12 @@ method mutates it (`all_sigs_mutate_self` / `MUTATING_COLLECTION_METHODS`), the 
 `mutates_immutable: Some((method, root))`; calling such a value reports `MutatingMethodOnImmutable`
 (binding it does not).
 
+Methods of built-in values, called directly (open_bugs.md #7, 2026-12-23): a name the type does not have is
+`NoSuchMember` for every built-in value type (`builtin_may_have_method` looks at the per-type table, which must list
+every method the runtime has — add a new method to `names.rs`, `builtin_method_sigs.rs` and, for a mutating one,
+`MUTATING_COLLECTION_METHODS`). Element arguments of `list` (`append` / `insert` / `remove` / `extend`) are checked in
+`call_check/builtin_calls.rs`.
+
 Calling a field (1-11): `obj.f(x)` with no method `f` but a field / `const` / `static mut` `f` is typed in
 `call_check.rs` (`method_call_info` branch) by the member's type — a `Function` type checks arguments and
 returns its return type (`check_fn_type_call`), `TypeValOf(NamedInstance)` constructs, anything else goes

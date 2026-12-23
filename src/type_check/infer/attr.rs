@@ -33,11 +33,13 @@ impl TypeChecker {
     ///      `AttributeError` になる（メソッドは呼び出しの形でだけ使える）。
     ///    - **呼び出し**: `int` / `float` / `bool` / `None` はメソッドを 1 つも持たない（実行時の
     ///      メソッド呼び出しにアームが無い）。`complex` は `real` / `imag` / `angle` だけ。
-    ///      `str` / `list` などのメソッドの有無はここでは決めない（表を二重に持つとずれる）。
+    ///      `str` / `list` / `dict` / `tuple` などは、値として読む形と同じ表にある名前だけ（open_bugs.md の #7・2026-12-23。
+    ///      以前は「表を二重に持つとずれる」として実行時に任せ、`xs.foo()` が実行時の `AttributeError` まで通っていた）。
     fn check_builtin_value_attr(&mut self, obj_ty: &InferredType, attr: &str, is_callee: bool, span: &Span) {
         if let Some(type_name) = crate::type_check::builtin_method_types::builtin_value_type(obj_ty) {
-            // 呼び出しの形は実行時に任せる（従来どおり）。**値として読む**形は、組み込みの値のメソッドの表
-            // （`names::BUILTIN_VALUE_METHODS`・実行時が束縛メソッドを作る表と同じ）にある名前だけ（タスク 1-11）。
+            // 呼び出しの形は、特殊メソッド・`count` / `index`（`builtin_members`）と組み込みの値のメソッドの表
+            // （`names::BUILTIN_VALUE_METHODS`・実行時が束縛メソッドを作る表と同じ）にある名前だけ（open_bugs.md の #7・2026-12-23）。
+            // **値として読む**形は後者だけ（タスク 1-11）。
             let known_method = if let Some(kind) = crate::type_check::builtin_method_types::py_collection_kind(obj_ty) {
                 // `py_list` などは呼ぶ形も値として読む形も同じ表（中身は CPython のオブジェクト・D-12・2-7）
                 crate::type_check::names::is_py_collection_method(kind, attr)

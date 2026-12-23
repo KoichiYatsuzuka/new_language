@@ -690,7 +690,7 @@ impl Interpreter {
     }
 
     /// 整数として読める値（int / bool・`__index__` を持つインスタンス）。ほかは CPython と同じ `TypeError`。
-    fn py_index_int(&mut self, x: &Value) -> Result<i64, String> {
+    pub(crate) fn py_index_int(&mut self, x: &Value) -> Result<i64, String> {
         match x {
             Value::Int(i) => Ok(*i),
             Value::Bool(b) => Ok(*b as i64),

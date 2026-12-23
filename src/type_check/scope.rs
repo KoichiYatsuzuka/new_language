@@ -321,10 +321,12 @@ impl TypeChecker {
     /// レシーバの**中身を書き換える**組み込みコレクションメソッド。
     ///
     /// ⚠⚠ **ここに足し忘れると「`let` なのに書き換えられる」穴が開く。**
-    /// `src/interpreter/classes/` の `method_call.rs` / `set_methods.rs` /
-    /// `frozen_list_methods.rs` に変更メソッドを足したら**必ずここにも足すこと**。
-    pub(super) const MUTATING_COLLECTION_METHODS: &'static [&'static str] =
-        &["append", "pop", "add", "clear", "discard", "remove", "sort", "popitem", "setdefault", "update"];
+    /// `src/interpreter/classes/` の `list_methods.rs` / `dict_methods.rs` / `set_methods.rs` /
+    /// `frozen_list_methods.rs` に変更メソッドを足したら**必ずここにも足すこと**（`src/readonly_fns.rs` の `MUTATING` にも）。
+    pub(super) const MUTATING_COLLECTION_METHODS: &'static [&'static str] = &[
+        "append", "pop", "add", "clear", "discard", "remove", "sort", "popitem", "setdefault", "update", "extend",
+        "insert", "reverse",
+    ];
 
     /// アクセスパスの**可変性**（中身を書き換えられるか）。根が識別子でない（一時値）／未宣言なら `None`。
     ///

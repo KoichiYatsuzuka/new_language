@@ -1,0 +1,13 @@
+# list_methods_error.ar — list のメソッドの静的なエラー（open_bugs.md の #7）
+#
+# 期待: 静的型エラー 3 件
+#   - `insert` は並びを書き換えるので、`let` の list には呼べない（MutatingMethodOnImmutable）
+#   - 入れる値は list の要素の型と照らす（SubscriptTypeMismatch）
+#   - list に無い名前は、呼び出しの形でも静的なエラー（NoSuchMember・以前は実行時の AttributeError だった）
+
+let fixed = [1, 2]
+fixed.insert(0, 3)
+
+mut xs = [1, 2]
+xs.extend(["three"])
+xs.push(3)

@@ -34,7 +34,7 @@ pub(crate) fn builtin_collection_method_return(
     match (recv_ty, method) {
         // 結果がレシーバの部分集合になるもの（`copy` / `intersection` / `difference`）はレシーバと同じ型（素の `set` / `dict` も）
         (T::SetOf(_) | T::FrozenSetOf(_) | T::Set | T::FrozenSet, "copy" | "intersection" | "difference")
-        | (T::DictOf(..) | T::Dict, "copy") => return Some(recv_ty.clone()),
+        | (T::DictOf(..) | T::Dict | T::ListOf(_) | T::List, "copy") => return Some(recv_ty.clone()),
         // ⚠ `union` / `symmetric_difference` は引数の要素が混ざる（引数は任意のイテラブル・個数も可変）ので
         //   返さない（嘘の型を返さない）。表の型は表示用
         (T::SetOf(_) | T::FrozenSetOf(_) | T::Set | T::FrozenSet, "union" | "symmetric_difference") => return None,
@@ -238,6 +238,7 @@ pub(crate) fn builtin_value_type(ty: &InferredType) -> Option<String> {
         | T::Complex
         | T::Bool
         | T::Str
+        | T::Bytes
         | T::None
         | T::List
         | T::ListOf(_)
@@ -279,7 +280,12 @@ pub(crate) fn builtin_method_kinds(ty: &InferredType) -> &'static [&'static str]
     }
 }
 
-/// 組み込みの値のメソッドとして**ありうるか**（10-14）。`false` は「実行時に必ず無い」。
+/// 組み込みの値のメソッドとして**ありうるか**（10-14）。`false` は「実行時に必ず無い」（呼び出しは静的なエラー `NoSuchMember`）。
+///
+/// ⚠⚠ 以前は `str` / `list` / `dict` などの名前を「実行時に任せる」としていて、`xs.foo()`・`"a".foo()`・`(1, 2).append(3)` が
+///   実行時の `AttributeError` まで通っていた（open_bugs.md の #7・2026-12-23 に静的なエラーにした）。名前の表
+///   （`names::BUILTIN_VALUE_METHODS`）は値として読む形（`xs.append`）と同じ。実行時のアームを足して表に足し忘れると、
+///   そのメソッドは呼べない（静的なエラーになるので、すぐに分かる）。
 pub(crate) fn builtin_may_have_method(ty: &InferredType, method: &str) -> bool {
     use InferredType as T;
     // 組み込みの値の表のメンバー（`(5).__index__()` など・6-6）は呼べる（実行時は `call_builtin_member`）
@@ -292,8 +298,9 @@ pub(crate) fn builtin_may_have_method(ty: &InferredType, method: &str) -> bool {
         // 実行時のメソッド呼び出し（`eval_method_call_full`）にアームが無い。
         T::Int | T::Float | T::Bool | T::None => false,
         T::Complex => matches!(method, "real" | "imag" | "angle"),
-        // `str` / 容器のメソッドの表は実行時にしか無いので、ここでは決めない。
-        _ => true,
+        // `list_like` は実行時に list か fixed_list なので、どちらかが持てばよい。`tuple` は表を持たない（`count` / `index` と
+        // 特殊メソッドは上の `builtin_members`）。
+        _ => builtin_method_kinds(ty).iter().any(|k| crate::type_check::names::is_builtin_value_method(k, method)),
     }
 }
 

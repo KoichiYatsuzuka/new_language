@@ -1,0 +1,115 @@
+# list_methods_native_module.ar — list のメソッドをコンパイル済みの関数から呼ぶ（gate/ffi/list_methods_native.ar・open_bugs.md の #7）
+
+class P:
+    mut n: int
+    mut name: str
+
+class Bag:
+    mut items: list[int]
+    mut ps: list[P]
+
+    fn __init__(mut self, let n: int) -> None:
+        self.items = [i for i in range(n)]
+        self.ps = [P(i, "p" + str(i)) for i in range(n)]
+
+    # フィールドの list を書き換える
+    fn shuffle(mut self) -> int:
+        self.items.insert(0, 100)
+        self.items.extend([7, 8])
+        self.items.remove(1)
+        self.items.reverse()
+        self.ps.insert(1, P(50, "new"))
+        self.ps.reverse()
+        let popped = self.ps.pop(0)
+        return self.items.pop(1) * 1000 + popped.n
+
+# 数の list: 先頭から取り出して足す・位置に入れる
+fn queue_sum(let n: int) -> int:
+    mut q = [i * 2 for i in range(n)]
+    mut total = 0
+    while len(q) > 0:
+        let x = q.pop(0)
+        total = total * 3 % 1000003 + x
+        if x % 8 == 2:
+            q.insert(1, x // 2)
+            q.extend([x + 1, 0])
+        if len(q) > n * 2:
+            q.clear()
+    return total
+
+fn floats(let n: int) -> float:
+    mut xs: list[float] = []
+    for i in range(n):
+        xs.insert(i // 2, float(i) * 0.5)
+    xs.reverse()
+    xs.remove(1.5)
+    mut acc = 0.0
+    for x in xs:
+        acc = acc * 0.5 + x
+    return acc + xs.pop(-1)
+
+fn words(let n: int) -> list[str]:
+    mut ws = ["b"]
+    for i in range(n):
+        ws.insert(0, "w" + str(i))
+        ws.extend([str(i) + "!", "x"])
+        ws.remove("x")
+    let taken = ws.pop(1) + ws.pop(0)
+    ws.append(taken)
+    ws.reverse()
+    return ws
+
+# ループの中で同じ list を読みながら書き換える・別の名前で持つ
+fn objects(let n: int) -> list[int]:
+    mut ps = [P(i, str(i)) for i in range(n)]
+    mut kept: list[P] = []
+    for p in ps.copy():
+        if p.n % 2 == 0:
+            ps.insert(0, P(p.n * 10, p.name + "z"))
+            kept.extend([p, P(p.n + 1, "k")])
+        else:
+            ps.pop(-1)
+    ps[0].n += 1000
+    kept[0].n = -1
+    ps.extend(kept)
+    ps.reverse()
+    let gone = ps.pop(2)
+    ps.append(gone)
+    return [p.n for p in ps] + [len(p.name) for p in kept]
+
+fn anys() -> list[Any]:
+    mut xs: list[Any] = [1, "a"]
+    xs.insert(1, 2.5)
+    xs.extend([P(3, "q"), None])
+    xs.pop(3)
+    xs.reverse()
+    return xs
+
+# mut の仮引数: 呼び出し元の list が変わる
+fn edit(mut xs: list[int], mut ps: list[P]) -> int:
+    xs.extend([5, 6])
+    xs.insert(0, xs.pop(1))
+    ps.insert(0, P(9, "nine"))
+    ps.extend(ps)
+    ps[0].n = 77
+    return len(xs) * 10 + len(ps)
+
+# 例外: 範囲の外・無い値
+fn pop_at(mut xs: list[int], let i: int) -> int:
+    return xs.pop(i)
+
+fn drop_value(mut xs: list[str], let w: str) -> int:
+    xs.remove(w)
+    return len(xs)
+
+# 入れ子の list
+fn grid(let n: int) -> list[list[int]]:
+    mut g: list[list[int]] = []
+    for i in range(n):
+        g.insert(0, [i])
+        g[0].extend([i + 1, i + 2])
+        g[len(g) - 1].insert(0, i)
+    let row = g.pop(0)
+    g.append(row)
+    g[0].clear()
+    return g

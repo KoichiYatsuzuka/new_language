@@ -125,7 +125,16 @@ impl Interpreter {
 pub(crate) fn method_fast_borrowed(id: FastMethod, obj: &Value, args: &[&Value]) -> Option<Value> {
     match obj {
         Value::Str(s) => str_method_fast(id, s, args),
-        Value::List(items) if id == FastMethod::Pop && args.is_empty() => items.borrow_mut().pop(),
+        Value::List(items) if id == FastMethod::Pop => match args {
+            [] => items.borrow_mut().pop(),
+            // `xs.pop(i)`（open_bugs.md の #7・2026-12-23）。範囲の外は名前の入口がエラーにする
+            [Value::Int(i)] => {
+                let mut v = items.borrow_mut();
+                let at = v.index_of(*i)?;
+                Some(v.remove(at))
+            }
+            _ => None,
+        },
         Value::Dict(d) if id == FastMethod::Get => dict_get_fast(&d.borrow(), args),
         Value::Set(items) if id == FastMethod::Add => set_add_fast(items, args),
         _ => None,

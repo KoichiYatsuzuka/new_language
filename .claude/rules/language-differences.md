@@ -159,6 +159,9 @@
 - **Python code shares references; Arrow code copies** (known_bugs.md #1). Arrow copies a value whenever it is stored
   (field, dict, `append`, `xs[i] = v`, slice assignment, set `add`, `mut` declaration, reassignment `x = y` / `x += ys`
   (open_bugs.md #75), closure capture) so a `let` value can never change
+- **`list` has CPython's methods** (open_bugs.md #7, decided 2026-12-23), but `xs.copy()` copies the elements too (like
+  `d.copy()` / `s.copy()`), and `xs.extend(it)` adds nothing when `it` raises halfway. A name a built-in value does not have
+  (`xs.foo()`) is a static error.
   through another holder. A Python module (`import[py]`) runs on CPython, where stores share the object (aliases,
   parent/child references and registries behave as in Python). A Python class without `__eq__` / `__hash__` compares and
   hashes by identity; an Arrow class still compares by contents. A Python object bound in Arrow is shared too (it must be

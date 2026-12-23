@@ -107,7 +107,8 @@ pub(crate) const BUILTIN_VALUE_METHODS: &[(&str, &[&str])] = &[
             "strip", "sub", "swapcase", "title", "upper", "zfill",
         ],
     ),
-    ("list", &["__iter__", "append", "pop", "sort"]),
+    // `classes/list_methods.rs`（`clear` 以下は open_bugs.md の #7・2026-12-23）。`count` / `index` は `builtin_members` の表。
+    ("list", &["__iter__", "append", "clear", "copy", "extend", "insert", "pop", "remove", "reverse", "sort"]),
     // `classes/dict_methods.rs`（`get` 以下はタスク 3-6）。
     (
         "dict",

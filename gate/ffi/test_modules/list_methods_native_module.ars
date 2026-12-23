@@ -1,0 +1,44 @@
+class P:
+    mut n: int
+    mut name: str
+    fn __init__(mut self, mut n: int, mut name: str) -> None:
+        ...
+
+
+class Bag:
+    mut items: list[int]
+    mut ps: list[P]
+    fn __init__(mut self, n: int) -> None:
+        ...
+    fn shuffle(mut self) -> int:
+        ...
+    fn __init__(mut self, mut items: list[int], mut ps: list[P]) -> None:
+        ...
+
+
+fn queue_sum(n: int) -> int:
+    ...
+
+fn floats(n: int) -> float:
+    ...
+
+fn words(n: int) -> list[str]:
+    ...
+
+fn objects(n: int) -> list[int]:
+    ...
+
+fn anys() -> list[Any]:
+    ...
+
+fn edit(mut xs: list[int], mut ps: list[P]) -> int:
+    ...
+
+fn pop_at(mut xs: list[int], i: int) -> int:
+    ...
+
+fn drop_value(mut xs: list[str], w: str) -> int:
+    ...
+
+fn grid(n: int) -> list[list[int]]:
+    ...

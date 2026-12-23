@@ -306,6 +306,12 @@ impl Interpreter {
         }
     }
 
+    /// `list` / `dict` の `copy()`: 数えて（`copy_stats`）写す。
+    pub(crate) fn explicit_copy(val: Value) -> Value {
+        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Explicit, &val, false);
+        Self::deep_copy_unfrozen(val)
+    }
+
     /// `copy()` メソッド用のディープコピー。フリーズ状態をリセットして新鮮な可変インスタンスを返す。
     ///
     /// `deep_copy_value` との違い:
