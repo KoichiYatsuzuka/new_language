@@ -1,0 +1,112 @@
+# native_decorators_module.ar — gate/ffi/native_decorators.ar のコンパイル済みモジュール（open_bugs.md の #71）
+
+fn plus100(let f: function[let int]->int) -> function[let int]->int:
+    fn inner(let a: int) -> int:
+        return f(a) + 100
+    return inner
+
+fn doubled(let f: function[let int]->int) -> function[let int]->int:
+    fn inner(let a: int) -> int:
+        return f(a) * 2
+    return inner
+
+fn add_n(let n: int) -> function[function[let int]->int]->function[let int]->int:
+    fn deco(let f: function[let int]->int) -> function[let int]->int:
+        fn inner(let a: int) -> int:
+            return f(a) + n
+        return inner
+    return deco
+
+fn same(let f: function[let int]->int) -> function[let int]->int:
+    return f
+
+@plus100
+fn one(let a: int) -> int:
+    return a + 1
+
+@plus100
+@doubled
+fn stacked(let a: int) -> int:
+    return a + 1
+
+@add_n(7)
+fn made(let a: int) -> int:
+    return a + 1
+
+# 元の関数を返すデコレータ
+@same
+fn unchanged(let a: int) -> int:
+    return a + 1
+
+# 本体の中の自分の名前も、デコレータの結果を指す
+@plus100
+fn down(let a: int) -> int:
+    if a <= 0:
+        return 0
+    return down(a - 1) + 1
+
+fn plain(let a: int) -> int:
+    return a + 1
+
+# コンパイル済みの関数からの呼び出し
+fn call_one(let a: int) -> int:
+    return one(a)
+
+fn call_in_loop(let n: int) -> int:
+    mut s = 0
+    for i in range(n):
+        s += one(i) + plain(i)
+    return s
+
+fn call_stacked(let a: int) -> int:
+    return stacked(a) + made(a)
+
+fn as_value(let a: int) -> int:
+    let f = one
+    return f(a)
+
+fn apply(let f: function[let int]->int, let a: int) -> int:
+    return f(a)
+
+fn passed(let a: int) -> int:
+    return apply(one, a) + apply(plain, a)
+
+class Holder:
+    mut v: int
+    fn use(let self) -> int:
+        return one(self.v)
+
+# クラスのデコレータ: 別のクラスに替えるものと、同じクラスを返すもの
+mut seen: list[str] = []
+
+class Other:
+    mut v: int
+    fn get(let self) -> int:
+        return self.v + 1000
+
+fn swap(let c: type) -> type:
+    return Other
+
+fn register(let c: type) -> type:
+    seen.append("registered")
+    return c
+
+@swap
+class Swapped:
+    mut v: int
+    fn get(let self) -> int:
+        return self.v
+
+@register
+class Kept:
+    mut v: int
+    fn get(let self) -> int:
+        return self.v + 1
+
+fn make_swapped(let a: int) -> int:
+    let c = Swapped(a)
+    return c.get()
+
+fn make_kept(let a: int) -> int:
+    let c = Kept(a)
+    return c.get()

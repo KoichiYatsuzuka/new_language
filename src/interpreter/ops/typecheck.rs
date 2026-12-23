@@ -718,15 +718,33 @@ impl Interpreter {
             && class.module_name.as_deref() == tmpl.module_name.as_deref()
     }
 
-    /// 今の大域（`scopes[0]`）で `name` に束縛されたクラスの型記述子（クラスでなければ `None`）。
+    /// 今の大域（`scopes[0]`）で `name` に束縛された、このモジュールがその名前で定義したクラスの型記述子。クラスでないとき・クラスの
+    /// デコレータが別のクラスに替えたとき（open_bugs.md の #71）は `None`。
     /// コンパイル済みコードのガード（`ar_method_guard`）が使う。⚠ ローカルの枠は見ない（`names_another_class` と同じ理由）。
     pub(crate) fn global_class_desc(&self, name: &str) -> Option<crate::interpreter::ClassPtr> {
         self.scopes[0].get(name).and_then(|var| {
             var.with_value(|v| match v {
-                Value::Class(cls) => Some(cls.desc),
+                Value::Class(cls) if Self::class_defined_as(cls, name, self.module_name_of(self.cur_globals)) => Some(cls.desc),
                 _ => None,
             })
         })
+    }
+
+    /// 大域の番号 `globals` のモジュールの名前（本体のファイルなら `None`）。
+    pub(crate) fn module_name_of(&self, globals: u32) -> Option<&str> {
+        self.global_module_names.get(globals as usize)?.as_deref()
+    }
+
+    /// `class` が、モジュール `module` の本体が `name` という名前で定義したクラスか（テンプレートの具体化は `Pair[str, int]`・空白は見ない）。
+    ///
+    /// クラスのデコレータが別のクラスを返すと、名前はそのクラスを指す（open_bugs.md の #71）。コンパイル済みコードが名前で引いたクラスに、
+    /// 書いた本体の機械語を使ってよいかはこれで決める。
+    pub(crate) fn class_defined_as(class: &crate::interpreter::ClassValue, name: &str, module: Option<&str>) -> bool {
+        let same_name = match class.instance_name.as_deref() {
+            Some(inst) => name.chars().filter(|c| !c.is_whitespace()).eq(inst.chars()),
+            None => class.name == name,
+        };
+        same_name && class.module_name.as_deref() == module
     }
 
     /// `class` が、名前で引いたクラス `target` と同じクラスか: クラスの型記述子が同じか、`class` が enum のメンバーの

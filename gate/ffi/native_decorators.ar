@@ -1,0 +1,24 @@
+# native_decorators.ar — コンパイル済みモジュールの、デコレータつきの関数（open_bugs.md の #71・2026-12-23）
+#
+# ⚠ 以前は、書いた本体の機械語が名前に束縛され、デコレータが黙って無視された（`m.one(1)` が 102 でなく 2 になった）。
+import test_modules.native_decorators_module as m
+from test_modules.native_decorators_module import one, down
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(str(m.call_one), "<native function 'call_one'>", "the callers are compiled")
+check_eq(m.one(1), 102, "from the importer")
+check_eq(one(1), 102, "from-import")
+check_eq(m.stacked(1), 104, "stacked: the lower one runs first")
+check_eq(m.made(1), 9, "decorator factory")
+check_eq(m.unchanged(1), 2, "a decorator that returns the function")
+check_eq((m.down(0), m.down(3), down(1)), (100, 403, 201), "the name inside the body is the decorated one")
+check_eq(m.call_one(1), 102, "called in a compiled function")
+check_eq(m.call_in_loop(3), 312, "in a loop, next to a plain function")
+check_eq(m.call_stacked(1), 113, "stacked and factory")
+check_eq(m.as_value(1), 102, "read as a value")
+check_eq(m.passed(1), 104, "passed as an argument")
+check_eq(m.Holder(4).use(), 105, "called in a method")
+check_eq((m.Swapped(1).get(), m.make_swapped(1), m.Other(1).get()), (1001, 1001, 1001), "a class replaced by its decorator")
+check_eq((m.Kept(1).get(), m.make_kept(1), m.seen), (2, 2, ["registered"]), "a class decorator that returns the class")
+let f = m.one
+check_eq([f(i) for i in range(3)], [101, 102, 103], "as a value of the importer")
