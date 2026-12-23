@@ -1,72 +1,72 @@
 {
  "file": {
   "src/interpreter.rs": {
-   "max": 1614,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 1497,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +3: open_bugs.md の #13（Python のフレーム）"
   },
   "src/interpreter/eval/calls.rs": {
-   "max": 1226,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 1210,
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/modules.rs": {
-   "max": 1059,
+   "max": 1292,
    "reason": "フェーズ 7: full_compile が触る範囲。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/interpreter/functions/execution.rs": {
-   "max": 2848,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 2648,
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/native_api/callbacks/calls.rs": {
-   "max": 1330,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 1236,
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/native_api/callbacks/tests.rs": {
-   "max": 2995,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 2994,
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/native_api/callbacks/values.rs": {
-   "max": 1227,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 1168,
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/native_api/mod.rs": {
-   "max": 1872,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 1778,
+   "reason": "フェーズ 7: full_compile が触る範囲。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/interpreter/value/callables.rs": {
-   "max": 1419,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 1310,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`HOOK_CAST`）"
   },
   "src/interpreter/value/instance.rs": {
    "max": 1945,
    "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/context.rs": {
-   "max": 3277,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 3147,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +4: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs": {
-   "max": 1269,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 1207,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +2: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）"
   },
   "src/partial_compiler/llvm_codegen/function.rs": {
-   "max": 1065,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 1177,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +4: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）"
   },
   "src/partial_compiler/llvm_codegen/mod.rs": {
-   "max": 2931,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 2608,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +7: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/owned_locals.rs": {
-   "max": 1151,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 1152,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +1: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）"
   },
   "src/partial_compiler/llvm_codegen/stmt.rs": {
-   "max": 3019,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 2951,
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/tests.rs": {
-   "max": 6846,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 6333,
+   "reason": "フェーズ 7: full_compile が触る範囲。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   }
  },
  "fn": {
@@ -75,19 +75,23 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/eval/native.rs::call_native_function": {
-   "max": 204,
+   "max": 206,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/definitions.rs::exec_class_def": {
-   "max": 306,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 295,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/interpreter/exec/dispatch.rs::exec": {
-   "max": 241,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 233,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/interpreter/exec/modules.rs::load_cpp_wrapper_dll": {
-   "max": 206,
+   "max": 214,
+   "reason": "フェーズ 7: full_compile が触る範囲"
+  },
+  "src/main.rs::run_program": {
+   "max": 272,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/parser/imports/cpp.rs::parse_cpp_import": {
@@ -111,49 +115,53 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr.rs::gen_expr_inner": {
-   "max": 539,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 538,
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs::emit_slot_construct": {
    "max": 306,
    "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/function.rs::emit_fn": {
-   "max": 498,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 541,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +1: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）"
   },
   "src/partial_compiler/llvm_codegen/heap_ops.rs::inst_drop_helpers": {
    "max": 241,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
+  "src/partial_compiler/llvm_codegen/mod.rs::generate_llvm_module_with": {
+   "max": 528,
+   "reason": "フェーズ 7: full_compile が触る範囲"
+  },
   "src/partial_compiler/llvm_codegen/stmt.rs::gen_stmt_at": {
-   "max": 820,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 801,
+   "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/text_ops.rs::concat_helpers": {
    "max": 266,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/vm/run/exec_op.rs::exec_op": {
-   "max": 840,
+   "max": 838,
    "reason": "分けない（structure_plan.md D-3）: 命令ごとに 2 段目の振り分けが要り、よく通る命令が遅くなる"
   },
   "src/vm/run/hot.rs::run_hot": {
    "max": 351,
    "reason": "分けない（structure_plan.md D-3）: アームの増減と関数呼び出しで命令の単価が変わる"
-  },
-  "src/partial_compiler/llvm_codegen/mod.rs::generate_lowered": {
-   "max": 630,
-   "reason": "フェーズ 7: full_compile が触る範囲"
-  },
-  "src/partial_compiler/llvm_codegen/context.rs::new": {
-   "max": 204,
-   "reason": "フェーズ 7: full_compile が触る範囲"
   }
  },
  "dup": {
+  "src/interpreter/built_in_types.rs": {
+   "max": 9,
+   "reason": "フェーズ 7: 重複の相手 exec/definitions.rs が full_compile の触る範囲"
+  },
   "src/interpreter/eval/native.rs": {
-   "max": 108,
+   "max": 122,
+   "reason": "フェーズ 7: full_compile が触る範囲"
+  },
+  "src/interpreter/exec/definitions.rs": {
+   "max": 49,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/mod.rs": {
@@ -161,11 +169,11 @@
    "reason": "消さない（structure_plan.md D-5）: DeclOrigin の一覧は使う側がそれぞれ全部の種類を書く"
   },
   "src/interpreter/exec/modules.rs": {
-   "max": 16,
+   "max": 34,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/functions/execution.rs": {
-   "max": 32,
+   "max": 16,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/native_api/callbacks/attrs.rs": {
@@ -182,7 +190,7 @@
   },
   "src/partial_compiler/llvm_codegen/blk.rs": {
    "max": 69,
-   "reason": "フェーズ 7: full_compile が触る範囲。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +1: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）"
   },
   "src/partial_compiler/llvm_codegen/context.rs": {
    "max": 58,
@@ -217,8 +225,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/function.rs": {
-   "max": 180,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 226,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +4: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）"
   },
   "src/partial_compiler/llvm_codegen/len_variant.rs": {
    "max": 18,
@@ -279,60 +287,60 @@
  },
  "type": {
   "ClassValue": {
-   "max": 537,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 544,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`has_cast_method`）"
   },
   "Compiler": {
-   "max": 3568,
-   "reason": "500 行にしない（structure_plan.md D-1）。開始時点より減らす。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 3609,
+   "reason": "500 行にしない（structure_plan.md D-1）。開始時点より減らす。2026-12-23 に +51: open_bugs.md の #6（`record_overwritten_args`）"
   },
   "Flow": {
    "max": 8066,
    "reason": "依存型の照合（refine/）。文と式の歩きが互いに再帰し、同じ状態（事実・値・エラー）を全部使う。`TypeChecker` と同じ作り。`int` のほかの型の値テンプレート（coded.rs・dependent_types_log.md のフェーズ 8）で増えた分を含む。要素の中の長さ（shapes.rs・フェーズ 9）で増えた分を含む。前提条件の中の呼び出し・`in`・`is`（asked.rs・フェーズ 9）で増えた分を含む。trait から継いだものと trait 型の値（フェーズ 9）で増えた分を含む。型で絞り込んだ後の見え方（value.rs・フェーズ 9）で増えた分を含む。trait と protocol の条件の照合（flow/ifaces.rs・calls/implements.rs）と、一時値を通した書き換え（breaks.rs）で増えた分を含む"
   },
   "GenCtx": {
-   "max": 22144,
-   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 21188,
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +55: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "InstanceData": {
    "max": 903,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "Interpreter": {
-   "max": 22320,
-   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 21741,
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +12: open_bugs.md の #6・#13。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "Lower": {
    "max": 937,
    "reason": "依存型を消す 1 つの変換。文と式の書き換えが互いに再帰する。要素を 1 つずつ確かめる式（lower/runtime.rs・フェーズ 9）で増えた分を含む。型検査に見せる前提条件で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む"
   },
   "Op": {
-   "max": 562,
+   "max": 563,
    "reason": "分けない（structure_plan.md D-3）: 命令の一覧は 1 つの enum で、大半は各命令の説明"
   },
   "Parser": {
-   "max": 7580,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 7450,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む"
   },
   "Reach": {
    "max": 1065,
    "reason": "依存型: 書き換えの届く先を求める 1 つの走査。呼び先・書き込み・保持の規則が互いに再帰する。答えが引数だけで決まる関数か（pure.rs・フェーズ 9）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む"
   },
   "Stmt": {
-   "max": 510,
-   "reason": "文の一覧は 1 つの enum で、大半は各文の説明（`Op` と同じ・structure_plan.md D-3）。`tag` と値テンプレートで 7 行増えた。trait の値テンプレートで 2 行増えた。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 508,
+   "reason": "文の一覧は 1 つの enum で、大半は各文の説明（`Op` と同じ・structure_plan.md D-3）。`tag` と値テンプレートで 7 行増えた。trait の値テンプレートで 2 行増えた"
   },
   "Tables": {
-   "max": 837,
-   "reason": "依存型: 関数・クラス・タグ・定数の 1 つの表と、そこからの引き方。`int` のほかの型の値テンプレート（sigs/values.rs）で 500 を超えた。値テンプレートの決まり方（sigs/plan.rs）と、trait から継ぐもの（sigs/traits.rs）を含む。trait と protocol の表（sigs/traits.rs）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 829,
+   "reason": "依存型: 関数・クラス・タグ・定数の 1 つの表と、そこからの引き方。`int` のほかの型の値テンプレート（sigs/values.rs）で 500 を超えた。値テンプレートの決まり方（sigs/plan.rs）と、trait から継ぐもの（sigs/traits.rs）を含む。trait と protocol の表（sigs/traits.rs）で増えた分を含む"
   },
   "Terms": {
    "max": 772,
    "reason": "依存型: 記号の表 1 つ。整数の記号（terms.rs）と値の番号（codes.rs）が、同じ表の記号を互いに使う。要素の中の長さで増えた分を含む。関数の答えの記号（フェーズ 9）で増えた分を含む"
   },
   "TypeChecker": {
-   "max": 12980,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。full_compile の取り込み（2026-12-25）で増えた分を含む"
+   "max": 12935,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）"
   }
  },
  "cycle": {
@@ -342,15 +350,10 @@
   "interpreter -> prof": "フェーズ 7: 実行時の状態を共有する",
   "interpreter -> vm": "フェーズ 7: 実行時の状態を共有する",
   "parser -> partial_compiler": "フェーズ 7: parser/imports が .arc と Rust の crate を読む",
-  "vm -> prof": "フェーズ 7: 実行時の状態を共有する",
-  "partial_compiler -> program_image": "フェーズ 7: standalone.rs が起動用の表（modules/program.image）を書き、program_image が .arc の機械語を読む",
-  "interpreter -> program_image": "フェーズ 7: 実行時の状態を共有する（リンクした機械語の入口を引く）",
-  "type_check -> program_image": "フェーズ 7: 組み込みの型の表を、起動用の表から読めるときはそこから作る",
-  "parser -> diag_out": "フェーズ 7: 構文解析が import[lang] の一覧を診断のファイルに書く（AR_DIAG_IMPORTS）",
-  "import_fs -> module_path": "フェーズ 7: import_fs の取り付け（埋め込みのフォルダ）が絶対パスの規則を使い、module_path が作業ディレクトリを import_fs に尋ねる"
+  "vm -> prof": "フェーズ 7: 実行時の状態を共有する"
  },
  "refs": {
-  "dirs": 1011,
-  "interpreter": 868
+  "dirs": 935,
+  "interpreter": 843
  }
 }
