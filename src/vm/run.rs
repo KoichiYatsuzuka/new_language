@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use crate::ast::BinOp;
 use crate::interpreter::value::RaisedError;
-use crate::interpreter::{Interpreter, Value};
+use crate::interpreter::{Interpreter, Value, RAISE_SENTINEL};
 use crate::interpreter::BindCopy;
 
 use super::chunk::{Chunk, TryDepth};
@@ -107,7 +107,11 @@ pub(crate) struct CallFrame {
     pub(crate) ip: usize,
     /// 積んでいる間は呼んだ側の枠の始まり（`exec_op` が積んだ直後だけ、呼ばれる側の枠の始まり。[`enter_frame`] が入れ替える）。
     pub(crate) base: usize,
-    /// 呼ばれる側のチャンク（走っている間、生かしておく）。
+    /// 呼ばれる側のチャンク（走っている間、生かしておく）。トレースバックの枠と `Interpreter::current_call_name` が読む関数の名前も
+    /// ここにある（[`Chunk::fn_name`]）。段に積む呼び出しは、名前のスタック（`Interpreter::call_stack`）に名前を写さない（呼ぶたびの
+    /// 文字列のコピーが 9 ns だった・call_speed_plan.md 1-1）。
+    /// ⚠ 以前は呼んだ式の名前へのポインタを段の記録に持ち、`cb(1)` で呼んだ関数の枠が `in cb` になっていた（CPython は関数の名前・
+    ///   open_bugs.md の #12・2026-12-23）。
     pub(crate) callee: Rc<Chunk>,
     /// レシーバ（メソッド）。汎用の経路と同じく、呼び終えて大域を戻すまで持っている。⚠ この段のクラスの文脈もここから決まる
     /// （`Interpreter::class_context`・call_speed_plan.md 5-5。以前は呼ぶ前の文脈を `prev_class` に覚えて張り替えていた）。
@@ -124,11 +128,6 @@ pub(crate) struct CallFrame {
     pub(crate) result_at: usize,
     /// 呼んだ位置（呼んだ側の `chunk.spans` の番号・トレースバックの枠）。無ければ [`NO_CALL_SPAN`]。
     pub(crate) span_idx: u32,
-    /// 呼び出し名（呼んだ式の名前・トレースバックの枠と `Interpreter::current_call_name`）。段に積む呼び出しは名前のスタック
-    /// （`Interpreter::call_stack`）に名前を写さず、ここにポインタだけを持つ（呼ぶたびの文字列のコピーが 9 ns だった・call_speed_plan.md 1-1）。
-    /// ⚠ 生ポインタ: 呼んだ側のチャンクの `names`（`Op::Call` などの名前のスロット）を指す。呼んだ側のチャンクは [`Self::chunk`] と同じ
-    ///   理由で段より長く生き、チャンクは作った後に変わらない。⚠ `fn_val.name` で代えない（別名・`m.f` で呼ぶと違う）。
-    pub(crate) name: *const str,
     /// 実行時間分布の計測（`--features prof`）: 抜けるとき呼び出し元の op へ戻す（`vm::run` の入口のガードと同じ）。
     #[cfg(feature = "prof")]
     pub(crate) _prof: crate::prof::CurGuard,
@@ -141,12 +140,13 @@ const OPT_VALUE_NONE_TAG: u8 = {
     // SAFETY: `Option<Value>` の先頭の 1 バイトを読むだけ
     unsafe { *(&n as *const std::mem::ManuallyDrop<Option<Value>> as *const u8) }
 };
-// 段の記録の大きさ（call_speed_plan.md 6-1: 160 → 104 バイト。関数の値・呼んだ側のハンドラとセルの `Vec` を外した）。スロットを足すときは
+// 段の記録の大きさ（call_speed_plan.md 6-1: 160 → 104 バイト。関数の値・呼んだ側のハンドラとセルの `Vec` を外した。その後、呼び出し名の
+// ポインタも外して 88 バイト）。スロットを足すときは
 // 積む・降ろす手間が呼び出しのたびに増えることを測ってから直す
 // ⚠ 64 ビットの対象だけで見る: `src/vm` は VS Code 拡張の wasm フロントエンド（`wasm32`・ポインタが 4 バイト）にも入るので、
 //   そこでは大きさが違う（0.12.0 のリリースで wasm のビルドが止まって見つけた）。
 #[cfg(all(not(feature = "prof"), target_pointer_width = "64"))]
-const _: () = assert!(std::mem::size_of::<CallFrame>() == 104);
+const _: () = assert!(std::mem::size_of::<CallFrame>() == 88);
 const _: () = {
     let mut m = std::mem::MaybeUninit::<Option<Value>>::zeroed();
     // SAFETY: 0 で埋めたスロットの先頭に種類の 1 バイトを書いて `None` として読む（読めなければコンパイルのエラー）
@@ -159,7 +159,7 @@ const _: () = {
 impl CallFrame {
     /// 段を `frames` の末尾へ**スロットごとに直接書いて**積む（`chunk` / `ip` / `handlers` は [`enter_frame`] が書くまでの仮の値）。
     ///
-    /// ⚠⚠ `frames.push(CallFrame { .. })` と書かないこと（call_speed_plan.md 2-3）。記録（104 バイト）をスタックの一時領域に
+    /// ⚠⚠ `frames.push(CallFrame { .. })` と書かないこと（call_speed_plan.md 2-3）。記録（88 バイト）をスタックの一時領域に
     ///   8 / 16 バイトずつ書いて組み、`memcpy`（`vcruntime140` の `memmove`・32 バイトずつ読む）でスロットへ写す形になり、書いた直後の
     ///   値を幅の違う読み込みで読み直すので止まる（store forwarding の失敗・関数の呼び出しの約 7%。生成コードで確かめた）。
     #[allow(clippy::too_many_arguments)]
@@ -172,7 +172,6 @@ impl CallFrame {
         prev_globals: u32,
         result_at: usize,
         span_idx: u32,
-        name: *const str,
     ) {
         frames.reserve(1);
         let len = frames.len();
@@ -193,7 +192,6 @@ impl CallFrame {
             std::ptr::addr_of_mut!((*slot).saved).write(false);
             std::ptr::addr_of_mut!((*slot).result_at).write(result_at);
             std::ptr::addr_of_mut!((*slot).span_idx).write(span_idx);
-            std::ptr::addr_of_mut!((*slot).name).write(name);
             #[cfg(feature = "prof")]
             std::ptr::addr_of_mut!((*slot)._prof).write(crate::prof::CurGuard::new());
             frames.set_len(len + 1);
@@ -454,6 +452,9 @@ fn unwind_to_handler(
     handlers: &mut Vec<Handler>,
     e: &str,
 ) -> Option<usize> {
+    if e == RAISE_SENTINEL {
+        interp.locate_caller_frame(|| failed_site(chunk, ip));
+    }
     // `ip` を囲む `try` の本体のうち、いちばん内側のもの。その本体の中で始めた例外の処理（フラグ）は抜ける（外側のフラグは残す）。
     // 受ける `try` が無ければ全部の処理を抜けて伝播する。
     let range = chunk.try_range_at(ip).copied();
@@ -702,7 +703,7 @@ fn pop_frame_ok<'a>(
     cells: &mut Vec<Rc<RefCell<Value>>>,
     v: Value,
 ) -> Value {
-    // ⚠⚠ `vm_frames.pop()` と書かないこと（call_speed_plan.md 2-3）。記録（104 バイト）を `memcpy` で一時領域へ写す形になり、
+    // ⚠⚠ `vm_frames.pop()` と書かないこと（call_speed_plan.md 2-3）。記録（88 バイト）を `memcpy` で一時領域へ写す形になり、
     //   積んだとき・`enter_frame` が書いた値を幅の違う読み込みで読み直して止まる（[`CallFrame::push_in_place`] と同じ）。
     //   スロットごとに読んでから長さを縮める（⚠ 読み終える前に利用者のコードを走らせうるオブジェクト〔捨てる・`vm_frame_return`〕を呼ばない。
     //   その中で段を積むと同じスロットに上書きされる）。
@@ -764,9 +765,7 @@ fn pop_frame_err<'a>(
     // SAFETY: [`CallFrame::chunk`] の doc
     let caller: &'a Chunk = unsafe { &*f.chunk };
     let call_span = (f.span_idx != NO_CALL_SPAN).then(|| &caller.spans[f.span_idx as usize]);
-    // SAFETY: [`CallFrame::name`] の doc（呼んだ側のチャンクの名前）
-    let name: &'a str = unsafe { &*f.name };
-    let e = interp.vm_frame_exit_failed(buf, callee_base, e, name, call_span);
+    let e = interp.vm_frame_exit_failed(buf, callee_base, e, &f.callee.fn_name, call_span);
     interp.switch_globals(f.prev_globals);
     // レシーバは大域を戻してから放す（`pop_frame_ok` と同じ）
     drop(f.self_val);
@@ -856,7 +855,7 @@ fn run_stepping_frames(
 /// ⚠ エラーの経路でしか走らない（通常の実行には何も足さない）。`raise` は自分で位置を持つので見送る。
 #[cold]
 fn note_error_site(interp: &mut Interpreter, chunk: &Chunk, ip: usize, err: &str) {
-    if err == crate::interpreter::RAISE_SENTINEL {
+    if err == RAISE_SENTINEL {
         // 枠を持たない例外（`raise` 文でなく、送出の場が例外のオブジェクトにしたもの・FFI の戻り値の照合など）は、ここで失敗した文の枠を
         // 足す（open_bugs.md #61）。`raise` 文の例外は自分の枠を持つので触らない
         if let Some(sp) = stmt_site(chunk, ip) {
@@ -865,6 +864,21 @@ fn note_error_site(interp: &mut Interpreter, chunk: &Chunk, ip: usize, err: &str
         return;
     }
     interp.error_site = stmt_site(chunk, ip);
+}
+
+/// 失敗した `ip` の命令の位置: メソッドの呼び出しは呼んだ位置（`Chunk::ffi_call_info`・関数の呼び出しの枠と同じ位置）、ほかの命令（演算子・
+/// 組み込みの呼び出し・添字など）と採番していない合成の呼び出しは、その命令を含む文の位置。
+#[cold]
+fn failed_site(chunk: &Chunk, ip: usize) -> Option<crate::token::Span> {
+    let node_id = match &chunk.code[ip] {
+        Op::CallMethod(_, _, _, node_id, _) | Op::CallMethodLocal(_, _, _, _, node_id, _) => Some(*node_id),
+        Op::CallMethodKw(i) => Some(chunk.kw_calls[*i as usize].node_id),
+        _ => None,
+    };
+    match node_id.and_then(|id| chunk.ffi_call_info.get(&id)) {
+        Some(&(_, span)) => chunk.spans.get(span as usize).cloned(),
+        None => stmt_site(chunk, ip),
+    }
 }
 
 /// `ip` の命令を含む文の位置（`stmt_spans` を遡って文の先頭を探す）。無ければ `None`。

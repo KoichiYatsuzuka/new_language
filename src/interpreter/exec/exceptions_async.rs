@@ -142,6 +142,25 @@ impl Interpreter {
         }
     }
 
+    /// 送出中の例外（`current_exception`）のいちばん外側の枠が、今の関数の「呼んだ位置の無い枠」なら、`site` の位置を書く（VM が失敗した命令から
+    /// 抜けるとき・open_bugs.md の #11・2026-12-23）。
+    /// 呼ばれた側が例外で抜けるとき、呼んだ側の枠は `vm_call_failed` が足すが、メソッド（`o.m()`・`m.f()`）・演算子の特殊メソッド・組み込みが
+    /// 呼び戻す関数（`sorted(xs, key=f)`）の呼び出しは位置を渡さないので、枠が `File "", in w` になっていた。位置は通常の呼び出しのたびに
+    /// 渡さず、エラーの経路のここで足す。
+    /// ⚠ 名前も見る: 位置の無い枠には、生成コードの省いた枠（`<3 compiled frames omitted>`）もある。
+    pub(crate) fn locate_caller_frame(&mut self, site: impl FnOnce() -> Option<crate::token::Span>) {
+        let fn_name = self.current_call_name().unwrap_or("<module>");
+        let open = |r: &RaisedError| r.frames.last().is_some_and(|f| f.line == 0 && f.fn_name == fn_name);
+        if !self.current_exception.as_ref().is_some_and(open) {
+            return;
+        }
+        let Some(sp) = site() else { return };
+        let frame = self.site_frame(&sp);
+        if let Some(last) = self.current_exception.as_mut().and_then(|r| r.frames.last_mut()) {
+            *last = frame;
+        }
+    }
+
     /// VM・コンパイル済みコード: 例外の処理に入る。`err` が RAISE_SENTINEL なら `current_exception`、それ以外は内部エラーを
     /// RaisedError へ変換したものを「今処理している例外」にして、その値を返す（外側で処理していた例外は積んでおき、
     /// `handling::end_handling` で戻す）。例外にできなければ `None`（＝伝播）。
@@ -155,7 +174,8 @@ impl Interpreter {
     /// `site` の枠（今の関数の名前）を 1 つ足す。合う `except` が無くて抜けると、この枠がトレースバックのいちばん内側になる
     /// （open_bugs.md #61。以前は枠が無く、最上位では位置が、関数の中では失敗した行が出なかった）。
     pub(crate) fn vm_begin_handling_at(&mut self, err: &str, site: Option<crate::token::Span>) -> Option<Value> {
-        let due = std::mem::take(&mut self.native_frame_due);
+        // 文言のエラーは、この関数の枠をまだ持たない（Python が投げた例外は、Python の中の枠だけを持つ）
+        let due = std::mem::take(&mut self.native_frame_due) || err != RAISE_SENTINEL;
         let mut raised = if err == RAISE_SENTINEL {
             self.current_exception.take()
         } else {

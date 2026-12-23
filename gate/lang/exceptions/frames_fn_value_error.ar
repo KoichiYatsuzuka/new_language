@@ -1,0 +1,15 @@
+# frames_fn_value_error.ar — 関数の値を呼んだフレームの名前が、呼び出しに書いた変数の名前でなく関数の名前であること
+# （open_bugs.md の #12・2026-12-23）。以前は `call` の中の `cb(1)` のフレームが `in cb` だった。
+# 対になる正常系: traceback_frame_names.ar
+# expect-frames: <module>:15 call:13 middle:10 boom:7
+
+fn boom(let x: int) -> int:
+    raise ValueError("vm")   # expect: runtime ValueError "vm"
+
+fn middle(let x: int) -> int:
+    return boom(x)
+
+fn call(let cb: function[let int]->int) -> int:
+    return cb(1)
+
+let r = call(middle)

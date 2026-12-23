@@ -1161,6 +1161,7 @@ impl ClassValue {
     const HOOK_COPY: u8 = 2;
     const HOOK_FREEZE: u8 = 4;
     const HOOK_OPERATOR: u8 = 8;
+    const HOOK_CAST: u8 = 16;
 
     /// [`ClassSlots`] を（まだなら `field_index` から求めて）返す。`field_index` は `Rc` に入れた後は変えない。
     pub(crate) fn slots(&self) -> &ClassSlots {
@@ -1245,6 +1246,9 @@ impl ClassValue {
         if crate::interpreter::ops::OPERATOR_METHODS.iter().any(|m| self.methods.contains_key(*m)) {
             bits |= Self::HOOK_OPERATOR;
         }
+        if self.methods.keys().any(|m| m.starts_with("__cast__[")) {
+            bits |= Self::HOOK_CAST;
+        }
         self.hook_bits.set(bits);
         bits
     }
@@ -1258,6 +1262,11 @@ impl ClassValue {
     /// `__copy__` を持つか（引数なしで呼べるかは見ない。呼ぶ側が候補を選ぶ・`Interpreter::copy_value_uncounted`）。
     pub(crate) fn has_copy_method(&self) -> bool {
         self.hooks() & Self::HOOK_COPY != 0
+    }
+
+    /// `__cast__[T]` をどれか 1 つでも持つか（`Interpreter::may_cast_on_bind`）。
+    pub(crate) fn has_cast_method(&self) -> bool {
+        self.hooks() & Self::HOOK_CAST != 0
     }
 
     /// `__freeze__` を持つか（`Interpreter::apply_freeze_to_value`）。

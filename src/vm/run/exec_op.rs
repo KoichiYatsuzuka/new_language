@@ -595,14 +595,13 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::Call(argc, mut_mask, name_idx, span_idx, node_id) => {
             return call_op::<FRAMES>(interp, chunk, buf, base, cells, *argc, *mut_mask, *name_idx, *span_idx, node_id);
         }
-        Op::CallLocal(slot, argc, name_idx, mut_mask, span_idx, node_id) => {
+        Op::CallLocal(slot, argc, _, mut_mask, span_idx, node_id) => {
             // 関数の値を積まずに枠から読んで段を積む（call_speed_plan.md 3-1）。外れたら何も変えずに外の関数へ（⚠ 外の関数は
             // `bool` を返す・[`call_local_slow`] の注意）
             let split = buf.len() - *argc as usize;
             if FRAMES {
                 let span = &chunk.spans[*span_idx as usize];
-                let name = &chunk.names[*name_idx as usize];
-                match interp.vm_enter_fn::<true>(buf, base + *slot as usize, split, *mut_mask, *node_id, name, *span_idx, Some(span)) {
+                match interp.vm_enter_fn::<true>(buf, base + *slot as usize, split, *mut_mask, *node_id, *span_idx, Some(span)) {
                     Ok(EnterCall::Entered) => return Ok(Flow::Enter),
                     Ok(EnterCall::Done) => return Ok(Flow::NextAfterCall),
                     Ok(EnterCall::NotTaken) => {}
@@ -617,14 +616,13 @@ pub(super) fn exec_op<const FRAMES: bool>(
             }
             return Ok(Flow::NextAfterCall); // #1
         }
-        Op::CallGlobal(argc, name_idx, cache_idx, mut_mask, span_idx, node_id) => {
+        Op::CallGlobal(argc, _, cache_idx, mut_mask, span_idx, node_id) => {
             // 関数の値を積まずに大域から読んで段を積む（call_speed_plan.md 3-1）。外れたら何も変えずに外の関数へ（⚠ `bool` を返す）
             if FRAMES {
                 let split = buf.len() - *argc as usize;
                 let span = &chunk.spans[*span_idx as usize];
-                let name = &chunk.names[*name_idx as usize];
                 let cache = &chunk.global_caches[*cache_idx as usize];
-                match interp.vm_enter_global_fn(buf, cache, split, *mut_mask, *node_id, name, *span_idx, Some(span)) {
+                match interp.vm_enter_global_fn(buf, cache, split, *mut_mask, *node_id, *span_idx, Some(span)) {
                     Ok(EnterCall::Entered) => return Ok(Flow::Enter),
                     Ok(EnterCall::Done) => return Ok(Flow::NextAfterCall),
                     Ok(EnterCall::NotTaken) => {}

@@ -1,0 +1,19 @@
+# py_frames_error.ar — Arrow → Python → Arrow → Python と呼んだ先の例外のトレースバックに、Python の関数のフレームも順に出ること
+# （open_bugs.md の #13・2026-12-23）。以前は Python の中のフレームが 1 つも出なかった。
+# 先に同じ道で起きた例外を Python が捕まえても、そのフレームは混ざらない。
+# expect-frames: <module>:19 run:17 outer:17 apply:13 cb:12 call_leaf:9 leaf:5
+from ..lib.check import check_eq
+import[py] test_modules.py_frames as pf
+
+# Python から呼ばれ、また Python を呼ぶ
+fn cb(let x: int) -> int:
+    if x == 1:
+        raise KeyError("swallowed")
+    pf.call_leaf()   # expect: runtime ValueError "from python"
+    return x
+
+fn run(let x: int) -> None:
+    check_eq(pf.swallow(cb, 1), "'swallowed'", "an exception Python handles")
+    pf.outer(cb, x)
+
+run(2)

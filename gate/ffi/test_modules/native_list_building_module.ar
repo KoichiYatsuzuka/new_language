@@ -1,0 +1,173 @@
+# native_list_building.ar が読むコンパイル済みのモジュール（open_bugs.md の #6・2026-12-23）。
+# 代入 `x = C(.., x, ..)` は、`x` の今の値を写さずに新しいインスタンスへ渡す。写さないと見えてしまう形（ほかの持ち主がいる値）は写す。
+
+class Node:
+    mut val: int
+    mut next: Option[Node]
+
+class LNode:
+    let val: int
+    let next: Option[LNode]
+
+class Tree:
+    mut left: Option[Tree]
+    mut right: Option[Tree]
+    mut tag: str
+
+class Pair:
+    mut a: Node
+    mut b: Node
+
+class Wrap:
+    mut inner: Any
+    mut n: int
+
+fn chain(n: int) -> Node:
+    mut head = Node(n - 1, None)
+    for i in range(n - 2, -1, -1):
+        head = Node(i, head)
+    return head
+
+fn chain_opt(n: int) -> Option[Node]:
+    mut head: Option[Node] = None
+    for i in range(n):
+        head = Node(i, head)
+    return head
+
+fn chain_let(n: int) -> Option[LNode]:
+    mut head: Option[LNode] = None
+    for i in range(n):
+        head = LNode(i, head)
+    return head
+
+fn tree(n: int) -> Tree:
+    mut t = Tree(None, None, "leaf")
+    for i in range(n):
+        t = Tree(t, Tree(None, None, "r"), str(i))
+    return t
+
+fn depth(let t: Tree) -> int:
+    mut cur: Option[Tree] = t
+    mut n = 0
+    while cur is not None:
+        n += 1
+        cur = cur.left
+    return n
+
+fn total(let h: Option[Node]) -> int:
+    mut cur: Option[Node] = h
+    mut s = 0
+    while cur is not None:
+        s += cur.val
+        cur = cur.next
+    return s
+
+fn total_let(let h: Option[LNode]) -> int:
+    mut cur: Option[LNode] = h
+    mut s = 0
+    while cur is not None:
+        s += cur.val
+        cur = cur.next
+    return s
+
+fn vals(let h: Option[Node]) -> list[int]:
+    mut out: list[int] = []
+    mut cur: Option[Node] = h
+    while cur is not None:
+        out.append(cur.val)
+        cur = cur.next
+    return out
+
+# 渡した値をその場で書き換える
+fn set_val(mut h: Option[Node], let v: int) -> None:
+    if h is not None:
+        h.val = v
+
+fn set_tag(mut t: Option[Tree], let tag: str) -> None:
+    if t is not None:
+        t.tag = tag
+
+fn tag_of(let t: Option[Tree]) -> str:
+    if t is not None:
+        return t.tag
+    return "none"
+
+# 呼んだ側も持っている値: 仮引数を書き換えても、呼んだ側の値は変わらない
+fn push_param(mut h: Node) -> list[int]:
+    h = Node(100, h)
+    mut second = h.next
+    if second is not None:
+        second.val = 7
+    set_val(h.next, 55)
+    return vals(h)
+
+fn caller_keeps() -> list[list[int]]:
+    mut mine = Node(1, Node(2, None))
+    let got = push_param(mine)
+    return [got, vals(mine)]
+
+# 同じ値を 2 か所へ: 片方は写す
+fn twice() -> list[int]:
+    mut x = Node(1, None)
+    mut p = Pair(x, x)
+    p.a.val = 5
+    return [p.a.val, p.b.val, x.val]
+
+fn twice_assigned() -> list[str]:
+    mut t = Tree(None, None, "leaf")
+    t = Tree(t, t, "root")
+    set_tag(t.left, "changed")
+    return [t.tag, tag_of(t.left), tag_of(t.right)]
+
+# 前の値の写しは、つないだ後の書き換えで変わらない
+fn copies_stay() -> list[list[int]]:
+    mut head = Node(1, None)
+    mut snap = head
+    let frozen = head
+    const fixed = head
+    head = Node(2, head)
+    set_val(head.next, 9)
+    return [vals(head), vals(snap), vals(frozen), vals(fixed)]
+
+# どの型でもよいフィールドへ
+fn wrap_any() -> int:
+    mut w = Wrap(None, 0)
+    for i in range(5):
+        w = Wrap(w, i)
+    mut n = 0
+    mut cur: Any = w
+    while cur is Wrap:
+        n += 1
+        cur = cur.inner
+    return n
+
+# 右辺の失敗: 変数は元の値のまま
+fn fail_index(xs: list[int]) -> list[int]:
+    mut head = Node(1, Node(2, None))
+    try:
+        head = Node(xs[3], head)
+    except IndexError:
+        head.val += 10
+    head = Node(0, head)
+    return vals(head)
+
+# 関数の呼び出しに挟んだもの
+fn touch(mut h: Node) -> int:
+    h.val += 1
+    return h.val
+
+fn with_calls() -> list[int]:
+    mut head = Node(1, None)
+    for i in range(3):
+        head = Node(touch(head), head)
+    return vals(head)
+
+# ブロック式の中の代入
+fn in_block() -> list[int]:
+    mut head = Node(1, None)
+    let b = block->Node:
+        head = Node(2, head)
+        set_val(head.next, 50)
+        block_return head
+    head.val = 3
+    return vals(b) + vals(head)

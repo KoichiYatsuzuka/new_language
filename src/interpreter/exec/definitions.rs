@@ -206,7 +206,7 @@ impl Interpreter {
             let mut value = Value::Function(crate::interpreter::PtRef::new(fn_val));
             for dec_expr in decorators.iter().rev() {
                 let dec = self.eval_definition_expr(dec_expr)?;
-                value = self.apply_value_call(dec, value, name)?;
+                value = self.apply_value_call(dec, value)?;
             }
             self.scopes
                 .last_mut()
@@ -653,7 +653,7 @@ impl Interpreter {
                         let mut value = Value::Function(crate::interpreter::PtRef::new(fn_val));
                         for dec_expr in mdecs.iter().rev() {
                             let dec = self.eval_definition_expr(dec_expr)?;
-                            value = self.apply_value_call(dec, value, mname)?;
+                            value = self.apply_value_call(dec, value)?;
                         }
                         match value {
                             Value::Function(f) => {
@@ -845,7 +845,7 @@ impl Interpreter {
         let mut value = Value::Class(crate::interpreter::PtRef::new(cls));
         for dec_expr in decorators.iter().rev() {
             let dec = self.eval_definition_expr(dec_expr)?;
-            value = self.apply_value_call(dec, value, name)?;
+            value = self.apply_value_call(dec, value)?;
         }
         // 単相化したクラスは、このスコープのテンプレートの具体化として登録する（タスク 2-15）。
         if name.ends_with(']') {

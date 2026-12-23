@@ -90,16 +90,12 @@ impl Interpreter {
     }
 
     /// 最上位の文から捕まえられずに出たエラー `e`（例外のオブジェクトでなく文字列のもの）を、報告する例外にする。
-    /// - Arrow の関数（pandas_import_plan.md 2-5）が投げて Python の中を通って戻ってきた Arrow の例外なら、元の例外（枠つき）。
-    /// - 組み込みの例外の文言（`ZeroDivisionError: ..`）で、失敗した文の位置（`note_error_site`）があれば、`<module>` の枠を 1 つ
-    ///   持つ例外（open_bugs.md #61）。以前は位置の無い文言だけで、トレースバックも `AR_DIAG_OUT` の `line` / `col` / `file`
+    /// - 組み込みの例外の文言（`ZeroDivisionError: ..`）か Python が投げた例外（Arrow の関数が投げて Python の中を通って戻ってきたものも・
+    ///   pandas_import_plan.md 2-5）で、失敗した文の位置（`note_error_site`）があれば、`<module>` の枠を足した例外（open_bugs.md #61）。以前は位置の無い文言だけで、トレースバックも `AR_DIAG_OUT` の `line` / `col` / `file`
     ///   も無かった（関数の中で起きたときは `vm_call_failed` が同じように枠を足していた）。
     /// - ほかは文言のまま（`Err`）。
     /// ⚠ 最上位の文を走らせる前に [`Self::forget_error_site`] で控えを消しておくこと（前の文で捕まえたエラーの位置を拾わない）。
     pub fn uncaught_error(&mut self, e: String) -> Result<RaisedError, String> {
-        if let Some(raised) = super::py_interop::take_arrow_exception(&e) {
-            return Ok(raised);
-        }
         let Some(site) = self.error_site.take() else { return Err(e) };
         let Some(mut raised) = self.make_internal_raised_error(&e) else { return Err(e) };
         raised.frames.push(super::StackFrame {
@@ -119,10 +115,15 @@ impl Interpreter {
     pub(super) fn make_internal_raised_error(&mut self, msg: &str) -> Option<RaisedError> {
         // Python が投げた例外（pandas_import_plan.md の 2-1・`py_interop::python_raised`）: 組み込みのものは同じ名前の Arrow の
         // 例外（`args` は Python の `args`）、Python で定義したものは CPython のオブジェクトのまま
+        // どちらも Python の中の枠を持つ（呼ぶ側が、続けて Arrow の枠を足す）
+        let mut frames = Vec::new();
         match super::py_interop::take_python_exception(msg) {
-            Some(super::py_interop::PyRaised::Builtin(args)) => self.error_args = Some((msg.to_string(), args)),
-            Some(super::py_interop::PyRaised::Object(h)) => {
-                return Some(RaisedError { exception: Value::PyObject(h), frames: vec![] });
+            Some(super::py_interop::PyRaised::Builtin(args, py_frames)) => {
+                self.error_args = Some((msg.to_string(), args));
+                frames = py_frames;
+            }
+            Some(super::py_interop::PyRaised::Object(h, frames)) => {
+                return Some(RaisedError { exception: Value::PyObject(h), frames });
             }
             // Arrow の関数が投げ、Python の中を通って戻ってきた例外（2-5）: 元の値（スロット・トレースバックの枠も）
             Some(super::py_interop::PyRaised::Arrow(raised)) => return Some(raised),
@@ -171,7 +172,7 @@ impl Interpreter {
 
         Some(RaisedError {
             exception: inst,
-            frames: vec![],
+            frames,
         })
     }
 

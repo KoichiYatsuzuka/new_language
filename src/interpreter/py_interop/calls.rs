@@ -46,7 +46,7 @@ pub fn call_py_module_fn(
 //   形（メソッド名・位置引数の数・キーワードの名前）ごとに 1 度だけ作って使い回す。
 
 /// 肩代わりの関数の引数の名前（利用者の名前と重ならないように）。
-const BOX: &str = "__arrow_box__";
+pub(super) const BOX: &str = "__arrow_box__";
 
 /// 肩代わりの関数の形: (メソッド名（呼ぶオブジェクトそのものなら `None`）, 位置引数の数, キーワードの名前)。
 type ShapeKey = (Option<String>, usize, Vec<String>);

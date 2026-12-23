@@ -82,7 +82,7 @@ impl Interpreter {
         // ふつうのクラスなら、インスタンスを包む前に格納する（speed_plan.md 2-6。以前はフィールドごとに `RefCell` を借りていた）
         if let Some(plan) = Self::auto_init_plan(&class).filter(|p| p.direct && Self::auto_init_accepts(p, &evaled)) {
             let mut inst = Self::new_instance_data(&class);
-            let r = self.store_auto_init(plan, &mut inst, |i| take_arg(&mut evaled, i), 0, 0);
+            let r = self.store_auto_init(plan, &mut inst, |i| take_arg(&mut evaled, i), ArgOrigins::default(), 0);
             self.recycle_evaled(evaled);
             return r.map(|()| Value::Instance(InstRef::new(inst)));
         }
@@ -181,7 +181,7 @@ impl Interpreter {
                 //   置いたので取り出せない。万一届けば、借用のエラーになる〔黙って壊れない〕）
                 let r = {
                     let mut inst = rc.borrow_mut();
-                    self.store_auto_init(plan, &mut inst, |i| take_arg(&mut evaled, i), 0, 0)
+                    self.store_auto_init(plan, &mut inst, |i| take_arg(&mut evaled, i), ArgOrigins::default(), 0)
                 };
                 self.recycle_evaled(evaled);
                 return r.map(|()| inst_val);
@@ -206,7 +206,7 @@ impl Interpreter {
         // 候補は借りて、1 つなら関数の値だけを写して呼ぶ（`lookup_method_in_class` は候補の `Vec` を写す・6-3 と同じ）
         match class.methods.get("__init__").map(Vec::as_slice) {
             Some([init]) => {
-                let r = self.exec_fn_evaled(init.clone(), &evaled, Some(inst_val.clone()), "__init__", None);
+                let r = self.exec_fn_evaled(init.clone(), &evaled, Some(inst_val.clone()), None);
                 self.recycle_evaled(evaled);
                 r?;
             }
@@ -215,7 +215,6 @@ impl Interpreter {
                     init_overloads.to_vec(),
                     evaled,
                     Some(inst_val.clone()),
-                    "__init__",
                     None,
                 )?;
             }
@@ -224,6 +223,33 @@ impl Interpreter {
         Ok(inst_val)
     }
 
+}
+
+/// 生成の引数 `C(a, b, ..)` の出どころのうち、値を写さずに格納してよいと分かるもの（[`Interpreter::store_auto_init`]）。どちらも bit i（i < 32）が
+/// 引数 i。
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ArgOrigins {
+    /// 生成の式の結果（object_memory_plan.md 3-1 の ⅳ の ①）。[`Interpreter::is_fresh_construct_unshared`] が真なら、誰とも共有していない。
+    pub(crate) built: u32,
+    /// この文が書き換える変数の今の値（`head = Node(i, head)` の `head`・open_bugs.md の #6・2026-12-23）。参照カウントが 2（変数と引数）なら、
+    /// 文を終えると変数の参照は無くなり、新しいインスタンスだけが持つ。[`Interpreter::reassign_keeps`] の (b) と同じ理由で、中はたどらない。
+    /// ⚠ 立てる側は、この引数を読んだ後に変数が書き換えられず、ほかの引数の評価と束縛が利用者のコードを走らせて変数の値に触れないことを
+    ///   確かめる（VM は `overwritten_args`・コンパイル済みコードは `GenCtx::mark_overwritten_args`）。
+    /// ⚠ 途中で失敗したら、作りかけのインスタンスが参照を放し、変数は元の値のまま。
+    pub(crate) overwritten: u32,
+}
+
+impl ArgOrigins {
+    /// 引数 `i` の値 `v` が生成の結果で、入れ子の値まで誰とも共有していないか。
+    fn is_built_unshared(self, i: usize, v: &Value) -> bool {
+        i < 32 && self.built & (1 << i) != 0 && Interpreter::is_fresh_construct_unshared(v)
+    }
+
+    /// 引数 `i` の値 `v` を、書き換える変数から新しいインスタンスへ渡してよいか（ほかの持ち主がいない）。
+    /// ⚠ `mut` の変数の値は凍っていない（束縛と格納が解く）。凍っていたら偽（今までの経路が解く）。
+    fn is_overwritten_alone(self, i: usize, v: &Value) -> bool {
+        i < 32 && self.overwritten & (1 << i) != 0 && Interpreter::heap_count(v) == Some(2) && !Interpreter::is_frozen_instance(v)
+    }
 }
 
 /// パーサが合成した `__init__` の直接格納の計画の 1 項目（native_object_access_plan.md 10-3）: 仮引数（`self` を除く）と、
@@ -401,21 +427,21 @@ impl Interpreter {
     /// コンパイル済みコードの生成（`construct_args`・speed_plan.md 2-6）: ふつうのクラスを合成した `__init__` の直接格納で作れるなら作る。
     /// 引数の配列を組み立てない（`take` が 1 つずつ取り出す。値の種類を先に見る `casts` は、`__cast__` が起きうるか）。作れないなら
     /// 何も取り出さずに `None`。
-    /// `built` の bit i は、引数 i が生成の式の結果だと生成コードが知らせたもの（3-1 の ⅳ の ①・[`Self::store_auto_init`]）。
+    /// `origins` は、生成コードが知らせた引数の出どころ（[`ArgOrigins`]）。
     pub(crate) fn construct_direct(
         &mut self,
         class: &Rc<ClassValue>,
         n_args: usize,
         casts: impl Fn(usize, &crate::ast::Param) -> bool,
         take: impl FnMut(usize) -> (Value, bool),
-        built: u32,
+        origins: ArgOrigins,
     ) -> Option<Result<Value, String>> {
         let plan = Self::auto_init_plan(class)?;
         if !plan.direct || plan.slots.len() != n_args || plan.slots.iter().enumerate().any(|(i, s)| casts(i, &s.param)) {
             return None;
         }
         let mut inst = Self::new_instance_data(class);
-        Some(self.store_auto_init(plan, &mut inst, take, built, 0).map(|()| Value::Instance(InstRef::new(inst))))
+        Some(self.store_auto_init(plan, &mut inst, take, origins, 0).map(|()| Value::Instance(InstRef::new(inst))))
     }
 
     /// コンパイル済みコードが合成した `__init__` の格納を自分で行うインスタンス（`ar_new_instance`・copy_alloc_speed_plan.md 7-11・
@@ -436,7 +462,7 @@ impl Interpreter {
     /// コンパイル済みコードの生成の残り（`ar_init_slots`・3-1 の ⅳ の ②）: [`Self::new_direct_instance`] で作ったインスタンス
     /// `inst` に、生成コードがポインタへ書かなかった引数（`skip` の bit が 0 の引数）を、合成した `__init__` と同じ規則で格納する
     /// （[`Self::store_auto_init`]）。直接格納で作れないクラス・引数の数の違い・`__cast__` が起きうる引数（`casts`）があれば、何も取り出さず
-    /// 何も書かずに `None`（呼ぶ側は今までの生成の経路へ回る）。`built` は [`Self::construct_direct`] と同じ。
+    /// 何も書かずに `None`（呼ぶ側は今までの生成の経路へ回る）。`origins` は [`Self::construct_direct`] と同じ。
     /// ⚠ 値テンプレートの計算（[`AutoInitPlan::computed`]）はしない。生成コードが、自分の書くフィールドも書き終えてから行う。
     pub(crate) fn store_auto_rest(
         &mut self,
@@ -444,7 +470,7 @@ impl Interpreter {
         n_args: usize,
         casts: impl Fn(usize, &crate::ast::Param) -> bool,
         take: impl FnMut(usize) -> (Value, bool),
-        built: u32,
+        origins: ArgOrigins,
         skip: u32,
     ) -> Option<Result<(), String>> {
         let class = inst.class().clone();
@@ -456,12 +482,12 @@ impl Interpreter {
         {
             return None;
         }
-        Some(self.store_auto_params(plan, inst, take, built, skip))
+        Some(self.store_auto_params(plan, inst, take, origins, skip))
     }
 
     /// VM の呼び出し（呼ぶオブジェクトがクラス・位置引数だけ・speed_plan.md 3-5）: 合成した `__init__` の直接格納で作れるなら、積み場の引数 `args`
     /// から 1 つずつ取り出して作る（引数の配列 `evaled` を組み立てない。取り出したスロットには `None` が残る）。`mut_mask` の bit i は引数 i が
-    /// `mut` の値か（VM の `Call` のレイアウトと同じ）。作れないなら何も取り出さずに `None`。
+    /// `mut` の値か（VM の `Call` のレイアウトと同じ）。`overwritten` は [`ArgOrigins::overwritten`]。作れないなら何も取り出さずに `None`。
     /// ⚠ [`Self::instantiate_evaled`] の入口の経路（`call_value_evaled` から来る）と同じ計画・同じ [`Self::store_auto_init`] なので、同じ値・
     ///   同じエラー。
     pub(crate) fn construct_from_stack(
@@ -469,6 +495,7 @@ impl Interpreter {
         class: &Rc<ClassValue>,
         args: &mut [Value],
         mut_mask: u32,
+        overwritten: u32,
     ) -> Option<Result<Value, String>> {
         let plan = Self::auto_init_plan(class)?;
         if !plan.direct || plan.slots.len() != args.len() || plan.slots.iter().zip(args.iter()).any(|(s, v)| Self::may_cast_on_bind(&s.param, v)) {
@@ -476,7 +503,7 @@ impl Interpreter {
         }
         let mut inst = Self::new_instance_data(class);
         let take = |i: usize| (std::mem::replace(&mut args[i], Value::None), crate::vm::op::arg_is_mut(mut_mask, i));
-        Some(self.store_auto_init(plan, &mut inst, take, 0, 0).map(|()| Value::Instance(InstRef::new(inst))))
+        Some(self.store_auto_init(plan, &mut inst, take, ArgOrigins { built: 0, overwritten }, 0).map(|()| Value::Instance(InstRef::new(inst))))
     }
 
     /// 合成した `__init__` の直接格納で作れる引数か。偽は `__init__` を呼ぶ経路へ回す: 名前つき引数・個数の違い・`__cast__` が
@@ -492,10 +519,10 @@ impl Interpreter {
         plan: &AutoInitPlan,
         inst: &mut InstanceData,
         take: impl FnMut(usize) -> (Value, bool),
-        built: u32,
+        origins: ArgOrigins,
         skip: u32,
     ) -> Result<(), String> {
-        self.store_auto_params(plan, inst, take, built, skip)?;
+        self.store_auto_params(plan, inst, take, origins, skip)?;
         for c in &plan.computed {
             let n = Value::Int(eval_calc(&c.value, inst)?);
             if let Err(n) = inst.fill_empty_field(c.idx, n, false) {
@@ -513,15 +540,15 @@ impl Interpreter {
     /// - ⚠ 束縛で複製した値も格納でもう一度深いコピーをする（VM と同じ手順）。2 度目を省くと、束縛の複製
     ///   （`deep_copy_unfrozen`）でできた値を書き換えた後の深いコピーが重くなった（調査のベンチの k1 の後の k2 が 0.73x）。
     ///   省いても生成は 1.3% しか速くならない
-    /// - `built` の bit i（i < 32）: 引数 i は生成の式の結果（3-1 の ⅳ の ①）。[`Self::is_fresh_construct_unshared`] が真なら、
-    ///   束縛と格納の「共有していないか」の入れ子の走査を省く（答えは同じ「共有していない」。`__copy__` とフリーズの解除は今までどおり）
+    /// - `origins`: 引数の出どころ（[`ArgOrigins`]）。束縛と格納の「共有していないか」の入れ子の走査を省けるもの（`__copy__` とフリーズの
+    ///   解除は今までどおり）
     /// - `skip` の bit i（i < 32）: 引数 i は生成コードがポインタへ書いた（3-1 の ⅳ の ②・[`Self::store_auto_rest`]）。取り出さず、格納もしない
     fn store_auto_params(
         &mut self,
         plan: &AutoInitPlan,
         inst: &mut InstanceData,
         mut take: impl FnMut(usize) -> (Value, bool),
-        built: u32,
+        origins: ArgOrigins,
         skip: u32,
     ) -> Result<(), String> {
         use crate::interpreter::copy_stats::{record, CopyKind};
@@ -574,11 +601,15 @@ impl Interpreter {
                 continue;
             }
             Self::check_param_binding(s.param.mutable, &s.param.name, &v)?;
-            let known = i < 32 && built & (1 << i) != 0 && Self::is_fresh_construct_unshared(&v);
-            let v = if copies { self.copy_value_held_known(v, 0, known)? } else { v };
+            let moved = origins.is_overwritten_alone(i, &v);
+            let hooked = copies && self.has_copy_hook(&v);
+            // `__copy__` が返した値は、出どころからは分からない（大域の値を返しうる）
+            let known = !hooked && (moved || origins.is_built_unshared(i, &v));
+            // 書き換える変数の値は、凍結を解く走査もしない（連なりをたどると、つなぐたびに全体を見る）
+            let v = if copies && (hooked || !moved) { self.copy_value_held_known(v, 0, known)? } else { v };
             let v = crate::interpreter::exec::vars::coerce_binding(s.param.type_ann.as_deref(), v);
             // 格納の複製。誰とも共有していない値は写さない（copy_alloc_speed_plan.md 2-3）: 束縛が写した値と、並びから取り出した
-            // 作りたての値。生成の結果（`known`）は、束縛が写したか（`__copy__`）を問わず誰とも共有していない
+            // 作りたての値。出どころから分かる値（`known`）は、たどらずに写さない
             let unshared = known || Self::is_unshared(&v, 1);
             record(CopyKind::AutoInitStore, &v, unshared);
             let v = if unshared { v } else { Self::deep_copy_value(v) };

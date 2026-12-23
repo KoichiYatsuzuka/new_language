@@ -1,0 +1,259 @@
+# list_building.ar — `head = Node(i, head)` とつなぐと、前の値を写さない（open_bugs.md の #6・2026-12-23）
+#
+# 代入 `x = C(.., x, ..)` は、`x` の今の値を写さずに新しいインスタンスへ渡す。写さないと見えてしまう形（ほかの持ち主がいる値）は写す。
+# 以前は、つなぐたびに連なり全体を写していた（節の数の 2 乗の時間）。写す形に戻ると、下のループが 1 分を超えて時間切れになる。
+# コンパイル済みのモジュールの同じ試験は gate/ffi/native_list_building.ar。
+from ...lib.check import check_eq
+
+class Node:
+    mut val: int
+    mut next: Option[Node]
+
+class LNode:
+    let val: int
+    let next: Option[LNode]
+
+class Tree:
+    mut left: Option[Tree]
+    mut right: Option[Tree]
+    mut tag: str
+
+class Pair:
+    mut a: Node
+    mut b: Node
+
+class Wrap:
+    mut inner: Any
+    mut n: int
+
+fn chain(n: int) -> Node:
+    mut head = Node(n - 1, None)
+    for i in range(n - 2, -1, -1):
+        head = Node(i, head)
+    return head
+
+fn chain_opt(n: int) -> Option[Node]:
+    mut head: Option[Node] = None
+    for i in range(n):
+        head = Node(i, head)
+    return head
+
+fn chain_let(n: int) -> Option[LNode]:
+    mut head: Option[LNode] = None
+    for i in range(n):
+        head = LNode(i, head)
+    return head
+
+fn tree(n: int) -> Tree:
+    mut t = Tree(None, None, "leaf")
+    for i in range(n):
+        t = Tree(t, Tree(None, None, "r"), str(i))
+    return t
+
+fn depth(let t: Tree) -> int:
+    mut cur: Option[Tree] = t
+    mut n = 0
+    while cur is not None:
+        n += 1
+        cur = cur.left
+    return n
+
+fn total(let h: Option[Node]) -> int:
+    mut cur: Option[Node] = h
+    mut s = 0
+    while cur is not None:
+        s += cur.val
+        cur = cur.next
+    return s
+
+fn total_let(let h: Option[LNode]) -> int:
+    mut cur: Option[LNode] = h
+    mut s = 0
+    while cur is not None:
+        s += cur.val
+        cur = cur.next
+    return s
+
+fn vals(let h: Option[Node]) -> list[int]:
+    mut out: list[int] = []
+    mut cur: Option[Node] = h
+    while cur is not None:
+        out.append(cur.val)
+        cur = cur.next
+    return out
+
+# 渡した値をその場で書き換える
+fn set_val(mut h: Option[Node], let v: int) -> None:
+    if h is not None:
+        h.val = v
+
+fn set_tag(mut t: Option[Tree], let tag: str) -> None:
+    if t is not None:
+        t.tag = tag
+
+fn tag_of(let t: Option[Tree]) -> str:
+    if t is not None:
+        return t.tag
+    return "none"
+
+# 呼んだ側も持っている値: 仮引数を書き換えても、呼んだ側の値は変わらない
+fn push_param(mut h: Node) -> list[int]:
+    h = Node(100, h)
+    mut second = h.next
+    if second is not None:
+        second.val = 7
+    set_val(h.next, 55)
+    return vals(h)
+
+fn caller_keeps() -> list[list[int]]:
+    mut mine = Node(1, Node(2, None))
+    let got = push_param(mine)
+    return [got, vals(mine)]
+
+# 同じ値を 2 か所へ: 片方は写す
+fn twice() -> list[int]:
+    mut x = Node(1, None)
+    mut p = Pair(x, x)
+    p.a.val = 5
+    return [p.a.val, p.b.val, x.val]
+
+fn twice_assigned() -> list[str]:
+    mut t = Tree(None, None, "leaf")
+    t = Tree(t, t, "root")
+    set_tag(t.left, "changed")
+    return [t.tag, tag_of(t.left), tag_of(t.right)]
+
+# 前の値の写しは、つないだ後の書き換えで変わらない
+fn copies_stay() -> list[list[int]]:
+    mut head = Node(1, None)
+    mut snap = head
+    let frozen = head
+    const fixed = head
+    head = Node(2, head)
+    set_val(head.next, 9)
+    return [vals(head), vals(snap), vals(frozen), vals(fixed)]
+
+# どの型でもよいフィールドへ
+fn wrap_any() -> int:
+    mut w = Wrap(None, 0)
+    for i in range(5):
+        w = Wrap(w, i)
+    mut n = 0
+    mut cur: Any = w
+    while cur is Wrap:
+        n += 1
+        cur = cur.inner
+    return n
+
+# 右辺の失敗: 変数は元の値のまま
+fn fail_index(xs: list[int]) -> list[int]:
+    mut head = Node(1, Node(2, None))
+    try:
+        head = Node(xs[3], head)
+    except IndexError:
+        head.val += 10
+    head = Node(0, head)
+    return vals(head)
+
+# 関数の呼び出しに挟んだもの
+fn touch(mut h: Node) -> int:
+    h.val += 1
+    return h.val
+
+fn with_calls() -> list[int]:
+    mut head = Node(1, None)
+    for i in range(3):
+        head = Node(touch(head), head)
+    return vals(head)
+
+# ブロック式の中の代入
+fn in_block() -> list[int]:
+    mut head = Node(1, None)
+    let b = block->Node:
+        head = Node(2, head)
+        set_val(head.next, 50)
+        block_return head
+    head.val = 3
+    return vals(b) + vals(head)
+
+# ── 大域・`static mut`・取り込んだ変数 ──
+
+mut g_head: Option[Node] = None
+
+fn push_global(let i: int) -> None:
+    g_head = Node(i, g_head)
+
+fn push_static(let i: int) -> int:
+    static mut s_head = Node(0, None)
+    if i == 0:
+        s_head = Node(0, None)
+    else:
+        s_head = Node(i, s_head)
+    return s_head.val
+
+fn push_captured(n: int) -> int:
+    mut head: Option[Node] = None
+    fn push(let i: int) -> None:
+        head = Node(i, head)
+    for i in range(n):
+        push(i)
+    return total(head)
+
+# 引数の束縛が呼ぶ `__copy__` から、書き換える大域の変数へ書く: 先に格納した値は変わらない
+class Hook:
+    mut n: int
+    fn __copy__(let self) -> Hook:
+        g_tree.tag = "written by __copy__"
+        return Hook(self.n)
+
+class Grow:
+    mut tree: Tree
+    let hook: Hook
+
+mut g_tree = Tree(None, None, "first")
+mut g_hook = Hook(1)
+mut g_any: Any = g_tree
+
+fn grow_with_hook() -> list[str]:
+    mut g = Grow(g_tree, g_hook)
+    return [g.tree.tag, g_tree.tag]
+
+# 呼んだ側が大域の値を `mut` の仮引数で持っている間に、同じ大域をつなぐ
+fn push_while_held(mut held: Node) -> list[list[int]]:
+    g_head = Node(5, g_head)
+    held.val = 42
+    return [vals(g_head), vals(held)]
+
+check_eq(caller_keeps(), [[100, 55, 2], [1, 2]], "a mut parameter: the caller's value is unchanged")
+check_eq(twice(), [5, 1, 1], "the same value in two fields")
+check_eq(twice_assigned(), ["root", "changed", "leaf"], "the overwritten value in two fields")
+check_eq(copies_stay(), [[2, 9], [1], [1], [1]], "copies taken before stay as they were")
+check_eq(wrap_any(), 6, "a field of any type")
+check_eq(fail_index([1]), [0, 11, 2], "an argument that raises leaves the variable as it was")
+check_eq(with_calls(), [4, 4, 3, 2], "a call that changes the value first")
+check_eq(in_block(), [2, 50, 3, 50], "an assignment inside a block expression")
+check_eq(grow_with_hook(), ["first", "written by __copy__"], "__copy__ of a later argument writes to the variable")
+g_head = Node(1, None)
+match g_head:
+    is Node:
+        check_eq(push_while_held(g_head), [[5, 1], [42]], "a value held by a mut parameter is copied")
+
+let N = 2000
+let SUM = N * (N - 1) // 2
+for _ in range(40):
+    check_eq(total(chain(N)), SUM, "chain")
+    check_eq(total(chain_opt(N)), SUM, "a chain that starts as None")
+    check_eq(total_let(chain_let(N)), SUM, "a chain of let fields")
+    check_eq(depth(tree(N)), N + 1, "a tree that grows at the root")
+    check_eq(push_captured(N), SUM, "a captured variable")
+    mut top: Option[Node] = None
+    for i in range(N):
+        top = Node(i, top)
+    check_eq(total(top), SUM, "module level")
+    g_head = None
+    for i in range(N):
+        push_global(i)
+    check_eq(total(g_head), SUM, "a global")
+    for i in range(N):
+        push_static(i)
+check_eq(push_static(7), 7, "a static")

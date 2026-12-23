@@ -513,7 +513,7 @@ impl PendingError {
             }
             PendingError::Text(s) if s != RAISE_SENTINEL && !frames.is_empty() => match it.make_internal_raised_error(&s) {
                 Some(mut raised) => {
-                    raised.frames = frames;
+                    raised.frames.extend(frames); // Python が投げた例外は Python の中の枠を持っている
                     it.vm_raise_built(raised)
                 }
                 None => s,
@@ -522,7 +522,7 @@ impl PendingError {
                 let s = e.into_text(interp);
                 match it.make_internal_raised_error(&s) {
                     Some(mut raised) => {
-                        raised.frames = frames;
+                        raised.frames.extend(frames);
                         it.vm_raise_built(raised)
                     }
                     None => s,

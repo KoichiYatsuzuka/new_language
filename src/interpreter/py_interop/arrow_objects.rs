@@ -24,15 +24,25 @@ thread_local! {
     static PY_INTERP: Cell<*mut crate::interpreter::Interpreter> = const { Cell::new(std::ptr::null_mut()) };
     /// Python へ渡した Arrow の値（番号 → 値）。
     static ARROW_VALUES: RefCell<HashMap<u64, Value>> = RefCell::new(HashMap::new());
-    /// Python の中を通っている Arrow の例外（Python の例外のオブジェクト, Arrow の文言, 元の Arrow の例外）。Arrow へ戻ったら
-    /// [`python_raised`] が元の例外に戻す。
-    pub(super) static ARROW_RAISED: RefCell<Vec<(PyObject, String, Option<crate::interpreter::RaisedError>)>> =
-        const { RefCell::new(Vec::new()) };
+    /// Python の中を通っている Arrow の例外（[`ArrowStash`]）。Arrow へ戻ったら [`python_raised`] が元の例外に戻す。
+    pub(super) static ARROW_RAISED: RefCell<Vec<ArrowStash>> = const { RefCell::new(Vec::new()) };
     /// Arrow のクラスごとの包みの型（鍵は `ClassValue::desc`）。
     static PROXY_TYPES: RefCell<HashMap<crate::interpreter::ClassPtr, Py<PyAny>>> = RefCell::new(HashMap::new());
     /// 包みの同一性: (インスタンスのポインタ, 書けるか) → 包みの弱参照。⚠ 包みが生きている間は表がインスタンスを持つので、ポインタは
     /// 使い回されない（死んだ弱参照の項は [`wrap_arrow_object`] が掃除する）。
     static PROXIES: RefCell<HashMap<(usize, bool), Py<PyAny>>> = RefCell::new(HashMap::new());
+}
+
+/// Python の中を通っている Arrow の例外の控え（[`ARROW_RAISED`]）。
+pub(super) struct ArrowStash {
+    /// Python へ渡した例外のオブジェクト（戻ってきた例外と同じかを見る）
+    pub(super) exc: PyObject,
+    /// Arrow の文言
+    pub(super) text: String,
+    /// 元の Arrow の例外（例外にならないエラーなら無い）
+    pub(super) raised: Option<crate::interpreter::RaisedError>,
+    /// 渡したときのトレースバックの段の数。戻ってきたとき、これより外側の段が、Arrow を出てから通った Python の枠
+    pub(super) traceback_len: usize,
 }
 
 /// 包みの番号（プロセスで一意）。
@@ -246,19 +256,7 @@ fn call_arrow_function(
     }
     match interp.call_value_evaled(callee, evaled, &f.name, None, 0) {
         Ok(v) => to_py_shared(py, &v, true),
-        Err(e) => {
-            // 呼んだ側の枠は Arrow の呼び出しの位置が無い（Python が呼んだ）ので、呼んだ Python の枠（ファイル・行・関数）にする
-            if e == crate::interpreter::RAISE_SENTINEL {
-                if let Some(frame) = interp.current_exception.as_mut().and_then(|r| r.frames.last_mut()) {
-                    if frame.file.is_empty() {
-                        if let Some((file, line, name)) = python_caller_frame(py) {
-                            *frame = crate::interpreter::value::StackFrame { file: file.into(), line, col: 0, fn_name: name, context: "".into() };
-                        }
-                    }
-                }
-            }
-            Err(arrow_error_to_py(py, interp, e))
-        }
+        Err(e) => Err(arrow_error_to_py(py, interp, e)),
     }
 }
 
@@ -275,6 +273,9 @@ const SPECIAL_METHODS: &[&str] = &[
 
 /// 包みの型を作る Python の関数（Arrow のクラスごとに 1 度だけ呼ぶ）。特殊メソッドは [`ArrowObject::_arrow_special`] へ回す。
 /// ⚠ `__slots__ = ()` で `__dict__` を持たせない（属性の読み書きはすべて [`ArrowObject`] の `__getattr__` / `__setattr__`）。
+/// [`PROXY_FACTORY`] のファイルの名前（トレースバックから除く・`errors.rs`）。
+pub(super) const PROXY_FACTORY_FILE: &str = "arrow_proxy.py";
+
 const PROXY_FACTORY: &str = r#"
 def make(base, name, specials):
     def forward(m):
@@ -304,7 +305,7 @@ fn proxy_type<'py>(
     let make = match PROXY_FACTORY_FN.get() {
         Some(f) => f.bind(py).clone(),
         None => {
-            let module = PyModule::from_code_bound(py, PROXY_FACTORY, "arrow_proxy.py", "arrow_proxy")?;
+            let module = PyModule::from_code_bound(py, PROXY_FACTORY, PROXY_FACTORY_FILE, "arrow_proxy")?;
             let f = module.getattr("make")?;
             let _ = PROXY_FACTORY_FN.set(f.clone().unbind());
             f
@@ -599,33 +600,32 @@ pub(super) fn wrap_arrow_iterator(py: Python<'_>, val: &Value) -> PyResult<PyObj
     Ok(Py::new(py, ArrowIterator { id, thread: std::thread::current().id() })?.into_any())
 }
 
-/// いま走っている Python の枠（Arrow の関数を呼んだ Python の関数）の (ファイル, 行, 関数名)。トレースバック用。
-fn python_caller_frame(py: Python<'_>) -> Option<(String, usize, String)> {
-    let frame = py.import_bound("sys").ok()?.call_method1("_getframe", (0,)).ok()?;
-    let code = frame.getattr("f_code").ok()?;
-    Some((
-        code.getattr("co_filename").ok()?.extract().ok()?,
-        frame.getattr("f_lineno").ok()?.extract().ok()?,
-        code.getattr("co_name").ok()?.extract().ok()?,
-    ))
-}
-
 /// Arrow の例外（エラーの文言）を Python の例外にする（2-5）。
-/// - Python のオブジェクトの例外（Python から Arrow を通って戻ってきた）は同じオブジェクトを投げ直す
+/// - Python のオブジェクトの例外（Python から Arrow を通って戻ってきた）は同じオブジェクトを投げ直す（Arrow の枠は控える）
 /// - Arrow の組み込みの例外は同じ名前の Python の例外（`args` も渡す）、Arrow で定義した例外と例外にならないエラーは
 ///   `arrow.ArrowError`（文言は Arrow のトレースバックの最後の行）
-/// どちらも [`ARROW_RAISED`] に控え、Arrow へ戻ったら元の例外に戻す。
+///
+/// どれも [`ARROW_RAISED`] に控え、Arrow へ戻ったら元の例外に戻す。通った Python の枠は、戻ったときに CPython のトレースバックから足す
+/// （[`python_raised`]）。
 fn arrow_error_to_py(py: Python<'_>, interp: &mut crate::interpreter::Interpreter, err: String) -> PyErr {
     let raised = if err == crate::interpreter::RAISE_SENTINEL {
         interp.take_current_exception()
     } else {
         interp.make_internal_raised_error(&err)
     };
-    let Some(raised) = raised else {
+    let Some(mut raised) = raised else {
         return stash_arrow_raised(py, ArrowError::type_object_bound(py).as_any(), vec![Value::str(err.as_str())], err, None);
     };
+    // Python が Arrow を呼んだので、呼ばれた側が足した「呼んだ側の枠」は Python を呼んだ Arrow の関数のもの（位置が無い）。その枠は、例外が
+    // その関数まで戻ったときに位置つきで足される
+    let caller = interp.current_call_name().unwrap_or("<module>");
+    raised.frames.pop_if(|f| f.line == 0 && f.fn_name == caller);
     let (class_name, builtin, args) = match &raised.exception {
-        Value::PyObject(h) => return PyErr::from_value_bound(h.bind(py).to_owned()),
+        Value::PyObject(h) => {
+            let exc = h.bind(py).to_owned();
+            let text = exception_line(&exc);
+            return keep_arrow_raised(py, exc, text, Some(raised));
+        }
         Value::Instance(inst) => {
             let inst = inst.borrow();
             let name = inst.class().name.clone();
@@ -656,8 +656,7 @@ fn arrow_error_to_py(py: Python<'_>, interp: &mut crate::interpreter::Interprete
     }
 }
 
-/// 例外の型 `ty` を `args` で作り、Arrow へ戻ったときのために控える（[`ARROW_RAISED`]）。Python がもう持っていない控え
-/// （参照が控えの 1 つだけ）はここで捨てる。
+/// 例外の型 `ty` を `args` で作り、Arrow へ戻ったときのために控える（[`keep_arrow_raised`]）。
 fn stash_arrow_raised(
     py: Python<'_>,
     ty: &Bound<'_, PyAny>,
@@ -671,14 +670,30 @@ fn stash_arrow_raised(
         Ok(e) => e,
         Err(e) => return e,
     };
+    keep_arrow_raised(py, exc, text, raised)
+}
+
+/// Python へ投げる例外のオブジェクト `exc` を、Arrow へ戻ったときのために控えて（[`ARROW_RAISED`]）`PyErr` にする。Python がもう持って
+/// いない控え（参照が控えのものだけ）はここで捨てる。
+fn keep_arrow_raised(
+    py: Python<'_>,
+    exc: Bound<'_, PyAny>,
+    text: String,
+    raised: Option<crate::interpreter::RaisedError>,
+) -> PyErr {
+    let err = PyErr::from_value_bound(exc.clone());
+    let traceback_len = traceback_len(py, &err);
     let dropped: Vec<_> = ARROW_RAISED.with(|r| {
         let mut r = r.borrow_mut();
-        let (keep, gone): (Vec<_>, Vec<_>) =
-            r.drain(..).partition(|(o, _, _)| unsafe { ffi::Py_REFCNT(o.as_ptr()) } > 1);
+        // 控えが持つ参照: `exc` の 1 つと、Python のオブジェクトの例外なら `raised` の値がもう 1 つ
+        let own = |s: &ArrowStash| 1 + matches!(s.raised.as_ref().map(|r| &r.exception), Some(Value::PyObject(_))) as ffi::Py_ssize_t;
+        let (keep, gone): (Vec<_>, Vec<_>) = r
+            .drain(..)
+            .partition(|s| s.exc.as_ptr() != exc.as_ptr() && unsafe { ffi::Py_REFCNT(s.exc.as_ptr()) } > own(s));
         *r = keep;
-        r.push((exc.clone().unbind(), text, raised));
+        r.push(ArrowStash { exc: exc.unbind(), text, raised, traceback_len });
         gone
     });
     drop(dropped);
-    PyErr::from_value_bound(exc)
+    err
 }

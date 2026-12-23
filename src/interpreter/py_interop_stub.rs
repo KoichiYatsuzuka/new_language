@@ -50,8 +50,8 @@ pub fn call_py_method(
 /// Python が投げた例外の控え（`py_interop` と同じ形・評価コアでは作らない）。
 #[allow(dead_code)]
 pub enum PyRaised {
-    Builtin(Vec<Value>),
-    Object(PyObjHandle),
+    Builtin(Vec<Value>, Vec<crate::interpreter::StackFrame>),
+    Object(PyObjHandle, Vec<crate::interpreter::StackFrame>),
     Arrow(crate::interpreter::RaisedError),
 }
 
@@ -61,10 +61,6 @@ pub fn register_interpreter(_interp: *mut crate::interpreter::Interpreter) {}
 pub fn forget_interpreter(_interp: *mut crate::interpreter::Interpreter) {}
 
 pub fn take_python_exception(_msg: &str) -> Option<PyRaised> {
-    None
-}
-
-pub fn take_arrow_exception(_msg: &str) -> Option<crate::interpreter::RaisedError> {
     None
 }
 

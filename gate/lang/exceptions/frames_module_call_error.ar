@@ -1,0 +1,10 @@
+# frames_module_call_error.ar — モジュールの関数を呼んだ関数のフレームが、呼んだ行を持つこと（open_bugs.md の #11・2026-12-23）。
+# 以前は `File "", in w`（ファイルも行も空）だった。
+# 対になる正常系: traceback_frame_names.ar
+# expect-frames: <module>:10 w:8 f:5
+import frames_mods.raiser as m
+
+fn w(let n: int) -> int:
+    return m.f(n)   # expect: runtime ValueError "too big"
+
+let r = w(5)

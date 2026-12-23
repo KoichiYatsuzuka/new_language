@@ -1,0 +1,98 @@
+class Node:
+    mut val: int
+    mut next: Option[Node]
+    fn __init__(mut self, mut val: int, mut next: Option[Node]) -> None:
+        ...
+
+
+class LNode:
+    let val: int
+    let next: Option[LNode]
+    fn __init__(mut self, val: int, next: Option[LNode]) -> None:
+        ...
+
+
+class Tree:
+    mut left: Option[Tree]
+    mut right: Option[Tree]
+    mut tag: str
+    fn __init__(mut self, mut left: Option[Tree], mut right: Option[Tree], mut tag: str) -> None:
+        ...
+
+
+class Pair:
+    mut a: Node
+    mut b: Node
+    fn __init__(mut self, mut a: Node, mut b: Node) -> None:
+        ...
+
+
+class Wrap:
+    mut inner: Any
+    mut n: int
+    fn __init__(mut self, mut inner: Any, mut n: int) -> None:
+        ...
+
+
+fn chain(n: int) -> Node:
+    ...
+
+fn chain_opt(n: int) -> Option[Node]:
+    ...
+
+fn chain_let(n: int) -> Option[LNode]:
+    ...
+
+fn tree(n: int) -> Tree:
+    ...
+
+fn depth(t: Tree) -> int:
+    ...
+
+fn total(h: Option[Node]) -> int:
+    ...
+
+fn total_let(h: Option[LNode]) -> int:
+    ...
+
+fn vals(h: Option[Node]) -> list[int]:
+    ...
+
+fn set_val(mut h: Option[Node], v: int) -> None:
+    ...
+
+fn set_tag(mut t: Option[Tree], tag: str) -> None:
+    ...
+
+fn tag_of(t: Option[Tree]) -> str:
+    ...
+
+fn push_param(mut h: Node) -> list[int]:
+    ...
+
+fn caller_keeps() -> list[list[int]]:
+    ...
+
+fn twice() -> list[int]:
+    ...
+
+fn twice_assigned() -> list[str]:
+    ...
+
+fn copies_stay() -> list[list[int]]:
+    ...
+
+fn wrap_any() -> int:
+    ...
+
+fn fail_index(xs: list[int]) -> list[int]:
+    ...
+
+fn touch(mut h: Node) -> int:
+    ...
+
+fn with_calls() -> list[int]:
+    ...
+
+fn in_block() -> list[int]:
+    ...

@@ -118,7 +118,7 @@ impl Interpreter {
                     .collect();
                 if !callable.is_empty() {
                     return if callable.len() == 1 {
-                        self.exec_fn(callable[0].clone(), &[], Some(val), "__copy__", None)
+                        self.exec_fn(callable[0].clone(), &[], Some(val), None)
                     } else {
                         self.dispatch_overload(callable, &[], Some(val), None)
                     };

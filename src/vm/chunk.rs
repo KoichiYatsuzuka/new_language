@@ -311,6 +311,9 @@ pub const STMT_NO_SPAN: u32 = u32::MAX - 1;
 /// `ChunkMeta` が持ち、`into_chunk` が最後に埋める。
 #[derive(Default)]
 pub struct Chunk {
+    /// 関数の名前（`FnValue::name`・トレースバックの枠と `Interpreter::current_call_name`）。最上位・モジュールの本体では空（呼び出しの
+    /// 段を持たず、枠の名前は `<module>`）。⚠ 呼んだ式の名前ではない（`cb(1)` でも関数の名前・CPython の `co_name` と同じ）。
+    pub fn_name: String,
     /// 命令列。
     pub code: Vec<Op>,
     /// 定数プール（リテラル値）。
@@ -376,6 +379,10 @@ pub struct Chunk {
     /// ⚠ **キーは node_id**（`ffi_call_info` と同じ）。code index にすると
     /// [peephole](super::peephole) が命令を詰めた瞬間にずれる。
     pub wb_targets: std::collections::HashMap<u32, WbCall>,
+    /// 代入 `x = C(.., x, ..)` の呼び出しで、代入先の変数の今の値を渡す引数（open_bugs.md の #6・2026-12-23）。node_id → 引数の番号の bit。
+    /// 呼び先がクラスで、合成した `__init__` の直接格納で作るときだけ引く（`ArgOrigins::overwritten`。載せないと、`head = Node(i, head)` のたびに
+    /// 変数と共有しているとみなして連なり全体を写した）。載せる条件は `Compiler::record_overwritten_args`。
+    pub overwritten_args: std::collections::HashMap<u32, u32>,
     /// 入れ子 `fn` 定義（#27）。`Op::MakeFn(idx)` が index で参照する。
     ///
     /// ⚠ **キャプチャを持たない入れ子 `fn` に限る**。コンパイラが

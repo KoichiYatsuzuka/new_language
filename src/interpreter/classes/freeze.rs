@@ -225,7 +225,7 @@ impl Interpreter {
             };
             if let Some(overloads) = hooked.and_then(|class| self.lookup_method_in_class(&class, "__freeze__")) {
                 if overloads.len() == 1 {
-                    self.exec_fn(overloads[0].clone(), &[], Some(val.clone()), "__freeze__", None)?;
+                    self.exec_fn(overloads[0].clone(), &[], Some(val.clone()), None)?;
                 } else {
                     self.dispatch_overload(overloads, &[], Some(val.clone()), None)?;
                 }

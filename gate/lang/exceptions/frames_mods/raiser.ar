@@ -1,0 +1,6 @@
+# raiser.ar — frames_module_call_error.ar が呼ぶモジュール
+
+fn f(let x: int) -> int:
+    if x > 2:
+        raise ValueError("too big")
+    return x

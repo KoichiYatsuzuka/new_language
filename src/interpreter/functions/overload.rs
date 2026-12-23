@@ -27,7 +27,7 @@ impl Interpreter {
         call_span: Option<Span>,
     ) -> Result<Value, String> {
         let evaled = self.eval_call_args(args)?;
-        self.dispatch_overload_evaled(candidates, evaled, self_val, "<overloaded>", call_span)
+        self.dispatch_overload_evaled(candidates, evaled, self_val, call_span)
     }
 
     /// 評価済み引数リストを用いてオーバーロード候補から適合する関数を選択して実行する。
@@ -41,7 +41,6 @@ impl Interpreter {
     /// - `candidates`: オーバーロード候補リスト
     /// - `evaled`: 評価済み引数リスト
     /// - `self_val`: レシーバインスタンス（メソッド用）
-    /// - `fn_name`: トレースバックフレーム用の関数名
     ///
     /// 戻り値: 選択されたオーバーロードの実行結果。`Err` — 引数数不一致など
     pub(crate) fn dispatch_overload_evaled(
@@ -49,7 +48,6 @@ impl Interpreter {
         candidates: Vec<Rc<FnValue>>,
         evaled: Vec<(Option<String>, Value, bool)>,
         self_val: Option<Value>,
-        fn_name: &str,
         call_span: Option<Span>,
     ) -> Result<Value, String> {
         // 可変長引数を除いた通常引数の数
@@ -100,18 +98,18 @@ impl Interpreter {
         }
 
         if count_matching.len() == 1 {
-            return self.exec_fn_evaled(count_matching[0].clone(), &evaled, self_val, fn_name, call_span);
+            return self.exec_fn_evaled(count_matching[0].clone(), &evaled, self_val, call_span);
         }
 
         // 引数数が複数一致: 型アノテーションと引数型を照合して候補を絞り込む
         for candidate in &count_matching {
             if self.overload_types_match(candidate, &evaled, &self_val) {
-                return self.exec_fn_evaled(candidate.clone(), &evaled, self_val.clone(), fn_name, call_span.clone());
+                return self.exec_fn_evaled(candidate.clone(), &evaled, self_val.clone(), call_span.clone());
             }
         }
 
         // 型一致候補なし: 引数数一致の先頭候補にフォールバック
-        self.exec_fn_evaled(count_matching[0].clone(), &evaled, self_val, fn_name, call_span)
+        self.exec_fn_evaled(count_matching[0].clone(), &evaled, self_val, call_span)
     }
 
     /// 関数のすべてのアノテーション付きパラメータが対応する引数値と型一致するか判定する。

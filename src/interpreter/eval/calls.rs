@@ -439,16 +439,12 @@ impl Interpreter {
                     _ => None,
                 };
                 if let Some(f) = cached_fn {
-                    #[cfg(debug_assertions)]
-                    {
-                        // キャッシュした呼び先が、名前引き解決と一致することを検証する。
-                        let live = self.get_val(name);
-                        debug_assert!(
-                            matches!(&live, Some(Value::Function(lf)) if crate::interpreter::PtRef::ptr_eq(lf, &f)),
-                            "R4 callee cache mismatch for '{name}'"
-                        );
-                    }
-                    return self.exec_fn(f.rc().clone(), args, None, name, Some(call_span.clone()));
+                    // キャッシュした呼び先が、名前引き解決と一致することを検証する。
+                    debug_assert!(
+                        matches!(&self.get_val(name), Some(Value::Function(lf)) if crate::interpreter::PtRef::ptr_eq(lf, &f)),
+                        "R4 callee cache mismatch for '{name}'"
+                    );
+                    return self.exec_fn(f.rc().clone(), args, None, Some(call_span.clone()));
                 }
                 // 想定外（束縛が変わった等）は通常経路へ委譲する。
             }
@@ -519,7 +515,7 @@ impl Interpreter {
                         }
                     }
                 }
-                self.exec_fn(fn_val.rc().clone(), args, None, call_name, Some(call_span.clone()))
+                self.exec_fn(fn_val.rc().clone(), args, None, Some(call_span.clone()))
             }
             // **C 軸へ渡せない唯一の呼び先**: ネイティブ関数。
             // `mut` ポインタ引数の write-back は「どの変数に書き戻すか」を知る必要があり、
@@ -683,7 +679,7 @@ impl Interpreter {
                     )
                     })?;
                 if overloads.len() == 1 {
-                    self.exec_fn(overloads[0].clone(), &[], Some(obj), "__cast__", None)
+                    self.exec_fn(overloads[0].clone(), &[], Some(obj), None)
                 } else {
                     self.dispatch_overload(overloads, &[], Some(obj), None)
                 }
@@ -1037,12 +1033,12 @@ impl Interpreter {
                     let fn_ref = fn_ref.clone();
                     return self.dispatch_native_evaled_flags(&fn_ref, evaled).map_err(|e| self.native_call_failed(e, call_span.as_ref()));
                 }
-                let r = self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, fn_name, call_span);
+                let r = self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, call_span);
                 self.recycle_evaled(evaled);
                 r
             }
             Value::OverloadedFn(candidates) => {
-                self.dispatch_overload_evaled(candidates.to_vec(), evaled, None, fn_name, call_span)
+                self.dispatch_overload_evaled(candidates.to_vec(), evaled, None, call_span)
             }
             Value::Class(cls) => self.instantiate_evaled(cls.rc().clone(), evaled),
             // ジェネレータ関数呼び出し（VM の Call op 用）。ツリーウォークの `eval_call` の

@@ -64,7 +64,7 @@ impl Interpreter {
                             || inst_rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE == 0);
                     if callable {
                         let f = overloads[0].clone();
-                        let r = self.exec_fn_evaled_recv(f, &evaled, Some(obj), recv_mut, method_name, call_span);
+                        let r = self.exec_fn_evaled_recv(f, &evaled, Some(obj), recv_mut, call_span);
                         self.recycle_evaled(evaled);
                         return r;
                     }
@@ -142,7 +142,7 @@ impl Interpreter {
             if let Some(c) = cache {
                 Self::fill_method_ic(c, &class, n_overloads, level, method_name);
             }
-            let r = self.exec_fn_evaled_recv(f, &evaled, Some(obj), recv_mut, method_name, call_span);
+            let r = self.exec_fn_evaled_recv(f, &evaled, Some(obj), recv_mut, call_span);
             self.recycle_evaled(evaled);
             return r;
         }
@@ -170,9 +170,9 @@ impl Interpreter {
             if let Some(c) = cache {
                 Self::fill_method_ic(c, &class, n_overloads, level, method_name);
             }
-            self.exec_fn_evaled_recv(callable[0].clone(), &evaled, Some(obj), recv_mut, method_name, call_span)
+            self.exec_fn_evaled_recv(callable[0].clone(), &evaled, Some(obj), recv_mut, call_span)
         } else {
-            self.dispatch_overload_evaled(callable, evaled, Some(obj), method_name, call_span)
+            self.dispatch_overload_evaled(callable, evaled, Some(obj), call_span)
         }
     }
 

@@ -1241,6 +1241,8 @@ impl<'a> GenCtx<'a> {
 
     fn gen_construct_args_of(&mut self, name: &str, func: &Expr, args: &[CallArg], mut arg_exprs: Vec<(String, Ty)>) -> String {
         let mask = self.method_mut_mask_args(args);
+        // `head = Node(i, head)` の `head`（`overwritten_args.rs`・open_bugs.md の #6・2026-12-23）
+        self.mark_overwritten_args(args, &arg_exprs);
         // 外の生成がスロットへ移す子なら、アリーナに積まずに作る（3-10 の ⅰ・`mark_owned_children`）
         let owned = self.owned_build_for.remove(&(func as *const Expr as usize));
         // 全フィールドが数値のクラスを合成した `__init__` で作るなら、数値の引数をポインタへ直接書く（7-11）

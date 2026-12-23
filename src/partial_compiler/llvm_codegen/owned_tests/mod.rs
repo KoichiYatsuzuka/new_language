@@ -9,9 +9,11 @@
 //   後始末の経路そのもののテスト（抜ける経路・例外・子・ポインタで持つローカル）
 // - `instances.rs`: ポインタで持つインスタンスの受け渡し（仮引数・戻り値・`list` へ移す・子のスロット・メソッド）
 // - `lists_strs.rs`: ポインタで持つ `list` と `str`（ローカル・仮引数・スロット・借用・生成の引数）
+// - `overwritten.rs`: `x = C(.., x)` の `x` の今の値を、写さずに生成へ渡すフラグ（`overwritten_args.rs`）
 
 mod instances;
 mod lists_strs;
+mod overwritten;
 
 use std::collections::{HashMap, HashSet};
 

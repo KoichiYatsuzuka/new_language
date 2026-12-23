@@ -235,4 +235,5 @@ ValueError: invalid input
 
 `str(e)` が空の例外は名前だけを出します（`raise ValueError()` は `ValueError`。CPython と同じ）。
 
-各フレームには `file`・`line`・`col`・`fn_name`・`context` (前後5行) が記録されます。
+各フレームには `file`・`line`・`col`・`fn_name`・`context` (前後5行) が記録されます。Python の関数（`import[py]`）の中で起きた例外は、
+Python の中のフレームも同じ順に出ます（列とソースの行は無い）。

@@ -155,7 +155,8 @@ pub fn runtime_raised(raised: &crate::interpreter::RaisedError) {
     }
     let line_text = strip_ansi(&crate::interpreter::Interpreter::exception_line(raised));
     let kind = leading_name(&line_text);
-    // frames[0] が最も内側。表示と同じく外側から並べる。位置の無いフレーム（line 0）は null。
+    // frames[0] が最も内側。表示と同じく外側から並べる。位置の無いフレーム（line 0）と、Python の中のフレームの列（col 0）は null。
+    let col_json = |col: usize| if col == 0 { Json::Null } else { json!(col) };
     let frames: Vec<Json> = raised
         .frames
         .iter()
@@ -164,14 +165,14 @@ pub fn runtime_raised(raised: &crate::interpreter::RaisedError) {
             if f.line == 0 {
                 json!({"file": nonempty(&f.file), "line": Json::Null, "col": Json::Null, "fn": f.fn_name})
             } else {
-                json!({"file": nonempty(&f.file), "line": f.line, "col": f.col, "fn": f.fn_name})
+                json!({"file": nonempty(&f.file), "line": f.line, "col": col_json(f.col), "fn": f.fn_name})
             }
         })
         .collect();
     // エラーの位置はいちばん内側の位置のあるフレーム
     let inner = raised.frames.iter().find(|f| f.line != 0 && !f.file.is_empty());
     let (file, line, col) = match inner {
-        Some(f) => (json!(&*f.file), json!(f.line), json!(f.col)),
+        Some(f) => (json!(&*f.file), json!(f.line), col_json(f.col)),
         None => (Json::Null, Json::Null, Json::Null),
     };
     write_line(json!({"stage": "runtime", "kind": kind, "file": file, "line": line, "col": col,
@@ -225,7 +226,7 @@ fn message_after_name(line: &str) -> String {
     }
 }
 
-/// `  File "<file>", line <n>, col <c>, in <fn>` / `  File "<file>", in <fn>`
+/// `  File "<file>", line <n>, col <c>, in <fn>` / `  File "<file>", line <n>, in <fn>`（Python の中のフレーム）/ `  File "<file>", in <fn>`
 fn parse_frame_line(l: &str) -> Option<Json> {
     let rest = l.strip_prefix("  File \"")?;
     let (file, rest) = rest.split_once('"')?;
@@ -234,9 +235,12 @@ fn parse_frame_line(l: &str) -> Option<Json> {
         return Some(json!({"file": nonempty(file), "line": Json::Null, "col": Json::Null, "fn": fn_name}));
     }
     let rest = rest.strip_prefix("line ")?;
-    let (line, rest) = rest.split_once(", col ")?;
-    let (col, fn_name) = rest.split_once(", in ")?;
-    Some(json!({"file": nonempty(file), "line": line.parse::<usize>().ok()?, "col": col.parse::<usize>().ok()?, "fn": fn_name}))
+    let (at, fn_name) = rest.split_once(", in ")?;
+    let (line, col) = match at.split_once(", col ") {
+        Some((line, col)) => (line, json!(col.parse::<usize>().ok()?)),
+        None => (at, Json::Null),
+    };
+    Some(json!({"file": nonempty(file), "line": line.parse::<usize>().ok()?, "col": col, "fn": fn_name}))
 }
 
 /// `<file>:<line>:<col>: rest` の位置を分ける（Windows のドライブ名 `D:\…` も含めて、右から数字 2 つを探す）。

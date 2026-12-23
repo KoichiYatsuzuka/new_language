@@ -89,7 +89,7 @@ impl Interpreter {
     }
 
     /// 写し直す種類（[`Self::deep_copy_value`] が作り直すもの）の参照カウント。ほかは `None`。
-    fn heap_count(v: &Value) -> Option<usize> {
+    pub(crate) fn heap_count(v: &Value) -> Option<usize> {
         match v {
             Value::Instance(rc) => Some(rc.strong_count()),
             Value::List(rc) => Some(rc.strong_count()),
@@ -425,6 +425,11 @@ impl Interpreter {
             Value::FrozenSet(items) => items.iter().for_each(Self::unfreeze_in_place),
             _ => {}
         }
+    }
+
+    /// `v` が凍らせたインスタンスか（いちばん外の値のフラグだけを見る）。
+    pub(crate) fn is_frozen_instance(v: &Value) -> bool {
+        matches!(v, Value::Instance(rc) if rc.try_borrow().is_ok_and(|inst| inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0))
     }
 
     /// 写さずに共有するインスタンスか（`object()`・タスク 6-10）。フィールドを持たないので、共有しても同一性のほかに

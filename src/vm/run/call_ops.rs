@@ -222,7 +222,7 @@ pub(super) fn call_kw_frames(interp: &mut Interpreter, chunk: &Chunk, buf: &mut 
         return Ok(None);
     }
     let span = &chunk.spans[kc.span_idx as usize];
-    match interp.vm_enter_fn_shaped(buf, split, kc.mut_mask, &chunk.names[kc.name_idx as usize], kc.span_idx, Some(span), Some(kc)) {
+    match interp.vm_enter_fn_shaped(buf, split, kc.mut_mask, kc.span_idx, Some(span), Some(kc)) {
         Ok(EnterCall::Entered) => Ok(Some(Flow::Enter)),
         Ok(EnterCall::Done) => Ok(Some(Flow::NextAfterCall)),
         Ok(EnterCall::NotTaken) => Ok(None),
@@ -380,7 +380,7 @@ pub(super) fn call_op<const FRAMES: bool>(
     // 呼ばれる側の段を積む（コールスタック）。外れたら何も変えずに下の汎用の経路へ
     if FRAMES && matches!(buf[split - 1], Value::Function(_)) {
         let span = &chunk.spans[span_idx as usize];
-        match interp.vm_enter_fn::<false>(buf, split - 1, split, mut_mask, *node_id, &chunk.names[name_idx as usize], span_idx, Some(span)) {
+        match interp.vm_enter_fn::<false>(buf, split - 1, split, mut_mask, *node_id, span_idx, Some(span)) {
             Ok(EnterCall::Entered) => return Ok(Flow::Enter),
             Ok(EnterCall::Done) => return Ok(Flow::NextAfterCall),
             Ok(EnterCall::NotTaken) => {}
@@ -393,7 +393,7 @@ pub(super) fn call_op<const FRAMES: bool>(
     let (head, args) = buf.split_at_mut(split);
     if let (false, Value::Function(fv)) = (FRAMES, &head[split - 1]) {
         let span = &chunk.spans[span_idx as usize];
-        match interp.try_call_fn_direct(fv.rc(), args, mut_mask, *node_id, &chunk.names[name_idx as usize], span) {
+        match interp.try_call_fn_direct(fv.rc(), args, mut_mask, *node_id, span) {
             Ok(Some(r)) => {
                 buf.truncate(split - 1);
                 buf.push(r);
@@ -432,7 +432,7 @@ fn call_general(
         Some(c) => matches!(c, Value::Class(_)),
         None => matches!(buf[split - 1], Value::Class(_)),
     };
-    if class_callee && construct_from_stack_op(interp, buf, split, callee.as_ref(), mut_mask)? {
+    if class_callee && construct_from_stack_op(interp, chunk, buf, split, callee.as_ref(), mut_mask, *node_id)? {
         return Ok(Flow::NextAfterCall);
     }
     // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する
@@ -483,14 +483,17 @@ fn call_general(
 #[inline(never)]
 fn construct_from_stack_op(
     interp: &mut Interpreter,
+    chunk: &Chunk,
     buf: &mut Vec<Value>,
     split: usize,
     callee: Option<&Value>,
     mut_mask: u32,
+    node_id: u32,
 ) -> Result<bool, String> {
     let Value::Class(cls) = callee.unwrap_or(&buf[split - 1]) else { return Ok(false) };
     let cls = cls.clone();
-    let Some(r) = interp.construct_from_stack(cls.rc(), &mut buf[split..], mut_mask) else { return Ok(false) };
+    let overwritten = if chunk.overwritten_args.is_empty() { 0 } else { chunk.overwritten_args.get(&node_id).copied().unwrap_or(0) };
+    let Some(r) = interp.construct_from_stack(cls.rc(), &mut buf[split..], mut_mask, overwritten) else { return Ok(false) };
     buf.truncate(if callee.is_some() { split } else { split - 1 });
     buf.push(r?);
     Ok(true)

@@ -81,13 +81,12 @@ impl Interpreter {
         &mut self,
         callee: Value,
         arg: Value,
-        label: &str,
     ) -> Result<Value, String> {
         let evaled: Vec<(Option<String>, Value, bool)> = vec![(None, arg, true)];
         match callee {
-            Value::Function(fn_val) => self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, label, None),
+            Value::Function(fn_val) => self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, None),
             Value::OverloadedFn(candidates) => {
-                self.dispatch_overload_evaled(candidates.to_vec(), evaled, None, label, None)
+                self.dispatch_overload_evaled(candidates.to_vec(), evaled, None, None)
             }
             Value::Class(cls) => self.instantiate_evaled(cls.rc().clone(), evaled),
             Value::Instance(ref inst_rc) => {
@@ -101,9 +100,9 @@ impl Interpreter {
                             )
                         })?;
                 if overloads.len() == 1 {
-                    self.exec_fn_evaled(overloads[0].clone(), &evaled, Some(callee), "__call__", None)
+                    self.exec_fn_evaled(overloads[0].clone(), &evaled, Some(callee), None)
                 } else {
-                    self.dispatch_overload_evaled(overloads, evaled, Some(callee), "__call__", None)
+                    self.dispatch_overload_evaled(overloads, evaled, Some(callee), None)
                 }
             }
             other => Err(format!(

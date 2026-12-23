@@ -101,9 +101,9 @@ impl Interpreter {
 
         if cls.static_method_names.contains(method_name) {
             return if overloads.len() == 1 {
-                self.in_class_ctx(&cls, |me| me.exec_fn_evaled(overloads[0].clone(), &evaled, None, method_name, None))
+                self.in_class_ctx(&cls, |me| me.exec_fn_evaled(overloads[0].clone(), &evaled, None, None))
             } else {
-                self.in_class_ctx(&cls, |me| me.dispatch_overload_evaled(overloads, evaled, None, method_name, None))
+                self.in_class_ctx(&cls, |me| me.dispatch_overload_evaled(overloads, evaled, None, None))
             };
         }
 
@@ -113,9 +113,9 @@ impl Interpreter {
             let mut all_evaled: Vec<(Option<String>, Value, bool)> = vec![(None, cls_val, true)];
             all_evaled.extend(evaled);
             return if overloads.len() == 1 {
-                self.in_class_ctx(&cls, |me| me.exec_fn_evaled(overloads[0].clone(), &all_evaled, None, method_name, None))
+                self.in_class_ctx(&cls, |me| me.exec_fn_evaled(overloads[0].clone(), &all_evaled, None, None))
             } else {
-                self.in_class_ctx(&cls, |me| me.dispatch_overload_evaled(overloads, all_evaled, None, method_name, None))
+                self.in_class_ctx(&cls, |me| me.dispatch_overload_evaled(overloads, all_evaled, None, None))
             };
         }
 

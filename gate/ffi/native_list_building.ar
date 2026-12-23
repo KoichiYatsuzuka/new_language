@@ -1,0 +1,26 @@
+# native_list_building.ar — コンパイル済みのモジュールで `head = Node(i, head)` とつなぐと、前の値を写さない（open_bugs.md の #6・2026-12-23）
+#
+# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。以前は、つなぐたびに連なり全体を写していた（節の数の 2 乗の時間）。写す形に戻ると、
+# 下のループが 1 分を超えて時間切れになる（写さなければ 1 秒以内）。VM の同じ試験は gate/lang/classes/list_building.ar。
+# ⚠ 連なりを 1 本で長くしない: 深い入れ子の値は、写す・放す処理が再帰なのでスタックがあふれる（debug の exe は 1 万節で落ちた）。
+import test_modules.native_list_building_module as m
+from ..lib.check import check_eq, check_compiled
+
+let N = 2000
+let SUM = N * (N - 1) // 2
+for _ in range(60):
+    check_eq(m.total(m.chain(N)), SUM, "chain")
+    check_eq(m.total(m.chain_opt(N)), SUM, "a chain that starts as None")
+    check_eq(m.total_let(m.chain_let(N)), SUM, "a chain of let fields")
+    check_eq(m.depth(m.tree(N)), N + 1, "a tree that grows at the root")
+check_eq(m.vals(m.chain(4)), [0, 1, 2, 3], "values in order")
+
+check_eq(m.caller_keeps(), [[100, 55, 2], [1, 2]], "a mut parameter: the caller's value is unchanged")
+check_eq(m.twice(), [5, 1, 1], "the same value in two fields")
+check_eq(m.twice_assigned(), ["root", "changed", "leaf"], "the overwritten value in two fields")
+check_eq(m.copies_stay(), [[2, 9], [1], [1], [1]], "copies taken before stay as they were")
+check_eq(m.wrap_any(), 6, "a field of any type")
+check_eq(m.fail_index([1]), [0, 11, 2], "an argument that raises leaves the variable as it was")
+check_eq(m.with_calls(), [4, 4, 3, 2], "a call that changes the value first")
+check_eq(m.in_block(), [2, 50, 3, 50], "an assignment inside a block expression")
+check_compiled(repr(m.chain), "<native function 'chain'>", "chain is compiled")

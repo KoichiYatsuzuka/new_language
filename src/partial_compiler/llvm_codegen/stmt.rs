@@ -128,7 +128,7 @@ impl<'a> GenCtx<'a> {
                 if self.gen_str_local_assign(name, value) {
                     return;
                 }
-                let (v, vt) = self.gen_expr(value);
+                let (v, vt) = self.gen_assigned_value(name, value);
                 if let Some((ptr, st)) = self.locals.get(name).cloned() {
                     let coerced = match st {
                         Ty::Int   => self.to_i64(&v, vt),

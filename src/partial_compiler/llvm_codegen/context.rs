@@ -99,6 +99,9 @@ impl<'a> GenCtx<'a> {
             binding_mut:           HashMap::new(),
             fresh_regs:            HashSet::new(),
             built_regs:            HashSet::new(),
+            overwritten_cands:     HashSet::new(),
+            overwriting:           None,
+            overwritten_regs:      HashSet::new(),
             built_blocks:          HashMap::new(),
             owned_built:           HashMap::new(),
             str_built:             HashMap::new(),
@@ -363,7 +366,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 値の配列（`[n x { i64, i64 }]`・`ArArg`）をスタックに作り、その引数と作りたてのフラグ（bit i+1 = 値 i）・生成の結果のフラグ
-    /// （bit i = 値 i・`built_regs`）を返す。数はボックスに入れない。
+    /// （bit i = 値 i・`built_regs`）を返す。数はボックスに入れない。生成の結果のフラグだけが立つ値は、代入が書き換える変数の今の値
+    /// （`overwritten_args.rs`）。
     pub(super) fn spill_args(&mut self, vals: &[(String, Ty)]) -> (String, u32, u32) {
         self.spill_args_with(vals, false)
     }
@@ -407,7 +411,7 @@ impl<'a> GenCtx<'a> {
             .enumerate()
             .take(31)
             .filter(|(_, (kind, v))| *kind == 0 && self.built_regs.contains(v))
-            .fold(0u32, |m, (i, _)| m | 1 << i);
+            .fold(self.overwritten_mask(&words), |m, (i, _)| m | 1 << i);
         let arr = if n == 0 {
             "ptr null".to_string()
         } else {

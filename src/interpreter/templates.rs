@@ -150,7 +150,7 @@ impl Interpreter {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
                 };
                 let evaled = call_args.into_evaled(self)?;
-                self.exec_fn_evaled(fn_val, &evaled, None, "<template_fn>", None)
+                self.exec_fn_evaled(fn_val, &evaled, None, None)
             }
             Value::TemplateClass(tmpl) => {
                 // テンプレートクラス: 制約を検証し、展開時に作った具体化（普通のクラス）をインスタンス化する。

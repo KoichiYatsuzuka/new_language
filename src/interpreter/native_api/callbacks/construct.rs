@@ -1,6 +1,7 @@
 // native_api/callbacks/construct.rs — インスタンスの生成・生成コードの直接呼び出しのガード・新しい値の引き渡し。
 
 use super::*;
+use crate::interpreter::classes::ArgOrigins;
 
 /// 型検査の注釈でレシーバのクラスを決めた直接呼び出しの前のガード（`method_guard`・native_object_access_plan.md 3-2・D-2）。
 ///
@@ -121,7 +122,8 @@ pub(super) extern "C-unwind" fn ar_construct_args(
 
 /// `construct_args_built`（object_memory_plan.md 3-1 の ⅳ の ①）: [`ar_construct_args`] に、引数が生成の式の結果かのフラグ `built`（bit i = 引数 i・
 /// 作りたてのフラグ `fresh` と違って bit 0 から）を足したもの。フラグの付いた引数は、入れ子の値まで誰とも共有していないと分かれば束縛と格納の
-/// 走査を省く（`Interpreter::store_auto_init`）。直接格納で作れないクラスはフラグを使わない（従来の経路）。
+/// 走査を省く（`Interpreter::store_auto_init`）。直接格納で作れないクラスはフラグを使わない（従来の経路）。`fresh` が立たず `built` だけ立つ引数は、
+/// 代入が書き換える変数の今の値（[`arg_origins`]）。
 #[allow(clippy::too_many_arguments)]
 pub(super) extern "C-unwind" fn ar_construct_args_built(
     cell: *mut u64,
@@ -156,7 +158,7 @@ pub(super) extern "C-unwind" fn ar_construct_args_built(
                     })
             };
             let take = |i: usize| (ar_arg_value(&args[i], fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0), mask_arg_is_mut(mut_mask, i));
-            if let Some(r) = interp.construct_direct(&cls, args.len(), casts, take, built) {
+            if let Some(r) = interp.construct_direct(&cls, args.len(), casts, take, arg_origins(fresh, built)) {
                 return finish_construct(r);
             }
         }
@@ -244,7 +246,7 @@ fn init_slots_of(
     // ⚠ 作ったばかりのインスタンスは利用者のコードから届かないので、書くために借りたまま格納してよい（`instantiate_evaled` と同じ）
     let r = {
         let mut inst = rc.borrow_mut();
-        interp.store_auto_rest(&mut inst, args.len(), casts, take, built, skip)
+        interp.store_auto_rest(&mut inst, args.len(), casts, take, arg_origins(fresh, built), skip)
     };
     match r {
         None => 0,
@@ -254,6 +256,14 @@ fn init_slots_of(
             1
         }
     }
+}
+
+/// 生成コードのフラグ `fresh`（bit i+1 = 引数 i は作りたて）と `built`（bit i = 引数 i）から、引数の出どころを作る。生成の結果はいつも作りたてなので、
+/// `built` だけが立つ引数は、代入 `x = C(.., x, ..)` が書き換える変数 `x` の今の値（`llvm_codegen/overwritten_args.rs`・open_bugs.md の #6・
+/// 2026-12-23）。変数のスロットと取り出した引数で、参照カウントは 2 になる。
+fn arg_origins(fresh: u32, built: u32) -> ArgOrigins {
+    let made = fresh >> 1;
+    ArgOrigins { built: built & made, overwritten: built & !made }
 }
 
 /// 生成の引数 1 つ（`ArArg`）の値。ハンドルは作りたてのフラグ `fresh` があればスロットから取り出す（[`take_handle`]）。種類 3（`list` の借りた

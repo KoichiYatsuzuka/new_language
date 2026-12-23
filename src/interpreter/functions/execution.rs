@@ -81,7 +81,7 @@ impl Interpreter {
     }
 
     /// いちばん内側の呼び出しの名前（トップレベルなら `None`）。名前のスタック（汎用の経路）とコールスタックの段の記録
-    /// （[`crate::vm::run::CallFrame::name`]）を合わせて読む（call_speed_plan.md 1-1）。
+    /// （呼ばれる側のチャンクの [`crate::vm::Chunk::fn_name`]）を合わせて読む（call_speed_plan.md 1-1）。
     /// どちらも積んだ逆の順にしか降ろさないので、名前を積んだ後に積んだ段（段の数が名前に添えた数より多い）があれば、その最上段が
     /// いちばん内側。
     pub(crate) fn current_call_name(&self) -> Option<&str> {
@@ -90,8 +90,7 @@ impl Interpreter {
             None => (None, 0),
         };
         match self.vm_frames.last() {
-            // SAFETY: [`crate::vm::run::CallFrame::name`] の doc（呼んだ側のチャンクの名前で、段より長く生きる）
-            Some(f) if self.vm_frames.len() > frames_below => Some(unsafe { &*f.name }),
+            Some(f) if self.vm_frames.len() > frames_below => Some(&f.callee.fn_name),
             _ => named,
         }
     }
@@ -237,6 +236,7 @@ impl Interpreter {
             }
             let ret = fn_val.return_type.as_deref().map(|a| crate::ast::c_abi_base_type(a).unwrap_or(a));
             c.ret_float = ret == Some("float");
+            c.fn_name = fn_val.name.clone();
             // 入れ子の関数の `__qualname__`（`outer.<locals>.inner`・タスク 1-14）。
             let outer = match &fn_val.qualname {
                 Some(q) => q.to_string(),
@@ -815,7 +815,6 @@ impl Interpreter {
         mut buf: Vec<Value>,
         base: usize,
         self_val: &Option<Value>,
-        fn_name: &str,
         call_span: Option<Span>,
         // クロージャの捕捉環境（#27-d 段階 2b）。可変キャプチャのセルを共有するために渡す。
         captured_env: Option<&std::collections::HashMap<String, CapturedVar>>,
@@ -823,7 +822,7 @@ impl Interpreter {
         owner: Option<Rc<crate::interpreter::ClassValue>>,
     ) -> Result<Value, String> {
         let prev_class = self.vm_enter_class(self_val, owner);
-        self.push_call_name(fn_name);
+        self.push_call_name(&chunk.fn_name);
         let result = crate::vm::run(self, chunk, &mut buf, base, captured_env);
         self.pop_call_name();
         self.leave_class(prev_class);
@@ -831,7 +830,7 @@ impl Interpreter {
         self.vm_stack = buf;
         match result {
             Ok(v) => Ok(v),
-            Err(e) => Err(self.vm_call_failed(e, fn_name, call_span.as_ref())),
+            Err(e) => Err(self.vm_call_failed(e, &chunk.fn_name, call_span.as_ref())),
         }
     }
 
@@ -920,7 +919,6 @@ impl Interpreter {
         split: usize,
         mut_mask: u32,
         node_id: u32,
-        fn_name: &str,
         span_idx: u32,
         call_span: Option<&Span>,
     ) -> Result<crate::vm::run::EnterCall, String> {
@@ -930,11 +928,11 @@ impl Interpreter {
             if LOCAL {
                 return Ok(crate::vm::run::EnterCall::NotTaken);
             }
-            return self.vm_enter_fn_shaped(buf, split, mut_mask, fn_name, span_idx, call_span, None);
+            return self.vm_enter_fn_shaped(buf, split, mut_mask, span_idx, call_span, None);
         }
         let fv = Rc::clone(fv.rc());
         let result_at = if LOCAL { split } else { split - 1 };
-        self.vm_enter_fn_owned(buf, fv, split, result_at, mut_mask, node_id, fn_name, span_idx, call_span)
+        self.vm_enter_fn_owned(buf, fv, split, result_at, mut_mask, node_id, span_idx, call_span)
     }
 
     /// [`Self::vm_enter_fn`] の本体: 関数 `fv`（引数の数は仮引数と同じと確かめ済み）の段を積む。戻り値は `buf[result_at]` に置く。
@@ -950,7 +948,6 @@ impl Interpreter {
         result_at: usize,
         mut_mask: u32,
         node_id: u32,
-        fn_name: &str,
         span_idx: u32,
         call_span: Option<&Span>,
     ) -> Result<crate::vm::run::EnterCall, String> {
@@ -978,7 +975,7 @@ impl Interpreter {
         debug_assert!(self.class_call_ctx.is_none());
         let at = FrameAt { split, result_at, take_recv: false, span_idx, call_span };
         let prev_globals = self.switch_globals(fv.globals);
-        self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mut_mask, node_id, fn_name, prev_globals)?;
+        self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mut_mask, node_id, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
     }
 
@@ -995,7 +992,6 @@ impl Interpreter {
         split: usize,
         mut_mask: u32,
         node_id: u32,
-        fn_name: &str,
         span_idx: u32,
         call_span: Option<&Span>,
     ) -> Result<crate::vm::run::EnterCall, String> {
@@ -1017,13 +1013,13 @@ impl Interpreter {
         // 外れたら置いた値を取り除いて `NotTaken`
         if fv.params.len() != buf.len() - split {
             insert_value(buf, split, Some(fv));
-            let r = self.vm_enter_fn_shaped(buf, split + 1, mut_mask, fn_name, span_idx, call_span, None);
+            let r = self.vm_enter_fn_shaped(buf, split + 1, mut_mask, span_idx, call_span, None);
             if matches!(r, Ok(crate::vm::run::EnterCall::NotTaken)) {
                 buf.remove(split);
             }
             return r;
         }
-        self.vm_enter_fn_owned(buf, fv, split, split, mut_mask, node_id, fn_name, span_idx, call_span)
+        self.vm_enter_fn_owned(buf, fv, split, split, mut_mask, node_id, span_idx, call_span)
     }
 
     /// `m.f(..)`（Arrow のモジュールの関数を名前空間から呼ぶ・`Op::CallMethod`）をコールスタックに積む（speed_plan.md 3-10）。
@@ -1069,7 +1065,7 @@ impl Interpreter {
             }
         };
         let recv = std::mem::replace(&mut buf[split - 1], member);
-        let r = self.vm_enter_fn::<false>(buf, split - 1, split, mut_mask, node_id, name, crate::vm::run::NO_CALL_SPAN, None);
+        let r = self.vm_enter_fn::<false>(buf, split - 1, split, mut_mask, node_id, crate::vm::run::NO_CALL_SPAN, None);
         if matches!(r, Ok(crate::vm::run::EnterCall::NotTaken)) {
             buf[split - 1] = recv;
         }
@@ -1093,7 +1089,6 @@ impl Interpreter {
         buf: &mut Vec<Value>,
         split: usize,
         mut_mask: u32,
-        fn_name: &str,
         span_idx: u32,
         call_span: Option<&Span>,
         kw: Option<&crate::vm::chunk::KwCall>,
@@ -1124,7 +1119,7 @@ impl Interpreter {
         if fv.params.iter().zip(&buf[split..]).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
             let mut evaled = self.take_evaled_buf();
             evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, crate::vm::op::arg_is_mut(mask, i))));
-            let out = self.exec_fn_bound(Rc::clone(&fv), &evaled, None, true, fn_name, call_span.cloned(), fv.owner_class.clone(), Some(chunk));
+            let out = self.exec_fn_bound(Rc::clone(&fv), &evaled, None, true, call_span.cloned(), fv.owner_class.clone(), Some(chunk));
             self.recycle_evaled(evaled);
             self.switch_globals(prev_globals);
             let out = crate::interpreter::exec::vars::coerce_binding(fv.return_type.as_deref(), out?);
@@ -1134,7 +1129,7 @@ impl Interpreter {
         }
         let plain = if Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0).is_some() { PLAIN } else { NOT_PLAIN };
         let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span };
-        self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mask, 0, fn_name, prev_globals)?;
+        self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mask, 0, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
     }
 
@@ -1290,7 +1285,7 @@ impl Interpreter {
         };
         // 既定値を省いた呼び出し（引数がレシーバを除く仮引数より少ない）は、並べ直す入口へ（speed_plan.md 3-10）
         if f.params.len() != buf.len() - split + 1 {
-            return self.vm_enter_method_shaped(buf, recv_at, take_recv, method_name, split, mut_mask, recv_mut, f, None);
+            return self.vm_enter_method_shaped(buf, recv_at, take_recv, split, mut_mask, recv_mut, f, None);
         }
         let (chunk, plain) = match self.trivial_bind_chunk(&f, &buf[split..], 1, mut_mask) {
             Some(c) => (c, PLAIN_NO_BIND),
@@ -1307,7 +1302,7 @@ impl Interpreter {
         let at = FrameAt { split, result_at, take_recv, span_idx: crate::vm::run::NO_CALL_SPAN, call_span: None };
         // インスタンスメソッドのクラスの文脈はレシーバから決まる（段の `self_val`・`class_context`）
         let prev_globals = self.switch_globals(f.globals);
-        self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mut_mask, node_id, method_name, prev_globals)?;
+        self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mut_mask, node_id, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
     }
 
@@ -1328,7 +1323,7 @@ impl Interpreter {
         };
         // レシーバの可変性は展開前の引数の個数で読む（`Op::CallMethodKw` の汎用の経路と同じ・6-1）
         let recv_mut = crate::vm::op::recv_is_mut(kc.mut_mask, kc.argc as usize);
-        self.vm_enter_method_shaped(buf, split - 1, true, method_name, split, kc.mut_mask, recv_mut, f, Some(kc))
+        self.vm_enter_method_shaped(buf, split - 1, true, split, kc.mut_mask, recv_mut, f, Some(kc))
     }
 
     /// 名前つき引数・既定値を省いたメソッドの呼び出しを、宣言の順の位置引数に並べ直してコールスタックに積む（speed_plan.md 3-10）。
@@ -1345,7 +1340,6 @@ impl Interpreter {
         buf: &mut Vec<Value>,
         recv_at: usize,
         take_recv: bool,
-        method_name: &str,
         split: usize,
         mut_mask: u32,
         recv_mut: bool,
@@ -1373,7 +1367,7 @@ impl Interpreter {
         if f.params[1..].iter().zip(&buf[split..]).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
             let mut evaled = self.take_evaled_buf();
             evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, crate::vm::op::arg_is_mut(mask, i))));
-            let out = self.exec_fn_bound(Rc::clone(&f), &evaled, Some(obj), recv_mut, method_name, None, None, Some(chunk));
+            let out = self.exec_fn_bound(Rc::clone(&f), &evaled, Some(obj), recv_mut, None, None, Some(chunk));
             self.recycle_evaled(evaled);
             self.switch_globals(prev_globals);
             let out = crate::interpreter::exec::vars::coerce_binding(f.return_type.as_deref(), out?);
@@ -1383,7 +1377,7 @@ impl Interpreter {
         }
         let plain = if Self::plain_chunk(&f, &self.annotations, &buf[split..], 1).is_some() { PLAIN } else { NOT_PLAIN };
         let at = FrameAt { split, result_at, take_recv, span_idx: crate::vm::run::NO_CALL_SPAN, call_span: None };
-        self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mask, 0, method_name, prev_globals)?;
+        self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mask, 0, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
     }
 
@@ -1407,7 +1401,6 @@ impl Interpreter {
         recv_mut: bool,
         mut_mask: u32,
         node_id: u32,
-        fn_name: &str,
         prev_globals: u32,
     ) -> Result<(), String> {
         // 引数がどれも確かめの要らない形なら（`plain`・`plain_chunk`）、引数のコピーの判定は要らない（レシーバの規則だけ残す・
@@ -1435,7 +1428,7 @@ impl Interpreter {
         // ⚠ 呼び出し名は名前のスタックに積まない（段の記録の `name` が持つ・call_speed_plan.md 1-1）
         if let Err(e) = crate::vm::run::enter_depth(self) {
             // `vm::run` の入口で止まったときと同じ（`run_vm_method` のエラーの経路）
-            let e = self.vm_frame_exit_failed(buf, base, e, fn_name, at.call_span);
+            let e = self.vm_frame_exit_failed(buf, base, e, &chunk.fn_name, at.call_span);
             self.switch_globals(prev_globals);
             return Err(e);
         }
@@ -1463,7 +1456,6 @@ impl Interpreter {
             prev_globals,
             at.result_at,
             at.span_idx,
-            fn_name as *const str,
         );
         if let Some(c) = cells {
             debug_assert!(self.vm_next_cells.is_empty());
@@ -1496,7 +1488,7 @@ impl Interpreter {
 
     /// コールスタックの段がエラー `e` で抜ける（`run_vm_method` のエラーの経路と同じ順）: 呼ばれた
     /// 側の枠を捨て、トレースバックの枠を足したエラーを返す。⚠ 大域は呼ぶ側が戻す（汎用の経路でも `run_direct` が戻していた）。
-    /// `fn_name` は抜ける段の呼び出し名。⚠ 段の記録は降ろした後に呼ぶ（呼んだ側の枠の名前は `build_caller_frame` が
+    /// `fn_name` は抜ける段の関数の名前。⚠ 段の記録は降ろした後に呼ぶ（呼んだ側の枠の名前は `build_caller_frame` が
     /// [`Self::current_call_name`] から読む・call_speed_plan.md 1-1）。
     #[cfg(feature = "vm")]
     #[cold]
@@ -1529,7 +1521,6 @@ impl Interpreter {
         args: &mut [Value],
         mut_mask: u32,
         node_id: u32,
-        fn_name: &str,
         call_span: &Span,
     ) -> Result<Option<Value>, String> {
         let Some(chunk) = self.direct_chunk(fn_val, args, 0) else { return Ok(None) };
@@ -1538,7 +1529,7 @@ impl Interpreter {
             Some(c) => Some(c),
             None => fn_val.owner_class.clone(),
         };
-        let out = self.run_direct(fn_val, &chunk, None, false, args, mut_mask, node_id, fn_name, Some(call_span.clone()), owner);
+        let out = self.run_direct(fn_val, &chunk, None, false, args, mut_mask, node_id, Some(call_span.clone()), owner);
         Ok(Some(out?))
     }
 
@@ -1565,7 +1556,7 @@ impl Interpreter {
         // レシーバの持ち方は汎用の経路と同じ: 積み場のレシーバは取り出し（`CallMethod`）、枠の変数のレシーバは写す（`CallMethodLocal`）
         let obj = if take_recv { std::mem::replace(recv, Value::None) } else { recv.clone() };
         // インスタンスメソッドのクラスの文脈は `run_vm_method` がレシーバから張る（`exec_fn_evaled_recv` と同じく `class_call_ctx` は取らない）
-        let out = self.run_direct(&f, &chunk, Some(obj), recv_mut, args, mut_mask, node_id, method_name, None, None);
+        let out = self.run_direct(&f, &chunk, Some(obj), recv_mut, args, mut_mask, node_id, None, None);
         Ok(Some(out?))
     }
 
@@ -1722,7 +1713,6 @@ impl Interpreter {
         args: &mut [Value],
         mut_mask: u32,
         node_id: u32,
-        fn_name: &str,
         call_span: Option<Span>,
         owner: Option<Rc<crate::interpreter::ClassValue>>,
     ) -> Result<Value, String> {
@@ -1738,7 +1728,7 @@ impl Interpreter {
         };
         let out = match bound {
             Ok((buf, base)) => {
-                self.run_vm_method(chunk, buf, base, &self_val, fn_name, call_span, Some(&fn_val.captured_env), owner)
+                self.run_vm_method(chunk, buf, base, &self_val, call_span, Some(&fn_val.captured_env), owner)
             }
             Err(e) => Err(e),
         };
@@ -2065,11 +2055,15 @@ impl Interpreter {
         Ok(crate::interpreter::exec::vars::coerce_binding(p.type_ann.as_deref(), v))
     }
 
-    /// 束縛で `__cast__` が起きうるか（`let` 仮引数の型注釈とクラス名の違うインスタンス）。起きうるなら一般経路
+    /// 束縛で `__cast__` が起きうるか（`let` 仮引数の型注釈とクラス名の違う、`__cast__[T]` を持つクラスのインスタンス）。起きうるなら一般経路
     /// （`bind_args` の後の自動キャスト）へ回す（`try_fast_bind` と 10-3 が共有する判定）。
+    /// ⚠ 以前は `__cast__` を持つかを見ず、`Option[C]`・トレイトの注釈の仮引数はいつも一般経路だった（`let next: Option[Node]` の
+    ///   `head = Node(i, head)` が、合成した `__init__` を呼んで連なりを写していた・open_bugs.md の #6・2026-12-23）。
     pub(crate) fn may_cast_on_bind(p: &crate::ast::Param, v: &Value) -> bool {
-        !p.mutable
-            && matches!((&p.type_ann, v), (Some(ta), Value::Instance(rc)) if &rc.borrow().class().name != ta)
+        let (false, Some(ta), Value::Instance(rc)) = (p.mutable, &p.type_ann, v) else { return false };
+        let inst = rc.borrow();
+        let class = inst.class();
+        &class.name != ta && class.has_cast_method()
     }
 
     /// `let` 仮引数 `p` へ束縛する値。型注釈とクラスの違うインスタンスが `__cast__[型]` を持てば、それを呼んだ結果（`mut` の仮引数は変換しない）。
@@ -2186,7 +2180,6 @@ impl Interpreter {
     /// - `fn_val`: 実行する関数定義
     /// - `evaled`: 評価済み引数リスト（位置引数は `None`、キーワード引数は `Some(name)`）
     /// - `self_val`: レシーバインスタンス（メソッド呼び出し時は `Some`、通常関数は `None`）
-    /// - `fn_name`: トレースバックフレーム用の関数名
     ///
     /// 戻り値: `Ok(Value)` — `return` 値または `None`。`Err(message)` — ランタイムエラーまたは例外センチネル
     /// 関数を評価済み引数で実行する。
@@ -2200,11 +2193,10 @@ impl Interpreter {
         fn_val: Rc<FnValue>,
         evaled: &[(Option<String>, Value, bool)],
         self_val: Option<Value>,
-        fn_name: &str,
         call_span: Option<Span>,
     ) -> Result<Value, String> {
         // レシーバの可変性が分からない呼び出し: `let self` は保守的に複製する（6-1）。
-        self.exec_fn_evaled_recv(fn_val, evaled, self_val, true, fn_name, call_span)
+        self.exec_fn_evaled_recv(fn_val, evaled, self_val, true, call_span)
     }
 
     /// インタープリタからコンパイル済みの関数・メソッドへ渡す引数を、宣言（仮引数 `params`）どおりに束縛する
@@ -2290,7 +2282,6 @@ impl Interpreter {
         evaled: &[(Option<String>, Value, bool)],
         self_val: Option<Value>,
         recv_mut: bool,
-        fn_name: &str,
         call_span: Option<Span>,
     ) -> Result<Value, String> {
         // 束縛メソッド（`obj.method` を読んだ値・タスク 1-8）は実体へ回す。関数の値を呼ぶ経路は
@@ -2314,7 +2305,7 @@ impl Interpreter {
         // ⚠⚠ 本体は**定義したモジュールの大域で**走らせる（`FnValue::globals`・名前空間の分離）。
         //   失敗で抜けるときも戻す。
         let prev_globals = self.switch_globals(fn_val.globals);
-        let out = self.exec_fn_evaled_inner(fn_val, evaled, self_val, recv_mut, fn_name, call_span, owner);
+        let out = self.exec_fn_evaled_inner(fn_val, evaled, self_val, recv_mut, call_span, owner);
         self.switch_globals(prev_globals);
         let out = out?;
         Ok(crate::interpreter::exec::vars::coerce_binding(
@@ -2329,7 +2320,6 @@ impl Interpreter {
         evaled: &[(Option<String>, Value, bool)],
         self_val: Option<Value>,
         recv_mut: bool,
-        fn_name: &str,
         call_span: Option<Span>,
         owner: Option<Rc<crate::interpreter::ClassValue>>,
     ) -> Result<Value, String> {
@@ -2385,7 +2375,7 @@ impl Interpreter {
         }
         // キーワード引数・省いた引数を、宣言の順の位置引数にそろえる（2-12。そろえられない形は一般経路がエラーを出す）
         let positional = self.positional_evaled(&fn_val.params, evaled, self_val.is_some(), Some(DefaultScope::Fn(&fn_val)))?;
-        let out = self.exec_fn_bound(fn_val, positional.as_deref().unwrap_or(evaled), self_val, recv_mut, fn_name, call_span, owner, chunk_opt);
+        let out = self.exec_fn_bound(fn_val, positional.as_deref().unwrap_or(evaled), self_val, recv_mut, call_span, owner, chunk_opt);
         if let Some(v) = positional {
             self.recycle_evaled(v);
         }
@@ -2532,7 +2522,6 @@ impl Interpreter {
         evaled: &[(Option<String>, Value, bool)],
         self_val: Option<Value>,
         recv_mut: bool,
-        fn_name: &str,
         call_span: Option<Span>,
         owner: Option<Rc<crate::interpreter::ClassValue>>,
         chunk_opt: Option<Rc<crate::vm::Chunk>>,
@@ -2540,7 +2529,7 @@ impl Interpreter {
         // ── 高速バインド（タスク #4）: 単純シグネチャ + キャスト不要なら bind_args を介さず直接実行 ──
         if let Some(chunk) = &chunk_opt {
             if let Some((buf, base)) = self.try_fast_bind(&fn_val, chunk, evaled, &self_val, recv_mut)? {
-                return self.run_vm_method(chunk, buf, base, &self_val, fn_name, call_span, Some(&fn_val.captured_env), owner);
+                return self.run_vm_method(chunk, buf, base, &self_val, call_span, Some(&fn_val.captured_env), owner);
             }
         }
 
@@ -2609,7 +2598,7 @@ impl Interpreter {
                 }
             }
             Self::bind_captures(&fn_val, chunk, &mut buf, base); // #27-d
-            return self.run_vm_method(chunk, buf, base, &self_val, fn_name, call_span, Some(&fn_val.captured_env), owner);
+            return self.run_vm_method(chunk, buf, base, &self_val, call_span, Some(&fn_val.captured_env), owner);
         }
 
         // #33: ツリーウォークのフォールバックは無い。ここへ来るのは `chunk_opt` が None の
@@ -2668,10 +2657,10 @@ impl Interpreter {
                         class.name
                     ));
                 }
-                return self.run_bound_candidates(callable, evaled, receiver, &method_name, call_span);
+                return self.run_bound_candidates(callable, evaled, receiver, call_span);
             }
         }
-        self.run_bound_candidates(methods.clone(), evaled, receiver, &method_name, call_span)
+        self.run_bound_candidates(methods.clone(), evaled, receiver, call_span)
     }
 
     fn run_bound_candidates(
@@ -2679,13 +2668,12 @@ impl Interpreter {
         candidates: Vec<Rc<FnValue>>,
         evaled: &[(Option<String>, Value, bool)],
         receiver: Value,
-        method_name: &str,
         call_span: Option<Span>,
     ) -> Result<Value, String> {
         if candidates.len() == 1 {
-            self.exec_fn_evaled(candidates[0].clone(), evaled, Some(receiver), method_name, call_span)
+            self.exec_fn_evaled(candidates[0].clone(), evaled, Some(receiver), call_span)
         } else {
-            self.dispatch_overload_evaled(candidates, evaled.to_vec(), Some(receiver), method_name, call_span)
+            self.dispatch_overload_evaled(candidates, evaled.to_vec(), Some(receiver), call_span)
         }
     }
 
@@ -2694,7 +2682,6 @@ impl Interpreter {
     /// - `fn_val`: 実行する関数定義
     /// - `call_args`: 評価前の呼び出し引数リスト（AST の `CallArg`）
     /// - `self_val`: レシーバインスタンス（メソッド用）
-    /// - `fn_name`: トレースバックフレーム用の関数名
     ///
     /// 戻り値: 関数の実行結果（`exec_fn_evaled` と同じ）
     pub(crate) fn exec_fn(
@@ -2702,11 +2689,10 @@ impl Interpreter {
         fn_val: Rc<FnValue>,
         call_args: &[CallArg],
         self_val: Option<Value>,
-        fn_name: &str,
         call_span: Option<Span>,
     ) -> Result<Value, String> {
         let evaled = self.eval_call_args(call_args)?;
-        self.exec_fn_evaled(fn_val, &evaled, self_val, fn_name, call_span)
+        self.exec_fn_evaled(fn_val, &evaled, self_val, call_span)
     }
 
     /// 評価済み引数でジェネレータメソッドを実行する（VM の CallMethod 用）。`exec_generator_evaled` の本体。

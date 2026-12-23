@@ -1,0 +1,24 @@
+# frames_methods_error.ar — 言語が呼ぶメソッド（演算子・`str()`・`sorted` の `key`）の先で起きた例外でも、間の全部のフレームが
+# 関数の名前と行を持つこと（open_bugs.md の #11・#12・2026-12-23）。以前は呼んだ側のフレームが `File "", in w` だった。
+# 対になる正常系: traceback_frame_names.ar
+# expect-frames: <module>:24 by_key:22 key_of:19 __str__:15 __add__:12 boom:7
+
+fn boom(let x: int) -> int:
+    raise ValueError("deep")   # expect: runtime ValueError "deep"
+
+class C:
+    let n: int
+    fn __add__(let self, let o: int) -> int:
+        return boom(o)
+    fn __str__(let self) -> str:
+        # `self + 1` は `__add__` を呼ぶ
+        return repr(self + 1)
+
+fn key_of(let x: int) -> int:
+    let c = C(x)
+    return len(str(c))
+
+fn by_key(let xs: list[int]) -> list[int]:
+    return sorted(xs, key=key_of)
+
+let r = by_key([3])

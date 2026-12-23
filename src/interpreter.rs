@@ -1527,6 +1527,9 @@ impl Interpreter {
                     "  File \"{}\", in {}\n",
                     frame.file, frame.fn_name
                 ));
+            } else if frame.col == 0 {
+                // Python の中の枠は列を持たない（CPython と同じ表示）
+                out.push_str(&format!("  File \"{}\", line {}, in {}\n", frame.file, frame.line, frame.fn_name));
             } else {
                 out.push_str(&format!(
                     "  File \"{}\", line {}, col {}, in {}\n",
