@@ -455,7 +455,7 @@ fn run_task(
     // #25 と同じ規約: フォールバックは存在しない（#33 でツリーウォーク経路ごと削除）。
     ThreadResult {
         value: None,
-        error: Some("VmForceError: cannot compile async task body to bytecode".to_string()),
+        error: Some(crate::vm::not_runnable("async task body")),
     }
 }
 

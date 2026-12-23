@@ -25,7 +25,7 @@ Two layers, maintained differently:
 - `scripts/` — 検証・計測スクリプト（何をいつ走らせるかは `CLAUDE.md`）。`generate-codebase-map.ps1` もここ
 
 ### src/ — Rust implementation (primary)
-- Root files: `main.rs` thin entry of `arrow.exe` (calls `lib.rs`'s `main`); `lib.rs` module tree, CLI and run pipeline (`run_program` = `prepare` + `run_prepared`); `program_image.rs` / `image_codec.rs` the processed form of a standalone program that is read at start-up instead of its sources (full_compile_plan.md 6-2); `repl.rs` REPL; `token.rs` Token enum + Span;
+- Root files: `main.rs` thin entry of `arrow.exe` (calls `lib.rs`'s `main`); `lib.rs` module tree and run pipeline (`run_program` = `cli::prepare` + `run_prepared`); `cli.rs` what only `arrow.exe` uses (command line, `prepare` = lex/parse/expand/check, `--compile`…, feature `vm` only); `program_image.rs` / `image_codec.rs` the processed form of a standalone program that is read at start-up instead of its sources (full_compile_plan.md 6-2); `repl.rs` REPL; `token.rs` Token enum + Span;
   `ast/` AST node definitions; `interpreter.rs` re-export shim for `interpreter/`;
   `module_path.rs` **the import search rule** (CPython: absolute from the entry dir, relative from the
   file) and per-file module names — shared by the parser (every `[lang]`) and the runtime;
@@ -93,6 +93,12 @@ built for `wasm32-unknown-unknown`. A separate crate because the root package de
 `analyze.rs` turns a parse + type-check into the JSON the extension consumes; `wasm.rs` is the
 plain `extern "C"` ABI (no `wasm-bindgen`, so no extra toolchain).
 
+### crates/arrow-core/ — the runtime lib without the VM
+Only a `Cargo.toml`: the same `src/` compiled as a second package with the feature `vm` off (full_compile_plan.md 6-3, D-20).
+Bytecode, its compiler, `cli.rs`, the REPL and the debugger's window are left out; `src/vm/absent.rs` supplies the names the
+rest still mentions (`Chunk` is a type without values). A package of its own because cargo merges the features of one package
+within a build. `scripts/standalone_core.ps1` runs the standalone programs on it.
+
 ### crates/arrow-runtime/ — the auxiliary DLL (`arrow_runtime.dll`)
 A workspace member (`cargo build --release -p arrow-runtime`) that wraps the root lib as a cdylib exporting only
 `arrow_run_entry` (run an entry `.arc`) and `arrow_runtime_version` (full_compile_plan.md 3-3). All logic is `arrow::run_entry` /
@@ -125,20 +131,21 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (483 files, 214644 lines)
+src/  (488 files, 214873 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (344)
   ast.rs (2011)
   bundle.rs (171)
   cb_count.rs (123)
+  cli.rs (697)
   decl_names.rs (246)
   diag_out.rs (302)
   expr_walk.rs (200)
   image_codec.rs (736)
   import_fs.rs (575)
   interpreter.rs (1583)
-  lib.rs (1250)
+  lib.rs (577)
   main.rs (5)
   mem_dll.rs (440)
   module_path.rs (332)
@@ -215,7 +222,7 @@ src/  (483 files, 214644 lines)
     cs_proc_runtime.rs (176)
     cs_proc_runtime_stub.rs (52)
     cs_values.rs (505)
-    debugger.rs (569)
+    debugger.rs (581)
     event_loop.rs (291)
     exceptions.rs (333)
     ffi_boundary.rs (617)
@@ -235,7 +242,7 @@ src/  (483 files, 214644 lines)
     str_methods.rs (623)
     templates.rs (295)
     tw_stats.rs (311)
-    vm_toplevel.rs (464)
+    vm_toplevel.rs (462)
     classes/
       async_manager_methods.rs (102)
       builtin_member_methods.rs (166)
@@ -298,7 +305,7 @@ src/  (483 files, 214644 lines)
     functions/
       args.rs (311)
       deepcopy.rs (445)
-      execution.rs (2820)
+      execution.rs (2848)
       mod.rs (9)
       overload.rs (211)
       deepcopy/
@@ -397,7 +404,7 @@ src/  (483 files, 214644 lines)
       expressions/
         escape.rs (230)
     value/
-      callables.rs (1357)
+      callables.rs (1358)
       class_ptr.rs (467)
       coll_ref.rs (689)
       collections.rs (759)
@@ -738,24 +745,28 @@ src/  (483 files, 214644 lines)
       annotation.rs (353)
       builtin_type_names_tests.rs (50)
   vm/
+    absent.rs (103)
+    call_mask.rs (68)
     chunk.rs (518)
+    depth.rs (23)
     disasm.rs (245)
-    mod.rs (34)
-    op.rs (763)
+    mod.rs (77)
+    op.rs (617)
     op_prof.rs (280)
     peephole.rs (461)
-    run.rs (981)
+    run.rs (965)
     run_report.rs (65)
+    type_tag.rs (90)
     compiler/
       block_expr.rs (464)
       calls.rs (638)
       control.rs (379)
-      decls.rs (401)
+      decls.rs (430)
       diag.rs (147)
       emit.rs (967)
-      entry.rs (749)
+      entry.rs (720)
       expr.rs (813)
-      mod.rs (669)
+      mod.rs (670)
       mode_tests.rs (35)
       stmt.rs (1135)
       stmt_assign.rs (511)
@@ -911,11 +922,12 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   speed_modes.ps1 (431)
   speed_vs_python.ps1 (188)
   stale_doc_refs.ps1 (174)
-  standalone_gate.ps1 (623)
+  standalone_core.ps1 (60)
+  standalone_gate.ps1 (634)
   str_append_bench.ps1 (31)
   structure_check.ps1 (23)
   syntax_cov.ps1 (220)
-  test_build_gate.ps1 (86)
+  test_build_gate.ps1 (98)
   tw_stats.ps1 (108)
   type_obligations.ps1 (171)
 
@@ -937,7 +949,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (970)
+  full_compile_log.md (1073)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
@@ -974,7 +986,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 
 (repo root)
   ar_config.json (38)
-  CLAUDE.md (243)
+  CLAUDE.md (245)
   README.md (331)
 ```
 _Generated 2026-12-24 by generate-codebase-map.ps1_

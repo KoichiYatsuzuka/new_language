@@ -9,6 +9,9 @@ description: Use when modifying src/interpreter/ — the tree-walk interpreter (
 **Input**: `Vec<Stmt>` AST
 **Output**: side effects + final `Value`
 
+⚠ The same sources are also built without the VM (`crates/arrow-core`, feature `vm` off; full_compile_plan.md 6-3): code here that
+names `vm::op` / `vm::run` / a chunk needs `#[cfg(feature = "vm")]` or a name in `src/vm/absent.rs`. See the `partial-compile` skill.
+
 Execution is split across two entry points: `exec(stmt)` for statements and `eval(expr)` for expressions.
 
 ---

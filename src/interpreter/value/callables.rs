@@ -208,6 +208,7 @@ impl Drop for GenLink {
 pub(crate) enum GenBody {
     /// ⚠⚠ **共有スタックは使えない**。中断中もオペランドスタックを保持するので、`buf` を自前で持つ（CPython が `gi_iframe` に記憶域を持つ
     /// のと同じ理由）。
+    #[cfg(feature = "vm")]
     Vm {
         chunk: std::rc::Rc<crate::vm::Chunk>,
         /// **自前の** ローカル＋オペランドスタック。

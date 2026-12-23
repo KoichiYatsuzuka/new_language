@@ -357,7 +357,7 @@ if ($MockBuild) {
 } else {
     Write-Host ("== build: arrow.exe {0} <test>.ar -o <dir> ==" -f $buildFlag) -ForegroundColor Cyan
     # 最初の 1 件で、ビルドのコマンドがあるかを見る（無い exe は `--standalone` を利用者の引数として読み、別のエラーで止まる）
-    $probe = New-SgBuildItem $entries[$targets[0]]
+    $probe = New-SgBuildItem $entries[$all[0]]
     Invoke-SgProcesses @($probe) 1 $BuildTimeoutSec
     if (-not (Test-Path (Join-Path $probe.E.Out "$($probe.E.Stem).exe"))) {
         $buildAvailable = $false
@@ -372,6 +372,13 @@ if ($MockBuild) {
     }
 }
 $tBuild = $sw.Elapsed.TotalSeconds
+# ⚠ 作業フォルダが途中で消されていないか。目標 2 は exe を約 10 GB 書くので、ドライブの空きが減ると、Windows のストレージ センサーなどが一時フォルダを
+#   掃除しうる（写したソースが消え、全部が落ちたように数えた・6-3）
+$gone = @(@('src', 'data', 'res', 'tmp') | Where-Object { -not (Test-Path (Join-Path $base $_)) })
+if ($gone.Count -gt 0) {
+    Write-Host "something deleted parts of the work folder while the tests were built ($($gone -join ', ') under $base); free some disk space or split the run with -Only" -ForegroundColor Red
+    exit 2
+}
 
 # 外部言語のテスト: ビルドがエラーで止まること（D-1）
 $d1Violations = @()
@@ -507,7 +514,11 @@ $runItems = @($runnable | ForEach-Object {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if ($runItems.Count -gt 0) {
     Write-Host ("== run: {0} test(s){1} ==" -f $runItems.Count, $(if ($LooseEnv) { ' (LooseEnv: the environment is not narrowed)' } else { '' })) -ForegroundColor Cyan
-    Invoke-SgProcesses $runItems $Jobs $TimeoutSec
+    # ⚠ 同じテストの 2 回（Python のある環境と無い環境）は同じ作業ディレクトリを使うので、同時に走らせない（テストが書くファイルを
+    #   互いに壊し、`built_in.ar` がときどき落ちた・6-3）
+    foreach ($batch in @(@($runItems | Where-Object { -not $_.NoPy }), @($runItems | Where-Object { $_.NoPy }))) {
+        if ($batch.Count -gt 0) { Invoke-SgProcesses $batch $Jobs $TimeoutSec }
+    }
 }
 $tRun = $sw.Elapsed.TotalSeconds
 

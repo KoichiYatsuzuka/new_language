@@ -253,6 +253,7 @@ impl Interpreter {
 
     /// ジェネレータ本体に対応する VM Chunk を取得（なければコンパイルしてキャッシュ, タスク #8）。
     /// `get_or_compile_chunk` の `GeneratorFnValue` 版。`Weak` でアドレス再利用を弾く。
+    #[cfg(feature = "vm")]
     fn get_or_compile_gen_chunk(
         &mut self,
         gen_fn: &Rc<GeneratorFnValue>,
@@ -311,6 +312,7 @@ impl Interpreter {
         // 本体は定義したモジュールの大域で走らせる（`FnValue::globals` と同じ・名前空間の分離）。
         let prev_globals = self.switch_globals(prod.globals);
         let outcome = match &mut prod.body {
+            #[cfg(feature = "vm")]
             GenBody::Vm { chunk, buf, frame } => {
                 use crate::vm::run::{resume_frame, resume_frame_throwing, Frame, RunOutcome};
                 let chunk = chunk.clone();
@@ -731,6 +733,7 @@ impl Interpreter {
         }
     }
 
+    #[cfg(feature = "vm")]
     fn make_vm_generator(
         &mut self,
         gen_fn: &Rc<GeneratorFnValue>,
@@ -908,6 +911,7 @@ impl Interpreter {
     /// 積み場を `split - 1` まで縮める。真なら関数の値は呼んだ側の枠の変数（`Op::CallLocal`・call_speed_plan.md 3-1）で、戻り値は
     /// 引数の始まり（`split`）に置く。エラーなら `split` まで縮める。⚠ 真のときは並べ直す入口（既定値を省いた呼び出し）へ行かず
     /// `NotTaken`（呼ぶ側が関数の値を積んでから `Op::Call` と同じ経路で呼ぶ）。
+    #[cfg(feature = "vm")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn vm_enter_fn<const LOCAL: bool>(
         &mut self,
@@ -935,6 +939,7 @@ impl Interpreter {
 
     /// [`Self::vm_enter_fn`] の本体: 関数 `fv`（引数の数は仮引数と同じと確かめ済み）の段を積む。戻り値は `buf[result_at]` に置く。
     /// 近道に載らなければ何も変えずに `NotTaken`。`Op::CallGlobal` は大域から引いた関数をそのまま渡す（call_speed_plan.md 3-1）。
+    #[cfg(feature = "vm")]
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn vm_enter_fn_owned(
@@ -980,6 +985,7 @@ impl Interpreter {
     /// `Op::CallGlobal`（大域の関数を積まずに呼ぶ・call_speed_plan.md 3-1）の段を積む: 大域の索引キャッシュ `cache` が当たり、
     /// 値が関数なら積んで `Entered`（戻り値は引数の始まり `split` に置く。既定値を省いた呼び出しは並べ直す入口が `Done` も返す）。
     /// ほか（キャッシュが外れた・関数でない・近道に載らない）は何も変えずに `NotTaken`（呼ぶ側が `Op::LoadGlobal` と同じ手順で値を引き、`Op::Call` の経路で呼ぶ）。
+    #[cfg(feature = "vm")]
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn vm_enter_global_fn(
@@ -1028,6 +1034,7 @@ impl Interpreter {
     ///   （汎用の経路が呼ぶ・エラーを出す）。積めなかったらレシーバのスロットを名前空間に戻す。
     /// 引いた関数は呼び出しの場所に覚える（`cache`・`Chunk::ns_fns`）。名前空間のコピー（`members`）から読む名前は、その名前空間の
     /// 間は変わらない（関数・`let` / `const`）。`mut` の名前（`NsLive::Globals` の集合・読むたびに元から引く）は覚えない。
+    #[cfg(feature = "vm")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn vm_enter_module_fn(
         &mut self,
@@ -1078,6 +1085,7 @@ impl Interpreter {
     /// [`Self::vm_enter_method_shaped`] と共有する）。
     /// ⚠ `__cast__` の要る引数があれば（既定値はもう評価してあるので）、そこからは汎用の経路と同じ `exec_fn_bound` で呼んで `Done`。
     // ⚠ 引数の数がちょうどの呼び出し（`vm_enter_fn` / `vm_enter_method`）に展開しない（展開した版は位置引数のメソッドが 153 → 177 ns）
+    #[cfg(feature = "vm")]
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn vm_enter_fn_shaped(
@@ -1136,6 +1144,7 @@ impl Interpreter {
     /// 名前つきの表は呼び出しの場所に覚える（`KwCall::plan`・定義サイト `shared` の弱い参照で同じ定義かを確かめる）。
     /// ⚠ 表は呼ぶ側の `order`（`KW_MISSING` で埋めて渡す）に書く。`Option<[u8; 32]>` を返すと、1〜8 バイトずつ書いた表を戻り値へ
     ///   16 バイトずつ写す形になって止まっていた（既定値を省く呼び出しの 4%・call_speed_plan.md 5-1）。
+    #[cfg(feature = "vm")]
     fn shape_order(
         rest: &[crate::ast::Param],
         argc: usize,
@@ -1185,6 +1194,7 @@ impl Interpreter {
     /// 引数を宣言の順に並べ直す（`buf[split..]` の `argc` 個 → `n` 個・省いた所は空き）。値を移すだけで利用者のコードは走らない。
     /// 返すのは（並べ直した引数の `mut` の値かのフラグ, 省いた仮引数のフラグ）。既定値は保守的に `mut`（`positional_evaled` と同じ）。
     /// ⚠ 重ならない引数のフラグ（4-6）は書いた順のものなので使わない（汎用の経路でも、並べ直した後の並びにはフラグが当たらない）。
+    #[cfg(feature = "vm")]
     fn apply_shape(
         buf: &mut Vec<Value>,
         split: usize,
@@ -1225,6 +1235,7 @@ impl Interpreter {
 
     /// 省いた引数（`missing` のフラグ）の既定値を、仮引数の順に評価して `buf[split + i]` に置く（`positional_evaled` と同じ）。
     /// ⚠ 呼ぶ側が呼ばれる関数の大域に差し替えてから呼ぶ（既定値は定義したモジュールの大域で評価する）。
+    #[cfg(feature = "vm")]
     fn eval_missing_defaults(
         &mut self,
         buf: &mut [Value],
@@ -1259,6 +1270,7 @@ impl Interpreter {
     /// コールスタックへメソッドの段を積む（[`Self::vm_enter_fn`] のメソッド版・判定は [`Self::try_call_method_direct`] と同じ）。
     /// `recv_at` はレシーバの位置（`take_recv` なら積み場から取り出す〔`CallMethod`〕、偽なら枠の変数を写す〔`CallMethodLocal`〕）。
     /// エラーなら呼ぶ側が積み場を戻り値の位置（`take_recv` なら `split - 1`、偽なら `split`）まで縮める。
+    #[cfg(feature = "vm")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn vm_enter_method(
         &mut self,
@@ -1301,6 +1313,7 @@ impl Interpreter {
 
     /// `o.m(x=..)`（`Op::CallMethodKw`）をコールスタックに積む（speed_plan.md 3-10）: レシーバは `buf[split - 1]`（積み場から取り出す）。
     /// 判定は [`Self::vm_enter_method`] と同じ（IC の当たる単一の公開メソッド）、並べ直しは [`Self::vm_enter_method_shaped`]。
+    #[cfg(feature = "vm")]
     pub(crate) fn vm_enter_method_kw(
         &mut self,
         buf: &mut Vec<Value>,
@@ -1324,6 +1337,7 @@ impl Interpreter {
     /// 既定値を評価する → 束縛する（インスタンスメソッドのクラスの文脈はレシーバから張る）。載らなければ何も変えずに `NotTaken`。
     /// ⚠ `__cast__` の要る引数があれば、汎用の経路と同じ `exec_fn_bound` で呼んで戻り値をレシーバの位置に置き `Done`。
     // ⚠ 引数の数がちょうどの呼び出し（`vm_enter_fn` / `vm_enter_method`）に展開しない（展開した版は位置引数のメソッドが 153 → 177 ns）
+    #[cfg(feature = "vm")]
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn vm_enter_method_shaped(
@@ -1379,6 +1393,7 @@ impl Interpreter {
     /// ⚠ 大域は呼ぶ側が差し替えてから渡す（`prev_globals`。既定値の評価を差し替えた大域で行う入口があるため）。エラーなら戻す。
     /// ⚠ `#[inline(always)]`: 呼び手（引数の数がちょうどの入口と並べ直す入口）が増えたところでインライン展開が外れ、12 個の引数を渡す
     ///   呼び出しが毎回乗った（関数の呼び出し 92 → 102 ns・speed_plan.md 3-10 の②で実測）。
+    #[cfg(feature = "vm")]
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn vm_push_frame<const HAS_SELF: bool>(
@@ -1460,6 +1475,7 @@ impl Interpreter {
     /// コールスタックの段が値を返して抜ける（`run_vm_method` → `run_direct` の後半と同じ順）: 呼ばれた側の枠を捨て、
     /// 大域を戻して、戻り値を宣言の型へ昇格する（呼び出し名とクラスの文脈は段の記録と一緒に降りている・
     /// call_speed_plan.md 1-1 / 5-5）。
+    #[cfg(feature = "vm")]
     #[inline]
     pub(crate) fn vm_frame_return(
         &mut self,
@@ -1482,6 +1498,7 @@ impl Interpreter {
     /// 側の枠を捨て、トレースバックの枠を足したエラーを返す。⚠ 大域は呼ぶ側が戻す（汎用の経路でも `run_direct` が戻していた）。
     /// `fn_name` は抜ける段の呼び出し名。⚠ 段の記録は降ろした後に呼ぶ（呼んだ側の枠の名前は `build_caller_frame` が
     /// [`Self::current_call_name`] から読む・call_speed_plan.md 1-1）。
+    #[cfg(feature = "vm")]
     #[cold]
     #[inline(never)]
     pub(crate) fn vm_frame_exit_failed(
@@ -1505,6 +1522,7 @@ impl Interpreter {
     /// ⚠ 汎用の経路の順（クラスの文脈を取る → 大域を差し替える → 束縛 → 実行 → 戻す → 戻り値の昇格）を変えないこと。
     /// ⚠ 通常のループ（`run_normal`）は同じ判定でコールスタックに段を積む（[`Self::vm_enter_fn`]）。これを使うのは段を積まない
     ///   ループ（デバッグ中の `run_stepping`・メタ関数の展開中の `run_budgeted`）だけ。
+    #[cfg(feature = "vm")]
     pub(crate) fn try_call_fn_direct(
         &mut self,
         fn_val: &Rc<FnValue>,
@@ -1529,6 +1547,7 @@ impl Interpreter {
     /// 汎用の経路の IC の当たりの経路（`call_instance_method_evaled`）と同じ判定: `copy` でない・IC がこのクラスで当たる・単一の候補・
     /// `mut self` ならレシーバが可変。⚠ 非公開のメソッドも載る（アクセスは型検査が確かめた・call_speed_plan.md 5-5）。
     /// ⚠ 通常のループは [`Self::vm_enter_method`]（`try_call_fn_direct` と同じ使い分け）。
+    #[cfg(feature = "vm")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn try_call_method_direct(
         &mut self,
@@ -1554,6 +1573,7 @@ impl Interpreter {
     /// フラグが無い・まだコンパイルしていない・`copy_stats` の計測中なら `None`（呼ぶ側は今までの [`Self::plain_chunk`] へ）。
     /// ⚠ フラグは信じる（利用者の決定 2026-11-29: `let` / `mut` のコピーとキャストは静的に決まる）。debug ビルドは、今までの確かめ
     ///   （どの引数も作り直さない値で、`float` の仮引数への `int` が無い）と突き合わせ、違えば止まる。
+    #[cfg(feature = "vm")]
     #[inline(always)]
     fn trivial_bind_chunk(&self, fn_val: &FnValue, args: &[Value], skip: usize, mut_mask: u32) -> Option<Rc<crate::vm::Chunk>> {
         if mut_mask & crate::vm::op::MASK_TRIVIAL_BIND == 0 || cfg!(feature = "copy_stats") {
@@ -1577,6 +1597,7 @@ impl Interpreter {
     /// [`Self::direct_chunk`] の確かめ（可変長・`__cast__` が起きうるか）は、この形では全部偽なので飛ばせる。
     /// ⚠ `let` の仮引数へインスタンスが来たら `__cast__` が起きうるので、値の種類だけは呼ぶたびに見る（安い確認を 1 つ残す）。
     /// ⚠ `#[inline(always)]`（呼び手が 4 つになって展開が外れ、メソッドの呼び出しの 1.3% になった）。
+    #[cfg(feature = "vm")]
     #[inline(always)]
     fn plain_chunk(
         fn_val: &FnValue,
@@ -1611,6 +1632,7 @@ impl Interpreter {
     /// メソッドの近道に載るなら呼ぶメソッド（`try_call_method_direct` と `vm_enter_method` が共有する判定）。汎用の経路の IC の当たりの経路
     /// （`call_instance_method_evaled`）と同じ: レシーバがインスタンス・`copy` でない・IC がこのクラスで当たる・公開・単一の候補・
     /// 最初の仮引数が `self`・`mut self` ならレシーバが可変。
+    #[cfg(feature = "vm")]
     fn direct_method(recv: &Value, method_name: &str, cache: &crate::ast::AttrCache) -> Option<Rc<FnValue>> {
         Self::direct_method_with(recv, method_name, cache, None)
     }
@@ -1618,6 +1640,7 @@ impl Interpreter {
     /// [`Self::direct_method`] に、呼び出しの場所の覚え書き（`Chunk::method_fns`・speed_plan.md 3-10）を足したもの。同じクラスの値なら
     /// 覚えたメソッドを返し（IC とメソッドの表の名前引きを飛ばす）、外れたら [`Self::direct_method`] と同じ判定で選んで覚える。
     /// ⚠ `mut self` のメソッドと不変のレシーバの組はレシーバごとに変わるので、当たったときも呼ぶたびに見る。
+    #[cfg(feature = "vm")]
     #[inline]
     fn direct_method_with(
         recv: &Value,
@@ -1647,6 +1670,7 @@ impl Interpreter {
     }
 
     /// [`Self::direct_method`] の判定の本体（IC とメソッドの表を引く）。
+    #[cfg(feature = "vm")]
     fn direct_method_lookup(recv: &Value, method_name: &str, cache: &crate::ast::AttrCache) -> Option<Rc<FnValue>> {
         let Value::Instance(inst_rc) = recv else { return None };
         if method_name == "copy" {
@@ -1670,6 +1694,7 @@ impl Interpreter {
 
     /// 近道に載るか（形と `__cast__`）を確かめ、載るならコンパイル済みのチャンク。`skip` はレシーバの仮引数の数（0 か 1）。
     /// ⚠ 外れる呼び出しの費用を小さくするため、引数の確かめをチャンクを引く（`Rc` を 2 つ増やす）より先にする。
+    #[cfg(feature = "vm")]
     #[inline]
     fn direct_chunk(&self, fn_val: &Rc<FnValue>, args: &[Value], skip: usize) -> Option<Rc<crate::vm::Chunk>> {
         let params = &fn_val.params;
@@ -1686,6 +1711,7 @@ impl Interpreter {
     }
 
     /// 近道の、大域を差し替えてからの束縛・実行・戻り値の昇格（`exec_fn_evaled_recv` ＋ `try_fast_bind` ＋ `run_vm_method` と同じ）。
+    #[cfg(feature = "vm")]
     #[allow(clippy::too_many_arguments)]
     fn run_direct(
         &mut self,
@@ -1722,6 +1748,7 @@ impl Interpreter {
 
     /// 近道（`run_direct`・コールスタック）のコピーの判定: コピーの判定が要る引数・レシーバがあるか（`try_fast_bind` と同じ）と、重ならない
     /// 引数のフラグ（汎用の経路の `note_disjoint_args` が置くものと同じ表から読む）。`skip` はレシーバの仮引数の数（0 か 1）。
+    #[cfg(feature = "vm")]
     fn direct_copy_plan(
         &self,
         fn_val: &FnValue,
@@ -1829,6 +1856,7 @@ impl Interpreter {
     /// ⚠ 以前は枠を引数の上に作り、引数を 1 つずつ移して `resize` で埋めていた（`resize` だけで関数の呼び出しの 8%）。
     /// ⚠ エラーなら作りかけの枠を捨てる（`buf` は `base` まで縮む）。
     /// ⚠ `#[inline(always)]`（`vm_push_frame` と同じ理由・呼び手が増えて展開が外れ、関数の呼び出しの 5% になった）。
+    #[cfg(feature = "vm")]
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn bind_frame_in_place<const HAS_SELF: bool>(
@@ -2353,10 +2381,7 @@ impl Interpreter {
         // ⚠ `vm_eligible` が偽（クロージャ等）も**失敗として扱う**。そこを見逃すと
         //    「bail 0 なのにツリーウォークが残る」というゲートの穴になる（#27 の `vm_ineligible` 20 件）。
         if chunk_opt.is_none() {
-            return Err(format!(
-                "VmForceError: cannot compile function '{}' to bytecode",
-                fn_val.name
-            ));
+            return Err(crate::vm::not_runnable(&format!("function '{}'", fn_val.name)));
         }
         // キーワード引数・省いた引数を、宣言の順の位置引数にそろえる（2-12。そろえられない形は一般経路がエラーを出す）
         let positional = self.positional_evaled(&fn_val.params, evaled, self_val.is_some(), Some(DefaultScope::Fn(&fn_val)))?;
@@ -2731,20 +2756,19 @@ impl Interpreter {
                 let body = crate::interpreter::native_api::gen_frames::NativeGen::new(gen_fn.clone(), c, args);
                 return Ok(self.new_generator(&gen_fn, &self_val, GenBody::Native(body)));
             }
+            #[cfg(feature = "vm")]
             if let Some(chunk) = self.get_or_compile_gen_chunk(&gen_fn) {
                 return self.make_vm_generator(&gen_fn, chunk, bindings, &self_val);
             }
         }
         // #3/#33: フォールバックは存在しない（ジェネレータ本体もツリーウォークごと削除）。
-        Err(format!(
-            "VmForceError: cannot compile generator '{}' to bytecode",
-            gen_fn.name
-        ))
+        Err(crate::vm::not_runnable(&format!("generator '{}'", gen_fn.name)))
     }
 
 }
 
 /// コールスタックに積む段の、呼ぶ側の積み場での位置（[`Interpreter::vm_push_frame`]）。
+#[cfg(feature = "vm")]
 struct FrameAt<'a> {
     /// 位置引数の始まり。
     split: usize,
@@ -2777,6 +2801,7 @@ fn clone_recv(v: &Value) -> Value {
 
 /// `buf.insert(at, Value::None)` / `buf.insert(at, Value::Function(f))` と同じ結果で、値を空けたスロットへ直接書く（call_speed_plan.md 5-1）。
 /// ⚠ `Vec::insert` は値を一時領域に組んでからスロットへ写す形になり、書いたばかりの値を読み直して止まっていた（4〜5%）。
+#[cfg(feature = "vm")]
 #[inline(always)]
 fn insert_value(buf: &mut Vec<Value>, at: usize, v: Option<Rc<FnValue>>) {
     let n = buf.len();
@@ -2808,8 +2833,11 @@ fn push_none(buf: &mut Vec<Value>) {
 
 /// `vm_push_frame` の `plain`（call_speed_plan.md 5-1）: 引数に確かめの要るものがある・確かめの要らない形（`plain_chunk`）・
 /// そのうえ束縛のループが何もしない（`float` の仮引数へ来た `int` が無い）。
+#[cfg(feature = "vm")]
 const NOT_PLAIN: u8 = 0;
+#[cfg(feature = "vm")]
 const PLAIN: u8 = 1;
+#[cfg(feature = "vm")]
 const PLAIN_NO_BIND: u8 = 2;
 
 /// 既定値の式を評価するときに見せる捕捉の持ち主（[`Interpreter::eval_default`]・open_bugs.md #14）。

@@ -1,0 +1,41 @@
+# VM の無い実行時の lib（full_compile_plan.md 6-3・D-20）: 値の型・組み込み関数・例外・モジュールの読み込みと、機械語が呼ぶコールバック。
+#
+# ソースはルートの `arrow` と同じ `src/`。違いは feature `vm` が無いことだけで、バイトコードの VM・そのコンパイラ・`arrow.exe` の入口・REPL・
+# デバッガの窓が入らない（`src/vm/absent.rs`）。ソースの関数は走らせられず、機械語になった関数だけが走る。
+#
+# ⚠ `arrow` の feature の切り替えにせず別のパッケージにしている: cargo は 1 回のビルドの中で同じパッケージの feature を合わせるので、
+#   `cargo build -p arrow -p <arrow を vm なしで使う exe>` では VM が入ってしまう。
+# ⚠ 1 つの exe に `arrow` と `arrow-core` の両方をリンクしないこと（同じソースなので、公開する名前がぶつかる）。
+# ⚠ 依存の版はルートの `Cargo.toml` とそろえる。ルートの `[features]` に足した診断は、下の `check-cfg` にも足す（ここでは有効にできない）。
+# ⚠ 版はルートの `arrow` の版を使う（`build.rs` の `ARROW_VERSION`）。ここの `version` は使わない。
+[package]
+name = "arrow-core"
+version = "0.0.0"
+edition = "2021"
+publish = false
+build = "../../build.rs"
+
+[lib]
+name = "arrow_core"
+path = "../../src/lib.rs"
+# 単体テストはルートの `arrow` で走らせる（テストはソースを VM で走らせる）
+test = false
+doctest = false
+
+[dependencies]
+regex = "1"
+indexmap = "2"
+serde_json = "1"
+encoding_rs = "0.8"
+pyo3 = { version = "0.22", features = ["auto-initialize"], optional = true }
+libloading = { version = "0.8", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+mimalloc = { version = "0.1", default-features = false, optional = true }
+
+[features]
+default = ["native", "fast_alloc"]
+native = ["dep:pyo3", "dep:libloading", "dep:serde"]
+fast_alloc = ["dep:mimalloc"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("vm", "tw_stats", "copy_stats", "obj_census", "prof", "editor"))'] }

@@ -14,8 +14,19 @@ publish = false
 name = "arrow_standalone"
 path = "src/main.rs"
 
+# VM の無い `arrow-core` で動く試作（6-3）。`--features core` のときだけ作る
+[[bin]]
+name = "arrow_standalone_core"
+path = "src/core.rs"
+required-features = ["core"]
+test = false
+
+[features]
+core = ["dep:arrow-core"]
+
 [dependencies]
 arrow = { path = "../.." }
+arrow-core = { path = "../arrow-core", optional = true }
 
 [dev-dependencies]
 serde_json = "1"

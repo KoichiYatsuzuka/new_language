@@ -67,8 +67,9 @@ pub(crate) use diag::{VM_BUILTIN_KW_NAMES, VM_BUILTIN_NAMES};
 pub(crate) use decls::{binding_mutability, let_bind, LetBind, MAX_FINALLY_NEST};
 pub use entry::{
     compile_async_body, compile_debug, compile_definition_expr, compile_fn, compile_module_stmt,
-    compile_toplevel_stmt, is_toplevel_compile_target,
+    compile_toplevel_stmt,
 };
+pub use decls::is_toplevel_compile_target;
 
 use code::CodeBuilder;
 use flow::FlowState;

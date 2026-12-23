@@ -19,10 +19,12 @@ regex = "1"
 encoding_rs = "0.8"
 
 [features]
-default = ["editor"]
+default = ["editor", "vm"]
 # ルート crate の `editor` feature と同名。`src/parser/mod.rs` の #[cfg] がこれを見て
 # import 解析を fs 非依存版へ差し替える。
 editor = []
+# メタ関数の展開が VM を使う（ルートの `vm` と同じ・full_compile_plan.md 6-3）
+vm = []
 # ⚠ **有効にはしない。** 取り込んだ共有ソース（`src/interpreter` / `src/vm`）が持つ
 #   `#[cfg(feature = "...")]` に対する `unexpected_cfgs` 警告を防ぐための宣言
 #   （ルート crate が `editor` を宣言しているのと同じ理由）。

@@ -22,10 +22,13 @@
 #   （`Cargo.toml` の `exclude`）で、`src/interpreter.rs` などを `#[path]` で取り込むので、そこへ足した `mod` に `#[path]` が無いと
 #   こちらだけビルドできなくなる（5-2 でそうなり、気づかなかった）。診断が `arrow.exe` と同じかは `compare_wasm_frontend.ps1` が見る。
 #
-# ⚠ 評価コアのビルド（`cargo check --no-default-features`・FFI と Python 相互運用を外したもの）も見る
+# ⚠ 評価コアのビルド（`cargo check --no-default-features --features vm`・FFI と Python 相互運用を外したもの）も見る
 #   （ffi_value_exchange_plan.md 7-7）。`native` 限定のモジュールを条件なしで参照すると、既定のビルドは通るのに
 #   こちらだけ通らなくなる（`parser/imports` が `python_converter` / `rs_loader` を参照して、気づかれないまま壊れていた）。
 #   機能の組が違うので `target/nodefault` に分けてビルドする（`target/debug` のキャッシュを崩さない）。
+#
+# ⚠ VM の無い lib（`crates/arrow-core`・同じ `src/` を feature `vm` なしで読む）のビルドも見る（`cargo check`・full_compile_plan.md 6-3）。
+#   VM の中の型や関数を、実行時の側から `#[cfg(feature = "vm")]` なしで参照すると、`arrow` は通るのにこちらだけ通らなくなる。
 #
 # 使い方: ./scripts/test_build_gate.ps1
 #   他のゲートからは `scan_examples.ps1` / `force_gate.ps1` が前段として呼ぶ
@@ -44,8 +47,10 @@ try {
     $saved = @($env:CARGO_TARGET_DIR, $env:RUSTFLAGS)
     $env:CARGO_TARGET_DIR = Join-Path $repo 'target' | Join-Path -ChildPath 'nodefault'
     $env:RUSTFLAGS = '-A warnings'
-    cargo check --no-default-features --quiet
+    cargo check --no-default-features --features vm --quiet
     $coreCode = $LASTEXITCODE
+    cargo check -p arrow-core --quiet
+    $noVmCode = $LASTEXITCODE
     # フロントエンドは自分の target/（crates/arrow-frontend/target）を使う
     $env:CARGO_TARGET_DIR = $saved[0]
     Push-Location (Join-Path $repo 'crates' | Join-Path -ChildPath 'arrow-frontend')
@@ -68,9 +73,16 @@ if ($code -ne 0) {
 }
 if ($coreCode -ne 0) {
     Write-Host ''
-    Write-Host 'TEST-BUILD-GATE: FAILED — 評価コア（cargo check --no-default-features）がビルドできない' -ForegroundColor Red
+    Write-Host 'TEST-BUILD-GATE: FAILED — 評価コア（cargo check --no-default-features --features vm）がビルドできない' -ForegroundColor Red
     Write-Host '  よくある原因: native 限定のモジュール（python_converter / rs_loader / pyo3 など）を' -ForegroundColor Yellow
     Write-Host '                #[cfg(feature = "native")] なしで参照している。' -ForegroundColor Yellow
+    exit 1
+}
+if ($noVmCode -ne 0) {
+    Write-Host ''
+    Write-Host 'TEST-BUILD-GATE: FAILED — VM の無い lib（cargo check -p arrow-core）がビルドできない' -ForegroundColor Red
+    Write-Host '  よくある原因: VM の型や関数（vm::op / vm::run など）を #[cfg(feature = "vm")] なしで参照している /' -ForegroundColor Yellow
+    Write-Host '                src/vm/absent.rs に同じ名前のものが無い / 依存を crates/arrow-core/Cargo.toml に足していない。' -ForegroundColor Yellow
     exit 1
 }
 if ($frontendCode -ne 0) {

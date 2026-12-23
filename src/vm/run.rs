@@ -17,6 +17,7 @@ use crate::interpreter::{Interpreter, Value};
 use crate::interpreter::BindCopy;
 
 use super::chunk::{Chunk, TryDepth};
+pub(crate) use super::depth::enter_depth;
 use super::op::{Op, Operand};
 
 mod attr_ops;
@@ -474,23 +475,6 @@ fn unwind_to_handler(
     handlers.push(Handler { try_id: range.id });
     buf.push(exc_val);
     Some(range.handler as usize)
-}
-
-/// 入れ子の深さを検査して +1 する（`run` / `resume_frame` の共通部・bug_fix.md B10）。
-///
-/// ⚠ 減算は呼び出し側（`interp.call_depth -= 1`）。`Drop` ガードにすると `&mut Interpreter` を
-///   握り続けることになり、その間 VM を回せない。
-/// ⚠⚠ **上限に当たったときの文言はここ 1 箇所**。2 箇所に書くとずれる（コールスタックに積むとき〔`vm_push_frame`〕もここを通る）。
-pub(crate) fn enter_depth(interp: &mut Interpreter) -> Result<(), String> {
-    if interp.call_depth >= crate::interpreter::MAX_CALL_DEPTH {
-        // ⚠ ここではまだ増やしていないので戻す必要も無い。
-        return Err(format!(
-            "RecursionError: maximum recursion depth exceeded (limit {})",
-            crate::interpreter::MAX_CALL_DEPTH
-        ));
-    }
-    interp.call_depth += 1;
-    Ok(())
 }
 
 /// ディスパッチループの振り分け。

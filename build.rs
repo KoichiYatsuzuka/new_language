@@ -1,5 +1,6 @@
 // build.rs — `python312.dll` を初めて使うときに読むための、関数の入口と書き換えるスロットを作る（full_compile_plan.md 3-1・D-3）。
-// ビルドの識別子 `ARROW_BUILD_ID` も作る（`emit_build_id`・3-4）。
+// ビルドの識別子 `ARROW_BUILD_ID` と版 `ARROW_VERSION` も作る（`emit_build_id`・3-4）。
+// VM の無い `crates/arrow-core` も同じソースとこのスクリプトを使う（6-3）。
 //
 // ⚠⚠ pyo3 は `python312.lib`（Python の `libs` にある import ライブラリ）をリンクするので、そのままでは `arrow.exe` が起動するときに
 //   OS が `python312.dll` を読み、無ければ起動しない（0xC0000135）。OS の遅延読み込み（`/DELAYLOAD`）は、pyo3 が `PyExc_ValueError` などの
@@ -50,14 +51,20 @@ fn main() {
 
 /// ビルドの識別子 `ARROW_BUILD_ID`（`arrow::runtime_version` に入る・full_compile_plan.md 3-4）: `src/` の全ファイル・`build.rs`・
 /// `Cargo.toml`・`Cargo.lock`・有効な feature・プロファイル・ターゲットの FNV-1a（64 bit）。`arrow.exe` と付属 DLL は同じ lib から
-/// 作るので、同じソースから作れば同じになる。`--standalone` が付属 DLL の古さを見分け、起動用 exe が `.arc` を作った arrow と DLL を照らす。
+/// 作るので、同じソースから作れば同じになる（VM の無い `arrow-core` から作っても同じ: feature `vm` は混ぜない・6-3）。`--standalone` が付属 DLL の古さを見分け、起動用 exe が `.arc` を作った arrow と DLL を照らす。
 /// ⚠ `src/` の何を変えても、このスクリプトは走り直す（ディレクトリの `rerun-if-changed` は下を全部見る）。
 fn emit_build_id() {
-    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
+    // `src/` のあるフォルダ（`crates/arrow-core` からは 2 つ上）
+    let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
+    let root = manifest_dir
+        .ancestors()
+        .find(|d| d.join("src/lib.rs").is_file())
+        .unwrap_or_else(|| panic!("build.rs: no src/lib.rs above '{}'", manifest_dir.display()));
     let mut files = Vec::new();
     collect_files(&root.join("src"), &mut files);
     files.sort();
-    files.extend(["build.rs", "Cargo.toml", "Cargo.lock"].map(|f| root.join(f)).into_iter().filter(|p| p.is_file()));
+    let manifests = ["build.rs", "Cargo.toml", "Cargo.lock", "crates/arrow-core/Cargo.toml"].map(|f| root.join(f));
+    files.extend(manifests.iter().filter(|p| p.is_file()).cloned());
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {
         for b in bytes.iter().chain([&0u8]) {
@@ -65,20 +72,33 @@ fn emit_build_id() {
         }
     };
     for f in &files {
-        let rel = f.strip_prefix(&root).unwrap_or(f);
+        let rel = f.strip_prefix(root).unwrap_or(f);
         feed(rel.to_string_lossy().as_bytes());
         feed(&std::fs::read(f).unwrap_or_else(|e| panic!("build.rs: cannot read '{}': {e}", f.display())));
     }
-    let mut keys: Vec<String> = std::env::vars().map(|(k, _)| k).filter(|k| k.starts_with("CARGO_FEATURE_")).collect();
+    let mut keys: Vec<String> = std::env::vars().map(|(k, _)| k)
+        .filter(|k| k.starts_with("CARGO_FEATURE_") && k != "CARGO_FEATURE_VM")
+        .collect();
     keys.sort();
     keys.extend(["PROFILE", "TARGET"].map(|k| std::env::var(k).unwrap_or_default()));
     for k in &keys {
         feed(k.as_bytes());
     }
-    println!("cargo:rerun-if-changed=src");
-    println!("cargo:rerun-if-changed=Cargo.toml");
-    println!("cargo:rerun-if-changed=Cargo.lock");
+    println!("cargo:rerun-if-changed={}", root.join("src").display());
+    for m in &manifests {
+        println!("cargo:rerun-if-changed={}", m.display());
+    }
     println!("cargo:rustc-env=ARROW_BUILD_ID={hash:016x}");
+    println!("cargo:rustc-env=ARROW_VERSION={}", package_version(&root.join("Cargo.toml")));
+}
+
+/// ルートの `Cargo.toml` の `[package]` の `version`。
+fn package_version(manifest: &Path) -> String {
+    let text = std::fs::read_to_string(manifest).unwrap_or_else(|e| panic!("build.rs: cannot read '{}': {e}", manifest.display()));
+    text.lines()
+        .skip_while(|l| l.trim() != "[package]")
+        .find_map(|l| l.trim().strip_prefix("version = \"")?.strip_suffix('"').map(str::to_string))
+        .unwrap_or_else(|| panic!("build.rs: no package version in '{}'", manifest.display()))
 }
 
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {

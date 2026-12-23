@@ -169,10 +169,7 @@ impl Interpreter {
         }
         let Some(chunk) = crate::vm::compile_definition_expr(expr, self.annotations.clone())
         else {
-            return Err(format!(
-                "VmForceError: cannot compile definition-context expression `{}` to bytecode",
-                crate::vm::compiler::expr_kind(expr)
-            ));
+            return Err(crate::vm::not_runnable(&format!("definition-context expression `{}`", crate::vm::compiler::expr_kind(expr))));
         };
         let mut buf = std::mem::take(&mut self.vm_stack);
         let base = buf.len();
@@ -252,9 +249,10 @@ impl Interpreter {
     pub(crate) fn vm_force_error(what: &str, stmt: &Stmt) -> String {
         // 文種別は必ず出す（位置が取れない文が多いため。`Stmt::Expr` 等は Span を持たない）。
         let kind = crate::stmt_walk::stmt_kind_of(stmt);
+        let msg = crate::vm::not_runnable(&format!("{what} `{kind}`"));
         match crate::interpreter::debugger::stmt_span_of(stmt) {
-            Some(sp) => format!("VmForceError: cannot compile {what} `{kind}` to bytecode at {sp}"),
-            None => format!("VmForceError: cannot compile {what} `{kind}` to bytecode"),
+            Some(sp) => format!("{msg} at {sp}"),
+            None => msg,
         }
     }
 

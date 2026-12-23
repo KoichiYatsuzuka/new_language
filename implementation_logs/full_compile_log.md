@@ -1020,3 +1020,54 @@ U-4 が (A)（大きな処理は付属 DLL に Rust のまま置く）に決ま�
 - `handle_census` の分類漏れ 0、REPL・デバッガの golden 同一、`compare_wasm_frontend` は `gate/` 1,504 件と `examples/` 987 件で一致。
   `check_examples` 846 / 847（`libm` のクレートが無い 1 件）。
 - `cargo test --lib` 1,777 / 1,778（DxLib のヘッダの 1 件）、実行時の 3 クレートのテスト 11 件全部。
+
+## 6-3 値の型・組み込み関数・例外を、VM を含まない crate に分ける（2026-12-24・D-20）
+
+### 変えたこと
+- ルートの `Cargo.toml` に feature `vm`（既定で有効）を足した。外すと、バイトコードの VM（`src/vm/` の `chunk`・`op`・`run`・`peephole`・`disasm`
+  と `compiler` の大部分）・`arrow.exe` の入口（`src/cli.rs`）・REPL・デバッガの窓が入らない。
+- `crates/arrow-core` は、同じ `src/` をその feature なしで作る別のパッケージ。`arrow` の feature を切り替える形にしなかったのは、cargo が 1 回の
+  ビルドの中で同じパッケージの feature を合わせるため（`arrow.exe` と一緒に作ると VM が戻る）。
+- 残りのコードが名前を書いている VM の型と関数は、`src/vm/absent.rs` が代わりを出す。`Chunk`（バイトコード）は値を作れない型なので、VM を
+  走らせるコードは、消し忘れがあってもビルドの時点で届かなくなる。機械語の無い関数を走らせようとすると `NativeLoadError` で止まる（`vm::not_runnable`）。
+- VM に頼らないのに VM のファイルにあったものを出した: 呼び出しのマスク（`call_mask.rs`）・型の印（`type_tag.rs`）・深さの検査（`depth.rs`）。
+- `lib.rs` から、`arrow.exe` だけが使う部分（コマンドラインの読み取り・ソースの処理・`--compile` など）を `src/cli.rs` へ移した。
+- ビルドの識別子（`build.rs`）は feature `vm` を混ぜない。`arrow` は、どちらの lib から作った exe も受け付ける。版は `ARROW_VERSION` としてルートから取る。
+- `test_build_gate.ps1` が `cargo check -p arrow-core` を見る。
+
+### 試作の exe で測った結果
+`arrow_standalone_core.exe`（`--features arrow-standalone/core`）は、`arrow_standalone.exe` と同じことを `arrow-core` で行う。配らない。
+`scripts/standalone_core.ps1` が、VM が入っていないことを見てから `standalone_gate.ps1 -Goal 2` を走らせる。
+
+| exe | 大きさ | 外部言語なし | Python |
+|---|---|---|---|
+| VM を含む（配る exe） | 12.9 MB | 635 / 636 | 143 / 143 |
+| VM を含まない（試作） | 11.4 MB | 635 / 636 | 143 / 143 |
+
+どちらも落ちるのは `recursion_limit`（D-6）だけ。`Any` / Union・ジェネレータ・async の値（6-4 の対象）を使うテストも、VM の無い exe で動いている。
+
+### 踏んだ誤り
+- `enter_depth` を別のファイルへ移すと、`#[inline]` が無いので `run.rs` へ埋め込まれなくなる（リンク時の最適化をしていないため）。`#[inline]` を付けた。
+- `standalone_gate.ps1` の 2 つの穴を直した。
+  - Python のある環境と無い環境で走らせる 2 回が、同じ作業フォルダで同時に走り、`built_in.ar` が書くファイルを壊し合って、ときどき落ちた。
+    2 回を順に走らせる。
+  - 目標 2 は一時フォルダに exe を約 10 GB 書く。ドライブの空きが 10 GB ほどまで減った 2 回は、全部が落ちたように数えた。1 回目は、走っている途中で
+    作業フォルダに写したソースが消えていた。2 回目も同じ原因と推測している（分けて走らせると、どちらの半分も合格した）。消したのは Windows の
+    ストレージ センサーと推測している（空きが減ると一時ファイルを消す設定だった。記録では確かめていない）。作業フォルダが欠けていたら exit 2 で止まる。空きが少ないときは `-Only` で分けて走らせる。
+- `standalone_gate.ps1` と `compare_native_ir.ps1` を同時に走らせると、後者が `gate/` の `.arc` を作り直す間に、前者の基準の実行が落ちる。続けて走らせる。
+
+### 残したもの
+- 構文解析器・メタ関数の展開・機械語の生成も `arrow-core` に入っている（`parse_ar` などが一部を使う。使わない部分はリンカーが捨てる）。目標 3 が外すのは
+  VM なので、ここでは分けていない。
+- 配る付属 DLL と exe は、まだ VM を含む `arrow` をリンクしている（6-5 で替える）。
+- open_bugs.md #145 の形（同じ名前のクラスを宣言したテンプレートの具体化）は、VM の無い exe では `NativeLoadError` になる。
+
+### 確かめ
+- `gates_every_time` OK（1,210 件）。6-2 の exe との比較: 出力 1,210 件・バイトコード 1,210 件・生成 IR 314 モジュールが同じ。生成コードが変わらないので、
+  `obj_census`・`check_native_ir_abi`・`native_coverage` は走らせていない。
+- 速さ（`speed_modes.ps1`・6-2 の exe を 2 回並べた差が 8% まで出る）: VM の 6 区間の差は −3〜+5%、プロセス全体で +1%。揺れの幅の中。
+- `standalone_gate.ps1 -Goal 2` と `standalone_core.ps1`: 上の表。ドライブの空きが少ないので、`gate/ffi/` とそれ以外に分けて走らせた件数の合計。どちらも、VM を
+  使ったもの・起動時にソースを処理したものは 0 / 779 件。
+- `handle_census` の分類漏れ 0、REPL・デバッガの golden 同一、`compare_wasm_frontend` は `gate/` 1,504 件と `examples/` 987 件で一致
+  （`examples/` は `#[inline]` を付ける前の exe）。`check_examples` 846 / 847（`libm` のクレートが無い 1 件）。
+- `cargo test --lib` 1,777 / 1,778（DxLib のヘッダの 1 件）、実行時の 3 クレートのテスト 11 件全部。

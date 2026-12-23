@@ -237,6 +237,7 @@ pub(super) struct DebugState {
 impl Interpreter {
     /// `Stmt::BreakPoint` または ステップ実行時に `exec()` から呼ばれるデバッガ REPL エントリポイント。
     /// `at` はどこで止まったか（ステップイン `e` の飛ばす数を決める）。
+    #[cfg(feature = "vm")]
     pub(super) fn exec_breakpoint(&mut self, span: &Span, at: PauseAt) -> Result<ExecResult, String> {
         // Prevent re-entrancy (e.g. if the REPL itself triggers exec_breakpoint)
         let already_in = IN_REPL.with(|r| *r.borrow());
@@ -303,7 +304,14 @@ impl Interpreter {
         Ok(ExecResult::Normal)
     }
 
+    /// VM の無いビルド（full_compile_plan.md 6-3）: デバッガは止まった所の変数を VM のフレームから読むので、使えない。
+    #[cfg(not(feature = "vm"))]
+    pub(super) fn exec_breakpoint(&mut self, span: &Span, _: PauseAt) -> Result<ExecResult, String> {
+        Err(format!("RuntimeError: break_point at {span} needs arrow.exe: a standalone program has no debugger"))
+    }
+
     /// デバッガ REPL の内部ループ。コマンドが入力されるまでラインを読み続ける。
+    #[cfg(feature = "vm")]
     fn repl_loop(&mut self) -> ReplCmd {
         loop {
             print!("(dbg) ");
@@ -334,6 +342,7 @@ impl Interpreter {
     }
 
     /// デバッガ入力の 1 行をパースして実行する。非デバッガ変数への代入は拒否する。
+    #[cfg(feature = "vm")]
     fn exec_debug_input(&mut self, code: &str) -> Result<(), String> {
         let tokens = Lexer::new(code, "<debugger>").tokenize();
         let mut parser = Parser::new(tokens, None);
@@ -392,6 +401,7 @@ impl Interpreter {
 
     /// デバッグ用 Chunk を停止スコープ上で実行する（名前引きアクセス。共有バッファを使い回す）。
     /// `LoadName`/`DeclareName` は現在の `scopes`（停止フレーム）に対して名前解決・宣言する。
+    #[cfg(feature = "vm")]
     fn run_debug_chunk(&mut self, chunk: &crate::vm::Chunk) -> Result<Value, String> {
         let mut buf = std::mem::take(&mut self.vm_stack);
         let base = buf.len();
@@ -478,6 +488,7 @@ impl Interpreter {
     /// `span_idx` は `Chunk::stmt_spans` の値（`spans` への index か `STMT_NO_SPAN`）。
     /// `STMT_NO_SPAN` は「位置情報を持たない文」で、ツリーウォークの `best_span_for` と同じく
     /// `DebugState::last_span` へフォールバックする（そうしないと transcript が食い違う）。
+    #[cfg(feature = "vm")]
     pub(crate) fn vm_should_pause(&mut self, chunk: &crate::vm::Chunk, span_idx: u32) -> Option<Span> {
         if !self.should_pause_now() {
             return None;
@@ -505,6 +516,7 @@ impl Interpreter {
     ///
     /// 値は**コピー**を見せる。REPL はプログラム変数への代入を拒否する仕様なので
     /// 書き戻しは不要（`let dbg::x` だけが書き込み可能で、それはこの一時スコープに入る）。
+    #[cfg(feature = "vm")]
     pub(crate) fn vm_debug_pause(
         &mut self,
         chunk: &crate::vm::Chunk,

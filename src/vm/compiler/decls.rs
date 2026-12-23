@@ -339,3 +339,32 @@ pub(super) fn block_body_bails(stmts: &[Stmt]) -> bool {
         bails
     })
 }
+
+/// 最上位文のうち **Chunk 化を試みる対象か**（#10-c2 / #27-c）。
+///
+/// 定義文（＝インタプリタ状態への登録）は #10-d の担当で、試しても必ず bail する。
+/// ⚠ **「対象外」と「コンパイル失敗」は別物**として扱うこと。呼び出し側がこれを見ずに
+/// `compile_toplevel_stmt` の `None` を一律「失敗」と数えると、定義文が失敗に化けて
+/// 数字が読めなくなる（実際 `toplevel_FAILED` 511 のうち **336 件が定義文**だった）。
+pub fn is_toplevel_compile_target(stmt: &Stmt) -> bool {
+    !matches!(
+        stmt,
+        Stmt::FnDef { .. }
+            | Stmt::GenDef { .. }
+            | Stmt::ClassDef { .. }
+            | Stmt::TraitDef { .. }
+            | Stmt::ProtocolDef { .. }
+            | Stmt::NewTypeDef { .. }
+            | Stmt::EnumDef { .. }
+            | Stmt::Import { .. }
+            | Stmt::FromImport { .. }
+            | Stmt::Field { .. }
+            // ⚠ メタ関数の定義は**展開器（Phase 2）が AST から消す**（設計書 §1.5 / D17）ので、
+            //   VM に載せる対象ではない。`FnDef` と同じ「定義文＝対象外」の扱いにする。
+            //   ⇒ 展開前にここへ来たらツリーウォーク側が明示エラーを出す。
+            | Stmt::MetaFnDef { .. }
+            // ⚠ 装飾子付きの宣言も展開器が消す。VM に載せる対象ではない。
+            //   ⇒ ツリーウォーク側が「展開されていない」と明示エラーを出す。
+            | Stmt::MetaDecorated { .. }
+    )
+}

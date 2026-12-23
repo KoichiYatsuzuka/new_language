@@ -11,10 +11,11 @@ exclude = ["crates/arrow-frontend"]
 # `crates/arrow-runtime` は付属 DLL（full_compile_plan.md 3-3）、`crates/arrow-launcher` は起動用 exe（3-4）、`crates/arrow-standalone` は
 # 1 つにまとめる exe の元（4-1）。`arrow.exe` と同じ target・同じ設定でビルドするのでメンバーにする。`arrow --standalone` は
 # `arrow.exe` の隣の起動用 exe と付属 DLL を写し、`arrow --bundle` は隣の `arrow_standalone.exe` に束を付ける。
+# `crates/arrow-core` は、このパッケージと同じソースから作る VM の無い lib（6-3・D-20）。
 # ⚠ ルートにパッケージがあるので、`cargo build` / `cargo test` はルートだけを見る（`-p arrow-runtime -p arrow-launcher -p arrow-standalone`）。
 # ⚠ `"."` を書かないこと（ルートのパッケージは書かなくてもメンバー）。書くと、その下の `crates/arrow-frontend` が「明示したメンバーの
 #   下」になり、上の exclude が効かなくなる（拡張の wasm がビルドできなくなった）。
-members = ["crates/arrow-runtime", "crates/arrow-launcher", "crates/arrow-standalone"]
+members = ["crates/arrow-core", "crates/arrow-runtime", "crates/arrow-launcher", "crates/arrow-standalone"]
 
 [package]
 name = "arrow"
@@ -45,12 +46,15 @@ mimalloc = { version = "0.1", default-features = false, optional = true }
 [features]
 # ⚠ 既定で有効。`cargo build` の挙動は従来どおり。
 # 外すと FFI（C/C++ DLL・.NET・Node）と Python 相互運用が落ち、
-# 「評価コアだけ」のビルドになる（`cargo build --no-default-features`）。
-default = ["native", "fast_alloc"]
+# 「評価コアだけ」のビルドになる（`cargo build --no-default-features --features vm`）。
+default = ["native", "fast_alloc", "vm"]
+# バイトコードの VM と、ソースを走らせる形にする部分（メタ関数の展開・`arrow.exe` の入口・REPL・デバッガ）。外したものが
+# `crates/arrow-core`（単独で動くプログラムの付属 DLL と exe の中身・full_compile_plan.md 6-3・D-20）。
+vm = []
 native = ["dep:pyo3", "dep:libloading", "dep:serde"]
 # exe のアロケータを mimalloc にする（src/lib.rs の `#[global_allocator]`・copy_alloc_speed_plan.md 5-1）。
-# 外すと Rust の既定（Windows のプロセスのヒープ）に戻る: `cargo build --release --no-default-features --features native`
-# （アロケータを疑うとき・メモリの使い方を比べるときに使う）。評価コア（`--no-default-features`）には入らない。
+# 外すと Rust の既定（Windows のプロセスのヒープ）に戻る: `cargo build --release --no-default-features --features native,vm`
+# （アロケータを疑うとき・メモリの使い方を比べるときに使う）。評価コア（`--features vm` だけ）には入らない。
 fast_alloc = ["dep:mimalloc"]
 # 診断フック `AR_TW_STATS=1`（#10）。**既定では無効＝コード自体が消える。**
 # 環境変数だけの分岐にすると `exec()` の 1 文ごとに OnceLock の atomic 読みが入り、
@@ -78,6 +82,12 @@ prof = []
 # `parser/cs_assembly` を外す。**bin では決して有効にしない**（ここで宣言しているのは
 # 共有ソースの `#[cfg(feature = "editor")]` に対する unexpected_cfgs 警告を防ぐため）。
 editor = []
+
+# `arrow.exe` は VM を持つ
+[[bin]]
+name = "arrow"
+path = "src/main.rs"
+required-features = ["vm"]
 
 [[bench]]
 name = "field_access"

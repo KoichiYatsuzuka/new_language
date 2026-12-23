@@ -7,127 +7,11 @@
 use crate::ast::{BinOp, UnaryOp};
 use crate::interpreter::{FastBuiltin, FastMethod};
 
-/// メソッド呼び出し（`CallMethod` / `CallMethodLocal` / `CallMethodKw`）の `mut_mask` の bit 31:
-/// レシーバが `let` の名前であること（`arg_is_mutable` が偽・native_object_access_plan.md 6-1・D-8）。
-/// 立っていれば `let self` はレシーバを共有し、立っていなければ（`mut` の名前・名前でない式）複製する。
-/// ⚠ 「立っていない＝複製」の向きにしてある（ビットを知らない作り手は保守的に複製になる）。
-/// ⚠ 引数が 32 個以上の呼び出しでは立てず、読む側も見ない（[`recv_is_mut`]。以前 bit 31 が引数 31 のフラグだった名残・[`MUT_ARG_BITS`]）。
-pub(crate) const MASK_RECV_LET: u32 = 1 << 31;
-
-/// この呼び出しに「レシーバ・ほかの引数と重ならない引数」のフラグがある（型検査の注釈 `AstAnnotations::disjoint_args`・
-/// copy_alloc_speed_plan.md 4-6）。立っていれば、実行時に呼び出しの `node_id` でフラグを引く（立っていない呼び出しは
-/// 表を引かない）。⚠ 引数が 30 個以上の呼び出しでは立てない（以前 bit 30 が引数のフラグだった名残・[`MUT_ARG_BITS`]）。
-/// 引数が [`DISJOINT_PACK_MAX`] 個以下の呼び出しは、フラグそのものを `mut_mask` のビット [`DISJOINT_SHIFT`] から上に詰めて運び、
-/// 表を引かない（[`packed_disjoint`]・call_speed_plan.md 7-2）。
-pub(crate) const MASK_DISJOINT_INFO: u32 = 1 << 30;
-
-/// 重ならない引数のフラグを `mut_mask` に詰める位置（ビット 14〜27・call_speed_plan.md 7-2）。引数ごとの `mut` の値かのフラグ（ビット 0〜）は
-/// 引数が [`DISJOINT_PACK_MAX`] 個以下なら 13 までしか使わず、フラグ（ビット 29〜31）とも重ならない。
-pub(crate) const DISJOINT_SHIFT: u32 = 14;
-
-/// 重ならない引数のフラグを `mut_mask` に詰める呼び出しの引数の数の上限（[`DISJOINT_SHIFT`]）。⚠ 引数の数は命令の数（焼き入れた既定値を含む）。
-pub(crate) const DISJOINT_PACK_MAX: usize = 14;
-
-/// `mut_mask` に詰めた重ならない引数のフラグ（[`MASK_DISJOINT_INFO`] が立ち、引数が [`DISJOINT_PACK_MAX`] 個以下の呼び出し）。
-/// 詰めていない呼び出し（引数が多い）は `None` で、呼ぶ側が今までどおり `AstAnnotations::disjoint_args` を引く。
-#[inline(always)]
-pub(crate) fn packed_disjoint(mut_mask: u32, argc: usize) -> Option<u32> {
-    (argc <= DISJOINT_PACK_MAX).then(|| (mut_mask >> DISJOINT_SHIFT) & ((1u32 << argc) - 1))
-}
-
-/// この呼び出しは束縛で何もしない（型検査の注釈 `AstAnnotations::trivial_binds`・call_speed_plan.md 5-4）: 呼び先が静的に決まり、
-/// どの引数も数・真偽値・文字列で仮引数の型と同じ。立っていれば、段を積むとき引数の走査と仮引数ごとの束縛を飛ばす（debug ビルドは
-/// 今までの確かめと突き合わせる）。⚠ 引数が 29 個以上の呼び出しでは立てない（以前 bit 29 が引数のフラグだった名残・[`MUT_ARG_BITS`]）。
-pub(crate) const MASK_TRIVIAL_BIND: u32 = 1 << 29;
-
-/// `mut_mask` に引数ごとの「`mut` の値か」のフラグを持てる引数の数（ビット 0〜28。ビット 29〜31 はフラグ）。これより後ろの引数
-/// （30 個目から）はフラグを持たず、保守的に「`mut` の値」（`let` の仮引数へは写す・名前でない式の引数と同じ扱い）と読む
-/// （open_bugs.md #64）。⚠ 以前は引数 29〜31 のフラグがフラグのビットに入り（`mut` の引数 29 が [`MASK_TRIVIAL_BIND`] に読めた）、
-/// 引数 33 個以上の呼び出しは VM に載らなかった（`too-many-args`）。
-pub(crate) const MUT_ARG_BITS: usize = 29;
-
-/// 引数 `i` のフラグ（[`MUT_ARG_BITS`] より後ろは 0）。`mut_mask` を作る側（コンパイラ）が使う。
-#[inline(always)]
-pub(crate) const fn mut_arg_bit(i: usize) -> u32 {
-    if i < MUT_ARG_BITS {
-        1 << i
-    } else {
-        0
-    }
-}
-
-/// 引数ごとのフラグだけ（フラグを除く）のビット。
-pub(crate) const MUT_ARG_MASK: u32 = (1 << MUT_ARG_BITS) - 1;
-
-/// 引数 `i` が `mut` の値か（[`MUT_ARG_BITS`] より後ろは保守的に真）。`mut_mask` を読む側が使う。
-#[inline(always)]
-pub(crate) fn arg_is_mut(mut_mask: u32, i: usize) -> bool {
-    i >= MUT_ARG_BITS || (mut_mask >> i) & 1 == 1
-}
-
-/// メソッド呼び出しのレシーバが `mut` の値か（`let self` で複製が要るか）。[`MASK_RECV_LET`] を参照。
-#[inline(always)]
-pub(crate) fn recv_is_mut(mut_mask: u32, argc: usize) -> bool {
-    argc >= 32 || mut_mask & MASK_RECV_LET == 0
-}
-
-/// 実行時型検査の高速判定用の種別（#43）。**アノテーション文字列から**コンパイル時に決める。
-///
-/// ⚠ 型推論の結果を使ってはいけない（注釈は最適化ヒントであって意味論の根拠ではない・#15e）。
-/// ここが見ているのは「ソースに書かれた型注釈そのもの」なので、判定内容は
-/// `value_matches_type_ann` と同一で、**文字列比較を列挙比較に置き換えているだけ**。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TypeTag {
-    /// `Any` — 常に真。⚠ この場合コンパイラは **op 自体を出さない**。
-    Any,
-    Int,
-    UInt,
-    Float,
-    Str,
-    Bool,
-    /// 上記以外（`list[T]`・クラス名・`Union[...]` 等）。一般判定へ落とす。
-    Other,
-}
-
-impl TypeTag {
-    /// 型注釈の文字列から種別を決める（#43）。⚠ C ABI 別名（`int32` 等）は
-    /// `value_matches_type_ann` と**同じ前処理**で基底型へ寄せる。
-    pub fn of(ann: &str) -> TypeTag {
-        let ann = crate::ast::c_abi_base_type(ann).unwrap_or(ann);
-        match ann {
-            "Any" => TypeTag::Any,
-            "int" => TypeTag::Int,
-            "uint" => TypeTag::UInt,
-            "float" => TypeTag::Float,
-            "str" => TypeTag::Str,
-            "bool" => TypeTag::Bool,
-            _ => TypeTag::Other,
-        }
-    }
-
-    /// 値がこの種別に合うか（`Other` は呼び出し側が一般判定へ落とす）。
-    ///
-    /// ⚠⚠ **`primitive_ann_matches` と同じ答えを返さなければならない**（タスク 6.1）。
-    /// こちらは VM のホットパスなので表を引かず `match` で直書きしてあるが、
-    /// **規則が 2 つあるという意味ではない**。ずれていないことは
-    /// `tag_agrees_with_runtime_table` が全組み合わせで検証する。
-    ///
-    /// ⚠ `Int` / `UInt` は**整数族として相互に許容する**。`Value::UInt` が生まれるのは
-    /// ハンドル値と `uint()` 変換だけで、`let x: uint = 5` も `f(v: uint)` も
-    /// `Value::Int` を束縛するため（A-3 が `store_field` で先に踏んだ規則）。
-    #[inline(always)]
-    pub fn matches(self, v: &crate::interpreter::Value) -> bool {
-        use crate::interpreter::Value;
-        match self {
-            TypeTag::Any => true,
-            TypeTag::Int | TypeTag::UInt => matches!(v, Value::Int(_) | Value::UInt(_)),
-            TypeTag::Float => matches!(v, Value::Float(_)),
-            TypeTag::Str => matches!(v, Value::Str(_)),
-            TypeTag::Bool => matches!(v, Value::Bool(_)),
-            TypeTag::Other => false,
-        }
-    }
-}
+pub(crate) use super::call_mask::{
+    arg_is_mut, mut_arg_bit, packed_disjoint, recv_is_mut, DISJOINT_PACK_MAX, DISJOINT_SHIFT, MASK_DISJOINT_INFO, MASK_RECV_LET,
+    MASK_TRIVIAL_BIND, MUT_ARG_MASK,
+};
+pub use super::type_tag::{DeclKind, TypeTag};
 
 /// 命令が値を読む場所（[`Op::Test`] / [`Op::IsType`] / [`Op::CallBuiltin1`]・speed_plan.md 3-14）。なるべく**写さずに借りて**読む。
 /// ⚠ `Member` は読むのに失敗しうる・利用者のコードを呼びうる（名前空間の属性など）ので、書いた順に読めるところにだけ置く（右の
@@ -732,36 +616,6 @@ pub enum Op {
     StrAppendGlobal(u32, u32, u16),
 }
 
-
-/// 最上位宣言の種類（#10-c・`Op::DeclareGlobal` のオペランド）。
-///
-/// ツリーウォーク側の対応:
-/// - `Const`            … `exec` の `Stmt::Const` アーム（コピーもフリーズもしない）
-/// - `Mut`              … `exec` の `Stmt::Mut` アーム（**常に** `deep_copy_value`）
-/// - `LetPlain`         … `exec_let` の「不変ソース／リテラル」分岐（そのまま束縛）
-/// - `LetFreezeInstance`… `exec_let` の「非識別子式」分岐（常に copy+freeze・L2。名前は歴史的）
-///
-/// - `LetFromIdent`     … `exec_let` の「識別子ソース」分岐（#27-c）
-///
-/// ⚠ `LetFromIdent` だけ**コンパイル時に結論を出さない**。`exec_let` はソース変数の
-/// 可変性を実行時の `get_var` で見て分岐するので、VM も同じ実行時判断を行う
-/// （ソース名の index を持ち回るだけ）。予測して op を選ぶと再宣言や再束縛で
-/// ずれる。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeclKind {
-    /// `const x = e`
-    Const,
-    /// `mut x = e`
-    Mut,
-    /// `let x = e`（ソースが不変と分かっている／リテラル）
-    LetPlain,
-    /// `let x = e`（非識別子式。常に deep_copy + freeze・L2）
-    LetFreezeInstance,
-    /// `let x = <識別子>`（#27-c）。フィールドは**ソース名**の index。
-    /// 実行時に `get_var(src)` を引き、可変なら copy+freeze・不変ならそのまま・
-    /// 変数でなければ `LetFreezeInstance` と同じ扱い（＝`exec_let` と同一の分岐）。
-    LetFromIdent(u32),
-}
 
 #[cfg(test)]
 mod type_tag_tests;

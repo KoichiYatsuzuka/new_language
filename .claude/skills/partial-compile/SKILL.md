@@ -292,6 +292,19 @@ one whose version (the bare exe answers `--arrow-runtime-version`) differs from 
 - The `.arc` native code is loaded from memory (4-3, above): a bundled program writes nothing to `%TEMP%` (`standalone_gate.ps1`
   checks that each run's own temporary folder stays empty).
 
+### The runtime lib without the VM (`crates/arrow-core`, full_compile_plan.md 6-3, D-20)
+The same `src/` built with the feature `vm` off (`cargo check -p arrow-core`; `test_build_gate.ps1` runs it). It can only run
+programs built by `arrow --standalone` / `--standalone-exe` (it reads `program.image`; there is no source path), and a
+function without machine code is a `NativeLoadError` (`vm::not_runnable`).
+- When runtime code needs something from `src/vm/`: put it in a module both builds have (`vm/call_mask.rs`, `type_tag.rs`,
+  `depth.rs`, `compiler/decls.rs`, `compiler/diag.rs`), or put `#[cfg(feature = "vm")]` on the caller when only the VM reaches it.
+  Do not give `vm/absent.rs` a function that pretends to work.
+- ⚠ Do not move hot functions to another file to separate them: a move changes the codegen units and has slowed the VM by 10%
+  before. Put the attribute in place.
+- The build id (`runtime_version`) ignores the feature `vm`, so `arrow` accepts an exe built from either lib.
+- The shipped DLL and exe still link `arrow` (with the VM) until 6-5; `arrow_standalone_core.exe`
+  (`--features arrow-standalone/core`) is the trial, measured by `scripts/standalone_core.ps1`.
+
 ### The auxiliary DLL `arrow_runtime.dll` (`crates/arrow-runtime`, full_compile_plan.md 3-3)
 
 Contains the VM and runs an entry `.arc`: `int32_t arrow_run_entry(const char *entry, int32_t argc, const char *const *argv)`
