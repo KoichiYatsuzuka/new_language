@@ -3,8 +3,6 @@
 // ⚠ **FFI 境界検査の表示情報（`ffi_call_info`）を落とすと VM 経路だけ素通りする**（#22-a と同型）。
 // ⚠ native の `mut` ポインタ書き戻しは**引数式が有るコンパイル時に**先を決めて副表へ置く（#48）。
 
-use std::collections::HashSet;
-
 use crate::ast::{ArgSource, CallArg, Expr, Resolution, Stmt, KW_SPREAD_ARG_KEY, SPREAD_ARG_KEY};
 use crate::interpreter::{FastBuiltin, FastMethod};
 use crate::token::Span;
@@ -552,14 +550,15 @@ impl Compiler {
     }
 
     /// `target <- async->T: body` をコンパイルする（タスク #9）。
-    /// 本体が参照する enclosing フレームの slot（`collect_referenced_names ∩ slots`）を捕捉対象に記録し、
+    /// 本体の自由変数のうち enclosing フレームの slot にあるもの（`fn_free_names ∩ slots`）を捕捉対象に記録し、
     /// マネージャをスタックへロードして `AsyncSubmit(idx)` を発行する。実行時は frame から捕捉値を読み、
     /// グローバルと合わせて `capture_env` で env を組む（ツリーウォークの `exec_async_assign` と同一）。
     /// 捕捉は「本体が参照する slot」に限定（未参照ローカルは env に載せない）＝task 挙動は byte-identical。
     pub(super) fn compile_async_assign(&mut self, target: &str, stmts: &[Stmt]) -> Option<()> {
-        // 本体の参照名を収集し、enclosing frame の slot と交差したものを捕捉する。
-        let mut refs: HashSet<String> = HashSet::new();
-        crate::interpreter::collect_referenced_names(stmts, &mut refs);
+        // 本体の自由変数を収集し、enclosing frame の slot と交差したものを捕捉する。
+        // ⚠ 本体が自分で宣言する名前（ループ変数など）は外す: 送り出した関数が後ろで同じ名前を宣言していると、その slot を捕捉して本体の slot と
+        //   ぶつかり、タスクが VmForceError になっていた（open_bugs.md の #54・2026-12-23。見えている外側の名前を宣言し直すのは静的なエラー）。
+        let refs = crate::interpreter::fn_free_names(&[], stmts);
         let mut captures: Vec<(String, u16, bool)> = refs
             .iter()
             .filter_map(|name| {

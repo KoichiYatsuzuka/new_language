@@ -1,0 +1,41 @@
+# task_reuses_later_name.ar — タスクの本体が宣言する名前を、送り出した関数が後ろで使っても、タスクが走ること（open_bugs.md の #54・
+# 2026-12-23）。以前は外側の後ろの名前を捕捉しようとしてタスクをコンパイルできず、結果が None になった。
+from ..lib.check import check_eq
+
+fn loop_name(let n: int) -> list[int]:
+    mut xs: list[int] = []
+    mut mng = AsyncManager(num_thread=1)
+    mng <- async->int:
+        for i in range(n):
+            xs.append(i)
+        block_return n
+    mut total = 0
+    for i in range(3):
+        total += i
+    mng.wait_for_finish()
+    check_eq(mng.error_list, [None], "no error in the task")
+    return [mng.results[0], len(xs), total]
+
+check_eq(loop_name(5), [5, 5, 3], "a loop variable")
+
+fn local_name(let base: int) -> list[int]:
+    mut mng = AsyncManager(num_thread=2)
+    mng <- async->int:
+        let y = base + 1
+        block_return y * 2
+    mng <- async->int:
+        try:
+            let y = [1, 2]
+            block_return y[5]
+        except IndexError as e:
+            block_return len(str(e))
+    let y = 100
+    mut caught = 0
+    try:
+        caught = [1][3]
+    except IndexError as e:
+        caught = len(str(e))
+    mng.wait_for_finish()
+    return [mng.results[0], mng.results[1] - caught, y]
+
+check_eq(local_name(4), [10, 0, 100], "a local and an except name")

@@ -234,7 +234,8 @@ pub(crate) fn collect_referenced_names(stmts: &[Stmt], out: &mut HashSet<String>
 /// 決定「②」）、本体と同じく捕捉の対象にする。⚠ 既定値の名前は自前の名前で引かない: `fn f(let k: int, let y: int = k)` の
 /// 既定値の `k` は外側の `k`（CPython と同じ）。本体のチャンクの捕捉の枠は本体の自由変数だけなので、同じ名前の仮引数・ローカルと
 /// ぶつからない（既定値は `eval_default` が捕捉の表から読む）。
-/// 消費者は 3 つ（`capture_env` / `nested_fn_captures` / `nested_fn_free_names`）。
+/// 消費者は 4 つ（`capture_env` / `nested_fn_captures` / `nested_fn_free_names` と、`mng <- async` の本体〔仮引数なし〕の
+/// `compile_async_assign`）。
 pub(crate) fn fn_free_names(params: &[crate::ast::Param], body: &[Stmt]) -> HashSet<String> {
     let own = fn_own_names(params, body);
     let mut out = HashSet::new();
