@@ -25,7 +25,7 @@ const MAX_ITEMS: usize = 256;
 impl<'a> Flow<'a> {
     /// 型検査がこの式に付けた型。
     pub(super) fn type_at(&self, e: &Expr) -> Option<&'a InferredType> {
-        self.ann.resolved_type(e.node_id().filter(|id| *id != 0)?)
+        self.ann.resolved_type(e.node_id().filter(|id| *id != 0)?).map(super::value::recorded)
     }
 
     pub(super) fn eval(&mut self, st: &mut State, e: &Expr) -> ValueId {

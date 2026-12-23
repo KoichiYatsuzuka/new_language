@@ -209,7 +209,7 @@ fn builtin_value(t: &T) -> bool {
     let collection = matches!(
         t,
         T::List | T::ListOf(_) | T::FixedList | T::FixedListOf(_) | T::ListLike | T::ListLikeOf(_)
-            | T::Set | T::SetOf(_) | T::FrozenSet | T::FrozenSetOf(_) | T::Dict | T::DictOf(..) | T::Tuple(_)
+            | T::Set | T::SetOf(_) | T::FrozenSet | T::FrozenSetOf(_) | T::Dict | T::DictOf(..) | T::Tuple(_) | T::TupleAny
     );
     let file = matches!(t, T::NamedInstance(n) if n == "FileObject");
     collection || file || matches!(t, T::Int | T::UInt | T::Float | T::Complex | T::Str | T::Bytes | T::Bool | T::None | T::Result(..))
@@ -741,6 +741,8 @@ impl<'a> Reach<'a> {
             Expr::UnaryOp { operand, .. } => self.maybe_python(operand),
             Expr::BinOp { left, right, .. } => typed(e).unwrap_or_else(|| self.maybe_python(left) || self.maybe_python(right)),
             Expr::Slice { begin, end, step } => [begin, end, step].into_iter().flatten().any(|e| self.maybe_python(e)),
+            // 自動の `__init__` の `self` には型検査の印が無い
+            Expr::Ident { name, .. } if name == "self" => typed(e).unwrap_or(false),
             e => typed(e).unwrap_or(true),
         }
     }
@@ -991,7 +993,7 @@ impl<'a> Reach<'a> {
     }
 
     fn type_at(&self, e: &Expr) -> Option<&'a T> {
-        self.ann.resolved_type(e.node_id().filter(|id| *id != 0)?).filter(|t| !matches!(t, T::Unresolved))
+        self.ann.resolved_type(e.node_id().filter(|id| *id != 0)?).map(super::value::recorded).filter(|t| !matches!(t, T::Unresolved))
     }
 
     fn target(&self, module: &str, func: &Expr) -> Target {

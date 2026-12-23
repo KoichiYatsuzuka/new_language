@@ -1182,7 +1182,8 @@ impl<'a> Flow<'a> {
             let mut decl = VarDecl { shape, ..VarDecl::new(name, p.mutable) };
             if p.mutable {
                 decl.open = names.open(name).max(Open::Contents);
-                decl.always = names.always.contains(name) || self.reach.outer_implicit();
+                // 自動の `__init__` は引数を写すだけで、途中に利用者のコードは走らない
+                decl.always = info.stores.is_none() && (names.always.contains(name) || self.reach.outer_implicit());
                 decl.owner = Owner::Shared;
                 decl.parts = match this {
                     Some(c) if name == "self" => self.tables.parts(&info.module, &InferredType::NamedInstance(c.to_string())),

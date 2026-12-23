@@ -17,3 +17,7 @@ fn uses(let p: list[float], let j: int) -> None:
     get([1, 2, 3], j)                                      # expect: static ConditionUnproven
     if j >= 0 and j < 3:
         get([1, 2, 3], j)                                  # OK
+
+# 展開で渡すと、どの仮引数に入るか分からない
+fn spread(let xs: list[int], let where: tuple[int]) -> int:
+    return get(xs, *where)  # expect: static ConditionUnproven

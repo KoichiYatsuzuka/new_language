@@ -74,3 +74,9 @@ fn copied() -> None:
     if n == 3:
         d.bump()
         small(n)
+
+# ── 絞り込んだ `list` の長さと要素
+fn narrowed(mut s: Union[int, list[int]<|3|>]) -> None:
+    if s is list:
+        s[0] = 1
+        s.append(1)                                 # expect: static SizedListResize

@@ -22,3 +22,10 @@ fn at(let p: list[int], let j: int) -> Option[int]:
 
 check_eq([mean([1.0, 2.0]), mean_or_zero([]), mean_or_zero([4.0])], [1.5, 0.0, 4.0], "mean")
 check_eq([at([5, 6], 1), at([5, 6], 2), at([5, 6], -1)], [6, None, None], "get")
+
+# 展開 `*` / `**` を使う呼び出し: 条件の無い関数は、依存型を使うファイルでも今までどおり
+fn add3(let a: int, let b: int, let c: int) -> int:
+    return a * 100 + b * 10 + c
+let two = (1, 2)
+let rest = {"c": 3}
+check_eq([add3(*two, 3), add3(1, *two), add3(*two, **rest)], [123, 112, 123], "spread")

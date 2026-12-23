@@ -102,3 +102,36 @@ check_eq(message_of(in_option), "'T.maybe' has value arguments, tags or a precon
 setattr(t, "n", 8)
 check_eq([t.n, getattr(t, "first")([5, 6])], [8, 5], "accepted")
 check_eq(d.names(t) => list[str], [], "d.names(t)")
+
+# ── フィールドから作られる `__init__`: 途中に利用者のコードは走らないので、同じ長さの 2 つのフィールドがそのまま通る
+class Pair<|N: int|>:
+    let a: list[float]<|N|>
+    mut b: list[float]<|N|>
+
+    fn dot(let self) -> float:
+        mut s = 0.0
+        for i in range(self.N):
+            s += self.a[i] * self.b[i]
+        return s
+
+# Python を呼ぶ特殊メソッドがあっても同じ
+class Loud:
+    let n: int
+
+    fn __eq__(let self, let other: Loud) -> bool:
+        mut seen = d.names(self)
+        return self.n == other.n
+
+check_eq(Pair([1.0, 2.0], [3.0, 4.0]).dot(), 11.0, "Pair.dot")
+check_eq(Loud(1) == Loud(1), True, "Loud ==")
+
+# ── 絞り込んだ `list` は、長さを変えない操作なら使える
+fn narrowed(mut s: Union[int, list[int]<|3|>]) -> int:
+    if s is list:
+        s[0] = 5
+        return s.index(5)
+    return -1
+
+mut three = [1, 2, 3]
+check_eq(narrowed(three), 0, "narrowed")
+check_eq(three, [5, 2, 3], "three")

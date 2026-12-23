@@ -94,6 +94,9 @@ impl<'a> Flow<'a> {
                     self.clobber(st, a.expr, a.val, Touch::All);
                 }
                 if let Some(o) = recv.filter(|o| is_written(o)) {
+                    if let (Some(b), Expr::Attr { attr, .. }) = (self.breakable_place(st, o), func) {
+                        self.report(at, b.problem(format!("calling `{attr}`, whose effect is not known")));
+                    }
                     let v = self.peek(st, o).unwrap_or_else(|| self.unknown());
                     self.clobber(st, o, v, Touch::All);
                 }
@@ -505,8 +508,11 @@ impl<'a> Flow<'a> {
         if self.quiet > 0 || f.params.iter().any(|p| p.variadic) {
             return;
         }
+        // 展開 `*xs` の後の位置引数は、どの仮引数に入るか分からないだけ
+        let spread = args.iter().position(|a| a.loose).unwrap_or(args.len());
         for (i, a) in args.iter().enumerate().filter(|(i, a)| !a.loose && !to.contains(&Some(*i))) {
             let kind = match a.name {
+                None if i > spread => continue,
                 Some(n) if f.params.iter().any(|p| &*p.name == n) => continue,
                 Some(n) => TypeErrorKind::Call(CallError::UnknownKeywordArg { func_name: f.shown.clone(), arg_name: n.to_string() }),
                 None => TypeErrorKind::Call(CallError::CallArgCountMismatch {

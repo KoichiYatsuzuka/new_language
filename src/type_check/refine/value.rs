@@ -39,6 +39,22 @@ pub(super) enum Kind {
     Bag,
 }
 
+/// 型検査が式に付けた型。`if s is list:` で絞り込んだ `s` の型は、`list` という名前の型になっているので、組み込みの型に直す。
+pub(super) fn recorded(t: &InferredType) -> &InferredType {
+    use InferredType as T;
+    match t {
+        T::NamedInstance(n) => match n.as_str() {
+            "list" => &T::List,
+            "dict" => &T::Dict,
+            "set" => &T::Set,
+            "frozenset" => &T::FrozenSet,
+            "tuple" => &T::TupleAny,
+            _ => t,
+        },
+        t => t,
+    }
+}
+
 /// 長さを持つ組み込みの型の種類。`mut` の Python のオブジェクトの長さは、いつ変わるか分からないので数えない。
 pub(super) fn kind_of(t: &InferredType) -> Kind {
     use InferredType as T;
