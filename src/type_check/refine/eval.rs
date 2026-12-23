@@ -15,8 +15,8 @@ use super::terms::{compare, Term, ValueId};
 use super::flow::ProblemKind;
 use super::ty::{Shape, Touch};
 use super::value::{Info, Kind, Seq};
-use crate::ast::{BinOp, DictEntry, Expr, SeqEntry, UnaryOp};
-use crate::dep_syntax::{shown as text, DepExpr};
+use crate::ast::{BinOp, DepExpr, DictEntry, Expr, SeqEntry, UnaryOp};
+use crate::dep_syntax::shown as text;
 use crate::type_check::types::InferredType;
 
 /// リテラルの要素を 1 つずつ覚える数の上限。

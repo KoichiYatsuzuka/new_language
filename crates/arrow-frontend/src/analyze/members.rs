@@ -6,7 +6,7 @@ use crate::ast::{Expr, Param, Stmt};
 use crate::parser::editor_index::DefLoc;
 
 /// 値の引数の宣言（`<|N: int|>`）と前提条件（` {i < N}`）。hover の 1 行目に入れる。
-fn dep_json(dep: Option<&crate::dep_syntax::DepSig>) -> Value {
+fn dep_json(dep: Option<&crate::ast::DepSig>) -> Value {
     match dep {
         Some(d) => json!([crate::dep_syntax::params_text(d), crate::dep_syntax::cond_text(d)]),
         None => Value::Null,

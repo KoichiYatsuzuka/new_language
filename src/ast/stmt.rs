@@ -222,7 +222,7 @@ pub enum Stmt {
         /// 元のソースの範囲（タスク 4-7）。合成された宣言は `None`。
         src: Option<SrcRange>,
         /// 値の引数 `<|N: int|>` と前提条件 `{..}`（依存型）。型検査の前に消えて `None` になる
-        dep: Option<Box<crate::dep_syntax::DepSig>>,
+        dep: Option<Box<super::DepSig>>,
     },
     /// ジェネレータ関数定義: `gen name[T: Trait](params) -> YieldType:`。
     ///
@@ -268,7 +268,7 @@ pub enum Stmt {
         /// 元のソースの範囲（タスク 4-7）。合成された宣言は `None`。
         src: Option<SrcRange>,
         /// 値の引数 `<|N: int|>`（依存型）。型検査の前に消えて `None` になる
-        dep: Option<Box<crate::dep_syntax::DepSig>>,
+        dep: Option<Box<super::DepSig>>,
     },
     /// `trait` トレイト定義。
     TraitDef {

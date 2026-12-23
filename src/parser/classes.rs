@@ -173,7 +173,7 @@ impl Parser {
             bases,
             body,
             decorators,
-            dep: (!values.is_empty()).then(|| Box::new(crate::dep_syntax::DepSig { values, cond: None })),
+            dep: (!values.is_empty()).then(|| Box::new(crate::ast::DepSig { values, cond: None })),
         })
     }
 

@@ -558,10 +558,10 @@ fn expr_to_value(expr: &Expr) -> Value {
         Expr::None => ns("ExprNone", vec![]),
         Expr::Undefined => ns("ExprUndefined", vec![]),
         Expr::Dep(d) => match &**d {
-            crate::dep_syntax::DepExpr::ValueArgs { base, values } => {
+            crate::ast::DepExpr::ValueArgs { base, values } => {
                 ns("ExprValueArgs", vec![("base", expr_to_value(base)), ("values", exprs_list(values))])
             }
-            crate::dep_syntax::DepExpr::Assume { value, tag, .. } => {
+            crate::ast::DepExpr::Assume { value, tag, .. } => {
                 ns("ExprAssume", vec![("value", expr_to_value(value)), ("tag", Value::str(tag.as_str()))])
             }
         },

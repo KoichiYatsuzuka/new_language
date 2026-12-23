@@ -292,7 +292,7 @@ impl TypeChecker {
     /// `object` が、検査中の trait の本体の `self` か。trait の既定のメソッドは、trait が宣言していないメンバーも使ってよい（実装するクラスが
     /// 持っていれば動く）ので、無いメンバーのエラーは trait の本体では出さず、クラスへ入れた写しの検査で出す（open_bugs.md #33）。
     pub(super) fn is_trait_self(&self, object: &Expr) -> bool {
-        self.state.current_trait().is_some() && matches!(object, Expr::Ident { name, .. } if name == "self")
+        self.state.in_trait_body && matches!(object, Expr::Ident { name, .. } if name == "self")
     }
 
     /// 今、単相化した具体化（`Box[int]` / `ident[str]`）の本体を検査しているか（タスク 2-8 段階 2）。

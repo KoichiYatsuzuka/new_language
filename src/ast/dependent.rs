@@ -1,0 +1,31 @@
+// ast/dependent.rs — 制限付き依存型の構文木（dependent_types_plan.md の D-4・D-5・D-11）。
+//
+// 型検査の前に消える（`type_check::refine::lower`）。
+
+use super::Expr;
+use crate::token::Span;
+
+/// 関数・クラスの宣言に書いた依存型の部分。
+#[derive(Debug, Clone, Default)]
+pub struct DepSig {
+    /// 値の引数の宣言 `<|N: int, M: int|>`（型は `int` だけ）
+    pub values: Vec<ValueParam>,
+    /// 前提条件 `{0 <= i and i < N}`（関数だけ）
+    pub cond: Option<Expr>,
+}
+
+/// 値の引数の宣言 1 つ。
+#[derive(Debug, Clone)]
+pub struct ValueParam {
+    pub name: String,
+    pub span: Span,
+}
+
+/// 依存型の式。
+#[derive(Debug, Clone)]
+pub enum DepExpr {
+    /// 呼び先に付けた値の引数 `dot<|3|>` / `Mat<|2, 3|>`（必ず [`Expr::Call`] の `func` に入る）
+    ValueArgs { base: Expr, values: Vec<Expr> },
+    /// `x assume Sorted`
+    Assume { value: Expr, tag: String, span: Span },
+}

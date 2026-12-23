@@ -1,0 +1,321 @@
+// type_check/refine/flow/fits.rs — 値が型と条件に合うかを照らす。
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use super::{Env, Flow, ProblemKind};
+use super::super::linear::{Cond, Poly};
+use super::super::sigs::ClassInfo;
+use super::super::state::{Slot, State};
+use super::super::terms::ValueId;
+use super::super::ty::{Shape, Ty};
+use crate::ast::{BinOp, Expr};
+use crate::token::Span;
+
+impl<'a> Flow<'a> {
+    pub(in crate::type_check::refine) fn decl_poly(&mut self, e: &Expr, env: &Env) -> Option<Poly> {
+        match e {
+            Expr::Int(k) => Some(Poly::constant(i128::from(*k))),
+            Expr::UnaryOp { op: crate::ast::UnaryOp::Neg, operand } => self.decl_poly(operand, env)?.neg(),
+            Expr::BinOp { op, left, right, .. } => {
+                let a = self.decl_poly(left, env)?;
+                let b = self.decl_poly(right, env)?;
+                self.terms.arith(op, &a, &b)
+            }
+            Expr::Ident { name, .. } => match env.values.get(name) {
+                Some(p) => Some(p.clone()),
+                None => match env.names.get(name.as_str()) {
+                    Some(v) => self.info(*v).int.clone(),
+                    None => self.const_named(&env.module, name),
+                },
+            },
+            Expr::Call { func, args, .. } => {
+                let Expr::Ident { name, .. } = func.as_ref() else { return None };
+                match (name.as_str(), args.as_slice()) {
+                    ("len", [x]) => {
+                        let v = self.decl_value(x.expr(), env)?;
+                        self.need_len(v);
+                        self.info(v).len.clone()
+                    }
+                    ("min" | "max", [a, b]) => {
+                        let a = self.decl_poly(a.expr(), env)?;
+                        let b = self.decl_poly(b.expr(), env)?;
+                        Some(if name == "min" { self.terms.min(a, b) } else { self.terms.max(a, b) })
+                    }
+                    _ => None,
+                }
+            }
+            Expr::Attr { object, attr, .. } => {
+                if let Expr::Ident { name, .. } = object.as_ref() {
+                    if !env.names.contains_key(name.as_str()) {
+                        return self.const_named(&env.module, &format!("{name}.{attr}"));
+                    }
+                }
+                let v = self.decl_value(e, env)?;
+                self.info(v).int.clone()
+            }
+            _ => None,
+        }
+    }
+
+    /// 宣言の式の中の、名前とフィールドの値。
+    pub(in crate::type_check::refine) fn decl_value(&mut self, e: &Expr, env: &Env) -> Option<ValueId> {
+        match e {
+            Expr::Ident { name, .. } => env.names.get(name.as_str()).copied(),
+            Expr::Attr { object, attr, .. } => {
+                let v = self.decl_value(object, env)?;
+                self.field_of(v, attr)
+            }
+            _ => None,
+        }
+    }
+
+    pub(in crate::type_check::refine) fn decl_cond(&mut self, e: &Expr, env: &Env) -> Cond {
+        match e {
+            Expr::Bool(true) => Cond::True,
+            Expr::Bool(false) => Cond::False,
+            Expr::UnaryOp { op: crate::ast::UnaryOp::Not, operand } => self.decl_cond(operand, env).negate(),
+            Expr::BinOp { op: BinOp::And, left, right, .. } => {
+                Cond::And(vec![self.decl_cond(left, env), self.decl_cond(right, env)])
+            }
+            Expr::BinOp { op: BinOp::Or, left, right, .. } => {
+                Cond::Or(vec![self.decl_cond(left, env), self.decl_cond(right, env)])
+            }
+            Expr::BinOp { op, left, right, .. } => match (self.decl_poly(left, env), self.decl_poly(right, env)) {
+                (Some(a), Some(b)) => super::super::terms::compare(op, &a, &b),
+                _ => Cond::Opaque,
+            },
+            e => match self.decl_value(e, env) {
+                Some(v) => self.info(v).cond.clone().unwrap_or(Cond::Opaque),
+                None => Cond::Opaque,
+            },
+        }
+    }
+
+    /// 整数の定数（モジュール `module` から見た名前）。
+    pub(in crate::type_check::refine) fn const_named(&self, module: &str, name: &str) -> Option<Poly> {
+        let q = super::super::sigs::qualify(module, name);
+        let hit = self.tables.consts.get(&q).or_else(|| self.tables.consts.get(&*self.reg.resolve(name)));
+        hit.copied().map(Poly::constant)
+    }
+
+    /// 型注釈の形を計算する。
+    pub(in crate::type_check::refine) fn shape_of(&mut self, t: &Ty, env: &Env) -> Shape {
+        match t {
+            Ty::Plain(_) => Shape::Any,
+            Ty::Union(ts) => Shape::Union(ts.iter().map(|t| self.shape_of(t, env)).collect()),
+            Ty::Tagged(t, tags) => self.shape_of(t, env).with_tags(tags),
+            Ty::Intersection(ts) => ts.first().map_or(Shape::Any, |t| self.shape_of(t, env)),
+            Ty::Named { name, args, values } => {
+                let values: Option<Vec<Option<Poly>>> =
+                    values.as_ref().map(|vs| vs.iter().map(|e| self.decl_poly(e, env)).collect());
+                // テンプレートの型引数（`Mat[float]`）は、クラスの名前のうち
+                let class = if name == "list" { None } else { self.class_in(&t.head(), &env.module) };
+                let (name, args) = match class {
+                    Some(c) => (c.name.to_string(), Vec::new()),
+                    None => (name.clone(), args.iter().map(|t| self.shape_of(t, env)).collect()),
+                };
+                Shape::Named { name, args, values, tags: Vec::new() }
+            }
+        }
+    }
+
+    pub(in crate::type_check::refine) fn class_in(&self, name: &str, module: &str) -> Option<Rc<ClassInfo>> {
+        self.tables.class_in(module, name).cloned().or_else(|| self.class_named(name))
+    }
+
+    /// クラスの宣言の中の型（フィールドの型）を、インスタンス `v` の値の引数で計算する。
+    pub(in crate::type_check::refine) fn shape_in_instance(&mut self, t: &Ty, v: ValueId) -> Shape {
+        let info = self.info(v);
+        let module = info.class.as_ref().map(|c| Rc::clone(&c.module)).unwrap_or_default();
+        if !t.has_values() {
+            return self.shape_of(t, &Env { module, ..Env::default() });
+        }
+        let env = Env {
+            names: HashMap::from([(Rc::from("self"), v)]),
+            values: info.args.iter().map(|(k, p)| (k.clone(), p.clone())).collect(),
+            module,
+        };
+        self.shape_of(t, &env)
+    }
+
+    /// 今の状態で見える名前の表（関数の中に書いた `<| |>` 用）。型注釈（`let ys: list[int]<|n|>`）は後の文でも成り立たなければ
+    /// ならないので、書き換えられない変数だけ。`now`: 今の値だけを使うもの（`Mat<|r, c|>(..)`）なら `mut` の変数も使える。
+    pub(in crate::type_check::refine) fn local_env(&self, st: &State, now: bool) -> Env {
+        let visible = |s: &&Slot| !s.decl.mutable || (now && !s.decl.always);
+        Env {
+            names: st.slots.iter().filter(visible).map(|s| (Rc::clone(&s.decl.name), s.val)).collect(),
+            values: self.values.clone(),
+            module: Rc::clone(&self.module),
+        }
+    }
+
+    /// 値 `v` が形 `want` に合うことを照らす。`what` は「何の」か（`argument `b` of `dot``）。
+    pub(in crate::type_check::refine) fn check_fits(&mut self, st: &State, v: ValueId, want: &Shape, at: Option<&Span>, what: &str) {
+        if self.quiet > 0 || !want.refined() {
+            return;
+        }
+        match want {
+            Shape::Any => {}
+            Shape::Union(ts) => {
+                // 値がなりうるもの全部と照らす（`Option[list[int]<|N|>]` にリストを渡す）。どれでもないもの（`None` など）は、
+                // 型検査が見ている
+                for t in ts.iter().filter(|t| t.refined()) {
+                    if self.may_be(v, t) {
+                        self.check_fits(st, v, t, at, what);
+                    }
+                }
+            }
+            Shape::Named { name, args, values, tags } => {
+                if let Some(vs) = values {
+                    if name == "list" {
+                        self.need_len(v);
+                        let have = self.info(v).len.clone();
+                        self.check_value(st, have.as_ref(), vs.first().and_then(|p| p.as_ref()), at, what, "length");
+                    } else {
+                        self.instance_of(v, name);
+                        let names = self.class_named(name).map(|c| c.values.clone()).unwrap_or_default();
+                        for (n, p) in names.iter().zip(vs) {
+                            let have = self.info(v).args.get(n).cloned();
+                            self.check_value(st, have.as_ref(), p.as_ref(), at, what, &format!("`{n}`"));
+                        }
+                    }
+                }
+                if args.iter().any(Shape::refined) {
+                    // 要素: リテラルなら 1 つずつ、そうでなければ分かっている形と比べる
+                    match self.info(v).items.clone() {
+                        Some(items) if args.len() == 1 => {
+                            for e in items.iter() {
+                                self.check_fits(st, *e, &args[0], at, &format!("an element of {what}"));
+                            }
+                        }
+                        Some(items) if args.len() == items.len() => {
+                            for (e, t) in items.iter().zip(args) {
+                                self.check_fits(st, *e, t, at, &format!("an element of {what}"));
+                            }
+                        }
+                        // タプルの要素は、`if len(p[0]) == 2:` で確かめたことも使う
+                        _ if name == "tuple" => {
+                            for (i, t) in args.iter().enumerate().filter(|(_, t)| t.refined()) {
+                                let e = self.elem_of(v, &Poly::constant(i as i128));
+                                self.check_fits(st, e, t, at, &format!("an element of {what}"));
+                            }
+                        }
+                        _ => {
+                            let have = self.info(v).shape.as_deref().cloned().unwrap_or(Shape::Any);
+                            for (i, t) in args.iter().enumerate().filter(|(_, t)| t.refined()) {
+                                let h = have.arg(i).cloned().unwrap_or(Shape::Any);
+                                self.check_shape(st, &h, t, at, &format!("an element of {what}"));
+                            }
+                        }
+                    }
+                }
+                // `Union` の値は、`want` に入りうるもの（`Union[Intersection[int, Even], str]` の `int`）だけを見る
+                let fits = |f: &Self, t: &str| match f.info(v).shape.as_deref() {
+                    Some(Shape::Union(hs)) => {
+                        let mut hs = hs.iter().filter(|h| f.may_fit(h, want)).peekable();
+                        hs.peek().is_some() && hs.all(|h| super::super::value::tagged(h, t))
+                    }
+                    _ => false,
+                };
+                let rest: Vec<&String> = tags.iter().filter(|t| !fits(self, t)).collect();
+                for t in rest {
+                    let c = self.tag_cond(v, t);
+                    self.demand_tag(st, &c, t, at, what);
+                }
+            }
+        }
+    }
+
+    /// タグ `tag` を照らす。関数の引数なら、型の合わない引数と同じエラーにする。
+    fn demand_tag(&mut self, st: &State, c: &Cond, tag: &str, at: Option<&Span>, what: &str) {
+        if self.holds(st, c) {
+            return;
+        }
+        if let Some(k) = self.passing.clone() {
+            return self.report(at, ProblemKind::Core(Box::new(k)));
+        }
+        let (name, by) = self.tables.tags.get(tag).map_or((tag, ".."), |t| (&t.name, &t.by));
+        let what = format!("{what} must be `{name}`");
+        let got = format!("nothing here shows it (test it with `if {by}(x):`, or write `assume {name}`)");
+        self.report(at, ProblemKind::Unproven { what, got });
+    }
+
+    /// 形 `have` の値が `want` に合うか（値そのものが無いとき: 要素の型・`Option` の中身）。
+    fn check_shape(&mut self, st: &State, have: &Shape, want: &Shape, at: Option<&Span>, what: &str) {
+        let (name, args, values, tags) = match (have, want) {
+            (_, Shape::Any) => return,
+            // なりうるもの全部と照らす
+            (Shape::Union(hs), _) => {
+                let hs: Vec<&Shape> = hs.iter().filter(|h| self.may_fit(h, want)).collect();
+                for h in hs {
+                    self.check_shape(st, h, want, at, what);
+                }
+                return;
+            }
+            (_, Shape::Union(ts)) => {
+                let ts: Vec<&Shape> = ts.iter().filter(|t| t.refined() && self.may_fit(have, t)).collect();
+                for t in ts {
+                    self.check_shape(st, have, t, at, what);
+                }
+                return;
+            }
+            (_, Shape::Named { name, args, values, tags }) => (name, args, values, tags),
+        };
+        let (h_args, h_values, h_tags) = match have {
+            Shape::Named { name: h, args, values, tags } if h == name => (args.clone(), values.clone(), &tags[..]),
+            // 違う名前でも、タグは値そのものの性質
+            Shape::Named { tags, .. } => (Vec::new(), None, &tags[..]),
+            _ => (Vec::new(), None, &[][..]),
+        };
+        for t in tags.iter().filter(|t| !h_tags.contains(t)) {
+            self.demand_tag(st, &Cond::Opaque, t, at, what);
+        }
+        if let Some(vs) = values {
+            let names = match name == "list" {
+                true => vec!["length".to_string()],
+                false => self.class_named(name).map(|c| c.values.iter().map(|n| format!("`{n}`")).collect()).unwrap_or_default(),
+            };
+            for (i, (n, p)) in names.iter().zip(vs).enumerate() {
+                let h = h_values.as_ref().and_then(|h| h.get(i).cloned().flatten());
+                self.check_value(st, h.as_ref(), p.as_ref(), at, what, n);
+            }
+        }
+        for (i, t) in args.iter().enumerate().filter(|(_, t)| t.refined()) {
+            let h = h_args.get(i).cloned().unwrap_or(Shape::Any);
+            self.check_shape(st, &h, t, at, &format!("an element of {what}"));
+        }
+    }
+
+    /// 値の引数 1 つ: `have == want` を照らす。
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::type_check::refine) fn check_value(&mut self, st: &State, have: Option<&Poly>, want: Option<&Poly>, at: Option<&Span>, what: &str, of: &str) {
+        let c = match (have, want) {
+            (Some(h), Some(w)) => Cond::eq(h, w),
+            _ => Cond::Opaque,
+        };
+        self.demand(st, &c, at, |f| {
+            let show = |p: Option<&Poly>| p.map_or("unknown".to_string(), |p| f.terms.show(p));
+            (format!("{what} must have {of} {}", show(want)), format!("its {of} is {}", show(have)))
+        });
+    }
+
+    /// `__init__` の `self.N = 式`: `N` がリストの長さなら 0 以上。ほかのメソッドは 0 以上だと思って照らしてあり、フィールドを
+    /// 代入する前でも呼べるので、ここで照らす。
+    pub(super) fn check_size_init(&mut self, st: &State, target: &Expr, v: ValueId, at: Option<&Span>) {
+        let Expr::Attr { object, attr, .. } = target else { return };
+        if self.quiet > 0 || !matches!(object.as_ref(), Expr::Ident { name, .. } if name == "self") {
+            return;
+        }
+        let class = st.find("self").and_then(|i| self.info(st.slots[i].val).class.clone());
+        if !class.is_some_and(|c| c.sizes().any(|n| n == attr)) {
+            return;
+        }
+        let have = self.info(v).int.clone();
+        let c = have.clone().map_or(Cond::Opaque, Cond::Ge);
+        self.demand(st, &c, at, |f| {
+            let got = have.map_or("unknown".to_string(), |p| f.terms.show(&p));
+            (format!("`self.{attr}` is the length of a field and must be at least 0"), format!("it is {got}"))
+        });
+    }
+}

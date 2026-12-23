@@ -3,8 +3,8 @@
 /// Walks the top-level AST and emits type-only declarations with `...` bodies.
 /// The output is valid `.ar` syntax and is used by the type checker and VS Code
 /// extension to inspect a compiled module without its implementation.
-use crate::ast::{Accessibility, FieldKind, Param, Stmt, TemplateParam};
-use crate::dep_syntax::{self, DepSig};
+use crate::ast::{Accessibility, DepSig, FieldKind, Param, Stmt, TemplateParam};
+use crate::dep_syntax;
 
 /// Generate a `.ars` stub string from a parsed program's top-level statements.
 pub fn generate_stub(stmts: &[Stmt]) -> String {

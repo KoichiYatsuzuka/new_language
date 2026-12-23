@@ -1,8 +1,8 @@
 {
  "file": {
   "src/interpreter.rs": {
-   "max": 1469,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 1492,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/interpreter/eval/calls.rs": {
    "max": 1214,
@@ -33,20 +33,20 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/value/callables.rs": {
-   "max": 1244,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 1295,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/interpreter/value/instance.rs": {
-   "max": 1937,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 1951,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/context.rs": {
-   "max": 3126,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 3130,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs": {
-   "max": 1139,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 1205,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/function.rs": {
    "max": 1173,
@@ -79,12 +79,12 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/definitions.rs::exec_class_def": {
-   "max": 283,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 295,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/interpreter/exec/dispatch.rs::exec": {
-   "max": 231,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 233,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/interpreter/exec/modules.rs::load_cpp_wrapper_dll": {
    "max": 214,
@@ -119,8 +119,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs::emit_slot_construct": {
-   "max": 296,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 306,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/function.rs::emit_fn": {
    "max": 540,
@@ -291,36 +291,52 @@
  },
  "type": {
   "ClassValue": {
-   "max": 516,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 529,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "Compiler": {
    "max": 3558,
    "reason": "500 行にしない（structure_plan.md D-1）。開始時点より減らす"
   },
+  "Flow": {
+   "max": 4944,
+   "reason": "依存型の照合（refine/）。文と式の歩きが互いに再帰し、同じ状態（事実・値・エラー）を全部使う。`TypeChecker` と同じ作り"
+  },
   "GenCtx": {
-   "max": 21046,
-   "reason": "500 行にしない（利用者 2026-12-22）"
+   "max": 21116,
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "InstanceData": {
    "max": 909,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "Interpreter": {
-   "max": 21412,
-   "reason": "500 行にしない（利用者 2026-12-22）"
+   "max": 21697,
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
+  },
+  "Lower": {
+   "max": 715,
+   "reason": "依存型を消す 1 つの変換。文と式の書き換えが互いに再帰する"
   },
   "Op": {
    "max": 563,
    "reason": "分けない（structure_plan.md D-3）: 命令の一覧は 1 つの enum で、大半は各命令の説明"
   },
   "Parser": {
-   "max": 7252,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす"
+   "max": 7460,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
+  },
+  "Reach": {
+   "max": 901,
+   "reason": "依存型: 書き換えの届く先を求める 1 つの走査。呼び先・書き込み・保持の規則が互いに再帰する"
+  },
+  "Stmt": {
+   "max": 506,
+   "reason": "文の一覧は 1 つの enum で、大半は各文の説明（`Op` と同じ・structure_plan.md D-3）。`tag` と値の引数で 7 行増えた"
   },
   "TypeChecker": {
-   "max": 12586,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす"
+   "max": 12758,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   }
  },
  "cycle": {
@@ -333,7 +349,7 @@
   "vm -> prof": "フェーズ 7: 実行時の状態を共有する"
  },
  "refs": {
-  "dirs": 912,
-  "interpreter": 828
+  "dirs": 926,
+  "interpreter": 839
  }
 }

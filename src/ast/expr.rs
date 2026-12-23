@@ -346,7 +346,7 @@ pub enum Expr {
     LocalVar(String),
     /// 依存型の式（値の引数を付けた呼び先・`assume`）。型検査の前に消える（`type_check::refine::lower`）ので、VM・ネイティブ
     /// コンパイルには届かない。
-    Dep(Box<crate::dep_syntax::DepExpr>),
+    Dep(Box<super::DepExpr>),
 }
 
 impl Expr {

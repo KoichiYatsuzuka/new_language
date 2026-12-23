@@ -2,17 +2,20 @@
 //
 // - `auto_init` — 合成した `__init__` の判定
 // - `cells` — ノードが持つ実行時のキャッシュと、解析の結果を焼き込むセル
+// - `dependent` — 依存型の宣言と式
 // - `expr`  — 式
 // - `stmt`  — 文
 // - ここ    — 式と文の両方が使うもの（仮引数・演算子・コードの断片・C ABI の型の名前）
 
 mod auto_init;
 mod cells;
+mod dependent;
 mod expr;
 mod stmt;
 
 pub use auto_init::*;
 pub use cells::*;
+pub use dependent::*;
 pub use expr::*;
 pub use stmt::*;
 

@@ -852,66 +852,6 @@ impl Interpreter {
         }
     }
 
-    /// `obj::Trait.attr = value` の代入（評価済みレシーバ版・#27）。
-    ///
-    /// VM の `Op::SetTraitAttr` とツリーウォークの `attr_assign` の**唯一の実装**。
-    /// 可変性検査・不変インスタンス検査・宣言型検査はすべてここに集約する
-    /// （`*_evaled` 版とずれた実装を作らない — #22 系列）。
-    /// ⚠ `#[inline(never)]`: トレイトフィールド代入は稀なので `attr_assign` へ展開させない。
-    #[inline(never)]
-    /// ⚠ 格納する値は**入口で**複製する（L4。`set_attr_val` の doc と同じ理由・同じ罠）。
-    pub(crate) fn trait_assign_evaled(
-        &mut self,
-        obj_val: Value,
-        trait_name: &str,
-        attr: &str,
-        rhs: Value,
-    ) -> Result<(), String> {
-        // ⚠ 借用を取る前に複製する（doc の警告を参照）。
-        let rhs = self.copy_for_store(rhs);
-        match obj_val {
-                Value::Instance(inst_rc) => {
-                    // Trait fields are stored with a namespaced key "TraitName::field"
-                    let key = format!("{}::{}", trait_name, attr);
-                    let inst_class = inst_rc.borrow().class().clone();
-                    // アクセス制御チェック（トレイトフィールドのキーで検索）
-                    let Some(&idx) = inst_class.field_index.get(&key) else {
-                        // trait の `static mut`: 実装するクラスの全部で共有するセルを書き換える（open_bugs.md #32）
-                        if let Some(cell) = inst_class.static_vars.get(&key) {
-                            *cell.borrow_mut() = rhs;
-                            return Ok(());
-                        }
-                        if inst_class.class_vars.contains_key(&key) {
-                            return Err(format!("TypeError: cannot assign to class variable '{attr}' (declared const)"));
-                        }
-                        return Err(format!(
-                            "AttributeError: trait field '{trait_name}::{attr}' not found on '{}'",
-                            inst_class.name
-                        ));
-                    };
-                    let mut inst = inst_rc.borrow_mut();
-                    if inst.field_mutable(idx) == Some(false) {
-                        return Err(format!(
-                            "TypeError: cannot assign to immutable trait field '{attr}'"
-                        ));
-                    }
-                    if inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
-                        return Err(format!(
-                            "TypeError: cannot assign field '{attr}' on immutable instance"
-                        ));
-                    }
-                    let is_mutable = inst_class.field_mutability.get(&key).copied().unwrap_or(true);
-                    if !inst.store_field(idx, rhs, is_mutable) {
-                        return Err(format!(
-                            "TypeError: value does not match declared type of field '{attr}'"
-                        ));
-                    }
-                    Ok(())
-                }
-                _ => Err("AttributeError: cannot set trait field on non-instance".to_string()),
-            }
-    }
-
     /// 宣言していないフィールドへの代入のエラー。`object()` / `Ellipsis` は CPython と同じ文言（属性を持てない・タスク 6-10）。
     fn no_field_to_assign(class: &crate::interpreter::ClassValue, attr: &str) -> String {
         match class.builtin {

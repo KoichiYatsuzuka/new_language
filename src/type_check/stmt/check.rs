@@ -39,7 +39,7 @@ impl TypeChecker {
         }
         let mark = self.diags.mark();
         f(self);
-        let add = self.state.current_trait().is_some() || name.contains("::");
+        let add = self.state.in_trait_body || name.contains("::");
         self.diags.merge_trait_body(mark, &mut self.trait_body_reported, add);
     }
 

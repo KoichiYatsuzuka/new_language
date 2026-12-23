@@ -10,8 +10,8 @@ use super::build::{mentions, solve_for, At};
 use super::lower::replace_names;
 use super::sigs::{FnInfo, Tables};
 use super::ty::{TagRef, Ty};
-use crate::ast::{BinOp, CallArg, Expr, Param, Stmt};
-use crate::dep_syntax::{shown, DepExpr, DepSig, ValueParam};
+use crate::ast::{BinOp, CallArg, DepExpr, DepSig, Expr, Param, Stmt, ValueParam};
+use crate::dep_syntax::shown;
 use crate::token::Span;
 
 /// 呼ぶ側が示すこと 1 つ。

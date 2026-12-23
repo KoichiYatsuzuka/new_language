@@ -15,8 +15,7 @@ use super::state::{Open, Owner, State, VarDecl};
 use super::terms::{Term, ValueId};
 use super::ty::{Shape, Touch, Ty};
 use super::value::{Info, Kind};
-use crate::ast::{Expr, FieldKind};
-use crate::dep_syntax::DepExpr;
+use crate::ast::{DepExpr, Expr, FieldKind};
 use crate::type_check::types::InferredType;
 
 /// `loop_yield` が増やす、隠れた変数（集めた値の数）。

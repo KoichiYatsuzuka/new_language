@@ -14,8 +14,7 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{CallArg, CodeLine, CodePiece, ExceptHandler, Expr, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
-use crate::dep_syntax::{DepExpr, DepSig};
+use crate::ast::{CallArg, CodeLine, CodePiece, DepExpr, DepSig, ExceptHandler, Expr, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
 
 // ---------------------------------------------------------------------------
 // AST 置換ヘルパー（テンプレート実体化用）

@@ -521,7 +521,7 @@ pub(crate) fn render_fn_signature(
     keyword: &str,
     name: &str,
     params: &[crate::ast::Param],
-    dep: Option<&crate::dep_syntax::DepSig>,
+    dep: Option<&crate::ast::DepSig>,
     return_type: Option<&str>,
 ) -> String {
     let (values, cond) = dep.map_or_else(Default::default, |d| (crate::dep_syntax::params_text(d), crate::dep_syntax::cond_text(d)));

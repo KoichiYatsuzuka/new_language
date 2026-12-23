@@ -6,8 +6,8 @@
 //   タグ            tag Sorted by is_sorted / sorted(xs) assume Sorted
 
 use super::Parser;
-use crate::ast::{Expr, Stmt};
-use crate::dep_syntax::{self, DepExpr, DepSig, ValueParam};
+use crate::ast::{DepExpr, DepSig, Expr, Stmt, ValueParam};
+use crate::dep_syntax;
 use crate::token::Token;
 
 impl Parser {

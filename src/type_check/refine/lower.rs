@@ -19,8 +19,8 @@ use std::rc::Rc;
 use super::build::{hidden_param, At};
 use super::flow::{Problem, ProblemKind};
 use super::sigs::{qualify, ClassInfo, FieldInfo, FnInfo, Tables};
-use crate::ast::{Accessibility, BinOp, CallArg, CodePiece, DictEntry, Expr, FieldKind, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
-use crate::dep_syntax::{shown, DepExpr, CHECKED, CHECKED_SET, TAG_ASSUMED, TAG_HOLDS};
+use crate::ast::{Accessibility, BinOp, CallArg, CodePiece, DepExpr, DictEntry, Expr, FieldKind, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
+use crate::dep_syntax::{shown, CHECKED, CHECKED_SET, TAG_ASSUMED, TAG_HOLDS};
 use crate::token::Span;
 
 /// 依存型を消した結果。

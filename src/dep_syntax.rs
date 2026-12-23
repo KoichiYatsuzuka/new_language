@@ -1,37 +1,12 @@
-// dep_syntax.rs — 制限付き依存型の構文木（値の引数 `<|N|>`・前提条件 `{..}`・タグ・dependent_types_plan.md の D-4・D-5・D-11）。
+// dep_syntax.rs — 制限付き依存型の構文（値の引数 `<|N|>`・前提条件 `{..}`・タグ・dependent_types_plan.md の D-4・D-5・D-11）の
+// 書き方と、消した後の名前。構文木の型は `ast/dependent.rs`。
 //
 // 型注釈の `<| |>` は型の文字列（`list[float]<|N + 1|>`）の中に、式の書き方（[`text`]）のまま入る。型検査・VM・ネイティブコンパイルが
 // 見るのは、これらを消した構文木（`type_check::refine::lower`）で、依存型の検査（`type_check::refine`）だけが元の構文木を見る。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::ast::{BinOp, CallArg, Expr, UnaryOp};
-use crate::token::Span;
-
-/// 関数・クラスの宣言に書いた依存型の部分。
-#[derive(Debug, Clone, Default)]
-pub struct DepSig {
-    /// 値の引数の宣言 `<|N: int, M: int|>`（型は `int` だけ）
-    pub values: Vec<ValueParam>,
-    /// 前提条件 `{0 <= i and i < N}`（関数だけ）
-    pub cond: Option<Expr>,
-}
-
-/// 値の引数の宣言 1 つ。
-#[derive(Debug, Clone)]
-pub struct ValueParam {
-    pub name: String,
-    pub span: Span,
-}
-
-/// 依存型の式。
-#[derive(Debug, Clone)]
-pub enum DepExpr {
-    /// 呼び先に付けた値の引数 `dot<|3|>` / `Mat<|2, 3|>`（必ず [`Expr::Call`] の `func` に入る）
-    ValueArgs { base: Expr, values: Vec<Expr> },
-    /// `x assume Sorted`
-    Assume { value: Expr, tag: String, span: Span },
-}
+use crate::ast::{BinOp, CallArg, DepExpr, DepSig, Expr, UnaryOp, ValueParam};
 
 /// 依存型の構文を 1 度でも読んだか。読んでいなければ、消す処理も検査も丸ごと飛ばせる（使わないプログラムの時間を変えない・目標 3）。
 /// 一度立てたら下ろさない: 取り込んだモジュールは解析をまたいで保持されるので、下ろすと見落とす。
