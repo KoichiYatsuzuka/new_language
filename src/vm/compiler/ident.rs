@@ -106,8 +106,9 @@ impl Compiler {
             Resolution::Global(_) => self.out.emit_load_global(name),
             // 未解決 Ident は slot にあればローカル読み、無ければグローバル読み。
             Resolution::Unresolved => match self.names.slots.get(name) {
-                // メソッド本体の `Self` を値として読む（#27）。呼び出し以外の位置でも使える。
-                None if name == "Self" && self.names.self_slot.is_some() => {
+                // メソッド本体の `Self` を値として読む（#27）。呼び出し以外の位置でも使える。`self` の無い本体（`static` / `class_method`・
+                // メソッドの中の関数・open_bugs.md の #80）でも、クラスの文脈（`Interpreter::class_context`）から決まる
+                None if name == "Self" => {
                     self.out.emit(Op::LoadSelfClass);
                 }
                 // デバッグモードでは停止スコープからの名前引き（LoadName）。

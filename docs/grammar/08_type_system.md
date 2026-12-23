@@ -263,7 +263,9 @@ fn create(cls: type[MyClass]) -> MyClass:
     return cls(1)
 ```
 
-クラスを値として受け渡すときの型です。
+クラスを値として受け渡すときの型です。クラスの値の呼び出し（`cls(1)`・`let K = MyClass` の `K(1)`・`ks[0](1)`）は、クラスの名前を書いた
+呼び出し `MyClass(1)` と同じに引数を検査し、結果は `MyClass` です。`cls.name` はクラスの名前（`str`・同じ名前のメンバーがあればその
+メンバー）です。
 
 ### `function` 型
 
@@ -276,10 +278,22 @@ fn create(cls: type[MyClass]) -> MyClass:
 
 ```ar
 class Node:
-    mut value: int
+    let value: int
+    mut next: Option[Self]
+    static mut made: int = 0
     fn clone(self) -> Self:
-        return Self(self.value)
+        return Self(self.value, self.next)
+    static fn chain(values: list[int]) -> list[Self]:
+        Self.made += 1
+        return [Self(v, None) for v in values]
 ```
+
+- **型として**: 注釈のどこにでも書けます（`list[Self]`・`Option[Self]`・`function[let Self]->Self`・可変長・`mustbe Self`・`=> Self`）。
+  呼ぶ側では、レシーバのクラスとして読みます（`node.next` は `Option[Node]`）。
+- **値として**: メソッド・`static fn`・`class_method fn`・`gen` の本体と、その中の入れ子の関数・内包表記で、いまのクラスを指します。
+  型は `type[Node]` です。trait の既定の本体では、どのクラスで動くかが決まらないので、`Self(..)` の引数は静的に検査しません。
+- 値としての `Self` は、関数の本体の外（仮引数の既定値・`const` や `static mut` の値）では構文のエラーです。クラスの名前を書いてください。
+  `Self` への代入（`Self = ..`）も構文のエラーです（`Self.made = 3` は `C.made = 3` と同じで書けます）。
 
 ### protocol と組み込みの protocol
 
@@ -471,7 +485,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `TemplateMissingTypeArgs` | テンプレートを型引数なしで呼んだ |
 | `InvalidDecorator` | `@` デコレータの型が合わない |
 | `StaticMethodOnInstance` | `static fn` / `class_method fn` をインスタンスから呼んだ・読んだ |
-| `SelfTypeMismatch` | `Self` 型の仮引数に別のクラス（・`new_type`）の値を渡した |
+| `SelfTypeMismatch` | `Self` 型の仮引数に、別のクラス（・`new_type`）の値か、クラスのインスタンスでない値を渡した |
 | `NotCallable` | 呼べない値を呼んだ |
 | `YieldOutsideGenerator` | `gen` の本体の外で `yield` |
 

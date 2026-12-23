@@ -99,10 +99,7 @@ fn declare_params(params: &[Param], names: &mut NameScopes) -> Option<()> {
             names.slots.add("local::args", None, p.mutable)?;
             continue;
         }
-        let slot = names.slots.add(&p.name, p.type_ann.clone(), p.mutable)?;
-        if p.name == "self" {
-            names.self_slot = Some(slot);
-        }
+        names.slots.add(&p.name, p.type_ann.clone(), p.mutable)?;
     }
     Some(())
 }

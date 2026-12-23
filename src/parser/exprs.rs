@@ -930,6 +930,11 @@ impl Parser {
                             .to_string(),
                     );
                 }
+                if !self.self_value {
+                    return Err("'Self' can be used as a value only in the body of a method; \
+                         write the class name here"
+                        .to_string());
+                }
                 Ok(self.keyword_name_expr("Self"))
             }
             // `code:` — 中身を**パースせず**トークン列で持つ `Code` 値（メタ関数 1-1）。

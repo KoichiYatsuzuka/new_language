@@ -268,3 +268,4 @@ native gate/ffi/test_modules/native_vm_calls_module.ar
 native gate/ffi/test_modules/native_param_hides_function_module.ar
 native gate/ffi/test_modules/native_import_names_module.ar
 native gate/ffi/test_modules/native_class_function_values_module.ar
+native gate/ffi/test_modules/native_self_value_module.ar

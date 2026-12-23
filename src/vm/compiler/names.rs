@@ -39,9 +39,6 @@ use super::slots::SlotTable;
 pub(super) struct NameScopes {
     /// 名前 → 局所変数のスロット。
     pub(super) slots: SlotTable,
-    /// `self` パラメータの slot（メソッド本体をコンパイルするとき Some）。
-    /// `self` は型注釈を持たないが常に Instance なので、レシーバ判定で特別扱いする。
-    pub(super) self_slot: Option<u16>,
     /// `static mut` の名前 → 宣言位置（#27-d）。
     ///
     /// この名前は **slot を持たない**（記憶域は `Interpreter::static_cells`）ので、

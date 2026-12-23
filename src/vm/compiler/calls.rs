@@ -163,26 +163,10 @@ impl Compiler {
         if name != "Self" {
             return self.compile_outer_name_call(name, callee_node, args, site, node_id);
         }
-        if self.names.self_slot.is_some() {
-            // メソッド本体の `Self(...)`（#27）: レシーバのクラスを積んで通常の
-            // `Call` へ流す（`call_value_evaled` の `Value::Class` アーム＝
-            // ツリーウォークと同一のインスタンス化経路）。
-            self.out.emit(Op::LoadSelfClass);
-            return self.compile_loaded_call(name, args, site, node_id);
-        }
-        // メソッド本体の外の `Self(...)`。**そもそも不正なコード**だが、現状は
-        // bail するので `VmForceError` になる（本来は `NameError: 'Self' is not defined`）。
-        // ⚠ #34 の「必ず失敗する文は bail せず同じ文言を出す」に反している。#56 の
-        // 調査で見つけたが、#56 で削除した `is_builtin_callee` と違い**正しいコードは壊していない**
-        // ので分離した（別タスク）。
-        //
-        // ⚠⚠ **bail を足す前に「bail した先で何が起きるか」を確かめること。**
-        // #33 でツリーウォークへのフォールバックは消えたので **bail ＝ 停止**である。
-        // `is_builtin_callee` はこの取り違えで `parse_ar` を丸ごと殺していた（#55/#56）。
-        if crate::interpreter::tw_stats::enabled() {
-            crate::interpreter::tw_stats::record_bail("callee-builtin", name);
-        }
-        None
+        // メソッド本体の `Self(...)`（#27）: 今のクラスを積んで通常の `Call` へ流す（`call_value_evaled` の `Value::Class` アーム）。
+        // 本体の外の `Self` はパーサのエラー
+        self.out.emit(Op::LoadSelfClass);
+        self.compile_loaded_call(name, args, site, node_id)
     }
 
     /// この関数の中に束縛の無い `name` の呼び出し: VM 対応の組み込み・型の変換・大域。
@@ -581,7 +565,7 @@ impl Compiler {
             body: stmts.to_vec(),
             captures,
             cell_captures,
-            self_class: self.names.self_slot.is_some() && refs.contains("Self"),
+            self_class: refs.contains("Self"),
         });
         // マネージャ値をスタックへ（ローカル slot 優先、なければ自由な名前として読む）。
         // ⚠ `emit_callee_load` 経由（B6）。ここも `emit_load_global` 直呼びで、

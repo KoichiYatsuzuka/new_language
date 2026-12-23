@@ -458,7 +458,7 @@ impl Interpreter {
         }
         if let Some(overloads) = cls.methods.get(attr) {
             // `class_method` はクラスを束縛した関数（open_bugs.md の #82）
-            if cls.class_method_names.contains(attr) {
+            if cls.class_method_names.contains(attr) || cls.self_static_names.contains(attr) {
                 return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Class(overloads.clone())));
             }
             return Ok(Self::unbound_methods(overloads));

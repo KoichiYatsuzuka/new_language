@@ -132,9 +132,7 @@ impl TypeChecker {
         }
         .map(|t| {
             // `Self` はレシーバのクラス（直接の呼び出しの結果と同じ・`methods.rs`）
-            let mut map = map.clone();
-            map.insert("Self".to_string(), Self::instance_type_of(class));
-            crate::type_check::type_subst::subst_type_params(&t, &map)
+            crate::type_check::type_subst::subst_type_params(&t, map)
         })
         .unwrap_or(InferredType::Function {
             params: None,
@@ -177,7 +175,7 @@ impl TypeChecker {
                 receiver.ty = Self::instance_type_of(class);
             }
         }
-        let map = std::collections::HashMap::from([("Self".to_string(), Self::instance_type_of(class))]);
+        let map = crate::type_check::type_subst::self_subst(Self::instance_type_of(class));
         Some(ty.map(|t| crate::type_check::type_subst::subst_type_params(&t, &map)).unwrap_or(unknown))
     }
 

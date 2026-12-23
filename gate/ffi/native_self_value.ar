@@ -1,0 +1,31 @@
+# native_self_value.ar — 値としての `Self` を使うクラスの関数が機械語になり、VM と同じ答えを出す（open_bugs.md の #80・#96）
+#
+# 以前は機械語のふつうのメソッドの `return Self(..)` が `NameError: 'Self' is not defined` になった。`new_type` へ写した関数は、新しい型を作る。
+from ..lib.check import check_eq, check_compiled
+
+import .test_modules.native_self_value_module as m
+
+let c = m.C(1)
+let d = m.D(1)
+
+check_compiled([str(m.direct), str(m.names), str(m.typed)], ["<native function 'direct'>", "<native function 'names'>", "<native function 'typed'>"], "the callers are compiled")
+
+check_eq(m.direct(), [1, 2, 4, 10, 9], "called from compiled code")
+check_eq(m.C.made, 1, "a static variable written through Self")
+check_eq(m.names(c), ["C", "C", "7-C", "C", "C", "C4"], "the class")
+check_eq(m.names(d), ["C", "C", "7-C", "C", "C", "C4"], "a new_type value goes into a C parameter as a C")
+check_eq([type(d.doubled()).__name__, d.name(), d.fstr(), type(d.over("ab")).__name__, d.maker()(4)], ["D", "D", "7-D", "D", "D4"], "new_type: methods")
+check_eq([type(m.D.mk(1)).__name__, type(m.D.st(1)).__name__], ["D", "D"], "new_type: class functions")
+check_eq([m.C.nested_static(1), m.D.nested_static(1), m.C.nested_cls(2), m.D.nested_cls(2)], ["C1", "D1", "C2", "D2"], "nested functions")
+check_eq(c.all([1, 2]), [1, 2], "comprehension")
+check_eq([type(x).__name__ + str(x.v) for x in m.D(5).it(2)], ["D5", "D6"], "generator method")
+check_eq([c.is_mine(m.C(2)), c.is_mine(3), d.is_mine(m.D(2))], [True, False, True], "isinstance")
+let s = m.C.st
+let t = m.D.st
+check_eq([type(s(1)).__name__, type(t(1)).__name__], ["C", "D"], "static read as a value")
+check_eq(m.C(1).maker()(3), "C3", "a returned function")
+
+check_eq(m.typed(c), [5, 6, 1, 2], "types that mention Self, from compiled code")
+check_eq([c.first([m.C(5)]).v, c.first([], m.C(6)).v], [5, 6], "list[Self] / Option[Self]")
+check_eq([c.pick(m.C(3)).v, type(d.pick(m.D(3))).__name__], [3, "D"], "mustbe Self")
+check_eq([type(d.choose(1)).__name__, type(d.choose(2)).__name__, c.choose(2).v], ["D", "D", 2], "a block expression")

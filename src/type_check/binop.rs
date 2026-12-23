@@ -645,10 +645,9 @@ impl TypeChecker {
         arg: Option<&InferredType>,
     ) -> Option<InferredType> {
         use InferredType as T;
-        let (class, mut subst) = self.class_and_subst(recv)?;
+        // 宣言の中の `Self` はレシーバの型（メソッドの呼び出しと同じ・表に入っている）
+        let (class, subst) = self.class_and_subst(recv)?;
         let sigs = self.operator_method_sigs(&class, method)?;
-        // 戻り値の `Self` はレシーバの型（メソッドの呼び出しと同じ・`call_check/methods.rs`）
-        subst.insert("Self".to_string(), recv.clone());
         // 型引数を書かないテンプレートのクラス（クラスの本体の `self`）は型変数が何か分からないので、`Box[T]` を返すメソッドの結果は決めない
         let unknown_params = match recv {
             T::NamedInstance(c) => self.registry.template_params(c).unwrap_or(&[]).to_vec(),

@@ -791,6 +791,17 @@ pub(crate) struct FnSig {
 }
 
 impl FnSig {
+    /// 型の中の名前（型変数・`Self`）を表 `map` で置き換えたシグネチャ。
+    pub(crate) fn subst(&self, map: &HashMap<String, InferredType>) -> FnSig {
+        let sub = |t: &InferredType| crate::type_check::type_subst::subst_type_params(t, map);
+        FnSig {
+            params: self.params.iter().map(|(n, t)| (n.clone(), t.as_ref().map(sub))).collect(),
+            return_type: self.return_type.as_ref().map(sub),
+            variadic_type: self.variadic_type.as_ref().map(sub),
+            ..self.clone()
+        }
+    }
+
     /// 宣言した仮引数より多い位置引数を受けるか（外部言語・組み込みの可変長）。
     pub(crate) fn accepts_extra_positional(&self) -> bool {
         self.variadic_type.is_some() && !self.variadic_keyword_only

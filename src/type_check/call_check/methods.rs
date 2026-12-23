@@ -97,7 +97,11 @@ impl TypeChecker {
 
     /// クラス `cls_name` のふつうのメソッド（`self` を取る）`method_name` のシグネチャ（[`Self::check_unbound_method_call`]）。
     pub(super) fn unbound_method_sigs(&self, cls_name: &str, method_name: &str) -> Option<Vec<FnSig>> {
-        if self.registry.is_static_method(cls_name, method_name) || self.registry.is_cpython_class(cls_name) {
+        if self.registry.is_static_method(cls_name, method_name)
+            || self.registry.is_cpython_class(cls_name)
+            // 今の Arrow から呼べない外部言語の関数は、引数でなく呼べないことをエラーにする（スタブのシグネチャは仮のもの）
+            || self.registry.ffi_unsupported_method(cls_name, method_name).is_some()
+        {
             return None;
         }
         self.collect_class_method_sigs(cls_name)
@@ -224,6 +228,14 @@ impl TypeChecker {
         arg_data: &[(Option<String>, InferredType)],
         args: &[CallArg],
     ) -> Option<InferredType> {
+        // 宣言の中の `Self` はレシーバのクラスの型。⚠ 以前は戻り値だけ読み替えたので、`fn f(self, let xs: list[Self])` に
+        //   `list[C]` を渡すと `expects 'list[Self]' but got 'list[C]'` の偽のエラーで、`Self` の仮引数にはクラスのインスタンスで
+        //   ない値（`c.eq(3)`）が検査なしで入った（open_bugs.md の #37・#96）
+        let written = sigs;
+        let sigs: &[FnSig] = &{
+            let map = crate::type_check::type_subst::self_subst(Self::instance_type_of(cls_name));
+            written.iter().map(|s| s.subst(&map)).collect::<Vec<_>>()
+        };
         // 可変長引数エントリを除いた通常引数のみでカウント
         let normal_args: Vec<_> = arg_data
             .iter()
@@ -335,15 +347,33 @@ impl TypeChecker {
             let Some((_, Some(expected))) = sig.params.get(param_idx) else {
                 continue;
             };
-            // `Self` 型パラメータは下の専用検査（`SelfTypeMismatch`）が見る。
-            // ここで `type_matches` に掛けると二重に鳴る。
-            if matches!(expected, InferredType::SelfType) {
-                continue;
-            }
             // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
             let expected = expected.clone();
             let mutable = sig.param_mutable.get(param_idx).copied().unwrap_or(false);
             let ctx = format!("argument to `{cls_name}.{method_name}`");
+            // `Self` と書いた仮引数は、レシーバと同じクラスのインスタンスだけを受ける（`new_type` も別のクラス）
+            let written_self = written
+                .iter()
+                .any(|s| s.params.get(param_idx).is_some_and(|(n, t)| *n == sig.params[param_idx].0 && *t == Some(InferredType::SelfType)));
+            if written_self {
+                let same = match arg_ty {
+                    InferredType::NamedInstance(got) => got == cls_name,
+                    // protocol の要求の `Self` は、実装したクラスが分からない
+                    _ => self.registry.is_protocol(cls_name) || self.check_expected_param(arg_ty, &expected, mutable, &ctx),
+                };
+                if !same {
+                    self.report_error_at_opt(Self::arg_expr(args, arg_i), StaticTypeError {
+                        kind: TypeErrorKind::Call(CallError::SelfTypeMismatch {
+                            method: method_name.to_string(),
+                            param_name: sig.params[param_idx].0.clone(),
+                            expected_class: cls_name.to_string(),
+                            got_class: arg_ty.to_string(),
+                        }),
+                        span: None,
+                    });
+                }
+                continue;
+            }
             // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
             // `let` 仮引数は `__cast__[T]` を持つクラスのインスタンスも受ける（関数と同じ・open_bugs.md #15）
             if !self.check_expected_param(arg_ty, &expected, mutable, &ctx)
@@ -364,28 +394,6 @@ impl TypeChecker {
             }
         }
         self.check_method_mut_args(cls_name, method_name, sig, implicit, &normal_args, args);
-        for (arg_idx, (_, arg_ty)) in normal_args.iter().enumerate() {
-            let param_idx = arg_idx + implicit;
-            if let Some((param_name, Some(InferredType::SelfType))) = sig.params.get(param_idx) {
-                if let InferredType::NamedInstance(got_cls) = arg_ty {
-                    if got_cls != cls_name {
-                        self.report_error_at_opt(Self::arg_expr(args, arg_idx), StaticTypeError {
-                            kind: TypeErrorKind::Call(CallError::SelfTypeMismatch {
-                                method: method_name.to_string(),
-                                param_name: param_name.clone(),
-                                expected_class: cls_name.to_string(),
-                                got_class: got_cls.clone(),
-                            }),
-                            span: None,
-                        });
-                    }
-                }
-            }
-        }
-        // 戻り値の `Self`（`-> Self` / `-> Option[Self]` …）はレシーバのクラスの型。⚠ 以前は `Self` のまま外へ出たので、
-        //   `let n: M = M.make()`（`class_method fn make(cls: type[Self]) -> Self`）・`let b: M = a.dup()` が
-        //   `initialized with 'Self'` の静的なエラーだった（open_bugs.md の #37）
-        let map = std::collections::HashMap::from([("Self".to_string(), Self::instance_type_of(cls_name))]);
-        sig.return_type.as_ref().map(|t| crate::type_check::type_subst::subst_type_params(t, &map))
+        sig.return_type.clone()
     }
 }

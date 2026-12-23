@@ -1,0 +1,131 @@
+# self_in_types.ar — 型の中の `Self`（`list[Self]` / `Option[Self]` / 関数の型）は、レシーバのクラスとして読む（open_bugs.md の #96）
+#
+# 以前は戻り値だけを読み替えたので、`list[Self]` の仮引数に `list[C]` を渡すと `expects 'list[Self]' but got 'list[C]'` の
+# 静的なエラーになり、`__add__(self, let o: Self)` の `c + c` も通らなかった。
+from ...lib.check import check_eq
+
+class G:
+    let v: int
+    fn __cast__[C](self) -> C:
+        return C(self.v, None)
+
+class C:
+    let v: int
+    mut next: Option[Self]
+    fn first(self, let xs: list[Self]) -> int:
+        let x: C = xs[0]
+        return x.v
+    fn opt(self, let o: Option[Self] = None) -> int:
+        if o is not None:
+            return o.v
+        return 0
+    fn through(self, let f: function[let Self]->Self) -> Self:
+        return f(self)
+    static fn st(let o: Self) -> int:
+        return o.v
+    class_method fn cm(let cls: type[Self], let o: Option[Self] = None) -> int:
+        if o is None:
+            return 1
+        return 2
+    gen each(self, let xs: list[Self]) -> Option[Self]:
+        for x in xs:
+            yield x
+        yield Self(0, None)
+    fn same(self, let o: Self, let n: int = 1) -> Self:
+        return o
+    fn __add__(self, let o: Self) -> Self:
+        return C(self.v + o.v, None)
+    fn over(self, let o: list[Self]) -> int:
+        return 1
+    fn over(self, let o: Self) -> int:
+        return 2
+    fn over(self, let o: int) -> int:
+        return 3
+    fn link(mut self, let v: int) -> None:
+        self.next = Self(v, None)
+    fn pick(self, let a: Any) -> Self:
+        return a mustbe Self
+    static fn from_g(let g: G) -> Self:
+        return g => Self
+    fn each_expr(self) -> list[Self]:
+        return for i in range(2) ->list[Self]:
+            loop_yield Self(i, self)
+    fn local(self) -> list[int]:
+        fn inner(let o: Self) -> Self:
+            return o
+        let xs: list[Self] = [inner(self), Self(9, None)]
+        let y = if self.v == 1 ->Self:
+            block_return self
+        else:
+            block_return Self(1, None)
+        return [x.v for x in xs] + [y.v]
+
+new_type D: C
+
+fn keep(let x: C) -> C:
+    return x
+
+mut c = C(1, C(2, None))
+check_eq(c.first([c]), 1, "list[Self]")
+check_eq([c.opt(c), c.opt(None), c.opt()], [1, 0, 0], "Option[Self]")
+check_eq(c.through(keep).v, 1, "a function type")
+check_eq([C.st(c), C.cm(), C.cm(c), C.cm(o = c)], [1, 1, 2, 2], "static / class_method")
+check_eq([x is not None for x in c.each([c])], [True, True], "a generator method")
+check_eq([c.same(c).v, c.same(o = c, n = 2).v, (c + c).v], [1, 1, 2], "Self itself")
+check_eq([c.over([c]), c.over(c), c.over(1)], [1, 2, 3], "overloads")
+let f = c.first
+check_eq(f([c]), 1, "a bound method")
+let n: Option[C] = c.next
+if n is not None:
+    check_eq(n.v, 2, "a field")
+c.link(5)
+let m = c.next
+if m is not None:
+    check_eq(m.v, 5, "a field assigned with Self(..)")
+check_eq(c.local(), [1, 9, 1], "in a method body")
+check_eq([c.pick(C(3, None)).v, C.from_g(G(4)).v], [3, 4], "mustbe Self / => Self")
+check_eq([x.v for x in c.each_expr()], [0, 1], "a for expression")
+mut caught = ""
+let other: Any = G(1)
+try:
+    c.pick(other)
+except TypeError as e:
+    caught = "TypeError"
+check_eq(caught, "TypeError", "mustbe Self with another class")
+
+# `new_type` に写した本体の `Self` は新しい型。元のクラスの値も受ける（静的には元のクラスの本体）
+let d = D(1, None)
+check_eq(type(d.pick(D(2, None))).__name__, "D", "new_type: mustbe Self")
+check_eq(d.pick(C(3, None)).v, 3, "new_type: an instance of the original class")
+check_eq(type(d.each_expr()[0]).__name__, "D", "new_type: a for expression")
+
+# trait のフィールドと、テンプレートクラス
+trait Linked:
+    mut link: Option[Self]
+class L(Linked):
+    let v: int
+let l: Option[L] = L(L(None, 1), 2).link
+if l is not None:
+    check_eq(l.v, 1, "a trait field")
+
+class Box[T]:
+    let v: T
+    fn first(self, let xs: list[Self]) -> T:
+        return xs[0].v
+    fn eq(self, let o: Self) -> bool:
+        return self.v == o.v
+let b = Box[int](3)
+check_eq(b.first([b]), 3, "template: list[Self]")
+check_eq(b.eq(b), True, "template: Self")
+
+# protocol の要求は、クラスの `Self` をそのクラスとして照らす
+protocol Dup:
+    fn dup(self) -> P:
+        ...
+class P:
+    let v: int
+    fn dup(self) -> Self:
+        return Self(self.v)
+fn twice(let d: Dup) -> int:
+    return d.dup().v * 2
+check_eq(twice(P(4)), 8, "protocol")

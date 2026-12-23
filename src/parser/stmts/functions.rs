@@ -80,7 +80,9 @@ impl Parser {
         for v in &values {
             self.note_param_at(&v.name, false, Some("int"), (v.span.line, v.span.col));
         }
+        let outer_self = std::mem::replace(&mut self.self_value, false);
         let params = self.parse_param_list()?;
+        self.self_value = self.class_or_trait_depth > 0;
         // 可変長パラメータは1つのみ・末尾にのみ配置可能
         let variadic_count = params.iter().filter(|p| p.variadic).count();
         if variadic_count > 1 {
@@ -143,6 +145,7 @@ impl Parser {
             // 通常のブロックをパース
             (self.parse_block()?, false)
         };
+        self.self_value = outer_self;
         if !is_abstract {
             self.note_body_scope(decl_h, body_scope);
         }
@@ -184,6 +187,7 @@ impl Parser {
         let template_params = self.parse_template_params()?;
         self.reject_dep_sig("a generator function")?;
         self.eat(&Token::LParen)?;
+        let outer_self = std::mem::replace(&mut self.self_value, false);
         let mut params = Vec::new();
         // 引数リストをパース。self 以外の mut パラメータはエラー
         while *self.current() != Token::RParen && *self.current() != Token::Eof {
@@ -235,7 +239,9 @@ impl Parser {
             self.note_bases(decl_h, &names);
         }
         let body_scope = self.next_editor_scope_id();
+        self.self_value = self.class_or_trait_depth > 0;
         let body = self.parse_block()?;
+        self.self_value = outer_self;
         self.note_body_scope(decl_h, body_scope);
         if let Some(doc) = crate::parser::editor_hooks::docstring_of(&body) {
             self.note_doc(decl_h, doc);

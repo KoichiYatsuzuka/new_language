@@ -78,6 +78,17 @@ impl Parser {
         }
     }
 
+    /// `Self` で始まる文: `Self.total += 1` / `Self.items[0] = v` / `Self.log(..)`。`Self` そのものへの代入はエラー。
+    ///
+    /// ⚠ 以前は `Self` で始まる代入が「文の後ろに改行が要る」という見当違いのエラーだった（open_bugs.md の #80）
+    pub(crate) fn parse_self_type_stmt(&mut self) -> Result<Stmt, String> {
+        let expr = self.parse_expr()?;
+        if matches!(expr, Expr::Ident { .. }) && (*self.current() == Token::Eq || token_to_compound_op(self.current()).is_some()) {
+            return Err("cannot assign to 'Self'".to_string());
+        }
+        self.finish_expr_stmt(expr, Span::unknown())
+    }
+
     /// 既にパース済みの先頭式 `expr` の後続トークンを見て、代入・複合代入・
     /// イベント文・式文のいずれかへ確定する。
     ///

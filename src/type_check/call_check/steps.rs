@@ -248,8 +248,8 @@ impl TypeChecker {
             //    ⇒ `int` / `float` / `str` / `bool` は**既に `TypeValOf` として登録済み**なので、
             //      「**型値を呼ぶとその型になる**」という一般規則を入れれば足りる。
             //      クラスの `C(..)` は別経路（`NamedInstance` を返す）。
-            // ⚠ プリミティブに限る。`TypeValOf(NamedInstance(..))` はクラス・enum・protocol で、
-            //    呼び出しの意味がそれぞれ違うので触らない。
+            // ⚠ クラスの名前を書いた呼び出し（`C(..)`）は、呼び先の名前で調べる（呼び出しの意味がクラス・enum・protocol で違う）。
+            //   名前でない呼び先（`Self(..)`・`cls(..)`・クラスを入れた変数）は下の `call_class_value`。
             InferredType::TypeValOf(ref inner) => {
                 if matches!(
                     **inner,
@@ -263,10 +263,33 @@ impl TypeChecker {
                 ) {
                     return Some((**inner).clone());
                 }
+                return self.call_class_value(inner, func_name, args, arg_data);
             }
             _ => {}
         }
         None
+    }
+
+    /// クラスの値（`Self`・`cls`・`let K = C` の `K`・`ks[0]`）の呼び出しを、そのクラスの名前を書いた呼び出し `C(..)` と同じに検査して
+    /// 型を返す。クラスの名前を書いた呼び出しと、中のクラスが 1 つに決まらない値（trait・protocol）は `None`。
+    ///
+    /// ⚠ 以前はどの検査も通らず、`let s: str = cls("x")` も `K(1, 2)` も通った（open_bugs.md の #80・2026-12-23）
+    fn call_class_value(
+        &mut self,
+        instance: &InferredType,
+        func_name: Option<&str>,
+        args: &[CallArg],
+        arg_data: &[(Option<String>, InferredType)],
+    ) -> Option<InferredType> {
+        let class = match instance {
+            InferredType::NamedInstance(c) => c.clone(),
+            InferredType::GenericInstance { .. } => self.registry.instance_class(&instance.to_string())?.clone(),
+            _ => return None,
+        };
+        if func_name == Some(class.as_str()) || !self.registry.is_known_class(&class) {
+            return None;
+        }
+        self.call_type_name(&class, args, arg_data).map(|_| instance.clone())
     }
 
     /// クラス `cls_name` のメソッド（かクラス変数・フィールドの値）`method_name` の呼び出しを検査し、戻り値の型を返す。`recv` はレシーバが

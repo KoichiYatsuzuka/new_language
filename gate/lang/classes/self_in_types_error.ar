@@ -1,0 +1,52 @@
+# self_in_types_error.ar — 型の中の `Self` はレシーバのクラスとして検査する（open_bugs.md の #96）
+#
+# 以前は `Self` の仮引数へ、クラスのインスタンスでない値（`c.same(3)`）が検査なしで入った。
+class C:
+    let v: int
+    mut next: Option[Self]
+    fn first(self, let xs: list[Self]) -> int:
+        return xs[0].v
+    fn same(self, let o: Self, let n: int = 1) -> Self:
+        return o
+    class_method fn total(let cls: type[Self], let ...: Self) -> int:
+        return 0
+    gen each(self) -> Self:
+        yield 1                      # expect: static BlockExprValueMismatch
+    fn link(mut self) -> None:
+        self.next = 3                # expect: static FieldTypeMismatch
+        fn inner(let o: Self) -> Self:
+            return o
+        inner(4)                     # expect: static CallArgTypeMismatch
+    static fn note() -> None:
+        Self.count = "x"             # expect: static NoSuchMember
+new_type D: C
+
+mut c = C(1, None)
+c.first([1])                         # expect: static CallArgTypeMismatch
+c.same(3)                            # expect: static SelfTypeMismatch
+c.same(None)                         # expect: static SelfTypeMismatch
+c.same(D(1, None))                   # expect: static SelfTypeMismatch
+c.same(n = 2, o = "x")               # expect: static SelfTypeMismatch
+C.total(... = 1, 2)                  # expect: static CallArgTypeMismatch
+c.next = D                           # expect: static FieldTypeMismatch
+let s: str = c.next                  # expect: static VarTypeMismatch
+
+class S:
+    static mut n: int = 0
+    fn f(self) -> None:
+        Self.n = "x"                 # expect: static FieldTypeMismatch
+        Self.n += "x"                # expect: static IncompatibleBinOp
+    fn g(self, let a: Any) -> int:
+        let x: int = a mustbe Self   # expect: static VarTypeMismatch
+        let y = self => Self         # expect: static CastCanNeverSucceed
+        let z = if True ->Self:
+            block_return 3           # expect: static BlockExprValueMismatch
+        else:
+            block_return self
+        return z                     # expect: static ReturnTypeMismatch
+
+class Box[T]:
+    let v: T
+    fn eq(self, let o: Self) -> bool:
+        return self.v == o.v
+Box[int](3).eq(Box[str]("a"))        # expect: static SelfTypeMismatch

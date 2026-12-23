@@ -1,0 +1,13 @@
+# self_value_error.ar — `Self` はいまのクラスの型として検査する（静的なエラー）
+class Node:
+    let value: int
+
+    fn same(self, let other: Self) -> bool:
+        return self.value == other.value
+
+    static fn make() -> Self:
+        let text: str = Self(1)       # エラー: Node を str の変数に入れられない
+        return Self("a")              # エラー: value は int
+
+let n = Node(1)
+print(n.same(1))                      # エラー: Self の仮引数に int は渡せない

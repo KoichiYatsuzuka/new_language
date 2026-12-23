@@ -1,0 +1,5 @@
+# self_assign_error.ar — `Self` には代入できない（open_bugs.md の #80）
+class C:
+    let v: int
+    fn f(self) -> None:
+        Self = 3  # expect: parse - "cannot assign to 'Self'"

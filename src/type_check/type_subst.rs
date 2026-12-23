@@ -2,6 +2,11 @@
 
 use super::types::{FnTypeParam, InferredType};
 
+/// 型の中の `Self` を、クラスの型 `instance`（レシーバの型・いまのクラス）で読む置き換えの表（[`subst_type_params`] に渡す）。
+pub(crate) fn self_subst(instance: InferredType) -> std::collections::HashMap<String, InferredType> {
+    std::collections::HashMap::from([("Self".to_string(), instance)])
+}
+
 /// 型の中の**テンプレート型変数を具体型へ置換**する（`T` → `int`、`list[T]` → `list[int]`）。
 ///
 /// 実体化呼び出し `Box[int]("s")` の引数を検査するには、シグネチャに書かれた `T` を

@@ -15,7 +15,7 @@ impl TypeChecker {
             let Some(expr) = &p.default else { continue };
             // ⚠ 推論は**必ず行う**（注釈が無くても）。注釈テーブルへ焼くため。
             let got = self.infer(expr);
-            let Some(declared) = p.type_ann.as_deref().and_then(InferredType::from_ann) else {
+            let Some(declared) = p.type_ann.as_deref().and_then(InferredType::from_ann).map(|t| self.resolve_self_type(t)) else {
                 continue; // 注釈なし／解釈できない綴り（欠落は別途 `MissingParamTypeAnn`）
             };
             if matches!(declared, InferredType::Unresolved | InferredType::Any)
@@ -343,10 +343,9 @@ impl TypeChecker {
         let prev_gen = self.state.enter_gen_body(true);
         // ⚠ `gen` の `->T` は**要素型**（`yield` 1 回分の型）。`check_return_type` が
         //    使う `current_fn_return` と同じ場所へ入れて `yield` の照合に使う（タスク 5.2）。
-        let prev_fn = self.state.enter_fn(
-            name.to_string(),
-            yield_type.and_then(InferredType::from_ann),
-        );
+        //    `Self` は現在のクラスへ解決しておく（`yield Self(..)` を通すため・`check_fn_def` と同じ）。
+        let element = yield_type.and_then(InferredType::from_ann).map(|t| self.resolve_self_type(t));
+        let prev_fn = self.state.enter_fn(name.to_string(), element);
         self.state.enter_deferred_body();
         self.with_fn_body(|c| c.check_stmts(body));
         self.state.exit_deferred_body();
@@ -394,7 +393,7 @@ impl TypeChecker {
             // 入れ子の関数のシグネチャは、ここでこのスコープへ積む（name_scope_plan.md の 1-7・`CheckState::declare_local_fn`）。
             if self.state.in_deferred_body() && template_params.is_empty() {
                 let ret = result(self);
-                let sig = self.registry.sig_of(params, ret);
+                let sig = self.resolve_self_in_sig(self.registry.sig_of(params, ret));
                 self.state.declare_local_fn(name.to_string(), sig);
             }
             let self_ty = self.fn_value_type(name).unwrap_or(InferredType::Unresolved);
@@ -414,6 +413,7 @@ impl TypeChecker {
                 .type_ann
                 .as_deref()
                 .and_then(InferredType::from_ann)
+                .map(|t| self.resolve_self_type(t))
                 .unwrap_or(InferredType::Any);
             let local_args_ty = InferredType::Union(vec![
                 InferredType::ListOf(Box::new(elem_ty)),
@@ -432,6 +432,7 @@ impl TypeChecker {
                 .type_ann
                 .as_deref()
                 .and_then(InferredType::from_ann)
+                .map(|t| self.resolve_self_type(t))
                 .unwrap_or(InferredType::Unresolved)
         };
         // Python のオブジェクトを受ける引数は `mut` で書く（D-3・1-2）。⚠ `self` は対象外（レシーバの可変性は別の規則）。

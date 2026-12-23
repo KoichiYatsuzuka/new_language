@@ -337,6 +337,10 @@ impl TypeChecker {
             };
             return self.class_and_subst(&inner);
         }
+        // `Self.n = v`（open_bugs.md の #80）
+        if let Some(class) = self.state.current_class().filter(|_| name == "Self") {
+            return self.class_and_subst(&Self::instance_type_of(class));
+        }
         // 変数として引けないクラス名（`C.n = v` の `C`）。
         if self.registry.is_known_class(name) {
             return self.class_and_subst(&InferredType::NamedInstance(name.to_string()));

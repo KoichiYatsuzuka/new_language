@@ -4,13 +4,13 @@ import .template_export_mods.wrapper as wrapper
 from .template_export_mods.wrapper import Box
 from .template_export_mods.pkg import sub
 
-let a: str = Box[int](3).x                  # expect: static AnnotationMismatch
-let b: str = wrapper.Box[int](3).get()      # expect: static AnnotationMismatch
+let a: str = Box[int](3).x                  # expect: static VarTypeMismatch
+let b: str = wrapper.Box[int](3).get()      # expect: static VarTypeMismatch
 let d = c.Box[int]("s")                     # expect: static CallArgTypeMismatch
-let e: str = c.Box[int].next_of(1)          # expect: static AnnotationMismatch
+let e: str = c.Box[int].next_of(1)          # expect: static VarTypeMismatch
 let f = c.same[int]
 f("text")                                   # expect: static CallArgTypeMismatch
-let g: str = f(3)                           # expect: static AnnotationMismatch
-sub.Cell[int](3).nope                       # expect: static MemberNotFound
+let g: str = f(3)                           # expect: static VarTypeMismatch
+sub.Cell[int](3).nope                       # expect: static NoSuchMember
 new_type N: c.Box[int]
-let h: str = N(1).x                         # expect: static AnnotationMismatch
+let h: str = N(1).x                         # expect: static VarTypeMismatch

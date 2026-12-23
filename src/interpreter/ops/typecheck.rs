@@ -404,6 +404,9 @@ impl Interpreter {
                 return Fixed(true);
             }
         }
+        if type_name == "Self" {
+            return Bound(self.is_self_instance(val));
+        }
         let target = self.type_target(type_name);
         if let Some(Value::Protocol(p)) = &target {
             return Bound(self.is_of_protocol(val, p));
@@ -450,15 +453,28 @@ impl Interpreter {
         })
     }
 
+    /// `val` が `Self`（今の本体のクラス・[`Self::class_context`]）のインスタンスか（`x mustbe Self`・`x => Self`・`->Self` のブロック式）。
+    ///
+    /// `new_type` に写した本体では、元のクラスのインスタンス（本体に `C(..)` と書いた値）も受ける: 静的な検査は元のクラスの本体として見ている。
+    ///
+    /// ⚠ 以前は `Self` という名前のクラスを探したので、いつも偽だった（open_bugs.md の #96・2026-12-23）
+    fn is_self_instance(&self, val: &Value) -> bool {
+        let Value::Instance(inst) = val else { return false };
+        let class = inst.borrow().class().clone();
+        let mut target = self.class_context();
+        while let Some(t) = target {
+            if Self::class_is_subclass(&class, &t) {
+                return true;
+            }
+            target = t.new_type_parent.as_ref().and_then(|p| self.new_type_parent_class(p));
+        }
+        false
+    }
+
     /// インスタンス `inst` が、名前 `type_name` の指すもの `target`（protocol を除く）か。
     fn instance_answer(&self, inst: &InstanceData, type_name: &str, target: Option<&Value>) -> TypeAnswer {
         use TypeAnswer::{Bound, Fixed};
         let class = inst.class();
-        // `Self` は今のメソッドのクラス。⚠ 以前は名前 `Self` のクラスを探して必ず偽になり、`block->Self:` / `for ..->list[Self]:` の
-        // 結果が VM でだけ `TypeError` だった（known_bugs.md #142）
-        if type_name == "Self" {
-            return Bound(self.class_context().is_some_and(|c| Self::same_class(&class, &c) || class.is_a(&c.name)));
-        }
         match target {
             // ⚠ enum のメンバーのクラスは、引いた `Name` クラス（メンバーを持つ方）とは別のクラス（`build_enum_classes`）。
             //   `Self::same_class` が同じ enum かで見る。

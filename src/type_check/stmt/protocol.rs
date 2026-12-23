@@ -204,10 +204,17 @@ impl TypeChecker {
 
     /// 照合の相手（`ty`）のメンバー。
     fn conformer_of(&self, ty: &InferredType) -> Conformer {
-        let class = |cls: &str| Conformer::Members {
-            owner: Some(cls.to_string()),
-            fields: self.collect_class_field_details(cls),
-            methods: self.collect_class_method_sigs(cls),
+        // 宣言の中の `Self` は、そのクラス（open_bugs.md の #96）
+        let class = |cls: &str| {
+            let map = crate::type_check::type_subst::self_subst(Self::instance_type_of(cls));
+            let sub = |t: InferredType| crate::type_check::type_subst::subst_type_params(&t, &map);
+            let fields = self.collect_class_field_details(cls);
+            let methods = self.collect_class_method_sigs(cls);
+            Conformer::Members {
+                owner: Some(cls.to_string()),
+                fields: fields.into_iter().map(|(n, (kind, t))| (n, (kind, sub(t)))).collect(),
+                methods: methods.into_iter().map(|(n, sigs)| (n, sigs.iter().map(|s| s.subst(&map)).collect())).collect(),
+            }
         };
         // 仮引数の型は、protocol の名前のまま（`NamedInstance`）届く
         match &self.registry.resolve_protocol_ann(ty.clone()) {

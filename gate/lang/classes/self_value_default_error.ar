@@ -1,0 +1,8 @@
+# self_value_default_error.ar — 仮引数の既定値の中では、値としての `Self` は使えない（open_bugs.md の #80）
+#
+# 既定値は関数の本体の外で評価する。
+class C:
+    let v: int
+    const K: int = 1
+    fn f(self, let n: int = Self.K) -> int:  # expect: parse - "'Self' can be used as a value only in the body of a method"
+        return n

@@ -1,0 +1,142 @@
+# self_value.ar — 値としての `Self`（いまのクラス）は、クラスのどの種類の関数の本体でも同じに読める（open_bugs.md の #80）
+#
+# 以前は `static fn` / `class_method` / `gen`・入れ子の関数・内包表記の中の `Self(..)` が `NameError: 'Self' is not defined` だった。
+from ...lib.check import check_eq
+
+class C:
+    let v: int
+    const K: int = 7
+    static mut made: int = 0
+    static mut log: list[int] = []
+
+    class_method fn mk(let cls: type[Self], let v: int) -> Self:
+        let a: C = cls(v)
+        let b: Self = Self(a.v)
+        let k: type[C] = cls
+        return k(b.v)
+    static fn st(let v: int) -> Self:
+        Self.made += 1
+        return Self(v + 1)
+    fn doubled(self) -> Self:
+        return Self(self.v * 2)
+    fn k(self) -> int:
+        return Self.K + Self.mk(3).v
+    fn name(self) -> str:
+        return Self.__name__
+    fn fstr(self) -> str:
+        return f"{Self.K}-{Self.__name__}"
+    fn nested(self, let n: int) -> int:
+        fn inner(let x: int) -> int:
+            return Self(x).v + Self.K
+        return inner(n)
+    static fn nested_static(let n: int) -> str:
+        fn inner(let x: int) -> str:
+            return Self.__name__ + str(Self(x).v)
+        return inner(n)
+    class_method fn nested_cls(let cls: type[Self], let n: int) -> str:
+        fn inner(let x: int) -> str:
+            return cls.__name__ + str(Self(x).v)
+        return inner(n)
+    fn all(self, let xs: list[int]) -> list[int]:
+        return [Self(x).v for x in xs]
+    gen it(self, let n: int) -> Self:
+        for i in range(n):
+            yield Self(self.v + i)
+    fn is_mine(self, let o: Any) -> bool:
+        return isinstance(o, Self)
+    fn over(self, let n: int) -> Self:
+        return Self(n)
+    fn over(self, let n: str) -> Self:
+        return Self(len(n))
+    fn write(self, let n: int) -> int:
+        Self.log.append(n)
+        Self.log[0:0] = [0]
+        Self.made = n
+        Self.made += 1
+        return Self.made
+    class_method fn sum_all(let cls: type[Self], let ...: Self) -> int:
+        mut n = 0
+        let xs = local::args
+        if xs is not None:
+            for x in xs:
+                n += x.v
+        return n
+    fn task(self) -> str:
+        let mng = AsyncManager(num_thread=1)
+        mng <- async->str:
+            block_return Self.__name__ + str(Self(4).v)
+        mng.wait_for_finish()
+        return mng.results[0]
+
+let c = C(1)
+check_eq(C.mk(5).v, 5, "class_method")
+check_eq(C.st(1).v, 2, "static")
+check_eq(C.made, 1, "a static variable written through Self")
+check_eq(c.doubled().v, 2, "method")
+check_eq(c.k(), 10, "a constant and a class function")
+check_eq([c.name(), c.fstr()], ["C", "7-C"], "the name of the class")
+check_eq(c.nested(2), 9, "nested function in a method")
+check_eq([C.nested_static(1), C.nested_cls(2)], ["C1", "C2"], "nested function in static / class_method")
+check_eq(c.all([1, 2]), [1, 2], "comprehension")
+check_eq([x.v for x in c.it(3)], [1, 2, 3], "generator method")
+check_eq([c.is_mine(C(2)), c.is_mine(3)], [True, False], "isinstance")
+check_eq([c.over(4).v, c.over("abc").v], [4, 3], "overloads")
+check_eq(c.write(3), 4, "writes through Self")
+check_eq(C.log, [0, 3], "a static list written through Self")
+check_eq(C.sum_all(... = C(1), C(2)), 3, "variadic parameter of type Self")
+check_eq(c.task(), "C4", "a task")
+
+# `new_type` は新しい型を指す
+new_type D: C
+check_eq(type(D.mk(1)).__name__, "D", "new_type: class_method")
+check_eq(type(D.st(1)).__name__, "D", "new_type: static")
+check_eq(type(D(3).doubled()).__name__, "D", "new_type: method")
+check_eq([D(1).name(), D.nested_static(1), D.nested_cls(2)], ["D", "D1", "D2"], "new_type: the name")
+check_eq([type(x).__name__ for x in D(5).it(2)], ["D", "D"], "new_type: generator method")
+
+# 関数の値として読んでも、読んだクラスを覚えている
+let s = C.st
+let t = D.st
+check_eq([type(s(1)).__name__, type(t(1)).__name__], ["C", "D"], "static read as a value")
+check_eq([type(x).__name__ for x in map(D.st, [1])], ["D"], "passed to map")
+check_eq(C.st == s, True, "the same function")
+
+# trait の既定の本体では、実装したクラス
+trait T:
+    fn twin(self) -> Self:
+        return Self(self.v)
+    class_method fn zero(let cls: type[Self]) -> Self:
+        return Self(0)
+    static fn one() -> Self:
+        return Self(1)
+class E(T):
+    let v: int
+let z = E.zero
+check_eq([E(3).twin().v, E.zero().v, E.one().v, z().v], [3, 0, 1, 0], "trait defaults")
+
+# クラスの値の `name` は、同じ名前のメンバーが無ければクラスの名前
+let ename: str = E.name
+check_eq(ename, "E", "the name of a class")
+
+# テンプレートクラスでは具体化したクラス
+class Box[X]:
+    let item: X
+    fn again(self) -> Self:
+        return Self(self.item)
+    static fn of(let x: X) -> Self:
+        return Self(x)
+    class_method fn of2(let cls: type[Self], let x: X) -> Self:
+        return cls(x)
+check_eq(Box[int](3).again().item, 3, "template: method")
+check_eq(Box[str].of("a").item, "a", "template: static")
+check_eq(Box[int].of2(4).item, 4, "template: class_method")
+
+# クラスを入れた変数の呼び出しも、クラスの名前を書いた呼び出しと同じ型になる
+let K = C
+let made: C = K(1)
+let BI = Box[int]
+let b: int = BI(2).item
+let ks: list[type[C]] = [C]
+fn build(let k: type[C], let v: int) -> C:
+    return k(v)
+check_eq([made.v, b, ks[0](3).v, build(C, 4).v], [1, 2, 3, 4], "calling a class value")

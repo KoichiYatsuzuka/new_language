@@ -52,6 +52,7 @@ Key parser state:
 |-------|---------|
 | `known_traits` | Registered traits → used when parsing class inheritance to auto-generate `__init__` and verify fields |
 | `class_or_trait_depth` | `> 0` inside a class/trait body — guards `Self` type usage |
+| `self_value` | `true` in the body of a method (nested functions included) — guards `Self` as a value; `false` in default parameter values and class-level expressions (open_bugs.md #80) |
 | `known_new_types` | Names declared with `new_type` — reassignment is a parse-time error |
 | `module_cache` | Avoids re-parsing the same module twice; shared across sub-parsers via clone+merge |
 | `loading` | Path set for circular import detection |

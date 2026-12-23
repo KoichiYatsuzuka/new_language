@@ -572,6 +572,9 @@ impl Interpreter {
     /// 評価済みの値に対するキャスト `obj => TypeName`（VM の `Op::Cast` から使う）。
     /// `eval_cast` は被演算子を評価してからこれを呼ぶだけなので、両経路の意味論は同一。
     pub(crate) fn eval_cast_evaled(&mut self, obj: Value, type_name: &str) -> Result<Value, String> {
+        // `x => Self` は今の本体のクラスの名前を書いたのと同じ（open_bugs.md の #96）
+        let self_class = if type_name == "Self" { self.class_context() } else { None };
+        let type_name = self_class.as_ref().map_or(type_name, |c| c.name.as_str());
 
         // new_type インスタンスなら内部値を先に取り出しておく
         let inner_val = if let Value::Instance(ref inst_rc) = obj {
@@ -587,7 +590,7 @@ impl Interpreter {
 
         // --- new_type へのダウンキャスト: TypeName(obj) と等価 ---
         // obj 自身が new_type インスタンスの場合は内部値を渡してネストを防ぐ
-        if let Some(target_val) = self.get_val(type_name) {
+        if let Some(target_val) = self_class.clone().map(Value::class).or_else(|| self.get_val(type_name)) {
             if let Value::Class(ref cls) = target_val {
                 if cls.new_type_base.is_some() {
                     let cls_rc = cls.clone();

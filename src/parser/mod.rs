@@ -105,6 +105,9 @@ pub struct Parser {
     known_traits: HashMap<String, TraitInfo>,
     /// Incremented when entering a class/trait body; `Self` is only valid when this is > 0.
     class_or_trait_depth: usize,
+    /// いま読んでいる式で `Self` を値として読めるか（`Self(1)` / `Self.K`）。クラス・trait のメソッドの本体の中だけ真で、クラスの本体の直下
+    /// （まだクラスが無い）と仮引数の既定値（呼んだクラスの文脈の外で評価する）では偽（open_bugs.md の #80）。
+    self_value: bool,
     /// メタ関数の本体に入ると増える。`^`（メタ情報演算子）が書ける文脈の片方
     /// （設計書 §1.5 / タスク 1-3）。
     pub(crate) metafn_depth: usize,
@@ -262,6 +265,7 @@ impl Parser {
             pos: 0,
             known_traits,
             class_or_trait_depth: 0,
+            self_value: false,
             metafn_depth: 0,
             block_depth: 0,
             call_arg_depth: 0,

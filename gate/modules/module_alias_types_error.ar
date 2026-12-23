@@ -6,5 +6,5 @@ import .module_alias_mods.second as x
 both.read_first(x.Tag("s"))                         # expect: static CallArgTypeMismatch
 both.Holder(x.Tag("s"), x.Tag("t"))                 # expect: static CallArgTypeMismatch
 let h = both.Holder(first.Tag(1), x.Tag("t"))
-let s: str = h.t.a                                  # expect: static AnnotationMismatch
+let s: str = h.t.a                                  # expect: static VarTypeMismatch
 h.swap(x.Tag("u"))                                  # expect: static CallArgTypeMismatch

@@ -251,6 +251,9 @@ For the full raw-block / C ABI layout design, see the `c-abi-interop` skill.
 
 Searches: own class methods → base class methods → trait methods (breadth-first through `bases`).
 The class context is not set per call (call_speed_plan.md 5-5): `Interpreter::class_context` reads it from the top call frame.
+A value `Self` is always `Op::LoadSelfClass`, which reads this context (open_bugs.md #80), and a type name `Self` (`mustbe`, `=>`, `->Self`)
+is resolved from it too (`is_self_instance` / `eval_cast_evaled`, #96). A `static` function whose body reads `Self`
+(`ClassValue::self_static_names`) is therefore bound to its class when it is read as a value, like a `class_method`.
 
 ### Access control
 

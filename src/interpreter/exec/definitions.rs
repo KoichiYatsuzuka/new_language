@@ -372,6 +372,7 @@ impl Interpreter {
                     field_access: orig_cls.field_access.clone(),
                     method_access: orig_cls.method_access.clone(),
                     static_method_names: orig_cls.static_method_names.clone(),
+                    self_static_names: orig_cls.self_static_names.clone(),
                     class_method_names: orig_cls.class_method_names.clone(),
                     static_vars: orig_cls.static_vars.clone(),
                     new_type_base: orig_cls.new_type_base.clone(),
@@ -603,6 +604,7 @@ impl Interpreter {
         let mut field_access: NameMap<Accessibility> = Default::default();
         let mut method_access: NameMap<Accessibility> = Default::default();
         let mut static_method_names: NameSet = Default::default();
+        let mut self_static_names: NameSet = Default::default();
         let mut class_method_names: NameSet = Default::default();
         let mut static_vars: NameMap<Rc<RefCell<Value>>> = Default::default();
 
@@ -661,6 +663,9 @@ impl Interpreter {
                     };
                     if *is_static {
                         static_method_names.insert(storage_name.clone());
+                        if super::reads_self_class(mbody) {
+                            self_static_names.insert(storage_name.clone());
+                        }
                     }
                     if *is_class_method {
                         class_method_names.insert(storage_name.clone());
@@ -827,6 +832,7 @@ impl Interpreter {
             field_access,
             method_access,
             static_method_names,
+            self_static_names,
             class_method_names,
             static_vars,
             raw_layout,

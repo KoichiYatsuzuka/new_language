@@ -1,0 +1,70 @@
+# native_self_value_module.ar — ../native_self_value.ar の部品。値としての `Self` を使うクラスの関数（コンパイルする）
+class C:
+    let v: int
+    const K: int = 7
+    static mut made: int = 0
+
+    class_method fn mk(let cls: type[Self], let v: int) -> Self:
+        return Self(v)
+    static fn st(let v: int) -> Self:
+        Self.made += 1
+        return Self(v + 1)
+    fn doubled(self) -> Self:
+        return Self(self.v * 2)
+    fn k(self) -> int:
+        return Self.K + Self.mk(3).v
+    fn name(self) -> str:
+        return Self.__name__
+    fn fstr(self) -> str:
+        return f"{Self.K}-{Self.__name__}"
+    fn nested(self, let n: int) -> int:
+        fn inner(let x: int) -> int:
+            return Self(x).v + Self.K
+        return inner(n)
+    static fn nested_static(let n: int) -> str:
+        fn inner(let x: int) -> str:
+            return Self.__name__ + str(Self(x).v)
+        return inner(n)
+    class_method fn nested_cls(let cls: type[Self], let n: int) -> str:
+        fn inner(let x: int) -> str:
+            return Self.__name__ + str(Self(x).v)
+        return inner(n)
+    fn all(self, let xs: list[int]) -> list[int]:
+        return [Self(x).v for x in xs]
+    gen it(self, let n: int) -> Self:
+        for i in range(n):
+            yield Self(self.v + i)
+    fn is_mine(self, let o: Any) -> bool:
+        return isinstance(o, Self)
+    fn over(self, let n: int) -> Self:
+        return Self(n)
+    fn over(self, let n: str) -> Self:
+        return Self(len(n))
+    fn maker(self) -> function[let int]->str:
+        fn mk2(let x: int) -> str:
+            return Self.__name__ + str(x)
+        return mk2
+
+    # 型の中の `Self`（open_bugs.md の #96）
+    fn first(self, let xs: list[Self], let o: Option[Self] = None) -> Self:
+        if o is not None:
+            return o
+        return xs[0]
+    fn pick(self, let a: Any) -> Self:
+        return a mustbe Self
+    fn choose(self, let n: int) -> Self:
+        return if n == 1 ->Self:
+            block_return self
+        else:
+            block_return Self(n)
+
+new_type D: C
+
+fn direct() -> list[int]:
+    return [C.mk(1).v, C.st(1).v, C(2).doubled().v, C(1).k(), C(1).nested(2)]
+
+fn names(let c: C) -> list[str]:
+    return [type(c.doubled()).__name__, c.name(), c.fstr(), type(c.over(1)).__name__, type(c.over("ab")).__name__, c.maker()(4)]
+
+fn typed(let c: C) -> list[int]:
+    return [c.first([C(5)]).v, c.first([], C(6)).v, c.choose(1).v, c.choose(2).v]

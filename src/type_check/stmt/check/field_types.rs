@@ -60,13 +60,21 @@ impl TypeChecker {
     /// 型注釈中の `Self` を現在のクラスへ解決する（クラス外ならそのまま）。型の中の `Self`（`Option[Self]` / `list[Self]`）も
     /// 置き換える。⚠ 以前は一番外の `Self` だけだったので、`fn maybe(self) -> Option[Self]: return M(1)` が
     /// `declared to return 'Option[Self]' but returns 'M'` の静的なエラーだった（open_bugs.md の #37）
-    pub(super) fn resolve_self_type(&self, ty: InferredType) -> InferredType {
+    pub(in crate::type_check) fn resolve_self_type(&self, ty: InferredType) -> InferredType {
         match self.state.current_class() {
             Some(cls) => {
-                let map = std::collections::HashMap::from([("Self".to_string(), Self::instance_type_of(cls))]);
+                let map = crate::type_check::type_subst::self_subst(Self::instance_type_of(cls));
                 crate::type_check::type_subst::subst_type_params(&ty, &map)
             }
             None => ty,
+        }
+    }
+
+    /// 入れ子の関数のシグネチャの中の `Self` を、現在のクラスへ解決する（[`Self::resolve_self_type`]）。
+    pub(in crate::type_check) fn resolve_self_in_sig(&self, sig: crate::type_check::types::FnSig) -> crate::type_check::types::FnSig {
+        match self.state.current_class() {
+            Some(cls) => sig.subst(&crate::type_check::type_subst::self_subst(Self::instance_type_of(cls))),
+            None => sig,
         }
     }
 
@@ -100,7 +108,14 @@ impl TypeChecker {
         self.declared_field_type(class_name, field)
     }
 
+    /// 宣言の中の `Self`（`mut next: Option[Self]`）は `class_name` として読む（open_bugs.md の #96）。
     pub(super) fn declared_field_type(&self, class_name: &str, field: &str) -> Option<InferredType> {
+        let map = crate::type_check::type_subst::self_subst(Self::instance_type_of(class_name));
+        self.written_field_type(class_name, field).map(|t| crate::type_check::type_subst::subst_type_params(&t, &map))
+    }
+
+    /// [`Self::declared_field_type`] の、`Self` を読み替える前の型。
+    fn written_field_type(&self, class_name: &str, field: &str) -> Option<InferredType> {
         // own（＋クラス継承）を先に見る。own の宣言が trait の宣言を上書きするため。
         if let Some((_, ty)) = self.collect_class_field_details(class_name).get(field) {
             return Some(ty.clone());

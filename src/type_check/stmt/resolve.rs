@@ -375,7 +375,7 @@ impl TypeChecker {
         //    `let a: int = "s"` が通るだけでなく、変数が **`str` として束縛**されていた
         //    （注釈は完全に捨てられていた）。Protocol / Intersection / Result の 3 つだけが
         //    上で特別扱いされており、それ以外の注釈は存在しないのと同じだった。
-        let Some(declared) = InferredType::from_ann(ann) else {
+        let Some(declared) = InferredType::from_ann(ann).map(|t| self.resolve_self_type(t)) else {
             // 解釈できない注釈文字列。⚠ `from_ann` は失敗を `None` で返すので、
             //    ここで `rhs_ty` に倒さないと「型が無い」ではなく「型が違う」になる。
             return rhs_ty;

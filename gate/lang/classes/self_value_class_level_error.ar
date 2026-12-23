@@ -1,0 +1,6 @@
+# self_value_class_level_error.ar — クラスの本体の式（`const` の値など）では、値としての `Self` は使えない（open_bugs.md の #80）
+#
+# クラスはまだ作られていない。
+class C:
+    const K: int = 1
+    const Z: int = Self.K  # expect: parse - "'Self' can be used as a value only in the body of a method"

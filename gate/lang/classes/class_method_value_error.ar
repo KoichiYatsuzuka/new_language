@@ -26,9 +26,9 @@ let g = c.s   # expect: static StaticMethodOnInstance
 let add = C.add
 add("x")   # expect: static CallArgTypeMismatch
 add()   # expect: static CallArgCountMismatch
-let t: str = add(1)   # expect: static AnnotationMismatch
+let t: str = add(1)   # expect: static VarTypeMismatch
 let s = C.s
 s("x")   # expect: static CallArgTypeMismatch
 let plus = C.plus
 plus(3, 1)   # expect: static CallArgTypeMismatch
-let f: function[let int]->str = C.add   # expect: static AnnotationMismatch
+let f: function[let int]->str = C.add   # expect: static VarTypeMismatch

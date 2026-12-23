@@ -15,5 +15,5 @@ let c = C(1)
 C.plus(4)   # expect: static CallArgCountMismatch
 C.plus(3, 4)   # expect: static CallArgTypeMismatch
 C.plus(c, "x")   # expect: static CallArgTypeMismatch
-let s: str = C.plus(c, 4)   # expect: static AnnotationMismatch
+let s: str = C.plus(c, 4)   # expect: static VarTypeMismatch
 C.add(c, 1)   # expect: static CallMutParamWithImmutableArg

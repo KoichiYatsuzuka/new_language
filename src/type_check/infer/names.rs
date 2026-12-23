@@ -176,13 +176,21 @@ impl TypeChecker {
 
         // `from h import[cpp-dll] f` した、今の Arrow から呼べない C の関数（1-2）。
         self.check_ffi_unsupported_use(name, name, None);
-        let result = found.unwrap_or(InferredType::Unresolved);
+        let result = found.or_else(|| self.self_class_type(name)).unwrap_or(InferredType::Unresolved);
         // ── AST 型解決層（#15b）── 参照サイトごとの型を焼く。
         // 変数単位ではなく**参照位置単位**なのが要点で、型ガード絞り込みは
         // 分岐スコープでの再 `declare` として実装されているため、同じ変数でも
         // 参照位置によって `lookup` の答えが変わる。
         self.annotations.set_resolved(node_id, result.clone());
         result
+    }
+
+    /// メソッドの本体の値 `Self`（いまのクラス）の型 `type[C]`。trait の既定の本体では、どのクラスで動くかが決まらないので `None`。
+    ///
+    /// ⚠ 以前は型が分からないままだったので、`let s: str = Self(1)` も `Self.nope()` も通った（open_bugs.md の #80・2026-12-23）
+    fn self_class_type(&self, name: &str) -> Option<InferredType> {
+        let class = self.state.current_class().filter(|_| name == "Self")?;
+        Some(InferredType::TypeValOf(Box::new(Self::instance_type_of(class))))
     }
 
     /// `local::名前` の読みの型。

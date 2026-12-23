@@ -1,0 +1,34 @@
+# self_value_error.ar — 値としての `Self` / `cls` は、いまのクラスの型 `type[C]` として検査する（open_bugs.md の #80）
+class C:
+    let v: int
+    const K: int = 7
+    class_method fn mk(let cls: type[Self], let v: int) -> Self:
+        let a: str = cls(v)          # expect: static VarTypeMismatch
+        let b: str = Self(v)         # expect: static VarTypeMismatch
+        let c = cls("x")             # expect: static CallArgTypeMismatch
+        let d = Self(1, 2)           # expect: static CallArgCountMismatch
+        let e: str = cls.K           # expect: static VarTypeMismatch
+        let f: str = Self.K          # expect: static VarTypeMismatch
+        cls.nope()                   # expect: static NoSuchMember
+        Self.nope()                  # expect: static NoSuchMember
+        Self.K = 3                   # expect: static AssignToConst
+        return cls(v)
+    fn m(self) -> Self:
+        let b: str = Self.mk(1)      # expect: static VarTypeMismatch
+        return Self(self.v)
+    fn wrong(self) -> str:
+        return Self(1)               # expect: static ReturnTypeMismatch
+
+class Box[X]:
+    let item: X
+    static fn of(let x: X) -> Self:
+        return Self("a")             # expect: static CallArgTypeMismatch
+let boxed = Box[int].of(1)
+
+# クラスを入れた変数の呼び出し
+let K = C
+K("x")                               # expect: static CallArgTypeMismatch
+K(1, 2)                              # expect: static CallArgCountMismatch
+let s: str = K(1)                    # expect: static VarTypeMismatch
+fn build(let k: type[C]) -> str:
+    return k(1)                      # expect: static ReturnTypeMismatch

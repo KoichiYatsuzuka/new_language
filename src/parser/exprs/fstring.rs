@@ -102,6 +102,9 @@ impl Parser {
         // ⚠ 式の番号（node-id）は親と共有する。以前は 1 から振り直していて、プログラムの先頭の式と番号が衝突し、型検査の
         //   注釈（型・「不変の経路」のフラグなど）を取り違えていた（known_bugs.md #49）。
         sub_parser.node_counter = self.node_counter.clone();
+        // メソッドの本体の f-string の `{Self.K}`（open_bugs.md の #80。以前は「クラスの外の `Self`」のエラーだった）
+        sub_parser.class_or_trait_depth = self.class_or_trait_depth;
+        sub_parser.self_value = self.self_value;
         let expr = sub_parser.parse_expr()?;
         while *sub_parser.current() == Token::Newline {
             sub_parser.advance();

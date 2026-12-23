@@ -583,7 +583,7 @@ pub struct BoundMethod {
 pub enum BoundTarget {
     /// クラスのメソッドの実体（1 つ以上・オーバーロードなら宣言順に全部）。
     Methods(Vec<Rc<FnValue>>),
-    /// `class_method`（レシーバはクラスの値・1 つ以上）。呼ぶと `C.m(..)` と同じ入口（`eval_class_method`）へ回り、クラスが第 1 引数に
+    /// `class_method` と、`Self` を読む `static fn`（レシーバはクラスの値・1 つ以上）。呼ぶと `C.m(..)` と同じ入口（`eval_class_method`）へ回り、クラスが第 1 引数に
     /// なる。⚠ 以前は `C.m` を値として読むと束縛しない関数で、型検査は `cls` を除いた型を付けるのに、呼ぶと引数が 1 つ足りなかった
     /// （open_bugs.md の #82・2026-12-23）。
     Class(Vec<Rc<FnValue>>),
@@ -638,7 +638,9 @@ impl FnValue {
             }
             BoundTarget::Class(m) => {
                 let f = &m[0];
-                (f.name.clone(), f.params.get(1..).unwrap_or_default().to_vec(), f.return_type.clone(), f.globals)
+                // `static` は `cls` を取らない
+                let taken = matches!(&receiver, Value::Class(c) if !c.static_method_names.contains(&f.name));
+                (f.name.clone(), f.params[usize::from(taken).min(f.params.len())..].to_vec(), f.return_type.clone(), f.globals)
             }
             BoundTarget::Gen(g) => (g.name.clone(), Self::params_without_self(&g.params), None, g.globals),
             BoundTarget::Builtin(n) => (n.clone(), Vec::new(), None, GLOBALS_OF_CALLER),
@@ -992,6 +994,9 @@ pub struct ClassValue {
     pub method_access: crate::interpreter::NameMap<Accessibility>,
     /// `static fn` で定義されたスタティックメソッド名のセット。`self` を受け取らない。
     pub static_method_names: crate::interpreter::NameSet,
+    /// `static fn` のうち、本体が `Self` を値として読むもの。関数の値だけではどのクラスから読んだか分からないので、`C.m` を値として読むと
+    /// クラスを束縛した関数になる（[`BoundTarget::Class`]・open_bugs.md の #80）。
+    pub self_static_names: crate::interpreter::NameSet,
     /// `class_method fn` で定義されたクラスメソッド名のセット。第1引数は `cls`（クラス自身）。
     pub class_method_names: crate::interpreter::NameSet,
     /// `static mut` で定義されたクラス静的変数。全インスタンスで共有される可変セル。
@@ -1175,6 +1180,7 @@ impl ClassValue {
             field_access: Default::default(),
             method_access: Default::default(),
             static_method_names: Default::default(),
+            self_static_names: Default::default(),
             class_method_names: Default::default(),
             static_vars: Default::default(),
             new_type_base: None,
@@ -1442,6 +1448,7 @@ impl ClassValue {
             field_access: self.field_access.clone(),
             method_access: self.method_access.clone(),
             static_method_names: self.static_method_names.clone(),
+            self_static_names: self.self_static_names.clone(),
             class_method_names: self.class_method_names.clone(),
             static_vars,
             new_type_base: self.new_type_base.clone(),

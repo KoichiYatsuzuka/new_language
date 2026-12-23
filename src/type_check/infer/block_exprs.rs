@@ -18,7 +18,7 @@ impl TypeChecker {
         // `block_return` に届かずに終わりうるなら、値は `None`（open_bugs.md #32）
         let may_end = self.can_fall_through(stmts);
         self.check_expr_ends_with_value("block", return_type, may_end, at);
-        Self::ann_or_unresolved(return_type)
+        self.ann_or_unresolved(return_type)
     }
 
     /// `if` 式の型。
@@ -35,7 +35,7 @@ impl TypeChecker {
             Some(e) => branches.iter().any(|(_, b)| self.can_fall_through(b)) || self.can_fall_through(e),
         };
         self.check_expr_ends_with_value("if", return_type, may_end, at);
-        Self::ann_or_unresolved(return_type)
+        self.ann_or_unresolved(return_type)
     }
 
     /// `for` 式（内包表記の脱糖先も）の型。見出しは `for` 文と同じ [`TypeChecker::check_for_head`] で検査済み。
@@ -94,7 +94,7 @@ impl TypeChecker {
         let t = if comprehension && !yields.is_empty() {
             InferredType::ListOf(Box::new(self.join_elem_types(yields)))
         } else {
-            Self::ann_or_unresolved(return_type)
+            self.ann_or_unresolved(return_type)
         };
         // 作る配列の種類（2-4 の ②・`Expr::List` と同じ。蓄積先は `list` なので `list` の型のときだけ）
         if elem_kind.get() == crate::ast::ListElemKind::Val && matches!(t, InferredType::ListOf(_)) {
@@ -119,7 +119,7 @@ impl TypeChecker {
         // `for` 式と同じ（`loop_yield` を持てば積んだリスト・open_bugs.md #32）
         let may_end = Self::while_expr_may_end(cond, body);
         self.check_expr_ends_with_value("while", return_type, may_end, at);
-        Self::ann_or_unresolved(return_type)
+        self.ann_or_unresolved(return_type)
     }
 
     /// `match` 式の型。
@@ -135,7 +135,7 @@ impl TypeChecker {
         // 網羅しない（どのアームにも入らないことがある）か、`block_return` に届かないアームがあれば、値は `None`（open_bugs.md #32）
         let may_end = self.match_may_fall_through(subject, arms);
         self.check_expr_ends_with_value("match", return_type, may_end, at);
-        Self::ann_or_unresolved(return_type)
+        self.ann_or_unresolved(return_type)
     }
 
     /// `->T` 注釈を**照合に使える型**として返す。注釈なし・解決できない注釈は `None`
@@ -150,16 +150,16 @@ impl TypeChecker {
         if let Some(ann) = return_type.as_deref() {
             self.check_ann_not_bare(ann, "block expression result");
         }
-        match return_type.as_deref().and_then(InferredType::from_ann) {
+        match return_type.as_deref().and_then(InferredType::from_ann).map(|t| self.resolve_self_type(t)) {
             Some(t) if !matches!(t, InferredType::Unresolved | InferredType::Any) => Some(t),
             _ => None,
         }
     }
 
-    fn ann_or_unresolved(return_type: &Option<String>) -> InferredType {
+    fn ann_or_unresolved(&self, return_type: &Option<String>) -> InferredType {
         return_type
             .as_deref()
             .and_then(InferredType::from_ann)
-            .unwrap_or(InferredType::Unresolved)
+            .map_or(InferredType::Unresolved, |t| self.resolve_self_type(t))
     }
 }

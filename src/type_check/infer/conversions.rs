@@ -256,7 +256,7 @@ impl TypeChecker {
         // ⚠ タスク 7.3 で**対象式の型を使う**ようにした（以前は `walk` で捨てていた）。
         //    「成功しうる値が 1 つも無い」表明を弾くのに元の型が要る。
         let src_ty = self.infer(expr);
-        let resolved = InferredType::from_ann(guard_type).unwrap_or(InferredType::Unresolved);
+        let resolved = InferredType::from_ann(guard_type).map_or(InferredType::Unresolved, |t| self.resolve_self_type(t));
         self.check_mustbe_possible(&src_ty, &resolved, span);
         // ── AST 型解決層（#16・段階(a)）──
         // `mustbe` は実行時に対象型で動的検査する（不一致で raise）。よって:
@@ -321,8 +321,10 @@ impl TypeChecker {
         //    弾くのに元の型が要る。
         let src_ty = self.infer(object);
         let resolved =
-            InferredType::from_ann(type_name).unwrap_or(InferredType::Unresolved);
-        self.check_cast_possible(&src_ty, type_name, &resolved, span);
+            InferredType::from_ann(type_name).map_or(InferredType::Unresolved, |t| self.resolve_self_type(t));
+        // `=> Self` は、いまのクラスの名前を書いたのと同じ
+        let class = self.state.current_class().filter(|_| type_name == "Self").map(str::to_string);
+        self.check_cast_possible(&src_ty, class.as_deref().unwrap_or(type_name), &resolved, span);
         // ── AST 型解決層（#16）── cast は動的ディスパッチ（__cast__/変換）を伴うので
         // 解決型＝ターゲット型、検査指示＝CheckBefore(ターゲット型)。
         let tid = self.annotations.intern(resolved.clone());

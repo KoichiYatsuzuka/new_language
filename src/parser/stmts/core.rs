@@ -444,6 +444,7 @@ impl Parser {
             }
             Token::Ident(_) if self.at_tag_def() => self.parse_tag_def(),
             Token::Ident(_) => self.parse_ident_stmt(),
+            Token::SelfType => self.parse_self_type_stmt(),
             _ => {
                 let span = self.current_span();
                 let expr = self.parse_expr()?;

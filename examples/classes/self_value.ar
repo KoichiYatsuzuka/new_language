@@ -1,0 +1,49 @@
+# self_value.ar — `Self`: いまのクラスを表す型と値
+#
+# 型としてはどの注釈にも書け、値としてはメソッド・static fn・class_method fn・gen の本体でいまのクラスを指す。
+class Node:
+    let value: int
+    mut next: Option[Self]
+    static mut made: int = 0
+
+    # インスタンスのメソッド: 新しいインスタンスを作る
+    fn doubled(self) -> Self:
+        return Self(self.value * 2, None)
+
+    # static fn: クラスの名前を書かずに、クラスの変数とコンストラクタを使う
+    static fn of(let values: list[int]) -> list[Self]:
+        Self.made += len(values)
+        return [Self(v, None) for v in values]
+
+    # 型の中の Self: 同じクラスのインスタンスのリスト
+    fn total(self, let others: list[Self]) -> int:
+        mut n = self.value
+        for o in others:
+            n += o.value
+        return n
+
+    gen count_up(self, let n: int) -> Self:
+        for i in range(n):
+            yield Self(self.value + i, None)
+
+    fn link(mut self, let value: int) -> None:
+        self.next = Self(value, None)
+
+mut a = Node(1, None)
+print(a.doubled().value)                      # 2
+let nodes = Node.of([1, 2, 3])
+print(a.total(nodes), Node.made)              # 7 3
+print([n.value for n in a.count_up(3)])       # [1, 2, 3]
+a.link(9)
+let b = a.next
+if b is not None:
+    print(b.value)                            # 9
+
+# `new_type` に写したメソッドの Self は新しい型
+new_type Leaf: Node
+print(type(Leaf(4, None).doubled()).__name__) # Leaf
+
+# クラスを入れた変数の呼び出しも、クラスの名前を書いた呼び出しと同じに検査する
+let kind: type[Node] = Node
+let c: Node = kind(5, None)
+print(c.value)                                # 5

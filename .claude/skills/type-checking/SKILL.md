@@ -495,7 +495,21 @@ instance as the first parameter.
 
 ### `Self` type
 
-Inside a class, `Self` is used as a type annotation. When the type checker encounters a parameter annotated `Self` in a method, it expects the argument to be `NamedInstance(class_name)`. If the caller passes an instance of a different class → `SelfTypeMismatch`.
+**In types** (open_bugs.md #96, 2026-12-23) the registry keeps `Self` as written (`SelfType`), and every consumer reads it as the class it
+looks from, with `type_subst::self_subst(instance)`:
+
+- Members of a value: `class_and_subst(ty)` puts `Self → ty` in its table (fields, operator methods, bound methods); `declared_field_type`,
+  `class_descriptor` and the protocol conformer do the same for a class name. `check_method_sigs_of` reads the whole signature
+  (`FnSig::subst`), so `list[Self]` / `Option[Self]` / variadic elements / overloads work. A new consumer of `class_fields` /
+  `class_method_sigs` must do this too, or it reports `expects 'Self' but got 'C'`.
+- Annotations written in a class body: `resolve_self_type` / `resolve_self_in_sig` (parameters, `let x: Self`, `yield`, `->Self` block
+  expressions, `mustbe` / `=>`, nested functions). In a trait body there is no current class, so `Self` stays unresolved.
+- A parameter written exactly `Self` accepts only the same class: another class, a `new_type` of it, or a non-instance value is
+  `SelfTypeMismatch`. A trait's `-> Self` is still implemented only by `-> Self` (`check_trait_conformance` compares the written types).
+
+**As a value** (#80) `Self` in a function body is `type[C]` (`self_class_type`), and so is `cls: type[Self]`. Calling a class value (`Self(..)`,
+`cls(..)`, `let K = C; K(..)`, `ks[0](..)`) is checked like `C(..)` (`call_class_value`). The parser rejects the value outside function
+bodies (`Parser::self_value`).
 
 ---
 

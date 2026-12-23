@@ -82,7 +82,20 @@ impl TypeChecker {
     ///
     /// ⚠ 型引数の個数が宣言と合わないときは `None`（＝検査を見送る）。合っていない表で
     /// 置換すると別の型変数に別の型を当てる嘘の対応付けになる。
+    ///
+    /// 表にはいつも `Self`（＝ `ty`）も入る。メンバーの型の中の `Self` はレシーバの型として読む（open_bugs.md の #96）。
     pub(super) fn class_and_subst(
+        &self,
+        ty: &InferredType,
+    ) -> Option<(String, std::collections::HashMap<String, InferredType>)> {
+        self.class_and_type_args(ty).map(|(class, mut map)| {
+            map.insert("Self".to_string(), ty.clone());
+            (class, map)
+        })
+    }
+
+    /// [`Self::class_and_subst`] の、型変数だけの表。
+    fn class_and_type_args(
         &self,
         ty: &InferredType,
     ) -> Option<(String, std::collections::HashMap<String, InferredType>)> {

@@ -128,13 +128,13 @@ impl TypeChecker {
             match &obj_ty {
                 InferredType::TypeValOf(inner) => match inner.as_ref() {
                     InferredType::NamedInstance(c) => {
-                        Some((c.clone(), std::collections::HashMap::new()))
+                        Some((c.clone(), crate::type_check::type_subst::self_subst((**inner).clone())))
                     }
                     // 具体化を値として使う形（`Counter[int].n`・10-9）は単相化した具体クラス。
                     InferredType::GenericInstance { .. } => self
                         .registry
                         .instance_class(&inner.to_string())
-                        .map(|c| (c.clone(), std::collections::HashMap::new())),
+                        .map(|c| (c.clone(), crate::type_check::type_subst::self_subst((**inner).clone()))),
                     _ => None,
                 },
                 _ => None,
@@ -181,6 +181,11 @@ impl TypeChecker {
                 return ty;
             }
             if !self.member_exists(class_name, attr) && !self.is_trait_self(object) {
+                // クラスの値の `name` はクラスの名前（同じ名前のメンバーが無いときだけ・実行時の `class_attr`）
+                if attr == "name" && !is_assign_target && matches!(obj_ty, InferredType::TypeValOf(_)) && !self.is_python_value(&obj_ty) {
+                    self.annotations.set_resolved(node_id, InferredType::Str);
+                    return InferredType::Str;
+                }
                 self.report_error(StaticTypeError {
                     kind: TypeErrorKind::NoSuchMember {
                         class_name: class_name.clone(),
@@ -324,8 +329,9 @@ impl TypeChecker {
         let sigs = self.collect_class_method_sigs(&desc_class);
         let get = sigs.get("__get__")?.first()?;
         let set = sigs.get("__set__").and_then(|s| s.first());
+        let map = crate::type_check::type_subst::self_subst(ty.clone());
         Some(ClassDescriptor {
-            read: get.return_type.clone().unwrap_or(InferredType::Unresolved),
+            read: get.subst(&map).return_type.unwrap_or(InferredType::Unresolved),
             is_data: set.is_some() || sigs.contains_key("__delete__"),
             // `__set__(self, obj, value)` の `value`。
             write: set.map(|s| s.params.get(2).and_then(|(_, t)| t.clone()).unwrap_or(InferredType::Unresolved)),
@@ -460,12 +466,12 @@ impl TypeChecker {
     ///    実行時の `AttributeError: trait field ..` まで通っていた。
     pub(super) fn infer_trait_access(&mut self, object: &Expr, trait_name: &str, attr: &str) -> InferredType {
         let obj_ty = self.infer(object);
+        let class_subst = self.class_and_subst(&obj_ty);
         if let Some((_, ty)) =
             self.registry.trait_field_details(trait_name).and_then(|f| f.get(attr))
         {
-            return ty.clone();
+            return class_subst.map_or(ty.clone(), |(_, map)| crate::type_check::type_subst::subst_type_params(ty, &map));
         }
-        let class_subst = self.class_and_subst(&obj_ty);
         let qualified = format!("{trait_name}::{attr}");
         if let Some(ty) = self.bound_method_type(object, &obj_ty, &qualified, class_subst.as_ref()) {
             return ty;

@@ -85,7 +85,7 @@ impl TypeChecker {
                 _ => continue,
             };
             if self.state.in_deferred_body() {
-                let sig = self.registry.sig_of(params, ret);
+                let sig = self.resolve_self_in_sig(self.registry.sig_of(params, ret));
                 self.state.declare_local_fn(name.clone(), sig);
             }
             self.group_predeclared.push(name.clone());
