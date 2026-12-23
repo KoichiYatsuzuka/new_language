@@ -46,8 +46,31 @@ check_eq(message(b3), "division by zero", "typed int /")
 check_eq(message(b4), "float floor division by zero", "typed float //")
 check_eq(message(b5), "float modulo", "typed float %")
 
-# float / 0.0 はエラーでない（VM と同じ）
-check_eq(str(m.fdiv(1.5, 0.0)), "inf", "float / 0.0")
+# float の `/`（open_bugs.md の #22・2026-12-23。以前は VM もコンパイル済みも `inf` / `nan` になった）
+fn d1() -> Any:
+    return m.fdiv(1.5, 0.0)
+fn d2() -> Any:
+    return m.fdiv(0.0, -0.0)
+fn d3() -> Any:
+    return m.box_fdiv(z, 7.5)
+fn d4() -> Any:
+    return m.div_int_by_float(7, 0.0)
+fn d5() -> Any:
+    return m.div_float_by_int(7.5, 0)
+fn d6() -> Any:
+    return m.div_in_place(1.5, 0.0)
+fn d7() -> Any:
+    return m.div_field_in_place(z, 0.0)
+fn d8() -> Any:
+    return m.sum_div([1.0, 2.0, 0.0, 4.0])
+for name, f in [("typed", d1), ("0.0 / -0.0", d2), ("field", d3), ("int / float", d4), ("float / int", d5),
+        ("/=", d6), ("field /=", d7), ("in a loop", d8)]:
+    check_eq(message(f), "float division by zero", "float /: " + name)
+check_eq(z.f, 0.0, "the field did not change")
+check_eq(m.sum_div([1.0, 2.0, 4.0]), 1.75, "in a loop, no zero")
+check_eq([m.fdiv(1.0, 5e-324) == float("inf"), m.fdiv(-3.0, 1.5) == -2.0], [True, True], "the smallest float is not zero")
+check(m.ne(m.fdiv(1.0, float("nan")), m.fdiv(1.0, float("nan"))), "1.0 / nan is nan")
+check_eq(m.fdiv(1.0, float("inf")), 0.0, "1.0 / inf")
 
 # エラーの後の文は走らない
 mut w = m.Box(0, 1.0)

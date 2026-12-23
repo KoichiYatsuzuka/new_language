@@ -1,0 +1,37 @@
+# float_division_by_zero.ar — float を 0 で割ると ZeroDivisionError（CPython と同じ）
+#
+# `/`・`//`・`%` のどれも、割る数が 0 なら例外になる。`inf` や `nan` が黙って結果に混ざることは無い。
+# 捕まえないと止まる例: float_division_by_zero_error.ar
+
+fn ratio(let a: float, let b: float) -> str:
+    try:
+        return str(a / b)
+    except ZeroDivisionError as e:
+        return e.message
+
+print(ratio(3.0, 2.0))      # 1.5
+print(ratio(3.0, 0.0))      # float division by zero
+print(ratio(0.0, 0.0))      # float division by zero（nan ではない）
+
+# int と float が混ざっても同じ。int 同士の `/` は文面だけが違う
+try:
+    print(1 / 0.0)
+except ZeroDivisionError as e:
+    print(e.message)        # float division by zero
+try:
+    print(1 / 0)
+except ZeroDivisionError as e:
+    print(e.message)        # division by zero
+
+# 平均のように、個数が 0 になりうる計算は先に確かめる
+fn mean(let xs: list[float]) -> Option[float]:
+    if len(xs) == 0:
+        return None
+    return sum(xs) / len(xs)
+
+let nothing: list[float] = []
+print(mean([1.0, 2.5]), mean(nothing))    # 1.75 None
+
+# 無限大が要るときは値として書く。無限大で割るのは 0 で割るのとは違う
+let inf = float("inf")
+print(-inf, 1.0 / inf)      # -inf 0.0

@@ -20,6 +20,9 @@ fn box_ffloor(mut b: Box, let a: float) -> float:
 fn box_fmod(mut b: Box, let a: float) -> float:
     return a % b.f
 
+fn box_fdiv(mut b: Box, let a: float) -> float:
+    return a / b.f
+
 # 数だけの関数（typed 変種）
 fn idiv(let a: int, let b: int) -> int:
     return a // b
@@ -32,6 +35,27 @@ fn tdiv(let a: int, let b: int) -> float:
 
 fn fdiv(let a: float, let b: float) -> float:
     return a / b
+
+fn div_int_by_float(let a: int, let b: float) -> float:
+    return a / b
+
+fn div_float_by_int(let a: float, let b: int) -> float:
+    return a / b
+
+fn div_in_place(let a: float, let b: float) -> float:
+    mut r = a
+    r /= b
+    return r
+
+fn div_field_in_place(mut b: Box, let a: float) -> float:
+    b.f /= a
+    return b.f
+
+fn sum_div(let xs: list[float]) -> float:
+    mut s = 0.0
+    for x in xs:
+        s += 1.0 / x
+    return s
 
 fn ffloor(let a: float, let b: float) -> float:
     return a // b

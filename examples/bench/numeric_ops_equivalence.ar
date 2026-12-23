@@ -8,7 +8,7 @@
 #   （または arrow --vm=off / --vm=auto で実行して出力を diff する）
 #
 # 網羅対象: int の + - * / // % ** & | ^ << >> と比較、float の + - * / ** と比較、
-#           int/float 混在、ゼロ除算の 3 種のエラー、float のゼロ除算（inf/NaN）。
+#           int/float 混在、ゼロ除算の 3 種のエラー、float のゼロ除算（ZeroDivisionError・open_bugs.md の #22）。
 # 負値・ゼロ・負の指数など境界ケースを含む。
 #
 # NOTE: 混在の `<=` `>=` は現状の言語仕様では TypeError（`<` `>` は通る）。
@@ -63,7 +63,10 @@ fn div_zero_int(let a: int) -> None:
         print("mod:", e.message)
 
 fn float_div_zero(let a: float) -> None:
-    print(a / 0.0)
+    try:
+        print(a / 0.0)
+    except ZeroDivisionError as e:
+        print("float div:", e.message)
 
 print("=== int ===")
 int_ops(7, 3)

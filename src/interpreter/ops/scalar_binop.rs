@@ -102,6 +102,8 @@ fn float_binop(op: &BinOp, a: f64, b: f64) -> Computed {
         BinOp::Add => a + b,
         BinOp::Sub => a - b,
         BinOp::Mul => a * b,
+        // 以前は `inf` / `nan` になった（open_bugs.md の #22・2026-12-23 の決定で CPython に合わせた）
+        BinOp::Div if b == 0.0 => return Some(Err(zero_division(5))),
         BinOp::Div => a / b,
         BinOp::FloorDiv if b == 0.0 => return Some(Err(zero_division(3))),
         BinOp::Mod if b == 0.0 => return Some(Err(zero_division(4))),

@@ -1,0 +1,6 @@
+# float_division_by_zero_error.ar — float を 0 で割って捕まえない（open_bugs.md の #22）。正しい形: float_division_by_zero.ar
+fn speed(let distance: float, let seconds: float) -> float:
+    return distance / seconds  # expect: runtime ZeroDivisionError "float division by zero"
+
+let ok = speed(100.0, 8.0)
+let bad = speed(100.0, 0.0)

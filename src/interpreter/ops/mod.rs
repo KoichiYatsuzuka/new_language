@@ -206,16 +206,18 @@ pub(crate) fn write_py_float(f: f64, add_dot_0: bool, out: &mut FloatBuf) -> &st
     out.as_str()
 }
 
-/// ゼロ除算の文言（`ZeroDivisionError: ` の後ろ）。`int / int`・`int // int`・`int % int`・`float // float`・`float % float` の順。
+/// ゼロ除算の文言（`ZeroDivisionError: ` の後ろ）。`int / int`・`int // int`・`int % int`・`float // float`・`float % float`・
+/// `float / float` の順（⚠ 番号は `.arc` の生成コードに焼き込まれる。末尾に足すだけにすること）。
 ///
 /// インタープリタ（`apply_binop`）と、コンパイル済みコード（コールバック `zero_div` の種類の番号・typed 変種の `ErrSlot`）が
 /// 共有する（known_bugs.md #43）。
-pub(crate) const ZERO_DIV_MESSAGES: [&str; 5] = [
+pub(crate) const ZERO_DIV_MESSAGES: [&str; 6] = [
     "division by zero",
     "integer division by zero",
     "modulo by zero",
     "float floor division by zero",
     "float modulo",
+    "float division by zero",
 ];
 
 /// float の `//` と `%`（`(商, 余り)`）。CPython 3.12 の `_float_div_mod`（`Objects/floatobject.c`）を写したもの。

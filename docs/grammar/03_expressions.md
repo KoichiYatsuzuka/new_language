@@ -196,7 +196,9 @@ a ** b   # べき乗 (右結合)
 
 ### 除算の注意
 
-- `/` は常に `float` を返します
+- `/` は常に `float` を返します。0 で割ると `ZeroDivisionError`（`int / int` は `division by zero`、どちらかが `float` なら
+  `float division by zero`・CPython と同じ）。⚠ 2026-12-23 より前は、`float` の `/` だけ `inf` / `nan` になっていました
+  （open_bugs.md の #22）。無限大が要るときは `float("inf")` と書きます
 - `//` は `int // int` → `int`、それ以外 → `float`
 - `//` と `%` は **CPython と同じ**: 商は負の無限大の方向へ切り捨て、`%` の結果は割る数と同じ符号
   （`-7 // 2 == -4`・`7 % -2 == -1`・`-7 // -2 == 3`）。float も CPython の `_float_div_mod` と同じ式

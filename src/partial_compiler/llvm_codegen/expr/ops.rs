@@ -383,8 +383,8 @@ impl<'a> GenCtx<'a> {
     /// 割る数 `r` が 0 なら `ZeroDivisionError` を出して戻る検査（known_bugs.md #43）。0 でないリテラルなら何も出さない。
     ///
     /// 0 だったら、typed 変種は `ErrSlot` へ書いて `ret i32 1`、ほかは `CB_ZERO_DIV` でエラーを積み、`raise` と同じくすぐ戻る
-    /// （`fail_sites` を数えるので、直接呼んだ側も `check_exc_after_call` で戻る）。ポインタで呼ぶ変種（`blk_mode`）は
-    /// コールバックを持てないので捨てられる。
+    /// （`fail_sites` を数えるので、直接呼んだ側も `check_exc_after_call` で戻る）。ポインタで呼ぶ変種（`blk_mode`）も同じ経路
+    /// （`CB_ZERO_DIV` はエラーを積むだけなので持てる・`blk_allowed_cb`）。
     /// ⚠ 以前は検査が無く、`int` の `//` / `%` は CPU の例外で**プロセスごと落ち**、`int / int` は `inf`、`float` の `//` / `%` は `nan` になった。
     fn emit_zero_guard(&mut self, r: &str, ty: Ty, kind: i32) {
         // `fmt_float` の形（`2.0` / `1e+300`）か整数のリテラル。レジスタ（`%..`）は parse に失敗する
@@ -524,11 +524,17 @@ impl<'a> GenCtx<'a> {
             (BinOp::Add, Ty::Float) => { let res = self.fresh_reg(); self.ec(&format!("{res} = fadd double {l}, {r}")); (res, Ty::Float) }
             (BinOp::Sub, Ty::Float) => { let res = self.fresh_reg(); self.ec(&format!("{res} = fsub double {l}, {r}")); (res, Ty::Float) }
             (BinOp::Mul, Ty::Float) => { let res = self.fresh_reg(); self.ec(&format!("{res} = fmul double {l}, {r}")); (res, Ty::Float) }
-            (BinOp::Div, Ty::Float) => { let res = self.fresh_reg(); self.ec(&format!("{res} = fdiv double {l}, {r}")); (res, Ty::Float) }
+            // ゼロ除算は `ZeroDivisionError`（open_bugs.md の #22・2026-12-23。以前は `inf` / `nan`）。割る数がリテラルなら確かめは出ない
+            (BinOp::Div, Ty::Float) => {
+                self.emit_zero_guard(r, Ty::Float, 5);
+                let res = self.fresh_reg();
+                self.ec(&format!("{res} = fdiv double {l}, {r}"));
+                (res, Ty::Float)
+            }
             // ⚠ CPython の `_float_div_mod` と同じ手順（`fmod` で余りを出し、符号を割る数へ合わせる）。
             //   以前は `floor(a/b)` / `a - floor(a/b)*b` で、`a/b` の丸めを拾って端でずれていた
             //   （`0.1 % 0.01` が `0.0`・`-1.0 % inf` が `nan`）。インタープリタの `ops::py_float_div_mod` と同じ式。
-            // ゼロ除算はインタープリタと同じ `ZeroDivisionError`（known_bugs.md #43）。`float / float` の 0 は inf / nan（同じ）。
+            // ゼロ除算はインタープリタと同じ `ZeroDivisionError`（known_bugs.md #43）。
             (BinOp::FloorDiv, Ty::Float) => {
                 self.emit_zero_guard(r, Ty::Float, 3);
                 let res = self.fresh_reg();

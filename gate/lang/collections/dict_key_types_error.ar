@@ -31,8 +31,8 @@
 #
 #   mut d = {}
 #   d[None]        = "x"   # TypeError: None cannot be used as a dict key
-#   d[0.0/0.0]     = "x"   # TypeError: NaN cannot be used as a dict key
-#   d[(1, 0.0/0.0)] = "x"  # TypeError: NaN cannot be used as a dict key   （入れ子）
+#   d[float("nan")] = "x"  # TypeError: NaN cannot be used as a dict key
+#   d[(1, float("nan"))] = "x"  # TypeError: NaN cannot be used as a dict key   （入れ子）
 #
 #   class OnlyEq:
 #       fn __eq__(let self, let other: OnlyEq) -> bool: ...

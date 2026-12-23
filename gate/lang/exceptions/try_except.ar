@@ -27,7 +27,7 @@ emit([str("=== TypeError ===")])
 mut result = ""
 mut nan_keys: dict[float, str] = {}
 try:
-    nan_keys[0.0 / 0.0] = "x"
+    nan_keys[float("nan")] = "x"
 except TypeError as e:
     result = "caught TypeError: " + e.message
 emit([str(result)])

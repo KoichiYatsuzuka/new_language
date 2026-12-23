@@ -39,7 +39,7 @@ check_eq(all_fails(), [
     "MyErr 5ptoo big",
     "IndexError list index 2 out of range",
     "ZeroDivisionError integer division by zero",
-    "float inf",
+    "ZeroDivisionError float division by zero",
     "KeyError 2",
     "ValueError " + EMPTY_MAX,
     "ZeroDivisionError modulo by zero",

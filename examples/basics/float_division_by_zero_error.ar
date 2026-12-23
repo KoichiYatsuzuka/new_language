@@ -1,0 +1,12 @@
+# float_division_by_zero_error.ar — float を 0 で割って、例外を捕まえない
+#
+# 期待されるエラー（実行時）:
+#   ZeroDivisionError: float division by zero
+#
+# 捕まえる形と、先に確かめる形は float_division_by_zero.ar
+
+fn speed(let distance: float, let seconds: float) -> float:
+    return distance / seconds
+
+print(speed(100.0, 8.0))    # 12.5
+print(speed(100.0, 0.0))    # ⛔ ZeroDivisionError

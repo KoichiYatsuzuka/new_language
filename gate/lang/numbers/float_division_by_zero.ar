@@ -1,0 +1,91 @@
+# float_division_by_zero.ar — float の `/` を 0 で割ると ZeroDivisionError（open_bugs.md の #22・2026-12-23）
+#
+# 捕まえない形: float_division_by_zero_error.ar。コンパイル済みの形: gate/ffi/native_zero_div.ar。文面は CPython 3.12 と同じ。
+# ⚠ 以前は `inf` / `nan` になった（`//` と `%`、`int / int` は以前からエラー）。
+from ...lib.check import check, check_eq
+
+fn message(let f: function[]->Any) -> str:
+    try:
+        let r = f()
+        return "no error: " + str(r)
+    except ZeroDivisionError as e:
+        return str(e)
+
+class Holder:
+    mut v: float
+
+let z = 0.0
+let zi = 0
+mut h = Holder(2.0)
+mut xs = [1.0, 2.0]
+mut d = {"a": 3.0}
+
+fn names() -> Any:
+    return 1.0 / z
+fn literals() -> Any:
+    return 1.0 / 0.0
+fn negative_zero() -> Any:
+    return 1.0 / -0.0
+fn nan_before() -> Any:
+    return z / z
+fn int_float() -> Any:
+    return 1 / z
+fn float_int() -> Any:
+    return 1.0 / zi
+fn compound() -> Any:
+    mut x = 2.0
+    x /= z
+    return x
+fn element() -> Any:
+    xs[0] /= z
+    return xs[0]
+fn dict_item() -> Any:
+    d["a"] /= z
+    return d["a"]
+fn field() -> Any:
+    h.v /= z
+    return h.v
+fn comprehension() -> Any:
+    return [1.0 / x for x in [1.0, 0.0]]
+fn in_condition() -> Any:
+    if 1.0 / z > 3.0:
+        return "big"
+    return "small"
+fn of_params(let a: float, let b: float) -> float:
+    return a / b
+fn params() -> Any:
+    return of_params(1.0, 0.0)
+fn nested() -> Any:
+    let one = 1.0
+    fn inner(let a: float) -> float:
+        return one / a
+    return inner(0.0)
+
+for name, f in [("names", names), ("literals", literals), ("-0.0", negative_zero), ("0.0 / 0.0", nan_before),
+        ("int / float", int_float), ("float / int", float_int), ("/=", compound), ("xs[0] /=", element),
+        ("d[k] /=", dict_item), ("h.v /=", field), ("comprehension", comprehension), ("condition", in_condition),
+        ("params", params), ("nested fn", nested)]:
+    check_eq(message(f), "float division by zero", name)
+# 例外になった代入は何も書かない
+check_eq((xs, d["a"], h.v), ([1.0, 2.0], 3.0, 2.0), "nothing was written")
+
+# 最上位の文
+mut top = "not run"
+try:
+    let r = 1.0 / z
+    top = str(r)
+except ZeroDivisionError as e:
+    top = e.message
+check_eq(top, "float division by zero", "top level")
+
+# int 同士は `division by zero`（以前から）
+fn int_int() -> Any:
+    return 1 / zi
+check_eq(message(int_int), "division by zero", "int / int")
+
+# 0 でない割る数は今までどおり（最小の数・無限大・nan）
+let inf = float("inf")
+let nan = float("nan")
+check_eq([1.0 / 5e-324, -3.0 / 1.5, 1.0 / inf, 7 / 2], [inf, -2.0, 0.0, 3.5], "other divisors")
+check((1.0 / nan) != (1.0 / nan), "1.0 / nan is nan")
+check((inf / inf) != (inf / inf), "inf / inf is nan")

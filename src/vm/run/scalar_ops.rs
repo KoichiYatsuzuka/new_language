@@ -426,9 +426,14 @@ pub(super) fn float_binop_specialized(x: f64, y: f64, op: &BinOp) -> Option<Scal
         BinOp::Add => ScalarImg::float(x + y),
         BinOp::Sub => ScalarImg::float(x - y),
         BinOp::Mul => ScalarImg::float(x * y),
-        // float の除算はゼロ検査なし（inf/NaN を返す）＝ `apply_binop` の Float/Float アームと同一。
+        // ゼロ除算は汎用の `apply_binop` がエラーにする（open_bugs.md の #22・2026-12-23。以前は inf / NaN を返した）。
         // `//` と `%` は特化しない（`gate_bin_kind` が許さない・汎用の `apply_binop` が CPython の手順で計算する）。
-        BinOp::Div => ScalarImg::float(x / y),
+        BinOp::Div => {
+            if y == 0.0 {
+                return None;
+            }
+            ScalarImg::float(x / y)
+        }
         BinOp::Pow => ScalarImg::float(x.powf(y)),
         BinOp::Lt => ScalarImg::bool(x < y),
         BinOp::Gt => ScalarImg::bool(x > y),
@@ -626,14 +631,14 @@ pub(super) fn apply_bin_fast(
         (BinOp::LtEq, Float(x), Int(y)) => Value::Bool(*x <= *y as f64),
         (BinOp::GtEq, Int(x), Float(y)) => Value::Bool((*x as f64) >= *y),
         (BinOp::GtEq, Float(x), Int(y)) => Value::Bool(*x >= *y as f64),
-        // int/float 混在の除算・冪（ゼロ検査不要なアームのみ）。
-        (BinOp::Div, Int(x), Float(y)) => Float(*x as f64 / *y),
-        (BinOp::Div, Float(x), Int(y)) => Float(*x / *y as f64),
-        (BinOp::Div, Float(x), Float(y)) => Float(*x / *y),
+        // float の入る除算・冪（ゼロ除算はフルパスがエラーにする・open_bugs.md の #22）。
+        (BinOp::Div, Int(x), Float(y)) if *y != 0.0 => Float(*x as f64 / *y),
+        (BinOp::Div, Float(x), Int(y)) if *y != 0 => Float(*x / *y as f64),
+        (BinOp::Div, Float(x), Float(y)) if *y != 0.0 => Float(*x / *y),
         (BinOp::Pow, Float(x), Float(y)) => Float(x.powf(*y)),
         (BinOp::Pow, Int(x), Float(y)) => Float((*x as f64).powf(*y)),
         (BinOp::Pow, Float(x), Int(y)) => Float(x.powi(*y as i32)),
-        // その他の型・ゼロ除算しうる int 演算はフルパスへ。
+        // その他の型・ゼロ除算・ゼロ除算しうる int 演算はフルパスへ。
         _ => return interp.apply_binop_dyn(op, a, b),
     };
     Ok(r)
