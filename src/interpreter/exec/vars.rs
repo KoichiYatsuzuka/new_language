@@ -311,12 +311,58 @@ impl Interpreter {
         value: &Expr,
     ) -> Result<ExecResult, String> {
         let val = self.eval(value)?;
-        let share = match crate::vm::compiler::let_bind(value, |_| None) {
+        let share = self.shares_tuple_source(value);
+        self.exec_let_tuple_evaled(targets, val, share)
+    }
+
+    /// 最上位の変数の宣言 `stmt`（`let` / `mut` / `const` / 組の分解）を、機械語が計算した右辺の値 `value` で束縛する
+    /// （full_compile_plan.md 5-4・D-11）。写し方と再宣言の確かめは VM の `DeclareGlobal` / `LetTuple` と同じ実装を使う。
+    #[cfg(feature = "native")]
+    pub(crate) fn declare_toplevel(&mut self, stmt: &crate::ast::Stmt, value: Value) -> Result<(), String> {
+        use crate::ast::Stmt;
+        use crate::vm::compiler::{let_bind, LetBind};
+        use crate::vm::op::DeclKind;
+        let mut sources: Vec<String> = Vec::new();
+        let done = match stmt {
+            Stmt::Let(name, ty, e, _) | Stmt::Mut(name, ty, e, _) | Stmt::Const(name, ty, e, _) => {
+                let kind = match stmt {
+                    Stmt::Mut(..) => DeclKind::Mut,
+                    Stmt::Const(..) => DeclKind::Const,
+                    _ => match let_bind(e, |_| None) {
+                        LetBind::Share => DeclKind::LetPlain,
+                        LetBind::FromName(n) => {
+                            sources.push(n.to_string());
+                            DeclKind::LetFromIdent(0)
+                        }
+                        LetBind::CopyFreezeName | LetBind::CopyFreezeExpr => DeclKind::LetFreezeInstance,
+                    },
+                };
+                self.vm_declare_global(name, kind, &sources, coerce_binding(ty.as_deref(), value))
+            }
+            Stmt::LetTuple { targets, value: e, .. } => {
+                let share = self.shares_tuple_source(e);
+                self.exec_let_tuple_evaled(targets, value, share).map(|_| ())
+            }
+            other => unreachable!("not a declaration: {}", crate::toplevel_code::stmt_label(other)),
+        };
+        // 束縛のエラー（再宣言・組の数の違い）の位置は文（VM の `note_error_site` と同じ）
+        done.inspect_err(|e| {
+            let Some(span) = stmt.position() else { return };
+            if e == crate::interpreter::RAISE_SENTINEL {
+                self.add_site_frame_if_bare(span.clone());
+            } else {
+                self.error_site = Some(span.clone());
+            }
+        })
+    }
+
+    /// `let a, b = <e>` の要素を写さずに共有してよいか（書き換えられない名前・リテラルの組・known_bugs.md #59 の ②）。
+    fn shares_tuple_source(&self, e: &Expr) -> bool {
+        match crate::vm::compiler::let_bind(e, |_| None) {
             crate::vm::compiler::LetBind::Share => true,
             crate::vm::compiler::LetBind::FromName(n) => self.vm_global_is_mutable(n) == Some(false),
             _ => false,
-        };
-        self.exec_let_tuple_evaled(targets, val, share)
+        }
     }
 
     /// 評価済みの値でタプル分解宣言を行う（最上位 VM の `Op::LetTuple` 用・#27-c）。

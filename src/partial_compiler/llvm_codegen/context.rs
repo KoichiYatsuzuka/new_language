@@ -37,6 +37,7 @@ impl<'a> GenCtx<'a> {
             own_names:       HashSet::new(),
             module_fns,
             fn_sigs,
+            py_names:        Default::default(),
             str_consts:      HashMap::new(),
             str_ctr:         0,
             ic_ctr:          0,
@@ -231,13 +232,107 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 引数のハンドルのうち「作りたての値を積んだばかりのスロット」（`fresh_regs`）のフラグ（bit i+1 = 引数 i・2-4）。0 でなければ
-    /// 直後の `CB_CONSTRUCT_IC` / `CB_CALL_METHOD_IC` の前に `CB_SET_FRESH` で渡す（コールバックはスロットから値を取り出す）。
+    /// 直後の `CB_CONSTRUCT_IC` / `CB_CALL_METHOD_IC` / `CB_CALL_FN_CHECKED` / `CB_MAKE_DICT(_OF)` の前に `CB_SET_FRESH` で渡す（コールバックはスロットから値を取り出す）。
     /// ⚠ フラグを付けたレジスタは、その呼び出しの引数としてしか使わないこと（スロットは空になる）。
     pub(super) fn emit_fresh_mask(&mut self, handles: &[String]) {
         let mask = self.fresh_mask(handles);
         if mask != 0 {
             self.call_cb(CB_SET_FRESH, &[format!("i32 {mask}")]);
         }
+    }
+
+    /// メソッドの呼び出しの [`Self::emit_fresh_mask`]。レシーバ `oh` のフラグ（bit 0）も渡す（取り出すのは Python のオブジェクトだけ・5-4）。
+    pub(super) fn emit_call_fresh_mask(&mut self, oh: &str, handles: &[String]) {
+        let mask = self.fresh_mask(handles) | u32::from(self.recv_fresh(oh));
+        if mask != 0 {
+            self.call_cb(CB_SET_FRESH, &[format!("i32 {mask}")]);
+        }
+    }
+
+    /// 属性・要素への代入の前に、レシーバ `oh` のフラグだけを渡す（同）。
+    pub(super) fn emit_recv_fresh(&mut self, oh: &str) {
+        if self.recv_fresh(oh) {
+            self.call_cb(CB_SET_FRESH, &["i32 1".to_string()]);
+        }
+    }
+
+    /// レシーバ `oh` がこのハンドルだけの指すスロットか。Python のモジュールを使わないモジュールでは、フラグを出さない。
+    fn recv_fresh(&self, oh: &str) -> bool {
+        !self.py_names.is_empty() && self.fresh_regs.contains(oh)
+    }
+
+    /// 式 `e` の値が必ず Python のオブジェクトか（`import[py]` で束縛した名前か、静的な型）。
+    fn python_value(&self, e: &Expr) -> bool {
+        ident_name(e).is_some_and(|n| self.py_names.contains(n) && !self.locals.contains_key(n))
+            || self.static_type(e).is_some_and(|t| self.python_type(t))
+            || self.declared_ty(e).is_some_and(|t| self.python_type(&t))
+    }
+
+    /// 型検査が型を付けない式の型: メソッドの本体の `self.f` はフィールドの宣言、Arrow の `list` / `dict` の要素（`xs[i]`・`self.d["a"]`）は容器の
+    /// 型から決める。注釈に書いたままの名前（`m.Node`）を持つので、[`Self::python_type`] で見る。
+    fn declared_ty(&self, e: &Expr) -> Option<crate::type_check::InferredType> {
+        use crate::type_check::InferredType as T;
+        match e {
+            Expr::Ident { .. } => self.static_type(e).cloned(),
+            Expr::Attr { object, attr, .. } if ident_name(object) == Some("self") => {
+                let fields = self.all_class_fields.get(self.current_class.as_ref()?)?;
+                T::from_ann(&fields.iter().find(|(n, _)| n == attr)?.1)
+            }
+            Expr::Subscript { object, index, .. } if !matches!(**index, Expr::Slice { .. }) => match self.static_type(object).cloned().or_else(|| self.declared_ty(object))? {
+                T::ListOf(t) | T::DictOf(_, t) => Some(*t),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// 型 `t` の値が必ず Python のオブジェクトか。注釈に書いたままの名前（`m.Node` の `m`・`from m import[py] Node` の `Node` が `import[py]` の
+    /// 名前）も見る。
+    fn python_type(&self, t: &crate::type_check::InferredType) -> bool {
+        use crate::type_check::InferredType as T;
+        match t {
+            T::NamedInstance(n) | T::GenericInstance { name: n, .. } => {
+                self.py_names.contains(n.split('.').next().unwrap_or(n)) || self.annotations.is_python_type(t)
+            }
+            _ => self.annotations.is_python_type(t),
+        }
+    }
+
+    /// 式 `e` の結果のハンドルが、必ず積んだばかりの自分だけのスロットか（`fresh_regs`）: Python のオブジェクトの呼び出し・属性・添字の結果は、
+    /// インタープリターが実行していつも新しいスロットに積む。
+    ///
+    /// 例: `rc.make()` / `df["a"]` / `np.zeros(3)`
+    /// ⚠ 名前（大域変数の読み出し）は [`Self::python_global`]。コンパイル済みの関数の結果は入れない（引数のハンドルをそのまま返しうる）
+    pub(super) fn python_result(&self, e: &Expr) -> bool {
+        if self.py_names.is_empty() {
+            return false;
+        }
+        match e {
+            Expr::Call { func, .. } => match func.as_ref() {
+                Expr::Attr { object, .. } => self.python_value(object),
+                f => self.python_value(f),
+            },
+            // Arrow の `list` の要素・インスタンスのフィールド（`xs[0]`・`self.df`）も、読むたびに新しいスロットに積む
+            Expr::Attr { object, .. } | Expr::Subscript { object, .. } => self.python_value(object) || self.python_value(e),
+            _ => false,
+        }
+    }
+
+    /// 大域変数 `e` の読み出しが Python のオブジェクトでありうるか（静的な型が Python のものか、決まらない）。`import[py]` で束縛した名前（モジュール・
+    /// 関数・クラス）は入れない: 参照の数を見られることがなく、呼び出しのたびにフラグを渡す分だけ遅くなる。
+    pub(super) fn python_global(&self, e: &Expr) -> bool {
+        use crate::type_check::InferredType as T;
+        !self.py_names.is_empty()
+            && !ident_name(e).is_some_and(|n| self.py_names.contains(n))
+            && match self.static_type(e) {
+                None | Some(T::Any | T::Unresolved) => true,
+                Some(t) => self.python_type(t),
+            }
+    }
+
+    /// 関数の値 `func` が必ず Python のものか（`from m import[py] f` の `f`・`m.Class` の値）。
+    pub(super) fn python_callee(&self, func: &Expr) -> bool {
+        self.python_value(func)
     }
 
     /// `handles` のうち作りたての値のフラグ（bit i+1 = `handles[i]`）。
@@ -2896,6 +2991,7 @@ impl<'a> GenCtx<'a> {
         let ptr = self.str_const(attr.as_bytes());
         // 作りたての値はスロットから取り出して格納する（2-6）
         let cb = if self.fresh_regs.contains(vh) { CB_ASSIGN_ATTR_FRESH } else { CB_ASSIGN_ATTR_IC };
+        self.emit_recv_fresh(oh);
         self.call_cb(cb, &[format!("i64 {oh}"), ptr, format!("i32 {}", attr.len()), format!("i64 {vh}"), cell]);
     }
 
@@ -2912,6 +3008,7 @@ impl<'a> GenCtx<'a> {
         };
         let cell = self.ic_cell();
         let ptr = self.str_const(attr.as_bytes());
+        self.emit_recv_fresh(oh);
         self.call_cb(cb, &[format!("i64 {oh}"), ptr, format!("i32 {}", attr.len()), val, cell]);
     }
 

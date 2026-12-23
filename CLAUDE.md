@@ -168,7 +168,7 @@ python -m impl_python examples/basics/control_flow.ar
 | `py_boundary_bench.ps1 [-A <a>] [-B <b>]` | Python（`import[py]`）との境界の単価（ns/要素・ns/呼び出し）: `=> list[T]` / `=> py_list[T]` のコピー・`py_list` の読み出し・関数の呼び出し・numpy の配列の `=> list[float]`（`scripts/py_boundary/bench.ar`）。`-B` で 2 つの exe を交互に走らせ差を出す（`pandas_import_plan.md` の 6.9） |
 | `str_append_bench.ps1 [-Exes <n=exe>,..] [-Memory]` | **文字列への書き足しを最終的な長さごとに**（10〜10 万文字・`s += "x"` / `s += str(i)` / `s = s + "x"`・途中の値を持つ形・1 回だけ足す形）、コンパイル済み・VM・CPython で測る。`-Memory` はつないだ文字列を持つときの最大のメモリ（`scripts/str_append/`・`speed_plan.md` 2-32。`ops.ar` は 100 文字までなので、長さに比例する費用が見えない） |
 | `op_slope.ps1 [-Exes <n=exe>,..] [-Python]` | **軽い VM 命令 1 つの単価**（ns とサイクル）: 軽い文を k 個並べたループの時間の傾き（`x` / `y = x` / `acc += 1.0` / `y = i + 1`・混ぜた順序）。周波数は `scripts/op_slope/ghz.rs`（依存の連鎖）で測って換算する（CPU の性能カウンタは使えない）。`-Exes` で交互に A/B、`-Python` で CPython と並べる（`call_speed_plan.md` 4-1・§3.7） |
-| `native_coverage.ps1 [-Root examples] [-Top N]` | **関数のうち機械語になったものの数と、ならなかった理由の内訳**: `gate/` の全部の `.ar`（`_error` を除く）を一時フォルダに写して `--compile` し（`AR_NATIVE_REPORT`）、最上位の `fn` / `gen` とクラス・trait の本体を持つメソッドを数える（テンプレートの定義・最上位の文は数えない）。理由は `'..'` の中を伏せて種類にまとめる（full_compile_plan.md 5-1）。全部の行は `target/native_coverage/<exe のハッシュ>/` |
+| `native_coverage.ps1 [-Root examples] [-Top N]` | **関数のうち機械語になったものの数と、ならなかった理由の内訳**: `gate/` の全部の `.ar`（`_error` を除く）を一時フォルダに写して `--compile` し（`AR_NATIVE_REPORT`）、最上位の `fn` / `gen` とクラス・trait の本体を持つメソッドを数える（テンプレートの定義は数えない）。定義の中の式と、最上位の文（5-4）は別の行に数える。理由は `'..'` の中を伏せて種類にまとめる（full_compile_plan.md 5-1）。全部の行は `target/native_coverage/<exe のハッシュ>/` |
 | `annot_unresolved.ps1` | 型注釈が `Unresolved` になる**発生源の内訳**（#19 の着手前に取る） |
 | `annot_diff.ps1` | ネイティブ codegen の自前型導出と AST 注釈の一致状況 |
 

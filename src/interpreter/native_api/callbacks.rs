@@ -184,6 +184,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     store_global: status::store_global,
     freeze_global: status::freeze_global,
     module_stmt: module_init::ar_module_stmt,
+    call_fn_checked: status::call_fn_checked,
     call_method_fast_lit: status::call_method_fast_lit,
     check_py_attr: status::check_py_attr,
     iter_begin_pinned: status::iter_begin_pinned,

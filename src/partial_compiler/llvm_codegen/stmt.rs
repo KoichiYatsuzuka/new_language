@@ -198,6 +198,7 @@ impl<'a> GenCtx<'a> {
                 let (obj, ot) = self.gen_expr(object);
                 let oh = self.to_handle(&obj, ot);
                 let args = self.gen_slice_parts([begin, end, step]);
+                self.emit_recv_fresh(&oh);
                 self.call_cb(CB_SET_SLICE, &[vec![format!("i64 {oh}")], args, vec![format!("i64 {vh}")]].concat());
             }
             // `obj[key] = v`（speed_plan.md 2-7）: VM と同じく、値 → 容器 → キーの順に評価する
@@ -895,6 +896,7 @@ impl<'a> GenCtx<'a> {
         self.br(loop_blk);
         self.start_block(loop_blk);
         self.emit_for_next(&fl, &fuse, &tuple_al, exit_blk);
+        self.emit_python_elem_check(iter, &tuple_al);
         self.push_for_ctx(&ctx);
         self.loop_fuse_slot = Some(fuse);
         let mut head = |s: &mut Self| {
@@ -1325,6 +1327,7 @@ impl<'a> GenCtx<'a> {
         self.br(loop_blk);
         self.start_block(loop_blk);
         self.emit_for_next(&fl, &fuse, &tgt_al, exit_blk);
+        self.emit_python_elem_check(iter, &tgt_al);
         self.push_for_ctx(&ctx);
         self.loop_fuse_slot = Some(fuse);
         // `mut` でないループ変数は Python のオブジェクトを受けない（D-11・VM の `implicit_for_targets`。known_bugs.md #60）。要素が Arrow の値と
@@ -1514,6 +1517,7 @@ impl<'a> GenCtx<'a> {
             }
         };
         let [k, a, b] = key.clone();
+        self.emit_recv_fresh(oh);
         self.call_cb(CB_SET_ITEM, &[format!("i64 {oh}"), k, a, b, format!("i32 {kind}"), format!("i64 {word}")]);
     }
 
@@ -2180,6 +2184,17 @@ impl<'a> GenCtx<'a> {
 
         self.start_block(&b_body);
         self.note_handle_store(tgt_al);
+    }
+
+    /// CPython のオブジェクトを回す `for` の要素（場所 `al`）を、型検査が載せた宣言の型と照合する（VM の `GetIterChecked`・5-4）。
+    /// 載っていなければ何も出さない。
+    fn emit_python_elem_check(&mut self, iter: &Expr, al: &str) {
+        let Some(declared) = annotatable_node_id(iter).and_then(|n| self.annotations.py_iter(n)).map(|d| d.to_string()) else { return };
+        let h = self.fresh_reg();
+        self.ec(&format!("{h} = load i64, ptr {al}"));
+        let v = self.emit_check_python(&h, "", &declared);
+        self.ec(&format!("store i64 {v}, ptr {al}"));
+        self.note_handle_store(al);
     }
 
     /// ループに入る直前（見出しへの `br` を出す前）の `code_buf` の位置。ループの前が到達しないなら `None`（9-1）。

@@ -9,7 +9,7 @@ use crate::type_check::InferredType;
 
 /// 関数を VM に残す理由。
 enum VmReason {
-    /// 名前によるメソッド呼び出し・Python のオブジェクトの属性の宣言型を、実行時に `InferredType::from_ann` で読み戻せない（11-3）。
+    /// 名前によるメソッド・関数の値の呼び出しと、Python のオブジェクトの属性・要素の宣言型を、実行時に `InferredType::from_ann` で読み戻せない（11-3）。
     /// FFI の検査の宣言型を生成コードに埋め込めないので、黙って検査を省く代わりに VM で動かす
     FfiType(String),
     /// `new_type` の値を親の型の値として入れる式（型検査の `as_base` のフラグ・2-9）: 生成コードは値の部分を取り出さない
@@ -33,7 +33,7 @@ impl std::fmt::Display for VmReason {
         match self {
             VmReason::FfiType(t) => write!(
                 f,
-                "the declared type '{t}' of a method call cannot be passed to compiled code (FFI boundary check)"
+                "the declared type '{t}' of a call or a value from Python cannot be passed to compiled code (FFI boundary check)"
             ),
             VmReason::NewTypeAsBase => write!(f, "it stores a new_type value into a list of its base type"),
             VmReason::ResultInner => write!(f, "it reads the value inside a Result narrowed by is_OK() / is_ERR()"),
@@ -81,7 +81,7 @@ impl<'a> VmOnly<'a> {
         self.check_body(e.body)
     }
 
-    /// [`Self::check`] の、本体だけの版（定義の中の式・`module_init.rs`）。
+    /// [`Self::check`] の、本体だけの版（最上位の文の部分・`module_init.rs`）。
     pub(super) fn check_body(&self, body: &[Stmt]) -> Elig {
         match self.in_body(body) {
             None => Ok(()),
@@ -125,10 +125,25 @@ impl<'a> VmOnly<'a> {
         None
     }
 
+    /// 呼ぶ相手 `func` が外部言語の関数の値でありうるか。このモジュールの関数と、組み込み（どこにも束縛が無い名前・`Err(..)` など）は違う。
+    fn may_be_foreign(&self, func: &Expr) -> bool {
+        match func {
+            Expr::Ident { name, res, .. } => {
+                let builtin = matches!(res, Resolution::Unresolved) && !self.declared.contains(name);
+                !builtin && !self.plain_fns.contains_key(name)
+            }
+            _ => true,
+        }
+    }
+
     fn in_expr(&self, e: &Expr) -> Option<VmReason> {
         use crate::expr_walk::SubPart;
         if e.node_id().is_some_and(|id| self.annotations.is_as_base(id)) {
             return Some(VmReason::NewTypeAsBase);
+        }
+        // CPython のオブジェクトを回す式の、要素の照合（5-4）
+        if let Some(why) = e.node_id().and_then(|id| self.annotations.py_iter(id)).and_then(unreadable_type) {
+            return Some(why);
         }
         if e.result_inner().is_some() {
             return Some(VmReason::ResultInner);
@@ -144,11 +159,12 @@ impl<'a> VmOnly<'a> {
                 Some(Expr::Ident { name, .. }) if !self.declared.contains(&name) => Some(VmReason::ImportedTemplate(name)),
                 _ => None,
             },
-            // CPython のオブジェクトから読む属性の照合（open_bugs.md の #21）も宣言型を埋め込む
-            Expr::Attr { node_id, .. } => self.annotations.py_read(*node_id).and_then(unreadable_type),
+            // CPython のオブジェクトから読む属性（open_bugs.md の #21）・要素（5-4）の照合も宣言型を埋め込む
+            Expr::Attr { node_id, .. } | Expr::Subscript { node_id, .. } => self.annotations.py_read(*node_id).and_then(unreadable_type),
             Expr::Call { func, args, node_id, .. } => {
                 let ffi = match func.as_ref() {
-                    Expr::Attr { .. } if *node_id != 0 => {
+                    // メソッドの呼び出しと、名前で呼ぶ関数の値（5-4）
+                    Expr::Attr { .. } | Expr::Ident { .. } if *node_id != 0 && self.may_be_foreign(func) => {
                         self.annotations.resolved_type(*node_id).filter(|d| ffi_type_needs_check(d)).and_then(unreadable_type)
                     }
                     _ => None,

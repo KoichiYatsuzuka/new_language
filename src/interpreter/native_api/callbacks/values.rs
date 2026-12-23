@@ -278,14 +278,17 @@ pub(super) extern "C" fn ar_make_dict_of(keys_ptr: *const i64, vals_ptr: *const 
     make_dict_with(keys_ptr, vals_ptr, n, elem)
 }
 
-/// [`ar_make_dict`] / [`ar_make_dict_of`] の本体。
+/// [`ar_make_dict`] / [`ar_make_dict_of`] の本体。直前の `CB_SET_FRESH` のフラグ（bit i+1 = 値 i）の付いた Python のオブジェクトはスロットから
+/// 取り出す（残すと CPython の参照が 1 つ多くなる・full_compile_plan.md 5-4）。
 fn make_dict_with(keys_ptr: *const i64, vals_ptr: *const i64, n: i32, elem: crate::ast::ListElemKind) -> i64 {
     with_state(|s| {
         let mut st = s.borrow_mut();
+        let fresh = st.fresh_mask.take();
         let mut dict = DictData::new("Any".to_string(), "Any".to_string());
         for i in 0..n as usize {
             let k = st.clone_value(unsafe { *keys_ptr.add(i) });
-            let v = st.clone_value(unsafe { *vals_ptr.add(i) });
+            let taken = i < 31 && fresh >> (i + 1) & 1 != 0;
+            let v = super::construct::take_receiver(&mut st, unsafe { *vals_ptr.add(i) }, taken);
             // ⚠ ここは `extern "C"` で `Result` を返せないので、**エラースロットへ積む**
             // （`take_error` が呼び出し境界で拾う）。黙って捨てない（B1-a）。
             if let Err(e) = crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v) {

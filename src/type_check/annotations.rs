@@ -109,6 +109,8 @@ pub struct AstAnnotations {
     /// **`NamedInstance` だけを根拠に `Value::Instance` 前提の最適化へ落としてはいけない**
     /// （#15e の「注釈は最適化ヒントであって意味論の根拠ではない」の具体例）。
     arrow_classes: std::collections::HashSet<String>,
+    /// インスタンスが CPython のオブジェクトになるクラスの名前（`import[py]` のモジュールのクラス・full_compile_plan.md 5-4）。
+    cpython_classes: std::collections::HashSet<String>,
     /// 条件まで照らした protocol の表。依存型を使わないプログラムでは空
     pub(crate) conforming: std::sync::Arc<Conforming>,
     /// **CPython のオブジェクトから読む値の宣言の型**（pandas_import_plan.md の 2-12）: node_id → 型。`py_list` / `py_dict` の添字
@@ -425,6 +427,21 @@ impl AstAnnotations {
     /// Arrow ソース由来クラス名の集合を設定する（型検査のレジストリから 1 回だけ渡す）。
     pub fn set_arrow_classes(&mut self, names: std::collections::HashSet<String>) {
         self.arrow_classes = names;
+    }
+
+    /// インスタンスが CPython のオブジェクトになるクラスの名前の集合を設定する（型検査のレジストリから 1 回だけ渡す）。
+    pub fn set_cpython_classes(&mut self, names: std::collections::HashSet<String>) {
+        self.cpython_classes = names;
+    }
+
+    /// 型 `ty` の値が必ず Python のオブジェクトか（`import[py]` のモジュール・クラス・インスタンス・`py_list` など）。
+    pub fn is_python_type(&self, ty: &InferredType) -> bool {
+        match ty {
+            InferredType::PyNamespace(_) | InferredType::PyList(_) | InferredType::PyDict(..) | InferredType::PySet(_) => true,
+            InferredType::NamedInstance(n) | InferredType::GenericInstance { name: n, .. } => self.cpython_classes.contains(n),
+            InferredType::TypeValOf(inner) => self.is_python_type(inner),
+            _ => false,
+        }
     }
 
     pub fn binop_kind(&self, node_id: u32) -> Option<BinOperandKind> {

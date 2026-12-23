@@ -1,0 +1,11 @@
+# module_toplevel_loop_fails_module.ar — 最上位の `for` の中のエラー（module_toplevel_loop_error.ar の補助・コンパイル済み）。
+# ⚠ 行の番号をテストの `# expect-frames:` が使う。行を足し引きしたらテストも直す。
+fn half(let n: int) -> int:
+    if n > 2:
+        raise ValueError(f"too big {n}")
+    return n // 2
+
+mut t = 0
+for i in range(5):
+    if i > 1:
+        t += half(i)

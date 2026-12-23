@@ -137,6 +137,8 @@ pub(super) fn assign_number_ic_hit(obj_h: i64, name_ptr: *const u8, name_len: i3
             };
             crate::interpreter::Interpreter::store_field_checked(&mut inst, idx, name, val, is_mutable)
         };
+        // レシーバのフラグ（`emit_recv_fresh`）は Python のオブジェクトにだけ効く。ここで消さないと次の呼び出しに残る
+        st.fresh_mask.set(0);
         if let Err(e) = stored {
             st.error.set(e);
         }
@@ -230,14 +232,15 @@ pub(super) extern "C" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_ste
 /// `assign_attr_ic` / `assign_int_field_ic` / `assign_float_field_ic` の本体（値の受け取り方だけが違う）。
 fn assign_attr_ic_value(obj_h: i64, name_ptr: *const u8, name_len: i32, val: Value, cell: *mut u64) {
     use std::sync::atomic::{AtomicU64, Ordering};
+    let fresh = super::construct::take_fresh_mask();
     let Some(name) = site_name(name_ptr, name_len, cell, "attribute name") else { return };
     if cell.is_null() {
         with_state(|s| s.borrow_mut().error.set(format!("NativeError: no inline cache cell for attribute '{name}'")));
         return;
     }
     let (has_err, obj, interp_ptr) = with_state(|s| {
-        let st = s.borrow();
-        (st.error.is_some(), st.clone_value(obj_h), st.interp_ptr)
+        let mut st = s.borrow_mut();
+        (st.error.is_some(), super::construct::take_receiver(&mut st, obj_h, fresh & 1 != 0), st.interp_ptr)
     });
     if has_err { return; }
     if interp_ptr.is_null() {
@@ -424,6 +427,7 @@ pub(super) extern "C" fn ar_set_item(obj_h: i64, key_kind: i32, a: i64, b: i64, 
     let done = with_state(|s| {
         let st = s.borrow();
         if st.error.is_some() {
+            st.fresh_mask.set(0);
             return Ok(Value::None);
         }
         let value = match number {
@@ -435,7 +439,12 @@ pub(super) extern "C" fn ar_set_item(obj_h: i64, key_kind: i32, a: i64, b: i64, 
             },
         };
         match real_value(&st, obj_h).zip(key.as_ref(&st)) {
-            Some((obj, key)) => replace_item_fast(obj, key, value).map_err(Some),
+            Some((obj, key)) => {
+                let old = replace_item_fast(obj, key, value).map_err(Some)?;
+                // レシーバのフラグ（`emit_recv_fresh`）は Python のオブジェクトにだけ効く。ここで消さないと次の呼び出しに残る
+                st.fresh_mask.set(0);
+                Ok(old)
+            }
             None => Err(Some(value)),
         }
     });
@@ -450,8 +459,9 @@ fn set_item_slow(obj_h: i64, key: NativeKey, value: Option<Value>, v: i64, fresh
     let key = key.to_value();
     let (obj, value, interp_ptr) = with_state(|s| {
         let mut st = s.borrow_mut();
+        let fresh_obj = st.fresh_mask.take() & 1 != 0;
         let value = value.unwrap_or_else(|| super::construct::take_handle(&mut st, v, fresh));
-        (st.clone_value(obj_h), value, st.interp_ptr)
+        (super::construct::take_receiver(&mut st, obj_h, fresh_obj), value, st.interp_ptr)
     });
     if interp_ptr.is_null() {
         with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for item assignment".to_string()));
@@ -501,7 +511,7 @@ pub(super) extern "C" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i
     if let Some(h) = fast {
         return h;
     }
-    let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s]) else { return TL_NONE };
+    let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s], false) else { return TL_NONE };
     match interp.eval_subscript(obj, key) {
         Ok(v) => push_handle(v),
         Err(e) => {
@@ -513,8 +523,9 @@ pub(super) extern "C" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i
 
 /// `set_slice`（speed_plan.md 2-21）: スライスへの代入（VM の `SetIndex` と同じ `eval_setitem`）。
 pub(super) extern "C" fn ar_set_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64, v: i64) {
+    let fresh = super::construct::take_fresh_mask();
     let value = with_state(|st| st.borrow().clone_value(v));
-    let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s]) else { return };
+    let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s], fresh & 1 != 0) else { return };
     if let Err(e) = interp.eval_setitem(obj, key, value) {
         with_state(|s| s.borrow_mut().error.set(e));
     }
@@ -535,15 +546,22 @@ fn slice_word(st: &NativeCallState, kind: i32, v: i64) -> Option<Option<i64>> {
 }
 
 /// スライスの値を作る（今までの入口へ渡す）。エラーが積まれていれば空。
-fn slice_operands(obj_h: i64, kinds: i32, words: [i64; 3]) -> Option<(&'static mut crate::interpreter::Interpreter, Value, Value)> {
+/// `fresh`: `obj_h` がこの呼び出しだけのスロット（[`super::construct::take_receiver`]）。
+fn slice_operands(
+    obj_h: i64,
+    kinds: i32,
+    words: [i64; 3],
+    fresh: bool,
+) -> Option<(&'static mut crate::interpreter::Interpreter, Value, Value)> {
     let (has_err, obj, parts, interp_ptr) = with_state(|s| {
-        let st = s.borrow();
+        let mut st = s.borrow_mut();
         let part = |i: usize| match kinds >> (2 * i) & 3 {
             0 => Value::None,
             1 => Value::Int(words[i]),
             _ => st.clone_value(words[i]),
         };
-        (st.error.is_some(), st.clone_value(obj_h), [part(0), part(1), part(2)], st.interp_ptr)
+        let parts = [part(0), part(1), part(2)];
+        (st.error.is_some(), super::construct::take_receiver(&mut st, obj_h, fresh), parts, st.interp_ptr)
     });
     if has_err {
         return None;

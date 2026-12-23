@@ -1,0 +1,5 @@
+# module_toplevel_plain.ar — 関数も定義も import も無い、文だけのモジュール（module_toplevel.ar の補助・コンパイル済み・full_compile_plan.md 5-4）
+mut n = 0
+for i in range(4):
+    n += i
+let squares = [i * i for i in range(n)]

@@ -768,7 +768,7 @@ impl<'a> GenCtx<'a> {
             return ("0".to_string(), Ty::Handle);
         }
         // ── 関数の値（`function[float]->float`）: コンパイル済みなら typed 変種をポインタで呼ぶ（2-12） ──
-        if let Some(r) = self.gen_fn_value_call(func, args) {
+        if let Some(r) = self.gen_fn_value_call(func, args, site) {
             return r;
         }
         // ── Typed intra-module direct function calls ──────────────────
@@ -813,7 +813,7 @@ impl<'a> GenCtx<'a> {
     /// 何も評価せずに `None`。
     /// ⚠ ポインタは呼ぶたびに取る（値は変わりうる。`let` の関数の仮引数だけ初めの 1 回で覚える・`fn_typed_ptr`）。型検査の型は「数で渡して数で受ける」ためのヒントで、実際の形はコールバックが
     ///   確かめる。
-    fn gen_fn_value_call(&mut self, func: &Expr, args: &[CallArg]) -> Option<(String, Ty)> {
+    fn gen_fn_value_call(&mut self, func: &Expr, args: &[CallArg], site: CallSite) -> Option<(String, Ty)> {
         use crate::type_check::InferredType as T;
         if self.typed_mode || self.blk_mode || !ident_name(func).is_some_and(|n| self.locals.contains_key(n)) {
             return None;
@@ -886,7 +886,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_slow);
         let handles: Vec<String> = vals.iter().zip(&tys).map(|(v, t)| self.to_handle(v, *t)).collect();
         let arr = self.spill_handle_array(&handles, "fvargs");
-        let h = self.call_cb(CB_CALL_FN, &[format!("i64 {fn_h}"), format!("ptr {arr}"), format!("i32 {n}")]);
+        let h = self.emit_fn_value_call(func, &fn_h, &format!("ptr {arr}"), &handles, None, site);
         let bits = self.call_cb(CB_EXPECT_NUM, &[format!("i64 {h}"), format!("i32 {}", i32::from(ret == Ty::Float))]);
         self.ec(&format!("store i64 {bits}, ptr {ret_al}"));
         self.br(&b_done);
@@ -1156,21 +1156,33 @@ impl<'a> GenCtx<'a> {
             .map(|(v, vt)| self.to_handle(v, *vt))
             .collect();
         if handles.is_empty() {
-            self.call_cb(CB_CALL_FN, &[format!("i64 {fn_h}"), "ptr null".to_string(), "i32 0".to_string()])
+            self.emit_fn_value_call(func, &fn_h, "ptr null", &[], None, site)
         } else {
             let n   = handles.len();
             let arr = self.spill_handle_array(&handles, "cargs");
-            let base = [format!("i64 {fn_h}"), format!("ptr {arr}"), format!("i32 {n}")];
             // `mut` でないオブジェクトの引数があるときだけ、どれが `mut` かを渡す（`let` 仮引数へ写さずに渡せる・full_compile_plan.md 2-2）
             let mask = self.method_mut_mask_args(args);
             let shares = args.len() == n
                 && arg_exprs.iter().enumerate().any(|(i, (_, vt))| !matches!(vt, Ty::Int | Ty::Float) && i < 31 && mask >> (i + 1) & 1 == 0);
-            if shares {
-                let [f, a, c] = base;
-                self.call_cb(CB_CALL_FN_LET, &[f, a, c, format!("i32 {mask}")])
-            } else {
-                self.call_cb(CB_CALL_FN, &base)
-            }
+            self.emit_fn_value_call(func, &fn_h, &format!("ptr {arr}"), &handles, shares.then_some(mask), site)
+        }
+    }
+
+    /// 関数の値 `fn_h`（式 `func`）を、ハンドル `handles` を置いた配列 `args` で呼ぶ。`mask` は `mut` の引数の印（全部 `mut` とみなすなら `None`）。
+    /// 型検査が戻り値の型を付けていれば、値が外部言語の関数のときに照合する入口（`CB_CALL_FN_CHECKED`・5-4）で呼ぶ。
+    fn emit_fn_value_call(&mut self, func: &Expr, fn_h: &str, args: &str, handles: &[String], mask: Option<u32>, site: CallSite) -> String {
+        let base = [format!("i64 {fn_h}"), args.to_string(), format!("i32 {}", handles.len())];
+        let info = crate::partial_compiler::llvm_codegen::ffi_value_call_info(self.annotations, site.node_id, site.span, func);
+        // Python の関数なら、照合の要らない型でも同じ入口（引数の作りたてのフラグを読む）で呼ぶ
+        if let Some(info) = info.or_else(|| self.python_callee(func).then(String::new)) {
+            let ptr = self.str_const(info.as_bytes());
+            self.emit_fresh_mask(handles);
+            let mask = format!("i32 {}", mask.map_or(-1, |m| m as i32));
+            return self.call_cb(CB_CALL_FN_CHECKED, &[&base[..], &[mask, ptr, format!("i32 {}", info.len())]].concat());
+        }
+        match mask {
+            Some(m) => self.call_cb(CB_CALL_FN_LET, &[&base[..], &[format!("i32 {m}")]].concat()),
+            None => self.call_cb(CB_CALL_FN, &base),
         }
     }
 

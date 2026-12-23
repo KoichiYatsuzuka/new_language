@@ -1,0 +1,5 @@
+# module_toplevel_unpack_error.ar — コンパイル済みのモジュールの最上位の宣言で、値を束縛するときのエラーが、VM と同じ枠を持つこと
+# （full_compile_plan.md 5-4。右辺は機械語、束縛はインタープリター）。
+# expect-file: runtime TypeError "cannot unpack non-tuple value"
+# expect-frames: <module>:5
+import test_modules.module_toplevel_unpack_fails_module as m

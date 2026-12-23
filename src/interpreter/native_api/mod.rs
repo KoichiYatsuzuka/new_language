@@ -351,7 +351,7 @@ struct NativeCallState {
     number_scratch: Vec<u8>,
     /// 次の `ar_construct_ic` / `ar_call_method_ic` の引数のうち、「作りたての値を積んだばかりのスロット」のフラグ
     /// （bit i+1 = 引数 i・`ar_set_fresh` が入れ、次の呼び出しが入口で必ず読んで 0 に戻す・copy_alloc_speed_plan.md 2-4）。
-    fresh_mask: u32,
+    fresh_mask: std::cell::Cell<u32>,
 }
 
 impl NativeCallState {
@@ -708,7 +708,7 @@ thread_local! {
             enum_consts: Vec::new(),
             enum_consts_uid: 0,
             number_scratch: Vec::new(),
-            fresh_mask: 0,
+            fresh_mask: std::cell::Cell::new(0),
         }
     });
 }
@@ -1608,6 +1608,11 @@ pub struct ArCallbacks {
     /// (初期化関数の引数, 文の番号, 文の名前, 長さ, 定義の中の式の入口の配列, 数) → 最上位の文を 1 つ走らせる。0 = 次へ・1 = 止まる（エラーは
     /// スレッドの状態でなく初期化関数の引数の先が持つ）
     pub module_stmt: extern "C" fn(*mut std::ffi::c_void, i32, *const u8, i32, *const usize, i32) -> i32,
+
+    // ── 外部言語の関数の値の呼び出し（full_compile_plan.md 5-4） ──
+    /// (関数のハンドル, 引数のハンドルの配列, 個数, `mut` の引数の印, 情報 `表示名 \x1f 宣言型 \x1f 位置`, 長さ) → 結果のハンドル。`call_fn_let`
+    /// と同じで、値が外部言語の関数なら戻り値を宣言型と照合する（VM の `call_value_evaled` と同じ `check_ffi_return`）
+    pub call_fn_checked: extern "C" fn(i64, *const i64, i32, u32, *const u8, i32) -> i64,
 }
 
 /// `call_method_fast_lit` の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

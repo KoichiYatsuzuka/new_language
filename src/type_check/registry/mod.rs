@@ -288,6 +288,11 @@ impl TypeRegistry {
         &self.arrow_class_names
     }
 
+    /// インスタンスが CPython のオブジェクトになるクラスの名前（注釈へ移す分）。
+    pub(super) fn cpython_class_names(&self) -> &HashSet<String> {
+        &self.cpython_class_names
+    }
+
     /// テンプレート宣言の型変数名（宣言順）。非テンプレートは `None`。
     pub(super) fn template_params(&self, name: &str) -> Option<&[String]> {
         self.template_params.get(&*self.resolve(name)).map(|v| v.as_slice())

@@ -1,0 +1,78 @@
+# native_py_refcounts_module.ar — コンパイル済みコードが Python のオブジェクトを渡す間の CPython の参照カウント。gate/ffi/native_py_refcounts.ar が読む
+# 同じ形を、最上位の文・関数・メソッドで 1 回ずつ書く（値の置き場が、大域変数・ローカル・フィールドで違う）。
+import[py] .native_py_refcounts_mod as pm
+from .native_py_refcounts_mod import[py] count, node
+
+# ── 最上位の文 ──
+mut top: dict[str, int] = {}
+mut n = pm.node()
+top["method of a variable"] = n.count_self()
+top["method of a result"] = pm.node().count_self()
+top["chained methods"] = pm.node().me().count_self()
+top["variable as an argument"] = count(n)
+top["result as an argument"] = count(node())
+top["method of an attribute"] = n.kid.count_self()
+top["method of an item"] = n["a"].count_self()
+n["k"] = 1
+top["item of a variable"] = pm.last_seen()
+n["a"]["k"] = 1
+top["item of an item"] = pm.last_seen()
+n["a"][1:2] = 1
+top["slice of an item"] = pm.last_seen()
+n.tag = 1
+top["attribute of a variable"] = pm.last_seen()
+pm.node().tag = n
+top["attribute of a result"] = pm.last_seen()
+mut kept = [pm.node()]
+top["element of a list"] = kept[0].count_self()
+mut named = {"a": pm.node()}
+top["value of a dict"] = named["a"].count_self()
+
+# ── 関数 ──
+fn in_function() -> dict[str, int]:
+    mut got: dict[str, int] = {}
+    mut p = pm.node()
+    got["method of a variable"] = p.count_self()
+    got["method of a result"] = pm.node().count_self()
+    got["chained methods"] = pm.node().me().count_self()
+    got["variable as an argument"] = count(p)
+    got["result as an argument"] = count(node())
+    got["method of an attribute"] = p.kid.count_self()
+    got["method of an item"] = p["a"].count_self()
+    p["k"] = 1
+    got["item of a variable"] = pm.last_seen()
+    p["a"]["k"] = 1
+    got["item of an item"] = pm.last_seen()
+    p["a"][1:2] = 1
+    got["slice of an item"] = pm.last_seen()
+    p.tag = 1.5
+    got["attribute of a variable"] = pm.last_seen()
+    pm.node().tag = p
+    got["attribute of a result"] = pm.last_seen()
+    mut xs = [pm.node()]
+    got["element of a list"] = xs[0].count_self()
+    mut d = {"a": pm.node()}
+    got["value of a dict"] = d["a"].count_self()
+    return got
+
+# ── フィールド ──
+class Box:
+    mut n: pm.Node
+    mut xs: list[pm.Node]
+
+    fn look(mut self) -> dict[str, int]:
+        mut got: dict[str, int] = {}
+        # 同じフィールドを 2 度読んでも、前に読んだ分が残らない
+        self.n.count_self()
+        self.xs[0].count_self()
+        got["field"] = self.n.count_self()
+        got["element of a field"] = self.xs[0].count_self()
+        self.n["k"] = 1
+        got["item of a variable"] = pm.last_seen()
+        self.n.tag = 1
+        got["attribute of a variable"] = pm.last_seen()
+        return got
+
+mut box = Box(pm.node(), [pm.node()])
+top["field"] = box.n.count_self()
+top["element of a field"] = box.xs[0].count_self()

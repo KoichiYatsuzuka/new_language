@@ -1,0 +1,19 @@
+class Box:
+    mut n: int
+    mut items: list[int]
+    fn __init__(mut self, n: int) -> None:
+        ...
+    fn grow(mut self, k: int) -> int:
+        ...
+    fn __init__(mut self, mut n: int, mut items: list[int]) -> None:
+        ...
+
+
+fn note(what: str, n: int) -> int:
+    ...
+
+fn push(mut xs: list[int], v: int) -> None:
+    ...
+
+fn three() -> tuple[int,str,list[int]]:
+    ...

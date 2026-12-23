@@ -1,0 +1,8 @@
+class abs:
+    mut n: int
+    fn __init__(mut self, mut n: int) -> None:
+        ...
+
+
+fn max(a: int, b: int) -> str:
+    ...

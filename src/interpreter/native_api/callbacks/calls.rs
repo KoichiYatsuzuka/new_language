@@ -136,14 +136,32 @@ fn try_typed_fast_call(fn_val: &Value, args_ptr: *const i64, n_args: i32) -> Opt
 
 /// 関数ハンドルと引数ハンドル配列を受け取り関数を呼び出す C コールバック（引数はどれも `mut` の値とみなす）。
 pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32) -> i64 {
-    call_fn_masked(fn_h, args_ptr, n_args, u32::MAX)
+    call_fn_masked(fn_h, args_ptr, n_args, u32::MAX, None, 0)
 }
 
 /// [`ar_call_fn`] の、どの引数が `mut` の値かを受け取る版（`mut_mask` の bit i+1 = 引数 i・`method_mut_mask_args`）。
 ///
 /// 例: `let ys = pick(xs)`（`xs` は `let`・`fn pick(let v: list[int])` は `v` を返す）の `ys` は、VM と同じく `xs` と同じオブジェクト
 pub(super) extern "C" fn ar_call_fn_let(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
-    call_fn_masked(fn_h, args_ptr, n_args, mut_mask)
+    call_fn_masked(fn_h, args_ptr, n_args, mut_mask, None, 0)
+}
+
+/// [`ar_call_fn_let`] の、値が外部言語の関数なら戻り値を宣言型と照合する版（`info` は [`check_native_ffi_return`]・full_compile_plan.md 5-4）。
+///
+/// 例: `from m import[py] f`（`def f() -> int` が文字列を返す）の `f()` は、VM と同じ `FfiTypeError`
+/// ⚠ 以前は照合せず、文字列が `int` の値として流れた（`m.f()` の形だけ照合していた）
+/// 照合の要らない型なら `info` は空。直前の `CB_SET_FRESH` のフラグの付いた引数はスロットから取り出して渡す（CPython の参照カウント）。
+pub(super) extern "C" fn ar_call_fn_checked(
+    fn_h: i64,
+    args_ptr: *const i64,
+    n_args: i32,
+    mut_mask: u32,
+    info_ptr: *const u8,
+    info_len: i32,
+) -> i64 {
+    let fresh = take_fresh_mask();
+    let Some(info) = native_str(info_ptr, info_len, "call info") else { return TL_NONE };
+    call_fn_masked(fn_h, args_ptr, n_args, mut_mask, Some(info).filter(|i| !i.is_empty()), fresh)
 }
 
 /// 引数 `i` が `mut` の値か（印は 31 個まで。入りきらない引数は `mut` とみなして写す）。
@@ -154,9 +172,9 @@ pub(super) fn arg_is_mut(mut_mask: u32, i: usize) -> bool {
 /// 関数の値の呼び出しの本体。
 ///
 /// Fast path: `Value::NativeFunction` はインタープリタを経由せず直接 DLL 関数を呼び出す。
-/// Slow path: クロージャ・ユーザー定義関数などは `call_value_from_compiled` に委譲する。
+/// Slow path: クロージャ・ユーザー定義関数などは `call_value_from_compiled` に委譲する。`ffi` は外部言語の関数の戻り値を照合する情報。
 #[inline(always)]
-fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
+fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32, ffi: Option<&str>, fresh: u32) -> i64 {
     use std::sync::atomic::Ordering;
 
     // Phase 1: extract fn_val and interp_ptr, check for pending error.
@@ -272,7 +290,7 @@ fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -
 
     // Slow path: HV functions, closures, overloaded fns, etc.
     let args: Vec<(Option<String>, Value, bool)> = (0..n_args as usize)
-        .map(|i| (None, clone_value_at(unsafe { *args_ptr.add(i) }), arg_is_mut(mut_mask, i)))
+        .map(|i| (None, arg_value(args_ptr, i, fresh), arg_is_mut(mut_mask, i)))
         .collect();
     if interp_ptr.is_null() {
         with_state(|s| s.borrow_mut().error.set(
@@ -281,13 +299,23 @@ fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
-    match interp.call_value_from_compiled(fn_val, args) {
-        Ok(v) => push_handle(v),
-        Err(e) => {
+    let lang = match &fn_val {
+        Value::PyObject(_) => Some("py"),
+        Value::JsProcFn(_) => Some("js-proc"),
+        _ => None,
+    };
+    let r = interp.call_value_from_compiled(fn_val, args);
+    match (r, lang, ffi) {
+        (Ok(v), Some(l), Some(info)) => check_native_ffi_return(interp, l, v, info),
+        (r, _, _) => r,
+    }
+    .map_or_else(
+        |e| {
             with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
-        }
-    }
+        },
+        push_handle,
+    )
 }
 
 /// `fn_typed_ptr`（speed_plan.md 2-12）: 関数の値の typed 変種のポインタ。形が違う・コンパイル済みでない・エラーが積まれているなら 0。
@@ -1057,8 +1085,8 @@ pub(super) fn call_method_common(
 ) -> i64 {
 
     let (has_err, obj, interp_ptr) = with_state(|s| {
-        let st = s.borrow();
-        (st.error.is_some(), st.clone_value(obj_h), st.interp_ptr)
+        let mut st = s.borrow_mut();
+        (st.error.is_some(), super::construct::take_receiver(&mut st, obj_h, fresh & 1 != 0), st.interp_ptr)
     });
     if has_err { return TL_NONE; }
 

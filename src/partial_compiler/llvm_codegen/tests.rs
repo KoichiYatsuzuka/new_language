@@ -1146,7 +1146,7 @@ fn local(let s: Any) -> Any:
     assert_eq!((uses(&body, super::CB_CALL_FAST_BUILTIN), uses(&body, super::CB_LEN)), (5, 1), "{body}");
     for f in ["numbers", "texts", "any_values"] {
         let body = body_of(f);
-        for cb in [super::CB_CALL_BUILTIN, super::CB_GET_GLOBAL_IC, super::CB_CALL_FN] {
+        for cb in [super::CB_CALL_BUILTIN, super::CB_GET_GLOBAL_IC, super::CB_CALL_FN, super::CB_CALL_FN_CHECKED] {
             assert_eq!(uses(&body, cb), 0, "{f} uses callback {cb}:\n{body}");
         }
     }
@@ -1155,7 +1155,7 @@ fn local(let s: Any) -> Any:
     // 隠した名前は番号で呼ばない（`max` はこのモジュールの関数・`int` は仮引数）。`max` は定義する前の呼び出しが組み込みになるので、
     // 直接は呼ばず、呼ぶたびに大域の値を引く（full_compile_plan.md 2-2）
     let body = body_of("shadowed");
-    assert_eq!((uses(&body, super::CB_CALL_FAST_BUILTIN), uses(&body, super::CB_CALL_FN), body.contains("@max_impl")), (0, 1, false), "{body}");
+    assert_eq!((uses(&body, super::CB_CALL_FAST_BUILTIN), uses(&body, super::CB_CALL_FN_CHECKED), body.contains("@max_impl")), (0, 1, false), "{body}");
     assert_eq!(uses(&body_of("local"), super::CB_IS_TRUTHY), 1);
 }
 
@@ -2331,13 +2331,13 @@ fn passed(let x: int) -> int:
     let calls = |b: &str, n: usize| b.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
     let sum_sq = body("sum_sq");
     assert_eq!(
-        (calls(&sum_sq, super::CB_FN_TYPED_PTR), calls(&sum_sq, super::CB_GET_GLOBAL_IC), calls(&sum_sq, super::CB_LET_FROM_NAME), calls(&sum_sq, super::CB_CALL_FN)),
-        (0, 0, 0, 0),
+        [super::CB_FN_TYPED_PTR, super::CB_GET_GLOBAL_IC, super::CB_LET_FROM_NAME, super::CB_CALL_FN, super::CB_CALL_FN_CHECKED].map(|cb| calls(&sum_sq, cb)),
+        [0; 5],
         "{sum_sq}"
     );
     assert!(sum_sq.contains("@sq_"), "{sum_sq}");
     let bumps = body("bumps");
-    assert_eq!((calls(&bumps, super::CB_GET_ATTR_IC), calls(&bumps, super::CB_CALL_FN)), (0, 0), "{bumps}");
+    assert_eq!([super::CB_GET_ATTR_IC, super::CB_CALL_FN, super::CB_CALL_FN_CHECKED].map(|cb| calls(&bumps, cb)), [0; 3], "{bumps}");
     let via = body("via_value");
     assert_eq!(calls(&via, super::CB_FN_TYPED_PTR), 1, "{via}");
     assert!(via.contains("%_ftk"), "the typed pointer is kept: {via}");
@@ -2953,7 +2953,9 @@ fn local_name(let add: function[let int]->int, let n: int) -> int:
     // 既定値は定数として渡り、呼び出しは直接（コールバックで呼ばない）
     for f in ["defaults", "swapped", "method"] {
         let body = body_of(f);
-        assert!(!body.contains(&format!(", i32 {}\n", super::CB_CALL_FN)), "{f}:\n{body}");
+        for cb in [super::CB_CALL_FN, super::CB_CALL_FN_CHECKED] {
+            assert!(!body.contains(&format!(", i32 {cb}\n")), "{f}:\n{body}");
+        }
     }
     let body = body_of("defaults");
     let direct = calls(&body, "add_impl");
@@ -6472,6 +6474,8 @@ trait Named:
         ("P.pr".to_string(), why("`for mut`")),
         ("P.__init__".to_string(), FnOutcome::Native),
         ("Named.hello".to_string(), why("a method body in a trait")),
+        // 最上位の文（5-4）
+        ("mut counter".to_string(), FnOutcome::TopNative),
     ];
     assert_eq!(got, want);
 }
@@ -6487,7 +6491,7 @@ fn module_ir_and_report(src: &str) -> (Option<String>, Vec<(String, super::FnOut
     (ir, report.into_iter().map(|s| (s.name, s.outcome)).collect())
 }
 
-/// モジュールの初期化関数は、最上位の文を順に `module_stmt` で進め、定義の中の式の入口の並びを渡す（full_compile_plan.md 5-3）。
+/// モジュールの初期化関数は、最上位の文を順に `module_stmt` で進め、文の部分の入口の並びを渡す（full_compile_plan.md 5-3・5-4）。
 #[test]
 fn the_module_body_runs_the_statements_in_order() {
     use super::FnOutcome;
@@ -6515,33 +6519,103 @@ enum E:
     let ir = ir.expect("definitions");
     let start = ir.find("i32 @ar_module_body(ptr %run)").expect("the initialisation function");
     let body = &ir[start..start + ir[start..].find("\n}").unwrap()];
-    // 文の番号・名前の長さ・式の並びの始まりと数（`let base` / `fn wrap` / `fn dec` / `class C` / `enum E`）
+    // 名前の長さ・部分の並びの始まりと数（`let base` / `fn wrap` / `fn dec` / `class C` / `enum E`）
     for want in [
-        "i32 0, ptr @_s",
-        "i32 9, ptr null, i32 0)",
+        "i32 8, ptr @_ar_tops, i32 1)",
         "i32 7, ptr null, i32 0)",
-        "i32 6, ptr @_ar_defs, i32 1)",
-        "i32 7, ptr getelementptr inbounds (ptr, ptr @_ar_defs, i64 1), i32 2)",
-        "i32 6, ptr getelementptr inbounds (ptr, ptr @_ar_defs, i64 3), i32 1)",
+        "i32 6, ptr getelementptr inbounds (ptr, ptr @_ar_tops, i64 1), i32 1)",
+        "i32 7, ptr getelementptr inbounds (ptr, ptr @_ar_tops, i64 2), i32 2)",
+        "i32 6, ptr getelementptr inbounds (ptr, ptr @_ar_tops, i64 4), i32 1)",
     ] {
         assert!(body.contains(want), "{want}\n{body}");
     }
     assert_eq!(body.matches("call i32 (").count() + body.matches("call i32 %f(").count(), 5, "{body}");
-    assert!(ir.contains("@_ar_defs = private constant [4 x ptr] [ptr @$def0_tl, ptr @$def1_tl, ptr @$def2_tl, ptr @$def3_tl]"), "{ir}");
-    // 式の関数は外へ公開しない
-    assert!(ir.contains("define internal i32 @$def0_tl("), "{ir}");
+    assert!(ir.contains("@_ar_tops = private constant [5 x ptr] [ptr @$top0_tl, ptr @$top1_tl, ptr @$top2_tl, ptr @$top3_tl, ptr @$top4_tl]"), "{ir}");
+    // 部分の関数は外へ公開しない
+    assert!(ir.contains("define internal i32 @$top0_tl("), "{ir}");
     let defs: Vec<&str> = report.iter().filter(|(_, o)| *o == FnOutcome::DefNative).map(|(n, _)| n.as_str()).collect();
     assert_eq!(defs, ["fn dec", "class C", "class C", "enum E"]);
+    assert!(report.contains(&("let base".to_string(), FnOutcome::TopNative)), "{report:?}");
 }
 
-/// 関数の無いモジュールも、定義か import があれば DLL を作る。文だけのモジュールは作らない（5-4 まで）。
+/// 関数の値の呼び出しは、型検査が戻り値の型を付けていれば、外部言語の関数のときに照合する情報（表示名・宣言型・位置）を渡す（5-4）。
 #[test]
-fn a_module_with_only_definitions_gets_a_dll() {
+fn calls_of_function_values_carry_the_declared_type() {
+    let (ir, _) = module_ir_and_report("\
+fn run(f: function[]->str, g: function[]->Any) -> str:
+    g()
+    return f()
+");
+    let ir = ir.expect("a function");
+    let calls = |cb: usize| ir.lines().filter(|l| l.ends_with(&format!(", i32 {cb}")) && l.contains("%ArCallbacks")).count();
+    assert_eq!((calls(super::CB_CALL_FN_CHECKED), calls(super::CB_CALL_FN)), (1, 1), "{ir}");
+    assert!(ir.contains("f\\1Fstr\\1F"), "{ir}");
+}
+
+/// Python のオブジェクトを渡す呼び出しは、読んだスロットから取り出させる（`CB_SET_FRESH`・CPython の参照カウント・5-4）。ローカルの変数は
+/// スロットが変数そのものなので、フラグを出さない。
+#[test]
+fn python_objects_are_taken_from_their_slots() {
+    let (ir, _) = module_ir_and_report("\
+import[py] string as m
+mut g = m.Template(\"a\")
+fn local() -> None:
+    mut p = m.Template(\"a\")
+    p.substitute()
+fn read() -> None:
+    g.substitute()
+    m.Template(\"a\").substitute()
+    g.template = \"b\"
+");
+    let ir = ir.expect("functions");
+    // 関数 `name` の本体の、レシーバのフラグだけを渡す呼び出しの数
+    let count = |name: &str| {
+        let from = ir.lines().skip_while(|l| !(l.starts_with("define") && l.contains(&format!("@{name}_impl("))));
+        let body: Vec<&str> = from.take_while(|l| *l != "}").collect();
+        assert!(!body.is_empty(), "no {name}");
+        body.iter().filter(|l| l.contains("call void") && l.ends_with("(i32 1)")).count()
+    };
+    assert_eq!((count("local"), count("read")), (0, 3), "{ir}");
+}
+
+/// 最上位の文（5-4・D-11）: 宣言は右辺だけ、ほかの文は全体が 1 つの関数になる。機械語にならない文は入口が空で、理由が載る。
+#[test]
+fn toplevel_statements_become_functions() {
+    use super::FnOutcome;
+    let src = "\
+mut n: int = 0
+let a, mut b = divmod(17, 5)
+n = a + b
+if n > 3:
+    for i in range(4):
+        n += i
+for mut v in [1, 2]:
+    print(v)
+";
+    let (ir, report) = module_ir_and_report(src);
+    let ir = ir.expect("statements");
+    assert!(ir.contains("@_ar_tops = private constant [5 x ptr] [ptr @$top0_tl, ptr @$top1_tl, ptr @$top2_tl, ptr @$top3_tl, ptr null]"), "{ir}");
+    let native = |n: &str| (n.to_string(), FnOutcome::TopNative);
+    let want = [
+        native("mut n"),
+        native("let a, mut b"),
+        native("statement at line 3"),
+        native("statement at line 4"),
+        ("statement at line 7".to_string(), FnOutcome::TopInterpreted("`for mut`".to_string())),
+    ];
+    assert_eq!(report, want);
+}
+
+/// 関数の無いモジュールも、最上位の文があれば DLL を作る。空のモジュールは作らない。
+#[test]
+fn a_module_without_functions_gets_a_dll() {
     let (ir, _) = module_ir_and_report("enum E:\n    A\n    B = 4\n");
-    assert!(ir.expect("a definition").contains("[1 x ptr] [ptr @$def0_tl]"));
+    assert!(ir.expect("a definition").contains("[1 x ptr] [ptr @$top0_tl]"));
     let (ir, _) = module_ir_and_report("trait T:\n    fn f(let self) -> int:\n        ...\n");
     let ir = ir.expect("a definition without values");
-    assert!(!ir.contains("@_ar_defs") && ir.contains("@ar_module_body("), "{ir}");
+    assert!(!ir.contains("@_ar_tops") && ir.contains("@ar_module_body("), "{ir}");
     let (ir, _) = module_ir_and_report("let a = 1\n");
+    assert!(ir.expect("a declaration").contains("[1 x ptr] [ptr @$top0_tl]"));
+    let (ir, _) = module_ir_and_report("# nothing\n");
     assert!(ir.is_none());
 }

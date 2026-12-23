@@ -647,7 +647,7 @@ impl<'a> GenCtx<'a> {
             None => ("ptr null".to_string(), 0),
         };
         let cell = self.ic_cell();
-        self.emit_fresh_mask(&handles);
+        self.emit_call_fresh_mask(oh, &handles);
         let r = self.call_cb(CB_CALL_METHOD_IC, &[
             cell, format!("i64 {oh}"), method_ptr, format!("i32 {method_len}"),
             args_arr, format!("i32 {n}"), format!("i32 {mask}"), info_ptr, format!("i32 {info_len}"),

@@ -17,4 +17,17 @@ for turn in range(2):
     has(m.name_attr(), ["FfiTypeError", "python attribute `name` is declared `str`"], "name")
     check_eq(m.ratio(), 9.0, "a float attribute holding an int")
     has(m.elements(), ["4 ", "OverflowError", "an element read from Python"], "generator elements")
+    let element = ["FfiTypeError", "an element read from Python is declared `int` but is `str`"]
+    check_eq(m.item(0), "3", "an element")
+    has(m.item(2), element, "a wrong element")
+    has(m.looped(), ["3 4 "] + element, "a loop over a py_list")
+    has(m.listed(), element, "a comprehension over a py_list")
+    check_eq(m.weight(), "2.0", "an int in a dict of floats becomes a float")
+    has(m.imported(), ["FfiTypeError", "python function `lying` is declared to return `int` but returned `str`"], "an imported function")
+    mut why = ""
+    try:
+        print(m.as_value())
+    except Exception as e:
+        why = str(type(e)) + " " + str(e)
+    has(why, ["FfiTypeError", "python function `f` is declared to return `int` but returned `str`"], "a function value")
 print("ok")

@@ -76,8 +76,7 @@ This section describes the partial compile subsystem (`src/partial_compiler/`) i
 There is a single native backend, with a source-only fallback:
 
 1. **clang** — emits LLVM IR text, then shells out to `clang -O3 -shared` → version 5 `.arc` (DLL embedded)
-2. **Source-only** — writes a v0 `.arc` (no native code) with a warning: no compiler, or a module with neither functions, definitions
-   nor imports (its top-level statements still run in the VM; full_compile_plan.md 5-4)
+2. **Source-only** — writes a v0 `.arc` (no native code) with a warning: no compiler, or an empty module (no statement at all)
 
 (An inkwell/JIT backend existed behind `feature = "llvm"`; it was removed — building it
 requires MSVC-built LLVM dev libraries, which are not obtainable in this environment.
@@ -321,13 +320,18 @@ A failing native call adds the caller's frame at the call position (`native_call
 `ar_module_body(ptr run) -> i32`, that function drives the loop: for each statement it calls `module_stmt(run, index, label, len, entries, n)`
 (`callbacks/module_init.rs` → `ModuleRun::step`), which runs `step` on the statement. See "Module initialisation" below for the generated side.
 
-- `entries` are the machine-code entries of the expressions the definition evaluates (`src/definition_exprs.rs`: values of `const` /
-  `static mut` / field defaults, enum values, decorators). They are kept in `Interpreter::definition_entries` while the statement runs, and
-  `eval_definition_expr` calls the entry of the expression it is asked for (`native_definition_value`); without an entry the VM evaluates it.
-- Building the class / function value, imports, and statements that are not definitions are still done by the interpreter.
-- ⚠ The index, the label (`definition_exprs::stmt_label`) and the number of expressions must match the parsed body, otherwise the import fails
+- `entries` are the machine-code entries of the parts of the statement (`src/toplevel_code.rs`, `ToplevelCode`):
+  - `Definition`: the expressions a definition evaluates (values of `const` / `static mut` / field defaults, enum values, decorators). They
+    are kept in `Interpreter::definition_entries` while the statement runs, and `eval_definition_expr` calls the entry of the expression it
+    is asked for (`native_definition_value`); without an entry the VM evaluates it. Building the class / function value and imports are
+    still done by the interpreter.
+  - `Declaration` (`let` / `mut` / `const` / tuple; 5-4, D-11): one entry that returns the value of the right-hand side.
+    `Interpreter::declare_toplevel` (`exec/vars.rs`) binds it with the VM's own `vm_declare_global` / `exec_let_tuple_evaled`.
+  - `Statement` (anything else; 5-4): one entry that runs the whole statement.
+- A null entry (a part that is not eligible) and a program under the debugger use `step`, i.e. the VM.
+- ⚠ The index, the label (`toplevel_code::stmt_label`) and the number of parts must match the parsed body, otherwise the import fails
   with `NativeError: the compiled code does not match the module`. An entry that the definition did not use is an error too: when a definition
-  evaluates a new kind of expression, add it to `definition_exprs`. Statements after the last compiled one (template instances the importer
+  evaluates a new kind of expression, add it to `toplevel_code`. Statements after the last compiled one (template instances the importer
   adds) are run by the loop in `run_module_stmts`.
 - ⚠ A label must not depend on the entry file: module names do (they are relative to the entry's directory), so import labels leave them out.
 - The reason of a stop is kept in `ModuleRun::stopped`, not in the thread's error state, and the init function does not count as a native
@@ -345,7 +349,8 @@ The eligibility check recurses into nested `if`, `while`, `for`, `match`, and `b
 and every method with a body in a class or trait (abstract methods are not counted). `module_compiler::compile_native` prints each
 `Interpreted` one (``NativeLib: `f` stays interpreted: <reason>``), turns `Native` into `Interpreted` when clang fails, and with
 `AR_NATIVE_REPORT=<file>` appends one line per function (`file \t name \t native|interpreted|template \t reason`). The values inside definitions (5-3) are reported the same way, one line per
-expression under the definition's name (`FnOutcome::DefNative` / `DefInterpreted` → `definition-native` / `definition-interpreted`).
+expression under the definition's name (`FnOutcome::DefNative` / `DefInterpreted` → `definition-native` / `definition-interpreted`), and so
+are the other top-level statements (5-4; `let x`, `statement at line 12`; `TopNative` / `TopInterpreted` → `toplevel-native` / `toplevel-interpreted`).
 `scripts/native_coverage.ps1` compiles every `.ar` of `gate/` in a temp copy and prints the count and the reasons by kind.
 ⚠ In a reason, the parts that vary (names, types) go in `'..'` and syntax goes in backticks: the script groups reasons by masking `'..'`.
 The statement and expression checks name every variant (no `_ =>` arm), so a new variant must be given a reason.
@@ -1782,13 +1787,38 @@ else that uses the variables (top-level statements, `m.X`, functions left in the
 - An `.arc` without `ar_globals` (compiled before 5-2) keeps reading by name; `OBJECT_LAYOUT` did not change. The cell size, the state
   numbers and the layout of the table are built into generated code: changing them needs a new `OBJECT_LAYOUT`.
 
-### Module initialisation (`module_init.rs`, full_compile_plan.md 5-3 / D-10)
+### Module initialisation (`module_init.rs`, full_compile_plan.md 5-3, 5-4 / D-10, D-11)
 
-`ModuleInit` lists the top-level statements. Each expression of a definition becomes an internal function `$def{k}` without parameters
-(body `return <expr>`, frame name `<module>`), checked with the same eligibility rules as a function; its `_tl` entry goes into the constant
-array `@_ar_defs` (null when it stays in the VM). `ar_module_body` calls `CB_MODULE_STMT` once per statement with the slice of `@_ar_defs` that
-belongs to it, and returns 1 as soon as a call returns non-zero. A module with definitions or imports gets a DLL even without functions.
+`ModuleInit` lists the top-level statements. Each part of a statement (`toplevel_code`) becomes an internal function `$top{k}` without
+parameters and with the frame name `<module>`: `return <expr>` for a value inside a definition and for the right-hand side of a declaration, the
+statement itself for any other statement. The parts are checked with the same eligibility rules as a function; the `_tl` entry goes into the
+constant array `@_ar_tops` (null when the part stays in the VM). Names declared in a block of a top-level statement are locals of its function;
+module variables are read and written through the module's storage (previous section). `ar_module_body` calls `CB_MODULE_STMT` once per statement
+with the slice of `@_ar_tops` that belongs to it, and returns 1 as soon as a call returns non-zero. Every module with a statement gets a DLL.
 `CB_MODULE_STMT` is `CbFail::Never`: its error is not in the thread state, so nothing but the init function may call it.
+
+### CPython reference counts of objects passed to Python (full_compile_plan.md 5-4)
+
+Each copy of an Arrow value that holds a Python object owns one CPython reference, and an arena slot is a copy. A slot that stays
+behind while Python runs makes `sys.getrefcount` one too high (numpy's `resize` raises, pandas misses a chained assignment), so
+compiled code takes the value out of the slot:
+
+- `GenCtx::python_result` / `python_global` mark the results of calls, attributes and subscripts of Python objects, and reads of
+  globals that may hold one, as fresh (`fresh_regs`). They look at `py_names` (names bound by `import[py]`) and the static types; a module
+  without `import[py]` gets no extra code. A local variable's slot is the variable itself and is never marked.
+- The receiver is bit 0 of the `CB_SET_FRESH` mask (`emit_call_fresh_mask`, `emit_recv_fresh`); the callback takes it only when it is a
+  Python object (`take_receiver`). ⚠ A callback that may follow `CB_SET_FRESH` must read or clear `fresh_mask` on every path, or the mask
+  reaches the next call.
+- Known gap: a Python object that is only tested and dropped (open_bugs.md #130).
+
+### Checking values that come from Python (open_bugs.md #21, full_compile_plan.md 5-4)
+
+Generated code checks them against the declared type like the VM, always on the boxed value:
+- attributes, elements (`pl[i]`) and `for` / comprehension elements of CPython objects: `emit_check_python` → `CB_CHECK_PY_ATTR` (an empty
+  attribute name means an element → `check_python_read`), where the type checker recorded a type (`py_read` / `py_iter`)
+- results of calls: `call_method_ic` for `m.f()`, `call_fn_checked` for a function value (`from m import[py] f`, `let g = m.f`); the info string is
+  `display name \x1f declared type \x1f position` (`ffi_call_info` / `ffi_value_call_info`), used only when the callee is a foreign function
+- ⚠ A declared type that `InferredType::from_ann` cannot read back keeps the function in the VM (`vm_only.rs`, `FfiType`).
 
 ### Short-circuit Operators
 

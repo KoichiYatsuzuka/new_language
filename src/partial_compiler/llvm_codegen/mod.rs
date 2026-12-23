@@ -41,6 +41,10 @@ pub enum FnOutcome {
     DefNative,
     /// 定義の中の式が VM で評価される。理由の文
     DefInterpreted(String),
+    /// 定義でない最上位の文（変数の宣言は右辺・5-4）が機械語になった。`FnStatus::name` は `let x` か `statement at line 12`
+    TopNative,
+    /// 定義でない最上位の文が VM で動く。理由の文
+    TopInterpreted(String),
 }
 
 // ── Internal type system ──────────────────────────────────────────────────────
@@ -933,6 +937,8 @@ struct GenCtx<'a> {
     spec_calls: std::rc::Rc<HashMap<(String, usize), String>>,
     /// 呼ぶ側でタグを分けて具体化した変種を呼ぶ呼び出し（object_memory_plan.md 3-27 の ⅸ・`spec.rs` の `SpecPlan::dispatch`）
     spec_dispatch: std::rc::Rc<HashMap<(String, usize), spec::Dispatch>>,
+    /// `import[py]` で束縛した名前（モジュール・関数・クラス）。空なら、Python のオブジェクトのためのフラグ（[`GenCtx::python_result`]）を出さない
+    py_names: std::rc::Rc<HashSet<String>>,
     /// 引数の評価（`gen_addr_call_args`）が評価せずに `0` を置く引数の式のポインタ（0 は無し・タグで分ける呼び出しのタグ付きのローカル・3-27 の ⅸ）
     deferred_arg: usize,
     /// タグで分けた呼び出し（3-27 の ⅸ）が、クラスの変種のブロックも受け取る仮引数へ渡すブロック: (引数の位置, 型記述子で確かめたブロックのポインタ)。
@@ -2051,14 +2057,36 @@ pub(super) fn ffi_call_info(
     object: &Expr,
     attr: &str,
 ) -> Option<String> {
-    if node_id == 0 {
-        return None;
-    }
-    let declared = annotations.resolved_type(node_id).filter(|d| ffi_type_needs_check(d))?;
     let display = match object {
         Expr::Ident { name, .. } => format!("{name}.{attr}"),
         _ => attr.to_string(),
     };
+    ffi_info(annotations, node_id, span, &display)
+}
+
+/// モジュールの最上位の `import[py]` が束縛する名前。
+fn python_names(stmts: &[Stmt]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for s in stmts {
+        if matches!(s, Stmt::Import { lang, .. } | Stmt::FromImport { lang, .. } if lang == "py") {
+            crate::decl_names::each_declared_name(s, &mut |n, _, _| {
+                names.insert(n.to_string());
+            });
+        }
+    }
+    names
+}
+
+/// 関数の値の呼び出し `func(..)` の FFI の検査の情報（`CB_CALL_FN_CHECKED`・5-4）。表示名は VM と同じ（名前か `<anonymous>`）。
+pub(super) fn ffi_value_call_info(annotations: &AstAnnotations, node_id: u32, span: &crate::token::Span, func: &Expr) -> Option<String> {
+    ffi_info(annotations, node_id, span, ident_name(func).unwrap_or("<anonymous>"))
+}
+
+fn ffi_info(annotations: &AstAnnotations, node_id: u32, span: &crate::token::Span, display: &str) -> Option<String> {
+    if node_id == 0 {
+        return None;
+    }
+    let declared = annotations.resolved_type(node_id).filter(|d| ffi_type_needs_check(d))?;
     Some(format!("{display}\x1f{declared}\x1f{span}"))
 }
 
@@ -2156,7 +2184,7 @@ fn generate_llvm_module_with<'s>(
         }
     }
     let mut lifted_calls: lift::LiftedCalls = HashMap::new();
-    // 初期化関数が進める文と、定義の中の式（5-3・`module_init.rs`）: 式の本体を `eligible` が借りるので先に作る
+    // 初期化関数が進める最上位の文（5-3・5-4・`module_init.rs`）: 部分の本体を `eligible` が借りるので先に作る
     let init = module_init::ModuleInit::new(stmts, |body| {
         body_eligible(body, &mut EligScope::new(&[], body, &plain_fns, &globals)).and_then(|()| vm_only.check_body(body))
     });
@@ -2231,7 +2259,7 @@ fn generate_llvm_module_with<'s>(
     }
 
     init.report(report);
-    if eligible.is_empty() && !init.has_definitions {
+    if eligible.is_empty() && init.is_empty() {
         return None;
     }
     eligible.extend(init.eligible_fns());
@@ -2400,9 +2428,11 @@ fn generate_llvm_module_with<'s>(
     };
     // `self` のハンドルが 0 でありうるメソッド（3-24 の ⅹⅵ・`self_zero.rs`）: 最初の反復で候補を決め、本体が外れたものを外す
     let mut zero_self: Option<HashSet<String>> = None;
+    let py_names = std::rc::Rc::new(python_names(stmts));
     let mut ctx = loop {
         let mut ctx = GenCtx::new(&module_fns, &fn_sigs, &class_fields, &class_fields_ord, &all_class_fields, &fast_fns, annotations);
         ctx.src_file = src_file.to_string();
+        ctx.py_names = py_names.clone();
         ctx.owned_test = owned_test;
         ctx.pushing_fns = pushing.clone();
         ctx.own_rewinding_fns = own_rewinding.clone();

@@ -37,6 +37,7 @@ impl<'a> GenCtx<'a> {
         let varr = format!("%_dva{}", self.reg); self.reg += 1;
         self.ea(&format!("{karr} = alloca [{n} x i64], align 8"));
         self.ea(&format!("{varr} = alloca [{n} x i64], align 8"));
+        let mut vhs = Vec::with_capacity(n);
         for (i, kv) in vals.chunks(2).enumerate() {
             let kh = self.to_handle(&kv[0].0, kv[0].1);
             let vh = self.to_handle(&kv[1].0, kv[1].1);
@@ -46,6 +47,10 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{vp} = getelementptr inbounds [{n} x i64], ptr {varr}, i32 0, i32 {i}"));
             self.ec(&format!("store i64 {kh}, ptr {kp}"));
             self.ec(&format!("store i64 {vh}, ptr {vp}"));
+            vhs.push(vh);
+        }
+        if !self.py_names.is_empty() {
+            self.emit_fresh_mask(&vhs);
         }
         make(self, format!("ptr {karr}"), format!("ptr {varr}"), n)
     }
@@ -61,6 +66,9 @@ impl<'a> GenCtx<'a> {
             }
             _ => self.gen_expr_inner(expr),
         };
+        if out.1 == Ty::Handle && out.0.starts_with('%') && self.python_result(expr) {
+            self.fresh_regs.insert(out.0.clone());
+        }
         self.note_known_num(expr, &out.0, out.1);
         // #15b の消費者判定: 識別子読みが実際に型を落としているか。
         // 下の `expr_stats` 集計は `annotatable_node_id` でゲートされており、同関数は
@@ -113,6 +121,35 @@ impl<'a> GenCtx<'a> {
             }
         }
         out
+    }
+
+    /// `object[index]`（スライスを含む）をボックスで読むコールバックの経路。
+    fn emit_subscript_handle(&mut self, object: &Expr, index: &Expr) -> String {
+        if let Expr::Slice { begin, end, step } = index {
+            let (obj, ot) = self.gen_expr(object);
+            let oh = self.to_handle(&obj, ot);
+            let args = self.gen_slice_parts([begin, end, step]);
+            return self.call_cb(CB_SUBSCRIPT_SLICE, &[vec![format!("i64 {oh}")], args].concat());
+        }
+        let (obj, ot) = self.gen_expr(object);
+        // キーが定数の文字列・生の整数ならボックスを作らない（2-15）
+        let lit = matches!(index, Expr::Str(_));
+        let idx = (!lit).then(|| self.gen_expr(index));
+        let h1 = self.to_handle(&obj, ot);
+        if let Some([kind, a, b]) = self.raw_key(index, idx.as_ref().map(|(v, t)| (v.as_str(), *t))) {
+            return self.call_cb(CB_SUBSCRIPT_KEY, &[format!("i64 {h1}"), kind, a, b]);
+        }
+        let (idx, it) = idx.expect("not a literal");
+        let h2 = self.to_handle(&idx, it);
+        self.call_cb(CB_SUBSCRIPT, &[format!("i64 {h1}"), format!("i64 {h2}")])
+    }
+
+    /// CPython のオブジェクトから読んだ値 `h` を宣言の型と照合した値（`CB_CHECK_PY_ATTR`・合わなければ例外）。`attr` は属性の名前で、
+    /// 要素（添字・`for`）なら空。
+    pub(super) fn emit_check_python(&mut self, h: &str, attr: &str, declared: &str) -> String {
+        let info = format!("{attr}\x1f{declared}");
+        let ptr = self.str_const(info.as_bytes());
+        self.call_cb(CB_CHECK_PY_ATTR, &[format!("i64 {h}"), ptr, format!("i32 {}", info.len())])
     }
 
     fn gen_expr_inner(&mut self, expr: &Expr) -> (String, Ty) {
@@ -203,7 +240,12 @@ impl<'a> GenCtx<'a> {
                         let name = name.to_string();
                         return self.emit_get_global_num(&name, t);
                     }
-                    (self.emit_get_global(name), Ty::Handle)
+                    let h = self.emit_get_global(name);
+                    // Python のオブジェクトは、読んだスロットから取り出して渡す（CPython の参照が変数と渡す分だけになる・5-4）
+                    if self.python_global(e) {
+                        self.fresh_regs.insert(h.clone());
+                    }
+                    (h, Ty::Handle)
                 }
             }
 
@@ -282,10 +324,7 @@ impl<'a> GenCtx<'a> {
                     let (obj, ot) = self.gen_expr(object);
                     let h = self.to_handle(&obj, ot);
                     let (v, _) = self.emit_attr_read(&h, attr, None);
-                    let info = format!("{attr}\x1f{declared}");
-                    let ptr = self.str_const(info.as_bytes());
-                    let r = self.call_cb(CB_CHECK_PY_ATTR, &[format!("i64 {v}"), ptr, format!("i32 {}", info.len())]);
-                    return (r, Ty::Handle);
+                    return (self.emit_check_python(&v, attr, &declared), Ty::Handle);
                 }
                 // ポインタで呼ぶ変種の本体の `self.f`（`mut self` をポインタで受けた・7-14）: 検査なしで読む
                 if self.blk_self.is_some() && ident_name(object) == Some("self") {
@@ -372,7 +411,13 @@ impl<'a> GenCtx<'a> {
                 (r, Ty::Handle)
             }
 
-            Expr::Subscript { object, index, .. } => {
+            Expr::Subscript { object, index, node_id, .. } => {
+                // CPython のオブジェクトの要素（`py_list` / `py_dict` の `pl[i]`）: ボックスのまま読んで宣言の型と照合する（VM の
+                // `CheckPyRead`・5-4）。⚠ 以前は照合せず、Python が後から入れた別の型の値が、宣言の型の値として流れた
+                if let Some(declared) = self.annotations.py_read(*node_id).map(|d| d.to_string()) {
+                    let v = self.emit_subscript_handle(object, index);
+                    return (self.emit_check_python(&v, "", &declared), Ty::Handle);
+                }
                 // ポインタで持つ数の `list`（3-11 の ⅰ）
                 if let Some(r) = self.gen_addr_list_get(expr) {
                     return r;
@@ -401,26 +446,7 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.emit_subscript_num(expr) {
                     return r;
                 }
-                if let Expr::Slice { begin, end, step } = &**index {
-                    let (obj, ot) = self.gen_expr(object);
-                    let oh = self.to_handle(&obj, ot);
-                    let args = self.gen_slice_parts([begin, end, step]);
-                    let r = self.call_cb(CB_SUBSCRIPT_SLICE, &[vec![format!("i64 {oh}")], args].concat());
-                    return (r, Ty::Handle);
-                }
-                let (obj, ot) = self.gen_expr(object);
-                // キーが定数の文字列・生の整数ならボックスを作らない（2-15）
-                let lit = matches!(**index, Expr::Str(_));
-                let idx = (!lit).then(|| self.gen_expr(index));
-                let h1 = self.to_handle(&obj, ot);
-                if let Some([kind, a, b]) = self.raw_key(index, idx.as_ref().map(|(v, t)| (v.as_str(), *t))) {
-                    let r = self.call_cb(CB_SUBSCRIPT_KEY, &[format!("i64 {h1}"), kind, a, b]);
-                    return (r, Ty::Handle);
-                }
-                let (idx, it) = idx.expect("not a literal");
-                let h2 = self.to_handle(&idx, it);
-                let r  = self.call_cb(CB_SUBSCRIPT, &[format!("i64 {h1}"), format!("i64 {h2}")]);
-                (r, Ty::Handle)
+                (self.emit_subscript_handle(object, index), Ty::Handle)
             }
 
             // `x is T`: 真偽をボックスで受けない（2-11）

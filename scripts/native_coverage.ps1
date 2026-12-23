@@ -5,10 +5,11 @@
 #   ./scripts/native_coverage.ps1 -Exe <a.exe>       # ほかの exe で
 #   ./scripts/native_coverage.ps1 -Top 60            # 内訳を 60 行まで出す（既定 40）
 #
-# 数え方: `--compile` は関数ごとの結果を `AR_NATIVE_REPORT=<file>` に 1 行ずつ書く（`ファイル \t 名前 \t native|interpreted|template|definition-native|definition-interpreted \t 理由`・
+# 数え方: `--compile` は関数ごとの結果を `AR_NATIVE_REPORT=<file>` に 1 行ずつ書く（`ファイル \t 名前 \t native|interpreted|template|definition-native|definition-interpreted|toplevel-native|toplevel-interpreted \t 理由`・
 # `module_compiler::compile_native`）。数える関数は、最上位の `fn` / `gen` と、クラス・trait の本体を持つメソッド（抽象メソッドは数えない・
-# パーサが作る `__init__` を含む）。テンプレートの定義は数えず（`template` の行）、具体化した宣言を数える。最上位の文（5-4）は数えない。
-# 定義の中の式（クラスの `const` / `static mut` の値・enum の値・装飾子・5-3）は `definition-*` の行で、関数と別に数える。
+# パーサが作る `__init__` を含む）。テンプレートの定義は数えず（`template` の行）、具体化した宣言を数える。
+# 定義の中の式（クラスの `const` / `static mut` の値・enum の値・装飾子・5-3）は `definition-*` の行、
+# 定義でない最上位の文（変数の宣言は右辺・5-4）は `toplevel-*` の行で、どちらも関数と別に数える。
 # 理由は `'..'` で囲んだ部分（名前・型）を `'…'` に伏せて種類にまとめる（構文は `` ` `` で囲む・`llvm_codegen::Elig`）。
 #
 # ⚠ `--compile` は `.arc` / `.ars` を元の .ar の隣に書くので、対象のフォルダを一時フォルダに写してから走らせる（gate/ を汚さない）。
@@ -106,6 +107,8 @@ $templ = @($rows | Where-Object Kind -eq 'template').Count
 $total = $native + $interp.Count
 $defNative = @($rows | Where-Object Kind -eq 'definition-native').Count
 $defInterp = @($rows | Where-Object Kind -eq 'definition-interpreted')
+$topNative = @($rows | Where-Object Kind -eq 'toplevel-native').Count
+$topInterp = @($rows | Where-Object Kind -eq 'toplevel-interpreted')
 
 Write-Host ''
 Write-Host ("{0,6}  {1}" -f 'count', "reason (names and types shown as '…')")
@@ -116,13 +119,16 @@ foreach ($g in ($groups | Select-Object -First $Top)) {
     Write-Host ("        e.g. {0}: {1} — {2}" -f $ex.File, $ex.Name, $ex.Why) -ForegroundColor DarkGray
 }
 if ($groups.Count -gt $Top) { Write-Host "  ... $($groups.Count - $Top) more kind(s) in $tsv" }
-foreach ($g in ($defInterp | Group-Object { $_.Why -replace "'[^']*'", "'…'" } | Sort-Object @{ Expression = 'Count'; Descending = $true }, Name)) {
-    Write-Host ("{0,6}  value in a definition: {1}" -f $g.Count, $g.Name)
-    Write-Host ("        e.g. {0}: {1} — {2}" -f $g.Group[0].File, $g.Group[0].Name, $g.Group[0].Why) -ForegroundColor DarkGray
+foreach ($part in @(@{ Label = 'value in a definition'; Rows = $defInterp }, @{ Label = 'top-level statement'; Rows = $topInterp })) {
+    foreach ($g in ($part.Rows | Group-Object { $_.Why -replace "'[^']*'", "'…'" } | Sort-Object @{ Expression = 'Count'; Descending = $true }, Name)) {
+        Write-Host ("{0,6}  {1}: {2}" -f $g.Count, $part.Label, $g.Name)
+        Write-Host ("        e.g. {0}: {1} — {2}" -f $g.Group[0].File, $g.Group[0].Name, $g.Group[0].Why) -ForegroundColor DarkGray
+    }
 }
 foreach ($f in $failed) { Write-Host "FAILED  $($f.Rel)  $($f.Why)" -ForegroundColor Yellow }
 Write-Host ''
 Write-Host ("files: {0}, failed to compile: {1}, template definitions (not counted): {2}, {3:N0} s; rows: {4}" -f $files.Count, $failed.Count, $templ, $elapsed, $tsv)
 Write-Host ("values in definitions: {0} / {1} are native" -f $defNative, ($defNative + $defInterp.Count))
+Write-Host ("top-level statements: {0} / {1} are native" -f $topNative, ($topNative + $topInterp.Count))
 Write-Host ("NATIVE-COVERAGE: {0} / {1} functions are native, {2} interpreted ({3} kind(s) of reason)" -f $native, $total, $interp.Count, $groups.Count)
 exit 0

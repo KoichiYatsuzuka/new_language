@@ -286,8 +286,8 @@ impl<'a> GenCtx<'a> {
         }
 
         let attr = export_attr();
-        // 定義の中の式（5-3）の入口は、DLL の中の並び（`@_ar_defs`）からだけ指す
-        let vis  = if module_init::is_definition_expr(name) { "internal " } else { attr };
+        // 最上位の文の部分（5-3・5-4）の入口は、DLL の中の並び（`@_ar_tops`）からだけ指す
+        let vis  = if module_init::is_toplevel_part(name) { "internal " } else { attr };
         let sig  = param_sigs.join(", ");
 
         // Float-returning functions use double ABI in _impl; others use i64 handle ABI.

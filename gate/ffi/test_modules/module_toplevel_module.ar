@@ -1,0 +1,119 @@
+# module_toplevel_module.ar — module_toplevel.ar の補助（コンパイル済み）。最上位の文を機械語が走らせる（full_compile_plan.md 5-4）。
+# 変数の宣言は右辺だけを機械語が計算し、束縛はインタープリターが行う。ほかの文は全体が機械語になる。
+mut log: list[str] = []
+
+class Box:
+    mut n: int
+    mut items: list[int]
+    fn __init__(mut self, let n: int) -> None:
+        self.n = n
+        self.items = [n]
+    fn grow(mut self, let k: int) -> int:
+        self.n += k
+        self.items.append(k)
+        return self.n
+
+fn note(let what: str, let n: int) -> int:
+    log.append(what)
+    return n
+
+fn push(mut xs: list[int], let v: int) -> None:
+    xs.append(v)
+
+fn three() -> tuple[int, str, list[int]]:
+    return (1, "two", [3])
+
+# ── 宣言: 写す・写さない ──
+mut source: list[int] = [1, 2]
+let frozen = source
+mut copied = source
+mut box = Box(1)
+let box_then = box
+mut box_copy = box
+source.append(3)
+push(source, 4)
+box.n = 10
+box.items[0] = 7
+let same_box = box_then
+let total: float = 1.5 * 2.0
+const LIMIT: int = note("limit", 4) + 1
+let nothing: Union[int, None] = None
+let first, mut second, let third = three()
+second += "!"
+let words = [w.upper() for w in ["a", "b"]]
+let picked = if LIMIT > 4 ->str:
+    block_return "big"
+else:
+    block_return "small"
+
+# ── 代入 ──
+source[0] = 10
+source[1] += 5
+box.n += 1
+box.items[0] *= 2
+mut counts: dict[str, int] = {}
+counts["a"] = 1
+counts["a"] += 2
+mut x = 1
+x = x + LIMIT
+x *= 2
+let grown = box.grow(5)
+
+# ── 制御構文（ブロックの中の名前はブロックまで） ──
+mut acc = 0
+for i in range(5):
+    if i == 1:
+        continue
+    if i == 4:
+        break
+    let square = i * i
+    acc += square
+for k, v in {"p": 1, "q": 2}.items():
+    counts[k] = v * 10
+while acc < 20:
+    acc += 3
+mut kind = ""
+match acc:
+    case 22:
+        kind = "expected"
+    case _:
+        kind = "other"
+if acc > 100:
+    kind += "?"
+elif acc > 20:
+    kind += "!"
+block:
+    let inner = acc + 1
+    kind += str(inner)
+
+# ── 例外 ──
+mut caught: list[str] = []
+try:
+    let bad = 10 // (acc - 22)
+    caught.append("not reached")
+except ZeroDivisionError as e:
+    caught.append("zero")
+finally:
+    caught.append("finally")
+try:
+    raise ValueError(f"from {kind}")
+except ValueError as e:
+    caught.append(repr(e))
+
+# ── freeze・関数の値・大域の書き換え ──
+mut later = [1]
+later.append(2)
+freeze later
+let shout = note
+note("called", 0)
+shout("value", 0)
+pass
+
+# ── 機械語にならない文は VM が走らせ、同じ変数を読み書きする ──
+mut doubled: list[int] = []
+for mut item in source:
+    item *= 2
+    doubled.append(item)
+let joined = [*doubled, x]
+x += len(joined)
+log.append(f"end {x}")

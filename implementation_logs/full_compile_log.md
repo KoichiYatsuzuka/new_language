@@ -660,3 +660,48 @@ exe の中の Python のモジュールは一時ファイルを作らずにメ�
 - `cargo test --lib`: 1,756 件中 1,755 件（DxLib の 1 件）。`standalone_gate.ps1 -Goal 2`: 625 / 626（`recursion_limit`・D-6）、Python 142 / 142。
 - `compare_wasm_frontend.ps1`（作り直した wasm）: 1,470 件の診断が全部同じ。
 - 起動の時間（300 個のクラスを持つコンパイル済みのモジュールの import・プロセス全体・25 回を交互に）: 中央の値で 5-2 が 36.9 / 41.0 ms、今が 37.0 / 39.1 ms（2 回測った・ぶれの範囲）。`.arc` は 788 KB → 1,002 KB
+
+## 5-4 最上位の文を機械語にする（2026-12-23・D-11）
+
+### 形
+- 5-3 の初期化関数が文ごとに渡す入口を、定義でない文にも広げた。部分の一覧は `src/toplevel_code.rs`（5-3 の `definition_exprs.rs` を改名）:
+  定義文は 5-3 のまま、変数の宣言（`let` / `mut` / `const` / 組の分解）は右辺、ほかの文は文の全体。部分ごとに引数の無い内部の関数 `$top{番号}` になる。
+- 宣言の束縛（写す・写さないの決まり・再宣言の確かめ）は `Interpreter::declare_toplevel` が、VM の `DeclareGlobal` / `LetTuple` と同じ実装で行う。
+- 文の中のブロックで宣言した名前はその関数のローカルで、モジュールの変数は 5-2 の置き場を読み書きする。
+- 機械語にならない文は入口が空で、VM が走らせる。デバッガで進めているときも VM が走らせる（文と行ごとに止まれるように）。
+- 文が 1 つでもあれば `.arc` は DLL を持つ。5-3 の exe が作った `.arc` は文の部分の数が違うので、`compile the module again` のエラーで止まる
+  （リリースには入っていない）。
+- `--compile` は VM に残る文と理由を出し、`native_coverage.ps1` は最上位の文を関数と別の行に数える。
+
+### 途中で見つけた誤り（直した）
+- コンパイル済みコードは、Python から来た値の照合を 2 か所で省いていた（5-4 の前から関数の中にあり、5-4 で最上位の文にも広がるところだった）:
+  `py_list` / `py_dict` の要素（`pl[i]`・`for`・内包表記）と、関数の値として呼んだ外部言語の関数の戻り値（`from m import[py] f` の `f()`）。
+  Python が注釈と違う値を返すと、VM は `FfiTypeError`、コンパイル済みは文字列が `int` の値として流れた。要素は今ある `check_py_attr` で照合し、
+  関数の値はコールバック `call_fn_checked` を表の末尾に足した（`CALLBACK_TABLE_LEN` 121 → 122・`OBJECT_LAYOUT` は 12 のまま）。
+- 最後の `standalone_gate` で 3 件が落ち、2 つの誤りを直した。
+  - コンパイル済みコードが Python のオブジェクトを渡す間、CPython の参照カウントが 1 以上多かった（`py_int_refcount.ar`・`py_int_attr_assign.ar`。関数の中では
+    前からあり、numpy の `a.resize(3)` がエラーになった）。値を読んだアリーナのスロットが参照を持ち続けるため。Python のオブジェクトの呼び出し・属性・添字の
+    結果と、大域変数の読み出しに、今ある「作りたて」のフラグ（`fresh_regs`）を付け、レシーバのフラグ（`CB_SET_FRESH` の bit 0）を足して、コールバックが
+    スロットから取り出す。`import[py]` の無いモジュールの生成コードは変わらない。
+  - 組み込みと同じ名前のクラス（`class abs`）を定義する前に最上位で `abs(-5)` を呼ぶと `NameError` になった。クラスの生成の低速の経路
+    （`construct_by_name`）が、大域に無い名前を組み込みから引くようにした。
+- open_bugs.md に起票: #129（VM の参照カウントが 2 つの形で CPython より 1 多い）、#130（調べただけで捨てた Python の値の参照が残る）、#127（Python が呼び戻した関数の例外の枠が、コンパイル済みの関数を通ると欠ける）、#128（`py_dict[str, float]` の `items()` で int の値が
+  エラーになる）。どれも 5-4 の前からある。
+
+### VM とコンパイル済みの表示の違い
+- 最上位の文のエラー 32 通りを、import と入口（`--standalone`）の両方で比べ、30 通りが同じ。残りは VM の側が位置を持たない形（open_bugs.md #11・#126）で、
+  コンパイル済みは位置を出す。
+- `gate/` の実行時エラーのテスト 72 件（C / C++・C#・JS・Rust を除く）を入口の `.arc` にすると、41 件が同じ、27 件は列だけが違う（VM は文の先頭、
+  コンパイル済みは呼び出しの位置。関数の中では前からこの違いがある）。違う 4 件は `recursion_limit`（D-6）・#121・#127 と、エラーの文の中のパスの書き方。
+
+### 確かめ
+- `native_coverage.ps1`: 最上位の文は 14,451 個中 13,548 個、関数は 6,678 個中 6,161 個が機械語。
+- 新しいテスト: `gate/ffi/module_toplevel.ar`（宣言の写し方・代入・制御構文・例外・VM に残る文・文だけのモジュール）、`module_toplevel_loop_error.ar` と
+  `module_toplevel_unpack_error.ar`（エラーの枠）、`native_py_declared_reads.ar` に要素と関数の値の照合、`native_py_refcounts.ar`（参照カウントを CPython の数と照らす）。Rust の単体テスト 3 件。
+- `gates_every_time` OK（1,199 件）。`cargo test --lib` 1,758 / 1,759（落ちるのは前からの DxLib のヘッダの 1 件）、実行時の 3 クレートのテスト全部、
+  `obj_census` と `-OwnedTest` OK（811 件）、5-3 の exe との出力の比較 1,425 件で差 0、`check_native_ir_abi` 食い違い 0、REPL・デバッガの golden 同一、
+  `compare_wasm_frontend` 1,480 件一致。
+- `standalone_gate.ps1 -Goal 2`: 626 / 627（`recursion_limit`・D-6）、Python 143 / 143。
+- 最上位のループの時間: コンパイル済みの 5-4 は 53 ms、5-3 は 432 ms、VM は 438 ms、CPython は 504 ms（9 回の中央値）。
+- 参照カウントの直しで手を入れたコールバックの単価は 5-3 と誤差の範囲で同じ（`d[k] = "v"` 53 ns、`xs[i] = 1` 37 ns など）。はじめは代入が 20〜30 % 遅かった。
+  フラグを読むために状態を `borrow_mut` で借りていたためで、`fresh_mask` を `Cell` にして共有の借用に戻した。

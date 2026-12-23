@@ -1,0 +1,49 @@
+# module_toplevel.ar — コンパイル済みのモジュールの最上位の文（変数の宣言・代入・制御構文・例外）を機械語が走らせても、VM と同じ結果になる
+# （full_compile_plan.md 5-4・D-11）。このファイル自身も、入口としてコンパイルしたとき（`--standalone`）に同じ形を通る。
+from ..lib.check import check_eq
+
+import test_modules.module_toplevel_module as m
+import test_modules.module_toplevel_plain as plain
+import test_modules.module_toplevel_shadow as shadow
+
+# ── 宣言の写し方 ──
+check_eq([m.frozen, m.copied], [[1, 2], [1, 2]], "declarations copy a mut list")
+check_eq([m.box_then.n, m.box_then.items, m.box_copy.n, m.box_copy.items], [1, [1], 1, [1]], "declarations copy an instance")
+check_eq([m.same_box === m.box_then, m.shout("again", 3)], [True, 3], "a let shares a let value")
+check_eq([m.total, m.LIMIT, m.nothing, m.first, m.second, m.third], [3.0, 5, None, 1, "two!", [3]], "declared values")
+check_eq([m.words, m.picked], [["A", "B"], "big"], "expressions with blocks")
+
+# ── 代入 ──
+check_eq(m.source, [10, 7, 3, 4], "a list changed by statements")
+check_eq([m.grown, m.box.n, m.box.items], [16, 16, [14, 5]], "an instance changed by statements")
+check_eq(m.counts, {"a": 3, "p": 10, "q": 20}, "a dict changed by statements")
+
+# ── 制御構文と例外 ──
+check_eq([m.acc, m.kind], [22, "expected!23"], "control flow")
+check_eq(m.caught, ["zero", "finally", "ValueError('from expected!23')"], "exceptions")
+check_eq(m.later, [1, 2], "a frozen list")
+
+# ── VM に残る文 ──
+check_eq([m.doubled, m.joined, m.x], [[20, 14, 6, 8], [20, 14, 6, 8, 12], 17], "statements left to the VM")
+check_eq(m.log, ["limit", "called", "value", "end 17", "again"], "the order of the statements")
+
+# ── 外からの書き換えと、文だけのモジュール ──
+m.x = 5
+m.box.n += 1
+check_eq([m.x, m.box.n, m.box.grow(1)], [5, 17, 18], "variables written from outside")
+check_eq([plain.n, plain.squares], [6, [0, 1, 4, 9, 16, 25]], "a module with statements only")
+
+check_eq([shadow.before, shadow.after], [[5, 2], [-5, "max"]], "built-in names defined later")
+
+# ── このファイルの文 ──
+mut here: list[int] = []
+for a in range(3):
+    here.append(a)
+mut t = 0
+while t < 3:
+    t += 1
+    if t == 2:
+        here[0] = 9
+let snapshot = here
+here.append(t)
+check_eq([here, snapshot], [[9, 1, 2, 3], [9, 1, 2]], "statements of the entry file")

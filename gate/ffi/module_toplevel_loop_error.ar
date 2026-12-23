@@ -1,0 +1,4 @@
+# module_toplevel_loop_error.ar — コンパイル済みのモジュールの最上位の `for` が呼んだ関数の例外が、VM と同じ枠を持つこと（full_compile_plan.md 5-4）。
+# expect-file: runtime ValueError "too big 3"
+# expect-frames: <module>:11 half:5
+import test_modules.module_toplevel_loop_fails_module as m

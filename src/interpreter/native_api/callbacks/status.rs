@@ -85,6 +85,7 @@ status_entries! {
     handle unop = ar_unop(op: i32, a: i64);
     handle call_fn = ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32);
     handle call_fn_let = ar_call_fn_let(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32);
+    handle call_fn_checked = ar_call_fn_checked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32, info_ptr: *const u8, info_len: i32);
     handle subscript = ar_subscript(obj_h: i64, key_h: i64);
     num to_int = ar_to_int(h: i64);
     float to_float = ar_to_float(h: i64);

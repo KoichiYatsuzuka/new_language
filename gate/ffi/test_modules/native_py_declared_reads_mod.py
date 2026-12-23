@@ -37,6 +37,22 @@ wrong_object: str = Box(3)  # type: ignore
 whole: float = 2
 
 
+def lying() -> int:
+    return "text"  # type: ignore
+
+
+def scores() -> list[int]:
+    return [3, 4]
+
+
+def spoil(xs, x: Any) -> None:
+    xs.append(x)
+
+
+def weights() -> dict[str, float]:
+    return {"a": 2}
+
+
 def huge() -> Any:
     """64 bit に入らない int（`Any` なので受け取るときは照合しない）。"""
     return 10 ** 30

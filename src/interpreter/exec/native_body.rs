@@ -2,11 +2,14 @@
 // （full_compile_plan.md 5-3・D-10）。
 //
 // 初期化関数 `ar_module_body(ptr run) -> i32`（`llvm_codegen::module_init`）は、最上位の文を順に進め、文ごとにコールバック
-// `module_stmt`（`native_api/callbacks/module_init.rs`）で [`ModuleRun::step`] を呼ぶ。定義文（`fn` / `class` / `enum`）には、定義の中の式
-// （フィールドの既定値・`const`・`static mut`・enum の値・装飾子）を計算する機械語の入口の並びを渡す。クラスや関数の値を組み立てるのは
-// これまでの処理（`exec/definitions.rs`）で、式を評価するときだけその入口を呼ぶ（[`Interpreter::native_definition_value`]）。
+// `module_stmt`（`native_api/callbacks/module_init.rs`）で [`ModuleRun::step`] を呼ぶ。文の機械語にした部分（`toplevel_code`）の入口の並びを渡す:
+// - 定義文（`fn` / `class` / `enum`）: 定義の中の式（`const`・`static mut`・enum の値・装飾子）。クラスや関数の値を組み立てるのは
+//   これまでの処理（`exec/definitions.rs`）で、式を評価するときだけその入口を呼ぶ（[`Interpreter::native_definition_value`]）
+// - 変数の宣言（`let` / `mut` / `const`）: 右辺の値。束縛は [`Interpreter::declare_toplevel`]（5-4・D-11）
+// - ほかの文: 文の全体（5-4）
+// 入口が空の文（機械語にならない文）は、`step` の処理（VM）が走らせる。
 //
-// ⚠ 生成コードが書いた文の並びと、読んだ本体の並びが同じことを、番号と名前（`definition_exprs::stmt_label`）で確かめる。違えばエラーにする
+// ⚠ 生成コードが書いた文の並びと、読んだ本体の並びが同じことを、番号と名前（`toplevel_code::stmt_label`）で確かめる。違えばエラーにする
 //   （別の文を走らせない）。本体が長いのは、import する側が使うテンプレートの具体化を展開器が後ろに足したときだけ。
 // ⚠ 初期化関数を持たない DLL（5-3 より前の `.arc`・`import[rs]` の中継）と、DLL の無いモジュールは、ここの繰り返しが順に走らせる。
 
@@ -46,9 +49,9 @@ enum BodyRun {
 mod bound {
     use super::*;
     use crate::ast::Expr;
-    use crate::definition_exprs::{definition_exprs, stmt_label};
     use crate::interpreter::native_api;
     use crate::interpreter::Value;
+    use crate::toplevel_code::{stmt_label, toplevel_code, ToplevelCode};
 
     /// 定義文の中の式と、その値を計算する機械語の入口（`_tl`）。
     pub(crate) type DefinitionEntry = (*const Expr, usize);
@@ -65,8 +68,8 @@ mod bound {
     }
 
     impl ModuleRun<'_> {
-        /// `index` 番目の文（生成コードが書いた名前 `label`）を走らせる。`entries` は定義の中の式ごとの機械語の入口（無ければ 0・
-        /// `definition_exprs` の順）。止まるなら偽（理由は `stopped`）。
+        /// `index` 番目の文（生成コードが書いた名前 `label`）を走らせる。`entries` は文の部分ごとの機械語の入口（無ければ 0・
+        /// `toplevel_code` の順）。止まるなら偽（理由は `stopped`）。
         pub(crate) fn step(&mut self, index: usize, label: &str, entries: &[usize]) -> bool {
             match self.step_result(index, label, entries) {
                 Ok(ExecResult::Raise(e)) => self.stopped = Some(Ok(ExecResult::Raise(e))),
@@ -82,8 +85,8 @@ mod bound {
         fn step_result(&mut self, index: usize, label: &str, entries: &[usize]) -> Result<ExecResult, String> {
             let found = self.body.get(index).filter(|_| index == self.done);
             let shown = found.map_or("nothing".to_string(), stmt_label);
-            let exprs = found.map(definition_exprs).unwrap_or_default();
-            let (Some(stmt), true) = (found, shown == label && exprs.len() == entries.len()) else {
+            let same = found.map(|s| (s, toplevel_code(s))).filter(|(_, c)| shown == label && c.entries() == entries.len());
+            let Some((stmt, code)) = same else {
                 return Err(format!(
                     "NativeError: the compiled code does not match the module: statement {} is '{label}' in the compiled code and '{shown}' in the source (compile the module again)",
                     index + 1
@@ -91,12 +94,28 @@ mod bound {
             };
             // SAFETY: `run_native_body` が渡した、生きているインタープリター。初期化関数を呼んでいる間、ほかに使う者はいない
             let interp = unsafe { &mut *self.interp };
+            let exprs = match code {
+                ToplevelCode::Definition(exprs) => exprs,
+                // デバッガで進めているときは VM で走らせる（文と行ごとに止まれるように）
+                ToplevelCode::Declaration(_) | ToplevelCode::Statement if entries[0] == 0 || crate::interpreter::debugger::dbg_active() => {
+                    return (self.step)(interp, stmt);
+                }
+                ToplevelCode::Declaration(_) => {
+                    interp.forget_error_site();
+                    let value = interp.call_toplevel_part(entries[0])?;
+                    return interp.declare_toplevel(stmt, value).map(|()| ExecResult::Normal);
+                }
+                ToplevelCode::Statement => {
+                    interp.forget_error_site();
+                    return interp.call_toplevel_part(entries[0]).map(|_| ExecResult::Normal);
+                }
+            };
             let given = exprs.iter().zip(entries).filter(|(_, &f)| f != 0).map(|(e, &f)| (*e as *const Expr, f)).collect();
             let outer = std::mem::replace(&mut interp.definition_entries, given);
             let result = (self.step)(interp, stmt);
             let unused = std::mem::replace(&mut interp.definition_entries, outer);
             match result {
-                // 定義が評価しなかった式の入口が残った: `definition_exprs` と定義の処理がずれている
+                // 定義が評価しなかった式の入口が残った: `toplevel_code` と定義の処理がずれている
                 Ok(ExecResult::Normal) if !unused.is_empty() => {
                     Err(format!("NativeError: '{label}' did not evaluate {} of its compiled values", unused.len()))
                 }
@@ -124,22 +143,27 @@ mod bound {
         pub(crate) fn native_definition_value(&mut self, expr: &Expr) -> Option<Result<Value, String>> {
             let i = self.definition_entries.iter().position(|(e, _)| std::ptr::eq(*e, expr))?;
             let (_, entry) = self.definition_entries.swap_remove(i);
+            Some(self.call_toplevel_part(entry))
+        }
+
+        /// 最上位の文の部分の関数を呼ぶ。`entry` は引数の無い `_tl` の入口。
+        fn call_toplevel_part(&mut self, entry: usize) -> Result<Value, String> {
             let outermost = native_api::enter_native_call(self);
             // SAFETY: `entry` は `.arc` の生成コードの、引数の無い `_tl`
             let h = unsafe { native_api::call_tl_entry(entry, std::ptr::null(), 0, None) };
             let failed = match native_api::take_error() {
                 None if h == native_api::TL_EXCEPTION => {
-                    Some("NativeError: a compiled value reported an exception but none is pending".to_string())
+                    Some("NativeError: a compiled top-level statement reported an exception but none is pending".to_string())
                 }
                 e => e,
             };
-            Some(match failed {
+            match failed {
                 Some(e) => {
                     native_api::abort_native_call(outermost);
                     Err(e)
                 }
                 None => Ok(native_api::exit_native_call(h, outermost)),
-            })
+            }
         }
     }
 
@@ -167,8 +191,8 @@ mod bound {
                 (go_on, ran, why)
             };
             assert_eq!(reason(1, "enum E", &[0]), (true, 1, String::new()));
-            // 名前・式の数・番号（走らせ終えた文の次でない・本体より後）の違い
-            for (index, label, entries) in [(1, "enum F", &[0][..]), (1, "enum E", &[]), (0, "statement", &[]), (2, "statement", &[])] {
+            // 名前・部分の数・番号（走らせ終えた文の次でない・本体より後）の違い
+            for (index, label, entries) in [(1, "enum F", &[0][..]), (1, "enum E", &[]), (0, "statement", &[0]), (2, "statement", &[0])] {
                 let (go_on, ran, why) = reason(index, label, entries);
                 assert!(!go_on && ran == 0 && why.contains("does not match the module"), "{index} {label}: {why}");
             }

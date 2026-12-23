@@ -1,81 +1,97 @@
-// llvm_codegen/module_init.rs — モジュールの初期化関数 `ar_module_body`（full_compile_plan.md 5-3・D-10）。
+// llvm_codegen/module_init.rs — モジュールの初期化関数 `ar_module_body`（full_compile_plan.md 5-3・5-4・D-10・D-11）。
 //
-// 初期化関数は最上位の文を順に進め、文ごとにコールバック `module_stmt` を呼ぶ（`CB_MODULE_STMT`）。定義文（`fn` / `class` / `enum`）が
-// 定義するときに評価する式（`crate::definition_exprs`: フィールドの既定値・`const`・`static mut`・enum の値・装飾子）は、式ごとに引数の無い
-// 内部の関数 `$def{番号}` にして、その入口の並びを文と一緒に渡す。クラスや関数の値の組み立て・import・定義文でない文は、コールバックの先の
-// インタープリターが行う（文は 5-4 で機械語にする）。
+// 初期化関数は最上位の文を順に進め、文ごとにコールバック `module_stmt` を呼ぶ（`CB_MODULE_STMT`）。文の機械語にする部分
+// （`crate::toplevel_code`）は、部分ごとに引数の無い内部の関数 `$top{番号}` にして、その入口の並びを文と一緒に渡す:
+// - 定義文（`fn` / `class` / `enum`）: 定義するときに評価する式（`const` / `static mut` の値・enum の値・装飾子）ごとに 1 つ
+// - 変数の宣言（`let` / `mut` / `const`）: 右辺を計算して返す関数 1 つ。束縛はコールバックの先のインタープリターが行う
+// - ほかの文: 文の全体を走らせる関数 1 つ
+// クラスや関数の値の組み立てと import は、コールバックの先のインタープリターが行う。
 //
-// 例: `class C:` / `n: int = limit() + 1` →
-//   @_ar_defs = private constant [1 x ptr] [ptr @$def0_tl]
-//   define dllexport i32 @ar_module_body(ptr %run) { .. call i32 %f(ptr %run, i32 0, ptr @_s1, i32 7, ptr @_ar_defs, i32 1) .. }
+// 例: `class C:` / `const N: int = limit() + 1` →
+//   @_ar_tops = private constant [1 x ptr] [ptr @$top0_tl]
+//   define dllexport i32 @ar_module_body(ptr %run) { .. call i32 %f(ptr %run, i32 0, ptr @_s1, i32 7, ptr @_ar_tops, i32 1) .. }
 //
-// ⚠ 機械語にならない式は、入口を空（`null`）にして VM に任せ、理由を `report` に出す（`FnOutcome::DefInterpreted`）。
+// ⚠ 機械語にならない部分は、入口を空（`null`）にして VM に任せ、理由を `report` に出す（`FnOutcome::DefInterpreted` / `TopInterpreted`）。
 
 use super::*;
-use crate::definition_exprs::{definition_exprs, is_definition, leading_span, stmt_label};
+use crate::toplevel_code::{leading_span, stmt_label, toplevel_code, ToplevelCode};
+use std::borrow::Cow;
 
 /// 初期化関数の記号。
 pub(super) const BODY: &str = "ar_module_body";
-/// 定義の中の式の関数の記号の頭（利用者の名前には使えない文字で始める）。
-const DEF_PREFIX: &str = "$def";
-/// 定義の中の式で起きたエラーの、トレースバックの枠の名前（VM の最上位の文と同じ）。
+/// 最上位の文の部分の関数の記号の頭（利用者の名前には使えない文字で始める）。
+const TOP_PREFIX: &str = "$top";
+/// 最上位の文で起きたエラーの、トレースバックの枠の名前（VM の最上位の文と同じ）。
 const FRAME: &str = "<module>";
 
-/// `sym` が定義の中の式の関数か（公開の入口を持たない）。
-pub(super) fn is_definition_expr(sym: &str) -> bool {
-    sym.starts_with(DEF_PREFIX)
+/// `sym` が最上位の文の部分の関数か（公開の入口を持たない）。
+pub(super) fn is_toplevel_part(sym: &str) -> bool {
+    sym.starts_with(TOP_PREFIX)
 }
 
-/// 定義の中の式 1 つ。
-struct DefExpr {
-    /// `return <式>` だけの本体
-    body: Vec<Stmt>,
+/// 関数 1 つにする、最上位の文の部分。
+struct Part<'s> {
+    /// 式の部分は `return <式>` だけの本体、文の全体はその文
+    body: Cow<'s, [Stmt]>,
     /// 機械語にならなければ、その理由
     outcome: Elig,
 }
 
 /// 最上位の文 1 つ。
-struct InitStmt {
+struct InitStmt<'s> {
     label: String,
-    /// 定義の中の式（`definition_exprs` の順）
-    exprs: Vec<DefExpr>,
+    /// 定義文か（表示の種類を分ける）
+    definition: bool,
+    /// 機械語にする部分（`toplevel_code` の順）
+    parts: Vec<Part<'s>>,
 }
 
 /// 初期化関数が進める最上位の文の並び。
-pub(super) struct ModuleInit {
-    stmts: Vec<InitStmt>,
-    /// 定義文か import があるか。無ければ、関数の無いモジュールの DLL は作らない（文だけの本体は、今は全部インタープリターが走らせる・5-4）
-    pub(super) has_definitions: bool,
+pub(super) struct ModuleInit<'s> {
+    stmts: Vec<InitStmt<'s>>,
 }
 
-impl ModuleInit {
-    /// `check` は `return <式>` だけの本体を機械語にできるかの判定。
-    pub(super) fn new(stmts: &[Stmt], check: impl Fn(&[Stmt]) -> Elig) -> ModuleInit {
-        let init = stmts
+impl<'s> ModuleInit<'s> {
+    /// `check` は、部分の本体を機械語にできるかの判定。
+    pub(super) fn new(stmts: &'s [Stmt], check: impl Fn(&[Stmt]) -> Elig) -> ModuleInit<'s> {
+        let part = |body: Cow<'s, [Stmt]>| {
+            let outcome = check(&body);
+            Part { body, outcome }
+        };
+        // 値を返す関数。エラーの位置は、宣言なら文、定義の中の式なら式の始まり（VM と同じ）
+        let value = |e: &Expr, span: Option<crate::token::Span>| {
+            part(Cow::Owned(vec![Stmt::Return(Some(e.clone()), span.unwrap_or_else(crate::token::Span::unknown))]))
+        };
+        let stmts = stmts
             .iter()
-            .map(|s| InitStmt {
-                label: stmt_label(s),
-                exprs: definition_exprs(s)
-                    .into_iter()
-                    .map(|e| {
-                        let span = leading_span(e).unwrap_or_else(crate::token::Span::unknown);
-                        let body = vec![Stmt::Return(Some(e.clone()), span)];
-                        let outcome = check(&body);
-                        DefExpr { body, outcome }
-                    })
-                    .collect(),
+            .map(|s| {
+                let code = toplevel_code(s);
+                InitStmt {
+                    label: stmt_label(s),
+                    definition: matches!(code, ToplevelCode::Definition(_)),
+                    parts: match code {
+                        ToplevelCode::Definition(exprs) => exprs.into_iter().map(|e| value(e, leading_span(e))).collect(),
+                        ToplevelCode::Declaration(e) => vec![value(e, s.position().cloned())],
+                        ToplevelCode::Statement => vec![part(Cow::Borrowed(std::slice::from_ref(s)))],
+                    },
+                }
             })
             .collect();
-        ModuleInit { stmts: init, has_definitions: stmts.iter().any(is_definition) }
+        ModuleInit { stmts }
     }
 
-    /// 機械語にする式の関数。記号の番号は、機械語にならない式も数えた通し番号。
+    /// 最上位の文が 1 つも無いか（DLL を作る理由が無い）。
+    pub(super) fn is_empty(&self) -> bool {
+        self.stmts.is_empty()
+    }
+
+    /// 機械語にする部分の関数。記号の番号は、機械語にならない部分も数えた通し番号。
     pub(super) fn eligible_fns(&self) -> Vec<EligibleFn<'_>> {
-        self.exprs()
+        self.parts()
             .enumerate()
             .filter(|(_, (_, e))| e.outcome.is_ok())
             .map(|(k, (_, e))| EligibleFn {
-                symbol: format!("{DEF_PREFIX}{k}"),
+                symbol: format!("{TOP_PREFIX}{k}"),
                 orig_name: FRAME,
                 class_name: None,
                 params: &[],
@@ -87,31 +103,33 @@ impl ModuleInit {
             .collect()
     }
 
-    /// 式ごとの結果（`--compile` が出し、`scripts/native_coverage.ps1` が関数と別に数える）。
+    /// 部分ごとの結果（`--compile` が出し、`scripts/native_coverage.ps1` が関数と別に数える）。
     pub(super) fn report(&self, report: &mut Vec<FnStatus>) {
-        report.extend(self.exprs().map(|(s, e)| FnStatus {
+        report.extend(self.parts().map(|(s, e)| FnStatus {
             name: s.label.clone(),
-            outcome: match &e.outcome {
-                Ok(()) => FnOutcome::DefNative,
-                Err(why) => FnOutcome::DefInterpreted(why.clone()),
+            outcome: match (&e.outcome, s.definition) {
+                (Ok(()), true) => FnOutcome::DefNative,
+                (Err(why), true) => FnOutcome::DefInterpreted(why.clone()),
+                (Ok(()), false) => FnOutcome::TopNative,
+                (Err(why), false) => FnOutcome::TopInterpreted(why.clone()),
             },
         }));
     }
 
-    fn exprs(&self) -> impl Iterator<Item = (&InitStmt, &DefExpr)> {
-        self.stmts.iter().flat_map(|s| s.exprs.iter().map(move |e| (s, e)))
+    fn parts(&self) -> impl Iterator<Item = (&InitStmt<'s>, &Part<'s>)> {
+        self.stmts.iter().flat_map(|s| s.parts.iter().map(move |e| (s, e)))
     }
 
-    /// 初期化関数と、式の入口の並び `@_ar_defs` の IR。`label_ptr` は文の名前を DLL の定数にする（`ptr @_sN`）。
+    /// 初期化関数と、部分の入口の並び `@_ar_tops` の IR。`label_ptr` は文の名前を DLL の定数にする（`ptr @_sN`）。
     pub(super) fn body_ir(&self, mut label_ptr: impl FnMut(&str) -> String, windows: bool) -> String {
         let entries: Vec<String> = self
-            .exprs()
+            .parts()
             .enumerate()
-            .map(|(k, (_, e))| if e.outcome.is_ok() { format!("ptr @{DEF_PREFIX}{k}_tl") } else { "ptr null".to_string() })
+            .map(|(k, (_, e))| if e.outcome.is_ok() { format!("ptr @{TOP_PREFIX}{k}_tl") } else { "ptr null".to_string() })
             .collect();
         let mut out = String::new();
         if !entries.is_empty() {
-            out.push_str(&format!("\n@_ar_defs = private constant [{} x ptr] [{}], align 8\n", entries.len(), entries.join(", ")));
+            out.push_str(&format!("\n@_ar_tops = private constant [{} x ptr] [{}], align 8\n", entries.len(), entries.join(", ")));
         }
         let (ret, args) = cb_sig(CB_MODULE_STMT);
         out.push_str(&format!(
@@ -121,14 +139,14 @@ impl ModuleInit {
         let mut first = 0usize;
         for (i, s) in self.stmts.iter().enumerate() {
             let label = label_ptr(&s.label);
-            let n = s.exprs.len();
-            let defs = match (n, first) {
+            let n = s.parts.len();
+            let tops = match (n, first) {
                 (0, _) => "ptr null".to_string(),
-                (_, 0) => "ptr @_ar_defs".to_string(),
-                _ => format!("ptr getelementptr inbounds (ptr, ptr @_ar_defs, i64 {first})"),
+                (_, 0) => "ptr @_ar_tops".to_string(),
+                _ => format!("ptr getelementptr inbounds (ptr, ptr @_ar_tops, i64 {first})"),
             };
             out.push_str(&format!(
-                "  %s{i} = call {ret} ({args}) %f(ptr %run, i32 {i}, {label}, i32 {}, {defs}, i32 {n})\n  %e{i} = icmp ne i32 %s{i}, 0\n  br i1 %e{i}, label %stop, label %next{i}\nnext{i}:\n",
+                "  %s{i} = call {ret} ({args}) %f(ptr %run, i32 {i}, {label}, i32 {}, {tops}, i32 {n})\n  %e{i} = icmp ne i32 %s{i}, 0\n  br i1 %e{i}, label %stop, label %next{i}\nnext{i}:\n",
                 s.label.len(),
             ));
             first += n;

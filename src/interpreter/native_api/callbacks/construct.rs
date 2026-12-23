@@ -84,8 +84,8 @@ pub(super) extern "C" fn ar_construct_ic(
     use std::sync::atomic::{AtomicU64, Ordering};
     // 作りたてのフラグを読んで 0 に戻すのと、エラーの有無・インタープリタを読むのを、状態を 1 回借りて済ませる（7-10）
     let (fresh, has_err, interp_ptr) = with_state_once(|s| {
-        let mut st = s.borrow_mut();
-        (std::mem::take(&mut st.fresh_mask), st.error.is_some(), st.interp_ptr)
+        let st = s.borrow();
+        (st.fresh_mask.take(), st.error.is_some(), st.interp_ptr)
     });
     if !cell.is_null() {
         // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
@@ -287,16 +287,26 @@ pub(super) fn take_handle(st: &mut crate::interpreter::native_api::NativeCallSta
     st.clone_value(h)
 }
 
+/// レシーバの値。Python のオブジェクトで、生成コードのフラグ `fresh`（`CB_SET_FRESH` の bit 0: このスロットを指すのは渡したハンドルだけ）があれば
+/// スロットから取り出す（呼び出しの間の CPython の参照が VM と同じ数になる・full_compile_plan.md 5-4）。
+///
+/// 例: `rc.make().count_self()` の `sys.getrefcount(self)` は CPython と同じ 2（スロットに残すと 3 になり、numpy の `resize` が
+/// 「ほかから参照されている」エラーになった）
+pub(super) fn take_receiver(st: &mut crate::interpreter::native_api::NativeCallState, h: i64, fresh: bool) -> Value {
+    let python = fresh && matches!(usize::try_from(h).ok().and_then(|i| st.arena.get(i)), Some(Value::PyObject(_)));
+    take_handle(st, h, python)
+}
+
 /// クラスを名前で引いて生成する（`construct` と `construct_ic` の外れたときの経路）。`cell` があればクラスを表とセルに入れる。
 /// 直後の生成・名前によるメソッド呼び出しの「作りたての引数」のフラグを入れる（`set_fresh`・2-4）。
 pub(super) extern "C" fn ar_set_fresh(mask: u32) {
-    with_state_once(|s| s.borrow_mut().fresh_mask = mask);
+    with_state_once(|s| s.borrow().fresh_mask.set(mask));
 }
 
 /// フラグを読んで 0 に戻す。⚠ `ar_construct_ic` / `ar_call_method_ic` は**入口の最初に**読む（途中で抜けても、次の
 /// 呼び出しにフラグが残らないように。`ar_construct_ic` はエラーの有無と一緒に、状態を借りる 1 回の中で読む・7-10）。
 pub(super) fn take_fresh_mask() -> u32 {
-    with_state_once(|s| std::mem::take(&mut s.borrow_mut().fresh_mask))
+    with_state_once(|s| s.borrow().fresh_mask.take())
 }
 
 /// 引数 `i` の値。作りたてのフラグ（`fresh` の bit i+1）が付いていれば、アリーナのスロットから**取り出す**（スロットは `None` になる。
@@ -420,7 +430,8 @@ fn construct_by_name(
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
-    match interp.global_var(name).map(|v| v.get_value()) {
+    // クラスの定義より前の呼び出しは、同じ名前の組み込みを呼ぶ（VM の `LoadGlobal` と同じ順。例: `class abs` の前の `abs(-5)`・5-4）
+    match interp.global_var(name).map(|v| v.get_value()).or_else(|| interp.builtin_value(name)) {
         Some(Value::Class(cls)) => {
             remember_site_class(interp, cell, cls.rc());
             construct_class(interp, cls.rc().clone(), args_ptr, n_args, mut_mask, fresh)
@@ -507,7 +518,8 @@ fn site_class(
         }
     }
     let name = native_str(name_ptr, name_len, "class name")?;
-    match interp.global_var(name).map(|v| v.get_value()) {
+    // クラスの定義より前の呼び出しは、同じ名前の組み込みを呼ぶ（VM の `LoadGlobal` と同じ順。例: `class abs` の前の `abs(-5)`・5-4）
+    match interp.global_var(name).map(|v| v.get_value()).or_else(|| interp.builtin_value(name)) {
         Some(Value::Class(cls)) => {
             remember_site_class(interp, cell, cls.rc());
             Some(cls.rc().clone())

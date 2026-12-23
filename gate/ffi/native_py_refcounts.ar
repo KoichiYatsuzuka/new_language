@@ -1,0 +1,26 @@
+# native_py_refcounts.ar — コンパイル済みコードから Python のオブジェクトを使う間の CPython の参照カウントが、CPython で同じ形を書いたときと
+# 同じになる（full_compile_plan.md 5-4）。VM 側は py_int_refcount.ar。
+# ⚠ 以前は、コンパイル済みコードが値を読んだ場所に参照を残し、1 つ以上多くなった。numpy の `resize` は「ほかから参照されている」
+#   エラーになり、pandas は一時的なオブジェクトへの代入（`df["a"][0] = ..`）を見分けられなかった。
+import[py] test_modules.native_py_refcounts_mod as pm
+import[py] numpy as np
+import test_modules.native_py_refcounts_module as m
+from ..lib.check import check, check_eq
+
+let want = pm.expected() => dict[str, int]
+
+fn same(let got: dict[str, int], let where: str) -> None:
+    check(len(got) > 0, where)
+    for name in got:
+        check_eq(got[name], want[name], where + ", " + name)
+
+check_eq(len(m.top), len(want), "every shape at the top level")
+same(m.top, "at the top level")
+for turn in range(2):
+    same(m.in_function(), "in a function")
+    same(m.box.look(), "in a method")
+
+# このファイル自身も、入口としてコンパイルしたとき（`--standalone`）に同じ形を通る
+mut a = np.zeros(2)
+a.resize(3)
+check_eq(a.size, 3, "resize an array nothing else refers to")

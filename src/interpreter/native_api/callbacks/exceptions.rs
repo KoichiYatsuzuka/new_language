@@ -187,10 +187,12 @@ pub(super) fn ar_pending_flag() -> *const std::sync::atomic::AtomicU32 {
 
 /// `check_py_attr`（open_bugs.md の #21）: CPython のオブジェクトから読んだ属性の値を宣言の型と照合する（VM の `CheckPyAttr` と同じ
 /// `check_python_attr_value`）。`info` は `属性の名前 \x1f 宣言型`。照合した値を積んで返す。合わなければエラーを積む。
+/// 属性の名前が空なら、`py_list` などから読んだ要素（添字・`for`）の照合（VM の `CheckPyRead` / `GetIterChecked` と同じ `check_python_read`・5-4）。
 pub(super) extern "C" fn ar_check_py_attr(h: i64, info_ptr: *const u8, info_len: i32) -> i64 {
+    // 読んだ値はスロットから取り出す（残すと、照合した値と合わせて CPython の参照が 1 つ多くなる）
     let (value, interp_ptr) = with_state(|s| {
-        let st = s.borrow();
-        (st.clone_value(h), st.interp_ptr)
+        let mut st = s.borrow_mut();
+        (super::construct::take_handle(&mut st, h, true), st.interp_ptr)
     });
     let Some(info) = native_str(info_ptr, info_len, "python attribute") else { return TL_NONE };
     if interp_ptr.is_null() {
@@ -203,7 +205,12 @@ pub(super) extern "C" fn ar_check_py_attr(h: i64, info_ptr: *const u8, info_len:
         return TL_NONE;
     };
     // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
-    match unsafe { &mut *interp_ptr }.check_python_attr_value(value, &declared, attr) {
+    let interp = unsafe { &mut *interp_ptr };
+    let checked = match attr {
+        "" => interp.check_python_read(value, &declared),
+        _ => interp.check_python_attr_value(value, &declared, attr),
+    };
+    match checked {
         Ok(v) => push_handle(v),
         Err(e) => {
             set_native_error(e);

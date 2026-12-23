@@ -1,5 +1,6 @@
 # native_py_declared_reads_module.ar — コンパイル済みコードが Python から読む値の照合（open_bugs.md の #21）。gate/ffi/native_py_declared_reads.ar が読む
 import[py] .native_py_declared_reads_mod as pm
+from .native_py_declared_reads_mod import[py] lying
 
 # エラーの種類と文の一部（エラーが出なければ "none"）
 fn caught(let e: Exception) -> str:
@@ -64,3 +65,49 @@ fn elements() -> str:
         return "none"
     except Exception as e:
         return str(t) + " " + caught(e)
+
+# ── 要素（`py_list` / `py_dict` の添字と `for`）と、名前で import した関数の戻り値（full_compile_plan.md 5-4） ──
+fn spoiled() -> py_list[int]:
+    mut xs = pm.scores()
+    pm.spoil(xs, "four")
+    return xs
+
+fn item(let i: int) -> str:
+    mut xs = spoiled()
+    try:
+        let n = xs[i]
+        return f"{n}"
+    except Exception as e:
+        return caught(e)
+
+fn looped() -> str:
+    mut seen = ""
+    mut xs = spoiled()
+    try:
+        for x in xs:
+            seen += f"{x} "
+        return seen
+    except Exception as e:
+        return seen + caught(e)
+
+fn listed() -> str:
+    mut xs = spoiled()
+    try:
+        return str([x for x in xs])
+    except Exception as e:
+        return caught(e)
+
+fn weight() -> str:
+    mut d = pm.weights()
+    return f"{d["a"]}"
+
+fn imported() -> str:
+    try:
+        let n = lying()
+        return f"{n}"
+    except Exception as e:
+        return caught(e)
+
+fn as_value() -> int:
+    mut f = pm.lying
+    return f()

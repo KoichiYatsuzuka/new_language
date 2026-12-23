@@ -1,0 +1,11 @@
+fn in_function() -> dict[str,int]:
+    ...
+
+class Box:
+    mut n: pm.Node
+    mut xs: list[pm.Node]
+    fn look(mut self) -> dict[str,int]:
+        ...
+    fn __init__(mut self, mut n: pm.Node, mut xs: list[pm.Node]) -> None:
+        ...
+

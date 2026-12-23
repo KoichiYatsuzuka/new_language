@@ -1,0 +1,10 @@
+# module_toplevel_shadow.ar — 組み込みと同じ名前のクラス・関数を定義する前の最上位の呼び出しは、組み込みを呼ぶ。gate/ffi/module_toplevel.ar が読む
+let before = [abs(-5), max(1, 2)]
+
+class abs:
+    mut n: int
+
+fn max(let a: int, let b: int) -> str:
+    return "max"
+
+let after = [abs(-5).n, max(1, 2)]

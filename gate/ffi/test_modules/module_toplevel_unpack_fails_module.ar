@@ -1,0 +1,5 @@
+# module_toplevel_unpack_fails_module.ar — 右辺の値を受けられない宣言（module_toplevel_unpack_error.ar の補助・コンパイル済み）。
+# ⚠ 行の番号をテストの `# expect-frames:` が使う。行を足し引きしたらテストも直す。
+let words = "a b c".split(" ")
+
+let first, let second = words

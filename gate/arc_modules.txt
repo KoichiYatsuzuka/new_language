@@ -233,3 +233,9 @@ native gate/ffi/test_modules/module_init_parts.ar
 native gate/ffi/test_modules/module_init_plain.ar
 native gate/ffi/test_modules/module_init_call_fails_module.ar
 native gate/ffi/test_modules/module_init_op_fails_module.ar
+native gate/ffi/test_modules/module_toplevel_module.ar
+native gate/ffi/test_modules/module_toplevel_plain.ar
+native gate/ffi/test_modules/module_toplevel_loop_fails_module.ar
+native gate/ffi/test_modules/module_toplevel_unpack_fails_module.ar
+native gate/ffi/test_modules/module_toplevel_shadow.ar
+native gate/ffi/test_modules/native_py_refcounts_module.ar
