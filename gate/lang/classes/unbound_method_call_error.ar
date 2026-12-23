@@ -1,0 +1,19 @@
+# unbound_method_call_error.ar — クラスからメソッドを呼ぶ形の、レシーバと引数の違い（open_bugs.md の #93）
+#
+# 対になる正常系: unbound_method_call.ar
+#
+# レシーバを忘れた `C.plus(4)` は、以前は型検査を通り、実行時に必ず `TypeError` になった。
+
+class C:
+    mut v: int
+    fn plus(self, let n: int) -> int:
+        return self.v + n
+    fn add(mut self, let n: int) -> None:
+        self.v += n
+
+let c = C(1)
+C.plus(4)   # expect: static CallArgCountMismatch
+C.plus(3, 4)   # expect: static CallArgTypeMismatch
+C.plus(c, "x")   # expect: static CallArgTypeMismatch
+let s: str = C.plus(c, 4)   # expect: static AnnotationMismatch
+C.add(c, 1)   # expect: static CallMutParamWithImmutableArg

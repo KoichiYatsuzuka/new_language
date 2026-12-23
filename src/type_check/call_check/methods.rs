@@ -76,6 +76,67 @@ impl TypeChecker {
         self.check_method_sigs_of(cls_name, method_name, &sigs, is_static, recv, arg_data, args)
     }
 
+    /// クラスからふつうのメソッドを直接呼ぶ形（`C.m(obj, ..)`）なら、第 1 引数を `C` の値として検査して戻り値の型を返す（値として読んだ
+    /// `C.m` の型と同じ・[`Self::class_function_type`]）。`static` / `class_method`・Python のクラスと、メソッドでない名前は `None`。
+    ///
+    /// ⚠ 以前は `self` を暗黙に渡すと数えたので、`C.m(obj, 1)` が個数のエラーになり、レシーバの無い `C.m(1)` が検査を通って必ず
+    ///   実行時の `TypeError` になった（open_bugs.md の #93・2026-12-23）
+    pub(super) fn check_unbound_method_call(
+        &mut self,
+        cls_name: &str,
+        method_name: &str,
+        arg_data: &[(Option<String>, InferredType)],
+        args: &[CallArg],
+    ) -> Option<Option<InferredType>> {
+        let mut sigs = self.unbound_method_sigs(cls_name, method_name)?;
+        for receiver in sigs.iter_mut().filter_map(|s| s.params.first_mut()) {
+            receiver.1 = Some(Self::instance_type_of(cls_name));
+        }
+        Some(self.check_method_sigs(cls_name, method_name, &sigs, true, arg_data, args))
+    }
+
+    /// クラス `cls_name` のふつうのメソッド（`self` を取る）`method_name` のシグネチャ（[`Self::check_unbound_method_call`]）。
+    pub(super) fn unbound_method_sigs(&self, cls_name: &str, method_name: &str) -> Option<Vec<FnSig>> {
+        if self.registry.is_static_method(cls_name, method_name) || self.registry.is_cpython_class(cls_name) {
+            return None;
+        }
+        self.collect_class_method_sigs(cls_name)
+            .remove(method_name)
+            .filter(|sigs| sigs.iter().all(|s| s.params.first().is_some_and(|(n, _)| n == "self")))
+    }
+
+    /// `mut` の仮引数に、変更できない値（`let` の変数など）を渡していないか（関数の [`Self::check_mut_param_arg`] と同じ規則）。クラスの
+    /// 生成（`__init__`）は写してから渡すので対象外。
+    ///
+    /// ⚠ 以前はメソッドだけ見ていなかったので、`fn take(self, mut xs: list[int])` に `let` のリストを渡すと、検査を通って呼び出し元の
+    ///   `let` の中身が書き換わった（open_bugs.md の #95・2026-12-23）
+    fn check_method_mut_args(
+        &mut self,
+        cls_name: &str,
+        method_name: &str,
+        sig: &FnSig,
+        implicit: usize,
+        normal_args: &[&(Option<String>, InferredType)],
+        args: &[CallArg],
+    ) {
+        if method_name == "__init__" || Self::has_spread_arg(args) {
+            return;
+        }
+        let mut position = implicit;
+        for (arg_i, (key, _)) in normal_args.iter().enumerate() {
+            let param = match key {
+                Some(name) => sig.params.iter().position(|(n, _)| n == name),
+                None => {
+                    position += 1;
+                    Some(position - 1)
+                }
+            };
+            if let (Some(param), Some(arg)) = (param, Self::arg_expr(args, arg_i)) {
+                self.check_mut_param_arg(&format!("{cls_name}.{method_name}"), sig, param, arg);
+            }
+        }
+    }
+
     /// 組み込みの値の表のメンバー（`xs.__len__()` / `(5).__index__()` / `[1, 2].count(1)`・pandas_import_plan.md の 6-6）の
     /// 呼び出し。引く名前は実行時の `call_builtin_member` と同じ（特殊メソッドと `count` / `index`・`str` / `bytes` の
     /// `count` / `index` は種類ごとの表のまま）。表に無ければ `None`。
@@ -302,6 +363,7 @@ impl TypeChecker {
                 self.mark_arg_cast(Self::arg_expr(args, arg_i), arg_ty, &expected, mutable);
             }
         }
+        self.check_method_mut_args(cls_name, method_name, sig, implicit, &normal_args, args);
         for (arg_idx, (_, arg_ty)) in normal_args.iter().enumerate() {
             let param_idx = arg_idx + implicit;
             if let Some((param_name, Some(InferredType::SelfType))) = sig.params.get(param_idx) {

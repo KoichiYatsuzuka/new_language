@@ -1,0 +1,50 @@
+# method_mut_arg.ar — メソッドの `mut` の仮引数へ渡せる値（open_bugs.md の #95）
+#
+# 対になる禁止の形: method_mut_arg_error.ar
+#
+# 規則は関数と同じ: `mut` の変数か、作りたての値。`mut` の変数の書き換えは呼び出し元に届く。クラスの生成（`__init__`）は写してから渡す。
+
+from ...lib.check import check_eq
+
+trait Sink:
+    fn take(self, mut xs: list[int]) -> None:
+        ...
+
+class C(Sink):
+    let v: int
+    fn take(self, mut xs: list[int]) -> None:
+        xs.append(self.v)
+    static fn st(mut xs: list[int]) -> None:
+        xs.append(9)
+    class_method fn cm(let cls: type[Self], mut xs: list[int]) -> int:
+        xs.append(8)
+        return len(xs)
+    fn read(self, let xs: list[int]) -> int:
+        return len(xs)
+
+let c = C(1)
+mut xs = [0]
+c.take(xs)
+c.take(xs=xs)
+C.st(xs)
+C.take(c, xs)
+let s: Sink = c
+s.take(xs)
+check_eq(C.cm(xs), 7, "class method")
+check_eq(xs, [0, 1, 1, 9, 1, 1, 8], "the changes reach the caller")
+
+# 作りたての値と、`let` の値の写し
+let fixed = [5]
+check_eq(C.cm([1, 2]), 3, "a literal")
+check_eq(C.cm(fixed.copy()), 2, "a copy of a let value")
+check_eq(c.read(fixed), 1, "a let parameter takes a let value")
+check_eq(fixed, [5], "the let value is unchanged")
+
+# 生成は写してから渡す
+class Holder:
+    mut items: list[int]
+
+mut h = Holder(fixed)
+h.items.append(6)
+check_eq(fixed, [5], "the constructor copies")
+check_eq(h.items, [5, 6], "the field is writable")

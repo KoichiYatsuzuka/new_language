@@ -107,7 +107,7 @@ impl TypeChecker {
             }
         }
 
-        self.annotate_call(node_id, func, &func_type, func_name.as_deref(), recv.method.as_ref(), &arg_data);
+        self.annotate_call(node_id, func, &func_type, func_name.as_deref(), recv.method.as_ref(), recv.is_instance, &arg_data);
 
         // ── テンプレート実体化呼び出し（`f[int](…)` / `Box[int](…)`）────────────
         // ⚠ `func_name` は `Expr::Ident` / `Expr::Attr` しか拾わないので、この形は

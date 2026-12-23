@@ -3,18 +3,25 @@
 // #63 で `eval_method_call_full` の `Value::Class` アーム（71 行）を切り出したもの。
 // インスタンスに対する呼び出しは `method_call.rs` の `call_instance_method_evaled`（別物）。
 //
-// ⚠ ここが受けるのは `static` / `class_method` だけ。インスタンスメソッドを
-// クラス経由で呼ぶのは**エラー**（末尾の `TypeError`）。
+// ⚠ ふつうのメソッドは束縛しない関数として呼ぶ（`C.m(obj, ..)`・第 1 引数がインスタンス・open_bugs.md の #93）。
 // ⚠ C# 相互運用（`import[cs-dll]` / `import[cs-proc]`）の **static メソッドもここを通る**。
 // 判定はクラス変数 `__cs_bridge_path__` / `__cs_proc_path__` の有無で、
 // これを焼き込むのは `Interpreter::exec_import`（#58 の `inject_class_var`）。
 
 use {
     std::rc::Rc,
-    crate::interpreter::{ClassValue, Interpreter, Value},
+    crate::interpreter::{ClassValue, FnValue, Interpreter, OverloadSet, PtRef, Value},
 };
 
 impl Interpreter {
+    /// クラスから読んだふつうのメソッド（`C.m`）の値: 束縛しない関数（多重定義なら全部の組）。
+    pub(crate) fn unbound_methods(overloads: &[Rc<FnValue>]) -> Value {
+        match overloads {
+            [one] => Value::Function(PtRef::new(one.clone())),
+            many => Value::OverloadedFn(PtRef::new(Rc::new(OverloadSet(many.to_vec())))),
+        }
+    }
+
     /// クラス変数（`static mut` / `const` のクラス変数）に入った**クラス**（フェーズ10 10-18）。
     ///
     /// メソッドが見つからなかったときだけ使う: `Outer.Inner()` / `self.Inner()` は Python では
@@ -87,6 +94,10 @@ impl Interpreter {
                     return Ok(Value::None);
                 }
             }
+            // `gen` メソッド（`C.items(obj)`・open_bugs.md の #93）
+            if let Some(g) = cls.gen_methods.get(method_name) {
+                return self.exec_generator_evaled(g.clone(), evaled, None, true);
+            }
             // クラス変数に入ったクラス（入れ子のクラス・10-18）なら、それを呼ぶ。
             if let Some(v) = Self::class_var_class(&cls, method_name) {
                 return self.call_value_evaled(v, evaled, method_name, None, 0);
@@ -119,10 +130,9 @@ impl Interpreter {
             };
         }
 
-        Err(format!(
-            "TypeError: cannot call instance method '{method_name}' on class '{}' directly; use an instance",
-            cls.name
-        ))
+        // ふつうのメソッドは束縛しない関数で、第 1 引数がインスタンス（`C.m(obj, ..)`・値として読んだ `C.m` を呼ぶのと同じ・
+        // open_bugs.md の #93）
+        self.call_value_evaled(Self::unbound_methods(&overloads), evaled, method_name, None, 0)
     }
 
     /// 静的メソッド・クラスメソッドを**そのクラスの文脈で**呼ぶ（フェーズ10 10-6）。

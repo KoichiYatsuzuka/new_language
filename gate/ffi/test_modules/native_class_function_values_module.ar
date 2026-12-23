@@ -1,5 +1,5 @@
 # native_class_function_values_module.ar — ../native_class_function_values.ar の部品（コンパイル済み）。クラスから読んだ関数の値（`C.m`）を
-# 機械語の関数の中で使う（open_bugs.md の #82）
+# 機械語の関数の中で使う（open_bugs.md の #82）。クラスからメソッドを直接呼ぶ形（`C.plus(c, 5)`・#93）も
 class C:
     let v: int
     class_method fn who(let cls: type[Self]) -> str:
@@ -14,6 +14,11 @@ class C:
         return a + 1
     fn plus(self, let n: int) -> int:
         return self.v + n
+    fn name(self, let suffix: str = "!") -> str:
+        return str(self.v) + suffix
+    gen upto(self, let n: int) -> int:
+        for i in range(n):
+            yield self.v + i
 
 fn f_who() -> str:
     let h = C.who
@@ -56,3 +61,17 @@ fn f_list() -> list[int]:
 
 fn f_ret() -> function[let int]->int:
     return C.one
+
+
+fn f_direct(let n: int) -> int:
+    let c = C(n)
+    return C.plus(c, 5) + C.plus(C(1), n)
+
+fn f_direct_str(let c: C) -> str:
+    return C.name(c) + C.name(c, "?")
+
+fn f_direct_gen(let c: C) -> int:
+    mut t = 0
+    for x in C.upto(c, 3):
+        t += x
+    return t

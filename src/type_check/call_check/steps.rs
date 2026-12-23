@@ -120,6 +120,7 @@ impl TypeChecker {
         func_type: &InferredType,
         func_name: Option<&str>,
         method: Option<&(String, String)>,
+        on_instance: bool,
         arg_data: &[(Option<String>, InferredType)],
     ) {
         // パラメータ型の取得（全引数が位置引数のときのみ・単一シグネチャに限る）。
@@ -129,7 +130,10 @@ impl TypeChecker {
             None
         } else if let Some((cls, method_name)) = method {
             // インスタンスメソッド呼び出し: 単一シグネチャ・非 static のとき self(先頭)を除いて対応付け。
-            if self.registry.is_static_method(cls, method_name) {
+            // クラスから呼ぶ `C.m(obj, ..)` は第 1 引数が `self` なので対応がずれる
+            if self.registry.is_static_method(cls, method_name)
+                || (!on_instance && self.unbound_method_sigs(cls, method_name).is_some())
+            {
                 None
             } else {
                 self.registry.class_methods(cls).and_then(|m| m.get(method_name)).and_then(|sigs| {
@@ -322,7 +326,10 @@ impl TypeChecker {
         // self/cls is passed implicitly; check_self_type_params accounts for the +1
         let ret_ty = match recv {
             Some(_) => self.check_instance_method_call(cls_name, method_name, recv, arg_data, args),
-            None => self.check_self_type_params(cls_name, method_name, arg_data, args),
+            None => match self.check_unbound_method_call(cls_name, method_name, arg_data, args) {
+                Some(ret) => ret,
+                None => self.check_self_type_params(cls_name, method_name, arg_data, args),
+            },
         };
         if recv.is_some() {
             self.mark_trivial_method_bind(cls_name, method_name, arg_data, args, node_id);

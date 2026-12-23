@@ -624,9 +624,9 @@ descriptor be assigned (it calls `__set__`).
 
 ## Mutability Checking at Call Sites
 
-When calling a `function[mut x:T]->R` variable, the argument for the `mut` parameter must be a mutable variable (i.e. `Expr::Ident(name)` where `name` is declared as `mutable=true`). Any other expression → `CallMutParamWithImmutableArg`. This applies to both positional and keyword arguments.
-
-Ordinary named function calls do not check `mut` at the call site (only `function`-typed variables do).
+When calling a `function[mut x:T]->R` variable, the argument for the `mut` parameter must be a mutable variable (i.e. `Expr::Ident(name)` where `name` is declared as `mutable=true`). Any other expression → `CallMutParamWithImmutableArg`. This applies to both positional and keyword arguments. Direct
+calls of functions (`check_call_args`) and methods (`check_method_mut_args`, open_bugs.md #95) follow the same rule through `check_mut_param_arg`;
+a constructor call copies instead. `C.method(obj, ..)` is checked with the receiver as the first argument (`check_unbound_method_call`, #93).
 
 ---
 

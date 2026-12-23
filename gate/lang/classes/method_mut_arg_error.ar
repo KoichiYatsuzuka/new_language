@@ -1,0 +1,43 @@
+# method_mut_arg_error.ar — メソッドの `mut` の仮引数に `let` の変数を渡すのは静的なエラー（open_bugs.md の #95）
+#
+# 対になる正常系: method_mut_arg.ar
+#
+# 以前は関数の呼び出しだけを見ていたので、メソッドでは検査を通り、呼び出し元の `let` の中身が書き換わった。
+
+trait Sink:
+    fn take(self, mut xs: list[int]) -> None:
+        ...
+
+class Inner:
+    let items: list[int]
+
+class C(Sink):
+    let v: int
+    fn take(self, mut xs: list[int]) -> None:
+        xs.append(self.v)
+    static fn st(mut xs: list[int]) -> None:
+        xs.append(9)
+    class_method fn cm(let cls: type[Self], mut xs: list[int]) -> None:
+        xs.append(8)
+    fn over(self, mut xs: list[int]) -> None:
+        xs.append(8)
+    fn over(self, mut s: str) -> None:
+        s += "a"
+
+const K: list[int] = [1]
+let c = C(1)
+let s: Sink = c
+let xs = [1]
+let inner = Inner([1])
+c.take(xs)   # expect: static CallMutParamWithImmutableArg
+c.take(xs=xs)   # expect: static CallMutParamWithImmutableArg
+s.take(xs)   # expect: static CallMutParamWithImmutableArg
+C.st(xs)   # expect: static CallMutParamWithImmutableArg
+C.cm(xs)   # expect: static CallMutParamWithImmutableArg
+C.take(c, xs)   # expect: static CallMutParamWithImmutableArg
+c.over(xs)   # expect: static CallMutParamWithImmutableArg
+c.take(K)   # expect: static CallMutParamWithImmutableArg
+c.take(inner.items)   # expect: static CallMutParamWithImmutableArg
+
+fn inside(let ys: list[int]) -> None:
+    c.take(ys)   # expect: static CallMutParamWithImmutableArg

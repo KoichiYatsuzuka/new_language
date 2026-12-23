@@ -500,7 +500,7 @@ impl TypeChecker {
     /// ⚠ 判定は**パスの根**で行う（`o.f` / `xs[0]` も根の属性を継ぐ・規則 1）。
     /// ⚠ 根が識別子でない式（リテラル・呼び出しの戻り値）は**一時値**で誰とも共有して
     /// いないので通す。ここを弾くと `g([1, 2])` のような正しい呼び出しまで落ちる。
-    fn check_mut_param_arg(
+    pub(super) fn check_mut_param_arg(
         &mut self,
         fname: &str,
         sig: &FnSig,

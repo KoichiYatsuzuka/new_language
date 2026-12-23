@@ -461,11 +461,10 @@ impl Interpreter {
             if cls.class_method_names.contains(attr) {
                 return Ok(crate::interpreter::FnValue::bind(obj.clone(), BoundTarget::Class(overloads.clone())));
             }
-            return Ok(if overloads.len() == 1 {
-                Value::Function(crate::interpreter::PtRef::new(overloads[0].clone()))
-            } else {
-                Value::OverloadedFn(crate::interpreter::PtRef::new(std::rc::Rc::new(crate::interpreter::OverloadSet(overloads.clone()))))
-            });
+            return Ok(Self::unbound_methods(overloads));
+        }
+        if let Some(g) = cls.gen_methods.get(attr) {
+            return Ok(Value::GeneratorFn(crate::interpreter::PtRef::new(g.clone())));
         }
         // Arrow の `C.name`（クラスの名前）は、同じ名前のメンバーが無いときだけ（タスク 6-1）。
         // ⚠ 以前はメンバーより先に見ていたので、Python のクラス属性 `name`（`@property def name`・

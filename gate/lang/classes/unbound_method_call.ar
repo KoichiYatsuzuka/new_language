@@ -1,0 +1,64 @@
+# unbound_method_call.ar — クラスからふつうのメソッドを直接呼ぶ形（`C.m(obj, ..)`・open_bugs.md の #93）
+#
+# 対になる禁止の形: unbound_method_call_error.ar
+#
+# 第 1 引数がインスタンス（CPython と同じ）。以前は文書にあるこの形が個数の静的なエラーで、値として読んだ `C.m` だけが呼べた。
+
+from ...lib.check import check_eq
+
+trait Named:
+    fn label(self) -> str:
+        return "named"
+
+class C(Named):
+    mut v: int
+    fn plus(self, let n: int, let k: int = 0) -> int:
+        return self.v + n + k
+    fn add(mut self, let n: int) -> None:
+        self.v += n
+    fn same(self, let o: Self) -> bool:
+        return self.v == o.v
+    fn over(self, let n: int) -> str:
+        return "int"
+    fn over(self, let n: str) -> str:
+        return "str"
+    gen it(self, let n: int) -> int:
+        for i in range(n):
+            yield self.v + i
+    fn many(self, let ...: int) -> int:
+        if local::args is not None:
+            return len(local::args) + self.v
+        return self.v
+    fn in_method(self) -> int:
+        return C.plus(self, 100) + Self.plus(self, 1000)
+
+mut c = C(1)
+let r: int = C.plus(c, 4)
+check_eq(r, 5, "positional argument")
+check_eq(C.plus(c, n=5), 6, "keyword argument")
+check_eq(C.plus(c, 1, k=2), 4, "default argument")
+C.add(c, 10)
+check_eq(c.v, 11, "a mut self method changes the instance")
+check_eq(C.same(c, c), True, "Self parameter")
+check_eq([C.over(c, 1), C.over(c, "a")], ["int", "str"], "overloads")
+check_eq(C.many(c, ... = 1, 2), 13, "variadic")
+check_eq(C.label(c), "named", "method of a trait")
+check_eq(c.in_method(), 1122, "from inside a method")
+check_eq([C.plus(x, 1) for x in [C(1), C(2)]], [2, 3], "in a comprehension")
+
+# `gen` メソッド（直接と、値として読んだもの）
+check_eq([x for x in C.it(c, 3)], [11, 12, 13], "generator method")
+let it = C.it
+check_eq([x for x in it(c, 2)], [11, 12], "generator method as a value")
+
+# `new_type` とテンプレートの具体化
+new_type D: C
+check_eq(D.plus(D(5), 1), 6, "new_type")
+
+class Box[T]:
+    let item: T
+    fn get(self) -> T:
+        return self.item
+
+let item: int = Box[int].get(Box[int](3))
+check_eq(item, 3, "template instance")

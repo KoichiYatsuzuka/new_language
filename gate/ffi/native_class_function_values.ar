@@ -5,10 +5,11 @@ from ..lib.check import check_eq, check_compiled
 
 import .test_modules.native_class_function_values_module as m
 
-check_compiled([str(m.f_who), str(m.f_add), str(m.f_mk), str(m.f_s), str(m.f_plus), str(m.f_pass), str(m.f_map), str(m.f_list), str(m.f_ret)],
+check_compiled([str(m.f_who), str(m.f_add), str(m.f_mk), str(m.f_s), str(m.f_plus), str(m.f_pass), str(m.f_map), str(m.f_list), str(m.f_ret),
+    str(m.f_direct), str(m.f_direct_str), str(m.f_direct_gen)],
     ["<native function 'f_who'>", "<native function 'f_add'>", "<native function 'f_mk'>", "<native function 'f_s'>",
         "<native function 'f_plus'>", "<native function 'f_pass'>", "<native function 'f_map'>", "<native function 'f_list'>",
-        "<native function 'f_ret'>"], "functions that read a function from a class are compiled")
+        "<native function 'f_ret'>", "<native function 'f_direct'>", "<native function 'f_direct_str'>", "<native function 'f_direct_gen'>"], "functions that read a function from a class are compiled")
 
 check_eq(m.f_who(), "C", "the class is bound")
 check_eq(m.f_add(1), 13, "default argument")
@@ -22,3 +23,9 @@ check_eq(m.f_ret()(3), 103, "returned from a compiled function")
 let add = m.C.add
 check_eq(add(5), 15, "read from outside the module")
 check_eq(m.apply(m.C.one, 6), 106, "passed from outside the module")
+
+# クラスからメソッドを直接呼ぶ（#93）
+check_eq(m.f_direct(2), 10, "C.plus(c, 5)")
+check_eq(m.f_direct_str(m.C(4)), "4!4?", "default argument")
+check_eq(m.f_direct_gen(m.C(4)), 15, "a generator method")
+check_eq(m.C.plus(m.C(4), 1), 5, "from outside the module")
