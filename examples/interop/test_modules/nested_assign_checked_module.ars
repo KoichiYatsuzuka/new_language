@@ -14,11 +14,14 @@ class N:
 class Q:
     mut x: float
     mut y: float
-    fn __init__(mut self, x: float) -> None:
+    fn __init__(mut self, x: float, mut out: list[Q]) -> None:
         ...
     fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
+
+fn partial_q(x: float) -> Q:
+    ...
 
 class K:
     mut n: int

@@ -13,6 +13,7 @@ use {
 mod branches;
 mod assign;
 mod functions;
+mod field_init;
 mod field_types;
 mod bindings;
 mod fallthrough;

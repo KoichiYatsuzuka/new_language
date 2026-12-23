@@ -1,0 +1,126 @@
+# init_assigns_fields_error.ar — `__init__` に、フィールドへ代入しないまま終わる経路がある（open_bugs.md の #21・2026-12-23）
+#
+# 正しい形は `init_assigns_fields.ar`。エラーは `__init__` の定義の行に出る。
+trait Named:
+    let name: str
+
+# trait のフィールド
+class A(Named):
+    let y: int
+    fn __init__(mut self, let y: int) -> None:  # expect: static FieldsNotInitialized
+        self.y = y
+
+# `if` の片方だけ
+class B:
+    mut m: int
+    mut n: int
+    fn __init__(mut self, let c: bool) -> None:  # expect: static FieldsNotInitialized
+        if c:
+            self.m = 1
+        self.n = 1
+
+# 途中の `return`
+class C:
+    mut m: int
+    mut n: int
+    fn __init__(mut self, let c: bool) -> None:  # expect: static FieldsNotInitialized
+        self.m = 1
+        if c:
+            return
+        self.n = 1
+
+# 呼んだメソッドの中の代入は数えない
+class D:
+    mut m: int
+    fn setup(mut self) -> None:
+        self.m = 3
+    fn __init__(mut self) -> None:  # expect: static FieldsNotInitialized
+        self.setup()
+
+# `for` の本体は回らないことがある
+class E:
+    mut m: int
+    fn __init__(mut self, let xs: list[int]) -> None:  # expect: static FieldsNotInitialized
+        for x in xs:
+            self.m = x
+
+# `except` へ移った経路
+class F:
+    mut m: int
+    fn __init__(mut self, let n: int) -> None:  # expect: static FieldsNotInitialized
+        try:
+            self.m = 10 // n
+        except ZeroDivisionError:
+            print("zero")
+
+# 網羅していない `match`
+class G:
+    mut m: int
+    fn __init__(mut self, let n: int) -> None:  # expect: static FieldsNotInitialized
+        match n:
+            case 1:
+                self.m = 1
+            case 2:
+                self.m = 2
+
+# `while` の本体
+class H:
+    mut m: int
+    fn __init__(mut self, let n: int) -> None:  # expect: static FieldsNotInitialized
+        while n < 3:
+            self.m = 1
+
+# 代入の前の `break`
+class I:
+    mut m: int
+    fn __init__(mut self, let n: int) -> None:  # expect: static FieldsNotInitialized
+        while True:
+            if n > 3:
+                break
+            self.m = 1
+
+# 式の中の `break`
+class J:
+    mut m: int
+    fn __init__(mut self, let n: int) -> None:  # expect: static FieldsNotInitialized
+        while True:
+            let k = if n > 3->int:
+                break
+            else:
+                self.m = 1
+                block_return 1
+            print(k)
+
+# `and` の右辺は評価しないことがある
+class K:
+    mut m: int
+    fn __init__(mut self, let n: int) -> None:  # expect: static FieldsNotInitialized
+        fn inner() -> int:
+            return 1
+        let b = n > 0 and block->bool:
+            self.m = 1
+            block_return True
+        print(b, inner())
+
+# オーバーロードの 1 つ
+class N:
+    mut m: int
+    fn __init__(mut self, let n: int) -> None:  # expect: static FieldsNotInitialized
+        pass
+    fn __init__(mut self, let s: str) -> None:
+        self.m = 1
+
+# 例外クラスの `message`
+class MyErr(Error):
+    let num: int
+    fn __init__(mut self, let num: int) -> None:  # expect: static FieldsNotInitialized
+        self.num = num
+
+# テンプレートのクラス
+class Box[T]:
+    mut v: T
+    mut n: int
+    fn __init__(mut self, let v: T, let k: str) -> None:  # expect: static FieldsNotInitialized
+        self.v = v
+
+let b = Box[int](3, "a")

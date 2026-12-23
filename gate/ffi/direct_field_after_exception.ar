@@ -21,7 +21,7 @@ fn check(let label: str, let got: float, let want: float) -> None:
     emit([str(label + " OK")])
 
 # エラーになる呼び出しを走らせ、エラーの文面を返す（エラーにならなければ raise する）
-mut a = m.P(5.0)
+mut a = m.partial_p(5.0)
 mut msg = ""
 try:
     m.after_read(a)
@@ -32,7 +32,7 @@ if msg == "":
 emit([str("after_read raised: " + msg)])
 check("after_read does not write after the error", a.y, 1.0)
 
-mut b = m.P(5.0)
+mut b = m.partial_p(5.0)
 msg = ""
 try:
     m.after_index(b, [1, 2])
@@ -43,7 +43,7 @@ if msg == "":
 emit([str("after_index raised: " + msg)])
 check("after_index does not write after the error", b.y, 1.0)
 
-mut c = m.P(5.0)
+mut c = m.partial_p(5.0)
 msg = ""
 try:
     let w = m.after_index_read(c, [1, 2])
@@ -53,7 +53,7 @@ if msg == "":
     raise ValueError("after_index_read: expected an IndexError")
 check("after_index_read does not write after the error", c.y, 1.0)
 
-mut d = m.P(5.0)
+mut d = m.partial_p(5.0)
 msg = ""
 try:
     d.bump(1.0)
@@ -64,12 +64,12 @@ if msg == "":
 emit([str("bump raised: " + msg)])
 check("bump keeps the write before the error only", d.y, 6.0)
 
-mut e2 = m.P(5.0)
+mut e2 = m.partial_p(5.0)
 check("no_error writes as before", m.no_error(e2, [1, 2]), 3.5)
 check("no_error leaves y", e2.y, 3.5)
 check("no_error leaves x", e2.x, 0.5)
 
-mut f = m.P(5.0)
+mut f = m.partial_p(5.0)
 msg = ""
 try:
     m.after_call(f)
@@ -80,11 +80,11 @@ if msg == "":
 check("after_call does not write after the error", f.y, 1.0)
 
 # 2 つ目の要素は x を持たない: 1 つ目だけ書き、2 つ目と 3 つ目は書かない（VM は 2 つ目で例外を投げる）
-mut g0 = m.P(5.0)
+mut g0 = m.partial_p(5.0)
 g0.x = 1.0
-mut g2 = m.P(5.0)
+mut g2 = m.partial_p(5.0)
 g2.x = 3.0
-mut gs: list[m.P] = [g0, m.P(5.0), g2]
+mut gs: list[m.P] = [g0, m.partial_p(5.0), g2]
 msg = ""
 try:
     m.loop_after_error(gs)

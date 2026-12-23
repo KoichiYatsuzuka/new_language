@@ -65,8 +65,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/tests.rs": {
-   "max": 6420,
-   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +87: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 6423,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +87: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。2026-12-23 に +3: open_bugs.md の #21（テストの元を、全部のフィールドに代入する形へ）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   }
  },
  "fn": {
@@ -339,8 +339,8 @@
    "reason": "依存型: 記号の表 1 つ。整数の記号（terms.rs）と値の番号（codes.rs）が、同じ表の記号を互いに使う。要素の中の長さで増えた分を含む。関数の答えの記号（フェーズ 9）で増えた分を含む"
   },
   "TypeChecker": {
-   "max": 12935,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）"
+   "max": 13043,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）。2026-12-23 に +108: open_bugs.md の #21（`__init__` の代入の確かめ・`field_init.rs`）・#7（`list` のメソッドの引数）"
   }
  },
  "cycle": {

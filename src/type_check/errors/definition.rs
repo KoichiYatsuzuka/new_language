@@ -43,6 +43,15 @@ pub enum DefinitionError {
         class_name: String,
         field_name: String,
     },
+    /// `__init__` が、フィールドに代入しないまま終わる経路を持つ（open_bugs.md の #21・利用者の決定 2026-12-23）。以前は静的に通り、
+    /// 読んだときの `AttributeError` だった。
+    FieldsNotInitialized {
+        class_name: String,
+        /// 代入しない経路のあるフィールド（trait のものは `Trait.f`）。
+        fields: Vec<String>,
+        /// 代入しないまま終わるのが `return` なら、その行（本体の終わりなら `None`）。
+        return_line: Option<usize>,
+    },
     /// 型／トレイト本体のメンバーに `!装飾子` が付いたまま残っている（タスク 1-4）。
     ///
     /// ⚠⚠ **黙って無視してはいけない。** 本体の文は実行時に 1 文ずつ `exec` を通らないので、
@@ -97,6 +106,7 @@ impl DefinitionError {
             Self::ProtocolConformanceFailed { .. } => "ProtocolConformanceFailed",
             Self::VirtualMethodInClass { .. } => "VirtualMethodInClass",
             Self::SelfReferentialField { .. } => "SelfReferentialField",
+            Self::FieldsNotInitialized { .. } => "FieldsNotInitialized",
             Self::UnexpandedMemberDecorator { .. } => "UnexpandedMemberDecorator",
             Self::TraitConformanceFailed { .. } => "TraitConformanceFailed",
             Self::ProtocolInheritance { .. } => "ProtocolInheritance",
@@ -124,6 +134,13 @@ impl DefinitionError {
                 "field {} of class {} cannot hold {} by value (the structure would be infinitely nested); wrap it — {} or {} — so the nesting can terminate",
                 hl_q(field_name), hl_q(class_name), hl_q(class_name),
                 hl_q(&format!("Option[{class_name}]")), hl_q(&format!("list[{class_name}]"))
+            ),
+            Self::FieldsNotInitialized { class_name, fields, return_line } => format!(
+                "{} of class {} can finish{} without assigning {}; assign every field on every path (assignments in a method it calls do not count; declare a value that is set later as {})",
+                hl_bt("__init__"), hl_q(class_name),
+                return_line.map_or(String::new(), |l| format!(" (at the {} on line {l})", hl_bt("return"))),
+                fields.iter().map(|f| hl_q(f)).collect::<Vec<_>>().join(", "),
+                hl_bt("Option[T]")
             ),
             Self::UnexpandedMemberDecorator { type_name, decorator } => format!(
                 "decorator {} on a member of {} was not expanded (the compile-time expander does not run in the REPL or the debugger, and a module that uses metafunctions must be imported at the top level)",

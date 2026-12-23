@@ -29,16 +29,24 @@ class Counter:
     fn nested(mut self) -> None:
         self.hits += self.bump_twice()
 
-# `__init__` が `hits` を書かない: 複合代入の読み出しが今までどおりのエラーになる
+# `partial_half` が返す値は `hits` を持たない: 複合代入の読み出しが今までどおりのエラーになる。
+# 途中の値は、`__init__` の中で自分を `out` に写して作る（`__init__` は全部のフィールドに代入する決まり・open_bugs.md の #21）
 class Half:
     mut name: str
     mut hits: int
 
-    fn __init__(mut self, let name: str) -> None:
+    fn __init__(mut self, let name: str, mut out: list[Half]) -> None:
         self.name = name
+        out.append(self)
+        self.hits = 0
 
     fn bump(mut self) -> None:
         self.hits += 1
+
+fn partial_half(let name: str) -> Half:
+    mut out: list[Half] = []
+    let whole = Half(name, out)
+    return out[0]
 
 # private のフィールド（ポインタは取らない・従来の経路）
 class Secret:

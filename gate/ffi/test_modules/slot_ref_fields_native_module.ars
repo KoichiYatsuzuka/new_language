@@ -35,7 +35,7 @@ class Rec:
 class Partial:
     mut xs: list[float]
     mut name: str
-    fn __init__(mut self, fill: bool) -> None:
+    fn __init__(mut self, mut out: list[Partial]) -> None:
         ...
     fn push(mut self, v: float) -> None:
         ...
@@ -72,10 +72,13 @@ class Bag:
         ...
 
 
+fn partial(fill: bool) -> Partial:
+    ...
+
 class LazyBag:
     mut items: list[Item]
     mut names: list[str]
-    fn __init__(mut self, fill: bool) -> None:
+    fn __init__(mut self, mut out: list[LazyBag]) -> None:
         ...
     fn total(self) -> float:
         ...
@@ -98,4 +101,7 @@ fn push_all(mut rs: list[Rec], v: float) -> None:
     ...
 
 fn appended(r: Rec, suffix: str) -> str:
+    ...
+
+fn lazy_bag(fill: bool) -> LazyBag:
     ...

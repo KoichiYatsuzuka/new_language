@@ -51,19 +51,27 @@ class Holder:
         self.body.mass += 0.5
         return before * 100.0 + self.body.mass
 
-# 宣言の後で値を入れる（`__init__` の途中は未初期化）
+# 宣言の後で値を入れる。`late_value(False)` が返す値は `x` を持たない。
+# 途中の値は、`__init__` の中で自分を `out` に写して作る（`__init__` は全部のフィールドに代入する決まり・open_bugs.md の #21）
 class Late:
     mut tag: str
     mut x: float
     mut n: int
 
-    fn __init__(mut self, let ready: bool) -> None:
+    fn __init__(mut self, mut out: list[Late]) -> None:
         self.tag = "late"
         self.n = 3
         self.n += 1
-        if ready:
-            self.x = 1.5
-            self.x = self.x + float(self.n)
+        out.append(self)
+        self.x = 1.5
+        self.x = self.x + float(self.n)
+
+fn late_value(let ready: bool) -> Late:
+    mut out: list[Late] = []
+    let whole = Late(out)
+    if ready:
+        return whole
+    return out[0]
 
 class Hidden:
     mut tag: str

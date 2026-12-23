@@ -33,11 +33,14 @@ class B:
 class P:
     mut x: float
     mut y: float
-    fn __init__(mut self, x: float) -> None:
+    fn __init__(mut self, x: float, mut out: list[P]) -> None:
         ...
     fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
+
+fn partial_p(x: float) -> P:
+    ...
 
 class Bp:
     mut name: str

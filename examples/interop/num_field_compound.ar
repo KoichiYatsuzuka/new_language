@@ -28,7 +28,7 @@ for r in range(3):
     mut d = m.Counter("d", 0, 0.0)
     check("the right-hand side runs first", float(m.run_nested(d, 3)), 33.0)
 
-    mut h = m.Half("h")
+    mut h = m.partial_half("h")
     mut msg = ""
     try:
         let k = m.run_half(h, 3)

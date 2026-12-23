@@ -92,7 +92,8 @@ Config.call_count += 1
 
 **初期値の規則**:
 - `const` のフィールド → 初期値が必須。`static mut` → 初期値を書ける
-- `mut` / `let` のフィールド → 初期値は書けない（静的エラー `FieldDefaultNotAllowed`）。`__init__` で入れます
+- `mut` / `let` のフィールド → 初期値は書けない（静的エラー `FieldDefaultNotAllowed`）。`__init__` で必ず入れます
+  （[自分で書く `__init__`](#自分で書く-__init__-全部のフィールドに代入する)）
 - フィールドの型に自分のクラスをそのまま書くことはできません（`SelfReferentialField`）。`Option[Node]` / `list[Node]` は書けます
 
 **メンバーは裸の名前では読めない**（`implementation_plans/name_scope_plan.md` の 1-3）。フィールド・`const`・`static mut`・
@@ -160,6 +161,43 @@ let v = Vec3(1.0, 2.0, 3.0)
 - `mut` の引数は呼ぶ側の値を共有するので、型を広げて受けない: `mut dogs: list[HasN]` へ `[Dog(5)]`（`list[Dog]`）、
   `mut length: float` へ new_type の `Meter` の値は静的なエラー（`CallArgTypeMismatch`）。宣言した型の値を渡すか、`let` の
   フィールドにする（`let` の引数は今までどおり広げて受ける）。
+
+---
+
+## 自分で書く `__init__`: 全部のフィールドに代入する
+
+`__init__` は、**どの経路で終わっても、`let` / `mut` のフィールド全部に代入していなければなりません**（trait から継承した
+フィールドと、例外クラスの `Error` の `message` も）。代入しないまま終わる経路があると静的なエラー `FieldsNotInitialized` です
+（open_bugs.md の #21・2026-12-23 の決定）。フィールドは宣言した型の値を必ず持つので、読んだときに無いことはありません。
+
+```ar
+class Reader:
+    let path: str
+    mut size: int
+    mut last: Option[str]              # 後から入れる値は Option で宣言し、None で始める
+
+    fn __init__(mut self, let path: str, let small: bool) -> None:
+        self.path = path
+        self.last = None
+        if small:
+            self.size = 10
+        else:
+            self.size = 1000           # この else が無いと FieldsNotInitialized: 'size'
+```
+
+代入と数えるのは、`__init__` の本体に書いた `self.f = ..` と `self::Trait.f = ..` です。
+
+- **呼んだメソッド・関数の中の代入は数えません**（`self.reset()` だけの `__init__` はエラー）。`__init__` を読むだけで決まるようにするためです。
+  メソッドの結果を使うなら `self.size = self.initial_size()` のように代入を書きます。
+- `if` は全部の分岐（`else` を含む）、`match` は全部のアームで代入していれば数えます。網羅していない `match` は、どのアームにも
+  入らない経路も見ます。
+- `for` / `while` の本体は 1 回も回らないことがあるので数えません。`while True:` は、抜ける `break` までの代入を数えます。
+- `try` の本体の代入は、`except` へ移った経路では数えません（両方で代入するか、`finally` で代入する）。
+- `raise` で終わる経路はオブジェクトを作らないので見ません。
+- 複合代入（`self.n += 1`）は、先に読むので代入と数えません。
+
+⚠ `__init__` の途中で、まだ代入していないフィールドを読む（`self.a = self.b` の後で `self.b = 1`）、途中の `self` を関数へ渡す・
+コンテナに入れる形は静的に止まりません。無いフィールドを読むと実行時の `AttributeError` です（open_bugs.md の #67）。
 
 ---
 

@@ -42,6 +42,8 @@ class Partial:
     fn __init__(mut self, let v: float) -> None:
         self.label = "p"
         fill(self, v)
+        # 代入と数えるのは `__init__` に書いたものだけなので、同じ値を入れ直す
+        self.a = self.a
         self.n = int(self.a) + 1
 
 class Unset:

@@ -168,7 +168,8 @@ print(KeyError("k"))            # 'k'（KeyError は引数 1 つのとき repr�
   - ⚠ `open` の 5 種類（無い・権限・ある・ディレクトリ・ディレクトリでない）のほかの失敗は `IOError` で、errno は OS の
     番号（Windows では Win32 の番号）、文言は OS の文言です（CPython は C の errno の `OSError`）。
 - `Error` を実装した利用者の例外（`class MyErr(Error)`）は `args` を持たず、`str(e)` / `print(e)` は `message`、
-  `repr(e)` は `MyErr('bad value')` の形です（メッセージが無ければ `str(e)` は空文字列）。
+  `repr(e)` は `MyErr('bad value')` の形です（メッセージが空なら `str(e)` は空文字列）。自分で書いた `__init__` は `message` にも
+  必ず代入します（`FieldsNotInitialized`・[06_classes_traits.md](06_classes_traits.md) の「自分で書く `__init__`」）。
 - `__str__` / `__repr__` を定義すればそれが優先します（`implementation_plans/ffi_value_exchange_plan.md` 7-3。
   以前は `<ValueError object at 0x…>` で、アドレスが実行のたびに変わりました）。
 

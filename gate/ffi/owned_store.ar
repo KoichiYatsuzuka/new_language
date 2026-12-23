@@ -30,8 +30,8 @@ check_eq([float(c.hits), c.pos.x, c.pos.y], [1.0, 5.0, 6.0], "no store after the
 m.store_then_fail(c, 1)
 check_eq([float(c.hits), c.pos.x, c.pos.y], [2.0, 2.0, 0.0], "the store without an error")
 
-mut z = m.Lazy("z")
-check_eq(m.fill_lazy(z, 4.0), 4.0, "a store into a field __init__ left empty")
+mut z = m.partial_lazy("z")
+check_eq(m.fill_lazy(z, 4.0), 4.0, "a store into an empty field")
 check_eq(z.pos.x, 4.0, "the stored child is seen by the VM")
 check_eq(m.fill_lazy(z, 6.0), 6.0, "a second store into the now filled field")
 

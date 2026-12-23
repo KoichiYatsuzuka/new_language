@@ -812,6 +812,7 @@ design and measurements: `implementation_logs/dependent_types_log.md`.
 
 ## What the Type Checker Does NOT Check
 
+| `FieldsNotInitialized { class_name, fields, return_line }` | A user-written `__init__` can finish (end of the body or a `return`) without assigning a `let` / `mut` field — own, trait's, or `Error.message` (`stmt/check/field_init.rs`, open_bugs.md #21). Only `self.f = ..` / `self::T.f = ..` written in `__init__` count; paths ending in `raise` are ignored |
 - **Return type correctness** — the checker records the return type annotation but does not verify that returned values match it.
 - **Subscript types** — `a[i]` always yields `Unresolved`.
 - **Attribute types beyond `Namespace`** — `obj.field` on a `NamedInstance` yields `Unresolved` (except access-control and immutability checks still run).

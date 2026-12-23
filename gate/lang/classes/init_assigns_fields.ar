@@ -1,0 +1,136 @@
+# init_assigns_fields.ar — `__init__` は、どの経路で終わっても全部のフィールドに代入する（open_bugs.md の #21・2026-12-23）
+#
+# 代入しないまま終わる経路があれば静的なエラー（`init_assigns_fields_error.ar`）。ここは、どの経路でも代入している形が通ることを見る。
+# 結果はコードの中で確かめる（gate/README.md 2 節）。
+from ...lib.check import check_eq
+
+# trait のフィールドは `self::Trait.f` でも `self.f` でも代入できる
+trait Named:
+    let name: str
+
+class A(Named):
+    let y: int
+    mut z: Option[int]
+    fn __init__(mut self, let y: int) -> None:
+        self::Named.name = "a"
+        self.y = y
+        self.z = None
+
+class Plain(Named):
+    fn __init__(mut self) -> None:
+        self.name = "plain"
+
+enum Color:
+    RED
+    GREEN
+
+# 網羅した `match`・全部の分岐がある `if`・`raise` で終わる経路
+class M:
+    mut a: int
+    mut b: int
+    fn __init__(mut self, let c: Color, let n: int) -> None:
+        match c:
+            case Color.RED:
+                self.a = 1
+            case Color.GREEN:
+                self.a = 2
+        if n > 3:
+            raise ValueError("big")
+        elif n > 2:
+            self.b = 1
+        else:
+            self.b = 2
+
+# `while True:` は抜ける `break` までの代入を数える
+class L:
+    mut a: int
+    fn __init__(mut self, let n: int) -> None:
+        mut i = 0
+        while True:
+            i += 1
+            if i > n:
+                self.a = i
+                break
+
+# `try` と `except` の両方で代入する・`finally` で代入する
+class T:
+    mut a: int
+    mut b: int
+    fn __init__(mut self, let n: int) -> None:
+        try:
+            self.a = 10 // n
+        except ZeroDivisionError:
+            self.a = 0
+        finally:
+            self.b = 1
+
+# 文の値にした `if` 式と、`block_return` で抜ける `block:` 文
+class E:
+    mut a: int
+    mut b: int
+    fn __init__(mut self, let n: int) -> None:
+        let k = if n > 0->int:
+            self.a = 1
+            block_return 1
+        else:
+            self.a = 3
+            block_return 2
+        block:
+            if n == 5:
+                self.b = 5
+                block_return None
+            self.b = k
+
+# `finally` の代入は、`return` で抜ける経路にも入る
+class R:
+    mut a: int
+    mut b: int
+    fn __init__(mut self, let n: int) -> None:
+        try:
+            self.b = 1
+            if n > 1:
+                return
+        finally:
+            self.a = 3
+
+# 代入の後の `return`
+class Q:
+    mut a: int
+    fn __init__(mut self, let n: int) -> None:
+        self.a = n
+        return
+
+# 例外クラスは `message` にも代入する
+class MyErr(Error):
+    let num: int
+    fn __init__(mut self, let num: int) -> None:
+        self.message = "number " + str(num)
+        self.num = num
+
+# テンプレートのクラス
+class Box[T]:
+    mut v: T
+    mut n: int
+    fn __init__(mut self, let v: T, let k: str) -> None:
+        self.v = v
+        self.n = len(k)
+
+fn too_big() -> str:
+    try:
+        let m = M(Color.RED, 9)
+        return "made"
+    except ValueError as e:
+        return e.message
+
+let a = A(1)
+check_eq([a.name, a::Named.name, Plain().name], ["a", "a", "plain"], "trait fields")
+check_eq([a.y, a.z], [1, None], "own fields")
+check_eq([M(Color.RED, 1).a, M(Color.GREEN, 3).a, M(Color.RED, 1).b, M(Color.RED, 3).b], [1, 2, 2, 1], "if and match")
+check_eq(too_big(), "big", "a path that raises")
+check_eq(L(3).a, 4, "while True")
+check_eq([T(0).a, T(5).a, T(0).b, T(5).b], [0, 2, 1, 1], "try and finally")
+check_eq([E(5).a, E(5).b, E(1).b, E(-1).a, E(-1).b], [1, 5, 1, 3, 2], "expression blocks")
+check_eq([R(5).a, R(5).b, R(0).a], [3, 1, 3], "finally runs before return")
+check_eq(Q(2).a, 2, "return after the assignments")
+check_eq([MyErr(3).message, str(MyErr(4).num)], ["number 3", "4"], "Error.message")
+check_eq([Box[int](3, "ab").v, Box[int](3, "ab").n], [3, 2], "a template class")

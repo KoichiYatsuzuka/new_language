@@ -1,0 +1,24 @@
+# init_assigns_fields_error.ar — `__init__` に、フィールドへ代入しないまま終わる経路がある
+#
+# 期待されるエラー（静的・FieldsNotInitialized）: Account と Settings の `__init__` の行に 1 つずつ
+# 直し方は init_assigns_fields.ar（どの経路でも代入する・あとで決まる値は `Option[T]` にして `None` を入れる）。
+
+class Account:
+    let owner: str
+    mut balance: int
+
+    fn __init__(mut self, let owner: str, let first: int) -> None:   # ⛔ first <= 0 のとき balance が無い
+        self.owner = owner
+        if first > 0:
+            self.balance = first
+
+class Settings:
+    mut width: int
+
+    fn reset(mut self) -> None:
+        self.width = 80
+
+    fn __init__(mut self) -> None:                                   # ⛔ 呼んだメソッドの中の代入は数えない
+        self.reset()
+
+print(Account("Mia", 0).owner, Settings().width)

@@ -59,14 +59,16 @@ class Rec:
             s += e
         return s
 
+# `partial(False)` が返す値は `xs` も `name` も持たない。
+# 途中の値は、`__init__` の中で自分を `out` に写して作る（`__init__` は全部のフィールドに代入する決まり・open_bugs.md の #21）
 class Partial:
     mut xs: list[float]
     mut name: str
 
-    fn __init__(mut self, let fill: bool) -> None:
-        if fill:
-            self.xs = [1.0]
-            self.name = "p"
+    fn __init__(mut self, mut out: list[Partial]) -> None:
+        out.append(self)
+        self.xs = [1.0]
+        self.name = "p"
 
     fn push(mut self, let v: float) -> None:
         self.xs.append(v)
@@ -122,14 +124,22 @@ class Bag:
             k += 1
         return k
 
+fn partial(let fill: bool) -> Partial:
+    mut out: list[Partial] = []
+    let whole = Partial(out)
+    if fill:
+        return whole
+    return out[0]
+
+# `lazy_bag(False)` が返す値は `items` も `names` も持たない
 class LazyBag:
     mut items: list[Item]
     mut names: list[str]
 
-    fn __init__(mut self, let fill: bool) -> None:
-        if fill:
-            self.items = [Item(1.5)]
-            self.names = ["q"]
+    fn __init__(mut self, mut out: list[LazyBag]) -> None:
+        out.append(self)
+        self.items = [Item(1.5)]
+        self.names = ["q"]
 
     fn total(let self) -> float:
         mut s = 0.0
@@ -170,3 +180,10 @@ fn appended(let r: Rec, let suffix: str) -> str:
     mut s = "x"
     s += r.name
     return s + suffix + r.name
+
+fn lazy_bag(let fill: bool) -> LazyBag:
+    mut out: list[LazyBag] = []
+    let whole = LazyBag(out)
+    if fill:
+        return whole
+    return out[0]

@@ -21,13 +21,16 @@ class Tag:
 class Partial:
     mut name: str
     mut n: int
-    fn __init__(mut self, fill: bool) -> None:
+    fn __init__(mut self, mut out: list[Partial]) -> None:
         ...
     fn label(self) -> str:
         ...
     fn __init__(mut self, mut name: str, mut n: int) -> None:
         ...
 
+
+fn partial(fill: bool) -> Partial:
+    ...
 
 fn word(k: int) -> str:
     ...

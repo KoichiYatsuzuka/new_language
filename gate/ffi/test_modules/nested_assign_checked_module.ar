@@ -15,13 +15,21 @@ class V:
 class N:
     mut n: int
 
-# `__init__` が `y` を書かない
+# `partial_q` が返す値は `y` を持たない。
+# 途中の値は、`__init__` の中で自分を `out` に写して作る（`__init__` は全部のフィールドに代入する決まり・open_bugs.md の #21）
 class Q:
     mut x: float
     mut y: float
 
-    fn __init__(mut self, let x: float) -> None:
+    fn __init__(mut self, let x: float, mut out: list[Q]) -> None:
         self.x = x
+        out.append(self)
+        self.y = 0.0
+
+fn partial_q(let x: float) -> Q:
+    mut out: list[Q] = []
+    let whole = Q(x, out)
+    return out[0]
 
 # `tag` があるので raw レイアウトでない（メソッドはガード付きで直接呼ぶ・外れたら名前で呼ぶ）
 class K:
@@ -47,7 +55,7 @@ class H:
     mut name: str
 
 fn fresh() -> H:
-    return H(V(1.0, 2.0), V(0.5, 0.25), N(3), Q(1.5), K(0, "a"), "h")
+    return H(V(1.0, 2.0), V(0.5, 0.25), N(3), partial_q(1.5), K(0, "a"), "h")
 
 # `h.k` に別の値を入れる（`mustbe K` は名前で照合するので、本体の同じ名前のクラスも通る・known_bugs.md #30）
 fn put_k(mut h: H, let x: Any) -> None:

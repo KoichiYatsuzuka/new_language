@@ -31,14 +31,14 @@ check_eq(m.direct_lens(tags[0], -1), [2, 5, 3, 3, 0, 4], "a function's early ret
 check_eq([m.renamed_len(tags[1], "ñü"), tags[1].name], [3, "ñü"], "len of a mut self method")
 
 # ④ 初期化していないスロットは今までと同じエラー
-check_eq([m.partial_len(m.Partial(True)), m.partial_name_len(m.Partial(True))], [3, 3], "initialized fields of a class with __init__")
+check_eq([m.partial_len(m.partial(True)), m.partial_name_len(m.partial(True))], [3, 3], "initialized fields of a class with __init__")
 mut errs: list[str] = []
 try:
-    let n = m.partial_len(m.Partial(False))
+    let n = m.partial_len(m.partial(False))
 except AttributeError as e:
     errs.append("label")
 try:
-    let n = m.partial_name_len(m.Partial(False))
+    let n = m.partial_name_len(m.partial(False))
 except AttributeError as e:
     errs.append("concat")
 check_eq(errs, ["label", "concat"], "uninitialized slot fields raise AttributeError")

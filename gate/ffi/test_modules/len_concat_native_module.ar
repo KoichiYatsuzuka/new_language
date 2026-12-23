@@ -32,17 +32,26 @@ class Tag:
         self.name = s
         return self.name + "!"
 
+# `partial(False)` が返す値は `name` を持たない。
+# 途中の値は、`__init__` の中で自分を `out` に写して作る（`__init__` は全部のフィールドに代入する決まり・open_bugs.md の #21）
 class Partial:
     mut name: str
     mut n: int
 
-    fn __init__(mut self, let fill: bool) -> None:
-        if fill:
-            self.name = "p"
+    fn __init__(mut self, mut out: list[Partial]) -> None:
         self.n = 7
+        out.append(self)
+        self.name = "p"
 
     fn label(let self) -> str:
         return self.name + "?" + str(self.n)
+
+fn partial(let fill: bool) -> Partial:
+    mut out: list[Partial] = []
+    let whole = Partial(out)
+    if fill:
+        return whole
+    return out[0]
 
 fn word(let k: int) -> str:
     return "w" + str(k)

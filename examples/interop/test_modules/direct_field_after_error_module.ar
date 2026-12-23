@@ -3,17 +3,26 @@
 # どの関数も、レシーバのポインタを覚えてから（最初の書き込み）、エラーになる読み出しをして、同じレシーバへもう一度書く。
 # エラーの後の書き込みは走らないこと（VM はエラーで例外を投げ、その後の文を実行しない）。
 
+# `partial_p` が返す値は `x` を持たない。
+# 途中の値は、`__init__` の中で自分を `out` に写して作る（`__init__` は全部のフィールドに代入する決まり・open_bugs.md の #21）
 class P:
     mut x: float
     mut y: float
 
-    fn __init__(mut self, let y: float) -> None:
+    fn __init__(mut self, let y: float, mut out: list[P]) -> None:
         self.y = y
+        out.append(self)
+        self.x = 0.0
 
     # `self.x` はまだ書かれていない: 2 つ目の文の読み出しがエラーになる
     fn bump(mut self, let s: float) -> None:
         self.y = self.y + s
         self.y = self.x + s
+
+fn partial_p(let y: float) -> P:
+    mut out: list[P] = []
+    let whole = P(y, out)
+    return out[0]
 
 # エラーの前に覚えたポインタへは、エラーの後で書かない（仮引数のレシーバ）
 fn after_read(mut p: P) -> None:

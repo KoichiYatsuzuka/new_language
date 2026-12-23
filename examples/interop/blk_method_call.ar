@@ -32,7 +32,7 @@ fn check(let label: str, let got: float, let want: float) -> None:
     print(label + " OK")
 
 fn fresh() -> m.H:
-    return m.H(m.V(1.0, 2.0), m.V(0.5, 0.25), m.N(3), m.P(4.0), m.C(1.0), "h")
+    return m.H(m.V(1.0, 2.0), m.V(0.5, 0.25), m.N(3), m.partial_p(4.0), m.C(1.0), "h")
 
 # 3 回する（関数の中のループと合わせて、2 回目からは IC とガードのセルが埋まっている）
 for r in range(3):

@@ -49,13 +49,21 @@ class B:
     fn label_len(let self) -> int:
         return len(self.name)
 
-# `__init__` が `y` を書かない
+# `partial_p` が返す値は `y` を持たない。
+# 途中の値は、`__init__` の中で自分を `out` に写して作る（`__init__` は全部のフィールドに代入する決まり・open_bugs.md の #21）
 class P:
     mut x: float
     mut y: float
 
-    fn __init__(mut self, let x: float) -> None:
+    fn __init__(mut self, let x: float, mut out: list[P]) -> None:
         self.x = x
+        out.append(self)
+        self.y = 0.0
+
+fn partial_p(let x: float) -> P:
+    mut out: list[P] = []
+    let whole = P(x, out)
+    return out[0]
 
 class Bp:
     mut name: str

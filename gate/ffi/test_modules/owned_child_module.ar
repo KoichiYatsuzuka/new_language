@@ -48,18 +48,26 @@ fn pass_param(let n: int) -> float:
     let b = Node("p", V(0.0, 0.0), V(float(n), 2.0), 1.0)
     return energy(b, 0.5) + energy(Node("q", V(0.0, 0.0), V(1.0, 1.0), 0.0), 1.0)
 
-# 自前の `__init__` が子を入れない: 子のスロットが未初期化で、外れたときの経路（今までの読み書き）が `AttributeError` にする
+# `partial_lazy` が返す値は子を持たない: 子のスロットが未初期化で、外れたときの経路（今までの読み書き）が `AttributeError` にする。
+# 途中の値は、`__init__` の中で自分を `out` に写して作る（`__init__` は全部のフィールドに代入する決まり・open_bugs.md の #21）
 class Lazy:
     mut at: V
     mut w: float
-    fn __init__(mut self, let w: float) -> None:
+    fn __init__(mut self, let w: float, mut out: list[Lazy]) -> None:
         self.w = w
+        out.append(self)
+        self.at = V(0.0, 0.0)
+
+fn partial_lazy(let w: float) -> Lazy:
+    mut out: list[Lazy] = []
+    let whole = Lazy(w, out)
+    return out[0]
 
 fn read_lazy(let n: int) -> float:
-    mut b = Lazy(float(n))
+    mut b = partial_lazy(float(n))
     return b.at.x + b.w
 
 fn write_lazy(let n: int) -> float:
-    mut b = Lazy(float(n))
+    mut b = partial_lazy(float(n))
     b.at.x = 1.0
     return b.w

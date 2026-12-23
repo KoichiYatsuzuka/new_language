@@ -75,6 +75,10 @@
 - Functions use `fn` instead of `def`
 - Static type checking occurs after parsing and before execution
 - Supports templates
+- **`__init__` must assign every `let` / `mut` field on every path** (open_bugs.md #21, decided 2026-12-23), trait fields and
+  the `message` of an `Error` class included; otherwise it is a static `FieldsNotInitialized`. Only assignments written in `__init__`
+  itself count (not those of a method it calls); a path that ends in `raise` is not checked. A value that is set later is
+  declared `Option[T]` and starts as `None`.
 - Mutable arguments must explicitly use `mut`
 - Empty collections require explicit typing
   - ⚠ **Not enforced yet** (`let xs = []` currently passes). The redesign decides this:

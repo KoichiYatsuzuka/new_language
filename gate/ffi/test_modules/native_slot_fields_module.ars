@@ -33,11 +33,14 @@ class Late:
     mut tag: str
     mut x: float
     mut n: int
-    fn __init__(mut self, ready: bool) -> None:
+    fn __init__(mut self, mut out: list[Late]) -> None:
         ...
     fn __init__(mut self, mut tag: str, mut x: float, mut n: int) -> None:
         ...
 
+
+fn late_value(ready: bool) -> Late:
+    ...
 
 class Hidden:
 public:

@@ -44,7 +44,7 @@ for r in range(3):
     check("energy from the main program", fresh().energy(), 10.0)
 
     # 子の未初期化のフィールドを読むメソッド: 今までどおりのエラー
-    mut c = m.Bp("c", m.P(1.0))
+    mut c = m.Bp("c", m.partial_p(1.0))
     mut msg = ""
     try:
         let t = m.tots(c, 3)

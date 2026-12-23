@@ -59,8 +59,12 @@ impl TypeChecker {
 
     /// `match` の式・文が、網羅していて全部のアームが抜けるか（`check_match_arms` が網羅を控えた後で呼ぶ）。
     pub(in crate::type_check) fn match_may_fall_through(&self, subject: &Expr, arms: &[MatchArm]) -> bool {
-        !self.exhaustive_matches.contains(&(subject as *const Expr as usize))
-            || arms.iter().any(|a| self.can_fall_through(&a.body))
+        !self.match_is_known_exhaustive(subject) || arms.iter().any(|a| self.can_fall_through(&a.body))
+    }
+
+    /// `subject` の `match` が網羅している（どれかのアームに必ず入る）と、`check_match_arms` が控えたか。
+    pub(super) fn match_is_known_exhaustive(&self, subject: &Expr) -> bool {
+        self.exhaustive_matches.contains(&(subject as *const Expr as usize))
     }
 
     /// `while` 式（本体 `body`・条件 `cond`）が `loop_yield` を持たず、反復を終えて抜けうるか（`while True:` で `break` が無ければ

@@ -1,0 +1,55 @@
+# init_assigns_fields.ar — `__init__` は全部のフィールドに代入する
+#
+# どの経路で終わっても、`let` / `mut` のフィールドが全部そろっていること。代入しない経路があれば静的なエラーになる
+# （init_assigns_fields_error.ar）。これで、作ったばかりのインスタンスに「まだ無いフィールド」が残らない。
+
+class Account:
+    let owner: str
+    mut balance: int
+    # あとで決まる値は Option にして、`None` から始める
+    mut last_payment: Option[int]
+
+    fn __init__(mut self, let owner: str, let first: int) -> None:
+        self.owner = owner
+        # 分岐があるときは、どの分岐でも代入する（`raise` で終わる経路はそのままでよい）
+        if first < 0:
+            raise ValueError("the first deposit must not be negative")
+        elif first == 0:
+            self.balance = 0
+        else:
+            self.balance = first
+        self.last_payment = None
+
+    fn pay(mut self, let amount: int) -> None:
+        self.balance -= amount
+        self.last_payment = amount
+
+mut a = Account("Mia", 100)
+print(a.owner, a.balance, a.last_payment)   # Mia 100 None
+a.pay(30)
+print(a.owner, a.balance, a.last_payment)   # Mia 70 30
+
+try:
+    print(Account("Leo", -1).owner)
+except ValueError as e:
+    print(e.message)                        # the first deposit must not be negative
+
+# 例外クラスは `message` にも代入する
+class PaymentError(Error):
+    let amount: int
+
+    fn __init__(mut self, let amount: int) -> None:
+        self.message = "cannot pay " + str(amount)
+        self.amount = amount
+
+try:
+    raise PaymentError(5)
+except PaymentError as e:
+    print(e.message, e.amount)              # cannot pay 5 5
+
+# `__init__` を書かないクラスは、フィールドを引数に取る `__init__` が作られるので、いつも全部そろう
+class Point:
+    let x: int
+    let y: int
+
+print(Point(1, 2).y)                        # 2

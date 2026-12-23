@@ -1,13 +1,16 @@
 class P:
     mut x: float
     mut y: float
-    fn __init__(mut self, y: float) -> None:
+    fn __init__(mut self, y: float, mut out: list[P]) -> None:
         ...
     fn bump(mut self, s: float) -> None:
         ...
     fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
+
+fn partial_p(y: float) -> P:
+    ...
 
 fn after_read(mut p: P) -> None:
     ...

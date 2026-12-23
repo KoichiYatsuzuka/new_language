@@ -11,13 +11,21 @@ class Body:
     mut vel: V
     mut hits: int
 
-# `__init__` が `pos` を入れない（未初期化のスロットへの格納は従来の経路）
+# `partial_lazy` が返す値は `pos` を持たない（未初期化のスロットへの格納は従来の経路）。
+# 途中の値は、`__init__` の中で自分を `out` に写して作る（`__init__` は全部のフィールドに代入する決まり・open_bugs.md の #21）
 class Lazy:
     mut tag: str
     mut pos: V
 
-    fn __init__(mut self, let tag: str) -> None:
+    fn __init__(mut self, let tag: str, mut out: list[Lazy]) -> None:
         self.tag = tag
+        out.append(self)
+        self.pos = V(0.0, 0.0)
+
+fn partial_lazy(let tag: str) -> Lazy:
+    mut out: list[Lazy] = []
+    let whole = Lazy(tag, out)
+    return out[0]
 
 fn mk(let x: float) -> V:
     return V(x, x * 2.0)

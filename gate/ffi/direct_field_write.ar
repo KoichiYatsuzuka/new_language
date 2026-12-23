@@ -51,6 +51,9 @@ class Late:
 
     fn __init__(mut self, let v: float) -> None:
         fill(self, v)
+        # 代入と数えるのは `__init__` に書いたものだけなので、同じ値を入れ直す
+        self.x = self.x
+        self.n = self.n
 
 fn fill(mut t: Late, let v: float) -> None:
     t.x = v

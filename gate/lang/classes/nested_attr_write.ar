@@ -27,12 +27,21 @@ class Body:
         self.pos.x = self.pos.x + dx
         self.box.count = self.box.count + 1
 
+# `partial` が返す値は `pos` を持たない。
+# 途中の値は、`__init__` の中で自分を `out` に写して作る（`__init__` は全部のフィールドに代入する決まり・open_bugs.md の #21）
 class Partial:
     mut pos: Vec2
     mut m: float
 
-    fn __init__(mut self, let m: float) -> None:
+    fn __init__(mut self, let m: float, mut out: list[Partial]) -> None:
         self.m = m
+        out.append(self)
+        self.pos = Vec2(0.0, 0.0)
+
+fn partial(let m: float) -> Partial:
+    mut out: list[Partial] = []
+    let whole = Partial(m, out)
+    return out[0]
 
 fn make() -> Body:
     return Body(Vec2(0.0, 0.0), Cell(1, 1.5, 2), Box(0, "a", 0))
@@ -87,5 +96,5 @@ while k < 2:
     check_eq(b.pos.x, 5.5, "self.a.b")
     check_eq(b.box.count, 7, "self.a.b (boxed)")
     check_eq(many(b, 1000), 999.0 + 1007.0, "repeated writes")
-    check_eq(missing(Partial(1.0)), "error", "uninitialized middle field")
+    check_eq(missing(partial(1.0)), "error", "uninitialized middle field")
     k += 1

@@ -17,13 +17,16 @@ class Counter:
 class Half:
     mut name: str
     mut hits: int
-    fn __init__(mut self, name: str) -> None:
+    fn __init__(mut self, name: str, mut out: list[Half]) -> None:
         ...
     fn bump(mut self) -> None:
         ...
     fn __init__(mut self, mut name: str, mut hits: int) -> None:
         ...
 
+
+fn partial_half(name: str) -> Half:
+    ...
 
 class Secret:
 public:

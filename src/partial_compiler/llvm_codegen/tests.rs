@@ -3290,7 +3290,7 @@ class B:
         self.k = 2
         self.w = 3
         self.p = 0.0
-
+{PAD_INIT}
     fn secret(mut self) -> float:
         self.p = self.p + 1.0
         return self.p
@@ -3327,7 +3327,10 @@ fn others(mut b: B, mut bs: list[B]) -> float:
     let q = b.w + b.k
     return bs[0].x + float(q)
 ";
-    let src = src.replace("{PAD}", &unslotted_pad());
+    // `__init__` は詰め物のフィールドにも代入する（open_bugs.md の #21・2026-12-23）
+    let pad_init: String =
+        (0..crate::interpreter::value::DIRECT_SLOT_FIELDS_MAX).map(|i| format!("        self.pad{i} = 0\n")).collect();
+    let src = src.replace("{PAD}", &unslotted_pad()).replace("{PAD_INIT}", &pad_init);
     let tokens = Lexer::new(&src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);

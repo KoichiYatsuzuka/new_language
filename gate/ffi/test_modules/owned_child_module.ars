@@ -35,11 +35,14 @@ fn pass_param(n: int) -> float:
 class Lazy:
     mut at: V
     mut w: float
-    fn __init__(mut self, w: float) -> None:
+    fn __init__(mut self, w: float, mut out: list[Lazy]) -> None:
         ...
     fn __init__(mut self, mut at: V, mut w: float) -> None:
         ...
 
+
+fn partial_lazy(w: float) -> Lazy:
+    ...
 
 fn read_lazy(n: int) -> float:
     ...

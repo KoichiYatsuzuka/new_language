@@ -124,6 +124,7 @@ check_eq(same_as_trait[Sq](b), True, "trait == T")
 class MyErr(Error, Named):
     let no: int
     fn __init__(mut self, no: int) -> None:
+        self.message = "my"
         self.no = no
     fn name(self) -> str:
         return "my"

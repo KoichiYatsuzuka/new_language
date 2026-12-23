@@ -22,12 +22,21 @@ class Holder:
     mut f: float
     mut ok: bool
 
+# `partial` が返す値は `y` を持たない。
+# 途中の値は、`__init__` の中で自分を `out` に写して作る（`__init__` は全部のフィールドに代入する決まり・open_bugs.md の #21）
 class Partial:
     mut x: int32
     mut y: int32
 
-    fn __init__(mut self, let x: int32) -> None:
+    fn __init__(mut self, let x: int32, mut out: list[Partial]) -> None:
         self.x = x
+        out.append(self)
+        self.y = 0
+
+fn partial(let x: int32) -> Partial:
+    mut out: list[Partial] = []
+    let whole = Partial(x, out)
+    return out[0]
 
 fn raw_sum(let r: Raw) -> float:
     return float(r.i8 + r.u8 + r.i16 + r.u16 + r.i32 + r.u32 + r.i64) + r.f32 + r.f64
@@ -65,5 +74,5 @@ inner.i32 = 1
 check_eq(h.raw.i32, -70000, "a read field is a copy")
 h.raw.i32 = 2
 check_eq(inner.i32, 1, "the copy does not follow the field")
-check_eq(read_missing(Partial(3)), read_missing(Partial(4)), "uninitialized field")
-check_eq(Partial(3).x, 3, "initialized raw field")
+check_eq(read_missing(partial(3)), "error", "uninitialized field")
+check_eq(partial(3).x, 3, "initialized raw field")

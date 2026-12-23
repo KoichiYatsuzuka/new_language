@@ -44,10 +44,10 @@ check_eq(m.appended(r, "-"), "xa-a", "a slot string after s += and at the end")
 check_eq([r.label_then_rename(), r.name], ["az", "z!"], "a call after the slot string sees the old value")
 
 # ⑤ 初期化していないスロットは今までと同じエラー
-mut full = m.Partial(True)
+mut full = m.partial(True)
 full.push(2.0)
 check_eq([full.total(), full.label()], [3.0, "p?"], "initialized fields of a class with __init__")
-mut empty = m.Partial(False)
+mut empty = m.partial(False)
 mut errs: list[str] = []
 try:
     empty.push(1.0)
@@ -71,9 +71,9 @@ check_eq([bag.grow_names(), bag.names], [2, ["a", "b", "a+", "b+"]], "appending 
 # 空のリスト（ピン留めの経路に入れず、要素を積む入口で回る）
 let none = m.Bag([], [])
 check_eq([none.total(), none.joined(), m.bag_sum(none)], [0.0, "", 0.0], "for loops over empty slot lists")
-mut lazy = m.LazyBag(True)
+mut lazy = m.lazy_bag(True)
 check_eq([lazy.total(), lazy.joined()], [1.5, "q"], "for loops over initialized fields of a class with __init__")
-mut lazy0 = m.LazyBag(False)
+mut lazy0 = m.lazy_bag(False)
 mut lerrs: list[str] = []
 try:
     let t = lazy0.total()

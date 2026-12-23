@@ -511,6 +511,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | 種類 | エラー |
 |---|---|
 | `FieldDefaultNotAllowed` | `mut` / `let` フィールドに初期値を書いた（初期値を持てるのは `const` / `static mut`） |
+| `FieldsNotInitialized` | `__init__` に、フィールドへ代入しないまま終わる経路がある（[06_classes_traits.md](06_classes_traits.md) の「自分で書く `__init__`」） |
 | `SelfReferentialField` | フィールドが値として自分のクラスを持つ（`Option[C]` / `list[C]` は書ける） |
 | `VirtualMethodInClass` | クラスに本体が `...` のメソッドを書いた（trait だけの機能） |
 | `TraitConformanceFailed` | 実装する trait のフィールドの型・メソッドのシグネチャと合わない |

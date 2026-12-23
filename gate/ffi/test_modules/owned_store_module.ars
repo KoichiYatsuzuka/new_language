@@ -17,11 +17,14 @@ class Body:
 class Lazy:
     mut tag: str
     mut pos: V
-    fn __init__(mut self, tag: str) -> None:
+    fn __init__(mut self, tag: str, mut out: list[Lazy]) -> None:
         ...
     fn __init__(mut self, mut tag: str, mut pos: V) -> None:
         ...
 
+
+fn partial_lazy(tag: str) -> Lazy:
+    ...
 
 fn mk(x: float) -> V:
     ...

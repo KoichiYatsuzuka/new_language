@@ -85,6 +85,7 @@ impl TypeChecker {
             }
         }
         self.check_stmts(body);
+        self.check_fields_initialized(name, body);
         // 基底 trait の要求（フィールド型・メソッドシグネチャ）を満たすか（0-8）。
         // ⚠ 本体を検査した後に呼ぶ。クラスの型変数がまだ積まれている状態で
         //    見たいので `pop_type_params` より前に置く。
