@@ -1,0 +1,3 @@
+# statement_semicolon_error.ar — `;` は文の区切りにならない（open_bugs.md の #20・2026-12-23）
+
+let a = 1; let b = 2   # expect: parse - "does not separate statements"

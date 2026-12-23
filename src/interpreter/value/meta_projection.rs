@@ -408,7 +408,7 @@ fn code_lines_of(r: &crate::ast::SrcRange) -> Vec<crate::ast::CodeLine> {
         match &t.token {
             Token::Indent => depth += 1,
             Token::Dedent => depth -= 1,
-            Token::Newline | Token::Semicolon | Token::Eof => {
+            Token::Newline | Token::Eof => {
                 if !pieces.is_empty() {
                     lines.push(CodeLine {
                         pieces: std::mem::take(&mut pieces),

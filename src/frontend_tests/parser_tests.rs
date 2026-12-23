@@ -871,3 +871,56 @@ fn expression_statements_carry_their_position() {
     assert_eq!(body[0].position().map(|p| (p.line, p.col)), Some((3, 5)));
     assert_eq!(body[1].position().map(|p| (p.line, p.col)), Some((4, 5)));
 }
+
+/// 文と文の間には改行が要る（open_bugs.md の #20・2026-12-23）。以前は `let x = 1 let y = 2` が 2 つの文として走り、`print(a) b`
+/// （演算子の書き忘れ）も通った。`;` も区切りにならない。構文エラーは 1 ファイルに 1 つしか出ないので、形の一覧はここで見る。
+#[test]
+fn statements_must_be_separated_by_newlines() {
+    for src in [
+        "let x = 1 let y = 2\n",
+        "print(1) print(2)\n",
+        "print(a) b\n",
+        "fn f() -> int:\n    let x = 1 return x\n",
+        "if True:\n    print(1) print(2)\n",
+        "while True:\n    break break\n",
+        "class A:\n    mut x: int mut y: int\n",
+        "class A:\n    pass mut y: int\n",
+        "trait A:\n    fn f(let self) -> int:\n        ... pass\n",
+        "protocol A:\n    let x: int let y: int\n",
+        "enum E:\n    A = 1 B = 2\n",
+        "enum E:\n    A B\n",
+        "match 1:\n    case 1:\n        print(1) print(2)\n",
+        "try:\n    print(1) print(2)\nexcept Exception:\n    pass\n",
+        "let xs = [\n    1,\n] print(xs)\n",
+        "let x = block->int:\n    let a = 1 block_return a\n",
+        "alias A: int alias B: int\n",
+    ] {
+        let err = parse_fails(src);
+        assert!(err.contains("expected a newline after the statement"), "{src:?} → {err}");
+    }
+    for src in [
+        "let x = 1; let y = 2\n",
+        "let x = 1;\n",
+        "fn f() -> None:\n    return; pass\n",
+        "class A:\n    mut x: int; mut y: int\n",
+        "enum E:\n    A; B\n",
+        "if True:\n    print(1); print(2)\n",
+    ] {
+        let err = parse_fails(src);
+        assert!(err.contains("`;` does not separate statements"), "{src:?} → {err}");
+    }
+    assert!(parse_fails(";\n").contains("`;`"));
+    // 書ける形: 括弧の中の改行は文を終わらせない。ファイルの終わりには改行が無くてもよい。
+    for (src, n) in [
+        ("let x = 1", 1),
+        ("let x = 1\nlet y = 2", 2),
+        ("f(\n    1,\n    2\n)\ng()", 2),
+        ("let xs = [\n    1,\n\n    2,\n]\nlet d = {\n    1: 2,\n}\n", 2),
+        ("let s = (1\n    + 2)\n", 1),
+        ("let s = 'a; b'  # c ; d\n", 1),
+        ("enum E:\n    A = 1\n\n    B", 1),
+        ("let x = block->int:\n    block_return 1\nlet y = 2\n", 2),
+    ] {
+        assert_eq!(parse(src).len(), n, "{src:?}");
+    }
+}

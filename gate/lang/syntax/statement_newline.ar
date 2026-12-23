@@ -1,0 +1,69 @@
+# statement_newline.ar — 文と文の間には改行が要る（open_bugs.md の #20・2026-12-23）
+#
+# 1 行に書ける文は 1 つ。`;` も区切りにならない。括弧（`(` / `[` / `{`）を開いている間の改行は文を終わらせないので、1 つの文を
+# 何行にも分けて書ける。並べて書いた形は構文エラー（statement_newline_error.ar / statement_semicolon_error.ar）。
+# ⚠ 構文エラーは 1 ファイルに 1 つしか出ないので、エラーになる形の一覧は Rust の単体テスト（src/frontend_tests/parser_tests.rs の
+#   `statements_must_be_separated_by_newlines`）で確かめる。
+# ⚠ 以前は `let x = 1 let y = 2` や `f() f()` が 2 つの文として走り、`print(a) b`（演算子の書き忘れ）も通った。
+from ...lib.check import check_eq
+
+# ── 括弧の中の改行・空行・コメント ────────────────────────────────────────
+let xs = [
+    1,
+    2,
+
+    3,
+]
+let total = (xs[0]
+    + xs[1]
+    + xs[2])
+let table = {
+    "a": 1,  # 行末のコメント ; は区切りではない
+    "b": 2,
+}
+fn add(
+    let a: int,
+    let b: int,
+) -> int:
+    return a + b
+let called = add(
+    1,
+    2
+)
+check_eq((xs, total, called), ([1, 2, 3], 6, 3), "one statement over several lines")
+
+# ── ブロックを持つ式の後ろは、次の行から次の文 ───────────────────────────
+let picked = if total > 3->str:
+    block_return "big; still one string"
+else:
+    block_return "small"
+let summed = block->int:
+    let a = total
+    block_return a + len(table)
+check_eq((picked, summed), ("big; still one string", 8), "block expressions")
+
+# ── 行末の `\` は行を続ける（文は終わらない）──────────────────────────────
+let joined = 1 + \
+    2 + \
+    3
+check_eq(joined, 6, "line continuation")
+
+# ── 本体の中・ブロックの終わり ───────────────────────────────────────────
+enum Color:
+    Red = 1
+
+    Green
+class Counter:
+    """数える"""
+    mut n: int
+
+    public:
+    fn __init__(mut self) -> None:
+        self.n = 0
+    fn up(mut self) -> int:
+        self.n += 1
+        return self.n
+mut c = Counter()
+c.up()
+check_eq((c.up(), Color.Green.value), (2, 2), "class and enum bodies")
+check_eq(xs, [1, 2, 3], "the last line needs no newline")

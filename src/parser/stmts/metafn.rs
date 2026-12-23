@@ -206,7 +206,11 @@ impl Parser {
                     indent -= 1;
                     self.advance();
                 }
-                Token::Newline | Token::Semicolon => {
+                // 展開したコードでも `;` は区切りにならない（[`Parser::expect_stmt_end`]・open_bugs.md の #20）
+                Token::Semicolon => {
+                    return Err("`;` does not separate statements; write each statement on its own line".to_string());
+                }
+                Token::Newline => {
                     if !current.is_empty() {
                         lines.push(CodeLine {
                             pieces: std::mem::take(&mut current),
@@ -274,7 +278,7 @@ impl Parser {
             spans.push(self.current_span());
             self.advance(); // `!` を消費
             decorators.push(self.parse_expr()?);
-            while matches!(self.current(), Token::Newline | Token::Semicolon) {
+            while *self.current() == Token::Newline {
                 self.advance();
             }
         }

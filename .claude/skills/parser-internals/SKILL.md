@@ -69,7 +69,8 @@ The built-in `Error` trait is pre-registered in `Parser::new()` so user classes 
 | `current_span()` | Returns `Span` at `pos` (filename / line / column) |
 | `advance()` | Increments `pos` |
 | `eat(expected)` | Asserts current == expected and advances; error otherwise |
-| `skip_newlines()` | Skips `Newline / Indent / Dedent / Semicolon` tokens |
+| `skip_newlines()` | Skips `Newline / Indent / Dedent` tokens |
+| `expect_stmt_end()` | Called after every statement / class, protocol and enum member: requires `Newline`, `Dedent` or `Eof` (or that the statement ended with its own block). Anything else, `;` included, is a `ParseError` — one statement per line (open_bugs.md #20, 2026-12-23). A new loop over statements or members must call it |
 
 ---
 

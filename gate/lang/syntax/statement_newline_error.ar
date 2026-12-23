@@ -1,0 +1,7 @@
+# statement_newline_error.ar — 改行なしで 2 つの文を並べると構文エラー（open_bugs.md の #20・2026-12-23）
+#
+# 演算子の書き忘れ（`print(total) count`）が、2 つの式の文として黙って通っていた。
+
+let total = 3
+let count = 2
+print(total) count   # expect: parse - "expected a newline after the statement, got `count`"

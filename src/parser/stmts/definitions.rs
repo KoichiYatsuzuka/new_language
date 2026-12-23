@@ -123,7 +123,7 @@ impl Parser {
         }
         let mut variants = Vec::new();
         loop {
-            while matches!(self.current(), Token::Newline | Token::Semicolon) {
+            while *self.current() == Token::Newline {
                 self.advance();
             }
             if matches!(self.current(), Token::Dedent | Token::Eof) {
@@ -137,9 +137,7 @@ impl Parser {
             } else {
                 None
             };
-            if matches!(self.current(), Token::Newline | Token::Semicolon) {
-                self.advance();
-            }
+            self.expect_stmt_end()?;
             variants.push((variant_name, value));
         }
         if *self.current() == Token::Dedent {

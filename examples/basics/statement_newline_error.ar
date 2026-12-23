@@ -1,0 +1,7 @@
+# statement_newline_error.ar — 改行なしで 2 つの文を並べると構文エラー（open_bugs.md の #20）
+#
+# 期待: ParseError（expected a newline after the statement, got `let`; write each statement on its own line）
+# `;` で区切っても同じ（`;` does not separate statements）。
+
+let x = 1 let y = 2
+print(x + y)

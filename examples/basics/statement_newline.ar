@@ -1,0 +1,25 @@
+# statement_newline.ar — 文と文の間には改行が要る（open_bugs.md の #20）
+#
+# 1 行に書ける文は 1 つ（`;` も区切りにならない）。括弧を開いている間の改行は文を終わらせないので、長い式・呼び出し・リテラルは
+# 何行にも分けて書ける。並べて書いた形は構文エラー（statement_newline_error.ar）。
+
+let prices = [
+    120,
+    80,
+    250,
+]
+let total = (prices[0]
+    + prices[1]
+    + prices[2])
+let labels = {
+    "cheap": 80,
+    "expensive": 250,
+}
+print(
+    total,
+    labels["cheap"],
+    sep=" / ",
+)                      # 450 / 80
+
+if total != 450:
+    raise ValueError("unexpected total")

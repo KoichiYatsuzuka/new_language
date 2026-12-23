@@ -73,6 +73,7 @@ impl Parser {
         self.skip_newlines();
         while *self.current() != Token::Eof {
             let st = self.parse_stmt()?;
+            self.expect_stmt_end()?;
             // import が足した「先に読み込む文」（パッケージの連鎖）を前に置く（`Parser::pending_stmts`）。
             stmts.append(&mut self.pending_stmts);
             stmts.push(st);
@@ -101,13 +102,13 @@ impl Parser {
         let mut stmts = Vec::new();
         self.block_depth += 1;
         let parsed: Result<(), String> = loop {
-            while matches!(self.current(), Token::Newline | Token::Semicolon) {
+            while *self.current() == Token::Newline {
                 self.advance();
             }
             if matches!(self.current(), Token::Dedent | Token::Eof) {
                 break Ok(());
             }
-            match self.parse_stmt() {
+            match self.parse_stmt().and_then(|st| self.expect_stmt_end().map(|()| st)) {
                 Ok(st) => stmts.push(st),
                 Err(e) => break Err(e),
             }

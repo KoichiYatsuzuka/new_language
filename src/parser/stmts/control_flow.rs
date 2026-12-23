@@ -115,7 +115,7 @@ impl Parser {
         let mut arms: Vec<MatchArm> = Vec::new();
         let mut is_case_kind: Option<bool> = None;
         loop {
-            while matches!(self.current(), Token::Newline | Token::Semicolon) {
+            while *self.current() == Token::Newline {
                 self.advance();
             }
             if matches!(self.current(), Token::Dedent | Token::Eof) {

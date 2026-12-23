@@ -21,7 +21,7 @@ impl Parser {
             self.advance(); // `@` を消費
             let expr = self.parse_expr()?;
             decorators.push(expr);
-            while matches!(self.current(), Token::Newline | Token::Semicolon) {
+            while *self.current() == Token::Newline {
                 self.advance();
             }
         }
@@ -126,8 +126,9 @@ impl Parser {
             self.advance(); // Newline
             self.advance(); // Indent
             self.advance(); // Ellipsis
+            self.expect_stmt_end()?;
             // 末尾の改行をスキップ
-            while matches!(self.current(), Token::Newline | Token::Semicolon) {
+            while *self.current() == Token::Newline {
                 self.advance();
             }
             if *self.current() == Token::Dedent {

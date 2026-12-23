@@ -64,6 +64,9 @@
 - **`mustbe` converts numbers** (open_bugs.md #138, decided 2026-12-23): `x mustbe int` turns a `uint` into an `int`
   (`OverflowError` when it does not fit) and `x mustbe float` turns an `int` / `uint` into a `float`. `is` never converts, and
   `let f: float = <int>` stays a static error.
+- **One statement per line** (open_bugs.md #20, decided 2026-12-23): a newline must follow every statement and every class /
+  `enum` / `protocol` member, and `;` is not a separator (`a = 1; b = 2` is valid Python, a `ParseError` here). Inside open
+  brackets a newline does not end the statement.
 - **String literals read only `\n` `\t` `\r` `\\` `\'` `\"` `\0`** (f-strings also `\{` `\}`); any other `\` + character —
   including CPython's `\x41` / `\u0041` / octal / `\a` and a `\` at the end of a line — is a `ParseError` (open_bugs.md #26,
   decided 2026-12-04; it used to stay as `\` and the character). Use `chr(65)` or a raw string `r"\d+"`. Bytes literals read
@@ -72,13 +75,13 @@
   `Ellipsis`. Subscript items may be slices (`a[1:, 0]`), and a slice may hold any bounds (`df.loc["b":"d"]`), but
   slicing an Arrow list / str / bytes / tuple still requires int bounds (static error when the type says so, otherwise
   CPython's runtime `TypeError`).
-- Functions use `fn` instead of `def`
-- Static type checking occurs after parsing and before execution
-- Supports templates
 - **`__init__` must assign every `let` / `mut` field on every path** (open_bugs.md #21, decided 2026-12-23), trait fields and
   the `message` of an `Error` class included; otherwise it is a static `FieldsNotInitialized`. Only assignments written in `__init__`
   itself count (not those of a method it calls); a path that ends in `raise` is not checked. A value that is set later is
   declared `Option[T]` and starts as `None`.
+- Functions use `fn` instead of `def`
+- Static type checking occurs after parsing and before execution
+- Supports templates
 - Mutable arguments must explicitly use `mut`
 - Empty collections require explicit typing
   - ⚠ **Not enforced yet** (`let xs = []` currently passes). The redesign decides this:
@@ -156,12 +159,12 @@
   - Exceptions raised by CPython (`import[py]`; pandas_import_plan.md 2-1): a built-in one arrives as the Arrow exception
     of the same name (`except ValueError:`); one defined in Python stays a CPython object, caught by `except m.Err:` and by
     the built-in exceptions it inherits (CPython's `isinstance`). They used to all be `ForeignError`.
-- **Python code shares references; Arrow code copies** (known_bugs.md #1). Arrow copies a value whenever it is stored
-  (field, dict, `append`, `xs[i] = v`, slice assignment, set `add`, `mut` declaration, reassignment `x = y` / `x += ys`
-  (open_bugs.md #75), closure capture) so a `let` value can never change
 - **`list` has CPython's methods** (open_bugs.md #7, decided 2026-12-23), but `xs.copy()` copies the elements too (like
   `d.copy()` / `s.copy()`), and `xs.extend(it)` adds nothing when `it` raises halfway. A name a built-in value does not have
   (`xs.foo()`) is a static error.
+- **Python code shares references; Arrow code copies** (known_bugs.md #1). Arrow copies a value whenever it is stored
+  (field, dict, `append`, `xs[i] = v`, slice assignment, set `add`, `mut` declaration, reassignment `x = y` / `x += ys`
+  (open_bugs.md #75), closure capture) so a `let` value can never change
   through another holder. A Python module (`import[py]`) runs on CPython, where stores share the object (aliases,
   parent/child references and registries behave as in Python). A Python class without `__eq__` / `__hash__` compares and
   hashes by identity; an Arrow class still compares by contents. A Python object bound in Arrow is shared too (it must be

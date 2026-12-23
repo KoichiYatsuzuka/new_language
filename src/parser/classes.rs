@@ -205,7 +205,7 @@ impl Parser {
     ///   （docstring でない式の文は型の本体に書けない）。f-string・bytes は docstring にならない（CPython と同じ）。
     /// ⚠ 本体の後段（型検査・実行・コンパイル）は、メンバーでない文として読み飛ばす（`Stmt::Pass` と同じ）。
     pub(crate) fn parse_type_docstring(&mut self) -> Option<Stmt> {
-        while matches!(self.current(), Token::Newline | Token::Semicolon) {
+        while *self.current() == Token::Newline {
             self.advance();
         }
         let Token::Str(s) = self.current().clone() else { return None };
@@ -225,7 +225,7 @@ impl Parser {
         let mut stmts: Vec<Stmt> = self.parse_type_docstring().into_iter().collect();
         let mut current_access = Accessibility::Public;
         loop {
-            while matches!(self.current(), Token::Newline | Token::Semicolon) {
+            while *self.current() == Token::Newline {
                 self.advance();
             }
             if matches!(self.current(), Token::Dedent | Token::Eof) {
@@ -248,7 +248,7 @@ impl Parser {
                     };
                     self.advance(); // consume public/private/protected
                     self.eat(&Token::Colon)?;
-                    while matches!(self.current(), Token::Newline | Token::Semicolon) {
+                    while *self.current() == Token::Newline {
                         self.advance();
                     }
                     continue;
@@ -258,6 +258,7 @@ impl Parser {
             // エディタ索引はこの文が積んだ宣言を後から書き換えたいので、直前の件数を控える。
             let decls_before = self.editor_decl_count();
             let mut stmt = self.parse_class_stmt()?;
+            self.expect_stmt_end()?;
             // apply current accessibility to fields and method definitions
             // ⚠ `!装飾子` は対象の文を**包む**ので、ここで剥がしてから access を入れる。
             //   剥がさないと `private:` 節の中の装飾子付きフィールドが public のままになる。
@@ -313,16 +314,12 @@ impl Parser {
     pub(crate) fn parse_class_body_fragment(&mut self) -> Result<Vec<Stmt>, String> {
         let mut out = Vec::new();
         loop {
-            while matches!(
-                self.current(),
-                Token::Newline | Token::Semicolon | Token::Indent | Token::Dedent
-            ) {
-                self.advance();
-            }
+            self.skip_newlines();
             if *self.current() == Token::Eof {
                 break;
             }
             out.push(self.parse_class_stmt()?);
+            self.expect_stmt_end()?;
         }
         Ok(out)
     }
@@ -545,7 +542,7 @@ impl Parser {
         let _editor_scope = self.open_editor_scope();
         let mut stmts: Vec<Stmt> = self.parse_type_docstring().into_iter().collect();
         loop {
-            while matches!(self.current(), Token::Newline | Token::Semicolon) {
+            while *self.current() == Token::Newline {
                 self.advance();
             }
             if matches!(self.current(), Token::Dedent | Token::Eof) {
@@ -562,7 +559,7 @@ impl Parser {
                 Token::Public => {
                     self.advance();
                     self.eat(&Token::Colon)?;
-                    while matches!(self.current(), Token::Newline | Token::Semicolon) {
+                    while *self.current() == Token::Newline {
                         self.advance();
                     }
                     continue;
@@ -570,6 +567,7 @@ impl Parser {
                 _ => {}
             }
             let stmt = self.parse_class_stmt()?;
+            self.expect_stmt_end()?;
             // メソッドは抽象のみ許可、フィールドはデフォルト値不可
             match &stmt {
                 Stmt::FnDef { name: mname, is_abstract, params, return_type, .. } => {

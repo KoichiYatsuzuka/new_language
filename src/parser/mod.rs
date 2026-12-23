@@ -486,14 +486,28 @@ impl Parser {
         }
     }
 
-    /// 改行・インデント・デデント・セミコロンをまとめてスキップする。
+    /// 改行・インデント・デデントをまとめてスキップする。
     /// ブロック境界をまたぐ前後のクリーンアップに使用する。
     fn skip_newlines(&mut self) {
-        while matches!(
-            self.current(),
-            Token::Newline | Token::Indent | Token::Dedent | Token::Semicolon
-        ) {
+        while matches!(self.current(), Token::Newline | Token::Indent | Token::Dedent) {
             self.advance();
         }
+    }
+
+    /// 文（クラスのメンバー・列挙のメンバーも）を読み終えた位置が、文の終わりか: 改行・ブロックの終わり・ファイルの終わり。
+    /// 違えばエラー（1 行に文を並べて書けない・open_bugs.md の #20・2026-12-23 の決定）。
+    ///
+    /// ⚠ ブロックを持つ文（`if` / `fn` / `let x = block: ..`）は自分の `Dedent` まで読むので、直前のトークンを見る。
+    /// ⚠ 括弧を開いている間の改行は lexer がトークンにしないので、括弧の中で何行に分けて書いても 1 つの文のまま。
+    /// ⚠ `;` は区切りではない（以前は黙って読み飛ばした。`let x = 1 let y = 2` も 2 つの文として通った）。
+    fn expect_stmt_end(&self) -> Result<(), String> {
+        let ends = |t: &Token| matches!(t, Token::Newline | Token::Dedent | Token::Eof);
+        if ends(self.current()) || self.tokens[..self.pos.min(self.tokens.len())].last().is_some_and(|t| ends(&t.token)) {
+            return Ok(());
+        }
+        Err(match self.current() {
+            Token::Semicolon => "`;` does not separate statements; write each statement on its own line".to_string(),
+            tok => format!("expected a newline after the statement, got `{tok}`; write each statement on its own line"),
+        })
     }
 }
