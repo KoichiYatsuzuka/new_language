@@ -258,6 +258,7 @@ native gate/modules/template_arg_home_values_mods/shelf.ar
 native gate/modules/import_tags_mods/counter.ar
 native gate/modules/default_functions_mods/defs.ar
 native gate/modules/value_literals_mods/keys.ar
+native gate/ffi/test_modules/native_list_building_fields_module.ar
 native gate/ffi/test_modules/native_list_building_module.ar
 native gate/ffi/test_modules/list_methods_native_module.ar
 native gate/ffi/test_modules/native_decorators_module.ar
