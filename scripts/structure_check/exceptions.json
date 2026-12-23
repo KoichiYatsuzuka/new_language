@@ -9,7 +9,7 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/modules.rs": {
-   "max": 1292,
+   "max": 1175,
    "reason": "フェーズ 7: full_compile が触る範囲。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/interpreter/functions/execution.rs": {
@@ -29,7 +29,7 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/native_api/mod.rs": {
-   "max": 1778,
+   "max": 1777,
    "reason": "フェーズ 7: full_compile が触る範囲。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/interpreter/value/callables.rs": {
@@ -41,8 +41,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/context.rs": {
-   "max": 3147,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +4: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 3148,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +4: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。2026-12-23 に +1: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs": {
    "max": 1207,
@@ -53,8 +53,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +4: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）"
   },
   "src/partial_compiler/llvm_codegen/mod.rs": {
-   "max": 2608,
-   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +7: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 2609,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +7: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。2026-12-23 に +1: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/owned_locals.rs": {
    "max": 1152,
@@ -65,8 +65,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/tests.rs": {
-   "max": 6333,
-   "reason": "フェーズ 7: full_compile が触る範囲。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 6420,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +87: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   }
  },
  "fn": {
@@ -115,8 +115,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/expr.rs::gen_expr_inner": {
-   "max": 538,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 539,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +1: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs::emit_slot_construct": {
    "max": 306,
@@ -131,7 +131,7 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/mod.rs::generate_llvm_module_with": {
-   "max": 528,
+   "max": 526,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/stmt.rs::gen_stmt_at": {
@@ -169,7 +169,7 @@
    "reason": "消さない（structure_plan.md D-5）: DeclOrigin の一覧は使う側がそれぞれ全部の種類を書く"
   },
   "src/interpreter/exec/modules.rs": {
-   "max": 34,
+   "max": 16,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/functions/execution.rs": {
@@ -299,15 +299,15 @@
    "reason": "依存型の照合（refine/）。文と式の歩きが互いに再帰し、同じ状態（事実・値・エラー）を全部使う。`TypeChecker` と同じ作り。`int` のほかの型の値テンプレート（coded.rs・dependent_types_log.md のフェーズ 8）で増えた分を含む。要素の中の長さ（shapes.rs・フェーズ 9）で増えた分を含む。前提条件の中の呼び出し・`in`・`is`（asked.rs・フェーズ 9）で増えた分を含む。trait から継いだものと trait 型の値（フェーズ 9）で増えた分を含む。型で絞り込んだ後の見え方（value.rs・フェーズ 9）で増えた分を含む。trait と protocol の条件の照合（flow/ifaces.rs・calls/implements.rs）と、一時値を通した書き換え（breaks.rs）で増えた分を含む"
   },
   "GenCtx": {
-   "max": 21188,
-   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +55: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 21245,
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +55: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。2026-12-23 に +57: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "InstanceData": {
    "max": 903,
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "Interpreter": {
-   "max": 21741,
+   "max": 21581,
    "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +12: open_bugs.md の #6・#13。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "Lower": {
@@ -354,6 +354,6 @@
  },
  "refs": {
   "dirs": 935,
-  "interpreter": 843
+  "interpreter": 841
  }
 }

@@ -74,10 +74,10 @@ fn expr_ok(e: &Expr, name: &str, ok_method: &dyn Fn(&str) -> bool) -> bool {
 /// 同じクラスのコンパイル済みのメソッドも同じであること（不動点: 全部を候補にして、外れたものを除き、変わらなくなるまで）。
 ///
 /// - `methods`: (シンボル, クラス, 本体)。コンパイルする関数のうち `self` を受けるもの
-/// - `method_symbol`: (クラス, メソッドの名前) → シンボル
+/// - `method_symbols`: (クラス, メソッドの名前) → 直接呼びうるシンボル（オーバーロードなら定義の数だけ）
 ///
-/// 例: `pinned_safe_methods(&[("P__push".into(), "P".into(), body)], &|c, m| format!("{c}__{m}"))`
-pub(super) fn pinned_safe_methods(methods: &[(String, String, &[Stmt])], method_symbol: &dyn Fn(&str, &str) -> String) -> HashSet<String> {
+/// 例: `pinned_safe_methods(&[("P__push".into(), "P".into(), body)], &|c, m| vec![format!("{c}__{m}")])`
+pub(super) fn pinned_safe_methods(methods: &[(String, String, &[Stmt])], method_symbols: &dyn Fn(&str, &str) -> Vec<String>) -> HashSet<String> {
     let compiled: HashSet<&str> = methods.iter().map(|(s, _, _)| s.as_str()).collect();
     let mut safe: HashSet<String> = methods.iter().map(|(s, _, _)| s.clone()).collect();
     loop {
@@ -86,10 +86,7 @@ pub(super) fn pinned_safe_methods(methods: &[(String, String, &[Stmt])], method_
             if !safe.contains(sym) {
                 continue;
             }
-            let ok_method = |m: &str| {
-                let callee = method_symbol(class, m);
-                !compiled.contains(callee.as_str()) || safe.contains(&callee)
-            };
+            let ok_method = |m: &str| method_symbols(class, m).iter().all(|c| !compiled.contains(c.as_str()) || safe.contains(c));
             if !uses_only_members(body, "self", &ok_method) {
                 dropped.push(sym.clone());
             }

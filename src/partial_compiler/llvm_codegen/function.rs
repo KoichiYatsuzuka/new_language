@@ -73,7 +73,7 @@ impl<'a> GenCtx<'a> {
         // セルか関数の値を持つ関数（5-5・`cells.rs`）: 値をポインタで持つ形は、入れ子の関数の中の使い方を見ずに決めるので使わない
         let framed = self.is_framed(name);
         self.begin_body(name, params, body, framed);
-        self.in_init = name.ends_with("____init__");
+        self.in_init = overloads::base_symbol(name).ends_with("____init__");
         // `$len` の変種（len_variant.rs）: `return e` は `len(e)` を返す
         self.len_ret = len_variant::is_len_variant(name);
         self.ret_counts = (0, 0);

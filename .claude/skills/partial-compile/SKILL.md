@@ -110,7 +110,7 @@ Inside `llvm_codegen/` (each file starts with a comment saying what it covers; t
 | `mod.rs`, `function.rs`, `context.rs`, `stmt.rs`, `expr.rs`, `expr/` | eligibility, one function and its entries, registers / arena / checks, statements, expressions |
 | `status_ret.rs`, `cb_entries.rs`, `cb_census.rs` | the `{status, value}` returns, the list of callbacks, which callbacks depend on the interpreter |
 | `class_descs.rs`, `heap_ops.rs` | class descriptors in the DLL, allocation / release helpers (`@_ar_*`) |
-| `blk.rs`, `spec.rs`, `len_variant.rs`, `tag_dispatch.rs`, `fn_aliases.rs` | function variants and which one a call goes to |
+| `overloads.rs`, `blk.rs`, `spec.rs`, `len_variant.rs`, `tag_dispatch.rs`, `fn_aliases.rs` | overloads chosen from static argument types, function variants, and which one a call goes to |
 | `lift.rs`, `cells.rs`, `for_mut.rs` | nested functions, captured `mut` variables, `static mut`, `for mut` |
 | `owned*.rs`, `cursor_locals.rs`, `field_views.rs`, `pinned.rs`, `obj_lists.rs`, `coll_inline.rs`, `dict_inline.rs` | instances, lists, dicts and sets held by address |
 | `str_*.rs`, `text_*.rs`, `bytes_views.rs` | strings and bytes held by address, concatenation, comparison |
@@ -935,6 +935,13 @@ the callee: such a call with the argument left out keeps the old path. ⚠ A `_t
 Gate: `gate/ffi/native_extern_calls.ar`.
 
 ### Intra-module Direct Calls
+
+**Overloads (`llvm_codegen/overloads.rs`, open_bugs.md #3).** Every definition of an overloaded name has its own symbol,
+`{base}$d{i}` (`Box____init__$d1`, `detached_symbol`; `i` is the order in the body, the synthesized `__init__` included). Inside compiled
+code a call whose argument types are exactly one definition's annotations calls that definition directly (`GenCtx::static_overload`);
+every other call goes by name and the run time selects (`dispatch_overload_evaled`). Names that mix `mut self` and `let self`, or that have
+a decorated / `static` / `gen` / template / variadic definition, are always selected at run time. The `$as.` / `$len` variants are not made
+for overloads. Gate: `gate/ffi/native_overload.ar`.
 
 When one eligible function calls another eligible function in the same module, the codegen emits a direct `call` to `@callee_impl` instead of routing through `CB_CALL_FN` or `CB_CALL_METHOD`. This eliminates the callback overhead for intra-module calls.
 

@@ -1,11 +1,9 @@
-# native_overload_module.ar — オーバーロードを含むモジュールのコンパイル（native_object_access_plan.md 1-8）
+# native_overload_module.ar — オーバーロードを含むモジュールのコンパイル（native_object_access_plan.md 1-8・open_bugs.md の #3）
 #
-# ⚠ 以前は同じ名前の定義（オーバーロード）を全部コンパイルしようとして同じシンボルが 2 つでき、clang が
-#   `invalid redefinition of function 'Box____init___impl'` で落ちて**モジュール全体が**ネイティブにならなかった
-#   （`--compile` は「skipped」と出して DLL の無い .arc を書き、実行は黙って非コンパイルになる）。
-#   明示の `__init__` の引数がフィールドと違うと、自動生成の `__init__`（全フィールド）と並ぶのでこれに当たる。
-# 今はオーバーロードした名前だけをインタープリタに任せ、ほか（`area`・`plain`・`grow`）はコンパイルする。
-# （最上位の関数のオーバーロードも同じ扱い。単体テスト `overloads_are_left_to_the_interpreter` が見る）
+# オーバーロードは定義ごとの記号でコンパイルし、どれを呼ぶかは実行時の引数で選ぶ（2026-12-23）。引数がフィールドと違う明示の
+# `__init__` も、自動生成の `__init__`（全フィールド）と並ぶオーバーロードなので、両方をコンパイルする。
+# ⚠ それより前は、オーバーロードした名前だけをインタープリタに任せていた。その前は同じシンボルが 2 つでき、clang が
+#   `invalid redefinition of function 'Box____init___impl'` で落ちて**モジュール全体が**ネイティブにならなかった。
 #
 # Compile with:
 #   cargo run --release -- --compile examples/interop/test_modules/native_overload_module.ar
@@ -28,6 +26,13 @@ class Box:
     fn scale(mut self, let kw: int, let kh: int) -> None:
         self.w = self.w * kw
         self.h = self.h * kh
+
+# 引数の型で選ぶ（最上位の関数）
+fn twice(let x: int) -> int:
+    return x * 2
+
+fn twice(let s: str) -> str:
+    return s + s
 
 fn plain(let x: int) -> int:
     return x + 1

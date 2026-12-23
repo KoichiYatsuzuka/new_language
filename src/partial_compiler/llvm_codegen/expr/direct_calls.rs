@@ -504,11 +504,14 @@ impl<'a> GenCtx<'a> {
 
     /// レシーバのクラスが `class` のメソッドの呼び出し `x.method(args)` で呼ぶシンボル: 仮引数を具体化したメソッドの変種があればそれ
     /// （object_memory_plan.md 3-4 の ⅳ の ③・表は引数の配列のポインタで引く）、無ければ `C__method`。変種はレシーバのクラスが表を作ったときと
-    /// 同じときだけ使う。
+    /// 同じときだけ使う。引数の静的な型で 1 つに決まるオーバーロードは、その定義のシンボル（[`Self::static_overload`]）。
     ///
     /// 例: `b.hit(sq)`（`b: Ball`・`hit(let self, let s: Shape)`・`sq: Square`）は `"Ball__hit$as.Square"`
     pub(in crate::partial_compiler::llvm_codegen) fn method_callee(&self, class: &str, method: &str, args: &[CallArg]) -> String {
         let sym = super::super::method_symbol(class, method);
+        if let Some(s) = self.static_overload(&sym, args) {
+            return s;
+        }
         if args.is_empty() {
             return sym;
         }

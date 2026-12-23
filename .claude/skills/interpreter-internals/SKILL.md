@@ -182,7 +182,9 @@ Whether a class has `__copy__` / `__freeze__` is answered by `ClassValue::has_co
 
 ### Overload dispatch
 
-`Value::OverloadedFn` holds multiple `FnValue` variants. `dispatch_overload` scores each candidate by matching argument types against `type_ann` on parameters; the best-scoring match wins.
+`Value::OverloadedFn` holds multiple `FnValue` variants. `dispatch_overload_evaled` (`functions/overload.rs`) keeps the candidates whose parameter count fits, then takes the first one whose annotations accept the values (`overload_types_match`; containers by their outer kind only). When none does, the first candidate by count runs.
+
+Each definition of an overloaded name is compiled separately (open_bugs.md #3): `FnValue::native` holds its native entry (attached by `exec/native_module.rs`), and calling the chosen function value runs it.
 
 ### Auto-cast
 

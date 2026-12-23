@@ -318,9 +318,10 @@ impl<'a> GenCtx<'a> {
                     let (f, all) = super::lift::lifted_call_parts(&symbol, &captures, args);
                     return self.gen_call_expr(&f, &all, CallSite { node_id: *node_id, span, written: all.len() });
                 }
-                // `twice[int](..)` / `Box[int](..)`: 展開が具体化を宣言した名前を呼ぶ（open_bugs.md の #11）
-                if let Some(inst) = template_instance_ident(func) {
-                    return self.gen_call_expr(&inst, args, CallSite { node_id: *node_id, span, written: args.len() });
+                // 引数の静的な型で 1 つに決まるオーバーロード（`overloads.rs`・open_bugs.md の #3）と、`twice[int](..)` / `Box[int](..)`
+                // （展開が具体化を宣言した名前・open_bugs.md の #11）は、その名前を呼ぶ
+                if let Some(f) = self.static_overload_fn(func, args).or_else(|| template_instance_ident(func)) {
+                    return self.gen_call_expr(&f, args, CallSite { node_id: *node_id, span, written: args.len() });
                 }
                 self.gen_call_expr(func, args, CallSite { node_id: *node_id, span, written: args.len() })
             }

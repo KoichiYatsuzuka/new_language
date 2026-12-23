@@ -977,8 +977,8 @@ impl<'a> GenCtx<'a> {
             return None;
         }
         let ok_method = |m: &str| {
-            let sym = super::method_symbol(&class, m);
-            !self.module_fns.contains(&sym) || self.pinned_safe.contains(&sym)
+            let syms = self.overloads.symbols_of(super::method_symbol(&class, m));
+            syms.iter().all(|s| !self.module_fns.contains(s) || self.pinned_safe.contains(s))
         };
         super::pinned::uses_only_members(body, target, &ok_method).then_some(class)
     }

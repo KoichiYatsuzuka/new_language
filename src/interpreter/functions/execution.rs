@@ -2075,7 +2075,7 @@ impl Interpreter {
         let (Value::Instance(rc), Some(ann)) = (&v, p.type_ann.as_deref()) else { return Ok(v) };
         let class = rc.borrow().class().clone();
         match self.lookup_method_in_class(&class, &format!("__cast__[{}]", self.cast_target(&class, ann))) {
-            Some(ov) if ov.len() == 1 => self.exec_fn(ov[0].clone(), &[], Some(v), "__cast__", None),
+            Some(ov) if ov.len() == 1 => self.exec_fn(ov[0].clone(), &[], Some(v), None),
             Some(ov) => self.dispatch_overload(ov, &[], Some(v), None),
             None => Ok(v),
         }
@@ -2325,7 +2325,7 @@ impl Interpreter {
     ) -> Result<Value, String> {
         // Rust で書いた本体（組み込みのクラスのメソッド・full_compile_plan.md 6-1）
         if let Some(body) = fn_val.closure.as_ref().and_then(|c| c.rust) {
-            let vals = self.bind_native_args(fn_name, &fn_val.params, fn_val.globals, evaled, self_val, recv_mut, Some(&fn_val))?;
+            let vals = self.bind_native_args(&fn_val.name, &fn_val.params, fn_val.globals, evaled, self_val, recv_mut, Some(&fn_val))?;
             crate::vm::run::enter_depth(self)?;
             let r = body(self, vals);
             self.call_depth -= 1;
@@ -2338,7 +2338,7 @@ impl Interpreter {
                 Some(Value::Instance(inst)) => Some(inst.borrow().class().clone()),
                 _ => owner,
             };
-            let vals = self.bind_native_args(fn_name, &fn_val.params, fn_val.globals, evaled, self_val, recv_mut, Some(&fn_val))?;
+            let vals = self.bind_native_args(&fn_val.name, &fn_val.params, fn_val.globals, evaled, self_val, recv_mut, Some(&fn_val))?;
             let prev = self.enter_class(owner);
             let r = self.call_native_closure(&fn_val, c, vals);
             self.leave_class(prev);

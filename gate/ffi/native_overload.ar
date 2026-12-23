@@ -1,18 +1,18 @@
-# native_overload.ar — オーバーロードを含むモジュールのコンパイル（native_object_access_plan.md 1-8）
+# native_overload.ar — オーバーロードを含むモジュールのコンパイル（native_object_access_plan.md 1-8・open_bugs.md の #3）
 #
 # モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。
 #   1. cargo run --release -- --compile examples/interop/test_modules/native_overload_module.ar
 #   2. cargo run --release -- examples/interop/native_overload.ar
 #
-# ⚠ 「モジュールがネイティブになったか」は出力に出ない（どちらでも同じ値）。その検査は
-#   `llvm_codegen` の単体テスト `overloads_are_left_to_the_interpreter`（重複した define が無く、オーバーロードで
-#   ない関数がコンパイルされる）が持つ。ここは「オーバーロードした名前がインタープリタで正しく動く」ことを見る。
+# ⚠ 「オーバーロードの 1 つ 1 つがネイティブになったか」は出力に出ない（どちらでも同じ値）。その検査は `llvm_codegen` の単体テスト
+#   `each_overload_is_compiled_under_its_own_symbol` が持つ。ここは、選ばれる定義と結果がインタープリタと同じことを見る。
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/interop/native_overload.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
-from ..lib.check import emit, check_output
+from ..lib.check import emit, check_eq, check_output
 
 import test_modules.native_overload_module as m
+from test_modules.native_overload_module import twice, count, grow_mut
 
 fn check(let label: str, let ok: bool) -> None:
     if not ok:
@@ -23,6 +23,88 @@ check("explicit __init__ next to the generated one", m.Box(3).area() == 9)
 check("generated __init__", m.Box(2, 5).area() == 10)
 check("overloaded method", m.grow(2) == 24)
 check("plain function", m.plain(41) == 42)
+
+# ── コンパイル済みの本体から・タスクから ──
+# ⚠ `mut` のインスタンスを作る前に置く。最上位の `mut` のインスタンスはタスクと共有され、そのクラスは終わるまで放されないので
+#   （scripts/obj_census.ps1 の既知の漏れ）、後ろに置くと文字列のリテラルが残る。
+let expected = ["3", "3", "5", "7", "9", "[0, 1, 5, 7, 8, 1, 2, 1, 11]nab", "-1t", "3.0 9.0 6.0", "81.0zz", "532", "39q"]
+check_eq(m.inside(), expected, "calls from compiled code")
+mut mng = AsyncManager()
+mng <- async->list[str]:
+    block_return m.inside()
+mng.wait_for_finish()
+check_eq(mng.results[0], expected, "calls from a task")
+
+# ── 型・個数・既定値・名前つき引数で選ぶ ──
+mut s = m.Shelf(3)
+check_eq((str(s.items), s.label), ("[0, 1, 2]", "n"), "the default value of an overloaded __init__")
+check_eq(m.Shelf(2, "k").label, "k", "two arguments")
+check_eq(m.Shelf(label="kw", n=1).label, "kw", "keyword arguments")
+check_eq(m.Shelf(m.Tag("tag")).label, "tag", "a class instance")
+check_eq(m.Shelf([4, 5], "all").items, [4, 5], "the generated __init__")
+check_eq((s.put(9), s.put("!"), s.put([1, 1]), s.put(m.Tag("T")), s.label), (4, 2, 6, -1, "T"), "by type")
+check_eq((s.put(5, 2), s.put(5, times=1, step=9), s.items), (8, 9, [0, 1, 2, 9, 1, 1, 5, 6, 5]), "by count, defaults, keywords")
+
+# ── `let self`: 写しと元は分かれている ──
+mut base = m.Shelf(2)
+let one = base.snapshot()
+let two = base.snapshot(7)
+base.put(100)
+check_eq((one.items, two.items, base.items), ([0, 1], [0, 1, 7], [0, 1, 100]), "let self copies a mut receiver")
+let fixed = m.Shelf(1)
+check_eq((fixed.snapshot(3).items, fixed.items), ([0, 3], [0]), "a let receiver")
+
+# ── 例外 ──
+fn message(let f: function[]->None) -> str:
+    try:
+        f()
+    except Exception as e:
+        return type(e).__name__ + ": " + str(e)
+    return "no error"
+
+fn bad_index() -> None:
+    fixed.at(5)
+
+fn bad_key() -> None:
+    fixed.at("x")
+
+check_eq(message(bad_index), "IndexError: no item 5", "an exception of the first overload")
+check_eq(message(bad_key), "KeyError: 'x'", "an exception of the second overload")
+check_eq((fixed.at(0), fixed.at("label")), (0, "n"), "after the exceptions")
+
+# ── 特殊メソッド・束縛メソッド・static・new_type・テンプレート ──
+check_eq((fixed[0], fixed["?"]), (0, "n?"), "__getitem__")
+let v = m.Vec(2.0)
+check_eq(((v * 1.5).x, v * v, m.Vec(1.0, -3.0).norm1()), (3.0, 8.0, 4.0), "__mul__")
+let put = base.put
+check_eq((put(1), put("z")), (4, 2), "a bound method")
+check_eq((m.Shelf.of(2).items, m.Shelf.of("s").label), ([0, 1], "s"), "static overloads")
+let p = m.Pos(1.0, 2.0)
+check_eq(((p * 2.0).y, p.norm1()), (4.0, 3.0), "a new_type receiver")
+mut c = m.Cell[int](5)
+check_eq((c.add(1), c.add(2, 3), c.v), (2, 8, 5), "a template class")
+check_eq(m.Cell[str]("a", 4).n, 4, "the generated __init__ of a template class")
+
+# ── 最上位の関数 ──
+check_eq((twice(3), twice(1.25), twice("ab"), twice(v).x), (6, 2.5, "abab", 4.0), "top-level overloads")
+check_eq((count(50), count([1, 2]), count([1, 2, 3], least=3)), (50, 2, 1), "recursion, nested fn, keyword")
+mut xs = [1]
+grow_mut(xs, 2)
+grow_mut(xs, "four")
+check_eq(xs, [1, 2, 4], "a mut parameter shares the caller's list")
+
+# ── 静的な型で決まらない呼び出し・ループ変数のレシーバ ──
+check_eq(m.show_any([1, "a", None]), "1anone", "a narrowed Union argument")
+from test_modules.native_overload_module import show
+check_eq((show(m.Book("b")), show(7), show("s"), show(None)), ("<b>", "7", "s", "none"), "a trait, a Union parameter")
+let shelves = [m.Shelf(1), m.Shelf(2, "two")]
+let copied = m.copies(shelves)
+check_eq([str(x.items) + x.label for x in copied], ["[0]n", "[0, 9]n", "[0, 1]two", "[0, 1, 9]two"], "elements that leave the loop")
+fn bad_sum() -> None:
+    m.sum_at(shelves, 1)
+
+check_eq((m.sum_at(shelves, 0), message(bad_sum)), (0, "IndexError: no item 1"), "an exception inside a loop")
+check_eq(m.total_of(4), 16.0, "typed variants of overloads")
 
 # ── 出力を照らす ──
 check_output([

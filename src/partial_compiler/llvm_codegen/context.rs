@@ -72,6 +72,7 @@ impl<'a> GenCtx<'a> {
             top_names:       HashSet::new(),
             top_vars:        HashSet::new(),
             plain_fns:       HashMap::new(),
+            overloads:       Default::default(),
             plain_methods:   HashMap::new(),
             forms:           Default::default(),
             externs:         Default::default(),
@@ -815,7 +816,7 @@ impl<'a> GenCtx<'a> {
         // `$len` の変種（`len_variant.rs`）は元の関数の名前で引く（本体は同じ）
         let sym = sym.strip_suffix(len_variant::LEN_SUFFIX).unwrap_or(sym);
         // 具体化した変種（`spec.rs`）も元の関数の名前で引く（本体は同じ）
-        let sym = spec::base_symbol(sym);
+        let sym = overloads::base_symbol(spec::base_symbol(sym));
         match sym.split_once("__") {
             Some((class, method)) if self.all_class_fields.contains_key(class) => method,
             _ => sym,

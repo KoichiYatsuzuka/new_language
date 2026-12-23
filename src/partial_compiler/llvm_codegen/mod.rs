@@ -929,6 +929,8 @@ struct GenCtx<'a> {
     top_vars: HashSet<String>,
     /// 名前つき引数・既定値をそろえられる関数・メソッドの仮引数（2-12・`call_args`）。
     plain_fns: HashMap<String, &'a [Param]>,
+    /// 引数の静的な型で直接呼びうるオーバーロード（`overloads.rs`）。
+    overloads: std::rc::Rc<overloads::OverloadTable<'a>>,
     plain_methods: HashMap<String, &'a [Param]>,
     /// 書き直した形（full_compile_plan.md 5-6・`forms.rs`）。
     forms: std::rc::Rc<Vec<forms::FormSite>>,
@@ -1992,7 +1994,8 @@ fn field_reg(kind: &str, name: &str, field: &str) -> String {
 }
 
 /// 名前では 1 つに決まらない定義の記号（full_compile_plan.md 5-6）: 同じ最上位・クラスの本体に、同じ名前で `nth` 番目（0 から）に書いた `fn`。
-/// 多重定義・装飾子つき・可変長の仮引数・`__cast__[T]` に使う。どれも生成コードから直接は呼ばず、関数の値（`FnValue::closure`）を通して走らせる。
+/// 多重定義・装飾子つき・可変長の仮引数・`__cast__[T]` に使う。関数の値（`FnValue::closure`）を通して走らせる
+/// （引数の静的な型で決まるオーバーロードだけは直接呼ぶ・`overloads.rs`）。
 ///
 /// 例: `detached_symbol("C__area", 1)` → `"C__area$d1"`
 pub fn detached_symbol(symbol: &str, nth: usize) -> String {
@@ -2094,7 +2097,8 @@ fn eligible_fn<'a>(
 /// 同じ名前の `fn` / `gen` が 2 つ以上ある（オーバーロード）名前（native_object_access_plan.md 1-8・§0.3 ⑨）。
 ///
 /// DLL のシンボル（[`method_symbol`]）とネイティブのメソッドの表（`(クラス, 名前)` → 1 つ）は名前だけで決まるので、
-/// オーバーロードは 1 つずつ別の記号（[`detached_symbol`]）にし、どれを呼ぶかはインタープリタの振り分けに任せる（full_compile_plan.md 5-6）。
+/// オーバーロードは 1 つずつ別の記号（[`detached_symbol`]）にし、どれを呼ぶかは、引数の静的な型で決まるとき（`overloads.rs`）のほかは
+/// インタープリタの振り分けに任せる（full_compile_plan.md 5-6）。
 /// 明示の `__init__` の引数がフィールドと違うと、パーサが自動生成する `__init__` と並ぶのでこれに当たる。
 fn overloaded_names(body: &[Stmt]) -> HashSet<&str> {
     let mut seen: HashSet<&str> = HashSet::new();
@@ -2255,6 +2259,7 @@ fn generate_lowered<'s>(
     // 入れ子の関数・捕まえられる変数・`static mut` の解析（2-24・5-5・`lift.rs`）: 先に全部求めておく（下の対象の並びが借りる）
     let mut frames: HashMap<*const Stmt, Result<Option<lift::Frame>, String>> = HashMap::new();
     // 最上位の定義（文のポインタで引く）と、クラスのメソッド（文の番号で引く）
+    let overload_table = std::rc::Rc::new(overloads::OverloadTable::new(stmts));
     let top_units: HashMap<*const Stmt, Unit> = units(stmts, None).into_iter().map(|u| (u.def as *const Stmt, u)).collect();
     let class_units: Vec<Vec<Unit>> = stmts
         .iter()
@@ -2454,8 +2459,8 @@ fn generate_lowered<'s>(
     // - ジェネレータ: 生成コードの `gen` は値を先に全部作ってリストを返すので、`next` で 1 つずつ取る形・途中で変わる値が VM と違ってしまう
     // - 組み込みと同じ名前の関数: 定義する前の呼び出しは組み込みを呼ぶ（呼ぶたびに名前を引いて決める）
     let shadows_builtin = |f: &EligibleFn| {
-        crate::vm::compiler::VM_BUILTIN_NAMES.contains(&f.symbol.as_str())
-            || crate::type_check::BUILTIN_TYPE_NAMES.iter().any(|t| t.name == f.symbol)
+        let name = overloads::base_symbol(&f.symbol);
+        crate::vm::compiler::VM_BUILTIN_NAMES.contains(&name) || crate::type_check::BUILTIN_TYPE_NAMES.iter().any(|t| t.name == name)
     };
     let module_fns: HashSet<String> =
         eligible.iter().filter(|f| !f.is_gen && !shadows_builtin(f)).map(|f| f.symbol.clone()).collect();
@@ -2514,7 +2519,7 @@ fn generate_lowered<'s>(
             .filter(|f| f.params.first().is_some_and(|p| p.name == "self"))
             .filter_map(|f| Some((f.symbol.clone(), f.class_name.clone()?, f.body)))
             .collect();
-        std::rc::Rc::new(pinned::pinned_safe_methods(&methods, &method_symbol))
+        std::rc::Rc::new(pinned::pinned_safe_methods(&methods, &|c, m| overload_table.symbols_of(method_symbol(c, m))))
     };
     // `self` のハンドルが 0 でありうるメソッド（3-24 の ⅹⅵ・`self_zero.rs`）: 最初の反復で候補を決め、本体が外れたものを外す
     let mut zero_self: Option<HashSet<String>> = None;
@@ -2540,6 +2545,7 @@ fn generate_lowered<'s>(
         ctx.freeze_hook_classes = freeze_hook_classes.clone();
         ctx.slot_fields = slot_fields.clone();
         ctx.plain_fns = plain_fns.clone();
+        ctx.overloads = overload_table.clone();
         ctx.globals = globals.clone();
         ctx.forms = forms.clone();
         ctx.externs = externs.clone();
@@ -2864,6 +2870,7 @@ pub(crate) mod public_names;
 mod for_mut;
 mod forms;
 mod len_variant;
+mod overloads;
 mod text_ops;
 mod heap_ops;
 mod spec;

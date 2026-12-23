@@ -1,11 +1,9 @@
-# native_overload_module.ar — オーバーロードを含むモジュールのコンパイル（native_object_access_plan.md 1-8）
+# native_overload_module.ar — オーバーロードを含むモジュールのコンパイル（native_object_access_plan.md 1-8・open_bugs.md の #3）
 #
-# ⚠ 以前は同じ名前の定義（オーバーロード）を全部コンパイルしようとして同じシンボルが 2 つでき、clang が
-#   `invalid redefinition of function 'Box____init___impl'` で落ちて**モジュール全体が**ネイティブにならなかった
-#   （`--compile` は「skipped」と出して DLL の無い .arc を書き、実行は黙って非コンパイルになる）。
-#   明示の `__init__` の引数がフィールドと違うと、自動生成の `__init__`（全フィールド）と並ぶのでこれに当たる。
-# 今はオーバーロードした名前だけをインタープリタに任せ、ほか（`area`・`plain`・`grow`）はコンパイルする。
-# （最上位の関数のオーバーロードも同じ扱い。単体テスト `overloads_are_left_to_the_interpreter` が見る）
+# オーバーロードは定義ごとの記号でコンパイルし、どれを呼ぶかは実行時の引数で選ぶ（2026-12-23）。引数がフィールドと違う明示の
+# `__init__` も、自動生成の `__init__`（全フィールド）と並ぶオーバーロードなので、両方をコンパイルする。
+# ⚠ それより前は、オーバーロードした名前だけをインタープリタに任せていた。その前は同じシンボルが 2 つでき、clang が
+#   `invalid redefinition of function 'Box____init___impl'` で落ちて**モジュール全体が**ネイティブにならなかった。
 #
 # Compile with:
 #   cargo run --release -- --compile examples/interop/test_modules/native_overload_module.ar
@@ -37,3 +35,229 @@ fn grow(let side: int) -> int:
     b.scale(2)
     b.scale(1, 3)
     return b.area()
+
+# ── 型で選ぶ・既定値・`let self` の複製・例外 ──
+
+class Tag:
+    let name: str
+
+class Shelf:
+    mut items: list[int]
+    mut label: str
+
+    fn __init__(mut self, let tag: Tag) -> None:
+        self.items = [0]
+        self.label = tag.name
+
+    fn __init__(mut self, let n: int, let label: str = "n") -> None:
+        self.items = [i for i in range(n)]
+        self.label = label
+
+    fn put(mut self, let x: int) -> int:
+        self.items.append(x)
+        return len(self.items)
+
+    fn put(mut self, let s: str) -> int:
+        self.label = self.label + s
+        return len(self.label)
+
+    fn put(mut self, let t: Tag) -> int:
+        self.label = t.name
+        return -1
+
+    fn put(mut self, let xs: list[int]) -> int:
+        for x in xs:
+            self.items.append(x)
+        return len(self.items)
+
+    fn put(mut self, let x: int, let times: int, let step: int = 1) -> int:
+        for i in range(times):
+            self.items.append(x + i * step)
+        return len(self.items)
+
+    # `let self` は値渡し: 呼んだ後に元を書き換えても、返した写しは変わらない
+    fn snapshot(let self) -> Shelf:
+        return self
+
+    fn snapshot(let self, let extra: int) -> Shelf:
+        mut s = self
+        s.items.append(extra)
+        return s
+
+    fn at(let self, let i: int) -> int:
+        if i < 0 or i >= len(self.items):
+            raise IndexError("no item " + str(i))
+        return self.items[i]
+
+    fn at(let self, let key: str) -> str:
+        if key != "label":
+            raise KeyError(key)
+        return self.label
+
+    fn __getitem__(let self, let i: int) -> int:
+        return self.items[i]
+
+    fn __getitem__(let self, let key: str) -> str:
+        return self.label + key
+
+    fn total(let self) -> int:
+        mut t = 0
+        for x in self.items:
+            t += x
+        return t
+
+    # `static` はインタープリタで動く（1 つでも同じ）
+    static fn of(let n: int) -> Shelf:
+        return Shelf(n)
+
+    static fn of(let s: str) -> Shelf:
+        return Shelf(1, s)
+
+class Vec:
+    let x: float
+    let y: float
+
+    fn __init__(mut self, let both: float) -> None:
+        self.x = both
+        self.y = both
+
+    fn __mul__(let self, let k: float) -> Vec:
+        return Vec(self.x * k, self.y * k)
+
+    fn __mul__(let self, let o: Vec) -> float:
+        return self.x * o.x + self.y * o.y
+
+    fn norm1(let self) -> float:
+        return abs(self.x) + abs(self.y)
+
+# 親の型の値を持つ `new_type` のレシーバ（`Vec` のために作った入口は使わない）
+new_type Pos: Vec
+
+class Cell[T]:
+    mut v: T
+    mut n: int
+
+    fn __init__(mut self, let v: T) -> None:
+        self.v = v
+        self.n = 1
+
+    fn add(mut self, let k: int) -> int:
+        self.n += k
+        return self.n
+
+    fn add(mut self, let k: int, let times: int) -> int:
+        for i in range(times):
+            self.n += k
+        return self.n
+
+# ── 最上位の関数（typed 変種・再帰・入れ子の fn・相互の呼び出し） ──
+
+fn twice(let x: int) -> int:
+    return x * 2
+
+fn twice(let x: float) -> float:
+    return x * 2.0
+
+fn twice(let s: str) -> str:
+    return s + s
+
+fn twice(let v: Vec) -> Vec:
+    return v * 2.0
+
+fn count(let n: int) -> int:
+    if n <= 0:
+        return 0
+    return 1 + count(n - 1)
+
+fn count(let xs: list[int]) -> int:
+    fn inc(let a: int) -> int:
+        return a + 1
+    mut t = 0
+    for x in xs:
+        t = inc(t)
+    return t
+
+fn count(let xs: list[int], let least: int) -> int:
+    mut t = 0
+    for x in xs:
+        if x >= least:
+            t += 1
+    return t
+
+fn grow_mut(mut xs: list[int], let x: int) -> None:
+    xs.append(x)
+
+fn grow_mut(mut xs: list[int], let s: str) -> None:
+    xs.append(len(s))
+
+# コンパイル済みの本体からの呼び出し
+fn inside() -> list[str]:
+    mut out: list[str] = []
+    mut s = Shelf(2)
+    out.append(str(s.put(5)))
+    out.append(str(s.put("ab")))
+    out.append(str(s.put([7, 8])))
+    out.append(str(s.put(1, 2)))
+    out.append(str(s.put(1, 2, 10)))
+    out.append(str(s.items) + s.label)
+    out.append(str(s.put(Tag("t"))) + s.label)
+    let v = Vec(1.5)
+    let w = v * 2.0
+    out.append(str(w.x) + " " + str(v * w) + " " + str(twice(w).y))
+    out.append(str(twice(4)) + str(twice(0.5)) + twice("z"))
+    out.append(str(count(5)) + str(count([1, 2, 3])) + str(count([1, 2, 3], 2)))
+    mut c = Cell[str]("q")
+    out.append(str(c.add(2)) + str(c.add(3, 2)) + c.v)
+    return out
+
+# ── 静的な型で決まらない呼び出し（実行時の値で選ぶ）と、ループ変数のレシーバ ──
+
+trait Named:
+    fn title(let self) -> str:
+        ...
+
+class Book(Named):
+    let name: str
+
+    fn title(let self) -> str:
+        return self.name
+
+fn show(let x: Named) -> str:
+    return "<" + x.title() + ">"
+
+fn show(let x: int) -> str:
+    return str(x)
+
+fn show(let x: Union[str, None]) -> str:
+    if x is None:
+        return "none"
+    return x
+
+fn show_any(let xs: list[Union[int, str, None]]) -> str:
+    mut out = ""
+    for x in xs:
+        if x is int:
+            out = out + show(x)
+        else:
+            out = out + show(x)
+    return out
+
+# `snapshot` は `self` を返す（ループ変数の要素が、ループの外へ出る）
+fn copies(let shelves: list[Shelf]) -> list[Shelf]:
+    mut out: list[Shelf] = []
+    for s in shelves:
+        out.append(s.snapshot())
+        out.append(s.snapshot(9))
+    return out
+
+fn sum_at(let shelves: list[Shelf], let i: int) -> int:
+    mut t = 0
+    for s in shelves:
+        t += s.at(i)
+    return t
+
+fn total_of(let n: int) -> float:
+    mut t = 0.0
+    for i in range(n):
+        t += twice(0.5) + float(twice(i))
+    return t
