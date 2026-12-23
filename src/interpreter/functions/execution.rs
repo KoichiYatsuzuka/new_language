@@ -4,6 +4,8 @@ use {
     std::rc::Rc,
     crate::ast::CallArg,
     crate::token::Span,
+    crate::vm::run::EnterCall,
+    crate::interpreter::value::check_owner,
     crate::interpreter::{
         CapturedVar, FnValue, GenBody, GeneratorFnValue, GeneratorState,
         Interpreter, StackFrame, Value,
@@ -365,7 +367,7 @@ impl Interpreter {
         state: &crate::interpreter::value::GenRef,
     ) -> Result<Option<Value>, String> {
         // 共有中のジェネレータは持ち主のスレッドだけが進める（利用者の決定 2026-12-05・object_memory_plan.md 2-10 の ⅳ）
-        crate::interpreter::value::check_owner(state, "generator")?;
+        check_owner(state, "generator")?;
         let mut prod = {
             let mut s = state.borrow_mut();
             if s.poisoned {
@@ -448,7 +450,7 @@ impl Interpreter {
         out: &mut Vec<Value>,
     ) -> Result<Option<bool>, String> {
         // ほかのスレッドが持ち主なら何もしない（`gen_next` がエラーにする・2-10 の ⅳ）
-        if crate::interpreter::value::check_owner(state, "generator").is_err() {
+        if check_owner(state, "generator").is_err() {
             return Ok(None);
         }
         let mut source = {
@@ -666,7 +668,7 @@ impl Interpreter {
     /// エラーも返せず、VM が借用中に再入する危険がある。⇒ 明示 `close()` と
     /// プログラム終了時のスイープでだけ走らせる（B13 の決定 3）。
     pub(crate) fn gen_close(&mut self, state: &crate::interpreter::value::GenRef) -> Result<(), String> {
-        crate::interpreter::value::check_owner(state, "generator")?;
+        check_owner(state, "generator")?;
         let mut prod = {
             let mut s = state.borrow_mut();
             if s.running {
@@ -921,12 +923,12 @@ impl Interpreter {
         node_id: u32,
         span_idx: u32,
         call_span: Option<&Span>,
-    ) -> Result<crate::vm::run::EnterCall, String> {
-        let Value::Function(fv) = &buf[fn_at] else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+    ) -> Result<EnterCall, String> {
+        let Value::Function(fv) = &buf[fn_at] else { return Ok(EnterCall::NotTaken) };
         // 既定値を省いた呼び出し（引数が仮引数より少ない）は、並べ直す入口へ（speed_plan.md 3-10）
         if fv.params.len() != buf.len() - split {
             if LOCAL {
-                return Ok(crate::vm::run::EnterCall::NotTaken);
+                return Ok(EnterCall::NotTaken);
             }
             return self.vm_enter_fn_shaped(buf, split, mut_mask, span_idx, call_span, None);
         }
@@ -950,7 +952,7 @@ impl Interpreter {
         node_id: u32,
         span_idx: u32,
         call_span: Option<&Span>,
-    ) -> Result<crate::vm::run::EnterCall, String> {
+    ) -> Result<EnterCall, String> {
         // 名前つき引数を型検査が決めた並びで位置引数にした呼び出し（call_speed_plan.md 7-1）は、release では並びを信じる。debug ビルドは
         // レイアウトを決めたときの仮引数の名前と、実際に呼ぶ関数の仮引数の名前を突き合わせる（`trivial_bind_chunk` と同じ扱い）
         debug_assert!(
@@ -966,7 +968,7 @@ impl Interpreter {
                 Some((c, no_bind)) => (c, if no_bind { PLAIN_NO_BIND } else { PLAIN }),
                 None => match self.direct_chunk(&fv, &buf[split..], 0) {
                     Some(c) => (c, NOT_PLAIN),
-                    None => return Ok(crate::vm::run::EnterCall::NotTaken),
+                    None => return Ok(EnterCall::NotTaken),
                 },
             },
         };
@@ -976,7 +978,7 @@ impl Interpreter {
         let at = FrameAt { split, result_at, take_recv: false, span_idx, call_span };
         let prev_globals = self.switch_globals(fv.globals);
         self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mut_mask, node_id, prev_globals)?;
-        Ok(crate::vm::run::EnterCall::Entered)
+        Ok(EnterCall::Entered)
     }
 
     /// `Op::CallGlobal`（大域の関数を積まずに呼ぶ・call_speed_plan.md 3-1）の段を積む: 大域の索引キャッシュ `cache` が当たり、
@@ -994,27 +996,27 @@ impl Interpreter {
         node_id: u32,
         span_idx: u32,
         call_span: Option<&Span>,
-    ) -> Result<crate::vm::run::EnterCall, String> {
+    ) -> Result<EnterCall, String> {
         use crate::interpreter::Var;
-        let Some(idx) = cache.get(self.vm_slot_epoch()) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let Some(idx) = cache.get(self.vm_slot_epoch()) else { return Ok(EnterCall::NotTaken) };
         let fv = match self.scopes[0].slot(idx) {
             Some(Var::Immutable(Value::Function(f)) | Var::Mutable(Value::Function(f))) => Rc::clone(f.rc()),
             Some(Var::Cell(rc) | Var::SlotCell(rc)) => match &*rc.borrow() {
                 Value::Function(f) => Rc::clone(f.rc()),
-                _ => return Ok(crate::vm::run::EnterCall::NotTaken),
+                _ => return Ok(EnterCall::NotTaken),
             },
             Some(Var::Global(g)) => match g.get() {
                 Value::Function(f) => Rc::clone(f.rc()),
-                _ => return Ok(crate::vm::run::EnterCall::NotTaken),
+                _ => return Ok(EnterCall::NotTaken),
             },
-            _ => return Ok(crate::vm::run::EnterCall::NotTaken),
+            _ => return Ok(EnterCall::NotTaken),
         };
         // 既定値を省いた呼び出しは、関数の値を引数の下に置いて並べ直す入口へ（`Op::Call` と同じ形。戻り値の位置は `split` で同じ）。
         // 外れたら置いた値を取り除いて `NotTaken`
         if fv.params.len() != buf.len() - split {
             insert_value(buf, split, Some(fv));
             let r = self.vm_enter_fn_shaped(buf, split + 1, mut_mask, span_idx, call_span, None);
-            if matches!(r, Ok(crate::vm::run::EnterCall::NotTaken)) {
+            if matches!(r, Ok(EnterCall::NotTaken)) {
                 buf.remove(split);
             }
             return r;
@@ -1040,8 +1042,8 @@ impl Interpreter {
         mut_mask: u32,
         node_id: u32,
         cache: Option<&crate::vm::chunk::NsFnCache>,
-    ) -> Result<crate::vm::run::EnterCall, String> {
-        let Value::Namespace(ns) = &buf[split - 1] else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+    ) -> Result<EnterCall, String> {
+        let Value::Namespace(ns) = &buf[split - 1] else { return Ok(EnterCall::NotTaken) };
         let hit = match cache.map(|c| c.borrow()).as_deref() {
             Some(Some((at, f))) if *at == ns.id.get() => f.upgrade(),
             _ => None,
@@ -1052,10 +1054,10 @@ impl Interpreter {
                 if matches!(ns.live, Some(crate::interpreter::value::NsLive::Python(_)))
                     || Self::foreign_call_lang(&buf[split - 1], name).is_some()
                 {
-                    return Ok(crate::vm::run::EnterCall::NotTaken);
+                    return Ok(EnterCall::NotTaken);
                 }
                 let Some(member @ Value::Function(_)) = self.namespace_member(ns, name) else {
-                    return Ok(crate::vm::run::EnterCall::NotTaken);
+                    return Ok(EnterCall::NotTaken);
                 };
                 let live = matches!(&ns.live, Some(crate::interpreter::value::NsLive::Globals(_, names)) if names.contains(name));
                 if let (false, Value::Function(f), Some(c)) = (live, &member, cache) {
@@ -1066,7 +1068,7 @@ impl Interpreter {
         };
         let recv = std::mem::replace(&mut buf[split - 1], member);
         let r = self.vm_enter_fn::<false>(buf, split - 1, split, mut_mask, node_id, crate::vm::run::NO_CALL_SPAN, None);
-        if matches!(r, Ok(crate::vm::run::EnterCall::NotTaken)) {
+        if matches!(r, Ok(EnterCall::NotTaken)) {
             buf[split - 1] = recv;
         }
         r
@@ -1092,18 +1094,18 @@ impl Interpreter {
         span_idx: u32,
         call_span: Option<&Span>,
         kw: Option<&crate::vm::chunk::KwCall>,
-    ) -> Result<crate::vm::run::EnterCall, String> {
+    ) -> Result<EnterCall, String> {
         let argc = buf.len() - split;
-        let Value::Function(fv) = &buf[split - 1] else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let Value::Function(fv) = &buf[split - 1] else { return Ok(EnterCall::NotTaken) };
         if fv.bound.is_some() {
-            return Ok(crate::vm::run::EnterCall::NotTaken);
+            return Ok(EnterCall::NotTaken);
         }
-        let Some(shared) = fv.vm_chunk.as_ref() else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let Some(shared) = fv.vm_chunk.as_ref() else { return Ok(EnterCall::NotTaken) };
         let mut order = [crate::vm::chunk::KW_MISSING; 32];
         if !Self::shape_order(&fv.params, argc, kw, shared, &mut order) {
-            return Ok(crate::vm::run::EnterCall::NotTaken);
+            return Ok(EnterCall::NotTaken);
         }
-        let Some(Some(chunk)) = shared.lookup(&self.annotations) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let Some(Some(chunk)) = shared.lookup(&self.annotations) else { return Ok(EnterCall::NotTaken) };
         let fv = Rc::clone(fv.rc());
         // ここから先は引き返さない
         let (mask, missing) = Self::apply_shape(buf, split, argc, fv.params.len(), &order, mut_mask, kw.is_none());
@@ -1125,12 +1127,12 @@ impl Interpreter {
             let out = crate::interpreter::exec::vars::coerce_binding(fv.return_type.as_deref(), out?);
             buf.truncate(split - 1);
             buf.push(out);
-            return Ok(crate::vm::run::EnterCall::Done);
+            return Ok(EnterCall::Done);
         }
         let plain = if Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0).is_some() { PLAIN } else { NOT_PLAIN };
         let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span };
         self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mask, 0, prev_globals)?;
-        Ok(crate::vm::run::EnterCall::Entered)
+        Ok(EnterCall::Entered)
     }
 
     /// 並べ直しの表を作る（[`Self::vm_enter_fn_shaped`] / [`Self::vm_enter_method_shaped`]）: `rest` の仮引数 i へ渡す引数の番号
@@ -1279,9 +1281,9 @@ impl Interpreter {
         node_id: u32,
         cache: &crate::ast::AttrCache,
         site: Option<&crate::vm::chunk::MethodFnCache>,
-    ) -> Result<crate::vm::run::EnterCall, String> {
+    ) -> Result<EnterCall, String> {
         let Some(f) = Self::direct_method_with(&buf[recv_at], method_name, cache, site) else {
-            return Ok(crate::vm::run::EnterCall::NotTaken);
+            return Ok(EnterCall::NotTaken);
         };
         // 既定値を省いた呼び出し（引数がレシーバを除く仮引数より少ない）は、並べ直す入口へ（speed_plan.md 3-10）
         if f.params.len() != buf.len() - split + 1 {
@@ -1293,7 +1295,7 @@ impl Interpreter {
                 Some((c, no_bind)) => (c, if no_bind { PLAIN_NO_BIND } else { PLAIN }),
                 None => match self.direct_chunk(&f, &buf[split..], 1) {
                     Some(c) => (c, NOT_PLAIN),
-                    None => return Ok(crate::vm::run::EnterCall::NotTaken),
+                    None => return Ok(EnterCall::NotTaken),
                 },
             },
         };
@@ -1303,7 +1305,7 @@ impl Interpreter {
         // インスタンスメソッドのクラスの文脈はレシーバから決まる（段の `self_val`・`class_context`）
         let prev_globals = self.switch_globals(f.globals);
         self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mut_mask, node_id, prev_globals)?;
-        Ok(crate::vm::run::EnterCall::Entered)
+        Ok(EnterCall::Entered)
     }
 
     /// `o.m(x=..)`（`Op::CallMethodKw`）をコールスタックに積む（speed_plan.md 3-10）: レシーバは `buf[split - 1]`（積み場から取り出す）。
@@ -1317,9 +1319,9 @@ impl Interpreter {
         kc: &crate::vm::chunk::KwCall,
         cache: &crate::ast::AttrCache,
         site: Option<&crate::vm::chunk::MethodFnCache>,
-    ) -> Result<crate::vm::run::EnterCall, String> {
+    ) -> Result<EnterCall, String> {
         let Some(f) = Self::direct_method_with(&buf[split - 1], method_name, cache, site) else {
-            return Ok(crate::vm::run::EnterCall::NotTaken);
+            return Ok(EnterCall::NotTaken);
         };
         // レシーバの可変性は展開前の引数の個数で読む（`Op::CallMethodKw` の汎用の経路と同じ・6-1）
         let recv_mut = crate::vm::op::recv_is_mut(kc.mut_mask, kc.argc as usize);
@@ -1345,14 +1347,14 @@ impl Interpreter {
         recv_mut: bool,
         f: Rc<FnValue>,
         kw: Option<&crate::vm::chunk::KwCall>,
-    ) -> Result<crate::vm::run::EnterCall, String> {
+    ) -> Result<EnterCall, String> {
         let argc = buf.len() - split;
-        let Some(shared) = f.vm_chunk.as_ref() else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let Some(shared) = f.vm_chunk.as_ref() else { return Ok(EnterCall::NotTaken) };
         let mut order = [crate::vm::chunk::KW_MISSING; 32];
         if !Self::shape_order(&f.params[1..], argc, kw, shared, &mut order) {
-            return Ok(crate::vm::run::EnterCall::NotTaken);
+            return Ok(EnterCall::NotTaken);
         }
-        let Some(Some(chunk)) = shared.lookup(&self.annotations) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let Some(Some(chunk)) = shared.lookup(&self.annotations) else { return Ok(EnterCall::NotTaken) };
         // ここから先は引き返さない。レシーバの持ち方は `vm_enter_method` と同じ
         let obj = if take_recv { std::mem::replace(&mut buf[recv_at], Value::None) } else { buf[recv_at].clone() };
         let result_at = if take_recv { split - 1 } else { split };
@@ -1373,12 +1375,12 @@ impl Interpreter {
             let out = crate::interpreter::exec::vars::coerce_binding(f.return_type.as_deref(), out?);
             buf.truncate(result_at);
             buf.push(out);
-            return Ok(crate::vm::run::EnterCall::Done);
+            return Ok(EnterCall::Done);
         }
         let plain = if Self::plain_chunk(&f, &self.annotations, &buf[split..], 1).is_some() { PLAIN } else { NOT_PLAIN };
         let at = FrameAt { split, result_at, take_recv, span_idx: crate::vm::run::NO_CALL_SPAN, call_span: None };
         self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mask, 0, prev_globals)?;
-        Ok(crate::vm::run::EnterCall::Entered)
+        Ok(EnterCall::Entered)
     }
 
     /// 段を積む本体（関数・メソッド共通）。汎用の経路の `run_direct`（大域を差し替える → 束縛）→ `run_vm_method`（クラスの文脈 →

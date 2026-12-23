@@ -25,6 +25,8 @@ mod decl_names;
 mod dep_syntax;
 mod expr_walk;
 mod stmt_walk;
+// 「この式・文の直下には何がぶら下がっているか」を、書き換えられる参照で列挙する（リゾルバが使う）。
+mod walk_mut;
 mod nested_defs;
 // 構文木を書き直すパスの共通の歩き方と、制御構文を含む既定値を関数に出すパス（full_compile_plan.md 5-6・6-4）。
 mod ast_rewrite;

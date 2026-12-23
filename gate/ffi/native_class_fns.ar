@@ -1,0 +1,59 @@
+# native_class_fns.ar — クラスの関数（`static` / `class_method`）を機械語で動かす（open_bugs.md の #70・2026-12-23）
+#
+# ⚠ 以前は、コンパイル済みのモジュールでもクラスの関数だけは VM で動いていた。ここは、どこから呼んでも（コンパイル済みの関数・VM の関数・
+#   取り込んだ側・`new_type`・関数の値）結果が VM と同じことを見る。直接の呼び出しになったかは `llvm_codegen` の単体テスト
+#   `class_functions_are_called_directly_and_decorated_functions_by_name` が見る。
+import test_modules.native_class_fns_module as m
+from test_modules.native_class_fns_module import C
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(str(m.numbers), "<native function 'numbers'>", "the callers are compiled")
+check_eq(m.numbers(), [2, 157, 152, 253, 5, 6, 8, 10, 120, 155, 3004, 7], "from a compiled function")
+check_eq(m.texts(), ["<a>", "int", "str", "C4", "C", "ci1", "csx", "s"], "overloads, cls, strings")
+check_eq(m.left_in_vm(3), [3, 6, 11, 6, 102, 103], "class functions that stay in the VM")
+check_eq((m.from_vm(3), m.from_vm(4)), ("4<v>1003Cstr61", "5<v>1004Cstr62"), "from a function that stays in the VM")
+
+# ── 取り込んだ側から ──
+check_eq((m.C.one(3), m.C.defs(1), m.C.defs(1, z=4), m.C.defs(y=0, x=2)), (4, 157, 154, 207), "defaults and keywords")
+check_eq((m.C.name("z"), m.C.pick(1), m.C.pick("s"), m.C.pick(m.C(8))), ("<z>", "int", "str", "C8"), "overloads of static")
+check_eq((m.C.make(5).v, m.C.who(), m.C.chain(2)), (10, "C", 7), "class_method")
+check_eq((m.C.tag(3), m.C.tag("t")), ("ci3", "cst"), "overloads of class_method")
+check_eq((m.C.slow(4), m.C.fact(6), m.C.mixed(4), m.C.mixed("x")), (15, 720, 8, 104), "static mut is shared with the compiled callers")
+check_eq((C.one(1), C.make(1).v), (2, 2), "from-import")
+mut ys: list[int] = [1]
+m.C.push(ys, 2)
+m.C.push(x=9, xs=ys)
+check_eq((ys, m.C.total(ys)), ([1, 2, 9], 12), "a mut parameter shares the list")
+
+# ── `cls` は呼んだクラス: `new_type` から呼ぶと、定義したクラスのために作った機械語は使わない ──
+new_type E: C
+check_eq((E.who(), E.one(4), E.make(3).v, type(E.make(3)) === E, E.chain(1)), ("E", 5, 6, True, 4), "cls of a new_type")
+
+# ── 関数の値として ──
+let f = m.C.one
+check_eq((f(7), sorted([3, 1, 2], key=m.C.one), [f(i) for i in range(3)]), (8, [1, 2, 3], [1, 2, 3]), "as a value")
+
+# ── 例外・個数の誤り ──
+fn message(let f: function[]->int) -> str:
+    try:
+        f()
+    except Exception as e:
+        return type(e).__name__ + ": " + str(e)
+    return "no error"
+
+fn inside() -> int:
+    return m.fails(9)
+
+fn outside() -> int:
+    return m.C.fail(8)
+
+check_eq((message(inside), message(outside)), ("ValueError: too big 9", "ValueError: too big 8"), "exceptions")
+check_eq((m.fails(1), m.C.fail(2)), (1, 2), "after the exceptions")
+
+# ── タスクから ──
+let expected = m.numbers()
+mut mng = AsyncManager()
+mng <- async->list[int]:
+    block_return m.numbers() + [m.C.one(1), m.C.make(2).v]
+mng.wait_for_finish()
+check_eq(mng.results[0], expected + [2, 4], "from a task")

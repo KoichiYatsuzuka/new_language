@@ -106,7 +106,7 @@ class Shelf:
             t += x
         return t
 
-    # `static` はインタープリタで動く（1 つでも同じ）
+    # `static` もクラスの関数として機械語で動く（open_bugs.md の #70）
     static fn of(let n: int) -> Shelf:
         return Shelf(n)
 

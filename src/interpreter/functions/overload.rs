@@ -273,11 +273,11 @@ impl Interpreter {
     /// ⚠ 以前は注釈の文字列を組み込みの型の名前とだけ突き合わせていた（`list[int]` もクラスの名前も合わない）ので、どの候補も
     ///   合わずに先頭の候補に落ち、`f(Cat())` が `fn f(let x: Dog)` を呼んでいた。
     pub(crate) fn overload_param_matches(&self, val: &Value, ann: &str) -> bool {
-        // `type[X]`: 型値がアノテーション内の型名と一致するか
+        // `type[X]`: 型値がアノテーション内の型名と一致するか。`type[Self]` は `class_method` の `cls`（渡すのは呼び出し側・`eval_class_method`）
         if let Some(inner) = ann.strip_prefix("type[").and_then(|s| s.strip_suffix(']')) {
             return match val {
                 Value::Type(name) => name == inner,
-                Value::Class(c) => c.name == inner,
+                Value::Class(c) => inner == "Self" || c.name == inner,
                 _ => false,
             };
         }

@@ -1,0 +1,30 @@
+# native_vm_calls.ar — VM で動く関数・デコレータから、コンパイル済みの関数を呼ぶ（open_bugs.md の #70・2026-12-23）
+#
+# ⚠ 以前は、コンパイル済みのモジュールの中で VM に残った関数（`static mut` を持つなど）が仲間の関数を呼ぶと仲間も VM で走り、デコレータつきの
+#   関数の本体も VM で走っていた。結果は VM と同じであること。⚠ オーバーロードの 1 つがコンパイルの対象外のとき、コンパイル済みの関数からの
+#   呼び出しは `NameError: name 'top$ov.0' is not defined` になっていた（リリース前の退行）。
+import test_modules.native_vm_calls_module as m
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(str(m.compiled), "<native function 'compiled'>", "the callers are compiled")
+check_eq(m.at_load, 616, "called while the module was loading")
+check_eq(m.numbers_in_vm(3), [6, 5, 6765, 3, 2], "numbers from the VM")
+check_eq(m.numbers_in_vm(4), [14, 6, 6765, 3, 4], "numbers from the VM, the second call")
+check_eq((m.texts_in_vm(5), m.texts_in_vm(1)[1]), (["a2", "b5", "c9", "1.5", "zzz!"], "b6"), "strings, defaults and keywords from the VM")
+check_eq(m.compiled(5), "5 7 ababababab! 3", "decorated functions from a compiled function")
+check_eq((m.fib(30), m.inc(5), m.rep("q", 2), m.half_up(5)), (832040, 7, "qq!", 3), "decorated functions from the importer")
+check_eq((len(m.kept), m.kept[0](9)), (1, 5), "the function a decorator kept")
+check_eq(sorted([3, 1, 2], key=m.fib), [1, 2, 3], "a decorated function as a key")
+
+fn message(let n: int) -> str:
+    try:
+        m.fail_in_vm(n)
+    except ValueError as e:
+        return str(e)
+    return "no error"
+
+check_eq((message(7), message(1), message(8), m.fail_in_vm(2)), ("no 7", "no error", "no 8", 2), "an exception through the VM function")
+
+# ── オーバーロードの 1 つだけが VM に残る ──
+check_eq((m.mixed(5), m.mixed(5)), ([6, 3, 16, 3], [7, 3, 17, 3]), "one overload stays in the VM")
+check_eq((m.top(1), m.top("abcd"), m.K(2).m(1), m.K(2).m("a")), (4, 4, 14, 3), "from the importer")

@@ -28,7 +28,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{CallArg, Expr, ExceptHandler, MatchArm, MatchPattern, Param, Stmt, TupleTarget, Resolution};
+use crate::ast::{Expr, ExceptHandler, MatchArm, MatchPattern, Param, Stmt, TupleTarget, Resolution};
 
 /// **VM が要求する解決情報を 1 箇所で揃える**（#88）。
 ///
@@ -582,117 +582,28 @@ fn rewrite_except_handler(h: &mut ExceptHandler, base: &HashMap<String, u32>,
     rewrite_stmts(&mut h.body, base, globals);
 }
 
-fn rewrite_call_arg(arg: &mut CallArg, base: &HashMap<String, u32>,
-    globals: &HashSet<String>) {
-    match arg {
-        CallArg::Positional(e)
-        | CallArg::Keyword { value: e, .. }
-        | CallArg::Spread(e)
-        | CallArg::KwSpread(e) => rewrite_expr(e, base, globals),
-        CallArg::Variadic(exprs) => {
-            for e in exprs.iter_mut() {
-                rewrite_expr(e, base, globals);
-            }
-        }
-    }
-}
-
+/// 式の中の名前の読みに、解決の結果を書く。直下の部分の列挙は [`crate::walk_mut`]。
 fn rewrite_expr(expr: &mut Expr, base: &HashMap<String, u32>,
     globals: &HashSet<String>) {
-    match expr {
-        // 解決結果は `res` フィールドへ書く（変種の差し替えではない）。
-        // `name` / `node_id` はそのまま残るので、書き換えで注釈やフォールバックを失わない。
-        Expr::Ident { name, res, .. } => {
-            if let Some(&slot) = base.get(name) {
-                *res = Resolution::Local(slot);
-            } else if globals.contains(name) {
-                // base（引数＋本体直下宣言）に無く、最上位で宣言された名前 → グローバル確定。
-                // 型検査がグローバル名の再宣言を禁じているのでシャドウの心配はない。
-                *res = Resolution::Global(crate::ast::SlotCache::default());
-            }
+    // 解決結果は `res` フィールドへ書く（変種の差し替えではない）。
+    // `name` / `node_id` はそのまま残るので、書き換えで注釈やフォールバックを失わない。
+    if let Expr::Ident { name, res, .. } = expr {
+        if let Some(&slot) = base.get(name) {
+            *res = Resolution::Local(slot);
+        } else if globals.contains(name) {
+            // base（引数＋本体直下宣言）に無く、最上位で宣言された名前 → グローバル確定。
+            // 型検査がグローバル名の再宣言を禁じているのでシャドウの心配はない。
+            *res = Resolution::Global(crate::ast::SlotCache::default());
         }
-
-        Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } => {
-            rewrite_expr(object, base, globals)
-        }
-        Expr::BinOp { left, right, .. } => {
-            rewrite_expr(left, base, globals);
-            rewrite_expr(right, base, globals);
-        }
-        Expr::UnaryOp { operand, .. } => rewrite_expr(operand, base, globals),
-        Expr::Call { func, args, .. } => {
-            rewrite_expr(func, base, globals);
-            for a in args.iter_mut() {
-                rewrite_call_arg(a, base, globals);
-            }
-        }
-        Expr::TemplateInstantiate { base: b, .. } => rewrite_expr(b, base, globals),
-        Expr::Subscript { object, index, .. } => {
-            rewrite_expr(object, base, globals);
-            rewrite_expr(index, base, globals);
-        }
-        Expr::Slice { begin, end, step } => {
-            if let Some(e) = begin {
-                rewrite_expr(e, base, globals);
-            }
-            if let Some(e) = end {
-                rewrite_expr(e, base, globals);
-            }
-            if let Some(e) = step {
-                rewrite_expr(e, base, globals);
-            }
-        }
-        Expr::List(items, _) | Expr::Tuple(items) | Expr::Set(items) => {
-            for x in items.iter_mut() {
-                let (crate::ast::SeqEntry::Item(e) | crate::ast::SeqEntry::Spread(e)) = x;
-                rewrite_expr(e, base, globals);
-            }
-        }
-        Expr::Dict(entries, _) => {
-            for e in entries.iter_mut() {
-                match e {
-                    crate::ast::DictEntry::Pair(k, v) => {
-                        rewrite_expr(k, base, globals);
-                        rewrite_expr(v, base, globals);
-                    }
-                    crate::ast::DictEntry::Spread(src) => rewrite_expr(src, base, globals),
-                }
-            }
-        }
-        Expr::Block { stmts, .. } => rewrite_stmts(stmts, base, globals),
-        Expr::IfExpr {
-            branches,
-            else_body,
-            ..
-        } => {
-            for (cond, b) in branches.iter_mut() {
-                rewrite_expr(cond, base, globals);
-                rewrite_stmts(b, base, globals);
-            }
-            if let Some(eb) = else_body {
-                rewrite_stmts(eb, base, globals);
-            }
-        }
-        Expr::ForExpr { iter, body, .. } => {
-            rewrite_expr(iter, base, globals);
-            rewrite_stmts(body, base, globals);
-        }
-        Expr::WhileExpr { cond, body, .. } => {
-            rewrite_expr(cond, base, globals);
-            rewrite_stmts(body, base, globals);
-        }
-        Expr::MatchExpr { subject, arms, .. } => {
-            rewrite_expr(subject, base, globals);
-            for arm in arms.iter_mut() {
-                rewrite_match_arm(arm, base, globals);
-            }
-        }
-        Expr::IsType { expr: e, .. }
-        | Expr::MustBe { expr: e, .. }
-        | Expr::Cast { object: e, .. } => rewrite_expr(e, base, globals),
-
-        // リテラル・leaf（Int/Float/Str/Bool/None/Undefined/DebugVar/LocalVar/
-        // ImaginaryLit）は書き換え不要。
-        _ => {}
+        return;
     }
+    // メタ関数の中だけに書く式（`code:` と `^x`）は、展開のときに名前で引く
+    if matches!(expr, Expr::CodeBlock(_) | Expr::MetaInfo(_)) {
+        return;
+    }
+    crate::walk_mut::each_expr_part_mut(expr, &mut |part| match part {
+        crate::walk_mut::PartMut::Expr(e) => rewrite_expr(e, base, globals),
+        crate::walk_mut::PartMut::Body(b) => rewrite_stmts(b, base, globals),
+        crate::walk_mut::PartMut::Type(_) => {}
+    });
 }

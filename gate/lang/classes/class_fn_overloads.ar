@@ -1,0 +1,82 @@
+# class_fn_overloads.ar — `static` / `class_method` のオーバーロードを、型と個数で選ぶ（open_bugs.md の #70・2026-12-23）
+#
+# ⚠ 以前は、`class_method` のオーバーロードがどの呼び方でも `TypeError: no matching overload` になった（`cls: type[Self]` を実行時に
+#   照らすとき、`Self` をクラスの名前として探していた）。
+from ...lib.check import check_eq
+
+class Shape:
+    let w: int
+    let h: int
+
+    class_method fn of(let cls: type[Self], let side: int) -> Self:
+        return cls(side, side)
+
+    class_method fn of(let cls: type[Self], let w: int, let h: int) -> Self:
+        return cls(w, h)
+
+    class_method fn of(let cls: type[Self], let text: str) -> Self:
+        return cls(len(text), 1)
+
+    class_method fn of(let cls: type[Self], let src: Shape, let times: int = 2) -> Self:
+        return cls(src.w * times, src.h * times)
+
+    static fn name(let x: int) -> str:
+        return "int " + str(x)
+
+    static fn name(let x: str) -> str:
+        return "str " + x
+
+    static fn name(let x: list[int]) -> str:
+        return "list " + str(len(x))
+
+    static fn name(let x: Shape) -> str:
+        return "shape " + str(x.w)
+
+    fn both(let self) -> str:
+        return Shape.name(self.w) + ", " + Shape.name(self) + ", " + str(Shape.of(self.h).area())
+
+    fn area(let self) -> int:
+        return self.w * self.h
+
+check_eq([Shape.of(3).area(), Shape.of(2, 5).area(), Shape.of("abcd").area(), Shape.of(Shape(1, 2)).area(), Shape.of(Shape(1, 2), 3).area()],
+    [9, 10, 4, 8, 18], "class_method by type and count")
+check_eq([Shape.of(h=2, w=7).w, Shape.of(times=5, src=Shape(1, 1)).w], [7, 5], "keyword arguments")
+check_eq([Shape.name(1), Shape.name("a"), Shape.name([1, 2]), Shape.name(Shape(4, 1))], ["int 1", "str a", "list 2", "shape 4"], "static by type")
+check_eq(Shape(2, 3).both(), "int 2, shape 2, 9", "in a method")
+
+# `cls` は呼んだクラス
+new_type Tile: Shape
+let t = Tile.of(4)
+check_eq((type(t) === Tile, t.area(), type(Tile.of("xy")) === Tile, type(Shape.of(1)) === Shape), (True, 16, True, True), "cls of a new_type")
+
+# テンプレートクラス
+class Pair[T]:
+    let a: T
+    let b: T
+
+    class_method fn make(let cls: type[Self], let both: T) -> Self:
+        return cls(both, both)
+
+    class_method fn make(let cls: type[Self], let a: T, let b: T) -> Self:
+        return cls(a, b)
+
+    static fn count(let n: int) -> int:
+        return n
+
+    static fn count(let xs: list[T]) -> int:
+        return len(xs)
+
+check_eq((Pair[int].make(3).b, Pair[int].make(3, 4).b, Pair[str].make("p", "q").b), (3, 4, "q"), "a template class")
+check_eq((Pair[int].count(7), Pair[int].count([1, 2])), (7, 2), "static overloads of a template class")
+
+# 関数の中・繰り返し（呼び出しの箇所が覚えた答えを、別の型の引数に使わない）
+fn each(let xs: list[Union[int, str]]) -> list[str]:
+    mut out: list[str] = []
+    for x in xs:
+        if x is int:
+            out.append(Shape.name(x) + " " + str(Shape.of(x).area()))
+        else:
+            out.append(Shape.name(x) + " " + str(Shape.of(x).area()))
+    return out
+
+check_eq(each([2, "abc", 3, "z"]), ["int 2 4", "str abc 3", "int 3 9", "str z 1"], "in a loop")

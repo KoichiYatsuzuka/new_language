@@ -1,5 +1,5 @@
 # compiled_frames_module.ar — コンパイル済みの関数の例外が、伝わる途中のフレームの位置を持つこと（object_memory_plan.md 4-2 の ⅰ・open_bugs.md #10）。
-# 使うテスト: gate/ffi/compiled_frames.ar・compiled_frames_error.ar・compiled_frames_op_error.ar・compiled_frames_rethrow_error.ar・compiled_frames_typed_error.ar・compiled_frames_typed_op_error.ar・compiled_frames_callback_error.ar・compiled_frames_method_error.ar・compiled_frames_py_error.ar
+# 使うテスト: gate/ffi/compiled_frames.ar・compiled_frames_error.ar・compiled_frames_op_error.ar・compiled_frames_rethrow_error.ar・compiled_frames_typed_error.ar・compiled_frames_typed_op_error.ar・compiled_frames_callback_error.ar・compiled_frames_method_error.ar・compiled_frames_py_error.ar・compiled_frames_class_fn_error.ar
 # ⚠ 行の番号をテストの `# expect-frames:` が使う。行を足し引きしたらテストも直す。`str` の引数は typed の入口（`_typed`）を作らないため。
 import[py] .native_try_py as pm
 fn h(x: int, s: str) -> int:
@@ -97,3 +97,28 @@ fn py_through(x: int, s: str) -> int:
         return 0
     except KeyError:
         return -1
+
+# VM で動く関数（`static mut` を持つ）・デコレータ → コンパイル済みの関数 → クラスの関数（open_bugs.md の #70）
+fn same(let call: function[let int]->int) -> function[let int]->int:
+    fn wrapper(let n: int) -> int:
+        return call(n) + 1
+    return wrapper
+
+class Calc:
+    let v: int
+    static fn check(let x: int, let s: str) -> int:
+        if x > 2:
+            raise ValueError("static " + s)
+        return x
+    class_method fn twice(let cls: type[Self], let x: int, let s: str) -> int:
+        return cls.check(x * 2, s) + 1
+
+@same
+fn decorated(let x: int) -> int:
+    let k = Calc.twice(x, "d")
+    return k
+
+fn in_vm(let x: int) -> int:
+    static mut calls: int = 0
+    calls += 1
+    return calls + decorated(x + 1)

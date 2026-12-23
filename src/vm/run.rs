@@ -30,6 +30,7 @@ mod iter_ops;
 mod op_helpers;
 mod rare_ops;
 mod scalar_ops;
+mod sites;
 mod test_ops;
 
 use self::attr_ops::*;
@@ -40,6 +41,7 @@ use self::iter_ops::*;
 use self::op_helpers::*;
 use self::rare_ops::*;
 use self::scalar_ops::*;
+use self::sites::*;
 use self::test_ops::*;
 
 /// 1 命令実行後の制御フロー。
@@ -455,6 +457,7 @@ fn unwind_to_handler(
 ) -> Option<usize> {
     if e == RAISE_SENTINEL {
         interp.locate_caller_frame(|| failed_site(chunk, ip));
+        interp.add_native_caller_frame(|| call_site(chunk, ip));
     }
     // `ip` を囲む `try` の本体のうち、いちばん内側のもの。その本体の中で始めた例外の処理（フラグ）は抜ける（外側のフラグは残す）。
     // 受ける `try` が無ければ全部の処理を抜けて伝播する。
@@ -865,38 +868,6 @@ fn note_error_site(interp: &mut Interpreter, chunk: &Chunk, ip: usize, err: &str
         return;
     }
     interp.error_site = stmt_site(chunk, ip);
-}
-
-/// 失敗した `ip` の命令の位置: メソッドの呼び出しは呼んだ位置（`Chunk::ffi_call_info`・関数の呼び出しの枠と同じ位置）、ほかの命令（演算子・
-/// 組み込みの呼び出し・添字など）と採番していない合成の呼び出しは、その命令を含む文の位置。
-#[cold]
-fn failed_site(chunk: &Chunk, ip: usize) -> Option<crate::token::Span> {
-    let node_id = match &chunk.code[ip] {
-        Op::CallMethod(_, _, _, node_id, _) | Op::CallMethodLocal(_, _, _, _, node_id, _) => Some(*node_id),
-        Op::CallMethodKw(i) => Some(chunk.kw_calls[*i as usize].node_id),
-        _ => None,
-    };
-    match node_id.and_then(|id| chunk.ffi_call_info.get(&id)) {
-        Some(&(_, span)) => chunk.spans.get(span as usize).cloned(),
-        None => stmt_site(chunk, ip),
-    }
-}
-
-/// `ip` の命令を含む文の位置（`stmt_spans` を遡って文の先頭を探す）。無ければ `None`。
-#[cold]
-fn stmt_site(chunk: &Chunk, ip: usize) -> Option<crate::token::Span> {
-    let mut i = ip.min(chunk.stmt_spans.len().saturating_sub(1));
-    loop {
-        match chunk.stmt_spans.get(i) {
-            Some(&v) if v < crate::vm::chunk::STMT_NO_SPAN => return chunk.spans.get(v as usize).cloned(),
-            Some(&crate::vm::chunk::STMT_NO_SPAN) | None => return None,
-            _ => {}
-        }
-        if i == 0 {
-            return None;
-        }
-        i -= 1;
-    }
 }
 
 /// 命令のたびに `before` を呼ぶディスパッチループ（[`run_budgeted`] / [`run_stepping`] の共通部）。`before` のエラーはそのまま返す

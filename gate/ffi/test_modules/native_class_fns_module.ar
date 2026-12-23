@@ -1,0 +1,116 @@
+# native_class_fns_module.ar — gate/ffi/native_class_fns.ar のコンパイル済みモジュール（open_bugs.md の #70）
+#
+# クラスの関数（`static` / `class_method`・1 つでもオーバーロードでも）は、最上位の関数 `C.名前` としてコンパイルし、名前で決まる呼び出しは
+# 直接呼ぶ（`llvm_codegen/class_fns.rs`）。
+
+class D:
+    let v: int
+
+    fn one(let self, let x: int) -> int:
+        return self.v * 1000 + x
+
+class C:
+    let v: int
+
+    static fn one(let x: int) -> int:
+        return x + 1
+
+    static fn defs(let x: int, let y: int = 5, let z: int = 7) -> int:
+        return x * 100 + y * 10 + z
+
+    static fn name(let s: str) -> str:
+        return "<" + s + ">"
+
+    static fn push(mut xs: list[int], let x: int) -> None:
+        xs.append(x)
+
+    static fn total(let xs: list[int]) -> int:
+        mut s: int = 0
+        for x in xs:
+            s += x
+        return s
+
+    static fn pick(let x: int) -> str:
+        return "int"
+
+    static fn pick(let x: str) -> str:
+        return "str"
+
+    static fn pick(let x: C) -> str:
+        return "C" + str(x.v)
+
+    class_method fn make(let cls: type[Self], let x: int) -> Self:
+        return cls(x * 2)
+
+    class_method fn who(let cls: type[Self]) -> str:
+        return cls.__name__
+
+    class_method fn chain(let cls: type[Self], let x: int) -> int:
+        return cls.make(x).v + cls.one(x)
+
+    class_method fn tag(let cls: type[Self], let x: int) -> str:
+        return "ci" + str(x)
+
+    class_method fn tag(let cls: type[Self], let x: str) -> str:
+        return "cs" + x
+
+    static fn fail(let x: int) -> int:
+        if x > 2:
+            raise ValueError("too big " + str(x))
+        return x
+
+    # `static mut` を持つので VM で動く。コンパイル済みの関数からは名前で引いて呼ぶ
+    static fn slow(let x: int) -> int:
+        static mut n: int = 0
+        n += x
+        return n
+
+    static fn mixed(let x: int) -> int:
+        return x * 2
+
+    static fn mixed(let x: str) -> int:
+        static mut n: int = 100
+        n += len(x)
+        return n
+
+    static fn fact(let n: int) -> int:
+        if n < 2:
+            return 1
+        return n * C.fact(n - 1)
+
+    fn use(let self) -> int:
+        return C.one(self.v) + C.defs(1, z=2)
+
+class Box[T]:
+    let v: T
+
+    static fn of(let x: T) -> Box[T]:
+        return Box[T](x)
+
+    class_method fn mk(let cls: type[Self], let x: T) -> Self:
+        return cls(x)
+
+# 仮引数がクラスの名前を隠すと、`C.one` は値のメソッドの呼び出し
+fn shadow(let C: D, let x: int) -> int:
+    return C.one(x)
+
+fn numbers() -> list[int]:
+    mut xs: list[int] = [1, 2]
+    C.push(xs, 3)
+    return [C.one(1), C.defs(1), C.defs(1, z=2), C.defs(z=3, x=2), len(C.name("abc")), C.total(xs), C.make(4).v, C.chain(3), C.fact(5), C(2).use(),
+        shadow(D(3), 4), Box[int].of(3).v + Box[int].mk(4).v]
+
+fn texts() -> list[str]:
+    return [C.name("a"), C.pick(1), C.pick("a"), C.pick(C(4)), C.who(), C.tag(1), C.tag("x"), Box[str].of("s").v]
+
+fn left_in_vm(let x: int) -> list[int]:
+    return [C.slow(x), C.slow(x), C.slow(x=5), C.mixed(x), C.mixed("ab"), C.mixed("c")]
+
+fn fails(let x: int) -> int:
+    return C.fail(x)
+
+# VM で動く関数から
+fn from_vm(let x: int) -> str:
+    static mut k: int = 0
+    k += 1
+    return str(C.one(x)) + C.name("v") + str(shadow(D(1), x)) + C.who() + C.pick("q") + str(C.make(3).v) + str(k)

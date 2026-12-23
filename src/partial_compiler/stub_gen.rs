@@ -92,7 +92,7 @@ fn top_level_stub(stmt: &Stmt) -> Option<String> {
             return_type.as_deref(),
             0,
             dep.as_deref(),
-            false, // トップレベル関数に static は無い
+            "", // トップレベル関数に static / class_method は無い
         )),
 
         Stmt::GenDef {
@@ -146,7 +146,7 @@ fn fn_stub(
     return_type: Option<&str>,
     indent_level: usize,
     dep: Option<&DepSig>,
-    is_static: bool,
+    kind: &str,
 ) -> String {
     let i = ind(indent_level);
     let tparams = template_params_str(template_params) + &dep.map(dep_syntax::params_text).unwrap_or_default();
@@ -155,8 +155,7 @@ fn fn_stub(
     let pstr = params_str(params);
     let ret = return_type.map(|r| format!(" -> {r}")).unwrap_or_default();
     let body_i = ind(indent_level + 1);
-    let stat = if is_static { "static " } else { "" };
-    format!("{i}{stat}fn {name}{tparams}({pstr}){cond}{ret}:\n{body_i}...\n")
+    format!("{i}{kind}fn {name}{tparams}({pstr}){cond}{ret}:\n{body_i}...\n")
 }
 
 /// ジェネレータ定義のスタブ文字列（`gen name(...) -> T:\n    ...`）を生成する。
@@ -291,6 +290,7 @@ fn class_body_item_stub(stmt: &Stmt, indent_level: usize) -> Option<(Accessibili
             return_type,
             dep,
             is_static,
+            is_class_method,
             access,
             ..
         } => {
@@ -304,6 +304,12 @@ fn class_body_item_stub(stmt: &Stmt, indent_level: usize) -> Option<(Accessibili
             //    吸収されて**引数の数が 1 つずれる**。C# の static メソッドで実測した症状は
             //    `'WpfApp.show' takes 0 argument(s) but 1 were given` — スタブを置いたせいで
             //    **エディタだけが偽のエラーを出す**形になる。
+            // `class_method` も同じ（`cls` が `self` の席に入る。以前は落としていた・open_bugs.md の #70・2026-12-23）
+            let kind = match (is_static, is_class_method) {
+                (true, _) => "static ",
+                (_, true) => "class_method ",
+                _ => "",
+            };
             let text = fn_stub(
                 name,
                 template_params,
@@ -311,7 +317,7 @@ fn class_body_item_stub(stmt: &Stmt, indent_level: usize) -> Option<(Accessibili
                 return_type.as_deref(),
                 indent_level,
                 dep.as_deref(),
-                *is_static,
+                kind,
             );
             Some((access.clone(), text))
         }
@@ -358,4 +364,32 @@ fn enum_stub(name: &str, variants: &[(String, Option<crate::ast::Expr>)]) -> Str
     }
     out.push('\n');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    /// `static` / `class_method` はスタブにも書く（落とすと `cls` や先頭の仮引数が `self` の席に入り、読み直したときに引数の数が 1 つ
+    /// ずれる・open_bugs.md の #70）。
+    #[test]
+    fn stubs_keep_the_kind_of_class_functions() {
+        let src = "\
+class C:
+    let v: int
+
+    static fn one(let x: int) -> int:
+        return x
+
+    class_method fn make(let cls: type[Self], let x: int) -> Self:
+        return cls(x)
+
+    fn get(let self) -> int:
+        return self.v
+";
+        let stmts = crate::parser::Parser::new(crate::lexer::Lexer::new(src, "").tokenize(), None).parse_program().expect("parse error");
+        let stub = super::generate_stub(&stmts);
+        for line in ["    static fn one(x: int) -> int:", "    class_method fn make(cls: type[Self], x: int) -> Self:", "    fn get(self) -> int:"] {
+            assert!(stub.lines().any(|l| l == line), "{line}\n{stub}");
+        }
+        crate::parser::Parser::new(crate::lexer::Lexer::new(&stub, "").tokenize(), None).parse_program().expect("the stub parses");
+    }
 }

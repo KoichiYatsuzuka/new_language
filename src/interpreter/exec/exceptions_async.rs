@@ -130,8 +130,8 @@ impl Interpreter {
     /// 送出中の例外（`current_exception`）が枠を 1 つも持たなければ、失敗した文 `sp` の枠を足す（VM が段を抜けるとき・open_bugs.md #61）。
     /// 送出の場が例外のオブジェクトにして `RAISE_SENTINEL` で送ったエラー（FFI の戻り値の照合・`mustbe` など）は枠を持たないので、以前は
     /// トレースバックに位置が出なかった（文言の末尾の `at ..` だけ）。`raise` 文の例外は枠を持つので触らない。
-    /// コンパイル済みの関数から戻ってきたばかりの例外（`native_frame_due`・object_memory_plan.md 4-2 の ⅰ）も、呼んだこのフレームの枠を
-    /// まだ持たないので足す。
+    /// コンパイル済みの関数から戻ってきたばかりの例外（`native_frame_due`・object_memory_plan.md 4-2 の ⅰ）で、呼び出しの位置が無かったもの
+    /// （[`Self::add_native_caller_frame`]）も、呼んだこのフレームの枠をまだ持たないので足す。
     pub(crate) fn add_site_frame_if_bare(&mut self, sp: crate::token::Span) {
         let due = std::mem::take(&mut self.native_frame_due);
         if self.current_exception.as_ref().is_some_and(|r| due || r.frames.is_empty()) {
@@ -139,6 +139,21 @@ impl Interpreter {
             if let Some(r) = self.current_exception.as_mut() {
                 r.frames.push(frame);
             }
+        }
+    }
+
+    /// コンパイル済みの関数から例外で戻ってきたばかり（`native_frame_due`）なら、呼んだこのフレームの枠を呼び出しの位置 `site` で足す
+    /// （open_bugs.md の #70・2026-12-23）。以前は文の位置（[`Self::add_site_frame_if_bare`]）だったので、`return f(x)` の枠の桁が、同じ関数を
+    /// VM で走らせたときと違った。
+    pub(crate) fn add_native_caller_frame(&mut self, site: impl FnOnce() -> Option<crate::token::Span>) {
+        if !self.native_frame_due {
+            return;
+        }
+        let Some(sp) = site() else { return };
+        self.native_frame_due = false;
+        let frame = self.site_frame(&sp);
+        if let Some(r) = self.current_exception.as_mut() {
+            r.frames.push(frame);
         }
     }
 

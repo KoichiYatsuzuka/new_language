@@ -1,0 +1,6 @@
+# compiled_frames_class_fn_error.ar — VM で動く関数 → デコレータ → コンパイル済みの本体 → クラスの関数の例外のトレースバックが、VM と同じ枠を
+# 持つこと（open_bugs.md の #70・2026-12-23）。関数の名前は書いたとおり（`Calc.twice` でも `decorated$body.0` でもない）。
+# expect-frames: <module>:6 in_vm:124 wrapper:104 decorated:118 twice:114 check:111
+import test_modules.compiled_frames_module as m
+let ok = m.in_vm(-1) + 0
+let r = m.in_vm(1)      # expect: runtime ValueError "static d"
