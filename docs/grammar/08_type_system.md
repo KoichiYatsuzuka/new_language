@@ -228,6 +228,7 @@ show_abilities(duck)   # Duck は Flyable と Swimmable を両方継承するの
 - 構成型にはクラス名・trait 名・protocol 名を混ぜて書けます（2 つ以上）。
 - すべての構成型のメンバーに、絞り込まずにアクセスできます。
 - 引数に渡す値は、すべての構成型を実装（protocol なら適合）していなければなりません。
+- `Intersection[list[int], Sorted]` のように、`tag` で宣言した性質も並べられます（[14_dependent_types.md 4](14_dependent_types.md#4-タグ)）。
 - `is C` で絞り込めるのは、`C` がすべての構成型を満たすときだけです（満たさなければ `IntersectionGuardTypeFails`）。
   `is not` は使えません（`IsNotOnNonUnion`）。
 - 構成型どうしに同じ名前のメンバーがあるとき、名前・型・アクセスがすべて同じなら警告 `IntersectionMemberDuplicate`、

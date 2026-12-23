@@ -265,6 +265,7 @@ implementation; the full rules are in [docs/grammar/](grammar/) (start from [spe
 | Newtype from primitive | `new_type Meters: float` | A distinct type; the value is `.value`. `5.0 => Meters` creates one |
 | Static shared function state | `static mut n = 0` inside `fn` | One variable shared by every call of the function |
 | Trait-qualified field access | `self::Trait.field` | Names the trait a field comes from |
+| Values and conditions in types | `list[T]<\|N\|>`, `fn f(..) {n > 0} -> T:`, `tag Sorted by is_sorted` | Checked before running; what cannot be shown is a static error ([14_dependent_types.md](grammar/14_dependent_types.md)) |
 | Metafunctions | `exprconst fn` / `exprconst !fn`, `code:`, `quote`, `<! !>`, `^`, `!deco` | Generate code before the program runs ([13_metafunctions.md](grammar/13_metafunctions.md)) |
 | Partial native compilation | `arrow --compile mod.ar` | Emits `.arc` (source + native code) and `.ars` (type stub); importing `mod` runs eligible functions as native code |
 | Static checking before running | — | All type errors are reported together and nothing runs until they are fixed |

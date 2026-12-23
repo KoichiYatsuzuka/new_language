@@ -24,6 +24,9 @@
 | 13 | `=>` (キャスト) | 右 |
 | 14 | `.attr` `[idx]` `(args)` | 左 (後置) |
 
+`x assume タグ`（[14_dependent_types.md 4.3](14_dependent_types.md#43-assume)）は、5 の `|` より弱く結び付きます。比較の右側に書くときは括弧が要ります
+（`x == (y assume Pos)`）。
+
 ⚠ Python の行列積 `@`（`@=`）と代入式 `:=` は Arrow の式に**ありません**（`ParseError`。`@` はデコレータにだけ使う・
 [10_special_features.md](10_special_features.md) の「Python にあって Arrow の構文に無いもの」）。
 

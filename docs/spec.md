@@ -71,7 +71,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 | [11_events.md](grammar/11_events.md) | `Signal[T]` の作り方、購読と解除（`on` / `once` / `off`・`async` のハンドラ・ハンドラにできるもの）、発火（`emit` / `emit_async`）と属性、`EventLoop`（`run` / `post` と 1 回の流れ）、外部からの発火（`external_id`・C# のブリッジ）、型の検査が無いこと |
 | [12_builtins.md](grammar/12_builtins.md) | Arrow の組み込み関数（`print`・`open` とファイルのメソッド・文字列の `repr` と長さ）、型の値（`bytes` など）、Python 互換の組み込み（`format` の書式・組み込みの名前を値として使う）、対応していない組み込み |
 | [13_metafunctions.md](grammar/13_metafunctions.md) | メタ関数（純粋・配置）、`code:` と `Code`、`quote`、スプライス `<! !>`、メタ情報 `^` と射影、型の値、`!装飾子`、展開の順序と使える組み込み、`gensym` / `compile_error`、テンプレートの展開時の具体化、モジュール、エラーの一覧 |
-| [14_dependent_types.md](grammar/14_dependent_types.md) | 制限付き依存型: 値の引数 `<\|N\|>`、前提条件 `{ }`、タグ `tag` / `assume`、照らし合わせの規則、実行時に確かめる場所、書けない場所 |
+| [14_dependent_types.md](grammar/14_dependent_types.md) | 制限付き依存型: 値の引数 `<\|N\|>`、前提条件 `{ }`、タグ `tag` / `assume`、照らし合わせの規則、実行時に確かめる場所、書けない場所、書き方の例、エラーの直し方、構文のまとめ |
 
 ### docs/ のほかのファイル
 
