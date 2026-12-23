@@ -11,7 +11,7 @@ use super::decl::Place;
 use super::flow::{Flow, Frame};
 use super::linear::{Cond, Poly};
 use super::state::{Open, State, VarDecl};
-use super::terms::{compare, Term, ValueId};
+use super::terms::{Term, ValueId};
 use super::flow::ProblemKind;
 use super::ty::{Shape, Touch};
 use super::value::{Info, Kind, Seq};
@@ -33,6 +33,7 @@ impl<'a> Flow<'a> {
             return self.unknown();
         }
         let v = self.eval_inner(st, e);
+        self.note_type(v, e, self.type_at(e));
         match self.type_at(e) {
             Some(InferredType::Unresolved) | None => self.info_mut(v).untyped = true,
             Some(t) => {
@@ -53,7 +54,7 @@ impl<'a> Flow<'a> {
     fn eval_inner(&mut self, st: &mut State, e: &Expr) -> ValueId {
         match e {
             Expr::Int(k) => self.int_value(Some(Poly::constant(i128::from(*k)))),
-            Expr::Str(s) => self.sized_value(Kind::Text, Some(Poly::constant(s.chars().count() as i128))),
+            Expr::Str(_) | Expr::Float(_) | Expr::ImaginaryLit(_) => self.constant(e).unwrap_or_else(|| self.unknown()),
             Expr::Bool(b) => self.bool_value(if *b { Cond::True } else { Cond::False }),
             Expr::None => self.new_value(Info { is_none: true, ..Info::default() }),
             Expr::Ident { name, node_id, .. } => {
@@ -66,13 +67,14 @@ impl<'a> Flow<'a> {
                 }
             }
             Expr::LocalVar(name) if name == "args" => self.read_var(st, "local::args"),
-            Expr::List(items, _) => self.literal(st, items, Kind::List),
-            Expr::Tuple(items) => self.literal(st, items, Kind::Tuple),
+            Expr::List(items, _) => self.literal(st, items, Kind::List, false),
+            Expr::Tuple(items) => self.literal(st, items, Kind::Tuple, false),
             Expr::Set(items) => {
                 items.iter().for_each(|i| {
                     self.eval(st, i.expr());
                 });
-                self.sized_value(Kind::Bag, None)
+                let v = self.sized_value(Kind::Bag, None);
+                self.constant_bag(v, e)
             }
             Expr::Dict(entries, _) => {
                 let mut shapes: Vec<Option<Shape>> = Vec::new();
@@ -96,7 +98,7 @@ impl<'a> Flow<'a> {
                     let shape = Shape::Named { name: "dict".to_string(), args: vec![Shape::Any, c], values: None, tags: Vec::new() };
                     self.info_mut(v).shape = Some(Rc::new(shape));
                 }
-                v
+                self.constant_bag(v, e)
             }
             Expr::Attr { object, attr, .. } => self.attr(st, object, attr, e.anchor_span()),
             Expr::TraitAccess { object, attr, .. } => {
@@ -109,7 +111,13 @@ impl<'a> Flow<'a> {
                 let same = matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::RefEq);
                 let a = if same { self.eval_class_operand(st, left) } else { self.eval(st, left) };
                 let b = if same { self.eval_class_operand(st, right) } else { self.eval(st, right) };
-                self.binary(st, op, a, b, Some(span))
+                match op {
+                    BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
+                        let method = self.operator_method(st, op, a, b, Some(span));
+                        method.unwrap_or_else(|| self.comparison(op, a, b, self.type_at(left), self.type_at(right)))
+                    }
+                    _ => self.binary(st, op, a, b, Some(span)),
+                }
             }
             Expr::UnaryOp { op, operand } => {
                 let v = self.eval(st, operand);
@@ -129,7 +137,7 @@ impl<'a> Flow<'a> {
                     UnaryOp::Neg => match self.info(v).int.as_ref().map(Poly::neg) {
                         Some(p) => self.int_value(p),
                         // `-1.5` には型検査の印が無い
-                        None => self.new_value(Info { other: self.info(v).other, ..Info::default() }),
+                        None => self.negated(v).unwrap_or_else(|| self.new_value(Info { other: self.info(v).other, ..Info::default() })),
                     },
                     // ~x == -x - 1
                     UnaryOp::BitNot => match self.info(v).int.as_ref().map(|p| p.neg()?.add_const(-1)) {
@@ -138,14 +146,17 @@ impl<'a> Flow<'a> {
                     },
                 }
             }
-            Expr::Call { .. } => self.call(st, e),
+            Expr::Call { .. } => match self.constant(e) {
+                Some(bytes) => bytes,
+                None => self.call(st, e),
+            },
             Expr::TemplateInstantiate { base, type_args } => {
                 self.eval(st, base);
                 let written = template_spelling(base, type_args);
-                let class = self.class_named(&written);
+                let class = self.class_in(&written, &self.module);
                 let fs = self.tables.fns_in(&self.module, &written).cloned().unwrap_or_default();
                 self.check_value_use(&fs, class.as_ref(), e.anchor_span());
-                self.unknown()
+                self.class_or_unknown(class)
             }
             Expr::Subscript { object, index, .. } => self.subscript(st, object, index),
             Expr::Slice { begin, end, step } => {
@@ -177,11 +188,6 @@ impl<'a> Flow<'a> {
                 DepExpr::ValueArgs { base, .. } => self.eval(st, base),
                 DepExpr::Assume { value, tag, span } => self.assume(st, value, tag, span),
             },
-            Expr::Float(_) | Expr::ImaginaryLit(_) => {
-                let v = self.unknown();
-                self.typed(v, if matches!(e, Expr::Float(_)) { &InferredType::Float } else { &InferredType::Complex });
-                v
-            }
             Expr::Undefined
             | Expr::CodeBlock(_)
             | Expr::MetaInfo(_)
@@ -192,12 +198,23 @@ impl<'a> Flow<'a> {
 
     pub(super) fn read_var(&mut self, st: &State, name: &str) -> ValueId {
         let Some(i) = st.find(name) else {
-            let k = self.const_named(&self.module, name);
-            let v = self.new_value(Info { int: k, ..Info::default() });
+            let module = Rc::clone(&self.module);
+            let v = self.named_value(&module, name).unwrap_or_else(|| self.unknown());
             self.terms.label(v, || name.to_string());
             return v;
         };
         self.read_slot(st, i)
+    }
+
+    /// `v` が、リテラルだけの `set` / `dict` の式 `e` の値なら、中身も覚える。
+    fn constant_bag(&mut self, v: ValueId, e: &Expr) -> ValueId {
+        if let Some(p) = self.constant_code(e) {
+            let known = self.value_of_code(&p, None);
+            let (len, ty) = (self.info(known).len.clone(), self.info(known).ty.clone());
+            let i = self.info_mut(v);
+            (i.len, i.ty, i.code) = (len, ty, Some(p));
+        }
+        v
     }
 
     fn read_slot(&mut self, st: &State, i: usize) -> ValueId {
@@ -263,12 +280,13 @@ impl<'a> Flow<'a> {
         f
     }
 
-    fn literal(&mut self, st: &mut State, items: &[SeqEntry], kind: Kind) -> ValueId {
+    /// `[..]` / `(..)` の値。`class_ok` なら、要素に条件つきのクラスの名前を書ける（[`Self::eval_class_operand`]）。
+    fn literal(&mut self, st: &mut State, items: &[SeqEntry], kind: Kind, class_ok: bool) -> ValueId {
         let mut vals = Vec::with_capacity(items.len());
         let mut len = Some(Poly::default());
         let mut whole = items.len() <= MAX_ITEMS;
         for i in items {
-            let v = self.eval(st, i.expr());
+            let v = if class_ok { self.eval_class_operand(st, i.expr()) } else { self.eval(st, i.expr()) };
             let n = if i.is_spread() {
                 whole = false;
                 self.info(v).len.clone()
@@ -296,7 +314,7 @@ impl<'a> Flow<'a> {
         if let Some(path) = dotted(object) {
             self.check_tag_value(&format!("{path}.{attr}"), at);
             let var = st.find(path.split('.').next().unwrap_or_default());
-            let module = self.reg.scopes.module_member(&path, attr);
+            let module = self.module_member(object, attr);
             let class = var.is_none().then(|| self.class_named(&path)).flatten();
             let methods = class.as_ref().and_then(|c| c.methods.get(attr)).cloned().unwrap_or_default();
             let class = class.map(|c| format!("{}.{attr}", c.name));
@@ -304,9 +322,14 @@ impl<'a> Flow<'a> {
                 let fns = self.tables.fns.get(&q).cloned().unwrap_or(methods);
                 let c = self.tables.classes.get(&q).cloned();
                 self.check_value_use(&fns, c.as_ref(), at);
-                let k = self.tables.consts.get(&q).copied();
+                if let Some(v) = self.global_value(&q) {
+                    return v;
+                }
                 let shape = self.global_shape(&q).map(Rc::new);
-                return self.new_value(Info { int: k.map(Poly::constant), shape, ..Info::default() });
+                return self.new_value(Info { shape, ..Info::default() });
+            }
+            if let (None, Some(v)) = (var, self.enum_member(&path, attr)) {
+                return v;
             }
         }
         let o = self.eval(st, object);
@@ -346,16 +369,15 @@ impl<'a> Flow<'a> {
     /// クラスの名前を比べるだけの所（`isinstance(x, C)`・`type(x) == C`）の式。値として渡してはいない。
     pub(super) fn eval_class_operand(&mut self, st: &mut State, e: &Expr) -> ValueId {
         match e {
-            Expr::Ident { name, .. } if st.find(name).is_none() && self.class_named(name).is_some() => self.unknown(),
-            Expr::Attr { object, attr, .. } if dotted(object).and_then(|p| self.reg.scopes.module_member(&p, attr)).is_some_and(|q| self.tables.classes.contains_key(&q)) => {
-                self.unknown()
+            Expr::Ident { name, .. } if st.find(name).is_none() && self.class_named(name).is_some() => {
+                let c = self.class_named(name);
+                self.class_or_unknown(c)
             }
-            Expr::Tuple(items) => {
-                items.iter().for_each(|i| {
-                    self.eval_class_operand(st, i.expr());
-                });
-                self.unknown()
+            Expr::Attr { object, attr, .. } if self.module_member(object, attr).is_some_and(|q| self.tables.classes.contains_key(&q)) => {
+                let c = self.module_member(object, attr).and_then(|q| self.tables.classes.get(&q)).cloned();
+                self.class_or_unknown(c)
             }
+            Expr::Tuple(items) => self.literal(st, items, Kind::Tuple, true),
             e => self.eval(st, e),
         }
     }
@@ -382,31 +404,10 @@ impl<'a> Flow<'a> {
             return v;
         }
         let (x, y) = (self.info(a).clone(), self.info(b).clone());
-        match op {
-            BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq => {
-                if let (Some(p), Some(q)) = (&x.int, &y.int) {
-                    return self.bool_value(compare(op, p, q));
-                }
-                let v = self.opaque_bool();
-                if !matches!(op, BinOp::Eq | BinOp::NotEq) {
-                    return v;
-                }
-                let same = self.info(v).cond.clone().unwrap_or(Cond::Opaque);
-                let eq = match (&x.cond, &y.cond) {
-                    (Some(p), Some(q)) => Cond::Or(vec![
-                        Cond::And(vec![p.clone(), q.clone()]),
-                        Cond::And(vec![p.negate(), q.negate()]),
-                    ]),
-                    // 等しい容器は、長さも等しい
-                    _ => match (&x.len, &y.len) {
-                        (Some(m), Some(n)) if x.kind == y.kind => Cond::And(vec![same, Cond::eq(m, n)]),
-                        _ => same,
-                    },
-                };
-                self.bool_value(if *op == BinOp::Eq { eq } else { eq.negate() })
-            }
+        let v = match op {
+            BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq => return self.comparison(op, a, b, None, None),
             BinOp::In | BinOp::NotIn => {
-                let c = self.contains(&x, &y);
+                let c = self.contains(a, &x, &y);
                 self.bool_value(if *op == BinOp::In { c } else { c.negate() })
             }
             BinOp::And | BinOp::Or | BinOp::RefEq => self.opaque_bool(),
@@ -436,11 +437,33 @@ impl<'a> Flow<'a> {
                 }
                 _ => self.unknown(),
             },
+        };
+        // 組み込みの値どうしの演算は、同じ値からはいつも同じ結果になる
+        let i = self.info(v);
+        if i.int.is_none() && i.cond.is_none() && [a, b].into_iter().all(|v| self.type_of_value(v).is_some_and(|t| is_plain(&t))) {
+            self.info_mut(v).app = Some((op.clone(), a, b));
         }
+        v
     }
 
-    /// `x in y`。
-    fn contains(&mut self, x: &Info, y: &Info) -> Cond {
+    /// 比較 `a op b`（クラスのメソッドを呼ばないもの）。`ta` / `tb` は、ここでの型。
+    fn comparison(&mut self, op: &BinOp, a: ValueId, b: ValueId, ta: Option<&InferredType>, tb: Option<&InferredType>) -> ValueId {
+        if let Some(c) = self.compared(op, a, b, ta, tb) {
+            return self.bool_value(c);
+        }
+        let (x, y) = (self.info(a), self.info(b));
+        // 等しい容器は、長さも等しい
+        let len = match (&x.len, &y.len) {
+            (Some(m), Some(n)) if x.kind == y.kind && matches!(op, BinOp::Eq | BinOp::NotEq) => Cond::eq(m, n),
+            _ => return self.opaque_bool(),
+        };
+        let v = self.opaque_bool();
+        let eq = Cond::And(vec![self.info(v).cond.clone().unwrap_or(Cond::Opaque), len]);
+        self.bool_value(if *op == BinOp::Eq { eq } else { eq.negate() })
+    }
+
+    /// `x in y`。`a` は `x` の値。
+    fn contains(&mut self, a: ValueId, x: &Info, y: &Info) -> Cond {
         if let (Some(i), Some(Seq::Range { start, stop, step })) = (&x.int, &y.seq) {
             let (lo, hi) = if *step > 0 {
                 (Cond::le(start, i), Cond::lt(i, stop))
@@ -454,9 +477,13 @@ impl<'a> Flow<'a> {
             }
             return Cond::And(all);
         }
-        if let (Some(i), Some(items)) = (&x.int, &y.items) {
-            let each: Option<Vec<Cond>> = items.iter().map(|e| self.info(*e).int.as_ref().map(|p| Cond::eq(i, p))).collect();
-            if let Some(each) = each.filter(|e| (1..=8).contains(&e.len())) {
+        if let Some(items) = y.items.clone().filter(|items| (1..=8).contains(&items.len())) {
+            // 要素との比べ方は `==` と同じ。ただし、違う型の要素とは等しくない（`1` と `1.0`）
+            let own = self.type_of_value(a);
+            let same = |f: &Self, e: ValueId| own.is_some() && f.type_of_value(e) == own && !matches!(own.as_deref(), Some(InferredType::Unresolved));
+            let each: Option<Vec<Cond>> =
+                items.iter().map(|e| if same(self, *e) { self.compared(&BinOp::Eq, a, *e, None, None) } else { None }).collect();
+            if let Some(each) = each {
                 return Cond::Or(each);
             }
         }
@@ -694,7 +721,8 @@ impl<'a> Flow<'a> {
         if t == "None" && self.info(v).is_none {
             return Cond::True;
         }
-        let c = self.flag(Term::Is(v, t.to_string()));
+        // 型は中身の性質なので、写しとも共有する
+        let c = self.flag(Term::Is(self.content_of(v), t.to_string()));
         let ty = self.tables.ty(&self.module, t);
         // 要素の型の無い `list` / `dict` は、使う所の型検査の印に残らない
         if let Some(bare) = InferredType::from_ann(t).filter(|t| super::value::kind_of(t) != Kind::Unknown) {
@@ -711,7 +739,7 @@ impl<'a> Flow<'a> {
         }
         // `x is C<|3|>` は、`C` で、値テンプレートも一致すること
         let env = self.local_env(st, true);
-        self.check_ann(&ty, None, &Place { env: &env, params: &[], in_type: false }, false);
+        self.check_ann(&ty, None, &Place { env: &env, params: &[], in_type: false, st: Some(st) }, false);
         match self.shape_of(&ty, &env) {
             Shape::Named { name, values: Some(vs), .. } => {
                 let mut all = vec![c];
@@ -720,11 +748,16 @@ impl<'a> Flow<'a> {
                 } else {
                     self.instance_of(v, &name);
                 }
-                let names = self.class_named(&name).map(|c| c.values.clone()).unwrap_or_default();
+                let names = if name == "list" { Vec::new() } else { self.templates_of(&name) };
                 for (i, p) in vs.iter().enumerate() {
-                    let have = if name == "list" { self.info(v).len.as_ref() } else { names.get(i).and_then(|n| self.info(v).args.get(n)) };
+                    let of = names.get(i);
+                    let have = if name == "list" { self.info(v).len.clone() } else { of.and_then(|(n, _)| self.info(v).args.get(n)).cloned() };
                     all.push(match (have, p) {
-                        (Some(h), Some(p)) => Cond::eq(h, p),
+                        // 実行時のテストは `NaN` を自分とも等しくないとするので、偽でも違う値だとは言えない
+                        (Some(h), Some(p)) => match of {
+                            Some((_, t)) => self.answer(&h, p, t.as_deref()),
+                            None => self.terms.same(&h, p, None),
+                        },
                         _ => Cond::Opaque,
                     });
                 }
@@ -744,6 +777,15 @@ impl<'a> Flow<'a> {
             _ => self.unknown(),
         }
     }
+}
+
+/// 演算がメソッドを呼ばない、組み込みの型か。
+fn is_plain(t: &InferredType) -> bool {
+    use InferredType as T;
+    matches!(
+        t,
+        T::Int | T::UInt | T::Float | T::Complex | T::Str | T::Bytes | T::Bool | T::ListOf(_) | T::Tuple(_) | T::SetOf(_) | T::FrozenSetOf(_) | T::DictOf(..)
+    )
 }
 
 /// `Box[int]` の綴り（型検査が具体化したクラスの名前）。

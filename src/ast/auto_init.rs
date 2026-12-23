@@ -32,8 +32,13 @@ pub fn synthesized_init<'p>(params: &'p [Param], body: &'p [Stmt]) -> Option<Syn
         return None;
     }
     let params = &params[1..];
-    // 既定値を持つのは、合成したものでは隠れた引数（`N: int = 0`）だけ。省いた呼び出しは、個数が合わないので直接格納の対象外
-    let hidden = |p: &Param| matches!(p.default, None | Some(Expr::Int(0)));
+    // 既定値を持つのは、合成したものでは隠れた引数（`N: int = 0`・`unit: str = [][0]`）だけ。省いた呼び出しは、個数が合わないので
+    // 直接格納の対象外
+    let hidden = |p: &Param| match &p.default {
+        None | Some(Expr::Int(0)) => true,
+        Some(Expr::Subscript { object, .. }) => matches!(object.as_ref(), Expr::List(xs, _) if xs.is_empty()),
+        _ => false,
+    };
     if params.iter().any(|p| p.variadic || !hidden(p)) || body.len() < params.len() {
         return None;
     }

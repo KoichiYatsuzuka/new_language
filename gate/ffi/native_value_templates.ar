@@ -1,0 +1,38 @@
+# native_value_templates.ar — 整数でない値テンプレートを持つコンパイル済みのモジュール（`.arc`）
+#
+# 引数から決まらない値テンプレートは隠れた引数で渡り、クラスの値テンプレートはフィールドになる（dependent_types_log.md）。
+from ..lib.check import check_eq
+import test_modules.value_module as v
+from .test_modules.value_module import Array, Column, Quantity, Unit
+
+# ── enum と float
+let metres: Quantity<|Unit.Meter, 1.5|> = v.add(Quantity<|Unit.Meter, 1.5|>(1.0), Quantity<|Unit.Meter, v.SCALE|>(3.0))
+check_eq((metres.v, metres.real(), metres.U == Unit.Meter), (4.0, 6.0, True), "a class with an enum and a float")
+check_eq((v.unit_name(metres), v.unit_name(Quantity<|Unit.Feet, 1.5|>(1.0))), ("m", "ft"), "a value template read in the body")
+
+# ── 呼ぶときに書く値（str・Option・float・bool・list・tuple）
+check_eq((v.repeat<|"ab", "-"|>(3), v.repeat<|"ab", None|>(2), v.repeat<|"", "x"|>(3)), ("ab-ab-ab", "abab", "xx"), "str and Option")
+check_eq((v.clip<|1.0, True|>([0.5, 1.0, 2.0]), v.clip<|1.0, False|>([0.5, 1.0, 2.0])), (2.0, 3.0), "float and bool")
+check_eq(v.pick<|[1, 2, 3], (4, "s")|>(), "s10", "list and tuple")
+check_eq(v.repeat_all(4), 0 + 2 + 5 + 8 + 0 + 1 + 2 + 3, "calls inside compiled code")
+
+# ── 形を 1 つのタプルで
+let p = Array<|(2, 3)|>([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+let q = Array<|(3, 1)|>([1.0, 1.0, 1.0])
+let r: Array<|(2, 1)|> = v.matmul(p, q)
+check_eq((r.shape, r.xs, r.at(1, 0), p.at(1, 2)), ((2, 1), [6.0, 15.0], 15.0, 6.0), "a shape")
+
+# ── 条件
+check_eq((v.age_total(Column<|"age"|>([1, 2])), v.dynamic("age", [3, 4]), v.dynamic("b", [3])), (3, 7, -1), "a name")
+check_eq(v.root(9.0), 3.0, "a condition on a float")
+
+fn attempt(let c: Column, let mode: str) -> str:
+    try:
+        return v.labelled_checked(c, mode)
+    except ValueError as e:
+        return e.message
+
+check_eq(attempt(Column<|"age"|>([1]), "r"), "r1", "checked")
+check_eq(attempt(Column<|"b"|>([1]), "r"), "`labelled` requires `c.name == \"age\"`", "checked: a name")
+check_eq(attempt(Column<|"age"|>([1]), "x"), "`labelled` requires `mode == \"r\" or mode == \"w\"`", "checked: a condition")
+check_eq(v.Gauge("kg", 2.5, 4).show(), "10.0kg", "a written __init__")

@@ -50,3 +50,27 @@ class Grid<|R: int, C: int|>:
         return [0 for i in range(self.C)]           # expect: static ConditionUnproven
 
 Row.sized(-1)                                       # expect: static ConditionFalse
+
+# 前提条件 `{n == N}` を書かなくても、`self.N` に入れる値と書いた値が違えば止まる
+class Buf<|N: int|>:
+    let xs: list[int]<|N|>
+
+    fn __init__(mut self, let n: int) {n >= 0} -> None:
+        self.N = n
+        self.xs = [0 for i in range(n)]
+
+class Named<|name: str|>:
+    let xs: list[int]
+
+    fn __init__(mut self, let label: str) -> None:
+        self.name = label
+        self.xs = [1]
+
+Buf<|3|>(3)
+Buf<|4|>(3)                                         # expect: static ConditionFalse
+Named<|"a"|>("a")
+Named<|"a"|>("b")                                   # expect: static ConditionFalse
+
+fn make(let n: int, let m: int) {n >= 0} -> list[int]:
+    let ok = Buf<|n|>(n)
+    return Buf<|m|>(n).xs                           # expect: static ConditionUnproven

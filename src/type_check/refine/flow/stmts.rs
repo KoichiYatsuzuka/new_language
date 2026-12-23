@@ -52,6 +52,9 @@ impl<'a> Flow<'a> {
             Stmt::Let(name, ann, e, _) | Stmt::Const(name, ann, e, _) => {
                 let v = self.eval(st, e);
                 self.bind(st, name, ann.as_deref(), v, false, e);
+                if let Some(q) = self.top_decls.get(&std::ptr::from_ref(s)).cloned() {
+                    self.define_global(st, q);
+                }
             }
             Stmt::Mut(name, ann, e, _) => {
                 let v = self.eval(st, e);
@@ -68,7 +71,8 @@ impl<'a> Flow<'a> {
                     let e = self.elem_of(v, &Poly::constant(i as i128));
                     let e = if mutable { self.copy_of(e) } else { e };
                     self.terms.label(e, || name.clone());
-                    st.declare(self.var(name, mutable), e);
+                    let ty = self.info(e).ty.clone();
+                    st.declare(VarDecl { ty, ..self.var(name, mutable) }, e);
                 }
             }
             Stmt::Static(name, e, _) => {
@@ -190,7 +194,7 @@ impl<'a> Flow<'a> {
             Stmt::Import { module, body, bind, .. } => {
                 self.check_module(&module.join("."), body);
                 if let Some(b) = bind {
-                    self.declare_unknown(st, &b.name);
+                    self.declare_module(st, &b.name);
                 }
             }
             Stmt::FromImport { module, body, names, .. } => {
@@ -207,6 +211,8 @@ impl<'a> Flow<'a> {
             Stmt::DebugLet(_, e) => {
                 self.eval(st, e);
             }
+            // 関数・ブロックの中の enum のメンバーは、最上位の同じ名前のものとは別の値
+            Stmt::EnumDef { name, .. } if !self.top_decls.contains_key(&std::ptr::from_ref(s)) => self.declare_unknown(st, name),
             Stmt::ProtocolDef { .. } | Stmt::EnumDef { .. } | Stmt::NewTypeDef { .. } => {}
             // クラスの本体のフィールドは `check_class` が見る
             Stmt::Field { .. } | Stmt::Pass | Stmt::BreakPoint { .. } => {}
@@ -272,6 +278,19 @@ impl<'a> Flow<'a> {
         *st = out;
     }
 
+    /// 最上位の `let` / `const` を束縛した: ほかの関数の型から見える大域の値（[`Flow::global_value`]）にする。
+    fn define_global(&mut self, st: &mut State, q: String) {
+        let Some(v) = st.slots.last().map(|s| s.val) else { return };
+        let Some(g) = self.globals.get(&q).copied() else {
+            self.globals.insert(q, v);
+            return;
+        };
+        // 前のほうの関数がもう読んでいた
+        let (p, r, t) = (self.code_of(g), self.code_of(v), self.info(g).ty.clone());
+        let same = self.terms.same(&p, &r, t.as_deref());
+        st.assume(same);
+    }
+
     /// 型に `<| |>` を書いた、モジュールの最上位の変数 `q`（修飾名）の宣言の形。
     pub(in crate::type_check::refine) fn global_shape(&mut self, q: &str) -> Option<Shape> {
         let (module, ty) = self.tables.globals.get(q).cloned()?;
@@ -281,16 +300,27 @@ impl<'a> Flow<'a> {
     /// `from m import name` が束縛する変数。表に載っている関数・クラスは、表から引く（変数にすると見えなくなる）。
     fn declare_imported(&mut self, st: &mut State, name: &str) {
         let known = self.reg.resolve(name);
-        if self.tables.fns.contains_key(&*known) || self.tables.classes.contains_key(&*known) || st.find(name).is_some() {
+        let named = self.tables.fns.contains_key(&*known) || self.tables.classes.contains_key(&*known) || self.tables.enums.contains_key(&*known);
+        if named || st.find(name).is_some() {
             return;
         }
         let q = self.tables.resolve_in(&self.module, name);
+        if self.reg.scopes.is_module(&q) {
+            return self.declare_module(st, name);
+        }
+        // `let` / `const` の中身は、取り込んだ先からも書き換えられない
+        if self.tables.consts.contains_key(&q) || self.tables.fixed.contains_key(&q) {
+            if let Some(v) = self.global_value(&q) {
+                let (ty, shape) = (self.info(v).ty.clone(), self.info(v).shape.clone().filter(|s| s.refined()));
+                st.declare(VarDecl { ty, shape, ..VarDecl::new(name, false) }, v);
+                return;
+            }
+        }
         let shape = self.global_shape(&q).map(Rc::new);
-        let int = self.tables.consts.get(&q).copied().map(Poly::constant);
         // 中身は、取り込んだ先の関数が書き換えうる
-        let open = if int.is_some() { Open::Never } else { Open::Contents };
-        let always = open > Open::Never && self.reach.outer_implicit();
-        let v = self.new_value(Info { int, shape: shape.clone(), ..Info::default() });
+        let open = Open::Contents;
+        let always = self.reach.outer_implicit();
+        let v = self.new_value(Info { shape: shape.clone(), ..Info::default() });
         self.terms.label(v, || name.to_string());
         st.declare(VarDecl { open, always, owner: Owner::Shared, shape, ..VarDecl::new(name, false) }, v);
     }
@@ -304,9 +334,10 @@ impl<'a> Flow<'a> {
             Expr::Ident { name, .. } if later && self.toplevel.contains_key(name) && !names.contains(name) => names.push(name.clone()),
             Expr::Attr { object, attr, .. } => {
                 let Some(path) = super::super::eval::dotted(object) else { return };
-                let Some(q) = self.reg.scopes.module_member(&path, attr).filter(|_| self.names_module(object)) else { return };
+                let Some(q) = self.module_member(object, attr) else { return };
                 let t = self.tables;
-                if !t.fns.contains_key(&q) && !t.classes.contains_key(&q) && !t.consts.contains_key(&q) {
+                let fixed = t.fns.contains_key(&q) || t.classes.contains_key(&q) || t.consts.contains_key(&q) || t.fixed.contains_key(&q) || t.enums.contains_key(&q);
+                if !fixed {
                     let root = path.split('.').next().unwrap_or_default().to_string();
                     if !vars.contains(&(q.clone(), root.clone())) {
                         vars.push((q, root));
@@ -316,7 +347,8 @@ impl<'a> Flow<'a> {
             _ => {}
         });
         for name in names {
-            if st.find(&name).is_some() || self.const_named(&self.module, &name).is_some() {
+            let q = super::super::sigs::qualify(&self.module, &name);
+            if st.find(&name).is_some() || self.tables.consts.contains_key(&q) || self.tables.fixed.contains_key(&q) {
                 continue;
             }
             let (origin, ann, init) = self.toplevel[&name].clone();
@@ -329,17 +361,20 @@ impl<'a> Flow<'a> {
                 }
                 _ => continue,
             };
-            let shape = self.global_shape(&super::super::sigs::qualify(&self.module, &name)).map(Rc::new);
+            let shape = self.global_shape(&q).map(Rc::new);
             let v = self.new_value(Info { shape: shape.clone(), ..Info::default() });
             self.terms.label(v, || name.clone());
             let parts = self.parts_of(ann.as_deref(), init.as_ref());
             let module = Rc::clone(&self.module);
             match (ann, init) {
                 (Some(a), _) => self.typed_by_ann(v, &a, &module),
-                (None, Some(t)) => self.typed(v, &t),
+                (None, Some(t)) => {
+                    self.info_mut(v).ty = Some(Rc::new(t.clone()));
+                    self.typed(v, &t);
+                }
                 (None, None) => {}
             }
-            let mut decl = VarDecl { shape, parts, ..VarDecl::new(&name, mutable) };
+            let mut decl = VarDecl { shape, parts, ty: self.info(v).ty.clone(), ..VarDecl::new(&name, mutable) };
             if mutable {
                 (decl.open, decl.owner, decl.always) = (Open::Rebound, Owner::Outer, self.reach.outer_implicit());
             }
@@ -361,6 +396,13 @@ impl<'a> Flow<'a> {
             self.terms.label(v, || q.clone());
             let (open, always, owner, via) = (Open::Rebound, self.reach.outer_implicit(), Owner::Shared, Some(Rc::new(vec![root])));
             st.declare(VarDecl { open, always, owner, via, shape, ..VarDecl::new(&q, true) }, v);
+        }
+    }
+
+    fn declare_module(&mut self, st: &mut State, name: &str) {
+        if st.find(name).is_none() {
+            let v = self.unknown();
+            st.declare(VarDecl { module: true, ..VarDecl::new(name, false) }, v);
         }
     }
 
@@ -389,7 +431,7 @@ impl<'a> Flow<'a> {
         if let Some(a) = ann {
             if let Some(ty) = self.tables.refined_ty(&module, a) {
                 let env = self.local_env(st, false);
-                self.check_ann(&ty, None, &Place { env: &env, params: &[], in_type: true }, mutable);
+                self.check_ann(&ty, None, &Place { env: &env, params: &[], in_type: true, st: Some(st) }, mutable);
                 let shape = self.shape_of(&ty, &env);
                 self.check_fits(st, v, &shape, e.anchor_span(), &format!("`{name}`"));
                 decl.shape = Some(Rc::new(shape));
@@ -402,6 +444,10 @@ impl<'a> Flow<'a> {
             }
             self.typed_by_ann(v, a, &module);
         }
+        decl.ty = match ann {
+            Some(a) => self.type_in(a, &module),
+            None => self.reach.type_of(e).map(Rc::new).or_else(|| self.type_of_value(v)),
+        };
         self.terms.label(v, || name.to_string());
         st.declare(decl, v);
     }
@@ -456,10 +502,9 @@ impl<'a> Flow<'a> {
                     if python {
                         self.outer_call(&mut cur);
                     }
-                    match (&self.info(subj).int, &self.info(v).int) {
-                        (Some(a), Some(b)) => Cond::eq(a, b),
-                        _ => Cond::Opaque,
-                    }
+                    let (ta, tb) = (self.type_at(subject), self.type_at(p));
+                    let same = if python { None } else { self.compared(&BinOp::Eq, subj, v, ta, tb) };
+                    same.unwrap_or(Cond::Opaque)
                 }
                 MatchPattern::IsType(t) => self.is_type(&cur, subj, t),
             };

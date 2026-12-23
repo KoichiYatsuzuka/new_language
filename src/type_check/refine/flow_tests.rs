@@ -31,7 +31,7 @@ fn check(src: &str) {
         span: crate::token::Span::unknown(),
     };
     Rc::get_mut(prove).expect("not shared yet").conds.push(c);
-    let mut flow = Flow::new(&tc.registry, &tc.annotations, &tables, &stmts);
+    let mut flow = Flow::new(&tc, &tables, &stmts);
     flow.run_module(&stmts);
     let mut wrong = Vec::new();
     for (i, line) in full.lines().enumerate().skip(PRELUDE.lines().count()) {
@@ -374,6 +374,49 @@ fn f(let xs: list[int], let n: int) -> list[int]:
     prove(len(stack) == 0)  # H
     return out
 ",
+    );
+}
+
+/// 整数でない値の比較。`float` は `NaN` があるので、`<` の否定は `>=` ではない。
+#[test]
+fn values_of_other_types() {
+    check(
+        r#"
+enum Mode:
+    Read = 0
+    Write = 1
+
+class P:
+    let x: int
+    let y: str
+
+fn f(let s: str, let t: str, let m: Mode, let x: float, let p: P, let q: P, let u: tuple[int, str]) -> int:
+    if s == "a" and t == s:
+        prove(t == "a")               # H
+        prove(t == "b")               # F
+        prove(len(t) == 1)            # H
+    if s != "":
+        prove(len(s) > 0)             # H
+        prove(s == "a")               # U
+    if m == Mode.Read:
+        prove(m == Mode.Write)        # F
+    if x < 1.0:
+        prove(x < 2.0)                # H
+        prove(x >= 1.0)               # F
+        prove(x == x)                 # H
+    else:
+        prove(x >= 1.0)               # U
+    prove(x == x)                     # U
+    if p.x == q.x and p.y == q.y:
+        prove(p.y == q.y)             # H
+        prove(p.x == q.x + 1)         # F
+    if u == (3, "k"):
+        prove(u[0] == 3)              # H
+        prove(u[1] == "a")            # F
+    if u[0] == 3 and u[1] == "k":
+        prove(u == (3, "k"))          # H
+    return 0
+"#,
     );
 }
 

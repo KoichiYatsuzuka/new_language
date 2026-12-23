@@ -1,6 +1,6 @@
 // type_check/refine/decl.rs — 宣言に書いた条件・値テンプレートが、検査できる形か（dependent_types_plan.md の 3-3・3-4）。
 //
-// 検査できない形（自作の述語の呼び出し・`float` の比較 …）を黙って「不明」にすると、呼び出しのたびに直しようのないエラーが出る。
+// 検査できない形（自作の述語の呼び出し・`Any` の値の比較 …）を黙って「不明」にすると、呼び出しのたびに直しようのないエラーが出る。
 // 宣言の所で 1 度だけ、何が書けないかを言う。
 //
 // 条件が消える使い方（関数の値・`@装飾子`・trait の上書き・オーバーロード）も、ここで静的エラーにする: 関数の値の型は条件を
@@ -8,10 +8,15 @@
 
 use std::rc::Rc;
 
+use super::coded::Equality;
 use super::flow::{Env, Flow, ProblemKind};
-use super::sigs::{ClassInfo, FnInfo, ParamInfo};
+use super::sigs::{ClassInfo, FnInfo, ParamInfo, ValueTy};
+use super::state::State;
 use super::ty::Ty;
+use super::terms::ValueId;
 use super::value::Kind;
+use crate::type_check::errors::{AnnotationError, MutabilityError, TypeErrorKind};
+use crate::type_check::types::InferredType;
 use crate::ast::{BinOp, Expr, FieldKind, Stmt, UnaryOp};
 use crate::dep_syntax::shown;
 use crate::token::Span;
@@ -33,9 +38,11 @@ pub(super) struct Place<'x> {
     pub(super) params: &'x [ParamInfo],
     /// 型の `<| |>` の中（前提条件 `{..}` なら偽）。型は後の文でも成り立たなければならないので、書き換えられる値は使えない。
     pub(super) in_type: bool,
+    /// 関数の中で書いたもの（型・明示した値）なら、そこで成り立つこと
+    pub(super) st: Option<&'x State>,
 }
 
-const NOT_INT: &str = "it is not an `int` whose value is fixed here (an `int` parameter, a value parameter or an `int` constant)";
+const NOT_FIXED: &str = "its value is not known here (use a parameter, a value parameter, a `let` / `const` variable or an enum member)";
 
 /// 値テンプレート・前提条件を持てる特殊メソッド。ほかの特殊メソッドは、書いた呼び出しが無い所（`sorted` の中の `__lt__` …）から呼ばれる。
 const REFINABLE_DUNDERS: &[&str] = &[
@@ -64,15 +71,16 @@ impl Flow<'_> {
                 self.cond_decl(left, p)?;
                 self.cond_decl(right, p)
             }
-            Expr::BinOp { op: BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq, left, right, .. } => {
-                self.int_decl(left, p)?;
-                self.int_decl(right, p)
+            Expr::BinOp { op: op @ (BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq), left, right, .. } => {
+                let a = self.value_decl(left, p)?;
+                let b = self.value_decl(right, p)?;
+                self.comparable(e, op, a, b)
             }
-            Expr::Ident { .. } | Expr::Attr { .. } => {
-                let v = self.decl_value(e, p.env);
-                match v.is_some_and(|v| self.info(v).cond.is_some()) {
+            Expr::Ident { .. } | Expr::Attr { .. } | Expr::Subscript { .. } => {
+                let v = self.value_decl(e, p)?;
+                match self.info(v).cond.is_some() {
                     true => Ok(()),
-                    false => Err(bad(e, "it is not a condition (compare `int` values, or use a `bool` parameter)")),
+                    false => Err(bad(e, "it is not a condition (compare values, or use a `bool` value)")),
                 }
             }
             Expr::Call { .. } => Err(bad(
@@ -80,59 +88,128 @@ impl Flow<'_> {
                 "a precondition cannot call a function; express the property as a type instead: `tag Sorted by is_sorted`",
             )),
             Expr::IsType { .. } => Err(bad(e, "write the type in the parameter's annotation instead")),
-            e => Err(bad(e, "it is not a condition (use comparisons of `int` values, `and`, `or`, `not`)")),
+            e => Err(bad(e, "it is not a condition (use comparisons, `and`, `or`, `not`)")),
         }
     }
 
-    /// 値テンプレートの式 `e` を確かめる。
+    /// 比較 `e`（`a op b`）から、何かが言えるか。
+    fn comparable(&mut self, e: &Expr, op: &BinOp, a: ValueId, b: ValueId) -> Result<(), Bad> {
+        let known = self.compared(op, a, b, None, None).is_some_and(|c| !c.has_opaque());
+        let types = [a, b].map(|v| self.type_of_value(v));
+        // 前もって比べた答えが、呼ばれた側で比べた答えと同じとは限らない型
+        let unsure = types.iter().flatten().find(|t| self.equality(t, 0) == Equality::Implies).cloned();
+        if let (true, Some(t), BinOp::Eq | BinOp::NotEq) = (known, unsure, op) {
+            return Err(bad(e, format!("`==` of two `{t}` values may be false even for the same value (`NaN`, or a copied function), so a test cannot show it")));
+        }
+        if known {
+            return Ok(());
+        }
+        // 型引数の値は、具体化した所で見る
+        if types.iter().flatten().any(|t| self.is_type_param(t)) {
+            return Ok(());
+        }
+        let [x, y] = types.map(|t| t.map_or("an unknown type".to_string(), |t| format!("`{t}`")));
+        let both = if x == y { format!("two {x} values") } else { format!("{x} and {y}") };
+        let why = match op {
+            BinOp::Eq | BinOp::NotEq => format!("the checker does not know what `==` tells about {both}"),
+            _ => format!("the checker cannot order {both}"),
+        };
+        Err(bad(e, why))
+    }
+
+    /// 型引数（`T`）か、それを含む型か。型検査を終えた後なので、知らない名前は型引数。
+    fn is_type_param(&self, t: &InferredType) -> bool {
+        use InferredType as T;
+        match t {
+            T::NamedInstance(n) => !self.tc.type_name_exists(n),
+            T::ListOf(t) | T::SetOf(t) | T::FrozenSetOf(t) => self.is_type_param(t),
+            T::DictOf(k, v) => self.is_type_param(k) || self.is_type_param(v),
+            T::Tuple(ts) | T::Union(ts) => ts.iter().any(|t| self.is_type_param(t)),
+            _ => false,
+        }
+    }
+
+    /// 値テンプレート `name` の型が、書ける型か。型検査が見るのは、本体が読むもの（`let` になったもの）だけなので、ここで見る。
+    pub(super) fn check_template_type(&mut self, name: &str, t: &ValueTy, module: &str) {
+        if self.quiet > 0 || t.generic {
+            return;
+        }
+        let (what, ann) = (format!("value parameter `{name}`"), t.core.clone());
+        let Some(ty) = self.type_in(&t.core, module) else { return };
+        if self.tc.holds_cpython_object(&ty) {
+            let kind = MutabilityError::ImmutablePythonObject { name: name.to_string(), binding: super::VALUE_PARAMETER };
+            return self.report(Some(&t.span), ProblemKind::Core(Box::new(TypeErrorKind::Mutability(kind))));
+        }
+        let mut names = Vec::new();
+        ty.collect_type_names(&mut names);
+        let kind = match names.into_iter().find(|n| !self.tc.type_name_exists(n)) {
+            Some(name) => AnnotationError::UnknownTypeName { name, ann, what },
+            None if ty.is_bare_container() => AnnotationError::BareContainerAnnotation { ann, what },
+            None => return,
+        };
+        self.report(Some(&t.span), ProblemKind::Core(Box::new(TypeErrorKind::Annotation(kind))));
+    }
+
+    /// 明示した値テンプレートの式 `e` を確かめる。
     pub(super) fn check_value_decl(&mut self, e: &Expr, p: &Place) {
         if self.quiet > 0 {
             return;
         }
-        if let Err(b) = self.int_decl(e, p) {
+        if let Err(b) = self.value_decl(e, p) {
             self.report(b.at.as_ref().or(e.anchor_span()), ProblemKind::BadExpr { what: b.what, why: b.why });
         }
     }
 
-    fn int_decl(&mut self, e: &Expr, p: &Place) -> Result<(), Bad> {
-        self.int_parts(e, p)?;
+    /// 値テンプレートの式 `e` の値。書けない式なら、その理由。
+    fn value_decl(&mut self, e: &Expr, p: &Place) -> Result<ValueId, Bad> {
+        self.value_parts(e, p)?;
         // 形は書けるが計算できないもの（指数が定数でない `**`・大きすぎる定数）
-        match self.decl_poly(e, p.env) {
-            Some(_) => Ok(()),
-            None => Err(bad(e, "the checker cannot compute it (the exponent of `**` and a shift count must be constants, and divisors must not be 0)")),
+        self.decl_value(e, p.env).ok_or_else(|| {
+            let why = match e {
+                Expr::Ident { .. } | Expr::Attr { .. } => NOT_FIXED,
+                Expr::Set(_) | Expr::Dict(..) => "a set or a dict can hold literals of one type only here",
+                Expr::Subscript { .. } => "it is not an element of a tuple or a list, at a constant index",
+                _ => "the checker cannot compute it (the exponent of `**` and a shift count must be constants, divisors must not be 0, and the types must fit)",
+            };
+            bad(e, why)
+        })
+    }
+
+    /// 値テンプレートの式 `e` が、型 `want` の値か。`of` は、どこの型か。
+    fn typed_decl(&mut self, e: &Expr, p: &Place, want: &InferredType, of: &str) -> Result<(), Bad> {
+        let v = self.value_decl(e, p)?;
+        match self.misfit(p.st, v, want) {
+            Some(have) => Err(bad(e, format!("{of} must be `{want}`, and this is `{have}`"))),
+            None => Ok(()),
         }
     }
 
-    fn int_parts(&mut self, e: &Expr, p: &Place) -> Result<(), Bad> {
+    fn value_parts(&mut self, e: &Expr, p: &Place) -> Result<(), Bad> {
         match e {
-            Expr::Int(_) => Ok(()),
-            Expr::Float(_) => Err(bad(e, "a `float` cannot be compared exactly; only `int` values can be used")),
-            Expr::UnaryOp { op: UnaryOp::Neg, operand } => self.int_parts(operand, p),
-            Expr::BinOp {
-                op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow | BinOp::LShift | BinOp::RShift,
-                left,
-                right,
-                ..
-            } => {
-                self.int_parts(left, p)?;
-                self.int_parts(right, p)
+            Expr::Int(_) | Expr::Float(_) | Expr::ImaginaryLit(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => Ok(()),
+            Expr::Tuple(xs) | Expr::List(xs, _) | Expr::Set(xs) => xs.iter().try_for_each(|x| match x.is_spread() {
+                true => Err(bad(x.expr(), "`*` cannot be used here")),
+                false => self.value_parts(x.expr(), p),
+            }),
+            Expr::Dict(xs, _) => xs.iter().try_for_each(|d| match d {
+                crate::ast::DictEntry::Pair(k, v) => self.value_parts(k, p).and_then(|()| self.value_parts(v, p)),
+                crate::ast::DictEntry::Spread(e) => Err(bad(e, "`**` cannot be used here")),
+            }),
+            Expr::UnaryOp { op: UnaryOp::Neg | UnaryOp::Not, operand } => self.value_parts(operand, p),
+            Expr::BinOp { op: BinOp::In | BinOp::NotIn | BinOp::RefEq, .. } => Err(bad(e, "only `==` `!=` `<` `<=` `>` `>=` `and` `or` `not` give a condition here")),
+            Expr::BinOp { left, right, .. } => {
+                self.value_parts(left, p)?;
+                self.value_parts(right, p)
             }
-            Expr::BinOp { op: BinOp::Div, .. } => Err(bad(e, "`/` gives a `float`; use `//`")),
-            Expr::Ident { name, .. } => {
-                if p.env.values.contains_key(name) {
-                    return Ok(());
-                }
-                self.fixed_root(e, p)?;
-                let int = match p.env.names.get(name.as_str()) {
-                    Some(v) => self.info(*v).int.is_some(),
-                    None => self.const_named(&p.env.module, name).is_some(),
-                };
-                if int { Ok(()) } else { Err(bad(e, NOT_INT)) }
+            Expr::Ident { name, .. } if p.env.values.contains_key(name) => Ok(()),
+            Expr::Attr { object, .. } if !matches!(object.as_ref(), Expr::Ident { .. } | Expr::Attr { .. }) => self.value_parts(object, p),
+            Expr::Ident { .. } | Expr::Attr { .. } => self.fixed_root(e, p),
+            Expr::Subscript { object, index, .. } => {
+                self.value_parts(object, p)?;
+                self.value_parts(index, p)
             }
-            Expr::Attr { .. } => {
-                self.fixed_root(e, p)?;
-                if self.decl_poly(e, p.env).is_some() { Ok(()) } else { Err(bad(e, NOT_INT)) }
-            }
+            Expr::TemplateInstantiate { .. } => Ok(()),
+            Expr::Call { .. } if self.constant_code(e).is_some() => Ok(()),
             Expr::Call { func, args, .. } => {
                 let name = match func.as_ref() {
                     Expr::Ident { name, .. } if !self.shadowed(name, p) => name.as_str(),
@@ -141,13 +218,13 @@ impl Flow<'_> {
                 match (name, args.as_slice()) {
                     ("len", [crate::ast::CallArg::Positional(x)]) => self.len_decl(x, p),
                     ("min" | "max", [crate::ast::CallArg::Positional(a), crate::ast::CallArg::Positional(b)]) => {
-                        self.int_parts(a, p)?;
-                        self.int_parts(b, p)
+                        self.typed_decl(a, p, &InferredType::Int, "an argument of `min` / `max`")?;
+                        self.typed_decl(b, p, &InferredType::Int, "an argument of `min` / `max`")
                     }
-                    _ => Err(bad(e, "only `len(x)`, `min(a, b)` and `max(a, b)` can be called here")),
+                    _ => Err(bad(e, "only `len(x)`, `min(a, b)` and `max(a, b)` can be called here; bind the result with `let` first")),
                 }
             }
-            e => Err(bad(e, "only `int` values, `len(x)`, `min` / `max` and `+ - * // % ** << >>` can be used here")),
+            e => Err(bad(e, "only names, literals, fields, elements, `len(x)`, `min` / `max` and operators can be used here")),
         }
     }
 
@@ -205,9 +282,16 @@ impl Flow<'_> {
             return;
         }
         let mut values = Vec::new();
-        t.each_value(&mut |e| values.push(e));
-        for e in values {
-            if let Err(b) = self.int_decl(e, p) {
+        self.written_in(t, &p.env.module, &mut values);
+        for (e, of) in values {
+            let ok = match &of {
+                None => self.typed_decl(&e, p, &InferredType::Int, "the length of a list"),
+                Some((c, i)) => match c.values.ty(&c.values[*i]).filter(|t| !t.generic).and_then(|t| self.template_type(c, t)) {
+                    Some(want) => self.typed_decl(&e, p, &want, &format!("`{}` of `{}`", c.values[*i], crate::template_subst::display_name(&c.name))),
+                    None => self.value_decl(&e, p).map(|_| ()),
+                },
+            };
+            if let Err(b) = ok {
                 self.report(at, ProblemKind::BadExpr { what: b.what, why: b.why });
                 return;
             }
@@ -269,7 +353,7 @@ impl Flow<'_> {
                         None => 0,
                     };
                     if want == 0 {
-                        return no(name, "it takes no value arguments (only `list` and a class declared with `<|N: int|>` do)".to_string());
+                        return no(name, "it takes no value arguments (only `list` and a class declared with `<|..|>` do)".to_string());
                     }
                     if vs.len() != want {
                         return no(name, format!("it takes {want} value argument(s), got {}", vs.len()));
@@ -298,14 +382,14 @@ impl Flow<'_> {
         let anns = info.params.iter().filter_map(|p| Some((p.ty.clone()?, p.mutable))).chain(info.ret.clone().map(|t| (t, false)));
         // 自動の `__init__` の仮引数はフィールドの型なので、フィールドの宣言で見ている
         for (t, mutable) in anns.filter(|_| !info.generated).collect::<Vec<(Rc<Ty>, bool)>>() {
-            self.check_ann(&t, at, &Place { env, params: &info.params, in_type: true }, mutable);
+            self.check_ann(&t, at, &Place { env, params: &info.params, in_type: true, st: None }, mutable);
         }
         for p in info.params.iter().filter(|p| p.variadic && p.ty.as_deref().is_some_and(Ty::refined)) {
             let ty = p.ann.clone().unwrap_or_default();
             self.report(at, ProblemKind::BadPlace { ty, why: "a variadic parameter cannot have value arguments or tags in its type".to_string() });
         }
         for c in &info.conds {
-            self.check_cond_decl(c, &Place { env, params: &info.params, in_type: false });
+            self.check_cond_decl(c, &Place { env, params: &info.params, in_type: false, st: None });
         }
     }
 
@@ -341,7 +425,7 @@ impl Flow<'_> {
         if info.name != "__init__" || info.generated {
             return;
         }
-        for n in &c.values {
+        for n in c.values.iter() {
             let stores = |s: &Stmt| {
                 matches!(s, Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, .. }
                     if attr == n && matches!(object.as_ref(), Expr::Ident { name, .. } if name == "self"))
@@ -355,7 +439,7 @@ impl Flow<'_> {
     }
 
     /// `class` の基底の trait のうち、メソッド `method` を宣言しているもの。
-    fn trait_declaring(&self, class: &str, method: &str, depth: u32) -> Option<String> {
+    pub(super) fn trait_declaring(&self, class: &str, method: &str, depth: u32) -> Option<String> {
         if depth > 32 {
             return None;
         }

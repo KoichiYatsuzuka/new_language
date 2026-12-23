@@ -1,0 +1,270 @@
+# value_flow.ar — 整数でない値テンプレートと前提条件を、`if` / `match` のテストから示す
+from ...lib.check import check_eq
+
+class Column<|Name: str|>:
+    let n: int
+
+fn need_age(let c: Column<|"age"|>) -> int:
+    return c.n
+
+# ── `==` で確かめた値は、その枝の中で同じ型
+fn pick(let s: str) -> int:
+    let c = Column<|s|>(7)
+    if s == "age":
+        return need_age(c)
+    return 0
+
+fn early(let s: str) -> int:
+    let c = Column<|s|>(7)
+    if s != "age":
+        return 0
+    return need_age(c)
+
+fn by_field<|N: str|>(let c: Column<|N|>) -> int:
+    if c.Name == "age":
+        return need_age(c)
+    elif N == "name":
+        return -1
+    return 0
+
+check_eq([pick("age"), pick("b"), early("age"), early("b")], [7, 0, 7, 0], "== of str")
+check_eq([by_field(Column<|"age"|>(3)), by_field(Column<|"name"|>(3)), by_field(Column<|"q"|>(3))], [3, -1, 0], "a value template in the body")
+
+class Heat<|deg: float|>:
+    let n: int
+
+fn boiling(let h: Heat<|100.0|>) -> str:
+    return "boiling"
+
+fn heat(let x: float) -> str:
+    let h = Heat<|x|>(1)
+    if x == 100.0:
+        return boiling(h)
+    return "?"
+
+check_eq([heat(100.0), heat(1.0), heat(float("nan"))], ["boiling", "?", "?"], "== of float")
+
+# ── enum の `==` と `match`
+enum Mode:
+    Read = 0
+    Write = 1
+
+fn only_read(let m: Mode) {m == Mode.Read} -> int:
+    return 1
+
+fn by_if(let m: Mode) -> int:
+    if m == Mode.Read:
+        return only_read(m)
+    return 0
+
+fn by_match(let m: Mode) -> int:
+    match m:
+        case Mode.Read:
+            return only_read(m)
+        case _:
+            return 0
+
+check_eq([only_read(Mode.Read), by_if(Mode.Write), by_match(Mode.Read), by_match(Mode.Write)], [1, 0, 1, 0], "enum")
+
+# ── 大小と等しさの前提条件
+fn root(let x: float) {x >= 0.0} -> float:
+    return x ** 0.5
+
+fn try_root(let x: float) -> float:
+    if x >= 0.0:
+        return root(x)
+    return -1.0
+
+fn between(let lo: float, let x: float, let hi: float) {lo <= x and x <= hi} -> float:
+    return x
+
+fn clamp(let x: float) -> float:
+    if 0.0 <= x and x <= 1.0:
+        return between(0.0, x, 1.0)
+    return 0.0
+
+check_eq((root(4.0), try_root(9.0), try_root(-1.0), clamp(0.5), clamp(3.0)), (2.0, 3.0, -1.0, 0.5, 0.0), "order of float")
+
+fn opened(let mode: str) {mode == "r" or mode == "w"} -> str:
+    return mode
+
+fn try_open(let mode: str) -> str:
+    if mode == "r":
+        return opened(mode)
+    elif mode == "w":
+        return opened(mode)
+    return "-"
+
+fn before(let a: str, let b: str) {a < b} -> str:
+    return a
+
+fn ordered(let a: str, let b: str) -> str:
+    if a < b:
+        return before(a, b)
+    if b < a:
+        return before(b, a)
+    return "="
+
+check_eq((opened("r"), try_open("w"), try_open("x"), before("a", "b")), ("r", "w", "-", "a"), "conditions of str")
+check_eq((ordered("a", "b"), ordered("b", "a"), ordered("a", "a")), ("a", "a", "="), "order of str")
+
+# ── 空の文字列は長さ 0（等しければ長さも等しい）
+fn named(let s: str) {s != ""} -> str:
+    return s
+
+fn sized(let s: str) {len(s) > 0} -> str:
+    return s
+
+fn from_empty(let s: str) -> str:
+    if s == "":
+        return "empty"
+    return named(s)
+
+fn from_length(let s: str) -> str:
+    if len(s) == 0:
+        return "empty"
+    return named(s)
+
+fn from_text(let s: str) -> str:
+    if s == "abc":
+        return sized(s)
+    return "-"
+
+fn not_empty(let s: str) -> str:
+    if s != "":
+        return sized(s)
+    return "empty"
+
+check_eq((from_empty(""), from_empty("a"), from_length(""), from_length("b"), from_text("abc")), ("empty", "a", "empty", "b", "abc"), "len of str")
+check_eq((not_empty(""), not_empty("a")), ("empty", "a"), "!= of an empty str")
+
+fn head(let xs: list[float]) {len(xs) > 0} -> float:
+    return xs[0]
+
+fn head_or_zero(let xs: list[float]) -> float:
+    if xs == []:
+        return 0.0
+    return head(xs)
+
+check_eq((head_or_zero([]), head_or_zero([1.5])), (0.0, 1.5), "== of an empty list")
+
+# ── タプルの `==` は、要素ごとの `==`
+class Shaped<|shape: tuple[int, int]|>:
+    let n: int
+
+fn rows3(let n: int) {n == 3} -> int:
+    return n
+
+fn square3(let a: Shaped<|(3, 3)|>) -> int:
+    return a.n
+
+fn by_tuple(let a: Shaped) -> int:
+    if a.shape == (3, 3):
+        return square3(a) + rows3(a.shape[0])
+    if a.shape[0] == 3 and a.shape[1] == 3:
+        return square3(a)
+    return 0
+
+check_eq((by_tuple(Shaped<|(3, 3)|>(4)), by_tuple(Shaped<|(3, 4)|>(4))), (7, 0), "== of tuples")
+
+fn first_three(let xs: list[int]<|3|>) -> int:
+    return xs[2]
+
+fn equal_lists(let xs: list[int]<|3|>, let ys: list[int]) -> int:
+    if xs == ys:
+        return first_three(ys)
+    return 0
+
+check_eq((equal_lists([1, 2, 3], [1, 2, 3]), equal_lists([1, 2, 3], [1])), (3, 0), "len of equal lists")
+
+# ── 文字列のつなぎ・float の計算は、書き方が違っても同じ値
+class Named<|N: str|>:
+    let v: int
+
+fn per<|A: str, B: str|>(let x: Named<|A|>, let y: Named<|B|>) -> Named<|A + "/" + B|>:
+    return Named<|A + "/" + B|>(x.v * y.v)
+
+fn per3<|A: str, B: str, C: str|>(let x: Named<|A|>, let y: Named<|B|>, let z: Named<|C|>) -> Named<|A + "/" + B + "/" + C|>:
+    let yz = per(y, z)
+    return per(x, yz)
+
+let speed: Named<|"m/s"|> = per(Named<|"m"|>(3), Named<|"s"|>(4))
+check_eq((speed.N, speed.v, per3(Named<|"a"|>(1), Named<|"b"|>(1), Named<|"c"|>(1)).N), ("m/s", 12, "a/b/c"), "joined names")
+
+class Step<|dt: float|>:
+    let x: float
+
+fn merged<|dt: float|>(let a: Step<|dt|>, let b: Step<|dt|>) -> Step<|dt * 2.0|>:
+    return Step<|2.0 * dt|>(a.x + b.x)
+
+let longer: Step<|0.5|> = merged(Step<|0.25|>(1.0), Step<|0.25|>(2.0))
+check_eq((longer.x, longer.dt), (3.0, 0.5), "float arithmetic")
+
+# ── フィールド・要素・書き換えられる変数
+class Pair<|N: str|>:
+    let a: Named<|N|>
+    mut b: Named<|N|>
+
+    fn total(let self) -> int:
+        return both(self.a, self.b)
+
+fn both<|N: str|>(let x: Named<|N|>, let y: Named<|N|>) -> int:
+    return x.v + y.v
+
+mut pair = Pair<|"k"|>(Named<|"k"|>(1), Named<|"k"|>(2))
+pair.b = Named<|"k"|>(5)
+let ks: list[Named<|"k"|>] = [Named<|"k"|>(1), pair.a, pair.b]
+mut total = 0
+for k in ks:
+    total += both(k, pair.a)
+check_eq((pair.total(), total), (6, 10), "fields and elements")
+
+# ── 型のテスト（中身で比べる）
+class Slot<|x: Union[int, bool, float]|>:
+    let n: int
+
+fn which(let v: Any) -> str:
+    if v is Slot<|1|>:
+        return "int"
+    elif v is Slot<|True|>:
+        return "bool"
+    elif v is Slot<|1.0|>:
+        return "float"
+    elif v is Column<|"age"|>:
+        return "age " + str(need_age(v))
+    return "other"
+
+check_eq([which(Slot<|1|>(0)), which(Slot<|True|>(0)), which(Slot<|1.0|>(0)), which(Slot<|2|>(0))], ["int", "bool", "float", "other"], "is with a Union")
+check_eq([which(Column<|"age"|>(4)), which(Column<|"b"|>(4)), which("age")], ["age 4", "other", "other"], "is with a str")
+
+fn tested(let t: type) -> bool:
+    return t == int
+
+class Kind<|T: type|>:
+    let n: int
+
+fn int_kind(let k: Kind<|int|>) -> int:
+    return k.n
+
+fn dynamic(let t: type) -> int:
+    let k = Kind<|t|>(4)
+    if t == int:
+        return int_kind(k)
+    return 0
+
+check_eq((dynamic(int), dynamic(str), tested(int)), (4, 0, True), "type values")
+
+# ── 実行時に確かめる入口
+!checked
+fn labelled(let c: Column<|"age"|>, let x: float) {x >= 0.0} -> float:
+    return x
+
+fn attempt(let c: Column, let x: float) -> str:
+    try:
+        return str(labelled_checked(c, x))
+    except ValueError as e:
+        return e.message
+
+check_eq(attempt(Column<|"age"|>(1), 2.0), "2.0", "checked")
+check_eq(attempt(Column<|"b"|>(1), 2.0), "`labelled` requires `c.Name == \"age\"`", "checked: a value template")
+check_eq(attempt(Column<|"age"|>(1), -2.0), "`labelled` requires `x >= 0.0`", "checked: a condition")

@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::ast::{BinOp, CallArg, Expr, Param, Resolution, Stmt, UnaryOp};
+use crate::ast::{BinOp, CallArg, DictEntry, Expr, Param, Resolution, SeqEntry, Stmt, UnaryOp};
 use crate::token::Span;
 
 /// 足したノードの番号。パーサが振った番号（1 から・モジュールをまたいで続く）とは重ならない所から始める。
@@ -81,9 +81,31 @@ impl At {
             Expr::Subscript { object, index, .. } => {
                 Expr::Subscript { object: Box::new(self.copy(object)), index: Box::new(self.copy(index)), node_id: id() }
             }
-            // 値テンプレート・前提条件の式は上の形だけ（`decl.rs`）
+            Expr::Tuple(xs) => Expr::Tuple(self.items(xs)),
+            Expr::List(xs, _) => Expr::List(self.items(xs), Default::default()),
+            Expr::Set(xs) => Expr::Set(self.items(xs)),
+            Expr::Dict(xs, _) => {
+                let entry = |d: &DictEntry| match d {
+                    DictEntry::Pair(k, v) => DictEntry::Pair(self.copy(k), self.copy(v)),
+                    DictEntry::Spread(e) => DictEntry::Spread(self.copy(e)),
+                };
+                Expr::Dict(xs.iter().map(entry).collect(), Default::default())
+            }
+            Expr::MustBe { expr, guard_type, .. } => self.must_be(self.copy(expr), guard_type),
+            Expr::TemplateInstantiate { base, type_args } => {
+                Expr::TemplateInstantiate { base: Box::new(self.copy(base)), type_args: type_args.clone() }
+            }
+            // 値テンプレート・前提条件の式は上の形と、番号の無いリテラルだけ（`decl.rs`）
             e => e.clone(),
         }
+    }
+
+    fn items(&self, xs: &[SeqEntry]) -> Vec<SeqEntry> {
+        let item = |x: &SeqEntry| match x {
+            SeqEntry::Item(e) => SeqEntry::Item(self.copy(e)),
+            SeqEntry::Spread(e) => SeqEntry::Spread(self.copy(e)),
+        };
+        xs.iter().map(item).collect()
     }
 
     pub(super) fn neg(&self, e: Expr) -> Expr {
@@ -94,9 +116,9 @@ impl At {
         Expr::UnaryOp { op: UnaryOp::Not, operand: Box::new(e) }
     }
 
-    /// `let name: int = e`
-    pub(super) fn let_int(&self, name: &str, e: Expr) -> Stmt {
-        Stmt::Let(name.to_string(), Some("int".to_string()), e, self.0.clone())
+    /// 値テンプレートを決める文 `let name: ty = e`
+    pub(super) fn let_value(&self, name: &str, ty: &str, e: Expr) -> Stmt {
+        Stmt::Let(name.to_string(), Some(ty.to_string()), e, self.0.clone())
     }
 
     /// `self.name = e`
@@ -120,9 +142,17 @@ impl At {
     }
 }
 
-/// 隠れた引数 `name: int = 0`（省いた呼び出しは、依存型の検査が静的エラーにする）。
-pub(super) fn hidden_param(name: &str) -> Param {
-    Param { name: name.to_string(), mutable: false, type_ann: Some("int".to_string()), default: Some(Expr::Int(0)), variadic: false }
+/// 値テンプレートを受け取る隠れた引数 `name: ty`。省いた呼び出しは依存型の検査が静的エラーにするので、既定値は使われない。どの型の
+/// 仮引数にも書ける `[][0]`（空のリストの要素は、どの型の値でもない）を置く。`int` は 0。
+pub(super) fn hidden_param(name: &str, ty: &str) -> Param {
+    let default = match ty {
+        "int" => Expr::Int(0),
+        _ => {
+            let empty = Expr::List(Vec::new(), Default::default());
+            Expr::Subscript { object: Box::new(empty), index: Box::new(Expr::Int(0)), node_id: id() }
+        }
+    };
+    Param { name: name.to_string(), mutable: false, type_ann: Some(ty.to_string()), default: Some(default), variadic: false }
 }
 
 /// `target == e` を、名前 `name` について解いた式。`e` の中に `name` が 1 度だけ、`+` / `-` だけの道で出てくるときだけ解ける。

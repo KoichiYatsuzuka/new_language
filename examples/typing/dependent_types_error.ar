@@ -20,3 +20,31 @@ Particles([0.0], [1.0, 2.0])         # 合わない: N が 1 と 2
 mut p = Particles([0.0], [1.0])
 p.x.append(2.0)                      # 長さは変えられない
 let f = get                          # 値にすると、条件を照らせない
+
+# `int` でない値
+enum Unit:
+    Meter = 1
+    Feet = 2
+
+class Length<|U: Unit|>:
+    let v: float
+
+fn add<|U: Unit|>(let a: Length<|U|>, let b: Length<|U|>) -> Length<|U|>:
+    return Length<|U|>(a.v + b.v)
+
+class Column<|name: str|>:
+    let xs: list[int]
+
+fn ages(let c: Column<|"age"|>) -> int:
+    return sum(c.xs)
+
+fn root(let x: float) {x >= 0.0} -> float:
+    return x ** 0.5
+
+fn unknown_name(let name: str) -> int:
+    return ages(Column<|name|>([1])) # 不明: name は "age" とは限らない
+
+add(Length<|Unit.Meter|>(1.0), Length<|Unit.Feet|>(2.0))   # 合わない: 単位が違う
+ages(Column<|"id"|>([1]))            # 合わない: "id"
+root(-1.0)                           # 合わない: -1.0 >= 0.0
+let c = Length<|3|>(1.0)             # 値の型が違う

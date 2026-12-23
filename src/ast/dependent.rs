@@ -8,7 +8,7 @@ use crate::token::Span;
 /// 関数・クラスの宣言に書いた依存型の部分。
 #[derive(Debug, Clone, Default)]
 pub struct DepSig {
-    /// 値テンプレートの宣言 `<|N: int, M: int|>`（型は `int` だけ）
+    /// 値テンプレートの宣言 `<|N: int, unit: str|>`
     pub values: Vec<ValueParam>,
     /// 前提条件 `{0 <= i and i < N}`（関数だけ）
     pub cond: Option<Expr>,
@@ -18,6 +18,8 @@ pub struct DepSig {
 #[derive(Debug, Clone)]
 pub struct ValueParam {
     pub name: String,
+    /// 型注釈（どの型でもよい）
+    pub ty: String,
     pub span: Span,
 }
 

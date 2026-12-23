@@ -7,9 +7,8 @@ use super::{Env, FUEL, Flow, Frame, has_decorators};
 use super::super::decl::Place;
 use super::super::linear::Cond;
 use super::super::reach::Unsettled;
-use super::super::sigs::{ClassInfo, FnInfo};
+use super::super::sigs::{ClassInfo, FnInfo, Values};
 use super::super::state::{Open, Owner, State, VarDecl};
-use super::super::terms::Term;
 use super::super::ty::{Shape, Touch, Ty};
 use crate::ast::{FieldKind, Param, Stmt};
 use crate::token::Span;
@@ -59,8 +58,12 @@ impl<'a> Flow<'a> {
             self.terms.label(v, || p.name.clone());
             if let Some(c) = this.filter(|_| p.name == "self") {
                 self.instance_of(v, c);
+            } else if let Some(a) = p.type_ann.as_ref().filter(|_| !p.variadic) {
+                let module = Rc::clone(&self.module);
+                self.typed_by_ann(v, a, &module);
             }
-            st.declare(VarDecl::new(&p.name, p.mutable), v);
+            let ty = self.info(v).ty.clone();
+            st.declare(VarDecl { ty, ..VarDecl::new(&p.name, p.mutable) }, v);
         }
         self.nested_body(st, body);
     }
@@ -104,13 +107,11 @@ impl<'a> Flow<'a> {
         self.check_defaults(&st, written);
         let names = self.reach.unsettled(&info.module, body);
         let mut env = Env { module: Rc::clone(&info.module), ..Env::default() };
-        for n in &info.values {
-            let v = self.unknown();
-            self.terms.label(v, || n.clone());
-            let p = self.terms.poly(Term::Int(v));
-            self.info_mut(v).int = Some(p.clone());
-            env.values.insert(n.clone(), p);
-            st.declare(VarDecl::new(n, false), v);
+        self.declare_templates(&info.values, &mut env);
+        for n in info.values.iter() {
+            let v = env.values[n];
+            let ty = self.info(v).ty.clone();
+            st.declare(VarDecl { ty, ..VarDecl::new(n, false) }, v);
         }
         let mut params = Vec::with_capacity(info.params.len());
         for p in &info.params {
@@ -119,8 +120,7 @@ impl<'a> Flow<'a> {
             if &*p.name == "self" && !info.is_static {
                 if let Some(c) = this {
                     self.instance_of(v, c);
-                    let args = self.info(v).args.clone();
-                    env.values.extend(args);
+                    env.values.extend(self.template_values(v));
                 }
             }
             env.names.insert(Rc::clone(&p.name), v);
@@ -151,6 +151,14 @@ impl<'a> Flow<'a> {
             let c = self.decl_cond(c, &env);
             st.assume(c);
         }
+        // 書いた `__init__` の `self.N = 式`: 呼ぶ側は、`N` がこの式の値になることを照らしている（`construct`）
+        for (n, e) in &info.sets {
+            if let (Some(v), Some(want)) = (env.values.get(n).copied(), self.decl_value(e, &env)) {
+                let (p, q, t) = (self.code_of(v), self.code_of(want), self.info(v).ty.clone());
+                let same = self.terms.same(&p, &q, t.as_deref());
+                st.assume(same);
+            }
+        }
         for (p, v) in info.params.iter().zip(&params) {
             // 長さは 0 以上（`<|N|>` の `N` は長さの記号そのものではないので、ここで足す）
             if let Some(len) = self.info(*v).len.clone() {
@@ -170,7 +178,7 @@ impl<'a> Flow<'a> {
                 // `self` は付け替えられないので、値テンプレートは変わらない
                 shape = shape.or_else(|| Some(Rc::new(self.describe(&st, *v))));
             }
-            let mut decl = VarDecl { shape, ..VarDecl::new(name, p.mutable) };
+            let mut decl = VarDecl { shape, ty: self.info(*v).ty.clone(), ..VarDecl::new(name, p.mutable) };
             if p.mutable {
                 decl.open = names.open(name).max(Open::Contents);
                 // 自動の `__init__` は引数を写すだけで、途中に利用者のコードは走らない
@@ -189,6 +197,16 @@ impl<'a> Flow<'a> {
         self.values.extend(env.values);
         self.run_frame(&mut st, body, ret, names);
         self.values = outer_values;
+    }
+
+    /// 値テンプレートの宣言 `values` を、分からない値として `env` に足す（後の型は、前の値を使ってよい）。
+    fn declare_templates(&mut self, values: &Values, env: &mut Env) {
+        for (n, t) in values.with_tys() {
+            self.check_template_type(n, t, &env.module);
+            self.check_ann(&t.ty, Some(&t.span), &Place { env, params: &[], in_type: true, st: None }, false);
+            let v = self.template_value(n, t, env);
+            env.values.insert(n.clone(), v);
+        }
     }
 
     pub(super) fn check_class(&mut self, st: &State, def: &Stmt, name: &str, body: &[Stmt]) {
@@ -228,15 +246,11 @@ impl<'a> Flow<'a> {
     /// フィールドの型の `<| |>`: クラスの値テンプレートと定数だけを使える。
     fn check_fields(&mut self, ci: &Rc<ClassInfo>, body: &[Stmt]) {
         let mut env = Env { module: Rc::clone(&ci.module), ..Env::default() };
-        for n in &ci.values {
-            let v = self.unknown();
-            self.terms.label(v, || n.clone());
-            env.values.insert(n.clone(), self.terms.poly(Term::Int(v)));
-        }
+        self.declare_templates(&ci.values, &mut env);
         for m in body {
             let Stmt::Field { name, .. } = m else { continue };
             if let Some(f) = ci.fields.get(name) {
-                self.check_ann(&f.ty, m.position(), &Place { env: &env, params: &[], in_type: true }, matches!(f.kind, FieldKind::Mut));
+                self.check_ann(&f.ty, m.position(), &Place { env: &env, params: &[], in_type: true, st: None }, matches!(f.kind, FieldKind::Mut));
             }
         }
     }
@@ -266,6 +280,9 @@ impl<'a> Flow<'a> {
         }
         let mut toplevel = HashMap::new();
         for s in body {
+            if let Stmt::Let(name, ..) | Stmt::Const(name, ..) | Stmt::EnumDef { name, .. } = s {
+                self.top_decls.insert(std::ptr::from_ref(s), super::super::sigs::qualify(&self.module, name));
+            }
             let init = match s {
                 Stmt::Let(_, _, e, _) | Stmt::Mut(_, _, e, _) => self.reach.type_of(e),
                 _ => None,

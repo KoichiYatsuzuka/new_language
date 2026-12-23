@@ -1,0 +1,12 @@
+# value_modules_error.ar — 取り込んだ値の、合わない使い方（value_modules.ar の裏）
+import module_mods.units as u
+from .module_mods.units import Quantity, Unit
+
+let a: Quantity<|Unit.Meter, "m"|> = Quantity<|u.Unit.Feet, u.NAME|>(1.0)   # expect: static ConditionFalse
+let b: u.Scaled<|u.SCALE|> = u.Scaled<|2.5|>(1)                             # expect: static ConditionFalse
+
+class Holder<|SIZE: int|>:
+    let n: int
+
+fn shadowed(let u: Holder<|2|>) -> Holder<|u.SIZE|>:
+    return Holder<|3|>(1)                                                   # expect: static ConditionFalse

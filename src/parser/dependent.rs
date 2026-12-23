@@ -1,6 +1,6 @@
 // parser/dependent.rs — 制限付き依存型の構文（dependent_types_plan.md の D-4・D-5・D-11・D-12）。
 //
-//   値テンプレートの宣言  fn dot<|N: int|>(..) / class Mat<|R: int, C: int|>(Base):
+//   値テンプレートの宣言  fn dot<|N: int|>(..) / class Quantity<|unit: str|>(Base):
 //   値テンプレート        list[float]<|N + 1|> / Mat<|2, 3|> / dot<|3|>(a, b)
 //   前提条件              fn get(let i: int) {0 <= i} -> int:
 //   タグ                  tag Sorted by is_sorted / sorted(xs) assume Sorted
@@ -11,7 +11,7 @@ use crate::dep_syntax;
 use crate::token::Token;
 
 impl Parser {
-    /// 値テンプレートの宣言 `<|N: int, M: int|>`。無ければ空。
+    /// 値テンプレートの宣言 `<|N: int, unit: str|>`。無ければ空。
     pub(super) fn parse_value_params(&mut self) -> Result<Vec<ValueParam>, String> {
         if *self.current() != Token::ValueOpen {
             return Ok(Vec::new());
@@ -30,10 +30,7 @@ impl Parser {
             }
             self.advance();
             let ty = self.parse_type_expr()?;
-            if ty != "int" {
-                return Err(format!("the value parameter `{name}` must be `int` (got `{ty}`)"));
-            }
-            out.push(ValueParam { name, span });
+            out.push(ValueParam { name, ty, span });
             if *self.current() != Token::Comma {
                 break;
             }
@@ -121,7 +118,7 @@ impl Parser {
         }
         let values = self.parse_value_args()?;
         let text = dep_syntax::values_text(&values, false)
-            .ok_or("a value argument must be an integer expression of names, integers, operators and calls such as `len(xs)`")?;
+            .ok_or("this expression cannot be written as a value argument; bind it with `let` first and write the name")?;
         Ok(format!("{ty}<|{text}|>"))
     }
 

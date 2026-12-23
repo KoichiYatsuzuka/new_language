@@ -25,7 +25,7 @@ pub enum MutabilityError {
     ImmutablePythonObject {
         /// 束縛の名前。
         name: String,
-        /// 束縛の種類（`let` / `const` / `freeze` / `parameter` / 合成した `__init__` の `field`）。
+        /// 束縛の種類（`let` / `const` / `freeze` / `parameter` / 合成した `__init__` の `field` / 値テンプレートの `value parameter`）。
         binding: &'static str,
     },
     /// 不変フィールド（`let` フィールド）への代入（`__init__` 外）。
@@ -107,6 +107,11 @@ impl MutabilityError {
                 "{} receives a Python exception (a Python object), so it must be bound with {} — Python code can \
                  change it through other references",
                 hl_q(name), hl_bt(&format!("as mut {name}"))
+            ),
+            // 値テンプレートは `mut` にできない（値が変わっても型は残る）
+            Self::ImmutablePythonObject { name, binding } if *binding == "value parameter" => format!(
+                "value parameter {} cannot be a Python object — Python code can change it, but a type must stay the same",
+                hl_q(name)
             ),
             Self::ImmutablePythonObject { name, binding } => format!(
                 "{} holds a Python object, which cannot be bound with {} — Python code can change it through other \

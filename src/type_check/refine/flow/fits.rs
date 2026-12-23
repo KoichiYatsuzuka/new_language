@@ -4,31 +4,28 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::{Env, Flow, ProblemKind};
+use super::super::coded::Equality;
 use super::super::linear::{Cond, Poly};
 use super::super::sigs::ClassInfo;
 use super::super::state::{Slot, State};
-use super::super::terms::ValueId;
+use super::super::terms::{Terms, ValueId};
 use super::super::ty::{Shape, Ty};
-use crate::ast::{BinOp, Expr};
+use super::super::value::Kind;
+use crate::ast::{BinOp, Expr, SeqEntry, UnaryOp};
 use crate::token::Span;
+use crate::type_check::types::InferredType;
 
 impl<'a> Flow<'a> {
+    /// 宣言の式の、整数の値。整数でないか、計算できなければ `None`。
     pub(in crate::type_check::refine) fn decl_poly(&mut self, e: &Expr, env: &Env) -> Option<Poly> {
         match e {
             Expr::Int(k) => Some(Poly::constant(i128::from(*k))),
-            Expr::UnaryOp { op: crate::ast::UnaryOp::Neg, operand } => self.decl_poly(operand, env)?.neg(),
+            Expr::UnaryOp { op: UnaryOp::Neg, operand } => self.decl_poly(operand, env)?.neg(),
             Expr::BinOp { op, left, right, .. } => {
                 let a = self.decl_poly(left, env)?;
                 let b = self.decl_poly(right, env)?;
                 self.terms.arith(op, &a, &b)
             }
-            Expr::Ident { name, .. } => match env.values.get(name) {
-                Some(p) => Some(p.clone()),
-                None => match env.names.get(name.as_str()) {
-                    Some(v) => self.info(*v).int.clone(),
-                    None => self.const_named(&env.module, name),
-                },
-            },
             Expr::Call { func, args, .. } => {
                 let Expr::Ident { name, .. } = func.as_ref() else { return None };
                 match (name.as_str(), args.as_slice()) {
@@ -45,58 +42,133 @@ impl<'a> Flow<'a> {
                     _ => None,
                 }
             }
-            Expr::Attr { object, attr, .. } => {
-                if let Expr::Ident { name, .. } = object.as_ref() {
-                    if !env.names.contains_key(name.as_str()) {
-                        return self.const_named(&env.module, &format!("{name}.{attr}"));
-                    }
-                }
+            e => {
                 let v = self.decl_value(e, env)?;
                 self.info(v).int.clone()
+            }
+        }
+    }
+
+    /// 宣言の式の値。計算できなければ `None`。
+    pub(in crate::type_check::refine) fn decl_value(&mut self, e: &Expr, env: &Env) -> Option<ValueId> {
+        if let Some(v) = self.constant(e) {
+            return Some(v);
+        }
+        match e {
+            Expr::Ident { name, .. } => {
+                let known = env.values.get(name).or_else(|| env.names.get(name.as_str())).copied();
+                known.or_else(|| self.named_value(&env.module, name))
+            }
+            Expr::Attr { object, attr, .. } => {
+                // `m.K`・`C.K`・`Color.Red`
+                if let Some(path) = super::super::eval::dotted(object) {
+                    let root = path.split('.').next().unwrap_or_default();
+                    if !env.names.contains_key(root) && !env.values.contains_key(root) {
+                        if let Some(v) = self.named_value(&env.module, &format!("{path}.{attr}")) {
+                            return Some(v);
+                        }
+                    }
+                }
+                let v = self.decl_value(object, env)?;
+                self.field_of(v, attr)
+            }
+            Expr::TemplateInstantiate { base, type_args } => {
+                let c = self.class_in(&super::super::eval::template_spelling(base, type_args), &env.module)?;
+                Some(self.class_code(&c))
+            }
+            Expr::Subscript { object, index, .. } => {
+                let v = self.decl_value(object, env)?;
+                self.need_len(v);
+                let i = self.decl_poly(index, env).filter(|p| p.as_const().is_some())?;
+                let i = self.index_from_front(v, i);
+                let len = self.info(v).len.as_ref().and_then(Poly::as_const);
+                let inside = i.as_const().is_some_and(|k| k >= 0 && len.is_none_or(|n| k < n));
+                let kind = self.info(v).kind;
+                (inside && matches!(kind, Kind::List | Kind::Tuple)).then(|| self.elem_of(v, &i))
+            }
+            Expr::Tuple(xs) => self.decl_items(xs, Kind::Tuple, env),
+            Expr::List(xs, _) => self.decl_items(xs, Kind::List, env),
+            Expr::UnaryOp { op: UnaryOp::Neg, operand } => {
+                let v = self.decl_value(operand, env)?;
+                self.negated(v)
+            }
+            Expr::UnaryOp { op: UnaryOp::Not, .. } => self.decl_bool(e, env),
+            Expr::BinOp { op, left, right, .. } => {
+                if is_condition(op) {
+                    return self.decl_bool(e, env);
+                }
+                let a = self.decl_value(left, env)?;
+                let b = self.decl_value(right, env)?;
+                self.decl_binary(op, a, b)
+            }
+            Expr::Call { .. } => {
+                let p = self.decl_poly(e, env)?;
+                Some(self.int_value(Some(p)))
             }
             _ => None,
         }
     }
 
-    /// 宣言の式の中の、名前とフィールドの値。
-    pub(in crate::type_check::refine) fn decl_value(&mut self, e: &Expr, env: &Env) -> Option<ValueId> {
-        match e {
-            Expr::Ident { name, .. } => env.names.get(name.as_str()).copied(),
-            Expr::Attr { object, attr, .. } => {
-                let v = self.decl_value(object, env)?;
-                self.field_of(v, attr)
-            }
-            _ => None,
+    fn decl_items(&mut self, xs: &[SeqEntry], kind: Kind, env: &Env) -> Option<ValueId> {
+        let vals = xs.iter().map(|x| if x.is_spread() { None } else { self.decl_value(x.expr(), env) }).collect::<Option<Vec<_>>>()?;
+        let v = self.sized_value(kind, Some(Poly::constant(vals.len() as i128)));
+        self.info_mut(v).items = Some(Rc::new(vals));
+        self.info_mut(v).ty = self.type_of_value(v);
+        Some(v)
+    }
+
+    fn decl_bool(&mut self, e: &Expr, env: &Env) -> Option<ValueId> {
+        let c = self.decl_cond(e, env);
+        (!c.has_opaque()).then(|| self.bool_value(c))
+    }
+
+    /// 宣言の式の演算 `a op b`。メソッドを呼ぶもの・型の合わないもの・例外になるものは `None`。
+    fn decl_binary(&mut self, op: &BinOp, a: ValueId, b: ValueId) -> Option<ValueId> {
+        if let (Some(p), Some(q), false) = (&self.info(a).int, &self.info(b).int, *op == BinOp::Div) {
+            let r = self.terms.arith(op, &p.clone(), &q.clone())?;
+            return Some(self.int_value(Some(r)));
         }
+        let t = operated(op, &*self.type_of_value(a)?, &*self.type_of_value(b)?)?;
+        let zero = |f: &Self, v: ValueId| {
+            let i = f.info(v);
+            i.int.as_ref().or(i.code.as_ref()).is_some_and(|p| p.as_const() == Some(0) || Terms::float_of(p) == Some(0.0))
+        };
+        if matches!(op, BinOp::Div | BinOp::FloorDiv | BinOp::Mod) && zero(self, b) {
+            return None;
+        }
+        self.quiet += 1;
+        let v = self.binary(&mut State::default(), op, a, b, None);
+        self.quiet -= 1;
+        if self.info(v).ty.is_none() {
+            self.info_mut(v).ty = Some(Rc::new(t));
+        }
+        Some(v)
     }
 
     pub(in crate::type_check::refine) fn decl_cond(&mut self, e: &Expr, env: &Env) -> Cond {
         match e {
             Expr::Bool(true) => Cond::True,
             Expr::Bool(false) => Cond::False,
-            Expr::UnaryOp { op: crate::ast::UnaryOp::Not, operand } => self.decl_cond(operand, env).negate(),
+            Expr::UnaryOp { op: UnaryOp::Not, operand } => self.decl_cond(operand, env).negate(),
             Expr::BinOp { op: BinOp::And, left, right, .. } => {
                 Cond::And(vec![self.decl_cond(left, env), self.decl_cond(right, env)])
             }
             Expr::BinOp { op: BinOp::Or, left, right, .. } => {
                 Cond::Or(vec![self.decl_cond(left, env), self.decl_cond(right, env)])
             }
-            Expr::BinOp { op, left, right, .. } => match (self.decl_poly(left, env), self.decl_poly(right, env)) {
-                (Some(a), Some(b)) => super::super::terms::compare(op, &a, &b),
-                _ => Cond::Opaque,
-            },
+            Expr::BinOp { op, left, right, .. } if is_condition(op) => {
+                if let (Some(a), Some(b)) = (self.decl_poly(left, env), self.decl_poly(right, env)) {
+                    return super::super::terms::compare(op, &a, &b);
+                }
+                let (Some(a), Some(b)) = (self.decl_value(left, env), self.decl_value(right, env)) else { return Cond::Opaque };
+                self.compared(op, a, b, None, None).unwrap_or(Cond::Opaque)
+            }
+            Expr::BinOp { .. } => Cond::Opaque,
             e => match self.decl_value(e, env) {
                 Some(v) => self.info(v).cond.clone().unwrap_or(Cond::Opaque),
                 None => Cond::Opaque,
             },
         }
-    }
-
-    /// 整数の定数（モジュール `module` から見た名前）。
-    pub(in crate::type_check::refine) fn const_named(&self, module: &str, name: &str) -> Option<Poly> {
-        let q = super::super::sigs::qualify(module, name);
-        let hit = self.tables.consts.get(&q).or_else(|| self.tables.consts.get(&*self.reg.resolve(name)));
-        hit.copied().map(Poly::constant)
     }
 
     /// 型注釈の形を計算する。
@@ -107,8 +179,11 @@ impl<'a> Flow<'a> {
             Ty::Tagged(t, tags) => self.shape_of(t, env).with_tags(tags),
             Ty::Intersection(ts) => ts.first().map_or(Shape::Any, |t| self.shape_of(t, env)),
             Ty::Named { name, args, values } => {
-                let values: Option<Vec<Option<Poly>>> =
-                    values.as_ref().map(|vs| vs.iter().map(|e| self.decl_poly(e, env)).collect());
+                let mut value = |e: &Expr| match name == "list" {
+                    true => self.decl_poly(e, env),
+                    false => self.decl_value(e, env).map(|v| self.code_of(v)),
+                };
+                let values: Option<Vec<Option<Poly>>> = values.as_ref().map(|vs| vs.iter().map(&mut value).collect());
                 // テンプレートの型引数（`Mat[float]`）は、クラスの名前のうち
                 let class = if name == "list" { None } else { self.class_in(&t.head(), &env.module) };
                 let (name, args) = match class {
@@ -131,18 +206,20 @@ impl<'a> Flow<'a> {
         if !t.has_values() {
             return self.shape_of(t, &Env { module, ..Env::default() });
         }
-        let env = Env {
-            names: HashMap::from([(Rc::from("self"), v)]),
-            values: info.args.iter().map(|(k, p)| (k.clone(), p.clone())).collect(),
-            module,
-        };
+        let env = Env { names: HashMap::from([(Rc::from("self"), v)]), values: self.template_values(v), module };
         self.shape_of(t, &env)
+    }
+
+    /// インスタンス `v` の値テンプレートの値。
+    pub(in crate::type_check::refine) fn template_values(&mut self, v: ValueId) -> HashMap<String, ValueId> {
+        let names: Vec<String> = self.info(v).args.keys().cloned().collect();
+        names.into_iter().filter_map(|n| self.field_of(v, &n).map(|f| (n, f))).collect()
     }
 
     /// 今の状態で見える名前の表（関数の中に書いた `<| |>` 用）。型注釈（`let ys: list[int]<|n|>`）は後の文でも成り立たなければ
     /// ならないので、書き換えられない変数だけ。`now`: 今の値だけを使うもの（`Mat<|r, c|>(..)`）なら `mut` の変数も使える。
     pub(in crate::type_check::refine) fn local_env(&self, st: &State, now: bool) -> Env {
-        let visible = |s: &&Slot| !s.decl.mutable || (now && !s.decl.always);
+        let visible = |s: &&Slot| !s.decl.module && (!s.decl.mutable || (now && !s.decl.always));
         Env {
             names: st.slots.iter().filter(visible).map(|s| (Rc::clone(&s.decl.name), s.val)).collect(),
             values: self.values.clone(),
@@ -171,13 +248,12 @@ impl<'a> Flow<'a> {
                     if name == "list" {
                         self.need_len(v);
                         let have = self.info(v).len.clone();
-                        self.check_value(st, have.as_ref(), vs.first().and_then(|p| p.as_ref()), at, what, "length");
+                        self.check_value(st, have.as_ref(), vs.first().and_then(|p| p.as_ref()), None, at, what, "length");
                     } else {
                         self.instance_of(v, name);
-                        let names = self.class_named(name).map(|c| c.values.clone()).unwrap_or_default();
-                        for (n, p) in names.iter().zip(vs) {
-                            let have = self.info(v).args.get(n).cloned();
-                            self.check_value(st, have.as_ref(), p.as_ref(), at, what, &format!("`{n}`"));
+                        for (n, p, t) in self.templates_of(name).into_iter().zip(vs).map(|((n, t), p)| (n, p, t)) {
+                            let have = self.info(v).args.get(&n).cloned();
+                            self.check_value(st, have.as_ref(), p.as_ref(), t.as_deref(), at, what, &format!("`{n}`"));
                         }
                     }
                 }
@@ -273,12 +349,12 @@ impl<'a> Flow<'a> {
         }
         if let Some(vs) = values {
             let names = match name == "list" {
-                true => vec!["length".to_string()],
-                false => self.class_named(name).map(|c| c.values.iter().map(|n| format!("`{n}`")).collect()).unwrap_or_default(),
+                true => vec![("length".to_string(), None)],
+                false => self.templates_of(name).into_iter().map(|(n, t)| (format!("`{n}`"), t)).collect(),
             };
-            for (i, (n, p)) in names.iter().zip(vs).enumerate() {
+            for (i, ((n, t), p)) in names.iter().zip(vs).enumerate() {
                 let h = h_values.as_ref().and_then(|h| h.get(i).cloned().flatten());
-                self.check_value(st, h.as_ref(), p.as_ref(), at, what, n);
+                self.check_value(st, h.as_ref(), p.as_ref(), t.as_deref(), at, what, n);
             }
         }
         for (i, t) in args.iter().enumerate().filter(|(_, t)| t.refined()) {
@@ -287,17 +363,55 @@ impl<'a> Flow<'a> {
         }
     }
 
-    /// 値テンプレート 1 つ: `have == want` を照らす。
+    /// クラス `name` の値テンプレートと、その型。
+    pub(in crate::type_check::refine) fn templates_of(&mut self, name: &str) -> Vec<(String, Option<Rc<InferredType>>)> {
+        let Some(c) = self.class_named(name) else { return Vec::new() };
+        c.values.with_tys().map(|(n, t)| (n.clone(), self.template_type(&c, t))).collect()
+    }
+
+    /// 値テンプレート 1 つ: `have == want` を照らす。`ty` はその型（リストの長さなら `None`）。
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::type_check::refine) fn check_value(&mut self, st: &State, have: Option<&Poly>, want: Option<&Poly>, at: Option<&Span>, what: &str, of: &str) {
+    pub(in crate::type_check::refine) fn check_value(
+        &mut self,
+        st: &State,
+        have: Option<&Poly>,
+        want: Option<&Poly>,
+        ty: Option<&InferredType>,
+        at: Option<&Span>,
+        what: &str,
+        of: &str,
+    ) {
+        // 書けない式・型の合わない値は、書いた所でもうエラーにしてある
+        let bad = match (want, ty) {
+            (None, _) => true,
+            (Some(w), Some(t)) => {
+                let own = self.terms.type_of(w);
+                own.is_some_and(|own| !self.tc.types_compatible(&own, t, crate::type_check::type_utils::Site::Other))
+            }
+            _ => false,
+        };
+        if self.quiet > 0 || (bad && !self.problems.is_empty()) {
+            return;
+        }
         let c = match (have, want) {
-            (Some(h), Some(w)) => Cond::eq(h, w),
+            (Some(h), Some(w)) => self.terms.same(h, w, ty),
             _ => Cond::Opaque,
         };
-        self.demand(st, &c, at, |f| {
-            let show = |p: Option<&Poly>| p.map_or("unknown".to_string(), |p| f.terms.show(p));
-            (format!("{what} must have {of} {}", show(want)), format!("its {of} is {}", show(have)))
-        });
+        // `==` で確かめても、同じ値だとは分からない型
+        let untestable = ty.filter(|t| self.equality(t, 0) == Equality::Opaque).map(ToString::to_string);
+        let show = |f: &Self, p: Option<&Poly>| p.map_or("unknown".to_string(), |p| f.terms.show(p));
+        match untestable {
+            Some(t) if !self.holds(st, &c) && !self.holds(st, &c.negate()) => {
+                let got = format!("its {of} is {} (`==` cannot show that two `{t}` values are the same; pass the same variable)", show(self, have));
+                self.report(at, ProblemKind::Unproven { what: format!("{what} must have {of} {}", show(self, want)), got });
+            }
+            _ => self.demand(st, &c, at, |f| {
+                let (want, have) = (show(f, want), show(f, have));
+                // 書き方が同じでも、別に作った値（`Point(0, 0)` を 2 回）は同じとは限らない
+                let another = if want == have { "another " } else { "" };
+                (format!("{what} must have {of} {want}"), format!("its {of} is {another}{have}"))
+            }),
+        }
     }
 
     /// `__init__` の `self.N = 式`: `N` がリストの長さなら 0 以上。ほかのメソッドは 0 以上だと思って照らしてあり、フィールドを
@@ -317,5 +431,37 @@ impl<'a> Flow<'a> {
             let got = have.map_or("unknown".to_string(), |p| f.terms.show(&p));
             (format!("`self.{attr}` is the length of a field and must be at least 0"), format!("it is {got}"))
         });
+    }
+}
+
+/// 真偽になる演算（宣言の式で使えるもの）か。
+fn is_condition(op: &BinOp) -> bool {
+    matches!(op, BinOp::And | BinOp::Or | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq)
+}
+
+/// 組み込みの値どうしの演算の結果の型。宣言の式で使えないものは `None`。
+fn operated(op: &BinOp, a: &InferredType, b: &InferredType) -> Option<InferredType> {
+    use InferredType as T;
+    let int = |t: &T| matches!(t, T::Int | T::UInt);
+    let number = |t: &T| int(t) || matches!(t, T::Float | T::Complex);
+    match (op, a, b) {
+        (BinOp::Add, T::Str, T::Str) => Some(T::Str),
+        (BinOp::Add, T::Bytes, T::Bytes) => Some(T::Bytes),
+        (BinOp::Add, T::ListOf(p), T::ListOf(q)) => match (&**p, &**q) {
+            (T::Never, _) => Some(b.clone()),
+            (_, T::Never) => Some(a.clone()),
+            (p, q) => (p == q).then(|| a.clone()),
+        },
+        (BinOp::Add, T::Tuple(ps), T::Tuple(qs)) => Some(T::Tuple([&ps[..], &qs[..]].concat())),
+        (BinOp::Mul, T::Str | T::Bytes | T::ListOf(_), n) if int(n) => Some(a.clone()),
+        (BinOp::Mul, n, T::Str | T::Bytes | T::ListOf(_)) if int(n) => Some(b.clone()),
+        (BinOp::Div, p, q) if int(p) && int(q) => Some(T::Float),
+        (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, p, q) if number(p) && number(q) => match (p, q) {
+            (T::Complex, _) | (_, T::Complex) => Some(T::Complex),
+            (T::Float, _) | (_, T::Float) => Some(T::Float),
+            _ => None,
+        },
+        (BinOp::FloorDiv | BinOp::Mod, T::Float, T::Float | T::Int) | (BinOp::FloorDiv | BinOp::Mod, T::Int, T::Float) => Some(T::Float),
+        _ => None,
     }
 }

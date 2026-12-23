@@ -27,7 +27,7 @@ pub enum DependentError {
         place: String,
         op: String,
     },
-    /// 前提条件・値テンプレートに書けない式（自作の関数の呼び出し・`float` の比較 …）。
+    /// 前提条件・値テンプレートに書けない式（関数の呼び出し・`Option` の値の `==` …）。
     UnsupportedCondition {
         what: String,
         why: String,

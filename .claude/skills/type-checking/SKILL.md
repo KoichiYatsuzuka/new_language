@@ -765,6 +765,13 @@ design and measurements: `implementation_logs/dependent_types_log.md`.
   programs keep their errors, bytecode and checking time.
 - **Judge** (`linear.rs`): integer polynomials, Fourier-Motzkin with case splits; `Holds` / `Fails` / `Unknown`, limits give
   `Unknown`. `terms.rs` holds the symbols (values, lengths, tag facts `Term::Tag`, type tests `Term::Is`).
+- **Values of every type become integers** (`codes.rs`, `coded.rs`): a value template of any type is compared by its *code*, a
+  `Poly`: an `int` is itself, `False` / `True` are `2^70` / `2^70 + 1`, `None`, literals (`Lit`: str, bytes, enum members, functions,
+  containers of constants) and floats have their own ranges, everything unknown is a symbol. Equal contents ⇔ equal codes. ⚠ A code
+  never changes once given, so it may depend only on `Info::ty` (the type where the value was made), never on a narrowed type.
+  What `==` tells about the codes depends on the type (`Equality`: `Exact`, `Repeats` for floats, `Implies` for containers of floats
+  and functions, `Opaque` for `Any` / `Union` / traits / classes with their own `__eq__`); `Flow::answer` is the one place.
+  `Terms::imply` adds what follows from an equality (equal str → equal length). A program that uses only `int` has no codes.
 - **Values are numbered** (`value.rs`); a write gives the variable a new number (`effects.rs`), so facts about the old one never
   need deleting. `Touch` says how far a write reaches (`All` / `SameLen` / `Inside`), `Shape::after` what the type still says then.
   A tag fact belongs to the *content root* (`Flow::root_of`): copies share it until written; equal integers share it (`same_int`).
@@ -772,7 +779,7 @@ design and measurements: `implementation_logs/dependent_types_log.md`.
 - **A declared `mut` place is checked at every write** (`write_place`, `check_added`, `check_mut_place`, `check_steady`). When a write
   path cannot name the declaration (temporaries, `VarDecl::loose` loop variables) it is an error (`breakable_place`). ⚠ A new way of
   writing into a container must go through one of these; `gate/lang/dependent/elements_error.ar` lists the known paths.
-- **Lowering**: `N` becomes `let N: int = len(a)`, a hidden trailing argument, or a `let N: int` field; a tag becomes a class with a
+- **Lowering**: `N: T` becomes `let N: T = <computed from the arguments>`, a hidden trailing argument, or a `let N: T` field; a tag becomes a class with a
   static method `__checked__holds`; calls that cannot be checked statically (Python, `getattr` / `setattr`) go through
   `__checked__<name>` / `__checked_set__<name>`. `--check-assume` (`AR_CHECK_ASSUME=1`) lowers `x assume T` to `T.__checked__assumed(x, place)`.
 - Errors: `ConditionFalse`, `ConditionUnproven`, `SizedListResize`, `ValueArgUndetermined`, `UnsupportedCondition`,
@@ -783,7 +790,7 @@ design and measurements: `implementation_logs/dependent_types_log.md`.
 - A call through a class value (`cls.f(..)`, `type(x).f(..)`, `let c: type[A]`) resolves with `Flow::class_value`; an instantiated
   template (`last[int](..)`) with `Tables::fns_in` / `class_in`. A callee that is not resolved is checked against **nothing**, so a
   new way to name a function must be added there.
-- Tests: `gate/lang/dependent/`, `scripts/dependent_types.ps1`, unit tests in `refine/tests.rs` and `refine/flow_tests.rs`.
+- Tests: `gate/lang/dependent/` (`value_*.ar` for templates that are not `int`), `scripts/dependent_types.ps1`, unit tests in `refine/tests.rs` and `refine/flow_tests.rs`.
 
 ---
 

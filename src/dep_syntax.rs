@@ -6,7 +6,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::ast::{BinOp, CallArg, DepExpr, DepSig, Expr, UnaryOp, ValueParam};
+use crate::ast::{BinOp, CallArg, DepExpr, DepSig, DictEntry, Expr, SeqEntry, UnaryOp, ValueParam};
 
 /// 依存型の構文を 1 度でも読んだか。読んでいなければ、消す処理も検査も丸ごと飛ばせる（使わないプログラムの時間を変えない・目標 3）。
 /// 一度立てたら下ろさない: 取り込んだモジュールは解析をまたいで保持されるので、下ろすと見落とす。
@@ -100,11 +100,14 @@ fn render(e: &Expr, short: bool) -> Option<String> {
     };
     Some(match e {
         Expr::Int(k) => k.to_string(),
+        // 読み直せる形で書く（`1e999` は無限大）
+        Expr::Float(x) if x.is_infinite() => "1e999".to_string(),
         Expr::Float(x) => format!("{x:?}"),
+        Expr::ImaginaryLit(x) => format!("{x:?}j"),
         Expr::Bool(b) => if *b { "True" } else { "False" }.to_string(),
         Expr::None => "None".to_string(),
         Expr::Str(s) if short && s.chars().count() > 20 => "\"..\"".to_string(),
-        Expr::Str(s) if !s.contains(['"', '\\', '\n', '\r', '\t', '\0']) => format!("\"{s}\""),
+        Expr::Str(s) => quoted(s),
         Expr::Ident { name, .. } => name.clone(),
         Expr::LocalVar(n) => format!("local::{n}"),
         Expr::Attr { object, attr, .. } => format!("{}.{attr}", operand(object)?),
@@ -120,6 +123,7 @@ fn render(e: &Expr, short: bool) -> Option<String> {
             };
             format!("{}:{}{tail}", part(begin)?, part(end)?)
         }
+        Expr::Call { .. } if bytes_literal(e).is_some() => quoted_bytes(&bytes_literal(e)?),
         Expr::Call { func, args: xs, .. } => format!("{}({})", operand(func)?, args(xs)?),
         Expr::BinOp { op, left, right, .. } => {
             // `a - (b - c)` の括弧を落とさない: 左から結び付く演算子は右の辺、`**` は左の辺、比較は両方の辺をもう 1 段強くする
@@ -143,12 +147,77 @@ fn render(e: &Expr, short: bool) -> Option<String> {
         Expr::List(xs, _) if !xs.iter().any(|x| x.is_spread()) => {
             format!("[{}]", xs.iter().map(|x| text(x.expr())).collect::<Option<Vec<_>>>()?.join(", "))
         }
+        Expr::Tuple(xs) if !xs.iter().any(|x| x.is_spread()) => match &xs[..] {
+            [x] => format!("({},)", text(x.expr())?),
+            xs => format!("({})", xs.iter().map(|x| text(x.expr())).collect::<Option<Vec<_>>>()?.join(", ")),
+        },
+        Expr::Set(xs) if !xs.is_empty() && !xs.iter().any(|x| x.is_spread()) => {
+            format!("{{{}}}", xs.iter().map(|x| text(x.expr())).collect::<Option<Vec<_>>>()?.join(", "))
+        }
+        Expr::Dict(xs, _) => {
+            let pair = |d: &DictEntry| match d {
+                DictEntry::Pair(k, v) => Some(format!("{}: {}", text(k)?, text(v)?)),
+                DictEntry::Spread(e) => Some(format!("**{}", text(e)?)),
+            };
+            format!("{{{}}}", xs.iter().map(pair).collect::<Option<Vec<_>>>()?.join(", "))
+        }
+        Expr::TemplateInstantiate { base, type_args } => format!("{}[{}]", operand(base)?, type_args.join(", ")),
         Expr::Dep(d) => match &**d {
             DepExpr::ValueArgs { base, values } => format!("{}<|{}|>", operand(base)?, values_text(values, short)?),
             DepExpr::Assume { value, tag, .. } => format!("{} assume {tag}", operand(value)?),
         },
         _ => return other(),
     })
+}
+
+/// 文字列リテラルの書き方。字句解析が読むエスケープ（`\n` `\t` `\r` `\0` `\\` `\"`）だけを使う。
+pub(crate) fn quoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\0' => out.push_str("\\0"),
+            '\\' | '"' => out.extend(['\\', c]),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// `b"..."` の中身。パーサが組み込みの `bytes([..])` の呼び出し（位置の無いもの）にしている。
+pub(crate) fn bytes_literal(e: &Expr) -> Option<Vec<u8>> {
+    let Expr::Call { func, args, .. } = e else { return None };
+    let (Expr::Ident { name, span, .. }, [CallArg::Positional(Expr::List(xs, _))]) = (&**func, &args[..]) else { return None };
+    if name != "bytes" || span.line != 0 {
+        return None;
+    }
+    let byte = |x: &SeqEntry| match x.expr() {
+        Expr::Int(k) => u8::try_from(*k).ok(),
+        _ => None,
+    };
+    xs.iter().map(byte).collect()
+}
+
+/// bytes リテラルの書き方。
+pub(crate) fn quoted_bytes(bs: &[u8]) -> String {
+    let one = |b: &u8| if (32..127).contains(b) && !b"\"\\".contains(b) { char::from(*b).to_string() } else { format!("\\x{b:02x}") };
+    format!("b\"{}\"", bs.iter().map(one).collect::<String>())
+}
+
+/// 型の文字列を、文字列リテラル（値テンプレートの `<|"m/s"|>`）の中かどうかとともに、1 文字ずつ渡す。
+pub(crate) fn each_char(ty: &str, f: &mut dyn FnMut(usize, char, bool)) {
+    let mut quoted = false;
+    let mut escaped = false;
+    for (i, c) in ty.char_indices() {
+        let closes = quoted && c == '"' && !escaped;
+        f(i, c, quoted || c == '"');
+        escaped = quoted && c == '\\' && !escaped;
+        quoted = if quoted { !closes } else { c == '"' };
+    }
 }
 
 /// 比較の結び付き（[`strength`]）。
@@ -180,7 +249,7 @@ fn strength(e: &Expr) -> u8 {
     }
 }
 
-/// 関数・クラスの宣言の値テンプレート `<|N: int, M: int|>`。無ければ空。
+/// 関数・クラスの宣言の値テンプレート `<|N: int, unit: str|>`。無ければ空。
 pub(crate) fn params_text(sig: &DepSig) -> String {
     values_decl(&sig.values)
 }
@@ -191,11 +260,11 @@ pub(crate) fn cond_text(sig: &DepSig) -> String {
     sig.cond.as_ref().map(|c| format!(" {{{}}}", shown(c))).unwrap_or_default()
 }
 
-/// 値テンプレートの宣言 `<|N: int, M: int|>`。無ければ空。
+/// 値テンプレートの宣言 `<|N: int, unit: str|>`。無ければ空。
 pub(crate) fn values_decl(values: &[ValueParam]) -> String {
     match values.is_empty() {
         true => String::new(),
-        false => format!("<|{}|>", values.iter().map(|v| format!("{}: int", v.name)).collect::<Vec<_>>().join(", ")),
+        false => format!("<|{}|>", values.iter().map(|v| format!("{}: {}", v.name, v.ty)).collect::<Vec<_>>().join(", ")),
     }
 }
 

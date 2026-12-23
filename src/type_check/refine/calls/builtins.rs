@@ -26,7 +26,7 @@ impl<'a> Flow<'a> {
         let member = |q: &str| {
             let (_, n) = q.rsplit_once('.')?;
             let wanted = name.as_ref().is_none_or(|w| w == n);
-            (wanted && self.reg.scopes.module_member(&path, n).as_deref() == Some(q)).then(|| q.to_string())
+            (wanted && self.member_at(&path, n).as_deref() == Some(q)).then(|| q.to_string())
         };
         let mut hits: Vec<String> = self.tables.fns.keys().chain(self.tables.classes.keys()).filter_map(|q| member(q)).collect();
         hits.sort_unstable();

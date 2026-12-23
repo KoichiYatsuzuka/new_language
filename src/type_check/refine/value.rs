@@ -1,4 +1,4 @@
-// type_check/refine/value.rs — 値ごとに分かっていること（整数の式・長さ・条件・値テンプレート・フィールド・要素）。
+// type_check/refine/value.rs — 値ごとに分かっていること（整数の式・長さ・条件・値テンプレート・フィールド・要素）。値の番号は `coded.rs`。
 //
 // 値は**変わらないもの**として番号（[`ValueId`]）で持つ。`mut` の変数の中身を書き換えると、変数は「書き換えた後の値」の新しい番号を
 // 指す。型が何かは、使っている場所の注釈（型検査の結果）から分かった時点で足す（[`Flow::typed`]）。
@@ -6,13 +6,15 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use super::codes::Lit;
+use super::coded::elem_type;
 use super::flow::Flow;
 use super::linear::{Cond, Poly};
 use super::sigs::ClassInfo;
 use super::state::State;
 use super::terms::{Term, ValueId};
 use super::ty::Shape;
-use crate::ast::FieldKind;
+use crate::ast::{BinOp, FieldKind};
 use crate::type_check::types::InferredType;
 
 /// 回す値の、取り出し方。
@@ -72,6 +74,12 @@ pub(super) struct Info {
     pub(super) int: Option<Poly>,
     pub(super) len: Option<Poly>,
     pub(super) cond: Option<Cond>,
+    /// 値の番号（[`Flow::code_of`]）。求めたら変えない
+    pub(super) code: Option<Poly>,
+    /// 作った時・宣言で分かっている型（使う所で絞り込んだ型は入れない）。分からないと分かっているなら `Unresolved`
+    pub(super) ty: Option<Rc<InferredType>>,
+    /// 2 つの値の演算の結果なら、その演算（番号はここから作る）
+    pub(super) app: Option<(BinOp, ValueId, ValueId)>,
     pub(super) class: Option<Rc<ClassInfo>>,
     /// クラスの値テンプレート（`q.N`）
     pub(super) args: BTreeMap<String, Poly>,
@@ -163,16 +171,20 @@ impl Flow<'_> {
     /// 型は使っている場所の注釈から来るので、`if x is not None:` の中の `x` のように、絞り込んだ後の型も同じ値に足される。
     pub(super) fn typed(&mut self, v: ValueId, t: &InferredType) {
         match t {
-            InferredType::Int if self.info(v).int.is_none() => {
-                let p = self.terms.poly(Term::Int(v));
-                self.info_mut(v).int = Some(p);
-            }
-            InferredType::UInt if self.info(v).int.is_none() => {
-                let p = self.terms.poly(Term::Count(v));
+            InferredType::Int | InferredType::UInt if self.info(v).int.is_none() => {
+                let p = self.int_symbol(v, *t == InferredType::UInt);
                 self.info_mut(v).int = Some(p);
             }
             InferredType::Bool if self.info(v).cond.is_none() => {
-                let c = self.flag(Term::Bool(v));
+                let i = self.info(v);
+                let c = match i.code.is_none() && i.content.is_none() && i.surely(t) {
+                    true => self.flag(Term::Bool(v)),
+                    // ほかの型でもありうる値: 番号が `True` のものか
+                    false => {
+                        let p = self.code_of(v);
+                        self.terms.truth(&p)
+                    }
+                };
                 self.info_mut(v).cond = Some(c);
             }
             InferredType::Tuple(items) if self.info(v).len.is_none() => {
@@ -323,7 +335,7 @@ impl Flow<'_> {
                 Shape::Named { name, values: Some(vs), .. } if **name == *ci.name => vs.get(i).cloned().flatten(),
                 _ => None,
             });
-            let p = declared.unwrap_or_else(|| self.terms.poly(Term::Field(v, n.clone())));
+            let p = declared.unwrap_or_else(|| self.terms.field(v, n, ci.values.ty(n).and_then(|t| t.parsed.as_ref())));
             self.info_mut(v).args.insert(n.clone(), p);
         }
         self.info_mut(v).class = Some(ci);
@@ -378,19 +390,28 @@ impl Flow<'_> {
         if let Some(f) = self.info(v).fields.get(name) {
             return Some(*f);
         }
+        // enum のメンバーの値
+        if let (None, "value", Some(Lit::Enum(_, k))) = (&self.info(v).class, name, self.info(v).code.as_ref().and_then(|p| self.terms.lit_of(p))) {
+            let k = Poly::constant(*k);
+            return Some(self.int_value(Some(k)));
+        }
         let ci = self.info(v).class.clone()?;
         let f = if let Some(p) = self.info(v).args.get(name).cloned() {
-            self.push_value(Info { int: Some(p), depth: self.info(v).depth, ..Info::default() })
+            let t = ci.values.ty(name).and_then(|t| self.template_type(&ci, t));
+            let f = self.value_of_code(&p, t.as_ref());
+            // 型に書いた値テンプレートとタグ（`<|q: Quantity<|"m"|>|>`）
+            if let Some(ty) = ci.values.ty(name).map(|t| Rc::clone(&t.ty)).filter(|t| t.refined()) {
+                self.info_mut(v).fields.insert(name.to_string(), f);
+                let shape = self.shape_in_instance(&ty, v);
+                self.declare_shape(f, &shape);
+            }
+            f
         } else {
             let field = ci.fields.get(name)?;
             match field.kind {
                 FieldKind::StaticMut => return None,
-                // クラスの `const` がディスクリプタなら、読むと `__get__` が走る
-                FieldKind::Const if self.class_named(&field.ann).is_some_and(|c| c.methods.contains_key("__get__")) => return None,
-                FieldKind::Const => {
-                    let k = self.tables.consts.get(&format!("{}.{name}", ci.name)).copied();
-                    self.push_value(Info { int: k.map(Poly::constant), ..Info::default() })
-                }
+                // ディスクリプタなら `None`（読むと `__get__` が走る）
+                FieldKind::Const => self.global_value(&format!("{}.{name}", ci.name))?,
                 FieldKind::Let | FieldKind::Mut => {
                     let shape = self.shape_in_instance(&field.ty, v);
                     let f = self.push_value(Info { depth: self.info(v).depth, shape: Some(Rc::new(shape)), ..Info::default() });
@@ -418,7 +439,26 @@ impl Flow<'_> {
         }
         let shape = self.elem_shape(v).or_else(|| self.tuple_item_shape(v, i));
         let depth = i.atoms().map(|a| self.atom_depth(a)).fold(self.info(v).depth, u32::max);
-        let e = self.push_value(Info { shape, depth, ..Info::default() });
+        let own = self.info(v).ty.clone();
+        let at = i.as_const().and_then(|k| usize::try_from(k).ok());
+        // 容器の型が決まっていなければ、要素の型も決めない（読む所で絞り込んだ型から決めると、別の枝と食い違う）
+        let ty = own.as_deref().map(|t| Rc::new(elem_type(t, at).unwrap_or(InferredType::Unresolved)));
+        let e = match (own.as_deref(), at, &ty) {
+            // タプルの要素は、値そのもの（`shape` とその要素を、番号で行き来できる）
+            (Some(InferredType::Tuple(ts)), Some(k), Some(_)) if k < ts.len() => {
+                let p = self.code_of(v);
+                let p = self.terms.item(&p, k);
+                let e = self.value_of_code(&p, ty.as_ref());
+                if let Some(s) = &shape {
+                    self.declare_shape(e, s);
+                }
+                e
+            }
+            _ => self.push_value(Info { shape, depth, ty: ty.clone(), ..Info::default() }),
+        };
+        if let Some(t) = &ty {
+            self.typed(e, t);
+        }
         self.info_mut(v).elems.push((i.clone(), e));
         e
     }
@@ -455,30 +495,11 @@ impl Flow<'_> {
 
     /// 型注釈の文字列から分かる型を足す。
     pub(super) fn typed_by_ann(&mut self, v: ValueId, ann: &str, module: &str) {
-        let ann = self.tables.core_ann(module, ann);
-        // よく出る型は、型の表を作らずに見分ける
-        let t = match ann.as_ref() {
-            "int" | "int64" | "int32" => InferredType::Int,
-            "uint" => InferredType::UInt,
-            "bool" => InferredType::Bool,
-            a if a.starts_with("list[") => InferredType::List,
-            "str" => InferredType::Str,
-            a => match InferredType::from_ann(a) {
-                Some(InferredType::NamedInstance(name)) => {
-                    self.instance_in(v, &name, module);
-                    return;
-                }
-                Some(t) => t,
-                None => return,
-            },
-        };
-        self.typed(v, &t);
-    }
-
-    fn instance_in(&mut self, v: ValueId, name: &str, module: &str) {
-        if let Some(c) = self.class_in(name, module) {
-            self.instance_of(v, &c.name);
+        let Some(t) = self.type_in(ann, module) else { return };
+        if self.info(v).ty.is_none() {
+            self.info_mut(v).ty = Some(Rc::clone(&t));
         }
+        self.typed(v, &t);
     }
 
     /// クラスを名前（型検査の綴り）で引く。

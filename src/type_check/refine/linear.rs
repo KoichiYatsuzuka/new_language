@@ -190,7 +190,7 @@ impl Poly {
 }
 
 /// 整数の条件。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Cond {
     True,
     False,
@@ -240,7 +240,7 @@ impl Cond {
         }
     }
 
-    fn has_opaque(&self) -> bool {
+    pub(crate) fn has_opaque(&self) -> bool {
         match self {
             Cond::Opaque => true,
             Cond::And(cs) | Cond::Or(cs) => cs.iter().any(Cond::has_opaque),
@@ -311,7 +311,7 @@ pub(crate) fn holds(facts: &[Cond], goal: &Cond) -> bool {
 }
 
 /// `facts` と `extra` が両立しないと示せるか。
-fn contradicts(facts: &[Cond], extra: &[Cond]) -> bool {
+pub(crate) fn contradicts(facts: &[Cond], extra: &[Cond]) -> bool {
     let mut sys = System::default();
     for c in relevant(facts, extra).into_iter().chain(extra) {
         if !sys.assume(c) {
@@ -484,6 +484,10 @@ impl System {
         // `!=`: 片側（正・負）だけが両立しないなら、反対側に決まる。両側とも両立しなければ矛盾
         let mut i = 0;
         while i < sys.ne.len() {
+            if sys.is_free(&sys.ne[i]) {
+                i += 1;
+                continue;
+            }
             let sides = sides_of(&sys.ne[i]);
             let dead = sides.each_ref().map(|s| s.as_ref().is_some_and(|q| rows_unsat_with(&sys.ge, q)));
             match (dead, sides) {
@@ -505,12 +509,23 @@ impl System {
         if sys.products_unsat() {
             return true;
         }
+        let ne = std::mem::take(&mut sys.ne);
+        sys.ne = ne.into_iter().filter(|p| !sys.is_free(p)).collect();
         let Some(p) = sys.ne.pop() else { return false };
         sides_of(&p).into_iter().all(|side| {
             let Some(q) = side else { return false };
             let mut s = sys.clone();
             s.ge.push(q);
             s.unsat(leaves)
+        })
+    }
+
+    /// `p != 0` が、いつでも成り立たせられるか: 不等式に出てこない記号を（1 次の項だけに）持つので、その記号の値を選べばよい。そういう
+    /// `!=` はいくつあっても、両立しない理由にならない（値の番号どうしの `!=` は、ほとんどがこれ）。
+    fn is_free(&self, p: &Poly) -> bool {
+        p.terms().any(|(m, _)| match m.as_slice() {
+            [a] => !p.terms().any(|(o, _)| o != m && o.contains(a)) && !self.ge.iter().any(|q| q.atoms().any(|b| b == *a)),
+            _ => false,
         })
     }
 
@@ -606,6 +621,18 @@ fn rows_unsat(input: &[Poly]) -> bool {
             return true;
         }
     }
+    // ほかの記号と結び付いていない記号（`0 <= b <= 1` だけの旗など）は、範囲が空かどうかだけを見て外す
+    let linked: BTreeSet<Mono> = rows.keys().filter(|k| k.len() > 1).flatten().map(|(m, _)| m.clone()).collect();
+    let alone = |key: &[(Mono, i128)]| matches!(key, [(m, _)] if !linked.contains(m));
+    let empty = |(key, k): (&Vec<(Mono, i128)>, &i128)| match &key[..] {
+        // `m + k >= 0` と `-m + j >= 0`（係数は `tighten` で ±1 になっている）
+        [(m, 1)] if alone(key) => rows.get(&vec![(m.clone(), -1)]).is_some_and(|j| k.checked_add(*j).is_some_and(|r| r < 0)),
+        _ => false,
+    };
+    if rows.iter().any(empty) {
+        return true;
+    }
+    rows.retain(|key, _| !alone(key));
     loop {
         // 消す変数: 新しくできる式がいちばん少ないもの
         let mut counts: BTreeMap<&Mono, (usize, usize)> = BTreeMap::new();

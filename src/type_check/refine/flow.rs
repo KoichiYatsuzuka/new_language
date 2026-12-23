@@ -25,6 +25,7 @@ use crate::type_check::annotations::AstAnnotations;
 use crate::type_check::errors::TypeErrorKind;
 use crate::type_check::registry::TypeRegistry;
 use crate::type_check::types::InferredType;
+use crate::type_check::TypeChecker;
 use stmts::{branch_facts, has_decorators};
 
 /// 見つけた問題（静的エラーになる）。
@@ -77,11 +78,12 @@ pub(super) struct Env {
     /// 仮引数と `self`
     pub(super) names: HashMap<Rc<str>, ValueId>,
     /// 値テンプレート
-    pub(super) values: HashMap<String, Poly>,
+    pub(super) values: HashMap<String, ValueId>,
     pub(super) module: Rc<str>,
 }
 
 pub(super) struct Flow<'a> {
+    pub(super) tc: &'a TypeChecker,
     pub(super) reg: &'a TypeRegistry,
     pub(super) ann: &'a AstAnnotations,
     pub(super) tables: &'a Tables,
@@ -89,6 +91,16 @@ pub(super) struct Flow<'a> {
     pub(super) vals: Vec<Info>,
     /// 同じ数の値のうち、タグの事実を付ける 1 つ（`is_even(n + 1)` の `n + 1` と、後の `n + 1` は別の番号になる）
     pub(super) same_int: HashMap<Poly, ValueId>,
+    /// 番号（`codes.rs`）から作った値
+    pub(super) coded: HashMap<Poly, ValueId>,
+    /// 読んだ型注釈（モジュールごと）
+    pub(super) types: HashMap<String, HashMap<String, Option<Rc<InferredType>>>>,
+    /// 型検査が式に付けた型の写し（同じ型を何度も写さない）
+    pub(super) seen_types: HashMap<*const InferredType, Rc<InferredType>>,
+    /// 変わらない大域の値（修飾名）
+    pub(super) globals: HashMap<String, ValueId>,
+    /// 今のモジュールの最上位に書いた `let` / `const` / `enum` の文と、その修飾名
+    top_decls: HashMap<*const Stmt, String>,
     pub(super) problems: Vec<Problem>,
     /// 1 以上なら、条件を照らさない（ループの間も成り立つ条件を探す試し歩き）
     pub(super) quiet: u32,
@@ -99,7 +111,7 @@ pub(super) struct Flow<'a> {
     pub(super) fuel: u32,
     pub(super) module: Rc<str>,
     /// 今の関数（とその外側の関数・クラス）の値テンプレート。関数の中に書いた `<| |>` から見える
-    pub(super) values: HashMap<String, Poly>,
+    pub(super) values: HashMap<String, ValueId>,
     /// 今歩いているメソッドのクラス（`Self(..)`）
     pub(super) self_class: Option<Rc<ClassInfo>>,
     /// 呼び出しが何に届くか
@@ -122,15 +134,22 @@ pub(super) struct Flow<'a> {
 const FUEL: u32 = 20_000;
 
 impl<'a> Flow<'a> {
-    pub(super) fn new(reg: &'a TypeRegistry, ann: &'a AstAnnotations, tables: &'a Tables, stmts: &[Stmt]) -> Self {
+    pub(super) fn new(tc: &'a TypeChecker, tables: &'a Tables, stmts: &[Stmt]) -> Self {
+        let (reg, ann) = (&tc.registry, &tc.annotations);
         Flow {
             reach: Rc::new(Reach::new(stmts, reg, tables, ann)),
+            tc,
             reg,
             ann,
             tables,
             terms: Terms::default(),
             vals: Vec::new(),
             same_int: HashMap::new(),
+            coded: HashMap::new(),
+            types: HashMap::new(),
+            seen_types: HashMap::new(),
+            globals: HashMap::new(),
+            top_decls: HashMap::new(),
             problems: Vec::new(),
             quiet: 0,
             depth: 0,
@@ -163,7 +182,7 @@ impl<'a> Flow<'a> {
     }
 
     /// 条件 `c` を照らす。`what` は求めたこと、`got` は分かっていることの説明。
-    pub(super) fn demand(&mut self, st: &State, c: &Cond, at: Option<&Span>, what: impl FnOnce(&Self) -> (String, String)) {
+    pub(super) fn demand(&mut self, st: &State, c: &Cond, at: Option<&Span>, what: impl FnOnce(&mut Self) -> (String, String)) {
         if self.quiet > 0 {
             return;
         }
@@ -253,6 +272,8 @@ impl<'a> Flow<'a> {
         let v = self.unknown();
         done.insert((a, b), v);
         let (x, y) = (self.info(a).clone(), self.info(b).clone());
+        let codes = self.known_code(a).zip(self.known_code(b));
+        let ty = self.common_type(a, b);
         let mut poly = |f: &mut Self, p: Option<Poly>, q: Option<Poly>, t: Term| -> Option<Poly> {
             let (p, q) = (p?, q?);
             if p == q {
@@ -263,19 +284,27 @@ impl<'a> Flow<'a> {
             eq_b.push(Cond::eq(&me, &q));
             Some(me)
         };
-        let int = poly(self, x.int, y.int, Term::Int(v));
-        let len = poly(self, x.len, y.len, Term::Len(v));
-        let class = x.class.filter(|c| y.class.as_ref().is_some_and(|d| d.name == c.name));
+        let int = poly(self, x.int.clone(), y.int.clone(), Term::Int(v));
+        let len = poly(self, x.len.clone(), y.len.clone(), Term::Len(v));
+        let class = x.class.clone().filter(|c| y.class.as_ref().is_some_and(|d| d.name == c.name));
         let mut args = BTreeMap::new();
-        if class.is_some() {
-            for (n, p) in x.args {
-                let q = y.args.get(&n).cloned();
-                if let Some(p) = poly(self, Some(p), q, Term::Field(v, n.clone())) {
-                    args.insert(n, p);
+        if let Some(c) = &class {
+            for (n, p) in &x.args {
+                let Some(q) = y.args.get(n) else { continue };
+                if p == q {
+                    args.insert(n.clone(), p.clone());
+                    continue;
                 }
+                let t = c.values.ty(n).and_then(|t| self.template_type(c, t));
+                let me = self.terms.field(v, n, t.as_deref());
+                eq_a.push(self.terms.same(&me, p, t.as_deref()));
+                eq_b.push(self.terms.same(&me, q, t.as_deref()));
+                args.insert(n.clone(), me);
             }
         }
-        let cond = match (x.cond, y.cond) {
+        // 絞り込んで真偽になった値（`Union[bool, str]`）は、番号で合流する
+        let sure = |i: &Info| i.surely(&InferredType::Bool);
+        let cond = match (x.cond.clone().filter(|_| sure(&x)), y.cond.clone().filter(|_| sure(&y))) {
             (Some(p), Some(q)) if p == q => Some(p),
             (Some(p), Some(q)) => {
                 let me = self.flag(Term::Bool(v));
@@ -310,15 +339,43 @@ impl<'a> Flow<'a> {
                 }
             }
         }
+        let known = int.is_some() || cond.is_some() || content.is_some() || is_none;
         let info = self.info_mut(v);
         (info.int, info.len, info.cond, info.class) = (int, len, cond, class);
         (info.args, info.fields, info.shape, info.is_none, info.content) = (args, fields, shape, is_none, content);
+        info.ty = ty;
+        if let Some((p, q)) = codes.filter(|_| !known) {
+            match p == q {
+                true => self.info_mut(v).code = Some(p),
+                false => {
+                    let me = self.code_of(v);
+                    let t = self.info(v).ty.clone();
+                    eq_a.push(self.terms.same(&me, &p, t.as_deref()));
+                    eq_b.push(self.terms.same(&me, &q, t.as_deref()));
+                }
+            }
+        }
         v
     }
 
-    // ── 文 ────────────────────────────────────────────────────────────────────
+    /// 2 つの値に共通の型。違うか、分からなければ `Unresolved`。
+    fn common_type(&self, a: ValueId, b: ValueId) -> Option<Rc<InferredType>> {
+        let (x, y) = (self.info(a), self.info(b));
+        let plain = |i: &Info| i.ty.is_none() && i.int.is_some();
+        if plain(x) && plain(y) {
+            return None;
+        }
+        let same = self.type_of_value(a).zip(self.type_of_value(b)).filter(|(p, q)| p == q).map(|(p, _)| p);
+        Some(same.unwrap_or_else(|| Rc::new(InferredType::Unresolved)))
+    }
 
     // ── 定義 ──────────────────────────────────────────────────────────────────
+
+    /// 今のモジュールの最上位で宣言する変数（関数・クラスではないもの）か。
+    pub(super) fn is_toplevel_var(&self, name: &str) -> bool {
+        use DeclOrigin as D;
+        self.toplevel.get(name).is_some_and(|(o, ..)| matches!(o, D::Mut | D::Let | D::TupleMut | D::TupleLet))
+    }
 
     /// 今の関数の中で宣言する変数。
     pub(super) fn var(&self, name: &str, mutable: bool) -> VarDecl {

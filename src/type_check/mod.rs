@@ -601,7 +601,7 @@ impl TypeChecker {
             tc.annotations.track_result_reads();
         }
         tc.check_stmts(stmts);
-        let refined = surface.map(|s| refine::check(s, &tc.registry, &tc.annotations)).unwrap_or_default();
+        let refined = surface.map(|s| refine::check(s, &tc)).unwrap_or_default();
         // Arrow ソース由来のクラス名を注釈へ移す（#27-a）。VM コンパイラが
         // 「このレシーバは `Value::Instance` だ」と断定してよいかの唯一の根拠。
         tc.annotations

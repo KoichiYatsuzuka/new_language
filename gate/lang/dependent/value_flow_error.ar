@@ -1,0 +1,131 @@
+# value_flow_error.ar — 整数でない値で、示せそうで示せないもの（value_flow.ar の裏）
+class F<|x: float|>:
+    let n: int
+
+fn same_f<|x: float|>(let a: F<|x|>, let b: F<|x|>) -> int:
+    return 1
+
+fn far(let n: int) {n > 100} -> int:
+    return n
+
+# ── NaN は自分とも等しくなく、大小も言えない
+fn itself(let x: float) {x == x} -> int:
+    return 1
+
+fn nan_itself(let x: float) -> int:
+    return itself(x)                            # expect: static ConditionUnproven
+
+fn nonneg(let x: float) {x >= 0.0} -> int:
+    return 1
+
+fn not_less(let x: float) -> int:
+    if x < 0.0:
+        return 0
+    return nonneg(x)                            # expect: static ConditionUnproven
+
+fn is_itself(let x: float) -> int:
+    let w = F<|x|>(1)
+    if w is F<|x|>:
+        return 1
+    return far(1)                               # expect: static ConditionFalse
+
+fn list_itself(let xs: list[float]) -> int:
+    if xs == xs:
+        return 1
+    return far(1)                               # expect: static ConditionFalse
+
+fn same_lists(let xs: list[float], let ys: list[float]) {xs == ys} -> int:    # expect: static UnsupportedCondition
+    return 1
+
+# ── 自分の `__eq__` を持つクラスは、`==` が真でも同じ値とは限らない
+class Loose:
+    let k: int
+    let w: int
+
+    fn __eq__(let self, let other: Loose) -> bool:
+        return self.k == other.k
+
+class Q<|e: Loose|>:
+    let n: int
+
+fn same_q<|e: Loose|>(let a: Q<|e|>, let b: Q<|e|>) -> int:
+    return 1
+
+fn loose(let a: Loose, let b: Loose) -> int:
+    if a == b:
+        return same_q(Q<|a|>(1), Q<|b|>(1))     # expect: static ConditionUnproven
+    return same_q(Q<|a|>(1), Q<|a|>(1))
+
+fn loose_condition(let a: Loose, let b: Loose) {a == b} -> int:    # expect: static UnsupportedCondition
+    return 1
+
+# ── 書き換えた後の値
+class L<|xs: list[int]|>:
+    let n: int
+
+fn same_l<|xs: list[int]|>(let a: L<|xs|>, let b: L<|xs|>) -> int:
+    return 1
+
+fn changed(mut ys: list[int]) -> int:
+    let a = L<|ys|>(1)
+    let ok = same_l(a, L<|ys|>(2))
+    ys.append(1)
+    return same_l(a, L<|ys|>(2))                # expect: static ConditionUnproven
+
+class Counter:
+    mut v: int
+
+class R<|c: Counter|>:
+    let n: int
+
+fn same_r<|c: Counter|>(let a: R<|c|>, let b: R<|c|>) -> int:
+    return 1
+
+fn counted(mut c: Counter) -> int:
+    let a = R<|c|>(1)
+    c.v = 9
+    return same_r(a, R<|c|>(1))                 # expect: static ConditionUnproven
+
+class C<|s: str|>:
+    let n: int
+
+fn need_a(let c: C<|"a"|>) -> int:
+    return 1
+
+fn reassigned(let t: str) -> int:
+    mut s = t
+    mut c = C<|s|>(1)
+    if s == "a":
+        s = "b"
+        need_a(c)
+        c = C<|s|>(1)
+        return need_a(c)                        # expect: static ConditionFalse
+    return need_a(c)                            # expect: static ConditionFalse
+
+fn mutable_name(mut s: str) -> int:
+    let c: C<|s|> = C<|s|>(1)                   # expect: static UnsupportedCondition
+    return 1
+
+# ── 示していない値
+fn unknown(let s: str, let t: str) -> int:
+    if s != "b":
+        return need_a(C<|s|>(1))                # expect: static ConditionUnproven
+    if s < t:
+        return need_a(C<|t|>(1))                # expect: static ConditionUnproven
+    return 0
+
+fn mode(let m: str) {m == "r" or m == "w"} -> str:
+    return m
+
+mode("x")                                       # expect: static ConditionFalse
+
+# ── Any・Union は、同じ変数からだけ
+class G<|x: Any|>:
+    let n: int
+
+fn same_g<|x: Any|>(let a: G<|x|>, let b: G<|x|>) -> int:
+    return 1
+
+fn anything(let a: Any, let b: Any) -> int:
+    same_g(G<|a|>(1), G<|a|>(1))
+    return same_g(G<|a|>(1), G<|b|>(1))         # expect: static ConditionUnproven

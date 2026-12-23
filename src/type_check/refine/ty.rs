@@ -347,22 +347,31 @@ pub(crate) fn strip_values(ann: &str) -> std::borrow::Cow<'_, str> {
     }
     let mut out = String::with_capacity(ann.len());
     let mut depth = 0usize;
-    let mut chars = ann.chars().peekable();
-    while let Some(c) = chars.next() {
-        match (c, chars.peek()) {
-            ('<', Some('|')) => {
-                chars.next();
-                depth += 1;
-            }
-            ('|', Some('>')) if depth > 0 => {
-                chars.next();
-                depth -= 1;
-            }
-            _ if depth > 0 => {}
-            _ => out.push(c),
+    // 区切り `<|` / `|>` の 2 文字目の位置
+    let mut skip = None;
+    crate::dep_syntax::each_char(ann, &mut |i, c, quoted| {
+        if skip == Some(i) {
+            return;
         }
-    }
+        match delimiter(ann, i, quoted) {
+            Some(open) => {
+                depth = if open { depth + 1 } else { depth.saturating_sub(1) };
+                skip = Some(i + 1);
+            }
+            None if depth == 0 => out.push(c),
+            None => {}
+        }
+    });
     std::borrow::Cow::Owned(out)
+}
+
+/// `ann` の位置 `i` から値テンプレートの区切りが始まるか（`<|` なら `true`・`|>` なら `false`）。文字列の中（`quoted`）は見ない。
+fn delimiter(ann: &str, i: usize, quoted: bool) -> Option<bool> {
+    match ann.as_bytes().get(i..i + 2) {
+        Some(b"<|") if !quoted => Some(true),
+        Some(b"|>") if !quoted => Some(false),
+        _ => None,
+    }
 }
 
 /// 型の文字列を [`Ty`] にした結果の表（同じ注釈を何度も読まない）。
@@ -458,7 +467,14 @@ impl<'a> TyParser<'a> {
     /// `<|` の後から `|>` まで: カンマ区切りの式。
     fn values(&mut self) -> Option<Vec<Expr>> {
         let rest = self.rest();
-        let end = rest.find("|>")?;
+        let (mut depth, mut end) = (0usize, None);
+        crate::dep_syntax::each_char(rest, &mut |i, _, quoted| match delimiter(rest, i, quoted) {
+            Some(true) => depth += 1,
+            Some(false) if depth == 0 => end = end.or(Some(i)),
+            Some(false) => depth -= 1,
+            None => {}
+        });
+        let end = end?;
         self.pos += end + 2;
         // 括弧の中のカンマ（`min(a, b)`）は引数の区切り。タプルとして読めば、式の構文はパーサに任せられる。
         let text = format!("({},)", &rest[..end]);

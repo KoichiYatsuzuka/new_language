@@ -34,7 +34,7 @@ len<|3|>([1])                                       # expect: static MisplacedVa
 fn call_in_condition(let xs: list[int]) {sum(xs) > 0} -> int:  # expect: static UnsupportedCondition
     return 1
 
-fn text_condition(let s: str) {s == "a"} -> int:    # expect: static UnsupportedCondition
+fn option_condition(let s: Option[str]) {s == "a"} -> int:    # expect: static UnsupportedCondition
     return 1
 
 # ── 条件が消える使い方: 関数の値・装飾子

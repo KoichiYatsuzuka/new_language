@@ -6,22 +6,50 @@ use std::rc::Rc;
 use super::{Arg, Wanted, bind, explicit_hint};
 use super::super::flow::{Env, Flow, ProblemKind};
 use super::super::linear::Poly;
-use super::super::sigs::{ClassInfo, FnInfo};
+use super::super::sigs::{ClassInfo, FnInfo, Values};
 use super::super::state::State;
-use super::super::terms::{Term, ValueId};
+use super::super::terms::ValueId;
 use super::super::ty::Ty;
 use super::super::value::Info;
 use crate::ast::{BinOp, Expr};
 use crate::token::Span;
+use crate::type_check::types::InferredType;
 
 impl<'a> Flow<'a> {
     /// 値テンプレート `w.names` を、明示した値 `explicit` と、仮引数の型 `given`・前提条件の等式から決めて `env` に入れる。
-    /// 決まらなければ報告して `false`。
-    pub(super) fn solve(&mut self, w: &Wanted, explicit: &[Poly], given: &[(Rc<Ty>, ValueId)], env: &mut Env, at: Option<&Span>) -> bool {
-        let names = w.names;
-        for (n, p) in names.iter().zip(explicit) {
-            env.values.insert(n.clone(), p.clone());
+    /// 決まらないか、宣言した型の値でなければ、報告して `false`。
+    pub(super) fn solve(&mut self, st: &State, w: &Wanted, explicit: &[ValueId], given: &[(Rc<Ty>, ValueId)], env: &mut Env, at: Option<&Span>) -> bool {
+        self.decide(w, explicit, given, env, at) && self.check_value_types(st, w, env, at)
+    }
+
+    /// 決まった値が、宣言した型のものか。
+    fn check_value_types(&mut self, st: &State, w: &Wanted, env: &Env, at: Option<&Span>) -> bool {
+        if self.quiet > 0 {
+            return true;
         }
+        for (n, t) in w.names.with_tys().filter(|(_, t)| !t.generic) {
+            let (Some(v), Some(want)) = (env.values.get(n).copied(), self.type_in(&t.core, &env.module)) else { continue };
+            if let Some(have) = self.misfit(Some(st), v, &want) {
+                let p = self.code_of(v);
+                let got = format!("here it is {} (`{have}`)", self.terms.show(&p));
+                let what = format!("the value parameter `{n}` of `{}` must be `{want}`", w.func);
+                // `Union` の値は、合う型かもしれない
+                let maybe = matches!(self.type_of_value(v).as_deref(), Some(InferredType::Union(_)));
+                self.report(at, if maybe { ProblemKind::Unproven { what, got } } else { ProblemKind::Fails { what, got } });
+                return false;
+            }
+            // 値テンプレートの型に書いた `<| |>` とタグ
+            if t.ty.refined() {
+                let shape = self.shape_of(&t.ty, env);
+                self.check_fits(st, v, &shape, at, &format!("the value parameter `{n}` of `{}`", w.func));
+            }
+        }
+        true
+    }
+
+    fn decide(&mut self, w: &Wanted, explicit: &[ValueId], given: &[(Rc<Ty>, ValueId)], env: &mut Env, at: Option<&Span>) -> bool {
+        let names = w.names;
+        env.values.extend(names.iter().cloned().zip(explicit.iter().copied()));
         // 隠れた引数で受け取るものは、呼ぶ側が書いた値しか渡らない
         if let Some(value) = w.hidden.iter().find(|n| !env.values.contains_key(*n)).cloned() {
             self.report(at, ProblemKind::Undetermined { value, func: w.func.to_string(), hint: explicit_hint(w.func) });
@@ -31,7 +59,7 @@ impl<'a> Flow<'a> {
         if missing(env).is_none() {
             return true;
         }
-        let mut pairs: Vec<(Expr, Poly)> = Vec::new();
+        let mut pairs: Vec<(Expr, ValueId)> = Vec::new();
         for (t, v) in given {
             self.pairs(t, *v, &env.module, &mut pairs);
         }
@@ -39,7 +67,7 @@ impl<'a> Flow<'a> {
         for (e, have) in &pairs {
             if let Expr::Ident { name, .. } = e {
                 if names.contains(name) {
-                    env.values.entry(name.clone()).or_insert_with(|| have.clone());
+                    env.values.entry(name.clone()).or_insert(*have);
                 }
             }
         }
@@ -47,8 +75,9 @@ impl<'a> Flow<'a> {
         while again && missing(env).is_some() {
             again = false;
             for (e, have) in &pairs {
-                if let Some((n, p)) = self.solve_linear(names, e, have, env) {
-                    env.values.insert(n, p);
+                let Some(have) = self.info(*have).int.clone() else { continue };
+                if let Some((n, v)) = self.solve_linear(names, e, &have, env) {
+                    env.values.insert(n, v);
                     again = true;
                 }
             }
@@ -56,13 +85,26 @@ impl<'a> Flow<'a> {
             for c in w.conds {
                 let Expr::BinOp { op: BinOp::Eq, left, right, .. } = c else { continue };
                 for (e, other) in [(left, right), (right, left)] {
-                    let open = names.iter().any(|n| !env.values.contains_key(n) && super::super::build::mentions(other, n));
-                    let Some(have) = (!open).then(|| self.decl_poly(other, env)).flatten() else { continue };
-                    if let Some((n, p)) = self.solve_linear(names, e, &have, env) {
-                        env.values.insert(n, p);
+                    if names.iter().any(|n| !env.values.contains_key(n) && super::super::build::mentions(other, n)) {
+                        continue;
+                    }
+                    let found = match &**e {
+                        Expr::Ident { name, .. } if names.contains(name) => {
+                            let open = !env.values.contains_key(name);
+                            open.then(|| self.decl_value(other, env)).flatten().map(|v| (name.clone(), v))
+                        }
+                        e => self.decl_poly(other, env).and_then(|have| self.solve_linear(names, e, &have, env)),
+                    };
+                    if let Some((n, v)) = found {
+                        env.values.insert(n, v);
                         again = true;
                     }
                 }
+            }
+        }
+        for (n, e) in w.sets {
+            if !env.values.contains_key(n) {
+                env.values.extend(self.decl_value(e, env).map(|v| (n.clone(), v)));
             }
         }
         match missing(env) {
@@ -74,15 +116,20 @@ impl<'a> Flow<'a> {
         }
     }
 
-    /// `e == have` を、まだ決まっていない名前 1 つ（係数が ±1）について解く。
-    fn solve_linear(&mut self, names: &[String], e: &Expr, have: &Poly, env: &Env) -> Option<(String, Poly)> {
+    /// `e == have` を、まだ決まっていない整数の名前 1 つ（係数が ±1）について解く。
+    fn solve_linear(&mut self, names: &Values, e: &Expr, have: &Poly, env: &Env) -> Option<(String, ValueId)> {
         let mut trial = env.clone();
         let mut open: HashMap<super::super::linear::Atom, String> = HashMap::new();
-        for n in names.iter().filter(|n| !env.values.contains_key(*n)) {
-            let v = self.unknown();
-            let a = self.terms.atom(Term::Int(v));
-            trial.values.insert(n.clone(), Poly::atom(a));
-            open.insert(a, n.clone());
+        for n in names.iter().filter(|n| !env.values.contains_key(*n) && super::super::build::mentions(e, n)) {
+            if !names.is_int(n) {
+                return None;
+            }
+            let v = self.int_value(None);
+            open.extend(self.info(v).int.as_ref().and_then(Poly::as_atom).map(|a| (a, n.clone())));
+            trial.values.insert(n.clone(), v);
+        }
+        if open.is_empty() {
+            return None;
         }
         let p = self.decl_poly(e, &trial)?;
         let mut used: Vec<_> = p.atoms().filter(|a| open.contains_key(a)).collect();
@@ -95,11 +142,11 @@ impl<'a> Flow<'a> {
             return None;
         }
         let x = have.sub(&rest)?.mul(&Poly::constant(k))?;
-        Some((open[&a].clone(), x))
+        Some((open[&a].clone(), self.int_value(Some(x))))
     }
 
     /// 仮引数の型に書いた値テンプレートと、実引数で分かっている値の組。
-    fn pairs(&mut self, t: &Ty, v: ValueId, module: &str, out: &mut Vec<(Expr, Poly)>) {
+    fn pairs(&mut self, t: &Ty, v: ValueId, module: &str, out: &mut Vec<(Expr, ValueId)>) {
         match t {
             Ty::Plain(_) => {}
             Ty::Intersection(ts) => ts.iter().for_each(|t| self.pairs(t, v, module, out)),
@@ -116,11 +163,15 @@ impl<'a> Flow<'a> {
                 if let Some(vs) = values {
                     if name == "list" {
                         self.need_len(v);
-                        out.extend(vs.first().cloned().zip(self.info(v).len.clone()));
+                        let len = self.info(v).len.clone();
+                        let len = self.int_value(len);
+                        out.extend(vs.first().map(|e| (e.clone(), len)));
                     } else if let Some(c) = self.class_in(&t.head(), module) {
                         self.instance_of(v, &c.name);
                         for (n, e) in c.values.iter().zip(vs) {
-                            out.extend(self.info(v).args.get(n).cloned().map(|p| (e.clone(), p)));
+                            if let Some(f) = self.field_of(v, n) {
+                                self.split_pair(e, f, out);
+                            }
                         }
                     }
                 }
@@ -137,8 +188,32 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// `e` が値 `v` に等しい、という組。タプルの式 `(r, c)` は要素ごとに分ける（`Tables::add_same` と同じ）。
+    fn split_pair(&mut self, e: &Expr, v: ValueId, out: &mut Vec<(Expr, ValueId)>) {
+        if let (Expr::Tuple(es), Some(t)) = (e, self.type_of_value(v)) {
+            if matches!(&*t, InferredType::Tuple(ts) if ts.len() == es.len()) && !es.iter().any(|e| e.is_spread()) {
+                for (i, e) in es.iter().enumerate() {
+                    let v = self.elem_of(v, &Poly::constant(i as i128));
+                    self.split_pair(e.expr(), v, out);
+                }
+                return;
+            }
+        }
+        out.push((e.clone(), v));
+    }
+
+    /// 新しいインスタンス `new` の値テンプレートを決める。
+    fn set_templates(&mut self, new: ValueId, values: &HashMap<String, ValueId>) {
+        for (n, v) in values {
+            let p = self.code_of(*v);
+            let i = self.info_mut(new);
+            i.args.insert(n.clone(), p);
+            i.fields.insert(n.clone(), *v);
+        }
+    }
+
     /// `C(..)`。
-    pub(super) fn construct(&mut self, st: &mut State, c: &Rc<ClassInfo>, explicit: &[Poly], args: &[Arg], at: Option<&Span>) -> ValueId {
+    pub(super) fn construct(&mut self, st: &mut State, c: &Rc<ClassInfo>, explicit: &[ValueId], args: &[Arg], at: Option<&Span>) -> ValueId {
         let new = self.new_value(Info { class: Some(Rc::clone(c)), ..Info::default() });
         let inits = c.methods.get("__init__").cloned().unwrap_or_default();
         let fit: Vec<&Rc<FnInfo>> = inits.iter().filter(|f| Self::accepts(f, true, args)).collect();
@@ -150,9 +225,10 @@ impl<'a> Flow<'a> {
             if inits.is_empty() {
                 // フィールドの無いクラス: 値テンプレートは書いてあるものだけ
                 let mut env = Env::default();
-                let wanted = Wanted { names: &c.values, hidden: &c.values, conds: &[], func: &c.name };
-                if self.solve(&wanted, explicit, &[], &mut env, at) {
-                    self.info_mut(new).args = env.values.into_iter().collect();
+                env.module = Rc::clone(&c.module);
+                let wanted = Wanted { names: &c.values, hidden: &c.values, conds: &[], sets: &[], func: &c.name };
+                if self.solve(st, &wanted, explicit, &[], &mut env, at) {
+                    self.set_templates(new, &env.values);
                 }
             } else if !c.values.is_empty() || fit.iter().any(|f| f.demanding()) {
                 let got = "several `__init__` take this number of arguments".to_string();
@@ -164,20 +240,33 @@ impl<'a> Flow<'a> {
         };
         let to = bind(f, 1, args);
         let mut env = Env { module: Rc::clone(&c.module), ..Env::default() };
+        let mut sets = Vec::new();
         if !c.values.is_empty() {
             let given: Vec<(Rc<Ty>, ValueId)> =
                 f.params.iter().zip(&to).filter_map(|(p, a)| Some((Rc::clone(p.ty.as_ref()?), args[(*a)?].val))).collect();
             // 前提条件は仮引数の名前も使う
-            env.names = f.params.iter().zip(&to).filter_map(|(p, a)| Some((Rc::clone(&p.name), args[(*a)?].val))).collect();
+            env.names = self.param_env(f, 1, &to, args).names;
             let hidden = self.tables.constructor(c, &super::super::build::At(Span::unknown())).hidden;
-            let wanted = Wanted { names: &c.values, hidden: &hidden, conds: &f.conds, func: &c.name };
-            if !self.solve(&wanted, explicit, &given, &mut env, at) {
+            let wanted = Wanted { names: &c.values, hidden: &hidden, conds: &f.conds, sets: &f.sets, func: &c.name };
+            if !self.solve(st, &wanted, explicit, &given, &mut env, at) {
                 self.clobber_args(st, args);
                 return new;
             }
-            self.info_mut(new).args = env.values.iter().map(|(n, p)| (n.clone(), p.clone())).collect();
+            self.set_templates(new, &env.values);
+            for (n, e) in &f.sets {
+                let Some(want) = self.decl_value(e, &env) else { continue };
+                sets.push((n, self.info(new).args.get(n).cloned(), self.code_of(want)));
+            }
         }
+        let before = self.problems.len();
         self.apply(st, f, Some(new), None, &[], args, at);
+        // 本体は、`self.N = 式` の式の値を `N` だと思って照らしてある（前提条件 `{n == N}` が合わないなら、もう言ってある）
+        if self.problems.len() == before {
+            for (n, p, q) in sets {
+                let t = c.values.ty(n).and_then(|t| self.template_type(c, t));
+                self.check_value(st, p.as_ref(), Some(&q), t.as_deref(), at, &format!("the new `{}`", crate::template_subst::display_name(&c.name)), &format!("`{n}`"));
+            }
+        }
         if let Some(stores) = &f.stores {
             for (field, param) in stores {
                 let val = f.params.iter().position(|p| *p.name == **param).and_then(|i| to[i]).map(|i| args[i].val);

@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use super::build::{mentions, solve_for, At};
 use super::lower::replace_names;
-use super::sigs::{FnInfo, Tables};
-use super::ty::{TagRef, Ty};
+use super::sigs::{FnInfo, Same, Tables};
+use super::ty::{strip_values, TagRef, Ty};
 use crate::ast::{BinOp, CallArg, DepExpr, DepSig, Expr, Param, Stmt, ValueParam};
 use crate::dep_syntax::shown;
 use crate::token::Span;
@@ -65,7 +65,7 @@ impl Reader {
         let mut tables = Tables::collect(scene.before);
         let class = scene.owner.and_then(|c| tables.add_class(c));
         let f = tables.fn_info(def, &Rc::from(""), class.as_ref().map(|c| &*c.name));
-        let words = |t: &str| -> Vec<String> { t.split(|c: char| !(c.is_alphanumeric() || c == '_')).map(str::to_string).collect() };
+        let words = |t: &str| -> Vec<String> { strip_values(t).split(|c: char| !(c.is_alphanumeric() || c == '_')).map(str::to_string).collect() };
         let later = |w: &String| scene.tags.contains(w) && tables.tag_in("", w).is_none();
         if let Some(t) = params.iter().filter_map(|p| p.type_ann.as_deref()).flat_map(words).find(later) {
             return Err(format!("the tag `{t}` must be declared before `{}`", f.shown));
@@ -83,7 +83,7 @@ impl Reader {
         }
         let class_values = match f.is_static {
             true => Vec::new(),
-            false => class.map(|c| c.values.clone()).unwrap_or_default(),
+            false => class.map(|c| c.values.to_vec()).unwrap_or_default(),
         };
         Ok(Reader { tables, f, class_values, at, defs })
     }
@@ -111,8 +111,8 @@ impl Reader {
         }
         let requires = |code: Expr, text: String| Condition { code, message: format!("`{}` requires `{text}`", f.shown), text };
         let mut out = Vec::new();
-        for (have, want) in checks.values.iter().filter(|(have, want)| !self.defines(have, want)) {
-            out.push(requires(at.bin(BinOp::Eq, at.copy(have), self.resolved(want)), format!("{} == {}", shown(have), shown(want))));
+        for s in checks.values.iter().filter(|s| !self.defines(&s.have, &s.want)) {
+            out.push(requires(s.test(at, self.resolved(&s.want)), format!("{} == {}", shown(&s.have), shown(&s.want))));
         }
         for (path, tag) in &checks.tags {
             let code = at.call(at.path(&self.test_of(tag)?), vec![CallArg::Positional(at.copy(path))]);
@@ -150,7 +150,7 @@ impl Reader {
 
     fn checked_fn(&self, def: &Stmt) -> Result<Stmt, String> {
         let (f, at) = (&self.f, &self.at);
-        let Stmt::FnDef { name, template_params, params, return_type, is_abstract, is_static, is_class_method, access, .. } = def else {
+        let Stmt::FnDef { name, template_params, params, return_type, is_abstract, is_static, is_class_method, access, dep, .. } = def else {
             return Err("only a function (`fn`) can have conditions".to_string());
         };
         if name == "__init__" {
@@ -170,7 +170,8 @@ impl Reader {
         let kept = self.kept();
         // 宣言に残す値テンプレート: 型を残した仮引数が決めるものと、呼ぶ側が書くもの（`zeros<|3|>()`）
         let declared = |n: &str| self.deciding(n).is_none_or(|p| kept.contains(p));
-        let values: Vec<ValueParam> = f.values.iter().filter(|n| declared(n)).map(|n| ValueParam { name: n.clone(), span: at.0.clone() }).collect();
+        let values: Vec<ValueParam> =
+            dep.iter().flat_map(|d| &d.values).filter(|v| declared(&v.name)).map(|v| ValueParam { span: at.0.clone(), ..v.clone() }).collect();
         let plain = |t: &String| self.tables.core_ann("", t).into_owned();
         let params: Vec<Param> = params
             .iter()
@@ -180,7 +181,7 @@ impl Reader {
         let return_type = return_type.as_ref().map(|t| {
             let mut lost = false;
             self.tables.ty("", t).each_value(&mut |e| lost |= f.values.iter().any(|n| !declared(n) && mentions(e, n)));
-            if lost { super::ty::strip_values(t).into_owned() } else { t.clone() }
+            if lost { strip_values(t).into_owned() } else { t.clone() }
         });
 
         let member = !*is_static && f.class.is_some();
@@ -229,7 +230,7 @@ impl Reader {
         let (_, e) = self.defs.iter().find(|(m, _)| m == n)?;
         let by_type = |name: &str, t: &Ty| {
             let c = self.tables.value_checks(t, self.at.ident(name), &self.f.module, &self.at);
-            c.values.iter().any(|(have, want)| {
+            c.values.iter().any(|Same { have, want, .. }| {
                 solve_for(&self.at, n, want, self.at.copy(have)).is_some_and(|d| shown(&self.resolved(&d)) == shown(e))
             })
         };
@@ -246,8 +247,8 @@ impl Reader {
         };
         let mut wants: HashMap<String, Vec<Expr>> = HashMap::new();
         for p in &self.f.params {
-            if let Some(c) = checks(p).filter(|c| c.values.iter().all(|(have, want)| self.defines(have, want))) {
-                wants.insert(p.name.to_string(), c.values.into_iter().map(|(_, want)| want).collect());
+            if let Some(c) = checks(p).filter(|c| c.values.iter().all(|s| self.defines(&s.have, &s.want))) {
+                wants.insert(p.name.to_string(), c.values.into_iter().map(|s| s.want).collect());
             }
         }
         // 残さない仮引数が決める値テンプレートを読む型は、残せない

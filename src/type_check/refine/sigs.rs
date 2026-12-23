@@ -9,9 +9,13 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod names;
+mod values;
 
 pub(crate) use names::qualify;
+pub(crate) use values::{ValueTy, Values};
 use names::{NameTable, Scope};
+pub(super) use values::Same;
+use values::written_values;
 
 use super::build::{mentions, solve_for, At};
 use super::ty::{strip_values, TagRef, Ty, TyCache};
@@ -38,9 +42,11 @@ pub(crate) struct FnInfo {
     pub(crate) name: String,
     pub(crate) params: Vec<ParamInfo>,
     /// 値テンプレート（`<|N: int|>`）
-    pub(crate) values: Vec<String>,
+    pub(crate) values: Values,
     /// 前提条件（`{..}`）
     pub(crate) conds: Vec<Expr>,
+    /// 利用者が書いた `__init__` の `self.N = 式`（クラスの値テンプレート `N` と、呼ぶ側が計算できる式）
+    pub(crate) sets: Vec<(String, Expr)>,
     pub(crate) ret: Option<Rc<Ty>>,
     /// 結果の型の書き方
     pub(crate) ret_ann: Option<String>,
@@ -73,6 +79,11 @@ pub(crate) struct TagInfo {
 }
 
 impl FnInfo {
+    /// 値テンプレート `n` の、型検査が見る型注釈。
+    pub(super) fn value_type(&self, n: &str) -> &str {
+        self.values.ty(n).map_or("int", |t| &t.core)
+    }
+
     /// 呼び出しで照らすもの・結果に付けるものを持つか（値テンプレート・前提条件・型の `<| |>` とタグ）。
     pub(crate) fn refined(&self) -> bool {
         !self.values.is_empty()
@@ -106,8 +117,7 @@ pub(crate) struct FieldInfo {
 pub(crate) struct ClassInfo {
     /// 修飾名
     pub(crate) name: Rc<str>,
-    /// 値テンプレート
-    pub(crate) values: Vec<String>,
+    pub(crate) values: Values,
     pub(crate) fields: HashMap<String, FieldInfo>,
     pub(crate) methods: HashMap<String, Vec<Rc<FnInfo>>>,
     pub(crate) module: Rc<str>,
@@ -158,22 +168,36 @@ pub(crate) struct Tables {
     pub(crate) classes: HashMap<String, Rc<ClassInfo>>,
     /// 整数の定数（`let K = 8`・`const K = 8`・クラスの `const`）
     pub(crate) consts: HashMap<String, i128>,
+    /// 整数のリテラルのほかの、変わらない大域（最上位の `let` / `const`・クラスの `const`）
+    pub(crate) fixed: HashMap<String, Fixed>,
+    /// 最上位の enum のメンバーの値
+    pub(crate) enums: HashMap<String, HashMap<String, i128>>,
     /// 型に `<| |>` を書いた最上位の変数（修飾名 → 宣言したモジュールと型）
     pub(crate) globals: HashMap<String, (Rc<str>, Rc<Ty>)>,
     /// モジュールごとの、最上位の名前の引き方
     names: NameTable,
     /// タグ（修飾名）
     pub(crate) tags: HashMap<String, TagInfo>,
+    /// 型引数を取るクラス（テンプレートの定義。具体化 `Box[int]` は含まない）と、その型引数の名前
+    templates: HashMap<String, Vec<String>>,
     /// 型の文字列を読んだ結果
     tys: RefCell<TyCache>,
     /// 外部言語のモジュールを取り込んでいる。そのオブジェクトのメソッドは、名前だけでは見分けられない
     pub(crate) foreign: bool,
 }
 
+/// 変わらない大域の宣言。
+#[derive(Debug)]
+pub(crate) struct Fixed {
+    pub(crate) module: Rc<str>,
+    pub(crate) ann: Option<String>,
+    pub(crate) init: Expr,
+}
+
 /// 実行時に確かめるもの（[`Tables::runtime_checks`]）。
 pub(super) struct Checks {
-    /// 実行時に読める値（`len(a)`・`q.L`）と、それが等しいはずの式
-    pub(super) values: Vec<(Expr, Expr)>,
+    /// 値テンプレートと長さ
+    pub(super) values: Vec<Same>,
     /// 値と、付いているはずのタグ
     pub(super) tags: Vec<(Expr, TagRef)>,
     /// 全部読めたか（要素の型・`Option` の中は読めない）
@@ -182,11 +206,6 @@ pub(super) struct Checks {
 
 /// 値から届く、書き換えられるものの種類（`list` / `dict` / `set` / クラスの名前）。
 pub(crate) type Parts = std::collections::BTreeSet<String>;
-
-/// 値テンプレートの名前。
-fn value_names(dep: &Option<Box<DepSig>>) -> Vec<String> {
-    dep.iter().flat_map(|d| &d.values).map(|v| v.name.clone()).collect()
-}
 
 /// `a and b and c` を分ける（条件ごとに照らすと、外れた条件だけを文面に出せる）。
 fn conjuncts(e: &Expr) -> Vec<Expr> {
@@ -220,37 +239,19 @@ fn field_stores(body: &[Stmt]) -> Option<Vec<(String, String)>> {
         .collect()
 }
 
-/// 利用者が書いた `__init__` の `self.N = 式` のうち、呼ぶ側が計算できるもの（`let` の仮引数と長さの式）を、`N == 式` の条件として
-/// 返す。呼び出し `M(2, 3)` から `N` が決まる（本体の代入と合うかは `flow` が照らす）。
-fn written_values(values: &[String], params: &[ParamInfo], body: &[Stmt]) -> Vec<Expr> {
-    let known = |n: &str| params.iter().any(|p| !p.mutable && !p.variadic && *p.name == *n);
-    let at = At(crate::token::Span::unknown());
-    body.iter()
-        .filter_map(|s| match s {
-            Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value, .. } if values.contains(attr) => {
-                let to_self = matches!(object.as_ref(), Expr::Ident { name, .. } if name == "self");
-                (to_self && computable(value, &known)).then(|| at.bin(BinOp::Eq, at.ident(attr), value.clone()))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// 整数リテラル・`known` の名前・その長さと、その四則だけの式か。
-fn computable(e: &Expr, known: &dyn Fn(&str) -> bool) -> bool {
-    let name = |e: &Expr| matches!(e, Expr::Ident { name, .. } if known(name));
-    match e {
-        Expr::Int(_) => true,
-        Expr::Ident { .. } => name(e),
-        Expr::UnaryOp { op: UnaryOp::Neg, operand } => computable(operand, known),
-        Expr::BinOp { op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::FloorDiv | BinOp::Mod, left, right, .. } => {
-            computable(left, known) && computable(right, known)
-        }
-        Expr::Call { func, args, .. } => {
-            matches!((func.as_ref(), &args[..]), (Expr::Ident { name: f, .. }, [crate::ast::CallArg::Positional(x)]) if f == "len" && name(x))
-        }
-        _ => false,
+/// enum のメンバーの値。書かなければ、前のメンバーの次の数（`Interpreter::build_enum_classes` と同じ）。
+fn enum_values(variants: &[(String, Option<Expr>)]) -> HashMap<String, i128> {
+    let mut next = Some(0);
+    let mut out = HashMap::new();
+    for (name, e) in variants {
+        let value = match e {
+            Some(e) => int_literal(e),
+            None => next,
+        };
+        next = value.map(|k| k + 1);
+        out.extend(value.map(|k| (name.clone(), k)));
     }
+    out
 }
 
 /// 取り込む Arrow のモジュールの名前と本体を、1 度ずつ `f` に渡す。
@@ -333,12 +334,15 @@ impl Tables {
                     self.classes.insert(qualify(&module, name), info);
                 }
                 Stmt::Let(name, ann, e, _) | Stmt::Const(name, ann, e, _) | Stmt::Mut(name, ann, e, _) => {
-                    if let Some(k) = int_literal(e).filter(|_| !matches!(st, Stmt::Mut(..))) {
-                        self.consts.insert(qualify(&module, name), k);
+                    if !matches!(st, Stmt::Mut(..)) {
+                        self.add_fixed(qualify(&module, name), &module, ann.clone(), e);
                     }
                     if let Some(ty) = ann.as_ref().and_then(|a| self.refined_ty(&module, a)) {
                         self.globals.insert(qualify(&module, name), (Rc::clone(&module), ty));
                     }
+                }
+                Stmt::EnumDef { name, variants, .. } => {
+                    self.enums.insert(qualify(&module, name), enum_values(variants));
                 }
                 // 外部言語のモジュールの宣言（型スタブ）は見ない。中のオブジェクトは、Arrow の知らない所で書き換わる
                 Stmt::Import { lang, .. } | Stmt::FromImport { lang, .. } if !crate::module_path::is_arrow_source_lang(lang) => {
@@ -348,6 +352,17 @@ impl Tables {
             }
         }
         for_each_module(stmts, seen, &mut |key, body, seen| self.collect_module(key, body, seen));
+    }
+
+    fn add_fixed(&mut self, q: String, module: &Rc<str>, ann: Option<String>, init: &Expr) {
+        match int_literal(init) {
+            Some(k) => {
+                self.consts.insert(q, k);
+            }
+            None => {
+                self.fixed.insert(q, Fixed { module: Rc::clone(module), ann, init: init.clone() });
+            }
+        }
     }
 
     /// クラスの宣言 `def` を足す（メタ関数の展開の途中で、まだ前の文に入っていないクラス）。クラスでなければ `None`。
@@ -543,9 +558,12 @@ impl Tables {
             Ty::Named { name, args, values } => {
                 if let Some(vs) = values {
                     if name == "list" {
-                        out.values.extend(vs.first().map(|e| (at.len(at.copy(&path)), e.clone())));
+                        let len = |e: &Expr| Same { have: at.len(at.copy(&path)), want: e.clone(), ty: Some(InferredType::Int), by_content: false };
+                        out.values.extend(vs.first().map(len));
                     } else if let Some(c) = self.class_in(module, &t.head()) {
-                        out.values.extend(c.values.iter().zip(vs).map(|(n, e)| (at.attr(at.copy(&path), n), e.clone())));
+                        for ((n, t), e) in c.values.with_tys().zip(vs) {
+                            self.add_same(at.attr(at.copy(&path), n), e, t.parsed.as_ref(), &c.module, at, &mut out.values);
+                        }
                     }
                 }
                 if name != "tuple" {
@@ -559,23 +577,74 @@ impl Tables {
         }
     }
 
-    /// 値テンプレート `names` のうち、引数から計算できるものと、その式。後のものは前のものを使ってよい。
-    pub(super) fn definitions(&self, f: &FnInfo, names: &[String], at: &At) -> Vec<(String, Expr)> {
+    /// 型 `t`（モジュール `module` での書き方）の値 `have` が `want` に等しいこと。タプルの式 `(r, c)` は要素ごとに分ける
+    /// （`Mat<|(r, c)|>` から `r` と `c` が決まる）。
+    fn add_same(&self, have: Expr, want: &Expr, t: Option<&InferredType>, module: &str, at: &At, out: &mut Vec<Same>) {
+        if let (Expr::Tuple(es), Some(InferredType::Tuple(ts))) = (want, t) {
+            if es.len() == ts.len() && !es.iter().any(|e| e.is_spread()) {
+                for (i, (e, t)) in es.iter().zip(ts).enumerate() {
+                    self.add_same(at.index(at.copy(&have), i), e.expr(), Some(t), module, at, out);
+                }
+                return;
+            }
+        }
+        let by_content = !t.is_some_and(|t| self.compares(module, t));
+        out.push(Same { have, want: want.clone(), ty: t.cloned(), by_content });
+    }
+
+    /// 型 `t` の値どうしの `==` が、中身を比べるものか。
+    fn compares(&self, module: &str, t: &InferredType) -> bool {
+        use InferredType as T;
+        match t {
+            T::Int | T::UInt | T::Float | T::Complex | T::Str | T::Bytes | T::Bool | T::None => true,
+            T::ListOf(e) | T::SetOf(e) | T::FrozenSetOf(e) => self.compares(module, e),
+            T::DictOf(k, v) => self.compares(module, k) && self.compares(module, v),
+            T::Tuple(ts) => ts.iter().all(|t| self.compares(module, t)),
+            T::NamedInstance(n) => self.enums.contains_key(&self.resolve_in(module, n)),
+            _ => false,
+        }
+    }
+
+    /// 型 `t` の値には、ほかの型の値も入りうるか（`Union`・`Any`・trait …）。
+    fn is_wide(&self, module: &str, t: &InferredType) -> bool {
+        match t {
+            InferredType::Union(_) | InferredType::Any => true,
+            InferredType::NamedInstance(n) => {
+                self.class_in(module, n).is_none() && !self.enums.contains_key(&self.resolve_in(module, n))
+            }
+            _ => false,
+        }
+    }
+
+    /// 値テンプレート `names`（`f` のものか、`f` を `__init__` に持つクラスのもの）のうち、引数から計算できるものと、その式。後のものは
+    /// 前のものを使ってよい。
+    pub(super) fn definitions(&self, f: &FnInfo, names: &Values, at: &At) -> Vec<(String, Expr)> {
         let mut pairs = self.runtime_checks(f, at).values;
         // `{n == N}`: 前提条件が値テンプレートを決める
         for c in &f.conds {
             if let Expr::BinOp { op: BinOp::Eq, left, right, .. } = c {
-                pairs.push((at.copy(left), (**right).clone()));
-                pairs.push((at.copy(right), (**left).clone()));
+                for (have, want) in [(left, right), (right, left)] {
+                    pairs.push(Same { have: at.copy(have), want: (**want).clone(), ty: None, by_content: false });
+                }
             }
         }
+        // `Cell<|n|>`（`v: Union[int, str]`）から決まる `n: int` は、絞り込んで読む
+        let narrowed = |n: &str, s: &Same, e: Expr| match (names.ty(n), &s.ty) {
+            (Some(want), Some(have)) if matches!(s.want, Expr::Ident { .. }) && want.parsed.as_ref() != Some(have) && self.is_wide(&f.module, have) => {
+                at.must_be(e, &want.core)
+            }
+            _ => e,
+        };
         let mut out: Vec<(String, Expr)> = Vec::new();
         let open = |out: &[(String, Expr)], e: &Expr| -> Vec<&String> {
             names.iter().filter(|n| !out.iter().any(|(m, _)| m == *n) && mentions(e, n)).collect()
         };
         loop {
-            let next = pairs.iter().find_map(|(path, e)| match open(&out, e)[..] {
-                [n] if open(&out, path).is_empty() => solve_for(at, n, e, at.copy(path)).map(|d| (n.clone(), d)),
+            let next = pairs.iter().find_map(|s| match open(&out, &s.want)[..] {
+                // 移項できるのは整数だけ
+                [n] if open(&out, &s.have).is_empty() && (names.is_int(n) || matches!(s.want, Expr::Ident { .. })) => {
+                    solve_for(at, n, &s.want, at.copy(&s.have)).map(|d| (n.clone(), narrowed(n, s, d)))
+                }
                 _ => None,
             });
             match next {
@@ -594,7 +663,7 @@ impl Tables {
                 let hidden = c.values.iter().filter(|n| !defs.iter().any(|(m, _)| m == *n)).cloned().collect();
                 Constructor { defs, hidden, written: false }
             }
-            None if inits.is_empty() => Constructor { defs: Vec::new(), hidden: c.values.clone(), written: false },
+            None if inits.is_empty() => Constructor { defs: Vec::new(), hidden: c.values.to_vec(), written: false },
             None => Constructor { defs: Vec::new(), hidden: Vec::new(), written: true },
         }
     }
@@ -617,11 +686,14 @@ impl Tables {
             Some(c) => format!("{}.{name}", crate::template_subst::display_name(c)),
             None => crate::template_subst::display_name(name).to_string(),
         };
+        let of_class = class.and_then(|c| self.templates.get(c)).into_iter().flatten().cloned();
+        let type_params: Vec<String> = template_params.iter().map(|p| p.name.clone()).chain(of_class).collect();
         FnInfo {
             shown,
             name: name.clone(),
             params: params.iter().map(|p| self.param_info(p, module, short)).collect(),
-            values: value_names(dep),
+            values: self.values_of(dep, module, short, &type_params),
+            sets: Vec::new(),
             conds: dep.as_ref().and_then(|d| d.cond.as_ref()).map(conjuncts).unwrap_or_default(),
             ret: return_type.as_ref().map(|t| self.ty_in(t, module, short)),
             ret_ann: return_type.clone(),
@@ -634,6 +706,26 @@ impl Tables {
             generic: !template_params.is_empty(),
             decorated: !decorators.is_empty(),
         }
+    }
+
+    /// 値テンプレートの宣言。`type_params`: 見えている型引数の名前。
+    fn values_of(&self, dep: &Option<Box<DepSig>>, module: &str, class: Option<&str>, type_params: &[String]) -> Values {
+        let mut out = Values::default();
+        for v in dep.iter().flat_map(|d| &d.values) {
+            let core = self.core_ann(module, &v.ty).into_owned();
+            let parsed = InferredType::from_ann(&core);
+            let mut names = Vec::new();
+            parsed.iter().for_each(|t| t.collect_type_names(&mut names));
+            let ty = ValueTy {
+                ty: self.ty_in(&v.ty, module, class),
+                parsed,
+                core,
+                generic: names.iter().any(|n| type_params.contains(n)),
+                span: v.span.clone(),
+            };
+            out.push(v.name.clone(), ty);
+        }
+        out
     }
 
     /// 型注釈。クラスの中なら、`Self` をクラスの名前（`class`）で読む。
@@ -657,16 +749,21 @@ impl Tables {
     }
 
     fn class_info(&mut self, def: &Stmt, name: &str, body: &[Stmt], module: &Rc<str>) -> ClassInfo {
-        let Stmt::ClassDef { dep, decorators, .. } = def else { unreachable!("class_info is called with a class definition") };
+        let Stmt::ClassDef { dep, decorators, template_params, .. } = def else { unreachable!("class_info is called with a class definition") };
         let qualified = qualify(module, name);
         let name_of_class = name;
+        let type_params: Vec<String> = template_params.iter().map(|p| p.name.clone()).collect();
+        let values = self.values_of(dep, module, Some(name), &type_params);
+        if !type_params.is_empty() {
+            self.templates.insert(qualified.clone(), type_params);
+        }
         let mut fields = HashMap::new();
         let mut methods: HashMap<String, Vec<Rc<FnInfo>>> = HashMap::new();
         for st in body {
             match st {
                 Stmt::Field { name, kind, type_ann, default, .. } => {
-                    if let (FieldKind::Const, Some(k)) = (kind, default.as_ref().and_then(int_literal)) {
-                        self.consts.insert(format!("{qualified}.{name}"), k);
+                    if let (FieldKind::Const, Some(e)) = (kind, default) {
+                        self.add_fixed(format!("{qualified}.{name}"), module, Some(type_ann.clone()), e);
                     }
                     let ty = self.ty_in(type_ann, module, Some(name_of_class));
                     fields.insert(name.clone(), FieldInfo { kind: kind.clone(), ann: type_ann.clone(), ty });
@@ -674,7 +771,7 @@ impl Tables {
                 Stmt::FnDef { name, body, .. } => {
                     let mut info = self.fn_info(st, module, Some(&qualified));
                     if name == "__init__" && !info.generated {
-                        info.conds.extend(written_values(&value_names(dep), &info.params, body));
+                        info.sets = written_values(&values, &info.params, body);
                     }
                     let info = Rc::new(info);
                     methods.entry(name.clone()).or_default().push(info);
@@ -682,7 +779,7 @@ impl Tables {
                 _ => {}
             }
         }
-        let (name, values, decorated) = (Rc::from(qualified.as_str()), value_names(dep), !decorators.is_empty());
+        let (name, decorated) = (Rc::from(qualified.as_str()), !decorators.is_empty());
         ClassInfo { name, values, fields, methods, module: Rc::clone(module), decorated }
     }
 }

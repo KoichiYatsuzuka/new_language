@@ -9,6 +9,7 @@ use super::linear::Cond;
 use super::terms::ValueId;
 use super::ty::Shape;
 use super::sigs::{FnInfo, Parts};
+use crate::type_check::types::InferredType;
 
 /// 自分の文のほかに、変数の何が変わりうるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,6 +46,8 @@ pub(super) struct VarDecl {
     pub(super) parts: Option<Rc<Parts>>,
     /// 取り込んだモジュールの変数 `m.x` なら、根の名前（`m`）。
     pub(super) via: Option<Rc<Vec<String>>>,
+    /// 宣言した型（書いていなければ、初期値の型）
+    pub(super) ty: Option<Rc<InferredType>>,
     /// 宣言した型の `<| |>`。書き換えた後も成り立っていなければならない（D-9）。
     pub(super) shape: Option<Rc<Shape>>,
     /// 関数の定義が作った名前なら、そのシグネチャ。
@@ -54,6 +57,8 @@ pub(super) struct VarDecl {
     /// `for i, v in enumerate(xs)` の `v` のように、要素の型に書いた条件（値テンプレート・タグ・長さ）があるのに、どれが `v` のものか
     /// 分からない。`v` を通した書き換えは照らせないので、エラーにする。
     pub(super) loose: bool,
+    /// 取り込んだモジュールの名前（値ではない）。
+    pub(super) module: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -193,10 +198,12 @@ impl VarDecl {
             owner: Owner::Here,
             parts: None,
             via: None,
+            ty: None,
             shape: None,
             func: None,
             alias_of: None,
             loose: false,
+            module: false,
         }
     }
 }

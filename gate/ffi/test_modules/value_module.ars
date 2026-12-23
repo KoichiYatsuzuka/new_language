@@ -1,0 +1,72 @@
+enum Unit:
+    Meter = 1
+    Feet = 2
+
+
+class Quantity<|U: Unit, scale: float|>:
+    let v: float
+    fn real(self) -> float:
+        ...
+    fn __init__(mut self, v: float) -> None:
+        ...
+
+
+fn add<|U: Unit, k: float|>(a: Quantity<|U, k|>, b: Quantity<|U, k|>) -> Quantity<|U, k|>:
+    ...
+
+fn unit_name<|U: Unit|>(q: Quantity<|U, SCALE|>) -> str:
+    ...
+
+fn repeat<|word: str, sep: Option[str]|>(n: int) -> str:
+    ...
+
+fn clip<|low: float, strict: bool|>(xs: list[float]) -> float:
+    ...
+
+fn pick<|keys: list[int], at: tuple[int,str]|>() -> str:
+    ...
+
+fn repeat_all(n: int) -> int:
+    ...
+
+class Array<|shape: tuple[int,int]|>:
+    let xs: list[float]<|shape[0] * shape[1]|>
+    fn at(self, i: int, j: int) {0 <= i and i < shape[0] and 0 <= j and j < shape[1]} -> float:
+        ...
+    fn __init__(mut self, xs: list[float]<|shape[0] * shape[1]|>) -> None:
+        ...
+
+
+fn matmul<|a: int, b: int, c: int|>(p: Array<|(a, b)|>, q: Array<|(b, c)|>) {a >= 0 and c >= 0} -> Array<|(a, c)|>:
+    ...
+
+class Column<|name: str|>:
+    let xs: list[int]
+    fn __init__(mut self, xs: list[int]) -> None:
+        ...
+
+
+fn age_total(c: Column<|"age"|>) -> int:
+    ...
+
+fn dynamic(name: str, xs: list[int]) -> int:
+    ...
+
+fn root(x: float) {x >= 0.0} -> float:
+    ...
+
+fn labelled(c: Column<|"age"|>, mode: str) {mode == "r" or mode == "w"} -> str:
+    ...
+
+fn labelled_checked(c: Column, mode: str) -> str:
+    ...
+
+class Gauge<|unit: str, scale: float|>:
+    mut total: float
+    fn __init__(mut self, symbol: str, rate: float, n: int) -> None:
+        ...
+    fn show(self) -> str:
+        ...
+    fn __init__(mut self, mut total: float) -> None:
+        ...
+

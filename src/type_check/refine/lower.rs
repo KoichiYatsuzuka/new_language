@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use super::build::{hidden_param, At};
 use super::flow::{Problem, ProblemKind};
-use super::sigs::{qualify, ClassInfo, FieldInfo, FnInfo, Tables};
+use super::sigs::{qualify, ClassInfo, FieldInfo, FnInfo, Tables, ValueTy};
 use crate::ast::{Accessibility, BinOp, CallArg, CodePiece, DepExpr, DictEntry, Expr, FieldKind, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
 use crate::dep_syntax::{shown, CHECKED, CHECKED_SET, TAG_ASSUMED, TAG_HOLDS};
 use crate::token::Span;
@@ -371,19 +371,19 @@ impl Lower<'_> {
         for (n, e) in defs.iter().rev() {
             if used.contains(n) {
                 expr_names(e, &mut used);
-                lets.push(at.let_int(n, self.class_values(e, at)));
+                lets.push(at.let_value(n, f.value_type(n), self.class_values(e, at)));
             }
         }
         lets.reverse();
         body.splice(0..0, lets);
         for n in f.values.iter().filter(|n| !defs.iter().any(|(m, _)| m == *n)) {
             if self.depth == 0 && !method && !f.params.iter().any(|p| p.variadic) {
-                params.push(hidden_param(n));
+                params.push(hidden_param(n, f.value_type(n)));
             } else if used.contains(n) {
                 let kind = ProblemKind::Undetermined {
                     value: n.clone(),
                     func: f.shown.clone(),
-                    hint: "only a top-level function without `...` can receive it at the call; take it as an `int` parameter instead".to_string(),
+                    hint: "only a top-level function without `...` can receive it at the call; take it as an ordinary parameter instead".to_string(),
                 };
                 self.report(Some(at.0.clone()), kind);
             }
@@ -405,10 +405,10 @@ impl Lower<'_> {
             *body = vec![at.raise("TypeError", why)];
             return entry;
         }
-        *body = defs.iter().map(|(n, e)| at.let_int(n, self.class_values(e, &at))).collect();
-        for (have, want) in &checks.values {
-            let message = format!("`{}` requires `{} == {}`", f.shown, shown(have), shown(want));
-            body.push(at.require(at.bin(BinOp::Eq, at.copy(have), self.class_values(want, &at)), message));
+        *body = defs.iter().map(|(n, e)| at.let_value(n, f.value_type(n), self.class_values(e, &at))).collect();
+        for s in &checks.values {
+            let message = format!("`{}` requires `{} == {}`", f.shown, shown(&s.have), shown(&s.want));
+            body.push(at.require(s.test(&at, self.class_values(&s.want, &at)), message));
         }
         body.extend(checks.tags.iter().map(|(path, t)| self.require_tag(path, t, format!("`{}` requires `{}` to be `{}`", f.shown, shown(path), t.written), &at)));
         body.extend(f.conds.iter().map(|e| at.require(self.class_values(e, &at), format!("`{}` requires `{}`", f.shown, shown(e)))));
@@ -438,9 +438,9 @@ impl Lower<'_> {
                 replace_names(&mut e, &|n| (n == value).then(|| at.ident(&shown_field)));
                 shown(&e)
             };
-            for (have, want) in &checks.values {
-                let message = format!("`{} == {}` is required", named(have), shown(want));
-                body.push(at.require(at.bin(BinOp::Eq, at.copy(have), self.class_values(want, &at)), message));
+            for s in &checks.values {
+                let message = format!("`{} == {}` is required", named(&s.have), shown(&s.want));
+                body.push(at.require(s.test(&at, self.class_values(&s.want, &at)), message));
             }
             body.extend(checks.tags.iter().map(|(path, t)| self.require_tag(path, t, format!("`{}` must be `{}`", named(path), t.written), &at)));
             body.push(at.store(name, at.ident(value)));
@@ -490,10 +490,10 @@ impl Lower<'_> {
                 let ctor = self.tables.constructor(&c, &at);
                 let written = c.methods.get("__init__").and_then(|fs| fs.iter().find(|f| f.generated)).map_or(0, |f| f.params.len().saturating_sub(1));
                 positional = !ctor.written && args.len() == written && args.iter().all(|a| matches!(a, CallArg::Positional(_)));
-                (c.values.clone(), ctor.hidden)
+                (c.values.to_vec(), ctor.hidden)
             }
             None => match self.tables.fns_in(&self.module, &name).and_then(|fs| fs.first()) {
-                Some(f) => (f.values.clone(), self.tables.hidden_values(f)),
+                Some(f) => (f.values.to_vec(), self.tables.hidden_values(f)),
                 None => return Vec::new(),
             },
         };
@@ -542,23 +542,25 @@ impl Lower<'_> {
             // 値テンプレートを決められない自動の `__init__` は落とす（`Tables::drop_unusable_inits`）
             body.retain(|m| !generated(m));
         }
-        let field = |n: &String| Stmt::Field {
+        let field = |(n, t): (&String, &ValueTy)| Stmt::Field {
             name: n.clone(),
             kind: FieldKind::Let,
-            type_ann: "int".to_string(),
+            type_ann: t.core.clone(),
             default: None,
             access: Accessibility::Public,
             src: None,
         };
-        body.extend(c.values.iter().map(field));
+        body.extend(c.values.with_tys().map(field));
         if ctor.written {
             return;
         }
         // 合成した文は位置を持たない（`synthesized_init` の目印。生成は、引数をフィールドへ直接入れる）
         let bare = At(Span::unknown());
-        let stores = c.values.iter().map(|n| {
-            let e = ctor.defs.iter().find(|(m, _)| m == n).map(|(_, e)| at.copy(e));
-            bare.store(n, e.unwrap_or_else(|| at.ident(n)))
+        let stores = c.values.iter().map(|n| match ctor.defs.iter().find(|(m, _)| m == n) {
+            // 直接入れる計算は、整数の式だけ（`ast::InitExpr`）。ほかの型は、ふつうの代入として走らせる
+            Some((_, e)) if !c.values.is_int(n) => at.store(n, at.copy(e)),
+            Some((_, e)) => bare.store(n, at.copy(e)),
+            None => bare.store(n, at.ident(n)),
         });
         // 定義が前の値テンプレートを使うなら（`<|N|>`・`<|N * M|>`）、`self.N` で読む
         let defined = |n: &str| ctor.defs.iter().any(|(m, _)| m == n).then(|| at.attr(at.ident("self"), n));
@@ -575,7 +577,7 @@ impl Lower<'_> {
                 replace_names(value, &defined);
             }
         }
-        let params: Vec<Param> = ctor.hidden.iter().map(|n| hidden_param(n)).collect();
+        let params: Vec<Param> = c.values.with_tys().filter(|(n, _)| ctor.hidden.contains(n)).map(|(n, t)| hidden_param(n, &t.core)).collect();
         let init = body.iter_mut().find(|m| generated(m)).and_then(|m| match m {
             Stmt::FnDef { params, body, .. } => Some((params, body)),
             _ => None,
@@ -610,13 +612,8 @@ impl Lower<'_> {
         }
         let ty = super::ty::parse(&written);
         let tests = match &ty {
-            super::ty::Ty::Named { name, args, values: Some(vs) } if !args.iter().any(super::ty::Ty::has_values) => {
-                let x = || at.must_be(at.copy(expr), type_name);
-                match self.tables.class_in(&self.module, &ty.head()) {
-                    _ if name == "list" => vs.iter().map(|v| (at.len(x()), v)).collect(),
-                    Some(c) => c.values.iter().zip(vs).map(|(n, v)| (at.attr(x(), n), v)).collect(),
-                    None => Vec::new(),
-                }
+            super::ty::Ty::Named { args, .. } if !args.iter().any(super::ty::Ty::has_values) => {
+                self.tables.value_checks(&ty, at.must_be(at.copy(expr), type_name), &self.module, &at).values
             }
             _ => Vec::new(),
         };
@@ -628,7 +625,7 @@ impl Lower<'_> {
             self.report(Some(at.0.clone()), ProblemKind::BadPlace { ty: written, why: why.to_string() });
             return;
         }
-        let tests: Vec<Expr> = tests.into_iter().map(|(have, want)| at.bin(BinOp::Eq, have, self.class_values(want, &at))).collect();
+        let tests: Vec<Expr> = tests.iter().map(|s| s.test(&at, self.class_values(&s.want, &at))).collect();
         let negated = std::mem::take(negated);
         let guard = std::mem::replace(e, Expr::None);
         let all = tests.into_iter().fold(guard, |a, b| at.bin(BinOp::And, a, b));
@@ -831,6 +828,25 @@ pub(super) fn replace_names(e: &mut Expr, f: &dyn Fn(&str) -> Option<Expr>) {
             replace_names(right, f);
         }
         Expr::UnaryOp { operand, .. } => replace_names(operand, f),
+        Expr::Tuple(xs) | Expr::List(xs, _) | Expr::Set(xs) => {
+            for x in xs {
+                match x {
+                    SeqEntry::Item(e) | SeqEntry::Spread(e) => replace_names(e, f),
+                }
+            }
+        }
+        Expr::Dict(ds, _) => {
+            for d in ds {
+                match d {
+                    DictEntry::Pair(k, v) => {
+                        replace_names(k, f);
+                        replace_names(v, f);
+                    }
+                    DictEntry::Spread(e) => replace_names(e, f),
+                }
+            }
+        }
+        Expr::MustBe { expr, .. } => replace_names(expr, f),
         Expr::Subscript { object, index, .. } => {
             replace_names(object, f);
             replace_names(index, f);

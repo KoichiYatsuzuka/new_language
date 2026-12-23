@@ -1,0 +1,89 @@
+# value_module.ar — 整数でない値テンプレートを持つ関数・クラス（native_value_templates.ar がコンパイル済みで使う）
+enum Unit:
+    Meter = 1
+    Feet = 2
+
+const SCALE: float = 1.5
+
+class Quantity<|U: Unit, scale: float|>:
+    let v: float
+
+    fn real(let self) -> float:
+        return self.v * self.scale
+
+fn add<|U: Unit, k: float|>(let a: Quantity<|U, k|>, let b: Quantity<|U, k|>) -> Quantity<|U, k|>:
+    return Quantity<|U, k|>(a.v + b.v)
+
+fn unit_name<|U: Unit|>(let q: Quantity<|U, SCALE|>) -> str:
+    if U == Unit.Meter:
+        return "m"
+    return "ft"
+
+# 引数から決まらない値テンプレート（呼ぶときに書く）
+fn repeat<|word: str, sep: Option[str]|>(let n: int) -> str:
+    mut s = ""
+    for i in range(n):
+        if i > 0 and sep is not None:
+            s += sep mustbe str
+        s += word
+    return s
+
+fn clip<|low: float, strict: bool|>(let xs: list[float]) -> float:
+    mut s = 0.0
+    for x in xs:
+        if x > low or (x == low and not strict):
+            s += x
+    return s
+
+fn pick<|keys: list[int], at: tuple[int, str]|>() -> str:
+    mut s = 0
+    for k in keys:
+        s += k
+    return at[1] + str(s + at[0])
+
+fn repeat_all(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        total += len(repeat<|"ab", "-"|>(i)) + len(repeat<|"c", None|>(i))
+    return total
+
+class Array<|shape: tuple[int, int]|>:
+    let xs: list[float]<|shape[0] * shape[1]|>
+
+    fn at(let self, let i: int, let j: int) {0 <= i and i < shape[0] and 0 <= j and j < shape[1]} -> float:
+        return self.xs[i * self.shape[1] + j]
+
+fn matmul<|a: int, b: int, c: int|>(let p: Array<|(a, b)|>, let q: Array<|(b, c)|>) {a >= 0 and c >= 0} -> Array<|(a, c)|>:
+    return Array<|(a, c)|>([
+        sum([p.xs[i * b + k] * q.xs[k * c + j] for k in range(b)]) for i in range(a) for j in range(c)
+    ])
+
+class Column<|name: str|>:
+    let xs: list[int]
+
+fn age_total(let c: Column<|"age"|>) -> int:
+    return sum(c.xs)
+
+fn dynamic(let name: str, let xs: list[int]) -> int:
+    let c = Column<|name|>(xs)
+    if name == "age":
+        return age_total(c)
+    return -1
+
+fn root(let x: float) {x >= 0.0} -> float:
+    return x ** 0.5
+
+!checked
+fn labelled(let c: Column<|"age"|>, let mode: str) {mode == "r" or mode == "w"} -> str:
+    return mode + str(len(c.xs))
+
+class Gauge<|unit: str, scale: float|>:
+    mut total: float
+
+    fn __init__(mut self, let symbol: str, let rate: float, let n: int) -> None:
+        self.unit = symbol
+        self.scale = rate
+        self.total = rate * float(n)
+
+    fn show(let self) -> str:
+        return str(self.total) + self.unit

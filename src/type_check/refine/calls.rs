@@ -16,7 +16,7 @@ use super::eval::{dotted, template_spelling};
 use crate::dep_syntax::shown as text;
 use super::flow::{is_sized_list, Env, Flow, ProblemKind};
 use super::linear::{Cond, Poly};
-use super::sigs::{ClassInfo, FnInfo};
+use super::sigs::{ClassInfo, FnInfo, Values};
 use super::state::State;
 use super::terms::{Term, ValueId};
 use super::ty::{Shape, Touch, Ty};
@@ -118,20 +118,17 @@ impl<'a> Flow<'a> {
     }
 
     /// 明示した値テンプレート `<|3, n + 1|>` の値。計算できないものは報告して、決まらないままの記号にする。
-    fn explicit_values(&mut self, st: &State, given: &[Expr]) -> Vec<Poly> {
+    fn explicit_values(&mut self, st: &State, given: &[Expr]) -> Vec<ValueId> {
         if given.is_empty() {
             return Vec::new();
         }
         let env = self.local_env(st, true);
-        let place = Place { env: &env, params: &[], in_type: false };
+        let place = Place { env: &env, params: &[], in_type: false, st: Some(st) };
         given
             .iter()
             .map(|e| {
                 self.check_value_decl(e, &place);
-                self.decl_poly(e, &env).unwrap_or_else(|| {
-                    let v = self.unknown();
-                    self.terms.poly(Term::Int(v))
-                })
+                self.decl_value(e, &env).unwrap_or_else(|| self.unknown())
             })
             .collect()
     }
@@ -263,14 +260,14 @@ impl<'a> Flow<'a> {
                 }
             }
             Expr::Attr { object, attr, .. } => {
-                if let Some(path) = dotted(object) {
-                    // `m.f(..)`・`m.C(..)`
-                    if let Some(q) = self.reg.scopes.module_member(&path, attr) {
-                        if let Some(fs) = self.tables.fns.get(&q) {
-                            return Callee::Fns(fs.clone(), None);
-                        }
-                        return self.tables.classes.get(&q).map_or(Callee::Unknown, |c| Callee::Class(Rc::clone(c)));
+                // `m.f(..)`・`m.C(..)`
+                if let Some(q) = self.module_member(object, attr) {
+                    if let Some(fs) = self.tables.fns.get(&q) {
+                        return Callee::Fns(fs.clone(), None);
                     }
+                    return self.tables.classes.get(&q).map_or(Callee::Unknown, |c| Callee::Class(Rc::clone(c)));
+                }
+                if let Some(path) = dotted(object) {
                     // `C.make(..)`（静的メソッド・クラスメソッド）
                     if st.find(path.split('.').next().unwrap_or_default()).is_none() {
                         if let Some(c) = self.class_named(&path) {
@@ -306,7 +303,8 @@ impl<'a> Flow<'a> {
                 let written = template_spelling(base, type_args);
                 match self.tables.fns_in(&self.module, &written) {
                     Some(fs) => Callee::Fns(fs.clone(), None),
-                    None => self.class_named(&written).map_or(Callee::Unknown, Callee::Class),
+                    // テンプレートの定義の中の `Box[T]` は、テンプレートそのもの
+                    None => self.class_in(&written, &self.module).map_or(Callee::Unknown, Callee::Class),
                 }
             }
             f => {
@@ -416,7 +414,7 @@ impl<'a> Flow<'a> {
         fs: &[Rc<FnInfo>],
         this: Option<ValueId>,
         recv: Option<&Expr>,
-        explicit: &[Poly],
+        explicit: &[ValueId],
         args: &[Arg],
         at: Option<&Span>,
     ) -> ValueId {
@@ -453,44 +451,29 @@ impl<'a> Flow<'a> {
         f: &Rc<FnInfo>,
         this: Option<ValueId>,
         recv: Option<&Expr>,
-        explicit: &[Poly],
+        explicit: &[ValueId],
         args: &[Arg],
         at: Option<&Span>,
     ) -> (ValueId, Env) {
-        let mut env = Env { module: Rc::clone(&f.module), ..Env::default() };
         let skip = usize::from(this.is_some() && !f.is_static);
+        let to = bind(f, skip, args);
+        let mut env = self.param_env(f, skip, &to, args);
         if let Some(v) = this {
             env.names.extend(f.params.first().map(|p| (Rc::clone(&p.name), v)));
-            env.values.extend(self.info(v).args.clone());
-        }
-        let to = bind(f, skip, args);
-        for (p, a) in f.params.iter().zip(&to) {
-            if let Some(i) = a {
-                env.names.insert(Rc::clone(&p.name), args[*i].val);
-            }
-        }
-        for (i, p) in f.params.iter().enumerate().skip(skip) {
-            if let (None, Some(d), false) = (to[i], &p.default, p.variadic) {
-                let int = self.decl_poly(d, &Env { module: Rc::clone(&f.module), ..Env::default() });
-                let v = match d {
-                    Expr::None => self.new_value(Info { is_none: true, ..Info::default() }),
-                    _ => self.new_value(Info { int, ..Info::default() }),
-                };
-                env.names.insert(Rc::clone(&p.name), v);
-            }
+            env.values.extend(self.template_values(v));
         }
         self.check_hidden_args(f, skip, &to, args, at);
+        let before = self.problems.len();
         if f.refined() {
             let given = f.params.iter().zip(&to).filter_map(|(p, a)| Some((Rc::clone(p.ty.as_ref()?), args[(*a)?].val)));
             let given: Vec<(Rc<Ty>, ValueId)> = given.collect();
             let hidden = self.tables.hidden_values(f);
-            let wanted = Wanted { names: &f.values, hidden: &hidden, conds: &f.conds, func: &f.shown };
-            if !self.solve(&wanted, explicit, &given, &mut env, at) {
+            let wanted = Wanted { names: &f.values, hidden: &hidden, conds: &f.conds, sets: &[], func: &f.shown };
+            if !self.solve(st, &wanted, explicit, &given, &mut env, at) {
                 self.effects(st, f, skip, &to, args, recv, this);
                 return (self.unknown(), env);
             }
             // 1 つの呼び出しで報告するのは、最初の 1 つだけ
-            let before = self.problems.len();
             for (k, (p, a)) in f.params.iter().zip(&to).enumerate() {
                 let Some(t) = p.ty.as_deref().filter(|t| t.refined()) else { continue };
                 if self.problems.len() > before {
@@ -538,13 +521,34 @@ impl<'a> Flow<'a> {
         };
         self.effects(st, f, skip, &to, args, recv, this);
         let ret = f.ret.clone().filter(|t| t.refined()).map(|t| self.shape_of(&t, &env));
-        let v = self.returned(st, ret);
+        let v = self.returned(st, ret, self.problems.len() == before);
         if !tested.is_empty() {
             let mut all = vec![self.flag(Term::Bool(v))];
             all.extend(tested);
             self.info_mut(v).cond = Some(Cond::And(all));
         }
         (v, env)
+    }
+
+    /// 仮引数の名前から、渡した値（省いたものは既定値）を引く表。
+    fn param_env(&mut self, f: &FnInfo, skip: usize, to: &[Option<usize>], args: &[Arg]) -> Env {
+        let mut env = Env { module: Rc::clone(&f.module), ..Env::default() };
+        let outside = env.clone();
+        for (i, p) in f.params.iter().enumerate() {
+            let v = match (to[i], &p.default) {
+                (Some(i), _) => args[i].val,
+                (None, Some(d)) if i >= skip && !p.variadic => self.decl_value(d, &outside).unwrap_or_else(|| {
+                    let v = self.unknown();
+                    if let Some(a) = &p.ann {
+                        self.typed_by_ann(v, a, &f.module);
+                    }
+                    v
+                }),
+                _ => continue,
+            };
+            env.names.insert(Rc::clone(&p.name), v);
+        }
+        env
     }
 
     /// タグの付いていない引数を渡した、というエラー（型検査の「引数の型が合わない」と同じ種類）。
@@ -579,10 +583,11 @@ impl<'a> Flow<'a> {
         }
     }
 
-    /// 宣言の型 `shape` の、新しい値。
-    fn returned(&mut self, st: &mut State, shape: Option<Shape>) -> ValueId {
+    /// 宣言の型 `shape` の、新しい値。`ok`: 呼び出しに誤りが無かった。⚠ 前提条件に反した呼び出しの結果の長さ（`n >= 0` に反した
+    /// `sized(-1)`）を 0 以上とすると、事実が矛盾して、後ろの誤りが全部隠れる。
+    fn returned(&mut self, st: &mut State, shape: Option<Shape>, ok: bool) -> ValueId {
         let v = self.new_value(Info { shape: shape.clone().map(Rc::new), ..Info::default() });
-        if shape.as_ref().is_some_and(|s| matches!(s, Shape::Named { .. }) && is_sized_list(s)) {
+        if ok && shape.as_ref().is_some_and(|s| matches!(s, Shape::Named { .. }) && is_sized_list(s)) {
             self.need_len(v);
             if let Some(n) = self.info(v).len.clone() {
                 st.assume(Cond::Ge(n));
@@ -603,7 +608,12 @@ impl<'a> Flow<'a> {
     }
 
     /// 条件の式に出てくる名前と、ここでの値。
-    fn used_values(&self, e: &Expr, env: &Env, out: &mut Vec<String>) {
+    fn used_values(&mut self, e: &Expr, env: &Env, out: &mut Vec<String>) {
+        let value = match e {
+            Expr::Ident { name, .. } => env.values.get(name).or_else(|| env.names.get(name.as_str())).copied(),
+            Expr::Attr { .. } | Expr::Subscript { .. } => self.decl_value(e, env),
+            _ => None,
+        };
         let mut add = |name: String, p: Option<&Poly>| {
             if let Some(p) = p {
                 let s = format!("`{name}` is {}", self.terms.show(p));
@@ -613,10 +623,7 @@ impl<'a> Flow<'a> {
             }
         };
         match e {
-            Expr::Ident { name, .. } => {
-                let int = env.names.get(name.as_str()).and_then(|v| self.info(*v).int.as_ref());
-                add(name.clone(), env.values.get(name).or(int));
-            }
+            Expr::Ident { .. } | Expr::Attr { .. } | Expr::Subscript { .. } => add(text(e), value.and_then(|v| self.known_code(v)).as_ref()),
             Expr::Call { args, .. } => match args.as_slice() {
                 [CallArg::Positional(Expr::Ident { name, .. })] => {
                     let len = env.names.get(name.as_str()).and_then(|v| self.info(*v).len.as_ref());
@@ -693,11 +700,13 @@ impl<'a> Flow<'a> {
 
 /// 決める値テンプレート。
 struct Wanted<'w> {
-    names: &'w [String],
+    names: &'w Values,
     /// 引数から実行時に計算できないもの（呼ぶ側が明示する）
     hidden: &'w [String],
     /// 前提条件
     conds: &'w [Expr],
+    /// 書いた `__init__` の `self.N = 式`（[`FnInfo::sets`]）
+    sets: &'w [(String, Expr)],
     /// 関数・クラスの呼び名
     func: &'w str,
 }

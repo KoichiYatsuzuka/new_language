@@ -44,7 +44,9 @@
   static type is `Union[int, float]` (known_bugs.md #44, decided 2026-11-26). The value follows CPython (`2 ** -1` is `0.5`),
   so storing it in an `int` needs narrowing (`if v is int:`) or an explicit downcast.
 - **Values and conditions in types** (restricted dependent types, optional; `docs/grammar/14_dependent_types.md`):
-  `fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float`, `class C<|N: int|>(Base):`, preconditions
+  `fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float`, `class C<|N: int|>(Base):`; a value template may
+  have any type (`class Length<|U: Unit|>`, `class Column<|name: str|>`, `class Array<|shape: tuple[int, int]|>`; decided 2026-12-24):
+  equal contents give the same type, `==` in an `if` shows it for values known only at run time; preconditions
   `fn get(let xs: list[int], let i: int) {0 <= i and i < len(xs)} -> int`, tags `tag Sorted by is_sorted` with
   `Intersection[list[int], Sorted]` and `x assume Sorted`. They are checked before running; what cannot be shown is a static error
   (test it with `if` first). A function that has them cannot be used as a value, decorated with `@` or overloaded.

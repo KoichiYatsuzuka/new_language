@@ -1,0 +1,18 @@
+# value_templates_error.ar — 型引数と値テンプレートの組み合わせで、合わないもの（value_templates.ar の裏）
+class Box[T]<|v: T|>:
+    let n: int
+
+fn both[T]<|v: T|>(let a: Box[T]<|v|>, let b: Box[T]<|v|>) -> int:
+    return a.n + b.n
+
+both[str](Box[str]<|"a"|>(1), Box[str]<|"b"|>(2))       # expect: static ConditionFalse
+let a = Box[str]<|3|>(1)                                # expect: static CallArgTypeMismatch
+let b: Box[int]<|"a"|> = Box[int]<|3|>(1)               # expect: static UnsupportedCondition
+
+fn same[T](let a: T, let b: T) {a == b} -> int:
+    return 1
+
+same[str]("a", "b")                                     # expect: static ConditionFalse
+
+fn relabel[T]<|v: T, w: T|>(let a: Box[T]<|v|>, let b: Box[T]<|w|>) -> Box[T]<|v|>:
+    return Box[T]<|w|>(a.n)                             # expect: static ConditionUnproven

@@ -4,9 +4,9 @@
 // 動くので、使わないコードのエラー・バイトコード・検査の時間は変わらない（目標 2・3）。
 //
 // - `linear`: 整数の条件の判定器（一次式・Fourier–Motzkin）。
-// - `terms`: 記号の表と、記号そのものの性質（長さは 0 以上 …）。
+// - `terms`: 記号の表と、記号そのものの性質（長さは 0 以上 …）。`codes`: 整数のほかの値を、整数の番号で表す。
 // - `ty`: 型注釈の `<| |>` の構造。`sigs`: 関数・クラスのシグネチャの表。
-// - `value` / `state`: 値ごとに分かっていることと、実行のある時点で成り立つ条件。
+// - `value` / `state`: 値ごとに分かっていることと、実行のある時点で成り立つ条件。`coded`: 値の番号と型・大域の値。
 // - `decl`: 宣言に書いた条件・値テンプレートが、検査できる形か。
 // - `checked`: 条件を実行時に確かめる式と `!checked`（メタ関数の展開から呼ばれる）。
 // - `flow`: 文を順に歩く（`eval`: 式・`calls`: 呼び出し・`effects`: 書き換え・`loops`: ループ）。
@@ -14,6 +14,8 @@
 mod build;
 mod calls;
 pub(crate) mod checked;
+mod coded;
+mod codes;
 mod decl;
 mod effects;
 mod eval;
@@ -28,9 +30,8 @@ pub(crate) mod terms;
 pub(crate) mod ty;
 mod value;
 
-use super::annotations::AstAnnotations;
-use super::errors::{DependentError, StaticTypeError, TypeErrorKind};
-use super::registry::TypeRegistry;
+use super::errors::{DependentError, MutabilityError, StaticTypeError, TypeErrorKind};
+use super::TypeChecker;
 use crate::ast::Stmt;
 
 /// 依存型を検査する元。
@@ -48,9 +49,9 @@ impl lower::Lowered {
     }
 }
 
-/// 依存型を検査する。`reg` と `ann` は、依存型の構文を消した後の構文木の型検査の結果。
-pub(super) fn check(surface: Surface, reg: &TypeRegistry, ann: &AstAnnotations) -> Vec<StaticTypeError> {
-    let mut flow = flow::Flow::new(reg, ann, &surface.tables, surface.stmts);
+/// 依存型を検査する。`tc` は、依存型の構文を消した後の構文木を検査し終えた型検査。
+pub(super) fn check(surface: Surface, tc: &TypeChecker) -> Vec<StaticTypeError> {
+    let mut flow = flow::Flow::new(tc, &surface.tables, surface.stmts);
     flow.run_module(surface.stmts);
     surface.problems.into_iter().chain(flow.problems).map(|p| StaticTypeError { kind: kind_of(p.kind), span: p.span }).collect()
 }
@@ -70,10 +71,26 @@ fn kind_of(k: flow::ProblemKind) -> TypeErrorKind {
     }
 }
 
+/// 値テンプレートの宣言（`ImmutablePythonObject` の `binding`）。
+const VALUE_PARAMETER: &str = "value parameter";
+
 /// 依存型のエラーを型検査のエラーに足す。型検査がもうエラーを出した行と、テンプレートの具体化ごとに同じものは除く
 /// （引数の数が違う呼び出しなどは、条件を照らしても的外れになる）。
 pub(crate) fn add_problems(errors: &mut Vec<StaticTypeError>, problems: Vec<StaticTypeError>) {
     let line = |e: &StaticTypeError| e.span.as_ref().map(|s| (std::sync::Arc::clone(&s.file), s.line));
+    // Python のオブジェクトの値テンプレート: 型検査は消した後の `let` を見て「`mut` で宣言する」と言うので、差し替える
+    let python = |e: &StaticTypeError| match &e.kind {
+        TypeErrorKind::Mutability(MutabilityError::ImmutablePythonObject { name, binding }) => Some((name.clone(), *binding)),
+        _ => None,
+    };
+    let (templates, problems): (Vec<_>, Vec<_>) = problems.into_iter().partition(|p| python(p).is_some_and(|(_, b)| b == VALUE_PARAMETER));
+    for t in templates {
+        let name = |e: &StaticTypeError| python(e).map(|(n, _)| n);
+        match errors.iter_mut().find(|e| line(e) == line(&t) && name(e) == name(&t)) {
+            Some(e) => *e = t,
+            None => errors.push(t),
+        }
+    }
     let known: std::collections::HashSet<_> = errors.iter().filter_map(line).collect();
     let mut seen = std::collections::HashSet::new();
     for p in problems {

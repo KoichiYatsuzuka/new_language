@@ -105,7 +105,7 @@ impl Flow<'_> {
     /// 変数を「何が入っているか分からない」にする（型は宣言から分かる）。
     pub(super) fn forget(&mut self, st: &mut State, slots: &[usize]) {
         for &i in slots {
-            let v = self.fresh_like(st.slots[i].val);
+            let v = self.fresh_like(st.slots[i].val, st.slots[i].decl.ty.clone());
             self.apply_declared(st, i, v);
             st.slots[i].val = v;
         }
@@ -115,6 +115,9 @@ impl Flow<'_> {
     pub(super) fn apply_declared(&mut self, st: &State, slot: usize, v: ValueId) {
         if let Some(shape) = st.slots[slot].decl.shape.clone() {
             self.declare_shape(v, &shape);
+        }
+        if let (Some(t), false) = (&st.slots[slot].decl.ty, self.info(v).typed()) {
+            self.info_mut(v).ty = Some(Rc::clone(t));
         }
         self.terms.label(v, || st.slots[slot].decl.name.to_string());
     }
@@ -128,17 +131,18 @@ impl Flow<'_> {
         self.info_mut(v).shape = Some(Rc::new(shape));
     }
 
-    /// `v` と同じ種類の、中身の分からない値（付け替えられた変数）。
-    pub(super) fn fresh_like(&mut self, v: ValueId) -> ValueId {
+    /// `v` と同じ種類の、中身の分からない値（付け替えられた変数。`ty` は変数の型）。
+    fn fresh_like(&mut self, v: ValueId, ty: Option<Rc<InferredType>>) -> ValueId {
         let old = self.info(v).clone();
-        let new = self.new_value(Info { kind: old.kind, ..Info::default() });
+        let ty = ty.or_else(|| Some(Rc::new(InferredType::Unresolved)).filter(|_| old.ty.is_some()));
+        let new = self.new_value(Info { kind: old.kind, ty, ..Info::default() });
         if old.int.is_some() {
             self.info_mut(new).int = Some(self.terms.poly(Term::Int(new)));
         }
         if old.len.is_some() {
             self.info_mut(new).len = Some(self.terms.poly(Term::Len(new)));
         }
-        if old.cond.is_some() {
+        if old.cond.is_some() && self.info(new).surely(&InferredType::Bool) {
             let c = self.flag(Term::Bool(new));
             self.info_mut(new).cond = Some(c);
         }
@@ -153,6 +157,9 @@ impl Flow<'_> {
         let old = self.info(v).clone();
         // ⚠ 数だと分かっていても、別の枝で `list` に絞り込んだ値（`Union[int, list[int]]`）なら書き換わる
         let scalar = old.is_none || old.int.is_some() || old.cond.is_some();
+        if old.ty.as_deref().is_some_and(|t| self.is_frozen(t)) {
+            return v;
+        }
         if old.kind == Kind::Text || (scalar && old.kind == Kind::Unknown && old.class.is_none()) {
             return v;
         }
@@ -175,6 +182,7 @@ impl Flow<'_> {
         let len = old.len.map(|l| if how == Touch::All { self.terms.poly(Term::Len(new)) } else { l });
         let i = self.info_mut(new);
         (i.class, i.args, i.shape, i.fields, i.len, i.kind) = (old.class, old.args, shape, fields, len, old.kind);
+        i.ty = old.ty;
         new
     }
 
@@ -254,7 +262,7 @@ impl Flow<'_> {
 
     fn rebuild(&mut self, v: ValueId, steps: &[Step], new: ValueId) -> ValueId {
         let Some((step, rest)) = steps.split_first() else { return new };
-        let mut info = Info { seq: None, content: None, ..self.info(v).clone() };
+        let mut info = Info { seq: None, content: None, code: None, app: None, ..self.info(v).clone() };
         let how = if rest.is_empty() { Touch::SameLen } else { Touch::Inside };
         info.shape = info.shape.map(|s| Rc::new(s.after(how)));
         match step {
@@ -406,8 +414,22 @@ impl Flow<'_> {
 
     /// 取り込んだモジュールの変数 `object.attr` の番号（[`Flow::declare_outside`] が宣言している）。
     pub(super) fn module_slot(&self, st: &State, object: &Expr, attr: &str) -> Option<usize> {
-        let q = self.reg.scopes.module_member(&super::eval::dotted(object)?, attr)?;
-        self.names_module(object).then(|| st.find(&q)).flatten()
+        st.find(&self.module_member(object, attr)?)
+    }
+
+    /// `object.attr` がモジュールのメンバー（`m.x`・`import a.b` した `a.b.x`）なら、その修飾名。
+    pub(super) fn module_member(&self, object: &Expr, attr: &str) -> Option<String> {
+        self.names_module(object).then(|| self.member_at(&super::eval::dotted(object)?, attr)).flatten()
+    }
+
+    /// [`Self::module_member`] の、式の代わりに名前 `path`（`a.b`）で引くもの。
+    pub(super) fn member_at(&self, path: &str, attr: &str) -> Option<String> {
+        let scopes = &self.reg.scopes;
+        scopes.module_member(path, attr).or_else(|| {
+            let (root, rest) = path.split_once('.')?;
+            let m = format!("{}.{rest}", scopes.module_of_alias(root)?);
+            scopes.is_module(&m).then(|| format!("{m}.{attr}"))
+        })
     }
 
     /// 式がモジュールを指すか（同じ名前の変数に隠されていないか）。
@@ -426,7 +448,7 @@ impl Flow<'_> {
             },
             Expr::Attr { object, attr, .. } => {
                 // `m.X`（モジュールの変数）
-                if let Some(q) = super::eval::dotted(object).and_then(|p| self.reg.scopes.module_member(&p, attr)) {
+                if let Some(q) = self.module_member(object, attr) {
                     return self.global_shape(&q);
                 }
                 let o = self.owner(st, object, attr)?;

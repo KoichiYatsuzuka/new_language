@@ -54,7 +54,7 @@ pub(super) fn collect_members(stmts: &[Stmt], out: &mut Map<String, Value>) {
                 if let (Some(items), Some(d)) = (members["members"].as_array_mut(), dep) {
                     items.extend(d.values.iter().map(|v| {
                         json!({
-                            "name": v.name, "kind": "field", "type": "int", "mutability": "let", "access": "public",
+                            "name": v.name, "kind": "field", "type": v.ty, "mutability": "let", "access": "public",
                             "def": def_json(DefLoc::of_span(&v.span).as_ref()),
                         })
                     }));

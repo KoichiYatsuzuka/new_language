@@ -1,5 +1,6 @@
 // type_check/refine/tests.rs — 制限付き依存型の判定器の単体テスト（dependent_types_plan.md の 2-1）。
 
+use super::codes::{Group, Lit};
 use super::linear::{Cond, Poly, Verdict};
 use super::terms::{compare, Term, Terms};
 use crate::ast::{BinOp, CallArg, Expr, Stmt, UnaryOp};
@@ -150,6 +151,57 @@ fn many_facts_stay_fast() {
         .collect();
     let tangled: Vec<&str> = tangled.iter().map(String::as_str).collect();
     assert_eq!(judge(&tangled, "x0 < x1"), Verdict::Unknown);
+    assert!(start.elapsed().as_secs_f64() < 2.0, "took {:?}", start.elapsed());
+}
+
+/// 値の番号: 中身が同じ値は同じ番号、違う値は違う番号（整数でない値テンプレート）。
+#[test]
+fn codes_of_values() {
+    let mut t = Terms::default();
+    let (a, b) = (t.text("a"), t.text("b"));
+    let ab = t.text("ab");
+    assert_eq!(t.concat(&a, &b), ab);
+    assert_eq!(t.repeated(&a, &Poly::constant(3)), Some(t.text("aaa")));
+    assert_eq!(t.repeated(&Poly::constant(-1), &a), Some(t.text("")));
+    assert_eq!(t.repeated(&a, &Poly::constant(1 << 40)), None, "too long to write");
+    // つなぎ方の順は、番号に出ない
+    let (x, y) = (t.poly(Term::Int(1)), t.poly(Term::Int(2)));
+    let (left, right) = (t.concat(&x, &a), t.concat(&a, &y));
+    assert_eq!(t.concat(&left, &y), t.concat(&x, &right));
+    assert_ne!(t.concat(&x, &y), t.concat(&y, &x));
+    // どの 2 つも違う値
+    let bytes = t.lit(Lit::Bytes(b"a".to_vec()), String::new);
+    let yes = t.bool_code(&Cond::True).expect("a constant");
+    let one_a = t.items(Group::Tuple, vec![Poly::constant(1), a.clone()]);
+    let a_one = t.items(Group::Tuple, vec![a.clone(), Poly::constant(1)]);
+    let listed = t.items(Group::List, vec![Poly::constant(1), a.clone()]);
+    let all = [Poly::constant(0), Poly::constant(1), Terms::none(), yes, Terms::float(0.0), Terms::float(1.0), Terms::float(f64::NAN), a, b, bytes, one_a, a_one, listed];
+    for (i, p) in all.iter().enumerate() {
+        for (j, q) in all.iter().enumerate() {
+            let want = if i == j { Verdict::Holds } else { Verdict::Fails };
+            assert_eq!(super::linear::judge(&[], &Cond::eq(p, q)), want, "{} == {}", t.show(p), t.show(q));
+        }
+    }
+    assert_eq!(Terms::float(0.0), Terms::float(-0.0));
+    // 大小は番号の大小と同じ
+    let sorted = [f64::NEG_INFINITY, -2.5, -0.5, 0.0, 1e-300, 0.5, 2.5, f64::INFINITY];
+    assert!(sorted.windows(2).all(|w| Terms::float(w[0]).as_const() < Terms::float(w[1]).as_const()));
+}
+
+/// 値の番号どうしの `!=` は、いくつあっても場合分けにならない。どの式とも結び付かない旗も、消去の相手にならない。
+#[test]
+fn free_symbols_stay_fast() {
+    let start = std::time::Instant::now();
+    let x = |k: u32| Poly::atom(k);
+    let mut facts: Vec<Cond> = (0..40).flat_map(|a| (0..a).map(move |b| Cond::ne(&x(a), &x(b)))).collect();
+    facts.extend((100..300).flat_map(|k| [Cond::Ge(x(k)), Cond::le(&x(k), &Poly::constant(1))]));
+    facts.push(Cond::ne(&x(100), &x(0)));
+    assert_eq!(super::linear::judge(&facts, &Cond::eq(&x(0), &x(1))), Verdict::Fails);
+    assert_eq!(super::linear::judge(&facts, &Cond::eq(&x(0), &x(50))), Verdict::Unknown);
+    // 範囲の空の旗は、ほかと結び付いていなくても矛盾
+    facts.push(Cond::Ge(x(150).add_const(-2).expect("small")));
+    facts.push(Cond::ne(&x(150), &x(100)));
+    assert_eq!(super::linear::judge(&facts, &Cond::eq(&x(100), &x(0))), Verdict::Holds);
     assert!(start.elapsed().as_secs_f64() < 2.0, "took {:?}", start.elapsed());
 }
 

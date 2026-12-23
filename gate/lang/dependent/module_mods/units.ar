@@ -1,0 +1,20 @@
+# units.ar — value_modules.ar が取り込む、整数でない値テンプレートのクラスと定数
+enum Unit:
+    Meter = 1
+    Feet = 2
+
+const SCALE: float = 1.5
+const SIZE: int = 3
+let NAME: str = "m"
+
+class Quantity<|U: Unit, symbol: str|>:
+    let v: float
+
+fn add<|U: Unit, s: str|>(let a: Quantity<|U, s|>, let b: Quantity<|U, s|>) -> Quantity<|U, s|>:
+    return Quantity<|U, s|>(a.v + b.v)
+
+class Scaled<|k: float|>:
+    let n: int
+
+class Row<|N: int|>:
+    let n: int

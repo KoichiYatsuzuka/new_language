@@ -1,4 +1,5 @@
-// type_check/refine/terms.rs — 整数の値を表す記号と、記号そのものが持つ性質（dependent_types_plan.md の 2-1）。
+// type_check/refine/terms.rs — 値を表す記号と、記号そのものが持つ性質（dependent_types_plan.md の 2-1）。整数のほかの値の番号は
+// `codes.rs`。
 //
 // 判定器（`linear.rs`）は記号を番号としか見ない。ここは「その番号が何か」（値 `n`・長さ `len(xs)`・`a // 8` の商 …）を覚え、
 // 記号だけから言える性質（長さは 0 以上・余りは割る数より小さい …）を、判定のたびに事実へ足す。
@@ -8,6 +9,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use super::codes::{nested, Group, Lit};
 use super::linear::{self, Atom, Cond, Poly, Verdict};
 use crate::ast::BinOp;
 
@@ -17,7 +19,7 @@ pub(crate) type ValueId = u32;
 /// 記号が表すもの。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Term {
-    /// 整数の値そのもの
+    /// 値そのもの（`int` ならその数・ほかの型の値ならその番号）
     Int(ValueId),
     /// `len(値)`
     Len(ValueId),
@@ -25,6 +27,8 @@ pub(crate) enum Term {
     Count(ValueId),
     /// インスタンスの値テンプレート（`q.N`）
     Field(ValueId, String),
+    /// インスタンスの `bool` の値テンプレート（真が 1、偽が 0）
+    Flag(ValueId, String),
     /// 真偽の値（真が 1、偽が 0）
     Bool(ValueId),
     /// 型テスト `v is T` の答え
@@ -37,6 +41,20 @@ pub(crate) enum Term {
     Mod(Poly, Poly),
     Min(Poly, Poly),
     Max(Poly, Poly),
+    /// 条件の真偽（真が 1、偽が 0）
+    Truth(Cond),
+    /// `float` が `NaN` でないか（でなければ 1）
+    Num(Poly),
+    /// `a == b` の答え（真が 1、偽が 0）。`float` を含む値・関数の値など、真なら同じ値だが、偽でも違う値とは言えないもの
+    Same(Poly, Poly),
+    /// 文字列（bytes）の `a < b`（真が 1、偽が 0）
+    Less(Poly, Poly),
+    /// 中身の番号が決まっていない容器のリテラル
+    Items(Group, Vec<Poly>),
+    /// タプルの `i` 番目
+    Item(Poly, usize),
+    /// 整数のほかの値の演算の結果。演算子が空のものは、つないだ文字列（bytes）
+    App(&'static str, Vec<Poly>),
 }
 
 /// 記号の表。
@@ -46,6 +64,13 @@ pub(crate) struct Terms {
     ids: HashMap<Term, Atom>,
     /// 値の書き方（エラーの文面用）
     labels: HashMap<ValueId, String>,
+    /// 番号を割り当てた値と、その書き方（`codes.rs`）
+    pub(super) lits: Vec<(Lit, String)>,
+    pub(super) lit_ids: HashMap<Lit, i128>,
+    /// 記号ごとに足す性質（`v is None` の答えと、`v` の番号を結ぶ式）
+    links: HashMap<Atom, Cond>,
+    /// 番号が等しい（多項式が 0）なら成り立つこと（長さも等しい）
+    implied: HashMap<Poly, Cond>,
 }
 
 impl Terms {
@@ -71,8 +96,39 @@ impl Terms {
     /// 記号の中に出てくる値と、入れ子の式の記号を渡す。
     pub(crate) fn parts(&self, a: Atom) -> (Option<ValueId>, Vec<Atom>) {
         match self.term(a) {
-            Term::Int(v) | Term::Len(v) | Term::Count(v) | Term::Field(v, _) | Term::Bool(v) | Term::Is(v, _) | Term::Tag(v, _) => (Some(*v), Vec::new()),
+            Term::Int(v) | Term::Len(v) | Term::Count(v) | Term::Field(v, _) | Term::Flag(v, _) | Term::Bool(v) | Term::Is(v, _) | Term::Tag(v, _) => {
+                (Some(*v), Vec::new())
+            }
             Term::Div(x, y) | Term::Mod(x, y) | Term::Min(x, y) | Term::Max(x, y) => (None, x.atoms().chain(y.atoms()).collect()),
+            t => (None, nested(t)),
+        }
+    }
+
+    /// 記号 `t` を使う判定に、条件 `c` を足す。
+    pub(crate) fn link(&mut self, t: Term, c: Cond) {
+        let a = self.atom(t);
+        self.links.insert(a, c);
+    }
+
+    /// `eq`（番号が等しい、という条件）が成り立てば、`c` も成り立つ。
+    pub(crate) fn imply(&mut self, eq: &Cond, c: &Cond) {
+        let Cond::Eq(p) = eq else { return };
+        if let Some(n) = p.neg() {
+            self.implied.insert(n, c.clone());
+        }
+        self.implied.insert(p.clone(), c.clone());
+    }
+
+    /// `c` の中の等式に、そこから言えること（[`Self::imply`]）を足したもの。`c` と同じ意味で、判定器の知らないことが増える。
+    fn spelled_out(&self, c: &Cond) -> Cond {
+        match c {
+            Cond::Eq(p) => match self.implied.get(p) {
+                Some(more) => Cond::And(vec![c.clone(), more.clone()]),
+                None => c.clone(),
+            },
+            Cond::And(cs) => Cond::And(cs.iter().map(|c| self.spelled_out(c)).collect()),
+            Cond::Or(cs) => Cond::Or(cs.iter().map(|c| self.spelled_out(c)).collect()),
+            c => c.clone(),
         }
     }
 
@@ -160,11 +216,19 @@ impl Terms {
     fn lemma(&self, a: Atom) -> Option<Cond> {
         let me = Poly::atom(a);
         Some(match self.term(a) {
-            Term::Int(_) | Term::Field(..) => return None,
+            Term::Int(_) | Term::Field(..) | Term::Items(..) | Term::Item(..) | Term::App(..) => return None,
             Term::Len(_) | Term::Count(_) => Cond::Ge(me),
-            Term::Bool(_) | Term::Is(..) | Term::Tag(..) => {
-                Cond::And(vec![Cond::Ge(me.clone()), Cond::le(&me, &Poly::constant(1))])
+            Term::Bool(_) | Term::Is(..) | Term::Tag(..) | Term::Flag(..) | Term::Num(_) | Term::Same(..) | Term::Less(..) => {
+                let bit = Cond::And(vec![Cond::Ge(me.clone()), Cond::le(&me, &Poly::constant(1))]);
+                match self.links.get(&a) {
+                    Some(c) => Cond::And(vec![bit, c.clone()]),
+                    None => bit,
+                }
             }
+            Term::Truth(c) => Cond::Or(vec![
+                Cond::And(vec![Cond::eq(&me, &Poly::constant(1)), c.clone()]),
+                Cond::And(vec![Cond::eq(&me, &Poly::default()), c.negate()]),
+            ]),
             Term::Min(x, y) => Cond::And(vec![
                 Cond::le(&me, x),
                 Cond::le(&me, y),
@@ -191,19 +255,37 @@ impl Terms {
 
     /// 事実 `facts` のもとで `goal` を判定する。
     pub(crate) fn judge(&self, facts: &[Cond], goal: &Cond) -> Verdict {
-        linear::judge(&self.with_lemmas(facts, goal), goal)
+        if self.implied.is_empty() {
+            return linear::judge(&self.with_lemmas(facts, goal), goal);
+        }
+        if self.holds(facts, goal) {
+            return Verdict::Holds;
+        }
+        let goal = self.spelled_out(goal);
+        match linear::contradicts(&self.with_lemmas(facts, &goal), std::slice::from_ref(&goal)) {
+            true => Verdict::Fails,
+            false => Verdict::Unknown,
+        }
     }
 
     pub(crate) fn holds(&self, facts: &[Cond], goal: &Cond) -> bool {
-        linear::holds(&self.with_lemmas(facts, goal), goal)
+        if self.implied.is_empty() {
+            return linear::holds(&self.with_lemmas(facts, goal), goal);
+        }
+        // 示すのは「否定が事実と両立しない」ことなので、否定の側に足す
+        let goal = self.spelled_out(&goal.negate()).negate();
+        linear::holds(&self.with_lemmas(facts, &goal), &goal)
     }
 
     /// 事実に、使っている記号の性質を足したもの。
     fn with_lemmas(&self, facts: &[Cond], goal: &Cond) -> Vec<Cond> {
-        let mut out = facts.to_vec();
+        let mut out: Vec<Cond> = match self.implied.is_empty() {
+            true => facts.to_vec(),
+            false => facts.iter().map(|c| self.spelled_out(c)).collect(),
+        };
         let mut todo = BTreeSet::new();
         goal.collect_atoms(&mut todo);
-        facts.iter().for_each(|c| c.collect_atoms(&mut todo));
+        out.iter().for_each(|c| c.collect_atoms(&mut todo));
         let mut done = BTreeSet::new();
         while let Some(a) = todo.pop_first() {
             if !done.insert(a) {
@@ -219,24 +301,6 @@ impl Terms {
         out
     }
 
-    /// 記号の書き方（エラーの文面用）。
-    pub(crate) fn show_atom(&self, a: Atom) -> String {
-        let name = |v: &ValueId| self.label_of(*v).unwrap_or("?").to_string();
-        match self.term(a) {
-            Term::Int(v) | Term::Count(v) | Term::Bool(v) => name(v),
-            Term::Len(v) => format!("len({})", name(v)),
-            Term::Field(v, n) => format!("{}.{n}", name(v)),
-            Term::Is(v, t) | Term::Tag(v, t) => format!("{} is {t}", name(v)),
-            Term::Div(x, y) => format!("({}) // ({})", self.show(x), self.show(y)),
-            Term::Mod(x, y) => format!("({}) % ({})", self.show(x), self.show(y)),
-            Term::Min(x, y) => format!("min({}, {})", self.show(x), self.show(y)),
-            Term::Max(x, y) => format!("max({}, {})", self.show(x), self.show(y)),
-        }
-    }
-
-    pub(crate) fn show(&self, p: &Poly) -> String {
-        p.show(&|a| self.show_atom(a))
-    }
 }
 
 /// 整数どうしの比較を条件にする。比較でない演算子は `Opaque`。

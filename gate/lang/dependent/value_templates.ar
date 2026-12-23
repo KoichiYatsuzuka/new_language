@@ -1,0 +1,37 @@
+# value_templates.ar — 型引数 `[T]` と、整数でない値テンプレートの組み合わせ
+from ...lib.check import check_eq
+
+# ── 値テンプレートの型が型引数
+class Box[T]<|v: T|>:
+    let n: int
+
+    fn get(let self) -> T:
+        return self.v
+
+fn both[T]<|v: T|>(let a: Box[T]<|v|>, let b: Box[T]<|v|>) -> int:
+    return a.n + b.n
+
+let word: Box[str]<|"a"|> = Box[str]<|"a"|>(1)
+check_eq((both[str](word, Box[str]<|"a"|>(2)), word.get()), (3, "a"), "str")
+check_eq((both[int](Box[int]<|3|>(1), Box[int]<|3|>(2)), Box[float]<|1.5|>(1).get()), (3, 1.5), "int and float")
+
+# ── 型引数を持つクラスを、テンプレートの本体の中で作る
+class Matrix[T]<|shape: tuple[int, int], unit: str|>:
+    let xs: list[T]
+
+fn scaled[T]<|s: tuple[int, int], u: str, k: str|>(let m: Matrix[T]<|s, u|>, let by: Box[str]<|k|>) -> Matrix[T]<|s, u + k|>:
+    return Matrix[T]<|s, u + k|>(m.xs)
+
+let m: Matrix[float]<|(1, 2), "mk"|> = scaled[float](Matrix[float]<|(1, 2), "m"|>([1.0, 2.0]), Box[str]<|"k"|>(1))
+check_eq((m.unit, m.shape, m.xs), ("mk", (1, 2), [1.0, 2.0]), "a class made in a template")
+
+# ── 前提条件は、具体化した型で見る
+fn same[T](let a: T, let b: T) {a == b} -> int:
+    return 1
+
+fn try_same(let a: str, let b: str) -> int:
+    if a == b:
+        return same[str](a, b)
+    return 0
+
+check_eq((same[int](1, 1), same[str]("a", "a"), try_same("a", "b"), try_same("b", "b")), (1, 1, 0, 1), "a condition on T")

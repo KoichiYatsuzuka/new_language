@@ -1,0 +1,17 @@
+# py_value_templates_error.ar — Python のオブジェクトは書き換えられるので、値テンプレートにできない（py_value_templates.ar の裏）
+import[py] py_value_templates_mod as m
+
+class Kennel<|d: m.Dog|>:                   # expect: static ImmutablePythonObject
+    let n: int
+
+fn feed<|d: m.Dog|>(let n: int) -> int:     # expect: static ImmutablePythonObject
+    return n
+
+class Column<|name: str|>:
+    let n: int
+
+fn age(let c: Column<|"age"|>) -> int:
+    return c.n
+
+let s = m.name(0)
+age(Column<|s|>(1))                         # expect: static ConditionUnproven

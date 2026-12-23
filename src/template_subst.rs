@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{CallArg, CodeLine, CodePiece, DepExpr, DepSig, ExceptHandler, Expr, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
+use crate::ast::{CallArg, CodeLine, CodePiece, DepExpr, DepSig, ExceptHandler, Expr, MatchArm, MatchPattern, Param, SeqEntry, Stmt, ValueParam};
 
 // ---------------------------------------------------------------------------
 // AST 置換ヘルパー（テンプレート実体化用）
@@ -29,7 +29,8 @@ use crate::ast::{CallArg, CodeLine, CodePiece, DepExpr, DepSig, ExceptHandler, E
 /// 置換せず、`list[T]` / `Option[T]` / `dict[K, V]` / `Box[T]` の中の `T` がそのまま残った。
 /// 実行時は注釈の大半が検査に使われないので表に出ていなかったが、単相化した宣言の中の
 /// `Box[T]` が具体化されない（`Box[int]` にならない）。
-/// ⚠ 置換の単位は**識別子**（英数字と `_` の並び）。`Tag` の中の `T` のような部分一致はしない。
+/// ⚠ 置換の単位は**識別子**（英数字と `_` の並び）。`Tag` の中の `T` のような部分一致はしない。値テンプレートの文字列
+///   （`Quantity<|"T"|>`）の中も置き換えない。
 pub(crate) fn subst_type(type_name: &str, type_map: &HashMap<String, String>) -> String {
     SEEN_ANNOTATIONS.with(|c| {
         if let Some(seen) = &mut *c.borrow_mut() {
@@ -50,14 +51,14 @@ pub(crate) fn subst_type(type_name: &str, type_map: &HashMap<String, String>) ->
             ident.clear();
         }
     };
-    for c in type_name.chars() {
-        if c.is_alphanumeric() || c == '_' {
+    crate::dep_syntax::each_char(type_name, &mut |_, c, quoted| {
+        if !quoted && (c.is_alphanumeric() || c == '_') {
             ident.push(c);
         } else {
             flush(&mut ident, &mut out);
             out.push(c);
         }
-    }
+    });
     flush(&mut ident, &mut out);
     out
 }
@@ -184,7 +185,8 @@ pub(crate) fn subst_params(params: &[Param], type_map: &HashMap<String, String>)
 /// 値テンプレートの宣言と前提条件（依存型）。
 fn subst_dep(dep: &Option<Box<DepSig>>, type_map: &HashMap<String, String>) -> Option<Box<DepSig>> {
     dep.as_ref().map(|d| {
-        Box::new(DepSig { values: d.values.clone(), cond: d.cond.as_ref().map(|c| subst_expr(c, type_map)) })
+        let values = d.values.iter().map(|v| ValueParam { ty: subst_type(&v.ty, type_map), ..v.clone() }).collect();
+        Box::new(DepSig { values, cond: d.cond.as_ref().map(|c| subst_expr(c, type_map)) })
     })
 }
 

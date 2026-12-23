@@ -1,0 +1,113 @@
+# value_types_error.ar — 値テンプレートの値が違う・型が合わない（value_types.ar の裏）
+enum Unit:
+    Meter = 1
+    Feet = 2
+
+enum Other:
+    Meter = 1
+
+class Quantity<|U: Unit|>:
+    let value: float
+
+fn add<|U: Unit|>(let a: Quantity<|U|>, let b: Quantity<|U|>) -> Quantity<|U|>:
+    return Quantity<|U|>(a.value + b.value)
+
+# ── 違う値
+add(Quantity<|Unit.Meter|>(1.0), Quantity<|Unit.Feet|>(2.0))    # expect: static ConditionFalse
+
+class C1<|x: str|>:
+    let n: int
+class C2<|x: float|>:
+    let n: int
+class C3<|x: bool|>:
+    let n: int
+class C4<|x: tuple[int, int]|>:
+    let n: int
+class C5<|x: list[str]|>:
+    let n: int
+class C6<|x: Option[int]|>:
+    let n: int
+class C7<|x: Union[int, bool, float]|>:
+    let n: int
+class C8<|x: function[int]->int|>:
+    let n: int
+class C9<|x: type|>:
+    let n: int
+class C10<|x: dict[str, int]|>:
+    let n: int
+class C11<|x: bytes|>:
+    let n: int
+
+fn single(let x: int) -> int:
+    return x
+fn again(let x: int) -> int:
+    return x
+
+let a1: C1<|"a"|> = C1<|"b"|>(1)                                # expect: static ConditionFalse
+let a2: C2<|0.5|> = C2<|0.25|>(1)                               # expect: static ConditionFalse
+let a3: C3<|True|> = C3<|False|>(1)                             # expect: static ConditionFalse
+let a4: C4<|(2, 3)|> = C4<|(3, 2)|>(1)                          # expect: static ConditionFalse
+let a5: C5<|["a", "b"]|> = C5<|["b", "a"]|>(1)                  # expect: static ConditionFalse
+let a6: C6<|None|> = C6<|3|>(1)                                 # expect: static ConditionFalse
+let a7: C7<|1|> = C7<|True|>(1)                                 # expect: static ConditionFalse
+let a8: C7<|1|> = C7<|1.0|>(1)                                  # expect: static ConditionFalse
+let a9: C8<|single|> = C8<|again|>(1)                             # expect: static ConditionFalse
+let a10: C9<|int|> = C9<|str|>(1)                               # expect: static ConditionFalse
+let a11: C10<|{"a": 1}|> = C10<|{"a": 2}|>(1)                   # expect: static ConditionFalse
+let a12: C11<|b"a"|> = C11<|b"b"|>(1)                           # expect: static ConditionFalse
+
+# ── 型の合わない値
+let b1 = Quantity<|Other.Meter|>(1.0)                           # expect: static CallArgTypeMismatch
+let b2: C1<|3|> = C1<|"3"|>(1)                                  # expect: static UnsupportedCondition
+let b3: C2<|1|> = C2<|1.0|>(1)                                  # expect: static UnsupportedCondition
+let b4 = C4<|(1, 2, 3)|>(1)                                     # expect: static CallArgTypeMismatch
+
+fn named<|s: str|>(let c: C1<|s|>) -> int:
+    return c.n
+
+named<|3|>(C1<|"a"|>(1))                                        # expect: static ConditionFalse
+
+fn maybe(let v: Union[int, str]) -> int:
+    return named<|v|>(C1<|"a"|>(1))                             # expect: static ConditionUnproven
+
+fn of_text<|s: str|>(let xs: list[int]<|s|>) -> int:            # expect: static UnsupportedCondition
+    return 1
+
+fn add_one<|s: str|>(let c: C1<|s + 1|>) -> int:                # expect: static UnsupportedCondition
+    return 1
+
+# ── 無い型・要素の型の無い容器（本体が読まなくても）
+# ⚠ クラスは、フィールドと `__init__` の仮引数で 1 回ずつ（普通のフィールドと同じ）
+class Missing<|q: Nope|>:                                       # expect: static UnknownTypeName; static UnknownTypeName
+    let n: int
+
+fn missing<|q: Nope|>(let n: int) -> int:                       # expect: static UnknownTypeName
+    return n
+
+fn bare<|q: list|>(let n: int) -> int:                          # expect: static BareContainerAnnotation
+    return n
+
+class Box[T]<|v: T|>:
+    let n: int
+
+fn unread[T]<|q: Nope|>(let b: Box[T]<|q|>) -> int:             # expect: static UnknownTypeName
+    return b.n
+
+# ── 値の決まらない式
+mut changing = "a"
+let c1: C1<|changing|> = C1<|"a"|>(1)                           # expect: static UnsupportedCondition
+
+fn made(let n: int) -> str:
+    return str(n)
+
+let c2 = C1<|made(1)|>(1)                                       # expect: static UnsupportedCondition
+
+# ── 引数から決まらない（`s + "a"` から `s` は求めない）
+fn unsuffixed<|s: str|>(let c: C1<|s + "a"|>) -> str:
+    return s
+
+unsuffixed(C1<|"xa"|>(1))                                       # expect: static ValueArgUndetermined
+
+# ── 本体の中
+fn relabel<|N: str|>(let c: C1<|N|>) -> C1<|N|>:
+    return C1<|"x"|>(c.n)                                       # expect: static ConditionUnproven

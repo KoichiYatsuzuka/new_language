@@ -1,0 +1,26 @@
+# value_modules.ar — 取り込んだモジュールの定数・enum のメンバー・クラスを、値テンプレートに書く
+from ...lib.check import check_eq
+import module_mods.units
+import module_mods.units as u
+from .module_mods import units
+from .module_mods.units import Quantity, Unit, NAME
+
+let a: Quantity<|Unit.Meter, "m"|> = Quantity<|u.Unit.Meter, u.NAME|>(1.0)
+let b: u.Quantity<|units.Unit.Meter, NAME|> = units.Quantity<|Unit.Meter, "m"|>(2.0)
+check_eq(u.add(a, b).v, 3.0, "names of a module")
+
+let s: u.Scaled<|u.SCALE|> = u.Scaled<|1.5|>(1)
+let t: units.Scaled<|1.5|> = module_mods.units.Scaled<|module_mods.units.SCALE|>(2)
+check_eq((s.k, t.k), (1.5, 1.5), "a const of a module")
+
+let row: module_mods.units.Row<|u.SIZE|> = module_mods.units.Row<|3|>(1)
+check_eq(row.N, 3, "an int const of a module")
+
+# モジュールと同じ名前の仮引数は、仮引数のほうを指す
+class Holder<|SIZE: int|>:
+    let n: int
+
+fn shadowed(let u: Holder) -> Holder<|u.SIZE|>:
+    return u
+
+check_eq(shadowed(Holder<|2|>(9)).n, 9, "a parameter hides the module")

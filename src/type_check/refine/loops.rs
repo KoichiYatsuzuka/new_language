@@ -280,11 +280,12 @@ impl<'a> Flow<'a> {
         let i = self.info(v);
         let int = i.int.as_ref().and_then(|p| p.subst_all(last));
         let len = i.len.as_ref().and_then(|p| p.subst_all(last));
-        if (int.is_none() || int == i.int) && (len.is_none() || len == i.len) {
+        let code = i.code.as_ref().and_then(|p| p.subst_all(last));
+        if (int.is_none() || int == i.int) && (len.is_none() || len == i.len) && (code.is_none() || code == i.code) {
             return v;
         }
         let mut info = i.clone();
-        (info.int, info.len) = (int.or(info.int), len.or(info.len));
+        (info.int, info.len, info.code) = (int.or(info.int), len.or(info.len), code.or(info.code));
         let label = self.terms.label_of(v).map(str::to_string);
         let new = self.new_value(info);
         if let Some(l) = label {
@@ -388,7 +389,10 @@ impl<'a> Flow<'a> {
     /// 量 `part` の式を `p` にする（ループの頭で作った値だけに使う）。
     fn store(&mut self, v: ValueId, part: &Part, p: &Poly) {
         match part {
-            Part::Int => self.info_mut(v).int = Some(p.clone()),
+            Part::Int => {
+                let i = self.info_mut(v);
+                (i.int, i.code) = (Some(p.clone()), i.code.as_ref().map(|_| p.clone()));
+            }
             Part::Len => self.info_mut(v).len = Some(p.clone()),
             Part::Arg(n) => {
                 self.info_mut(v).args.insert(n.clone(), p.clone());

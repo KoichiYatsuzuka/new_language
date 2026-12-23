@@ -78,3 +78,51 @@ class Quantity<|L: int, T: int|>:
 let width = Quantity<|1, 0|>(3.0)
 let area = width * width
 print((area + width * width).v)                         # 18.0
+
+# 値テンプレートの型は `int` でなくてもよい: enum の単位・文字列の列の名前・タプルの形
+enum Unit:
+    Meter = 1
+    Feet = 2
+
+class Length<|U: Unit|>:
+    let v: float
+
+fn add<|U: Unit|>(let a: Length<|U|>, let b: Length<|U|>) -> Length<|U|>:
+    return Length<|U|>(a.v + b.v)
+
+print(add(Length<|Unit.Meter|>(1.0), Length<|Unit.Meter|>(2.5)).v)   # 3.5
+
+class Column<|name: str|>:
+    let xs: list[int]
+
+fn join<|name: str|>(let a: Column<|name|>, let b: Column<|name|>) -> Column<|name|>:
+    return Column<|name|>(a.xs + b.xs)
+
+# 名前が実行時まで分からなければ、`==` で確かめる
+fn try_join(let a: Column, let b: Column) -> list[int]:
+    if a.name == b.name:
+        return join(a, b).xs
+    return []
+
+print(try_join(Column<|"age"|>([1]), Column<|"age"|>([2])), try_join(Column<|"age"|>([1]), Column<|"id"|>([2])))   # [1, 2] []
+
+class Array<|shape: tuple[int, int]|>:
+    let xs: list[float]<|shape[0] * shape[1]|>
+
+fn matmul<|a: int, b: int, c: int|>(let p: Array<|(a, b)|>, let q: Array<|(b, c)|>) {a >= 0 and c >= 0} -> Array<|(a, c)|>:
+    return Array<|(a, c)|>([
+        sum([p.xs[i * b + k] * q.xs[k * c + j] for k in range(b)]) for i in range(a) for j in range(c)
+    ])
+
+let row = Array<|(1, 2)|>([1.0, 2.0])
+let column = Array<|(2, 1)|>([3.0, 4.0])
+print(matmul(row, column).xs, matmul(column, row).shape)   # [11.0] (2, 2)
+
+# 前提条件も、`float` や `str` の比較を書ける
+fn root(let x: float) {x >= 0.0} -> float:
+    return x ** 0.5
+
+fn read(let path: str, let mode: str) {mode == "r" or mode == "rb"} -> str:
+    return path + ":" + mode
+
+print(root(9.0), read("a.txt", "r"))                    # 3.0 a.txt:r

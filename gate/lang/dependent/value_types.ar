@@ -1,0 +1,201 @@
+# value_types.ar — 値テンプレートの型: `<|x: T|>` の `T` には、どの型も書ける
+#
+# 中身が同じ値は同じ型、違う値は違う型になる。違う値の側は value_types_error.ar。
+from ...lib.check import check_eq
+
+# ── enum（単位）
+enum Unit:
+    Meter = 1
+    Feet = 2
+
+class Quantity<|U: Unit|>:
+    let value: float
+
+fn add<|U: Unit|>(let a: Quantity<|U|>, let b: Quantity<|U|>) -> Quantity<|U|>:
+    return Quantity<|U|>(a.value + b.value)
+
+let metres: Quantity<|Unit.Meter|> = add(Quantity<|Unit.Meter|>(1.0), Quantity<|Unit.Meter|>(2.5))
+check_eq((metres.value, metres.U == Unit.Meter), (3.5, True), "enum")
+
+# ── str・bytes
+class Column<|Name: str|>:
+    let xs: list[int]
+
+fn join<|N: str|>(let a: Column<|N|>, let b: Column<|N|>) -> Column<|N|>:
+    return Column<|N|>(a.xs + b.xs)
+
+let ages: Column<|"age"|> = join(Column<|"age"|>([1, 2]), Column<|"a" + "ge"|>([3]))
+check_eq((ages.xs, ages.Name), ([1, 2, 3], "age"), "str")
+
+class Magic<|head: bytes|>:
+    let size: int
+
+let png: Magic<|b"\x89PNG"|> = Magic<|b"\x89" + b"PNG"|>(8)
+check_eq(png.head, b"\x89PNG", "bytes")
+
+# ── float・complex・bool
+class Scaled<|K: float|>:
+    let v: float
+
+    fn real(let self) -> float:
+        return self.v * self.K
+
+let half: Scaled<|0.5|> = Scaled<|0.25 * 2.0|>(4.0)
+let zero: Scaled<|0.0|> = Scaled<|-0.0|>(1.0)
+check_eq((half.real(), zero.real()), (2.0, 0.0), "float")
+
+class Turn<|z: complex|>:
+    let n: int
+
+let quarter: Turn<|1j|> = Turn<|1j|>(1)
+check_eq(quarter.z, 1j, "complex")
+
+class Switch<|On: bool|>:
+    let n: int
+
+    fn flag(let self) -> bool:
+        return self.On
+
+let lit: Switch<|True|> = Switch<|not False|>(1)
+check_eq((lit.flag(), Switch<|1 > 2|>(1).flag()), (True, False), "bool")
+
+# ── タプル（行列の形）・リスト・set・dict
+class Array<|shape: tuple[int, int]|>:
+    let xs: list[float]<|shape[0] * shape[1]|>
+
+    fn at(let self, let i: int, let j: int) {0 <= i and i < shape[0] and 0 <= j and j < shape[1]} -> float:
+        return self.xs[i * self.shape[1] + j]
+
+fn matmul<|a: int, b: int, c: int|>(let p: Array<|(a, b)|>, let q: Array<|(b, c)|>) {a >= 0 and c >= 0} -> Array<|(a, c)|>:
+    return Array<|(a, c)|>([0.5 for i in range(a * c)])
+
+let product: Array<|(2, 4)|> = matmul(Array<|(2, 3)|>([1.0 for i in range(6)]), Array<|(3, 4)|>([1.0 for i in range(12)]))
+check_eq((product.shape, product.at(1, 3), len(product.xs)), ((2, 4), 0.5, 8), "tuple")
+
+class Table<|cols: list[str]|>:
+    let n: int
+
+let table: Table<|["a", "b"]|> = Table<|["a"] + ["b"]|>(1)
+check_eq((table.cols, len(table.cols)), (["a", "b"], 2), "list")
+
+class Tags<|names: set[str]|>:
+    let n: int
+
+class Env<|vars: dict[str, int]|>:
+    let n: int
+
+let tags: Tags<|{"a", "b"}|> = Tags<|{"b", "a"}|>(1)
+let env: Env<|{"a": 1, "b": 2}|> = Env<|{"b": 2, "a": 1}|>(1)
+check_eq((len(tags.names), env.vars["b"]), (2, 2), "set and dict")
+
+# ── None・Option・Union
+class Default<|value: Option[int]|>:
+    let n: int
+
+let nothing: Default<|None|> = Default<|None|>(1)
+let three: Default<|3|> = Default<|3|>(1)
+check_eq((nothing.value, three.value), (None, 3), "Option")
+
+class Key<|k: Union[int, str]|>:
+    let n: int
+
+let by_number: Key<|1|> = Key<|1|>(1)
+let by_name: Key<|"one"|> = Key<|"one"|>(1)
+check_eq((by_number.k, by_name.k), (1, "one"), "Union")
+
+# ── クラスのインスタンス・trait の値・関数・型の値・Any
+class Point:
+    let x: int
+    let y: int
+
+class Around<|center: Point|>:
+    let r: int
+
+let origin = Point(0, 0)
+let around: Around<|origin|> = Around<|origin|>(5)
+check_eq((around.center.x, around.r), (0, 5), "class")
+
+trait Shape:
+    fn area(let self) -> float:
+        ...
+
+class Square(Shape):
+    let w: float
+
+    fn area(let self) -> float:
+        return self.w * self.w
+
+class Tile<|shape: Shape|>:
+    let n: int
+
+    fn total(let self) -> float:
+        return self.shape.area() * float(self.n)
+
+let square = Square(2.0)
+let tile: Tile<|square|> = Tile<|square|>(3)
+check_eq(tile.total(), 12.0, "trait")
+
+fn twice(let x: int) -> int:
+    return x * 2
+
+class Apply<|f: function[int]->int|>:
+    let n: int
+
+    fn run(let self) -> int:
+        let f = self.f
+        return f(self.n)
+
+let doubled: Apply<|twice|> = Apply<|twice|>(4)
+check_eq(doubled.run(), 8, "function")
+
+class Registry<|T: type|>:
+    let n: int
+
+let ints: Registry<|int|> = Registry<|int|>(1)
+let points: Registry<|Point|> = Registry<|Point|>(1)
+check_eq((ints.T == int, points.T == Point), (True, True), "type")
+
+class Cell<|v: Any|>:
+    let n: int
+
+let cell: Cell<|"x"|> = Cell<|"x"|>(1)
+check_eq(cell.v mustbe str, "x", "Any")
+
+# ── 値テンプレートを持つクラスの値・前の値テンプレートを使う型
+class Named<|name: str|>:
+    let factor: float
+
+class Measure<|name: str, u: Named<|name|>|>:
+    let v: float
+
+let gram = Named<|"g"|>(0.001)
+let weight: Measure<|"g", gram|> = Measure<|"g", gram|>(2.0)
+check_eq((weight.name, weight.u.factor), ("g", 0.001), "a class with value templates")
+
+# ── 引数から決まらないものは、呼ぶときに書く
+fn repeat<|word: str|>(let n: int) -> list[str]:
+    return [word for i in range(n)]
+
+fn suffixed<|tail: str, use: bool|>(let s: str) -> str:
+    if use:
+        return s + tail
+    return s
+
+check_eq((repeat<|"ab"|>(2), suffixed<|"!", True|>("a"), suffixed<|"!", False|>("a")), (["ab", "ab"], "a!", "a"), "written at the call")
+
+# ── 書いた `__init__`・大域の定数
+class Gauge<|unit: str, scale: float|>:
+    mut total: float
+
+    fn __init__(mut self, let symbol: str, let rate: float, let n: int) -> None:
+        self.unit = symbol
+        self.scale = rate
+        self.total = rate * float(n)
+
+    fn show(let self) -> str:
+        return str(self.total) + self.unit
+
+const RATE: float = 2.5
+let SYMBOL: str = "kg"
+let gauge: Gauge<|SYMBOL, RATE|> = Gauge("kg", 2.5, 4)
+check_eq(gauge.show(), "10.0kg", "a written __init__")

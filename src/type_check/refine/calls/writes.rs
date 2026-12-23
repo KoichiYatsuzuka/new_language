@@ -129,8 +129,10 @@ impl<'a> Flow<'a> {
                 let o = self.eval(st, object);
                 // 書いた `__init__` の `self.N = ..`
                 if let Some(n) = self.info(o).args.get(attr).cloned() {
-                    let have = self.info(v).int.clone();
-                    self.check_value(st, have.as_ref(), Some(&n), at, &format!("`{}`", text(target)), "the value");
+                    let have = self.code_of(v);
+                    let class = self.info(o).class.clone();
+                    let t = class.and_then(|c| c.values.ty(attr).and_then(|t| self.template_type(&c, t)));
+                    self.check_value(st, Some(&have), Some(&n), t.as_deref(), at, &format!("`{}`", text(target)), "the value");
                     return;
                 }
             }

@@ -1,6 +1,6 @@
 # 値テンプレート・前提条件・タグ（制限付き依存型）
 
-型に**整数の値**（配列の長さ・行列の形・単位の次数など）や**条件**を書き、実行する前に照らし合わせます。
+型に**値**（配列の長さ・行列の形・単位・列の名前など）や**条件**を書き、実行する前に照らし合わせます。
 
 ```ar
 fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
@@ -15,7 +15,7 @@ dot([1.0, 2.0], [3.0])               # 静的エラー: 長さが 2 と 1
 
 | 書き方 | 意味 | 節 |
 |---|---|---|
-| `list[T]<\|N\|>` / `C<\|3\|>` | 値テンプレート（リストの長さ・クラスの整数） | [2](#2-値テンプレート--) |
+| `list[T]<\|N\|>` / `C<\|3\|>` / `C<\|"m"\|>` | 値テンプレート（リストの長さ・クラスに付ける値） | [2](#2-値テンプレート--) |
 | `fn f(..) {条件} -> T:` | 前提条件（呼ぶ側が示す） | [3](#3-前提条件--) |
 | `tag Sorted by is_sorted` | タグ（関数で確かめる性質） | [4](#4-タグ) |
 | `x assume Sorted` | 確かめずに、性質があるものとして扱う | [4.3](#43-assume) |
@@ -52,8 +52,10 @@ fn use(let p: list[float], let q: list[float]) -> float:
 ```
 
 - `and` / `or` / `not`・`while` の条件・`for i in range(n)` の `i` の範囲・`for x in xs` の回数も使います。
-- 扱えるのは整数の足し算・引き算・掛け算・`//`・`%`・`min` / `max`・`abs`・`len` と比較です。長さは `+`・`*`・スライス・内包表記・
+- 整数は、足し算・引き算・掛け算・`//`・`%`・`min` / `max`・`abs`・`len` と比較を扱います。長さは `+`・`*`・スライス・内包表記・
   `append` / `pop` などを通しても追います。
+- 整数以外の値は、`==` / `!=` と、`float`・`str`・`bytes` の大小を扱います（[2.4](#24-同じ値とみなすもの)）。`match` の
+  `case Color.Red:` のような腕も使えます。
 
 ### 1.2 `mut` の変数
 
@@ -89,7 +91,7 @@ fn use2() -> int:
 
 ### 2.1 関数
 
-`fn` の名前の後に、使う整数を宣言します（型引数があれば `[T]<|N: int|>` の順）。値は、引数から決まります。
+`fn` の名前の後に、使う値の名前と型を宣言します（型引数があれば `[T]<|N: int|>` の順）。値は、引数から決まります。
 
 ```ar
 fn concat<|N: int, M: int|>(let a: list[float]<|N|>, let b: list[float]<|M|>) -> list[float]<|N + M|>:
@@ -101,9 +103,9 @@ fn zeros<|N: int|>() {N >= 0} -> list[float]<|N|>:
 let z = zeros<|3|>()                 # 引数から決まらないときは、呼ぶ所に書く
 ```
 
-- 本体では `N` を `int` の `let` として読めます。
-- `<| |>` には、整数・値テンプレート・`let` の整数の仮引数と、その式を書けます。`fn make(let n: int) {n >= 0} -> list[float]<|n|>` のように、
-  普通の引数で結果の長さを表すこともできます。
+- 本体では `N` を、宣言した型の `let` として読めます。
+- `<| |>` には、リテラル・値テンプレート・`let` の仮引数や変数・`const`・`enum` のメンバーと、その式を書けます（詳しくは
+  [9](#9-構文のまとめ)）。`fn make(let n: int) {n >= 0} -> list[float]<|n|>` のように、普通の引数で結果の長さを表すこともできます。
 - 引数から決まらないと `ValueArgUndetermined` です。
 
 ### 2.2 クラス
@@ -135,7 +137,44 @@ p.x.append(1.0)                             # 静的エラー: 長さは変え�
 
 ### 2.3 長さ以外の値
 
-値テンプレートは長さでなくてもかまいません。次の例は単位の次数です。
+値テンプレートは長さでなくてもかまわず、**型は `int` でなくてもかまいません**。`str`・`bool`・`float`・`enum`・タプル・`list`・クラス・関数など、
+どの型でも書けます。
+
+```ar
+enum Unit:
+    Meter = 1
+    Feet = 2
+
+class Length<|U: Unit|>:
+    let v: float
+
+    fn __add__(let self, let o: Length<|U|>) -> Length<|U|>:
+        return Length<|U|>(self.v + o.v)
+
+let metres = Length<|Unit.Meter|>(1.0)
+let feet = Length<|Unit.Feet|>(3.0)
+let twice = metres + metres
+metres + feet                        # 静的エラー: U が Unit.Meter と Unit.Feet
+```
+
+タプルで行列の形を 1 つの値テンプレートにまとめる例です。
+
+```ar
+class Array<|shape: tuple[int, int]|>:
+    let xs: list[float]<|shape[0] * shape[1]|>
+
+fn matmul<|a: int, b: int, c: int|>(let p: Array<|(a, b)|>, let q: Array<|(b, c)|>) {a >= 0 and c >= 0} -> Array<|(a, c)|>:
+    return Array<|(a, c)|>([
+        sum([p.xs[i * b + k] * q.xs[k * c + j] for k in range(b)]) for i in range(a) for j in range(c)
+    ])
+
+let p = Array<|(1, 2)|>([1.0, 2.0])
+let q = Array<|(2, 1)|>([3.0, 4.0])
+print(matmul(p, q).shape)            # (1, 1)
+matmul(p, p)                         # 静的エラー: 2 つ目の行の数は 2 でなければならない
+```
+
+次の例は、単位の次数を整数の式で計算します。
 
 ```ar
 class Quantity<|L: int, T: int|>:
@@ -151,6 +190,38 @@ let w = Quantity<|1, 0|>(3.0)
 let area = w * w                     # Quantity<|2, 0|>
 area + w                             # 静的エラー: L が 2 と 1
 ```
+
+### 2.4 同じ値とみなすもの
+
+`C<|a|>` と `C<|b|>` は、`a` と `b` の**中身が同じ値だと分かるとき**に同じ型です。
+
+| 値 | 同じとみなす |
+|---|---|
+| 決まっている値（リテラル・定数・それらの式） | 中身が同じなら同じ。`"a" + "b"` と `"ab"`、`{"a", "b"}` と `{"b", "a"}`、`0.0` と `-0.0` は同じ。`1`・`True`・`1.0` は型が違うので別の値 |
+| 決まっていない値（仮引数・フィールド・関数の結果） | 同じ変数から作ったものは同じ。文字列のつなぎ方の順や、`float` の足し算・掛け算の左右の順の違いは同じとみなす |
+| `if a == b:` で確かめた値 | その枝の中では同じ |
+
+```ar
+class Column<|name: str|>:
+    let xs: list[int]
+
+fn join<|name: str|>(let a: Column<|name|>, let b: Column<|name|>) -> Column<|name|>:
+    return Column<|name|>(a.xs + b.xs)
+
+fn try_join(let a: Column, let b: Column) -> Option[Column]:
+    if a.name == b.name:             # 名前は実行時にしか分からないので、確かめる
+        return join(a, b)
+    return None
+```
+
+- `==` で確かめても同じとはみなさないものがあります。自分で `__eq__` を書いたクラス（一部のフィールドだけを比べているかもしれない）と、
+  `Any`・`Union`・trait の型の値です。同じ変数を使って `C<|v|>` を作ります。
+- `Point(0, 0)` のように呼び出しで作る値は、`let` に入れてから名前を書きます。別々に作った 2 つは、`if p == q:` で確かめるまで同じとは
+  みなしません。
+- Python（`import[py]`）のオブジェクトは書き換えられるので、値テンプレートにできません（`ImmutablePythonObject`）。`str` や `float` のように
+  Arrow の値になって返ってきたものは使えます。
+- `int` でない値テンプレートは、引数の型に名前そのもの（`C<|name|>`）か、タプルの要素（`Array<|(a, b)|>`）で書いた所から決まります。
+  `C<|name + "!"|>` からは決まりません（`int` は `C<|N + 1|>` からも決まります）。
 
 ---
 
@@ -168,8 +239,8 @@ fn use3(let j: int) -> int:
     return 0
 ```
 
-- 書けるのは、整数と `bool` の仮引数・値テンプレート・`len(..)`・フィールド（`self.n`）を使った比較と、`and` / `or` / `not` です（詳しくは
-  [9](#9-構文のまとめ)）。関数の呼び出し・文字列や `float` の比較などは `UnsupportedCondition` です。
+- 書けるのは、仮引数・値テンプレート・`len(..)`・フィールド（`self.n`）を使った比較と、`and` / `or` / `not` です（`{mode == "r" or mode == "w"}`・
+  `{x >= 0.0}` など。詳しくは [9](#9-構文のまとめ)）。関数の呼び出しや、`Option` の値の `==` などは `UnsupportedCondition` です。
 - 条件が表すのは、呼んだ時点の値です。`fn shrink(mut xs: list[int]) {len(xs) > 0}` の中で `xs.pop()` した後は、`len(xs) > 0` とは限りません。
 - `{ }` を書いた関数は、必ず名前で直接呼びます（[6](#6-書けない場所)）。
 
@@ -442,14 +513,14 @@ print(ask([1, 2, 3], "7"))           # `nth` requires `i < len(xs)`
 | `CallArgTypeMismatch` | `argument 0 of 'search' expects 'Intersection[list[int], Sorted]' but got 'list[int]'` | タグの関数で確かめるか、`assume` を付ける |
 | `ValueArgUndetermined` | ``cannot determine the value argument 'N' of 'zeros' from the arguments; write it explicitly: `zeros<\|..\|>(..)` `` | 呼ぶ所に `<\|3\|>` と書く。メソッドでは `int` の普通の仮引数にする。書いた `__init__` では `self.N = ..` を 1 回書く |
 | `SizedListResize` | ``append() may change the length of 's.x', whose length is fixed by `<\|..\|>` `` | 長さを変えるリストには長さを書かない。新しいリストを作って渡す |
-| `UnsupportedCondition` | ``'is_sorted(xs)' cannot be used in a precondition or a value argument: ..`` | 式で書けない性質はタグにする |
+| `UnsupportedCondition` | ``'is_sorted(xs)' cannot be used in a precondition or a value argument: ..`` | 式で書けない性質はタグにする。関数の結果や作ったばかりの値は、`let` に入れて名前を書く |
 | `MisplacedValueArgs` | `value arguments .. cannot be written on 'list': the length of a list inside a list or a dict cannot be written` | その場所には書けない（[6](#6-書けない場所)）。`list` の要素の長さは、リストを 1 つ持つクラスにして `list[C<\|3\|>]` と書く |
 | `MisplacedTag` | ``the tag 'Sorted' cannot be used here: write the type it belongs to: `Intersection[.., Sorted]` `` | `Intersection[元の型, タグ]` と書く。`mut` の束縛なら `let` にする |
 | `ConditionLost` | `'mean' has value arguments, tags or a precondition, so it cannot be used as a value ..; call it directly` | 直接呼ぶ。値として要るなら、`!checked` の版か、条件の無い関数で包んで渡す |
 
 構文のエラー（`ParseError`）になるもの:
 
-- `<|N: float|>`・`<|N|>`（宣言に型が無い）・`<||>`・空の `{}`
+- `<|N|>`（宣言に型が無い）・`<||>`・空の `{}`
 - 値テンプレートと同じ名前の仮引数・型引数・フィールド・メソッド
 - `gen` の `<| |>` と `{ }`
 - 関数やブロックの中の `tag`
@@ -464,18 +535,24 @@ print(ask([1, 2, 3], "7"))           # `nth` requires `i < len(xs)`
 ```
 関数の宣言            fn 名前 [型引数の宣言] [値テンプレートの宣言] ( 仮引数 ) [前提条件] -> 型 :
 クラスの宣言          class 名前 [型引数の宣言] [値テンプレートの宣言] [( 基底 )] :
-値テンプレートの宣言  <| 名前 : int , .. |>
+値テンプレートの宣言  <| 名前 : 型 , .. |>
 前提条件              { 条件 }
-型                    リストの型かクラス <| 整数の式 , .. |>
+型                    リストの型かクラス <| 値の式 , .. |>
                       Intersection[ 型 , タグ , .. ]
-呼び出し              関数かクラス <| 整数の式 , .. |> ( 引数 )
+呼び出し              関数かクラス <| 値の式 , .. |> ( 引数 )
 タグの宣言            tag 名前 by 関数の名前
 assume                式 assume タグ
 ```
 
-- **条件**: `bool` の仮引数・`True` / `False`・整数の式の比較（`<` `<=` `>` `>=` `==` `!=`）と、それらの `and` / `or` / `not`。
-- **整数の式**: 整数・`int` の仮引数・値テンプレート・`int` の定数・`int` のフィールド・`len(x)`・`min(a, b)` / `max(a, b)` と、
-  `+` `-` `*` `//` `%` `**` `<<` `>>`。`**` の指数とシフトの幅は定数だけ、`/` は `float` になるので使えません。
+- **条件**: `bool` の値・値の式の比較と、それらの `and` / `or` / `not`。
+  - `==` `!=` は、`int`・`bool`・`str`・`bytes`・`enum`・`float`・`complex`・型の値と、それらを持つタプル・`list`・クラスに使えます。ただし、
+    `float` を中に持つ容器やクラス（`NaN` は自分とも等しくない）・自分の `__eq__` を持つクラス・関数・`Option` / `Union` / `Any` には使えません。
+  - `<` `<=` `>` `>=` は、`int`・`float`・`str`・`bytes` に使えます。
+- **値の式**: リテラル・`None`・仮引数・値テンプレート・`let` / `const` の変数・`enum` のメンバー・関数やクラスの名前・フィールド・タプル
+  `(a, b)`・リスト `[a, b]`・タプルとリストの定数の添字（`shape[0]`）・`len(x)`・`int` の `min(a, b)` / `max(a, b)` と、演算子。
+  - `int` の `**` の指数とシフトの幅は、定数だけです。リストの長さ `list[T]<|..|>` は `int` の式だけです。
+  - `set` と `dict` は、リテラルだけを並べたもの（`{"a", "b"}`・`{"a": 1}`）か、変数の名前です。
+  - ほかの呼び出し（関数の呼び出し・クラスの生成）は書けません。`let` に入れて、その名前を書きます。
 - `<| |>` の中では、`mut` の仮引数は使えません（値が変わっても型は残るため）。`{ }` の中では使えて、**呼んだ時点の値**を表します。
 - `tag`・`by`・`assume` は予約語ではなく、変数の名前にも使えます。
 - `assume` は `+` などの演算より弱く結び付きます（`a + 2 assume Pos` は `(a + 2) assume Pos`）。比較の右側に書くときは括弧が要ります
@@ -485,7 +562,7 @@ assume                式 assume タグ
 
 ## 10. できること・できないこと
 
-- 型に書ける値は `int` だけです。`str`・`bool`・`enum` の値や、任意の計算の結果を型に書くことはできません。
+- 呼び出しの結果を、そのまま型に書くことはできません（`C<|make(1)|>`）。`let` に入れて名前を書きます。
 - 証明を書く構文はありません。示せないときに書くのは、`if` による確認・タグ・`assume` です。
 - 関数の本体を、呼ぶ側が調べることはありません。呼ぶ側が使えるのは、宣言（結果の型の `<| |>` とタグ）に書いたことだけです。
   `fn half(let n: int) -> int` の結果が 0 以上であることは、本体から明らかでも分かりません。
