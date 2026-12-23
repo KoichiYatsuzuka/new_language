@@ -563,8 +563,8 @@ impl Interpreter {
         self.leave_module_frame(frame);
         result?;
         #[cfg(feature = "native")]
-        if let Some(defs) = &native {
-            Self::export_native_members(defs, body, &mut members);
+        if native.is_some() {
+            Self::export_native_members(body, &mut members);
         }
 
         let ns = crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
@@ -702,15 +702,15 @@ impl Interpreter {
         // SAFETY: どの初期化の関数も今の exe が書いたソース・IR から作られ、表のポインタを大域に置く（と、表から値を写す）だけ。表はプロセスの
         // 終わりまで動かない静的な値
         unsafe {
-            if let Ok(init) = lib.symbol::<unsafe extern "C" fn(*const ArRelay)>("ar_init_relay") {
+            if let Ok(init) = lib.symbol::<unsafe extern "C-unwind" fn(*const ArRelay)>("ar_init_relay") {
                 init(get_relay());
-                if let Ok(load_dll) = lib.symbol::<unsafe extern "C" fn()>("ar_init_cpp") {
+                if let Ok(load_dll) = lib.symbol::<unsafe extern "C-unwind" fn()>("ar_init_cpp") {
                     load_dll();
                 }
                 return Ok(());
             }
-            let init = lib.symbol::<unsafe extern "C" fn(*const ArCallbacks)>("ar_init");
-            let init_runtime = lib.symbol::<unsafe extern "C" fn(*const ArRuntime)>("ar_init_runtime");
+            let init = lib.symbol::<unsafe extern "C-unwind" fn(*const ArCallbacks)>("ar_init");
+            let init_runtime = lib.symbol::<unsafe extern "C-unwind" fn(*const ArRuntime)>("ar_init_runtime");
             let (Ok(init), Ok(init_runtime)) = (init, init_runtime) else {
                 return Err(format!("the native library '{}' has no initialisation function of this arrow", lib_path.display()));
             };
@@ -979,7 +979,7 @@ impl Interpreter {
                 // {name}_typed を解決する
                 let typed_sig = Self::build_cpp_typed_sig(sig, &raw_layouts, &struct_names);
                 let typed_ptr = if typed_sig.is_some() {
-                    type Typed = unsafe extern "C" fn(*const u64, *mut u64, *mut crate::interpreter::native_api::ErrSlot) -> u32;
+                    type Typed = unsafe extern "C-unwind" fn(*const u64, *mut u64, *mut crate::interpreter::native_api::ErrSlot) -> u32;
                     match unsafe { lib.symbol::<Typed>(&format!("{}_typed", sig.name)) } {
                         Ok(f) => f as usize,
                         Err(_) => 0,

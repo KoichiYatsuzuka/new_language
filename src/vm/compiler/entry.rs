@@ -358,7 +358,7 @@ pub fn compile_definition_expr(expr: &Expr, annotations: Rc<AstAnnotations>) -> 
 /// 本体は「値を返すブロック式」（`block_return v` が結果）なので、`compile_fn` ではなく
 /// `compile_block_expr` の上に `Return` を載せた形にする。
 ///
-/// `captures` は submit 時に deep-clone された環境の変数名（D5 share-nothing）。
+/// `captures` は submit 時に写した環境の (変数名, 可変か)（`let` は深いコピー・`mut` は中身を共有）。
 /// #27-d 段階 1 と同じく**末尾に slot を採番**し、実行側が `chunk.captured_slots` を見て
 /// 値を書き込む（名前で引くので `env` の並びに依存しない）。
 ///
@@ -369,20 +369,39 @@ pub fn compile_definition_expr(expr: &Expr, annotations: Rc<AstAnnotations>) -> 
 /// ⚠ **worker のスコープは `[globals, env]` の 2 段**。ここで slot に載らない自由名は
 /// `LoadName`（`get_val`）に落ちる必要があるので、`toplevel_globals` に env の名前を入れて
 /// 最上位モード扱いにする（`frame_floor` は 0 のままで、覗かれて困る呼び出し元も居ない）。
-pub fn compile_async_body(body: &[Stmt], annotations: Rc<AstAnnotations>, captures: &[String]) -> Option<Chunk> {
+pub fn compile_async_body(body: &[Stmt], annotations: Rc<AstAnnotations>, captures: &[(String, bool)]) -> Option<Chunk> {
     let mut names = NameScopes::new();
     declare_body(body, &mut names)?;
     names.track_block_locals(0);
-    // async 本体は可変キャプチャを持たない（submit 時に deep-clone される・D5）。
-    let captured_slots = names.slots.add_captures(captures)?;
+    // 捕捉環境は末尾（#27-d 段階 1 と同じ理由・同じ表）。
+    let mut capture_names: Vec<&(String, bool)> = captures.iter().collect();
+    capture_names.sort();
+    let mut captured_slots: Vec<(String, u16)> = Vec::with_capacity(captures.len());
+    for (name, is_mut) in capture_names {
+        // 本体が宣言する名前は渡さない。見えている名前の宣言し直しは静的エラーなので、同じ名前の外の変数はここから見えない
+        // （タスクの後ろや別のブロックの宣言）。⚠ 以前は諦めていて、タスクが `VmForceError` で失敗した（known_bugs.md #141）
+        if names.slots.contains(name) {
+            continue;
+        }
+        // ⚠ 以前はどれも不変としていて、`mut` の変数へ C の関数が書いた値が捨てられ、`let snap = data` が写さなかった（known_bugs.md #141）
+        captured_slots.push((name.clone(), names.slots.add(name, None, *is_mut)?));
+    }
     names.promote_captured(body)?;
     // ⚠ **空でないと `reads_by_name` が偽になり `LoadGlobal` へ落ちる**。名前の中身は
     // 書き込み判定にしか使わないので、捕捉名を入れておけば足りる（`CompileMode` の doc）。
     // ⚠ 捕捉名の可変性はここでは判らないので**保守的に可変**とする
     // （`arg_is_mutable` の既定と同じ側。C・H 修正でも挙動を変えない）。
-    names.toplevel_globals = captures.iter().map(|n| (n.clone(), true)).collect();
+    names.toplevel_globals = captures.iter().map(|(n, _)| (n.clone(), true)).collect();
+    // 捕捉した `mut` の変数も入れ子の `fn` と 1 つのセルを共有する。値は slot に届くので、入口で写す（`compile_fn_body` の B3）。
+    // ⚠ 以前は入れ子の `fn` が写しを持ち、書き込みが本体に見えなかった（known_bugs.md #141）
+    let capture_cells: Vec<(u16, u16)> =
+        captured_slots.iter().filter_map(|(_, slot)| Some((*slot, *names.cell_by_slot.get(slot)?))).collect();
     let meta = ChunkMeta { local_names: names.slots.local_names(), captured_slots, ..ChunkMeta::default() };
     let mut c = Compiler::new(CompileMode::AsyncBody, annotations, names);
+    for (slot, cell) in capture_cells {
+        c.out.emit(Op::LoadLocal(slot));
+        c.out.emit(Op::StoreCell(cell));
+    }
     // async 本体は Chunk の先頭＝オペランドスタックは空（#34）。
     // アノテーションは持たない（`mng <- async->T:` の T は代入先の型で、`block_return` の
     // 実行時検査はツリーウォークでも走らない＝`BLOCK_RETURN_EXPECTED_TYPE` は空・#35）。

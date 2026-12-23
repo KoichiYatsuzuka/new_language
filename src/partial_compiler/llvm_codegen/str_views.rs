@@ -204,7 +204,7 @@ impl GenCtx<'_> {
     /// `for target in iter`（`iter` の型が `str`）を文字の見るだけの値で回ってよいか: 本体での `target` の現れ方が全部、リテラルとの比べ・
     /// `int(target)`・`len(target)`・連結の葉で、`target` を書き換えず、入れ子の関数で使わない。
     pub(super) fn str_view_loop_ok(&self, target: &str, iter: &Expr, body: &[Stmt]) -> bool {
-        if self.typed_mode || self.blk_mode || self.terminated || self.value_ty(iter) != Some(T::Str) {
+        if self.typed_mode || self.blk_mode || self.terminated || self.value_ty(iter) != Some(T::Str) || super::gens::body_yields(body) {
             return false;
         }
         let mut ok = true;
@@ -417,7 +417,7 @@ impl GenCtx<'_> {
     ///
     /// 例: `for x in xs: if len(x) == 2: ..`（`xs: list[str]`）
     pub(super) fn str_elem_loop_ok(&self, target: &str, iter: &Expr, body: &[Stmt]) -> bool {
-        if self.typed_mode || self.blk_mode || self.terminated || target == "_" {
+        if self.typed_mode || self.blk_mode || self.terminated || target == "_" || super::gens::body_yields(body) {
             return false;
         }
         if !matches!(self.static_type(iter), Some(T::ListOf(e)) if **e == T::Str) {

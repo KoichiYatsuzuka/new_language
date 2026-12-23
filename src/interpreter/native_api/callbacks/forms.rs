@@ -16,7 +16,7 @@ const ITEM: char = '\x1f';
 
 /// `value_form` / `call_form` の本体。引数は表の宣言（`ArCallbacks::value_form`）のとおり。
 #[allow(clippy::too_many_arguments)]
-pub(super) extern "C" fn ar_form(
+pub(super) extern "C-unwind" fn ar_form(
     form: i32,
     aux: i32,
     text_ptr: *const u8,

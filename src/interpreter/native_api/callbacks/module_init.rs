@@ -8,7 +8,7 @@ use crate::interpreter::ModuleRun;
 ///
 /// ⚠ ほかのコールバックと違い、エラーをスレッドの状態に積まない（`ModuleRun` が持つ）: 初期化関数を呼ぶ間は「コンパイル済みコードの呼び出し」に
 ///   数えない（`enter_native_call` をしない）ので、最上位の文が呼ぶ関数はこれまでどおり一番外の呼び出しで、終わるたびにアリーナを片づける。
-pub(super) extern "C" fn ar_module_stmt(
+pub(super) extern "C-unwind" fn ar_module_stmt(
     run: *mut std::ffi::c_void,
     index: i32,
     label_ptr: *const u8,

@@ -9,7 +9,7 @@ use super::*;
 /// 確かめる。外れたら 0 を返し、生成コードは名前による呼び出し（[`ar_call_method_ic`]）へ回る（そちらが正しく
 /// 振り分け、必要ならエラーを出す）。クラスの型記述子のポインタは箇所ごとのセルに 1 回だけ名前で引いて覚える（0 = まだ）。
 /// 名前で引けなければ（シャドウなど）0 のまま返す＝毎回名前による呼び出し（遅いが正しい）。
-pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class_len: i32, cell: *mut u64, need_mutable: i32) -> i32 {
+pub(super) extern "C-unwind" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class_len: i32, cell: *mut u64, need_mutable: i32) -> i32 {
     use std::sync::atomic::{AtomicU64, Ordering};
     // ⚠ クラスの名前（の UTF-8 の検査）はセルが空のときだけ使う（copy_alloc_speed_plan.md 7-9）。以前は毎回検査していて、
     //   それがコンパイル済みの k1 の 9%（このガードの 2/3）だった。セルを埋めるのは名前が正しいときだけなので、正しくない
@@ -63,7 +63,7 @@ pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class
 ///   呼んでいた（呼び出しのたびにコールバック 2 回と値の振り分け）。
 /// クラスは名前で引く（`CB_GET_GLOBAL` と同じ `get_var`。1-7 でモジュールの大域にいる）。クラスでない値に
 /// 束縛されていたら（型検査が通さないはずだが）値として呼ぶ（`call_value_from_compiled`）。
-pub(super) extern "C" fn ar_construct(name_ptr: *const u8, name_len: i32, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
+pub(super) extern "C-unwind" fn ar_construct(name_ptr: *const u8, name_len: i32, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
     construct_by_name(std::ptr::null_mut(), name_ptr, name_len, args_ptr, n_args, mut_mask, 0)
 }
 
@@ -73,7 +73,7 @@ pub(super) extern "C" fn ar_construct(name_ptr: *const u8, name_len: i32, args_p
 /// ⚠ 以前（`construct`）は生成のたびに名前を UTF-8 として検査し、`get_var` で引いていた（1 回 約 80 ns）。
 /// 同じ箇所の名前はいつも同じクラスを指す（モジュールの最上位のクラスは束縛し直せない・ローカルに同名があれば
 /// 生成コードはこの経路を使わない）。
-pub(super) extern "C" fn ar_construct_ic(
+pub(super) extern "C-unwind" fn ar_construct_ic(
     cell: *mut u64,
     name_ptr: *const u8,
     name_len: i32,
@@ -107,7 +107,7 @@ pub(super) extern "C" fn ar_construct_ic(
 
 /// `construct_args`（speed_plan.md 2-6）: [`ar_construct_ic`] と同じ生成で、数の引数はボックスに入れない。箇所のクラスが決まっていて合成した
 /// `__init__` の直接格納で作れるなら、引数の配列も組み立てない。ほかは引数を積んで [`ar_construct_ic`] へ。
-pub(super) extern "C" fn ar_construct_args(
+pub(super) extern "C-unwind" fn ar_construct_args(
     cell: *mut u64,
     name_ptr: *const u8,
     name_len: i32,
@@ -123,7 +123,7 @@ pub(super) extern "C" fn ar_construct_args(
 /// 作りたてのフラグ `fresh` と違って bit 0 から）を足したもの。フラグの付いた引数は、入れ子の値まで誰とも共有していないと分かれば束縛と格納の
 /// 走査を省く（`Interpreter::store_auto_init`）。直接格納で作れないクラスはフラグを使わない（従来の経路）。
 #[allow(clippy::too_many_arguments)]
-pub(super) extern "C" fn ar_construct_args_built(
+pub(super) extern "C-unwind" fn ar_construct_args_built(
     cell: *mut u64,
     name_ptr: *const u8,
     name_len: i32,
@@ -180,7 +180,7 @@ pub(super) extern "C" fn ar_construct_args_built(
 /// 戻り値: 1 = 格納した（エラーが起きたら積んである）・0 = 何もしなかった（直接格納で作れないクラス・`__cast__` が起きうる引数。生成コードは
 /// 今までの生成の経路へ回る。作りかけのインスタンスは捨てる）。先に積まれたエラーがあれば何もせずに 1。
 #[allow(clippy::too_many_arguments)]
-pub(super) extern "C" fn ar_init_slots(
+pub(super) extern "C-unwind" fn ar_init_slots(
     h: i64,
     args: *const ArArg,
     n_args: i32,
@@ -198,7 +198,7 @@ pub(super) extern "C" fn ar_init_slots(
 
 /// `init_slots_at`: [`ar_init_slots`] と同じ格納を、アリーナに積んでいないインスタンス（[`ar_alloc_instance`] が返した持っているポインタ `p`）へ
 /// 行う（object_memory_plan.md 3-10 の ⅰ）。ポインタの参照は生成コードが持ったまま（ここでは借りるだけ）。戻り値も同じ。
-pub(super) extern "C" fn ar_init_slots_at(
+pub(super) extern "C-unwind" fn ar_init_slots_at(
     p: *mut u64,
     args: *const ArArg,
     n_args: i32,
@@ -280,7 +280,7 @@ pub(super) fn ar_arg_value(a: &ArArg, fresh: bool) -> Value {
 }
 
 /// ハンドルの値。作りたてのフラグ（`fresh`）があればスロットから取り出す（決まったスロット・小さい整数のスロットは取り出さない）。
-pub(super) fn take_handle(st: &mut crate::interpreter::native_api::NativeCallState, h: i64, fresh: bool) -> Value {
+pub(in crate::interpreter::native_api) fn take_handle(st: &mut crate::interpreter::native_api::NativeCallState, h: i64, fresh: bool) -> Value {
     if fresh && h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 {
         return st.arena.get_mut(h as usize).map_or(Value::None, |slot| std::mem::replace(slot, Value::None));
     }
@@ -299,7 +299,7 @@ pub(super) fn take_receiver(st: &mut crate::interpreter::native_api::NativeCallS
 
 /// クラスを名前で引いて生成する（`construct` と `construct_ic` の外れたときの経路）。`cell` があればクラスを表とセルに入れる。
 /// 直後の生成・名前によるメソッド呼び出しの「作りたての引数」のフラグを入れる（`set_fresh`・2-4）。
-pub(super) extern "C" fn ar_set_fresh(mask: u32) {
+pub(super) extern "C-unwind" fn ar_set_fresh(mask: u32) {
     with_state_once(|s| s.borrow().fresh_mask.set(mask));
 }
 
@@ -330,7 +330,7 @@ fn arg_value_in(st: &mut crate::interpreter::native_api::NativeCallState, args_p
 
 /// 直接呼び出しの `let self` / `let` 仮引数へ渡す作りたての値（`copy_fresh`・2-4）。`h` のスロットの 1 個は数えずに、
 /// 誰とも共有していなければ複製しない（VM の `copy_value_held` / レシーバの `deep_copy_value` と同じ結果）。
-pub(super) extern "C" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
+pub(super) extern "C-unwind" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
     let (has_err, val, interp_ptr) = with_state_once(|s| {
         let st = s.borrow();
         (st.error.is_some(), st.clone_value(h), st.interp_ptr)
@@ -370,7 +370,7 @@ pub(super) extern "C" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
 /// `is_self` は種類: 0 = `let` 仮引数・1 = `let self`・2 = `let` 仮引数で、渡す値がレシーバ・ほかの引数と**重ならない**と
 /// 生成コードが言えたもの（同じ変数の別のフィールド・4-6）。2 のときは、呼ぶ関数が自分の `mut` 仮引数だけを書き換える
 /// 関数（`ReadonlyFns::is_confined_writer`）でも複製しない。
-pub(super) extern "C" fn ar_borrow_or_copy(h: i64, is_self: i32, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> i64 {
+pub(super) extern "C-unwind" fn ar_borrow_or_copy(h: i64, is_self: i32, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> i64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     if !cell.is_null() && h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 && crate::live_tasks::no_live_tasks() {
         // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
@@ -539,7 +539,7 @@ fn site_class(
 /// 決まった表と順だけで決まる。`ar_inst_block` のセルと同じ考え）。外れ・先に積まれたエラーは 0 を返して何もしない
 /// （生成コードは今までの `ar_construct_ic` へ回り、結果もエラーも今までどおり）。
 #[allow(clippy::too_many_arguments)]
-pub(super) extern "C" fn ar_new_instance(
+pub(super) extern "C-unwind" fn ar_new_instance(
     cell: *mut u64,
     checked: *mut u64,
     name_ptr: *const u8,
@@ -566,7 +566,7 @@ pub(super) extern "C" fn ar_new_instance(
 /// null（何も作らない）。生成コードは数の引数をポインタへ書いてから、残りを [`ar_init_slots_at`] で格納し、親のスロットへ移すか
 /// `ar_obj_give_handle` でアリーナへ移す。
 #[allow(clippy::too_many_arguments)]
-pub(super) extern "C" fn ar_alloc_instance(
+pub(super) extern "C-unwind" fn ar_alloc_instance(
     cell: *mut u64,
     checked: *mut u64,
     name_ptr: *const u8,
@@ -588,7 +588,7 @@ pub(super) extern "C" fn ar_alloc_instance(
 /// 作るのは、照合のセル `checked` が `desc` を覚えているとき（[`new_checked_instance`] が箇所のクラス・表・格納の順を確かめた: クラスの
 /// 型記述子が `desc` なら、フラグの bit も `alloc_instance` の計画と同じ）で、型記述子が既定値の無いクラスのもので、エラーが積まれていないときだけ。ほかは
 /// null を返して何もしない（生成コードは `alloc_instance` の従来の経路へ回る）。
-pub(super) extern "C" fn ar_alloc_instance_desc(
+pub(super) extern "C-unwind" fn ar_alloc_instance_desc(
     desc: *const crate::interpreter::value::ClassDesc,
     checked: *const u64,
     mut_bits: i64,

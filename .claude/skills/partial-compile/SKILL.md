@@ -309,8 +309,8 @@ The DLL is opened **before** the module body runs and pushed on `Interpreter::na
 its own entry when it is defined (`native_fn_cell` → `FnValue::native`, `bind_native_methods`). `call_value_evaled` (VM) and
 `ar_call_fn` (generated code) dispatch through `FnValue::native`. So a decorated name keeps the decorator's value, and top-level
 statements of the body already call machine code.
-An **entry** `.arc` (`arrow x.arc`) uses the same mechanism (`begin_entry_native`). Only `gen` differs: the entry leaves generators to the VM,
-while an imported module's `gen` called from outside still returns its values computed eagerly.
+An **entry** `.arc` (`arrow x.arc`) uses the same mechanism (`begin_entry_native`). A top-level `gen` or `gen` method gets its entry in
+`GeneratorFnValue::closure` ("Generator Functions" below), for entries and imported modules alike.
 `push_native_defs` also reads the table `ar_globals` of the DLL and attaches the storage of the module's variables to its globals
 (next section), before the first top-level statement binds one.
 A failing native call adds the caller's frame at the call position (`native_call_failed`), as `vm_call_failed` does for VM functions.
@@ -366,7 +366,7 @@ The statement and expression checks name every variant (no `_ =>` arm), so a new
 | Abstract function (`is_abstract = true`) | No body to compile |
 | A form listed in `llvm_codegen/vm_only.rs` (`VmReason`) | `Self` inside a nested function (the VM cannot run it either, open_bugs.md #131), an FFI-checked type that cannot be embedded. `VmOnly::check` returns the reason (printed like every other reason) |
 
-Two kinds of functions are compiled but **not called directly** by generated code (`module_fns`): generators (the call makes a VM generator)
+Two kinds of functions are compiled but **not called directly** by generated code (`module_fns`): generators (the call makes a generator value)
 and functions named like a builtin (before the definition the name means the builtin, so it is looked up at each call).
 Only fields that `__init__` always assigns are read ahead or passed flat (`initialized_fields`).
 
@@ -378,8 +378,7 @@ Only fields that `__init__` always assigns are read ahead or passed flat (`initi
 | A nested `fn` / `gen` in one of these forms | Template, `static` or decorated; written inside a `finally`. (Names used for more than one variable are told apart first, "Rewriting before generation" below.) Every other nested definition is compiled ("Nested functions" below) |
 | Nested `class` / `trait` definition | Type-system structure, not native-compilable |
 | `try` / `finally` nested more than 4 deep inside `finally` bodies | Same limit as the VM (`MAX_FINALLY_NEST`): every escape copies the `finally` bodies it crosses |
-| `static mut` in a `gen` | Compiled in functions and methods ("Nested functions" below) |
-| `async` assignment (`target <- async->T: body`) | Thread-spawning semantics require the interpreter |
+| `async` assignment (`target <- async->T: body`) | Compiled when its body is ("Async tasks" below). A body that is not eligible keeps the whole outer function (or top-level statement) in the VM |
 | `x = ..` / `x += ..` / `freeze x` whose target is neither a local nor a `mut` variable of the module | The check walks the body in order: a target must be a parameter, declared earlier (`let` / `mut` / `const` / `for` target; `EligScope`), or a `mut` of the module (`ModuleGlobals::is_mut`, see "Module variables"). known_bugs.md #23: before that check the global write was silently dropped, and `+=` made clang fail for the whole module; until full_compile_plan.md 5-2 such functions stayed in the VM. `freeze` of a local is lowered like `let x = x` (`ar_bind_value` with `CopyFreeze`, so `__freeze__` runs; known_bugs.md #24 — it used to emit nothing) |
 
 ### Ineligible expressions — any occurrence in the body skips the whole function
@@ -390,15 +389,6 @@ Only fields that `__init__` always assigns are read ahead or passed flat (`initi
 | `await` expression | Async semantics require the interpreter |
 | `dbg::x` | Debugger only |
 
-### Additional restrictions for `gen` functions
-
-A `gen` function is compiled with an **eager-accumulator** strategy (all `yield` values collected into a list, returned at once). The following make a `gen` body ineligible on top of the rules above:
-
-| Statement | Reason |
-|-----------|--------|
-| `loop_yield` in body | Incompatible with eager accumulator; only plain `yield` is allowed |
-| `block_return` in body | Same — only `yield` is the intended exit mechanism |
-
 ### Compiles but with reduced optimizations
 
 These cases are **not** ineligible — the function compiles — but specific optimizations do not apply:
@@ -407,7 +397,7 @@ These cases are **not** ineligible — the function compiles — but specific op
 |-----------|-------------|
 | Parameter annotated with a trait type (not a concrete class) | Treated as opaque `Handle`; no fast field reads, no `_fast` variant; method calls are guarded direct calls when the module has at most 4 implementing classes. A call whose argument's class is known statically uses a variant specialized to that class (`@f$as.C`, below) and loses nothing |
 | Class-instance parameter whose fields are written in the body | Pre-read optimization and `_fast` variant are suppressed for that parameter (purity check `body_writes_param` fails) |
-| `gen` function (any eligible gen) | Returns an eager list instead of a lazy generator; semantics differ from the interpreter's lazy protocol |
+| `gen` function | Treated like a function with cells: no values held by address, no `_fast` / `_blk` / typed variant, because other code may change shared values while it is suspended |
 
 ---
 
@@ -797,12 +787,31 @@ current codegen (`scripts/gate_fresh_arc.ps1` forces a full recompile).
 
 ### Generator Functions (`gen f(...)`)
 
-Generator bodies compiled natively use an **eager-accumulator** strategy:
-- A list alloca is pre-allocated at function entry.
-- Each `yield` statement appends to that list via `CB_LIST_APPEND`.
-- The function returns the accumulated list as an `i64` handle.
+`llvm_codegen/gens.rs` writes, `native_api/gen_frames.rs` runs (full_compile_plan.md 5-7 / D-15). A `gen` hands over one value per `next`, as in the VM.
 
-This differs from the interpreter's lazy generator protocol. The compiled `gen` returns a complete list in one call rather than yielding values one at a time.
+- The body is an LLVM coroutine (`presplitcoroutine`, `llvm.coro.*`): LLVM moves the variables that live across a `yield` into a frame.
+- Entry: `@{symbol}_gen(ptr args, i32 n, ptr cell)`. There is no `_impl` / `_tl`. It runs to the first `yield`; the cell (`GenCell`) receives the value, its
+  kind (`arc_format::GEN_*`), the frame and the two functions that resume and destroy it. An exception leaves through the thread state, like in a `fn`.
+- Handles are positions in the arena, so each started generator owns an arena and an iterator table (`GenStore`), swapped with the
+  thread's while it runs. The caller may rewind its arena while the generator is suspended.
+- The value is the VM's own generator (`GenProducer`, `GenBody::Vm` / `GenBody::Native`): `next`, `for`, `close` and the built-ins do not distinguish them
+  (`Interpreter::resume_producer`). `close()` resumes with a pending `GeneratorExit`; dropping a suspended generator only releases what it holds, without `finally`.
+- An exception being handled at a `yield` (`except` body) is taken off the thread's stack and put back at the next step (`handling.rs`).
+- ⚠ `llvm.coro.end` returns `void` from LLVM 22 and `i1` before. The IR is written for 22; `module_compiler.rs` retries with `with_old_coro_end` when clang rejects it.
+- ⚠ A callback may panic (a data race between tasks). Callbacks and entries are `extern "C-unwind"`, so the panic unwinds through machine code to
+  `guard_task`, which makes it the task's error. With `extern "C"` it would abort the process.
+
+### Async tasks (`target <- async->T: body`)
+
+`llvm_codegen/tasks.rs` writes, `callbacks/tasks.rs` and `async_mgr.rs` run (full_compile_plan.md 5-7 / D-15).
+
+- The body becomes an internal function `{outer}$async.{k}`. Its parameters are the outer names it uses: a local (`TASK_LET` deep copy, `TASK_MUT` shared contents) or a `mut` variable
+  of the module (`TASK_GLOBAL`: the task's own copy, starting from the worker's global; functions called by the task still read the global, as in the VM).
+- `tasks::lower` turns the body into `return (block->T: body)` before generation, so `block_return` is the result and falling off the end gives `None`.
+- The statement calls `CB_ASYNC_SUBMIT` with the row `@_ar_task{k}` (entry, names and kinds) and the values. The host copies the environment exactly as for a VM task
+  (`capture_env`) and queues `TaskBody::Native`; the worker thread calls the entry (`NativeTask::run`).
+- Functions sent to a task keep their machine code (`FnValue::closure` survives the copy).
+- A built-in exception raised by a statement of the body itself is reported in `error_list` as text without a traceback, like the VM (`drop_task_frame`).
 
 ### Method Symbol Naming
 
@@ -1816,14 +1825,14 @@ written directly makes clang reject the whole module.
 `lift::analyze` decides, per function and per top-level statement, what each nested definition needs (`Nested`, `Frame`):
 
 - **The body** becomes an internal function `{outer}${name}` whose extra parameters are the captures (`CapKind`: a value, a copy of a loop
-  variable, a cell, itself, a neighbour of a back-to-back group). `why` is the reason when only the body stays in the VM (a nested `gen`,
-  an ineligible form): the outer function is still native and the value it creates runs its body in the VM.
+  variable, a cell, itself, a neighbour of a back-to-back group). `why` is the reason when only the body stays in the VM (an ineligible
+  form): the outer function is still native and the value it creates runs its body in the VM. A nested `gen` is only ever a value.
 - **A direct call** (`f(..)`, positional, same count, no defaults) calls that function. A nested `fn` that is only called directly and captures only
   values that cannot change needs nothing else, and the IR of such functions did not change in 5-5.
 - **A value** (stored, passed, returned, defaults, overloads, groups) is made at the definition by `CB_MAKE_FN` from a row of the DLL table `ar_closures`
   (index in `nested_defs`, name, entry, captures). It is the VM's own `FnValue`, with `FnValue::closure` = the native entry; the VM, builtins
   and compiled code call it like any function. The loader copies the definitions of the rows (`closures::register_rows`), so a mismatch
-  between the source and the DLL is a `NativeLoadError`. A task gets `closure: None` and runs the body in the VM.
+  between the source and the DLL is a `NativeLoadError`.
 - **A captured `mut`** lives in a cell, the VM's `Rc<RefCell<Value>>`. Generated code holds the pointer to the `Value` inside (one alloca per variable,
   released at the end of its block with `CB_CELL_DROP`, a new one each round of a loop). ⚠ The `Value` is **not** the 16-byte tagged form: the kind is
   one byte with its own numbers (`arc_format::CELL_*`, which the `Value` declaration uses) and a bool sits at byte 1. Numbers, bools and `str`

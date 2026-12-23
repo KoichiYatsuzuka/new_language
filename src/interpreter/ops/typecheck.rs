@@ -459,6 +459,11 @@ impl Interpreter {
     fn instance_class_is(&self, inst_rc: &crate::interpreter::InstRef, type_name: &str) -> TypeAnswer {
         use TypeAnswer::{Bound, Fixed};
         let inst = inst_rc.borrow();
+        // `Self` は今のメソッドのクラス。⚠ 以前は名前 `Self` のクラスを探して必ず偽になり、`block->Self:` / `for ..->list[Self]:` の
+        // 結果が VM でだけ `TypeError` だった（known_bugs.md #142）
+        if type_name == "Self" {
+            return Bound(self.class_context().is_some_and(|c| Self::same_class(&inst.class(), &c) || inst.class().is_a(&c.name)));
+        }
         // ⚠ 単相化したクラスは `name` がテンプレートの名前（`Stack`）なので、`is Stack` は
         //   どの具体化にも真、`is Stack[int]` は具体化の名前で見る（フェーズ10 10-10）。
         // 基底・`Exception`（すべての例外の基底・10-19）は `ClassValue::is_a` で見る。

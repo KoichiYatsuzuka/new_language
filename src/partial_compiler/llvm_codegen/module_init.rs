@@ -22,7 +22,7 @@ pub(super) const BODY: &str = "ar_module_body";
 /// 最上位の文の部分の関数の記号の頭（利用者の名前には使えない文字で始める）。
 const TOP_PREFIX: &str = "$top";
 /// 最上位の文で起きたエラーの、トレースバックの枠の名前（VM の最上位の文と同じ）。
-const FRAME: &str = "<module>";
+pub(super) const FRAME: &str = "<module>";
 
 /// `k` 番目の部分の関数の記号。
 pub(super) fn part_symbol(k: usize) -> String {

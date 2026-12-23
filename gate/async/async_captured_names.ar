@@ -1,0 +1,98 @@
+# async_captured_names.ar — タスクの本体から見える名前（known_bugs.md #141）
+#
+# ⚠ 以前は VM のタスクが次の形で失敗した（どれも静的な検査は通る）:
+#   - 入れ子の関数も捕まえる `mut` の変数を使う → `NameError`
+#   - 入れ子の関数の中から、外の `mut` の `AsyncManager` へ送る → `NameError: 'mng' is not defined`
+#   - 本体が宣言する名前を、タスクの後ろや別のブロックも宣言する → `VmForceError`
+#   - 本体の入れ子の関数が、渡された `mut` の変数を書き換える → 本体から見えない（値が違う）
+#   - メソッドの中のタスクが `Self` を使う → `VmForceError`
+#   - 渡された `mut` の変数を `let` に束縛する → 写さず、後の変更が見えた。C の関数が書いた値は捨てられた（ffi/native_c_out_param.ar）
+from ..lib.check import check_eq
+
+mut top = 1
+
+fn nested_captures() -> Any:
+    mut count = 0
+    mut mng = AsyncManager(1)
+    fn submit(by: int) -> None:
+        count += by
+        mng <- async->int:
+            block_return count * 10 + by
+    submit(1)
+    submit(2)
+    mng <- async->int:
+        block_return count
+    mng.wait_for_finish()
+    return (mng.results, mng.error_list)
+
+check_eq(nested_captures(), ([11, 32, 3], [None, None, None]), "variables in cells")
+
+fn same_name_later(c: bool) -> Any:
+    mut mng = AsyncManager(1)
+    mng <- async->int:
+        mut t = 0
+        for x in range(3):
+            t += x
+        if c:
+            let y = 10
+            t += y
+        block_return t
+    mng.wait_for_finish()
+    mut out: list[int] = []
+    for x in [5]:
+        out.append(x)
+    if c:
+        let y = 6
+        out.append(y)
+    return (mng.results, mng.error_list, out)
+
+check_eq(same_name_later(True), ([13], [None], [5, 6]), "names declared again after the task")
+
+fn written_by_nested() -> Any:
+    mut n = 1
+    mut mng = AsyncManager(1)
+    mng <- async->Any:
+        fn inc() -> None:
+            n += 1
+            top += 1
+        inc()
+        inc()
+        block_return (n, top)
+    mng.wait_for_finish()
+    return (mng.results, mng.error_list, n, top)
+
+check_eq(written_by_nested(), ([(3, 3)], [None], 1, 1), "a nested function of the body writes the task's variables")
+
+class Node:
+    public:
+    mut v: int
+    fn __init__(mut self, v: int) -> None:
+        self.v = v
+    fn next_node(self) -> Any:
+        mut mng = AsyncManager(1)
+        mng <- async->Self:
+            block_return Self(self.v + 1)
+        mng.wait_for_finish()
+        return (mng.results[0].v, mng.error_list)
+    # タスクでない式の `Self`（known_bugs.md #142）
+    fn blocks(self) -> Any:
+        let a = block->Self:
+            block_return Self(self.v * 2)
+        let xs = for i in range(2)->list[Self]:
+            loop_yield Self(i)
+        return (a.v, [x.v for x in xs])
+
+check_eq(Node(3).next_node(), (4, [None]), "`Self` in a task")
+check_eq(Node(3).blocks(), (6, [0, 1]), "`Self` as the type of a block")
+
+fn let_of_captured() -> Any:
+    mut data = [1, 2]
+    mut mng = AsyncManager(1)
+    mng <- async->Any:
+        let snap = data
+        data.append(3)
+        block_return (snap, data)
+    mng.wait_for_finish()
+    return (mng.results, mng.error_list, data)
+
+check_eq(let_of_captured(), ([([1, 2], [1, 2, 3])], [None], [1, 2, 3]), "a `let` copies a captured `mut` variable")

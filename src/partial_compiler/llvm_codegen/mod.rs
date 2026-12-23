@@ -1567,7 +1567,11 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
         }
         // 関数の中のものは `forms::lower` が書き直す
         Stmt::EnumDef { name, .. } => Err(format!("an `enum` '{name}' declared in a block at the top level")),
-        Stmt::AsyncAssign { .. } => Err("an `async` task (`mng <- async`)".to_string()),
+        // 本体は別の関数としてコンパイルする（`tasks.rs`）
+        Stmt::AsyncAssign { .. } => elig_if(sc.frame.is_some_and(|f| f.admits(stmt)), || match sc.lift_why {
+            Some(w) => w.to_string(),
+            None => "an `async` task in a place that is not compiled".to_string(),
+        }),
         Stmt::EventSubscribe { .. } | Stmt::EventUnsubscribe { .. } => Err("an event subscription (`on` / `once` / `off`)".to_string()),
         Stmt::BreakPoint { .. } | Stmt::DebugLet(..) => Err("a debugger statement (`break_point` / `dbg::`)".to_string()),
         // 関数の本体には書けない文（構文解析のエラー）か、展開や型検査が消す文（メタ関数・`quote`・`!装飾子`・`tag`）。来たら名前だけ出す
@@ -1818,20 +1822,6 @@ fn escape_for_llvm(bytes: &[u8]) -> String {
 
 // ── Public entry point ────────────────────────────────────────────────────────
 
-/// Generator body is eligible if it uses only yield, not block_return/loop_yield
-fn body_eligible_gen<'s>(stmts: &'s [Stmt], sc: &mut EligScope<'s>) -> Elig {
-    stmts.iter().try_for_each(|s| stmt_eligible_gen(s, sc))
-}
-
-fn stmt_eligible_gen<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
-    match stmt {
-        Stmt::Yield(e, _) => expr_eligible(e, sc),
-        // only yield allowed in gen bodies
-        Stmt::LoopYield(_, _) | Stmt::BlockReturn(..) => Err("`loop_yield` / `block_return` directly in a `gen` body".to_string()),
-        other => stmt_eligible(other, sc),
-    }
-}
-
 /// 外の関数 `e` と、その中の機械語にする入れ子の関数（`frame`・2-24・5-5）を対象に足す。
 fn push_with_nested<'a>(eligible: &mut Vec<EligibleFn<'a>>, e: EligibleFn<'a>, frame: Option<&'a lift::Frame<'a>>, tables: &mut cells::Tables) {
     let (symbol, params) = (e.symbol.clone(), e.params);
@@ -1853,6 +1843,9 @@ fn report_nested(outer: &str, frame: Option<&lift::Frame>, report: &mut Vec<FnSt
         };
         report.push(FnStatus { name: name.clone(), outcome });
         report_nested(&name, d.frame.as_deref(), report);
+    }
+    for t in frame.map_or(&[][..], |f| &f.tasks) {
+        report_nested(outer, t.frame.as_deref(), report);
     }
 }
 
@@ -1879,17 +1872,19 @@ fn units<'s>(body: &'s [Stmt], class_name: Option<&'s str>) -> Vec<Unit<'s>> {
             None => name.clone(),
         };
         let mut detached = false;
-        if let Stmt::FnDef { template_params, params, decorators, .. } = def {
-            let cast = class_name.is_some() && name == "__cast__" && !template_params.is_empty();
-            // 最上位のテンプレートは関数の値を作らないので数えない（読み込む側の `exec_fn_def` と同じ）
-            if class_name.is_some() || template_params.is_empty() {
-                let nth = seen.entry(name).or_default();
-                detached = overloads.contains(name.as_str()) || !decorators.is_empty() || params.iter().any(|p| p.variadic) || cast;
-                if detached {
-                    symbol = detached_symbol(&symbol, *nth);
-                }
-                *nth += 1;
+        let (Stmt::FnDef { template_params, .. } | Stmt::GenDef { template_params, .. }) = def else { continue };
+        // 最上位のテンプレートは関数の値を作らないので数えない（読み込む側の `exec_fn_def` / `exec_gen_def` と同じ）
+        if class_name.is_some() || template_params.is_empty() {
+            let nth = seen.entry(name).or_default();
+            detached = overloads.contains(name.as_str());
+            if let Stmt::FnDef { params, decorators, .. } = def {
+                let cast = class_name.is_some() && name == "__cast__" && !template_params.is_empty();
+                detached |= !decorators.is_empty() || params.iter().any(|p| p.variadic) || cast;
             }
+            if detached {
+                symbol = detached_symbol(&symbol, *nth);
+            }
+            *nth += 1;
         }
         let shown = match class_name {
             Some(c) => format!("{c}.{name}"),
@@ -1917,7 +1912,7 @@ struct EligibleFn<'a> {
     return_type: Option<&'a str>,
     body:        &'a [Stmt],
     is_gen:      bool,
-    /// 持ち上げた入れ子の `fn`（2-24）: `.arc` の公開の表に載せない（VM からは呼ばない）
+    /// `.arc` の公開の表に載せない（持ち上げた入れ子の関数・名前では決まらない定義・関数の値を通して呼ぶ `gen`）
     internal:    bool,
 }
 
@@ -2035,10 +2030,9 @@ fn mangle_ir_symbols<'s>(ir: String, symbols: impl Iterator<Item = &'s str>) -> 
 /// （最上位 × クラス本体 の 2 通り × `fn` / `gen` の 2 通り）。
 /// **4 つで違うのはシンボルをクラス修飾するかだけ**なので、判定はここに集約する。
 ///
-/// ⚠ `fn` と `gen` で本当に違うのは 3 点だけ:
-/// ① 適格判定（`body_eligible` / `body_eligible_gen`）
-/// ② `is_abstract` は `fn` にしか無い
-/// ③ `gen` は戻り値注釈を見ない（`return_type: None` で交差型検査も `None`）。
+/// ⚠ `fn` と `gen` で本当に違うのは 2 点だけ:
+/// ① `is_abstract` は `fn` にしか無い
+/// ② `gen` は戻り値注釈を見ない（`return_type: None` で交差型検査も `None`）。
 fn eligible_fn<'a>(
     unit: &Unit<'a>,
     fns: &HashMap<String, &[Param]>,
@@ -2073,7 +2067,7 @@ fn eligible_fn<'a>(
             if !template_params.is_empty() {
                 return Err(Some(FnOutcome::Template));
             }
-            body_eligible_gen(body, &mut EligScope::new(params, body, fns, globals)).map_err(why)?;
+            body_eligible(body, &mut EligScope::new(params, body, fns, globals).with_frame(frame)).map_err(why)?;
             Ok(EligibleFn {
                 symbol: unit.symbol.clone(),
                 orig_name: name,
@@ -2082,7 +2076,7 @@ fn eligible_fn<'a>(
                 return_type: None,
                 body,
                 is_gen: true,
-                internal: false,
+                internal: true,
             })
         }
         _ => Err(None),
@@ -2205,8 +2199,9 @@ fn generate_llvm_module_with(
     src_file: &str,
     report: &mut Vec<FnStatus>,
 ) -> Option<(String, Vec<FnExport>)> {
-    // 生成コードに専用の経路が無い形は、写しの上で先に書き直しておく（full_compile_plan.md 5-5・5-6・`for_mut.rs`・`forms.rs`・`distinct_names.rs`）
+    // 生成コードに専用の経路が無い形は、写しの上で先に書き直しておく（full_compile_plan.md 5-5・5-6・`tasks.rs`・`for_mut.rs`・`forms.rs`・`distinct_names.rs`）
     let mut lowered = stmts.to_vec();
+    tasks::lower(&mut lowered);
     for_mut::lower(&mut lowered);
     let sites = forms::lower(&mut lowered, stmts, annotations);
     distinct_names::lower(&mut lowered, &sites);
@@ -2260,7 +2255,7 @@ fn generate_lowered<'s>(
         })
         .collect();
     for u in top_units.values().chain(class_units.iter().flatten()) {
-        if let Stmt::FnDef { params, body, .. } = u.def {
+        if let Stmt::FnDef { params, body, .. } | Stmt::GenDef { params, body, .. } = u.def {
             frames.insert(u.def as *const Stmt, lift::analyze(&u.symbol, params, body, &env));
         }
     }
@@ -2281,7 +2276,6 @@ fn generate_lowered<'s>(
     let mut eligible: Vec<EligibleFn> = Vec::new();
     // 関数 1 つを判定し、対象なら `eligible` に足して、結果を `report` に書く（5-1）
     let mut judge = |u: &Unit<'s>, eligible: &mut Vec<_>, report: &mut Vec<FnStatus>| {
-        // `gen` の中は解析しない（5-7）
         let frame = frames.get(&(u.def as *const Stmt)).map_or(Ok(None), frame_ref);
         let mut nested = Vec::new();
         let outcome = match eligible_fn(u, &plain_fns, &globals, frame) {
@@ -2344,7 +2338,7 @@ fn generate_lowered<'s>(
     for (k, e) in init.eligible_fns(&init_ok) {
         push_with_nested(&mut eligible, e, init_frames[k].as_ref().ok().and_then(Option::as_ref), &mut tables);
     }
-    let cells::Tables { calls: lifted_calls, frames: cell_frames, rows: closure_rows } = tables;
+    let cells::Tables { calls: lifted_calls, frames: cell_frames, rows: closure_rows, task_rows } = tables;
     let cell_frames = std::rc::Rc::new(cell_frames);
     // セルか関数の値を持つ関数は、仮引数を受け取る形を変えない（下の候補の判定は、入れ子の関数の中の使い方を見ない）
     let plain_frame = |f: &&EligibleFn| !cell_frames.contains_key(&f.symbol);
@@ -2800,6 +2794,7 @@ fn generate_lowered<'s>(
     // モジュールのクラスの型記述子（3-19 の ⅲ）。名前の文字列は `str_globals` に入るので、それより先に作る
     let class_descs = class_descs::class_descs_ir(&mut ctx, cfg!(target_os = "windows"));
     let closures_ir = cells::rows_ir(&closure_rows, |n| ctx.str_const(n.as_bytes()), cfg!(target_os = "windows"));
+    let tasks_ir = tasks::rows_ir(&task_rows, |n| ctx.str_const(n.as_bytes()));
     let init_ir = init.body_ir(&init_ok, |label| ctx.str_const(label.as_bytes()), cfg!(target_os = "windows"));
     let global_names: Vec<(String, usize)> = globals.names().iter().map(|n| (ctx.str_const(n.as_bytes()), n.len())).collect();
 
@@ -2810,6 +2805,7 @@ fn generate_lowered<'s>(
     module.push_str(&src_names::src_names_ir(&ctx.src_names, cfg!(target_os = "windows")));
     module.push_str(&globals.table_ir(&global_names, cfg!(target_os = "windows")));
     module.push_str(&closures_ir);
+    module.push_str(&tasks_ir);
     module.push_str(&ctx.fn_defs);
     module.push_str(&init_ir);
     // 確保と解放の関数（3-23）は `str` のボックスを放す `@_ar_text_drop`（`text_ops`）を使うので、先に求める
@@ -2825,6 +2821,7 @@ fn generate_lowered<'s>(
     module.push_str(&heap_fns);
     module.push_str(&coll_inline::coll_helpers(&ctx.fn_defs));
     module.push_str(&self_rewind::rewind_helpers(&ctx.fn_defs));
+    module.push_str(gens::coroutine_helpers(&ctx.fn_defs));
 
     let exports: Vec<FnExport> = eligible.iter()
         .filter(|f| !f.internal)
@@ -2848,6 +2845,7 @@ mod call_args;
 mod context;
 mod lift;
 mod cells;
+mod tasks;
 mod distinct_names;
 mod for_mut;
 mod forms;
@@ -2899,6 +2897,7 @@ pub(crate) use cb_census::cb_failure_kinds;
 mod expr;
 mod stmt;
 mod function;
+pub(crate) mod gens;
 
 #[cfg(test)]
 mod tests;

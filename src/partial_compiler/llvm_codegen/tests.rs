@@ -4033,28 +4033,26 @@ fn mut_capture(let n: int) -> int:
     assert_eq!(names, ["add", "outer", "shadow", "rec", "as_value", "mut_capture"]);
 }
 
-/// 溜めてから回す `gen` と `loop_yield`（speed_plan.md 2-17）: 数はボックスに入れずに足し、足すことで反復ごとの巻き戻しが要るループにしない。
+/// `loop_yield`（speed_plan.md 2-17）: 数はボックスに入れずに足し、足すことで反復ごとの巻き戻しが要るループにしない。
 #[test]
 fn accumulation_pushes_nothing() {
     let src = "\
-gen counts(let n: int) -> int:
+fn counts(let n: int) -> list[int]:
     mut i = 0
-    while i < n:
-        yield i
+    let out = while i < n ->list[int]:
+        loop_yield i
         i += 1
+    return out
 
 fn doubled(let xs: list[int]) -> list[int]:
     let out = for x in xs ->list[int]:
         loop_yield x * 2
     return out
 
-gen names(let n: int) -> str:
-    for i in range(n):
-        yield \"x\"
-
-gen same(let s: str, let n: int) -> str:
-    for i in range(n):
-        yield s
+fn same(let s: str, let n: int) -> list[str]:
+    let out = for i in range(n) ->list[str]:
+        loop_yield s
+    return out
 ";
     let tokens = Lexer::new(src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
@@ -4072,12 +4070,74 @@ gen same(let s: str, let n: int) -> str:
         // 反復の終わりに残す値の巻き戻し（`compact_many`）が無い（`for` の見出しの、低速パスを通ったときだけの巻き戻しは別）
         assert_eq!(count(f, super::CB_COMPACT_MANY), 0, "{f}: no per-round rewind");
     }
-    // ほかの値は共有して足す（戻り値は使わず、領域へ書き直さない。反復ごとの巻き戻しは毎回作る一時の文字列のため）
-    assert_eq!(count("names", super::CB_LIST_APPEND), 1);
     // 何も積まない溜め方（引数をそのまま）は、反復ごとの巻き戻しが要らない
     assert_eq!(count("same", super::CB_COMPACT_MANY), 0);
-    // 溜め先の領域へ書くのは、作ったときの 1 回だけ
-    assert_eq!(body("names").iter().filter(|l| l.starts_with("  store i64") && l.ends_with("ptr %_gen_list")).count(), 1);
+}
+
+/// `gen` はコルーチンになり、`yield` のたびに 1 つの値を渡して止まる（full_compile_plan.md 5-7・D-15）。値を溜めない。
+#[test]
+fn a_generator_is_a_coroutine() {
+    let src = "\
+gen counts(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        yield i
+        i += 1
+
+fn total(let n: int) -> int:
+    let k = n
+    gen up() -> int:
+        yield k
+    mut t = 0
+    for v in counts(n):
+        t += v
+    for v in up():
+        t += v
+    return t
+";
+    let (ir, report) = module_ir_and_report(src);
+    let ir = ir.expect("eligible functions");
+    assert!(report.iter().all(|(_, o)| matches!(o, super::FnOutcome::Native | super::FnOutcome::NestedNative)), "{report:?}");
+    let start = ir.find("void @counts_gen(ptr %args, i32 %_n, ptr %_gs) presplitcoroutine {").expect("the generator entry");
+    let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+    // 止まるのは `yield` だけ（入口は最初の `yield` まで進む）
+    assert_eq!(body.iter().filter(|l| l.contains("@llvm.coro.suspend(")).count(), 1);
+    assert!(!body.iter().any(|l| l.contains(&format!("i32 {}", super::CB_LIST_PUSH_NUM)) && l.contains("%ArCallbacks")), "nothing is collected");
+    // 溜めて返す入口は無い
+    assert!(!ir.contains("@counts_tl(") && !ir.contains("@counts_impl("));
+
+    // clang 21 までは `llvm.coro.end` が `i1` を返す
+    let old = super::gens::with_old_coro_end(&ir).expect("a coroutine");
+    assert!(old.contains("declare i1 @llvm.coro.end(") && old.contains("%_gce = call i1 @llvm.coro.end("));
+    assert!(!old.contains("void @llvm.coro.end("));
+    assert!(super::gens::with_old_coro_end("define void @f() {\nret void\n}").is_none());
+}
+
+/// 非同期タスクの本体は、使う外の変数を仮引数に取る内部の関数になり、行（`@_ar_task`）で送る（full_compile_plan.md 5-7・D-15）。
+#[test]
+fn an_async_body_is_a_function_with_a_row() {
+    let src = "\
+mut g: int = 1
+
+fn run(let n: int, mut xs: list[int]) -> Any:
+    mut mng = AsyncManager(1)
+    let unused = 5
+    mng <- async->int:
+        xs.append(n)
+        block_return n + g
+    mng.wait_for_finish()
+    return mng.results
+";
+    let (ir, report) = module_ir_and_report(src);
+    let ir = ir.expect("eligible functions");
+    assert!(report.iter().all(|(_, o)| !matches!(o, super::FnOutcome::Interpreted(_) | super::FnOutcome::TopInterpreted(_))), "{report:?}");
+    let row = ir.lines().find(|l| l.starts_with("@_ar_task0 =")).expect("the row of the task");
+    assert!(row.contains("run$async.0_tl"), "{row}");
+    // 使う名前だけを渡す
+    for name in ["n", "xs", "g"] {
+        assert!(ir.contains(&format!("c\"{name}\"")) || ir.contains(&format!("c\"{name}\\00\"")), "{name}");
+    }
+    assert!(!row.contains("unused") && !ir.contains("c\"unused"), "a name the task does not use");
 }
 
 /// ガード付きのメソッド呼び出し（object_memory_plan.md 3-1 の ⅱ）: レシーバの変数のブロックが取れていれば、バイト 8〜15（クラスの型記述子）を
@@ -6473,7 +6533,7 @@ trait Named:
         ("bump".to_string(), FnOutcome::Native),
         ("nested".to_string(), FnOutcome::Native),
         ("nested.<locals>.add".to_string(), FnOutcome::NestedNative),
-        ("nested.<locals>.up".to_string(), FnOutcome::NestedInterpreted("a nested `gen`".to_string())),
+        ("nested.<locals>.up".to_string(), FnOutcome::NestedNative),
         ("lifted".to_string(), FnOutcome::Native),
         ("lifted.<locals>.add".to_string(), FnOutcome::NestedNative),
         ("twice".to_string(), FnOutcome::Template),

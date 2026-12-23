@@ -242,3 +242,5 @@ native gate/ffi/test_modules/module_toplevel_shadow.ar
 native gate/ffi/test_modules/native_py_refcounts_module.ar
 native gate/ffi/test_modules/native_forms_module.ar
 native gate/ffi/test_modules/native_c_out_param_module.ar
+native gate/ffi/test_modules/native_generators_module.ar
+native gate/ffi/test_modules/native_async_module.ar

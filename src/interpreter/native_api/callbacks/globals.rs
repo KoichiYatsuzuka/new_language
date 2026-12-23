@@ -26,7 +26,7 @@ pub(super) fn current_interp<'a>(what: &str) -> Option<&'a mut Interpreter> {
 }
 
 /// `globals_block`: DLL の表 `table`（`ar_globals`）のモジュールの、最上位の変数の置き場の先頭。
-pub(super) extern "C" fn ar_globals_block(table: *const i64) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_globals_block(table: *const i64) -> *mut u64 {
     let Some(interp) = current_interp("looking up the module variables") else { return std::ptr::null_mut() };
     match interp.global_block_of(table as usize) {
         Some(p) => p,
@@ -42,7 +42,7 @@ pub(super) extern "C" fn ar_globals_block(table: *const i64) -> *mut u64 {
 /// `save` は代入する式を評価する前のアリーナの高さ（`arena_save`）。それより上のハンドルは評価の途中の一時の値なので、共有の判定
 /// （`Interpreter::reassign_copy`・VM の `CopyForAssign` と同じ）で持ち手に数えない。負なら写さない（数・文字列・作りたての列）。`fresh` が 0 でなければ、`h` は作りたての値のハンドルで、`save` より下にあっても
 /// （呼び出しの後の詰め直し）一時の値として扱う。
-pub(super) extern "C" fn ar_store_global(cell: *mut u64, name_ptr: *const u8, name_len: i32, h: i64, save: i64, fresh: i32) {
+pub(super) extern "C-unwind" fn ar_store_global(cell: *mut u64, name_ptr: *const u8, name_len: i32, h: i64, save: i64, fresh: i32) {
     let name = global_name(name_ptr, name_len);
     let Some(interp) = current_interp(name) else { return };
     // SAFETY: 生成コードが渡すのは置き場のセル
@@ -82,7 +82,7 @@ pub(super) fn assigned_value(interp: &mut Interpreter, old: &Value, h: i64, save
 }
 
 /// `freeze_global`: 最上位の変数 `name` の `freeze`。
-pub(super) extern "C" fn ar_freeze_global(name_ptr: *const u8, name_len: i32) {
+pub(super) extern "C-unwind" fn ar_freeze_global(name_ptr: *const u8, name_len: i32) {
     let name = global_name(name_ptr, name_len);
     let Some(interp) = current_interp(name) else { return };
     if let Err(e) = interp.freeze_global(name) {

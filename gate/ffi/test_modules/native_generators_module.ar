@@ -1,0 +1,168 @@
+# native_generators_module.ar — 機械語の `gen`（full_compile_plan.md 5-7・D-15）。native_generators.ar が読む。
+#
+# `gen` は `yield` のたびに 1 つの値を渡して止まる（以前の機械語は、値を全部リストに溜めてから渡していた）。
+
+mut log: list[str] = []
+
+fn reset() -> None:
+    log = []
+
+gen count(n: int) -> int:
+    mut i = 0
+    while i < n:
+        log.append("step " + str(i))
+        yield i
+        i += 1
+
+gen forever() -> int:
+    mut i = 0
+    while True:
+        yield i
+        i += 1
+
+gen mixed(s: str) -> Any:
+    yield 1
+    yield 2.5
+    yield True
+    yield None
+    yield s
+    yield s + "!"
+    yield [1, 2]
+    yield (1, s)
+
+gen floats(xs: list[float]) -> float:
+    mut acc = 0.0
+    for x in xs:
+        acc += x
+        yield acc
+
+gen tryer(name: str) -> int:
+    try:
+        yield 1
+        yield 2
+    finally:
+        log.append("finally " + name)
+
+gen swallow() -> int:
+    try:
+        yield 1
+    except GeneratorExit:
+        log.append("exit swallowed")
+
+gen ignore() -> int:
+    try:
+        yield 1
+    except GeneratorExit:
+        yield 9
+
+gen failing(xs: list[int]) -> int:
+    for x in xs:
+        if x == 3:
+            raise ValueError("three")
+        yield x * 2
+
+gen in_handler() -> str:
+    try:
+        raise KeyError("k")
+    except KeyError as e:
+        yield "first"
+        yield str(e)
+        raise
+
+# 止まっている間に外側の `except` の例外が入れ替わらない
+fn keeps_outer_exception() -> list[str]:
+    mut out: list[str] = []
+    try:
+        raise ValueError("outer")
+    except ValueError as e:
+        mut g = in_handler()
+        out.append(next(g))
+        out.append(next(g))
+        try:
+            next(g)
+        except KeyError as k:
+            out.append("raised " + str(k))
+        try:
+            raise
+        except ValueError as v:
+            out.append("again " + str(v))
+    return out
+
+class Box:
+    public:
+    mut items: list[str]
+    mut n: int
+    fn __init__(mut self) -> None:
+        self.items = ["p", "q"]
+        self.n = 0
+    gen walk(self) -> str:
+        for s in self.items:
+            yield s
+            yield str(self.n)
+    gen bump(mut self, k: int) -> int:
+        for i in range(k):
+            self.n += 1
+            yield self.n
+
+# 入れ子の `gen`: 外の `let` は写し、`mut` は共有する
+gen outer_nested(n: int) -> int:
+    let base = n * 10
+    mut total = 0
+    gen inner(k: int) -> int:
+        for i in range(k):
+            total += 1
+            yield base + i
+    fn helper(x: int) -> int:
+        total += 100
+        return x + total
+    for v in inner(n):
+        yield v
+    yield total
+    for v in inner(2):
+        yield helper(v)
+
+fn returns_gen(n: int) -> Any:
+    mut state = 0
+    gen inner() -> int:
+        for i in range(n):
+            state += i
+            yield state
+    return inner
+
+gen with_static() -> int:
+    static mut calls = 0
+    calls += 1
+    yield calls
+    calls += 10
+    yield calls
+
+gen defaults(a: int, b: int = 7, c: str = "z") -> Any:
+    yield a
+    yield b
+    yield c
+
+gen rest(let ...: int) -> int:
+    if local::args is not None:
+        for x in local::args:
+            yield x
+
+gen rec(n: int) -> int:
+    if n > 0:
+        yield n
+        for x in rec(n - 1):
+            yield x
+
+gen each[T](xs: list[T]) -> T:
+    for x in xs:
+        yield x
+
+fn loops() -> int:
+    mut t = 0
+    for a in count(4):
+        for b in count(a):
+            if b == 2:
+                break
+            t += a * 10 + b
+    for s in each[str](["x", "yy"]):
+        t += len(s)
+    return t

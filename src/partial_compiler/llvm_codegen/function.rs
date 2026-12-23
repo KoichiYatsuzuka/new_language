@@ -1,14 +1,13 @@
-// llvm_codegen/function.rs — 関数単位の LLVM IR 出力: emit_fn / emit_fn_fast / emit_fn_typed / emit_gen_fn。
+// llvm_codegen/function.rs — 関数単位の LLVM IR 出力: emit_fn / emit_fn_fast / emit_fn_typed（`gen` は `gens.rs`）。
 
 use crate::ast::{Param, Stmt};
 use super::*;
 use super::status_ret::{st_ty, status_call_lines, wrap_status_rets};
 
 impl<'a> GenCtx<'a> {
-    pub(super) fn emit_fn(&mut self, name: &str, params: &[Param], ret_ann: Option<&str>, body: &[Stmt]) {
-        let ret_ty = ann_ty(ret_ann);
-
-        // Reset per-function state
+    /// 関数 1 つの本体を出し始める: 関数ごとの状態を空にし、変数の表を作る。`framed` なら、値をポインタで持つローカルの候補を作らない
+    /// （入れ子の関数が変数を捕まえる関数と、中断する `gen`）。
+    pub(super) fn begin_body(&mut self, name: &str, params: &[Param], body: &[Stmt], framed: bool) {
         self.alloca_buf.clear();
         self.code_buf.clear();
         self.view_iters.clear();
@@ -19,9 +18,7 @@ impl<'a> GenCtx<'a> {
         self.locals.clear();
         // 持ち上げた入れ子の `fn` の呼び出しを引く鍵（2-24・`lifted_call`）
         self.lift_fn = name.to_string();
-        // セルか関数の値を持つ関数（5-5・`cells.rs`）: 値をポインタで持つ形は、入れ子の関数の中の使い方を見ずに決めるので使わない
         self.begin_cells(name);
-        let framed = self.is_framed(name);
         // リゾルバが AST に書いた slot 割り当てを収穫する（#11 R2-a′）。
         // codegen は採番せず、この表を権威として `Resolution::Local` 読みを slot 索引で解決する。
         self.name_to_slot = harvest_local_slots(body);
@@ -67,6 +64,14 @@ impl<'a> GenCtx<'a> {
         self.preread_fields.clear();
         self.let_fn_params.clear();
         self.fn_typed_ptr_cache.clear();
+    }
+
+    pub(super) fn emit_fn(&mut self, name: &str, params: &[Param], ret_ann: Option<&str>, body: &[Stmt]) {
+        let ret_ty = ann_ty(ret_ann);
+
+        // セルか関数の値を持つ関数（5-5・`cells.rs`）: 値をポインタで持つ形は、入れ子の関数の中の使い方を見ずに決めるので使わない
+        let framed = self.is_framed(name);
+        self.begin_body(name, params, body, framed);
         self.in_init = name.ends_with("____init__");
         // `$len` の変種（len_variant.rs）: `return e` は `len(e)` を返す
         self.len_ret = len_variant::is_len_variant(name);
@@ -965,136 +970,6 @@ call:
             self.alloca_buf, self.code_buf
         ))
     }
-
-    pub(super) fn emit_gen_fn(&mut self, name: &str, params: &[Param], body: &[Stmt]) {
-        // Reset per-function state
-        self.alloca_buf.clear();
-        self.code_buf.clear();
-        self.view_iters.clear();
-        self.begin_module_globals(params, body);
-        self.reg = 0; self.blk = 0; self.terminated = false;
-        self.locals.clear();
-        // 持ち上げた入れ子の `fn` の呼び出しを引く鍵（2-24・`lifted_call`）
-        self.lift_fn = name.to_string();
-        // リゾルバが AST に書いた slot 割り当てを収穫する（#11 R2-a′）。
-        // codegen は採番せず、この表を権威として `Resolution::Local` 読みを slot 索引で解決する。
-        self.name_to_slot = harvest_local_slots(body);
-        self.binding_mut = crate::vm::compiler::binding_mutability(params, body);
-        let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
-        self.locals_by_slot = vec![None; max_slot];
-        self.loop_stack.clear();
-        self.loop_dirty.clear();
-        self.try_stack.clear();
-        self.loop_try_depth.clear();
-        self.loop_owned_depth.clear();
-        self.owned_scopes.clear();
-        self.err_exits.clear();
-        self.cur_blk = "entry".to_string();
-        self.iter_scopes.clear();
-        self.fresh_regs.clear();
-        self.built_regs.clear();
-        self.built_blocks.clear();
-        self.owned_built.clear();
-        self.str_built.clear();
-        self.owned_build_for.clear();
-        self.set_addr_local_cands(params, body);
-        self.addr_locals.clear();
-        self.addr_lists.clear();
-        self.str_slots.clear();
-        self.dict_addrs.clear();
-        self.dict_addr_cands.clear();
-        self.char_views.clear();
-        self.read_checked_blocks.clear();
-        self.addr_param_blocks.clear();
-        self.mut_param_blocks.clear();
-        self.end_self_zero();
-        self.hoisted_texts.clear();
-        self.plain_seqs.clear();
-        self.known_num.clear();
-        self.sound_locals.clear();
-        self.handle_store_log.clear();
-        self.declared_log.clear();
-        self.ip_vars.clear();
-        self.ap_vars.clear();
-        self.fp_vars.clear();
-        self.block_stack.clear();
-
-        let param_sigs: Vec<String> = params.iter().enumerate()
-            .map(|(i, _)| format!("i64 %_h{i}"))
-            .collect();
-
-        // 仮引数の変換も失敗しうるので、その前から数える
-        let fails_at_start = self.fail_sites;
-        let overflows_at_start = self.overflow_sites;
-        for (i, p) in params.iter().enumerate() {
-            let pt = ann_ty(p.type_ann.as_deref());
-            let st = store_ty(pt);
-            let ptr = self.alloca_var(&p.name, st);
-            match pt {
-                Ty::Int   => { let r = self.call_cb(CB_TO_INT,   &[format!("i64 %_h{i}")]); self.store_val(Ty::Int,   &r, &ptr.clone()); }
-                Ty::Float => { let r = self.call_cb(CB_TO_FLOAT, &[format!("i64 %_h{i}")]); self.store_val(Ty::Float, &r, &ptr.clone()); }
-                _         => { self.store_val(Ty::Handle, &format!("%_h{i}"), &ptr.clone()); }
-            }
-        }
-
-        // Pre-allocate the accumulator list
-        let list_al = "%_gen_list".to_string();
-        self.ea(&format!("{list_al} = alloca i64, align 8"));
-        let empty = self.call_cb(CB_MAKE_LIST, &["ptr null".to_string(), "i32 0".to_string()]);
-        self.ec(&format!("store i64 {empty}, ptr {list_al}"));
-
-        // Push a block context so Stmt::Yield can append to it
-        let exit_lbl = self.fresh_blk();
-        self.block_stack.push(BlockCtx {
-            try_depth: 0,
-            result_al: list_al.clone(),
-            result_ty: Ty::Handle,
-            exit_label: exit_lbl.clone(),
-            list_al: Some(list_al.clone()),
-            iter_depth: self.iter_scopes.len(),
-            owned_depth: self.owned_scopes.len(),
-        });
-
-        self.cur_fn = name.to_string();
-        self.gen_stmts(body);
-        self.block_stack.pop();
-        // 本体が `raise` するか、`raise` しうる関数を直接呼んだ（known_bugs.md #28・`fn_fails`）。あふれ（speed_plan.md 3-15）も
-        // ここでは `fn_fails` に数える（ジェネレータの戻り値のフラグを見る呼び出しは無い）
-        if self.fail_sites > fails_at_start || self.overflow_sites > overflows_at_start {
-            self.fn_fails.insert(name.to_string());
-        }
-
-        // Return the accumulated list
-        let list_final = self.fresh_reg();
-        self.ec(&format!("{list_final} = load i64, ptr {list_al}"));
-        self.ret_handle(&list_final);
-
-        let attr = export_attr();
-        let vis = if attr.is_empty() { "" } else { attr };
-        let sig = param_sigs.join(", ");
-        self.finish_block_cache();
-        let code = wrap_status_rets(&self.code_buf, "i64");
-        self.fn_defs.push_str(&format!(
-            "\ndefine internal {} @{name}_impl({sig}) {{\nentry:\n{}{code}}}\n",
-            st_ty("i64"), self.alloca_buf
-        ));
-
-        // Public wrapper: fname_tl(ptr %args, i32 %n, ptr %out) -> i32 status
-        let n = params.len();
-        let mut wrapper = format!("\ndefine {vis}i32 @{name}_tl(ptr %args, i32 %_n, ptr %out) {{\n");
-        let mut load_args: Vec<String> = Vec::new();
-        for i in 0..n {
-            wrapper.push_str(&format!("  %_a{i} = getelementptr inbounds i64, ptr %args, i32 {i}\n"));
-            wrapper.push_str(&format!("  %_v{i} = load i64, ptr %_a{i}\n"));
-            load_args.push(format!("i64 %_v{i}"));
-        }
-        let call_args = load_args.join(", ");
-        wrapper.push_str(&status_call_lines("%_raw", "i64", &format!("@{name}_impl({call_args})")));
-        wrapper.push_str("  %_res = add i64 %_raw, 0\n");
-        wrapper.push_str(ENTRY_TAIL);
-        self.fn_defs.push_str(&wrapper);
-    }
-
 }
 
 /// 公開の入口（`_tl` / `_tlb`）が数の仮引数を変換した（`CB_TO_INT` / `CB_TO_FLOAT`・値は `%_u{i}`）後の確かめ: どれかが失敗したら本体を呼ばずに状態 1 で

@@ -113,6 +113,7 @@ impl<'a> GenCtx<'a> {
             Stmt::Static(name, value, span) => self.gen_static(stmt, name, value, span),
             // 値として持つ入れ子の関数（`cells.rs`・5-5）。直接呼ぶだけの関数は何も出さない
             Stmt::FnDef { .. } | Stmt::GenDef { .. } => self.gen_nested_def(stmt),
+            Stmt::AsyncAssign { target, .. } => self.gen_async_submit(stmt, target),
             Stmt::Freeze(name, _) if self.module_global(name).is_some() => self.gen_global_freeze(name),
             Stmt::Assign { name, value, .. } => {
                 // カーソルの `x = x.g`（3-24 の ⅻ・`cursor_locals.rs`）
@@ -660,13 +661,7 @@ impl<'a> GenCtx<'a> {
             }
 
             Stmt::Yield(expr, _) => {
-                // Inside a GenDef body compiled as eager accumulator:
-                // the outermost block_stack entry is the generator's list alloca.
-                if let Some(ctx) = self.block_stack.first().cloned() {
-                    if let Some(la) = ctx.list_al.clone() {
-                        self.emit_accumulate(&la, expr);
-                    }
-                }
+                self.gen_yield(expr);
             }
 
             Stmt::Raise { exc: Some(exc_expr), span } => {
@@ -974,7 +969,7 @@ impl<'a> GenCtx<'a> {
     ///
     /// 実行時にリストでない・要素が表のとおりでないなどで入れなければ、入口のコールバックが今までの並びを返す。
     fn pinned_loop_class(&self, target: &str, iter: &Expr, body: &[Stmt]) -> Option<String> {
-        if target == "_" || self.typed_mode || self.blk_mode {
+        if target == "_" || self.typed_mode || self.blk_mode || super::gens::body_yields(body) {
             return None;
         }
         let crate::type_check::InferredType::NamedInstance(class) = self.iter_elem_type(iter)? else { return None };
@@ -1662,7 +1657,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_done);
     }
 
-    /// `loop_yield` / `yield`（溜めてから回す `gen`）: 溜め先のリスト（領域 `la`・式やループより前に作ったもの）へ値を足す。数はボックスに入れずに
+    /// `loop_yield`: 溜め先のリスト（領域 `la`・式やループより前に作ったもの）へ値を足す。数はボックスに入れずに
     /// 足し（`CB_LIST_PUSH_NUM`）、ほかは今までどおり共有して足す（`CB_LIST_APPEND`）。どちらも何も積まないので、ループの反復ごとの巻き戻しを
     /// 要らなくする（speed_plan.md 2-17）。⚠ 以前は足すコールバックの戻り値（同じリストのハンドル）を領域へ書き直し、積んだ値として数えて
     /// いたので、溜めるループが毎回アリーナを巻き戻していた。

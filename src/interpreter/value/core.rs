@@ -318,7 +318,7 @@ pub(crate) fn copy_fn_value(rc: &FnValue, keep_return_type: bool, receiver: fn(&
     FnValue {
         native: Default::default(),
         capture_plan: Default::default(),
-        closure: None,
+        closure: rc.closure.as_deref().cloned().map(Rc::new),
         globals: rc.globals,
         owner_class: rc.owner_class.as_ref().map(|c| c.deep_clone_rc()),
         name: rc.name.clone(),
@@ -385,6 +385,7 @@ impl ThreadCopy for GeneratorFnValue {
             captured_env: deep_clone_captured_env(&self.captured_env),
             qualname: self.qualname.as_deref().map(Rc::from),
             group: self.group.as_ref().map(deep_clone_group),
+            closure: self.closure.as_deref().cloned().map(Rc::new),
         }
     }
 }

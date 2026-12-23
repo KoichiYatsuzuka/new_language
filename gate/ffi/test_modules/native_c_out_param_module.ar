@@ -1,6 +1,7 @@
 # native_c_out_param_module.ar — コンパイル済みコードから呼ぶ C の関数が、書き込みポインタの引数へ書いた値（full_compile_plan.md 5-6・
 # open_bugs.md #134）。gate/ffi/native_c_out_param.ar が読む
 import[cpp-lib] .vec_math as vm
+import[cpp-dll] .ffi_probe as fp
 
 fn norm_local(let v: V3) -> list[Any]:
     mut m: float = 0.0
@@ -54,3 +55,23 @@ fn not_c() -> float:
     let g = grow
     g(m)
     return m
+
+# `async` の本体の中（5-7）: 本体の変数と、渡された変数（書いた値はタスクの中だけで見える）
+fn norm_task(let v: V3) -> Any:
+    mut given: float = 0.0
+    mut mng = AsyncManager(1)
+    mng <- async->Any:
+        mut own: float = 0.0
+        vm.v3_norm(v, own)
+        vm.v3_norm(v, given)
+        block_return [own, given]
+    mng.wait_for_finish()
+    return (mng.results, mng.error_list, given)
+
+mut own_tasks = AsyncManager(1)
+own_tasks <- async->Any:
+    mut own = bytes(8)
+    fp.fp_fill(own, 8)
+    block_return own[0:6].decode()
+own_tasks.wait_for_finish()
+let own_filled = own_tasks.results

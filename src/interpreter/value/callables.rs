@@ -84,9 +84,9 @@ impl Value {
 }
 
 /// 入れ子の関数の機械語の本体（full_compile_plan.md 5-5）。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct NativeClosure {
-    /// 入口（`native_api::TlEntry`）。引数は宣言の順の仮引数と、その後ろに `captures`
+    /// 入口（`fn` は `native_api::TlEntry`、`gen` は `native_api::gen_frames` の `GenEntry`）。引数は宣言の順の仮引数と、その後ろに `captures`
     pub entry: usize,
     /// 仮引数の後ろに渡す、捕まえた名前（`captured_env` から引く）
     pub captures: Vec<String>,
@@ -138,6 +138,8 @@ pub struct GeneratorFnValue {
     pub qualname: Option<Rc<str>>,
     /// 続けて定義した入れ子の関数の組（[`FnValue::group`] と同じ・name_scope_plan.md の 3-3）。
     pub group: Option<Rc<FnGroup>>,
+    /// 機械語の本体（[`FnValue::closure`] と同じ。入口は `native_api::gen_frames` が呼ぶ）。`None` なら VM が走らせる
+    pub closure: Option<Rc<NativeClosure>>,
 }
 
 
@@ -154,18 +156,10 @@ pub struct TemplateGenFnValue {
 
 
 /// 中断しているジェネレータ本体（bug_fix.md B13）。
-///
-/// ⚠⚠ **共有スタックは使えない**。中断中もオペランドスタックを保持するので、
-/// `buf` を自前で持つ（CPython が `gi_iframe` に記憶域を持つのと同じ理由）。
 pub struct GenProducer {
     /// ジェネレータ関数名。トレースバックと**デバッガの呼び出し深さ**に使う。
     pub(crate) name: String,
-    /// 本体のチャンク。
-    pub(crate) chunk: std::rc::Rc<crate::vm::Chunk>,
-    /// **自前の** ローカル＋オペランドスタック。
-    pub(crate) buf: Vec<Value>,
-    /// 再開位置・例外ハンドラ・セル表。
-    pub(crate) frame: crate::vm::run::Frame,
+    pub(crate) body: GenBody,
     /// メソッドのときの所属クラス（再開のたび入口のクラスの文脈〔`Interpreter::enter_class`〕を張り直す）。
     pub(crate) self_class: Option<std::rc::Rc<super::ClassValue>>,
     /// 定義したモジュールの大域（再開のたびに張り直す・[`FnValue::globals`]）。
@@ -193,12 +187,26 @@ impl Drop for GenLink {
     }
 }
 
+/// 中断している本体の持ち方。
+pub(crate) enum GenBody {
+    /// ⚠⚠ **共有スタックは使えない**。中断中もオペランドスタックを保持するので、`buf` を自前で持つ（CPython が `gi_iframe` に記憶域を持つ
+    /// のと同じ理由）。
+    Vm {
+        chunk: std::rc::Rc<crate::vm::Chunk>,
+        /// **自前の** ローカル＋オペランドスタック。
+        buf: Vec<Value>,
+        /// 再開位置・例外ハンドラ・セル表。
+        frame: crate::vm::run::Frame,
+    },
+    /// 機械語の本体（full_compile_plan.md 5-7）
+    #[cfg(feature = "native")]
+    Native(crate::interpreter::native_api::gen_frames::NativeGen),
+}
+
 // ⚠ `Chunk` は `Debug` を実装しないので手書きする。
 impl std::fmt::Debug for GenProducer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GenProducer")
-            .field("ip", &self.frame.ip)
-            .finish()
+        f.debug_struct("GenProducer").field("name", &self.name).finish()
     }
 }
 
@@ -1263,7 +1271,7 @@ impl ClassValue {
                         Rc::new(FnValue {
                             native: Default::default(),
                             capture_plan: Default::default(),
-                            closure: None,
+                            closure: rc.closure.as_deref().cloned().map(Rc::new),
                             globals: rc.globals,
                             // クラスのメソッドは `owner_class` を持たない（`self` か呼び出したクラスが文脈）。
                             owner_class: None,
@@ -1301,6 +1309,7 @@ impl ClassValue {
                         captured_env: deep_clone_captured_env(&rc.captured_env),
                         qualname: rc.qualname.as_deref().map(Rc::from),
                         group: None,
+                        closure: rc.closure.as_deref().cloned().map(Rc::new),
                     }),
                 )
             })

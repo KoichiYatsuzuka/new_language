@@ -98,8 +98,17 @@ pub(super) struct TaskEnv {
 struct SendableEnv(TaskEnv);
 unsafe impl Send for SendableEnv {}
 
-/// スレッド境界を越えてタスク本体の AST を送るためのラッパー。
-struct SendableBody(Vec<Stmt>);
+/// タスクの本体。
+pub(crate) enum TaskBody {
+    /// VM が走らせる構文木（送るために作り直したもの）
+    Ast(Vec<Stmt>),
+    /// 機械語の関数（full_compile_plan.md 5-7）
+    #[cfg(feature = "native")]
+    Native(crate::interpreter::native_api::callbacks::tasks::NativeTask),
+}
+
+/// スレッド境界を越えてタスクの本体を送るためのラッパー。
+struct SendableBody(TaskBody);
 unsafe impl Send for SendableBody {}
 
 // ---------------------------------------------------------------------------
@@ -108,7 +117,7 @@ unsafe impl Send for SendableBody {}
 
 /// ペンディング状態の非同期タスク（本体とキャプチャ済み環境を保持）。
 struct AsyncTask {
-    body: Vec<Stmt>,
+    body: TaskBody,
     env: TaskEnv,
 }
 
@@ -199,7 +208,7 @@ impl AsyncManagerData {
     /// 新しいタスクを登録し、スレッドスロットが空いていれば即座に実行を開始する。
     pub(super) fn add_task(
         &mut self,
-        body: Vec<Stmt>,
+        body: TaskBody,
         env: TaskEnv,
     ) {
         if env.vars.iter().any(|(_, v, _)| matches!(v, Value::PyObject(_))) {
@@ -353,7 +362,7 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
 
 /// スレッド内でタスク本体を実行し、結果またはエラーを `ThreadResult` として返す。
 fn run_task(
-    body: Vec<Stmt>,
+    body: TaskBody,
     mut env: TaskEnv,
     abort: Arc<AtomicBool>,
 ) -> ThreadResult {
@@ -398,6 +407,18 @@ fn run_task(
     interp.protocols = env.protocols;
     let env = env.vars;
 
+    let body = match body {
+        TaskBody::Ast(stmts) => stmts,
+        #[cfg(feature = "native")]
+        TaskBody::Native(task) => {
+            let result = task.run(&mut interp, &env);
+            let result = finish_task(&mut interp, result);
+            drop(env);
+            crate::interpreter::value::clear_own_statics();
+            return result;
+        }
+    };
+
     // ── VM 経路（#32）──────────────────────────────────────────────────────
     // タスク本体は「値を返すブロック式」なので `compile_async_body` で Chunk 化する。
     // これが無いと**本体の文は全部ツリーウォーク**で、本体に直接書いたループが
@@ -406,7 +427,7 @@ fn run_task(
     // ⚠ worker は `Interpreter::new()` なので**型注釈を引き継げない**
     // （`AstAnnotations` は `Rc` ベースで `Send` でない）。空の注釈でコンパイルするので
     // 型特化 op は乗らないが、注釈は意味論の根拠ではない（#15e）ので結果は変わらない。
-    let capture_names: Vec<String> = env.iter().map(|(n, _, _)| n.clone()).collect();
+    let capture_names: Vec<(String, bool)> = env.iter().map(|(n, _, m)| (n.clone(), *m)).collect();
     let chunk = crate::vm::compile_async_body(&body, interp.annotations.clone(), &capture_names);
     if let Some(chunk) = chunk {
         let mut buf: Vec<Value> = vec![Value::None; chunk.n_locals];

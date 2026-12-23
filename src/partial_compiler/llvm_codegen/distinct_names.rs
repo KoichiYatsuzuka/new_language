@@ -173,6 +173,14 @@ impl rewrite::Rewriter for Find<'_> {
         self.frames.pop();
     }
 
+    fn enter_task(&mut self, _body: &[Stmt]) {
+        self.enter_frame();
+    }
+
+    fn leave_task(&mut self) {
+        self.frames.pop();
+    }
+
     fn enter_type(&mut self, _def: &Stmt) {
         self.next_type = true;
     }

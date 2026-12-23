@@ -1,0 +1,190 @@
+# native_async_module.ar — 機械語の関数の中の `mng <- async`（full_compile_plan.md 5-7・D-15）。native_async.ar が読む。
+
+mut counter = 5
+mut shared: list[int] = [1]
+const K = 3
+
+fn twice(x: int) -> int:
+    return x * 2
+
+gen squares(n: int) -> int:
+    for i in range(n):
+        yield i * i
+
+fn submits(n: int) -> Any:
+    mut mng = AsyncManager(3)
+    let base = 10
+    for i in range(n):
+        mng <- async->int:
+            block_return twice(i) + base
+    mng.wait_for_finish()
+    return mng.results
+
+# `mut` は中身を共有し、束縛し直しは伝わらない
+fn shares() -> Any:
+    mut mng = AsyncManager(1)
+    mut xs: list[int] = []
+    let ys: list[int] = [1, 2]
+    mut n = 3
+    mng <- async->None:
+        xs.append(7)
+        n = 99
+        xs.append(n)
+        xs.append(len(ys))
+    mng.wait_for_finish()
+    return (xs, n)
+
+# 大域の `mut` はタスクの写し（`let` / `const` はそのまま読む）
+fn globals_in_task() -> Any:
+    mut mng = AsyncManager(1)
+    mng <- async->Any:
+        counter += 10
+        fn inner() -> int:
+            counter += 1
+            return counter
+        let a = inner()
+        shared.append(counter)
+        block_return (counter, a, twice(K))
+    mng.wait_for_finish()
+    return (mng.results, mng.error_list, counter, shared)
+
+# 入れ子の関数も捕まえる `mut` の変数・入れ子の関数の中から送る
+fn captured_names() -> Any:
+    mut count = 0
+    mut xs: list[int] = []
+    mut mng = AsyncManager(1)
+    fn bump(by: int) -> None:
+        count += by
+        xs.append(count)
+        mng <- async->int:
+            xs.append(100)
+            block_return count + by
+    bump(1)
+    bump(2)
+    mng <- async->int:
+        block_return count
+    mng.wait_for_finish()
+    return (mng.results, mng.error_list, xs, count)
+
+fn flow(names: list[str], mut data: dict[str, int]) -> Any:
+    mut mng = AsyncManager(1)
+    for i, nm in enumerate(names):
+        mng <- async->Option[int]:
+            for k in range(10):
+                if k == i:
+                    if nm == "b":
+                        break
+                    block_return k * 10
+            data[nm] = i
+    mng.wait_for_finish()
+    return (mng.results, sorted([k for k in data.keys()]))
+
+fn errors() -> Any:
+    mut mng = AsyncManager(1)
+    let empty: list[int] = []
+    mng <- async->int:
+        block_return empty[5]
+    mng <- async->int:
+        raise ValueError("bad")
+    mng <- async->str:
+        try:
+            raise KeyError("inner")
+        except KeyError as e:
+            block_return "caught " + str(e)
+        finally:
+            shared.append(0)
+    mng <- async->int:
+        fn deep() -> int:
+            return empty[1]
+        block_return deep()
+    mng.wait_for_finish()
+    return (mng.results, mng.error_list)
+
+fn gens_in_task() -> Any:
+    mut mng = AsyncManager(2)
+    mng <- async->int:
+        mut t = 0
+        for x in squares(5):
+            t += x
+        block_return t
+    mng <- async->list[int]:
+        gen local_gen(m: int) -> int:
+            for j in range(m):
+                yield j + K
+        block_return [x for x in local_gen(3)]
+    mng <- async->Any:
+        mut inner = AsyncManager(2)
+        for i in range(3):
+            inner <- async->int:
+                block_return i * K
+        inner.wait_for_finish()
+        block_return inner.results
+    mng.wait_for_finish()
+    return mng.results
+
+gen task_in_gen(n: int) -> Any:
+    mut mng = AsyncManager(1)
+    for i in range(n):
+        mng <- async->int:
+            block_return twice(i)
+        yield i
+    mng.wait_for_finish()
+    yield mng.results
+
+class Node:
+    public:
+    static mut made: int = 0
+    mut v: int
+    fn __init__(mut self, v: int) -> None:
+        self.v = v
+        Node.made += 1
+    fn twin(self) -> Self:
+        return Self(self.v * 2)
+    fn run(mut self) -> Any:
+        mut mng = AsyncManager(1)
+        for i in range(2):
+            mng <- async->int:
+                block_return self.twin().v + i
+        mng <- async->Self:
+            block_return Self(self.v + 1)
+        mng <- async->None:
+            self.v = 77
+        mng.wait_for_finish()
+        return mng.results
+
+# 本体の中の `enum`・組み込みと同じ名前の関数・写し
+fn names_in_task() -> Any:
+    mut data = [1, 2]
+    mut mng = AsyncManager(1)
+    mng <- async->Any:
+        enum Color:
+            RED = 1
+            BLUE = 5
+        fn sorted(xs: list[int], reverse: bool = False) -> str:
+            return str(xs) + str(reverse)
+        let snap = data
+        data.append(3)
+        block_return (Color.BLUE.value, sorted([2, 1], reverse=True), snap, data)
+    mng.wait_for_finish()
+    return (mng.results, mng.error_list)
+
+fn not_a_manager() -> str:
+    let q: Any = 5
+    try:
+        q <- async->int:
+            block_return 1
+    except TypeError as e:
+        return str(e)
+    return ""
+
+# 最上位の文
+mut own = AsyncManager(1)
+own <- async->int:
+    counter += 100
+    block_return counter + twice(1)
+if K == 3:
+    let k = 4
+    own <- async->int:
+        block_return k
+own.wait_for_finish()
+let own_results = own.results

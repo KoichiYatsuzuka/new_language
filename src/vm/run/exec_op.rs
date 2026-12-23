@@ -669,7 +669,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 }
             }
             // 外れたら汎用の経路（本体は `#[cold]` の `exec_rare`・layout_plan.md 2-1）
-            exec_rare(interp, chunk, buf, base, &code[ip])?;
+            exec_rare(interp, chunk, buf, base, cells, &code[ip])?;
             return Ok(Flow::NextAfterCall);
         }
         Op::Return => return Ok(Flow::Return(buf.pop().unwrap())),
@@ -800,7 +800,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 }
             }
             // 外れたら汎用の経路（本体は `#[cold]` の `exec_rare`・layout_plan.md 2-1）
-            exec_rare(interp, chunk, buf, base, &code[ip])?;
+            exec_rare(interp, chunk, buf, base, cells, &code[ip])?;
             return Ok(Flow::NextAfterCall);
         }
         Op::LetTuple(i) => {
@@ -930,7 +930,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         | Op::FreezeVar(..)
         | Op::DictMerge
         | Op::SeqExtend) => {
-            if exec_rare(interp, chunk, buf, base, op)? {
+            if exec_rare(interp, chunk, buf, base, cells, op)? {
                 return Ok(Flow::NextAfterCall);
             }
         }

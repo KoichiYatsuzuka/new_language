@@ -8,11 +8,11 @@ use super::*;
 // arena blowup.  Without these, each call leaves ~N×ops intermediate handles
 // in the arena for the entire duration of the outermost native call.
 
-pub(super) extern "C" fn ar_arena_save() -> u64 {
+pub(super) extern "C-unwind" fn ar_arena_save() -> u64 {
     with_state(|s| s.borrow().arena.len() as u64)
 }
 
-pub(super) extern "C" fn ar_arena_compact(h: i64, saved: u64) -> i64 {
+pub(super) extern "C-unwind" fn ar_arena_compact(h: i64, saved: u64) -> i64 {
     let saved = saved as usize;
     // Special handles (None/True/False): just truncate — no arena slot.
     // ピン留めのスロット（ループ変数・`arena_store.rs`）も巻き戻しで消えない
@@ -32,7 +32,7 @@ pub(super) extern "C" fn ar_arena_compact(h: i64, saved: u64) -> i64 {
 }
 
 /// ループ本体終端で複数の生存変数ハンドルをまとめて保存点まで巻き戻す（[`compact_kept`]・1 回の STATE borrow）。
-pub(super) extern "C" fn ar_compact_many(handles_in: *const i64, n: i32, save: u64, handles_out: *mut i64) {
+pub(super) extern "C-unwind" fn ar_compact_many(handles_in: *const i64, n: i32, save: u64, handles_out: *mut i64) {
     // 残す値が無いとき生成コードは null を渡す（9-1）。null から slice は作れないので先に片づける
     if n <= 0 || handles_in.is_null() || handles_out.is_null() {
         with_state(|s| s.borrow_mut().arena.truncate(save as usize));
@@ -126,7 +126,7 @@ pub(super) fn compact_kept(arena: &mut Vec<Value>, ins: &[i64], outs: &mut [i64]
 /// `let` 仮引数へ `mut` の値を渡すときの複製（`copy_arg`・native_object_access_plan.md 1-5）。
 /// VM の `try_fast_bind` と同じ `copy_value`（`__copy__` があればそれ・無ければ凍結を解いた deep copy）。
 /// ⚠ `ar_deep_copy`（`deep_copy_value`）は `let self` 用（VM も `self` には `__copy__` を呼ばない）。
-pub(super) extern "C" fn ar_copy_arg(h: i64) -> i64 {
+pub(super) extern "C-unwind" fn ar_copy_arg(h: i64) -> i64 {
     let (has_err, val, interp_ptr) = with_state(|s| {
         let st = s.borrow();
         (st.error.is_some(), st.clone_value(h), st.interp_ptr)
@@ -155,7 +155,7 @@ pub(super) extern "C" fn ar_copy_arg(h: i64) -> i64 {
 /// そのときだけ、誰とも共有していなければ複製しない（`bind_copy_held`。数えない参照はそのスロットの 1 つ）。
 /// ⚠ 付いていないときは必ず複製する: ローカル変数のハンドルは番号で同じスロットを指し、参照を数えないので、
 ///   `if` 式などが変数のスロットをそのまま返すと共有を見抜けない。
-pub(super) extern "C" fn ar_bind_value(mode: i32, h: i64) -> i64 {
+pub(super) extern "C-unwind" fn ar_bind_value(mode: i32, h: i64) -> i64 {
     let fresh_bit = crate::interpreter::BindCopy::FRESH_BIT;
     let fresh = mode & fresh_bit != 0;
     // 作りたての値がいちばん上のスロットにあり、コピーもフリーズのフックも要らなければ、スロットのまま束縛する（speed_plan.md 2-6）
@@ -207,7 +207,7 @@ pub(super) extern "C" fn ar_bind_value(mode: i32, h: i64) -> i64 {
 /// ⚠ 生成コードが呼ぶのは、`new_h` がどの変数のスロットでもないとき（作りたての値・属性の読み）だけ。変数のスロットそのもの（`x = y`）だと、
 ///   参照カウントがスロット 1 つ分で、`y` と共有しているのを見抜けない（`ar_bind_value` の ⚠ と同じ）。参照カウントは、スロットと、ここで取り出したコピーの
 ///   2 つずつを除いて数える。
-pub(super) extern "C" fn ar_reassign_value(new_h: i64, old_h: i64) -> i64 {
+pub(super) extern "C-unwind" fn ar_reassign_value(new_h: i64, old_h: i64) -> i64 {
     let (has_err, new, old, interp_ptr) = with_state(|s| {
         let st = s.borrow();
         (st.error.is_some(), st.clone_value(new_h), st.clone_value(old_h), st.interp_ptr)
@@ -236,7 +236,7 @@ pub(super) extern "C" fn ar_reassign_value(new_h: i64, old_h: i64) -> i64 {
 /// `let x = <名前>` で名前がこの関数のローカルでないとき（`let_from_name`・1-6）。ソースの可変性は値を引いた
 /// `ar_get_global` と同じ探し方（`get_var`）で引き、VM の `StoreLocalFromIdent` と同じ `vm_let_value_from_ident`
 /// で決める（`mut` → 複製＋フリーズ・`let` → そのまま・変数でない → 複製＋フリーズ）。
-pub(super) extern "C" fn ar_let_from_name(name_ptr: *const u8, name_len: i32, h: i64) -> i64 {
+pub(super) extern "C-unwind" fn ar_let_from_name(name_ptr: *const u8, name_len: i32, h: i64) -> i64 {
     let Some(name) = native_str(name_ptr, name_len, "variable name") else { return TL_NONE };
     let name = name.to_owned();
     let (has_err, val, interp_ptr) = with_state(|s| {
@@ -259,7 +259,7 @@ pub(super) extern "C" fn ar_let_from_name(name_ptr: *const u8, name_len: i32, h:
     }
 }
 
-pub(super) extern "C" fn ar_deep_copy(h: i64) -> i64 {
+pub(super) extern "C-unwind" fn ar_deep_copy(h: i64) -> i64 {
     let val = clone_value_at(h);
     crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::LetSelf, &val, false);
     let copied = crate::interpreter::Interpreter::deep_copy_value(val);

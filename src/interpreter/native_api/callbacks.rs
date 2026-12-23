@@ -1,4 +1,4 @@
-// native_api/callbacks.rs — ネイティブ DLL へ渡す C ABI コールバック(`extern "C" fn ar_*`)群と
+// native_api/callbacks.rs — ネイティブ DLL へ渡す C ABI コールバック(`extern "C-unwind" fn ar_*`)群と
 // それらを束ねる `CALLBACKS` テーブル。全ての重い操作はインタープリタ経由でルーティングする。
 
 use crate::interpreter::{DictData, TupleData, Value};
@@ -17,6 +17,7 @@ mod blocks;
 mod owned;
 mod globals;
 pub(crate) mod closures;
+pub(crate) mod tasks;
 mod forms;
 mod module_init;
 pub(crate) mod relay;
@@ -35,9 +36,13 @@ use self::blocks::*;
 use self::owned::*;
 use self::globals::*;
 use self::closures::*;
+use self::tasks::*;
 use self::forms::*;
 // 数を数のまま受け取る入口へ渡す値の規則（`call_native_method_at`・object_memory_plan.md 3-24 の ⅳ）
 pub(super) use self::convert::{native_float_of, native_int_of};
+// 機械語の `gen` を進める側（`gen_frames.rs`）
+pub(super) use self::closures::push_gen_captures;
+pub(super) use self::construct::take_handle;
 
 /// ネイティブ側から渡された `(ptr, len)` を `&str` にする。
 ///
@@ -63,7 +68,7 @@ fn native_str<'a>(ptr: *const u8, len: i32, what: &str) -> Option<&'a str> {
     }
 }
 
-fn set_native_error(msg: String) {
+pub(super) fn set_native_error(msg: String) {
     with_state(|s| s.borrow_mut().error.set(msg));
 }
 
@@ -198,6 +203,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     link_fns: ar_link_fns,
     value_form: status::value_form,
     call_form: status::call_form,
+    async_submit: status::async_submit,
     call_method_fast_lit: status::call_method_fast_lit,
     check_py_attr: status::check_py_attr,
     iter_begin_pinned: status::iter_begin_pinned,
@@ -251,7 +257,7 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
 #[cfg(feature = "fast_alloc")]
 const OBJ_ALLOC_FNS: (Option<crate::alloc::ObjMalloc>, Option<crate::alloc::ObjFree>) = crate::alloc::OBJ_ALLOC_FNS;
 #[cfg(not(feature = "fast_alloc"))]
-const OBJ_ALLOC_FNS: (Option<unsafe extern "C" fn(usize) -> *mut std::ffi::c_void>, Option<unsafe extern "C" fn(*mut std::ffi::c_void)>) =
+const OBJ_ALLOC_FNS: (Option<unsafe extern "C-unwind" fn(usize) -> *mut std::ffi::c_void>, Option<unsafe extern "C-unwind" fn(*mut std::ffi::c_void)>) =
     (None, None);
 
 #[cfg(test)]

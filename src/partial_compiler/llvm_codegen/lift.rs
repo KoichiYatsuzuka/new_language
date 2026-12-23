@@ -9,7 +9,9 @@
 // 捕まえ方（[`CapKind`]）は VM の `nested_fn_captures` / `make_fn` と同じ: 書き換えられない名前は定義した時点の値、`for` の変数はその写し、`mut` の変数と
 // `static mut` はセルの共有、自分の名前と続けて定義した組の相手は呼び出すときに決まる値。
 //
-// ⚠ 本体を機械語にできない入れ子の関数（`gen` を含む）は、本体だけを VM が走らせる関数の値になる（[`Nested::why`]）。外の関数まで VM に残すのは、
+// 入れ子の `gen` は値としてだけ使う（呼ぶとジェネレータができる・`gens.rs`）。
+//
+// ⚠ 本体を機械語にできない入れ子の関数は、本体だけを VM が走らせる関数の値になる（[`Nested::why`]）。外の関数まで VM に残すのは、
 //   定義そのものを生成できない形（テンプレート・装飾子つき・`finally` の中）と、名前がどの束縛を指すか決められない形だけ。
 
 use std::collections::{HashMap, HashSet};
@@ -21,6 +23,7 @@ use crate::stmt_walk::StmtPart;
 use crate::type_check::{AstAnnotations, InferredType};
 
 use super::module_globals::{declared_num, ModuleGlobals};
+use super::tasks::Task;
 use super::{ann_ty, Elig, Ty};
 
 /// 入れ子の関数が名前を捕まえる形。
@@ -91,17 +94,19 @@ pub(super) struct Frame<'a> {
     /// 本体の直下の `static mut` の宣言（ブロックの中のものは VM も扱わない）
     statics: Vec<&'a Stmt>,
     pub(super) defs: Vec<Nested<'a>>,
+    /// `async` のタスク（`tasks.rs`）
+    pub(super) tasks: Vec<Task<'a>>,
 }
 
 impl Frame<'_> {
-    /// セルか関数の値を持つか（持たなければ、生成は入れ子の関数の無い関数と同じ）。
+    /// セルか関数の値かタスクを持つか（持たなければ、生成は入れ子の関数の無い関数と同じ）。
     pub(super) fn framed(&self) -> bool {
-        !self.cells.is_empty() || !self.statics.is_empty() || self.defs.iter().any(|d| d.value)
+        !self.cells.is_empty() || !self.statics.is_empty() || !self.tasks.is_empty() || self.defs.iter().any(|d| d.value)
     }
 
-    /// 生成できる定義・`static mut` の文か（`stmt_eligible`）。
+    /// 生成できる定義・`static mut`・`async` の文か（`stmt_eligible`）。
     pub(super) fn admits(&self, s: &Stmt) -> bool {
-        self.defs.iter().any(|d| std::ptr::eq(d.stmt, s)) || self.statics.iter().any(|x| std::ptr::eq(*x, s))
+        self.defs.iter().any(|d| std::ptr::eq(d.stmt, s)) || self.statics.iter().any(|x| std::ptr::eq(*x, s)) || self.tasks.iter().any(|t| std::ptr::eq(t.stmt, s))
     }
 
     /// セルに置く名前か（`static mut` を含む）。
@@ -116,6 +121,10 @@ impl Frame<'_> {
 }
 
 impl Nested<'_> {
+    pub(super) fn is_gen(&self) -> bool {
+        matches!(self.stmt, Stmt::GenDef { .. })
+    }
+
     /// 直接の呼び出しで引数の後ろに足す名前（セルは `&x`・[`capture_ident`]）。
     pub(super) fn extra_args(&self) -> Vec<String> {
         self.captures
@@ -167,14 +176,15 @@ struct Site<'a> {
     in_finally: bool,
 }
 
-/// 外の関数（シンボル `outer`・仮引数 `params`・本体 `body`）の入れ子の関数と捕まえられる変数を求める。どちらも（`static mut` も）無ければ `Ok(None)`。
+/// 外の関数（シンボル `outer`・仮引数 `params`・本体 `body`）の入れ子の関数・捕まえられる変数・`async` のタスクを求める。どれも（`static mut` も）無ければ `Ok(None)`。
 /// 外の関数ごと VM に残すなら、その理由（`--compile` が出す・full_compile_plan.md 5-1）。
 pub(super) fn analyze<'a>(outer: &str, params: &[Param], body: &'a [Stmt], env: &Env) -> Result<Option<Frame<'a>>, String> {
     let mut sites: Vec<Site<'a>> = Vec::new();
     let mut blocks = 0;
     collect_sites(body, false, &mut blocks, &mut sites);
     let statics: Vec<&'a Stmt> = body.iter().filter(|s| matches!(s, Stmt::Static(..))).collect();
-    if sites.is_empty() && statics.is_empty() {
+    let tasks = super::tasks::sites(body);
+    if sites.is_empty() && statics.is_empty() && tasks.is_empty() {
         return Ok(None);
     }
     let static_nums: HashMap<&str, Option<Ty>> = statics
@@ -184,8 +194,8 @@ pub(super) fn analyze<'a>(outer: &str, params: &[Param], body: &'a [Stmt], env: 
             _ => None,
         })
         .collect();
-    // セル（`static mut`）は、名前の見える範囲を外れた使い方を最上位の変数の読み書きと見分けられない
-    let clash = |n: &str| match env.globals.names().iter().any(|g| g == n) {
+    // セル（`static mut`）は、名前の見える範囲を外れた使い方を最上位の変数の読み書きと見分けられない（仮引数はどこでも見える）
+    let clash = |n: &str| match env.globals.names().iter().any(|g| g == n) && !params.iter().any(|p| p.name == n) {
         true => Err(format!("the captured or `static mut` variable '{n}' has the name of a variable of the module")),
         false => Ok(()),
     };
@@ -300,9 +310,7 @@ pub(super) fn analyze<'a>(outer: &str, params: &[Param], body: &'a [Stmt], env: 
         let earlier = names[..i].iter().filter(|x| **x == name).count();
         let symbol = if same > 1 || name == "len" { format!("{outer}${name}.{earlier}") } else { format!("{outer}${name}") };
         let refers = |d: &str| count(d) > 1;
-        let (inner, why) = if is_gen {
-            (None, Some("a nested `gen`".to_string()))
-        } else if caps.iter().any(|(c, k, _)| matches!(k, CapKind::SelfFn | CapKind::Sibling(_)) && refers(c)) {
+        let (inner, why) = if caps.iter().any(|(c, k, _)| matches!(k, CapKind::SelfFn | CapKind::Sibling(_)) && refers(c)) {
             (None, Some("it refers to an overloaded nested `fn` defined next to it".to_string()))
         } else {
             match analyze(&symbol, &nparams, fbody, env).and_then(|f| (env.check)(&nparams, fbody, f.as_ref()).map(|()| f)) {
@@ -336,6 +344,9 @@ pub(super) fn analyze<'a>(outer: &str, params: &[Param], body: &'a [Stmt], env: 
         });
     }
     frame.defs = defs;
+    for (k, stmt) in tasks.into_iter().enumerate() {
+        frame.tasks.push(super::tasks::analyze(outer, k, stmt, &outer_names, &mutability, env)?);
+    }
     Ok(Some(frame))
 }
 
@@ -672,7 +683,7 @@ pub(super) fn mentions(e: &Expr, name: &str) -> bool {
 }
 
 /// 捕まえた名前 `c` の仮引数の注釈: 本体での読みの静的な型が `int` / `float` / `bool` ならそれ、ほかは注釈なし（ハンドル）。
-fn capture_ann(body: &[Stmt], c: &str, annotations: &AstAnnotations) -> Option<String> {
+pub(super) fn capture_ann(body: &[Stmt], c: &str, annotations: &AstAnnotations) -> Option<String> {
     match capture_type(body, c, annotations)? {
         InferredType::Int => Some("int".to_string()),
         InferredType::Float => Some("float".to_string()),

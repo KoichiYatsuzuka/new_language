@@ -573,17 +573,24 @@ impl Compiler {
             .collect();
         // 決定的順序（HashSet は非決定）: slot 昇順。env の順序は task 挙動に影響しないが再現性のため固定。
         captures.sort_by_key(|(_, slot, _)| *slot);
+        // 入れ子の関数も捕まえる `mut` の変数は、slot でなくセルにある。⚠ 以前は渡さず、タスクが `NameError` で失敗していた
+        let mut cell_captures: Vec<(String, u16)> = refs.iter().filter_map(|n| Some((n.clone(), *self.names.cells.get(n)?))).collect();
+        cell_captures.sort_by_key(|(_, i)| *i);
 
         let idx = u32::try_from(self.out.chunk.async_blocks.len()).ok()?;
         self.out.chunk.async_blocks.push(AsyncBlock {
             body: stmts.to_vec(),
             captures,
+            cell_captures,
+            self_class: self.names.self_slot.is_some() && refs.contains("Self"),
         });
         // マネージャ値をスタックへ（ローカル slot 優先、なければ自由な名前として読む）。
         // ⚠ `emit_callee_load` 経由（B6）。ここも `emit_load_global` 直呼びで、
         //    **モジュール本体の `mng <- async` が `NameError` になっていた**（実測）。
         if let Some(slot) = self.names.slots.get(target) {
             self.out.emit(Op::LoadLocal(slot));
+        } else if let Some(&i) = self.names.cells.get(target) {
+            self.out.emit(Op::LoadCell(i));
         } else {
             self.emit_callee_load(target);
         }

@@ -3225,6 +3225,8 @@ pub(super) fn cb_field_of_call(body: &str, regs: &mut HashMap<String, usize>) ->
         .find(['%', '@'])
         .and_then(|s| rest[s..].split_once('(').map(|(name, _)| name));
     Some(match callee {
+        // `gen` の中断（`gens.rs`）: 再開するまでにほかのコードが走る
+        Some("@llvm.coro.suspend") => CallKind::Other,
         Some(name) if name.starts_with("@llvm.") => CallKind::KeepsBlocks,
         Some(name) if matches!(regs.get(name), Some(&(CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_ARENA_SAVE | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_ELEM_NUM_PTR | CB_EXC_PENDING))) => CallKind::KeepsBlocks,
         // ポインタで呼ぶ変種（7-14）: 本体は何も呼ばず、渡されたブロックの数値のフィールドだけを読み書きする（子を差し替えず、エラーも

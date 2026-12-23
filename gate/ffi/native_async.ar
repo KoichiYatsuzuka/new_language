@@ -1,0 +1,39 @@
+# native_async.ar — 機械語の関数・最上位の文の中の `mng <- async`（full_compile_plan.md 5-7・D-15）
+#
+# モジュールは .arc（コンパイル済み）を読む。.ar のままでも同じ値になること（`scripts/obj_census.ps1` が両方で走らせる）。
+from ..lib.check import check_eq, check
+
+import test_modules.native_async_module as m
+
+check_eq(m.submits(4), [10, 12, 14, 16], "the results are in the order of submission")
+check_eq(m.shares(), ([7, 99, 2], 3), "`mut` contents are shared, a new binding is not")
+check_eq(m.globals_in_task(), ([(16, 16, 6)], [None], 5, [1, 16]), "a task has its own copy of a `mut` global")
+
+let got = m.captured_names()
+check_eq(got, ([2, 5, 3], [None, None, None], got[2], 3), "variables that a nested function captures too")
+check_eq(sorted(got[2]), [1, 3, 100, 100], "their contents are shared")
+
+mut data: dict[str, int] = {}
+check_eq(m.flow(["a", "b", "c"], data), ([0, None, 20], ["b"]), "break and block_return in a loop")
+check_eq(data, {"b": 1}, "the caller's dict")
+
+let results, let errors = m.errors()
+check_eq(results, [None, None, "caught 'inner'", None], "results of failed tasks")
+check_eq(errors[0], "IndexError: list index 5 out of range", "an error in the body")
+check(errors[1].startswith("Traceback") and errors[1].endswith("ValueError: bad"), "a raise in the body")
+check_eq(errors[2], None, "a caught exception")
+check(errors[3].startswith("Traceback") and "in deep" in errors[3], "an error in a function of the body")
+
+check_eq(m.gens_in_task(), [30, [3, 4, 5], [0, 3, 6]], "generators and managers in a task")
+check_eq([v for v in m.task_in_gen(3)], [0, 1, 2, [0, 2, 4]], "a task submitted by a generator")
+
+mut nd = m.Node(3)
+let made = nd.run()
+check_eq((made[0], made[1], made[2].v, made[3], nd.v), (6, 7, 4, None, 77), "tasks of a method")
+check(made[2] is m.Node, "the class of the result")
+check_eq(m.Node.made, 1, "a class sent to a task is the task's copy")
+
+check_eq(m.names_in_task(), ([(5, "[2, 1]True", [1, 2], [1, 2, 3])], [None]), "names declared in the body")
+
+check_eq(m.not_a_manager(), "'<-' operator requires an AsyncManager, got 'int'", "not an AsyncManager")
+check_eq((m.own_results, m.counter), ([107, 4], 5), "top-level statements")

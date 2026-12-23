@@ -118,7 +118,7 @@ pub fn decode_out_ptr(local: u64, width: RawWidth) -> Result<Value, String> {
 
 
 /// `{name}_typed` エントリポイントの型シグネチャ。
-/// C ABI: `extern "C" fn(args: *const u64, ret: *mut u64, err: *mut ErrSlot) -> u32`
+/// C ABI: `extern "C-unwind" fn(args: *const u64, ret: *mut u64, err: *mut ErrSlot) -> u32`
 /// （戻り値 0 = 正常、1 = raise 発生。err に例外情報が書き込まれる）
 #[derive(Debug, Clone)]
 pub struct TypedSig {
@@ -170,7 +170,7 @@ pub enum PtrArgCleanup {
 ///
 /// # Safety
 /// `typed_ptr` は `build_cpp_typed_sig` が検証した **typed ABI の関数ポインタ**でなければならない
-/// （`unsafe extern "C" fn(*const u64, *mut u64, *mut ErrSlot) -> u32`）。
+/// （`unsafe extern "C-unwind" fn(*const u64, *mut u64, *mut ErrSlot) -> u32`）。
 /// `slots` は少なくともシグネチャの引数個数ぶんの有効な要素を持つこと。
 pub unsafe fn invoke_typed_abi(
     typed_ptr: usize,
@@ -195,7 +195,7 @@ pub unsafe fn invoke_typed_abi(
     }
     let mut err = crate::interpreter::native_api::ErrSlot::default();
     let status = {
-        let f: unsafe extern "C" fn(
+        let f: unsafe extern "C-unwind" fn(
             *const u64,
             *mut u64,
             *mut crate::interpreter::native_api::ErrSlot,

@@ -217,7 +217,7 @@ impl<'a> GenCtx<'a> {
     /// `for target in iter` のループ変数をタグ付きの 16 バイトで受けられるか（3-27 の ⅳ）: 反復対象の静的な型が `list[Any]` か共用体の要素の
     /// `list` で、本体がループ変数を `target is T` と `target.f`（読み・呼び出しのレシーバでない）にしか使わない。
     pub(super) fn tagged_elem_loop_ok(&self, target: &str, iter: &Expr, body: &[Stmt]) -> bool {
-        if self.typed_mode || self.blk_mode || self.terminated || target == "_" {
+        if self.typed_mode || self.blk_mode || self.terminated || target == "_" || super::gens::body_yields(body) {
             return false;
         }
         if !matches!(self.static_type(iter), Some(T::ListOf(e)) if matches!(**e, T::Any | T::Union(_))) {

@@ -1,7 +1,7 @@
 // llvm_codegen/rewrite.rs — 生成コードへ渡す構文木の写しを書き直すパスの、共通の歩き方（full_compile_plan.md 5-6）。
 //
 // 文と式を全部歩き、中の部分を歩き終えた後で [`Rewriter`] のメソッドを呼ぶ。使うのは `for_mut.rs`（`for mut`）・`forms.rs`（生成コードに無い式の形）・
-// `distinct_names.rs`（同じ名前の別の変数）。
+// `distinct_names.rs`（同じ名前の別の変数）・`tasks.rs`（`async` の本体）。
 // 書き直すのは写しだけで、VM が走らせる構文木は変えない。
 //
 // ⚠ 入れ子の定義の順を変えないこと: 入れ子の関数の番号は、書き直した木と元の木で同じ順に数える（`nested_defs`）。
@@ -17,6 +17,9 @@ pub(super) trait Rewriter {
     /// 関数・ジェネレータの定義の本体に入る・出る
     fn enter_fn(&mut self, _params: &mut [Param], _body: &[Stmt]) {}
     fn leave_fn(&mut self) {}
+    /// `async` のタスクの本体（外の関数とは別の関数になる・`tasks.rs`）に入る・出る
+    fn enter_task(&mut self, _body: &[Stmt]) {}
+    fn leave_task(&mut self) {}
     /// 仮引数の既定値の式に入る（`true`）・出る（`false`）
     fn defaults(&mut self, _inside: bool) {}
     /// ブロック（名前の見える範囲）に入る・出る
@@ -153,7 +156,11 @@ fn in_stmt(r: &mut impl Rewriter, stmt: &mut Stmt) {
         }
         Stmt::TraitDef { body, .. } | Stmt::ProtocolDef { body, .. } => in_stmts(r, body),
         Stmt::MetaDecorated { target, .. } => in_stmt(r, target),
-        Stmt::AsyncAssign { stmts, .. } => in_stmts(r, stmts),
+        Stmt::AsyncAssign { stmts, .. } => {
+            r.enter_task(stmts);
+            in_stmts(r, stmts);
+            r.leave_task();
+        }
         Stmt::EnumDef { variants, .. } => {
             for e in variants.iter_mut().filter_map(|(_, e)| e.as_mut()) {
                 in_expr(r, e);

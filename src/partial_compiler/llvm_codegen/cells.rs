@@ -28,6 +28,8 @@ pub(super) struct FrameInfo {
     pub(super) cells: HashMap<String, Option<Ty>>,
     /// 値として持つ入れ子の関数の定義の文（ポインタ）→ 作り方
     pub(super) defs: HashMap<usize, DefPlan>,
+    /// `async` の文（ポインタ）→ タスクの行の番号と、本体の仮引数の (名前, 値の元)（`tasks.rs`）
+    pub(super) tasks: HashMap<usize, (usize, Vec<(String, i64)>)>,
 }
 
 /// 値として持つ入れ子の関数 1 つの作り方。
@@ -50,6 +52,7 @@ pub(super) struct Tables {
     pub(super) calls: lift::LiftedCalls,
     pub(super) frames: Frames,
     pub(super) rows: Vec<ClosureRow>,
+    pub(super) task_rows: Vec<tasks::TaskRow>,
 }
 
 impl Tables {
@@ -65,13 +68,27 @@ impl Tables {
                 params: &d.params,
                 return_type: d.return_type,
                 body: d.body,
-                is_gen: false,
+                is_gen: d.is_gen(),
                 internal: true,
             });
             let inner = d.frame.as_deref();
             self.add(&d.symbol, &d.params, inner, eligible);
             // 本体の中の再帰
             self.add_calls(&d.symbol, inner, d.recursion.then(|| (d.name.to_string(), (d.symbol.clone(), d.extra_args()))));
+        }
+        for t in frame.map_or(&[][..], |f| &f.tasks) {
+            eligible.push(EligibleFn {
+                symbol: t.symbol.clone(),
+                // 枠の名前は、VM が走らせるタスクの本体と同じ
+                orig_name: module_init::FRAME,
+                class_name: None,
+                params: &t.params,
+                return_type: None,
+                body: t.body,
+                is_gen: false,
+                internal: true,
+            });
+            self.add(&t.symbol, &t.params, t.frame.as_deref(), eligible);
         }
     }
 
@@ -88,6 +105,11 @@ impl Tables {
         let mut info = FrameInfo::default();
         if let Some(f) = frame {
             info.cells = f.cells.clone();
+            for t in &f.tasks {
+                let params = t.params.iter().map(|p| p.name.clone()).zip(t.sources.iter().copied()).collect();
+                info.tasks.insert(t.stmt as *const Stmt as usize, (self.task_rows.len(), params));
+                self.task_rows.push(tasks::TaskRow::new(t));
+            }
             for d in f.defs.iter().filter(|d| d.value) {
                 let plan = DefPlan {
                     row: self.rows.len(),
@@ -100,6 +122,7 @@ impl Tables {
                     index: d.index,
                     name: shown_name(d.name).to_string(),
                     symbol: d.why.is_none().then(|| d.symbol.clone()),
+                    is_gen: d.is_gen(),
                     captures: d.captures.iter().map(|(n, k, native)| (shown_name(n).to_string(), *k, *native)).collect(),
                 });
             }
@@ -115,8 +138,27 @@ pub(super) struct ClosureRow {
     pub(super) name: String,
     /// 機械語の本体のシンボル。`None` なら本体は VM が走らせる
     pub(super) symbol: Option<String>,
+    /// `gen` か（入口は `@{symbol}_gen`・`gens.rs`）
+    pub(super) is_gen: bool,
     /// 捕まえる名前・種類・機械語の本体の仮引数か（既定値の式だけが読む名前は、仮引数にしない）
     pub(super) captures: Vec<(String, CapKind, bool)>,
+}
+
+impl ClosureRow {
+    /// 名前と種類の並びの定数 `table`（要素は `{ ptr 名前, i64 長さ, i64 種類 }`）の (IR, 参照)。空なら `null`。
+    pub(super) fn names_ir<'n>(
+        table: &str,
+        names: impl Iterator<Item = (&'n str, i64)>,
+        name_ptr: &mut impl FnMut(&str) -> String,
+    ) -> (String, String) {
+        let items: Vec<String> =
+            names.map(|(n, code)| format!("{{ ptr, i64, i64 }} {{ {}, i64 {}, i64 {code} }}", name_ptr(n), n.len())).collect();
+        if items.is_empty() {
+            return (String::new(), "ptr null".to_string());
+        }
+        let decl = format!("{table} = private constant [{} x {{ ptr, i64, i64 }}] [{}], align 8\n", items.len(), items.join(", "));
+        (decl, format!("ptr {table}"))
+    }
 }
 
 /// 定義の行と表の IR。`name_ptr` は名前を DLL の定数にする（`ptr @_sN`）。行が無ければ空。
@@ -129,31 +171,19 @@ pub(super) fn rows_ir(rows: &[ClosureRow], mut name_ptr: impl FnMut(&str) -> Str
     }
     let mut out = String::new();
     for (k, r) in rows.iter().enumerate() {
-        let caps: Vec<String> = r
-            .captures
-            .iter()
-            .map(|(n, kind, native)| {
-                let code = kind.code() + if *native { 0 } else { crate::arc_format::CAPTURE_ENV_ONLY };
-                format!("{{ ptr, i64, i64 }} {{ {}, i64 {}, i64 {code} }}", name_ptr(n), n.len())
-            })
-            .collect();
-        let caps_ptr = if caps.is_empty() {
-            "ptr null".to_string()
-        } else {
-            out.push_str(&format!(
-                "@_ar_clo{k}_caps = private constant [{} x {{ ptr, i64, i64 }}] [{}], align 8\n",
-                caps.len(),
-                caps.join(", ")
-            ));
-            format!("ptr @_ar_clo{k}_caps")
-        };
-        let entry = r.symbol.as_ref().map_or("ptr null".to_string(), |s| format!("ptr @{s}_tl"));
+        let caps = r.captures.iter().map(|(n, kind, native)| {
+            (n.as_str(), kind.code() + if *native { 0 } else { crate::arc_format::CAPTURE_ENV_ONLY })
+        });
+        let (decl, caps_ptr) = ClosureRow::names_ir(&format!("@_ar_clo{k}_caps"), caps, &mut name_ptr);
+        out.push_str(&decl);
+        let suffix = if r.is_gen { "gen" } else { "tl" };
+        let entry = r.symbol.as_ref().map_or("ptr null".to_string(), |s| format!("ptr @{s}_{suffix}"));
         out.push_str(&format!(
             "@_ar_clo{k} = private constant {{ i64, ptr, i64, ptr, i64, ptr }} {{ i64 {}, {}, i64 {}, {entry}, i64 {}, {caps_ptr} }}, align 8\n",
             r.index,
             name_ptr(&r.name),
             r.name.len(),
-            caps.len(),
+            r.captures.len(),
         ));
     }
     let ptrs: Vec<String> = (0..rows.len()).map(|k| format!("ptr @_ar_clo{k}")).collect();

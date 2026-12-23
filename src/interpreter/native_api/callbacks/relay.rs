@@ -18,7 +18,7 @@ macro_rules! relay_table {
         /// 中継 DLL に `ar_init_relay` で渡す C 互換の関数ポインタの表（このファイルの先頭）。
         #[repr(C)]
         pub struct ArRelay {
-            $($(#[$doc])* pub $name: extern "C" fn($($arg),*) $(-> $ret)?,)*
+            $($(#[$doc])* pub $name: extern "C-unwind" fn($($arg),*) $(-> $ret)?,)*
         }
 
         pub(crate) static RELAY: ArRelay = ArRelay { $($name: $entry,)* };

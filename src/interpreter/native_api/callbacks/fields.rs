@@ -87,7 +87,7 @@ fn field_not_number(name: &str, got: &Value, interp_ptr: *mut crate::interpreter
     set_field_read_error(format!("TypeError: field '{name}' must be a number, not '{got}'"));
 }
 
-pub(super) extern "C" fn ar_get_attr_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> i64 {
+pub(super) extern "C-unwind" fn ar_get_attr_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> i64 {
     // 命中したら同じ借用のままアリーナへ積む（8-2）
     if let Some(h) = read_ic_hit(obj_h, cell, name_ptr, name_len, |st, v| Some(st.push_value(v))) {
         return h;
@@ -210,7 +210,7 @@ pub(super) fn site_name<'a>(name_ptr: *const u8, name_len: i32, cell: *mut u64, 
     native_str(name_ptr, name_len, what)
 }
 
-pub(super) extern "C" fn ar_get_float_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> f64 {
+pub(super) extern "C-unwind" fn ar_get_float_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> f64 {
     if let Some(f) = read_ic_num(obj_h, cell, name_ptr, name_len, float_of) {
         return f;
     }
@@ -231,7 +231,7 @@ pub(super) extern "C" fn ar_get_float_field_ic(obj_h: i64, name_ptr: *const u8, 
     }
 }
 
-pub(super) extern "C" fn ar_get_int_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> i64 {
+pub(super) extern "C-unwind" fn ar_get_int_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> i64 {
     if let Some(n) = read_ic_num(obj_h, cell, name_ptr, name_len, int_of) {
         return n;
     }

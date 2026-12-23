@@ -69,6 +69,11 @@ pub(crate) fn with_handled<R>(f: impl FnOnce(Option<&RaisedError>) -> R) -> R {
     HANDLING.with(|h| f(h.borrow().handled.as_deref()))
 }
 
+/// 入っている処理の数。
+pub(crate) fn handling_depth() -> usize {
+    HANDLING.with(|h| h.borrow().outer.len())
+}
+
 /// ジェネレータの中断: いちばん内側の `n` 個（中断するフレームの中で入った分）の処理を外して返す。処理している例外も一緒に外し、
 /// 再開した側のものを戻す（CPython のジェネレータが自分の例外の状態を持つのと同じ）。戻すのは [`put_handling`]。
 pub(crate) fn take_handling(n: usize) -> Vec<Option<Box<RaisedError>>> {
@@ -103,11 +108,6 @@ mod tests {
 
     fn raised(tag: &str) -> RaisedError {
         RaisedError { exception: Value::Str(tag.into()), frames: Vec::new() }
-    }
-
-    /// 外側の処理の数（入っている処理の数）。
-    fn handling_depth() -> usize {
-        HANDLING.with(|h| h.borrow().outer.len())
     }
 
     fn handled_tag() -> Option<String> {

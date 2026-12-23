@@ -641,6 +641,18 @@ pub(crate) fn push_error_frame(frame: crate::interpreter::StackFrame) {
     });
 }
 
+/// 非同期タスクの本体が、送出（`raise`）でない組み込みの例外で終わったとき、本体の枠を捨てる（full_compile_plan.md 5-7）。
+/// VM のタスクは、本体の文で起きたこの形のエラーを文面だけで `error_list` に入れる（呼んだ関数の中で起きたものは枠を持つ）。
+pub(crate) fn drop_task_frame() {
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        let plain = matches!(st.error.pending, Some(PendingError::Text(_) | PendingError::Builtin { .. }));
+        if plain && st.error.frames.len() == 1 {
+            st.error.frames.clear();
+        }
+    });
+}
+
 /// 生成コードの `except` の入口（object_memory_plan.md 3-20 の ⅸ）: 積まれたエラーが、インタープリターを引かずに例外に
 /// できる形なら取り出して例外にする。送出した場で組み終えた例外（`Thrown`・値がインスタンスのとき）はそのまま、組み込みの例外の
 /// 型記述子と文面（`Builtin`）は `raise_site::builtin_exception_value` でオブジェクトを作る。ほかの形（インタープリターの経路の文字列・`raise` した
@@ -685,16 +697,9 @@ pub(crate) fn pending_builtin_class() -> Option<crate::interpreter::ClassPtr> {
 
 thread_local! {
     static STATE: RefCell<NativeCallState> = RefCell::new({
-        let mut arena = Arena::with_capacity(INT_CACHE_BASE + 64);
-        arena.push(Value::None);         // index 0
-        arena.push(Value::Bool(true));   // index 1
-        arena.push(Value::Bool(false));  // index 2
-        for i in 0..INT_CACHE_END {     // indices 3..258
-            arena.push(Value::Int(i));
-        }
         NativeCallState {
             interp_ptr: std::ptr::null_mut(),
-            arena,
+            arena: Arena::with_fixed_values(64),
             iter_table: Vec::new(),
             call_depth: 0,
             arena_save: INT_CACHE_BASE,
@@ -931,9 +936,9 @@ pub(crate) unsafe fn call_native_entry(m: NativeMethod, args: &[i64], blk: Optio
 }
 
 /// 公開の入口 `_tl`: (引数のハンドルの配列, 個数, 値の出力) → 状態（0 = 成功・[`call_tl_entry`]）。
-pub(crate) type TlEntry = unsafe extern "C" fn(*const i64, i32, *mut i64) -> i32;
+pub(crate) type TlEntry = unsafe extern "C-unwind" fn(*const i64, i32, *mut i64) -> i32;
 /// レシーバのブロックのポインタも受け取る公開の入口 `_tlb` / `_tlv`: (引数の配列, 個数, ブロック, 値の出力) → 状態。
-pub(crate) type TlBlockEntry = unsafe extern "C" fn(*const i64, i32, *mut u64, *mut i64) -> i32;
+pub(crate) type TlBlockEntry = unsafe extern "C-unwind" fn(*const i64, i32, *mut u64, *mut i64) -> i32;
 
 /// コンパイル済みモジュールと、C / C++ / Rust のライブラリの中継 DLL の公開の入口（`_tl` / `_tlb` / `_tlv`）を呼ぶ（object_memory_plan.md D-7・4-1 の ⅱ・
 /// 4-3 の ⅱ）: 入口は状態を戻り値（0 = 成功）、値（ハンドル）を出力の引数で返す。状態が 0 でなければ [`TL_EXCEPTION`] を返す（例外はスレッドの
@@ -1173,102 +1178,102 @@ const _: () = assert!(
 ///   （`callbacks/relay.rs`）。途中に足す・並べ替える・消すときは `arc_format::OBJECT_LAYOUT` を上げる。
 #[repr(C)]
 pub struct ArCallbacks {
-    pub make_int: extern "C" fn(i64) -> i64,
-    pub make_float: extern "C" fn(f64) -> i64,
-    pub make_str: extern "C" fn(*const u8, i32) -> i64,
-    pub make_list: extern "C" fn(*const i64, i32) -> i64,
-    pub make_tuple: extern "C" fn(*const i64, i32) -> i64,
-    pub make_dict: extern "C" fn(*const i64, *const i64, i32) -> i64,
-    pub is_truthy: extern "C" fn(i64) -> i32,
-    pub binop: extern "C" fn(i32, i64, i64) -> i64,
-    pub unop: extern "C" fn(i32, i64) -> i64,
-    pub call_fn: extern "C" fn(i64, *const i64, i32) -> i64,
-    pub subscript: extern "C" fn(i64, i64) -> i64,
-    pub arena_save: extern "C" fn() -> u64,
-    pub arena_compact: extern "C" fn(i64, u64) -> i64,
-    pub compact_many: extern "C" fn(*const i64, i32, u64, *mut i64),
-    pub to_int: extern "C" fn(i64) -> i64,
-    pub to_float: extern "C" fn(i64) -> f64,
+    pub make_int: extern "C-unwind" fn(i64) -> i64,
+    pub make_float: extern "C-unwind" fn(f64) -> i64,
+    pub make_str: extern "C-unwind" fn(*const u8, i32) -> i64,
+    pub make_list: extern "C-unwind" fn(*const i64, i32) -> i64,
+    pub make_tuple: extern "C-unwind" fn(*const i64, i32) -> i64,
+    pub make_dict: extern "C-unwind" fn(*const i64, *const i64, i32) -> i64,
+    pub is_truthy: extern "C-unwind" fn(i64) -> i32,
+    pub binop: extern "C-unwind" fn(i32, i64, i64) -> i64,
+    pub unop: extern "C-unwind" fn(i32, i64) -> i64,
+    pub call_fn: extern "C-unwind" fn(i64, *const i64, i32) -> i64,
+    pub subscript: extern "C-unwind" fn(i64, i64) -> i64,
+    pub arena_save: extern "C-unwind" fn() -> u64,
+    pub arena_compact: extern "C-unwind" fn(i64, u64) -> i64,
+    pub compact_many: extern "C-unwind" fn(*const i64, i32, u64, *mut i64),
+    pub to_int: extern "C-unwind" fn(i64) -> i64,
+    pub to_float: extern "C-unwind" fn(i64) -> f64,
 
     // ── Feature-extension callbacks ──────────────────────────
-    pub list_append: extern "C" fn(i64, i64) -> i64,
-    pub make_cell: extern "C" fn(i64) -> i64,
-    pub get_cell: extern "C" fn(i64) -> i64,
-    pub set_cell: extern "C" fn(i64, i64),
+    pub list_append: extern "C-unwind" fn(i64, i64) -> i64,
+    pub make_cell: extern "C-unwind" fn(i64) -> i64,
+    pub get_cell: extern "C-unwind" fn(i64) -> i64,
+    pub set_cell: extern "C-unwind" fn(i64, i64),
 
     // ── Flat frozen-list access callbacks ─────────────────────
-    pub flat_data_ptr: extern "C" fn(i64) -> i64,
-    pub flat_len: extern "C" fn(i64) -> i64,
+    pub flat_data_ptr: extern "C-unwind" fn(i64) -> i64,
+    pub flat_len: extern "C-unwind" fn(i64) -> i64,
 
     // ── Builtins by name (native_object_access_plan.md 1-3) ──
     /// 組み込み関数（`vm::compiler::VM_BUILTIN_NAMES`）を VM の `CallBuiltin` と同じ入口
     /// （`Interpreter::call_builtin_by_name_evaled`）で呼ぶ。グローバルから値として引かない。
-    pub call_builtin: extern "C" fn(*const u8, i32, *const i64, i32) -> i64,
+    pub call_builtin: extern "C-unwind" fn(*const u8, i32, *const i64, i32) -> i64,
 
     // ── Trait-qualified fields of compiled Arrow code (1-4) ──
     /// `obj::Trait.attr`: VM の `GetTraitAttr` と同じ `trait_access_evaled`。引数は (obj, trait 名, 属性名)。
-    pub get_trait_attr: extern "C" fn(i64, *const u8, i32, *const u8, i32) -> i64,
+    pub get_trait_attr: extern "C-unwind" fn(i64, *const u8, i32, *const u8, i32) -> i64,
     /// `obj::Trait.attr = v`: VM の `SetTraitAttr` と同じ `trait_assign_evaled`。⚠ 以前の生成コードはこの代入を
     /// 黙って出さず、trait を実装したクラスの `__init__` が trait のフィールドを設定しなかった。
-    pub assign_trait_attr: extern "C" fn(i64, *const u8, i32, *const u8, i32, i64) -> i32,
+    pub assign_trait_attr: extern "C-unwind" fn(i64, *const u8, i32, *const u8, i32, i64) -> i32,
 
     // ── Declarations of compiled Arrow code (1-6) ──
     /// `mut x = e`（mode 0）/ `let x = <mut の名前・式>`（mode 1）の複製。VM の store 命令と同じ `bind_copy`。
-    pub bind_value: extern "C" fn(i32, i64) -> i64,
+    pub bind_value: extern "C-unwind" fn(i32, i64) -> i64,
     /// `let x = <グローバル等の名前>`: ソースの可変性を実行時に引いて決める（VM の `StoreLocalFromIdent` と同じ
     /// `vm_let_value_from_ident`）。引数は (名前, 値)。
-    pub let_from_name: extern "C" fn(*const u8, i32, i64) -> i64,
+    pub let_from_name: extern "C-unwind" fn(*const u8, i32, i64) -> i64,
 
     // ── Attribute reads with per-site inline caches (2-2・D-1) ──
     /// `obj.attr`（IC 付き）。引数は (obj, 名前, 箇所ごとの IC のセル)。命中経路・ミス経路とも VM の `GetAttr` と同じ。
-    pub get_attr_ic: extern "C" fn(i64, *const u8, i32, *mut u64) -> i64,
+    pub get_attr_ic: extern "C-unwind" fn(i64, *const u8, i32, *mut u64) -> i64,
     /// `float` と分かっているフィールドの読み出し（IC 付き）。変換規則は `to_float` と同じ。
-    pub get_float_field_ic: extern "C" fn(i64, *const u8, i32, *mut u64) -> f64,
+    pub get_float_field_ic: extern "C-unwind" fn(i64, *const u8, i32, *mut u64) -> f64,
     /// `int` と分かっているフィールドの読み出し（IC 付き）。変換規則は `to_int` と同じ。
-    pub get_int_field_ic: extern "C" fn(i64, *const u8, i32, *mut u64) -> i64,
+    pub get_int_field_ic: extern "C-unwind" fn(i64, *const u8, i32, *mut u64) -> i64,
     /// `obj.attr = v`（IC 付き・`assign_attr_ic`・2-3）。引数は (obj, 名前, 値, 箇所ごとの書き込みの IC のセル)。
     /// VM の `SetAttr` と同じ `attr_assign_ic`。
-    pub assign_attr_ic: extern "C" fn(i64, *const u8, i32, i64, *mut u64) -> i32,
+    pub assign_attr_ic: extern "C-unwind" fn(i64, *const u8, i32, i64, *mut u64) -> i32,
 
     // ── Guard of annotation-based direct calls (3-2・D-2) ──
     /// レシーバが名前のクラスのインスタンス（クラスの型記述子が一致）で、`mut self` のメソッドなら不変インスタンスでないときだけ 1。
     /// 引数は (レシーバ, クラス名, 箇所ごとのセル（クラスの型記述子のポインタを 1 回だけ引いて覚える・0 はまだ）, `mut self` か)。
-    pub method_guard: extern "C" fn(i64, *const u8, i32, *mut u64, i32) -> i32,
+    pub method_guard: extern "C-unwind" fn(i64, *const u8, i32, *mut u64, i32) -> i32,
 
     // ── Typed attribute writes (4-2) ──
     /// `obj.attr = <int>`（IC 付き）。値をボックスに入れずに渡す。中身は `assign_attr_ic` と同じ。
-    pub assign_int_field_ic: extern "C" fn(i64, *const u8, i32, i64, *mut u64) -> i32,
+    pub assign_int_field_ic: extern "C-unwind" fn(i64, *const u8, i32, i64, *mut u64) -> i32,
     /// `obj.attr = <float>`（IC 付き）。
-    pub assign_float_field_ic: extern "C" fn(i64, *const u8, i32, f64, *mut u64) -> i32,
+    pub assign_float_field_ic: extern "C-unwind" fn(i64, *const u8, i32, f64, *mut u64) -> i32,
 
     // ── Construction of module classes (5-1・D-4) ──
     /// `Class(args)`: VM の `Call` と同じ `instantiate_evaled` を直接呼ぶ。引数は (クラス名, 引数, 個数, `mut_mask`)。
     /// `mut_mask` の bit i+1 = 引数 i が `mut` の値か（`call_method_ic` と同じ順序・bit 0 は使わない）。
-    pub construct: extern "C" fn(*const u8, i32, *const i64, i32, u32) -> i64,
+    pub construct: extern "C-unwind" fn(*const u8, i32, *const i64, i32, u32) -> i64,
 
     // ── Built-ins with known argument types (5-2) ──
     /// `len(x)`: 組み込みの `len` と同じ `len_of` を呼び、生の int で返す。
-    pub len: extern "C" fn(i64) -> i64,
+    pub len: extern "C-unwind" fn(i64) -> i64,
     /// `str(<int>)`: 組み込みの `str` と同じ `call_type_by_name_evaled("str", ..)`（値をボックスに入れずに渡す）。
-    pub str_of_int: extern "C" fn(i64) -> i64,
+    pub str_of_int: extern "C-unwind" fn(i64) -> i64,
 
     // ── Construction with a per-site class cache (10-2・D-11) ──
     /// `Class(args)` の呼び出し箇所ごとのセルつき版。引数は (セル, クラス名, 引数, 個数, `mut_mask`)。セルには前回
     /// 名前で引いたクラスの型記述子のポインタ（`ClassPtr::addr`）が入り（0 = まだ）、当たれば名前で引かずにインタープリタの表から引く。
-    pub construct_ic: extern "C" fn(*mut u64, *const u8, i32, *const i64, i32, u32) -> i64,
+    pub construct_ic: extern "C-unwind" fn(*mut u64, *const u8, i32, *const i64, i32, u32) -> i64,
 
     // ── Releasing a `for` iterator when its loop exits (11-1・D-12) ──
     /// `for` のループを抜けた（終わり・`break`・ループの中の `return` / `block_return`）ときに、そのループの
     /// イテレータと、それより後に作ったイテレータを表から捨てる。VM はイテレータを関数のローカルのスロットに置くので、
     /// 関数を抜ければ消える。⚠ 以前は、いちばん外のネイティブ呼び出しが終わるまで表に残り、リストのイテレータが
     /// 持つ要素のコピーも解放されなかった（§0.6 要因 5）。
-    pub iter_drop: extern "C" fn(i64),
+    pub iter_drop: extern "C-unwind" fn(i64),
 
     // ── String literals built once per site (11-2・D-12) ──
     /// 文字列のリテラル `"..."` の呼び出し箇所ごとのセルつき版。引数は (セル, バイト列, 長さ)。セルにはプロセスで一意の
     /// 番号が入り（0 = まだ）、文字列はスレッドの状態の表から引いてアリーナへ積む（VM の `Const` と同じく作り直さない）。
     /// ⚠ 以前は評価のたびに `make_str`（UTF-8 の検査・確保）を呼び、ループの中のリテラル 1 個に約 90 ns かかっていた（§0.6 要因 6）。
-    pub make_str_ic: extern "C" fn(*mut u64, *const u8, i32) -> i64,
+    pub make_str_ic: extern "C-unwind" fn(*mut u64, *const u8, i32) -> i64,
 
     // ── Method call by name with a per-site cell and the FFI call info (11-3・D-12) ──
     /// 名前によるメソッド呼び出し。箇所ごとのセルと FFI の検査の情報も渡す。引数は
@@ -1276,7 +1281,7 @@ pub struct ArCallbacks {
     /// `表示名 \x1f 宣言型 \x1f 位置`（型検査がこの呼び出しに付けた戻り値の型が無ければ null）で、レシーバが外部言語の
     /// ものなら VM の `vm_method_call_other` と同じ境界の検査（`check_ffi_return`）をする。
     /// ⚠ 以前の生成コードの経路（`call_method_m`）は検査をせず、Python が宣言と違う型を返しても黙って通していた（§0.6 要因 7）。
-    pub call_method_ic: extern "C" fn(*mut u64, i64, *const u8, i32, *const i64, i32, u32, *const u8, i32) -> i64,
+    pub call_method_ic: extern "C-unwind" fn(*mut u64, i64, *const u8, i32, *const i64, i32, u32, *const u8, i32) -> i64,
 
     // ── Assignment through an attribute path in one call (12-3・D-13) ──
     /// `a.b.c = v` を 1 回で行う。引数は (根のハンドル, 段の表, 段の数, 値の種類, 値)。段の表は段ごとに
@@ -1284,16 +1289,16 @@ pub struct ArCallbacks {
     /// IC で読み（アリーナに積まない）、最後は `attr_assign_ic` で書く。値の種類は 0 = ハンドル・1 = `int`・
     /// 2 = `float`（ビット列）。⚠ 生成コードは値を先に評価するので、値の評価が何も起こさない形（リテラル・変数・
     /// 数の演算）のときだけ使う（途中の読み出しの順が VM と入れ替わっても見分けられない）。
-    pub assign_path_ic: extern "C" fn(i64, *const i64, i32, i32, i64) -> i32,
+    pub assign_path_ic: extern "C-unwind" fn(i64, *const i64, i32, i32, i64) -> i32,
 
     // ── Fresh temporaries (copy_alloc_speed_plan.md 2-4) ──
     /// 直後の `construct_ic` / `call_method_ic` の引数のうち、作りたての値を積んだばかりのスロットのフラグ（bit i+1 = 引数 i）。
     /// フラグの付いた引数は、スロットから値を**取り出して**渡す（スロットにコピーを残さない）ので、誰とも共有していない値は
     /// VM と同じく複製されずに渡る（`copy_value_held`・`copy_for_store`）。生成コードはそのスロットを二度と読まない。
-    pub set_fresh: extern "C" fn(u32),
+    pub set_fresh: extern "C-unwind" fn(u32),
     /// 直接呼び出し（`_impl`）の `let self` / `let` 仮引数へ渡す作りたての値の複製。(ハンドル, `let self` か) を取り、
     /// 誰とも共有していなければ同じハンドルを返す（スロットの 1 個は数えない）。共有していれば今までどおり複製を積む。
-    pub copy_fresh: extern "C" fn(i64, i32) -> i64,
+    pub copy_fresh: extern "C-unwind" fn(i64, i32) -> i64,
 
     // ── Read-only callees (copy_alloc_speed_plan.md 4-4) ──
     /// 直接呼び出し（`_impl`）の `let self` / `let` 仮引数へ渡す `mut` の値。(ハンドル, `let self` か, 呼ぶ関数の名前,
@@ -1302,7 +1307,7 @@ pub struct ArCallbacks {
     /// セルには「読むだけか」を 1 回だけ調べて覚える（0 = まだ・1 = 読むだけ・2 = 違う）。
     /// 2 つ目の引数は種類: 0 = `let` 仮引数・1 = `let self`・2 = レシーバやほかの引数と重ならない `let` 仮引数（4-6。
     /// 呼ぶ関数が自分の `mut` 仮引数だけを書き換える関数でも複製しない）。
-    pub borrow_or_copy: extern "C" fn(i64, i32, *const u8, i32, *mut u64) -> i64,
+    pub borrow_or_copy: extern "C-unwind" fn(i64, i32, *const u8, i32, *mut u64) -> i64,
 
     // ── Direct field access (copy_alloc_speed_plan.md 8-2・D-13) ──
     /// ハンドルの指すインスタンスの**先頭のブロックのポインタ**（`InstanceData::raw`）。(ハンドル, 生成コードの持つクラスの表
@@ -1310,13 +1315,13 @@ pub struct ArCallbacks {
     /// （名前・フィールドの名前・位置・幅・`mut` か）と確かめられたときだけポインタを返し、そうでなければ空を返す
     /// （生成コードは今までのコールバックの経路を使う）。確かめたクラスの番号はセルに覚える（0 = まだ）。
     /// ポインタは、そのハンドルのスロットが値を持っている間だけ使える（ブロックはインスタンスが生きている間動かない）。
-    pub inst_block: extern "C" fn(i64, *const crate::interpreter::value::DirectClassDesc, *mut u64) -> *mut u64,
+    pub inst_block: extern "C-unwind" fn(i64, *const crate::interpreter::value::DirectClassDesc, *mut u64) -> *mut u64,
     /// 入れ子のレシーバ（`a.b.x` の `a.b`）の先頭のブロックのポインタ（`attr_block`・8-7）。(親のハンドル, 属性名, 長さ, 読み出しの IC のセル,
     /// 子のクラスの表, 子のクラスのセル) を取る。親の読み出しの IC が当たり、その slot が持っている値が表のとおりのクラスの
     /// インスタンスのときだけ、子のポインタを返す（**アリーナには積まない**）。ほかは空で、生成コードは今までの
     /// 読み出し（`get_attr_ic`・同じ IC のセル）へ回る。ポインタは、次にコールバックを呼ぶまでの間だけ使える（子を生かしているのは
     /// 親のフィールド）。
-    pub attr_block: extern "C" fn(
+    pub attr_block: extern "C-unwind" fn(
         i64,
         *const u8,
         i32,
@@ -1328,7 +1333,7 @@ pub struct ArCallbacks {
     /// 呼んだメソッドの表示名, 長さ) を取り、`int` は値そのもの、`float` はビット列（`f64::to_bits`）を返す。
     /// 宣言の型と違う値（`int` に `float`・`float` に `int`・数でない値）は `TypeError` にして 0 を返す。
     /// ガード付きのメソッド呼び出しで、ガードが外れて名前で呼んだときの結果だけに使う（利用者の決定 2026-11-17）。
-    pub expect_ret: extern "C" fn(i64, i32, *const u8, i32) -> i64,
+    pub expect_ret: extern "C-unwind" fn(i64, i32, *const u8, i32) -> i64,
 
     // ── Direct construction (copy_alloc_speed_plan.md 7-11) ──
     /// 合成した `__init__` で作るインスタンスを、引数を格納する前の状態で作ってアリーナに積む。(生成の箇所のセル
@@ -1337,7 +1342,7 @@ pub struct ArCallbacks {
     /// このあと数値の引数をポインタへ直接書き、初期化のフラグを立てる。クラスが表のとおりでない・合成した `__init__` の順が違う・
     /// 先に積まれたエラーがある、ときは 0 を返し、何もしない（生成コードは今までの `construct_ic` へ回る）。ポインタは、次に
     /// コールバックを呼ぶまでの間だけ使う。
-    pub new_instance: extern "C" fn(
+    pub new_instance: extern "C-unwind" fn(
         *mut u64,
         *mut u64,
         *const u8,
@@ -1352,304 +1357,307 @@ pub struct ArCallbacks {
     /// (イテレータ, 保存点) を取り、保存点が 0 以上ならアリーナをそこまで巻き戻してから、`iter_next` と同じく次の要素を返す。
     /// 反復の終わりに残す値が無いループの巻き戻し（`compact_many` の 0 個の版）を、次の反復の頭の取り出しにまとめる
     /// （1 回のコールバックが 2 回 → 1 回）。保存点 -1 は巻き戻さない（`iter_next` と同じ）。
-    pub iter_next_at: extern "C" fn(i64, i64) -> i64,
+    pub iter_next_at: extern "C-unwind" fn(i64, i64) -> i64,
 
     // ── 数値のフィールドの複合代入を 1 回で（copy_alloc_speed_plan.md 7-16） ──
     /// (レシーバ, 属性名, 長さ, 読み出しの IC のセル, 種類 0 = `int` / 1 = `float`) を取り、raw レイアウトでないクラスの
     /// インスタンスで、IC が当たり、スロットが初期化済みで可変のフラグが立ち、種類どおりの `Int` / `Float` を持つときだけ、その値
     /// （`i64` / `f64`）のポインタを返す。ほかは空（生成コードは今までの読み出し → 演算 → 書き込みへ回る）。ポインタは、次に
     /// コールバックを呼ぶまでの間だけ使える（生成コードは読んで演算して書くまで何も呼ばない）。
-    pub num_field_ptr: extern "C" fn(i64, *const u8, i32, *mut u64, i32) -> *mut u64,
+    pub num_field_ptr: extern "C-unwind" fn(i64, *const u8, i32, *mut u64, i32) -> *mut u64,
 
     // ── 同じ親の入れ子のレシーバのポインタをまとめて（copy_alloc_speed_plan.md 7-18） ──
     /// (親, 件数 n, n 件の表 [`AttrBlockReq`], n 個のポインタの領域) を取り、親を 1 回だけたどって、1 件ごとに
     /// `attr_block` と同じポインタ（外れた件は空）を領域へ書く。
-    pub attr_blocks: extern "C" fn(i64, i32, *const AttrBlockReq, *mut *mut u64),
+    pub attr_blocks: extern "C-unwind" fn(i64, i32, *const AttrBlockReq, *mut *mut u64),
 
     // ── `for` の入口で要素を全部積む（copy_alloc_speed_plan.md 7-20） ──
     /// (反復対象, 2 個の `i64` の領域 `out`) を取り、`iter_from` と同じくイテレータのハンドルを返す。反復対象が `iter_from`
     /// の写す型（`list` / `tuple` / `str` / `dict` のキー / `fixed_list`）なら、要素を全部アリーナへ積み、そのハンドルの配列の
     /// ポインタを `out[0]`、個数を `out[1]` へ書く（並びはイテレータを捨てるまで動かない・生成コードが反復ごとに読む）。ほかの型は
     /// `out[1] = -1`（生成コードは `iter_next_at` で 1 つずつ取る）。失敗したら `TL_NONE` を返し、`out` は 0 個の配列。
-    pub iter_begin: extern "C" fn(i64, *mut i64) -> i64,
+    pub iter_begin: extern "C-unwind" fn(i64, *mut i64) -> i64,
 
     // ── ボックスに入った数（speed_plan.md 2-10） ──
     /// 静的な型が `int`（種類 0）/ `float`（種類 1）の値のハンドルを取り出す。実行時の型が違えば `TypeError` を積んで 0。
     /// `float` はビットのまま `i64` で返す。値は積まない。
-    pub expect_num: extern "C" fn(i64, i32) -> i64,
+    pub expect_num: extern "C-unwind" fn(i64, i32) -> i64,
     /// (コンテナ, キー, キーの種類 0 = 生の `int` / 1 = ハンドル, 要素の種類 0 = `int` / 1 = `float`) → 要素の数。
     /// エラー（範囲外・キーなし）は `subscript` と同じ。要素の型が違えば `TypeError`。値は積まない。
-    pub subscript_num: extern "C" fn(i64, i64, i32, i32) -> i64,
+    pub subscript_num: extern "C-unwind" fn(i64, i64, i32, i32) -> i64,
     /// `for x in <list[int] / list[float]>` の入口: (リスト, 種類, 2 個の `i64` の領域 `out`) → イテレータのハンドル。
     /// 要素の数を並べたポインタを `out[0]`、個数を `out[1]` へ書く（並びはイテレータを捨てるまで動かない）。要素の型が違えば
     /// `TypeError` を積み、0 個の配列。
-    pub iter_begin_num: extern "C" fn(i64, i32, *mut i64) -> i64,
+    pub iter_begin_num: extern "C-unwind" fn(i64, i32, *mut i64) -> i64,
 
     // ── 真偽の結果をボックスで受けない（speed_plan.md 2-11） ──
     /// (演算, 左, 右) → 比較・`in`・`===` の結果の真偽（0 / 1）。演算は `binop` と同じ。結果が真偽値でなければ
     /// 真偽を判定する（`is_truthy` と同じ規則）。エラーがあれば積んで 0。値は積まない。
-    pub cond_binop: extern "C" fn(i32, i64, i64) -> i32,
+    pub cond_binop: extern "C-unwind" fn(i32, i64, i64) -> i32,
     /// (箇所のセル, 値, 型の名前) → `x is T` の真偽（0 / 1）。判定は `is_type` と同じで、クラスのインスタンスなら
     /// クラスごとの答えをセルに覚える。値は積まない。
-    pub is_type_ic: extern "C" fn(*mut u64, i64, *const u8, i32) -> i32,
+    pub is_type_ic: extern "C-unwind" fn(*mut u64, i64, *const u8, i32) -> i32,
 
     // ── 番号で呼ぶ組み込み（speed_plan.md 2-13） ──
     /// (組み込みの番号 [`FastBuiltin`](crate::interpreter::FastBuiltin), 引数のハンドルの配列, 個数) → 結果のハンドル。
     /// 名前で引く `call_builtin` と同じ結果。生成コードは、その名前をモジュールが束縛していないときだけ使う。
-    pub call_fast_builtin: extern "C" fn(i32, *const i64, i32) -> i64,
+    pub call_fast_builtin: extern "C-unwind" fn(i32, *const i64, i32) -> i64,
     /// (値, 番号) → `int(x)`（番号 1）/ `float(x)`（2・ビットのまま）/ `ord(x)`（9）の数。値は積まない。
     /// エラーは `call_builtin` と同じ（積んで 0）。
-    pub num_of: extern "C" fn(i64, i32) -> i64,
+    pub num_of: extern "C-unwind" fn(i64, i32) -> i64,
     /// `str(<float>)`（`str_of_int` の小数版）。
-    pub str_of_float: extern "C" fn(f64) -> i64,
+    pub str_of_float: extern "C-unwind" fn(f64) -> i64,
 
     // ── モジュールの大域の読み（speed_plan.md 2-14） ──
     /// (箇所のセル, 名前) → 大域の値のハンドル。見つけたスロットの番号をセルに覚え、2 回目からは名前で引かない（スロットの名前を確かめる）。
     /// 大域に無い名前は、VM の `LoadGlobal` と同じく組み込みの値（`repr` など）。どちらにも無ければ `NameError`。
-    pub get_global_ic: extern "C" fn(*mut u64, *const u8, i32) -> i64,
+    pub get_global_ic: extern "C-unwind" fn(*mut u64, *const u8, i32) -> i64,
     /// (箇所のセル, 名前, 種類 0 = `int` / 1 = `float`) → 大域の数（`float` はビットのまま）。実行時の型が違えば `TypeError` を
     /// 積んで 0。値は積まない。
-    pub get_global_num: extern "C" fn(*mut u64, *const u8, i32, i32) -> i64,
+    pub get_global_num: extern "C-unwind" fn(*mut u64, *const u8, i32, i32) -> i64,
 
     // ── 番号で呼ぶ組み込みの値のメソッド（speed_plan.md 2-4） ──
     /// (メソッドの番号 [`FastMethod`](crate::interpreter::FastMethod), レシーバ, 引数のハンドルの配列, 個数, 可変性の mask) →
     /// 結果のハンドル。名前で引く `call_method_ic` と同じ結果。生成コードは、レシーバの静的な型が組み込みの値のときに使う。
-    pub call_method_fast: extern "C" fn(i32, i64, *const i64, i32, u32) -> i64,
+    pub call_method_fast: extern "C-unwind" fn(i32, i64, *const i64, i32, u32) -> i64,
     /// (リスト, 値, 値が作りたてのスロットか) → `xs.append(v)`。値は積まない。
-    pub list_push: extern "C" fn(i64, i64, i32) -> i32,
+    pub list_push: extern "C-unwind" fn(i64, i64, i32) -> i32,
     /// (リスト, 数のビット, 種類 0 = `int` / 1 = `float`) → `xs.append(v)`。値は積まない。
-    pub list_push_num: extern "C" fn(i64, i64, i32) -> i32,
+    pub list_push_num: extern "C-unwind" fn(i64, i64, i32) -> i32,
 
     // ── 文字列の連結（speed_plan.md 2-2） ──
     /// (先頭のハンドルか -1, 部分の配列 [`ArTextPart`], 個数) → つないだ文字列のハンドル。先頭があれば `先頭 + (部分の連結)`
     /// （`s += ..`・先頭が `str` でなければ演算子のメソッドなど、今までの演算）。途中の文字列を作らず、確保は 1 回。
-    pub str_concat: extern "C" fn(i64, *const ArTextPart, i32) -> i64,
+    pub str_concat: extern "C-unwind" fn(i64, *const ArTextPart, i32) -> i64,
 
     // ── 関数の値をポインタで呼ぶ（speed_plan.md 2-12） ──
     /// (関数の値, 形) → 関数の typed 変種（zero-TLS の `_typed`）のポインタ。値がコンパイル済みの関数で、仮引数と戻り値が `形` の数の
     /// 並びと同じときだけ（違えば 0: 生成コードは `call_fn` で呼ぶ）。`形` は下位から 2 ビットずつ、戻り値・仮引数 0・1・…
     /// （1 = `int`・2 = `float`・0 = 終わり）。
-    pub fn_typed_ptr: extern "C" fn(i64, i64) -> usize,
+    pub fn_typed_ptr: extern "C-unwind" fn(i64, i64) -> usize,
 
     // ── ボックスを作らない添字と `in`（speed_plan.md 2-15） ──
     // キーは（種類・16 バイト）: 0 = 生の整数（バイト 0〜7）・1 = ハンドル（バイト 0〜7）・2 = 生成コードの定数の文字列（ポインタ・長さ）。
     /// (容器, 文字列の定数のポインタ, 長さ, 種類) → 要素の数（`subscript_num` の、定数の文字列のキーの版）。
-    pub subscript_lit_num: extern "C" fn(i64, *const u8, i32, i32) -> i64,
+    pub subscript_lit_num: extern "C-unwind" fn(i64, *const u8, i32, i32) -> i64,
     /// (容器, キーの種類, バイト 0〜7, バイト 8〜15) → 要素のハンドル（`subscript` と同じ値）。
-    pub subscript_key: extern "C" fn(i64, i32, i64, i64) -> i64,
+    pub subscript_key: extern "C-unwind" fn(i64, i32, i64, i64) -> i64,
     /// (容器, キーの種類, バイト 0〜7, バイト 8〜15) → `キー in 容器`（0 / 1）。
-    pub contains_key: extern "C" fn(i64, i32, i64, i64) -> i32,
+    pub contains_key: extern "C-unwind" fn(i64, i32, i64, i64) -> i32,
 
     // ── enum のメンバーの読み（speed_plan.md 2-16） ──
     /// (セル, enum の名前, その長さ, メンバーの名前, その長さ) → メンバーのハンドル。箇所ごとに 1 回だけ引いて覚える。
-    pub enum_member_ic: extern "C" fn(*mut u64, *const u8, i32, *const u8, i32) -> i64,
+    pub enum_member_ic: extern "C-unwind" fn(*mut u64, *const u8, i32, *const u8, i32) -> i64,
     /// (値, 以下は `enum_member_ic` と同じ) → `値 == メンバー` の真偽（0 / 1）。メンバーを積まない。
-    pub eq_enum_member: extern "C" fn(i64, *mut u64, *const u8, i32, *const u8, i32) -> i32,
+    pub eq_enum_member: extern "C-unwind" fn(i64, *mut u64, *const u8, i32, *const u8, i32) -> i32,
 
     // ── 数値のフィールドのスロットのポインタ（speed_plan.md 2-5） ──
     /// 読み出し用のポインタ（引数は `num_field_ptr` と同じ）。スロットが `let` でも返す。
-    pub num_field_read_ptr: extern "C" fn(i64, *const u8, i32, *mut u64, i32) -> *mut u64,
+    pub num_field_read_ptr: extern "C-unwind" fn(i64, *const u8, i32, *mut u64, i32) -> *mut u64,
 
     // ── 生成と格納（speed_plan.md 2-6） ──
     /// (セル, クラスの名前, その長さ, 引数, 個数, `mut` のフラグ, 作りたてのフラグ) → 作ったインスタンス。`construct_ic` と同じ生成で、
     /// 数の引数はボックスに入れない（[`ArArg`]）。フラグの bit i+1 が引数 i。
-    pub construct_args: extern "C" fn(*mut u64, *const u8, i32, *const ArArg, i32, u32, u32) -> i64,
+    pub construct_args: extern "C-unwind" fn(*mut u64, *const u8, i32, *const ArArg, i32, u32, u32) -> i64,
     /// `obj.attr = v`（`assign_attr_ic` と同じ引数）で、`v` が作りたての値を積んだばかりのスロット（値を取り出す）。
-    pub assign_attr_fresh: extern "C" fn(i64, *const u8, i32, i64, *mut u64) -> i32,
+    pub assign_attr_fresh: extern "C-unwind" fn(i64, *const u8, i32, i64, *mut u64) -> i32,
 
     // ── 添字への代入（speed_plan.md 2-7） ──
     /// `obj[key] = v`: (容器, キーの種類, キーの 16 バイト〔`subscript_key` と同じ〕, 値の種類, 値)。値の種類は 0 = ハンドル・
     /// 1 = `int`・2 = `float`（ビット）・3 = 作りたての値を積んだばかりのスロット（値を取り出す）。
-    pub set_item: extern "C" fn(i64, i32, i64, i64, i32, i64) -> i32,
+    pub set_item: extern "C-unwind" fn(i64, i32, i64, i64, i32, i64) -> i32,
     /// `list` / `dict` の数の要素のポインタ（キーは `set_item` と同じ・種類 0 = `int`・1 = `float`）。種類どおりの数が入っていなければ空。
-    pub elem_num_ptr: extern "C" fn(i64, i32, i64, i64, i32) -> *mut u64,
+    pub elem_num_ptr: extern "C-unwind" fn(i64, i32, i64, i64, i32) -> *mut u64,
 
     // ── 分解（speed_plan.md 2-20） ──
     /// タプルを分解する: (値, 指定, 変数の数, 変数の名前〔`\x1f` 区切り〕, その長さ, 出力 `[n x i64]`) → 1（できた）/ 0（エラーを積んだ）。
     /// 指定は、先頭の 1 字（`L` = `let a, mut b = t`・`F` = `for a, b in ..`・`S` = `for a in ..` の Python のオブジェクトの検査だけ）と、変数ごとの 1 字: `l` = `let`・`m` = `mut`・`f` = `for` の
     /// 変数（どれもハンドル）、`i` / `d` = `int` / `float` のまま、`_` = 捨てる、`*` = 残りを全部捨てる。
-    pub unpack: extern "C" fn(i64, *const u8, i32, *const u8, i32, *mut i64) -> i32,
+    pub unpack: extern "C-unwind" fn(i64, *const u8, i32, *const u8, i32, *mut i64) -> i32,
     /// `for k, v in d.items()` の入口: (辞書, キーの種類, 値の種類〔0 = ハンドル・1 = `int`・2 = `float`〕, 出力 `[2 x i64]`〔並びのポインタと
     /// 個数。キーと値が交互〕) → イテレータのハンドル。
-    pub iter_begin_items: extern "C" fn(i64, i32, i32, *mut i64) -> i64,
+    pub iter_begin_items: extern "C-unwind" fn(i64, i32, i32, *mut i64) -> i64,
 
     // ── スライス（speed_plan.md 2-21） ──
     /// `obj[b:e:s]`: (容器, 境界の種類, b, e, s)。種類は 2 bit ずつ下から b・e・s: 0 = 省略・1 = `int`・2 = ハンドル。
-    pub subscript_slice: extern "C" fn(i64, i32, i64, i64, i64) -> i64,
+    pub subscript_slice: extern "C-unwind" fn(i64, i32, i64, i64, i64) -> i64,
     /// `obj[b:e:s] = v`: (容器, 境界の種類, b, e, s, 値のハンドル)。
-    pub set_slice: extern "C" fn(i64, i32, i64, i64, i64, i64) -> i32,
+    pub set_slice: extern "C-unwind" fn(i64, i32, i64, i64, i64, i64) -> i32,
 
     // ── 列のリテラル（speed_plan.md 2-26・2-22） ──
     /// (種類, 要素, 個数, 作りたてのフラグ〔bit i+1 が要素 i〕) → 作った値。種類は 0 = リスト・1 = タプル・2 = set。数の要素はボックスに入れない
     /// （[`ArArg`]）。
-    pub make_seq: extern "C" fn(i32, *const ArArg, i32, u32) -> i64,
+    pub make_seq: extern "C-unwind" fn(i32, *const ArArg, i32, u32) -> i64,
 
     // ── 例外（known_bugs.md #62） ──
     /// `raise <値>`: (例外の値, ファイル名, その長さ, 行, 桁)。VM の `raise` と同じ入口（`vm_raise`）で、クラスもフィールドもそのまま。
     /// 行が 0 なら、今処理している例外の再送出（`raise` だけの文）。
-    pub raise_value: extern "C" fn(i64, *const u8, i32, i32, i32),
+    pub raise_value: extern "C-unwind" fn(i64, *const u8, i32, i32, i32),
     /// 積まれたエラーを例外の値にして取り出す（`except` / `finally` の入口・speed_plan.md 2-23）。例外にできないエラー（VM も捕まえない）なら、
     /// エラーを積んだまま -1。
-    pub catch_exception: extern "C" fn() -> i64,
+    pub catch_exception: extern "C-unwind" fn() -> i64,
     /// `except E [as e]`: (例外, 型の名前, 長さ, 束縛する名前〔`as mut` と省略は空〕, 長さ) → 1 = 合う・0 = 合わない・-1 = エラーを積んだ
     /// （Python のオブジェクトを `mut` でない名前に束縛した）。型の名前の長さが 0 なら何にでも合う。
-    pub exc_match: extern "C" fn(i64, *const u8, i32, *const u8, i32) -> i32,
+    pub exc_match: extern "C-unwind" fn(i64, *const u8, i32, *const u8, i32) -> i32,
 
     // ── 文字列のリテラルを引数に持つ番号で呼ぶメソッド（speed_plan.md 2-29） ──
     /// `call_method_fast` と同じ (番号, レシーバ, 引数の配列, 個数, `mut` の位) に、`lit` の位を足したもの。位の立った
     /// 引数はハンドルではなく [`ArStrLit`] のポインタで、文字列をこのスレッドの定数表から借りる（アリーナに積まない）。
-    pub call_method_fast_lit: extern "C" fn(i32, i64, *const i64, i32, u32, u32) -> i64,
+    pub call_method_fast_lit: extern "C-unwind" fn(i32, i64, *const i64, i32, u32, u32) -> i64,
 
     // ── CPython のオブジェクトから読んだ値の照合（open_bugs.md の #21） ──
     /// (値, 情報, 長さ) → 照合した値（`float` へ寄せることがある）。情報は `属性の名前 \x1f 宣言型`（生成コードが箇所ごとに埋め込む・
     /// 宣言型は `InferredType::from_ann` で読み戻せることをコンパイルのときに確かめてある）。VM の `CheckPyAttr` と同じ照合・同じ文言。
     /// 合わなければエラーを積む。
-    pub check_py_attr: extern "C" fn(i64, *const u8, i32) -> i64,
+    pub check_py_attr: extern "C-unwind" fn(i64, *const u8, i32) -> i64,
 
     // ── `for x in <list[クラス]>` を要素を積まずに回る入口（object_memory_plan.md 3-1 の ⅱ の ⑤） ──
     /// (反復対象, 4 個の `i64` の領域 `out`, クラスの型記述子の表, 箇所ごとのセル) を取る。全部の要素が表のとおりのクラスなら、要素の
     /// コピー（ブロックのポインタの配列）を `out[0]` / `out[1]`、ピン留めのスロットの値の中の `InstRef` のスロットのポインタを `out[2]`、ピン留めのスロットのハンドルを
     /// `out[3]` へ書く（`arena_store.rs`）。生成コードは反復ごとに要素のブロックのポインタを `out[2]` のポインタへ書き、ループ変数のハンドルを
     /// `out[3]` にする。入れなければ `iter_begin` と同じで `out[2]` = 0。
-    pub iter_begin_pinned: extern "C" fn(i64, *mut i64, *const crate::interpreter::value::DirectClassDesc, *mut u64) -> i64,
+    pub iter_begin_pinned: extern "C-unwind" fn(i64, *mut i64, *const crate::interpreter::value::DirectClassDesc, *mut u64) -> i64,
 
     // ── 配列の種類つきの列のリテラル（object_memory_plan.md 3-1 の ⅲ の ②） ──
     /// `make_seq` と同じ引数に、リストの配列の種類（`ast::ListElemKind` の数）を足したもの。リストは作った後にその種類へ
     /// 詰める（型検査が書いた種類・VM の `PackElems` と同じ）。タプル・set では種類を見ない。
-    pub make_seq_of: extern "C" fn(i32, *const ArArg, i32, u32, i32) -> i64,
+    pub make_seq_of: extern "C-unwind" fn(i32, *const ArArg, i32, u32, i32) -> i64,
 
     // ── 生成の結果を引数にした生成（object_memory_plan.md 3-1 の ⅳ の ①） ──
     /// `construct_args` と同じ引数に、引数が生成の式の結果か（bit i = 引数 i）を足したもの。フラグの付いた引数は、入れ子の
     /// 値まで誰とも共有していないと確かめられれば、束縛と格納の「共有していないか」の走査を省く。
     #[allow(clippy::type_complexity)]
-    pub construct_args_built: extern "C" fn(*mut u64, *const u8, i32, *const ArArg, i32, u32, u32, u32) -> i64,
+    pub construct_args_built: extern "C-unwind" fn(*mut u64, *const u8, i32, *const ArArg, i32, u32, u32, u32) -> i64,
 
     // ── 生成コードがポインタへ書かない引数の格納（object_memory_plan.md 3-1 の ⅳ の ②） ──
     /// (`new_instance` で作ったインスタンスのハンドル, 引数の配列, 数, `mut_mask`, `fresh`, `built`, `skip`)。`skip` の bit i が 0 の引数を、合成した
     /// `__init__` と同じ規則で格納する。1 = 格納した・0 = 何もしなかった（生成コードは今までの生成の経路へ）。
-    pub init_slots: extern "C" fn(i64, *const ArArg, i32, u32, u32, u32, u32) -> i32,
+    pub init_slots: extern "C-unwind" fn(i64, *const ArArg, i32, u32, u32, u32, u32) -> i32,
 
     // ── スロットのポインタで受け渡す `list` / `str`（object_memory_plan.md 3-1 の ⅴ の ①） ──
     /// (スロットのポインタか空, 空のときの `list` のハンドル, 数のビット, 種類 0 = `int`・1 = `float`)。`list_push_num` のスロットのポインタの版。
-    pub list_push_num_at: extern "C" fn(*const u8, i64, i64, i32) -> i32,
+    pub list_push_num_at: extern "C-unwind" fn(*const u8, i64, i64, i32) -> i32,
     /// (スロットのポインタか空, 空のときの `list` のハンドル, 値のハンドル, `fresh`)。`list_push` のスロットのポインタの版。
-    pub list_push_at: extern "C" fn(*const u8, i64, i64, i32) -> i32,
+    pub list_push_at: extern "C-unwind" fn(*const u8, i64, i64, i32) -> i32,
     /// (スロットのポインタか空, 空のときの `list` のハンドル, 種類, 領域)。`iter_begin_num` のスロットのポインタの版。
-    pub iter_begin_num_at: extern "C" fn(*const u8, i64, i32, *mut i64) -> i64,
+    pub iter_begin_num_at: extern "C-unwind" fn(*const u8, i64, i32, *mut i64) -> i64,
     /// `str_concat` と同じ関数。部分の種類 4（`str` のスロットのポインタ）を使う生成コードが呼ぶ（前の exe が `.arc` を断るように）。
-    pub str_concat_at: extern "C" fn(i64, *const ArTextPart, i32) -> i64,
+    pub str_concat_at: extern "C-unwind" fn(i64, *const ArTextPart, i32) -> i64,
 
     // ── スロットのポインタで入る `for`（object_memory_plan.md 3-1 の ⅴ の ②） ──
     /// (スロットのポインタか空, 空のときの `list` のハンドル, 領域, 表, セル)。`iter_begin_pinned` のスロットのポインタの版。
     #[allow(clippy::type_complexity)]
-    pub iter_begin_pinned_at: extern "C" fn(*const u8, i64, *mut i64, *const crate::interpreter::value::DirectClassDesc, *mut u64) -> i64,
+    pub iter_begin_pinned_at: extern "C-unwind" fn(*const u8, i64, *mut i64, *const crate::interpreter::value::DirectClassDesc, *mut u64) -> i64,
     /// (スロットのポインタか空, 空のときの `list` のハンドル, 領域)。`iter_begin` のスロットのポインタの版。
-    pub iter_begin_at: extern "C" fn(*const u8, i64, *mut i64) -> i64,
+    pub iter_begin_at: extern "C-unwind" fn(*const u8, i64, *mut i64) -> i64,
 
     // ── 生成コードが持つポインタ（object_memory_plan.md 3-9・`value::owned_addr`） ──
     /// (ポインタ, 種類) → ハンドル。ポインタのオブジェクトをアリーナへ積む（参照カウントを 1 足す）。文字列のポインタは渡さない。
-    pub obj_to_handle: extern "C" fn(*mut u64, i32) -> i64,
+    pub obj_to_handle: extern "C-unwind" fn(*mut u64, i32) -> i64,
     /// (ハンドル, 種類) → 借りたポインタか空（値がその種類のオブジェクトでない）。
-    pub handle_obj: extern "C" fn(i64, i32) -> *mut u64,
+    pub handle_obj: extern "C-unwind" fn(i64, i32) -> *mut u64,
 
     // ── 生成をアリーナに積まない（object_memory_plan.md 3-10 の ⅰ） ──
     /// (セル, 照合のセル, 名前, 長さ, 表, 格納の順, 数) → 持っているポインタか空。`new_instance` の、アリーナに積まない版。
     #[allow(clippy::type_complexity)]
-    pub alloc_instance: extern "C" fn(*mut u64, *mut u64, *const u8, i32, *const crate::interpreter::value::DirectClassDesc, *const i64, i32) -> *mut u64,
+    pub alloc_instance: extern "C-unwind" fn(*mut u64, *mut u64, *const u8, i32, *const crate::interpreter::value::DirectClassDesc, *const i64, i32) -> *mut u64,
     /// (持っているポインタ, 並び, 数, mut, 作りたて, 生成の結果, ポインタへ書いた) → 1 / 0。`init_slots` のポインタの版。
-    pub init_slots_at: extern "C" fn(*mut u64, *const ArArg, i32, u32, u32, u32, u32) -> i32,
+    pub init_slots_at: extern "C-unwind" fn(*mut u64, *const ArArg, i32, u32, u32, u32, u32) -> i32,
     /// (持っているポインタ, 種類) → ハンドル。ポインタの参照をアリーナへ移す（参照カウントは変えない）。今はインスタンスだけ。
-    pub obj_give_handle: extern "C" fn(*mut u64, i32) -> i64,
+    pub obj_give_handle: extern "C-unwind" fn(*mut u64, i32) -> i64,
 
     // ── 作りたてのインスタンスをポインタのままリストへ移す（object_memory_plan.md 3-10 の ⅴ） ──
     /// (スロットのポインタか空, 空のときの `list` のハンドル, 持っているポインタ)。`list_push` / `list_push_at` の、生成の結果（2）をポインタで受ける版。
-    pub list_push_owned: extern "C" fn(*const u8, i64, *mut u64) -> i32,
+    pub list_push_owned: extern "C-unwind" fn(*const u8, i64, *mut u64) -> i32,
 
     // ── `str` をポインタで持つ領域（object_memory_plan.md 3-13） ──
     /// 149 と同じ関数（部分にハンドルを含む生成コードが呼ぶ・3-15 の頼り方を分ける）
-    pub str_concat_into_h: extern "C" fn(*mut u8, *const ArTextPart, i32) -> i32,
+    pub str_concat_into_h: extern "C-unwind" fn(*mut u8, *const ArTextPart, i32) -> i32,
     /// (領域) → 値をアリーナへ積んだハンドル
-    pub str_slot_handle: extern "C" fn(*const u8) -> i64,
+    pub str_slot_handle: extern "C-unwind" fn(*const u8) -> i64,
     /// (領域, ハンドル) → ハンドルの文字列を参照カウントを足さずに領域へ写す（`str_borrow`・3-13 の ⅱ）
-    pub str_borrow: extern "C" fn(*mut u8, i64) -> i32,
+    pub str_borrow: extern "C-unwind" fn(*mut u8, i64) -> i32,
     /// (領域) → 値をアリーナへ移したハンドル（`str_slot_give`・3-13 の ⅲ）
-    pub str_slot_give: extern "C" fn(*mut u8) -> i64,
+    pub str_slot_give: extern "C-unwind" fn(*mut u8) -> i64,
     /// (キーの配列, 値の配列, 数, 値の配列の種類) → `make_dict` と同じ辞書を、値の配列を種類に詰めて（`make_dict_of`・3-3 の ⅳ）
-    pub make_dict_of: extern "C" fn(*const i64, *const i64, i32, i32) -> i64,
+    pub make_dict_of: extern "C-unwind" fn(*const i64, *const i64, i32, i32) -> i64,
 
     // ── `str` の添字（3-3 の ⅵ） ──
     /// (書く領域, 読むハンドル, 添字) → 同じ（読む `s` がハンドル）
-    pub str_char_into_h: extern "C" fn(*mut u8, i64, i64) -> i32,
+    pub str_char_into_h: extern "C-unwind" fn(*mut u8, i64, i64) -> i32,
     /// (読む領域, 添字) → `s[i]` のハンドル
-    pub str_char_at: extern "C" fn(*const u8, i64) -> i64,
+    pub str_char_at: extern "C-unwind" fn(*const u8, i64) -> i64,
 
     // ── `set` へ数を足す（object_memory_plan.md 3-14 の ⅸ） ──
     /// (`set` のハンドル, 生の整数) → `s.add(n)`。数をボックスに入れず、何も積まない（レシーバが `set` でなければ名前の呼び出しへ）
-    pub set_add_num: extern "C" fn(i64, i64) -> i32,
+    pub set_add_num: extern "C-unwind" fn(i64, i64) -> i32,
     /// (レシーバのハンドル, `str` の領域, 種類) → 領域の文字列を取り出して `s.add(t)`（種類 0・`set[str]`）か `xs.append(t)`（種類 1・
     /// `list[str]`）。文字列をアリーナに積まない（`push_text`・object_memory_plan.md 3-14 の ⅹ）
-    pub push_text: extern "C" fn(i64, *mut u8, i32) -> i32,
+    pub push_text: extern "C-unwind" fn(i64, *mut u8, i32) -> i32,
 
     // ── 再代入のコピー（open_bugs.md #75） ──
     /// (新しい値のハンドル, 代入先の今の値のハンドル) → 束縛するハンドル（`Interpreter::reassign_copy`: 写さなければ新しい値のハンドルの
     /// まま）。生成コードが、新しい値が作りたてのスロットか代入先の属性の読み（`cur = cur.next`）のときだけ使う
-    pub reassign_value: extern "C" fn(i64, i64) -> i64,
+    pub reassign_value: extern "C-unwind" fn(i64, i64) -> i64,
 
     // ── タグ付きの 16 バイトからハンドルへ（object_memory_plan.md 3-27 の ⅳ） ──
     /// (タグ付きの 16 バイトのポインタ) → その値をアリーナへ積んだハンドル（参照を 1 つ足す・16 バイトはそのまま）。生成コードがタグ付きのローカルを
     /// ハンドルを受けるコールバックへ渡すときの変換（`obj_to_handle` はブロックの種類だけで、`str` / `list` / ボックス入りを戻せない）
-    pub tagged_handle: extern "C" fn(*mut u64) -> i64,
+    pub tagged_handle: extern "C-unwind" fn(*mut u64) -> i64,
 
     // ── ハンドルの値のタグと中身（object_memory_plan.md 3-27 の ⅸ） ──
     /// (ハンドル, 16 バイトの書き先) → 値のタグと中身を書く（参照は足さない・借りる）。`None` / `int` / `float` / `bool` / インスタンス（中身はブロックの
     /// ポインタ）だけをそのタグで書き、ほかはタグ `BOXED`（呼ぶ側はその値を今までどおりハンドルで扱う）。生成コードが Union / `Any` の引数を具体化した変種へ
     /// 分けるときに使う（`spec.rs` の `SpecPlan::dispatch`）
-    pub handle_tagged: extern "C" fn(i64, *mut u64),
+    pub handle_tagged: extern "C-unwind" fn(i64, *mut u64),
 
     // ── 引数の可変性つきの関数の値の呼び出し（full_compile_plan.md 2-2） ──
     /// (関数のハンドル, 引数のハンドルの配列, 個数, `mut` の引数の印) → 結果のハンドル。`call_fn` と同じで、`mut_mask` の bit i+1 が 0 の引数
     /// （`let` の値・式の結果）を `let` 仮引数へ渡すときに写さない（VM の呼び出しと同じ）
-    pub call_fn_let: extern "C" fn(i64, *const i64, i32, u32) -> i64,
+    pub call_fn_let: extern "C-unwind" fn(i64, *const i64, i32, u32) -> i64,
 
     // ── モジュールの最上位の変数の置き場（full_compile_plan.md 5-2・`callbacks/globals.rs`） ──
     /// (DLL の表 `ar_globals`) → そのモジュールの変数の置き場の先頭（セル `{ i64 状態, i64 タグ, i64 中身 }` の配列・`global_block.rs`）
-    pub globals_block: extern "C" fn(*const i64) -> *mut u64,
+    pub globals_block: extern "C-unwind" fn(*const i64) -> *mut u64,
     /// (セル, 名前, 長さ, 値のハンドル, 式を評価する前のアリーナの高さ, 作りたての値か) → 代入（共有していれば写す・高さが負なら写さない）
-    pub store_global: extern "C" fn(*mut u64, *const u8, i32, i64, i64, i32) -> i32,
+    pub store_global: extern "C-unwind" fn(*mut u64, *const u8, i32, i64, i64, i32) -> i32,
     /// (名前, 長さ) → `freeze`
-    pub freeze_global: extern "C" fn(*const u8, i32) -> i32,
+    pub freeze_global: extern "C-unwind" fn(*const u8, i32) -> i32,
 
     // ── モジュールの初期化（full_compile_plan.md 5-3・`callbacks/module_init.rs`） ──
     /// (初期化関数の引数, 文の番号, 文の名前, 長さ, 定義の中の式の入口の配列, 数) → 最上位の文を 1 つ走らせる。0 = 次へ・1 = 止まる（エラーは
     /// スレッドの状態でなく初期化関数の引数の先が持つ）
-    pub module_stmt: extern "C" fn(*mut std::ffi::c_void, i32, *const u8, i32, *const usize, i32) -> i32,
+    pub module_stmt: extern "C-unwind" fn(*mut std::ffi::c_void, i32, *const u8, i32, *const usize, i32) -> i32,
 
     // ── 外部言語の関数の値の呼び出し（full_compile_plan.md 5-4） ──
     /// (関数のハンドル, 引数のハンドルの配列, 個数, `mut` の引数の印, 情報 `表示名 \x1f 宣言型 \x1f 位置`, 長さ) → 結果のハンドル。`call_fn_let`
     /// と同じで、値が外部言語の関数なら戻り値を宣言型と照合する（VM の `call_value_evaled` と同じ `check_ffi_return`）
-    pub call_fn_checked: extern "C" fn(i64, *const i64, i32, u32, *const u8, i32) -> i64,
+    pub call_fn_checked: extern "C-unwind" fn(i64, *const i64, i32, u32, *const u8, i32) -> i64,
 
     // ── 捕まえた `mut` の変数のセルと `static mut`（full_compile_plan.md 5-5・`callbacks/closures.rs`） ──
     /// (値のハンドル) → 新しいセルの中の値（`Value`）のポインタ（参照は生成コードが 1 つ持つ）
-    pub cell_new: extern "C" fn(i64) -> *mut u64,
+    pub cell_new: extern "C-unwind" fn(i64) -> *mut u64,
     /// (セルの中の値のポインタ, 値のハンドル, 式を評価する前のアリーナの高さ, 作りたての値か) → 代入（`store_global` と同じ）
-    pub store_cell: extern "C" fn(*mut u64, i64, i64, i32) -> i32,
+    pub store_cell: extern "C-unwind" fn(*mut u64, i64, i64, i32) -> i32,
     /// (セルの中の値のポインタ) → 今の値のハンドル（参照を 1 つ足す）
-    pub cell_handle: extern "C" fn(*const Value) -> i64,
+    pub cell_handle: extern "C-unwind" fn(*const Value) -> i64,
     /// (ファイル名, 長さ, 行, 列) → その `static mut` のセルの中の値のポインタ。まだ無ければ空
-    pub static_cell: extern "C" fn(*const u8, i32, i32, i32) -> *mut u64,
+    pub static_cell: extern "C-unwind" fn(*const u8, i32, i32, i32) -> *mut u64,
     /// (ファイル名, 長さ, 行, 列, 初期値のハンドル) → 作ったセルの中の値のポインタ
-    pub static_create: extern "C" fn(*const u8, i32, i32, i32, i64) -> *mut u64,
+    pub static_create: extern "C-unwind" fn(*const u8, i32, i32, i32, i64) -> *mut u64,
     /// (定義の行, 捕まえた値の配列, 個数, 多重定義の相手のハンドルか -1) → 作った入れ子の関数の値のハンドル。配列の要素は、値ならハンドル、
     /// セルなら中の値のポインタ、自分の名前・組の相手なら 0
-    pub make_fn: extern "C" fn(*const callbacks::closures::ClosureRow, *const i64, i32, i64) -> i64,
+    pub make_fn: extern "C-unwind" fn(*const callbacks::closures::ClosureRow, *const i64, i32, i64) -> i64,
     /// (続けて定義した組のメンバーのハンドルの配列, 個数) → 組を繋ぐ（ハンドルの指す値をその場で直す）
-    pub link_fns: extern "C" fn(*const i64, i32),
+    pub link_fns: extern "C-unwind" fn(*const i64, i32),
     /// 生成コードに専用の経路が無い形を走らせる（full_compile_plan.md 5-6・`callbacks/forms.rs`）:
     /// (種類 `arc_format::FORM_*`, 種類ごとの数, 文字列, その長さ, 部分の値 `*const ArArg`, その数, `mut` の値の印〔bit i+1〕, 作りたての印)
-    pub value_form: extern "C" fn(i32, i32, *const u8, i32, *const ArArg, i32, u32, u32) -> i64,
+    pub value_form: extern "C-unwind" fn(i32, i32, *const u8, i32, *const ArArg, i32, u32, u32) -> i64,
     /// [`Self::value_form`] と同じ引数で、呼び出しの形を走らせる（失敗の枠を呼び出しの箇所に付ける）
-    pub call_form: extern "C" fn(i32, i32, *const u8, i32, *const ArArg, i32, u32, u32) -> i64,
+    pub call_form: extern "C-unwind" fn(i32, i32, *const u8, i32, *const ArArg, i32, u32, u32) -> i64,
+    /// (タスクの行, `AsyncManager` のハンドル, 仮引数の値のハンドルの配列, 個数) → `async` のタスクを登録する（full_compile_plan.md 5-7・
+    /// `callbacks/tasks.rs`）
+    pub async_submit: extern "C-unwind" fn(*const callbacks::tasks::TaskRow, i64, *const i64, i32) -> i32,
 }
 
 /// `call_method_fast_lit` の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く
@@ -1695,31 +1703,31 @@ pub struct ArRuntime {
     /// このスレッドの呼び出しの状態に、エラー（`raise` した例外を含む）が積まれていれば 1、無ければ 0。
     /// 生成コードが、例外を出しうるモジュールの関数を直接呼んだ後に呼び、1 ならすぐ戻る（戻り値のフラグ `TL_EXCEPTION` に
     /// 頼らない: `int` / `float` を返す関数の戻り値にはフラグを置けない）。
-    pub exc_pending: extern "C" fn() -> i32,
+    pub exc_pending: extern "C-unwind" fn() -> i32,
     /// 割る数が 0 だったときの `ZeroDivisionError` を積む。種類は 0 = `int / int`・1 = `int // int`・2 = `int % int`・
     /// 3 = `float // float`・4 = `float % float`（文言はインタープリタの `apply_binop` と同じ）。生成コードは呼んだらすぐ戻る。
-    pub zero_div: extern "C" fn(i32),
+    pub zero_div: extern "C-unwind" fn(i32),
     /// (種類) → `OverflowError` を積む。種類は `ops::INT_OVERFLOW_MESSAGES` の番号（`+` / `-` / `*` / `<<` / `//` / 単項 `-` /
     /// `abs()`）。生成コードは呼んだらすぐ戻る（`zero_div` と同じ）。
-    pub int_overflow: extern "C" fn(i32),
+    pub int_overflow: extern "C-unwind" fn(i32),
     /// typed 変種が `ErrSlot` に書いた例外を、スレッドの状態に積む（呼んだ生成コードはすぐ戻る）。
-    pub typed_error: extern "C" fn(*const ErrSlot),
+    pub typed_error: extern "C-unwind" fn(*const ErrSlot),
     /// (ポインタ, 種類, 増減 1 / -1)。参照カウントの低速パス（共有中・最後の参照を手放す・放したオブジェクトのフラグ）。高速パスは生成コードの命令。
-    pub obj_rc_slow: extern "C" fn(*mut u64, i32, i32),
+    pub obj_rc_slow: extern "C-unwind" fn(*mut u64, i32, i32),
     /// (配列の種類〔`ListElemKind` の番号〕, 先に取る要素の数) → 持っているポインタか空（エラーが積まれていれば空）。
-    pub alloc_list: extern "C" fn(i32, i64) -> *mut u64,
+    pub alloc_list: extern "C-unwind" fn(i32, i64) -> *mut u64,
     /// (インスタンスのポインタ) → コピーの持っているポインタか空。VM の格納と同じコピー（`copy_for_store`）。エラーが積まれていれば空。
-    pub copy_for_store: extern "C" fn(*mut u64) -> *mut u64,
+    pub copy_for_store: extern "C-unwind" fn(*mut u64) -> *mut u64,
     /// (数の `list` のブロックのポインタ) → 合成した `__init__` の格納と同じコピーの持っているポインタ
-    pub copy_num_list: extern "C" fn(*mut u64) -> *mut u64,
+    pub copy_num_list: extern "C-unwind" fn(*mut u64) -> *mut u64,
     /// (領域, 部分の配列, 部分の数) → 連結を領域へ書く（部分にハンドルを含まない・アリーナに積まない）
-    pub str_concat_into: extern "C" fn(*mut u8, *const ArTextPart, i32),
+    pub str_concat_into: extern "C-unwind" fn(*mut u8, *const ArTextPart, i32),
     /// (書く領域, 読む領域, 添字) → `s[i]` の 1 文字を領域へ書く（読む `s` が領域・アリーナに積まない）
-    pub str_char_into: extern "C" fn(*mut u8, *const u8, i64) -> i32,
+    pub str_char_into: extern "C-unwind" fn(*mut u8, *const u8, i64) -> i32,
     /// (文字列の中身のポインタ, バイトの長さ) → `int(..)`（`int_of_text`・3-13 の ⅳ）
-    pub int_of_text: extern "C" fn(*const u8, i64) -> i64,
+    pub int_of_text: extern "C-unwind" fn(*const u8, i64) -> i64,
     /// () → 辞書のキーのハッシュの種（32 バイト）のポインタ（`key_seeds`・3-3 の ⅳ）
-    pub key_seeds: extern "C" fn() -> *const u64,
+    pub key_seeds: extern "C-unwind" fn() -> *const u64,
     /// 走っているタスクのスレッドの数（`live_tasks::LIVE_TASKS`）のポインタ。⚠ 関数ではなくデータのポインタ。
     pub live_tasks: *const std::sync::atomic::AtomicUsize,
     /// `__copy__` を持つクラスが定義されたかのフラグ（`value::COPY_HOOKS`）のポインタ。⚠ 関数ではなくデータのポインタ。
@@ -1730,40 +1738,40 @@ pub struct ArRuntime {
     /// 照合のセルがこの記述を覚えていれば（インタープリターの表の `alloc_instance` が確かめた）、記述だけでインスタンスを作る。そうでなければ
     /// null（生成コードは `alloc_instance` へ回る）。
     pub alloc_instance_desc:
-        extern "C" fn(*const crate::interpreter::value::ClassDesc, *const u64, i64) -> *mut u64,
+        extern "C-unwind" fn(*const crate::interpreter::value::ClassDesc, *const u64, i64) -> *mut u64,
     /// 例外の処理（`except` の照合と本体・`finally` の例外の経路）を抜ける: 外側で処理していた例外を戻す（処理している例外の積みは
     /// スレッドの状態・`interpreter/handling.rs`）。`catch_exception`（インタープリターの表の `catch_exception`）と 1 対 1。
     /// （object_memory_plan.md 3-20 の ⅶ）
-    pub end_handling: extern "C" fn(),
+    pub end_handling: extern "C-unwind" fn(),
     /// (例外のインスタンスの借りたポインタ, 送出の箇所〔DLL の定数〕) → `raise <値>`: 位置のフィールドを書き、送出の箇所の枠を持つ例外を
     /// 組んで積む（`raise_site::build_raised_error`・関数の名前はコンパイル時に決めたもの）。先に積まれたエラーがあれば何もしない。
     /// 裸の `raise` とインスタンスでない値（CPython の例外）は今までどおりインタープリターの表の `raise_value`。
     /// （object_memory_plan.md 3-20 の ⅷ）
-    pub raise_at: extern "C" fn(*mut u64, *const ArRaiseSite),
+    pub raise_at: extern "C-unwind" fn(*mut u64, *const ArRaiseSite),
     /// () → `except` の入口: 積まれたエラーを今処理している例外にする（0）。インタープリターを引かずに例外にできない形なら積んだまま 1 を
     /// 返し、生成コードはインタープリターの表の `catch_exception` へ回る（`take_runtime_catchable`）。
     /// （object_memory_plan.md 3-20 の ⅸ）
-    pub catch_pending: extern "C" fn() -> i32,
+    pub catch_pending: extern "C-unwind" fn() -> i32,
     /// (`E` の先祖の配列の 1 つの形) → `except E` を、今処理している例外の型記述子で照らす: 合えば 1、合わなければ 0、ここで決めない
     /// （例外が Arrow のインスタンスでない・DLL の型記述子を `class` の定義が使わなかった）なら 2（名前で照らす `exc_match` へ回る）。
-    pub handled_is: extern "C" fn(u64) -> i32,
+    pub handled_is: extern "C-unwind" fn(u64) -> i32,
     /// () → 今処理している例外のインスタンスの借りたポインタ（処理を抜けるまで使える）。生成コードは `as e` の束縛と名前での照合に、
     /// `obj_to_handle` でハンドルにして使う。実行時の表の `catch_pending` で処理に入った（例外がインスタンスの）ときだけ呼ぶ。
-    pub handled_addr: extern "C" fn() -> *mut u64,
+    pub handled_addr: extern "C-unwind" fn() -> *mut u64,
     /// () → 裸の `raise`: 今処理している例外を積み直す（無ければ `RuntimeError`）。先に積まれたエラーがあれば何もしない。
-    pub reraise: extern "C" fn(),
+    pub reraise: extern "C-unwind" fn(),
     /// (タグ, 中身) → 生成コードがタグ付きのスロット（`Any`・Union などのフィールド）へ数などを書いた後、スロットから読み出しておいた前の値を捨てる。
     /// 前の値がポインタかボックスのときだけ呼ぶ。（object_memory_plan.md 3-21 の ⅷ）
-    pub drop_tagged: extern "C" fn(u64, u64),
+    pub drop_tagged: extern "C-unwind" fn(u64, u64),
     /// (領域, 箇所のセル, 中身のポインタ, 長さ) → 文字列のリテラルを生成コードの `str` の領域へ書く（ボックスは箇所ごと・スレッドごとに使い回す）。
     /// （object_memory_plan.md 3-21 の ⅹ）
-    pub str_lit_into: extern "C" fn(*mut u8, *mut u64, *const u8, i32),
+    pub str_lit_into: extern "C-unwind" fn(*mut u8, *mut u64, *const u8, i32),
     /// (タグ付きの 16 バイト, 種類, 部分の配列, 部分の数, 配列の種類) → 数・真偽値・`None`・リテラルの `str` から `list` / タプル / `dict` を作って
     /// タグ付きの 16 バイトへ置く（置いたら 1）。（object_memory_plan.md 3-21 の ⅻ）
-    pub tagged_of: extern "C" fn(*mut u64, i32, *const ArArg, i32, i32) -> i32,
+    pub tagged_of: extern "C-unwind" fn(*mut u64, i32, *const ArArg, i32, i32) -> i32,
     /// 入る長さ → 中身の空の `str` のボックス（参照カウント 1・書いた長さ 0）の頭のポインタ。生成コードが中身と書いた長さを書く（連結を機械語で
     /// 行う `@_ar_concat_into` の確保・実行時の表の `text_alloc`・object_memory_plan.md 3-22 の ⅰ）
-    pub text_alloc: extern "C" fn(i64) -> *mut u8,
+    pub text_alloc: extern "C-unwind" fn(i64) -> *mut u8,
     /// オブジェクトのボックスを確保する関数（`size` バイト・8 バイト境界・exe の mimalloc の `mi_malloc`）か空。⚠ 関数のポインタのデータのスロット:
     /// `ar_init_runtime` が 1 度だけ写し、生成コードはそれを直接呼んで `str` のボックスやインスタンスのブロックを作る（表を通さない）。空なら
     /// （放したブロックにフラグを書くビルド）生成コードは今までの表のエントリで作る。（object_memory_plan.md D-25・3-23 の ⅰ）
@@ -1773,40 +1781,40 @@ pub struct ArRuntime {
     /// () → 組み込みの `list` の型記述子のポインタ（`ClassPtr::builtin("list")`・プロセスで 1 つ・初めて聞かれたときに作る）。
     /// `ar_init_runtime` が 1 度だけ呼んで覚え、生成コードは数の `list` のブロックを自分で作るときにバイト 8〜15 へ書く（`@_ar_list_new`・
     /// 実行時の表の `list_desc`・object_memory_plan.md 3-23 の ⅴ）
-    pub list_desc: extern "C" fn() -> usize,
+    pub list_desc: extern "C-unwind" fn() -> usize,
     /// (インスタンスのポインタ) → `let self` のレシーバのコピー（`Interpreter::deep_copy_value`・共有しているオブジェクトは写さない）の持っているポインタか空。
     /// 生成コードは、呼ぶ関数が読むだけでないと分かった（セルが 2）`let self` の呼び出しで、レシーバをポインタのまま写し、コピーのブロックを
     /// `_pre` へ渡す（呼ばれた側に `CB_INST_BLOCK` を呼ばせない）。エラーが積まれていれば空（今までの `CB_BORROW_OR_COPY` へ回る）。
     /// （object_memory_plan.md 3-24 の ⅱ）
-    pub copy_let_self: extern "C" fn(*mut u64) -> *mut u64,
+    pub copy_let_self: extern "C-unwind" fn(*mut u64) -> *mut u64,
     /// (ポインタで持つ `list[str]` の領域, `str` の領域) → 文字列を足したか（足したら `str` の領域は空）。`list` を書けなければ偽で、
     /// 生成コードは今までの `CB_PUSH_TEXT` へ回る。（object_memory_plan.md 3-24 の ⅹⅳ）
-    pub list_push_text: extern "C" fn(*const u8, *mut u8) -> i32,
+    pub list_push_text: extern "C-unwind" fn(*const u8, *mut u8) -> i32,
     /// (ポインタで持つ `list` の領域) → 長さか -1（領域が空・読めない）。（object_memory_plan.md 3-24 の ⅹⅳ）
-    pub list_len: extern "C" fn(*const u8) -> i64,
+    pub list_len: extern "C-unwind" fn(*const u8) -> i64,
     /// (`set[int]` のブロックの借りたポインタを持つ領域, 整数) → 足したか。偽なら生成コードは今までの `CB_SET_ADD_NUM` へ回る。
     /// （object_memory_plan.md 3-24 の ⅹⅴ）
-    pub set_add_num_at: extern "C" fn(*const u8, i64) -> i32,
+    pub set_add_num_at: extern "C-unwind" fn(*const u8, i64) -> i32,
     /// (`set[str]` のブロックの借りたポインタを持つ領域, `str` の領域) → 足したか（足したら `str` の領域は空）。偽なら今までの `CB_PUSH_TEXT`。
     /// （object_memory_plan.md 3-24 の ⅹⅴ）
-    pub set_add_text_at: extern "C" fn(*const u8, *mut u8) -> i32,
+    pub set_add_text_at: extern "C-unwind" fn(*const u8, *mut u8) -> i32,
     /// (種類 0 = `dict`・1 = `set`, `dict` の値の配列の種類) → 空のブロックの持っているポインタ（エラーが積まれていれば空）。
     /// （object_memory_plan.md 3-27 の ⅴ）
-    pub alloc_coll: extern "C" fn(i32, i32) -> *mut u64,
+    pub alloc_coll: extern "C-unwind" fn(i32, i32) -> *mut u64,
     /// (ポインタで持つ `dict` の領域, 生のキーの種類, a, n, 値の種類, ビット) → 書く（無いキーは足す）。
-    pub dict_put_at: extern "C" fn(*const u8, i32, i64, i64, i32, i64) -> i32,
+    pub dict_put_at: extern "C-unwind" fn(*const u8, i32, i64, i64, i32, i64) -> i32,
     /// (ポインタで持つ `dict` / `set` の領域, `set` か, 生のキーの種類, a, n) → 位置・-1（無い）・-2（決まらない）。
-    pub coll_find_at: extern "C" fn(*const u8, i32, i32, i64, i64) -> i64,
+    pub coll_find_at: extern "C-unwind" fn(*const u8, i32, i32, i64, i64) -> i64,
     /// (ポインタで持つ `set` の領域, 生のキーの種類, a, n) → 足す。
-    pub set_add_at: extern "C" fn(*const u8, i32, i64, i64) -> i32,
+    pub set_add_at: extern "C-unwind" fn(*const u8, i32, i64, i64) -> i32,
     /// (ポインタで持つ `dict` / `set` の領域, `set` か) → 要素の数。
-    pub coll_len_at: extern "C" fn(*const u8, i32) -> i64,
+    pub coll_len_at: extern "C-unwind" fn(*const u8, i32) -> i64,
     /// 積まれたエラーのエラースタックへ、生成コードのフレームの位置（`ArRaiseSite`: ファイル名・行・列・関数の名前）を足す。
     /// 例外がこのフレームを伝わるとき（直接呼んだ関数が状態 1 を返した・演算のエラーを積んだ）に、戻る前か `except` へ飛ぶ前に 1 度呼ぶ
     /// （VM がフレームを抜けるときに呼んだ側の枠を足すのと同じ・object_memory_plan.md 4-2 の ⅰ）。何も積まれていなければ何もしない。
-    pub push_frame: extern "C" fn(*const ArRaiseSite),
+    pub push_frame: extern "C-unwind" fn(*const ArRaiseSite),
     /// (捕まえた `mut` の変数のセルの中の値のポインタか空) → 生成コードが持つ参照を手放す（full_compile_plan.md 5-5・表の `cell_new` が作る）。
-    pub cell_drop: extern "C" fn(*mut u64),
+    pub cell_drop: extern "C-unwind" fn(*mut u64),
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の表の `raise_at` の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md
@@ -1848,6 +1856,7 @@ pub struct AttrBlockReq {
 
 
 mod arena_store;
+pub(crate) mod gen_frames;
 use arena_store::Arena;
 pub(crate) use arena_store::{is_pinned, PINNED_BASE, PINNED_SLOTS};
 pub(crate) mod callbacks;

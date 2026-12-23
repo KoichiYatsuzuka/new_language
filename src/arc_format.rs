@@ -129,7 +129,7 @@ pub const ERR_SLOT_SITES: usize = 16;
 /// ⚠ 表にスロットを足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
 /// 形式の読み取りに置くのは、VS Code 拡張（wasm・`ArCallbacks` を持たない）も CLI と同じエラーを出すため
 /// （`compare_wasm_frontend`）。
-pub const CALLBACK_TABLE_LEN: u32 = 131;
+pub const CALLBACK_TABLE_LEN: u32 = 132;
 
 // 生成コードに専用の経路が無い形の種類（`value_form` / `call_form` の 1 つ目の引数・full_compile_plan.md 5-6）。値を並べるのは
 // `llvm_codegen/forms.rs`、走らせるのは `callbacks/forms.rs`。⚠ 番号は `.arc` に入るので、変えずに末尾へ足す。
@@ -194,12 +194,35 @@ pub const CAPTURE_SIBLING: i64 = 4;
 /// 足すフラグ: 機械語の本体の仮引数ではない（既定値の式だけが読む）
 pub const CAPTURE_ENV_ONLY: i64 = 64;
 
+// `async` のタスクの本体の仮引数の、値の元（full_compile_plan.md 5-7）。書く側は `llvm_codegen::tasks`、読む側は `callbacks/tasks.rs`。
+/// 外の関数の書き換えられない変数（写して渡す）
+pub const TASK_LET: i64 = 0;
+/// 外の関数の `mut` の変数（共有して渡す）
+pub const TASK_MUT: i64 = 1;
+/// タスクの大域の、同じ名前の変数
+pub const TASK_GLOBAL: i64 = 2;
+
 // 捕まえた変数・`static mut` のセルの中の値（`interpreter::Value`・VM のクロージャと同じもの）の、生成コードが直接読み書きする種類の番号
 // （バイト 0・`Value` の宣言がこの番号を使う）。数と `str` の中身はバイト 8〜15、真偽値はバイト 1。
 pub const CELL_INT: u8 = 0;
 pub const CELL_FLOAT: u8 = 2;
 pub const CELL_STR: u8 = 4;
 pub const CELL_BOOL: u8 = 6;
+
+// 機械語の `gen` が中断・終了したときにセルへ書く、値の種類（full_compile_plan.md 5-7）。書く側は `llvm_codegen::gens`、読む側は
+// `native_api/gen_frames.rs`。
+/// ハンドル
+pub const GEN_HANDLE: i64 = 0;
+/// 作りたての値のハンドル（アリーナから取り出してよい）
+pub const GEN_FRESH: i64 = 1;
+/// `int` の値
+pub const GEN_INT: i64 = 2;
+/// `float` のビット
+pub const GEN_FLOAT: i64 = 3;
+/// 本体が終わった（フレームは放した）
+pub const GEN_DONE: i64 = 4;
+/// 例外で終わった（フレームは放した。例外はスレッドの状態にある）
+pub const GEN_FAILED: i64 = 5;
 
 /// この arrow の実行時の表のエントリの数（`interpreter::native_api::ArRuntime` のエントリの数・object_memory_plan.md 3-18）。同じ版の `.arc`
 /// の DLL がこれより大きい表を前提にすれば、読み取りがエラーにする。

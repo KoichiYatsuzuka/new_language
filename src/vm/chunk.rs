@@ -277,9 +277,15 @@ pub enum WbStore {
     Name(u32),
 }
 
+/// `async` のタスクの本体と、送るときに読む外のローカル。
 pub struct AsyncBlock {
     pub body: Vec<Stmt>,
+    /// (名前, slot, 可変か)
     pub captures: Vec<(String, u16, bool)>,
+    /// 本体がメソッドの `Self` を使うか（タスクは段を持たないので、送るときのクラスを名前 `Self` で渡す）
+    pub self_class: bool,
+    /// 入れ子の関数も捕まえる `mut` の変数の (名前, セルの番号)
+    pub cell_captures: Vec<(String, u16)>,
 }
 
 /// 文境界の行テーブル（`Chunk::stmt_spans`）の番兵。

@@ -105,8 +105,8 @@ impl SlotTable {
     /// 「パラメータでも本体の宣言でもない自由変数」だけを捕まえるので本来ぶつからないが、
     /// ぶつかるということは `collect_declared_names`（キャプチャ側）と `slots`（コンパイラ側）の
     /// 木の歩き方がずれているということ。**黙って上書きすると閉包変数が消える**ので
-    /// 計測できる形で落とす。（非同期タスクの本体では、本体が同名を宣言していると宣言より前は捕捉値が見えるので、宣言に
-    /// slot を取られると未初期化の slot を読む。同じく諦める。）
+    /// 計測できる形で落とす。
+    /// 非同期タスクの本体の捕捉（可変のものもある）は `compile_async_body` が自分で足す。
     pub(super) fn add_captures(&mut self, names: &[String]) -> Option<Vec<(String, u16)>> {
         // 採番順を安定させる（`captured_env` は HashMap なので反復順が実行ごとに変わる）。
         let mut names: Vec<&String> = names.iter().collect();

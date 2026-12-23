@@ -135,14 +135,14 @@ fn try_typed_fast_call(fn_val: &Value, args_ptr: *const i64, n_args: i32) -> Opt
 }
 
 /// 関数ハンドルと引数ハンドル配列を受け取り関数を呼び出す C コールバック（引数はどれも `mut` の値とみなす）。
-pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32) -> i64 {
+pub(super) extern "C-unwind" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32) -> i64 {
     call_fn_masked(fn_h, args_ptr, n_args, u32::MAX, None, 0)
 }
 
 /// [`ar_call_fn`] の、どの引数が `mut` の値かを受け取る版（`mut_mask` の bit i+1 = 引数 i・`method_mut_mask_args`）。
 ///
 /// 例: `let ys = pick(xs)`（`xs` は `let`・`fn pick(let v: list[int])` は `v` を返す）の `ys` は、VM と同じく `xs` と同じオブジェクト
-pub(super) extern "C" fn ar_call_fn_let(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
+pub(super) extern "C-unwind" fn ar_call_fn_let(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
     call_fn_masked(fn_h, args_ptr, n_args, mut_mask, None, 0)
 }
 
@@ -151,7 +151,7 @@ pub(super) extern "C" fn ar_call_fn_let(fn_h: i64, args_ptr: *const i64, n_args:
 /// 例: `from m import[py] f`（`def f() -> int` が文字列を返す）の `f()` は、VM と同じ `FfiTypeError`
 /// ⚠ 以前は照合せず、文字列が `int` の値として流れた（`m.f()` の形だけ照合していた）
 /// 照合の要らない型なら `info` は空。直前の `CB_SET_FRESH` のフラグの付いた引数はスロットから取り出して渡す（CPython の参照カウント）。
-pub(super) extern "C" fn ar_call_fn_checked(
+pub(super) extern "C-unwind" fn ar_call_fn_checked(
     fn_h: i64,
     args_ptr: *const i64,
     n_args: i32,
@@ -234,7 +234,7 @@ fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32, f
                 let interp = unsafe { &*interp_ptr };
                 match interp.native_libs.get(&fn_ref.lib_path) {
                     Some(lib) => {
-                        match unsafe { lib.symbol::<unsafe extern "C" fn(*const i64, i32) -> i64>(&sym_name) } {
+                        match unsafe { lib.symbol::<unsafe extern "C-unwind" fn(*const i64, i32) -> i64>(&sym_name) } {
                             Ok(f) => {
                                 let fp = f as usize;
                                 fn_ref.cached_fn_ptr.store(fp, Ordering::Relaxed);
@@ -325,7 +325,7 @@ fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32, f
 }
 
 /// `fn_typed_ptr`（speed_plan.md 2-12）: 関数の値の typed 変種のポインタ。形が違う・コンパイル済みでない・エラーが積まれているなら 0。
-pub(super) extern "C" fn ar_fn_typed_ptr(fn_h: i64, shape: i64) -> usize {
+pub(super) extern "C-unwind" fn ar_fn_typed_ptr(fn_h: i64, shape: i64) -> usize {
     use crate::interpreter::value::AbiTy;
     with_state(|s| {
         let st = s.borrow();
@@ -367,7 +367,7 @@ pub(super) extern "C" fn ar_fn_typed_ptr(fn_h: i64, shape: i64) -> usize {
 /// ⚠ 文面は写す。`ErrSlot` の文字列は呼ばれた側の DLL の定数で、積んだエラーはその DLL より長く生きうる（インタープリターへ渡すのは
 ///   入口へ戻ってから）。エラーの経路なので写す費用は問わない。
 /// ⚠ 組み込みの例外でない名前（空・知らない名前）は、以前と同じ `"<型>: <文>"` の文字列で積む（空の名前は `RuntimeError`）。
-pub(super) extern "C" fn ar_typed_error(err: *const ErrSlot) {
+pub(super) extern "C-unwind" fn ar_typed_error(err: *const ErrSlot) {
     // SAFETY: 生成コードのスタックの `ErrSlot`（文字列は DLL の定数）。
     let slot = unsafe { &*err };
     // 箇所を持つエラー（typed 変種の送出・演算のエラー）は、例外にして枠ごと積む（object_memory_plan.md 4-2 の ⅱ）
@@ -396,7 +396,7 @@ pub(super) extern "C" fn ar_typed_error(err: *const ErrSlot) {
 /// VM の `CallMethodLocal` と同じく、名前は `&str` のまま振り分けへ渡し（検査はセルが空のときだけ・8-2 の `site_name`）、
 /// 組み込み型のレシーバは `vm_method_call_other` と同じ手順（外部言語なら戻り値を宣言型と照合）で呼ぶ。
 /// セルの値は「名前を検査した」フラグ（1）だけ。
-pub(super) extern "C" fn ar_call_method_ic(
+pub(super) extern "C-unwind" fn ar_call_method_ic(
     cell: *mut u64,
     obj_h: i64,
     name_ptr: *const u8,
@@ -425,7 +425,7 @@ pub(super) extern "C" fn ar_call_method_ic(
 
 /// `call_method_fast`（speed_plan.md 2-4）: 番号で呼ぶ組み込みの値のメソッド。結果が決まる形は `method_fast_borrowed`（`append` は
 /// `method_fast`）がその場で計算し、ほか（エラー・静的な型と違うレシーバ・珍しい引数）は `call_method_ic` と同じ経路へ渡す。
-pub(super) extern "C" fn ar_call_method_fast(code: i32, obj_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
+pub(super) extern "C-unwind" fn ar_call_method_fast(code: i32, obj_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
     use crate::interpreter::FastMethod;
     if let Some(h) = method_fast_in_arena::<false>(code, obj_h, args_ptr, n_args, 0) {
         return h;
@@ -452,7 +452,7 @@ pub(super) extern "C" fn ar_call_method_fast(code: i32, obj_h: i64, args_ptr: *c
 /// `call_method_fast_lit`（speed_plan.md 2-29）: `call_method_fast` の、文字列のリテラルの引数（`lit_mask` の位）を [`ArStrLit`] のポインタで受ける版。
 /// リテラルはこのスレッドの定数表（`make_str_ic` と同じ表）から借りる。決まらないとき（その箇所を初めて通る・別のスレッド・結果が
 /// 決まらない形）は、リテラルを `make_str_ic` と同じく作ってハンドルにし、`call_method_fast` へ渡す（同じ値・同じエラー）。
-pub(super) extern "C" fn ar_call_method_fast_lit(
+pub(super) extern "C-unwind" fn ar_call_method_fast_lit(
     code: i32,
     obj_h: i64,
     args_ptr: *const i64,
@@ -542,7 +542,7 @@ fn arena_arg(st: &NativeCallState, raw: i64, lit: bool) -> Option<&Value> {
 /// 値の複製は VM と同じ（`copy_for_store`）。作りたてのスロット（`fresh`）の値は取り出すので、誰とも共有していなければ写さない。
 /// `fresh`: 0 = ふつうの値、1 = 作りたての値（スロットから取り出す）、2 = 生成の式の結果（作りたてで、入れ子の値まで共有していなければ
 /// 格納の走査を省く・3-1 の ⅳ の ①。前の exe は 1 と同じに扱う）。
-pub(super) extern "C" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
+pub(super) extern "C-unwind" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
     let (has_err, list, interp_ptr) = with_state(|s| {
         let st = s.borrow();
         let list = match st.arena.get(list_h as usize) {
@@ -599,7 +599,7 @@ unsafe fn list_at(slot: *const u8) -> crate::interpreter::value::ListRef {
 /// スロットのポインタで、リストをアリーナに積まずに入れる（値の扱いは `list_push` と同じ）。空なら `list_h`（生成コードが今までの読み出しで得た
 /// `<obj>.<f>` のハンドル）で `list_push` と同じ。⚠ コピーの `__copy__` が利用者のコードを動かしうるので、スロットのリストは参照を足して持つ
 /// （その間にスロットが書き換えられても、入れる先は読んだときのリスト）。
-pub(super) extern "C" fn ar_list_push_at(slot: *const u8, list_h: i64, item_h: i64, fresh: i32) {
+pub(super) extern "C-unwind" fn ar_list_push_at(slot: *const u8, list_h: i64, item_h: i64, fresh: i32) {
     if slot.is_null() {
         return ar_list_push(list_h, item_h, fresh);
     }
@@ -626,7 +626,7 @@ pub(super) extern "C" fn ar_list_push_at(slot: *const u8, list_h: i64, item_h: i
 /// `copy_for_store`（object_memory_plan.md 3-10 の ⅺ）: インスタンスのポインタ `p`（生きているオブジェクト・参照は受け取らない）の値を、VM のフィールドへの
 /// 格納と同じ規則でコピー（`Interpreter::store_copy`・変数の値は誰かが持つので写す）、コピーの持っているポインタを返す。インタープリターの状態は
 /// 使わない。エラーが積まれていれば何もせずに空（生成コードは従来の経路へ回り、そこで何もしない）。
-pub(super) extern "C" fn ar_copy_for_store(p: *mut u64) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_copy_for_store(p: *mut u64) -> *mut u64 {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
     if p.is_null() || with_state(|s| s.borrow().error.is_some()) {
         return std::ptr::null_mut();
@@ -646,7 +646,7 @@ pub(super) extern "C" fn ar_copy_for_store(p: *mut u64) -> *mut u64 {
 /// （`let` の仮引数へ `mut` の値）か格納（共有している値）のどちらかが写す（`Interpreter::store_auto_init`）。数の配列は `__copy__` も凍ったフラグも
 /// 持たないので、コピーは `deep_copy_unfrozen`（`copy_value_uncounted` の既定の経路）と同じ。インタープリターの状態は使わない。エラーが積まれていれば
 /// 何もせずに空（生成コードは従来の経路へ回り、そこで何もしない）。写しきれなければ（メモリ不足）同じ文面のエラーを積んで空。
-pub(super) extern "C" fn ar_copy_num_list(p: *mut u64) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_copy_num_list(p: *mut u64) -> *mut u64 {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
     if p.is_null() || with_state(|s| s.borrow().error.is_some()) {
         return std::ptr::null_mut();
@@ -668,7 +668,7 @@ pub(super) extern "C" fn ar_copy_num_list(p: *mut u64) -> *mut u64 {
 
 /// `alloc_list`（object_memory_plan.md 3-11）: 配列の種類 `elem`（`ListElemKind` の番号）の空の `list` を、要素 `cap` 個分の領域を先に取って作り、
 /// 持っているポインタ（参照を 1 つ持つ）を返す。インタープリターの状態は使わない。エラーが積まれていれば何もせずに空。
-pub(super) extern "C" fn ar_alloc_list(elem: i32, cap: i64) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_alloc_list(elem: i32, cap: i64) -> *mut u64 {
     if with_state(|s| s.borrow().error.is_some()) {
         return std::ptr::null_mut();
     }
@@ -679,14 +679,14 @@ pub(super) extern "C" fn ar_alloc_list(elem: i32, cap: i64) -> *mut u64 {
 
 /// 実行時の表の `list_desc`（object_memory_plan.md 3-23 の ⅴ）: 組み込みの `list` の型記述子のポインタ（`SharedColl::from_data` がブロックのバイト 8〜15 へ書くもの）。
 /// 生成コードの `ar_init_runtime` が 1 度だけ呼ぶ。インタープリターの状態は使わない。
-pub(super) extern "C" fn ar_list_desc() -> usize {
+pub(super) extern "C-unwind" fn ar_list_desc() -> usize {
     crate::interpreter::value::list_block::desc_addr()
 }
 
 /// 実行時の表の `copy_let_self`（object_memory_plan.md 3-24 の ⅱ）: インスタンスのポインタ `p`（生きているオブジェクト・参照は受け取らない）を `let self` のレシーバとして
 /// コピー（`ar_deep_copy` と同じ `Interpreter::deep_copy_value`・共有しているオブジェクトは写さずに参照を 1 つ足す）、持っているポインタを返す。インタープリターの
 /// 状態は使わない。エラーが積まれていれば何もせずに空（生成コードは今までの `CB_BORROW_OR_COPY` へ回る）。
-pub(super) extern "C" fn ar_copy_let_self(p: *mut u64) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_copy_let_self(p: *mut u64) -> *mut u64 {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
     if p.is_null() || with_state(|s| s.borrow().error.is_some()) {
         return std::ptr::null_mut();
@@ -706,7 +706,7 @@ pub(super) extern "C" fn ar_copy_let_self(p: *mut u64) -> *mut u64 {
 /// 領域 `text` の文字列を足す（`text` は空にする・参照は `list` へ移る）。足したら（エラーが積まれていて捨てたときも）真。`list` を
 /// 書けない（借用中）・値の配列でないなら何もせずに偽（`text` はそのまま・生成コードは今までの `CB_PUSH_TEXT` へ回る）。インタープリターの
 /// 状態はエラーのフラグだけを見る。
-pub(super) extern "C" fn ar_list_push_text(slot: *const u8, text: *mut u8) -> i32 {
+pub(super) extern "C-unwind" fn ar_list_push_text(slot: *const u8, text: *mut u8) -> i32 {
     type StrSlot = Option<crate::shared_text::SharedText>;
     if with_state(|s| s.borrow().error.is_some()) {
         // SAFETY: 生成コードの `str` の領域。エラーが積まれていれば今までの `CB_PUSH_TEXT` と同じく捨てる
@@ -731,7 +731,7 @@ pub(super) extern "C" fn ar_list_push_text(slot: *const u8, text: *mut u8) -> i3
 
 /// 実行時の表の `list_len`（object_memory_plan.md 3-24 の ⅹⅳ）: ポインタで持つ `list` の領域 `slot` の長さ。領域が空・`list` を読めない（書くために
 /// 借りられている）なら -1（生成コードは今までの `CB_LEN` へ回る）。インタープリターの状態は使わない。
-pub(super) extern "C" fn ar_list_len(slot: *const u8) -> i64 {
+pub(super) extern "C-unwind" fn ar_list_len(slot: *const u8) -> i64 {
     if slot.is_null() {
         return -1;
     }
@@ -743,7 +743,7 @@ pub(super) extern "C" fn ar_list_len(slot: *const u8) -> i64 {
 /// 実行時の表の `set_add_num_at`（object_memory_plan.md 3-24 の ⅹⅴ）: `set[int]` の名前のブロックの借りたポインタを持つ領域 `slot`（`dict_inline.rs` の `%_dpN`）
 /// の `set` へ整数 `n` を足す（`set_add_borrowed`・`set_add_num` と同じ経路）。足したら（エラーが積まれていて何もしないときも）真。
 /// 領域が空・決まらないなら偽（生成コードは今までの `CB_SET_ADD_NUM` へ回る）。インタープリターの状態はエラーのフラグだけを見る。
-pub(super) extern "C" fn ar_set_add_num_at(slot: *const u8, n: i64) -> i32 {
+pub(super) extern "C-unwind" fn ar_set_add_num_at(slot: *const u8, n: i64) -> i32 {
     if with_state(|s| s.borrow().error.is_some()) {
         return 1;
     }
@@ -758,7 +758,7 @@ pub(super) extern "C" fn ar_set_add_num_at(slot: *const u8, n: i64) -> i32 {
 
 /// 実行時の表の `set_add_text_at`（object_memory_plan.md 3-24 の ⅹⅴ）: 上の領域の `set[str]` へ、`str` の領域 `text` の文字列を足す（`text` は空にする）。
 /// 足したら（エラーが積まれていて捨てたときも）真。領域が空・決まらないなら偽（`text` はそのまま・生成コードは今までの `CB_PUSH_TEXT` へ回る）。
-pub(super) extern "C" fn ar_set_add_text_at(slot: *const u8, text: *mut u8) -> i32 {
+pub(super) extern "C-unwind" fn ar_set_add_text_at(slot: *const u8, text: *mut u8) -> i32 {
     type StrSlot = Option<crate::shared_text::SharedText>;
     if with_state(|s| s.borrow().error.is_some()) {
         // SAFETY: 生成コードの `str` の領域。エラーが積まれていれば今までの `CB_PUSH_TEXT` と同じく捨てる
@@ -806,7 +806,7 @@ fn raw_key_value(kind: i32, a: i64, n: i64) -> Option<Value> {
 /// 実行時の表の `alloc_coll`（object_memory_plan.md 3-27 の ⅴ）: 空の `dict`（`kind` 0・値の配列の種類 `elem`〔`ListElemKind` の番号〕で詰める）か
 /// `set`（`kind` 1 は要素のキーのコピーを作っておく〔生成コードが `@_ar_set_find` で引く〕・2 は作らない〔足すたびにコピーを保つ手間を省く〕）を作り、
 /// 持っているポインタ（参照を 1 つ持つ）を返す。インタープリターの状態はエラーのフラグだけを見る。エラーが積まれていれば何もせずに空。
-pub(super) extern "C" fn ar_alloc_coll(kind: i32, elem: i32) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_alloc_coll(kind: i32, elem: i32) -> *mut u64 {
     if with_state(|s| s.borrow().error.is_some()) {
         return std::ptr::null_mut();
     }
@@ -837,7 +837,7 @@ pub(super) extern "C" fn ar_alloc_coll(kind: i32, elem: i32) -> *mut u64 {
 /// （[`raw_key`]）で数（`val_kind` 1 = 整数・2 = `float` のビット）を書く（無いキーは足す）。エラーが積まれていれば何もしない。
 /// ⚠ ポインタで持つ `dict` はほかの誰も持たない（引数に渡さず、`for` で回らない）ので、領域が空（作る所でエラーが積まれたときだけ）・借用中は
 ///   起こらない。起これば黙って捨てずにエラーを積む。
-pub(super) extern "C" fn ar_dict_put_at(slot: *const u8, key_kind: i32, a: i64, n: i64, val_kind: i32, bits: i64) {
+pub(super) extern "C-unwind" fn ar_dict_put_at(slot: *const u8, key_kind: i32, a: i64, n: i64, val_kind: i32, bits: i64) {
     if with_state(|s| s.borrow().error.is_some()) {
         return;
     }
@@ -874,7 +874,7 @@ pub(super) extern "C" fn ar_dict_put_at(slot: *const u8, key_kind: i32, a: i64, 
 /// 実行時の表の `coll_find_at`（object_memory_plan.md 3-27 の ⅴ）: ポインタで持つ `dict`（`set` が 0）/ `set`（1）の領域 `slot` で、生のキーを引く。
 /// `dict` は位置（無ければ -1）、`set` は有れば 0・無ければ -1。領域が空・借用中・エラーが積まれている・ほかの種類のキーなら -2（生成コードは
 /// 今までの経路へ回る）。インタープリターの状態はエラーのフラグだけを見る。
-pub(super) extern "C" fn ar_coll_find_at(slot: *const u8, set: i32, key_kind: i32, a: i64, n: i64) -> i64 {
+pub(super) extern "C-unwind" fn ar_coll_find_at(slot: *const u8, set: i32, key_kind: i32, a: i64, n: i64) -> i64 {
     if with_state(|s| s.borrow().error.is_some()) {
         return -2;
     }
@@ -905,7 +905,7 @@ pub(super) extern "C" fn ar_coll_find_at(slot: *const u8, set: i32, key_kind: i3
 
 /// 実行時の表の `coll_len_at`（object_memory_plan.md 3-27 の ⅴ）: ポインタで持つ `dict` / `set` の領域 `slot` の要素の数（生成コードが表から読めない
 /// とき: 要素のキーのコピーを作らない `set`）。領域が空（作る所でエラーが積まれたとき）なら 0。
-pub(super) extern "C" fn ar_coll_len_at(slot: *const u8, set: i32) -> i64 {
+pub(super) extern "C-unwind" fn ar_coll_len_at(slot: *const u8, set: i32) -> i64 {
     // SAFETY: 上の `ar_dict_put_at` と同じ
     if unsafe { *(slot as *const *const u8) }.is_null() {
         return 0;
@@ -930,7 +930,7 @@ pub(super) extern "C" fn ar_coll_len_at(slot: *const u8, set: i32) -> i64 {
 
 /// 実行時の表の `set_add_at`（object_memory_plan.md 3-27 の ⅴ）: ポインタで持つ `set` の領域 `slot` へ生のキーを足す（`s.add(k)`）。エラーが積まれていれば
 /// 何もしない。⚠ 上の `ar_dict_put_at` と同じく、領域が空・借用中は起こらない（起これば黙って捨てずにエラーを積む）。
-pub(super) extern "C" fn ar_set_add_at(slot: *const u8, key_kind: i32, a: i64, n: i64) {
+pub(super) extern "C-unwind" fn ar_set_add_at(slot: *const u8, key_kind: i32, a: i64, n: i64) {
     if with_state(|s| s.borrow().error.is_some()) {
         return;
     }
@@ -952,7 +952,7 @@ pub(super) extern "C" fn ar_set_add_at(slot: *const u8, key_kind: i32, a: i64, n
     }
 }
 
-pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mut u64) {
+pub(super) extern "C-unwind" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mut u64) {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
     // SAFETY: 生成コードは持っているポインタだけを渡し、以後使わない
     let Some(item) = (unsafe { owned_addr::take_value(p, HeapKind::Instance) }) else {
@@ -988,7 +988,7 @@ pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mu
 }
 
 /// `list_push_num`（speed_plan.md 2-4）: `xs.append(<数>)`。数をボックスに入れずに受け、何も積まない。
-pub(super) extern "C" fn ar_list_push_num(list_h: i64, bits: i64, kind: i32) {
+pub(super) extern "C-unwind" fn ar_list_push_num(list_h: i64, bits: i64, kind: i32) {
     let v = || if kind == 1 { Value::Float(f64::from_bits(bits as u64)) } else { Value::Int(bits) };
     let done = with_state(|s| {
         let st = s.borrow();
@@ -1011,7 +1011,7 @@ pub(super) extern "C" fn ar_list_push_num(list_h: i64, bits: i64, kind: i32) {
 /// （`CALL_METHOD_FAST` は数のボックスと、結果の `None` を返すので積む箇所に数えられ、ループの反復ごとの巻き戻しを呼んでいた）。
 /// 足し方は VM の `s.add(v)` の高速パス（`method_fast_borrowed`）と同じ。決まらなければ（レシーバが `set` でない・借りられない）
 /// 数を積んで名前の呼び出しへ（`list_push_num` の低速パスと同じ）。
-pub(super) extern "C" fn ar_set_add_num(set_h: i64, n: i64) {
+pub(super) extern "C-unwind" fn ar_set_add_num(set_h: i64, n: i64) {
     use crate::interpreter::FastMethod;
     let done = with_state(|s| {
         let st = s.borrow();
@@ -1032,7 +1032,7 @@ pub(super) extern "C" fn ar_set_add_num(set_h: i64, n: i64) {
 /// `list_push_num_at`（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(<数>)`（`f` はスロットを持つクラスの `list` のスロット）。`slot` が空でなければ
 /// スロットのポインタで、リストをアリーナに積まずに数を入れる。空なら `list_h`（今までの読み出しで得たハンドル）で `list_push_num` と同じ。
 /// 配列に入らない数（型の穴）は、リストを積んで名前の呼び出しへ（`list_push_num` と同じく、そちらがエラーにする）。
-pub(super) extern "C" fn ar_list_push_num_at(slot: *const u8, list_h: i64, bits: i64, kind: i32) {
+pub(super) extern "C-unwind" fn ar_list_push_num_at(slot: *const u8, list_h: i64, bits: i64, kind: i32) {
     if slot.is_null() {
         return ar_list_push_num(list_h, bits, kind);
     }
@@ -1249,7 +1249,7 @@ pub(super) fn call_value_checked(
 /// 番号で呼ぶ組み込み（`call_fast_builtin`・speed_plan.md 2-13）。結果が決まる値は `builtin_fast` がその場で計算し、ほか（エラー・特殊
 /// メソッド・珍しい型）は VM と同じ名前の入口へ渡す。
 /// ⚠ 利用者の束縛は見ない: 生成コードが、その名前をモジュールの最上位でも局所でも束縛していないと確かめて出す（`plain_builtin`）。
-pub(super) extern "C" fn ar_call_fast_builtin(code: i32, args_ptr: *const i64, n_args: i32) -> i64 {
+pub(super) extern "C-unwind" fn ar_call_fast_builtin(code: i32, args_ptr: *const i64, n_args: i32) -> i64 {
     let (has_err, interp_ptr) = with_state(|s| {
         let st = s.borrow();
         (st.error.is_some(), st.interp_ptr)
@@ -1288,7 +1288,7 @@ pub(super) extern "C" fn ar_call_fast_builtin(code: i32, args_ptr: *const i64, n
 /// `Interpreter::call_builtin_by_name_evaled`（同名のグローバル束縛があればそちらを呼ぶ）。
 /// ⚠ 以前は `get_global` で組み込み関数を値として引いており、値として登録されていない
 ///   `range` / `print` / `repr` / `enumerate` / `zip` / `getenv` がコンパイル済みコードで `NameError` になっていた。
-pub(super) extern "C" fn ar_call_builtin(name_ptr: *const u8, name_len: i32, args_ptr: *const i64, n_args: i32) -> i64 {
+pub(super) extern "C-unwind" fn ar_call_builtin(name_ptr: *const u8, name_len: i32, args_ptr: *const i64, n_args: i32) -> i64 {
     let Some(name) = native_str(name_ptr, name_len, "builtin name") else { return TL_NONE };
     let (has_err, interp_ptr) = with_state(|s| {
         let st = s.borrow();

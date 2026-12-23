@@ -24,3 +24,6 @@ fn norm_temporary(v: V3) -> int:
 
 fn not_c() -> float:
     ...
+
+fn norm_task(v: V3) -> Any:
+    ...

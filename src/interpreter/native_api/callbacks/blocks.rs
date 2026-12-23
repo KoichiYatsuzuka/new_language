@@ -10,7 +10,7 @@ use super::*;
 /// ⚠ 親も子も借りずに読む（`try_borrow_unguarded`・7-22）。可変に借りられているインスタンスはその件を空にする（従来の経路へ）。
 ///   以前は `borrow()` で借りていた: 借用のフラグを書いて戻す 2 回の書き込みと、`instance_block` の呼び出し・`out.fill` の
 ///   `memset` が、1 回ごとの固定費だった（借りられていたら panic だった）
-pub(super) extern "C" fn ar_attr_blocks(parent_h: i64, n: i32, reqs: *const AttrBlockReq, out: *mut *mut u64) {
+pub(super) extern "C-unwind" fn ar_attr_blocks(parent_h: i64, n: i32, reqs: *const AttrBlockReq, out: *mut *mut u64) {
     use std::sync::atomic::{AtomicU64, Ordering};
     if n <= 0 || reqs.is_null() || out.is_null() {
         return;
@@ -73,12 +73,12 @@ pub(super) extern "C" fn ar_attr_blocks(parent_h: i64, n: i32, reqs: *const Attr
 /// 読む・`attr_assign_ic` で書く）へ回る。先に積まれたエラーがあれば空（従来の経路が何もしない）。
 /// ⚠ ポインタは、次にコールバックを呼ぶまでの間だけ使える（スロットを差し替えるのはコールバックだけ）。
 /// ⚠ 借りられない（誰かが借りたまま）なら空。
-pub(super) extern "C" fn ar_num_field_ptr(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64, kind: i32) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_num_field_ptr(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64, kind: i32) -> *mut u64 {
     num_field_ptr::<true>(obj_h, name_ptr, name_len, cell, kind)
 }
 
 /// `num_field_read_ptr`（speed_plan.md 2-5）: 読み出しのためのポインタ。[`ar_num_field_ptr`] と同じ条件で、スロットの可変のフラグは見ない。
-pub(super) extern "C" fn ar_num_field_read_ptr(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64, kind: i32) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_num_field_read_ptr(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64, kind: i32) -> *mut u64 {
     num_field_ptr::<false>(obj_h, name_ptr, name_len, cell, kind)
 }
 
@@ -135,7 +135,7 @@ fn num_field_ptr<const WRITE: bool>(obj_h: i64, name_ptr: *const u8, name_len: i
 /// ボックスのまま続けていた・旧 known_problems.md #1）。
 /// ⚠ 先に積まれたエラー・例外があれば何もしない（呼んだメソッドが投げた例外をこのエラーで上書きしない）。
 /// ⚠ `int` に `bool` は通さない（Arrow の `bool` は `int` ではない）。`float` に `int` も通さない（VM はそのまま `int` で続ける）。
-pub(super) extern "C" fn ar_expect_ret(h: i64, kind: i32, name_ptr: *const u8, name_len: i32) -> i64 {
+pub(super) extern "C-unwind" fn ar_expect_ret(h: i64, kind: i32, name_ptr: *const u8, name_len: i32) -> i64 {
     let (has_err, got) = with_state_once(|s| {
         let st = s.borrow();
         if st.error.is_some() {
@@ -177,7 +177,7 @@ pub(super) extern "C" fn ar_expect_ret(h: i64, kind: i32, name_ptr: *const u8, n
 /// 表のとおりのクラスのインスタンスのときだけ。外れたときにここで読み直さない: 外れたときの経路（`get_attr_val`）は一時値を返すことが
 /// あり（ディスクリプタ・`import[rs]` のフィールド）、積まずにポインタだけ返すと、持ち主のいないブロックを指す。外れたら空を返し、
 /// 生成コードが同じセルで `ar_get_attr_ic` を呼ぶ（そちらがセルを埋め、値をアリーナに積む）。
-pub(super) extern "C" fn ar_attr_block(
+pub(super) extern "C-unwind" fn ar_attr_block(
     parent_h: i64,
     name_ptr: *const u8,
     name_len: i32,
@@ -300,7 +300,7 @@ fn fill_direct_cell(
 /// 空いたピン留めのスロットがあるときだけ。要素は入口で参照カウントを 1 つずつ足して写す（ループの中でリストを変えても入口の要素を回る・
 /// VM と同じ）。ピン留めのスロットの位置は、表にあるピン留めの経路のイテレータの数（イテレータの表は積み上げで、捨てるときは上から）。
 /// 戻り値はイテレータのハンドル（[`ar_iter_begin`] と同じ）。
-pub(super) extern "C" fn ar_iter_begin_pinned(
+pub(super) extern "C-unwind" fn ar_iter_begin_pinned(
     obj_h: i64,
     out: *mut i64,
     desc: *const crate::interpreter::value::DirectClassDesc,
@@ -332,7 +332,7 @@ pub(super) extern "C" fn ar_iter_begin_pinned(
 /// `iter_begin_pinned_at`（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` はスロットを持つクラスの `list[クラス]` のスロット）をピン留めのスロットで回る
 /// 入口。`slot` が空でなければスロットのポインタで、リストをアリーナに積まずに入る（入れなければ `iter_begin_at` と同じ経路）。空なら `obj_h`（今までの
 /// 読み出しで得た `<obj>.<f>` のハンドル）で `iter_begin_pinned` と同じ。`out` / `desc` / `cell` は `iter_begin_pinned` と同じ。
-pub(super) extern "C" fn ar_iter_begin_pinned_at(
+pub(super) extern "C-unwind" fn ar_iter_begin_pinned_at(
     slot: *const u8,
     obj_h: i64,
     out: *mut i64,
@@ -413,7 +413,7 @@ fn begin_pinned(
     Some(-((idx as i64) + 2))
 }
 
-pub(super) extern "C" fn ar_inst_block(h: i64, desc: *const crate::interpreter::value::DirectClassDesc, cell: *mut u64) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_inst_block(h: i64, desc: *const crate::interpreter::value::DirectClassDesc, cell: *mut u64) -> *mut u64 {
     if h < 3 || cell.is_null() || desc.is_null() {
         return std::ptr::null_mut();
     }
@@ -435,7 +435,7 @@ pub(super) extern "C" fn ar_inst_block(h: i64, desc: *const crate::interpreter::
 /// インスタンス）かボックスのときだけ呼ばれる（数などは捨てるオブジェクトが無い）。インタープリターにもアリーナにも触らない。
 /// ⚠ 新しい値をスロットに置いてから捨てる（捨てることで動くコード〔Python のオブジェクトの後始末など〕がスロットを読んでも、前の値は見えない）。
 /// `tagged_handle`（object_memory_plan.md 3-27 の ⅳ）: タグ付きの 16 バイト `p` の値をアリーナへ積み、ハンドルを返す（参照を 1 つ足す）。
-pub(super) extern "C" fn ar_tagged_handle(p: *mut u64) -> i64 {
+pub(super) extern "C-unwind" fn ar_tagged_handle(p: *mut u64) -> i64 {
     // SAFETY: 生成コードは初期化済みのタグ付きの 16 バイト（ループの並びが持つ値を写した借りた領域など）だけを渡し、読む間は書き換えない
     let v = unsafe { (*crate::interpreter::value::view_tagged(p)).clone() };
     with_state(|s| s.borrow_mut().push_value(v))
@@ -444,7 +444,7 @@ pub(super) extern "C" fn ar_tagged_handle(p: *mut u64) -> i64 {
 /// `handle_tagged`（object_memory_plan.md 3-27 の ⅸ）: ハンドル `h` の値のタグと中身を `out`（16 バイト）へ書く。参照は足さない（呼ぶ側は `h` が生きている間だけ
 /// 使う）。`None` / `int` / `float` / `bool` / インスタンス（中身はブロックのポインタ）のほかはタグ `BOXED` と中身 0 で、呼ぶ側はハンドルのまま
 /// 今までの経路で扱う（分けるための判定で、値を取り違えない）。
-pub(super) extern "C" fn ar_handle_tagged(h: i64, out: *mut u64) {
+pub(super) extern "C-unwind" fn ar_handle_tagged(h: i64, out: *mut u64) {
     use crate::interpreter::value::{owned_addr::{self, HeapKind}, tagged_tag as tg};
     let (t, body) = with_state_once(|s| {
         let st = s.borrow();
@@ -467,7 +467,7 @@ pub(super) extern "C" fn ar_handle_tagged(h: i64, out: *mut u64) {
     }
 }
 
-pub(super) extern "C" fn ar_drop_tagged(tag: u64, body: u64) {
+pub(super) extern "C-unwind" fn ar_drop_tagged(tag: u64, body: u64) {
     // SAFETY: 生成コードはスロットから読み出した 16 バイトを渡し、スロットには新しい値を書いてある（前の値の参照はここへ移った）
     unsafe { crate::interpreter::value::drop_tagged_parts(tag, body) }
 }

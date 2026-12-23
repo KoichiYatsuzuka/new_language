@@ -14,7 +14,7 @@ use super::globals::{assigned_value, current_interp};
 use super::*;
 use crate::arc_format as a;
 use crate::ast::{Param, Stmt};
-use crate::interpreter::{CapturedVar, FnGroup, FnValue, NativeClosure};
+use crate::interpreter::{CapturedVar, FnGroup, FnValue, GeneratorFnValue, NativeClosure};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -45,7 +45,7 @@ pub(crate) unsafe fn cell_of_slot(slot: *mut u64) -> Rc<RefCell<Value>> {
 }
 
 /// `cell_new`: ハンドル `h` の値を入れた新しいセル。参照は生成コードが 1 つ持つ（[`ar_cell_drop`] が手放す）。
-pub(super) extern "C" fn ar_cell_new(h: i64) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_cell_new(h: i64) -> *mut u64 {
     let value = with_state(|s| s.borrow().clone_value(h));
     let cell = Rc::new(RefCell::new(value));
     let slot = cell_slot(&cell);
@@ -54,7 +54,7 @@ pub(super) extern "C" fn ar_cell_new(h: i64) -> *mut u64 {
 }
 
 /// `cell_drop`: 生成コードが持つ参照を手放す。空のポインタなら何もしない。
-pub(super) extern "C" fn ar_cell_drop(slot: *mut u64) {
+pub(super) extern "C-unwind" fn ar_cell_drop(slot: *mut u64) {
     if slot.is_null() {
         return;
     }
@@ -63,13 +63,13 @@ pub(super) extern "C" fn ar_cell_drop(slot: *mut u64) {
 }
 
 /// `cell_handle`: セル `slot` の今の値のハンドル。
-pub(super) extern "C" fn ar_cell_handle(slot: *const Value) -> i64 {
+pub(super) extern "C-unwind" fn ar_cell_handle(slot: *const Value) -> i64 {
     // SAFETY: 生成コードが渡すのは、生きているセルのポインタ
     push_handle(unsafe { (*slot).clone() })
 }
 
 /// `store_cell`: セル `slot` の変数へ、ハンドル `h` の値を代入する。`save` と `fresh` は `ar_store_global` と同じ。
-pub(super) extern "C" fn ar_store_cell(slot: *mut u64, h: i64, save: i64, fresh: i32) {
+pub(super) extern "C-unwind" fn ar_store_cell(slot: *mut u64, h: i64, save: i64, fresh: i32) {
     let Some(interp) = current_interp("assigning to a captured variable") else { return };
     // SAFETY: 生成コードが渡すのは、生きているセルのポインタ
     let old = unsafe { (*(slot as *const Value)).clone() };
@@ -85,7 +85,7 @@ fn static_span(file_ptr: *const u8, file_len: i32, line: i32, col: i32) -> crate
 }
 
 /// `static_cell`: `(ファイル, 行, 列)` の `static mut` のセル。まだ無ければ空（生成コードが初期値の式を評価して [`ar_static_create`] を呼ぶ）。
-pub(super) extern "C" fn ar_static_cell(file_ptr: *const u8, file_len: i32, line: i32, col: i32) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_static_cell(file_ptr: *const u8, file_len: i32, line: i32, col: i32) -> *mut u64 {
     let Some(interp) = current_interp("looking up a `static mut` variable") else { return std::ptr::null_mut() };
     match interp.vm_static_cell(&static_span(file_ptr, file_len, line, col)) {
         Some(cell) => cell_slot(&cell),
@@ -94,7 +94,7 @@ pub(super) extern "C" fn ar_static_cell(file_ptr: *const u8, file_len: i32, line
 }
 
 /// `static_create`: `static mut` のセルを、ハンドル `h` の値で作る（写さない・VM の `Op::StaticStore` と同じ）。
-pub(super) extern "C" fn ar_static_create(file_ptr: *const u8, file_len: i32, line: i32, col: i32, h: i64) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_static_create(file_ptr: *const u8, file_len: i32, line: i32, col: i32, h: i64) -> *mut u64 {
     let Some(interp) = current_interp("creating a `static mut` variable") else { return std::ptr::null_mut() };
     let span = static_span(file_ptr, file_len, line, col);
     interp.vm_static_create(&span, with_state(|s| s.borrow().clone_value(h)));
@@ -108,7 +108,7 @@ pub struct ClosureRow {
     index: i64,
     name: *const u8,
     name_len: i64,
-    /// 機械語の本体の入口（`TlEntry`）。0 なら本体は VM が走らせる
+    /// 機械語の本体の入口（`fn` は `TlEntry`、`gen` は `gen_frames` の `GenEntry`）。0 なら本体は VM が走らせる
     entry: usize,
     n_caps: i64,
     caps: *const CaptureRow,
@@ -116,11 +116,11 @@ pub struct ClosureRow {
 
 /// 捕まえる名前 1 つ。
 #[repr(C)]
-struct CaptureRow {
-    name: *const u8,
-    len: i64,
-    /// `arc_format` の `CAPTURE_*`
-    kind: i64,
+pub(super) struct CaptureRow {
+    pub(super) name: *const u8,
+    pub(super) len: i64,
+    /// `arc_format` の `CAPTURE_*`（タスクの仮引数なら `TASK_*`）
+    pub(super) kind: i64,
 }
 
 /// 登録した定義（行のアドレスで引く）。どのスレッドのインタープリターも、初めて使うときに [`ClosureTemplate`] を作る。
@@ -237,7 +237,7 @@ impl ClosureTemplate {
 
 /// `make_fn`: 定義の行 `row` の関数の値を作る（VM の `op_helpers::make_fn` と同じ）。`caps` は捕まえた値の並び（行と同じ順）、
 /// `existing` は同じブロックで先に書いた同名の関数のハンドルか -1。
-pub(super) extern "C" fn ar_make_fn(row: *const ClosureRow, caps: *const i64, n: i32, existing: i64) -> i64 {
+pub(super) extern "C-unwind" fn ar_make_fn(row: *const ClosureRow, caps: *const i64, n: i32, existing: i64) -> i64 {
     let Some(interp) = current_interp("defining a nested function") else { return TL_NONE };
     let t = match interp.closure_templates.get(&(row as usize)) {
         Some(t) => t.clone(),
@@ -270,7 +270,7 @@ pub(super) extern "C" fn ar_make_fn(row: *const ClosureRow, caps: *const i64, n:
         }
     }
     let mut v = if t.is_gen {
-        interp.make_nested_gen_value(&t.name, &t.params, &t.body, values, cells, t.qualname.clone())
+        interp.make_nested_gen_value(&t.name, &t.params, &t.body, values, cells, t.qualname.clone(), t.native.clone())
     } else {
         let existing = if existing < 0 { Value::None } else { clone_value_at(existing) };
         let (body, chunk) = (t.body.clone(), Some(t.compiled.clone()));
@@ -281,7 +281,7 @@ pub(super) extern "C" fn ar_make_fn(row: *const ClosureRow, caps: *const i64, n:
 }
 
 /// `link_fns`: 続けて定義した組のメンバー（ハンドル `handles`）を互いに繋ぐ。ハンドルの指す値をその場で直す（VM の `link_fn_group` と同じ）。
-pub(super) extern "C" fn ar_link_fns(handles: *const i64, n: i32) {
+pub(super) extern "C-unwind" fn ar_link_fns(handles: *const i64, n: i32) {
     // SAFETY: 生成コードが渡す配列
     let handles: Vec<i64> = (0..n as usize).map(|i| unsafe { *handles.add(i) }).collect();
     let mut members: Vec<Value> = handles.iter().map(|h| clone_value_at(*h)).collect();
@@ -360,12 +360,27 @@ fn run_closure_body(f: &Rc<FnValue>, c: &NativeClosure, mut handles: Vec<i64>, i
 
 /// 機械語の本体へ渡す、捕まえた値を `handles` の後ろに足す（値はハンドル、セルは中の値のポインタ）。
 fn push_closure_captures(f: &Rc<FnValue>, c: &NativeClosure, handles: &mut Vec<i64>) {
-    for name in &c.captures {
-        handles.push(match f.captured_env.get(name) {
+    push_captures(&c.captures, &f.captured_env, f.group.as_ref(), handles, || Value::Function(crate::interpreter::PtRef::new(f.clone())));
+}
+
+/// [`push_closure_captures`] の `gen` の版。
+pub(crate) fn push_gen_captures(f: &Rc<GeneratorFnValue>, c: &NativeClosure, handles: &mut Vec<i64>) {
+    push_captures(&c.captures, &f.captured_env, f.group.as_ref(), handles, || Value::GeneratorFn(crate::interpreter::PtRef::new(f.clone())));
+}
+
+fn push_captures(
+    names: &[String],
+    env: &HashMap<String, CapturedVar>,
+    group: Option<&Rc<FnGroup>>,
+    handles: &mut Vec<i64>,
+    own: impl Fn() -> Value,
+) {
+    for name in names {
+        handles.push(match env.get(name) {
             Some(CapturedVar::Immutable(v)) => push_handle(v.clone()),
             Some(CapturedVar::Mutable(cell)) => cell_slot(cell) as i64,
-            Some(CapturedVar::SelfFn) => push_handle(Value::Function(crate::interpreter::PtRef::new(f.clone()))),
-            Some(CapturedVar::Sibling(j)) => match &f.group {
+            Some(CapturedVar::SelfFn) => push_handle(own()),
+            Some(CapturedVar::Sibling(j)) => match group {
                 Some(g) => push_handle(g.member_value(*j)),
                 None => unreachable!("a compiled nested function that refers to its group is linked right after its definition"),
             },

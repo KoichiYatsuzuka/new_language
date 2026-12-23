@@ -10,8 +10,8 @@
 //
 // ⚠ 以前は本体を走らせ終えてから、名前空間のメンバーを名前だけで DLL の関数に置き換えていた。そのため、装飾子のついた関数が
 //   装飾の無い関数に戻り、本体の最上位の文が呼ぶ関数は VM で走っていた（full_compile_plan.md 2-2）。
-// ⚠ 入口の `.arc`（[`Interpreter::begin_entry_native`]）も同じ仕組みを使う。違いはジェネレータだけ: 生成コードの `gen` は値を先に全部作るので、
-//   入口では使わず VM で 1 つずつ作る（同 5-7 で直す）。
+// `gen` の定義は、値の `GeneratorFnValue::closure` に入口（`_gen`）を入れるだけ（どの呼び出しも値を通る・`native_api::gen_frames`）。入口の `.arc`
+// （[`Interpreter::begin_entry_native`]）も同じ仕組みを使う。
 
 use crate::ast::{Param, Stmt};
 use crate::interpreter::{Interpreter, NativeFnRef};
@@ -43,9 +43,7 @@ mod bound {
     pub(crate) struct NativeDefs {
         dll: ModuleDll,
         globals: u32,
-        /// 入口のファイルか（ジェネレータを VM で走らせる・読み込みの表示を出さない）
-        entry: bool,
-        /// 本体が今までに定義した最上位の `fn` の数（名前 → 数・[`Interpreter::native_top_body`]）
+        /// 本体が今までに定義した最上位の `fn` / `gen` の数（名前 → 数・[`Interpreter::native_top_body`]）
         defined: std::cell::RefCell<HashMap<String, usize>>,
     }
 
@@ -60,10 +58,11 @@ mod bound {
 
         /// 記号 `symbol` の定義のうち、同じ名前で `nth` 番目に書いたものの機械語の本体。名前で 1 つに決まる定義は `symbol` そのもの、ほか
         /// （多重定義・装飾子つきなど）は `detached_symbol` の記号を持つ。コンパイルの対象外なら `None`。
-        fn body_of(&self, symbol: &str, nth: usize) -> Option<Rc<crate::interpreter::NativeClosure>> {
+        fn body_of(&self, symbol: &str, nth: usize, is_gen: bool) -> Option<Rc<crate::interpreter::NativeClosure>> {
+            let suffix = if is_gen { "gen" } else { "tl" };
             [dll_symbol(&detached_symbol(symbol, nth)), dll_symbol(symbol)].iter().find_map(|name| {
-                // SAFETY: `_tl` は今の exe が書いた生成コード・中継の入口（`TlEntry`）
-                let entry = unsafe { self.symbol::<TlEntry>(&format!("{name}_tl")) }?;
+                // SAFETY: どちらの入口もポインタとして覚えるだけ（呼ぶ側が `fn` か `gen` かで型を決める）
+                let entry = unsafe { self.symbol::<TlEntry>(&format!("{name}_{suffix}")) }?;
                 Some(Rc::new(crate::interpreter::NativeClosure { entry: entry as usize, captures: Vec::new() }))
             })
         }
@@ -75,7 +74,7 @@ mod bound {
             let entry = unsafe { self.symbol::<TlEntry>(&format!("{symbol}_tl")) }?;
             // typed の入口（`{name}_typed`）はシグネチャが全部プリミティブのときだけ探す
             let typed = Interpreter::build_typed_sig(params, return_type).and_then(|sig| {
-                type Typed = unsafe extern "C" fn(*const u64, *mut u64, *mut ErrSlot) -> u32;
+                type Typed = unsafe extern "C-unwind" fn(*const u64, *mut u64, *mut ErrSlot) -> u32;
                 // SAFETY: 上と同じ（統一 typed ABI の入口）
                 unsafe { self.symbol::<Typed>(&format!("{symbol}_typed")) }.map(|f| (f as usize, sig))
             });
@@ -170,10 +169,10 @@ mod bound {
 
         /// 今の大域で走らせるモジュールの本体 `body` の定義を、`dll` に結び付け始める。戻り値は [`Self::end_native_defs`] に渡す。
         pub(in crate::interpreter::exec) fn begin_native_defs(&mut self, dll: ModuleDll, body: &[Stmt]) -> Result<ModuleDescs, String> {
-            self.push_native_defs(dll, body, false)
+            self.push_native_defs(dll, body)
         }
 
-        fn push_native_defs(&mut self, dll: ModuleDll, body: &[Stmt], entry: bool) -> Result<ModuleDescs, String> {
+        fn push_native_defs(&mut self, dll: ModuleDll, body: &[Stmt]) -> Result<ModuleDescs, String> {
             let globals = self.cur_globals;
             // 値として持つ入れ子の関数の定義の表（full_compile_plan.md 5-5・無ければ何もしない）
             // SAFETY: `ar_closures` は `.arc` の生成コードが出す定数（`llvm_codegen::cells`・版は読み込みの前に照らした）
@@ -188,7 +187,7 @@ mod bound {
             }
             // DLL のクラスの型記述子（3-19 の ⅲ）: 本体の `class` の定義が、レイアウトの同じ型記述子をそのクラスの型記述子に使う
             let descs = push_module_descs(globals, dll_class_descs(&dll.lib, &dll.path));
-            self.native_defs.push(Rc::new(NativeDefs { dll, globals, entry, defined: Default::default() }));
+            self.native_defs.push(Rc::new(NativeDefs { dll, globals, defined: Default::default() }));
             Ok(descs)
         }
 
@@ -203,7 +202,7 @@ mod bound {
         pub(crate) fn begin_entry_native(&mut self, stem: &str, native: ModuleNative, stmts: &[Stmt]) -> Result<(), String> {
             let what = native.file.clone().unwrap_or_else(|| stem.to_string());
             if let Some(dll) = self.open_module_dll(stem, &what, native, true)? {
-                std::mem::forget(self.push_native_defs(dll, stmts, true)?);
+                std::mem::forget(self.push_native_defs(dll, stmts)?);
             }
             Ok(())
         }
@@ -218,7 +217,7 @@ mod bound {
 
         /// 今のモジュールの DLL の初期化関数（`ar_module_body`・full_compile_plan.md 5-3）。DLL が無いか、5-3 より前の `.arc`・`import[rs]` の
         /// 中継（初期化関数が無い）なら `None`。
-        pub(in crate::interpreter::exec) fn native_module_body(&self) -> Option<unsafe extern "C" fn(*mut std::ffi::c_void) -> i32> {
+        pub(in crate::interpreter::exec) fn native_module_body(&self) -> Option<unsafe extern "C-unwind" fn(*mut std::ffi::c_void) -> i32> {
             // SAFETY: `ar_module_body` は `.arc` の生成コードが出す `i32 (ptr)`（`llvm_codegen::module_init`）
             unsafe { self.native_defs_here()?.symbol("ar_module_body") }
         }
@@ -231,9 +230,9 @@ mod bound {
             }
         }
 
-        /// これから作る最上位の関数 `name` の機械語の本体（`FnValue::closure`・full_compile_plan.md 5-6）。同じ名前の何番目の定義かは、この
+        /// これから作る最上位の関数 `name`（`is_gen` なら `gen`）の機械語の本体（`FnValue::closure`・full_compile_plan.md 5-6）。同じ名前の何番目の定義かは、この
         /// モジュールの本体が今までに定義した数で決まる（最上位の定義は書いた順に 1 回ずつ走る）。
-        pub(in crate::interpreter::exec) fn native_top_body(&self, name: &str) -> Option<Rc<crate::interpreter::NativeClosure>> {
+        pub(in crate::interpreter::exec) fn native_top_body(&self, name: &str, is_gen: bool) -> Option<Rc<crate::interpreter::NativeClosure>> {
             let defs = self.native_defs_here()?;
             let nth = {
                 let mut defined = defs.defined.borrow_mut();
@@ -241,7 +240,7 @@ mod bound {
                 *n += 1;
                 *n - 1
             };
-            defs.body_of(name, nth)
+            defs.body_of(name, nth, is_gen)
         }
 
         /// これから作るクラス `class_name` のメソッド `method`（本体に同じ名前で `nth` 番目に書いたもの）の機械語の本体。
@@ -250,8 +249,9 @@ mod bound {
             class_name: &str,
             method: &str,
             nth: usize,
+            is_gen: bool,
         ) -> Option<Rc<crate::interpreter::NativeClosure>> {
-            self.native_defs_here()?.body_of(&method_symbol(class_name, method), nth)
+            self.native_defs_here()?.body_of(&method_symbol(class_name, method), nth, is_gen)
         }
 
         /// 定義し終えた最上位のクラス `class_name` の、コンパイル済みのメソッドを表に登録する。
@@ -261,11 +261,7 @@ mod bound {
             // 装飾子がクラスでない値に置き換えたときは登録しない（メソッドはインタープリタで走る・値は同じ）
             let Some(Value::Class(cls)) = self.scopes[0].get(class_name).map(|v| v.get_value()) else { return };
             for method in body {
-                let mname = match method {
-                    Stmt::FnDef { name, .. } => name,
-                    Stmt::GenDef { name, .. } if !defs.entry => name,
-                    _ => continue,
-                };
+                let Stmt::FnDef { name: mname, .. } = method else { continue };
                 // DLL の記号は書けない文字を変えた名前（`Box[int]__get` → `Box.5bint.5d__get`・3-25 の ⅲ）
                 let symbol = dll_symbol(&method_symbol(class_name, mname));
                 // SAFETY: 今の exe が書いた生成コードの入口
@@ -285,8 +281,8 @@ mod bound {
             }
         }
 
-        /// 名前空間のメンバーのうち、コンパイル済みの関数・ジェネレータを DLL の関数の値にする（呼ぶ側はそのまま DLL を呼ぶ）。
-        pub(in crate::interpreter::exec) fn export_native_members(defs: &NativeDefs, body: &[Stmt], members: &mut HashMap<String, Value>) {
+        /// 名前空間のメンバーのうち、コンパイル済みの関数を DLL の関数の値にする（呼ぶ側はそのまま DLL を呼ぶ）。
+        pub(in crate::interpreter::exec) fn export_native_members(body: &[Stmt], members: &mut HashMap<String, Value>) {
             for stmt in body {
                 let fn_ref = match stmt {
                     // 定義した関数そのものを束縛しているときだけ（装飾子が別の値にしたら、その値のまま）
@@ -294,7 +290,6 @@ mod bound {
                         Some(Value::Function(f)) => f.native.get().cloned().map(|r| (name, r)),
                         _ => None,
                     },
-                    Stmt::GenDef { name, params, .. } => defs.fn_ref(name, params, None).map(|r| (name, r)),
                     _ => None,
                 };
                 if let Some((name, r)) = fn_ref {
@@ -398,7 +393,7 @@ impl Interpreter {
         NativeCell::new()
     }
 
-    pub(in crate::interpreter::exec) fn native_top_body(&self, _name: &str) -> Option<std::rc::Rc<crate::interpreter::NativeClosure>> {
+    pub(in crate::interpreter::exec) fn native_top_body(&self, _name: &str, _is_gen: bool) -> Option<std::rc::Rc<crate::interpreter::NativeClosure>> {
         None
     }
 
@@ -407,6 +402,7 @@ impl Interpreter {
         _class_name: &str,
         _method: &str,
         _nth: usize,
+        _is_gen: bool,
     ) -> Option<std::rc::Rc<crate::interpreter::NativeClosure>> {
         None
     }

@@ -20,6 +20,7 @@ pub(super) fn exec_rare(
     chunk: &Chunk,
     buf: &mut Vec<Value>,
     base: usize,
+    cells: &[Rc<RefCell<Value>>],
     op: &Op,
 ) -> Result<bool, String> {
     match op {
@@ -138,11 +139,16 @@ pub(super) fn exec_rare(
             let block = &chunk.async_blocks[*idx as usize];
             // 捕捉変数を frame の slot から読み出す（capture_env と同じ mutable/immutable 規則は
             // vm_async_submit 内で Var 経由に適用する）。
-            let captured: Vec<(String, Value, bool)> = block
+            let mut captured: Vec<(String, Value, bool)> = block
                 .captures
                 .iter()
                 .map(|(name, slot, is_mut)| (name.clone(), buf[base + *slot as usize].clone(), *is_mut))
                 .collect();
+            // セルにあるのは `mut` の変数だけ（入れ子の関数も捕まえる・known_bugs.md #141）
+            captured.extend(block.cell_captures.iter().map(|(name, i)| (name.clone(), cells[*i as usize].borrow().clone(), true)));
+            if block.self_class {
+                captured.extend(interp.vm_self_class().map(|c| ("Self".to_string(), c, false)));
+            }
             interp.vm_async_submit(mgr, &block.body, captured)?;
         }
         _ => unreachable!("exec_rare: not a rare op: {op:?}"),

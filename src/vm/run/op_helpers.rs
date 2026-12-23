@@ -282,6 +282,7 @@ pub(super) fn make_fn(
             captured,
             cell_captured,
             d.qualname.clone(),
+            None,
         );
         buf[slot].add_capture_markers(markers);
         if let Some(first) = d.group_first {

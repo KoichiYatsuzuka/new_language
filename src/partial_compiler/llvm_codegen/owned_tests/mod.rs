@@ -69,7 +69,7 @@ fn blocks(body: &[String]) -> (Vec<String>, HashMap<String, Vec<String>>) {
 
 /// 区画の終わりの飛び先（`br`）。`ret` なら空。
 fn successors(term: &str) -> Vec<String> {
-    term.split("label %").skip(1).map(|s| s.split([',', ' ']).next().unwrap_or("").to_string()).collect()
+    term.split("label %").skip(1).map(|s| s.split([',', ' ', ']']).next().unwrap_or("").to_string()).collect()
 }
 
 /// 関数の本体で、領域にポインタを入れたまま `ret` に着く経路があれば、その `ret` の区画と領域（無ければ空）。
@@ -109,8 +109,10 @@ fn slots_live_at_ret(body: &[String]) -> Vec<(String, Vec<String>)> {
             }
             continue;
         }
-        assert!(term.starts_with("br "), "unexpected terminator `{term}` in {label}");
-        for s in successors(term) {
+        // `gen` の中断: 既定の先は止まって戻るだけ（変数はフレームに残る）。再開（0）と、途中で捨てる（1）をたどる
+        let suspends = term.starts_with("switch i8 ") && term.contains(", label %_gend [");
+        assert!(suspends || term.starts_with("br "), "unexpected terminator `{term}` in {label}");
+        for s in successors(term).into_iter().skip(usize::from(suspends)) {
             todo.push((s, live.clone()));
         }
     }
@@ -292,9 +294,9 @@ fn every_path_to_ret_releases_owned_slots() {
         let bad = slots_live_at_ret(&body);
         assert!(bad.is_empty(), "{sym}: slots still hold an address at ret: {bad:?}");
     }
-    // ポインタを持つ変数のある関数は全部、本体（`_impl`）に領域がある
+    // ポインタを持つ変数のある関数は全部、本体（`_impl`・`gen` は `_gen`）に領域がある
     for f in ["fall_through", "loop_exits", "expr_exits", "try_exits", "raise_out", "finally_break", "counted", "match_exit"] {
-        assert!(with_slots.iter().any(|s| s == &format!("{f}_impl")), "{f}_impl has slots: {with_slots:?}");
+        assert!(with_slots.iter().any(|s| s == &format!("{f}_impl") || s == &format!("{f}_gen")), "{f} has slots: {with_slots:?}");
     }
 }
 

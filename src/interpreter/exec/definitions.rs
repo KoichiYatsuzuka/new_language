@@ -52,6 +52,7 @@ impl Interpreter {
     /// `Op::MakeFn` の**ジェネレータ側**。捕捉の集め方は入れ子 `fn` と完全に同じで、
     /// 違いは作る値だけ（`FnValue` ではなく `GeneratorFnValue`）。
     /// ⚠ `fn` 側と違いオーバーロード合成は無い（`gen` に多重定義は無い）ので `existing` は見ない。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn make_nested_gen_value(
         &mut self,
         name: &str,
@@ -61,6 +62,8 @@ impl Interpreter {
         cell_captured: Vec<(String, std::rc::Rc<std::cell::RefCell<Value>>)>,
         // `outer.<locals>.inner`（`ChunkFnDef::qualname`・タスク 1-14）。
         qualname: Option<Rc<str>>,
+        // 機械語の本体（コンパイル済みの関数の中の定義だけ・full_compile_plan.md 5-7）
+        closure: Option<Rc<crate::interpreter::NativeClosure>>,
     ) -> Value {
         let mut env: HashMap<String, CapturedVar> = HashMap::new();
         // 不変は生成時点の値（複製済み）、可変はセルを共有する。
@@ -79,6 +82,7 @@ impl Interpreter {
             captured_env: env,
             qualname,
             group: None,
+            closure,
         })))
     }
 
@@ -163,7 +167,7 @@ impl Interpreter {
         let fn_val = Rc::new(FnValue {
             native: self.native_fn_cell(name, params, return_type),
             capture_plan: Default::default(),
-            closure: self.native_top_body(name),
+            closure: self.native_top_body(name, false),
             globals: self.cur_globals,
             owner_class: self.class_context(),
             // ⚠ 単相化した関数（`ident[str]`）の値の名前はテンプレートの名前（タスク 2-8）。
@@ -245,6 +249,7 @@ impl Interpreter {
                 captured_env,
                 qualname: None,
                 group: None,
+                closure: self.native_top_body(name, true),
             });
             if name.ends_with(']') {
                 self.register_mono_instance(name, &Value::GeneratorFn(crate::interpreter::PtRef::new(Rc::clone(&gen_fn))));
@@ -687,7 +692,7 @@ impl Interpreter {
                     ..
                 } => {
                     let nth = seen.entry(mname).or_default();
-                    let closure = self.native_method_body(name, mname, *nth);
+                    let closure = self.native_method_body(name, mname, *nth, false);
                     *nth += 1;
                     let fn_val = Rc::new(FnValue {
                         native: Default::default(),
@@ -753,6 +758,9 @@ impl Interpreter {
                     if *macc != Accessibility::Public {
                         method_access.insert(mname.clone(), macc.clone());
                     }
+                    let nth = seen.entry(mname).or_default();
+                    let closure = self.native_method_body(name, mname, *nth, true);
+                    *nth += 1;
                     gen_methods.insert(
                         mname.clone(),
                         Rc::new(GeneratorFnValue {
@@ -764,6 +772,7 @@ impl Interpreter {
                             captured_env: HashMap::new(),
                             qualname: Some(self.method_qualname(name, mname)),
                             group: None,
+                            closure,
                         }),
                     );
                 }

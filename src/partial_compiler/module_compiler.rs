@@ -92,11 +92,11 @@ pub fn compile(
     let native = compile_native(stmts, annotations, &src_file, true)
         .and_then(|n| n.ok_or_else(|| "the module is empty".to_string()));
     let arc = match native {
-        Ok((payload, exports, callbacks)) => {
+        Ok((payload, exports, callbacks, functions)) => {
             let NativePayload::Dll(bytes) = &payload;
             println!(
                 "NativeLib: {} function(s) (DLL) embedded in {}",
-                exports.len(), tlc_path.display()
+                functions, tlc_path.display()
             );
             arc_with_native(source, stem, &exports, bytes, callbacks)
         }
@@ -122,8 +122,8 @@ pub fn compile_to_bytes(
 ) -> Result<(Vec<u8>, usize), String> {
     let stem = source_path.file_stem().and_then(|s| s.to_str()).unwrap_or("module");
     Ok(match compile_native(stmts, annotations, &source_path.to_string_lossy(), false)? {
-        Some((NativePayload::Dll(dll), exports, callbacks)) => {
-            (arc_with_native(source, stem, &exports, &dll, callbacks), exports.len())
+        Some((NativePayload::Dll(dll), exports, callbacks, functions)) => {
+            (arc_with_native(source, stem, &exports, &dll, callbacks), functions)
         }
         None => (arc_of_source(source, stem), 0),
     })
@@ -374,8 +374,8 @@ pub fn load_tlc(path: &Path) -> std::io::Result<LoadedArc> {
 
 /// Compile eligible functions to a `NativePayload` (`Ok(None)` when the module has none).
 ///
-/// [`compile_native`] の結果: (DLL, 公開する関数, 2 つのコールバックの表の大きさ〔インタープリターの表, 実行時の表〕・3-18)。
-type CompiledNative = (NativePayload, Vec<codegen::FnExport>, (u32, u32));
+/// [`compile_native`] の結果: (DLL, 公開する関数, 2 つのコールバックの表の大きさ〔インタープリターの表, 実行時の表〕・3-18, 機械語になった関数の数)。
+type CompiledNative = (NativePayload, Vec<codegen::FnExport>, (u32, u32), usize);
 
 /// Emits LLVM IR text via `llvm_codegen`, then compiles it to a shared library
 /// with the external `clang` driver. `src_file` は構文解析に渡したファイル名（送出の箇所のファイル名・`src_names`）、`echo` は
@@ -464,8 +464,13 @@ fn compile_native_reporting(
     };
     let callbacks = codegen::callbacks_required(&llvm_ir)?;
 
+    // 機械語になった関数の名前（メソッドはクラスの名前を付けない）。公開の表（`exports`）は、数え方の違う `gen` を持たない
+    let fn_names: Vec<&str> = report
+        .iter()
+        .filter(|s| s.outcome == codegen::FnOutcome::Native)
+        .map(|s| s.name.rsplit('.').next().unwrap_or(&s.name))
+        .collect();
     if echo {
-        let fn_names: Vec<&str> = exports.iter().map(|e| e.name.as_str()).collect();
         eprintln!("NativeLib(clang): compiling {} function(s): {}", fn_names.len(), fn_names.join(", "));
     }
 
@@ -511,13 +516,20 @@ fn compile_native_reporting(
         }
     }
 
-    let result = invoke_clang(&ll_path, &dll_path);
+    let result = invoke_clang(&ll_path, &dll_path).or_else(|e| match super::llvm_codegen::gens::with_old_coro_end(&llvm_ir) {
+        // 22 より前の clang は `gen` の宣言の 1 つの型が違う
+        Some(old) if e.contains("llvm.coro.end") => {
+            std::fs::write(&ll_path, old).map_err(|e| format!("cannot write IR: {e}"))?;
+            invoke_clang(&ll_path, &dll_path)
+        }
+        _ => Err(e),
+    });
     let dll_bytes = result.and_then(|()| {
         std::fs::read(&dll_path).map_err(|e| format!("cannot read compiled DLL: {e}"))
     });
     // clang の中間・出力ごと消す（読み込んでいないので消せる）
     let _ = std::fs::remove_dir_all(&tmp_dir);
-    Ok(Some((NativePayload::Dll(dll_bytes?), exports, callbacks)))
+    Ok(Some((NativePayload::Dll(dll_bytes?), exports, callbacks, fn_names.len())))
 }
 
 /// Invoke `clang -O3 -shared` to compile `ll_path` → `dll_path`.

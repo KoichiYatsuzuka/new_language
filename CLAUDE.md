@@ -240,6 +240,6 @@ Detailed, situational reference material lives in `.claude/skills/` and is loade
 ⚠ The full backlog — every remaining task with its rationale, prerequisites and implementation
 caveats — lives in [FUTURE_FEATURE.md](implementation_logs/FUTURE_FEATURE.md). Read it before picking up work.
 
-1. **Expand native compilation** — what still stays in the VM: `async`, a `gen` defined inside a function, `static mut` in a `gen`; and lazy
-   (not eager-list) generators (full_compile_plan.md 5-7)
-2. **Async enhancements** — `async` blocks inside native-compiled functions; shared mutable state via explicit `Mutex`-style primitives
+1. **Remove the VM from standalone programs** — every function except those with debugger statements is machine code; what remains is
+   full_compile_plan.md 5-8 and phase 6 (the interpreter's callbacks, parsing at start-up)
+2. **Async enhancements** — shared mutable state via explicit `Mutex`-style primitives

@@ -33,7 +33,7 @@ fn error_is_pending() -> bool {
     !p.is_null() && unsafe { (*(*p).as_ptr()).error.flag.load(std::sync::atomic::Ordering::Relaxed) != 0 }
 }
 
-/// 種類ごとの入口を作る。`種類 名前 = 本体(引数: 型, ..);` の列を受け取り、同じ引数の `extern "C" fn 名前` を作る（種類はモジュールの doc の表）。
+/// 種類ごとの入口を作る。`種類 名前 = 本体(引数: 型, ..);` の列を受け取り、同じ引数の `extern "C-unwind" fn 名前` を作る（種類はモジュールの doc の表）。
 macro_rules! status_entries {
     ($($kind:ident $name:ident = $body:ident($($arg:ident: $ty:ty),* $(,)?);)*) => {
         $(status_entries!(@$kind $name $body ($($arg: $ty),*));)*
@@ -43,7 +43,7 @@ macro_rules! status_entries {
     };
     (@unit $name:ident $body:ident ($($arg:ident: $ty:ty),*)) => {
         #[allow(clippy::too_many_arguments)]
-        pub(super) extern "C" fn $name($($arg: $ty),*) -> i32 {
+        pub(super) extern "C-unwind" fn $name($($arg: $ty),*) -> i32 {
             $body($($arg),*);
             if error_is_pending() { FAILED } else { 0 }
         }
@@ -68,7 +68,7 @@ macro_rules! status_entries {
     };
     (@value $name:ident $body:ident ($($arg:ident: $ty:ty),*) $ret:ty, $failed:expr) => {
         #[allow(clippy::too_many_arguments)]
-        pub(super) extern "C" fn $name($($arg: $ty),*) -> $ret {
+        pub(super) extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
             let value = $body($($arg),*);
             if error_is_pending() { $failed } else { value }
         }
@@ -79,6 +79,7 @@ status_entries! {
     handle make_dict = ar_make_dict(keys_ptr: *const i64, vals_ptr: *const i64, n: i32);
     addr globals_block = ar_globals_block(table: *const i64);
     unit store_global = ar_store_global(cell: *mut u64, name_ptr: *const u8, name_len: i32, h: i64, save: i64, fresh: i32);
+    unit async_submit = ar_async_submit(row: *const super::tasks::TaskRow, mng: i64, values: *const i64, n: i32);
     unit freeze_global = ar_freeze_global(name_ptr: *const u8, name_len: i32);
     unit store_cell = ar_store_cell(slot: *mut u64, h: i64, save: i64, fresh: i32);
     handle make_fn = ar_make_fn(row: *const super::closures::ClosureRow, caps: *const i64, n: i32, existing: i64);

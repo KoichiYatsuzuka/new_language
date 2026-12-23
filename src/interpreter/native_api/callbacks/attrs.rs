@@ -5,7 +5,7 @@ use crate::interpreter::ops::item_fast::{char_at, contains_fast_inline, item_fas
 use crate::interpreter::KeyRef;
 use crate::shared_text::SharedText;
 
-pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: i32) -> i64 {
+pub(super) extern "C-unwind" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: i32) -> i64 {
     let Some(name) = native_str(name_ptr, name_len, "attribute name") else { return TL_NONE };
     let name = name.to_owned();
     let (has_err, obj, interp_ptr) = with_state(|s| {
@@ -31,7 +31,7 @@ pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: 
 /// 生成された `set_{field}` は Rust の値を書き換えた後でこれを呼ぶので、`attr_assign_evaled`
 /// （rs の setter へ振り分ける）にすると setter へ再入する。コンパイル済み Arrow コードの代入は
 /// `ar_assign_attr_ic`（native_object_access_plan.md 1-4）。
-pub(super) extern "C" fn ar_set_attr(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64) {
+pub(super) extern "C-unwind" fn ar_set_attr(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64) {
     let Some(name) = native_str(name_ptr, name_len, "attribute name") else { return };
     let name = name.to_owned();
     let (has_err, obj, val, interp_ptr) = with_state(|s| {
@@ -52,14 +52,14 @@ pub(super) extern "C" fn ar_set_attr(obj_h: i64, name_ptr: *const u8, name_len: 
 /// `obj.attr = v`（IC 付き・`assign_attr_ic`・native_object_access_plan.md 2-3）。VM の `SetAttr` と同じ `attr_assign_ic`。
 /// `cell` は生成コードの箇所ごとの書き込みの IC（読み出しとは別のセル）。`AtomicU64`（Relaxed）として読み書きし、
 /// 一時の `AttrCache` に写して渡し、埋まった値を書き戻す（`read_attr_ic` と同じ）。
-pub(super) extern "C" fn ar_assign_attr_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64, cell: *mut u64) {
+pub(super) extern "C-unwind" fn ar_assign_attr_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64, cell: *mut u64) {
     let val = clone_value_at(val_h);
     assign_attr_ic_value(obj_h, name_ptr, name_len, val, cell);
 }
 
 /// `assign_attr_fresh`（speed_plan.md 2-6）: `val_h` が作りたての値を積んだばかりのスロット（生成コードのフラグ・12-1）。値をスロットから取り出すので、持ち手が
 /// 1 つになり、格納の前の複製が要らない（VM はスタックの値を渡し切る）。エラーが積まれていれば取り出さない（何もしない）。
-pub(super) extern "C" fn ar_assign_attr_fresh(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64, cell: *mut u64) {
+pub(super) extern "C-unwind" fn ar_assign_attr_fresh(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64, cell: *mut u64) {
     let val = with_state(|s| {
         let mut st = s.borrow_mut();
         if st.error.is_some() {
@@ -80,7 +80,7 @@ pub(super) extern "C" fn ar_assign_attr_fresh(obj_h: i64, name_ptr: *const u8, n
 }
 
 /// `obj.attr = <int>`（IC 付き・`assign_int_field_ic`・4-2）。値はハンドルにせず `Value::Int` で渡す（中身は `assign_attr_ic` と同じ）。
-pub(super) extern "C" fn ar_assign_int_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, v: i64, cell: *mut u64) {
+pub(super) extern "C-unwind" fn ar_assign_int_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, v: i64, cell: *mut u64) {
     if assign_number_ic_hit(obj_h, name_ptr, name_len, Value::Int(v), cell) {
         return;
     }
@@ -88,7 +88,7 @@ pub(super) extern "C" fn ar_assign_int_field_ic(obj_h: i64, name_ptr: *const u8,
 }
 
 /// `obj.attr = <float>`（IC 付き・`assign_float_field_ic`・4-2）。
-pub(super) extern "C" fn ar_assign_float_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, v: f64, cell: *mut u64) {
+pub(super) extern "C-unwind" fn ar_assign_float_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, v: f64, cell: *mut u64) {
     if assign_number_ic_hit(obj_h, name_ptr, name_len, Value::Float(v), cell) {
         return;
     }
@@ -150,7 +150,7 @@ pub(super) fn assign_number_ic_hit(obj_h: i64, name_ptr: *const u8, name_len: i3
 /// `ic_slot`、外れたら `get_attr_val(.., Some(cache))` がセルを埋める）、最後の段は `assign_attr_ic` / `assign_int_field_ic` / `assign_float_field_ic` と同じ
 /// `attr_assign_ic` で書く。途中の値はアリーナに積まない（積んで反復ごとに巻き戻していた分を省く）。
 /// 属性名はセルが空のときだけ検査する（`site_name`）。
-pub(super) extern "C" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_steps: i32, kind: i32, value: i64) {
+pub(super) extern "C-unwind" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_steps: i32, kind: i32, value: i64) {
     use std::sync::atomic::{AtomicU64, Ordering};
     if n_steps < 2 || steps.is_null() {
         set_native_error(format!("NativeError: invalid attribute path from native code ({n_steps} step(s))"));
@@ -259,7 +259,7 @@ fn assign_attr_ic_value(obj_h: i64, name_ptr: *const u8, name_len: i32, val: Val
 }
 
 /// `obj::Trait.attr`（`get_trait_attr`・1-4）。VM の `GetTraitAttr` と同じ `trait_access_evaled`。
-pub(super) extern "C" fn ar_get_trait_attr(
+pub(super) extern "C-unwind" fn ar_get_trait_attr(
     obj_h: i64,
     trait_ptr: *const u8,
     trait_len: i32,
@@ -288,7 +288,7 @@ pub(super) extern "C" fn ar_get_trait_attr(
 }
 
 /// `obj::Trait.attr = v`（`assign_trait_attr`・1-4）。VM の `SetTraitAttr` と同じ `trait_assign_evaled`。
-pub(super) extern "C" fn ar_assign_trait_attr(
+pub(super) extern "C-unwind" fn ar_assign_trait_attr(
     obj_h: i64,
     trait_ptr: *const u8,
     trait_len: i32,
@@ -313,12 +313,12 @@ pub(super) extern "C" fn ar_assign_trait_attr(
     }
 }
 
-pub(super) extern "C" fn ar_subscript(obj_h: i64, key_h: i64) -> i64 {
+pub(super) extern "C-unwind" fn ar_subscript(obj_h: i64, key_h: i64) -> i64 {
     subscript_with(obj_h, NativeKey::Handle(key_h))
 }
 
 /// `subscript_key`（speed_plan.md 2-15）: ボックスを作らないキーの添字（生の整数・定数の文字列）。
-pub(super) extern "C" fn ar_subscript_key(obj_h: i64, key_kind: i32, a: i64, b: i64) -> i64 {
+pub(super) extern "C-unwind" fn ar_subscript_key(obj_h: i64, key_kind: i32, a: i64, b: i64) -> i64 {
     match NativeKey::of(key_kind, a, b) {
         Some(key) => subscript_with(obj_h, key),
         None => TL_NONE,
@@ -326,7 +326,7 @@ pub(super) extern "C" fn ar_subscript_key(obj_h: i64, key_kind: i32, a: i64, b: 
 }
 
 /// `contains_key`（speed_plan.md 2-15）: ボックスを作らないキーの `in`。借りたまま決まらない形は `apply_binop_dyn`（`ar_cond_binop` と同じ）。
-pub(super) extern "C" fn ar_contains_key(obj_h: i64, key_kind: i32, a: i64, b: i64) -> i32 {
+pub(super) extern "C-unwind" fn ar_contains_key(obj_h: i64, key_kind: i32, a: i64, b: i64) -> i32 {
     let Some(key) = NativeKey::of(key_kind, a, b) else { return 0 };
     let fast = with_state(|s| {
         let st = s.borrow();
@@ -412,7 +412,7 @@ fn real_value(st: &NativeCallState, h: i64) -> Option<&Value> {
 
 /// `set_item`（speed_plan.md 2-7）: `obj[key] = v`。数・文字列を今ある要素に差し替えるのは借りたまま、ほかは VM の `SetIndex` と同じ入口
 /// （`set_item_fast` → `eval_setitem`: 格納の複製・新しいキー・範囲外・`__setitem__`・CPython のオブジェクト）。
-pub(super) extern "C" fn ar_set_item(obj_h: i64, key_kind: i32, a: i64, b: i64, val_kind: i32, v: i64) {
+pub(super) extern "C-unwind" fn ar_set_item(obj_h: i64, key_kind: i32, a: i64, b: i64, val_kind: i32, v: i64) {
     let Some(key) = NativeKey::of(key_kind, a, b) else { return };
     let number = match val_kind {
         1 => Some(Value::Int(v)),
@@ -478,7 +478,7 @@ fn set_item_slow(obj_h: i64, key: NativeKey, value: Option<Value>, v: i64, fresh
 }
 
 /// `elem_num_ptr`（speed_plan.md 2-7）: `xs[i] op= <数>` が読んで書く、数の要素のポインタ（[`num_item_ptr`]）。エラーが積まれていれば空。
-pub(super) extern "C" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i64, kind: i32) -> *mut u64 {
+pub(super) extern "C-unwind" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i64, kind: i32) -> *mut u64 {
     let Some(key) = NativeKey::of(key_kind, a, b) else { return std::ptr::null_mut() };
     with_state(|s| {
         let st = s.borrow();
@@ -491,7 +491,7 @@ pub(super) extern "C" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i
 }
 
 /// `subscript_slice`（speed_plan.md 2-21）: 切り出し。組み込みの値で境界が整数か省略なら、スライスの値を作らない。
-pub(super) extern "C" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64) -> i64 {
+pub(super) extern "C-unwind" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64) -> i64 {
     // 状態を 1 回だけ借りてその場で積む（speed_plan.md 2-33）。リストは結果のボックスをスロットへ直接書く（[`push_with`]）
     let fast = with_state(|st| {
         let mut st = st.borrow_mut();
@@ -522,7 +522,7 @@ pub(super) extern "C" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i
 }
 
 /// `set_slice`（speed_plan.md 2-21）: スライスへの代入（VM の `SetIndex` と同じ `eval_setitem`）。
-pub(super) extern "C" fn ar_set_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64, v: i64) {
+pub(super) extern "C-unwind" fn ar_set_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64, v: i64) {
     let fresh = super::construct::take_fresh_mask();
     let value = with_state(|st| st.borrow().clone_value(v));
     let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s], fresh & 1 != 0) else { return };
@@ -653,7 +653,7 @@ fn subscript_slow(obj_h: i64, key: NativeKey) -> Option<Value> {
 ///
 /// リストと生の `int` の添字は、その場で要素を見る（範囲の中・種類どおりのときだけ）。ほかは今までの添字
 /// （`eval_subscript`・範囲外やキーなしのエラー・`__getitem__`）を呼び、結果の型を確かめて取り出す。
-pub(super) extern "C" fn ar_subscript_num(obj_h: i64, key: i64, key_kind: i32, kind: i32) -> i64 {
+pub(super) extern "C-unwind" fn ar_subscript_num(obj_h: i64, key: i64, key_kind: i32, kind: i32) -> i64 {
     enum Fast {
         Done(i64),
         Slow,
@@ -691,7 +691,7 @@ fn num_item(st: &NativeCallState, obj_h: i64, key: NativeKey, kind: i32) -> Opti
 }
 
 /// `subscript_lit_num`（speed_plan.md 2-15）: [`ar_subscript_num`] の、定数の文字列のキー（`d["name"]`）の版。キーの文字列を作らない。
-pub(super) extern "C" fn ar_subscript_lit_num(obj_h: i64, ptr: *const u8, len: i32, kind: i32) -> i64 {
+pub(super) extern "C-unwind" fn ar_subscript_lit_num(obj_h: i64, ptr: *const u8, len: i32, kind: i32) -> i64 {
     let key = NativeKey::Lit(lit_key(ptr, len as usize));
     let fast = with_state(|s| {
         let st = s.borrow();
@@ -744,7 +744,7 @@ pub(super) fn global_name<'a>(ptr: *const u8, len: i32) -> &'a str {
 /// `get_global_ic`（speed_plan.md 2-14）: モジュールの大域を読む（箇所のセルにスロットの番号を覚える）。
 /// ⚠ [`ar_get_global`] は名前を `String` に写し、スコープの鎖を名前で引く。コンパイル済みのコードは自分のモジュールの
 ///   大域で走る（`enter_native_globals`）ので、読むのは大域（`scopes[0]`）だけでよい（VM の `LoadGlobal` と同じ）。
-pub(super) extern "C" fn ar_get_global_ic(cell: *mut u64, name_ptr: *const u8, name_len: i32) -> i64 {
+pub(super) extern "C-unwind" fn ar_get_global_ic(cell: *mut u64, name_ptr: *const u8, name_len: i32) -> i64 {
     let (has_err, interp_ptr) = with_state(|s| {
         let st = s.borrow();
         (st.error.is_some(), st.interp_ptr)
@@ -770,7 +770,7 @@ pub(super) extern "C" fn ar_get_global_ic(cell: *mut u64, name_ptr: *const u8, n
 }
 
 /// `get_global_num`（speed_plan.md 2-14）: 静的な型が数の大域を、ボックスを作らずに読む。
-pub(super) extern "C" fn ar_get_global_num(cell: *mut u64, name_ptr: *const u8, name_len: i32, kind: i32) -> i64 {
+pub(super) extern "C-unwind" fn ar_get_global_num(cell: *mut u64, name_ptr: *const u8, name_len: i32, kind: i32) -> i64 {
     let (has_err, interp_ptr) = with_state(|s| {
         let st = s.borrow();
         (st.error.is_some(), st.interp_ptr)
@@ -795,7 +795,7 @@ pub(super) extern "C" fn ar_get_global_num(cell: *mut u64, name_ptr: *const u8, 
     }
 }
 
-pub(super) extern "C" fn ar_get_global(name_ptr: *const u8, name_len: i32) -> i64 {
+pub(super) extern "C-unwind" fn ar_get_global(name_ptr: *const u8, name_len: i32) -> i64 {
     let Some(name) = native_str(name_ptr, name_len, "global name") else { return TL_NONE };
     let name = name.to_owned();
     let (has_err, interp_ptr) = with_state(|s| {

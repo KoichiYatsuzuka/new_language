@@ -5,7 +5,7 @@ use {
     crate::ast::CallArg,
     crate::token::Span,
     crate::interpreter::{
-        CapturedVar, FnValue, GeneratorFnValue, GeneratorState,
+        CapturedVar, FnValue, GenBody, GeneratorFnValue, GeneratorState,
         Interpreter, StackFrame, Value,
         RAISE_SENTINEL,
     },
@@ -292,7 +292,8 @@ impl Interpreter {
 
     /// 中断中の本体を **1 回だけ進める**（`gen_next` / `gen_close` の共通部）。
     ///
-    /// `throw` を渡すと中断点へその例外を投げ込む（`close()` 用・B13 段階 D）。
+    /// `yield` した値を返し（本体が次に進める状態で `prod` に戻る）、本体が最後まで走ったら `None`。`throw` なら中断点へ `GeneratorExit` を
+    /// 投げ込む（`close()` 用・B13 段階 D）。
     ///
     /// ⚠⚠ **呼び出しスタックへの push と入口のクラスの文脈の張り直しはここ 1 箇所**。
     /// ジェネレータ本体は「呼び出し」を経ずに走るので、積まないとデバッガの
@@ -303,24 +304,33 @@ impl Interpreter {
     fn resume_producer(
         &mut self,
         prod: &mut crate::interpreter::GenProducer,
-        throw: Option<&str>,
-    ) -> Result<crate::vm::run::RunOutcome, String> {
+        throw: bool,
+    ) -> Result<Option<Value>, String> {
         // 名前は写さずに積み、降ろすときに戻す（speed_plan.md 3-7。再開している間 `prod` の名前を読む所は無い）
         self.call_stack.push((std::mem::take(&mut prod.name), self.vm_frames.len() as u32));
         // ジェネレータメソッドのアクセス制御・Self 依存ディスパッチのため張り直す。
         let prev_class = self.enter_class(prod.self_class.clone());
         // 本体は定義したモジュールの大域で走らせる（`FnValue::globals` と同じ・名前空間の分離）。
         let prev_globals = self.switch_globals(prod.globals);
-        let chunk = prod.chunk.clone();
-        let frame = std::mem::replace(
-            &mut prod.frame,
-            crate::vm::run::Frame { ip: 0, handlers: Vec::new(), cells: Vec::new(), handling: Vec::new() },
-        );
-        let outcome = match throw {
-            Some(e) => {
-                crate::vm::run::resume_frame_throwing(self, &chunk, &mut prod.buf, 0, frame, e)
+        let outcome = match &mut prod.body {
+            GenBody::Vm { chunk, buf, frame } => {
+                use crate::vm::run::{resume_frame, resume_frame_throwing, Frame, RunOutcome};
+                let chunk = chunk.clone();
+                let at = std::mem::replace(frame, Frame { ip: 0, handlers: Vec::new(), cells: Vec::new(), handling: Vec::new() });
+                let outcome = match throw {
+                    true => resume_frame_throwing(self, &chunk, buf, 0, at, "GeneratorExit: generator is being closed"),
+                    false => resume_frame(self, &chunk, buf, 0, at),
+                };
+                outcome.map(|o| match o {
+                    RunOutcome::Suspended(v, f) => {
+                        *frame = f;
+                        Some(v)
+                    }
+                    RunOutcome::Done(_) => None,
+                })
             }
-            None => crate::vm::run::resume_frame(self, &chunk, &mut prod.buf, 0, frame),
+            #[cfg(feature = "native")]
+            GenBody::Native(g) => g.step(self, throw),
         };
         self.switch_globals(prev_globals);
         self.leave_class(prev_class);
@@ -406,23 +416,18 @@ impl Interpreter {
         //    **本体を呼び出し元と同じ深さだと誤認**し、step out がジェネレータの中で止まる。
         //    実際に `dbg_generator` の golden が差分を出して見つかった。
         //    ⚠ トレースバックにもジェネレータ名が出るようになる。
-        let outcome = self.resume_producer(
-            &mut prod,
-            None,
-        );
+        let outcome = self.resume_producer(&mut prod, false);
 
         let mut s = state.borrow_mut();
         s.running = false;
         match outcome {
-            Ok(crate::vm::run::RunOutcome::Suspended(v, f)) => {
-                prod.frame = f;
+            Ok(Some(v)) => {
                 s.producer = Some(prod);
                 Ok(Some(v))
             }
             // 本体が最後まで走った / エラー: 以後は枯渇（`producer` を戻さない）。
             // ⚠ この経路で `finally` が走る（本体が最後まで行くので自然に）。
-            Ok(crate::vm::run::RunOutcome::Done(_)) => Ok(None),
-            Err(e) => Err(e),
+            done => done,
         }
     }
 
@@ -583,16 +588,13 @@ impl Interpreter {
             }
         }; // ⚠ 借用を落としてから走らせる（`gen_next` と同じ理由）
 
-        let outcome = self.resume_producer(
-            &mut prod,
-            Some("GeneratorExit: generator is being closed"),
-        );
+        let outcome = self.resume_producer(&mut prod, true);
         state.borrow_mut().running = false;
 
         match outcome {
-            Ok(crate::vm::run::RunOutcome::Done(_)) => Ok(()),
+            Ok(None) => Ok(()),
             // ⚠ `finally` の中で `yield` した等。CPython の RuntimeError と同じ趣旨。
-            Ok(crate::vm::run::RunOutcome::Suspended(..)) => {
+            Ok(Some(_)) => {
                 Err("RuntimeError: generator ignored GeneratorExit".to_string())
             }
             // 投げ込んだ `GeneratorExit` がそのまま抜けてくるのは**正常**なので飲む。
@@ -620,7 +622,12 @@ impl Interpreter {
                 } else {
                     e.starts_with("GeneratorExit")
                 };
-                if is_exit { Ok(()) } else { Err(e) }
+                if !is_exit {
+                    return Err(e);
+                }
+                // 飲んだ例外の、呼んだ側の枠は足さない（機械語の本体から来たとき）
+                self.native_frame_due = false;
+                Ok(())
             }
         }
     }
@@ -641,13 +648,6 @@ impl Interpreter {
                 buf[i] = val;
             }
         }
-        // ジェネレータメソッド: 再開のたび入口のクラスの文脈を張り直すために覚えておく
-        // （アクセス制御・Self 依存ディスパッチのため）。
-        // ⚠ メソッドの中で作った入れ子の `gen` は、定義したときのクラスの文脈で走る（10-6）。
-        let self_class = match self_val {
-            Some(Value::Instance(inst_rc)) => Some(inst_rc.borrow().class().clone()),
-            _ => gen_fn.owner_class.clone(),
-        };
         // 不変キャプチャは slot へ書き込む（`bind_captures` と同じ位置づけ・B13 段階 E）。
         // ⚠ 値は clone するだけでよい。`Immutable` は生成時に deep_copy 済み。
         for (cname, slot) in &chunk.captured_slots {
@@ -668,14 +668,24 @@ impl Interpreter {
         }
         // 可変キャプチャは**セルを共有**する（外側との書き戻りが保たれる）。
         let frame = crate::vm::run::Frame::new(&chunk, Some(&gen_fn.captured_env));
+        Ok(self.new_generator(gen_fn, self_val, GenBody::Vm { chunk, buf, frame }))
+    }
+
+    /// まだ始めていない本体 `body` のジェネレータを作り、生きているジェネレータの表に足す。
+    fn new_generator(&mut self, gen_fn: &GeneratorFnValue, self_val: &Option<Value>, body: GenBody) -> Value {
+        // ジェネレータメソッド: 再開のたび入口のクラスの文脈を張り直すために覚えておく
+        // （アクセス制御・Self 依存ディスパッチのため）。
+        // ⚠ メソッドの中で作った入れ子の `gen` は、定義したときのクラスの文脈で走る（10-6）。
+        let self_class = match self_val {
+            Some(Value::Instance(inst_rc)) => Some(inst_rc.borrow().class().clone()),
+            _ => gen_fn.owner_class.clone(),
+        };
         let link = Rc::new(std::cell::Cell::new(0));
         let rc = crate::interpreter::value::GenRef::from_data(GeneratorState {
             producer: Some(Box::new(crate::interpreter::GenProducer {
                 globals: gen_fn.globals,
                 name: gen_fn.name.clone(),
-                chunk,
-                buf,
-                frame,
+                body,
                 self_class,
                 link: crate::interpreter::value::GenLink(link.clone()),
             })),
@@ -689,7 +699,7 @@ impl Interpreter {
             self.live_generators.retain(|w| w.get() != 0);
         }
         self.live_generators.push(link);
-        Ok(Value::Generator(rc))
+        Value::Generator(rc)
     }
 
     /// バインド済みバッファで VM Chunk を実行し、戻り値／例外フレームを組み立てる（fast/general 共通）。
@@ -2603,6 +2613,13 @@ impl Interpreter {
         //   機構でそのまま扱える（不変は slot、可変はセル共有）。
         let vm_eligible = matches!(self_val, None | Some(Value::Instance(_)));
         if vm_eligible {
+            // 機械語の本体を持つなら、それを中断できるフレームで走らせる（full_compile_plan.md 5-7）
+            #[cfg(feature = "native")]
+            if let Some(c) = gen_fn.closure.clone() {
+                let args = bindings.into_iter().map(|(_, v, _, _)| v).collect();
+                let body = crate::interpreter::native_api::gen_frames::NativeGen::new(gen_fn.clone(), c, args);
+                return Ok(self.new_generator(&gen_fn, &self_val, GenBody::Native(body)));
+            }
             if let Some(chunk) = self.get_or_compile_gen_chunk(&gen_fn) {
                 return self.make_vm_generator(&gen_fn, chunk, bindings, &self_val);
             }

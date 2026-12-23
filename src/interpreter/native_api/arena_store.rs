@@ -33,10 +33,11 @@ pub(crate) fn is_pinned(h: i64) -> bool {
 ///
 /// メンバー:
 /// - `vals`（`Vec<Value>`）: アリーナのスロット（ハンドル = 位置）
-/// - `pinned`（`Box<[ManuallyDrop<Value>]>`・`PINNED_SLOTS` 個）: ピン留めのスロット（ハンドル = `PINNED_BASE` + 位置）。捨てない
+/// - `pinned`（`Box<[ManuallyDrop<Value>]>`・`PINNED_SLOTS` 個。初めて使うまで空）: ピン留めのスロット（ハンドル = `PINNED_BASE` + 位置）。捨てない
 ///
 /// 関数:
-/// - [`Self::with_capacity`]: 空の表（ピン留めのスロットは `None`）
+/// - [`Self::with_capacity`]: 空の表
+/// - [`Self::with_fixed_values`]: 決まったハンドルの値（`None`・真偽値・小さい整数）を入れた表
 /// - [`Self::get`] / [`Self::get_mut`]: ハンドルで引く（`get_mut` はピン留めのスロットを返さない）
 /// - [`Self::pin_alias`]: ピン留めのスロットに要素を指す値を書き、生成コードが書き換える `InstRef` のスロットのポインタを返す
 ///
@@ -54,10 +55,17 @@ pub(crate) struct Arena {
 impl Arena {
     /// `n` 個分のスロットを確保した空の表。
     pub(crate) fn with_capacity(n: usize) -> Arena {
-        Arena {
-            vals: Vec::with_capacity(n),
-            pinned: (0..PINNED_SLOTS).map(|_| ManuallyDrop::new(Value::None)).collect(),
-        }
+        Arena { vals: Vec::with_capacity(n), pinned: Box::default() }
+    }
+
+    /// 決まったハンドルの値を入れた表。その後ろに `n` 個分のスロットを確保しておく。
+    pub(crate) fn with_fixed_values(n: usize) -> Arena {
+        let mut arena = Arena::with_capacity(super::INT_CACHE_BASE + n);
+        arena.push(Value::None); // TL_NONE
+        arena.push(Value::Bool(true)); // TL_TRUE
+        arena.push(Value::Bool(false)); // TL_FALSE
+        arena.extend((0..super::INT_CACHE_END).map(Value::Int));
+        arena
     }
 
     /// ハンドル `i` の値（アリーナのスロットかピン留めのスロット）。どちらでもなければ `None`。
@@ -97,6 +105,9 @@ impl Arena {
     ///
     /// 例: `let addr = unsafe { st.arena.pin_alias(k, &refs[0]) };`
     pub(crate) unsafe fn pin_alias(&mut self, slot: usize, first: &crate::interpreter::value::InstRef) -> *mut *mut u64 {
+        if self.pinned.is_empty() {
+            self.pinned = (0..PINNED_SLOTS).map(|_| ManuallyDrop::new(Value::None)).collect();
+        }
         // 前の値は捨てない（参照カウントを数えない写しか `None`）
         // SAFETY: 関数の契約
         let alias = ManuallyDrop::into_inner(unsafe { first.alias_unowned() });

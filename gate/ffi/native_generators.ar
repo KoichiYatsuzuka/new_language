@@ -1,0 +1,97 @@
+# native_generators.ar — 機械語の `gen` が 1 つずつ値を渡す（full_compile_plan.md 5-7・D-15）
+#
+# モジュールは .arc（コンパイル済み）を読む。.ar のままでも同じ値になること（`scripts/obj_census.ps1` が両方で走らせる）。
+# 見ること: `yield` で止まり次の `next` まで進まない・途中で捨てる（`close`・`break`）・例外・入れ子の `gen`・`static mut`。
+from ..lib.check import check_eq, fail
+
+import test_modules.native_generators_module as m
+
+fn take(let n: int) -> list[int]:
+    mut out: list[int] = []
+    for v in m.forever():
+        if v == n:
+            break
+        out.append(v)
+    return out
+
+# 1 つずつ
+mut g = m.count(3)
+check_eq(m.log, [], "nothing runs before the first next")
+check_eq(next(g), 0, "the first value")
+check_eq(m.log, ["step 0"], "it stops at the first yield")
+check_eq([v for v in g], [1, 2], "the rest")
+check_eq(m.log, ["step 0", "step 1", "step 2"], "one step per value")
+check_eq(take(4), [0, 1, 2, 3], "an endless generator")
+m.reset()
+
+# 値の種類
+check_eq([v for v in m.mixed("q")], [1, 2.5, True, None, "q", "q!", [1, 2], (1, "q")], "values of every kind")
+check_eq([v for v in m.floats([1.0, 2.5])], [1.0, 3.5], "floats")
+check_eq([v for v in m.defaults(1, c = "k")], [1, 7, "k"], "defaults")
+check_eq([v for v in m.rest(... = 4, 5)], [4, 5], "varargs")
+check_eq([v for v in m.rec(3)], [3, 2, 1], "a recursive generator")
+check_eq((sum(m.count(4)), list(m.count(2)), sorted(m.count(3), reverse = True)), (6, [0, 1], [2, 1, 0]), "built-in functions")
+m.reset()
+
+# 途中で捨てる
+mut t = m.tryer("a")
+next(t)
+t.close()
+t.close()
+check_eq(m.log, ["finally a"], "close runs finally once")
+# `for` を途中で抜けて捨てた `gen` の `finally` は走らない（VM と同じ・走らせるのは `close`）
+for v in m.tryer("b"):
+    break
+check_eq(m.log, ["finally a"], "a dropped generator just goes away")
+mut never = m.tryer("c")
+never.close()
+check_eq(m.log, ["finally a"], "a generator that never started")
+mut w = m.swallow()
+next(w)
+w.close()
+check_eq(m.log.pop(), "exit swallowed", "GeneratorExit reaches the body")
+mut ig = m.ignore()
+next(ig)
+mut msg = ""
+try:
+    ig.close()
+except RuntimeError as e:
+    msg = str(e)
+check_eq(msg, "generator ignored GeneratorExit", "a yield after GeneratorExit")
+
+# 例外
+mut f = m.failing([1, 2, 3, 4])
+check_eq((next(f), next(f)), (2, 4), "values before the exception")
+msg = ""
+try:
+    next(f)
+except ValueError as e:
+    msg = str(e)
+check_eq(msg, "three", "the exception")
+msg = ""
+try:
+    next(f)
+except StopIteration:
+    msg = "stop"
+check_eq(msg, "stop", "finished after the exception")
+check_eq(next(f, 0), 0, "the default of next")
+check_eq(m.keeps_outer_exception(), ["first", "'k'", "raised 'k'", "again outer"], "exceptions across a suspension")
+
+# メソッド・入れ子・static mut
+mut b = m.Box()
+mut walk = b.walk()
+check_eq(next(walk), "p", "a method")
+b.items.append("r")
+b.n = 42
+check_eq([v for v in walk], ["0", "q", "0"], "a `let self` generator works on a copy")
+check_eq(([v for v in b.bump(3)], b.n), ([43, 44, 45], 45), "a `mut self` generator")
+check_eq([v for v in m.outer_nested(3)], [30, 31, 32, 3, 134, 236], "a nested generator shares `mut`")
+mut inner = m.returns_gen(4)
+check_eq(([v for v in inner()], [v for v in inner()]), ([0, 1, 3, 6], [6, 7, 9, 12]), "a nested generator that outlives its function")
+check_eq(([v for v in m.with_static()], [v for v in m.with_static()]), ([1, 11], [12, 22]), "`static mut` in a generator")
+check_eq(m.loops(), 10 + 20 + 21 + 30 + 31 + 3, "nested loops over generators")
+
+# 止まったまま別の `gen` と交互に進める
+mut p = m.each[int]([1, 2, 3])
+mut q = m.each[str](["x", "y", "z"])
+check_eq([(next(p), next(q)) for i in range(3)], [(1, "x"), (2, "y"), (3, "z")], "two generators in turn")

@@ -308,13 +308,11 @@ cargo fmt
 
 ## 現在の主な制限（Current Limitations）
 
-- `async` のタスクの本体・関数の中で定義した `gen`・デバッガの文を含む関数は、`--compile` してもネイティブ化されず、解釈実行へ回ります
-  （対象外の関数と理由は `--compile` が表示します）。 / `async` task bodies, a `gen` defined inside a function and functions with
-  debugger statements are still interpreted after `--compile`, which prints each such function and the reason.
+- デバッガの文（`break_point`・`dbg::`）を含む関数は、`--compile` してもネイティブ化されず、解釈実行へ回ります（対象外の関数と理由は
+  `--compile` が表示します）。 / Functions with debugger statements are still interpreted after `--compile`, which prints each such
+  function and the reason.
 - `--compile` でネイティブライブラリまで生成するには `clang` が必要です（見つからない場合は
   `.arc` だけ生成してスキップします）。 / `clang` is required to emit the native library.
-- 入れ子の `gen`（ジェネレータ）は VM 非対応で、含む関数は `VmForceError` になります。 /
-  Nested generators are not supported by the VM.
 - `async` は share-nothing（送出時にディープコピー）で、共有可変状態は持てません。 /
   `async` is share-nothing; there is no shared mutable state.
 - template の静的型検査は限定的で、制約チェックの多くは実行時に行われます。 / Static type checking for templates is limited, with most constraint checks performed at runtime.

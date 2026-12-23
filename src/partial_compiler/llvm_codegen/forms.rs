@@ -97,7 +97,7 @@ struct Forms<'a> {
     c_names: HashSet<String>,
     /// 関数の外で宣言した名前の可変性
     mutability: HashMap<String, bool>,
-    /// 今いる関数の並び（外側から）
+    /// 今いる関数と `async` の本体の並び（外側から）
     fns: Vec<FnScope>,
     /// 今いる型の定義の並び: その外の関数の数（`fns` の長さ）
     types: Vec<usize>,
@@ -111,6 +111,8 @@ struct FnScope {
     mutability: HashMap<String, bool>,
     /// 最初の仮引数が `self` か
     has_self: bool,
+    /// `async` の本体か（宣言した名前は本体のもの。`self` は外の関数のものを読む）
+    task: bool,
 }
 
 /// 種類ごとの文字列の、部分の区切り（名前の並び・FFI の情報・名前か型引数の並び）。
@@ -146,9 +148,11 @@ impl Forms<'_> {
         self.fns.iter().any(|f| f.own.contains(name))
     }
 
-    /// 今いるのがメソッドの本体の直下で `self` を持つか（入れ子の関数の中は違う）。
+    /// 今いるのがメソッドの本体の直下（その中の `async` の本体を含む）で `self` を持つか（入れ子の関数の中は違う）。
     fn in_method(&self) -> bool {
-        self.types.last().is_some_and(|&outer| self.fns.len() == outer + 1) && self.fns.last().is_some_and(|f| f.has_self)
+        let Some(&outer) = self.types.last() else { return false };
+        let mut fns = self.fns[outer..].iter().filter(|f| !f.task);
+        fns.next().is_some_and(|f| f.has_self) && fns.next().is_none()
     }
 
     fn self_ident() -> Expr {
@@ -466,10 +470,24 @@ impl rewrite::Rewriter for Forms<'_> {
             own: owned_locals::declared_names(params, body),
             mutability: crate::vm::compiler::binding_mutability(params, body),
             has_self: params.first().is_some_and(|p| p.name == "self"),
+            task: false,
         });
     }
 
     fn leave_fn(&mut self) {
+        self.fns.pop();
+    }
+
+    fn enter_task(&mut self, body: &[Stmt]) {
+        self.fns.push(FnScope {
+            own: owned_locals::declared_names(&[], body),
+            mutability: crate::vm::compiler::binding_mutability(&[], body),
+            has_self: false,
+            task: true,
+        });
+    }
+
+    fn leave_task(&mut self) {
         self.fns.pop();
     }
 

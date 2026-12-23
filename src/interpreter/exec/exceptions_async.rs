@@ -7,6 +7,7 @@ use {
     },
     crate::token::Span,
     crate::interpreter::{
+        async_mgr::TaskBody,
         ExecResult,
         Interpreter, RaisedError,
         Value, Var,
@@ -255,7 +256,7 @@ impl Interpreter {
         // ⚠ `--vm` は #33 で無くなったが、型注釈（`annotations`）の引き継ぎは今も要る
         //    （渡し忘れるとゲートに穴が開く。実際に開いていた）。
         // 本体の AST は文字列リテラルのボックス（`SharedText`）まで作り直して送る（ffi_value_exchange_plan.md 7-21）
-        mgr_rc.borrow_mut().add_task(crate::template_subst::unshare_stmts(stmts), env);
+        mgr_rc.borrow_mut().add_task(TaskBody::Ast(crate::template_subst::unshare_stmts(stmts)), env);
         Ok(ExecResult::Normal)
     }
 
@@ -267,6 +268,17 @@ impl Interpreter {
         &mut self,
         mgr: Value,
         body: &[Stmt],
+        captured: Vec<(String, Value, bool)>,
+    ) -> Result<(), String> {
+        // 本体の AST は文字列リテラルのボックス（`SharedText`）まで作り直して送る（7-21）
+        self.submit_async_task(mgr, TaskBody::Ast(crate::template_subst::unshare_stmts(body)), captured)
+    }
+
+    /// 本体 `body` のタスクを `mgr` に登録する。`captured` は本体が使う、外の関数のローカル（名前・値・可変か）。
+    pub(crate) fn submit_async_task(
+        &mut self,
+        mgr: Value,
+        body: TaskBody,
         captured: Vec<(String, Value, bool)>,
     ) -> Result<(), String> {
         crate::interpreter::async_mgr::ensure_attached(&mgr)?;
@@ -291,8 +303,7 @@ impl Interpreter {
         let env = crate::interpreter::async_mgr::capture_env(self);
         self.scopes.truncate(saved_len);
         self.frame_floor = saved_floor;
-        // 本体の AST は文字列リテラルのボックス（`SharedText`）まで作り直して送る（7-21）
-        mgr_rc.borrow_mut().add_task(crate::template_subst::unshare_stmts(body), env);
+        mgr_rc.borrow_mut().add_task(body, env);
         Ok(())
     }
 
