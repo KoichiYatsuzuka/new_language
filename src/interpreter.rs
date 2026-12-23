@@ -118,6 +118,8 @@ mod native_api;
 // 生成コードの番号の一覧（`llvm_codegen/cb_entries.rs`）が並びを照らす表の型と、中継 DLL のソースの部品（object_memory_plan.md 4-3 の ⅱ）
 #[cfg(feature = "native")]
 pub(crate) use native_api::{relay_entry, relay_source, ArCallbacks, ArRelay, ArRuntime};
+#[cfg(feature = "native")]
+pub(crate) use native_api::callbacks::closures::forget_definitions;
 // ⚠ `pub(crate)`: `vm::op` のテストが `primitive_ann_matches`（実行時の唯一の型表・
 //    タスク 6.1）を引いて `TypeTag` とのずれを検査する。
 #[path = "interpreter/ops/mod.rs"]
@@ -822,6 +824,9 @@ pub struct Interpreter {
     /// 今走らせているモジュールの本体が定義を結び付ける DLL（内側ほど後ろ・`exec/native_module.rs`）。先頭は入口の `.arc` のもの。
     #[cfg(feature = "native")]
     pub(self) native_defs: Vec<Rc<exec::NativeDefs>>,
+    /// コンパイル済みの関数の中で定義する関数の値を作る元（DLL の定義の行のアドレスで引く・`callbacks/closures.rs`・full_compile_plan.md 5-5）。
+    #[cfg(feature = "native")]
+    pub(self) closure_templates: HashMap<usize, Rc<native_api::callbacks::closures::ClosureTemplate>>,
     /// 単独で動くプログラム（`--standalone` の出力）を走らせているか。`.arc` の DLL を開けなければ、VM へ回らずエラーにする
     /// （full_compile_plan.md 2-4）。
     #[cfg(feature = "native")]
@@ -974,6 +979,8 @@ impl Interpreter {
             native_libs: HashMap::new(),
             #[cfg(feature = "native")]
             native_defs: Vec::new(),
+            #[cfg(feature = "native")]
+            closure_templates: HashMap::new(),
             #[cfg(feature = "native")]
             native_required: false,
             #[cfg(feature = "native")]

@@ -89,7 +89,7 @@ fn methods(let n: int) -> int:
     let c = Counter(n)
     return c.scaled(2)
 
-# 持ち上げない形（VM のまま・結果は同じ）
+# 値として使う・`mut` を捕まえる・ほかの入れ子の関数を呼ぶ・既定値のある形（full_compile_plan.md 5-5）
 fn as_value(let n: int) -> int:
     fn inc(let x: int) -> int:
         return x + n

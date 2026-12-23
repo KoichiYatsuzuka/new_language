@@ -7,8 +7,13 @@ impl<'a> GenCtx<'a> {
     pub fn gen_stmts(&mut self, stmts: &[Stmt]) {
         // この順序で宣言した持っているポインタは、並びの終わりで手放す（抜ける経路は抜ける所で手放す・object_memory_plan.md 3-9）
         let owned_depth = self.owned_scopes.len();
+        // この順序で作ったセルは、並びの終わりで見えなくなる（後で読む同じ名前は外側の束縛・`cells.rs`）
+        let cells = (!self.cell_names.is_empty()).then(|| self.cells.clone());
         for s in stmts { self.gen_stmt(s); }
         self.end_owned_scope(owned_depth);
+        if let Some(cells) = cells {
+            self.cells = cells;
+        }
     }
 
     pub(super) fn gen_stmt(&mut self, stmt: &Stmt) {
@@ -20,6 +25,7 @@ impl<'a> GenCtx<'a> {
         let prev = std::mem::replace(&mut self.cur_stmt_span, pos);
         let prev_call = self.cur_call_span.take();
         self.gen_stmt_at(stmt);
+        self.promote_declared(stmt);
         self.cur_stmt_span = prev;
         self.cur_call_span = prev_call;
     }
@@ -102,8 +108,11 @@ impl<'a> GenCtx<'a> {
                 }
             }
             // モジュールの最上位の変数（full_compile_plan.md 5-2・`module_globals.rs`）
-            Stmt::Assign { name, value, .. } if self.module_global(name).is_some() => self.gen_global_assign(name, value),
-            Stmt::CompoundAssign { name, op, value, .. } if self.module_global(name).is_some() => self.gen_global_augassign(name, op, value),
+            Stmt::Assign { name, value, .. } if self.place_of(name).is_some() => self.gen_global_assign(name, value),
+            Stmt::CompoundAssign { name, op, value, .. } if self.place_of(name).is_some() => self.gen_global_augassign(name, op, value),
+            Stmt::Static(name, value, span) => self.gen_static(stmt, name, value, span),
+            // 値として持つ入れ子の関数（`cells.rs`・5-5）。直接呼ぶだけの関数は何も出さない
+            Stmt::FnDef { .. } | Stmt::GenDef { .. } => self.gen_nested_def(stmt),
             Stmt::Freeze(name, _) if self.module_global(name).is_some() => self.gen_global_freeze(name),
             Stmt::Assign { name, value, .. } => {
                 // カーソルの `x = x.g`（3-24 の ⅻ・`cursor_locals.rs`）
@@ -905,7 +914,11 @@ impl<'a> GenCtx<'a> {
             let spec: Vec<(Option<&str>, u8)> = targets
                 .iter()
                 .zip(&kinds)
-                .map(|(t, k)| if t == "_" { (None, b'_') } else { (Some(t.as_str()), k.map_or(b'f', num_spec)) })
+                .map(|(t, k)| match t.as_str() {
+                    "_" => (None, b'_'),
+                    // `for mut` の隠した変数は Python のオブジェクトも受ける
+                    t => (Some(t), k.map_or(if super::for_mut::is_hidden(t) { b'h' } else { b'f' }, num_spec)),
+                })
                 .collect();
             s.emit_unpack(&h, b'F', &spec, Some(exit_blk));
         };
@@ -1118,7 +1131,7 @@ impl<'a> GenCtx<'a> {
         let names = spec.iter().map(|(n, _)| n.unwrap_or("_")).collect::<Vec<_>>().join("\x1f");
         let names_ptr = self.str_const(names.as_bytes());
         // 積むもの（ハンドルで受ける変数）があれば数える（戻り値は `i32`）
-        if spec.iter().any(|(_, k)| matches!(k, b'l' | b'c' | b'm' | b'f')) {
+        if spec.iter().any(|(_, k)| matches!(k, b'l' | b'c' | b'm' | b'f' | b'h')) {
             self.note_push();
         }
         let ok = self.call_cb(CB_UNPACK, &[
@@ -1136,7 +1149,7 @@ impl<'a> GenCtx<'a> {
             let ty = match kind {
                 b'i' => Ty::Int,
                 b'd' => Ty::Float,
-                b'l' | b'c' | b'm' | b'f' => Ty::Handle,
+                b'l' | b'c' | b'm' | b'f' | b'h' => Ty::Handle,
                 b'_' | b'*' => continue,
                 // ⚠ 知らない種類を黙って飛ばさない（変数が宣言されず、後の読みが別の名前を引く）
                 k => panic!("unpack spec kind '{}' binds nothing", *k as char),
@@ -1331,8 +1344,8 @@ impl<'a> GenCtx<'a> {
         self.push_for_ctx(&ctx);
         self.loop_fuse_slot = Some(fuse);
         // `mut` でないループ変数は Python のオブジェクトを受けない（D-11・VM の `implicit_for_targets`。known_bugs.md #60）。要素が Arrow の値と
-        // 分かる型なら確かめない
-        let check = target != "_" && !self.iter_elem_type(iter).is_some_and(|t| self.arrow_only(&t));
+        // 分かる型なら確かめない。`for mut` の隠した変数は受ける
+        let check = target != "_" && !super::for_mut::is_hidden(target) && !self.iter_elem_type(iter).is_some_and(|t| self.arrow_only(&t));
         let mut head = |s: &mut Self| {
             if check {
                 let h = s.fresh_reg();
@@ -1792,6 +1805,9 @@ impl<'a> GenCtx<'a> {
                 if let Some(ty) = h.exc_type.as_deref().filter(|t| self.raw_classes.contains_key(*t) || self.slot_classes.contains_key(*t)) {
                     self.seed_checked_block(&al, ty, &blk, &e);
                 }
+                if self.cell_names.contains(n) {
+                    self.promote_to_cell(n);
+                }
             }
             self.gen_stmts(&h.body);
             self.rewind_handler(&mut region);
@@ -1896,7 +1912,7 @@ impl<'a> GenCtx<'a> {
         if self.try_stack.len() > depth {
             let saved = (self.try_stack.clone(), self.iter_scopes.clone(), self.loop_stack.clone(), self.loop_try_depth.clone());
             let saved_dirty = self.loop_dirty.clone();
-            let saved_names = (self.block_stack.clone(), self.locals.clone(), self.locals_by_slot.clone(), self.sound_locals.clone());
+            let saved_names = (self.block_stack.clone(), self.locals.clone(), self.locals_by_slot.clone(), self.sound_locals.clone(), self.cells.clone());
             let saved_owned = (self.owned_scopes.clone(), self.loop_owned_depth.clone());
             while self.try_stack.len() > depth && !self.terminated {
                 let Some(t) = self.try_stack.pop() else { break };
@@ -1927,7 +1943,7 @@ impl<'a> GenCtx<'a> {
             }
             (self.try_stack, self.iter_scopes, self.loop_stack, self.loop_try_depth) = saved;
             self.loop_dirty = saved_dirty;
-            (self.block_stack, self.locals, self.locals_by_slot, self.sound_locals) = saved_names;
+            (self.block_stack, self.locals, self.locals_by_slot, self.sound_locals, self.cells) = saved_names;
             (self.owned_scopes, self.loop_owned_depth) = saved_owned;
         }
         if iters < dropped {

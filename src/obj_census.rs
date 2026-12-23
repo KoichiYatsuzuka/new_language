@@ -101,6 +101,9 @@ pub(crate) fn vm_only() -> bool {
 // ⚠ 拡張の wasm は呼ばない（exe だけが使う）
 #[allow(dead_code)]
 pub(crate) fn dump() {
+    // コンパイル済みの入れ子の関数の構文木の写しは、DLL と同じくプロセスの終わりまで持つ（文字列のリテラルを含む）。数える前に捨てる
+    #[cfg(feature = "native")]
+    crate::interpreter::forget_definitions();
     let mut line = String::from("OBJ-CENSUS");
     for (i, name) in KIND_NAMES.iter().enumerate() {
         let made = MADE[i].load(Ordering::Relaxed);

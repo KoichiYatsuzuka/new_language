@@ -1,0 +1,289 @@
+# native_closure_module.ar — 値として持つ入れ子の関数・`mut` の捕捉・`static mut`・`for mut`（full_compile_plan.md 5-5）。
+# gate/ffi/native_closure.ar が読む
+
+class Item:
+    mut n: int
+    let tag: str
+
+class Meter:
+    mut total: int
+    fn __init__(mut self, let start: int) -> None:
+        self.total = start
+
+    # 入れ子の関数が `self` を捕まえ、値として外へ出る
+    fn reader(let self) -> function[]->int:
+        fn read() -> int:
+            return self.total
+        return read
+
+    fn count(let self) -> int:
+        static mut calls = 0
+        calls += 1
+        return calls
+
+# ── `mut` の変数の共有 ──
+
+# 2 つの関数と外の関数が同じ変数を読み書きする
+fn shared(let n: int) -> list[int]:
+    mut total = 10
+    fn add(let k: int) -> None:
+        total += k
+    fn get() -> int:
+        return total
+    for i in range(n):
+        add(i)
+    total = total * 2
+    add(1)
+    return [total, get()]
+
+# 外の関数が戻った後も、変数は関数の値が持つ
+fn counter(let start: int) -> function[]->int:
+    mut n = start
+    fn step() -> int:
+        n += 1
+        return n
+    return step
+
+# 数でない変数: 文字列の書き足し・列への追加・辞書・真偽値・`None` との行き来・型の変わる変数
+fn kinds() -> list[Any]:
+    mut s = "a"
+    mut xs: list[int] = []
+    mut d: dict[str, int] = {}
+    mut flag = False
+    mut maybe: Union[int, None] = None
+    mut free: Any = 1
+    mut f = 0.5
+    fn change(let i: int) -> None:
+        s += "b" + str(i)
+        xs.append(i)
+        d["k" + str(i)] = i
+        flag = not flag
+        f = f * 2.0
+        if i % 2 == 0:
+            maybe = i
+            free = [i]
+        else:
+            maybe = None
+            free = "text"
+    change(0)
+    let first = [s, len(xs), len(d), flag, maybe, free, f]
+    change(1)
+    s = s + "!"
+    xs = [x * 10 for x in xs]
+    change(2)
+    return [first, s, xs, d, flag, maybe, free, f]
+
+# `mut` のインスタンスを捕まえる（同じオブジェクト）
+fn instances() -> list[int]:
+    mut it = Item(1, "x")
+    fn grow() -> None:
+        it.n += 5
+    grow()
+    let a = it.n
+    it = Item(100, "y")
+    grow()
+    return [a, it.n]
+
+# `mut` の仮引数を捕まえる（呼び出した側の列へ書く）
+fn fill(mut out: list[int], let n: int) -> function[let int]->None:
+    fn put(let v: int) -> None:
+        out.append(v * n)
+    put(1)
+    return put
+
+# 2 段の入れ子: いちばん内側が、いちばん外の変数を書き換える
+fn deep(let n: int) -> int:
+    mut hits = 0
+    fn middle(let k: int) -> int:
+        fn inner() -> int:
+            hits += k
+            return hits
+        return inner() + inner()
+    let r = middle(n)
+    return r * 1000 + hits
+
+# ── ループ ──
+
+# ループの反復ごとに別の変数（ループ変数・本体の `let`・本体の `mut`）
+fn per_round() -> list[int]:
+    mut fs: list[function[]->int] = []
+    for i in range(3):
+        mut own = i * 10
+        fn f() -> int:
+            own += 1
+            return own + i
+        own += 5
+        fs.append(f)
+    return [g() for g in fs] + [fs[0]()]
+
+# ── 関数の値 ──
+
+fn adder(let base: int) -> function[let int]->int:
+    fn add(let k: int) -> int:
+        return base + k
+    return add
+
+fn apply(let f: function[let int]->int, let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        acc += f(i)
+    return acc
+
+fn values() -> list[int]:
+    let two = adder(2)
+    fn neg(let x: int) -> int:
+        return -x
+    let table = {"two": two, "neg": neg}
+    return [apply(two, 4), table["neg"](3), adder(10)(1)]
+
+# 既定値（捕まえた変数を読む）
+fn defaults(let base: int, mut out: list[int]) -> function:
+    let step = 7
+    fn f(let a: int, let b: int = step + base, let c: int = 1) -> int:
+        return a * 100 + b * 10 + c
+    let g = f
+    out.append(f(1))
+    out.append(f(1, 2))
+    out.append(g(3))
+    return f
+
+# 自分・隣の関数を値として使う
+fn recursion(let n: int) -> list[int]:
+    fn fact(let m: int) -> int:
+        if m <= 1:
+            return 1
+        return m * fact(m - 1)
+    fn even(let m: int) -> int:
+        if m == 0:
+            return 1
+        return odd(m - 1)
+    fn odd(let m: int) -> int:
+        if m == 0:
+            return 0
+        return even(m - 1)
+    let fs = [fact, even, odd]
+    return [f(n) for f in fs]
+
+# 同じ名前で 2 つ書いた関数（引数の型で選ぶ）
+fn overloaded() -> list[str]:
+    let mark = "<"
+    fn show(let x: int) -> str:
+        return mark + "int " + str(x)
+    fn show(let x: str) -> str:
+        return mark + "str " + x
+    return [show(1), show("a")]
+
+# 入れ子の `gen`（本体は VM で動く）
+fn generated(let n: int) -> list[int]:
+    mut seen = 0
+    gen up(let k: int) -> int:
+        for i in range(k):
+            seen += 1
+            yield i * n
+    return [x for x in up(3)] + [seen]
+
+# 可変長引数を読む入れ子の関数（本体は VM で動く）
+fn sizes(let base: int) -> function:
+    mut calls = base
+    fn size(let ...: int) -> int:
+        calls += 1
+        if local::args is None:
+            return calls
+        return calls * 10 + len(local::args)
+    return size
+
+# `let` 仮引数は `mut` の値の写しを受ける
+fn copies() -> list[int]:
+    mut xs = [1]
+    mut kept: list[list[int]] = []
+    fn keep(let ys: list[int]) -> None:
+        kept.append(ys)
+        xs.append(9)
+    let k = keep
+    k(xs)
+    keep(xs)
+    return [len(kept[0]), len(kept[1]), len(xs)]
+
+# ── 例外 ──
+
+fn fails(let limit: int) -> function[let int]->int:
+    mut calls = 0
+    fn f(let k: int) -> int:
+        calls += 1
+        if k > limit:
+            raise ValueError("over " + str(calls))
+        return calls
+    return f
+
+fn caught() -> list[str]:
+    let f = fails(1)
+    mut out: list[str] = []
+    for i in range(4):
+        try:
+            out.append(str(f(i)))
+        except ValueError as e:
+            out.append(str(e))
+    return out
+
+# ── `static mut` ──
+
+fn next_id() -> int:
+    static mut n = 0
+    n += 1
+    return n
+
+fn history(let s: str) -> str:
+    static mut text = ""
+    static mut seen: list[str] = []
+    text += s
+    seen.append(s)
+    return text + str(len(seen))
+
+# 入れ子の関数が捕まえる `static mut`
+fn static_shared() -> list[int]:
+    static mut n = 100
+    fn up() -> int:
+        n += 1
+        return n
+    let u = up
+    return [u(), up(), n]
+
+# ── `for mut` ──
+
+fn for_mut(let rows: list[list[int]], let d: dict[str, int]) -> list[Any]:
+    mut sums: list[int] = []
+    for mut row in rows:
+        row.append(10)
+        sums.append(len(row))
+    mut n = 0
+    for mut x in [1, 2, 3]:
+        x *= 2
+        n += x
+    mut keys: list[str] = []
+    for mut k, v in d.items():
+        k += "!"
+        v += 1
+        keys.append(k + str(v))
+    return [sums, [len(r) for r in rows], n, keys, [y * 2 for mut y in [1, 2]]]
+
+# ループ変数（`mut`）を捕まえた関数
+fn for_mut_captured() -> list[int]:
+    mut fs: list[function[]->int] = []
+    for mut x in [1, 2]:
+        fn f() -> int:
+            x += 10
+            return x
+        fs.append(f)
+        x += 100
+    return [g() for g in fs]
+
+# ── 最上位の文の中の定義 ──
+
+mut top: list[int] = []
+for i in range(2):
+    mut acc = i
+    fn bump() -> int:
+        acc += 1
+        return acc
+    bump()
+    top.append(bump())

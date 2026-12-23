@@ -38,7 +38,7 @@ pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
 }
 
 /// 送出の箇所のファイル名（DLL の定数）の表示名（`native_api::site_file`）。登録が無ければ書いてある文字列。
-fn site_file_name<'a>(ptr: *const u8, len: i32) -> &'a str {
+pub(super) fn site_file_name<'a>(ptr: *const u8, len: i32) -> &'a str {
     crate::interpreter::native_api::site_file(ptr).or_else(|| native_str(ptr, len, "file name")).unwrap_or("<compiled>")
 }
 

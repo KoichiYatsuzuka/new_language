@@ -24,6 +24,11 @@ const TOP_PREFIX: &str = "$top";
 /// 最上位の文で起きたエラーの、トレースバックの枠の名前（VM の最上位の文と同じ）。
 const FRAME: &str = "<module>";
 
+/// `k` 番目の部分の関数の記号。
+pub(super) fn part_symbol(k: usize) -> String {
+    format!("{TOP_PREFIX}{k}")
+}
+
 /// `sym` が最上位の文の部分の関数か（公開の入口を持たない）。
 pub(super) fn is_toplevel_part(sym: &str) -> bool {
     sym.starts_with(TOP_PREFIX)
@@ -33,8 +38,8 @@ pub(super) fn is_toplevel_part(sym: &str) -> bool {
 struct Part<'s> {
     /// 式の部分は `return <式>` だけの本体、文の全体はその文
     body: Cow<'s, [Stmt]>,
-    /// 機械語にならなければ、その理由
-    outcome: Elig,
+    /// 式の部分なら、写す前の式
+    original: Option<&'s Expr>,
 }
 
 /// 最上位の文 1 つ。
@@ -52,15 +57,11 @@ pub(super) struct ModuleInit<'s> {
 }
 
 impl<'s> ModuleInit<'s> {
-    /// `check` は、部分の本体を機械語にできるかの判定。
-    pub(super) fn new(stmts: &'s [Stmt], check: impl Fn(&[Stmt]) -> Elig) -> ModuleInit<'s> {
-        let part = |body: Cow<'s, [Stmt]>| {
-            let outcome = check(&body);
-            Part { body, outcome }
-        };
+    pub(super) fn new(stmts: &'s [Stmt]) -> ModuleInit<'s> {
         // 値を返す関数。エラーの位置は、宣言なら文、定義の中の式なら式の始まり（VM と同じ）
-        let value = |e: &Expr, span: Option<crate::token::Span>| {
-            part(Cow::Owned(vec![Stmt::Return(Some(e.clone()), span.unwrap_or_else(crate::token::Span::unknown))]))
+        let value = |e: &'s Expr, span: Option<crate::token::Span>| Part {
+            body: Cow::Owned(vec![Stmt::Return(Some(e.clone()), span.unwrap_or_else(crate::token::Span::unknown))]),
+            original: Some(e),
         };
         let stmts = stmts
             .iter()
@@ -72,7 +73,7 @@ impl<'s> ModuleInit<'s> {
                     parts: match code {
                         ToplevelCode::Definition(exprs) => exprs.into_iter().map(|e| value(e, leading_span(e))).collect(),
                         ToplevelCode::Declaration(e) => vec![value(e, s.position().cloned())],
-                        ToplevelCode::Statement => vec![part(Cow::Borrowed(std::slice::from_ref(s)))],
+                        ToplevelCode::Statement => vec![Part { body: Cow::Borrowed(std::slice::from_ref(s)), original: None }],
                     },
                 }
             })
@@ -85,35 +86,51 @@ impl<'s> ModuleInit<'s> {
         self.stmts.is_empty()
     }
 
-    /// 機械語にする部分の関数。記号の番号は、機械語にならない部分も数えた通し番号。
-    pub(super) fn eligible_fns(&self) -> Vec<EligibleFn<'_>> {
-        self.parts()
+    /// 部分の本体（通し番号の順）。
+    pub(super) fn bodies(&self) -> impl Iterator<Item = &[Stmt]> {
+        self.parts().map(|(_, p)| &*p.body)
+    }
+
+    /// 式を写した部分の、(写す前の式, 本体)。
+    pub(super) fn copies(&self) -> impl Iterator<Item = (&'s Expr, &[Stmt])> {
+        self.parts().filter_map(|(_, p)| Some((p.original?, &*p.body)))
+    }
+
+    /// 機械語にする部分の関数と、その番号。番号は機械語にならない部分も数えた通し番号で、`ok` は番号ごとの判定。
+    pub(super) fn eligible_fns(&self, ok: &[Elig]) -> Vec<(usize, EligibleFn<'_>)> {
+        self.bodies()
             .enumerate()
-            .filter(|(_, (_, e))| e.outcome.is_ok())
-            .map(|(k, (_, e))| EligibleFn {
-                symbol: format!("{TOP_PREFIX}{k}"),
-                orig_name: FRAME,
-                class_name: None,
-                params: &[],
-                return_type: None,
-                body: &e.body,
-                is_gen: false,
-                internal: true,
+            .filter(|(k, _)| ok[*k].is_ok())
+            .map(|(k, body)| {
+                let e = EligibleFn {
+                    symbol: part_symbol(k),
+                    orig_name: FRAME,
+                    class_name: None,
+                    params: &[],
+                    return_type: None,
+                    body,
+                    is_gen: false,
+                    internal: true,
+                };
+                (k, e)
             })
             .collect()
     }
 
     /// 部分ごとの結果（`--compile` が出し、`scripts/native_coverage.ps1` が関数と別に数える）。
-    pub(super) fn report(&self, report: &mut Vec<FnStatus>) {
-        report.extend(self.parts().map(|(s, e)| FnStatus {
-            name: s.label.clone(),
-            outcome: match (&e.outcome, s.definition) {
+    pub(super) fn report(&self, ok: &[Elig], frames: &[Result<Option<lift::Frame>, String>], report: &mut Vec<FnStatus>) {
+        for (k, (s, _)) in self.parts().enumerate() {
+            let outcome = match (&ok[k], s.definition) {
                 (Ok(()), true) => FnOutcome::DefNative,
                 (Err(why), true) => FnOutcome::DefInterpreted(why.clone()),
                 (Ok(()), false) => FnOutcome::TopNative,
                 (Err(why), false) => FnOutcome::TopInterpreted(why.clone()),
-            },
-        }));
+            };
+            report.push(FnStatus { name: s.label.clone(), outcome });
+            if ok[k].is_ok() {
+                report_nested(&s.label, frames[k].as_ref().ok().and_then(Option::as_ref), report);
+            }
+        }
     }
 
     fn parts(&self) -> impl Iterator<Item = (&InitStmt<'s>, &Part<'s>)> {
@@ -121,12 +138,9 @@ impl<'s> ModuleInit<'s> {
     }
 
     /// 初期化関数と、部分の入口の並び `@_ar_tops` の IR。`label_ptr` は文の名前を DLL の定数にする（`ptr @_sN`）。
-    pub(super) fn body_ir(&self, mut label_ptr: impl FnMut(&str) -> String, windows: bool) -> String {
-        let entries: Vec<String> = self
-            .parts()
-            .enumerate()
-            .map(|(k, (_, e))| if e.outcome.is_ok() { format!("ptr @{TOP_PREFIX}{k}_tl") } else { "ptr null".to_string() })
-            .collect();
+    pub(super) fn body_ir(&self, ok: &[Elig], mut label_ptr: impl FnMut(&str) -> String, windows: bool) -> String {
+        let entries: Vec<String> =
+            ok.iter().enumerate().map(|(k, o)| if o.is_ok() { format!("ptr @{}_tl", part_symbol(k)) } else { "ptr null".to_string() }).collect();
         let mut out = String::new();
         if !entries.is_empty() {
             out.push_str(&format!("\n@_ar_tops = private constant [{} x ptr] [{}], align 8\n", entries.len(), entries.join(", ")));

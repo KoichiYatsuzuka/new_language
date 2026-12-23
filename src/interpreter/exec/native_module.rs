@@ -154,13 +154,20 @@ mod bound {
             self.open_module_dll(module.last().map_or("", String::as_str), &module.join("."), native, lang != "rs")
         }
 
-        /// 今の大域で走らせるモジュールの本体の定義を、`dll` に結び付け始める。戻り値は [`Self::end_native_defs`] に渡す。
-        pub(in crate::interpreter::exec) fn begin_native_defs(&mut self, dll: ModuleDll) -> ModuleDescs {
-            self.push_native_defs(dll, false)
+        /// 今の大域で走らせるモジュールの本体 `body` の定義を、`dll` に結び付け始める。戻り値は [`Self::end_native_defs`] に渡す。
+        pub(in crate::interpreter::exec) fn begin_native_defs(&mut self, dll: ModuleDll, body: &[Stmt]) -> Result<ModuleDescs, String> {
+            self.push_native_defs(dll, body, false)
         }
 
-        fn push_native_defs(&mut self, dll: ModuleDll, entry: bool) -> ModuleDescs {
+        fn push_native_defs(&mut self, dll: ModuleDll, body: &[Stmt], entry: bool) -> Result<ModuleDescs, String> {
             let globals = self.cur_globals;
+            // 値として持つ入れ子の関数の定義の表（full_compile_plan.md 5-5・無ければ何もしない）
+            // SAFETY: `ar_closures` は `.arc` の生成コードが出す定数（`llvm_codegen::cells`・版は読み込みの前に照らした）
+            if let Ok(table) = unsafe { dll.lib.symbol::<*const i64>("ar_closures") } {
+                // SAFETY: 同上
+                unsafe { crate::interpreter::native_api::callbacks::closures::register_rows(table, body) }
+                    .map_err(|e| format!("NativeLoadError: {}: {e}", dll.path.display()))?;
+            }
             // 最上位の変数の置き場（full_compile_plan.md 5-2）。本体の宣言が入れていく
             if let Some(layout) = dll_globals(&dll.lib) {
                 self.scopes[0].attach_block(layout);
@@ -168,7 +175,7 @@ mod bound {
             // DLL のクラスの型記述子（3-19 の ⅲ）: 本体の `class` の定義が、レイアウトの同じ型記述子をそのクラスの型記述子に使う
             let descs = push_module_descs(globals, dll_class_descs(&dll.lib, &dll.path));
             self.native_defs.push(Rc::new(NativeDefs { dll, globals, entry }));
-            descs
+            Ok(descs)
         }
 
         /// [`Self::begin_native_defs`] の終わり。結び付けた DLL を返す（[`Self::export_native_members`] に渡す）。
@@ -177,12 +184,12 @@ mod bound {
             self.native_defs.pop().expect("begin_native_defs pushed one")
         }
 
-        /// 入口の `.arc` に埋め込んだ機械語を使い始める（full_compile_plan.md 2-2）。最上位の文を走らせる前に 1 回呼ぶ。
+        /// 入口の `.arc` に埋め込んだ機械語を使い始める（full_compile_plan.md 2-2）。最上位の文 `stmts` を走らせる前に 1 回呼ぶ。
         /// 入口の大域はプログラムの終わりまで使うので、結び付けは終わらせない。DLL を開けないときは [`Self::open_module_dll`]。
-        pub(crate) fn begin_entry_native(&mut self, stem: &str, native: ModuleNative) -> Result<(), String> {
+        pub(crate) fn begin_entry_native(&mut self, stem: &str, native: ModuleNative, stmts: &[Stmt]) -> Result<(), String> {
             let what = native.file.clone().unwrap_or_else(|| stem.to_string());
             if let Some(dll) = self.open_module_dll(stem, &what, native, true)? {
-                std::mem::forget(self.push_native_defs(dll, true));
+                std::mem::forget(self.push_native_defs(dll, stmts, true)?);
             }
             Ok(())
         }

@@ -386,7 +386,7 @@ impl<'a> GenCtx<'a> {
         let Expr::Call { func, .. } = e else { return None };
         if let Some(callee) = ident_name(func) {
             let class = self.all_class_fields.contains_key(callee);
-            if self.locals.contains_key(callee) || !(class || self.owned_ret_fns.contains_key(callee)) {
+            if self.is_local(callee) || !(class || self.owned_ret_fns.contains_key(callee)) {
                 return None;
             }
         }

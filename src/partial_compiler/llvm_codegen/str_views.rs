@@ -424,7 +424,7 @@ impl GenCtx<'_> {
             return false;
         }
         // 同じ名前の外の変数（前の `for` の変数など）があれば従来の経路（名前の引き方を混ぜない）
-        if self.locals.contains_key(target) || self.str_slots.contains_key(target) || self.char_views.contains_key(target) {
+        if self.is_local(target) || self.str_slots.contains_key(target) || self.char_views.contains_key(target) {
             return false;
         }
         let mut ok = true;

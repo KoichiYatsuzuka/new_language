@@ -214,6 +214,18 @@ impl<'a> GenCtx<'a> {
                 if let Some(h) = self.addr_param_handle(name) {
                     return (h, Ty::Handle);
                 }
+                // 入れ子の関数へ渡すセルのポインタ（`lift::capture_ident`・full_compile_plan.md 5-5）
+                if let Some(cell) = name.strip_prefix('&') {
+                    return (self.cell_bits(cell), Ty::Handle);
+                }
+                // 捕まえた変数・`static mut`（`cells.rs`・同）
+                if self.cells.contains_key(name) {
+                    let name = name.to_string();
+                    return match self.global_num_ty(e) {
+                        Some(t) => self.emit_get_global_num(&name, t),
+                        None => (self.emit_get_global(&name), Ty::Handle),
+                    };
+                }
                 // 解決済みローカル参照は slot 索引で引く（#11 R2-a′）。
                 // **slot 表に載っているときだけ**この経路に入る。未登録なら以降の
                 // 従来分岐（名前引き → module_fn → グローバル）へそのまま落とす。

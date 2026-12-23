@@ -129,12 +129,34 @@ pub const ERR_SLOT_SITES: usize = 16;
 /// ⚠ 表にスロットを足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
 /// 形式の読み取りに置くのは、VS Code 拡張（wasm・`ArCallbacks` を持たない）も CLI と同じエラーを出すため
 /// （`compare_wasm_frontend`）。
-pub const CALLBACK_TABLE_LEN: u32 = 122;
+pub const CALLBACK_TABLE_LEN: u32 = 129;
+
+// 値として持つ入れ子の関数の定義の行（DLL の `ar_closures`・full_compile_plan.md 5-5）が書く、名前を捕まえる形。
+// 書く側は `llvm_codegen::cells`、読む側は `callbacks/closures.rs`。
+/// 定義した時点の値
+pub const CAPTURE_VALUE: i64 = 0;
+/// 定義した時点の値の写し（`for` の変数）
+pub const CAPTURE_COPY: i64 = 1;
+/// セルの共有（`mut` の変数・`static mut`）
+pub const CAPTURE_CELL: i64 = 2;
+/// 自分の名前
+pub const CAPTURE_SELF: i64 = 3;
+/// 続けて定義した組の相手（組の何番目かを 8 ビット目から上に書く）
+pub const CAPTURE_SIBLING: i64 = 4;
+/// 足すフラグ: 機械語の本体の仮引数ではない（既定値の式だけが読む）
+pub const CAPTURE_ENV_ONLY: i64 = 64;
+
+// 捕まえた変数・`static mut` のセルの中の値（`interpreter::Value`・VM のクロージャと同じもの）の、生成コードが直接読み書きする種類の番号
+// （バイト 0・`Value` の宣言がこの番号を使う）。数と `str` の中身はバイト 8〜15、真偽値はバイト 1。
+pub const CELL_INT: u8 = 0;
+pub const CELL_FLOAT: u8 = 2;
+pub const CELL_STR: u8 = 4;
+pub const CELL_BOOL: u8 = 6;
 
 /// この arrow の実行時の表のエントリの数（`interpreter::native_api::ArRuntime` のエントリの数・object_memory_plan.md 3-18）。同じ版の `.arc`
 /// の DLL がこれより大きい表を前提にすれば、読み取りがエラーにする。
 /// ⚠ 表にスロットを足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
-pub const RUNTIME_TABLE_LEN: u32 = 39;
+pub const RUNTIME_TABLE_LEN: u32 = 40;
 
 /// `.arc` の中身。
 pub struct ArcFile {

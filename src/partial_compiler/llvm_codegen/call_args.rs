@@ -115,7 +115,7 @@ impl<'a> GenCtx<'a> {
     /// `func(args)` を位置引数の呼び出しに直せるなら、直した引数（[`positional_args`]）。
     pub(super) fn normalized_args(&self, func: &Expr, args: &[CallArg]) -> Option<Vec<CallArg>> {
         let params = match func {
-            Expr::Ident { name, .. } if !self.locals.contains_key(name) => *self.plain_fns.get(name)?,
+            Expr::Ident { name, .. } if !self.is_local(name) => *self.plain_fns.get(name)?,
             Expr::Attr { object, attr, .. } => {
                 // 名前つきの引数のあるメソッドの呼び出しは適格でないので、ここで足すのは後ろの既定値だけ。名前による呼び出し
                 // （ガードが外れた・コンパイルしていないメソッド）には足した分を渡さない（`CallSite::written`）

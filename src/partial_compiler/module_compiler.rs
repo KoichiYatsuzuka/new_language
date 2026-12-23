@@ -400,10 +400,12 @@ fn compile_native(
                 codegen::FnOutcome::Native => s.outcome = codegen::FnOutcome::Interpreted(why),
                 codegen::FnOutcome::DefNative => s.outcome = codegen::FnOutcome::DefInterpreted(why),
                 codegen::FnOutcome::TopNative => s.outcome = codegen::FnOutcome::TopInterpreted(why),
+                codegen::FnOutcome::NestedNative => s.outcome = codegen::FnOutcome::NestedInterpreted(why),
                 // もともと VM で動くもの・テンプレートの定義
                 codegen::FnOutcome::Interpreted(_)
                 | codegen::FnOutcome::DefInterpreted(_)
                 | codegen::FnOutcome::TopInterpreted(_)
+                | codegen::FnOutcome::NestedInterpreted(_)
                 | codegen::FnOutcome::Template => {}
             }
         }
@@ -427,6 +429,8 @@ fn write_native_report(src_file: &str, report: &[codegen::FnStatus]) -> std::io:
             codegen::FnOutcome::DefInterpreted(w) => ("definition-interpreted", w.as_str()),
             codegen::FnOutcome::TopNative => ("toplevel-native", ""),
             codegen::FnOutcome::TopInterpreted(w) => ("toplevel-interpreted", w.as_str()),
+            codegen::FnOutcome::NestedNative => ("nested-native", ""),
+            codegen::FnOutcome::NestedInterpreted(w) => ("nested-interpreted", w.as_str()),
         };
         // 区切りのタブと改行は理由に現れない（理由はここで作る文）。名前・ファイルにも現れない
         text.push_str(&format!("{src_file}\t{}\t{kind}\t{}\n", s.name, why.replace(['\t', '\n'], " ")));
@@ -451,7 +455,7 @@ fn compile_native_reporting(
         if let codegen::FnOutcome::DefInterpreted(why) = &s.outcome {
             eprintln!("NativeLib: a value in `{}` stays interpreted: {why}", s.name);
         }
-        if let codegen::FnOutcome::TopInterpreted(why) = &s.outcome {
+        if let codegen::FnOutcome::TopInterpreted(why) | codegen::FnOutcome::NestedInterpreted(why) = &s.outcome {
             eprintln!("NativeLib: `{}` stays interpreted: {why}", s.name);
         }
     }

@@ -224,7 +224,7 @@ impl<'a> GenCtx<'a> {
             return false;
         }
         // 同じ名前の外の変数（前の `for` の変数など）があれば従来の経路（名前の引き方を混ぜない）
-        if self.locals.contains_key(target) || self.tagged_views.contains_key(target) {
+        if self.is_local(target) || self.tagged_views.contains_key(target) {
             return false;
         }
         // タグで分ける呼び出し（3-27 の ⅸ）の引数には渡してよい: `func` の式のポインタ → 分ける引数の位置。分ける先が数だけの呼び出しに限る

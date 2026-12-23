@@ -19,6 +19,9 @@ impl<'a> GenCtx<'a> {
         self.locals.clear();
         // 持ち上げた入れ子の `fn` の呼び出しを引く鍵（2-24・`lifted_call`）
         self.lift_fn = name.to_string();
+        // セルか関数の値を持つ関数（5-5・`cells.rs`）: 値をポインタで持つ形は、入れ子の関数の中の使い方を見ずに決めるので使わない
+        self.begin_cells(name);
+        let framed = self.is_framed(name);
         // リゾルバが AST に書いた slot 割り当てを収穫する（#11 R2-a′）。
         // codegen は採番せず、この表を権威として `Resolution::Local` 読みを slot 索引で解決する。
         self.name_to_slot = harvest_local_slots(body);
@@ -40,7 +43,7 @@ impl<'a> GenCtx<'a> {
         self.owned_built.clear();
         self.str_built.clear();
         self.owned_build_for.clear();
-        self.set_addr_local_cands(params, body);
+        self.set_addr_local_cands(params, if framed { &[] } else { body });
         self.addr_locals.clear();
         self.addr_lists.clear();
         self.str_slots.clear();
@@ -110,6 +113,10 @@ impl<'a> GenCtx<'a> {
             .map(|(i, _)| format!("{} %_h{i}", llvm_ty(ptys[i])))
             .collect();
         for (i, p) in params.iter().enumerate() {
+            // 外の関数から受け取るセル（`cells.rs`）
+            if self.bind_cell_param(i, p) {
+                continue;
+            }
             let pt  = ptys[i];
             let st  = store_ty(pt);
             let ptr = self.alloca_var(&p.name, st);
@@ -249,20 +256,25 @@ impl<'a> GenCtx<'a> {
             }
         }
 
-        // ポインタで受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ・`owned_lists.rs`）
-        self.bind_addr_list_params(params, body);
-        // ポインタで受け取る `str` の仮引数（3-13 の ⅱ・`str_locals.rs`）
-        self.bind_str_params(params, body);
-        // ブロックのポインタを持つ `dict` の仮引数と候補（3-3 の ⅳ・`dict_inline.rs`）
-        self.bind_dict_addrs(params, body);
-        // 要素ごとの変数で持つ数の `tuple` の仮引数（3-27 の ⅵ・`tuple_locals.rs`）
-        self.bind_tuple_params(params);
-        // 中身をポインタで読む `bytes` の仮引数（3-27 の ⅵ・`bytes_views.rs`）
-        self.bind_bytes_params(params);
-        // 別のループの中で回る `let list[str]` の仮引数の配列（3-24 の ⅹⅶ・`text_runs.rs`）
-        self.begin_hoisted_text_runs(params, body);
+        if !framed {
+            // ポインタで受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ・`owned_lists.rs`）
+            self.bind_addr_list_params(params, body);
+            // ポインタで受け取る `str` の仮引数（3-13 の ⅱ・`str_locals.rs`）
+            self.bind_str_params(params, body);
+            // ブロックのポインタを持つ `dict` の仮引数と候補（3-3 の ⅳ・`dict_inline.rs`）
+            self.bind_dict_addrs(params, body);
+            // 要素ごとの変数で持つ数の `tuple` の仮引数（3-27 の ⅵ・`tuple_locals.rs`）
+            self.bind_tuple_params(params);
+            // 中身をポインタで読む `bytes` の仮引数（3-27 の ⅵ・`bytes_views.rs`）
+            self.bind_bytes_params(params);
+            // 別のループの中で回る `let list[str]` の仮引数の配列（3-24 の ⅹⅶ・`text_runs.rs`）
+            self.begin_hoisted_text_runs(params, body);
+        }
 
+        let owned_depth = self.owned_scopes.len();
+        self.promote_params(params);
         self.gen_stmts(body);
+        self.end_owned_scope(owned_depth);
         self.end_hoisted_text_runs();
 
         // Fallback return (unreachable after optimiser)
@@ -531,7 +543,7 @@ impl<'a> GenCtx<'a> {
         //
         // `$len` の変種は `_fast` を作らない（呼ぶ側の `fast_fns` に入れていない）
         self.len_ret = false;
-        if has_preread && !len_variant::is_len_variant(name) {
+        if has_preread && self.fast_fns.contains(name) {
             self.emit_fn_fast(name, params, ret_ty, ret_ann, body);
         }
 

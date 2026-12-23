@@ -380,11 +380,11 @@ impl Interpreter {
             if named || casts || evaled.len() != fn_ref.n_params {
                 let vals = match self.global_value_in(g, &fn_ref.fn_name) {
                     Some(Value::Function(f)) => {
-                        self.bind_native_args(&f.name, &f.params, f.globals, &evaled, None, true)?
+                        self.bind_native_args(&f.name, &f.params, f.globals, &evaled, None, true, None)?
                     }
                     // ジェネレータは読むだけにならない（名前を渡さない＝複製する）
                     Some(Value::GeneratorFn(f)) => {
-                        self.bind_native_args("", &f.params, f.globals, &evaled, None, true)?
+                        self.bind_native_args("", &f.params, f.globals, &evaled, None, true, None)?
                     }
                     _ => {
                         return Err(format!(
@@ -572,24 +572,17 @@ impl Interpreter {
                 Err(e)
             }
             Ok(result_h) => {
+                // ⚠ **呼び出しを抜けてアリーナを切り詰める前に**読み出すこと（#48）。
+                // `call_native_function` の `updated` と同じ順序・同じ関数を使う。
+                let written: Vec<(u8, Value)> =
+                    handle_wb.iter().map(|(i, h)| (*i, crate::interpreter::native_api::clone_value_at(*h))).collect();
                 // エラーも `raise` した例外も、戻り値のフラグ（`TL_EXCEPTION`）ではなくスレッドの状態で見る（known_bugs.md #28・
                 // 1 回の参照で取り出す）。⚠ 以前は例外をフラグのときだけ見ていて、`int` を返す関数（`_tl` の包みが生の `-2` を
                 // 整数としてボックスに入れる）の例外が消え、`-2` が値として返っていた。メソッドの入口
                 // （`native_api::try_dispatch_native_method`）は元から状態を見ている
-                if let Some(err) = crate::interpreter::native_api::take_error() {
-                    crate::interpreter::native_api::abort_native_call(is_outermost);
-                    return Err(err);
-                }
-                if result_h == crate::interpreter::native_api::TL_EXCEPTION {
-                    crate::interpreter::native_api::abort_native_call(is_outermost);
-                    return Err("NativeError: CB_RAISE called but no pending raise".to_string());
-                }
-                // ⚠ **`exit_native_call` がアリーナを切り詰める前に**読み出すこと（#48）。
-                // `call_native_function` の `updated` と同じ順序・同じ関数を使う。
-                for (i, h) in &handle_wb {
-                    wb_out.push((*i, crate::interpreter::native_api::clone_value_at(*h)));
-                }
-                Ok(crate::interpreter::native_api::exit_native_call(result_h, is_outermost))
+                let result = crate::interpreter::native_api::take_tl_result(result_h, is_outermost)?;
+                wb_out.extend(written);
+                Ok(result)
             }
         }
     }

@@ -106,13 +106,13 @@ impl<'a> VmOnly<'a> {
                 }
                 found = match part {
                     StmtPart::Expr(x) | StmtPart::MatchPattern(x) => self.in_expr(x),
-                    // 入れ子の `fn` は持ち上げてこの関数と一緒に生成する（`lift.rs`・持ち上げられない定義を持つ関数は適格でない）。
-                    // ⚠ 以前は見ていなくて、入れ子の `fn` が捕まえた `Result` の中の値が、`Result` のまま渡っていた
-                    StmtPart::Control(b) | StmtPart::FnBody { body: b, .. } => self.in_body(b),
+                    StmtPart::Control(b) => self.in_body(b),
+                    // 入れ子の関数の本体は、その関数だけを VM で走らせられる（`lift.rs` が別に判定する）。ただし `Self` は、直接の呼び出しで
+                    // 走る外のメソッドの間はクラスの文脈を作らないので、VM の本体でも引けない
+                    StmtPart::FnBody { body: b, .. } | StmtPart::GenBody(b) => lift::body_mentions(b, "Self").then_some(VmReason::SelfClass),
                     StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) | StmtPart::TargetName(_) => None,
                     // 別の関数・クラス・モジュール・async の本体はこの関数の生成コードではない（コンパイルの対象外）
-                    StmtPart::GenBody(_)
-                    | StmtPart::TypeBody(_)
+                    StmtPart::TypeBody(_)
                     | StmtPart::ProtocolBody(_)
                     | StmtPart::ModuleBody(_)
                     | StmtPart::AsyncBody(_) => None,

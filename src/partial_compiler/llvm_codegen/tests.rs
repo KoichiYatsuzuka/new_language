@@ -3730,7 +3730,8 @@ fn copies(let vs: list[V]) -> list[float]:
     // （object_memory_plan.md 3-11 の ⅹ）。`for c in s`（`str`）は中身のバイトを読んで回るので入口のコールバックが無い（3-13 の ⅳ）
     assert_eq!((all("typed"), count("typed", super::CB_ITER_BEGIN_PINNED_AT)), ((0, 0, 0, 0), 1));
     assert_eq!(all("comprehension"), (0, 1, 1, 0));
-    assert!(!ir.contains("@copies_impl("), "`for mut` copies its element");
+    // `for mut` は要素を写して束縛する（full_compile_plan.md 5-5）
+    assert_eq!(count("copies", super::CB_BIND_VALUE), 1, "{:?}", body("copies"));
 }
 
 /// スライス（speed_plan.md 2-21）: 読みと代入はスライスの値を作らないコールバック 1 回で、境界の整数はボックスに入れない。添字の直下でない
@@ -3965,7 +3966,8 @@ fn nested(let n: int) -> int:
 }
 
 /// 入れ子の `fn` の持ち上げ（speed_plan.md 2-24）: 外の書き換えられない値だけを捕まえ、直接呼ぶだけの `fn` は、捕まえた値を引数に足した
-/// 内部関数になり、外の関数から直接呼ばれる。公開の表には載らない。ほかの形は外の関数ごと対象外のまま。
+/// 内部関数になり、外の関数から直接呼ばれる。公開の表には載らない。ほかの形（5-5）は
+/// `nested_functions_use_cells_and_values_only_when_needed`。
 #[test]
 fn nested_fns_are_lifted() {
     let src = "\
@@ -4022,11 +4024,11 @@ fn mut_capture(let n: int) -> int:
     }
     // 再帰は捕まえた値を渡し続ける
     assert!(ir.contains("define internal { i64, i64 } @rec$go_impl(i64 %_h0, i64 %_h1)"));
-    // 値として使う・`mut` を捕まえる形は、外の関数ごと対象外
-    assert!(!ir.contains("@as_value_impl(") && !ir.contains("@mut_capture_impl("));
+    // 値として使う・`mut` を捕まえる形も機械語になる
+    assert!(ir.contains("@as_value$inc_impl(") && ir.contains("@mut_capture$bump_impl("));
     // 持ち上げた関数は公開の表に載らない
     let names: Vec<&str> = exports.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(names, ["add", "outer", "shadow", "rec"]);
+    assert_eq!(names, ["add", "outer", "shadow", "rec", "as_value", "mut_capture"]);
 }
 
 /// 溜めてから回す `gen` と `loop_yield`（speed_plan.md 2-17）: 数はボックスに入れずに足し、足すことで反復ごとの巻き戻しが要るループにしない。
@@ -4152,8 +4154,8 @@ class P:
         return self.me()
 
     fn me_vm(let self) -> P:
-        for mut v in [1.0]:
-            v += 1.0
+        let v: Any = 1.0
+        v mustbe float
         return self
 
 fn walk(mut ps: list[P]) -> float:
@@ -6424,7 +6426,9 @@ fn nested(let n: int) -> int:
     mut k = n
     fn add(let x: int) -> int:
         return x + k
-    return add(1)
+    gen up() -> int:
+        yield k
+    return add(next(up()))
 
 fn lifted(let n: int) -> int:
     fn add(let x: int) -> int:
@@ -6463,15 +6467,15 @@ trait Named:
     let want = vec![
         ("ok".to_string(), FnOutcome::Native),
         ("bump".to_string(), FnOutcome::Native),
-        (
-            "nested".to_string(),
-            why("a nested `fn` that is not lifted: 'add' captures 'k', which can change (a `mut` variable or a loop / except variable)"),
-        ),
+        ("nested".to_string(), FnOutcome::Native),
+        ("nested.<locals>.add".to_string(), FnOutcome::NestedNative),
+        ("nested.<locals>.up".to_string(), FnOutcome::NestedInterpreted("a nested `gen`".to_string())),
         ("lifted".to_string(), FnOutcome::Native),
+        ("lifted.<locals>.add".to_string(), FnOutcome::NestedNative),
         ("twice".to_string(), FnOutcome::Template),
         ("dup".to_string(), why("it is overloaded ('dup' is defined more than once)")),
         ("dup".to_string(), why("it is overloaded ('dup' is defined more than once)")),
-        ("P.pr".to_string(), why("`for mut`")),
+        ("P.pr".to_string(), FnOutcome::Native),
         ("P.__init__".to_string(), FnOutcome::Native),
         ("Named.hello".to_string(), why("a method body in a trait")),
         // 最上位の文（5-4）
@@ -6591,19 +6595,52 @@ if n > 3:
         n += i
 for mut v in [1, 2]:
     print(v)
+print(b mustbe int)
 ";
     let (ir, report) = module_ir_and_report(src);
     let ir = ir.expect("statements");
-    assert!(ir.contains("@_ar_tops = private constant [5 x ptr] [ptr @$top0_tl, ptr @$top1_tl, ptr @$top2_tl, ptr @$top3_tl, ptr null]"), "{ir}");
+    assert!(ir.contains("@_ar_tops = private constant [6 x ptr] [ptr @$top0_tl, ptr @$top1_tl, ptr @$top2_tl, ptr @$top3_tl, ptr @$top4_tl, ptr null]"), "{ir}");
     let native = |n: &str| (n.to_string(), FnOutcome::TopNative);
     let want = [
         native("mut n"),
         native("let a, mut b"),
         native("statement at line 3"),
         native("statement at line 4"),
-        ("statement at line 7".to_string(), FnOutcome::TopInterpreted("`for mut`".to_string())),
+        native("statement at line 7"),
+        ("statement at line 9".to_string(), FnOutcome::TopInterpreted("`mustbe`".to_string())),
     ];
     assert_eq!(report, want);
+}
+
+/// 入れ子の関数（5-5・D-12）: 直接呼ぶだけで変わらない値だけを捕まえる関数は、値もセルも作らない（捕まえた値は引数）。`mut` の変数はセルに置き、
+/// 直接呼ぶだけなら関数の値は作らない。値として使えば `make_fn` で作り、DLL の表 `ar_closures` に本体の入口が載る。
+#[test]
+fn nested_functions_use_cells_and_values_only_when_needed() {
+    let counts = |body: &str| {
+        let src = format!("fn outer(let n: int) -> int:\n{body}");
+        let (ir, report) = module_ir_and_report(&src);
+        assert!(report.iter().all(|(_, o)| matches!(o, super::FnOutcome::Native | super::FnOutcome::NestedNative)), "{report:?}");
+        let ir = ir.expect("a function");
+        let calls = |cb: usize| ir.lines().filter(|l| l.ends_with(&format!(", i32 {cb}")) && l.contains("%ArCallbacks")).count();
+        (calls(super::CB_CELL_NEW), calls(super::CB_MAKE_FN), ir.contains("@outer$f_tl to"), ir)
+    };
+    let (cells, fns, _, ir) = counts("    fn f() -> int:\n        return n + 1\n    return f()\n");
+    assert_eq!((cells, fns), (0, 0), "{ir}");
+    assert!(!ir.contains("@ar_closures"), "{ir}");
+    let (cells, fns, _, ir) = counts("    mut k = n\n    fn f() -> int:\n        k += 1\n        return k\n    return f() + k\n");
+    assert_eq!((cells, fns), (1, 0), "{ir}");
+    let (cells, fns, _, ir) = counts("    mut k = n\n    fn f() -> int:\n        k += 1\n        return k\n    let g = f\n    return g() + k\n");
+    assert_eq!((cells, fns), (1, 1), "{ir}");
+    let table = ir.lines().find(|l| l.starts_with("@ar_closures")).expect("the table of definitions");
+    assert!(table.contains("i64 1"), "{table}");
+}
+
+/// 可変長の仮引数を持つ関数は VM で動かす（注釈は要素の型で、値は列か `None`）。本体で読まない形も。
+/// ⚠ 以前は `let ...: int` を数の仮引数として受け、列を渡すと `TypeError` になった（5-5 で見つけた）
+#[test]
+fn variadic_parameters_stay_in_the_vm() {
+    let (_, report) = module_ir_and_report("fn first(let a: int, let ...: int) -> int:\n    return a\n");
+    assert_eq!(report, [("first".to_string(), super::FnOutcome::Interpreted("a variadic parameter (`...`)".to_string()))]);
 }
 
 /// 関数の無いモジュールも、最上位の文があれば DLL を作る。空のモジュールは作らない。

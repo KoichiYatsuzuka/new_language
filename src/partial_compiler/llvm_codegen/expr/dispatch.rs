@@ -310,7 +310,7 @@ impl<'a> GenCtx<'a> {
     /// `CB_ENUM_MEMBER_IC` の引数（このモジュールの最上位の enum のメンバーでなければ何も出さずに `None`）。
     fn enum_member_args(&mut self, object: &Expr, attr: &str) -> Option<[String; 5]> {
         let name = ident_name(object)?;
-        if self.typed_mode || self.blk_mode || self.locals.contains_key(name) || !self.dispatch.enums.get(name)?.contains(attr) {
+        if self.typed_mode || self.blk_mode || self.is_local(name) || !self.dispatch.enums.get(name)?.contains(attr) {
             return None;
         }
         let cell = self.ic_cell();

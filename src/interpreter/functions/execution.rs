@@ -2091,6 +2091,8 @@ impl Interpreter {
         evaled: &[(Option<String>, Value, bool)],
         self_val: Option<Value>,
         recv_mut: bool,
+        // 入れ子の関数なら、既定値の式が読む捕捉（full_compile_plan.md 5-5）。最上位の関数は `None`
+        captured: Option<&Rc<FnValue>>,
     ) -> Result<Vec<Value>, String> {
         // 位置引数だけで個数が合い、既定値も可変長も無い（大半の呼び出し）: `try_fast_bind` と同じ条件・同じ束縛を、
         // `bind_args` の名前の複製なしで作る（6-3 の A/B で、一般の束縛が呼び出しの費用を 1.7 倍にしたため）。
@@ -2126,8 +2128,7 @@ impl Interpreter {
             return Ok(out);
         }
         let prev = self.switch_globals(globals);
-        // コンパイル済みの関数はモジュールの最上位の関数だけ（捕捉が無い）
-        let defaults = self.missing_defaults(params, evaled, self_val.is_some(), None);
+        let defaults = self.missing_defaults(params, evaled, self_val.is_some(), captured.map(DefaultScope::Fn));
         self.switch_globals(prev);
         let defaults = defaults?;
         let bindings = Self::bind_args(params, evaled, self_val, recv_mut, &defaults)?;
@@ -2195,6 +2196,15 @@ impl Interpreter {
         call_span: Option<Span>,
         owner: Option<Rc<crate::interpreter::ClassValue>>,
     ) -> Result<Value, String> {
+        // コンパイル済みの関数の中で定義した関数は、機械語の本体を走らせる（full_compile_plan.md 5-5）
+        #[cfg(feature = "native")]
+        if let (Some(c), None) = (&fn_val.closure, &self_val) {
+            let vals = self.bind_native_args(fn_name, &fn_val.params, fn_val.globals, evaled, None, false, Some(&fn_val))?;
+            let prev = self.enter_class(owner);
+            let r = self.call_native_closure(&fn_val, c, vals);
+            self.leave_class(prev);
+            return r.map_err(|e| self.native_call_failed(e, call_span.as_ref()));
+        }
         // ── VM チャンクを1回だけ取得（fast/general 両経路で共有） ──
         // 対象: フリー関数（self なし）＋ インスタンスメソッド（self=Instance）。非 Python・クロージャなし。
         // #1 完了により **デバッグ中でも VM を使う**（`vm/run.rs` の `run_stepping` が

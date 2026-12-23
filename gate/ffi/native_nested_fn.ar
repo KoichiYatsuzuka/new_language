@@ -1,6 +1,6 @@
 # native_nested_fn.ar — コンパイル済みコードの入れ子の fn（speed_plan.md 2-24）
 # 外の書き換えられない値だけを捕まえ、直接呼ぶだけの入れ子の fn は、捕まえた値を引数に足した内部関数に持ち上げて直接呼ぶ。
-# 持ち上げない形（値として使う・mut を捕まえる・ほかの入れ子の fn を呼ぶ・既定値）は外の関数ごと VM で動く。
+# 値として使う・mut を捕まえる・ほかの入れ子の fn を呼ぶ・既定値のある形も機械語になる（full_compile_plan.md 5-5・native_closure.ar）。
 # VM 側は gate/lang/functions/nested_fn_forms.ar。
 import test_modules.native_nested_fn_module as m
 from ..lib.check import check_eq
@@ -18,4 +18,4 @@ fn neg() -> str:
         return str(e)
 check_eq(neg(), "negative item", "an exception leaves the function")
 check_eq(m.methods(4), (4 * 2 + 40) + (1 * 2 + 40), "a method")
-check_eq([m.as_value(3), m.mut_capture(5), m.siblings(4), m.defaults(1)], [4, 10, 9, 11], "forms that stay in the VM")
+check_eq([m.as_value(3), m.mut_capture(5), m.siblings(4), m.defaults(1)], [4, 10, 9, 11], "values, mut captures, neighbours and defaults")

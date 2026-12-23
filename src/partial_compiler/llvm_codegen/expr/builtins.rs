@@ -6,7 +6,7 @@ impl<'a> GenCtx<'a> {
     /// `func` が組み込み関数 `name` そのものか（5-2）: 同名のローカルもモジュールの最上位の名前も無い識別子。
     /// 1-7 以降、生成コードはモジュール自身の大域で走るので、組み込みを隠しうるのはこの 2 つだけ。
     pub(in crate::partial_compiler::llvm_codegen) fn plain_builtin(&self, func: &Expr, name: &str) -> bool {
-        ident_name(func) == Some(name) && !self.locals.contains_key(name) && !self.top_names.contains(name)
+        ident_name(func) == Some(name) && !self.is_local(name) && !self.top_names.contains(name)
     }
 
     /// 1 引数の変換（`int(x)` / `float(x)` / `bool(x)` / `str(x)`）と `len(x)` / `ord(x)`（speed_plan.md 2-13）。数の値どうしの変換は

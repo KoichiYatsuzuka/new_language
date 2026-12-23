@@ -636,7 +636,7 @@ impl<'a> GenCtx<'a> {
             return marks;
         }
         let Some(name) = ident_name(func) else { return marks };
-        if self.locals.contains_key(name) || !self.all_class_fields.contains_key(name) {
+        if self.is_local(name) || !self.all_class_fields.contains_key(name) {
             return marks;
         }
         let Some(sc) = self.slot_classes.get(name) else { return marks };
@@ -655,7 +655,7 @@ impl<'a> GenCtx<'a> {
                 _ => false,
             };
             if fits
-                && !self.locals.contains_key(cn)
+                && !self.is_local(cn)
                 && !self.copy_hook_classes.contains(cn)
                 && cargs.iter().all(|c| matches!(c, CallArg::Positional(_)))
             {
@@ -753,7 +753,7 @@ impl<'a> GenCtx<'a> {
         if self.typed_mode {
             if let Some(name) = ident_name(func) {
                 if self.typed_ok.contains(name)
-                    && !self.locals.contains_key(name)
+                    && !self.is_local(name)
                 {
                     if let Some((ptys, rty)) = self.typed_sigs.get(name).cloned() {
                         if args.len() == ptys.len() {
@@ -815,7 +815,7 @@ impl<'a> GenCtx<'a> {
     ///   確かめる。
     fn gen_fn_value_call(&mut self, func: &Expr, args: &[CallArg], site: CallSite) -> Option<(String, Ty)> {
         use crate::type_check::InferredType as T;
-        if self.typed_mode || self.blk_mode || !ident_name(func).is_some_and(|n| self.locals.contains_key(n)) {
+        if self.typed_mode || self.blk_mode || !ident_name(func).is_some_and(|n| self.is_local(n)) {
             return None;
         }
         let T::Function { params: Some(params), return_type, .. } = self.static_type(func)?.clone() else { return None };
@@ -1066,7 +1066,7 @@ impl<'a> GenCtx<'a> {
         });
         let construct = ident_name(func).filter(|name| {
             self.all_class_fields.contains_key(*name)
-                && !self.locals.contains_key(*name)
+                && !self.is_local(name)
                 && args.iter().all(|a| matches!(a, CallArg::Positional(_)))
         });
         // ポインタのまま渡す引数は、生成の経路（下の `construct`）だけが受ける
@@ -1133,7 +1133,7 @@ impl<'a> GenCtx<'a> {
         // 呼び出し時に `builtin_is_shadowed_global` が見る）。
         if let Expr::Ident { name, res: Resolution::Unresolved, .. } = func {
             if crate::vm::compiler::VM_BUILTIN_NAMES.contains(&name.as_str())
-                && !self.locals.contains_key(name.as_str())
+                && !self.is_local(name)
             {
                 let handles: Vec<String> = arg_exprs.iter()
                     .map(|(v, vt)| self.to_handle(v, *vt))

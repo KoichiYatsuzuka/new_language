@@ -11,7 +11,7 @@ impl<'a> GenCtx<'a> {
             {
                 true
             }
-            _ => ident_name(e).is_some_and(|n| self.locals.contains_key(n)),
+            _ => ident_name(e).is_some_and(|n| self.is_local(n)),
         }
     }
 
@@ -495,7 +495,7 @@ impl<'a> GenCtx<'a> {
         // 名前の呼び出しは、ローカルの名前（関数の値）でなく、クラスの生成か持っているポインタで返す関数。メソッドの呼び出しはレシーバのクラスが
         // 確かで持っているポインタで返すもの（3-10 の ⅻ・[`Self::owned_call_of`]）
         if let Some(callee) = ident_name(cf) {
-            if self.locals.contains_key(callee) || (callee == class && !self.all_class_fields.contains_key(callee)) {
+            if self.is_local(callee) || (callee == class && !self.all_class_fields.contains_key(callee)) {
                 return None;
             }
         }

@@ -184,7 +184,7 @@ impl GenCtx<'_> {
     fn tup_ret_call(&self, e: &Expr) -> Option<(String, Vec<Ty>)> {
         let Expr::Call { func, args, .. } = e else { return None };
         let name = ident_name(func)?;
-        if self.locals.contains_key(name)
+        if self.is_local(name)
             || self.lifted_call(func).is_some()
             || !args.iter().all(|a| matches!(a, CallArg::Positional(_)))
             || !self.direct_callee(name, args.len(), false)

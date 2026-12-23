@@ -9,7 +9,7 @@ use crate::interpreter::global_block::GlobalRef;
 use crate::interpreter::Interpreter;
 
 /// 走らせているインタープリター。先に積まれたエラーがあるか、インタープリターが無ければ `None`（無ければエラーを積む）。
-fn current_interp<'a>(what: &str) -> Option<&'a mut Interpreter> {
+pub(super) fn current_interp<'a>(what: &str) -> Option<&'a mut Interpreter> {
     let (has_err, interp_ptr) = with_state(|s| {
         let st = s.borrow();
         (st.error.is_some(), st.interp_ptr)
@@ -47,23 +47,8 @@ pub(super) extern "C" fn ar_store_global(cell: *mut u64, name_ptr: *const u8, na
     let Some(interp) = current_interp(name) else { return };
     // SAFETY: 生成コードが渡すのは置き場のセル
     let cell = unsafe { GlobalRef::from_raw(cell) };
-    let new = with_state(|s| s.borrow().clone_value(h));
-    let stored = if save < 0 || Interpreter::is_plain_scalar(&new) {
-        Ok(new)
-    } else {
-        let old = cell.get();
-        let (new_held, old_held) = with_state(|s| {
-            let st = s.borrow();
-            let from = if fresh != 0 { save.min(h) } else { save };
-            let slots: &Vec<Value> = &st.arena;
-            let temps = slots.get(from as usize..).unwrap_or(&[]);
-            let held = |v: &Value| temps.iter().filter(|t| Interpreter::same_heap_value(t, v)).count();
-            (held(&new), held(&old))
-        });
-        // `old` のほかに持つのは、セルと、評価の途中のハンドル
-        interp.reassign_copy(new, new_held, &old, 1 + old_held)
-    };
-    let done = stored.and_then(|v| {
+    let old = cell.get();
+    let done = assigned_value(interp, &old, h, save, fresh).and_then(|v| {
         if cell.is_mutable() {
             cell.set(v);
             Ok(())
@@ -75,6 +60,25 @@ pub(super) extern "C" fn ar_store_global(cell: *mut u64, name_ptr: *const u8, na
     if let Err(e) = done {
         set_native_error(e);
     }
+}
+
+/// 今の値が `old`（変数から取り出した写し）の変数へ、ハンドル `h` の値を代入するときに入れる値（共有していれば写す）。`save` と `fresh` は
+/// [`ar_store_global`] の説明。
+pub(super) fn assigned_value(interp: &mut Interpreter, old: &Value, h: i64, save: i64, fresh: i32) -> Result<Value, String> {
+    let new = with_state(|s| s.borrow().clone_value(h));
+    if save < 0 || Interpreter::is_plain_scalar(&new) {
+        return Ok(new);
+    }
+    let (new_held, old_held) = with_state(|s| {
+        let st = s.borrow();
+        let from = if fresh != 0 { save.min(h) } else { save };
+        let slots: &Vec<Value> = &st.arena;
+        let temps = slots.get(from as usize..).unwrap_or(&[]);
+        let held = |v: &Value| temps.iter().filter(|t| Interpreter::same_heap_value(t, v)).count();
+        (held(&new), held(old))
+    });
+    // `old` のほかに持つのは、変数と、評価の途中のハンドル
+    interp.reassign_copy(new, new_held, old, 1 + old_held)
 }
 
 /// `freeze_global`: 最上位の変数 `name` の `freeze`。

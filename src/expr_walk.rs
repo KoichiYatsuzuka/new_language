@@ -70,7 +70,7 @@ pub enum SubPart<'a> {
 ///
 /// ⚠⚠ `match` は **exhaustive**。`Expr` に variant を足すとここが止まる。
 /// ⚠⚠ **順序を変えない**（slot 採番が依存している）。
-pub fn each_subpart(expr: &Expr, f: &mut impl FnMut(SubPart<'_>)) {
+pub fn each_subpart<'a>(expr: &'a Expr, f: &mut impl FnMut(SubPart<'a>)) {
     match expr {
         // ── 式形式の制御構文（式と本体が対になる） ──
         // ⚠ `code:` の地の文は**トークン列**であって式ではない（パースしていない）。

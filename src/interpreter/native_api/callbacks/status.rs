@@ -80,6 +80,9 @@ status_entries! {
     addr globals_block = ar_globals_block(table: *const i64);
     unit store_global = ar_store_global(cell: *mut u64, name_ptr: *const u8, name_len: i32, h: i64, save: i64, fresh: i32);
     unit freeze_global = ar_freeze_global(name_ptr: *const u8, name_len: i32);
+    unit store_cell = ar_store_cell(slot: *mut u64, h: i64, save: i64, fresh: i32);
+    handle make_fn = ar_make_fn(row: *const super::closures::ClosureRow, caps: *const i64, n: i32, existing: i64);
+    addr static_create = ar_static_create(file_ptr: *const u8, file_len: i32, line: i32, col: i32, h: i64);
     flag is_truthy = ar_is_truthy(h: i64);
     handle binop = ar_binop(op: i32, a: i64, b: i64);
     handle unop = ar_unop(op: i32, a: i64);

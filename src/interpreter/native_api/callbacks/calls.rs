@@ -194,6 +194,22 @@ fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32, f
         _ => fn_val,
     };
 
+    // コンパイル済みの入れ子の関数の値（full_compile_plan.md 5-5）: 引数のハンドルをそのまま渡す
+    if let Value::Function(f) = &fn_val {
+        if let Some(c) = f.closure.as_ref().filter(|_| {
+            !interp_ptr.is_null() && f.params.len() == n_args as usize && fresh == 0 && !crate::interpreter::functions::has_cast_methods()
+        }) {
+            let args: &[i64] = if n_args == 0 { &[] } else { unsafe { std::slice::from_raw_parts(args_ptr, n_args as usize) } };
+            return match unsafe { &mut *interp_ptr }.call_closure_handles(f.rc(), c, args, mut_mask) {
+                Ok(v) => push_handle(v),
+                Err(e) => {
+                    with_state(|s| s.borrow_mut().error.set(e));
+                    TL_NONE
+                }
+            };
+        }
+    }
+
     // ── 統一 typed ABI 最速パス（ネイティブ→C DLL） ─────────────────────────
     // 本体は下の `try_typed_fast_call`（#83 で切り出した）。`None` ＝ この経路に載らない
     // ので、そのままハンドル経路へ落ちる。

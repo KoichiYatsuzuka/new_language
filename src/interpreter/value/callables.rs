@@ -40,6 +40,58 @@ pub struct FnGroup {
     pub members: Vec<GroupMember>,
 }
 
+impl FnGroup {
+    /// 続けて定義した関数の値 `members` の組（組を持たない写しを入れる）。関数の値でないもの（多重定義に合成されたもの）があれば `None`。
+    pub fn of<'v>(members: impl Iterator<Item = &'v Value>) -> Option<Rc<FnGroup>> {
+        let members = members
+            .map(|v| match v {
+                Value::Function(f) => Some(GroupMember::Fn(Rc::new((**f).clone()))),
+                Value::GeneratorFn(g) => Some(GroupMember::Gen(Rc::new((**g).clone()))),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Rc::new(FnGroup { members }))
+    }
+
+    /// 組のメンバーの値 `v` に組を持たせる。
+    pub fn join(self: &Rc<Self>, v: &mut Value) {
+        match v {
+            Value::Function(f) => crate::interpreter::PtRef::make_mut(f).group = Some(self.clone()),
+            Value::GeneratorFn(g) => crate::interpreter::PtRef::make_mut(g).group = Some(self.clone()),
+            _ => {}
+        }
+    }
+}
+
+impl Value {
+    /// 作ったばかりの入れ子の関数の値の `captured_env` に、自分・組の相手のフラグを足す（name_scope_plan.md の 3-3）。
+    ///
+    /// ⚠ 作ったばかりで他に持ち主がいない（`Rc::get_mut` が通る）。同じ名前の関数と合成されて多重定義
+    ///   （`OverloadedFn`）になった値には足さない（組の相手・自己再帰は今までどおり見えない）。
+    pub(crate) fn add_capture_markers(&mut self, markers: Vec<(String, CapturedVar)>) {
+        if markers.is_empty() {
+            return;
+        }
+        let env = match self {
+            Value::Function(rc) => crate::interpreter::PtRef::get_mut(rc).map(|f| &mut f.captured_env),
+            Value::GeneratorFn(rc) => crate::interpreter::PtRef::get_mut(rc).map(|g| &mut g.captured_env),
+            _ => None,
+        };
+        if let Some(env) = env {
+            env.extend(markers);
+        }
+    }
+}
+
+/// 入れ子の関数の機械語の本体（full_compile_plan.md 5-5）。
+#[derive(Debug)]
+pub struct NativeClosure {
+    /// 入口（`native_api::TlEntry`）。引数は宣言の順の仮引数と、その後ろに `captures`
+    pub entry: usize,
+    /// 仮引数の後ろに渡す、捕まえた名前（`captured_env` から引く）
+    pub captures: Vec<String>,
+}
+
 /// 組のメンバー（組を持たないコピー）。
 #[derive(Debug)]
 pub enum GroupMember {
@@ -370,6 +422,10 @@ pub struct FnValue {
     /// ⚠ `captured_env` は作った後に変わらないので、表も変わらない。チャンクが変わったら作り直す（[`CapturePlan::matches`]）。
     /// ⚠ スレッドへ送る `deep_clone` では空にする（`Rc` を持ち出さない）。
     pub capture_plan: std::cell::RefCell<Option<CapturePlan>>,
+    /// コンパイル済みの関数の中で定義した関数なら、機械語の本体（full_compile_plan.md 5-5・`callbacks/closures.rs` が付ける）。呼び出しは
+    /// VM の本体の代わりにこれを走らせる（`Interpreter::call_native_closure`）。
+    /// ⚠ スレッドへ送る `deep_clone` では付けない（`native` と同じ・VM で走る）。
+    pub closure: Option<Rc<NativeClosure>>,
 }
 
 /// 同じ名前の関数の多重定義（`Value::OverloadedFn` の中身・宣言順）。`Vec` として読む。
@@ -508,6 +564,7 @@ impl FnValue {
         Rc::new(FnValue {
             native: Default::default(),
             capture_plan: Default::default(),
+            closure: None,
             name,
             params,
             body: Rc::from(Vec::<Stmt>::new()),
@@ -1205,6 +1262,7 @@ impl ClassValue {
                         Rc::new(FnValue {
                             native: Default::default(),
                             capture_plan: Default::default(),
+                            closure: None,
                             globals: rc.globals,
                             // クラスのメソッドは `owner_class` を持たない（`self` か呼び出したクラスが文脈）。
                             owner_class: None,

@@ -100,6 +100,8 @@ impl Interpreter {
         vm_chunk: Option<crate::vm::chunk::SharedFnChunk>,
         // `outer.<locals>.inner`（`ChunkFnDef::qualname`・タスク 1-14）。
         qualname: Option<Rc<str>>,
+        // 機械語の本体（コンパイル済みの関数の中の定義だけ・full_compile_plan.md 5-5）
+        closure: Option<Rc<crate::interpreter::NativeClosure>>,
     ) -> Value {
         use crate::interpreter::CapturedVar;
         let mut captured_env: HashMap<String, CapturedVar> = captured
@@ -112,6 +114,7 @@ impl Interpreter {
         let fn_val = Rc::new(FnValue {
             native: Default::default(),
             capture_plan: Default::default(),
+            closure,
             globals: self.cur_globals,
             owner_class: self.class_context(),
             name: name.to_string(),
@@ -160,6 +163,7 @@ impl Interpreter {
         let fn_val = Rc::new(FnValue {
             native: self.native_fn_cell(name, params, return_type),
             capture_plan: Default::default(),
+            closure: None,
             globals: self.cur_globals,
             owner_class: self.class_context(),
             // ⚠ 単相化した関数（`ident[str]`）の値の名前はテンプレートの名前（タスク 2-8）。
@@ -390,6 +394,7 @@ impl Interpreter {
                 let init_fn = Rc::new(FnValue {
                     native: Default::default(),
                     capture_plan: Default::default(),
+                    closure: None,
                     globals: self.cur_globals,
                     owner_class: None,
                     name: "__init__".to_string(),
@@ -502,6 +507,7 @@ impl Interpreter {
         let init_fn = Rc::new(FnValue {
             native: Default::default(),
             capture_plan: Default::default(),
+            closure: None,
             globals: self.cur_globals,
             owner_class: None,
             name: "__init__".to_string(),
@@ -680,6 +686,7 @@ impl Interpreter {
                     let fn_val = Rc::new(FnValue {
                         native: Default::default(),
                         capture_plan: Default::default(),
+                        closure: None,
                         globals: self.cur_globals,
                         owner_class: None,
                         name: mname.clone(),

@@ -365,7 +365,7 @@ fn unpack_into(
     // `for` の変数は Python のオブジェクトを受けない（VM は後ろの変数から束縛する）
     if mode == b'F' && t.all_values().iter().any(|v| matches!(v, Value::PyObject(_))) {
         for ((v, kind), name) in t.all_values().iter().zip(kinds).zip(names().split('\x1f').collect::<Vec<_>>()).rev() {
-            if *kind != b'_' {
+            if !matches!(*kind, b'_' | b'h') {
                 if let Some(e) = need_interp()?.implicit_py_binding_error(&format!("for:{name}"), v) {
                     return Err(e);
                 }
@@ -392,6 +392,7 @@ fn unpack_into(
             }
             // 書き換えられうる右辺の `let` の要素: 写して凍らせる（VM の `let_tuple_values` と同じ・known_bugs.md #59 の ②）
             b'c' => push_handle(need_interp()?.bind_copy(crate::interpreter::BindCopy::CopyFreeze, v.clone())?),
+            // `f`: `for` の変数・`h`: `for mut` の隠した変数（どちらも要素を共有する）
             _ => push_handle(v.clone()),
         };
     }

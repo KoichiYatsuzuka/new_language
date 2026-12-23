@@ -26,6 +26,7 @@ use super::*;
 /// - `List(要素の型)`: `list[T]`（`list` は `Any`）
 /// - `Dict` / `Set`: `dict` / `set`
 /// - `Str`: 文字列のボックス（⚠ ポインタだけからはハンドルに戻せない・`value::owned_addr` の先頭）
+/// - `Cell`: 捕まえた `mut` の変数のセル（`cells.rs`・参照カウントは `Rc` のもので、手放すのは `CB_CELL_DROP`）
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum ObjTy {
     Instance(String),
@@ -33,6 +34,7 @@ pub(super) enum ObjTy {
     Dict,
     Set,
     Str,
+    Cell,
 }
 
 impl ObjTy {
@@ -44,6 +46,7 @@ impl ObjTy {
             ObjTy::Dict => HeapKind::Dict,
             ObjTy::Set => HeapKind::Set,
             ObjTy::Str => HeapKind::Str,
+            ObjTy::Cell => unreachable!("a cell is not a value on the heap (`GenCtx::release` handles it first)"),
         }
     }
 
@@ -65,7 +68,7 @@ impl ObjTy {
 
     /// ポインタからハンドルへ戻せるか（文字列は長さが要る・D-11 の後）。
     fn has_handle(&self) -> bool {
-        !matches!(self, ObjTy::Str)
+        !matches!(self, ObjTy::Str | ObjTy::Cell)
     }
 }
 
@@ -191,6 +194,12 @@ impl<'a> GenCtx<'a> {
     /// 持っているポインタを手放す（参照カウントを 1 減らし、0 なら放す）。
     pub(super) fn release(&mut self, a: Addr) {
         debug_assert_eq!(a.own, Own::Owned, "only an owned address is released");
+        if a.obj == ObjTy::Cell {
+            if !self.terminated {
+                self.call_cb(CB_CELL_DROP, &[format!("ptr {}", a.reg)]);
+            }
+            return;
+        }
         let kind = a.obj.heap_kind();
         match a.nullable {
             true => self.emit_rc_nullable(&a.reg, kind, -1),

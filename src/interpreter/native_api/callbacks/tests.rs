@@ -1771,6 +1771,7 @@ fn typed_variant_of_a_function_value() {
     let plain = Rc::new(FnValue {
         native: Default::default(),
         capture_plan: Default::default(),
+        closure: None,
         name: "f".into(),
         params: Vec::new(),
         body: Rc::from(Vec::new()),

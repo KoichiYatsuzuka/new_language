@@ -61,11 +61,13 @@ pub fn note_class_copy_hook(has_copy: bool) {
 #[repr(u8)]
 pub enum Value {
     /// 符号付き 64 ビット整数プリミティブ値。
-    Int(i64),
+    ///
+    /// ⚠ 番号を書いた種類は、生成コードがセルの中の値として直接読み書きする（`arc_format::CELL_*`・full_compile_plan.md 5-5）。
+    Int(i64) = crate::arc_format::CELL_INT,
     /// 符号なし 64 ビット整数値（ビット演算・ネイティブ ABI との連携用）。
     UInt(u64),
     /// 64 ビット浮動小数点プリミティブ値。
-    Float(f64),
+    Float(f64) = crate::arc_format::CELL_FLOAT,
     /// 複素数プリミティブ値（実部・虚部はそれぞれ f64）。
     Complex(f64, f64),
     /// 文字列プリミティブ値（Unicode UTF-8）。
@@ -75,7 +77,7 @@ pub enum Value {
     /// 文字列は不変なので共有しても意味論は変わらない。
     /// ただし **`deep_clone` は必ず独立バッファを作ること**（async のスレッド間 share-nothing。
     /// `Rc` の参照カウントは非アトミックなので共有したまま送ると壊れる）。
-    Str(SharedText),
+    Str(SharedText) = crate::arc_format::CELL_STR,
     /// 不変のバイト列（ffi_value_exchange_plan.md 3-1・D-9）。C の `char*` などを、文字列に変換する前のまま受け取る型。
     /// 文字列との変換は `bytes.decode(encoding)` / `str.encode(encoding)` で明示的に行う（黙って UTF-8 とみなさない）。
     /// 等値・ハッシュは中身で決まる（`str` と同じ値の型）。⚠ `deep_clone` は `Str` と同じく独立バッファを作ること。
@@ -83,7 +85,7 @@ pub enum Value {
     /// 表示は CPython と同じ `b'..'`（python_builtins_plan.md のタスク 3-1）。
     Bytes(SharedBytes),
     /// 真偽値プリミティブ値（`true` / `false`）。
-    Bool(bool),
+    Bool(bool) = crate::arc_format::CELL_BOOL,
     /// `None` リテラル。Python の `None` に相当する。
     None,
     /// `Undefined` リテラル。外部ライブラリのメンバが未定義の状態を表す特殊値。
@@ -316,6 +318,7 @@ pub(crate) fn copy_fn_value(rc: &FnValue, keep_return_type: bool, receiver: fn(&
     FnValue {
         native: Default::default(),
         capture_plan: Default::default(),
+        closure: None,
         globals: rc.globals,
         owner_class: rc.owner_class.as_ref().map(|c| c.deep_clone_rc()),
         name: rc.name.clone(),

@@ -104,7 +104,8 @@ Inside `llvm_codegen/` (each file starts with a comment saying what it covers; t
 | `mod.rs`, `function.rs`, `context.rs`, `stmt.rs`, `expr.rs`, `expr/` | eligibility, one function and its entries, registers / arena / checks, statements, expressions |
 | `status_ret.rs`, `cb_entries.rs`, `cb_census.rs` | the `{status, value}` returns, the list of callbacks, which callbacks depend on the interpreter |
 | `class_descs.rs`, `heap_ops.rs` | class descriptors in the DLL, allocation / release helpers (`@_ar_*`) |
-| `blk.rs`, `spec.rs`, `len_variant.rs`, `lift.rs`, `tag_dispatch.rs`, `fn_aliases.rs` | function variants and which one a call goes to |
+| `blk.rs`, `spec.rs`, `len_variant.rs`, `tag_dispatch.rs`, `fn_aliases.rs` | function variants and which one a call goes to |
+| `lift.rs`, `cells.rs`, `for_mut.rs` | nested functions, captured `mut` variables, `static mut`, `for mut` |
 | `owned*.rs`, `cursor_locals.rs`, `field_views.rs`, `pinned.rs`, `obj_lists.rs`, `coll_inline.rs`, `dict_inline.rs` | instances, lists, dicts and sets held by address |
 | `str_*.rs`, `text_*.rs`, `bytes_views.rs` | strings and bytes held by address, concatenation, comparison |
 | `tagged_*.rs`, `tuple_locals.rs`, `tup_returns.rs`, `type_tests.rs` | 16-byte tagged values, tuples, `x is T` |
@@ -349,7 +350,8 @@ The eligibility check recurses into nested `if`, `while`, `for`, `match`, and `b
 and every method with a body in a class or trait (abstract methods are not counted). `module_compiler::compile_native` prints each
 `Interpreted` one (``NativeLib: `f` stays interpreted: <reason>``), turns `Native` into `Interpreted` when clang fails, and with
 `AR_NATIVE_REPORT=<file>` appends one line per function (`file \t name \t native|interpreted|template \t reason`). The values inside definitions (5-3) are reported the same way, one line per
-expression under the definition's name (`FnOutcome::DefNative` / `DefInterpreted` → `definition-native` / `definition-interpreted`), and so
+expression under the definition's name (`FnOutcome::DefNative` / `DefInterpreted` → `definition-native` / `definition-interpreted`), and so are the functions defined inside native code
+(5-5; `outer.<locals>.inner`; `NestedNative` / `NestedInterpreted` → `nested-native` / `nested-interpreted`) and so
 are the other top-level statements (5-4; `let x`, `statement at line 12`; `TopNative` / `TopInterpreted` → `toplevel-native` / `toplevel-interpreted`).
 `scripts/native_coverage.ps1` compiles every `.ar` of `gate/` in a temp copy and prints the count and the reasons by kind.
 ⚠ In a reason, the parts that vary (names, types) go in `'..'` and syntax goes in backticks: the script groups reasons by masking `'..'`.
@@ -360,7 +362,7 @@ The statement and expression checks name every variant (no `_ =>` arm), so a new
 | Case | Reason |
 |------|--------|
 | A template itself (`template_params` non-empty) | No concrete types. Its instantiations are separate declarations (`Box[int]`) and are compiled |
-| An intersection type in the signature (`A & B`) | `ann_has_intersection` |
+| An intersection type in the signature (`A & B`), a variadic parameter (`...`) | `sig_eligible` (the annotation of `...` is the element type while the value is a list or `None`) |
 | Abstract function (`is_abstract = true`) | No body to compile |
 | Decorated function (`@dec`) | The name is bound to the decorator's result |
 | A form listed in `llvm_codegen/vm_only.rs` (`VmReason`) | The syntax is supported but the generated code would not mean the same as the VM: `Self`, an argument that may be converted by `__cast__`, a narrowed `Result`, an instance of an imported template, a name imported more than once, a `new_type` stored as its base, `uint` used as `int`, an FFI-checked type that cannot be embedded. `VmOnly::check` returns the reason (printed like every other reason) |
@@ -376,12 +378,11 @@ Only fields that `__init__` always assigns are read ahead or passed flat (`initi
 | Statement | Notes |
 |-----------|-------|
 | `import` | No cross-module inlining |
-| Nested `fn` / `gen` definition | Requires runtime closure capture — **except** a nested `fn` that captures only immutable outer bindings (`let` / `const` / non-`mut` parameters, not `for` / `except` variables) and is only called directly with positional arguments: it is lifted to an internal function `{outer}${name}` whose extra parameters are the captures, and the calls become direct calls passing them (`llvm_codegen/lift.rs`, speed_plan.md 2-24; recursion too; not in the `.arc` export table). If any nested definition of a function cannot be lifted, the function stays in the VM |
+| A nested `fn` / `gen` in one of these forms | Template, `static` or decorated; written inside a `finally`; captures `local::args`; captures a name that is both a loop variable and a `mut`; its name is also a parameter / another variable, or is used where the definition is not visible; a captured `mut` / `static mut` with the name of a module variable. Every other nested definition is compiled ("Nested functions" below) |
 | Nested `class` / `trait` definition | Type-system structure, not native-compilable |
 | `try` / `finally` nested more than 4 deep inside `finally` bodies | Same limit as the VM (`MAX_FINALLY_NEST`): every escape copies the `finally` bodies it crosses |
-| `static mut` declaration | Shared global cell keyed by source position; not representable in LLVM IR |
+| `static mut` in a `gen` | Compiled in functions and methods ("Nested functions" below) |
 | `async` assignment (`target <- async->T: body`) | Thread-spawning semantics require the interpreter |
-| `for mut x in iter` (statement, expression, comprehension) | The variable is a copy of the element; left to the VM |
 | `x = ..` / `x += ..` / `freeze x` whose target is neither a local nor a `mut` variable of the module | The check walks the body in order: a target must be a parameter, declared earlier (`let` / `mut` / `const` / `for` target; `EligScope`), or a `mut` of the module (`ModuleGlobals::is_mut`, see "Module variables"). known_bugs.md #23: before that check the global write was silently dropped, and `+=` made clang fail for the whole module; until full_compile_plan.md 5-2 such functions stayed in the VM. `freeze` of a local is lowered like `let x = x` (`ar_bind_value` with `CopyFreeze`, so `__freeze__` runs; known_bugs.md #24 — it used to emit nothing) |
 
 ### Ineligible expressions — any occurrence in the body skips the whole function
@@ -390,7 +391,6 @@ Only fields that `__init__` always assigns are read ahead or passed flat (`initi
 |------------|-------|
 | Keyword argument (`f(x=1)`) to a callee not known at compile time | Only calls whose callee the codegen can see become positional (`llvm_codegen/call_args.rs`, 2-12) |
 | A slice inside a tuple index (`a[1:, 0]`), `a[i:j] op= v` | Left to the VM (`a[i:j]`, `a[i:j] = v`, `a[i] = v`, `a[i] op= v` are compiled) |
-| Lambda (`lambda x: expr`) | Requires closure capture |
 | `enumerate(xs, start=..)` and other keyword arguments to builtins | Only positional arguments (a list / set comprehension is a `for` expression and compiles) |
 | `yield` as an expression | N/A in compiled context |
 | `await` expression | Async semantics require the interpreter |
@@ -1786,6 +1786,29 @@ else that uses the variables (top-level statements, `m.X`, functions left in the
   `NameError` / `TypeError`, or find a builtin of the same name.
 - An `.arc` without `ar_globals` (compiled before 5-2) keeps reading by name; `OBJECT_LAYOUT` did not change. The cell size, the state
   numbers and the layout of the table are built into generated code: changing them needs a new `OBJECT_LAYOUT`.
+
+### Nested functions, `static mut`, `for mut` (`lift.rs`, `cells.rs`, `for_mut.rs`, full_compile_plan.md 5-5 / D-12)
+
+`lift::analyze` decides, per function and per top-level statement, what each nested definition needs (`Nested`, `Frame`):
+
+- **The body** becomes an internal function `{outer}${name}` whose extra parameters are the captures (`CapKind`: a value, a copy of a loop
+  variable, a cell, itself, a neighbour of a back-to-back group). `why` is the reason when only the body stays in the VM (a nested `gen`,
+  an ineligible form): the outer function is still native and the value it creates runs its body in the VM.
+- **A direct call** (`f(..)`, positional, same count, no defaults) calls that function. A nested `fn` that is only called directly and captures only
+  values that cannot change needs nothing else, and the IR of such functions did not change in 5-5.
+- **A value** (stored, passed, returned, defaults, overloads, groups) is made at the definition by `CB_MAKE_FN` from a row of the DLL table `ar_closures`
+  (index in `nested_defs`, name, entry, captures). It is the VM's own `FnValue`, with `FnValue::closure` = the native entry; the VM, builtins
+  and compiled code call it like any function. The loader copies the definitions of the rows (`closures::register_rows`), so a mismatch
+  between the source and the DLL is a `NativeLoadError`. A task gets `closure: None` and runs the body in the VM.
+- **A captured `mut`** lives in a cell, the VM's `Rc<RefCell<Value>>`. Generated code holds the pointer to the `Value` inside (one alloca per variable,
+  released at the end of its block with `CB_CELL_DROP`, a new one each round of a loop). ⚠ The `Value` is **not** the 16-byte tagged form: the kind is
+  one byte with its own numbers (`arc_format::CELL_*`, which the `Value` declaration uses) and a bool sits at byte 1. Numbers, bools and `str`
+  concatenation are inline when the kind does not change; the rest goes through `CB_CELL_HANDLE` / `CB_STORE_CELL`. Reads and writes
+  share the code of module variables (`Place::Cell` in `module_globals.rs`).
+- **`static mut`** is the same cell, owned by `Interpreter::static_cells`; the function asks for it once per call (`CB_STATIC_CELL`, and `CB_STATIC_CREATE` after
+  evaluating the initial value the first time).
+- **`for mut x in xs`** is rewritten (in the copy given to the generator) to a loop over a hidden variable `$x` with `mut x = $x` first in the body.
+- A function with cells, statics or nested values has a *frame* (`ctx.frames`) and gets no `_fast` / `_blk` / typed / `_own` variant.
 
 ### Module initialisation (`module_init.rs`, full_compile_plan.md 5-3, 5-4 / D-10, D-11)
 

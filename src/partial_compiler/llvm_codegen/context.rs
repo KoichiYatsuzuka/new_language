@@ -76,6 +76,9 @@ impl<'a> GenCtx<'a> {
             dispatch:        Default::default(),
             lifted_calls:    Default::default(),
             lift_fn:         String::new(),
+            frames:          Default::default(),
+            cell_names:      HashSet::new(),
+            cells:           HashMap::new(),
             spec_calls:      Default::default(),
             spec_dispatch:   Default::default(),
             deferred_arg:    0,
@@ -263,7 +266,7 @@ impl<'a> GenCtx<'a> {
 
     /// 式 `e` の値が必ず Python のオブジェクトか（`import[py]` で束縛した名前か、静的な型）。
     fn python_value(&self, e: &Expr) -> bool {
-        ident_name(e).is_some_and(|n| self.py_names.contains(n) && !self.locals.contains_key(n))
+        ident_name(e).is_some_and(|n| self.py_names.contains(n) && !self.is_local(n))
             || self.static_type(e).is_some_and(|t| self.python_type(t))
             || self.declared_ty(e).is_some_and(|t| self.python_type(&t))
     }
@@ -1491,6 +1494,7 @@ impl<'a> GenCtx<'a> {
     pub(super) fn alloca_var(&mut self, name: &str, ty: Ty) -> String {
         // 宣言し直した名前は、前の宣言の「必ず数」を引き継がない（`for` の変数は宣言の後で入れる・2-10）
         self.sound_locals.remove(name);
+        self.cells.remove(name);
         let reg = self.alloca_var_slot(name, ty);
         // ループの本体で宣言した変数は、反復の終わりに残さない（2-1・`gen_loop_body`）
         self.declared_log.push(reg.clone());

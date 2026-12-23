@@ -141,7 +141,7 @@ pub enum StmtPart<'a> {
 ///
 /// ⚠⚠ `match` は **exhaustive**。`Stmt` に variant を足すとここが止まる。
 /// ⚠⚠ **順序を変えない**（slot 採番が依存している。モジュール doc 参照）。
-pub fn each_subpart(stmt: &Stmt, f: &mut impl FnMut(StmtPart<'_>)) {
+pub fn each_subpart<'a>(stmt: &'a Stmt, f: &mut impl FnMut(StmtPart<'a>)) {
     use StmtPart as P;
     match stmt {
         // ── 部分式を 1 つだけ持つ文 ──

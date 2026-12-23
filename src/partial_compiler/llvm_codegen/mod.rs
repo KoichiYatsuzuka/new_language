@@ -45,6 +45,10 @@ pub enum FnOutcome {
     TopNative,
     /// 定義でない最上位の文が VM で動く。理由の文
     TopInterpreted(String),
+    /// 機械語になった関数・最上位の文の中で定義する関数（5-5）が機械語になった。`FnStatus::name` は `outer.<locals>.inner`
+    NestedNative,
+    /// 中で定義する関数の本体だけが VM で動く。理由の文
+    NestedInterpreted(String),
 }
 
 // ── Internal type system ──────────────────────────────────────────────────────
@@ -930,6 +934,12 @@ struct GenCtx<'a> {
     dispatch: std::rc::Rc<expr::dispatch::DispatchTables>,
     /// 関数ごとの、持ち上げた入れ子の `fn` の呼び出し（2-24・`lift.rs`）。
     lifted_calls: std::rc::Rc<lift::LiftedCalls>,
+    /// 捕まえた変数・`static mut`・値として持つ入れ子の関数を持つ関数（シンボル → 中身・full_compile_plan.md 5-5・`cells.rs`）。
+    frames: std::rc::Rc<cells::Frames>,
+    /// 今出している関数で、宣言したらセルに置く名前（[`cells::FrameInfo::cells`]）。
+    cell_names: HashSet<String>,
+    /// セルに置いてある変数 → (セルの中の値のポインタを入れた領域, 宣言で決まる数の型区分)。`locals` には入れない。
+    cells: HashMap<String, (String, Option<Ty>)>,
     /// 今出している関数のシンボル（どの変種でも・`lifted_calls` を引く鍵）。
     lift_fn: String,
     /// trait / protocol の仮引数を具体化した変種を呼ぶ呼び出し（object_memory_plan.md 3-4 の ⅰ・`spec.rs`）:
@@ -1348,10 +1358,12 @@ struct EligScope<'s> {
     globals: &'s module_globals::ModuleGlobals,
     /// 今見ている `finally` の入れ子の深さ（2-23）。
     finally_nest: usize,
-    /// 持ち上げる入れ子の `fn` の名前（speed_plan.md 2-24・`lift.rs`）。その定義の文は何も出さない。
-    lifted: HashSet<&'s str>,
-    /// 入れ子の `fn` を持ち上げられなかった理由（`lift.rs`）。入れ子の `fn` の理由に添える（5-1）
+    /// 入れ子の関数・捕まえられる変数・`static mut` の解析（`lift.rs`・full_compile_plan.md 5-5）。無ければどれも持たない
+    frame: Option<&'s lift::Frame<'s>>,
+    /// 解析が関数ごと VM に残す理由（5-1）
     lift_why: Option<&'s str>,
+    /// 外の関数から受け取るセルの仮引数（`lift::cell_ann`）
+    cells: HashSet<&'s str>,
 }
 
 impl<'s> EligScope<'s> {
@@ -1362,9 +1374,31 @@ impl<'s> EligScope<'s> {
             fns,
             globals,
             finally_nest: 0,
-            lifted: HashSet::new(),
+            frame: None,
             lift_why: None,
+            cells: params.iter().filter(|p| lift::cell_param_num(p).is_some()).map(|p| p.name.as_str()).collect(),
         }
+    }
+
+    /// 解析 `frame`（失敗したなら、その理由）を持つ文脈。
+    fn with_frame(mut self, frame: Result<Option<&'s lift::Frame<'s>>, &'s str>) -> Self {
+        match frame {
+            Ok(f) => self.frame = f,
+            Err(why) => self.lift_why = Some(why),
+        }
+        self
+    }
+
+    /// 入れ子の定義か `static mut` の文 `s`（`what` はその名前）を生成できるか。できるなら `name` を宣言する。
+    fn nested_ok(&mut self, s: &Stmt, name: &'s str, what: &str) -> Elig {
+        if !self.frame.is_some_and(|f| f.admits(s)) {
+            return Err(match self.lift_why {
+                Some(w) => format!("{what} that is not compiled: {w}"),
+                None => format!("{what} '{name}' in a place that is not compiled"),
+            });
+        }
+        self.declare(name);
+        Ok(())
     }
 
     /// 名前つき引数を含む呼び出しが、位置引数の呼び出しに直せるか（生成側 `GenCtx::normalized_args` と同じ判定）。
@@ -1466,7 +1500,11 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
         Stmt::Return(None, _) | Stmt::Pass | Stmt::Break(_) | Stmt::Continue(_) => Ok(()),
         Stmt::Expr(e, ..)    => expr_eligible(e, sc),
         // 凍らせる名前も代入先と同じ（known_bugs.md #24）。`static` の `freeze` はエラー（VM が出す）
-        Stmt::Freeze(name, _) => elig_if(sc.assign_target_ok(name), || format!("it freezes '{name}', which is neither its own local nor a `mut` variable of the module")),
+        Stmt::Freeze(name, _) => {
+            let shared = sc.cells.contains(name.as_str()) || sc.frame.is_some_and(|f| f.holds(name));
+            elig_if(!shared, || format!("it freezes '{name}', which a nested function shares or which is a `static mut` variable"))?;
+            elig_if(sc.assign_target_ok(name), || format!("it freezes '{name}', which is neither its own local nor a `mut` variable of the module"))
+        }
         Stmt::Block(ss)  => body_eligible(ss, sc),
         Stmt::BlockReturn(e, _) => expr_eligible(e, sc),
         Stmt::LoopYield(e, _)      => expr_eligible(e, sc),
@@ -1497,9 +1535,8 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
             expr_eligible(cond, sc)?;
             body_eligible(body, sc)
         }
-        // `for mut x in ..`（D-11）は要素を写す束縛なので、ネイティブには載せない（VM が写す）
-        Stmt::For { targets, mut_targets, iter, body, span: _ } => {
-            elig_if(!*mut_targets, || "`for mut`".to_string())?;
+        // `for mut` は `for_mut::lower` が書き直してあるので、ここへは来ない
+        Stmt::For { targets, mut_targets: _, iter, body, span: _ } => {
             expr_eligible(iter, sc)?;
             for_body_eligible(targets, body, sc)
         }
@@ -1517,14 +1554,13 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
             expr_eligible(subject, sc)?;
             arms_eligible(arms, sc)
         }
-        // 持ち上げる入れ子の `fn`（2-24）: 本体は別の関数としてコンパイルし、呼び出しは直接の呼び出しにする。持ち上げられない理由は
-        // `lift_nested_fns` が先に返す（[`eligible_fn`]）ので、ここへ来るのはその理由を持たない場合だけ
-        Stmt::FnDef { name, .. } => elig_if(sc.lifted.contains(name.as_str()), || match sc.lift_why {
-            Some(w) => format!("a nested `fn` that is not lifted: {w}"),
-            None => format!("a nested `fn` '{name}'"),
-        }),
-        Stmt::GenDef { name, .. } => Err(format!("a nested `gen` '{name}'")),
-        Stmt::Static(name, ..) => Err(format!("`static mut` '{name}'")),
+        // 入れ子の関数（2-24・5-5）: 本体は別の関数としてコンパイルし、定義の文は要るなら関数の値を作る（`lift.rs`・`cells.rs`）
+        Stmt::FnDef { name, .. } => sc.nested_ok(stmt, name, "a nested `fn`"),
+        Stmt::GenDef { name, .. } => sc.nested_ok(stmt, name, "a nested `gen`"),
+        Stmt::Static(name, value, _) => {
+            expr_eligible(value, sc)?;
+            sc.nested_ok(stmt, name, "`static mut`")
+        }
         Stmt::EnumDef { name, .. } => Err(format!("an `enum` '{name}' declared inside a function")),
         Stmt::AsyncAssign { .. } => Err("an `async` task (`mng <- async`)".to_string()),
         Stmt::EventSubscribe { .. } | Stmt::EventUnsubscribe { .. } => Err("an event subscription (`on` / `once` / `off`)".to_string()),
@@ -1604,9 +1640,7 @@ fn expr_eligible<'s>(expr: &'s Expr, sc: &mut EligScope<'s>) -> Elig {
         // Control-flow expressions (block_return / loop_yield inside these is also handled)
         Expr::Block { stmts, .. } => body_eligible(stmts, sc),
         Expr::IfExpr { branches, else_body, .. } => branches_eligible(branches, else_body, sc),
-        // ⚠ `for mut x in ..` は要素を写す束縛なので載せない（文の `for` と同じ・VM が写す）
-        Expr::ForExpr { targets, mut_targets, iter, body, .. } => {
-            elig_if(!*mut_targets, || "`for mut`".to_string())?;
+        Expr::ForExpr { targets, iter, body, .. } => {
             expr_eligible(iter, sc)?;
             for_body_eligible(targets, body, sc)
         }
@@ -1793,53 +1827,36 @@ fn stmt_eligible_gen<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
     }
 }
 
-/// 外の関数 `e` と、その持ち上げた入れ子の `fn`（`list`・2-24）を対象に足す。持ち上げた `fn` が 1 つでも対象にならなければ、外の関数も
-/// 対象にしない（外の本体の呼び出しが、無い関数を呼ぶことになる）。そのときは理由を返し、何も足さない。
-fn push_with_lifted<'a>(
-    eligible: &mut Vec<EligibleFn<'a>>,
-    e: EligibleFn<'a>,
-    list: Option<&'a Vec<lift::Lifted<'a>>>,
-    fns: &HashMap<String, &[Param]>,
-    globals: &module_globals::ModuleGlobals,
-    lifted_calls: &mut lift::LiftedCalls,
-) -> Elig {
-    let Some(list) = list else {
-        eligible.push(e);
-        return Ok(());
-    };
-    let mut inner = Vec::new();
-    for l in list {
-        body_eligible(l.body, &mut EligScope::new(&l.params, l.body, fns, globals))
-            .and_then(|()| elig_if(!ann_has_intersection(&l.params, l.return_type), || "an `Intersection[..]` annotation".to_string()))
-            .map_err(|why| format!("its nested `fn` '{}' is not compiled: {why}", l.name))?;
-        inner.push(EligibleFn {
-            symbol: l.symbol.clone(),
-            orig_name: l.name,
-            class_name: None,
-            params: &l.params,
-            return_type: l.return_type,
-            body: l.body,
-            is_gen: false,
-            internal: true,
-        });
-    }
-    let calls: HashMap<String, (String, Vec<String>)> =
-        list.iter().map(|l| (l.name.to_string(), (l.symbol.clone(), l.captures.clone()))).collect();
-    for l in list {
-        // 持ち上げた `fn` の中の再帰
-        let own = calls.get(l.name).cloned().into_iter().map(|c| (l.name.to_string(), c)).collect();
-        lifted_calls.insert(l.symbol.clone(), own);
-    }
-    lifted_calls.insert(e.symbol.clone(), calls);
+/// 外の関数 `e` と、その中の機械語にする入れ子の関数（`frame`・2-24・5-5）を対象に足す。
+fn push_with_nested<'a>(eligible: &mut Vec<EligibleFn<'a>>, e: EligibleFn<'a>, frame: Option<&'a lift::Frame<'a>>, tables: &mut cells::Tables) {
+    let (symbol, params) = (e.symbol.clone(), e.params);
     eligible.push(e);
-    eligible.extend(inner);
-    Ok(())
+    if frame.is_some() {
+        tables.add(&symbol, params, frame, eligible);
+    }
 }
 
-fn ann_has_intersection(params: &[crate::ast::Param], return_type: Option<&str>) -> bool {
-    params.iter().any(|p| {
-        p.type_ann.as_deref().is_some_and(|ann| ann.contains("Intersection["))
-    }) || return_type.is_some_and(|ann| ann.contains("Intersection["))
+/// 関数か最上位の文 `outer` の中で定義する関数の結果（5-5）を、中の関数の中まで `report` に足す。
+///
+/// 例: `fn f(): fn g(): ..` の `g` は `f.<locals>.g`
+fn report_nested(outer: &str, frame: Option<&lift::Frame>, report: &mut Vec<FnStatus>) {
+    for d in frame.map_or(&[][..], |f| &f.defs) {
+        let name = format!("{outer}.<locals>.{}", d.name);
+        let outcome = match &d.why {
+            None => FnOutcome::NestedNative,
+            Some(why) => FnOutcome::NestedInterpreted(why.clone()),
+        };
+        report.push(FnStatus { name: name.clone(), outcome });
+        report_nested(&name, d.frame.as_deref(), report);
+    }
+}
+
+/// 仮引数か戻り値の形で対象から外すなら、その理由。
+fn sig_eligible(params: &[Param], return_type: Option<&str>) -> Elig {
+    let mut anns = params.iter().filter_map(|p| p.type_ann.as_deref()).chain(return_type);
+    elig_if(!anns.any(|ann| ann.contains("Intersection[")), || "an `Intersection[..]` annotation".to_string())?;
+    // 注釈は要素の型で、値は列か `None`（機械語の入口は注釈の型で受け取る）。本体で読む形（`local::args`）も対象外
+    elig_if(!params.iter().any(|p| p.variadic), || "a variadic parameter (`...`)".to_string())
 }
 
 /// モジュールの LLVM IR テキストとエクスポート関数一覧を生成する。
@@ -1947,7 +1964,7 @@ fn mangle_ir_symbols<'s>(ir: String, symbols: impl Iterator<Item = &'s str>) -> 
 ///
 /// `class_name` が `Some` ならメソッド（シンボルを [`method_symbol`] でクラス修飾する）、
 /// `None` なら最上位関数。対象でなければ、数える関数なら結果（[`FnOutcome`]・5-1）、数えないもの（`FnDef`/`GenDef` 以外・抽象メソッド）は `None`。
-/// `lift_why` は入れ子の `fn` を持ち上げられなかった理由（[`lift::lift_nested_fns`]）。
+/// `frame` は中の入れ子の関数・`static mut` の解析（[`lift::analyze`]・関数ごと VM に残すなら、その理由）。
 ///
 /// ⚠⚠ **#82 以前はこの判定が 4 箇所に手書きされていた**
 /// （最上位 × クラス本体 の 2 通り × `fn` / `gen` の 2 通り）。
@@ -1962,8 +1979,7 @@ fn eligible_fn<'a>(
     class_name: Option<&str>,
     fns: &HashMap<String, &[Param]>,
     globals: &module_globals::ModuleGlobals,
-    lifted: &HashSet<&'a str>,
-    lift_why: Option<&'a str>,
+    frame: Result<Option<&'a lift::Frame<'a>>, &'a str>,
 ) -> Result<EligibleFn<'a>, Option<FnOutcome>> {
     let symbolize = |name: &str| match class_name {
         Some(c) => method_symbol(c, name),
@@ -1985,13 +2001,8 @@ fn eligible_fn<'a>(
             if !decorators.is_empty() {
                 return Err(why("it has a decorator (`@`)".to_string()));
             }
-            let mut sc = EligScope::new(params, body, fns, globals);
-            sc.lifted = lifted.clone();
-            sc.lift_why = lift_why;
-            body_eligible(body, &mut sc).map_err(why)?;
-            if ann_has_intersection(params, return_type.as_deref()) {
-                return Err(why("an `Intersection[..]` annotation".to_string()));
-            }
+            body_eligible(body, &mut EligScope::new(params, body, fns, globals).with_frame(frame)).map_err(why)?;
+            sig_eligible(params, return_type.as_deref()).map_err(why)?;
             Ok(EligibleFn {
                 symbol: symbolize(name),
                 orig_name: name,
@@ -2008,9 +2019,7 @@ fn eligible_fn<'a>(
                 return Err(Some(FnOutcome::Template));
             }
             body_eligible_gen(body, &mut EligScope::new(params, body, fns, globals)).map_err(why)?;
-            if ann_has_intersection(params, None) {
-                return Err(why("an `Intersection[..]` annotation".to_string()));
-            }
+            sig_eligible(params, None).map_err(why)?;
             Ok(EligibleFn {
                 symbol: symbolize(name),
                 orig_name: name,
@@ -2137,7 +2146,22 @@ pub fn generate_llvm_module_of_file(
 
 /// [`generate_llvm_module`] の本体。`owned_test` は試験用のフラグ（object_memory_plan.md 3-9・`owned.rs`）: 真なら `let` / `mut` のオブジェクトを
 /// 持っているポインタでも持ち、後始末の経路を通す（動作は変えない）。偽なら生成 IR はフラグを入れる前と同じ。
-fn generate_llvm_module_with<'s>(
+fn generate_llvm_module_with(
+    stmts: &[Stmt],
+    annotations: &AstAnnotations,
+    owned_test: bool,
+    src_file: &str,
+    report: &mut Vec<FnStatus>,
+) -> Option<(String, Vec<FnExport>)> {
+    // `for mut` は先に書き直しておく（full_compile_plan.md 5-5・`for_mut.rs`）
+    match for_mut::lower(stmts) {
+        Some(lowered) => generate_lowered(&lowered, annotations, owned_test, src_file, report),
+        None => generate_lowered(stmts, annotations, owned_test, src_file, report),
+    }
+}
+
+/// `for mut` を書き直した後の [`generate_llvm_module_with`]。
+fn generate_lowered<'s>(
     stmts: &'s [Stmt],
     annotations: &AstAnnotations,
     owned_test: bool,
@@ -2153,10 +2177,27 @@ fn generate_llvm_module_with<'s>(
     let globals = std::rc::Rc::new(module_globals::ModuleGlobals::new(stmts, annotations));
     let vm_only = vm_only::VmOnly::new(stmts, annotations, &plain_fns);
     let dispatch = std::rc::Rc::new(expr::dispatch::DispatchTables::new(stmts));
-    // 入れ子の `fn` の持ち上げ（2-24・`lift.rs`）: 先に全部求めておく（下の対象の並びが借りる）
-    let mut lifts: HashMap<*const Stmt, Vec<lift::Lifted>> = HashMap::new();
-    // 持ち上げられなかった理由（5-1・入れ子の `fn` の理由に添える）
-    let mut lift_fail: HashMap<*const Stmt, String> = HashMap::new();
+    // 初期化関数が進める最上位の文（5-3・5-4・`module_init.rs`）: 部分の本体を下の解析と対象の並びが借りるので先に作る
+    let init = module_init::ModuleInit::new(stmts);
+    // 入れ子の定義の番号（5-5・`nested_defs.rs`）。式の部分は写しなので、元の式と同じ順に並べて引く
+    let mut def_index: HashMap<*const Stmt, usize> =
+        crate::nested_defs::nested_defs(stmts).iter().enumerate().map(|(i, d)| (d.stmt as *const Stmt, i)).collect();
+    for (original, copy) in init.copies() {
+        let (from, to) = (crate::nested_defs::nested_defs_in_expr(original), crate::nested_defs::nested_defs(copy));
+        assert_eq!(from.len(), to.len(), "a copy has the same definitions");
+        for (a, b) in from.iter().zip(&to) {
+            let i = def_index[&(a.stmt as *const Stmt)];
+            def_index.insert(b.stmt as *const Stmt, i);
+        }
+    }
+    let check = |params: &[Param], ret: Option<&str>, body: &[Stmt], frame: Option<&lift::Frame>| {
+        body_eligible(body, &mut EligScope::new(params, body, &plain_fns, &globals).with_frame(Ok(frame)))?;
+        sig_eligible(params, ret)?;
+        vm_only.check_body(body)
+    };
+    let env = lift::Env { annotations, index: &def_index, globals: &globals, check: &check };
+    // 入れ子の関数・捕まえられる変数・`static mut` の解析（2-24・5-5・`lift.rs`）: 先に全部求めておく（下の対象の並びが借りる）
+    let mut frames: HashMap<*const Stmt, Result<Option<lift::Frame>, String>> = HashMap::new();
     for s in stmts {
         let fns: Vec<(&Stmt, String)> = match s {
             Stmt::FnDef { name, .. } => vec![(s, name.clone())],
@@ -2171,51 +2212,54 @@ fn generate_llvm_module_with<'s>(
         };
         for (f, symbol) in fns {
             if let Stmt::FnDef { params, body, .. } = f {
-                match lift::lift_nested_fns(&symbol, params, body, annotations) {
-                    Ok(Some(l)) => {
-                        lifts.insert(f as *const Stmt, l);
-                    }
-                    Ok(None) => {}
-                    Err(why) => {
-                        lift_fail.insert(f as *const Stmt, why);
-                    }
-                }
+                frames.insert(f as *const Stmt, lift::analyze(&symbol, params, body, &env));
             }
         }
     }
-    let mut lifted_calls: lift::LiftedCalls = HashMap::new();
-    // 初期化関数が進める最上位の文（5-3・5-4・`module_init.rs`）: 部分の本体を `eligible` が借りるので先に作る
-    let init = module_init::ModuleInit::new(stmts, |body| {
-        body_eligible(body, &mut EligScope::new(&[], body, &plain_fns, &globals)).and_then(|()| vm_only.check_body(body))
-    });
+    // 最上位の文の部分ごとの解析と判定
+    let init_frames: Vec<Result<Option<lift::Frame>, String>> =
+        init.bodies().enumerate().map(|(k, body)| lift::analyze(&module_init::part_symbol(k), &[], body, &env)).collect();
+    let init_ok: Vec<Elig> = init
+        .bodies()
+        .zip(&init_frames)
+        .map(|(body, frame)| {
+            body_eligible(body, &mut EligScope::new(&[], body, &plain_fns, &globals).with_frame(frame_ref(frame)))?;
+            vm_only.check_body(body)
+        })
+        .collect();
+    let mut tables = cells::Tables::default();
     // trait / protocol の仮引数の具体化（3-4 の ⅰ）: 変種の仮引数を持つので `eligible` より先に置く
     let spec_plan: spec::SpecPlan;
     let mut eligible: Vec<EligibleFn> = Vec::new();
-    let lifted_names = |s: &Stmt| -> HashSet<&str> {
-        lifts.get(&(s as *const Stmt)).map(|l| l.iter().map(|x| x.name).collect()).unwrap_or_default()
-    };
     // 関数 1 つを判定し、対象なら `eligible` に足して、結果を `report` に書く（5-1）。`class_name` はメソッドのクラス
     let mut judge = |f: &'s Stmt, class_name: Option<&str>, overloads: &HashSet<&str>, eligible: &mut Vec<_>, report: &mut Vec<FnStatus>| {
         let (Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. }) = f else { return };
-        let key = f as *const Stmt;
-        let outcome = match eligible_fn(f, class_name, &plain_fns, &globals, &lifted_names(f), lift_fail.get(&key).map(String::as_str)) {
+        // `gen` の中は解析しない（5-7）
+        let frame = frames.get(&(f as *const Stmt)).map_or(Ok(None), frame_ref);
+        let shown = match class_name {
+            Some(c) => format!("{c}.{name}"),
+            None => name.clone(),
+        };
+        let mut nested = Vec::new();
+        let outcome = match eligible_fn(f, class_name, &plain_fns, &globals, frame) {
             Err(None) => return,
             Err(Some(o)) => o,
             Ok(e) => {
                 let checked = elig_if(!overloads.contains(e.orig_name), || format!("it is overloaded ('{name}' is defined more than once)"))
-                    .and_then(|()| vm_only.check(&e))
-                    .and_then(|()| push_with_lifted(eligible, e, lifts.get(&key), &plain_fns, &globals, &mut lifted_calls));
+                    .and_then(|()| vm_only.check(&e));
                 match checked {
-                    Ok(()) => FnOutcome::Native,
+                    Ok(()) => {
+                        let frame = frame.unwrap_or_default();
+                        report_nested(&shown, frame, &mut nested);
+                        push_with_nested(eligible, e, frame, &mut tables);
+                        FnOutcome::Native
+                    }
                     Err(why) => FnOutcome::Interpreted(why),
                 }
             }
         };
-        let name = match class_name {
-            Some(c) => format!("{c}.{name}"),
-            None => name.clone(),
-        };
-        report.push(FnStatus { name, outcome });
+        report.push(FnStatus { name: shown, outcome });
+        report.append(&mut nested);
     };
     for s in stmts {
         match s {
@@ -2258,11 +2302,17 @@ fn generate_llvm_module_with<'s>(
         }
     }
 
-    init.report(report);
+    init.report(&init_ok, &init_frames, report);
     if eligible.is_empty() && init.is_empty() {
         return None;
     }
-    eligible.extend(init.eligible_fns());
+    for (k, e) in init.eligible_fns(&init_ok) {
+        push_with_nested(&mut eligible, e, init_frames[k].as_ref().ok().and_then(Option::as_ref), &mut tables);
+    }
+    let cells::Tables { calls: lifted_calls, frames: cell_frames, rows: closure_rows } = tables;
+    let cell_frames = std::rc::Rc::new(cell_frames);
+    // セルか関数の値を持つ関数は、仮引数を受け取る形を変えない（下の候補の判定は、入れ子の関数の中の使い方を見ない）
+    let plain_frame = |f: &&EligibleFn| !cell_frames.contains_key(&f.symbol);
     // `len(f(..))` と書かれた `str` を返す関数の `$len` の変種（object_memory_plan.md 3-1 の ⅴ の ⑤）
     let len_fns = len_variant::len_variants(&eligible, &lifted_calls);
     eligible.extend(len_fns);
@@ -2386,6 +2436,7 @@ fn generate_llvm_module_with<'s>(
 
     // fast_fns: symbols that will get a _fast variant (have at least one flattened class param).
     let fast_fns: HashSet<String> = eligible.iter()
+        .filter(plain_frame)
         .filter(|f| !f.is_gen && !len_variant::is_len_variant(&f.symbol) && fn_sigs[&f.symbol].fast_flat.iter().any(Option::is_some))
         .map(|f| f.symbol.clone())
         .collect();
@@ -2397,6 +2448,7 @@ fn generate_llvm_module_with<'s>(
     // 関数を外して作り直す（呼ぶ側が無い `@X_blk` を呼ばないように）。外すと呼ぶ側の高速パスが消えるだけで、積む箇所の
     // 数は変わらない（低速パスは今までの呼び出しそのもの）ので、`pushing` の不動点とぶつからない。
     let blk_sigs: HashMap<String, BlkSig> = eligible.iter()
+        .filter(plain_frame)
         .filter(|f| !len_variant::is_len_variant(&f.symbol))
         .filter_map(|f| blk_sig_of(f, &raw_classes, &slot_classes).map(|s| (f.symbol.clone(), s)))
         .collect();
@@ -2454,6 +2506,7 @@ fn generate_llvm_module_with<'s>(
         ctx.plain_methods = plain_methods.clone();
         ctx.dispatch = dispatch.clone();
         ctx.lifted_calls = std::rc::Rc::new(lifted_calls.clone());
+        ctx.frames = cell_frames.clone();
         ctx.spec_calls = spec_calls.clone();
         ctx.spec_dispatch = spec_dispatch.clone();
         ctx.blk_sigs = blk_sigs.clone();
@@ -2462,6 +2515,7 @@ fn generate_llvm_module_with<'s>(
         ctx.pinned_safe = pinned_safe.clone();
         ctx.self_block_fns = eligible
             .iter()
+            .filter(plain_frame)
             .filter(|f| !f.is_gen && f.params.first().is_some_and(|p| p.name == "self"))
             .filter(|f| f.class_name.as_deref().is_some_and(|c| ctx.block_readable_class(c)))
             .map(|f| f.symbol.clone())
@@ -2470,6 +2524,7 @@ fn generate_llvm_module_with<'s>(
             .get_or_insert_with(|| {
                 eligible
                     .iter()
+                    .filter(plain_frame)
                     .filter(|f| !f.is_gen && self_zero::zero_self_candidate(f.params, f.body, ctx.self_block_fns.contains(&f.symbol)))
                     .map(|f| f.symbol.clone())
                     .collect()
@@ -2479,6 +2534,7 @@ fn generate_llvm_module_with<'s>(
         // `return g(..)` で同じ形の関数を返す関数も含める（3-10 の ⅹ・最大の不動点）
         let own_cands = eligible
             .iter()
+            .filter(plain_frame)
             // メソッドも（3-10 の ⅻ・`__init__` は戻り値の注釈がクラスでないので外れる）
             .filter(|f| !f.is_gen && !len_variant::is_len_variant(&f.symbol))
             .filter_map(|f| {
@@ -2489,6 +2545,7 @@ fn generate_llvm_module_with<'s>(
         // ポインタで受け取る `let` 仮引数（3-10 の ⅲ）
         ctx.addr_params = eligible
             .iter()
+            .filter(plain_frame)
             .filter(|f| !f.is_gen)
             .filter_map(|f| {
                 let cls = f.class_name.as_deref();
@@ -2498,7 +2555,7 @@ fn generate_llvm_module_with<'s>(
             .collect();
         // ポインタで受け取る数の `list` の `mut` 仮引数（3-11 の ⅲ・自由関数だけ）: 値は注釈（`list[float]` / `list[int]`）。呼ぶ側は `mut` のポインタで持つ
         // 数の `list` のローカルを写さずに渡す（共有）
-        for f in eligible.iter().filter(|f| !f.is_gen && f.class_name.is_none()) {
+        for f in eligible.iter().filter(plain_frame).filter(|f| !f.is_gen && f.class_name.is_none()) {
             let cands = ctx.addr_list_param_candidates(f.params, f.body);
             for (i, p) in f.params.iter().enumerate() {
                 if !p.mutable || !cands.contains_key(&p.name) {
@@ -2510,7 +2567,7 @@ fn generate_llvm_module_with<'s>(
         }
         // ポインタで受け取る `str` の仮引数（3-13 の ⅱ）: 値は `str`。呼ぶ側はポインタで持つ `str` のローカル・仮引数の領域を渡す。メソッドも
         // （3-24 の ⅸ・VM から呼ぶ入口 `_tlv` は引数の配列のボックスのポインタを領域として渡す）
-        for f in eligible.iter().filter(|f| !f.is_gen) {
+        for f in eligible.iter().filter(plain_frame).filter(|f| !f.is_gen) {
             let cands = ctx.str_param_candidates(f.params, f.body, f.class_name.as_deref());
             for (i, p) in f.params.iter().enumerate() {
                 if !cands.contains(&p.name) {
@@ -2523,6 +2580,7 @@ fn generate_llvm_module_with<'s>(
         // `str` を呼ぶ側の領域へ書く自由関数（3-13 の ⅲ）。ポインタで受け取る `str` の仮引数（ローカルの候補が使う）を決めた後で
         let str_fns: Vec<(String, &[crate::ast::Param], &[Stmt], Option<&str>)> = eligible
             .iter()
+            .filter(plain_frame)
             .filter(|f| !f.is_gen && f.class_name.is_none() && !len_variant::is_len_variant(&f.symbol))
             .map(|f| (f.symbol.clone(), f.params, f.body, f.return_type))
             .collect();
@@ -2619,6 +2677,7 @@ fn generate_llvm_module_with<'s>(
     // 本体がコールバックを要した場合は生成を破棄し、その関数を typed 集合から外して
     // 呼び出し元も含め再コンパイルする（fixpoint）。
     let typed_candidates: Vec<&EligibleFn> = eligible.iter()
+        .filter(plain_frame)
         .filter(|f| {
             f.class_name.is_none()
                 && !f.is_gen
@@ -2703,7 +2762,8 @@ fn generate_llvm_module_with<'s>(
 
     // モジュールのクラスの型記述子（3-19 の ⅲ）。名前の文字列は `str_globals` に入るので、それより先に作る
     let class_descs = class_descs::class_descs_ir(&mut ctx, cfg!(target_os = "windows"));
-    let init_ir = init.body_ir(|label| ctx.str_const(label.as_bytes()), cfg!(target_os = "windows"));
+    let closures_ir = cells::rows_ir(&closure_rows, |n| ctx.str_const(n.as_bytes()), cfg!(target_os = "windows"));
+    let init_ir = init.body_ir(&init_ok, |label| ctx.str_const(label.as_bytes()), cfg!(target_os = "windows"));
     let global_names: Vec<(String, usize)> = globals.names().iter().map(|n| (ctx.str_const(n.as_bytes()), n.len())).collect();
 
     let mut module = String::new();
@@ -2712,6 +2772,7 @@ fn generate_llvm_module_with<'s>(
     module.push_str(&class_descs);
     module.push_str(&src_names::src_names_ir(&ctx.src_names, cfg!(target_os = "windows")));
     module.push_str(&globals.table_ir(&global_names, cfg!(target_os = "windows")));
+    module.push_str(&closures_ir);
     module.push_str(&ctx.fn_defs);
     module.push_str(&init_ir);
     // 確保と解放の関数（3-23）は `str` のボックスを放す `@_ar_text_drop`（`text_ops`）を使うので、先に求める
@@ -2749,6 +2810,8 @@ use blk::{blk_sig_of, merge_blk_reqs, BlkChildReq, BlkSig};
 mod call_args;
 mod context;
 mod lift;
+mod cells;
+mod for_mut;
 mod len_variant;
 mod text_ops;
 mod heap_ops;
@@ -2805,6 +2868,11 @@ mod owned_tests;
 // trait / protocol の仮引数の具体化（object_memory_plan.md 3-4 の ⅰ・`spec.rs`）
 #[cfg(test)]
 mod spec_tests;
+
+/// 解析の結果 `frame`（[`lift::analyze`]）の借りた形。
+fn frame_ref<'f, 'a>(frame: &'f Result<Option<lift::Frame<'a>>, String>) -> Result<Option<&'f lift::Frame<'a>>, &'f str> {
+    frame.as_ref().map(Option::as_ref).map_err(String::as_str)
+}
 
 /// 写さない値のリテラル（数・文字列・真偽・`None`・数の符号反転）か（実行時の `Interpreter::is_plain_scalar` の静的なコピー・3-11 の ⅵ）。
 fn plain_literal(e: &Expr) -> bool {

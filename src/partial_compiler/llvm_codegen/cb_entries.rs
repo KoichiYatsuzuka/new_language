@@ -225,6 +225,17 @@ table_entries! {
     CB_MODULE_STMT = module_stmt;
     /// 外部言語の関数なら戻り値を照合する、関数の値の呼び出し（同 5-4・`call_fn_checked`）
     CB_CALL_FN_CHECKED = call_fn_checked;
+    /// 捕まえた `mut` の変数のセルを作る（同 5-5・`cell_new`）・値を代入する（`store_cell`）
+    CB_CELL_NEW = cell_new;
+    CB_STORE_CELL = store_cell;
+    /// 捕まえた変数の今の値のハンドル（同 5-5・`cell_handle`）
+    CB_CELL_HANDLE = cell_handle;
+    /// `static mut` のセルを引く（同 5-5・`static_cell`。まだ無ければ空）・初期値で作る（`static_create`）
+    CB_STATIC_CELL = static_cell;
+    CB_STATIC_CREATE = static_create;
+    /// 入れ子の関数の値を作る（同 5-5・`make_fn`）・続けて定義した組を繋ぐ（`link_fns`）
+    CB_MAKE_FN = make_fn;
+    CB_LINK_FNS = link_fns;
 }
 
 table_entries! {
@@ -306,6 +317,8 @@ table_entries! {
     CB_COLL_LEN_AT = coll_len_at;
     /// (枠の箇所 `ArRaiseSite`) → 積まれたエラーのエラースタックへ枠を足す（object_memory_plan.md 4-2 の ⅰ・[`GenCtx::push_frame_at`]）
     CB_PUSH_FRAME = push_frame;
+    /// (捕まえた `mut` の変数のセルか空) → 持っている参照を手放す（full_compile_plan.md 5-5）
+    CB_CELL_DROP = cell_drop;
 }
 
 /// 実行時の表（`ArRuntime`・object_memory_plan.md D-18・3-18）のエントリの通し番号の基。生成コードのエントリの番号は 1 つの番号の配列で、
@@ -415,6 +428,7 @@ pub(super) fn cb_fail(field: usize) -> CbFail {
             | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_TAGGED_HANDLE | CB_HANDLE_TAGGED | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
             // 止まった理由は初期化関数の引数の先（`ModuleRun`）が持ち、スレッドの状態には積まない（full_compile_plan.md 5-3）
             | CB_MODULE_STMT
+            | CB_CELL_NEW | CB_CELL_DROP | CB_CELL_HANDLE | CB_STATIC_CELL | CB_LINK_FNS
             // 部分が定数・数・`str` のスロットや領域だけの連結（3-13 の ⅰ・文字列でない値が来ない）
             | CB_STR_CONCAT_INTO
             // 前の値を捨てるだけ（3-21 の ⅷ）
@@ -441,8 +455,8 @@ pub(super) fn cb_fail(field: usize) -> CbFail {
             | CB_COND_BINOP | CB_IS_TYPE_IC | CB_LIST_PUSH | CB_LIST_PUSH_NUM | CB_CONTAINS_KEY | CB_EQ_ENUM_MEMBER | CB_ASSIGN_ATTR_FRESH
             | CB_SET_ITEM | CB_UNPACK | CB_SET_SLICE | CB_INIT_SLOTS | CB_LIST_PUSH_NUM_AT | CB_LIST_PUSH_AT | CB_INIT_SLOTS_AT | CB_LIST_PUSH_OWNED
             | CB_STR_CONCAT_INTO_H | CB_STR_BORROW | CB_STR_CHAR_INTO_H | CB_SET_ADD_NUM | CB_PUSH_TEXT | CB_STR_CHAR_INTO | CB_TAGGED_OF
-            | CB_DICT_PUT_AT | CB_SET_ADD_AT | CB_STORE_GLOBAL | CB_FREEZE_GLOBAL => Flag,
-        CB_MAKE_DICT | CB_BINOP | CB_UNOP | CB_CALL_FN | CB_CALL_FN_LET | CB_CALL_FN_CHECKED | CB_SUBSCRIPT | CB_CALL_BUILTIN | CB_GET_TRAIT_ATTR
+            | CB_DICT_PUT_AT | CB_SET_ADD_AT | CB_STORE_GLOBAL | CB_STORE_CELL | CB_FREEZE_GLOBAL => Flag,
+        CB_MAKE_FN | CB_MAKE_DICT | CB_BINOP | CB_UNOP | CB_CALL_FN | CB_CALL_FN_LET | CB_CALL_FN_CHECKED | CB_SUBSCRIPT | CB_CALL_BUILTIN | CB_GET_TRAIT_ATTR
             | CB_BIND_VALUE | CB_LET_FROM_NAME | CB_GET_ATTR_IC | CB_CONSTRUCT | CB_LEN | CB_CONSTRUCT_IC | CB_CALL_METHOD_IC | CB_COPY_FRESH
             | CB_BORROW_OR_COPY | CB_ITER_NEXT_AT | CB_CALL_FAST_BUILTIN | CB_GET_GLOBAL_IC | CB_CALL_METHOD_FAST | CB_STR_CONCAT | CB_SUBSCRIPT_KEY
             | CB_ENUM_MEMBER_IC | CB_CONSTRUCT_ARGS | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ | CB_CALL_METHOD_FAST_LIT | CB_CHECK_PY_ATTR | CB_MAKE_SEQ_OF
@@ -452,7 +466,7 @@ pub(super) fn cb_fail(field: usize) -> CbFail {
         CB_TO_INT | CB_GET_INT_FIELD_IC | CB_EXPECT_RET | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_NUM_OF | CB_GET_GLOBAL_NUM | CB_SUBSCRIPT_LIT_NUM
             | CB_INT_OF_TEXT => Num,
         CB_TO_FLOAT | CB_GET_FLOAT_FIELD_IC => Float,
-        CB_COPY_NUM_LIST | CB_GLOBALS_BLOCK => Addr,
+        CB_COPY_NUM_LIST | CB_GLOBALS_BLOCK | CB_STATIC_CREATE => Addr,
         other => unreachable!("generated code does not call callback {other}"),
     }
 }
@@ -474,6 +488,14 @@ pub(super) fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_CALL_FN_CHECKED => ("i64",  "i64, ptr, i32, i32, ptr, i32"),
         CB_GLOBALS_BLOCK => ("ptr",    "ptr"),
         CB_STORE_GLOBAL  => ("i32",    "ptr, ptr, i32, i64, i64, i32"),
+        CB_CELL_NEW      => ("ptr",    "i64"),
+        CB_CELL_DROP     => ("void",   "ptr"),
+        CB_CELL_HANDLE   => ("i64",    "ptr"),
+        CB_STORE_CELL    => ("i32",    "ptr, i64, i64, i32"),
+        CB_STATIC_CELL   => ("ptr",    "ptr, i32, i32, i32"),
+        CB_STATIC_CREATE => ("ptr",    "ptr, i32, i32, i32, i64"),
+        CB_MAKE_FN       => ("i64",    "ptr, ptr, i32, i64"),
+        CB_LINK_FNS      => ("void",   "ptr, i32"),
         CB_FREEZE_GLOBAL => ("i32",    "ptr, i32"),
         CB_MODULE_STMT   => ("i32",    "ptr, i32, ptr, i32, ptr, i32"),
         CB_SUBSCRIPT     => ("i64",    "i64, i64"),

@@ -539,8 +539,13 @@ impl Interpreter {
             .then(crate::interpreter::tw_stats::ModuleBodyGuard::new);
         let module_globals = crate::interpreter::resolver::toplevel_declared_globals(body);
         #[cfg(feature = "native")]
-        let native = dll.map(|d| self.begin_native_defs(d));
-        let result = self.run_module_body(body, &module_globals, "module initialization", module);
+        let (native, bound) = match dll.map(|d| self.begin_native_defs(d, body)).transpose() {
+            Ok(descs) => (descs, Ok(())),
+            Err(e) => (None, Err(e)),
+        };
+        #[cfg(not(feature = "native"))]
+        let bound = Ok(());
+        let result = bound.and_then(|()| self.run_module_body(body, &module_globals, "module initialization", module));
         #[cfg(feature = "native")]
         let native = native.map(|descs| self.end_native_defs(descs));
         // ⚠ モジュールの中の import で束縛した名前も名前空間のメンバー（再エクスポート・CPython 準拠）。
@@ -919,6 +924,7 @@ impl Interpreter {
             let init_fn = Rc::new(FnValue {
                 native: Default::default(),
                 capture_plan: Default::default(),
+                closure: None,
                 globals: self.cur_globals,
                 owner_class: None,
                 name: "__init__".to_string(),

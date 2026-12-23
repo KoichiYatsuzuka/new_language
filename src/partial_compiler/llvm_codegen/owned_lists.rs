@@ -415,7 +415,7 @@ impl<'a> GenCtx<'a> {
     /// `name(..)`（位置引数だけ）が、生成コードがクラスの生成として出す呼び出しか（`gen_call` の `construct`・3-7 の ③）。
     pub(super) fn is_module_construct(&self, name: &str) -> bool {
         self.all_class_fields.contains_key(name)
-            && !self.locals.contains_key(name)
+            && !self.is_local(name)
             && !crate::vm::compiler::VM_BUILTIN_NAMES.contains(&name)
     }
 

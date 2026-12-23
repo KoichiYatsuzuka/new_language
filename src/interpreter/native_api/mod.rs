@@ -771,6 +771,21 @@ pub fn exit_native_call(result_h: i64, is_outermost: bool) -> Value {
     })
 }
 
+/// 入口（[`call_tl_entry`]）の結果 `result_h` を値かエラーにして、呼び出しを抜ける（[`exit_native_call`] / [`abort_native_call`]）。
+pub(crate) fn take_tl_result(result_h: i64, is_outermost: bool) -> Result<Value, String> {
+    let error = take_error().or_else(|| {
+        // 状態が例外なのにエラーが積まれていない（生成コードの誤り）。フラグの値を値として返さない
+        (result_h == TL_EXCEPTION).then(|| "NativeError: CB_RAISE called but no pending raise".to_string())
+    });
+    match error {
+        Some(e) => {
+            abort_native_call(is_outermost);
+            Err(e)
+        }
+        None => Ok(exit_native_call(result_h, is_outermost)),
+    }
+}
+
 /// ネイティブ関数呼び出しをエラー終了する（値を返さずクリーンアップのみ）。
 pub fn abort_native_call(is_outermost: bool) {
     with_state(|s| leave_native_call(&mut s.borrow_mut(), is_outermost))
@@ -1090,7 +1105,7 @@ pub fn try_dispatch_native_method_evaled(
     if decl.params.first().is_none_or(|p| p.name != "self") {
         return None;
     }
-    let mut vals = match interp.bind_native_args(method_name, &decl.params, decl.globals, evaled, Some(obj), recv_mut) {
+    let mut vals = match interp.bind_native_args(method_name, &decl.params, decl.globals, evaled, Some(obj), recv_mut, None) {
         Ok(v) => v,
         Err(e) => return Some(Err(e)),
     };
@@ -1613,6 +1628,23 @@ pub struct ArCallbacks {
     /// (関数のハンドル, 引数のハンドルの配列, 個数, `mut` の引数の印, 情報 `表示名 \x1f 宣言型 \x1f 位置`, 長さ) → 結果のハンドル。`call_fn_let`
     /// と同じで、値が外部言語の関数なら戻り値を宣言型と照合する（VM の `call_value_evaled` と同じ `check_ffi_return`）
     pub call_fn_checked: extern "C" fn(i64, *const i64, i32, u32, *const u8, i32) -> i64,
+
+    // ── 捕まえた `mut` の変数のセルと `static mut`（full_compile_plan.md 5-5・`callbacks/closures.rs`） ──
+    /// (値のハンドル) → 新しいセルの中の値（`Value`）のポインタ（参照は生成コードが 1 つ持つ）
+    pub cell_new: extern "C" fn(i64) -> *mut u64,
+    /// (セルの中の値のポインタ, 値のハンドル, 式を評価する前のアリーナの高さ, 作りたての値か) → 代入（`store_global` と同じ）
+    pub store_cell: extern "C" fn(*mut u64, i64, i64, i32) -> i32,
+    /// (セルの中の値のポインタ) → 今の値のハンドル（参照を 1 つ足す）
+    pub cell_handle: extern "C" fn(*const Value) -> i64,
+    /// (ファイル名, 長さ, 行, 列) → その `static mut` のセルの中の値のポインタ。まだ無ければ空
+    pub static_cell: extern "C" fn(*const u8, i32, i32, i32) -> *mut u64,
+    /// (ファイル名, 長さ, 行, 列, 初期値のハンドル) → 作ったセルの中の値のポインタ
+    pub static_create: extern "C" fn(*const u8, i32, i32, i32, i64) -> *mut u64,
+    /// (定義の行, 捕まえた値の配列, 個数, 多重定義の相手のハンドルか -1) → 作った入れ子の関数の値のハンドル。配列の要素は、値ならハンドル、
+    /// セルなら中の値のポインタ、自分の名前・組の相手なら 0
+    pub make_fn: extern "C" fn(*const callbacks::closures::ClosureRow, *const i64, i32, i64) -> i64,
+    /// (続けて定義した組のメンバーのハンドルの配列, 個数) → 組を繋ぐ（ハンドルの指す値をその場で直す）
+    pub link_fns: extern "C" fn(*const i64, i32),
 }
 
 /// `call_method_fast_lit` の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く
@@ -1768,6 +1800,8 @@ pub struct ArRuntime {
     /// 例外がこのフレームを伝わるとき（直接呼んだ関数が状態 1 を返した・演算のエラーを積んだ）に、戻る前か `except` へ飛ぶ前に 1 度呼ぶ
     /// （VM がフレームを抜けるときに呼んだ側の枠を足すのと同じ・object_memory_plan.md 4-2 の ⅰ）。何も積まれていなければ何もしない。
     pub push_frame: extern "C" fn(*const ArRaiseSite),
+    /// (捕まえた `mut` の変数のセルの中の値のポインタか空) → 生成コードが持つ参照を手放す（full_compile_plan.md 5-5・表の `cell_new` が作る）。
+    pub cell_drop: extern "C" fn(*mut u64),
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の表の `raise_at` の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md
@@ -1811,7 +1845,7 @@ pub struct AttrBlockReq {
 mod arena_store;
 use arena_store::Arena;
 pub(crate) use arena_store::{is_pinned, PINNED_BASE, PINNED_SLOTS};
-mod callbacks;
+pub(crate) mod callbacks;
 pub(crate) use callbacks::relay::{relay_entry, relay_source, ArRelay};
 
 #[cfg(test)]

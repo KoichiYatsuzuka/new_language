@@ -482,11 +482,8 @@ impl<'a> GenCtx<'a> {
 
     /// `func` が、今の関数から持ち上げた入れ子の `fn` の呼び名なら、そのシンボルと捕まえた名前（2-24・`lift.rs`）。
     pub(in crate::partial_compiler::llvm_codegen) fn lifted_call(&self, func: &Expr) -> Option<(String, Vec<String>)> {
-        let name = ident_name(func)?;
-        if self.locals.contains_key(name) {
-            return None;
-        }
-        self.lifted_calls.get(&self.lift_fn)?.get(name).cloned()
+        // ⚠ 値としても使う関数は同じ名前のローカルも持つが、同じ関数なので直接呼ぶ（表にあるのは、ほかの束縛の無い名前だけ・`lift.rs`）
+        self.lifted_calls.get(&self.lift_fn)?.get(ident_name(func)?).cloned()
     }
 
     /// 自由関数の直接呼び出し `f(..)`（`func` は `f` の式）が、trait / protocol の仮引数を具体化した変種を呼ぶなら、そのシンボル
@@ -527,7 +524,7 @@ impl<'a> GenCtx<'a> {
     /// 直接呼び出しに落とすと**別のものを呼ぶ**。
     /// ⚠ #64 以前はこの 2 条件が `gen_call_expr` と `gen_call` に**計 4 箇所**書かれていた。
     fn is_module_fn(&self, name: &str) -> bool {
-        self.module_fns.contains(name) && !self.locals.contains_key(name)
+        self.module_fns.contains(name) && !self.is_local(name)
     }
 
     /// `sym` をモジュール内の直接呼び出し（`_impl` / `_fast`）で呼べるか（1-13・§0.3 ⑰）: モジュールの関数で、

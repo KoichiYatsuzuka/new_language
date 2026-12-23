@@ -228,7 +228,7 @@ let r = plain(1) * 100 + decorated(1) * 10 + C(1).get()
 
     let (stmts, mut interp) = prepare(src).unwrap();
     interp
-        .begin_entry_native("entry_native", crate::partial_compiler::ModuleNative { payload, file: Some("entry_native.ar".to_string()) })
+        .begin_entry_native("entry_native", crate::partial_compiler::ModuleNative { payload, file: Some("entry_native.ar".to_string()) }, &stmts)
         .unwrap();
     for stmt in &stmts {
         interp.exec(stmt).unwrap();
@@ -251,9 +251,9 @@ fn a_standalone_entry_stops_when_its_dll_cannot_be_loaded() {
         file: Some("broken.ar".to_string()),
     };
     let (_, mut interp) = prepare("let x = 1\n").unwrap();
-    assert_eq!(interp.begin_entry_native("broken", broken()), Ok(()));
+    assert_eq!(interp.begin_entry_native("broken", broken(), &[]), Ok(()));
     interp.native_required = true;
-    let e = interp.begin_entry_native("broken", broken()).unwrap_err();
+    let e = interp.begin_entry_native("broken", broken(), &[]).unwrap_err();
     // Windows はメモリから読み込む（full_compile_plan.md 4-3）。ほかはファイルから
     let why = if cfg!(windows) { "cannot load from memory: not a DLL (no MZ header)" } else { "libloading:" };
     assert!(e.starts_with(&format!("NativeLoadError: cannot load the compiled code of 'broken.ar': {why}")), "{e}");

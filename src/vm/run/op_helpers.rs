@@ -280,7 +280,7 @@ pub(super) fn make_fn(
             cell_captured,
             d.qualname.clone(),
         );
-        add_capture_markers(&mut buf[slot], markers);
+        buf[slot].add_capture_markers(markers);
         if let Some(first) = d.group_first {
             link_fn_group(chunk, buf, base, first, d.group.len());
         }
@@ -298,28 +298,11 @@ pub(super) fn make_fn(
         // #30: 実体ごとに再コンパイルせず、定義サイトの器を全実体で共有する。
         Some(d.compiled.clone()),
         d.qualname.clone(),
+        None,
     );
-    add_capture_markers(&mut buf[slot], markers);
+    buf[slot].add_capture_markers(markers);
     if let Some(first) = d.group_first {
         link_fn_group(chunk, buf, base, first, d.group.len());
-    }
-}
-
-/// 作ったばかりの入れ子の関数の値の `captured_env` に、自分・組の相手のフラグを足す（name_scope_plan.md の 3-3）。
-///
-/// ⚠ 作ったばかりで他に持ち主がいない（`Rc::get_mut` が通る）。同じ名前の関数と合成されて多重定義
-///   （`OverloadedFn`）になった値には足さない（組の相手・自己再帰は今までどおり見えない）。
-fn add_capture_markers(v: &mut Value, markers: Vec<(String, crate::interpreter::CapturedVar)>) {
-    if markers.is_empty() {
-        return;
-    }
-    let env = match v {
-        Value::Function(rc) => crate::interpreter::PtRef::get_mut(rc).map(|f| &mut f.captured_env),
-        Value::GeneratorFn(rc) => crate::interpreter::PtRef::get_mut(rc).map(|g| &mut g.captured_env),
-        _ => None,
-    };
-    if let Some(env) = env {
-        env.extend(markers);
     }
 }
 
@@ -329,24 +312,10 @@ fn add_capture_markers(v: &mut Value, markers: Vec<(String, crate::interpreter::
 /// ⚠ 組は写しだけを持つので、組 → メンバー → 組 の循環にならない。
 /// ⚠ メンバーが関数の値でない（多重定義に合成された）ときは繋がない（相手は今までどおり見えない）。
 fn link_fn_group(chunk: &Chunk, buf: &mut [Value], base: usize, first: u32, len: usize) {
-    use crate::interpreter::{FnGroup, GroupMember};
-    let slots: Vec<usize> =
-        (0..len).map(|k| base + chunk.fn_defs[first as usize + k].slot as usize).collect();
-    let mut members = Vec::with_capacity(len);
-    for &s in &slots {
-        match &buf[s] {
-            Value::Function(f) => members.push(GroupMember::Fn(Rc::new((**f).clone()))),
-            Value::GeneratorFn(g) => members.push(GroupMember::Gen(Rc::new((**g).clone()))),
-            _ => return,
-        }
-    }
-    let group = Rc::new(FnGroup { members });
-    for &s in &slots {
-        match &mut buf[s] {
-            Value::Function(f) => crate::interpreter::PtRef::make_mut(f).group = Some(group.clone()),
-            Value::GeneratorFn(g) => crate::interpreter::PtRef::make_mut(g).group = Some(group.clone()),
-            _ => {}
-        }
+    let slot = |k: usize| base + chunk.fn_defs[first as usize + k].slot as usize;
+    let Some(group) = crate::interpreter::FnGroup::of((0..len).map(|k| &buf[slot(k)])) else { return };
+    for k in 0..len {
+        group.join(&mut buf[slot(k)]);
     }
 }
 

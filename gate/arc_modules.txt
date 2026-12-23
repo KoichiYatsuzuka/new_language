@@ -94,6 +94,7 @@ native gate/ffi/test_modules/native_math_module.ar
 native gate/ffi/test_modules/native_method_entry_copy_module.ar
 native gate/ffi/test_modules/native_module_globals_module.ar
 native gate/ffi/test_modules/native_nested_fn_module.ar
+native gate/ffi/test_modules/native_closure_module.ar
 native gate/ffi/test_modules/native_new_objects_copy_module.ar
 native gate/ffi/test_modules/native_new_objects_module.ar
 native gate/ffi/test_modules/native_number_builtins_module.ar

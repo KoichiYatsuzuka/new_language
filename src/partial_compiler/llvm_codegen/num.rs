@@ -177,7 +177,7 @@ impl<'a> GenCtx<'a> {
                 // 関数の値（`function[..]->float` の変数・仮引数）と、このモジュールの関数
                 f @ Expr::Ident { name, .. } => {
                     let is_fn_value = matches!(self.static_type(f), Some(InferredType::Function { .. }));
-                    is_fn_value && (self.locals.contains_key(name) || self.fn_sigs.contains_key(name))
+                    is_fn_value && (self.is_local(name) || self.fn_sigs.contains_key(name))
                 }
                 // Arrow のクラス・trait のメソッド、組み込みのコンテナ・文字列のメソッド（外部言語のレシーバは対象外）
                 Expr::Attr { object, .. } => self.builtin_receiver(object) || self.arrow_receiver(object),
@@ -215,7 +215,7 @@ impl<'a> GenCtx<'a> {
             Expr::BinOp { .. } => matches!(self.value_ty(e), Some(InferredType::Str)),
             Expr::Subscript { .. } | Expr::Call { .. } => self.value_ty(e).as_ref().is_some_and(is_plain) && self.sound_source(e),
             Expr::Attr { object, .. } => self.static_type(e).is_some_and(is_plain) && self.arrow_receiver(object),
-            e => ident_name(e).is_some_and(|n| self.locals.contains_key(n)) && matches!(self.static_type(e), Some(InferredType::Str)),
+            e => ident_name(e).is_some_and(|n| self.is_local(n)) && matches!(self.static_type(e), Some(InferredType::Str)),
         }
     }
 
@@ -695,7 +695,7 @@ impl<'a> GenCtx<'a> {
     /// 例: `class Square(Shape)` の `is_type_of_class("Square", "Shape")` は `Some(true)`、`("Square", "Circle")` は `Some(false)`
     pub(super) fn is_type_of_class(&self, class: &str, type_name: &str) -> Option<bool> {
         let t = type_name.trim();
-        if self.locals.contains_key(t) {
+        if self.is_local(t) {
             return None;
         }
         // 数の仮引数: 同じ名前なら真、ほかの組み込みの値の型なら偽（protocol・`object` などは実行時に確かめる）
@@ -811,6 +811,10 @@ impl<'a> GenCtx<'a> {
     /// モジュールも取り込んだ側も型検査が照合する。違う型の値が入っていれば、読むときに `TypeError`（黙って変換しない）。
     pub(super) fn global_num_ty(&self, e: &Expr) -> Option<Ty> {
         let name = ident_name(e)?;
+        // 捕まえた変数・`static mut` は宣言の型だけで決める（絞り込んだ型は、別の関数の代入で変わりうる）
+        if let Some((_, t)) = self.cells.get(name) {
+            return *t;
+        }
         if self.locals.contains_key(name) || !self.top_vars.contains(name) || self.fast_flattened.contains(name) {
             return None;
         }

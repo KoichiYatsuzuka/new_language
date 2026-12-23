@@ -16,6 +16,7 @@ mod construct;
 mod blocks;
 mod owned;
 mod globals;
+pub(crate) mod closures;
 mod module_init;
 pub(crate) mod relay;
 mod status;
@@ -32,6 +33,7 @@ use self::construct::*;
 use self::blocks::*;
 use self::owned::*;
 use self::globals::*;
+use self::closures::*;
 // 数を数のまま受け取る入口へ渡す値の規則（`call_native_method_at`・object_memory_plan.md 3-24 の ⅳ）
 pub(super) use self::convert::{native_float_of, native_int_of};
 
@@ -185,6 +187,13 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     freeze_global: status::freeze_global,
     module_stmt: module_init::ar_module_stmt,
     call_fn_checked: status::call_fn_checked,
+    cell_new: ar_cell_new,
+    store_cell: status::store_cell,
+    cell_handle: ar_cell_handle,
+    static_cell: ar_static_cell,
+    static_create: status::static_create,
+    make_fn: status::make_fn,
+    link_fns: ar_link_fns,
     call_method_fast_lit: status::call_method_fast_lit,
     check_py_attr: status::check_py_attr,
     iter_begin_pinned: status::iter_begin_pinned,
@@ -231,6 +240,7 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     set_add_at: status::set_add_at,
     coll_len_at: status::coll_len_at,
     push_frame: exceptions::ar_push_frame,
+    cell_drop: ar_cell_drop,
 };
 
 /// 実行時の表の `obj_malloc`・`obj_free`（生成コードが直接呼ぶボックスの確保と解放・object_memory_plan.md D-25）。mimalloc を使わないビルドは空（表の経路）。

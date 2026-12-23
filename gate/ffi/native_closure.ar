@@ -1,0 +1,76 @@
+# native_closure.ar — コンパイル済みコードの、値として持つ入れ子の関数・`mut` を捕まえる関数・`static mut`・`for mut`
+# （full_compile_plan.md 5-5・D-12）
+#
+# どれも VM で動かしたときと同じ結果になる（VM 側は gate/lang/functions/closure_*.ar・nested_*.ar・static_scopes.ar・
+# gate/lang/control_flow/for_mut.ar）。捕まえた変数は VM の関数と同じ置き場なので、VM のコードが作った関数とも、タスクとも混ぜて使える。
+import test_modules.native_closure_module as m
+from ..lib.check import check_eq
+
+# `mut` の変数の共有
+check_eq(m.shared(4), [33, 33], "two functions and the outer one share a variable")
+let a = m.counter(0)
+let b = m.counter(10)
+check_eq([a(), a(), b(), a()], [1, 2, 11, 3], "each call of the outer function makes a new variable")
+check_eq(
+    m.kinds(),
+    [["ab0", 1, 1, True, 0, [0], 1.0], "ab0b1!b2", [0, 10, 2], {"k0": 0, "k1": 1, "k2": 2}, True, 2, [2], 4.0],
+    "variables that do not hold a number",
+)
+check_eq(m.instances(), [6, 105], "an instance")
+mut out: list[int] = []
+let put = m.fill(out, 3)
+put(2)
+check_eq(out, [3, 6], "a mut parameter")
+check_eq(m.deep(5), 15010, "two levels")
+
+# ループ
+check_eq(m.per_round(), [6, 17, 28, 7], "each round makes new variables")
+
+# 関数の値
+check_eq(m.values(), [14, -3, 11], "a function as a value")
+check_eq(m.apply(m.adder(1), 3), 6, "a compiled function passed back to compiled code")
+fn vm_square(let x: int) -> int:
+    return x * x
+check_eq(m.apply(vm_square, 4), 14, "a function of the VM passed to compiled code")
+check_eq([g(5) for g in [m.adder(1), m.adder(2)]], [6, 7], "called from the VM")
+mut with_defaults: list[int] = []
+let f = m.defaults(1, with_defaults)
+check_eq(with_defaults, [181, 121, 381], "default values")
+check_eq([f(1), f(1, c=5), f(2, b=3)], [181, 185, 231], "default values and keyword arguments from the VM")
+check_eq(sorted([-3, 1, 2], key=m.adder(1)), [-3, 1, 2], "a built-in function calls it")
+check_eq(m.recursion(5), [120, 0, 1], "recursion and neighbours as values")
+check_eq(m.overloaded(), ["<int 1", "<str a"], "two definitions of one name")
+check_eq(m.generated(2), [0, 2, 4, 3], "a nested gen")
+let size = m.sizes(3)
+check_eq([size(), size(... = 7, 8)], [4, 52], "variadic arguments")
+check_eq(m.copies(), [1, 2, 3], "a let parameter copies a mut value")
+check_eq(m.adder(1).__name__, "add", "the name of the function")
+
+# メソッド
+mut meter = m.Meter(5)
+let read = meter.reader()
+check_eq([read(), meter.count(), meter.count()], [5, 1, 2], "self and static mut in a method")
+
+# 例外
+check_eq(m.caught(), ["1", "2", "over 3", "over 4"], "an exception keeps the changed variable")
+
+# `static mut`
+check_eq([m.next_id(), m.next_id()], [1, 2], "a static number")
+check_eq([m.history("a"), m.history("b")], ["a1", "ab2"], "a static string and a static list")
+check_eq([m.static_shared(), m.static_shared()], [[101, 102, 102], [103, 104, 104]], "a static captured by a nested function")
+
+# `for mut`
+let rows = [[1], [2, 3]]
+check_eq(m.for_mut(rows, {"a": 1, "b": 2}), [[2, 3], [1, 2], 12, ["a!2", "b!3"], [2, 4]], "for mut copies the element")
+check_eq(m.for_mut_captured(), [111, 112], "for mut captured")
+check_eq(m.top, [2, 3], "a definition in a top-level loop")
+
+# タスクへ渡した関数は、変数ごとタスクの写し
+let c = m.counter(0)
+c()
+mut mng = AsyncManager(num_thread=2)
+mng <- async->int:
+    c()
+    block_return c()
+mng.wait_for_finish()
+check_eq([mng.results[0], c()], [3, 2], "a task gets its own copy of the variable")
