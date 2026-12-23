@@ -268,7 +268,7 @@ fn field_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaV
 fn binding_or_field_type(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<Value, String> {
     match &*m.decl {
         Stmt::Field { type_ann, .. } => Ok(type_value(type_ann)),
-        Stmt::Let(_, Some(t), _, _) | Stmt::Mut(_, Some(t), _, _) | Stmt::Const(_, Some(t), _, _) => {
+        Stmt::Let(_, Some(t), ..) | Stmt::Mut(_, Some(t), ..) | Stmt::Const(_, Some(t), ..) | Stmt::Static(_, Some(t), ..) => {
             Ok(type_value(t))
         }
         Stmt::Let(..) | Stmt::Mut(..) | Stmt::Const(..) | Stmt::Static(..) => {

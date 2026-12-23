@@ -128,7 +128,7 @@ pub fn each_declared_name(stmt: &Stmt, f: &mut impl FnMut(&str, DeclOrigin, Opti
         Stmt::Mut(name, ty, _, _) => f(name, DeclOrigin::Mut, ty.as_ref()),
         // ⚠ `static mut` は slot を持たない（記憶域は `Interpreter::static_cells`）。
         // 「束縛する」ことは確かなので報告し、slot を振るかは消費側が決める。
-        Stmt::Static(name, _, _) => f(name, DeclOrigin::Static, None),
+        Stmt::Static(name, ..) => f(name, DeclOrigin::Static, None),
         Stmt::LetTuple { targets, .. } => {
             for t in targets {
                 match t {

@@ -326,7 +326,6 @@ impl Interpreter {
             Stmt::Let(name, ty, e, _) | Stmt::Mut(name, ty, e, _) | Stmt::Const(name, ty, e, _) => {
                 let kind = match stmt {
                     Stmt::Mut(..) => DeclKind::Mut,
-                    Stmt::Const(..) => DeclKind::Const,
                     _ => match let_bind(e, |_| None) {
                         LetBind::Share => DeclKind::LetPlain,
                         LetBind::FromName(n) => {
@@ -480,9 +479,11 @@ impl Interpreter {
     }
 
     /// `static mut` 変数宣言を実行する。ソース位置をキーに静的セルを確保し、呼び出し間で値を共有する。
+    /// 初期値は `mut x = e` と同じに写し、注釈が `float` なら昇格する（open_bugs.md の #57 / #73）。
     pub(crate) fn exec_static_var(
         &mut self,
         name: &str,
+        type_ann: Option<&str>,
         expr: &Expr,
         span: &Span,
     ) -> Result<ExecResult, String> {
@@ -491,7 +492,8 @@ impl Interpreter {
             existing.clone()
         } else {
             let value = self.eval(expr)?;
-            let new_cell = Rc::new(RefCell::new(value));
+            let value = self.bind_copy(crate::interpreter::BindCopy::DeepCopy, value)?;
+            let new_cell = Rc::new(RefCell::new(coerce_binding(type_ann, value)));
             self.static_cells.insert(key, new_cell.clone());
             new_cell
         };

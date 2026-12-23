@@ -29,28 +29,26 @@ pub(super) struct NestedFn<'a> {
 }
 
 impl Compiler {
-    /// `const x = e`・`mut x = e`。最上位モード（#10-c）では slot ではなくグローバルへ宣言する（`DeclareGlobal`）。
-    /// `const` は写さない・フリーズしない。`mut` は常に写す（deep_copy）。
-    pub(super) fn compile_const_or_mut(&mut self, name: &str, type_ann: &Option<String>, e: &Expr, is_mut: bool) -> Option<()> {
+    /// `mut x = e`（常に写す・deep_copy）。最上位モード（#10-c）では slot ではなくグローバルへ宣言する（`DeclareGlobal`）。
+    pub(super) fn compile_mut(&mut self, name: &str, type_ann: &Option<String>, e: &Expr) -> Option<()> {
         self.compile_expr(e)?;
         self.emit_coerce_binding(type_ann, e);
         if name == "_" {
             self.out.emit(Op::Pop);
         } else if let Some(ni) = self.toplevel_decl_name(name) {
-            self.out.emit(Op::DeclareGlobal(ni, if is_mut { DeclKind::Mut } else { DeclKind::Const }));
+            self.out.emit(Op::DeclareGlobal(ni, DeclKind::Mut));
         } else if let Some(&i) = self.names.cells.get(name) {
-            // 入れ子 `fn` に可変キャプチャされるローカル（#27-d 段階 2b）。`const` は、同じ名前の `mut` が捕まえられてセルに
-            // なったとき（known_bugs.md #58）
+            // 入れ子 `fn` に可変キャプチャされるローカル（#27-d 段階 2b）
             self.fresh_cell_for_decl(i);
-            self.out.emit(if is_mut { Op::StoreCellDeepCopy(i) } else { Op::StoreCell(i) });
+            self.out.emit(Op::StoreCellDeepCopy(i));
         } else {
             let slot = self.names.slot_of(name)?;
-            self.out.emit(if is_mut { Op::StoreLocalDeepCopy(slot) } else { Op::StoreLocal(slot) });
+            self.out.emit(Op::StoreLocalDeepCopy(slot));
         }
         Some(())
     }
 
-    /// 最上位の `let x = e`（#10-c）。ソースが識別子のときの可変性は**コンパイル時に
+    /// 最上位の `let x = e` / `const x = e`（#10-c）。ソースが識別子のときの可変性は**コンパイル時に
     /// 分からない**ので、予測せず `LetFromIdent` でソース名を渡し、`exec_let` と同じ判断を実行時に行う（#27-c）。
     fn compile_toplevel_let(&mut self, name: &str, type_ann: &Option<String>, e: &Expr) -> Option<()> {
         let kind = match let_bind(e, |_| None) {
@@ -67,7 +65,7 @@ impl Compiler {
         Some(())
     }
 
-    /// `let x = e`。最上位の宣言なら [`Self::compile_toplevel_let`]。
+    /// `let x = e` / `const x = e`。最上位の宣言なら [`Self::compile_toplevel_let`]。
     pub(super) fn compile_let(&mut self, name: &str, type_ann: &Option<String>, e: &Expr) -> Option<()> {
         if self.toplevel_decl_name(name).is_some() && name != "_" {
             return self.compile_toplevel_let(name, type_ann, e);
@@ -156,11 +154,11 @@ impl Compiler {
     /// 「あればジャンプで飛び越す」形に落とす:
     ///   StaticInit(span, after) ─ セルがあれば after へ
     ///   <初期化子>
-    ///   StaticStore(span)       ─ セルを作って値を入れる
+    ///   StaticStore(span)       ─ セルを作り、`mut x = e` と同じに写した値を入れる
     ///   after:
     /// ⚠ ツリーウォークは毎回 `declare_var(name, Var::new_cell(cell))` するが、VM は
     /// 名前の束縛を持たず読み書きを直接セルへ落とすので、宣言そのものは何も出さない。
-    pub(super) fn compile_static(&mut self, name: &str, expr: &Expr, span: &Span) -> Option<()> {
+    pub(super) fn compile_static(&mut self, name: &str, type_ann: &Option<String>, expr: &Expr, span: &Span) -> Option<()> {
         // 採番済みの宣言位置と一致することを前提にする（prepass が入れたもの）。
         let Some(decl_span) = self.names.statics.get(name) else {
             // 入れ子ブロックの中の `static`（prepass が見ていない）は非対応。
@@ -175,6 +173,7 @@ impl Compiler {
         let si = self.out.add_span(decl_span);
         let guard = self.out.emit(Op::StaticInit(si, 0)); // 飛び先は後でパッチ
         self.compile_expr(expr)?;
+        self.emit_coerce_binding(type_ann, expr);
         self.out.emit(Op::StaticStore(si));
         self.out.chunk.code[guard] = Op::StaticInit(si, self.out.here());
         Some(())

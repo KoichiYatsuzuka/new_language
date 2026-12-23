@@ -242,7 +242,7 @@ fn harvest_local_slots(body: &[Stmt]) -> HashMap<String, u16> {
                 Stmt::Let(_, _, e, _)
                 | Stmt::Const(_, _, e, _)
                 | Stmt::Mut(_, _, e, _)
-                | Stmt::Static(_, e, _)
+                | Stmt::Static(_, _, e, _)
                 | Stmt::Expr(e, ..)
                 | Stmt::LoopYield(e, _)
                 | Stmt::Yield(e, _)
@@ -1571,7 +1571,7 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
         // 入れ子の関数（2-24・5-5）: 本体は別の関数としてコンパイルし、定義の文は要るなら関数の値を作る（`lift.rs`・`cells.rs`）
         Stmt::FnDef { name, .. } => sc.nested_ok(stmt, name, "a nested `fn`"),
         Stmt::GenDef { name, .. } => sc.nested_ok(stmt, name, "a nested `gen`"),
-        Stmt::Static(name, value, _) => {
+        Stmt::Static(name, _, value, _) => {
             expr_eligible(value, sc)?;
             sc.nested_ok(stmt, name, "`static mut`")
         }

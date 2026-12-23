@@ -200,7 +200,7 @@ fn collect_shadowing_binders(stmts: &[Stmt], out: &mut HashSet<String>) {
             Stmt::Let(_, _, e, _) | Stmt::Const(_, _, e, _) | Stmt::Mut(_, _, e, _) => {
                 collect_bound_in_expr(e, out);
             }
-            Stmt::Static(_, e, _) => collect_bound_in_expr(e, out),
+            Stmt::Static(_, _, e, _) => collect_bound_in_expr(e, out),
             Stmt::LetTuple { value, .. } => collect_bound_in_expr(value, out),
             // 入れ子定義の本体は**別フレーム**なので最上位のスコープを覆わない
             // （`rewrite_stmts` もこれらには踏み込まない）。
@@ -427,7 +427,7 @@ fn collect_base_decls(body: &[Stmt], order: &mut Vec<String>) -> bool {
         match stmt {
             // --- base に名前を導入する文 ---
             Stmt::Let(n, _, _, _) | Stmt::Const(n, _, _, _) | Stmt::Mut(n, _, _, _) => push_base(n, order),
-            Stmt::Static(n, _, _) => push_base(n, order),
+            Stmt::Static(n, ..) => push_base(n, order),
             Stmt::LetTuple { targets, .. } => {
                 for t in targets {
                     match t {
@@ -496,7 +496,7 @@ fn rewrite_stmt(stmt: &mut Stmt, base: &HashMap<String, u32>,
         | Stmt::Let(_, _, e, _)
         | Stmt::Const(_, _, e, _)
         | Stmt::Mut(_, _, e, _)
-        | Stmt::Static(_, e, _)
+        | Stmt::Static(_, _, e, _)
         | Stmt::LoopYield(e, _)
         | Stmt::Yield(e, _)
         | Stmt::BlockReturn(e, _) => rewrite_expr(e, base, globals),

@@ -93,11 +93,14 @@ pub(super) extern "C-unwind" fn ar_static_cell(file_ptr: *const u8, file_len: i3
     }
 }
 
-/// `static_create`: `static mut` のセルを、ハンドル `h` の値で作る（写さない・VM の `Op::StaticStore` と同じ）。
+/// `static_create`: `static mut` のセルを、ハンドル `h` の値で作る（値は `mut x = e` と同じに写す・VM の `Op::StaticStore` と同じ）。
 pub(super) extern "C-unwind" fn ar_static_create(file_ptr: *const u8, file_len: i32, line: i32, col: i32, h: i64) -> *mut u64 {
     let Some(interp) = current_interp("creating a `static mut` variable") else { return std::ptr::null_mut() };
     let span = static_span(file_ptr, file_len, line, col);
-    interp.vm_static_create(&span, with_state(|s| s.borrow().clone_value(h)));
+    if let Err(e) = interp.vm_static_create(&span, with_state(|s| s.borrow().clone_value(h))) {
+        set_native_error(e);
+        return std::ptr::null_mut();
+    }
     interp.vm_static_cell(&span).map_or(std::ptr::null_mut(), |c| cell_slot(&c))
 }
 

@@ -375,7 +375,7 @@ impl<'a> Reach<'a> {
         InFrame {
             stmt: &mut |s| {
                 let known = match s {
-                    Stmt::Let(_, _, e, _) | Stmt::Mut(_, _, e, _) | Stmt::Const(_, _, e, _) | Stmt::Static(_, e, _) => self.type_of(e).is_some_and(|t| builtin_value(&t)),
+                    Stmt::Let(_, _, e, _) | Stmt::Mut(_, _, e, _) | Stmt::Const(_, _, e, _) | Stmt::Static(_, _, e, _) => self.type_of(e).is_some_and(|t| builtin_value(&t)),
                     _ => false,
                 };
                 if !decorators(s).is_empty() {
@@ -399,7 +399,7 @@ impl<'a> Reach<'a> {
                     DeclOrigin::Enum | DeclOrigin::NewType | DeclOrigin::Import | DeclOrigin::FromImport => {}
                 });
                 let from = match s {
-                    Stmt::Let(_, _, e, _) | Stmt::Mut(_, _, e, _) | Stmt::Const(_, _, e, _) | Stmt::Static(_, e, _) => self.maybe_python(e),
+                    Stmt::Let(_, _, e, _) | Stmt::Mut(_, _, e, _) | Stmt::Const(_, _, e, _) | Stmt::Static(_, _, e, _) => self.maybe_python(e),
                     Stmt::LetTuple { value, .. } => self.maybe_python(value),
                     Stmt::For { targets, iter, .. } if self.maybe_python(iter) => {
                         python.extend(targets.iter().cloned());

@@ -16,7 +16,7 @@
 mod chars;
 #[cfg(feature = "editor")]
 pub mod editor_tokens;
-mod fstring_scan;
+pub(crate) mod fstring_scan;
 mod keyword;
 mod literal;
 mod math;
@@ -25,5 +25,4 @@ mod symbol;
 
 #[cfg(any(test, feature = "editor"))]
 pub use keyword::KEYWORDS;
-pub(crate) use fstring_scan::{field_end, string_end, trait_access_follows};
 pub use scan::Lexer;

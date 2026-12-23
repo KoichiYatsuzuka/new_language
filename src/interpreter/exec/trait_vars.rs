@@ -47,10 +47,7 @@ impl Interpreter {
             };
             // `const` に初期値が無い形はパーサが止める。`static mut` は `None`（クラスの `static mut` と同じ）
             let value = match default {
-                Some(init) => {
-                    let v = self.eval_definition_expr(init)?;
-                    super::vars::coerce_binding(Some(type_ann), v)
-                }
+                Some(init) => self.class_var_init(init, type_ann, *kind == FieldKind::Const)?,
                 None => Value::None,
             };
             vars.push(TraitVarDecl { name: name.clone(), access: access.clone(), var: Self::new_trait_var(kind, value) });

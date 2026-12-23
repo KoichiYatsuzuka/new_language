@@ -153,7 +153,7 @@ impl InitWalk<'_> {
             | Stmt::Const(_, _, e, _)
             | Stmt::Mut(_, _, e, _)
             | Stmt::LetTuple { value: e, .. }
-            | Stmt::Static(_, e, _)
+            | Stmt::Static(_, _, e, _)
             | Stmt::Assign { value: e, .. }
             | Stmt::CompoundAssign { value: e, .. }
             | Stmt::AttrCompoundAssign { value: e, .. }
@@ -201,6 +201,7 @@ impl InitWalk<'_> {
             | Stmt::EnumDef { .. }
             | Stmt::NewTypeDef { .. }
             | Stmt::MetaFnDef { .. }
+            | Stmt::TagDef { .. }
             | Stmt::MetaDecorated { .. }
             | Stmt::Field { .. }
             | Stmt::Import { .. }

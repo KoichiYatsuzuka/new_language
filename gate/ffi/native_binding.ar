@@ -22,6 +22,7 @@ fn outer() -> m.Outer:
 check("let p = o.inner", m.let_from_attr(outer()), 1)
 check("let snap = o.xs", m.let_list_from_attr(outer()), 3)
 check("let it = ys[0]", m.let_from_element(), 1)
+check("const K = <mut>", m.const_from_mut_name(outer()), 13)
 check("mut q = o.inner", m.mut_from_attr(outer()), 1)
 check("mut ys = o.xs", m.mut_list_from_attr(outer()), 3)
 check("let a = <mut local>", m.let_from_mut_name(), 3)
@@ -31,6 +32,7 @@ check_output([
     "let p = o.inner OK",
     "let snap = o.xs OK",
     "let it = ys[0] OK",
+    "const K = <mut> OK",
     "mut q = o.inner OK",
     "mut ys = o.xs OK",
     "let a = <mut local> OK",

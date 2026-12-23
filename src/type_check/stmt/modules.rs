@@ -565,7 +565,7 @@ impl TypeChecker {
                         .unwrap_or(InferredType::Unresolved);
                     map.insert(name.clone(), ty);
                 }
-                Stmt::Mut(name, _, _, _) | Stmt::Static(name, _, _) => {
+                Stmt::Mut(name, _, _, _) | Stmt::Static(name, ..) => {
                     map.insert(name.clone(), InferredType::Unresolved);
                 }
                 Stmt::LetTuple { targets, .. } => {

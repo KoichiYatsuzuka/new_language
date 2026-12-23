@@ -547,6 +547,22 @@ impl Interpreter {
         Ok(out)
     }
 
+    /// クラスと trait の `const`（`konst`）/ `static mut` の初期値。写し方は `let x = e` / `mut x = e` と同じ（open_bugs.md の #73 / #74。以前は写さず、
+    /// `C.all.append(..)` が元の変数まで変えた）。`float` の注釈なら昇格する（どちらも `store_field` を通らない）。
+    pub(super) fn class_var_init(&mut self, init: &Expr, type_ann: &str, konst: bool) -> Result<Value, String> {
+        let value = self.eval_definition_expr(init)?;
+        let value = if konst {
+            let source_mutable = match init {
+                Expr::Ident { name, .. } => self.get_var(name).map(|v| v.is_mutable()),
+                _ => None,
+            };
+            self.vm_let_value_from_ident(source_mutable, value)?
+        } else {
+            self.bind_copy(crate::interpreter::BindCopy::DeepCopy, value)?
+        };
+        Ok(super::vars::coerce_binding(Some(type_ann), value))
+    }
+
     /// `class` 定義を実行してクラス値をスコープに登録する。トレイト継承・フィールド・メソッドを処理する。
     pub(crate) fn exec_class_def(
         &mut self,
@@ -706,12 +722,7 @@ impl Interpreter {
                     if *facc != Accessibility::Public {
                         field_access.insert(fname.clone(), facc.clone());
                     }
-                    let val = self.eval_definition_expr(init)?;
-                    // 案 B（0-B2 と同じ規則）: `float` 注釈なら昇格する。
-                    // ⚠ `const` はクラス変数なので `store_field` の raw レイアウト昇格を
-                    //   通らない。ここで揃えないと `const F: float = 3` が `3` を返す（実測）。
-                    let val = crate::interpreter::exec::vars::coerce_binding(Some(type_ann), val);
-                    class_vars.insert(fname.clone(), val);
+                    class_vars.insert(fname.clone(), self.class_var_init(init, type_ann, true)?);
                 }
                 Stmt::Field {
                     name: fname,
@@ -724,12 +735,9 @@ impl Interpreter {
                     if *facc != Accessibility::Public {
                         field_access.insert(fname.clone(), facc.clone());
                     }
-                    let val = if let Some(init) = default {
-                        // `const` と同じ理由で昇格を揃える（`static_cells` も raw レイアウト外）。
-                        let v = self.eval_definition_expr(init)?;
-                        crate::interpreter::exec::vars::coerce_binding(Some(type_ann), v)
-                    } else {
-                        Value::None
+                    let val = match default {
+                        Some(init) => self.class_var_init(init, type_ann, false)?,
+                        None => Value::None,
                     };
                     let cell = Rc::new(RefCell::new(val));
                     // 終わるときに中身を捨てる（自分のインスタンスを持つと輪になる・open_bugs.md #53 ①）

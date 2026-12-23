@@ -118,7 +118,7 @@ fn in_stmt(r: &mut impl Rewriter, stmt: &mut Stmt) {
         | Stmt::Let(_, _, e, _)
         | Stmt::Const(_, _, e, _)
         | Stmt::Mut(_, _, e, _)
-        | Stmt::Static(_, e, _)
+        | Stmt::Static(_, _, e, _)
         | Stmt::BlockReturn(e, _)
         | Stmt::LoopYield(e, _)
         | Stmt::Yield(e, _)

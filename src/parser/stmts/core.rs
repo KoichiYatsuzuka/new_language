@@ -318,12 +318,12 @@ impl Parser {
                 let h = self.note_var(&name, "static mut");
                 let at = self.pos;
                 let (type_ann, init) = self.parse_var_init(h)?;
-                // `static mut` の注釈は照合に使わないので、書いた長さが確かめられたように見えてしまう
-                if type_ann.is_some_and(|t| t.contains("<|")) {
+                // `static mut` の注釈の長さは照合に使わないので、書いた長さが確かめられたように見えてしまう
+                if type_ann.as_ref().is_some_and(|t| t.contains("<|")) {
                     self.pos = at;
                     return Err(format!("the type of `static mut {name}` cannot have value templates `<|..|>` (they are not checked)"));
                 }
-                Ok(Stmt::Static(name, init, span))
+                Ok(Stmt::Static(name, type_ann, init, span))
             }
             // `freeze 変数名` — 変数をイミュータブルに凍結
             Token::Freeze => {

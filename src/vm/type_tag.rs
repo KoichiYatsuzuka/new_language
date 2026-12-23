@@ -61,8 +61,7 @@ impl TypeTag {
 
 /// 最上位宣言の種類（#10-c・`Op::DeclareGlobal` のオペランド）。
 ///
-/// ツリーウォーク側の対応:
-/// - `Const`            … `exec` の `Stmt::Const` アーム（コピーもフリーズもしない）
+/// ツリーウォーク側の対応（`const` は `let` と同じ・open_bugs.md の #74）:
 /// - `Mut`              … `exec` の `Stmt::Mut` アーム（**常に** `deep_copy_value`）
 /// - `LetPlain`         … `exec_let` の「不変ソース／リテラル」分岐（そのまま束縛）
 /// - `LetFreezeInstance`… `exec_let` の「非識別子式」分岐（常に copy+freeze・L2。名前は歴史的）
@@ -75,8 +74,6 @@ impl TypeTag {
 /// ずれる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclKind {
-    /// `const x = e`
-    Const,
     /// `mut x = e`
     Mut,
     /// `let x = e`（ソースが不変と分かっている／リテラル）

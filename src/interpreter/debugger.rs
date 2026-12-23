@@ -186,7 +186,7 @@ pub(super) fn stmt_location(stmt: &Stmt) -> Option<(String, usize)> {
         | Stmt::Raise { span, .. }
         | Stmt::BreakPoint { span }
         | Stmt::Freeze(_, span)
-        | Stmt::Static(_, _, span) => from_span(span),
+        | Stmt::Static(.., span) => from_span(span),
         Stmt::LetTuple { span, .. } => from_span(span),
         Stmt::Expr(e, ..)
         | Stmt::Let(_, _, e, _)

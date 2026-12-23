@@ -202,8 +202,8 @@ impl TypeChecker {
         }
     }
 
-    /// `static mut x = v` を検査する。書けるのは関数の本体の直下とクラスの本体だけ。
-    pub(super) fn check_static(&mut self, name: &str, expr: &Expr, span: &Span) {
+    /// `static mut x = v` を書ける場所か（関数の本体の直下とクラスの本体だけ）。値と注釈は [`Self::check_var_decl`]（open_bugs.md の #57）。
+    pub(super) fn check_static_place(&mut self, name: &str, span: &Span) {
         // 関数の外の `static mut` はエラー（open_bugs.md #49・以前は実行時の `VmForceError`）。クラスの本体は書ける。
         if !self.state.in_deferred_body() && !self.state.in_class_body() {
             self.report_error(StaticTypeError {
@@ -217,9 +217,6 @@ impl TypeChecker {
                 span: Some(span.clone()),
             });
         }
-        let ty = self.infer(expr);
-        self.note_binding(name, &ty);
-        self.declare(name.to_string(), ty, true);
     }
 }
 

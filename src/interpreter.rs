@@ -1351,9 +1351,9 @@ impl Interpreter {
         members
     }
 
-    /// 展開用の大域に変数を宣言する（`mutable` なら `mut`、でなければ `const`）。展開器が VM の宣言の種類を知らずに済むための入口。
+    /// 展開用の大域に変数を宣言する（`mutable` なら `mut`、でなければ `let`）。展開器が VM の宣言の種類を知らずに済むための入口。
     pub(crate) fn meta_declare(&mut self, name: &str, mutable: bool, value: Value) -> Result<(), String> {
-        let kind = if mutable { crate::vm::op::DeclKind::Mut } else { crate::vm::op::DeclKind::Const };
+        let kind = if mutable { crate::vm::op::DeclKind::Mut } else { crate::vm::op::DeclKind::LetPlain };
         self.vm_declare_global(name, kind, &[], value)
     }
 

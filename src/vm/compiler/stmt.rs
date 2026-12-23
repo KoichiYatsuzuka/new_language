@@ -53,10 +53,10 @@ impl Compiler {
             Stmt::Break(_) => self.compile_break()?,
             Stmt::Continue(_) => self.compile_continue()?,
             // ── ローカル宣言（exec_let / exec の const・mut と同一セマンティクス） ──
-            Stmt::Const(name, ty, e, _) => self.compile_const_or_mut(name, ty, e, false)?,
-            Stmt::Mut(name, ty, e, _) => self.compile_const_or_mut(name, ty, e, true)?,
-            Stmt::Let(name, ty, e, _) => self.compile_let(name, ty, e)?,
-            Stmt::Static(name, expr, span) => self.compile_static(name, expr, span)?,
+            // `const` の束縛は `let` と同じ（open_bugs.md の #74）
+            Stmt::Let(name, ty, e, _) | Stmt::Const(name, ty, e, _) => self.compile_let(name, ty, e)?,
+            Stmt::Mut(name, ty, e, _) => self.compile_mut(name, ty, e)?,
+            Stmt::Static(name, ty, expr, span) => self.compile_static(name, ty, expr, span)?,
             Stmt::LetTuple { targets, value, .. } => self.compile_let_tuple(stmt, targets, value)?,
             Stmt::Freeze(name, span) => self.compile_freeze(name, span),
             Stmt::EnumDef { src: _, name, variants, .. } => self.compile_enum_def(name, variants)?,

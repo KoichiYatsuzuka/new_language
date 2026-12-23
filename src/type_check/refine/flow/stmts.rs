@@ -79,7 +79,7 @@ impl<'a> Flow<'a> {
                     st.declare(VarDecl { ty, ..self.var(name, mutable) }, e);
                 }
             }
-            Stmt::Static(name, e, _) => {
+            Stmt::Static(name, _, e, _) => {
                 self.eval(st, e);
                 let v = self.unknown();
                 st.declare(VarDecl { open: Open::Rebound, always: true, owner: Owner::Outer, ..VarDecl::new(name, true) }, v);

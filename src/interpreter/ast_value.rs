@@ -277,7 +277,7 @@ pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
         Stmt::Let(name, _, expr, _) => named_expr("StmtLet", name, "expr", expr),
         Stmt::Const(name, _, expr, _) => named_expr("StmtConst", name, "expr", expr),
         Stmt::Mut(name, _, expr, _) => named_expr("StmtMut", name, "expr", expr),
-        Stmt::Static(name, expr, _) => named_expr("StmtStatic", name, "expr", expr),
+        Stmt::Static(name, _, expr, _) => named_expr("StmtStatic", name, "expr", expr),
         Stmt::DebugLet(name, expr) => named_expr("StmtDebugLet", name, "expr", expr),
         Stmt::LetTuple { targets, value, .. } => {
             ns("StmtLetTuple", vec![("targets", tuple_targets_list(targets)), ("value", expr_to_value(value))])

@@ -1,0 +1,17 @@
+# static_annotation_error.ar — `static mut x: T = e` は注釈と右辺・後の代入を照らす（open_bugs.md の #57。以前は注釈を捨てていた）
+
+fn wrong_init() -> int:
+    static mut s: int = "x"  # expect: static VarTypeMismatch
+    return s
+
+fn wrong_assign() -> None:
+    static mut s: Option[int] = None
+    s = 1
+    s = "a"  # expect: static VarTypeMismatch
+
+fn bare() -> None:
+    static mut s: list = [1]  # expect: static BareContainerAnnotation
+
+fn redeclared(let q: int) -> int:
+    static mut q = 1  # expect: static VariableRedeclaration
+    return q

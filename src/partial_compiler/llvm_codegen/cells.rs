@@ -273,7 +273,7 @@ impl GenCtx<'_> {
     }
 
     /// `static mut name = value`: 宣言の位置のセルを借りる。まだ無ければ、初期値の式を評価して作る（VM の `Op::StaticLoad` / `StaticStore` と同じ）。
-    pub(super) fn gen_static(&mut self, stmt: &Stmt, name: &str, value: &Expr, span: &crate::token::Span) {
+    pub(super) fn gen_static(&mut self, stmt: &Stmt, name: &str, ann: Option<&str>, value: &Expr, span: &crate::token::Span) {
         let al = format!("%_stat{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{al} = alloca ptr, align 8"));
@@ -287,6 +287,9 @@ impl GenCtx<'_> {
         self.br_cond(&none, &b_make, &b_done);
         self.start_block(&b_make);
         let (v, t) = self.gen_expr(value);
+        // `static mut x: float = 1` の値は `float`（VM の `coerce_binding` と同じ・open_bugs.md の #57）
+        let is_float = ann.is_some_and(|a| crate::ast::c_abi_base_type(a).unwrap_or(a) == "float");
+        let (v, t) = if is_float { (self.to_f64(&v, t), Ty::Float) } else { (v, t) };
         let h = self.to_handle(&v, t);
         let made = self.call_cb(CB_STATIC_CREATE, &site.into_iter().chain([format!("i64 {h}")]).collect::<Vec<_>>());
         self.ec(&format!("store ptr {made}, ptr {al}, align 8"));

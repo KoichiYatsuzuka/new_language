@@ -97,9 +97,9 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
-    /// 静的可変変数宣言: `static mut x = expr`。外側関数の全呼び出しでセルを共有する。
+    /// 静的可変変数宣言: `static mut x [: Type] = expr`。外側関数の全呼び出しでセルを共有する。
     /// `span` はセルの一意キー（初回評価判定）として使用する。
-    Static(String, Expr, Span),
+    Static(String, Option<String>, Expr, Span),
     /// 変数への代入: `x = expr`。`span` は型検査・エラー報告に使用する位置情報。
     /// `slot` はグローバル可変変数への直接アクセス用スロットキャッシュ（初回解決時に焼き込み）。
     Assign {
@@ -532,7 +532,7 @@ impl Stmt {
             | Stmt::Yield(_, span)
             | Stmt::BlockReturn(_, span)
             | Stmt::Freeze(_, span)
-            | Stmt::Static(_, _, span)
+            | Stmt::Static(.., span)
             | Stmt::LetTuple { span, .. }
             | Stmt::Assign { span, .. }
             | Stmt::CompoundAssign { span, .. }

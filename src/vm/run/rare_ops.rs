@@ -31,7 +31,7 @@ pub(super) fn exec_rare(
         }
         Op::StaticStore(span_idx) => {
             let v = buf.pop().unwrap();
-            interp.vm_static_create(&chunk.spans[*span_idx as usize], v);
+            interp.vm_static_create(&chunk.spans[*span_idx as usize], v)?;
         }
         Op::LoadStatic(span_idx) => {
             let span = &chunk.spans[*span_idx as usize];

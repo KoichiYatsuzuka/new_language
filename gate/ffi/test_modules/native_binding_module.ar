@@ -35,6 +35,14 @@ fn let_from_element() -> int:
     ys[0].append(9)
     return len(it)
 
+# const は let と同じ（open_bugs.md の #74）
+fn const_from_mut_name(mut o: Outer) -> int:
+    const K = o
+    const X = o.xs
+    o.inner.v = 5
+    o.xs.append(9)
+    return K.inner.v * 10 + len(X)
+
 # mut q = <式>: q を書き換えても o.inner は変わらない
 fn mut_from_attr(mut o: Outer) -> int:
     mut q = o.inner

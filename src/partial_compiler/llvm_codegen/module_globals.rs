@@ -97,8 +97,7 @@ struct PlaceAt {
 /// `mut x: int = ..` / `mut x = <数の式>` の型区分。数と決まらなければ `None`。
 pub(super) fn declared_num(s: &Stmt, annotations: &AstAnnotations) -> Option<Ty> {
     let (ann, value) = match s {
-        Stmt::Mut(_, ann, value, _) => (ann.as_deref(), value),
-        Stmt::Static(_, value, _) => (None, value),
+        Stmt::Mut(_, ann, value, _) | Stmt::Static(_, ann, value, _) => (ann.as_deref(), value),
         _ => return None,
     };
     match ann.map(str::trim) {

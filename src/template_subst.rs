@@ -573,8 +573,8 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
         Stmt::Yield(e, sp) => Stmt::Yield(subst_expr(e, type_map), sp.clone()),
         Stmt::Quote(e) => Stmt::Quote(subst_expr(e, type_map)),
         Stmt::Freeze(name, span) => Stmt::Freeze(name.clone(), span.clone()),
-        Stmt::Static(name, e, span) => {
-            Stmt::Static(name.clone(), subst_expr(e, type_map), span.clone())
+        Stmt::Static(name, ann, e, span) => {
+            Stmt::Static(name.clone(), subst_opt_type(ann, type_map), subst_expr(e, type_map), span.clone())
         }
         Stmt::Try {
             body,

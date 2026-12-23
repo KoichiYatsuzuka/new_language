@@ -1,0 +1,42 @@
+# const_copies.ar — `const K = e` は `let` と同じに値を束縛する: `mut` の値は写して不変にする（open_bugs.md の #74）
+#
+# 以前は写さず、元の `mut` の変数を書き換えると定数の中身が変わった（最上位・関数の中・クラスのどれも）。
+
+from ...lib.check import check_eq
+
+class Point:
+    mut x: int
+
+mut ys = [1]
+mut pt = Point(5)
+let fixed = [7]
+
+const K = ys
+const P = pt
+const E = [ys, [0]]
+const F = fixed
+
+class C:
+    const L: list[int] = ys
+    const Q: Point = pt
+    const G: list[int] = fixed
+
+ys.append(2)
+pt.x = 6
+check_eq([K, E[0], C.L], [[1], [1], [1]], "the constant keeps its value")
+check_eq([P.x, C.Q.x], [5, 5], "an instance too")
+check_eq([ys, [pt.x]], [[1, 2], [6]], "the source stays writable")
+check_eq([F === fixed, C.G === fixed], [True, True], "a value that cannot change is shared, as with let")
+
+fn in_fn(mut zs: list[int]) -> list[int]:
+    const M = zs
+    zs.append(3)
+    return M
+
+check_eq(in_fn(ys), [1, 2], "in a function")
+check_eq(ys, [1, 2, 3], "the caller's list is changed by zs.append")
+
+# 写した値は書き換えられる
+mut copy = K
+copy.append(9)
+check_eq([K, copy], [[1], [1, 9]], "a copy of the constant is writable")

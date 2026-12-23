@@ -82,17 +82,7 @@ impl Interpreter {
                 self.eval(expr)?;
                 Ok(ExecResult::Normal)
             }
-            Stmt::Let(name, ty, expr, _) => self.exec_let(name, ty.as_deref(), expr),
-            Stmt::Const(name, ty, expr, _) => {
-                if let Some(e) = self.redeclaration_error(name) {
-                    return Err(e);
-                }
-                let value = self.eval(expr)?;
-                // 案 B: `float` 注釈なら昇格する（VM の `Op::CoerceFloat` と同じ位置・同じ判断）。
-                let value = crate::interpreter::exec::vars::coerce_binding(ty.as_deref(), value);
-                self.declare_var(name.clone(), Var::new(value, false));
-                Ok(ExecResult::Normal)
-            }
+            Stmt::Let(name, ty, expr, _) | Stmt::Const(name, ty, expr, _) => self.exec_let(name, ty.as_deref(), expr),
             Stmt::Mut(name, ty, expr, _) => {
                 if let Some(e) = self.redeclaration_error(name) {
                     return Err(e);
@@ -104,7 +94,7 @@ impl Interpreter {
                 Ok(ExecResult::Normal)
             }
             Stmt::LetTuple { targets, value, .. } => self.exec_let_tuple(targets, value),
-            Stmt::Static(name, expr, span) => self.exec_static_var(name, expr, span),
+            Stmt::Static(name, ty, expr, span) => self.exec_static_var(name, ty.as_deref(), expr, span),
             Stmt::Assign { name, value, slot, .. } => {
                 // スロットキャッシュ命中: スコープ検索なしの直接セル書き込み
                 if let Some(idx) = slot.get(self.slot_epoch) {

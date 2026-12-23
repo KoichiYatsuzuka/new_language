@@ -281,7 +281,6 @@ impl Interpreter {
             return Err(e);
         }
         let (value, mutable) = match kind {
-            DeclKind::Const => (value, false),
             // `mut` は常に deep_copy（`exec` の `Stmt::Mut` アームと同一）。
             DeclKind::Mut => (self.bind_copy(BindCopy::DeepCopy, value)?, true),
             DeclKind::LetPlain => (value, false),
@@ -329,12 +328,12 @@ impl Interpreter {
     }
 
     /// `static mut` のセルを新規作成して登録する（初回実行時だけ・#27-d）。
-    /// `exec_static_var` の「セルが無ければ初期化子を評価して作る」分岐と同じ登録を行う。
-    pub(crate) fn vm_static_create(&mut self, span: &crate::token::Span, value: Value) {
-        self.static_cells.insert(
-            (span.file.to_string(), span.line, span.col),
-            Rc::new(RefCell::new(value)),
-        );
+    /// `exec_static_var` の「セルが無ければ初期化子を評価して作る」分岐と同じ登録を行う。値は `mut x = e` と同じに写す（以前は写さず、
+    /// `static mut s = xs` の `s.append(..)` が呼び出し側の `let` の値まで変えた・open_bugs.md の #73・2026-12-23）。
+    pub(crate) fn vm_static_create(&mut self, span: &crate::token::Span, value: Value) -> Result<(), String> {
+        let value = self.bind_copy(crate::interpreter::BindCopy::DeepCopy, value)?;
+        self.static_cells.insert((span.file.to_string(), span.line, span.col), Rc::new(RefCell::new(value)));
+        Ok(())
     }
 
     /// グローバル（`scopes[0]`）の変数の可変性。存在しなければ `None`（`Op::StoreLocalFromIdent` 用）。

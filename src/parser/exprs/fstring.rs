@@ -1,7 +1,7 @@
 // parser/exprs/fstring.rs — f-string の脱糖（置換フィールドの分割・書式指定）。
 
 use crate::ast::{BinOp, Expr, Resolution};
-use crate::lexer::{self, field_end, string_end, trait_access_follows};
+use crate::lexer;
 use crate::parser::Parser;
 use crate::shared_text::SharedText;
 use crate::token::{FStrPart, Span, Token};
@@ -147,7 +147,7 @@ impl Parser {
             if !lit.is_empty() {
                 parts.push(FStrPart::Lit(std::mem::take(&mut lit)));
             }
-            let end = field_end(&chars, k).ok_or("f-string: expecting '}'")?;
+            let end = lexer::fstring_scan::field_end(&chars, k).ok_or("f-string: expecting '}'")?;
             parts.push(FStrPart::Expr(chars[k..end].iter().collect()));
             k = end + 1;
         }
@@ -187,7 +187,7 @@ fn split_fstring_field(src: &str) -> Result<FStringField<'_>, String> {
         match c {
             '\'' | '"' => {
                 // 閉じていなければ残り全部が式（式を読むときにエラーになる）
-                k = string_end(&chars, k, true).unwrap_or(b.len());
+                k = lexer::fstring_scan::string_end(&chars, k, true).unwrap_or(b.len());
                 continue;
             }
             '(' | '[' | '{' => depth += 1,
@@ -217,7 +217,7 @@ fn split_fstring_field(src: &str) -> Result<FStringField<'_>, String> {
             // `x::T.n`（trait 修飾アクセス）の `::` は式の一部（open_bugs.md #74）。式の構文解析と同じく、`::` の後ろに
             // 名前と `.` が続くときだけ（空白は字句の間なので飛ばす）。書式指定は名前と `.` で始まれない（埋め字の後ろは
             // 揃えの字 `<` / `>` / `=` / `^`）ので、`{x::>10}`（埋め字 `:`）などとはぶつからない
-            ':' if depth == 0 && next == Some(':') && trait_access_follows(&chars, k + 2) => {
+            ':' if depth == 0 && next == Some(':') && lexer::fstring_scan::trait_access_follows(&chars, k + 2) => {
                 k += 2;
                 continue;
             }

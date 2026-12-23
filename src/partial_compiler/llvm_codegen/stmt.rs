@@ -32,7 +32,7 @@ impl<'a> GenCtx<'a> {
 
     fn gen_stmt_at(&mut self, stmt: &Stmt) {
         match stmt {
-            // 宣言の複製は VM と同じ（`let` / `mut` は `bind_decl`・`const` はそのまま・1-6）。
+            // 宣言の複製は VM と同じ（`bind_decl`。`const` は `let` と同じ・open_bugs.md の #74・1-6）。
             // ⚠ 以前は 3 つとも単なる格納で、`mut q = o.inner` が `o.inner` と共有されていた。
             Stmt::Let(name, ann, expr, _) | Stmt::Mut(name, ann, expr, _) | Stmt::Const(name, ann, expr, _) => {
                 // ポインタで持つ数の `list`（3-11 の ⅰ）なら束縛まで済む
@@ -60,13 +60,7 @@ impl<'a> GenCtx<'a> {
                     return;
                 }
                 // ポインタで持つローカル（3-10 の ⅱ）なら束縛まで済む
-                let (v, vt) = match stmt {
-                    Stmt::Const(..) => self.gen_expr(expr),
-                    _ => match self.gen_addr_local_decl(name, expr) {
-                        Some(r) => r,
-                        None => return,
-                    },
-                };
+                let Some((v, vt)) = self.gen_addr_local_decl(name, expr) else { return };
                 // 数と言えるハンドルは取り出して、変数を数の領域にする（2-10）
                 let (v, vt) = self.unbox_decl(v, vt, ann);
                 // 共用体や `Any` の `mut` 変数は、後で数でない値を持ちうるのでハンドルで持つ
@@ -90,7 +84,7 @@ impl<'a> GenCtx<'a> {
                                 let b = self.bind_decl(&h, vt, true, expr);
                                 self.owned_test_decl(name, &b, expr)
                             }
-                            Stmt::Const(..) => h,
+                            Stmt::Const(..) => self.bind_decl(&h, vt, false, expr),
                             _ => unreachable!("outer arm matches only let / mut / const"),
                         }
                     }
@@ -110,7 +104,7 @@ impl<'a> GenCtx<'a> {
             // モジュールの最上位の変数（full_compile_plan.md 5-2・`module_globals.rs`）
             Stmt::Assign { name, value, .. } if self.place_of(name).is_some() => self.gen_global_assign(name, value),
             Stmt::CompoundAssign { name, op, value, .. } if self.place_of(name).is_some() => self.gen_global_augassign(name, op, value),
-            Stmt::Static(name, value, span) => self.gen_static(stmt, name, value, span),
+            Stmt::Static(name, ann, value, span) => self.gen_static(stmt, name, ann.as_deref(), value, span),
             // 値として持つ入れ子の関数（`cells.rs`・5-5）。直接呼ぶだけの関数は何も出さない
             Stmt::FnDef { .. } | Stmt::GenDef { .. } => self.gen_nested_def(stmt),
             Stmt::AsyncAssign { target, .. } => self.gen_async_submit(stmt, target),

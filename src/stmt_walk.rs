@@ -149,7 +149,7 @@ pub fn each_subpart<'a>(stmt: &'a Stmt, f: &mut impl FnMut(StmtPart<'a>)) {
         | Stmt::Let(_, _, e, _)
         | Stmt::Const(_, _, e, _)
         | Stmt::Mut(_, _, e, _)
-        | Stmt::Static(_, e, _)
+        | Stmt::Static(_, _, e, _)
         | Stmt::BlockReturn(e, _)
         | Stmt::LoopYield(e, _)
         | Stmt::Yield(e, _)

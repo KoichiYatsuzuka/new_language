@@ -137,7 +137,10 @@ impl TypeChecker {
             Stmt::Mut(name, type_ann, expr, _) => {
                 self.check_var_decl(name, type_ann.as_deref(), expr, stmt, true);
             }
-            Stmt::Static(name, expr, span) => self.check_static(name, expr, span),
+            Stmt::Static(name, type_ann, expr, span) => {
+                self.check_static_place(name, span);
+                self.check_var_decl(name, type_ann.as_deref(), expr, stmt, true);
+            }
             Stmt::LetTuple {
                 targets,
                 value,

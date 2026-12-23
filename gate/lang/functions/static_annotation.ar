@@ -1,0 +1,82 @@
+# static_annotation.ar — `static mut x: T = e` の注釈と、初期値のコピー（open_bugs.md の #57 / #73）
+#
+# 以前は注釈を捨てていて、`static mut s: Option[Node] = None` の型が `None` になり、後の代入が静的なエラーになった。
+# 初期値も写さず、`static mut s = xs` の `s.append(..)` が呼び出し側の値（`let` でも）を変えた。
+
+from ...lib.check import check_eq
+
+class Node:
+    mut v: int
+    mut next: Option[Node]
+
+fn push(let v: int) -> int:
+    static mut head: Option[Node] = None
+    head = Node(v, head)
+    mut n = 0
+    mut p = head
+    while p is not None:
+        n += 1
+        p = p.next
+    return n
+
+check_eq([push(1), push(2), push(3)], [1, 2, 3], "an Option that starts as None")
+
+# 注釈の型で検査する（空のリスト・Union）
+fn collect(let x: Union[int, str]) -> list[Union[int, str]]:
+    static mut seen: list[Union[int, str]] = []
+    seen.append(x)
+    return seen
+
+collect(1)
+check_eq(collect("a"), [1, "a"], "an empty list takes the annotated element type")
+
+# `new_type` の値は、注釈の型の値になる（`mut x: float = m` と同じ）
+new_type Meter: float
+
+fn as_float(let m: Meter) -> str:
+    static mut s: float = m
+    return str(type(s))
+
+check_eq(as_float(Meter(1.0)), "<class 'float'>", "the value part of a new_type")
+
+# テンプレートの仮引数を書いた注釈
+fn first[T](let x: T) -> int:
+    static mut seen: list[T] = [x]
+    seen.append(x)
+    return len(seen)
+
+check_eq([first[int](1), first[int](2)], [2, 3], "a template parameter in the annotation")
+
+# 初期値は写す
+class Point:
+    mut x: int
+
+fn keep(mut xs: list[int], mut p: Point) -> str:
+    static mut s = xs
+    static mut q = p
+    s.append(9)
+    q.x += 1
+    return f"{s} {q.x}"
+
+let xs = [1]
+fn keep_let(let ys: list[int]) -> list[int]:
+    static mut s = ys
+    s.append(9)
+    return s
+
+mut ms = [1]
+mut pt = Point(5)
+check_eq([keep(ms, pt), keep(ms, pt)], ["[1, 9] 6", "[1, 9, 9] 7"], "the variable keeps its own value")
+check_eq(f"{ms} {pt.x}", "[1] 5", "the caller's mut values are not changed")
+check_eq(keep_let(xs), [1, 9], "from a let value")
+check_eq(xs, [1], "the let value is not changed")
+
+# クラスの `static mut` も同じ
+class Registry:
+    static mut items: list[int] = xs
+    static mut more: list[int] = ms
+
+Registry.items.append(2)
+Registry.more.append(3)
+check_eq([Registry.items, Registry.more], [[1, 2], [1, 3]], "class statics")
+check_eq([xs, ms], [[1], [1]], "the sources of class statics are not changed")
