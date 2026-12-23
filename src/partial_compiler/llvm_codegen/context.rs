@@ -100,9 +100,7 @@ impl<'a> GenCtx<'a> {
             binding_mut:           HashMap::new(),
             fresh_regs:            HashSet::new(),
             built_regs:            HashSet::new(),
-            overwritten_cands:     HashSet::new(),
-            overwriting:           None,
-            overwritten_regs:      HashSet::new(),
+            overwritten:           Default::default(),
             built_blocks:          HashMap::new(),
             owned_built:           HashMap::new(),
             str_built:             HashMap::new(),
@@ -398,6 +396,8 @@ impl<'a> GenCtx<'a> {
                 }
                 // ハンドルを受ける経路は、ブロックのポインタからハンドルを作る（安全網と同じ・ブロックが空ならハンドル 0）
                 (Ty::Handle, Some(l)) => (0, self.addr_list_block_handle(v, &l)),
+                // 書き換えるフィールドの今の値（`overwritten_args.rs`）
+                (Ty::Handle, None) if self.overwritten.is_field_arg(v) => (4, v.clone()),
                 (Ty::Bool, _) | (Ty::Handle, None) => (0, self.to_handle(v, *vt)),
             })
             .collect();
@@ -405,7 +405,7 @@ impl<'a> GenCtx<'a> {
             .iter()
             .enumerate()
             .take(31)
-            .filter(|(_, (kind, v))| *kind == 0 && self.fresh_regs.contains(v))
+            .filter(|(_, (kind, v))| *kind == 4 || *kind == 0 && self.fresh_regs.contains(v))
             .fold(0u32, |m, (i, _)| m | 1 << (i + 1));
         let built = words
             .iter()
@@ -1619,7 +1619,11 @@ impl<'a> GenCtx<'a> {
         match ty {
             Some(Ty::Float) => (self.call_cb(CB_GET_FLOAT_FIELD_IC, &args), Ty::Float),
             Some(Ty::Int) => (self.call_cb(CB_GET_INT_FIELD_IC, &args), Ty::Int),
-            _ => (self.call_cb(CB_GET_ATTR_IC, &args), Ty::Handle),
+            _ => {
+                let r = self.call_cb(CB_GET_ATTR_IC, &args);
+                self.note_field_value(&r);
+                (r, Ty::Handle)
+            }
         }
     }
 

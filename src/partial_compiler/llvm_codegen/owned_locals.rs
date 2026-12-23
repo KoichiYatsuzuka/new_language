@@ -393,7 +393,7 @@ impl<'a> GenCtx<'a> {
     pub(super) fn set_addr_local_cands(&mut self, params: &[Param], body: &[Stmt]) {
         let (cands, children) = self.addr_local_candidates(params, body);
         self.addr_local_cands = cands;
-        self.overwritten_cands = super::overwritten_args::overwritten_candidates(params, body);
+        self.overwritten.cands = super::overwritten_args::overwritten_candidates(params, body);
         // カーソルとしてポインタで持つ `mut` のローカル（3-24 の ⅻ）
         self.cursor_cands = self.cursor_local_candidates(params, body);
         // フィールドの値をポインタで持つ `let` のローカル（3-24 の ⅹⅲ）

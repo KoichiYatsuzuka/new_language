@@ -5,6 +5,7 @@ use {
     crate::ast::{Accessibility, Param, Stmt},
 };
 use super::*;
+use crate::interpreter::classes::InitMoves;
 
 
 // ---------------------------------------------------------------------------
@@ -1052,6 +1053,8 @@ pub struct ClassSlots {
     /// パーサが合成した `__init__` を呼ばずに格納する計画（native_object_access_plan.md 10-3・D-11。`None` = 直接格納しない）。
     /// ⚠ 以前はインタープリタの表をクラスの番号で引いていた（speed_plan.md 3-5）。
     pub(crate) auto_init: Option<Box<crate::interpreter::classes::AutoInitPlan>>,
+    /// 手で書いた `__init__` が写さずに受け取れる仮引数（open_bugs.md の #58）。
+    pub(crate) init_moves: InitMoves,
 }
 
 
@@ -1213,6 +1216,7 @@ impl ClassValue {
                     && !self.field_index.contains_key("errno")
                     && (self.name == "BaseException" || self.bases.iter().any(|b| b == "BaseException")),
                 auto_init: crate::interpreter::Interpreter::build_auto_init_plan(self),
+                init_moves: InitMoves::of(self),
             })
         })
     }

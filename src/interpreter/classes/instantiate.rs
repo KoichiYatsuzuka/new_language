@@ -1,5 +1,6 @@
 // classes/instantiate.rs — クラスのインスタンス化: instantiate / instantiate_evaled。
 
+use crate::interpreter::value::CsObjectData;
 use crate::interpreter::InstRef;
 use {
     std::rc::Rc,
@@ -55,7 +56,17 @@ impl Interpreter {
     pub(crate) fn instantiate_evaled(
         &mut self,
         class: Rc<ClassValue>,
+        evaled: Vec<(Option<String>, Value, bool)>,
+    ) -> Result<Value, String> {
+        self.instantiate_evaled_from(class, evaled, ArgOrigins::default())
+    }
+
+    /// [`Self::instantiate_evaled`] の本体。`origins` は引数の出どころ（分からなければ既定）。
+    pub(crate) fn instantiate_evaled_from(
+        &mut self,
+        class: Rc<ClassValue>,
         mut evaled: Vec<(Option<String>, Value, bool)>,
+        origins: ArgOrigins,
     ) -> Result<Value, String> {
         // 組み込みの例外（メソッドもクラス変数も無い・`OSError` の系統を除く）は、引数を `args` と `message` にするだけ（speed_plan.md 2-28。
         // 下の経路と同じ結果: `__init__` もブリッジも無い。キーワード引数は下の経路が `TypeError` にする）
@@ -82,7 +93,7 @@ impl Interpreter {
         // ふつうのクラスなら、インスタンスを包む前に格納する（speed_plan.md 2-6。以前はフィールドごとに `RefCell` を借りていた）
         if let Some(plan) = Self::auto_init_plan(&class).filter(|p| p.direct && Self::auto_init_accepts(p, &evaled)) {
             let mut inst = Self::new_instance_data(&class);
-            let r = self.store_auto_init(plan, &mut inst, |i| take_arg(&mut evaled, i), ArgOrigins::default(), 0);
+            let r = self.store_auto_init(plan, &mut inst, |i| take_arg(&mut evaled, i), origins, 0);
             self.recycle_evaled(evaled);
             return r.map(|()| Value::Instance(InstRef::new(inst)));
         }
@@ -145,7 +156,7 @@ impl Interpreter {
                     })
                     .map_err(|e| crate::interpreter::cs_values::tag_error(
                         &format!("CsDll: constructor for '{class_name}' failed"), e))?;
-                return Ok(Value::CsObject(crate::interpreter::value::ShRc::new(crate::interpreter::value::CsObjectData {
+                return Ok(Value::CsObject(crate::interpreter::value::ShRc::new(CsObjectData {
                     class_name: class_name.clone(),
                     handle,
                     bridge_path: bp_path,
@@ -162,7 +173,7 @@ impl Interpreter {
                 crate::interpreter::cs_proc_runtime::call_constructor(&pp_path, &class_name, &arg_vals)
                     .map_err(|e| crate::interpreter::cs_values::tag_error(
                         &format!("CsProc: constructor for '{class_name}' failed"), e))?;
-            return Ok(Value::CsObject(crate::interpreter::value::ShRc::new(crate::interpreter::value::CsObjectData {
+            return Ok(Value::CsObject(crate::interpreter::value::ShRc::new(CsObjectData {
                 class_name: class_name.clone(),
                 handle,
                 bridge_path: pp_path,
@@ -181,7 +192,7 @@ impl Interpreter {
                 //   置いたので取り出せない。万一届けば、借用のエラーになる〔黙って壊れない〕）
                 let r = {
                     let mut inst = rc.borrow_mut();
-                    self.store_auto_init(plan, &mut inst, |i| take_arg(&mut evaled, i), ArgOrigins::default(), 0)
+                    self.store_auto_init(plan, &mut inst, |i| take_arg(&mut evaled, i), origins, 0)
                 };
                 self.recycle_evaled(evaled);
                 return r.map(|()| inst_val);
@@ -192,6 +203,8 @@ impl Interpreter {
         // 型検査は生成の呼び出しで「`mut` の仮引数は `mut` の実引数」を求めないので、写さないと `__init__` の中の書き換えが
         // 呼ぶ側の `let` の値に届き、`let` の不変のフラグのまま入ったフィールドは書けなかった。
         self.copy_let_args_for_mut_init(&class, &mut evaled)?;
+        // `head = Node(i, head)` の `head` は、束縛でも `self.next = next` の格納でも写さない（open_bugs.md の #58・`init_moves.rs`）
+        let _moved = Self::move_into_init(&class, &mut evaled, origins);
 
         // Native __init__ dispatch
         // 引数は宣言どおりに束縛し、`let` 仮引数は VM と同じ規則で複製する（6-3）。レシーバは作ったばかりの値。
@@ -238,6 +251,9 @@ pub(crate) struct ArgOrigins {
     ///   確かめる（VM は `overwritten_args`・コンパイル済みコードは `GenCtx::mark_overwritten_args`）。
     /// ⚠ 途中で失敗したら、作りかけのインスタンスが参照を放し、変数は元の値のまま。
     pub(crate) overwritten: u32,
+    /// `overwritten` の所に、利用者のほかのコードから届くか（局所変数でない: 大域の変数・フィールド・open_bugs.md の #58）。真なら、手で書いた
+    /// `__init__` がほかのコードを走らせうるときは写す（[`Interpreter::move_into_init`]）。
+    pub(crate) reachable: bool,
 }
 
 impl ArgOrigins {
@@ -248,7 +264,7 @@ impl ArgOrigins {
 
     /// 引数 `i` の値 `v` を、書き換える変数から新しいインスタンスへ渡してよいか（ほかの持ち主がいない）。
     /// ⚠ `mut` の変数の値は凍っていない（束縛と格納が解く）。凍っていたら偽（今までの経路が解く）。
-    fn is_overwritten_alone(self, i: usize, v: &Value) -> bool {
+    pub(super) fn is_overwritten_alone(self, i: usize, v: &Value) -> bool {
         i < 32 && self.overwritten & (1 << i) != 0 && Interpreter::heap_count(v) == Some(2) && !Interpreter::is_frozen_instance(v)
     }
 }
@@ -488,7 +504,7 @@ impl Interpreter {
 
     /// VM の呼び出し（呼ぶオブジェクトがクラス・位置引数だけ・speed_plan.md 3-5）: 合成した `__init__` の直接格納で作れるなら、積み場の引数 `args`
     /// から 1 つずつ取り出して作る（引数の配列 `evaled` を組み立てない。取り出したスロットには `None` が残る）。`mut_mask` の bit i は引数 i が
-    /// `mut` の値か（VM の `Call` のレイアウトと同じ）。`overwritten` は [`ArgOrigins::overwritten`]。作れないなら何も取り出さずに `None`。
+    /// `mut` の値か（VM の `Call` のレイアウトと同じ）。`origins` は引数の出どころ。作れないなら何も取り出さずに `None`。
     /// ⚠ [`Self::instantiate_evaled`] の入口の経路（`call_value_evaled` から来る）と同じ計画・同じ [`Self::store_auto_init`] なので、同じ値・
     ///   同じエラー。
     pub(crate) fn construct_from_stack(
@@ -496,7 +512,7 @@ impl Interpreter {
         class: &Rc<ClassValue>,
         args: &mut [Value],
         mut_mask: u32,
-        overwritten: u32,
+        origins: ArgOrigins,
     ) -> Option<Result<Value, String>> {
         let plan = Self::auto_init_plan(class)?;
         if !plan.direct || plan.slots.len() != args.len() || plan.slots.iter().zip(args.iter()).any(|(s, v)| Self::may_cast_on_bind(&s.param, v)) {
@@ -504,7 +520,7 @@ impl Interpreter {
         }
         let mut inst = Self::new_instance_data(class);
         let take = |i: usize| (std::mem::replace(&mut args[i], Value::None), crate::vm::op::arg_is_mut(mut_mask, i));
-        Some(self.store_auto_init(plan, &mut inst, take, ArgOrigins { built: 0, overwritten }, 0).map(|()| Value::Instance(InstRef::new(inst))))
+        Some(self.store_auto_init(plan, &mut inst, take, origins, 0).map(|()| Value::Instance(InstRef::new(inst))))
     }
 
     /// 合成した `__init__` の直接格納で作れる引数か。偽は `__init__` を呼ぶ経路へ回す: 名前つき引数・個数の違い・`__cast__` が

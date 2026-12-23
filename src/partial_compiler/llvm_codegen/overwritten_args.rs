@@ -21,6 +21,41 @@ use std::collections::{HashMap, HashSet};
 
 use super::*;
 
+/// 関数を出す間に控えるもの（`GenCtx::overwritten`）。
+#[derive(Default)]
+pub(super) struct Overwritten {
+    /// 今の値を生成へ写さずに渡してよいローカル変数（[`overwritten_candidates`]・関数ごと）。
+    pub(super) cands: HashSet<String>,
+    /// いま値を出している代入 `x = C(..)` / `r.f = C(..)`: (右辺の引数の配列のポインタ, 代入先)。
+    now: Option<(usize, Place)>,
+    /// `x = C(.., x, ..)` の引数に渡した `x` の今の値のレジスタ。
+    regs: HashSet<String>,
+    /// `r.f = C(..)` の右辺の中で、フィールドの値を新しいアリーナのスロットへ積んだ読み出し（`CB_GET_ATTR_IC`）のレジスタ → `r.f` の今の値を渡す引数か。
+    fields: HashMap<String, bool>,
+}
+
+impl Overwritten {
+    /// 本体を出し始める前に、前に出した本体の控えを消す（`cands` は [`GenCtx::overwritten`] を作り直す所が入れ直す）。
+    pub(super) fn clear(&mut self) {
+        self.now = None;
+        self.regs.clear();
+        self.fields.clear();
+    }
+
+    /// レジスタ `v` が、書き換えるフィールドの今の値を渡す引数か（`ArArg` の種類 4）。
+    pub(super) fn is_field_arg(&self, v: &str) -> bool {
+        self.fields.get(v) == Some(&true)
+    }
+}
+
+/// 代入先。
+enum Place {
+    /// 候補のローカル変数（[`overwritten_candidates`]）
+    Local(String),
+    /// ふつうのフィールド（[`GenCtx::plain_field_path`] の文字列）
+    Field(String),
+}
+
 /// 本体を走査して集めたもの（[`overwritten_candidates`] の材料）。
 ///
 /// - `decls`: 名前ごとの宣言の数（仮引数・`for` の変数・入れ子の関数の中も数える）
@@ -120,24 +155,78 @@ impl GenCtx<'_> {
     /// （[`Self::mark_overwritten_args`]）。
     pub(super) fn gen_assigned_value(&mut self, name: &str, value: &Expr) -> (String, Ty) {
         if let Expr::Call { args, .. } = value {
-            if !args.is_empty() && self.overwritten_cands.contains(name) && !self.typed_mode && !self.blk_mode {
-                self.overwriting = Some((args.as_ptr() as usize, name.to_string()));
+            if !args.is_empty() && self.overwritten.cands.contains(name) && !self.typed_mode && !self.blk_mode {
+                self.overwritten.now = Some((args.as_ptr() as usize, Place::Local(name.to_string())));
             }
         }
         let r = self.gen_expr(value);
-        self.overwriting = None;
+        self.overwritten.now = None;
         r
     }
 
-    /// クラスの生成（書いた引数 `args`・評価済みの `vals`）が代入 `x = C(..)` の右辺そのものなら、`x` の今の値を渡す引数のレジスタを控える。
-    /// 型がこのモジュールの外のクラスでもよいが、インスタンスか `None` と分かるものだけ（`list` などはポインタを覚える経路が別にある）。
+    /// `r.f = value` の値を出す前に呼ぶ。`value` がクラスの生成で `r.f` がふつうのフィールドなら、引数の `r.f` を控えさせる
+    /// （[`Self::mark_overwritten_args`]）。当てはまらなければ、前の文の控えを消す。
+    pub(super) fn note_overwritten_field(&mut self, target: &Expr, value: &Expr) {
+        self.overwritten.now = match value {
+            Expr::Call { args, .. } if !args.is_empty() && !self.typed_mode && !self.blk_mode => {
+                self.plain_field_path(target).map(|p| (args.as_ptr() as usize, Place::Field(p)))
+            }
+            _ => None,
+        };
+    }
+
+    /// `r.a.b`（`r` は変数）が、このモジュールのクラスのふつうのフィールドだけをたどるなら、その文字列（読んでも利用者のコードは走らず、同じ文の中で
+    /// 書き換わらなければ同じ値）。property・Python のオブジェクトの属性・ほかのモジュールのクラスは `None`。
+    fn plain_field_path(&self, e: &Expr) -> Option<String> {
+        let Expr::Attr { object, attr, node_id, .. } = e else { return None };
+        let class = self.receiver_class(object)?.class;
+        let declared = self.slot_classes.get(&class).is_some_and(|sc| sc.fields.iter().any(|(f, _)| f == attr));
+        if !declared || self.annotations.py_read(*node_id).is_some() {
+            return None;
+        }
+        let root = match ident_name(object) {
+            Some(n) => n.to_string(),
+            None => self.plain_field_path(object)?,
+        };
+        Some(format!("{root}.{attr}"))
+    }
+
+    /// 代入 `r.f = C(..)` の右辺を出している間に、`CB_GET_ATTR_IC` がフィールドの値を積んだレジスタ `r` を控える。値は新しいスロットにあり、
+    /// 生成コードはほかの所でそのスロットを読まない（引数の式ごとに読み直す）ので、生成のコールバックが取り出してよい。
+    pub(super) fn note_field_value(&mut self, r: &str) {
+        if matches!(self.overwritten.now, Some((_, Place::Field(_)))) {
+            self.overwritten.fields.insert(r.to_string(), false);
+        }
+    }
+
+    /// クラスの生成（書いた引数 `args`・評価済みの `vals`）が代入 `x = C(..)` / `r.f = C(..)` の右辺そのものなら、代入先の今の値を渡す引数の
+    /// レジスタを控える。型がこのモジュールの外のクラスでもよいが、インスタンスか `None` と分かるものだけ（`list` などはポインタを覚える経路が別にある）。
     pub(super) fn mark_overwritten_args(&mut self, args: &[CallArg], vals: &[(String, Ty)]) {
         // 引数の配列のポインタで、右辺そのものの呼び出しと照らす（右辺の引数の中の生成と取り違えない）
-        let Some((_, name)) = self.overwriting.take_if(|(at, _)| *at == args.as_ptr() as usize) else { return };
-        for (a, (v, vt)) in args.iter().zip(vals) {
-            let CallArg::Positional(e) = a else { return };
-            if ident_name(e) == Some(name.as_str()) && *vt == Ty::Handle && self.static_type(e).is_some_and(is_instance_or_none) {
-                self.overwritten_regs.insert(v.clone());
+        let Some((_, place)) = self.overwritten.now.take_if(|(at, _)| *at == args.as_ptr() as usize) else { return };
+        if args.iter().any(|a| !matches!(a, CallArg::Positional(_))) {
+            return;
+        }
+        // 後ろから見て、フィールドの値を変えうる引数に当たったら、それより前は控えない（変数は、候補の条件が引数の中の代入を外している）
+        for (a, (v, vt)) in args.iter().zip(vals).rev() {
+            let e = a.expr();
+            let instance = *vt == Ty::Handle && self.static_type(e).is_some_and(is_instance_or_none);
+            match &place {
+                Place::Local(name) => {
+                    if instance && ident_name(e) == Some(name.as_str()) {
+                        self.overwritten.regs.insert(v.clone());
+                    }
+                }
+                Place::Field(target) => match self.plain_field_path(e) {
+                    Some(p) if &p == target => {
+                        if let Some(taken) = self.overwritten.fields.get_mut(v).filter(|_| instance) {
+                            *taken = true;
+                        }
+                    }
+                    Some(_) => {}
+                    None if self.effect_free_value(e) => {}
+                    None => return,
+                },
             }
         }
     }
@@ -148,7 +237,7 @@ impl GenCtx<'_> {
             .iter()
             .enumerate()
             .take(31)
-            .filter(|(_, (kind, v))| *kind == 0 && self.overwritten_regs.contains(v))
+            .filter(|(_, (kind, v))| *kind == 0 && self.overwritten.regs.contains(v))
             .fold(0, |m, (i, _)| m | 1 << i)
     }
 }

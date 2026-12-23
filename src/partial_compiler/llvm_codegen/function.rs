@@ -36,7 +36,7 @@ impl<'a> GenCtx<'a> {
         self.iter_scopes.clear();
         self.fresh_regs.clear();
         self.built_regs.clear();
-        self.overwritten_regs.clear();
+        self.overwritten.clear();
         self.built_blocks.clear();
         self.owned_built.clear();
         self.str_built.clear();
@@ -741,7 +741,7 @@ call:
         self.iter_scopes.clear();
         self.fresh_regs.clear();
         self.built_regs.clear();
-        self.overwritten_regs.clear();
+        self.overwritten.clear();
         self.built_blocks.clear();
         self.owned_built.clear();
         self.str_built.clear();
@@ -900,7 +900,7 @@ call:
         self.iter_scopes.clear();
         self.fresh_regs.clear();
         self.built_regs.clear();
-        self.overwritten_regs.clear();
+        self.overwritten.clear();
         self.built_blocks.clear();
         self.owned_built.clear();
         self.str_built.clear();

@@ -239,6 +239,37 @@ pub type MethodFnCache = std::cell::RefCell<
 /// [`KwCall::plan`] の、引数を渡さない仮引数のフラグ。
 pub const KW_MISSING: u8 = u8::MAX;
 
+/// 生成 `C(..)` の引数のうち、その文が書き換える所の今の値（[`Chunk::overwritten_args`]）。
+#[derive(Debug, Clone)]
+pub struct OverwrittenArgs {
+    /// bit i = 引数 i。
+    pub mask: u32,
+    /// 書き換える所に、利用者のほかのコードから届くか（局所変数でない）。
+    pub reachable: bool,
+    /// 書き換えるのがフィールドなら、その所。生成の直前に、今のフィールドの値と引数が同じ実体かを確かめる。
+    pub field: Option<FieldPlace>,
+}
+
+/// 変数からフィールドをたどった所（`self.table.head` なら `root` = `self`・`path` = `["table", "head"]`）。
+#[derive(Debug, Clone)]
+pub struct FieldPlace {
+    pub root: PlaceRoot,
+    pub path: Vec<String>,
+}
+
+/// [`FieldPlace`] のいちばん外の変数。
+#[derive(Debug, Clone)]
+pub enum PlaceRoot {
+    /// 関数の slot。
+    Local(u16),
+    /// セル変数。
+    Cell(u16),
+    /// 大域（`scopes[0]`）。
+    Global(String),
+    /// 名前で引く変数（最上位・モジュールの本体）。
+    Name(String),
+}
+
 /// native の `mut` ポインタ引数の**書き戻し先**（#48）。`Chunk::wb_targets` の要素。
 ///
 /// ツリーウォークは書き戻し先を「引数式が `Expr::Ident` か」で決め、`assign_var(名前)` で
@@ -379,10 +410,10 @@ pub struct Chunk {
     /// ⚠ **キーは node_id**（`ffi_call_info` と同じ）。code index にすると
     /// [peephole](super::peephole) が命令を詰めた瞬間にずれる。
     pub wb_targets: std::collections::HashMap<u32, WbCall>,
-    /// 代入 `x = C(.., x, ..)` の呼び出しで、代入先の変数の今の値を渡す引数（open_bugs.md の #6・2026-12-23）。node_id → 引数の番号の bit。
-    /// 呼び先がクラスで、合成した `__init__` の直接格納で作るときだけ引く（`ArgOrigins::overwritten`。載せないと、`head = Node(i, head)` のたびに
-    /// 変数と共有しているとみなして連なり全体を写した）。載せる条件は `Compiler::record_overwritten_args`。
-    pub overwritten_args: std::collections::HashMap<u32, u32>,
+    /// 代入 `x = C(.., x, ..)` / `r.f = C(.., r.f, ..)` の呼び出しで、代入先の今の値を渡す引数（open_bugs.md の #6 / #58・2026-12-23）。
+    /// キーは node_id。呼び先がクラスのときだけ引く（`ArgOrigins::overwritten`。載せないと、`head = Node(i, head)` のたびに変数と共有していると
+    /// みなして連なり全体を写した）。載せる条件は `vm/compiler/overwritten.rs`。
+    pub overwritten_args: std::collections::HashMap<u32, OverwrittenArgs>,
     /// 入れ子 `fn` 定義（#27）。`Op::MakeFn(idx)` が index で参照する。
     ///
     /// ⚠ **キャプチャを持たない入れ子 `fn` に限る**。コンパイラが

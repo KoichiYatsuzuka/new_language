@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::interpreter::classes::ArgOrigins;
+use crate::interpreter::Interpreter;
 
 /// 型検査の注釈でレシーバのクラスを決めた直接呼び出しの前のガード（`method_guard`・native_object_access_plan.md 3-2・D-2）。
 ///
@@ -65,7 +66,7 @@ pub(super) extern "C-unwind" fn ar_method_guard(obj_h: i64, class_ptr: *const u8
 /// クラスは名前で引く（`CB_GET_GLOBAL` と同じ `get_var`。1-7 でモジュールの大域にいる）。クラスでない値に
 /// 束縛されていたら（型検査が通さないはずだが）値として呼ぶ（`call_value_from_compiled`）。
 pub(super) extern "C-unwind" fn ar_construct(name_ptr: *const u8, name_len: i32, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
-    construct_by_name(std::ptr::null_mut(), name_ptr, name_len, args_ptr, n_args, mut_mask, 0)
+    construct_by_name(std::ptr::null_mut(), name_ptr, name_len, args_ptr, n_args, mut_mask, SiteFlags::default())
 }
 
 /// `Class(args)` の呼び出し箇所ごとのセルつき版（`construct_ic`・native_object_access_plan.md 10-2・D-11）。セルに前回の
@@ -82,12 +83,36 @@ pub(super) extern "C-unwind" fn ar_construct_ic(
     n_args: i32,
     mut_mask: u32,
 ) -> i64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
     // 作りたてのフラグを読んで 0 に戻すのと、エラーの有無・インタープリタを読むのを、状態を 1 回借りて済ませる（7-10）
     let (fresh, has_err, interp_ptr) = with_state_once(|s| {
         let st = s.borrow();
         (st.fresh_mask.take(), st.error.is_some(), st.interp_ptr)
     });
+    let flags = SiteFlags { fresh, origins: ArgOrigins::default() };
+    construct_at_site(cell, name_ptr, name_len, args_ptr, n_args, mut_mask, flags, has_err, interp_ptr)
+}
+
+/// 生成の引数について、生成コードが知らせたこと: 作りたてのフラグ `fresh`（bit i+1 = 引数 i）と、出どころ（[`arg_origins`]）。
+#[derive(Clone, Copy, Default)]
+struct SiteFlags {
+    fresh: u32,
+    origins: ArgOrigins,
+}
+
+/// [`ar_construct_ic`] の本体（スレッドの状態は読んである）。
+#[allow(clippy::too_many_arguments)]
+fn construct_at_site(
+    cell: *mut u64,
+    name_ptr: *const u8,
+    name_len: i32,
+    args_ptr: *const i64,
+    n_args: i32,
+    mut_mask: u32,
+    flags: SiteFlags,
+    has_err: bool,
+    interp_ptr: *mut Interpreter,
+) -> i64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
     if !cell.is_null() {
         // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
         let packed = unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed);
@@ -98,12 +123,12 @@ pub(super) extern "C-unwind" fn ar_construct_ic(
             if !interp_ptr.is_null() {
                 let interp = unsafe { &mut *interp_ptr };
                 if let Some(cls) = cell_class(interp, packed).cloned() {
-                    return construct_class(interp, cls, args_ptr, n_args, mut_mask, fresh);
+                    return construct_class(interp, cls, args_ptr, n_args, mut_mask, flags);
                 }
             }
         }
     }
-    construct_by_name(cell, name_ptr, name_len, args_ptr, n_args, mut_mask, fresh)
+    construct_by_name(cell, name_ptr, name_len, args_ptr, n_args, mut_mask, flags)
 }
 
 /// `construct_args`（speed_plan.md 2-6）: [`ar_construct_ic`] と同じ生成で、数の引数はボックスに入れない。箇所のクラスが決まっていて合成した
@@ -122,8 +147,8 @@ pub(super) extern "C-unwind" fn ar_construct_args(
 
 /// `construct_args_built`（object_memory_plan.md 3-1 の ⅳ の ①）: [`ar_construct_args`] に、引数が生成の式の結果かのフラグ `built`（bit i = 引数 i・
 /// 作りたてのフラグ `fresh` と違って bit 0 から）を足したもの。フラグの付いた引数は、入れ子の値まで誰とも共有していないと分かれば束縛と格納の
-/// 走査を省く（`Interpreter::store_auto_init`）。直接格納で作れないクラスはフラグを使わない（従来の経路）。`fresh` が立たず `built` だけ立つ引数は、
-/// 代入が書き換える変数の今の値（[`arg_origins`]）。
+/// 走査を省く（`Interpreter::store_auto_init`）。`fresh` が立たず `built` だけ立つ引数は、代入が書き換える変数の今の値（[`arg_origins`]）。直接格納で
+/// 作れないクラス（手で書いた `__init__`）では、出どころは `Interpreter::move_into_init` が使う。
 #[allow(clippy::too_many_arguments)]
 pub(super) extern "C-unwind" fn ar_construct_args_built(
     cell: *mut u64,
@@ -145,20 +170,21 @@ pub(super) extern "C-unwind" fn ar_construct_args_built(
     if has_err {
         return TL_NONE;
     }
+    let origins = arg_origins(args, fresh, built);
     // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
     let packed = if cell.is_null() { 0 } else { unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed) };
     if packed != 0 && !interp_ptr.is_null() {
         let interp = unsafe { &mut *interp_ptr };
         if let Some(cls) = cell_class(interp, packed).cloned() {
             let casts = |i: usize, p: &crate::ast::Param| {
-                args[i].kind == 0
+                arg_is_handle(&args[i])
                     && with_state_once(|s| {
                         let st = s.borrow();
-                        st.arena.get(args[i].a as usize).is_some_and(|v| crate::interpreter::Interpreter::may_cast_on_bind(p, v))
+                        st.arena.get(args[i].a as usize).is_some_and(|v| Interpreter::may_cast_on_bind(p, v))
                     })
             };
             let take = |i: usize| (ar_arg_value(&args[i], fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0), mask_arg_is_mut(mut_mask, i));
-            if let Some(r) = interp.construct_direct(&cls, args.len(), casts, take, arg_origins(fresh, built)) {
+            if let Some(r) = interp.construct_direct(&cls, args.len(), casts, take, origins) {
                 return finish_construct(r);
             }
         }
@@ -172,8 +198,7 @@ pub(super) extern "C-unwind" fn ar_construct_args_built(
             _ => a.a,
         })
         .collect();
-    ar_set_fresh(fresh);
-    ar_construct_ic(cell, name_ptr, name_len, handles.as_ptr(), n_args, mut_mask)
+    construct_at_site(cell, name_ptr, name_len, handles.as_ptr(), n_args, mut_mask, SiteFlags { fresh, origins }, has_err, interp_ptr)
 }
 
 /// `init_slots`（object_memory_plan.md 3-1 の ⅳ の ②）: `ar_new_instance` で作ったインスタンス `h` に、生成コードがポインタへ
@@ -236,17 +261,17 @@ fn init_slots_of(
     let (Some(rc), false) = (inst, interp_ptr.is_null()) else { return 0 };
     let interp = unsafe { &mut *interp_ptr };
     let casts = |i: usize, p: &crate::ast::Param| {
-        args[i].kind == 0
+        arg_is_handle(&args[i])
             && with_state_once(|s| {
                 let st = s.borrow();
-                st.arena.get(args[i].a as usize).is_some_and(|v| crate::interpreter::Interpreter::may_cast_on_bind(p, v))
+                st.arena.get(args[i].a as usize).is_some_and(|v| Interpreter::may_cast_on_bind(p, v))
             })
     };
     let take = |i: usize| (ar_arg_value(&args[i], fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0), mask_arg_is_mut(mut_mask, i));
     // ⚠ 作ったばかりのインスタンスは利用者のコードから届かないので、書くために借りたまま格納してよい（`instantiate_evaled` と同じ）
     let r = {
         let mut inst = rc.borrow_mut();
-        interp.store_auto_rest(&mut inst, args.len(), casts, take, arg_origins(fresh, built), skip)
+        interp.store_auto_rest(&mut inst, args.len(), casts, take, arg_origins(args, fresh, built), skip)
     };
     match r {
         None => 0,
@@ -261,9 +286,30 @@ fn init_slots_of(
 /// 生成コードのフラグ `fresh`（bit i+1 = 引数 i は作りたて）と `built`（bit i = 引数 i）から、引数の出どころを作る。生成の結果はいつも作りたてなので、
 /// `built` だけが立つ引数は、代入 `x = C(.., x, ..)` が書き換える変数 `x` の今の値（`llvm_codegen/overwritten_args.rs`・open_bugs.md の #6・
 /// 2026-12-23）。変数のスロットと取り出した引数で、参照カウントは 2 になる。
-fn arg_origins(fresh: u32, built: u32) -> ArgOrigins {
+///
+/// 種類 4 の引数は、代入 `r.f = C(.., r.f, ..)` が書き換えるフィールドの今の値（open_bugs.md の #58・2026-12-23）。フィールドは変数と違って利用者のほかの
+/// コードから届くので、ほかの引数の束縛がそのコードを走らせうるなら（`__copy__` など）控えない（VM の `vm/run/overwritten.rs` と同じ）。
+fn arg_origins(args: &[ArArg], fresh: u32, built: u32) -> ArgOrigins {
     let made = fresh >> 1;
-    ArgOrigins { built: built & made, overwritten: built & !made }
+    let origins = ArgOrigins { built: built & made, overwritten: built & !made, reachable: false };
+    let fields = args.iter().take(31).enumerate().filter(|(_, a)| a.kind == 4).fold(0u32, |m, (i, _)| m | 1 << i);
+    if fields == 0 {
+        return origins;
+    }
+    let others_run_code = with_state_once(|s| {
+        let st = s.borrow();
+        args.iter()
+            .any(|a| a.kind == 0 && st.arena.get(a.a as usize).is_some_and(Interpreter::binding_runs_code))
+    });
+    if others_run_code {
+        return origins;
+    }
+    ArgOrigins { overwritten: origins.overwritten | fields, reachable: true, ..origins }
+}
+
+/// 引数 `a` がアリーナのハンドルか（種類 0・4）。
+fn arg_is_handle(a: &ArArg) -> bool {
+    matches!(a.kind, 0 | 4)
 }
 
 /// 生成の引数 1 つ（`ArArg`）の値。ハンドルは作りたてのフラグ `fresh` があればスロットから取り出す（[`take_handle`]）。種類 3（`list` の借りた
@@ -353,17 +399,17 @@ pub(super) extern "C-unwind" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
     let interp = unsafe { &mut *interp_ptr };
     if is_self != 0 {
         // `let self`: `deep_copy_value`（`__copy__` を呼ばない・フラグを保つ）。共有していなければそのまま
-        let unshared = h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 && crate::interpreter::Interpreter::is_unshared(&val, 2);
+        let unshared = h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 && Interpreter::is_unshared(&val, 2);
         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::LetSelf, &val, unshared);
         if unshared {
             return h;
         }
-        return push_handle(crate::interpreter::Interpreter::deep_copy_value(val));
+        return push_handle(Interpreter::deep_copy_value(val));
     }
     let held = usize::from(h >= crate::interpreter::native_api::INT_CACHE_BASE as i64);
     match interp.copy_value_held(val.clone(), held + 1) {
         // 写さなかった（同じ実体）ならスロットをそのまま使う
-        Ok(v) if crate::interpreter::Interpreter::same_heap_value(&v, &val) => h,
+        Ok(v) if Interpreter::same_heap_value(&v, &val) => h,
         Ok(v) => push_handle(v),
         Err(e) => {
             with_state_once(|s| s.borrow_mut().error.set(e));
@@ -427,7 +473,7 @@ fn construct_by_name(
     args_ptr: *const i64,
     n_args: i32,
     mut_mask: u32,
-    fresh: u32,
+    flags: SiteFlags,
 ) -> i64 {
     let Some(name) = native_str(name_ptr, name_len, "class name") else { return TL_NONE };
     let (has_err, interp_ptr) = with_state_once(|s| {
@@ -444,7 +490,7 @@ fn construct_by_name(
     match interp.global_var(name).map(|v| v.get_value()).or_else(|| interp.builtin_value(name)) {
         Some(Value::Class(cls)) => {
             remember_site_class(interp, cell, cls.rc());
-            construct_class(interp, cls.rc().clone(), args_ptr, n_args, mut_mask, fresh)
+            construct_class(interp, cls.rc().clone(), args_ptr, n_args, mut_mask, flags)
         }
         Some(other) => {
             let args = (0..n_args as usize)
@@ -458,12 +504,12 @@ fn construct_by_name(
 
 /// クラスを VM の `Call` と同じ `instantiate_evaled` で生成する。引数の可変性は `mut_mask` から VM と同じ規則で渡す。
 fn construct_class(
-    interp: &mut crate::interpreter::Interpreter,
+    interp: &mut Interpreter,
     cls: std::rc::Rc<crate::interpreter::ClassValue>,
     args_ptr: *const i64,
     n_args: i32,
     mut_mask: u32,
-    fresh: u32,
+    flags: SiteFlags,
 ) -> i64 {
     // 作りたてのフラグの付いた引数はスロットから取り出す（2-4・参照カウントを VM と同じにして、束縛と格納の複製を省く）。
     // 並びは領域から取り（`instantiate_evaled` が戻す）、引数は状態を 1 回借りて全部読む（7-10）
@@ -471,10 +517,10 @@ fn construct_class(
     with_state_once(|s| {
         let mut st = s.borrow_mut();
         evaled.extend(
-            (0..n_args.max(0) as usize).map(|i| (None, arg_value_in(&mut st, args_ptr, i, fresh), mask_arg_is_mut(mut_mask, i))),
+            (0..n_args.max(0) as usize).map(|i| (None, arg_value_in(&mut st, args_ptr, i, flags.fresh), mask_arg_is_mut(mut_mask, i))),
         );
     });
-    finish_construct(interp.call_from_compiled(|me| me.instantiate_evaled(cls, evaled)))
+    finish_construct(interp.call_from_compiled(|me| me.instantiate_evaled_from(cls, evaled, flags.origins)))
 }
 
 fn finish_construct(r: Result<Value, String>) -> i64 {
@@ -489,7 +535,7 @@ fn finish_construct(r: Result<Value, String>) -> i64 {
 
 /// 生成の箇所のセルの値 `packed`（0 でないこと）のクラス（インタープリタの表 `native_classes` にあれば）。
 fn cell_class(
-    interp: &crate::interpreter::Interpreter,
+    interp: &Interpreter,
     packed: u64,
 ) -> Option<&std::rc::Rc<crate::interpreter::ClassValue>> {
     // SAFETY: セルに入れるのは [`remember_site_class`] が書いた `ClassPtr::addr` だけ（型記述子は解放しない）
@@ -499,7 +545,7 @@ fn cell_class(
 
 /// 生成の箇所のセルとインタープリタの表に、名前で引いたクラスを覚える（2 回目からは名前で引かない・10-2）。
 fn remember_site_class(
-    interp: &mut crate::interpreter::Interpreter,
+    interp: &mut Interpreter,
     cell: *mut u64,
     cls: &std::rc::Rc<crate::interpreter::ClassValue>,
 ) {
@@ -514,7 +560,7 @@ fn remember_site_class(
 /// 生成の箇所 `cell`（null でないこと）のクラス。`ar_construct_ic` と同じ引き方: セルが埋まっていて表にあればそれ、
 /// 無ければ名前で引いて覚える。クラスでない値・見つからない名前は `None`（呼ぶ側は従来の経路へ回り、そちらがエラーを出す）。
 fn site_class(
-    interp: &mut crate::interpreter::Interpreter,
+    interp: &mut Interpreter,
     cell: *mut u64,
     name_ptr: *const u8,
     name_len: i32,
@@ -664,5 +710,5 @@ fn new_checked_instance(
         checked.store(id1, Ordering::Relaxed);
     }
     // スロットを持つクラスは計画のスロットの可変のフラグも立てる（生成コードは書かない・3-1 の ⅳ の ②）
-    Some(crate::interpreter::InstRef::new(crate::interpreter::Interpreter::new_direct_instance(&cls)))
+    Some(crate::interpreter::InstRef::new(Interpreter::new_direct_instance(&cls)))
 }

@@ -127,6 +127,17 @@ impl Interpreter {
     // ⚠ メソッド呼び出し（`obj.x(..)`）はメソッドの無い名前を属性として読んで呼ぶ（タスク 1-11）ので、ここを通る。
     // ⚠ VM の `GetAttr` のキャッシュはフィールドにしか張られないので、ディスクリプタの読みは毎回ここへ来る。
 
+    /// インスタンス `obj` の、ふつうのフィールド `attr` の今の値（クラス側に同じ名前の値・ディスクリプタが無い）。ほかは `None`。
+    pub(crate) fn plain_field_value(obj: &Value, attr: &str) -> Option<Value> {
+        let Value::Instance(rc) = obj else { return None };
+        let inst = rc.try_borrow().ok()?;
+        let class = inst.class();
+        if class.static_vars.contains_key(attr) || class.class_vars.contains_key(attr) {
+            return None;
+        }
+        inst.field_value(*class.field_index.get(attr)?)
+    }
+
     /// クラス側の値（`static mut` / クラス定数）。
     pub(super) fn class_level_value(cls: &crate::interpreter::ClassValue, attr: &str) -> Option<Value> {
         if let Some(cell) = cls.static_vars.get(attr) {
@@ -610,8 +621,8 @@ impl Interpreter {
         rhs: Value,
         cache: Option<&crate::ast::AttrCache>,
     ) -> Result<(), String> {
-        // ⚠ 借用を取る前に複製する（doc の警告を参照）。
-        let rhs = self.copy_for_store(rhs);
+        // ⚠ 借用を取る前に複製する（doc の警告を参照）。今のフィールドの値を放せば誰とも共有しない値は写さない（open_bugs.md の #58）
+        let rhs = Self::store_copy_over(rhs, || Self::plain_field_value(&obj, attr));
         if let (Some(c), Value::Instance(inst_rc)) = (cache, &obj) {
             let hit = {
                 let inst = inst_rc.borrow();

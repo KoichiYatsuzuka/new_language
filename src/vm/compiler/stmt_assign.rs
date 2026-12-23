@@ -9,13 +9,13 @@
 //
 // ⚠ 変更したら [compare_bytecode.ps1](../../../compare_bytecode.ps1) で全例題 byte-identical を確認すること。
 
-use crate::ast::{ArgSource, BinOp, CallArg, Expr, Resolution};
+use crate::ast::{BinOp, Expr, Resolution};
 use crate::vm::op::Op;
 
 use super::diag::bail_expr;
 use super::ident::StoreTarget;
 use super::kinds::{
-    annot_prim, as_const_lit, gate_bin_kind, may_rebind_locals, no_block_expr, pair_kind, pure_str_part, static_plain, static_str, str_concat_leaves,
+    annot_prim, as_const_lit, gate_bin_kind, no_block_expr, pair_kind, pure_str_part, static_plain, static_str, str_concat_leaves,
 };
 use super::Compiler;
 
@@ -77,54 +77,6 @@ impl Compiler {
             }
         }
         Some(())
-    }
-
-    /// `x = C(.., x, ..)` の、`x` の今の値を渡す引数を副表へ控える（`Chunk::overwritten_args`・open_bugs.md の #6・2026-12-23）。
-    ///
-    /// 控えてよいのは、引数の `x` を読んでから生成が値を格納するまで、積んだ値と変数の値が同じで、ほかの引数の評価と束縛がその値に触れないとき:
-    /// - スロットの変数（`local`）: 後ろの引数が局所変数を束縛し直さない（[`may_rebind_locals`]）。ほかの関数からは変数に届かない
-    /// - 大域・セル・`static mut`: 呼んだ関数や束縛の `__copy__` からも届くので、ほかの引数はどれも数・文字列で、後ろの引数は名前とリテラルだけ
-    fn record_overwritten_args(&mut self, name: &str, local: bool, value: &Expr) {
-        let Expr::Call { args, node_id, .. } = value else { return };
-        if *node_id == 0 {
-            return; // 未採番の呼び出しは実行時に引けない
-        }
-        // 積む順の引数（名前つき引数は型検査が決めた順・`compile_ordered_args`。焼き入れた既定値は定数なので `None`）
-        let pushed: Vec<Option<&Expr>> = match self.annotations.arg_order(*node_id) {
-            Some((order, _)) => order
-                .iter()
-                .map(|src| match *src {
-                    ArgSource::Written(j) => args.get(j as usize).map(|a| a.expr()),
-                    ArgSource::Baked(_) => None,
-                })
-                .collect(),
-            None if args.iter().all(|a| matches!(a, CallArg::Positional(_))) => args.iter().map(|a| Some(a.expr())).collect(),
-            None => return,
-        };
-        let is_target = |e: &Expr| matches!(e, Expr::Ident { name: n, .. } if n == name);
-        if !local && !pushed.iter().flatten().all(|e| is_target(e) || static_plain(&self.annotations, e)) {
-            return;
-        }
-        let keeps_value = |e: &Expr| match e {
-            _ if local => !may_rebind_locals(e),
-            Expr::Str(_) | Expr::None | Expr::Ident { .. } => true,
-            e => as_const_lit(e).is_some(),
-        };
-        let mut mask = 0u32;
-        // 後ろから見て、値を変えうる引数に当たったら、それより前は控えない
-        for (i, e) in pushed.iter().enumerate().rev() {
-            let Some(e) = e else { continue };
-            if is_target(e) {
-                if i < 32 {
-                    mask |= 1 << i;
-                }
-            } else if !keeps_value(e) {
-                break;
-            }
-        }
-        if mask != 0 {
-            self.out.chunk.overwritten_args.insert(*node_id, mask);
-        }
     }
 
     /// `x <op>= e`。`x = x <op> e` と同じ命令列になる（数と分からない結果は再代入と同じく写す・#75）ので、
@@ -277,6 +229,7 @@ impl Compiler {
             //   2026-11-27 の利用者の決定）。以前はレシーバを先に積んでいたので、`get_obj().v = side()` の副作用の順が逆になり、右辺で
             //   レシーバの変数を束縛し直すと古いレシーバに書いていた。
             Expr::Attr { object, attr, .. } => {
+                self.record_overwritten_field(target, value);
                 self.compile_expr(value)?;
                 let ni = self.out.add_name(attr);
                 if let Some(slot) = self.as_local(object) {

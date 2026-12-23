@@ -1,0 +1,355 @@
+# native_list_building_fields_module.ar — gate/ffi/native_list_building_fields.ar が使うコンパイル済みのモジュール（open_bugs.md の #58・2026-12-23）
+# 定義は gate/lang/classes/list_building_fields.ar と同じ。
+
+class Node:
+    mut val: int
+    mut next: Option[Node]
+
+# `__init__` を手で書いたクラス
+class Made:
+    mut val: int
+    mut next: Option[Made]
+    fn __init__(mut self, let val: int, let next: Option[Made]) -> None:
+        self.val = val * 2
+        self.next = next
+
+class MadeMut:
+    mut val: int
+    mut next: Option[MadeMut]
+    fn __init__(mut self, let val: int, mut next: Option[MadeMut]) -> None:
+        self.next = next
+        self.val = val
+
+class Checked:
+    mut val: int
+    mut next: Option[Checked]
+    fn __init__(mut self, let val: int, let next: Option[Checked]) -> None:
+        if val < 0:
+            raise ValueError("negative")
+        self.next = next
+        self.val = val
+
+class Line:
+    mut head: Option[Node]
+    mut made: Option[Made]
+    mut checked: Option[Checked]
+    mut size: int
+    fn push(mut self, let v: int) -> None:
+        if self.head is None:
+            self.size = 0
+        self.size += 1
+        self.head = Node(v, self.head)
+    fn push_made(mut self, let v: int) -> None:
+        self.made = Made(v, self.made)
+    fn push_checked(mut self, let v: int) -> None:
+        self.checked = Checked(v, self.checked)
+    fn renumber(mut self) -> int:
+        let h = self.head
+        self.head = Node(9, None)
+        if h is None:
+            return 0
+        return h.val
+
+class Holder:
+    mut line: Line
+    mut other: Line
+
+fn empty_line() -> Line:
+    return Line(None, None, None, 0)
+
+fn total(let h: Option[Node]) -> int:
+    mut cur: Option[Node] = h
+    mut s = 0
+    while cur is not None:
+        s += cur.val
+        cur = cur.next
+    return s
+
+fn total_made(let h: Option[Made]) -> int:
+    mut cur: Option[Made] = h
+    mut s = 0
+    while cur is not None:
+        s += cur.val
+        cur = cur.next
+    return s
+
+fn total_mut(let h: Option[MadeMut]) -> int:
+    mut cur: Option[MadeMut] = h
+    mut s = 0
+    while cur is not None:
+        s += cur.val
+        cur = cur.next
+    return s
+
+fn total_checked(let h: Option[Checked]) -> int:
+    mut cur: Option[Checked] = h
+    mut s = 0
+    while cur is not None:
+        s += cur.val
+        cur = cur.next
+    return s
+
+fn vals(let h: Option[Node]) -> list[int]:
+    mut out: list[int] = []
+    mut cur: Option[Node] = h
+    while cur is not None:
+        out.append(cur.val)
+        cur = cur.next
+    return out
+
+fn set_val(mut h: Option[Node], let v: int) -> None:
+    if h is not None:
+        h.val = v
+
+# ── 時間: 節の数に比例する（写すと 2 乗になる） ──
+
+fn made_local(let n: int) -> int:
+    mut head: Option[Made] = None
+    for i in range(n):
+        head = Made(i, head)
+    return total_made(head)
+
+fn made_mut_local(let n: int) -> int:
+    mut head: Option[MadeMut] = None
+    for i in range(n):
+        head = MadeMut(i, head)
+    return total_mut(head)
+
+fn method_push(let n: int) -> int:
+    mut line = empty_line()
+    for i in range(n):
+        line.push(i)
+    return total(line.head) + line.size
+
+fn method_push_made(let n: int) -> int:
+    mut line = empty_line()
+    for i in range(n):
+        line.push_made(i)
+    return total_made(line.made)
+
+fn method_push_checked(let n: int) -> int:
+    mut line = empty_line()
+    for i in range(n):
+        line.push_checked(i)
+    return total_checked(line.checked)
+
+fn field_of_local(let n: int) -> int:
+    mut line = empty_line()
+    for i in range(n):
+        line.head = Node(i, line.head)
+    return total(line.head)
+
+fn field_of_param(mut line: Line, let n: int) -> int:
+    for i in range(n):
+        line.head = Node(i, line.head)
+    return total(line.head)
+
+fn nested_field(let n: int) -> int:
+    mut h = Holder(empty_line(), empty_line())
+    for i in range(n):
+        h.line.head = Node(i, h.line.head)
+    return total(h.line.head)
+
+# ── 値: ほかの持ち主がいれば写す ──
+
+# 前の値の写しは、つないだ後の書き換えで変わらない
+fn copies_stay() -> list[list[int]]:
+    mut line = empty_line()
+    line.push(1)
+    mut snap = line
+    let frozen = line
+    mut first = line.head
+    line.push(2)
+    mut h = line.head
+    if h is not None:
+        set_val(h.next, 9)
+        line.head = h
+    set_val(first, 5)
+    return [vals(line.head), vals(snap.head), vals(frozen.head), vals(first)]
+
+# 呼んだ側のフィールドの値を `mut` の仮引数で持っている間につなぐ
+fn push_while_held(mut line: Line, mut held: Option[Node]) -> list[list[int]]:
+    line.head = Node(5, line.head)
+    set_val(held, 42)
+    return [vals(line.head), vals(held)]
+
+fn held_by_param() -> list[list[int]]:
+    mut line = empty_line()
+    line.push(1)
+    return push_while_held(line, line.head)
+
+# 別のフィールドの値・2 か所へ渡す値
+class Fork:
+    mut left: Option[Node]
+    mut right: Option[Node]
+
+class Tree:
+    mut fork: Option[Fork]
+    mut sub: Option[Tree]
+    mut back: Option[Tree]
+
+fn other_field() -> list[list[int]]:
+    mut h = Holder(empty_line(), empty_line())
+    h.line.push(1)
+    h.other.head = Node(2, h.line.head)
+    set_val(h.line.head, 7)
+    return [vals(h.line.head), vals(h.other.head)]
+
+fn drop_fork(mut t: Option[Tree]) -> None:
+    if t is not None:
+        t.fork = None
+
+fn twice() -> list[int]:
+    mut t = Tree(Fork(Node(1, None), None), None, None)
+    t.sub = Tree(Fork(Node(3, None), None), t.sub, t.sub)
+    t.sub = Tree(None, t.sub, t.sub)
+    mut out: list[int] = []
+    mut s = t.sub
+    if s is not None:
+        drop_fork(s.sub)
+        for mut x in [s.sub, s.back]:
+            if x is not None:
+                mut f = x.fork
+                if f is not None:
+                    out.append(total(f.left))
+    return out
+
+# 後ろの引数が、フィールドを別の値に変える（渡すのは前の値）
+class Rev:
+    mut next: Option[Node]
+    mut val: int
+
+fn changed_by_argument() -> list[int]:
+    mut line = empty_line()
+    line.push(1)
+    mut r = Rev(line.head, line.renumber())
+    set_val(line.head, 8)
+    return vals(r.next) + [r.val] + vals(line.head)
+
+# 右辺の失敗: フィールドは元の値のまま、後でつなげる
+fn init_raises() -> list[int]:
+    mut line = empty_line()
+    line.push_checked(1)
+    try:
+        line.push_checked(-1)
+    except ValueError:
+        line.push_checked(10)
+    mut out: list[int] = [total_checked(line.checked)]
+    mut c = line.checked
+    if c is not None:
+        c.val = 100
+        out.append(total_checked(c))
+    out.append(total_checked(line.checked))
+    return out
+
+# `__init__` が、格納した値をフィールドから読んで書き換える
+class Marks:
+    mut val: int
+    mut next: Option[Marks]
+    fn __init__(mut self, let val: int, let next: Option[Marks]) -> None:
+        self.val = val
+        self.next = next
+        mut n = self.next
+        if n is not None:
+            n.val = 50
+            self.next = n
+
+class MarkLine:
+    mut head: Option[Marks]
+
+fn marks() -> list[int]:
+    mut line = MarkLine(None)
+    line.head = Marks(1, line.head)
+    mut before = line.head
+    line.head = Marks(2, line.head)
+    mut out: list[int] = []
+    mut cur: Option[Marks] = line.head
+    while cur is not None:
+        out.append(cur.val)
+        cur = cur.next
+    if before is not None:
+        out.append(before.val)
+    return out
+
+# ── 大域の変数を通して、書き換えるフィールドへ届くコード ──
+
+class Spy:
+    mut val: int
+    mut next: Option[Spy]
+    fn __init__(mut self, let val: int, let next: Option[Spy]) -> None:
+        self.next = next
+        self.val = val + poke()
+
+class SpyLine:
+    mut head: Option[Spy]
+
+mut g_spy = SpyLine(None)
+
+# `g_spy.head` をその場で書き換える
+fn poke_at(mut s: Option[Spy]) -> None:
+    if s is not None:
+        s.val += 100
+
+fn poke() -> int:
+    poke_at(g_spy.head)
+    return 0
+
+fn spy_vals() -> list[int]:
+    mut out: list[int] = []
+    mut cur: Option[Spy] = g_spy.head
+    while cur is not None:
+        out.append(cur.val)
+        cur = cur.next
+    return out
+
+# 引数の束縛が呼ぶ `__copy__` から書く
+class TagLine:
+    mut head: Option[Tagged2]
+
+class Tagged2:
+    mut val: int
+    mut next: Option[Tagged2]
+    let hook: Hook2
+
+class Hook2:
+    mut n: int
+    fn __copy__(let self) -> Hook2:
+        mark_tag(g_tags.head)
+        return Hook2(self.n)
+
+fn mark_tag(mut t: Option[Tagged2]) -> None:
+    if t is not None:
+        t.val = 77
+
+mut g_tags = TagLine(None)
+mut g_hook2 = Hook2(1)
+
+fn tag_vals() -> list[int]:
+    mut out: list[int] = []
+    mut cur: Option[Tagged2] = g_tags.head
+    while cur is not None:
+        out.append(cur.val)
+        cur = cur.next
+    return out
+
+fn push_tag(let v: int) -> None:
+    g_tags.head = Tagged2(v, g_tags.head, g_hook2)
+
+fn push_spy(let v: int) -> None:
+    g_spy.head = Spy(v, g_spy.head)
+
+mut g_made: Option[Made] = None
+
+fn made_global(let n: int) -> int:
+    g_made = None
+    for i in range(n):
+        g_made = Made(i, g_made)
+    return total_made(g_made)
+
+mut g_top = Line(None, None, None, 0)
+
+fn field_of_global(let n: int) -> int:
+    g_top.head = None
+    for i in range(n):
+        g_top.head = Node(i, g_top.head)
+    return total(g_top.head)

@@ -14,7 +14,7 @@ use std::rc::Rc;
 use crate::ast::BinOp;
 use crate::interpreter::value::RaisedError;
 use crate::interpreter::{Interpreter, Value, RAISE_SENTINEL};
-use crate::interpreter::BindCopy;
+use crate::interpreter::{BindCopy, CapturedVar};
 
 use super::chunk::{Chunk, TryDepth};
 pub(crate) use super::depth::enter_depth;
@@ -23,6 +23,7 @@ use super::op::{Op, Operand};
 mod attr_ops;
 mod call_ops;
 mod exec_op;
+mod overwritten;
 mod hot;
 mod item_ops;
 mod iter_ops;
@@ -211,7 +212,7 @@ impl CallFrame {
 #[inline]
 pub(crate) fn build_cells(
     chunk: &Chunk,
-    captured_env: Option<&std::collections::HashMap<String, crate::interpreter::CapturedVar>>,
+    captured_env: Option<&std::collections::HashMap<String, CapturedVar>>,
 ) -> Vec<Rc<RefCell<Value>>> {
     if chunk.n_cells == 0 {
         return Vec::new();
@@ -221,7 +222,7 @@ pub(crate) fn build_cells(
         .collect();
     if let Some(env) = captured_env {
         for (name, idx) in &chunk.captured_cells {
-            if let Some(crate::interpreter::CapturedVar::Mutable(cell)) = env.get(name) {
+            if let Some(CapturedVar::Mutable(cell)) = env.get(name) {
                 if let Some(slot) = cells.get_mut(*idx as usize) {
                     *slot = cell.clone(); // ⚠ 中身ではなく **Rc を共有**する
                 }
@@ -296,7 +297,7 @@ impl Frame {
     ///   ジェネレータのクロージャ化（B13 段階 E）はこれをそのまま使う。
     pub(crate) fn new(
         chunk: &Chunk,
-        captured_env: Option<&std::collections::HashMap<String, crate::interpreter::CapturedVar>>,
+        captured_env: Option<&std::collections::HashMap<String, CapturedVar>>,
     ) -> Self {
         Frame { ip: 0, handlers: Vec::new(), cells: build_cells(chunk, captured_env), handling: Vec::new() }
     }
@@ -331,7 +332,7 @@ pub fn run(
     chunk: &Chunk,
     buf: &mut Vec<Value>,
     base: usize,
-    captured_env: Option<&std::collections::HashMap<String, crate::interpreter::CapturedVar>>,
+    captured_env: Option<&std::collections::HashMap<String, CapturedVar>>,
 ) -> Result<Value, String> {
     note_run(interp, chunk, "call");
     enter_depth(interp)?;

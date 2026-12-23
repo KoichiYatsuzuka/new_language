@@ -1,0 +1,220 @@
+class Node:
+    mut val: int
+    mut next: Option[Node]
+    fn __init__(mut self, mut val: int, mut next: Option[Node]) -> None:
+        ...
+
+
+class Made:
+    mut val: int
+    mut next: Option[Made]
+    fn __init__(mut self, val: int, next: Option[Made]) -> None:
+        ...
+
+
+class MadeMut:
+    mut val: int
+    mut next: Option[MadeMut]
+    fn __init__(mut self, val: int, mut next: Option[MadeMut]) -> None:
+        ...
+
+
+class Checked:
+    mut val: int
+    mut next: Option[Checked]
+    fn __init__(mut self, val: int, next: Option[Checked]) -> None:
+        ...
+
+
+class Line:
+    mut head: Option[Node]
+    mut made: Option[Made]
+    mut checked: Option[Checked]
+    mut size: int
+    fn push(mut self, v: int) -> None:
+        ...
+    fn push_made(mut self, v: int) -> None:
+        ...
+    fn push_checked(mut self, v: int) -> None:
+        ...
+    fn renumber(mut self) -> int:
+        ...
+    fn __init__(mut self, mut head: Option[Node], mut made: Option[Made], mut checked: Option[Checked], mut size: int) -> None:
+        ...
+
+
+class Holder:
+    mut line: Line
+    mut other: Line
+    fn __init__(mut self, mut line: Line, mut other: Line) -> None:
+        ...
+
+
+fn empty_line() -> Line:
+    ...
+
+fn total(h: Option[Node]) -> int:
+    ...
+
+fn total_made(h: Option[Made]) -> int:
+    ...
+
+fn total_mut(h: Option[MadeMut]) -> int:
+    ...
+
+fn total_checked(h: Option[Checked]) -> int:
+    ...
+
+fn vals(h: Option[Node]) -> list[int]:
+    ...
+
+fn set_val(mut h: Option[Node], v: int) -> None:
+    ...
+
+fn made_local(n: int) -> int:
+    ...
+
+fn made_mut_local(n: int) -> int:
+    ...
+
+fn method_push(n: int) -> int:
+    ...
+
+fn method_push_made(n: int) -> int:
+    ...
+
+fn method_push_checked(n: int) -> int:
+    ...
+
+fn field_of_local(n: int) -> int:
+    ...
+
+fn field_of_param(mut line: Line, n: int) -> int:
+    ...
+
+fn nested_field(n: int) -> int:
+    ...
+
+fn copies_stay() -> list[list[int]]:
+    ...
+
+fn push_while_held(mut line: Line, mut held: Option[Node]) -> list[list[int]]:
+    ...
+
+fn held_by_param() -> list[list[int]]:
+    ...
+
+class Fork:
+    mut left: Option[Node]
+    mut right: Option[Node]
+    fn __init__(mut self, mut left: Option[Node], mut right: Option[Node]) -> None:
+        ...
+
+
+class Tree:
+    mut fork: Option[Fork]
+    mut sub: Option[Tree]
+    mut back: Option[Tree]
+    fn __init__(mut self, mut fork: Option[Fork], mut sub: Option[Tree], mut back: Option[Tree]) -> None:
+        ...
+
+
+fn other_field() -> list[list[int]]:
+    ...
+
+fn drop_fork(mut t: Option[Tree]) -> None:
+    ...
+
+fn twice() -> list[int]:
+    ...
+
+class Rev:
+    mut next: Option[Node]
+    mut val: int
+    fn __init__(mut self, mut next: Option[Node], mut val: int) -> None:
+        ...
+
+
+fn changed_by_argument() -> list[int]:
+    ...
+
+fn init_raises() -> list[int]:
+    ...
+
+class Marks:
+    mut val: int
+    mut next: Option[Marks]
+    fn __init__(mut self, val: int, next: Option[Marks]) -> None:
+        ...
+
+
+class MarkLine:
+    mut head: Option[Marks]
+    fn __init__(mut self, mut head: Option[Marks]) -> None:
+        ...
+
+
+fn marks() -> list[int]:
+    ...
+
+class Spy:
+    mut val: int
+    mut next: Option[Spy]
+    fn __init__(mut self, val: int, next: Option[Spy]) -> None:
+        ...
+
+
+class SpyLine:
+    mut head: Option[Spy]
+    fn __init__(mut self, mut head: Option[Spy]) -> None:
+        ...
+
+
+fn poke_at(mut s: Option[Spy]) -> None:
+    ...
+
+fn poke() -> int:
+    ...
+
+fn spy_vals() -> list[int]:
+    ...
+
+class TagLine:
+    mut head: Option[Tagged2]
+    fn __init__(mut self, mut head: Option[Tagged2]) -> None:
+        ...
+
+
+class Tagged2:
+    mut val: int
+    mut next: Option[Tagged2]
+    let hook: Hook2
+    fn __init__(mut self, mut val: int, mut next: Option[Tagged2], hook: Hook2) -> None:
+        ...
+
+
+class Hook2:
+    mut n: int
+    fn __copy__(self) -> Hook2:
+        ...
+    fn __init__(mut self, mut n: int) -> None:
+        ...
+
+
+fn mark_tag(mut t: Option[Tagged2]) -> None:
+    ...
+
+fn tag_vals() -> list[int]:
+    ...
+
+fn push_tag(v: int) -> None:
+    ...
+
+fn push_spy(v: int) -> None:
+    ...
+
+fn made_global(n: int) -> int:
+    ...
+
+fn field_of_global(n: int) -> int:
+    ...

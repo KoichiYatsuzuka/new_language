@@ -304,7 +304,7 @@ impl Interpreter {
     /// 指定名の変数の値だけをクローンして返す。
     /// セル（クロージャキャプチャ）がある場合はセルの値を返す。
     /// 変数が存在しない場合は `None`。
-    pub(super) fn get_val(&self, name: &str) -> Option<Value> {
+    pub(crate) fn get_val(&self, name: &str) -> Option<Value> {
         self.get_var(name).map(|v| v.get_value())
     }
 

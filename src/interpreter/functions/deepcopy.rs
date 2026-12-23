@@ -33,6 +33,12 @@ impl Interpreter {
     /// フラグを外すのは凍らせたインスタンスを見たときだけ（フラグは共有の判定と 1 回の走査で取る）。⚠ それでも格納だけを回すループは
     /// 2〜3.5% 遅くなった（1 回の格納あたり 3〜6 ns・#73 の測定）。
     pub(crate) fn store_copy(val: Value) -> Value {
+        Self::store_copy_over(val, || None)
+    }
+
+    /// [`Self::store_copy`] で、共有している値でも、格納先の古い値 `old`（呼ばれたら読む）を放せば誰とも共有しないものは写さない（再代入
+    /// 〔[`Self::reassign_keeps`]〕と同じ規則・open_bugs.md の #58。`self.head = Node(v, self.head)`・`self.head = self.head.next`）。
+    pub(crate) fn store_copy_over(val: Value, old: impl FnOnce() -> Option<Value>) -> Value {
         let mut has_frozen = false;
         let unshared = Self::walk_unshared::<false>(&val, 1, &mut false, &mut has_frozen);
         copy_stats::record(copy_stats::CopyKind::Store, &val, unshared);
@@ -44,8 +50,17 @@ impl Interpreter {
             }
             val
         } else {
-            Self::deep_copy_unfrozen(val)
+            Self::copy_shared_for_store(val, old())
         }
+    }
+
+    /// [`Self::store_copy_over`] の、共有している値の経路。`old` は呼ぶ側が読んだ格納先の古い値（参照を 1 つ持つ）。
+    #[inline(never)]
+    fn copy_shared_for_store(val: Value, old: Option<Value>) -> Value {
+        if Self::take_moved_arg(&val) || old.is_some_and(|old| Self::heap_count(&old).is_some() && Self::reassign_keeps(&val, 0, &old, 1)) {
+            return val;
+        }
+        Self::deep_copy_unfrozen(val)
     }
 
     /// 再代入（`x = e` / `x <op>= e`）のコピー（open_bugs.md #75・利用者の決定 2026-12-15）: `mut x = e` と同じく、共有している値は写す
@@ -402,6 +417,21 @@ impl Interpreter {
             copy_flat(v, &RULES)
         } else {
             Self::deep_copy_unfrozen(v.clone())
+        }
+    }
+
+    /// 写し直す種類（[`Self::heap_count`]）の値の、同一性の鍵（ブロックのポインタ）。ほかは `None`。
+    /// ⚠ 解放した後は別の値が同じ値を使いうるので、生かしている間だけ鍵にすること。
+    pub(crate) fn heap_addr(v: &Value) -> Option<usize> {
+        match v {
+            Value::Instance(rc) => Some(rc.addr()),
+            Value::List(rc) => Some(rc.addr()),
+            Value::Set(rc) => Some(rc.addr()),
+            Value::Dict(rc) => Some(rc.addr()),
+            Value::Tuple(t) => Some(t.addr()),
+            Value::FrozenSet(t) => Some(t.addr()),
+            Value::FrozenList { state, .. } => Some(state.addr()),
+            _ => None,
         }
     }
 

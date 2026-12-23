@@ -33,16 +33,16 @@
    "reason": "フェーズ 7: full_compile が触る範囲。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/interpreter/value/callables.rs": {
-   "max": 1310,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`HOOK_CAST`）"
+   "max": 1314,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`HOOK_CAST`）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +4"
   },
   "src/interpreter/value/instance.rs": {
    "max": 1988,
    "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +43: open_bugs.md の #59（中身が空のコピーと、後から入れる処理）"
   },
   "src/partial_compiler/llvm_codegen/context.rs": {
-   "max": 3148,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +4: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。2026-12-23 に +1: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 3152,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +4: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。2026-12-23 に +1: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。引数の配列の種類 4・open_bugs.md の #58 で +4。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/expr/calls.rs": {
    "max": 1207,
@@ -53,7 +53,7 @@
    "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +4: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）"
   },
   "src/partial_compiler/llvm_codegen/mod.rs": {
-   "max": 2621,
+   "max": 2617,
    "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +7: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。2026-12-23 に +1: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+12 行）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/partial_compiler/llvm_codegen/owned_locals.rs": {
@@ -61,8 +61,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +1: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）"
   },
   "src/partial_compiler/llvm_codegen/stmt.rs": {
-   "max": 2951,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 2953,
+   "reason": "フェーズ 7: full_compile が触る範囲。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +2"
   },
   "src/partial_compiler/llvm_codegen/tests.rs": {
    "max": 6423,
@@ -135,8 +135,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/llvm_codegen/stmt.rs::gen_stmt_at": {
-   "max": 801,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 803,
+   "reason": "フェーズ 7: full_compile が触る範囲。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +2"
   },
   "src/partial_compiler/llvm_codegen/text_ops.rs::concat_helpers": {
    "max": 266,
@@ -287,28 +287,28 @@
  },
  "type": {
   "ClassValue": {
-   "max": 544,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`has_cast_method`）"
+   "max": 545,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`has_cast_method`）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +1"
   },
   "Compiler": {
-   "max": 3616,
-   "reason": "500 行にしない（structure_plan.md D-1）。開始時点より減らす。2026-12-23 に +51: open_bugs.md の #6（`record_overwritten_args`）。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+7 行）"
+   "max": 3653,
+   "reason": "500 行にしない（structure_plan.md D-1）。開始時点より減らす。2026-12-23 に +51: open_bugs.md の #6（`record_overwritten_args`）。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+7 行）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +37"
   },
   "Flow": {
    "max": 8066,
    "reason": "依存型の照合（refine/）。文と式の歩きが互いに再帰し、同じ状態（事実・値・エラー）を全部使う。`TypeChecker` と同じ作り。`int` のほかの型の値テンプレート（coded.rs・dependent_types_log.md のフェーズ 8）で増えた分を含む。要素の中の長さ（shapes.rs・フェーズ 9）で増えた分を含む。前提条件の中の呼び出し・`in`・`is`（asked.rs・フェーズ 9）で増えた分を含む。trait から継いだものと trait 型の値（フェーズ 9）で増えた分を含む。型で絞り込んだ後の見え方（value.rs・フェーズ 9）で増えた分を含む。trait と protocol の条件の照合（flow/ifaces.rs・calls/implements.rs）と、一時値を通した書き換え（breaks.rs）で増えた分を含む"
   },
   "GenCtx": {
-   "max": 21283,
-   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +55: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。2026-12-23 に +57: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。2026-12-23 に +6: open_bugs.md の #22（float の `/` の 0 の確かめ）。float のべき乗のエラーの確かめ（open_bugs.md #68・2026-12-23・+32 行）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 21339,
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +55: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。2026-12-23 に +57: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。2026-12-23 に +6: open_bugs.md の #22（float の `/` の 0 の確かめ）。float のべき乗のエラーの確かめ（open_bugs.md #68・2026-12-23・+32 行）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +56。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "InstanceData": {
    "max": 946,
    "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +43: open_bugs.md の #59（中身が空のコピーと、後から入れる処理）"
   },
   "Interpreter": {
-   "max": 21847,
-   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +12: open_bugs.md の #6・#13。2026-12-23 に +98: open_bugs.md の #7（`list` のメソッド）。2026-12-23 に +18: open_bugs.md の #71（名前で引いたクラスの確かめ）。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+53 行）。2026-12-23 に +97: open_bugs.md の #59（深くつながった値を再帰せずにたどる）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 21943,
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +12: open_bugs.md の #6・#13。2026-12-23 に +98: open_bugs.md の #7（`list` のメソッド）。2026-12-23 に +18: open_bugs.md の #71（名前で引いたクラスの確かめ）。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+53 行）。2026-12-23 に +97: open_bugs.md の #59（深くつながった値を再帰せずにたどる）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +96。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "Lower": {
    "max": 937,
@@ -353,7 +353,7 @@
   "vm -> prof": "フェーズ 7: 実行時の状態を共有する"
  },
  "refs": {
-  "dirs": 930,
+  "dirs": 928,
   "interpreter": 834
  }
 }

@@ -1678,7 +1678,7 @@ pub struct ArStrLit {
 #[derive(Clone, Copy)]
 pub struct ArArg {
     /// 0 = 値のハンドル・1 = `int`・2 = `float`（ビット）・3 = `list` の借りたブロックのポインタ（`init_slots` / `init_slots_at` の `init_slots` だけ・
-    /// object_memory_plan.md 3-7 の ③）。
+    /// object_memory_plan.md 3-7 の ③）・4 = 書き換えるフィールドの今の値のハンドル（生成の引数だけ・open_bugs.md の #58。知らない exe は 0 と同じに扱い、写す）。
     pub kind: i64,
     pub a: i64,
 }

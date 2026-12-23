@@ -54,6 +54,7 @@ mod loops;
 mod names;
 mod slots;
 mod stmt;
+mod overwritten;
 mod stmt_assign;
 
 pub use diag::expr_kind;

@@ -257,6 +257,8 @@ impl<'a> GenCtx<'a> {
             }
             Stmt::AttrAssign { target, value, span: _ } => {
                 let (object, trait_name, attr) = attr_target(target);
+                // `self.head = Node(v, self.head)` の `self.head`（`overwritten_args.rs`・open_bugs.md の #58・2026-12-23）
+                self.note_overwritten_field(target, value);
                 // 作りたての子をポインタのままスロットへ移す `p.c = C(..)`（3-10 の ⅸ・`owned_stores.rs`）
                 if trait_name.is_none() && self.gen_owned_child_store(object, attr, value) {
                     return;

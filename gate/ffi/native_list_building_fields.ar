@@ -1,0 +1,37 @@
+# native_list_building_fields.ar — コンパイル済みのモジュールで、`self.head = Node(v, self.head)` と、手で書いた `__init__` の `head = Made(v, head)` は
+# 前の値を写さない（open_bugs.md の #58・2026-12-23）
+#
+# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。写す形に戻ると、下のループの 1 つが 1 分を超えて時間切れになる。VM の同じ試験は
+# gate/lang/classes/list_building_fields.ar。
+import test_modules.native_list_building_fields_module as m
+from ..lib.check import check_eq, check_compiled
+
+let N = 20000
+let SUM = N * (N - 1) // 2
+for _ in range(2):
+    check_eq(m.made_local(N), SUM * 2, "a local variable: a hand-written __init__")
+    check_eq(m.made_mut_local(N), SUM, "a local variable: a mut parameter of __init__")
+    check_eq(m.method_push(N), SUM + N, "self.head = Node(v, self.head)")
+    check_eq(m.method_push_made(N), SUM * 2, "self.made = Made(v, self.made)")
+    check_eq(m.method_push_checked(N), SUM, "an __init__ that checks its arguments")
+    check_eq(m.field_of_local(N), SUM, "a field of a local variable")
+    check_eq(m.field_of_param(m.empty_line(), N), SUM, "a field of a mut parameter")
+    check_eq(m.nested_field(N), SUM, "a field of a field")
+    check_eq(m.made_global(N), SUM * 2, "a global: a hand-written __init__")
+    check_eq(m.field_of_global(N), SUM, "a field of a global")
+
+check_eq(m.copies_stay(), [[2, 9], [1], [1], [5]], "copies taken before stay as they were")
+check_eq(m.held_by_param(), [[5, 1], [42]], "a value held by a mut parameter is copied")
+check_eq(m.other_field(), [[7], [2, 1]], "a value of another field is copied")
+check_eq(m.twice(), [3], "the overwritten value in two fields")
+check_eq(m.changed_by_argument(), [1, 1, 8], "a later argument assigns another value to the field")
+check_eq(m.init_raises(), [11, 101, 11], "an __init__ that raises leaves the field as it was")
+check_eq(m.marks(), [2, 50, 1], "an __init__ that writes into the stored value")
+m.push_spy(1)
+m.push_spy(2)
+m.push_spy(3)
+check_eq(m.spy_vals(), [3, 2, 1], "code called by __init__ writes to the overwritten field")
+m.push_tag(1)
+m.push_tag(2)
+check_eq(m.tag_vals(), [2, 1], "__copy__ of a later argument writes to the overwritten field")
+check_compiled(repr(m.method_push), "<native function 'method_push'>", "method_push is compiled")

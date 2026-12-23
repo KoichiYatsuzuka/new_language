@@ -995,12 +995,8 @@ struct GenCtx<'a> {
     /// `fresh_regs` のうち、クラスの生成（`C(..)`）の結果のレジスタ（object_memory_plan.md 3-1 の ⅳ の ①）。`xs.append(..)`・
     /// 生成の引数に渡すとき、コールバックへ「生成の結果」と知らせる（入れ子の値まで共有していなければ格納の走査を省く）。
     built_regs: HashSet<String>,
-    /// 今の値を生成へ写さずに渡してよいローカル変数（`head = Node(i, head)`・`overwritten_args.rs`・関数ごと）。
-    overwritten_cands: HashSet<String>,
-    /// いま値を出している代入 `x = C(..)`: (右辺の引数の配列のポインタ, `x`)（`overwritten_args.rs`）。
-    overwriting: Option<(usize, String)>,
-    /// 代入 `x = C(.., x, ..)` の引数に渡した `x` の今の値のレジスタ（`overwritten_args.rs`）。
-    overwritten_regs: HashSet<String>,
+    /// 代入 `x = C(.., x, ..)` / `r.f = C(.., r.f, ..)` の、代入先の今の値を渡す引数（`overwritten_args.rs`）。
+    overwritten: overwritten_args::Overwritten,
     /// `built_regs` のうち、生成コードがポインタへ書いて作った結果のレジスタ → (ブロックのポインタのレジスタ〔従来の経路を通ったら null〕, クラス)
     /// （3-1 の ⅳ の ②）。外の生成のポインタのスロットへ、子のブロックをコールバックなしで移すのに使う。
     built_blocks: HashMap<String, (String, String)>,

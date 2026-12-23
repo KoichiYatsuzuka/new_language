@@ -432,7 +432,7 @@ fn call_general(
         Some(c) => matches!(c, Value::Class(_)),
         None => matches!(buf[split - 1], Value::Class(_)),
     };
-    if class_callee && construct_from_stack_op(interp, chunk, buf, split, callee.as_ref(), mut_mask, *node_id)? {
+    if class_callee && construct_from_stack_op(interp, chunk, buf, base, cells, split, callee.as_ref(), mut_mask, *node_id)? {
         return Ok(Flow::NextAfterCall);
     }
     // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する
@@ -481,10 +481,13 @@ fn call_general(
 /// （汎用の経路が引数の配列を作って `instantiate_evaled` へ）。エラーのときも引数と呼ぶオブジェクトは降ろす（汎用の経路と同じ）。
 /// ⚠ 以前は汎用の経路で、引数の配列の組み立て（6〜14%）・`call_value_evaled` の振り分け・計画の表引きを毎回通っていた。
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn construct_from_stack_op(
     interp: &mut Interpreter,
     chunk: &Chunk,
     buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[Rc<RefCell<Value>>],
     split: usize,
     callee: Option<&Value>,
     mut_mask: u32,
@@ -492,8 +495,18 @@ fn construct_from_stack_op(
 ) -> Result<bool, String> {
     let Value::Class(cls) = callee.unwrap_or(&buf[split - 1]) else { return Ok(false) };
     let cls = cls.clone();
-    let overwritten = if chunk.overwritten_args.is_empty() { 0 } else { chunk.overwritten_args.get(&node_id).copied().unwrap_or(0) };
-    let Some(r) = interp.construct_from_stack(cls.rc(), &mut buf[split..], mut_mask, overwritten) else { return Ok(false) };
+    let origins = overwritten::arg_origins(interp, chunk, buf, base, cells, split, node_id);
+    let r = match interp.construct_from_stack(cls.rc(), &mut buf[split..], mut_mask, origins) {
+        Some(r) => r,
+        None if origins.overwritten == 0 => return Ok(false),
+        // 手で書いた `__init__`: 引数の出どころを渡して、汎用の経路と同じ手順で呼ぶ（open_bugs.md の #58）
+        None => {
+            let mut evaled = interp.take_evaled_buf();
+            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, crate::vm::op::arg_is_mut(mut_mask, i))));
+            let _disjoint = note_disjoint_args(interp, mut_mask, &evaled, node_id);
+            interp.instantiate_evaled_from(cls.rc().clone(), evaled, origins)
+        }
+    };
     buf.truncate(if callee.is_some() { split } else { split - 1 });
     buf.push(r?);
     Ok(true)
