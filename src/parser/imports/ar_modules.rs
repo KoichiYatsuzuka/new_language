@@ -281,7 +281,7 @@ impl Parser {
         };
         #[cfg(not(feature = "editor"))]
         if let Some(scan) = &self.standalone {
-            scan.borrow_mut().note_module(abs_path.clone(), &source, &filename, &name);
+            scan.borrow_mut().note_module(kind.lang(), abs_path.clone(), &source, &filename, &name);
         }
 
         let body = self.parse_sub_module(&shown_path, &abs_path, &source, &filename, cache_key)?;

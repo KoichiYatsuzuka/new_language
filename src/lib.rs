@@ -37,6 +37,10 @@ mod module_path;
 mod import_fs;
 // コンパイル済みモジュール（`.arc`）の形式の読み取り（import の処理と拡張の wasm が使う・3-2）。
 mod arc_format;
+#[cfg(feature = "native")]
+mod image_codec;
+#[cfg(feature = "native")]
+mod program_image;
 // 1 つの exe にまとめたプログラムのモジュールの束（full_compile_plan.md 4-1）。
 mod bundle;
 // C/C++ のヘッダから型の情報を読む部分（`interpreter/cpp_bridge` から切り出した・2-2）。
@@ -424,8 +428,6 @@ fn format_static_errors(errors: &[type_check::StaticTypeError]) -> String {
 /// - `StaticTypeError` : 静的型検査で1件以上のエラーが検出された場合（全件を改行区切りで返す）。
 /// - 実行時エラー      : インタープリタが `Raise` または内部エラー文字列を返した場合。
 fn run_program(entry: Entry, mut cli_args: CliArgs) -> Result<(), String> {
-    let Entry { source, filename, source_dir, shown_root, compiled, native, standalone } = entry;
-    let (source, filename) = (source.as_str(), filename.as_str());
     // #33: `--vm` は廃止した（実行経路はバイトコード VM 一本）。
     // 古いスクリプトが渡してきたら**黙って無視せず**警告する（無視すると
     // `--vm=off` を渡したつもりの比較が「同じものを 2 回実行」になって空回りする）。
@@ -435,6 +437,39 @@ fn run_program(entry: Entry, mut cli_args: CliArgs) -> Result<(), String> {
     // 実行時間分布の計測（`--features prof`）。既定ビルドでは全部消える。
     #[cfg(feature = "prof")]
     prof::mark_startup_done();
+
+    // 単独で動くプログラムは、ビルドのときに作った写しを読む（構文解析も型検査もしない・full_compile_plan.md 6-2）
+    #[cfg(feature = "native")]
+    if let Some(modules) = &entry.image_in {
+        let dir = entry.source_dir.clone().unwrap_or_default();
+        let program = program_image::load(&modules.join(partial_compiler::standalone::IMAGE), modules, &dir)?;
+        for w in &program.warnings {
+            eprintln!("Warning: {w}");
+        }
+        return run_prepared(program, entry, cli_args);
+    }
+    match prepare(&entry)? {
+        Some(program) => run_prepared(program, entry, cli_args),
+        None => Ok(()),
+    }
+}
+
+/// 走らせるだけになったプログラム（[`prepare`] が作るもの・`program_image` が読むもの）。
+#[cfg(feature = "native")]
+use program_image::Prepared;
+
+/// 評価コアだけのビルド（`native` なし）は写しを読まない。
+#[cfg(not(feature = "native"))]
+struct Prepared {
+    stmts: Vec<ast::Stmt>,
+    annotations: type_check::AstAnnotations,
+    readonly: readonly_fns::ReadonlyFns,
+    metafns: std::collections::HashMap<String, bool>,
+}
+
+/// 入口のソースを構文解析・展開・型検査する。走らせずに終わる診断（`AR_CHECK_ONLY` など）なら `None`。警告はここで出す。
+fn prepare(entry: &Entry) -> Result<Option<Prepared>, String> {
+    let (source, filename) = (entry.source.as_str(), entry.filename.as_str());
 
     // --- 字句解析: ソースをトークン列（Vec<Spanned>）に変換する ---
     #[cfg(feature = "prof")]
@@ -446,9 +481,9 @@ fn run_program(entry: Entry, mut cli_args: CliArgs) -> Result<(), String> {
     // --- 構文解析: トークン列を AST（Vec<Stmt>）に変換する ---
     #[cfg(feature = "prof")]
     let _p_parse = prof::Timer::new(prof::Phase::Parse);
-    let mut parser = Parser::new(tokens, source_dir);
-    parser.compiled_entry = compiled;
-    parser.shown_root = shown_root;
+    let mut parser = Parser::new(tokens, entry.source_dir.clone());
+    parser.compiled_entry = entry.compiled;
+    parser.shown_root = entry.shown_root.clone();
     // ⚠ エラーに位置を添える（`Parser::error_location`・フェーズ10 10-17）。
     let mut stmts = match parser.parse_program() {
         Ok(s) => s,
@@ -470,7 +505,7 @@ fn run_program(entry: Entry, mut cli_args: CliArgs) -> Result<(), String> {
     #[cfg(feature = "tw_stats")]
     if syntax_cov::enabled() {
         syntax_cov::dump_program(&stmts);
-        return Ok(());
+        return Ok(None);
     }
 
     // --- コンパイル時メタ関数の展開（設計書 §1.7 / タスク 2-2）---
@@ -493,7 +528,7 @@ fn run_program(entry: Entry, mut cli_args: CliArgs) -> Result<(), String> {
         })?;
     stmts = expanded;
     // 単独で動くプログラムのモジュールの `.arc` は、プログラムの全部が使う具体化を持つ（作ったときと同じ並びにそろえる・full_compile_plan.md 6-1）
-    if standalone {
+    if entry.standalone {
         meta_expand::shared_instances::share_instances(&mut stmts);
     }
 
@@ -531,7 +566,7 @@ fn run_program(entry: Entry, mut cli_args: CliArgs) -> Result<(), String> {
     // 診断フック: `AR_CHECK_ONLY=1` で**静的検査まで**で終わる（実行しない）。`compare_wasm_frontend.ps1` が
     // 全例題の静的なエラーを拡張と突き合わせるのに使う（GUI・FFI・待ちを起こさずに・3-3）。
     if std::env::var_os("AR_CHECK_ONLY").is_some() {
-        return Ok(());
+        return Ok(None);
     }
 
     // 診断フック（#16 段階(b)(ii)）: `AR_ANNOT_DIFF=1` で境界検査指示の生成状況を出す。
@@ -554,6 +589,18 @@ fn run_program(entry: Entry, mut cli_args: CliArgs) -> Result<(), String> {
             .collect();
         eprintln!("AnnotUnresolvedSrc: {}", srcs.join(" "));
     }
+
+    #[cfg(feature = "native")]
+    return Ok(Some(Prepared { stmts, annotations, readonly, metafns, warnings: Vec::new() }));
+    #[cfg(not(feature = "native"))]
+    Ok(Some(Prepared { stmts, annotations, readonly, metafns }))
+}
+
+/// 用意したプログラムを走らせる。
+fn run_prepared(program: Prepared, entry: Entry, cli_args: CliArgs) -> Result<(), String> {
+    let Prepared { stmts, annotations, readonly, metafns, .. } = program;
+    let Entry { source, filename, native, standalone, .. } = entry;
+    let (source, filename) = (source.as_str(), filename.as_str());
 
     // --- インタープリタの初期化とソーステキストの登録 ---
     #[cfg(feature = "prof")]
@@ -654,6 +701,7 @@ fn run_program(entry: Entry, mut cli_args: CliArgs) -> Result<(), String> {
     // ⚠ 展開で消えたメタ関数を通常コードから呼んでいたら、`NameError` に理由を書き添える（タスク 3-8）。
     let explain = |msg: String| meta_expand::explain_removed_metafn(msg, &metafns);
     // 入口の `.arc` なら、文を順に進めるのは機械語の初期化関数（full_compile_plan.md 5-3・`exec/native_body.rs`）
+    vm::run_report::program_starts();
     let outcome = interp.run_module_stmts(&stmts, &mut |interp, stmt| {
         interp.forget_error_site();
         interp.exec(stmt)
@@ -793,6 +841,7 @@ fn interpreter_main() {
                 compiled: false,
                 native: None,
                 standalone: false,
+                image_in: None,
             };
             let result = run_program(entry, CliArgs::new());
             interpreter::flush_python_stdio();
@@ -889,8 +938,12 @@ struct Entry {
     compiled: bool,
     /// `.arc` に埋め込んだ機械語と、その `.arc` の名前（無ければソースを VM で走らせる）。
     native: Option<(String, partial_compiler::ModuleNative)>,
-    /// `--standalone` で作ったフォルダの入口か（`standalone::is_build_entry`）。`.arc` の DLL を開けなければエラーにする（full_compile_plan.md 2-4）。
+    /// `--standalone` で作ったフォルダの入口か（`standalone::build_entry_modules`）。`.arc` の DLL を開けなければエラーにする（full_compile_plan.md 2-4）。
     standalone: bool,
+    /// 写し（`program_image`）から走らせるなら、それを置いた `modules/`。付属 DLL と 1 つの exe だけ（`arrow.exe` は `.arc` のソースから
+    /// 処理する・full_compile_plan.md 6-2）
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    image_in: Option<std::path::PathBuf>,
 }
 
 /// 入口のファイルを読む。`.arc` は埋め込みのソースを取り出す。
@@ -900,7 +953,9 @@ struct Entry {
 fn load_entry(path: &str, relative_names: bool) -> Result<Entry, String> {
     let file = std::path::Path::new(path);
     let compiled = path.ends_with(".arc");
-    let standalone = compiled && partial_compiler::standalone::is_build_entry(file)?;
+    let build = if compiled { partial_compiler::standalone::build_entry_modules(file)? } else { None };
+    let standalone = build.is_some();
+    let image_in = build.filter(|_| relative_names);
     // 付属 DLL は、起点を絶対パスにしておく（作業ディレクトリが変わっても同じモジュールに届く）
     let source_dir = match file.parent() {
         Some(p) if relative_names => Some(module_path::absolute(p)),
@@ -920,7 +975,7 @@ fn load_entry(path: &str, relative_names: bool) -> Result<Entry, String> {
         let source = std::fs::read_to_string(file).map_err(|e| format!("Error reading {}: {e}", shown.display()))?;
         (source, shown.to_string_lossy().into_owned(), None)
     };
-    Ok(Entry { source, filename, source_dir, shown_root, compiled, native, standalone })
+    Ok(Entry { source, filename, source_dir, shown_root, compiled, native, standalone, image_in })
 }
 
 /// 付属 DLL（`crates/arrow-runtime`・full_compile_plan.md 3-3）から呼ぶ: 入口の `.arc` を実行し、プロセスの終了コードを返す。

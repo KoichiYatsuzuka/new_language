@@ -3,7 +3,7 @@
 //! ```text
 //! <フォルダ>/<入口の名前>.exe          この exe
 //! <フォルダ>/arrow_runtime.dll         付属 DLL（VM を含む・crates/arrow-runtime）
-//! <フォルダ>/modules/standalone.json   {"entry": "app/run.arc", "format": 2, "runtime": "<付属 DLL の版>"}
+//! <フォルダ>/modules/standalone.json   {"entry": "app/run.arc", "format": 3, "runtime": "<付属 DLL の版>"}
 //! <フォルダ>/modules/...               .arc
 //! ```
 //!
@@ -15,7 +15,7 @@ use std::ffi::{c_char, CStr, CString};
 use std::path::{Path, PathBuf};
 
 /// `standalone.json` の形の版（`src/partial_compiler/standalone.rs` の `MANIFEST_FORMAT` と同じ）。
-const MANIFEST_FORMAT: u64 = 2;
+const MANIFEST_FORMAT: u64 = 3;
 
 type Run = unsafe extern "C" fn(*const c_char, i32, *const *const c_char) -> i32;
 type Version = unsafe extern "C" fn() -> *const c_char;

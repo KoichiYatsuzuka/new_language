@@ -11,8 +11,10 @@ use std::sync::Arc;
 /// - `file` — ソースファイル名（空文字列の場合は「ファイル不明」扱い）
 /// - `line` — 1 始まりの行番号（0 は「位置不明」を表す）
 /// - `col`  — 1 始まりの列番号（文字単位）
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct Span {
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::file_name"))]
     pub file: Arc<str>,
     pub line: usize, // 1 始まり
     pub col: usize,  // 1 始まり（文字単位）
@@ -62,6 +64,7 @@ impl std::fmt::Display for Span {
 /// # フィールド
 /// - `token` — トークンの種別と値
 /// - `span`  — ソースコード上の位置（ファイル名・行・列）
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct Spanned {
     pub token: Token,
@@ -72,6 +75,7 @@ pub struct Spanned {
 ///
 /// - `Lit`  — 補間なしのリテラル文字列部分
 /// - `Expr` — `{...}` で囲まれた式のソーステキスト
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 pub enum FStrPart {
     Lit(String),
@@ -157,6 +161,7 @@ pub enum FStrPart {
 /// - `InvalidInt(String)` — `int`（64 ビット）に入らない・桁の無い整数リテラル（書いた綴り）。パーサがエラーにする
 /// - `InvalidStr(String)` — 不正なエスケープを含む文字列・f-string のリテラル（エラーの文面）。パーサがエラーにする
 /// - `Eof`           — 入力終端
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
     // Variable declaration

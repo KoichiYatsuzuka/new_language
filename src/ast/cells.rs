@@ -83,6 +83,7 @@ impl std::fmt::Debug for SlotCache {
 }
 
 /// モジュールの最上位の `const` に書いた数・真偽値（speed_plan.md 2-14）。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConstLit {
     Int(i64),
@@ -91,6 +92,7 @@ pub enum ConstLit {
 }
 
 /// 名前つき引数の呼び出しを位置引数に並べ直したときの、仮引数 1 つに渡すもの（`AstAnnotations::arg_order`・call_speed_plan.md 7-1）。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ArgSource {
     /// 書いた引数の番号（書いた順・位置引数も名前つき引数も数える）。
@@ -109,10 +111,12 @@ pub enum ArgSource {
 /// 同じ領域に、`if r.is_OK():` / `if r.is_ERR():` で絞り込んだ `Result` の変数の読みのフラグも書く（[`Self::result_inner`]・
 /// open_bugs.md #31）。こちらは最適化ではなく**意味**: 読んだ `Ok(..)` / `Err(..)` の中の値を取り出す（ツリーウォーク・VM の
 /// `Op::ResultInner`）。型検査がこの読みを中の値の型として検査したので、フラグを見ない実行は型と食い違う。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Default, Clone)]
 pub struct ConstCell(std::cell::Cell<Option<IdentMark>>);
 
 /// [`ConstCell`] に書くフラグ。`const` の値と `Result` の中の値の読みは同じ名前に重ならない（`const` のフラグは数・真偽値だけ）。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum IdentMark {
     /// モジュールの最上位の `const` の値（speed_plan.md 2-14）
@@ -148,6 +152,7 @@ impl ConstCell {
 
 /// `list` の要素の配列の種類（object_memory_plan.md D-16・2-4 の ②）。`list[float]` は `f64` の配列、`list[int]` は `i64` の
 /// 配列、要素の型がクラス・trait などの `list` はインスタンスのブロックのポインタの配列（D-5・3-1 の ⅲ）、ほかは `Value` の配列。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum ListElemKind {
@@ -179,6 +184,7 @@ impl ListElemKind {
 ///
 /// ⚠ [`ConstCell`] と同じ理由でノード自身に持つ。⚠ 書かれていなければ `Val`（型検査を通らない合成した AST）。配列の種類は値の
 ///   意味を変えない（入らない値を入れると配列が `Value` に広がる・`ListData`）ので、ここが外れても遅いだけで結果は同じ。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Default, Clone)]
 pub struct ElemKindCell(std::cell::Cell<ListElemKind>);
 
@@ -202,6 +208,7 @@ impl ElemKindCell {
 /// 統合の要点は「**未解決かどうかは変種ではなくフィールドの問題**」で、
 /// 3 変種のままだと全パスが同じ 3 アームを書く必要があった一方、
 /// 名前だけ欲しい大多数のサイトはその区別を使っていなかった。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Default)]
 pub enum Resolution {
     /// 未解決。実行時にスコープチェーンを名前で引く。
@@ -223,7 +230,7 @@ pub enum Resolution {
     /// `slot_epoch` による一括無効化をそのまま使うので、`freeze` による
     /// `SlotCell` → `Immutable` 降格でも安全（epoch が進みキャッシュが失効する）。
     /// `SlotCache::clone` が空を返すため、AST コピー（テンプレート実体化）では自動的に再解決される。
-    Global(SlotCache),
+    Global(#[cfg_attr(feature = "native", serde(skip))] SlotCache),
 }
 
 /// 属性アクセスのインラインキャッシュ（Phase R / R3）。

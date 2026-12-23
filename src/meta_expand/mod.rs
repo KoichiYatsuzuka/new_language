@@ -550,7 +550,27 @@ pub fn explain_removed_metafn(
     msg
 }
 
-/// [`expand_program`] と同じだが、**消したメタ関数の一覧**も返す（タスク 3-8）。
+thread_local! {
+    /// [`without_prints`] の中か。
+    static PRINTS_HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f` の中の展開では、メタ関数の `print` を出さない。同じソースを 2 度展開する所の 2 度目が使う（`--standalone` は、プログラム全体を
+/// 展開したあと、モジュールごとにもう一度展開してコンパイルする）。
+#[allow(dead_code)] // エディタ用 wasm はコンパイルしない
+pub(crate) fn without_prints<T>(f: impl FnOnce() -> T) -> T {
+    let before = PRINTS_HIDDEN.replace(true);
+    let out = f();
+    PRINTS_HIDDEN.set(before);
+    out
+}
+
+/// 展開中の `print` を出すか（[`without_prints`]）。
+pub(crate) fn prints_shown() -> bool {
+    !PRINTS_HIDDEN.get()
+}
+
+/// 文の列を展開し、**消したメタ関数の一覧**も返す（タスク 3-8）。入力を壊さず、新しい列を返す（設計書 §1.7）。
 ///
 /// ⚠ 実行時の `NameError` に理由を書き添えるため（[`explain_removed_metafn`]）。
 /// ⚠ エディタ用 wasm は展開しない（5-0）ので、そちらのクレートでは使われない。
@@ -569,6 +589,7 @@ pub(crate) fn expand_program_with_metafns(
 ///
 /// ⚠⚠ **`resolve_and_annotate` より前に走らせること。** 展開で生えた宣言を
 /// リゾルバ・型検査・VM が見られるようにするため。配線は 2-2。
+#[allow(dead_code)] // `arrow.exe` は消したメタ関数の一覧も要る（上の関数）。拡張の解析器とテストが使う
 pub fn expand_program(
     stmts: Vec<Stmt>,
     node_counter: std::rc::Rc<std::cell::Cell<u32>>,
@@ -637,6 +658,7 @@ impl Session {
 }
 
 fn expand_with(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String> {
+    crate::vm::run_report::note_front("expand", "");
     ex.load_prelude()?;
     // ⚠ 展開時型推論（タスク 4-4）の前提として、展開済みの最上位の文を共有する。
     //   ⚠ メタ関数が 1 つも無いプログラムでは推論が起きえないので**やらない**

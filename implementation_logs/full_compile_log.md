@@ -968,3 +968,55 @@ U-4 が (A)（大きな処理は付属 DLL に Rust のまま置く）に決ま�
 - `cargo test --lib` 1,774 / 1,775（DxLib のヘッダの 1 件）、実行時の 3 クレートのテスト 11 件全部。3 クレートのテストは、機械語の無い `.arc` を
   走らせていたので、`.ar` からコンパイルしたモジュールを使う形に直した（機械語の無いモジュールを断るテストも足した）。
 - 新しいテスト: `gate/modules/template_users.ar`・`gate/modules/import_tags_same_file.ar`・`gate/lang/classes/builtin_property.ar`。
+
+## 6-2 起動時の構文解析・型検査・メタ関数の展開を無くす（2026-12-24・D-19）
+
+### 前の形
+単独で動くプログラムも、起動するたびに `.arc` に埋め込んだソースを全部構文解析し、展開し、型検査していた。走らせるには、機械語のほかに
+構文木（最上位の定義文と import を順に進める）・式ごとの型・組み込みの型の宣言が要るため。
+
+### 変えたこと
+- ビルドのとき（`--standalone` / `--standalone-exe`）に、処理を済ませたプログラムを 1 つのファイル `modules/program.image` に書く。
+  付属 DLL と 1 つの exe は、ソースを処理せずにこれを読む（`src/program_image.rs`）。`standalone.json` の `format` は 3。
+  - 中身: import 先の本体を含む文・式ごとの型・読むだけの関数の一覧・消したメタ関数の名前・型検査の警告・モジュールごとの `.arc` の場所・
+    組み込みの型の宣言。
+  - `.arc` ごとに分けなかったのは、型検査もテンプレートの具体化も、プログラム全体を見て行うため。
+  - `.arc` から読むのは、機械語と、エラーに出すソースの行だけになった。import 先の `.arc` は、その import を走らせるときに初めて開く。
+- 書き方は `src/image_codec.rs`（`serde` の自前の形式）: 文字列は先頭の表に 1 度だけ、構造体は並びだけで名前を書かない。読むのは同じビルドだけ
+  （`standalone.json` の `runtime` で照らす）。同じプログラムからは同じバイト列ができる。ファイル名は入口からの相対で書くので、フォルダは動かせる。
+- `arrow.exe` は今までどおり。`run_program` を、処理する部分（`prepare`）と走らせる部分（`run_prepared`）に分けただけ。
+- 診断 `AR_VM_RUNS=1` は、解析器が走った所も `FRONT-RUN<TAB><start|run><TAB><parse|expand|check><TAB><ファイル>` で出す。`standalone_gate.ps1` は、
+  起動時に走ったプログラムが `-MaxFront`（既定 0）を超えたら exit 1。
+
+### 変わった動作（単独で動くプログラムだけ）
+- メタ関数の本体の `print` は、ビルドのときに 1 度だけ出る（前は起動するたび、ビルドではモジュールごとにもう 1 度）。展開はビルドのときにしか行わないため。
+  `standalone_gate.ps1` は、基準の stderr のうちビルドの stderr に出た行を除いて比べる。
+- Python が無いときのエラーは、起動時の構文解析ではなく、Python を初めて使うところで出る。
+- `program.image` が無い・壊れているときは、ソースから走らせずにエラーで止まる。
+
+### 踏んだ誤り
+`serde(skip)` を付けた列挙子が途中にあると、書く側と読む側で列挙子の番号がずれ、読めなくなった。展開のあとに現れない列挙子にも `skip` を付けず、
+ほかと同じように書く形にした。ひととおりの文と式を書いて読み、もう一度書くと同じバイト列になることをテストで見る（`program_image::tests`）。
+
+### 測った数（6-1 の exe と交互に 15 回・1 つの exe・起動から終了まで）
+
+| プログラム | 6-1（中央値） | 6-2（中央値） | exe の大きさ |
+|---|---|---|---|
+| `examples/basics/variable.ar` | 22.0 ms | 20.2 ms | 13.34 → 13.66 MB |
+| `examples/apps/one_exe.ar` | 24.1 ms | 20.9 ms | 13.44 → 13.76 MB |
+| `gate/lang/metafn/metafn.ar` | 25.1 ms | 19.9 ms | 13.48 → 13.81 MB |
+| `gate/modules/template_users.ar` | 28.6 ms | 25.2 ms | 13.72 → 14.06 MB |
+| `gate/lang/builtins/built_in.ar` | 185.6 ms | 93.5 ms | 13.58 → 13.93 MB |
+
+### 残したもの
+- 関数の本体の構文木も書いている（機械語があるので使わない）。ソースを取り除く 6-6 で一緒に落とす。
+- `parse_ar` を呼ぶプログラムは、走る間に構文解析器を使う（`gate/` では 1 件）。
+
+### 確かめ
+- `gates_every_time` OK（1,210 件）。`standalone_gate.ps1 -Goal 2`: 635 / 636（`recursion_limit`・D-6）、Python 143 / 143。起動時にソースを処理したもの
+  0 / 779 件、VM を使ったもの 0 / 779 件。目標 1 の形は、メタ関数・モジュール・ファイルのテスト 34 件で合格。
+- 6-1 の exe との比較: 出力 1,210 件・バイトコード 1,210 件・生成 IR 314 モジュールが同じ。生成コードが変わらないので、`obj_census`・
+  `check_native_ir_abi`・`native_coverage` は走らせていない。
+- `handle_census` の分類漏れ 0、REPL・デバッガの golden 同一、`compare_wasm_frontend` は `gate/` 1,504 件と `examples/` 987 件で一致。
+  `check_examples` 846 / 847（`libm` のクレートが無い 1 件）。
+- `cargo test --lib` 1,777 / 1,778（DxLib のヘッダの 1 件）、実行時の 3 クレートのテスト 11 件全部。

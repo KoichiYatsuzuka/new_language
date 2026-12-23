@@ -113,7 +113,9 @@ impl Interpreter {
     /// あるので、片方だけ直すと展開時の出力が漏れる）。
     pub(crate) fn emit_print(&self, line: &str) {
         if self.meta_expanding {
-            eprintln!("{line}");
+            if crate::meta_expand::prints_shown() {
+                eprintln!("{line}");
+            }
         } else {
             println!("{line}");
         }
@@ -123,7 +125,9 @@ impl Interpreter {
     pub(crate) fn emit_text(&self, text: &str, flush: bool) {
         use std::io::Write;
         if self.meta_expanding {
-            eprint!("{text}");
+            if crate::meta_expand::prints_shown() {
+                eprint!("{text}");
+            }
         } else {
             print!("{text}");
             if flush {

@@ -111,7 +111,7 @@ fn the_bare_exe_tells_its_version_only() {
     assert_eq!((r.code, r.stdout.as_str()), (Some(0), "{'arrow-runtime-version': 'true'}\n42\n"), "{}", r.stderr);
     let folder = root.join("folder");
     write_arc(&folder.join("modules/app/hello.arc"), "hello", "print(1)\n");
-    let manifest = serde_json::json!({ "entry": "app/hello.arc", "format": 2, "runtime": base_version() });
+    let manifest = serde_json::json!({ "entry": "app/hello.arc", "format": 3, "runtime": base_version() });
     std::fs::write(folder.join("modules/standalone.json"), manifest.to_string()).unwrap();
     let e = arrow::bundle_folder(&folder, &exe, &root.join("again.exe")).unwrap_err();
     assert!(e.contains("already carries a program"), "{e}");

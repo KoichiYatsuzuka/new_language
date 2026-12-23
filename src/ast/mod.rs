@@ -29,6 +29,7 @@ use crate::token::Span;
 /// # フィールド
 /// - `name`        : 型変数の名前（例: `T`, `T1`）。
 /// - `constraints` : この型変数が満たすべきトレイト名のリスト（`and` で結合された複数制約）。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct TemplateParam {
     /// 型変数の名前（例: `T`, `T1`）。
@@ -99,6 +100,23 @@ pub struct SrcRange {
     pub end: usize,
 }
 
+/// 宣言の最初の位置だけを書く（[`Stmt::position`]）。トークンを使うのは、ビルドのときに終わるメタ関数だけ（full_compile_plan.md 6-2）。
+#[cfg(feature = "native")]
+impl serde::Serialize for SrcRange {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&self.tokens.get(self.start).map(|t| &t.span), s)
+    }
+}
+
+#[cfg(feature = "native")]
+impl<'de> serde::Deserialize<'de> for SrcRange {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let span: Option<Span> = serde::Deserialize::deserialize(d)?;
+        let tokens: Vec<_> = span.into_iter().map(|span| crate::token::Spanned { token: crate::token::Token::Eof, span }).collect();
+        Ok(SrcRange { end: tokens.len(), tokens: std::sync::Arc::new(tokens), start: 0 })
+    }
+}
+
 impl std::fmt::Debug for SrcRange {
     /// ⚠ **範囲だけを出す。** 既定の `Debug` だとファイル全体のトークン列を
     /// 宣言ごとに吐き、AST のダンプが読めない大きさになる。
@@ -117,6 +135,7 @@ impl std::fmt::Debug for SrcRange {
 /// 文字列を再走査して`<!`を探すことになる。**どこからどこまでが式か**は
 /// パーサにしか正しく決められない（`!>`が文字列リテラルの中にも書ける）ので、
 /// ここで切り出しておく。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum CodePiece {
     /// 地の文のトークン 1 個。**意味は見ていない**（未完の断片でよい）。
@@ -129,6 +148,7 @@ pub enum CodePiece {
 ///
 /// ⚠ **トークン列のまま持つ**（パースしない）。`code:` は未完の断片を許すので、
 /// 行の時点では構文として成立していなくてよい。組み立て後に `quote` が一度だけパースする。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct CodeLine {
     /// その行の構成要素（`Newline` / `Indent` / `Dedent` は含めない）。
@@ -153,6 +173,7 @@ pub struct CodeLine {
 /// - `type_ann` : 型アノテーション文字列（例: `"int"`, `"str"`）。`self` は省略可能。
 /// - `default`  : デフォルト値の式。省略時は `None`（必須パラメータ）。
 /// - `variadic` : `true` のとき可変長パラメータ（`let ...: T`）。`local::args` に格納される。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct Param {
     /// パラメータ名（例: `x`, `self`）。可変長パラメータは `"..."`。
@@ -201,6 +222,7 @@ impl Param {
 /// - `Eq`, `NotEq`, `Lt`, `Gt`, `LtEq`, `GtEq`           : 比較演算子
 /// - `And`, `Or`                                           : 論理演算子（短絡評価）
 /// - `BitAnd`, `BitOr`, `BitXor`, `LShift`, `RShift`      : ビット演算子
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 pub enum BinOp {
     /// 加算 `+`
@@ -293,6 +315,7 @@ impl BinOp {
 /// - `Neg`    : 算術符号反転 `-x`
 /// - `Not`    : 論理否定 `not x`
 /// - `BitNot` : ビット反転 `~x`
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 pub enum UnaryOp {
     /// 算術符号反転 `-x`

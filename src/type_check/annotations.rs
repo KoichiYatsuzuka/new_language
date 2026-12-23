@@ -12,11 +12,13 @@ use super::types::InferredType;
 use std::collections::HashMap;
 
 /// 型インターン表への index（#16）。`AstAnnotations::intern` の位置を指す。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TypeId(pub u32);
 
 /// 二項演算のオペランド種別（#16 段階(b)/plan A）。両オペランドが同一プリミティブと静的に確定した
 /// ときのみ記録し、VM が型特化 op（タグ検査・op ディスパッチ省略）を emit する判断に使う。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOperandKind {
     /// 両オペランドが `int`。
@@ -43,6 +45,7 @@ impl BinOperandKind {
 
 /// 実行時型検査の指示（#16・検査指示テーブルの値）。
 // 段階(a): 現状は生成＋テストで消費。ランタイム/codegen での消費は段階(b)/(c)。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Directive {
@@ -54,6 +57,7 @@ pub enum Directive {
 }
 
 /// 呼び出し1引数ぶんの注釈（#16・CallInfo の要素）。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArgAnnotation {
     /// 引数式の解決型（型インターン表 index）。
@@ -64,6 +68,7 @@ pub struct ArgAnnotation {
 
 /// 呼び出し(Call)の構造化注釈（#16）。`{ 呼び先シンボル参照, 各引数=(型, 検査指示) }`。
 /// 「解決済み CALL 注釈が引数検査指示を持つ」設計に対応（点4 の境界検査をここに畳む）。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CallInfo {
     /// 呼び先のシンボル参照。直接 `Ident` 呼び先／メソッド名。動的・複雑式の呼び先は `None`。
@@ -75,31 +80,41 @@ pub struct CallInfo {
 
 /// 依存型の条件まで照らした、protocol の表（`refine` が作り、実行時の `x is P` が引く・dependent_types_plan.md 9-4）。
 /// 実行時に見えるのはメンバーの名前だけなので、条件が関わる組は、静的に照らした結果で決める。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Default)]
 pub(crate) struct Conforming {
     /// 結果の約束（型の `<| |>`・タグ）を持つ protocol（修飾名）
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     pub(crate) promising: std::collections::HashSet<String>,
     /// 条件が関わる組のうち、満たすもの（クラスの修飾名 → protocol の修飾名）
-    pub(crate) kept: HashMap<String, std::collections::HashSet<String>>,
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
+    pub(crate) kept: HashMap<String, std::collections::BTreeSet<String>>,
 }
 
 /// AST 型解決層の注釈（#16）。node-id 索引の 2 直交テーブル ＋ 型インターン表 ＋ Call 構造化表。
 /// 型検査の走査中に充填し、検査後は**読み取り専用**として各バックエンドが消費する。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Default)]
 pub struct AstAnnotations {
     /// 型インターン表: index → `InferredType`（重複排除・per-module）。
     intern: Vec<InferredType>,
     /// 解決型テーブル: node_id → `TypeId`。値の型が `Any`/`Protocol`/`Unresolved` なら「動的」を意味する。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     resolved: HashMap<u32, TypeId>,
     /// 検査指示テーブル: node_id → `Directive`。載っていない node は `Directive::None` 相当。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     directives: HashMap<u32, Directive>,
     /// Call 構造化表: node_id → `CallInfo`（呼び先シンボル参照＋引数注釈）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     calls: HashMap<u32, CallInfo>,
     /// 二項演算のオペランド種別表: node_id → `BinOperandKind`（両オペランド同一プリミティブのときのみ）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     binop_kind: HashMap<u32, BinOperandKind>,
     /// 型特化できなかった二項演算の内訳（診断用・#16 段階 D）。
+    #[cfg_attr(feature = "native", serde(skip))]
     binop_miss: BinopMissStats,
     /// `Unresolved` オペランドを生んだ式の種類別件数（診断用・#16 段階 D）。
+    #[cfg_attr(feature = "native", serde(skip))]
     unresolved_sources: HashMap<&'static str, usize>,
     /// **Arrow ソースで `class` 宣言された**クラス名（#27-a）。
     ///
@@ -108,37 +123,46 @@ pub struct AstAnnotations {
     /// `InferredType::NamedInstance(名前)` は両方を同じ形で表すので、
     /// **`NamedInstance` だけを根拠に `Value::Instance` 前提の最適化へ落としてはいけない**
     /// （#15e の「注釈は最適化ヒントであって意味論の根拠ではない」の具体例）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     arrow_classes: std::collections::HashSet<String>,
     /// インスタンスが CPython のオブジェクトになるクラスの名前（`import[py]` のモジュールのクラス・full_compile_plan.md 5-4）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     cpython_classes: std::collections::HashSet<String>,
     /// 条件まで照らした protocol の表。依存型を使わないプログラムでは空
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::shared"))]
     pub(crate) conforming: std::sync::Arc<Conforming>,
     /// **CPython のオブジェクトから読む値の宣言の型**（pandas_import_plan.md の 2-12）: node_id → 型。`py_list` / `py_dict` の添字
     /// （`pl[i]` の node）と、`py_list` などを回す `for` / 内包の反復する式（`for x in pl` の `pl` の node）に、読んだ要素の型を
     /// 載せる。実行時は読むたびに照合する（Python が後で別の型の要素を入れうる・共有されるので）。
     /// ⚠ 検査指示（`directives`）とは別の表: 1 つの node が「自分の値」（添字）と「回したときの要素」（反復する式）の両方を
     ///   持ちうる（`for x in grid[0]`）。⚠ 載っていない node は照合しない（合成 AST・注釈の無い経路は今までどおり）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     py_reads: HashMap<u32, TypeId>,
     /// `py_reads` の反復の側（`for x in pl` の `pl` の node → 要素の型）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     py_iters: HashMap<u32, TypeId>,
     /// **不変と証明できた経路**の式（呼び出しのレシーバ・引数・copy_alloc_speed_plan.md 3-1・D-4 / D-10）。
     /// `let` が根の名前・属性・添字の経路で、全部の段を Arrow のクラスのフィールドか組み込みのコンテナの要素と
     /// 解決できたもの。VM のコンパイラと生成コードは、ここに載っている式を `let self` / `let` 仮引数へ渡すとき
     /// 複製しない（`let` の値は誰からも書き換わらないので、共有しても観測できない）。
     /// ⚠ **載っていない式は今までどおり複製する**（合成した AST・未採番は遅いが正しい側へ倒れる）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     immutable_paths: std::collections::HashSet<u32>,
     /// 呼び出しごとの「**レシーバ・ほかの引数と重ならない引数**」のフラグ（Call の node_id → bit i = 位置引数 i・
     /// copy_alloc_speed_plan.md 4-6）。同じ変数を根にした属性だけの経路で、途中で別のフィールドへ分かれるもの
     /// （`self.pos.mix(self.vel)` の `self.vel`）。呼ばれた関数が自分の `mut` 仮引数だけを書き換えるなら、
     /// こういう引数は `let` 仮引数で受けても複製しなくてよい。⚠ 載っていない呼び出しは今までどおり複製する。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     disjoint_args: HashMap<u32, u32>,
     /// 呼び出しで省いた仮引数の既定値を、呼ぶ側に焼き入れる値（Call の node_id → 省いた仮引数の順の値・call_speed_plan.md 5-1）。
     /// 呼び先が 1 つに決まる最上位の `fn`（多重定義・テンプレートでない）で、引数が位置引数だけで、省いた仮引数の既定値が全部
     /// 数・真偽値の文字どおりの値のときだけ載る。⚠ 呼ぶたびに既定値を評価しても値は同じなので、結果は省いたときと同じ。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     baked_defaults: HashMap<u32, Vec<crate::ast::ConstLit>>,
     /// 束縛で何もしない呼び出し（Call の node_id・call_speed_plan.md 5-4）: 呼び先が静的に決まり、どの引数も数・真偽値・文字列で、
     /// 仮引数の型と同じ（`float` の仮引数への `int` の昇格も無い）。コピー（`let` / `mut`）・キャスト・Python のオブジェクトの確かめが要らない。
     /// ⚠ 実行時はこれを信じて引数の走査と束縛のループを飛ばす（debug ビルドは今までの確かめと突き合わせる・利用者の決定 2026-11-29）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     trivial_binds: std::collections::HashSet<u32>,
     /// **`new_type` の値を基の型の値として入れる式**（object_memory_plan.md D-17・2-9）: 基の型（か、連鎖の途中の祖先）を期待する所
     /// （変数・仮引数・戻り値・フィールド・容器の要素）に書いた、利用者の `new_type`（`Meter`）の式 → 祖先までの段数。
@@ -149,14 +173,17 @@ pub struct AstAnnotations {
     /// そこへ入れる `Meter` は `Meter` のまま残す）。VM は `Op::NewTypeValue`、ツリーウォークは評価の後で
     /// [`crate::interpreter::Interpreter::new_type_value`] を呼ぶ。生成コードは
     /// 同じ処理を値の形のコールバックで呼ぶ（`llvm_codegen/forms.rs`）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     as_base: HashMap<u32, u8>,
     /// **`uint` の値を `int` にしてから使う式**（open_bugs.md #1・2026-12-13 の利用者の決定「uint は暗黙に int へキャストでき、
     /// キャストを AST に焼き入れる」）: `int` を期待する所（変数・仮引数・戻り値・フィールド・容器の要素）に置いた `uint` の式と、
     /// 算術・順序比較・`in` の `uint` の被演算子。実行時は評価した後で `Value::UInt` を `Value::Int` にする（`i64` に収まらなければ
     /// `OverflowError`・[`crate::interpreter::Interpreter::uint_to_int`]）。VM は `Op::UIntToInt`、生成コードは値の形の
     /// コールバック（`llvm_codegen/forms.rs`）。⚠ `==` / `!=` の被演算子には付けない（実行時の昇格ラティスが `uint` と `int` を数として比べる）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     uint_to_int: std::collections::HashSet<u32>,
     /// `__cast__[T]` を持つクラスの名前（基の trait のものを含む）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     cast_classes: std::collections::HashSet<String>,
     /// 名前つき引数の呼び出しの、仮引数の順の配列（Call の node_id → 仮引数ごとに渡すもの・call_speed_plan.md 7-1）と、
     /// レイアウトを決めたときの仮引数の名前（debug ビルドの突き合わせ用）。呼び先が静的に 1 つに決まり（[`Self::baked_defaults`] と同じ
@@ -164,12 +191,15 @@ pub struct AstAnnotations {
     /// 変わらない（動かしてよいのは文字どおりの値と、名前の読みどうしだけ）ときに載る。
     /// ⚠ VM のコンパイラはこれを信じて位置引数の呼び出しを出す（利用者の決定 2026-12-04・5-4 と同じ扱い）。debug ビルドは、
     ///   実際に呼んだ関数の仮引数の名前と突き合わせて止まる（`Interpreter::vm_enter_fn_owned`）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     arg_orders: HashMap<u32, (Vec<crate::ast::ArgSource>, Vec<String>)>,
     /// 絞り込んだ `Result` の読み（Ident の node_id → `Ok` の側か）。依存型の検査は型検査とは別の構文木を歩くので、ノードのフラグ
     /// （[`crate::ast::Expr::result_inner`]）の代わりにここを見る。依存型を使うプログラムのときだけ `Some`。
+    #[cfg_attr(feature = "native", serde(skip))]
     result_reads: Option<HashMap<u32, bool>>,
     /// 型引数の名前がどのクラスを指すか決まらない具体化（`meta_expand::shared_instances`・full_compile_plan.md 6-1）。本体の型を信じて
     /// 機械語にすると、別のクラスの並びで読みうるので、生成コードは作らない。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     ambiguous_instances: std::collections::HashSet<String>,
 }
 

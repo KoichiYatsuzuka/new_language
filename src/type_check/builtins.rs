@@ -68,6 +68,16 @@ struct Declarations {
 thread_local! {
     /// `builtins.ars` を解析した表（スレッドごとに 1 回だけ作る）。
     static TABLE: Declarations = parse_table();
+    /// 組み込みの型の宣言（[`Declarations::types`]）。実行時も読むので、写しから走らせるプログラムは解析せずに写しのものを使う
+    /// （`crate::program_image`・full_compile_plan.md 6-2）。
+    static TYPES: Vec<Stmt> = prepared_types().unwrap_or_else(|| TABLE.with(|t| t.types.clone()));
+}
+
+fn prepared_types() -> Option<Vec<Stmt>> {
+    #[cfg(feature = "native")]
+    return crate::program_image::builtin_types();
+    #[cfg(not(feature = "native"))]
+    None
 }
 
 /// `builtins.ars` を解析して「名前 → 宣言」の表を作る。
@@ -169,7 +179,7 @@ pub(crate) fn declared_names() -> Vec<String> {
 /// 組み込みの型の宣言（`builtins.ars` の `enum` / `class` / `protocol` の文）。`TypeChecker::new` がレジストリと大域へ登録する。
 /// 組み込みの protocol（6-7）は実行時も読む（`interpreter::protocols::builtin_protocols` と `register_builtin_globals`）。
 pub(crate) fn type_decls() -> Vec<Stmt> {
-    TABLE.with(|t| t.types.clone())
+    TYPES.with(Vec::clone)
 }
 
 /// 組み込みの `enum` の宣言（名前・要素と値）。宣言と実行時の突き合わせ用。

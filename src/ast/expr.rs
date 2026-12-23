@@ -9,6 +9,7 @@ use crate::shared_text::SharedText;
 /// - `Positional(Expr)`                     : 位置引数。式の値をそのまま渡す。
 /// - `Keyword { name: String, value: Expr }`: キーワード引数。`name=value` の形式で渡す。
 /// - `Variadic(Vec<Expr>)`                  : 可変長引数。`... = A, B, C` の形式で渡す。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum CallArg {
     /// 位置引数: `f(expr)` の `expr` 部分。
@@ -49,6 +50,7 @@ impl CallArg {
 ///
 /// ⚠ `DictEntry` と同じ考え方。`*other` を**別の `Expr` 変種にしない**のは
 /// 「同じ木を歩く walker が 2 つあると必ずずれる」ため（`language-dev-principles`）。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum SeqEntry {
     /// 普通の要素。
@@ -77,6 +79,7 @@ impl SeqEntry {
 ///
 /// ⚠ **後から来たキーが勝つ**（Python と同じ）。`{**a, "x": 1}` で `a` が `"x"` を
 /// 持っていても `1` になる。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum DictEntry {
     /// `key: value`
@@ -106,6 +109,7 @@ pub enum DictEntry {
 /// - `Subscript`      : 添字アクセス `expr[index]`。辞書のキールックアップなどに使用する。
 /// - `Dict`           : 辞書リテラル `{key: value, ...}`。評価結果は `dict[Any, Any]` 型。
 /// - `Tuple`          : タプルリテラル `(val, val, ...)`。評価結果は `tuple[T1, T2, ...]` 型。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum Expr {
     /// 整数リテラル（10進・16進・8進・2進対応）。
@@ -176,6 +180,7 @@ pub enum Expr {
         /// **属性名**のトークンの位置（diagnostic_position_plan.md の 1-3）。型検査のエラーの錨
         /// （[`Expr::anchor_span`]）に使う。合成した属性参照は `Span::unknown()`。
         attr_span: Span,
+        #[cfg_attr(feature = "native", serde(skip))]
         cache: AttrCache,
         /// AST 型解決層の node-id（タスク #16）。パーサが per-module 採番。0 = 未採番。
         node_id: u32,
@@ -203,6 +208,7 @@ pub enum Expr {
         func: Box<Expr>,
         args: Vec<CallArg>,
         span: Span,
+        #[cfg_attr(feature = "native", serde(skip))]
         cache: NativeCallCache,
         /// AST 型解決層の node-id（タスク #16）。0 = 未採番。
         node_id: u32,
@@ -425,6 +431,7 @@ impl Expr {
 /// `match` 文の1アームのパターン部分。
 ///
 /// `case` と `is` の2種類があり、1つの `match` 文内での混在はパースエラー。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum MatchPattern {
     /// `case <expr>:` — 値比較パターン。`Expr::Ident("_")` はワイルドカード（常にマッチ）。
@@ -434,6 +441,7 @@ pub enum MatchPattern {
 }
 
 /// `match` 文の1アーム（パターン + ボディ）。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct MatchArm {
     /// パターン部分（`case <expr>` または `is <TypeName>`）。

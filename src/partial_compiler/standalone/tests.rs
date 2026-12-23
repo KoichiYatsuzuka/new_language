@@ -71,7 +71,7 @@ except ValueError as e:
     }
     assert_eq!(
         std::fs::read_to_string(out.join(MODULES_DIR).join(MANIFEST)).unwrap(),
-        format!("{{\"entry\":\"app/run.arc\",\"format\":2,\"runtime\":\"{}\"}}\n", crate::runtime_version().to_string_lossy())
+        format!("{{\"entry\":\"app/run.arc\",\"format\":3,\"runtime\":\"{}\"}}\n", crate::runtime_version().to_string_lossy())
     );
     // もう一度作ると置き換わる
     build_or_skip(&d.join("app/run.ar"), &out).unwrap().unwrap();
@@ -132,7 +132,7 @@ fn the_nearest_manifest_names_the_entry() {
     let d = project(
         "manifest",
         &[
-            ("ok/modules/standalone.json", "{\"entry\":\"app/run.arc\",\"format\":2,\"runtime\":\"x\"}\n"),
+            ("ok/modules/standalone.json", "{\"entry\":\"app/run.arc\",\"format\":3,\"runtime\":\"x\"}\n"),
             ("ok/modules/app/run.arc", ""),
             ("ok/modules/app/other.arc", ""),
             ("old/modules/standalone.json", "{\"entry\":\"run.arc\",\"format\":1}\n"),
@@ -142,11 +142,11 @@ fn the_nearest_manifest_names_the_entry() {
             ("none/run.arc", ""),
         ],
     );
-    assert_eq!(is_build_entry(&d.join("ok/modules/app/run.arc")), Ok(true));
-    assert_eq!(is_build_entry(&d.join("ok/modules/app/other.arc")), Ok(false));
-    assert!(is_build_entry(&d.join("old/modules/run.arc")).is_err_and(|e| e.contains("\"format\": 2")));
-    assert!(is_build_entry(&d.join("bad/modules/run.arc")).is_err());
-    assert_eq!(is_build_entry(&d.join("none/run.arc")), Ok(false));
+    assert_eq!(build_entry_modules(&d.join("ok/modules/app/run.arc")), Ok(Some(d.join("ok/modules"))));
+    assert_eq!(build_entry_modules(&d.join("ok/modules/app/other.arc")), Ok(None));
+    assert!(build_entry_modules(&d.join("old/modules/run.arc")).is_err_and(|e| e.contains("\"format\": 3")));
+    assert!(build_entry_modules(&d.join("bad/modules/run.arc")).is_err());
+    assert_eq!(build_entry_modules(&d.join("none/run.arc")), Ok(None));
     let _ = std::fs::remove_dir_all(&d);
 }
 

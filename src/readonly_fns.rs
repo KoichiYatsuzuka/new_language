@@ -35,13 +35,16 @@ use std::collections::{HashMap, HashSet};
 use crate::ast::{CallArg, DictEntry, Expr, Param, SeqEntry, Stmt};
 
 /// 読むだけの関数の名前の集合。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Default, Clone)]
 pub struct ReadonlyFns {
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     names: HashSet<String>,
     /// **自分の `mut` 仮引数だけを書き換える関数**の名前（copy_alloc_speed_plan.md 4-6）。読むだけの条件のうち
     /// 「`mut` の仮引数が無い」と「属性・添字へ代入しない」を、「代入の先は自分の `mut` 仮引数（`mut self` を含む）を
     /// 根にした経路だけ」に緩めたもの。こういう関数の `let` 仮引数へは、渡す値が `mut` の引数と**重ならない**と
     /// 呼ぶ側が言えるとき（同じ変数の別のフィールド）、複製せずに渡せる。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     confined: HashSet<String>,
     /// 解析した定義の数（診断用）。
     pub defs_total: usize,

@@ -86,6 +86,7 @@ pub const BUILTIN_TYPE_NAMES: &[BuiltinTypeName] = &[
 /// - `mutable`     : `mut` 修飾子の有無。`true` なら可変引数として扱う
 /// - `ty`          : パラメータの推論済み型
 /// - `has_default` : デフォルト値を持つか（＝呼び出しで省略可能か）
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnTypeParam {
     /// パラメータ名。
@@ -110,6 +111,7 @@ pub struct FnTypeParam {
 /// ⚠⚠ 種別を足すときは、**種別で分岐している箇所をすべて網羅 match にしておくこと**
 /// （`language-dev-principles` §2）。今はまだ分岐が無いので、最初の分岐を書く人が
 /// この約束を引き受ける。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MetaKind {
     /// `meta_instance` — 値（インスタンス）のメタ情報。
@@ -137,6 +139,7 @@ impl std::fmt::Display for MetaKind {
 ///
 /// ⚠ メンバーは、モジュールの最上位で束縛される名前すべて（宣言・import の束縛＝再エクスポート）と、
 ///   プログラムのどこかで import されるサブモジュール（`TypeChecker::module_children`）。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClosedModule {
     /// モジュールの名前（`lib.deep`・エラーの表示用）。
@@ -153,6 +156,7 @@ pub struct ClosedModule {
 ///
 /// ⚠ import したモジュールのグローバル変数も、この属性を**名前空間ごと持ち出す**（[`ModuleVars`]）。
 ///   import した後も、型と同じく属性が分かっていなければならない。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VarAttr {
     Const,
@@ -178,11 +182,13 @@ impl VarAttr {
 /// メンバーの型は名前空間の 1 つ目にある。ここには変数（`const` / `let` / `mut` と、取り込んだ名前）
 /// だけが載る（関数・クラスは載らない）。⚠ エディタでもスタブにグローバル変数が書かれていれば載る
 /// （メンバーが確定しているかどうか＝[`ClosedModule`] とは別）。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ModuleVars {
     /// モジュールの名前（`a.b`・エラーの表示用）。
     pub name: String,
     /// 名前 → 属性。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     pub attrs: HashMap<String, VarAttr>,
 }
 
@@ -200,6 +206,42 @@ pub enum PtrElem {
     Num(&'static str),
     /// 構造体・クラス（`NamedInstance` など）。`Ptr[Db]` と `Ptr[FILE]` は別の型
     Type(InferredType),
+}
+
+/// [`PtrElem`] の読み書きの形（`crate::program_image`）。[`PtrElem::Num`] の名前は決まった一覧の文字列を指すので、読むときに引き直す。
+#[cfg(feature = "native")]
+#[derive(serde::Serialize, serde::Deserialize)]
+enum PtrElemImage {
+    Unknown,
+    Void,
+    Num(String),
+    Type(InferredType),
+}
+
+// ⚠ derive しないのは、`&'static str` を持つ型の `Deserialize` が `'static` のデータにしか付かないため
+#[cfg(feature = "native")]
+impl serde::Serialize for PtrElem {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        let image = match self {
+            Self::Unknown => PtrElemImage::Unknown,
+            Self::Void => PtrElemImage::Void,
+            Self::Num(n) => PtrElemImage::Num(n.to_string()),
+            Self::Type(t) => PtrElemImage::Type(t.clone()),
+        };
+        image.serialize(s)
+    }
+}
+
+#[cfg(feature = "native")]
+impl<'de> serde::Deserialize<'de> for PtrElem {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        Ok(match PtrElemImage::deserialize(d)? {
+            PtrElemImage::Unknown => Self::Unknown,
+            PtrElemImage::Void => Self::Void,
+            PtrElemImage::Num(n) => Self::from_ann(&n),
+            PtrElemImage::Type(t) => Self::Type(t),
+        })
+    }
 }
 
 impl PtrElem {
@@ -249,6 +291,7 @@ impl std::fmt::Display for PtrElem {
 }
 
 /// 型推論システムが扱う型を表す列挙型。プリミティブ型・コレクション型・Union 型・関数型などを網羅する。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 pub enum InferredType {
     /// `int` プリミティブ型。
@@ -390,11 +433,11 @@ pub enum InferredType {
     /// 2 つ目は **メンバーが確定している** Arrow のモジュールの情報（[`ClosedModule`]）。
     /// `Some` のとき、マップに無い名前の属性・`from … import` は静的エラー（2026-10-02）。
     /// 外部言語（cpp / cs / js / rs）のスタブと、import 先を読めていないエディタでは `None`（開いている）。
-    Namespace(HashMap<String, InferredType>, Option<Box<ClosedModule>>, Box<ModuleVars>),
+    Namespace(#[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))] HashMap<String, InferredType>, Option<Box<ClosedModule>>, Box<ModuleVars>),
     /// Python モジュール (`import[py]`・CPython で実行する) を表す名前空間型。
     /// `Namespace` と異なり、未知のメンバーアクセスは `Unresolved` ではなく `Any` を返す。
     /// ⚠ 以前は 2 つ目に「CPython で実行するか」を持っていた（変換して Arrow が実行するモジュールと分けるため・3-3 で外した）。
-    PyNamespace(HashMap<String, InferredType>),
+    PyNamespace(#[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))] HashMap<String, InferredType>),
     /// 推論に失敗した・または未解決の型（エラーの伝播抑制のため使用する）。
     Unresolved,
     /// **下端型（⊥ / Never）**。決定 D-11・タスク 4.1。

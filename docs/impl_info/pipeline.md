@@ -1,6 +1,7 @@
 # 処理の流れ
 
-入口は `src/lib.rs` の `run_program`（実行）と `compile_module`（`--compile`）。
+入口は `src/lib.rs` の `run_program`（実行）と `compile_module`（`--compile`）。`run_program` は、構文解析から型検査まで（`prepare`）と、走らせる部分（`run_prepared`）に分かれる。
+`--standalone` / `--standalone-exe` で作ったプログラムは、`prepare` をビルドのときに済ませ、結果（`modules/program.image`・`src/program_image.rs`）を起動時に読む。
 
 | 段階 | 処理 | 場所 |
 |---|---|---|

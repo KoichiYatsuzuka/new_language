@@ -182,7 +182,13 @@ mod bound {
                 "rs" => "rs",
                 _ => return Ok(None),
             };
-            let Some(native) = crate::partial_compiler::take_native_bytes(lang, &module.join(".")) else {
+            // `.arc` を構文解析したときに置いたもの。写しから走らせるプログラムは、ここで初めて `.arc` を読む（6-2）
+            let name = module.join(".");
+            let native = match crate::partial_compiler::take_native_bytes(lang, &name) {
+                Some(n) => Some(n),
+                None => crate::program_image::module_code(lang, &name)?,
+            };
+            let Some(native) = native else {
                 // 単独で動くプログラムのモジュールは全部機械語を持つ（文が 1 つも無ければ何も走らない）。黙って VM で走らせない（6-1）
                 if self.native_required && lang != "rs" && !body.is_empty() {
                     return Err(format!("NativeLoadError: the module '{}' has no compiled code", module.join(".")));

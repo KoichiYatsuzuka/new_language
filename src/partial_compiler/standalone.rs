@@ -6,7 +6,8 @@
 // ```text
 // <フォルダ>/run.exe                      起動用 exe（`arrow.exe` の隣の `arrow_launcher.exe` を入口の名前で写す・3-4）
 // <フォルダ>/arrow_runtime.dll            付属 DLL（`arrow.exe` の隣のもの。VM を含む・3-3）
-// <フォルダ>/modules/standalone.json      {"entry": "app/run.arc", "format": 2, "runtime": "<付属 DLL の版>"}
+// <フォルダ>/modules/standalone.json      {"entry": "app/run.arc", "format": 3, "runtime": "<付属 DLL の版>"}
+// <フォルダ>/modules/program.image        構文解析・展開・型検査を済ませたプログラム（6-2・`crate::program_image`）
 // <フォルダ>/modules/app/run.arc          入口
 // <フォルダ>/modules/lib/util.arc         import したモジュール
 // <フォルダ>/modules/app/helper.py        プログラムの Python のモジュール（3-5。Python の標準ライブラリと site-packages は写さない）
@@ -32,7 +33,7 @@ use crate::lexer::Lexer;
 use crate::parser::imports::{ScannedModule, StandaloneScan};
 use crate::parser::Parser;
 use crate::meta_expand::shared_instances::{self, SharedInstances};
-use crate::type_check::{AstAnnotations, StaticTypeError, TypeChecker};
+use crate::type_check::{AstAnnotations, StaticTypeError, StaticTypeWarning, TypeChecker};
 use crate::{interpreter, meta_expand, module_path, partial_compiler};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -42,8 +43,12 @@ use std::rc::Rc;
 /// 出力のフォルダの中の、モジュールを置くディレクトリと、その中の入口の記録。
 pub const MODULES_DIR: &str = "modules";
 pub const MANIFEST: &str = "standalone.json";
+/// 起動時に読む写し（構文解析・展開・型検査を済ませたプログラム・`crate::program_image`・6-2）。`modules/` の直下に置く。
+/// ⚠ モジュールの `.arc` とも、写した Python のファイルとも、拡張子が違うのでぶつからない。
+pub const IMAGE: &str = "program.image";
 /// `standalone.json` の形の版。2: 付属 DLL の版 `runtime` を足した（3-4・起動用 exe が照らす。`crates/arrow-launcher` も同じ値）。
-const MANIFEST_FORMAT: u32 = 2;
+/// 3: 写し（[`IMAGE`]）を置いた（6-2）。
+const MANIFEST_FORMAT: u32 = 3;
 
 /// 出力のフォルダに写す起動用 exe と付属 DLL（full_compile_plan.md 3-4）。
 #[derive(Clone)]
@@ -119,20 +124,23 @@ pub fn analyze(
     root_dir: Option<&Path>,
     scan: Option<&Rc<RefCell<StandaloneScan>>>,
 ) -> Result<(Vec<Stmt>, AstAnnotations, Option<Vec<Stmt>>), String> {
-    let (mut stmts, _) = parse_and_expand(source, filename, source_dir, root_dir, scan)?;
+    let (mut stmts, ..) = parse_and_expand(source, filename, source_dir, root_dir, scan)?;
     let written = crate::dep_syntax::seen().then(|| stmts.clone());
-    let annotations = check(&mut stmts)?;
+    let (annotations, _) = check(&mut stmts)?;
     Ok((stmts, annotations, written))
 }
 
-/// [`analyze`] の構文解析と展開。戻り値は展開した文と、式の番号のカウンタ。
+/// [`parse_and_expand`] の答え: 展開した文・式の番号のカウンタ・展開で消えたメタ関数（名前 → コードを置くものか）。
+type Expanded = (Vec<Stmt>, Rc<Cell<u32>>, HashMap<String, bool>);
+
+/// [`analyze`] の構文解析と展開。
 fn parse_and_expand(
     source: &str,
     filename: &str,
     source_dir: Option<PathBuf>,
     root_dir: Option<&Path>,
     scan: Option<&Rc<RefCell<StandaloneScan>>>,
-) -> Result<(Vec<Stmt>, Rc<Cell<u32>>), String> {
+) -> Result<Expanded, String> {
     let mut parser = Parser::new(Lexer::new(source, filename).tokenize(), source_dir);
     if let Some(root) = root_dir {
         parser.set_root_dir(root.to_path_buf());
@@ -145,12 +153,12 @@ fn parse_and_expand(
     // メタ関数の展開（タスク 2-2）。
     // ⚠⚠ **通常実行と同じ場所に入れること。** 片方だけ直すと「実行では展開されるが
     //    コンパイルでは展開されない」という最悪の食い違いになる（設計書 2-2）。
-    let stmts = meta_expand::expand_program(stmts, Rc::clone(&node_counter), known_traits)?;
-    Ok((stmts, node_counter))
+    let (stmts, metafns) = meta_expand::expand_program_with_metafns(stmts, Rc::clone(&node_counter), known_traits)?;
+    Ok((stmts, node_counter, metafns))
 }
 
-/// [`analyze`] の静的な検査。
-fn check(stmts: &mut [Stmt]) -> Result<AstAnnotations, String> {
+/// [`analyze`] の静的な検査。戻り値は式ごとの型と、警告。
+fn check(stmts: &mut [Stmt]) -> Result<(AstAnnotations, Vec<StaticTypeWarning>), String> {
     // 型検査と同時に AST 型解決層の注釈を生成する（#16 段階(c)）。
     // ネイティブ codegen はこの注釈を消費して自前の型再導出を置き換える。
     // node-id はこのモジュールのパーサが採番したもので、codegen が扱うのも同じ
@@ -159,9 +167,9 @@ fn check(stmts: &mut [Stmt]) -> Result<AstAnnotations, String> {
     // ⚠ 配線は 1 箇所（#88）。⚠ Phase R / R1 の解決は**コンパイル経路でも**要る（#11 R2-a）
     // — 通していなかった頃はネイティブ codegen だけが「名前で自前解決した AST」を見ていた。
     // ⚠ この入口は `Interpreter` を持たない（注釈は codegen が直接消費する）。
-    let (type_errors, _warnings, annotations) = interpreter::resolver::resolve_and_annotate(stmts);
+    let (type_errors, warnings, annotations) = interpreter::resolver::resolve_and_annotate(stmts);
     no_errors(&type_errors)?;
-    Ok(annotations)
+    Ok((annotations, warnings))
 }
 
 fn no_errors(errors: &[StaticTypeError]) -> Result<(), String> {
@@ -235,6 +243,8 @@ struct Built {
 /// コンパイルしたプログラム: `modules/` に置く全部（[`build`] はフォルダに書き、[`build_exe`] は出来合いの exe に付ける）。
 struct Program {
     built: Vec<Built>,
+    /// 起動時に読む写し（[`IMAGE`]）
+    image: Vec<u8>,
     /// 写すファイル（Python のファイルと設定・3-5）。`modules/` からの相対
     copies_in: Vec<(PathBuf, Vec<u8>)>,
     /// `__init__` の無い空のパッケージのディレクトリ（`modules/` からの相対。ファイルが無いので別に作る）
@@ -251,11 +261,10 @@ fn compile_program(entry: &Path) -> Result<Program, String> {
     let entry_module = read_entry(entry)?;
     let root_dir = entry.parent().unwrap_or(Path::new("")).to_path_buf();
     let scan = Rc::new(RefCell::new(StandaloneScan::default()));
-    let (mut stmts, _) =
+    let (mut stmts, _, metafns) =
         parse_and_expand(&entry_module.source, &entry_module.filename, Some(root_dir.clone()), None, Some(&scan))?;
     let instances = used_instances(&mut stmts);
-    check(&mut stmts)?;
-    drop(stmts);
+    let (annotations, warnings) = check(&mut stmts)?;
     let scan = scan.take();
 
     let entry_abs = entry_module.path.clone();
@@ -266,6 +275,7 @@ fn compile_program(entry: &Path) -> Result<Program, String> {
     dirs.extend(python.files.iter().map(|f| f.parent().unwrap_or(Path::new("")).to_path_buf()));
     dirs.extend(python.config.iter().map(|(dir, _)| dir.clone()));
     let base = common_dir(&modules, &dirs)?;
+    let image = program_image(stmts, annotations, metafns, &warnings, &modules, &base)?;
     let jobs = distinct_modules(modules, &base)?;
     let built = compile_all(&jobs, instances, &root_dir)?;
     let mut copies_in = Vec::new();
@@ -277,7 +287,53 @@ fn compile_program(entry: &Path) -> Result<Program, String> {
         copies_in.push((rel_under(dir, &base).join(CONFIG_FILE), text.clone().into_bytes()));
     }
     let namespace_dirs = scan.namespace_dirs.iter().map(|d| rel_under(d, &base)).collect();
-    Ok(Program { built, copies_in, namespace_dirs, entry_rel: output_path(&entry_abs, &base), python_import: scan.python_import })
+    Ok(Program { built, copies_in, image, namespace_dirs, entry_rel: output_path(&entry_abs, &base), python_import: scan.python_import })
+}
+
+/// 起動時に読む写し（`crate::program_image`・6-2）。検査を済ませた入口の文 `stmts` と、読んだモジュール `modules`（先頭が入口）から作る。
+#[cfg(feature = "native")]
+fn program_image(
+    stmts: Vec<Stmt>,
+    annotations: AstAnnotations,
+    metafns: HashMap<String, bool>,
+    warnings: &[StaticTypeWarning],
+    modules: &[ScannedModule],
+    base: &Path,
+) -> Result<Vec<u8>, String> {
+    use crate::image_codec::WritePaths;
+    use crate::program_image::{write, ModuleCode, Prepared};
+    let entry_dir = modules[0].path.parent().unwrap_or(Path::new("")).to_path_buf();
+    // 付属 DLL が `.arc` を読むときに付けていた名前（`load_entry` / `ar_modules` の `shown_root`）と同じ
+    let shown = |m: &ScannedModule| module_path::relative_to(&m.path, &entry_dir).with_extension("ar").to_string_lossy().into_owned();
+    let paths = WritePaths { files: modules.iter().map(|m| (m.filename.clone(), shown(m))).collect(), entry_dir: entry_dir.clone() };
+    let warnings = warnings
+        .iter()
+        .map(|w| {
+            let mut w = w.clone();
+            if let Some(span) = &mut w.span {
+                span.file = paths.shown(&span.file).into();
+            }
+            w.to_string()
+        })
+        .collect();
+    let code = |m: &ScannedModule| {
+        let arc: Vec<_> = output_path(&m.path, base).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        ModuleCode { lang: m.lang.to_string(), name: m.name.clone(), arc: arc.join("/"), file: shown(m) }
+    };
+    let readonly = crate::readonly_fns::analyze(&stmts);
+    write(Prepared { stmts, annotations, readonly, metafns, warnings }, modules[1..].iter().map(code).collect(), paths)
+}
+
+#[cfg(not(feature = "native"))]
+fn program_image(
+    _: Vec<Stmt>,
+    _: AstAnnotations,
+    _: HashMap<String, bool>,
+    _: &[StaticTypeWarning],
+    _: &[ScannedModule],
+    _: &Path,
+) -> Result<Vec<u8>, String> {
+    Err("Error: this arrow cannot build standalone programs (no feature `native`)".to_string())
 }
 
 /// 何を作ったかを表示する。`shown` は `modules/` の中のパスを表示する形、`where_` は Python の注意の「どこに写さないか」。
@@ -367,7 +423,7 @@ fn read_entry(entry: &Path) -> Result<ScannedModule, String> {
         std::fs::read_to_string(entry).map_err(read)?
     };
     let filename = entry.with_extension("ar").to_string_lossy().into_owned();
-    Ok(ScannedModule { path: module_path::absolute(entry), source, filename, name: String::new() })
+    Ok(ScannedModule { path: module_path::absolute(entry), source, filename, name: String::new(), lang: "" })
 }
 
 /// 写した Python のファイルのための設定ファイル（`python.search_paths` だけを書く）。
@@ -630,10 +686,11 @@ fn compile_one(
 ) -> Result<(Vec<u8>, usize), String> {
     let file = Path::new(&m.filename);
     let dir = file.parent().map(Path::to_path_buf);
-    let (mut stmts, counter) = parse_and_expand(&m.source, &m.filename, dir, Some(root_dir), None)?;
+    // メタ関数の `print` は、プログラム全体を展開したときに出した
+    let (mut stmts, counter, _) = meta_expand::without_prints(|| parse_and_expand(&m.source, &m.filename, dir, Some(root_dir), None))?;
     let annotations = match used {
         Some(used) => check_with_instances(&mut stmts, used, &counter)?,
-        None => check(&mut stmts)?,
+        None => check(&mut stmts)?.0,
     };
     let parts: Vec<_> = rel.with_extension("").components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     partial_compiler::compile_to_bytes(&m.source, &stmts, file, &parts.join("."), &annotations)
@@ -672,6 +729,7 @@ fn write_modules(dir: &Path, program: &Program) -> std::io::Result<()> {
         std::fs::create_dir_all(path.parent().expect("a module is inside the folder"))?;
         std::fs::write(&path, bytes)?;
     }
+    std::fs::write(dir.join(IMAGE), &program.image)?;
     std::fs::write(dir.join(MANIFEST), manifest_text(&program.entry_rel))
 }
 
@@ -692,19 +750,24 @@ fn manifest_text(entry_rel: &Path) -> String {
 /// `arc` が `--standalone` で作ったフォルダの入口か: 祖先のディレクトリのうちいちばん近い `standalone.json` が、`arc` を入口に書いているか。
 /// 入口なら、単独で動くプログラムとして走らせる（`.arc` の DLL を開けなければ VM へ回らずエラー・full_compile_plan.md 2-4）。
 ///
-/// 読めない・形の違う `standalone.json` はエラー（入口かどうかを黙って決めない）。
+/// 入口なら、その `modules/`（絶対パス）を返す。読めない・形の違う `standalone.json` はエラー（入口かどうかを黙って決めない）。
 /// ⚠ ファイルは `import_fs` で読む（1 つの exe にまとめたプログラムは、`modules/` をメモリの中の表で答える・full_compile_plan.md 4-1）。
-pub fn is_build_entry(arc: &Path) -> Result<bool, String> {
+pub fn build_entry_modules(arc: &Path) -> Result<Option<PathBuf>, String> {
     use crate::import_fs;
-    let Some(arc) = import_fs::canonicalize(arc) else { return Ok(false) };
-    let Some(dir) = arc.ancestors().skip(1).find(|d| import_fs::is_file(&d.join(MANIFEST))) else { return Ok(false) };
+    let abs = module_path::absolute(arc);
+    let Some(arc) = import_fs::canonicalize(arc) else { return Ok(None) };
+    let Some((up, dir)) = arc.ancestors().enumerate().skip(1).find(|(_, d)| import_fs::is_file(&d.join(MANIFEST))) else {
+        return Ok(None);
+    };
     let (entry, _runtime) = read_manifest(dir)?;
     // 入口に書いたファイルが無ければ、`arc` はそのフォルダの入口ではない
-    Ok(import_fs::canonicalize(&entry).is_some_and(|e| e == arc))
+    let is_entry = import_fs::canonicalize(&entry).is_some_and(|e| e == arc);
+    // `canonicalize` の形（`\\?\`）ではなく、渡されたパスの形で返す
+    Ok(is_entry.then(|| abs.ancestors().nth(up).unwrap_or(dir).to_path_buf()))
 }
 
 /// `modules/standalone.json`（`modules` はそのディレクトリ）から、入口の `.arc` のパスと、`.arc` を作った arrow の版（`runtime`）を読む。
-/// 読めない・形の違うものはエラー。⚠ `import_fs` で読む（[`is_build_entry`] と同じ）。
+/// 読めない・形の違うものはエラー。⚠ `import_fs` で読む（[`build_entry_modules`] と同じ）。
 pub fn read_manifest(modules: &Path) -> Result<(PathBuf, String), String> {
     let manifest = modules.join(MANIFEST);
     let broken = |why: String| format!("Error: cannot read '{}': {why}", manifest.display());
@@ -765,6 +828,7 @@ pub fn build_exe(entry: &Path, out: &Path, base: &Path) -> Result<(), String> {
     for d in program.namespace_dirs.iter().filter(|d| !d.as_os_str().is_empty()) {
         files.push((format!("{}/", name(d)?), Vec::new()));
     }
+    files.push((IMAGE.to_string(), program.image.clone()));
     files.push((MANIFEST.to_string(), manifest_text(&program.entry_rel).into_bytes()));
     files.sort_by(|a, b| a.0.cmp(&b.0));
     bytes.extend(crate::bundle::pack(&files));

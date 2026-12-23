@@ -6,6 +6,7 @@ use super::Expr;
 use crate::token::Span;
 
 /// 関数・クラス・trait の宣言に書いた依存型の部分。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Default)]
 pub struct DepSig {
     /// 値テンプレートの宣言 `<|N: int, unit: str|>`
@@ -25,6 +26,7 @@ impl DepSig {
 }
 
 /// 値テンプレートの宣言 1 つ。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct ValueParam {
     pub name: String,
@@ -34,6 +36,7 @@ pub struct ValueParam {
 }
 
 /// 依存型の式。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum DepExpr {
     /// 呼び先に付けた値テンプレート `dot<|3|>` / `Mat<|2, 3|>`（必ず [`Expr::Call`] の `func` に入る）

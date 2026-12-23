@@ -21,6 +21,7 @@ impl Parser {
     /// （[`Parser::note_parse_error`]）。エラーの型は `String` のままなので
     /// 呼び出し元・66 箇所の `Err(format!(…))`・端末出力のいずれも変わらない。
     pub fn parse_program(&mut self) -> Result<Vec<Stmt>, String> {
+        crate::vm::run_report::note_front("parse", self.tokens.first().map_or("", |t| &t.span.file));
         let result = self.parse_program_inner();
         if result.is_err() {
             self.note_parse_error();

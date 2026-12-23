@@ -224,7 +224,7 @@ find the same modules under the same names. It also copies the launcher next to 
 `<dir>/<entry stem>.exe` and the auxiliary DLL as `<dir>/arrow_runtime.dll` (3-4): run `<dir>/<entry stem>.exe [args]`
 (`arrow <dir>/modules/<entry>.arc` still works).
 
-- `standalone.json` is `{"entry": "app/run.arc", "format": 2, "runtime": "<runtime_version>"}`. `RuntimeFiles::beside_this_exe`
+- `standalone.json` is `{"entry": "app/run.arc", "format": 3, "runtime": "<runtime_version>"}`. `RuntimeFiles::beside_this_exe`
   refuses to build when the launcher or the DLL is missing, or when the DLL's `arrow_runtime_version` differs from this arrow's
   (`build <id>` is `build.rs`'s `ARROW_BUILD_ID`, a hash of `src/`, `Cargo.*`, features, profile — a stale DLL is caught). The launcher
   (`crates/arrow-launcher`, no VM) reads the manifest next to itself, loads the DLL from its own folder only, refuses a DLL whose
@@ -247,7 +247,8 @@ find the same modules under the same names. It also copies the launcher next to 
   end of the *requesting* `import m` statement's body, while `m.arc` is compiled from `m`'s own source. `share_instances` collects the
   trailing instances of every import body in the expanded program and gives every body of a module the same list. The build
   (`standalone.rs` `used_instances` → `check_with_instances`) appends that list to the module before checking and compiling it, and
-  `run_program` calls the same function when the program is standalone, so the statement lists agree (`ar_module_body` checks labels).
+  the start-up statements get the same function (at build time in the program image; in `prepare` when `arrow` runs the folder's
+  `.arc`), so the statement lists agree (`ar_module_body` checks labels).
   - The module's source does not know the entry's classes used as type arguments (`m.Box[Cat]`): `TypeChecker::check_module_with_instances`
     first checks a synthetic `from __main__ import Cat` whose body is the entry's type declarations, then drops its annotations. Errors
     inside instance bodies are not reported there; the entry's check already covered them.
@@ -255,8 +256,21 @@ find the same modules under the same names. It also copies the launcher next to 
     instances are left to the VM (`AstAnnotations::is_ambiguous_instance`).
   - `arrow --compile` does not know the program: instances requested by other modules still run in the VM there.
 - A standalone module without machine code is an error (`NativeLoadError: the module '..' has no compiled code`), never a silent VM run.
-- `AR_VM_RUNS=1` prints `VM-RUN <expand|run> <call|resume> <file>:<line>` for every chunk the VM runs (`src/vm/run_report.rs`);
-  `standalone_gate.ps1` counts the programs that print one.
+- **The program image `modules/program.image`** (6-2, D-19; `src/program_image.rs`, bytes in `src/image_codec.rs`): the whole program after
+  parsing, metafunction expansion and type checking — `Prepared` (statements with the import bodies inside, `AstAnnotations`,
+  `ReadonlyFns`, removed metafunctions, warnings), the `.arc` of every module (`ModuleCode`), and the parsed built-in type
+  declarations. The auxiliary DLL and the one-exe programs load it instead of processing the sources (`lib.rs` `run_program`:
+  `Entry::image_in` → `program_image::load` → `run_prepared`); from the `.arc` files they only take the machine code and the source text
+  that errors quote. `arrow.exe` never reads the image: it processes the `.arc`'s source (`prepare` → `run_prepared`).
+  - The bytes are positional, without names or a version of their own: only the same build reads them (`standalone.json`'s `runtime`).
+    ⚠ `serde(skip)` on an enum **variant** shifts the variant numbers between writing and reading (serde counts the skipped ones only
+    when writing), so variants that cannot occur after expansion are written like the others. A skipped *field* is fine: it comes back as its default.
+  - File names (`Span::file`) and `ImportOrigin::base_dir` are stored relative to the entry's directory (`WritePaths`), so the folder can
+    be moved. Hash maps are written in key order: the same program gives the same bytes.
+  - A new AST type needs `#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]`; the wasm frontend is built without it.
+- `AR_VM_RUNS=1` prints `VM-RUN <expand|run> <call|resume> <file>:<line>` for every chunk the VM runs, and `FRONT-RUN <start|run>
+  <parse|expand|check> <file>` whenever source is parsed, expanded or type-checked, `start` meaning before the program's first statement
+  (`src/vm/run_report.rs`); `standalone_gate.ps1` counts the programs that print either (0 allowed, `parse_ar` at `run` excepted).
 
 ### `--standalone-exe <entry> -o <dir>` / `--bundle <dir> -o <file.exe>`: one exe (`standalone.rs` `build_exe` / `bundle_folder`, `src/bundle.rs`, full_compile_plan.md 4-1 / 4-2 / D-7)
 
@@ -272,7 +286,7 @@ one whose version (the bare exe answers `--arrow-runtime-version`) differs from 
 - At start (`arrow::run_bundled_exe`) the exe reads only its trailer and the bundle, and `import_fs::mount`s it at
   `<exe dir>/modules`: every `import_fs` query under that directory is answered from memory, never from disk, so paths, module names
   and error file names are those of the `--standalone` folder. ⚠ Anything the run path reads from `modules/` must go through
-  `import_fs` (`is_build_entry` / `read_manifest` do).
+  `import_fs` (`build_entry_modules` / `read_manifest` / `program_image::load` do).
 - Python files in the bundle are imported from memory: `install_bundle_importer` (`py_interop/modules.rs`) puts a `sys.path_hooks`
   hook first that owns the mounted paths (`SourceLoader`, packages and namespace packages). No `.pyd`.
 - The `.arc` native code is loaded from memory (4-3, above): a bundled program writes nothing to `%TEMP%` (`standalone_gate.ps1`

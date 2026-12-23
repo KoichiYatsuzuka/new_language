@@ -32,10 +32,13 @@
 #      SystemDrive / TEMP / TMP / PATH（System32 と Windows だけ）。TEMP / TMP は走らせるごとに別の空のフォルダ。標準入力は NUL。
 #      Python のテストは `AR_PY_NO_REGISTRY=1` を足してもう 1 回走らせる。
 #      VM: `AR_VM_RUNS=1` で、VM（バイトコードを走らせる部分）が動いた所を stderr に出させ、VM を使ったプログラムを数える（6-1・目標 3 までの残り。
-#      比べる前にその行は除く）。`expand`（メタ関数の展開・起動時・6-2 で無くす）と `run`（プログラムの実行）を分ける。
+#      比べる前にその行は除く）。
+#      FRONT: 同じ `AR_VM_RUNS=1` で、構文解析・メタ関数の展開・型検査が走った所も出る。`start`（プログラムの最初の文の前）があれば、
+#      起動時にソースを処理し直している（6-2 で無くした）。`run`（プログラムが `parse_ar` などを呼んだ）は件数だけ出す。
 #      TEMP: 終わった後に一時フォルダが空であること（`.arc` の機械語はメモリから読む・4-3）。
 #   7. 比べる: exit・stdout・stderr（両側から VM のダンプと静的な警告を除いたもの）。改行は LF にそろえる。
-#      ⚠ 静的な警告は除く: 型検査はビルドのときに走り、目標 3 では起動時に走らない（6-2）。
+#      ⚠ 静的な警告は除く（ビルドのときに作った文を起動時に出す・6-2。ファイル名の書き方が基準の実行と違う）。
+#      ⚠ メタ関数の `print` は展開するとき、つまりビルドのときに出る（6-2）。基準の stderr の行のうち、ビルドの stderr に出た行は除く。
 #      Python の無い回（NOPY）: exit が 0 でも負（落ちた）でも 101（パニック）でもなく、出力に `Python <版> was not found` があること。
 #
 # ── 試験そのものの確かめ（-MockBuild）────────────────────────────────────────
@@ -54,12 +57,13 @@
 #   ./scripts/standalone_gate.ps1 -List           # 対象と対象外（外部言語のタグ）の一覧だけ
 #   ./scripts/standalone_gate.ps1 -Only 'lang\\basics\\'   # 相対パスの正規表現で絞る
 #   ./scripts/standalone_gate.ps1 -Min 621        # 動いた件数が 621 未満なら exit 1（-MinPython は Python のテストの件数）
-#   ./scripts/standalone_gate.ps1 -MaxVm 3        # プログラムの実行で VM を使ったプログラムが 3 を超えたら exit 1（既定は 0。-1 なら見ない）
+#   ./scripts/standalone_gate.ps1 -MaxVm 3        # プログラムの実行で VM を使ったプログラムが 3 を超えたら exit 1（既定は 0。-1 なら見ない。
+#                                                 # -MaxFront は起動時にソースを処理したプログラムの件数・既定 0）
 #   ./scripts/standalone_gate.ps1 -MockBuild [-LooseEnv] -Only '...'   # 試験そのものの確かめ（Python のテストは走らせない）
 # 最後の行は `STANDALONE-GATE (goal N): <動いた件数> / <対象の件数> passed; Python: <件数> / <件数> passed …`。
 # 詳細は target/standalone_gate/report_g<N>.txt（Python のテストは行末に [py]）。
-# その前の `VM:` の行は VM を使ったプログラムの件数（一覧は report の `VM-RUN`）。
-# exit: 0 = 走り終えた（件数は最後の行）、1 = -Min / -MinPython を下回った・-MaxVm を超えた・外部言語のテストがビルドできた（D-1 に反する）、
+# その前の `VM:` / `FRONT:` の行は、VM を使ったプログラムと、起動時にソースを処理したプログラムの件数（一覧は report の `VM-RUN` / `FRONT-RUN`）。
+# exit: 0 = 走り終えた（件数は最後の行）、1 = -Min / -MinPython を下回った・-MaxVm / -MaxFront を超えた・外部言語のテストがビルドできた（D-1 に反する）、
 #       2 = 対象を分けられなかった・基準が落ちている。
 # ⚠ このファイルは日本語コメントを含むので UTF-8 BOM 付きで保存すること（PS5.1 は BOM 無しを ANSI で読む）。
 param(
@@ -72,6 +76,7 @@ param(
     [int]$Min = -1,
     [int]$MinPython = -1,
     [int]$MaxVm = 0,
+    [int]$MaxFront = 0,
     [switch]$MockBuild,
     [switch]$LooseEnv,
     [string[]]$ExtraPath = @(),
@@ -229,12 +234,13 @@ function Invoke-SgProcesses($Items, [int]$Limit, [int]$Timeout) {
 
 function ConvertTo-SgText([string]$Text) { return ($Text -replace "`r`n", "`n") }
 
-# VM が動いた所の行（`AR_VM_RUNS=1`・`src/vm/run_report.rs`）: `VM-RUN<TAB><expand|run><TAB><call|resume><TAB><ファイル>:<行>`
-$VmRunLine = '(?m)^VM-RUN\t(\w+)\t(\w+)\t(.*)\n?'
+# VM と解析器が動いた所の行（`AR_VM_RUNS=1`・`src/vm/run_report.rs`）:
+#   `VM-RUN<TAB><expand|run><TAB><call|resume><TAB><ファイル>:<行>`・`FRONT-RUN<TAB><start|run><TAB><parse|expand|check><TAB><ファイル>`
+$RunLine = '(?m)^(VM-RUN|FRONT-RUN)\t(\w+)\t(\w+)\t(.*)\n?'
 
-# stderr から、VM のダンプ（Invoke-GateSuite が付ける）・VM が動いた所の行・静的な警告（`Warning: …` から空行まで）を除く（基準と走らせた側の両方）。
+# stderr から、VM のダンプ（Invoke-GateSuite が付ける）・VM と解析器が動いた所の行・静的な警告（`Warning: …` から空行まで）を除く（基準と走らせた側の両方）。
 function Get-SgStderr([string]$Text) {
-    $rest = (Split-GateVmDump ((ConvertTo-SgText $Text) -replace $VmRunLine, '')).Rest
+    $rest = (Split-GateVmDump ((ConvertTo-SgText $Text) -replace $RunLine, '')).Rest
     $out = New-Object System.Collections.Generic.List[string]
     $inWarn = $false
     foreach ($line in ($rest -split "`n")) {
@@ -323,7 +329,7 @@ for ($i = 0; $i -lt $all.Count; $i++) {
     $entries[$rel] = [pscustomobject]@{
         Rel = $rel; N = ('{0:D4}' -f ($i + 1)); Stem = [IO.Path]::GetFileNameWithoutExtension($rel)
         Src = (Join-Path $srcGate $rel); Out = (Join-Path $base ('out\{0:D4}' -f ($i + 1)))
-        Status = ''; Reasons = @(); IsPython = $isPython.ContainsKey($rel); VmRuns = @()
+        Status = ''; Reasons = @(); IsPython = $isPython.ContainsKey($rel); Runs = @()
     }
 }
 
@@ -528,14 +534,18 @@ foreach ($it in $runItems) {
         $e.Reasons += $rr
         continue
     }
-    $e.VmRuns = @([regex]::Matches((ConvertTo-SgText (Read-GateText $it.Err)), $VmRunLine) |
-        ForEach-Object { [pscustomobject]@{ Stage = $_.Groups[1].Value; Text = "$($_.Groups[1].Value) $($_.Groups[2].Value) $($_.Groups[3].Value)" } })
+    $e.Runs = @([regex]::Matches((ConvertTo-SgText (Read-GateText $it.Err)), $RunLine) |
+        ForEach-Object { $g = $_.Groups; [pscustomobject]@{ Kind = $g[1].Value; Stage = $g[2].Value; Text = "$($g[1].Value) $($g[2].Value) $($g[3].Value) $($g[4].Value)" } })
     if ($it.TimedOut) { $rr += 'RUN: timed out' }
     else {
         if ($it.Exit -ne $r.Exit) { $rr += ('RUN: exit {0} (0x{1:X8}), expected {2}' -f $it.Exit, $it.Exit, $r.Exit) }
         $gotOut = ConvertTo-SgText (Read-GateText $it.Out); $refOut = ConvertTo-SgText (Read-GateText $r.OutPath)
         if ($gotOut -ne $refOut) { $rr += 'RUN: stdout differs' }
         $gotErr = Get-SgStderr (Read-GateText $it.Err); $refErr = Get-SgStderr (Read-GateText $r.ErrPath)
+        if (-not $MockBuild) {
+            $built = @((Get-SgStderr (Read-GateText $e.Build.Err)) -split "`n" | Where-Object { $_ -match '\S' })
+            if ($built.Count -gt 0) { $refErr = @($refErr -split "`n" | Where-Object { $built -cnotcontains $_ }) -join "`n" }
+        }
         if ($gotErr.TrimEnd("`n") -ne $refErr.TrimEnd("`n")) {
             $first = ($gotErr -split "`n" | Where-Object { $_ -match '\S' } | Select-Object -First 1)
             $rr += "RUN: stderr differs (got: $(ConvertTo-GateOneLine $first))"
@@ -558,7 +568,7 @@ foreach ($rel in (@($targets) + @($python))) {
     $e = $entries[$rel]
     $lines.Add(("{0,-14} {1}{2}" -f $e.Status, $rel, $(if ($e.IsPython) { '  [py]' } else { '' })))
     foreach ($x in $e.Reasons) { $lines.Add("    $x") }
-    foreach ($x in $e.VmRuns) { $lines.Add("    VM-RUN $($x.Text)") }
+    foreach ($x in $e.Runs) { $lines.Add("    $($x.Text)") }
 }
 foreach ($rel in $foreign.Keys) {
     $st = if ($d1Violations -contains $rel) { 'D1-VIOLATION' } elseif ($buildAvailable -and -not $MockBuild) { 'FOREIGN-OK' } else { 'FOREIGN' }
@@ -584,15 +594,19 @@ if ($python.Count -gt 0) { Write-Host ("  breakdown (Python): {0}" -f (($byStatu
 Write-Host ("  other foreign-language tests (must not build): {0}; build {1:N1} s, run {2:N1} s; report: {3}" -f $foreign.Count, $tBuild, $tRun, $report) -ForegroundColor DarkGray
 if (-not $Keep) { Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue } else { Write-Host "  work folder kept: $base" -ForegroundColor DarkGray }
 
-# VM を使ったプログラム（モックは arrow.exe なので数えない）
-$vmRun = @($runnable | Where-Object { @($_.VmRuns | Where-Object { $_.Stage -ne 'expand' }).Count -gt 0 })
-$vmExpand = @($runnable | Where-Object { $_.VmRuns.Count -gt 0 -and $vmRun -notcontains $_ })
+# VM を使ったプログラムと、起動時にソースを処理したプログラム（モックは arrow.exe なので数えない）
+$vmRun = @($runnable | Where-Object { @($_.Runs | Where-Object { $_.Kind -eq 'VM-RUN' }).Count -gt 0 })
+$frontRun = @($runnable | Where-Object { @($_.Runs | Where-Object { $_.Kind -eq 'FRONT-RUN' -and $_.Stage -eq 'start' }).Count -gt 0 })
+$frontAsked = @($runnable | Where-Object { $frontRun -notcontains $_ -and @($_.Runs | Where-Object { $_.Kind -eq 'FRONT-RUN' }).Count -gt 0 })
 if (-not $MockBuild -and -not $LooseEnv) {
-    foreach ($e in ($vmRun | Select-Object -First 20)) {
-        Write-Host ("VM-RUN         {0}" -f $e.Rel) -ForegroundColor $(if ($MaxVm -ge 0 -and $vmRun.Count -gt $MaxVm) { 'Red' } else { 'Yellow' })
-        foreach ($x in ($e.VmRuns | Select-Object -First 3)) { Write-Host "    $($x.Text)" }
+    foreach ($k in @(@{ Kind = 'VM-RUN'; Programs = $vmRun; Max = $MaxVm }, @{ Kind = 'FRONT-RUN'; Programs = $frontRun; Max = $MaxFront })) {
+        foreach ($e in ($k.Programs | Select-Object -First 20)) {
+            Write-Host ("{0,-14} {1}" -f $k.Kind, $e.Rel) -ForegroundColor $(if ($k.Max -ge 0 -and $k.Programs.Count -gt $k.Max) { 'Red' } else { 'Yellow' })
+            foreach ($x in ($e.Runs | Where-Object { $_.Kind -eq $k.Kind } | Select-Object -First 3)) { Write-Host "    $($x.Text)" }
+        }
     }
-    Write-Host ("  VM: {0} of {1} program(s) ran it; {2} more only to expand metafunctions at start-up" -f $vmRun.Count, $runnable.Count, $vmExpand.Count)
+    Write-Host ("  VM: {0} of {1} program(s) ran it" -f $vmRun.Count, $runnable.Count)
+    Write-Host ("  FRONT: {0} of {1} program(s) parsed / expanded / type-checked source at start-up; {2} more only when the program asked (parse_ar)" -f $frontRun.Count, $runnable.Count, $frontAsked.Count)
 }
 
 $pass = @($targets | Where-Object { $entries[$_].Status -eq 'PASS' }).Count
@@ -604,5 +618,6 @@ Write-Host ("{0}: {1} / {2} passed{3}" -f $label, $pass, $targets.Count, $pyText
 if ($d1Violations.Count -gt 0) { exit 1 }
 if ($Min -ge 0 -and $pass -lt $Min) { Write-Host "fewer than -Min $Min" -ForegroundColor Red; exit 1 }
 if (-not $MockBuild -and -not $LooseEnv -and $MaxVm -ge 0 -and $vmRun.Count -gt $MaxVm) { Write-Host "more than -MaxVm $MaxVm program(s) ran the VM" -ForegroundColor Red; exit 1 }
+if (-not $MockBuild -and -not $LooseEnv -and $MaxFront -ge 0 -and $frontRun.Count -gt $MaxFront) { Write-Host "more than -MaxFront $MaxFront program(s) processed source at start-up" -ForegroundColor Red; exit 1 }
 if ($MinPython -ge 0 -and $passPy -lt $MinPython) { Write-Host "fewer than -MinPython $MinPython" -ForegroundColor Red; exit 1 }
 exit 0

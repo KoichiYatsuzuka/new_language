@@ -67,7 +67,7 @@ fn folder(tag: &str, runtime: &str) -> (PathBuf, PathBuf) {
     let modules = root.join("modules");
     write_arc(&modules.join("app/sub/m.arc"), "sub.m", SUB_M);
     write_arc(&modules.join("app/hello.arc"), "hello", HELLO);
-    let manifest = serde_json::json!({ "entry": "app/hello.arc", "format": 2, "runtime": runtime });
+    let manifest = serde_json::json!({ "entry": "app/hello.arc", "format": 3, "runtime": runtime });
     std::fs::write(modules.join("standalone.json"), manifest.to_string()).unwrap();
     std::fs::copy(env!("CARGO_BIN_EXE_arrow_launcher"), root.join("hello.exe")).unwrap();
     std::fs::copy(dll_path(), root.join("arrow_runtime.dll")).unwrap();
@@ -111,13 +111,29 @@ fn runs_the_entry_of_its_folder() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 機械語の無いモジュールは、VM で走らせずにエラーで止まる（full_compile_plan.md 6-1）。
+/// 機械語の無いモジュールは、VM で走らせずにエラーで止まる（full_compile_plan.md 6-1）。写し（`program.image`）が無い・壊れているときも、
+/// `.arc` のソースから走らせずに止まる（6-2）。
 #[test]
 fn refuses_modules_without_compiled_code() {
     let (root, cwd) = folder("source_only", &dll_version());
-    let r = run(&root, &[], &cwd);
-    assert_eq!((r.code, r.stdout.as_str()), (Some(1), ""));
-    assert!(r.stderr.contains("NativeLoadError: the entry of this program has no compiled code"), "{}", r.stderr);
+    let refused = |want: &str| {
+        let r = run(&root, &[], &cwd);
+        assert_eq!((r.code, r.stdout.as_str()), (Some(1), ""), "{}", r.stderr);
+        assert!(r.stderr.contains(want), "missing {want:?} in:\n{}", r.stderr);
+    };
+    refused("program.image");
+    if compile_modules(&root) {
+        let modules = root.join("modules");
+        write_arc(&modules.join("sub/m.arc"), "sub.m", SUB_M);
+        refused("NativeLoadError: the module 'sub.m' has no compiled code");
+        write_arc(&modules.join("hello.arc"), "hello", HELLO);
+        refused("NativeLoadError: the entry of this program has no compiled code");
+        let image = std::fs::read(modules.join("program.image")).unwrap();
+        std::fs::write(modules.join("program.image"), &image[..image.len() / 2]).unwrap();
+        refused("program.image");
+    } else {
+        eprintln!("SKIPPED: clang is not available");
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -148,7 +164,7 @@ fn reports_a_broken_folder() {
     let manifest = root.join("modules/standalone.json");
     std::fs::write(&manifest, r#"{"entry": "app/hello.arc", "format": 1}"#).unwrap();
     let r = run(&root, &[], &cwd);
-    assert!(r.code == Some(1) && r.stderr.contains("expected \"format\": 2"), "{}", r.stderr);
+    assert!(r.code == Some(1) && r.stderr.contains("expected \"format\": 3"), "{}", r.stderr);
 
     std::fs::remove_file(&manifest).unwrap();
     let r = run(&root, &[], &cwd);

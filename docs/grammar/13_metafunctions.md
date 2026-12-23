@@ -540,7 +540,7 @@ cheer()      # hooray / hooray
 
 ```ar
 exprconst !fn trace() -> None:
-    print("[expanding]")       # 展開中 → stderr
+    print("[expanding]")       # 展開中 → stderr（`--standalone` で作るプログラムでは、ビルドのときに 1 度だけ出る）
     quote code:
         print("runtime")       # 実行時 → stdout
 

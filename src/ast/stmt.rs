@@ -6,6 +6,7 @@ use super::*;
 ///
 /// パーサーが生成し、型検査器が各スロットの可変性を検証する。
 /// `Wildcard` は末尾にのみ配置できる（残余要素をすべて破棄する）。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum TupleTarget {
     /// `let name` — immutable binding
@@ -26,6 +27,7 @@ pub enum TupleTarget {
 /// （`import[py]` の `sys.path`・C# のブリッジ・js-proc の設定）もこれを使う。
 /// ⚠ 実行時がエントリのディレクトリで探すと、サブディレクトリのファイルが書いた
 ///   import だけ別の場所を探すことになる（以前の不具合）。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct ImportOrigin {
     /// 先頭のドットの数（`import ..a` なら 2）。0 は相対指定なし。
@@ -35,6 +37,7 @@ pub struct ImportOrigin {
     pub level: u32,
     /// 探索の起点ディレクトリ（`level` を適用済み）。
     /// `None` はファイルから読まれていない文（エディタの解析・合成した文）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::base_dir"))]
     pub base_dir: Option<std::path::PathBuf>,
     /// import 文の位置（`Stmt::position`・10-17）。パーサが `parse_stmt` の入口で埋める。
     ///
@@ -54,6 +57,7 @@ pub struct ImportOrigin {
 /// - `import a.b.c`       → `a` に**パッケージ `a`**（`a.b.c` は属性でたどる）
 /// - `import a.b.c as m`  → `m` に `a.b.c`
 /// - 外部言語（cpp / cs / js / rs）は従来どおり別名か末尾（cpp はヘッダの stem）
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct ImportBind {
     /// 束縛する名前。
@@ -70,6 +74,7 @@ impl Default for ImportOrigin {
 
 /// インタープリタが実行するすべての構文要素を表す。式文・変数宣言・制御構文・
 /// 関数/クラス/トレイト定義・インポート・非同期タスクなどすべての文種を含む。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub enum Stmt {
     /// 式文: 副作用のために式を評価する（例: `print(x)`）。
@@ -101,6 +106,7 @@ pub enum Stmt {
         name: String,
         value: Expr,
         span: Span,
+        #[cfg_attr(feature = "native", serde(skip))]
         slot: SlotCache,
     },
     /// 属性（フィールド）への代入: `obj.attr = expr`。`span` は文の位置（フェーズ10 10-17）。
@@ -122,6 +128,7 @@ pub enum Stmt {
         op: BinOp,
         value: Expr,
         span: Span,
+        #[cfg_attr(feature = "native", serde(skip))]
         slot: SlotCache,
         node_id: u32,
     },
@@ -587,6 +594,7 @@ impl Stmt {
 /// - `exc_type` : キャッチする例外型の名前（例: `"ValueError"`）。`None` は bare `except:`（全捕捉）。
 /// - `name`     : 捕捉した例外を束縛する変数名（`as e` の `e`）。省略可能。
 /// - `body`     : このハンドラの本体文リスト。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone)]
 pub struct ExceptHandler {
     /// キャッチする例外型名（例: `"ValueError"`）。`None` は bare `except:`（すべての例外を捕捉）。
@@ -608,6 +616,7 @@ pub struct ExceptHandler {
 /// - `Public`    : どこからでもアクセス可能（デフォルト）。
 /// - `Private`   : 同じクラスのメソッド内からのみアクセス可能。
 /// - `Protected` : 同じクラスまたは継承クラス（トレイト）のメソッド内からアクセス可能。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Accessibility {
     /// どこからでもアクセス可能（デフォルト）。
@@ -637,6 +646,7 @@ impl Default for Accessibility {
 /// - `Let`       : 不変インスタンス変数 (`let name: Type`)。`__init__` 内の初回代入のみ許可。
 /// - `Const`     : クラス変数 (`const name: Type = default`)。全インスタンスで共有。代入不可。
 /// - `StaticMut` : 共有可変クラス変数 (`static mut name: Type [= default]`)。全インスタンスで共有。
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 pub enum FieldKind {
     /// 可変インスタンス変数 (`mut name: Type`)。初期値は持てない（静的型エラー）。
