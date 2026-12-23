@@ -195,6 +195,13 @@ mod bound {
             self.native_defs.iter().rev().find(|d| d.globals == self.cur_globals).cloned()
         }
 
+        /// 今のモジュールの DLL の初期化関数（`ar_module_body`・full_compile_plan.md 5-3）。DLL が無いか、5-3 より前の `.arc`・`import[rs]` の
+        /// 中継（初期化関数が無い）なら `None`。
+        pub(in crate::interpreter::exec) fn native_module_body(&self) -> Option<unsafe extern "C" fn(*mut std::ffi::c_void) -> i32> {
+            // SAFETY: `ar_module_body` は `.arc` の生成コードが出す `i32 (ptr)`（`llvm_codegen::module_init`）
+            unsafe { self.native_defs_here()?.symbol("ar_module_body") }
+        }
+
         /// これから作る最上位の関数 `name` の `FnValue::native`。コンパイル済みなら入口を入れておく。
         pub(in crate::interpreter::exec) fn native_fn_cell(&self, name: &str, params: &[Param], return_type: Option<&str>) -> NativeCell {
             match self.native_defs_here().and_then(|d| d.fn_ref(name, params, return_type)) {

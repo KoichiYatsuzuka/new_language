@@ -37,6 +37,10 @@ pub enum FnOutcome {
     Interpreted(String),
     /// テンプレートの定義（テンプレートのクラスのメソッドを含む）。具体化した宣言が別に数えられる
     Template,
+    /// 定義の中の式（フィールドの既定値・enum の値・装飾子など・5-3）が機械語になった。`FnStatus::name` は定義の名前（`class C`）
+    DefNative,
+    /// 定義の中の式が VM で評価される。理由の文
+    DefInterpreted(String),
 }
 
 // ── Internal type system ──────────────────────────────────────────────────────
@@ -2152,6 +2156,10 @@ fn generate_llvm_module_with<'s>(
         }
     }
     let mut lifted_calls: lift::LiftedCalls = HashMap::new();
+    // 初期化関数が進める文と、定義の中の式（5-3・`module_init.rs`）: 式の本体を `eligible` が借りるので先に作る
+    let init = module_init::ModuleInit::new(stmts, |body| {
+        body_eligible(body, &mut EligScope::new(&[], body, &plain_fns, &globals)).and_then(|()| vm_only.check_body(body))
+    });
     // trait / protocol の仮引数の具体化（3-4 の ⅰ）: 変種の仮引数を持つので `eligible` より先に置く
     let spec_plan: spec::SpecPlan;
     let mut eligible: Vec<EligibleFn> = Vec::new();
@@ -2222,7 +2230,11 @@ fn generate_llvm_module_with<'s>(
         }
     }
 
-    if eligible.is_empty() { return None; }
+    init.report(report);
+    if eligible.is_empty() && !init.has_definitions {
+        return None;
+    }
+    eligible.extend(init.eligible_fns());
     // `len(f(..))` と書かれた `str` を返す関数の `$len` の変種（object_memory_plan.md 3-1 の ⅴ の ⑤）
     let len_fns = len_variant::len_variants(&eligible, &lifted_calls);
     eligible.extend(len_fns);
@@ -2661,6 +2673,7 @@ fn generate_llvm_module_with<'s>(
 
     // モジュールのクラスの型記述子（3-19 の ⅲ）。名前の文字列は `str_globals` に入るので、それより先に作る
     let class_descs = class_descs::class_descs_ir(&mut ctx, cfg!(target_os = "windows"));
+    let init_ir = init.body_ir(|label| ctx.str_const(label.as_bytes()), cfg!(target_os = "windows"));
     let global_names: Vec<(String, usize)> = globals.names().iter().map(|n| (ctx.str_const(n.as_bytes()), n.len())).collect();
 
     let mut module = String::new();
@@ -2670,6 +2683,7 @@ fn generate_llvm_module_with<'s>(
     module.push_str(&src_names::src_names_ir(&ctx.src_names, cfg!(target_os = "windows")));
     module.push_str(&globals.table_ir(&global_names, cfg!(target_os = "windows")));
     module.push_str(&ctx.fn_defs);
+    module.push_str(&init_ir);
     // 確保と解放の関数（3-23）は `str` のボックスを放す `@_ar_text_drop`（`text_ops`）を使うので、先に求める
     let heap_fns = heap_ops::heap_helpers(&ctx.fn_defs);
     // 文字列の操作の関数（3-22）は `@_ar_int_len` を使うので、数える関数の要否はそれも含めて決める
@@ -2699,6 +2713,7 @@ fn generate_llvm_module_with<'s>(
 
 mod blk;
 mod module_globals;
+mod module_init;
 mod class_descs;
 use blk::{blk_sig_of, merge_blk_reqs, BlkChildReq, BlkSig};
 mod call_args;

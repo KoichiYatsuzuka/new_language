@@ -1,0 +1,4 @@
+# module_init_call_error.ar — コンパイル済みのモジュールの、定義の中の式が呼んだ関数の例外が、VM と同じ枠を持つこと（full_compile_plan.md 5-3）。
+# expect-file: runtime ValueError "too big 3"
+# expect-frames: <module>:10 limit:5
+import test_modules.module_init_call_fails_module as m

@@ -43,6 +43,9 @@ pub mod dep_syntax;
 pub mod expr_walk;
 #[path = "../../../src/stmt_walk.rs"]
 pub mod stmt_walk;
+// 定義文が定義するときに評価する式の一覧（VM のコンパイラが、式の始まりの位置を引く）。
+#[path = "../../../src/definition_exprs.rs"]
+pub mod definition_exprs;
 // テンプレートの AST 置換（タスク 2-7）。単相化（2-8）を展開器・型検査から呼ぶため。
 #[path = "../../../src/template_subst.rs"]
 pub mod template_subst;

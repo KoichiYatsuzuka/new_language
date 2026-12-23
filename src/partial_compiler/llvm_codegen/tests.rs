@@ -6475,3 +6475,73 @@ trait Named:
     ];
     assert_eq!(got, want);
 }
+
+/// ソース `src` の生成 IR（無ければ `None`）と、関数・式ごとの結果。
+fn module_ir_and_report(src: &str) -> (Option<String>, Vec<(String, super::FnOutcome)>) {
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut report: Vec<super::FnStatus> = Vec::new();
+    let ir = super::generate_llvm_module_of_file(&stmts, &annotations, "", &mut report).map(|(ir, _)| ir);
+    (ir, report.into_iter().map(|s| (s.name, s.outcome)).collect())
+}
+
+/// モジュールの初期化関数は、最上位の文を順に `module_stmt` で進め、定義の中の式の入口の並びを渡す（full_compile_plan.md 5-3）。
+#[test]
+fn the_module_body_runs_the_statements_in_order() {
+    use super::FnOutcome;
+    let src = "\
+let base = 3
+
+fn wrap(let k: int) -> function[function{let x: int}->int]->function{let x: int}->int:
+    fn inner(f: function{let x: int}->int) -> function{let x: int}->int:
+        return f
+    return inner
+
+@wrap(base)
+fn dec(let x: int) -> int:
+    return x
+
+class C:
+    const N: int = base * 2
+    static mut seen: list[int] = [i for i in range(base)]
+
+enum E:
+    A = base
+    B
+";
+    let (ir, report) = module_ir_and_report(src);
+    let ir = ir.expect("definitions");
+    let start = ir.find("i32 @ar_module_body(ptr %run)").expect("the initialisation function");
+    let body = &ir[start..start + ir[start..].find("\n}").unwrap()];
+    // 文の番号・名前の長さ・式の並びの始まりと数（`let base` / `fn wrap` / `fn dec` / `class C` / `enum E`）
+    for want in [
+        "i32 0, ptr @_s",
+        "i32 9, ptr null, i32 0)",
+        "i32 7, ptr null, i32 0)",
+        "i32 6, ptr @_ar_defs, i32 1)",
+        "i32 7, ptr getelementptr inbounds (ptr, ptr @_ar_defs, i64 1), i32 2)",
+        "i32 6, ptr getelementptr inbounds (ptr, ptr @_ar_defs, i64 3), i32 1)",
+    ] {
+        assert!(body.contains(want), "{want}\n{body}");
+    }
+    assert_eq!(body.matches("call i32 (").count() + body.matches("call i32 %f(").count(), 5, "{body}");
+    assert!(ir.contains("@_ar_defs = private constant [4 x ptr] [ptr @$def0_tl, ptr @$def1_tl, ptr @$def2_tl, ptr @$def3_tl]"), "{ir}");
+    // 式の関数は外へ公開しない
+    assert!(ir.contains("define internal i32 @$def0_tl("), "{ir}");
+    let defs: Vec<&str> = report.iter().filter(|(_, o)| *o == FnOutcome::DefNative).map(|(n, _)| n.as_str()).collect();
+    assert_eq!(defs, ["fn dec", "class C", "class C", "enum E"]);
+}
+
+/// 関数の無いモジュールも、定義か import があれば DLL を作る。文だけのモジュールは作らない（5-4 まで）。
+#[test]
+fn a_module_with_only_definitions_gets_a_dll() {
+    let (ir, _) = module_ir_and_report("enum E:\n    A\n    B = 4\n");
+    assert!(ir.expect("a definition").contains("[1 x ptr] [ptr @$def0_tl]"));
+    let (ir, _) = module_ir_and_report("trait T:\n    fn f(let self) -> int:\n        ...\n");
+    let ir = ir.expect("a definition without values");
+    assert!(!ir.contains("@_ar_defs") && ir.contains("@ar_module_body("), "{ir}");
+    let (ir, _) = module_ir_and_report("let a = 1\n");
+    assert!(ir.is_none());
+}

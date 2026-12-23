@@ -350,4 +350,7 @@ mod modules;
 mod native_module;
 #[cfg(feature = "native")]
 pub(crate) use native_module::NativeDefs;
+mod native_body;
+#[cfg(feature = "native")]
+pub(crate) use native_body::{DefinitionEntry, ModuleRun};
 mod blocks;

@@ -17,6 +17,8 @@ mod decl_names;
 mod dep_syntax;
 mod expr_walk;
 mod stmt_walk;
+// 定義文が定義するときに評価する式の一覧（生成コードと実行時が共有する・full_compile_plan.md 5-3）。
+mod definition_exprs;
 // テンプレートの型変数を具体型へ置き換える AST 置換（タスク 2-7）。実行時・展開時・型検査で共有する。
 mod template_subst;
 // 例題スイートの構文カバレッジ計測（#85）。診断専用なので tw_stats と同じ feature に閉じる。
@@ -641,46 +643,48 @@ fn run_program(entry: Entry, mut cli_args: CliArgs) -> Result<(), String> {
     let _p_exec = prof::Timer::new(prof::Phase::Exec);
     // ⚠ 展開で消えたメタ関数を通常コードから呼んでいたら、`NameError` に理由を書き添える（タスク 3-8）。
     let explain = |msg: String| meta_expand::explain_removed_metafn(msg, &metafns);
-    for stmt in &stmts {
+    // 入口の `.arc` なら、文を順に進めるのは機械語の初期化関数（full_compile_plan.md 5-3・`exec/native_body.rs`）
+    let outcome = interp.run_module_stmts(&stmts, &mut |interp, stmt| {
         interp.forget_error_site();
-        match interp.exec(stmt) {
-            // `raise` 文が実行された場合: フォーマット済みエラーレポートを返す
-            Ok(ExecResult::Raise(raised)) => {
-                diag_out::runtime_raised(&raised);
-                return Err(explain(Interpreter::format_error_report(&raised)));
-            }
-            // 正常終了: 次の文へ続く
-            Ok(_) => {}
-            // 内部シグナル `\x00__raise__`: インタープリタが例外を保持している場合に送出される
-            Err(e) if e == "\x00__raise__" => {
-                let msg = match interp.take_current_exception() {
-                    Some(r) => {
-                        diag_out::runtime_raised(&r);
-                        Interpreter::format_error_report(&r)
-                    }
-                    None => {
-                        let m = "UnhandledException: (no details available)".to_string();
-                        diag_out::runtime_text(&m);
-                        m
-                    }
-                };
-                return Err(explain(msg));
-            }
-            // その他の実行時エラー文字列をそのまま返す（Python の中を通って戻ってきた Arrow の例外は元の例外の報告・2-5）
-            // 失敗した文の位置があれば `<module>` の枠を持つ例外にする（open_bugs.md #61）
-            Err(e) => {
-                let report = match interp.uncaught_error(e) {
-                    Ok(raised) => {
-                        diag_out::runtime_raised(&raised);
-                        Interpreter::format_error_report(&raised)
-                    }
-                    Err(text) => {
-                        diag_out::runtime_text(&text);
-                        text
-                    }
-                };
-                return Err(explain(report));
-            }
+        interp.exec(stmt)
+    });
+    match outcome {
+        // `raise` 文が実行された場合: フォーマット済みエラーレポートを返す
+        Ok(ExecResult::Raise(raised)) => {
+            diag_out::runtime_raised(&raised);
+            return Err(explain(Interpreter::format_error_report(&raised)));
+        }
+        // 最後の文まで走り終えた
+        Ok(_) => {}
+        // 内部シグナル `\x00__raise__`: インタープリタが例外を保持している場合に送出される
+        Err(e) if e == "\x00__raise__" => {
+            let msg = match interp.take_current_exception() {
+                Some(r) => {
+                    diag_out::runtime_raised(&r);
+                    Interpreter::format_error_report(&r)
+                }
+                None => {
+                    let m = "UnhandledException: (no details available)".to_string();
+                    diag_out::runtime_text(&m);
+                    m
+                }
+            };
+            return Err(explain(msg));
+        }
+        // その他の実行時エラー文字列をそのまま返す（Python の中を通って戻ってきた Arrow の例外は元の例外の報告・2-5）
+        // 失敗した文の位置があれば `<module>` の枠を持つ例外にする（open_bugs.md #61）
+        Err(e) => {
+            let report = match interp.uncaught_error(e) {
+                Ok(raised) => {
+                    diag_out::runtime_raised(&raised);
+                    Interpreter::format_error_report(&raised)
+                }
+                Err(text) => {
+                    diag_out::runtime_text(&text);
+                    text
+                }
+            };
+            return Err(explain(report));
         }
     }
     // ⚠⚠ 残った**中断中のジェネレータを閉じて `finally` を走らせる**（bug_fix.md B13 段階 D）。

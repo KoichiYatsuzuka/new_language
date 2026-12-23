@@ -149,7 +149,7 @@ impl Interpreter {
         self.run_toplevel_chunk(&chunk)
     }
 
-    /// **定義文脈の式**を VM で評価する（#41）。
+    /// **定義文脈の式**を評価する（#41）。`.arc` の初期化関数が走らせている定義なら機械語で、ほかは VM で。
     ///
     /// クラスのフィールド既定値・`enum` の値・デコレータ式は定義文の一部なので
     /// `try_run_toplevel_stmt` の対象にならないが、中身は任意の式で `block:`/`if`/`for` 式を
@@ -163,6 +163,10 @@ impl Interpreter {
         &mut self,
         expr: &Expr,
     ) -> Result<Value, String> {
+        // `.arc` の初期化関数が渡した、この式の機械語の入口（full_compile_plan.md 5-3・`exec/native_body.rs`）
+        if let Some(value) = self.native_definition_value(expr) {
+            return value;
+        }
         let Some(chunk) = crate::vm::compile_definition_expr(expr, self.annotations.clone())
         else {
             return Err(format!(

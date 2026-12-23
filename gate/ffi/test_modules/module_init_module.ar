@@ -1,0 +1,112 @@
+# module_init_module.ar — module_init.ar の補助（コンパイル済み）。最上位の定義と import を、モジュールの初期化関数が進める
+# （full_compile_plan.md 5-3）。定義の中の式（`const` / `static mut` の値・enum の値・装飾子）は機械語が計算する。
+from . import module_init_parts as parts
+from .module_init_parts import Piece, unit, Pair
+import .module_init_parts as again
+
+# 評価した順
+mut log: list[str] = []
+
+fn note(let what: str, let n: int) -> int:
+    log.append(what)
+    return n
+
+let base = 10
+const LIMIT: int = 4
+
+fn same(f: function{let x: int}->int) -> function{let x: int}->int:
+    log.append("same")
+    return f
+
+fn times(let k: int) -> function[function{let x: int}->int]->function{let x: int}->int:
+    log.append(f"times {k}")
+    fn wrap(f: function{let x: int}->int) -> function{let x: int}->int:
+        fn inner(x: int) -> int:
+            return f(x) * k
+        return inner
+    return wrap
+
+@same
+@times(LIMIT - 1)
+fn add_one(let x: int) -> int:
+    return x + 1
+
+enum Level:
+    LOW
+    MID = base + 5
+    HIGH
+    TOP = note("top", 40)
+    PART = unit(3)
+    LOOKED = block ->int:
+        mut t = 0
+        for i in range(LIMIT):
+            t += i
+        block_return t * 100
+
+trait Named:
+    let label: str
+    fn title(let self) -> str:
+        return "<" + self.label + ">"
+
+protocol HasSize:
+    fn size(let self) -> int:
+        ...
+
+new_type Meter: float
+
+fn mark(cls: type) -> type:
+    log.append("mark")
+    return cls
+
+@mark
+class Point:
+    const ORIGIN: int = note("origin", base * 2)
+    const SCALE: float = 1.5 * 2.0
+    const NAMES: list[str] = ["a", "b" + "c", str(base)]
+    const SQUARES: list[int] = [i * i for i in range(LIMIT)]
+    const WORD: str = f"p{base}"
+    const NOTHING: Union[int, None] = None
+    static mut made: int = note("made", 1) + 1
+    static mut seen: dict[str, int] = {"base": base}
+    mut x: int
+    fn __init__(mut self, let x: int = 7) -> None:
+        self.x = x
+        Point.made += 1
+    fn far(let self) -> int:
+        return self.x + Point.ORIGIN
+
+class Tag(Named):
+    const FIRST: Point = Point(3)
+    const PIECE: Piece = Piece(base, 2)
+    const KIND: Level = Level.HIGH
+    const LENGTH: Meter = Meter(2.5)
+    const PICK: int = if base > 5 ->int:
+        block_return 1
+    else:
+        block_return 2
+    const CHAINED: int = parts.Piece(1, 2).size() + again.unit(4)
+    fn __init__(mut self, let label: str) -> None:
+        self::Named.label = label
+
+class Cell[T]:
+    const KIND: str = "cell " + str(base)
+    let v: T
+    fn get(let self) -> T:
+        return self.v
+
+let cell = Cell[int](5)
+let pair = Pair[str]("l", "r")
+
+gen counted(let n: int) -> int:
+    for i in range(n):
+        yield i * base
+
+fn sizes(let xs: list[HasSize]) -> int:
+    mut t = 0
+    for x in xs:
+        t += x.size()
+    return t
+
+# 定義と最上位の文は書いた順に走る
+log.append("last")
+let summary = [Level.PART.value, Point.ORIGIN, Tag.CHAINED, add_one(4)]

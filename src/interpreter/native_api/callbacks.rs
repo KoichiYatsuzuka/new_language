@@ -16,6 +16,7 @@ mod construct;
 mod blocks;
 mod owned;
 mod globals;
+mod module_init;
 pub(crate) mod relay;
 mod status;
 
@@ -182,6 +183,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     globals_block: status::globals_block,
     store_global: status::store_global,
     freeze_global: status::freeze_global,
+    module_stmt: module_init::ar_module_stmt,
     call_method_fast_lit: status::call_method_fast_lit,
     check_py_attr: status::check_py_attr,
     iter_begin_pinned: status::iter_begin_pinned,

@@ -1603,6 +1603,11 @@ pub struct ArCallbacks {
     pub store_global: extern "C" fn(*mut u64, *const u8, i32, i64, i64, i32) -> i32,
     /// (名前, 長さ) → `freeze`
     pub freeze_global: extern "C" fn(*const u8, i32) -> i32,
+
+    // ── モジュールの初期化（full_compile_plan.md 5-3・`callbacks/module_init.rs`） ──
+    /// (初期化関数の引数, 文の番号, 文の名前, 長さ, 定義の中の式の入口の配列, 数) → 最上位の文を 1 つ走らせる。0 = 次へ・1 = 止まる（エラーは
+    /// スレッドの状態でなく初期化関数の引数の先が持つ）
+    pub module_stmt: extern "C" fn(*mut std::ffi::c_void, i32, *const u8, i32, *const usize, i32) -> i32,
 }
 
 /// `call_method_fast_lit` の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

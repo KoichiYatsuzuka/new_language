@@ -1,0 +1,12 @@
+# module_init_plain.ar — module_init.ar の補助（コンパイル済み）。機械語になる関数が 1 つも無いモジュール: 定義と import だけ
+# （full_compile_plan.md 5-3。以前はソースだけの .arc だった）
+from .module_init_parts import Piece
+
+enum Mode:
+    OFF
+    ON = Piece.STEP * 2
+
+class Settings:
+    const MODE: Mode = Mode.ON
+    const PIECE: Piece = Piece(6, 7)
+    static mut uses: int = 0

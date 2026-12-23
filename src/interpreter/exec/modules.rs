@@ -453,6 +453,7 @@ impl Interpreter {
     /// ツリーウォークで、`for`/`if` などの制御フローがツリーウォークで動いていた
     /// （`AR_TW_STATS` の `tw_control_flow` で実測）。定義文（`fn`/`class`/`import`）は
     /// 設計上インタプリタが実行する（#10-d）ので `try_run_module_stmt` が `None` を返す。
+    /// `.arc` のモジュールでは、文を順に進めるのは DLL の初期化関数（`run_module_stmts`・full_compile_plan.md 5-3）。
     fn run_module_body(
         &mut self,
         body: &[Stmt],
@@ -460,14 +461,12 @@ impl Interpreter {
         what: &str,
         module: &[String],
     ) -> Result<(), String> {
-        for stmt in body {
-            let res = match self.try_run_module_stmt(stmt, module_globals)? {
-                Some(r) => r,
-                None => self.exec(stmt)?,
-            };
-            if let ExecResult::Raise(_) = res {
-                return Err(format!("RuntimeError: exception during {what}: {}", module.join(".")));
-            }
+        let res = self.run_module_stmts(body, &mut |interp, stmt| match interp.try_run_module_stmt(stmt, module_globals)? {
+            Some(r) => Ok(r),
+            None => interp.exec(stmt),
+        })?;
+        if let ExecResult::Raise(_) = res {
+            return Err(format!("RuntimeError: exception during {what}: {}", module.join(".")));
         }
         Ok(())
     }

@@ -1,0 +1,10 @@
+# module_init_call_fails_module.ar — クラスの `const` の値が呼んだ関数が例外を送出する（module_init_call_error.ar の補助・コンパイル済み）。
+# ⚠ 行の番号をテストの `# expect-frames:` が使う。行を足し引きしたらテストも直す。
+fn limit(let n: int) -> int:
+    if n > 2:
+        raise ValueError(f"too big {n}")
+    return n
+
+class Table:
+    const SMALL: int = limit(1)
+    const LARGE: int = 1 + limit(3)

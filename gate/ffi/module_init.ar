@@ -1,0 +1,67 @@
+# module_init.ar — コンパイル済みのモジュールの定義（class / enum / trait / protocol / new_type / 装飾した関数）と import を、モジュールの
+# 初期化関数が書いた順に進める（full_compile_plan.md 5-3・D-10）。このファイル自身も、入口としてコンパイルしたとき（`--standalone`）に同じ形を通る。
+#
+# 確かめること:
+#   - 定義の中の式（`const` / `static mut`・enum の値・装飾子）の値と、評価した順
+#   - クラス・enum・テンプレートの具体化・別のモジュールのクラスを、定義の中の式から使う
+#   - 関数の無いモジュール（定義と import だけ）
+#   - 非同期のタスクが、モジュールのクラスと enum を使う
+from ..lib.check import check_eq
+
+import test_modules.module_init_module as m
+from test_modules.module_init_module import Point, Tag, Level, Cell
+from test_modules.module_init_parts import Pair
+import test_modules.module_init_plain as plain
+
+check_eq(m.log, ["times 3", "same", "top", "origin", "made", "mark", "last"], "the order of the definitions")
+check_eq(m.summary, [15, 20, 22, 15], "statements after the definitions")
+
+# ── enum ──
+check_eq([Level.LOW.value, Level.MID.value, Level.HIGH.value, Level.TOP.value, Level.PART.value, Level.LOOKED.value], [0, 15, 16, 40, 15, 600], "enum values")
+
+# ── class ──
+check_eq([Point.ORIGIN, Point.made], [20, 3], "class values")
+check_eq([Point.SCALE, repr(Point.SCALE)], [3.0, "3.0"], "a float constant")
+check_eq([Point.NAMES, Point.SQUARES], [["a", "bc", "10"], [0, 1, 4, 9]], "list constants")
+check_eq([Point.WORD, Point.NOTHING], ["p10", None], "text and None")
+check_eq([Point().far(), Point(1).far(), Point.made], [27, 21, 5], "methods read the constants")
+Point.seen["more"] = 1
+check_eq(m.Point.seen, {"base": 10, "more": 1}, "a static dict is shared")
+check_eq([Tag.FIRST.x, Tag.PIECE.size(), Tag.KIND.value, Tag.PICK, Tag.CHAINED], [3, 20, 16, 1, 22], "instances and expressions with blocks")
+let length: float = Tag.LENGTH
+check_eq([Tag.LENGTH is m.Meter, length + 1.0], [True, 3.5], "a new_type constant")
+check_eq(Tag("t").title(), "<t>", "a trait method")
+
+# ── 関数・ジェネレータ・protocol・テンプレート ──
+check_eq(m.add_one(4), 15, "a decorated function")
+check_eq([v for v in m.counted(3)], [0, 10, 20], "a generator")
+check_eq(m.sizes([Tag.PIECE, plain.Settings.PIECE]), 62, "a protocol parameter")
+check_eq([m.cell.get(), Cell[int](8).get(), Cell[int](8).KIND, Cell[str]("s").get(), m.cell.KIND], [5, 8, "cell 10", "s", "cell 10"], "template instances")
+check_eq([m.pair.both(), Pair[int](1, 2).both(), Pair[int](1, 2).COUNT, Pair[float](0.5, 1.5).both()], [["l", "r"], [1, 2], 10, [0.5, 1.5]], "instances of an imported template")
+
+# ── 関数の無いモジュール ──
+plain.Settings.uses += 2
+check_eq([plain.Mode.ON.value, plain.Settings.MODE.value, plain.Settings.PIECE.size(), plain.Settings.uses], [10, 10, 42, 2], "a module without functions")
+
+# ── このファイルの定義 ──
+let here = 3
+
+enum Local:
+    A = here * 2
+    B
+
+class Mine:
+    const N: int = Local.B.value + Point.ORIGIN
+    const OTHER: Point = Point(here)
+    static mut count: int = here
+
+check_eq([Local.A.value, Local.B.value, Mine.N, Mine.OTHER.x, Mine.count], [6, 7, 27, 3, 3], "definitions of the entry file")
+
+# ── 非同期のタスク ──
+mut mng = AsyncManager(num_thread=2)
+mng <- async->int:
+    block_return Point(2).far() + Level.TOP.value + Mine.N
+mng <- async->int:
+    block_return Tag.PIECE.size() + Mine.OTHER.x
+mng.wait_for_finish()
+check_eq([mng.results, mng.error_list], [[89, 23], [None, None]], "tasks read the classes")

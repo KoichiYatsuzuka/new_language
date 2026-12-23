@@ -81,7 +81,7 @@ try {
         if (Test-Path $ll) {
             Write-Host ("dumped {0,-28} {1} bytes" -f $name, (Get-Item $ll).Length)
         } else {
-            Write-Host "no IR (no eligible fns): $t"
+            Write-Host "no IR (no functions, definitions or imports): $t"
         }
     }
 }

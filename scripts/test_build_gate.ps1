@@ -18,8 +18,9 @@
 #   （このゲートは「毎回」走る側なので、実行時間を 0 に近く保つ）。
 #   キャッシュが効いていれば 1 秒未満、`src/` を触った直後でも 20 秒程度。
 #
-# ⚠ `crates/arrow-frontend` は**ワークスペース外**（`Cargo.toml` の `exclude`）なので
-#   ここには含まれない。あちらは `compare_wasm_frontend.ps1` が受け持つ。
+# ⚠ VS Code 拡張のフロントエンド（`crates/arrow-frontend`）のビルドも見る（`cargo check`・full_compile_plan.md 5-3）。ワークスペース外
+#   （`Cargo.toml` の `exclude`）で、`src/interpreter.rs` などを `#[path]` で取り込むので、そこへ足した `mod` に `#[path]` が無いと
+#   こちらだけビルドできなくなる（5-2 でそうなり、気づかなかった）。診断が `arrow.exe` と同じかは `compare_wasm_frontend.ps1` が見る。
 #
 # ⚠ 評価コアのビルド（`cargo check --no-default-features`・FFI と Python 相互運用を外したもの）も見る
 #   （ffi_value_exchange_plan.md 7-7）。`native` 限定のモジュールを条件なしで参照すると、既定のビルドは通るのに
@@ -45,7 +46,13 @@ try {
     $env:RUSTFLAGS = '-A warnings'
     cargo check --no-default-features --quiet
     $coreCode = $LASTEXITCODE
-    $env:CARGO_TARGET_DIR, $env:RUSTFLAGS = $saved
+    # フロントエンドは自分の target/（crates/arrow-frontend/target）を使う
+    $env:CARGO_TARGET_DIR = $saved[0]
+    Push-Location (Join-Path $repo 'crates' | Join-Path -ChildPath 'arrow-frontend')
+    cargo check --quiet
+    $frontendCode = $LASTEXITCODE
+    Pop-Location
+    $env:RUSTFLAGS = $saved[1]
 }
 finally {
     Pop-Location
@@ -64,6 +71,13 @@ if ($coreCode -ne 0) {
     Write-Host 'TEST-BUILD-GATE: FAILED — 評価コア（cargo check --no-default-features）がビルドできない' -ForegroundColor Red
     Write-Host '  よくある原因: native 限定のモジュール（python_converter / rs_loader / pyo3 など）を' -ForegroundColor Yellow
     Write-Host '                #[cfg(feature = "native")] なしで参照している。' -ForegroundColor Yellow
+    exit 1
+}
+if ($frontendCode -ne 0) {
+    Write-Host ''
+    Write-Host 'TEST-BUILD-GATE: FAILED — VS Code 拡張のフロントエンド（crates/arrow-frontend）がビルドできない' -ForegroundColor Red
+    Write-Host '  よくある原因: src/interpreter.rs などへ足した mod に #[path = "interpreter/.."] が無い /' -ForegroundColor Yellow
+    Write-Host '                crates/arrow-frontend/src/lib.rs に新しいファイルの mod が無い。' -ForegroundColor Yellow
     exit 1
 }
 

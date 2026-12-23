@@ -76,7 +76,8 @@ This section describes the partial compile subsystem (`src/partial_compiler/`) i
 There is a single native backend, with a source-only fallback:
 
 1. **clang** — emits LLVM IR text, then shells out to `clang -O3 -shared` → version 5 `.arc` (DLL embedded)
-2. **Source-only** — writes a v0 `.arc` (no native code) with a warning
+2. **Source-only** — writes a v0 `.arc` (no native code) with a warning: no compiler, or a module with neither functions, definitions
+   nor imports (its top-level statements still run in the VM; full_compile_plan.md 5-4)
 
 (An inkwell/JIT backend existed behind `feature = "llvm"`; it was removed — building it
 requires MSVC-built LLVM dev libraries, which are not obtainable in this environment.
@@ -137,7 +138,7 @@ for each fn:
 [dll_len]  dll_bytes: raw shared-library bytes
 ```
 
-Version 0 is written when native compilation is skipped (no eligible function, or no compiler).
+Version 0 is written when native compilation is skipped (no function, definition or import in the module, or no compiler).
 
 **What `arc_format::parse` refuses** (a static import error, the same in the CLI and the VS Code extension; it says to recompile
 with `arrow --compile`):
@@ -213,7 +214,7 @@ Entry point called by `lib.rs` when `--compile` is given.
 4. Returns the paths of the `.arc` and the `.ars`.
 
 `compile_to_bytes` is the variant for `--standalone`: it writes nothing and returns an error when native code cannot be made
-(a module with no eligible function is still a source-only `.arc`).
+(a module with neither functions, definitions nor imports is still a source-only `.arc`).
 
 ### `--standalone <entry> -o <dir>` (`standalone.rs`, full_compile_plan.md 2-3)
 
@@ -314,6 +315,25 @@ while an imported module's `gen` called from outside still returns its values co
 (next section), before the first top-level statement binds one.
 A failing native call adds the caller's frame at the call position (`native_call_failed`), as `vm_call_failed` does for VM functions.
 
+### Running the module body (`src/interpreter/exec/native_body.rs`, full_compile_plan.md 5-3 / D-10)
+
+`Interpreter::run_module_stmts(body, step)` runs the top-level statements of an entry or an imported module. When the DLL exports
+`ar_module_body(ptr run) -> i32`, that function drives the loop: for each statement it calls `module_stmt(run, index, label, len, entries, n)`
+(`callbacks/module_init.rs` → `ModuleRun::step`), which runs `step` on the statement. See "Module initialisation" below for the generated side.
+
+- `entries` are the machine-code entries of the expressions the definition evaluates (`src/definition_exprs.rs`: values of `const` /
+  `static mut` / field defaults, enum values, decorators). They are kept in `Interpreter::definition_entries` while the statement runs, and
+  `eval_definition_expr` calls the entry of the expression it is asked for (`native_definition_value`); without an entry the VM evaluates it.
+- Building the class / function value, imports, and statements that are not definitions are still done by the interpreter.
+- ⚠ The index, the label (`definition_exprs::stmt_label`) and the number of expressions must match the parsed body, otherwise the import fails
+  with `NativeError: the compiled code does not match the module`. An entry that the definition did not use is an error too: when a definition
+  evaluates a new kind of expression, add it to `definition_exprs`. Statements after the last compiled one (template instances the importer
+  adds) are run by the loop in `run_module_stmts`.
+- ⚠ A label must not depend on the entry file: module names do (they are relative to the entry's directory), so import labels leave them out.
+- The reason of a stop is kept in `ModuleRun::stopped`, not in the thread's error state, and the init function does not count as a native
+  call (`enter_native_call`), so each top-level call still cleans the arena when it ends.
+- A DLL without `ar_module_body` (an `.arc` from before 5-3, an `import[rs]` relay) uses the plain loop.
+
 ---
 
 ## Eligibility Rules (`llvm_codegen/mod.rs` — `eligible_fn` / `stmt_eligible` / `expr_eligible`)
@@ -324,7 +344,8 @@ The eligibility check recurses into nested `if`, `while`, `for`, `match`, and `b
 `generate_llvm_module_of_file` fills a `Vec<FnStatus>` (`Native` / `Interpreted(reason)` / `Template`) for every top-level `fn` / `gen`
 and every method with a body in a class or trait (abstract methods are not counted). `module_compiler::compile_native` prints each
 `Interpreted` one (``NativeLib: `f` stays interpreted: <reason>``), turns `Native` into `Interpreted` when clang fails, and with
-`AR_NATIVE_REPORT=<file>` appends one line per function (`file \t name \t native|interpreted|template \t reason`).
+`AR_NATIVE_REPORT=<file>` appends one line per function (`file \t name \t native|interpreted|template \t reason`). The values inside definitions (5-3) are reported the same way, one line per
+expression under the definition's name (`FnOutcome::DefNative` / `DefInterpreted` → `definition-native` / `definition-interpreted`).
 `scripts/native_coverage.ps1` compiles every `.ar` of `gate/` in a temp copy and prints the count and the reasons by kind.
 ⚠ In a reason, the parts that vary (names, types) go in `'..'` and syntax goes in backticks: the script groups reasons by masking `'..'`.
 The statement and expression checks name every variant (no `_ =>` arm), so a new variant must be given a reason.
@@ -1760,6 +1781,14 @@ else that uses the variables (top-level statements, `m.X`, functions left in the
   `NameError` / `TypeError`, or find a builtin of the same name.
 - An `.arc` without `ar_globals` (compiled before 5-2) keeps reading by name; `OBJECT_LAYOUT` did not change. The cell size, the state
   numbers and the layout of the table are built into generated code: changing them needs a new `OBJECT_LAYOUT`.
+
+### Module initialisation (`module_init.rs`, full_compile_plan.md 5-3 / D-10)
+
+`ModuleInit` lists the top-level statements. Each expression of a definition becomes an internal function `$def{k}` without parameters
+(body `return <expr>`, frame name `<module>`), checked with the same eligibility rules as a function; its `_tl` entry goes into the constant
+array `@_ar_defs` (null when it stays in the VM). `ar_module_body` calls `CB_MODULE_STMT` once per statement with the slice of `@_ar_defs` that
+belongs to it, and returns 1 as soon as a call returns non-zero. A module with definitions or imports gets a DLL even without functions.
+`CB_MODULE_STMT` is `CbFail::Never`: its error is not in the thread state, so nothing but the init function may call it.
 
 ### Short-circuit Operators
 

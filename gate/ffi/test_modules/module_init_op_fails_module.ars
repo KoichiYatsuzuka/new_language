@@ -1,0 +1,4 @@
+enum Share:
+    WHOLE = 100
+    EACH = ...
+

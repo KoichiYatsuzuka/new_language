@@ -1,0 +1,19 @@
+# module_init_parts.ar — module_init_module.ar が import するモジュール（コンパイル済み）。関数が無くても、定義と import があれば機械語を持つ
+# ことは module_init_plain.ar が確かめる。
+class Piece:
+    const STEP: int = 5
+    let n: int
+    let m: int
+    fn size(let self) -> int:
+        return self.n * self.m
+
+fn unit(let k: int) -> int:
+    return k * Piece.STEP
+
+# import する側が使う具体化（`Pair[str]`・`Pair[int]`）は、このモジュールの本体の後ろに足される
+class Pair[T]:
+    const COUNT: int = unit(2)
+    let a: T
+    let b: T
+    fn both(let self) -> list[T]:
+        return [self.a, self.b]

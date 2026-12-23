@@ -1,0 +1,4 @@
+# module_init_op_error.ar — コンパイル済みのモジュールの、定義の中の式そのもののエラーが、VM と同じ枠を持つこと（full_compile_plan.md 5-3）。
+# expect-file: runtime ZeroDivisionError
+# expect-frames: <module>:7
+import test_modules.module_init_op_fails_module as m

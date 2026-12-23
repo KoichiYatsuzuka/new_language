@@ -342,6 +342,10 @@ pub fn compile_definition_expr(expr: &Expr, annotations: Rc<AstAnnotations>) -> 
     let mut c = Compiler::new(CompileMode::DefinitionExpr, annotations, names);
     // Chunk の先頭がそのまま式なので、深さ 0 を最初の式へ伝える（#34）。
     c.flow.pending = Some(0);
+    // 式の始まりを文の位置にする（エラーの `<module>` の枠の位置・生成コードの `llvm_codegen::module_init` と同じ）
+    if let Some(span) = crate::definition_exprs::leading_span(expr) {
+        c.out.pending_stmt = Some(c.out.add_span(&span));
+    }
     c.compile_expr(expr)?;
     c.out.emit(Op::Return);
     Some(c.out.finish(meta))

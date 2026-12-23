@@ -88,6 +88,7 @@ mod exceptions;
 #[path = "interpreter/handling.rs"]
 pub(crate) mod handling;
 /// コンパイル済みモジュールの最上位の変数の置き場（full_compile_plan.md 5-2）。
+#[path = "interpreter/global_block.rs"]
 pub(crate) mod global_block;
 #[path = "interpreter/raise_site.rs"]
 pub(crate) mod raise_site;
@@ -96,6 +97,8 @@ mod exec;
 pub(crate) use exec::{collect_referenced_names, fn_free_names, fn_own_names};
 // 束縛の複製のタグ（VM の store 命令・ネイティブの `ar_bind_value` が使う・native_object_access_plan.md 1-6）。
 pub(crate) use exec::vars::BindCopy;
+#[cfg(feature = "native")]
+pub(crate) use exec::ModuleRun;
 #[path = "interpreter/functions/mod.rs"]
 mod functions;
 #[path = "interpreter/msvc_errors.rs"]
@@ -823,6 +826,9 @@ pub struct Interpreter {
     /// （full_compile_plan.md 2-4）。
     #[cfg(feature = "native")]
     pub(crate) native_required: bool,
+    /// 今走らせている定義文の中の式のうち、機械語の入口を持つもの（まだ評価していない分・`exec/native_body.rs`・full_compile_plan.md 5-3）。
+    #[cfg(feature = "native")]
+    pub(self) definition_entries: Vec<exec::DefinitionEntry>,
     /// コンパイル済みコードが生成したクラス（型記述子のポインタ → クラス）。生成の呼び出し箇所ごとのセル（DLL の中・プロセスに
     /// 1 つ）には型記述子のポインタ（`ClassPtr::addr`）だけを入れ、クラスはインタープリタごとのこの表から引く（native_object_access_plan.md 10-2）。
     /// ⚠ セルに表の添字を入れないのは、非同期タスクのワーカーが別のインタープリタで同じ DLL を使うため（型記述子は
@@ -970,6 +976,8 @@ impl Interpreter {
             native_defs: Vec::new(),
             #[cfg(feature = "native")]
             native_required: false,
+            #[cfg(feature = "native")]
+            definition_entries: Vec::new(),
             native_classes: ClassMap::default(),
             readonly_fns: Rc::new(crate::readonly_fns::ReadonlyFns::default()),
             pending_disjoint: (0, 0),

@@ -626,3 +626,37 @@ exe の中の Python のモジュールは一時ファイルを作らずにメ�
   全部同じ。`compare_bytecode -A` は `.arc` を読まない 1,174 件が同じ。
 - `cargo test --lib`: 1,753 件中 1,752 件（DxLib の 1 件）。`standalone_gate.ps1 -Goal 2`: 624 / 625（`recursion_limit`・D-6）、Python 142 / 142。
 - ⚠ `handle_census.ps1 -A` は、基準の exe とコールバックの表の長さが違うと、基準の側の番号を読み違える（種類ごとの差は当てにならない）。
+
+## 5-3 定義と import を機械語の初期化関数が進める（2026-12-23・D-10）
+
+### 形
+- `.arc` の DLL が初期化関数 `ar_module_body(ptr run) -> i32` を公開する。最上位の文を書いた順に進め、文ごとにコールバック `module_stmt` を呼ぶ。
+- 定義が評価する式（クラスの `const` / `static mut` の値・enum の値・関数とクラスの装飾子。一覧は `src/definition_exprs.rs`）は、式ごとに引数の無い
+  内部の関数 `$def{番号}` になり、その入口の並び `@_ar_defs` を文と一緒に渡す。機械語にならない式の入口は空で、VM が評価する。
+- クラスや関数の値の組み立て・import・定義でない文は、コールバックの先のインタープリターが行う（文は 5-4）。フィールドの名前や型は構文木から
+  読んだまま。`.arc` に持たせるのは 6-4。
+- 走らせる側（`exec/native_body.rs`）は、文の番号・名前・式の数が読んだ本体と合うことを確かめ、違えば `NativeError` で止まる。定義が使わなかった
+  入口が残っても止まる（一覧と定義の処理のずれを黙って通さない）。
+- 関数の無いモジュールも、定義か import があれば DLL を持つ。どちらも無いモジュールは 5-4 までソースだけの `.arc`。
+- コールバックを 1 個、表の末尾に足した（`CALLBACK_TABLE_LEN` 120 → 121）。`OBJECT_LAYOUT` は 12 のまま。5-3 より前の `.arc` は今までどおり動く。
+
+### 変わった表示
+- クラスの `const` の値や enum の値の計算でエラーが起きたとき、トレースバックに `<module>` の枠（ファイル・行・列）が付く。前は位置が出なかった。VM と
+  コンパイル済みで同じ（15 通りのうち 14 通りが、import した場合も入口にした場合も一致。残りの 1 通りは内包表記の中のエラーで、open_bugs.md #126）。
+
+### 途中で見つけた誤り
+- 5-2 で VS Code 拡張のフロントエンド（`crates/arrow-frontend`）がビルドできなくなっていた。`src/interpreter.rs` に足した `mod global_block;` に
+  `#[path]` が無かったため。直し、`test_build_gate.ps1`（「毎回」のゲート）がフロントエンドの `cargo check` も見るようにした。
+- 文の名前に import したモジュールの名前を入れると、同じ `.arc` でも入口のフォルダによって名前が違い、読み込めなかった。名前から外した。
+- `const` に `mut` の変数の中身を入れると写さずに共有する（5-3 の前から・VM も同じ）: open_bugs.md #125。内包表記の中のエラーが VM で位置を持たない:
+  open_bugs.md #126。
+
+### 確かめ
+- 新しいテスト: `gate/ffi/module_init.ar`（値・評価の順・テンプレート・別のモジュールのクラス・関数の無いモジュール・タスク）、
+  `module_init_call_error.ar` と `module_init_op_error.ar`（エラーの枠）。Rust の単体テスト 3 件。
+- `native_coverage.ps1`: 定義の中の式は 137 個中 136 個が機械語（残りは `new_type` の値を基の型の list に入れる形）。関数は 6,658 個中 6,143 個。
+- `gates_every_time` OK（1,195 件）。`obj_census` 809 件 OK（`-OwnedTest` も）。`check_native_ir_abi` ok。REPL・デバッガの golden は同じ。
+- 5-2 の exe との比較（それぞれの worktree で作った `.arc`）: 1,417 件の exit・stdout・stderr が全部同じ。
+- `cargo test --lib`: 1,756 件中 1,755 件（DxLib の 1 件）。`standalone_gate.ps1 -Goal 2`: 625 / 626（`recursion_limit`・D-6）、Python 142 / 142。
+- `compare_wasm_frontend.ps1`（作り直した wasm）: 1,470 件の診断が全部同じ。
+- 起動の時間（300 個のクラスを持つコンパイル済みのモジュールの import・プロセス全体・25 回を交互に）: 中央の値で 5-2 が 36.9 / 41.0 ms、今が 37.0 / 39.1 ms（2 回測った・ぶれの範囲）。`.arc` は 788 KB → 1,002 KB

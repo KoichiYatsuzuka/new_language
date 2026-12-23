@@ -78,7 +78,12 @@ impl<'a> VmOnly<'a> {
 
     /// 関数 `e` を生成してよいか。VM に残すなら理由（呼ぶ側が [`FnStatus`] に入れ、`--compile` が出す・full_compile_plan.md 5-1）。
     pub(super) fn check(&self, e: &EligibleFn<'_>) -> Elig {
-        match self.in_body(e.body) {
+        self.check_body(e.body)
+    }
+
+    /// [`Self::check`] の、本体だけの版（定義の中の式・`module_init.rs`）。
+    pub(super) fn check_body(&self, body: &[Stmt]) -> Elig {
+        match self.in_body(body) {
             None => Ok(()),
             Some(why) => Err(why.to_string()),
         }

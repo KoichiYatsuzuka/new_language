@@ -221,6 +221,8 @@ table_entries! {
     CB_STORE_GLOBAL = store_global;
     /// 最上位の変数の `freeze`（同・`freeze_global`）
     CB_FREEZE_GLOBAL = freeze_global;
+    /// 最上位の文を 1 つ走らせる（同 5-3・`module_stmt`。初期化関数だけが呼ぶ・`module_init.rs`）
+    CB_MODULE_STMT = module_stmt;
 }
 
 table_entries! {
@@ -409,6 +411,8 @@ pub(super) fn cb_fail(field: usize) -> CbFail {
             | CB_SET_FRESH | CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_NEW_INSTANCE
             | CB_ELEM_NUM_PTR | CB_ITER_DROP | CB_EXC_PENDING | CB_CATCH_EXCEPTION | CB_EXC_MATCH | CB_CATCH_PENDING | CB_HANDLED_IS | CB_HANDLED_ADDR | CB_END_HANDLING | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_FN_TYPED_PTR | CB_LIST_APPEND
             | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_TAGGED_HANDLE | CB_HANDLE_TAGGED | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
+            // 止まった理由は初期化関数の引数の先（`ModuleRun`）が持ち、スレッドの状態には積まない（full_compile_plan.md 5-3）
+            | CB_MODULE_STMT
             // 部分が定数・数・`str` のスロットや領域だけの連結（3-13 の ⅰ・文字列でない値が来ない）
             | CB_STR_CONCAT_INTO
             // 前の値を捨てるだけ（3-21 の ⅷ）
@@ -468,6 +472,7 @@ pub(super) fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_GLOBALS_BLOCK => ("ptr",    "ptr"),
         CB_STORE_GLOBAL  => ("i32",    "ptr, ptr, i32, i64, i64, i32"),
         CB_FREEZE_GLOBAL => ("i32",    "ptr, i32"),
+        CB_MODULE_STMT   => ("i32",    "ptr, i32, ptr, i32, ptr, i32"),
         CB_SUBSCRIPT     => ("i64",    "i64, i64"),
         CB_ARENA_SAVE    => ("i64",    ""),
         CB_ARENA_COMPACT => ("i64",    "i64, i64"),

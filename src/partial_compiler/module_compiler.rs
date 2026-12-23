@@ -58,8 +58,8 @@ pub fn cache_native(module_name: &str, native: ModuleNative) {
 ///
 /// If native compilation succeeds, the `.arc` is written as **version 3** (version 1 plus the callback-table size, known_bugs.md #29)
 /// with the DLL bytes embedded inside it.  No separate `_tl.*` file is
-/// created.  If `rustc` is unavailable or no functions are eligible, the
-/// `.arc` is written as version 0 (source-only) and a warning is printed.
+/// created.  If the compiler is unavailable or the module has neither definitions nor imports,
+/// the `.arc` is written as version 0 (source-only) and a warning is printed.
 ///
 /// Returns the paths of the two output files (`.arc`, `.ars`) on success.
 ///
@@ -90,7 +90,7 @@ pub fn compile(
 
     // Attempt native compilation.
     let native = compile_native(stmts, annotations, &src_file, true)
-        .and_then(|n| n.ok_or_else(|| "no codegen-eligible functions".to_string()));
+        .and_then(|n| n.ok_or_else(|| "no definitions or imports to compile".to_string()));
     let arc = match native {
         Ok((payload, exports, callbacks)) => {
             let NativePayload::Dll(bytes) = &payload;
@@ -112,8 +112,8 @@ pub fn compile(
 
 /// `compile` の、ファイルに書かずに `.arc` の中身と公開する関数の数を返す版（単独で動くプログラムのビルド・full_compile_plan.md 2-3）。
 ///
-/// 違い: 機械語を作れなければ（clang が無い・失敗した）、ソースだけの `.arc` にせずエラーにする。コンパイルの対象の関数が 1 つも無い
-/// モジュールだけは、ソースだけの `.arc`（関数の数は 0）になる（最上位の文は、まだ VM が走らせる）。
+/// 違い: 機械語を作れなければ（clang が無い・失敗した）、ソースだけの `.arc` にせずエラーにする。定義も import も無いモジュールだけは、
+/// ソースだけの `.arc`（関数の数は 0）になる（定義でない最上位の文は、まだ VM が走らせる・full_compile_plan.md 5-4）。
 pub fn compile_to_bytes(
     source: &str,
     stmts: &[Stmt],
@@ -395,8 +395,12 @@ fn compile_native(
     if let Err(e) = &result {
         let first = e.lines().next().unwrap_or_default();
         for s in &mut report {
-            if s.outcome == codegen::FnOutcome::Native {
-                s.outcome = codegen::FnOutcome::Interpreted(format!("the module's DLL could not be built ('{first}')"));
+            let why = format!("the module's DLL could not be built ('{first}')");
+            match s.outcome {
+                codegen::FnOutcome::Native => s.outcome = codegen::FnOutcome::Interpreted(why),
+                codegen::FnOutcome::DefNative => s.outcome = codegen::FnOutcome::DefInterpreted(why),
+                // もともと VM で動くもの・テンプレートの定義
+                codegen::FnOutcome::Interpreted(_) | codegen::FnOutcome::DefInterpreted(_) | codegen::FnOutcome::Template => {}
             }
         }
     }
@@ -415,6 +419,8 @@ fn write_native_report(src_file: &str, report: &[codegen::FnStatus]) -> std::io:
             codegen::FnOutcome::Native => ("native", ""),
             codegen::FnOutcome::Interpreted(w) => ("interpreted", w.as_str()),
             codegen::FnOutcome::Template => ("template", ""),
+            codegen::FnOutcome::DefNative => ("definition-native", ""),
+            codegen::FnOutcome::DefInterpreted(w) => ("definition-interpreted", w.as_str()),
         };
         // 区切りのタブと改行は理由に現れない（理由はここで作る文）。名前・ファイルにも現れない
         text.push_str(&format!("{src_file}\t{}\t{kind}\t{}\n", s.name, why.replace(['\t', '\n'], " ")));
@@ -435,6 +441,9 @@ fn compile_native_reporting(
     for s in report.iter() {
         if let codegen::FnOutcome::Interpreted(why) = &s.outcome {
             eprintln!("NativeLib: `{}` stays interpreted: {why}", s.name);
+        }
+        if let codegen::FnOutcome::DefInterpreted(why) = &s.outcome {
+            eprintln!("NativeLib: a value in `{}` stays interpreted: {why}", s.name);
         }
     }
     let Some((llvm_ir, exports)) = generated else {

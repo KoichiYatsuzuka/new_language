@@ -1,0 +1,7 @@
+# module_init_op_fails_module.ar — enum の値の計算そのものがエラーになる（module_init_op_error.ar の補助・コンパイル済み・関数の無いモジュール）。
+# ⚠ 行の番号をテストの `# expect-frames:` が使う。行を足し引きしたらテストも直す。
+mut parts = 0
+
+enum Share:
+    WHOLE = 100
+    EACH = 100 // parts

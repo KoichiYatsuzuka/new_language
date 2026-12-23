@@ -115,6 +115,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_GLOBALS_BLOCK, "GLOBALS_BLOCK", Interp),
     (CB_STORE_GLOBAL, "STORE_GLOBAL", Handle),
     (CB_FREEZE_GLOBAL, "FREEZE_GLOBAL", Interp),
+    (CB_MODULE_STMT, "MODULE_STMT", Interp),
     (CB_CALL_METHOD_FAST, "CALL_METHOD_FAST", Handle),
     (CB_LIST_PUSH, "LIST_PUSH", Handle),
     (CB_LIST_PUSH_NUM, "LIST_PUSH_NUM", Handle),
