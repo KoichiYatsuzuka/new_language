@@ -294,7 +294,7 @@ mod display;
 mod operators;
 mod scalar_binop;
 mod container_binop;
-pub(crate) use operators::{dunder_pair, OPERATOR_METHODS};
+pub(crate) use operators::OPERATOR_METHODS;
 mod equality;
 pub(crate) mod hash;
 pub(crate) mod key_hash;

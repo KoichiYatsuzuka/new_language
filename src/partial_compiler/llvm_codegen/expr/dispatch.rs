@@ -409,7 +409,7 @@ impl<'a> GenCtx<'a> {
             return None;
         }
         let class = self.receiver_class(right)?.class;
-        let (_, refl) = crate::interpreter::ops::dunder_pair(op)?;
+        let (_, refl) = op.dunder_pair()?;
         let (key, negate) = match op {
             BinOp::NotEq if !self.dispatch.declared.contains(&method_symbol(&class, refl)) => ("__eq__", true),
             _ => (refl, false),
@@ -429,7 +429,7 @@ impl<'a> GenCtx<'a> {
     fn forward_callee(&self, op: &BinOp, left: &Expr, right: &Expr) -> Option<OperatorCallee> {
         use crate::type_check::InferredType as T;
         let class = self.receiver_class(left)?.class;
-        let (fwd, _) = crate::interpreter::ops::dunder_pair(op)?;
+        let (fwd, _) = op.dunder_pair()?;
         let mut key = fwd;
         let mut sym = method_symbol(&class, key);
         let mut negate = false;

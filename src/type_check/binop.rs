@@ -1,8 +1,10 @@
+use std::collections::HashMap;
+
 use crate::ast::BinOp;
 use crate::token::Span;
 
 use super::errors::{OperationError, StaticTypeError, TypeErrorKind};
-use super::types::InferredType;
+use super::types::{FnSig, InferredType};
 use super::TypeChecker;
 
 impl TypeChecker {
@@ -450,23 +452,11 @@ impl TypeChecker {
         let (lt, rt) = if matches!(op, BinOp::In | BinOp::NotIn) { (rt, lt) } else { (lt, rt) };
         let method = match op {
             BinOp::In | BinOp::NotIn => "__contains__",
-            BinOp::Add => "__add__",
-            BinOp::Sub => "__sub__",
-            BinOp::Mul => "__mul__",
-            BinOp::Div => "__truediv__",
-            BinOp::FloorDiv => "__floordiv__",
-            BinOp::Mod => "__mod__",
-            BinOp::Pow => "__pow__",
-            BinOp::BitAnd => "__and__",
-            BinOp::BitOr => "__or__",
-            BinOp::BitXor => "__xor__",
-            BinOp::LShift => "__lshift__",
-            BinOp::RShift => "__rshift__",
-            BinOp::Lt => "__lt__",
-            BinOp::Gt => "__gt__",
-            BinOp::LtEq => "__le__",
-            BinOp::GtEq => "__ge__",
-            _ => return false,
+            BinOp::Eq | BinOp::NotEq => return false,
+            _ => match op.dunder_pair() {
+                Some((forward, _)) => forward,
+                None => return false,
+            },
         };
         let Some((class_name, subst)) = self.class_and_subst(lt) else {
             return false;
@@ -482,21 +472,7 @@ impl TypeChecker {
         if matches!(rt, T::Unresolved | T::Never | T::Any) {
             return true;
         }
-        let accepted = sigs.iter().any(|sig| {
-            // 第 1 仮引数が `self`、第 2 仮引数が右辺。
-            match sig.params.get(1) {
-                Some((_, Some(pty))) => {
-                    let pty = crate::type_check::type_subst::subst_type_params(pty, &subst);
-                    let site = if sig.param_mutable.get(1).copied().unwrap_or(false) {
-                        super::type_utils::Site::MutParam
-                    } else {
-                        super::type_utils::Site::LetParam
-                    };
-                    self.types_compatible(rt, &pty, site)
-                }
-                _ => true,
-            }
-        });
+        let accepted = sigs.iter().any(|sig| self.operand_fits(sig, &subst, rt));
         if !accepted {
             self.report_error(StaticTypeError {
                 kind: TypeErrorKind::Operation(OperationError::IncompatibleBinOp {
@@ -575,63 +551,94 @@ impl TypeChecker {
         });
     }
 
+    /// 演算子のメソッドの宣言 `sig` が、相手の型 `arg` を受けるか（第 1 仮引数は `self`・型の無い仮引数は受ける）。
+    fn operand_fits(&self, sig: &FnSig, subst: &HashMap<String, InferredType>, arg: &InferredType) -> bool {
+        use super::type_utils::Site;
+        let Some((_, Some(param))) = sig.params.get(1) else {
+            return true;
+        };
+        let param = crate::type_check::type_subst::subst_type_params(param, subst);
+        let site = if sig.param_mutable.get(1).copied().unwrap_or(false) { Site::MutParam } else { Site::LetParam };
+        self.types_compatible(arg, &param, site)
+    }
+
+    /// クラス（か trait）`class` の演算子のメソッド `method` の宣言。自分の宣言が無ければ、実装する trait の宣言を引く。
+    fn operator_method_sigs(&self, class: &str, method: &str) -> Option<Vec<FnSig>> {
+        let own = self.registry.class_methods(class).and_then(|m| m.get(method));
+        let own = own.or_else(|| self.registry.trait_methods(class).and_then(|m| m.get(method)));
+        own.cloned().or_else(|| {
+            let bases = self.registry.class_bases(class).unwrap_or(&[]).to_vec();
+            bases.iter().find_map(|b| self.operator_method_sigs(b, method))
+        })
+    }
+
+    /// `recv` のクラスが演算子のメソッド `method` を持てば、宣言した戻り値の型。`arg` は相手の型（単項演算子なら `None`）で、
+    /// オーバーロードはそれを受けるものだけを見る。
+    ///
+    /// - `None`: クラスでないか、メソッドを持たない
+    /// - `Some(Unresolved)`: 持つが、結果の型が 1 つに決まらない。戻り値が `Any` の宣言（`NotImplemented` を返して相手に譲る書き方）も同じ
+    pub(super) fn operator_method_result(
+        &self,
+        recv: &InferredType,
+        method: &str,
+        arg: Option<&InferredType>,
+    ) -> Option<InferredType> {
+        use InferredType as T;
+        let (class, mut subst) = self.class_and_subst(recv)?;
+        let sigs = self.operator_method_sigs(&class, method)?;
+        // 戻り値の `Self` はレシーバの型（メソッドの呼び出しと同じ・`call_check/methods.rs`）
+        subst.insert("Self".to_string(), recv.clone());
+        // 型引数を書かないテンプレートのクラス（クラスの本体の `self`）は型変数が何か分からないので、`Box[T]` を返すメソッドの結果は決めない
+        let unknown_params = match recv {
+            T::NamedInstance(c) => self.registry.template_params(c).unwrap_or(&[]).to_vec(),
+            _ => Vec::new(),
+        };
+        let mentions_params = |t: &T| crate::type_check::type_subst::mentions_any_name(t, &unknown_params);
+        let mut results = sigs
+            .iter()
+            .filter(|sig| arg.is_none_or(|a| self.operand_fits(sig, &subst, a)))
+            .map(|sig| sig.return_type.as_ref().filter(|t| !mentions_params(t)))
+            .map(|ret| ret.map(|t| crate::type_check::type_subst::subst_type_params(t, &subst)));
+        let first = results.next().flatten().unwrap_or(T::Unresolved);
+        let decided = first != T::Any && results.all(|r| r.as_ref() == Some(&first));
+        Some(if decided { first } else { T::Unresolved })
+    }
+
     /// 二項演算の結果型を、**クラスの演算子メソッドも見て**求める（D-9）。
     ///
-    /// ⚠ [`crate::type_check::binop_types::infer_binop_result`] は組み込みの表だけを見るので、クラスが左辺だと
-    /// `Unresolved`（＝判定不能）を返す。複合代入の検査 2 はそこで止まってしまうため、
-    /// **宣言された戻り値型**を引く経路をここに足した（決定 D-9 の「クラスは `__add__` 等の
-    /// 宣言戻り値型を使う」）。
-    ///
-    /// ⚠⚠ **ダンダー名は実行時の対応表と一致させること**（`interpreter/ops/operators.rs`）。
-    /// `Div` は `__truediv__`、`FloorDiv` は `__floordiv__`、ビット演算は
-    /// `__and__` / `__or__` / `__xor__` / `__lshift__` / `__rshift__`。
-    /// 演算子名から素直に綴った名前（`Div` なら「div」、`BitAnd` なら「bitand」）は
-    /// **どれも実在しない**ので、推測で書かずに実行時の表を読むこと。
-    /// ずれると静的に見ている演算と実行時に走る演算が食い違う。
-    fn binop_result_type(
-        &self,
-        op: &BinOp,
-        lt: &InferredType,
-        rt: &InferredType,
-    ) -> InferredType {
-        let (class_name, subst) = match self.class_and_subst(lt) {
-            Some(pair) => pair,
-            None => return crate::type_check::binop_types::infer_binop_result(op, lt, rt),
+    /// 組み込みの型どうしは [`crate::type_check::binop_types::infer_binop_result`] の表。どちらかの側がクラスで演算子のメソッドを持てば、
+    /// その**宣言した戻り値の型**。実行時は左のメソッドを先に呼び、`NotImplemented` が返るか左に無ければ右の反対側のメソッド
+    /// （`__radd__` など）を呼ぶ（`binop_by_dunders`）ので、両方があって型が違うなら 1 つに決めない（`Unresolved`）。
+    /// ⚠ 以前は複合代入（`v += w`）だけがここを使い、`v + w` は組み込みの表だけを見て `Unresolved` になった（`(v + w).nope` が実行時まで
+    ///   分からない・open_bugs.md の #8・2026-12-23）。
+    pub(super) fn binop_result_type(&self, op: &BinOp, lt: &InferredType, rt: &InferredType) -> InferredType {
+        use InferredType as T;
+        let builtin = crate::type_check::binop_types::infer_binop_result(op, lt, rt);
+        // `"%s" % 値` は、右がクラスでも書式化（実行時も演算子のメソッドを引かない）
+        let formats = matches!(op, BinOp::Mod) && *lt == T::Str;
+        let Some((forward, reflected)) = op.dunder_pair().filter(|_| !formats) else {
+            return builtin;
         };
-        let method = match op {
-            BinOp::Add => "__add__",
-            BinOp::Sub => "__sub__",
-            BinOp::Mul => "__mul__",
-            BinOp::Div => "__truediv__",
-            BinOp::FloorDiv => "__floordiv__",
-            BinOp::Mod => "__mod__",
-            BinOp::Pow => "__pow__",
-            BinOp::BitAnd => "__and__",
-            BinOp::BitOr => "__or__",
-            BinOp::BitXor => "__xor__",
-            BinOp::LShift => "__lshift__",
-            BinOp::RShift => "__rshift__",
-            _ => return InferredType::Unresolved,
-        };
-        let sigs = match self.registry.class_methods(class_name.as_str()) {
-            Some(m) => match m.get(method) {
-                Some(sigs) => sigs,
-                // ⚠ 演算子メソッドを持たないクラスは**実行時に落ちる**が、ここでは
-                //   判定材料が無い扱いにする。可否は検査 1（`check_arith`）の担当で、
-                //   そちらもクラスは素通しにしている（`__add__` の有無だけでは
-                //   trait 由来の実装や動的な生成を見落とすため）。
-                None => return InferredType::Unresolved,
+        let by_method = match self.operator_method_result(lt, forward, Some(rt)) {
+            Some(left) if lt == rt => Some(left), // 同じクラスどうしは反対側を試さない
+            Some(left) => match self.operator_method_result(rt, reflected, Some(lt)) {
+                Some(right) if right != left => None,
+                _ => Some(left),
             },
-            None => return InferredType::Unresolved,
+            // 左がメソッドを持たないと言えるのは、組み込みの型か、宣言が全部見えているクラスのときだけ
+            None if self.operators_known(lt) => self.operator_method_result(rt, reflected, Some(lt)),
+            None => None,
         };
-        // ⚠ オーバーロードがあると実引数で選ぶ必要がある（タスク 5.7）。それまでは
-        //   **1 本しか無いときだけ**戻り値型を使う（誤った分岐の戻り値で弾かないため）。
-        if sigs.len() != 1 {
-            return InferredType::Unresolved;
-        }
-        match &sigs[0].return_type {
-            Some(t) => crate::type_check::type_subst::subst_type_params(t, &subst),
-            None => InferredType::Unresolved,
+        by_method.filter(|t| *t != T::Unresolved).unwrap_or(builtin)
+    }
+
+    /// `ty` の値が持つ演算子のメソッドが、型だけで全部分かるか。trait・protocol・`Any` などの値は、宣言に無いメソッドを持ちうる。
+    fn operators_known(&self, ty: &InferredType) -> bool {
+        match ty {
+            InferredType::NamedInstance(c) | InferredType::GenericInstance { name: c, .. } => {
+                self.registry.is_known_class(c) && !self.registry.is_known_trait(c) && !self.registry.members_unresolved(c)
+            }
+            _ => !crate::type_check::binop_types::opaque_for_equality(ty),
         }
     }
 }

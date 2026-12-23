@@ -324,12 +324,12 @@ fn characters_of_strings() {
 /// 演算子のメソッドの一覧は、演算の振り分け（`dunder_pair`）の名前の全部（フラグが欠けると、`==` がメソッドを呼ばない）。
 #[test]
 fn operator_methods_cover_every_operator() {
-    use crate::interpreter::ops::{dunder_pair, OPERATOR_METHODS};
+    use crate::interpreter::ops::OPERATOR_METHODS;
     use BinOp::*;
     let ops = [
         Add, Sub, Mul, Div, FloorDiv, Mod, Pow, BitAnd, BitOr, BitXor, LShift, RShift, Eq, NotEq, Lt, Gt, LtEq, GtEq, RefEq, And, Or, In, NotIn,
     ];
-    let mut names: Vec<&str> = ops.iter().filter_map(dunder_pair).flat_map(|(f, r)| [f, r]).collect();
+    let mut names: Vec<&str> = ops.iter().filter_map(BinOp::dunder_pair).flat_map(|(f, r)| [f, r]).collect();
     names.sort_unstable();
     names.dedup();
     let mut listed = OPERATOR_METHODS.to_vec();

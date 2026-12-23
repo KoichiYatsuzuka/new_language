@@ -274,6 +274,35 @@ pub enum BinOp {
 }
 
 impl BinOp {
+    /// 演算子メソッドの名前（左に呼ぶもの・右に呼ぶもの・python_builtins_plan.md のタスク 6-12）。
+    ///
+    /// CPython の `binary_op1` / `do_richcompare` と同じ組: 算術は `__add__` / `__radd__`、比較は向きを入れ替えた名前
+    /// （`a < b` の右は `b.__gt__(a)`）、`==` / `!=` は同じ名前。演算子メソッドで解かない演算子は `None`。
+    /// 実行時（`binop_by_dunders`）と型検査（右辺の照合・結果の型）が同じ表を読む。
+    pub fn dunder_pair(&self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            BinOp::Add => ("__add__", "__radd__"),
+            BinOp::Sub => ("__sub__", "__rsub__"),
+            BinOp::Mul => ("__mul__", "__rmul__"),
+            BinOp::Div => ("__truediv__", "__rtruediv__"),
+            BinOp::FloorDiv => ("__floordiv__", "__rfloordiv__"),
+            BinOp::Mod => ("__mod__", "__rmod__"),
+            BinOp::Pow => ("__pow__", "__rpow__"),
+            BinOp::BitAnd => ("__and__", "__rand__"),
+            BinOp::BitOr => ("__or__", "__ror__"),
+            BinOp::BitXor => ("__xor__", "__rxor__"),
+            BinOp::LShift => ("__lshift__", "__rlshift__"),
+            BinOp::RShift => ("__rshift__", "__rrshift__"),
+            BinOp::Eq => ("__eq__", "__eq__"),
+            BinOp::NotEq => ("__ne__", "__ne__"),
+            BinOp::Lt => ("__lt__", "__gt__"),
+            BinOp::Gt => ("__gt__", "__lt__"),
+            BinOp::LtEq => ("__le__", "__ge__"),
+            BinOp::GtEq => ("__ge__", "__le__"),
+            BinOp::RefEq | BinOp::And | BinOp::Or | BinOp::In | BinOp::NotIn => return None,
+        })
+    }
+
     /// この演算子に対応するソースコード上の記号文字列を返す。
     ///
     /// エラーメッセージや型検査の診断メッセージ生成に使用する。

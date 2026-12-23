@@ -1,0 +1,50 @@
+# operator_result_type.ar — クラスの演算子のメソッドの結果の型が、宣言した戻り値の型になること（open_bugs.md の #8・2026-12-23）。
+# 結果へのフィールドの読み・引数・注釈つきの束縛が、キャストなしで書ける。
+# 対になる禁止の形: operator_result_type_error.ar
+from ...lib.check import check, check_eq
+
+class V:
+    mut x: int
+    fn __neg__(let self) -> V:
+        return V(-self.x)
+    fn __invert__(let self) -> int:
+        return ~self.x
+    fn __add__(let self, let o: V) -> V:
+        return V(self.x + o.x)
+    fn __radd__(let self, let o: int) -> V:
+        return V(self.x + o)
+    fn __mul__(let self, let k: int) -> V:
+        return V(self.x * k)
+    fn __mul__(let self, let k: str) -> str:
+        return k + str(self.x)
+    fn __lt__(let self, let o: V) -> bool:
+        return self.x < o.x
+
+fn read(let v: V) -> int:
+    return v.x
+
+let v = V(2)
+let n: V = -v
+let i: int = ~v
+let s: V = v + v
+let r: V = 1 + v
+let k: V = v * 3
+let t: str = v * "s"
+check_eq([n.x, i, s.x, r.x, k.x], [-2, -3, 4, 3, 6], "annotated results")
+check_eq(t, "s2", "overload chosen by the operand type")
+check_eq(read(v + v + -v), 2, "a chained result as an argument")
+check(v < s, "comparison")
+if v < s and not (s < v):
+    check(True, "comparison as a condition")
+
+mut w = v + v
+w += v
+check_eq(w.x, 6, "augmented assignment")
+
+# `-> Any` と宣言した演算子の結果は決まらないまま（オブジェクトを作る式・NumPy の配列のような比較）
+class E:
+    let name: str
+    fn __gt__(let self, let o: Any) -> Any:
+        return f"{self.name} > {o}"
+
+check_eq(E("a") > 1, "a > 1", "an operator declared -> Any")

@@ -22,9 +22,13 @@ impl TypeChecker {
         let rt = self.uint_operand(op, right, rt);
         self.check_binop(op, &lt, &rt, span.clone());
         // 違う型に見えるときは、クラスの名前を修飾名にそろえてから比べる（known_bugs.md #61）
-        let result = match lt == rt {
-            true => crate::type_check::binop_types::infer_binop_result(op, &lt, &rt),
-            false => crate::type_check::binop_types::infer_binop_result(op, &self.canon_type(&lt), &self.canon_type(&rt)),
+        // Python の値の演算は CPython が行い、結果を型スタブの宣言と照らさないので、宣言の戻り値の型を信じない（組み込みの表だけ）
+        let python = self.is_python_value(&lt) || self.is_python_value(&rt);
+        let result = match (python, lt == rt) {
+            (false, true) => self.binop_result_type(op, &lt, &rt),
+            (false, false) => self.binop_result_type(op, &self.canon_type(&lt), &self.canon_type(&rt)),
+            (true, true) => crate::type_check::binop_types::infer_binop_result(op, &lt, &rt),
+            (true, false) => crate::type_check::binop_types::infer_binop_result(op, &self.canon_type(&lt), &self.canon_type(&rt)),
         };
         let result = crate::type_check::binop_types::int_pow_result(op, &lt, &rt, Some(right), result);
         // ── AST 型解決層（#16）── 二項演算の**結果型**を焼く。

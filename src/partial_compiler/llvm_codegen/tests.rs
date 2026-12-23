@@ -1160,8 +1160,8 @@ fn local(let s: Any) -> Any:
 }
 
 /// 比較・`in`・`is T`・`match` の真偽はボックスで受けない（speed_plan.md 2-11）: `CB_COND_BINOP` / `CB_IS_TYPE_IC` の 1 回で、
-/// `CB_BINOP` / `CB_IS_TRUTHY` / `CB_IS_TYPE` を呼ばない。結果が真偽値と言えない形（メソッドの戻り値が `bool` でない `==`）は
-/// 今までどおり。
+/// `CB_BINOP` / `CB_IS_TRUTHY` / `CB_IS_TYPE` を呼ばない。結果が真偽値と言えない形（戻り値を `Any` と宣言した `==`）は
+/// 今までどおり（`-> int` なら条件に書けない・open_bugs.md の #8・2026-12-23）。
 #[test]
 fn truth_values_are_not_boxed() {
     let src = "\
@@ -1170,7 +1170,7 @@ class C:
 
 class D:
     mut n: int
-    fn __eq__(self, let o: D) -> int:
+    fn __eq__(self, let o: D) -> Any:
         return 5
 
 fn texts(let a: str, let b: str) -> int:

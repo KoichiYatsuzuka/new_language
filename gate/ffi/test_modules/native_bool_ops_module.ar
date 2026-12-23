@@ -20,7 +20,7 @@ class Disc(Shape):
 class Odd:
     mut n: int
 
-    fn __eq__(self, let o: Odd) -> int:
+    fn __eq__(self, let o: Odd) -> Any:
         return self.n - o.n
 
 class Named:
@@ -90,7 +90,8 @@ fn named_equal(mut a: Named, mut b: Named) -> list[str]:
         r = "y"
     return [str(e), r, str(a.calls)]
 
-# `bool` でない値を返す `__eq__`: 値として使えばその値、条件の中ではその真偽
+# `bool` でない値を返す `__eq__`: 値として使えばその値、条件の中ではその真偽（`-> int` と宣言すれば `if a == b` は静的なエラー・
+# open_bugs.md の #8・2026-12-23。`-> Any` は実行時に決まる）
 fn odd_equal(let a: Odd, let b: Odd) -> list[str]:
     let e = a == b
     mut r = "f"

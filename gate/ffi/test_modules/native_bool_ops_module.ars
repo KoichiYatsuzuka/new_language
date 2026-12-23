@@ -21,7 +21,7 @@ class Disc(Shape):
 
 class Odd:
     mut n: int
-    fn __eq__(self, o: Odd) -> int:
+    fn __eq__(self, o: Odd) -> Any:
         ...
     fn __init__(mut self, mut n: int) -> None:
         ...

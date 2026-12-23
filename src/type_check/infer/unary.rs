@@ -49,7 +49,7 @@ impl TypeChecker {
         //
         // ⚠⚠ **`bool` は `-` も `~` も不可**（`-True` / `~True` は実行時 TypeError）。
         //    整数として通る言語の癖で書くと落ちるので静的に弾く価値がある。
-        // ⚠ クラスは `__neg__` を定義できる（実測）ので素通しする。
+        // ⚠ クラスは `__neg__` / `__invert__` を定義できるので可否は見ない。結果は宣言した戻り値の型（下）。
         if matches!(op, UnaryOp::Not) {
             return InferredType::Bool;
         }
@@ -63,7 +63,11 @@ impl TypeChecker {
             _ => ty,
         };
         if Self::opaque_for_unary(&ty) {
-            return InferredType::Unresolved;
+            // クラスの `__neg__` / `__invert__` の結果は、宣言した戻り値の型（open_bugs.md の #8・2026-12-23）。Python の値の演算は CPython が
+            // 行い、結果を宣言と照らさないので決めない（二項演算と同じ）
+            let method = if matches!(op, UnaryOp::Neg) { "__neg__" } else { "__invert__" };
+            let declared = (!self.is_python_value(&ty)).then(|| self.operator_method_result(&ty, method, None)).flatten();
+            return declared.unwrap_or(InferredType::Unresolved);
         }
         let result = match op {
             UnaryOp::Neg => match ty {

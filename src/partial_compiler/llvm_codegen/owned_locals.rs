@@ -161,7 +161,7 @@ fn method_ctor_call(expr: &Expr) -> Option<(String, String, usize)> {
             return Some((ident_name(operand)?.to_string(), m.to_string(), key));
         }
         Expr::BinOp { op, left, right, .. } => {
-            let (fwd, refl) = crate::interpreter::ops::dunder_pair(op)?;
+            let (fwd, refl) = op.dunder_pair()?;
             return match (ident_name(left), &**left) {
                 (Some(l), _) => Some((l.to_string(), fwd.to_string(), key)),
                 (None, Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::Str(_)) => {

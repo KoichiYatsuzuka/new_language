@@ -8,36 +8,7 @@ use {
     crate::interpreter::{Interpreter, Value},
 };
 
-/// 二項演算子の演算子メソッドの名前（左に呼ぶもの・右に呼ぶもの・python_builtins_plan.md のタスク 6-12）。
-///
-/// CPython の `binary_op1` / `do_richcompare` と同じ組: 算術は `__add__` / `__radd__`、比較は向きを入れ替えた名前
-/// （`a < b` の右は `b.__gt__(a)`）、`==` / `!=` は同じ名前。演算子メソッドで解かない演算子は `None`。
-/// ⚠ 左の名前は型検査の `check_dunder_operand` / `binop_result_type` と一致させること。
-pub(crate) fn dunder_pair(op: &BinOp) -> Option<(&'static str, &'static str)> {
-    Some(match op {
-        BinOp::Add => ("__add__", "__radd__"),
-        BinOp::Sub => ("__sub__", "__rsub__"),
-        BinOp::Mul => ("__mul__", "__rmul__"),
-        BinOp::Div => ("__truediv__", "__rtruediv__"),
-        BinOp::FloorDiv => ("__floordiv__", "__rfloordiv__"),
-        BinOp::Mod => ("__mod__", "__rmod__"),
-        BinOp::Pow => ("__pow__", "__rpow__"),
-        BinOp::BitAnd => ("__and__", "__rand__"),
-        BinOp::BitOr => ("__or__", "__ror__"),
-        BinOp::BitXor => ("__xor__", "__rxor__"),
-        BinOp::LShift => ("__lshift__", "__rlshift__"),
-        BinOp::RShift => ("__rshift__", "__rrshift__"),
-        BinOp::Eq => ("__eq__", "__eq__"),
-        BinOp::NotEq => ("__ne__", "__ne__"),
-        BinOp::Lt => ("__lt__", "__gt__"),
-        BinOp::Gt => ("__gt__", "__lt__"),
-        BinOp::LtEq => ("__le__", "__ge__"),
-        BinOp::GtEq => ("__ge__", "__le__"),
-        BinOp::RefEq | BinOp::And | BinOp::Or | BinOp::In | BinOp::NotIn => return None,
-    })
-}
-
-/// [`dunder_pair`] の名前の全部（`ClassValue::has_operator_method`）。
+/// [`BinOp::dunder_pair`] の名前の全部（`ClassValue::has_operator_method`）。
 pub(crate) const OPERATOR_METHODS: [&str; 30] = [
     "__add__", "__radd__", "__sub__", "__rsub__", "__mul__", "__rmul__", "__truediv__", "__rtruediv__", "__floordiv__",
     "__rfloordiv__", "__mod__", "__rmod__", "__pow__", "__rpow__", "__and__", "__rand__", "__or__", "__ror__", "__xor__",
@@ -252,7 +223,7 @@ impl Interpreter {
         if lcls.is_none() && rcls.is_none() {
             return Ok(None);
         }
-        let Some((fwd, refl)) = dunder_pair(op) else {
+        let Some((fwd, refl)) = op.dunder_pair() else {
             return Ok(None);
         };
         if matches!(op, BinOp::Mod) && matches!(lv, Value::Str(_)) {

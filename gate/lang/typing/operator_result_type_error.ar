@@ -1,0 +1,38 @@
+# operator_result_type_error.ar — クラスの演算子の結果を、宣言した戻り値の型と違う使い方をすると静的なエラー
+# （open_bugs.md の #8・2026-12-23）。以前は結果の型が決まらず、実行するまで見つからなかった。
+# 対になる正常系: operator_result_type.ar
+
+class V:
+    mut x: int
+    fn __neg__(let self) -> V:
+        return V(-self.x)
+    fn __add__(let self, let o: V) -> V:
+        return V(self.x + o.x)
+    fn __radd__(let self, let o: int) -> V:
+        return V(self.x + o)
+    fn __mul__(let self, let k: int) -> V:
+        return V(self.x * k)
+    fn __mul__(let self, let k: str) -> str:
+        return k
+    fn __eq__(let self, let o: V) -> int:
+        return self.x - o.x
+
+fn unary(let v: V) -> None:
+    let a: int = -v   # expect: static VarTypeMismatch
+
+fn forward(let v: V) -> None:
+    let b: str = v + v   # expect: static VarTypeMismatch
+
+fn reflected(let v: V) -> None:
+    let c: int = 1 + v   # expect: static VarTypeMismatch
+
+fn overloads(let v: V) -> None:
+    let d: str = v * 3   # expect: static VarTypeMismatch
+    let e: int = v * "s"   # expect: static VarTypeMismatch
+
+fn member(let v: V) -> None:
+    print((v + v).nope)   # expect: static NoSuchMember
+
+fn condition(let v: V) -> None:
+    if v == v:   # expect: static ConditionNotBool
+        pass
