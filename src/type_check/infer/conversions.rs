@@ -13,11 +13,12 @@ impl TypeChecker {
     /// | trait | 実装クラス | ✅（ダウンキャスト） |
     /// | `int` | `int` | ✅ |
     /// | `int` | `str` | ⛔ |
-    /// | **`int`** | **`float`** | ⛔ **数値昇格は効かない** |
+    /// | `int` / `uint` | `float` | ✅ `float` に変える（open_bugs.md #138・2026-12-23 の利用者の決定） |
+    /// | `uint` | `int` | ✅ `int` に変える（同） |
+    /// | `float` | `int` | ⛔ |
     ///
-    /// ⚠⚠ **`mustbe` は実行時の型そのものを見る**ので、`==` の昇格ラティス
-    /// （`uint → int → float`）は**効かない**。`1 mustbe float` は必ず失敗する。
-    /// タスク 5.4（`case` パターン）と規則が違うので混同しないこと。
+    /// ⚠ 数だけは広い型へ変えて通す（実行時は `Interpreter::mustbe_num`）。以前は `1 mustbe float` を必ず失敗する表明として弾き、
+    /// `uint` の値は `int` として通しながら `uint` のまま残していた。
     ///
     /// ⚠ 判定は**実行時の種別**（`value_matches_type_ann` が見る外側の種別）で行う。
     /// `list[int] mustbe list[str]` は外側が同じなので**素通し**（要素型は既存の警告が扱う）。
@@ -39,7 +40,8 @@ impl TypeChecker {
             (InferredType::Ptr(from), InferredType::Ptr(to)) => !to.accepts(from) && !from.accepts(to),
             _ => false,
         };
-        if a == b && !ptr_mismatch {
+        let widens = (a, b) == ("int", "float");
+        if (a == b || widens) && !ptr_mismatch {
             return;
         }
         self.report_error(StaticTypeError {

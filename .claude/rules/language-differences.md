@@ -61,6 +61,9 @@
   int is unbounded, so there is no Python error to copy). Shifts follow CPython otherwise: a negative count is
   `ValueError: negative shift count`, a right shift by 64 or more leaves only the sign. ⚠ `.arc` files compiled by an older
   arrow still wrap until they are recompiled.
+- **`mustbe` converts numbers** (open_bugs.md #138, decided 2026-12-23): `x mustbe int` turns a `uint` into an `int`
+  (`OverflowError` when it does not fit) and `x mustbe float` turns an `int` / `uint` into a `float`. `is` never converts, and
+  `let f: float = <int>` stays a static error.
 - **String literals read only `\n` `\t` `\r` `\\` `\'` `\"` `\0`** (f-strings also `\{` `\}`); any other `\` + character —
   including CPython's `\x41` / `\u0041` / octal / `\a` and a `\` at the end of a line — is a `ParseError` (open_bugs.md #26,
   decided 2026-12-04; it used to stay as `\` and the character). Use `chr(65)` or a raw string `r"\d+"`. Bytes literals read

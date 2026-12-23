@@ -23,9 +23,8 @@
 #
 # ## 実測した `mustbe` の規則
 #
-# ⚠⚠ **`mustbe` に数値昇格は効かない。** `1 mustbe float` は**必ず失敗する**。
-# 実行時の型そのものを見るので、`==` の昇格ラティス（`uint → int → float`）とは規則が違う。
-# タスク 5.4（`case` パターンは昇格する）と混同しないこと。
+# 数は求めた型に変えて返す（open_bugs.md #138・2026-12-23 の利用者の決定）: `mustbe int` に来た `uint` は `int` に、`mustbe float` に
+# 来た `int` / `uint` は `float` になる。`bool` は数とみなさない。`is` は変換しない。
 #
 # 弾かれる例は cast_mustbe_possible_error.ar
 # ⚠ gate/ へのコピー（gate_speed_plan.md 4-1）: もとは examples/typing/cast_mustbe_possible.ar。print は emit に置き換え、
@@ -94,6 +93,33 @@ emit([str("=== 同じ型への mustbe は通る ===")])
 let n: int = 7
 emit([str(n mustbe int)])                 # 7
 
+emit([str("=== 数は求めた型に変わる ===")])
+
+class Reading:
+    let raw: float
+
+fn half(let x: Any) -> float:
+    return (x mustbe float) / 2.0
+
+fn below(let x: Any) -> int:
+    let got = x mustbe int
+    return got - 6
+
+emit([str(3 mustbe float)])               # 3.0
+emit([str(half(3))])                      # 1.5
+emit([str(half(uint(5)))])                # 2.5
+emit([str(below(uint(5)))])               # -1   ← uint のままなら引き算が TypeError
+emit([str(Reading(4 mustbe float).raw)])  # 4.0
+let five: Any = uint(5)
+let six: Any = 6
+emit([str([type(five mustbe int), type(six mustbe float), six is float])])
+for bad in [True, "7", 1.5]:
+    let b: Any = bad
+    try:
+        emit([str(b mustbe int)])
+    except TypeError as e:
+        emit([str("TypeError")])
+
 emit([str("done")])
 
 # ── 出力を照らす ──
@@ -113,6 +139,16 @@ check_output([
     "rex",
     "=== 同じ型への mustbe は通る ===",
     "7",
+    "=== 数は求めた型に変わる ===",
+    "3.0",
+    "1.5",
+    "2.5",
+    "-1",
+    "4.0",
+    "[<class 'int'>, <class 'float'>, False]",
+    "TypeError",
+    "TypeError",
+    "TypeError",
     "done",
     "",
 ], "cast_mustbe_possible")

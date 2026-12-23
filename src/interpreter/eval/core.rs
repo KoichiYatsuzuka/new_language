@@ -14,7 +14,8 @@ use super::*;
 impl Interpreter {
     /// `expr mustbe T` の動的型検査本体（#16 段階(b)(ii)）。
     ///
-    /// 一致すれば値をそのまま返し、不一致なら位置付きの TypeError を送出する。
+    /// 一致すれば値をそのまま返し、不一致なら位置付きの TypeError を送出する。数だけは、静的な型どおりの値に変えて返す
+    /// （[`Self::mustbe_num`]）。
     /// **ツリーウォーク（`Expr::MustBe` アーム）と VM（`Op::MustBe`）が共有する**ので、
     /// 両経路の意味論が構造的に一致する（コピーではなく同一コード）。
     pub(crate) fn mustbe_check(
@@ -24,6 +25,9 @@ impl Interpreter {
         span: &dyn std::fmt::Display,
     ) -> Result<Value, String> {
         let outer = mustbe_outer_type(guard_type);
+        if let Some(n) = self.mustbe_num(&val, &outer) {
+            return n;
+        }
         if self.value_is_type(&val, &outer) {
             return Ok(val);
         }
@@ -46,6 +50,21 @@ impl Interpreter {
             Err(RAISE_SENTINEL.to_string())
         } else {
             Err(msg)
+        }
+    }
+
+    /// `mustbe` の数の変換（open_bugs.md #138・2026-12-23 の利用者の決定）: `int` を求めた所の `uint` は `int` に、`float` を求めた所の
+    /// `int` / `uint` は `float` にする。変換しない組は `None`（型の照合へ）。C の幅つきの型（`int32` / `float64` …）は基底の型と同じ。
+    ///
+    /// 例: `uint(5) mustbe int` → `5`（`int`）・`3 mustbe float` → `3.0`・`True mustbe float` → `None`（`bool` は数とみなさず `TypeError`）
+    /// ⚠ `int` に収まらない `uint` は `OverflowError`（[`Self::uint_to_int`]）。`float` は組み込みの `float(n)` と同じ丸め。
+    /// ⚠ `is` は変換しない（`3 is float` は偽のまま）。
+    fn mustbe_num(&self, val: &Value, outer: &str) -> Option<Result<Value, String>> {
+        match (val, crate::ast::c_abi_base_type(outer).unwrap_or(outer)) {
+            (Value::UInt(_), "int") => Some(self.uint_to_int(val.clone())),
+            (Value::Int(n), "float") => Some(Ok(Value::Float(*n as f64))),
+            (Value::UInt(n), "float") => Some(Ok(Value::Float(*n as f64))),
+            _ => None,
         }
     }
 

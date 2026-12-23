@@ -24,6 +24,22 @@ fn test_mustbe_primitive_fail() {
         } else { panic!("expected TypeError instance"); }
 }
 
+/// `mustbe` は数を求めた型に変えて返す（open_bugs.md #138）。`bool` は数とみなさず、`int` に収まらない `uint` は `OverflowError`。
+#[test]
+fn test_mustbe_converts_numbers() {
+    assert!(matches!(run_get("let x: Any = uint(5)\nlet a = x mustbe int\n", "a"), Value::Int(5)));
+    assert!(matches!(run_get("let x: Any = uint(5)\nlet a = x mustbe int32\n", "a"), Value::Int(5)));
+    assert!(matches!(run_get("let a = 3 mustbe float\n", "a"), Value::Float(f) if f == 3.0));
+    assert!(matches!(run_get("let x: Any = uint(5)\nlet a = x mustbe float\n", "a"), Value::Float(f) if f == 5.0));
+    assert!(matches!(run_get("let x: Any = 3\nlet a = x mustbe int\n", "a"), Value::Int(3)));
+    let interp = Interpreter::new();
+    let over = interp.uint_to_int(Value::UInt(u64::MAX)).unwrap_err();
+    assert!(over.starts_with("OverflowError"), "{over}");
+    for src in ["let x: Any = True\nlet a = x mustbe float\n", "let x: Any = 1.5\nlet a = x mustbe int\n"] {
+        assert!(run_exc(src).unwrap().is_some(), "{src}");
+    }
+}
+
 /// mustbe: list の外側型チェック (成功)
 #[test]
 fn test_mustbe_list_pass() {

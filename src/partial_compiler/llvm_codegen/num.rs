@@ -170,11 +170,10 @@ impl<'a> GenCtx<'a> {
                 }
             }
             Expr::Call { func, args, .. } => match func.as_ref() {
-                // 書き直した形（`forms.rs`）: 結果が必ず数のもの。⚠ `x mustbe int` は `uint` の値もそのまま通し
-                // （VM と同じ・open_bugs.md #138）、`x => int` は利用者の `__cast__` の値をそのまま返すので、数と言えない
+                // 書き直した形（`forms.rs`）: 結果が必ず静的な型どおりの数のもの（`mustbe` は数を求めた型に変えて返す・open_bugs.md #138）。
+                // ⚠ `x => int` は利用者の `__cast__` の値をそのまま返すので、数と言えない
                 f if forms::site_index(f).is_some() => forms::site_index(f).is_some_and(|k| match self.forms[k].code {
-                    code::FORM_UINT_TO_INT => true,
-                    code::FORM_MUSTBE => matches!(self.value_ty(e), Some(InferredType::Float)),
+                    code::FORM_UINT_TO_INT | code::FORM_MUSTBE => true,
                     _ => false,
                 }),
                 // 組み込みの型・関数の呼び出し（同名の束縛が無いとき）

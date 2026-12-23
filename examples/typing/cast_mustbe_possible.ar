@@ -23,9 +23,8 @@
 #
 # ## 実測した `mustbe` の規則
 #
-# ⚠⚠ **`mustbe` に数値昇格は効かない。** `1 mustbe float` は**必ず失敗する**。
-# 実行時の型そのものを見るので、`==` の昇格ラティス（`uint → int → float`）とは規則が違う。
-# タスク 5.4（`case` パターンは昇格する）と混同しないこと。
+# 数は求めた型に変えて返す（open_bugs.md #138・2026-12-23 の利用者の決定）: `mustbe int` に来た `uint` は `int` に、`mustbe float` に
+# 来た `int` / `uint` は `float` になる。`bool` は数とみなさない。`is` は変換しない。
 #
 # 弾かれる例は cast_mustbe_possible_error.ar
 
@@ -90,5 +89,32 @@ print("=== 同じ型への mustbe は通る ===")
 
 let n: int = 7
 print(n mustbe int)                 # 7
+
+print("=== 数は求めた型に変わる ===")
+
+class Reading:
+    let raw: float
+
+fn half(let x: Any) -> float:
+    return (x mustbe float) / 2.0
+
+fn below(let x: Any) -> int:
+    let got = x mustbe int
+    return got - 6
+
+print(3 mustbe float)               # 3.0
+print(half(3))                      # 1.5
+print(half(uint(5)))                # 2.5
+print(below(uint(5)))               # -1   ← uint のままなら引き算が TypeError
+print(Reading(4 mustbe float).raw)  # 4.0
+let five: Any = uint(5)
+let six: Any = 6
+print([type(five mustbe int), type(six mustbe float), six is float])
+for bad in [True, "7", 1.5]:
+    let b: Any = bad
+    try:
+        print(b mustbe int)
+    except TypeError as e:
+        print("TypeError")
 
 print("done")

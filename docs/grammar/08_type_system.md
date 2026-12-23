@@ -291,7 +291,7 @@ class Node:
 
 ## `mustbe` — 実行時の型の確かめ
 
-`式 mustbe 型` は、式の値がその型かを**実行時に**確かめ、合えば値をそのまま返します。合わなければ `TypeError` です。
+`式 mustbe 型` は、式の値がその型かを**実行時に**確かめ、合えば値を返します。合わなければ `TypeError` です。
 静的な型は右辺の型になるので、以降はその型として検査されます。
 
 ```ar
@@ -324,6 +324,9 @@ let r = g()                          # 静的な型: int
 
 - `xs mustbe list` のように要素の型を書かなければ、静的な型は要素の型の無い `list` です。要素の型の無い容器は、同じ種類の
   要素の型つきのもの（`[1, 2]` は `list[int]`）と `==` / `!=` で比べられます。`set` と `list[int]` のように種類が違えば静的エラーです。
+- 数は求めた型に変えて返します。`mustbe int` に来た `uint` は `int` に、`mustbe float` に来た `int` / `uint` は `float` になります
+  （`3 mustbe float` は `3.0`）。`bool` は数とみなさず `TypeError`、`float` を `int` にはしません。`int` に収まらない `uint`（2^63 以上）を
+  `mustbe int` で受けると `OverflowError` です。`is` は変換しません（`3 is float` は `False`）。
 - 決して成功しない `mustbe`（`"s" mustbe int` のように型が分かっていて合わない）は静的なエラー `MustBeCanNeverSucceed` です。
 
 ---
