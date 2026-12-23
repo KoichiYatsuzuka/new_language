@@ -1,0 +1,6 @@
+# float_pow_error.ar — 0 の負の数乗は `ZeroDivisionError`（open_bugs.md の #68・以前は `inf`）。正常系は float_pow.ar
+fn inverse(let x: float) -> float:
+    return x ** -1.0           # expect: runtime ZeroDivisionError "0.0 cannot be raised to a negative power"
+
+print(inverse(4.0))
+print(inverse(0.0))

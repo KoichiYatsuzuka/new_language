@@ -1,0 +1,48 @@
+# native_float_pow_module.ar — native_float_pow.ar のモジュール（open_bugs.md の #68）
+fn ff(let a: float, let b: float) -> float:
+    return a ** b
+
+fn fi(let a: float, let b: int) -> float:
+    return a ** b
+
+fn by_int(let a: int, let b: float) -> float:
+    return a ** b
+
+fn ints(let a: int, let b: int) -> Union[int, float]:
+    return a ** b
+
+fn square(let a: float) -> float:
+    return a ** 2
+
+fn cube(let a: float) -> float:
+    return a ** 3
+
+fn inverse(let a: float) -> float:
+    return a ** -1.0
+
+fn by_pow(let a: float, let b: float) -> float:
+    return pow(a, b)
+
+# 直接呼んだ関数のエラーが、呼んだ側を通り抜ける
+fn indirect(let a: float, let b: float) -> float:
+    return ff(a, b) + 1.0
+
+fn caught(let a: float, let b: float) -> str:
+    try:
+        return str(a ** b)
+    except ZeroDivisionError as e:
+        return "Z " + str(e)
+    except OverflowError as e:
+        return "O " + str(e)
+
+fn total(let xs: list[float]) -> float:
+    mut s = 0.0
+    for x in xs:
+        s += x ** 2 + x ** 3
+    return s
+
+class Cell:
+    mut v: float
+
+    fn grow(mut self, let by: float) -> None:
+        self.v **= by

@@ -35,3 +35,13 @@ print(mean([1.0, 2.5]), mean(nothing))    # 1.75 None
 # 無限大が要るときは値として書く。無限大で割るのは 0 で割るのとは違う
 let inf = float("inf")
 print(-inf, 1.0 / inf)      # -inf 0.0
+
+# べき乗も同じ: 0 の負の数乗と、大きすぎて float に入らない結果は例外になる
+try:
+    print(0.0 ** -1.0)
+except ZeroDivisionError as e:
+    print(e.message)        # 0.0 cannot be raised to a negative power
+try:
+    print(10.0 ** 400)
+except OverflowError as e:
+    print(e.message)        # (34, 'Result too large')

@@ -17,8 +17,6 @@ pub(super) fn scalar_binop(op: &BinOp, l: &Value, r: &Value) -> Computed {
         (Value::Int(a), Value::Int(b)) => int_binop(op, *a, *b),
         (Value::Float(a), Value::Float(b)) => float_binop(op, *a, *b),
         (Value::Int(a), Value::Float(b)) => float_binop(op, *a as f64, *b),
-        // 整数の指数は `powi`（`powf` と最後の桁が違うことがある）
-        (Value::Float(a), Value::Int(b)) if matches!(op, BinOp::Pow) => Some(Ok(Value::Float(a.powi(*b as i32)))),
         (Value::Float(a), Value::Int(b)) => float_binop(op, *a, *b as f64),
         (Value::UInt(a), Value::UInt(b)) => uint_binop(op, *a, *b),
         (Value::Complex(r1, i1), Value::Complex(r2, i2)) => complex_binop(op, (*r1, *i1), (*r2, *i2)),
@@ -84,7 +82,7 @@ fn int_binop(op: &BinOp, a: i64, b: i64) -> Computed {
         BinOp::FloorDiv => fits(super::py_floor_div(a, b), 5),
         BinOp::Mod => Ok(Value::Int(super::py_mod(a, b))),
         BinOp::Pow if b >= 0 => fits(super::int_pow(a, b), 3),
-        BinOp::Pow => Ok(Value::Float((a as f64).powi(b as i32))),
+        BinOp::Pow => return float_binop(op, a as f64, b as f64),
         BinOp::BitAnd => Ok(Value::Int(a & b)),
         BinOp::BitOr => Ok(Value::Int(a | b)),
         BinOp::BitXor => Ok(Value::Int(a ^ b)),
@@ -109,7 +107,10 @@ fn float_binop(op: &BinOp, a: f64, b: f64) -> Computed {
         BinOp::Mod if b == 0.0 => return Some(Err(zero_division(4))),
         BinOp::FloorDiv => super::py_float_div_mod(a, b).0,
         BinOp::Mod => super::py_float_div_mod(a, b).1,
-        BinOp::Pow => a.powf(b),
+        BinOp::Pow => match super::float_pow(a, b) {
+            Some(r) => r,
+            None => return Some(Err(super::float_pow_error(a))),
+        },
         _ => return ordered(op, &a, &b),
     })))
 }

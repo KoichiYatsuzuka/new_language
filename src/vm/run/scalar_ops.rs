@@ -1,6 +1,7 @@
 // vm/run/scalar_ops.rs — 数値の二項演算と真偽判定の高速パス。
 
 use super::*;
+use crate::interpreter::ops;
 
 /// 値を捨てる（speed_plan.md 3-8）。数・真偽値・`None` は何も持たないので、`Value` を捨てる関数（`drop_in_place::<Value>`。
 /// 種類が多く大きいのでアームに展開されず、数を捨てるだけでも呼び出しになる）を呼ばずに忘れる。ほかの種類は今までどおり捨てる。
@@ -388,27 +389,27 @@ pub(super) fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<Scalar
             if y == 0 {
                 return None;
             }
-            ScalarImg::int(crate::interpreter::ops::py_floor_div(x, y)?)
+            ScalarImg::int(ops::py_floor_div(x, y)?)
         }
         BinOp::Mod => {
             if y == 0 {
                 return None;
             }
-            ScalarImg::int(crate::interpreter::ops::py_mod(x, y))
+            ScalarImg::int(ops::py_mod(x, y))
         }
         // 指数が非負なら整数冪、負なら float（`apply_binop` の Int/Int アームと同一）。
         BinOp::Pow => {
             if y >= 0 {
-                ScalarImg::int(crate::interpreter::ops::int_pow(x, y)?)
+                ScalarImg::int(ops::int_pow(x, y)?)
             } else {
-                ScalarImg::float((x as f64).powi(y as i32))
+                ScalarImg::float(ops::float_pow(x as f64, y as f64)?)
             }
         }
         BinOp::BitAnd => ScalarImg::int(x & y),
         BinOp::BitOr => ScalarImg::int(x | y),
         BinOp::BitXor => ScalarImg::int(x ^ y),
-        BinOp::LShift if y >= 0 => ScalarImg::int(crate::interpreter::ops::int_shl(x, y)?),
-        BinOp::RShift if y >= 0 => ScalarImg::int(crate::interpreter::ops::int_shr(x, y)),
+        BinOp::LShift if y >= 0 => ScalarImg::int(ops::int_shl(x, y)?),
+        BinOp::RShift if y >= 0 => ScalarImg::int(ops::int_shr(x, y)),
         BinOp::Lt => ScalarImg::bool(x < y),
         BinOp::Gt => ScalarImg::bool(x > y),
         BinOp::LtEq => ScalarImg::bool(x <= y),
@@ -434,7 +435,8 @@ pub(super) fn float_binop_specialized(x: f64, y: f64, op: &BinOp) -> Option<Scal
             }
             ScalarImg::float(x / y)
         }
-        BinOp::Pow => ScalarImg::float(x.powf(y)),
+        // 0 の負の数乗とあふれも、汎用の `apply_binop` がエラーにする（open_bugs.md の #68）
+        BinOp::Pow => ScalarImg::float(ops::float_pow(x, y)?),
         BinOp::Lt => ScalarImg::bool(x < y),
         BinOp::Gt => ScalarImg::bool(x > y),
         BinOp::LtEq => ScalarImg::bool(x <= y),
@@ -631,17 +633,23 @@ pub(super) fn apply_bin_fast(
         (BinOp::LtEq, Float(x), Int(y)) => Value::Bool(*x <= *y as f64),
         (BinOp::GtEq, Int(x), Float(y)) => Value::Bool((*x as f64) >= *y),
         (BinOp::GtEq, Float(x), Int(y)) => Value::Bool(*x >= *y as f64),
-        // float の入る除算・冪（ゼロ除算はフルパスがエラーにする・open_bugs.md の #22）。
+        // float の入る除算（ゼロ除算はフルパスがエラーにする・open_bugs.md の #22）。
         (BinOp::Div, Int(x), Float(y)) if *y != 0.0 => Float(*x as f64 / *y),
         (BinOp::Div, Float(x), Int(y)) if *y != 0 => Float(*x / *y as f64),
         (BinOp::Div, Float(x), Float(y)) if *y != 0.0 => Float(*x / *y),
-        (BinOp::Pow, Float(x), Float(y)) => Float(x.powf(*y)),
-        (BinOp::Pow, Int(x), Float(y)) => Float((*x as f64).powf(*y)),
-        (BinOp::Pow, Float(x), Int(y)) => Float(x.powi(*y as i32)),
+        (BinOp::Pow, Float(x), Float(y)) => float_pow_value(*x, *y)?,
+        (BinOp::Pow, Int(x), Float(y)) => float_pow_value(*x as f64, *y)?,
+        (BinOp::Pow, Float(x), Int(y)) => float_pow_value(*x, *y as f64)?,
         // その他の型・ゼロ除算・ゼロ除算しうる int 演算はフルパスへ。
         _ => return interp.apply_binop_dyn(op, a, b),
     };
     Ok(r)
+}
+
+/// float のべき乗の値（0 の負の数乗とあふれはエラー・open_bugs.md の #68）。
+#[inline]
+fn float_pow_value(a: f64, b: f64) -> Result<Value, String> {
+    ops::float_pow(a, b).map(Value::Float).ok_or_else(|| ops::float_pow_error(a))
 }
 
 /// `Value::Bool` のみ直接判定し（比較演算子の結果＝ホットな条件）、それ以外は

@@ -38,9 +38,10 @@ pub(crate) fn py_floor_div(a: i64, b: i64) -> Option<i64> {
 
 /// int の演算の結果が 64 bit に入らなかったときの文言（`OverflowError`・open_bugs.md の #22）。番号はコンパイル済みコードの
 /// `int_overflow` にも焼き込まれるので、**足すときは末尾へ**（並べ替えない）。
+/// 最後の 1 つは `float` のべき乗（[`float_pow`]）で、CPython の `str(e)` と同じ文面（⚠ `e.args` は CPython の 2 つ組でなく文面 1 つ）。
 /// 以前は黙って折り返した（`10 ** 30` が `5076944270305263616`）。CPython の int は大きさに上限が無いので、64 bit の Arrow では
 /// Python から届く大きな整数（open_bugs.md の #21）と同じく `OverflowError` にする。
-pub(crate) const INT_OVERFLOW_MESSAGES: [&str; 8] = [
+pub(crate) const INT_OVERFLOW_MESSAGES: [&str; 9] = [
     "the result of `+` does not fit in `int` (64-bit)",
     "the result of `-` does not fit in `int` (64-bit)",
     "the result of `*` does not fit in `int` (64-bit)",
@@ -49,6 +50,7 @@ pub(crate) const INT_OVERFLOW_MESSAGES: [&str; 8] = [
     "the result of `//` does not fit in `int` (64-bit)",
     "the result of unary `-` does not fit in `int` (64-bit)",
     "the result of abs() does not fit in `int` (64-bit)",
+    "(34, 'Result too large')",
 ];
 
 /// [`INT_OVERFLOW_MESSAGES`] の `kind` 番の `OverflowError` のエラー。
@@ -71,6 +73,27 @@ pub(crate) fn int_pow(x: i64, e: i64) -> Option<i64> {
         1 => Some(1),
         -1 => Some(if e % 2 == 0 { 1 } else { -1 }),
         _ => x.checked_pow(u32::try_from(e).ok()?),
+    }
+}
+
+/// `float` のべき乗（CPython の `float_pow`・`int ** 負の int` と `int ** float` も float へ寄せてから。open_bugs.md の #68）。
+/// 有限の数どうしの結果が無限大になれば `None`（エラーは [`float_pow_error`]）。
+///
+/// ⚠ 整数の指数も `powi` でなく `powf`（C の `pow`）: 掛け算の繰り返しの `powi` は最後の桁が CPython と違い（`x ** 3` の約 1/4・`x ** 10` の
+///   約 8 割）、`i32` に入らない指数を黙って切り詰めた。2 乗だけは `a * a`（正しく丸めた値で、clang が `pow(x, 2.0)` を変えた形と同じ）。
+/// ⚠ 生成コードの `GenCtx::emit_float_pow` と同じ決まり。片方だけ直さないこと。負の数の小数乗は `nan`（CPython は複素数・#68 の残り）。
+#[inline]
+pub(crate) fn float_pow(a: f64, b: f64) -> Option<f64> {
+    let r = if b == 2.0 { a * a } else { a.powf(b) };
+    (!r.is_infinite() || !a.is_finite() || !b.is_finite()).then_some(r)
+}
+
+/// [`float_pow`] が `None` のときのエラー（底 `a`）: 0 の負の数乗か、あふれ。文面は CPython 3.12 と同じ。
+#[cold]
+pub(crate) fn float_pow_error(a: f64) -> String {
+    match a == 0.0 {
+        true => format!("ZeroDivisionError: {}", ZERO_DIV_MESSAGES[6]),
+        false => int_overflow(8),
     }
 }
 
@@ -207,17 +230,18 @@ pub(crate) fn write_py_float(f: f64, add_dot_0: bool, out: &mut FloatBuf) -> &st
 }
 
 /// ゼロ除算の文言（`ZeroDivisionError: ` の後ろ）。`int / int`・`int // int`・`int % int`・`float // float`・`float % float`・
-/// `float / float` の順（⚠ 番号は `.arc` の生成コードに焼き込まれる。末尾に足すだけにすること）。
+/// `float / float`・0 の負の数乗（[`float_pow`]）の順（⚠ 番号は `.arc` の生成コードに焼き込まれる。末尾に足すだけにすること）。
 ///
 /// インタープリタ（`apply_binop`）と、コンパイル済みコード（コールバック `zero_div` の種類の番号・typed 変種の `ErrSlot`）が
 /// 共有する（known_bugs.md #43）。
-pub(crate) const ZERO_DIV_MESSAGES: [&str; 6] = [
+pub(crate) const ZERO_DIV_MESSAGES: [&str; 7] = [
     "division by zero",
     "integer division by zero",
     "modulo by zero",
     "float floor division by zero",
     "float modulo",
     "float division by zero",
+    "0.0 cannot be raised to a negative power",
 ];
 
 /// float の `//` と `%`（`(商, 余り)`）。CPython 3.12 の `_float_div_mod`（`Objects/floatobject.c`）を写したもの。

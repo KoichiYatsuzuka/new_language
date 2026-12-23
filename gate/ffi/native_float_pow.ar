@@ -1,0 +1,67 @@
+# native_float_pow.ar — コンパイル済みの float のべき乗の端の値（open_bugs.md の #68・2026-12-23）
+#
+# モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。VM の側の値は gate/lang/numbers/float_pow.ar。
+# ⚠ 以前は生成コードも `pow` を呼ぶだけで、`inf` を返した。
+from ..lib.check import check_eq
+import test_modules.native_float_pow_module as m
+
+let inf = float("inf")
+let nan = float("nan")
+
+fn run(let k: int, let a: float, let b: float) -> str:
+    try:
+        match k:
+            case 0:
+                return str(m.ff(a, b))
+            case 1:
+                return str(m.by_pow(a, b))
+            case 2:
+                return str(m.indirect(a, b) - 1.0)
+            case _:
+                return str(a ** b)
+    except ArithmeticError as e:
+        return f"{type(e).__name__} {e}"
+
+let zero = "ZeroDivisionError 0.0 cannot be raised to a negative power"
+let large = "OverflowError (34, 'Result too large')"
+let cases: list[tuple[float, float, str]] = [
+    (0.0, -1.0, zero), (-0.0, -3.0, zero), (2.0, 5000.0, large), (-2.0, 5001.0, large), (1e200, 2.0, large),
+    (2.0, -5000.0, "0.0"), (0.0, 0.0, "1.0"), (inf, 2.0, "inf"), (0.0, -inf, "inf"), (2.0, inf, "inf"), (-inf, 0.5, "inf"),
+    (nan, 2.0, "nan"), (0.0, nan, "nan"), (1.0, nan, "1.0"), (4.0, 0.5, "2.0"),
+]
+for a, b, want in cases:
+    check_eq([run(k, a, b) for k in range(4)], [want, want, want, want], f"{a} ** {b}")
+
+check_eq((m.caught(0.0, -1.0), m.caught(2.0, 5000.0), m.caught(2.0, 3.0)),
+    ("Z 0.0 cannot be raised to a negative power", "O (34, 'Result too large')", "8.0"), "caught in compiled code")
+
+fn message(let k: int) -> str:
+    try:
+        match k:
+            case 0:
+                m.fi(0.0, -1)
+            case 1:
+                m.fi(10.0, 400)
+            case 2:
+                m.by_int(0, -1.5)
+            case 3:
+                m.ints(0, -1)
+            case 4:
+                m.square(1e200)
+            case 5:
+                m.cube(1e200)
+            case 6:
+                m.inverse(0.0)
+            case 7:
+                m.total([1.0, 1e200])
+            case _:
+                mut c = m.Cell(10.0)
+                c.grow(400.0)
+    except ArithmeticError as e:
+        return f"{type(e).__name__} {e}"
+    return "no error"
+
+check_eq([message(k) for k in range(9)], [zero, large, zero, zero, large, large, zero, large, large], "every form")
+check_eq((m.fi(1.1, 10), m.fi(1.0000000001, 5000000000), m.cube(1.1), m.square(3.0), m.inverse(4.0)),
+    (2.5937424601000023, 1.6487213388668163, 1.3310000000000004, 9.0, 0.25), "the values")
+check_eq((m.ints(3, 2), m.ints(3, -2), m.total([1.0, 2.0])), (9, 0.1111111111111111, 14.0), "int ** int and a loop")

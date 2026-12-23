@@ -65,7 +65,7 @@ pub(super) fn kind_of(t: Ty) -> i32 {
 }
 
 /// 数どうしの演算 `op` を `specialize_binop` がネイティブの命令に落とせるか（型区分は `a` と `b`）。
-/// `**` は VM と丸めが違いうる（`float ** int` は `powi`）・`in` などは数の演算ではないので従来の経路。
+/// `**` は型区分だけでは結果の型が決まらない（`int ** int` は指数の符号で変わる）・`in` などは数の演算ではないので従来の経路。
 fn lowers_natively(op: &BinOp, a: Ty, b: Ty) -> bool {
     use BinOp::*;
     match op {

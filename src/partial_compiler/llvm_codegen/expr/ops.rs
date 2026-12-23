@@ -400,8 +400,13 @@ impl<'a> GenCtx<'a> {
             Ty::Float => self.ec(&format!("{bad_c} = fcmp oeq double {r}, 0.0")),
             _ => self.ec(&format!("{bad_c} = icmp eq i64 {r}, 0")),
         }
+        self.emit_zero_div_error(&bad_c, kind);
+    }
+
+    /// `bad_c` が真なら `ZeroDivisionError`（文言は `ops::ZERO_DIV_MESSAGES` の `kind` 番）を出して戻る（[`Self::emit_zero_guard`] の本体）。
+    fn emit_zero_div_error(&mut self, bad_c: &str, kind: i32) {
         let (bad, ok) = (self.fresh_blk(), self.fresh_blk());
-        self.br_cond(&bad_c, &bad, &ok);
+        self.br_cond(bad_c, &bad, &ok);
         self.start_block(&bad);
         if self.typed_mode {
             let msg = crate::interpreter::ops::ZERO_DIV_MESSAGES[kind as usize];
@@ -430,6 +435,35 @@ impl<'a> GenCtx<'a> {
             self.emit_exception_return();
         }
         self.start_block(&ok);
+    }
+
+    /// `double` のべき乗 `l ** r`。有限の数どうしの結果が無限大なら、底が 0 のとき `ZeroDivisionError`、ほかは `OverflowError` を出して戻る
+    /// （インタープリターの `ops::float_pow` と同じ決まり・open_bugs.md の #68。以前は `inf` を返した）。
+    fn emit_float_pow(&mut self, l: &str, r: &str) -> String {
+        const INF: &str = "0x7FF0000000000000";
+        let res = self.fresh_reg();
+        self.ec(&format!("{res} = call double @llvm.pow.f64(double {l}, double {r})"));
+        // `|v|` と無限大の比較（`cond`: `oeq` = 無限大・`one` = 有限）
+        let abs_cmp = |g: &mut Self, v: &str, cond: &str| {
+            let (abs, c) = (g.fresh_reg(), g.fresh_reg());
+            g.ec(&format!("{abs} = call double @llvm.fabs.f64(double {v})"));
+            g.ec(&format!("{c} = fcmp {cond} double {abs}, {INF}"));
+            c
+        };
+        let inf = abs_cmp(self, &res, "oeq");
+        let (check, done) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&inf, &check, &done);
+        self.start_block(&check);
+        let (lf, rf) = (abs_cmp(self, l, "one"), abs_cmp(self, r, "one"));
+        let (finite, zero, zero_neg) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{finite} = and i1 {lf}, {rf}"));
+        self.ec(&format!("{zero} = fcmp oeq double {l}, 0.0"));
+        self.ec(&format!("{zero_neg} = and i1 {finite}, {zero}"));
+        self.emit_zero_div_error(&zero_neg, 6);
+        self.emit_overflow_guard(&finite, 8);
+        self.br(&done);
+        self.start_block(&done);
+        res
     }
 
     /// int の加減乗（`sadd` / `ssub` / `smul`）をあふれの確かめつきで出す（open_bugs.md の #22。以前は折り返した）。
@@ -548,9 +582,7 @@ impl<'a> GenCtx<'a> {
                 (res, Ty::Float)
             }
             (BinOp::Pow, Ty::Float) => {
-                let res = self.fresh_reg();
-                self.ec(&format!("{res} = call double @llvm.pow.f64(double {l}, double {r})"));
-                (res, Ty::Float)
+                (self.emit_float_pow(l, r), Ty::Float)
             }
 
             // Comparisons (work for both Int and Float)
