@@ -191,9 +191,13 @@ impl Flow<'_> {
 
     // ── 型の中の `<| |>` ────────────────────────────────────────────────────────
 
-    /// 型注釈の `<| |>` が、書ける場所にあって個数が合い、中の式が書けるものか。
-    pub(super) fn check_ann(&mut self, t: &Ty, at: Option<&Span>, p: &Place) {
-        if self.quiet > 0 || !t.has_values() {
+    /// 型注釈の `<| |>` とタグが、書ける場所にあって個数が合い、中の式が書けるものか。`mutable`: 中身を書き換えられる所の型。
+    pub(super) fn check_ann(&mut self, t: &Ty, at: Option<&Span>, p: &Place, mutable: bool) {
+        if self.quiet > 0 || !t.refined() {
+            return;
+        }
+        if let Err((tag, why)) = self.tag_place(t, p.env, mutable) {
+            self.report(at, ProblemKind::BadTag { tag, why });
             return;
         }
         if let Err((ty, why)) = self.ann_place(t, true, &p.env.module) {
@@ -210,12 +214,51 @@ impl Flow<'_> {
         }
     }
 
+    /// タグが、付けられる型に付いているか。
+    fn tag_place(&mut self, t: &Ty, env: &Env, mutable: bool) -> Result<(), (String, String)> {
+        match t {
+            Ty::Plain(_) => Ok(()),
+            Ty::Named { args: ts, .. } | Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().try_for_each(|t| self.tag_place(t, env, mutable)),
+            Ty::Tagged(base, tags) => {
+                let first = &tags[0];
+                let no = |g: &super::ty::TagRef, why: String| Err((g.written.clone(), why));
+                match &**base {
+                    Ty::Plain(s) if s.is_empty() => {
+                        return no(first, format!("write the type it belongs to: `Intersection[.., {}]`", first.written));
+                    }
+                    Ty::Plain(_) => return no(first, "a function type cannot carry tags (a call through the value would not check them)".to_string()),
+                    Ty::Union(_) => {
+                        return no(first, format!("put the tag on the member it belongs to: `Option[Intersection[.., {}]]`", first.written));
+                    }
+                    Ty::Intersection(_) => return no(first, "a tag can be added to one type only".to_string()),
+                    Ty::Named { .. } | Ty::Tagged(..) => {}
+                }
+                self.tag_place(base, env, mutable)?;
+                let base = self.shape_of(base, env);
+                let tables = self.tables;
+                for g in tags {
+                    let Some(info) = tables.tags.get(&g.name) else { continue };
+                    let Ok(f) = tables.tag_test(info) else { continue };
+                    let of = self.shape_of_param(f);
+                    if !self.may_fit(&base, &of) {
+                        return no(g, format!("`{}` tests a value of another type", info.by));
+                    }
+                }
+                if mutable && base.fragile() {
+                    return no(first, "the contents can be changed through a `mut` binding, which would lose the tag; bind it with `let`".to_string());
+                }
+                Ok(())
+            }
+        }
+    }
+
     /// `top`: 値そのものの型（`Option` / `Union` / `Intersection` の中身も）。偽なら容器の要素の型。
     fn ann_place(&self, t: &Ty, top: bool, module: &str) -> Result<(), (String, String)> {
         let no = |ty: &str, why: String| Err((ty.to_string(), why));
         match t {
             Ty::Plain(s) if s.contains("<|") => no(s, "a function type cannot carry value arguments".to_string()),
             Ty::Plain(_) => Ok(()),
+            Ty::Tagged(t, _) => self.ann_place(t, top, module),
             Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().try_for_each(|t| self.ann_place(t, top, module)),
             Ty::Named { name, args, values } => {
                 if let Some(vs) = values {
@@ -235,14 +278,14 @@ impl Flow<'_> {
                         return no(name, "the length of a list inside a list or a dict cannot be written".to_string());
                     }
                 }
-                if !args.iter().any(Ty::has_values) {
+                if !args.iter().any(Ty::refined) {
                     return Ok(());
                 }
                 match name.as_str() {
                     "tuple" => args.iter().try_for_each(|t| self.ann_place(t, true, module)),
                     "list" => args.iter().try_for_each(|t| self.ann_place(t, false, module)),
-                    "dict" if !args[0].has_values() => args.iter().try_for_each(|t| self.ann_place(t, false, module)),
-                    _ => no(name, "value arguments cannot be written inside its type arguments (only inside `list`, `tuple` and the values of `dict`)".to_string()),
+                    "dict" if !args[0].refined() => args.iter().try_for_each(|t| self.ann_place(t, false, module)),
+                    _ => no(name, "value arguments and tags cannot be written inside its type arguments (only inside `list`, `tuple` and the values of `dict`)".to_string()),
                 }
             }
         }
@@ -252,13 +295,14 @@ impl Flow<'_> {
 
     /// 関数・メソッドの宣言（型の `<| |>` と前提条件）。`env` は仮引数の値の表。
     pub(super) fn check_fn_decl(&mut self, info: &FnInfo, env: &Env, at: Option<&Span>) {
-        let anns = info.params.iter().filter_map(|p| p.ty.clone()).chain(info.ret.clone());
-        for t in anns.collect::<Vec<Rc<Ty>>>() {
-            self.check_ann(&t, at, &Place { env, params: &info.params, in_type: true });
+        let anns = info.params.iter().filter_map(|p| Some((p.ty.clone()?, p.mutable))).chain(info.ret.clone().map(|t| (t, false)));
+        // 自動の `__init__` の仮引数はフィールドの型なので、フィールドの宣言で見ている
+        for (t, mutable) in anns.filter(|_| !info.generated).collect::<Vec<(Rc<Ty>, bool)>>() {
+            self.check_ann(&t, at, &Place { env, params: &info.params, in_type: true }, mutable);
         }
-        for p in info.params.iter().filter(|p| p.variadic && p.ty.as_deref().is_some_and(Ty::has_values)) {
+        for p in info.params.iter().filter(|p| p.variadic && p.ty.as_deref().is_some_and(Ty::refined)) {
             let ty = p.ann.clone().unwrap_or_default();
-            self.report(at, ProblemKind::BadPlace { ty, why: "a variadic parameter cannot have value arguments in its type".to_string() });
+            self.report(at, ProblemKind::BadPlace { ty, why: "a variadic parameter cannot have value arguments or tags in its type".to_string() });
         }
         for c in &info.conds {
             self.check_cond_decl(c, &Place { env, params: &info.params, in_type: false });
@@ -271,7 +315,7 @@ impl Flow<'_> {
             return;
         }
         // 値の引数を持つクラスには、自動の `__init__` も並ぶ（呼び出しのほうで、どれが呼ばれるか決まらなければ静的エラー）
-        if overloads > 1 && info.name != "__init__" {
+        if overloads > 1 && info.name != "__init__" && info.pinned() {
             self.lost(&info.shown, "cannot be overloaded (which overload runs is decided without looking at them)", at);
         }
         if decorated {
@@ -337,7 +381,7 @@ impl Flow<'_> {
         if self.quiet > 0 {
             return;
         }
-        let f = fns.iter().find(|f| f.refined()).map(|f| f.shown.clone());
+        let f = fns.iter().find(|f| f.pinned()).map(|f| f.shown.clone());
         let c = class.filter(|c| c.construction_refined()).map(|c| c.name.to_string());
         if let Some(name) = f.or(c) {
             self.lost(&name, "cannot be used as a value (a call through the value would not check them); call it directly", at);

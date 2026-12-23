@@ -51,6 +51,9 @@ pub(super) struct VarDecl {
     pub(super) func: Option<Rc<FnInfo>>,
     /// `for v in xs` の `v` なら `xs`: `v` は `xs` の要素そのものなので、どちらかの中身を書き換えたらもう片方も変わる。
     pub(super) alias_of: Option<Rc<Vec<Rc<str>>>>,
+    /// `for i, v in enumerate(xs)` の `v` のように、要素の型に書いた条件（値の引数・タグ・長さ）があるのに、どれが `v` のものか
+    /// 分からない。`v` を通した書き換えは照らせないので、エラーにする。
+    pub(super) loose: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -193,6 +196,7 @@ impl VarDecl {
             shape: None,
             func: None,
             alias_of: None,
+            loose: false,
         }
     }
 }

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::effects::{is_builtin, root_name, MUTATING_BUILTINS};
+use super::effects::{is_builtin, root_name, Breaks, Broken, MUTATING_BUILTINS};
 use super::decl::Place;
 use super::eval::{dotted, template_spelling};
 use crate::dep_syntax::{shown as text, DepExpr};
@@ -16,7 +16,7 @@ use super::linear::{Cond, Poly};
 use super::sigs::{ClassInfo, FnInfo};
 use super::state::{Open, State};
 use super::terms::{Term, ValueId};
-use super::ty::{strip_values, Shape, Ty};
+use super::ty::{Shape, Touch, Ty};
 use super::value::{Info, Kind, Seq};
 use crate::ast::{BinOp, CallArg, Expr};
 use crate::token::Span;
@@ -88,14 +88,14 @@ impl<'a> Flow<'a> {
                 self.reach.written_args(&self.module, func, given_args, &mut |e| written.push(std::ptr::from_ref(e)));
                 let is_written = |e: &Expr| written.contains(&std::ptr::from_ref(e));
                 for a in args.iter().filter(|a| is_written(a.expr)) {
-                    if let Some(place) = self.sized_place(st, a.expr) {
-                        self.report(a.expr.anchor_span().or(at), ProblemKind::Resize { place, op: "passing it to a function value".to_string() });
+                    if let Some(b) = self.breakable_place(st, a.expr) {
+                        self.report(a.expr.anchor_span().or(at), b.problem("passing it to a function value".to_string()));
                     }
-                    self.clobber(st, a.expr, a.val, false);
+                    self.clobber(st, a.expr, a.val, Touch::All);
                 }
                 if let Some(o) = recv.filter(|o| is_written(o)) {
                     let v = self.peek(st, o).unwrap_or_else(|| self.unknown());
-                    self.clobber(st, o, v, false);
+                    self.clobber(st, o, v, Touch::All);
                 }
                 self.unknown()
             }
@@ -104,14 +104,6 @@ impl<'a> Flow<'a> {
             self.outer_call(st);
         }
         result
-    }
-
-    /// 長さを宣言した場所か、一時値を通して変わりうるもの。
-    fn sized_place(&mut self, st: &mut State, e: &Expr) -> Option<String> {
-        if root_name(e).is_none() {
-            return self.sized_root(st, e);
-        }
-        self.place_shape(st, e).as_ref().is_some_and(is_sized_list).then(|| text(e))
     }
 
     /// 明示した値の引数 `<|3, n + 1|>` の値。計算できないものは報告して、決まらないままの記号にする。
@@ -208,7 +200,7 @@ impl<'a> Flow<'a> {
     fn settled(&mut self, st: &mut State, e: &Expr, v: ValueId) -> ValueId {
         let stable = root_name(e).and_then(|n| st.find(n)).is_some_and(|i| !st.slots[i].decl.always);
         match stable.then(|| self.peek(st, e)).flatten() {
-            Some(now) if now != v => self.havoc(v, false),
+            Some(now) if now != v => self.havoc(v, Touch::All),
             _ => v,
         }
     }
@@ -312,7 +304,7 @@ impl<'a> Flow<'a> {
 
     fn clobber_args(&mut self, st: &mut State, args: &[Arg]) {
         for a in args {
-            self.clobber(st, a.expr, a.val, false);
+            self.clobber(st, a.expr, a.val, Touch::All);
         }
     }
 
@@ -327,7 +319,7 @@ impl<'a> Flow<'a> {
             let to = bind(f, bound, args);
             f.params.iter().zip(&to).all(|(p, a)| {
                 let (Some(ann), Some(i)) = (&p.ann, a) else { return true };
-                match (InferredType::from_ann(&strip_values(ann)).as_ref().and_then(sort), self.sort_of(&args[*i])) {
+                match (InferredType::from_ann(&self.tables.core_ann(&f.module, ann)).as_ref().and_then(sort), self.sort_of(&args[*i])) {
                     (Some(want), Some(have)) => want == have,
                     _ => true,
                 }
@@ -381,18 +373,18 @@ impl<'a> Flow<'a> {
             return self.apply(st, f, this, recv, explicit, args, at).0;
         }
         // オーバーロードのどれが呼ばれるか決まらない
-        if let Some(f) = fit.iter().find(|f| f.refined()) {
+        if let Some(f) = fit.iter().find(|f| f.pinned()) {
             let what = format!("a call to `{}`, which has value arguments or a precondition", f.shown);
             self.report(at, ProblemKind::Unproven { what, got: "several overloads take this number of arguments".to_string() });
         }
         for (i, a) in args.iter().enumerate() {
             if a.loose || a.name.is_some() || fit.iter().any(|f| f.params.get(i + usize::from(this.is_some() && !f.is_static)).is_none_or(|p| p.mutable)) {
-                self.clobber(st, a.expr, a.val, false);
+                self.clobber(st, a.expr, a.val, Touch::All);
             }
         }
         if let (Some(v), Some(o)) = (this, recv) {
             if fit.iter().any(|f| f.params.first().is_some_and(|p| p.mutable)) {
-                self.clobber(st, o, v, false);
+                self.clobber(st, o, v, Touch::All);
             }
         }
         self.unknown()
@@ -444,20 +436,34 @@ impl<'a> Flow<'a> {
             }
             // 1 つの呼び出しで報告するのは、最初の 1 つだけ
             let before = self.problems.len();
-            for (p, a) in f.params.iter().zip(&to) {
-                let (Some(t), Some(i)) = (p.ty.as_deref().filter(|t| t.has_values()), a) else { continue };
+            for (k, (p, a)) in f.params.iter().zip(&to).enumerate() {
+                let Some(t) = p.ty.as_deref().filter(|t| t.refined()) else { continue };
                 if self.problems.len() > before {
                     break;
                 }
                 let want = self.shape_of(t, &env);
-                let a = &args[*i];
-                self.check_fits(st, a.val, &want, a.expr.anchor_span().or(at), &format!("argument `{}` of `{}`", p.name, f.shown));
+                match (a, &p.default) {
+                    (Some(i), _) => {
+                        let a = &args[*i];
+                        self.passing = t.first_tag().map(|_| self.wrong_type(f, k, k - skip, a.expr));
+                        self.check_fits(st, a.val, &want, a.expr.anchor_span().or(at), &format!("argument `{}` of `{}`", p.name, f.shown));
+                        self.passing = None;
+                    }
+                    // 省いた引数の既定値も、書いた引数と同じに照らす
+                    (None, Some(d)) if k >= skip && !p.variadic => {
+                        self.quiet += 1;
+                        let v = self.eval(&mut State::default(), d);
+                        self.quiet -= 1;
+                        self.check_fits(st, v, &want, at, &format!("the default of argument `{}` of `{}`", p.name, f.shown));
+                    }
+                    _ => {}
+                }
             }
             // `*xs` で渡したものは、どの仮引数に入るか分からないので照らせない
             let open = |i: usize| i >= skip && to[i].is_none();
-            let sized = |i: usize| f.params[i].ty.as_deref().is_some_and(Ty::has_values);
-            if args.iter().any(|a| a.loose) && (0..f.params.len()).any(|i| open(i) && (sized(i) || !f.conds.is_empty())) {
-                let what = format!("a call to `{}`, which has value arguments or a precondition", f.shown);
+            let refined = |i: usize| f.params[i].ty.as_deref().is_some_and(Ty::refined);
+            if args.iter().any(|a| a.loose) && (0..f.params.len()).any(|i| open(i) && (refined(i) || !f.conds.is_empty())) {
+                let what = format!("a call to `{}`, which has value arguments, tags or a precondition", f.shown);
                 self.report(at, ProblemKind::Unproven { what, got: "the arguments are spread with `*` / `**`".to_string() });
             }
             for c in &f.conds {
@@ -467,10 +473,31 @@ impl<'a> Flow<'a> {
                 self.demand_decl(st, c, &env, at, &f.shown);
             }
         }
+        // 述語 `is_sorted(xs)` が真なら、`xs` はタグの性質を持つ。偽の側では何も言わない（述語は呼ぶたびに違う答えを返しうる）
+        let tested = match to.first() {
+            Some(Some(i)) => {
+                let tables = self.tables;
+                tables.tested_by(f).into_iter().map(|t| self.tag_cond(args[*i].val, t)).collect()
+            }
+            _ => Vec::new(),
+        };
         self.effects(st, f, skip, &to, args, recv, this);
-        let ret = f.ret.clone().filter(|t| t.has_values()).map(|t| self.shape_of(&t, &env));
+        let ret = f.ret.clone().filter(|t| t.refined()).map(|t| self.shape_of(&t, &env));
         let v = self.returned(st, ret);
+        if !tested.is_empty() {
+            let mut all = vec![self.flag(Term::Bool(v))];
+            all.extend(tested);
+            self.info_mut(v).cond = Some(Cond::And(all));
+        }
         (v, env)
+    }
+
+    /// タグの付いていない引数を渡した、というエラー（型検査の「引数の型が合わない」と同じ種類）。
+    fn wrong_type(&self, f: &FnInfo, param: usize, index: usize, e: &Expr) -> TypeErrorKind {
+        let ann = f.params[param].ann.as_deref().unwrap_or_default();
+        let expected = InferredType::from_ann(&super::ty::strip_values(ann)).unwrap_or(InferredType::Unresolved);
+        let got = self.reach.type_of(e).unwrap_or(InferredType::Unresolved);
+        TypeErrorKind::Call(CallError::CallArgTypeMismatch { func_name: f.shown.clone(), param_index: index, expected, got })
     }
 
     /// 値の引数の隠れた引数（`super::lower`）に入ってしまう引数。型検査には、受け取れる引数に見える。
@@ -550,18 +577,28 @@ impl<'a> Flow<'a> {
 
     /// `mut` の仮引数: 呼び先が書き換えた後も、渡した変数の宣言が成り立たなければならない（D-9）。
     /// 長さを書いていない仮引数に、長さを書いた変数を渡すと、呼び先が長さを変えうる。
-    fn check_mut_place(&mut self, st: &mut State, a: &Arg, ty: Option<&Ty>, what: &str) {
+    fn check_mut_place(&mut self, st: &mut State, a: &Arg, ty: Option<&Shape>, what: &str) {
         if self.quiet > 0 {
             return;
         }
-        let place = match self.place_shape(st, a.expr) {
-            Some(declared) => loses_values(&declared, ty, true).then(|| text(a.expr)),
-            None if ty.is_some_and(sized_list) => None,
-            None => self.sized_root(st, a.expr),
+        let broken = match self.place_shape(st, a.expr) {
+            Some(declared) => loses(&declared, ty, true).map(|breaks| Broken { place: text(a.expr), breaks }),
+            None if root_name(a.expr).is_some() => {
+                let instance = matches!(self.type_at(a.expr), Some(InferredType::NamedInstance(_) | InferredType::GenericInstance { .. }));
+                self.breakable_place(st, a.expr).filter(|_| !instance)
+            }
+            None if ty.is_some_and(Shape::breakable) => None,
+            None => self.breakable_root(st, a.expr),
         };
-        if let Some(place) = place {
-            self.report(a.expr.anchor_span(), ProblemKind::Resize { place, op: format!("passing it to {what}") });
+        if let Some(b) = broken {
+            self.report(a.expr.anchor_span(), b.problem(format!("passing it to {what}")));
         }
+    }
+
+    /// 仮引数の宣言した型の形。値の引数の値は、ここでは分からない（書いてあるかどうかだけを見る）。
+    fn param_shape(&mut self, f: &FnInfo, i: usize) -> Option<Shape> {
+        let t = f.params[i].ty.clone().filter(|t| t.refined())?;
+        Some(self.shape_of(&t, &Env { module: Rc::clone(&f.module), ..Env::default() }))
     }
 
     /// 呼び先が書き換えうるもの。
@@ -570,39 +607,47 @@ impl<'a> Flow<'a> {
         if self.quiet == 0 {
             self.check_steady(st, f, to, args, recv.filter(|_| skip == 1));
         }
-        for (p, a) in f.params.iter().zip(to) {
+        for (k, (p, a)) in f.params.iter().zip(to).enumerate() {
             if let (true, Some(i)) = (p.mutable, a) {
                 let a = &args[*i];
-                let sized = p.ty.as_deref().is_some_and(sized_list);
-                self.check_mut_place(st, a, p.ty.as_deref(), &format!("argument `{}` of `{}`", p.name, f.shown));
-                self.clobber(st, a.expr, a.val, sized);
+                let how = if p.ty.as_deref().is_some_and(sized_list) { Touch::SameLen } else { Touch::All };
+                let shape = self.param_shape(f, k);
+                self.check_mut_place(st, a, shape.as_ref(), &format!("argument `{}` of `{}`", p.name, f.shown));
+                self.clobber(st, a.expr, a.val, how);
             }
         }
         // 仮引数に割り当てられなかった引数（`*xs` など）
         for (i, a) in args.iter().enumerate() {
             if !to.contains(&Some(i)) {
-                self.clobber(st, a.expr, a.val, false);
+                self.clobber(st, a.expr, a.val, Touch::All);
             }
         }
         if let (1, Some(o), Some(v), true) = (skip, recv, this, f.params.first().is_some_and(|p| p.mutable)) {
-            self.clobber(st, o, v, false);
+            self.clobber(st, o, v, Touch::All);
         }
     }
 
-    /// 長さを書いた `mut` の仮引数（`mut xs: list[int]<|N|>`）に、長さを宣言していない変数を渡すなら、呼んでいる間にほかの所から
-    /// 長さを変えられてはいけない（呼び先は、宣言した長さを信じて本体を照らしている）。
+    /// 崩れうる条件を書いた `mut` の仮引数（`mut xs: list[int]<|N|>`・`mut cs: list[C<|3|>]`）に、同じ条件を宣言していない変数を
+    /// 渡すなら、呼んでいる間にほかの所から書き換えられてはいけない（呼び先は、宣言した条件を信じて本体を照らしている）。
     fn check_steady(&mut self, st: &mut State, f: &FnInfo, to: &[Option<usize>], args: &[Arg], recv: Option<&Expr>) {
         for (k, (p, a)) in f.params.iter().zip(to).enumerate() {
-            let (true, true, Some(i)) = (p.mutable, p.ty.as_deref().is_some_and(sized_list), a) else { continue };
+            let (true, Some(i)) = (p.mutable, a) else { continue };
+            let Some(needs) = self.param_shape(f, k).filter(Shape::breakable) else { continue };
             let a = &args[*i];
-            if self.place_shape(st, a.expr).as_ref().is_some_and(is_sized_list) {
+            let declared = self.place_shape(st, a.expr);
+            if loses(&needs, declared.as_ref(), true).is_none() {
                 continue;
             }
             let mine = self.roots_of(st, a.expr);
             let outside = mine.iter().any(|i| st.slots[*i].decl.open > Open::Never);
             let mut got = (outside && self.reach.outer_fn(f)).then(|| format!("`{}` may also be changed by other code that `{}` runs", text(a.expr), f.shown));
             for (j, (q, b)) in f.params.iter().zip(to).enumerate() {
-                let (true, Some(b)) = (j != k && q.mutable && !q.ty.as_deref().is_some_and(sized_list), b) else { continue };
+                let (true, Some(b)) = (j != k && q.mutable, b) else { continue };
+                // 同じ条件を書いた仮引数は、書き換えのたびに照らしている
+                let kept = self.param_shape(f, j);
+                if loses(&needs, kept.as_ref(), true).is_none() {
+                    continue;
+                }
                 if self.roots_of(st, args[*b].expr).iter().any(|i| mine.contains(i)) {
                     got = Some(format!("`{}` is also passed to argument `{}`", text(a.expr), q.name));
                 }
@@ -613,7 +658,8 @@ impl<'a> Flow<'a> {
                 }
             }
             if let Some(got) = got {
-                let what = format!("argument `{}` of `{}` must keep its length during the call", p.name, f.shown);
+                let keep = if is_sized_list(&needs) { "its length" } else { "the value arguments and tags of its elements" };
+                let what = format!("argument `{}` of `{}` must keep {keep} during the call", p.name, f.shown);
                 self.report(a.expr.anchor_span(), ProblemKind::Unproven { what, got });
                 return;
             }
@@ -724,6 +770,7 @@ impl<'a> Flow<'a> {
         match t {
             Ty::Plain(_) => {}
             Ty::Intersection(ts) => ts.iter().for_each(|t| self.pairs(t, v, module, out)),
+            Ty::Tagged(t, _) => self.pairs(t, v, module, out),
             Ty::Union(ts) => {
                 if !self.info(v).is_none {
                     let named: Vec<&Ty> = ts.iter().filter(|t| t.has_values()).collect();
@@ -776,12 +823,12 @@ impl<'a> Flow<'a> {
                 if self.solve(&wanted, explicit, &[], &mut env, at) {
                     self.info_mut(new).args = env.values.into_iter().collect();
                 }
-            } else if !c.values.is_empty() || fit.iter().any(|f| f.refined()) {
+            } else if !c.values.is_empty() || fit.iter().any(|f| f.demanding()) {
                 let got = "several `__init__` take this number of arguments".to_string();
                 self.report(at, ProblemKind::Unproven { what: format!("a call to `{}`", c.name), got });
             }
             self.clobber_args(st, args);
-            self.instance_of(new, &c.name.to_string());
+            self.instance_of(new, &c.name);
             return new;
         };
         let to = bind(f, 1, args);
@@ -809,7 +856,7 @@ impl<'a> Flow<'a> {
                 }
             }
         }
-        self.instance_of(new, &c.name.to_string());
+        self.instance_of(new, &c.name);
         new
     }
 
@@ -851,7 +898,7 @@ impl<'a> Flow<'a> {
         // 型検査は、クラスの演算子の結果の型を決めない（open_bugs.md #8）。宣言から分かる
         if let [f] = fs {
             match f.ret_ann.as_deref() {
-                Some(ann) if &*strip_values(ann) == "Self" => {
+                Some(ann) if &*self.tables.core_ann(&f.module, ann) == "Self" => {
                     if let Some(c) = &f.class {
                         self.instance_of(v, c);
                     }
@@ -934,7 +981,7 @@ impl<'a> Flow<'a> {
                     return if name == "reversed" { self.unknown() } else { self.sized_value(kind, None) };
                 }
                 let v = self.sized_value(kind, len);
-                self.keep_elem_shape(v, &[*x]);
+                self.keep_elem_shape(st, v, &[*x]);
                 if name == "list" || name == "tuple" {
                     let items = self.info(*x).items.clone();
                     self.info_mut(v).items = items;
@@ -1052,7 +1099,7 @@ impl<'a> Flow<'a> {
             _ if crate::type_check::TypeChecker::MUTATING_COLLECTION_METHODS.contains(&name) => None,
             _ => {
                 return match (info.kind, name) {
-                    (Kind::Bag, "copy") => self.copy_of(v),
+                    (Kind::List | Kind::Bag, "copy") => self.copy_of(v),
                     (Kind::Bag, "keys" | "values" | "items") => self.new_value(Info { len: info.len, ..Info::default() }),
                     (_, "__len__") => self.int_value(info.len),
                     _ => self.unknown(),
@@ -1069,14 +1116,21 @@ impl<'a> Flow<'a> {
             _ => self.unknown(),
         };
         let Some(o) = recv else { return result };
-        if name != "sort" && info.kind == Kind::List {
-            if let Some(place) = self.sized_place(st, o) {
-                self.report(at, ProblemKind::Resize { place, op: format!("{name}()") });
+        if name != "sort" {
+            // 要素の条件は、場所が分かれば足す要素と照らす（`check_added`）。一時値を通した書き換えは照らせない
+            let through = root_name(o).is_none();
+            let adds = info.kind != Kind::Unknown && !matches!(name, "pop" | "remove" | "clear" | "reverse" | "popitem" | "discard");
+            let broken = self.breakable_place(st, o).filter(|b| match b.breaks {
+                Breaks::Length | Breaks::Both => info.kind == Kind::List,
+                Breaks::Elements => through && adds,
+            });
+            if let Some(b) = broken {
+                self.report(at, b.problem(format!("{name}()")));
                 return result;
             }
         }
         self.check_added(st, o, info.kind, name, args, at);
-        let new = self.havoc(v, false);
+        let new = self.havoc(v, Touch::All);
         if new != v {
             let len = changed.unwrap_or_else(|| self.terms.poly(Term::Len(new)));
             let mut items = info.items.map(|i| (*i).clone()).filter(|_| matches!(name, "append" | "pop") && args.len() == usize::from(name == "append"));
@@ -1092,30 +1146,24 @@ impl<'a> Flow<'a> {
             i.len = Some(len);
             i.items = items.map(Rc::new);
         }
-        self.set_at(st, o, new, name == "sort");
+        self.set_at(st, o, new, if name == "sort" { Touch::SameLen } else { Touch::All });
         result
     }
 
     /// 足す要素が、宣言した要素の型に合うか（`mut cs: list[C<|3|>]` への `append`）。
     fn check_added(&mut self, st: &mut State, o: &Expr, kind: Kind, name: &str, args: &[Arg], at: Option<&Span>) {
-        let Some(Shape::Named { name: head, args: ts, .. }) = self.place_shape(st, o) else { return };
-        let Some(want) = ts.get(usize::from(head == "dict")).filter(|t| t.refined()).cloned() else { return };
+        let Some(want) = self.container_shape(st, o).and_then(|s| s.elem().filter(|t| t.refined()).cloned()) else { return };
         let what = format!("an element of `{}`", text(o));
-        // 足す要素を引数で 1 つ受けるもの・足さないもの。ほかは、まとめて足す（`extend` / `update` …）
+        // 足す要素を引数で 1 つ受けるもの・足さないもの。ほかは、まとめて足す（`update` …）
         let one = match (kind, name) {
             (Kind::List, "append") => 0,
-            (Kind::List, "insert") | (Kind::Bag, "setdefault") => 1,
+            (Kind::Bag, "setdefault") => 1,
             (_, "pop" | "sort" | "remove" | "clear" | "reverse" | "popitem" | "discard") => return,
-            (Kind::List, "extend") if args.len() == 1 => {
-                let whole = Shape::Named { name: "list".to_string(), args: vec![want], values: None, tags: Vec::new() };
-                self.check_fits(st, args[0].val, &whole, args[0].expr.anchor_span().or(at), &format!("the argument of `{}.extend`", text(o)));
-                return;
-            }
             _ => usize::MAX,
         };
         match args.get(one).filter(|a| !a.loose && a.name.is_none()) {
             Some(a) => self.check_fits(st, a.val, &want, a.expr.anchor_span().or(at), &what),
-            None => self.report(at, ProblemKind::Unproven { what: format!("{what} must have the declared value arguments"), got: format!("`{name}` adds them all at once") }),
+            None => self.report(at, ProblemKind::Unproven { what: format!("{what} must have the declared value arguments and tags"), got: format!("`{name}` adds them all at once") }),
         }
     }
 
@@ -1141,16 +1189,29 @@ impl<'a> Flow<'a> {
                     return;
                 }
                 let kind = self.info(o).kind;
+                // 一時値を通した書き込みは、どの宣言と照らすか分からない
+                if root_name(object).is_none() || self.loose_place(st, object) {
+                    if let Some(b) = self.breakable_place(st, object).filter(|b| b.breaks != Breaks::Length || matches!(index.as_ref(), Expr::Slice { .. })) {
+                        self.report(at, b.problem(format!("an assignment to `{}`", text(target))));
+                        return;
+                    }
+                }
                 if matches!(index.as_ref(), Expr::Slice { .. }) || matches!(kind, Kind::Bag | Kind::Unknown) {
                     // スライスへの代入は長さを変えうる。`dict` は鍵が増えうる
                     if kind != Kind::Unknown && self.place_shape(st, object).as_ref().is_some_and(is_sized_list) {
                         self.report(at, ProblemKind::Resize { place: text(object), op: "slice assignment".to_string() });
                     }
-                    if let (Some(want), Kind::Bag) = (&shape, kind) {
-                        self.check_fits(st, v, want, at, &format!("`{}`", text(target)));
+                    if !matches!(index.as_ref(), Expr::Slice { .. }) {
+                        if let Some(want) = &shape {
+                            self.check_fits(st, v, want, at, &format!("`{}`", text(target)));
+                        }
+                    } else if let Some(Shape::Named { args, .. }) = self.container_shape(st, object).filter(Shape::refined) {
+                        // 入れる要素の 1 つ 1 つが、宣言した要素の型に合うか
+                        let whole = Shape::Named { name: "list".to_string(), args, values: None, tags: Vec::new() };
+                        self.check_fits(st, v, &whole, at, &format!("`{}`", text(target)));
                     }
-                    let new = self.havoc(o, false);
-                    self.set_at(st, object, new, false);
+                    let new = self.havoc(o, Touch::All);
+                    self.set_at(st, object, new, Touch::All);
                     return;
                 }
             }
@@ -1161,10 +1222,10 @@ impl<'a> Flow<'a> {
         }
         let new = self.copy_of(v);
         if let Some(s) = shape {
-            self.info_mut(new).shape = Some(Rc::new(s));
+            self.declare_shape(new, &s);
         }
         self.terms.label(new, || text(target));
-        self.set_at(st, target, new, true);
+        self.set_at(st, target, new, Touch::SameLen);
     }
 }
 
@@ -1180,34 +1241,45 @@ struct Wanted<'w> {
 }
 
 /// 長さを書いたリストの型か。
-fn sized_list(t: &Ty) -> bool {
-    matches!(t, Ty::Named { name, values: Some(_), .. } if name == "list")
+pub(super) fn sized_list(t: &Ty) -> bool {
+    match t {
+        Ty::Named { name, values: Some(_), .. } => name == "list",
+        Ty::Tagged(t, _) => sized_list(t),
+        _ => false,
+    }
 }
 
 fn explicit_hint(func: &str) -> String {
     format!("write it explicitly: `{func}<|..|>(..)`")
 }
 
-/// 宣言した形 `declared` の変数を、型 `ty` の `mut` の仮引数に渡すと、宣言した値の引数を呼び先が崩せるか。
+/// 宣言した形 `declared` の場所を、形 `other` しか守らない書き換え（`mut` の仮引数に渡した先など）に任せると、何が崩れうるか。
 ///
-/// クラスの値の引数は変わらないので、変数そのものなら崩れない。要素なら、別の値の引数のインスタンスに替えられる。
-fn loses_values(declared: &Shape, ty: Option<&Ty>, top: bool) -> bool {
+/// クラスの値の引数は変わらないので、場所そのもの（`top`）なら崩れない。要素なら、別の値の引数のインスタンスに替えられる。
+fn loses(declared: &Shape, other: Option<&Shape>, top: bool) -> Option<Breaks> {
     match declared {
-        Shape::Any => false,
-        Shape::Union(ds) => ds.iter().any(|d| {
-            let t = match ty {
-                Some(Ty::Union(ts)) => ts.iter().find(|t| matches!((t, d), (Ty::Named { name: a, .. }, Shape::Named { name: b, .. }) if a == b)),
+        Shape::Any => None,
+        Shape::Union(ds) => ds.iter().find_map(|d| {
+            let t = match other {
+                Some(Shape::Union(ts)) => ts.iter().find(|t| t.same_head(d)),
                 t => t,
             };
-            loses_values(d, t, top)
+            loses(d, t, top)
         }),
-        Shape::Named { name, args, values, .. } => {
-            let (t_args, t_values) = match ty {
-                Some(Ty::Named { args, values, .. }) => (&args[..], values.is_some()),
-                _ => (&[][..], false),
+        Shape::Named { name, args, values, tags } => {
+            let (o_args, o_values, o_tags) = match other {
+                Some(Shape::Named { args, values, tags, .. }) => (&args[..], values.is_some(), &tags[..]),
+                _ => (&[][..], false, &[][..]),
             };
-            (values.is_some() && !t_values && (name == "list" || !top))
-                || args.iter().enumerate().any(|(i, a)| loses_values(a, t_args.get(i), false))
+            // 場所そのもののタグは、書き換えられない値にだけ付く（`decl.rs`）
+            if values.is_some() && !o_values && name == "list" && top {
+                return Some(Breaks::Length);
+            }
+            let replaced = !top && ((values.is_some() && !o_values) || tags.iter().any(|t| !o_tags.contains(t)));
+            // タプルの要素は付け替えられない
+            let inner = top && name == "tuple";
+            let lost = |(i, a): (usize, &Shape)| loses(a, o_args.get(i), inner);
+            if replaced { Some(Breaks::Elements) } else { args.iter().enumerate().find_map(lost) }
         }
     }
 }

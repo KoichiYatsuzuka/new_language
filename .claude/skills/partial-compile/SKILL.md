@@ -208,7 +208,8 @@ Entry point called by `main.rs` when `--compile` is given.
 Called by the parser/importer when a `.arc` file is found.
 
 1. Reads the file and parses it with `arc_format::parse` (refusals above).
-2. If it carries a DLL: inserts `(exports, NativePayload)` into `NATIVE_CACHE`.
+2. If it carries a DLL: inserts `(exports, NativePayload)` into `NATIVE_CACHE`. ⚠ Not when `--check-assume` / `AR_CHECK_ASSUME=1` is on:
+   the DLL was compiled without the checks, so every module runs in the VM.
 3. Returns `(module_name, source_text)` — the source is then parsed and type-checked normally.
 
 ### Thread-local cache
@@ -1661,6 +1662,7 @@ or:   eval left → if truthy, skip right → store result
 | Parameter defaults | `= ...` |
 | Template params | `[T, U: Constraint]` |
 | Access sections | `public:` / `private:` / `protected:` headers |
+| Dependent types (`<\|N: int\|>`, `{cond}`, `tag T by f`) | kept as written (the generated code sees them erased; dependent_types_plan.md 4-6) |
 
 Top-level variable declarations and executable statements are silently skipped (not visible from outside the module).
 

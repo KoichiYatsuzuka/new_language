@@ -27,7 +27,9 @@ pub(crate) enum Term {
     Field(ValueId, String),
     /// 真偽の値（真が 1、偽が 0）
     Bool(ValueId),
-    /// 値にタグが付いているか（付いているなら 1）
+    /// 型テスト `v is T` の答え
+    Is(ValueId, String),
+    /// 値にタグ（修飾名）の性質があるか（あるなら 1）。値の番号は、中身が同じ元の値（`Flow::root_of`）
     Tag(ValueId, String),
     /// `a // b`（切り捨て）
     Div(Poly, Poly),
@@ -61,10 +63,15 @@ impl Terms {
         Poly::atom(self.atom(t))
     }
 
+    /// もう作ってある記号。
+    pub(crate) fn known(&self, t: &Term) -> Option<Poly> {
+        self.ids.get(t).copied().map(Poly::atom)
+    }
+
     /// 記号の中に出てくる値と、入れ子の式の記号を渡す。
     pub(crate) fn parts(&self, a: Atom) -> (Option<ValueId>, Vec<Atom>) {
         match self.term(a) {
-            Term::Int(v) | Term::Len(v) | Term::Count(v) | Term::Field(v, _) | Term::Bool(v) | Term::Tag(v, _) => (Some(*v), Vec::new()),
+            Term::Int(v) | Term::Len(v) | Term::Count(v) | Term::Field(v, _) | Term::Bool(v) | Term::Is(v, _) | Term::Tag(v, _) => (Some(*v), Vec::new()),
             Term::Div(x, y) | Term::Mod(x, y) | Term::Min(x, y) | Term::Max(x, y) => (None, x.atoms().chain(y.atoms()).collect()),
         }
     }
@@ -155,7 +162,7 @@ impl Terms {
         Some(match self.term(a) {
             Term::Int(_) | Term::Field(..) => return None,
             Term::Len(_) | Term::Count(_) => Cond::Ge(me),
-            Term::Bool(_) | Term::Tag(..) => {
+            Term::Bool(_) | Term::Is(..) | Term::Tag(..) => {
                 Cond::And(vec![Cond::Ge(me.clone()), Cond::le(&me, &Poly::constant(1))])
             }
             Term::Min(x, y) => Cond::And(vec![
@@ -219,7 +226,7 @@ impl Terms {
             Term::Int(v) | Term::Count(v) | Term::Bool(v) => name(v),
             Term::Len(v) => format!("len({})", name(v)),
             Term::Field(v, n) => format!("{}.{n}", name(v)),
-            Term::Tag(v, t) => format!("{} is {t}", name(v)),
+            Term::Is(v, t) | Term::Tag(v, t) => format!("{} is {t}", name(v)),
             Term::Div(x, y) => format!("({}) // ({})", self.show(x), self.show(y)),
             Term::Mod(x, y) => format!("({}) % ({})", self.show(x), self.show(y)),
             Term::Min(x, y) => format!("min({}, {})", self.show(x), self.show(y)),

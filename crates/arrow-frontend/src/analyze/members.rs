@@ -5,6 +5,14 @@ use serde_json::{json, Map, Value};
 use crate::ast::{Expr, Param, Stmt};
 use crate::parser::editor_index::DefLoc;
 
+/// 値の引数の宣言（`<|N: int|>`）と前提条件（` {i < N}`）。hover の 1 行目に入れる。
+fn dep_json(dep: Option<&crate::dep_syntax::DepSig>) -> Value {
+    match dep {
+        Some(d) => json!([crate::dep_syntax::params_text(d), crate::dep_syntax::cond_text(d)]),
+        None => Value::Null,
+    }
+}
+
 /// `fn f(a: int, b: str) -> bool` からパラメータ表示を作る（signature help 用）。
 fn params_json(params: &[Param]) -> Value {
     Value::Array(
@@ -40,8 +48,18 @@ fn params_json(params: &[Param]) -> Value {
 pub(super) fn collect_members(stmts: &[Stmt], out: &mut Map<String, Value>) {
     for stmt in stmts {
         match stmt {
-            Stmt::ClassDef { name, body, bases, .. } => {
-                out.insert(name.clone(), members_of_body(body, bases));
+            Stmt::ClassDef { name, body, bases, dep, .. } => {
+                let mut members = members_of_body(body, bases);
+                // 値の引数は、インスタンスが持つ `let` の値（`p.N`）
+                if let (Some(items), Some(d)) = (members["members"].as_array_mut(), dep) {
+                    items.extend(d.values.iter().map(|v| {
+                        json!({
+                            "name": v.name, "kind": "field", "type": "int", "mutability": "let", "access": "public",
+                            "def": def_json(DefLoc::of_span(&v.span).as_ref()),
+                        })
+                    }));
+                }
+                out.insert(name.clone(), members);
                 collect_members(body, out);
             }
             Stmt::TraitDef { name, body, .. } => {
@@ -115,8 +133,9 @@ fn members_of_body(body: &[Stmt], bases: &[String]) -> Value {
             })),
             // trait の既定の実装を `Trait::name` の名前でも入れたもの（open_bugs.md #40）は `obj.name` で引けないので出さない
             Stmt::FnDef { name, .. } if name.contains("::") => {}
-            Stmt::FnDef { name, params, return_type, access, is_static, body, .. } => {
+            Stmt::FnDef { name, params, dep, return_type, access, is_static, body, .. } => {
                 items.push(json!({
+                    "dep": dep_json(dep.as_deref()),
                     "name": name,
                     "kind": if *is_static { "static_method" } else { "method" },
                     "type": return_type,
@@ -249,7 +268,8 @@ fn namespace_members(body: &[Stmt]) -> Vec<Value> {
     let mut items = Vec::new();
     for s in body {
         let mut v = match s {
-            Stmt::FnDef { name, params, return_type, body, .. } => json!({
+            Stmt::FnDef { name, params, dep, return_type, body, .. } => json!({
+                "dep": dep_json(dep.as_deref()),
                 "name": name, "kind": "function", "type": return_type,
                 "params": params_json(params), "access": "public", "doc": docstring(body),
             }),
@@ -272,6 +292,7 @@ fn namespace_members(body: &[Stmt]) -> Vec<Value> {
                 "name": name, "kind": "enum", "type": name, "access": "public",
                 "doc": doc.as_deref().map(crate::parser::editor_index::clean_docstring),
             }),
+            Stmt::TagDef { name, .. } => json!({ "name": name, "kind": "tag", "access": "public" }),
             Stmt::NewTypeDef { name, original } => json!({
                 "name": name, "kind": "new_type", "type": original, "access": "public",
             }),

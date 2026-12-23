@@ -13,6 +13,7 @@ use super::flow::{Flow, Frame, Names};
 use super::linear::{Atom, Cond, Poly};
 use super::state::{Open, State, VarDecl};
 use super::terms::{Term, ValueId};
+use super::ty::Shape;
 use super::value::{Info, Kind, Seq};
 use crate::ast::{Expr, FieldKind, Stmt};
 
@@ -30,6 +31,8 @@ enum Part {
     Len,
     /// クラスの値の引数
     Arg(String),
+    /// タグ（付いているなら 1）
+    Tag(String),
     Field(String, Box<Part>),
 }
 
@@ -108,6 +111,14 @@ impl<'a> Flow<'a> {
         let count = self.info(it).len.clone().filter(|_| steady);
         let known = count.is_some();
         let alias = (!mut_targets && !roots.is_empty()).then(|| Rc::new(roots.iter().map(|r| Rc::from(r.as_str())).collect()));
+        // 要素そのものなので、書き換えは元の宣言と照らす
+        let (mut shape, mut loose) = (None, false);
+        if !mut_targets && targets.len() == 1 && super::effects::root_name(iter).is_some() {
+            shape = self.container_shape(st, iter).and_then(|s| s.elem().cloned()).filter(Shape::breakable).map(Rc::new);
+            loose = shape.is_none() && self.loose_place(st, iter);
+        } else if !mut_targets {
+            loose = self.breaks_inside(st, &roots);
+        }
         let n = count.clone();
         self.run_loop(
             st,
@@ -129,7 +140,7 @@ impl<'a> Flow<'a> {
                         true => f.var(name, true),
                         false => {
                             let open = if open { Open::Contents } else { Open::Never };
-                            VarDecl { alias_of: alias.clone(), open, always, ..VarDecl::new(name, false) }
+                            VarDecl { alias_of: alias.clone(), open, always, loose, shape: shape.clone(), ..VarDecl::new(name, false) }
                         }
                     };
                     st.declare(decl, v);
@@ -366,6 +377,7 @@ impl<'a> Flow<'a> {
             Part::Int => self.info(v).int.clone(),
             Part::Len => self.info(v).len.clone(),
             Part::Arg(n) => self.info(v).args.get(n).cloned(),
+            Part::Tag(t) => self.tag_poly(v, t),
             Part::Field(n, p) => {
                 let f = self.field_of(v, n)?;
                 self.fetch(f, p)
@@ -381,6 +393,8 @@ impl<'a> Flow<'a> {
             Part::Arg(n) => {
                 self.info_mut(v).args.insert(n.clone(), p.clone());
             }
+            // 等式の形の条件は作らない（`candidates`）
+            Part::Tag(_) => {}
             Part::Field(n, inner) => {
                 if let Some(f) = self.field_of(v, n) {
                     self.store(f, inner, p);
@@ -391,6 +405,7 @@ impl<'a> Flow<'a> {
 
     fn measures(&mut self, entry: &State, head: &State, touched: &[usize]) -> Vec<Measure> {
         let mut out = Vec::new();
+        let mut numbers = 0;
         for &slot in touched {
             let v = head.slots[slot].val;
             let mut parts = vec![Part::Int, Part::Len];
@@ -410,13 +425,21 @@ impl<'a> Flow<'a> {
                     }
                 }
             }
+            // 入る時にタグを確かめてある変数
+            for t in self.tables.tags.keys() {
+                if let Some(entry) = self.tag_poly(entry.slots[slot].val, t) {
+                    let me = self.terms.poly(Term::Tag(self.root_of(v), t.clone()));
+                    out.extend(me.as_atom().map(|head| Measure { slot, part: Part::Tag(t.clone()), head, entry }));
+                }
+            }
             for part in parts {
-                if out.len() >= MAX_MEASURES {
-                    return out;
+                if numbers >= MAX_MEASURES {
+                    break;
                 }
                 let Some(at) = self.fetch(v, &part).and_then(|p| p.as_atom()) else { continue };
                 if let Some(entry) = self.fetch(entry.slots[slot].val, &part) {
                     out.push(Measure { slot, part, head: at, entry });
+                    numbers += 1;
                 }
             }
         }
@@ -429,7 +452,9 @@ impl<'a> Flow<'a> {
         let mut out = Vec::new();
         // 1 回ごとの増え方が決まらない量
         let mut loose: Vec<&Measure> = Vec::new();
-        for m in measures {
+        let (tags, measures): (Vec<&Measure>, Vec<&Measure>) = measures.iter().partition(|m| matches!(m.part, Part::Tag(_)));
+        out.extend(tags.iter().map(|m| Cond::eq(&Poly::atom(m.head), &Poly::constant(1))));
+        for m in measures.iter().copied() {
             let x = Poly::atom(m.head);
             let steps: Option<Vec<Poly>> = afters.iter().map(|a| a[&m.head].sub(&x)).collect();
             let steps = steps.unwrap_or_default();

@@ -13,9 +13,9 @@ use super::reach::{Reach, Unsettled};
 use super::sigs::{ClassInfo, FnInfo, Parts, Tables};
 use super::state::{Facts, Open, Owner, Slot, State, VarDecl};
 use super::terms::{Term, Terms, ValueId};
-use super::ty::{strip_values, Shape, Ty, TyCache};
-use super::value::{Info, Kind};
-use crate::ast::{BinOp, Expr, Stmt, TupleTarget};
+use super::ty::{Shape, Touch, Ty};
+use super::value::Info;
+use crate::ast::{BinOp, Expr, FieldKind, Stmt, TupleTarget};
 use crate::decl_names::DeclOrigin;
 use crate::token::Span;
 use crate::type_check::annotations::AstAnnotations;
@@ -42,6 +42,8 @@ pub(crate) enum ProblemKind {
     Core(Box<TypeErrorKind>),
     /// 条件が消える使い方。
     Lost { func: String, why: String },
+    /// タグの、書けない使い方・使えない宣言。
+    BadTag { tag: String, why: String },
 }
 
 #[derive(Debug, Clone)]
@@ -81,7 +83,8 @@ pub(super) struct Flow<'a> {
     pub(super) tables: &'a Tables,
     pub(super) terms: Terms,
     pub(super) vals: Vec<Info>,
-    pub(super) tys: TyCache,
+    /// 同じ数の値のうち、タグの事実を付ける 1 つ（`is_even(n + 1)` の `n + 1` と、後の `n + 1` は別の番号になる）
+    pub(super) same_int: HashMap<Poly, ValueId>,
     pub(super) problems: Vec<Problem>,
     /// 1 以上なら、条件を照らさない（ループの間も成り立つ条件を探す試し歩き）
     pub(super) quiet: u32,
@@ -107,6 +110,8 @@ pub(super) struct Flow<'a> {
     modules_done: HashSet<String>,
     /// 今の文の位置（位置を持たない式の問題はここを指す）
     stmt_pos: Option<Span>,
+    /// 今照らしている引数: タグが足りないときに出す、型の合わない引数のエラー
+    pub(super) passing: Option<TypeErrorKind>,
 }
 
 /// 1 つの関数の試し歩きで歩いてよい文の数。
@@ -121,7 +126,7 @@ impl<'a> Flow<'a> {
             tables,
             terms: Terms::default(),
             vals: Vec::new(),
-            tys: TyCache::default(),
+            same_int: HashMap::new(),
             problems: Vec::new(),
             quiet: 0,
             depth: 0,
@@ -135,6 +140,7 @@ impl<'a> Flow<'a> {
             top_fns: HashMap::new(),
             modules_done: HashSet::new(),
             stmt_pos: None,
+            passing: None,
         }
     }
 
@@ -165,7 +171,7 @@ impl<'a> Flow<'a> {
             }
             Verdict::Unknown => {
                 let (what, got) = what(self);
-                self.report(at, ProblemKind::Unproven { what, got });
+                self.report(at, ProblemKind::Unproven { what, got: format!("{got} (check it with `if` first)") });
             }
         }
     }
@@ -264,7 +270,7 @@ impl<'a> Flow<'a> {
         match t {
             Ty::Plain(_) => Shape::Any,
             Ty::Union(ts) => Shape::Union(ts.iter().map(|t| self.shape_of(t, env)).collect()),
-            // タグは 5-1 で足す
+            Ty::Tagged(t, tags) => self.shape_of(t, env).with_tags(tags),
             Ty::Intersection(ts) => ts.first().map_or(Shape::Any, |t| self.shape_of(t, env)),
             Ty::Named { name, args, values } => {
                 let values: Option<Vec<Option<Poly>>> =
@@ -286,15 +292,15 @@ impl<'a> Flow<'a> {
 
     /// クラスの宣言の中の型（フィールドの型）を、インスタンス `v` の値の引数で計算する。
     pub(super) fn shape_in_instance(&mut self, t: &Ty, v: ValueId) -> Shape {
-        if !t.has_values() {
-            // 中のクラスの名前だけ（要素の型）が要る
-            return self.shape_of(t, &Env::default());
-        }
         let info = self.info(v);
+        let module = info.class.as_ref().map(|c| Rc::clone(&c.module)).unwrap_or_default();
+        if !t.has_values() {
+            return self.shape_of(t, &Env { module, ..Env::default() });
+        }
         let env = Env {
             names: HashMap::from([(Rc::from("self"), v)]),
             values: info.args.iter().map(|(k, p)| (k.clone(), p.clone())).collect(),
-            module: info.class.as_ref().map(|c| Rc::clone(&c.module)).unwrap_or_default(),
+            module,
         };
         self.shape_of(t, &env)
     }
@@ -320,27 +326,15 @@ impl<'a> Flow<'a> {
         match want {
             Shape::Any => {}
             Shape::Union(ts) => {
-                // 値の型がどれか 1 つに決まるなら、それと照らす（`Option[list[int]<|N|>]` にリストを渡す）
-                let mut refined = ts.iter().filter(|t| t.refined());
-                if self.known_kind(v) {
-                    if let Some(t) = refined.find(|t| self.head_matches(v, t)) {
+                // 値がなりうるもの全部と照らす（`Option[list[int]<|N|>]` にリストを渡す）。どれでもないもの（`None` など）は、
+                // 型検査が見ている
+                for t in ts.iter().filter(|t| t.refined()) {
+                    if self.may_be(v, t) {
                         self.check_fits(st, v, t, at, what);
                     }
-                    return;
-                }
-                match self.info(v).shape.as_deref().cloned() {
-                    // 値がなりうるもの全部と照らす。どれでもないもの（`None` など）は、型検査が見ている
-                    Some(Shape::Union(have)) => {
-                        for t in refined {
-                            if let Some(h) = have.iter().find(|h| same_head(h, t)) {
-                                self.check_shape(st, h, t, at, what);
-                            }
-                        }
-                    }
-                    _ => refined.for_each(|t| self.check_shape(st, &Shape::Any, t, at, what)),
                 }
             }
-            Shape::Named { name, args, values, .. } => {
+            Shape::Named { name, args, values, tags } => {
                 if let Some(vs) = values {
                     if name == "list" {
                         self.need_len(v);
@@ -377,26 +371,67 @@ impl<'a> Flow<'a> {
                         }
                     }
                 }
+                // `Union` の値は、`want` に入りうるもの（`Union[Intersection[int, Even], str]` の `int`）だけを見る
+                let fits = |f: &Self, t: &str| match f.info(v).shape.as_deref() {
+                    Some(Shape::Union(hs)) => {
+                        let mut hs = hs.iter().filter(|h| f.may_fit(h, want)).peekable();
+                        hs.peek().is_some() && hs.all(|h| super::value::tagged(h, t))
+                    }
+                    _ => false,
+                };
+                let rest: Vec<&String> = tags.iter().filter(|t| !fits(self, t)).collect();
+                for t in rest {
+                    let c = self.tag_cond(v, t);
+                    self.demand_tag(st, &c, t, at, what);
+                }
             }
         }
     }
 
-    /// 値の種類（リスト・クラス）が形の頭と合うか。
-    pub(super) fn head_matches(&self, v: ValueId, t: &Shape) -> bool {
-        let Shape::Named { name, .. } = t else { return false };
-        match &self.info(v).class {
-            Some(c) => **name == *c.name,
-            None => name == "list" && self.info(v).len.is_some() && matches!(self.info(v).kind, Kind::List | Kind::Unknown),
+    /// タグ `tag` を照らす。関数の引数なら、型の合わない引数と同じエラーにする。
+    fn demand_tag(&mut self, st: &State, c: &Cond, tag: &str, at: Option<&Span>, what: &str) {
+        if self.holds(st, c) {
+            return;
         }
+        if let Some(k) = self.passing.clone() {
+            return self.report(at, ProblemKind::Core(Box::new(k)));
+        }
+        let (name, by) = self.tables.tags.get(tag).map_or((tag, ".."), |t| (&t.name, &t.by));
+        let what = format!("{what} must be `{name}`");
+        let got = format!("nothing here shows it (test it with `if {by}(x):`, or write `assume {name}`)");
+        self.report(at, ProblemKind::Unproven { what, got });
     }
 
     /// 形 `have` の値が `want` に合うか（値そのものが無いとき: 要素の型・`Option` の中身）。
     fn check_shape(&mut self, st: &State, have: &Shape, want: &Shape, at: Option<&Span>, what: &str) {
-        let Shape::Named { name, args, values, .. } = want else { return };
-        let (h_args, h_values) = match have {
-            Shape::Named { name: h, args, values, .. } if h == name => (args.clone(), values.clone()),
-            _ => (Vec::new(), None),
+        let (name, args, values, tags) = match (have, want) {
+            (_, Shape::Any) => return,
+            // なりうるもの全部と照らす
+            (Shape::Union(hs), _) => {
+                let hs: Vec<&Shape> = hs.iter().filter(|h| self.may_fit(h, want)).collect();
+                for h in hs {
+                    self.check_shape(st, h, want, at, what);
+                }
+                return;
+            }
+            (_, Shape::Union(ts)) => {
+                let ts: Vec<&Shape> = ts.iter().filter(|t| t.refined() && self.may_fit(have, t)).collect();
+                for t in ts {
+                    self.check_shape(st, have, t, at, what);
+                }
+                return;
+            }
+            (_, Shape::Named { name, args, values, tags }) => (name, args, values, tags),
         };
+        let (h_args, h_values, h_tags) = match have {
+            Shape::Named { name: h, args, values, tags } if h == name => (args.clone(), values.clone(), &tags[..]),
+            // 違う名前でも、タグは値そのものの性質
+            Shape::Named { tags, .. } => (Vec::new(), None, &tags[..]),
+            _ => (Vec::new(), None, &[][..]),
+        };
+        for t in tags.iter().filter(|t| !h_tags.contains(t)) {
+            self.demand_tag(st, &Cond::Opaque, t, at, what);
+        }
         if let Some(vs) = values {
             let names = match name == "list" {
                 true => vec!["length".to_string()],
@@ -538,11 +573,22 @@ impl<'a> Flow<'a> {
                 }
             }
         }
-        let shape = x.shape.filter(|s| y.shape.as_ref() == Some(s));
+        let shape = x.shape.zip(y.shape).map(|(s, t)| if s == t { s } else { Rc::new(s.join(&t)) }).filter(|s| **s != Shape::Any);
         let is_none = x.is_none && y.is_none;
+        let content = Some(self.root_of(a)).filter(|r| *r == self.root_of(b));
+        if content.is_none() {
+            // 片方の枝でだけ成り立つタグも、枝の条件と結び付けて残す
+            for t in self.tables.tags.keys() {
+                if let (Some(p), Some(q)) = (self.tag_poly(a, t), self.tag_poly(b, t)) {
+                    let me = self.terms.poly(Term::Tag(v, t.clone()));
+                    eq_a.push(Cond::eq(&me, &p));
+                    eq_b.push(Cond::eq(&me, &q));
+                }
+            }
+        }
         let info = self.info_mut(v);
         (info.int, info.len, info.cond, info.class) = (int, len, cond, class);
-        (info.args, info.fields, info.shape, info.is_none) = (args, fields, shape, is_none);
+        (info.args, info.fields, info.shape, info.is_none, info.content) = (args, fields, shape, is_none, content);
         v
     }
 
@@ -700,8 +746,7 @@ impl<'a> Flow<'a> {
                 self.check_fn(st, s, &info, None);
             }
             Stmt::FnDef { name, .. } => {
-                let mut tables = Tables::default();
-                let info = Rc::new(tables.fn_info(s, &self.module.clone(), None));
+                let info = Rc::new(self.tables.fn_info(s, &self.module.clone(), None));
                 let same = st.find(name).is_some_and(|i| st.slots[i].decl.func.is_some());
                 self.check_fn_uses(&info, 1 + usize::from(same), has_decorators(s), s.position());
                 let v = self.unknown();
@@ -743,7 +788,7 @@ impl<'a> Flow<'a> {
                 let inner = self.enter_scope(st, true);
                 self.nested_body(inner, stmts);
                 let names = self.reach.task_writes(&self.module, stmts);
-                self.scramble(st, &names, false);
+                self.scramble(st, &names, Touch::All);
             }
             Stmt::GenDef { body, params, .. } => {
                 let mut inner = self.enter_scope(st, true);
@@ -780,7 +825,12 @@ impl<'a> Flow<'a> {
             Stmt::Field { .. } | Stmt::Pass | Stmt::BreakPoint { .. } => {}
             // 展開の後には残らない
             Stmt::MetaFnDef { .. } | Stmt::Quote(_) | Stmt::MetaDecorated { .. } => {}
-            Stmt::TagDef { .. } => {}
+            Stmt::TagDef { name, span, .. } => {
+                let bad = self.tables.tag_in(&self.module, name).and_then(|(_, t)| self.tables.tag_test(t).err());
+                if let Some(why) = bad {
+                    self.report(Some(span), ProblemKind::BadTag { tag: name.clone(), why });
+                }
+            }
         }
         if self.reach.stmt_runs_python(s) {
             self.outer_call(st);
@@ -889,7 +939,7 @@ impl<'a> Flow<'a> {
     /// 注釈 `ann`（無ければ初期値の型）の値から届くものの種類。
     fn parts_of(&self, ann: Option<&str>, init: Option<&InferredType>) -> Option<Rc<Parts>> {
         match ann {
-            Some(a) => self.tables.parts(&self.module, &InferredType::from_ann(&strip_values(a))?),
+            Some(a) => self.tables.parts(&self.module, &InferredType::from_ann(&self.tables.core_ann(&self.module, a))?),
             None => self.tables.parts(&self.module, init?),
         }
     }
@@ -902,10 +952,9 @@ impl<'a> Flow<'a> {
         }
         let module = Rc::clone(&self.module);
         if let Some(a) = ann {
-            let ty = self.tys.get(a);
-            if ty.has_values() {
+            if let Some(ty) = self.tables.refined_ty(&module, a) {
                 let env = self.local_env(st, false);
-                self.check_ann(&ty, None, &Place { env: &env, params: &[], in_type: true });
+                self.check_ann(&ty, None, &Place { env: &env, params: &[], in_type: true }, mutable);
                 let shape = self.shape_of(&ty, &env);
                 self.check_fits(st, v, &shape, e.anchor_span(), &format!("`{name}`"));
                 decl.shape = Some(Rc::new(shape));
@@ -913,8 +962,8 @@ impl<'a> Flow<'a> {
         }
         let v = if mutable { self.copy_of(v) } else { v };
         if let Some(a) = ann {
-            if decl.shape.is_some() {
-                self.info_mut(v).shape = decl.shape.clone();
+            if let Some(s) = decl.shape.clone() {
+                self.declare_shape(v, &s);
             }
             self.typed_by_ann(v, a, &module);
         }
@@ -1034,7 +1083,7 @@ impl<'a> Flow<'a> {
             d.owner = if d.owner == Owner::Here { Owner::Outer } else { d.owner };
             d.always |= self.reach.outer_implicit();
             out.slots[i].decl = Rc::new(d);
-            let v = if bound { self.havoc(out.slots[i].val, false) } else { self.unknown() };
+            let v = if bound { self.havoc(out.slots[i].val, Touch::All) } else { self.unknown() };
             self.apply_declared(&out, i, v);
             out.slots[i].val = v;
         }
@@ -1124,11 +1173,11 @@ impl<'a> Flow<'a> {
             if let Some(len) = self.info(*v).len.clone() {
                 st.assume(Cond::Ge(len));
             }
-            let mut shape = p.ty.as_deref().filter(|t| t.has_values()).and(self.info(*v).shape.clone());
+            let mut shape = p.ty.as_deref().filter(|t| t.refined()).and(self.info(*v).shape.clone());
             let name = if p.variadic { "local::args" } else { &*p.name };
             if &*p.name == "self" && self.info(*v).class.as_ref().is_some_and(|c| !c.values.is_empty()) {
                 // `self` は付け替えられないので、値の引数は変わらない
-                shape = shape.or_else(|| Some(Rc::new(self.describe(*v))));
+                shape = shape.or_else(|| Some(Rc::new(self.describe(&st, *v))));
             }
             let mut decl = VarDecl { shape, ..VarDecl::new(name, p.mutable) };
             if p.mutable {
@@ -1192,7 +1241,7 @@ impl<'a> Flow<'a> {
         for m in body {
             let Stmt::Field { name, .. } = m else { continue };
             if let Some(f) = ci.fields.get(name) {
-                self.check_ann(&f.ty, m.position(), &Place { env: &env, params: &[], in_type: true });
+                self.check_ann(&f.ty, m.position(), &Place { env: &env, params: &[], in_type: true }, matches!(f.kind, FieldKind::Mut));
             }
         }
     }
@@ -1269,10 +1318,6 @@ pub(super) fn is_sized_list(s: &Shape) -> bool {
 /// 関数の定義に `@装飾子` が付いているか。
 fn has_decorators(def: &Stmt) -> bool {
     matches!(def, Stmt::FnDef { decorators, .. } if !decorators.is_empty())
-}
-
-fn same_head(a: &Shape, b: &Shape) -> bool {
-    matches!((a, b), (Shape::Named { name: x, .. }, Shape::Named { name: y, .. }) if x == y)
 }
 
 /// 名前の集まり。

@@ -3,11 +3,13 @@
 // 鍵は型レジストリと同じ修飾名（メインのプログラムは素の名前、モジュール `a.b` の `f` は `a.b.f`）。レジストリのシグネチャ
 // （`FnSig`）は `<| |>` を消した型しか持たないので、構文木から別に集める。
 
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::build::{mentions, solve_for, At};
-use super::ty::{strip_values, Ty, TyCache};
+use super::ty::{strip_values, TagRef, Ty, TyCache};
 use crate::ast::{BinOp, Expr, FieldKind, Param, Stmt, UnaryOp};
 use crate::dep_syntax::DepSig;
 use crate::type_check::types::InferredType;
@@ -48,20 +50,38 @@ pub(crate) struct FnInfo {
     pub(crate) stores: Option<Vec<(String, String)>>,
     /// パーサがフィールドから自動で作った `__init__`
     pub(crate) generated: bool,
+    /// 型引数を取る（テンプレート）
+    pub(crate) generic: bool,
+}
+
+/// タグの宣言 `tag Sorted by is_sorted`。
+#[derive(Debug)]
+pub(crate) struct TagInfo {
+    /// 書いた名前（モジュールの名前は付けない）
+    pub(crate) name: String,
+    /// 確かめる関数の、書いた名前
+    pub(crate) by: String,
+    pub(crate) module: Rc<str>,
 }
 
 impl FnInfo {
-    /// 呼ぶ側が照らすものを持つか（値の引数・前提条件・型の `<| |>`）。
+    /// 呼び出しで照らすもの・結果に付けるものを持つか（値の引数・前提条件・型の `<| |>` とタグ）。
     pub(crate) fn refined(&self) -> bool {
         !self.values.is_empty()
             || !self.conds.is_empty()
-            || self.ret.as_deref().is_some_and(Ty::has_values)
-            || self.params.iter().any(|p| p.ty.as_deref().is_some_and(Ty::has_values))
+            || self.ret.as_deref().is_some_and(Ty::refined)
+            || self.params.iter().any(|p| p.ty.as_deref().is_some_and(Ty::refined))
     }
 
-    /// 呼ぶ側が示すもの（前提条件・値の引数・仮引数の型の `<| |>`）を持つか。結果の型だけの `<| |>` は含まない。
+    /// 呼ぶ側が示すもの（前提条件・値の引数・仮引数の型の `<| |>` とタグ）を持つか。結果の型だけのものは含まない。
     pub(crate) fn demanding(&self) -> bool {
-        !self.values.is_empty() || !self.conds.is_empty() || self.params.iter().any(|p| p.ty.as_deref().is_some_and(Ty::has_values))
+        !self.values.is_empty() || !self.conds.is_empty() || self.params.iter().any(|p| p.ty.as_deref().is_some_and(Ty::refined))
+    }
+
+    /// 書いた呼び出しでしか使えないか（関数の値・`@装飾子`・オーバーロードにできない・2 節の後半）。結果のタグだけなら、値を通して
+    /// 呼んでもタグが付かないだけなので、値にしてよい。
+    pub(crate) fn pinned(&self) -> bool {
+        self.demanding() || self.ret.as_deref().is_some_and(Ty::has_values)
     }
 }
 
@@ -113,10 +133,22 @@ pub(crate) struct Tables {
     pub(crate) globals: HashMap<String, (Rc<str>, Rc<Ty>)>,
     /// モジュールごとの、最上位の名前の引き方
     scopes: HashMap<String, Scope>,
-    modules_seen: HashSet<String>,
-    pub(crate) tys: TyCache,
+    /// タグ（修飾名）
+    pub(crate) tags: HashMap<String, TagInfo>,
+    /// 型の文字列を読んだ結果
+    tys: RefCell<TyCache>,
     /// 外部言語のモジュールを取り込んでいる。そのオブジェクトのメソッドは、名前だけでは見分けられない
     pub(crate) foreign: bool,
+}
+
+/// 実行時に確かめるもの（[`Tables::runtime_checks`]）。
+pub(super) struct Checks {
+    /// 実行時に読める値（`len(a)`・`q.L`）と、それが等しいはずの式
+    pub(super) values: Vec<(Expr, Expr)>,
+    /// 値と、付いているはずのタグ
+    pub(super) tags: Vec<(Expr, TagRef)>,
+    /// 全部読めたか（要素の型・`Option` の中は読めない）
+    pub(super) all: bool,
 }
 
 /// 値から届く、書き換えられるものの種類（`list` / `dict` / `set` / クラスの名前）。
@@ -208,11 +240,25 @@ fn computable(e: &Expr, known: &dyn Fn(&str) -> bool) -> bool {
     }
 }
 
+/// 取り込む Arrow のモジュールの名前と本体を、1 度ずつ `f` に渡す。
+fn for_each_module(stmts: &[Stmt], seen: &mut HashSet<String>, f: &mut dyn FnMut(&str, &[Stmt], &mut HashSet<String>)) {
+    for st in stmts {
+        if let Stmt::Import { module: path, body, lang, .. } | Stmt::FromImport { module: path, body, lang, .. } = st {
+            let key = path.join(".");
+            if crate::module_path::is_arrow_source_lang(lang) && !key.is_empty() && seen.insert(key.clone()) {
+                f(&key, body, seen);
+            }
+        }
+    }
+}
+
 impl Tables {
     /// プログラム（とそこから取り込むモジュール）の最上位の宣言を集める。
     pub(crate) fn collect(stmts: &[Stmt]) -> Self {
         let mut t = Tables::default();
-        t.collect_module("", stmts);
+        // 型の中の名前がタグかどうかは、全部のモジュールのタグを集めてから分かる
+        t.collect_names("", stmts, &mut HashSet::new());
+        t.collect_module("", stmts, &mut HashSet::new());
         t.drop_unusable_inits();
         t
     }
@@ -235,7 +281,7 @@ impl Tables {
         }
     }
 
-    fn collect_module(&mut self, module: &str, stmts: &[Stmt]) {
+    fn collect_names(&mut self, module: &str, stmts: &[Stmt], seen: &mut HashSet<String>) {
         let mut scope = Scope::default();
         for st in stmts {
             match st {
@@ -250,10 +296,18 @@ impl Tables {
                 Stmt::FnDef { name, .. } | Stmt::ClassDef { name, .. } => {
                     scope.names.insert(name.clone(), qualify(module, name));
                 }
+                Stmt::TagDef { name, by, .. } => {
+                    scope.names.insert(name.clone(), qualify(module, name));
+                    self.tags.insert(qualify(module, name), TagInfo { name: name.clone(), by: by.clone(), module: Rc::from(module) });
+                }
                 _ => {}
             }
         }
         self.scopes.insert(module.to_string(), scope);
+        for_each_module(stmts, seen, &mut |key, body, seen| self.collect_names(key, body, seen));
+    }
+
+    fn collect_module(&mut self, module: &str, stmts: &[Stmt], seen: &mut HashSet<String>) {
         let module: Rc<str> = Rc::from(module);
         for st in stmts {
             match st {
@@ -269,8 +323,7 @@ impl Tables {
                     if let Some(k) = int_literal(e).filter(|_| !matches!(st, Stmt::Mut(..))) {
                         self.consts.insert(qualify(&module, name), k);
                     }
-                    if let Some(a) = ann.as_ref().filter(|a| a.contains("<|")) {
-                        let ty = self.tys.get(a);
+                    if let Some(ty) = ann.as_ref().and_then(|a| self.refined_ty(&module, a)) {
                         self.globals.insert(qualify(&module, name), (Rc::clone(&module), ty));
                     }
                 }
@@ -278,15 +331,100 @@ impl Tables {
                 Stmt::Import { lang, .. } | Stmt::FromImport { lang, .. } if !crate::module_path::is_arrow_source_lang(lang) => {
                     self.foreign = true;
                 }
-                Stmt::Import { module: path, body, .. } | Stmt::FromImport { module: path, body, .. } => {
-                    let key = path.join(".");
-                    if !key.is_empty() && self.modules_seen.insert(key.clone()) {
-                        self.collect_module(&key, body);
-                    }
-                }
                 _ => {}
             }
         }
+        for_each_module(stmts, seen, &mut |key, body, seen| self.collect_module(key, body, seen));
+    }
+
+    // ── 型の文字列 ──────────────────────────────────────────────────────────────
+
+    /// モジュール `module` に書いた型注釈の構造。
+    pub(crate) fn ty(&self, module: &str, ann: &str) -> Rc<Ty> {
+        if self.tags.is_empty() {
+            return self.tys.borrow_mut().get(ann);
+        }
+        // 同じ綴りでも、モジュールが違えば別のタグでありうる
+        let written = self.tys.borrow_mut().get(ann);
+        let key = format!("{module}\n{ann}");
+        if let Some(t) = self.tys.borrow().known(&key) {
+            return t;
+        }
+        let t = written.with_tags(&|n| Some(self.resolve_in(module, n)).filter(|q| self.tags.contains_key(q)));
+        self.tys.borrow_mut().put(key, t)
+    }
+
+    /// 照らすもの（値の引数・タグ）を持つ型注釈なら、その構造。
+    pub(crate) fn refined_ty(&self, module: &str, ann: &str) -> Option<Rc<Ty>> {
+        (ann.contains("<|") || !self.tags.is_empty()).then(|| self.ty(module, ann)).filter(|t| t.refined())
+    }
+
+    /// 型検査が見る型注釈（`<| |>` とタグを消したもの）。
+    pub(crate) fn core_ann<'s>(&self, module: &str, ann: &'s str) -> Cow<'s, str> {
+        match self.tags.is_empty() {
+            true => strip_values(ann),
+            false => match self.ty(module, ann) {
+                t if t.first_tag().is_some() => Cow::Owned(t.head()),
+                _ => strip_values(ann),
+            },
+        }
+    }
+
+    // ── タグ ────────────────────────────────────────────────────────────────────
+
+    /// モジュール `module` の中で `written` と書いたタグ（修飾名と宣言）。
+    pub(crate) fn tag_in(&self, module: &str, written: &str) -> Option<(String, &TagInfo)> {
+        if self.tags.is_empty() {
+            return None;
+        }
+        let q = self.resolve_in(module, written);
+        self.tags.get(&q).map(|t| (q, t))
+    }
+
+    /// タグを確かめる関数。使えないものなら、その理由。
+    pub(crate) fn tag_test(&self, t: &TagInfo) -> Result<&Rc<FnInfo>, String> {
+        let by = &t.by;
+        let q = self.resolve_in(&t.module, by);
+        let f = match self.fns.get(&q).map(|fs| &fs[..]) {
+            Some([f]) => f,
+            Some(_) => return Err(format!("`{by}` is overloaded; the test of a tag must be a single function")),
+            None => return Err(format!("`{by}` is not a top-level `fn` of an Arrow module")),
+        };
+        let one = matches!(&f.params[..], [p] if !p.mutable && !p.variadic);
+        if !one || f.ret_ann.as_deref() != Some("bool") {
+            return Err(format!("`{by}` must take one `let` parameter and return `bool`"));
+        }
+        if f.generic || f.refined() {
+            return Err(format!("`{by}` must be a plain function (no type parameters, value parameters, precondition or tags)"));
+        }
+        // 確認用の入口（`super::lower`）は、タグのモジュールの中で同じ型を書く
+        let of = f.params[0].ann.as_deref().unwrap_or_default();
+        if let Some(n) = self.other_type_names(of, &f.module, &t.module) {
+            return Err(format!("`{by}` takes `{of}`, but `{n}` is not the same type in this module; import it, or declare the tag next to `{by}`"));
+        }
+        Ok(f)
+    }
+
+    /// 型 `ann` の中の名前のうち、モジュール `from` と `to` で違うものを指すもの。
+    fn other_type_names(&self, ann: &str, from: &str, to: &str) -> Option<String> {
+        let words = ann.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).filter(|w| !w.is_empty());
+        let declared = |m: &str, w: &str| {
+            let head = w.split('.').next().unwrap_or(w);
+            self.scopes.get(m).is_some_and(|s| s.names.contains_key(head) || s.modules.contains_key(head))
+        };
+        words
+            .filter(|_| from != to)
+            .filter(|w| declared(from, w) || declared(to, w))
+            .find(|w| self.resolve_in(from, w) != self.resolve_in(to, w))
+            .map(str::to_string)
+    }
+
+    /// 関数 `f` が確かめるタグの修飾名。
+    pub(crate) fn tested_by(&self, f: &Rc<FnInfo>) -> Vec<&str> {
+        let tests = |t: &TagInfo| self.tag_test(t).is_ok_and(|g| Rc::ptr_eq(f, g));
+        let mut out: Vec<&str> = self.tags.iter().filter(|(_, t)| tests(t)).map(|(q, _)| q.as_str()).collect();
+        out.sort_unstable();
+        out
     }
 
     /// 修飾名 `q` が、Arrow のモジュールのものでないか（外部言語のモジュールの宣言は、表に載せない）。
@@ -323,7 +461,7 @@ impl Tables {
                 let mutable = |f: &&FieldInfo| !matches!(f.kind, FieldKind::Let | FieldKind::Const);
                 !out.insert(c.name.to_string())
                     || c.fields.values().filter(mutable).all(|f| {
-                        InferredType::from_ann(&strip_values(&f.ann)).is_some_and(|t| self.add_parts(&c.module, &t, out))
+                        InferredType::from_ann(&self.core_ann(&c.module, &f.ann)).is_some_and(|t| self.add_parts(&c.module, &t, out))
                     })
             }
             _ => false,
@@ -362,7 +500,7 @@ impl Tables {
                 _ => return qualify(&module, &word),
             };
             // いちばん長いモジュールの名前で、続きを引く
-            let split = next.match_indices('.').map(|(i, _)| i).filter(|i| self.scopes.contains_key(&next[..*i])).last();
+            let split = next.match_indices('.').map(|(i, _)| i).filter(|i| self.scopes.contains_key(&next[..*i])).next_back();
             let Some(i) = split else { return next };
             let (m, w) = (next[..i].to_string(), next[i + 1..].to_string());
             if m == module && w == word {
@@ -380,55 +518,58 @@ impl Tables {
 
     // ── 値の引数を実行時に求める式 ──────────────────────────────────────────────
 
-    /// 仮引数の型と前提条件が言う「実行時に読める値（`len(a)`・`q.L`）= 書いた式」の組。
-    /// 2 つ目は、読めない `<| |>`（要素の型・`Option` の中）があるか。
-    pub(super) fn runtime_pairs(&self, f: &FnInfo, at: &At) -> (Vec<(Expr, Expr)>, bool) {
-        let mut out = Vec::new();
-        let mut hidden = false;
+    /// 仮引数の型が求めること。
+    pub(super) fn runtime_checks(&self, f: &FnInfo, at: &At) -> Checks {
+        let mut out = Checks { values: Vec::new(), tags: Vec::new(), all: true };
         for p in &f.params {
-            if let Some(t) = p.ty.as_deref().filter(|t| t.has_values()) {
-                if p.variadic || !self.pairs_of(t, at.ident(&p.name), &f.module, at, &mut out) {
-                    hidden = true;
+            if let Some(t) = p.ty.as_deref().filter(|t| t.refined()) {
+                match p.variadic {
+                    true => out.all = false,
+                    false => self.add_checks(t, at.ident(&p.name), &f.module, at, &mut out),
                 }
             }
         }
-        (out, hidden)
+        out
     }
 
-    /// 値の式 `path` が型 `t` のものだと言うために確かめる組と、全部読めるか（[`Self::runtime_pairs`]）。
-    pub(super) fn value_pairs(&self, t: &Ty, path: Expr, module: &str, at: &At) -> (Vec<(Expr, Expr)>, bool) {
-        let mut out = Vec::new();
-        let all = self.pairs_of(t, path, module, at, &mut out);
-        (out, all)
+    /// 値の式 `path` が型 `t` のものだと言うために確かめること（[`Self::runtime_checks`]）。
+    pub(super) fn value_checks(&self, t: &Ty, path: Expr, module: &str, at: &At) -> Checks {
+        let mut out = Checks { values: Vec::new(), tags: Vec::new(), all: true };
+        self.add_checks(t, path, module, at, &mut out);
+        out
     }
 
-    /// 全部読めたら真。
-    fn pairs_of(&self, t: &Ty, path: Expr, module: &str, at: &At, out: &mut Vec<(Expr, Expr)>) -> bool {
+    fn add_checks(&self, t: &Ty, path: Expr, module: &str, at: &At, out: &mut Checks) {
         match t {
-            Ty::Plain(_) => !t.has_values(),
-            Ty::Intersection(ts) => ts.iter().fold(true, |all, t| self.pairs_of(t, at.copy(&path), module, at, out) && all),
-            Ty::Union(_) => !t.has_values(),
+            Ty::Plain(_) | Ty::Union(_) => out.all &= !t.refined(),
+            Ty::Intersection(ts) => ts.iter().for_each(|t| self.add_checks(t, at.copy(&path), module, at, out)),
+            Ty::Tagged(t, tags) => {
+                // 長さなどを先に確かめる
+                self.add_checks(t, at.copy(&path), module, at, out);
+                out.tags.extend(tags.iter().map(|g| (at.copy(&path), g.clone())));
+            }
             Ty::Named { name, args, values } => {
                 if let Some(vs) = values {
                     if name == "list" {
-                        out.extend(vs.first().map(|e| (at.len(at.copy(&path)), e.clone())));
+                        out.values.extend(vs.first().map(|e| (at.len(at.copy(&path)), e.clone())));
                     } else if let Some(c) = self.class_in(module, &t.head()) {
-                        out.extend(c.values.iter().zip(vs).map(|(n, e)| (at.attr(at.copy(&path), n), e.clone())));
+                        out.values.extend(c.values.iter().zip(vs).map(|(n, e)| (at.attr(at.copy(&path), n), e.clone())));
                     }
                 }
-                if name == "tuple" {
-                    return args.iter().enumerate().fold(true, |all, (i, t)| {
-                        !t.has_values() || (self.pairs_of(t, at.index(at.copy(&path), i), module, at, out) && all)
-                    });
+                if name != "tuple" {
+                    out.all &= !args.iter().any(Ty::refined);
+                    return;
                 }
-                !args.iter().any(Ty::has_values)
+                for (i, t) in args.iter().enumerate().filter(|(_, t)| t.refined()) {
+                    self.add_checks(t, at.index(at.copy(&path), i), module, at, out);
+                }
             }
         }
     }
 
     /// 値の引数 `names` のうち、引数から計算できるものと、その式。後のものは前のものを使ってよい。
     pub(super) fn definitions(&self, f: &FnInfo, names: &[String], at: &At) -> Vec<(String, Expr)> {
-        let mut pairs = self.runtime_pairs(f, at).0;
+        let mut pairs = self.runtime_checks(f, at).values;
         // `{n == N}`: 前提条件が値の引数を決める
         for c in &f.conds {
             if let Expr::BinOp { op: BinOp::Eq, left, right, .. } = c {
@@ -473,43 +614,44 @@ impl Tables {
     }
 
     /// 関数の定義（[`Stmt::FnDef`]）のシグネチャ。
-    pub(crate) fn fn_info(&mut self, def: &Stmt, module: &Rc<str>, class: Option<&str>) -> FnInfo {
-        let Stmt::FnDef { name, params, return_type, is_static, body, dep, src, .. } = def else {
+    pub(crate) fn fn_info(&self, def: &Stmt, module: &Rc<str>, class: Option<&str>) -> FnInfo {
+        let Stmt::FnDef { name, params, return_type, is_static, body, dep, src, template_params, .. } = def else {
             unreachable!("fn_info is called with a function definition");
         };
         let short = class.map(|c| c.rsplit('.').next().unwrap_or(c));
         FnInfo {
             shown: short.map_or_else(|| name.clone(), |c| format!("{c}.{name}")),
             name: name.clone(),
-            params: params.iter().map(|p| self.param_info(p, short)).collect(),
+            params: params.iter().map(|p| self.param_info(p, module, short)).collect(),
             values: value_names(dep),
             conds: dep.as_ref().and_then(|d| d.cond.as_ref()).map(conjuncts).unwrap_or_default(),
-            ret: return_type.as_ref().map(|t| self.ty_in(t, short)),
+            ret: return_type.as_ref().map(|t| self.ty_in(t, module, short)),
             ret_ann: return_type.clone(),
             class: class.map(str::to_string),
             is_static: *is_static,
             module: Rc::clone(module),
             stores: if name == "__init__" { field_stores(body) } else { None },
             generated: name == "__init__" && src.is_none(),
+            generic: !template_params.is_empty(),
         }
     }
 
     /// 型注釈。クラスの中なら、`Self` をクラスの名前（`class`）で読む。
-    fn ty_in(&mut self, ann: &str, class: Option<&str>) -> Rc<Ty> {
-        let t = self.tys.get(ann);
+    fn ty_in(&self, ann: &str, module: &str, class: Option<&str>) -> Rc<Ty> {
+        let t = self.ty(module, ann);
         match class.filter(|_| ann.contains("Self")) {
             Some(c) => Rc::new(t.with_self(c)),
             None => t,
         }
     }
 
-    fn param_info(&mut self, p: &Param, class: Option<&str>) -> ParamInfo {
+    fn param_info(&self, p: &Param, module: &str, class: Option<&str>) -> ParamInfo {
         ParamInfo {
             name: Rc::from(p.name.as_str()),
             mutable: p.mutable,
             variadic: p.variadic,
             ann: p.type_ann.clone(),
-            ty: p.type_ann.as_ref().map(|t| self.ty_in(t, class)),
+            ty: p.type_ann.as_ref().map(|t| self.ty_in(t, module, class)),
             default: p.default.clone(),
         }
     }
@@ -526,7 +668,7 @@ impl Tables {
                     if let (FieldKind::Const, Some(k)) = (kind, default.as_ref().and_then(int_literal)) {
                         self.consts.insert(format!("{qualified}.{name}"), k);
                     }
-                    let ty = self.ty_in(type_ann, Some(name_of_class));
+                    let ty = self.ty_in(type_ann, module, Some(name_of_class));
                     fields.insert(name.clone(), FieldInfo { kind: kind.clone(), ann: type_ann.clone(), ty });
                 }
                 Stmt::FnDef { name, body, .. } => {

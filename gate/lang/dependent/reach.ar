@@ -143,3 +143,25 @@ fn closures() -> int:
         return a * 10 + small(n)
     return 0
 check_eq(closures(), 34, "closures")
+
+# ── 利用者のコードを走らせない型を作っても残る（例外・`new_type`・`dict`・`Ok` / `Err`）
+new_type Meter: float
+
+fn checked(let xs: list[int]) -> float:
+    if len(xs) > 100:
+        raise ValueError("too long")
+    let d = dict({1: 2.5})
+    let half: float = Meter(0.5)
+    let bad: Result[int, str] = Err("slow")
+    let r: Result[int, str] = Ok(len(xs))
+    if r.is_OK() and bad.is_ERR():
+        return d[1] + half
+    return 0.0
+
+fn raising(mut xs: list[int]) -> float:
+    if len(xs) == 3:
+        let f = checked(xs)
+        return f + at3(xs)
+    return 0.0
+mut rs = [1, 2, 4]
+check_eq(raising(rs), 7.0, "constructors of built-in types")

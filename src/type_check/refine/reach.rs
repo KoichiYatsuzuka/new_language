@@ -19,17 +19,17 @@
 //
 // ⚠ 別のスレッドが同時に書き換えること（`mut` を共有したタスクを待たずに読む）は、データ競合なので扱わない。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::effects::{is_builtin, root_name, MUTATING_BUILTINS, YIELDS};
+use super::effects::{is_builtin, root_name, Breaks, MUTATING_BUILTINS, YIELDS};
 use super::eval::{dotted, template_spelling};
 use super::flow::Names;
 use super::sigs::{qualify, ClassInfo, FnInfo, Tables};
 use super::state::Open;
 use super::ty::{strip_values, Ty};
 use crate::ast::{CallArg, Expr, FieldKind, Param, SeqEntry, Stmt, UnaryOp};
-use crate::decl_names::each_declared_name;
+use crate::decl_names::{each_declared_name, DeclOrigin};
 use crate::dep_syntax::DepExpr;
 use crate::expr_walk::{self, SubPart};
 use crate::stmt_walk::{self, StmtPart};
@@ -76,8 +76,8 @@ struct Effect {
     outer: bool,
     /// 引数に無いもの（の中身）を、写さずに返しうるか
     gives: bool,
-    /// 長さを宣言した、引数に無いもの（の中身）を返しうるなら、その名前
-    sized: Option<String>,
+    /// 書き換えで崩れうる条件（リストの長さ・要素の値の引数やタグ）を宣言した、引数に無いもの（の中身）を返しうるなら、その名前
+    breaks: Option<(Breaks, String)>,
     /// 仮引数 → 呼び先の仮引数（どれか分からなければ `None`）
     hands: Vec<(usize, Key, Option<usize>)>,
     calls: Vec<Key>,
@@ -170,10 +170,14 @@ pub(super) struct Reach<'a> {
     tables: &'a Tables,
     ann: &'a AstAnnotations,
     effects: HashMap<Key, Effect>,
-    /// 型に `<| |>` を書いた変数・仮引数の名前
-    sized_names: Names,
+    /// 書き換えで崩れうる条件を型に書いた変数・仮引数の名前
+    breakable_names: HashMap<String, Breaks>,
     /// Python のものが入りうる変数の名前
     python_names: Names,
+    /// 関数の値が入りうる変数・仮引数（モジュールと名前）。関数や組み込みと同じ名前かもしれない
+    fn_vars: HashSet<(String, String)>,
+    /// 入れ子の関数（モジュールと名前）
+    nested: HashSet<(String, String)>,
     /// `Effect::gives` を求め終えたか
     given: bool,
 }
@@ -185,6 +189,8 @@ fn inert(t: &T) -> bool {
         T::Function { .. } | T::TypeVal | T::TypeValOf(_) | T::Ptr(_) | T::Namespace(..) => true,
         T::PyList(_) | T::PyDict(..) | T::PySet(_) => true,
         T::Tuple(ts) | T::Union(ts) => ts.iter().all(inert),
+        // タグの付いた数（`Intersection[int, Even]`）
+        T::Intersection(ts) => ts.iter().any(inert),
         _ => false,
     }
 }
@@ -200,9 +206,21 @@ fn flat(t: &T) -> bool {
 
 /// 組み込みの値の型か（メソッドは組み込みのものだけ）。
 fn builtin_value(t: &T) -> bool {
+    let collection = matches!(
+        t,
+        T::List | T::ListOf(_) | T::FixedList | T::FixedListOf(_) | T::ListLike | T::ListLikeOf(_)
+            | T::Set | T::SetOf(_) | T::FrozenSet | T::FrozenSetOf(_) | T::Dict | T::DictOf(..) | T::Tuple(_)
+    );
+    let file = matches!(t, T::NamedInstance(n) if n == "FileObject");
+    collection || file || matches!(t, T::Int | T::UInt | T::Float | T::Complex | T::Str | T::Bytes | T::Bool | T::None | T::Result(..))
+}
+
+/// 関数の値（と `__call__` を持つもの）が入っていない、組み込みの値か。
+fn fn_free(t: &T) -> bool {
     match t {
-        T::List | T::ListOf(_) | T::FixedList | T::FixedListOf(_) | T::ListLike | T::ListLikeOf(_) => true,
-        T::Set | T::SetOf(_) | T::FrozenSet | T::FrozenSetOf(_) | T::Dict | T::DictOf(..) | T::Tuple(_) => true,
+        T::ListOf(e) | T::FixedListOf(e) | T::ListLikeOf(e) | T::SetOf(e) | T::FrozenSetOf(e) | T::IteratorOf(e) => fn_free(e),
+        T::DictOf(k, v) => fn_free(k) && fn_free(v),
+        T::Tuple(ts) => ts.iter().all(fn_free),
         T::Int | T::UInt | T::Float | T::Complex | T::Str | T::Bytes | T::Bool | T::None => true,
         _ => false,
     }
@@ -355,7 +373,7 @@ pub(super) fn each_expr(body: &[Stmt], f: &mut dyn FnMut(&Expr)) {
 impl<'a> Reach<'a> {
     /// プログラム（と、そこから取り込む Arrow のモジュール）の関数の影響を求める。
     pub(super) fn new(stmts: &[Stmt], reg: &'a TypeRegistry, tables: &'a Tables, ann: &'a AstAnnotations) -> Self {
-        let mut r = Reach { reg, tables, ann, effects: HashMap::new(), sized_names: Names::new(), python_names: Names::new(), given: false };
+        let mut r = Reach { reg, tables, ann, effects: HashMap::new(), breakable_names: HashMap::new(), python_names: Names::new(), fn_vars: HashSet::new(), nested: HashSet::new(), given: false };
         r.effects.insert(Key::Implicit, Effect::default());
         let mut modules: Vec<(String, &[Stmt])> = vec![(String::new(), stmts)];
         let mut i = 0;
@@ -373,8 +391,8 @@ impl<'a> Reach<'a> {
             i += 1;
         }
         // 呼び先を見分けるのに、入れ子の関数の名前と仮引数が先に要る
-        for (_, body) in &modules {
-            r.names_in(body, 0);
+        for (module, body) in &modules {
+            r.names_in(module, body, 0);
         }
         for given in [false, true] {
             r.given = given;
@@ -386,11 +404,36 @@ impl<'a> Reach<'a> {
         r
     }
 
-    fn names_in(&mut self, body: &[Stmt], depth: u32) {
-        let mut sized = Names::new();
+    fn names_in(&mut self, module: &str, body: &[Stmt], depth: u32) {
+        let mut breakable: HashMap<String, Breaks> = HashMap::new();
+        let tables = self.tables;
+        let breaks = |ann: Option<&str>| ann.and_then(|a| tables.refined_ty(module, a)).and_then(|t| Breaks::of_ty(&t));
         let mut python = Names::new();
+        // 関数の値が入りうる変数
+        let holds_fn = |ann: &str| T::from_ann(&tables.core_ann(module, ann)).is_none_or(|t| !builtin_value(&t));
+        let mut vars: Vec<String> = Vec::new();
+        let mut loop_vars: Vec<String> = Vec::new();
         InFrame {
             stmt: &mut |s| {
+                let known = match s {
+                    Stmt::Let(_, _, e, _) | Stmt::Mut(_, _, e, _) | Stmt::Const(_, _, e, _) | Stmt::Static(_, e, _) => self.type_of(e).is_some_and(|t| builtin_value(&t)),
+                    _ => false,
+                };
+                match s {
+                    Stmt::For { targets, iter, .. } if !self.type_of(iter).is_some_and(|t| fn_free(&t)) => vars.extend(targets.iter().cloned()),
+                    Stmt::Try { handlers, .. } => vars.extend(handlers.iter().filter_map(|h| h.name.clone())),
+                    _ => {}
+                }
+                each_declared_name(s, &mut |n, origin, t| match origin {
+                    DeclOrigin::Let | DeclOrigin::Mut | DeclOrigin::Static | DeclOrigin::TupleLet | DeclOrigin::TupleMut => {
+                        if t.map_or(!known, |t| holds_fn(t)) {
+                            vars.push(n.to_string());
+                        }
+                    }
+                    // 関数は表と `nested` にある。型と取り込んだ名前は、変数ではない
+                    DeclOrigin::Fn | DeclOrigin::Gen | DeclOrigin::Class | DeclOrigin::Trait | DeclOrigin::Protocol => {}
+                    DeclOrigin::Enum | DeclOrigin::NewType | DeclOrigin::Import | DeclOrigin::FromImport => {}
+                });
                 let from = match s {
                     Stmt::Let(_, _, e, _) | Stmt::Mut(_, _, e, _) | Stmt::Const(_, _, e, _) | Stmt::Static(_, e, _) => self.maybe_python(e),
                     Stmt::LetTuple { value, .. } => self.maybe_python(value),
@@ -402,24 +445,32 @@ impl<'a> Reach<'a> {
                     _ => false,
                 };
                 each_declared_name(s, &mut |n, _, t| {
-                    if t.is_some_and(|t| t.contains("<|")) {
-                        sized.insert(n.to_string());
-                    }
+                    breakable.extend(breaks(t.map(String::as_str)).map(|b| (n.to_string(), b)));
                     if from {
                         python.insert(n.to_string());
                     }
                 });
             },
-            expr: &mut |_| {},
+            expr: &mut |e| {
+                if let Expr::ForExpr { targets, iter, .. } = e {
+                    if !self.type_of(iter).is_some_and(|t| fn_free(&t)) {
+                        loop_vars.extend(targets.iter().cloned());
+                    }
+                }
+            },
         }
         .body(body);
         self.python_names.extend(python);
+        self.fn_vars.extend(vars.into_iter().chain(loop_vars).map(|n| (module.to_string(), n)));
         frames(body, &mut |f| {
-            let from = |p: &&Param| self.tables.foreign && p.type_ann.as_deref().is_some_and(|t| T::from_ann(&strip_values(t)).is_none_or(|t| self.python_type(&t)));
+            let params = f.params.iter().filter(|p| p.type_ann.as_deref().is_none_or(holds_fn));
+            self.fn_vars.extend(params.map(|p| (module.to_string(), p.name.clone())));
+            let from = |p: &&Param| self.tables.foreign && p.type_ann.as_deref().is_some_and(|t| T::from_ann(&self.tables.core_ann(module, t)).is_none_or(|t| self.python_type(&t)));
             let params: Vec<String> = f.params.iter().filter(from).map(|p| p.name.clone()).collect();
             self.python_names.extend(params);
-            sized.extend(f.params.iter().filter(|p| p.type_ann.as_deref().is_some_and(|t| t.contains("<|"))).map(|p| p.name.clone()));
+            breakable.extend(f.params.iter().filter_map(|p| Some((p.name.clone(), breaks(p.type_ann.as_deref())?))));
             if let (FrameKind::Fn(name), true) = (f.kind, depth > 0) {
+                self.nested.insert((module.to_string(), name.to_string()));
                 let e = self.effects.entry(Key::Nested(name.to_string())).or_default();
                 for (i, p) in f.params.iter().enumerate() {
                     match e.params.get_mut(i) {
@@ -436,9 +487,9 @@ impl<'a> Reach<'a> {
                 }
                 e.keeps.resize(e.params.len(), false);
             }
-            self.names_in(f.body, depth + 1);
+            self.names_in(module, f.body, depth + 1);
         });
-        self.sized_names.extend(sized);
+        self.breakable_names.extend(breakable);
     }
 
     /// モジュールの最上位の関数とメソッドを、表のシグネチャと並べて調べる。
@@ -539,8 +590,9 @@ impl<'a> Reach<'a> {
         if frame.alias {
             let local = declared(frame);
             self.returned(module, frame, &mut |n, ty| {
-                if !local.contains(n) && (self.sized_names.contains(n) || ty.is_some_and(|t| self.holds_sized(t))) {
-                    own.sized = Some(n.to_string());
+                if !local.contains(n) {
+                    let breaks = self.breakable_names.get(n).copied().or_else(|| self.type_breaks(ty?));
+                    own.breaks = own.breaks.take().or(breaks.map(|b| (b, n.to_string())));
                 }
             });
         }
@@ -553,7 +605,7 @@ impl<'a> Reach<'a> {
             }
         }
         e.outer |= own.outer;
-        e.sized = e.sized.take().or(own.sized);
+        e.breaks = e.breaks.take().or(own.breaks);
         e.hands.extend(own.hands);
         e.calls.extend(own.calls);
         let i = self.effect(Key::Implicit);
@@ -880,8 +932,8 @@ impl<'a> Reach<'a> {
         self.uses(&self.target(module, func), func, args, &mut |e, _| f(e));
     }
 
-    /// 式の中に、長さを宣言した変数（の中身）を返しうる関数の呼び出しがあれば、その変数の名前。
-    pub(super) fn sized_result(&self, module: &str, e: &Expr) -> Option<String> {
+    /// 式の中に、書き換えで崩れうる条件を宣言した変数（の中身）を返しうる関数の呼び出しがあれば、その変数の名前。
+    pub(super) fn breakable_result(&self, module: &str, e: &Expr) -> Option<(Breaks, String)> {
         let mut out = None;
         InFrame {
             stmt: &mut |_| {},
@@ -889,7 +941,7 @@ impl<'a> Reach<'a> {
                 let Expr::Call { func, .. } = e else { return };
                 let mut calls = Effect::default();
                 self.calls_of(module, &self.target(module, func), func, &[], &mut calls);
-                let hit = calls.calls.iter().find_map(|k| self.effects.get(k)?.sized.clone());
+                let hit = calls.calls.iter().find_map(|k| self.effects.get(k)?.breaks.clone());
                 out = out.take().or(hit);
             },
         }
@@ -897,23 +949,24 @@ impl<'a> Reach<'a> {
         out
     }
 
-    /// 型 `t` のインスタンスが、長さを宣言した `mut` のフィールドを持つか。
-    pub(super) fn holds_sized(&self, t: &T) -> bool {
+    /// 型 `t` のインスタンスが、書き換えで崩れうる条件を宣言した `mut` のフィールドを持つか。
+    fn type_breaks(&self, t: &T) -> Option<Breaks> {
         let name = match t {
             T::NamedInstance(n) => n.clone(),
             t @ T::GenericInstance { .. } => t.to_string(),
-            _ => return false,
+            _ => return None,
         };
-        self.tables.classes.get(&name).is_some_and(|c| self.class_holds_sized(c, &mut Vec::new()))
+        self.tables.classes.get(&name).and_then(|c| self.class_breaks(c, &mut Vec::new()))
     }
 
-    pub(super) fn class_holds_sized(&self, c: &ClassInfo, seen: &mut Vec<Rc<str>>) -> bool {
+    pub(super) fn class_breaks(&self, c: &ClassInfo, seen: &mut Vec<Rc<str>>) -> Option<Breaks> {
         if seen.contains(&c.name) {
-            return false;
+            return None;
         }
         seen.push(Rc::clone(&c.name));
-        c.fields.values().filter(|f| matches!(f.kind, FieldKind::Mut)).any(|f| {
-            f.ty.has_values() || matches!(&*f.ty, Ty::Named { .. }) && self.tables.class_in(&c.module, &f.ty.head()).is_some_and(|c| self.class_holds_sized(c, seen))
+        c.fields.values().filter(|f| matches!(f.kind, FieldKind::Mut)).find_map(|f| {
+            let inner = || self.tables.class_in(&c.module, &f.ty.head()).filter(|_| matches!(&*f.ty, Ty::Named { .. }));
+            Breaks::of_ty(&f.ty).or_else(|| self.class_breaks(inner()?, seen))
         })
     }
 
@@ -945,11 +998,20 @@ impl<'a> Reach<'a> {
         match callee_expr(func) {
             f @ Expr::Ident { name, .. } => {
                 let q = self.tables.resolve_in(module, name);
+                // 同じ名前の変数や入れ子の関数があると、どれを呼ぶのか決まらない
+                let here = (module.to_string(), name.clone());
+                let listed = self.tables.fns.contains_key(&q) || self.tables.classes.contains_key(&q);
+                if self.fn_vars.contains(&here) || (listed && self.nested.contains(&here)) {
+                    return self.value(f);
+                }
                 if let Some(fs) = self.tables.fns.get(&q) {
                     return Target::Fns(fs.clone(), false);
                 }
                 if let Some(c) = self.tables.classes.get(&q) {
                     return Target::Class(Rc::clone(c));
+                }
+                if self.builtin_class(&q) {
+                    return Target::Builtin(name.clone());
                 }
                 match name {
                     n if self.effects.contains_key(&Key::Nested(n.clone())) => Target::Nested(n.clone()),
@@ -966,6 +1028,9 @@ impl<'a> Reach<'a> {
                     }
                     if let Some(c) = self.tables.classes.get(&q) {
                         return Target::Class(Rc::clone(c));
+                    }
+                    if self.builtin_class(&q) {
+                        return Target::Builtin(attr.clone());
                     }
                     if let Some(fs) = self.tables.class_in(module, &path).and_then(|c| c.methods.get(attr)) {
                         return Target::Fns(fs.clone(), false);
@@ -1003,6 +1068,16 @@ impl<'a> Reach<'a> {
             }
             f => self.value(f),
         }
+    }
+
+    /// 作るときに利用者のコードが走らない型の名前か: 組み込みの例外・`dict`・`Ok` / `Err`・`enum`・組み込みの値の `new_type`。
+    fn builtin_class(&self, q: &str) -> bool {
+        let mut root = q;
+        while let Some(o) = self.reg.new_type_original(root).filter(|o| *o != root) {
+            root = o;
+        }
+        let value = || T::from_ann(root).as_ref().is_some_and(builtin_value);
+        names::is_builtin_exception(q) || matches!(q, "dict" | "Ok" | "Err") || self.reg.enum_members(q).is_some() || (root != q && value())
     }
 
     fn class_of(&self, t: &T) -> Option<&'a Rc<ClassInfo>> {

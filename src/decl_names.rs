@@ -135,8 +135,8 @@ pub fn each_declared_name(stmt: &Stmt, f: &mut impl FnMut(&str, DeclOrigin, Opti
         Stmt::MetaDecorated { target, .. } => each_declared_name(target, f),
         // `quote` は何も束縛しない。
         Stmt::Quote(_) => {}
-        // 型検査の前に、メンバーの無い trait になる（`type_check::refine::lower`）
-        Stmt::TagDef { name, .. } => f(name, DeclOrigin::Trait, None),
+        // 型検査の前に、述語を呼ぶ静的メソッドだけのクラスになる（`type_check::refine::lower`）
+        Stmt::TagDef { name, .. } => f(name, DeclOrigin::Class, None),
 
         // ⚠ 束縛名はパーサが決めた `bind`（CPython 準拠・2026-10-02）。`import a.b` は `a`、
         //   `import a.b as m` は `m`、cpp 系はヘッダの stem。`None`（パッケージの連鎖を読み込むために

@@ -1,0 +1,62 @@
+# reach_names_error.ar — 呼ぶ名前が、同じ名前の別のものを指しうる形（dependent_types_plan.md の D-3）
+#
+# 仮引数や変数の名前が、組み込みの関数・最上位の関数・ほかの入れ子の関数と同じでも、その名前の関数の影響で判断しない。
+# 実行するとどれも本当に長さが 4 になる。
+fn at3(let xs: list[int]) {len(xs) == 3} -> int:
+    return xs[2]
+
+mut ys: list[int] = [1, 2, 3]
+
+fn grow() -> None:
+    ys.append(1)
+
+fn quiet() -> None:
+    pass
+
+# 組み込みの関数と同じ名前の仮引数
+fn with_builtin(let repr: function[]->None) -> None:
+    repr()
+
+# 最上位の関数と同じ名前の仮引数
+fn with_function(let quiet: function[]->None) -> None:
+    quiet()
+
+# 最上位の関数と同じ名前の、入れ子の関数
+fn with_nested() -> None:
+    fn quiet() -> None:
+        ys.append(1)
+    quiet()
+
+# ほかの関数の中の、入れ子の関数と同じ名前の仮引数
+fn has_step() -> None:
+    fn step() -> None:
+        pass
+    step()
+
+fn with_other(let step: function[]->None) -> None:
+    step()
+
+# 組み込みの関数と同じ名前のループ変数
+fn with_loop(let fs: list[function[]->None]) -> None:
+    for hash in fs:
+        hash()
+
+fn use(mut xs: list[int]) -> None:
+    if len(xs) == 3:
+        with_builtin(grow)
+        at3(xs)  # expect: static ConditionUnproven
+    if len(xs) == 3:
+        with_function(grow)
+        at3(xs)  # expect: static ConditionUnproven
+    if len(xs) == 3:
+        with_nested()
+        at3(xs)  # expect: static ConditionUnproven
+    if len(xs) == 3:
+        with_other(grow)
+        at3(xs)  # expect: static ConditionUnproven
+    if len(xs) == 3:
+        with_loop([grow])
+        at3(xs)  # expect: static ConditionUnproven
+
+has_step()
+use(ys)

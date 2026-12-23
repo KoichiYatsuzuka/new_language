@@ -283,7 +283,9 @@ pub fn load_tlc(path: &Path) -> std::io::Result<(String, String)> {
 
     // 診断 `obj_census` の VM だけの実行（`AR_OBJ_CENSUS_VM_ONLY=1`・object_memory_plan.md 3-8）は、埋め込んだ機械語を使わず、
     // 埋め込んだソースだけを VM で走らせる（feature の無いビルドでは常に偽）
-    if let (Some((exports, dll)), false) = (arc.native, crate::obj_census::vm_only()) {
+    // `assume` を確かめるモードも同じ（機械語は、`assume` を確かめない形でコンパイルしてある）
+    let vm_only = crate::obj_census::vm_only() || crate::dep_syntax::checks_assumes();
+    if let (Some((exports, dll)), false) = (arc.native, vm_only) {
         let exports = exports
             .into_iter()
             .map(|(name, n_params)| codegen::FnExport { name, n_params })

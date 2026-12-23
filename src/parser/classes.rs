@@ -134,7 +134,10 @@ impl Parser {
         }
         self.eat(&Token::Colon)?;
         self.note_bases(decl_h, &bases);
-        self.note_signature(decl_h, &name);
+        match values.is_empty() {
+            true => self.note_signature(decl_h, &name),
+            false => self.note_signature(decl_h, &format!("{name}{}", crate::dep_syntax::values_decl(&values))),
+        }
         // Self 型が有効なスコープに入る
         self.class_or_trait_depth += 1;
         let body_scope = self.next_editor_scope_id();

@@ -37,6 +37,11 @@ pub enum DependentError {
         ty: String,
         why: String,
     },
+    /// タグ（`tag Sorted by is_sorted`）を書けない場所・値としての使用・使えない述語。
+    MisplacedTag {
+        tag: String,
+        why: String,
+    },
     /// 値の引数・前提条件を持つ関数やクラスを、条件が消える形で使った（関数の値・`@装飾子`・オーバーロード …）。
     ConditionLost {
         func: String,
@@ -54,6 +59,7 @@ impl DependentError {
             Self::SizedListResize { .. } => "SizedListResize",
             Self::UnsupportedCondition { .. } => "UnsupportedCondition",
             Self::MisplacedValueArgs { .. } => "MisplacedValueArgs",
+            Self::MisplacedTag { .. } => "MisplacedTag",
             Self::ConditionLost { .. } => "ConditionLost",
         }
     }
@@ -63,7 +69,7 @@ impl DependentError {
         match self {
             Self::ConditionFalse { what, got } => format!("condition not satisfied: {what}, but {got}"),
             Self::ConditionUnproven { what, got } => {
-                format!("cannot prove the condition: {what}, and {got} (check it with `if` first)")
+                format!("cannot prove the condition: {what}, and {got}")
             }
             Self::ValueArgUndetermined { value, func, hint } => {
                 format!("cannot determine the value argument {} of {} from the arguments; {hint}", hl_q(value), hl_q(func))
@@ -72,8 +78,9 @@ impl DependentError {
                 format!("{} cannot be used in a precondition or a value argument: {why}", hl_q(what))
             }
             Self::MisplacedValueArgs { ty, why } => format!("value arguments `<|..|>` cannot be written on {}: {why}", hl_q(ty)),
+            Self::MisplacedTag { tag, why } => format!("the tag {} cannot be used here: {why}", hl_q(tag)),
             Self::ConditionLost { func, why } => {
-                format!("{} has value arguments or a precondition, so it {why}", hl_q(func))
+                format!("{} has value arguments, tags or a precondition, so it {why}", hl_q(func))
             }
             Self::SizedListResize { place, op } => {
                 format!("{op} may change the length of {}, whose length is fixed by `<|..|>`", hl_q(place))

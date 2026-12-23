@@ -121,21 +121,28 @@ fn describe(st: &Stmt, origin: DeclOrigin, name: &str, depth: usize) -> Option<I
         DeclOrigin::Fn | DeclOrigin::Gen => {
             let kind = if origin == DeclOrigin::Gen { DeclKind::Generator } else { DeclKind::Function };
             let mut v = Imported::new(kind, def);
-            let (keyword, params, ret, body) = match st {
-                Stmt::FnDef { params, return_type, body, .. } => ("fn", params, return_type, Some(body)),
-                Stmt::GenDef { params, yield_type, body, .. } => ("gen", params, yield_type, Some(body)),
-                Stmt::MetaFnDef { params, return_type, .. } => ("exprconst fn", params, return_type, None),
+            let (keyword, params, dep, ret, body) = match st {
+                Stmt::FnDef { params, dep, return_type, body, .. } => ("fn", params, dep.as_deref(), return_type, Some(body)),
+                Stmt::GenDef { params, yield_type, body, .. } => ("gen", params, None, yield_type, Some(body)),
+                Stmt::MetaFnDef { params, return_type, .. } => ("exprconst fn", params, None, return_type, None),
                 // 関数を束縛する文はこの 3 つだけ（`decl_names`）。それ以外は種類だけ写す。
                 _ => return Some(v),
             };
-            v.signature = Some(render_fn_signature(keyword, name, params, ret.as_deref()));
+            v.signature = Some(render_fn_signature(keyword, name, params, dep, ret.as_deref()));
             v.bases = params.iter().map(|p| p.name.clone()).collect();
             v.doc = body.and_then(|b| docstring_of(b)).map(clean_docstring);
             v
         }
         DeclOrigin::Class => {
+            // `tag` もクラスと同じ束縛（消した後はクラスになる）
+            if let Stmt::TagDef { by, .. } = st {
+                let mut v = Imported::new(DeclKind::Tag, def);
+                v.signature = Some(format!("tag {name} by {by}"));
+                return Some(v);
+            }
             let mut v = Imported::new(DeclKind::Class, def);
-            if let Stmt::ClassDef { bases, body, .. } = st {
+            if let Stmt::ClassDef { bases, body, dep, .. } = st {
+                v.signature = dep.as_ref().map(|d| format!("{name}{}", crate::dep_syntax::params_text(d)));
                 v.bases = bases.clone();
                 v.doc = docstring_of(body).map(clean_docstring);
             }

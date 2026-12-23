@@ -43,6 +43,24 @@ pub(crate) const CHECKED: &str = "__checked__";
 /// 型に `<| |>` を持つ `mut` フィールド `x` へ、長さを確かめてから書く入口（名前は [`CHECKED_SET`] を前に付けたもの・Python から・`setattr`）。
 pub(crate) const CHECKED_SET: &str = "__checked_set__";
 
+/// タグを消した後のクラスの、述語を呼ぶ静的メソッド `holds(value) -> bool`。
+pub(crate) const TAG_HOLDS: &str = "__checked__holds";
+/// `assume` を確かめるモードで `x assume Sorted` が呼ぶ静的メソッド。述語が偽なら `AssertionError`、真なら値をそのまま返す。
+pub(crate) const TAG_ASSUMED: &str = "__checked__assumed";
+
+/// `assume` の場所で述語を走らせて確かめるか（`AR_CHECK_ASSUME=1`・`--check-assume`・dependent_types_plan.md の D-12）。
+static CHECK_ASSUMES: AtomicBool = AtomicBool::new(false);
+
+/// 以後に型検査するプログラムの `assume` を確かめる（exe の入口だけが呼ぶ）。
+#[cfg_attr(feature = "editor", allow(dead_code))]
+pub(crate) fn check_assumes() {
+    CHECK_ASSUMES.store(true, Ordering::Relaxed);
+}
+
+pub(crate) fn checks_assumes() -> bool {
+    CHECK_ASSUMES.load(Ordering::Relaxed)
+}
+
 /// 消した後の構文木に足したノードの番号は、ここから始まる（パーサが振った番号とは重ならない）。
 pub(crate) const FIRST_NODE: u32 = 1 << 30;
 
@@ -184,9 +202,20 @@ fn strength(e: &Expr) -> u8 {
 
 /// 関数・クラスの宣言の値の引数 `<|N: int, M: int|>`。無ければ空。
 pub(crate) fn params_text(sig: &DepSig) -> String {
-    match sig.values.is_empty() {
+    values_decl(&sig.values)
+}
+
+/// 前提条件 ` {条件}`（前に空白を 1 つ置く）。無ければ空。
+#[cfg(feature = "editor")]
+pub(crate) fn cond_text(sig: &DepSig) -> String {
+    sig.cond.as_ref().map(|c| format!(" {{{}}}", shown(c))).unwrap_or_default()
+}
+
+/// 値の引数の宣言 `<|N: int, M: int|>`。無ければ空。
+pub(crate) fn values_decl(values: &[ValueParam]) -> String {
+    match values.is_empty() {
         true => String::new(),
-        false => format!("<|{}|>", sig.values.iter().map(|v| format!("{}: int", v.name)).collect::<Vec<_>>().join(", ")),
+        false => format!("<|{}|>", values.iter().map(|v| format!("{}: int", v.name)).collect::<Vec<_>>().join(", ")),
     }
 }
 

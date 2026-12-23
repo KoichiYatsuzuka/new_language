@@ -12,13 +12,25 @@ use crate::ast::Expr;
 /// 型注釈の構造。`<| |>` もタグも関係しない部分は [`Ty::Plain`]。
 #[derive(Debug, Clone)]
 pub(crate) enum Ty {
-    /// 名前と型引数と値の引数（`list[float]<|N|>`・`Quantity<|L, T|>`・`Sorted`）
+    /// 名前と型引数と値の引数（`list[float]<|N|>`・`Quantity<|L, T|>`）
     Named { name: String, args: Vec<Ty>, values: Option<Vec<Expr>> },
     /// `Union[..]` / `Option[T]`（`Union[T, None]`）
     Union(Vec<Ty>),
     Intersection(Vec<Ty>),
+    /// タグの付いた型（`Intersection[list[int], Sorted]`）。タグかどうかは名前を引かないと分からないので、[`Ty::with_tags`] が作る。
+    /// タグを書けない所（`Sorted` だけ・関数型の中）のものは、基が [`Ty::Plain`] になる（`decl` がエラーにする）
+    Tagged(Box<Ty>, Vec<TagRef>),
     /// 関数型など、中を見ない型
     Plain(String),
+}
+
+/// 型に書いたタグ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TagRef {
+    /// 修飾名
+    pub(crate) name: String,
+    /// 書いた名前（`m.Sorted`）
+    pub(crate) written: String,
 }
 
 impl Ty {
@@ -27,11 +39,81 @@ impl Ty {
         match self {
             Ty::Named { args, values, .. } => values.is_some() || args.iter().any(Ty::has_values),
             Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().any(Ty::has_values),
+            Ty::Tagged(t, _) => t.has_values(),
             Ty::Plain(_) => false,
         }
     }
 
-    /// 値の引数を除いた綴り（`Mat[float]<|2, 3|>` → `Mat[float]`）。
+    /// 照らすもの（値の引数かタグ）がどこかにあるか。
+    pub(crate) fn refined(&self) -> bool {
+        self.has_values() || self.first_tag().is_some()
+    }
+
+    /// どこかに書いてあるタグ（最初の 1 つ）。
+    pub(crate) fn first_tag(&self) -> Option<&TagRef> {
+        match self {
+            Ty::Named { args: ts, .. } | Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().find_map(Ty::first_tag),
+            Ty::Tagged(_, tags) => tags.first(),
+            Ty::Plain(_) => None,
+        }
+    }
+
+    /// 中身を書き換えると崩れる条件（リストの長さ・要素の値の引数とタグ）を持つか。クラスの値の引数は、変わらない `let` なので崩れない。
+    pub(crate) fn breakable(&self) -> bool {
+        match self {
+            Ty::Named { name, args, .. } if name == "tuple" => args.iter().any(Ty::breakable),
+            Ty::Named { name, args, values } => (name == "list" && values.is_some()) || args.iter().any(Ty::refined),
+            Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().any(Ty::breakable),
+            Ty::Tagged(t, _) => t.breakable(),
+            Ty::Plain(_) => false,
+        }
+    }
+
+    /// タグの名前を見分けた写し。`tag` は、書いた名前がタグならその修飾名を返す。
+    pub(crate) fn with_tags(&self, tag: &dyn Fn(&str) -> Option<String>) -> Ty {
+        let all = |ts: &[Ty]| -> Vec<Ty> { ts.iter().map(|t| t.with_tags(tag)).collect() };
+        let bare = |t: &Ty| match t {
+            Ty::Named { name, args, values: None } if args.is_empty() => tag(name).map(|q| TagRef { name: q, written: name.clone() }),
+            _ => None,
+        };
+        match self {
+            Ty::Intersection(ts) => {
+                let mut tags = Vec::new();
+                let mut rest = Vec::new();
+                for t in ts {
+                    match (bare(t), t.with_tags(tag)) {
+                        (Some(g), _) => tags.push(g),
+                        // `Intersection[Intersection[T, A], B]`
+                        (None, Ty::Tagged(t, more)) => {
+                            tags.extend(more);
+                            rest.push(*t);
+                        }
+                        (None, t) => rest.push(t),
+                    }
+                }
+                let base = match rest.len() {
+                    0 => Ty::Plain(String::new()),
+                    1 => rest.remove(0),
+                    _ => Ty::Intersection(rest),
+                };
+                if tags.is_empty() { base_of(self, base) } else { Ty::Tagged(Box::new(base), tags) }
+            }
+            t @ Ty::Named { name, args, values } => match bare(t) {
+                Some(g) => Ty::Tagged(Box::new(Ty::Plain(String::new())), vec![g]),
+                None => Ty::Named { name: name.clone(), args: all(args), values: values.clone() },
+            },
+            Ty::Union(ts) => Ty::Union(all(ts)),
+            Ty::Tagged(t, tags) => Ty::Tagged(Box::new(t.with_tags(tag)), tags.clone()),
+            // 関数型の中のタグは、値を通した呼び出しで照らせない
+            Ty::Plain(s) => {
+                let words = s.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'));
+                let tags: Vec<TagRef> = words.filter_map(|w| Some(TagRef { name: tag(w)?, written: w.to_string() })).collect();
+                if tags.is_empty() { self.clone() } else { Ty::Tagged(Box::new(self.clone()), tags) }
+            }
+        }
+    }
+
+    /// 値の引数とタグを除いた綴り（`Mat[float]<|2, 3|>` → `Mat[float]`・`Intersection[list[int], Sorted]` → `list[int]`）。
     pub(crate) fn head(&self) -> String {
         let list = |ts: &[Ty]| ts.iter().map(Ty::head).collect::<Vec<_>>().join(", ");
         match self {
@@ -39,6 +121,9 @@ impl Ty {
             Ty::Named { name, args, .. } => format!("{name}[{}]", list(args)),
             Ty::Union(ts) => format!("Union[{}]", list(ts)),
             Ty::Intersection(ts) => format!("Intersection[{}]", list(ts)),
+            // 書けない所のタグ（静的エラーになる）: 型検査が別のエラーを重ねない型にする
+            Ty::Tagged(t, _) if matches!(**t, Ty::Plain(_)) => "object".to_string(),
+            Ty::Tagged(t, _) => t.head(),
             Ty::Plain(s) => s.clone(),
         }
     }
@@ -53,6 +138,7 @@ impl Ty {
             }
             Ty::Union(ts) => Ty::Union(all(ts)),
             Ty::Intersection(ts) => Ty::Intersection(all(ts)),
+            Ty::Tagged(t, tags) => Ty::Tagged(Box::new(t.with_self(class)), tags.clone()),
             Ty::Plain(s) => Ty::Plain(s.clone()),
         }
     }
@@ -65,9 +151,29 @@ impl Ty {
                 args.iter().for_each(|t| t.each_value(f));
             }
             Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().for_each(|t| t.each_value(f)),
+            Ty::Tagged(t, _) => t.each_value(f),
             Ty::Plain(_) => {}
         }
     }
+}
+
+/// タグの無い `Intersection` は、書いたままの形に戻す（成員が 1 つでも）。
+fn base_of(written: &Ty, base: Ty) -> Ty {
+    match (written, base) {
+        (Ty::Intersection(ts), base) if ts.len() == 1 => Ty::Intersection(vec![base]),
+        (_, base) => base,
+    }
+}
+
+/// 書き換えが、値のどこまで届くか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Touch {
+    /// 要素の数も、要素そのものも変わりうる
+    All,
+    /// 要素の数は変わらない（要素の付け替え）
+    SameLen,
+    /// 要素の中身だけ
+    Inside,
 }
 
 /// 値を入れて計算した型の形。`<| |>` とタグに関わるところだけを持つ。
@@ -80,7 +186,7 @@ pub(crate) enum Shape {
         args: Vec<Shape>,
         /// 値の引数（`None` は書いていない＝不明。要素の `None` は計算できなかった値）
         values: Option<Vec<Option<Poly>>>,
-        /// 付いているタグ
+        /// 付いているタグ（修飾名）
         tags: Vec<String>,
     },
     Union(Vec<Shape>),
@@ -93,6 +199,117 @@ impl Shape {
             Shape::Any => false,
             Shape::Named { args, values, tags, .. } => values.is_some() || !tags.is_empty() || args.iter().any(Shape::refined),
             Shape::Union(ts) => ts.iter().any(Shape::refined),
+        }
+    }
+
+    /// [`Ty::breakable`] の、形の版。
+    pub(crate) fn breakable(&self) -> bool {
+        match self {
+            Shape::Any => false,
+            Shape::Named { name, args, .. } if name == "tuple" => args.iter().any(Shape::breakable),
+            Shape::Named { name, args, values, .. } => (name == "list" && values.is_some()) || args.iter().any(Shape::refined),
+            Shape::Union(ts) => ts.iter().any(Shape::breakable),
+        }
+    }
+
+    /// タグ `tags` を足した形。
+    pub(crate) fn with_tags(mut self, more: &[TagRef]) -> Shape {
+        if let Shape::Named { tags, .. } = &mut self {
+            tags.extend(more.iter().map(|t| t.name.clone()));
+            tags.sort_unstable();
+            tags.dedup();
+        }
+        self
+    }
+
+    /// 中身を書き換えられる値の形か（そのタグは、書き換えると成り立たなくなる）。中の型が分からないタプルも含む。
+    pub(crate) fn fragile(&self) -> bool {
+        const FIXED: &[&str] = &["int", "uint", "float", "complex", "bool", "str", "bytes", "None", "frozenset"];
+        match self {
+            Shape::Any => true,
+            Shape::Named { name, args, .. } if name == "tuple" => args.is_empty() || args.iter().any(Shape::fragile),
+            Shape::Named { name, .. } => !FIXED.contains(&name.as_str()),
+            Shape::Union(ts) => ts.iter().any(Shape::fragile),
+        }
+    }
+
+    /// 書き換え `how` の後にも言える形: 崩れるタグ・リストの長さと、付け替えられうる要素の形を落とす。宣言した型の分は、書き換えの
+    /// たびに照らしているので、書いた側（`effects.rs`）が付け直す。
+    pub(crate) fn after(&self, how: Touch) -> Shape {
+        match self {
+            Shape::Any => Shape::Any,
+            Shape::Named { name, args, values, tags } => Shape::Named {
+                name: name.clone(),
+                args: match how == Touch::Inside || name == "tuple" {
+                    // 要素は同じもののまま、その中身が変わりうる
+                    true => args.iter().map(|a| a.after(Touch::All)).collect(),
+                    false => Vec::new(),
+                },
+                values: values.clone().filter(|_| name != "list" || how != Touch::All),
+                tags: if self.fragile() { Vec::new() } else { tags.clone() },
+            },
+            Shape::Union(ts) => Shape::Union(ts.iter().map(|t| t.after(how)).collect()),
+        }
+    }
+
+    /// どちらの形の値にも言える形（枝の合流）。
+    pub(crate) fn join(&self, other: &Shape) -> Shape {
+        match (self, other) {
+            (a, b) if a == b => a.clone(),
+            (Shape::Named { name: a, args: xs, values: vs, tags: s }, Shape::Named { name: b, args: ys, values: ws, tags: t }) if a == b => Shape::Named {
+                name: a.clone(),
+                args: match xs.len() == ys.len() {
+                    true => xs.iter().zip(ys).map(|(x, y)| x.join(y)).collect(),
+                    false => Vec::new(),
+                },
+                values: vs.clone().filter(|_| vs == ws),
+                tags: s.iter().filter(|g| t.contains(g)).cloned().collect(),
+            },
+            _ => Shape::Any,
+        }
+    }
+
+    pub(crate) fn same_head(&self, other: &Shape) -> bool {
+        matches!((self, other), (Shape::Named { name: x, .. }, Shape::Named { name: y, .. }) if x == y)
+    }
+
+    /// 同じ値について分かった 2 つの形をまとめる（`self` のほうを先に見る）。
+    pub(crate) fn meet(&self, other: &Shape) -> Shape {
+        match (self, other) {
+            (Shape::Named { name: a, args: xs, values: vs, tags: s }, Shape::Named { name: b, args: ys, values: ws, tags: t }) if a == b => {
+                let args = match xs.len() == ys.len() {
+                    true => xs.iter().zip(ys).map(|(x, y)| x.meet(y)).collect(),
+                    // 書き換えた後の形は、要素について何も言わない
+                    false if xs.is_empty() => ys.clone(),
+                    false => xs.clone(),
+                };
+                let mut tags = [&s[..], &t[..]].concat();
+                tags.sort_unstable();
+                tags.dedup();
+                Shape::Named { name: a.clone(), args, values: vs.clone().or_else(|| ws.clone()), tags }
+            }
+            (Shape::Union(ts), Shape::Named { .. }) => match ts.iter().find(|t| t.same_head(other)) {
+                Some(t) => t.meet(other),
+                None => self.clone(),
+            },
+            (Shape::Union(ts), Shape::Union(us)) => {
+                let one = |t: &Shape| us.iter().find(|u| t.same_head(u)).map_or_else(|| t.clone(), |u| t.meet(u));
+                Shape::Union(ts.iter().map(one).collect())
+            }
+            (Shape::Any, y) => y.clone(),
+            (x, _) => x.clone(),
+        }
+    }
+
+    /// 要素の型（`dict` は値の型・タプルは無い）。
+    pub(crate) fn elem(&self) -> Option<&Shape> {
+        match self {
+            Shape::Named { name, args, .. } => match name.as_str() {
+                "list" | "set" | "frozenset" | "fixed_list" => args.first(),
+                "dict" => args.get(1),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -143,6 +360,16 @@ impl TyCache {
         }
         let t = Rc::new(parse(ann));
         self.0.insert(ann.to_string(), Rc::clone(&t));
+        t
+    }
+
+    pub(crate) fn known(&self, key: &str) -> Option<Rc<Ty>> {
+        self.0.get(key).cloned()
+    }
+
+    pub(crate) fn put(&mut self, key: String, t: Ty) -> Rc<Ty> {
+        let t = Rc::new(t);
+        self.0.insert(key, Rc::clone(&t));
         t
     }
 }

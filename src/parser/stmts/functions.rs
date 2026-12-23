@@ -77,6 +77,9 @@ impl Parser {
             self.known_templates.insert(name.clone());
         }
         let values = self.parse_value_params()?;
+        for v in &values {
+            self.note_param_at(&v.name, false, Some("int"), (v.span.line, v.span.col));
+        }
         let params = self.parse_param_list()?;
         // 可変長パラメータは1つのみ・末尾にのみ配置可能
         let variadic_count = params.iter().filter(|p| p.variadic).count();
@@ -110,6 +113,7 @@ impl Parser {
                 if is_static { "static fn" } else if is_class_method { "class_method fn" } else { "fn" },
                 &name,
                 &params,
+                dep.as_deref(),
                 return_type.as_deref(),
             );
             self.note_signature(decl_h, &rendered);
@@ -223,7 +227,7 @@ impl Parser {
         #[cfg(feature = "editor")]
         {
             let rendered = crate::parser::editor_hooks::render_fn_signature(
-                "gen", &name, &params, yield_type.as_deref(),
+                "gen", &name, &params, None, yield_type.as_deref(),
             );
             self.note_signature(decl_h, &rendered);
             let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();

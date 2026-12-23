@@ -1,0 +1,53 @@
+# env: AR_CHECK_ASSUME=1
+# assume_checked.ar — `assume` を確かめるモード（dependent_types_plan.md の D-12・`arrow.exe --check-assume` と同じ）
+#
+# `x assume Sorted` の場所で述語を呼び、偽なら `AssertionError`。真なら、確かめないときと同じに動く。
+from ...lib.check import check, check_eq
+from .module_mods.tags import make, Pos
+
+fn is_sorted(let xs: list[int]) -> bool:
+    return xs == sorted(xs)
+
+tag Sorted by is_sorted
+
+fn trust(let xs: list[int]) -> Intersection[list[int], Sorted]:
+    return xs assume Sorted
+
+mut raised = False
+try:
+    trust([3, 1])
+except AssertionError as e:
+    raised = True
+    check("assume Sorted" in str(e), "the message names the tag")
+    check("assume_checked.ar:" in str(e), "the message has the place")
+check(raised, "a false `assume` raises")
+
+fn push(mut xs: list[int]) -> None:
+    xs.append(9)
+
+class Box:
+    let xs: list[int]
+    mut ys: list[int]
+
+fn first(let xs: list[int]) -> int:
+    return xs[0]
+
+check_eq(trust([1, 2]), [1, 2], "a true `assume`")
+mut ys = [1, 2]
+push(ys assume Sorted)
+(ys assume Sorted).append(13)
+check_eq(ys, [1, 2, 9, 13], "assume shares")
+let zs = [1, 5]
+mut c = zs assume Sorted
+c.append(0)
+check_eq((zs, c), ([1, 5], [1, 5, 0]), "a copy")
+mut b = Box([1], [2])
+push(b.ys assume Sorted)
+check_eq((b.ys, first(b.xs assume Sorted), first([7] assume Sorted)), ([2, 9], 1, 7), "fields")
+check_eq(make(0), 1, "in another module")
+raised = False
+try:
+    let n = 0 assume Pos
+except AssertionError as e:
+    raised = True
+check(raised, "a tag of another module")

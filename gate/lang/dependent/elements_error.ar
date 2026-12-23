@@ -1,0 +1,115 @@
+# elements_error.ar — `list` / `dict` の要素の値の引数は、要素を足す・替える所でも照らす（dependent_types_plan.md の D-6）
+class C<|N: int|>:
+    let xs: list[int]<|N|>
+
+fn need3(let c: C<|3|>) -> int:
+    return c.xs[2]
+
+fn make(let i: int) -> C<|3|>:
+    return C([i, i, i])
+
+fn grow(mut cs: list[C]) -> None:
+    cs.append(C([1]))
+
+fn same(mut cs: list[C]) -> list[C]:
+    return cs
+
+# ── 注釈の無い `mut` には、別の値の引数のものも入る（入れた後は、要素の値の引数は分からない）
+fn appended(let i: int) -> int:
+    mut cs = [make(k) for k in range(3)]
+    need3(cs[i])                                           # OK
+    cs.append(C([1]))
+    return need3(cs[i])                                    # expect: static ConditionUnproven
+
+fn assigned(let i: int) -> int:
+    mut cs = [make(k) for k in range(3)]
+    cs[0] = C([1])
+    return need3(cs[i])                                    # expect: static ConditionUnproven
+
+fn passed(let i: int) -> int:
+    mut cs = [make(k) for k in range(3)]
+    grow(cs)
+    return need3(cs[i])                                    # expect: static ConditionUnproven
+
+# ── 宣言した `mut` は、崩しうる所へ渡せない
+fn declared(let i: int) -> int:
+    mut cs: list[C<|3|>] = [make(k) for k in range(3)]
+    cs.append(C([1]))                                      # expect: static ConditionFalse
+    grow(cs)                                               # expect: static ConditionUnproven
+    cs.append(make(1))                                     # OK
+    return need3(cs[i])                                    # OK
+
+fn through_result() -> None:
+    mut cs: list[C<|3|>] = [make(k) for k in range(3)]
+    same(cs)                                               # expect: static ConditionUnproven
+
+fn through_value(let f: function[mut list[C]]->None) -> None:
+    mut cs: list[C<|3|>] = [make(k) for k in range(3)]
+    f(cs)                                                  # expect: static ConditionUnproven
+
+# ── 呼んだ先が、見えない所から書き換える
+mut shared = [make(k) for k in range(3)]
+
+fn pollute() -> None:
+    shared.append(C([1]))
+
+fn inner(mut cs: list[C<|3|>]) -> int:
+    pollute()
+    return need3(cs[3])                                    # OK
+
+inner(shared)                                              # expect: static ConditionUnproven
+
+# ── `Option` の要素・`dict` の値・既定値
+fn takes4(let cs: list[Option[C<|4|>]]) -> None:
+    pass
+
+fn option(let cs: list[Option[C<|3|>]]) -> None:
+    takes4(cs)                                             # expect: static ConditionFalse
+
+let d: dict[str, C<|3|>] = {"a": C([1, 2])}                # expect: static ConditionFalse
+let e: dict[str, C<|3|>] = {"a": C([1, 2, 3])}             # OK
+
+fn by_default(let c: C<|3|> = C([1])) -> int:
+    return need3(c)
+
+by_default()                                               # expect: static ConditionFalse
+
+# ── スライスへの代入・絞り込んだ `Union`・`for` の変数・関数の結果を通した書き換え
+fn slices(mut cs: list[C<|3|>]) -> None:
+    cs[0:1] = [C([1])]                                     # expect: static ConditionFalse
+    cs[0:1] = [make(1)]                                    # OK
+
+fn narrowed(mut a: Union[int, list[C<|3|>]], mut s: Union[int, list[int]<|3|>]) -> None:
+    if a is list:
+        a[0] = C([1])                                      # expect: static ConditionFalse
+        a.append(C([1]))                                   # expect: static ConditionFalse
+        a.append(make(1))                                  # OK
+    if s is list:
+        s.append(1)                                        # expect: static SizedListResize
+        s[0] = 1                                           # OK
+
+fn nested(mut a: list[list[C<|3|>]], mut d: dict[str, list[C<|3|>]]) -> None:
+    for b in a:
+        need3(b[0])                                        # OK
+        b.append(make(1))                                  # OK
+        b.append(C([1]))                                   # expect: static ConditionFalse
+        b[0] = C([1])                                      # expect: static ConditionFalse
+        grow(b)                                            # expect: static ConditionUnproven
+    d["a"].append(C([1]))                                  # expect: static ConditionFalse
+
+fn itself(mut cs: list[C<|3|>]) -> list[C<|3|>]:
+    return cs
+
+fn through_place(mut cs: list[C<|3|>]) -> None:
+    itself(cs)[0] = C([1])                                 # expect: static ConditionUnproven
+    itself(cs)[0:1] = [C([1])]                             # expect: static ConditionUnproven
+    itself(cs).append(C([1]))                              # expect: static ConditionUnproven
+
+fn sized(mut cs: list[C<|3|>]<|2|>) -> None:
+    cs[0] = C([1])                                         # expect: static ConditionFalse
+    cs = [make(1), make(2)]                                # OK
+
+# 条件の無い要素は、これまでどおり
+fn plain(mut rows: list[list[int]]) -> None:
+    for r in rows:
+        r.append(1)                                        # OK

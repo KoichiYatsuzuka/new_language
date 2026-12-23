@@ -78,3 +78,47 @@ fn make_hold(let n: int) -> float:
         let h = Hold(Words(["p", "q"], i), 0.5)
         s += h.k + float(h.N + h.v.N)
     return s
+
+# タグ（述語・タグの付いた仮引数と結果・`assume`・クラスのフィールド）
+fn is_sorted(let xs: list[int]) -> bool:
+    for i in range(1, len(xs)):
+        if xs[i - 1] > xs[i]:
+            return False
+    return True
+
+fn is_even(let n: int) -> bool:
+    return n % 2 == 0
+
+tag Sorted by is_sorted
+tag Even by is_even
+
+fn trusted(let xs: list[int]) -> Intersection[list[int], Sorted]:
+    return xs assume Sorted
+
+fn lower_bound(let xs: Intersection[list[int], Sorted], let key: int) -> int:
+    mut i = 0
+    while i < len(xs):
+        if xs[i] >= key:
+            return i
+        i += 1
+    return i
+
+fn count_even(let ns: list[int]) -> int:
+    mut s = 0
+    for n in ns:
+        if is_even(n):
+            s += half(n)
+    return s
+
+fn half(let n: Intersection[int, Even]) -> int:
+    return n // 2
+
+class Index:
+    let keys: Intersection[list[int], Sorted]
+    mut step: Intersection[int, Even]
+
+    fn find(let self, let key: int) -> int:
+        return lower_bound(self.keys, key) * half(self.step)
+
+    fn scan(let self, let xs: Intersection[list[int], Sorted]) -> int:
+        return xs[0]

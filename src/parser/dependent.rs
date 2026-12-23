@@ -160,7 +160,7 @@ impl Parser {
             return Err("a `tag` must be defined at the top level of a module".to_string());
         }
         let name = self.expect_ident()?;
-        let decl_h = self.note_def(&name, crate::parser::editor_hooks::EditorKind::NewType);
+        let decl_h = self.note_def(&name, crate::parser::editor_hooks::EditorKind::Tag);
         if !matches!(self.current(), Token::Ident(n) if n == "by") {
             return Err(format!("`tag {name}` needs the function that tests it: write `tag {name} by is_valid`"));
         }

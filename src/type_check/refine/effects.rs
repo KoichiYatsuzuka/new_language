@@ -13,9 +13,10 @@ use super::linear::Poly;
 use super::reach::OUTER;
 use super::state::{Open, Owner, State, VarDecl};
 use super::terms::{Term, ValueId};
-use super::ty::Shape;
+use super::ty::{Shape, Touch, Ty};
 use super::value::{Info, Kind};
 use crate::ast::{Expr, FieldKind};
+use crate::dep_syntax::DepExpr;
 use crate::type_check::types::InferredType;
 
 /// `loop_yield` が増やす、隠れた変数（集めた値の数）。
@@ -39,6 +40,10 @@ pub(super) fn root_name(e: &Expr) -> Option<&str> {
         Expr::LocalVar(name) if name == "args" => Some("local::args"),
         Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } | Expr::Subscript { object, .. } => root_name(object),
         Expr::MustBe { expr, .. } => root_name(expr),
+        Expr::Dep(d) => match &**d {
+            DepExpr::Assume { value, .. } => root_name(value),
+            DepExpr::ValueArgs { .. } => None,
+        },
         _ => None,
     }
 }
@@ -110,9 +115,18 @@ impl Flow<'_> {
     /// 宣言した型の形を、変数の新しい値に付ける。
     pub(super) fn apply_declared(&mut self, st: &State, slot: usize, v: ValueId) {
         if let Some(shape) = st.slots[slot].decl.shape.clone() {
-            self.info_mut(v).shape = Some(shape);
+            self.declare_shape(v, &shape);
         }
         self.terms.label(v, || st.slots[slot].decl.name.to_string());
+    }
+
+    /// 値 `v` が、宣言した形 `declared` のものだと分かった。
+    pub(super) fn declare_shape(&mut self, v: ValueId, declared: &Shape) {
+        let shape = match self.info(v).shape.as_deref() {
+            Some(s) => declared.meet(s),
+            None => declared.clone(),
+        };
+        self.info_mut(v).shape = Some(Rc::new(shape));
     }
 
     /// `v` と同じ種類の、中身の分からない値（付け替えられた変数）。
@@ -135,16 +149,15 @@ impl Flow<'_> {
         new
     }
 
-    /// 中身を書き換えられたかもしれない値。`keep_len` は、長さを変えない書き換えだけのとき。
-    /// 数・文字列・`None` は書き換えられないので、そのまま。
-    pub(super) fn havoc(&mut self, v: ValueId, keep_len: bool) -> ValueId {
+    /// 中身を書き換えられたかもしれない値。数・文字列・`None` は書き換えられないので、そのまま。
+    pub(super) fn havoc(&mut self, v: ValueId, how: Touch) -> ValueId {
         let old = self.info(v).clone();
         // ⚠ 数だと分かっていても、別の枝で `list` に絞り込んだ値（`Union[int, list[int]]`）なら書き換わる
         let scalar = old.is_none || old.int.is_some() || old.cond.is_some();
         if old.kind == Kind::Text || (scalar && old.kind == Kind::Unknown && old.class.is_none()) {
             return v;
         }
-        let keep_len = keep_len || old.kind == Kind::Tuple;
+        let how = if old.kind == Kind::Tuple { Touch::Inside } else { how };
         let new = self.unknown();
         let mut fields = std::collections::BTreeMap::new();
         if let Some(c) = &old.class {
@@ -155,15 +168,12 @@ impl Flow<'_> {
                 }
             }
         }
-        let shape = match keep_len {
-            true => old.shape,
-            false => old.shape.map(|s| Rc::new(without_len(&s))),
-        };
+        let shape = old.shape.map(|s| Rc::new(s.after(how)));
         let label = self.terms.label_of(v).map(str::to_string);
         if let Some(l) = label {
             self.terms.label(new, || l);
         }
-        let len = old.len.map(|l| if keep_len { l } else { self.terms.poly(Term::Len(new)) });
+        let len = old.len.map(|l| if how == Touch::All { self.terms.poly(Term::Len(new)) } else { l });
         let i = self.info_mut(new);
         (i.class, i.args, i.shape, i.fields, i.len, i.kind) = (old.class, old.args, shape, fields, len, old.kind);
         new
@@ -191,6 +201,10 @@ impl Flow<'_> {
                 Some((root, steps))
             }
             Expr::MustBe { expr, .. } => self.place(st, expr),
+            Expr::Dep(d) => match &**d {
+                DepExpr::Assume { value, .. } => self.place(st, value),
+                DepExpr::ValueArgs { .. } => None,
+            },
             _ => None,
         }
     }
@@ -211,16 +225,17 @@ impl Flow<'_> {
         }
     }
 
-    /// `e` の指す場所を値 `new` に替える。`keep_len` は、`e` の指すものの長さが変わらないとき（別名の側で長さを残せる）。
-    pub(super) fn set_at(&mut self, st: &mut State, e: &Expr, new: ValueId, keep_len: bool) {
+    /// `e` の指す場所を値 `new` に替える。`how` は、`e` の指すものへの書き換えが届く所（別名の側に何を残せるか）。
+    pub(super) fn set_at(&mut self, st: &mut State, e: &Expr, new: ValueId, how: Touch) {
         let Some((root, steps)) = self.place(st, e) else {
             if root_name(e).is_none() {
-                self.clobber_roots(st, e, keep_len);
+                self.clobber_roots(st, e, how);
             }
             return;
         };
         // 変数そのものの付け替えは、ほかの変数に影響しない（中身の書き換えだけが別名に見える）
         st.slots[root].val = self.rebuild(st.slots[root].val, &steps, new);
+        self.apply_declared(st, root, st.slots[root].val);
         // `v` は `xs` の要素なので、`v` の長さが変わっても `xs` の長さは変わらない
         let mut above = vec![root];
         let mut i = 0;
@@ -230,14 +245,19 @@ impl Flow<'_> {
             i += 1;
         }
         for j in self.aliases(st, vec![root]).into_iter().filter(|j| *j != root) {
-            let v = self.havoc(st.slots[j].val, keep_len || above.contains(&j));
-            st.slots[j].val = v;
+            let v = self.havoc(st.slots[j].val, if above.contains(&j) { Touch::Inside } else { how });
+            if v != st.slots[j].val {
+                self.apply_declared(st, j, v);
+                st.slots[j].val = v;
+            }
         }
     }
 
     fn rebuild(&mut self, v: ValueId, steps: &[Step], new: ValueId) -> ValueId {
         let Some((step, rest)) = steps.split_first() else { return new };
-        let mut info = Info { seq: None, ..self.info(v).clone() };
+        let mut info = Info { seq: None, content: None, ..self.info(v).clone() };
+        let how = if rest.is_empty() { Touch::SameLen } else { Touch::Inside };
+        info.shape = info.shape.map(|s| Rc::new(s.after(how)));
         match step {
             Step::Field(n) => {
                 let old = self.field_of(v, n);
@@ -246,6 +266,11 @@ impl Flow<'_> {
                     (Some(old), false) => self.rebuild(old, rest, new),
                     (None, false) => self.unknown(),
                 };
+                // クラスの宣言は、書き込むたびに照らしている
+                if let Some(ty) = info.class.as_ref().and_then(|c| c.fields.get(n)).map(|f| Rc::clone(&f.ty)).filter(|t| t.refined()) {
+                    let declared = self.shape_in_instance(&ty, v);
+                    self.declare_shape(inner, &declared);
+                }
                 info.fields.insert(n.clone(), inner);
             }
             Step::Index(i) => {
@@ -280,26 +305,26 @@ impl Flow<'_> {
     }
 
     /// `mut` の仮引数に渡した引数: 呼び先が中身を書き換えたかもしれない。
-    pub(super) fn clobber(&mut self, st: &mut State, e: &Expr, v: ValueId, keep_len: bool) {
+    pub(super) fn clobber(&mut self, st: &mut State, e: &Expr, v: ValueId, how: Touch) {
         if root_name(e).is_none() {
-            return self.clobber_roots(st, e, keep_len);
+            return self.clobber_roots(st, e, how);
         }
         // `let` の中身は、渡した先からも書き換えられない（ループ変数は、書き換えられる要素そのものかもしれない）
         let fixed = |d: &VarDecl| !d.mutable && d.alias_of.is_none() && d.open == Open::Never;
         if self.place(st, e).is_some_and(|(i, _)| fixed(&st.slots[i].decl)) {
             return;
         }
-        let new = self.havoc(v, keep_len);
+        let new = self.havoc(v, how);
         if new != v {
-            self.set_at(st, e, new, keep_len);
+            self.set_at(st, e, new, how);
         }
     }
 
     /// 一時値 `e` の中身を書き換えた: 指しうる変数の、どの部分かは分からない。
-    fn clobber_roots(&mut self, st: &mut State, e: &Expr, keep_len: bool) {
+    fn clobber_roots(&mut self, st: &mut State, e: &Expr, how: Touch) {
         let mut names = Names::new();
         self.reach.roots(&self.module, e, &mut names);
-        self.scramble(st, &names, keep_len);
+        self.scramble(st, &names, how);
     }
 
     /// 引数に無いものを書き換えうる関数を呼んだ: 呼び出しで変わりうる変数（[`VarDecl::open`]）は、変わったかもしれない。
@@ -312,7 +337,7 @@ impl Flow<'_> {
     /// 変数 `i` が、見えない所で書き換わったかもしれない。
     pub(super) fn moved(&mut self, st: &mut State, i: usize) {
         let old = st.slots[i].val;
-        let v = if st.slots[i].decl.open == Open::Rebound { self.unknown() } else { self.havoc(old, false) };
+        let v = if st.slots[i].decl.open == Open::Rebound { self.unknown() } else { self.havoc(old, Touch::All) };
         if v != old {
             self.apply_declared(st, i, v);
             st.slots[i].val = v;
@@ -320,9 +345,9 @@ impl Flow<'_> {
     }
 
     /// `names` の中身が書き換わった（どの部分かは分からない）。
-    pub(super) fn scramble(&mut self, st: &mut State, names: &Names, keep_len: bool) {
+    pub(super) fn scramble(&mut self, st: &mut State, names: &Names, how: Touch) {
         for i in self.touched(st, names) {
-            let v = self.havoc(st.slots[i].val, keep_len);
+            let v = self.havoc(st.slots[i].val, how);
             if v != st.slots[i].val {
                 self.apply_declared(st, i, v);
                 st.slots[i].val = v;
@@ -330,8 +355,8 @@ impl Flow<'_> {
         }
     }
 
-    /// 一時値 `e` を通して長さが変わりうる、長さを宣言した変数。
-    pub(super) fn sized_root(&mut self, st: &State, e: &Expr) -> Option<String> {
+    /// 一時値 `e` を通した書き換えで崩れうる条件（[`super::ty::Ty::breakable`]）を宣言した変数。
+    pub(super) fn breakable_root(&mut self, st: &State, e: &Expr) -> Option<Broken> {
         // インスタンスを通した書き換えは、クラスの宣言と照らしている
         if root_name(e).is_some() || self.type_at(e).is_some_and(|t| matches!(t, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. })) {
             return None;
@@ -340,12 +365,44 @@ impl Flow<'_> {
         self.reach.roots(&self.module, e, &mut names);
         let mut names: Vec<String> = names.into_iter().collect();
         names.sort_unstable();
-        let sized = |s: &super::state::Slot| {
+        let breaks = |s: &super::state::Slot| {
             let class = self.info(s.val).class.as_ref();
-            s.decl.shape.as_deref().is_some_and(super::flow::is_sized_list) || class.is_some_and(|c| self.reach.class_holds_sized(c, &mut Vec::new()))
+            s.decl.shape.as_deref().and_then(Breaks::of).or_else(|| class.and_then(|c| self.reach.class_breaks(c, &mut Vec::new())))
         };
-        let hit = names.into_iter().find(|n| st.find(n).is_some_and(|i| sized(&st.slots[i])));
-        hit.or_else(|| self.reach.sized_result(&self.module, e))
+        let hit = names.into_iter().find_map(|n| Some((breaks(&st.slots[st.find(&n)?])?, n)));
+        hit.or_else(|| self.reach.breakable_result(&self.module, e)).map(|(breaks, place)| Broken { place, breaks })
+    }
+
+    /// 変数 `names` のどれかの、要素の型の中に、書き換えると崩れる条件があるか。
+    pub(super) fn breaks_inside(&self, st: &State, names: &Names) -> bool {
+        fn inside(s: &Shape) -> bool {
+            match s {
+                Shape::Any => false,
+                Shape::Named { args, .. } => args.iter().any(Shape::breakable),
+                Shape::Union(ts) => ts.iter().any(inside),
+            }
+        }
+        names.iter().filter_map(|n| st.find(n)).map(|i| &st.slots[i]).any(|s| {
+            let class = self.info(s.val).class.as_ref();
+            s.decl.loose || s.decl.shape.as_deref().is_some_and(inside) || class.is_some_and(|c| self.reach.class_breaks(c, &mut Vec::new()).is_some())
+        })
+    }
+
+    /// `e` が、どの宣言のものか分からない要素（[`VarDecl::loose`]）か、その要素か。
+    pub(super) fn loose_place(&mut self, st: &mut State, e: &Expr) -> bool {
+        self.place(st, e).is_some_and(|(i, steps)| st.slots[i].decl.loose && steps.iter().all(|s| matches!(s, Step::Index(_))))
+    }
+
+    /// 場所 `e` を通した書き換えで崩れうる条件を宣言した場所（変数・フィールドか、一時値の元の変数）。
+    pub(super) fn breakable_place(&mut self, st: &mut State, e: &Expr) -> Option<Broken> {
+        if root_name(e).is_none() {
+            return self.breakable_root(st, e);
+        }
+        if self.loose_place(st, e) {
+            return Some(Broken { place: crate::dep_syntax::shown(e), breaks: Breaks::Both });
+        }
+        let breaks = Breaks::of(&self.place_shape(st, e)?)?;
+        Some(Broken { place: crate::dep_syntax::shown(e), breaks })
     }
 
     /// 取り込んだモジュールの変数 `object.attr` の番号（[`Flow::declare_outside`] が宣言している）。
@@ -364,6 +421,10 @@ impl Flow<'_> {
         match e {
             Expr::Ident { name, .. } => st.slots[st.find(name)?].decl.shape.as_deref().cloned(),
             Expr::MustBe { expr, .. } => self.place_shape(st, expr),
+            Expr::Dep(d) => match &**d {
+                DepExpr::Assume { value, .. } => self.place_shape(st, value),
+                DepExpr::ValueArgs { .. } => None,
+            },
             Expr::Attr { object, attr, .. } => {
                 // `m.X`（モジュールの変数）
                 if let Some(q) = super::eval::dotted(object).and_then(|p| self.reg.scopes.module_member(&p, attr)) {
@@ -372,9 +433,9 @@ impl Flow<'_> {
                 let o = self.owner(st, object, attr)?;
                 let ci = self.info(o).class.clone()?;
                 let ty = Rc::clone(&ci.fields.get(attr)?.ty);
-                ty.has_values().then(|| self.shape_in_instance(&ty, o))
+                ty.refined().then(|| self.shape_in_instance(&ty, o))
             }
-            Expr::Subscript { object, index, .. } => match self.place_shape(st, object)? {
+            Expr::Subscript { object, index, .. } => match self.container_shape(st, object)? {
                 Shape::Named { name, args, .. } if name == "tuple" => {
                     let k = self.pure_int(st, index)?.as_const()?;
                     let k = if k < 0 { k + args.len() as i128 } else { k };
@@ -385,6 +446,17 @@ impl Flow<'_> {
             },
             _ => None,
         }
+    }
+
+    /// 容器の場所の、宣言した型の形。`Union` なら、絞り込んだ後の型のもの（`if a is list:` の中の `a`）。
+    pub(super) fn container_shape(&mut self, st: &mut State, e: &Expr) -> Option<Shape> {
+        let Shape::Union(ts) = self.place_shape(st, e)? else { return self.place_shape(st, e) };
+        let now = self.type_at(e).map(InferredType::to_string).unwrap_or_default();
+        let head = now.split('[').next().unwrap_or_default();
+        let named = |t: &&Shape| matches!(t, Shape::Named { name, .. } if name == head);
+        let container = |t: &&Shape| matches!(t, Shape::Named { name, .. } if matches!(name.as_str(), "list" | "dict" | "tuple"));
+        let hit = ts.iter().filter(named).max_by_key(|t| t.refined());
+        hit.or_else(|| ts.iter().filter(container).max_by_key(|t| t.refined())).cloned()
     }
 
     /// フィールド `attr` を持つ `e` の値。変数から辿れない式（`p.inner().x`）は、同じクラスの知らない値とみなす（値の引数は記号の
@@ -402,7 +474,7 @@ impl Flow<'_> {
         });
         match self.type_at(e) {
             Some(InferredType::Unresolved) | None => {
-                let sized = |c: &&Rc<super::sigs::ClassInfo>| c.fields.get(attr).is_some_and(|f| f.ty.has_values());
+                let sized = |c: &&Rc<super::sigs::ClassInfo>| c.fields.get(attr).is_some_and(|f| f.ty.refined());
                 let class = self.tables.classes.values().filter(sized).map(|c| c.name.to_string()).min()?;
                 self.instance_of(v, &class);
             }
@@ -432,14 +504,63 @@ impl Flow<'_> {
     }
 }
 
-/// 一番外側の長さだけを忘れた形。
-fn without_len(s: &Shape) -> Shape {
-    match s {
-        Shape::Named { name, args, tags: _, .. } if name == "list" => {
-            Shape::Named { name: name.clone(), args: args.clone(), values: None, tags: Vec::new() }
+/// 書き換えで崩れうる条件の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Breaks {
+    /// 宣言したリストの長さ
+    Length,
+    /// 要素の値の引数・タグ
+    Elements,
+    /// 両方（`list[C<|3|>]<|N|>`）
+    Both,
+}
+
+impl Breaks {
+    pub(super) fn of_ty(t: &Ty) -> Option<Breaks> {
+        fn inside(t: &Ty) -> bool {
+            match t {
+                Ty::Named { args, .. } => args.iter().any(Ty::refined),
+                Ty::Tagged(t, _) => inside(t),
+                Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().any(inside),
+                Ty::Plain(_) => false,
+            }
         }
-        Shape::Union(ts) => Shape::Union(ts.iter().map(without_len).collect()),
-        s => s.clone(),
+        let inside = inside(t);
+        t.breakable().then(|| Breaks::new(super::calls::sized_list(t), inside))
+    }
+
+    pub(super) fn of(s: &Shape) -> Option<Breaks> {
+        let any = |s: &Shape| matches!(s, Shape::Named { args, .. } if args.iter().any(Shape::refined));
+        let inside = any(s) || matches!(s, Shape::Union(ts) if ts.iter().any(any));
+        s.breakable().then(|| Breaks::new(super::flow::is_sized_list(s), inside))
+    }
+
+    fn new(length: bool, elements: bool) -> Breaks {
+        match (length, elements) {
+            (true, true) => Breaks::Both,
+            (true, false) => Breaks::Length,
+            (false, _) => Breaks::Elements,
+        }
+    }
+}
+
+/// 書き換えで崩れうる条件を宣言した場所。
+pub(super) struct Broken {
+    pub(super) place: String,
+    pub(super) breaks: Breaks,
+}
+
+impl Broken {
+    /// 操作 `op` で崩れうる、というエラー。
+    pub(super) fn problem(self, op: String) -> super::flow::ProblemKind {
+        use super::flow::ProblemKind as P;
+        match self.breaks {
+            Breaks::Length => P::Resize { place: self.place, op },
+            Breaks::Elements | Breaks::Both => {
+                let what = format!("`{}` must keep the declared value arguments and tags of its elements", self.place);
+                P::Unproven { what, got: format!("{op} may put other elements in it") }
+            }
+        }
     }
 }
 

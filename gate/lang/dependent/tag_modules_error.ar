@@ -1,0 +1,22 @@
+# tag_modules_error.ar — ほかのモジュールの述語とタグの、使えない形
+from .module_mods.tags import is_up, is_pos, Pos, root
+from .module_mods import tags as m
+
+# 述語の型 `Pt` が、このモジュールからは見えない
+tag Up2 by is_up                                           # expect: static MisplacedTag
+
+# 述語が同じでも、タグは別のもの
+tag Positive by is_pos
+
+fn mine(let n: Intersection[int, Positive]) -> int:
+    return root(n)                                         # expect: static CallArgTypeMismatch
+
+let a = 3 assume m.Nope                                    # expect: static MisplacedTag
+
+fn is_pos2(let n: int) -> bool:
+    return n > 1
+
+fn same_name(let n: int) -> int:
+    if is_pos2(n):
+        return m.root(n)                                   # expect: static CallArgTypeMismatch
+    return 0

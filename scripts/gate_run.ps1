@@ -108,6 +108,9 @@ function Start-GateProcess($Exe, $File, $WorkDir, $ExtraEnv, $Out, $Err, $Diag) 
     $psi.CreateNoWindow = $true
     foreach ($k in $ExtraEnv.Keys) { $psi.EnvironmentVariables[$k] = [string]$ExtraEnv[$k] }
     $psi.EnvironmentVariables['AR_DIAG_OUT'] = $Diag
+    # テストが要る環境変数: ファイルの 1 行目の `# env: K=V`（gate/README.md 1 節）
+    $first = [IO.File]::ReadLines($File) | Select-Object -First 1
+    if ($first -match '^# env: (\w+)=(\S+)$') { $psi.EnvironmentVariables[$Matches[1]] = $Matches[2] }
     return [Diagnostics.Process]::Start($psi)
 }
 

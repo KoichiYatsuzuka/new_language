@@ -34,3 +34,31 @@ check_eq(v.make_split(12), 2786, "make_split")
 check_eq(v.make_hold(3), 13.5, "make_hold")
 let sp = v.split_of([1.0], [7, 8, 9])
 check_eq((sp.M, sp.N, sp.mark, sp.both), (1, 2, "x", [7, 8, 9]), "split_of")
+
+# ── タグ
+from test_modules.dependent_module import Index, Sorted, Even, is_sorted, trusted
+let keys = [1, 3, 5]
+mut found = -1
+if is_sorted(keys):
+    found = v.lower_bound(keys, 4)
+check_eq(found, 2, "lower_bound")
+check_eq(v.count_even([1, 2, 3, 4]), 3, "count_even")
+# 確かめないモードでは、`assume` は値そのもの
+check_eq(trusted([3, 1]), [3, 1], "trusted")
+mut ix = Index(trusted([2, 4, 6]), 4 assume Even)
+check_eq(ix.find(5), 4, "find")
+setattr(ix, "step", 6)
+check_eq(ix.find(5), 6, "setattr")
+refused = False
+try:
+    setattr(ix, "step", 5)
+except ValueError as e:
+    refused = True
+check(refused, "setattr must test the tag")
+check_eq(getattr(ix, "scan")([7, 8]), 7, "getattr")
+refused = False
+try:
+    getattr(ix, "scan")([8, 7])
+except ValueError as e:
+    refused = True
+check(refused, "getattr must test the tag")

@@ -49,6 +49,12 @@ impl TypeChecker {
     /// [`Self::infer_call`] の本体。レシーバ → 呼び先の値 → 引数 → 呼び先の種類ごとの検査の順に進む（各段は `receiver.rs` と
     /// `steps.rs`）。
     fn infer_call_inner(&mut self, func: &Expr, args: &[CallArg], node_id: u32) -> InferredType {
+        // `assume` を確かめるモードの `Sorted.__checked__assumed(x, "a.ar:3")` は `x` をそのまま返す（書けない名前なので、
+        // `type_check::refine::lower` が足したものだけ）。型も `x` のもの: 述語の仮引数の型にすると、モードで型が変わる
+        if matches!(func, Expr::Attr { attr, .. } if attr == crate::dep_syntax::TAG_ASSUMED) {
+            let types: Vec<InferredType> = std::iter::once(func).chain(args.iter().map(CallArg::expr)).map(|e| self.infer(e)).collect();
+            return types.into_iter().nth(1).unwrap_or(InferredType::Unresolved);
+        }
         let recv = match self.infer_receiver(func, args) {
             Ok(recv) => recv,
             Err(known) => return known,

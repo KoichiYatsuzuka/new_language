@@ -471,6 +471,7 @@ pub(crate) enum EditorKind {
     Protocol,
     Enum,
     NewType,
+    Tag,
     Alias,
     Module,
 }
@@ -486,6 +487,7 @@ impl From<EditorKind> for DeclKind {
             EditorKind::Protocol => DeclKind::Protocol,
             EditorKind::Enum => DeclKind::Enum,
             EditorKind::NewType => DeclKind::NewType,
+            EditorKind::Tag => DeclKind::Tag,
             EditorKind::Alias => DeclKind::Alias,
             EditorKind::Module => DeclKind::Module,
         }
@@ -510,7 +512,7 @@ pub(crate) fn docstring_of(body: &[crate::ast::Stmt]) -> Option<&str> {
 
 /// hover に出す関数シグネチャ文字列を組み立てる。
 ///
-/// 例: `fn translate(self, let dx: int, let dy: int) -> Point`
+/// 例: `fn translate(self, let dx: int, let dy: int) -> Point`・`fn get<|N: int|>(let xs: list[int]<|N|>, let i: int) {i < N} -> int`
 ///
 /// ⚠ `#[cfg(feature = "editor")]` を付けた呼び出し側からのみ使うこと。通常ビルドでも
 ///    呼べてしまうが、`format!` の確保が実行経路に残ってしまう。
@@ -519,8 +521,10 @@ pub(crate) fn render_fn_signature(
     keyword: &str,
     name: &str,
     params: &[crate::ast::Param],
+    dep: Option<&crate::dep_syntax::DepSig>,
     return_type: Option<&str>,
 ) -> String {
+    let (values, cond) = dep.map_or_else(Default::default, |d| (crate::dep_syntax::params_text(d), crate::dep_syntax::cond_text(d)));
     let rendered: Vec<String> = params
         .iter()
         .map(|p| {
@@ -537,7 +541,7 @@ pub(crate) fn render_fn_signature(
         })
         .collect();
     match return_type {
-        Some(rt) => format!("{keyword} {name}({}) -> {rt}", rendered.join(", ")),
-        None => format!("{keyword} {name}({})", rendered.join(", ")),
+        Some(rt) => format!("{keyword} {name}{values}({}){cond} -> {rt}", rendered.join(", ")),
+        None => format!("{keyword} {name}{values}({}){cond}", rendered.join(", ")),
     }
 }

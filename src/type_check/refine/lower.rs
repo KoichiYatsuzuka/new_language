@@ -8,6 +8,9 @@
 //   - 計算できないもの: 最上位の関数と自動の `__init__` は、末尾の隠れた引数 `N: int = 0`（`zeros<|3|>()` → `zeros(N = 3)`）
 //   - クラスの値の引数: `let N: int` のフィールド
 //
+// タグ `tag Sorted by is_sorted` は、述語を呼ぶ静的メソッドを持つクラスになる（条件を実行時に確かめる入口と、`assume` を確かめる
+// モードだけが呼ぶ）。型の中のタグと `assume` は消える。
+//
 // ⚠ `match` に `_` を書かない: 構文木に種類を足したら、型の文字列・式を持つかをここで決める。
 
 use std::collections::HashSet;
@@ -17,7 +20,7 @@ use super::build::{hidden_param, At};
 use super::flow::{Problem, ProblemKind};
 use super::sigs::{qualify, ClassInfo, FieldInfo, FnInfo, Tables};
 use crate::ast::{Accessibility, BinOp, CallArg, CodePiece, DictEntry, Expr, FieldKind, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
-use crate::dep_syntax::{shown, DepExpr, CHECKED, CHECKED_SET};
+use crate::dep_syntax::{shown, DepExpr, CHECKED, CHECKED_SET, TAG_ASSUMED, TAG_HOLDS};
 use crate::token::Span;
 
 /// 依存型を消した結果。
@@ -68,21 +71,26 @@ impl Lower<'_> {
         self.problems.push(Problem { kind, span: at.or_else(|| self.at.clone()) });
     }
 
-    /// 型の文字列から `<| |>` を除く。
+    /// 型の文字列から `<| |>` とタグを除く。
     fn ty(&mut self, t: &mut String) {
-        if let std::borrow::Cow::Owned(s) = super::ty::strip_values(t) {
+        if let std::borrow::Cow::Owned(s) = self.tables.core_ann(&self.module, t) {
             *t = s;
             self.changed = true;
         }
     }
 
-    /// `<| |>` を照らす所が無い場所の型: 書いてあればエラーにする（黙って消すと、書いた条件が確かめられたように見える）。
+    /// `<| |>` とタグを照らす所が無い場所の型: 書いてあればエラーにする（黙って消すと、書いた条件が確かめられたように見える）。
     fn ty_without_values(&mut self, t: &mut String, place: &str) {
         let written = t.clone();
         self.ty(t);
-        if *t != written {
-            self.report(None, ProblemKind::BadPlace { ty: written, why: format!("they are not checked in {place}") });
+        if *t == written {
+            return;
         }
+        let kind = match self.tables.ty(&self.module, &written).first_tag() {
+            Some(g) => ProblemKind::BadTag { tag: g.written.clone(), why: format!("it is not checked in {place}") },
+            None => ProblemKind::BadPlace { ty: written, why: format!("they are not checked in {place}") },
+        };
+        self.report(None, kind);
     }
 
     fn opt_ty_without_values(&mut self, t: &mut Option<String>, place: &str) {
@@ -118,6 +126,8 @@ impl Lower<'_> {
         for arm in arms {
             match &mut arm.pattern {
                 MatchPattern::Case(e) => self.expr(e),
+                // タグは `flow` が型テストとしてエラーにする
+                MatchPattern::IsType(t) if self.tables.ty(&self.module, t).first_tag().is_some() => self.ty(t),
                 MatchPattern::IsType(t) => self.ty_without_values(t, "a `match` arm (use `if x is ..`)"),
             }
             self.stmts(&mut arm.body);
@@ -204,10 +214,8 @@ impl Lower<'_> {
             Stmt::ProtocolDef { body, .. } => self.interface(body, "a protocol"),
             Stmt::EnumDef { variants, .. } => variants.iter_mut().filter_map(|(_, e)| e.as_mut()).for_each(|e| self.expr(e)),
             Stmt::NewTypeDef { name: _, original } => self.ty_without_values(original, "`new_type`"),
-            // 名前は取り込めるものとして残す（`from m import Sorted`）
-            Stmt::TagDef { name, .. } => {
-                let name = std::mem::take(name);
-                *s = Stmt::TraitDef { name, template_params: Vec::new(), body: Vec::new(), src: None };
+            Stmt::TagDef { name, span, .. } => {
+                *s = self.tag_class(name, span);
                 self.changed = true;
             }
             Stmt::Import { module, body, .. } | Stmt::FromImport { module, body, .. } => {
@@ -258,6 +266,68 @@ impl Lower<'_> {
         }
     }
 
+    // ── タグ ────────────────────────────────────────────────────────────────────
+
+    /// タグの宣言を消した後のクラス。名前は取り込める（`from m import Sorted`）。
+    fn tag_class(&self, name: &str, span: &Span) -> Stmt {
+        let at = At(span.clone());
+        let info = self.tables.tags.get(&qualify(&self.module, name));
+        let test = info.and_then(|t| Some((t, self.tables.tag_test(t).ok()?)));
+        let mut body = vec![Stmt::Pass];
+        if let Some((t, f)) = test {
+            let value = || CallArg::Positional(at.ident("value"));
+            let holds = || at.call(at.ident(&t.by), vec![value()]);
+            let mut add = |name: &str, params: Vec<Param>, ret: String, stmts: Vec<Stmt>| {
+                let mut m = method_def(name.to_string(), params, stmts);
+                if let Stmt::FnDef { is_static, return_type, .. } = &mut m {
+                    (*is_static, *return_type) = (true, Some(ret));
+                }
+                body.push(m);
+            };
+            let of = f.params[0].ann.clone().unwrap_or_default();
+            let p = |name: &str, ann: &str| Param { name: name.to_string(), mutable: false, type_ann: Some(ann.to_string()), default: None, variadic: false };
+            add(TAG_HOLDS, vec![p("value", &of)], "bool".to_string(), vec![Stmt::Return(Some(holds()), at.0.clone())]);
+            if crate::dep_syntax::checks_assumes() {
+                let message = at.bin(BinOp::Add, Expr::Str(format!("`assume {}` does not hold: `{}` returned False at ", t.name, t.by).into()), at.ident("where"));
+                let raise = at.call(at.ident("AssertionError"), vec![CallArg::Positional(message)]);
+                let test = Stmt::If {
+                    branches: vec![(at.not(holds()), vec![Stmt::Raise { exc: Some(raise), span: at.0.clone() }])],
+                    else_body: None,
+                    span: at.0.clone(),
+                };
+                let ret = Stmt::Return(Some(at.ident("value")), at.0.clone());
+                add(TAG_ASSUMED, vec![Param { mutable: true, ..p("value", &of) }, p("where", "str")], of, vec![test, ret]);
+            }
+        }
+        Stmt::ClassDef {
+            name: name.to_string(),
+            template_params: Vec::new(),
+            bases: Vec::new(),
+            base_args: Vec::new(),
+            body,
+            decorators: Vec::new(),
+            dep: None,
+            src: None,
+        }
+    }
+
+    /// `x assume Sorted`: 値そのもの。確かめるモードなら、述語を呼ぶ `Sorted.__checked__assumed(x, "a.ar:3")`。
+    fn assumed(&self, value: Expr, tag: &str, span: &Span) -> Expr {
+        let usable = || self.tables.tag_in(&self.module, tag).is_some_and(|(_, t)| self.tables.tag_test(t).is_ok());
+        if !crate::dep_syntax::checks_assumes() || !usable() {
+            return value;
+        }
+        let at = At(span.clone());
+        let place = format!("{}:{}", span.file, span.line);
+        at.call(at.attr(at.path(tag), TAG_ASSUMED), vec![CallArg::Positional(value), CallArg::Positional(Expr::Str(place.into()))])
+    }
+
+    /// タグを実行時に確かめる文。
+    fn require_tag(&self, path: &Expr, tag: &super::ty::TagRef, message: String, at: &At) -> Stmt {
+        let holds = at.call(at.attr(at.path(&tag.written), TAG_HOLDS), vec![CallArg::Positional(at.copy(path))]);
+        at.require(holds, message)
+    }
+
     // ── 値の引数 ────────────────────────────────────────────────────────────────
 
     /// 関数の定義。`method`: クラスのメソッドなら、そのクラス。戻り値は、呼ぶ側が示すもののあるメソッドの確認用の入口。
@@ -267,7 +337,7 @@ impl Lower<'_> {
         let enters = method.is_some_and(named);
         let info = (enters || self.has_dep(s)).then(|| {
             // 表の中のシグネチャと同じものを作る（オーバーロードの何番目かを数えずに済む）
-            Rc::new(Tables::default().fn_info(s, &self.module, method.map(|c| &*c.name)))
+            Rc::new(self.tables.fn_info(s, &self.module, method.map(|c| &*c.name)))
         });
         let Stmt::FnDef { params, return_type, body, decorators, dep, is_static, .. } = &mut *s else { return None };
         let written = dep.take();
@@ -327,19 +397,20 @@ impl Lower<'_> {
         let Stmt::FnDef { name, params, return_type, body, decorators, is_static, template_params, .. } = &mut entry else { return entry };
         *name = format!("{CHECKED}{}", f.name);
         decorators.clear();
-        let (pairs, unreadable) = self.tables.runtime_pairs(f, &at);
+        let checks = self.tables.runtime_checks(f, &at);
         let defs = self.tables.definitions(f, &f.values, &at);
         let variadic = params.iter().any(|p| p.variadic);
-        if unreadable || variadic || *is_static || !template_params.is_empty() || defs.len() < f.values.len() {
-            let why = format!("'{}.{}' has value arguments or a precondition that cannot be checked at run time; call it from Arrow code", c.name, f.name);
+        if !checks.all || variadic || *is_static || !template_params.is_empty() || defs.len() < f.values.len() {
+            let why = format!("'{}.{}' has value arguments, tags or a precondition that cannot be checked at run time; call it from Arrow code", c.name, f.name);
             *body = vec![at.raise("TypeError", why)];
             return entry;
         }
         *body = defs.iter().map(|(n, e)| at.let_int(n, self.class_values(e, &at))).collect();
-        for (have, want) in &pairs {
+        for (have, want) in &checks.values {
             let message = format!("`{}` requires `{} == {}`", f.shown, shown(have), shown(want));
             body.push(at.require(at.bin(BinOp::Eq, at.copy(have), self.class_values(want, &at)), message));
         }
+        body.extend(checks.tags.iter().map(|(path, t)| self.require_tag(path, t, format!("`{}` requires `{}` to be `{}`", f.shown, shown(path), t.written), &at)));
         body.extend(f.conds.iter().map(|e| at.require(self.class_values(e, &at), format!("`{}` requires `{}`", f.shown, shown(e)))));
         let args = params.iter().skip(1).map(|p| CallArg::Positional(at.ident(&p.name))).collect();
         let call = at.call(at.attr(at.ident("self"), &f.name), args);
@@ -350,38 +421,40 @@ impl Lower<'_> {
         entry
     }
 
-    /// 型に `<| |>` を持つ `mut` フィールドへ、確かめてから書く入口。
+    /// 型に `<| |>` かタグを持つ `mut` フィールドへ、確かめてから書く入口。
     fn checked_setter(&self, name: &str, field: &FieldInfo, c: &ClassInfo) -> Stmt {
         let at = self.here();
         let value = "value";
-        let (pairs, all) = self.tables.value_pairs(&field.ty, at.ident(value), &c.module, &at);
+        let checks = self.tables.value_checks(&field.ty, at.ident(value), &c.module, &at);
         // 実行時のクラスの名前と同じく、モジュールの名前は付けない
         let shown_field = format!("{}.{name}", c.name.rsplit('.').next().unwrap_or(&c.name));
         let mut body = Vec::new();
-        if all {
-            for (have, want) in &pairs {
-                let mut have_shown = have.clone();
-                replace_names(&mut have_shown, &|n| (n == value).then(|| at.ident(&shown_field)));
-                let message = format!("`{} == {}` is required", shown(&have_shown), shown(want));
+        if checks.all {
+            // 文面では、値の代わりにフィールドの名前を出す
+            let named = |e: &Expr| {
+                let mut e = e.clone();
+                replace_names(&mut e, &|n| (n == value).then(|| at.ident(&shown_field)));
+                shown(&e)
+            };
+            for (have, want) in &checks.values {
+                let message = format!("`{} == {}` is required", named(have), shown(want));
                 body.push(at.require(at.bin(BinOp::Eq, at.copy(have), self.class_values(want, &at)), message));
             }
+            body.extend(checks.tags.iter().map(|(path, t)| self.require_tag(path, t, format!("`{}` must be `{}`", named(path), t.written), &at)));
             body.push(at.store(name, at.ident(value)));
         } else {
-            let why = format!("the value arguments of the type of '{shown_field}' cannot be checked at run time; set it from Arrow code");
+            let why = format!("the value arguments and tags of the type of '{shown_field}' cannot be checked at run time; set it from Arrow code");
             body.push(at.raise("TypeError", why));
         }
-        let mut ann = field.ann.clone();
-        if let std::borrow::Cow::Owned(s) = super::ty::strip_values(&ann) {
-            ann = s;
-        }
+        let ann = self.tables.core_ann(&c.module, &field.ann).into_owned();
         let param = |name: &str, mutable: bool, type_ann: Option<String>| Param { name: name.to_string(), mutable, type_ann, default: None, variadic: false };
         method_def(format!("{CHECKED_SET}{name}"), vec![param("self", true, None), param(value, false, Some(ann))], body)
     }
 
     fn has_dep(&self, s: &Stmt) -> bool {
         let Stmt::FnDef { params, return_type, dep, .. } = s else { return false };
-        let sized = |t: &Option<String>| t.as_ref().is_some_and(|t| t.contains("<|"));
-        dep.is_some() || sized(return_type) || params.iter().any(|p| sized(&p.type_ann))
+        let refined = |t: &Option<String>| t.as_ref().is_some_and(|t| self.tables.refined_ty(&self.module, t).is_some());
+        dep.is_some() || refined(return_type) || params.iter().any(|p| refined(&p.type_ann))
     }
 
     /// クラスの値の引数の名前（`L`）を `self.L` にした写し。
@@ -446,7 +519,7 @@ impl Lower<'_> {
                 (m @ Stmt::FnDef { .. }, Some(c)) => entries.extend(self.fn_def(m, Some(c))),
                 (m, Some(c)) => {
                     if let Stmt::Field { name, kind: FieldKind::Mut, .. } = m {
-                        if let Some(f) = c.fields.get(name).filter(|f| f.ty.has_values()) {
+                        if let Some(f) = c.fields.get(name).filter(|f| f.ty.refined()) {
                             self.method = Some(true);
                             entries.push(self.checked_setter(name, f, c));
                             self.method = None;
@@ -574,7 +647,7 @@ impl Lower<'_> {
                 *e = match std::mem::replace(&mut **d, DepExpr::ValueArgs { base: Expr::None, values: Vec::new() }) {
                     // 呼び出しの呼び先にだけ書ける（`Expr::Call` が先に見る）
                     DepExpr::ValueArgs { base, .. } => base,
-                    DepExpr::Assume { value, .. } => value,
+                    DepExpr::Assume { value, tag, span } => self.assumed(value, &tag, &span),
                 };
                 self.changed = true;
                 self.expr(e);
@@ -669,8 +742,14 @@ impl Lower<'_> {
                 self.expr(e);
                 self.ty_without_values(t, "`mustbe` (check the length with `if`)");
             }
-            Expr::IsType { type_name, .. } if type_name.contains("<|") => self.sized_test(e),
-            Expr::IsType { expr: e, .. } => self.expr(e),
+            // タグの型テストは `flow` がエラーにする
+            Expr::IsType { type_name, .. } if self.tables.refined_ty(&self.module, type_name).is_some_and(|t| t.first_tag().is_none()) => {
+                self.sized_test(e)
+            }
+            Expr::IsType { expr: e, type_name, .. } => {
+                self.expr(e);
+                self.ty(type_name);
+            }
             Expr::CodeBlock(lines) => {
                 for p in lines.iter_mut().flat_map(|l| &mut l.pieces) {
                     match p {

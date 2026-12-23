@@ -12,7 +12,8 @@ use super::flow::{Flow, Frame};
 use super::linear::{Cond, Poly};
 use super::state::{Open, State, VarDecl};
 use super::terms::{compare, Term, ValueId};
-use super::ty::Shape;
+use super::flow::ProblemKind;
+use super::ty::{Shape, Touch};
 use super::value::{Info, Kind, Seq};
 use crate::ast::{BinOp, DictEntry, Expr, SeqEntry, UnaryOp};
 use crate::dep_syntax::{shown as text, DepExpr};
@@ -74,19 +75,28 @@ impl<'a> Flow<'a> {
                 self.sized_value(Kind::Bag, None)
             }
             Expr::Dict(entries, _) => {
+                let mut shapes: Vec<Option<Shape>> = Vec::new();
                 for d in entries {
                     match d {
                         DictEntry::Pair(k, v) => {
                             self.eval(st, k);
-                            self.eval(st, v);
+                            let v = self.eval(st, v);
+                            shapes.push(Some(self.describe(st, v)));
                         }
                         DictEntry::Spread(e) => {
-                            self.eval(st, e);
+                            let v = self.eval(st, e);
+                            shapes.push(self.dict_value_shape(v).map(|s| (*s).clone()));
                         }
                     }
                 }
                 // 同じ鍵は 1 つになるので、空のときだけ長さが分かる
-                self.sized_value(Kind::Bag, entries.is_empty().then(Poly::default))
+                let v = self.sized_value(Kind::Bag, entries.is_empty().then(Poly::default));
+                let common = shapes.into_iter().reduce(|a, b| Some(a?.join(&b?))).flatten();
+                if let Some(c) = common.filter(Shape::refined) {
+                    let shape = Shape::Named { name: "dict".to_string(), args: vec![Shape::Any, c], values: None, tags: Vec::new() };
+                    self.info_mut(v).shape = Some(Rc::new(shape));
+                }
+                v
             }
             Expr::Attr { object, attr, .. } => self.attr(st, object, attr, e.anchor_span()),
             Expr::TraitAccess { object, attr, .. } => {
@@ -163,9 +173,13 @@ impl<'a> Flow<'a> {
             // 呼び先の値の引数は `call` が読む
             Expr::Dep(d) => match &**d {
                 DepExpr::ValueArgs { base, .. } => self.eval(st, base),
-                DepExpr::Assume { value, .. } => self.eval(st, value),
+                DepExpr::Assume { value, tag, span } => self.assume(st, value, tag, span),
             },
-            Expr::Float(_) | Expr::ImaginaryLit(_) => self.new_value(Info { other: true, ..Info::default() }),
+            Expr::Float(_) | Expr::ImaginaryLit(_) => {
+                let v = self.unknown();
+                self.typed(v, if matches!(e, Expr::Float(_)) { &InferredType::Float } else { &InferredType::Complex });
+                v
+            }
             Expr::Undefined
             | Expr::CodeBlock(_)
             | Expr::MetaInfo(_)
@@ -192,11 +206,49 @@ impl<'a> Flow<'a> {
         // いつ書き換わるか分からないので、読むたびに新しい値。宣言した長さだけは、書き換えのたびに照らしているので使える。
         // 中身だけが変わりうるなら、クラスの値の引数・`let` のフィールドもそのまま
         let (old, open) = (s.val, s.decl.open);
-        let v = if open == Open::Rebound { self.unknown() } else { self.havoc(old, false) };
+        let v = if open == Open::Rebound { self.unknown() } else { self.havoc(old, Touch::All) };
         if v != old {
             self.apply_declared(st, i, v);
         }
         v
+    }
+
+    /// `value assume tag`: 値がタグの性質を持つことにする（確かめない・D-12）。
+    fn assume(&mut self, st: &mut State, value: &Expr, tag: &str, at: &crate::token::Span) -> ValueId {
+        let v = self.eval(st, value);
+        let module = std::rc::Rc::clone(&self.module);
+        let tables = self.tables;
+        let Some((name, info)) = tables.tag_in(&module, tag) else {
+            let why = "only a tag declared with `tag .. by ..` can be assumed (check a length or a precondition with `if`)".to_string();
+            self.report(Some(at), ProblemKind::BadTag { tag: tag.to_string(), why });
+            return v;
+        };
+        // 述語が使えないものなら、宣言の所でエラーにしている
+        let Ok(f) = tables.tag_test(info) else { return v };
+        let of = self.shape_of_param(f);
+        if !self.may_be(v, &of) {
+            let why = format!("`{}` tests a value of another type", info.by);
+            self.report(Some(at), ProblemKind::BadTag { tag: tag.to_string(), why });
+            return v;
+        }
+        let holds = self.tag_cond(v, &name);
+        st.assume(holds);
+        // 値を集めるループなど、事実の届かない所へ出る値のために、形にも付ける
+        let shape = match self.describe(st, v) {
+            Shape::Any => Self::add_tag(of, &name),
+            s => Self::add_tag(s, &name),
+        };
+        let out = self.new_value(Info { content: Some(self.root_of(v)), shape: Some(Rc::new(shape)), ..self.info(v).clone() });
+        if let Some(l) = self.terms.label_of(v).map(str::to_string) {
+            self.terms.label(out, || l);
+        }
+        out
+    }
+
+    /// タグの述語が受け取る値の形。
+    pub(super) fn shape_of_param(&mut self, f: &super::sigs::FnInfo) -> Shape {
+        let env = super::flow::Env { module: Rc::clone(&f.module), ..Default::default() };
+        f.params[0].ty.as_deref().map_or(Shape::Any, |t| self.shape_of(t, &env))
     }
 
     /// 値に結びついた、名前の無い中身（`Result` の中の値）。
@@ -227,6 +279,9 @@ impl<'a> Flow<'a> {
         let v = self.sized_value(kind, len);
         if whole {
             self.info_mut(v).items = Some(Rc::new(vals));
+            if kind == Kind::List {
+                self.keep_elem_shape(st, v, &[v]);
+            }
         }
         v
     }
@@ -237,6 +292,7 @@ impl<'a> Flow<'a> {
         }
         // `m.K`（モジュールの定数）・`C.K`（クラスの定数）
         if let Some(path) = dotted(object) {
+            self.check_tag_value(&format!("{path}.{attr}"), at);
             let var = st.find(path.split('.').next().unwrap_or_default());
             let module = self.reg.scopes.module_member(&path, attr);
             let class = var.is_none().then(|| self.class_named(&path)).flatten();
@@ -268,8 +324,17 @@ impl<'a> Flow<'a> {
             return;
         }
         let fns = self.tables.fns.get(&*self.reg.resolve(name)).cloned().unwrap_or_default();
+        self.check_tag_value(name, e.anchor_span());
         let class = if name == "Self" { self.self_class.clone() } else { self.class_named(name) };
         self.check_value_use(&fns, class.as_ref(), e.anchor_span());
+    }
+
+    /// タグの名前を、値として読んでいる（`Sorted(xs)`・`isinstance(xs, Sorted)`）。
+    fn check_tag_value(&mut self, name: &str, at: Option<&crate::token::Span>) {
+        if let Some((_, t)) = self.tables.tag_in(&self.module, name) {
+            let why = format!("a tag is not a value; test it with `if {}(x):`", t.by);
+            self.report(at, ProblemKind::BadTag { tag: name.to_string(), why });
+        }
     }
 
     /// クラスの名前を比べるだけの所（`isinstance(x, C)`・`type(x) == C`）の式。値として渡してはいない。
@@ -346,7 +411,7 @@ impl<'a> Flow<'a> {
                     (Some(p), Some(q)) if p.len() + q.len() <= MAX_ITEMS => Some(Rc::new([&p[..], &q[..]].concat())),
                     _ => None,
                 };
-                self.keep_elem_shape(v, &[a, b]);
+                self.keep_elem_shape(st, v, &[a, b]);
                 v
             }
             BinOp::Mul if x.kind != Kind::Unknown || y.kind != Kind::Unknown => {
@@ -354,7 +419,7 @@ impl<'a> Flow<'a> {
                 let times = n.map(|n| self.at_least_zero(st, n));
                 let len = self.info(seq).len.clone().zip(times).and_then(|(l, n)| l.mul(&n));
                 let v = self.sized_value(self.info(seq).kind, len);
-                self.keep_elem_shape(v, &[seq]);
+                self.keep_elem_shape(st, v, &[seq]);
                 v
             }
             _ => match (&x.int, &y.int) {
@@ -411,24 +476,25 @@ impl<'a> Flow<'a> {
     }
 
     /// 要素の型の形が `from` の全部で同じなら、`v` の要素の形にする。
-    pub(super) fn keep_elem_shape(&mut self, v: ValueId, from: &[ValueId]) {
-        let mut shapes = from.iter().map(|f| self.common_elem(*f));
+    pub(super) fn keep_elem_shape(&mut self, st: &State, v: ValueId, from: &[ValueId]) {
+        let mut shapes = from.iter().map(|f| self.common_elem(st, *f));
         let Some(Some(first)) = shapes.next() else { return };
-        if first.refined() && shapes.all(|s| s.as_ref() == Some(&first)) {
+        let first = shapes.try_fold(first, |a, b| Some(a.join(&b?)));
+        if let Some(first) = first.filter(Shape::refined) {
             self.info_mut(v).shape =
                 Some(Rc::new(Shape::Named { name: "list".to_string(), args: vec![first], values: None, tags: Vec::new() }));
         }
     }
 
     /// 要素に共通の形。
-    fn common_elem(&self, v: ValueId) -> Option<Shape> {
+    fn common_elem(&self, st: &State, v: ValueId) -> Option<Shape> {
         if let Some(s) = self.elem_shape(v) {
             return Some((*s).clone());
         }
         let items = self.info(v).items.clone()?;
-        let mut shapes = items.iter().map(|e| self.describe(*e));
+        let mut shapes = items.iter().map(|e| self.describe(st, *e));
         let first = shapes.next()?;
-        shapes.all(|s| s == first).then_some(first)
+        Some(shapes.fold(first, |a, b| a.join(&b)))
     }
 
     fn subscript(&mut self, st: &mut State, object: &Expr, index: &Expr) -> ValueId {
@@ -492,7 +558,7 @@ impl<'a> Flow<'a> {
                 st.assume(Cond::le(&l, &n));
             }
         }
-        self.keep_elem_shape(v, &[o]);
+        self.keep_elem_shape(st, v, &[o]);
         v
     }
 
@@ -575,13 +641,11 @@ impl<'a> Flow<'a> {
         if !st.dead {
             let count = st.find(YIELDS).and_then(|i| self.info(st.slots[i].val).int.clone());
             let v = self.sized_value(Kind::List, count);
-            // 要素の形が全部同じで、ループの外でも意味を持つなら残す
-            let mut shapes = yields.iter().map(|y| self.describe(*y));
-            if let Some(first) = shapes.next().filter(|s| s.refined() && !self.shape_varies(s)) {
-                if shapes.all(|s| s == first) {
-                    self.info_mut(v).shape =
-                        Some(Rc::new(Shape::Named { name: "list".to_string(), args: vec![first], values: None, tags: Vec::new() }));
-                }
+            // 要素のどれにも言えて、ループの外でも意味を持つ形なら残す
+            let shapes = yields.iter().map(|y| self.info(*y).shape.as_deref().cloned().unwrap_or(Shape::Any));
+            if let Some(elem) = shapes.reduce(|a, b| a.join(&b)).filter(|s| s.refined() && !self.shape_varies(s)) {
+                self.info_mut(v).shape =
+                    Some(Rc::new(Shape::Named { name: "list".to_string(), args: vec![elem], values: None, tags: Vec::new() }));
             }
             st.leave(depth);
             outs.push((std::mem::take(st), v));
@@ -602,6 +666,9 @@ impl<'a> Flow<'a> {
     }
 
     pub(super) fn count_yield(&mut self, st: &mut State, v: ValueId) {
+        // 枝の中の事実（`if is_sorted(x): loop_yield x`）は、ここでしか使えない
+        let shape = Some(self.describe(st, v)).filter(|s| *s != Shape::Any).map(Rc::new);
+        let v = self.new_value(Info { shape, content: Some(self.root_of(v)), ..self.info(v).clone() });
         if let Some(Frame::Loop { yields: Some(ys), .. }) =
             self.frames.iter_mut().rev().find(|f| matches!(f, Frame::Loop { yields: Some(_), .. }))
         {
@@ -621,14 +688,24 @@ impl<'a> Flow<'a> {
         if t == "None" && self.info(v).is_none {
             return Cond::True;
         }
-        let c = self.flag(Term::Tag(v, t.to_string()));
-        let ty = self.tys.get(t);
+        let c = self.flag(Term::Is(v, t.to_string()));
+        let ty = self.tables.ty(&self.module, t);
+        // 要素の型の無い `list` / `dict` は、使う所の型検査の印に残らない
+        if let Some(bare) = InferredType::from_ann(t).filter(|t| super::value::kind_of(t) != Kind::Unknown) {
+            self.typed(v, &bare);
+        }
+        if let Some(tag) = ty.first_tag() {
+            let by = self.tables.tags.get(&tag.name).map_or("..", |t| &t.by);
+            let why = format!("a type test cannot check a tag; test it with `if {by}(x):`");
+            self.report(None, ProblemKind::BadTag { tag: tag.written.clone(), why });
+            return c;
+        }
         if !ty.has_values() {
             return c;
         }
         // `x is C<|3|>` は、`C` で、値の引数も一致すること
         let env = self.local_env(st, true);
-        self.check_ann(&ty, None, &Place { env: &env, params: &[], in_type: false });
+        self.check_ann(&ty, None, &Place { env: &env, params: &[], in_type: false }, false);
         match self.shape_of(&ty, &env) {
             Shape::Named { name, values: Some(vs), .. } => {
                 let mut all = vec![c];

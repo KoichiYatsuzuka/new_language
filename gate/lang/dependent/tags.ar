@@ -1,0 +1,152 @@
+# tags.ar — タグの付いた値を使う関数が、値も正しく返す（dependent_types_examples.md の 7 節）
+#
+# 禁止の形: tags_error.ar
+
+from ...lib.check import check, check_eq
+
+fn is_sorted(let xs: list[int]) -> bool:
+    for i in range(1, len(xs)):
+        if xs[i - 1] > xs[i]:
+            return False
+    return True
+
+tag Sorted by is_sorted
+
+fn sort(let xs: list[int]) -> Intersection[list[int], Sorted]:
+    return sorted(xs) assume Sorted
+
+fn search(let xs: Intersection[list[int], Sorted], let key: int) -> int:
+    return xs.index(key)
+
+fn search_any(let raw: list[int], let key: int) -> int:
+    if is_sorted(raw):
+        return search(raw, key)
+    return search(sort(raw), key) + 100
+
+check_eq(sort([3, 1, 2]), [1, 2, 3], "sort")
+check_eq([search_any([1, 2, 3], 3), search_any([3, 1, 2], 3)], [2, 102], "search")
+
+# ── 事実の広がり: 写し・早期 return・`and`・`while`・同じ数の式
+fn is_even(let n: int) -> bool:
+    return n % 2 == 0
+
+fn is_pos(let n: int) -> bool:
+    return n > 0
+
+tag Even by is_even
+tag Pos by is_pos
+
+fn half(let n: Intersection[int, Even]) -> int:
+    return n // 2
+
+fn root(let n: Intersection[int, Pos]) -> int:
+    return n * 10
+
+fn copies(let raw: list[int]) -> int:
+    if not is_sorted(raw):
+        return -1
+    let a = raw
+    mut b = a
+    let r = search(a, 1) + search(b, 2)
+    b.append(0)
+    if is_sorted(b):
+        return -2
+    return r
+
+fn both(let n: int, let k: int) -> int:
+    if is_pos(n) and is_even(k):
+        return root(n) + half(k)
+    if not is_pos(n) or k > 3:
+        return -1
+    return root(n)
+
+fn count_down(let n: int) -> int:
+    mut i = n
+    mut t = 0
+    while is_pos(i):
+        t += root(i)
+        i -= 1
+    return t
+
+fn next_even(let n: int) -> int:
+    if is_even(n + 1):
+        return half(1 + n)
+    return -1
+
+check_eq([copies([1, 2, 3]), copies([2, 1])], [1, -1], "copies")
+check_eq([both(1, 2), both(0, 1), both(2, 3), both(2, 5)], [11, -1, 20, -1], "both")
+check_eq([count_down(3), next_even(3), next_even(4)], [60, 2, -1], "count_down / next_even")
+
+# ── 容器の要素・`Option`・フィールド・既定値・メソッド
+fn wrap(let xs: list[int]) -> Option[Intersection[list[int], Sorted]]:
+    if is_sorted(xs):
+        return xs
+    return None
+
+fn total(let xss: list[Intersection[list[int], Sorted]]) -> int:
+    mut n = 0
+    for xs in xss:
+        n += search(xs, 1)
+    return n
+
+fn halves(let ns: list[int]) -> list[int]:
+    return [half(n) for n in ns if is_even(n)]
+
+fn evens(let ns: list[int]) -> list[Intersection[int, Even]]:
+    return for n in ns ->list[int]:
+        if is_even(n):
+            loop_yield n
+
+class Table:
+    let keys: Intersection[list[int], Sorted]
+    mut step: Intersection[int, Even]
+
+    fn find(self, let k: int) -> int:
+        return search(self.keys, k)
+
+    fn grow(mut self, let by: Intersection[int, Even]) -> None:
+        self.step = by
+
+fn last_of(let xs: Intersection[list[int], Sorted] = [1, 2] assume Sorted) -> int:
+    return search(xs, 2)
+
+let w = wrap([1, 2])
+check(w is not None, "wrap")
+if w is not None:
+    check_eq(search(w, 2), 1, "Option")
+check_eq(wrap([2, 1]), None, "wrap(unsorted)")
+check_eq(total([sort([3, 1, i]) for i in range(3)]), 1, "elements")
+check_eq(halves([1, 2, 3, 4]), [1, 2], "comprehension")
+check_eq([half(n) for n in evens([1, 2, 3, 4])], [1, 2], "loop_yield")
+mut t = Table(sort([2, 1]), 4 assume Even)
+check_eq(t.find(2), 1, "field")
+t.grow(6 assume Even)
+if is_even(8):
+    t.step = 8
+check_eq([half(t.step), last_of()], [4, 1], "mut field / default")
+let by_name = {"a": 2 assume Even, "b": 4 assume Even}
+let typed: dict[str, Intersection[int, Even]] = {"a": 6 assume Even}
+check_eq([half(by_name["b"]), half(typed["a"])], [2, 3], "dict")
+let lit = [2 assume Even, 8 assume Even]
+check_eq([half(lit[1])] + [half(x) for x in lit], [4, 1, 4], "list literal")
+
+# ── 2 つのタグ・値の引数と一緒に・関数の値（結果だけがタグなら使える）
+fn both_tags(let n: Intersection[int, Even, Pos]) -> int:
+    return half(n) + root(n)
+
+fn third(let xs: Intersection[list[int]<|3|>, Sorted]) -> int:
+    return search(xs, xs[2])
+
+let made = sort
+check_eq(both_tags(4 assume Even assume Pos), 42, "two tags")
+check_eq(third([1, 5, 9] assume Sorted), 2, "with a length")
+check_eq(made([2, 1]), [1, 2], "function value")
+
+# ── `assume` は値そのもの（`mut` の値を渡せば、書き換えが元に届く）
+fn push(mut xs: list[int]) -> None:
+    xs.append(9)
+
+mut ys = [1, 2]
+push(ys assume Sorted)
+(ys assume Sorted).append(13)
+check_eq(ys, [1, 2, 9, 13], "assume shares")

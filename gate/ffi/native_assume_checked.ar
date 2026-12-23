@@ -1,0 +1,14 @@
+# env: AR_CHECK_ASSUME=1
+# native_assume_checked.ar — `assume` を確かめるモードでは、コンパイル済みのモジュールの中の `assume` も確かめる
+#
+# 機械語は `assume` を確かめない形でコンパイルしてあるので、このモードでは使わない（dependent_types_plan.md の D-12）。
+from ..lib.check import check, check_eq
+import test_modules.dependent_module as v
+
+check_eq(v.trusted([1, 3]), [1, 3], "a true assume")
+mut raised = False
+try:
+    v.trusted([3, 1])
+except AssertionError as e:
+    raised = True
+check(raised, "a false assume in a compiled module")

@@ -62,3 +62,36 @@ fn split_of(l: list[float], b: list[int]) {len(l) <= len(b)} -> Split:
 
 fn make_hold(n: int) -> float:
     ...
+
+fn is_sorted(xs: list[int]) -> bool:
+    ...
+
+fn is_even(n: int) -> bool:
+    ...
+
+tag Sorted by is_sorted
+
+tag Even by is_even
+
+fn trusted(xs: list[int]) -> Intersection[list[int],Sorted]:
+    ...
+
+fn lower_bound(xs: Intersection[list[int],Sorted], key: int) -> int:
+    ...
+
+fn count_even(ns: list[int]) -> int:
+    ...
+
+fn half(n: Intersection[int,Even]) -> int:
+    ...
+
+class Index:
+    let keys: Intersection[list[int],Sorted]
+    mut step: Intersection[int,Even]
+    fn find(self, key: int) -> int:
+        ...
+    fn scan(self, xs: Intersection[list[int],Sorted]) -> int:
+        ...
+    fn __init__(mut self, keys: Intersection[list[int],Sorted], mut step: Intersection[int,Even]) -> None:
+        ...
+

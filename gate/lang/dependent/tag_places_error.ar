@@ -1,0 +1,82 @@
+# tag_places_error.ar — タグを書けない所と、述語になれない関数（dependent_types_plan.md の D-11）
+from .module_mods.tags import is_up, Pt, Up
+
+fn is_sorted(let xs: list[int]) -> bool:
+    return xs == sorted(xs)
+
+fn is_even(let n: int) -> bool:
+    return n % 2 == 0
+
+fn two(let n: int, let m: int) -> bool:
+    return True
+
+fn not_bool(let n: int) -> int:
+    return n
+
+fn changes(mut xs: list[int]) -> bool:
+    return True
+
+fn sized<|N: int|>(let xs: list[int]<|N|>) -> bool:
+    return True
+
+fn any_of[T](let xs: list[T]) -> bool:
+    return True
+
+tag Sorted by is_sorted
+tag Even by is_even
+
+# ── 述語
+tag Two by two                                             # expect: static MisplacedTag
+tag NotBool by not_bool                                    # expect: static MisplacedTag
+tag Changes by changes                                     # expect: static MisplacedTag
+tag Sized by sized                                         # expect: static MisplacedTag
+tag AnyOf by any_of                                        # expect: static MisplacedTag
+tag Nothing by nothing                                     # expect: static MisplacedTag
+tag Builtin by bool                                        # expect: static MisplacedTag
+
+# ── 型の中の置き場所
+fn bare(let x: Sorted) -> None:                            # expect: static MisplacedTag
+    pass
+
+fn other_type(let x: Intersection[str, Even]) -> None:     # expect: static MisplacedTag
+    pass
+
+fn on_union(let x: Intersection[Union[int, str], Even]) -> None:   # expect: static MisplacedTag
+    pass
+
+fn in_function(let f: function[Intersection[int, Even]]->int) -> None:   # expect: static MisplacedTag
+    pass
+
+# 中身を書き換えられるものに付けると、書き換えたときに性質が消える
+fn on_mut(mut xs: Intersection[list[int], Sorted]) -> None:   # expect: static MisplacedTag
+    pass
+
+class K:
+    mut xs: Intersection[list[int], Sorted]                # expect: static MisplacedTag
+
+mut ys: Intersection[list[int], Sorted] = [1] assume Sorted   # expect: static MisplacedTag
+
+trait Tr:
+    fn even(self) -> Intersection[int, Even]:              # expect: static MisplacedTag
+        ...
+
+# ── 型テスト・値
+fn tests(let x: int) -> None:
+    if x is Even:                                          # expect: static MisplacedTag
+        pass
+    match x:                                               # expect: static MisplacedTag
+        is Even:
+            pass
+
+let v = Even                                               # expect: static MisplacedTag
+let word = "a" assume Even                                 # expect: static MisplacedTag
+let odd = 3 assume Odd                                     # expect: static MisplacedTag
+
+# ── 取り込んだタグは、述語も取り込んだ先のもの
+fn low(let ps: Intersection[list[Pt], Up]) -> int:
+    return ps[0].x
+
+let ps = [Pt(1), Pt(2)]
+low(ps)                                                    # expect: static CallArgTypeMismatch
+if is_up(ps):
+    low(ps)                                                # OK

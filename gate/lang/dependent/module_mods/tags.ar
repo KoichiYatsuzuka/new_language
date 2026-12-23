@@ -1,0 +1,28 @@
+# tags.ar — tag_modules.ar / tag_places_error.ar が取り込む、タグを持つモジュール
+class Pt:
+    let x: int
+
+fn is_up(let ps: list[Pt]) -> bool:
+    for i in range(1, len(ps)):
+        if ps[i - 1].x > ps[i].x:
+            return False
+    return True
+
+fn is_pos(let n: int) -> bool:
+    return n > 0
+
+tag Up by is_up
+tag Pos by is_pos
+
+let ONE: Intersection[int, Pos] = 1 assume Pos
+
+fn root(let n: Intersection[int, Pos]) -> int:
+    return n * 10
+
+fn low(let ps: Intersection[list[Pt], Up]) -> int:
+    return ps[0].x
+
+fn make(let n: int) -> Intersection[int, Pos]:
+    if is_pos(n):
+        return n
+    return 1 assume Pos

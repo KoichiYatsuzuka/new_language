@@ -38,6 +38,8 @@ pub enum DeclKind {
     Enum,
     EnumMember,
     NewType,
+    /// `tag Sorted by is_sorted`
+    Tag,
     Alias,
     Module,
     /// `from X import Y` の `Y` で、正体が分からないもの（import が読めなかった・`X` に `Y` が無い）。
@@ -62,6 +64,7 @@ impl DeclKind {
             Self::Enum => "enum",
             Self::EnumMember => "enum_member",
             Self::NewType => "new_type",
+            Self::Tag => "tag",
             Self::Alias => "alias",
             Self::Module => "module",
             Self::Unresolved => "unresolved",

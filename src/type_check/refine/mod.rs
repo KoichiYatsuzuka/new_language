@@ -63,6 +63,7 @@ fn kind_of(k: flow::ProblemKind) -> TypeErrorKind {
         P::BadExpr { what, why } => TypeErrorKind::Dependent(DependentError::UnsupportedCondition { what, why }),
         P::BadPlace { ty, why } => TypeErrorKind::Dependent(DependentError::MisplacedValueArgs { ty, why }),
         P::Core(k) => *k,
+        P::BadTag { tag, why } => TypeErrorKind::Dependent(DependentError::MisplacedTag { tag, why }),
         P::Lost { func, why } => TypeErrorKind::Dependent(DependentError::ConditionLost { func, why }),
     }
 }

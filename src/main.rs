@@ -153,6 +153,8 @@ fn parse_args() -> Mode {
                 }
             }
             "--repl" => return Mode::Repl,
+            // `x assume Sorted` の場所で述語を走らせて確かめる（dependent_types_plan.md の D-12。環境変数 `AR_CHECK_ASSUME` と同じ）
+            "--check-assume" => dep_syntax::check_assumes(),
             // バイトコード VM モード: `--vm=off|auto|force` または `--vm off` 形式（Phase V）。
             arg if arg == "--vm" || arg.starts_with("--vm=") => {
                 let mode_str = if let Some(eq) = arg.strip_prefix("--vm=") {
@@ -689,6 +691,9 @@ fn interpreter_main() {
     #[cfg(feature = "prof")]
     prof::mark_start();
     diag_out::init();
+    if std::env::var("AR_CHECK_ASSUME").is_ok_and(|v| !v.is_empty() && v != "0") {
+        dep_syntax::check_assumes();
+    }
     match parse_args() {
         Mode::Run(path, cli_args) => {
             // .arc: extract embedded source first, then run normally

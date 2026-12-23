@@ -28,6 +28,13 @@ impl At {
         }
     }
 
+    /// `m.Sorted`（名前だけの道）
+    pub(super) fn path(&self, dotted: &str) -> Expr {
+        let mut parts = dotted.split('.');
+        let first = self.ident(parts.next().unwrap_or_default());
+        parts.fold(first, |e, p| self.attr(e, p))
+    }
+
     pub(super) fn attr(&self, object: Expr, attr: &str) -> Expr {
         Expr::Attr {
             object: Box::new(object),

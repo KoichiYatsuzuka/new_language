@@ -9,8 +9,9 @@ use std::rc::Rc;
 use super::flow::Flow;
 use super::linear::{Cond, Poly};
 use super::sigs::ClassInfo;
+use super::state::State;
 use super::terms::{Term, ValueId};
-use super::ty::{strip_values, Shape};
+use super::ty::Shape;
 use crate::ast::FieldKind;
 use crate::type_check::types::InferredType;
 
@@ -73,6 +74,8 @@ pub(super) struct Info {
     pub(super) untyped: bool,
     /// 型は分かっていて、ここで追うもの（整数・長さ・クラス）ではない
     pub(super) other: bool,
+    /// 中身が同じ（写しなどの）元の値。タグは中身の性質なので、元の値に付けて共有する
+    pub(super) content: Option<ValueId>,
     /// 作った所のループの深さ（外側のループから見て、回るたびに変わる値かを見分ける）
     pub(super) depth: u32,
 }
@@ -162,21 +165,31 @@ impl Flow<'_> {
             }
             t if kind_of(t) != Kind::Unknown => {
                 self.need_len(v);
-                if self.info(v).kind == Kind::Unknown {
-                    self.info_mut(v).kind = kind_of(t);
-                }
+                // `Union[list[int], dict[int, int]]` の値は、絞り込むたびに変わる
+                self.info_mut(v).kind = kind_of(t);
             }
             InferredType::NamedInstance(_) | InferredType::GenericInstance { .. } if self.info(v).class.is_none() => {
                 self.instance_of(v, &t.to_string());
                 // 表に無いクラス・trait・`new_type`
                 self.info_mut(v).other = self.info(v).class.is_none();
+                self.name_head(v, t);
             }
             InferredType::Union(ts) if self.info(v).shape.is_none() => {
                 let shape = ts.iter().map(|t| self.shape_of_type(t)).collect::<Option<Vec<_>>>();
                 self.info_mut(v).shape = shape.map(|s| Rc::new(Shape::Union(s)));
             }
             InferredType::Any | InferredType::Unresolved | InferredType::Protocol(..) | InferredType::Union(_) | InferredType::Intersection(_) => {}
-            _ => self.info_mut(v).other = true,
+            t => {
+                self.info_mut(v).other = true;
+                self.name_head(v, t);
+            }
+        }
+    }
+
+    /// 追わない型の値の、型の名前を覚える。
+    fn name_head(&mut self, v: ValueId, t: &InferredType) {
+        if self.info(v).other && self.info(v).shape.is_none() {
+            self.info_mut(v).shape = self.shape_of_type(t).map(Rc::new);
         }
     }
 
@@ -192,14 +205,71 @@ impl Flow<'_> {
             }
             InferredType::List => named("list".to_string(), Vec::new()),
             InferredType::ListOf(e) => named("list".to_string(), vec![self.shape_of_type(e).unwrap_or(Shape::Any)]),
-            _ => Some(Shape::Any),
+            InferredType::Tuple(ts) => named("tuple".to_string(), ts.iter().map(|t| self.shape_of_type(t).unwrap_or(Shape::Any)).collect()),
+            InferredType::DictOf(k, e) => {
+                named("dict".to_string(), [k, e].iter().map(|t| self.shape_of_type(t).unwrap_or(Shape::Any)).collect())
+            }
+            // 頭の名前だけ
+            t => {
+                let written = t.to_string();
+                let head = written.split(['[', '-', '{']).next().unwrap_or_default();
+                named(head.to_string(), Vec::new())
+            }
         }
     }
 
-    /// 何の値か（整数・容器・クラスのどれか、または追わない型だと）分かっているか。
-    pub(super) fn known_kind(&self, v: ValueId) -> bool {
+    /// 値の型の頭（`list`・クラスの名前 …）でありうるもの。分からなければ `None`。
+    fn heads(&self, v: ValueId) -> Option<Vec<Shape>> {
         let i = self.info(v);
-        i.other || i.is_none || i.class.is_some() || i.len.is_some() || i.int.is_some() || i.cond.is_some() || i.kind != Kind::Unknown
+        match i.shape.as_deref() {
+            Some(Shape::Union(ts)) => return Some(ts.clone()),
+            Some(s @ Shape::Named { .. }) => return Some(vec![s.clone()]),
+            _ => {}
+        }
+        let names: &[&str] = match (&i.class, i.kind) {
+            (Some(c), _) => &[&c.name],
+            (_, Kind::List) => &["list"],
+            (_, Kind::Tuple) => &["tuple"],
+            (_, Kind::Text) => &["str", "bytes"],
+            (_, Kind::Bag) => &["set", "frozenset", "dict"],
+            _ if i.is_none => &["None"],
+            _ if i.int.is_some() => &["int"],
+            _ if i.cond.is_some() => &["bool"],
+            _ => return None,
+        };
+        Some(names.iter().map(|n| Shape::Named { name: n.to_string(), args: Vec::new(), values: None, tags: Vec::new() }).collect())
+    }
+
+    /// 値 `v` の型が、形 `t` でありうるか。
+    pub(super) fn may_be(&self, v: ValueId, t: &Shape) -> bool {
+        self.heads(v).is_none_or(|hs| hs.iter().any(|h| self.may_fit(h, t)))
+    }
+
+    /// 形 `have` の値が、形 `want` の所に入りうるか（頭の名前だけで見る。型が合うかは型検査が見ている）。
+    pub(super) fn may_fit(&self, have: &Shape, want: &Shape) -> bool {
+        const BUILTIN: &[&str] =
+            &["bool", "str", "bytes", "None", "list", "dict", "set", "frozenset", "tuple", "fixed_list", "list_like", "function", "type", "py_list", "py_dict", "py_set"];
+        const NUMBERS: &[&str] = &["int", "uint", "float", "complex"];
+        let (h, w) = match (have, want) {
+            (Shape::Union(ts), w) => return ts.iter().any(|t| self.may_fit(t, w)),
+            (h, Shape::Union(ts)) => return ts.iter().any(|t| self.may_fit(h, t)),
+            (Shape::Named { name: h, .. }, Shape::Named { name: w, .. }) => (h.as_str(), w.as_str()),
+            _ => return true,
+        };
+        // `new_type` の値は、元の型の所にも入る
+        if let Some(o) = self.reg.new_type_original(h).filter(|_| h != w) {
+            return self.may_fit(&Shape::Named { name: o.to_string(), args: Vec::new(), values: None, tags: Vec::new() }, want);
+        }
+        let class = |n: &str| self.tables.classes.contains_key(n);
+        let number = |n: &str| NUMBERS.contains(&n);
+        match (h, w) {
+            _ if h == w || (number(h) && number(w)) => true,
+            _ if number(h) || BUILTIN.contains(&h) || class(h) => !(number(w) || BUILTIN.contains(&w) || class(w)),
+            // trait の値はクラスのインスタンスでありうるが、組み込みの値ではない
+            _ if self.reg.is_known_trait(h) => !(number(w) || BUILTIN.contains(&w)),
+            _ if self.reg.enum_members(h).is_some() => false,
+            _ => true,
+        }
     }
 
     /// 長さを持つ値として扱う（宣言した長さがあればそれ、無ければ記号）。
@@ -243,12 +313,48 @@ impl Flow<'_> {
         self.info_mut(v).class = Some(ci);
     }
 
-    /// `v` の写し（`mut` への束縛・格納）。値としては等しいが、書き換えられるのでタグは引き継がない（D-11）。注釈の無い `mut` に
-    /// 長さの決まりも引き継がない（D-6。長さそのものは分かったまま）。
+    /// `v` の写し（`mut` への束縛・格納）。中身は同じなので、分かっていることは次に書き換えるまで成り立つ。注釈の無い `mut` に長さの
+    /// 決まりは引き継がない（D-6。長さそのものは分かったまま）。
     pub(super) fn copy_of(&mut self, v: ValueId) -> ValueId {
         let mut info = self.info(v).clone();
         info.seq = None;
+        info.content = Some(self.root_of(v));
         self.new_value(info)
+    }
+
+    // ── タグ（D-11）─────────────────────────────────────────────────────────────
+
+    /// 中身が同じ、元の値。
+    pub(super) fn root_of(&self, v: ValueId) -> ValueId {
+        let i = self.info(v);
+        i.int.as_ref().and_then(|p| self.same_int.get(p).copied()).or(i.content).unwrap_or(v)
+    }
+
+    /// 値 `v` がタグ `tag` の性質を持つ、という条件の 0 / 1 の式。`None` は、確かめたことが無い。
+    pub(super) fn tag_poly(&self, v: ValueId, tag: &str) -> Option<Poly> {
+        if self.info(v).shape.as_deref().is_some_and(|s| tagged(s, tag)) {
+            return Some(Poly::constant(1));
+        }
+        self.terms.known(&Term::Tag(self.root_of(v), tag.to_string()))
+    }
+
+    /// 値 `v` がタグ `tag` の性質を持つ、という条件。
+    pub(super) fn tag_cond(&mut self, v: ValueId, tag: &str) -> Cond {
+        match self.info(v).shape.as_deref().is_some_and(|s| tagged(s, tag)) {
+            true => Cond::True,
+            false => {
+                let root = self.root_of(v);
+                if let Some(p) = self.info(v).int.clone() {
+                    self.same_int.entry(p).or_insert(root);
+                }
+                self.flag(Term::Tag(root, tag.to_string()))
+            }
+        }
+    }
+
+    /// 形 `s` にタグ `tag` を付けたもの。付けられない形（`Union` など）ならそのまま。
+    pub(super) fn add_tag(s: Shape, tag: &str) -> Shape {
+        s.with_tags(&[super::ty::TagRef { name: tag.to_string(), written: String::new() }])
     }
 
     /// `v` のフィールドを読んだ値。`None` は、読むたびに同じとは言えないもの（ディスクリプタ・`static mut`・知らないクラス）。
@@ -333,7 +439,7 @@ impl Flow<'_> {
 
     /// 型注釈の文字列から分かる型を足す。
     pub(super) fn typed_by_ann(&mut self, v: ValueId, ann: &str, module: &str) {
-        let ann = strip_values(ann);
+        let ann = self.tables.core_ann(module, ann);
         // よく出る型は、型の表を作らずに見分ける
         let t = match ann.as_ref() {
             "int" | "int64" | "int32" => InferredType::Int,
@@ -367,18 +473,33 @@ impl Flow<'_> {
         self.tables.classes.get(&*self.reg.resolve(name)).cloned()
     }
 
-    /// 値の形を、分かっている値の引数から作る（要素の型・結果の型に使う）。
-    pub(super) fn describe(&self, v: ValueId) -> Shape {
+    /// 値の形を、分かっている値の引数と、状態 `st` で成り立つタグから作る（要素の型・結果の型に使う）。
+    pub(super) fn describe(&self, st: &State, v: ValueId) -> Shape {
         let info = self.info(v);
-        if let Some(ci) = info.class.as_ref().filter(|c| !c.values.is_empty()) {
-            return Shape::Named {
+        let mut out = match (info.class.as_ref().filter(|c| !c.values.is_empty()), info.shape.as_deref()) {
+            (Some(ci), shape) => Shape::Named {
                 name: ci.name.to_string(),
                 args: Vec::new(),
                 values: Some(ci.values.iter().map(|n| info.args.get(n).cloned()).collect()),
-                tags: Vec::new(),
-            };
+                tags: match shape {
+                    Some(Shape::Named { tags, .. }) => tags.clone(),
+                    _ => Vec::new(),
+                },
+            },
+            (None, Some(s)) => s.clone(),
+            (None, None) => match self.heads(v) {
+                Some(mut hs) if hs.len() == 1 => hs.remove(0),
+                _ => Shape::Any,
+            },
+        };
+        for t in self.tables.tags.keys() {
+            if let Some(p) = self.terms.known(&Term::Tag(self.root_of(v), t.clone())) {
+                if self.holds(st, &Cond::eq(&p, &Poly::constant(1))) {
+                    out = Self::add_tag(out, t);
+                }
+            }
         }
-        info.shape.as_deref().cloned().unwrap_or(Shape::Any)
+        out
     }
 
     /// 記号の値を作った所の、ループの深さ。
@@ -390,5 +511,18 @@ impl Flow<'_> {
     /// 記号が、ループ `depth` の中で回るたびに変わりうるか。
     pub(super) fn varies(&self, a: super::linear::Atom, depth: u32) -> bool {
         self.atom_depth(a) >= depth
+    }
+}
+
+/// 形 `s` の値が、どれもタグ `tag` を持つか。
+pub(super) fn tagged(s: &Shape, tag: &str) -> bool {
+    match s {
+        Shape::Any => false,
+        Shape::Named { tags, .. } => tags.iter().any(|t| t == tag),
+        // `None` の側には、もともとタグが付かない。値が `None` でない所でだけ照らす（`Flow::check_fits`）
+        Shape::Union(ts) => {
+            let mut rest = ts.iter().filter(|t| !matches!(t, Shape::Named { name, .. } if name == "None")).peekable();
+            rest.peek().is_some() && rest.all(|t| tagged(t, tag))
+        }
     }
 }

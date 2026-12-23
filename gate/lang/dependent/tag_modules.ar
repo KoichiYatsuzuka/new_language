@@ -1,0 +1,53 @@
+# tag_modules.ar — ほかのモジュールのタグ・述語・タグの付いた値を使う（dependent_types_plan.md の D-11）
+#
+# 禁止の形: tag_places_error.ar / tag_modules_error.ar
+from ...lib.check import check_eq
+from .module_mods import tags as m
+from .module_mods.tags import Pos, is_pos, root, Pt, make, ONE, is_up
+
+fn by_either_name(let n: int) -> int:
+    if m.is_pos(n):
+        return m.root(n) + root(n)
+    if not is_pos(-n):
+        return 0
+    return root(-n)
+
+fn made(let n: int) -> Intersection[int, m.Pos]:
+    return n assume m.Pos
+
+fn generic[T](let x: T, let n: Intersection[int, Pos]) -> int:
+    return root(n)
+
+trait Shape:
+    fn area(self) -> int:
+        ...
+
+class Square(Shape):
+    let s: Intersection[int, Pos]
+
+    fn area(self) -> Intersection[int, Pos]:
+        return self.s
+
+fn area_of(let s: Shape) -> int:
+    return root(s.area() assume Pos)
+
+check_eq([by_either_name(3), by_either_name(0), by_either_name(-2)], [60, 0, 20], "by_either_name")
+check_eq([root(made(4)), root(ONE), root(m.ONE), root(m.make(3)), root(make(-3))], [40, 10, 10, 30, 10], "values of the module")
+check_eq(generic[str]("a", 2 assume Pos), 20, "template")
+check_eq([root(Square(make(5)).area()), area_of(Square(make(2)))], [50, 20], "method")
+let ps = [Pt(1), Pt(2)]
+mut low = 0
+if is_up(ps):
+    low = m.low(ps)
+check_eq(low, 1, "is_up")
+
+# 取り込んだ述語に、自分の名前のタグを付ける
+tag Positive by is_pos
+
+fn mine(let n: Intersection[int, Positive]) -> int:
+    return n
+
+mut got = 0
+if is_pos(got + 5):
+    got = mine(5) + root(5)
+check_eq(got, 55, "both tags of one test")

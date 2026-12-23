@@ -49,3 +49,56 @@ fn shorter() -> None:
     setattr(p, "x", [1.0])
 check_eq(error_of(shorter), "ValueError", "another length")
 check_eq(p.x, [3.0, 4.0], "not written")
+
+# ── タグ（Python から・`getattr` / `setattr`）
+fn is_sorted(let xs: list[int]) -> bool:
+    return xs == sorted(xs)
+
+fn is_even(let n: int) -> bool:
+    return n % 2 == 0
+
+tag Sorted by is_sorted
+tag Even by is_even
+
+class T<|N: int|>:
+    let keys: Intersection[list[int]<|N|>, Sorted]
+    mut n: Intersection[int, Even]
+
+    fn at(self, let i: Intersection[int, Even]) {0 <= i and i < N} -> int:
+        return self.keys[i]
+
+    fn first(self, let xs: Intersection[list[int], Sorted]) -> int:
+        return xs[0]
+
+    fn maybe(self, let o: Option[Intersection[int, Even]]) -> int:
+        return 0
+
+fn message_of(let f: function[]->None) -> str:
+    try:
+        f()
+    except ValueError as e:
+        return str(e)
+    except TypeError as e:
+        return str(e)
+    return "no error"
+
+mut t = T([1, 2, 3] assume Sorted, 4 assume Even)
+check_eq(d.at(t, 2) mustbe int, 3, "d.at(t, 2)")
+fn odd() -> None:
+    let v = d.at(t, 1) mustbe int
+fn past() -> None:
+    let v = d.at(t, 4) mustbe int
+fn unsorted() -> None:
+    let v = getattr(t, "first")([2, 1])
+fn odd_field() -> None:
+    setattr(t, "n", 3)
+fn in_option() -> None:
+    let v = getattr(t, "maybe")(None)
+check_eq(message_of(odd), "`T.at` requires `i` to be `Even`", "odd")
+check_eq(message_of(past), "`T.at` requires `i < N`", "past")
+check_eq(message_of(unsorted), "`T.first` requires `xs` to be `Sorted`", "unsorted")
+check_eq(message_of(odd_field), "`T.n` must be `Even`", "odd_field")
+check_eq(message_of(in_option), "'T.maybe' has value arguments, tags or a precondition that cannot be checked at run time; call it from Arrow code", "in_option")
+setattr(t, "n", 8)
+check_eq([t.n, getattr(t, "first")([5, 6])], [8, 5], "accepted")
+check_eq(d.names(t) => list[str], [], "d.names(t)")
