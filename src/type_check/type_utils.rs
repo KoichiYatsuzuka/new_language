@@ -411,6 +411,8 @@ impl TypeChecker {
         match (got, expected) {
             (T::ListOf(a), T::ListOf(e)) | (T::FixedListOf(a), T::FixedListOf(e)) | (T::SetOf(a), T::SetOf(e)) => same(a, e),
             (T::DictOf(ak, av), T::DictOf(ek, ev)) => same(ak, ek) && same(av, ev),
+            // 組は書き換えられないが、中の容器は共有する（`tuple[list[int]]` → `mut t: tuple[list[Any]]`）
+            (T::Tuple(a), T::Tuple(e)) => a.len() == e.len() && a.iter().zip(e).all(|(a, e)| same(a, e)),
             _ => true,
         }
     }
@@ -529,6 +531,10 @@ impl TypeChecker {
             // ⚠ `tuple[...]` → 素の `tuple` の一方向だけ（タスク 8.3）。上の
             //    `list` / `fixed_list` / `set` / `dict` と同じ規則（D-3）。
             (InferredType::Tuple(_), InferredType::TupleAny) => Some(true),
+            // 要素ごとに比べる（open_bugs.md の #76。以前はこの組が無く、`tuple[int, str]` が `tuple[Option[int], str]` に入らなかった）
+            (InferredType::Tuple(a), InferredType::Tuple(e)) => {
+                Some(a.len() == e.len() && a.iter().zip(e).all(|(a, e)| self.type_matches_exact(a, e)))
+            }
             (InferredType::SetOf(_), InferredType::Set) => Some(true),
             (InferredType::SetOf(a), InferredType::SetOf(e)) => Some(self.type_matches_exact(a, e)),
             // frozenset も同じ規則（タスク 3-1）。set と frozenset は互いに代入できない（別の型）。

@@ -1,0 +1,49 @@
+# tuple_widening.ar — 組は要素ごとに、より広い型の組へ入る（`list` / `dict` と同じ・open_bugs.md の #76）
+#
+# 以前は同じ型の組どうししか入らず、`tuple[int, str]` の値を `tuple[Option[int], str]` へ渡せなかった（書いたリテラルは通った）。
+
+from ...lib.check import check_eq
+
+trait Shape:
+    mut n: int
+
+class Square(Shape):
+    mut side: int
+
+fn count(let t: tuple[str, Option[int]]) -> int:
+    let v = t[1]
+    if v is None:
+        return 0
+    return v
+
+fn first(let t: tuple[Shape, int]) -> int:
+    return t[0].n + t[1]
+
+fn wide(let x: int) -> tuple[Union[int, str], Any]:
+    let t = (x, "a")
+    return t
+
+let a = ("a", 1)
+check_eq(count(a), 1, "an argument")
+let b: tuple[str, Union[int, str]] = a
+check_eq(b, ("a", 1), "a variable")
+check_eq(wide(3), (3, "a"), "a return value")
+let s = (Square(5, 6), 1)
+check_eq(first(s), 6, "a class into its trait")
+
+let pairs = [("a", 1), ("b", 2)]
+let wide_pairs: list[tuple[str, Option[int]]] = pairs
+check_eq(len(wide_pairs), 2, "inside a list")
+
+fn names(let m: Mapping[str, Union[int, float]]) -> int:
+    return len(m)
+
+check_eq([names({"a": 1}), names({"b": 1.5})], [1, 1], "a Mapping's items() are tuples")
+
+# `mut` の仮引数へは、要素の型が同じ組だけ
+fn grow(mut t: tuple[list[int], int]) -> None:
+    t[0].append(9)
+
+mut m = ([1], 2)
+grow(m)
+check_eq(m[0], [1, 9], "the list inside is shared")

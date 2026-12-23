@@ -1,0 +1,15 @@
+# tuple_widening_error.ar — 組の要素の型・個数が合わなければ静的なエラー（open_bugs.md の #76）
+
+let a = ("a", 1)
+let b: tuple[int, int] = a  # expect: static VarTypeMismatch
+let c: tuple[str, int, int] = a  # expect: static VarTypeMismatch
+
+let w: tuple[str, Option[int]] = a
+let n: tuple[str, int] = w  # expect: static VarTypeMismatch
+
+# `mut` の仮引数は呼び出し側と中の容器を共有するので、広げられない（`t[0].append("s")` が `list[int]` に `str` を入れてしまう）
+fn grow(mut t: tuple[list[Any], int]) -> None:
+    t[0].append("s")
+
+mut m = ([1], 2)
+grow(m)  # expect: static CallArgTypeMismatch

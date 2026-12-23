@@ -1,0 +1,9 @@
+# py_float_params_error.ar — `float` を広げるのは `int` までで、書き換えられる型の要素（`list[float]`）は広げない（open_bugs.md の #60）
+
+import[py] test_modules.py_float_params as p
+
+p.total(("a", 2))  # expect: static CallArgTypeMismatch
+p.total((1, 2, 3))  # expect: static CallArgTypeMismatch
+p.opt("a")  # expect: static CallArgTypeMismatch
+p.either(b"a")  # expect: static CallArgTypeMismatch
+p.exact([1] => py_list[int])  # expect: static CallArgTypeMismatch

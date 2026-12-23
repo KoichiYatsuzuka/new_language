@@ -218,11 +218,42 @@ pub(super) fn py_replace_type_word(ty: &str, from: &str, to: &str) -> String {
 
 /// 引数の注釈の型（Arrow の綴り）を、Python の型の規則で受けられる型にする（7-30）: PEP 484 の数の塔で、`float` と注釈した
 /// 引数は `int` も受ける（`math.sqrt(2)` は Python では正しい）。⚠ 戻り値には使わない（`-> float` は `float` を返す）。
-pub(crate) fn py_param_type(arrow_ty: &str) -> String {
-    match arrow_ty {
-        "float" => "Union[int, float]".to_string(),
-        other => other.to_string(),
+///
+/// 要素を読むだけの型（`Union` / `Option` / `tuple` / `Sequence` / `Mapping` の値 …）の中の `float` も同じ（open_bugs.md の #60。以前は
+/// `tuple[float, float]` に `(1, 2)`、`Optional[float]` に `1` を渡すと静的なエラーだった）。⚠ 書き換えられる型（`py_list` / `py_dict` /
+/// `py_set`）の要素は広げない（PEP 484 でも `list[int]` は `list[float]` ではない）。
+pub(super) fn py_param_type(arrow_ty: &str) -> String {
+    if arrow_ty == "float" {
+        return "Union[int, float]".to_string();
     }
+    let Some((base, inner)) = arrow_ty.strip_suffix(']').and_then(|s| s.split_once('[')) else {
+        return arrow_ty.to_string();
+    };
+    let mut args: Vec<String> = split_top_level(inner, ',').iter().map(|a| a.trim().to_string()).collect();
+    let widened = match base {
+        "Union" | "Option" | "tuple" => 0..args.len(),
+        // 値だけが読むだけの型引数（鍵は変えない）
+        "Mapping" => args.len().saturating_sub(1)..args.len(),
+        "Iterable" | "Iterator" | "Sequence" | "Collection" | "Container" | "Reversible" => 0..args.len(),
+        _ => return arrow_ty.to_string(),
+    };
+    for a in &mut args[widened] {
+        *a = py_param_type(a);
+    }
+    if base == "Union" {
+        // 中の `Union` をほどき、同じ型は 1 つにする（`Union[float, int, str]` は `Union[int, float, str]`）
+        let mut flat: Vec<String> = Vec::new();
+        for a in &args {
+            let inner = a.strip_prefix("Union[").and_then(|s| s.strip_suffix(']'));
+            for t in inner.map_or_else(|| vec![a.as_str()], |s| split_top_level(s, ',')) {
+                if !flat.iter().any(|f| f == t.trim()) {
+                    flat.push(t.trim().to_string());
+                }
+            }
+        }
+        args = flat;
+    }
+    format!("{base}[{}]", args.join(", "))
 }
 
 /// Python 型アノテーション文字列を Arrow の `from_ann` が解釈できる文字列に変換する。

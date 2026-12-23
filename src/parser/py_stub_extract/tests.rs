@@ -461,3 +461,24 @@ fn pep695_type_params_to_any_replaces_whole_identifiers() {
     assert_eq!(py_type_params_to_any("x: T, y: list[T], z: np.T, w: Tx, v: \"T\"", &names), "x: Any, y: list[Any], z: np.T, w: Tx, v: \"Any\"");
     assert_eq!(py_type_param_list("[T: (int, str), *Ts, **P, D = int](x)"), Some((vec!["T".to_string(), "Ts".to_string(), "P".to_string(), "D".to_string()], 34)));
 }
+
+/// PEP 484 の数の塔: 読むだけの型の中の `float` も `int` を受ける。書き換えられる型の要素は広げない（open_bugs.md の #60）
+#[test]
+fn float_parameters_accept_int_inside_read_only_types() {
+    use super::type_text::py_param_type;
+    let cases = [
+        ("float", "Union[int, float]"),
+        ("Option[float]", "Option[Union[int, float]]"),
+        ("Union[str, float, None]", "Union[str, int, float, None]"),
+        ("Union[int, float]", "Union[int, float]"),
+        ("tuple[tuple[float, str], float]", "tuple[tuple[Union[int, float], str], Union[int, float]]"),
+        ("Mapping[float, float]", "Mapping[float, Union[int, float]]"),
+        ("Sequence[float]", "Sequence[Union[int, float]]"),
+        ("py_list[float]", "py_list[float]"),
+        ("py_dict[str, float]", "py_dict[str, float]"),
+        ("int", "int"),
+    ];
+    for (ty, want) in cases {
+        assert_eq!(py_param_type(ty), want, "{ty}");
+    }
+}

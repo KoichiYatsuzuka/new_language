@@ -1,0 +1,22 @@
+# py_float_params.ar — Python の仮引数の `float` は、読むだけの型の中でも `int` を受ける（PEP 484・open_bugs.md の #60）
+#
+# 以前は最上位の `float` だけで、`tuple[float, float]` に `(1, 2)`、`Optional[float]` に `1` を渡すと静的なエラーになった。
+
+import[py] test_modules.py_float_params as p
+
+from ..lib.check import check_eq
+
+check_eq(p.total((1, 2)), 3.0, "a tuple of ints")
+check_eq(p.total((1, 2.5)), 3.5, "a mixed tuple")
+let size = (3, 4)
+check_eq(p.total(size), 7.0, "a tuple held in a variable")
+check_eq(p.by_alias(size), 7.0, "through a type alias")
+check_eq([p.opt(3), p.opt(1.5), p.opt(None), p.opt()], ["3", "1.5", "None", "None"], "Optional[float]")
+check_eq([p.either(3), p.either("a")], ["3", "'a'"], "a union")
+check_eq(p.nested(((1, 2.0), "a")), "((1, 2.0), 'a')", "a nested tuple")
+check_eq(p.seq([1, 2] => py_list[int]), "[1, 2]", "Sequence[float]")
+check_eq(p.seq([1.5] => py_list[float]), "[1.5]", "Sequence[float] with floats")
+check_eq(p.each([1, 2] => py_list[int]), "[1, 2]", "Iterable[float]")
+check_eq(p.mapping({"a": 1} => py_dict[str, int]), "{'a': 1}", "Mapping[str, float]")
+mut b = p.Box((1, 2))
+check_eq(b.grow((2, 0)), 3.0, "a constructor and a method")

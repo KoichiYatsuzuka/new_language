@@ -20,7 +20,7 @@ mod type_text;
 use classes::{py_class_stub, py_find_class, py_numeric_class};
 use type_text::{next_type_word, py_bracket_end, py_class_like_name, py_replace_type_word, py_type_to_arrow, union_of};
 use super::types::split_top_level;
-pub(crate) use type_text::{py_expand_aliases, py_param_type, py_type_aliases, PyTypeAlias};
+pub(crate) use type_text::{py_expand_aliases, py_type_aliases, PyTypeAlias};
 
 /// Python ソースから型スタブを直接抽出する。
 ///
@@ -325,6 +325,8 @@ pub(crate) fn py_unknown_types_to_any(
         for p in params.iter_mut() {
             if let Some(t) = p.type_ann.as_mut() {
                 fix(t);
+                // 別名（`Point = tuple[float, float]`）を展開した後で広げる
+                *t = type_text::py_param_type(t);
             }
         }
         if let Some(t) = return_type.as_mut() {
@@ -559,7 +561,7 @@ fn py_params(text: &str, with_self: bool) -> Option<Vec<crate::ast::Param>> {
         let ty = if varargs.is_some() {
             "Any".to_string()
         } else {
-            ann.map(|a| py_param_type(&py_type_to_arrow(py_unquote(a)))).unwrap_or_else(|| "Any".to_string())
+            ann.map(|a| py_type_to_arrow(py_unquote(a))).unwrap_or_else(|| "Any".to_string())
         };
         // 既定値の式は型スタブでは使わない（省略できることだけを表す）。型の合わない `None` を書くと型検査が既定値を
         // 疑うので、`Any` の値として `None` を置く（`Option` でない注釈なら型を `Any` に広げない）

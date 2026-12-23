@@ -104,7 +104,7 @@ for x in raw:                                  # 各要素は 0〜255 の int
 | `dict[K, V]` | 辞書 |
 | `set[T]` | 集合 |
 | `frozenset[T]` | 不変でハッシュできる集合（`frozenset(xs)` で作る）。`set[T]` とは互いに代入できない。演算子の結果は左の種類、`==` と包含の比較（`<=`）は set とも書ける |
-| `tuple[T1, T2, ...]` | 固定長で要素ごとに型を持つ組 |
+| `tuple[T1, T2, ...]` | 固定長で要素ごとに型を持つ組。要素ごとに広い型の組へ入る（`tuple[int, str]` は `tuple[Option[int], str]` に入る） |
 | `fixed_list[T]` | 数値（`int` / `float`）のフィールドだけを持つクラスのインスタンスを、平らなメモリに並べた不変のリスト。`xs => fixed_list[C]` で作る（それ以外の要素は `CastError`）。ネイティブコンパイルしたコードから速く読むためのもの |
 | `list_like[T]` | `list[T]` と `fixed_list[T]` の両方を受ける型 |
 | `py_list[T]` / `py_dict[K, V]` / `py_set[T]` | CPython の list / dict / set（Python とのやり取り用）。操作は Python の意味で、Arrow の `list` などとは互いに代入できない。`=>` で相互に写す（`xs => py_list[int]`・`pl => list[int]`）。要素に Arrow の list などは置けない（`ArrowCollectionInPython`）。Python のオブジェクトなので `mut` で受ける。詳しくは [09_imports.md](09_imports.md) の Python の節 |

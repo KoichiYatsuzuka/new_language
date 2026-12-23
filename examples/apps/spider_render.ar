@@ -63,7 +63,7 @@ fn _ui_state() -> UIState:
 
 fn _do_pg_init() -> pygame.Surface:
     pygame.init()
-    mut scr = display.set_mode((float(WIN_W), float(WIN_H)))
+    mut scr = display.set_mode((WIN_W, WIN_H))
     display.set_caption("Spider Solitaire")
     return scr
 
