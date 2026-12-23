@@ -1,0 +1,17 @@
+# module_alias_types.ar — モジュールの宣言の型に書いた別名（`x.Tag`）は、そのモジュールの別名で引く（open_bugs.md の #87・2026-12-23）
+#
+# 以前は次の 2 つが偽の静的エラーになっていた:
+# ① 別名のモジュールのクラスと同じ名前を `from` でも取り込んでいると、`x.Tag` が `first.second.Tag` になる
+# ② クラスのフィールドとメソッドの型の `x.Tag` を、読む側の別名で引く（下の `x` は second）
+from ..lib.check import check_eq
+
+import .module_alias_mods.both as both
+import .module_alias_mods.first as first
+import .module_alias_mods.second as x
+
+check_eq(both.read_first(first.Tag(1)), 1, "a parameter written with the module's alias")
+check_eq(both.read_second(x.Tag("s")), "s", "a parameter written with the from-imported name")
+let h = both.Holder(both.make_first(2), x.Tag("t"))
+check_eq(h.t.a, 2, "a field written with the module's alias")
+check_eq(h.u.b, "t", "a field written with the from-imported name")
+check_eq(h.swap(first.Tag(5)).a, 5, "a method written with the module's alias")

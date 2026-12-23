@@ -1,0 +1,14 @@
+# new_type_members_error.ar — `new_type` のメンバーも元のクラスと同じ規則で検査する（open_bugs.md の #83 / #85）
+import .new_type_parent_mods.member_types as m
+
+new_type D: m.Counter
+new_type F: m.Square
+
+let d = D(2)
+let s: str = d.start        # expect: static AnnotationMismatch
+print(d.nope)               # expect: static MemberNotFound
+d.n = 3                     # expect: static AssignToImmutable
+let bad = D("a")            # expect: static CallArgTypeMismatch
+mut f = F(1.0)
+print(f.secret)             # expect: static PrivateAccessError
+f.sides = 3                 # expect: static AssignToImmutableAttr

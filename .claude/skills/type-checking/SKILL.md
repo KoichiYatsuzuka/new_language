@@ -337,8 +337,8 @@ pandas_import_plan.md 6-5; empty otherwise). `resolve_protocols` turns the `Name
 - Built-in protocols (`Iterable[T]` / `Sequence[T]` / `Mapping[K, V]` / `Sized` / `Supports*`, 6-7) are declared in
   `src/built_in_stab/builtins.ars`; `collect_builtin_types` registers them (parameters positional-only) and
   `TypeChecker::new` puts them in the global scope. A user declaration of the same name removes the built-in
-  (`TypeRegistryBuilder::shadow_builtin_protocol`; at run time `value_is_type` skips a protocol whose name is bound to
-  something else). `iter_element_type` / `protocol_subscript` type `for` and `xs[i]` on protocol-typed values.
+  (`TypeRegistryBuilder::shadow_builtin_protocol`; at run time `type_answer` uses whatever the name is
+  bound to). `iter_element_type` / `protocol_subscript` type `for` and `xs[i]` on protocol-typed values.
 
 ### `type_val_compatible`
 

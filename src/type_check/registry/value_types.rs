@@ -42,15 +42,36 @@ pub(super) fn register_enum(reg: &mut TypeRegistry, name: &str, variants: &[(Str
     reg.enum_members.insert(name.to_string(), members);
 }
 
-/// `new_type` の宣言を登録する（元の型を全部集めた後に呼ぶ）。
+/// クラス `original` のメンバーの表を `name` へ写す（クラスから作った `new_type`・`original` がクラスでなければ何もしない）。
+///
+/// ⚠ 実行時の `exec_new_type_def` は、メソッドのほかにフィールド・アクセス指定・基底・`static` の名前も写す。以前はここで
+///   メソッドのシグネチャだけを写していたので、`new_type D: C` の `D(2).v` が「`D` は `v` を持たない」という偽のエラーになり、
+///   `private` のメンバーは外から読めた（open_bugs.md の #85・2026-12-23）。
+fn copy_class_members(reg: &mut TypeRegistry, name: &str, original: &str) {
+    fn copy<V: Clone>(table: &mut HashMap<String, V>, name: &str, original: &str) {
+        if let Some(v) = table.get(original).cloned() {
+            table.insert(name.to_string(), v);
+        }
+    }
+    if !reg.class_method_sigs.contains_key(original) {
+        return;
+    }
+    copy(&mut reg.class_method_sigs, name, original);
+    copy(&mut reg.class_fields, name, original);
+    copy(&mut reg.class_field_details, name, original);
+    copy(&mut reg.class_member_access, name, original);
+    copy(&mut reg.class_static_methods, name, original);
+    copy(&mut reg.class_bases, name, original);
+    copy(&mut reg.class_base_args, name, original);
+}
+
+/// `new_type` の宣言を登録する（元の型を全部集めた後に呼ぶ）。`original` は宣言の名前へ引き直した綴り（`m.C`）。
 pub(super) fn register_new_type(reg: &mut TypeRegistry, name: &str, original: &str) {
     reg.known_class_names.insert(name.to_string());
     reg
         .new_type_originals
         .insert(name.to_string(), original.to_string());
-    if let Some(orig_sigs) = reg.class_method_sigs.get(original).cloned() {
-        reg.class_method_sigs.insert(name.to_string(), orig_sigs);
-    }
+    copy_class_members(reg, name, original);
     // ⚠⚠ **`value` フィールドを登録する**（タスク 7.5）。実行時の
     //    `make_primitive_wrapper_class`（`interpreter/built_in_types.rs`）は
     //    `__init__` で `self.value = value` を代入する**宣言済みフィールド**を

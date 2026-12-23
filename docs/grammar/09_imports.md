@@ -220,12 +220,20 @@ print(pkg.core.LABEL)                # サブモジュール（wrapper が読み
   注釈には束縛した名前を通して書きます（`import tags as t` → `let x: t.Tag`、`import a.b` → `let x: a.b.Tag`）。
   `from tags import Tag` した `Tag` も同じ型です。再エクスポートで取り込んだ型は、元の宣言の型に解決されます。
 - 実行時の型の照合（`x is Tag` / `isinstance(x, Tag)` / `match` の `is Tag:` のアーム / `x mustbe Tag` / `except Tag:`）も、
-  名前をそのファイルの大域で引いたクラスと**同じクラスか**で決まります。本体の `Tag` は `tags.Tag` を通しません
-  （known_bugs.md #30。以前は名前の文字列で比べていたので通っていました）。クラスの名前の表示は修飾しません
+  名前がそのファイルで**指しているもの**と照らします。クラスは同じクラスか、trait はそれを実装しているか、protocol はその必須メンバーを
+  全部持つかです。本体の `Tag` は `tags.Tag` を通しません（known_bugs.md #30。以前は名前の文字列で比べていたので通っていました）。
+  名前を変えて import した型（`from tags import Tag as T` の `x is T`）も、モジュールの名前を付けた trait・protocol
+  （`x is shapes.Shape`）も同じ規則で、別のモジュールの同じ名前の trait・protocol には当たりません（open_bugs.md の #89。以前は
+  名前を変えた型とモジュールの trait・protocol がいつも偽でした）。クラスの名前の表示は修飾しません
   （`type(x)` は `Tag` のまま。`mustbe` のエラーには ``(another class of the same name, defined in module `tags`)`` と添えます）。
   組み込みのクラス（`ValueError` など）は、どのモジュールでも同じクラスです。
   テンプレートは名前だけで書くとどの具体化にも当たり、別名を通しても同じです（`x is t.Box` は `t.Box[int]` にも
   `t.Box[str]` にも真・known_bugs.md #39）。別のモジュールの同じ名前のテンプレートの具体化には当たりません。
+- import したテンプレートは、同じファイルのテンプレートと同じ書き方で具体化できます: `t.Box[int](3)`・`t.Box[int].of(3)`
+  （`static` / `class_method` の呼び出し）・`let mk = t.Box[int]`（値として）・注釈 `t.Box[str]`・`new_type B: t.Box[int]`。
+  `from t import Box` した名前、再エクスポートした名前（`wrapper.Box[int]`）、サブモジュール（`pkg.sub.Cell[int]`）でも同じです
+  （open_bugs.md の #81）。⚠ 型引数に別のモジュールのクラスを書く形（`from core import Box` と `from t2 import Tag` の
+  `Box[Tag](..)`）は、まだ静的なエラーになることがあります（open_bugs.md の #88）。
 - 型の表はプログラム全体で 1 つですが、**このファイルが束縛していないモジュールの型名は書けません**
   （CPython でも束縛していない名前は `NameError`）。別名で束縛していれば、使うべき綴りを案内します。
 - ⚠ 外部言語のスタブ（cpp / cs / js / rs）では、無いメンバーをエラーにしません。

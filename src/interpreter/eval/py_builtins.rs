@@ -34,7 +34,7 @@ impl Interpreter {
                 "type" => matches!(x, Value::Class(_) | Value::Type(_)),
                 _ => self.value_is_type(x, name),
             }),
-            Value::Trait(t) => Ok(self.value_is_type(x, t.name())),
+            Value::Trait(t) => Ok(matches!(x, Value::Instance(inst) if inst.borrow().class_desc().is_or_descends(*t))),
             Value::Protocol(p) => Ok(self.is_of_protocol(x, p)),
             // CPython のクラス（`isinstance(p, m.Dog)`）は CPython の `isinstance`（Arrow のインスタンスは包みで渡るので偽・
             // pandas_import_plan.md 3-1）。⚠ 以前は型でない値として `TypeError` だった。
@@ -203,7 +203,7 @@ impl Interpreter {
             Value::Type(name) if !super::is_builtin_function_name(name) => {
                 Ok(matches!(c, Value::Type(cn) if cn == name || (cn == "bool" && name == "int")))
             }
-            Value::Trait(t) | Value::Protocol(t) => Ok(matches!(c, Value::Class(cc) if cc.is_a(t.name()))),
+            Value::Trait(t) | Value::Protocol(t) => Ok(matches!(c, Value::Class(cc) if cc.desc.is_or_descends(*t))),
             _ => Err("TypeError: issubclass() arg 2 must be a class, a tuple of classes, or a union".to_string()),
         }
     }
@@ -784,19 +784,12 @@ impl Interpreter {
         }
     }
 
-    /// `c` が `base` と同じクラスか、その派生か（基底の名前で見る）。
+    /// `c` が `base` と同じクラスか、その派生か（型記述子の先祖の配列で見る）。
     ///
     /// ⚠ 別のクラスの**自分の名前**では一致させない（known_bugs.md #30）。実行時のクラスの名前はモジュールで修飾しない
     ///   ので、以前は本体の `V` を渡した `isinstance(x, V)` がモジュールの同じ名前の `V` のインスタンスを真にしていた。
     pub(crate) fn class_is_subclass(c: &ClassValue, base: &ClassValue) -> bool {
-        if Self::same_class(c, base) {
-            return true;
-        }
-        match base.module_name.as_deref() {
-            Some(m) => c.is_a(&format!("{m}.{}", base.name)),
-            None if c.name == base.name => c.bases.iter().any(|b| *b == base.name),
-            None => c.is_a(&base.name),
-        }
+        Self::same_class(c, base) || c.desc.is_or_descends(base.desc)
     }
 }
 

@@ -1,0 +1,25 @@
+# py_renamed_classes.ar — 名前を変えて import した Python のクラスの型テストと `except`（open_bugs.md の #89・2026-12-23）
+#
+# 以前は、`from zoo import[py] Dog as D` した `D` の `d is D` がいつも偽、`except E` が Python の例外を捕まえなかった（Python のクラスの
+# 名前と、書いた名前 `D` の文字列を照らしていた）。
+from ..lib.check import check_eq
+
+import[py] .py_renamed_classes_mod as zoo
+from .py_renamed_classes_mod import[py] Dog as D, Animal as A, Dog, BarkError as E, bark
+
+mut d: Any = D(1)
+check_eq([d is D, d is A, d is Dog, d is zoo.Dog, isinstance(d, D)], [True, True, True, True, True], "a Dog")
+mut a: Any = A()
+check_eq([a is D, a is A, a is Dog], [False, True, False], "an Animal")
+check_eq([1 is D, "Dog" is D], [False, False], "Arrow values")
+
+fn catch(let n: int) -> str:
+    try:
+        bark(n)
+    except ValueError as mut e:
+        return "ValueError"
+    except E as mut e:
+        return str(e)
+    return "none"
+
+check_eq(catch(2), "woof 2", "except with a renamed Python exception")

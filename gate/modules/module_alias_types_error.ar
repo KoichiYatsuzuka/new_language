@@ -1,0 +1,10 @@
+# module_alias_types_error.ar — モジュールの宣言の型に書いた別名は、読む側の同じ別名とは別（open_bugs.md の #87）
+import .module_alias_mods.both as both
+import .module_alias_mods.first as first
+import .module_alias_mods.second as x
+
+both.read_first(x.Tag("s"))                         # expect: static CallArgTypeMismatch
+both.Holder(x.Tag("s"), x.Tag("t"))                 # expect: static CallArgTypeMismatch
+let h = both.Holder(first.Tag(1), x.Tag("t"))
+let s: str = h.t.a                                  # expect: static AnnotationMismatch
+h.swap(x.Tag("u"))                                  # expect: static CallArgTypeMismatch

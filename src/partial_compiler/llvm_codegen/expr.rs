@@ -320,7 +320,7 @@ impl<'a> GenCtx<'a> {
                 }
                 // 引数の静的な型で 1 つに決まるオーバーロード（`overloads.rs`・open_bugs.md の #3）と、`twice[int](..)` / `Box[int](..)`
                 // （展開が具体化を宣言した名前・open_bugs.md の #11）は、その名前を呼ぶ
-                if let Some(f) = self.static_overload_fn(func, args).or_else(|| template_instance_ident(func)) {
+                if let Some(f) = self.static_overload_fn(func, args).or_else(|| template_instance_expr(func)) {
                     return self.gen_call_expr(&f, args, CallSite { node_id: *node_id, span, written: args.len() });
                 }
                 self.gen_call_expr(func, args, CallSite { node_id: *node_id, span, written: args.len() })
@@ -526,7 +526,7 @@ impl<'a> GenCtx<'a> {
 
             // 具体化を値として読む（`let make = Box[int]`）: 展開が宣言した名前（VM の `compile_expr` と同じ・open_bugs.md の #11）。
             // ⚠ 以前は `base`（テンプレートそのもの）を読み、型引数を黙って捨てていた。`base` が識別子でない形は `expr_eligible` が外す
-            Expr::TemplateInstantiate { .. } => match template_instance_ident(expr) {
+            Expr::TemplateInstantiate { .. } => match template_instance_expr(expr) {
                 Some(inst) => self.gen_expr(&inst),
                 None => unreachable!("expr_eligible keeps only `Name[..]`"),
             },

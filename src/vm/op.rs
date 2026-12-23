@@ -359,7 +359,7 @@ pub enum Op {
     Reraise,
     /// スタックトップを複製する（except 節の型照合で例外値を残すため）。
     Dup,
-    /// pop した例外値が `names[name_idx]` 型にマッチするか（`exc_matches`）を Bool で push する。
+    /// pop した例外値が `names[name_idx]` 型にマッチするか（`vm_exc_matches`）を Bool で push する。
     ExcMatch(u32),
     /// `block_return` の値をブロック式の `->T` アノテーションに対して検査する（#35/#43）。
     ///

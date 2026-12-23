@@ -1,0 +1,15 @@
+3
+s
+2.5
+[True, True, False]
+4
+[33m<repl:12>:1:14[0m: [31mStaticTypeError[0m: '[1;35ms[0m' is declared '[1;35mstr[0m' but initialized with '[1;35mLocal[int][0m'
+3
+Traceback (most recent call last):
+  File "<repl:14>", line 1, col 1, in <module>
+    raise ValueError("stop")
+    print(Local[str]("q").x)
+ValueError: stop
+q
+5
+5

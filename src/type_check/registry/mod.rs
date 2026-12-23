@@ -170,7 +170,7 @@ impl TypeRegistry {
             return self.chase_reexport(Cow::Borrowed(q.as_str()));
         }
         if let Some((head, rest)) = name.split_once('.') {
-            if let Some(m) = scope.modules.get(head) {
+            if let Some(m) = self.scopes.module_named(scope, head) {
                 return self.chase_reexport(Cow::Owned(format!("{m}.{rest}")));
             }
             // 外部言語のスタブのクラス（`cp.Person` → `Person`・7-6）
@@ -204,7 +204,7 @@ impl TypeRegistry {
             if let Some((m, rest)) = self.scopes.split_module_prefix(&cur) {
                 if let Some(scope) = self.scopes.of_module(m) {
                     if let Some((head, tail)) = rest.split_once('.') {
-                        if let Some(target) = scope.modules.get(head) {
+                        if let Some(target) = self.scopes.module_named(scope, head) {
                             let next = format!("{target}.{tail}");
                             if next != cur.as_ref() {
                                 return self.chase_reexport(Cow::Owned(next));
@@ -215,6 +215,11 @@ impl TypeRegistry {
             }
         }
         cur
+    }
+
+    /// モジュールの名前から書いた綴り（`wrapper.Box`）を、元の宣言の名前（`core.Box`）にする（[`Self::chase_reexport`]）。
+    pub(super) fn declared_name(&self, qualified: &str) -> String {
+        self.chase_reexport(Cow::Borrowed(qualified)).into_owned()
     }
 
     /// `name` が型として登録されている（クラス・trait・protocol）か（再エクスポートの追跡用）。

@@ -51,6 +51,9 @@ pub mod default_fns;
 // 定義文が定義するときに評価する式の一覧（VM のコンパイラが、式の始まりの位置を引く）。
 #[path = "../../../src/toplevel_code.rs"]
 pub mod toplevel_code;
+// `import` が束縛するテンプレートの名前（パーサと単相化が使う・open_bugs.md の #81）。
+#[path = "../../../src/template_imports.rs"]
+pub mod template_imports;
 // テンプレートの AST 置換（タスク 2-7）。単相化（2-8）を展開器・型検査から呼ぶため。
 #[path = "../../../src/template_subst.rs"]
 pub mod template_subst;

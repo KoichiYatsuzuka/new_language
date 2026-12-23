@@ -3,7 +3,7 @@
 // ⚠ `flow.pending`（式が始まる深さ）は入口で `take()` するので、**直前に設定した親だけ**が値を渡せる。
 // ⚠ 注釈（`res`・型）は**最適化ヒントであって意味論の根拠ではない**（#15e）。
 
-use crate::ast::{BinOp, CodeLine, Expr, Resolution};
+use crate::ast::{BinOp, CodeLine, Expr};
 use crate::interpreter::Value;
 use crate::vm::op::{Op, Operand};
 
@@ -76,16 +76,10 @@ impl Compiler {
             // 展開時の単相化が具体クラスを `Stack[int]` という名前で宣言しているので、その名前を
             // 普通の識別子として読む（宣言した枠が関数ならローカル、最上位なら大域）。
             // ⚠ 呼び出しの形（`Stack[int](..)`）は `CallTemplate` のまま（`compile_call`）。
-            // ⚠ `m.Stack[int]`（import したモジュールのテンプレート）は対象外（パーサも添字として読む）。
-            Expr::TemplateInstantiate { base, type_args } => match &**base {
-                Expr::Ident { name, node_id, span, .. } => self.compile_expr(&Expr::Ident {
-                    name: crate::template_subst::instance_name(name, type_args),
-                    node_id: *node_id,
-                    konst: Default::default(),
-                    res: Resolution::Unresolved,
-                    span: span.clone(),
-                })?,
-                _ => return self.refuse(expr),
+            // `m.Stack[int]`（import したモジュールのテンプレート）は、名前空間の `Stack[int]` を読む（open_bugs.md の #81）。
+            Expr::TemplateInstantiate { base, type_args } => match crate::template_subst::instance_expr(base, type_args) {
+                Some(instance) => self.compile_expr(&instance)?,
+                None => return self.refuse(expr),
             },
 
             // ── 演算・属性・呼び出し ──

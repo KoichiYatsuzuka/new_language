@@ -1,0 +1,30 @@
+# shapes.ar — ../type_names.ar の部品。trait・protocol・クラス・enum・テンプレートを宣言する
+trait Shape:
+    fn area(self) -> int:
+        ...
+
+protocol HasArea:
+    fn area(self) -> int:
+        ...
+
+class Square(Shape):
+    let side: int
+
+    fn area(self) -> int:
+        return self.side * self.side
+
+new_type Tile: Square
+
+enum Color:
+    RED
+    GREEN
+
+class Box[T]:
+    let x: T
+
+class ShapeErr(Error, Shape):
+    fn __init__(mut self, message: str) -> None:
+        self.message = message
+
+    fn area(self) -> int:
+        return 0

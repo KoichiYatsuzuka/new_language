@@ -1,0 +1,7 @@
+# from_import_submodule_types_error.ar — `from pkg import sub` の `sub.Tag` も、その型として検査する（open_bugs.md の #86）
+from .template_export_mods.pkg import sub
+
+let a: sub.Tag = 3                  # expect: static AnnotationMismatch
+let b: str = sub.tag(1).n           # expect: static AnnotationMismatch
+let c: sub.Nope = 1                 # expect: static UnknownAnnotationType
+                                    # expect: static AnnotationMismatch

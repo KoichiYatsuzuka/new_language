@@ -27,13 +27,6 @@ pub(crate) struct Protocols {
     conforming: Arc<Conforming>,
 }
 
-impl Protocols {
-    /// 定義の数（[`super::ops::type_test`] が、答えを覚えたときから増えたかを見る）。
-    pub(crate) fn len(&self) -> usize {
-        self.defs.len()
-    }
-}
-
 impl ProtocolDef {
     fn new(name: String, body: &[Stmt]) -> ProtocolDef {
         let members = body.iter().filter_map(|s| match s {
@@ -45,7 +38,7 @@ impl ProtocolDef {
 
     /// クラス `class` のインスタンスが、必須メンバーを全部持つか。
     pub(crate) fn has_members(&self, class: &ClassValue) -> bool {
-        self.members.iter().all(|m| class.field_index.contains_key(m.as_str()) || class.methods.contains_key(m))
+        self.members.iter().all(|m| class.has_member(m))
     }
 }
 
@@ -80,30 +73,18 @@ impl Interpreter {
         Arc::make_mut(&mut self.protocols).conforming = table;
     }
 
-    /// 型の名前 `name`（`m.P` も）が、ここで protocol に束縛されていれば、その定義。
-    /// ⚠ 今の大域だけを引く（protocol とその `import` は最上位にしか書けない・`names_another_class` と同じ理由）。
-    pub(crate) fn protocol_named(&self, name: &str) -> Option<&Arc<ProtocolDef>> {
-        let desc = if name.contains('.') {
-            match self.dotted_value(name)? {
-                Value::Protocol(desc) => desc,
-                _ => return None,
-            }
-        } else {
-            self.global_var(name)?.with_value(|v| match v {
-                Value::Protocol(desc) => Some(desc.clone()),
-                _ => None,
-            })?
-        };
+    /// protocol `desc` の定義。
+    pub(crate) fn protocol_def(&self, desc: &ClassPtr) -> Option<&Arc<ProtocolDef>> {
         self.protocols.defs.get(&desc.addr())
     }
 
-    /// 値 `val` が protocol `desc` を満たすか（`isinstance(x, P)`・値として受け取った protocol なので名前では引かない）。
+    /// 値 `val` が protocol `desc` を満たすか（`x is P`・`isinstance(x, P)`）。
     pub(crate) fn is_of_protocol(&self, val: &Value, desc: &ClassPtr) -> bool {
-        self.protocols.defs.get(&desc.addr()).is_some_and(|p| self.has_protocol_members(val, p))
+        self.protocol_def(desc).is_some_and(|p| self.has_protocol_members(val, p))
     }
 
     /// 値 `val` が protocol `p` を満たすか: 必須メンバーを全部持ち、条件が関わるなら、静的に照らして満たすと分かったもの。
-    pub(crate) fn has_protocol_members(&self, val: &Value, p: &ProtocolDef) -> bool {
+    fn has_protocol_members(&self, val: &Value, p: &ProtocolDef) -> bool {
         let table = &self.protocols.conforming;
         let promises = table.promising.contains(&p.name);
         match val {

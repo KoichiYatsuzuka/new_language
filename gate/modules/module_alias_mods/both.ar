@@ -1,0 +1,19 @@
+# both.ar — 同じ名前のクラスを、別名と `from` の両方で取り込む（module_alias_types.ar）。
+import .first as x
+from .second import Tag
+
+fn read_first(let t: x.Tag) -> int:
+    return t.a
+
+fn read_second(let t: Tag) -> str:
+    return t.b
+
+fn make_first(let a: int) -> x.Tag:
+    return x.Tag(a)
+
+class Holder:
+    let t: x.Tag
+    let u: Tag
+
+    fn swap(self, let other: x.Tag) -> x.Tag:
+        return other

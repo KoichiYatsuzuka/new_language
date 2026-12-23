@@ -1,0 +1,4 @@
+# pkg/__init__.ar — パッケージとサブモジュールのテンプレート（template_exports.ar）。
+class Pair[A, B]:
+    let a: A
+    let b: B

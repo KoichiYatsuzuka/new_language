@@ -1,5 +1,5 @@
 // exceptions.rs — 例外クラス構築・トレースバック
-// (raise_site_texts / exc_matches / make_internal_raised_error)
+// (raise_site_texts / make_internal_raised_error)
 //
 // トレースバック表示のためのソースコンテキスト抽出・例外マッチング判定・
 // インタープリタ内部エラーを言語例外へ変換するユーティリティを提供する。
@@ -7,7 +7,6 @@
 // 注: 標準例外クラスの構築 (make_error_class) は built_in_types.rs に移動した。
 
 use crate::interpreter::InstRef;
-use std::rc::Rc;
 
 use crate::shared_text::SharedText;
 
@@ -174,20 +173,6 @@ impl Interpreter {
             exception: inst,
             frames,
         })
-    }
-
-    /// 例外インスタンスのクラスが `except` 節の型名にマッチするか判定する。
-    ///
-    /// マッチ条件: クラス名が `type_name` と一致するか、または `bases`（基底クラス・trait）に含まれる場合。
-    /// `Exception` はすべての例外にマッチする（[`ClassValue::is_a`]）。
-    ///
-    /// - `inst_class`: 例外インスタンスのクラス定義
-    /// - `type_name`: `except` 節で指定された型名
-    ///
-    /// 戻り値: `true` — マッチあり（例外がこの handler で捕捉される）
-    pub(super) fn exc_matches(inst_class: &Rc<ClassValue>, type_name: &str) -> bool {
-        // `except Exception` はすべての例外を捕まえる（`ClassValue::is_a`・フェーズ10 10-19）。
-        inst_class.is_a(type_name)
     }
 
     /// 組み込みの例外の階層のクラスか（`BaseException` とその子孫と、それを継承した Python のクラス）。

@@ -1,0 +1,19 @@
+# core.ar — template_exports.ar が使うテンプレートの宣言（open_bugs.md の #81）。
+class Box[T]:
+    let x: T
+
+    fn get(self) -> T:
+        return self.x
+
+    static fn next_of(let n: int) -> int:
+        return n + 1
+
+    class_method fn make(let cls: type[Self], let x: T) -> Self:
+        return cls(x)
+
+fn same[T](let x: T) -> T:
+    return x
+
+gen twice[T](let x: T) -> T:
+    yield x
+    yield x

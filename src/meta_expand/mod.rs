@@ -632,6 +632,7 @@ impl Session {
     }
 
     /// 1 ブロックを展開する。`node_counter` / `known_traits` はそのブロックをパースしたパーサのもの。
+    /// `previous` は前のブロックまでに実行し終えた最上位の文（宣言したテンプレートと作った具体化を引く）。
     ///
     /// ⚠ 置いたコードの node-id はブロックのパーサと同じカウンタから振る（§0.3）。
     #[allow(dead_code)] // エディタ用 wasm は REPL を持たない
@@ -640,8 +641,10 @@ impl Session {
         stmts: Vec<Stmt>,
         node_counter: std::rc::Rc<std::cell::Cell<u32>>,
         known_traits: std::collections::HashMap<String, crate::parser::TraitInfo>,
+        previous: &[Stmt],
     ) -> Result<Vec<Stmt>, String> {
         let ex = &mut self.ex;
+        ex.mono.templates.continue_from(previous);
         ex.node_counter = std::rc::Rc::clone(&node_counter);
         ex.mono.set_counter(node_counter);
         ex.known_traits.extend(known_traits);

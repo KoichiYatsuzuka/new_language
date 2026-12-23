@@ -1,0 +1,7 @@
+# wrapper.ar — core のテンプレートを再エクスポートする（template_exports.ar）。
+from .core import Box, same, twice
+from .core import Box as Crate
+from . import core
+
+fn boxed(let n: int) -> Box[int]:
+    return Box[int](n)

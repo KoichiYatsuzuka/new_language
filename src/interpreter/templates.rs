@@ -6,7 +6,6 @@
 // 組で登録される（`register_mono_instance`）。ここは呼び出しのたびに制約を確かめ、登録済みの
 // 具体化を呼ぶだけで、型変数の置換（`crate::template_subst`）はしない。
 
-use std::rc::Rc;
 
 use crate::ast::{CallArg, TemplateParam};
 
@@ -136,7 +135,7 @@ impl Interpreter {
                 // テンプレート関数: 制約を検証し、展開時に作った具体化（普通の関数）を実行する。
                 // 制約検証は毎回行う（安価・エラー意味論を保つ）。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (Rc::as_ptr(tmpl.rc()) as usize, type_args.to_vec());
+                let key = (tmpl.id, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器が置いた宣言は、定義された
                 //   時点でこのキャッシュに入る（`register_mono_instance`）。実行時には作らない。
                 let Some(fn_val) = self.template_fn_cache.get(&key).cloned() else {
@@ -152,7 +151,7 @@ impl Interpreter {
                 // ⚠ 同じ型引数の具体化は**同じクラス**（展開時に 1 回だけ作る）。`Value::Class` の等値
                 //    （クラスの型記述子の比較）も R3 の属性 IC もこれを前提にしている（D3）。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (Rc::as_ptr(tmpl.rc()) as usize, type_args.to_vec());
+                let key = (tmpl.id, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器が置いたクラスは、定義された
                 //   時点でこのキャッシュに入る（`register_mono_instance`）。実行時には作らない。
                 //   クラス変数の初期化もその定義で済んでいる。
@@ -167,7 +166,7 @@ impl Interpreter {
             Value::TemplateGenFn(tmpl) => {
                 // テンプレートジェネレータ関数: 展開時に作った具体化をジェネレータとして実行する。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (Rc::as_ptr(tmpl.rc()) as usize, type_args.to_vec());
+                let key = (tmpl.id, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16・関数と同じ）。
                 let Some(gen_fn) = self.template_gen_cache.get(&key).cloned() else {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
@@ -260,6 +259,35 @@ impl Interpreter {
         )
     }
 
+    /// 名前 `name`（`Box[int]`）が、今の大域で見えるテンプレートの作り済みの具体化なら、その値。
+    ///
+    /// 具体化は**テンプレートを宣言したモジュール**の大域に `Box[int]` という名前で入る。`from m import Box` した側と、`Box` を
+    /// 再エクスポートしたモジュールの大域には無いので、名前の探索の最後（[`Self::builtin_value`]）と名前空間の読み
+    /// （[`Self::namespace_member`]）がここで引く（open_bugs.md の #81）。
+    /// ⚠ 自分の大域に覚えない: `from m2 import Box` で `Box` を束縛し直したとき（REPL）に、前の具体化を返さないため。
+    pub(crate) fn imported_instance(&self, name: &str) -> Option<Value> {
+        let (base, args) = crate::template_subst::split_instance_name(name)?;
+        self.template_instance(&self.get_val(base)?, args)
+    }
+
+    /// テンプレートの値 `template` の、型引数 `args` の作り済みの具体化（無ければ `None`）。
+    pub(crate) fn template_instance(&self, template: &Value, args: Vec<String>) -> Option<Value> {
+        use crate::interpreter::PtRef;
+        match template {
+            Value::TemplateClass(t) => {
+                self.template_class_cache.get(&(t.id, args)).map(|c| Value::Class(PtRef::new(c.clone())))
+            }
+            Value::TemplateFn(t) => {
+                self.template_fn_cache.get(&(t.id, args)).map(|f| Value::Function(PtRef::new(f.clone())))
+            }
+            Value::TemplateGenFn(t) => self
+                .template_gen_cache
+                .get(&(t.id, args))
+                .map(|g| Value::GeneratorFn(PtRef::new(g.clone()))),
+            _ => None,
+        }
+    }
+
     /// 単相化した宣言（`Box[int]`）を定義したときに、**定義したスコープで見えるテンプレート**の
     /// 具体化としてキャッシュへ登録する（タスク 2-15）。
     ///
@@ -279,13 +307,13 @@ impl Interpreter {
             .or_else(|| self.vm_load_name(base));
         match (tmpl, value) {
             (Some(Value::TemplateClass(t)), Value::Class(c)) => {
-                self.template_class_cache.insert((Rc::as_ptr(t.rc()) as usize, args), (c.clone()).rc().clone());
+                self.template_class_cache.insert((t.id, args), (c.clone()).rc().clone());
             }
             (Some(Value::TemplateFn(t)), Value::Function(f)) => {
-                self.template_fn_cache.insert((Rc::as_ptr(t.rc()) as usize, args), (f.clone()).rc().clone());
+                self.template_fn_cache.insert((t.id, args), (f.clone()).rc().clone());
             }
             (Some(Value::TemplateGenFn(t)), Value::GeneratorFn(g)) => {
-                self.template_gen_cache.insert((Rc::as_ptr(t.rc()) as usize, args), (g.clone()).rc().clone());
+                self.template_gen_cache.insert((t.id, args), (g.clone()).rc().clone());
             }
             _ => {}
         }

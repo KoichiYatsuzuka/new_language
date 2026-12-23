@@ -436,8 +436,12 @@ impl Parser {
             Token::Protocol => self.parse_protocol_def(),
             Token::NewType => self.parse_new_type_def(),
             Token::Alias => self.parse_alias_def(),
-            Token::Import => self.parse_import_stmt(),
-            Token::From => self.parse_from_import_stmt(),
+            Token::Import | Token::From => {
+                let is_from = *self.current() == Token::From;
+                let st = if is_from { self.parse_from_import_stmt()? } else { self.parse_import_stmt()? };
+                self.note_imported_templates(&st);
+                Ok(st)
+            }
             Token::Ident(_) if self.at_tag_def() => self.parse_tag_def(),
             Token::Ident(_) => self.parse_ident_stmt(),
             _ => {

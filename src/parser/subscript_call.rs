@@ -16,7 +16,7 @@
 
 use std::collections::HashSet;
 
-use crate::ast::Expr;
+use crate::ast::{Expr, Stmt};
 use crate::token::{Spanned, Token};
 
 use super::Parser;
@@ -154,6 +154,36 @@ impl Parser {
         }
         vars.retain(|n| !not_vars.contains(n));
         vars
+    }
+
+    /// `import` 文 `st`（と、パーサがその前に置く連鎖の `import` 文）が束縛したテンプレートの名前を控える。
+    ///
+    /// `import core as c` なら `c.Box`、`from core import Box as B` なら `B`。以前はこのファイルの宣言だけを控えていたので、
+    /// `c.Box[int].of(3)` / `B[int].of(3)` が添字になり、実行時に `'template' object is not subscriptable` で落ちていた
+    /// （open_bugs.md の #81）。
+    pub(crate) fn note_imported_templates(&mut self, st: &Stmt) {
+        for st in self.pending_stmts.iter().chain(std::iter::once(st)) {
+            let bound = self.imported_templates.note(st);
+            self.known_templates.extend(bound.into_iter().map(|b| b.spelled));
+        }
+    }
+
+    /// REPL の前のブロックの文が宣言・`import` したテンプレートの名前を足す（このブロックのトークンには無い）。
+    #[allow(dead_code)] // エディタ用 wasm は REPL を持たない
+    pub fn add_known_templates(&mut self, previous: &[Stmt]) {
+        for st in previous {
+            self.known_templates.extend(crate::template_imports::template_decl_name(st).map(str::to_string));
+            self.note_imported_templates(st);
+        }
+    }
+
+    /// `[` の左の式 `base` が、テンプレートの名前（`Box`・`c.Box`・`pkg.sub.Box`）か。
+    pub(super) fn base_is_template(&self, base: &Expr) -> bool {
+        match base {
+            Expr::Ident { name, .. } => self.known_templates.contains(name),
+            Expr::Attr { .. } => base.dotted_path().is_some_and(|p| self.known_templates.contains(&p)),
+            _ => false,
+        }
     }
 
     /// REPL の前のブロックが束縛した変数の名前を足す（このブロックのトークンには無い・[`Self::scan_variable_names`]）。

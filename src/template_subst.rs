@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{CallArg, CodeLine, CodePiece, DepExpr, DepSig, ExceptHandler, Expr, MatchArm, MatchPattern, Param, SeqEntry, Stmt, ValueParam};
+use crate::ast::{CallArg, CodeLine, CodePiece, DepExpr, DepSig, ExceptHandler, Expr, MatchArm, MatchPattern, Param, Resolution, SeqEntry, Stmt, ValueParam};
 
 // ---------------------------------------------------------------------------
 // AST 置換ヘルパー（テンプレート実体化用）
@@ -31,6 +31,9 @@ use crate::ast::{CallArg, CodeLine, CodePiece, DepExpr, DepSig, ExceptHandler, E
 /// `Box[T]` が具体化されない（`Box[int]` にならない）。
 /// ⚠ 置換の単位は**識別子**（英数字と `_` の並び）。`Tag` の中の `T` のような部分一致はしない。値テンプレートの文字列
 ///   （`Quantity<|"T"|>`）の中も置き換えない。
+/// ⚠ 名前空間のメンバー（`c.Tag` の `Tag`）は置き換えない: 表の `Tag` は素の名前 `Tag` のもの。以前は置き換えていたので、
+///   `import core as c` と `from other import Tag` の両方があるモジュールの注釈 `c.Tag` が `core.other.Tag` になり、正しい引数が
+///   静的なエラーになっていた（open_bugs.md の #87・2026-12-23）。
 pub(crate) fn subst_type(type_name: &str, type_map: &HashMap<String, String>) -> String {
     SEEN_ANNOTATIONS.with(|c| {
         if let Some(seen) = &mut *c.borrow_mut() {
@@ -44,9 +47,11 @@ pub(crate) fn subst_type(type_name: &str, type_map: &HashMap<String, String>) ->
     let mut ident = String::new();
     let flush = |ident: &mut String, out: &mut String| {
         if !ident.is_empty() {
+            // `名前.` の後か（可変長の `...T` の `T` は素の名前）
+            let is_member = out.strip_suffix('.').is_some_and(|s| s.ends_with(|c: char| c.is_alphanumeric() || c == '_'));
             match type_map.get(ident.as_str()) {
-                Some(t) => out.push_str(t),
-                None => out.push_str(ident),
+                Some(t) if !is_member => out.push_str(t),
+                _ => out.push_str(ident),
             }
             ident.clear();
         }
@@ -70,6 +75,29 @@ pub(crate) fn subst_type(type_name: &str, type_map: &HashMap<String, String>) ->
 /// 綴りがずれると登録の鍵が式の型引数と合わず、黙って従来の実行時具体化へ戻る（二重に実体化する）。
 pub(crate) fn instance_name(base: &str, type_args: &[String]) -> String {
     format!("{base}[{}]", type_args.join(", "))
+}
+
+/// 具体化を値として使う式（`base[type_args]`）を、展開が置いた宣言を読む式にする: `Box[int]` は名前 `Box[int]`、`m.Box[int]` は
+/// 名前空間 `m` の属性 `Box[int]`。`base` が名前でも属性でもなければ `None`。VM・ツリーウォーク・ネイティブの 3 つで共有する。
+pub(crate) fn instance_expr(base: &Expr, type_args: &[String]) -> Option<Expr> {
+    match base {
+        Expr::Ident { name, node_id, span, .. } => Some(Expr::Ident {
+            name: instance_name(name, type_args),
+            node_id: *node_id,
+            konst: Default::default(),
+            res: Resolution::Unresolved,
+            span: span.clone(),
+        }),
+        Expr::Attr { object, attr, span, attr_span, node_id, .. } => Some(Expr::Attr {
+            object: object.clone(),
+            attr: instance_name(attr, type_args),
+            span: span.clone(),
+            attr_span: attr_span.clone(),
+            cache: Default::default(),
+            node_id: *node_id,
+        }),
+        _ => None,
+    }
 }
 
 /// 単相化で作った宣言の**実行時の表示名**（`"Box[int]"` → `"Box"`・タスク 2-8）。

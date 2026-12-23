@@ -1,0 +1,16 @@
+# template_exports_error.ar — `import` した名前から具体化したテンプレートも、宣言した型で検査する（open_bugs.md の #81）
+import .template_export_mods.core as c
+import .template_export_mods.wrapper as wrapper
+from .template_export_mods.wrapper import Box
+from .template_export_mods.pkg import sub
+
+let a: str = Box[int](3).x                  # expect: static AnnotationMismatch
+let b: str = wrapper.Box[int](3).get()      # expect: static AnnotationMismatch
+let d = c.Box[int]("s")                     # expect: static CallArgTypeMismatch
+let e: str = c.Box[int].next_of(1)          # expect: static AnnotationMismatch
+let f = c.same[int]
+f("text")                                   # expect: static CallArgTypeMismatch
+let g: str = f(3)                           # expect: static AnnotationMismatch
+sub.Cell[int](3).nope                       # expect: static MemberNotFound
+new_type N: c.Box[int]
+let h: str = N(1).x                         # expect: static AnnotationMismatch

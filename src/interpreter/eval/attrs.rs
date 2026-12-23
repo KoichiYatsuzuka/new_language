@@ -95,16 +95,8 @@ impl Interpreter {
                 .or_else(|| self.submodules.get(&ns.name).and_then(|m| m.get(name)).cloned());
         }
         if let Some(crate::interpreter::value::NsLive::Globals(globals, names)) = &ns.live {
-            if names.contains(name) {
-                // ⚠ 今の大域は `scopes[0]` にある（領域のその添字は空の置きオブジェクト・`switch_globals`）。
-                let scope = if *globals == self.cur_globals {
-                    self.scopes.first()
-                } else {
-                    self.global_scopes.get(*globals as usize)
-                };
-                if let Some(v) = scope.and_then(|s| s.get(name)) {
-                    return Some(v.get_value());
-                }
+            if let Some(v) = names.contains(name).then(|| self.global_value_in(*globals, name)).flatten() {
+                return Some(v);
             }
         }
         ns.members
@@ -112,6 +104,12 @@ impl Interpreter {
             .cloned()
             // サブモジュール（`import a.b` の後の `a.b`・CPython と同じ・`attach_submodule`）。
             .or_else(|| self.submodules.get(&ns.name).and_then(|m| m.get(name)).cloned())
+            // テンプレートの具体化（`c.Box[int]`・この名前空間が再エクスポートしたテンプレートと、名前空間を作った後で
+            // 足した具体化・open_bugs.md の #81）
+            .or_else(|| {
+                let (base, args) = name.ends_with(']').then(|| crate::template_subst::split_instance_name(name))??;
+                self.template_instance(&self.namespace_member(ns, base)?, args)
+            })
     }
 
     // ── ディスクリプタのプロトコル（python_builtins_plan.md のタスク 1-12）────────────────────────

@@ -1,0 +1,77 @@
+# template_exports.ar — `import` した名前からテンプレートを具体化する（open_bugs.md の #81・2026-12-23）
+#
+# 以前は、`import` した本体に直に書いたテンプレートの `m.Box[int](3)` だけが具体化され、次の形は実行時に
+# `TypeError: 'template' object is not subscriptable` か `TemplateError: .. is not instantiated` になっていた:
+# ① 具体化を値として使う（`static` / `class_method` の呼び出し・変数に入れる・`alias`）
+# ② 再エクスポートしたテンプレート（`from wrapper import Box`・`wrapper.Box`・`wrapper.core.Box`）
+# ③ パッケージのサブモジュールのテンプレート（`pkg.sub.Cell[int]`・`from pkg import sub`）
+# ④ 型注釈にだけ書いた具体化（`fn f(let b: c.Box[str])`）
+# ⑤ 先に別のモジュールが読み込んだモジュールの、まだ無い具体化
+# ⑥ `new_type` の元の型
+from ..lib.check import check_eq
+
+import .template_export_mods.core as c
+import .template_export_mods.user as user
+import .template_export_mods.wrapper as wrapper
+from .template_export_mods.core import Box, same, twice
+from .template_export_mods.wrapper import Crate, Box as Rebox
+import .template_export_mods.pkg.sub as deep
+from .template_export_mods.pkg import sub, Pair
+
+# ① 具体化を値として使う
+check_eq(Box[int].next_of(3), 4, "a static function through from-import")
+check_eq(Box[int].make(4).x, 4, "a class_method through from-import")
+check_eq(c.Box[int].next_of(3), 4, "a static function through the module name")
+check_eq(c.Box[str].make("k").get(), "k", "a class_method through the module name")
+let make = c.Box[int]
+check_eq(make(7).x, 7, "an instance of a template held in a variable")
+let f = same[int]
+let g = c.same[str]
+check_eq(f(3) + 1, 4, "a template function held in a variable")
+check_eq(g("a") + "b", "ab", "a template function of a module held in a variable")
+let it = c.twice[int]
+check_eq([x for x in it(2)], [2, 2], "a template generator held in a variable")
+check_eq([x for x in twice[str]("z")], ["z", "z"], "a template generator call")
+alias IntBox: c.Box[int]
+let ib: IntBox = IntBox(5)
+check_eq(ib.x + IntBox.next_of(5), 11, "an alias of a module's template")
+
+# ② 再エクスポート
+check_eq(Rebox[int](3).x, 3, "a re-exported template")
+check_eq(Crate[float](1.5).get(), 1.5, "a re-exported template under another name")
+check_eq(wrapper.Box[str]("s").x, "s", "a re-exported template through the module name")
+check_eq(wrapper.core.Box[int].next_of(1), 2, "a re-exported module")
+check_eq(wrapper.boxed(6).get(), 6, "the wrapper's own instance")
+check_eq(Rebox[int](1) is c.Box[int], True, "the same class under every name")
+check_eq(wrapper.boxed(1) is Rebox[int], True, "the wrapper's instance is the same class")
+check_eq(Rebox[int](1) is c.Box[str], False, "another type argument is another class")
+
+# ③ サブモジュール
+check_eq(sub.Cell[int](3).v, 3, "from pkg import sub")
+check_eq(deep.Cell[str]("d").v, "d", "a nested module alias")
+check_eq(sub.Cell[int](3) is deep.Cell[int], True, "the same class through both names")
+let p = Pair[int, str](1, "one")
+check_eq(str(p.a) + p.b, "1one", "a template of the package itself")
+
+# ④ 型注釈にだけ書いた具体化
+fn text_of(let b: c.Box[Option[str]]) -> Option[str]:
+    return b.x
+
+fn cell_of(let b: sub.Cell[list[int]]) -> int:
+    return len(b.v)
+
+check_eq(text_of(c.Box[Option[str]](None)), None, "an annotation through the module name")
+check_eq(cell_of(sub.Cell[list[int]]([1, 2])), 2, "an annotation through a from-imported module")
+
+# ⑤ 先に読み込まれたモジュール
+check_eq(user.through_wrapper(), 5, "an instance inside another module")
+check_eq(user.wrapper.Box[bytes](b"q").x, b"q", "a new instance of a module loaded by another module")
+
+# ⑥ `new_type` の元の型
+new_type Named: c.Box[int]
+new_type Renamed: Rebox[str]
+new_type Celled: sub.Cell[int]
+let n = Named(3)
+check_eq(n.x + n.get() + Named.next_of(0), 7, "new_type of a module's template")
+check_eq(Renamed("r").get(), "r", "new_type of a re-exported template")
+check_eq(Celled(8).v, 8, "new_type of a submodule's template")

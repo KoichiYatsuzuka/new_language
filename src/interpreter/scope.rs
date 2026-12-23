@@ -217,14 +217,13 @@ impl Interpreter {
                 }
                 self.global_scopes.push(g);
                 // ⚠ ワーカーでクラスを定義することは無い（送られてきたクラスは `module_name` を自分で持っている）が、
-                //   型の照合が今の大域のモジュールの名前を見る（known_bugs.md #30・`names_another_class`）ので送られてきた
+                //   型の照合が今の大域のモジュールの名前を見る（known_bugs.md #30・`type_answer`）ので送られてきた
                 //   名前を置く。以前は `None` で埋めていた。
                 self.global_module_names.push(module_names.get(i).cloned().flatten().map(|n| std::rc::Rc::from(n.as_str())));
             }
         }
-        // ⚠ 具体化のキャッシュを組み直す（D36・タスク 2-16）。キャッシュの鍵はテンプレートの値の
-        //   同一性で、ワーカーのテンプレートは複製なので、親の登録はそのままでは使えない。
-        //   各大域の具体化（`Box[int]`）を、同じ大域のテンプレートに結び付け直す。
+        // ⚠ 具体化のキャッシュを組み直す（D36・タスク 2-16）。具体化のクラス・関数もワーカーへの複製なので、親の登録は使えない。
+        //   各大域の具体化（`Box[int]`）を、同じ大域のテンプレートの番号（`TemplateId`・複製しても同じ）に結び付け直す。
         for g in 0..self.global_scopes.len() as u32 {
             self.switch_globals(g);
             let instances: Vec<(String, Value)> = self.scopes[0]

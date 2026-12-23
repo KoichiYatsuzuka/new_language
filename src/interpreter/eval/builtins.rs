@@ -81,7 +81,11 @@ impl Interpreter {
     /// 呼び出し元は名前の読みが失敗した所すべて（ツリーウォークの `eval` の識別子 3 か所・VM の `LoadGlobal` 2 か所）。
     /// ⚠ 束縛した名前が勝つ（ここへ来るのは束縛が無いときだけ）ので、`let repr = f` の利用者の値を隠さない。
     /// ⚠ `property` は Arrow で書いたクラス（タスク 6-1）。初めて引いたときに組み立てるので `&mut self`。
+    /// ⚠ 組み込みでない名前が 1 つだけある: `import` したテンプレートの具体化（`Box[int]`・[`Self::imported_instance`]）。
     pub(crate) fn builtin_value(&mut self, name: &str) -> Option<Value> {
+        if name.ends_with(']') {
+            return self.imported_instance(name);
+        }
         // 組み込みのクラス `object`（タスク 6-10）。⚠ 呼んでも作れない（Python のコードの `object()` は CPython のオブジェクト）。
         if name == "object" {
             return Some(Value::Class(crate::interpreter::PtRef::new(self.object_class())));

@@ -1,21 +1,22 @@
 // ops/type_test.rs — `x is T` の答えを書いた場所ごとに覚える（speed_plan.md 3-14）。VM の `Op::IsType` が使う。
 //
-// 判定の規則は `value_is_type` / `instance_is_type`（typecheck.rs）だけが持つ。ここは、その答えを**次も同じになると分かるときだけ**覚える:
+// 判定の規則は `type_answer`（typecheck.rs）だけが持つ。ここは、その答えを**次も同じになると分かるときだけ**覚える:
 //
-// - 組み込みの型の値（数・文字列・リストなど）: 答えは値の種類と名前だけで決まる
-// - Arrow のインスタンス: クラスと名前だけで決まる答え（`TypeAnswer::Fixed`）。名前を今の大域で引いて決めた答え
-//   （`TypeAnswer::Bound`・別のモジュールから import したクラスや `t.Tag`）は、その名前（`t.Tag` なら `t`）が同じものに束縛されている
+// - 組み込みの型の値（数・文字列・リストなど）は値の種類ごと、Arrow のインスタンスはクラスごとに覚える
+// - 種類・クラスと名前だけで決まる答え（`TypeAnswer::Fixed`）はそのまま使う。名前を今の大域で引いて決めた答え（`TypeAnswer::Bound`・
+//   trait・protocol・別のモジュールから import したクラスや `t.Tag`）は、その名前（`t.Tag` なら `t`）が同じものに束縛されている
 //   間だけ使う（[`Binding`]。import をもう一度書けば、同じ名前が別のクラスを指すようになる）
-// - 名前が protocol のとき・値が関数・クラス・CPython のオブジェクト・C# のオブジェクトなどのときは覚えない
+// - 名前が何にも束縛されていないとき（まだ定義していない protocol など）・値が関数・クラス・CPython のオブジェクト・C# のオブジェクトなどの
+//   ときは覚えない
 //
 // ⚠ 覚えた答えは、書いた場所のモジュールの大域で走るときにしか使わない（コードはいつも自分を定義したモジュールの大域で走る・
-//   `switch_globals`）。protocol は後から増えうるので、増えたら全部忘れる。
+//   `switch_globals`）。
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use crate::interpreter::value::NsLive;
-use crate::interpreter::{ClassValue, Interpreter, TemplateClassValue, Value, Var};
+use crate::interpreter::{ClassPtr, ClassValue, Interpreter, TemplateId, Value, Var};
 
 use super::typecheck::TypeAnswer;
 
@@ -23,11 +24,11 @@ use super::typecheck::TypeAnswer;
 ///
 /// - `name`: T の名前（`Chunk::names` の番号）
 /// - `negated`: `x is not T` か
-/// - `known` / `yes`: 組み込みの型の値の種類（[`kind_bit`]）ごとの、答えを覚えたか・答え
+/// - `known` / `yes`: 組み込みの型の値の種類（[`kind_bit`]）ごとの、答えを覚えたか・答え。`known` の [`Self::KINDS_BOUND`] は、その答えが
+///   `binding` が今も同じときだけ使えるか
 /// - `classes`: インスタンスのクラスごとの答え。上位 32 bit がクラスの番号（1 から・0 は空）、下位が答え（[`Self::YES`]）と、
 ///   `binding` が今も同じときだけ使えるか（[`Self::BOUND`]）
 /// - `binding`: `BOUND` の答えを出したときの、名前（`t.Tag` なら `t`）の大域のスロットの番号と束縛
-/// - `protocols`: 答えを覚えたときの protocol の数
 pub struct TypeTest {
     pub name: u32,
     pub negated: bool,
@@ -35,13 +36,14 @@ pub struct TypeTest {
     yes: Cell<u32>,
     classes: [Cell<u64>; Self::WAYS],
     binding: RefCell<Option<(usize, Binding)>>,
-    protocols: Cell<usize>,
 }
 
 /// 型の名前の束縛（弱い参照: ポインタの使い回しを防ぎ、クラス → メソッド → チャンクの循環を作らない）。
 enum Binding {
     Class(Weak<ClassValue>),
-    Template(Weak<TemplateClassValue>),
+    Template(TemplateId),
+    /// trait・protocol の型記述子（解放しない）
+    Trait(ClassPtr),
     /// 名前空間の番号（`NamespaceData::id`・使い回さない・object_memory_plan.md 2-10 の ⅳ）
     Module(u64),
 }
@@ -52,7 +54,8 @@ impl Binding {
     fn is(&self, v: &Value) -> bool {
         match (self, v) {
             (Binding::Class(w), Value::Class(c)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(c.rc())),
-            (Binding::Template(w), Value::TemplateClass(t)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(t.rc())),
+            (Binding::Template(id), Value::TemplateClass(t)) => *id == t.id,
+            (Binding::Trait(p), Value::Trait(t) | Value::Protocol(t)) => p == t,
             (Binding::Module(id), Value::Namespace(n)) => *id == n.id.get(),
             _ => false,
         }
@@ -66,6 +69,8 @@ impl TypeTest {
     const BOUND: u32 = 2;
     /// 覚えた値のうち答えの bit（型記述子のポインタの下位 6 bit・いつも 0）。
     const CODE_MASK: u64 = 63;
+    /// `known` のうち、種類の bit（[`kind_bit`]）でない bit: 種類ごとの答えは `binding` が今も同じときだけ使える。
+    const KINDS_BOUND: u32 = 1 << 31;
 
     /// まだ何も覚えていない 1 つ。
     pub fn new(name: u32, negated: bool) -> Self {
@@ -76,7 +81,6 @@ impl TypeTest {
             yes: Cell::new(0),
             classes: Default::default(),
             binding: RefCell::new(None),
-            protocols: Cell::new(0),
         }
     }
 
@@ -137,11 +141,9 @@ impl Interpreter {
     /// - `name`: `t.name` の名前
     #[inline]
     pub(crate) fn test_type(&self, t: &TypeTest, v: &Value, name: &str) -> bool {
-        if t.protocols.get() == self.protocols.len() {
-            if let Some(answer) = self.known_answer(t, v) {
-                debug_assert_eq!(answer, self.value_is_type(v, name), "a remembered answer of `is {name}` changed");
-                return answer;
-            }
+        if let Some(answer) = self.known_answer(t, v) {
+            debug_assert_eq!(answer, self.value_is_type(v, name), "a remembered answer of `is {name}` changed");
+            return answer;
         }
         self.test_type_slow(t, v, name)
     }
@@ -156,8 +158,11 @@ impl Interpreter {
             }
             return Some(code & TypeTest::YES != 0);
         }
-        let bit = kind_bit(v)?;
-        (t.known.get() & bit != 0).then(|| t.yes.get() & bit != 0)
+        let (bit, known) = (kind_bit(v)?, t.known.get());
+        if known & bit == 0 || (known & TypeTest::KINDS_BOUND != 0 && !self.binding_holds(t)) {
+            return None;
+        }
+        Some(t.yes.get() & bit != 0)
     }
 
     /// 名前が、`BOUND` の答えを出したときと同じものに束縛されているか。
@@ -169,18 +174,29 @@ impl Interpreter {
         }
     }
 
-    /// 型の名前の今の束縛（大域のスロットの番号と束縛）。`Bound` の答えが、この束縛だけで決まるときだけ返す: `T` がクラス・テンプレートに
-    /// 束縛されているか、`t.T` の `t` がモジュールで、`T` がその（import が終わったときから変わらない）クラス・テンプレート。
+    /// 型の名前の今の束縛（大域のスロットの番号と束縛）。`Bound` の答えが、この束縛だけで決まるときだけ返す: `T` がクラス・テンプレート・
+    /// trait・protocol に束縛されているか、`t.T` の `t` がモジュールで、`T` がその（import が終わったときから変わらない）クラスなど。
+    /// 取り込んだテンプレートの具体化 `Box[int]` は、テンプレート `Box` の束縛で決まる（具体化は import のときに全部できている）。
     fn type_binding(&self, name: &str) -> Option<(usize, Binding)> {
-        let (first, member) = match name.split_once('.') {
-            Some((first, member)) => (first, Some(member)),
-            None => (name, None),
+        let (first, member) = match self.scopes[0].slot_of(name) {
+            Some(_) => (name, None),
+            None => {
+                let template = crate::template_subst::display_name(name);
+                if template.len() != name.len() && self.type_target(name).is_none() {
+                    return None;
+                }
+                match template.split_once('.') {
+                    Some((first, member)) => (first, Some(member)),
+                    None => (template, None),
+                }
+            }
         };
         let slot = self.scopes[0].slot_of(first)?;
         let Some(Var::Immutable(value)) = self.scopes[0].slot(slot) else { return None };
         let binding = match (value, member) {
             (Value::Class(c), None) => Binding::Class(Rc::downgrade(c.rc())),
-            (Value::TemplateClass(t), None) => Binding::Template(Rc::downgrade(t.rc())),
+            (Value::TemplateClass(t), None) => Binding::Template(t.id),
+            (Value::Trait(t) | Value::Protocol(t), None) => Binding::Trait(*t),
             (Value::Namespace(ns), Some(member)) => {
                 // 読むたびに元から引く名前（`Interpreter::namespace_member`）は変わりうる
                 let live = match &ns.live {
@@ -190,7 +206,9 @@ impl Interpreter {
                 };
                 // `a.b.T` は `members` に無いので覚えない（`b` は後から増えるサブモジュールでもありうる）
                 match ns.members.get(member) {
-                    Some(Value::Class(_) | Value::TemplateClass(_)) if !live => Binding::Module(ns.id.get()),
+                    Some(Value::Class(_) | Value::TemplateClass(_) | Value::Trait(_) | Value::Protocol(_)) if !live => {
+                        Binding::Module(ns.id.get())
+                    }
                     _ => return None,
                 }
             }
@@ -202,37 +220,31 @@ impl Interpreter {
     /// [`Self::test_type`] の覚えていないとき: 判定して、次も同じになる答えなら覚える。
     #[inline(never)]
     fn test_type_slow(&self, t: &TypeTest, v: &Value, name: &str) -> bool {
-        let protocols = self.protocols.len();
-        if t.protocols.replace(protocols) != protocols {
+        let answer = self.type_answer(v, name);
+        let yes = answer.answer();
+        let desc = match v {
+            Value::Instance(inst) => Some(inst.borrow().class_desc()),
+            _ => None,
+        };
+        let kind = kind_bit(v);
+        if desc.is_none() && kind.is_none() {
+            return yes;
+        }
+        let bound = matches!(answer, TypeAnswer::Bound(_));
+        if bound && !self.binding_holds(t) {
+            // 前の束縛で出した答えは使えない
             t.forget();
+            let Some(binding) = self.type_binding(name) else { return yes };
+            t.binding.replace(Some(binding));
         }
-        // protocol は、名前が今何に束縛されているかでも変わる（`value_is_type`）
-        if self.protocol_named(name).is_some() {
-            return self.value_is_type(v, name);
+        if let Some(desc) = desc {
+            t.remember_class(desc, if bound { TypeTest::BOUND } else { 0 } | if yes { TypeTest::YES } else { 0 });
+        } else if let Some(bit) = kind {
+            // 種類ごとの答えは、どの種類でも同じ決まり方（組み込みの型の名前なら `Fixed`、ほかの名前なら `Bound`）
+            t.known.set(t.known.get() | bit | if bound { TypeTest::KINDS_BOUND } else { 0 });
+            t.yes.set(if yes { t.yes.get() | bit } else { t.yes.get() & !bit });
         }
-        let Value::Instance(inst) = v else {
-            let answer = self.value_is_type(v, name);
-            if let Some(bit) = kind_bit(v) {
-                t.known.set(t.known.get() | bit);
-                t.yes.set(if answer { t.yes.get() | bit } else { t.yes.get() & !bit });
-            }
-            return answer;
-        };
-        let desc = inst.borrow().class_desc();
-        let (answer, bound) = match self.instance_is_type(inst, name) {
-            TypeAnswer::Fixed(answer) => (answer, 0),
-            TypeAnswer::Bound(answer) => {
-                if !self.binding_holds(t) {
-                    // 前の束縛で出した答えは使えない
-                    t.forget();
-                    let Some(binding) = self.type_binding(name) else { return answer };
-                    t.binding.replace(Some(binding));
-                }
-                (answer, TypeTest::BOUND)
-            }
-        };
-        t.remember_class(desc, bound | if answer { TypeTest::YES } else { 0 });
-        answer
+        yes
     }
 }
 

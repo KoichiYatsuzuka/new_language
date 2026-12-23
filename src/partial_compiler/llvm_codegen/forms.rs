@@ -219,7 +219,7 @@ impl Forms<'_> {
                 self.dict_spread(entries, kind << 8 | 3)
             }
             // import したテンプレートの具体化を値として読む形: 展開が宣言した名前（VM と同じ）
-            Expr::TemplateInstantiate { .. } => match template_instance_ident(e) {
+            Expr::TemplateInstantiate { .. } => match template_instance_expr(e) {
                 Some(inst) => inst,
                 None => return,
             },
@@ -277,7 +277,7 @@ impl Forms<'_> {
     fn call(&mut self, e: &mut Expr) {
         let Expr::Call { func, args, span, node_id, .. } = e else { unreachable!("the caller matched a call") };
         let template = match &**func {
-            Expr::TemplateInstantiate { .. } => match template_instance_ident(func) {
+            Expr::TemplateInstantiate { .. } => match template_instance_expr(func) {
                 Some(Expr::Ident { name, .. }) => !self.declared.contains(&name),
                 _ => true,
             },
@@ -356,7 +356,7 @@ impl Forms<'_> {
                 }
                 _ => {
                     info = ffi_value_call_info(self.annotations, *node_id, span, func);
-                    vals.push(match template_instance_ident(func) {
+                    vals.push(match template_instance_expr(func) {
                         Some(inst) => inst,
                         None => take(func),
                     });

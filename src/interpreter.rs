@@ -625,22 +625,22 @@ pub struct Interpreter {
     pub(self) vm_gen_chunks:
         HashMap<usize, (std::rc::Weak<GeneratorFnValue>, Option<Rc<crate::vm::Chunk>>)>,
     /// テンプレート関数/ジェネレータ関数の実体化メモ（タスク #7）。
-    /// キー = `(Rc::as_ptr(template) as usize, 具体型引数リスト)`。値 = 置換済み具体 `FnValue`。
+    /// キー = `(テンプレートの番号, 具体型引数リスト)`（[`TemplateId`]）。値 = 置換済み具体 `FnValue`。
     /// 同一 `(テンプレート, 型引数)` の再実体化で **AST 置換（`subst_stmts` の clone-walk）を省略**し、
     /// かつ **安定した `Rc<FnValue>` アドレスにより `vm_chunks` の Chunk が再利用**される
     /// （従来は呼び出しごとに一時 fn_val を作って捨てるため毎回再コンパイルしていた, §2.2）。
     /// テンプレートは寿命が長い（グローバル束縛）ので実体化数は有限＝メモリは有界。
-    pub(self) template_fn_cache: HashMap<(usize, Vec<String>), Rc<FnValue>>,
+    pub(self) template_fn_cache: HashMap<(TemplateId, Vec<String>), Rc<FnValue>>,
     /// テンプレートジェネレータ関数の実体化メモ（タスク #7）。`template_fn_cache` と同様。
-    pub(self) template_gen_cache: HashMap<(usize, Vec<String>), Rc<GeneratorFnValue>>,
+    pub(self) template_gen_cache: HashMap<(TemplateId, Vec<String>), Rc<GeneratorFnValue>>,
     /// テンプレート**クラス**の具体化の登録（Phase T・D3）。キーは他の 2 本と同形の
-    /// `(テンプレートの Rc アドレス, 型引数)`。
+    /// `(テンプレートの番号, 型引数)`。
     ///
     /// ⚠ 具体化は展開時に作り、その宣言が定義された時点でここへ入る（`register_mono_instance`・
     ///   D36・タスク 2-16）。同じ `Box[int]` はいつも同じクラスなので、`Value::Class` の等値
     ///   （class_id 比較）も属性アクセスの IC も成り立つ（以前の実行時の具体化〔削除済み〕は、
     ///   これが無いと実体化のたびに新しい class_id を発行していた）。
-    pub(self) template_class_cache: HashMap<(usize, Vec<String>), Rc<ClassValue>>,
+    pub(self) template_class_cache: HashMap<(TemplateId, Vec<String>), Rc<ClassValue>>,
     /// VM の値スタックバッファ（per-call 確保を避けるため使い回す）。
     /// 実行中は `std::mem::take` で借り出し、復帰時に容量ごと戻す（Phase V）。
     pub(crate) vm_stack: Vec<Value>,
@@ -1101,16 +1101,20 @@ impl Interpreter {
                 None => FieldCheck::None,
             };
         }
-        if let Some(p) = self.protocol_named(type_ann) {
-            return FieldCheck::Protocol(std::sync::Arc::clone(p));
+        let bound = self.get_val(type_ann);
+        if let Some(Value::Protocol(p)) = &bound {
+            return self.protocol_def(p).map_or(FieldCheck::None, |p| FieldCheck::Protocol(std::sync::Arc::clone(p)));
         }
         if self.trait_field_order.contains_key(type_ann) {
             return FieldCheck::Trait(type_ann.into());
         }
         // クラスかどうかはスコープを引いて確かめる。引けなければ（型変数・未定義名・
         // 後から定義されるクラス）`None` に倒す。
-        match self.get_val(type_ann) {
-            Some(Value::Class(_)) => FieldCheck::Class(type_ann.into()),
+        match bound {
+            Some(Value::Class(c)) => FieldCheck::Class {
+                name: c.name.as_str().into(),
+                arrow: !c.desc.is_builtin() && !c.is_exception,
+            },
             _ => FieldCheck::None,
         }
     }

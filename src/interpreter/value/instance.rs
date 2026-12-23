@@ -345,14 +345,9 @@ impl SlotDesc {
     }
 
     /// クラスのフィールドの型のフラグ（`field_tags` / `field_checks`）からスロットのレイアウトを決める。全部が `Value` のスロットなら空（[`Self::value_at`]）。
-    /// `is_arrow_class`: クラス名が Arrow の利用者のクラスか（そのスロットには `Value::Instance` しか入らない）。
     ///
-    /// 例: `SlotDesc::for_fields(&[TypeTag::Float, TypeTag::Str], &[FieldCheck::None, FieldCheck::None], |_| false)`
-    pub fn for_fields(
-        tags: &[crate::vm::op::TypeTag],
-        checks: &[FieldCheck],
-        is_arrow_class: impl Fn(&str) -> bool,
-    ) -> Rc<[SlotDesc]> {
+    /// 例: `SlotDesc::for_fields(&[TypeTag::Float, TypeTag::Str], &[FieldCheck::None, FieldCheck::None])`
+    pub fn for_fields(tags: &[crate::vm::op::TypeTag], checks: &[FieldCheck]) -> Rc<[SlotDesc]> {
         use crate::type_check::InferredType;
         use crate::vm::op::TypeTag;
         let mut word = 0usize;
@@ -367,7 +362,7 @@ impl SlotDesc {
                     (TypeTag::Str, _) => SlotKind::Str,
                     (TypeTag::Other, FieldCheck::Typed(t)) if matches!(**t, InferredType::ListOf(_)) => SlotKind::List,
                     (TypeTag::Other, FieldCheck::Typed(t)) if matches!(**t, InferredType::DictOf(..)) => SlotKind::Dict,
-                    (TypeTag::Other, FieldCheck::Class(n)) if is_arrow_class(n) => SlotKind::Inst,
+                    (TypeTag::Other, FieldCheck::Class { arrow: true, .. }) => SlotKind::Inst,
                     _ => SlotKind::Val,
                 };
                 let elem = match check {
@@ -1326,7 +1321,7 @@ impl InstanceData {
                 let ok = match self.shape().field_checks.get(idx) {
                     // ⚠ Arrow はクラス継承を許さない（trait だけが base）ので基本は完全一致。
                     //   ⚠ ただし `Exception` のスロットはすべての例外を受ける（`ClassValue::is_a`・10-19）。
-                    Some(FieldCheck::Class(expected)) => {
+                    Some(FieldCheck::Class { name: expected, .. }) => {
                         let vb = v_rc.borrow();
                         vb.class().is_a(expected)
                             // new_type ラッパは基底名でも受ける（`new_type M: Dog` を Dog へ）。

@@ -63,7 +63,7 @@ pub(super) struct TaskEnv {
     pub(super) cur_globals: u32,
     /// 各大域のモジュールの名前（`Interpreter::global_module_names` のコピー・添字は `globals` と同じ）。
     ///
-    /// ⚠ 型の照合（`Interpreter::names_another_class`）は、インスタンスのクラスが今の大域のモジュールで定義された
+    /// ⚠ 型の照合（`Interpreter::type_answer`）は、インスタンスのクラスが今の大域のモジュールで定義された
     ///   ものなら名前を引かない（known_bugs.md #30）。以前はワーカーの表を `None` で埋めていたので、ワーカーでは
     ///   どのモジュールの中もメインに見え、モジュールの中の `x is V` が本体の `V` を通してしまう。
     pub(super) module_names: Vec<Option<String>>,

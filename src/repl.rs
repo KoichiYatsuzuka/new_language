@@ -144,6 +144,8 @@ fn run_block(
     parser.set_node_counter(std::rc::Rc::clone(node_ids));
     // 前のブロックの変数（`fs[i]()` を添字の呼び出しと読む・open_bugs.md #84。このブロックのトークンには宣言が無い）
     parser.add_known_variables(history_variables(&history.stmts));
+    // 前のブロックで宣言・`import` したテンプレート（`Box[int].of(3)` を具体化と読む・open_bugs.md の #81）
+    parser.add_known_templates(&history.stmts);
     let stmts = match parser.parse_program() {
         Ok(s) => s,
         Err(e) => {
@@ -155,7 +157,7 @@ fn run_block(
         return None;
     }
     // メタ関数の展開と、テンプレートの具体化（D36・タスク 2-16）。実行する前に済ませる。
-    let stmts = match session.expand_block(stmts, parser.node_counter(), parser.known_traits()) {
+    let stmts = match session.expand_block(stmts, parser.node_counter(), parser.known_traits(), &history.stmts) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("{e}");

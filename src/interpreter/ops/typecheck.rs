@@ -1,6 +1,6 @@
 // ops/typecheck.rs — 型・真偽値の判定: is_truthy / type_name / value_matches_type_ann / check_block_return_type / value_is_type / type_name_of。
 
-use crate::interpreter::{py_interop, Interpreter, Value};
+use crate::interpreter::{py_interop, ClassValue, InstanceData, Interpreter, Value};
 use crate::type_check::MetaKind;
 
 /// `"list[T]"` からアイテム型 `"T"` を取り出す。`"list"` や他の型は `None` を返す。
@@ -171,11 +171,11 @@ pub(crate) fn primitive_ann_matches(ann: &str, val: &Value) -> Option<bool> {
     Some(r)
 }
 
-/// インスタンスが型の名前に合うかの答えと、その決まり方（[`Interpreter::instance_is_type`]）。書いた場所に答えを覚える
+/// 値が型の名前に合うかの答えと、その決まり方（[`Interpreter::type_answer`]）。書いた場所に答えを覚える
 /// `type_test` が使う（speed_plan.md 3-14）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TypeAnswer {
-    /// クラスと名前（と、書いた場所のモジュール）だけで決まる。次も同じ答えになる
+    /// 値の種類かクラスと、名前（と、書いた場所のモジュール）だけで決まる。次も同じ答えになる
     Fixed(bool),
     /// 名前が今何に束縛されているかで決めた
     Bound(bool),
@@ -373,178 +373,147 @@ impl Interpreter {
         })
     }
 
-    /// 値が指定した型名に一致するかを判定する（`is` 型ガードのランタイム検査）。
-    ///
-    /// - プリミティブ型: `type_name` が `"int"`, `"float"` 等と一致するか確認する。
-    /// - インスタンス: クラス名または `bases`（実装 trait・基底クラス）に含まれるか確認する。
-    /// - `None` 値: `type_name == "None"` の場合のみ `true`。
+    /// 値が指定した型名に一致するかを判定する（`is` 型ガードのランタイム検査）。答えの決まり方は [`Self::type_answer`]。
     pub(crate) fn value_is_type(&self, val: &Value, type_name: &str) -> bool {
-        // ⚠⚠ 組み込み型名は**唯一の表**で判定する（タスク 6.1）。以前はここに 2 本目の
-        //    コピーがあり、`uint`（`Value::UInt` だけを要求）・`function`（`JsProcFn` を
-        //    含まない）・`fixed_list` / `list_like` の扱いが `value_matches_type_ann` と
-        //    食い違っていた。
-        // ⚠ protocol 名がプリミティブ名と衝突することは無い（大文字始まり）ので順序は自由だが、
-        //   クラス名より**先**に表を引く。
+        self.type_answer(val, type_name).answer()
+    }
+
+    /// `val` が `type_name` かの答えと、その決まり方（`is` / `mustbe` / `match` の `is T:` / キャストの**唯一の規則**）。
+    ///
+    /// 1. 組み込みの型の名前（`int` / `object` / `function` …）は表 `primitive_ann_matches` が答える
+    /// 2. ほかの名前は、今の大域で指すもの（[`Self::type_target`]）を引き、**型記述子**で照らす: クラスは同じクラスかその派生、
+    ///    trait は先祖の配列に載っているか、protocol は必須メンバーを全部持つか、テンプレートはその具体化か
+    /// 3. 指すものが無い名前（関数の中の enum・外部の言語のクラスなど）は、クラスの名前で照らす
+    ///
+    /// ⚠ 以前は 2 を引かずに名前だけで照らしていたので、`from tags import Tag as T` した `T`・モジュールの trait と protocol
+    ///   （`x is m.Shape`）がいつも偽、別のモジュールの同じ名前の trait・protocol が真、非同期タスクの中の利用者の protocol が偽だった
+    ///   （open_bugs.md の #89・2026-12-23）。
+    pub(crate) fn type_answer(&self, val: &Value, type_name: &str) -> TypeAnswer {
+        use TypeAnswer::{Bound, Fixed};
+        // ⚠⚠ 組み込み型名は**唯一の表**で判定する（タスク 6.1）。以前はここに 2 本目のコピーがあり、`uint`（`Value::UInt` だけを要求）・
+        //    `function`（`JsProcFn` を含まない）・`fixed_list` / `list_like` の扱いが `value_matches_type_ann` と食い違っていた。
         if let Some(r) = primitive_ann_matches(type_name, val) {
-            return r;
+            return Fixed(r);
         }
-        // protocol は、必須メンバーの名前が全部あるかを見る。⚠ 名前が今 protocol 以外（利用者の `class Sized` / `enum Sized` が組み込みの
-        // protocol を隠した・6-7）に束縛されていれば、下のクラスの判定へ
-        if let Some(p) = self.protocol_named(type_name) {
-            return self.has_protocol_members(val, p);
+        if let Value::Instance(inst) = val {
+            // 今の大域のモジュールで定義したクラスなら、引くまでもなくその名前はこのクラス（1 つのモジュールに同じ名前のクラスは 1 つだけ）。
+            // ⚠ 名前を毎回引くと、`is` を回すだけのループが 15%（写さずに引いても 9%）遅くなった。
+            // ⚠ 対話 REPL でクラスを定義し直すと、前のクラスのインスタンスも名前で一致する。
+            let inst = inst.borrow();
+            if Self::named_as(&inst.class(), type_name) && self.defined_here(&inst.class()) {
+                return Fixed(true);
+            }
         }
-        // ここへ来るのは**組み込みでない名前**だけ（クラス・trait・`FileObject` など）。
-        match val {
-            Value::Instance(inst_rc) => self.instance_class_is(inst_rc, type_name).answer(),
-            Value::Class(cls) => cls.name == type_name,
+        let target = self.type_target(type_name);
+        if let Some(Value::Protocol(p)) = &target {
+            return Bound(self.is_of_protocol(val, p));
+        }
+        Bound(match val {
+            Value::Instance(inst) => return Self::instance_answer(self, &inst.borrow(), type_name, target.as_ref()),
+            Value::Class(cls) => match &target {
+                Some(Value::Class(t)) => Self::same_class(cls, t),
+                _ => cls.name == type_name,
+            },
             Value::FileObject(_) => type_name == "FileObject",
             // C# のオブジェクト（cs-dll / cs-proc）。⚠ 以前はこのアームが無く、`x is Person` / `mustbe Person` /
             //   `case Person:` がどれも偽だった。型スタブが `Option[Person]` を返すようになり（nullable 注釈・
-            //   ffi_value_exchange_plan.md 2-1）、絞り込みに要る。
-            // Python のオブジェクト（Python のクラスのインスタンス・ffi_value_exchange_plan.md 7-27）: Python の `isinstance` と
-            // 同じく、クラスとその基底（MRO）の名前で判定する。型をモジュールで修飾して書いたとき（`pc.Box`）は、モジュールの
-            // 名前空間の名前とクラスの `__module__` も一致すること（別のモジュールの同名のクラスを取り違えない）
+            //   ffi_value_exchange_plan.md 2-1）、絞り込みに要る。名前空間を通した型名（`cp.Person`）は引いたクラスで見る。
+            Value::CsObject(o) => {
+                o.class.name == type_name
+                    || matches!(&target, Some(Value::Class(t)) if std::rc::Rc::ptr_eq(t.rc(), o.class.rc()) || t.desc == o.class.desc)
+            }
+            // Python のオブジェクト（Python のクラスのインスタンス・ffi_value_exchange_plan.md 7-27）: 名前が CPython のクラスを指すなら、
+            // CPython の `isinstance` で判定する（pandas_import_plan.md の 1-3）。⚠ 名前と `__module__` の照合だと、再エクスポートした
+            // クラス（`pk.Frame` の `__module__` は定義元の `pk.frames`）が偽になっていた
             #[cfg(feature = "native")]
             Value::PyObject(h) => {
+                if let Some(Value::PyObject(cls)) = &target {
+                    if let Some(r) = py_interop::py_isinstance(h, cls) {
+                        return Bound(r);
+                    }
+                }
+                // 引けない名前は、クラスとその基底（MRO）の名前で判定する。型をモジュールで修飾して書いたとき（`pc.Box`）は、モジュールの
+                // 名前空間の名前とクラスの `__module__` も一致すること（別のモジュールの同名のクラスを取り違えない）
                 let (qualifier, bare) = match type_name.rsplit_once('.') {
                     Some((q, b)) => (Some(q), b),
                     None => (None, type_name),
                 };
-                let ns = qualifier.and_then(|q| match self.dotted_value(q) {
-                    Some(Value::Namespace(ns)) => Some(ns),
+                let module = qualifier.and_then(|q| match self.dotted_value(q) {
+                    Some(Value::Namespace(ns)) => Some(ns.name.clone()),
                     _ => None,
                 });
-                // 名前空間の名前が CPython のクラスを指すなら、CPython の `isinstance` で判定する（pandas_import_plan.md の
-                // 1-3）。⚠ 名前と `__module__` の照合だと、再エクスポートしたクラス（`pk.Frame` の `__module__` は定義元の
-                // `pk.frames`）が偽になっていた
-                if let Some(Value::PyObject(cls)) = ns.as_ref().and_then(|ns| self.namespace_member(ns, bare)) {
-                    if let Some(r) = py_interop::py_isinstance(h, &cls) {
-                        return r;
-                    }
-                }
-                let module = ns.map(|ns| ns.name.clone());
                 py_interop::py_class_mro(h)
                     .iter()
                     .any(|(m, n)| n == bare && module.as_deref().is_none_or(|want| want == m))
             }
-            Value::CsObject(o) => {
-                if o.class.name == type_name {
-                    return true;
-                }
-                // 名前空間を通した型名（`cp.Person`）
-                type_name.contains('.')
-                    && self.dotted_class(type_name).is_some_and(|cls| {
-                        std::rc::Rc::ptr_eq(&cls, o.class.rc()) || cls.desc == o.class.desc
-                    })
-            }
             _ => false,
-        }
+        })
     }
 
-    /// インスタンスの `value_is_type`（答えと決まり方）。**名前が protocol でないとき**だけ呼ぶ。
-    pub(crate) fn instance_is_type(&self, inst: &crate::interpreter::InstRef, type_name: &str) -> TypeAnswer {
-        debug_assert!(self.protocol_named(type_name).is_none());
-        // 組み込みの型の名前（`object` / `function` …）は、値の種類とクラスのメンバーだけで決まる
-        match primitive_ann_matches(type_name, &Value::Instance(inst.clone())) {
-            Some(answer) => TypeAnswer::Fixed(answer),
-            None => self.instance_class_is(inst, type_name),
-        }
-    }
-
-    /// インスタンスのクラスが `type_name` か（`value_is_type` のインスタンスのアーム・組み込みの型でも protocol でもない名前）。
-    fn instance_class_is(&self, inst_rc: &crate::interpreter::InstRef, type_name: &str) -> TypeAnswer {
+    /// インスタンス `inst` が、名前 `type_name` の指すもの `target`（protocol を除く）か。
+    fn instance_answer(&self, inst: &InstanceData, type_name: &str, target: Option<&Value>) -> TypeAnswer {
         use TypeAnswer::{Bound, Fixed};
-        let inst = inst_rc.borrow();
+        let class = inst.class();
         // `Self` は今のメソッドのクラス。⚠ 以前は名前 `Self` のクラスを探して必ず偽になり、`block->Self:` / `for ..->list[Self]:` の
         // 結果が VM でだけ `TypeError` だった（known_bugs.md #142）
         if type_name == "Self" {
-            return Bound(self.class_context().is_some_and(|c| Self::same_class(&inst.class(), &c) || inst.class().is_a(&c.name)));
+            return Bound(self.class_context().is_some_and(|c| Self::same_class(&class, &c) || class.is_a(&c.name)));
         }
-        // ⚠ 単相化したクラスは `name` がテンプレートの名前（`Stack`）なので、`is Stack` は
-        //   どの具体化にも真、`is Stack[int]` は具体化の名前で見る（フェーズ10 10-10）。
-        // 基底・`Exception`（すべての例外の基底・10-19）は `ClassValue::is_a` で見る。
-        if inst.class().is_a(type_name) || inst.class().instance_name.as_deref() == Some(type_name) {
-            // ⚠ 自分の名前で一致したときは、その名前を今の場所で引いたクラスと同じクラスか見る（known_bugs.md #30・
-            //   `ar_method_guard` と同じ照合）。実行時のクラスの名前はモジュールで修飾しないので、名前だけだと
-            //   モジュールの `V` と本体の同じ名前の `V` が区別できず、`x is V` / `mustbe V` / `is V:` のアーム /
-            //   `except V` が別のクラスを通していた。基底（`is LookupError`）・`Exception` での一致は名前のまま。
-            let own = inst.class().name == type_name || inst.class().instance_name.as_deref() == Some(type_name);
-            if !own || self.defined_here(&inst.class()) {
-                return Fixed(true);
+        match target {
+            // ⚠ enum のメンバーのクラスは、引いた `Name` クラス（メンバーを持つ方）とは別のクラス（`build_enum_classes`）。
+            //   `Self::same_class` が同じ enum かで見る。
+            Some(Value::Class(t)) => {
+                let yes = Self::class_is_subclass(&class, t);
+                // どちらのクラスも自分の名前のままで名前が違えば、その名前が別のモジュールの同じ名前のクラスを指しても偽のまま
+                if !yes && t.name == type_name && !Self::named_as(&class, type_name) {
+                    return Fixed(false);
+                }
+                Bound(yes)
             }
-            return Bound(!self.names_another_class(&inst.class(), type_name) || inst.class().bases.iter().any(|b| b == type_name));
+            // テンプレートの名前（`is Box` / `is m.Box`）は、どの具体化にも真（known_bugs.md #39・フェーズ10 10-10）
+            Some(Value::TemplateClass(t)) => Bound(self.is_instantiation_of(&class, t)),
+            Some(Value::Trait(t)) => Bound(inst.class_desc().is_or_descends(*t)),
+            // 指すものが無い: 名前で照らす（関数の中の enum・モジュールの正式な名前 `tags.Tag` / `tags.Box[int]`）
+            _ => Bound(class.is_a(type_name) || Self::named_as(&class, type_name) || Self::qualified_class_matches(&class, type_name)),
         }
-        // モジュールのクラス（`tags.Tag`・10-8）。
-        if !type_name.contains('.') {
-            return Fixed(false);
-        }
-        if Self::qualified_class_matches(&inst.class(), type_name) {
-            return Fixed(true);
-        }
-        // 書いたとおりの別名（`t.Tag`）は名前空間を引いて、同じクラスか・その派生か見る。
-        // ⚠ enum のメンバーのクラスは、引いた `Name` クラス（メンバーを持つ方）とは別のクラス
-        //   （`build_enum_classes`）。`Self::same_class` が同じ enum かで見る。
-        drop(inst);
-        let target = match self.dotted_value(type_name) {
-            Some(Value::Class(c)) => c,
-            // 別名を通したテンプレート（`x is m.Box`）は、どの具体化にも真（素の `is Box` と同じ・known_bugs.md #39）。
-            // ⚠ 以前は `dotted_class` がテンプレートを返さず、いつも偽だった。
-            Some(Value::TemplateClass(t)) => return Bound(self.is_instantiation_of(&inst_rc.borrow().class(), &t)),
-            _ => return Bound(false),
+    }
+
+    /// `class` が自分の名前 `name` で定義されたクラスか（単相化したクラスは具体化の名前 `Stack[int]` でも・フェーズ10 10-10）。
+    fn named_as(class: &ClassValue, name: &str) -> bool {
+        class.name == name || class.instance_name.as_deref() == Some(name)
+    }
+
+    /// 型の名前 `name` が今の大域で指すもの（クラス・テンプレート・trait・protocol・CPython のクラス）。ほかの値か、束縛が無ければ `None`。
+    ///
+    /// 例: `tags.Tag`（モジュールのクラス）、`from tags import Tag as T` の `T`、取り込んだテンプレートの具体化 `Box[int]`
+    ///
+    /// ⚠ 裸の名前は今の大域（`scopes[0]`）だけを引く。クラスとその `import` は最上位にしか書けない（10-16）ので、型の名前は大域の
+    ///   束縛。`get_var` はローカルの枠を先に見るが、VM で関数を呼んでも呼び出し側の枠は残るので、非同期タスクの本体が
+    ///   見ていた本体の `V`（タスクの枠に置かれる）をモジュールの関数の中から引いてしまっていた。
+    pub(crate) fn type_target(&self, name: &str) -> Option<Value> {
+        let is_type = |v: &Value| {
+            matches!(v, Value::Class(_) | Value::TemplateClass(_) | Value::Trait(_) | Value::Protocol(_) | Value::PyObject(_))
         };
-        if Self::same_class(&inst_rc.borrow().class(), &target) {
-            return Bound(true);
+        if let Some(var) = self.scopes[0].get(name) {
+            return var.with_value(|v| is_type(v).then(|| v.clone()));
         }
-        // ⚠ 基底（Python のクラスの継承・`d is z.Animal`）。祖先は修飾名で `bases` に載っている
-        //   （`exec_class_def`・python_builtins_plan.md の 6 節）。以前は同じクラスしか見ず、派生は偽だった。
-        let qualified = match target.module_name.as_deref() {
-            Some(m) => format!("{m}.{}", target.name),
-            None => target.name.clone(),
-        };
-        Bound(inst_rc.borrow().class().is_a(&qualified))
+        if name.contains(['.', '[']) {
+            return self.dotted_value(name).filter(is_type);
+        }
+        None
     }
 
     /// `class` が今の大域のモジュールで定義した（組み込みでない）クラスか。
-    fn defined_here(&self, class: &crate::interpreter::ClassValue) -> bool {
+    /// ⚠ 組み込みのクラス（`module_name` は本体と同じ `None`）は含めない（本体の `class KeyError` と、モジュールの中で出た組み込みの
+    ///   `KeyError` を取り違える）。
+    fn defined_here(&self, class: &ClassValue) -> bool {
         let here = self.global_module_names.get(self.cur_globals as usize).and_then(|n| n.as_deref());
         class.module_name.as_deref() == here && !class.desc.is_builtin()
-    }
-
-    /// 裸の名前 `name` を今の大域で引くと、`class` とは別のクラスか（known_bugs.md #30）。
-    ///
-    /// ⚠ 名前がクラスに束縛されていなければ `false`（名前での一致をそのまま使う）。テンプレート（`TemplateClass`・
-    ///   `is Stack` はどの具体化にも真）・具体化の名前（`Stack[int]` は束縛ではない）・trait はここに来て、
-    ///   以前と同じく名前で決まる。
-    pub(crate) fn names_another_class(&self, class: &crate::interpreter::ClassValue, name: &str) -> bool {
-        // 今の大域のモジュールで定義したクラスなら、引くまでもなくその名前はこのクラス（1 つのモジュールに同じ名前のクラスは
-        // 1 つだけ・クラスの `module_name` は定義したときの `global_module_names`）。引くのは別のモジュールのクラスのときだけ。
-        // ⚠ 名前を毎回引くと、`is` を回すだけのループが 15%（写さずに引いても 9%）遅くなった。
-        // ⚠ 対話 REPL でクラスを定義し直すと、前のクラスのインスタンスも名前で一致する（以前と同じ）。
-        // ⚠ 組み込みのクラス（`module_name` は本体と同じ `None`）は近道しない（本体の `class KeyError` と、モジュールの中で出た
-        //   組み込みの `KeyError` を取り違える）。
-        if self.defined_here(class) {
-            return false;
-        }
-        // ⚠ 今の大域（`scopes[0]`）だけを引く。クラスとその `import` は最上位にしか書けない（10-16）ので、型の名前は大域の
-        //   束縛。`get_var` はローカルの枠を先に見るが、VM で関数を呼んでも呼び出し側の枠は残るので、非同期タスクの本体が
-        //   見ていた本体の `V`（タスクの枠に置かれる）をモジュールの関数の中から引いてしまっていた。
-        // ⚠ 値を写さずに見る（`get_val` は値を写す）
-        self.scopes[0].get(name).is_some_and(|var| {
-            var.with_value(|v| match v {
-                Value::Class(target) => !Self::same_class(class, target),
-                // テンプレートの名前（`is Box`）は、そのテンプレートの具体化か（別のモジュールの同じ名前のテンプレートの
-                // 具体化は通さない・known_bugs.md #39）
-                Value::TemplateClass(t) => !self.is_instantiation_of(class, t),
-                _ => false,
-            })
-        })
     }
 
     /// `class` がテンプレート `tmpl` の具体化か（known_bugs.md #39）: 具体化のクラス（`instance_name` を持つ）で、名前と
     /// 定義したモジュールが同じ。具体化は展開のときにテンプレートと同じモジュールの最上位で作る（`register_mono_instance`）。
     /// 1 つのモジュールに同じ名前のテンプレートは 1 つなので、別のモジュールの同じ名前のテンプレートとは区別できる。
-    /// ⚠ テンプレートのポインタ（`template_class_cache` の鍵）では比べない。非同期タスクのワーカーでは名前空間の値と大域が
-    ///   別々に写されるので、別名で引いたテンプレートと大域のテンプレートのポインタが違う（実測）。
     pub(crate) fn is_instantiation_of(
         &self,
         class: &crate::interpreter::ClassValue,
@@ -557,7 +526,7 @@ impl Interpreter {
 
     /// 今の大域（`scopes[0]`）で `name` に束縛された、このモジュールがその名前で定義したクラスの型記述子。クラスでないとき・クラスの
     /// デコレータが別のクラスに替えたとき（open_bugs.md の #71）は `None`。
-    /// コンパイル済みコードのガード（`ar_method_guard`）が使う。⚠ ローカルの枠は見ない（`names_another_class` と同じ理由）。
+    /// コンパイル済みコードのガード（`ar_method_guard`）が使う。⚠ ローカルの枠は見ない（`type_target` と同じ理由）。
     pub(crate) fn global_class_desc(&self, name: &str) -> Option<crate::interpreter::ClassPtr> {
         self.scopes[0].get(name).and_then(|var| {
             var.with_value(|v| match v {
@@ -613,11 +582,19 @@ impl Interpreter {
     }
 
     /// `a.b`（名前空間を通した名前）が指す値。引けなければ `None`（7-27・Python のモジュールの名前空間を引く）。
+    /// 最後の名前はテンプレートの具体化でもよい（`m.Box[t.Tag]`・型引数の中の `.` では分けない・open_bugs.md の #81）。
     /// ⚠ 評価コア（`native` なし）でも使う（別名で書いたテンプレート `m.Box`・known_bugs.md #39）。
     pub(crate) fn dotted_value(&self, path: &str) -> Option<Value> {
-        let mut parts = path.split('.');
-        // ⚠ 先頭のモジュールの名前は今の大域から引く（`import` は最上位にしか書けない・`names_another_class` と同じ理由）
-        let mut cur = self.global_var(parts.next()?)?.get_value();
+        let (names, args) = path.split_at(path.find('[').unwrap_or(path.len()));
+        let last = names.rfind('.').map_or(0, |i| i + 1);
+        let mut parts = names[..last].split_terminator('.').chain(std::iter::once(&path[last..]));
+        let first = parts.next()?;
+        // ⚠ 先頭のモジュールの名前は今の大域から引く（`import` は最上位にしか書けない・[`Self::type_target`] と同じ理由）
+        let mut cur = match self.global_var(first) {
+            Some(v) => v.get_value(),
+            None if !args.is_empty() => self.imported_instance(first)?,
+            None => return None,
+        };
         for seg in parts {
             cur = match &cur {
                 Value::Namespace(ns) => self.namespace_member(ns, seg)?,
@@ -625,14 +602,6 @@ impl Interpreter {
             };
         }
         Some(cur)
-    }
-
-    /// `t.Tag`（名前空間を通した型名）が指すクラス（10-8）。引けなければ `None`。
-    fn dotted_class(&self, type_name: &str) -> Option<std::rc::Rc<crate::interpreter::ClassValue>> {
-        match self.dotted_value(type_name)? {
-            Value::Class(c) => Some(c.rc().clone()),
-            _ => None,
-        }
     }
 
     /// `mustbe` エラーメッセージ用: 値のランタイム型名を返す。

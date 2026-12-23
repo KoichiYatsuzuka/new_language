@@ -76,7 +76,7 @@ fn class_answers_are_kept_per_class() {
     assert!(cls.iter().all(|&c| t.class_code(c).is_none()));
 }
 
-/// 名前で引いて決めた答えは、その名前の束縛が変わったら使わない。protocol が増えたら全部忘れる。
+/// 名前で引いて決めた答えは、その名前の束縛が変わったら使わない。束縛の無い名前の答えは覚えない（後から protocol を定義できる）。
 #[test]
 fn answers_are_dropped_when_the_binding_changes() {
     let mut interp = run_interp("class A:\n    mut a: int\nclass B:\n    mut a: int\nlet a = A(1)\nlet n = 1\n");
@@ -104,15 +104,28 @@ fn answers_are_dropped_when_the_binding_changes() {
     assert!(interp.test_type(&t, &inst, "A"));
     // クラスに束縛されていなければ覚えない
     bind(&mut interp, Value::Int(1));
-    assert!(interp.test_type(&t, &inst, "A"), "the name alone decides, as before");
+    assert!(interp.test_type(&t, &inst, "A"), "the name alone decides");
     assert_eq!(interp.known_answer(&t, &inst), None);
 
-    // protocol が増えたら忘れる（同じ名前の protocol なら答えが変わる）
+    // 束縛の無い名前の答えは覚えない。protocol を定義すれば、その必須メンバーで決まる（組み込みの値の種類ごとの答えも覚える）
     let p = TypeTest::new(0, false);
+    let known = |interp: &Interpreter| (interp.known_answer(&p, &a), interp.known_answer(&p, &Value::Int(1)));
     assert!(!interp.test_type(&p, &a, "HasA") && !interp.test_type(&p, &Value::Int(1), "HasA"));
-    assert_eq!((interp.known_answer(&p, &a), interp.known_answer(&p, &Value::Int(1))), (Some(false), Some(false)));
-    let field = Stmt::Field { name: "a".into(), kind: FieldKind::Let, type_ann: "int".into(), default: None, access: Accessibility::Public, src: None };
-    interp.exec_protocol_def("HasA", &[field]).expect("a protocol without decorators");
+    assert_eq!(known(&interp), (None, None));
+    let define = |interp: &mut Interpreter, member: &str| {
+        let field = Stmt::Field { name: member.into(), kind: FieldKind::Let, type_ann: "int".into(), default: None, access: Accessibility::Public, src: None };
+        // 前の束縛を消す（最後に宣言した名前なので、ほかの名前の slot は変わらない。索引を消すと線形に引く）
+        let globals = &mut interp.scopes[0];
+        globals.slots.retain(|(n, _)| n != "HasA");
+        globals.index = None;
+        interp.exec_protocol_def("HasA", &[field]).expect("a protocol without decorators");
+    };
+    define(&mut interp, "a");
     assert!(interp.test_type(&p, &a, "HasA") && !interp.test_type(&p, &Value::Int(1), "HasA"));
-    assert_eq!((interp.known_answer(&p, &a), interp.known_answer(&p, &Value::Int(1))), (None, None), "protocols are not remembered");
+    assert_eq!(known(&interp), (Some(true), Some(false)));
+    // 同じ名前の別の protocol を定義し直す
+    define(&mut interp, "__index__");
+    assert_eq!(known(&interp), (None, None), "the binding changed");
+    assert!(!interp.test_type(&p, &a, "HasA") && interp.test_type(&p, &Value::Int(1), "HasA"));
+    assert_eq!(known(&interp), (Some(false), Some(true)));
 }

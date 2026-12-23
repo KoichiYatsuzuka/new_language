@@ -1,0 +1,48 @@
+# member_types.ar — ../new_type_members.ar の部品。`new_type` の元になるクラス・trait・テンプレートを宣言する
+trait Shape:
+    let sides: int
+
+    fn area(self) -> float:
+        ...
+
+class Counter:
+    let start: int
+    mut n: int
+    const STEP: int = 9
+
+    fn __init__(mut self, let start: int) -> None:
+        self.start = start
+        self.n = 0
+
+    fn bump(mut self) -> int:
+        self.n += 1
+        return self.n + self.start
+
+    static fn zero() -> int:
+        return 0
+
+    class_method fn make(let cls: type[Self], let start: int) -> Self:
+        return cls(start)
+
+class Square(Shape):
+    let side: float
+
+    private:
+    let secret: int
+
+    public:
+    fn __init__(mut self, let side: float) -> None:
+        self.side = side
+        self.sides = 4
+        self.secret = 5
+
+    fn area(self) -> float:
+        return self.side * self.side
+
+class Box[T]:
+    let x: T
+
+new_type Inner: Counter
+
+fn read_inner(let c: Inner) -> int:
+    return c.start + c.STEP

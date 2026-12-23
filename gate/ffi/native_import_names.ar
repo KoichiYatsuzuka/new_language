@@ -1,0 +1,38 @@
+# native_import_names.ar — import した名前を使う関数が機械語になり、VM と同じ答えを出す（open_bugs.md の #81 / #83 / #89・2026-12-23）
+#
+# 名前を変えて import したクラス・trait・protocol・enum の型テスト、再エクスポートしたテンプレートの具体化、具体化の `static` の関数・
+# 変数に入れた具体化、`new_type` の元の型に書いたモジュールのテンプレートを、コンパイル済みの関数の中で使う。
+from ..lib.check import check_eq, check_compiled
+
+import .test_modules.native_import_names_module as m
+import ..modules.type_name_mods.shapes as shapes
+import ..modules.type_name_mods.other as other
+import ..modules.template_export_mods.core as core
+
+check_compiled([str(m.class_tests), str(m.enum_tests), str(m.area_of), str(m.hold), str(m.catch)],
+    ["<native function 'class_tests'>", "<native function 'enum_tests'>", "<native function 'area_of'>", "<native function 'hold'>",
+        "<native function 'catch'>"], "the type tests are compiled")
+check_compiled([str(m.made), str(m.static_calls), str(m.held), str(m.new_type_of), str(m.param)],
+    ["<native function 'made'>", "<native function 'static_calls'>", "<native function 'held'>", "<native function 'new_type_of'>",
+        "<native function 'param'>"], "the template uses are compiled")
+
+let square = shapes.Square(2)
+let tri = other.Tri(1)
+let tile = shapes.Tile(3)
+check_eq(m.class_tests(square), [True, True, True, True, True, True, False, False], "a Square")
+check_eq(m.class_tests(tri), [False, False, False, False, False, False, True, True], "the other module's Tri")
+check_eq(m.class_tests(tile), [False, False, True, True, True, True, False, False], "a new_type of Square")
+check_eq(m.class_tests(1), [False, False, False, False, False, False, False, False], "an int")
+check_eq(m.enum_tests(shapes.Color.RED), [True, True, False, False, False, False], "an enum member")
+check_eq(m.enum_tests(shapes.Box[int](1)), [False, False, True, True, True, False], "shapes.Box[int]")
+check_eq(m.enum_tests(shapes.Box[str]("a")), [False, False, True, False, False, False], "shapes.Box[str]")
+check_eq(m.enum_tests(other.make_box(1)), [False, False, False, False, False, True], "other.Box[int]")
+check_eq([m.area_of(square), m.area_of(tile), m.area_of(tri), m.area_of(None)], [4, 109, -1, -1], "narrowing by a renamed name")
+check_eq(m.hold(3), 21, "a field annotated with a renamed class")
+check_eq(m.catch(1), "Sh", "except with a renamed trait")
+
+check_eq(m.made(1), 6, "instances of an imported / re-exported template")
+check_eq(m.static_calls(3), 14, "static functions and template functions")
+check_eq(m.held(4), 8, "an instance held in a variable")
+check_eq(m.new_type_of(5), 11, "a new_type of a module's template")
+check_eq(m.param(core.Box[int](5)), 6, "a parameter annotated with a module's template")

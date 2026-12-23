@@ -1,0 +1,38 @@
+new_type NB: c.Box[int]
+
+class Holder:
+    mut s: S
+    mut n: int
+    fn __init__(mut self, mut s: S, mut n: int) -> None:
+        ...
+
+
+fn class_tests(v: Any) -> list[bool]:
+    ...
+
+fn enum_tests(v: Any) -> list[bool]:
+    ...
+
+fn area_of(v: Any) -> int:
+    ...
+
+fn hold(n: int) -> int:
+    ...
+
+fn catch(k: int) -> str:
+    ...
+
+fn made(n: int) -> int:
+    ...
+
+fn static_calls(n: int) -> int:
+    ...
+
+fn held(n: int) -> int:
+    ...
+
+fn new_type_of(n: int) -> int:
+    ...
+
+fn param(b: c.Box[int]) -> int:
+    ...

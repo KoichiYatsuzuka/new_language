@@ -33,8 +33,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/interpreter/value/callables.rs": {
-   "max": 1314,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`HOOK_CAST`）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +4"
+   "max": 1342,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`HOOK_CAST`）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +4。型テストを型記述子で・テンプレートの番号（`has_member` / `TemplateId`）・open_bugs.md の #89 / #90 で +28"
   },
   "src/interpreter/value/instance.rs": {
    "max": 1988,
@@ -287,8 +287,8 @@
  },
  "type": {
   "ClassValue": {
-   "max": 545,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`has_cast_method`）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +1"
+   "max": 552,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`has_cast_method`）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +1。`has_member`・open_bugs.md の #89 で +7"
   },
   "Compiler": {
    "max": 3653,
@@ -319,8 +319,8 @@
    "reason": "分けない（structure_plan.md D-3）: 命令の一覧は 1 つの enum で、大半は各命令の説明"
   },
   "Parser": {
-   "max": 7452,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +16: open_bugs.md の #20（文の終わりの確かめ・`expect_stmt_end`）"
+   "max": 7490,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +16: open_bugs.md の #20（文の終わりの確かめ・`expect_stmt_end`）。import した名前がテンプレートかの表（`note_imported_templates`）・open_bugs.md の #81 で +38"
   },
   "Reach": {
    "max": 1065,
@@ -339,8 +339,8 @@
    "reason": "依存型: 記号の表 1 つ。整数の記号（terms.rs）と値の番号（codes.rs）が、同じ表の記号を互いに使う。要素の中の長さで増えた分を含む。関数の答えの記号（フェーズ 9）で増えた分を含む"
   },
   "TypeChecker": {
-   "max": 13237,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）。2026-12-23 に +108: open_bugs.md の #21（`__init__` の代入の確かめ・`field_init.rs`）・#7（`list` のメソッドの引数）。組の要素ごとの照合（open_bugs.md #76）で +6。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+168 行）。2026-12-23 に +4: open_bugs.md の #77（Union の要素のキャスト）。ローカルの値が隠す名前の見分けで +16（open_bugs.md #84）"
+   "max": 13246,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）。2026-12-23 に +108: open_bugs.md の #21（`__init__` の代入の確かめ・`field_init.rs`）・#7（`list` のメソッドの引数）。組の要素ごとの照合（open_bugs.md #76）で +6。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+168 行）。2026-12-23 に +4: open_bugs.md の #77（Union の要素のキャスト）。ローカルの値が隠す名前の見分けで +16（open_bugs.md #84）。import した名前からのテンプレートの具体化・open_bugs.md の #81 で +9"
   }
  },
  "cycle": {

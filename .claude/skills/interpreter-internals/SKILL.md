@@ -28,7 +28,7 @@ src/interpreter/
 ├── ops/           — operators.rs (apply_unary, apply_binop → scalar_binop.rs / container_binop.rs), equality.rs, hash.rs, display.rs, typecheck.rs
 ├── str_methods.rs — str method dispatch (split, join, format, regex, ...)
 ├── scope.rs       — push/pop scope, get_var, declare_var, assign_var, freeze_var
-├── exceptions.rs  — get_context_lines, exc_matches, exc_set_args (built-in exception args / str(e))
+├── exceptions.rs  — get_context_lines, exc_set_args (built-in exception args / str(e))
 ├── async_mgr.rs   — AsyncManagerData, AsyncStatus, thread spawning via std::thread
 ├── native_api.rs  — i64 handle arena, ArCallbacks struct, C callback implementations
 ├── py_interop.rs + py_interop/  — PyO3 runtime bridge (import[py] execution on CPython)
@@ -285,23 +285,24 @@ Violation raises `AccessError`.
 Built-in exception classes (60: CPython 3.12's hierarchy plus `AccessError`) are constructed by `make_error_class` (`built_in_types.rs`) from the single table `type_check::names::BUILTIN_EXCEPTIONS`, with all ancestors flattened into `bases` (`ClassValue::is_a` does not walk). They have no `__init__`: `instantiate_evaled` stores the positional arguments in `args` and CPython's `str(e)` in `message` (`exc_set_args`), and `super().__init__(..)` reaches `eval_class_method`. Internal error strings (`"KeyError: 'k'"`) become instances in `make_internal_raised_error`; `except m.Err` uses `value_is_type`.
 Built-in classes get one class descriptor per name for the whole process (`value::ClassPtr::builtin`, `ClassPtr::is_builtin`), although every global scope (main and each module) rebuilds them.
 
-**The VM remembers the answers of `x is T` per place** (`ops/type_test.rs`, `Chunk::type_tests`, speed_plan.md 3-14). The rule stays in `value_is_type` / `instance_is_type`, which also says whether the answer is fixed (`TypeAnswer::Fixed`) or depends on what the name is bound to (`TypeAnswer::Bound`, used only while the binding is the same object). Change the rule there, and return `Bound` whenever something other than the class and the module decides; debug builds compare every remembered answer with `value_is_type`.
+**The VM remembers the answers of `x is T` per place** (`ops/type_test.rs`, `Chunk::type_tests`, speed_plan.md 3-14). The rule stays in `type_answer`, which also says whether the answer is fixed (`TypeAnswer::Fixed`) or depends on what the name is bound to (`TypeAnswer::Bound`, used only while the binding is the same object). Change the rule there, and return `Bound` whenever something other than the class and the module decides; debug builds compare every remembered answer with `value_is_type`.
 
-**Runtime type tests compare classes, not names** (known_bugs.md #30). `value_is_type` (`is` / `mustbe` / `is T:` arms / compiled `is`), `vm_exc_matches` (`except T:`) and `class_is_subclass` (`isinstance`) first match by name. When the instance's **own** name matched, `names_another_class` looks the name up in the current globals (`scopes[0]` only, never local frames). If that name is bound to a different class (`same_class`: same class descriptor `desc`, or an enum member's class vs its enum), the match fails. Without the check, a module's `V` and the main program's `V` both pass.
+**Runtime type tests compare what the name refers to, not names** (known_bugs.md #30, open_bugs.md #89). `Interpreter::type_answer` (`ops/typecheck.rs`; `value_is_type` returns only its answer) is the one rule behind `is` / `mustbe` / `is T:` arms / casts / compiled `is`:
+1. Built-in type names (`int`, `object`, `function` …) are answered by the table `primitive_ann_matches`.
+2. Any other name is looked up by `type_target` (the current globals `scopes[0]` only, never local frames; dotted names through namespaces; `Box[int]` of an imported template). A class matches the same class or a descendant (`class_is_subclass`: `same_class`, or the class descriptor's ancestor array), a trait matches when it is in the ancestor array, a protocol when the value has all its members (`ClassPtr::protocol_members`, one process-wide table keyed by the protocol's descriptor, so tasks and same-named protocols work), a template when the class is an instantiation, a CPython class by `isinstance`.
+3. A name bound to nothing (an `enum` inside a function, a class of a foreign language) is matched by the class's own name.
+
+`isinstance` / `issubclass` and `except T:` (`vm_exc_matches`) use the same descriptors. Names used to be compared as strings, so `from m import Tag as T` → `x is T` was always false and a same-named trait of another module matched.
 - Shortcut: the lookup is skipped when the class was defined in the current globals' module (`global_module_names`), unless it is a built-in class.
 - Async workers receive the module names (`TaskEnv::module_names`) so that this shortcut stays correct.
 - `ar_method_guard` resolves its cell with the same lookup (`global_class_desc`).
 - Templates (known_bugs.md #39): a name bound to a `TemplateClass`, written bare (`is Box`) or qualified (`is m.Box`),
   matches its instantiations. `is_instantiation_of` checks that the class has an `instance_name` and the same `name` and
   `module_name` as the template (`TemplateClassValue::module_name`).
-  ⚠ It does not compare the template's address: in async workers the namespace value and the globals are copied
-  separately.
-- **Type arguments of imported templates** (open_bugs.md #145): an instance placed in module `l` spells the caller's types with their home
-  (`isit[__main__.Dog]`, `Box[__module__.m.Cow]`, `__builtins__.KeyError`; `module_path::split_placed`). `value_is_type` sends such a name to
-  `value_is_placed_type`, which reads the binding from that module's globals (`placed_values`; two modules can share a name:
-  `import m` and `import[ar] m`). A call `l.isit[Dog](..)` keeps the written spelling: the instance caches are keyed by (template address, the
-  caller's globals, written arguments), and a miss goes through `placed_instance`, which spells the arguments as the expander did
-  (`placed_type_args`) and remembers the answer. Show such names to users only through `module_path::shown_type`.
+- Instances are registered per template under `TemplateId` (`template_class_cache` / `template_fn_cache` /
+  `template_gen_cache`, `register_mono_instance`). The id survives copying, so the copy of `Box` that `from m import Box` leaves in an
+  async worker's globals finds the same instances (open_bugs.md #90). An imported template's instance lives in the globals of the module
+  that declares the template; `imported_instance` finds it by name (`Box[int]`, open_bugs.md #81).
 
 Bound methods (python_builtins_plan.md 1-8 / 1-10): reading `obj.method` returns `FnValue::bind(receiver, target)` — a body-less `FnValue` whose `bound` field holds the receiver and a `BoundTarget` (`Methods` overloads / `Gen` generator method / `Builtin(name)` for methods of built-in values listed in `type_check::names::BUILTIN_VALUE_METHODS`). `exec_fn_evaled` redirects it to `call_bound_method` (same dispatch as `obj.method(..)`, including the immutable-receiver check; access control was checked at the read). Equality / hash use `FnValue::same_binding` / `identity_ptr`.
 

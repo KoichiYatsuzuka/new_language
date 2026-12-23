@@ -163,8 +163,9 @@ impl TypeChecker {
         };
         let name = name.to_string();
         if !self.registry.is_known_class(name.as_str()) {
-            // テンプレート関数の型値。シグネチャの決定は呼び出し点に任せる。
-            return InferredType::Unresolved;
+            // テンプレート関数の具体化（`let f = tid[int]`）: 展開器が置いた宣言 `tid[int]` の関数の型。以前は型が決まらず、
+            // `f("a")` も `let s: str = f(3)` も検査を通っていた（open_bugs.md の #81）。
+            return self.fn_value_type(&crate::template_subst::instance_name(&name, type_args)).unwrap_or(InferredType::Unresolved);
         }
         let Some(tparams) = self.registry.template_params(name.as_str()) else {
             return InferredType::Unresolved;

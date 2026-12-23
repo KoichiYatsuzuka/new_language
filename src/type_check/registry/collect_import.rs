@@ -1,8 +1,9 @@
 // type_check/registry/collect_import.rs — 収集パスの `import`: モジュールの名前の控えと、本体の収集。
 
-use super::builder::{instance_decl_name, is_arrow_source_lang, names_types_by_module, qualify_module_body, TypeRegistryBuilder};
+use super::builder::{annotation_names, is_arrow_source_lang, names_types_by_module, qualify_module_body, TypeRegistryBuilder};
 use super::scopes::NameScope;
 use crate::ast::Stmt;
+use crate::template_imports::{arrow_import, imports_holding_instances, instance_decl_name};
 
 /// `import` 文 `stmt` が束縛する名前を、文脈の表 `scope` に控える（`ModuleScopes::tables` の doc・10-8）。
 ///
@@ -71,7 +72,7 @@ impl TypeRegistryBuilder {
         if self.seen_modules.insert((lang.to_string(), module.to_vec())) {
             if qualified {
                 // モジュールの宣言は `tags.X` の名前で登録する（`qualify_module_body`・10-8）。
-                let (qbody, scope) = qualify_module_body(&modpath, body);
+                let (qbody, scope) = qualify_module_body(&modpath, body, arrow);
                 let idx = self.reg.scopes.add_module(modpath.clone(), scope);
                 // `py` は修飾するが外部言語のまま集める（`names_types_by_module` の doc・#27-a）。
                 if !arrow {
@@ -91,13 +92,27 @@ impl TypeRegistryBuilder {
                 self.foreign_lang = prev_lang;
                 self.foreign_depth -= 1;
             }
-        } else if !instances.is_empty() {
-            // ⚠ 2 回目以降の `import`: この本体にだけある具体化を集める（タスク 2-16）。
+            return;
+        }
+        // ⚠ 2 回目以降の `import`: この本体にだけある具体化を集める（タスク 2-16）。このモジュールが取り込んだモジュールの本体に
+        //   あるもの（再エクスポートしたテンプレートの具体化・open_bugs.md の #81）も、そのモジュールの文脈で集める。
+        if arrow {
+            if let Some(idx) = self.reg.scopes.index_of(&modpath) {
+                let prev = std::mem::replace(&mut self.cur_scope, idx);
+                for nested in imports_holding_instances(body) {
+                    let (lang, module, body) = arrow_import(nested).expect("an Arrow import");
+                    self.collect_import(nested, lang, module, body);
+                }
+                self.cur_scope = prev;
+            }
+        }
+        if !instances.is_empty() {
             match self.reg.scopes.index_of(&modpath) {
                 Some(idx) if qualified => {
-                    let map = self.reg.scopes.table_mut(idx).names.clone();
-                    let q = |s: &str| crate::template_subst::subst_type(s, &map);
-                    let qinst: Vec<Stmt> = crate::template_subst::subst_stmts(&instances, &map)
+                    let scope = self.reg.scopes.table_mut(idx).clone();
+                    let q = |s: &str| crate::template_subst::subst_type(s, &scope.names);
+                    let types = annotation_names(&scope, body, arrow);
+                    let qinst: Vec<Stmt> = crate::template_subst::subst_stmts(&instances, &types)
                         .into_iter()
                         .map(|mut st| {
                             if let Stmt::ClassDef { name, .. }

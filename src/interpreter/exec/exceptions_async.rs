@@ -204,7 +204,7 @@ impl Interpreter {
         Some(v)
     }
 
-    /// VM: `except TypeName` の型マッチ（`exc_matches` と同一）。
+    /// VM: `except TypeName` の型マッチ。
     ///
     /// 修飾名（`except m.Err:`・python_builtins_plan.md のタスク 4-3）は `x is m.Err` と同じ経路
     /// （`value_is_type`: モジュールの別名を引いて同じクラスか、修飾名の基底に載っているか）で見る。
@@ -212,7 +212,8 @@ impl Interpreter {
         // Python で定義した例外（CPython のオブジェクトのまま・pandas_import_plan.md の 2-1）: `except m.Err:` は `x is m.Err`
         // と同じ（CPython の `isinstance`）、`except ValueError:` / `except Exception:` は CPython の組み込みのクラスとの `isinstance`
         if let Value::PyObject(h) = exc {
-            if type_name.contains('.') {
+            let bound_to_python_class = || matches!(self.type_target(type_name), Some(Value::PyObject(_)));
+            if type_name.contains('.') || bound_to_python_class() {
                 return self.value_is_type(exc, type_name);
             }
             return crate::interpreter::py_interop::py_exception_is(h, type_name);
@@ -234,22 +235,15 @@ impl Interpreter {
             if let Some(target) = self.except_target(type_name) {
                 return desc.is_or_descends(target);
             }
-            // 名前がクラス・trait・protocol に束縛されていない（Python のクラスの名前など）: 今までどおり名前で照らす
-            let class = inst_rc.borrow().class().clone();
-            if !Self::exc_matches(&class, type_name) {
-                return false;
-            }
-            if class.name == type_name && self.names_another_class(&class, type_name) {
-                return class.bases.iter().any(|b| b == type_name);
-            }
-            true
+            // 名前がクラス・trait・protocol に束縛されていない（テンプレート・Python のクラスの名前など）: `x is E` と同じ規則
+            self.value_is_type(exc, type_name)
         } else {
             false
         }
     }
 
     /// `except E` の `E`（修飾のない名前）を今の大域で引いた型記述子（クラス・trait・protocol・`object`）。ほかの値なら `None`。
-    /// ⚠ 今の大域（`scopes[0]`）だけを引く（`names_another_class` と同じ理由: クラスとその `import` は最上位にしか書けない）。
+    /// ⚠ 今の大域（`scopes[0]`）だけを引く（`type_target` と同じ理由: クラスとその `import` は最上位にしか書けない）。
     fn except_target(&self, name: &str) -> Option<crate::interpreter::ClassPtr> {
         self.scopes[0].get(name)?.with_value(|v| match v {
             Value::Class(c) => Some(c.desc),

@@ -1,0 +1,9 @@
+# pkg/sub.ar — サブモジュールのテンプレートとクラス（template_exports.ar / from_import_submodule_types.ar）。
+class Cell[T]:
+    let v: T
+
+class Tag:
+    let n: int
+
+fn tag(let n: int) -> Tag:
+    return Tag(n)

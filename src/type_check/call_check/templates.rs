@@ -72,7 +72,8 @@ impl TypeChecker {
             Expr::Ident { name, .. } => Some(self.registry.resolve(name).into_owned()),
             // `a.b.Box[int]`（`import a.b` は `a` を束縛する・CPython 準拠）。
             Expr::Attr { object, attr, .. } if self.module_path_of_expr(object).is_some() => {
-                self.module_path_of_expr(object).map(|p| format!("{p}.{attr}"))
+                // 再エクスポートしたテンプレート（`wrapper.Box`）は宣言の名前（`core.Box`）まで引き直す（open_bugs.md の #81）
+                self.module_path_of_expr(object).map(|p| self.registry.declared_name(&format!("{p}.{attr}")))
             }
             Expr::Attr { object, attr, .. } => {
                 let Expr::Ident { name, .. } = object.as_ref() else { return None };

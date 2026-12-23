@@ -1,0 +1,28 @@
+# from_import_submodule_types.ar — `from pkg import sub` で取り込んだモジュールの型を `sub.Tag` と書く（open_bugs.md の #86・2026-12-23）
+#
+# 以前は `import pkg.sub` の別名だけを引いていて、`sub.Tag` は「知らない型」という偽のエラーになっていた。
+from ..lib.check import check_eq
+
+from .template_export_mods.pkg import sub
+from .template_export_mods.pkg import sub as s2
+import .template_export_mods.wrapper as wrapper
+from .template_export_mods.wrapper import core
+
+let t: sub.Tag = sub.tag(3)
+check_eq(t.n, 3, "an annotation")
+check_eq(t is sub.Tag, True, "a type test")
+check_eq((sub.tag(4) mustbe s2.Tag).n, 4, "mustbe through another name")
+
+fn number_of(let t: s2.Tag) -> int:
+    return t.n
+
+class Holder:
+    let t: sub.Tag
+
+check_eq(number_of(t), 3, "a parameter")
+check_eq(Holder(t).t.n, 3, "a field")
+
+# 再エクスポートした名前空間
+let b: core.Box[int] = core.Box[int](2)
+let b2: wrapper.core.Box[int] = b
+check_eq(b2.x, 2, "a re-exported module")

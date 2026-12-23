@@ -1,0 +1,121 @@
+# type_names.ar — 型テストは、名前が今指しているものと照らす（open_bugs.md の #89・2026-12-23）
+#
+# 以前は名前の文字列で照らしていたので、次の答えが黙って違っていた:
+# ① 名前を変えて import した型（`from shapes import Square as S` の `x is S`）がいつも偽。`match` の `is S:` も選ばれず、`x mustbe S` は
+#    `TypeError`、`mut s: S` のフィールドへの格納は「宣言の型と合わない」
+# ② モジュールの名前を付けた trait・protocol（`x is shapes.Shape`）がいつも偽
+# ③ 別のモジュールの同じ名前の trait・protocol が真（`isinstance` / `issubclass` も）
+# ④ 非同期タスクの中では、利用者の protocol がいつも偽
+# ⑤ `gen` のメソッドを protocol の必須メンバーに数えない（型検査は数える）
+from ..lib.check import check_eq
+
+import .type_name_mods.shapes as shapes
+import .type_name_mods.other as other
+from .type_name_mods.shapes import Square as S, Shape as Sh, HasArea as HA, Color as Col, Box as B, ShapeErr as SErr, Tile as Tl
+from .type_name_mods.shapes import Square, Shape, HasArea, Color, Box
+
+let sq: Any = Square(3)
+let tri: Any = other.Tri(1)
+
+# ① 名前を変えた import
+check_eq([sq is S, sq is Square, sq is shapes.Square, isinstance(sq, S)], [True, True, True, True], "a renamed class")
+check_eq([tri is S, 3 is S, None is S], [False, False, False], "values that are not the renamed class")
+check_eq([sq is Sh, sq is HA, isinstance(sq, Sh), isinstance(sq, HA)], [True, True, True, True], "a renamed trait / protocol")
+let red: Any = Color.RED
+check_eq([red is Col, red is Color, red is shapes.Color, sq is Col], [True, True, True, False], "a renamed enum")
+let bx: Any = Box[int](1)
+check_eq([bx is B, bx is B[int], bx is B[str], bx is Box[int], bx is shapes.Box[int]], [True, True, False, True, True], "a renamed template")
+let tile: Any = Tl(2)
+check_eq([tile is Tl, tile is shapes.Tile, tile is Sh], [True, True, True], "a renamed new_type")
+
+fn arm_of(let v: Any) -> str:
+    match v:
+        is S:
+            return "S"
+        is Col:
+            return "Col"
+        is B[int]:
+            return "B[int]"
+        is Sh:
+            return "Sh"
+    return "none"
+
+check_eq([arm_of(sq), arm_of(red), arm_of(bx), arm_of(tile), arm_of(tri)], ["S", "Col", "B[int]", "Sh", "none"], "match arms")
+
+let must = sq mustbe S
+check_eq(must.area(), 9, "mustbe with a renamed class")
+let must_shape = sq mustbe Sh
+check_eq(must_shape.area(), 9, "mustbe with a renamed trait")
+mut refused = ""
+try:
+    let bad = tri mustbe S
+except TypeError as e:
+    refused = str(e)
+check_eq(refused.endswith("expected `S`, got `Tri`"), True, "mustbe refuses another class: " + refused)
+
+class Holder:
+    mut s: S
+    mut a: HA
+    mut c: Col
+
+mut holder = Holder(S(1), S(2), Col.RED)
+holder.s = S(4)
+holder.a = Tl(5)
+holder.c = Col.GREEN
+check_eq([holder.s.side, holder.a.area(), holder.c == Color.GREEN], [4, 25, True], "fields annotated with renamed types")
+
+fn catch(let k: int) -> str:
+    try:
+        raise SErr("boom")
+    except other.Shape as e:
+        return "other.Shape"
+    except Sh as e:
+        return "Sh"
+check_eq(catch(1), "Sh", "except with a renamed trait")
+
+# ②③ モジュールの名前を付けた trait・protocol と、同じ名前の別の trait・protocol
+check_eq([sq is shapes.Shape, sq is shapes.HasArea, sq is Shape, sq is HasArea], [True, True, True, True], "the class's own trait / protocol")
+check_eq([sq is other.Shape, sq is other.HasArea], [False, False], "the same names of another module")
+check_eq([tri is other.Shape, tri is other.HasArea], [True, True], "the other module's own class")
+check_eq([tri is shapes.Shape, tri is Shape, tri is HasArea], [False, False, False], "and not this module's names")
+check_eq(other.tests(sq), [False, False, False, False, False, False], "inside the other module, shapes.Square")
+check_eq(other.tests(tri), [True, True, True, True, False, False], "inside the other module, its own class")
+check_eq(other.tests(Box[int](1)), [False, False, False, False, False, False], "inside the other module, shapes.Box[int]")
+check_eq(other.tests(other.make_box(1)), [False, False, False, False, True, True], "inside the other module, its own Box[int]")
+check_eq([other.make_box(1) is Box, other.make_box(1) is B[int]], [False, False], "the other module's Box is not this Box")
+check_eq([isinstance(tri, Shape), isinstance(tri, HasArea), isinstance(sq, other.Shape)], [False, False, False], "isinstance")
+check_eq([issubclass(Square, Shape), issubclass(other.Tri, Shape), issubclass(other.Tri, other.Shape)], [True, False, True], "issubclass")
+
+# 同じ場所に別々の値を続けて通す（書いた場所ごとに覚えた答えを、別の種類の値に使わない）
+let mixed: list[Any] = [sq, tri, 1, "s", red, bx, tile, sq, tri, 1]
+check_eq([v is Sh for v in mixed], [True, False, False, False, False, False, True, True, False, False], "a trait test in a loop")
+check_eq([v is HA for v in mixed], [True, False, False, False, False, False, True, True, False, False], "a protocol test in a loop")
+check_eq([v is S for v in mixed], [True, False, False, False, False, False, False, True, False, False], "a class test in a loop")
+check_eq([v is Sized for v in [[1], "a", 1, sq, [2]]], [True, True, False, False, True], "a built-in protocol in a loop")
+
+# ④ 非同期タスクの中
+protocol Sided:
+    fn area(self) -> int:
+        ...
+
+mut mng = AsyncManager(num_thread=2)
+mng <- async->list[bool]:
+    block_return [sq is Sided, sq is HA, sq is shapes.HasArea, sq is Sh, sq is S, tri is Sided, isinstance(sq, Sided)]
+mng <- async->list[bool]:
+    let made = B[int](4)
+    block_return [made is B[int], made is Box, made is shapes.Box[int], made is B[str], tri is other.HasArea]
+mng.wait_for_finish()
+check_eq(mng.error_list, [None, None], "no error in the tasks")
+check_eq(mng.results[0], [True, True, True, True, True, False, True], "type tests in a task")
+check_eq(mng.results[1], [True, True, True, False, True], "templates in a task")
+
+# ⑤ gen のメソッド
+class Counter3:
+    gen __iter__(self) -> int:
+        for i in range(3):
+            yield i
+
+let counter: Any = Counter3()
+check_eq([counter is Iterable, isinstance(counter, Iterable), counter is Sized], [True, True, False], "a gen method is a protocol member")
+let it: Iterable[int] = Counter3()
+check_eq([x for x in it], [0, 1, 2], "and the static check agrees")

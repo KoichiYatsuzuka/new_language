@@ -1,0 +1,3 @@
+# second.ar — module_alias_types.ar のクラス（first.ar と同じ名前）。
+class Tag:
+    let b: str

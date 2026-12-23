@@ -168,6 +168,7 @@ pub struct GeneratorFnValue {
 ///   この値はその組の鍵と、制約の検査（`check_template_constraints`）に使うだけ。
 #[derive(Debug)]
 pub struct TemplateGenFnValue {
+    pub id: TemplateId,
     pub name: String,
     pub template_params: Vec<crate::ast::TemplateParam>,
 }
@@ -384,6 +385,21 @@ impl GeneratorState {
 }
 
 
+/// テンプレートの値の番号（宣言を実行するたびに新しい・複製は同じ番号）。具体化の登録（`Interpreter::template_class_cache` など）の鍵。
+///
+/// ⚠ 以前は値のポインタを鍵にしていたが、非同期タスクへ送る大域は値ごとに写すので、`from m import Box` した `Box` と `m` の大域の
+///   `Box` が別のポインタになり、タスクの中の `Box[int](1)` がいつも「具体化されていない」になっていた（open_bugs.md の #90・2026-12-23）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TemplateId(u64);
+
+impl TemplateId {
+    /// 新しい番号。
+    pub fn next() -> TemplateId {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        TemplateId(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
 /// テンプレート関数（`fn f[T: Trait](...)`）の実行時の値。
 ///
 /// ⚠ 本体は持たない。具体化は展開時に作り（D36・タスク 2-16）、定義された時点で
@@ -391,6 +407,7 @@ impl GeneratorState {
 ///   この値はその組の鍵と、制約の検査（`check_template_constraints`）に使うだけ。
 #[derive(Debug)]
 pub struct TemplateFnValue {
+    pub id: TemplateId,
     pub name: String,
     pub template_params: Vec<crate::ast::TemplateParam>,
 }
@@ -399,6 +416,7 @@ pub struct TemplateFnValue {
 /// テンプレートクラス（`class C[T: Trait]:`）の実行時の値（[`TemplateFnValue`] と同じ役割）。
 #[derive(Debug)]
 pub struct TemplateClassValue {
+    pub id: TemplateId,
     pub name: String,
     pub template_params: Vec<crate::ast::TemplateParam>,
     /// **定義したモジュールの名前**（[`ClassValue::module_name`] と同じ・メインは `None`）。具体化のクラスは
@@ -690,7 +708,10 @@ pub enum FieldCheck {
     /// 型変数・未定義名・`list[T]`・`Union[...]`・後から定義されるクラスもここ）。
     None,
     /// クラス型。インスタンスのクラス名が**完全一致**すること（継承が無いので一致のみ）。
-    Class(std::rc::Rc<str>),
+    /// - `name`: クラスを定義した名前（注釈の綴りではない: `from tags import Tag as T` の `mut t: T` は `Tag`。以前は `T` のままで、
+    ///   正しい値の格納が「宣言の型と合わない」になっていた・open_bugs.md の #89・2026-12-23）
+    /// - `arrow`: 利用者のクラス（組み込み・例外でない）か。そのスロットには `Value::Instance` しか入らない
+    Class { name: std::rc::Rc<str>, arrow: bool },
     /// trait 型。インスタンスの `bases` にこの trait を含むこと（または自身が同名）。
     Trait(std::rc::Rc<str>),
     /// protocol 型。**構造的**に満たすかを見る（必須メンバーが全て在ること）。
@@ -706,7 +727,7 @@ impl FieldCheck {
     pub(crate) fn unshared(&self) -> FieldCheck {
         match self {
             FieldCheck::None => FieldCheck::None,
-            FieldCheck::Class(n) => FieldCheck::Class(std::rc::Rc::from(&**n)),
+            FieldCheck::Class { name, arrow } => FieldCheck::Class { name: std::rc::Rc::from(&**name), arrow: *arrow },
             FieldCheck::Trait(n) => FieldCheck::Trait(std::rc::Rc::from(&**n)),
             FieldCheck::Protocol(p) => FieldCheck::Protocol(std::sync::Arc::clone(p)),
             FieldCheck::Typed(t) => FieldCheck::Typed(std::rc::Rc::new((**t).clone())),
@@ -1079,6 +1100,13 @@ impl ClassValue {
         self.module_name.as_deref().map_or_else(|| name.to_string(), |m| format!("{m}.{name}"))
     }
 
+    /// インスタンスがメンバー `name`（フィールド・メソッド・`gen` のメソッド）を持つか（protocol の必須メンバーの照合）。
+    /// ⚠ 以前は `gen` のメソッドを見ず、`gen __iter__` を持つクラスの `x is Iterable` が、型検査は通るのに偽だった
+    ///   （open_bugs.md の #89・2026-12-23）。
+    pub(crate) fn has_member(&self, name: &str) -> bool {
+        self.field_index.contains_key(name) || self.methods.contains_key(name) || self.gen_methods.contains_key(name)
+    }
+
     /// このクラスが `type_name` か、その派生か（`except` の照合・`x is T`・フィールドの型検査）。
     ///
     /// ⚠⚠ **`Exception` はすべての例外の基底**（フェーズ10 10-19・Python と同じ）。組み込みの例外
@@ -1201,7 +1229,7 @@ impl ClassValue {
                         && tag_is("line", &int) && tag_is("col", &int)
                         && self.field_index.get("args").is_none_or(|&i| {
                             matches!(self.field_tags.get(i), None | Some(TypeTag::Any | TypeTag::Other))
-                                && !matches!(self.field_checks.get(i), Some(FieldCheck::Class(_) | FieldCheck::Trait(_) | FieldCheck::Protocol(_)))
+                                && !matches!(self.field_checks.get(i), Some(FieldCheck::Class { .. } | FieldCheck::Trait(_) | FieldCheck::Protocol(_)))
                         })
                 },
                 plain_exception: self.is_exception

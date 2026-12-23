@@ -127,7 +127,11 @@ pub struct Parser {
     /// Names of classes / functions declared with template parameters (`Foo[T: ...]`).
     /// Used to interpret a standalone `Base[Args]` alias RHS as a template instantiation
     /// (rather than a subscript), so `alias X: Base[Arg]` then `X(...)` constructs correctly.
+    /// `import` したモジュールのテンプレートは、束縛した綴り（`Box`・`c.Box`・`pkg.sub.Box`）で入る
+    /// （[`Self::note_imported_templates`]・open_bugs.md の #81）。
     known_templates: HashSet<String>,
+    /// 最上位の `import` 文が読み込んだモジュールごとの、テンプレートを指す名前（[`crate::template_imports`]）。
+    imported_templates: crate::template_imports::ModuleExports,
     /// このファイルで変数として束縛する名前（`x[..](..)` を添字の呼び出しと読むか・open_bugs.md #84・`subscript_call.rs`）。
     known_variables: HashSet<String>,
     /// Names declared with `protocol` — instantiation of these is a parse-time error.
@@ -264,6 +268,7 @@ impl Parser {
             known_new_types: HashSet::new(),
             aliases: HashMap::new(),
             known_templates,
+            imported_templates: Default::default(),
             known_variables,
             known_protocols: HashSet::new(),
             source_dir: resolved.clone(),

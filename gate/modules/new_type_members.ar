@@ -1,0 +1,80 @@
+# new_type_members.ar — クラスから作った `new_type` のメンバーと、元の型の書き方（open_bugs.md の #83 / #85・2026-12-23）
+#
+# ① 以前は、型検査が `new_type` のメソッドだけを写していたので、`D(2).start`（フィールド）・`D.STEP`（`const`）が
+#    「メンバーが無い」の静的なエラーで、trait の仮引数へも渡せなかった。
+# ② 以前は、`new_type E: m.Counter`（モジュールの名前を付けたクラス）が、型検査を通って実行時に `NameError` になっていた。
+# ③ 例外のクラスの `new_type` は、実行時の型が先祖を持たず、`except Exception` でも捕まらなかった（① を直して初めて書ける形）。
+from ..lib.check import check_eq
+
+import .new_type_parent_mods.member_types as m
+from .new_type_parent_mods.member_types import Counter, Shape
+
+new_type D: Counter
+new_type E: m.Counter
+new_type F: m.Square
+new_type G: E
+new_type H: m.Inner
+new_type IntBox: m.Box[int]
+
+fn area_of(let s: Shape) -> float:
+    return s.area() + float(s.sides)
+
+# ① フィールド・メソッド・const・クラスの関数
+mut d = D(2)
+check_eq([d.start, d.n, d.STEP, D.STEP], [2, 0, 9, 9], "fields and constants")
+check_eq([d.bump(), d.n], [3, 1], "a mut self method")
+d.n = 5
+check_eq([d.n, D.zero(), D.make(3).start], [5, 0, 3], "a field write and class functions")
+check_eq(type(D.make(3)) === D, True, "a class_method makes the new_type")
+
+# ② モジュールのクラスから
+mut e = E(4)
+check_eq([e.start, e.bump()], [4, 5], "a new_type of a module's class")
+check_eq(type(e) === E, True, "its own type")
+let f = F(2.0)
+check_eq([f.side, f.area(), area_of(f)], [2.0, 4.0, 8.0], "a trait's field, and a trait parameter")
+let g = G(7)
+check_eq(g.start, 7, "a chain of new_types")
+let c: m.Counter = g
+check_eq([type(c) === m.Counter, c.start == 7], [True, True], "stored as the module's class")
+let middle: E = g
+check_eq(type(middle) === E, True, "stored as the middle of the chain")
+let h = H(8)
+check_eq([h.start, m.read_inner(h), m.read_inner(m.Inner(1))], [8, 17, 10], "a new_type of a module's new_type")
+check_eq([IntBox(3).x, IntBox(4).x + 1], [3, 5], "a new_type of a module's template")
+
+# ③ 例外のクラスの new_type
+trait Retry:
+    fn wait(self) -> int:
+        ...
+
+class NetErr(Error, Retry):
+    fn wait(self) -> int:
+        return 3
+
+new_type Timeout: NetErr
+
+fn caught(let which: int) -> str:
+    try:
+        raise Timeout("slow")
+    except ValueError as e:
+        return "ValueError"
+    except Retry as e:
+        return "Retry " + str(e.wait())
+
+fn caught_by_base(let which: int) -> str:
+    try:
+        raise Timeout("slow")
+    except Exception as e:
+        return "Exception " + str(e)
+
+fn caught_by_name(let which: int) -> str:
+    try:
+        raise Timeout("slow")
+    except Timeout as e:
+        return "Timeout " + e.message
+
+check_eq([caught(1), caught_by_base(1), caught_by_name(1)], ["Retry 3", "Exception slow", "Timeout slow"], "except with a new_type of an exception")
+let err: Any = Timeout("x")
+check_eq([err is Timeout, err is Retry, err is Exception, isinstance(err, Retry), isinstance(err, Exception), err is ValueError],
+    [True, True, True, True, True, False], "type tests of a new_type of an exception")

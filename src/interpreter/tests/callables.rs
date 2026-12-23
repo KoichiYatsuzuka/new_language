@@ -448,7 +448,10 @@ class Holder:
     let h = class("Holder");
     let hc = h.deep_clone();
     match (&h.field_checks[..], &hc.field_checks[..]) {
-        ([crate::interpreter::value::FieldCheck::Class(a)], [crate::interpreter::value::FieldCheck::Class(b)]) => {
+        (
+            [crate::interpreter::value::FieldCheck::Class { name: a, .. }],
+            [crate::interpreter::value::FieldCheck::Class { name: b, .. }],
+        ) => {
             assert_eq!(a, b);
             assert!(!Rc::ptr_eq(a, b), "deep_clone shared the field check's class name Rc");
         }

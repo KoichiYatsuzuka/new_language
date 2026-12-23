@@ -1,6 +1,7 @@
 // exec/modules.rs — モジュール読み込みの実行: import 文、ネイティブ/C++/C# ブリッジ DLL のロードと型シグネチャ構築。
 
 use crate::ast::Resolution;
+use crate::template_imports::{arrow_import, imports_holding_instances, instance_decl_name};
 use {
     std::collections::HashMap, std::path::{Path, PathBuf},
     std::rc::Rc, std::sync::Arc,
@@ -407,17 +408,16 @@ impl Interpreter {
     /// 読み込み済みのモジュール（大域の添字 `g`）に、`body` にあってまだ定義されていない
     /// 具体化（`Box[int]` のような名前の宣言）を定義する（タスク 2-16・`exec_module` の読み込み済みの経路）。
     fn define_missing_instances(&mut self, g: u32, body: &[Stmt]) -> Result<(), String> {
-        let pending: Vec<&Stmt> = body
-            .iter()
-            .filter(|st| match st {
-                Stmt::ClassDef { name, template_params, .. }
-                | Stmt::FnDef { name, template_params, .. }
-                | Stmt::GenDef { name, template_params, .. } => {
-                    template_params.is_empty() && name.ends_with(']')
-                }
-                _ => false,
-            })
-            .collect();
+        // このモジュールが取り込んだモジュールの本体にあるもの（再エクスポートしたテンプレート・open_bugs.md の #81）が先
+        for nested in imports_holding_instances(body) {
+            let (lang, module, body) = arrow_import(nested).expect("an Arrow import");
+            let key = (lang.to_string(), PathBuf::from(module.join("/")));
+            let Some(&g) = self.module_globals_ids.get(&key) else {
+                return Err(format!("ImportError: module '{}' is not loaded", module.join(".")));
+            };
+            self.define_missing_instances(g, body)?;
+        }
+        let pending: Vec<(&str, &Stmt)> = body.iter().filter_map(|st| instance_decl_name(st).map(|n| (n, st))).collect();
         if pending.is_empty() {
             return Ok(());
         }
@@ -425,11 +425,7 @@ impl Interpreter {
         let floor = std::mem::replace(&mut self.frame_floor, 1);
         let prev = self.switch_globals(g);
         let mut result = Ok(());
-        for st in pending {
-            let name = match st {
-                Stmt::ClassDef { name, .. } | Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } => name,
-                _ => continue,
-            };
+        for (name, st) in pending {
             if self.scopes[0].contains_key(name) {
                 continue;
             }

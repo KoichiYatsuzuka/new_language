@@ -10,7 +10,7 @@ use {
     },
     crate::interpreter::{
         ExecResult, FnValue, GeneratorFnValue,
-        Interpreter, NameMap, NameSet, TemplateClassValue, TemplateFnValue, TemplateGenFnValue, Value, Var,
+        Interpreter, NameMap, NameSet, TemplateClassValue, TemplateFnValue, TemplateGenFnValue, TemplateId, Value, Var,
     },
 };
 
@@ -148,6 +148,7 @@ impl Interpreter {
     ) -> Result<ExecResult, String> {
         if !template_params.is_empty() {
             let tmpl = Rc::new(TemplateFnValue {
+                id: TemplateId::next(),
                 name: name.to_string(),
                 template_params: template_params.to_vec(),
             });
@@ -225,6 +226,7 @@ impl Interpreter {
     ) -> Result<ExecResult, String> {
         if !template_params.is_empty() {
             let tmpl = Rc::new(TemplateGenFnValue {
+                id: TemplateId::next(),
                 name: name.to_string(),
                 template_params: template_params.to_vec(),
             });
@@ -347,7 +349,8 @@ impl Interpreter {
     pub(crate) fn exec_new_type_def(&mut self, name: &str, original: &str) -> Result<ExecResult, String> {
         let structural = crate::type_check::InferredType::from_ann(original)
             .is_some_and(|t| !matches!(t, crate::type_check::InferredType::NamedInstance(_)));
-        let orig_val = match self.get_val(original) {
+        // `m.C`（モジュールの名前を付けたクラス）も引く（open_bugs.md の #83）
+        let orig_val = match self.dotted_value(original) {
             Some(v) => v,
             None if structural => Value::Type(original.to_string()),
             None => return Err(format!("NameError: type '{original}' is not defined")),
@@ -380,7 +383,10 @@ impl Interpreter {
                     is_exception: orig_cls.is_exception,
                     raw_layout: orig_cls.raw_layout.clone(),
                     module_name,
-                    ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))
+                    ..crate::interpreter::ClassValue::synthetic(
+                        name.to_string(),
+                        crate::interpreter::value::ClassPtr::new_type_of(name, orig_cls.desc),
+                    )
                 });
                 self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(new_cls)), false));
             }
@@ -575,6 +581,7 @@ impl Interpreter {
 
         if !template_params.is_empty() {
             let tmpl = Rc::new(TemplateClassValue {
+                id: TemplateId::next(),
                 name: name.to_string(),
                 template_params: template_params.to_vec(),
                 module_name: self.global_module_names.get(self.cur_globals as usize).cloned().flatten(),
@@ -791,9 +798,7 @@ impl Interpreter {
         let slot_descs: Rc<[crate::interpreter::value::SlotDesc]> = if raw_layout.is_some() {
             Rc::from(Vec::new())
         } else {
-            crate::interpreter::value::SlotDesc::for_fields(&field_tags, &field_checks, |n| {
-                matches!(self.get_val(n), Some(Value::Class(c)) if !c.desc.is_builtin() && !c.is_exception)
-            })
+            crate::interpreter::value::SlotDesc::for_fields(&field_tags, &field_checks)
         };
 
         // `__copy__` を持つクラスなら、コンパイル済みコードが値を見ずに複製を省くのをやめる（7-7）

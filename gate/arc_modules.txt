@@ -266,3 +266,4 @@ native gate/ffi/test_modules/native_decorated_module.ar
 native gate/ffi/test_modules/native_class_fns_module.ar
 native gate/ffi/test_modules/native_vm_calls_module.ar
 native gate/ffi/test_modules/native_param_hides_function_module.ar
+native gate/ffi/test_modules/native_import_names_module.ar

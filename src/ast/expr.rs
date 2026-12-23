@@ -410,6 +410,15 @@ impl Expr {
         }
     }
 
+    /// 名前だけの連鎖（`a`・`a.b.c`）なら、`.` でつないだ綴り。ほかの式なら `None`。
+    pub fn dotted_path(&self) -> Option<String> {
+        match self {
+            Expr::Ident { name, .. } => Some(name.clone()),
+            Expr::Attr { object, attr, .. } => object.dotted_path().map(|p| format!("{p}.{attr}")),
+            _ => None,
+        }
+    }
+
     /// 式そのものが持つ位置（呼び出し・属性・二項演算・`as` / `is` / `mustbe`）。無ければ `None`（フェーズ10 10-17）。
     ///
     /// ⚠ 呼び出しの位置は `(` のトークン（文の先頭ではない）。式文の位置の代わりに使う

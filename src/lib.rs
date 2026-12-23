@@ -33,6 +33,8 @@ mod ast_rewrite;
 mod default_fns;
 // 定義文が定義するときに評価する式の一覧（生成コードと実行時が共有する・full_compile_plan.md 5-3）。
 mod toplevel_code;
+// `import` が束縛するテンプレートの名前（パーサと単相化が使う・open_bugs.md の #81）。
+mod template_imports;
 // テンプレートの型変数を具体型へ置き換える AST 置換（タスク 2-7）。実行時・展開時・型検査で共有する。
 mod template_subst;
 // 例題スイートの構文カバレッジ計測（#85）。診断専用なので tw_stats と同じ feature に閉じる。

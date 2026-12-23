@@ -35,13 +35,18 @@ Plan and decisions: `implementation_logs/IMPORT_RESOLUTION_PLAN.md`. The search 
   A directory without `__init__` is an empty namespace package. A package whose `__init__` is being loaded is
   not re-loaded (CPython lets `__init__` import its own submodules).
 - **Binding is decided once**: `Stmt::Import::bind: Option<ImportBind { name, module }>` (parser). Runtime,
-  type checker, registry (`scope.modules`), expander (`monomorph` keys `a.b.Box`) and `decl_names` read it.
+  type checker, registry (`scope.modules`), expander (below) and `decl_names` read it.
   cpp / cs / js / rs keep their old binding (alias or last part; cpp: header stem).
 - **Submodule attributes**: after `a.b` loads it is an attribute of `a` wherever it was imported
   (`Interpreter::attach_submodule` → `Interpreter::submodules`, read by `namespace_member`; copied into async
   tasks). Not stored inside `NamespaceData` (parent ↔ child cycle would break `deep_clone`).
 - **Re-exports**: names a module binds with imports are members (`wrapper.core`, `from wrapper import Item`).
   The type registry follows re-exports to the declaring module (`TypeRegistry::chase_reexport`).
+- **Templates of imported modules** (open_bugs.md #81): the parser and the expander share the binding rules in
+  `src/template_imports.rs` (`ModuleExports::note`: which names an import binds to templates, re-exports, packages and
+  `from pkg import sub` included). The parser needs them to read `m.Box[int].of(3)` as an instantiation
+  (`Parser::base_is_template`); `meta_expand/monomorph.rs` makes each instance once, as an ordinary declaration `Box[int]` in the body of
+  the import statement of the module that **declares** the template (`ModuleFrame::place`), wherever it was written.
 - Static errors: `ModuleHasNoMember` / `CannotImportName` (name is no declaration / re-export / submodule —
   members come from `module_member_cache` + `module_children`, built by `TypeChecker::namespace_type`),
   `UnimportedModuleType` (a type spelled through a module this file did not bind).

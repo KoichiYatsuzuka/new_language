@@ -1648,10 +1648,12 @@ fn expr_eligible<'s>(expr: &'s Expr, sc: &mut EligScope<'s>) -> Elig {
         }
         Expr::Slice { .. } => Err("a slice inside a subscript tuple (`a[1:, 0]`)".to_string()),
         Expr::IsType { expr, .. } => expr_eligible(expr, sc),
-        // `Name[T, ..]` だけ（展開が宣言した名前を読む・[`template_instance_ident`]）。ほかの形は VM が動かす
-        Expr::TemplateInstantiate { .. } => {
-            elig_if(template_instance_ident(expr).is_some(), || "a template instantiation other than `Name[T]`".to_string())
-        }
+        // `Name[T, ..]`・`m.Name[T, ..]` だけ（展開が宣言した名前を読む・[`template_instance_expr`]）。ほかの形は VM が動かす
+        Expr::TemplateInstantiate { base, .. } => match &**base {
+            Expr::Ident { .. } => Ok(()),
+            Expr::Attr { object, .. } => expr_eligible(object, sc),
+            _ => Err("a template instantiation other than `Name[T]` and `m.Name[T]`".to_string()),
+        },
         // Control-flow expressions (block_return / loop_yield inside these is also handled)
         Expr::Block { stmts, .. } => body_eligible(stmts, sc),
         Expr::IfExpr { branches, else_body, .. } => branches_eligible(branches, else_body, sc),
@@ -1930,21 +1932,14 @@ struct EligibleFn<'a> {
     internal:    bool,
 }
 
-/// `Name[T, ..]`（`Expr::TemplateInstantiate` の `base` が識別子）なら、展開が具体化を宣言した名前（`template_subst::instance_name`・
-/// `twice[int]` / `Box[int]`）の識別子。VM の `compile_expr` が具体化を値として読む形と同じ（open_bugs.md の #11）。
+/// 具体化の式（`Expr::TemplateInstantiate`）なら、展開が宣言した具体化を読む式（`twice[int]` / `Box[int]` の識別子・`m.Box[int]` なら
+/// 名前空間の属性）。VM の `compile_expr` が具体化を値として読む形と同じ（`template_subst::instance_expr`・open_bugs.md の #11 / #81）。
 /// ⚠ 以前は `base`（テンプレートそのもの）を読んで型引数を捨てていたので、`twice[int](1)` が実行時に
 ///   `TemplateError: template must be called with explicit type arguments` になった（具体化した関数が `#11` でモジュールごと
 ///   コンパイルに失敗していた間は、この経路を通らなかった）。
-pub(super) fn template_instance_ident(e: &Expr) -> Option<Expr> {
+pub(super) fn template_instance_expr(e: &Expr) -> Option<Expr> {
     let Expr::TemplateInstantiate { base, type_args } = e else { return None };
-    let Expr::Ident { name, node_id, span, .. } = &**base else { return None };
-    Some(Expr::Ident {
-        name: crate::template_subst::instance_name(name, type_args),
-        node_id: *node_id,
-        konst: Default::default(),
-        res: crate::ast::Resolution::Unresolved,
-        span: span.clone(),
-    })
+    crate::template_subst::instance_expr(base, type_args)
 }
 
 /// 記号名 `symbol` を LLVM IR に引用符なしで書けるか（`[-a-zA-Z$._][-a-zA-Z$._0-9]*`）。

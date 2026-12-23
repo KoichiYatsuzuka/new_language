@@ -297,6 +297,15 @@ impl ClassPtr {
         ClassPtr(Box::leak(Box::new(ClassDesc::named(name.as_ref(), flags))))
     }
 
+    /// クラス `parent` から作った `new_type` のクラスの新しい型記述子（レイアウトを持たない）。`parent` の先祖の配列（実装した trait・例外の
+    /// `Exception` と `BaseException`・`object`）を引き継ぐ。⚠ 以前は先祖が空で、例外のクラスの `new_type` は `except Exception` でも
+    /// 捕まらなかった（open_bugs.md の #85・2026-12-23）。`parent` 自身は載せない（`new_type` の値は `x is 親` が偽）。
+    pub fn new_type_of(name: impl AsRef<str>, parent: ClassPtr) -> ClassPtr {
+        let mut d = ClassDesc::named(name.as_ref(), 0);
+        (d.ancestors, d.n_ancestors) = (parent.0.ancestors, parent.0.n_ancestors);
+        ClassPtr(Box::leak(Box::new(d)))
+    }
+
     /// 作りかけのクラスに置いておく型記述子（[`Self::new_class`] で置き換える前・どのクラスの型記述子でもない）。
     pub fn placeholder() -> ClassPtr {
         const NAME: &str = "<class being defined>";

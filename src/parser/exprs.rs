@@ -622,9 +622,8 @@ impl Parser {
         //   （フェーズ10 10-9）。`Stack[int].empty()` / `Counter[T].n += 1` が添字（`Stack` の `int` 番目）に
         //   なり、実行時に `'template' object is not subscriptable` で落ちていた。テンプレートの値は
         //   添字を取れないので、この読み替えで意味の変わる正しいプログラムは無い。
-        // ⚠ import 先のテンプレート（`m.Stack[int].empty()`）はパーサには分からないので従来どおり。
-        let base_is_template =
-            matches!(&expr, Expr::Ident { name, .. } if self.known_templates.contains(name));
+        // import したモジュールのテンプレート（`m.Stack[int].empty()`・`from m import Stack`）も同じ（open_bugs.md の #81）。
+        let base_is_template = self.base_is_template(&expr);
         // ⚠ `]` の後が `(` でも、中が型として読めないか、左が変数なら添字の呼び出し（`fs[0]()`・`fs[i]()`・open_bugs.md #84・
         //   `subscript_call.rs`）。
         if base_is_template

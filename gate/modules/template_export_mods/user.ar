@@ -1,0 +1,5 @@
+# user.ar — wrapper を先に読み込む（template_exports.ar。メインの `from wrapper import Box` は 2 回目の読み込みになる）。
+from . import wrapper
+
+fn through_wrapper() -> int:
+    return wrapper.Box[int](5).x

@@ -2,18 +2,10 @@
 
 use {
     crate::ast::{Expr, Stmt, TupleTarget},
-    crate::type_check::registry::builder::instance_decl_name,
+    crate::template_imports::{arrow_import, imports_holding_instances, instance_decl_name, template_decl_name},
     crate::type_check::types::{FnTypeParam, InferredType},
     crate::type_check::TypeChecker,
 };
-
-/// テンプレートの宣言か。
-fn is_template_decl(st: &Stmt) -> bool {
-    matches!(st,
-        Stmt::ClassDef { template_params, .. }
-        | Stmt::FnDef { template_params, .. }
-        | Stmt::GenDef { template_params, .. } if !template_params.is_empty())
-}
 
 impl TypeChecker {
     /// import 先モジュールの本体を検査して、注釈を付け、エラーを報告する（#16 段階 F・known_bugs.md の #21）。
@@ -51,6 +43,13 @@ impl TypeChecker {
             })
             .cloned()
             .collect();
+        // このモジュールが取り込んだモジュールの本体にだけある具体化（再エクスポートしたテンプレート・open_bugs.md の #81）
+        if !first {
+            for nested in imports_holding_instances(body) {
+                let (lang, module, body) = arrow_import(nested).expect("an Arrow import");
+                self.annotate_module_body(lang, module, body);
+            }
+        }
         let owned: Vec<Stmt>;
         let target: &[Stmt] = if first {
             body
@@ -61,7 +60,7 @@ impl TypeChecker {
             // 具体化のエラーから見分けるのに使う）。
             owned = body
                 .iter()
-                .filter(|st| is_template_decl(st))
+                .filter(|st| template_decl_name(st).is_some())
                 .cloned()
                 .chain(fresh)
                 .collect();

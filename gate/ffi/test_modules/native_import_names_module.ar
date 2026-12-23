@@ -1,0 +1,62 @@
+# native_import_names_module.ar — ../native_import_names.ar の部品（コンパイル済み）。import した名前（名前を変えたもの・再エクスポートした
+# もの・テンプレートの具体化）を、機械語の関数の中で使う（open_bugs.md の #81 / #83 / #89）
+import ...modules.type_name_mods.shapes as shapes
+import ...modules.type_name_mods.other as other
+import ...modules.template_export_mods.core as c
+import ...modules.template_export_mods.wrapper as wrapper
+from ...modules.type_name_mods.shapes import Square as S, Shape as Sh, HasArea as HA, Color as Col, Box as B, ShapeErr as SErr
+from ...modules.template_export_mods.wrapper import Box as Rebox
+from ...modules.template_export_mods.core import same
+
+new_type NB: c.Box[int]
+
+class Holder:
+    mut s: S
+    mut n: int
+
+fn class_tests(let v: Any) -> list[bool]:
+    return [v is S, v is shapes.Square, v is Sh, v is shapes.Shape, v is HA, v is shapes.HasArea, v is other.Shape, v is other.HasArea]
+
+fn enum_tests(let v: Any) -> list[bool]:
+    return [v is Col, v is shapes.Color, v is B, v is B[int], v is shapes.Box[int], v is other.Box]
+
+fn area_of(let v: Any) -> int:
+    if v is S:
+        return v.area()
+    if v is Sh:
+        return v.area() + 100
+    return -1
+
+fn hold(let n: int) -> int:
+    mut h = Holder(S(n), 1)
+    h.s = S(n + 1)
+    h.n += h.s.side
+    return h.n + h.s.area()
+
+fn catch(let k: int) -> str:
+    try:
+        raise SErr("boom")
+    except other.Shape as e:
+        return "other.Shape"
+    except Sh as e:
+        return "Sh"
+
+fn made(let n: int) -> int:
+    let b = c.Box[int](n)
+    let r = Rebox[int](n + 1)
+    return b.x + r.x + wrapper.Box[int](n + 2).x
+
+fn static_calls(let n: int) -> int:
+    return c.Box[int].next_of(n) + Rebox[int].next_of(n) + same[int](n) + c.same[int](n)
+
+fn held(let n: int) -> int:
+    let mk = c.Box[int]
+    let f = c.same[int]
+    return mk(n).x + f(n)
+
+fn new_type_of(let n: int) -> int:
+    let nb = NB(n)
+    return nb.x + NB.next_of(n)
+
+fn param(let b: c.Box[int]) -> int:
+    return b.x + 1

@@ -1,0 +1,43 @@
+# imported_templates.in — 対話 REPL: 前のブロックで import したモジュールのテンプレートを、後のブロックで具体化する（open_bugs.md の #81）。
+# 以前は展開器がブロックごとに import を忘れ、後のブロックの `core.Box[str](..)` でパニックしていた。止まったブロックの具体化は
+# 作られていないので、後のブロックで作り直す。テンプレートを宣言し直したら、前の具体化は使わない。
+##REPL_EXEC##
+import gate.modules.template_export_mods.core as core
+##REPL_EXEC##
+core.Box[int](3).x
+##REPL_EXEC##
+core.Box[str]("s").x
+##REPL_EXEC##
+from gate.modules.template_export_mods.core import Box, Box as Renamed
+##REPL_EXEC##
+Box[float](2.5).x
+##REPL_EXEC##
+let r: Any = Renamed[float](1.5)
+##REPL_EXEC##
+[r is Renamed, r is Box[float], r is core.Box[int]]
+##REPL_EXEC##
+new_type D: core.Box[int]
+##REPL_EXEC##
+D(4).x
+##REPL_EXEC##
+class Local[T]:
+    let x: T
+##REPL_EXEC##
+let s: str = Local[int](3)
+##REPL_EXEC##
+Local[int](3).x
+##REPL_EXEC##
+raise ValueError("stop")
+print(Local[str]("q").x)
+##REPL_EXEC##
+Local[str]("q").x
+##REPL_EXEC##
+import gate.modules.template_export_mods.wrapper as wrapper
+##REPL_EXEC##
+wrapper.Box[int](3).x + wrapper.Box[int].next_of(1)
+##REPL_EXEC##
+class Local[T]:
+    let y: T
+##REPL_EXEC##
+Local[int](5).y
+##REPL_EXEC##

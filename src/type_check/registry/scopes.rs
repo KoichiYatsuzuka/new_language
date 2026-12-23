@@ -77,22 +77,30 @@ impl ModuleScopes {
         idx
     }
 
-    /// `from pkg import sub` のうち、`sub` が `pkg` の中の名前でなくサブモジュールのものを、モジュールの別名にする。
-    /// ⚠ しないと `sub.Tag` が型の名前として引けず（「知らない型」）、`sub.f(..)` の前提条件も照らせない。
-    pub(super) fn link_submodule_names(&mut self) {
-        let mut found = Vec::new();
-        for (i, scope) in self.tables.iter().enumerate() {
-            for (alias, q) in &scope.names {
-                let Some((pkg, name)) = q.rsplit_once('.') else { continue };
-                let taken = self.of_module(pkg).is_some_and(|p| p.names.contains_key(name));
-                if self.is_module(q) && !taken {
-                    found.push((i, alias.clone(), q.clone()));
-                }
+    /// 文脈 `scope` で名前 `alias` が指す Arrow のモジュール（修飾名）。
+    ///
+    /// `import` の別名（`NameScope::modules`）のほか、`from pkg import sub` で取り込んだモジュールも指す: `sub` が `pkg` の
+    /// サブモジュールか、`pkg` が `import` で束縛した名前空間のとき（実行時と同じ順: `pkg` の宣言が先）。以前は別名だけを引いて
+    /// いたので、`from pkg import sub` の `sub.Tag` が「知らない型」になっていた（open_bugs.md の #86・2026-12-23）。
+    pub(super) fn module_named<'s>(&'s self, scope: &'s NameScope, alias: &str) -> Option<&'s str> {
+        if let Some(m) = scope.modules.get(alias) {
+            return Some(m);
+        }
+        let mut qualified = scope.names.get(alias)?;
+        // 再エクスポートの連鎖（循環はあり得ないが、段数を限る）
+        for _ in 0..16 {
+            let (module, name) = qualified.rsplit_once('.')?;
+            let owner = self.of_module(module)?;
+            if let Some(m) = owner.modules.get(name) {
+                return Some(m);
+            }
+            match owner.names.get(name) {
+                Some(next) if next != qualified => qualified = next,
+                Some(_) => return None, // `module` が宣言した型・関数
+                None => return self.is_module(qualified).then_some(qualified.as_str()),
             }
         }
-        for (i, alias, q) in found {
-            self.tables[i].modules.entry(alias).or_insert(q);
-        }
+        None
     }
 
     /// `a.b.c.X` を、いちばん長いモジュールの接頭辞（`a.b`）と残り（`c.X`）に分ける。
@@ -108,13 +116,13 @@ impl ModuleScopes {
     /// 素の名前で登録したまま・10-8。`import[py]` は修飾する・`builder::names_types_by_module`）。
     pub(in crate::type_check) fn module_member(&self, alias: &str, member: &str) -> Option<String> {
         let scope = self.current()?;
-        scope.modules.get(alias).map(|m| format!("{m}.{member}"))
+        self.module_named(scope, alias).map(|m| format!("{m}.{member}"))
     }
 
     /// 今の文脈で `alias` が束縛している Arrow のモジュールの名前（`import a.b` の `a` → `a`）。
     pub(in crate::type_check) fn module_of_alias(&self, alias: &str) -> Option<&str> {
         let scope = self.current()?;
-        scope.modules.get(alias).map(String::as_str)
+        self.module_named(scope, alias)
     }
 
     /// `path`（`a.b`）が型レジストリの知っている Arrow のモジュールか。
@@ -144,7 +152,7 @@ impl ModuleScopes {
             return None;
         }
         if let Some((head, _)) = name.split_once('.') {
-            if scope.modules.contains_key(head) {
+            if self.module_named(scope, head).is_some() {
                 return None;
             }
         }
@@ -169,7 +177,12 @@ impl ModuleScopes {
         prev
     }
 
-    /// [`Self::enter`] と対で呼ぶ。
+    /// 添字 `idx` の表の文脈で名前を引く（収集パスだけが呼ぶ）。戻り値は元の文脈（[`Self::leave`] へ）。
+    pub(super) fn enter_table(&self, idx: usize) -> usize {
+        self.current.replace(idx)
+    }
+
+    /// [`Self::enter`]・[`Self::enter_table`] と対で呼ぶ。
     pub(in crate::type_check) fn leave(&self, prev: usize) {
         self.current.set(prev);
     }

@@ -71,16 +71,13 @@ pub(in crate::type_check) struct TypeRegistryBuilder {
 ///   `template_subst::subst_stmts`）。クラスの基底・`new_type` の元の型も。
 /// - そのモジュールの中で `from m import x` した名前は `m.x`、`import m as a` した別名は表に控える。
 /// ⚠ 入れ子の `import` の本体は書き換えない（別のモジュール・それぞれの文脈で集める）。
-/// ⚠ 名前の置き換えは識別子ごと（`t2.Other` のような別名つきの綴りの `Other` も、同名の宣言があれば
-///   置き換わってしまう。モジュールが同名の宣言を持ちつつ別名で別モジュールの同名を指す形だけの穴）。
-pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt]) -> (Vec<Stmt>, NameScope) {
+/// ⚠ 名前の置き換えは識別子ごと。別名つきの綴り（`t2.Other`）の `Other` は置き換えず、別名のほうをモジュールの名前にする
+///   （`other.Other`・`arrow` のとき）。以前は別名のまま登録していたので、クラスのフィールドとメソッドの型の `t2.Other` が
+///   **読む側の**別名で引かれ、正しいコードがエラーになっていた（open_bugs.md の #87）。Python のスタブ（`arrow` が偽）は、書いた
+///   別名のモジュールを Arrow が読み込んでいるとは限らないので置き換えない。
+pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt], arrow: bool) -> (Vec<Stmt>, NameScope) {
     let mut scope = NameScope::default();
-    // 関数の名前（型ではないので、型注釈の中の同じ綴りは置き換えない）
-    let mut functions: HashSet<&str> = HashSet::new();
     for st in body {
-        if let Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } = st {
-            functions.insert(name.as_str());
-        }
         match st {
             Stmt::ClassDef { name, .. }
             | Stmt::TraitDef { name, .. }
@@ -112,12 +109,7 @@ pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt]) -> (Vec<Stmt>, Na
     }
     let map = &scope.names;
     let q = |s: &str| crate::template_subst::subst_type(s, map);
-    // ⚠⚠ 型注釈に使う表には関数の名前を入れない（open_bugs.md の #55・2026-12-23）。Python の `typing.Union` / `typing.Self` は
-    //   関数（`@_SpecialForm def Union(..)`）なので、`from typing import Union` したモジュールではその宣言が写され、メソッドの
-    //   仮引数の `Union[str, None]` が `m.Union[str, None]` という別の型になって、正しい呼び出しがすべてエラーだった。
-    //   `def set(..)` のように組み込みの型と同じ名前の関数を持つモジュールも同じ。
-    let types: HashMap<String, String> =
-        map.iter().filter(|(k, _)| !functions.contains(k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let types = annotation_names(&scope, body, arrow);
     let out = body
         .iter()
         .map(|st| {
@@ -154,6 +146,34 @@ pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt]) -> (Vec<Stmt>, Na
     (out, scope)
 }
 
+/// モジュール（本体 `body`・名前の表 `scope`）の型注釈の中の名前を、修飾名へ置き換える表（[`qualify_module_body`]）。
+///
+/// ⚠⚠ 関数の名前は入れない（open_bugs.md の #55・2026-12-23）。Python の `typing.Union` / `typing.Self` は
+///   関数（`@_SpecialForm def Union(..)`）なので、`from typing import Union` したモジュールではその宣言が写され、メソッドの
+///   仮引数の `Union[str, None]` が `m.Union[str, None]` という別の型になって、正しい呼び出しがすべてエラーだった。
+///   `def set(..)` のように組み込みの型と同じ名前の関数を持つモジュールも同じ。
+pub(super) fn annotation_names(scope: &NameScope, body: &[Stmt], arrow: bool) -> HashMap<String, String> {
+    let functions: HashSet<&str> = body
+        .iter()
+        .filter_map(|st| match st {
+            Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut types: HashMap<String, String> = scope
+        .names
+        .iter()
+        .filter(|(k, _)| !functions.contains(k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if arrow {
+        for (alias, module) in &scope.modules {
+            types.entry(alias.clone()).or_insert_with(|| module.clone());
+        }
+    }
+    types
+}
+
 /// `import[lang]` のうち、**モジュール本体が Arrow ソース**であるものか（#27-a）。
 ///
 /// これが true の import で宣言されたクラスは、実行時も Arrow の `Value::Instance` になる。
@@ -182,20 +202,6 @@ pub(super) fn names_types_by_module(lang: &str) -> bool {
     is_arrow_source_lang(lang) || lang == "py"
 }
 
-/// 展開器が置いたテンプレートの具体化（`Box[int]` のような名前の宣言）なら、その名前（タスク 2-16）。
-pub(in crate::type_check) fn instance_decl_name(st: &Stmt) -> Option<&str> {
-    match st {
-        Stmt::ClassDef { name, template_params, .. }
-        | Stmt::FnDef { name, template_params, .. }
-        | Stmt::GenDef { name, template_params, .. }
-            if template_params.is_empty() && name.ends_with(']') =>
-        {
-            Some(name)
-        }
-        _ => None,
-    }
-}
-
 impl TypeRegistryBuilder {
     /// 組み込みクラス（例外クラス・`path`/`Index`/`Size`・`slice`）を登録した状態で生成する。
     pub(in crate::type_check) fn with_builtins() -> Self {
@@ -215,7 +221,6 @@ impl TypeRegistryBuilder {
     /// 収集を終えてレジストリを凍結する。
     pub(in crate::type_check) fn build(mut self) -> TypeRegistry {
         self.reg.link_py_class_homes();
-        self.reg.scopes.link_submodule_names();
         self.reg
     }
 
@@ -364,7 +369,11 @@ impl TypeRegistryBuilder {
         for stmt in stmts {
             if let Stmt::NewTypeDef { name, original } = stmt {
                 self.shadow_builtin_protocol(name);
-                register_new_type(&mut self.reg, name, original);
+                // 元の型の名前（`m.C`・`from m import C` した `C`）を、この文脈の表で宣言の名前（`m.C`）へ引き直す
+                let prev = self.reg.scopes.enter_table(self.cur_scope);
+                let original = self.reg.resolve(original).into_owned();
+                self.reg.scopes.leave(prev);
+                register_new_type(&mut self.reg, name, &original);
             }
         }
     }

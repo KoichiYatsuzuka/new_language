@@ -1,0 +1,23 @@
+# other.ar — ../type_names.ar の部品。shapes.ar と同じ名前の、別の trait・protocol・テンプレートを宣言する
+trait Shape:
+    fn sides(self) -> int:
+        ...
+
+protocol HasArea:
+    fn sides(self) -> int:
+        ...
+
+class Tri(Shape):
+    let n: int
+
+    fn sides(self) -> int:
+        return 3
+
+class Box[T]:
+    let x: T
+
+fn tests(let v: Any) -> list[bool]:
+    return [v is Shape, v is HasArea, isinstance(v, Shape), isinstance(v, HasArea), v is Box, v is Box[int]]
+
+fn make_box(let n: int) -> Box[int]:
+    return Box[int](n)

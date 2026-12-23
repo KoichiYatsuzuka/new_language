@@ -46,7 +46,7 @@ pub(super) extern "C-unwind" fn ar_method_guard(obj_h: i64, class_ptr: *const u8
         }
         let interp = unsafe { &*interp_ptr };
         // ⚠ 今の大域（このモジュールの大域・`enter_native_globals`）だけを引く（known_bugs.md #30・型の照合の
-        //   `names_another_class` と同じ）。`get_var` はローカルの枠を先に見るので、非同期タスクの本体が見ていた
+        //   `type_target` と同じ）。`get_var` はローカルの枠を先に見るので、非同期タスクの本体が見ていた
         //   本体の同じ名前のクラスを引いて、セルに別のクラスを焼きうる。
         match interp.global_class_desc(class_name) {
             Some(desc) => {
