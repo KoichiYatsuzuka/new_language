@@ -12,7 +12,9 @@ fn marks(params: &str, body: &str) -> Vec<u32> {
     let body: String = body.lines().map(|l| format!("    {l}\n")).collect();
     let ir = ir_of(&format!("{class}fn f({params}) -> Option[Node]:\n{body}"), false);
     let fns = functions(&ir);
-    let (_, lines) = fns.iter().find(|(name, _)| name == "f_impl").expect("f is compiled");
+    // オブジェクトの仮引数を持つ関数の本体は `f_pre` に出て、`f_impl` はそれを呼ぶだけ
+    let body_of = |n: &str| fns.iter().find(|(name, _)| name == n);
+    let (_, lines) = body_of("f_pre").or_else(|| body_of("f_impl")).expect("f is compiled");
     // 呼び出しの型と、末尾の引数の中の `fresh`・`built` の位置（後ろから数える。`built` を受けない形は 0）
     let forms = [
         ("call i64 (ptr, ptr, i32, ptr, i32, i32, i32, i32)", 1, Some(0)), // construct_args_built
@@ -36,6 +38,9 @@ fn marks(params: &str, body: &str) -> Vec<u32> {
 fn a_variable_overwritten_by_the_statement_is_marked() {
     let build = "mut head: Option[Node] = None\nfor i in range(n):\n    head = Node(i, head)\nreturn head";
     assert_eq!(marks("n: int", build), [0b10]);
+    // 変数の型が `Option` でなくクラスそのもの。gate/ffi/native_list_building.ar は、この形の時間を見ていない
+    let concrete = "mut head = seed\nfor i in range(n):\n    head = Node(i, head)\nreturn head";
+    assert_eq!(marks("n: int, let seed: Node", concrete), [0b10]);
 }
 
 #[test]

@@ -1,18 +1,21 @@
 # native_list_building.ar — コンパイル済みのモジュールで `head = Node(i, head)` とつなぐと、前の値を写さない（open_bugs.md の #6・2026-12-23）
 #
 # モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。以前は、つなぐたびに連なり全体を写していた（節の数の 2 乗の時間）。写す形に戻ると、
-# 下のループが 1 分を超えて時間切れになる（写さなければ 1 秒以内）。VM の同じ試験は gate/lang/classes/list_building.ar。
+# 下の 2 つ目のループが 1 分を超えて時間切れになる（写さなければ 1 秒以内）。VM の同じ試験は gate/lang/classes/list_building.ar。
+# ⚠ `chain`・`tree` を多く回さない: 試験用のフラグ（AR_OWNED_ADDR_TEST・`obj_census.ps1 -OwnedTest`）は、型が `Node` の変数の値を 2 つ目のポインタでも
+#   持つので、いつも写す（遅いだけで値は同じ）。回すと時間切れになった。`Option[Node]` の変数はフラグの対象外。
 # ⚠ 連なりを 1 本で長くしない: 深い入れ子の値は、写す・放す処理が再帰なのでスタックがあふれる（debug の exe は 1 万節で落ちた）。
 import test_modules.native_list_building_module as m
 from ..lib.check import check_eq, check_compiled
 
 let N = 2000
 let SUM = N * (N - 1) // 2
-for _ in range(60):
+for _ in range(3):
     check_eq(m.total(m.chain(N)), SUM, "chain")
+    check_eq(m.depth(m.tree(N)), N + 1, "a tree that grows at the root")
+for _ in range(400):
     check_eq(m.total(m.chain_opt(N)), SUM, "a chain that starts as None")
     check_eq(m.total_let(m.chain_let(N)), SUM, "a chain of let fields")
-    check_eq(m.depth(m.tree(N)), N + 1, "a tree that grows at the root")
 check_eq(m.vals(m.chain(4)), [0, 1, 2, 3], "values in order")
 
 check_eq(m.caller_keeps(), [[100, 55, 2], [1, 2]], "a mut parameter: the caller's value is unchanged")
