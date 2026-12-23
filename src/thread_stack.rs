@@ -54,7 +54,7 @@ pub(crate) fn nearly_full() -> bool {
 }
 
 /// [`nearly_full`]（スタックの端を直接読めない環境）: 最初に見た所から 1.5 MB までを使ってよいとみなす。
-/// ⚠ 本体のスレッドとタスクのスレッドのスタックは [`INTERP_STACK_SIZE`]。
+/// ⚠ 本体のスレッドとタスクのスレッドのスタックは [`INTERP_STACK_SIZE`]。VS Code 拡張の wasm のスタックは全部で 1 MB なので 512 KB まで。
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 #[inline(always)]
 pub(crate) fn nearly_full() -> bool {
@@ -64,7 +64,7 @@ pub(crate) fn nearly_full() -> bool {
     if FIRST.get() == 0 {
         FIRST.set(sp);
     }
-    FIRST.get().saturating_sub(sp) > 6 * MARGIN
+    FIRST.get().saturating_sub(sp) > if cfg!(target_arch = "wasm32") { 2 * MARGIN } else { 6 * MARGIN }
 }
 
 /// 1 段分の処理 `step` を、再帰せずに走らせる。もう一覧を済ませている途中（[`flat`] の中から呼ばれた）なら足すだけで戻る。

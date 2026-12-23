@@ -11,4 +11,4 @@ d.n = 3                     # expect: static AssignToImmutable
 let bad = D("a")            # expect: static CallArgTypeMismatch
 mut f = F(1.0)
 print(f.secret)             # expect: static PrivateAccessError
-f.sides = 3                 # expect: static AssignToImmutableField
+f.side = 3.0                # expect: static AssignToImmutableField

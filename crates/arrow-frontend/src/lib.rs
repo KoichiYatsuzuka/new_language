@@ -51,6 +51,9 @@ pub mod default_fns;
 // 定義文が定義するときに評価する式の一覧（VM のコンパイラが、式の始まりの位置を引く）。
 #[path = "../../../src/toplevel_code.rs"]
 pub mod toplevel_code;
+// 式・文の直下の部分を書き換えられる参照で列挙する（評価コアのリゾルバが使う）
+#[path = "../../../src/walk_mut.rs"]
+pub mod walk_mut;
 // `import` が束縛するテンプレートの名前（パーサと単相化が使う・open_bugs.md の #81）。
 #[path = "../../../src/template_imports.rs"]
 pub mod template_imports;
@@ -87,6 +90,9 @@ pub mod shared_text;
 // 走っている非同期タスクのスレッドの数（`shared_text` と評価コアが読む）
 #[path = "../../../src/live_tasks.rs"]
 pub mod live_tasks;
+// スレッドのスタックの残りと、深くつながった値を再帰せずにたどる仕組み（評価コアが使う・open_bugs.md #59 / #78）
+#[path = "../../../src/thread_stack.rs"]
+pub mod thread_stack;
 // 診断 `obj_census`（object_memory_plan.md 3-8）。`shared_text` と評価コアが数える。拡張では feature を立てないので何もしない
 #[path = "../../../src/obj_census.rs"]
 pub mod obj_census;
