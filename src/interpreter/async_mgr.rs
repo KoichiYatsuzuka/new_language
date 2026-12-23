@@ -2,7 +2,7 @@
 //
 // Each async task captures the caller's scope: mut variables are shared by Rc reference
 // (allowing mutation propagation), let variables are deep-cloned.  The task runs in a
-// dedicated OS thread via std::thread::spawn and sends its result back through an mpsc channel.  AsyncManagerData::try_schedule starts new
+// dedicated OS thread (`thread_stack::INTERP_STACK_SIZE` of stack) and sends its result back through an mpsc channel.  AsyncManagerData::try_schedule starts new
 // threads whenever a slot is free (up to num_thread), and poll_completed
 // harvests finished threads via try_recv.
 
@@ -14,6 +14,7 @@ use std::sync::{
 
 use crate::ast::Stmt;
 
+use crate::thread_stack::INTERP_STACK_SIZE;
 use super::{ClassValue, Interpreter, Value, Var};
 use crate::live_tasks::LiveTaskGuard;
 
@@ -241,7 +242,9 @@ impl AsyncManagerData {
             // 走っているタスクの数（`LIVE_TASKS`）は、スレッドを起こす**前**に増やす（起こした直後から `mut` の値を
             // 書き換えうる）。減らすのはスレッドの終わり（パニックでも減るようにガードで）。
             let live = LiveTaskGuard::enter();
-            let handle = std::thread::spawn(move || {
+            // スタックは本体のスレッドと同じ大きさ（既定の 2 MB だと、300 段の再帰でプロセスごと落ちた・open_bugs.md の #78）
+            let thread = std::thread::Builder::new().stack_size(INTERP_STACK_SIZE);
+            let spawned = thread.spawn(move || {
                 let _live = live;
                 // Rebind whole structs so the closure captures SendableBody/SendableEnv
                 // (both declared Send), not the inner Vec which is not Send (Rust 2021
@@ -251,6 +254,7 @@ impl AsyncManagerData {
                 let result = guard_task(move || run_task(body.0, env.0, abort));
                 let _ = tx.send(result);
             });
+            let handle = spawned.expect("failed to spawn a task thread");
 
             self.progress[task_idx] = AsyncStatus::Running;
             self.running.push(RunningSlot {
@@ -284,7 +288,7 @@ impl AsyncManagerData {
                     }
                     let value = result.value.unwrap_or(Value::None);
                     // 返した値のインスタンスをこのスレッドのクラスに付け替える（open_bugs.md #79）
-                    rehome_result(&value, &mut std::collections::HashSet::new());
+                    rehome_result(&value);
                     self.results[idx] = value;
                     // don't advance i — swap_remove put the last element here
                 }
@@ -543,72 +547,42 @@ pub(super) fn capture_env(interp: &Interpreter) -> TaskEnv {
 ///   値そのものは作り直さない（返した値の中の同じオブジェクトは同じオブジェクトのまま）。共有中の値（`mut` で渡したもの）はたどらない
 ///   （インスタンスのクラスは使うスレッドの表から引く）。付け替え先の無いクラス（このスレッドで定義していない）はそのまま。
 /// ⚠ 関数・クラスの値・束縛メソッドが持つコピーのクラスは付け替えない（作り直さないと替えられない・返す形はまれ）。
-fn rehome_result(v: &Value, seen: &mut std::collections::HashSet<usize>) {
-    match v {
-        Value::Instance(r) => {
-            if r.is_shared() || !seen.insert(r.addr()) {
-                return;
-            }
-            let held: Vec<Value> = {
-                let Ok(mut inst) = r.try_borrow_mut() else { return };
+fn rehome_result(result: &Value) {
+    let mut seen = std::collections::HashSet::new();
+    // 深くつながった値でもスタックを使わないように、残りを一覧で持つ（open_bugs.md の #59）
+    let mut rest = vec![result.clone()];
+    while let Some(v) = rest.pop() {
+        match v {
+            Value::Instance(r) if !r.is_shared() && seen.insert(r.addr()) => {
+                let Ok(mut inst) = r.try_borrow_mut() else { continue };
                 if let Some(own) = crate::interpreter::value::own_class(inst.class_desc().addr()) {
                     inst.rehome_class(&own);
                 }
-                inst.held_values().map(|e| e.to_value()).collect()
-            };
-            for h in &held {
-                rehome_result(h, seen);
+                rest.extend(inst.held_values().map(|e| e.to_value()));
             }
+            Value::List(r) if !r.is_shared() && seen.insert(r.addr()) => {
+                if let Ok(d) = r.try_borrow() {
+                    if !d.is_numeric() {
+                        rest.extend(d.iter().map(|e| e.to_value()));
+                    }
+                }
+            }
+            Value::Dict(r) if !r.is_shared() && seen.insert(r.addr()) => {
+                if let Ok(d) = r.try_borrow() {
+                    d.iter().for_each(|(k, v)| rest.extend([k.key.clone(), v.to_value()]));
+                }
+            }
+            Value::Set(r) if !r.is_shared() && seen.insert(r.addr()) => {
+                if let Ok(d) = r.try_borrow() {
+                    rest.extend(d.iter().cloned());
+                }
+            }
+            Value::Tuple(t) => rest.extend(t.all_values().iter().cloned()),
+            Value::FrozenSet(t) => rest.extend(t.iter().cloned()),
+            Value::ResultVal { inner, .. } => rest.push(*inner),
+            // もうたどった値・共有中の値と、中にインスタンスを持たない値、作り直さないと付け替えられない値（上の ⚠）
+            _ => {}
         }
-        Value::List(r) => {
-            if r.is_shared() || !seen.insert(r.addr()) {
-                return;
-            }
-            let items: Vec<Value> = match r.try_borrow() {
-                Ok(d) if !d.is_numeric() => d.iter().map(|e| e.to_value()).collect(),
-                _ => return,
-            };
-            for x in &items {
-                rehome_result(x, seen);
-            }
-        }
-        Value::Dict(r) => {
-            if r.is_shared() || !seen.insert(r.addr()) {
-                return;
-            }
-            let items: Vec<Value> = match r.try_borrow() {
-                Ok(d) => d.iter().flat_map(|(k, v)| [k.key.clone(), v.to_value()]).collect(),
-                Err(_) => return,
-            };
-            for x in &items {
-                rehome_result(x, seen);
-            }
-        }
-        Value::Set(r) => {
-            if r.is_shared() || !seen.insert(r.addr()) {
-                return;
-            }
-            let items: Vec<Value> = match r.try_borrow() {
-                Ok(d) => d.iter().cloned().collect(),
-                Err(_) => return,
-            };
-            for x in &items {
-                rehome_result(x, seen);
-            }
-        }
-        Value::Tuple(t) => {
-            for x in t.all_values().iter() {
-                rehome_result(x, seen);
-            }
-        }
-        Value::FrozenSet(t) => {
-            for x in t.iter() {
-                rehome_result(x, seen);
-            }
-        }
-        Value::ResultVal { inner, .. } => rehome_result(inner, seen),
-        // 中にインスタンスを持たない値と、作り直さないと付け替えられない値（上の ⚠）
-        _ => {}
     }
 }
 

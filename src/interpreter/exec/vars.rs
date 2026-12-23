@@ -125,7 +125,13 @@ impl Interpreter {
         // 1 割がここだった・speed_plan.md 2-33）
         let any = |v: &Value| match v {
             Value::PyObject(_) => true,
-            Value::List(_) | Value::Set(_) | Value::FrozenSet(_) | Value::Tuple(_) | Value::Dict(_) => Self::contains_python_object(v),
+            Value::List(_) | Value::Set(_) | Value::FrozenSet(_) | Value::Tuple(_) | Value::Dict(_) => {
+                if crate::thread_stack::nearly_full() {
+                    Self::contains_python_object_flat(v)
+                } else {
+                    Self::contains_python_object(v)
+                }
+            }
             _ => false,
         };
         match value {
@@ -137,6 +143,25 @@ impl Interpreter {
             Value::Dict(d) => d.borrow().iter().any(|(k, v)| any(&k.key) || any(&v)),
             _ => false,
         }
+    }
+
+    /// [`Self::contains_python_object`] の、再帰しない版（深くつながった値・open_bugs.md の #59）。
+    #[cold]
+    #[inline(never)]
+    fn contains_python_object_flat(value: &Value) -> bool {
+        let mut rest = vec![value.clone()];
+        while let Some(v) = rest.pop() {
+            match v {
+                Value::PyObject(_) => return true,
+                Value::List(items) => rest.extend(items.borrow().iter().map(|v| v.to_value())),
+                Value::Set(items) => rest.extend(items.borrow().iter().cloned()),
+                Value::FrozenSet(items) => rest.extend(items.iter().cloned()),
+                Value::Tuple(t) => rest.extend(t.all_values().iter().cloned()),
+                Value::Dict(d) => d.borrow().iter().for_each(|(k, v)| rest.extend([k.key.clone(), v.to_value()])),
+                _ => {}
+            }
+        }
+        false
     }
 
     /// 今のスコープで `name` を宣言するとエラーになるなら、その文言（`already declared` の**唯一の判定**）。

@@ -1,0 +1,63 @@
+# 非同期タスクのスタック（open_bugs.md の #59 / #78）: 深くつながった値を送る・返すことと、タスクの中の深い再帰。
+# タスクのスレッドだけスタックが小さく（2 MB）、300 段の再帰でプロセスごと落ちていた。
+
+from ..lib.check import check_eq
+
+class Node:
+    mut v: int
+    mut next: Option[Node]
+
+fn build(let n: int) -> Node:
+    mut head = Node(0, None)
+    for i in range(1, n):
+        head = Node(i, head)
+    return head
+
+fn length(let h: Node) -> int:
+    mut count = 0
+    mut cur: Option[Node] = h
+    while cur is not None:
+        count += 1
+        cur = cur.next
+    return count
+
+fn depth(let n: int) -> int:
+    if n == 0:
+        return 0
+    return depth(n - 1) + 1
+
+fn try_depth(let n: int) -> str:
+    try:
+        return str(depth(n))
+    except RecursionError as e:
+        return "RecursionError"
+
+# 送る（let はコピー・mut は共有）・返す
+let sent = build(200000)
+mut shared = build(200000)
+mut values = AsyncManager()
+values <- async->int:
+    block_return length(sent)
+values <- async->int:
+    shared.v = 5
+    block_return length(shared)
+values <- async->Node:
+    block_return build(200000)
+values.wait_for_finish()
+check_eq(values.error_list, [None, None, None], "エラー")
+check_eq((values.results[0], values.results[1], shared.v), (200000, 200000, 5), "送った値の長さ")
+let back: Any = values.results[2]
+if back is Node:
+    check_eq(length(back), 200000, "返した値の長さ")
+else:
+    raise ValueError("the task returned another type")
+
+# タスクの中の再帰の限りは、タスクの外と同じ
+let depths = [100, 300, 900, 5000]
+mut calls = AsyncManager()
+for n in depths:
+    calls <- async->str:
+        block_return try_depth(n)
+calls.wait_for_finish()
+check_eq(calls.results, ["100", "300", "900", "RecursionError"], "タスクの中の再帰")
+check_eq([try_depth(n) for n in depths], ["100", "300", "900", "RecursionError"], "タスクの外の再帰")

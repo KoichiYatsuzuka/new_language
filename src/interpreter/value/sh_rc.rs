@@ -19,6 +19,7 @@ use std::ptr::NonNull;
 
 use super::class_ptr::ClassPtr;
 use super::inst_ref::mgmt;
+use crate::thread_stack;
 
 /// ブロックの配列。⚠ この型への参照は作らない（バイト 0〜7 を覆う参照が、ほかのスレッドの原子的な書き込みと重なる）。
 #[repr(C)]
@@ -32,7 +33,7 @@ struct ShBlock<T> {
 }
 
 /// 中身の型ごとの組み込みの型記述子（D-13）と、共有中のフラグをたどる走査（D-2）。
-pub trait ShKind {
+pub trait ShKind: 'static {
     /// 組み込みの型記述子（プロセスで 1 つ）。
     fn desc() -> ClassPtr;
     /// 中の値すべてに共有中のフラグを立てる（`super::share_mark`）。フラグを新しく立てたときに 1 回だけ呼ぶ。
@@ -40,6 +41,8 @@ pub trait ShKind {
     /// 共有中の値の最後の参照を捨てるとき、中身を捨てずに残すか（2-10 の ⅳ）。中身がフラグを持てない参照（ほかの所と共有する
     /// AST の `Rc` など）を持つ型だけ真にする（ほかのスレッドで捨てると、その参照カウントが競合する）。
     const KEEP_WHEN_SHARED: bool = false;
+    /// 中にいくらでも深く値を持てるか（タプル・frozenset）。真なら、捨てるときにスタックの残りを見る（open_bugs.md の #59）。
+    const NESTS: bool = false;
 }
 
 /// 不変の値 `T` への参照（共有）。`Value::Tuple` / `Value::FrozenSet` / `Value::Bytes` / `Value::Slice` の中身。
@@ -128,6 +131,15 @@ impl<T: ShKind> ShRc<T> {
         self.block.as_ptr() as usize
     }
 
+    /// 中身を `data` に置き換える（中身が空のコピーを先に作り、後で入れる・`copy_flat`）。
+    ///
+    /// # Safety
+    /// 作ってからまだ誰も中身を読んでいないこと（`Deref` の参照が生きていないこと）。
+    pub(super) unsafe fn fill(&self, data: T) {
+        // SAFETY: 呼ぶ側の約束（中身への参照は無い）。ブロックは生きている
+        unsafe { *self.data_ptr() = data }
+    }
+
     /// 参照カウント。
     #[inline]
     #[allow(dead_code)]
@@ -157,6 +169,33 @@ impl<T: ShKind> ShRc<T> {
     /// `self` が最後の参照であること。
     #[inline]
     unsafe fn free(&mut self) {
+        // 深くつながった値は再帰せずに捨てる（open_bugs.md の #59・定数なので、中に値を持たない型では消える）
+        if T::NESTS && thread_stack::nearly_full() {
+            // SAFETY: 最後の参照を渡す（`self` はこの後使われない）
+            return unsafe { Self::free_flat(self.block) };
+        }
+        // SAFETY: 呼ぶ側の約束
+        unsafe { self.free_now() }
+    }
+
+    /// 最後の参照 `block` を、再帰せずに捨てる。⚠ `free` に書くと、普通の解放が遅くなる（退避するレジスタが増える）。
+    ///
+    /// # Safety
+    /// [`Self::free`] と同じ。
+    #[cold]
+    #[inline(never)]
+    unsafe fn free_flat(block: NonNull<ShBlock<T>>) {
+        let mut last = std::mem::ManuallyDrop::new(ShRc { block, _not_send: PhantomData });
+        // SAFETY: 呼ぶ側の約束（最後の参照）
+        thread_stack::flat(move || unsafe { last.free_now() });
+    }
+
+    /// [`Self::free`] の本体（スタックの残りを見ない）。
+    ///
+    /// # Safety
+    /// [`Self::free`] と同じ。
+    #[inline(always)]
+    unsafe fn free_now(&mut self) {
         // 中身を残す型（`ShKind::KEEP_WHEN_SHARED`）は、共有中なら捨てない（定数なので、ほかの型では消える）
         if T::KEEP_WHEN_SHARED && mgmt::load(self.word_ptr()) & mgmt::SHARED != 0 {
             return;

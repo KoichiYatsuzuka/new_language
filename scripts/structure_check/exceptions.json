@@ -37,8 +37,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`HOOK_CAST`）"
   },
   "src/interpreter/value/instance.rs": {
-   "max": 1945,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
+   "max": 1988,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +43: open_bugs.md の #59（中身が空のコピーと、後から入れる処理）"
   },
   "src/partial_compiler/llvm_codegen/context.rs": {
    "max": 3148,
@@ -303,12 +303,12 @@
    "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。2026-12-23 に +55: open_bugs.md の #6（書き換える変数を生成へ渡すフラグ）。2026-12-23 に +57: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。2026-12-23 に +6: open_bugs.md の #22（float の `/` の 0 の確かめ）。float のべき乗のエラーの確かめ（open_bugs.md #68・2026-12-23・+32 行）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "InstanceData": {
-   "max": 903,
-   "reason": "フェーズ 7: full_compile が触る範囲"
+   "max": 946,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +43: open_bugs.md の #59（中身が空のコピーと、後から入れる処理）"
   },
   "Interpreter": {
-   "max": 21750,
-   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +12: open_bugs.md の #6・#13。2026-12-23 に +98: open_bugs.md の #7（`list` のメソッド）。2026-12-23 に +18: open_bugs.md の #71（名前で引いたクラスの確かめ）。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+53 行）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 21847,
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +12: open_bugs.md の #6・#13。2026-12-23 に +98: open_bugs.md の #7（`list` のメソッド）。2026-12-23 に +18: open_bugs.md の #71（名前で引いたクラスの確かめ）。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+53 行）。2026-12-23 に +97: open_bugs.md の #59（深くつながった値を再帰せずにたどる）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "Lower": {
    "max": 937,
@@ -339,8 +339,8 @@
    "reason": "依存型: 記号の表 1 つ。整数の記号（terms.rs）と値の番号（codes.rs）が、同じ表の記号を互いに使う。要素の中の長さで増えた分を含む。関数の答えの記号（フェーズ 9）で増えた分を含む"
   },
   "TypeChecker": {
-   "max": 13217,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）。2026-12-23 に +108: open_bugs.md の #21（`__init__` の代入の確かめ・`field_init.rs`）・#7（`list` のメソッドの引数）。組の要素ごとの照合（open_bugs.md #76）で +6。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+168 行）"
+   "max": 13221,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）。2026-12-23 に +108: open_bugs.md の #21（`__init__` の代入の確かめ・`field_init.rs`）・#7（`list` のメソッドの引数）。組の要素ごとの照合（open_bugs.md #76）で +6。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+168 行）。2026-12-23 に +4: open_bugs.md の #77（Union の要素のキャスト）"
   }
  },
  "cycle": {
@@ -354,6 +354,6 @@
  },
  "refs": {
   "dirs": 930,
-  "interpreter": 839
+  "interpreter": 834
  }
 }

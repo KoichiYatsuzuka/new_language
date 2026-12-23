@@ -29,6 +29,7 @@ use std::marker::PhantomData;
 use std::ptr::NonNull;
 
 use super::InstanceData;
+use crate::thread_stack;
 
 /// 管理用の 8 バイトの bit と、この 8 バイトを増減する手続き（D-1・D-2・インスタンス・`list` / `dict` で共通）。
 ///
@@ -457,6 +458,34 @@ impl InstRef {
     #[cold]
     #[inline(never)]
     unsafe fn free(&mut self) {
+        // 深くつながった値は再帰せずに捨てる（open_bugs.md の #59）。スロットを持たないインスタンスは中に何も持たない
+        // SAFETY: 最後の参照なので、プレフィックスは生きている
+        if thread_stack::nearly_full() && unsafe { (*self.prefix()).slots() } > 0 {
+            // SAFETY: 最後の参照を渡す（`self` はこの後使われない）
+            return unsafe { Self::free_flat(self.block) };
+        }
+        // SAFETY: 呼ぶ側の約束
+        unsafe { self.free_now() }
+    }
+
+    /// 最後の参照 `block` を、再帰せずに捨てる。⚠ `free` に書くと、普通の解放が遅くなる（退避するレジスタが増える）。
+    ///
+    /// # Safety
+    /// [`Self::free`] と同じ。
+    #[cold]
+    #[inline(never)]
+    unsafe fn free_flat(block: NonNull<u64>) {
+        let mut last = std::mem::ManuallyDrop::new(InstRef { block, _not_send: PhantomData });
+        // SAFETY: 呼ぶ側の約束（最後の参照）
+        thread_stack::flat(move || unsafe { last.free_now() });
+    }
+
+    /// [`Self::free`] の本体（スタックの残りを見ない）。
+    ///
+    /// # Safety
+    /// [`Self::free`] と同じ。
+    #[inline(always)]
+    unsafe fn free_now(&mut self) {
         debug_assert_eq!(self.word() & (mgmt::WRITE | mgmt::READ_MASK), 0, "an instance freed while borrowed");
         let prefix = self.prefix();
         // SAFETY: 最後の参照。プレフィックスは `alloc` が書いた `InstanceData`、確保は同じ大きさで返す

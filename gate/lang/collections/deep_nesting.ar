@@ -1,0 +1,94 @@
+# 深くつながった値のコピー・格納・フリーズ・解放（open_bugs.md の #59）。中の値を再帰でたどるので、10 万段を超えるとスタックを使い切って
+# プロセスごと落ちていた。リストの表示だけは、CPython と同じく RecursionError になる。
+
+from ...lib.check import check, check_eq
+
+class Node:
+    mut v: int
+    mut next: Option[Node]
+
+class Holder:
+    mut head: Option[Node]
+
+const DEPTH: int = 250000
+
+fn build(let n: int) -> Node:
+    mut head = Node(0, None)
+    for i in range(1, n):
+        head = Node(i, head)
+    return head
+
+# 節の数と、番号の合計
+fn walk(let h: Node) -> tuple[int, int]:
+    mut count = 0
+    mut total = 0
+    mut cur: Option[Node] = h
+    while cur is not None:
+        count += 1
+        total += cur.v
+        cur = cur.next
+    return (count, total)
+
+fn nest(let n: int) -> list[Any]:
+    mut xs: list[Any] = [0]
+    for i in range(n):
+        xs = [xs]
+    return xs
+
+fn pairs(let n: int) -> Any:
+    mut t: Any = (0,)
+    for i in range(n):
+        t = (t, i)
+    return t
+
+let whole: tuple[int, int] = (DEPTH, DEPTH * (DEPTH - 1) // 2)
+
+# 連結リスト: let / mut / copy() のコピーと、格納・仮引数
+mut h = build(DEPTH)
+let c = h
+mut m = c
+m.v = -1
+mut copied = h.copy()
+copied.v = -2
+mut holder = Holder(h)
+mut held: list[Node] = []
+held.append(h)
+check_eq(walk(c), whole, "let のコピー")
+check_eq((walk(m)[0], m.v), (DEPTH, -1), "mut のコピー")
+check_eq((walk(copied)[0], copied.v), (DEPTH, -2), "copy()")
+check_eq(walk(held[0]), whole, "リストへの格納")
+check(holder.head is not None, "フィールドへの格納")
+check_eq(walk(h), whole, "元はそのまま")
+
+# フリーズと、フリーズを解いたコピー
+freeze h
+mut thawed = h
+thawed.v = 7
+check_eq((walk(thawed)[0], thawed.v, h.v), (DEPTH, 7, DEPTH - 1), "フリーズを解いたコピー")
+
+# リストとタプルの入れ子
+mut xs = nest(DEPTH)
+let ys = xs
+xs.append(1)
+check_eq((len(xs), len(ys)), (2, 1), "入れ子のリスト")
+let ts = (pairs(DEPTH), ys)
+check_eq((len(ts), ts[0][1]), (2, DEPTH - 1), "入れ子のタプル")
+
+# 表示は CPython と同じエラー（再帰の深さの限りは CPython より大きい）
+fn message_of(let v: Any) -> str:
+    try:
+        return str(len(str(v)))
+    except RecursionError as e:
+        return str(e)
+check_eq(message_of(ys), "maximum recursion depth exceeded while getting the repr of an object", "深いリストの表示")
+check_eq(message_of(ts), "maximum recursion depth exceeded while getting the repr of an object", "深いタプルの表示")
+check_eq(str(nest(500)), "[" * 501 + "0" + "]" * 501, "浅いリストの表示")
+
+# 解放（100 万段）
+fn drop_big(let n: int) -> int:
+    mut big = build(n)
+    big = Node(1, None)
+    mut deep = nest(n)
+    deep = [1]
+    return big.v + len(deep)
+check_eq(drop_big(1000000), 2, "解放")

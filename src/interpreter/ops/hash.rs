@@ -709,7 +709,7 @@ impl Interpreter {
         d.get_with(hash, |stored| Self::values_eq_pure(key, stored))
     }
 
-    /// 既存の辞書を、キーと値に `f` を掛けながら複製する。
+    /// 既存の辞書を、キーに `key`・値に `item` を掛けながら複製する。
     ///
     /// ⚠⚠ **ハッシュは取り直す。** `Value::deep_clone` は関数・ジェネレータ等の `Rc` を
     /// 作り直すので、**ポインタでハッシュしている値はハッシュが変わる**。保存済みハッシュを
@@ -717,13 +717,14 @@ impl Interpreter {
     /// ⚠ `__hash__` を持つインスタンスがキーのときだけは取り直せない（純粋な経路では
     /// 呼べない）ので、保存済みハッシュを引き継ぐ。`__hash__` はフィールドから計算する
     /// ユーザーコードで、複製は構造を保つので実用上は同じ値になる。
-    pub(crate) fn dict_copy_with(src: &DictData, mut f: impl FnMut(Value) -> Value) -> DictData {
+    /// ⚠ キーのコピーは、中身まで作り終えてからハッシュを取る（深い値のコピーは中身を後で入れる・`copy_flat`）。
+    pub(crate) fn dict_copy_with(src: &DictData, mut key: impl FnMut(&Value) -> Value, item: impl Fn(&Value) -> Value) -> DictData {
         // 値の配列の種類を保つ（2-4 の ③）
         let mut out = DictData::empty_like(src);
         for (hk, v) in src.iter() {
-            let new_key = f(hk.key.clone());
+            let new_key = crate::thread_stack::finished(|| key(&hk.key));
             let hash = Self::default_hash(&new_key).unwrap_or(hk.hash);
-            out.push_prehashed(hash, new_key, f(v.to_value()));
+            out.push_prehashed(hash, new_key, item(&v));
         }
         out
     }

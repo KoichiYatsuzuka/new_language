@@ -1,6 +1,8 @@
 // functions/deepcopy.rs — 値のディープコピー: deep_copy_value / deep_copy_unfrozen。
 
-use crate::interpreter::{InstRef, ShRc};
+use crate::thread_stack;
+use crate::interpreter::value::{copy_flat, CopyRules};
+use crate::interpreter::{copy_stats, InstRef, ShRc};
 use {
     crate::interpreter::{
         InstanceData,
@@ -33,7 +35,7 @@ impl Interpreter {
     pub(crate) fn store_copy(val: Value) -> Value {
         let mut has_frozen = false;
         let unshared = Self::walk_unshared::<false>(&val, 1, &mut false, &mut has_frozen);
-        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &val, unshared);
+        copy_stats::record(copy_stats::CopyKind::Store, &val, unshared);
         if unshared {
             // 誰とも共有していない凍らせた値（`let` のローカルを返した関数の結果など）はその場で解く。
             // ⚠ 外す経路は cold の別関数に出す（ここに書くと、フラグの無い値の格納まで 5〜14% 遅くなった・#73 の測定）
@@ -79,7 +81,7 @@ impl Interpreter {
         let mut has_frozen = false;
         let exempt = old_count.map(|_| (old, 2 + old_held));
         if Self::walk_unshared_except(new, 1 + new_held, exempt, &mut has_frozen) {
-            crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Bind, new, true);
+            copy_stats::record(copy_stats::CopyKind::Bind, new, true);
             if has_frozen {
                 Self::unfreeze_stored(new);
             }
@@ -119,6 +121,10 @@ impl Interpreter {
     /// [`Self::walk_unshared`]（`NO_PYTHON` は偽）に、たどらない値 `exempt`（値・許す参照カウント）を足したもの（[`Self::reassign_keeps`] の (b)）。
     /// `exempt` に出会ったら、参照カウントが許す数以下なら中をたどらずに真、超えれば偽。
     fn walk_unshared_except(val: &Value, outer: usize, exempt: Option<(&Value, usize)>, has_frozen: &mut bool) -> bool {
+        // 深くつながった値は「共有している」とみなす（[`Self::is_unshared`] と同じ・open_bugs.md の #59）
+        if thread_stack::nearly_full() {
+            return false;
+        }
         if let Some((ex, max)) = exempt {
             if Self::same_heap_value(val, ex) {
                 return Self::heap_count(val).is_some_and(|c| c <= max);
@@ -157,7 +163,7 @@ impl Interpreter {
     /// `let` のままなので、中身も元と同じく書けない・open_bugs.md #73 で格納だけフラグを外した）。共有していない値は写さない。
     pub(crate) fn capture_copy(val: Value) -> Value {
         let unshared = Self::is_unshared(&val, 1);
-        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &val, unshared);
+        copy_stats::record(copy_stats::CopyKind::Store, &val, unshared);
         if unshared {
             val
         } else {
@@ -184,7 +190,7 @@ impl Interpreter {
                 Value::Instance(InstRef::new(InstanceData::copy_mapped(&inst, inst.class().clone(), Self::deep_copy_elem)))
             }
             Value::Dict(d) => {
-                let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_value);
+                let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_elem, Self::deep_copy_elem);
                 Value::Dict(crate::interpreter::DictRef::new(new_dict))
             }
             // 配列の種類を保つ（数の配列は数を写すだけ・2-4 の ②）
@@ -229,9 +235,23 @@ impl Interpreter {
     }
 
     /// 容器の要素の [`Self::deep_copy_value`]。数・文字列はその場で写す（要素ごとに関数を呼ばない・speed_plan.md 3-3）。
+    /// スタックの残りが少なければ、再帰せずに写す（`copy_flat`・open_bugs.md の #59）。
     #[inline]
     fn deep_copy_elem(v: &Value) -> Value {
-        if Self::is_plain_scalar(v) { v.clone() } else { Self::deep_copy_value(v.clone()) }
+        static RULES: CopyRules = CopyRules {
+            child: Interpreter::deep_copy_elem,
+            whole: |v| Interpreter::deep_copy_value(v.clone()),
+            shares: Interpreter::shares_instance,
+            class: |inst| inst.class().clone(),
+            unfreeze: false,
+        };
+        if Self::is_plain_scalar(v) {
+            v.clone()
+        } else if thread_stack::nearly_full() {
+            copy_flat(v, &RULES)
+        } else {
+            Self::deep_copy_value(v.clone())
+        }
     }
 
     /// コピーも束縛の検査も要らない値か: 数値・真偽値・`None`・文字列（copy_alloc_speed_plan.md 7-10）。どれも
@@ -245,7 +265,8 @@ impl Interpreter {
     /// `val` を（入れ子の値も含めて）誰とも共有していないか（12-1・D-13）。いちばん外の参照は `outer` 個まで、
     /// 入れ子の値は 1 個（容れ物の中の 1 つ）まで。[`Self::deep_copy_value`] が新しく作り直すもの（インスタンス・
     /// 辞書〔キーと値〕・リスト・集合・frozenset・タプル）だけを数え、作り直さずに共有するもの（数値・文字列・関数など）は見ない。
-    /// ⚠ 借りられない値（`RefCell` が書き込み中）は「共有している」とみなす。
+    /// ⚠ 借りられない値（`RefCell` が書き込み中）と、スタックの残りが少なくなるまで深い値（open_bugs.md の #59）は「共有している」と
+    ///   みなす（写すだけで、結果は同じ）。
     pub(crate) fn is_unshared(val: &Value, outer: usize) -> bool {
         Self::walk_unshared::<false>(val, outer, &mut false, &mut false)
     }
@@ -267,7 +288,9 @@ impl Interpreter {
         let mut elem = |v: &Value| match v {
             v if Self::is_plain_scalar(v) => true,
             Value::Instance(_) | Value::List(_) | Value::Set(_) | Value::FrozenSet(_) | Value::Tuple(_) | Value::Dict(_)
-            | Value::FrozenList { .. } => Self::walk_unshared::<NO_PYTHON>(v, 1, has_instance, has_frozen),
+            | Value::FrozenList { .. } => {
+                !thread_stack::nearly_full() && Self::walk_unshared::<NO_PYTHON>(v, 1, has_instance, has_frozen)
+            }
             Value::PyObject(_) => !NO_PYTHON,
             _ => true,
         };
@@ -280,7 +303,8 @@ impl Interpreter {
                             *has_frozen = true;
                         }
                         inst.held_values().all(|v| {
-                            Self::is_plain_scalar(&v) || Self::walk_unshared::<false>(&v, 1, &mut false, has_frozen)
+                            Self::is_plain_scalar(&v)
+                                || (!thread_stack::nearly_full() && Self::walk_unshared::<false>(&v, 1, &mut false, has_frozen))
                         })
                     })
             }
@@ -308,7 +332,7 @@ impl Interpreter {
 
     /// `list` / `dict` の `copy()`: 数えて（`copy_stats`）写す。
     pub(crate) fn explicit_copy(val: Value) -> Value {
-        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Explicit, &val, false);
+        copy_stats::record(copy_stats::CopyKind::Explicit, &val, false);
         Self::deep_copy_unfrozen(val)
     }
 
@@ -336,7 +360,7 @@ impl Interpreter {
                 Value::Instance(InstRef::new(new_inst))
             }
             Value::Dict(d) => {
-                let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_unfrozen);
+                let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_unfrozen_elem, Self::deep_copy_unfrozen_elem);
                 Value::Dict(crate::interpreter::DictRef::new(new_dict))
             }
             Value::List(items) => {
@@ -365,7 +389,20 @@ impl Interpreter {
     /// のコピーが通る・open_bugs.md #51）。
     #[inline]
     fn deep_copy_unfrozen_elem(v: &Value) -> Value {
-        if Self::is_plain_scalar(v) { v.clone() } else { Self::deep_copy_unfrozen(v.clone()) }
+        static RULES: CopyRules = CopyRules {
+            child: Interpreter::deep_copy_unfrozen_elem,
+            whole: |v| Interpreter::deep_copy_unfrozen(v.clone()),
+            shares: Interpreter::shares_instance,
+            class: |inst| inst.class().clone(),
+            unfreeze: true,
+        };
+        if Self::is_plain_scalar(v) {
+            v.clone()
+        } else if thread_stack::nearly_full() {
+            copy_flat(v, &RULES)
+        } else {
+            Self::deep_copy_unfrozen(v.clone())
+        }
     }
 
     /// 2 つの値が同じ実体（同じ `Rc`）か。[`Self::deep_copy_value`] が作り直す種類（インスタンス・リスト・集合・辞書・
@@ -403,34 +440,52 @@ impl Interpreter {
                 let Ok(mut inst) = rc.try_borrow_mut() else { return };
                 inst.unfreeze_fields();
                 for v in inst.held_values() {
-                    Self::unfreeze_in_place(&v);
+                    Self::unfreeze_child(&v);
                 }
             }
             Value::List(rc) => {
                 // 数の配列（2-4 の ②）は中に凍らせたものを持たない
                 if let Ok(xs) = rc.try_borrow() {
                     if !xs.is_numeric() {
-                        xs.iter().for_each(|v| Self::unfreeze_in_place(&v));
+                        xs.iter().for_each(|v| Self::unfreeze_child(&v));
                     }
                 }
             }
             Value::Set(rc) => {
                 if let Ok(xs) = rc.try_borrow() {
-                    xs.iter().for_each(|v| Self::unfreeze_in_place(&v));
+                    xs.iter().for_each(|v| Self::unfreeze_child(&v));
                 }
             }
             Value::Dict(rc) => {
                 if let Ok(d) = rc.try_borrow() {
                     d.iter().for_each(|(k, v)| {
-                        Self::unfreeze_in_place(&k.key);
-                        Self::unfreeze_in_place(&v);
+                        Self::unfreeze_child(&k.key);
+                        Self::unfreeze_child(&v);
                     });
                 }
             }
-            Value::Tuple(t) => t.all_values().iter().for_each(Self::unfreeze_in_place),
-            Value::FrozenSet(items) => items.iter().for_each(Self::unfreeze_in_place),
+            Value::Tuple(t) => t.all_values().iter().for_each(Self::unfreeze_child),
+            Value::FrozenSet(items) => items.iter().for_each(Self::unfreeze_child),
             _ => {}
         }
+    }
+
+    /// [`Self::unfreeze_in_place`] の、中の値 1 つ。スタックの残りが少なければ再帰せずにたどる（open_bugs.md の #59）。
+    fn unfreeze_child(val: &Value) {
+        if Self::is_plain_scalar(val) {
+            return;
+        }
+        if thread_stack::nearly_full() {
+            Self::unfreeze_flat(val.clone());
+        } else {
+            Self::unfreeze_in_place(val);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unfreeze_flat(val: Value) {
+        thread_stack::flat(move || Self::unfreeze_in_place(&val));
     }
 
     /// `v` が凍らせたインスタンスか（いちばん外の値のフラグだけを見る）。

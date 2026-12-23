@@ -6,6 +6,7 @@ use {
     crate::interpreter::async_mgr,
 };
 use super::*;
+use crate::thread_stack;
 use crate::shared_text::SharedText;
 
 
@@ -300,7 +301,7 @@ fn deep_clone_group(g: &Rc<super::FnGroup>) -> Rc<super::FnGroup> {
         .members
         .iter()
         .map(|m| match m {
-            M::Fn(f) => M::Fn(Rc::new(copy_fn_value(f, false, Value::deep_clone))),
+            M::Fn(f) => M::Fn(Rc::new(copy_fn_value(f, false, Value::deep_clone_child))),
             M::Gen(f) => M::Gen(Rc::new(f.thread_copy())),
         })
         .collect();
@@ -476,6 +477,18 @@ impl Value {
         Value::Bytes(b.into())
     }
 
+    /// [`Self::deep_clone`] の、中の値 1 つのコピー。スタックの残りが少なければ、再帰せずに写す（open_bugs.md の #59）。
+    fn deep_clone_child(&self) -> Value {
+        static RULES: CopyRules = CopyRules {
+            child: Value::deep_clone_child,
+            whole: Value::deep_clone,
+            shares: |_| false,
+            class: |inst| inst.class().deep_clone_rc(),
+            unfreeze: false,
+        };
+        if thread_stack::nearly_full() { copy_flat(self, &RULES) } else { self.deep_clone() }
+    }
+
     /// Create a fully independent deep copy with no shared Rc pointers.
     /// Used before sending values across thread boundaries for async tasks.
     pub fn deep_clone(&self) -> Value {
@@ -493,7 +506,7 @@ impl Value {
             Value::Undefined => Value::Undefined,
             Value::List(rc) => {
                 // 配列の種類を保つ（数の配列は数を写すだけ・2-4 の ②）
-                let v = rc.borrow().map_copy(|x| x.deep_clone());
+                let v = rc.borrow().map_copy(|x| x.deep_clone_child());
                 Value::List(crate::interpreter::ListRef::from_data(v))
             }
             Value::FrozenList { state, layout } => {
@@ -513,21 +526,22 @@ impl Value {
                 }
             }
             Value::Set(rc) => {
-                let v = rc.borrow().iter().map(|x| x.deep_clone()).collect();
+                let v = rc.borrow().iter().map(Value::deep_clone_child).collect();
                 Value::Set(SetRef::new(v))
             }
-            Value::FrozenSet(items) => Value::FrozenSet(ShRc::new(items.iter().map(|x| x.deep_clone()).collect())),
+            Value::FrozenSet(items) => Value::FrozenSet(ShRc::new(items.iter().map(Value::deep_clone_child).collect())),
             Value::Dict(rc) => {
                 // ⚠ `deep_clone` は関数等の `Rc` を作り直すので**ハッシュを取り直す**必要が
                 //    ある（`dict_copy_with` の doc を参照）。
                 let d = crate::interpreter::Interpreter::dict_copy_with(
                     &rc.borrow(),
-                    |v| v.deep_clone(),
+                    Value::deep_clone_child,
+                    Value::deep_clone_child,
                 );
                 Value::Dict(crate::interpreter::DictRef::new(d))
             }
             Value::Tuple(rc) => {
-                let vals = rc.all_values().iter().map(|x| x.deep_clone()).collect();
+                let vals = rc.all_values().iter().map(Value::deep_clone_child).collect();
                 Value::Tuple(ShRc::new(TupleData::new(vals)))
             }
             Value::Slice(s) => Value::Slice(ShRc::new(SliceValue {
@@ -539,16 +553,16 @@ impl Value {
                 let b = rc.borrow();
                 // raw ブロックは POD なので写すだけ（クラスの型記述子・flags・raw フィールドすべて保持。写したクラスも同じ型記述子）
                 // クラスは型記述子ごとに 1 回だけ写す（同じディープコピーのセッションの中では同じコピー・open_bugs.md #81）
-                Value::Instance(InstRef::new(InstanceData::copy_mapped(&b, b.class().deep_clone_rc(), |v| v.deep_clone())))
+                Value::Instance(InstRef::new(InstanceData::copy_mapped(&b, b.class().deep_clone_rc(), Value::deep_clone_child)))
             }
             // ⚠ **`Rc` を clone してはいけない**（#45 / #15）。中身を複製して独立した `Rc` を作る（`copy_fn_value`）。
             // 束縛メソッド（タスク 1-8）はレシーバもメソッドの実体も複製する。
-            Value::Function(f) => Value::Function(PtRef::new(Rc::new(copy_fn_value(f, false, Value::deep_clone)))),
+            Value::Function(f) => Value::Function(PtRef::new(Rc::new(copy_fn_value(f, false, Value::deep_clone_child)))),
             Value::OverloadedFn(fns) => Value::OverloadedFn(PtRef::new(Rc::new(fns.thread_copy()))),
             Value::GeneratorFn(f) => Value::GeneratorFn(PtRef::new(Rc::new(f.thread_copy()))),
             Value::Generator(rc) => {
                 let b = rc.borrow();
-                let vals = b.values.iter().map(|v| v.deep_clone()).collect();
+                let vals = b.values.iter().map(Value::deep_clone_child).collect();
                 // ⚠⚠ **中断中の本体は複製できない**（bug_fix.md B13）。実行中のフレームには
                 //    意味のある複製が無い（CPython も generator の deepcopy を拒否する）。
                 //    `deep_clone` はエラーを返せないので**フラグだけ付けて最初の取り出しで落とす**。
@@ -576,7 +590,7 @@ impl Value {
                 let members = rc
                     .members
                     .iter()
-                    .map(|(k, v)| (k.clone(), v.deep_clone()))
+                    .map(|(k, v)| (k.clone(), v.deep_clone_child()))
                     .collect();
                 Value::Namespace(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
                     name: rc.name.clone(),
@@ -614,7 +628,7 @@ impl Value {
             })),
             Value::ResultVal { ok, inner } => Value::ResultVal {
                 ok: *ok,
-                inner: Box::new(inner.deep_clone()),
+                inner: Box::new(inner.deep_clone_child()),
             },
             // ⚠⚠ ここから下は 7-19 で `other => other.clone()` を外して並べた（`Value` に種類を足したら、ここで
             //   送り方を決めさせる）。以前は下の `Rc` を持つ種類が `Rc` を共有したままワーカーへ送られていた。

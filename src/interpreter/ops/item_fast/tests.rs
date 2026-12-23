@@ -234,7 +234,7 @@ fn simple_keys_are_found_strictly_in_dicts_of_every_size() {
                 let simple = matches!(k, Value::Int(_) | Value::Str(_));
                 assert_eq!(got, simple.then_some((i < n).then_some(i)), "{k:?} of {n} (+{extra})");
             }
-            let copy = Rc::new(RefCell::new(Interpreter::dict_copy_with(&d.borrow(), |v| v)));
+            let copy = Rc::new(RefCell::new(Interpreter::dict_copy_with(&d.borrow(), Value::clone, Value::clone)));
             assert!(all[..n].iter().all(|k| copy.borrow().find_simple(KeyRef::of(k)) != Some(None)));
         }
         // 先頭を取り除くと、残りの位置がずれる

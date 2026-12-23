@@ -26,6 +26,7 @@ use std::sync::OnceLock;
 use super::class_ptr::ClassPtr;
 use super::inst_ref::{mgmt, wait_shared};
 use super::{DictData, ListData};
+use crate::thread_stack;
 
 /// ブロックの配列（D-5）。⚠ この型への参照は作らない（バイト 0〜7 を覆う参照が借用のフラグの書き換えと重なる）。ポインタからスロットのポインタを求めて使う。
 #[repr(C)]
@@ -125,7 +126,7 @@ pub(crate) mod set_block {
 }
 
 /// 中身の型ごとの組み込みの型記述子（D-13）と、共有中のフラグをたどる走査（D-2・2-7）。
-pub trait CollKind {
+pub trait CollKind: 'static {
     /// 診断 `obj_census` で数える種類（object_memory_plan.md 3-8）。`list` / `dict` / `set` だけ数え、ほかは `None`。
     const CENSUS: Option<crate::obj_census::ObjKind> = None;
     /// 組み込みの型記述子（プロセスで 1 つ）。
@@ -293,6 +294,33 @@ impl<T: CollKind> SharedColl<T> {
     #[cold]
     #[inline(never)]
     unsafe fn free(&mut self) {
+        // 深くつながった値は再帰せずに捨てる（open_bugs.md の #59）
+        if thread_stack::nearly_full() {
+            // SAFETY: 最後の参照を渡す（`self` はこの後使われない）
+            return unsafe { Self::free_flat(self.block) };
+        }
+        // SAFETY: 呼ぶ側の約束
+        unsafe { self.free_now() }
+    }
+
+    /// 最後の参照 `block` を、再帰せずに捨てる。⚠ `free` に書くと、普通の解放が遅くなる（退避するレジスタが増える）。
+    ///
+    /// # Safety
+    /// [`Self::free`] と同じ。
+    #[cold]
+    #[inline(never)]
+    unsafe fn free_flat(block: NonNull<CollBlock<T>>) {
+        let mut last = std::mem::ManuallyDrop::new(SharedColl { block, _not_send: PhantomData });
+        // SAFETY: 呼ぶ側の約束（最後の参照）
+        thread_stack::flat(move || unsafe { last.free_now() });
+    }
+
+    /// [`Self::free`] の本体（スタックの残りを見ない）。
+    ///
+    /// # Safety
+    /// [`Self::free`] と同じ。
+    #[inline(always)]
+    unsafe fn free_now(&mut self) {
         debug_assert_eq!(self.word() & (mgmt::WRITE | mgmt::READ_MASK), 0, "a collection freed while borrowed");
         // 持ち主のスレッドだけが使う値をほかのスレッドで捨てるときは、中身を残す（`CollKind::may_drop_here`・2-10 の ⅳ）
         // SAFETY: 最後の参照なので、ほかに中身を触る者はいない

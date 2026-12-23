@@ -97,10 +97,7 @@ impl Interpreter {
             //   （既定の表示・repr）。普通の実行は `apply_binop_dyn` が先に受ける（呼ぶ・known_bugs.md の #4）。
             (BinOp::Mod, Value::Str(fmt), rv) => {
                 let mut text_of = |v: &Value, how: PercentText| {
-                    Ok(match how {
-                        PercentText::Str => self.display(v),
-                        PercentText::Repr => self.display_repr(v),
-                    })
+                    self.display_or_err(v, matches!(how, PercentText::Repr))
                 };
                 let mapping = Self::percent_rhs_is_mapping(rv);
                 Value::str(percent_format(fmt, &Self::percent_args(rv), mapping, &mut text_of)?)

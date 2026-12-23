@@ -89,6 +89,8 @@ mod cb_count;
 mod run_report;
 // 走っている非同期タスクのスレッドの数（評価器と `shared_text` が読む）。
 mod live_tasks;
+// インタープリターを走らせるスレッドのスタックの大きさと、深くつながった値を再帰せずにたどる仕組み（評価器と main が使う）。
+mod thread_stack;
 // 組み込みの名前の表（パーサ・型検査・評価器が引く）。
 mod builtin_names;
 mod shared_text;
@@ -109,6 +111,7 @@ mod vm;
 static GLOBAL_ALLOC: alloc::Alloc = alloc::Alloc;
 
 use interpreter::{ExecResult, Interpreter};
+use thread_stack::INTERP_STACK_SIZE;
 #[cfg(feature = "vm")]
 pub use cli::{build_standalone_exe, build_standalone_modules, bundle_folder, main};
 #[cfg(all(feature = "native", not(feature = "vm")))]
@@ -377,13 +380,6 @@ fn run_prepared(program: Prepared, entry: Entry, cli_args: CliArgs) -> Result<()
     }
     Ok(())
 }
-
-/// インタプリタを走らせるスレッドのスタック（bug_fix.md B10 段階 2）。
-///
-/// ⚠⚠ main スレッドの既定（Windows で 1MB）だと**深さ ~134 でスタックが満ちる**。
-/// `MAX_CALL_DEPTH` を CPython 並み（1000）へ上げるにはここを先に広げる必要がある。
-/// ⚠ 予約するだけで実メモリは触った分しか使われないので、大きめに取っても安い。
-const INTERP_STACK_SIZE: usize = 64 * 1024 * 1024;
 
 /// 入口のファイル（`.ar` か `.arc`）を読んだ結果。
 struct Entry {

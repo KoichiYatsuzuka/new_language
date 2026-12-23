@@ -49,6 +49,8 @@ $whitelist = @(
     'python_link_flags','keep_python_slots','macos_python','libgcc_s',
     # C の演算子。`CStructLayout::size` の説明が指す。
     'sizeof',
+    # Rust 標準の `f64` のメソッド。float のべき乗が使わない理由の説明が指す（open_bugs.md の #68）。
+    'powi',
     # Rust 標準の内部関数名（`Rc` の解放・`RefCell` の借用の失敗）。インスタンスの参照カウントと借用を同じ形（呼ぶ所に展開しない）で
     # 書いた理由を説明するために言及する（object_memory_plan.md 2-2）。
     'drop_slow','panic_already_borrowed',

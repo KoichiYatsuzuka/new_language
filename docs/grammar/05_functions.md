@@ -458,7 +458,7 @@ let h = MathHelper.create()
 
 ## 再帰の深さ
 
-呼び出しの深さの上限は **1000**（CPython の既定と同じ）です。超えると `RecursionError` になり、`try` で捕まえられます。
+呼び出しの深さの上限は **1000**（CPython の既定と同じ・非同期タスクの中も同じ）です。超えると `RecursionError` になり、`try` で捕まえられます。
 
 ---
 

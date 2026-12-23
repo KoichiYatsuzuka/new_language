@@ -777,7 +777,7 @@ impl InstanceData {
 
     /// ブロックの中のスロットの数。
     #[inline(always)]
-    fn slots(&self) -> usize {
+    pub(super) fn slots(&self) -> usize {
         ((self.sizes >> 32) & 0xFFFF) as usize
     }
 
@@ -885,6 +885,13 @@ impl InstanceData {
         unsafe { *p |= bit }
     }
 
+    /// スロット `idx` を未初期化に戻す（中身は捨てない: まだ値を入れていないコピー・[`Self::copy_unfilled`]）。
+    fn clear_initialized(&mut self, idx: usize) {
+        let (p, bit) = self.init_cell(idx);
+        // SAFETY: 同上
+        unsafe { *p &= !bit }
+    }
+
     /// ブロックの8 バイト単位の数。
     #[inline]
     pub(super) fn words(&self) -> usize {
@@ -990,6 +997,42 @@ impl InstanceData {
             unsafe { *inst.ext_word_ptr(w) = *src.ext_word_ptr(w) };
         }
         inst
+    }
+
+    /// [`Self::copy_mapped`] の 1 段目: スロットがまだ空（未初期化）のコピー。中身は [`Self::fill_from`] で入れる（`copy_flat`・open_bugs.md の
+    /// #59）。`src` はスロットを持つこと（raw レイアウトのクラスは中に値を持たないので、[`Self::copy_mapped`] で写す）。
+    pub(super) fn copy_unfilled(src: &InstanceData, class: Rc<ClassValue>) -> NewInstance {
+        let (words, n, ext) = (src.words(), src.slots(), src.ext_words());
+        debug_assert!(n > 0, "an instance without slots has nothing to fill");
+        let mut inst = InstRef::alloc(Some(class), src.class_desc(), words, n, ext, |b| {
+            // SAFETY: ブロックのバイト 8〜23（クラスの型記述子・flags・初期化のフラグ）。初期化のフラグは下で下ろす
+            unsafe { std::ptr::copy_nonoverlapping(src.block.as_ptr().add(1), b.add(1), block::HEAD_WORDS - 1) }
+        });
+        for w in 0..ext {
+            // SAFETY: 同じ数のビット列
+            unsafe { *inst.ext_word_ptr(w) = *src.ext_word_ptr(w) };
+        }
+        for i in 0..n {
+            inst.clear_initialized(i);
+        }
+        inst
+    }
+
+    /// [`Self::copy_unfilled`] で作ったコピーに、`src` のフィールドの値を `map` で写して入れる。
+    pub(super) fn fill_from(&mut self, src: &InstanceData, map: impl Fn(&Value) -> Value) {
+        for i in 0..src.slots() {
+            if src.slot_initialized(i) {
+                let d = src.slot_desc(i);
+                // SAFETY: `src` の初期化済みのスロット（借りている間だけ読む）
+                let held = unsafe { view_slot(src.slot_ptr(d), d.kind) };
+                let v = map(&held);
+                // SAFETY: `self` は `src` と同じレイアウトで、スロット `i` はまだ空
+                if unsafe { write_slot(self.slot_ptr(d), d, v) }.is_err() {
+                    panic!("fill_from: the copied value of field {i} does not fit its slot");
+                }
+                self.mark_initialized(i);
+            }
+        }
     }
 
     /// C の構造体のバイト列から、コンストラクタを呼ばずにインスタンスを作る（値返し・構造体の配列の展開・4-6）。

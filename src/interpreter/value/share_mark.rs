@@ -31,6 +31,7 @@ use super::class_ptr::ClassPtr;
 use super::coll_ref::CollKind;
 use super::sh_rc::ShKind;
 use super::thread_owned::mark_owned;
+use crate::thread_stack;
 use super::{DictData, InstanceData, ListData, SetData, SliceValue, TupleData, Value};
 
 impl Value {
@@ -39,6 +40,18 @@ impl Value {
     ///
     /// 例: `let v = var.get_value(); v.mark_shared();`（タスクへ `mut` のまま渡す前）
     pub(crate) fn mark_shared(&self) {
+        // 深くつながった値は再帰せずにたどる（open_bugs.md の #59）
+        if thread_stack::nearly_full() { self.clone().mark_shared_flat() } else { self.mark_shared_now() }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn mark_shared_flat(self) {
+        thread_stack::flat(move || self.mark_shared_now());
+    }
+
+    /// [`Self::mark_shared`] の本体（スタックの残りを見ない）。
+    fn mark_shared_now(&self) {
         match self {
             Value::Str(s) => s.mark_shared(),
             Value::List(r) => {
@@ -154,6 +167,7 @@ fn builtin_desc(cell: &'static OnceLock<ClassPtr>, key: &str) -> ClassPtr {
 }
 
 impl ShKind for TupleData {
+    const NESTS: bool = true;
     #[inline]
     fn desc() -> ClassPtr {
         static DESC: OnceLock<ClassPtr> = OnceLock::new();
@@ -166,6 +180,7 @@ impl ShKind for TupleData {
 
 /// `frozenset`（`Value::FrozenSet` の中身）。⚠ `set`（`Value::Set`・下の `CollKind`）とは型記述子が別。
 impl ShKind for SetData {
+    const NESTS: bool = true;
     #[inline]
     fn desc() -> ClassPtr {
         static DESC: OnceLock<ClassPtr> = OnceLock::new();

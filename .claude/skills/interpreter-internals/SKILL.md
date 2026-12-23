@@ -321,13 +321,28 @@ and a traceback has only `File "..", line N, col M, in f` (full_compile_plan.md 
 
 ---
 
+## Walking deeply nested values (`src/thread_stack.rs`, `value/copy_flat.rs`)
+
+A walk over nested values (copy, `deep_clone`, `mark_shared`, unfreeze, dropping) recurses while the stack has room. Before going to a child
+it checks `thread_stack::nearly_full()` (two instructions: stack pointer minus the thread block's stack bottom); when the stack is nearly full it hands **one level** of work to
+`thread_stack::flat`, which processes a list of such steps in a loop, so a linked list of a million nodes needs no deeper stack
+(open_bugs.md #59). ⚠ **A new recursive walk over `Value`s must do the same** (or keep its own list, as `rehome_result` does).
+
+- Copies return an empty shell and fill it later (`copy_flat`); nobody may read a shell before the outermost `flat` returns. Dict keys are
+  hashed right away, so `dict_copy_with` completes them first (`thread_stack::finished`).
+- `walk_unshared` answers "shared" for a value that is too deep (it is copied, same result). `repr_val` raises CPython's `RecursionError`.
+- `==` and hashing have their own depth limits (200 / 64).
+
+---
+
 ## Async (`async_mgr.rs`)
 
 `AsyncManagerData` manages a bounded pool of OS threads.
 
 - `exec_async_assign` clones the current scope into `SendableEnv` (deep-copy crossing `Send` boundary).
 - `mut` variables are captured by Rc-clone before deep-copy so mutations propagate back to the caller.
-- Each task body runs in `std::thread::spawn`; result is returned via `mpsc::channel`.
+- Each task body runs in its own thread with the interpreter's stack size (`thread_stack::INTERP_STACK_SIZE`, 64 MB, the same as the
+  main interpreter thread; open_bugs.md #78); result is returned via `mpsc::channel`.
 - `try_schedule` starts threads up to `num_thread`; `poll_completed` harvests `try_recv`.
 - `wait_for_finish` loops with a sleep interval; propagates first error if `raise_immediately`.
 

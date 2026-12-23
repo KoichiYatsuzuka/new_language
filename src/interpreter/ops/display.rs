@@ -1,10 +1,20 @@
 // ops/display.rs — 値の表示・repr 生成: display / display_repr / repr_val。
 
 use {
+    std::cell::Cell,
     std::rc::Rc,
     crate::interpreter::{Interpreter, Value},
+    crate::thread_stack,
 };
 use super::*;
+
+/// 深くつながったコレクションの表示のエラー（CPython の文言・open_bugs.md の #59）。
+const REPR_TOO_DEEP: &str = "RecursionError: maximum recursion depth exceeded while getting the repr of an object";
+
+thread_local! {
+    /// [`Interpreter::display_repr`] が深すぎる値の中を `...` にしたら真（[`Interpreter::display_or_err`] が見る）。
+    static CUT_SHORT: Cell<bool> = const { Cell::new(false) };
+}
 
 impl Interpreter {
     /// 値を `print()` 出力用の文字列に変換する。
@@ -194,6 +204,13 @@ impl Interpreter {
         }
     }
 
+    /// [`Self::display`]（`repr` なら [`Self::display_repr`]）。深すぎて全部を出せなければ、CPython と同じ `RecursionError`。
+    pub(super) fn display_or_err(&self, val: &Value, repr: bool) -> Result<String, String> {
+        CUT_SHORT.set(false);
+        let text = if repr { self.display_repr(val) } else { self.display(val) };
+        if CUT_SHORT.get() { Err(REPR_TOO_DEEP.to_string()) } else { Ok(text) }
+    }
+
     /// 関数の表示。
     ///
     /// 束縛メソッド（タスク 1-8）は CPython と同じ形（`<bound method C.m of <C object at 0x..>>`）。
@@ -245,7 +262,15 @@ impl Interpreter {
     /// - `val`: 表示する値
     ///
     /// 戻り値: repr 形式の表示文字列
+    ///
+    /// ⚠ エラーを返せないので、スタックの残りが少なくなるまで深い値は中を `...` と出し、[`Self::display_or_err`] に知らせる
+    ///   （open_bugs.md の #59）。普通の `repr` / `str` / `print` は [`Self::repr_val`] を通り、`RecursionError` になる。ここに来るのは
+    ///   エラーの文言・デバッガの表示と、コンパイル済みのコードの `%`（`display_or_err`）だけ。
     pub(crate) fn display_repr(&self, val: &Value) -> String {
+        if thread_stack::nearly_full() {
+            CUT_SHORT.set(true);
+            return "...".to_string();
+        }
         match val {
             Value::Str(s) => super::py_str_repr(s),
             Value::List(items) => {
@@ -290,7 +315,13 @@ impl Interpreter {
     /// コレクション内のインスタンスに対しても再帰的に `__repr__` を呼び出す。
     ///
     /// 戻り値: `Ok(String)` — repr 文字列。`Err(message)` — `__repr__` 内でエラーが発生した場合。
+    ///
+    /// ⚠ 深くつながったコレクションは、スタックの残りが少なくなったら CPython と同じ `RecursionError`（open_bugs.md の #59。
+    ///   深さの限りは CPython〔再帰の上限の 1000〕より大きい）。
     pub(crate) fn repr_val(&mut self, val: &Value) -> Result<String, String> {
+        if thread_stack::nearly_full() {
+            return Err(REPR_TOO_DEEP.to_string());
+        }
         match val {
             // コレクション: 各要素に repr_val を再帰適用
             Value::List(items) => {
