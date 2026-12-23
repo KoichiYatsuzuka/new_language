@@ -197,7 +197,7 @@ fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32, f
     // コンパイル済みの入れ子の関数の値（full_compile_plan.md 5-5）: 引数のハンドルをそのまま渡す
     if let Value::Function(f) = &fn_val {
         if let Some(c) = f.closure.as_ref().filter(|_| {
-            !interp_ptr.is_null() && f.params.len() == n_args as usize && fresh == 0 && !crate::interpreter::functions::has_cast_methods()
+            !interp_ptr.is_null() && f.params.len() == n_args as usize && !f.params.iter().any(|p| p.variadic) && fresh == 0 && !crate::interpreter::functions::has_cast_methods()
         }) {
             let args: &[i64] = if n_args == 0 { &[] } else { unsafe { std::slice::from_raw_parts(args_ptr, n_args as usize) } };
             return match unsafe { &mut *interp_ptr }.call_closure_handles(f.rc(), c, args, mut_mask) {
@@ -315,17 +315,7 @@ fn call_fn_masked(fn_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32, f
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
-    let lang = match &fn_val {
-        Value::PyObject(_) => Some("py"),
-        Value::JsProcFn(_) => Some("js-proc"),
-        _ => None,
-    };
-    let r = interp.call_value_from_compiled(fn_val, args);
-    match (r, lang, ffi) {
-        (Ok(v), Some(l), Some(info)) => check_native_ffi_return(interp, l, v, info),
-        (r, _, _) => r,
-    }
-    .map_or_else(
+    call_value_checked(interp, fn_val, args, ffi).map_or_else(
         |e| {
             with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
@@ -1204,26 +1194,55 @@ pub(super) fn call_method_common(
     let evaled: Vec<(Option<String>, Value, bool)> = (0..n_args as usize)
         .map(|i| (None, arg_value(args_ptr, i, fresh), mask_arg_is_mut(mut_mask, i)))
         .collect();
-    // インスタンスは VM の `CallMethod` と同じ入口へ、レシーバの可変性（bit 0）を添えて渡す（6-1）。
-    // `let self` は `mut` のレシーバだけ複製する。
-    let r = if matches!(obj, Value::Instance(_)) {
-        interp.call_from_compiled(|me| me.call_instance_method_evaled(obj, name, evaled, None, None, mut_mask & 1 != 0))
-    } else {
-        // VM の `vm_method_call_other` と同じ手順: 呼ぶ前に外部言語かを見て、戻り値を宣言型と照合する（11-3）。
-        // 情報が無い（型検査が戻り値の型を付けていない・番号で呼ぶメソッド）ときは VM の未採番と同じく照合しない
-        let lang = crate::interpreter::Interpreter::foreign_call_lang(&obj, name);
-        let r = interp.call_from_compiled(|me| me.eval_method_call_evaled(obj, name, evaled));
-        match (r, lang, ffi) {
-            (Ok(v), Some(l), Some(info)) => check_native_ffi_return(interp, l, v, info),
-            (r, _, _) => r,
-        }
-    };
-    match r {
+    match call_method_evaled(interp, obj, name, evaled, mut_mask & 1 != 0, ffi) {
         Ok(v) => push_handle(v),
         Err(e) => {
             with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
+    }
+}
+
+/// 評価済みの引数でメソッド `name` を呼ぶ（インタープリターの入口）。`ffi` は外部言語の戻り値を照合する情報。
+pub(super) fn call_method_evaled(
+    interp: &mut crate::interpreter::Interpreter,
+    obj: Value,
+    name: &str,
+    evaled: Vec<(Option<String>, Value, bool)>,
+    recv_mut: bool,
+    ffi: Option<&str>,
+) -> Result<Value, String> {
+    // インスタンスは VM の `CallMethod` と同じ入口へ、レシーバの可変性を添えて渡す（6-1）。
+    // `let self` は `mut` のレシーバだけ複製する。
+    if matches!(obj, Value::Instance(_)) {
+        return interp.call_from_compiled(|me| me.call_instance_method_evaled(obj, name, evaled, None, None, recv_mut));
+    }
+    // VM の `vm_method_call_other` と同じ手順: 呼ぶ前に外部言語かを見て、戻り値を宣言型と照合する（11-3）。
+    // 情報が無い（型検査が戻り値の型を付けていない・番号で呼ぶメソッド）ときは VM の未採番と同じく照合しない
+    let lang = crate::interpreter::Interpreter::foreign_call_lang(&obj, name);
+    let r = interp.call_from_compiled(|me| me.eval_method_call_evaled(obj, name, evaled));
+    match (r, lang, ffi) {
+        (Ok(v), Some(l), Some(info)) => check_native_ffi_return(interp, l, v, info),
+        (r, _, _) => r,
+    }
+}
+
+/// 関数の値 `callee` を評価済みの引数で呼ぶ（インタープリターの入口）。`ffi` は外部言語の戻り値を照合する情報。
+pub(super) fn call_value_checked(
+    interp: &mut crate::interpreter::Interpreter,
+    callee: Value,
+    evaled: Vec<(Option<String>, Value, bool)>,
+    ffi: Option<&str>,
+) -> Result<Value, String> {
+    let lang = match &callee {
+        Value::PyObject(_) => Some("py"),
+        Value::JsProcFn(_) => Some("js-proc"),
+        _ => None,
+    };
+    let r = interp.call_value_from_compiled(callee, evaled);
+    match (r, lang, ffi) {
+        (Ok(v), Some(l), Some(info)) => check_native_ffi_return(interp, l, v, info),
+        (r, _, _) => r,
     }
 }
 

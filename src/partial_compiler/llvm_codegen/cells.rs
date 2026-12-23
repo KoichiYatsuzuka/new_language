@@ -11,6 +11,7 @@
 // 値として持つ入れ子の関数は、定義の文で `CB_MAKE_FN` が関数の値を作る。渡すのは定義の行（`@_ar_clo{番号}`・[`rows_ir`]: 構文木の定義の番号・
 // 名前・機械語の入口・捕まえる名前と種類）と、捕まえた値の配列。
 
+use super::distinct_names::shown_name;
 use super::lift::{self, CapKind};
 use super::*;
 
@@ -97,9 +98,9 @@ impl Tables {
                 info.defs.insert(d.stmt as *const Stmt as usize, plan);
                 self.rows.push(ClosureRow {
                     index: d.index,
-                    name: d.name.to_string(),
+                    name: shown_name(d.name).to_string(),
                     symbol: d.why.is_none().then(|| d.symbol.clone()),
-                    captures: d.captures.clone(),
+                    captures: d.captures.iter().map(|(n, k, native)| (shown_name(n).to_string(), *k, *native)).collect(),
                 });
             }
         }

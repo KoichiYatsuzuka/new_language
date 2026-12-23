@@ -114,7 +114,7 @@ pub(super) fn is_vm_builtin(name: &str) -> bool {
 /// `len` は名前を無視して位置引数扱い…）ので、`eval_builtin_evaled_named` で
 /// **ツリーウォークと一致することを確認した名前だけ**を挙げる。ここに無い名前は従来どおり
 /// bail してツリーウォークへ落とす（＝安全側）。
-pub(super) const VM_BUILTIN_KW_NAMES: &[&str] =
+pub(crate) const VM_BUILTIN_KW_NAMES: &[&str] =
     &["enumerate", "open", "min", "max", "sum", "sorted", "round", "pow", "print", "exp", "log"];
 
 /// 引数に**名前付き**（キーワード／可変長）が含まれるか（#27-c）。

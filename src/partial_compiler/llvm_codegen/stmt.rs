@@ -766,7 +766,7 @@ impl<'a> GenCtx<'a> {
                     // Allocate pre-read allocas for each leaf; register in preread_fields.
                     // Keys are "{target}.{leaf.path}" (e.g. "item.v", "item.start.x").
                     for leaf in &fi.leaves {
-                        let al   = format!("%_prf_{}_{}", target, leaf.path.replace('.', "_"));
+                        let al   = field_reg("prf", target, &leaf.path.replace('.', "_"));
                         let tstr = llvm_ty(leaf.ty);
                         self.alloca_buf.push_str(&format!("  {al} = alloca {tstr}, align 8\n"));
                         self.preread_fields.insert(format!("{target}.{}", leaf.path), (al, leaf.ty));
@@ -803,7 +803,7 @@ impl<'a> GenCtx<'a> {
                     // Load each leaf field into its pre-read alloca using byte-level GEP.
                     for leaf in &fi.leaves {
                         let byte_off = leaf.byte_offset as i64;
-                        let prf_al  = format!("%_prf_{}_{}", target, leaf.path.replace('.', "_"));
+                        let prf_al  = field_reg("prf", target, &leaf.path.replace('.', "_"));
                         let tstr    = llvm_ty(leaf.ty);
                         let fval    = self.fresh_reg();
                         if byte_off == 0 {
@@ -1128,7 +1128,7 @@ impl<'a> GenCtx<'a> {
         self.ea(&format!("{out} = alloca [{n} x i64], align 8"));
         let bytes: Vec<u8> = std::iter::once(mode).chain(spec.iter().map(|(_, k)| *k)).collect();
         let spec_ptr = self.str_const(&bytes);
-        let names = spec.iter().map(|(n, _)| n.unwrap_or("_")).collect::<Vec<_>>().join("\x1f");
+        let names = spec.iter().map(|(n, _)| n.map_or("_", distinct_names::shown_name)).collect::<Vec<_>>().join("\x1f");
         let names_ptr = self.str_const(names.as_bytes());
         // 積むもの（ハンドルで受ける変数）があれば数える（戻り値は `i32`）
         if spec.iter().any(|(_, k)| matches!(k, b'l' | b'c' | b'm' | b'f' | b'h')) {

@@ -704,6 +704,10 @@ impl<'a> GenCtx<'a> {
     /// （[`Self::is_module_fn`]）と「レシーバのクラスは何か」（[`Self::receiver_class`]）を
     /// 両方が各自で書いていた。#64 でそこだけ 1 箇所に畳んである。
     pub(super) fn gen_call_expr(&mut self, func: &Expr, args: &[CallArg], site: CallSite<'_>) -> (String, Ty) {
+        // 書き直した形（full_compile_plan.md 5-6・`forms.rs`）
+        if let Some(r) = self.gen_form(func, args) {
+            return (r, Ty::Handle);
+        }
         // 名前つき引数・既定値を省いた呼び出しは、宣言の順の位置引数にそろえる（2-12）
         let normalized = self.normalized_args(func, args);
         let args = normalized.as_deref().unwrap_or(args);
@@ -1017,6 +1021,9 @@ impl<'a> GenCtx<'a> {
     }
 
     pub(in crate::partial_compiler::llvm_codegen) fn gen_call(&mut self, func: &Expr, args: &[CallArg], site: CallSite<'_>) -> String {
+        if let Some(r) = self.gen_form(func, args) {
+            return r;
+        }
         // 番号で呼ぶメソッドの文字列のリテラルの引数は評価せずに渡す（speed_plan.md 2-29）
         if let Some(r) = self.gen_fast_method_lit(func, args, site) {
             return r;

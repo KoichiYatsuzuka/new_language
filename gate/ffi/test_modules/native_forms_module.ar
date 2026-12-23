@@ -1,0 +1,205 @@
+# native_forms_module.ar — 多重定義・装飾子・可変長・trait の本体・専用の経路の無い式の形・関数の中の `enum`・同じ名前の別の変数
+# （full_compile_plan.md 5-6）。gate/ffi/native_forms.ar が読む
+
+# ── 名前では 1 つに決まらない定義 ──
+
+fn area(let r: float) -> float:
+    return r * r * 3.0
+
+fn area(let w: float, let h: float) -> float:
+    return w * h
+
+fn area(let name: str) -> float:
+    return float(len(name))
+
+fn areas() -> list[float]:
+    return [area(2.0), area(2.0, 3.0), area("abcd")]
+
+fn twice(let f: function[let int]->int) -> function[let int]->int:
+    fn g(let n: int) -> int:
+        return f(f(n))
+    return g
+
+@twice
+fn inc(let n: int) -> int:
+    return n + 1
+
+fn total(let base: int, let ...: int) -> int:
+    mut acc = base
+    if local::args is not None:
+        for v in local::args:
+            acc += v
+    return acc
+
+fn outer(let ...: int) -> int:
+    fn inner(let k: int) -> int:
+        if local::args is None:
+            return k
+        return k + len(local::args)
+    return inner(10)
+
+class V:
+    let x: int
+    let y: int
+    fn __init__(mut self, let n: int) -> None:
+        self.x = n
+        self.y = n
+    fn add(let self, let o: V) -> int:
+        return self.x + o.x
+    fn add(let self, let o: int) -> int:
+        return self.x + o
+    fn add(let self, let o: int, let p: int) -> int:
+        return self.x + o + p
+    fn many(let self, let ...: int) -> int:
+        if local::args is None:
+            return self.x
+        return self.x + len(local::args)
+    static fn make(let n: int) -> V:
+        return V(n + 1)
+    fn __cast__[float](let self) -> float:
+        return float(self.x) + 0.5
+
+fn takes(let f: float) -> float:
+    return f + 1.0
+
+fn uses_v() -> list[Any]:
+    let v = V(3)
+    let w = V(4, 5)
+    return [v.add(w), v.add(10), v.add(1, 2), v.many(), v.many(... = 7, 8), V.make(1).x, v => float, takes(v)]
+
+trait Greets:
+    let name: str
+    fn hello(let self) -> str:
+        return "hello " + self.name
+    fn twice(let self) -> str:
+        return self.hello() + self.hello()
+
+class P(Greets):
+    let age: int
+
+class Loud(Greets):
+    let age: int
+    fn hello(let self) -> str:
+        return "HELLO " + self.name
+
+fn greets() -> list[str]:
+    return [P("a", 3).twice(), Loud("b", 4).twice()]
+
+fn bad(let n: int) -> int:
+    return 10 // n
+
+fn bad(let s: str) -> int:
+    return bad(len(s))
+
+# ── 専用の経路の無い式の形 ──
+
+fn opts(let a: int, let b: int = 2, let c: int = 3) -> int:
+    return a * 100 + b * 10 + c
+
+fn shapes(let xs: list[int], let d: dict[str, int], let x: Any) -> list[Any]:
+    let f = opts
+    let n = x mustbe int
+    let pos = [1, 2]
+    return [
+        [0, *xs, 9, *xs], (*xs, 7), len({*xs, 100}), {"z": 0, **d, "a": 5},
+        n + 1, 2.0j * 2.0j, f(1, c=5), f(*pos), f(a=1, **{"b": 7}), sorted(xs, reverse=True), "a-b".split(sep="-"), Undefined is Undefined,
+    ]
+
+fn must_fail(let x: Any) -> int:
+    return x mustbe int
+
+class Half:
+    let n: int
+    fn __cast__[float](let self) -> float:
+        return float(self.n) / 2.0
+
+new_type Meter: float
+
+fn numbers(let x: Any, let h: Half, let m: Meter, let u: uint) -> list[Any]:
+    let k = x mustbe float
+    let f = h => float
+    let g: float = m
+    let w: int = u
+    mut acc = 0.0
+    for j in range(3):
+        acc += f * g + k * float(j) + float(w)
+    return [k, f, g, w, acc, w - 100, type(w)]
+
+# ── 関数の中の `enum` ──
+
+fn shades(let base: int) -> list[Any]:
+    enum Shade:
+        Dark = base
+        Mid
+        Light = base * 2
+    fn deep() -> int:
+        return Shade.Mid.value
+    let s = Shade.Light
+    return [Shade.Dark.value, deep(), s.value, s == Shade.Light, s is Shade]
+
+# ── 同じ名前の別の変数 ──
+
+mut count = 100
+
+fn helper(let a: int) -> str:
+    return "global " + str(a)
+
+fn names(let c: bool, let xs: list[int]) -> list[Any]:
+    mut out: list[Any] = [len(xs)]
+    if c:
+        mut n = 5
+        fn len(let ys: list[int]) -> int:
+            n += 1
+            return n * 100
+        let g = len
+        out.append([len(xs), g(xs), g.__name__, n])
+    out.append(len(xs))
+    for n in [1, 2]:
+        fn helper(let a: int) -> str:
+            return "inner " + str(a + n)
+        out.append(helper(n))
+    out.append(helper(7))
+    let n = 9
+    fn nine() -> int:
+        return n
+    out.append(nine())
+    return out
+
+fn shares() -> list[int]:
+    mut sum = 1
+    fn add(let x: int) -> None:
+        sum += x
+    add(2)
+    add(3)
+    return [sum]
+
+fn by_param(mut count: int, let by: int) -> int:
+    fn add() -> None:
+        count += by
+    add()
+    add()
+    return count
+
+fn in_loop(let xs: list[int]) -> list[Any]:
+    let q = for x in xs->list[int]:
+        fn t(let v: int) -> int:
+            return v + x
+        loop_yield t(x)
+    return [q, [t for t in xs]]
+
+# ── 英数字でない名前（open_bugs.md #132）──
+
+class 点:
+    let 横: float
+    let 縦: float
+    fn 長さ(let self, let 倍: float) -> float:
+        let 和 = self.横 * self.横 + self.縦 * self.縦
+        return 和 * 倍
+
+fn 足す(let 甲: int, let 乙: int) -> int:
+    mut 計 = 甲
+    for 数 in range(乙):
+        計 += 数
+    return 計
+
+let 長 = 点(1.0, 2.0).長さ(2.0)

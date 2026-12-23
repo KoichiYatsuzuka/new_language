@@ -422,8 +422,9 @@ pub struct FnValue {
     /// ⚠ `captured_env` は作った後に変わらないので、表も変わらない。チャンクが変わったら作り直す（[`CapturePlan::matches`]）。
     /// ⚠ スレッドへ送る `deep_clone` では空にする（`Rc` を持ち出さない）。
     pub capture_plan: std::cell::RefCell<Option<CapturePlan>>,
-    /// コンパイル済みの関数の中で定義した関数なら、機械語の本体（full_compile_plan.md 5-5・`callbacks/closures.rs` が付ける）。呼び出しは
-    /// VM の本体の代わりにこれを走らせる（`Interpreter::call_native_closure`）。
+    /// 機械語の本体（full_compile_plan.md 5-5・5-6）。呼び出しは VM の本体の代わりにこれを走らせる（`Interpreter::call_native_closure`）。
+    /// コンパイル済みの関数の中で定義した関数は `callbacks/closures.rs`、コンパイル済みモジュールの最上位の関数とクラスのメソッド（多重定義の
+    /// 1 つ 1 つ・装飾する前の関数を含む）は `exec/definitions.rs` が付ける。
     /// ⚠ スレッドへ送る `deep_clone` では付けない（`native` と同じ・VM で走る）。
     pub closure: Option<Rc<NativeClosure>>,
 }

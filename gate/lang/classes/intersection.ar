@@ -36,7 +36,7 @@ class FlyingFish(Flyable, Swimmable):
         return self.name + " swims fast"
 
 # A function accepting a value that must be BOTH Flyable AND Swimmable
-fn show_abilities(creature: Intersection[Flyable, Swimmable]) -> None:   # expect: warning IntersectionSkippedCompile
+fn show_abilities(creature: Intersection[Flyable, Swimmable]) -> None:
     # member access on both constituent types — no downcast needed
     emit([str(creature.fly())])
     emit([str(creature.swim())])
@@ -63,4 +63,4 @@ check_output([
     "It's a duck: Donald is flying",
     "Done",
     "",
-], "intersection_warning")
+], "intersection")

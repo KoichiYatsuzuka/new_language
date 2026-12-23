@@ -1090,8 +1090,8 @@ pub fn try_dispatch_native_method_evaled(
     };
     let m = lookup_native_method(class.desc, method_name)?;
     // 呼ばれた側の宣言（`call_method_common` と同じ引き方）。ネイティブの表に載るのはモジュールのクラスの本体に
-    // 書かれた（自動生成の `__init__` を含む）メソッドだけで、オーバーロードはコンパイルしない（1-8）ので、1 つに
-    // 決まらなければ表と宣言がずれている。黙って素通しせずエラーにする。
+    // 書かれた（自動生成の `__init__` を含む）メソッドのうち、名前で 1 つに決まるものだけ（オーバーロードは
+    // `FnValue::closure` で呼ぶ・full_compile_plan.md 5-6）なので、決まらなければ表と宣言がずれている。黙って素通しせずエラーにする。
     let decl = match class.methods.get(method_name) {
         Some(ov) if ov.len() == 1 => ov[0].clone(),
         _ => {
@@ -1645,6 +1645,11 @@ pub struct ArCallbacks {
     pub make_fn: extern "C" fn(*const callbacks::closures::ClosureRow, *const i64, i32, i64) -> i64,
     /// (続けて定義した組のメンバーのハンドルの配列, 個数) → 組を繋ぐ（ハンドルの指す値をその場で直す）
     pub link_fns: extern "C" fn(*const i64, i32),
+    /// 生成コードに専用の経路が無い形を走らせる（full_compile_plan.md 5-6・`callbacks/forms.rs`）:
+    /// (種類 `arc_format::FORM_*`, 種類ごとの数, 文字列, その長さ, 部分の値 `*const ArArg`, その数, `mut` の値の印〔bit i+1〕, 作りたての印)
+    pub value_form: extern "C" fn(i32, i32, *const u8, i32, *const ArArg, i32, u32, u32) -> i64,
+    /// [`Self::value_form`] と同じ引数で、呼び出しの形を走らせる（失敗の枠を呼び出しの箇所に付ける）
+    pub call_form: extern "C" fn(i32, i32, *const u8, i32, *const ArArg, i32, u32, u32) -> i64,
 }
 
 /// `call_method_fast_lit` の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

@@ -362,12 +362,9 @@ The statement and expression checks name every variant (no `_ =>` arm), so a new
 | Case | Reason |
 |------|--------|
 | A template itself (`template_params` non-empty) | No concrete types. Its instantiations are separate declarations (`Box[int]`) and are compiled |
-| An intersection type in the signature (`A & B`), a variadic parameter (`...`) | `sig_eligible` (the annotation of `...` is the element type while the value is a list or `None`) |
+| A method body written in a trait | Reported as a template too: every class of the module that takes the body gets its own compiled copy |
 | Abstract function (`is_abstract = true`) | No body to compile |
-| Decorated function (`@dec`) | The name is bound to the decorator's result |
-| A form listed in `llvm_codegen/vm_only.rs` (`VmReason`) | The syntax is supported but the generated code would not mean the same as the VM: `Self`, an argument that may be converted by `__cast__`, a narrowed `Result`, an instance of an imported template, a name imported more than once, a `new_type` stored as its base, `uint` used as `int`, an FFI-checked type that cannot be embedded. `VmOnly::check` returns the reason (printed like every other reason) |
-| A trait method with a body | Not generated (classes use the VM body; full_compile_plan.md 5-6) |
-| An overloaded name | `overloaded_names`: the DLL symbol and the method table are keyed by name |
+| A form listed in `llvm_codegen/vm_only.rs` (`VmReason`) | `Self` inside a nested function (the VM cannot run it either, open_bugs.md #131), an FFI-checked type that cannot be embedded. `VmOnly::check` returns the reason (printed like every other reason) |
 
 Two kinds of functions are compiled but **not called directly** by generated code (`module_fns`): generators (the call makes a VM generator)
 and functions named like a builtin (before the definition the name means the builtin, so it is looked up at each call).
@@ -378,7 +375,7 @@ Only fields that `__init__` always assigns are read ahead or passed flat (`initi
 | Statement | Notes |
 |-----------|-------|
 | `import` | No cross-module inlining |
-| A nested `fn` / `gen` in one of these forms | Template, `static` or decorated; written inside a `finally`; captures `local::args`; captures a name that is both a loop variable and a `mut`; its name is also a parameter / another variable, or is used where the definition is not visible; a captured `mut` / `static mut` with the name of a module variable. Every other nested definition is compiled ("Nested functions" below) |
+| A nested `fn` / `gen` in one of these forms | Template, `static` or decorated; written inside a `finally`. (Names used for more than one variable are told apart first, "Rewriting before generation" below.) Every other nested definition is compiled ("Nested functions" below) |
 | Nested `class` / `trait` definition | Type-system structure, not native-compilable |
 | `try` / `finally` nested more than 4 deep inside `finally` bodies | Same limit as the VM (`MAX_FINALLY_NEST`): every escape copies the `finally` bodies it crosses |
 | `static mut` in a `gen` | Compiled in functions and methods ("Nested functions" below) |
@@ -389,12 +386,9 @@ Only fields that `__init__` always assigns are read ahead or passed flat (`initi
 
 | Expression | Notes |
 |------------|-------|
-| Keyword argument (`f(x=1)`) to a callee not known at compile time | Only calls whose callee the codegen can see become positional (`llvm_codegen/call_args.rs`, 2-12) |
-| A slice inside a tuple index (`a[1:, 0]`), `a[i:j] op= v` | Left to the VM (`a[i:j]`, `a[i:j] = v`, `a[i] = v`, `a[i] op= v` are compiled) |
-| `enumerate(xs, start=..)` and other keyword arguments to builtins | Only positional arguments (a list / set comprehension is a `for` expression and compiles) |
 | `yield` as an expression | N/A in compiled context |
 | `await` expression | Async semantics require the interpreter |
-| Complex literal (`2j`), `Undefined` | No representation in generated code (they used to become `None` silently) |
+| `dbg::x` | Debugger only |
 
 ### Additional restrictions for `gen` functions
 
@@ -920,8 +914,8 @@ init bit for a slot class: when the bit is clear (the first write, in `__init__`
 as `InstanceData::put_slot` does (`emit_first_write_mut_bit`; the bits live before the prefix, at
 `prefix_layout::mut_word_offset(slots, idx)` from the block, set for `mut`, cleared for `let`). A `let` number field is
 written too (`let_slot_first_write`), but only while its init bit is clear (the fast path tests `IMMUTABLE | init_bit`);
-an initialised `let` field goes to the old callback, which raises. ⚠ An explicit `__init__` whose parameters differ from
-the fields is not compiled at all (open_bugs.md #3).
+an initialised `let` field goes to the old callback, which raises. An explicit `__init__` whose parameters differ from
+the fields is one of two overloads: both are compiled and the VM chooses (known_bugs.md #3, 5-6).
 
 **`str` names into fields and lists (object_memory_plan.md 3-24 ⅸ).** `obj.f = s`, where `s` is a `str` local or parameter
 held in a slot (`str_locals.rs`) and `f` a `SlotKind::Str` field of a slot class or a `mut` tagged field that takes `str`
@@ -1786,6 +1780,36 @@ else that uses the variables (top-level statements, `m.X`, functions left in the
   `NameError` / `TypeError`, or find a builtin of the same name.
 - An `.arc` without `ar_globals` (compiled before 5-2) keeps reading by name; `OBJECT_LAYOUT` did not change. The cell size, the state
   numbers and the layout of the table are built into generated code: changing them needs a new `OBJECT_LAYOUT`.
+
+### Rewriting before generation (`rewrite.rs`, `forms.rs`, `distinct_names.rs`, full_compile_plan.md 5-6 / D-13)
+
+The generator works on a copy of the module's statements. Three passes rewrite that copy (`rewrite::Rewriter` walks every statement and expression):
+
+- **`distinct_names`**: variables of one outermost function that share a name although they are different variables (nested functions, captured variables,
+  `static mut`, function-local `enum`s) become `name$2`, `name$3`, …; all of them are renamed when the name is also a module variable or a builtin. ⚠ Everything
+  shown to the user or looked up by name (frames, `__name__`, keyword arguments, the `--compile` report) goes through `shown_name`.
+- **`forms`**: an expression or statement without a dedicated path becomes a call `$N(parts..)` of an entry `FormSite { code, aux, text }`. `gen_form` emits one
+  callback: `CB_CALL_FORM` for calls (`FORM_CALL` / `FORM_METHOD`: a frame at the call position) and `CB_VALUE_FORM` for the rest. The exe side is
+  `native_api/callbacks/forms.rs`, which calls the same functions as the VM ops. The codes are `arc_format::FORM_*`. Forms: casts, `mustbe`, `Undefined`, complex
+  literals, slices in a subscript tuple, spreads in displays and calls, keyword arguments that `call_args.rs` cannot order, `Self`, a narrowed `Result`,
+  `as_base`, `uint_to_int`, event subscriptions, instances of imported templates, function-local `enum`s.
+  - To add one: a `FORM_*` code, the lowering in `forms.rs`, the arm in `callbacks/forms.rs`. The callback table does not change.
+  - ⚠ Later passes see `$N(..)` as a call of an unknown function (its arguments escape), so a form costs a callback and the values are handles. Give a form
+    a dedicated path when it shows up in a hot loop.
+- **`for_mut`**: `for mut` loops (below).
+
+**C functions that write their arguments** (`import[cpp-lib]` / `[cpp-dll]`, `forms.rs` `written_vars`): a call that may be a C function and gets `mut` variables of a
+replaceable type (numbers, `str` …) becomes `block: let $wb = $N(..); if $wb[1]: m = $wb[2]; block_return $wb[0]`. The callback returns
+`(result, written?, value, ..)`. Before 5-6 the written values were lost (known_bugs.md, open_bugs.md #134). A C function that arrives as a value from another module is
+not covered (open_bugs.md #135).
+
+**Definitions that share a name** (overloads, decorated functions, variadic functions, several `__cast__[T]`) get the symbol `sym$d<nth>`
+(`detached_symbol`, the nth definition of that name). They are not in the by-name tables: the loader puts the entry into the function value
+(`FnValue::closure`, `native_module.rs` `body_of`), so the VM's own dispatch chooses the overload and then runs machine code. A variadic parameter is a normal
+parameter named `local::args` whose value is a list or `None`.
+
+⚠ Names written into the IR go through `var_reg` / `field_reg` / `dll_symbol`, which encode characters outside ASCII letters, digits, `_`, `.` and `$`. A name
+written directly makes clang reject the whole module.
 
 ### Nested functions, `static mut`, `for mut` (`lift.rs`, `cells.rs`, `for_mut.rs`, full_compile_plan.md 5-5 / D-12)
 

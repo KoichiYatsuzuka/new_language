@@ -163,7 +163,7 @@ impl Interpreter {
         let fn_val = Rc::new(FnValue {
             native: self.native_fn_cell(name, params, return_type),
             capture_plan: Default::default(),
-            closure: None,
+            closure: self.native_top_body(name),
             globals: self.cur_globals,
             owner_class: self.class_context(),
             // ⚠ 単相化した関数（`ident[str]`）の値の名前はテンプレートの名前（タスク 2-8）。
@@ -450,17 +450,21 @@ impl Interpreter {
         name: &str,
         variants: &[(String, Option<Expr>)],
     ) -> Result<ExecResult, String> {
-        let enum_cls = self.build_enum_classes(name, variants)?;
+        let mut values = Vec::with_capacity(variants.len());
+        for (variant, value) in variants {
+            values.push((variant.as_str(), value.as_ref().map(|e| self.eval_definition_expr(e)).transpose()?));
+        }
+        let enum_cls = self.build_enum_classes(name, values)?;
         self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(enum_cls)), false));
         Ok(ExecResult::Normal)
     }
 
-    /// VM の `Op::EnumDef` 用（#68）。`Name` クラスを**値として返す**
-    /// （呼び出し側がフレームの slot へ入れる）。名前での宣言はしない。
+    /// 関数の中の `enum` 用（VM の `Op::EnumDef`〔#68〕・生成コードの `FORM_ENUM`）。`Name` クラスを**値として返す**
+    /// （呼び出し側がフレームの slot へ入れる）。名前での宣言はしない。`variants` は（メンバーの名前・評価した明示の値）。
     pub(crate) fn vm_enum_def(
         &mut self,
         name: &str,
-        variants: &[(String, Option<Expr>)],
+        variants: Vec<(&str, Option<Value>)>,
     ) -> Result<Value, String> {
         Ok(Value::Class(crate::interpreter::PtRef::new(self.build_enum_classes(name, variants)?)))
     }
@@ -488,7 +492,7 @@ impl Interpreter {
     fn build_enum_classes(
         &mut self,
         name: &str,
-        variants: &[(String, Option<Expr>)],
+        variants: Vec<(&str, Option<Value>)>,
     ) -> Result<Rc<crate::interpreter::ClassValue>, String> {
         // メンバーのクラス（`value: int` を持つだけ）。`is tags.Name` のためにモジュール名も付ける。
         let module_name = self.global_module_names.get(self.cur_globals as usize).cloned().flatten();
@@ -556,25 +560,22 @@ impl Interpreter {
         // 各バリアントの値を計算し、enum クラスの const クラス変数として登録する
         let mut class_vars: crate::interpreter::NameIndexMap<Value> = Default::default();
         let mut next_value: i64 = 0;
-        for (variant_name, value_expr) in variants {
-            let int_val = if let Some(expr) = value_expr {
-                match self.eval_definition_expr(expr)? {
-                    Value::Int(n) => n,
-                    other => {
-                        return Err(format!(
-                            "TypeError: enum variant '{}' value must be int, got '{}'",
-                            variant_name,
-                            self.type_name(&other)
-                        ))
-                    }
+        for (variant_name, value) in variants {
+            let int_val = match value {
+                None => next_value,
+                Some(Value::Int(n)) => n,
+                Some(other) => {
+                    return Err(format!(
+                        "TypeError: enum variant '{}' value must be int, got '{}'",
+                        variant_name,
+                        self.type_name(&other)
+                    ))
                 }
-            } else {
-                next_value
             };
             next_value = int_val + 1;
             let inst =
                 self.instantiate_evaled(item_cls.clone(), vec![(None, Value::Int(int_val), true)])?;
-            class_vars.insert(variant_name.clone(), inst);
+            class_vars.insert(variant_name.to_string(), inst);
         }
 
         Ok(Rc::new(crate::interpreter::ClassValue {
@@ -669,6 +670,8 @@ impl Interpreter {
             }
         }
 
+        // 同じ名前のメソッドを今までに見た数（機械語の本体の記号を決める・full_compile_plan.md 5-6）
+        let mut seen: HashMap<&str, usize> = HashMap::new();
         for stmt in body {
             match stmt {
                 Stmt::FnDef {
@@ -683,10 +686,13 @@ impl Interpreter {
                     return_type: mret,
                     ..
                 } => {
+                    let nth = seen.entry(mname).or_default();
+                    let closure = self.native_method_body(name, mname, *nth);
+                    *nth += 1;
                     let fn_val = Rc::new(FnValue {
                         native: Default::default(),
                         capture_plan: Default::default(),
-                        closure: None,
+                        closure,
                         globals: self.cur_globals,
                         owner_class: None,
                         name: mname.clone(),

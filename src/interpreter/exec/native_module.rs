@@ -5,6 +5,8 @@
 // - `fn`  … 関数の値の `FnValue::native`（[`Interpreter::native_fn_cell`]）。VM の呼び出しの汎用の経路（`call_value_evaled`）と、
 //   コンパイル済みコードの呼び出し（`ar_call_fn`）が使う。VM の速い経路はバイトコードに変換済みの関数だけを扱うので、ここへは来ない
 // - `class` … メソッドの表（[`Interpreter::bind_native_methods`]）
+// - どちらも、関数の値の `FnValue::closure`（[`Interpreter::native_top_body`]・[`Interpreter::native_method_body`]）。上の 2 つを通らない
+//   呼び出し（多重定義の振り分け・装飾した関数・`sorted(key=)` など）が、束縛の後で VM の本体の代わりに走らせる
 //
 // ⚠ 以前は本体を走らせ終えてから、名前空間のメンバーを名前だけで DLL の関数に置き換えていた。そのため、装飾子のついた関数が
 //   装飾の無い関数に戻り、本体の最上位の文が呼ぶ関数は VM で走っていた（full_compile_plan.md 2-2）。
@@ -24,7 +26,7 @@ mod bound {
     use crate::interpreter::native_api::{ErrSlot, TlBlockEntry, TlEntry};
     use crate::interpreter::value::{push_module_descs, ModuleDescs};
     use crate::interpreter::{NativeLibWrapper, PtrParam, Value};
-    use crate::partial_compiler::llvm_codegen::{dll_symbol, method_symbol};
+    use crate::partial_compiler::llvm_codegen::{detached_symbol, dll_symbol, method_symbol};
     use crate::partial_compiler::{ModuleNative, NativePayload};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
@@ -43,6 +45,8 @@ mod bound {
         globals: u32,
         /// 入口のファイルか（ジェネレータを VM で走らせる・読み込みの表示を出さない）
         entry: bool,
+        /// 本体が今までに定義した最上位の `fn` の数（名前 → 数・[`Interpreter::native_top_body`]）
+        defined: std::cell::RefCell<HashMap<String, usize>>,
     }
 
     impl NativeDefs {
@@ -54,7 +58,17 @@ mod bound {
             self.dll.lib.symbol::<T>(name).ok()
         }
 
-        /// 関数 `name` の入口。DLL が持たない（コンパイルの対象外・多重定義）なら `None`。
+        /// 記号 `symbol` の定義のうち、同じ名前で `nth` 番目に書いたものの機械語の本体。名前で 1 つに決まる定義は `symbol` そのもの、ほか
+        /// （多重定義・装飾子つきなど）は `detached_symbol` の記号を持つ。コンパイルの対象外なら `None`。
+        fn body_of(&self, symbol: &str, nth: usize) -> Option<Rc<crate::interpreter::NativeClosure>> {
+            [dll_symbol(&detached_symbol(symbol, nth)), dll_symbol(symbol)].iter().find_map(|name| {
+                // SAFETY: `_tl` は今の exe が書いた生成コード・中継の入口（`TlEntry`）
+                let entry = unsafe { self.symbol::<TlEntry>(&format!("{name}_tl")) }?;
+                Some(Rc::new(crate::interpreter::NativeClosure { entry: entry as usize, captures: Vec::new() }))
+            })
+        }
+
+        /// 関数 `name` の入口。DLL が持たない（コンパイルの対象外）か、名前で 1 つに決まらない（[`Self::body_of`] が引く）なら `None`。
         fn fn_ref(&self, name: &str, params: &[Param], return_type: Option<&str>) -> Option<Arc<NativeFnRef>> {
             let symbol = dll_symbol(name);
             // SAFETY: `_tl` は今の exe が書いた生成コード・中継の入口（`TlEntry`）
@@ -174,7 +188,7 @@ mod bound {
             }
             // DLL のクラスの型記述子（3-19 の ⅲ）: 本体の `class` の定義が、レイアウトの同じ型記述子をそのクラスの型記述子に使う
             let descs = push_module_descs(globals, dll_class_descs(&dll.lib, &dll.path));
-            self.native_defs.push(Rc::new(NativeDefs { dll, globals, entry }));
+            self.native_defs.push(Rc::new(NativeDefs { dll, globals, entry, defined: Default::default() }));
             Ok(descs)
         }
 
@@ -215,6 +229,29 @@ mod bound {
                 Some(r) => NativeCell::from(r),
                 None => NativeCell::new(),
             }
+        }
+
+        /// これから作る最上位の関数 `name` の機械語の本体（`FnValue::closure`・full_compile_plan.md 5-6）。同じ名前の何番目の定義かは、この
+        /// モジュールの本体が今までに定義した数で決まる（最上位の定義は書いた順に 1 回ずつ走る）。
+        pub(in crate::interpreter::exec) fn native_top_body(&self, name: &str) -> Option<Rc<crate::interpreter::NativeClosure>> {
+            let defs = self.native_defs_here()?;
+            let nth = {
+                let mut defined = defs.defined.borrow_mut();
+                let n = defined.entry(name.to_string()).or_default();
+                *n += 1;
+                *n - 1
+            };
+            defs.body_of(name, nth)
+        }
+
+        /// これから作るクラス `class_name` のメソッド `method`（本体に同じ名前で `nth` 番目に書いたもの）の機械語の本体。
+        pub(in crate::interpreter::exec) fn native_method_body(
+            &self,
+            class_name: &str,
+            method: &str,
+            nth: usize,
+        ) -> Option<Rc<crate::interpreter::NativeClosure>> {
+            self.native_defs_here()?.body_of(&method_symbol(class_name, method), nth)
         }
 
         /// 定義し終えた最上位のクラス `class_name` の、コンパイル済みのメソッドを表に登録する。
@@ -359,6 +396,19 @@ pub(crate) use bound::NativeDefs;
 impl Interpreter {
     pub(in crate::interpreter::exec) fn native_fn_cell(&self, _name: &str, _params: &[Param], _return_type: Option<&str>) -> NativeCell {
         NativeCell::new()
+    }
+
+    pub(in crate::interpreter::exec) fn native_top_body(&self, _name: &str) -> Option<std::rc::Rc<crate::interpreter::NativeClosure>> {
+        None
+    }
+
+    pub(in crate::interpreter::exec) fn native_method_body(
+        &self,
+        _class_name: &str,
+        _method: &str,
+        _nth: usize,
+    ) -> Option<std::rc::Rc<crate::interpreter::NativeClosure>> {
+        None
     }
 
     pub(in crate::interpreter::exec) fn bind_native_methods(&mut self, _class_name: &str, _body: &[Stmt]) {}

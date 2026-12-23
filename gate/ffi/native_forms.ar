@@ -1,0 +1,55 @@
+# native_forms.ar — コンパイル済みコードの、名前では 1 つに決まらない定義（多重定義・装飾子・可変長・trait の本体）・専用の経路の無い式の形・
+# 関数の中の `enum`・同じ名前の別の変数（full_compile_plan.md 5-6・D-13）
+#
+# どれも VM で動かしたときと同じ結果になる。
+import test_modules.native_forms_module as m
+from ..lib.check import check_eq, check_compiled
+
+# 名前では 1 つに決まらない定義
+check_eq(m.areas(), [12.0, 6.0, 4.0], "overloads called from compiled code")
+check_eq([m.inc(3), m.inc(n=4)], [5, 6], "a decorated function")
+check_eq([m.total(1), m.total(1, ... = 2, 3, 4)], [1, 10], "a variadic parameter")
+check_eq(sorted([3, 1, 2], key=m.total), [1, 2, 3], "a built-in function calls a variadic function")
+check_eq([m.outer(), m.outer(... = 1, 2)], [10, 12], "a nested function reads the variadic arguments")
+check_eq(m.uses_v(), [7, 13, 6, 3, 5, 2, 3.5, 4.5], "methods: overloads, variadic, static, casts")
+check_eq(m.greets(), ["hello ahello a", "HELLO bHELLO b"], "method bodies of a trait")
+check_eq(m.bad("abc"), 3, "an overload calls another")
+mut caught = ""
+try:
+    m.bad("")
+except ZeroDivisionError as e:
+    caught = str(e)
+check_eq(caught, "integer division by zero", "an exception from an overload")
+
+# 専用の経路の無い式の形
+check_eq(
+    m.shapes([1, 2], {"a": 1, "b": 2}, 4),
+    [
+        [0, 1, 2, 9, 1, 2], (1, 2, 7), 3, {"z": 0, "a": 5, "b": 2},
+        5, 2.0j * 2.0j, 125, 123, 173, [2, 1], ["a", "b"], True,
+    ],
+    "forms without their own path",
+)
+caught = ""
+try:
+    m.must_fail("x")
+except TypeError as e:
+    caught = "TypeError"
+check_eq(caught, "TypeError", "a failing mustbe")
+
+check_eq(repr(m.numbers(2.25, m.Half(5), m.Meter(1.5), uint(9))), "[2.25, 2.5, 1.5, 9, 45.0, -91, <class 'int'>]", "numbers from forms in a loop")
+
+# 関数の中の `enum`（値の式は関数の変数を読める）
+check_eq(m.shades(3), [3, 4, 6, True, True], "an enum in a function")
+
+# 同じ名前の別の変数
+check_eq(m.names(True, [1, 2, 3]), [3, [600, 700, "len", 7], 3, "inner 2", "inner 4", "global 7", 9], "names in blocks")
+check_eq(m.names(False, [1]), [1, 1, "inner 2", "inner 4", "global 7", 9], "names in blocks that did not run")
+check_eq([m.shares(), m.by_param(1, 5), m.by_param(by=4, count=1), m.count], [[6], 11, 9, 100], "names of variables of the module")
+check_eq(m.in_loop([1, 2]), [[2, 4], [1, 2]], "a function in a loop expression")
+
+# 英数字でない名前
+check_eq([m.足す(1, 4), m.長], [7, 10.0], "names outside ASCII")
+
+check_compiled(repr(m.shapes), "<native function 'shapes'>", "shapes is compiled")
+check_compiled(repr(m.names), "<native function 'names'>", "names is compiled")

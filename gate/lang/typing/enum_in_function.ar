@@ -119,6 +119,20 @@ fn in_blocks()->int:
 
 emit([str(in_blocks())])                # 121
 
+emit([str("=== 10. enum values can read variables of the function ===")])
+# 以前は `NameError: name 'base' is not defined` になっていた（open_bugs.md #133）
+fn from_variable(let base: int)->list[int]:
+    let step = 10
+    enum Level:
+        low = base
+        mid = base + step
+        high
+    fn top()->int:
+        return Level.high.value
+    return [Level.low.value, Level.mid.value, top()]
+
+emit([str(from_variable(3))])           # [3, 13, 14]
+
 # ── 出力を照らす ──
 check_output([
     "=== 1. enum declared inside a function ===",
@@ -140,5 +154,7 @@ check_output([
     "9",
     "=== 9. enum inside if / for / while / try bodies (nested slots) ===",
     "121",
+    "=== 10. enum values can read variables of the function ===",
+    "[3, 13, 14]",
     "",
 ], "enum_in_function")

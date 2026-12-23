@@ -115,3 +115,17 @@ fn in_blocks()->int:
     return total
 
 print(in_blocks())                # 121
+
+print("=== 10. enum values can read variables of the function ===")
+# 以前は `NameError: name 'base' is not defined` になっていた（open_bugs.md #133）
+fn from_variable(let base: int)->list[int]:
+    let step = 10
+    enum Level:
+        low = base
+        mid = base + step
+        high
+    fn top()->int:
+        return Level.high.value
+    return [Level.low.value, Level.mid.value, top()]
+
+print(from_variable(3))           # [3, 13, 14]

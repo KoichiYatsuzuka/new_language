@@ -308,9 +308,9 @@ cargo fmt
 
 ## 現在の主な制限（Current Limitations）
 
-- ネイティブコンパイル（`--compile`）の対象は**適格な関数だけ**です。クロージャ・ジェネレータ・
-  `block_return` / `loop_yield` を含む関数は対象外で、解釈実行へ回ります。 / Native compilation
-  covers eligible functions only; closures, generators and `block_return`/`loop_yield` fall back to interpretation.
+- `async` のタスクの本体・関数の中で定義した `gen`・デバッガの文を含む関数は、`--compile` してもネイティブ化されず、解釈実行へ回ります
+  （対象外の関数と理由は `--compile` が表示します）。 / `async` task bodies, a `gen` defined inside a function and functions with
+  debugger statements are still interpreted after `--compile`, which prints each such function and the reason.
 - `--compile` でネイティブライブラリまで生成するには `clang` が必要です（見つからない場合は
   `.arc` だけ生成してスキップします）。 / `clang` is required to emit the native library.
 - 入れ子の `gen`（ジェネレータ）は VM 非対応で、含む関数は `VmForceError` になります。 /

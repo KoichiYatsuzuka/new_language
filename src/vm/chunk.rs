@@ -144,14 +144,13 @@ pub struct ChunkFnDef {
 
 /// 関数本体の `enum` 定義 1 件（#68）。`Op::EnumDef(idx)` が参照する。
 ///
-/// バリアントの値式は**そのまま AST を持つ**。`exec_enum_def` と同じ
-/// `eval_definition_expr`（#41）で評価するので、明示値（`RED = 1 + 2`）の意味論が一致する。
-/// ⚠ `Rc` で持つ理由は `ChunkFnDef::body` と同じ（#45）— Chunk は実体間で共有される。
+/// 明示の値の式は関数の本体の式としてコンパイルし、値を書いた順にスタックへ積む（関数のローカルを読める）。
+/// ⚠ 以前は式の AST を持って `eval_definition_expr` で評価していたので、ローカルを読むと `NameError` になった（open_bugs.md #133）。
 pub struct ChunkEnumDef {
     /// 列挙型の名前。メンバーのクラスも同じ名前になる（`build_enum_classes`）。
     pub name: String,
-    /// `(バリアント名, 省略可能な値式)` の列。
-    pub variants: std::rc::Rc<[(String, Option<crate::ast::Expr>)]>,
+    /// `(バリアント名, 明示の値があるか)` の列。
+    pub variants: Box<[(String, bool)]>,
     /// 組み立てた `Name` クラスを書き込む slot（リゾルバの base slot と同じ番号）。
     pub slot: u16,
 }

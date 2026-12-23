@@ -20,7 +20,6 @@ if (-not $Root) { $Root = Join-Path $repo 'gate' }
 # ── 届かない種類（理由つき）─────────────────────────────────────────────────
 $unreachable = [ordered]@{
     'ProtocolInheritance'      = '宣言と表示（Display）だけがあり、作る場所が src に無い（2026-11-23 に grep で確かめた）'
-    'ProtocolSkippedCompile'   = '警告。宣言と表示だけがあり、作る場所が src に無い（同上）'
     'CodeEscapesMetafunction'  = '純粋メタ関数の Code を通常のコードへ持ち出す形は、型検査より前に展開が MetaError（pure metafunction cannot be called from ordinary code）で止める。code: そのものはメタ関数の外では構文のエラー。型検査の側は展開が漏れたときの守り'
     'UnexpandedMemberDecorator' = 'メンバーに残った !装飾子 は展開が先に処理する。型検査で出会うのは展開が漏れたときだけの守り（src/type_check/stmt/check.rs のコメント）'
 }

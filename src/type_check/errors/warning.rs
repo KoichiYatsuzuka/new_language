@@ -11,22 +11,11 @@ pub enum TypeWarningKind {
         func_name: String,
         protocol_name: String,
     },
-    /// Protocol 型変数を含む関数が部分コンパイル対象になったが、スキップされた。
-    // TODO(reserved): 未発火の診断（部分コンパイルスキップ警告未配線）。実装時に allow を外す。
-    #[allow(dead_code)]
-    ProtocolSkippedCompile {
-        func_name: String,
-        protocol_name: String,
-    },
     /// 交差型の構成型間に同名の同一メンバーが存在する（重複）。
     IntersectionMemberDuplicate {
         member_name: String,
         type_a: String,
         type_b: String,
-    },
-    /// 交差型を含む関数が部分コンパイル対象になったが、スキップされた。
-    IntersectionSkippedCompile {
-        func_name: String,
     },
     /// `mustbe コレクション[T]` の要素型は実行時にチェックされない。
     MustBeElemTypeUnchecked {
@@ -53,17 +42,9 @@ impl StaticTypeWarning {
                 "function {} returns protocol type {}; consider returning a concrete type instead",
                 hl_q(func_name), hl_q(protocol_name)
             ),
-            TypeWarningKind::ProtocolSkippedCompile { func_name, protocol_name } => format!(
-                "function {} uses protocol type {} and cannot be compiled to native code",
-                hl_q(func_name), hl_q(protocol_name)
-            ),
             TypeWarningKind::IntersectionMemberDuplicate { member_name, type_a, type_b } => format!(
                 "intersection has duplicate member {} defined in both {} and {}; only one will be used",
                 hl_q(member_name), hl_q(type_a), hl_q(type_b)
-            ),
-            TypeWarningKind::IntersectionSkippedCompile { func_name } => format!(
-                "function {} uses Intersection type and cannot be compiled to native code",
-                hl_q(func_name)
             ),
             TypeWarningKind::MustBeElemTypeUnchecked { guard_type, outer_type } => format!(
                 "`mustbe {}` only checks that the value is a `{}` at runtime; element type is not verified",
@@ -94,9 +75,7 @@ impl TypeWarningKind {
     pub fn name(&self) -> &'static str {
         match self {
             Self::ProtocolReturnType { .. } => "ProtocolReturnType",
-            Self::ProtocolSkippedCompile { .. } => "ProtocolSkippedCompile",
             Self::IntersectionMemberDuplicate { .. } => "IntersectionMemberDuplicate",
-            Self::IntersectionSkippedCompile { .. } => "IntersectionSkippedCompile",
             Self::MustBeElemTypeUnchecked { .. } => "MustBeElemTypeUnchecked",
             Self::MustBeFunctionSignatureUnchecked { .. } => "MustBeFunctionSignatureUnchecked",
         }

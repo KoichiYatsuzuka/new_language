@@ -198,7 +198,7 @@ impl<'a> GenCtx<'a> {
             };
             // 本体が同じ仮引数のポインタをまた取らないように、変数ごとの領域に入れておく（object_memory_plan.md 3-1 の ⅰ）
             if let Some(b) = &block {
-                self.seed_block_cache(&format!("%_al_{}", p.name), &class_name, b);
+                self.seed_block_cache(&var_reg(&p.name), &class_name, b);
                 if passed {
                     passed_blocks.insert(i, b.clone());
                 }
@@ -213,7 +213,7 @@ impl<'a> GenCtx<'a> {
                     Some((r, _)) => r,
                     None => self.emit_attr_read(&handle, field_name, Some(*field_ty)).0,
                 };
-                let al = format!("%_prf_{}_{}", p.name, field_name);
+                let al = field_reg("prf", &p.name, field_name);
                 let tstr = llvm_ty(*field_ty);
                 self.alloca_buf.push_str(&format!("  {al} = alloca {tstr}, align 8\n"));
                 self.ec(&format!("store {tstr} {r}, ptr {al}"));
@@ -241,7 +241,7 @@ impl<'a> GenCtx<'a> {
             if let Some(b) = block {
                 if p.mutable {
                     // 変数のブロックの領域をブロックで始める
-                    self.seed_block_cache(&format!("%_al_{}", p.name), &class, &b);
+                    self.seed_block_cache(&var_reg(&p.name), &class, &b);
                     self.mut_param_blocks.insert(p.name.clone());
                 }
                 self.addr_param_blocks.insert(p.name.clone(), (b, handle, class.clone()));
@@ -586,7 +586,7 @@ impl<'a> GenCtx<'a> {
             if !self.block_readable_class(ann) || !self.has_direct_table(ann) {
                 continue;
             }
-            let Some((ip, c)) = self.ip_vars.get(&format!("%_al_{}", p.name)).cloned() else { continue };
+            let Some((ip, c)) = self.ip_vars.get(&var_reg(&p.name)).cloned() else { continue };
             if c != ann {
                 continue;
             }
@@ -684,7 +684,7 @@ call:
                 if param_prereadable(p, body) {
                     if let Some(fields) = self.class_fields_ord.get(&cls).cloned() {
                         for (field_name, field_ty) in &fields {
-                            let reg = format!("%_fp_{}__{field_name}", p.name);
+                            let reg = field_reg("fp", &p.name, field_name);
                             let tstr = llvm_ty(*field_ty);
                             fast_sig.push(format!("{tstr} {reg}"));
                             fast_field_setup.push((
@@ -781,8 +781,8 @@ call:
                 if param_prereadable(p, body) {
                     if let Some(fields) = self.class_fields_ord.get(&cls).cloned() {
                         for (field_name, field_ty) in &fields {
-                            let reg = format!("%_fp_{}__{field_name}", p.name);
-                            let al  = format!("%_fpral_{}__{field_name}", p.name);
+                            let reg = field_reg("fp", &p.name, field_name);
+                            let al  = field_reg("fpral", &p.name, field_name);
                             let tstr = llvm_ty(*field_ty);
                             self.alloca_buf.push_str(&format!("  {al} = alloca {tstr}, align 8\n"));
                             self.ec(&format!("store {tstr} {reg}, ptr {al}"));

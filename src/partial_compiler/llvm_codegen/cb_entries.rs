@@ -236,6 +236,9 @@ table_entries! {
     /// 入れ子の関数の値を作る（同 5-5・`make_fn`）・続けて定義した組を繋ぐ（`link_fns`）
     CB_MAKE_FN = make_fn;
     CB_LINK_FNS = link_fns;
+    /// 書き直した形（full_compile_plan.md 5-6・`forms.rs`）: 値の形・呼び出しの形
+    CB_VALUE_FORM = value_form;
+    CB_CALL_FORM = call_form;
 }
 
 table_entries! {
@@ -387,7 +390,7 @@ pub(crate) fn cb_field_of_gep(line: &str) -> Option<(&str, Option<usize>)> {
 pub(super) fn cb_is_call(field: usize) -> bool {
     matches!(
         field,
-        CB_CALL_FN | CB_CALL_FN_LET | CB_CALL_FN_CHECKED | CB_CALL_METHOD_IC | CB_CONSTRUCT | CB_CONSTRUCT_IC | CB_CONSTRUCT_ARGS | CB_CONSTRUCT_ARGS_BUILT
+        CB_CALL_FN | CB_CALL_FN_LET | CB_CALL_FN_CHECKED | CB_CALL_METHOD_IC | CB_CONSTRUCT | CB_CONSTRUCT_IC | CB_CONSTRUCT_ARGS | CB_CONSTRUCT_ARGS_BUILT | CB_CALL_FORM
     )
 }
 
@@ -456,7 +459,7 @@ pub(super) fn cb_fail(field: usize) -> CbFail {
             | CB_SET_ITEM | CB_UNPACK | CB_SET_SLICE | CB_INIT_SLOTS | CB_LIST_PUSH_NUM_AT | CB_LIST_PUSH_AT | CB_INIT_SLOTS_AT | CB_LIST_PUSH_OWNED
             | CB_STR_CONCAT_INTO_H | CB_STR_BORROW | CB_STR_CHAR_INTO_H | CB_SET_ADD_NUM | CB_PUSH_TEXT | CB_STR_CHAR_INTO | CB_TAGGED_OF
             | CB_DICT_PUT_AT | CB_SET_ADD_AT | CB_STORE_GLOBAL | CB_STORE_CELL | CB_FREEZE_GLOBAL => Flag,
-        CB_MAKE_FN | CB_MAKE_DICT | CB_BINOP | CB_UNOP | CB_CALL_FN | CB_CALL_FN_LET | CB_CALL_FN_CHECKED | CB_SUBSCRIPT | CB_CALL_BUILTIN | CB_GET_TRAIT_ATTR
+        CB_MAKE_FN | CB_VALUE_FORM | CB_CALL_FORM | CB_MAKE_DICT | CB_BINOP | CB_UNOP | CB_CALL_FN | CB_CALL_FN_LET | CB_CALL_FN_CHECKED | CB_SUBSCRIPT | CB_CALL_BUILTIN | CB_GET_TRAIT_ATTR
             | CB_BIND_VALUE | CB_LET_FROM_NAME | CB_GET_ATTR_IC | CB_CONSTRUCT | CB_LEN | CB_CONSTRUCT_IC | CB_CALL_METHOD_IC | CB_COPY_FRESH
             | CB_BORROW_OR_COPY | CB_ITER_NEXT_AT | CB_CALL_FAST_BUILTIN | CB_GET_GLOBAL_IC | CB_CALL_METHOD_FAST | CB_STR_CONCAT | CB_SUBSCRIPT_KEY
             | CB_ENUM_MEMBER_IC | CB_CONSTRUCT_ARGS | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ | CB_CALL_METHOD_FAST_LIT | CB_CHECK_PY_ATTR | CB_MAKE_SEQ_OF
@@ -496,6 +499,7 @@ pub(super) fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_STATIC_CREATE => ("ptr",    "ptr, i32, i32, i32, i64"),
         CB_MAKE_FN       => ("i64",    "ptr, ptr, i32, i64"),
         CB_LINK_FNS      => ("void",   "ptr, i32"),
+        CB_VALUE_FORM | CB_CALL_FORM => ("i64", "i32, i32, ptr, i32, ptr, i32, i32, i32"),
         CB_FREEZE_GLOBAL => ("i32",    "ptr, i32"),
         CB_MODULE_STMT   => ("i32",    "ptr, i32, ptr, i32, ptr, i32"),
         CB_SUBSCRIPT     => ("i64",    "i64, i64"),

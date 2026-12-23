@@ -1,0 +1,22 @@
+# native_c_out_param.ar — コンパイル済みコードから C の関数を呼んでも、書き込みポインタの引数へ書いた値が `mut` の変数へ戻る
+# （full_compile_plan.md 5-6・open_bugs.md #134。VM 側は cpp_out_param_writeback.ar）
+#
+# ⚠ 以前はコンパイル済みの関数と最上位の文から呼ぶと、書いた値が黙って捨てられ、変数は元の値のままだった。
+import[cpp-lib] test_modules.vec_math as vm
+import test_modules.native_c_out_param_module as m
+from ..lib.check import check_eq, check_compiled
+
+let v = V3(3.0, 4.0, 0.0)
+check_eq(m.norm_local(v), [5.0, 0], "a local variable")
+check_eq(m.norm_param(v, 1.0), 5.0, "a parameter")
+check_eq(m.norm_cell(v), 5.0, "a variable captured by a nested function")
+check_eq(m.norm_value(v), 5.0, "a C function as a value")
+check_eq(m.norm_loop(v), 15.0, "in a loop")
+m.norm_global(v)
+check_eq(m.length, 5.0, "a variable of the module")
+mut out = V3(0.0, 0.0, 0.0)
+m.sum_into(out, v)
+check_eq([out.x, out.y, out.z], [6.0, 8.0, 0.0], "an instance")
+check_eq(m.norm_temporary(v), 0, "an argument that is not a variable")
+check_eq(m.not_c(), 2.0, "a function that is not a C function")
+check_compiled(repr(m.norm_local), "<native function 'norm_local'>", "norm_local is compiled")

@@ -233,7 +233,6 @@ show_abilities(duck)   # Duck は Flyable と Swimmable を両方継承するの
   `is not` は使えません（`IsNotOnNonUnion`）。
 - 構成型どうしに同じ名前のメンバーがあるとき、名前・型・アクセスがすべて同じなら警告 `IntersectionMemberDuplicate`、
   型やシグネチャが違えばエラー `IntersectionMemberConflict` です。
-- `Intersection` を仮引数・戻り値に含む関数は、`--compile` のネイティブコンパイルの対象外です（警告 `IntersectionSkippedCompile`）。
 
 ### `Result[T, E]` — 結果型
 
@@ -565,7 +564,6 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `MustBeElemTypeUnchecked` | `mustbe list[T]` などの要素の型は実行時に確かめない |
 | `MustBeFunctionSignatureUnchecked` | `mustbe function[..]->R` のシグネチャは実行時に確かめない |
 | `IntersectionMemberDuplicate` | 交差型の構成型どうしに、まったく同じメンバーがある |
-| `IntersectionSkippedCompile` / `ProtocolSkippedCompile` | 交差型・protocol の型を含む関数を、ネイティブコンパイルの対象から外した |
 | `ProtocolReturnType` | 戻り値の型に protocol を使った（推奨しない） |
 
 種類ごとに、それを出す `gate/` のテストがあります（`scripts/gate_kinds.ps1` が確かめる）。一覧の正本の置き場所は

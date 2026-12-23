@@ -189,8 +189,12 @@ impl Compiler {
     /// この 1 行が「載る文脈」を自分で閉じているので、入口ごとの場合分けが要らない。
     pub(super) fn compile_enum_def(&mut self, name: &str, variants: &[(String, Option<Expr>)]) -> Option<()> {
         let slot = self.names.slot_of(name)?;
+        for e in variants.iter().filter_map(|(_, e)| e.as_ref()) {
+            self.compile_expr(e)?;
+        }
+        let variants = variants.iter().map(|(n, e)| (n.clone(), e.is_some())).collect();
         let idx = u32::try_from(self.out.chunk.enum_defs.len()).ok()?;
-        self.out.chunk.enum_defs.push(ChunkEnumDef { name: name.to_string(), variants: Rc::from(variants), slot });
+        self.out.chunk.enum_defs.push(ChunkEnumDef { name: name.to_string(), variants, slot });
         self.out.emit(Op::EnumDef(idx));
         Some(())
     }

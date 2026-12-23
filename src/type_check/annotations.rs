@@ -147,13 +147,14 @@ pub struct AstAnnotations {
     /// `n` 段上のクラス（連鎖の途中の `new_type` か、根のクラス）のインスタンスとして入れる（同じフィールドで作り直す）。
     /// ⚠ フラグは入れる所の静的な型で付ける（配列の種類では決めない: `list[Any]` へ写した直後の `list` も数の配列のことがあり、
     /// そこへ入れる `Meter` は `Meter` のまま残す）。VM は `Op::NewTypeValue`、ツリーウォークは評価の後で
-    /// [`crate::interpreter::Interpreter::new_type_value`] を呼ぶ。生成コードはこのフラグを持つ関数をコンパイルしない。
+    /// [`crate::interpreter::Interpreter::new_type_value`] を呼ぶ。生成コードは
+    /// 同じ処理を値の形のコールバックで呼ぶ（`llvm_codegen/forms.rs`）。
     as_base: HashMap<u32, u8>,
     /// **`uint` の値を `int` にしてから使う式**（open_bugs.md #1・2026-12-13 の利用者の決定「uint は暗黙に int へキャストでき、
     /// キャストを AST に焼き入れる」）: `int` を期待する所（変数・仮引数・戻り値・フィールド・容器の要素）に置いた `uint` の式と、
     /// 算術・順序比較・`in` の `uint` の被演算子。実行時は評価した後で `Value::UInt` を `Value::Int` にする（`i64` に収まらなければ
-    /// `OverflowError`・[`crate::interpreter::Interpreter::uint_to_int`]）。VM は `Op::UIntToInt`。生成コードはこのフラグを持つ関数を
-    /// コンパイルしない。⚠ `==` / `!=` の被演算子には付けない（実行時の昇格ラティスが `uint` と `int` を数として比べる）。
+    /// `OverflowError`・[`crate::interpreter::Interpreter::uint_to_int`]）。VM は `Op::UIntToInt`、生成コードは値の形の
+    /// コールバック（`llvm_codegen/forms.rs`）。⚠ `==` / `!=` の被演算子には付けない（実行時の昇格ラティスが `uint` と `int` を数として比べる）。
     uint_to_int: std::collections::HashSet<u32>,
     /// `__cast__[T]` を持つクラスの名前（基の trait のものを含む）。
     cast_classes: std::collections::HashSet<String>,

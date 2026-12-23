@@ -653,7 +653,7 @@ enum Status:
 ```
 
 - 値（`value`）は `0` から順に振ります。`= 整数` で明示できます（`int` でなければ `EnumVariantNotInt`）。
-- `enum` は関数の中でも宣言できます（`class` と違う）。
+- `enum` は関数の中でも宣言できます（`class` と違う）。値の式は、その関数の変数を読めます。
 
 **型**: メンバー（`Color.Red`）の型は **enum 型 `Color` そのもの**。`let c: Color = Color.Red`・
 `c == Color.Red`・`c is Color`・`c mustbe Color`・`Color` 型の引数やフィールドがそのまま書ける。

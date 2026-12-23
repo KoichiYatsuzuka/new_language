@@ -897,8 +897,8 @@ impl<'a> GenCtx<'a> {
                 }
                 BlkOp::Flat(cls) => {
                     for (field, ty) in self.class_fields_ord.get(cls).cloned().unwrap_or_default() {
-                        let reg = format!("%_fp_{}__{field}", p.name);
-                        let al = format!("%_fpral_{}__{field}", p.name);
+                        let reg = field_reg("fp", &p.name, &field.to_string());
+                        let al = field_reg("fpral", &p.name, &field.to_string());
                         let t = llvm_ty(ty);
                         sig_parts.push(format!("{t} {reg}"));
                         self.alloca_buf.push_str(&format!("  {al} = alloca {t}, align 8\n"));

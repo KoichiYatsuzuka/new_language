@@ -908,7 +908,7 @@ impl<'a> GenCtx<'a> {
         if !self.mut_param_blocks.contains(name) {
             return Some((blk.clone(), blk, h));
         }
-        let ip = match self.ip_vars.get(&format!("%_al_{name}")) {
+        let ip = match self.ip_vars.get(&var_reg(name)) {
             Some((ip, c)) if *c == class => ip.clone(),
             _ => return Some(("null".to_string(), blk, h)),
         };
@@ -920,7 +920,7 @@ impl<'a> GenCtx<'a> {
     /// `mut` の仮引数 `name` の子 `c`（クラス `cc`）のポインタを覚える領域（入れ子のレシーバの領域 `ap_vars`・3-10 の ⅶ）。ほかの呼び出しの
     /// 後で捨てる（呼び出しが親のフィールドを差し替えうる）。同じ（変数, スロット）を別のクラスとして覚えていれば `None`（覚えない）。
     pub(super) fn mut_param_child_slot(&mut self, name: &str, c: &str, cc: &str) -> Option<String> {
-        let key = (format!("%_al_{name}"), c.to_string());
+        let key = (var_reg(name), c.to_string());
         if let Some((slot, k)) = self.ap_vars.get(&key) {
             return (k == cc).then(|| slot.clone());
         }

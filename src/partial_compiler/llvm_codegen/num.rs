@@ -14,6 +14,7 @@
 // - ハンドルのまま使う側（引数・`print`・リストへの追加）のためには何もしない。取り出すのは数として使う所だけ
 
 use super::*;
+use crate::arc_format as code;
 use crate::ast::{BinOp, CallArg, ConstLit, Expr, MatchPattern, Stmt};
 use crate::type_check::InferredType;
 
@@ -169,6 +170,13 @@ impl<'a> GenCtx<'a> {
                 }
             }
             Expr::Call { func, args, .. } => match func.as_ref() {
+                // 書き直した形（`forms.rs`）: 結果が必ず数のもの。⚠ `x mustbe int` は `uint` の値もそのまま通し
+                // （VM と同じ・open_bugs.md #138）、`x => int` は利用者の `__cast__` の値をそのまま返すので、数と言えない
+                f if forms::site_index(f).is_some() => forms::site_index(f).is_some_and(|k| match self.forms[k].code {
+                    code::FORM_UINT_TO_INT => true,
+                    code::FORM_MUSTBE => matches!(self.value_ty(e), Some(InferredType::Float)),
+                    _ => false,
+                }),
                 // 組み込みの型・関数の呼び出し（同名の束縛が無いとき）
                 f if matches!(ident_name(f), Some("int" | "float" | "str" | "repr" | "chr" | "len" | "ord" | "format")) => {
                     let name = ident_name(f).unwrap_or_default();
@@ -716,7 +724,9 @@ impl<'a> GenCtx<'a> {
     }
 
     pub(super) fn emit_is_type(&mut self, h: &str, type_name: &str) -> String {
-        let cell = self.ic_cell();
+        // 2 度以上 import で束縛する名前は、文によって別のクラスを指しうるので、引いたクラスを箇所ごとに覚えない（known_bugs.md #30）
+        let root = type_name.split(['.', '[']).next().unwrap_or(type_name).trim();
+        let cell = if self.rebound.contains(root) { "ptr null".to_string() } else { self.ic_cell() };
         let ptr = self.str_const(type_name.as_bytes());
         let r = self.call_cb(CB_IS_TYPE_IC, &[cell, format!("i64 {h}"), ptr, format!("i32 {}", type_name.len())]);
         let c = self.fresh_reg();

@@ -123,6 +123,8 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_STATIC_CREATE, "STATIC_CREATE", Interp),
     (CB_MAKE_FN, "MAKE_FN", Interp),
     (CB_LINK_FNS, "LINK_FNS", Handle),
+    (CB_VALUE_FORM, "VALUE_FORM", Interp),
+    (CB_CALL_FORM, "CALL_FORM", Interp),
     (CB_MODULE_STMT, "MODULE_STMT", Interp),
     (CB_CALL_METHOD_FAST, "CALL_METHOD_FAST", Handle),
     (CB_LIST_PUSH, "LIST_PUSH", Handle),

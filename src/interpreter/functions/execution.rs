@@ -2196,10 +2196,14 @@ impl Interpreter {
         call_span: Option<Span>,
         owner: Option<Rc<crate::interpreter::ClassValue>>,
     ) -> Result<Value, String> {
-        // コンパイル済みの関数の中で定義した関数は、機械語の本体を走らせる（full_compile_plan.md 5-5）
+        // 機械語の本体を持つ関数は、それを走らせる（full_compile_plan.md 5-5・5-6）
         #[cfg(feature = "native")]
-        if let (Some(c), None) = (&fn_val.closure, &self_val) {
-            let vals = self.bind_native_args(fn_name, &fn_val.params, fn_val.globals, evaled, None, false, Some(&fn_val))?;
+        if let (Some(c), None | Some(Value::Instance(_))) = (&fn_val.closure, &self_val) {
+            let owner = match &self_val {
+                Some(Value::Instance(inst)) => Some(inst.borrow().class().clone()),
+                _ => owner,
+            };
+            let vals = self.bind_native_args(fn_name, &fn_val.params, fn_val.globals, evaled, self_val, recv_mut, Some(&fn_val))?;
             let prev = self.enter_class(owner);
             let r = self.call_native_closure(&fn_val, c, vals);
             self.leave_class(prev);

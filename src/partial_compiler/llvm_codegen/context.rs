@@ -73,6 +73,8 @@ impl<'a> GenCtx<'a> {
             top_vars:        HashSet::new(),
             plain_fns:       HashMap::new(),
             plain_methods:   HashMap::new(),
+            forms:           Default::default(),
+            rebound:         Default::default(),
             dispatch:        Default::default(),
             lifted_calls:    Default::default(),
             lift_fn:         String::new(),
@@ -1509,7 +1511,7 @@ impl<'a> GenCtx<'a> {
         let reg = match self.locals.get(name) {
             Some((r, t)) if *t == ty && self.alloca_buf.contains(&format!("  {r} = alloca")) => r.clone(),
             _ => {
-                let base = format!("%_al_{name}");
+                let base = var_reg(name);
                 let mut reg = base.clone();
                 let mut k = 1;
                 while self.alloca_buf.contains(&format!("  {reg} = alloca")) {

@@ -170,20 +170,6 @@ impl TypeChecker {
             }
             Some(_) => {}
         }
-        // 交差型を含む関数は部分コンパイルできないため警告を出す
-        let has_intersection_type = params.iter().any(|p| {
-            p.type_ann.as_deref()
-                .and_then(InferredType::from_ann)
-                .is_some_and(|ty| matches!(ty, InferredType::Intersection(_)))
-        }) || return_type
-            .and_then(InferredType::from_ann)
-            .is_some_and(|ty| matches!(ty, InferredType::Intersection(_)));
-        if has_intersection_type {
-            self.report_warning(StaticTypeWarning {
-                kind: TypeWarningKind::IntersectionSkippedCompile { func_name: name.to_string() },
-                span: None,
-            });
-        }
         // ⚠⚠ **関数名は関数値としての型で宣言する**（タスク 2.2）。
         //    以前は `Unresolved` で宣言していたため、`fn` を名前で参照した値の型が
         //    `Unresolved` になり、`type_matches_exact` の万能受容体として

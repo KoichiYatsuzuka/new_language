@@ -21,7 +21,7 @@ impl Interpreter {
         &mut self,
         val: Value,
         guard_type: &str,
-        span: &crate::token::Span,
+        span: &dyn std::fmt::Display,
     ) -> Result<Value, String> {
         let outer = mustbe_outer_type(guard_type);
         if self.value_is_type(&val, &outer) {

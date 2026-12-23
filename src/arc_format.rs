@@ -129,7 +129,55 @@ pub const ERR_SLOT_SITES: usize = 16;
 /// ⚠ 表にスロットを足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
 /// 形式の読み取りに置くのは、VS Code 拡張（wasm・`ArCallbacks` を持たない）も CLI と同じエラーを出すため
 /// （`compare_wasm_frontend`）。
-pub const CALLBACK_TABLE_LEN: u32 = 129;
+pub const CALLBACK_TABLE_LEN: u32 = 131;
+
+// 生成コードに専用の経路が無い形の種類（`value_form` / `call_form` の 1 つ目の引数・full_compile_plan.md 5-6）。値を並べるのは
+// `llvm_codegen/forms.rs`、走らせるのは `callbacks/forms.rs`。⚠ 番号は `.arc` に入るので、変えずに末尾へ足す。
+/// `x => T`（文字列 = 型）。
+pub const FORM_CAST: i32 = 0;
+/// `x mustbe T`（文字列 = 型と位置の表示を `\x1f` でつないだもの）。
+pub const FORM_MUSTBE: i32 = 1;
+/// `Undefined`。
+pub const FORM_UNDEFINED: i32 = 2;
+/// `2j`（値 = 虚部）。
+pub const FORM_IMAGINARY: i32 = 3;
+/// `slice` の値（値 = 始め・終わり・刻み）。
+pub const FORM_SLICE: i32 = 4;
+/// 列のリテラルの `*xs`（値 = 作りかけの `list`・展開元。結果は作りかけの `list`）。
+pub const FORM_SEQ_EXTEND: i32 = 5;
+/// 作りかけの `list` / `dict` を容器にする（数 = 0 `list` / 1 `tuple` / 2 `set` / 3 `dict` と、要素の配列の種類 << 8）。
+pub const FORM_SEQ_FINISH: i32 = 6;
+/// 辞書のリテラルの `**d`（値 = 作りかけの `dict`・展開元。結果は作りかけの `dict`）。
+pub const FORM_DICT_MERGE: i32 = 7;
+/// メソッドの本体の `Self`（値 = `self`）。
+pub const FORM_SELF_CLASS: i32 = 8;
+/// `x is Self`（値 = `x`・`self`、数 = `is not` か）。
+pub const FORM_IS_SELF: i32 = 9;
+/// `is_OK()` / `is_ERR()` で確かめた `Result` の中の値（数 = `Ok` か）。
+pub const FORM_RESULT_INNER: i32 = 10;
+/// `new_type` の値を親の型として使う（数 = たどる段）。
+pub const FORM_AS_BASE: i32 = 11;
+/// `uint` の値を `int` として使う。
+pub const FORM_UINT_TO_INT: i32 = 12;
+/// `src on handler`（数 = `once` | `async` << 1）。
+pub const FORM_SUBSCRIBE: i32 = 13;
+/// `src off handler`。
+pub const FORM_UNSUBSCRIBE: i32 = 14;
+/// 関数の中の `enum` の定義: 引数は明示の値、文字列は `名前` と、メンバーごとの `名前`（明示の値があれば `=` を付ける）を `\x1f` でつないだもの
+pub const FORM_ENUM: i32 = 15;
+/// これ以上は呼び出しの形。文字列は「引数の名前の並び `\x1e` 外部言語の戻り値の照合の情報 `\x1e` 付け足し」。
+///
+/// 関数の値とメソッドの呼び出しの数は、C の関数が書いた値を変数へ戻す引数の印（bit i = 引数 i）。0 でなければ、結果は
+/// `(戻り値, 引数 i を書いたか, 書いた値, ..)`（印の付いた引数の順）。
+pub const FORM_FIRST_CALL: i32 = 32;
+/// 関数の値の呼び出し（値 = 関数・引数）。
+pub const FORM_CALL: i32 = 32;
+/// メソッドの呼び出し（値 = レシーバ・引数、付け足し = 名前）。
+pub const FORM_METHOD: i32 = 33;
+/// 組み込みの呼び出し（値 = 引数、付け足し = 名前）。
+pub const FORM_BUILTIN: i32 = 34;
+/// テンプレートの具体化の呼び出し（値 = テンプレート・引数、付け足し = 型引数の並び）。
+pub const FORM_TEMPLATE: i32 = 35;
 
 // 値として持つ入れ子の関数の定義の行（DLL の `ar_closures`・full_compile_plan.md 5-5）が書く、名前を捕まえる形。
 // 書く側は `llvm_codegen::cells`、読む側は `callbacks/closures.rs`。

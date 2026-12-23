@@ -258,7 +258,7 @@ fn init_slots_of(
 
 /// 生成の引数 1 つ（`ArArg`）の値。ハンドルは作りたてのフラグ `fresh` があればスロットから取り出す（[`take_handle`]）。種類 3（`list` の借りた
 /// ブロックのポインタ・object_memory_plan.md 3-7 の ③）は参照を 1 つ足した値にする（ポインタは生成コードが持ったまま）。
-fn ar_arg_value(a: &ArArg, fresh: bool) -> Value {
+pub(super) fn ar_arg_value(a: &ArArg, fresh: bool) -> Value {
     match a.kind {
         1 => Value::Int(a.a),
         2 => Value::Float(f64::from_bits(a.a as u64)),

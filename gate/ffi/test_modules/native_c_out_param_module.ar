@@ -1,0 +1,56 @@
+# native_c_out_param_module.ar — コンパイル済みコードから呼ぶ C の関数が、書き込みポインタの引数へ書いた値（full_compile_plan.md 5-6・
+# open_bugs.md #134）。gate/ffi/native_c_out_param.ar が読む
+import[cpp-lib] .vec_math as vm
+
+fn norm_local(let v: V3) -> list[Any]:
+    mut m: float = 0.0
+    let status = vm.v3_norm(v, m)
+    return [m, status]
+
+fn norm_param(let v: V3, mut m: float) -> float:
+    vm.v3_norm(v, m)
+    return m
+
+fn norm_cell(let v: V3) -> float:
+    mut c: float = 0.0
+    fn fill() -> None:
+        vm.v3_norm(v, c)
+    fill()
+    return c
+
+fn norm_value(let v: V3) -> float:
+    let f = vm.v3_norm
+    mut m: float = 0.0
+    f(v, m)
+    return m
+
+fn norm_loop(let v: V3) -> float:
+    mut total: float = 0.0
+    mut n: float = 0.0
+    for i in range(3):
+        vm.v3_norm(v, n)
+        total += n
+        n = 0.0
+    return total
+
+mut length: float = 0.0
+fn norm_global(let v: V3) -> None:
+    vm.v3_norm(v, length)
+
+# 書き込まれるインスタンスは同じもの
+fn sum_into(mut out: V3, let a: V3) -> None:
+    vm.v3_add(out, a, a)
+
+# 名前で書いた変数でない引数へは戻さない
+fn norm_temporary(let v: V3) -> int:
+    return vm.v3_norm(v, 0.0 + 1.0)
+
+# C の関数でない関数の値は、引数の変数を変えない（自分で変えた分は残る）
+fn not_c() -> float:
+    mut m = 1.0
+    fn grow(let k: float) -> float:
+        m += k
+        return m
+    let g = grow
+    g(m)
+    return m

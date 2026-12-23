@@ -7,7 +7,8 @@
 // - 評価の順を変えない: 書かれた引数の順が宣言の順と違うときは、並べ替えても観測できない引数（リテラル・名前・その演算）だけ
 // - 省いた引数は、既定値が定数（数・文字列・真偽値・`None`・`const` の読み）のときだけ埋める。ほかの既定値（関数の呼び出し・大域の
 //   読み・リスト）は、呼び出しのたびに関数の大域で評価する決まりなので、今までの束縛に任せる
-// - 可変長・展開（`*xs`）・多重定義・デコレータつき・テンプレートは対象外
+// - 可変長・展開（`*xs`）・多重定義・デコレータつき・テンプレートは対象外。そろえられない呼び出しは `forms.rs` が書いたままの形で
+//   コールバックへ渡す（full_compile_plan.md 5-6）
 
 use super::*;
 use crate::ast::{CallArg, Expr, Param, Stmt};
@@ -62,7 +63,7 @@ pub(super) fn positional_args(params: &[Param], args: &[CallArg]) -> Option<Vec<
     for (i, a) in args.iter().enumerate() {
         let (at, e) = match a {
             CallArg::Positional(e) => (i, e),
-            CallArg::Keyword { name, value } => (params.iter().position(|p| p.name == *name)?, value),
+            CallArg::Keyword { name, value } => (params.iter().position(|p| distinct_names::shown_name(&p.name) == name)?, value),
             CallArg::Variadic(_) | CallArg::Spread(_) | CallArg::KwSpread(_) => return None,
         };
         let slot = given.get_mut(at)?;

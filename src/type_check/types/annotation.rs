@@ -46,7 +46,7 @@ fn parse_pair(inner: &str) -> Option<(Box<InferredType>, Box<InferredType>)> {
 /// 英数と `_` の名前を `.` でつないだ形か（`Tag` / `tags.Tag`）。
 fn is_dotted_name(s: &str) -> bool {
     s.split('.').all(|seg| {
-        seg.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        seg.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
             && seg.chars().all(|c| c.is_alphanumeric() || c == '_')
     })
 }

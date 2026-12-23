@@ -35,7 +35,7 @@ pub enum FnOutcome {
     Native,
     /// VM で動く。理由の文（`'..'` で囲んだ名前・型を除いて、種類ごとに 1 つの形・[`Elig`]）
     Interpreted(String),
-    /// テンプレートの定義（テンプレートのクラスのメソッドを含む）。具体化した宣言が別に数えられる
+    /// テンプレートの定義（テンプレートのクラスのメソッドを含む）と、trait の本体を持つメソッド。具体化した宣言・クラスに写したものが別に数えられる
     Template,
     /// 定義の中の式（フィールドの既定値・enum の値・装飾子など・5-3）が機械語になった。`FnStatus::name` は定義の名前（`class C`）
     DefNative,
@@ -930,6 +930,10 @@ struct GenCtx<'a> {
     /// 名前つき引数・既定値をそろえられる関数・メソッドの仮引数（2-12・`call_args`）。
     plain_fns: HashMap<String, &'a [Param]>,
     plain_methods: HashMap<String, &'a [Param]>,
+    /// 書き直した形（full_compile_plan.md 5-6・`forms.rs`）。
+    forms: std::rc::Rc<Vec<forms::FormSite>>,
+    /// 2 度以上 import で束縛する名前（[`vm_only::rebound_imports`]）。
+    rebound: std::rc::Rc<HashSet<String>>,
     /// trait の実装と演算子のメソッドの表（2-16）。
     dispatch: std::rc::Rc<expr::dispatch::DispatchTables>,
     /// 関数ごとの、持ち上げた入れ子の `fn` の呼び出し（2-24・`lift.rs`）。
@@ -1561,7 +1565,8 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> Elig {
             expr_eligible(value, sc)?;
             sc.nested_ok(stmt, name, "`static mut`")
         }
-        Stmt::EnumDef { name, .. } => Err(format!("an `enum` '{name}' declared inside a function")),
+        // 関数の中のものは `forms::lower` が書き直す
+        Stmt::EnumDef { name, .. } => Err(format!("an `enum` '{name}' declared in a block at the top level")),
         Stmt::AsyncAssign { .. } => Err("an `async` task (`mng <- async`)".to_string()),
         Stmt::EventSubscribe { .. } | Stmt::EventUnsubscribe { .. } => Err("an event subscription (`on` / `once` / `off`)".to_string()),
         Stmt::BreakPoint { .. } | Stmt::DebugLet(..) => Err("a debugger statement (`break_point` / `dbg::`)".to_string()),
@@ -1841,7 +1846,7 @@ fn push_with_nested<'a>(eligible: &mut Vec<EligibleFn<'a>>, e: EligibleFn<'a>, f
 /// 例: `fn f(): fn g(): ..` の `g` は `f.<locals>.g`
 fn report_nested(outer: &str, frame: Option<&lift::Frame>, report: &mut Vec<FnStatus>) {
     for d in frame.map_or(&[][..], |f| &f.defs) {
-        let name = format!("{outer}.<locals>.{}", d.name);
+        let name = format!("{outer}.<locals>.{}", distinct_names::shown_name(d.name));
         let outcome = match &d.why {
             None => FnOutcome::NestedNative,
             Some(why) => FnOutcome::NestedInterpreted(why.clone()),
@@ -1851,12 +1856,48 @@ fn report_nested(outer: &str, frame: Option<&lift::Frame>, report: &mut Vec<FnSt
     }
 }
 
-/// 仮引数か戻り値の形で対象から外すなら、その理由。
-fn sig_eligible(params: &[Param], return_type: Option<&str>) -> Elig {
-    let mut anns = params.iter().filter_map(|p| p.type_ann.as_deref()).chain(return_type);
-    elig_if(!anns.any(|ann| ann.contains("Intersection[")), || "an `Intersection[..]` annotation".to_string())?;
-    // 注釈は要素の型で、値は列か `None`（機械語の入口は注釈の型で受け取る）。本体で読む形（`local::args`）も対象外
-    elig_if(!params.iter().any(|p| p.variadic), || "a variadic parameter (`...`)".to_string())
+/// 機械語にする定義 1 つ（最上位の `fn` / `gen` と、クラスのメソッド）。
+struct Unit<'s> {
+    def: &'s Stmt,
+    class_name: Option<&'s str>,
+    /// `--compile` が出す名前（`クラス.名前`）
+    shown: String,
+    symbol: String,
+    /// 名前では決まらない定義か（[`detached_symbol`]）
+    detached: bool,
+}
+
+/// `body`（最上位の文か、クラス `class_name` の本体）の定義を、書いた順に並べる。
+fn units<'s>(body: &'s [Stmt], class_name: Option<&'s str>) -> Vec<Unit<'s>> {
+    let overloads = overloaded_names(body);
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut out = Vec::new();
+    for def in body {
+        let (Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. }) = def else { continue };
+        let mut symbol = match class_name {
+            Some(c) => method_symbol(c, name),
+            None => name.clone(),
+        };
+        let mut detached = false;
+        if let Stmt::FnDef { template_params, params, decorators, .. } = def {
+            let cast = class_name.is_some() && name == "__cast__" && !template_params.is_empty();
+            // 最上位のテンプレートは関数の値を作らないので数えない（読み込む側の `exec_fn_def` と同じ）
+            if class_name.is_some() || template_params.is_empty() {
+                let nth = seen.entry(name).or_default();
+                detached = overloads.contains(name.as_str()) || !decorators.is_empty() || params.iter().any(|p| p.variadic) || cast;
+                if detached {
+                    symbol = detached_symbol(&symbol, *nth);
+                }
+                *nth += 1;
+            }
+        }
+        let shown = match class_name {
+            Some(c) => format!("{c}.{name}"),
+            None => name.clone(),
+        };
+        out.push(Unit { def, class_name, shown, symbol, detached });
+    }
+    out
 }
 
 /// モジュールの LLVM IR テキストとエクスポート関数一覧を生成する。
@@ -1931,6 +1972,30 @@ pub fn dll_symbol(symbol: &str) -> String {
     out
 }
 
+/// 変数 `name` の領域のレジスタの名前（**唯一の定義**・full_compile_plan.md 5-6）。LLVM の名前に書けない文字は [`dll_symbol`] と同じく置き換える
+/// （`倍` のような名前と、可変長の仮引数の `local::args`）。
+/// ⚠ 以前は変数の名前をそのまま書いていたので、英数字でない名前の変数が 1 つあるとモジュール全体が機械語にならなかった（open_bugs.md #132）。
+///
+/// 例: `var_reg("x")` → `"%_al_x"`・`var_reg("local::args")` → `"%_al_local.3a.3aargs"`
+fn var_reg(name: &str) -> String {
+    format!("%_al_{}", dll_symbol(name))
+}
+
+/// 変数 `name` のフィールド `field` を先に読んだ値のレジスタの名前（`kind` は用途: `prf` / `fp` / `fpral`）。文字の置き換えは [`var_reg`] と同じ。
+///
+/// 例: `field_reg("fp", "p", "x")` → `"%_fp_p__x"`
+fn field_reg(kind: &str, name: &str, field: &str) -> String {
+    format!("%_{kind}_{}__{}", dll_symbol(name), dll_symbol(field))
+}
+
+/// 名前では 1 つに決まらない定義の記号（full_compile_plan.md 5-6）: 同じ最上位・クラスの本体に、同じ名前で `nth` 番目（0 から）に書いた `fn`。
+/// 多重定義・装飾子つき・可変長の仮引数・`__cast__[T]` に使う。どれも生成コードから直接は呼ばず、関数の値（`FnValue::closure`）を通して走らせる。
+///
+/// 例: `detached_symbol("C__area", 1)` → `"C__area$d1"`
+pub fn detached_symbol(symbol: &str, nth: usize) -> String {
+    format!("{symbol}$d{nth}")
+}
+
 /// 数を数のまま受け取るメソッドの入口 `@X_tlv`（object_memory_plan.md 3-24 の ⅳ）のフラグ `@X_tlk`（`i64`）が、仮引数 `i` ごとに
 /// 2 bit（`(フラグ >> 2 * i) & 3`）で書く種類。0 はハンドル（`_tl` と同じ）、[`RAW_ARG_INT`] は `i64` そのもの、[`RAW_ARG_FLOAT`] は
 /// `f64` の bit、[`RAW_ARG_STR`] は `str` のボックスのポインタ。**唯一の定義**: 生成コード（`function.rs` の `raw_arg_kinds`）と exe（`native_api::call_native_method_at`）が使う。
@@ -1975,43 +2040,33 @@ fn mangle_ir_symbols<'s>(ir: String, symbols: impl Iterator<Item = &'s str>) -> 
 /// ② `is_abstract` は `fn` にしか無い
 /// ③ `gen` は戻り値注釈を見ない（`return_type: None` で交差型検査も `None`）。
 fn eligible_fn<'a>(
-    stmt: &'a Stmt,
-    class_name: Option<&str>,
+    unit: &Unit<'a>,
     fns: &HashMap<String, &[Param]>,
     globals: &module_globals::ModuleGlobals,
     frame: Result<Option<&'a lift::Frame<'a>>, &'a str>,
 ) -> Result<EligibleFn<'a>, Option<FnOutcome>> {
-    let symbolize = |name: &str| match class_name {
-        Some(c) => method_symbol(c, name),
-        None => name.to_string(),
-    };
+    let class_name = unit.class_name;
     let why = |w: String| Some(FnOutcome::Interpreted(w));
-    match stmt {
-        Stmt::FnDef { name, template_params, params, body, is_abstract, return_type, decorators, .. } => {
+    match unit.def {
+        Stmt::FnDef { name, template_params, params, body, is_abstract, return_type, .. } => {
             // 抽象メソッドは本体が無い（数えない）。テンプレートは具体化した宣言（展開が足す）が別にコンパイルされる
             if *is_abstract {
                 return Err(None);
             }
-            if !template_params.is_empty() {
+            // （`__cast__[T]` の `T` は行き先の型の名前で、テンプレートではない）
+            if !template_params.is_empty() && !unit.detached {
                 return Err(Some(FnOutcome::Template));
             }
-            // 装飾子（`@dec`）のついた関数は、名前が指すのが装飾した後の値で、本体ではない。入口も直接呼び出しも名前で決まるので
-            // 対象にせず、呼び出しは名前の値（モジュールの大域・クラスのメソッド）を通す。以前は装飾の前の本体を呼んでいた
-            // （full_compile_plan.md 2-2）
-            if !decorators.is_empty() {
-                return Err(why("it has a decorator (`@`)".to_string()));
-            }
             body_eligible(body, &mut EligScope::new(params, body, fns, globals).with_frame(frame)).map_err(why)?;
-            sig_eligible(params, return_type.as_deref()).map_err(why)?;
             Ok(EligibleFn {
-                symbol: symbolize(name),
+                symbol: unit.symbol.clone(),
                 orig_name: name,
                 class_name: class_name.map(str::to_string),
                 params,
                 return_type: return_type.as_deref(),
                 body,
                 is_gen: false,
-                internal: false,
+                internal: unit.detached,
             })
         }
         Stmt::GenDef { name, template_params, params, body, .. } => {
@@ -2019,9 +2074,8 @@ fn eligible_fn<'a>(
                 return Err(Some(FnOutcome::Template));
             }
             body_eligible_gen(body, &mut EligScope::new(params, body, fns, globals)).map_err(why)?;
-            sig_eligible(params, None).map_err(why)?;
             Ok(EligibleFn {
-                symbol: symbolize(name),
+                symbol: unit.symbol.clone(),
                 orig_name: name,
                 class_name: class_name.map(str::to_string),
                 params,
@@ -2038,10 +2092,8 @@ fn eligible_fn<'a>(
 /// 同じ名前の `fn` / `gen` が 2 つ以上ある（オーバーロード）名前（native_object_access_plan.md 1-8・§0.3 ⑨）。
 ///
 /// DLL のシンボル（[`method_symbol`]）とネイティブのメソッドの表（`(クラス, 名前)` → 1 つ）は名前だけで決まるので、
-/// オーバーロードは表せない。**どれもコンパイルせず**、全部をインタープリタの振り分けに任せる。
-/// ⚠ 以前は全部をコンパイルしようとして同じシンボルが 2 つでき、clang が `invalid redefinition` で落ちて
-///   **モジュール全体が**ネイティブにならなかった（`--compile` は「skipped」と出して DLL の無い `.arc` を書く）。
-///   明示の `__init__` の引数がフィールドと違うと、パーサが自動生成する `__init__` と並ぶのでこれに当たる。
+/// オーバーロードは 1 つずつ別の記号（[`detached_symbol`]）にし、どれを呼ぶかはインタープリタの振り分けに任せる（full_compile_plan.md 5-6）。
+/// 明示の `__init__` の引数がフィールドと違うと、パーサが自動生成する `__init__` と並ぶのでこれに当たる。
 fn overloaded_names(body: &[Stmt]) -> HashSet<&str> {
     let mut seen: HashSet<&str> = HashSet::new();
     let mut dup: HashSet<&str> = HashSet::new();
@@ -2153,29 +2205,30 @@ fn generate_llvm_module_with(
     src_file: &str,
     report: &mut Vec<FnStatus>,
 ) -> Option<(String, Vec<FnExport>)> {
-    // `for mut` は先に書き直しておく（full_compile_plan.md 5-5・`for_mut.rs`）
-    match for_mut::lower(stmts) {
-        Some(lowered) => generate_lowered(&lowered, annotations, owned_test, src_file, report),
-        None => generate_lowered(stmts, annotations, owned_test, src_file, report),
-    }
+    // 生成コードに専用の経路が無い形は、写しの上で先に書き直しておく（full_compile_plan.md 5-5・5-6・`for_mut.rs`・`forms.rs`・`distinct_names.rs`）
+    let mut lowered = stmts.to_vec();
+    for_mut::lower(&mut lowered);
+    let sites = forms::lower(&mut lowered, stmts, annotations);
+    distinct_names::lower(&mut lowered, &sites);
+    generate_lowered(&lowered, annotations, std::rc::Rc::new(sites), owned_test, src_file, report)
 }
 
-/// `for mut` を書き直した後の [`generate_llvm_module_with`]。
+/// 書き直した後の [`generate_llvm_module_with`]。`forms` は書き直した所の並び（`forms.rs`）。
 fn generate_lowered<'s>(
     stmts: &'s [Stmt],
     annotations: &AstAnnotations,
+    forms: std::rc::Rc<Vec<forms::FormSite>>,
     owned_test: bool,
     src_file: &str,
     report: &mut Vec<FnStatus>,
 ) -> Option<(String, Vec<FnExport>)> {
-    let top_overloads = overloaded_names(stmts);
-
     // ⚠ 収集の**順序**が emit 順（＝生成 IR）を決める。最上位は `stmts` 順、
     //    メソッドはクラス本体順 — #82 で畳んだときもこの順序は変えていない。
     let plain_fns = call_args::plain_functions(stmts);
     let plain_methods = call_args::plain_methods(stmts);
     let globals = std::rc::Rc::new(module_globals::ModuleGlobals::new(stmts, annotations));
-    let vm_only = vm_only::VmOnly::new(stmts, annotations, &plain_fns);
+    let vm_only = vm_only::VmOnly::new(stmts, annotations, &plain_fns, &forms);
+    let rebound = std::rc::Rc::new(vm_only::rebound_imports(stmts));
     let dispatch = std::rc::Rc::new(expr::dispatch::DispatchTables::new(stmts));
     // 初期化関数が進める最上位の文（5-3・5-4・`module_init.rs`）: 部分の本体を下の解析と対象の並びが借りるので先に作る
     let init = module_init::ModuleInit::new(stmts);
@@ -2190,30 +2243,25 @@ fn generate_lowered<'s>(
             def_index.insert(b.stmt as *const Stmt, i);
         }
     }
-    let check = |params: &[Param], ret: Option<&str>, body: &[Stmt], frame: Option<&lift::Frame>| {
+    let check = |params: &[Param], body: &[Stmt], frame: Option<&lift::Frame>| {
         body_eligible(body, &mut EligScope::new(params, body, &plain_fns, &globals).with_frame(Ok(frame)))?;
-        sig_eligible(params, ret)?;
         vm_only.check_body(body)
     };
     let env = lift::Env { annotations, index: &def_index, globals: &globals, check: &check };
     // 入れ子の関数・捕まえられる変数・`static mut` の解析（2-24・5-5・`lift.rs`）: 先に全部求めておく（下の対象の並びが借りる）
     let mut frames: HashMap<*const Stmt, Result<Option<lift::Frame>, String>> = HashMap::new();
-    for s in stmts {
-        let fns: Vec<(&Stmt, String)> = match s {
-            Stmt::FnDef { name, .. } => vec![(s, name.clone())],
-            Stmt::ClassDef { name: class_name, body: class_body, template_params, .. } if template_params.is_empty() => class_body
-                .iter()
-                .filter_map(|m| match m {
-                    Stmt::FnDef { name, .. } => Some((m, method_symbol(class_name, name))),
-                    _ => None,
-                })
-                .collect(),
+    // 最上位の定義（文のポインタで引く）と、クラスのメソッド（文の番号で引く）
+    let top_units: HashMap<*const Stmt, Unit> = units(stmts, None).into_iter().map(|u| (u.def as *const Stmt, u)).collect();
+    let class_units: Vec<Vec<Unit>> = stmts
+        .iter()
+        .map(|s| match s {
+            Stmt::ClassDef { name, body, template_params, .. } if template_params.is_empty() => units(body, Some(name)),
             _ => Vec::new(),
-        };
-        for (f, symbol) in fns {
-            if let Stmt::FnDef { params, body, .. } = f {
-                frames.insert(f as *const Stmt, lift::analyze(&symbol, params, body, &env));
-            }
+        })
+        .collect();
+    for u in top_units.values().chain(class_units.iter().flatten()) {
+        if let Stmt::FnDef { params, body, .. } = u.def {
+            frames.insert(u.def as *const Stmt, lift::analyze(&u.symbol, params, body, &env));
         }
     }
     // 最上位の文の部分ごとの解析と判定
@@ -2231,26 +2279,19 @@ fn generate_lowered<'s>(
     // trait / protocol の仮引数の具体化（3-4 の ⅰ）: 変種の仮引数を持つので `eligible` より先に置く
     let spec_plan: spec::SpecPlan;
     let mut eligible: Vec<EligibleFn> = Vec::new();
-    // 関数 1 つを判定し、対象なら `eligible` に足して、結果を `report` に書く（5-1）。`class_name` はメソッドのクラス
-    let mut judge = |f: &'s Stmt, class_name: Option<&str>, overloads: &HashSet<&str>, eligible: &mut Vec<_>, report: &mut Vec<FnStatus>| {
-        let (Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. }) = f else { return };
+    // 関数 1 つを判定し、対象なら `eligible` に足して、結果を `report` に書く（5-1）
+    let mut judge = |u: &Unit<'s>, eligible: &mut Vec<_>, report: &mut Vec<FnStatus>| {
         // `gen` の中は解析しない（5-7）
-        let frame = frames.get(&(f as *const Stmt)).map_or(Ok(None), frame_ref);
-        let shown = match class_name {
-            Some(c) => format!("{c}.{name}"),
-            None => name.clone(),
-        };
+        let frame = frames.get(&(u.def as *const Stmt)).map_or(Ok(None), frame_ref);
         let mut nested = Vec::new();
-        let outcome = match eligible_fn(f, class_name, &plain_fns, &globals, frame) {
+        let outcome = match eligible_fn(u, &plain_fns, &globals, frame) {
             Err(None) => return,
             Err(Some(o)) => o,
             Ok(e) => {
-                let checked = elig_if(!overloads.contains(e.orig_name), || format!("it is overloaded ('{name}' is defined more than once)"))
-                    .and_then(|()| vm_only.check(&e));
-                match checked {
+                match vm_only.check(&e) {
                     Ok(()) => {
                         let frame = frame.unwrap_or_default();
-                        report_nested(&shown, frame, &mut nested);
+                        report_nested(&u.shown, frame, &mut nested);
                         push_with_nested(eligible, e, frame, &mut tables);
                         FnOutcome::Native
                     }
@@ -2258,12 +2299,12 @@ fn generate_lowered<'s>(
                 }
             }
         };
-        report.push(FnStatus { name: shown, outcome });
+        report.push(FnStatus { name: u.shown.clone(), outcome });
         report.append(&mut nested);
     };
-    for s in stmts {
+    for (i, s) in stmts.iter().enumerate() {
         match s {
-            Stmt::FnDef { .. } | Stmt::GenDef { .. } => judge(s, None, &top_overloads, &mut eligible, report),
+            Stmt::FnDef { .. } | Stmt::GenDef { .. } => judge(&top_units[&(s as *const Stmt)], &mut eligible, report),
             Stmt::ClassDef { name: class_name, body: class_body, template_params, .. } => {
                 if !template_params.is_empty() {
                     // テンプレートのクラスのメソッド: 具体化したクラス（展開が足す）のメソッドが別に数えられる
@@ -2275,22 +2316,16 @@ fn generate_lowered<'s>(
                     }));
                     continue;
                 }
-                let overloads = overloaded_names(class_body);
-                for method_stmt in class_body {
-                    judge(method_stmt, Some(class_name), &overloads, &mut eligible, report);
+                for u in &class_units[i] {
+                    judge(u, &mut eligible, report);
                 }
             }
-            // trait の本体を持つメソッドは生成しない（クラスがそのまま VM の本体を使う・full_compile_plan.md 5-6）
-            Stmt::TraitDef { name: trait_name, body, template_params, .. } => {
+            // trait の本体を持つメソッドは、構文解析がクラスの本体に写したものが別に数えられる（trait の宣言そのものは走らない）
+            Stmt::TraitDef { name: trait_name, body, .. } => {
                 report.extend(body.iter().filter_map(|m| match m {
-                    Stmt::FnDef { name, is_abstract: false, .. } | Stmt::GenDef { name, .. } => Some(FnStatus {
-                        name: format!("{trait_name}.{name}"),
-                        outcome: if template_params.is_empty() {
-                            FnOutcome::Interpreted("a method body in a trait".to_string())
-                        } else {
-                            FnOutcome::Template
-                        },
-                    }),
+                    Stmt::FnDef { name, is_abstract: false, .. } | Stmt::GenDef { name, .. } => {
+                        Some(FnStatus { name: format!("{trait_name}.{name}"), outcome: FnOutcome::Template })
+                    }
                     _ => None,
                 }));
             }
@@ -2503,6 +2538,8 @@ fn generate_lowered<'s>(
         ctx.slot_fields = slot_fields.clone();
         ctx.plain_fns = plain_fns.clone();
         ctx.globals = globals.clone();
+        ctx.forms = forms.clone();
+        ctx.rebound = rebound.clone();
         ctx.plain_methods = plain_methods.clone();
         ctx.dispatch = dispatch.clone();
         ctx.lifted_calls = std::rc::Rc::new(lifted_calls.clone());
@@ -2625,7 +2662,7 @@ fn generate_lowered<'s>(
         for f in &eligible {
             // Set current_class so field reads on 'self' are type-specialised.
             ctx.current_class = f.class_name.clone();
-            ctx.cur_src_fn = f.orig_name.to_string();
+            ctx.cur_src_fn = distinct_names::shown_name(f.orig_name).to_string();
             if f.is_gen {
                 ctx.emit_gen_fn(&f.symbol, f.params, f.body);
             } else {
@@ -2710,7 +2747,7 @@ fn generate_lowered<'s>(
             if !ctx.typed_ok.contains(&f.symbol) {
                 continue;
             }
-            ctx.cur_src_fn = f.orig_name.to_string();
+            ctx.cur_src_fn = distinct_names::shown_name(f.orig_name).to_string();
             match ctx.emit_fn_typed(&f.symbol, f.params, f.return_type, f.body) {
                 Some(def) => typed_defs.push(def),
                 None => evicted.push(f.symbol.clone()),
@@ -2792,7 +2829,7 @@ fn generate_lowered<'s>(
     let exports: Vec<FnExport> = eligible.iter()
         .filter(|f| !f.internal)
         .map(|f| FnExport {
-            name:       f.orig_name.to_string(),
+            name:       distinct_names::shown_name(f.orig_name).to_string(),
             n_params:   f.params.len(),
         })
         .collect();
@@ -2811,7 +2848,10 @@ mod call_args;
 mod context;
 mod lift;
 mod cells;
+mod distinct_names;
 mod for_mut;
+mod forms;
+mod rewrite;
 mod len_variant;
 mod text_ops;
 mod heap_ops;

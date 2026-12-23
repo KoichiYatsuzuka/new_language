@@ -2968,9 +2968,11 @@ fn local_name(let add: function[let int]->int, let n: int) -> int:
     for f in ["overloaded"] {
         assert!(calls(&body_of(f), "over_impl").is_empty(), "{}", body_of(f));
     }
-    // 名前つきのまま残る呼び出しは、関数ごとコンパイルしない
+    // 位置引数にそろえられない呼び出しは、名前を添えて実行時の束縛に任せる（full_compile_plan.md 5-6・`forms.rs`）
     for f in ["order", "lazy_named", "variadic", "local_name"] {
-        assert!(!ir.contains(&format!("@{f}_impl(")), "{f} stays interpreted");
+        let body = body_of(f);
+        assert_eq!(body.matches(&format!(", i32 {}\n", super::CB_CALL_FORM)).count(), 1, "{f}:\n{body}");
+        assert!(calls(&body, "add_impl").is_empty() && calls(&body, "many_impl").is_empty(), "{body}");
     }
 }
 
@@ -4017,7 +4019,7 @@ fn mut_capture(let n: int) -> int:
     assert!(ir.contains("call { i64, double } @outer$addk_impl(double 1.0, double"), "{ir}");
     // モジュールの同じ名前の関数でなく、入れ子の方を呼ぶ（どの変種でも）
     let shadow: Vec<&str> = ir.lines().skip_while(|l| !l.starts_with("define internal { i64, i64 } @shadow_impl(")).take_while(|l| *l != "}").collect();
-    assert!(shadow.iter().any(|l| l.contains("@shadow$add_")) && !shadow.iter().any(|l| l.contains("@add_impl(")), "{shadow:?}");
+    assert!(shadow.iter().any(|l| l.contains("@shadow$add$1_")) && !shadow.iter().any(|l| l.contains("@add_impl(")), "{shadow:?}");
     if let Some(i) = ir.find("@shadow_typed(") {
         let typed: Vec<&str> = ir[i..].lines().take_while(|l| *l != "}").collect();
         assert!(!typed.iter().any(|l| l.contains("@add_typed(")), "{typed:?}");
@@ -4154,8 +4156,7 @@ class P:
         return self.me()
 
     fn me_vm(let self) -> P:
-        let v: Any = 1.0
-        v mustbe float
+        break_point
         return self
 
 fn walk(mut ps: list[P]) -> float:
@@ -6450,6 +6451,9 @@ class P:
         for mut v in [1, 2]:
             print(v)
 
+fn stops() -> None:
+    break_point
+
 trait Named:
     fn name(let self) -> str:
         ...
@@ -6473,11 +6477,14 @@ trait Named:
         ("lifted".to_string(), FnOutcome::Native),
         ("lifted.<locals>.add".to_string(), FnOutcome::NestedNative),
         ("twice".to_string(), FnOutcome::Template),
-        ("dup".to_string(), why("it is overloaded ('dup' is defined more than once)")),
-        ("dup".to_string(), why("it is overloaded ('dup' is defined more than once)")),
+        // 多重定義（5-6）: 関数の値から呼ぶ
+        ("dup".to_string(), FnOutcome::Native),
+        ("dup".to_string(), FnOutcome::Native),
         ("P.pr".to_string(), FnOutcome::Native),
         ("P.__init__".to_string(), FnOutcome::Native),
-        ("Named.hello".to_string(), why("a method body in a trait")),
+        ("stops".to_string(), why("a debugger statement (`break_point` / `dbg::`)")),
+        // trait の本体は、継承したクラスに写したものをコンパイルする
+        ("Named.hello".to_string(), FnOutcome::Template),
         // 最上位の文（5-4）
         ("mut counter".to_string(), FnOutcome::TopNative),
     ];
@@ -6595,7 +6602,7 @@ if n > 3:
         n += i
 for mut v in [1, 2]:
     print(v)
-print(b mustbe int)
+break_point
 ";
     let (ir, report) = module_ir_and_report(src);
     let ir = ir.expect("statements");
@@ -6607,7 +6614,7 @@ print(b mustbe int)
         native("statement at line 3"),
         native("statement at line 4"),
         native("statement at line 7"),
-        ("statement at line 9".to_string(), FnOutcome::TopInterpreted("`mustbe`".to_string())),
+        ("statement at line 9".to_string(), FnOutcome::TopInterpreted("a debugger statement (`break_point` / `dbg::`)".to_string())),
     ];
     assert_eq!(report, want);
 }
@@ -6635,12 +6642,132 @@ fn nested_functions_use_cells_and_values_only_when_needed() {
     assert!(table.contains("i64 1"), "{table}");
 }
 
-/// 可変長の仮引数を持つ関数は VM で動かす（注釈は要素の型で、値は列か `None`）。本体で読まない形も。
+/// 可変長の仮引数を持つ関数（5-6）: 値は列か `None`（注釈は要素の型なので使わない）。生成コードからは直接呼ばず、公開の入口も `$d番号` の
+/// 記号で出す。
 /// ⚠ 以前は `let ...: int` を数の仮引数として受け、列を渡すと `TypeError` になった（5-5 で見つけた）
 #[test]
-fn variadic_parameters_stay_in_the_vm() {
-    let (_, report) = module_ir_and_report("fn first(let a: int, let ...: int) -> int:\n    return a\n");
-    assert_eq!(report, [("first".to_string(), super::FnOutcome::Interpreted("a variadic parameter (`...`)".to_string()))]);
+fn variadic_parameters_are_lists_or_none() {
+    let (ir, report) = module_ir_and_report("fn total(let a: int, let ...: int) -> int:\n    mut t = a\n    let rest = local::args\n    if rest is not None:\n        for x in rest:\n            t += x\n    return t\n\nfn use(let n: int) -> int:\n    return total(n, ... = 1, 2)\n");
+    assert!(report.iter().all(|(_, o)| *o == super::FnOutcome::Native), "{report:?}");
+    let ir = ir.expect("two functions");
+    assert!(ir.contains("@total$d0_impl(i64 %_h0, i64 %_h1)"), "{ir}");
+    assert!(!ir.contains("@total_impl") && !ir.contains("call i64 @total$d0"), "{ir}");
+}
+
+/// 名前では決まらない定義（多重定義・装飾子つき）は `$d番号`（同じ本体の同名の `fn` の何番目か）の記号で出し、名前の記号は出さない（5-6）。
+#[test]
+fn definitions_that_share_a_name_get_numbered_symbols() {
+    let src = "\
+fn deco(let f: function) -> function:
+    return f
+
+@deco
+fn wrapped(let a: int) -> int:
+    return a
+
+fn dup(let x: int) -> int:
+    return x
+
+fn dup(let x: str) -> str:
+    return x
+
+class C:
+    fn area(let self, let x: int) -> int:
+        return x
+    fn area(let self, let x: str) -> str:
+        return x
+    fn plain(let self) -> int:
+        return self.area(1)
+";
+    let (ir, report) = module_ir_and_report(src);
+    assert!(report.iter().all(|(_, o)| !matches!(o, super::FnOutcome::Interpreted(_))), "{report:?}");
+    let ir = ir.expect("functions");
+    for sym in ["wrapped$d0", "dup$d0", "dup$d1", "C__area$d0", "C__area$d1", "C__plain", "deco"] {
+        assert!(ir.contains(&format!("@{sym}_tl(")), "{sym}: {ir}");
+    }
+    for sym in ["wrapped", "dup", "C__area"] {
+        assert!(!ir.contains(&format!("@{sym}_tl(")), "{sym}: {ir}");
+    }
+}
+
+/// 専用の経路の無い形（5-6・D-13）は、部分の式を評価してコールバック 1 つで走らせる。
+#[test]
+fn forms_without_their_own_path_use_one_callback() {
+    let forms = |body: &str| {
+        let (ir, report) = module_ir_and_report(&format!("fn f(let x: Any, let xs: list[int]) -> Any:\n    return {body}\n"));
+        assert_eq!(report, [("f".to_string(), super::FnOutcome::Native)], "{body}");
+        let ir = ir.expect("a function");
+        let codes: Vec<i32> = ir
+            .lines()
+            .filter(|l| l.contains(" = call i64 (i32, i32, ptr, i32, ptr, i32, i32, i32)"))
+            .map(|l| l.split("(i32 ").nth(1).and_then(|r| r.split(',').next()).expect("the first argument").parse().expect("a form number"))
+            .collect();
+        codes
+    };
+    use crate::arc_format as a;
+    assert_eq!(forms("x mustbe int"), [a::FORM_MUSTBE]);
+    assert_eq!(forms("x => Path"), [a::FORM_CAST]);
+    assert_eq!(forms("2.0j"), [a::FORM_IMAGINARY]);
+    assert_eq!(forms("[*xs, 1]"), [a::FORM_SEQ_EXTEND, a::FORM_SEQ_EXTEND, a::FORM_SEQ_FINISH]);
+    assert_eq!(forms("sorted(xs, reverse=True)"), [a::FORM_BUILTIN]);
+    assert_eq!(forms("x(k=1)"), [a::FORM_CALL]);
+    assert_eq!(forms("\"a,b\".split(sep=\",\")"), [a::FORM_METHOD]);
+}
+
+/// 関数の中で別の変数を指す同じ名前（5-6・`distinct_names.rs`）: ブロックの中の `fn len` を抜けた後の `len` は組み込み。最上位と同じ名前の捕まえた
+/// 変数・関数の中の `enum` も、最上位の名前と別のもの。
+#[test]
+fn names_of_different_variables_are_told_apart() {
+    let src = "\
+fn blocks(let xs: list[int], let c: bool) -> int:
+    mut t = 0
+    if c:
+        fn len(let ys: list[int]) -> int:
+            return 100
+        t += len(xs)
+    for f in [1]:
+        t += f
+    fn f() -> int:
+        return t
+    return t + len(xs) + f()
+
+fn shares() -> int:
+    mut total = 1
+    fn add() -> None:
+        total += 1
+    add()
+    return total
+
+fn shade() -> int:
+    enum Shade:
+        Dark = 3
+    return Shade.Dark.value
+
+enum Shade:
+    Dark = 30
+
+mut total = 0
+";
+    let (ir, report) = module_ir_and_report(src);
+    assert!(!report.iter().any(|(_, o)| matches!(o, super::FnOutcome::Interpreted(_))), "{report:?}");
+    // 名前は元のまま出す
+    let names: Vec<&str> = report.iter().map(|(n, _)| n.as_str()).filter(|n| n.contains("<locals>")).collect();
+    assert_eq!(names, ["blocks.<locals>.len", "blocks.<locals>.f", "shares.<locals>.add"]);
+    let ir = ir.expect("functions");
+    assert!(ir.contains("@blocks$len$1_impl(") && ir.contains("@blocks$f$2_impl("), "{ir}");
+    let form = format!("(i32 {}, i32 0, ", crate::arc_format::FORM_ENUM);
+    assert_eq!(ir.matches(&form).count(), 1, "the enum is defined by its form: {ir}");
+}
+
+/// 英数字でない名前の変数・仮引数・フィールドも機械語になる（open_bugs.md #132）。
+#[test]
+fn names_outside_ascii_become_plain_registers() {
+    let src = "class 点:\n    let 横: float\n    fn 倍(let self, let 数: float) -> float:\n        let 積 = self.横 * 数\n        return 積\n\nfn 足す(let 甲: int) -> int:\n    mut 計 = 甲\n    for 項 in range(3):\n        計 += 項\n    return 計\n";
+    let (ir, report) = module_ir_and_report(src);
+    assert!(report.iter().all(|(_, o)| *o == super::FnOutcome::Native), "{report:?}");
+    let ir = ir.expect("functions");
+    let bad: Vec<&str> = ir.lines().filter(|l| !l.trim_start().starts_with(';') && !l.is_ascii()).collect();
+    assert!(bad.is_empty(), "{bad:?}");
 }
 
 /// 関数の無いモジュールも、最上位の文があれば DLL を作る。空のモジュールは作らない。

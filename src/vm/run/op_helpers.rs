@@ -195,8 +195,8 @@ pub(super) fn apply_writeback(
 /// `Op::EnumDef` の本体（#68）。関数本体の `enum` 定義。
 ///
 /// ツリーウォークの `exec_enum_def` と**同じ `build_enum_classes`** を呼ぶので、
-/// バリアント値の採番・明示値の評価（`eval_definition_expr`）・エラー文言が構造的に一致する。
-/// 違うのは**記憶域だけ**: `Name` はフレームの slot へ入れる（リゾルバが base slot を採番済み。
+/// バリアント値の採番・エラー文言が構造的に一致する。明示の値はスタックに積んである。
+/// `Name` はフレームの slot へ入れる（リゾルバが base slot を採番済み。
 /// 名前で宣言すると読みの `LoadLocal` が別の変数を読む）。
 /// メンバーのクラスはどちらの経路でも名前で宣言しない（`build_enum_classes`）。
 ///
@@ -205,12 +205,15 @@ pub(super) fn apply_writeback(
 pub(super) fn enum_def_op(
     interp: &mut Interpreter,
     chunk: &Chunk,
-    buf: &mut [Value],
+    buf: &mut Vec<Value>,
     base: usize,
     idx: u32,
 ) -> Result<(), String> {
     let d = &chunk.enum_defs[idx as usize];
-    buf[base + d.slot as usize] = interp.vm_enum_def(&d.name, &d.variants)?;
+    let given = d.variants.iter().filter(|(_, explicit)| *explicit).count();
+    let mut values = buf.split_off(buf.len() - given).into_iter();
+    let variants = d.variants.iter().map(|(n, explicit)| (n.as_str(), if *explicit { values.next() } else { None })).collect();
+    buf[base + d.slot as usize] = interp.vm_enum_def(&d.name, variants)?;
     Ok(())
 }
 

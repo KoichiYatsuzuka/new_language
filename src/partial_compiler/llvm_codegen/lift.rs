@@ -132,9 +132,9 @@ pub(super) struct Env<'e> {
     /// 定義の文（ポインタ）→ 番号
     pub(super) index: &'e HashMap<*const Stmt, usize>,
     pub(super) globals: &'e ModuleGlobals,
-    /// 仮引数・戻り値の注釈・本体・その中の解析から、機械語にできるかを決める
+    /// 仮引数・本体・その中の解析から、機械語にできるかを決める
     #[allow(clippy::type_complexity)]
-    pub(super) check: &'e dyn Fn(&[Param], Option<&str>, &[Stmt], Option<&Frame>) -> Elig,
+    pub(super) check: &'e dyn Fn(&[Param], &[Stmt], Option<&Frame>) -> Elig,
 }
 
 /// 捕まえたセルを受け取る仮引数の注釈（利用者の型の名前には使えない `$` で始める）。
@@ -207,7 +207,7 @@ pub(super) fn analyze<'a>(outer: &str, params: &[Param], body: &'a [Stmt], env: 
     let names: Vec<&str> = sites.iter().filter_map(|s| def_name(s.stmt)).collect();
     let count = |n: &str| names.iter().filter(|x| **x == n).count();
     for n in &names {
-        // 同じ名前の外の変数・仮引数があれば、どちらを指すかを読み分けない
+        // 同じ名前の外の変数・仮引数があれば、どちらを指すかを読み分けない（`distinct_names.rs` が別の名前にしてある）
         let mut bound = 0;
         count_bindings(body, n, &mut bound);
         if params.iter().any(|p| p.name == *n) || bound != count(n) {
@@ -223,9 +223,6 @@ pub(super) fn analyze<'a>(outer: &str, params: &[Param], body: &'a [Stmt], env: 
         let (fparams, fbody) = signature(site)?;
         let mut free: Vec<String> = crate::interpreter::fn_free_names(fparams, fbody).into_iter().filter(|n| outer_names.contains(n)).collect();
         free.sort();
-        if free.iter().any(|n| n == "local::args") {
-            return Err(format!("'{name}' uses the variadic arguments (`...`) of the function around it"));
-        }
         let mut caps = Vec::new();
         for n in free {
             let kind = if n == name {
@@ -308,7 +305,7 @@ pub(super) fn analyze<'a>(outer: &str, params: &[Param], body: &'a [Stmt], env: 
         } else if caps.iter().any(|(c, k, _)| matches!(k, CapKind::SelfFn | CapKind::Sibling(_)) && refers(c)) {
             (None, Some("it refers to an overloaded nested `fn` defined next to it".to_string()))
         } else {
-            match analyze(&symbol, &nparams, fbody, env).and_then(|f| (env.check)(&nparams, return_type, fbody, f.as_ref()).map(|()| f)) {
+            match analyze(&symbol, &nparams, fbody, env).and_then(|f| (env.check)(&nparams, fbody, f.as_ref()).map(|()| f)) {
                 Ok(f) => (f, None),
                 Err(why) => (None, Some(why)),
             }
@@ -560,7 +557,7 @@ fn frame_loop_names(stmts: &[Stmt], out: &mut HashSet<String>) {
     }
 }
 
-/// `name` を束縛する文の数（`for` の変数・式の中の束縛は 2 と数える）。
+/// `name` を束縛する文の数（`for` の変数・`except` の別名は 2 と数える）。
 fn count_bindings(stmts: &[Stmt], name: &str, n: &mut usize) {
     for s in stmts {
         crate::decl_names::each_declared_name(s, &mut |d, _, _| {
@@ -576,9 +573,7 @@ fn count_bindings(stmts: &[Stmt], name: &str, n: &mut usize) {
                 }
             }
             StmtPart::Expr(e) | StmtPart::MatchPattern(e) => {
-                if expr_binds(e, name) {
-                    *n += 2;
-                }
+                count_in_expr(e, name, n);
             }
             StmtPart::TargetName(_)
             | StmtPart::FnBody { .. }
@@ -591,19 +586,17 @@ fn count_bindings(stmts: &[Stmt], name: &str, n: &mut usize) {
     }
 }
 
-/// 式の中（ブロック式の本体・内包の変数）で `name` を束縛するか。
-fn expr_binds(e: &Expr, name: &str) -> bool {
-    let mut found = false;
+/// 式の中（ブロック式の本体・内包の変数）の [`count_bindings`]。
+fn count_in_expr(e: &Expr, name: &str, n: &mut usize) {
     crate::expr_walk::each_subpart(e, &mut |part| match part {
-        SubPart::Plain(x) | SubPart::Control(x) | SubPart::MatchPattern(x) => found |= expr_binds(x, name),
-        SubPart::Body(b) => {
-            let mut k = 0;
-            count_bindings(b, name, &mut k);
-            found |= k > 0;
+        SubPart::Plain(x) | SubPart::Control(x) | SubPart::MatchPattern(x) => count_in_expr(x, name, n),
+        SubPart::Body(b) => count_bindings(b, name, n),
+        SubPart::ForTarget(t) => {
+            if t == name {
+                *n += 2;
+            }
         }
-        SubPart::ForTarget(t) => found |= t == name,
     });
-    found
 }
 
 /// 本体 `stmts` が `name` を使うのは、位置引数だけで `n` 個の直接の呼び出し（`name(..)`）だけか。入れ子の定義の本体の中では、
