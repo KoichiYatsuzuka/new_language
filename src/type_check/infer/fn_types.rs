@@ -7,7 +7,19 @@ impl TypeChecker {
     ///
     /// ⚠ 検査器から関数のシグネチャを名前で引くときは**必ずこれを使う**。レジストリの `fn_sigs` には入れ子の関数が無い。
     pub(in crate::type_check) fn visible_fn_sigs(&self, name: &str) -> Option<&Vec<crate::type_check::types::FnSig>> {
+        if self.local_value_hides(name) {
+            return None;
+        }
         self.state.lookup_local_fn(name).or_else(|| self.registry.fn_sigs(name))
+    }
+
+    /// 名前 `name` が、今の位置ではローカルの値（仮引数・ローカル変数）を指すか。指すなら、同じ名前の最上位の関数・テンプレート・クラス・
+    /// `new_type`・組み込みは見えない（入れ子の関数は値でなく関数として引くので偽）。
+    ///
+    /// ⚠ 以前は最上位の関数が仮引数に隠れることを見ていなかったので、`fn call(let f: function[let int]->int): return f(1)` の `f(1)` が、
+    ///   最上位に `fn f(let x: int, let y: int)` があると `'f' takes 2 argument(s) but 1 were given` になった（open_bugs.md の #84・2026-12-23）
+    pub(in crate::type_check) fn local_value_hides(&self, name: &str) -> bool {
+        self.state.lookup_depth(name).is_some_and(|d| d > 0) && self.state.lookup_local_fn(name).is_none()
     }
 
     /// 名前が関数を指すとき、その**関数値としての型**（タスク 2.2）。

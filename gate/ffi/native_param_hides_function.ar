@@ -1,0 +1,10 @@
+# native_param_hides_function.ar — 仮引数が最上位の宣言・組み込みと同じ名前のとき、コンパイル済みの関数も仮引数の値を呼ぶ（open_bugs.md の #84・
+# 2026-12-23）。VM の形は gate/lang/scope/param_hides_function.ar
+import test_modules.native_param_hides_function_module as m
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(str(m.p_same), "<native function 'p_same'>", "compiled")
+check_eq([m.p_fn(m.inc), m.p_type(m.inc), m.p_over(m.inc), m.p_tmpl(m.inc), m.p_gen(m.inc)], [4, 5, 5, 6, 7], "functions, overloads, templates, gen")
+check_eq([m.p_class(m.inc), m.p_new_type(m.inc)], [8, 9], "a class, a new_type")
+check_eq([m.p_nested(m.inc)(2), m.p_value(m.inc), m.p_same(m.dbl)], [30, 2, 2], "from a nested function, as a value, the same signature")
+check_eq([m.p_len(m.inc), m.p_uint(m.inc), m.p_print(m.inc)], [10, 0, 11], "builtins")

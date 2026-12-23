@@ -2936,7 +2936,7 @@ fn variadic(let n: int) -> int:
     return many(... = n, n)
 
 fn local_name(let add: function[let int]->int, let n: int) -> int:
-    return add(a=n)
+    return add(n)
 ";
     let tokens = Lexer::new(src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
@@ -2969,11 +2969,14 @@ fn local_name(let add: function[let int]->int, let n: int) -> int:
         assert!(calls(&body_of(f), "over_impl").is_empty(), "{}", body_of(f));
     }
     // 位置引数にそろえられない呼び出しは、名前を添えて実行時の束縛に任せる（full_compile_plan.md 5-6・`forms.rs`）
-    for f in ["order", "lazy_named", "variadic", "local_name"] {
+    for f in ["order", "lazy_named", "variadic"] {
         let body = body_of(f);
         assert_eq!(body.matches(&format!(", i32 {}\n", super::CB_CALL_FORM)).count(), 1, "{f}:\n{body}");
         assert!(calls(&body, "add_impl").is_empty() && calls(&body, "many_impl").is_empty(), "{body}");
     }
+    // 仮引数が最上位の関数と同じ名前なら、呼ぶのは仮引数の値（既定値を足さず、最上位の関数を直接呼ばない・open_bugs.md の #84）
+    let body = body_of("local_name");
+    assert!(!body.contains("@add_"), "{body}");
 }
 
 /// 数を受けて数を返す関数の値は、typed 変種のポインタで呼ぶ（speed_plan.md 2-12）。ほかの型の関数の値は従来の経路。

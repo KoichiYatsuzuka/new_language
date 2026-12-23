@@ -61,6 +61,8 @@ impl TypeChecker {
         };
         let func_name = self.callee_name(func);
         let method_of_value = self.is_method_of_value(func);
+        // 呼び先の名前がローカルの値（仮引数など）なら、同じ名前の最上位の宣言では検査しない（open_bugs.md の #84）
+        let local_value = matches!(func, Expr::Ident { name, .. } if self.local_value_hides(name));
 
         // Only evaluate func type when not a method call. For method calls the object
         // was already inferred above; re-calling self.infer(func) would re-evaluate
@@ -88,7 +90,9 @@ impl TypeChecker {
             self.check_python_call_args(callee, args, &arg_data, &spread_elems);
         }
 
-        self.check_named_call_args(func, args, &arg_data);
+        if !local_value {
+            self.check_named_call_args(func, args, &arg_data);
+        }
 
         // ⚠ 組み込みコレクションメソッドの引数型（タスク 5.2c・検体 `L14`）。
         let mut builtin_ret: Option<InferredType> = None;
@@ -159,7 +163,7 @@ impl TypeChecker {
         }
         if let Some((ref cls_name, ref method_name)) = recv.method {
             return self.call_class_method(cls_name, method_name, recv.is_instance.then_some(func), args, &arg_data, node_id);
-        } else if let Some(fname) = func_name.as_ref().filter(|_| !method_of_value) {
+        } else if let Some(fname) = func_name.as_ref().filter(|_| !method_of_value && !local_value) {
             // ⚠⚠ **テンプレートを型引数なしで呼んだ場合はここで打ち切る。**
             //    Arrow に暗黙実体化は無く、実行時も
             //    `TemplateError: template must be called with explicit type arguments` になる。
@@ -183,7 +187,7 @@ impl TypeChecker {
             self.bake_kw_order(fname, &arg_data, args, node_id);
         }
 
-        if let Some(ref fname) = func_name {
+        if let Some(fname) = func_name.as_ref().filter(|_| !local_value) {
             if let Some(ty) = self.call_type_name(fname, args, &arg_data) {
                 return ty;
             }

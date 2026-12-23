@@ -65,8 +65,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +2"
   },
   "src/partial_compiler/llvm_codegen/tests.rs": {
-   "max": 6500,
-   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +87: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。2026-12-23 に +3: open_bugs.md の #21（テストの元を、全部のフィールドに代入する形へ）。クラスの関数・デコレータつきの関数の直接呼び出しの単体テストで +77（open_bugs.md #70）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 6503,
+   "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +87: open_bugs.md の #3（オーバーロードごとのコンパイル・`overloads.rs`）。2026-12-23 に +3: open_bugs.md の #21（テストの元を、全部のフィールドに代入する形へ）。クラスの関数・デコレータつきの関数の直接呼び出しの単体テストで +77（open_bugs.md #70）。仮引数が関数の名前を隠す形の確かめで +3（open_bugs.md #84）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   }
  },
  "fn": {
@@ -339,8 +339,8 @@
    "reason": "依存型: 記号の表 1 つ。整数の記号（terms.rs）と値の番号（codes.rs）が、同じ表の記号を互いに使う。要素の中の長さで増えた分を含む。関数の答えの記号（フェーズ 9）で増えた分を含む"
   },
   "TypeChecker": {
-   "max": 13221,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）。2026-12-23 に +108: open_bugs.md の #21（`__init__` の代入の確かめ・`field_init.rs`）・#7（`list` のメソッドの引数）。組の要素ごとの照合（open_bugs.md #76）で +6。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+168 行）。2026-12-23 に +4: open_bugs.md の #77（Union の要素のキャスト）"
+   "max": 13237,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）。2026-12-23 に +108: open_bugs.md の #21（`__init__` の代入の確かめ・`field_init.rs`）・#7（`list` のメソッドの引数）。組の要素ごとの照合（open_bugs.md #76）で +6。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+168 行）。2026-12-23 に +4: open_bugs.md の #77（Union の要素のキャスト）。ローカルの値が隠す名前の見分けで +16（open_bugs.md #84）"
   }
  },
  "cycle": {

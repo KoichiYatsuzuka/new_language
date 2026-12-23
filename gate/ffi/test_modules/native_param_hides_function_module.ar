@@ -1,0 +1,78 @@
+# native_param_hides_function_module.ar — gate/ffi/native_param_hides_function.ar のコンパイル済みモジュール（open_bugs.md の #84）
+
+class C:
+    let v: int
+    static fn one(let x: int) -> int:
+        return x + 1000
+
+new_type Meter: float
+
+fn add(let x: int, let y: int) -> int:
+    return x + y
+
+fn label(let x: int) -> str:
+    return "global " + str(x)
+
+fn over(let x: int) -> int:
+    return -1
+
+fn over(let x: str) -> int:
+    return -2
+
+fn tmpl[T](let x: T) -> T:
+    return x
+
+gen count(let n: int) -> int:
+    for i in range(n):
+        yield i
+
+fn inc(let n: int) -> int:
+    return n + 1
+
+# 仮引数が最上位の名前を隠す
+fn p_fn(let add: function[let int]->int) -> int:
+    return add(3)
+
+fn p_type(let label: function[let int]->int) -> int:
+    let r: int = label(3)
+    return r + 1
+
+fn p_over(let over: function[let int]->int) -> int:
+    return over(4)
+
+fn p_tmpl(let tmpl: function[let int]->int) -> int:
+    return tmpl(5)
+
+fn p_gen(let count: function[let int]->int) -> int:
+    return count(6)
+
+fn p_class(let C: function[let int]->int) -> int:
+    return C(7)
+
+fn p_new_type(let Meter: function[let int]->int) -> int:
+    return Meter(8)
+
+fn p_nested(let add: function[let int]->int) -> function[let int]->int:
+    fn wrapper(let n: int) -> int:
+        return add(n) * 10
+    return wrapper
+
+fn p_value(let add: function[let int]->int) -> int:
+    let g = add
+    return g(1)
+
+fn p_same(let inc: function[let int]->int) -> int:
+    return inc(1)
+
+fn dbl(let n: int) -> int:
+    return n * 2
+
+fn p_len(let len: function[let int]->int) -> int:
+    return len(9)
+
+fn p_uint(let uint: function[let int]->int) -> int:
+    return uint(-1)
+
+fn p_print(let print: function[let int]->int) -> int:
+    let r: int = print(10)
+    return r

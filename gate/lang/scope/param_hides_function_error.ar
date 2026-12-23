@@ -1,0 +1,30 @@
+# param_hides_function_error.ar — 最上位の関数と同じ名前の仮引数の呼び出しは、仮引数の関数型で検査する（open_bugs.md の #84・2026-12-23）
+#
+# 対になる正常系: param_hides_function.ar。⚠ 以前はどれも最上位の関数のシグネチャに合うので、型検査を通った。
+
+fn add(let x: int, let y: int) -> int:
+    return x + y
+
+fn label(let x: str) -> str:
+    return x
+
+fn inc(let n: int) -> int:
+    return n + 1
+
+fn count(let add: function[let int]->int) -> int:
+    return add(1, 2)                      # expect: static CallArgCountMismatch
+
+fn arg(let label: function[let int]->int) -> int:
+    let r = label("a")                    # expect: static CallArgTypeMismatch
+    return 0
+
+fn ret(let label: function[let int]->int) -> str:
+    return label(1)                       # expect: static ReturnTypeMismatch
+
+fn keyword(let add: function[let int]->int) -> int:
+    return add(x=1)                       # expect: static UnknownKeywordArg
+
+fn nested(let add: function[let int]->int) -> function[let int]->int:
+    fn wrapper(let n: int) -> int:
+        return add(n, n)                  # expect: static CallArgCountMismatch
+    return wrapper
