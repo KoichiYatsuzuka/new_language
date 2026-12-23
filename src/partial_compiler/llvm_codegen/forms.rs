@@ -448,7 +448,7 @@ impl Forms<'_> {
         })
     }
 
-    /// 型検査が式に付けたフラグ（`Result` の中の値・`new_type` の値の部分・`uint` を `int` に）を、値を通す形にする。
+    /// 型検査が式に付けたフラグ（`Result` の中の値・`new_type` の値の部分・`uint` を `int` に・引数の `__cast__`）を、値を通す形にする。
     /// フラグは式の番号で引くので、順は VM の `compile_expr` と同じ: `Result` の取り出しがいちばん内側。
     fn marks(&mut self, e: &mut Expr) {
         let Some(id) = e.node_id() else { return };
@@ -465,6 +465,12 @@ impl Forms<'_> {
         } else if self.annotations.is_uint_to_int(id) {
             let inner = std::mem::replace(e, Expr::None);
             *e = self.value(code::FORM_UINT_TO_INT, 0, String::new(), vec![inner], 0);
+        } else if let Some(method) = self.annotations.arg_cast(id) {
+            // `__cast__[T]` で変えてから渡す引数（open_bugs.md #66）: 書いたメソッドの呼び出し `v.__cast__[T]()` と同じ
+            let object = Box::new(std::mem::replace(e, Expr::None));
+            let (span, attr_span) = (Span::unknown(), Span::unknown());
+            let func = Box::new(Expr::Attr { object, attr: method.to_string(), span, attr_span, cache: Default::default(), node_id: 0 });
+            *e = Expr::Call { func, args: Vec::new(), span: Span::unknown(), cache: Default::default(), node_id: 0 };
         }
     }
 }

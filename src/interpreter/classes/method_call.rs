@@ -4,7 +4,6 @@ use {
     std::rc::Rc,
     crate::ast::CallArg,
     crate::interpreter::{
-        FnValue,
         // ⚠ `RaisedError` / `RAISE_SENTINEL` は #63 で `async_manager_methods.rs` へ移った。
         Interpreter, Value,
     },
@@ -146,34 +145,13 @@ impl Interpreter {
             self.recycle_evaled(evaled);
             return r;
         }
-        let callable: Vec<Rc<FnValue>> = if inst_immutable {
-            overloads
-                .iter()
-                .filter(|f| {
-                    f.params
-                        .first()
-                        .map(|p| p.name != "self" || !p.mutable)
-                        .unwrap_or(true)
-                })
-                .cloned()
-                .collect()
-        } else {
-            overloads.clone()
-        };
-        if callable.is_empty() {
+        if overloads.len() == 1 {
             return Err(format!(
                 "TypeError: cannot call mutable method '{method_name}' on immutable instance of '{}'",
                 class.name
             ));
         }
-        if callable.len() == 1 {
-            if let Some(c) = cache {
-                Self::fill_method_ic(c, &class, n_overloads, level, method_name);
-            }
-            self.exec_fn_evaled_recv(callable[0].clone(), &evaled, Some(obj), recv_mut, call_span)
-        } else {
-            self.dispatch_overload_evaled(callable, evaled, Some(obj), call_span)
-        }
+        self.dispatch_method_overload(overloads, evaled, obj, recv_mut, call_span)
     }
 
     /// method IC 充填（単一 overload・native なし）。`mut self` も載せる（当たりの経路がレシーバの可変性を見る）。

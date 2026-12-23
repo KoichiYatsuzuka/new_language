@@ -1,0 +1,122 @@
+# overload_convert.ar — どの定義にもそのままでは合わない実引数を、変えて渡せる定義で選ぶ（open_bugs.md の #63 / #64・2026-12-23）
+#
+# 選び方は 2 段: ① そのまま合う定義 ② 無ければ、書いた順に、変えれば合う定義（`new_type` の値部分・`__cast__`）。どちらも無ければ
+# エラー（overload_convert_error.ar）。以前は合う定義が無いと「個数の合う先頭の定義」を呼んだので、`P2` の値が `float` の定義へ入った。
+from ...lib.check import check_eq
+
+class V2:
+    mut x: float
+
+class C:
+    mut n: int
+
+class Box[T]:
+    mut v: T
+
+new_type P2: V2
+new_type Q2: P2
+new_type Meter: float
+
+class K:
+    mut n: int
+
+    fn __cast__[float](let self) -> float:
+        return float(self.n)
+
+# ── `new_type` の値 ──
+fn area(let k: float) -> str:
+    return f"float {k}"
+
+fn area(let v: V2) -> str:
+    return f"V2 {v.x} {v is P2}"
+
+let p = P2(2.0)
+let q = Q2(5.0)
+check_eq(area(p), "V2 2.0 False", "a new_type value goes in as its parent")
+check_eq(area(q), "V2 5.0 False", "two steps up")
+check_eq(area(Meter(1.5)), "float 1.5", "a new_type of a built-in type")
+check_eq(area(K(3)), "float 3.0", "__cast__ picks the definition it can reach")
+
+# ⚠ そのまま合う定義が、後ろに書いてあっても先
+fn exact(let v: V2) -> str:
+    return "V2"
+
+fn exact(let v: P2) -> str:
+    return f"P2 {v is P2}"
+
+fn exact(let k: float) -> str:
+    return "float"
+
+fn exact(let k: K) -> str:
+    return "K"
+
+check_eq((exact(p), exact(q), exact(V2(1.0)), exact(K(1))), ("P2 True", "V2", "V2", "K"), "an exact definition wins")
+
+# ── メソッド・`__init__`・名前つき引数 ──
+class Log:
+    mut s: str
+
+    fn __init__(mut self, let v: V2) -> None:
+        self.s = f"V2 {v.x}"
+
+    fn __init__(mut self, let k: float) -> None:
+        self.s = f"float {k}"
+
+    fn put(let self, let k: float, let tag: str) -> str:
+        return f"{tag} float {k}"
+
+    fn put(let self, let v: V2, let tag: str) -> str:
+        return f"{tag} V2 {v.x}"
+
+check_eq((Log(p).s, Log(Meter(2.5)).s, Log(K(4)).s), ("V2 2.0", "float 2.5", "float 4.0"), "__init__")
+let log = Log(1.0)
+check_eq((log.put(p, "a"), log.put(tag="b", v=q), log.put(K(2), "c")), ("a V2 2.0", "b V2 5.0", "c float 2.0"), "methods")
+let put = log.put
+check_eq(put(p, "d"), "d V2 2.0", "a bound method")
+
+# ── `mut self` の定義 ──
+class Cell:
+    mut n: int
+
+    fn at(let self, let a: int) -> int:
+        return self.n + a
+
+    fn at(mut self, let a: str) -> int:
+        self.n = 9
+        return 0
+
+mut cell = Cell(1)
+check_eq((cell.at("x"), cell.n), (0, 9), "a mut receiver may take the `mut self` definition")
+let at = cell.at
+check_eq((at("y"), at(1)), (0, 10), "through a bound method")
+let fixed = Cell(1)
+check_eq(fixed.at(3), 4, "a let receiver takes the `let self` definition")
+
+# ── 仮引数の Union / Option（入れ子の型引数を含む） ──
+# ⚠ `Option[Box[int]]` は、実行時の照合が閉じる括弧を全部外して読んでいたので、どの値も合わなかった
+fn u(let a: Union[tuple[int, str], int]) -> str:
+    return "tuple / int"
+
+fn u(let a: Union[dict[str, int], None]) -> str:
+    return "dict / None"
+
+fn u(let a: str) -> str:
+    return "str"
+
+check_eq((u((1, "a")), u(3), u({"a": 1}), u(None), u("s")), ("tuple / int", "tuple / int", "dict / None", "dict / None", "str"), "Union")
+
+fn o(let a: Option[Box[int]]) -> str:
+    return "box"
+
+fn o(let a: list[int]) -> str:
+    return "list"
+
+check_eq((o(Box[int](1)), o(None), o([1])), ("box", "box", "list"), "Option of a template class")
+
+fn w(let a: Union[int, Option[C]]) -> str:
+    return "int / C"
+
+fn w(let a: str) -> str:
+    return "str"
+
+check_eq((w(C(1)), w(1), w(None), w("a")), ("int / C", "int / C", "int / C", "str"), "Option inside a Union")

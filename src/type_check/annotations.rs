@@ -185,6 +185,13 @@ pub struct AstAnnotations {
     /// `__cast__[T]` を持つクラスの名前（基の trait のものを含む）。
     #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
     cast_classes: std::collections::HashSet<String>,
+    /// **`__cast__[T]` で変えてから渡す引数の式**（open_bugs.md #65 / #66・2026-12-23）: `T` の `let` 仮引数へ渡す、`T` でなく `__cast__[T]` を
+    /// 持つクラスのインスタンスの式 → 呼ぶメソッドの名前（`__cast__[int]`・クラスの宣言に書いた綴り）。評価した後でそのメソッドを呼ぶので、
+    /// 呼び先が受けるのはもう `T` の値（オーバーロードの選択・コンパイル済みの関数の束縛も普通の引数と同じ）。生成コードは、この式を
+    /// メソッドの呼び出しに書き換える（`llvm_codegen/forms.rs` の `marks`）。
+    /// ⚠ 型検査が型を決められない引数（`Any`）は載らない。実行時の束縛が見る（`Interpreter::exec_fn_bound`・`bind_native_args`）。
+    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
+    arg_casts: HashMap<u32, String>,
     /// 名前つき引数の呼び出しの、仮引数の順の配列（Call の node_id → 仮引数ごとに渡すもの・call_speed_plan.md 7-1）と、
     /// レイアウトを決めたときの仮引数の名前（debug ビルドの突き合わせ用）。呼び先が静的に 1 つに決まり（[`Self::baked_defaults`] と同じ
     /// 条件）、名前つき引数が 1 つ以上あり、省いた仮引数の既定値が全部文字どおりの値で、並べ直しても引数の式を評価する順が
@@ -271,6 +278,7 @@ impl AstAnnotations {
             as_base,
             uint_to_int,
             cast_classes: _,
+            arg_casts,
             arg_orders,
             conforming: _,
             result_reads: _,
@@ -287,6 +295,7 @@ impl AstAnnotations {
         trivial_binds.retain(|id| nodes.contains(id));
         as_base.retain(|id, _| nodes.contains(id));
         uint_to_int.retain(|id| nodes.contains(id));
+        arg_casts.retain(|id, _| nodes.contains(id));
         arg_orders.retain(|id, _| nodes.contains(id));
 
         let mut ids: Vec<&mut TypeId> = Vec::new();
@@ -463,10 +472,25 @@ impl AstAnnotations {
         node_id != 0 && !self.uint_to_int.is_empty() && self.uint_to_int.contains(&node_id)
     }
 
-    /// 読んだ値をそのまま使わない式か（`new_type` の値の部分を取り出す `as_base`・`uint` を `int` にする `uint_to_int`）。
-    /// VM のコンパイラは、こういう式をスロットを直接読む近道に載せず `compile_expr` を通す。
+    /// `__cast__[T]` で変えてから渡す引数の式と、呼ぶメソッドの名前を記録する（[`Self::arg_cast`]・node_id==0 は無視）。
+    pub fn set_arg_cast(&mut self, node_id: u32, method: String) {
+        if node_id != 0 {
+            self.arg_casts.insert(node_id, method);
+        }
+    }
+
+    /// `__cast__[T]` で変えてから渡す引数の式なら、呼ぶメソッドの名前（`arg_casts`・open_bugs.md #65 / #66）。
+    pub fn arg_cast(&self, node_id: u32) -> Option<&str> {
+        if node_id == 0 || self.arg_casts.is_empty() {
+            return None;
+        }
+        self.arg_casts.get(&node_id).map(String::as_str)
+    }
+
+    /// 読んだ値をそのまま使わない式か（`new_type` の値の部分を取り出す `as_base`・`uint` を `int` にする `uint_to_int`・`__cast__` を呼ぶ
+    /// `arg_casts`）。VM のコンパイラは、こういう式をスロットを直接読む近道に載せず `compile_expr` を通す。
     pub fn converts_value(&self, node_id: u32) -> bool {
-        self.is_as_base(node_id) || self.is_uint_to_int(node_id)
+        self.is_as_base(node_id) || self.is_uint_to_int(node_id) || self.arg_cast(node_id).is_some()
     }
 
     /// 呼び出しで省いた既定値を焼き入れる値（[`Self::set_baked_defaults`]）。載っていなければ `None`。

@@ -424,13 +424,47 @@ impl TypeChecker {
     /// `let x: int = Conv(5)` が通って `int` 変数に `Conv` が居座っていた
     /// （「受理したなら変換地点がある」＝ D-7 の原則を破る唯一の箇所だった）。
     fn user_cast_available(&self, got: &InferredType, expected: &InferredType) -> bool {
-        let InferredType::NamedInstance(class_name) = got else {
-            return false;
-        };
-        let cast_key = format!("__cast__[{}]", expected);
-        self.registry
-            .class_methods(class_name.as_str())
-            .is_some_and(|m| m.contains_key(&cast_key))
+        self.user_cast_method(got, expected).is_some()
+    }
+
+    /// `got` のクラスが持つ、`expected` への**ユーザー定義キャスト**のメソッドの名前（`__cast__[int]`・クラスの宣言に書いた綴り）。
+    ///
+    /// ⚠ 名前の中の型は、宣言したモジュールで書いた綴り（`__cast__[Point]`）で、`expected` はモジュールで修飾した名前（`cm.Point`）なので、
+    ///   綴りが違えば宣言の戻り値の型（修飾済み）で比べる。以前は綴りだけで引いたので、import したモジュールのクラスへの自動キャストが
+    ///   静的なエラーだった（open_bugs.md の #65・2026-12-23）。
+    pub(super) fn user_cast_method(&self, got: &InferredType, expected: &InferredType) -> Option<String> {
+        let InferredType::NamedInstance(class_name) = got else { return None };
+        let methods = self.registry.class_methods(class_name.as_str())?;
+        let written = format!("__cast__[{expected}]");
+        if methods.contains_key(&written) {
+            return Some(written);
+        }
+        let InferredType::NamedInstance(want) = expected else { return None };
+        let bare = |name: &str| name.rsplit('.').next().unwrap_or(name).to_string();
+        methods
+            .iter()
+            .filter(|(name, _)| {
+                name.strip_prefix("__cast__[").and_then(|t| t.strip_suffix(']')).is_some_and(|t| bare(t) == bare(want))
+            })
+            .find(|(_, sigs)| {
+                sigs.iter().any(|s| s.return_type.as_ref().is_some_and(|t| self.canon_type(t) == self.canon_type(expected)))
+            })
+            .map(|(name, _)| name.clone())
+    }
+
+    /// `let` 仮引数（型 `expected`）へ渡す引数の式 `at`（型 `got`）が、`__cast__` でだけ入るなら、変えてから渡すフラグ
+    /// （`AstAnnotations::set_arg_cast`）を付ける。引数の検査が通った後に呼ぶ。`mutable`（`mut` 仮引数・共有する）は変えない。
+    ///
+    /// 例: `fn f(let n: int)` と `fn __cast__[int]` を持つ `A` で、`f(a)` の `a` に `__cast__[int]` を付ける。
+    pub(super) fn mark_arg_cast(&mut self, at: Option<&crate::ast::Expr>, got: &InferredType, expected: &InferredType, mutable: bool) {
+        // ほとんどの引数はクラスのインスタンスでないか、そのまま入る
+        let (false, InferredType::NamedInstance(_), Some(id)) = (mutable, got, at.and_then(|e| e.node_id())) else { return };
+        if self.types_compatible(got, expected, Site::Other) {
+            return;
+        }
+        if let Some(method) = self.user_cast_method(got, expected) {
+            self.annotations.set_arg_cast(id, method);
+        }
     }
 
     /// 引数型 `arg_ty` が期待型 `expected` と互換か。**最上位でのみ** `int` → `float` の

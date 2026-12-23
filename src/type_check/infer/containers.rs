@@ -289,7 +289,7 @@ impl TypeChecker {
         }
         let args = [crate::ast::CallArg::Positional(index.clone())];
         Some(
-            self.check_instance_method_call(&cls, "__getitem__", &[(None, idx_ty.clone())], &args)
+            self.check_instance_method_call(&cls, "__getitem__", None, &[(None, idx_ty.clone())], &args)
                 .unwrap_or(InferredType::Unresolved),
         )
     }

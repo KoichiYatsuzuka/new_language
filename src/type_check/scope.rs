@@ -584,8 +584,8 @@ impl TypeChecker {
     ///   - `let` 仮引数・`mut` でない `self` の先のフィールド（`self.b.set(5)`）→ **コピーを黙って書き換えて
     ///     何も起きない**（実行時にも止まらない・実測）
     ///
-    /// ⚠ 多重定義に `mut self` でないものが 1 つでもあれば通す。実行時はそれを選ぶ
-    ///   （`call_instance_method_evaled` の不変性フィルタ）。
+    /// ⚠ 多重定義に `mut self` でないものが 1 つでもあれば、ここでは通す。引数で選んだ定義が `mut self` かは、引数の型が揃ってから
+    ///   見る（`check_method_sigs_of`・open_bugs.md の #64）。
     /// ⚠ `gen` メソッドは通す。実行時の `gen` メソッドの呼び出しは不変性フィルタより前に振り分けられ、
     ///   `mut self` でも止まらない。シグネチャの戻り値がジェネレータのものは `gen` とみなして見送る
     ///   （`-> generator` の `fn` も見送ることになるが、誤検出はしない側に倒す）。
@@ -600,9 +600,14 @@ impl TypeChecker {
         let Some(sigs) = self.registry.class_methods(class_name).and_then(|m| m.get(method)) else {
             return;
         };
-        if !Self::all_sigs_mutate_self(sigs) {
-            return;
+        if Self::all_sigs_mutate_self(sigs) {
+            self.report_mut_self_receiver(object, method, span);
         }
+    }
+
+    /// `mut self` のメソッド `method` のレシーバ `object` が変更できなければエラーにする（[`Self::check_mut_self_method_receiver`] と、
+    /// 引数でオーバーロードを選んだ後の検査が使う）。
+    pub(super) fn report_mut_self_receiver(&mut self, object: &Expr, method: &str, span: &Span) {
         // `let` フィールドの先（`p.a.bump()`）は、根の変数ではなくそのフィールドを示す（embedded_let_plan.md D-1）
         if let Some(ReadOnly::LetField { class_name, field_name }) = self.readonly_on_path(object) {
             self.report_error(StaticTypeError {

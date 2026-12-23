@@ -459,6 +459,11 @@ Fields are declared with `let`, `mut`, or `const`:
 ### `__cast__` method
 
 A class `C` with method `__cast__[T]` can be passed wherever `T` is expected. The template parameter name (e.g. `T`) maps to the storage key `__cast__[T]` in `class_method_sigs`.
+`user_cast_method` finds it by the spelling, or by the same bare name whose declared return type resolves to the expected type (`__cast__[Point]`
+for `shapes.Point`). At a `let` parameter the checker flags the argument expression (`AstAnnotations::arg_casts`: node_id → method name,
+`mark_arg_cast`); the VM and the tree walk call the method right after evaluating the expression, and native codegen leaves a function that
+contains such an argument in the VM (open_bugs.md #65 / #66, 2026-12-23). Values whose type is unknown are converted at the binding
+(`Interpreter::cast_for_param`).
 
 ### Access control
 
@@ -627,7 +632,11 @@ Ordinary named function calls do not check `mut` at the call site (only `functio
 Multiple `fn` definitions with the same name at the same scope form an overload set. Resolution:
 - If no overload matches the call's argument count → `CallArgCountMismatch` (single overload) or `NoMatchingOverload` (multiple).
 - If exactly one overload matches count → type-check arguments against that overload's parameter types.
-- If multiple overloads match count → no type checking performed (ambiguous).
+- If multiple overloads match count → `narrow_overloads_by_arg_types` (`call_check/overloads.rs`), two stages: the definitions that accept the
+  argument types as they are; if none, the first one (in written order) that accepts them after a conversion (`converts_for_param`: the value part
+  of a `new_type`, `__cast__[T]`, `uint` → `int`; `let` parameters only). None → `NoOverloadForArgTypes`. The run time follows the same two stages
+  (`Interpreter::select_overload`). The call's type is the chosen definition's return type (`chosen_ret`), and a chosen `mut self` definition on an
+  immutable receiver is `MutatingMethodOnImmutable` (open_bugs.md #62–#64, 2026-12-23).
 
 ---
 

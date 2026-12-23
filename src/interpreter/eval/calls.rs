@@ -217,7 +217,7 @@ impl Interpreter {
 
     /// `new_type` の親のクラス（[`crate::interpreter::value::NewTypeParent`]: 定義したモジュールの大域で名前を引く・`geo.Vec2` は
     /// 名前空間をたどる）。クラスに束縛されていなければ `None`。
-    fn new_type_parent_class(&self, parent: &crate::interpreter::value::NewTypeParent) -> Option<Rc<crate::interpreter::ClassValue>> {
+    pub(crate) fn new_type_parent_class(&self, parent: &crate::interpreter::value::NewTypeParent) -> Option<Rc<crate::interpreter::ClassValue>> {
         let mut parts = parent.name.split('.');
         let mut cur = self.global_value_in(parent.globals, parts.next()?)?;
         for seg in parts {
@@ -1038,7 +1038,7 @@ impl Interpreter {
                 r
             }
             Value::OverloadedFn(candidates) => {
-                self.dispatch_overload_evaled(candidates.to_vec(), evaled, None, call_span)
+                self.dispatch_overload_evaled(&candidates, evaled, None, true, call_span)
             }
             Value::Class(cls) => self.instantiate_evaled(cls.rc().clone(), evaled),
             // ジェネレータ関数呼び出し（VM の Call op 用）。ツリーウォークの `eval_call` の

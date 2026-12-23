@@ -1,0 +1,50 @@
+# py_overload_from_python.ar — Python が呼ぶ Arrow の多重定義は、実行時に値の型で選ぶ（open_bugs.md の #63 / #64・2026-12-23）
+#
+# 選び方は静的な選び方と同じ 2 段（そのまま合う定義 → 変えれば合う定義。Python の `int` は `float` にも入る）。合う定義が無ければ
+# `TypeError`。以前は「個数の合う先頭の定義」を呼んだ。
+from ..lib.check import check_eq
+import[py] py_overload_from_python as po
+
+fn f(let a: str) -> str:
+    return "str"
+
+fn f(let a: float) -> str:
+    return f"float {a}"
+
+fn n(let a: float) -> str:
+    return "float"
+
+fn n(let a: int) -> str:
+    return "int"
+
+class P:
+    mut n: int
+
+    fn m(let self, let a: float) -> str:
+        return f"float {a}"
+
+    fn m(mut self, let a: str) -> str:
+        self.n = 7
+        return "str"
+
+check_eq((str(po.call(f, 3)), str(po.call(f, 2.5)), str(po.call(f, "a"))), ("float 3.0", "float 2.5", "str"), "functions")
+check_eq(str(po.call(f, a=3)), "float 3.0", "a keyword")
+check_eq((str(po.call(n, 3)), str(po.call(n, 3.5))), ("int", "float"), "int goes to the int definition although float is first")
+mut errors: list[str] = []
+try:
+    po.call(f, None)
+except TypeError as e:
+    errors.append(str(e))
+
+let p = P(1)
+check_eq(str(po.call(p.m, 3)), "float 3.0", "a method of a let receiver")
+try:
+    po.call(p.m, "x")
+except TypeError as e:
+    errors.append(str(e))
+check_eq(errors, [
+    "no overload of 'f' accepts argument types (None)",
+    "cannot call mutable method 'm' on immutable instance of 'P'",
+], "no definition, and `mut self` on a let receiver")
+mut q = P(1)
+check_eq((str(po.call(q.m, "x")), q.n), ("str", 7), "`mut self` on a mut receiver")

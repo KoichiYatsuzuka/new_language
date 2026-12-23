@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
 mod annotation;
+#[cfg(not(feature = "editor"))]
+pub(crate) use annotation::split_top_level_commas;
 
 // ---------------------------------------------------------------------------
 // Built-in type names (for the editor's completion)

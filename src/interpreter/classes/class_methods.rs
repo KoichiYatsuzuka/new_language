@@ -103,7 +103,7 @@ impl Interpreter {
             return if overloads.len() == 1 {
                 self.in_class_ctx(&cls, |me| me.exec_fn_evaled(overloads[0].clone(), &evaled, None, None))
             } else {
-                self.in_class_ctx(&cls, |me| me.dispatch_overload_evaled(overloads, evaled, None, None))
+                self.in_class_ctx(&cls, |me| me.dispatch_overload_evaled(&overloads, evaled, None, true, None))
             };
         }
 
@@ -115,7 +115,7 @@ impl Interpreter {
             return if overloads.len() == 1 {
                 self.in_class_ctx(&cls, |me| me.exec_fn_evaled(overloads[0].clone(), &all_evaled, None, None))
             } else {
-                self.in_class_ctx(&cls, |me| me.dispatch_overload_evaled(overloads, all_evaled, None, None))
+                self.in_class_ctx(&cls, |me| me.dispatch_overload_evaled(&overloads, all_evaled, None, true, None))
             };
         }
 

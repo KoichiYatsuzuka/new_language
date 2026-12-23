@@ -1,0 +1,39 @@
+# overload_import.ar — import したモジュールの多重定義を属性・値で使う（open_bugs.md の #62）と、モジュールのクラスへの
+# `__cast__`（#65・2026-12-23）
+#
+# ⚠ 以前は `m.twice(3)` と `let g = twice` の `g(3)` が最後の定義だけと照らされ、`argument 0 of 'twice' expects 'str'` になった。
+# ⚠ 以前は `px(A(5))` が `expects 'shapes.Point' but got 'A'` になった（`__cast__[Point]` を、モジュール名の付いた綴りで探した）。
+from ...lib.check import check_eq
+from overload_import_mods.shapes import twice, A, Point, px, inside
+import overload_import_mods.shapes as m
+
+check_eq((twice(3), twice("a")), (6, "aa"), "by name")
+check_eq((m.twice(3), m.twice("a")), (6, "aa"), "by attribute")
+let six: int = m.twice(3)
+let g = twice
+let h = m.twice
+check_eq((six, g(3), g("b"), h(4), h("c")), (6, 6, "bb", 8, "cc"), "as a value")
+
+fn apply(let f: function[int]->int, let n: int) -> int:
+    return f(n)
+
+check_eq((apply(twice, 5), apply(m.twice, 6)), (10, 12), "as a parameter")
+
+check_eq((px(A(5)), inside(), m.px(m.A(6))), (5, 3, 6), "__cast__ to a class of the module")
+let p: Point = A(7) => Point
+check_eq(p.x, 7, "the explicit cast")
+
+# この側のクラスから、モジュールのクラスへ
+class Mine:
+    mut n: int
+
+    fn __cast__[Point](let self) -> Point:
+        return Point(self.n * 100)
+
+class Other:
+    mut n: int
+
+    fn __cast__[m.Point](let self) -> m.Point:
+        return Point(self.n * 1000)
+
+check_eq((px(Mine(1)), px(Other(1))), (100, 1000), "__cast__ declared here")

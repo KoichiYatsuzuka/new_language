@@ -212,6 +212,11 @@ impl Interpreter {
             let v = self.eval_read(expr)?;
             return self.uint_to_int(v);
         }
+        // `__cast__[T]` で変えてから渡す引数（型検査の `arg_casts` のフラグ・open_bugs.md #65 / #66）
+        if let Some(method) = expr.node_id().and_then(|id| self.annotations.arg_cast(id)).map(str::to_string) {
+            let v = self.eval_read(expr)?;
+            return self.eval_method_call_evaled(v, &method, Vec::new());
+        }
         self.eval_read(expr)
     }
 

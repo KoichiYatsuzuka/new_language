@@ -514,6 +514,7 @@ impl TypeChecker {
             Some(v) => self.uint_operand(op, v, rt.clone()),
             None => rt.clone(),
         };
+        let (_, rt) = &self.dunder_operands(op, (None, lt.clone()), (value, rt.clone()));
         // ── 検査 1: 演算そのものの可否（Kind 3）─────────────────────────────
         //
         // ⚠⚠ 以前は複合代入から `check_binop` を**一度も呼んでいなかった**。`x + "s"` は
@@ -549,6 +550,66 @@ impl TypeChecker {
             }),
             span,
         });
+    }
+
+    /// 演算子のメソッドへ渡る側の被演算子を、仮引数の型へ変える（`new_type` の値の部分・`__cast__`・関数の `let` 仮引数と同じ規則）。
+    /// 変える式にフラグを付け、変えた後の型にして返す（式が無い・変えずに受ける・変えられないなら型はそのまま）。左の `__add__` が
+    /// 右を、`in` は右の `__contains__` が左を、左がメソッドを持たなければ右の `__radd__` が左を受ける。
+    /// ⚠ 以前は変えなかったので、`new_type P2: V2` の `b * b`（`__mul__(let self, let o: V2)`）が静的なエラーか、オーバーロードなら実行時に
+    ///   別の定義が走った（open_bugs.md の #63・2026-12-23）。
+    /// ⚠ `==` / `!=` は見ない（`check_dunder_operand` と同じ。実行時のオーバーロードの選択が変える）。
+    pub(super) fn dunder_operands(
+        &mut self,
+        op: &BinOp,
+        left: (Option<&crate::ast::Expr>, InferredType),
+        right: (Option<&crate::ast::Expr>, InferredType),
+    ) -> (InferredType, InferredType) {
+        if matches!(op, BinOp::In | BinOp::NotIn) {
+            let l = self.dunder_operand("__contains__", &right.1, left);
+            return (l, right.1);
+        }
+        let Some((forward, reflected)) = op.dunder_pair().filter(|_| !matches!(op, BinOp::Eq | BinOp::NotEq)) else {
+            return (left.1, right.1);
+        };
+        let has_forward = self.class_and_subst(&left.1).is_some_and(|(c, _)| self.operator_method_sigs(&c, forward).is_some());
+        if has_forward {
+            let r = self.dunder_operand(forward, &left.1, right);
+            return (left.1, r);
+        }
+        let l = self.dunder_operand(reflected, &right.1, left);
+        (l, right.1)
+    }
+
+    /// [`Self::dunder_operands`] の 1 つ分: `recv` の演算子のメソッド `method` へ渡す被演算子（式と型）の、変えた後の型。
+    fn dunder_operand(
+        &mut self,
+        method: &str,
+        recv: &InferredType,
+        (expr, ty): (Option<&crate::ast::Expr>, InferredType),
+    ) -> InferredType {
+        // 変えて渡せるのはクラスのインスタンスだけ
+        let (Some(expr), InferredType::NamedInstance(_)) = (expr, &ty) else { return ty };
+        let Some((class, subst)) = self.class_and_subst(recv) else { return ty };
+        let Some(sigs) = self.operator_method_sigs(&class, method) else { return ty };
+        let params: Vec<(InferredType, bool)> = sigs
+            .iter()
+            .filter_map(|s| s.params.get(1).map(|(_, t)| (t, s.param_mutable.get(1).copied().unwrap_or(false))))
+            // 型の無い仮引数は何でも受ける
+            .map(|(t, m)| (t.as_ref().map_or(InferredType::Any, |t| crate::type_check::type_subst::subst_type_params(t, &subst)), m))
+            .collect();
+        let direct = |t: &InferredType| *t == InferredType::Any || self.types_compatible(&ty, t, super::type_utils::Site::Other);
+        if params.iter().any(|(t, _)| direct(t)) {
+            return ty;
+        }
+        let Some((param, _)) = params.iter().find(|(t, mutable)| !mutable && self.converts_for_param(&ty, t)) else { return ty };
+        if self.accept_as_base(expr, &ty, param) {
+            return param.clone();
+        }
+        self.mark_arg_cast(Some(expr), &ty, param, false);
+        match expr.node_id().is_some_and(|id| self.annotations.arg_cast(id).is_some()) {
+            true => param.clone(),
+            false => ty,
+        }
     }
 
     /// 演算子のメソッドの宣言 `sig` が、相手の型 `arg` を受けるか（第 1 仮引数は `self`・型の無い仮引数は受ける）。

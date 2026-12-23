@@ -265,12 +265,13 @@ impl TypeChecker {
         None
     }
 
-    /// クラス `cls_name` のメソッド（かクラス変数・フィールドの値）`method_name` の呼び出しを検査し、戻り値の型を返す。
+    /// クラス `cls_name` のメソッド（かクラス変数・フィールドの値）`method_name` の呼び出しを検査し、戻り値の型を返す。`recv` はレシーバが
+    /// インスタンスのときの呼び先の式（`obj.m`）。クラスから呼ぶ形（`C.m(..)`）なら `None`。
     pub(super) fn call_class_method(
         &mut self,
         cls_name: &str,
         method_name: &str,
-        recv_is_instance: bool,
+        recv: Option<&Expr>,
         args: &[CallArg],
         arg_data: &[(Option<String>, InferredType)],
         node_id: u32,
@@ -319,11 +320,11 @@ impl TypeChecker {
             return ret;
         }
         // self/cls is passed implicitly; check_self_type_params accounts for the +1
-        let ret_ty = match recv_is_instance {
-            true => self.check_instance_method_call(cls_name, method_name, arg_data, args),
-            false => self.check_self_type_params(cls_name, method_name, arg_data, args),
+        let ret_ty = match recv {
+            Some(_) => self.check_instance_method_call(cls_name, method_name, recv, arg_data, args),
+            None => self.check_self_type_params(cls_name, method_name, arg_data, args),
         };
-        if recv_is_instance {
+        if recv.is_some() {
             self.mark_trivial_method_bind(cls_name, method_name, arg_data, args, node_id);
         }
         ret_ty.unwrap_or(InferredType::Unresolved)

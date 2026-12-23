@@ -1,6 +1,7 @@
 // ops/typecheck.rs — 型・真偽値の判定: is_truthy / type_name / value_matches_type_ann / check_block_return_type / value_is_type / type_name_of。
 
-use crate::interpreter::{Interpreter, Value};
+use crate::interpreter::{py_interop, Interpreter, Value};
+use crate::type_check::MetaKind;
 
 /// `"list[T]"` からアイテム型 `"T"` を取り出す。`"list"` や他の型は `None` を返す。
 fn extract_list_elem_type(ann: &str) -> Option<&str> {
@@ -39,10 +40,10 @@ pub(crate) fn runtime_type_name(val: &Value) -> &'static str {
         Value::Code(_) => "Code",
         // ⚠ 種別ごとに違う型名を返す（`meta_class` と `meta_member` は別の型）。
         Value::Meta(m) => match m.kind {
-            crate::type_check::MetaKind::Instance => "meta_instance",
-            crate::type_check::MetaKind::Function => "meta_function",
-            crate::type_check::MetaKind::Class => "meta_class",
-            crate::type_check::MetaKind::Member => "meta_member",
+            MetaKind::Instance => "meta_instance",
+            MetaKind::Function => "meta_function",
+            MetaKind::Class => "meta_class",
+            MetaKind::Member => "meta_member",
         },
         Value::List(_) => "list",
         Value::FrozenList { .. } => "fixed_list",
@@ -192,7 +193,7 @@ impl TypeAnswer {
 /// `val` が CPython の `kind`（`list` / `dict` / `set`）か（`py_list` などの型の照合・D-12）。
 fn py_collection_is(val: &Value, kind: &str) -> bool {
     match val {
-        Value::PyObject(h) => crate::interpreter::py_interop::py_collection_kind(h) == Some(kind),
+        Value::PyObject(h) => py_interop::py_collection_kind(h) == Some(kind),
         _ => false,
     }
 }
@@ -299,23 +300,18 @@ impl Interpreter {
         if let Some(r) = primitive_ann_matches(ann, val) {
             return r;
         }
-        match ann {
-            _ if ann.starts_with("Optional[") || ann.starts_with("Option[") => {
-                if matches!(val, Value::None) {
-                    return true;
-                }
-                let inner_start = ann.find('[').map_or(ann.len(), |i| i + 1);
-                let inner = ann[inner_start..].trim_end_matches(']');
-                self.value_matches_type_ann(val, inner.trim())
-            }
-            _ if ann.starts_with("Union[") => {
-                let inner = ann[6..].trim_end_matches(']');
-                inner
-                    .split(',')
-                    .any(|t| self.value_matches_type_ann(val, t.trim()))
-            }
-            _ => self.value_is_type(val, ann),
+        // ⚠ 中身は最後の `]` を 1 つだけ外し、括弧の外のカンマで分ける。以前は `]` を全部外してどのカンマでも切ったので、
+        //   `Option[Box[int]]` の `Box[int]` が `Box[int` になり、テンプレートの具体化のインスタンスがどの型にも合わなかった
+        //   （オーバーロードの選択と `block_return` の照合・open_bugs.md の #63・2026-12-23）
+        let inner = |prefix: &str| ann.strip_prefix(prefix).and_then(|s| s.strip_suffix(']'));
+        if let Some(inner) = inner("Optional[").or_else(|| inner("Option[")) {
+            return matches!(val, Value::None) || self.value_matches_type_ann(val, inner.trim());
         }
+        if let Some(inner) = inner("Union[") {
+            let members = crate::type_check::split_top_level_commas(inner);
+            return members.iter().any(|t| self.value_matches_type_ann(val, t.trim()));
+        }
+        self.value_is_type(val, ann)
     }
 
     /// `block_return` の値の型をアノテーション文字列に対してチェックする。
@@ -425,12 +421,12 @@ impl Interpreter {
                 // 1-3）。⚠ 名前と `__module__` の照合だと、再エクスポートしたクラス（`pk.Frame` の `__module__` は定義元の
                 // `pk.frames`）が偽になっていた
                 if let Some(Value::PyObject(cls)) = ns.as_ref().and_then(|ns| self.namespace_member(ns, bare)) {
-                    if let Some(r) = crate::interpreter::py_interop::py_isinstance(h, &cls) {
+                    if let Some(r) = py_interop::py_isinstance(h, &cls) {
                         return r;
                     }
                 }
                 let module = ns.map(|ns| ns.name.clone());
-                crate::interpreter::py_interop::py_class_mro(h)
+                py_interop::py_class_mro(h)
                     .iter()
                     .any(|(m, n)| n == bare && module.as_deref().is_none_or(|want| want == m))
             }
@@ -830,7 +826,7 @@ impl Interpreter {
             Value::Slice(_) => "slice".to_string(),
             // Python のオブジェクトはそのクラスの名前（`mustbe` のエラーに出す・7-27）
             #[cfg(feature = "native")]
-            Value::PyObject(h) => crate::interpreter::py_interop::py_class_mro(h)
+            Value::PyObject(h) => py_interop::py_class_mro(h)
                 .first()
                 .map(|(_, n)| n.clone())
                 .unwrap_or_else(|| "object".to_string()),

@@ -1,0 +1,20 @@
+# overload_import_error.ar — import した多重定義は、選ばれる定義の戻り値の型と、合う定義の有無まで静的に分かる（open_bugs.md の #62・
+# 2026-12-23）。正常系は overload_import.ar
+from overload_import_mods.shapes import twice, px
+import overload_import_mods.shapes as m
+
+let a: str = m.twice(3)        # ⛔ `int` の定義が選ばれる   # expect: static VarTypeMismatch
+let b: str = twice(3)          # expect: static VarTypeMismatch
+let c = m.twice(1.5)           # ⛔ `float` の定義は無い   # expect: static NoOverloadForArgTypes
+
+# 同じ名前でも別のクラス
+class Point:
+    mut x: int
+
+class A:
+    mut n: int
+
+    fn __cast__[Point](let self) -> Point:
+        return Point(self.n)
+
+print(px(A(1)))                # ⛔ この側の `Point` は `shapes.Point` ではない   # expect: static CallArgTypeMismatch

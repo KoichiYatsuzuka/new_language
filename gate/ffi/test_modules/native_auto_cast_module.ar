@@ -1,0 +1,52 @@
+# native_auto_cast_module.ar — native_auto_cast.ar のモジュール（コンパイル済みの関数の仮引数への `__cast__`・open_bugs.md の #66）
+
+class Point:
+    mut x: int
+
+class A:
+    mut n: int
+
+    fn __cast__[int](let self) -> int:
+        return self.n
+
+    fn __cast__[float](let self) -> float:
+        return float(self.n) + 0.5
+
+    fn __cast__[bool](let self) -> bool:
+        return self.n > 0
+
+    fn __cast__[str](let self) -> str:
+        return f"A{self.n}"
+
+    fn __cast__[Point](let self) -> Point:
+        return Point(self.n)
+
+class H:
+    mut t: int
+
+    fn add(let self, let n: int) -> int:
+        return self.t + n
+
+fn toint(let n: int) -> int:
+    return n + 1
+
+fn tofloat(let n: float) -> float:
+    return n * 2.0
+
+fn tobool(let n: bool) -> str:
+    if n:
+        return "yes"
+    return "no"
+
+fn tostr(let n: str) -> str:
+    return n + "!"
+
+fn topoint(let p: Point) -> int:
+    return p.x * 10
+
+# 実引数を `__cast__` で変える関数（生成コードがそのメソッドを呼ぶ）
+fn inner(let a: A) -> int:
+    return toint(a) + topoint(a) + H(1).add(a)
+
+fn plain(let a: A) -> int:
+    return toint(a.n) + H(1).add(a.n)

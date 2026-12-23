@@ -215,8 +215,16 @@ impl TypeChecker {
             for st in body {
                 match st {
                     Stmt::FnDef { name, template_params, .. } if template_params.is_empty() => {
-                        if let Some(t) = self.fn_value_type(name) {
-                            raw.insert(name.clone(), t);
+                        match self.fn_value_type(name) {
+                            Some(t) => {
+                                raw.insert(name.clone(), t);
+                            }
+                            // オーバーロードは関数値の型が 1 つに決まらない（同じファイルの関数と同じ）。⚠ 以前は `collect_module_types` が
+                            // 載せた最後の定義の型が残り、`m.twice(3)` をその型だけで検査した（open_bugs.md の #62・2026-12-23）
+                            None if self.visible_fn_sigs(name).is_some_and(|s| s.len() > 1) => {
+                                raw.insert(name.clone(), InferredType::Unresolved);
+                            }
+                            None => {}
                         }
                     }
                     Stmt::EnumDef { name, .. } => {

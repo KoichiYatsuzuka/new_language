@@ -233,6 +233,8 @@ impl TypeChecker {
                     }),
                     span: None,
                 });
+            } else {
+                self.mark_arg_cast(Self::arg_expr(args, arg_i), arg_ty, &expected, mutable);
             }
         }
     }

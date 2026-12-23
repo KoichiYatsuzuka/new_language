@@ -151,11 +151,14 @@ impl TypeChecker {
             }
         }
 
+        // 引数の型で 1 つに決まったオーバーロードの戻り値の型。⚠ 以前は個数で決まらない組の結果が「分からない」で、
+        // `let s: str = twice(3)`（`int` の定義）が黙って通った（open_bugs.md の #62・2026-12-23）
+        let mut chosen_ret = None;
         if let (Some((_, ref method_name)), Some((pname, pargs))) = (&recv.method, &recv.protocol) {
             return self.check_protocol_method_call(pname, pargs, method_name, args, &arg_data);
         }
         if let Some((ref cls_name, ref method_name)) = recv.method {
-            return self.call_class_method(cls_name, method_name, recv.is_instance, args, &arg_data, node_id);
+            return self.call_class_method(cls_name, method_name, recv.is_instance.then_some(func), args, &arg_data, node_id);
         } else if let Some(fname) = func_name.as_ref().filter(|_| !method_of_value) {
             // ⚠⚠ **テンプレートを型引数なしで呼んだ場合はここで打ち切る。**
             //    Arrow に暗黙実体化は無く、実行時も
@@ -174,7 +177,7 @@ impl TypeChecker {
                 });
                 return InferredType::Unresolved;
             }
-            self.check_call_args(fname, &arg_data, args);
+            chosen_ret = self.check_call_args(fname, &arg_data, args);
             self.bake_literal_defaults(fname, args, node_id);
             self.mark_trivial_fn_bind(fname, &arg_data, args, node_id);
             self.bake_kw_order(fname, &arg_data, args, node_id);
@@ -186,6 +189,9 @@ impl TypeChecker {
             }
         }
 
+        if let Some(ret) = chosen_ret {
+            return ret;
+        }
         func_name
             .as_deref()
             .and_then(|n| self.visible_fn_sigs(n))

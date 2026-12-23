@@ -28,6 +28,14 @@ impl Compiler {
             self.out.emit(Op::UIntToInt);
             return Some(());
         }
+        // `__cast__[T]` で変えてから渡す引数（型検査の `arg_casts` のフラグ・open_bugs.md #65 / #66）: 読んだ値の `__cast__[T]()` を呼ぶ
+        if let Some(method) = expr.node_id().and_then(|id| self.annotations.arg_cast(id)).map(str::to_string) {
+            self.compile_read(expr)?;
+            let recv_bit = if self.arg_is_mutable(expr) { 0 } else { crate::vm::op::MASK_RECV_LET };
+            let ni = self.out.add_name(&method);
+            self.out.emit(Op::CallMethod(ni, 0, recv_bit, 0, crate::interpreter::FastMethod::from_name(&method)));
+            return Some(());
+        }
         self.compile_read(expr)
     }
 

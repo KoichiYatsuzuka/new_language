@@ -10,6 +10,32 @@ use {
     },
 };
 
+/// `f` の仮引数（メソッドの呼び出しなら `self` を除く）。
+fn overload_params(f: &FnValue, has_self: bool) -> &[Param] {
+    match f.params.split_first() {
+        Some((p, rest)) if has_self && p.name == "self" => rest,
+        _ => &f.params,
+    }
+}
+
+/// `f` が受け取る引数の数の範囲（必須の数, 最大の数）。`self` と可変長パラメータを除く。
+fn overload_param_range(f: &FnValue, has_self: bool) -> (usize, usize) {
+    let params = overload_params(f, has_self).iter().filter(|p| !p.variadic);
+    params.fold((0, 0), |(req, max), p| (req + usize::from(p.default.is_none()), max + 1))
+}
+
+/// オーバーロードの候補の仮引数へ、実引数の値をどう渡すか（[`Interpreter::overload_arg_fit`]）。
+enum ArgFit {
+    /// そのまま合う（束縛の決まり以外は何もしない）。
+    Same,
+    /// 整数を `float` にする（Python からの呼び出し・`Any` の値。束縛の昇格 `coerce_binding` と同じ）。
+    Float,
+    /// `new_type` の値の部分を渡す（`Interpreter::new_type_value` の段数）。
+    Base(u8),
+    /// `__cast__[T]` の結果を渡す（メソッドの名前）。
+    Cast(String),
+}
+
 impl Interpreter {
     /// 呼び出し引数を評価してからオーバーロード候補を解決して実行する。
     /// 引数の評価は一度だけ行い、`dispatch_overload_evaled` に委譲する。
@@ -27,7 +53,22 @@ impl Interpreter {
         call_span: Option<Span>,
     ) -> Result<Value, String> {
         let evaled = self.eval_call_args(args)?;
-        self.dispatch_overload_evaled(candidates, evaled, self_val, call_span)
+        // レシーバの可変性が分からない呼び出し: `let self` は保守的に複製する（`exec_fn_evaled` と同じ・6-1）
+        self.dispatch_overload_evaled(&candidates, evaled, self_val, true, call_span)
+    }
+
+    /// 選んだ候補 `f` を呼ぶ（機械語の本体を持つ定義はそれを走らせる・`exec_fn_evaled_recv`）。
+    fn call_overload(
+        &mut self,
+        f: Rc<FnValue>,
+        evaled: Vec<(Option<String>, Value, bool)>,
+        self_val: Option<Value>,
+        recv_mut: bool,
+        call_span: Option<Span>,
+    ) -> Result<Value, String> {
+        let r = self.exec_fn_evaled_recv(f, &evaled, self_val, recv_mut, call_span);
+        self.recycle_evaled(evaled);
+        r
     }
 
     /// 評価済み引数リストを用いてオーバーロード候補から適合する関数を選択して実行する。
@@ -36,58 +77,78 @@ impl Interpreter {
     /// 1. `self` を除いた有効引数数でフィルタリング
     /// 2. 引数数が一致する候補が1つなら即実行
     /// 3. 複数一致する場合は型アノテーションと引数型を照合（`overload_types_match`）
-    /// 4. 型一致候補が見つからない場合は引数数一致の先頭候補にフォールバック
+    /// 4. そのまま合う候補が無ければ、値を変えれば合う候補（[`Self::overload_arg_fit`]）のうち書いた順で最初のものへ、変えて渡す
+    /// 5. それも無ければ `TypeError`
+    ///
+    /// 型検査の選び方（`TypeChecker::narrow_overloads_by_arg_types`）と同じ 2 段。静的に決まる呼び出しは型検査が変える式にフラグを付ける
+    /// ので 3 で決まり、4 に来るのは型の分からない値（`Any`・Python からの呼び出し）と `==` の相手だけ。
+    /// ⚠ 以前は合う候補が無いと個数の合う先頭の候補を呼んだので、型の違う定義が黙って走った（open_bugs.md の #63 / #64・2026-12-23）。
     ///
     /// - `candidates`: オーバーロード候補リスト
     /// - `evaled`: 評価済み引数リスト
     /// - `self_val`: レシーバインスタンス（メソッド用）
+    /// - `recv_mut`: レシーバが `mut` の値か（`let self` はそのときだけ複製する。分からなければ `true`・6-1）
     ///
     /// 戻り値: 選択されたオーバーロードの実行結果。`Err` — 引数数不一致など
     pub(crate) fn dispatch_overload_evaled(
         &mut self,
-        candidates: Vec<Rc<FnValue>>,
+        candidates: &[Rc<FnValue>],
         evaled: Vec<(Option<String>, Value, bool)>,
         self_val: Option<Value>,
+        recv_mut: bool,
         call_span: Option<Span>,
     ) -> Result<Value, String> {
+        let (f, evaled) = self.select_overload(candidates, evaled, self_val.is_some())?;
+        self.call_overload(f, evaled, self_val, recv_mut, call_span)
+    }
+
+    /// インスタンス `obj` のメソッドの [`Self::dispatch_overload_evaled`]。引数で選んだ定義が `mut self` で、`obj` が不変なら `TypeError`
+    /// （静的に分かる形は型検査が先にエラーにする・open_bugs.md の #64）。
+    /// ⚠ 不変のレシーバで `mut self` の候補を選ぶ前に外さない: 残りに合う定義が無いとき、型の合わない定義が走った。
+    pub(crate) fn dispatch_method_overload(
+        &mut self,
+        candidates: &[Rc<FnValue>],
+        evaled: Vec<(Option<String>, Value, bool)>,
+        obj: Value,
+        recv_mut: bool,
+        call_span: Option<Span>,
+    ) -> Result<Value, String> {
+        let (f, evaled) = self.select_overload(candidates, evaled, true)?;
+        if let Value::Instance(inst) = &obj {
+            let immutable = inst.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE != 0;
+            if immutable && f.params.first().is_some_and(|p| p.name == "self" && p.mutable) {
+                return Err(format!(
+                    "TypeError: cannot call mutable method '{}' on immutable instance of '{}'",
+                    f.name,
+                    inst.borrow().class().name
+                ));
+            }
+        }
+        self.call_overload(f, evaled, Some(obj), recv_mut, call_span)
+    }
+
+    /// 引数に合う候補を選ぶ（[`Self::dispatch_overload_evaled`] の 1〜5）。戻り値の引数は、選んだ候補に合わせて変えた後のもの。
+    #[allow(clippy::type_complexity)]
+    fn select_overload(
+        &mut self,
+        candidates: &[Rc<FnValue>],
+        mut evaled: Vec<(Option<String>, Value, bool)>,
+        has_self: bool,
+    ) -> Result<(Rc<FnValue>, Vec<(Option<String>, Value, bool)>), String> {
         // 可変長引数を除いた通常引数の数
         let call_count = evaled.iter().filter(|(k, _, _)| k.as_deref() != Some("...")).count();
-        let has_self = self_val.is_some();
-
-        // `self` パラメータと可変長パラメータを除いた有効引数数の範囲（必須数, 最大数）を返すクロージャ
-        let effective_param_range = |f: &FnValue| -> (usize, usize) {
-            let self_offset =
-                if has_self && f.params.first().map(|p| p.name == "self").unwrap_or(false) {
-                    1
-                } else {
-                    0
-                };
-            let params = &f.params[self_offset..];
-            let non_variadic: Vec<_> = params.iter().filter(|p| !p.variadic).collect();
-            let required = non_variadic.iter().filter(|p| p.default.is_none()).count();
-            (required, non_variadic.len())
+        // 呼び出し引数数が有効範囲に収まる候補（⚠ `Vec` を作らない: 呼び出しのたびに通る）
+        let takes_count = |f: &&Rc<FnValue>| {
+            let (req, max) = overload_param_range(f, has_self);
+            (req..=max).contains(&call_count)
         };
-
-        // 呼び出し引数数が有効範囲に収まる候補のみに絞り込む
-        let count_matching: Vec<Rc<FnValue>> = candidates
-            .iter()
-            .filter(|f| {
-                let (req, max) = effective_param_range(f);
-                call_count >= req && call_count <= max
-            })
-            .cloned()
-            .collect();
-
-        if count_matching.is_empty() {
+        let mut by_count = candidates.iter().filter(takes_count);
+        let Some(first) = by_count.next() else {
             let available: Vec<String> = candidates
                 .iter()
-                .map(|f| {
-                    let (req, max) = effective_param_range(f);
-                    if req == max {
-                        req.to_string()
-                    } else {
-                        format!("{req}-{max}")
-                    }
+                .map(|f| match overload_param_range(f, has_self) {
+                    (req, max) if req == max => req.to_string(),
+                    (req, max) => format!("{req}-{max}"),
                 })
                 .collect();
             return Err(format!(
@@ -95,21 +156,88 @@ impl Interpreter {
                 call_count,
                 available.join(", ")
             ));
-        }
-
-        if count_matching.len() == 1 {
-            return self.exec_fn_evaled(count_matching[0].clone(), &evaled, self_val, call_span);
-        }
-
+        };
+        let Some(second) = by_count.next() else {
+            return Ok((first.clone(), evaled));
+        };
         // 引数数が複数一致: 型アノテーションと引数型を照合して候補を絞り込む
-        for candidate in &count_matching {
-            if self.overload_types_match(candidate, &evaled, &self_val) {
-                return self.exec_fn_evaled(candidate.clone(), &evaled, self_val.clone(), call_span.clone());
+        let matched = [first, second].into_iter().chain(by_count).find(|f| self.overload_types_match(f, &evaled, has_self));
+        if let Some(f) = matched {
+            return Ok((f.clone(), evaled));
+        }
+        // 値を変えれば合う候補
+        let converted = candidates.iter().filter(takes_count).find_map(|f| Some((f, self.overload_fits(f, &evaled, has_self)?)));
+        let Some((f, fits)) = converted else {
+            let got: Vec<String> = evaled.iter().map(|(_, v, _)| self.type_name_of(v)).collect();
+            return Err(format!("TypeError: no overload of '{}' accepts argument types ({})", first.name, got.join(", ")));
+        };
+        for ((_, v, _), fit) in evaled.iter_mut().zip(fits) {
+            let old = std::mem::replace(v, Value::None);
+            *v = match fit {
+                ArgFit::Same => old,
+                ArgFit::Float => crate::interpreter::exec::vars::coerce_binding(Some("float"), old),
+                ArgFit::Base(steps) => self.new_type_value(old, steps)?,
+                ArgFit::Cast(method) => self.eval_method_call_evaled(old, &method, Vec::new())?,
+            };
+        }
+        Ok((f.clone(), evaled))
+    }
+
+    /// 候補 `fn_val` へ実引数を渡す形（引数ごと・`evaled` の順）。どれか 1 つでも、変えても合わなければ `None`。
+    fn overload_fits(&self, fn_val: &FnValue, evaled: &[(Option<String>, Value, bool)], has_self: bool) -> Option<Vec<ArgFit>> {
+        let params = || overload_params(fn_val, has_self).iter().filter(|p| !p.variadic);
+        let mut positional = params();
+        evaled
+            .iter()
+            .map(|(key, val, _)| {
+                let param = match key.as_deref() {
+                    Some("...") => return Some(ArgFit::Same),
+                    Some(name) => params().find(|p| p.name == name),
+                    None => positional.next(),
+                }?;
+                self.overload_arg_fit(val, param)
+            })
+            .collect()
+    }
+
+    /// 値 `val` を仮引数 `param` へ渡す形。`new_type` の値の部分と `__cast__` は `let` 仮引数だけ（`mut` は呼び出し元と値を共有する）。
+    fn overload_arg_fit(&self, val: &Value, param: &Param) -> Option<ArgFit> {
+        let Some(ann) = param.type_ann.as_deref() else { return Some(ArgFit::Same) };
+        if self.overload_param_matches(val, ann) {
+            return Some(ArgFit::Same);
+        }
+        match val {
+            Value::Int(_) | Value::UInt(_) if ann == "float" => Some(ArgFit::Float),
+            Value::Instance(inst) if !param.mutable => {
+                if let Some(steps) = self.new_type_steps_into(inst, ann) {
+                    return Some(ArgFit::Base(steps));
+                }
+                let class = inst.borrow().class().clone();
+                let method = format!("__cast__[{}]", self.cast_target(&class, ann));
+                (class.has_cast_method() && class.methods.contains_key(&method)).then_some(ArgFit::Cast(method))
+            }
+            _ => None,
+        }
+    }
+
+    /// `new_type` の値 `inst` の連鎖を上って、注釈 `ann` に合う祖先までの段数（型検査の `new_type_steps_to` の実行時の形・`0` は根の
+    /// 組み込みの型の値）。`new_type` でない・どの祖先も合わないなら `None`。
+    fn new_type_steps_into(&self, inst: &crate::interpreter::InstRef, ann: &str) -> Option<u8> {
+        let val = Value::Instance(inst.clone());
+        let mut class = inst.borrow().class().clone();
+        let fits = |steps: u8| self.new_type_value(val.clone(), steps).is_ok_and(|v| self.overload_param_matches(&v, ann));
+        if class.new_type_base.is_some() && fits(0) {
+            return Some(0);
+        }
+        let mut steps = 0u8;
+        while let Some(parent) = class.new_type_parent.clone() {
+            steps = steps.checked_add(1)?;
+            class = self.new_type_parent_class(&parent)?;
+            if fits(steps) {
+                return Some(steps);
             }
         }
-
-        // 型一致候補なし: 引数数一致の先頭候補にフォールバック
-        self.exec_fn_evaled(count_matching[0].clone(), &evaled, self_val, call_span)
+        None
     }
 
     /// 関数のすべてのアノテーション付きパラメータが対応する引数値と型一致するか判定する。
@@ -119,68 +247,22 @@ impl Interpreter {
     ///
     /// - `fn_val`: 型チェック対象の関数定義
     /// - `evaled`: 評価済み引数リスト
-    /// - `self_val`: レシーバインスタンス（`Some` の場合は `self` パラメータをスキップ）
+    /// - `has_self`: メソッドの呼び出しか（`self` パラメータをスキップ）
     ///
     /// 戻り値: `true` — すべてのアノテーション付きパラメータが一致
-    pub(crate) fn overload_types_match(
-        &self,
-        fn_val: &FnValue,
-        evaled: &[(Option<String>, Value, bool)],
-        self_val: &Option<Value>,
-    ) -> bool {
-        // self_val がある場合は `self` パラメータをスキップして残りを対象にする
-        let all_params = if self_val.is_some()
-            && fn_val
-                .params
-                .first()
-                .map(|p| p.name == "self")
-                .unwrap_or(false)
-        {
-            &fn_val.params[1..]
-        } else {
-            &fn_val.params[..]
-        };
+    fn overload_types_match(&self, fn_val: &FnValue, evaled: &[(Option<String>, Value, bool)], has_self: bool) -> bool {
         // 可変長パラメータを除いた通常パラメータのみを対象にする
-        let params: Vec<&Param> = all_params.iter().filter(|p| !p.variadic).collect();
-
-        // evaled から可変長引数エントリを除いた通常引数のみを対象にする
-        let non_variadic_evaled: Vec<&(Option<String>, Value, bool)> = evaled
-            .iter()
-            .filter(|(k, _, _)| k.as_deref() != Some("..."))
-            .collect();
-
-        // 各引数をパラメータスロットに割り当てる（bind_args と同様のロジック）
-        let mut slots: Vec<Option<&Value>> = vec![None; params.len()];
-        let mut positional_idx = 0usize;
-
-        for (key, val, _) in &non_variadic_evaled {
-            match key {
-                None => {
-                    if positional_idx >= params.len() {
-                        return false;
-                    }
-                    slots[positional_idx] = Some(val);
-                    positional_idx += 1;
-                }
-                Some(name) => {
-                    if let Some(pos) = params.iter().position(|p| p.name == *name) {
-                        slots[pos] = Some(val);
-                    } else {
-                        return false;
-                    }
-                }
-            }
-        }
-
-        // アノテーション付きパラメータについてのみ型一致を確認する
-        for (i, slot) in slots.iter().enumerate() {
-            if let (Some(val), Some(ann)) = (slot, &params[i].type_ann) {
-                if !self.overload_param_matches(val, ann) {
-                    return false;
-                }
-            }
-        }
-        true
+        let params = || overload_params(fn_val, has_self).iter().filter(|p| !p.variadic);
+        // 各引数をパラメータに割り当てる（bind_args と同様のロジック）。可変長引数のエントリは見ない
+        let mut positional = params();
+        evaled.iter().filter(|(k, _, _)| k.as_deref() != Some("...")).all(|(key, val, _)| {
+            let param = match key {
+                None => positional.next(),
+                Some(name) => params().find(|p| p.name == *name),
+            };
+            // アノテーション付きパラメータについてのみ型一致を確認する
+            param.is_some_and(|p| p.type_ann.as_deref().is_none_or(|ann| self.overload_param_matches(val, ann)))
+        })
     }
 
     /// 値が仮引数の型の注釈に合うか（オーバーロードの候補を選ぶ・known_bugs.md #73）。

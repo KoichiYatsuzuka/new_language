@@ -1,0 +1,51 @@
+# overload_convert_error.ar — 変えても合う定義が無い呼び出しと、不変のレシーバで `mut self` の定義にしか合わない呼び出し
+# （open_bugs.md の #63 / #64・2026-12-23）。正常系は overload_convert.ar
+#
+# ⚠ 以前は `p.at("x")` が型検査を通り、`let self` の定義が `"x"` を受けて走った（`int` と宣言した呼び出しが `str` を返した）。
+
+class V2:
+    mut x: float
+
+new_type P2: V2
+
+class K:
+    mut n: int
+
+    fn __cast__[str](let self) -> str:
+        return "k"
+
+fn share(mut v: V2) -> str:
+    return "V2"
+
+fn share(let s: str) -> str:
+    return "str"
+
+mut b = P2(1.0)
+print(share(b))                    # ⛔ `mut` の仮引数は呼び出し元と共有するので、値部分は渡せない   # expect: static NoOverloadForArgTypes
+
+fn pick(let a: int, let b: int) -> int:
+    return 0
+
+fn pick(let a: int, let b: str) -> str:
+    return b
+
+let n: int = pick(1, K(1))         # ⛔ 選ばれる定義は `str` を返す   # expect: static VarTypeMismatch
+
+class Cell:
+    mut n: int
+
+    fn at(let self, let a: int) -> int:
+        return self.n + a
+
+    fn at(mut self, let a: str) -> int:
+        self.n = 9
+        return 0
+
+    fn inside(let self) -> int:
+        return self.at("x")        # ⛔ `let self`   # expect: static MutatingMethodOnImmutable
+
+fn param(let c: Cell) -> int:
+    return c.at("x")               # ⛔ `let` の仮引数   # expect: static MutatingMethodOnImmutable
+
+let c = Cell(1)
+print(c.at("x"))                   # ⛔ `let` の変数   # expect: static MutatingMethodOnImmutable

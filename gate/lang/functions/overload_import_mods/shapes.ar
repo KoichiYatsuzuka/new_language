@@ -1,0 +1,22 @@
+# shapes.ar — overload_import.ar / overload_import_error.ar のモジュール（多重定義と、モジュールのクラスへの `__cast__`）
+
+class Point:
+    mut x: int
+
+class A:
+    mut n: int
+
+    fn __cast__[Point](let self) -> Point:
+        return Point(self.n)
+
+fn px(let p: Point) -> int:
+    return p.x
+
+fn inside() -> int:
+    return px(A(3))
+
+fn twice(let x: int) -> int:
+    return x * 2
+
+fn twice(let s: str) -> str:
+    return s + s

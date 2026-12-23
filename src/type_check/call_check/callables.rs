@@ -201,6 +201,8 @@ impl TypeChecker {
                 }),
                 span: None,
             });
+        } else {
+            self.mark_arg_cast(Some(arg_expr), arg_ty, &param.ty, param.mutable);
         }
         if param.mutable && self.path_is_mutable(arg_expr) == Some(false) && !Self::mut_arg_exempt(arg_ty) {
             self.report_error_at(arg_expr, StaticTypeError {

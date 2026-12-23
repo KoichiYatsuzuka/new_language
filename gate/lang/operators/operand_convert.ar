@@ -1,0 +1,65 @@
+# operand_convert.ar — 演算子のメソッドへ、変えて渡す被演算子（`new_type` の値部分・`__cast__`・open_bugs.md の #63・2026-12-23）
+#
+# ⚠ 以前は `b * b`（`P2` どうし）が `float` の定義を走らせて `TypeError` になり、`K` の値は型検査を通っても変わらずに渡った。
+# ⚠ `==` / `!=` は変えない（合う `__eq__` の無い比較は「決して真にならない」の静的なエラー）。
+from ...lib.check import check_eq
+
+class V2:
+    mut x: float
+
+    fn __mul__(let self, let k: float) -> V2:
+        return V2(self.x * k)
+
+    fn __mul__(let self, let o: V2) -> V2:
+        return V2(self.x * o.x + 1000.0)
+
+    fn __rmul__(let self, let k: float) -> V2:
+        return V2(self.x * k + 100.0)
+
+    fn __eq__(let self, let o: V2) -> bool:
+        return o.x == self.x
+
+    fn __contains__(let self, let k: float) -> bool:
+        return k == self.x
+
+    fn __lt__(let self, let o: V2) -> bool:
+        return self.x < o.x
+
+    fn __getitem__(let self, let i: int) -> str:
+        return "int"
+
+    fn __getitem__(let self, let i: V2) -> str:
+        return f"V2 {i is P2}"
+
+new_type P2: V2
+new_type Q2: P2
+new_type Meter: float
+
+class K:
+    mut n: int
+
+    fn __cast__[float](let self) -> float:
+        return float(self.n)
+
+let v = V2(3.0)
+let b = P2(2.0)
+let q = Q2(5.0)
+check_eq((v * b).x, 1006.0, "V2 * P2")
+check_eq((b * b).x, 1004.0, "P2 * P2")
+check_eq((b * 2.0).x, 4.0, "P2 * float")
+check_eq((v * Meter(2.0)).x, 6.0, "V2 * Meter")
+check_eq((v * K(4)).x, 12.0, "V2 * K")
+check_eq((Meter(2.0) * v).x, 106.0, "Meter * V2 (reflected)")
+check_eq((K(2) * v).x, 106.0, "K * V2 (reflected)")
+check_eq((b < q, v < b, q < q), (True, False, False), "<")
+check_eq((b == b, v == b, b == v), (True, False, False), "==")
+check_eq((Meter(3.0) in v, K(3) in v, K(4) in v), (True, True, False), "in")
+check_eq((v[b], v[q], v[1]), ("V2 False", "V2 False", "int"), "subscript")
+
+mut w = V2(3.0)
+w *= b
+w *= q
+check_eq(w.x, 6030.0, "*= with a new_type")
+w *= Meter(0.5)
+w *= K(4)
+check_eq(w.x, 12060.0, "*= with a new_type of float and a cast")

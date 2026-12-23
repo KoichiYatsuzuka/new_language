@@ -19,7 +19,7 @@ impl TypeChecker {
             .class_methods(cls_name)
             .and_then(|m| m.get(method_name))
             .cloned()?;
-        self.check_found_method_sigs(cls_name, method_name, sigs, arg_data, args)
+        self.check_found_method_sigs(cls_name, method_name, sigs, None, arg_data, args)
     }
 
     /// インスタンスのメソッド呼び出し（`obj.m(..)`）の引数を検査し、戻り値の型を返す。クラスのメソッドの表に無ければ、trait の宣言の
@@ -27,18 +27,22 @@ impl TypeChecker {
     /// 実装の戻り値の型が trait の宣言と同じことは、クラスの定義の検査が確かめている。
     /// ⚠ 以前は trait の表を引かず、戻り値が `Unresolved`（`let q: str = s.area()` が黙って通った）で、引数も検査していなかった。
     /// ⚠ 型引数を持つ trait は引かない（宣言の型変数を具体化する表を持っていない）。
+    ///
+    /// `recv` は呼び先の式（`obj.m`）。引数で選んだ定義が `mut self` で、レシーバが変更できなければエラーにする。
     pub(in crate::type_check) fn check_instance_method_call(
         &mut self,
         cls_name: &str,
         method_name: &str,
+        recv: Option<&Expr>,
         arg_data: &[(Option<String>, InferredType)],
         args: &[CallArg],
     ) -> Option<InferredType> {
-        if self.registry.class_methods(cls_name).is_some_and(|m| m.contains_key(method_name)) {
-            return self.check_self_type_params(cls_name, method_name, arg_data, args);
-        }
-        let sigs = self.trait_method_sigs_of(cls_name, method_name, 0)?;
-        self.check_found_method_sigs(cls_name, method_name, sigs, arg_data, args)
+        let own = self.registry.class_methods(cls_name).and_then(|m| m.get(method_name)).cloned();
+        let sigs = match own {
+            Some(sigs) => sigs,
+            None => self.trait_method_sigs_of(cls_name, method_name, 0)?,
+        };
+        self.check_found_method_sigs(cls_name, method_name, sigs, recv, arg_data, args)
     }
 
     /// `name`（trait か、trait を実装するクラス）から届く trait の宣言の `method` のシグネチャ（基底を順に辿る）。
@@ -63,12 +67,13 @@ impl TypeChecker {
         cls_name: &str,
         method_name: &str,
         sigs: Vec<FnSig>,
+        recv: Option<&Expr>,
         arg_data: &[(Option<String>, InferredType)],
         args: &[CallArg],
     ) -> Option<InferredType> {
         // Static methods have no implicit receiver; instance/class methods add +1 for self/cls
         let is_static = self.registry.is_static_method(cls_name, method_name);
-        self.check_method_sigs(cls_name, method_name, &sigs, is_static, arg_data, args)
+        self.check_method_sigs_of(cls_name, method_name, &sigs, is_static, recv, arg_data, args)
     }
 
     /// 組み込みの値の表のメンバー（`xs.__len__()` / `(5).__index__()` / `[1, 2].count(1)`・pandas_import_plan.md の 6-6）の
@@ -143,6 +148,21 @@ impl TypeChecker {
         arg_data: &[(Option<String>, InferredType)],
         args: &[CallArg],
     ) -> Option<InferredType> {
+        self.check_method_sigs_of(cls_name, method_name, sigs, is_static, None, arg_data, args)
+    }
+
+    /// [`Self::check_method_sigs`] の、レシーバの可変性も見る形（`recv` は呼び先の式 `obj.m`・インスタンスの呼び出しのとき）。
+    #[allow(clippy::too_many_arguments)]
+    fn check_method_sigs_of(
+        &mut self,
+        cls_name: &str,
+        method_name: &str,
+        sigs: &[FnSig],
+        is_static: bool,
+        recv: Option<&Expr>,
+        arg_data: &[(Option<String>, InferredType)],
+        args: &[CallArg],
+    ) -> Option<InferredType> {
         // 可変長引数エントリを除いた通常引数のみでカウント
         let normal_args: Vec<_> = arg_data
             .iter()
@@ -201,6 +221,13 @@ impl TypeChecker {
             arg_data,
             !is_static,
         );
+        // 引数で選んだ定義が `mut self` なのに、レシーバが変更できない（open_bugs.md の #64・2026-12-23）。定義が全部 `mut self` なら
+        // `infer_receiver` がもうエラーにしている。⚠ 以前は選んだ後に見なかったので、実行時に `let self` の別の定義が走った
+        if let Some(Expr::Attr { object, attr_span, span, .. }) = recv {
+            if Self::all_sigs_mutate_self(&count_matching) && !Self::all_sigs_mutate_self(sigs) {
+                self.report_mut_self_receiver(object, method_name, if attr_span.line != 0 { attr_span } else { span });
+            }
+        }
         if count_matching.len() != 1 {
             return None;
         }
@@ -271,6 +298,8 @@ impl TypeChecker {
                     }),
                     span: None,
                 });
+            } else {
+                self.mark_arg_cast(Self::arg_expr(args, arg_i), arg_ty, &expected, mutable);
             }
         }
         for (arg_idx, (_, arg_ty)) in normal_args.iter().enumerate() {

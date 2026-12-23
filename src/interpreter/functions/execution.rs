@@ -2068,7 +2068,8 @@ impl Interpreter {
 
     /// `let` 仮引数 `p` へ束縛する値。型注釈とクラスの違うインスタンスが `__cast__[型]` を持てば、それを呼んだ結果（`mut` の仮引数は変換しない）。
     /// VM の束縛（`exec_fn_bound`）とコンパイル済みの関数・メソッドの束縛（[`Self::bind_native_args`]）の唯一の規則。
-    fn cast_for_param(&mut self, p: &crate::ast::Param, v: Value) -> Result<Value, String> {
+    /// ⚠ 静的に決まる引数は、型検査が呼ぶ前に変えるフラグを付ける（`AstAnnotations::arg_cast`）。ここで変えるのは型の分からない引数だけ。
+    pub(crate) fn cast_for_param(&mut self, p: &crate::ast::Param, v: Value) -> Result<Value, String> {
         if !Self::may_cast_on_bind(p, &v) {
             return Ok(v);
         }
@@ -2643,38 +2644,19 @@ impl Interpreter {
         ) {
             return result;
         }
+        let [only] = methods.as_slice() else {
+            return self.dispatch_method_overload(methods, evaled.to_vec(), receiver, true, call_span);
+        };
         if let Value::Instance(inst_rc) = &receiver {
-            let class = inst_rc.borrow().class().clone();
-            if inst_rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
-                let callable: Vec<Rc<FnValue>> = methods
-                    .iter()
-                    .filter(|f| f.params.first().map(|p| p.name != "self" || !p.mutable).unwrap_or(true))
-                    .cloned()
-                    .collect();
-                if callable.is_empty() {
-                    return Err(format!(
-                        "TypeError: cannot call mutable method '{method_name}' on immutable instance of '{}'",
-                        class.name
-                    ));
-                }
-                return self.run_bound_candidates(callable, evaled, receiver, call_span);
+            let immutable = inst_rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE != 0;
+            if immutable && only.params.first().is_some_and(|p| p.name == "self" && p.mutable) {
+                return Err(format!(
+                    "TypeError: cannot call mutable method '{method_name}' on immutable instance of '{}'",
+                    inst_rc.borrow().class().name
+                ));
             }
         }
-        self.run_bound_candidates(methods.clone(), evaled, receiver, call_span)
-    }
-
-    fn run_bound_candidates(
-        &mut self,
-        candidates: Vec<Rc<FnValue>>,
-        evaled: &[(Option<String>, Value, bool)],
-        receiver: Value,
-        call_span: Option<Span>,
-    ) -> Result<Value, String> {
-        if candidates.len() == 1 {
-            self.exec_fn_evaled(candidates[0].clone(), evaled, Some(receiver), call_span)
-        } else {
-            self.dispatch_overload_evaled(candidates, evaled.to_vec(), Some(receiver), call_span)
-        }
+        self.exec_fn_evaled(only.clone(), evaled, Some(receiver), call_span)
     }
 
     /// 呼び出し引数式リストを評価してから関数を実行する。`exec_fn_evaled` の呼び出しラッパー。

@@ -314,19 +314,21 @@ impl TypeChecker {
         }
     }
 
+    /// 関数 `fname` の直接の呼び出しを検査する。引数で定義が 1 つに決まれば、その戻り値の型を返す（オーバーロードの結果の型・
+    /// 書いていない戻り値の型と、決まらない形は `None`）。
     pub(in crate::type_check) fn check_call_args(
         &mut self,
         fname: &str,
         arg_data: &[(Option<String>, InferredType)],
         args: &[CallArg],
-    ) {
+    ) -> Option<InferredType> {
         // ⚠ 展開があると位置で対応づけられない（上の doc）。個数・型検査を降りる。
         if Self::has_spread_arg(args) {
-            return;
+            return None;
         }
         let sigs = match self.visible_fn_sigs(fname).cloned() {
             Some(s) => s,
-            None => return,
+            None => return None,
         };
 
         // 可変長引数エントリを分離
@@ -372,16 +374,17 @@ impl TypeChecker {
                     span: None,
                 });
             }
-            return;
+            return None;
         }
         // ⚠ 個数で 1 本に絞れないときは**実引数の型**で絞る（タスク 5.7・検体 `C12`）。
         let count_matching =
             self.narrow_overloads_by_arg_types(fname, count_matching, arg_data, false);
         if count_matching.len() != 1 {
-            return;
+            return None;
         }
 
         let sig = &count_matching[0];
+        let ret = sig.return_type.clone();
         let mut positional_idx = 0usize;
         for ((key, arg_ty), call_arg) in &normal_args {
             match key {
@@ -413,6 +416,8 @@ impl TypeChecker {
                                         }),
                                         span: None,
                                     });
+                                } else {
+                                    self.mark_arg_cast(Some(call_arg.expr()), arg_ty, expected, mutable);
                                 }
                             }
                         }
@@ -436,6 +441,8 @@ impl TypeChecker {
                                 }),
                                 span: None,
                             });
+                        } else {
+                            self.mark_arg_cast(Some(call_arg.expr()), arg_ty, expected, mutable);
                         }
                     }
                     self.check_mut_param_arg(fname, sig, positional_idx, call_arg.expr());
@@ -479,6 +486,7 @@ impl TypeChecker {
                 self.check_protocol_conformance(arg_ty, &proto_name, &proto_args, None, &context);
             }
         }
+        ret
     }
 
     /// `mut` パラメータへ `let` の値を渡していないか検査する（bug_fix.md B11）。

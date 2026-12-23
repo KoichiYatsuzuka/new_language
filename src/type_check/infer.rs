@@ -270,6 +270,15 @@ impl TypeChecker {
         !mutable && at.is_some_and(|e| self.accept_as_base(e, got, expected))
     }
 
+    /// 型 `got` の値を、変えて型 `expected` の `let` 仮引数へ渡せるか（報告もフラグもしない・オーバーロードの 2 段目の選択）:
+    /// `new_type` の値の部分・`__cast__[expected]`・`uint` を `int` に。
+    pub(super) fn converts_for_param(&self, got: &InferredType, expected: &InferredType) -> bool {
+        let site = super::type_utils::Site::Other;
+        self.new_type_steps_to(got, expected).is_some()
+            || self.user_cast_method(got, expected).is_some()
+            || (*got == InferredType::UInt && self.types_compatible(&InferredType::Int, expected, site))
+    }
+
     /// 部分木を歩いて診断を出すだけ。**この地点に型義務は無い**（タスク 3.1）。
     ///
     /// ⚠⚠ `infer` は「型を返す」と「部分木を歩いて診断を出す」を兼ねていたため、

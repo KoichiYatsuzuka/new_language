@@ -5,7 +5,7 @@ use super::{FnTypeParam, InferredType, MetaKind, PtrElem};
 /// 文字列 `s` を、括弧（`[..]` と `function{..}` の `{..}`）の外のカンマで分割する。
 /// ⚠ 以前は型引数の分割だけ `{..}` を数えず、`Union[function{a: int, b: int}->int, None]` が仮引数のカンマで切れて型として読めなく
 ///   なり、値の型が検査されなかった（open_bugs.md の #26・2026-12-23）。
-fn split_top_level_commas(s: &str) -> Vec<&str> {
+pub(crate) fn split_top_level_commas(s: &str) -> Vec<&str> {
     let mut result = Vec::new();
     let mut depth = 0usize;
     let mut start = 0;

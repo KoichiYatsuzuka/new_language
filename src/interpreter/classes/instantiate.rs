@@ -212,9 +212,10 @@ impl Interpreter {
             }
             Some(init_overloads) => {
                 self.dispatch_overload_evaled(
-                    init_overloads.to_vec(),
+                    init_overloads,
                     evaled,
                     Some(inst_val.clone()),
+                    true,
                     None,
                 )?;
             }

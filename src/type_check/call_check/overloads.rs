@@ -43,11 +43,15 @@ impl TypeChecker {
     ///
     /// ## 絞り込みの規則
     ///
-    /// | 残った候補 | 動作 |
+    /// | そのまま（変えずに）受ける候補 | 動作 |
     /// |---|---|
     /// | ちょうど 1 つ | それを使う（以降の引数検査が普通に走る） |
-    /// | 0 個 | [`CallError::NoOverloadForArgTypes`] を報告 |
+    /// | 0 個 | 変えれば受ける候補（`new_type` の値の部分・`__cast__`・`uint` を `int` に）のうち、書いた順で最初の 1 つを使う。無ければ [`CallError::NoOverloadForArgTypes`] を報告 |
     /// | 2 つ以上 | **絞り込まない**（どれを選んでも嘘になりうる） |
+    ///
+    /// 実行時の選び方（`Interpreter::dispatch_overload_evaled`）も同じ 2 段（open_bugs.md の #63・2026-12-23）。選んだ後の引数の検査が、
+    /// 変える所にフラグを付ける（`accept_as_base` / `mark_arg_cast`）ので、実行時はふつう 1 段目で合う。
+    /// ⚠ 以前は 1 段目に `__cast__` の候補も混ぜ（2 つ合えば絞り込まない）、`new_type` の値は受ける候補が無いエラーだった。
     ///
     /// ⚠ 安全側に倒す条件（いずれかに当たれば絞り込まない）:
     /// - キーワード引数・可変長引数が混ざっている（並びが 1 対 1 でない）
@@ -220,27 +224,25 @@ impl TypeChecker {
             return candidates;
         }
         let offset = usize::from(implicit_self);
-        let accepted: Vec<FnSig> = candidates
-            .iter()
-            .filter(|sig| {
-                arg_types.iter().enumerate().all(|(i, arg_ty)| {
-                    match sig.params.get(i + offset).and_then(|(_, t)| t.as_ref()) {
-                        // 注釈の無いパラメータは何でも受ける。
-                        None => true,
-                        Some(expected)
-                            if matches!(
-                                expected,
-                                InferredType::Unresolved | InferredType::Any
-                            ) =>
-                        {
-                            true
-                        }
-                        Some(expected) => self.param_type_matches(sig, i + offset, arg_ty, expected),
+        // `sig` がどの引数も受けるか。`converted` は、変えて受ける形（`let` 仮引数だけ）も数えるか
+        let takes = |sig: &FnSig, converted: bool| {
+            arg_types.iter().enumerate().all(|(i, arg_ty)| {
+                match sig.params.get(i + offset).and_then(|(_, t)| t.as_ref()) {
+                    // 注釈の無いパラメータは何でも受ける。
+                    None | Some(InferredType::Unresolved | InferredType::Any) => true,
+                    Some(expected) => {
+                        let mutable = sig.param_mutable.get(i + offset).copied().unwrap_or(false);
+                        let site = if mutable { Site::MutParam } else { Site::Other };
+                        self.types_compatible(arg_ty, expected, site)
+                            || (converted && !mutable && self.converts_for_param(arg_ty, expected))
                     }
-                })
+                }
             })
-            .cloned()
-            .collect();
+        };
+        let mut accepted: Vec<FnSig> = candidates.iter().filter(|sig| takes(sig, false)).cloned().collect();
+        if accepted.is_empty() {
+            accepted.extend(candidates.iter().find(|sig| takes(sig, true)).cloned());
+        }
         match accepted.len() {
             1 => accepted,
             0 => {

@@ -45,6 +45,9 @@ pub use errors::{
 };
 /// 静的な型から `list` / `dict` の要素の配列の種類（object_memory_plan.md D-16・実行時に外から届いた容器にも使う・2-8）
 pub(crate) use infer::list_elem_kind;
+// 実行時の型の照合（`Interpreter::value_matches_type_ann`）が使う。拡張は実行しない
+#[cfg(not(feature = "editor"))]
+pub(crate) use types::split_top_level_commas;
 use types::VarInfo;
 use diagnostics::Diagnostics;
 use state::CheckState;

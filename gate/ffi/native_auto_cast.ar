@@ -1,0 +1,36 @@
+# native_auto_cast.ar — コンパイル済みの関数の `let` の仮引数へ、`__cast__` を持つ値を渡す（open_bugs.md の #66・2026-12-23）
+#
+# モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。
+# ⚠ 以前は `toint(A(8))` が `TypeError: a native int argument must be a number, not 'object'` になった（機械語の側に変える段が無い）。
+from ..lib.check import check_eq
+
+import test_modules.native_auto_cast_module as m
+from test_modules.native_auto_cast_module import A, H, toint, tofloat, tobool, tostr, topoint, inner, plain
+
+check_eq((toint(A(8)), tofloat(A(1))), (9, 3.0), "int and float")
+check_eq((tobool(A(1)), tobool(A(0)), tostr(A(4))), ("yes", "no", "A4!"), "bool and str")
+check_eq((topoint(A(6)), H(3).add(A(4)), m.toint(m.A(8))), (60, 7, 9), "a class, a method, by attribute")
+check_eq((inner(A(2)), plain(A(2))), (26, 6), "inside compiled code")
+
+let a = A(5)
+mut b = A(6)
+check_eq((toint(a), toint(b), toint(n=b), b.n), (6, 7, 7, 6), "variables and a keyword")
+let f = toint
+check_eq(f(A(9)), 10, "a function value")
+
+# 変えるのは引数を評価した直後の 1 回だけ
+mut log: list[str] = []
+
+class Loud:
+    mut n: int
+
+    fn __cast__[int](let self) -> int:
+        log.append(f"cast {self.n}")
+        return self.n
+
+fn make(let n: int) -> Loud:
+    log.append(f"make {n}")
+    return Loud(n)
+
+check_eq(H(1).add(make(2)) + toint(make(3)), 7, "a call as the argument")
+check_eq(log, ["make 2", "cast 2", "make 3", "cast 3"], "the order")

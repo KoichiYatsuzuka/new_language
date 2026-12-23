@@ -20,6 +20,7 @@ impl TypeChecker {
         // `uint` の被演算子は `int` にしてから使う（open_bugs.md #1）
         let lt = self.uint_operand(op, left, lt);
         let rt = self.uint_operand(op, right, rt);
+        let (lt, rt) = self.dunder_operands(op, (Some(left), lt), (Some(right), rt));
         self.check_binop(op, &lt, &rt, span.clone());
         // 違う型に見えるときは、クラスの名前を修飾名にそろえてから比べる（known_bugs.md #61）
         // Python の値の演算は CPython が行い、結果を型スタブの宣言と照らさないので、宣言の戻り値の型を信じない（組み込みの表だけ）
