@@ -1,7 +1,7 @@
 // type_check/refine/ty.rs — 型注釈の `<| |>` とタグの構造（dependent_types_plan.md の D-5・D-11）。
 //
 // 型注釈は文字列（`list[float]<|N + 1|>`）で運ばれる。型検査は `<| |>` を消した写しを見る（`super::lower`）ので、`<| |>` の中身を
-// 読むのはここだけ。[`Ty`] は書いたままの形（値の引数は式）、[`Shape`] は値を入れて計算した形（多項式）。
+// 読むのはここだけ。[`Ty`] は書いたままの形（値テンプレートは式）、[`Shape`] は値を入れて計算した形（多項式）。
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -12,7 +12,7 @@ use crate::ast::Expr;
 /// 型注釈の構造。`<| |>` もタグも関係しない部分は [`Ty::Plain`]。
 #[derive(Debug, Clone)]
 pub(crate) enum Ty {
-    /// 名前と型引数と値の引数（`list[float]<|N|>`・`Quantity<|L, T|>`）
+    /// 名前と型引数と値テンプレート（`list[float]<|N|>`・`Quantity<|L, T|>`）
     Named { name: String, args: Vec<Ty>, values: Option<Vec<Expr>> },
     /// `Union[..]` / `Option[T]`（`Union[T, None]`）
     Union(Vec<Ty>),
@@ -34,7 +34,7 @@ pub(crate) struct TagRef {
 }
 
 impl Ty {
-    /// 値の引数がどこかにあるか。
+    /// 値テンプレートがどこかにあるか。
     pub(crate) fn has_values(&self) -> bool {
         match self {
             Ty::Named { args, values, .. } => values.is_some() || args.iter().any(Ty::has_values),
@@ -44,7 +44,7 @@ impl Ty {
         }
     }
 
-    /// 照らすもの（値の引数かタグ）がどこかにあるか。
+    /// 照らすもの（値テンプレートかタグ）がどこかにあるか。
     pub(crate) fn refined(&self) -> bool {
         self.has_values() || self.first_tag().is_some()
     }
@@ -58,7 +58,7 @@ impl Ty {
         }
     }
 
-    /// 中身を書き換えると崩れる条件（リストの長さ・要素の値の引数とタグ）を持つか。クラスの値の引数は、変わらない `let` なので崩れない。
+    /// 中身を書き換えると崩れる条件（リストの長さ・要素の値テンプレートとタグ）を持つか。クラスの値テンプレートは、変わらない `let` なので崩れない。
     pub(crate) fn breakable(&self) -> bool {
         match self {
             Ty::Named { name, args, .. } if name == "tuple" => args.iter().any(Ty::breakable),
@@ -113,7 +113,7 @@ impl Ty {
         }
     }
 
-    /// 値の引数とタグを除いた綴り（`Mat[float]<|2, 3|>` → `Mat[float]`・`Intersection[list[int], Sorted]` → `list[int]`）。
+    /// 値テンプレートとタグを除いた綴り（`Mat[float]<|2, 3|>` → `Mat[float]`・`Intersection[list[int], Sorted]` → `list[int]`）。
     pub(crate) fn head(&self) -> String {
         let list = |ts: &[Ty]| ts.iter().map(Ty::head).collect::<Vec<_>>().join(", ");
         match self {
@@ -159,7 +159,7 @@ impl Ty {
         }
     }
 
-    /// 値の引数の式を全部 `f` に渡す。
+    /// 値テンプレートの式を全部 `f` に渡す。
     pub(crate) fn each_value<'a>(&'a self, f: &mut dyn FnMut(&'a Expr)) {
         match self {
             Ty::Named { args, values, .. } => {
@@ -200,7 +200,7 @@ pub(crate) enum Shape {
     Named {
         name: String,
         args: Vec<Shape>,
-        /// 値の引数（`None` は書いていない＝不明。要素の `None` は計算できなかった値）
+        /// 値テンプレート（`None` は書いていない＝不明。要素の `None` は計算できなかった値）
         values: Option<Vec<Option<Poly>>>,
         /// 付いているタグ（修飾名）
         tags: Vec<String>,
@@ -209,7 +209,7 @@ pub(crate) enum Shape {
 }
 
 impl Shape {
-    /// 値の引数かタグをどこかに持つか（照らすものがあるか）。
+    /// 値テンプレートかタグをどこかに持つか（照らすものがあるか）。
     pub(crate) fn refined(&self) -> bool {
         match self {
             Shape::Any => false,

@@ -26,7 +26,7 @@ impl<'a> Flow<'a> {
                 continue;
             }
             let rebound = |s: &Unsettled| s.rebound.contains(&*d.name);
-            // `self` は付け替えられない（値の引数はそのまま）
+            // `self` は付け替えられない（値テンプレートはそのまま）
             let bound = !d.mutable || &*d.name == "self";
             let again = !bound && (interleaved || d.via.is_some() || self.unsettled.last().is_none_or(rebound));
             d.open = if again { Open::Rebound } else { Open::Contents.max(d.open) };
@@ -156,7 +156,7 @@ impl<'a> Flow<'a> {
             if let Some(len) = self.info(*v).len.clone() {
                 st.assume(Cond::Ge(len));
             }
-            // インスタンスの、リストの長さになっている値の引数も。`__init__` の `self` はまだ組み立てている途中（`check_size_init`）
+            // インスタンスの、リストの長さになっている値テンプレートも。`__init__` の `self` はまだ組み立てている途中（`check_size_init`）
             if let Some(c) = self.info(*v).class.clone().filter(|_| !(info.name == "__init__" && &*p.name == "self")) {
                 for n in c.sizes() {
                     if let Some(p) = self.info(*v).args.get(n).cloned() {
@@ -167,7 +167,7 @@ impl<'a> Flow<'a> {
             let mut shape = p.ty.as_deref().filter(|t| t.refined()).and(self.info(*v).shape.clone());
             let name = if p.variadic { "local::args" } else { &*p.name };
             if &*p.name == "self" && self.info(*v).class.as_ref().is_some_and(|c| !c.values.is_empty()) {
-                // `self` は付け替えられないので、値の引数は変わらない
+                // `self` は付け替えられないので、値テンプレートは変わらない
                 shape = shape.or_else(|| Some(Rc::new(self.describe(&st, *v))));
             }
             let mut decl = VarDecl { shape, ..VarDecl::new(name, p.mutable) };
@@ -225,7 +225,7 @@ impl<'a> Flow<'a> {
         self.self_class = outer;
     }
 
-    /// フィールドの型の `<| |>`: クラスの値の引数と定数だけを使える。
+    /// フィールドの型の `<| |>`: クラスの値テンプレートと定数だけを使える。
     fn check_fields(&mut self, ci: &Rc<ClassInfo>, body: &[Stmt]) {
         let mut env = Env { module: Rc::clone(&ci.module), ..Env::default() };
         for n in &ci.values {

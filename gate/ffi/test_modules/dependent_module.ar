@@ -1,4 +1,4 @@
-# dependent_module.ar — 値の引数と前提条件を持つ関数・クラス（native_dependent.ar がコンパイル済みで使う）
+# dependent_module.ar — 値テンプレートと前提条件を持つ関数・クラス（native_dependent.ar がコンパイル済みで使う）
 const TOP = 4
 
 fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
@@ -38,7 +38,7 @@ class Vec<|N: int|>:
     fn __getitem__(let self, let i: int) {0 <= i and i < N} -> float:
         return self.xs[i]
 
-# 自動の `__init__` が値の引数を計算するクラスを、生成コードの中で作る（どの引数もポインタで入る・一部だけ・計算が続く）
+# 自動の `__init__` が値テンプレートを計算するクラスを、生成コードの中で作る（どの引数もポインタで入る・一部だけ・計算が続く）
 class Words<|N: int|>:
     let ws: list[str]<|N|>
     let tag: int

@@ -124,7 +124,7 @@ impl<'a> Flow<'a> {
         self.tables.class_in(module, name).cloned().or_else(|| self.class_named(name))
     }
 
-    /// クラスの宣言の中の型（フィールドの型）を、インスタンス `v` の値の引数で計算する。
+    /// クラスの宣言の中の型（フィールドの型）を、インスタンス `v` の値テンプレートで計算する。
     pub(in crate::type_check::refine) fn shape_in_instance(&mut self, t: &Ty, v: ValueId) -> Shape {
         let info = self.info(v);
         let module = info.class.as_ref().map(|c| Rc::clone(&c.module)).unwrap_or_default();
@@ -287,7 +287,7 @@ impl<'a> Flow<'a> {
         }
     }
 
-    /// 値の引数 1 つ: `have == want` を照らす。
+    /// 値テンプレート 1 つ: `have == want` を照らす。
     #[allow(clippy::too_many_arguments)]
     pub(in crate::type_check::refine) fn check_value(&mut self, st: &State, have: Option<&Poly>, want: Option<&Poly>, at: Option<&Span>, what: &str, of: &str) {
         let c = match (have, want) {

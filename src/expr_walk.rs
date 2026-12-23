@@ -181,7 +181,7 @@ pub fn each_subpart(expr: &Expr, f: &mut impl FnMut(SubPart<'_>)) {
             }
         }
         Expr::TemplateInstantiate { base, .. } => f(SubPart::Plain(base)),
-        // 依存型の式（型検査の前に消える）。値の引数も普通の式
+        // 依存型の式（型検査の前に消える）。値テンプレートも普通の式
         Expr::Dep(d) => match &**d {
             crate::ast::DepExpr::ValueArgs { base, values } => {
                 f(SubPart::Plain(base));

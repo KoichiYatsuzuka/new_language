@@ -161,7 +161,7 @@ impl Flow<'_> {
         let mut fields = std::collections::BTreeMap::new();
         if let Some(c) = &old.class {
             for (n, f) in &old.fields {
-                // `let` / `const` のフィールドは中身も変わらない。値の引数（`p.N`）も変わらない
+                // `let` / `const` のフィールドは中身も変わらない。値テンプレート（`p.N`）も変わらない
                 if old.args.contains_key(n) || c.fields.get(n).is_some_and(|f| matches!(f.kind, FieldKind::Let | FieldKind::Const)) {
                     fields.insert(n.clone(), *f);
                 }
@@ -458,7 +458,7 @@ impl Flow<'_> {
         hit.or_else(|| ts.iter().filter(container).max_by_key(|t| t.refined())).cloned()
     }
 
-    /// フィールド `attr` を持つ `e` の値。変数から辿れない式（`p.inner().x`）は、同じクラスの知らない値とみなす（値の引数は記号の
+    /// フィールド `attr` を持つ `e` の値。変数から辿れない式（`p.inner().x`）は、同じクラスの知らない値とみなす（値テンプレートは記号の
     /// ままなので、宣言した長さは示せない）。型検査が型を決められなかった式は、`<| |>` のある `attr` を持つクラスのどれかとみなす。
     fn owner(&mut self, st: &mut State, e: &Expr, attr: &str) -> Option<ValueId> {
         let known = self.peek(st, e);
@@ -508,7 +508,7 @@ impl Flow<'_> {
 pub(super) enum Breaks {
     /// 宣言したリストの長さ
     Length,
-    /// 要素の値の引数・タグ
+    /// 要素の値テンプレート・タグ
     Elements,
     /// 両方（`list[C<|3|>]<|N|>`）
     Both,

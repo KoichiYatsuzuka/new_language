@@ -1,4 +1,4 @@
-# option_error.ar — `Option` / `Union` の中の値の引数が示せない形（正常系は option.ar）
+# option_error.ar — `Option` / `Union` の中の値テンプレートが示せない形（正常系は option.ar）
 class V<|N: int|>:
     mut x: list[int]<|N|>
 

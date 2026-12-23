@@ -530,7 +530,7 @@ impl Parser {
                     // `[` の後がテンプレート呼び出しか subscript かを判定して処理
                     expr = self.parse_bracket_suffix(expr)?;
                 }
-                // `dot<|3|>(..)`: 値の引数（依存型）
+                // `dot<|3|>(..)`: 値テンプレート（依存型）
                 Token::ValueOpen => expr = self.parse_value_args_suffix(expr)?,
                 Token::FatArrow => {
                     // `expr => Type` — キャスト式。`=>` を消費して型名をパースする。

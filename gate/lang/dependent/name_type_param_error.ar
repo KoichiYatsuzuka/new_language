@@ -1,3 +1,3 @@
-# name_type_param_error.ar — 値の引数と型引数に同じ名前は使えない
+# name_type_param_error.ar — 値テンプレートと型引数に同じ名前は使えない
 class C[T]<|T: int|>:                             # expect: parse - "same name as a type parameter"
     let x: int

@@ -223,11 +223,11 @@ impl Parser {
     /// または `Union` に2つ未満の型引数を指定した場合
     pub(super) fn parse_type_expr(&mut self) -> Result<String, String> {
         let ty = self.parse_type_head()?;
-        // 依存型の値の引数 `<|N|>`（parser/dependent.rs）
+        // 依存型の値テンプレート `<|N|>`（parser/dependent.rs）
         self.with_value_args(ty)
     }
 
-    /// 値の引数 `<|N|>` を除いた型式。
+    /// 値テンプレート `<|N|>` を除いた型式。
     fn parse_type_head(&mut self) -> Result<String, String> {
         match self.current() {
             Token::Union => return self.parse_combined_type("Union"),
@@ -534,7 +534,7 @@ impl Parser {
                 Token::RBracket => {
                     depth -= 1;
                     if depth == 0 {
-                        // 値の引数の付いた呼び出し `Box[int]<|3|>(..)` も
+                        // 値テンプレートの付いた呼び出し `Box[int]<|3|>(..)` も
                         return matches!(
                             self.tokens.get(i + 1).map(|s| &s.token),
                             Some(Token::LParen | Token::ValueOpen)

@@ -1,4 +1,4 @@
-# py_dependent.ar — 前提条件と値の引数を持つクラスを Python へ渡す（dependent_types_plan.md の D-8）
+# py_dependent.ar — 前提条件と値テンプレートを持つクラスを Python へ渡す（dependent_types_plan.md の D-8）
 #
 # Python の側は静的に照らせないので、Python からの呼び出しと `getattr` / `setattr` は実行時に確かめる。
 from ..lib.check import check_eq

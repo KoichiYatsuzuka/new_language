@@ -1,4 +1,4 @@
-# option.ar — `Option` / `Union` の中の値の引数と長さ（dependent_types_plan.md の D-6・D-9）
+# option.ar — `Option` / `Union` の中の値テンプレートと長さ（dependent_types_plan.md の D-6・D-9）
 #
 # 禁止の形: option_error.ar
 from ...lib.check import check_eq

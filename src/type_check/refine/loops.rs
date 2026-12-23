@@ -29,7 +29,7 @@ const MAX_ROUNDS: usize = 8;
 enum Part {
     Int,
     Len,
-    /// クラスの値の引数
+    /// クラスの値テンプレート
     Arg(String),
     /// タグ（付いているなら 1）
     Tag(String),

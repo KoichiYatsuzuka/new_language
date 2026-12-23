@@ -1,4 +1,4 @@
-# protocols.ar — 値の引数・前提条件を持つメンバーは、protocol を通すと照らせないので「合わない」。ほかのメンバーは使える
+# protocols.ar — 値テンプレート・前提条件を持つメンバーは、protocol を通すと照らせないので「合わない」。ほかのメンバーは使える
 from ...lib.check import check_eq
 
 class P<|N: int|>:

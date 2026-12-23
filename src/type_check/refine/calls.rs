@@ -1,4 +1,4 @@
-// type_check/refine/calls.rs — 呼び出し: 値の引数を決め、仮引数の型と前提条件を照らし、結果の型を付ける（dependent_types_plan.md の
+// type_check/refine/calls.rs — 呼び出し: 値テンプレートを決め、仮引数の型と前提条件を照らし、結果の型を付ける（dependent_types_plan.md の
 // D-4〜D-10）。
 //
 // 呼び先は 5 種類: 組み込みの関数・組み込みの値のメソッド・表にある関数（最上位・入れ子）・クラス（コンストラクタ）・メソッド。
@@ -57,7 +57,7 @@ enum Callee {
 impl<'a> Flow<'a> {
     pub(super) fn call(&mut self, st: &mut State, e: &Expr) -> ValueId {
         let Expr::Call { func, args, .. } = e else { return self.unknown() };
-        // `dot<|3|>(..)`: 値の引数の明示
+        // `dot<|3|>(..)`: 値テンプレートの明示
         let (func, given) = match func.as_ref() {
             Expr::Dep(d) => match &**d {
                 DepExpr::ValueArgs { base, values } => (base, &values[..]),
@@ -117,7 +117,7 @@ impl<'a> Flow<'a> {
         result
     }
 
-    /// 明示した値の引数 `<|3, n + 1|>` の値。計算できないものは報告して、決まらないままの記号にする。
+    /// 明示した値テンプレート `<|3, n + 1|>` の値。計算できないものは報告して、決まらないままの記号にする。
     fn explicit_values(&mut self, st: &State, given: &[Expr]) -> Vec<Poly> {
         if given.is_empty() {
             return Vec::new();
@@ -136,7 +136,7 @@ impl<'a> Flow<'a> {
             .collect()
     }
 
-    /// 明示した値の引数の個数。
+    /// 明示した値テンプレートの個数。
     fn check_explicit(&mut self, callee: &Callee, given: &[Expr], at: Option<&Span>) {
         if given.is_empty() {
             return;
@@ -156,7 +156,7 @@ impl<'a> Flow<'a> {
         }
     }
 
-    /// 呼ぶクラスが値で決まる呼び出し（`type(m)(..)`・`fn g(let c: type)` の `c(..)`）。値の引数・前提条件を持つクラスかもしれないなら、
+    /// 呼ぶクラスが値で決まる呼び出し（`type(m)(..)`・`fn g(let c: type)` の `c(..)`）。値テンプレート・前提条件を持つクラスかもしれないなら、
     /// 照らせない。
     fn check_class_value_call(&mut self, func: &Expr, at: Option<&Span>) {
         use crate::type_check::types::InferredType as T;
@@ -174,7 +174,7 @@ impl<'a> Flow<'a> {
         }
     }
 
-    /// trait `t`（`object` なら何でも）を実装する、値の引数・前提条件を持つクラス。
+    /// trait `t`（`object` なら何でも）を実装する、値テンプレート・前提条件を持つクラス。
     fn refined_implementer(&self, t: &str) -> Option<String> {
         let t = self.reg.resolve(t);
         let implements = |c: &ClassInfo| {
@@ -445,7 +445,7 @@ impl<'a> Flow<'a> {
         self.unknown()
     }
 
-    /// 関数 `f` を呼ぶ。結果の値と、決まった値の引数。`this` は束縛したレシーバ。
+    /// 関数 `f` を呼ぶ。結果の値と、決まった値テンプレート。`this` は束縛したレシーバ。
     #[allow(clippy::too_many_arguments)]
     fn apply(
         &mut self,
@@ -555,7 +555,7 @@ impl<'a> Flow<'a> {
         TypeErrorKind::Call(CallError::CallArgTypeMismatch { func_name: f.shown.clone(), param_index: index, expected, got })
     }
 
-    /// 値の引数の隠れた引数（`super::lower`）に入ってしまう引数。型検査には、受け取れる引数に見える。
+    /// 値テンプレートを渡す隠れた引数（`super::lower`）に入ってしまう引数。型検査には、受け取れる引数に見える。
     fn check_hidden_args(&mut self, f: &FnInfo, skip: usize, to: &[Option<usize>], args: &[Arg], at: Option<&Span>) {
         if self.quiet > 0 || f.params.iter().any(|p| p.variadic) {
             return;
@@ -633,7 +633,7 @@ impl<'a> Flow<'a> {
         }
     }
 
-    // ── 値の引数を決める ────────────────────────────────────────────────────────
+    // ── 値テンプレートを決める ──────────────────────────────────────────────────
 
     // ── クラス ──────────────────────────────────────────────────────────────────
 
@@ -691,7 +691,7 @@ impl<'a> Flow<'a> {
 
 }
 
-/// 決める値の引数。
+/// 決める値テンプレート。
 struct Wanted<'w> {
     names: &'w [String],
     /// 引数から実行時に計算できないもの（呼ぶ側が明示する）
@@ -717,7 +717,7 @@ fn explicit_hint(func: &str) -> String {
 
 /// 宣言した形 `declared` の場所を、形 `other` しか守らない書き換え（`mut` の仮引数に渡した先など）に任せると、何が崩れうるか。
 ///
-/// クラスの値の引数は変わらないので、場所そのもの（`top`）なら崩れない。要素なら、別の値の引数のインスタンスに替えられる。
+/// クラスの値テンプレートは変わらないので、場所そのもの（`top`）なら崩れない。要素なら、値テンプレートの違うインスタンスに替えられる。
 fn loses(declared: &Shape, other: Option<&Shape>, top: bool) -> Option<Breaks> {
     match declared {
         Shape::Any => None,

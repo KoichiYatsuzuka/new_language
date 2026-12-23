@@ -23,7 +23,7 @@ pub(crate) enum Term {
     Len(ValueId),
     /// 0 以上の整数の値（`uint`・ループの回数）
     Count(ValueId),
-    /// インスタンスの値の引数（`q.N`）
+    /// インスタンスの値テンプレート（`q.N`）
     Field(ValueId, String),
     /// 真偽の値（真が 1、偽が 0）
     Bool(ValueId),

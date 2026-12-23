@@ -1,4 +1,4 @@
-# shapes.ar — modules.ar / modules_error.ar が取り込む、値の引数・前提条件を持つモジュール
+# shapes.ar — modules.ar / modules_error.ar が取り込む、値テンプレート・前提条件を持つモジュール
 const SIZE = 4
 
 mut fixed: list[int]<|3|> = [1, 2, 3]

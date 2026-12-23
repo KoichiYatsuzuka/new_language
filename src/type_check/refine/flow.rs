@@ -34,11 +34,11 @@ pub(crate) enum ProblemKind {
     Fails { what: String, got: String },
     /// 条件が成り立つと示せない（「不明」）。
     Unproven { what: String, got: String },
-    /// 値の引数が決まらない。
+    /// 値テンプレートが決まらない。
     Undetermined { value: String, func: String, hint: String },
     /// 長さを固定したリストの長さを変える操作。
     Resize { place: String, op: String },
-    /// 前提条件・値の引数に書けない式。
+    /// 前提条件・値テンプレートに書けない式。
     BadExpr { what: String, why: String },
     /// `<| |>` を書けない場所・合わない個数。
     BadPlace { ty: String, why: String },
@@ -76,7 +76,7 @@ pub(super) enum Frame {
 pub(super) struct Env {
     /// 仮引数と `self`
     pub(super) names: HashMap<Rc<str>, ValueId>,
-    /// 値の引数
+    /// 値テンプレート
     pub(super) values: HashMap<String, Poly>,
     pub(super) module: Rc<str>,
 }
@@ -98,7 +98,7 @@ pub(super) struct Flow<'a> {
     /// 試し歩きに使ってよい残りの文の数（尽きたら、ループの条件を探さない）
     pub(super) fuel: u32,
     pub(super) module: Rc<str>,
-    /// 今の関数（とその外側の関数・クラス）の値の引数。関数の中に書いた `<| |>` から見える
+    /// 今の関数（とその外側の関数・クラス）の値テンプレート。関数の中に書いた `<| |>` から見える
     pub(super) values: HashMap<String, Poly>,
     /// 今歩いているメソッドのクラス（`Self(..)`）
     pub(super) self_class: Option<Rc<ClassInfo>>,
@@ -181,7 +181,7 @@ impl<'a> Flow<'a> {
     }
 
     // ── 宣言の式 ──────────────────────────────────────────────────────────────
-    // 型の `<|N + 1|>` と前提条件 `{..}` は、値の引数・仮引数・定数だけを使う式（ほかの式は `decl.rs` が静的エラーにする）。
+    // 型の `<|N + 1|>` と前提条件 `{..}` は、値テンプレート・仮引数・定数だけを使う式（ほかの式は `decl.rs` が静的エラーにする）。
 
     // ── 値が型の形に合うか ────────────────────────────────────────────────────
 

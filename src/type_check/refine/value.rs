@@ -1,4 +1,4 @@
-// type_check/refine/value.rs — 値ごとに分かっていること（整数の式・長さ・条件・値の引数・フィールド・要素）。
+// type_check/refine/value.rs — 値ごとに分かっていること（整数の式・長さ・条件・値テンプレート・フィールド・要素）。
 //
 // 値は**変わらないもの**として番号（[`ValueId`]）で持つ。`mut` の変数の中身を書き換えると、変数は「書き換えた後の値」の新しい番号を
 // 指す。型が何かは、使っている場所の注釈（型検査の結果）から分かった時点で足す（[`Flow::typed`]）。
@@ -73,7 +73,7 @@ pub(super) struct Info {
     pub(super) len: Option<Poly>,
     pub(super) cond: Option<Cond>,
     pub(super) class: Option<Rc<ClassInfo>>,
-    /// クラスの値の引数（`q.N`）
+    /// クラスの値テンプレート（`q.N`）
     pub(super) args: BTreeMap<String, Poly>,
     /// 宣言から分かっている型の形
     pub(super) shape: Option<Rc<Shape>>,
@@ -209,7 +209,7 @@ impl Flow<'_> {
         }
     }
 
-    /// 型検査の型の形（値の引数は分からない）。何の値か決まらない型は `None`。
+    /// 型検査の型の形（値テンプレートは分からない）。何の値か決まらない型は `None`。
     fn shape_of_type(&self, t: &InferredType) -> Option<Shape> {
         let named = |name: String, args: Vec<Shape>| Some(Shape::Named { name, args, values: None, tags: Vec::new() });
         match t {
@@ -489,7 +489,7 @@ impl Flow<'_> {
         self.tables.classes.get(&*self.reg.resolve(name)).cloned()
     }
 
-    /// 値の形を、分かっている値の引数と、状態 `st` で成り立つタグから作る（要素の型・結果の型に使う）。
+    /// 値の形を、分かっている値テンプレートと、状態 `st` で成り立つタグから作る（要素の型・結果の型に使う）。
     pub(super) fn describe(&self, st: &State, v: ValueId) -> Shape {
         let info = self.info(v);
         let mut out = match (info.class.as_ref().filter(|c| !c.values.is_empty()), info.shape.as_deref()) {

@@ -130,7 +130,7 @@ check_eq([half(by_name["b"]), half(typed["a"])], [2, 3], "dict")
 let lit = [2 assume Even, 8 assume Even]
 check_eq([half(lit[1])] + [half(x) for x in lit], [4, 1, 4], "list literal")
 
-# ── 2 つのタグ・値の引数と一緒に・関数の値（結果だけがタグなら使える）
+# ── 2 つのタグ・値テンプレートと一緒に・関数の値（結果だけがタグなら使える）
 fn both_tags(let n: Intersection[int, Even, Pos]) -> int:
     return half(n) + root(n)
 

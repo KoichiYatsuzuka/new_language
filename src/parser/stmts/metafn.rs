@@ -60,7 +60,7 @@ impl Parser {
             ));
         }
 
-        // 値の引数と前提条件も持たせない（展開のときに動くだけで、照らす呼び出しが無い。値は普通の引数で渡す）
+        // 値テンプレートと前提条件も持たせない（展開のときに動くだけで、照らす呼び出しが無い。値は普通の引数で渡す）
         let what = format!("metafunction `{name}`");
         self.reject_dep_sig(&what)?;
         let params = self.parse_param_list()?;

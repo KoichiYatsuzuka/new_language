@@ -1,4 +1,4 @@
-// dep_syntax.rs — 制限付き依存型の構文（値の引数 `<|N|>`・前提条件 `{..}`・タグ・dependent_types_plan.md の D-4・D-5・D-11）の
+// dep_syntax.rs — 制限付き依存型の構文（値テンプレート `<|N|>`・前提条件 `{..}`・タグ・dependent_types_plan.md の D-4・D-5・D-11）の
 // 書き方と、消した後の名前。構文木の型は `ast/dependent.rs`。
 //
 // 型注釈の `<| |>` は型の文字列（`list[float]<|N + 1|>`）の中に、式の書き方（[`text`]）のまま入る。型検査・VM・ネイティブコンパイルが
@@ -180,7 +180,7 @@ fn strength(e: &Expr) -> u8 {
     }
 }
 
-/// 関数・クラスの宣言の値の引数 `<|N: int, M: int|>`。無ければ空。
+/// 関数・クラスの宣言の値テンプレート `<|N: int, M: int|>`。無ければ空。
 pub(crate) fn params_text(sig: &DepSig) -> String {
     values_decl(&sig.values)
 }
@@ -191,7 +191,7 @@ pub(crate) fn cond_text(sig: &DepSig) -> String {
     sig.cond.as_ref().map(|c| format!(" {{{}}}", shown(c))).unwrap_or_default()
 }
 
-/// 値の引数の宣言 `<|N: int, M: int|>`。無ければ空。
+/// 値テンプレートの宣言 `<|N: int, M: int|>`。無ければ空。
 pub(crate) fn values_decl(values: &[ValueParam]) -> String {
     match values.is_empty() {
         true => String::new(),

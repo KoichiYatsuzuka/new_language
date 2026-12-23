@@ -332,7 +332,7 @@
   },
   "Stmt": {
    "max": 506,
-   "reason": "文の一覧は 1 つの enum で、大半は各文の説明（`Op` と同じ・structure_plan.md D-3）。`tag` と値の引数で 7 行増えた"
+   "reason": "文の一覧は 1 つの enum で、大半は各文の説明（`Op` と同じ・structure_plan.md D-3）。`tag` と値テンプレートで 7 行増えた"
   },
   "TypeChecker": {
    "max": 12758,

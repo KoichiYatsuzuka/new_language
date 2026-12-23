@@ -22,7 +22,7 @@ Arrow の**使い方**（文法と規則）。処理系が**どう動くか**は
 | [11_events.md](11_events.md) | Signal[T]・on/once/off 購読・emit/emit_async・EventLoop・外部イベント |
 | [12_builtins.md](12_builtins.md) | 組み込み関数（`print` / `open` の形・Python 互換の組み込み・未対応の組み込み） |
 | [13_metafunctions.md](13_metafunctions.md) | メタ関数（コンパイル時の展開）: `exprconst fn` / `exprconst !fn`・`code:` / `Code`・`quote`・スプライス `<! !>`・メタ情報 `^`・`!装飾子`・`gensym` / `compile_error`・展開時の具体化 |
-| [14_dependent_types.md](14_dependent_types.md) | 制限付き依存型: 値の引数 `<\|N\|>`（リストの長さ・クラスの整数）・前提条件 `{ }`・タグ `tag` / `assume`・照らし合わせの規則・書けない場所・書き方の例・エラーの直し方・構文のまとめ |
+| [14_dependent_types.md](14_dependent_types.md) | 制限付き依存型: 値テンプレート `<\|N\|>`（リストの長さ・クラスの整数）・前提条件 `{ }`・タグ `tag` / `assume`・照らし合わせの規則・書けない場所・書き方の例・エラーの直し方・構文のまとめ |
 
 ---
 

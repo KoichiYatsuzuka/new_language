@@ -1,4 +1,4 @@
-# templates.ar — 値の引数と型引数（テンプレート）を一緒に使う
+# templates.ar — 値テンプレートと型引数（型のテンプレート）を一緒に使う
 from ...lib.check import check_eq
 
 class Mat[T]<|R: int, C: int|>:

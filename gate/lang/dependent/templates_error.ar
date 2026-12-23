@@ -1,4 +1,4 @@
-# templates_error.ar — 値の引数を持つテンプレートの禁止の形
+# templates_error.ar — 値テンプレートと型引数の両方を持つクラス・関数の禁止の形
 class Mat[T]<|R: int, C: int|>:
     let data: list[T]<|R * C|>
 

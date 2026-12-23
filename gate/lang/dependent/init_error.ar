@@ -1,4 +1,4 @@
-# init_error.ar — 値の引数を持つクラスの、作り方と型のテストの禁止の形
+# init_error.ar — 値テンプレートを持つクラスの、作り方と型のテストの禁止の形
 class M<|R: int, C: int|>:
     let data: list[float]<|R * C|>
 

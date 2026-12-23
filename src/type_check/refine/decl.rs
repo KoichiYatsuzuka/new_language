@@ -1,4 +1,4 @@
-// type_check/refine/decl.rs — 宣言に書いた条件・値の引数が、検査できる形か（dependent_types_plan.md の 3-3・3-4）。
+// type_check/refine/decl.rs — 宣言に書いた条件・値テンプレートが、検査できる形か（dependent_types_plan.md の 3-3・3-4）。
 //
 // 検査できない形（自作の述語の呼び出し・`float` の比較 …）を黙って「不明」にすると、呼び出しのたびに直しようのないエラーが出る。
 // 宣言の所で 1 度だけ、何が書けないかを言う。
@@ -16,7 +16,7 @@ use crate::ast::{BinOp, Expr, FieldKind, Stmt, UnaryOp};
 use crate::dep_syntax::shown;
 use crate::token::Span;
 
-/// 条件・値の引数の式の、書けない部分。
+/// 条件・値テンプレートの式の、書けない部分。
 struct Bad {
     what: String,
     why: String,
@@ -37,7 +37,7 @@ pub(super) struct Place<'x> {
 
 const NOT_INT: &str = "it is not an `int` whose value is fixed here (an `int` parameter, a value parameter or an `int` constant)";
 
-/// 値の引数・前提条件を持てる特殊メソッド。ほかの特殊メソッドは、書いた呼び出しが無い所（`sorted` の中の `__lt__` …）から呼ばれる。
+/// 値テンプレート・前提条件を持てる特殊メソッド。ほかの特殊メソッドは、書いた呼び出しが無い所（`sorted` の中の `__lt__` …）から呼ばれる。
 const REFINABLE_DUNDERS: &[&str] = &[
     "__init__", "__call__", "__getitem__", "__setitem__", "__add__", "__sub__", "__mul__", "__truediv__", "__floordiv__", "__mod__",
     "__pow__", "__and__", "__or__", "__xor__", "__lshift__", "__rshift__",
@@ -84,7 +84,7 @@ impl Flow<'_> {
         }
     }
 
-    /// 値の引数の式 `e` を確かめる。
+    /// 値テンプレートの式 `e` を確かめる。
     pub(super) fn check_value_decl(&mut self, e: &Expr, p: &Place) {
         if self.quiet > 0 {
             return;
@@ -179,7 +179,7 @@ impl Flow<'_> {
         Err(bad(e, format!("`{root}` is a `mut` parameter, so the value may change while the type stays")))
     }
 
-    /// `mut` の値の、変わらないフィールド（値の引数・`let` / `const`）か。
+    /// `mut` の値の、変わらないフィールド（値テンプレート・`let` / `const`）か。
     fn fixed_field(&self, e: &Expr, p: &Place) -> bool {
         let Expr::Attr { object, attr, .. } = e else { return false };
         let Expr::Ident { name, .. } = object.as_ref() else { return false };
@@ -314,7 +314,7 @@ impl Flow<'_> {
         if !info.refined() {
             return;
         }
-        // 値の引数を持つクラスには、自動の `__init__` も並ぶ（呼び出しのほうで、どれが呼ばれるか決まらなければ静的エラー）
+        // 値テンプレートを持つクラスには、自動の `__init__` も並ぶ（呼び出しのほうで、どれが呼ばれるか決まらなければ静的エラー）
         if overloads > 1 && info.name != "__init__" && info.pinned() {
             self.lost(&info.shown, "cannot be overloaded (which overload runs is decided without looking at them)", at);
         }
@@ -336,7 +336,7 @@ impl Flow<'_> {
         }
     }
 
-    /// 利用者が書いた `__init__`（本体 `body`）は、クラスの値の引数を 1 度ずつ、本体の一番外側で代入する。
+    /// 利用者が書いた `__init__`（本体 `body`）は、クラスの値テンプレートを 1 度ずつ、本体の一番外側で代入する。
     pub(super) fn check_value_inits(&mut self, c: &ClassInfo, info: &FnInfo, body: &[Stmt], at: Option<&Span>) {
         if info.name != "__init__" || info.generated {
             return;

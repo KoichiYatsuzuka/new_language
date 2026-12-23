@@ -2,7 +2,7 @@
 
 use super::{BinOp, CallArg, Expr, Param, Stmt, UnaryOp};
 
-/// 合成した `__init__` が、仮引数をそのまま格納した後に計算して格納するフィールド: クラスの値の引数 `N`（`self.N = len(xs)`・
+/// 合成した `__init__` が、仮引数をそのまま格納した後に計算して格納するフィールド: クラスの値テンプレート `N`（`self.N = len(xs)`・
 /// dependent_types_plan.md の D-7）。中で読むのは、格納し終えたフィールドだけ。
 #[derive(Debug)]
 pub enum InitExpr<'p> {
@@ -26,7 +26,7 @@ pub type SynthesizedInit<'p> = (Vec<&'p str>, Vec<(&'p str, InitExpr<'p>)>);
 /// ⚠ 合成したものに限る（native_object_access_plan.md U-4 案 1）: 利用者が書いた同じ形の `__init__` は今までどおり呼ぶ
 ///   （トレースバック・デバッガに出る）。目印は文の位置: 合成した文はすべて `Span::unknown()`（行 0）で、パーサが読んだ文は
 ///   必ず位置を持つ。トレイトのフィールドへの格納（`self::T.f = f`）を含むものは `None`。
-/// 仮引数の格納に続けて、値の引数を計算して格納する文（`self.N = len(xs)`）があってもよい。計算の形が [`InitExpr`] に無ければ `None`。
+/// 仮引数の格納に続けて、値テンプレートを計算して格納する文（`self.N = len(xs)`）があってもよい。計算の形が [`InitExpr`] に無ければ `None`。
 pub fn synthesized_init<'p>(params: &'p [Param], body: &'p [Stmt]) -> Option<SynthesizedInit<'p>> {
     if !params.first().is_some_and(|p| p.name == "self") {
         return None;

@@ -1,6 +1,6 @@
-# metafn.ar — メタ関数と値の引数・前提条件（dependent_types_plan.md 2 節の後半）
+# metafn.ar — メタ関数と値テンプレート・前提条件（dependent_types_plan.md 2 節の後半）
 #
-# `^` の `.type` は値の引数を含まない。`code:` の中には `<| |>` をそのまま書け、中へ値を差し込める。
+# `^` の `.type` は値テンプレートを含まない。`code:` の中には `<| |>` をそのまま書け、中へ値を差し込める。
 # 禁止の形: metafn_error.ar / metafn_value_error.ar / metafn_condition_error.ar
 from ...lib.check import check_eq
 

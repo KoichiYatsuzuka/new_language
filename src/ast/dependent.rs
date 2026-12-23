@@ -8,13 +8,13 @@ use crate::token::Span;
 /// 関数・クラスの宣言に書いた依存型の部分。
 #[derive(Debug, Clone, Default)]
 pub struct DepSig {
-    /// 値の引数の宣言 `<|N: int, M: int|>`（型は `int` だけ）
+    /// 値テンプレートの宣言 `<|N: int, M: int|>`（型は `int` だけ）
     pub values: Vec<ValueParam>,
     /// 前提条件 `{0 <= i and i < N}`（関数だけ）
     pub cond: Option<Expr>,
 }
 
-/// 値の引数の宣言 1 つ。
+/// 値テンプレートの宣言 1 つ。
 #[derive(Debug, Clone)]
 pub struct ValueParam {
     pub name: String,
@@ -24,7 +24,7 @@ pub struct ValueParam {
 /// 依存型の式。
 #[derive(Debug, Clone)]
 pub enum DepExpr {
-    /// 呼び先に付けた値の引数 `dot<|3|>` / `Mat<|2, 3|>`（必ず [`Expr::Call`] の `func` に入る）
+    /// 呼び先に付けた値テンプレート `dot<|3|>` / `Mat<|2, 3|>`（必ず [`Expr::Call`] の `func` に入る）
     ValueArgs { base: Expr, values: Vec<Expr> },
     /// `x assume Sorted`
     Assume { value: Expr, tag: String, span: Span },

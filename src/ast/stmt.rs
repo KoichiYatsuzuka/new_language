@@ -221,7 +221,7 @@ pub enum Stmt {
         access: Accessibility,
         /// 元のソースの範囲（タスク 4-7）。合成された宣言は `None`。
         src: Option<SrcRange>,
-        /// 値の引数 `<|N: int|>` と前提条件 `{..}`（依存型）。型検査の前に消えて `None` になる
+        /// 値テンプレート `<|N: int|>` と前提条件 `{..}`（依存型）。型検査の前に消えて `None` になる
         dep: Option<Box<super::DepSig>>,
     },
     /// ジェネレータ関数定義: `gen name[T: Trait](params) -> YieldType:`。
@@ -267,7 +267,7 @@ pub enum Stmt {
         body: Vec<Stmt>,
         /// 元のソースの範囲（タスク 4-7）。合成された宣言は `None`。
         src: Option<SrcRange>,
-        /// 値の引数 `<|N: int|>`（依存型）。型検査の前に消えて `None` になる
+        /// 値テンプレート `<|N: int|>`（依存型）。型検査の前に消えて `None` になる
         dep: Option<Box<super::DepSig>>,
     },
     /// `trait` トレイト定義。

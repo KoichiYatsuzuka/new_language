@@ -1,4 +1,4 @@
-# elements_error.ar — `list` / `dict` の要素の値の引数は、要素を足す・替える所でも照らす（dependent_types_plan.md の D-6）
+# elements_error.ar — `list` / `dict` の要素の値テンプレートは、要素を足す・替える所でも照らす（dependent_types_plan.md の D-6）
 class C<|N: int|>:
     let xs: list[int]<|N|>
 
@@ -14,7 +14,7 @@ fn grow(mut cs: list[C]) -> None:
 fn same(mut cs: list[C]) -> list[C]:
     return cs
 
-# ── 注釈の無い `mut` には、別の値の引数のものも入る（入れた後は、要素の値の引数は分からない）
+# ── 注釈の無い `mut` には、値テンプレートの違うものも入る（入れた後は、要素の値テンプレートは分からない）
 fn appended(let i: int) -> int:
     mut cs = [make(k) for k in range(3)]
     need3(cs[i])                                           # OK

@@ -1,4 +1,4 @@
-// type_check/refine/calls/solve.rs — 値の引数を引数から決める。
+// type_check/refine/calls/solve.rs — 値テンプレートを引数から決める。
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -15,7 +15,7 @@ use crate::ast::{BinOp, Expr};
 use crate::token::Span;
 
 impl<'a> Flow<'a> {
-    /// 値の引数 `w.names` を、明示した値 `explicit` と、仮引数の型 `given`・前提条件の等式から決めて `env` に入れる。
+    /// 値テンプレート `w.names` を、明示した値 `explicit` と、仮引数の型 `given`・前提条件の等式から決めて `env` に入れる。
     /// 決まらなければ報告して `false`。
     pub(super) fn solve(&mut self, w: &Wanted, explicit: &[Poly], given: &[(Rc<Ty>, ValueId)], env: &mut Env, at: Option<&Span>) -> bool {
         let names = w.names;
@@ -52,7 +52,7 @@ impl<'a> Flow<'a> {
                     again = true;
                 }
             }
-            // `{n == N}`: 前提条件が値の引数を決める
+            // `{n == N}`: 前提条件が値テンプレートを決める
             for c in w.conds {
                 let Expr::BinOp { op: BinOp::Eq, left, right, .. } = c else { continue };
                 for (e, other) in [(left, right), (right, left)] {
@@ -98,7 +98,7 @@ impl<'a> Flow<'a> {
         Some((open[&a].clone(), x))
     }
 
-    /// 仮引数の型の値の引数と、実引数で分かっている値の組。
+    /// 仮引数の型に書いた値テンプレートと、実引数で分かっている値の組。
     fn pairs(&mut self, t: &Ty, v: ValueId, module: &str, out: &mut Vec<(Expr, Poly)>) {
         match t {
             Ty::Plain(_) => {}
@@ -148,7 +148,7 @@ impl<'a> Flow<'a> {
         }
         let [f] = fit[..] else {
             if inits.is_empty() {
-                // フィールドの無いクラス: 値の引数は書いてあるものだけ
+                // フィールドの無いクラス: 値テンプレートは書いてあるものだけ
                 let mut env = Env::default();
                 let wanted = Wanted { names: &c.values, hidden: &c.values, conds: &[], func: &c.name };
                 if self.solve(&wanted, explicit, &[], &mut env, at) {

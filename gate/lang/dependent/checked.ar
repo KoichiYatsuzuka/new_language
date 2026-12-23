@@ -10,7 +10,7 @@ fn error_of(let f: function[]->None) -> str:
         return str(e)
     return "no error"
 
-# ── 前提条件と、値の引数を決める仮引数
+# ── 前提条件と、値テンプレートを決める仮引数
 !checked
 fn mean<|N: int|>(let xs: list[float]<|N|>) {N > 0} -> float:
     return sum(xs) / float(N)
@@ -37,7 +37,7 @@ fn other_length() -> None:
 check_eq(total(numbers(3), numbers(3)), 3.0, "the result keeps its length")
 check_eq(error_of(other_length), "`add` requires `len(b) == N`", "other lengths")
 
-# ── 引数から決まらない値の引数は、呼ぶ所に書く。既定値も同じ
+# ── 引数から決まらない値テンプレートは、呼ぶ所に書く。既定値も同じ
 !checked
 fn filled<|N: int|>(let v: float = 1.5) {N >= 0} -> list[float]<|N|>:
     return [v for i in range(N)]
@@ -49,7 +49,7 @@ check_eq(filled_checked<|2|>(), [1.5, 1.5], "a value argument and a default")
 check_eq(filled_checked<|1|>(v = 2.0), [2.0], "a keyword")
 check_eq(error_of(negative), "`filled` requires `N >= 0`", "negative")
 
-# ── 前提条件が決める値の引数・式の長さ・`mut`
+# ── 前提条件が決める値テンプレート・式の長さ・`mut`
 !checked
 fn grid<|N: int|>(let n: int, let cells: list[int]<|N * N|>) {n == N and n > 1} -> int:
     return cells[N * N - 1]
@@ -153,7 +153,7 @@ check_eq(error_of(other_ring), "`Ring.plus` requires `o.N == N`", "other_ring")
 check_eq(error_of(no_first), "`Ring.first` requires `K > 0`", "no_first")
 check_eq(error_of(below), "`Ring.of` requires `n >= 0`", "below")
 
-# ── 型引数・クラスの値の引数・タプルの中
+# ── 型引数・クラスの値テンプレート・タプルの中
 !checked
 fn last[T]<|N: int|>(let xs: list[T]<|N|>) {N > 0} -> T:
     return xs[N - 1]

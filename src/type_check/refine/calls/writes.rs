@@ -36,7 +36,7 @@ impl<'a> Flow<'a> {
         }
     }
 
-    /// 仮引数の宣言した型の形。値の引数の値は、ここでは分からない（書いてあるかどうかだけを見る）。
+    /// 仮引数の宣言した型の形。値テンプレートの値は、ここでは分からない（書いてあるかどうかだけを見る）。
     fn param_shape(&mut self, f: &FnInfo, i: usize) -> Option<Shape> {
         let t = f.params[i].ty.clone().filter(|t| t.refined())?;
         Some(self.shape_of(&t, &Env { module: Rc::clone(&f.module), ..Env::default() }))

@@ -81,7 +81,7 @@ impl At {
             Expr::Subscript { object, index, .. } => {
                 Expr::Subscript { object: Box::new(self.copy(object)), index: Box::new(self.copy(index)), node_id: id() }
             }
-            // 値の引数・前提条件の式は上の形だけ（`decl.rs`）
+            // 値テンプレート・前提条件の式は上の形だけ（`decl.rs`）
             e => e.clone(),
         }
     }
@@ -150,7 +150,7 @@ pub(super) fn solve_for(at: &At, name: &str, e: &Expr, target: Expr) -> Option<E
     }
 }
 
-/// `e` の中に名前 `name` が出てくるか（値の引数・前提条件の式だけ）。
+/// `e` の中に名前 `name` が出てくるか（値テンプレート・前提条件の式だけ）。
 pub(super) fn mentions(e: &Expr, name: &str) -> bool {
     let mut hit = matches!(e, Expr::Ident { name: n, .. } if n == name);
     crate::expr_walk::each_subpart(e, &mut |p| {

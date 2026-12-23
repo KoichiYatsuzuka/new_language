@@ -1,4 +1,4 @@
-// interpreter/value/init_calc.rs — 合成した `__init__` が引数の後に計算して格納するフィールド（クラスの値の引数）の計算。
+// interpreter/value/init_calc.rs — 合成した `__init__` が引数の後に計算して格納するフィールド（クラスの値テンプレート）の計算。
 
 use super::{SlotDesc, SlotKind};
 use crate::ast::InitExpr;

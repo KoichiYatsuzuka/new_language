@@ -102,7 +102,7 @@ impl Parser {
         if !template_params.is_empty() {
             self.known_templates.insert(name.clone());
         }
-        // 値の引数の宣言 `<|N: int|>`（依存型）は基底の前
+        // 値テンプレートの宣言 `<|N: int|>`（依存型）は基底の前
         let values = self.parse_value_params()?;
         // 基底トレイトリストとそれぞれの型引数を収集する
         // bases_with_args: (トレイト名, 具体型引数リスト)

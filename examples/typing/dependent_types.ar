@@ -1,4 +1,4 @@
-# dependent_types.ar — 値の引数 `<|N|>` と前提条件 `{ }`（docs/grammar/14_dependent_types.md）
+# dependent_types.ar — 値テンプレート `<|N|>` と前提条件 `{ }`（docs/grammar/14_dependent_types.md）
 #
 # 長さや形を型に書き、実行の前に照らし合わせる。合わない例は dependent_types_error.ar
 
@@ -52,7 +52,7 @@ fn report(let xs: list[float]) -> str:
 
 print(report([1.0, 3.0]), report([]))                   # 2.0 `average` requires `N > 0`
 
-# クラスの値の引数。2 つのリストの長さが同じことを、クラスが保つ
+# クラスの値テンプレート。2 つのリストの長さが同じことを、クラスが保つ
 class Particles<|N: int|>:
     mut x: list[float]<|N|>
     mut v: list[float]<|N|>

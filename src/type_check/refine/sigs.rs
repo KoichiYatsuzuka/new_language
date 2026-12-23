@@ -37,7 +37,7 @@ pub(crate) struct FnInfo {
     pub(crate) shown: String,
     pub(crate) name: String,
     pub(crate) params: Vec<ParamInfo>,
-    /// 値の引数（`<|N: int|>`）
+    /// 値テンプレート（`<|N: int|>`）
     pub(crate) values: Vec<String>,
     /// 前提条件（`{..}`）
     pub(crate) conds: Vec<Expr>,
@@ -73,7 +73,7 @@ pub(crate) struct TagInfo {
 }
 
 impl FnInfo {
-    /// 呼び出しで照らすもの・結果に付けるものを持つか（値の引数・前提条件・型の `<| |>` とタグ）。
+    /// 呼び出しで照らすもの・結果に付けるものを持つか（値テンプレート・前提条件・型の `<| |>` とタグ）。
     pub(crate) fn refined(&self) -> bool {
         !self.values.is_empty()
             || !self.conds.is_empty()
@@ -81,7 +81,7 @@ impl FnInfo {
             || self.params.iter().any(|p| p.ty.as_deref().is_some_and(Ty::refined))
     }
 
-    /// 呼ぶ側が示すもの（前提条件・値の引数・仮引数の型の `<| |>` とタグ）を持つか。結果の型だけのものは含まない。
+    /// 呼ぶ側が示すもの（前提条件・値テンプレート・仮引数の型の `<| |>` とタグ）を持つか。結果の型だけのものは含まない。
     pub(crate) fn demanding(&self) -> bool {
         !self.values.is_empty() || !self.conds.is_empty() || self.params.iter().any(|p| p.ty.as_deref().is_some_and(Ty::refined))
     }
@@ -106,7 +106,7 @@ pub(crate) struct FieldInfo {
 pub(crate) struct ClassInfo {
     /// 修飾名
     pub(crate) name: Rc<str>,
-    /// 値の引数
+    /// 値テンプレート
     pub(crate) values: Vec<String>,
     pub(crate) fields: HashMap<String, FieldInfo>,
     pub(crate) methods: HashMap<String, Vec<Rc<FnInfo>>>,
@@ -116,7 +116,7 @@ pub(crate) struct ClassInfo {
 }
 
 impl ClassInfo {
-    /// 値の引数のうち、長さがちょうどその値のリストのフィールド（`let xs: list[int]<|N|>`）があるもの。どのインスタンスでも 0 以上。
+    /// 値テンプレートのうち、長さがちょうどその値のリストのフィールド（`let xs: list[int]<|N|>`）があるもの。どのインスタンスでも 0 以上。
     pub(super) fn sizes(&self) -> impl Iterator<Item = &String> {
         let is_size = |n: &str| {
             self.fields.values().any(|f| {
@@ -135,13 +135,13 @@ impl ClassInfo {
         !self.values.is_empty() || self.methods.get("__init__").is_some_and(|fs| fs.iter().any(|f| f.demanding()))
     }
 
-    /// 値の引数・前提条件・型の `<| |>` とタグを、どこかに書いたか。
+    /// 値テンプレート・前提条件・型の `<| |>` とタグを、どこかに書いたか。
     pub(super) fn refined(&self) -> bool {
         !self.values.is_empty() || self.methods.values().flatten().any(|f| f.refined()) || self.fields.values().any(|f| f.ty.refined())
     }
 }
 
-/// コンストラクタの、値の引数の決め方。
+/// コンストラクタの、値テンプレートの決め方。
 pub(super) struct Constructor {
     /// 引数から計算するもの（自動の `__init__`）
     pub(super) defs: Vec<(String, Expr)>,
@@ -183,7 +183,7 @@ pub(super) struct Checks {
 /// 値から届く、書き換えられるものの種類（`list` / `dict` / `set` / クラスの名前）。
 pub(crate) type Parts = std::collections::BTreeSet<String>;
 
-/// 値の引数の名前。
+/// 値テンプレートの名前。
 fn value_names(dep: &Option<Box<DepSig>>) -> Vec<String> {
     dep.iter().flat_map(|d| &d.values).map(|v| v.name.clone()).collect()
 }
@@ -276,7 +276,7 @@ impl Tables {
         t
     }
 
-    /// 利用者が `__init__` を書いたクラスの自動の `__init__` は、値の引数を引数から計算できるときだけ残す（計算できないと、呼ぶ側が
+    /// 利用者が `__init__` を書いたクラスの自動の `__init__` は、値テンプレートを引数から計算できるときだけ残す（計算できないと、呼ぶ側が
     /// 値を渡す隠れた引数が要り、書いた `__init__` と見分けられない）。
     fn drop_unusable_inits(&mut self) {
         let at = At(crate::token::Span::unknown());
@@ -376,7 +376,7 @@ impl Tables {
         self.tys.borrow_mut().put(key, t)
     }
 
-    /// 照らすもの（値の引数・タグ）を持つ型注釈なら、その構造。
+    /// 照らすもの（値テンプレート・タグ）を持つ型注釈なら、その構造。
     pub(crate) fn refined_ty(&self, module: &str, ann: &str) -> Option<Rc<Ty>> {
         (ann.contains("<|") || !self.tags.is_empty()).then(|| self.ty(module, ann)).filter(|t| t.refined())
     }
@@ -508,7 +508,7 @@ impl Tables {
         })
     }
 
-    // ── 値の引数を実行時に求める式 ──────────────────────────────────────────────
+    // ── 値テンプレートを実行時に求める式 ────────────────────────────────────────
 
     /// 仮引数の型が求めること。
     pub(super) fn runtime_checks(&self, f: &FnInfo, at: &At) -> Checks {
@@ -559,10 +559,10 @@ impl Tables {
         }
     }
 
-    /// 値の引数 `names` のうち、引数から計算できるものと、その式。後のものは前のものを使ってよい。
+    /// 値テンプレート `names` のうち、引数から計算できるものと、その式。後のものは前のものを使ってよい。
     pub(super) fn definitions(&self, f: &FnInfo, names: &[String], at: &At) -> Vec<(String, Expr)> {
         let mut pairs = self.runtime_checks(f, at).values;
-        // `{n == N}`: 前提条件が値の引数を決める
+        // `{n == N}`: 前提条件が値テンプレートを決める
         for c in &f.conds {
             if let Expr::BinOp { op: BinOp::Eq, left, right, .. } = c {
                 pairs.push((at.copy(left), (**right).clone()));
@@ -585,7 +585,7 @@ impl Tables {
         }
     }
 
-    /// クラス `c` のコンストラクタが、値の引数をどう決めるか。
+    /// クラス `c` のコンストラクタが、値テンプレートをどう決めるか。
     pub(super) fn constructor(&self, c: &ClassInfo, at: &At) -> Constructor {
         let inits = c.methods.get("__init__").map_or(&[][..], |fs| &fs[..]);
         match inits.iter().find(|f| f.generated) {
@@ -599,7 +599,7 @@ impl Tables {
         }
     }
 
-    /// 関数 `f` の値の引数のうち、引数から計算できないもの（最上位の関数は、呼ぶ側から隠れた引数で受け取る）。
+    /// 関数 `f` の値テンプレートのうち、引数から計算できないもの（最上位の関数は、呼ぶ側から隠れた引数で受け取る）。
     pub(super) fn hidden_values(&self, f: &FnInfo) -> Vec<String> {
         let defs = self.definitions(f, &f.values, &At(crate::token::Span::unknown()));
         f.values.iter().filter(|n| !defs.iter().any(|(m, _)| m == *n)).cloned().collect()

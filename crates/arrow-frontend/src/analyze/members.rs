@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 use crate::ast::{Expr, Param, Stmt};
 use crate::parser::editor_index::DefLoc;
 
-/// 値の引数の宣言（`<|N: int|>`）と前提条件（` {i < N}`）。hover の 1 行目に入れる。
+/// 値テンプレートの宣言（`<|N: int|>`）と前提条件（` {i < N}`）。hover の 1 行目に入れる。
 fn dep_json(dep: Option<&crate::ast::DepSig>) -> Value {
     match dep {
         Some(d) => json!([crate::dep_syntax::params_text(d), crate::dep_syntax::cond_text(d)]),
@@ -50,7 +50,7 @@ pub(super) fn collect_members(stmts: &[Stmt], out: &mut Map<String, Value>) {
         match stmt {
             Stmt::ClassDef { name, body, bases, dep, .. } => {
                 let mut members = members_of_body(body, bases);
-                // 値の引数は、インスタンスが持つ `let` の値（`p.N`）
+                // 値テンプレートは、インスタンスが持つ `let` の値（`p.N`）
                 if let (Some(items), Some(d)) = (members["members"].as_array_mut(), dep) {
                     items.extend(d.values.iter().map(|v| {
                         json!({

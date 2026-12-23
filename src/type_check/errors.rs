@@ -36,7 +36,7 @@ pub enum TypeErrorKind {
     Definition(DefinitionError),
     /// 値への操作: 演算・比較・添字・反復・キャスト・Python への受け渡し。
     Operation(OperationError),
-    /// 依存型: 前提条件 `{..}`・値の引数 `<|N|>`。
+    /// 依存型: 前提条件 `{..}`・値テンプレート `<|N|>`。
     Dependent(DependentError),
     /// 戻り値の型（`None` を許さない）を宣言した関数の本体が、`return` に届かずに終わりうる（open_bugs.md #35・mypy の
     /// `Missing return statement`）。終わりに届くと `None` を返し、宣言した型と食い違う。

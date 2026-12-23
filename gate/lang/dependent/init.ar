@@ -1,4 +1,4 @@
-# init.ar — 値の引数を持つクラスの `__init__`（dependent_types_plan.md の D-5）
+# init.ar — 値テンプレートを持つクラスの `__init__`（dependent_types_plan.md の D-5）
 #
 # 書かなければフィールドから自動で作る。書くなら、本体の最上位で `self.N = 式` を 1 回だけ代入し、`N` はその式から決まる。
 from ...lib.check import check_eq
@@ -60,7 +60,7 @@ fn size_or_zero(let v: Union[Vec, int]) -> int:
 check_eq((last_of(a, 3), last_of(b, 3), last_of(1, 3)), (0.5, -1.0, -1.0), "is with a variable")
 check_eq((size_or_zero(a), size_or_zero(b), size_or_zero(1)), (3, 0, 0), "is not")
 
-# ── リストの長さになっている値の引数は 0 以上（メソッドと、そのクラスの仮引数で）
+# ── リストの長さになっている値テンプレートは 0 以上（メソッドと、そのクラスの仮引数で）
 class Row<|N: int|>:
     mut xs: list[int]<|N|>
 

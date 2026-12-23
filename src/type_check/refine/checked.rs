@@ -16,7 +16,7 @@ use crate::token::Span;
 
 /// 呼ぶ側が示すこと 1 つ。
 pub(crate) struct Condition {
-    /// 実行時に確かめる式。値の引数 `N` は、引数から求める式（`len(xs)`）に直してある
+    /// 実行時に確かめる式。値テンプレート `N` は、引数から求める式（`len(xs)`）に直してある
     pub(crate) code: Expr,
     /// 書いたままの形（`N > 0`・`len(b) == N`）
     pub(crate) text: String,
@@ -50,10 +50,10 @@ pub(crate) fn checked_fn(scene: Scene, def: &Stmt) -> Result<Stmt, String> {
 struct Reader {
     tables: Tables,
     f: FnInfo,
-    /// クラスの値の引数。メソッドの中では `self.N` と読む
+    /// クラスの値テンプレート。メソッドの中では `self.N` と読む
     class_values: Vec<String>,
     at: At,
-    /// 引数から求められる値の引数と、その式。前のものは後のものの中に現れない
+    /// 引数から求められる値テンプレートと、その式。前のものは後のものの中に現れない
     defs: Vec<(String, Expr)>,
 }
 
@@ -88,14 +88,14 @@ impl Reader {
         Ok(Reader { tables, f, class_values, at, defs })
     }
 
-    /// 値の引数の名前を、引数から求める式に直した写し。
+    /// 値テンプレートの名前を、引数から求める式に直した写し。
     fn resolved(&self, e: &Expr) -> Expr {
         let mut e = replaced(&self.at, e, &self.defs);
         replace_names(&mut e, &|n| self.class_values.iter().any(|v| v == n).then(|| self.at.attr(self.at.ident("self"), n)));
         e
     }
 
-    /// `have == want` が、値の引数を決めているだけか（いつも成り立つ）。
+    /// `have == want` が、値テンプレートを決めているだけか（いつも成り立つ）。
     fn defines(&self, have: &Expr, want: &Expr) -> bool {
         self.f.values.iter().any(|n| {
             let solved = solve_for(&self.at, n, want, self.at.copy(have)).map(|e| shown(&self.resolved(&e)));
@@ -121,7 +121,7 @@ impl Reader {
         }
         for c in &f.conds {
             let code = self.resolved(c);
-            // `{n == N}` が値の引数を決めているとき
+            // `{n == N}` が値テンプレートを決めているとき
             if !matches!(&code, Expr::BinOp { op: BinOp::Eq, left, right, .. } if shown(left) == shown(right)) {
                 out.push(requires(code, shown(c)));
             }
@@ -168,7 +168,7 @@ impl Reader {
         }
 
         let kept = self.kept();
-        // 宣言に残す値の引数: 型を残した仮引数が決めるものと、呼ぶ側が書くもの（`zeros<|3|>()`）
+        // 宣言に残す値テンプレート: 型を残した仮引数が決めるものと、呼ぶ側が書くもの（`zeros<|3|>()`）
         let declared = |n: &str| self.deciding(n).is_none_or(|p| kept.contains(p));
         let values: Vec<ValueParam> = f.values.iter().filter(|n| declared(n)).map(|n| ValueParam { name: n.clone(), span: at.0.clone() }).collect();
         let plain = |t: &String| self.tables.core_ann("", t).into_owned();
@@ -176,7 +176,7 @@ impl Reader {
             .iter()
             .map(|p| Param { type_ann: p.type_ann.as_ref().map(|t| if kept.contains(&p.name) { self.tables.ty("", t).without_tags() } else { plain(t) }), ..p.clone() })
             .collect();
-        // 結果の型は、残した値の引数で書けるときだけそのまま。タグはいつも残せる
+        // 結果の型は、残した値テンプレートで書けるときだけそのまま。タグはいつも残せる
         let return_type = return_type.as_ref().map(|t| {
             let mut lost = false;
             self.tables.ty("", t).each_value(&mut |e| lost |= f.values.iter().any(|n| !declared(n) && mentions(e, n)));
@@ -224,7 +224,7 @@ impl Reader {
         })
     }
 
-    /// 値の引数 `n` を決める仮引数。`None`: 引数からは決まらない。空文字列: 前提条件（`{n == N}`）が決める。
+    /// 値テンプレート `n` を決める仮引数。`None`: 引数からは決まらない。空文字列: 前提条件（`{n == N}`）が決める。
     fn deciding(&self, n: &str) -> Option<&str> {
         let (_, e) = self.defs.iter().find(|(m, _)| m == n)?;
         let by_type = |name: &str, t: &Ty| {
@@ -237,7 +237,7 @@ impl Reader {
         Some(p.map_or("", |p| &*p.name))
     }
 
-    /// 型を書いたまま残せる仮引数: 型の中の `<| |>` が、残す値の引数を決めるだけのもの（呼ぶ側に示すことが無い）。
+    /// 型を書いたまま残せる仮引数: 型の中の `<| |>` が、残す値テンプレートを決めるだけのもの（呼ぶ側に示すことが無い）。
     /// タグは外す。
     fn kept(&self) -> HashSet<String> {
         let checks = |p: &super::sigs::ParamInfo| {
@@ -250,7 +250,7 @@ impl Reader {
                 wants.insert(p.name.to_string(), c.values.into_iter().map(|(_, want)| want).collect());
             }
         }
-        // 残さない仮引数が決める値の引数を読む型は、残せない
+        // 残さない仮引数が決める値テンプレートを読む型は、残せない
         loop {
             let lost = |n: &String| self.deciding(n).is_some_and(|p| !wants.contains_key(p));
             let gone: Vec<&String> = self.f.values.iter().filter(|n| lost(n)).collect();
@@ -270,7 +270,7 @@ fn replaced(at: &At, e: &Expr, defs: &[(String, Expr)]) -> Expr {
     e
 }
 
-/// 値の引数を付けて書いてあるのに、まだ宣言されていないクラス。
+/// 値テンプレートを付けて書いてあるのに、まだ宣言されていないクラス。
 fn undeclared(tables: &Tables, t: &Ty) -> Option<String> {
     let any = |ts: &[Ty]| ts.iter().find_map(|t| undeclared(tables, t));
     match t {

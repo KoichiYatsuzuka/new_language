@@ -2,10 +2,10 @@
 
 use super::hl_q;
 
-/// 依存型のエラー: 前提条件 `{..}`・値の引数 `<|N|>`。
+/// 依存型のエラー: 前提条件 `{..}`・値テンプレート `<|N|>`。
 #[derive(Debug, Clone)]
 pub enum DependentError {
-    /// 前提条件 `{..}`・値の引数 `<|N|>` の条件が決して成り立たない（「合わない」・D-1）。
+    /// 前提条件 `{..}`・値テンプレート `<|N|>` の条件が決して成り立たない（「合わない」・D-1）。
     /// `what` は求めたこと、`got` はここで分かっていること。
     ConditionFalse {
         what: String,
@@ -16,7 +16,7 @@ pub enum DependentError {
         what: String,
         got: String,
     },
-    /// 値の引数が引数から決まらない（`Quantity(3.0)` の `L`・D-7）。
+    /// 値テンプレートが引数から決まらない（`Quantity(3.0)` の `L`・D-7）。
     ValueArgUndetermined {
         value: String,
         func: String,
@@ -27,7 +27,7 @@ pub enum DependentError {
         place: String,
         op: String,
     },
-    /// 前提条件・値の引数に書けない式（自作の関数の呼び出し・`float` の比較 …）。
+    /// 前提条件・値テンプレートに書けない式（自作の関数の呼び出し・`float` の比較 …）。
     UnsupportedCondition {
         what: String,
         why: String,
@@ -42,7 +42,7 @@ pub enum DependentError {
         tag: String,
         why: String,
     },
-    /// 値の引数・前提条件を持つ関数やクラスを、条件が消える形で使った（関数の値・`@装飾子`・オーバーロード …）。
+    /// 値テンプレート・前提条件を持つ関数やクラスを、条件が消える形で使った（関数の値・`@装飾子`・オーバーロード …）。
     ConditionLost {
         func: String,
         why: String,

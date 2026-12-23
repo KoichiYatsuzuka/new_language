@@ -3,10 +3,10 @@
 // 型検査・VM・ネイティブコンパイルは、ここで消した後の構文木だけを見る。依存型の検査（`flow`）は元の構文木を見る。node-id と
 // 最上位の文の数は変えないので、型検査の注釈は両方で引ける。
 //
-// 値の引数 `N` は、実行時には次のどれかになる:
+// 値テンプレート `N` は、実行時には次のどれかになる:
 //   - 引数から計算できるもの: 本体の先頭の `let N: int = len(a)`（本体が `N` を読むときだけ）
 //   - 計算できないもの: 最上位の関数と自動の `__init__` は、末尾の隠れた引数 `N: int = 0`（`zeros<|3|>()` → `zeros(N = 3)`）
-//   - クラスの値の引数: `let N: int` のフィールド
+//   - クラスの値テンプレート: `let N: int` のフィールド
 //
 // タグ `tag Sorted by is_sorted` は、述語を呼ぶ静的メソッドを持つクラスになる（条件を実行時に確かめる入口と、`assume` を確かめる
 // モードだけが呼ぶ）。型の中のタグと `assume` は消える。
@@ -52,7 +52,7 @@ struct Lower<'t> {
     module: Rc<str>,
     /// 今のクラス
     class: Option<Rc<ClassInfo>>,
-    /// 今のメソッドが `self` を持つか（クラスの値の引数 `L` は `self.L` と読む）
+    /// 今のメソッドが `self` を持つか（クラスの値テンプレート `L` は `self.L` と読む）
     method: Option<bool>,
     /// 関数の入れ子の深さ
     depth: u32,
@@ -328,7 +328,7 @@ impl Lower<'_> {
         at.require(holds, message)
     }
 
-    // ── 値の引数 ────────────────────────────────────────────────────────────────
+    // ── 値テンプレート ──────────────────────────────────────────────────────────
 
     /// 関数の定義。`method`: クラスのメソッドなら、そのクラス。戻り値は、呼ぶ側が示すもののあるメソッドの確認用の入口。
     fn fn_def(&mut self, s: &mut Stmt, method: Option<&Rc<ClassInfo>>) -> Option<Stmt> {
@@ -361,7 +361,7 @@ impl Lower<'_> {
         entry
     }
 
-    /// 本体が読む値の引数を、先頭の `let N: int = ..`（計算できないものは隠れた引数）で決める。
+    /// 本体が読む値テンプレートを、先頭の `let N: int = ..`（計算できないものは隠れた引数）で決める。
     fn bind_values(&mut self, f: &FnInfo, method: bool, params: &mut Vec<Param>, body: &mut Vec<Stmt>, at: &At) {
         let mut used = HashSet::new();
         names_in(body, &mut used);
@@ -459,7 +459,7 @@ impl Lower<'_> {
         dep.is_some() || refined(return_type) || params.iter().any(|p| refined(&p.type_ann))
     }
 
-    /// クラスの値の引数の名前（`L`）を `self.L` にした写し。
+    /// クラスの値テンプレートの名前（`L`）を `self.L` にした写し。
     fn class_values(&self, e: &Expr, at: &At) -> Expr {
         let mut e = at.copy(e);
         if let (Some(c), Some(true)) = (&self.class, self.method) {
@@ -503,7 +503,7 @@ impl Lower<'_> {
             .collect()
     }
 
-    /// クラスの定義: 値の引数をフィールドにし、自動の `__init__` で初期化する。
+    /// クラスの定義: 値テンプレートをフィールドにし、自動の `__init__` で初期化する。
     fn class_def(&mut self, s: &mut Stmt) {
         let Stmt::ClassDef { name, base_args, decorators, body, dep, .. } = s else { return };
         let written = dep.take();
@@ -539,7 +539,7 @@ impl Lower<'_> {
         let ctor = self.tables.constructor(&c, &at);
         let generated = |m: &Stmt| matches!(m, Stmt::FnDef { name, src: None, .. } if name == "__init__");
         if ctor.written {
-            // 値の引数を決められない自動の `__init__` は落とす（`Tables::drop_unusable_inits`）
+            // 値テンプレートを決められない自動の `__init__` は落とす（`Tables::drop_unusable_inits`）
             body.retain(|m| !generated(m));
         }
         let field = |n: &String| Stmt::Field {
@@ -560,7 +560,7 @@ impl Lower<'_> {
             let e = ctor.defs.iter().find(|(m, _)| m == n).map(|(_, e)| at.copy(e));
             bare.store(n, e.unwrap_or_else(|| at.ident(n)))
         });
-        // 定義が前の値の引数を使うなら（`<|N|>`・`<|N * M|>`）、`self.N` で読む
+        // 定義が前の値テンプレートを使うなら（`<|N|>`・`<|N * M|>`）、`self.N` で読む
         let defined = |n: &str| ctor.defs.iter().any(|(m, _)| m == n).then(|| at.attr(at.ident("self"), n));
         let mut order: Vec<Stmt> = Vec::new();
         let mut stores: Vec<(String, Stmt)> = c.values.iter().cloned().zip(stores).collect();
@@ -817,7 +817,7 @@ fn expr_names(e: &Expr, out: &mut HashSet<String>) {
     });
 }
 
-/// 値の引数の式の中の名前を置き換える（`f` が `None` を返したものはそのまま）。
+/// 値テンプレートの式の中の名前を置き換える（`f` が `None` を返したものはそのまま）。
 pub(super) fn replace_names(e: &mut Expr, f: &dyn Fn(&str) -> Option<Expr>) {
     match e {
         Expr::Ident { name, .. } => {
@@ -843,7 +843,7 @@ pub(super) fn replace_names(e: &mut Expr, f: &dyn Fn(&str) -> Option<Expr>) {
                 }
             }
         }
-        // 値の引数の式は上の形だけ（ほかの形は `decl.rs` が静的エラーにする）
+        // 値テンプレートの式は上の形だけ（ほかの形は `decl.rs` が静的エラーにする）
         _ => {}
     }
 }

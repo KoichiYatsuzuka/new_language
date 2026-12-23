@@ -909,7 +909,9 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   comptime_metafn_design.md (973)
   copy_alloc_speed_plan.md (653)
   cs_event_fire_plan.md (170)
+  dependent_types_examples.md (154)
   dependent_types_log.md (259)
+  dependent_types_plan.md (68)
   diagnostic_position_plan.md (289)
   EDITOR_EXTERNAL_TYPES_PLAN.md (509)
   editor_import_resolution_plan.md (293)
@@ -956,5 +958,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (238)
   README.md (317)
 ```
-_Generated 2026-12-23 by generate-codebase-map.ps1_
+_Generated 2026-12-24 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

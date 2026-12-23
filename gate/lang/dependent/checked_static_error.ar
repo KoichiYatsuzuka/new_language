@@ -17,9 +17,9 @@ fn of(let xs: list[float]) -> float:
     mean_checked(xs)
     return mean(xs)                                 # expect: static ConditionUnproven
 
-# 引数から決まらない値の引数は、確かめる版でも書く
+# 引数から決まらない値テンプレートは、確かめる版でも書く
 zeros_checked()                                     # expect: static ValueArgUndetermined
 # 結果の長さは残る
 let three: list[int]<|3|> = add_checked([1, 2], [3, 4])  # expect: static ConditionFalse
-# 値の引数の残った関数は、値として使えない
+# 値テンプレートの残った関数は、値として使えない
 let f = zeros_checked                               # expect: static ConditionLost

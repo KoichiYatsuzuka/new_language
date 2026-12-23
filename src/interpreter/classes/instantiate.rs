@@ -269,7 +269,7 @@ fn eval_calc(calc: &InitCalc, inst: &InstanceData) -> Result<i64, String> {
 #[derive(Debug)]
 pub(crate) struct AutoInitPlan {
     slots: Vec<AutoInitSlot>,
-    /// 引数を格納した後に計算して格納するフィールド（クラスの値の引数 `N`・dependent_types_plan.md の D-7）。
+    /// 引数を格納した後に計算して格納するフィールド（クラスの値テンプレート `N`・dependent_types_plan.md の D-7）。
     computed: Box<[ComputedSlot]>,
     /// `computed` の印（[`crate::interpreter::value::init_calc_mark`]）。生成コードが同じ計算をするかを照らす
     calc_mark: i64,
@@ -437,7 +437,7 @@ impl Interpreter {
     /// `inst` に、生成コードがポインタへ書かなかった引数（`skip` の bit が 0 の引数）を、合成した `__init__` と同じ規則で格納する
     /// （[`Self::store_auto_init`]）。直接格納で作れないクラス・引数の数の違い・`__cast__` が起きうる引数（`casts`）があれば、何も取り出さず
     /// 何も書かずに `None`（呼ぶ側は今までの生成の経路へ回る）。`built` は [`Self::construct_direct`] と同じ。
-    /// ⚠ 値の引数の計算（[`AutoInitPlan::computed`]）はしない。生成コードが、自分の書くフィールドも書き終えてから行う。
+    /// ⚠ 値テンプレートの計算（[`AutoInitPlan::computed`]）はしない。生成コードが、自分の書くフィールドも書き終えてから行う。
     pub(crate) fn store_auto_rest(
         &mut self,
         inst: &mut InstanceData,
@@ -486,7 +486,7 @@ impl Interpreter {
             && plan.slots.iter().zip(evaled).all(|(s, (k, v, _))| k.is_none() && !Self::may_cast_on_bind(&s.param, v))
     }
 
-    /// 合成した `__init__` の格納の全部: 引数（[`Self::store_auto_params`]）と、続けて計算するフィールド（クラスの値の引数）。
+    /// 合成した `__init__` の格納の全部: 引数（[`Self::store_auto_params`]）と、続けて計算するフィールド（クラスの値テンプレート）。
     fn store_auto_init(
         &mut self,
         plan: &AutoInitPlan,

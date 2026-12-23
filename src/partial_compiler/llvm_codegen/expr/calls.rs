@@ -502,7 +502,7 @@ impl<'a> GenCtx<'a> {
                 _ => {}
             }
         }
-        // 引数を全部書いた後で、値の引数を計算して書く（`store_auto_init` と同じ順）
+        // 引数を全部書いた後で、値テンプレートを計算して書く（`store_auto_init` と同じ順）
         for (word, idx, calc) in &calcs {
             let v = self.emit_init_calc(&p, &slots, calc);
             let fp = self.fresh_reg();

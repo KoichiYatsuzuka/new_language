@@ -330,7 +330,7 @@ print(meta_class_meta_function)          # 1
 
 | 要素の属性 | 値 | `fn mean<\|N: int\|>(let xs: list[int]<\|N\|>) {N > 0}` では |
 |---|---|---|
-| `.code` | 実行時に確かめる式（1 行の `Code`。値の引数は、引数から求める式に直してある） | `(len(xs) > 0)` |
+| `.code` | 実行時に確かめる式（1 行の `Code`。値テンプレートは、引数から求める式に直してある） | `(len(xs) > 0)` |
 | `.text` | 書いたままの形（`str`） | `"N > 0"` |
 | `.message` | 合わないときの文面の文字列リテラル（1 行の `Code`） | ``"`mean` requires `N > 0`"`` |
 

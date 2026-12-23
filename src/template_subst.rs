@@ -181,7 +181,7 @@ pub(crate) fn subst_params(params: &[Param], type_map: &HashMap<String, String>)
         .collect()
 }
 
-/// 値の引数の宣言と前提条件（依存型）。
+/// 値テンプレートの宣言と前提条件（依存型）。
 fn subst_dep(dep: &Option<Box<DepSig>>, type_map: &HashMap<String, String>) -> Option<Box<DepSig>> {
     dep.as_ref().map(|d| {
         Box::new(DepSig { values: d.values.clone(), cond: d.cond.as_ref().map(|c| subst_expr(c, type_map)) })

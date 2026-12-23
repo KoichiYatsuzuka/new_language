@@ -172,7 +172,7 @@ impl<'a> Flow<'a> {
             }
             // 同じ値を、絞り込んだ型で読む（型は注釈から付く）
             Expr::MustBe { expr, .. } => self.eval(st, expr),
-            // 呼び先の値の引数は `call` が読む
+            // 呼び先の値テンプレートは `call` が読む
             Expr::Dep(d) => match &**d {
                 DepExpr::ValueArgs { base, .. } => self.eval(st, base),
                 DepExpr::Assume { value, tag, span } => self.assume(st, value, tag, span),
@@ -206,7 +206,7 @@ impl<'a> Flow<'a> {
             return s.val;
         }
         // いつ書き換わるか分からないので、読むたびに新しい値。宣言した長さだけは、書き換えのたびに照らしているので使える。
-        // 中身だけが変わりうるなら、クラスの値の引数・`let` のフィールドもそのまま
+        // 中身だけが変わりうるなら、クラスの値テンプレート・`let` のフィールドもそのまま
         let (old, open) = (s.val, s.decl.open);
         let v = if open == Open::Rebound { self.unknown() } else { self.havoc(old, Touch::All) };
         if v != old {
@@ -659,7 +659,7 @@ impl<'a> Flow<'a> {
         self.join_values(st, outs)
     }
 
-    /// 形の値の引数が、今より深いループの中で作られた値を使っているか。
+    /// 形の中の値テンプレートが、今より深いループの中で作られた値を使っているか。
     fn shape_varies(&self, s: &Shape) -> bool {
         match s {
             Shape::Any => false,
@@ -709,7 +709,7 @@ impl<'a> Flow<'a> {
         if !ty.has_values() {
             return c;
         }
-        // `x is C<|3|>` は、`C` で、値の引数も一致すること
+        // `x is C<|3|>` は、`C` で、値テンプレートも一致すること
         let env = self.local_env(st, true);
         self.check_ann(&ty, None, &Place { env: &env, params: &[], in_type: false }, false);
         match self.shape_of(&ty, &env) {

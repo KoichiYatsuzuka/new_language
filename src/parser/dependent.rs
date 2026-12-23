@@ -1,9 +1,9 @@
 // parser/dependent.rs — 制限付き依存型の構文（dependent_types_plan.md の D-4・D-5・D-11・D-12）。
 //
-//   値の引数の宣言  fn dot<|N: int|>(..) / class Mat<|R: int, C: int|>(Base):
-//   値の引数        list[float]<|N + 1|> / Mat<|2, 3|> / dot<|3|>(a, b)
-//   前提条件        fn get(let i: int) {0 <= i} -> int:
-//   タグ            tag Sorted by is_sorted / sorted(xs) assume Sorted
+//   値テンプレートの宣言  fn dot<|N: int|>(..) / class Mat<|R: int, C: int|>(Base):
+//   値テンプレート        list[float]<|N + 1|> / Mat<|2, 3|> / dot<|3|>(a, b)
+//   前提条件              fn get(let i: int) {0 <= i} -> int:
+//   タグ                  tag Sorted by is_sorted / sorted(xs) assume Sorted
 
 use super::Parser;
 use crate::ast::{DepExpr, DepSig, Expr, Stmt, ValueParam};
@@ -11,7 +11,7 @@ use crate::dep_syntax;
 use crate::token::Token;
 
 impl Parser {
-    /// 値の引数の宣言 `<|N: int, M: int|>`。無ければ空。
+    /// 値テンプレートの宣言 `<|N: int, M: int|>`。無ければ空。
     pub(super) fn parse_value_params(&mut self) -> Result<Vec<ValueParam>, String> {
         if *self.current() != Token::ValueOpen {
             return Ok(Vec::new());
@@ -61,13 +61,13 @@ impl Parser {
         Ok(Some(cond))
     }
 
-    /// 関数の値の引数の宣言と前提条件をまとめる。`values` は名前の後で読んだもの、前提条件は `)` の後の今の位置で読む。
+    /// 関数の値テンプレートの宣言と前提条件をまとめる。`values` は名前の後で読んだもの、前提条件は `)` の後の今の位置で読む。
     pub(super) fn parse_dep_sig(&mut self, values: Vec<ValueParam>) -> Result<Option<Box<DepSig>>, String> {
         let cond = self.parse_precondition()?;
         Ok((!values.is_empty() || cond.is_some()).then(|| Box::new(DepSig { values, cond })))
     }
 
-    /// 値の引数と同じ名前の宣言を拒む（条件の中の `N` がどちらを指すか分からなくなる）。`others`: 種類と名前。エラーの位置は値の引数の宣言。
+    /// 値テンプレートと同じ名前の宣言を拒む（条件の中の `N` がどちらを指すか分からなくなる）。`others`: 種類と名前。エラーの位置は値テンプレートの宣言。
     pub(super) fn reject_same_names<'n>(&mut self, values: &[ValueParam], others: impl Iterator<Item = (&'static str, &'n str)>) -> Result<(), String> {
         if values.is_empty() {
             return Ok(());
@@ -82,7 +82,7 @@ impl Parser {
         Ok(())
     }
 
-    /// `gen` は値の引数も前提条件も取れない（呼び出しの時点では本体が走らず、本体が前提にできることが決まっていない）。
+    /// `gen` は値テンプレートも前提条件も取れない（呼び出しの時点では本体が走らず、本体が前提にできることが決まっていない）。
     pub(super) fn reject_dep_sig(&self, what: &str) -> Result<(), String> {
         match self.current() {
             Token::ValueOpen => Err(format!("{what} cannot take value parameters `<|..|>`")),
@@ -91,7 +91,7 @@ impl Parser {
         }
     }
 
-    /// 値の引数 `<|N + 1, 3|>`（`<|` の位置で呼ぶ）。
+    /// 値テンプレート `<|N + 1, 3|>`（`<|` の位置で呼ぶ）。
     pub(super) fn parse_value_args(&mut self) -> Result<Vec<Expr>, String> {
         dep_syntax::note();
         self.eat(&Token::ValueOpen)?;
@@ -110,7 +110,7 @@ impl Parser {
         Ok(out)
     }
 
-    /// 型の後の値の引数を型の文字列に足す（`list[float]` → `list[float]<|N + 1|>`）。
+    /// 型の後の値テンプレートを型の文字列に足す（`list[float]` → `list[float]<|N + 1|>`）。
     pub(super) fn with_value_args(&mut self, ty: String) -> Result<String, String> {
         if *self.current() != Token::ValueOpen {
             return Ok(ty);
@@ -125,7 +125,7 @@ impl Parser {
         Ok(format!("{ty}<|{text}|>"))
     }
 
-    /// 呼び先の値の引数: `dot<|3|>(..)`。
+    /// 呼び先の値テンプレート: `dot<|3|>(..)`。
     pub(super) fn parse_value_args_suffix(&mut self, base: Expr) -> Result<Expr, String> {
         let values = self.parse_value_args()?;
         if *self.current() != Token::LParen {
@@ -171,7 +171,7 @@ impl Parser {
     }
 }
 
-/// クラスの本体の 1 文が宣言する名前（フィールド・メソッドと、メソッドの値の引数・仮引数）。
+/// クラスの本体の 1 文が宣言する名前（フィールド・メソッドと、メソッドの値テンプレート・仮引数）。
 pub(super) fn member_names(s: &Stmt) -> Vec<(&'static str, &str)> {
     match s {
         Stmt::Field { name, .. } => vec![("a field", name.as_str())],

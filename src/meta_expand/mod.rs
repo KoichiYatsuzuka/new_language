@@ -269,7 +269,7 @@ struct Expander {
     ///
     /// ⚠ モジュールは**初めて読み込まれるとき**に 1 回だけ展開する（§1.7・2026-09-25 確定）。
     module_cache: std::collections::HashMap<String, std::rc::Rc<modules::ExpandedModule>>,
-    /// 本体を展開しているクラス（本体は空）。メンバーの装飾子が、クラスの値の引数を読む。
+    /// 本体を展開しているクラス（本体は空）。メンバーの装飾子が、クラスの値テンプレートを読む。
     owner: Option<std::rc::Rc<Stmt>>,
     /// 今のファイルがどこかで `checked` というメタ関数を宣言しているか（組み込みの [`CHECKED`] より優先する）。
     own_checked: bool,

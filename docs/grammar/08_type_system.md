@@ -534,14 +534,14 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `ModuleHasNoMember` / `CannotImportName` | モジュールに無い名前を読んだ / `from .. import` した |
 | `UnimportedModuleType` | import していないモジュールの型の名前 |
 
-### 値の引数・前提条件・タグ（[14_dependent_types.md](14_dependent_types.md)）
+### 値テンプレート・前提条件・タグ（[14_dependent_types.md](14_dependent_types.md)）
 
 | 種類 | エラー |
 |---|---|
-| `ConditionFalse` / `ConditionUnproven` | 長さ・値の引数・前提条件が合わない / 合うことを示せない |
+| `ConditionFalse` / `ConditionUnproven` | 長さ・値テンプレート・前提条件が合わない / 合うことを示せない |
 | `SizedListResize` | 長さを `<\|N\|>` で書いたリストの長さを変えうる操作 |
-| `ValueArgUndetermined` | 値の引数が、引数から決まらない |
-| `UnsupportedCondition` | 前提条件・値の引数に書けない式 |
+| `ValueArgUndetermined` | 値テンプレートが、引数から決まらない |
+| `UnsupportedCondition` | 前提条件・値テンプレートに書けない式 |
 | `MisplacedValueArgs` / `MisplacedTag` | `<\|..\|>` / タグを、照らせない場所に書いた |
 | `ConditionLost` | 条件を持つ関数を、条件が照らされない形で使った（関数の値・`@装飾子`・オーバーロード …） |
 
