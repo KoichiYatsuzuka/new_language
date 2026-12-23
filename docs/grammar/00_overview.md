@@ -74,6 +74,7 @@
 - 環境変数 `AR_DIAG_OUT=<ファイル>` を立てると、エラーと警告を 1 行 1 件の JSON でそのファイルにも書きます（ゲートが使う・
   形式は [impl_info/pipeline.md](../impl_info/pipeline.md)）。
 - `AR_CHECK_ONLY=1` を立てると、型検査まで行って実行せずに終わります。
+- `AR_CHECK_ASSUME=1` は `--check-assume` と同じです（[14_dependent_types.md](14_dependent_types.md)）。
 
 ---
 
@@ -88,6 +89,7 @@ arrow --compile <file.ar>              # .arc / .ars を作る（ネイティブ
 arrow --compile-cs <file.dll>          # .NET の DLL から .ars スタブを作る
 arrow --gen-cs-exports <managed.dll> [-o <file.cs>]   # cs-dll の export（C#）を作る
 arrow <file.ar> --key value --flag     # スクリプトに引数を渡す
+arrow --check-assume <file.ar>         # `x assume タグ` のたびに、タグの関数を呼んで確かめる（14_dependent_types.md の 4.3）
 ```
 
 - `--key value` で渡した値は、スクリプトの中で大域変数 **`args`**（`dict[str, str]`）として読めます

@@ -1,0 +1,67 @@
+# dependent_types.ar — 値の引数 `<|N|>` と前提条件 `{ }`（docs/grammar/14_dependent_types.md）
+#
+# 長さや形を型に書き、実行の前に照らし合わせる。合わない例は dependent_types_error.ar
+
+fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
+    mut s = 0.0
+    for i in range(N):
+        s += a[i] * b[i]
+    return s
+
+# 結果の長さを、引数の長さで表す
+fn concat<|N: int, M: int|>(let a: list[float]<|N|>, let b: list[float]<|M|>) -> list[float]<|N + M|>:
+    return a + b
+
+# 引数から決まらない値は、呼ぶ所に書く
+fn zeros<|N: int|>() {N >= 0} -> list[float]<|N|>:
+    return [0.0 for i in range(N)]
+
+print(dot([1.0, 2.0], [3.0, 4.0]))                      # 11.0
+print(dot(concat([1.0], [2.0, 3.0]), [1.0, 1.0, 1.0]))  # 6.0
+print(dot(zeros<|2|>(), [5.0, 6.0]))                    # 0.0
+
+# 長さが分からなければ、確かめてから渡す
+fn safe_dot(let p: list[float], let q: list[float]) -> float:
+    if len(p) != len(q):
+        return -1.0
+    return dot(p, q)
+
+print(safe_dot([1.0, 2.0], [3.0]), safe_dot([2.0], [3.0]))   # -1.0 6.0
+
+# 前提条件は、呼ぶ側が示す
+fn get<|N: int|>(let xs: list[int]<|N|>, let i: int) {0 <= i and i < N} -> int:
+    return xs[i]
+
+fn get_or(let xs: list[int], let i: int, let other: int) -> int:
+    if 0 <= i and i < len(xs):
+        return get(xs, i)
+    return other
+
+print(get([10, 20, 30], 2), get_or([10, 20], 5, -1))    # 30 -1
+
+# クラスの値の引数。2 つのリストの長さが同じことを、クラスが保つ
+class Particles<|N: int|>:
+    mut x: list[float]<|N|>
+    mut v: list[float]<|N|>
+
+    fn step(mut self, let dt: float) -> None:
+        for i in range(self.N):
+            self.x[i] += self.v[i] * dt
+
+mut p = Particles([0.0, 0.0], [1.0, 2.0])
+p.step(0.5)
+print(p.N, p.x)                                         # 2 [0.5, 1.0]
+
+# 長さ以外の値: 単位の次数（L: 長さ・T: 時間）
+class Quantity<|L: int, T: int|>:
+    let v: float
+
+    fn __add__(let self, let o: Quantity<|L, T|>) -> Quantity<|L, T|>:
+        return Quantity<|L, T|>(self.v + o.v)
+
+    fn __mul__<|A: int, B: int|>(let self, let o: Quantity<|A, B|>) -> Quantity<|L + A, T + B|>:
+        return Quantity<|L + A, T + B|>(self.v * o.v)
+
+let width = Quantity<|1, 0|>(3.0)
+let area = width * width
+print((area + width * width).v)                         # 18.0

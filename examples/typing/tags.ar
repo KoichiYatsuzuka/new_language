@@ -1,0 +1,53 @@
+# tags.ar — タグ: 関数で確かめる性質を、型に付ける（docs/grammar/14_dependent_types.md の 4 節）
+#
+# 合わない例は tags_error.ar
+
+fn is_sorted(let xs: list[int]) -> bool:
+    for i in range(1, len(xs)):
+        if xs[i - 1] > xs[i]:
+            return False
+    return True
+
+tag Sorted by is_sorted
+
+# 二分探索は、並んでいるリストだけを受け取る
+fn search(let xs: Intersection[list[int], Sorted], let key: int) -> int:
+    mut lo = 0
+    mut hi = len(xs)
+    while lo < hi:
+        let mid = (lo + hi) // 2
+        if xs[mid] < key:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+# `assume` は確かめない（`arrow --check-assume tags.ar` なら、ここで is_sorted を呼んで確かめる）
+fn sort(let xs: list[int]) -> Intersection[list[int], Sorted]:
+    return sorted(xs) assume Sorted
+
+fn find(let raw: list[int], let key: int) -> int:
+    if is_sorted(raw):
+        return search(raw, key)          # 確かめたので、そのまま渡せる
+    return search(sort(raw), key)
+
+print(sort([3, 1, 2]))                   # [1, 2, 3]
+print(find([1, 3, 5], 3), find([5, 3, 1], 5))   # 1 2
+
+# 数のタグは `mut` のフィールドにも付けられる（代入のたびに照らす）
+fn is_even(let n: int) -> bool:
+    return n % 2 == 0
+
+tag Even by is_even
+
+class Grid:
+    mut size: Intersection[int, Even]
+
+    fn half(let self) -> int:
+        return self.size // 2
+
+mut g = Grid(4 assume Even)
+let wanted = 10
+if is_even(wanted):
+    g.size = wanted
+print(g.half())                          # 5

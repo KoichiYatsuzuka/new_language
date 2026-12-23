@@ -1,0 +1,20 @@
+# tags_error.ar — タグの性質を示せない使い方（正しい例は tags.ar）
+
+fn is_sorted(let xs: list[int]) -> bool:
+    return xs == sorted(xs)
+
+tag Sorted by is_sorted
+
+fn search(let xs: Intersection[list[int], Sorted], let key: int) -> int:
+    return xs.index(key)
+
+fn use(let raw: list[int]) -> None:
+    search(raw, 5)                       # 並んでいるか確かめていない
+    mut ys = sorted(raw) assume Sorted
+    ys.append(0)
+    search(ys, 0)                        # 書き換えたので、性質は消えた
+    if raw is Sorted:                    # タグは型テストに使えない
+        pass
+
+fn grow(mut xs: Intersection[list[int], Sorted]) -> None:   # 書き換えられるものには付けられない
+    xs.append(0)

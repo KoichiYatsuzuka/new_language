@@ -751,6 +751,34 @@ position change shows up there as an intended diff.
 
 ---
 
+## Restricted dependent types (`refine/`)
+
+Value arguments `<|N|>`, preconditions `{ }` and tags (`tag` / `assume`). User-facing rules: `docs/grammar/14_dependent_types.md`;
+design and measurements: `implementation_logs/dependent_types_log.md`.
+
+- **Two trees.** The parser keeps the syntax (`src/dep_syntax.rs`: `Expr::Dep`, `DepSig`, `<|N|>` inside annotation strings).
+  `TypeChecker::check_and_lower` builds the lowered tree (`refine/lower.rs`), and the ordinary checker, the VM and native codegen
+  see only that one. `refine/flow.rs` walks the *original* tree and reads the ordinary checker's annotations by the same node-id
+  (added nodes start at `dep_syntax::FIRST_NODE`). Nothing runs unless the syntax was read (`dep_syntax::seen()`), so other
+  programs keep their errors, bytecode and checking time.
+- **Judge** (`linear.rs`): integer polynomials, Fourier-Motzkin with case splits; `Holds` / `Fails` / `Unknown`, limits give
+  `Unknown`. `terms.rs` holds the symbols (values, lengths, tag facts `Term::Tag`, type tests `Term::Is`).
+- **Values are numbered** (`value.rs`); a write gives the variable a new number (`effects.rs`), so facts about the old one never
+  need deleting. `Touch` says how far a write reaches (`All` / `SameLen` / `Inside`), `Shape::after` what the type still says then.
+  A tag fact belongs to the *content root* (`Flow::root_of`): copies share it until written; equal integers share it (`same_int`).
+- **Unseen writes** (`reach.rs`): which functions may change something not passed to them, and what they may keep.
+- **A declared `mut` place is checked at every write** (`write_place`, `check_added`, `check_mut_place`, `check_steady`). When a write
+  path cannot name the declaration (temporaries, `VarDecl::loose` loop variables) it is an error (`breakable_place`). ⚠ A new way of
+  writing into a container must go through one of these; `gate/lang/dependent/elements_error.ar` lists the known paths.
+- **Lowering**: `N` becomes `let N: int = len(a)`, a hidden trailing argument, or a `let N: int` field; a tag becomes a class with a
+  static method `__checked__holds`; calls that cannot be checked statically (Python, `getattr` / `setattr`) go through
+  `__checked__<name>` / `__checked_set__<name>`. `--check-assume` (`AR_CHECK_ASSUME=1`) lowers `x assume T` to `T.__checked__assumed(x, place)`.
+- Errors: `ConditionFalse`, `ConditionUnproven`, `SizedListResize`, `ValueArgUndetermined`, `UnsupportedCondition`,
+  `MisplacedValueArgs`, `MisplacedTag`, `ConditionLost`; a missing tag on an argument is `CallArgTypeMismatch`.
+- Tests: `gate/lang/dependent/`, `scripts/dependent_types.ps1`, unit tests in `refine/tests.rs` and `refine/flow_tests.rs`.
+
+---
+
 ## What the Type Checker Does NOT Check
 
 - **Return type correctness** — the checker records the return type annotation but does not verify that returned values match it.

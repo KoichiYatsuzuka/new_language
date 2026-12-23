@@ -35,7 +35,8 @@ function renderSignature(sym: Symbol, inferred?: string): string {
         return `${sym.access ? sym.access + ' ' : ''}${sym.signature}`;
     }
     switch (sym.kind) {
-        case 'class':    return `class ${sym.name}`;
+        case 'class':    return `class ${sym.signature ?? sym.name}`;
+        case 'tag':      return sym.signature ?? `tag ${sym.name}`;
         case 'trait':    return `trait ${sym.name}`;
         case 'protocol': return `protocol ${sym.name}`;
         case 'enum':     return `enum ${sym.name}`;
@@ -56,7 +57,8 @@ function renderSignature(sym: Symbol, inferred?: string): string {
 function renderMember(owner: string, mem: Member): string {
     if (mem.params) {
         const params = mem.params.filter(p => p.name !== 'self').map(p => p.label).join(', ');
-        return `fn ${mem.name}(${params})` + (mem.type ? ` -> ${mem.type}` : '');
+        const [values, cond] = mem.dep ?? ['', ''];
+        return `fn ${mem.name}${values}(${params})${cond}` + (mem.type ? ` -> ${mem.type}` : '');
     }
     if (mem.kind === 'enum_member') return `${owner}.${mem.name}`;
     const head = mem.mutability ? `${mem.mutability} ${mem.name}` : mem.name;
@@ -76,6 +78,7 @@ function symbolKindOf(kind: string): vscode.SymbolKind {
         case 'param':       return vscode.SymbolKind.Variable;
         case 'module':      return vscode.SymbolKind.Module;
         case 'new_type':
+        case 'tag':
         case 'alias':       return vscode.SymbolKind.TypeParameter;
         default:            return vscode.SymbolKind.Variable;
     }
@@ -241,6 +244,7 @@ const TOKEN_TYPE_OF: Record<string, string> = {
     variable: 'variable',
     module: 'namespace',
     new_type: 'type',
+    tag: 'type',
     alias: 'type',
 };
 
@@ -257,6 +261,7 @@ const TYPE_TOKEN_OF: Record<string, string> = {
     protocol: 'interface',
     enum: 'enum',
     new_type: 'type',
+    tag: 'type',
     alias: 'type',
 };
 

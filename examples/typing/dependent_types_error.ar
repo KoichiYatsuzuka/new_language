@@ -1,0 +1,22 @@
+# dependent_types_error.ar — 長さ・条件が合わない、または示せない使い方（正しい例は dependent_types.ar）
+
+fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
+    return a[0] * b[0]
+
+fn get<|N: int|>(let xs: list[int]<|N|>, let i: int) {0 <= i and i < N} -> int:
+    return xs[i]
+
+class Particles<|N: int|>:
+    mut x: list[float]<|N|>
+    mut v: list[float]<|N|>
+
+fn unknown(let p: list[float], let q: list[float], let i: int) -> None:
+    dot(p, q)                        # 不明: 長さが同じとは限らない
+    get([1, 2, 3], i)                # 不明: i の範囲が分からない
+
+dot([1.0, 2.0], [1.0, 2.0, 3.0])     # 合わない: 2 と 3
+get([1, 2, 3], 3)                    # 合わない: 3 < 3
+Particles([0.0], [1.0, 2.0])         # 合わない: N が 1 と 2
+mut p = Particles([0.0], [1.0])
+p.x.append(2.0)                      # 長さは変えられない
+let f = get                          # 値にすると、条件を照らせない

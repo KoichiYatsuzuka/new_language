@@ -86,6 +86,8 @@ export interface Member {
     mutability?: string;
     access: string;
     params?: { name: string; label: string; type: string | null; optional: boolean; variadic: boolean }[];
+    /** 値の引数の宣言 `<|N: int|>` と前提条件 ` {i < N}`（どちらも無ければ空）。 */
+    dep?: [string, string] | null;
     doc?: string | null;
     /** 定義の場所（`mod.f` の `f` から飛ぶ先）。 */
     def?: DefLoc | null;
