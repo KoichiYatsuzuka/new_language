@@ -232,8 +232,11 @@ print(pkg.core.LABEL)                # サブモジュール（wrapper が読み
 - import したテンプレートは、同じファイルのテンプレートと同じ書き方で具体化できます: `t.Box[int](3)`・`t.Box[int].of(3)`
   （`static` / `class_method` の呼び出し）・`let mk = t.Box[int]`（値として）・注釈 `t.Box[str]`・`new_type B: t.Box[int]`。
   `from t import Box` した名前、再エクスポートした名前（`wrapper.Box[int]`）、サブモジュール（`pkg.sub.Cell[int]`）でも同じです
-  （open_bugs.md の #81）。⚠ 型引数に別のモジュールのクラスを書く形（`from core import Box` と `from t2 import Tag` の
-  `Box[Tag](..)`）は、まだ静的なエラーになることがあります（open_bugs.md の #45）。
+  （open_bugs.md の #81）。
+- 型引数に書いた名前は、**書いたファイルの名前**で指すクラスになります。`t.Box[o.Tag]` と、`from o import Tag` した後の `t.Box[Tag]` は同じ
+  具体化で、`t` にも `Tag` があっても混ざりません（open_bugs.md の #45）。
+  - ⚠ 入口のファイルで宣言した型だけは、テンプレートのモジュールに同じ名前の型があると渡せません（`TemplateError`・open_bugs.md の #101）。
+    どちらかの名前を変えるか、型を別のファイルに分けて import してください。
 - 型の表はプログラム全体で 1 つですが、**このファイルが束縛していないモジュールの型名は書けません**
   （CPython でも束縛していない名前は `NameError`）。別名で束縛していれば、使うべき綴りを案内します。
 - ⚠ 外部言語のスタブ（cpp / cs / js / rs）では、無いメンバーをエラーにしません。

@@ -113,6 +113,9 @@
     type positions may also spell it through the alias (`cp.Person`, `x is cp.Person`; ffi_value_exchange_plan.md 7-6).
   - ⚠ A type can only be named through a module **this file imports** (`UnimportedModuleType`): the type
     table is program-wide, but `let t: util.Tag` is an error unless this file imports `util`.
+  - Type arguments name the types of the file that writes them (open_bugs.md #45): `core.Box[o.Tag]` and, after `from o import Tag`,
+    `core.Box[Tag]` are the same instantiation, whatever `core` calls `Tag`. ⚠ A type of the entry file cannot be passed to a template of
+    a module that has a type of the same name (`TemplateError`, open_bugs.md #101).
   - ⚠ Runtime type tests (`is` / `isinstance` / `match`'s `is T:` arm / `mustbe` / `except T:`) compare the class, trait or
     protocol the name is bound to **in the current module's globals**, by its type descriptor (`ClassPtr`; known_bugs.md #30,
     open_bugs.md #89): the main program's `Tag` does not pass as `tags.Tag`, and a renamed import (`from tags import Tag as T`)

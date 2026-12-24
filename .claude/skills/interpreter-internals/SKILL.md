@@ -302,8 +302,8 @@ Built-in classes get one class descriptor per name for the whole process (`value
 - Templates (known_bugs.md #39): a name bound to a `TemplateClass`, written bare (`is Box`) or qualified (`is m.Box`),
   matches its instantiations. `is_instantiation_of` checks that the class has an `instance_name` and the same `name` and
   `module_name` as the template (`TemplateClassValue::module_name`).
-- Instances are registered per template under `TemplateId` (`template_class_cache` / `template_fn_cache` /
-  `template_gen_cache`, `register_mono_instance`). The id survives copying, so the copy of `Box` that `from m import Box` leaves in an
+- Instances are registered per template under `TemplateId` (`Interpreter::template_instances`,
+  `register_mono_instance`) and looked up by the classes the type arguments name, not by their spelling (`find_instance`, open_bugs.md #45). The id survives copying, so the copy of `Box` that `from m import Box` leaves in an
   async worker's globals finds the same instances (open_bugs.md #90). An imported template's instance lives in the globals of the module
   that declares the template; `imported_instance` finds it by name (`Box[int]`, open_bugs.md #81).
 

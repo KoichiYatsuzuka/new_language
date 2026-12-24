@@ -31,6 +31,8 @@ use crate::ast::{CallArg, CodeLine, CodePiece, DepExpr, DepSig, ExceptHandler, E
 /// `Box[T]` が具体化されない（`Box[int]` にならない）。
 /// ⚠ 置換の単位は**識別子**（英数字と `_` の並び）。`Tag` の中の `T` のような部分一致はしない。値テンプレートの文字列
 ///   （`Quantity<|"T"|>`）の中も置き換えない。
+/// ⚠ 表に `module_path::ABSOLUTE_PREFIX` があれば、どのモジュールからも同じ型を指す綴り（`__mod__.a.Tag`）を修飾名（`a.Tag`）にする
+///   （型レジストリが読む写し・open_bugs.md の #45）。
 /// ⚠ 名前空間のメンバー（`c.Tag` の `Tag`）は置き換えない: 表の `Tag` は素の名前 `Tag` のもの。以前は置き換えていたので、
 ///   `import core as c` と `from other import Tag` の両方があるモジュールの注釈 `c.Tag` が `core.other.Tag` になり、正しい引数が
 ///   静的なエラーになっていた（open_bugs.md の #87・2026-12-23）。
@@ -65,6 +67,9 @@ pub(crate) fn subst_type(type_name: &str, type_map: &HashMap<String, String>) ->
         }
     });
     flush(&mut ident, &mut out);
+    if type_map.contains_key(crate::module_path::ABSOLUTE_PREFIX) {
+        return crate::module_path::strip_absolute(&out).into_owned();
+    }
     out
 }
 

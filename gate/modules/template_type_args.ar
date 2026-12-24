@@ -1,0 +1,85 @@
+# template_type_args.ar — 取り込んだテンプレートの型引数は、書いたファイルの名前で指すクラスになる（open_bugs.md の #45）
+#
+# 以前は綴りのままテンプレートのモジュールの本体に置いたので、`c.first[c.Tag]` は「'c.Tag' is not a known type」のエラー、`core` にも
+# ある名前の `Box[Tag]` は黙って `core` の `Tag` を指していた。
+from ..lib.check import check_eq
+import template_type_args_mods.core as c
+import template_type_args_mods.other as o
+from template_type_args_mods.other import Tag
+from template_type_args_mods.core import Box
+from template_type_args_mods.labels import Label as L
+import template_type_args_mods.reexport as r
+
+# 関数の中から、後で宣言するクラスを渡す
+fn later() -> int:
+    return c.Box[Mine](Mine(9)).get().q
+
+class Mine:
+    let q: int
+
+fn modules_class() -> None:
+    let xs = [c.Tag(3), c.Tag(4)]
+    check_eq(c.first[c.Tag](xs).v, 3, "the template module's own class")
+    check_eq(c.is_it[c.Tag](xs[0]), True, "is T")
+    check_eq(c.is_it[c.Tag](o.Tag("x")), False, "another module's class of the same name")
+    mut n = 0
+    for t in c.each[c.Tag](xs):
+        n += t.v
+    check_eq(n, 7, "gen")
+modules_class()
+
+# 同じ名前の別のクラス
+let b = Box[Tag](Tag("x"))
+check_eq(b.get().w, "x", "from-imported names")
+check_eq(b.holds(Tag("y")), True, "the caller's Tag")
+check_eq(b.holds(c.Tag(1)), False, "not the module's Tag")
+
+# 別名で書いても、ほかのファイルで書いても、同じ具体化
+let d: c.Box[o.Tag] = b
+check_eq(d.get().w, "x", "an annotation through aliases")
+check_eq(b is c.Box[o.Tag], True, "the same instantiation")
+check_eq(b is c.Box[c.Tag], False, "another instantiation")
+check_eq(o.own_box(Tag("z")) is Box[Tag], True, "made by the class's module")
+check_eq(c.is_own_box(c.Box[c.Tag](c.Tag(1))), True, "core's own spelling of core.Tag")
+check_eq(c.is_own_box(b), False, "core's Box[Tag] is not other's")
+check_eq(c.is_label_box(c.Box[L](L("s"))), True, "a class core imported too")
+check_eq(o.is_own(Tag("a")), True, "a module passes its own class")
+check_eq(o.is_own(c.Tag(1)), False, "not core's")
+
+# 型の中・入れ子
+let ls = c.Keep[list[o.Tag]]([Tag("p"), Tag("q")])
+check_eq(ls.get()[1].w, "q", "list[o.Tag]")
+let m = c.Keep[dict[str, c.Tag]]({"k": c.Tag(5)})
+check_eq(m.get()["k"].v, 5, "dict[str, c.Tag]")
+let bb = c.Keep[c.Box[o.Tag]](c.Box[o.Tag](Tag("deep")))
+check_eq(bb.get().get().w, "deep", "nested templates")
+let ou = c.Outer[o.Tag](c.wrap[o.Tag](Tag("in")))
+check_eq(ou.inner.v.w, "in", "a template used by a template")
+
+# 入口のファイルのクラス
+check_eq(later(), 9, "a class declared later")
+check_eq(c.is_it[Mine](Mine(1)), True, "an entry class")
+check_eq(c.is_it[Mine](Tag("m")), False, "not an entry class")
+
+# trait の制約
+check_eq(c.named[c.Kit](c.Kit("tama")), "tama", "a constraint on a module's class")
+check_eq(o.kit_name(c.Kit("mike")), "mike", "inside the module")
+
+# enum・new_type
+check_eq(c.first[o.Color]([o.Color.BLUE]) == o.Color.BLUE, True, "enum")
+check_eq(c.first[o.Meter]([o.Meter(1.5)]) is o.Meter, True, "new_type")
+
+# 再エクスポート
+check_eq(r.Box[r.oth.Tag](Tag("re")).get().w, "re", "a re-exported template and module")
+check_eq(r.first[c.Tag]([c.Tag(8)]).v, 8, "a re-exported function")
+
+# 具体化を値として使う
+let make = c.Box[o.Tag]
+check_eq(make(Tag("v")).get().w, "v", "as a value")
+
+# 非同期タスク
+mut mng = AsyncManager(num_thread=2)
+mng <- async->str:
+    block_return c.Box[o.Tag](Tag("task")).get().w
+mng.wait_for_finish()
+check_eq(mng.results[0], "task", "in a task")

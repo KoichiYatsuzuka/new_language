@@ -97,11 +97,21 @@ fn history_variables(stmts: &[Stmt]) -> Vec<String> {
     out
 }
 
-/// `stmt` が `names` のどれかを束縛するか（後のブロックが定義し直した名前の古い定義を、型検査の前置きから外す）。
-fn declares_any(stmt: &Stmt, names: &std::collections::HashSet<String>) -> bool {
-    let mut hit = false;
-    crate::decl_names::each_declared_name(stmt, &mut |n, _, _| hit |= names.contains(n));
-    hit
+/// `stmts` から、`names`（後のブロックが定義し直した名前）の古い定義を外す（型検査の前置き）。
+///
+/// `from m import a, b` は、定義し直した名前だけを外す。以前は文ごと外したので、`a` を取り込み直すと `b` まで「定義されていない」に
+/// なっていた（open_bugs.md の #100）。
+fn drop_redeclared(stmts: &mut Vec<Stmt>, names: &std::collections::HashSet<String>) {
+    stmts.retain_mut(|stmt| {
+        if let Stmt::FromImport { names: imported, .. } = stmt {
+            let before = imported.len();
+            imported.retain(|(orig, alias)| !names.contains(alias.as_ref().unwrap_or(orig)));
+            return before == 0 || !imported.is_empty();
+        }
+        let mut hit = false;
+        crate::decl_names::each_declared_name(stmt, &mut |n, _, _| hit |= names.contains(n));
+        !hit
+    });
 }
 
 /// 最上位の文が定義する名前のうち、REPL で定義し直してよいもの（関数・クラス・trait・enum・import など）。実行時は上書きする。
@@ -169,13 +179,15 @@ fn run_block(
     }
     // Register source text so tracebacks show context lines.
     interp.add_source_text(&file, code);
+    interp.forget_instance_lookups();
 
     // ── 型検査（open_bugs.md #5）──
     // 前のブロックで実行した文のコピーを前に並べて検査する（前のブロックの名前を知っている）。このブロックが定義し直す関数・
     // クラスなどの古い定義は外す（REPL では定義し直してよい・実行時も上書きする）。⚠ 外した定義を読む前のブロックの文の
     // エラーは、このブロックのエラーとしては出さない（下のファイル名で見分ける）。
     let redeclared = redefined_names(&stmts);
-    let mut combined: Vec<Stmt> = history.stmts.iter().filter(|s| !declares_any(s, &redeclared)).cloned().collect();
+    let mut combined: Vec<Stmt> = history.stmts.clone();
+    drop_redeclared(&mut combined, &redeclared);
     let prefix_len = combined.len();
     // 依存型の構文は、検査で消える（実行するのは消した形）。履歴には消す前の形を残す（後のブロックの検査が `<| |>` を見る）
     let surface = crate::dep_syntax::seen().then(|| stmts.clone());
@@ -231,7 +243,7 @@ fn run_block(
     // 実行した文を型検査の前置きに足す（止まった文とその後は束縛していないので入れない）。定義し直した名前の古い定義は外す
     let done = &stmts[..executed];
     let redeclared = redefined_names(done);
-    history.stmts.retain(|s| !declares_any(s, &redeclared));
+    drop_redeclared(&mut history.stmts, &redeclared);
     history.stmts.extend(surface.as_deref().unwrap_or(&stmts)[..executed].iter().cloned());
     Some(stmts)
 }

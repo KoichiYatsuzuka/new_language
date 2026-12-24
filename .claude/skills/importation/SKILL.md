@@ -47,6 +47,9 @@ Plan and decisions: `implementation_logs/IMPORT_RESOLUTION_PLAN.md`. The search 
   `from pkg import sub` included). The parser needs them to read `m.Box[int].of(3)` as an instantiation
   (`Parser::base_is_template`); `meta_expand/monomorph.rs` makes each instance once, as an ordinary declaration `Box[int]` in the body of
   the import statement of the module that **declares** the template (`ModuleFrame::place`), wherever it was written.
+  The type arguments are respelled for that module (`meta_expand/type_names.rs`, open_bugs.md #45): `l.first[l.Tag]` is placed as
+  `first[Tag]`, a class the module cannot name as `first[__mod__.pkg.other.Tag]` (`module_path::ABSOLUTE_PREFIX`; the type checker reads it
+  as the qualified name, the runtime through the loaded modules). The call site keeps its own spelling.
 - Static errors: `ModuleHasNoMember` / `CannotImportName` (name is no declaration / re-export / submodule —
   members come from `module_member_cache` + `module_children`, built by `TypeChecker::namespace_type`),
   `UnimportedModuleType` (a type spelled through a module this file did not bind).

@@ -385,7 +385,7 @@ impl GeneratorState {
 }
 
 
-/// テンプレートの値の番号（宣言を実行するたびに新しい・複製は同じ番号）。具体化の登録（`Interpreter::template_class_cache` など）の鍵。
+/// テンプレートの値の番号（宣言を実行するたびに新しい・複製は同じ番号）。具体化の登録（`Interpreter::template_instances`）の鍵。
 ///
 /// ⚠ 以前は値のポインタを鍵にしていたが、非同期タスクへ送る大域は値ごとに写すので、`from m import Box` した `Box` と `m` の大域の
 ///   `Box` が別のポインタになり、タスクの中の `Box[int](1)` がいつも「具体化されていない」になっていた（open_bugs.md の #90・2026-12-23）。

@@ -39,6 +39,31 @@ use std::path::{Component, Path, PathBuf};
 /// エントリのディレクトリより上を表すモジュール名の部分（`..` の代わり）。
 pub const PARENT_SEGMENT: &str = "__parent__";
 
+/// 「どのモジュールから書いても同じ型を指す綴り」の先頭（`__mod__.pkg.util.Tag`・入口のファイルの型は `__mod__.__main__.Tag`）。
+///
+/// 単相化が、テンプレートのモジュールの本体に置く具体化の型引数に使う（`meta_expand::type_names`・open_bugs.md の #45）。利用者は書かない。
+/// ⚠ 頭を識別子の形にしてあるので、型の綴りを読む所（`.` で区切った名前）はそのまま読める。続きは名前空間のメンバーの形なので、
+///   名前の置き換え（`template_subst::subst_type`）も受けない。
+pub const ABSOLUTE_PREFIX: &str = "__mod__.";
+
+/// [`ABSOLUTE_PREFIX`] の後で、入口のファイルを表すモジュール名。
+pub const ENTRY_SEGMENT: &str = "__main__";
+
+/// モジュール `module`（入口のファイルは空文字列）の型 `name` の、どのモジュールから書いても同じ型を指す綴り。
+pub fn absolute_type(module: &str, name: &str) -> String {
+    let module = if module.is_empty() { ENTRY_SEGMENT } else { module };
+    format!("{ABSOLUTE_PREFIX}{module}.{name}")
+}
+
+/// 文字列の中の [`absolute_type`] の綴りを、型レジストリの修飾名（`pkg.util.Tag`・入口のファイルの型は `Tag`）にする。
+pub fn strip_absolute(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(ABSOLUTE_PREFIX) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let entry = format!("{ABSOLUTE_PREFIX}{ENTRY_SEGMENT}.");
+    std::borrow::Cow::Owned(text.replace(&entry, "").replace(ABSOLUTE_PREFIX, ""))
+}
+
 /// パスを**字句的に**正規化する（`.` を消し、`..` を手前の部分と打ち消す）。fs は引かない。
 ///
 /// ⚠ 打ち消せない `..`（相対パスの先頭）はそのまま残す。

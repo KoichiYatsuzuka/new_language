@@ -84,6 +84,7 @@ pub(super) fn expand_module(
         owner: ex.owner.take(),
     };
     super::prescan_runtime_names(ex, &body);
+    ex.mono.templates = super::monomorph::Templates::of_module(&shown);
     // ⚠ 単相化は有効になっている（メタ関数を持つモジュールだけがここへ来て、そのプログラムは `expand_with` が最初から
     //   有効にする・open_bugs.md #18）。
     debug_assert!(ex.mono.enabled, "メタ関数を持つモジュールの展開で単相化が無効");

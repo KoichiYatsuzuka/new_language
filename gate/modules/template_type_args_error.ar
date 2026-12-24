@@ -1,0 +1,7 @@
+# template_type_args_error.ar — 型引数に渡したクラスと同じ名前の、別のクラスの値は渡せない（open_bugs.md の #45）
+import template_type_args_mods.core as c
+import template_type_args_mods.other as o
+
+let a = c.Box[o.Tag](c.Tag(1))  # expect: static CallArgTypeMismatch
+let s: c.Box[c.Tag] = c.Box[o.Tag](o.Tag("x"))  # expect: static VarTypeMismatch
+let n = c.first[o.Tag]([o.Tag("y")]).v  # expect: static NoSuchMember

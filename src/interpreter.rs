@@ -622,23 +622,11 @@ pub struct Interpreter {
     /// `vm_chunks` と同型だが `GeneratorFnValue` を指すため別テーブル。`Weak` でアドレス再利用を弾く。
     pub(self) vm_gen_chunks:
         HashMap<usize, (std::rc::Weak<GeneratorFnValue>, Option<Rc<crate::vm::Chunk>>)>,
-    /// テンプレート関数/ジェネレータ関数の実体化メモ（タスク #7）。
-    /// キー = `(テンプレートの番号, 具体型引数リスト)`（[`TemplateId`]）。値 = 置換済み具体 `FnValue`。
-    /// 同一 `(テンプレート, 型引数)` の再実体化で **AST 置換（`subst_stmts` の clone-walk）を省略**し、
-    /// かつ **安定した `Rc<FnValue>` アドレスにより `vm_chunks` の Chunk が再利用**される
-    /// （従来は呼び出しごとに一時 fn_val を作って捨てるため毎回再コンパイルしていた, §2.2）。
-    /// テンプレートは寿命が長い（グローバル束縛）ので実体化数は有限＝メモリは有界。
-    pub(self) template_fn_cache: HashMap<(TemplateId, Vec<String>), Rc<FnValue>>,
-    /// テンプレートジェネレータ関数の実体化メモ（タスク #7）。`template_fn_cache` と同様。
-    pub(self) template_gen_cache: HashMap<(TemplateId, Vec<String>), Rc<GeneratorFnValue>>,
-    /// テンプレート**クラス**の具体化の登録（Phase T・D3）。キーは他の 2 本と同形の
-    /// `(テンプレートの番号, 型引数)`。
+    /// テンプレートの具体化の登録（[`templates::TemplateInstances`]）。
     ///
-    /// ⚠ 具体化は展開時に作り、その宣言が定義された時点でここへ入る（`register_mono_instance`・
-    ///   D36・タスク 2-16）。同じ `Box[int]` はいつも同じクラスなので、`Value::Class` の等値
-    ///   （class_id 比較）も属性アクセスの IC も成り立つ（以前の実行時の具体化〔削除済み〕は、
-    ///   これが無いと実体化のたびに新しい class_id を発行していた）。
-    pub(self) template_class_cache: HashMap<(TemplateId, Vec<String>), Rc<ClassValue>>,
+    /// ⚠ 具体化は展開時に作り、その宣言が定義された時点でここへ入る（`register_mono_instance`・D36・タスク 2-16）。同じ `Box[int]` は
+    ///   いつも同じクラス・関数なので、`Value::Class` の等値も属性アクセスの IC も、関数の Chunk の再利用も成り立つ。
+    pub(self) template_instances: templates::TemplateInstances,
     /// VM の値スタックバッファ（per-call 確保を避けるため使い回す）。
     /// 実行中は `std::mem::take` で借り出し、復帰時に容量ごと戻す（Phase V）。
     pub(crate) vm_stack: Vec<Value>,
@@ -914,9 +902,7 @@ impl Interpreter {
             vm_gen_chunks: HashMap::new(),
             vm_toplevel_chunks: HashMap::new(),
             toplevel_globals: std::collections::HashMap::new(),
-            template_fn_cache: HashMap::new(),
-            template_gen_cache: HashMap::new(),
-            template_class_cache: HashMap::new(),
+            template_instances: Default::default(),
             vm_stack: Vec::new(),
             vm_frames: Vec::new(),
             vm_saved: Vec::new(),

@@ -1,0 +1,18 @@
+# template_module_types.ar — import したテンプレートの型引数に、別のモジュールのクラスとこのファイルのクラスを渡す（open_bugs.md の #45）
+#
+# 型引数の名前は、書いたファイルの名前で引く。対になるエラー: template_module_types_error.ar
+import template_modules.containers as c
+import template_modules.shapes as s
+from template_modules.shapes import Label
+
+class Point:
+    let x: int
+
+let labels = [s.Label("a"), s.Label("b")]
+print(c.first[s.Label](labels).text)     # a
+
+let b = c.Box[Label](Label("inside"))
+print(b.get().text)                      # inside
+print(b is c.Box[s.Label])               # True（別名で書いても同じ具体化）
+
+print(c.Box[Point](Point(3)).get().x)    # 3

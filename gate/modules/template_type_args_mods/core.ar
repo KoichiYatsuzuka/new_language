@@ -1,0 +1,55 @@
+# テンプレートを宣言するモジュール。自分のクラス Tag と、ほかのモジュールの Label を使う具体化も持つ。
+from .labels import Label
+
+class Tag:
+    let v: int
+
+trait Named:
+    fn name(self) -> str:
+        ...
+
+class Kit(Named):
+    let n: str
+
+    fn name(self) -> str:
+        return self.n
+
+fn first[T](let xs: list[T]) -> T:
+    return xs[0]
+
+fn is_it[T](let x: Any) -> bool:
+    return x is T
+
+gen each[T](let xs: list[T]) -> T:
+    for x in xs:
+        yield x
+
+class Box[T]:
+    mut v: T
+
+    fn get(self) -> T:
+        return self.v
+
+    fn holds(self, let x: Any) -> bool:
+        return x is T
+
+class Keep[T]:
+    mut v: T
+
+    fn get(self) -> T:
+        return self.v
+
+class Outer[T]:
+    mut inner: Box[T]
+
+fn wrap[T](mut x: T) -> Box[T]:
+    return Box[T](x)
+
+fn named[T: Named](let x: T) -> str:
+    return x.name()
+
+fn is_own_box(let x: Any) -> bool:
+    return x is Box[Tag]
+
+fn is_label_box(let x: Any) -> bool:
+    return x is Box[Label]

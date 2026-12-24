@@ -165,6 +165,10 @@ impl TypeRegistry {
     }
 
     fn resolve_word<'a>(&'a self, name: &'a str) -> Cow<'a, str> {
+        // 具体化の型引数の、どのモジュールからも同じ型を指す綴り（open_bugs.md の #45）
+        if name.starts_with(crate::module_path::ABSOLUTE_PREFIX) {
+            return crate::module_path::strip_absolute(name);
+        }
         let Some(scope) = self.scopes.current() else {
             return Cow::Borrowed(name);
         };

@@ -597,10 +597,50 @@ impl Interpreter {
         }
     }
 
+    /// 大域 `globals` で書いた名前 `name`（`Tag`・`l.Tag`）が指す値。
+    pub(crate) fn type_value_in(&self, globals: u32, name: &str) -> Option<Value> {
+        if let Some(absolute) = name.strip_prefix(crate::module_path::ABSOLUTE_PREFIX) {
+            return self.absolute_value(absolute);
+        }
+        let mut parts = name.split('.');
+        let first = self.global_value_in(globals, parts.next()?)?;
+        parts.try_fold(first, |cur, seg| match &cur {
+            Value::Namespace(ns) => self.namespace_member(ns, seg),
+            _ => None,
+        })
+    }
+
+    /// 読み込んだモジュールの名前から書いた名前（`pkg.util.Tag`・入口のファイルは `__main__.Tag`）が指す値
+    /// （[`crate::module_path::ABSOLUTE_PREFIX`] の続き）。
+    fn absolute_value(&self, path: &str) -> Option<Value> {
+        let names = &path[..path.find('[').unwrap_or(path.len())];
+        if let Some(name) = path.strip_prefix(crate::module_path::ENTRY_SEGMENT).and_then(|r| r.strip_prefix('.')) {
+            return self.global_value_in(0, name);
+        }
+        // いちばん長いモジュールの名前から
+        for (at, _) in names.match_indices('.').collect::<Vec<_>>().into_iter().rev() {
+            let (module, rest) = (&path[..at], &path[at + 1..]);
+            if let Some(g) = self.global_module_names.iter().rposition(|n| n.as_deref() == Some(module)) {
+                return self.global_value_in(g as u32, rest);
+            }
+            let parts: Vec<String> = module.split('.').map(str::to_string).collect();
+            if let Some(ns) = self.loaded_module(&parts) {
+                return rest.split('.').try_fold(Value::Namespace(ns), |cur, seg| match &cur {
+                    Value::Namespace(ns) => self.namespace_member(ns, seg),
+                    _ => None,
+                });
+            }
+        }
+        None
+    }
+
     /// `a.b`（名前空間を通した名前）が指す値。引けなければ `None`（7-27・Python のモジュールの名前空間を引く）。
     /// 最後の名前はテンプレートの具体化でもよい（`m.Box[t.Tag]`・型引数の中の `.` では分けない・open_bugs.md の #81）。
     /// ⚠ 評価コア（`native` なし）でも使う（別名で書いたテンプレート `m.Box`・known_bugs.md #39）。
     pub(crate) fn dotted_value(&self, path: &str) -> Option<Value> {
+        if let Some(absolute) = path.strip_prefix(crate::module_path::ABSOLUTE_PREFIX) {
+            return self.absolute_value(absolute);
+        }
         let (names, args) = path.split_at(path.find('[').unwrap_or(path.len()));
         let last = names.rfind('.').map_or(0, |i| i + 1);
         let mut parts = names[..last].split_terminator('.').chain(std::iter::once(&path[last..]));

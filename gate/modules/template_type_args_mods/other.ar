@@ -1,0 +1,20 @@
+# core と同じ名前のクラスを持つモジュール。自分のクラスを core のテンプレートへ渡す。
+from . import core
+
+class Tag:
+    let w: str
+
+enum Color:
+    RED
+    BLUE
+
+new_type Meter: float
+
+fn own_box(mut t: Tag) -> core.Box[Tag]:
+    return core.Box[Tag](t)
+
+fn is_own(let x: Any) -> bool:
+    return core.is_it[Tag](x)
+
+fn kit_name(let k: core.Kit) -> str:
+    return core.named[core.Kit](k)

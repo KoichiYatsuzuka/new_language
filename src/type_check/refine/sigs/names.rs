@@ -17,8 +17,10 @@ pub(super) struct Scope {
 #[derive(Default)]
 pub(super) struct NameTable(pub(super) HashMap<String, Scope>);
 
-/// 修飾名（`module` が空ならメインのプログラム）。
+/// 修飾名（`module` が空ならメインのプログラム）。具体化の名前の型引数は、どのモジュールからも同じ型を指す綴りを修飾名にする
+/// （`first[__mod__.a.Tag]` → `m.first[a.Tag]`・open_bugs.md の #45）。
 pub(crate) fn qualify(module: &str, name: &str) -> String {
+    let name = crate::module_path::strip_absolute(name);
     if module.is_empty() { name.to_string() } else { format!("{module}.{name}") }
 }
 
@@ -40,6 +42,9 @@ impl NameTable {
     }
 
     fn resolve_word(&self, module: &str, word: &str) -> String {
+        if word.starts_with(crate::module_path::ABSOLUTE_PREFIX) {
+            return crate::module_path::strip_absolute(word).into_owned();
+        }
         let (mut module, mut word) = (module.to_string(), word.to_string());
         // 再エクスポート（`from core import x` した名前を、さらに取り込む）をたどる
         for _ in 0..16 {

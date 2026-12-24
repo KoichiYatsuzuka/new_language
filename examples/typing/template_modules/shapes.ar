@@ -1,0 +1,4 @@
+# shapes.ar — template_module_types.ar が、containers.ar のテンプレートの型引数に使うクラス
+
+class Label:
+    let text: str

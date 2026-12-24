@@ -465,7 +465,7 @@ impl StaticTypeError {
 
     /// エラーの詳細メッセージ文字列を ANSI エスケープシーケンス付きで返す。
     pub fn detail_str(&self) -> String {
-        self.kind.detail()
+        crate::module_path::strip_absolute(&self.kind.detail()).into_owned()
     }
 }
 

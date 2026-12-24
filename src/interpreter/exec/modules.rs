@@ -78,7 +78,7 @@ impl Interpreter {
     }
 
     /// 読み込み済みのモジュール（`module` の名前で、言語を問わず）。
-    fn loaded_module(&self, module: &[String]) -> Option<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>> {
+    pub(crate) fn loaded_module(&self, module: &[String]) -> Option<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>> {
         let key = PathBuf::from(module.join("/"));
         self.module_cache.iter().find_map(|((_, path), state)| match state {
             ModuleState::Loaded(ns) if *path == key => Some(ns.clone()),

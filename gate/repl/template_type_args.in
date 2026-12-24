@@ -1,0 +1,28 @@
+# template_type_args.in — 対話 REPL: 取り込んだテンプレートに、別のモジュールのクラスと、前のブロックで宣言したクラスを渡す（open_bugs.md の #45）。
+# 名前（`Tag`・`Mine`）が後のブロックで別のクラスを指すようになっても、新しいクラスの具体化を使う。
+import gate.modules.template_type_args_mods.core as c
+##REPL_EXEC##
+import gate.modules.template_type_args_mods.other as o
+##REPL_EXEC##
+c.Box[o.Tag](o.Tag("first")).get().w
+##REPL_EXEC##
+from gate.modules.template_type_args_mods.core import Tag, first
+##REPL_EXEC##
+first[Tag]([Tag(3)]).v
+##REPL_EXEC##
+from gate.modules.template_type_args_mods.other import Tag
+##REPL_EXEC##
+first[Tag]([Tag("second")]).w
+##REPL_EXEC##
+[c.is_it[Tag](Tag("a")), c.is_it[c.Tag](Tag("a"))]
+##REPL_EXEC##
+class Mine:
+    let q: int
+##REPL_EXEC##
+c.Box[Mine](Mine(2)).get().q
+##REPL_EXEC##
+class Mine:
+    let q: str
+##REPL_EXEC##
+c.Box[Mine](Mine("new")).get().q
+##REPL_EXEC##

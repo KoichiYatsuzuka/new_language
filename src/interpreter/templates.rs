@@ -10,6 +10,29 @@
 use crate::ast::{CallArg, TemplateParam};
 
 use super::{DictData, Interpreter, Value};
+use crate::interpreter::value::TemplateId;
+
+/// [`TemplateInstances::found`] の表。
+type FoundInstances = std::collections::HashMap<(TemplateId, u32), Vec<(Vec<String>, Value)>>;
+
+/// 具体化の登録: テンプレートの番号ごとの、展開時に作って定義し終えた具体化。
+#[derive(Default)]
+pub(super) struct TemplateInstances {
+    /// 定義した具体化（定義した大域の添字・型引数の綴り・値）。
+    made: std::collections::HashMap<TemplateId, Vec<(u32, Vec<String>, Value)>>,
+    /// 引き終えた綴り: `(テンプレート, 綴りを書いた大域)` → 型引数の綴りごとの具体化。数は少ないので順に照らす（呼び出しのたびに
+    /// 鍵の文字列を作らない）。
+    ///
+    /// ⚠ 大域も鍵に入れる: 同じ綴り `Tag` が、ファイルごとに別のクラスを指す（open_bugs.md の #45）。
+    found: std::cell::RefCell<FoundInstances>,
+}
+
+impl TemplateInstances {
+    /// 引き終えた綴りを忘れる（対話 REPL で、名前が別のクラスを指すようになりうるとき）。
+    pub(super) fn forget_found(&mut self) {
+        self.found.get_mut().clear();
+    }
+}
 
 /// テンプレート実体化に渡す呼び出し引数（#27-c）。
 ///
@@ -80,9 +103,15 @@ impl Interpreter {
         type_name: &str,
         trait_name: &str,
     ) -> Result<bool, String> {
-        match self.get_val(type_name) {
-            Some(Value::Class(cls)) => Ok(cls.bases.contains(&trait_name.to_string())),
-            Some(_) => Ok(false), // 組み込み型や非クラス値は trait を実装していない
+        match self.type_target(type_name) {
+            // ⚠ trait の名前はテンプレートのモジュールのもの。どの trait かは展開のときに確かめてあり（`TypeNames::implements`）、
+            //   ここは名前だけを見る
+            Some(Value::Class(cls)) => {
+                let bare = |n: &str| n.rsplit('.').next() == Some(trait_name);
+                Ok(cls.bases.iter().any(|b| bare(b)))
+            }
+            Some(_) => Ok(false), // クラスでない値は trait を実装していない
+            None if self.get_val(type_name).is_some() || type_name.contains('[') => Ok(false), // 組み込みの型
             None => Err(format!("NameError: type `{type_name}` is not defined")),
         }
     }
@@ -135,14 +164,13 @@ impl Interpreter {
                 // テンプレート関数: 制約を検証し、展開時に作った具体化（普通の関数）を実行する。
                 // 制約検証は毎回行う（安価・エラー意味論を保つ）。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (tmpl.id, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器が置いた宣言は、定義された
-                //   時点でこのキャッシュに入る（`register_mono_instance`）。実行時には作らない。
-                let Some(fn_val) = self.template_fn_cache.get(&key).cloned() else {
+                //   時点で登録される（`register_mono_instance`）。実行時には作らない。
+                let Some(Value::Function(fn_val)) = self.find_instance(tmpl.id, type_args) else {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
                 };
                 let evaled = call_args.into_evaled(self)?;
-                self.exec_fn_evaled(fn_val, &evaled, None, None)
+                self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, None)
             }
             Value::TemplateClass(tmpl) => {
                 // テンプレートクラス: 制約を検証し、展開時に作った具体化（普通のクラス）をインスタンス化する。
@@ -151,28 +179,26 @@ impl Interpreter {
                 // ⚠ 同じ型引数の具体化は**同じクラス**（展開時に 1 回だけ作る）。`Value::Class` の等値
                 //    （クラスの型記述子の比較）も R3 の属性 IC もこれを前提にしている（D3）。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (tmpl.id, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器が置いたクラスは、定義された
-                //   時点でこのキャッシュに入る（`register_mono_instance`）。実行時には作らない。
+                //   時点で登録される（`register_mono_instance`）。実行時には作らない。
                 //   クラス変数の初期化もその定義で済んでいる。
-                let Some(cls) = self.template_class_cache.get(&key).cloned() else {
+                let Some(Value::Class(cls)) = self.find_instance(tmpl.id, type_args) else {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
                 };
                 // ⚠ 引数の評価は**クラスが決まった後**（既存の順序を保つ。先に評価すると
                 //   制約検証より前に副作用が起きる）。
                 let evaled = call_args.into_evaled(self)?;
-                self.instantiate_evaled(cls, evaled)
+                self.instantiate_evaled(cls.rc().clone(), evaled)
             }
             Value::TemplateGenFn(tmpl) => {
                 // テンプレートジェネレータ関数: 展開時に作った具体化をジェネレータとして実行する。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (tmpl.id, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16・関数と同じ）。
-                let Some(gen_fn) = self.template_gen_cache.get(&key).cloned() else {
+                let Some(Value::GeneratorFn(gen_fn)) = self.find_instance(tmpl.id, type_args) else {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
                 };
                 let evaled = call_args.into_evaled(self)?;
-                self.exec_generator_evaled(gen_fn, evaled, None, true)
+                self.exec_generator_evaled(gen_fn.rc().clone(), evaled, None, true)
             }
             // Signal[T]() — 型付きシグナルを生成する（型引数は型チェックの注釈としてのみ使用）
             Value::Type(ref t) if t == "Signal" => {
@@ -259,6 +285,11 @@ impl Interpreter {
         )
     }
 
+    /// 具体化を引き終えた綴りを忘れる（REPL のブロックの始め: 名前が別のクラスを指すようになりうる）。
+    pub fn forget_instance_lookups(&mut self) {
+        self.template_instances.forget_found();
+    }
+
     /// 名前 `name`（`Box[int]`）が、今の大域で見えるテンプレートの作り済みの具体化なら、その値。
     ///
     /// 具体化は**テンプレートを宣言したモジュール**の大域に `Box[int]` という名前で入る。`from m import Box` した側と、`Box` を
@@ -272,20 +303,60 @@ impl Interpreter {
 
     /// テンプレートの値 `template` の、型引数 `args` の作り済みの具体化（無ければ `None`）。
     pub(crate) fn template_instance(&self, template: &Value, args: Vec<String>) -> Option<Value> {
-        use crate::interpreter::PtRef;
-        match template {
-            Value::TemplateClass(t) => {
-                self.template_class_cache.get(&(t.id, args)).map(|c| Value::Class(PtRef::new(c.clone())))
-            }
-            Value::TemplateFn(t) => {
-                self.template_fn_cache.get(&(t.id, args)).map(|f| Value::Function(PtRef::new(f.clone())))
-            }
-            Value::TemplateGenFn(t) => self
-                .template_gen_cache
-                .get(&(t.id, args))
-                .map(|g| Value::GeneratorFn(PtRef::new(g.clone()))),
-            _ => None,
+        let id = match template {
+            Value::TemplateClass(t) => t.id,
+            Value::TemplateFn(t) => t.id,
+            Value::TemplateGenFn(t) => t.id,
+            _ => return None,
+        };
+        self.find_instance(id, &args)
+    }
+
+    /// テンプレート `id` の、今の大域で `args` と書いた型引数の具体化。
+    ///
+    /// ⚠⚠ 型引数は**指すクラス**で照らす。綴りは書いたファイルの名前なので、同じクラスが `l.Tag` と `Tag` になり、同じ `Tag` が別のクラスを
+    ///   指す。以前は綴りで引いたので、入口のファイルのクラス `Tag` を渡した `c.is_it[Tag]` が、テンプレートのモジュールの `Tag` の
+    ///   具体化を呼んでいた（open_bugs.md の #45）。
+    fn find_instance(&self, id: TemplateId, args: &[String]) -> Option<Value> {
+        let key = (id, self.cur_globals);
+        if let Some((_, v)) = self.template_instances.found.borrow().get(&key).and_then(|f| f.iter().find(|(a, _)| a == args)) {
+            return Some(v.clone());
         }
+        let identify = |globals: u32, args: &[String]| args.iter().map(|a| self.type_identity(globals, a)).collect::<Vec<_>>();
+        let wanted = identify(self.cur_globals, args);
+        let made = self.template_instances.made.get(&id)?;
+        let (_, _, value) = made.iter().rev().find(|(globals, args, _)| identify(*globals, args) == wanted)?;
+        self.template_instances.found.borrow_mut().entry(key).or_default().push((args.to_vec(), value.clone()));
+        Some(value.clone())
+    }
+
+    /// 大域 `globals` で書いた型引数 `arg` の、名前を指すものの番号に替えた綴り（`list[l.Tag]` → `list[#1234]`）。
+    fn type_identity(&self, globals: u32, arg: &str) -> String {
+        let mut out = String::with_capacity(arg.len());
+        let mut word = String::new();
+        let flush = |word: &mut String, out: &mut String| {
+            let target = if word.is_empty() { None } else { self.type_value_in(globals, word) };
+            match target {
+                Some(Value::Class(c)) => out.push_str(&format!("#{}", c.desc.addr())),
+                Some(Value::Trait(t) | Value::Protocol(t)) => out.push_str(&format!("#{}", t.addr())),
+                Some(Value::TemplateClass(t)) => out.push_str(&format!("#{:?}", t.id)),
+                Some(Value::PyObject(h)) => out.push_str(&format!("#{:p}", h.identity())),
+                _ => out.push_str(word),
+            }
+            word.clear();
+        };
+        crate::dep_syntax::each_char(arg, &mut |_, c, quoted| {
+            if !quoted && (c.is_alphanumeric() || matches!(c, '_' | '.')) {
+                word.push(c);
+            } else {
+                flush(&mut word, &mut out);
+                if !c.is_whitespace() || quoted {
+                    out.push(c);
+                }
+            }
+        });
+        flush(&mut word, &mut out);
+        out
     }
 
     /// 単相化した宣言（`Box[int]`）を定義したときに、**定義したスコープで見えるテンプレート**の
@@ -305,18 +376,17 @@ impl Interpreter {
             .and_then(|s| s.get(base))
             .map(|v| v.get_value())
             .or_else(|| self.vm_load_name(base));
-        match (tmpl, value) {
-            (Some(Value::TemplateClass(t)), Value::Class(c)) => {
-                self.template_class_cache.insert((t.id, args), (c.clone()).rc().clone());
-            }
-            (Some(Value::TemplateFn(t)), Value::Function(f)) => {
-                self.template_fn_cache.insert((t.id, args), (f.clone()).rc().clone());
-            }
-            (Some(Value::TemplateGenFn(t)), Value::GeneratorFn(g)) => {
-                self.template_gen_cache.insert((t.id, args), (g.clone()).rc().clone());
-            }
-            _ => {}
-        }
+        let id = match (tmpl, value) {
+            (Some(Value::TemplateClass(t)), Value::Class(_)) => t.id,
+            (Some(Value::TemplateFn(t)), Value::Function(_)) => t.id,
+            (Some(Value::TemplateGenFn(t)), Value::GeneratorFn(_)) => t.id,
+            _ => return,
+        };
+        let globals = self.cur_globals;
+        let made = self.template_instances.made.entry(id).or_default();
+        made.retain(|(g, a, _)| !(*g == globals && *a == args));
+        made.push((globals, args, value.clone()));
+        self.template_instances.forget_found();
     }
 
 

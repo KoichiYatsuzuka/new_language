@@ -33,6 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::{Expr, Stmt};
+use super::type_names::TypeNames;
 use crate::template_imports::{arrow_import, instance_decl_name, module_key, template_decl_name, ModuleExports};
 
 /// 1 つのプログラムで作ってよい具体化の数の上限（タスク 2-9）。
@@ -60,8 +61,10 @@ pub(super) struct Templates {
     /// 作った（あるいは作っている最中の）具体化の名前。「実体化中」のフラグを兼ねる
     /// （型レベルの再帰 `Node[T]` の中の `Node[T]` で無限に潜らないように）。
     made: HashSet<String>,
-    /// それまでに宣言されたクラスの基底（クラス名 → 基底の trait 名）。制約の判定に使う（タスク 2-14）。
-    class_bases: HashMap<String, Vec<String>>,
+    /// この枠のモジュールの名前（メインは空文字列）。型引数の名前を引く文脈（[`TypeNames`]）。
+    module: String,
+    /// それまでに宣言されたクラス。制約付きの具体化は、型引数のクラスの宣言より後に置く（タスク 2-16）。
+    classes: HashSet<String>,
     /// **テンプレートの宣言より前**に書かれた具体化（タスク 2-14）。宣言に出会ったら作る。
     pending: Vec<(String, Vec<String>)>,
     /// `import` したモジュールのテンプレートの呼び名（タスク 2-15）。
@@ -99,6 +102,8 @@ pub(super) struct Mono {
     pub(super) templates: Templates,
     /// このプログラムで作った具体化の数（[`INSTANCE_BUDGET`] の判定用・全体で 1 つ）。
     count: usize,
+    /// モジュールごとの型の名前（型引数を、テンプレートのモジュールから見える綴りにする・open_bugs.md の #45）。
+    names: TypeNames,
     /// プログラム全体の node-id カウンタ。コピーの node-id を振り直すのに使う（タスク 2-13）。
     counter: std::rc::Rc<std::cell::Cell<u32>>,
     /// このプログラム（か、読み込んだモジュール）がテンプレートを宣言しているか、宣言しうるか（メタ関数の構文があれば、
@@ -142,11 +147,11 @@ fn has_type_params(s: &Stmt) -> bool {
 ///   ここで作らないとどこにも無い。
 /// ⚠ メタ関数を持つモジュールは読み込むときに展開され、そこで単相化も済んでいる（2-12）。
 ///   既に置かれた具体化は「作った」ことにする（二重に置かない）。
-fn monomorphize_module_body(m: &mut Mono, body: &mut Vec<Stmt>) -> Result<(), String> {
+fn monomorphize_module_body(m: &mut Mono, module: &str, body: &mut Vec<Stmt>) -> Result<(), String> {
     if !declares_template(body) {
         return Ok(());
     }
-    let mut frame = Templates::default();
+    let mut frame = Templates::of_module(module);
     frame.made.extend(body.iter().filter_map(instance_decl_name).map(str::to_string));
     std::mem::swap(&mut m.templates, &mut frame);
     let was_enabled = std::mem::replace(&mut m.enabled, true);
@@ -185,7 +190,7 @@ fn note_import(t: &mut Templates, st: &Stmt, at: usize) -> Vec<String> {
     let Some((lang, module, body)) = arrow_import(st) else { return Vec::new() };
     let key = module_key(lang, module);
     if !t.modules.contains_key(&key) && declares_template(body) {
-        t.modules.insert(key, ModuleFrame { templates: module_templates(body), place: ImportPlace::At(at) });
+        t.modules.insert(key, ModuleFrame { templates: module_templates(&module.join("."), body), place: ImportPlace::At(at) });
     }
     let mut noted = Vec::new();
     for b in t.exports.note(st) {
@@ -198,8 +203,8 @@ fn note_import(t: &mut Templates, st: &Stmt, at: usize) -> Vec<String> {
 /// `import` したモジュールの本体から、テンプレートの枠を作る（タスク 2-15）。
 ///
 /// ⚠ 本体に既に置かれている具体化（モジュール自身の中の具体化）は「作った」ことにする（二重に置かない）。
-fn module_templates(body: &[Stmt]) -> Templates {
-    let mut t = Templates::default();
+fn module_templates(module: &str, body: &[Stmt]) -> Templates {
+    let mut t = Templates::of_module(module);
     for (at, st) in body.iter().enumerate() {
         if let Some(name) = instance_decl_name(st) {
             t.made.insert(name.to_string());
@@ -208,8 +213,8 @@ fn module_templates(body: &[Stmt]) -> Templates {
             let prefix = format!("{name}[");
             t.made.retain(|c| !c.starts_with(&prefix));
             note_template(&mut t, name, st);
-        } else if let Stmt::ClassDef { name, bases, .. } = st {
-            t.class_bases.insert(name.clone(), bases.clone());
+        } else if let Stmt::ClassDef { name, .. } = st {
+            t.classes.insert(name.clone());
         } else {
             note_import(&mut t, st, at);
         }
@@ -218,15 +223,23 @@ fn module_templates(body: &[Stmt]) -> Templates {
 }
 
 impl Templates {
+    /// モジュール `module`（メインは空文字列）の空の枠。
+    pub(super) fn of_module(module: &str) -> Self {
+        Self { module: module.to_string(), ..Self::default() }
+    }
+
     /// 具体化 `base[args]`（この枠での綴り）を作り済みか。`import` したテンプレートは、宣言したモジュールの枠までたどる。
-    fn is_made(&self, base: &str, args: &[String]) -> bool {
+    fn is_made(&self, names: &TypeNames, base: &str, args: &[String]) -> bool {
         if self.decls.contains_key(base) {
             return self.made.contains(&crate::template_subst::instance_name(base, args));
         }
         self.imports
             .get(base)
             .and_then(|(key, name)| Some((self.modules.get(key)?, name)))
-            .is_some_and(|(frame, name)| frame.templates.is_made(name, args))
+            .is_some_and(|(frame, name)| {
+                let there = args.iter().map(|a| names.translate(a, &self.module, &frame.templates.module));
+                there.collect::<Result<Vec<_>, _>>().is_ok_and(|args| frame.templates.is_made(names, name, &args))
+            })
     }
 
     /// REPL の次のブロックの枠にする: 前のブロックまでに**実行し終えた文** `previous` から、テンプレートと作った具体化を作り直す。
@@ -238,7 +251,7 @@ impl Templates {
     pub(super) fn continue_from(&mut self, previous: &[Stmt]) {
         // まだ宣言に出会っていない具体化は持ち越す（宣言が後のブロックに来る）
         let pending = std::mem::take(&mut self.pending);
-        *self = module_templates(previous);
+        *self = module_templates("", previous);
         self.pending = pending;
         for frame in self.modules.values_mut() {
             let ImportPlace::At(at) = frame.place else { continue };
@@ -263,7 +276,15 @@ impl Templates {
 impl Mono {
     /// ⚠ `counter` は本体をパースしたパーサと**同じ**カウンタ（設計書 §0.3）。
     pub(super) fn new(counter: std::rc::Rc<std::cell::Cell<u32>>) -> Self {
-        Self { templates: Templates::default(), count: 0, counter, enabled: false }
+        Self { templates: Templates::default(), count: 0, names: TypeNames::default(), counter, enabled: false }
+    }
+
+    /// プログラム（REPL ではブロック）の型の名前を、展開の前に控える（宣言より前に書いた具体化の型引数も引けるように）。
+    /// メタ関数が置いた宣言は、置いたときに足す（[`note_decls`]）。
+    pub(super) fn scan_type_names(&mut self, stmts: &[Stmt]) {
+        if self.enabled {
+            self.names.scan("", stmts);
+        }
     }
 
     /// コピーの node-id を振るカウンタを差し替える（REPL はブロックごとにパーサが違う・タスク 2-16）。
@@ -291,6 +312,7 @@ pub fn monomorphize(
     if !m.enabled {
         return (stmts, None);
     }
+    m.scan_type_names(&stmts);
     let mut out: Vec<Stmt> = Vec::with_capacity(stmts.len());
     for st in &stmts {
         if let Err(e) = instantiate_sites(&mut m, st, &mut out) {
@@ -314,23 +336,26 @@ pub fn monomorphize(
 pub(super) fn note_decls(m: &mut Mono, out: &mut Vec<Stmt>, from: usize) -> Result<(), String> {
     // ⚠ `import` したモジュールは、先に**モジュール自身の中の具体化**を単相化する（タスク 2-15）。
     for st in out[from..].iter_mut() {
-        if let Stmt::Import { lang, body, .. } | Stmt::FromImport { lang, body, .. } = st {
+        if let Stmt::Import { lang, module, body, .. } | Stmt::FromImport { lang, module, body, .. } = st {
             if crate::module_path::is_arrow_source_lang(lang) {
-                monomorphize_module_body(m, body)?;
+                monomorphize_module_body(m, &module.join("."), body)?;
             }
         }
     }
     let mut noted: Vec<String> = Vec::new();
     let mut noted_classes: Vec<String> = Vec::new();
     for (i, st) in out[from..].iter().enumerate() {
+        if m.enabled {
+            m.names.note(&m.templates.module, st);
+        }
         match st {
             // ⚠ `import` したモジュールのテンプレートも具体化できるようにする（タスク 2-15）。
             Stmt::Import { .. } | Stmt::FromImport { .. } => {
                 noted.extend(note_import(&mut m.templates, st, from + i));
             }
-            Stmt::ClassDef { name, template_params, bases, .. } => {
+            Stmt::ClassDef { name, template_params, .. } => {
                 if template_params.is_empty() {
-                    m.templates.class_bases.insert(name.clone(), bases.clone());
+                    m.templates.classes.insert(name.clone());
                     // ⚠ このクラスを型引数にして保留していた制約付きの具体化を作れる（2-16）。
                     noted_classes.push(name.clone());
                 } else {
@@ -419,7 +444,7 @@ fn instantiate(
     //   ⚠ この枠が同じ名前のテンプレートを宣言していればそちらが勝つ（後から隠した形）。
     if !m.templates.decls.contains_key(base) {
         if let Some((key, name)) = m.templates.imports.get(base).cloned() {
-            if m.templates.is_made(base, args) {
+            if m.templates.is_made(&m.names, base, args) {
                 return Ok(());
             }
             return instantiate_imported(m, &key, &name, args, out, chain);
@@ -457,9 +482,11 @@ fn instantiate(
     //   ——「型引数がクラスで、その基底にその trait がある」（タスク 2-14）。
     for (p, a) in params.iter().zip(args) {
         let Some(first) = p.constraints.first() else { continue };
-        match m.templates.class_bases.get(a) {
-            Some(bases) => {
-                if let Some(c) = p.constraints.iter().find(|c| !bases.contains(c)) {
+        let waits = m.names.declares(&m.templates.module, a) && !m.templates.classes.contains(a);
+        match m.names.implements(&m.templates.module, a, first).filter(|_| !waits) {
+            Some(_) => {
+                let missing = |c: &&String| m.names.implements(&m.templates.module, a, c) != Some(true);
+                if let Some(c) = p.constraints.iter().find(missing) {
                     return Err(constraint_violation(a, c, &p.name));
                 }
             }
@@ -538,15 +565,12 @@ fn instantiate_imported(
         }
     };
     let mut frame = std::mem::take(&mut module.templates);
-    // ⚠ 型引数は呼び出し側のクラスでもよい（`m.Holder[Cat]`）。制約の判定に呼び出し側の基底も見せる
-    //   （モジュールの名前が先・同名なら隠す）。
-    for (k, v) in &m.templates.class_bases {
-        frame.class_bases.entry(k.clone()).or_insert_with(|| v.clone());
-    }
+    // 型引数を、テンプレートのモジュールから見える綴りにする（open_bugs.md の #45）
+    let there = args.iter().map(|a| m.names.translate(a, &m.templates.module, &frame.module)).collect::<Result<Vec<_>, _>>();
     std::mem::swap(&mut m.templates, &mut frame);
     let r = match &mut out[at] {
         Stmt::Import { body, .. } | Stmt::FromImport { body, .. } => {
-            instantiate(m, name, args, body, chain)
+            there.and_then(|args| instantiate(m, name, &args, body, chain))
         }
         _ => unreachable!("a module frame points at the import statement that loaded it"),
     };
@@ -557,6 +581,7 @@ fn instantiate_imported(
 
 /// 制約違反の文面（実行時の `check_template_constraints` と同じ・タスク 2-16）。
 fn constraint_violation(type_name: &str, constraint: &str, param: &str) -> String {
+    let type_name = crate::module_path::strip_absolute(type_name);
     format!(
         "TemplateError: type `{type_name}` does not satisfy trait `{constraint}` \
          (required for template parameter `{param}`)"

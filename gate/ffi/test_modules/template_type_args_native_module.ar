@@ -1,0 +1,10 @@
+# template_type_args_native_module.ar — template_type_args_native.ar のコンパイル済みモジュール: 取り込んだテンプレートへ、
+# テンプレートのモジュールのクラスと、別のモジュールの同じ名前のクラスを渡す。
+import ...modules.template_type_args_mods.core as c
+import ...modules.template_type_args_mods.other as o
+
+fn go(let n: int) -> int:
+    let xs = [c.Tag(n), c.Tag(4)]
+    let b = c.Box[o.Tag](o.Tag("ab"))
+    let k = c.Box[c.Tag](xs[1])
+    return c.first[c.Tag](xs).v * 100 + len(b.get().w) * 10 + k.get().v

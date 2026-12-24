@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{Expr, Param, Stmt, TemplateParam};
+use crate::module_path::strip_absolute;
 
 use super::super::types::{FnSig, InferredType};
 use super::builtin_entries::builtin_registry;
@@ -108,7 +109,7 @@ pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt], arrow: bool) -> (
         }
     }
     let map = &scope.names;
-    let q = |s: &str| crate::template_subst::subst_type(s, map);
+    let q = |s: &str| strip_absolute(&crate::template_subst::subst_type(s, map)).into_owned();
     let types = annotation_names(&scope, body, arrow);
     let out = body
         .iter()
@@ -170,6 +171,8 @@ pub(super) fn annotation_names(scope: &NameScope, body: &[Stmt], arrow: bool) ->
         for (alias, module) in &scope.modules {
             types.entry(alias.clone()).or_insert_with(|| module.clone());
         }
+        // 具体化の型引数の `__mod__.a.Tag` は修飾名（`a.Tag`）で登録する（open_bugs.md の #45）
+        types.insert(crate::module_path::ABSOLUTE_PREFIX.to_string(), String::new());
     }
     types
 }

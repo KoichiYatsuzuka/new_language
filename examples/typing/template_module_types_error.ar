@@ -1,0 +1,9 @@
+# template_module_types_error.ar — このファイルの型は、同じ名前の型を持つモジュールのテンプレートへ渡せない（open_bugs.md の #101）
+#
+# containers.ar にも `Tag` がある。どちらかの名前を変えるか、このファイルの `Tag` を別のファイルに分けて import する。
+import template_modules.containers as c
+
+class Tag:
+    let x: int
+
+print(c.first[Tag]([Tag(1)]).x)          # TemplateError

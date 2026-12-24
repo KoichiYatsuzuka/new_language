@@ -1,0 +1,7 @@
+# template_type_args_native.ar — コンパイル済みの関数の中でも、取り込んだテンプレートの型引数は、そのファイルの名前で指すクラスになる
+# （open_bugs.md の #45）
+import test_modules.template_type_args_native_module as m
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(repr(m.go).startswith("<native"), True, "go is compiled")
+check_eq(m.go(3), 324, "core.Tag and other.Tag as type arguments")
