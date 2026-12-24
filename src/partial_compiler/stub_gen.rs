@@ -76,6 +76,8 @@ fn params_str(params: &[Param]) -> String {
 /// トップレベル文からスタブ文字列を生成する。対象外の文（変数宣言など）には `None` を返す。
 fn top_level_stub(stmt: &Stmt) -> Option<String> {
     match stmt {
+        // 既定値を出した関数（利用者の名前ではない）
+        Stmt::FnDef { name, .. } if crate::default_fns::is_hoisted(name) => None,
         Stmt::FnDef {
             name,
             template_params,

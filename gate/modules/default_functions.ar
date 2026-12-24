@@ -1,0 +1,52 @@
+# default_functions.ar — 仮引数の既定値に内包表記を書いた関数（full_compile_plan.md 6-4）
+#
+# 引数を省いた呼び出しのたびに評価する。以前は、省くと必ず `VmForceError` で止まった（コンパイル済みでも同じ）。
+from ..lib.check import check_eq
+
+import default_functions_mods.defs as defs
+from default_functions_mods.defs import Row, Box, picked
+
+check_eq(defs.doubled(1), [1, 3, 5], "a function of a compiled module")
+check_eq(defs.doubled(1, [0]), [1], "the argument is given")
+check_eq(defs.total(), "60,1", "a comprehension inside a call")
+check_eq(defs.total(words=["w"]), "6w", "only one is left out")
+check_eq([defs.grown(), defs.grown()], [[0, 1, 9], [0, 1, 9]], "a new list for every call")
+check_eq([x for x in defs.steps()], [0, 10, 20], "a generator")
+check_eq(Row().cells, [0, 0, 0], "`__init__`")
+check_eq(Row([1, 2, 3]).plus(), [1, 3, 5], "a method")
+check_eq(Row.width(), 4, "a static method")
+check_eq(Row().labels(), "1/2", "a default method of a trait")
+check_eq(defs.nested(10), [[10, 11, 12], [10, 15, 20], [7], [10, 9]], "nested functions")
+check_eq(defs.module_instances(), [[3, 4], ["b", "a"]], "instances made by the module")
+check_eq(Box[str](["x", "y"]).at(), ["x", "y"], "an instance made here")
+check_eq(picked[int]([1, 2]), [2, 1], "a template function")
+let f = defs.doubled
+check_eq(f(n=2), [2, 4, 6], "through a function value")
+defs.scale = 3
+check_eq(defs.doubled(0), [0, 3, 6], "the globals of the defining module, at the time of the call")
+
+# 同じ形を、このファイルでも
+let unit = 4
+
+fn here(let n: int, let xs: list[int] = [i * unit for i in range(3)]) -> list[int]:
+    return [x + n for x in xs]
+
+check_eq(here(1), [1, 5, 9], "a function of this file")
+
+fn outer(let base: int) -> list[int]:
+    fn inner(let xs: list[int] = [base + i for i in range(2)]) -> list[int]:
+        return xs
+    if base > 0:
+        fn deeper(let xs: list[int] = [base * i for i in range(3)]) -> list[int]:
+            return xs + inner()
+        return deeper()
+    return inner()
+
+check_eq([outer(2), outer(0)], [[0, 2, 4, 2, 3], [0, 1]], "nested functions of this file")
+
+class Local:
+    let k: int
+    fn many(let self, let xs: list[int] = [i for i in range(2)]) -> int:
+        return self.k + len(xs)
+
+check_eq([Local(1).many(), Local(1).many([])], [3, 1], "a method of this file")

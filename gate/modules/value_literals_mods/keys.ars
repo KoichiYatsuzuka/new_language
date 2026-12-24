@@ -1,0 +1,41 @@
+class Key:
+    mut n: int
+    fn __init__(mut self, n: int) -> None:
+        ...
+    fn __hash__(self) -> int:
+        ...
+    fn __eq__(self, o: Key) -> bool:
+        ...
+
+
+new_type Meters: int
+
+new_type Label: str
+
+new_type Far: Meters
+
+enum Side:
+    LEFT
+    RIGHT
+
+
+fn literals() -> list[Any]:
+    ...
+
+fn copied() -> list[Any]:
+    ...
+
+fn same_dicts() -> list[bool]:
+    ...
+
+fn typed() -> list[int]:
+    ...
+
+fn by_keyword() -> list[Any]:
+    ...
+
+fn again() -> list[Any]:
+    ...
+
+fn members_stay() -> str:
+    ...

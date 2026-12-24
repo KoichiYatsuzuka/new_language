@@ -228,11 +228,11 @@ impl Interpreter {
                                 }
                             }
                             // 型チェック通過後にソースデータをコピーして新しい型付き辞書を構築する
-                            let mut new_data = DictData::new(key_type, item_type);
+                            let made = crate::interpreter::DictRef::new(DictData::new(key_type, item_type));
                             for (k, v) in src_keys.into_iter().zip(src_vals) {
-                                Self::dict_set_pure(&mut new_data, k, v)?;
+                                self.dict_set(&made, k, v)?;
                             }
-                            Ok(Value::Dict(crate::interpreter::DictRef::new(new_data)))
+                            Ok(Value::Dict(made))
                         }
                         _ => Err(
                             "TypeError: dict constructor argument must be a dict literal `{...}`"

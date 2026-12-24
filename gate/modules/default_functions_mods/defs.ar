@@ -1,0 +1,58 @@
+# defs.ar — 既定値に内包表記を持つ関数（default_functions.ar が .arc で読む）
+
+mut scale = 2
+
+fn doubled(let n: int, let xs: list[int] = [i * scale for i in range(3)]) -> list[int]:
+    return [x + n for x in xs]
+
+fn total(let k: int = sum([i for i in range(5) if i % 2 == 0]), let words: list[str] = [str(i) for i in range(2)]) -> str:
+    return str(k) + ",".join(words)
+
+fn grown(mut xs: list[int] = [i for i in range(2)]) -> list[int]:
+    xs.append(9)
+    return xs
+
+gen steps(let xs: list[int] = [i * 10 for i in range(3)]) -> int:
+    for x in xs:
+        yield x
+
+trait Named:
+    fn labels(let self, let ns: list[int] = [i + 1 for i in range(2)]) -> str:
+        return "/".join([str(n) for n in ns])
+
+class Row(Named):
+    mut cells: list[int]
+    fn __init__(mut self, let cells: list[int] = [0 for _ in range(3)]) -> None:
+        self.cells = cells
+
+    fn plus(let self, let by: list[int] = [i for i in range(3)]) -> list[int]:
+        return [self.cells[i] + by[i] for i in range(len(by))]
+
+    static fn width(let xs: list[int] = [1 for _ in range(4)]) -> int:
+        return len(xs)
+
+class Box[T]:
+    let items: list[T]
+    fn __init__(mut self, let items: list[T]) -> None:
+        self.items = items
+
+    fn at(let self, let places: list[int] = [i for i in range(2)]) -> list[T]:
+        return [self.items[i] for i in places]
+
+fn picked[T](let xs: list[T], let places: list[int] = [1 - i for i in range(2)]) -> list[T]:
+    return [xs[i] for i in places]
+
+# 外側のローカルを読む既定値。`mut` の変数は、書き換えた後の呼び出しで新しい値を読む
+fn nested(let base: int) -> list[list[int]]:
+    mut step = 1
+    fn inner(let xs: list[int] = [base + i * step for i in range(3)]) -> list[int]:
+        return xs
+    gen each(let xs: list[int] = [base - i for i in range(2)]) -> int:
+        for x in xs:
+            yield x
+    let first = inner()
+    step = 5
+    return [first, inner(), inner([7]), [x for x in each()]]
+
+fn module_instances() -> list[Any]:
+    return [Box[int]([3, 4, 5]).at(), picked[str](["a", "b"])]

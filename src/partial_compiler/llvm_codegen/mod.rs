@@ -2873,7 +2873,6 @@ pub(crate) mod extern_fns;
 pub(crate) mod public_names;
 mod for_mut;
 mod forms;
-mod rewrite;
 mod len_variant;
 mod text_ops;
 mod heap_ops;

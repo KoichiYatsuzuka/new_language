@@ -280,15 +280,33 @@ pub(super) extern "C-unwind" fn ar_make_dict_of(keys_ptr: *const i64, vals_ptr: 
 
 /// [`ar_make_dict`] / [`ar_make_dict_of`] の本体。直前の `CB_SET_FRESH` のフラグ（bit i+1 = 値 i）の付いた Python のオブジェクトはスロットから
 /// 取り出す（残すと CPython の参照が 1 つ多くなる・full_compile_plan.md 5-4）。
+///
+/// キーのクラスの `__hash__` / `__eq__` は利用者のコードなので、状態を借りずに走らせる（full_compile_plan.md 6-4。⚠ 以前は `__hash__` を呼べない検索で入れたので、`{P(1): 1}` がコンパイル済みの
+/// ときだけ `TypeError` だった）。
 fn make_dict_with(keys_ptr: *const i64, vals_ptr: *const i64, n: i32, elem: crate::ast::ListElemKind) -> i64 {
-    with_state(|s| {
+    let n = n.max(0) as usize;
+    // SAFETY: 生成コードが並べた `n` 個ずつのハンドル（空なら読まない）
+    let (keys, vals) = match n {
+        0 => (&[][..], &[][..]),
+        _ => unsafe { (std::slice::from_raw_parts(keys_ptr, n), std::slice::from_raw_parts(vals_ptr, n)) },
+    };
+    let made = with_state(|s| {
         let mut st = s.borrow_mut();
         let fresh = st.fresh_mask.take();
+        let taken = |i: usize| i < 31 && fresh >> (i + 1) & 1 != 0;
+        if !keys.iter().all(|&k| st.arena.get(k as usize).is_some_and(plain_key)) {
+            let pairs: Vec<(Value, Value)> = keys
+                .iter()
+                .zip(vals)
+                .enumerate()
+                .map(|(i, (&k, &v))| (st.clone_value(k), super::construct::take_receiver(&mut st, v, taken(i))))
+                .collect();
+            return Err((pairs, st.interp_ptr));
+        }
         let mut dict = DictData::new("Any".to_string(), "Any".to_string());
-        for i in 0..n as usize {
-            let k = st.clone_value(unsafe { *keys_ptr.add(i) });
-            let taken = i < 31 && fresh >> (i + 1) & 1 != 0;
-            let v = super::construct::take_receiver(&mut st, unsafe { *vals_ptr.add(i) }, taken);
+        for (i, (&k, &v)) in keys.iter().zip(vals).enumerate() {
+            let k = st.clone_value(k);
+            let v = super::construct::take_receiver(&mut st, v, taken(i));
             // ⚠ ここは `extern "C"` で `Result` を返せないので、**エラースロットへ積む**
             // （`take_error` が呼び出し境界で拾う）。黙って捨てない（B1-a）。
             if let Err(e) = crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v) {
@@ -301,8 +319,46 @@ fn make_dict_with(keys_ptr: *const i64, vals_ptr: *const i64, n: i32, elem: crat
         if elem != crate::ast::ListElemKind::Val {
             dict.pack_values(elem);
         }
-        st.push_value(Value::Dict(crate::interpreter::DictRef::new(dict)))
-    })
+        Ok(st.push_value(Value::Dict(crate::interpreter::DictRef::new(dict))))
+    });
+    let (pairs, interp_ptr) = match made {
+        Ok(h) => return h,
+        Err(m) => m,
+    };
+    match build_dict(pairs, interp_ptr, elem) {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            set_native_error(e);
+            TL_NONE
+        }
+    }
+}
+
+/// 辞書のキー `v` のハッシュと等値が、利用者のコードを呼ばずに決まるか（数・文字列・`None` と、それだけのタプル）。
+fn plain_key(v: &Value) -> bool {
+    match v {
+        Value::Int(_) | Value::Float(_) | Value::Str(_) | Value::Bool(_) | Value::None => true,
+        Value::Tuple(t) => t.values.iter().all(plain_key),
+        // ほかの値は、インタープリターで調べる（利用者のコードが無ければ、結果は同じ）
+        _ => false,
+    }
+}
+
+/// キーと値の組 `pairs` の辞書を、キーの `__hash__` / `__eq__` を呼んで作る。値の配列は `elem` の種類に詰める（入らない値があれば `Value` の配列のまま）。
+fn build_dict(pairs: Vec<(Value, Value)>, interp_ptr: *mut crate::interpreter::Interpreter, elem: crate::ast::ListElemKind) -> Result<Value, String> {
+    if interp_ptr.is_null() {
+        return Err("NativeError: interpreter not set".to_string());
+    }
+    // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）。状態は借りていない
+    let interp = unsafe { &mut *interp_ptr };
+    let d = crate::interpreter::DictRef::new(DictData::new("Any".to_string(), "Any".to_string()));
+    for (k, v) in pairs {
+        interp.dict_put_owned(&d, k, v)?;
+    }
+    if elem != crate::ast::ListElemKind::Val {
+        d.borrow_mut().pack_values(elem);
+    }
+    Ok(Value::Dict(d))
 }
 
 pub(super) extern "C-unwind" fn ar_is_truthy(h: i64) -> i32 {

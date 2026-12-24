@@ -158,7 +158,7 @@ fn parse_and_expand(
 }
 
 /// [`analyze`] の静的な検査。戻り値は式ごとの型と、警告。
-fn check(stmts: &mut [Stmt]) -> Result<(AstAnnotations, Vec<StaticTypeWarning>), String> {
+fn check(stmts: &mut Vec<Stmt>) -> Result<(AstAnnotations, Vec<StaticTypeWarning>), String> {
     // 型検査と同時に AST 型解決層の注釈を生成する（#16 段階(c)）。
     // ネイティブ codegen はこの注釈を消費して自前の型再導出を置き換える。
     // node-id はこのモジュールのパーサが採番したもので、codegen が扱うのも同じ

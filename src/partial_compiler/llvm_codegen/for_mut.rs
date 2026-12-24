@@ -10,7 +10,6 @@
 // 隠した変数の名前は `$` で始める（利用者の名前には使えない字）。`mut` でないループ変数は Python のオブジェクトを受けないが、隠した変数は受ける
 // （[`is_hidden`]・`mut a = $a` は Python のオブジェクトをそのまま共有する）。
 
-use super::rewrite;
 use crate::ast::{Expr, Stmt};
 use crate::token::Span;
 
@@ -20,13 +19,13 @@ pub(super) fn is_hidden(name: &str) -> bool {
 }
 
 /// `stmts`（モジュールの最上位の文の写し）の `for mut` を全部書き直す。
-pub(super) fn lower(stmts: &mut [Stmt]) {
-    rewrite::in_stmts(&mut ForMut, stmts);
+pub(super) fn lower(stmts: &mut Vec<Stmt>) {
+    crate::ast_rewrite::in_stmts(&mut ForMut, stmts);
 }
 
 struct ForMut;
 
-impl rewrite::Rewriter for ForMut {
+impl crate::ast_rewrite::Rewriter for ForMut {
     fn stmt(&mut self, stmt: &mut Stmt) {
         if let Stmt::For { targets, mut_targets, body, span, .. } = stmt {
             hide_targets(targets, mut_targets, body, span);

@@ -1,0 +1,24 @@
+# value_literals.ar — 利用者の `__hash__` のキーの辞書のリテラルと、`new_type` の `__init__` を呼ぶ形（full_compile_plan.md 6-4）
+#
+# 以前は、コンパイル済みの `{Key(1): 1}` が `TypeError: __hash__ cannot be called from this context` で止まり、VM の無い実行ファイルでは
+# `Meters(value=6)` が走らなかった。同じ形を、コンパイル済みのモジュールとこのファイルの両方で確かめる。
+from ..lib.check import check_eq
+
+import value_literals_mods.keys as keys
+from value_literals_mods.keys import Key, Meters, Side
+
+check_eq(keys.literals(), [5, 3, 1.5, 1, 2, 4, "three"], "dict literals")
+check_eq(keys.copied(), [[1, 3], [1], [1, 2]], "keys and values are copied")
+check_eq(keys.same_dicts(), [True, False, False], "`==` of dicts")
+check_eq(keys.typed(), [2, 2], "`dict[K, V]({..})`")
+check_eq(keys.by_keyword(), [6, 3, "x", 4], "keyword arguments")
+check_eq(keys.again(), [9, "b"], "`__init__` called again")
+check_eq(keys.members_stay(), "cannot assign to immutable field 'value'", "an enum member")
+
+let here = {Key(1): "a", Key(2): "b", Key(1): "c"}
+check_eq([here[Key(1)], here[Key(2)]], ["c", "b"], "a dict literal of this file")
+check_eq(dict[Key, int]({Key(5): 1})[Key(5)], 1, "`dict[K, V]({..})` of this file")
+check_eq([Meters(value=2).value, Meters(**{"value": 7}).value], [2, 7], "keyword arguments in this file")
+check_eq(Path(value="e").value, "e", "a built-in type")
+let member: Any = Side.LEFT
+check_eq(getattr(type(member)(5), "value"), 5, "the class of an enum member")

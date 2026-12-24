@@ -1856,9 +1856,9 @@ else that uses the variables (top-level statements, `m.X`, functions left in the
 - An `.arc` without `ar_globals` (compiled before 5-2) keeps reading by name; `OBJECT_LAYOUT` did not change. The cell size, the state
   numbers and the layout of the table are built into generated code: changing them needs a new `OBJECT_LAYOUT`.
 
-### Rewriting before generation (`rewrite.rs`, `forms.rs`, `distinct_names.rs`, full_compile_plan.md 5-6 / D-13)
+### Rewriting before generation (`src/ast_rewrite.rs`, `forms.rs`, `distinct_names.rs`, full_compile_plan.md 5-6 / D-13)
 
-The generator works on a copy of the module's statements. Three passes rewrite that copy (`rewrite::Rewriter` walks every statement and expression):
+The generator works on a copy of the module's statements. Three passes rewrite that copy (`ast_rewrite::Rewriter` walks every statement and expression):
 
 - **`distinct_names`**: variables of one outermost function that share a name although they are different variables (nested functions, captured variables,
   `static mut`, function-local `enum`s) become `name$2`, `name$3`, …; all of them are renamed when the name is also a module variable or a builtin. ⚠ Everything

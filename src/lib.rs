@@ -26,6 +26,9 @@ mod dep_syntax;
 mod expr_walk;
 mod stmt_walk;
 mod nested_defs;
+// 構文木を書き直すパスの共通の歩き方と、制御構文を含む既定値を関数に出すパス（full_compile_plan.md 5-6・6-4）。
+mod ast_rewrite;
+mod default_fns;
 // 定義文が定義するときに評価する式の一覧（生成コードと実行時が共有する・full_compile_plan.md 5-3）。
 mod toplevel_code;
 // テンプレートの型変数を具体型へ置き換える AST 置換（タスク 2-7）。実行時・展開時・型検査で共有する。

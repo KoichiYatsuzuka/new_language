@@ -1071,3 +1071,45 @@ U-4 が (A)（大きな処理は付属 DLL に Rust のまま置く）に決ま�
 - `handle_census` の分類漏れ 0、REPL・デバッガの golden 同一、`compare_wasm_frontend` は `gate/` 1,504 件と `examples/` 987 件で一致
   （`examples/` は `#[inline]` を付ける前の exe）。`check_examples` 846 / 847（`libm` のクレートが無い 1 件）。
 - `cargo test --lib` 1,777 / 1,778（DxLib のヘッダの 1 件）、実行時の 3 クレートのテスト 11 件全部。
+
+## 6-4 `Any` / Union・ジェネレータ・async の値を VM なしで扱う（2026-12-24・D-14）
+
+### 調べ方
+値を扱う処理は 6-3 で `arrow-core` に入ったので、残っている穴を、VM の無い試作の exe で走らせて探した。
+- `examples/` のうち GUI と外部の C を使わない 470 件: 443 件が `arrow.exe` と同じ。14 件は外部言語なのでビルドしない（D-1）。違った 13 件のうち 12 件は
+  走らせるフォルダの違いで、リポジトリの根から走らせ直すと同じ（`built_in.ar` は `id()` の値だけ違う）。残る 1 件は `break_point` を使う `debug_demo.ar`。
+- `Any`・Union・ジェネレータ・async・`__call__` などを組み合わせた小さいプログラムを約 60 個書いた。落ちた形は次の 3 つ。
+
+### 直したこと
+| 形 | 直す前 | 直した所 |
+|---|---|---|
+| `Meters(value=6)`・`getattr(m, "__init__")(9)`（数や文字列を包む `new_type`・`enum` のメンバー・`Path` など） | VM の無い exe で `NativeLoadError` | 合成した `__init__` に Rust の本体を付けた（`built_in_types::value_init`）。3 か所に写してあった組み立ても 1 つにした |
+| `fn f(let xs: list[int] = [i for i in range(3)])` の引数を省いた呼び出し | **どの exe でも** `VmForceError` | 制御構文を含む既定値を、引数の無い関数に出して呼ぶ（`src/default_fns.rs`） |
+| `{P(1): 1}`（`P` が `__hash__` を持つ）・それを含むタプルのキー | コンパイル済みのときだけ `TypeError: __hash__ cannot be called from this context` | 生成コードの辞書のリテラルが、利用者のコードを呼ぶキーだけインタープリターの検索で入れる（`make_dict_with`）。`dict[K, V]({..})` も同じ |
+
+### 既定値を関数に出すパス
+- 既定値は、省いた呼び出しのたびに木の評価器で評価する。木の評価器は制御構文を走らせないので、内包表記だけが止まっていた。関数の呼び出しに
+  すれば、VM でも機械語でも、ほかの関数と同じ経路で走る。
+- 型検査の後・名前の解決の前（`resolver::resolve_program`）で書き直す。import したモジュールの本体も、`.arc` を作るときと同じ順・同じ名前で書き直すので、
+  入れ子の関数の番号（`nested_defs`）が両側で合う。
+- 名前は `f$default0`（メソッドは `C$m$default1`）。`$` は利用者の名前に使えない。`.ars` には書かない。
+- 文を足せるように、構文木を書き直す共通の歩き方を `llvm_codegen/rewrite.rs` から `src/ast_rewrite.rs` へ移した。
+
+### 踏んだ誤り
+- 書き直しを `resolve_and_annotate` に置くと、型検査を自分で呼ぶ 2 つの入口（ほかのモジュールの具体化を足して検査する `check_with_instances`・REPL）が
+  通らず、単独の exe が「the compiled code defines the nested function 'inner', which its source does not have」で止まった。3 つとも通る `resolve_program` に移した。
+- 辞書のリテラルを全部インタープリターの検索で作ると、数と文字列のキーでも 5〜20% 遅くなった（3 要素で 385 → 460 ns）。数・文字列・`None` と、それだけの
+  タプルのキーは元の経路に残した（測り直して差は揺れの中）。
+
+### 残したもの
+- 見つけた別の不具合は open_bugs.md #148〜#152。どれも VM のある exe でも同じに失敗する。
+- VM の無い exe で動かない正しいプログラムは、調べた範囲では、デバッガの文（`break_point` など）と open_bugs.md #145 だけ。
+
+### 確かめ
+- `gates_every_time` OK（1,212 件。`gate/modules/` に 2 件足した）。`standalone_gate.ps1 -Goal 2` と `standalone_core.ps1`: どちらも 637 / 638（`recursion_limit`・D-6）、
+  Python 143 / 143、VM を使ったもの・起動時にソースを処理したもの 0 / 781 件（`gate/ffi/` とそれ以外に分けて走らせた合計）。
+- 6-3 の exe との比較: 出力・バイトコードは足した 2 件のほか 1,210 件が同じ。生成 IR は 316 モジュールのうち、既定値のテストのモジュール 1 つだけが違う。
+- `obj_census` 823 件で問題 0、`handle_census` の分類漏れ 0、REPL（1 件足した）・デバッガの golden 同一。`check_examples` 846 / 847（`libm` のクレートが無い 1 件）。
+- `cargo test --lib` 1,780 / 1,781（DxLib のヘッダの 1 件）、実行時の 3 クレートのテスト 11 件全部。
+- 構文解析・型検査・import の処理は変えていないので、`compare_wasm_frontend` と VSIX の作り直しはしていない（拡張のフロントエンドには、ビルドのために 2 つの
+  ファイルを足しただけ）。

@@ -1,15 +1,16 @@
-// llvm_codegen/rewrite.rs — 生成コードへ渡す構文木の写しを書き直すパスの、共通の歩き方（full_compile_plan.md 5-6）。
+// ast_rewrite.rs — 構文木を書き直すパスの、共通の歩き方（full_compile_plan.md 5-6）。
 //
 // 文と式を全部歩き、中の部分を歩き終えた後で [`Rewriter`] のメソッドを呼ぶ。使うのは `for_mut.rs`（`for mut`）・`forms.rs`（生成コードに無い式の形）・
 // `distinct_names.rs`（同じ名前の別の変数）・`tasks.rs`（`async` の本体）。
-// 書き直すのは写しだけで、VM が走らせる構文木は変えない。
+// どれも `llvm_codegen/` にあり、書き直すのは生成コードへ渡す写しだけで、VM が走らせる構文木は変えない。
+// ⚠ この 4 つは入れ子の定義の順を変えないこと: 入れ子の関数の番号は、書き直した木と元の木で同じ順に数える（`nested_defs`）。
 //
-// ⚠ 入れ子の定義の順を変えないこと: 入れ子の関数の番号は、書き直した木と元の木で同じ順に数える（`nested_defs`）。
+// `default_fns.rs`（仮引数の既定値を関数に出す・6-4）は、型検査の直後に、走らせる構文木そのものを書き直す。
 
 use crate::ast::{CallArg, CodePiece, DictEntry, Expr, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
 
 /// 書き直しのパス 1 つ。どのメソッドも、既定では何もしない。
-pub(super) trait Rewriter {
+pub(crate) trait Rewriter {
     /// 中を歩き終えた文
     fn stmt(&mut self, _stmt: &mut Stmt) {}
     /// 中を歩き終えた式。`Name[T](..)` の呼び先（`Name[T]`）では呼ばない（呼び出しの式の側で見る）
@@ -29,23 +30,42 @@ pub(super) trait Rewriter {
     fn bind(&mut self, _name: &mut String) {}
     /// ブロックの文 `rest[0]` を歩く前（`rest` はブロックの残り）
     fn before_stmt(&mut self, _rest: &[Stmt]) {}
+    /// ブロックの文を 1 つ歩いた後で、その文の前に置く文（置いた文は歩かない）。クラス・trait・protocol の本体では聞かない
+    fn before(&mut self) -> Vec<Stmt> {
+        Vec::new()
+    }
     /// クラス・trait・protocol の定義（文 `def`）の本体に入る・出る
     fn enter_type(&mut self, _def: &Stmt) {}
     fn leave_type(&mut self) {}
 }
 
 /// `stmts` の中を全部歩いて書き直す。
-pub(super) fn in_stmts(r: &mut impl Rewriter, stmts: &mut [Stmt]) {
+pub(crate) fn in_stmts(r: &mut impl Rewriter, stmts: &mut Vec<Stmt>) {
     r.block_in();
-    for i in 0..stmts.len() {
+    let mut i = 0;
+    while i < stmts.len() {
         r.before_stmt(&stmts[i..]);
         in_stmt(r, &mut stmts[i]);
+        let put = r.before();
+        let n = put.len();
+        stmts.splice(i..i, put);
+        i += n + 1;
+    }
+    r.block_out();
+}
+
+/// クラス・trait・protocol の本体。
+fn in_members(r: &mut impl Rewriter, body: &mut [Stmt]) {
+    r.block_in();
+    for i in 0..body.len() {
+        r.before_stmt(&body[i..]);
+        in_stmt(r, &mut body[i]);
     }
     r.block_out();
 }
 
 /// 頭で `names` を束縛するブロック。
-fn in_bound<'n>(r: &mut impl Rewriter, names: impl IntoIterator<Item = &'n mut String>, body: &mut [Stmt]) {
+fn in_bound<'n>(r: &mut impl Rewriter, names: impl IntoIterator<Item = &'n mut String>, body: &mut Vec<Stmt>) {
     r.block_in();
     for n in names {
         r.bind(n);
@@ -82,7 +102,7 @@ fn in_branches(r: &mut impl Rewriter, branches: &mut [(Expr, Vec<Stmt>)], else_b
 }
 
 /// 関数の本体（既定値の式は外の関数の側で評価するので、本体に入る前に歩く）。
-fn in_fn(r: &mut impl Rewriter, params: &mut [Param], body: &mut [Stmt]) {
+fn in_fn(r: &mut impl Rewriter, params: &mut [Param], body: &mut Vec<Stmt>) {
     in_params(r, params);
     r.enter_fn(params, body);
     in_stmts(r, body);
@@ -152,9 +172,9 @@ fn in_stmt(r: &mut impl Rewriter, stmt: &mut Stmt) {
             for d in decorators {
                 in_expr(r, d);
             }
-            in_stmts(r, body);
+            in_members(r, body);
         }
-        Stmt::TraitDef { body, .. } | Stmt::ProtocolDef { body, .. } => in_stmts(r, body),
+        Stmt::TraitDef { body, .. } | Stmt::ProtocolDef { body, .. } => in_members(r, body),
         Stmt::MetaDecorated { target, .. } => in_stmt(r, target),
         Stmt::AsyncAssign { stmts, .. } => {
             r.enter_task(stmts);

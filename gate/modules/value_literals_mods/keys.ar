@@ -1,0 +1,66 @@
+# keys.ar — `__hash__` を持つクラスのキーの辞書のリテラルと、値だけを持つ型の `__init__`（value_literals.ar が .arc で読む）
+
+class Key:
+    mut n: int
+    fn __init__(mut self, let n: int) -> None:
+        self.n = n
+
+    fn __hash__(let self) -> int:
+        return self.n % 2
+
+    fn __eq__(let self, let o: Key) -> bool:
+        return self.n == o.n
+
+new_type Meters: int
+new_type Label: str
+new_type Far: Meters
+
+enum Side:
+    LEFT
+    RIGHT
+
+let table = {Key(1): "one", Key(3): "three"}
+
+fn literals() -> list[Any]:
+    let k = Key(1)
+    let same = {Key(1): 1, Key(4): 2, Key(3): 3, Key(1): 5}
+    let pairs = {(Key(1), 2): 1.5}
+    let mixed: dict[Any, int] = {Key(1): 1, "s": 2, 3: 4}
+    return [same[k], len(same), pairs[(k, 2)], mixed[k], mixed["s"], mixed[3], table[Key(3)]]
+
+# 入れた後で元の変数を書き換えても、辞書は変わらない
+fn copied() -> list[Any]:
+    mut k = Key(7)
+    mut xs = [1]
+    mut d = {k: xs, Key(8): xs}
+    k.n = 8
+    xs.append(2)
+    d[Key(7)].append(3)
+    return [d[Key(7)], d[Key(8)], xs]
+
+fn same_dicts() -> list[bool]:
+    return [{Key(1): 2} == {Key(1): 2}, {Key(1): 2} == {Key(1): 3}, {Key(1): 2} == {Key(3): 2}]
+
+fn typed() -> list[int]:
+    let d = dict[Key, int]({Key(1): 1, Key(2): 2})
+    return [len(d), d[Key(2)]]
+
+fn by_keyword() -> list[Any]:
+    let make = Meters
+    let more: dict[str, Any] = {"value": "x"}
+    return [Meters(value=6).value, make(value=3).value, Label(**more).value, Far(value=4).value]
+
+fn again() -> list[Any]:
+    mut m: Any = Meters(1)
+    getattr(m, "__init__")(9)
+    mut p: Any = Label("a")
+    getattr(p, "__init__")(value="b")
+    return [getattr(m, "value"), getattr(p, "value")]
+
+fn members_stay() -> str:
+    mut side: Any = Side.LEFT
+    try:
+        getattr(side, "__init__")(9)
+    except TypeError as e:
+        return str(e)
+    return "written"

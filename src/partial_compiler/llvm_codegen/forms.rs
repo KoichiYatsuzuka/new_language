@@ -12,9 +12,8 @@
 // C の関数（`import[cpp-dll]` / `import[cpp-lib]`）は、書き込みポインタの仮引数で受けた `mut` の変数を書き換える。呼び出しは結果と書いた値の組を返す
 // 形にして、変数への代入を後に置く: `vm.norm(v, m)` → `block: let $wb = $5(vm, v, m); if $wb[1]: m = $wb[2]; block_return $wb[0]`
 //
-// 引数の順は VM が評価する順と同じ。書き直すのは生成コードへ渡す写しだけ（`rewrite.rs`）。
+// 引数の順は VM が評価する順と同じ。書き直すのは生成コードへ渡す写しだけ（`ast_rewrite.rs`）。
 
-use super::rewrite;
 use super::*;
 use crate::arc_format as code;
 use crate::ast::{DictEntry, SeqEntry};
@@ -43,7 +42,7 @@ pub(super) fn site_index(func: &Expr) -> Option<usize> {
 
 /// `stmts`（モジュールの最上位の文 `original` の写し）の、生成コードに無い形を全部書き直す。
 /// import したモジュールの関数の呼び出しは、内部の名前 `$x番号` の呼び出しにする（full_compile_plan.md 5-8・`extern_fns.rs`）。2 つ目の結果はその行。
-pub(super) fn lower(stmts: &mut [Stmt], original: &[Stmt], annotations: &AstAnnotations) -> (Vec<FormSite>, Vec<extern_fns::ExternRow>) {
+pub(super) fn lower(stmts: &mut Vec<Stmt>, original: &[Stmt], annotations: &AstAnnotations) -> (Vec<FormSite>, Vec<extern_fns::ExternRow>) {
     let mut declared = HashSet::new();
     for s in original {
         crate::decl_names::each_declared_name(s, &mut |n, _, _| {
@@ -68,7 +67,7 @@ pub(super) fn lower(stmts: &mut [Stmt], original: &[Stmt], annotations: &AstAnno
         externs: extern_fns::ExternFns::new(original),
         extern_rows: Vec::new(),
     };
-    rewrite::in_stmts(&mut f, stmts);
+    crate::ast_rewrite::in_stmts(&mut f, stmts);
     (f.sites, f.extern_rows)
 }
 
@@ -488,7 +487,7 @@ fn take(e: &mut Expr) -> Expr {
     std::mem::replace(e, Expr::None)
 }
 
-impl rewrite::Rewriter for Forms<'_> {
+impl crate::ast_rewrite::Rewriter for Forms<'_> {
     fn enter_fn(&mut self, params: &mut [Param], body: &[Stmt]) {
         self.fns.push(FnScope {
             own: owned_locals::declared_names(params, body),

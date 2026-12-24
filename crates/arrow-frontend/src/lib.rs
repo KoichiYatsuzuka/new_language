@@ -43,6 +43,11 @@ pub mod dep_syntax;
 pub mod expr_walk;
 #[path = "../../../src/stmt_walk.rs"]
 pub mod stmt_walk;
+// `interpreter/resolver.rs` が使う（拡張は解決を走らせないが、同じファイルをビルドする）
+#[path = "../../../src/ast_rewrite.rs"]
+pub mod ast_rewrite;
+#[path = "../../../src/default_fns.rs"]
+pub mod default_fns;
 // 定義文が定義するときに評価する式の一覧（VM のコンパイラが、式の始まりの位置を引く）。
 #[path = "../../../src/toplevel_code.rs"]
 pub mod toplevel_code;

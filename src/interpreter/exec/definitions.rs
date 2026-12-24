@@ -1,7 +1,6 @@
 // exec/definitions.rs — 定義文の実行: 関数/ジェネレータ定義、トレイト/プロトコル/new_type/enum/クラス定義。
 
 use crate::interpreter::CapturedVar;
-use crate::ast::Resolution;
 use {
     std::cell::RefCell, std::collections::HashMap,
     std::rc::Rc,
@@ -384,51 +383,8 @@ impl Interpreter {
             }
             Value::Type(type_name) => {
                 // `new_type Meters: int` → `class Meters: mut value: int` と等価
-                let init_body = vec![Stmt::AttrAssign {
-                    target: Expr::Attr {
-                        object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: crate::token::Span::unknown() }),
-                        attr: "value".to_string(),
-                        span: crate::token::Span::unknown(),
-                        attr_span: crate::token::Span::unknown(),
-                        cache: Default::default(),
-                        node_id: 0, // #16: 合成/変換コード（注釈対象外）
-                    },
-                    value: Expr::Ident { name: "value".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: crate::token::Span::unknown() },
-                    span: crate::token::Span::unknown(),
-                }];
-                let init_fn = Rc::new(FnValue {
-                    native: Default::default(),
-                    capture_plan: Default::default(),
-                    closure: None,
-                    globals: self.cur_globals,
-                    owner_class: None,
-                    name: "__init__".to_string(),
-                    params: vec![
-                        crate::ast::Param {
-                            name: "self".to_string(),
-                            mutable: true,
-                            type_ann: None,
-                            default: None,
-                            variadic: false,
-                        },
-                        crate::ast::Param {
-                            name: "value".to_string(),
-                            mutable: false,
-                            type_ann: Some(type_name.clone()),
-                            default: None,
-                            variadic: false,
-                        },
-                    ],
-                    body: std::rc::Rc::from(init_body),
-                    captured_env: HashMap::new(),
-                return_type: None,
-                vm_chunk: None,
-                bound: None,
-                qualname: None,
-                    group: None,
-                });
                 let mut methods: NameMap<_> = Default::default();
-                methods.insert("__init__".to_string(), vec![init_fn]);
+                methods.insert("__init__".to_string(), vec![crate::interpreter::built_in_types::value_init(&type_name, self.cur_globals)]);
                 let new_cls = Rc::new(crate::interpreter::ClassValue {
                     methods,
                     field_mutability: NameMap::from_iter([("value".to_string(), true)]),
@@ -501,51 +457,8 @@ impl Interpreter {
     ) -> Result<Rc<crate::interpreter::ClassValue>, String> {
         // メンバーのクラス（`value: int` を持つだけ）。`is tags.Name` のためにモジュール名も付ける。
         let module_name = self.global_module_names.get(self.cur_globals as usize).cloned().flatten();
-        let init_body = vec![Stmt::AttrAssign {
-            target: Expr::Attr {
-                object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: crate::token::Span::unknown() }),
-                attr: "value".to_string(),
-                span: crate::token::Span::unknown(),
-                attr_span: crate::token::Span::unknown(),
-                cache: Default::default(),
-                node_id: 0, // #16: 合成/変換コード（注釈対象外）
-            },
-            value: Expr::Ident { name: "value".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: crate::token::Span::unknown() },
-            span: crate::token::Span::unknown(),
-        }];
-        let init_fn = Rc::new(FnValue {
-            native: Default::default(),
-            capture_plan: Default::default(),
-            closure: None,
-            globals: self.cur_globals,
-            owner_class: None,
-            name: "__init__".to_string(),
-            params: vec![
-                crate::ast::Param {
-                    name: "self".to_string(),
-                    mutable: true,
-                    type_ann: None,
-                    default: None,
-                    variadic: false,
-                },
-                crate::ast::Param {
-                    name: "value".to_string(),
-                    mutable: false,
-                    type_ann: Some("int".to_string()),
-                    default: None,
-                    variadic: false,
-                },
-            ],
-            body: std::rc::Rc::from(init_body),
-            captured_env: HashMap::new(),
-        return_type: None,
-        vm_chunk: None,
-        bound: None,
-        qualname: None,
-            group: None,
-        });
         let mut item_methods: NameMap<_> = Default::default();
-        item_methods.insert("__init__".to_string(), vec![init_fn]);
+        item_methods.insert("__init__".to_string(), vec![crate::interpreter::built_in_types::value_init("int", self.cur_globals)]);
         let item_cls_desc = crate::interpreter::value::ClassPtr::new_user(name);
         // ⚠⚠ **`value` は不変**。メンバーは値なので中身を書き換えられない（`Color.BLUE.value = 5` は
         //    `TypeError`）。以前は可変で、**共有のメンバーそのものが書き換わっていた**。

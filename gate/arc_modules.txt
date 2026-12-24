@@ -251,3 +251,5 @@ native gate/ffi/extern_mods/users.ar
 native gate/modules/template_users_mods/boxes.ar
 native gate/modules/template_users_mods/middle.ar
 native gate/modules/import_tags_mods/counter.ar
+native gate/modules/default_functions_mods/defs.ar
+native gate/modules/value_literals_mods/keys.ar

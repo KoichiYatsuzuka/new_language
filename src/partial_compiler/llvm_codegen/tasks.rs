@@ -36,9 +36,9 @@ pub(super) struct TaskRow {
 /// タスクの本体を、ブロック式の値を返す 1 つの文にする: `block_return v` は本体の値になり、最後まで走れば `None`。
 ///
 /// 例: `mng <- async->int: block_return f()` の本体 → `return (block->int: block_return f())`
-pub(super) fn lower(stmts: &mut [Stmt]) {
+pub(super) fn lower(stmts: &mut Vec<Stmt>) {
     struct Bodies;
-    impl rewrite::Rewriter for Bodies {
+    impl crate::ast_rewrite::Rewriter for Bodies {
         fn stmt(&mut self, s: &mut Stmt) {
             if let Stmt::AsyncAssign { return_type, stmts, .. } = s {
                 let value = Expr::Block { stmts: std::mem::take(stmts), return_type: return_type.clone() };
@@ -46,7 +46,7 @@ pub(super) fn lower(stmts: &mut [Stmt]) {
             }
         }
     }
-    rewrite::in_stmts(&mut Bodies, stmts);
+    crate::ast_rewrite::in_stmts(&mut Bodies, stmts);
 }
 
 /// 同じフレームの `async` の文を、出現の順に集める（入れ子の定義とタスクの本体の中へは降りない）。

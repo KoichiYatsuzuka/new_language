@@ -1,0 +1,13 @@
+# default_functions.in — 対話 REPL: 内包表記の既定値を持つ関数（full_compile_plan.md 6-4）を、前のブロックに定義して後のブロックから呼ぶ。
+# 既定値を出した関数の番号はブロックごとに 0 からなので、別のブロックの関数の既定値と混ざらないことも見る。
+##REPL_EXEC##
+fn f(let xs: list[int] = [i for i in range(3)]) -> int:
+    return len(xs)
+f()
+##REPL_EXEC##
+fn g(let xs: list[int] = [i for i in range(5)]) -> int:
+    return len(xs)
+print(f(), g())
+##REPL_EXEC##
+print(f(), g(), f([1]))
+##REPL_EXEC##

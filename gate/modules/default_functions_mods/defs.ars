@@ -1,0 +1,56 @@
+fn doubled(n: int, xs: list[int] = ...) -> list[int]:
+    ...
+
+fn total(k: int = ..., words: list[str] = ...) -> str:
+    ...
+
+fn grown(mut xs: list[int] = ...) -> list[int]:
+    ...
+
+gen steps(xs: list[int] = ...) -> int:
+    ...
+
+trait Named:
+    fn labels(self, ns: list[int] = ...) -> str:
+        ...
+
+
+class Row(Named):
+    mut cells: list[int]
+    fn __init__(mut self, cells: list[int] = ...) -> None:
+        ...
+    fn plus(self, by: list[int] = ...) -> list[int]:
+        ...
+    static fn width(xs: list[int] = ...) -> int:
+        ...
+    fn labels(self, ns: list[int] = ...) -> str:
+        ...
+
+
+class Box[T]:
+    let items: list[T]
+    fn __init__(mut self, items: list[T]) -> None:
+        ...
+    fn at(self, places: list[int] = ...) -> list[T]:
+        ...
+
+
+fn picked[T](xs: list[T], places: list[int] = ...) -> list[T]:
+    ...
+
+fn nested(base: int) -> list[list[int]]:
+    ...
+
+class Box[int]:
+    let items: list[int]
+    fn __init__(mut self, items: list[int]) -> None:
+        ...
+    fn at(self, places: list[int] = ...) -> list[int]:
+        ...
+
+
+fn picked[str](xs: list[str], places: list[int] = ...) -> list[str]:
+    ...
+
+fn module_instances() -> list[Any]:
+    ...

@@ -642,16 +642,8 @@ impl Interpreter {
             }
             return Ok(());
         }
-        if let Some(why) = DictData::reject_key(&key) {
-            return Err(why);
-        }
-        let hash = self.hash_value(&key)?;
-        // フェーズ 1: 共有借用で位置を引く（ここで `__eq__` が走りうる）。
-        let idx = {
-            let borrowed = d.borrow();
-            let me = &mut *self;
-            borrowed.index_of_with(hash, |stored| me.values_eq_key(&key, stored))?
-        };
+        // フェーズ 1: 共有借用で位置を引く（ここで `__hash__` / `__eq__` が走りうる）。
+        let (hash, idx) = self.dict_place(d, &key)?;
         // フェーズ 2: 可変借用で書く（クロージャを走らせないので再入しない）。
         // ⚠ **キーだけでなく値も複製する**（L4）。共有したままだと
         //    `let a = [1]; d["k"] = a` のあと `d["k"].append(9)` で `a` が変わる。
@@ -663,6 +655,27 @@ impl Interpreter {
         Ok(())
     }
 
+    /// [`Self::dict_set`] と同じで、キーも値も写さない。生成コードの辞書のリテラルが、もう写した値（`mut` の名前は読むときに写す）を入れるのに
+    /// 使う（full_compile_plan.md 6-4）。
+    pub(crate) fn dict_put_owned(&mut self, d: &crate::interpreter::DictRef, key: Value, value: Value) -> Result<(), String> {
+        let (hash, idx) = self.dict_place(d, &key)?;
+        match idx {
+            Some(i) => d.borrow_mut().set_at(i, value),
+            None => d.borrow_mut().push_prehashed(hash, key, value),
+        }
+        Ok(())
+    }
+
+    /// キー `key` のハッシュと、辞書の中の位置（無ければ `None`）。利用者の `__hash__` / `__eq__` を呼ぶ。キーにできない値ならエラー。
+    fn dict_place(&mut self, d: &crate::interpreter::DictRef, key: &Value) -> Result<(u64, Option<usize>), String> {
+        if let Some(why) = DictData::reject_key(key) {
+            return Err(why);
+        }
+        let hash = self.hash_value(key)?;
+        let borrowed = d.borrow();
+        let idx = borrowed.index_of_with(hash, |stored| self.values_eq_key(key, stored))?;
+        Ok((hash, idx))
+    }
 }
 
 impl Interpreter {

@@ -17,7 +17,7 @@ use crate::ast::{Expr, Param, Stmt, Resolution};
 use crate::token::Span;
 
 use super::{
-    async_mgr, ClassValue, FnValue, InstanceData, NameMap, NamespaceData, Value, Var,
+    async_mgr, ClassValue, FnValue, InstanceData, NameMap, NamespaceData, NativeClosure, Value, Var,
 };
 
 /// `OSError` の系統だけが持つスロット（CPython の `OSError` の属性・known_bugs.md の #9）。⚠ Windows の `winerror` は持たない。
@@ -180,54 +180,56 @@ pub(super) fn empty_tuple() -> Value {
     Value::Tuple(crate::interpreter::ShRc::new(super::TupleData::new(Vec::new())))
 }
 
-/// `new_type <name>: <prim_type>` 相当のラッパークラスを生成する。
-/// 生成クラスは `mut value: <prim_type>` フィールドと `__init__(mut self, value: <prim_type>)` を持つ。
-pub(super) fn make_primitive_wrapper_class(name: &str, prim_type: &str) -> Rc<ClassValue> {
-    let init_body = vec![Stmt::AttrAssign {
+/// `value` だけを持つクラス（数・文字列などを包む `new_type`・`enum` のメンバー・`Path` など）の `__init__(mut self, value: <type_name>)`。
+///
+/// 走らせるのは Rust の本体（full_compile_plan.md 6-4）。位置引数の `Meters(3)` は直接の格納の計画（`auto_init_plan`）が呼ばずに済ませるが、
+/// `Meters(value=3)` と `getattr(m, "__init__")(9)` は呼ぶ。⚠ 以前は構文木の本体だけで、VM の無い単独のプログラムでは走らせられなかった。
+/// 構文木の本体（`self.value = value`）は、その計画が「合成した `__init__`」と見分ける形（`synthesized_init_fields`）。
+///
+/// 例: `new_type Meters: int` なら `value_init("int", ..)`
+pub(super) fn value_init(type_name: &str, globals: u32) -> Rc<FnValue> {
+    fn store(interp: &mut super::Interpreter, args: Vec<Value>) -> Result<Value, String> {
+        let [this, value]: [Value; 2] = args.try_into().expect("the binder passes `self` and `value`");
+        interp.attr_assign_evaled(this, "value", value)?;
+        Ok(Value::None)
+    }
+    let ident = |name: &str| Expr::Ident { name: name.to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() };
+    let param = |name: &str, mutable, type_ann| Param { name: name.to_string(), mutable, type_ann, default: None, variadic: false };
+    let body = vec![Stmt::AttrAssign {
         target: Expr::Attr {
-            object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() }),
+            object: Box::new(ident("self")),
             attr: "value".to_string(),
             span: Span::unknown(),
             attr_span: Span::unknown(),
             cache: Default::default(),
-            node_id: 0, // #16: 合成コード（注釈対象外）
+            node_id: 0, // 合成したコード（注釈の対象外）
         },
-        value: Expr::Ident { name: "value".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() },
-        span: crate::token::Span::unknown(),
+        value: ident("value"),
+        span: Span::unknown(),
     }];
-    let init_fn = Rc::new(FnValue {
+    Rc::new(FnValue {
         native: Default::default(),
         capture_plan: Default::default(),
-        closure: None,
-        globals: crate::interpreter::value::GLOBALS_OF_CALLER,
+        closure: Some(Rc::new(NativeClosure::rust(store))),
+        globals,
         owner_class: None,
         name: "__init__".to_string(),
-        params: vec![
-            Param {
-                name: "self".to_string(),
-                mutable: true,
-                type_ann: None,
-                default: None,
-                variadic: false,
-            },
-            Param {
-                name: "value".to_string(),
-                mutable: false,
-                type_ann: Some(prim_type.to_string()),
-                default: None,
-                variadic: false,
-            },
-        ],
-        body: std::rc::Rc::from(init_body),
+        params: vec![param("self", true, None), param("value", false, Some(type_name.to_string()))],
+        body: Rc::from(body),
         captured_env: HashMap::new(),
-    return_type: None,
-    vm_chunk: None,
-    bound: None,
-    qualname: None,
+        return_type: None,
+        vm_chunk: None,
+        bound: None,
+        qualname: None,
         group: None,
-    });
+    })
+}
+
+/// `new_type <name>: <prim_type>` 相当のラッパークラスを生成する。
+/// 生成クラスは `mut value: <prim_type>` フィールドと `__init__(mut self, value: <prim_type>)` を持つ。
+pub(super) fn make_primitive_wrapper_class(name: &str, prim_type: &str) -> Rc<ClassValue> {
     let mut methods: NameMap<_> = Default::default();
-    methods.insert("__init__".to_string(), vec![init_fn]);
+    methods.insert("__init__".to_string(), vec![value_init(prim_type, crate::interpreter::value::GLOBALS_OF_CALLER)]);
     Rc::new(ClassValue {
         methods,
         field_mutability: NameMap::from_iter([("value".to_string(), true)]),

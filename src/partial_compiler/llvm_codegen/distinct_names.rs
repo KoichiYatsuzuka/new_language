@@ -11,9 +11,8 @@
 //
 // 付け足す `$番号` は利用者の名前に使えない。元の名前は [`shown_name`]（定義の行・枠の名前・`--compile` の理由に書く）。
 //
-// 同じ順に 2 度歩く（`rewrite.rs`）: 1 度目は、名前が現れるごとに指す束縛を求める。2 度目は、書き直す束縛を指す所の名前を変える。
+// 同じ順に 2 度歩く（`ast_rewrite.rs`）: 1 度目は、名前が現れるごとに指す束縛を求める。2 度目は、書き直す束縛を指す所の名前を変える。
 
-use super::rewrite;
 use super::*;
 use crate::arc_format as code;
 
@@ -28,7 +27,7 @@ pub(super) fn shown_name(name: &str) -> &str {
 }
 
 /// `stmts`（`forms::lower` が書き直した後の、モジュールの最上位の文）の名前を書き直す。`sites` は `forms::lower` の結果。
-pub(super) fn lower(stmts: &mut [Stmt], sites: &[forms::FormSite]) {
+pub(super) fn lower(stmts: &mut Vec<Stmt>, sites: &[forms::FormSite]) {
     let mut module = HashSet::new();
     for s in stmts.iter() {
         crate::decl_names::each_declared_name(s, &mut |n, _, _| {
@@ -36,11 +35,11 @@ pub(super) fn lower(stmts: &mut [Stmt], sites: &[forms::FormSite]) {
         });
     }
     let mut find = Find { sites, uses: Vec::new(), bindings: Vec::new(), free: HashSet::new(), scopes: Vec::new(), frames: Vec::new(), next_frame: 0, next_type: false, defaults: false };
-    rewrite::in_stmts(&mut find, stmts);
+    crate::ast_rewrite::in_stmts(&mut find, stmts);
     let names = find.new_names(&module);
     if names.iter().any(Option::is_some) {
         let uses = find.uses;
-        rewrite::in_stmts(&mut Apply { names, uses: uses.into_iter() }, stmts);
+        crate::ast_rewrite::in_stmts(&mut Apply { names, uses: uses.into_iter() }, stmts);
     }
 }
 
@@ -127,7 +126,7 @@ impl Find<'_> {
     }
 }
 
-impl rewrite::Rewriter for Find<'_> {
+impl crate::ast_rewrite::Rewriter for Find<'_> {
     fn block_in(&mut self) {
         let named = !std::mem::take(&mut self.next_type) && !self.scopes.is_empty();
         self.scopes.push(named.then(HashMap::new));
@@ -219,7 +218,7 @@ impl Apply {
     }
 }
 
-impl rewrite::Rewriter for Apply {
+impl crate::ast_rewrite::Rewriter for Apply {
     fn bind(&mut self, name: &mut String) {
         self.next(name);
     }

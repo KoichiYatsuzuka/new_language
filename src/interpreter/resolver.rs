@@ -64,7 +64,7 @@ use crate::ast::{CallArg, Expr, ExceptHandler, MatchArm, MatchPattern, Param, St
 /// 注釈は供給される: 型検査が import 先の本体も検査して同じ表に載せる（`annotate_module_body`）。
 /// グローバル集合だけは `toplevel_declared_globals(body)` をその場で作って渡している。
 pub(crate) fn resolve_and_annotate(
-    stmts: &mut [Stmt],
+    stmts: &mut Vec<Stmt>,
 ) -> (
     Vec<crate::type_check::StaticTypeError>,
     Vec<crate::type_check::StaticTypeWarning>,
@@ -89,7 +89,12 @@ pub(crate) fn resolve_and_annotate(
 }
 
 /// メインプログラムのトップレベル文列を走査し、解決可能な関数本体を書き換える。
-pub(crate) fn resolve_program(stmts: &mut [Stmt]) {
+///
+/// 先に、制御構文を含む仮引数の既定値を関数に出す（`crate::default_fns`・full_compile_plan.md 6-4）。足した関数も解決の対象になる。
+/// ⚠ 型検査だけを自分で呼ぶ入口（`partial_compiler::standalone` の `check_with_instances`）も通るように、ここで行う。
+pub(crate) fn resolve_program(stmts: &mut Vec<Stmt>) {
+    crate::default_fns::hoist(stmts);
+
     // プログラム最上位で宣言される名前（＝グローバル）を先に集める（R2-b）。
     // 型検査が**グローバル名の再宣言を禁止**している（入れ子ブロックでも
     // `variable 'x' is already declared in an accessible scope`）ため、
