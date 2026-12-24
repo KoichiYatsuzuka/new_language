@@ -1,4 +1,5 @@
-# 付属 DLL `arrow_runtime.dll`（full_compile_plan.md 3-3）: VM を含み、入口の `.arc` を実行する。起動用 exe（3-4）が読み込む。
+# 付属 DLL `arrow_runtime.dll`（full_compile_plan.md 3-3）: 入口の `.arc` を実行する。起動用 exe（3-4）が読み込む。
+# VM は入っていない（`arrow-core` をリンクする・6-5）。
 #
 # ビルド: `cargo build --release -p arrow-runtime` → `target/release/arrow_runtime.dll`
 # ⚠ ルートのワークスペースのメンバー（`arrow.exe` と同じ target・同じ設定〔`.cargo/config.toml` の C ランタイム・D-2〕でビルドする）。
@@ -16,10 +17,13 @@ name = "arrow_runtime"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-arrow = { path = "../.." }
+arrow-core = { path = "../arrow-core" }
 
 [dev-dependencies]
 libloading = "0.8"
+# 結合テストが走らせるモジュールを `.ar` から作る（テストの exe だけがリンクする。⚠ このクレートの lib とは一緒にリンクしない・
+# `crates/arrow-core/Cargo.toml` の ⚠）
+arrow = { path = "../.." }
 
 # テストの exe が起動用 exe の役も持つ（子のプロセスとして自分を走らせる）ので、標準のテストの枠組みを使わない
 [[test]]

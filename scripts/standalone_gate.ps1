@@ -21,6 +21,9 @@
 #        （3-4。先に `cargo build --release -p arrow-runtime -p arrow-launcher`）。`--standalone-exe` は -Exe の隣の出来合いの exe
 #        （`arrow_standalone.exe`）にモジュールを付けて <名前>.exe にする（4-2。先に `cargo build --release -p arrow-standalone`）。
 #        最初の 1 件で <名前>.exe ができなければ、全部を「ビルドできない」と数えて終わる。
+#      ⚠ その前に、写される付属 DLL（目標 1）・出来合いの exe（目標 2）に VM のコードが入っていないことを見る（6-5・目標 3）:
+#        VM のコンパイラだけが持つ文字列（$VmMarker）が無いこと。同じ文字列が -Exe には在ることも見る（文面を変えたときに、
+#        何も見ない確かめにならないように）。入っていれば exit 2。
 #   4. ビルドが終わったら写した gate/ を消す（生成物にソースの絶対パスが残っていても読めないように）。
 #   5. 出力のフォルダを確かめる:
 #        FILES: `.ar` / `.py` / `.pyi` / `.pyd` / `arrow.exe` が無いこと。目標 2 は `<名前>.exe` 1 つだけ。Python のテストは、
@@ -64,7 +67,7 @@
 # 詳細は target/standalone_gate/report_g<N>.txt（Python のテストは行末に [py]）。
 # その前の `VM:` / `FRONT:` の行は、VM を使ったプログラムと、起動時にソースを処理したプログラムの件数（一覧は report の `VM-RUN` / `FRONT-RUN`）。
 # exit: 0 = 走り終えた（件数は最後の行）、1 = -Min / -MinPython を下回った・-MaxVm / -MaxFront を超えた・外部言語のテストがビルドできた（D-1 に反する）、
-#       2 = 対象を分けられなかった・基準が落ちている。
+#       2 = 対象を分けられなかった・基準が落ちている・付属 DLL か出来合いの exe に VM が入っている。
 # ⚠ このファイルは日本語コメントを含むので UTF-8 BOM 付きで保存すること（PS5.1 は BOM 無しを ANSI で読む）。
 param(
     [ValidateSet(1, 2)][int]$Goal = 1,
@@ -91,6 +94,20 @@ $repo = Split-Path -Parent $PSScriptRoot
 if (-not $Exe) { $Exe = Join-Path $repo 'target\release\arrow.exe' }
 if (-not (Test-Path $Exe)) { Write-Host "not built: $Exe (run: cargo build --release)" -ForegroundColor Red; exit 2 }
 $Exe = (Resolve-Path $Exe).Path
+# 配るファイルに VM が入っていないこと（6-5）。`src/vm/compiler/entry.rs` の診断の環境変数の名前で見る
+$VmMarker = 'AR_VM_DUMP'
+function Test-SgVm([string]$Path) {
+    return [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Path)).Contains($VmMarker)
+}
+if (-not $MockBuild -and -not $List) {
+    if (-not (Test-SgVm $Exe)) { Write-Host "'$VmMarker' is not in $Exe; choose another marker of the VM" -ForegroundColor Red; exit 2 }
+    $shipped = Join-Path (Split-Path -Parent $Exe) $(if ($Goal -eq 1) { 'arrow_runtime.dll' } else { 'arrow_standalone.exe' })
+    # 無いときは、下のビルドが足りないものを示して止まる
+    if (Test-Path -LiteralPath $shipped) {
+        if (Test-SgVm $shipped) { Write-Host "$shipped contains the VM ('$VmMarker')" -ForegroundColor Red; exit 2 }
+        Write-Host ('no VM in {0} ({1:N1} MB)' -f $shipped, ((Get-Item -LiteralPath $shipped).Length / 1MB))
+    }
+}
 . (Join-Path $PSScriptRoot 'gate_run.ps1')
 . (Join-Path $PSScriptRoot 'gate_judge.ps1')
 if ($Jobs -le 0) { $Jobs = [Math]::Max(1, [int]([Environment]::ProcessorCount / 2)) }

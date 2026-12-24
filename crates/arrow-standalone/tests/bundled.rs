@@ -160,3 +160,16 @@ fn the_entry_becomes_one_exe() {
     assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (Some(0), "42\n{'x': '1'}\n", ""));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 機械語にならない関数・文（デバッガの文）があれば、ビルドがエラーになる: exe に VM は無い（6-5）。
+#[test]
+fn a_debugger_statement_is_a_build_error() {
+    let root = std::env::temp_dir().join(format!("ar_standalone_dbg_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("run.ar"), "fn f(let x: int) -> int:\n    break_point\n    return x\nprint(f(1))\n").unwrap();
+    let e = arrow::build_standalone_exe(&root.join("run.ar"), &root.join("out"), Path::new(BASE)).unwrap_err();
+    assert!(e.contains("contains no interpreter") && e.contains("`f`: a debugger statement"), "{e}");
+    assert!(!root.join("out/run.exe").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}

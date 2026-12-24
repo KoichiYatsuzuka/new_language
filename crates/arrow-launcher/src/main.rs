@@ -2,14 +2,14 @@
 //!
 //! ```text
 //! <フォルダ>/<入口の名前>.exe          この exe
-//! <フォルダ>/arrow_runtime.dll         付属 DLL（VM を含む・crates/arrow-runtime）
+//! <フォルダ>/arrow_runtime.dll         付属 DLL（crates/arrow-runtime）
 //! <フォルダ>/modules/standalone.json   {"entry": "app/run.arc", "format": 3, "runtime": "<付属 DLL の版>"}
 //! <フォルダ>/modules/...               .arc
 //! ```
 //!
 //! 引数は全部利用者の引数として付属 DLL に渡し（`args` の dict・`arrow <入口>.ar <引数>` の入口より後と同じ規則）、DLL が返した終了コードで
 //! 終わる。標準入出力はこのプロセスのものを DLL がそのまま使う。探すのはこの exe のフォルダだけ（作業ディレクトリ・PATH は見ない）。
-//! ⚠ 付属 DLL の版が `standalone.json` の `runtime`（`.arc` を作った arrow の版）と違えば走らせない（`.arc` の生成コードと VM が合わない）。
+//! ⚠ 付属 DLL の版が `standalone.json` の `runtime`（`.arc` を作った arrow の版）と違えば走らせない（`.arc` の生成コードと付属 DLL のコールバックが合わない）。
 
 use std::ffi::{c_char, CStr, CString};
 use std::path::{Path, PathBuf};

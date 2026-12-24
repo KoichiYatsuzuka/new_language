@@ -276,7 +276,7 @@ find the same modules under the same names. It also copies the launcher next to 
 
 `--standalone-exe` compiles exactly as `--standalone` (`compile_program`) but writes nothing but `<dir>/<entry stem>.exe`: the
 `modules/` contents, packed (`ARBF` header, version 2, name + bytes per file, trailer `len | ARBUNDLE`), appended to a copy of
-`arrow_standalone.exe` next to `arrow.exe` (`crates/arrow-standalone`, the `arrow` lib linked statically — the VM included).
+`arrow_standalone.exe` next to `arrow.exe` (`crates/arrow-standalone`, the `arrow-core` lib linked statically — no VM; 6-5).
 `--bundle` packs an existing `--standalone` folder's `modules/` the same way. Both refuse a base that already carries a bundle, and
 one whose version (the bare exe answers `--arrow-runtime-version`) differs from this arrow's / the manifest's `runtime`.
 `--standalone-exe` replaces only an exe that carries a bundle (one it made); any other file of that name stays.
@@ -302,12 +302,14 @@ function without machine code is a `NativeLoadError` (`vm::not_runnable`).
 - ⚠ Do not move hot functions to another file to separate them: a move changes the codegen units and has slowed the VM by 10%
   before. Put the attribute in place.
 - The build id (`runtime_version`) ignores the feature `vm`, so `arrow` accepts an exe built from either lib.
-- The shipped DLL and exe still link `arrow` (with the VM) until 6-5; `arrow_standalone_core.exe`
-  (`--features arrow-standalone/core`) is the trial, measured by `scripts/standalone_core.ps1`.
+- The shipped DLL and exe link this lib (6-5). `standalone_gate.ps1` refuses to run when either contains the VM (the string
+  `AR_VM_DUMP`, which only the VM's compiler has).
+- ⚠ Never link `arrow` and `arrow-core` into one binary (same sources, same symbols). The tests of `crates/arrow-runtime` and
+  `crates/arrow-standalone` use `arrow` as a dev-dependency to build programs, and must not name the crate under test from Rust.
 
 ### The auxiliary DLL `arrow_runtime.dll` (`crates/arrow-runtime`, full_compile_plan.md 3-3)
 
-Contains the VM and runs an entry `.arc`: `int32_t arrow_run_entry(const char *entry, int32_t argc, const char *const *argv)`
+Links `arrow-core` (no VM; 6-5) and runs an entry `.arc` built by `--standalone`: `int32_t arrow_run_entry(const char *entry, int32_t argc, const char *const *argv)`
 (UTF-8; returns the exit code like `arrow.exe`: 0 / 1 / 101; once per process) and `const char *arrow_runtime_version(void)`
 (`"<arrow version> layout <OBJECT_LAYOUT> build <ARROW_BUILD_ID>"`). Nothing else is exported.
 - ⚠ A cdylib exports every `#[no_mangle]` function of the crates it links, so the root lib has none: `ar_event_fire` is handed to

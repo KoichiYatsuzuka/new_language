@@ -5,7 +5,7 @@
 //
 // ```text
 // <フォルダ>/run.exe                      起動用 exe（`arrow.exe` の隣の `arrow_launcher.exe` を入口の名前で写す・3-4）
-// <フォルダ>/arrow_runtime.dll            付属 DLL（`arrow.exe` の隣のもの。VM を含む・3-3）
+// <フォルダ>/arrow_runtime.dll            付属 DLL（`arrow.exe` の隣のもの。VM は無い・3-3 / 6-5）
 // <フォルダ>/modules/standalone.json      {"entry": "app/run.arc", "format": 3, "runtime": "<付属 DLL の版>"}
 // <フォルダ>/modules/program.image        構文解析・展開・型検査を済ませたプログラム（6-2・`crate::program_image`）
 // <フォルダ>/modules/app/run.arc          入口
@@ -19,7 +19,7 @@
 // 変わらない。
 //
 // `arrow --standalone-exe <入口> -o <フォルダ>`（4-2・`build_exe`）は、同じ `modules/` の中身をフォルダに書かず、出来合いの exe
-// （`arrow_standalone.exe`・VM を含む）の後ろに付けて `<フォルダ>/<入口の名前>.exe` 1 つにする（`crate::bundle`）。exe は束を自分のフォルダの
+// （`arrow_standalone.exe`・VM は無い）の後ろに付けて `<フォルダ>/<入口の名前>.exe` 1 つにする（`crate::bundle`）。exe は束を自分のフォルダの
 // `modules` に置いたものとして読むので、上と同じ規則で同じモジュールに届く。
 //
 // 流れ: 入口を読んで静的に検査しながら、読んだモジュールを記録する（`parser::imports::StandaloneScan`・外部言語の import はここでエラー）
@@ -737,7 +737,7 @@ fn manifest_text(entry_rel: &Path) -> String {
 }
 
 /// `arc` が `--standalone` で作ったフォルダの入口か: 祖先のディレクトリのうちいちばん近い `standalone.json` が、`arc` を入口に書いているか。
-/// 入口なら、単独で動くプログラムとして走らせる（`.arc` の DLL を開けなければ VM へ回らずエラー・full_compile_plan.md 2-4）。
+/// 入口なら、単独で動くプログラムとして走らせる（`.arc` の DLL を開けなければエラー・full_compile_plan.md 2-4）。
 ///
 /// 入口なら、その `modules/`（絶対パス）を返す。読めない・形の違う `standalone.json` はエラー（入口かどうかを黙って決めない）。
 /// ⚠ ファイルは `import_fs` で読む（1 つの exe にまとめたプログラムは、`modules/` をメモリの中の表で答える・full_compile_plan.md 4-1）。
@@ -772,7 +772,7 @@ pub fn read_manifest(modules: &Path) -> Result<(PathBuf, String), String> {
     Ok((entry, field("runtime")?.to_string()))
 }
 
-/// 1 つの exe にまとめるときの元の exe（VM を含む出来合いの exe `arrow_standalone.exe`・`crates/arrow-standalone`・full_compile_plan.md 4-1）
+/// 1 つの exe にまとめるときの元の exe（VM の無い出来合いの exe `arrow_standalone.exe`・`crates/arrow-standalone`・full_compile_plan.md 4-1）
 /// のファイル名。
 pub fn standalone_exe_name() -> String {
     format!("arrow_standalone{}", std::env::consts::EXE_SUFFIX)

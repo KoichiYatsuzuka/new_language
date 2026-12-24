@@ -2,7 +2,7 @@
 //!
 //! テストの exe（`harness = false`）が 2 役を持つ: 環境変数 `AR_RT_HOST_DLL` があれば DLL を読んで `arrow_run_entry` を呼ぶだけの
 //! 起動用 exe として振る舞い、無ければ自分を子のプロセスとして走らせて結果を確かめる（DLL はプロセスで 1 回だけ呼べる）。
-//! `.arc` は埋め込みのソースだけの形（version 0）で書く（機械語を作るには clang が要る。機械語の経路は `standalone_gate.ps1` が見る）。
+//! `.arc` は `.ar` から作る（`arrow::build_standalone_modules`・clang が要る）。DLL に VM は無い（6-5）ので、ソースだけの `.arc` は走らない。
 
 use std::ffi::{c_char, CStr, CString};
 use std::path::{Path, PathBuf};
@@ -57,37 +57,38 @@ fn dll_path() -> PathBuf {
         .unwrap_or_else(|| panic!("arrow_runtime.dll is not next to {}", exe.display()))
 }
 
-/// 埋め込みのソースだけの `.arc`（version 0: magic・版・名前・ソース）。
-fn write_arc(path: &Path, module: &str, source: &str) {
-    let mut b = b"TLC\0".to_vec();
-    b.extend(0u32.to_le_bytes());
-    for s in [module, source] {
-        b.extend((s.len() as u32).to_le_bytes());
-        b.extend(s.as_bytes());
-    }
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, b).unwrap();
-}
-
-/// `app/main.arc`（入口）・`app/sub/m.arc`・`lib/util.arc`（入口より上）を作り、作業ディレクトリ用の別のフォルダと一緒に返す。
-fn program(tag: &str) -> (PathBuf, PathBuf) {
+/// `modules/app/main.arc`（入口）・`modules/app/sub/m.arc`・`modules/lib/util.arc`（入口より上）を作り、作業ディレクトリ用の別のフォルダと
+/// 一緒に返す（ソースは残さない）。clang が無ければ `None`。
+fn program(tag: &str) -> Option<(PathBuf, PathBuf)> {
     let root = std::env::temp_dir().join(format!("ar_runtime_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    write_arc(&root.join("app/sub/m.arc"), "sub.m", "fn f() -> int:\n    return 20\n");
-    write_arc(
-        &root.join("lib/util.arc"),
-        "__parent__.lib.util",
-        "fn twice(x: int) -> int:\n    if x < 0:\n        raise ValueError(\"negative\")\n    return x * 2\n",
-    );
-    write_arc(
-        &root.join("app/main.arc"),
-        "main",
-        "import sub.m\nfrom ..lib.util import twice\nprint(args)\nprint(twice(sub.m.f() + 1))\n\
-         if \"fail\" in args:\n    print(twice(-1))\nprint(\"no newline\", end=\"\")\n",
-    );
+    let source = root.join("source");
+    let files = [
+        ("app/sub/m.ar", "fn f() -> int:\n    return 20\n"),
+        ("lib/util.ar", "fn twice(x: int) -> int:\n    if x < 0:\n        raise ValueError(\"negative\")\n    return x * 2\n"),
+        (
+            "app/main.ar",
+            "import sub.m\nfrom ..lib.util import twice\nprint(args)\nprint(twice(sub.m.f() + 1))\n\
+             if \"fail\" in args:\n    print(twice(-1))\nprint(\"no newline\", end=\"\")\n",
+        ),
+    ];
+    for (path, text) in files {
+        let p = source.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    match arrow::build_standalone_modules(&source.join("app/main.ar"), &root) {
+        Err(e) if e.contains("clang not found") => {
+            eprintln!("SKIPPED: clang is not available");
+            let _ = std::fs::remove_dir_all(&root);
+            return None;
+        }
+        r => r.unwrap(),
+    }
+    std::fs::remove_dir_all(&source).unwrap();
     let cwd = root.join("cwd");
     std::fs::create_dir_all(&cwd).unwrap();
-    (root, cwd)
+    Some((root, cwd))
 }
 
 struct Ran {
@@ -110,8 +111,8 @@ fn run(entry: &Path, args: &[&str], cwd: &Path) -> Ran {
 
 /// 入口が import した 2 つのモジュールを読み、利用者の引数が書いた順に `args` に入り、改行で終わらない最後の出力も消えない。
 fn runs_the_entry_with_user_args() {
-    let (root, cwd) = program("args");
-    let r = run(&root.join("app/main.arc"), &["--name", "x", "--alpha", "--b", "2"], &cwd);
+    let Some((root, cwd)) = program("args") else { return };
+    let r = run(&root.join("modules/app/main.arc"), &["--name", "x", "--alpha", "--b", "2"], &cwd);
     let want = "{'name': 'x', 'alpha': 'true', 'b': '2'}\n42\nno newline";
     assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (Some(0), want, ""));
     let _ = std::fs::remove_dir_all(&root);
@@ -119,8 +120,8 @@ fn runs_the_entry_with_user_args() {
 
 /// エラーに出すファイル名は入口のディレクトリからの相対（入口は名前だけ・入口より上は `..`）。作業ディレクトリは別のフォルダ。
 fn file_names_are_relative_to_the_entry() {
-    let (root, cwd) = program("names");
-    let r = run(&root.join("app/main.arc"), &["--fail"], &cwd);
+    let Some((root, cwd)) = program("names") else { return };
+    let r = run(&root.join("modules/app/main.arc"), &["--fail"], &cwd);
     assert_eq!(r.code, Some(1), "{}", r.stderr);
     let util = Path::new("..").join("lib").join("util.ar");
     for want in ["File \"main.ar\", line 6".to_string(), format!("File \"{}\", line 3", util.display())] {
@@ -132,10 +133,12 @@ fn file_names_are_relative_to_the_entry() {
 
 /// `.arc` でない入口はエラー（exit 1）。
 fn rejects_an_entry_that_is_not_arc() {
-    let (root, cwd) = program("not_arc");
-    let source = root.join("app/plain.ar");
+    let root = std::env::temp_dir().join(format!("ar_runtime_not_arc_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let source = root.join("plain.ar");
     std::fs::write(&source, "print(1)\n").unwrap();
-    let r = run(&source, &[], &cwd);
+    let r = run(&source, &[], &root);
     assert_eq!(r.code, Some(1));
     assert!(r.stderr.starts_with("Error: the entry must be a compiled module (.arc): "), "{}", r.stderr);
     assert_eq!(r.stdout, "");

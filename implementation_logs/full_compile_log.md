@@ -1156,3 +1156,34 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
   `template_users.ar` と、入れ子のクラスの名前が直った `py_nested_class.ar`。生成 IR は 318 モジュール全部が同じ。
 - `type_obligations` の退行なし、REPL の golden 同一、`compare_wasm_frontend` 1,513 件で一致。
 - `cargo test --lib` 1,782 / 1,783（DxLib のヘッダの 1 件）。
+
+## 6-5 VM を含まない付属 DLL と exe を作り、目標 3 の完了条件を確かめる（2026-12-24・D-21）
+
+配る付属 DLL `arrow_runtime.dll` と出来合いの exe `arrow_standalone.exe` が、`arrow` の代わりに VM の無い `arrow-core` をリンクするようにした。
+どちらの形でも、完了条件のテストは VM ありのときと同じに動いた（目標 3）。
+
+| ファイル | VM あり（6-4） | VM なし |
+|---|---|---|
+| `arrow_runtime.dll` | 13,455,872 バイト | 12,073,984 バイト |
+| `arrow_standalone.exe` | 13,488,640 バイト | 12,107,264 バイト |
+
+### したこと
+- 単独のビルド（`--standalone` / `--standalone-exe`）は、機械語にならない関数・文が 1 つでもあればエラーにする（`module_compiler.rs` の `Purpose`）。
+  今まではその関数を VM に残していた。当たるのはデバッガの文（`break_point`・`dbg::`）だけ。走らせてから止まるより、ビルドで分かる方がよい。
+  `arrow --compile` は今までどおり理由を出して VM に残す。
+- `standalone_gate.ps1` は、始める前に、写される DLL・exe に VM が入っていないことを見る。VM のコンパイラだけが持つ文字列 `AR_VM_DUMP` で見分け、
+  同じ文字列が `arrow.exe` に在ることも確かめる。
+- 6-3 の試作の exe（`arrow_standalone_core.exe`）とその試験 `standalone_core.ps1` は役目を終えたので、`_archive/` に移した。
+- 付属 DLL の結合テストは、ソースだけの `.arc` を手で書いていた（VM で走っていた）。`.ar` から機械語つきで作る形に直した（clang が無ければ飛ばす）。
+
+### 確かめ
+- `standalone_gate.ps1`（`gate/ffi/` とそれ以外に分けて走らせた合計）。落ちる 1 件は `recursion_limit`（D-6）。
+
+| 目標 | 外部言語なし | Python | VM を使ったもの | 起動時にソースを処理したもの |
+|---|---|---|---|---|
+| 1（フォルダ） | 638 / 639 | 143 / 143 | 0 / 782 | 0 / 782 |
+| 2（1 つの exe） | 638 / 639 | 143 / 143 | 0 / 782 | 0 / 782 |
+
+- `gates_every_time` OK（1,215 件）、`release_smoke` OK、実行時の 3 クレートのテスト 12 件全部（デバッガの文のエラーを 1 件足した）、
+  `cargo test --lib` 1,782 / 1,783（DxLib のヘッダの 1 件）。
+- 構文解析・型検査・生成コードは変えていないので、`compare_native_ir`・`compare_wasm_frontend` と VSIX の作り直しはしていない。

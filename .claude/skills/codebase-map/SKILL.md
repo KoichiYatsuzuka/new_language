@@ -97,12 +97,12 @@ plain `extern "C"` ABI (no `wasm-bindgen`, so no extra toolchain).
 Only a `Cargo.toml`: the same `src/` compiled as a second package with the feature `vm` off (full_compile_plan.md 6-3, D-20).
 Bytecode, its compiler, `cli.rs`, the REPL and the debugger's window are left out; `src/vm/absent.rs` supplies the names the
 rest still mentions (`Chunk` is a type without values). A package of its own because cargo merges the features of one package
-within a build. `scripts/standalone_core.ps1` runs the standalone programs on it.
+within a build. The auxiliary DLL and the one-exe base link it (6-5).
 
 ### crates/arrow-runtime/ — the auxiliary DLL (`arrow_runtime.dll`)
-A workspace member (`cargo build --release -p arrow-runtime`) that wraps the root lib as a cdylib exporting only
-`arrow_run_entry` (run an entry `.arc`) and `arrow_runtime_version` (full_compile_plan.md 3-3). All logic is `arrow::run_entry` /
-`arrow::runtime_version` in `src/lib.rs`. `tests/run_entry.rs` loads the DLL like the launcher does (`cargo test -p arrow-runtime`).
+A workspace member (`cargo build --release -p arrow-runtime`) that wraps `arrow-core` (no VM; 6-5) as a cdylib exporting only
+`arrow_run_entry` (run an entry `.arc`) and `arrow_runtime_version` (full_compile_plan.md 3-3). All logic is `arrow_core::run_entry` /
+`arrow_core::runtime_version` in `src/lib.rs`. `tests/run_entry.rs` loads the DLL like the launcher does (`cargo test -p arrow-runtime`).
 
 ### crates/arrow-launcher/ — the launcher (`arrow_launcher.exe`)
 A workspace member without the VM (does not depend on `arrow`; full_compile_plan.md 3-4). `arrow --standalone` copies it into the
@@ -924,8 +924,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   speed_modes.ps1 (431)
   speed_vs_python.ps1 (188)
   stale_doc_refs.ps1 (174)
-  standalone_core.ps1 (60)
-  standalone_gate.ps1 (634)
+  standalone_gate.ps1 (651)
   str_append_bench.ps1 (31)
   structure_check.ps1 (23)
   syntax_cov.ps1 (220)
@@ -951,7 +950,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (1150)
+  full_compile_log.md (1189)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
@@ -988,8 +987,8 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 
 (repo root)
   ar_config.json (38)
-  CLAUDE.md (245)
-  README.md (331)
+  CLAUDE.md (244)
+  README.md (333)
 ```
 _Generated 2026-12-24 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

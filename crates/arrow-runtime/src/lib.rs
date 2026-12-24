@@ -1,4 +1,4 @@
-//! 付属 DLL `arrow_runtime.dll`（full_compile_plan.md 3-3）。VM を含み、入口の `.arc` を実行する。
+//! 付属 DLL `arrow_runtime.dll`（full_compile_plan.md 3-3）。`.arc` の機械語で、入口を実行する（VM は入っていない・6-5）。
 //!
 //! 公開する C の関数はこの 2 つだけ（文字列は UTF-8・NUL で終わる）:
 //!
@@ -11,11 +11,11 @@
 //! const char *arrow_runtime_version(void);
 //! ```
 //!
-//! 処理は全部ルートの `arrow` の lib（`arrow::run_entry` / `arrow::runtime_version`）にある。ここは C の形に直すだけ。
+//! 処理は全部 `arrow-core`（ルートの `arrow` と同じ `src/` の、VM の無い lib）の `run_entry` / `runtime_version` にある。ここは C の形に直すだけ。
 
 use std::ffi::{c_char, CStr};
 
-/// 入口の `.arc` を実行し、終了コードを返す（[`arrow::run_entry`]）。
+/// 入口の `.arc` を実行し、終了コードを返す（[`arrow_core::run_entry`]）。
 ///
 /// # Safety
 /// `entry` は NUL で終わる文字列、`argv` は `argc` 個の NUL で終わる文字列へのポインタの配列（`argc` が 0 なら NULL でよい）。
@@ -40,7 +40,7 @@ pub unsafe extern "C" fn arrow_run_entry(entry: *const c_char, argc: i32, argv: 
         Ok((entry, args))
     })();
     match parsed {
-        Ok((entry, args)) => arrow::run_entry(&entry, &args),
+        Ok((entry, args)) => arrow_core::run_entry(&entry, &args),
         Err(e) => {
             eprintln!("{e}");
             1
@@ -48,8 +48,8 @@ pub unsafe extern "C" fn arrow_run_entry(entry: *const c_char, argc: i32, argv: 
     }
 }
 
-/// この DLL の版（[`arrow::runtime_version`]）。返す文字列は DLL が持ち続ける（解放しない）。
+/// この DLL の版（[`arrow_core::runtime_version`]）。返す文字列は DLL が持ち続ける（解放しない）。
 #[no_mangle]
 pub extern "C" fn arrow_runtime_version() -> *const c_char {
-    arrow::runtime_version().as_ptr()
+    arrow_core::runtime_version().as_ptr()
 }

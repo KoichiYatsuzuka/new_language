@@ -93,7 +93,7 @@ pub fn compile(
     std::fs::write(&tls_path, &stub)?;
 
     // Attempt native compilation.
-    let native = compile_native(stmts, annotations, &src_file, stem, true)
+    let native = compile_native(stmts, annotations, &src_file, stem, Purpose::Module)
         .and_then(|n| n.ok_or_else(|| "the module is empty".to_string()));
     let arc = match native {
         Ok((payload, exports, callbacks, functions)) => {
@@ -116,8 +116,9 @@ pub fn compile(
 
 /// `compile` の、ファイルに書かずに `.arc` の中身と公開する関数の数を返す版（単独で動くプログラムのビルド・full_compile_plan.md 2-3）。
 ///
-/// 違い: 機械語を作れなければ（clang が無い・失敗した）、ソースだけの `.arc` にせずエラーにする。文の無いモジュールだけは、
-/// ソースだけの `.arc`（関数の数は 0）になる。`module` は `.arc` に書く名前（DLL の記号の頭にもなる・プログラムの中で一意にする）。
+/// 違い: 機械語を作れなければ（clang が無い・失敗した・機械語にならない関数や文がある）、ソースだけの `.arc` にせずエラーにする。
+/// 付属 DLL と出来合いの exe に VM は無い（6-5）ので、残した関数はどこでも走らない。文の無いモジュールだけは、ソースだけの `.arc`
+/// （関数の数は 0）になる。`module` は `.arc` に書く名前（DLL の記号の頭にもなる・プログラムの中で一意にする）。
 pub fn compile_to_bytes(
     source: &str,
     stmts: &[Stmt],
@@ -125,7 +126,7 @@ pub fn compile_to_bytes(
     module: &str,
     annotations: &AstAnnotations,
 ) -> Result<(Vec<u8>, usize), String> {
-    Ok(match compile_native(stmts, annotations, &source_path.to_string_lossy(), module, false)? {
+    Ok(match compile_native(stmts, annotations, &source_path.to_string_lossy(), module, Purpose::Standalone)? {
         Some((NativePayload::Dll(dll), exports, callbacks, functions)) => {
             (arc_with_native(source, module, &exports, &dll, callbacks), functions)
         }
@@ -376,6 +377,15 @@ pub fn load_tlc(path: &Path) -> std::io::Result<LoadedArc> {
 
 // ── native compilation ────────────────────────────────────────────────────────
 
+/// 何のための機械語か。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// `arrow --compile`: 機械語にならない関数は、理由を表示して VM に残す
+    Module,
+    /// 単独で動くプログラム: 機械語にならない関数があればエラー（VM が無い）
+    Standalone,
+}
+
 /// Compile eligible functions to a `NativePayload` (`Ok(None)` when the module has none).
 ///
 /// [`compile_native`] の結果: (DLL, 公開する関数, 2 つのコールバックの表の大きさ〔インタープリターの表, 実行時の表〕・3-18, 機械語になった関数の数)。
@@ -383,10 +393,10 @@ type CompiledNative = (NativePayload, Vec<codegen::FnExport>, (u32, u32), usize)
 
 /// Emits LLVM IR text via `llvm_codegen`, then compiles it to a shared library
 /// with the external `clang` driver. `src_file` は構文解析に渡したファイル名（送出の箇所のファイル名・`src_names`）、`module` は
-/// 公開の記号の頭にする名前（`public_names`）、`echo` は
-/// 関数の一覧を標準エラーに出すか。
+/// 公開の記号の頭にする名前（`public_names`）。
 ///
-/// 機械語にならない関数は、理由を 1 行ずつ標準エラーに出す（`NativeLib: `f` stays interpreted: ..`・full_compile_plan.md 5-1）。
+/// 機械語にならない関数は、`purpose` によって、理由を 1 行ずつ標準エラーに出す（`NativeLib: `f` stays interpreted: ..`・
+/// full_compile_plan.md 5-1）か、全部を並べたエラーにする（6-5）。
 /// 環境変数 `AR_NATIVE_REPORT=<file>` があれば、全部の関数の結果を 1 行 1 つ（`ファイル \t 名前 \t native|interpreted|template \t 理由`）
 /// でそのファイルに足す（`scripts/native_coverage.ps1` が数える）。clang が失敗したら、IR を作った関数も `interpreted` と書く。
 fn compile_native(
@@ -394,10 +404,10 @@ fn compile_native(
     annotations: &AstAnnotations,
     src_file: &str,
     module: &str,
-    echo: bool,
+    purpose: Purpose,
 ) -> Result<Option<CompiledNative>, String> {
     let mut report = Vec::new();
-    let result = compile_native_reporting(stmts, annotations, src_file, module, echo, &mut report);
+    let result = compile_native_reporting(stmts, annotations, src_file, module, purpose, &mut report);
     if let Err(e) = &result {
         let first = e.lines().next().unwrap_or_default();
         for s in &mut report {
@@ -451,19 +461,30 @@ fn compile_native_reporting(
     annotations: &AstAnnotations,
     src_file: &str,
     module: &str,
-    echo: bool,
+    purpose: Purpose,
     report: &mut Vec<codegen::FnStatus>,
 ) -> Result<Option<CompiledNative>, String> {
     let generated = codegen::generate_llvm_module_of_file(stmts, annotations, src_file, report);
-    for s in report.iter() {
-        if let codegen::FnOutcome::Interpreted(why) = &s.outcome {
-            eprintln!("NativeLib: `{}` stays interpreted: {why}", s.name);
-        }
-        if let codegen::FnOutcome::DefInterpreted(why) = &s.outcome {
-            eprintln!("NativeLib: a value in `{}` stays interpreted: {why}", s.name);
-        }
-        if let codegen::FnOutcome::TopInterpreted(why) | codegen::FnOutcome::NestedInterpreted(why) = &s.outcome {
-            eprintln!("NativeLib: `{}` stays interpreted: {why}", s.name);
+    let left: Vec<(String, &str)> = report
+        .iter()
+        .filter_map(|s| match &s.outcome {
+            codegen::FnOutcome::Interpreted(why)
+            | codegen::FnOutcome::TopInterpreted(why)
+            | codegen::FnOutcome::NestedInterpreted(why) => Some((format!("`{}`", s.name), why.as_str())),
+            codegen::FnOutcome::DefInterpreted(why) => Some((format!("a value in `{}`", s.name), why.as_str())),
+            codegen::FnOutcome::Native
+            | codegen::FnOutcome::DefNative
+            | codegen::FnOutcome::TopNative
+            | codegen::FnOutcome::NestedNative
+            | codegen::FnOutcome::Template => None,
+        })
+        .collect();
+    match purpose {
+        Purpose::Module => left.iter().for_each(|(what, why)| eprintln!("NativeLib: {what} stays interpreted: {why}")),
+        Purpose::Standalone if left.is_empty() => {}
+        Purpose::Standalone => {
+            let lines: String = left.iter().map(|(what, why)| format!("\n  {what}: {why}")).collect();
+            return Err(format!("a standalone program contains no interpreter, and these have no machine code:{lines}"));
         }
     }
     let Some((llvm_ir, exports)) = generated else {
@@ -477,7 +498,7 @@ fn compile_native_reporting(
         .filter(|s| s.outcome == codegen::FnOutcome::Native)
         .map(|s| s.name.rsplit('.').next().unwrap_or(&s.name))
         .collect();
-    if echo {
+    if purpose == Purpose::Module {
         eprintln!("NativeLib(clang): compiling {} function(s): {}", fn_names.len(), fn_names.join(", "));
     }
 
