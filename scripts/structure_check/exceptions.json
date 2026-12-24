@@ -1,12 +1,8 @@
 {
  "file": {
   "src/interpreter.rs": {
-   "max": 1505,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +3: open_bugs.md の #13（Python のフレーム）。デコレータへ渡した元の関数の一覧で +4（open_bugs.md #70）。リベース（2026-12-24）で両側の変更が合わさって +4"
-  },
-  "src/interpreter/eval/calls.rs": {
-   "max": 1214,
-   "reason": "フェーズ 7: full_compile が触る範囲。`class_method` の値の仮引数の照合で +1（open_bugs.md の #82）。`x => Self`。open_bugs.md の #80・#96（2026-12-23・+3 行）"
+   "max": 1513,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +3: open_bugs.md の #13（Python のフレーム）。デコレータへ渡した元の関数の一覧で +4（open_bugs.md #70）。リベース（2026-12-24）で両側の変更が合わさって +4。`static mut` の宣言の型を持つ。open_bugs.md の #40（2026-12-25・+8 行）"
   },
   "src/interpreter/exec/modules.rs": {
    "max": 1175,
@@ -33,8 +29,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "src/interpreter/value/callables.rs": {
-   "max": 1357,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`HOOK_CAST`）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +4。型テストを型記述子で・テンプレートの番号（`has_member` / `TemplateId`）・open_bugs.md の #89 / #90 で +28。クラスを束縛した関数の値（`BoundTarget::Class`）で +8（open_bugs.md の #82）。`Self` を読む `static fn` の名前の表。open_bugs.md の #80・#96（2026-12-23・+7 行）"
+   "max": 1376,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`HOOK_CAST`）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +4。型テストを型記述子で・テンプレートの番号（`has_member` / `TemplateId`）・open_bugs.md の #89 / #90 で +28。クラスを束縛した関数の値（`BoundTarget::Class`）で +8（open_bugs.md の #82）。`Self` を読む `static fn` の名前の表。open_bugs.md の #80・#96（2026-12-23・+7 行）。`static mut` の宣言の型（`DeclaredType`）。open_bugs.md の #40（2026-12-25・+19 行）"
   },
   "src/interpreter/value/instance.rs": {
    "max": 1983,
@@ -79,8 +75,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/exec/definitions.rs::exec_class_def": {
-   "max": 291,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。`Self` を読む `static fn` の名前。open_bugs.md の #80・#96（2026-12-23・+4 行）"
+   "max": 294,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。`Self` を読む `static fn` の名前。open_bugs.md の #80・#96（2026-12-23・+4 行）。`static mut` の宣言の型を控える。open_bugs.md の #40（2026-12-25・+3 行）"
   },
   "src/interpreter/exec/dispatch.rs::exec": {
    "max": 223,
@@ -287,8 +283,8 @@
  },
  "type": {
   "ClassValue": {
-   "max": 557,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`has_cast_method`）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +1。`has_member`・open_bugs.md の #89 で +7。`self_static_names`。open_bugs.md の #80・#96（2026-12-23・+5 行）"
+   "max": 561,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +9: open_bugs.md の #6（`has_cast_method`）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +1。`has_member`・open_bugs.md の #89 で +7。`self_static_names`。open_bugs.md の #80・#96（2026-12-23・+5 行）。`static mut` の宣言の型。open_bugs.md の #40（2026-12-25・+4 行）"
   },
   "Compiler": {
    "max": 3632,
@@ -307,8 +303,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲。2026-12-23 に +43: open_bugs.md の #59（中身が空のコピーと、後から入れる処理）。リベース（2026-12-24）で両側の変更が合わさって +3"
   },
   "Interpreter": {
-   "max": 22028,
-   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +12: open_bugs.md の #6・#13。2026-12-23 に +98: open_bugs.md の #7（`list` のメソッド）。2026-12-23 に +18: open_bugs.md の #71（名前で引いたクラスの確かめ）。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+53 行）。2026-12-23 に +97: open_bugs.md の #59（深くつながった値を再帰せずにたどる）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +96。コンパイル済みの入口を VM から呼ぶ関数（compiled_call.rs）と、生成コードを呼んだフレームの位置で +77（open_bugs.md #70）。compiled_call.rs の数だけの経路で +7（open_bugs.md #70）。リベース（2026-12-24）で両側の変更が合わさって +4。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
+   "max": 22253,
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +12: open_bugs.md の #6・#13。2026-12-23 に +98: open_bugs.md の #7（`list` のメソッド）。2026-12-23 に +18: open_bugs.md の #71（名前で引いたクラスの確かめ）。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+53 行）。2026-12-23 に +97: open_bugs.md の #59（深くつながった値を再帰せずにたどる）。生成へ写さずに渡す代入先の値・open_bugs.md の #58 で +96。コンパイル済みの入口を VM から呼ぶ関数（compiled_call.rs）と、生成コードを呼んだフレームの位置で +77（open_bugs.md #70）。compiled_call.rs の数だけの経路で +7（open_bugs.md #70）。リベース（2026-12-24）で両側の変更が合わさって +4。`setattr` の値と、Python が渡す値のクラス・trait・protocol の照合。open_bugs.md の #40・#50・#51（2026-12-25・+225 行）。Windows 以外の OS と CPU への対応（full_compile_plan.md フェーズ 7）で増えた分を含む"
   },
   "Lower": {
    "max": 937,
@@ -339,8 +335,8 @@
    "reason": "依存型: 記号の表 1 つ。整数の記号（terms.rs）と値の番号（codes.rs）が、同じ表の記号を互いに使う。要素の中の長さで増えた分を含む。関数の答えの記号（フェーズ 9）で増えた分を含む"
   },
   "TypeChecker": {
-   "max": 13443,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）。2026-12-23 に +108: open_bugs.md の #21（`__init__` の代入の確かめ・`field_init.rs`）・#7（`list` のメソッドの引数）。組の要素ごとの照合（open_bugs.md #76）で +6。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+168 行）。2026-12-23 に +4: open_bugs.md の #77（Union の要素のキャスト）。ローカルの値が隠す名前の見分けで +16（open_bugs.md #84）。import した名前からのテンプレートの具体化・open_bugs.md の #81 で +9。クラスから読んだ関数の値の型（`class_function_type`）で +44（open_bugs.md の #82）。クラスから直接呼ぶメソッドの検査とメソッドの `mut` の仮引数の検査で +69（open_bugs.md の #93 / #95）。型の中と値の `Self`・クラスの値の呼び出し。open_bugs.md の #80・#96（2026-12-23・+84 行）"
+   "max": 13484,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む。2026-12-23 に +19: open_bugs.md の #8（演算子のメソッドの結果の型）。2026-12-23 に +108: open_bugs.md の #21（`__init__` の代入の確かめ・`field_init.rs`）・#7（`list` のメソッドの引数）。組の要素ごとの照合（open_bugs.md #76）で +6。多重定義の 2 段の選び方と `__cast__` の引数の分（open_bugs.md #62〜#66・2026-12-23・+168 行）。2026-12-23 に +4: open_bugs.md の #77（Union の要素のキャスト）。ローカルの値が隠す名前の見分けで +16（open_bugs.md #84）。import した名前からのテンプレートの具体化・open_bugs.md の #81 で +9。クラスから読んだ関数の値の型（`class_function_type`）で +44（open_bugs.md の #82）。クラスから直接呼ぶメソッドの検査とメソッドの `mut` の仮引数の検査で +69（open_bugs.md の #93 / #95）。型の中と値の `Self`・クラスの値の呼び出し。open_bugs.md の #80・#96（2026-12-23・+84 行）。`len()` の引数・タプルの要素の型・trait から受け継いだフィールドの照合。open_bugs.md の #49・#98・#99（2026-12-25・+41 行）"
   }
  },
  "cycle": {
@@ -353,7 +349,7 @@
   "vm -> prof": "フェーズ 7: 実行時の状態を共有する"
  },
  "refs": {
-  "dirs": 894,
-  "interpreter": 831
+  "dirs": 902,
+  "interpreter": 843
  }
 }

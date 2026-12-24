@@ -148,6 +148,8 @@ pub(crate) use builtin_fast::{fast_float, fast_int, fast_len, fast_ord, float_te
 mod builtin_classes;
 mod numeric;
 mod open;
+mod boundary;
+mod by_name;
 mod py_builtins;
 mod py_property;
 mod sorting;

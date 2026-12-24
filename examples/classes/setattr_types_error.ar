@@ -1,0 +1,5 @@
+# static mut に、宣言の型と違う値を setattr で入れるのは実行時の TypeError
+class Counter:
+    static mut made: int = 0
+
+setattr(Counter, "made", "three")

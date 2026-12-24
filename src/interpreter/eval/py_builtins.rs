@@ -73,114 +73,17 @@ impl Interpreter {
         Value::Type(name.to_string())
     }
 
-    /// `getattr(o, name[, default])`（タスク 2-3）。読みは `o.name` と**同じ経路**（`get_attr_val`）。Arrow のインスタンス・クラスの
-    /// private / protected のメンバーはクラスの中からでも `AttributeError`（[`Self::by_name_access`]・D-26）。既定値があれば
-    /// `AttributeError` のときだけそれを返す（CPython と同じ）。
-    pub(crate) fn py_getattr(&mut self, args: Vec<Value>) -> Result<Value, String> {
-        let n = args.len();
-        if !(2..=3).contains(&n) {
-            return Err(if n < 2 {
-                format!("TypeError: getattr expected at least 2 arguments, got {n}")
-            } else {
-                format!("TypeError: getattr expected at most 3 arguments, got {n}")
-            });
-        }
-        let mut it = args.into_iter();
-        let (obj, name, default) = (it.next().expect("n >= 2"), it.next().expect("n >= 2"), it.next());
-        let mut name = self.attr_name_arg(&name)?;
-        let access = self.by_name_access(&obj, &name);
-        // 呼ぶ側が示す条件を持つメソッドは、条件を確かめる入口を読む（dependent_types_plan.md の 3-4）
-        let checked = match &obj {
-            Value::Instance(i) => i.borrow().class().checked_entry(&name),
-            Value::Class(c) => c.checked_entry(&name),
-            _ => None,
-        };
-        name = checked.unwrap_or(name);
-        match (access.and_then(|()| self.get_attr_val(obj, &name, None)), default) {
-            (Err(e), Some(d)) if self.is_attribute_error(&e) => Ok(d),
-            (r, _) => r,
-        }
-    }
-
-    /// `hasattr(o, name)`（タスク 2-3）。読めれば真、`AttributeError` なら偽、ほかのエラーはそのまま上げる
-    /// （CPython も `AttributeError` だけを飲み込む）。private / protected のメンバーは偽（[`Self::by_name_access`]）。
-    pub(crate) fn py_hasattr(&mut self, args: Vec<Value>) -> Result<Value, String> {
-        let [obj, name]: [Value; 2] = args
-            .try_into()
-            .map_err(|a: Vec<Value>| format!("TypeError: hasattr expected 2 arguments, got {}", a.len()))?;
-        let name = self.attr_name_arg(&name)?;
-        match self.by_name_access(&obj, &name).and_then(|()| self.get_attr_val(obj, &name, None)) {
-            Ok(_) => Ok(Value::Bool(true)),
-            Err(e) if self.is_attribute_error(&e) => Ok(Value::Bool(false)),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// `setattr(o, name, v)`（タスク 2-3）。書きは `o.name = v` と同じ経路（`set_attr_val`）なので、
-    /// クラス変数（`const`）への代入の禁止・値の複製の規則がそのまま効く。private / protected のメンバーは `AttributeError`
-    /// （[`Self::by_name_access`]）。
-    /// ⚠ Arrow のクラスはフィールドを本体で宣言するので、宣言していない名前は作れない（`o.name = v` と同じエラー）。
-    pub(crate) fn py_setattr(&mut self, args: Vec<Value>) -> Result<Value, String> {
-        let [obj, name, val]: [Value; 3] = args
-            .try_into()
-            .map_err(|a: Vec<Value>| format!("TypeError: setattr expected 3 arguments, got {}", a.len()))?;
-        let name = self.attr_name_arg(&name)?;
-        self.by_name_access(&obj, &name)?;
-        self.set_attr_checked(obj, &name, val)?;
-        Ok(Value::None)
-    }
-
-    /// `obj.name = val` を、型検査を通らない所（`setattr`・Python）から行う。型に `<| |>` を持つフィールドは、長さを確かめる入口を通す
-    /// （dependent_types_plan.md の 3-4）。
-    pub(crate) fn set_attr_checked(&mut self, obj: Value, name: &str, val: Value) -> Result<(), String> {
-        let setter = match &obj {
-            Value::Instance(i) => i.borrow().class().checked_setter(name),
-            _ => None,
-        };
-        match setter {
-            Some(m) => self.call_instance_method_evaled(obj, &m, vec![(None, val, true)], None, None, true).map(|_| ()),
-            None => self.set_attr_val(obj, name, val),
-        }
-    }
-
-    /// 名前が文字列の属性の読み書き（`getattr` / `hasattr` / `setattr`）は、Arrow のインスタンス・クラスの public のメンバーだけを
-    /// 見る（object_memory_plan.md 3-26・D-26・利用者 2026-12-16）。private / protected なら `AttributeError`。
-    /// ⚠ 呼び出しの文脈（クラスのメソッドの中か）は見ない（型検査は名前が分からないので確かめられず、実行時の文脈は生成コードに
-    ///   切り替えを強いていた）。Python から見るのと同じ規則（`non_public_member`）。
-    /// ⚠ 検査は読み書きの**前**に 1 度だけ: 読み書きが呼ぶ利用者のコード（ディスクリプタの `__get__` など）の中の `self.x` は
-    ///   型検査が確かめた形なので止めない（以前の `access_dynamic` はその間も続いていた）。
-    /// 例: `hasattr(v, "secret")`（private）は偽、`getattr(v, "secret", 0)` は 0。
-    fn by_name_access(&self, obj: &Value, name: &str) -> Result<(), String> {
-        let hidden = match obj {
-            // trait の値の `const` / `static mut`（`getattr(T, "K")`・open_bugs.md #32）
-            Value::Trait(desc) => self.trait_var_hidden(*desc, name).map(|kind| (kind, desc.name().to_string())),
-            _ => Self::non_public_member(obj, name),
-        };
-        match hidden {
-            None => Ok(()),
-            Some((kind, class)) => Err(format!(
-                "AttributeError: '{name}' is {kind} in the Arrow class '{class}'; getattr / hasattr / setattr see only public members"
-            )),
-        }
-    }
-
-    /// 属性の名前の引数（`getattr` / `hasattr` / `setattr`）。文字列でなければ CPython と同じ `TypeError`。
-    fn attr_name_arg(&self, v: &Value) -> Result<String, String> {
-        match v {
-            Value::Str(s) => Ok(s.to_string()),
-            other => Err(format!("TypeError: attribute name must be string, not '{}'", self.type_name(other))),
-        }
-    }
-
     /// `issubclass(c, spec)`（タスク 2-4）。クラス同士は [`Self::class_is_subclass`]（`isinstance` と同じ判定）、
-    /// 組み込みの型同士は名前（`bool` は `int` の派生）、trait は実装しているか。組は要素ごと。
+    /// 組み込みの型同士は名前（`bool` は `int` の派生）、trait は実装しているか、protocol はそのクラスのインスタンスの `isinstance` と
+    /// 同じ答え（[`Self::class_is_of_protocol`]・open_bugs.md の #50。以前は基底の名前だけを見て、いつも偽だった）。組は要素ごと。
     /// ⚠ 第 1 引数がクラス（型）でなければ CPython と同じ `TypeError`。
     pub(crate) fn py_issubclass(&self, c: &Value, spec: &Value) -> Result<bool, String> {
         // CPython のクラスどうし（`issubclass(m.Puppy, m.Animal)`）は CPython の `issubclass`（3-1）。片方だけが CPython の
         // クラスなら偽（Arrow のクラスと CPython のクラスは継承でつながらない）。組は要素ごと（下のアーム）。
         match (c, spec) {
             (Value::PyObject(_), Value::PyObject(_)) => return Self::py_builtin_bool("issubclass", c, spec),
-            (Value::PyObject(_), Value::Tuple(_)) => {}
+            // protocol はメンバーを見る（下のアーム）
+            (Value::PyObject(_), Value::Tuple(_) | Value::Protocol(_)) => {}
             (Value::PyObject(_), _) => return Ok(false),
             (Value::Class(_) | Value::Type(_), Value::PyObject(_)) => return Ok(false),
             _ => {}
@@ -203,7 +106,8 @@ impl Interpreter {
             Value::Type(name) if !super::is_builtin_function_name(name) => {
                 Ok(matches!(c, Value::Type(cn) if cn == name || (cn == "bool" && name == "int")))
             }
-            Value::Trait(t) | Value::Protocol(t) => Ok(matches!(c, Value::Class(cc) if cc.desc.is_or_descends(*t))),
+            Value::Trait(t) => Ok(matches!(c, Value::Class(cc) if cc.desc.is_or_descends(*t))),
+            Value::Protocol(p) => self.class_is_of_protocol(c, p),
             _ => Err("TypeError: issubclass() arg 2 must be a class, a tuple of classes, or a union".to_string()),
         }
     }

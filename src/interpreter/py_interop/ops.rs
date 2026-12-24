@@ -277,6 +277,36 @@ pub fn py_has_static_attr(handle: &PyObjHandle, attr: &str) -> bool {
     })
 }
 
+/// CPython のクラス `class` か、その基底の本体が、名前 `attrs` を全部定義しているか（`issubclass(C, P)`・open_bugs.md の #50）。CPython の
+/// protocol の `issubclass` と同じく `__mro__` の `__dict__` を引き、`None` と書いた名前（`__hash__ = None`）は無いとする。
+/// クラスでなければ CPython と同じ `TypeError`。
+pub fn py_class_defines(class: &PyObjHandle, attrs: &[String]) -> Result<bool, String> {
+    with_py(|py| {
+        let class = class.bind(py);
+        let Ok(class) = class.downcast::<pyo3::types::PyType>() else {
+            return Err("TypeError: issubclass() arg 1 must be a class".to_string());
+        };
+        let lookup = || -> PyResult<bool> {
+            let mro = class.getattr("__mro__")?;
+            for attr in attrs {
+                let mut defined = false;
+                for base in mro.iter()? {
+                    let dict = base?.getattr("__dict__")?;
+                    if dict.contains(attr)? {
+                        defined = !dict.get_item(attr)?.is_none();
+                        break;
+                    }
+                }
+                if !defined {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        lookup().map_err(python_raised)
+    })
+}
+
 /// 型が長さ（`__len__`・`sq_length` / `mp_length`）を持つか（`py_to_tl` の `__index__` の写し方・6-11）。型のスロットを見るだけで
 /// 呼び出しはしない。
 pub(super) fn py_type_has_len(obj: &Bound<'_, PyAny>) -> bool {

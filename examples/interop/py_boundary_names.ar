@@ -1,0 +1,26 @@
+# Python が Arrow の関数へ渡す値を、クラス・trait・protocol の名前の型とも照らす
+import[py] py_boundary_names as m
+
+class Dog:
+    let name: str
+
+class Cat:
+    let name: str
+
+protocol Named:
+    let name: str
+
+fn walk(let d: Dog) -> str:
+    return d.name + " walks"
+
+fn greet(let x: Named) -> str:
+    return "hello " + x.name
+
+print(m.call(walk, Dog("rex")))         # rex walks
+print(m.call(greet, Cat("tom")))        # hello tom
+
+# 合わない値は、関数の本体に入る前に FfiTypeError
+try:
+    m.call(walk, Cat("tom"))
+except FfiTypeError as e:
+    print(e)

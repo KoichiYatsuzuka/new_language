@@ -11,7 +11,7 @@
 |---|---|
 | `print(*values, sep=" ", end="\n", flush=False)` | 値を `str` にして `sep` でつなぎ、`end` を足して標準出力へ。`sep` / `end` は `None` か文字列（それ以外は `TypeError: end must be None or a string, not int`）。`file=` は `None` だけ |
 | `range(stop)` / `range(start, stop[, step])` | 整数の列 |
-| `len(x)` / `repr(x)` / `id(x)` / `next(it[, default])` | 長さ・`repr`・同一性・イテレータの次（尽きたら `default`、無ければ `EndOfIteration`＝`StopIteration` の子・タスク 3-5）。文字列の `repr` は CPython と同じ（下の「文字列の `repr`」） |
+| `len(x)` / `repr(x)` / `id(x)` / `next(it[, default])` | 長さ（長さを持たない型と、それを含む `Union` は静的なエラー）・`repr`・同一性・イテレータの次（尽きたら `default`、無ければ `EndOfIteration`＝`StopIteration` の子・タスク 3-5）。文字列の `repr` は CPython と同じ（下の「文字列の `repr`」） |
 | `enumerate(it, start=0)` / `zip(*its)` | 番号付き・組の列。**遅延のジェネレーター**（取り出すたびに元を 1 つ進める。元と位置を共有し、無限の列にも使える。`zip` はどれかが尽きたら終わり、後ろの列は進めない・CPython と同じ・タスク 3-5） |
 | `open(path, FileOpenMode.read)` | ファイルを開く（Arrow の形。下の「`open`」） |
 | `close(f)` / `getenv(name)` / `parse_ar(src[, path])` | ファイルを閉じる・環境変数・Arrow のソースを構文木の値にする |
@@ -148,8 +148,8 @@ print(bytes(3), bytes("abc", "ascii"))   # b'\x00\x00\x00' b'abc'
 
 | 名前 | メモ |
 |---|---|
-| `isinstance(x, C)` / `issubclass(C, B)` | 第 2 引数は名前・`m.C`・変数・組。クラスは同一性と修飾名の祖先で見る。`isinstance(True, int)` は `True` |
-| `getattr(o, name[, default])` / `hasattr` / `setattr` | 名前が変数の属性の読み書き（`o.name` と同じ経路）。メソッドは束縛メソッドが返る。`default` / `hasattr` は、property の getter や Python のクラスの `__getattr__` が `raise` した `AttributeError` も受け止める（CPython と同じ） |
+| `isinstance(x, C)` / `issubclass(C, B)` | 第 2 引数は名前・`m.C`・変数・組。クラスは同一性と修飾名の祖先で見る。`isinstance(True, int)` は `True`。protocol ならメンバーで見る（`issubclass(C, P)` は、`C` の値の `isinstance(x, P)` と同じ答え。組み込みの型も: `issubclass(list, Sized)`）。⚠ フィールドを要求する protocol にも答える（CPython の `issubclass` は `TypeError`） |
+| `getattr(o, name[, default])` / `hasattr` / `setattr` | 名前が変数の属性の読み書き（`o.name` と同じ経路）。メソッドは束縛メソッドが返る。`setattr` は `static mut` も書け（`setattr(C, "count", 1)`）、宣言の型に合わない値は `TypeError`（`examples/classes/setattr_types.ar`・`_error`）。Arrow のモジュールの変数は書けない（`m.X = ..` と書く）。`default` / `hasattr` は、property の getter や Python のクラスの `__getattr__` が `raise` した `AttributeError` も受け止める（CPython と同じ） |
 | `callable(x)` | 関数・クラス・束縛メソッド |
 | `all` / `any` | |
 | `min` / `max`（`key=` / `default=`） | 空で `default` が無ければ `ValueError: max() arg is an empty sequence` |

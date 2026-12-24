@@ -147,6 +147,14 @@ pub fn py_has_static_attr(_handle: &PyObjHandle, _attr: &str) -> bool {
     false
 }
 
+pub fn py_isinstance(_obj: &PyObjHandle, _cls: &PyObjHandle) -> Option<bool> {
+    None
+}
+
+pub fn py_class_defines(_class: &PyObjHandle, _attrs: &[String]) -> Result<bool, String> {
+    Err(unavailable("issubclass() of a Python class"))
+}
+
 pub fn py_hash(_handle: &PyObjHandle) -> Result<i64, String> {
     Err(unavailable("hashing a Python object"))
 }

@@ -202,7 +202,8 @@
   (task 2-12).
   - **Values from Python are checked against their declared type where they enter Arrow** (open_bugs.md #21, decided
     2026-12-02): a Python module's variables and the attributes / properties of Python objects (every read), the arguments
-    Python passes to Arrow functions, methods and classes (against the parameter annotations), the elements of an
+    Python passes to Arrow functions, methods and classes (against the parameter annotations, class / trait / protocol names
+    included: open_bugs.md #51), the elements of an
     `Iterator[T]` (the iterator is wrapped in an Arrow generator that checks each element), and values Python assigns to
     fields of Arrow objects. A mismatch is `FfiTypeError`, an int that does not fit in 64 bits is `OverflowError`, an int
     declared `float` becomes a float — the same rule as Python function results. A Python list passed where an Arrow

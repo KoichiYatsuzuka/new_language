@@ -1119,6 +1119,14 @@ impl Interpreter {
         }
     }
 
+    /// 型注釈から `static mut` の宣言の型を作る（[`crate::interpreter::value::DeclaredType`]）。
+    pub(crate) fn declared_type(&self, type_ann: &str) -> crate::interpreter::value::DeclaredType {
+        crate::interpreter::value::DeclaredType {
+            tag: crate::vm::op::TypeTag::of(type_ann),
+            check: self.classify_field(type_ann),
+        }
+    }
+
     /// クラスのフィールド宣言からオフセットインデックスを構築する。
     ///
     /// - `own_fields`: クラス本体で宣言された instance フィールドの (name, is_mutable) リスト（宣言順）

@@ -745,6 +745,21 @@ impl FieldCheck {
     }
 }
 
+/// クラス・trait の `static mut` 1 つの宣言の型。書いた代入（`C.c = v`）は型検査が確かめるので見ない。型検査を通らない書き込み
+/// （`setattr`・Python）だけがこれと照らす（`Interpreter::admit_declared`・open_bugs.md の #40）。
+#[derive(Debug, Clone)]
+pub struct DeclaredType {
+    pub tag: crate::vm::op::TypeTag,
+    pub check: FieldCheck,
+}
+
+impl DeclaredType {
+    /// 中の `Rc` を作り直したコピー（[`FieldCheck::unshared`]）。
+    pub(crate) fn unshared(&self) -> DeclaredType {
+        DeclaredType { tag: self.tag, check: self.check.unshared() }
+    }
+}
+
 /// 組み込みのクラスのうち、インスタンスを**値ではなくオブジェクトとして**扱うもの（python_builtins_plan.md のタスク 6-10）。
 ///
 /// 普通のクラスのインスタンスは Arrow の値の規則に従う: 格納のたびにコピー（`deep_copy_value`）、`__eq__` が無ければ
@@ -1001,6 +1016,8 @@ pub struct ClassValue {
     pub class_method_names: crate::interpreter::NameSet,
     /// `static mut` で定義されたクラス静的変数。全インスタンスで共有される可変セル。
     pub static_vars: crate::interpreter::NameMap<Rc<RefCell<Value>>>,
+    /// `static_vars` と同じ名前の、宣言の型（`setattr` と Python からの書き込みだけが見る）。
+    pub static_types: crate::interpreter::NameMap<DeclaredType>,
     /// `new_type Name: PrimType` で生成されたクラスの場合、元のプリミティブ型名を保持する。
     /// `repr()` でプリミティブ風の表示 (`Name(value)`) に使う。`None` は通常クラス。
     pub new_type_base: Option<String>,
@@ -1183,6 +1200,7 @@ impl ClassValue {
             self_static_names: Default::default(),
             class_method_names: Default::default(),
             static_vars: Default::default(),
+            static_types: Default::default(),
             new_type_base: None,
             new_type_parent: None,
             is_exception: false,
@@ -1451,6 +1469,7 @@ impl ClassValue {
             self_static_names: self.self_static_names.clone(),
             class_method_names: self.class_method_names.clone(),
             static_vars,
+            static_types: self.static_types.iter().map(|(k, t)| (k.clone(), t.unshared())).collect(),
             new_type_base: self.new_type_base.clone(),
             new_type_parent: self.new_type_parent.clone(),
             is_exception: self.is_exception,

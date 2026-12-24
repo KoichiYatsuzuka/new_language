@@ -1,0 +1,17 @@
+# setattr は static mut も書け、値を宣言の型と照らす
+class Counter:
+    static mut made: int = 0
+    mut tags: list[str]
+
+mut c = Counter(["a"])
+setattr(Counter, "made", 3)         # `Counter.made = 3` と同じ
+print(c.made)                       # 3
+setattr(c, "tags", ["x", "y"])
+print(c.tags)                       # ['x', 'y']
+
+# 合わない値は TypeError で、元の値は変わらない
+try:
+    setattr(c, "tags", [1])
+except TypeError as e:
+    print(e)
+print(c.tags)                       # ['x', 'y']

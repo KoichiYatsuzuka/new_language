@@ -34,6 +34,28 @@ pub(crate) enum BuiltinKind {
     Generator,
 }
 
+impl BuiltinKind {
+    /// 組み込みの型の名前（`issubclass(list, Sized)` の `list`）の種類。値が組み込みの値でない型（`function` / `type` …）は `None`。
+    pub(crate) fn of_type_name(name: &str) -> Option<BuiltinKind> {
+        Some(match name {
+            "int" | "uint" => BuiltinKind::Int,
+            "bool" => BuiltinKind::Bool,
+            "float" => BuiltinKind::Float,
+            "complex" => BuiltinKind::Complex,
+            "str" => BuiltinKind::Str,
+            "bytes" => BuiltinKind::Bytes,
+            "None" | "NoneType" => BuiltinKind::NoneValue,
+            "list" | "fixed_list" | "list_like" => BuiltinKind::List,
+            "tuple" => BuiltinKind::Tuple,
+            "dict" => BuiltinKind::Dict,
+            "set" => BuiltinKind::Set,
+            "frozenset" => BuiltinKind::FrozenSet,
+            "generator" => BuiltinKind::Generator,
+            _ => return None,
+        })
+    }
+}
+
 /// 組み込みの値のメンバー。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Member {

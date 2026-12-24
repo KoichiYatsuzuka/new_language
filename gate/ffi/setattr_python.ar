@@ -1,0 +1,38 @@
+# setattr_python.ar — `setattr` で CPython のオブジェクト・モジュールの属性を書き、`issubclass` で CPython のクラスを protocol と照らす
+# （open_bugs.md の #40 / #50）
+#
+# ⚠ 以前の `setattr(p, "x", 5)` は `cannot set attribute on non-instance`（`p.x = 5` は書けた）、`issubclass(m.Point, HasArea)` は偽だった。
+from ..lib.check import check_eq
+
+import[py] test_modules.setattr_target as m
+
+protocol HasArea:
+    fn area(let self) -> float:
+        ...
+
+class Box:
+    static mut made: int = 0
+
+# ── CPython のオブジェクト・クラス・モジュール ──
+mut p = m.Point(1)
+setattr(p, "x", 5)
+check_eq(p.x, 5, "a Python instance")
+setattr(m, "limit", 9)
+check_eq(m.limit, 9, "a Python module")
+
+# ── Python から Arrow の `static mut` を書く: 宣言の型と照らす ──
+mut b = Box()
+check_eq(m.write_static(b, 4), "stored", "Python writes a static")
+check_eq(Box.made, 4, "the static after Python wrote it")
+check_eq([m.write_static(b, "x"), str(Box.made)], ["ArrowError", "4"], "a value of another type")
+
+# ── issubclass ──
+check_eq([issubclass(m.Point, HasArea), issubclass(m.Sub, HasArea), issubclass(m.Unhashable, HasArea)], [True, True, False], "methods")
+check_eq([issubclass(m.Point, Hashable), issubclass(m.Unhashable, Hashable)], [True, False], "`__hash__ = None`")
+
+mut wrong = ""
+try:
+    issubclass(p, HasArea)
+except TypeError as e:
+    wrong = str(e)
+check_eq(wrong, "issubclass() arg 1 must be a class", "an instance is not a class")

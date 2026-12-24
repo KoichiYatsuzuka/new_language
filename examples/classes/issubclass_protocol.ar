@@ -1,0 +1,15 @@
+# issubclass(C, P): P が protocol なら、C が必要なメンバーを持つかを見る（C の値の isinstance と同じ答え）
+protocol Drawable:
+    fn draw(let self) -> str:
+        ...
+
+class Circle:
+    fn draw(let self) -> str:
+        return "circle"
+
+class Point:
+    let x: int
+
+print(issubclass(Circle, Drawable), issubclass(Point, Drawable))    # True False
+print(isinstance(Circle(), Drawable), isinstance(Point(1), Drawable))   # True False
+print(issubclass(list, Sized), issubclass(int, Sized))              # True False

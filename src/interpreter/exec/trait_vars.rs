@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast::{Accessibility, FieldKind, Stmt};
-use crate::interpreter::value::ClassPtr;
+use crate::interpreter::value::{ClassPtr, DeclaredType};
 use crate::interpreter::{Interpreter, NameIndexMap, NameMap, Value};
 
 /// trait の `const` / `static mut` の値。
@@ -30,6 +30,8 @@ pub(crate) struct TraitVarDecl {
     name: String,
     access: Accessibility,
     var: TraitVar,
+    /// 宣言の型（`static mut` への `setattr` が照らす）
+    declared: DeclaredType,
 }
 
 /// （trait の型記述子のポインタ, 型引数を `,` でつないだもの）→ `const` / `static mut`（宣言の順）。型引数の部分が空のものは、trait の
@@ -50,7 +52,8 @@ impl Interpreter {
                 Some(init) => self.class_var_init(init, type_ann, *kind == FieldKind::Const)?,
                 None => Value::None,
             };
-            vars.push(TraitVarDecl { name: name.clone(), access: access.clone(), var: Self::new_trait_var(kind, value) });
+            let var = Self::new_trait_var(kind, value);
+            vars.push(TraitVarDecl { name: name.clone(), access: access.clone(), var, declared: self.declared_type(type_ann) });
         }
         if !vars.is_empty() {
             self.trait_vars.insert((desc.addr(), String::new()), Rc::new(vars));
@@ -79,6 +82,7 @@ impl Interpreter {
         base_args: &[Vec<String>],
         class_vars: &mut NameIndexMap<Value>,
         static_vars: &mut NameMap<Rc<RefCell<Value>>>,
+        static_types: &mut NameMap<DeclaredType>,
     ) {
         if self.trait_vars.is_empty() {
             return;
@@ -96,6 +100,7 @@ impl Interpreter {
                             class_vars.insert(name, v.clone());
                         }
                         TraitVar::Static(cell) => {
+                            static_types.insert(name.clone(), decl.declared.clone());
                             static_vars.insert(name, cell.clone());
                         }
                     }
@@ -125,7 +130,8 @@ impl Interpreter {
                     TraitVar::Static(cell) => (FieldKind::StaticMut, cell.borrow().clone()),
                 };
                 let value = self.copy_for_store(value);
-                TraitVarDecl { name: d.name.clone(), access: d.access.clone(), var: Self::new_trait_var(&kind, value) }
+                let var = Self::new_trait_var(&kind, value);
+                TraitVarDecl { name: d.name.clone(), access: d.access.clone(), var, declared: d.declared.clone() }
             })
             .collect();
         let made = Rc::new(made);
@@ -136,6 +142,11 @@ impl Interpreter {
     /// trait の値から読む `T.K` / `T.c`（無ければ `None`）。
     pub(crate) fn trait_var(&self, desc: ClassPtr, name: &str) -> Option<&TraitVar> {
         self.trait_var_decl(desc, name).map(|d| &d.var)
+    }
+
+    /// trait の `static mut` の `name` の宣言の型。
+    pub(crate) fn trait_static_type(&self, desc: ClassPtr, name: &str) -> Option<&DeclaredType> {
+        self.trait_var_decl(desc, name).map(|d| &d.declared)
     }
 
     /// trait の値から名前の文字列で読めない（public でない）`const` / `static mut` なら、その種類（`"private"` / `"protected"`）。
@@ -159,7 +170,12 @@ impl Interpreter {
             .map(|(k, vars)| {
                 let vars = vars
                     .iter()
-                    .map(|d| TraitVarDecl { name: d.name.clone(), access: d.access.clone(), var: copy_var(&d.var) })
+                    .map(|d| TraitVarDecl {
+                        name: d.name.clone(),
+                        access: d.access.clone(),
+                        var: copy_var(&d.var),
+                        declared: d.declared.unshared(),
+                    })
                     .collect();
                 (k.clone(), Rc::new(vars))
             })

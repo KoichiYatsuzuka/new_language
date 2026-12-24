@@ -1,0 +1,57 @@
+# issubclass_protocol.ar — `issubclass(C, P)`（`P` は protocol）は、`C` の値の `isinstance(x, P)` と同じ答え（open_bugs.md の #50）
+#
+# ⚠ 以前は基底の名前だけを見て、いつも偽だった。
+from ...lib.check import check_eq
+
+protocol HasArea:
+    fn area(let self) -> float:
+        ...
+
+protocol Named:
+    mut name: str
+
+protocol Positive:
+    fn at(let self, let i: int) {i >= 0} -> int:
+        ...
+
+trait Shape:
+    fn area(let self) -> float:
+        return 0.0
+
+class Square(Shape):
+    mut side: float
+
+class Circle:
+    mut name: str
+    fn area(let self) -> float:
+        return 3.0
+
+class Numbers:
+    gen __iter__(let self) -> int:
+        yield 1
+
+class Any_index:
+    fn at(let self, let i: int) -> int:
+        return i
+
+class Big_index:
+    fn at(let self, let i: int) {i > 5} -> int:
+        return i
+
+# ── 利用者のクラス ──
+check_eq([issubclass(Square, HasArea), issubclass(Circle, HasArea), issubclass(Numbers, HasArea)], [True, True, False], "methods")
+check_eq([issubclass(Circle, Named), issubclass(Square, Named)], [True, False], "fields")
+check_eq([issubclass(Numbers, Iterable), issubclass(Circle, Iterable)], [True, False], "gen method")
+check_eq(issubclass(Numbers, (HasArea, Iterable)), True, "tuple")
+
+# 前提条件: 実装のほうが強い条件を求めるクラスは満たさない（`isinstance` と同じ）
+check_eq([issubclass(Any_index, Positive), issubclass(Big_index, Positive)], [True, False], "conditions")
+check_eq([isinstance(Any_index(), Positive), isinstance(Big_index(), Positive)], [True, False], "conditions of a value")
+
+# ── 組み込みの型 ──
+check_eq([issubclass(list, Sized), issubclass(dict, Sized), issubclass(int, Sized)], [True, True, False], "Sized")
+check_eq([issubclass(str, Iterable), issubclass(float, Iterable), issubclass(bool, SupportsIndex)], [True, False, True], "Iterable")
+check_eq([issubclass(tuple, Sequence), issubclass(set, Sequence), issubclass(dict, Mapping)], [True, False, True], "Sequence")
+
+# trait とクラスは今までどおり基底を見る
+check_eq([issubclass(Square, Shape), issubclass(Circle, Shape)], [True, False], "trait")

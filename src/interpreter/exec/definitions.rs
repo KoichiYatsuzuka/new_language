@@ -375,6 +375,7 @@ impl Interpreter {
                     self_static_names: orig_cls.self_static_names.clone(),
                     class_method_names: orig_cls.class_method_names.clone(),
                     static_vars: orig_cls.static_vars.clone(),
+                    static_types: orig_cls.static_types.clone(),
                     new_type_base: orig_cls.new_type_base.clone(),
                     // 親の型の値として入れる所（2-9）が親のクラスを引く
                     new_type_parent: Some(crate::interpreter::value::NewTypeParent {
@@ -607,6 +608,7 @@ impl Interpreter {
         let mut self_static_names: NameSet = Default::default();
         let mut class_method_names: NameSet = Default::default();
         let mut static_vars: NameMap<Rc<RefCell<Value>>> = Default::default();
+        let mut static_types: NameMap<crate::interpreter::value::DeclaredType> = Default::default();
 
         // 継承トレイトのフィールドアクセス可能性を引き継ぐ
         for base in bases {
@@ -753,6 +755,7 @@ impl Interpreter {
                     // 終わるときに中身を捨てる（自分のインスタンスを持つと輪になる・open_bugs.md #53 ①）
                     crate::interpreter::value::register_class_static_cell(&cell);
                     static_vars.insert(fname.clone(), cell);
+                    static_types.insert(fname.clone(), self.declared_type(type_ann));
                 }
                 Stmt::Field {
                     name: fname,
@@ -781,7 +784,7 @@ impl Interpreter {
         let (field_index, field_mutability_vec, field_tags, field_checks, field_count) =
             self.build_field_index(&own_field_order, bases);
         // 基底の trait の `const` / `static mut`（open_bugs.md #32）
-        self.inherit_trait_vars(bases, base_args, &mut class_vars, &mut static_vars);
+        self.inherit_trait_vars(bases, base_args, &mut class_vars, &mut static_vars, &mut static_types);
         // 名前で書く経路が引く表に、trait のフィールドも入れる（修飾した名前と、曖昧でない無修飾の名前）。スロットの表から作るので
         // IC・生成コードの経路と同じ可変性になる。以前は自分のフィールドだけで、無い名前を可変とみなす側に倒れ、trait の `let` の
         // フィールドが何度でも書けた（open_bugs.md #4）。
@@ -835,6 +838,7 @@ impl Interpreter {
             self_static_names,
             class_method_names,
             static_vars,
+            static_types,
             raw_layout,
             slot_descs,
             // ⚠⚠ 単相化したクラス（`Box[int]`）の値の名前はテンプレートの名前（タスク 2-8）。

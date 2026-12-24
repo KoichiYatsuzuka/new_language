@@ -462,7 +462,9 @@ site-packages は写しません。`arrow --standalone-exe` で作った exe 1 �
 - **Arrow の関数を渡す**（pandas_import_plan.md の 2-5・設計は 2.7）: Arrow の関数（`fn`・束縛メソッド・多重定義・
   ネイティブの関数）を Python へ渡すと、Python の呼べるオブジェクト（`arrow.ArrowFunction`・`__name__` は関数名）になる。Python が呼ぶと
   Arrow の本体が走る（`sorted(xs, key=f)`・`map(f, xs)`・`df.apply(f)`・持ち続けて後で呼ぶのも・Python → Arrow → Python の
-  入れ子も）。引数・戻り値は境界の変換、キーワード引数も渡る。本体で起きた Arrow の例外は Python の例外（組み込みの例外は
+  入れ子も）。引数・戻り値は境界の変換、キーワード引数も渡る。引数は仮引数の宣言と照らす: クラス・trait・protocol の名前の型も見て
+  （`fn f(let d: Dog)` に `Cat` の値を渡すと `FfiTypeError`。protocol は `x is P` と同じ答え）、Python が Arrow のオブジェクトのフィールドへ入れる値も
+  同じ（`examples/interop/py_boundary_names.ar`・`_error`）。本体で起きた Arrow の例外は Python の例外（組み込みの例外は
   同じ名前で `args` も、Arrow で定義した例外は `arrow.ArrowError`）。Python が捕まえずに Arrow へ戻った例外は**元の Arrow の
   例外**（`except Boom as e` で捕まり、フィールドもトレースバックも元のまま。呼んだ Python の関数もトレースバックに出る）。作った
   スレッド以外（Python の `threading`）から呼ばれたら Python の `RuntimeError`（`examples/interop/py_int_callbacks.ar`・

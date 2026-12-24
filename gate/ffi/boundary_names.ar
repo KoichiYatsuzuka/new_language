@@ -1,0 +1,109 @@
+# boundary_names.ar — Python が Arrow の関数・フィールドへ渡す値を、クラス・trait・protocol の名前の型とも照合する（open_bugs.md の #51）
+#
+# ⚠ 以前は、`fn f(let d: Dog)` に何でも入り、protocol の仮引数・フィールドには、メンバーの無い値も、protocol より強い前提条件を求める
+#   クラスの値も入った（`x is Indexed` は正しく偽だった）。
+from ..lib.check import check_eq
+
+import[py] test_modules.boundary_names as m
+
+protocol Indexed:
+    fn at(let self, let i: int) {i >= 0} -> int:
+        ...
+
+trait Animal:
+    mut age: int
+
+class Dog(Animal):
+    let name: str
+
+new_type Puppy: Dog
+
+class Cat:
+    let name: str
+
+class Any_index:
+    mut n: int
+    fn at(let self, let i: int) -> int:
+        return i + self.n
+
+class Strict_index:
+    mut n: int
+    fn at(let self, let i: int) {i > 5} -> int:
+        return i
+
+class Box[T]:
+    mut item: T
+
+class Hold:
+    mut item: Indexed
+
+class Kennel:
+    mut item: Union[Dog, None]
+
+fn use(let x: Indexed) -> str:
+    return str(x.at(1))
+
+fn use_mut(mut x: Indexed) -> str:
+    return str(x.at(1))
+
+fn dog(let d: Dog) -> str:
+    return d.name
+
+fn animal(let a: Animal) -> str:
+    return str(a.age)
+
+fn maybe(let d: Union[Dog, None]) -> str:
+    if d is None:
+        return "none"
+    return "dog"
+
+fn boxed(let b: Box[int]) -> str:
+    return str(b.item)
+
+fn pair(let p: tuple[Dog, int]) -> str:
+    return "pair"
+
+fn many(let xs: Iterable[int]) -> str:
+    return "iterable"
+
+fn call(let f: Any, let x: Any) -> str:
+    try:
+        return str(m.call(f, x))
+    except FfiTypeError as e:
+        let text = str(e)
+        return text[text.find(" is declared"):]
+
+let rex = Dog(3, "rex")
+
+# ── 合う値 ──
+check_eq([call(use, Any_index(1)), call(dog, rex), call(animal, rex), call(maybe, rex), call(maybe, None)], ["2", "rex", "3", "dog", "none"], "accepted")
+check_eq([call(dog, Puppy(1, "pup")), call(boxed, Box[int](4)), call(pair, (rex, 1))], ["pup", "4", "pair"], "new_type, template, tuple")
+check_eq(call(many, Any_index(1)), " is declared `Iterable[int]` but is `Any_index`", "not iterable")
+mut finder = m.Finder()
+check_eq(m.call(use_mut, finder), "10", "a Python object with the member")
+
+# ── 合わない値 ──
+check_eq(call(use, Strict_index(1)), " is declared `Indexed` but is `Strict_index`", "a stronger precondition")
+check_eq(call(use, rex), " is declared `Indexed` but is `Dog`", "a missing member")
+check_eq(call(dog, Cat("tom")), " is declared `Dog` but is `Cat`", "another class")
+check_eq(call(dog, 5), " is declared `Dog` but is `int`", "not an instance")
+check_eq(call(animal, Cat("tom")), " is declared `Animal` but is `Cat`", "a class without the trait")
+check_eq(call(maybe, Cat("tom")), " is declared `Option[Dog]` but is `Cat`", "a union")
+check_eq(call(boxed, Box[str]("a")), " is declared `Box[int]` but is `Box`", "another instantiation")
+check_eq(call(pair, (Cat("tom"), 1)), " is declared `tuple[Dog, int]` but is `tuple`", "inside a tuple")
+
+# ── フィールド ──
+fn put(mut target: Any, let value: Any) -> str:
+    try:
+        m.put(target, value)
+        return "stored"
+    except FfiTypeError as e:
+        let text = str(e)
+        return text[text.find(" is declared"):]
+
+mut hold = Hold(Any_index(1))
+check_eq([put(hold, Any_index(7)), str(hold.item.at(0))], ["stored", "7"], "a protocol field")
+check_eq(put(hold, Strict_index(1)), " is declared `Indexed` but is `Strict_index`", "a protocol field with a stronger precondition")
+mut kennel = Kennel(None)
+check_eq([put(kennel, rex), put(kennel, None)], ["stored", "stored"], "a union field")
+check_eq(put(kennel, Cat("tom")), " is declared `Option[Dog]` but is `Cat`", "a union field of another class")

@@ -1,0 +1,10 @@
+# Python が渡した値が、仮引数の protocol の型を満たさない（実行時の FfiTypeError）
+import[py] py_boundary_names as m
+
+protocol Named:
+    let name: str
+
+fn greet(let x: Named) -> str:
+    return "hello " + x.name
+
+print(m.call(greet, 5))

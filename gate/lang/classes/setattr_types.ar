@@ -1,0 +1,76 @@
+# setattr_types.ar — `setattr` は `static mut` を書け、宣言の型に合わない値を止める（open_bugs.md の #40）
+#
+# ⚠ 以前は `static mut` を書けず、`list[int]` のフィールドに `["a"]` が入って `let n: int = b.xs[0]` が文字列になった。
+from ...lib.check import check_eq
+
+trait Counted:
+    static mut total: int = 0
+
+class Dog:
+    let name: str
+
+new_type Puppy: Dog
+
+class Cat:
+    let name: str
+
+class Box(Counted):
+    static mut made: int = 0
+    static mut tags: list[str] = []
+    const LIMIT: int = 3
+    mut xs: list[int]
+    mut pet: Dog
+    mut rate: float
+    mut maybe: Union[int, None]
+    mut spare: Dog
+
+fn why(mut target: Any, let name: str, let value: Any) -> str:
+    try:
+        setattr(target, name, value)
+        return "stored"
+    except Exception as e:
+        return type(e).__name__ + ": " + str(e)
+
+mut b = Box([1], Dog("rex"), 1.5, None, Dog("old"))
+
+# ── static mut: インスタンス・クラス・trait のどれからでも同じ変数を書く ──
+setattr(b, "made", 7)
+check_eq([Box.made, b.made], [7, 7], "through an instance")
+setattr(Box, "made", 8)
+check_eq([Box.made, b.made], [8, 8], "through the class")
+setattr(b, "total", 2)
+check_eq([Counted.total, Box.total], [2, 2], "trait static through an instance")
+setattr(Counted, "total", 5)
+check_eq([Counted.total, b.total], [5, 5], "trait static through the trait")
+
+# 格納は写す（`Box.tags = names` と同じ）
+mut names = ["a"]
+setattr(Box, "tags", names)
+names.append("b")
+check_eq(Box.tags, ["a"], "a stored list is a copy")
+
+# ── フィールド ──
+setattr(b, "xs", [2, 3])
+setattr(b, "pet", Dog("max"))
+setattr(b, "rate", 2)
+setattr(b, "maybe", 4)
+setattr(b, "spare", Puppy("pup"))
+check_eq([b.xs[1], b.pet.name, repr(b.rate), b.maybe, b.spare.name, b.spare is Puppy], [3, "max", "2.0", 4, "pup", False], "fields")
+
+# ── 宣言の型に合わない値 ──
+fn mismatch(let name: str) -> str:
+    return "TypeError: value does not match declared type of field '" + name + "'"
+
+check_eq(why(b, "made", "x"), mismatch("made"), "static through an instance")
+check_eq(why(Box, "made", "x"), mismatch("made"), "static through the class")
+check_eq(why(Box, "tags", [1]), mismatch("tags"), "static list")
+check_eq(why(Counted, "total", "x"), mismatch("total"), "trait static")
+check_eq(why(b, "xs", ["a"]), mismatch("xs"), "list element")
+check_eq(why(b, "pet", Cat("tom")), mismatch("pet"), "another class")
+check_eq(why(b, "pet", 5), mismatch("pet"), "not an instance")
+check_eq(why(b, "maybe", "x"), mismatch("maybe"), "union")
+check_eq([Box.made, Box.tags, b.xs, b.pet.name, b.maybe], [8, ["a"], [2, 3], "max", 4], "nothing was stored")
+
+# ── 書けない名前 ──
+check_eq(why(Box, "LIMIT", 4), "TypeError: cannot assign to class variable 'LIMIT' (declared const)", "const")
+check_eq(why(b, "nothing", 4), "AttributeError: 'Box' has no field 'nothing'; all fields must be declared in the class body", "unknown name")
