@@ -722,8 +722,8 @@ pub enum FieldCheck {
     ///   正しい値の格納が「宣言の型と合わない」になっていた・open_bugs.md の #89・2026-12-23）
     /// - `arrow`: 利用者のクラス（組み込み・例外でない）か。そのスロットには `Value::Instance` しか入らない
     Class { name: std::rc::Rc<str>, arrow: bool },
-    /// trait 型。インスタンスの `bases` にこの trait を含むこと（または自身が同名）。
-    Trait(std::rc::Rc<str>),
+    /// trait 型。インスタンスのクラスが、この trait（型記述子）を基に持つこと。
+    Trait(crate::interpreter::ClassPtr),
     /// protocol 型。**構造的**に満たすかを見る（必須メンバーが全て在ること）。
     Protocol(std::sync::Arc<crate::interpreter::protocols::ProtocolDef>),
     /// 型引数つきの型（`list[int]` / `Union[...]` / `dict[str, int]`）。Arrow の格納では照合しない（`None` と同じ・要素まで見るのは
@@ -738,7 +738,7 @@ impl FieldCheck {
         match self {
             FieldCheck::None => FieldCheck::None,
             FieldCheck::Class { name, arrow } => FieldCheck::Class { name: std::rc::Rc::from(&**name), arrow: *arrow },
-            FieldCheck::Trait(n) => FieldCheck::Trait(std::rc::Rc::from(&**n)),
+            FieldCheck::Trait(t) => FieldCheck::Trait(*t),
             FieldCheck::Protocol(p) => FieldCheck::Protocol(std::sync::Arc::clone(p)),
             FieldCheck::Typed(t) => FieldCheck::Typed(std::rc::Rc::new((**t).clone())),
         }

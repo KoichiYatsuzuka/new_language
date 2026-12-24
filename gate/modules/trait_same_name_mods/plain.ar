@@ -1,0 +1,15 @@
+# `T` にフィールドが無いほう。`A` のフィールドは `k` だけ
+trait T:
+    fn at(let self, let i: int) -> int:
+        return i
+
+class A(T):
+    let k: int
+    fn at(let self, let i: int) -> int:
+        return i + self.k
+
+fn total(let t: T, let n: int) -> int:
+    mut s = 0
+    for i in range(n):
+        s += t.at(i)
+    return s

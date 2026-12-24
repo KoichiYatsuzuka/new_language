@@ -352,7 +352,7 @@ pub(crate) mod vars;
 mod control_flow;
 mod definitions;
 mod trait_vars;
-pub(crate) use trait_vars::{TraitVar, TraitVars};
+pub(crate) use trait_vars::{TraitMembers, TraitVar, TraitVars};
 mod exceptions_async;
 mod modules;
 mod native_module;

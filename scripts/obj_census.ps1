@@ -124,15 +124,15 @@ function Format-Live($census) {
 
 # 終わったときに放していないブロックが残る既知のテスト（相対パス → 生きている数・open_bugs.md #53・2026-12-06 に測った）。
 #   - 非同期タスクと `mut` で共有したインスタンスのクラスの、メソッドの本体（AST）の文字列のリテラル。クラスはプロセスが終わるまで
-#     放さない（object_memory_plan.md D-12）: 共有中のインスタンスはクラスの参照を返さず、ほかのスレッド用の予備のコピーはプロセスの
+#     放さない（object_memory_plan.md D-12）: 共有中のインスタンスがクラスの参照を返すのは持ち主のスレッドだけで（#41）、予備のコピーはプロセスの
 #     表に残る（value/thread_classes.rs・2-10）。クラスごとに決まった数で、タスクを走らせても増えない（2026-12-18 に確かめた）
 #   ⚠ 3-8 で載せた「クラスの `static mut` の list がそのクラスのインスタンスを持つ」2 件は、終わるときに `static mut` の値を捨てる
 #     ようにして消えた（2026-12-18・`clear_class_statics`）
 $KnownLeaks = @{
-    'async\async_mut_share_instance_class.ar' = 'inst=0 list=0 dict=0 set=0 str=3'
-    'ffi\list_push_inline.ar'                 = 'inst=0 list=0 dict=0 set=0 str=2'
-    'ffi\native_builtin_methods.ar'           = 'inst=0 list=0 dict=0 set=0 str=6'
-    'lang\classes\private_method.ar'         = 'inst=0 list=0 dict=0 set=0 str=14'
+    'async\async_mut_share_instance_class.ar' = 'inst=0 list=0 dict=0 set=0 str=2'
+    'ffi\list_push_inline.ar'                 = 'inst=0 list=0 dict=0 set=0 str=1'
+    'ffi\native_builtin_methods.ar'           = 'inst=0 list=0 dict=0 set=0 str=3'
+    'lang\classes\private_method.ar'         = 'inst=0 list=0 dict=0 set=0 str=7'
 }
 
 $problems = New-Object System.Collections.Generic.List[string]

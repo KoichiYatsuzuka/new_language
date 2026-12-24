@@ -1,0 +1,31 @@
+# async_class_const.ar — `const` のコンテナを持つクラスのインスタンスを `mut` の変数で持ったまま、タスクを出す（open_bugs.md の #41）
+#
+# ⚠ 以前は、終わったときに `const` のコンテナが残った（共有中のインスタンスのクラスの写しを、中身ごと解放していなかった）。値は変わらない
+#   ので、残りは `scripts/obj_census.ps1` が確かめる。
+from ..lib.check import check_eq
+
+trait Named:
+    const KINDS: list[str] = ["x", "y", "z"]
+
+class Tagged(Named):
+    const NAMES: list[str] = ["a", "b"]
+    const TABLE: dict[int, list[int]] = {0: [1, 2]}
+    static mut made: list[str] = ["start"]
+    mut n: int
+
+    fn name(self) -> str:
+        return self.NAMES[self.n] + self.KINDS[self.n] + str(self.TABLE[0][self.n])
+
+mut tagged = Tagged(1)
+mut mng = AsyncManager(num_thread=2)
+
+# 本体が触れる・触れないタスク
+mng <- async->str:
+    block_return tagged.name()
+mng <- async->int:
+    block_return 5
+
+mng.wait_for_finish()
+check_eq(str(mng.results[0]) + str(mng.results[1]), "by25", "tasks")
+check_eq(tagged.name(), "by2", "the caller after the tasks")
+check_eq([Tagged.NAMES, Tagged.KINDS, Tagged.made], [["a", "b"], ["x", "y", "z"], ["start"]], "the class of the caller")

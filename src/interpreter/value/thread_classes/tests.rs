@@ -60,10 +60,10 @@ fn a_class_registered_at_task_start_is_used_and_spared() {
     assert_eq!(here.desc.addr(), desc);
 }
 
-/// 共有中のインスタンスを捨てても、プレフィックスのクラスの参照カウントに触らない（ほかのスレッドが捨てることがある）。
-/// 共有していないインスタンスは今までどおり参照を返す。
+/// 共有中のインスタンスを捨てると、プレフィックスのクラスの参照は、クラスの持ち主のスレッドだけが返す（open_bugs.md の #41）。ほかのスレッドは
+/// 参照カウントに触らない。
 #[test]
-fn dropping_a_shared_instance_leaves_the_class_count() {
+fn only_the_owner_thread_returns_the_class_of_a_shared_instance() {
     let class = probe_class("ThreadClassProbeC");
     let plain = InstRef::new(InstanceData::new_empty(class.clone(), 0));
     assert_eq!(Rc::strong_count(&class), 2);
@@ -74,5 +74,11 @@ fn dropping_a_shared_instance_leaves_the_class_count() {
     // プレフィックスの 1 つ・このスレッドの表の 1 つ・`class`
     assert_eq!(Rc::strong_count(&class), 3);
     drop(shared);
+    assert_eq!(Rc::strong_count(&class), 2);
+    // ほかのスレッドが最後の参照を捨てる
+    let shared = InstRef::new(InstanceData::new_empty(class.clone(), 0));
+    assert!(shared.mark_shared());
+    let sent = Sent(shared);
+    std::thread::spawn(move || drop(sent)).join().expect("the other thread must not panic");
     assert_eq!(Rc::strong_count(&class), 3);
 }

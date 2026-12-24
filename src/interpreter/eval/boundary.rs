@@ -352,7 +352,8 @@ impl Interpreter {
             (_, TypeTag::Float) => InferredType::Float,
             (_, TypeTag::Str) => InferredType::Str,
             (_, TypeTag::Bool) => InferredType::Bool,
-            (FieldCheck::Class { name: t, .. } | FieldCheck::Trait(t), _) => InferredType::NamedInstance(t.to_string()),
+            (FieldCheck::Class { name: t, .. }, _) => InferredType::NamedInstance(t.to_string()),
+            (FieldCheck::Trait(t), _) => InferredType::NamedInstance(t.name().to_string()),
             (FieldCheck::Protocol(p), _) => InferredType::NamedInstance(p.name().to_string()),
             (FieldCheck::None, _) => return Ok(value),
         };

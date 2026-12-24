@@ -1,0 +1,11 @@
+# trait と、それを継ぐクラスの間で、同じ名前の trait を持つモジュールを import する
+trait T:
+    let x: int
+
+import .other
+
+class B(T):
+    let y: int
+
+class Hold:
+    mut item: T

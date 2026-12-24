@@ -1,0 +1,40 @@
+# trait_same_name.ar — 別のモジュールに同じ名前の trait があっても、クラスは自分のモジュールの trait のフィールドを継ぐ（open_bugs.md の #53）
+#
+# ⚠ 以前は、trait のフィールドの表が trait の名前だけで引かれた。`plain.A` に `first.T` のフィールド `n` が入り（コンパイル済みの trait の
+#   呼び出しが遅くなった）、`between.B(1, 2)` は `AttributeError: trait field 'T::x' not found on 'B'` で落ちた。
+from ..lib.check import check_eq
+import trait_same_name_mods.first as first
+import trait_same_name_mods.plain as plain
+import trait_same_name_mods.between as between
+import trait_same_name_mods.other as other
+
+# 入口のファイルの `T`
+trait T:
+    let q: int
+
+class D(T):
+    let r: int
+
+let a = plain.A(3)
+check_eq([hasattr(a, "n"), hasattr(a, "k")], [False, True], "no field of another module's trait")
+check_eq(plain.total(a, 4), 18, "a call through the trait")
+
+let b = between.B(1, 2)
+check_eq([b.x, b.y], [1, 2], "a trait redefined between the trait and the class")
+let c = other.C("z", 5)
+check_eq([c.z, str(c.w)], ["z", "5"], "the other module's class")
+
+let d = D(8, 9)
+check_eq([d.q, d.r], [8, 9], "the entry file's class")
+
+# trait の型のフィールドは、同じ名前の別の trait の値を受けない
+mut hold = between.Hold(b)
+fn put(mut target: Any, let value: Any) -> str:
+    try:
+        setattr(target, "item", value)
+        return "stored"
+    except TypeError as e:
+        return str(e)
+
+check_eq([put(hold, between.B(3, 4)), str(hold.item.x)], ["stored", "3"], "the same trait")
+check_eq(put(hold, c), "value does not match declared type of field 'item'", "another module's trait")

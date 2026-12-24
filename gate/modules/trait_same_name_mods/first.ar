@@ -1,0 +1,5 @@
+# `T` にフィールドがあるほう。先に読まれる
+trait T:
+    let n: int
+    private:
+    let secret: int

@@ -243,8 +243,8 @@ impl RawLayout {
 ///   同じコードをビルドする）。
 #[repr(C, align(8))]
 pub struct InstanceData {
-    /// ⚠ 共有中（D-2）のインスタンスでは、作ったスレッドのほかは読まない・数えない（[`Self::class`]）。捨てるときも、共有中なら
-    ///   参照を返さない（`Drop`: ほかのスレッドが作ったクラスの数に触らない・クラスは解放しない D-12 と同じ扱い）
+    /// ⚠ 共有中（D-2）のインスタンスでは、作ったスレッドのほかは数えない（[`Self::class`]）。捨てるとき、ほかのスレッドは参照を返さない
+    ///   （`Drop`: 作ったスレッドが持つクラスの数に触らない）
     /// ⚠ 空（`None`）のインスタンスは、作ったスレッドの表（`thread_classes`）にクラスがあること（作る所が入れる）。
     prefix_class: std::mem::ManuallyDrop<Option<Rc<ClassValue>>>,
     block: std::ptr::NonNull<u64>,
@@ -551,7 +551,7 @@ pub fn static_class_desc(
 }
 
 /// 組み込みの `Error` trait のインスタンスのフィールド（**唯一の定義**・宣言の順: 名前・型）。`Error` を実装するクラスのスロットの先頭に
-/// この順で並ぶ（`Interpreter::build_field_index` が trait のフィールドを先に置く）。実行時の `trait_field_order` の `Error` と、
+/// この順で並ぶ（`Interpreter::build_field_index` が trait のフィールドを先に置く）。実行時の `Interpreter::trait_members` の `Error` と、
 /// 生成コードが例外のクラスの型記述子を静的に求める経路（[`static_exception_desc`]・object_memory_plan.md 3-20 の ⅵ）が使う。
 /// ⚠ 型検査器の `Error`（`parser::Parser::new` の `known_traits`・`built_in_stab/error.ars`）と同じ名前・型・順に保つこと。
 pub const ERROR_TRAIT_FIELDS: [(&str, &str); 5] =
@@ -617,8 +617,9 @@ impl InstanceShape {
 
 impl Drop for InstanceData {
     /// ブロックの中のスロットの値と、プレフィックスのクラスの参照（空なら何もしない）を捨てる。`InstRef` が最後の参照を捨てるときだけ呼ばれる。
-    /// ⚠ 共有中（D-2）のインスタンスのクラスの参照は返さない: 最後の参照を捨てるのは作ったスレッドとは限らず、そのクラスの参照の
-    ///   数は作ったスレッドだけが数える（object_memory_plan.md 2-10）。クラスはプロセスの終わりまで残る（D-12 と同じ）。
+    /// ⚠ 共有中（D-2）のインスタンスのクラスの参照は、このスレッドのクラスのときだけ返す: 最後の参照を捨てるのは作ったスレッドとは限らず、
+    ///   そのクラスの参照の数は作ったスレッドだけが数える（object_memory_plan.md 2-10）。ほかのスレッドが捨てると、クラスはプロセスの終わり
+    ///   まで残る（D-12 と同じ）。以前はどのスレッドでも返さず、クラスの `const` のコンテナが残った（open_bugs.md の #41）。
     fn drop(&mut self) {
         for idx in 0..self.slots() {
             if self.slot_initialized(idx) {
@@ -627,7 +628,7 @@ impl Drop for InstanceData {
                 unsafe { drop_slot(self.slot_ptr(d), d.kind) };
             }
         }
-        if !self.is_shared() {
+        if !self.is_shared() || self.prefix_class.as_ref().is_some_and(super::thread_classes::is_own) {
             // SAFETY: 捨てるのはここだけで、これより後に読まない
             unsafe { std::mem::ManuallyDrop::drop(&mut self.prefix_class) };
         }
@@ -1327,11 +1328,9 @@ impl InstanceData {
                             // new_type ラッパは基底名でも受ける（`new_type M: Dog` を Dog へ）。
                             || vb.class().new_type_base.as_deref() == Some(&**expected)
                     }
-                    // trait 型は実装クラスを受ける（自身が同名のこともある）。
+                    // trait 型は実装クラスを受ける。
                     Some(FieldCheck::Trait(expected)) => {
-                        let vb = v_rc.borrow();
-                        vb.class().name.as_str() == &**expected
-                            || vb.class().bases.iter().any(|b| b.as_str() == &**expected)
+                        v_rc.borrow().class().desc.is_or_descends(*expected)
                     }
                     // protocol は**構造的**に見る（必須メンバーが全て在るか）。
                     Some(FieldCheck::Protocol(p)) => p.has_members(v_rc.borrow().class()),
@@ -1680,7 +1679,7 @@ pub enum FieldTypeName {
     Other,
 }
 
-/// trait の名前 → インスタンスのフィールド（宣言の順: (名前, 書けるか（`mut`）, 型)）。実行時の `Interpreter::trait_field_order` と同じ形
+/// trait の名前 → インスタンスのフィールド（宣言の順: (名前, 書けるか（`mut`）, 型)）。実行時の `TraitMembers::fields` と同じ形
 /// （[`static_trait_fields`] が宣言から作り、[`static_slot_layout`] が基の trait のフィールドを引く）。フィールドの無い trait は空の配列。
 pub type StaticTraitFields = std::collections::HashMap<String, Vec<(String, bool, String)>>;
 

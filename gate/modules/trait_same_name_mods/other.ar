@@ -1,0 +1,5 @@
+trait T:
+    let z: str
+
+class C(T):
+    let w: int

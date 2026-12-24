@@ -38,6 +38,25 @@ pub(crate) struct TraitVarDecl {
 /// 定義で評価した値（型引数の無い trait と、`T.K` の読み書き）。
 pub(crate) type TraitVars = HashMap<(usize, String), Rc<Vec<TraitVarDecl>>>;
 
+/// trait の本体に書いたインスタンスのフィールドと、public でないメンバー（`Interpreter::trait_members`）。
+///
+/// - `fields`: (名前, `mut` か, 型注釈) を宣言の順に。クラスのスロットの並びと実行時の型の確かめ（`build_field_index`）が使う
+/// - `access`: public でないメンバー（フィールド・メソッド）の名前 → アクセス可能性
+#[derive(Debug, Default)]
+pub(crate) struct TraitMembers {
+    pub(crate) fields: Vec<(String, bool, String)>,
+    pub(crate) access: HashMap<String, Accessibility>,
+}
+
+impl TraitMembers {
+    /// 組み込みの `Error`。並びは `value::ERROR_TRAIT_FIELDS`（生成コードが例外のクラスの型記述子を静的に求めるのと同じ・
+    /// object_memory_plan.md 3-20 の ⅵ）。
+    pub(crate) fn error_trait() -> (ClassPtr, Self) {
+        let fields = crate::interpreter::value::ERROR_TRAIT_FIELDS.iter().map(|(n, t)| (n.to_string(), false, t.to_string()));
+        (ClassPtr::builtin_trait("Error", false), TraitMembers { fields: fields.collect(), access: HashMap::new() })
+    }
+}
+
 impl Interpreter {
     /// trait の定義の `const` / `static mut` を評価して覚える（`exec_trait_def` から）。
     pub(super) fn define_trait_vars(&mut self, desc: ClassPtr, body: &[Stmt]) -> Result<(), String> {
@@ -109,9 +128,17 @@ impl Interpreter {
         }
     }
 
+    /// クラスの基に書いた名前 `base` が指す trait の、フィールドとアクセス可能性。trait でなければ `None`。
+    pub(crate) fn trait_members_of(&self, base: &str) -> Option<&TraitMembers> {
+        match self.get_val(base)? {
+            Value::Trait(desc) => self.trait_members.get(&desc),
+            _ => None,
+        }
+    }
+
     /// trait `base` がフィールド・`const` / `static mut` の `name` を宣言しているか。
     fn trait_declares(&self, base: &str, name: &str) -> bool {
-        self.trait_field_order.get(base).is_some_and(|f| f.iter().any(|(n, _, _)| n == name))
+        self.trait_members_of(base).is_some_and(|m| m.fields.iter().any(|(n, _, _)| n == name))
             || matches!(self.get_val(base), Some(Value::Trait(desc)) if self.trait_var(desc, name).is_some())
     }
 

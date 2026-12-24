@@ -270,8 +270,7 @@ impl Interpreter {
     /// `trait` 定義を実行してトレイト値をスコープに登録する。アクセス制御情報とフィールド順序も収集する。
     pub(crate) fn exec_trait_def(&mut self, name: &str, body: &[Stmt]) -> Result<ExecResult, String> {
         reject_unexpanded_member_decorators("trait", name, body)?;
-        let mut trait_access: HashMap<String, Accessibility> = HashMap::new();
-        let mut field_order: Vec<(String, bool, String)> = Vec::new();
+        let mut members = super::TraitMembers::default();
         let mut has_vars = false;
         for stmt in body {
             if let Stmt::Field {
@@ -289,10 +288,10 @@ impl Interpreter {
                 } else {
                     // ⚠ 型注釈も運ぶ。`build_field_index` が slot 順の `field_tags`
                     //   （実行時型判定）を組むのに要る。
-                    field_order.push((fname.clone(), *kind == FieldKind::Mut, type_ann.clone()));
+                    members.fields.push((fname.clone(), *kind == FieldKind::Mut, type_ann.clone()));
                 }
                 if *access != Accessibility::Public {
-                    trait_access.insert(fname.clone(), access.clone());
+                    members.access.insert(fname.clone(), access.clone());
                 }
             }
             if let Stmt::FnDef {
@@ -302,20 +301,14 @@ impl Interpreter {
             } = stmt
             {
                 if *access != Accessibility::Public {
-                    trait_access.insert(mname.clone(), access.clone());
+                    members.access.insert(mname.clone(), access.clone());
                 }
             }
-        }
-        if !field_order.is_empty() {
-            self.trait_field_order.insert(name.to_string(), field_order);
-        }
-        if !trait_access.is_empty() {
-            self.trait_field_access
-                .insert(name.to_string(), trait_access);
         }
         // `.arc` のモジュールでは DLL が出した trait の型記述子を使う（生成コードが型記述子のポインタで指せる・3-20 の ⅳ）
         let desc = crate::interpreter::value::module_trait_desc_for(self.cur_globals, name, false)
             .unwrap_or_else(|| crate::interpreter::ClassPtr::new_trait(name, false));
+        self.trait_members.insert(desc, members);
         if has_vars {
             self.define_trait_vars(desc, body)?;
         }
@@ -612,8 +605,8 @@ impl Interpreter {
 
         // 継承トレイトのフィールドアクセス可能性を引き継ぐ
         for base in bases {
-            if let Some(trait_acc) = self.trait_field_access.get(base) {
-                for (fname, acc) in trait_acc {
+            if let Some(members) = self.trait_members_of(base) {
+                for (fname, acc) in &members.access {
                     field_access.insert(format!("{}::{}", base, fname), acc.clone());
                 }
             }

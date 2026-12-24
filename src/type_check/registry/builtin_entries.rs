@@ -32,7 +32,7 @@ pub(super) fn builtin_registry() -> TypeRegistry {
     //    `Unresolved` が `type_matches_exact` の万能受容体であることから
     //      let s: int = e.message    # str を int へ入れて通っていた
     //    のように束縛経由の義務が無効化されていた。
-    // ⚠ 内容は実行時の `Error` trait の登録（`interpreter.rs` の `trait_field_order`）と
+    // ⚠ 内容は実行時の `Error` trait の登録（`TraitMembers::error_trait`）と
     //    **揃えること**。片方だけ変えると静的と実行時がずれる。
     let mut exc_fields: HashMap<String, (FieldKind, InferredType)> = HashMap::new();
     for (fname, fty) in [
@@ -42,7 +42,7 @@ pub(super) fn builtin_registry() -> TypeRegistry {
         ("line", InferredType::Int),
         ("col", InferredType::Int),
     ] {
-        // ⚠ 実行時は `let`（不変）で登録されている（`trait_field_order` の可変フラグが false）。
+        // ⚠ 実行時は `let`（不変）で登録されている（`TraitMembers::error_trait`）。
         exc_fields.insert(fname.to_string(), (FieldKind::Let, fty));
     }
     let mut class_field_details: HashMap<String, HashMap<String, (FieldKind, InferredType)>> =

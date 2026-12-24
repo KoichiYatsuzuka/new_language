@@ -21,8 +21,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::ast::Accessibility;
-
 #[path = "interpreter/async_mgr.rs"]
 pub(crate) mod async_mgr;
 #[path = "interpreter/event_loop.rs"]
@@ -774,16 +772,10 @@ pub struct Interpreter {
     /// （`add_site_frame_if_bare`）か `try` が捕まえるとき（`vm_begin_handling_at`）に失敗した文の枠を足して下ろす。
     /// ⚠ 以前は「枠を 1 つも持たない例外」だけに文の枠を足していたので、コンパイル済みのフレームが枠を足すと呼んだ側の枠が出なかった。
     pub(crate) native_frame_due: bool,
-    /// トレイト名 → (フィールド名 → アクセス可能性) のマップ（TraitDef 実行時に収集）。
-    /// クラスが継承したトレイトフィールドのアクセス制御に使用する。
-    pub(self) trait_field_access: HashMap<String, HashMap<String, Accessibility>>,
-    /// トレイト名 → (フィールド名, 可変フラグ, **型注釈**) の宣言順リスト（TraitDef 実行時に収集）。
-    /// exec_class_def で field_index を構築する際に trait フィールドの順序を決定する。
-    ///
-    /// ⚠ 型注釈を持つのは、`build_field_index` が `ClassValue::field_tags`
-    /// （slot 順の実行時型判定タグ）を**同じ順序で**組み立てるため。これが無いと
-    /// trait 由来のスロットだけ実行時検査が抜ける。
-    pub(self) trait_field_order: HashMap<String, Vec<(String, bool, String)>>,
+    /// trait の型記述子 → 本体に書いたフィールドとアクセス可能性（`exec_trait_def` が集め、`exec_class_def` が
+    /// [`Self::trait_members_of`] で基の名前から引く）。
+    /// ⚠ 以前は名前で引いたので、別のモジュールの同じ名前の trait のフィールドが、クラスに入った（open_bugs.md の #53）。
+    pub(self) trait_members: HashMap<crate::interpreter::ClassPtr, exec::TraitMembers>,
     /// trait の `const` / `static mut`（`exec/trait_vars.rs`・open_bugs.md #32）。
     pub(crate) trait_vars: exec::TraitVars,
     /// 定義した protocol（`x is P` が使う・タスクへは `TaskEnv::protocols` で送る）
@@ -958,20 +950,7 @@ impl Interpreter {
             class_call_ctx: None,
             error_site: None,
             native_frame_due: false,
-            trait_field_access: HashMap::new(),
-            trait_field_order: {
-                // Error trait のフィールド順序を登録: サブクラス定義時に build_field_index が参照する
-                // ⚠ 並びは `value::ERROR_TRAIT_FIELDS`（生成コードが例外のクラスの型記述子を静的に求めるのと同じ・object_memory_plan.md 3-20 の ⅵ）
-                let mut m = HashMap::new();
-                m.insert(
-                    "Error".to_string(),
-                    crate::interpreter::value::ERROR_TRAIT_FIELDS
-                        .iter()
-                        .map(|(n, t)| (n.to_string(), false, t.to_string()))
-                        .collect(),
-                );
-                m
-            },
+            trait_members: HashMap::from([exec::TraitMembers::error_trait()]),
             trait_vars: Default::default(),
             protocols: protocols::builtin_protocols(),
             meta_expanding: false,
@@ -1105,9 +1084,6 @@ impl Interpreter {
         if let Some(Value::Protocol(p)) = &bound {
             return self.protocol_def(p).map_or(FieldCheck::None, |p| FieldCheck::Protocol(std::sync::Arc::clone(p)));
         }
-        if self.trait_field_order.contains_key(type_ann) {
-            return FieldCheck::Trait(type_ann.into());
-        }
         // クラスかどうかはスコープを引いて確かめる。引けなければ（型変数・未定義名・
         // 後から定義されるクラス）`None` に倒す。
         match bound {
@@ -1115,6 +1091,7 @@ impl Interpreter {
                 name: c.name.as_str().into(),
                 arrow: !c.desc.is_builtin() && !c.is_exception,
             },
+            Some(Value::Trait(t)) => FieldCheck::Trait(t),
             _ => FieldCheck::None,
         }
     }
@@ -1167,9 +1144,8 @@ impl Interpreter {
         // Step 1: 継承 trait のフィールドを継承順で先頭に配置する。
         // これにより「基底部分が先頭」という C/C++ の継承レイアウト慣行と一致する。
         for base in bases {
-            let base_fields = self.trait_field_order.get(base);
-            if let Some(trait_fields) = base_fields {
-                for (fname, is_mutable, type_ann) in trait_fields {
+            if let Some(members) = self.trait_members_of(base) {
+                for (fname, is_mutable, type_ann) in &members.fields {
                     let qualified = format!("{}::{}", base, fname);
                     // 同じ trait を 2 度は数えない（同じ修飾名は同じスロット）
                     if field_index.contains_key(qualified.as_str()) {

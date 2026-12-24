@@ -141,7 +141,7 @@ impl Interpreter {
                 }
                 true
             }
-            (TypeTag::Other, FieldCheck::Trait(name), v) => is_instance_of(v, &|c| c.is_a(name)),
+            (TypeTag::Other, FieldCheck::Trait(t), v) => is_instance_of(v, &|c| c.desc.is_or_descends(*t)),
             (TypeTag::Other, FieldCheck::Protocol(p), v) => self.has_protocol_members(v, p),
             (TypeTag::Other, FieldCheck::Typed(t), v) => match python_verdict(v, t) {
                 Verdict::Ok | Verdict::Unverifiable => true,

@@ -7,7 +7,7 @@
 //
 // ⇒ 共有中のインスタンスのクラスは、使うスレッドが**自分の写し**を引く（`InstanceData::class`）。コピーは同じ型記述子（`ClassPtr`・
 //   `ClassValue::desc`）を持つので、型の判定・IC のセル・スロットの位置は同じ。どのスレッドもプレフィックスのクラスの参照カウントに触らない
-//   （共有中のインスタンスを捨てるとき、プレフィックスのクラスの参照は返さない・`InstanceData` の `Drop`）。
+//   （共有中のインスタンスを捨てるとき、プレフィックスのクラスの参照は、そのスレッドのクラスのときだけ返す・`InstanceData` の `Drop`）。
 //
 // スレッドの表（`OWN`）に入れる所:
 // - 非同期タスクの始め: 送られてきた大域・名前・クラスの文脈のクラス（[`register_task_classes`]。タスクの `static mut` と同じコピー）
@@ -160,7 +160,14 @@ pub(crate) fn clear_own_statics() {
     drop(dropped);
 }
 
-/// 予備のクラスの `static mut` の値を全部捨てる（プロセスの終わり・メインのスレッドで・open_bugs.md #79）。予備は解放しない
+/// 共有中のインスタンスのプレフィックスのクラス `class` が、このスレッドの表のクラスそのものか（参照カウントに触ってよいか）。ほかのスレッドの
+/// クラスでも、比べるのはポインタと型記述子（作った後に変わらない）だけ。スレッドの終わり（表を捨てた後）は偽。
+pub(super) fn is_own(class: &Rc<ClassValue>) -> bool {
+    OWN.try_with(|own| own.try_borrow().is_ok_and(|own| own.get(&class.desc.addr()).is_some_and(|c| Rc::ptr_eq(c, class))))
+        .unwrap_or(false)
+}
+
+/// 予備のクラスの `static mut` と `const` の値を全部捨てる（プロセスの終わり・メインのスレッドで・open_bugs.md #79）。予備は解放しない
 /// （D-12）ので、`static mut` が自分のクラスのインスタンスを持つと、予備とインスタンスの輪が終わりまで残る。
 /// ⚠ 値を捨てるのは錠を返してから（捨てた値の後始末が [`class_ptr_for_desc`] から錠を取ることがある）。
 /// ⚠ 値を取り出すのは錠の中（待たなかったタスクがまだ予備を写していても、取り出す前か後の予備を写す）。
@@ -173,6 +180,15 @@ pub(crate) fn clear_spare_statics() {
         }
     }
     drop(dropped);
+    // `const` の値も捨てる（open_bugs.md #41。以前は `const NAMES: list[str]` の list が終わりまで残った）。`static mut` の中のインスタンスが
+    // 予備を指していることがあるので、それを捨てて予備を指すものが無くなってから取り出す
+    let mut consts: Vec<Value> = Vec::new();
+    for spare in spares().values_mut() {
+        if let Some(class) = Rc::get_mut(&mut spare.0) {
+            consts.extend(class.class_vars.values_mut().map(|v| std::mem::replace(v, Value::None)));
+        }
+    }
+    drop(consts);
 }
 
 /// `class` の `static mut` の値を `None` に置き換え、元の値を `out` に積む（借りられているスロットは飛ばす）。
