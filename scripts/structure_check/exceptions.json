@@ -299,8 +299,8 @@
    "reason": "500 行にしない（structure_plan.md D-1）。開始時点より減らす"
   },
   "Flow": {
-   "max": 7263,
-   "reason": "依存型の照合（refine/）。文と式の歩きが互いに再帰し、同じ状態（事実・値・エラー）を全部使う。`TypeChecker` と同じ作り。`int` のほかの型の値テンプレート（coded.rs・dependent_types_log.md のフェーズ 8）で増えた分を含む。要素の中の長さ（shapes.rs・フェーズ 9）で増えた分を含む。前提条件の中の呼び出し・`in`・`is`（asked.rs・フェーズ 9）で増えた分を含む"
+   "max": 7287,
+   "reason": "依存型の照合（refine/）。文と式の歩きが互いに再帰し、同じ状態（事実・値・エラー）を全部使う。`TypeChecker` と同じ作り。`int` のほかの型の値テンプレート（coded.rs・dependent_types_log.md のフェーズ 8）で増えた分を含む。要素の中の長さ（shapes.rs・フェーズ 9）で増えた分を含む。前提条件の中の呼び出し・`in`・`is`（asked.rs・フェーズ 9）で増えた分を含む。trait から継いだものと trait 型の値（フェーズ 9）で増えた分を含む"
   },
   "GenCtx": {
    "max": 21116,
@@ -335,8 +335,8 @@
    "reason": "文の一覧は 1 つの enum で、大半は各文の説明（`Op` と同じ・structure_plan.md D-3）。`tag` と値テンプレートで 7 行増えた"
   },
   "Tables": {
-   "max": 601,
-   "reason": "依存型: 関数・クラス・タグ・定数の 1 つの表と、そこからの引き方。`int` のほかの型の値テンプレート（sigs/values.rs）で 500 を超えた。値テンプレートの決まり方（sigs/plan.rs）を含む"
+   "max": 641,
+   "reason": "依存型: 関数・クラス・タグ・定数の 1 つの表と、そこからの引き方。`int` のほかの型の値テンプレート（sigs/values.rs）で 500 を超えた。値テンプレートの決まり方（sigs/plan.rs）と、trait から継ぐもの（sigs/traits.rs）を含む"
   },
   "Terms": {
    "max": 771,

@@ -10,11 +10,11 @@ use super::codes::Lit;
 use super::coded::elem_type;
 use super::flow::Flow;
 use super::linear::{Cond, Poly};
-use super::sigs::ClassInfo;
+use super::sigs::{field_name, trait_key, ClassInfo};
 use super::state::State;
 use super::terms::{Term, ValueId};
 use super::ty::Shape;
-use crate::ast::{BinOp, FieldKind};
+use crate::ast::{BinOp, Expr, FieldKind};
 use crate::type_check::types::InferredType;
 
 /// 回す値の、取り出し方。
@@ -92,6 +92,7 @@ pub(super) struct Info {
     /// リテラルの要素（タプル・リスト）
     pub(super) items: Option<Rc<Vec<ValueId>>>,
     pub(super) seq: Option<Seq>,
+    /// 読んだフィールド（鍵は [`Flow::field_key`]）
     pub(super) fields: BTreeMap<String, ValueId>,
     /// 読んだ要素（添字ごと）
     pub(super) elems: Vec<(Poly, ValueId)>,
@@ -106,6 +107,16 @@ pub(super) struct Info {
     pub(super) content: Option<ValueId>,
     /// 作った所のループの深さ（外側のループから見て、回るたびに変わる値かを見分ける）
     pub(super) depth: u32,
+}
+
+impl Info {
+    /// フィールド `key` に値を入れる。同じ名前を別の書き方で覚えたものは、同じフィールドかもしれないので捨てる。
+    pub(super) fn put_field(&mut self, key: String, v: ValueId) {
+        let declared = |k: &str| self.class.as_ref().is_some_and(|c| c.fields.declares(k));
+        let apart = declared(&key);
+        self.fields.retain(|k, _| field_name(k) != field_name(&key) || (apart && declared(k)));
+        self.fields.insert(key, v);
+    }
 }
 
 impl Flow<'_> {
@@ -418,8 +429,27 @@ impl Flow<'_> {
         s.with_tags(&[super::ty::TagRef { name: tag.to_string(), written: String::new() }])
     }
 
+    /// フィールドを読む式 `o.x` / `o::A.x` の、フィールドの書いた名前（`x`・`A::x`。`A` は修飾名）。
+    pub(super) fn written_field(&self, e: &Expr) -> String {
+        match e {
+            Expr::TraitAccess { trait_name, attr, .. } => trait_key(&self.tables.resolve_in(&self.module, trait_name), attr),
+            Expr::Attr { attr, .. } => attr.clone(),
+            _ => unreachable!("a field is written as `o.x` or `o::A.x`"),
+        }
+    }
+
+    /// 値 `v` のフィールドの鍵。`written`: 書いた名前。
+    pub(super) fn field_key(&self, v: ValueId, written: &str) -> String {
+        let (i, name) = (self.info(v), field_name(written));
+        if i.args.contains_key(name) {
+            return name.to_string();
+        }
+        i.class.as_ref().and_then(|c| c.fields.find(written)).map_or(written, |(k, _)| k).to_string()
+    }
+
     /// `v` のフィールドを読んだ値。`None` は、読むたびに同じとは言えないもの（ディスクリプタ・`static mut`・知らないクラス）。
-    pub(super) fn field_of(&mut self, v: ValueId, name: &str) -> Option<ValueId> {
+    pub(super) fn field_of(&mut self, v: ValueId, written: &str) -> Option<ValueId> {
+        let name = &*self.field_key(v, written);
         if let Some(f) = self.info(v).fields.get(name) {
             return Some(*f);
         }
@@ -444,7 +474,7 @@ impl Flow<'_> {
             match field.kind {
                 FieldKind::StaticMut => return None,
                 // ディスクリプタなら `None`（読むと `__get__` が走る）
-                FieldKind::Const => self.global_value(&format!("{}.{name}", ci.name))?,
+                FieldKind::Const => self.global_value(&format!("{}.{}", ci.name, field_name(name)))?,
                 FieldKind::Let | FieldKind::Mut => {
                     let shape = self.shape_in_instance(&field.ty, v);
                     let f = self.push_value(Info { depth: self.info(v).depth, shape: Some(Rc::new(shape)), ..Info::default() });
@@ -454,9 +484,12 @@ impl Flow<'_> {
             }
         };
         if let Some(label) = self.terms.label_of(v).map(str::to_string) {
-            self.terms.label(f, || format!("{label}.{name}"));
+            self.terms.label(f, || match name.rsplit_once("::") {
+                Some((t, n)) if ci.fields.get(n).is_none() => format!("{label}::{t}.{n}"),
+                _ => format!("{label}.{}", field_name(name)),
+            });
         }
-        self.info_mut(v).fields.insert(name.to_string(), f);
+        self.info_mut(v).put_field(name.to_string(), f);
         Some(f)
     }
 

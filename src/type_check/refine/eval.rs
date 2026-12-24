@@ -101,9 +101,9 @@ impl<'a> Flow<'a> {
                 self.constant_bag(v, e)
             }
             Expr::Attr { object, attr, .. } => self.attr(st, object, attr, e.anchor_span()),
-            Expr::TraitAccess { object, attr, .. } => {
+            Expr::TraitAccess { object, .. } => {
                 let o = self.eval(st, object);
-                self.field_of(o, attr).unwrap_or_else(|| self.unknown())
+                self.field_of(o, &self.written_field(e)).unwrap_or_else(|| self.unknown())
             }
             Expr::BinOp { op: BinOp::And, left, right, .. } => self.short_circuit(st, left, right, true),
             Expr::BinOp { op: BinOp::Or, left, right, .. } => self.short_circuit(st, left, right, false),

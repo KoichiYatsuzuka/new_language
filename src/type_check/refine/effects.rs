@@ -207,9 +207,9 @@ impl Flow<'_> {
             Expr::Ident { name, .. } => Some((st.find(name)?, Vec::new())),
             Expr::LocalVar(name) if name == "args" => Some((st.find("local::args")?, Vec::new())),
             Expr::Attr { object, attr, .. } if self.module_slot(st, object, attr).is_some() => Some((self.module_slot(st, object, attr)?, Vec::new())),
-            Expr::Attr { object, attr, .. } | Expr::TraitAccess { object, attr, .. } => {
+            Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } => {
                 let (root, mut steps) = self.place(st, object)?;
-                steps.push(Step::Field(attr.clone()));
+                steps.push(Step::Field(self.written_field(e)));
                 Some((root, steps))
             }
             Expr::Subscript { object, index, .. } => {
@@ -292,19 +292,20 @@ impl Flow<'_> {
         let mut info = Info { seq: None, content: None, code: None, app: None, ..self.info(v).clone() };
         match step {
             Step::Field(n) => {
-                let old = self.field_of(v, n);
+                let n = self.field_key(v, n);
+                let old = self.field_of(v, &n);
                 let inner = match (old, rest.is_empty()) {
                     (_, true) => new,
                     (Some(old), false) => self.rebuild(st, old, rest, new),
                     (None, false) => self.unknown(),
                 };
                 // クラスの宣言は、書き込むたびに照らしている
-                if let Some(ty) = info.class.as_ref().and_then(|c| c.fields.get(n)).map(|f| Rc::clone(&f.ty)).filter(|t| t.refined()) {
+                if let Some(ty) = info.class.as_ref().and_then(|c| c.fields.get(&n)).map(|f| Rc::clone(&f.ty)).filter(|t| t.refined()) {
                     let declared = self.shape_in_instance(&ty, v);
                     self.declare_shape(inner, &declared);
                 }
                 info.shape = info.shape.map(|s| Rc::new(s.after(Touch::SAME_LEN.from_above(rest.len()))));
-                info.fields.insert(n.clone(), inner);
+                info.put_field(n, inner);
             }
             Step::Index(i) => {
                 let i = i.clone().map(|i| self.index_from_front(v, i));
@@ -488,14 +489,15 @@ impl Flow<'_> {
                 DepExpr::Assume { value, .. } => self.place_shape(st, value),
                 DepExpr::ValueArgs { .. } => None,
             },
-            Expr::Attr { object, attr, .. } => {
+            Expr::Attr { object, attr, .. } | Expr::TraitAccess { object, attr, .. } => {
                 // `m.X`（モジュールの変数）
                 if let Some(q) = self.module_member(object, attr) {
                     return self.global_shape(&q);
                 }
-                let o = self.owner(st, object, attr)?;
+                let written = self.written_field(e);
+                let o = self.owner(st, object, &written)?;
                 let ci = self.info(o).class.clone()?;
-                let ty = Rc::clone(&ci.fields.get(attr)?.ty);
+                let ty = Rc::clone(&ci.fields.get(&written)?.ty);
                 ty.refined().then(|| self.shape_in_instance(&ty, o))
             }
             Expr::Subscript { object, index, .. } => match self.container_shape(st, object)? {

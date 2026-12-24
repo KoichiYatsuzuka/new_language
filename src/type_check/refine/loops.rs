@@ -440,8 +440,7 @@ impl<'a> Flow<'a> {
                 parts.extend(c.values.iter().map(|n| Part::Arg(n.clone())));
                 let mut names: Vec<&String> = c.fields.keys().collect();
                 names.sort();
-                for n in names {
-                    let f = &c.fields[n];
+                for (n, f) in names.into_iter().filter_map(|n| c.fields.find(n)) {
                     if !matches!(f.kind, FieldKind::Let | FieldKind::Mut) {
                         continue;
                     }

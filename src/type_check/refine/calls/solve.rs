@@ -355,7 +355,8 @@ impl<'a> Flow<'a> {
                 let val = f.params.iter().position(|p| *p.name == **param).and_then(|i| to[i]).map(|i| args[i].val);
                 if let Some(v) = val {
                     let v = self.copy_of(v);
-                    self.info_mut(new).fields.insert(field.clone(), v);
+                    let key = self.field_key(new, field);
+                    self.info_mut(new).put_field(key, v);
                 }
             }
         }

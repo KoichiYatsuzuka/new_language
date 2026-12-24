@@ -1,0 +1,62 @@
+# trait_fields.ar — trait から継いだフィールドについて分かること（dependent_types_plan.md 9-4）
+from ...lib.check import check_eq
+
+fn need(let i: int) {i > 0} -> int:
+    return i
+
+fn at1(let xs: list[int]) {len(xs) >= 2} -> int:
+    return xs[1]
+
+# ── 継いだフィールドは、クラス自身のフィールドと同じに読める
+trait Holder:
+    let size: int
+    mut xs: list[int]
+    const LOW: int = 3
+
+class Box(Holder):
+    mut hits: int
+
+fn read(mut b: Box) -> int:
+    if b.size > 0 and len(b.xs) >= 2:
+        b.hits += 1
+        return need(b.size) + at1(b.xs) + need(b::Holder.size)
+    return -1
+
+fn written(mut b: Box) -> int:
+    b.xs = [1, 2, 3]
+    b.xs.append(4)
+    return at1(b.xs) + at1(b::Holder.xs)
+
+fn sized(let b: Box) {b.size > 0} -> int:
+    return need(b.size) + need(b.LOW)
+
+mut b = Box(4, [5, 6], 0)
+check_eq(read(b), 14, "read")
+check_eq(written(b), 4, "written")
+check_eq(sized(Box(2, [], 0)), 5, "condition")
+check_eq(need(Box(7, [], 0).size), 7, "construction")
+
+# ── 同じ名前のフィールドを持つ 2 つの trait
+trait A:
+    mut n: int
+
+trait B:
+    mut n: int
+
+class Both(A, B):
+    mut m: int
+
+    fn __init__(mut self, let p: int, let q: int) -> None:
+        self::A.n = p
+        self::B.n = q
+        self.m = 1
+
+fn apart(mut o: Both) -> int:
+    o::A.n = 5
+    o::B.n = -5
+    let x = need(o::A.n)
+    if o::B.n > 0:
+        return x + need(o::B.n)
+    return x + need(o.m + 1 - o.m)
+
+check_eq(apart(Both(1, 2)), 6, "two traits")

@@ -1,0 +1,57 @@
+# trait_fields_error.ar — trait から継いだフィールドを通した書き換え（dependent_types_plan.md 9-4）
+#
+# 実行するとどれも本当に条件が崩れている。残る形は trait_fields.ar。
+fn need(let i: int) {i > 0} -> int:
+    return i
+
+fn at1(let xs: list[int]) {len(xs) >= 2} -> int:
+    return xs[1]
+
+# ── 継いだ `mut` のフィールドは、別の引数と同じリストかもしれない
+trait Holder:
+    mut xs: list[int]
+
+class Box(Holder):
+    mut hits: int
+
+fn shared(mut b: Box, mut ys: list[int]) -> int:
+    if len(ys) >= 2:
+        while len(b.xs) > 0:
+            b.xs.pop()
+        return at1(ys)                              # expect: static ConditionUnproven
+    return -1
+
+mut b = Box([1, 2], 0)
+shared(b, b.xs)
+
+# ── 同じ名前のフィールドを持つ 2 つの trait
+trait A:
+    mut n: int
+
+trait B:
+    mut n: int
+
+class Both(A, B):
+    fn __init__(mut self, let p: int, let q: int) -> None:
+        self::A.n = p
+        self::B.n = q
+
+fn apart(mut o: Both) -> int:
+    o::A.n = -5
+    o::B.n = 5
+    return need(o::A.n)                             # expect: static ConditionFalse
+
+fn other(mut o: Both) -> int:
+    if o::A.n > 0:
+        return need(o::B.n)                         # expect: static ConditionUnproven
+    return 0
+
+fn again(mut o: Both) -> int:
+    if o::A.n > 0:
+        o::A.n = 0
+        return need(o::A.n)                         # expect: static ConditionFalse
+    return 0
+
+apart(Both(1, 2))
+other(Both(1, -2))
+again(Both(1, 1))

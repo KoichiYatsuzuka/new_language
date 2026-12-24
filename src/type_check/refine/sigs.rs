@@ -10,11 +10,14 @@ use std::rc::Rc;
 
 mod names;
 mod plan;
+mod traits;
 mod values;
 
 pub(crate) use names::qualify;
+pub(crate) use traits::{field_name, trait_key, Fields};
 pub(crate) use values::{ValueTy, Values};
 use names::{NameTable, Scope};
+use traits::TraitDecl;
 pub(super) use plan::{Def, Each, Hidden};
 pub(super) use values::Same;
 use values::written_values;
@@ -129,7 +132,8 @@ pub(crate) struct ClassInfo {
     /// 修飾名
     pub(crate) name: Rc<str>,
     pub(crate) values: Values,
-    pub(crate) fields: HashMap<String, FieldInfo>,
+    /// 自身のものと、trait から継いだもの
+    pub(crate) fields: Fields,
     pub(crate) methods: HashMap<String, Vec<Rc<FnInfo>>>,
     pub(crate) module: Rc<str>,
     /// `@装飾子` が付いている
@@ -184,6 +188,8 @@ pub(crate) struct Tables {
     pub(crate) tags: HashMap<String, TagInfo>,
     /// 型引数を取るクラス（テンプレートの定義。具体化 `Box[int]` は含まない）と、その型引数の名前
     templates: HashMap<String, Vec<String>>,
+    /// trait（修飾名）
+    traits: HashMap<String, TraitDecl>,
     /// 型の文字列を読んだ結果
     tys: RefCell<TyCache>,
     /// 外部言語のモジュールを取り込んでいる。そのオブジェクトのメソッドは、名前だけでは見分けられない
@@ -229,16 +235,17 @@ fn int_literal(e: &Expr) -> Option<i128> {
     }
 }
 
-/// 本体が `self.x = 仮引数` だけなら、その並び。
-fn field_stores(body: &[Stmt]) -> Option<Vec<(String, String)>> {
+/// 本体が `self.x = 仮引数` だけなら、その並び（フィールドは、trait `T` のものなら `T::x`）。
+fn field_stores(body: &[Stmt], module: &str) -> Option<Vec<(String, String)>> {
     let is_self = |e: &Expr| matches!(e, Expr::Ident { name, .. } if name == "self");
     body.iter()
         .filter(|s| !matches!(s, Stmt::Pass))
         .map(|s| match s {
-            Stmt::AttrAssign { target: Expr::Attr { object, attr, .. } | Expr::TraitAccess { object, attr, .. }, value: Expr::Ident { name, .. }, .. }
-                if is_self(object) =>
-            {
+            Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value: Expr::Ident { name, .. }, .. } if is_self(object) => {
                 Some((attr.clone(), name.clone()))
+            }
+            Stmt::AttrAssign { target: Expr::TraitAccess { object, trait_name, attr }, value: Expr::Ident { name, .. }, .. } if is_self(object) => {
+                Some((trait_key(&qualify(module, trait_name), attr), name.clone()))
             }
             _ => None,
         })
@@ -339,6 +346,7 @@ impl Tables {
                     let info = Rc::new(self.class_info(st, name, body, &module));
                     self.classes.insert(qualify(&module, name), info);
                 }
+                Stmt::TraitDef { .. } => self.add_trait(st, &module),
                 Stmt::Let(name, ann, e, _) | Stmt::Const(name, ann, e, _) | Stmt::Mut(name, ann, e, _) => {
                     if !matches!(st, Stmt::Mut(..)) {
                         self.add_fixed(qualify(&module, name), &module, ann.clone(), e);
@@ -657,7 +665,7 @@ impl Tables {
             is_static: *is_static,
             is_class_method: *is_class_method,
             module: Rc::clone(module),
-            stores: if name == "__init__" { field_stores(body) } else { None },
+            stores: if name == "__init__" { field_stores(body, module) } else { None },
             generated: name == "__init__" && src.is_none(),
             generic: !template_params.is_empty(),
             decorated: !decorators.is_empty(),
@@ -710,7 +718,7 @@ impl Tables {
     }
 
     fn class_info(&mut self, def: &Stmt, name: &str, body: &[Stmt], module: &Rc<str>) -> ClassInfo {
-        let Stmt::ClassDef { dep, decorators, template_params, .. } = def else { unreachable!("class_info is called with a class definition") };
+        let Stmt::ClassDef { dep, decorators, template_params, bases, base_args, .. } = def else { unreachable!("class_info is called with a class definition") };
         let qualified = qualify(module, name);
         let name_of_class = name;
         let type_params: Vec<String> = template_params.iter().map(|p| p.name.clone()).collect();
@@ -718,7 +726,8 @@ impl Tables {
         if !type_params.is_empty() {
             self.templates.insert(qualified.clone(), type_params);
         }
-        let mut fields = HashMap::new();
+        let mut fields = Fields::default();
+        self.inherit_fields(name, bases, base_args, module, &mut fields);
         let mut methods: HashMap<String, Vec<Rc<FnInfo>>> = HashMap::new();
         for st in body {
             match st {
