@@ -1851,14 +1851,6 @@ fn report_nested(outer: &str, frame: Option<&lift::Frame>, report: &mut Vec<FnSt
     }
 }
 
-/// 最上位の定義 `name` が、型引数の指すクラスの決まらない具体化でないか（`AstAnnotations::is_ambiguous_instance`）。
-fn type_args_known(annotations: &AstAnnotations, name: &str) -> Elig {
-    if annotations.is_ambiguous_instance(name) {
-        return Err(format!("a type argument of `{name}` names a class of both the importing module and this one"));
-    }
-    Ok(())
-}
-
 /// 機械語にする定義 1 つ（最上位の `fn` / `gen` と、クラスのメソッド）。
 struct Unit<'s> {
     def: &'s Stmt,
@@ -2276,10 +2268,7 @@ fn generate_lowered<'s>(
     let init_ok: Vec<Elig> = init
         .bodies()
         .zip(&init_frames)
-        .zip(init.owners())
-        .map(|((body, frame), owner)| {
-            // `class Box[Dog]` の `Box[Dog]`
-            type_args_known(annotations, owner.split_once(' ').map_or("", |(_, name)| name))?;
+        .map(|(body, frame)| {
             body_eligible(body, &mut EligScope::new(&[], body, &plain_fns, &globals).with_frame(frame_ref(frame)))?;
             vm_only.check_body(body)
         })
@@ -2292,11 +2281,6 @@ fn generate_lowered<'s>(
     let mut judge = |u: &Unit<'s>, eligible: &mut Vec<_>, report: &mut Vec<FnStatus>| {
         let frame = frames.get(&(u.def as *const Stmt)).map_or(Ok(None), frame_ref);
         let mut nested = Vec::new();
-        let owner = u.class_name.or_else(|| crate::nested_defs::def_name(u.def)).unwrap_or_default();
-        if let Err(why) = type_args_known(annotations, owner) {
-            report.push(FnStatus { name: u.shown.clone(), outcome: FnOutcome::Interpreted(why) });
-            return;
-        }
         let outcome = match eligible_fn(u, &plain_fns, &globals, frame) {
             Err(None) => return,
             Err(Some(o)) => o,

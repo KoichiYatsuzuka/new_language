@@ -150,6 +150,7 @@ impl Interpreter {
             let tmpl = Rc::new(TemplateFnValue {
                 name: name.to_string(),
                 template_params: template_params.to_vec(),
+                module_name: self.global_module_names.get(self.cur_globals as usize).cloned().flatten(),
             });
             self.scopes
                 .last_mut()
@@ -227,6 +228,7 @@ impl Interpreter {
             let tmpl = Rc::new(TemplateGenFnValue {
                 name: name.to_string(),
                 template_params: template_params.to_vec(),
+                module_name: self.global_module_names.get(self.cur_globals as usize).cloned().flatten(),
             });
             self.scopes.last_mut().unwrap().insert(
                 name.to_string(),
@@ -352,6 +354,8 @@ impl Interpreter {
             None if structural => Value::Type(original.to_string()),
             None => return Err(format!("NameError: type '{original}' is not defined")),
         };
+        // どのモジュールの型か（`o is nt.Meter` を、同じ名前の別の `new_type` と区別する・`names_another_class`）
+        let module_name = self.global_module_names.get(self.cur_globals as usize).cloned().flatten();
         match orig_val {
             Value::Class(orig_cls) => {
                 let new_cls = Rc::new(crate::interpreter::ClassValue {
@@ -377,6 +381,7 @@ impl Interpreter {
                     }),
                     is_exception: orig_cls.is_exception,
                     raw_layout: orig_cls.raw_layout.clone(),
+                    module_name,
                     ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))
                 });
                 self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(new_cls)), false));
@@ -392,6 +397,7 @@ impl Interpreter {
                     field_count: 1,
                     field_mutability_vec: vec![true],
                     new_type_base: Some(type_name.clone()),
+                    module_name,
                     ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))
                 });
                 self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(new_cls)), false));

@@ -35,6 +35,7 @@ mod walk;
 #[allow(unused_imports)]
 pub use monomorph::monomorphize;
 mod ordinary;
+mod type_homes;
 // 単独で動くプログラム（`--standalone` のビルドと実行）だけが使う。
 #[cfg_attr(feature = "editor", allow(dead_code))]
 pub mod shared_instances;
@@ -675,6 +676,7 @@ fn expand_with(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String>
 /// 前口上とフラグの準備が済んだ展開器で、最上位の文の列を展開する（プログラム全体・REPL のブロック共通）。
 fn expand_body(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String> {
     prescan_runtime_names(ex, &stmts);
+    ex.mono.note_types(&stmts);
     let out = expand_stmts(ex, stmts, Context::TopLevel, std::rc::Rc::new(Vec::new()))?;
     // ⚠⚠ 展開後の通常コードに残ったメタ関数への言及を弾く（§1.1・タスク 2-11）。
     //   関数の中の呼び出し・値としての使用・入れ子の定義・通常コードの `^`。

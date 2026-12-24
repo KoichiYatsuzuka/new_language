@@ -129,6 +129,94 @@ pub fn is_arrow_source_lang(lang: &str) -> bool {
     matches!(lang, "ar" | "tl" | "ar-auto" | "tl-auto" | "arc" | "tlc")
 }
 
+// ── どこで宣言した型かの分かる名前（open_bugs.md #145）──────────────────────────────
+//
+// テンプレートの具体化は、テンプレートのモジュールの中に置く。書いた側の型を指す型引数は、そこでも同じ型を指すように、宣言した場所を付けて書く
+// （作るのは `meta_expand/type_homes.rs`）。`__` で始まるこの 3 つの頭は、利用者の書く型の名前には現れない。
+// ⚠ 利用者に見せる文面では外す（[`shown_type`]）。
+
+const PLACED_MAIN: &str = "__main__.";
+const PLACED_MODULE: &str = "__module__.";
+const PLACED_BUILTIN: &str = "__builtins__.";
+
+/// [`split_placed`] が答える、型を宣言した場所。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeHome<'a> {
+    /// 入口のファイル
+    Main,
+    /// モジュール（`a.b`）
+    Module(&'a str),
+    /// 組み込みの型
+    Builtin,
+}
+
+/// モジュール `home`（入口は空文字列）が宣言した型 `name` の、どのモジュールの中でも同じ型を指す名前。
+///
+/// 例: `placed_name("a.b", "Dog")` → `__module__.a.b.Dog`、`placed_name("", "Dog")` → `__main__.Dog`
+pub fn placed_name(home: &str, name: &str) -> String {
+    if home.is_empty() { format!("{PLACED_MAIN}{name}") } else { format!("{PLACED_MODULE}{home}.{name}") }
+}
+
+/// 組み込みの型 `name` の、同じ名前の型を宣言したモジュールの中でも組み込みを指す名前。
+pub fn placed_builtin(name: &str) -> String {
+    format!("{PLACED_BUILTIN}{name}")
+}
+
+/// [`placed_name`] / [`placed_builtin`] の名前を、宣言した場所と名前（型引数が付いていればそれも）に分ける。ほかの名前は `None`。
+///
+/// 例: `__module__.a.b.Box[int]` → `(Module("a.b"), "Box[int]")`
+pub fn split_placed(name: &str) -> Option<(TypeHome<'_>, &str)> {
+    if !name.starts_with("__") {
+        return None;
+    }
+    if let Some(rest) = name.strip_prefix(PLACED_MAIN) {
+        return Some((TypeHome::Main, rest));
+    }
+    if let Some(rest) = name.strip_prefix(PLACED_BUILTIN) {
+        return Some((TypeHome::Builtin, rest));
+    }
+    let rest = name.strip_prefix(PLACED_MODULE)?;
+    let word = rest.find('[').unwrap_or(rest.len());
+    let dot = rest[..word].rfind('.')?;
+    Some((TypeHome::Module(&rest[..dot]), &rest[dot + 1..]))
+}
+
+/// 型の綴り `s` の中に [`placed_name`] / [`placed_builtin`] の名前があるか。
+pub fn has_placed(s: &str) -> bool {
+    s.contains("__") && (s.contains(PLACED_MAIN) || s.contains(PLACED_MODULE) || s.contains(PLACED_BUILTIN))
+}
+
+/// 利用者に見せる綴り: 宣言した場所の頭を外す（`Box[__main__.Dog]` → `Box[Dog]`、`__module__.m.Cow` → `m.Cow`）。
+pub fn shown_type(s: &str) -> std::borrow::Cow<'_, str> {
+    if !has_placed(s) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    std::borrow::Cow::Owned(s.replace(PLACED_MAIN, "").replace(PLACED_MODULE, "").replace(PLACED_BUILTIN, ""))
+}
+
+/// 型の綴り `s` の中の名前（`.` でつないだものは 1 つ）を `f` で置き換える。`f` が `None` を返した名前と、値テンプレートの文字列
+/// （`Quantity<|"m"|>`）の中はそのまま。
+pub fn map_type_words<E>(s: &str, mut f: impl FnMut(&str) -> Result<Option<String>, E>) -> Result<String, E> {
+    let mut parts: Vec<(bool, &str)> = Vec::new();
+    let (mut from, mut in_word) = (0, false);
+    crate::dep_syntax::each_char(s, &mut |i, c, quoted| {
+        let is_word = !quoted && (c.is_alphanumeric() || c == '_' || c == '.');
+        if is_word != in_word {
+            parts.push((in_word, &s[from..i]));
+            (from, in_word) = (i, is_word);
+        }
+    });
+    parts.push((in_word, &s[from..]));
+    let mut out = String::with_capacity(s.len());
+    for (is_word, part) in parts {
+        match if is_word { f(part)? } else { None } {
+            Some(new) => out.push_str(&new),
+            None => out.push_str(part),
+        }
+    }
+    Ok(out)
+}
+
 /// 言語が**パッケージの階層**を持つか（Arrow / py・CPython 準拠・2026-10-02）。
 ///
 /// これらの言語では `import a.b` が `a` を束縛し、パッケージ `a` → `a.b` を順に読み込む。
@@ -246,6 +334,26 @@ mod tests {
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
+    }
+
+    #[test]
+    fn placed_names_split_into_the_home_and_the_name() {
+        assert_eq!(placed_name("", "Dog"), "__main__.Dog");
+        assert_eq!(split_placed("__main__.Dog"), Some((TypeHome::Main, "Dog")));
+        assert_eq!(split_placed("__module__.a.b.Box[__main__.Dog]"), Some((TypeHome::Module("a.b"), "Box[__main__.Dog]")));
+        assert_eq!(split_placed(&placed_builtin("KeyError")), Some((TypeHome::Builtin, "KeyError")));
+        assert_eq!(split_placed("a.b.Dog"), None);
+        // 上のディレクトリのモジュールは、利用者の書く名前も `__` で始まる
+        assert_eq!(split_placed("__parent__.util.Dog"), None);
+        assert_eq!(shown_type("Box[__module__.m.Cow]"), "Box[m.Cow]");
+    }
+
+    #[test]
+    fn type_words_are_replaced_whole() {
+        let f = |w: &str| Ok::<_, ()>((w == "Dog").then(|| "__main__.Dog".to_string()));
+        assert_eq!(map_type_words("dict[str, list[Dog]]", f), Ok("dict[str, list[__main__.Dog]]".to_string()));
+        assert_eq!(map_type_words("m.Dog", f), Ok("m.Dog".to_string()));
+        assert_eq!(map_type_words("Tagged<|\"Dog\"|>", f), Ok("Tagged<|\"Dog\"|>".to_string()));
     }
 
     #[test]

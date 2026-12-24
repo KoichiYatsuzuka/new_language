@@ -230,6 +230,9 @@ describe[MyInt](MyInt(1))
   （[13_metafunctions.md](13_metafunctions.md) の「テンプレートとの関係」）。
 - 型引数が制約を満たさなければ、展開時の `TemplateError` で止まります。組み込みの型（`int` など）は trait を実装しないので、
   trait の制約を持つ型パラメータには渡せません。
+- 型引数の名前は、**書いた所で見える型**を指します。import したモジュール `l` のテンプレートへ渡す `l.isit[Dog]` の `Dog` は、`l` が同じ名前の `Dog` を
+  宣言していても、書いた側の `Dog` です（`l` の `Dog` は `l.isit[l.Dog]`）。関数の中で宣言した `enum` のように最上位の名前でない型は、同じ名前の型を持つ
+  モジュールのテンプレートへは渡せません（展開時の `TemplateError`）。
 - `gen` もテンプレートにできます。テンプレートクラスは [06_classes_traits.md](06_classes_traits.md)。
 
 ---

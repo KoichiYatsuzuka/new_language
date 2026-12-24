@@ -127,7 +127,15 @@ pub(super) struct TypeRegistry {
     ///   以前は `fn_sigs` を名前だけで引いたので、メインで `fn len(xs: list[int])` を宣言すると、import した
     ///   モジュールの `len(names)` までそのシグネチャで検査され、偽のエラーが出ていた（実測）。
     main_fn_names: HashSet<String>,
+    /// 検査するファイル自身（文脈 0）が最上位で宣言した型の名前（open_bugs.md #145）。素の名前がこの表にあれば、組み込みの同じ名前の型
+    /// （`__builtins__.KeyError`）は素の名前では指せない。
+    main_type_names: HashSet<String>,
+    /// 宣言した場所を付けた型引数の具体化（`Box[__main__.Dog]`）があるか（[`Self::unplaced`] を使う必要があるか）。
+    placed_types: bool,
 }
+
+/// 入口のファイルの型を別のモジュールの検査に見せるときの、モジュールの名前（`partial_compiler::standalone`・full_compile_plan.md 6-1）。
+pub(in crate::type_check) const ENTRY_AS_MODULE: &str = "__main__";
 
 impl TypeRegistry {
     // ── 名前の解決（フェーズ10 10-8）───────────────────────────────────────────
@@ -136,12 +144,63 @@ impl TypeRegistry {
     ///
     /// `Box[Tag]` のような型の綴りは、中の名前を 1 つずつ引き直す（`tags.Box[tags.Tag]`）。
     pub(super) fn resolve<'a>(&'a self, name: &'a str) -> Cow<'a, str> {
+        // 宣言した場所を付けた型引数（`__main__.Dog`）は、今の文脈によらず決まる
+        if let Some(r) = self.unplaced(name) {
+            return r;
+        }
         let r = if name.contains('[') { Cow::Owned(self.resolve_spelling(name)) } else { self.resolve_word(name) };
         // 同じ家の Python のクラスは代表の名前へ（6-12）
         match self.py_class_rep.get(r.as_ref()) {
             Some(rep) => Cow::Borrowed(rep.as_str()),
             None => r,
         }
+    }
+
+    /// 宣言した場所を付けた名前（`__main__.Dog`・`__module__.m.Cow`・`__builtins__.KeyError`・[`crate::module_path::split_placed`]）を、
+    /// この表の名前（`Dog`・`m.Cow`・`KeyError`）にする。ほかの名前は `None`。
+    ///
+    /// - 入口のファイルの型は、入口を検査しているなら素の名前。モジュールだけを検査している（単独のプログラムのビルド）なら、入口を
+    ///   モジュール `__main__` として読み込んであるので、書いたとおり `__main__.Dog`。
+    /// - ⚠ 検査しているファイルが同じ名前の型を宣言していれば、組み込みの型は素の名前では指せないので、書いたままにする（知らない型になる）。
+    pub(super) fn unplaced<'a>(&'a self, name: &'a str) -> Option<Cow<'a, str>> {
+        use crate::module_path::TypeHome;
+        let (home, rest) = crate::module_path::split_placed(name)?;
+        let keep = match home {
+            TypeHome::Main => self.scopes.is_module(ENTRY_AS_MODULE),
+            TypeHome::Builtin => self.main_type_names.contains(rest),
+            TypeHome::Module(m) => return Some(self.resolve_spelling_tail(m, rest)),
+        };
+        if keep {
+            return Some(Cow::Borrowed(name));
+        }
+        Some(if rest.contains('[') { Cow::Owned(self.resolve_args(rest)) } else { Cow::Borrowed(rest) })
+    }
+
+    /// クラス `class`（この表の名前）の `__cast__[T]` を引くときの、型 `target` の綴り（実行時の `Interpreter::cast_target`）。宣言した場所を
+    /// 付けた名前は、`class` と同じモジュールの型なら素の名前、違えばこの表の名前。ほかの名前はそのまま。
+    pub(super) fn cast_target(&self, class: &str, target: &str) -> String {
+        let Some(name) = self.unplaced(target) else { return target.to_string() };
+        let split = |s: &str| s.rsplit_once('.').map_or((String::new(), s.to_string()), |(m, n)| (m.to_string(), n.to_string()));
+        let (module, bare) = split(&name);
+        if split(class).0 == module { bare } else { name.into_owned() }
+    }
+
+    /// モジュール `m` の型 `rest`（型引数つきなら、それも引き直す）の修飾名。
+    fn resolve_spelling_tail<'a>(&'a self, m: &str, rest: &str) -> Cow<'a, str> {
+        Cow::Owned(if rest.contains('[') { format!("{m}.{}", self.resolve_args(rest)) } else { format!("{m}.{rest}") })
+    }
+
+    /// `Box[..]` の `[..]` の中だけを引き直す。
+    fn resolve_args(&self, s: &str) -> String {
+        let at = s.find('[').unwrap_or(s.len());
+        format!("{}{}", &s[..at], self.resolve_spelling(&s[at..]))
+    }
+
+    /// 式の型の中の、宣言した場所を付けた名前を、この表の名前にした写し（[`Self::placed_types`] が偽ならそのまま）。
+    ///
+    /// モジュールの中（文脈 0 でない）では、入口の型 `Dog` を素の名前にすると、そのモジュールの `Dog` と区別できなくなるので触らない。
+    pub(super) fn settles_placed(&self) -> bool {
+        self.placed_types && self.scopes.in_main()
     }
 
     /// 同じ家の Python のクラスの代表を決める（`TypeRegistryBuilder::build` が呼ぶ・6-12）。
@@ -163,6 +222,9 @@ impl TypeRegistry {
     }
 
     fn resolve_word<'a>(&'a self, name: &'a str) -> Cow<'a, str> {
+        if let Some(r) = self.unplaced(name) {
+            return r;
+        }
         let Some(scope) = self.scopes.current() else {
             return Cow::Borrowed(name);
         };

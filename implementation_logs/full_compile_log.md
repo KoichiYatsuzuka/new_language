@@ -1113,3 +1113,46 @@ U-4 が (A)（大きな処理は付属 DLL に Rust のまま置く）に決ま�
 - `cargo test --lib` 1,780 / 1,781（DxLib のヘッダの 1 件）、実行時の 3 クレートのテスト 11 件全部。
 - 構文解析・型検査・import の処理は変えていないので、`compare_wasm_frontend` と VSIX の作り直しはしていない（拡張のフロントエンドには、ビルドのために 2 つの
   ファイルを足しただけ）。
+
+## 6-5 の前に: open_bugs.md #145・#146 を直す（2026-12-24）
+
+import したテンプレートの型引数が、書いた所の型を指すようにした。例: 入口と `l.ar` の両方が `class Dog` を宣言しているとき、入口の `l.isit[Dog](Dog(1))` は
+`False` だった（`l` の `Dog` と比べていた）。単独のビルドは、こういう具体化を機械語にせず VM に残していた。
+
+### 直し方
+- 具体化は今までどおりテンプレートのモジュールの末尾に置く。型引数だけを、宣言した場所の分かる名前に直してから本体に入れる
+  （`meta_expand/type_homes.rs`）。
+
+| 書いた型 | `l` の具体化の中での名前 |
+|---|---|
+| 入口の `Dog` | `__main__.Dog` |
+| `m.ar` の `Cow`（`m.Cow`・`from m import Cow` のどちらでも） | `__module__.m.Cow` |
+| `l.ar` 自身の `Dog`（`l.isit[l.Dog]`） | `Dog`（`l` の中で書いた `isit[Dog]` と同じ具体化） |
+| 組み込みの型 | そのまま。`l` が同じ名前の型を宣言していれば `__builtins__.KeyError` |
+
+- 名前の作り方と読み方は `module_path.rs`（`placed_name` / `split_placed`）。型検査は `TypeRegistry::unplaced` で自分の表の名前に戻し、実行時は
+  `Interpreter::placed_value` でそのモジュールの大域から引く。呼び出し（`l.isit[Dog](..)`・`is l.Box[Dog]`）は書いた綴りのままで、
+  実行時に同じ規則で名前を作って具体化を引き、覚える（`placed_instance`）。
+- エラーの文では頭の `__main__.` などを外す（`shown_type`）。
+- 名前だけでは決められない型（関数の中の `enum`・外部言語のクラス）を、同じ名前の型を持つモジュールへ渡すと `TemplateError`。以前は黙ってモジュールの型を指した。
+- 単独のビルドは、型引数になる型を読ませる `import` 文を 1 つ足して検査する（`standalone.rs` の `types_of_program`）。VM に残す分岐と、そのための記録
+  （`ambiguous`）は消した。
+
+### 一緒に直ったもの
+- `new_type` のクラスが定義したモジュールを持たず、`nt.Meter` の値が入口の `Meter` としても通った（`o is Meter` が `True`）。
+- 非同期タスクの中で、import したテンプレートの具体化が見つからなかった（`'Box[Cat]' is not instantiated`）。テンプレートの値がタスクへ別々に写されるため。
+- 型引数の置き換えが `.` の後の名前にも当たり、Python の入れ子のクラスの型が `m.Tree.m.Node` になっていた（正しくは `m.Tree.Node`）。
+
+### 踏んだ誤り
+- 名前でモジュールの大域を引くとき最初の 1 つだけを見ると、`import m` と `import[ar] m`（同じ名前の 2 つのモジュール）を取り違えた。テンプレートを持つ方を選ぶ。
+
+### 残したもの
+- 見つけた別の不具合は open_bugs.md #153〜#156。どれも直す前から同じに失敗する。
+
+### 確かめ
+- `gates_every_time` OK（1,215 件。`gate/modules/` に正常系 1 件・禁止の形 2 件を足した）。`standalone_gate.ps1 -Goal 2`: 638 / 639（`recursion_limit`・D-6）、
+  Python 143 / 143、VM を使ったもの・起動時にソースを処理したもの 0 / 782 件（`gate/ffi/` とそれ以外に分けて走らせた合計）。
+- 6-4 の exe との比較: 出力は足した 3 件のほか全部同じ。バイトコードの違いは足したテストのほか 2 件で、型引数の名前が `__main__.Cat` になった
+  `template_users.ar` と、入れ子のクラスの名前が直った `py_nested_class.ar`。生成 IR は 318 モジュール全部が同じ。
+- `type_obligations` の退行なし、REPL の golden 同一、`compare_wasm_frontend` 1,513 件で一致。
+- `cargo test --lib` 1,782 / 1,783（DxLib のヘッダの 1 件）。

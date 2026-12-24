@@ -158,6 +158,8 @@ pub(crate) struct FieldInfo {
 pub(crate) struct ClassInfo {
     /// 修飾名
     pub(crate) name: Rc<str>,
+    /// 宣言の名前（モジュールの名前を付けない。具体化なら `Box[__main__.Tag]`）
+    pub(crate) written: Rc<str>,
     pub(crate) values: Values,
     /// 自身のものと、trait から継いだもの
     pub(crate) fields: Fields,
@@ -368,7 +370,12 @@ impl Tables {
                         scope.names.insert(alias.as_ref().unwrap_or(orig).clone(), format!("{}.{orig}", path.join(".")));
                     }
                 }
-                Stmt::FnDef { name, .. } | Stmt::ClassDef { name, .. } | Stmt::TraitDef { name, .. } | Stmt::ProtocolDef { name, .. } => {
+                Stmt::FnDef { name, .. }
+                | Stmt::ClassDef { name, .. }
+                | Stmt::TraitDef { name, .. }
+                | Stmt::ProtocolDef { name, .. }
+                | Stmt::EnumDef { name, .. }
+                | Stmt::NewTypeDef { name, .. } => {
                     scope.names.insert(name.clone(), qualify(module, name));
                 }
                 Stmt::TagDef { name, by, .. } => {
@@ -388,11 +395,11 @@ impl Tables {
             match st {
                 Stmt::FnDef { name, .. } => {
                     let info = Rc::new(self.fn_info(st, &module, None));
-                    self.fns.entry(qualify(&module, name)).or_default().push(info);
+                    self.fns.entry(self.names.declared_name(&module, name)).or_default().push(info);
                 }
                 Stmt::ClassDef { name, body, .. } => {
                     let info = Rc::new(self.class_info(st, name, body, &module));
-                    self.classes.insert(qualify(&module, name), info);
+                    self.classes.insert(info.name.to_string(), info);
                 }
                 Stmt::TraitDef { .. } => self.add_trait(st, &module),
                 Stmt::ProtocolDef { .. } => self.add_iface(st, &module),
@@ -572,6 +579,11 @@ impl Tables {
         self.names.name_for(module, q)
     }
 
+    /// [`NameTable::declared_name`]。
+    pub(crate) fn declared_name(&self, module: &str, name: &str) -> String {
+        self.names.declared_name(module, name)
+    }
+
     /// [`NameTable::resolve_in`]。
     pub(crate) fn resolve_in(&self, module: &str, written: &str) -> String {
         self.names.resolve_in(module, written)
@@ -587,14 +599,10 @@ impl Tables {
         self.instance(&self.fns, module, written)
     }
 
-    /// 具体化（`last[Tag]`）は、テンプレートのあるモジュールに、書いたままの型引数の名前で置かれる（`meta_expand` の `monomorph`）。
     /// テンプレートの定義の中の `last[T]` は具体化されないので、テンプレートそのもの（照らすことは同じ）。
     fn instance<'t, T>(&self, all: &'t HashMap<String, T>, module: &str, written: &str) -> Option<&'t T> {
-        all.get(&self.resolve_in(module, written)).or_else(|| {
-            let (base, args) = written.split_at(written.find('[')?);
-            let base = self.resolve_in(module, base);
-            all.get(&format!("{base}{args}")).or_else(|| all.get(&*base))
-        })
+        let q = self.resolve_in(module, written);
+        all.get(&q).or_else(|| all.get(&q[..q.find('[')?]))
     }
 
     // ── 値テンプレートを実行時に求める式 ────────────────────────────────────────
@@ -698,13 +706,12 @@ impl Tables {
         }
     }
 
-    /// 関数の定義（[`Stmt::FnDef`]）のシグネチャ。
-    pub(crate) fn fn_info(&self, def: &Stmt, module: &Rc<str>, class: Option<&str>) -> FnInfo {
+    /// 関数の定義（[`Stmt::FnDef`]）のシグネチャ。`class`: メソッドなら、クラスの修飾名と、宣言の名前（[`ClassInfo::written`]）。
+    pub(crate) fn fn_info(&self, def: &Stmt, module: &Rc<str>, class: Option<(&str, &str)>) -> FnInfo {
         let Stmt::FnDef { name, params, return_type, is_static, is_class_method, body, dep, src, template_params, decorators, .. } = def else {
             unreachable!("fn_info is called with a function definition");
         };
-        // `m.Box[a.Tag]` → `Box[a.Tag]`
-        let short = class.map(|c| &c[c[..c.find('[').unwrap_or(c.len())].rfind('.').map_or(0, |i| i + 1)..]);
+        let (class, short) = class.unzip();
         // 文面では、具体化もテンプレートの名前で出す（定義と具体化で同じエラーを 1 つにまとめるため）
         let shown = match short {
             Some(c) => format!("{}.{name}", crate::template_subst::display_name(c)),
@@ -785,7 +792,7 @@ impl Tables {
 
     fn class_info(&mut self, def: &Stmt, name: &str, body: &[Stmt], module: &Rc<str>) -> ClassInfo {
         let Stmt::ClassDef { dep, decorators, template_params, bases, base_args, .. } = def else { unreachable!("class_info is called with a class definition") };
-        let qualified = qualify(module, name);
+        let qualified = self.names.declared_name(module, name);
         let name_of_class = name;
         let type_params: Vec<String> = template_params.iter().map(|p| p.name.clone()).collect();
         let values = self.values_of(dep, module, Some(name), &type_params);
@@ -806,7 +813,7 @@ impl Tables {
                     fields.insert(name.clone(), FieldInfo { kind: kind.clone(), ann: type_ann.clone(), ty });
                 }
                 Stmt::FnDef { name, body, .. } => {
-                    let mut info = self.fn_info(st, module, Some(&qualified));
+                    let mut info = self.fn_info(st, module, Some((&qualified, name_of_class)));
                     if name == "__init__" {
                         // クラスの値テンプレートは、ここの仮引数の型から決める
                         for p in &mut info.params {
@@ -825,6 +832,7 @@ impl Tables {
         }
         let (name, decorated) = (Rc::from(qualified.as_str()), !decorators.is_empty());
         let bases = bases.iter().map(|b| Rc::from(qualify(module, b))).collect();
-        ClassInfo { name, values, fields, methods, module: Rc::clone(module), decorated, iface: None, bases, derived }
+        let written = Rc::from(name_of_class);
+        ClassInfo { name, written, values, fields, methods, module: Rc::clone(module), decorated, iface: None, bases, derived }
     }
 }

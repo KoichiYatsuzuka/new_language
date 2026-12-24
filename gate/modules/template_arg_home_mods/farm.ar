@@ -1,0 +1,15 @@
+# template_arg_home.ar が使うモジュール: 入口・`shop` と同じ名前の `Dog` と、ここだけの `Cow`。自分の `Dog` を `shop` のテンプレートへ渡す
+from . import shop
+
+class Dog:
+    let n: int
+    let who: str
+
+class Cow:
+    let n: int
+
+fn is_mine(let o: Any) -> bool:
+    return shop.isit[Dog](o)
+
+fn make(let n: int) -> shop.Box[Dog]:
+    return shop.Box[Dog](Dog(n, "farm"))

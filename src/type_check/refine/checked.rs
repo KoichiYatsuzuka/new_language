@@ -66,7 +66,7 @@ impl Reader {
         };
         let mut tables = Tables::collect(scene.before);
         let class = scene.owner.and_then(|c| tables.add_owner(c));
-        let f = tables.fn_info(def, &Rc::from(""), class.as_ref().map(|c| &*c.name));
+        let f = tables.fn_info(def, &Rc::from(""), class.as_ref().map(|c| (&*c.name, &*c.written)));
         let words = |t: &str| -> Vec<String> { strip_values(t).split(|c: char| !(c.is_alphanumeric() || c == '_')).map(str::to_string).collect() };
         let later = |w: &String| scene.tags.contains(w) && tables.tag_in("", w).is_none();
         if let Some(t) = params.iter().filter_map(|p| p.type_ann.as_deref()).flat_map(words).find(later) {

@@ -197,10 +197,6 @@ pub struct AstAnnotations {
     /// （[`crate::ast::Expr::result_inner`]）の代わりにここを見る。依存型を使うプログラムのときだけ `Some`。
     #[cfg_attr(feature = "native", serde(skip))]
     result_reads: Option<HashMap<u32, bool>>,
-    /// 型引数の名前がどのクラスを指すか決まらない具体化（`meta_expand::shared_instances`・full_compile_plan.md 6-1）。本体の型を信じて
-    /// 機械語にすると、別のクラスの並びで読みうるので、生成コードは作らない。
-    #[cfg_attr(feature = "native", serde(with = "crate::image_codec::sorted"))]
-    ambiguous_instances: std::collections::HashSet<String>,
 }
 
 /// `binop_kind` が付かなかった二項演算の理由別件数（診断用）。
@@ -234,16 +230,6 @@ impl AstAnnotations {
         self.result_reads.as_ref()?.get(&node_id).copied()
     }
 
-    /// 型引数の名前がどのクラスを指すか決まらない具体化の名前を入れる。
-    pub fn set_ambiguous_instances(&mut self, names: std::collections::HashSet<String>) {
-        self.ambiguous_instances = names;
-    }
-
-    /// `name`（最上位のクラス・関数）が、型引数の指すクラスの決まらない具体化か。
-    pub fn is_ambiguous_instance(&self, name: &str) -> bool {
-        self.ambiguous_instances.contains(name)
-    }
-
     /// 型を型インターン表へ登録して `TypeId` を返す（重複は既存 index を再利用）。
     pub fn intern(&mut self, ty: InferredType) -> TypeId {
         if let Some(i) = self.intern.iter().position(|t| *t == ty) {
@@ -252,6 +238,13 @@ impl AstAnnotations {
         let id = self.intern.len() as u32;
         self.intern.push(ty);
         TypeId(id)
+    }
+
+    /// 記録した全部の型を `f` で書き直す。
+    pub fn map_types(&mut self, f: impl Fn(&InferredType) -> InferredType) {
+        for t in &mut self.intern {
+            *t = f(t);
+        }
     }
 
     /// `TypeId` から `InferredType` を引く。

@@ -48,7 +48,8 @@ impl Interpreter {
             }
             _ => {
                 if let Value::Instance(inst) = val {
-                    inst.borrow().class().name == type_name
+                    let inst = inst.borrow();
+                    inst.class().name == type_name || crate::interpreter::ops::typecheck::class_has_placed_name(&inst.class(), type_name)
                 } else {
                     false
                 }

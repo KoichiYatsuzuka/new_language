@@ -294,6 +294,12 @@ Built-in classes get one class descriptor per name for the whole process (`value
   `module_name` as the template (`TemplateClassValue::module_name`).
   ⚠ It does not compare the template's address: in async workers the namespace value and the globals are copied
   separately.
+- **Type arguments of imported templates** (open_bugs.md #145): an instance placed in module `l` spells the caller's types with their home
+  (`isit[__main__.Dog]`, `Box[__module__.m.Cow]`, `__builtins__.KeyError`; `module_path::split_placed`). `value_is_type` sends such a name to
+  `value_is_placed_type`, which reads the binding from that module's globals (`placed_values`; two modules can share a name:
+  `import m` and `import[ar] m`). A call `l.isit[Dog](..)` keeps the written spelling: the instance caches are keyed by (template address, the
+  caller's globals, written arguments), and a miss goes through `placed_instance`, which spells the arguments as the expander did
+  (`placed_type_args`) and remembers the answer. Show such names to users only through `module_path::shown_type`.
 
 Bound methods (python_builtins_plan.md 1-8 / 1-10): reading `obj.method` returns `FnValue::bind(receiver, target)` — a body-less `FnValue` whose `bound` field holds the receiver and a `BoundTarget` (`Methods` overloads / `Gen` generator method / `Builtin(name)` for methods of built-in values listed in `type_check::names::BUILTIN_VALUE_METHODS`). `exec_fn_evaled` redirects it to `call_bound_method` (same dispatch as `obj.method(..)`, including the immutable-receiver check; access control was checked at the read). Equality / hash use `FnValue::same_binding` / `identity_ptr`.
 

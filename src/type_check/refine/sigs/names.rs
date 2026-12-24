@@ -1,6 +1,10 @@
 // type_check/refine/sigs/names.rs — モジュールごとの、最上位の名前の引き方（書いた名前 → 修飾名）。
 
 use std::collections::HashMap;
+use std::convert::Infallible;
+
+use crate::module_path::{map_type_words, split_placed, TypeHome};
+use crate::type_check::registry::ENTRY_AS_MODULE;
 
 /// 1 つのモジュールの、最上位の名前の引き方。
 ///
@@ -22,24 +26,48 @@ pub(crate) fn qualify(module: &str, name: &str) -> String {
     if module.is_empty() { name.to_string() } else { format!("{module}.{name}") }
 }
 
+/// `Mat[m.Tag]` を、`Mat` と `[m.Tag]` に分ける（型引数が無ければ後ろは空）。
+fn split_args(name: &str) -> (&str, &str) {
+    name.split_at(name.find('[').unwrap_or(name.len()))
+}
+
 impl NameTable {
     /// モジュール `module` の中で `written`（`Mat`・`m.Mat`・`Mat[m.Tag]`）と書いた名前の修飾名。
+    ///
+    /// 具体化は、型レジストリが登録する名前になる: 型引数は、宣言した名前だけを修飾名にする（`m.Mat[m.Tag]`・`m.Mat[int]`）。
     pub(super) fn resolve_in(&self, module: &str, written: &str) -> String {
-        let mut out = String::with_capacity(written.len());
-        let mut rest = written;
-        while !rest.is_empty() {
-            let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).unwrap_or(rest.len());
-            if end > 0 {
-                out.push_str(&self.resolve_word(module, &rest[..end]));
-            }
-            let next = rest[end..].chars().next().map_or(0, char::len_utf8);
-            out.push_str(&rest[end..end + next]);
-            rest = &rest[end + next..];
-        }
-        out
+        let (base, args) = split_args(written);
+        let base = map_type_words(base, |w| Ok::<_, Infallible>(Some(self.resolve_word(module, w)))).expect("infallible");
+        base + &self.resolve_args(module, args)
+    }
+
+    /// モジュール `module` が最上位で宣言した `name` の修飾名。具体化（`Mat[__main__.Tag]`）の型引数は [`Self::resolve_in`] と同じ綴りにする。
+    pub(super) fn declared_name(&self, module: &str, name: &str) -> String {
+        let (base, args) = split_args(name);
+        qualify(module, base) + &self.resolve_args(module, args)
+    }
+
+    fn resolve_args(&self, module: &str, args: &str) -> String {
+        let known = |w: &str| split_placed(w).is_some() || self.declares(module, w);
+        map_type_words(args, |w| Ok::<_, Infallible>(known(w).then(|| self.resolve_word(module, w)))).expect("infallible")
+    }
+
+    /// `word`（`Tag`・`m.Tag`）の頭が、モジュール `module` の宣言した名前か、取り込んだ名前か。
+    fn declares(&self, module: &str, word: &str) -> bool {
+        let head = word.split('.').next().unwrap_or(word);
+        self.0.get(module).is_some_and(|s| s.names.contains_key(head) || s.modules.contains_key(head))
     }
 
     fn resolve_word(&self, module: &str, word: &str) -> String {
+        // 宣言した場所を付けた型引数（`__main__.Tag`）は、どのモジュールの中でも同じものを指す（型レジストリの `unplaced` と同じ）
+        if let Some((home, name)) = split_placed(word) {
+            return match home {
+                TypeHome::Module(m) => qualify(m, name),
+                TypeHome::Main if self.0.contains_key(ENTRY_AS_MODULE) => word.to_string(),
+                TypeHome::Builtin if self.declares("", name) => word.to_string(),
+                TypeHome::Main | TypeHome::Builtin => name.to_string(),
+            };
+        }
         let (mut module, mut word) = (module.to_string(), word.to_string());
         // 再エクスポート（`from core import x` した名前を、さらに取り込む）をたどる
         for _ in 0..16 {
@@ -73,13 +101,9 @@ impl NameTable {
     /// 型 `ann` の中の名前のうち、モジュール `from` と `to` で違うものを指すもの。
     pub(super) fn other_type_names(&self, ann: &str, from: &str, to: &str) -> Option<String> {
         let words = ann.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).filter(|w| !w.is_empty());
-        let declared = |m: &str, w: &str| {
-            let head = w.split('.').next().unwrap_or(w);
-            self.0.get(m).is_some_and(|s| s.names.contains_key(head) || s.modules.contains_key(head))
-        };
         words
             .filter(|_| from != to)
-            .filter(|w| declared(from, w) || declared(to, w))
+            .filter(|w| self.declares(from, w) || self.declares(to, w))
             .find(|w| self.resolve_in(from, w) != self.resolve_in(to, w))
             .map(str::to_string)
     }

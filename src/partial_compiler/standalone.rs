@@ -182,34 +182,25 @@ fn no_errors(errors: &[StaticTypeError]) -> Result<(), String> {
 /// モジュールの `.arc` に足す、プログラムのほかのモジュールが使う具体化（`m.Box[int]`・`meta_expand::shared_instances`・full_compile_plan.md 6-1）。
 struct UsedInstances {
     shared: SharedInstances,
-    /// 型引数になる入口のクラスを束縛する `import` 文（検査だけが読む）。そういう型引数が無ければ `None`
+    /// ほかのモジュールの型を型引数に持つ具体化があるとき、その型を読ませる `import` 文（検査だけが読む）
     users: Option<Stmt>,
 }
 
 /// 展開した入口 `entry` の全部の `import` 文から、モジュールの名前ごとの具体化を集める（`import` 文の本体はそろえる）。
 fn used_instances(entry: &mut [Stmt]) -> HashMap<String, UsedInstances> {
     let shared = shared_instances::share_instances(entry);
-    let mine = shared_instances::declared_types(entry);
     let with_users = |(module, shared): (String, SharedInstances)| {
-        // ⚠ 型引数に書けるのは組み込みの型・モジュール自身の型・入口が宣言した型（ほかのモジュールの型は静的なエラーになる）。モジュール自身も
-        //   同じ名前を宣言している具体化（`ambiguous`）の名前は、入口のものと決められないので束縛しない
-        let names: HashSet<&str> = shared
-            .decls
-            .iter()
-            .filter_map(shared_instances::instance_name)
-            .filter(|n| !shared.ambiguous.contains(*n))
-            .flat_map(shared_instances::type_arg_names)
-            .filter(|n| mine.contains(n))
-            .collect();
-        let users = (!names.is_empty()).then(|| type_import(entry, names.into_iter().map(str::to_string).collect()));
+        // 別のモジュールの型は、宣言した場所を付けた名前（`Box[__main__.Dog]`・`meta_expand/type_homes.rs`）で書いてある
+        let foreign = shared.decls.iter().filter_map(shared_instances::instance_name).any(module_path::has_placed);
+        let users = foreign.then(|| types_of_program(entry));
         (module, UsedInstances { shared, users })
     };
     shared.into_iter().map(with_users).collect()
 }
 
-/// 入口 `entry` の型 `names` を束縛する `from __main__ import ..`。本体は、型の宣言と、それが使う名前の import だけ。
-fn type_import(entry: &[Stmt], mut names: Vec<String>) -> Stmt {
-    names.sort();
+/// 入口 `entry` をモジュール `__main__` として読み込む `import` 文（名前は束縛しない）。本体は、型の宣言と import だけ: 入口の型は
+/// `__main__.Dog`、入口から届くモジュールの型は `m.Cow` で引ける。
+fn types_of_program(entry: &[Stmt]) -> Stmt {
     let is_type = |s: &&Stmt| {
         matches!(
             s,
@@ -223,12 +214,13 @@ fn type_import(entry: &[Stmt], mut names: Vec<String>) -> Stmt {
                 | Stmt::TagDef { .. }
         )
     };
-    Stmt::FromImport {
+    Stmt::Import {
         lang: "ar-auto".to_string(),
         module: vec!["__main__".to_string()],
-        names: names.into_iter().map(|n| (n, None)).collect(),
+        alias: None,
         body: entry.iter().filter(is_type).cloned().collect(),
         source_module: None,
+        bind: None,
         origin: Default::default(),
     }
 }
@@ -700,10 +692,8 @@ fn compile_one(
 /// モジュールの文 `stmts` の末尾に、ほかのモジュールが使う具体化 `used` を足して検査する。走らせるときの本体
 /// （[`shared_instances::share_instances`] がそろえたもの）と同じ並びになる。
 fn check_with_instances(stmts: &mut Vec<Stmt>, used: UsedInstances, counter: &Rc<Cell<u32>>) -> Result<AstAnnotations, String> {
-    let UsedInstances { shared: SharedInstances { decls, mut ambiguous }, users } = used;
+    let UsedInstances { shared: SharedInstances { decls }, users } = used;
     let own: HashSet<String> = stmts.iter().filter_map(shared_instances::instance_name).map(str::to_string).collect();
-    // モジュール自身も書いている具体化の型引数は、モジュールの中の名前
-    ambiguous.retain(|n| !own.contains(n));
     // 式の番号は入口のものなので、このモジュールの番号に振り直す
     stmts.extend(
         decls
@@ -711,10 +701,9 @@ fn check_with_instances(stmts: &mut Vec<Stmt>, used: UsedInstances, counter: &Rc
             .filter(|d| shared_instances::instance_name(d).is_some_and(|n| !own.contains(n)))
             .map(|d| crate::template_subst::subst_stmt_renumbered(d, &HashMap::new(), counter)),
     );
-    let (errors, mut annotations) = TypeChecker::check_module_with_instances(stmts, users.as_ref());
+    let (errors, annotations) = TypeChecker::check_module_with_instances(stmts, users.as_ref());
     no_errors(&errors)?;
     interpreter::resolver::resolve_program(stmts);
-    annotations.set_ambiguous_instances(ambiguous);
     Ok(annotations)
 }
 

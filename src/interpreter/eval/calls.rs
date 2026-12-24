@@ -3,6 +3,7 @@
 
 use crate::interpreter::InstRef;
 use crate::ast::Resolution;
+use crate::module_path::shown_type;
 use {
     std::rc::Rc, std::sync::Arc,
     crate::ast::{CallArg, Expr},
@@ -590,7 +591,7 @@ impl Interpreter {
 
         // --- new_type へのダウンキャスト: TypeName(obj) と等価 ---
         // obj 自身が new_type インスタンスの場合は内部値を渡してネストを防ぐ
-        if let Some(target_val) = self.get_val(type_name) {
+        if let Some(target_val) = self.placed_value(type_name).or_else(|| self.get_val(type_name)) {
             if let Value::Class(ref cls) = target_val {
                 if cls.new_type_base.is_some() {
                     let cls_rc = cls.clone();
@@ -659,6 +660,7 @@ impl Interpreter {
         match &obj {
             Value::Instance(inst_rc) => {
                 let class = inst_rc.borrow().class().clone();
+                let type_name = self.cast_target(&class, type_name);
 
                 // new_type インスタンスをそのベース型にキャスト: .value を返す
                 if let Some(ref base) = class.new_type_base {
@@ -677,7 +679,7 @@ impl Interpreter {
                     .ok_or_else(|| {
                         format!(
                         "TypeError: '{}' is not castable to '{}' (no __cast__[{}] method defined)",
-                        class.name, type_name, type_name
+                        class.name, shown_type(type_name), shown_type(type_name)
                     )
                     })?;
                 if overloads.len() == 1 {
@@ -690,7 +692,7 @@ impl Interpreter {
                 "TypeError: cast operator '=>' requires an instance or new_type target, \
                  got '{}' cast to '{}'",
                 self.type_name(other),
-                type_name
+                shown_type(type_name)
             )),
         }
     }

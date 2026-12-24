@@ -91,11 +91,6 @@ impl<'s> ModuleInit<'s> {
         self.parts().map(|(_, p)| &*p.body)
     }
 
-    /// 部分ごとの、それを持つ文の名前（[`Self::bodies`] と同じ順）。
-    pub(super) fn owners(&self) -> impl Iterator<Item = &str> {
-        self.parts().map(|(s, _)| s.label.as_str())
-    }
-
     /// 式を写した部分の、(写す前の式, 本体)。
     pub(super) fn copies(&self) -> impl Iterator<Item = (&'s Expr, &[Stmt])> {
         self.parts().filter_map(|(_, p)| Some((p.original?, &*p.body)))

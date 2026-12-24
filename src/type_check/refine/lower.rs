@@ -349,7 +349,7 @@ impl Lower<'_> {
         let enters = method.is_some_and(named);
         let info = (enters || self.has_dep(s)).then(|| {
             // 表の中のシグネチャと同じものを作る（オーバーロードの何番目かを数えずに済む）
-            let mut f = self.tables.fn_info(s, &self.module, method.map(|c| &*c.name));
+            let mut f = self.tables.fn_info(s, &self.module, method.map(|c| (&*c.name, &*c.written)));
             f.nested = self.depth > 0;
             Rc::new(f)
         });
@@ -515,7 +515,7 @@ impl Lower<'_> {
         self.changed |= written.is_some();
         base_args.iter_mut().flatten().for_each(|t| self.ty_without_values(t, "a base class"));
         decorators.iter_mut().for_each(|d| self.expr(d));
-        let info = self.tables.classes.get(&qualify(&self.module, name)).cloned();
+        let info = self.tables.classes.get(&self.tables.declared_name(&self.module, name)).cloned();
         let outer = std::mem::replace(&mut self.class, info.clone());
         let mut entries = Vec::new();
         for m in body.iter_mut() {

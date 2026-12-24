@@ -1,0 +1,14 @@
+# template_arg_home_error.ar — import したテンプレートの型引数の型の違い（open_bugs.md #145）
+#
+# 入口の `Dog` と `shop` の `Dog` は別の型。対になる正常系: template_arg_home.ar
+import template_arg_home_mods.shop as shop
+
+class Dog:
+    let n: int
+
+let b = shop.Box[Dog](Dog(1))
+let x: shop.Dog = b.get()   # expect: static VarTypeMismatch
+let y: shop.Box[shop.Dog] = b   # expect: static VarTypeMismatch
+let w: list[shop.Dog] = shop.wrap[Dog](Dog(1))   # expect: static VarTypeMismatch
+let q = shop.Box[Dog](shop.Dog(1, 2))   # expect: static CallArgTypeMismatch
+let r = shop.Box[shop.Dog](Dog(1))   # expect: static CallArgTypeMismatch

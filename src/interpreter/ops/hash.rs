@@ -601,14 +601,14 @@ impl Interpreter {
         if !Self::value_matches_type(key, &d.key_type) {
             return Err(format!(
                 "TypeError: dict key type mismatch: expected '{}', got '{}'",
-                d.key_type,
+                crate::module_path::shown_type(&d.key_type),
                 self.type_name(key)
             ));
         }
         if !Self::value_matches_type(value, &d.item_type) {
             return Err(format!(
                 "TypeError: dict item type mismatch: expected '{}', got '{}'",
-                d.item_type,
+                crate::module_path::shown_type(&d.item_type),
                 self.type_name(value)
             ));
         }

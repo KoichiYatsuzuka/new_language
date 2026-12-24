@@ -630,9 +630,9 @@ pub struct Interpreter {
     /// かつ **安定した `Rc<FnValue>` アドレスにより `vm_chunks` の Chunk が再利用**される
     /// （従来は呼び出しごとに一時 fn_val を作って捨てるため毎回再コンパイルしていた, §2.2）。
     /// テンプレートは寿命が長い（グローバル束縛）ので実体化数は有限＝メモリは有界。
-    pub(self) template_fn_cache: HashMap<(usize, Vec<String>), Rc<FnValue>>,
+    pub(self) template_fn_cache: HashMap<templates::InstanceKey, Rc<FnValue>>,
     /// テンプレートジェネレータ関数の実体化メモ（タスク #7）。`template_fn_cache` と同様。
-    pub(self) template_gen_cache: HashMap<(usize, Vec<String>), Rc<GeneratorFnValue>>,
+    pub(self) template_gen_cache: HashMap<templates::InstanceKey, Rc<GeneratorFnValue>>,
     /// テンプレート**クラス**の具体化の登録（Phase T・D3）。キーは他の 2 本と同形の
     /// `(テンプレートの Rc アドレス, 型引数)`。
     ///
@@ -640,7 +640,7 @@ pub struct Interpreter {
     ///   D36・タスク 2-16）。同じ `Box[int]` はいつも同じクラスなので、`Value::Class` の等値
     ///   （class_id 比較）も属性アクセスの IC も成り立つ（以前の実行時の具体化〔削除済み〕は、
     ///   これが無いと実体化のたびに新しい class_id を発行していた）。
-    pub(self) template_class_cache: HashMap<(usize, Vec<String>), Rc<ClassValue>>,
+    pub(self) template_class_cache: HashMap<templates::InstanceKey, Rc<ClassValue>>,
     /// VM の値スタックバッファ（per-call 確保を避けるため使い回す）。
     /// 実行中は `std::mem::take` で借り出し、復帰時に容量ごと戻す（Phase V）。
     pub(crate) vm_stack: Vec<Value>,

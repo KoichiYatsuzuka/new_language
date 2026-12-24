@@ -656,6 +656,12 @@ When a module is imported, `collect_module_types` does a shallow scan of the mod
 - `FnDef` → `Function { params: Some([...]), return_type }` built from the function's annotations
 - `Let`, `Mut`, `Const`, `Static`, tuple targets → `Unresolved`
 
+**Placed names** (open_bugs.md #145): an instance of an imported template is placed at the end of the template's module, and its type
+arguments are spelled so that they mean the same type there (`meta_expand/type_homes.rs`, `module_path::placed_name`):
+`__main__.Dog` (the entry's class), `__module__.m.Cow` (module `m`'s), `__builtins__.KeyError` (a built-in name the module
+redeclares); the template module's own class stays bare. `TypeRegistry::unplaced` turns such a name back into the registry's key,
+and `module_path::shown_type` strips the heads in messages.
+
 The resulting `HashMap<String, InferredType>` is stored as `InferredType::Namespace(map)` under the module's binding name. Member access on a `Namespace` returns the recorded type directly.
 
 ---

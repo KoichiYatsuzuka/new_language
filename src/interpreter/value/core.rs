@@ -392,7 +392,11 @@ impl ThreadCopy for GeneratorFnValue {
 
 impl ThreadCopy for TemplateFnValue {
     fn thread_copy(&self) -> Self {
-        TemplateFnValue { name: self.name.clone(), template_params: self.template_params.clone() }
+        TemplateFnValue {
+            name: self.name.clone(),
+            template_params: self.template_params.clone(),
+            module_name: self.module_name.as_deref().map(Rc::from),
+        }
     }
 }
 
@@ -408,7 +412,11 @@ impl ThreadCopy for TemplateClassValue {
 
 impl ThreadCopy for TemplateGenFnValue {
     fn thread_copy(&self) -> Self {
-        TemplateGenFnValue { name: self.name.clone(), template_params: self.template_params.clone() }
+        TemplateGenFnValue {
+            name: self.name.clone(),
+            template_params: self.template_params.clone(),
+            module_name: self.module_name.as_deref().map(Rc::from),
+        }
     }
 }
 

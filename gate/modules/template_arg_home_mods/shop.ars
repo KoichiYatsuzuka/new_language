@@ -1,0 +1,71 @@
+class Dog:
+    let n: int
+    let extra: int
+    fn __init__(mut self, n: int, extra: int) -> None:
+        ...
+
+
+new_type Meter: float
+
+enum Color:
+    RED = 1
+
+
+class KeyError:
+    let n: int
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+class Box[T]:
+    mut v: T
+    fn get(self) -> T:
+        ...
+    fn has(self, o: Any) -> bool:
+        ...
+    fn __init__(mut self, mut v: T) -> None:
+        ...
+
+
+fn isit[T](o: Any) -> bool:
+    ...
+
+fn must[T](o: Any) -> T:
+    ...
+
+fn wrap[T](o: T) -> list[T]:
+    ...
+
+fn conv[T](o: Any) -> T:
+    ...
+
+gen each[T](xs: list[T]) -> T:
+    ...
+
+fn area_of[T: Shape](s: T) -> int:
+    ...
+
+trait Shape:
+    fn area(self) -> int:
+        ...
+
+
+class Tile(Shape):
+    let w: int
+    fn area(self) -> int:
+        ...
+    fn __init__(mut self, w: int) -> None:
+        ...
+
+
+fn isit[Dog](o: Any) -> bool:
+    ...
+
+fn isit[KeyError](o: Any) -> bool:
+    ...
+
+fn isit[Meter](o: Any) -> bool:
+    ...
+
+fn own() -> list[bool]:
+    ...

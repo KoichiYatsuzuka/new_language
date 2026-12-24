@@ -296,11 +296,17 @@ impl TypeChecker {
     ///   （`expr_anchor`・diagnostic_position_plan.md の 2-1）。錨を持たない式は外側の錨をそのまま使う。
     #[must_use]
     pub(super) fn infer(&mut self, expr: &Expr) -> InferredType {
-        let Some(anchor) = expr.anchor_span() else { return self.infer_inner(expr) };
-        let outer = self.expr_anchor.replace(anchor.clone());
-        let ty = self.infer_inner(expr);
-        self.expr_anchor = outer;
-        ty
+        let ty = match expr.anchor_span() {
+            None => self.infer_inner(expr),
+            Some(anchor) => {
+                let outer = self.expr_anchor.replace(anchor.clone());
+                let ty = self.infer_inner(expr);
+                self.expr_anchor = outer;
+                ty
+            }
+        };
+        // モジュールのテンプレートの結果の型（`l.wrap[Dog](d)` の `list[__main__.Dog]`）を、このファイルの名前に戻す（open_bugs.md #145）
+        if self.registry.settles_placed() { self.canon_type(&ty) } else { ty }
     }
 
     /// [`Self::infer`] の本体（錨の張り替えを除いたもの）。

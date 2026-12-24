@@ -201,6 +201,22 @@ impl TypeRegistryBuilder {
         }
     }
 
+    /// 検査するファイルの最上位の型の名前を控える（`TypeRegistry::main_type_names`）。[`Self::collect`] より先に呼ぶ。
+    pub(in crate::type_check) fn note_main_types(&mut self, stmts: &[Stmt]) {
+        self.reg.main_type_names = crate::decl_names::declared_types(stmts).into_iter().map(str::to_string).collect();
+    }
+
+    /// 具体化の名前の型引数を、レジストリの名前にする（`l.Box[__main__.Dog]` → `l.Box[Dog]`）。引く側（`TypeRegistry::resolve`）と同じ綴り。
+    fn unplace_instance(&mut self, name: &mut String) {
+        if crate::module_path::has_placed(name) {
+            self.reg.placed_types = true;
+            let shown = crate::module_path::map_type_words(name, |w| {
+                Ok::<_, std::convert::Infallible>(self.reg.unplaced(w).map(std::borrow::Cow::into_owned))
+            });
+            *name = shown.expect("infallible");
+        }
+    }
+
     /// 収集を終えてレジストリを凍結する。
     pub(in crate::type_check) fn build(mut self) -> TypeRegistry {
         self.reg.link_py_class_homes();
@@ -252,6 +268,20 @@ impl TypeRegistryBuilder {
 
     /// 文のスライスを先行スキャンして関数・クラス・trait のシグネチャ情報を収集する。
     pub(in crate::type_check) fn collect(&mut self, stmts: &[Stmt]) {
+        // 別のモジュールの型を型引数に持つ具体化（`Box[__main__.Dog]`）は、引く側と同じ名前で登録する
+        if stmts.iter().any(|s| instance_decl_name(s).is_some_and(crate::module_path::has_placed)) {
+            let mut stmts = stmts.to_vec();
+            for st in &mut stmts {
+                if let Stmt::ClassDef { name, .. } | Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } = st {
+                    self.unplace_instance(name);
+                }
+            }
+            return self.collect_named(&stmts);
+        }
+        self.collect_named(stmts)
+    }
+
+    fn collect_named(&mut self, stmts: &[Stmt]) {
         for stmt in stmts {
             // ⚠⚠ 単相化で作ったクラス（`Box[int]`）は**普通のクラスとして**登録し、
             //   テンプレートの具体化の型（`GenericInstance`）からそれを引けるようにする

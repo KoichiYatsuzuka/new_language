@@ -1,0 +1,55 @@
+# template_arg_home.ar が使うモジュール: テンプレートと、入口・`farm` と同じ名前の型を宣言する
+class Dog:
+    let n: int
+    let extra: int
+
+new_type Meter: float
+
+enum Color:
+    RED = 1
+
+class KeyError:
+    let n: int
+
+class Box[T]:
+    mut v: T
+
+    fn get(let self) -> T:
+        return self.v
+
+    fn has(let self, let o: Any) -> bool:
+        return o is T
+
+fn isit[T](let o: Any) -> bool:
+    return o is T
+
+fn must[T](let o: Any) -> T:
+    return o mustbe T
+
+fn wrap[T](let o: T) -> list[T]:
+    let r: list[T] = [o]
+    return r
+
+fn conv[T](let o: Any) -> T:
+    return o => T
+
+gen each[T](let xs: list[T]) -> T:
+    for x in xs:
+        yield x
+
+fn area_of[T: Shape](let s: T) -> int:
+    return s.area()
+
+trait Shape:
+    fn area(let self) -> int:
+        ...
+
+class Tile(Shape):
+    let w: int
+
+    fn area(let self) -> int:
+        return self.w
+
+# モジュール自身の具体化は、モジュールの `Dog` を指す
+fn own() -> list[bool]:
+    return [isit[Dog](Dog(1, 2)), isit[KeyError](KeyError(1)), isit[Meter](Meter(1.0))]

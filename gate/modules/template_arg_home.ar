@@ -1,0 +1,89 @@
+# template_arg_home.ar — import したテンプレートの型引数は、書いた所で見える型を指す（open_bugs.md #145・#146）
+#
+# 入口・`shop`（テンプレートのモジュール）・`farm` が、同じ名前の `Dog` を別々に宣言する。`shop.isit[Dog]` を入口で書けば入口の `Dog`、`farm` で
+# 書けば `farm` の `Dog`。以前は `shop` の中で名前を引き直したので `shop` の `Dog` を指し、`shop` に無い `farm.Cow` は静的なエラーだった。
+# 対になる禁止の形: template_arg_home_error.ar
+from ..lib.check import check_eq
+
+import template_arg_home_mods.shop as shop
+import template_arg_home_mods.farm as farm
+from template_arg_home_mods.shop import Box, isit
+from template_arg_home_mods.farm import Cow, Dog as FarmDog
+
+class Dog:
+    let n: int
+
+    fn __eq__(let self, let o: Dog) -> bool:
+        return self.n == o.n
+
+new_type Meter: int
+
+enum Color:
+    RED = 1
+    BLUE = 2
+
+class Conv:
+    let k: int
+
+    fn __cast__[Dog](let self) -> Dog:
+        return Dog(self.k)
+
+let three: list[Any] = [Dog(1), shop.Dog(1, 2), farm.Dog(1, "a")]
+
+check_eq(shop.own(), [True, True, True], "the module's own instances")
+
+# `is T` と `mustbe T`
+check_eq([shop.isit[Dog](o) for o in three], [True, False, False], "Dog of the entry")
+check_eq([shop.isit[shop.Dog](o) for o in three], [False, True, False], "Dog of the template's module")
+check_eq([isit[farm.Dog](o) for o in three], [False, False, True], "Dog of another module")
+check_eq([isit[FarmDog](o) for o in three], [False, False, True], "the same class through `from .. import .. as`")
+check_eq([farm.is_mine(o) for o in three], [False, False, True], "a template used inside another module")
+check_eq([isit[Cow](Cow(1)), shop.isit[farm.Cow](Cow(1)), isit[Cow](three[0])], [True, True, False], "a class only another module has")
+check_eq(shop.must[Dog](three[0]).n, 1, "mustbe the entry's Dog")
+fn wrong_dog() -> str:
+    try:
+        let d = shop.must[Dog](three[1])
+        return "passed " + str(d.n)
+    except TypeError as e:
+        return str(e)
+check_eq("expected `Dog`, got `Dog` (another class of the same name" in wrong_dog(), True, "the message shows the name as written")
+
+# クラスの具体化
+mut b = shop.Box[Dog](Dog(4))
+b.v = Dog(9)
+check_eq([b.get().n, b.has(three[0]), b.has(three[1])], [9, True, False], "Box[Dog]")
+let any_box: Any = b
+check_eq([any_box is Box[Dog], any_box is shop.Box[Dog], any_box is Box[shop.Dog], any_box is Box[FarmDog], any_box is Box],
+    [True, True, False, False, True], "is Box[..]")
+check_eq((any_box mustbe Box[Dog]).get().n, 9, "mustbe Box[..]")
+let fb = farm.make(5)
+check_eq([fb.get().n, fb.has(three[0]), fb.has(three[2])], [5, False, True], "Box of another module's Dog")
+let any_fb: Any = fb
+check_eq([any_fb is Box[farm.Dog], any_fb is Box[Dog]], [True, False], "is Box[..] of another module's Dog")
+check_eq(shop.Box[Box[Dog]](b).get().get().n, 9, "a nested instance")
+
+# 関数・ジェネレータ・コンテナ・キャスト
+check_eq([shop.wrap[Dog](Dog(2))[0].n, shop.wrap[farm.Cow](Cow(3))[0].n], [2, 3], "list[T]")
+check_eq([x.n for x in shop.each[Dog]([Dog(1), Dog(2)])], [1, 2], "a generator function")
+check_eq([shop.conv[Dog](Conv(7)).n, shop.conv[int](Meter(8))], [7, 8], "a cast to T")
+check_eq(shop.area_of[shop.Tile](shop.Tile(6)), 6, "a constraint")
+
+# enum・new_type・組み込みの例外
+check_eq([isit[Color](Color.BLUE), isit[Color](shop.Color.RED), isit[shop.Color](shop.Color.RED)], [True, False, True], "an enum")
+check_eq([isit[Meter](Meter(1)), isit[Meter](shop.Meter(1.0)), isit[shop.Meter](shop.Meter(1.0))], [True, False, True], "a new_type")
+let any_m: Any = shop.Meter(1.0)
+check_eq([any_m is shop.Meter, any_m is Meter], [True, False], "a new_type of the same name")
+check_eq([isit[KeyError](KeyError("k")), isit[KeyError](shop.KeyError(1)), isit[shop.KeyError](shop.KeyError(1))], [True, False, True],
+    "a built-in exception whose name the module declares")
+
+# 非同期タスク（テンプレートの値が写される）
+fn in_task() -> list[Any]:
+    mut mng = AsyncManager(1)
+    mng <- async->int:
+        let t = shop.Box[Dog](Dog(3))
+        if t.has(Dog(1)) and not isit[Dog](shop.Dog(1, 2)):
+            block_return t.get().n
+        block_return -1
+    mng.wait_for_finish()
+    return [mng.results, mng.error_list]
+check_eq(in_task(), [[3], [None]], "in a task")

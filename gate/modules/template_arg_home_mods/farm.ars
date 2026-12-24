@@ -1,0 +1,18 @@
+class Dog:
+    let n: int
+    let who: str
+    fn __init__(mut self, n: int, who: str) -> None:
+        ...
+
+
+class Cow:
+    let n: int
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+fn is_mine(o: Any) -> bool:
+    ...
+
+fn make(n: int) -> shop.Box[Dog]:
+    ...
