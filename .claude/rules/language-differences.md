@@ -50,6 +50,10 @@
   `fn get(let xs: list[int], let i: int) {0 <= i and i < len(xs)} -> int`, tags `tag Sorted by is_sorted` with
   `Intersection[list[int], Sorted]` and `x assume Sorted`. They are checked before running; what cannot be shown is a static error
   (test it with `if` first). A function that has them cannot be used as a value, decorated with `@` or overloaded.
+  Since 2026-12-24 also: lengths inside elements (`list[list[float]<|M|>]<|N|>`, `dict[str, list[int]<|2|>]`; test at run time with
+  `x is list[list[float]<|n|>]`), calls / `in` / `is` in `{ }` (`{is_even(n)}`, `{k in d}`, `{x is not None}`; only functions whose
+  answer is decided by their arguments), and conditions on trait and protocol methods with `trait Vector<|N: int|>`
+  (`class V3(Vector<|3|>)`): a class must accept every call its trait allows, or it is an error at the class.
   The built-in decorator `!checked` before a `fn` adds `<name>_checked`, which tests the conditions when it runs (`ValueError`);
   a metafunction named `checked` in the same file replaces it. `m.conditions` gives metafunctions the same conditions.
 - **`int` is 64-bit and never wraps** (open_bugs.md #22, decided 2026-12-02): a result of `+` / `-` / `*` / `**` / `<<` /

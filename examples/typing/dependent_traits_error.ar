@@ -1,0 +1,46 @@
+# dependent_traits_error.ar — trait と protocol の前提条件・値テンプレートが合わない形（全部、実行の前に静的エラーになる）
+trait Vector<|N: int|>:
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        ...
+
+class Values<|N: int|>(Vector<|N|>):
+    let xs: list[float]<|N|>
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        return self.xs[i]
+
+fn dot<|N: int|>(let a: Vector<|N|>, let b: Vector<|N|>) -> float:
+    return sum([a.at(i) * b.at(i) for i in range(N)])
+
+# 長さが違う
+print(dot(Values([1.0, 2.0]), Values([1.0, 2.0, 3.0])))
+
+# 長さが分からない
+fn third(let v: Vector) -> float:
+    return v.at(2)
+
+# trait が許す添字を、全部は受け取らない実装
+class Head<|N: int|>(Vector<|N|>):
+    let first: float
+
+    fn at(let self, let i: int) {i == 0} -> float:
+        return self.first
+
+# 基底に値を書いていない
+class Unknown(Vector):
+    fn at(let self, let i: int) -> float:
+        return 0.0
+
+# protocol の条件より厳しいメソッド
+protocol Get:
+    fn get(let self, let i: int) {i >= 0} -> int:
+        ...
+
+class Late:
+    fn get(let self, let i: int) {i >= 10} -> int:
+        return i
+
+fn first(let x: Get) -> int:
+    return x.get(0)
+
+print(first(Late()))

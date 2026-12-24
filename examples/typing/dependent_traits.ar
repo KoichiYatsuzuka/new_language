@@ -1,0 +1,79 @@
+# dependent_traits.ar — 依存型: trait と protocol のメソッドの前提条件と、trait の値テンプレート
+#
+# 文法の説明: docs/grammar/14_dependent_types.md の 3.2 と 3.3 節。エラーになる形: dependent_traits_error.ar
+
+# ── 長さを持つ trait。クラスは、基底に値を書いて決める ───────────────────────
+trait Vector<|N: int|>:
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        ...
+
+    fn sum(let self) -> float:
+        mut s = 0.0
+        for i in range(self.N):
+            s += self.at(i)            # range(N) なので範囲の中
+        return s
+
+class Vec3(Vector<|3|>):
+    let x: float
+    let y: float
+    let z: float
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        if i == 0:
+            return self.x
+        if i == 1:
+            return self.y
+        return self.z
+
+class Values<|N: int|>(Vector<|N|>):
+    let xs: list[float]<|N|>
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        return self.xs[i]
+
+# どんな添字でも受け取る実装（条件は、trait より緩くてもよい）
+class Constant<|N: int|>(Vector<|N|>):
+    let value: float
+
+    fn at(let self, let i: int) -> float:
+        return self.value
+
+# 別のクラスでも、長さが同じなら内積を取れる
+fn dot<|N: int|>(let a: Vector<|N|>, let b: Vector<|N|>) -> float:
+    return sum([a.at(i) * b.at(i) for i in range(N)])
+
+let v = Vec3(1.0, 2.0, 3.0)
+print(dot(v, Values([4.0, 5.0, 6.0])), dot(v, Constant<|3|>(2.0)))   # 32.0 12.0
+print(v.sum(), v.N)                    # 6.0 3
+
+# 長さの分からない値は、確かめてから渡す
+fn try_dot(let a: Vector, let b: Vector) -> Option[float]:
+    if a.N == b.N:
+        return dot(a, b)
+    return None
+
+print(try_dot(v, v), try_dot(v, Values([1.0])))   # 14.0 None
+
+# ── protocol: 条件まで合うクラスだけが満たす ─────────────────────────────────
+protocol Indexed:
+    fn size(let self) -> int:
+        ...
+
+    fn get(let self, let i: int) {0 <= i and i < self.size()} -> int:
+        ...
+
+class Squares:
+    let n: int
+
+    fn size(let self) -> int:
+        return self.n
+
+    fn get(let self, let i: int) {0 <= i} -> int:
+        return i * i
+
+fn last(let xs: Indexed) {xs.size() > 0} -> int:
+    return xs.get(xs.size() - 1)
+
+let squares = Squares(5)
+if squares.size() > 0:
+    print(last(squares))               # 16

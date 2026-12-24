@@ -132,7 +132,8 @@ p.x.append(1.0)                             # 静的エラー: 長さは変え�
   なら、その時点で 0 以上と示せなければなりません（ほかのメソッドは `N >= 0` を使えます）。
 - `C` は「`N` は分からない `C`」です。`C<|3|>` を `C` に渡せます。逆は、`if c.N == 3:` で確かめてから渡します。
 - `Option[C<|3|>]`・`list[C<|3|>]`・`dict[str, C<|3|>]`・`tuple[..]` の中にも書けます。`mut` の `list[C<|3|>]` は、要素を足す・替える
-  たびに照らします。
+  たびに照らします（リストの長さも要素の中に書けます。[2.5](#25-リストや辞書の要素の中の長さ)）。
+- trait も `trait Vector<|N: int|>:` と値テンプレートを取れます（[3.2](#32-trait)）。
 - メソッドの条件やフィールドの型の中では、`self.N` を `N` と書けます。
 
 ### 2.3 長さ以外の値
@@ -223,6 +224,49 @@ fn try_join(let a: Column, let b: Column) -> Option[Column]:
 - `int` でない値テンプレートは、引数の型に名前そのもの（`C<|name|>`）か、タプルの要素（`Array<|(a, b)|>`）で書いた所から決まります。
   `C<|name + "!"|>` からは決まりません（`int` は `C<|N + 1|>` からも決まります）。
 
+### 2.5 リストや辞書の要素の中の長さ
+
+`list`・`dict` の値・`tuple`・`Option` の中のリストにも、長さを書けます。
+
+```ar
+fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
+    return sum([a[i] * b[i] for i in range(N)])
+
+fn mat_vec<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let v: list[float]<|M|>) -> list[float]<|N|>:
+    return [dot(row, v) for row in a]             # どの行も長さ M
+
+mat_vec([[1.0, 2.0], [3.0, 4.0]], [1.0, 1.0])     # [3.0, 7.0]
+mat_vec([[1.0, 2.0], [3.0]], [1.0, 1.0])          # 静的エラー: 長さが 1 の行がある
+
+mut table: dict[str, list[int]<|2|>] = {"a": [1, 2]}
+table["b"] = [3, 4]
+table["b"] = [3]                                  # 静的エラー: 長さが 1
+table["a"].append(3)                              # 静的エラー: 要素の長さは変えられない
+```
+
+長さが実行時にしか分からない入れ子のリストは、型テストで確かめます。すべての要素の長さを見ます。
+
+```ar
+fn trace(let rows: list[list[float]]) -> float:
+    let n = len(rows)
+    if rows is list[list[float]<|n|>]:            # どの行の長さも n
+        return sum([rows[i][i] for i in range(n)])
+    raise ValueError("not a square matrix")
+```
+
+- 型テストが確かめるのは、リストか辞書かと、長さだけです。要素の型（`float`）は、変数の型から分かっているときに書けます。
+- 要素の中の長さだけに現れる値テンプレート（下の `M`）は、最初の要素から決まります。本体が `M` を読む関数に、空かもしれないリストを渡すと
+  `ValueArgUndetermined` です。`if len(rows) > 0:` で確かめるか、`width<|0, 4|>([])` と書いて渡します。`mat_vec` のように、ほかの引数からも
+  決まるか、本体が読まなければ、空のリストも渡せます。
+
+  ```ar
+  fn width<|N: int, M: int|>(let rows: list[list[float]<|M|>]<|N|>) -> int:
+      return M
+  ```
+
+- 長さを書いていない `mut` の仮引数（`mut a: list[list[float]]`）に渡すと、その中で行の長さが変わりうるので、呼んだ後は長さが分からなくなります。
+  仮引数にも `<|M|>` を書けば残ります。
+
 ---
 
 ## 3. 前提条件 `{ }`
@@ -239,16 +283,124 @@ fn use3(let j: int) -> int:
     return 0
 ```
 
-- 書けるのは、仮引数・値テンプレート・`len(..)`・フィールド（`self.n`）を使った比較と、`and` / `or` / `not` です（`{mode == "r" or mode == "w"}`・
-  `{x >= 0.0}` など。詳しくは [9](#9-構文のまとめ)）。関数の呼び出しや、`Option` の値の `==` などは `UnsupportedCondition` です。
+- 書けるのは、仮引数・値テンプレート・フィールド（`self.n`）などを使った `bool` の式です（`{mode == "r" or mode == "w"}`・`{x >= 0.0}` など。詳しくは
+  [3.1](#31-条件に書ける式)）。
 - 条件が表すのは、呼んだ時点の値です。`fn shrink(mut xs: list[int]) {len(xs) > 0}` の中で `xs.pop()` した後は、`len(xs) > 0` とは限りません。
 - `{ }` を書いた関数は、必ず名前で直接呼びます（[6](#6-書けない場所)）。
+
+### 3.1 条件に書ける式
+
+比較と `and` / `or` / `not` のほかに、関数の呼び出し・`in`・`is`・添字も書けます。
+
+```ar
+fn is_even(let n: int) -> bool:
+    return n % 2 == 0
+
+fn half(let n: int) {is_even(n)} -> int:
+    return n // 2
+
+fn price(let prices: dict[str, int], let name: str) {name in prices} -> int:
+    return prices[name]
+
+fn next_of(let n: Option[int]) {n is not None} -> int:
+    return n + 1                     # 本体では int
+
+fn divide(let xs: list[int], let i: int, let k: int) {0 <= i and i < len(xs) and xs[i] != 0} -> int:
+    return k // xs[i]
+
+fn use4(let n: int, let prices: dict[str, int]) -> int:
+    if is_even(n) and "tea" in prices:
+        return half(n) + price(prices, "tea")
+    return half(n + 1)               # 静的エラー: is_even(n + 1) を確かめていない
+```
+
+- 呼べるのは、**答えが引数だけで決まる関数**です。組み込みの関数・メソッド（`s.startswith("a")`・`sorted(xs)` など）も、そうなら書けます。変わりうる大域の変数を
+  読む関数、引数を書き換える関数、入出力や `random` を使う関数、ジェネレータ、外部言語の関数は `UnsupportedCondition` です。
+- 呼ぶ側で示すには、**同じ関数を同じ値で**呼んで確かめます。関数の本体は調べないので、`n = 4` と分かっていても `is_even(n)` は `if` で確かめます。
+- `n is not None` のような型テストは、普通の `if` と同じに、その後の条件と本体で型を絞り込みます。
+- 内包表記と、引数の数が同じ別の `fn`（オーバーロード）がある関数の呼び出しは書けません。
+
+### 3.2 trait
+
+trait のメソッドにも条件を書けます。trait の型の値を通した呼び出しは、**trait に書いた条件**で照らします。trait は、クラスと同じように値テンプレートも
+取れます。
+
+```ar
+trait Vector<|N: int|>:
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        ...
+
+    fn sum(let self) -> float:
+        mut s = 0.0
+        for i in range(self.N):
+            s += self.at(i)
+        return s
+
+class Vec2(Vector<|2|>):             # 基底に値を書く
+    let x: float
+    let y: float
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        if i == 0:
+            return self.x
+        return self.y
+
+class Values<|N: int|>(Vector<|N|>):
+    let xs: list[float]<|N|>
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        return self.xs[i]
+
+fn dot<|N: int|>(let a: Vector<|N|>, let b: Vector<|N|>) -> float:
+    return sum([a.at(i) * b.at(i) for i in range(N)])
+
+dot(Vec2(1.0, 2.0), Values([3.0, 4.0]))         # 別のクラスでも、長さが同じなら渡せる
+dot(Vec2(1.0, 2.0), Values([3.0]))              # 静的エラー: N が 2 と 1
+```
+
+- 実装するメソッドは、trait が許す呼び出しを**全部受け取り**、trait が約束した結果（長さ・タグ）を返さなければなりません。条件は緩くてもよく、
+  厳しくすると、クラスの側が `ConditionFalse` / `ConditionUnproven` になります。
+- `trait Vector<|N: int|>` を実装するクラスは、基底に必ず値を書きます（`class Vec2(Vector)` は `MisplacedValueArgs`）。`N` はクラスのフィールドになり、
+  `v.N` で読めます。`self.N = ..` の代入は要らず、書けません。
+- 型としての `Vector` は「`N` は分からない `Vector`」です。`if v.N == 2:` で確かめると `Vector<|2|>` に渡せます。
+- 同じ名前が別の意味になる形は `MisplacedValueArgs` です。trait の `N` と同じ名前のメンバーをクラスに書く、同じ名前の値テンプレートを持つ trait を 2 つ
+  実装する、クラスの値テンプレート `N` と別の値を trait の `N` に渡す（`class C<|N: int|>(Vector<|N + 1|>)`）、など。
+
+### 3.3 protocol
+
+protocol のメソッドにも、条件と、結果の長さ・タグを書けます。
+
+```ar
+protocol Indexed:
+    fn size(let self) -> int:
+        ...
+
+    fn get(let self, let i: int) {0 <= i and i < self.size()} -> int:
+        ...
+
+class Squares:
+    let n: int
+
+    fn size(let self) -> int:
+        return self.n
+
+    fn get(let self, let i: int) {0 <= i} -> int:      # 条件は緩くてもよい
+        return i * i
+
+fn last(let xs: Indexed) {xs.size() > 0} -> int:
+    return xs.get(xs.size() - 1)
+```
+
+- 満たすかどうかは、trait の実装と同じ規則で決まります。protocol の条件より厳しいメソッドを持つクラスは、その protocol を満たしません
+  （`ProtocolConformanceFailed`）。実行時の `x is Indexed` も同じ答えになります。
+- protocol そのものは値テンプレートを取れません（`protocol P<|N: int|>` は `ParseError`）。フィールドの型にも `<| |>` は書けません。
 
 ---
 
 ## 4. タグ
 
-式で書けない性質（並んでいる・偶数である …）は、**確かめる関数**を決めて名前を付けます。
+並んでいる・偶数であるなどの性質に、**確かめる関数**を決めて名前を付けます。`{is_sorted(xs)}` と書く前提条件と違い、性質が値の型に付くので、
+戻り値・フィールド・`list` の要素でも持ち回れます。
 
 ```ar
 fn is_sorted(let xs: list[int]) -> bool:
@@ -327,9 +479,10 @@ fn report(let xs: list[float]) -> float:
 
 - 確かめるのは、前提条件・長さやクラスの値テンプレートの一致・タグです。結果の長さとタグは残ります。
 - メソッドにも付けられます（`__init__` は除く）。`static` / `class_method` / `private` と型引数も、元と同じです。
+- trait のメソッドにも、本体の無いものを含めて付けられます。`v.at_checked(i)` は、trait の条件を確かめてから、実装したクラスの `at` を呼びます
+  （trait の `static` / `class_method` には付けられません）。
 - 引数から決まらない値テンプレートは、`zeros_checked<|3|>()` と書きます。
-- 付けられないもの（`MetaError`）: 条件の無い関数、`gen` とクラス、`...` の仮引数を持つ関数、実行時に確かめられない条件
-  （`list` の要素の中の長さなど）、後ろで宣言したタグやクラスを使う関数。
+- 付けられないもの（`MetaError`）: 条件の無い関数、`gen` とクラス、`...` の仮引数を持つ関数、実行時に確かめられない条件、後ろで宣言したタグやクラスを使う関数。
 - 組み込みの[メタ関数](13_metafunctions.md#7-装飾子-装飾子名)です。同じファイルに自分で `checked` というメタ関数を書くと、そちらを使います。
 - 例外の代わりに `None` を返すなど、別の形が要るときは、メタ関数で `m.conditions` を読んで作れます
   （[13_metafunctions.md 5.4](13_metafunctions.md#54-条件-conditions)）。
@@ -343,16 +496,13 @@ fn report(let xs: list[float]) -> float:
 | 使い方 | エラー |
 |---|---|
 | 条件を持つ関数・クラスを値にする（`let f = get`・`map(get, ..)`）、`@装飾子` を付ける、オーバーロードする | `ConditionLost` |
-| 条件を trait のメソッドの宣言に書く・条件を持つメソッドで trait のメソッドを実装する | `ConditionLost` |
 | 言語が暗黙に呼ぶ特殊メソッド（`__lt__`・`__eq__`・`__len__`・`__iter__` など）に条件を書く。書けるのは `__init__`・`__call__`・`__getitem__`・`__setitem__` と、算術・ビット演算の `__add__` など | `ConditionLost` |
-| 条件を持つメソッドを、protocol の適合に使う | `ProtocolConformanceFailed` |
-| `gen` / `async`・`static mut`・クラスの `const`・`new_type`・`=>` / `mustbe`・関数の型・テンプレートの型引数の中の `<\| \|>` | `MisplacedValueArgs` / 構文エラー |
-| `list` / `dict` の要素の中の長さ（`list[list[int]<\|3\|>]`） | `MisplacedValueArgs` |
-| タグの型テスト（`x is Sorted`・`match` の腕）・値としてのタグ・関数の型や trait の中のタグ | `MisplacedTag` |
+| `gen` / `async`・`static mut`・クラスの `const`・`new_type`・`=>` / `mustbe`・関数の型・テンプレートの型引数・protocol とそのフィールドの `<\| \|>` | `MisplacedValueArgs` / 構文エラー |
+| タグの型テスト（`x is Sorted`・`match` の腕）・値としてのタグ・関数の型の中のタグ | `MisplacedTag` |
 | 引数から決まらない値テンプレートを、本体が読むメソッド | `ValueArgUndetermined` |
 
 - 仮引数の既定値・クラスの `const` / `static mut` の初期値・`@装飾子(..)` の引数の中の呼び出しも、書いた呼び出しと同じに照らします。
-  trait の既定のメソッドの本体は、実装するクラスがあるときに照らします。
+  trait の既定のメソッドの本体は trait の所で照らします（型引数を取る trait では、実装するクラスごとに照らします）。
 - 長さを書いた `mut` の仮引数に、呼んでいる間にほかの所から変わりうる変数を渡すことはできません。
 - `async` のタスクと呼び出し元が同じ `mut` の値を同時に書き換える形（データ競合）は、照らし合わせの対象外です。
 - メタ関数の中の `^x.type` は、`<| |>` を除いた型です（タグは残ります）。
@@ -511,12 +661,12 @@ print(ask([1, 2, 3], "7"))           # `nth` requires `i < len(xs)`
 | `ConditionUnproven` | ``cannot prove the condition: `mean` requires `N > 0`, and here `N` is len(p) (check it with `if` first)`` | 呼ぶ前に `if` で確かめる。呼ぶ側の関数にも同じ条件を書く。`!checked` の版を呼ぶ |
 | `ConditionUnproven`（受け手の型が不明） | ``.. the type of the value is not known; annotate it`` | 受け手の変数や仮引数に型を書く |
 | `CallArgTypeMismatch` | `argument 0 of 'search' expects 'Intersection[list[int], Sorted]' but got 'list[int]'` | タグの関数で確かめるか、`assume` を付ける |
-| `ValueArgUndetermined` | ``cannot determine the value argument 'N' of 'zeros' from the arguments; write it explicitly: `zeros<\|..\|>(..)` `` | 呼ぶ所に `<\|3\|>` と書く。メソッドでは `int` の普通の仮引数にする。書いた `__init__` では `self.N = ..` を 1 回書く |
+| `ValueArgUndetermined` | ``cannot determine the value template 'N' of 'zeros' from the arguments; write it explicitly: `zeros<\|..\|>(..)` `` | 呼ぶ所に `<\|3\|>` と書く。メソッドでは `int` の普通の仮引数にする。書いた `__init__` では `self.N = ..` を 1 回書く |
 | `SizedListResize` | ``append() may change the length of 's.x', whose length is fixed by `<\|..\|>` `` | 長さを変えるリストには長さを書かない。新しいリストを作って渡す |
-| `UnsupportedCondition` | ``'is_sorted(xs)' cannot be used in a precondition or a value argument: ..`` | 式で書けない性質はタグにする。関数の結果や作ったばかりの値は、`let` に入れて名前を書く |
-| `MisplacedValueArgs` | `value arguments .. cannot be written on 'list': the length of a list inside a list or a dict cannot be written` | その場所には書けない（[6](#6-書けない場所)）。`list` の要素の長さは、リストを 1 つ持つクラスにして `list[C<\|3\|>]` と書く |
+| `UnsupportedCondition` | ``'small(n)' cannot be used in a precondition or a value template: the result of `small` is not decided by its arguments alone: it reads `limit`, which may change`` | 文面の理由を見て、答えが引数だけで決まる関数にする（変わる値は引数で渡す）。`<\| \|>` の中の呼び出しは、`let` に入れて名前を書く |
+| `MisplacedValueArgs` | ``value templates `<\|..\|>` cannot be written on 'Vector': it takes 1 value template(s), got 0`` | その場所には書けない（[6](#6-書けない場所)）。trait を実装するクラスの基底には値を書く（[3.2](#32-trait)） |
 | `MisplacedTag` | ``the tag 'Sorted' cannot be used here: write the type it belongs to: `Intersection[.., Sorted]` `` | `Intersection[元の型, タグ]` と書く。`mut` の束縛なら `let` にする |
-| `ConditionLost` | `'mean' has value arguments, tags or a precondition, so it cannot be used as a value ..; call it directly` | 直接呼ぶ。値として要るなら、`!checked` の版か、条件の無い関数で包んで渡す |
+| `ConditionLost` | `'mean' has value templates, tags or a precondition, so it cannot be used as a value ..; call it directly` | 直接呼ぶ。値として要るなら、`!checked` の版か、条件の無い関数で包んで渡す |
 
 構文のエラー（`ParseError`）になるもの:
 
@@ -535,6 +685,8 @@ print(ask([1, 2, 3], "7"))           # `nth` requires `i < len(xs)`
 ```
 関数の宣言            fn 名前 [型引数の宣言] [値テンプレートの宣言] ( 仮引数 ) [前提条件] -> 型 :
 クラスの宣言          class 名前 [型引数の宣言] [値テンプレートの宣言] [( 基底 )] :
+trait の宣言          trait 名前 [型引数の宣言] [値テンプレートの宣言] :
+基底                  trait の名前 [ [ 型 , .. ] ] [ <| 値の式 , .. |> ]
 値テンプレートの宣言  <| 名前 : 型 , .. |>
 前提条件              { 条件 }
 型                    リストの型かクラス <| 値の式 , .. |>
@@ -544,15 +696,18 @@ print(ask([1, 2, 3], "7"))           # `nth` requires `i < len(xs)`
 assume                式 assume タグ
 ```
 
-- **条件**: `bool` の値・値の式の比較と、それらの `and` / `or` / `not`。
+- **条件**: `bool` の値・値の式の比較・`in` / `not in`・型テスト（`x is T`・`x is not None`）と、それらの `and` / `or` / `not`。値の式のほかに、答えが引数だけで
+  決まる関数・メソッドの呼び出し、変わりうるリストや辞書の要素（`xs[i]`・`d[k]`）・スライス・`set` の演算・整数のビット演算・クラスの演算子も使えます
+  （[3.1](#31-条件に書ける式)）。
   - `==` `!=` は、`int`・`bool`・`str`・`bytes`・`enum`・`float`・`complex`・型の値と、それらを持つタプル・`list`・クラスに使えます。ただし、
-    `float` を中に持つ容器やクラス（`NaN` は自分とも等しくない）・自分の `__eq__` を持つクラス・関数・`Option` / `Union` / `Any` には使えません。
+    `float` を中に持つ容器やクラス（`NaN` は自分とも等しくない）・関数・`Option` / `Union` / `Any` には使えません。
+    自分の `__eq__` を持つクラスは、`{ }` の中だけで使えます。
   - `<` `<=` `>` `>=` は、`int`・`float`・`str`・`bytes` に使えます。
 - **値の式**: リテラル・`None`・仮引数・値テンプレート・`let` / `const` の変数・`enum` のメンバー・関数やクラスの名前・フィールド・タプル
   `(a, b)`・リスト `[a, b]`・タプルとリストの定数の添字（`shape[0]`）・`len(x)`・`int` の `min(a, b)` / `max(a, b)` と、演算子。
   - `int` の `**` の指数とシフトの幅は、定数だけです。リストの長さ `list[T]<|..|>` は `int` の式だけです。
   - `set` と `dict` は、リテラルだけを並べたもの（`{"a", "b"}`・`{"a": 1}`）か、変数の名前です。
-  - ほかの呼び出し（関数の呼び出し・クラスの生成）は書けません。`let` に入れて、その名前を書きます。
+  - `<| |>` の中では、ほかの呼び出し（関数の呼び出し・クラスの生成）は書けません。`let` に入れて、その名前を書きます。
 - `<| |>` の中では、`mut` の仮引数は使えません（値が変わっても型は残るため）。`{ }` の中では使えて、**呼んだ時点の値**を表します。
 - `tag`・`by`・`assume` は予約語ではなく、変数の名前にも使えます。
 - `assume` は `+` などの演算より弱く結び付きます（`a + 2 assume Pos` は `(a + 2) assume Pos`）。比較の右側に書くときは括弧が要ります
@@ -562,7 +717,7 @@ assume                式 assume タグ
 
 ## 10. できること・できないこと
 
-- 呼び出しの結果を、そのまま型に書くことはできません（`C<|make(1)|>`）。`let` に入れて名前を書きます。
+- 呼び出しの結果を、そのまま型に書くことはできません（`C<|make(1)|>`）。`let` に入れて名前を書きます（前提条件 `{ }` の中には書けます）。
 - 証明を書く構文はありません。示せないときに書くのは、`if` による確認・タグ・`assume` です。
 - 関数の本体を、呼ぶ側が調べることはありません。呼ぶ側が使えるのは、宣言（結果の型の `<| |>` とタグ）に書いたことだけです。
   `fn half(let n: int) -> int` の結果が 0 以上であることは、本体から明らかでも分かりません。
@@ -575,4 +730,7 @@ assume                式 assume タグ
 ## 例題
 
 - [examples/typing/dependent_types.ar](../../examples/typing/dependent_types.ar)・[dependent_types_error.ar](../../examples/typing/dependent_types_error.ar)
+- [examples/typing/dependent_nested.ar](../../examples/typing/dependent_nested.ar)（要素の中の長さ）・[dependent_nested_error.ar](../../examples/typing/dependent_nested_error.ar)
+- [examples/typing/dependent_conditions.ar](../../examples/typing/dependent_conditions.ar)（条件の中の呼び出し・`in`・`is`）・[dependent_conditions_error.ar](../../examples/typing/dependent_conditions_error.ar)
+- [examples/typing/dependent_traits.ar](../../examples/typing/dependent_traits.ar)（trait と protocol）・[dependent_traits_error.ar](../../examples/typing/dependent_traits_error.ar)
 - [examples/typing/tags.ar](../../examples/typing/tags.ar)・[tags_error.ar](../../examples/typing/tags_error.ar)

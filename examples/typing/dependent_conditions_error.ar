@@ -1,0 +1,38 @@
+# dependent_conditions_error.ar — 前提条件の中の呼び出し・`in`・`is` が合わない形（全部、実行の前に静的エラーになる）
+fn is_even(let n: int) -> bool:
+    return n % 2 == 0
+
+fn half(let n: int) {is_even(n)} -> int:
+    return n // 2
+
+# 確かめていない
+fn halve(let n: int) -> int:
+    return half(n)
+
+# 確かめたのとは別の値
+fn halve_next(let n: int) -> int:
+    if is_even(n):
+        return half(n + 1)
+    return 0
+
+# 辞書にあるか分からない鍵
+fn price(let prices: dict[str, int], let name: str) {name in prices} -> int:
+    return prices[name]
+
+fn show(let prices: dict[str, int]) -> int:
+    return price(prices, "tea")
+
+# None かもしれない
+fn next_of(let n: Option[int]) {n is not None} -> int:
+    return n + 1
+
+fn use(let n: Option[int]) -> int:
+    return next_of(n)
+
+# 答えが引数だけで決まらない関数は、条件に書けない
+mut limit = 10
+fn small(let n: int) -> bool:
+    return n < limit
+
+fn take(let n: int) {small(n)} -> int:
+    return n

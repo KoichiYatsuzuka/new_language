@@ -403,7 +403,7 @@ print(xs, maybe)      # [1, 2] None
 - 重ねたときは**内側（下）から**適用します。内側の装飾子が宣言を 1 つに保たなかった（2 つの文を置いた）とき、
   外側は適用できず `MetaError` です。
 - 対象を消したいときは空の `Code` を `quote` します。
-- 組み込みの装飾子は `!checked` だけです（[14_dependent_types.md 5.1](14_dependent_types.md#51-checked)）。同じファイルに `checked` という
+- 組み込みの装飾子は `!checked` だけです（関数・クラスと trait のメソッドに付けられます。[14_dependent_types.md 5.1](14_dependent_types.md#51-checked)）。同じファイルに `checked` という
   メタ関数を書くと、そちらを使います。
 
 ⚠ **`@装飾子` は別物です。** `@` は実行時のクロージャ装飾子（[05_functions.md](05_functions.md) の「デコレータ」）で、

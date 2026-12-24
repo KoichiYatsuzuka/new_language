@@ -231,6 +231,7 @@ trait Named:
   `obj::Creature.hp` / `obj::Item.hp` で書き分けて読み書きし、無修飾の `obj.hp` は静的なエラー `AmbiguousTraitField` です
   （open_bugs.md の #43）。自動の `__init__` は同じ名前の仮引数を 2 つ持てないので、両方とも既定の値の無い（必須の）
   フィールドなら、クラスが `__init__` を書きます（書かなければ `ParseError`）。
+- メソッドには前提条件 `{ }` を、trait には値テンプレート `<|N: int|>` を書けます（[14_dependent_types.md 3.2](14_dependent_types.md#32-trait)）。
 
 ### trait の実装
 
@@ -300,6 +301,7 @@ protocol Resizable:
 `-> int` のメソッドで満たせる）、引数は要求より広くてよい（`x: int` の要求を `x: Option[int]` のメソッドで満たせる）。
 引数の名前と数は同じでなければならない。フィールドは読みも書きもできるので、型が同じでなければならない。
 ⚠ 以前はメソッドの型も完全に同じでなければならなかった。
+メソッドに前提条件 `{ }` や結果の長さがあれば、それも照らす（[14_dependent_types.md 3.3](14_dependent_types.md#33-protocol)）。
 
 ```ar
 class Circle:

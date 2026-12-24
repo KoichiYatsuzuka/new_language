@@ -753,14 +753,14 @@ position change shows up there as an intended diff.
 
 ## Restricted dependent types (`refine/`)
 
-Value arguments `<|N|>`, preconditions `{ }` and tags (`tag` / `assume`). User-facing rules: `docs/grammar/14_dependent_types.md`;
+Value templates `<|N|>`, preconditions `{ }` and tags (`tag` / `assume`). User-facing rules: `docs/grammar/14_dependent_types.md`;
 design and measurements: `implementation_logs/dependent_types_log.md`.
 
 - **Two trees.** The parser keeps the syntax (`src/ast/dependent.rs`: `Expr::Dep`, `DepSig`; `src/dep_syntax.rs`: `<|N|>`
   inside annotation strings).
   `TypeChecker::check_and_lower` builds the lowered tree (`refine/lower.rs`), and the ordinary checker, the VM and native codegen
   see only that one. `refine/flow.rs` + `flow/` (statements, scopes, whether a value fits a type) and `refine/calls.rs` + `calls/`
-  (calls, built-ins, writes, solving value arguments) walk the *original* tree and reads the ordinary checker's annotations by the same node-id
+  (calls, built-ins, writes, solving value templates) walk the *original* tree and reads the ordinary checker's annotations by the same node-id
   (added nodes start at `dep_syntax::FIRST_NODE`). Nothing runs unless the syntax was read (`dep_syntax::seen()`), so other
   programs keep their errors, bytecode and checking time.
 - **Judge** (`linear.rs`): integer polynomials, Fourier-Motzkin with case splits; `Holds` / `Fails` / `Unknown`, limits give
@@ -775,6 +775,16 @@ design and measurements: `implementation_logs/dependent_types_log.md`.
 - **Values are numbered** (`value.rs`); a write gives the variable a new number (`effects.rs`), so facts about the old one never
   need deleting. `Touch` says how far a write reaches (`All` / `SameLen` / `Inside`), `Shape::after` what the type still says then.
   A tag fact belongs to the *content root* (`Flow::root_of`): copies share it until written; equal integers share it (`same_int`).
+- **Lengths inside elements** (`shapes.rs`): a container's `Shape` carries the shape of its elements; a value template that only
+  appears there is read from the first element (`sigs/plan.rs`: always computed / from the first element / only the caller knows).
+- **Calls in preconditions**: `Term::Call(function, numbers of the arguments)`, only for functions whose answer is decided by
+  their arguments (`reach/pure.rs`) and that some condition names (`reach/asked.rs`, `settles`). The body is never looked into.
+- **Traits and protocols**: a call through a trait value uses the trait's declaration; the class must accept every such call and keep
+  the promise (`flow/ifaces.rs`, `calls/implements.rs`; tables `sigs/traits.rs`). Protocol pairs that fit by type are judged after
+  type checking; the failing ones are removed and the checker runs again. Run-time `x is P` reads `AstAnnotations.conforming`.
+- ⚠ **Views**: a value whose class is not decided (`Info::wide`) is seen through the type of the place that reads it (`Flow::view_as`,
+  `container_as`). A view must not outlive the branch / condition / statement that made it: run such code inside `Flow::aside`, and
+  join values with `merge_values`, which reads both sides by the declared type (`gate/lang/dependent/trait_join_error.ar`).
 - **Unseen writes** (`reach.rs`, `reach/`): which functions may change something not passed to them, and what they may keep.
 - **A declared `mut` place is checked at every write** (`write_place`, `check_added`, `check_mut_place`, `check_steady`). When a write
   path cannot name the declaration (temporaries, `VarDecl::loose` loop variables) it is an error (`breakable_place`). ⚠ A new way of
