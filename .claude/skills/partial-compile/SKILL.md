@@ -284,7 +284,7 @@ find the same modules under the same names. It also copies the launcher next to 
   - A new AST type needs `#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]`; the wasm frontend is built without it.
 - `AR_VM_RUNS=1` prints `VM-RUN <expand|run> <call|resume> <file>:<line>` for every chunk the VM runs, and `FRONT-RUN <start|run>
   <parse|expand|check> <file>` whenever source is parsed, expanded or type-checked, `start` meaning before the program's first statement
-  (`src/vm/run_report.rs`); `standalone_gate.ps1` counts the programs that print either (0 allowed, `parse_ar` at `run` excepted).
+  (`src/run_report.rs`); `standalone_gate.ps1` counts the programs that print either (0 allowed, `parse_ar` at `run` excepted).
 
 ### `--standalone-exe <entry> -o <dir>`: one exe with the machine code linked in (`standalone.rs` `build_exe`, `linker.rs`, `src/linked.rs`, full_compile_plan.md 6-7 / D-7 / D-23)
 

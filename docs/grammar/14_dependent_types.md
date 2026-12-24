@@ -448,6 +448,7 @@ fn sort(let xs: list[int]) -> Intersection[list[int], Sorted]:
 
 `arrow --check-assume file.ar`（または環境変数 `AR_CHECK_ASSUME=1`）で実行すると、`assume` のたびに関数を呼んで確かめ、偽なら
 `AssertionError` にします。開発中の確認用です（コンパイル済みのモジュールの機械語も使わなくなるので遅くなります）。
+`arrow.exe` なしで動くプログラム（`--standalone`・`--standalone-exe`）は、作るときに `AR_CHECK_ASSUME=1` を付けておくと、走らせるたびに確かめます。
 
 `assume` で付けられるのはタグだけです。長さと `{ }` の条件は `if` で確かめます。
 

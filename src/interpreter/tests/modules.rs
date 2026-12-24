@@ -268,7 +268,7 @@ fn a_module_compiled_against_an_older_import_is_not_used() {
         let mut parsed = Parser::new(Lexer::new(&src, "").tokenize(), Some(d.clone())).parse_program().unwrap();
         let (errors, _, annotations) = super::super::resolver::resolve_and_annotate(&mut parsed);
         assert!(errors.is_empty(), "{errors:?}");
-        crate::partial_compiler::compile(&src, &parsed, &path, &annotations).unwrap().0
+        crate::partial_compiler::compile(&src, &parsed, &parsed, &path, &annotations).unwrap().0
     };
     // 結果と、機械語を読み込めたモジュールの数
     let run_it = || {

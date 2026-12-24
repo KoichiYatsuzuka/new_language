@@ -659,7 +659,7 @@ impl Session {
 }
 
 fn expand_with(ex: &mut Expander, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String> {
-    crate::vm::run_report::note_front("expand", "");
+    crate::run_report::note_front("expand", "");
     ex.load_prelude()?;
     // ⚠ 展開時型推論（タスク 4-4）の前提として、展開済みの最上位の文を共有する。
     //   ⚠ メタ関数が 1 つも無いプログラムでは推論が起きえないので**やらない**

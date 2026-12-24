@@ -252,7 +252,8 @@ public static class SgText {
 '@
 
 # ── 子プロセスを並列に走らせる（gate_run.ps1 の Start-GateProcess と同じく cmd のリダイレクトでファイルへ落とす）──
-# Items: Exe / ArgText（引用符を付けた引数の文字列）/ WorkDir / Env（$null = 親の環境を引き継ぐ）/ Out / Err。
+# Items: Exe / ArgText（引用符を付けた引数の文字列）/ WorkDir / Env（$null = 親の環境を引き継ぐ）/ Out / Err、
+#        ExtraEnv（無くてよい。上の環境に足すもの）。
 # 各 Item に Exit（時間切れは $null）/ TimedOut / Ms を足す。
 function Invoke-SgProcesses($Items, [int]$Limit, [int]$Timeout) {
     $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
@@ -272,6 +273,7 @@ function Invoke-SgProcesses($Items, [int]$Limit, [int]$Timeout) {
                     $psi.EnvironmentVariables.Clear()
                     foreach ($k in $it.Env.Keys) { $psi.EnvironmentVariables[$k] = [string]$it.Env[$k] }
                 }
+                if ($it.ExtraEnv) { foreach ($k in $it.ExtraEnv.Keys) { $psi.EnvironmentVariables[$k] = [string]$it.ExtraEnv[$k] } }
                 $running.Add([pscustomobject]@{ It = $it; P = [Diagnostics.Process]::Start($psi); Sw = [Diagnostics.Stopwatch]::StartNew() })
             }
             [Threading.Thread]::Sleep(10)
@@ -297,7 +299,7 @@ function Invoke-SgProcesses($Items, [int]$Limit, [int]$Timeout) {
 
 function ConvertTo-SgText([string]$Text) { return ($Text -replace "`r`n", "`n") }
 
-# VM と解析器が動いた所の行（`AR_VM_RUNS=1`・`src/vm/run_report.rs`）:
+# VM と解析器が動いた所の行（`AR_VM_RUNS=1`・`src/run_report.rs`）:
 #   `VM-RUN<TAB><expand|run><TAB><call|resume><TAB><ファイル>:<行>`・`FRONT-RUN<TAB><start|run><TAB><parse|expand|check><TAB><ファイル>`
 $RunLine = '(?m)^(VM-RUN|FRONT-RUN)\t(\w+)\t(\w+)\t(.*)\n?'
 
@@ -416,7 +418,8 @@ $buildFlag = if ($Goal -eq 1) { '--standalone' } else { '--standalone-exe' }
 function New-SgBuildItem($e) {
     $null = New-Item -ItemType Directory -Force $e.Out
     return [pscustomobject]@{ E = $e; Exe = $Exe; ArgText = ('{0} "{1}" -o "{2}"' -f $buildFlag, $e.Src, $e.Out)
-        WorkDir = (Split-Path -Parent $e.Src); Env = $null
+        # テストの `# env:`（`AR_CHECK_ASSUME`）は、型検査をするビルドのときに効く
+        WorkDir = (Split-Path -Parent $e.Src); Env = $null; ExtraEnv = (Get-GateTestEnv $e.Src)
         Out = (Join-Path $base "log\$($e.N).build.out"); Err = (Join-Path $base "log\$($e.N).build.err") }
 }
 $sw = [Diagnostics.Stopwatch]::StartNew()

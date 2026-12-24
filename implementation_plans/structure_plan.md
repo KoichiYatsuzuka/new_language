@@ -71,7 +71,7 @@
 
 ### フェーズ 7: 残り（`full_compile` が master に入った後）
 
-始めるときに、そのときの `exceptions.json` からタスクに分ける。残りはファイル 17・関数 18・型 2（`ClassValue`・`InstanceData`）と重複。`interpreter` ⇄ `vm` ⇄ `partial_compiler` の循環は実行時の状態の共有なので、どこまで切るかをそのとき決める。
+始めるときに、そのときの `exceptions.json` からタスクに分ける。残りはファイル 17・関数 20・型 2（`ClassValue`・`InstanceData`）と重複。`full_compile` の取り込み（2026-12-25）で、参照の上限は `src/` の直下どうしが 928 → 1,004（開始時点の 952 を超える）、`interpreter/` の中が 843 → 868、例外の辺が 7 → 12 本になったので、完了条件（§2）まで戻す作業も含める。`interpreter` ⇄ `vm` ⇄ `partial_compiler` の循環は実行時の状態の共有なので、どこまで切るかをそのとき決める。
 
 ## 6. 決めたこと
 

@@ -1825,7 +1825,7 @@ fn escape_for_llvm(bytes: &[u8]) -> String {
 // ── Public entry point ────────────────────────────────────────────────────────
 
 /// 外の関数 `e` と、その中の機械語にする入れ子の関数（`frame`・2-24・5-5）を対象に足す。
-fn push_with_nested<'a>(eligible: &mut Vec<EligibleFn<'a>>, e: EligibleFn<'a>, frame: Option<&'a lift::Frame<'a>>, tables: &mut cells::Tables) {
+fn push_with_nested<'a>(eligible: &mut Vec<EligibleFn<'a>>, e: EligibleFn<'a>, frame: Option<&'a lift::Frame<'a>>, tables: &mut cells::CellTables) {
     let (symbol, params) = (e.symbol.clone(), e.params);
     eligible.push(e);
     if frame.is_some() {
@@ -2273,7 +2273,7 @@ fn generate_lowered<'s>(
             vm_only.check_body(body)
         })
         .collect();
-    let mut tables = cells::Tables::default();
+    let mut tables = cells::CellTables::default();
     // trait / protocol の仮引数の具体化（3-4 の ⅰ）: 変種の仮引数を持つので `eligible` より先に置く
     let spec_plan: spec::SpecPlan;
     let mut eligible: Vec<EligibleFn> = Vec::new();
@@ -2341,7 +2341,7 @@ fn generate_lowered<'s>(
     for (k, e) in init.eligible_fns(&init_ok) {
         push_with_nested(&mut eligible, e, init_frames[k].as_ref().ok().and_then(Option::as_ref), &mut tables);
     }
-    let cells::Tables { calls: lifted_calls, frames: cell_frames, rows: closure_rows, task_rows } = tables;
+    let cells::CellTables { calls: lifted_calls, frames: cell_frames, rows: closure_rows, task_rows } = tables;
     let cell_frames = std::rc::Rc::new(cell_frames);
     // セルか関数の値を持つ関数は、仮引数を受け取る形を変えない（下の候補の判定は、入れ子の関数の中の使い方を見ない）
     let plain_frame = |f: &&EligibleFn| !cell_frames.contains_key(&f.symbol);

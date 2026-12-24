@@ -168,7 +168,7 @@ impl TypeRegistry {
         let keep = match home {
             TypeHome::Main => self.scopes.is_module(ENTRY_AS_MODULE),
             TypeHome::Builtin => self.main_type_names.contains(rest),
-            TypeHome::Module(m) => return Some(self.resolve_spelling_tail(m, rest)),
+            TypeHome::Module(m) => return Some(Cow::Owned(format!("{m}.{}", self.resolve_args(rest)))),
         };
         if keep {
             return Some(Cow::Borrowed(name));
@@ -185,12 +185,7 @@ impl TypeRegistry {
         if split(class).0 == module { bare } else { name.into_owned() }
     }
 
-    /// モジュール `m` の型 `rest`（型引数つきなら、それも引き直す）の修飾名。
-    fn resolve_spelling_tail<'a>(&'a self, m: &str, rest: &str) -> Cow<'a, str> {
-        Cow::Owned(if rest.contains('[') { format!("{m}.{}", self.resolve_args(rest)) } else { format!("{m}.{rest}") })
-    }
-
-    /// `Box[..]` の `[..]` の中だけを引き直す。
+    /// `Box[..]` の `[..]` の中だけを引き直す（型引数が無ければそのまま）。
     fn resolve_args(&self, s: &str) -> String {
         let at = s.find('[').unwrap_or(s.len());
         format!("{}{}", &s[..at], self.resolve_spelling(&s[at..]))

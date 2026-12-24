@@ -633,7 +633,7 @@ impl TypeChecker {
         annotations::AstAnnotations,
         EditorRecords,
     ) {
-        crate::vm::run_report::note_front("check", "");
+        crate::run_report::note_front("check", "");
         let (tc, refined) = Self::check_refined(stmts, surface.as_ref(), |tc| {
             if record_bindings {
                 tc.bindings = Some(Vec::new());

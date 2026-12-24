@@ -87,6 +87,9 @@ pub mod live_tasks;
 // 診断 `obj_census`（object_memory_plan.md 3-8）。`shared_text` と評価コアが数える。拡張では feature を立てないので何もしない
 #[path = "../../../src/obj_census.rs"]
 pub mod obj_census;
+// 診断 `AR_VM_RUNS`: 解析器の入口が呼ぶ
+#[path = "../../../src/run_report.rs"]
+pub mod run_report;
 #[path = "../../../src/lexer/mod.rs"]
 pub mod lexer;
 #[path = "../../../src/parser/mod.rs"]

@@ -458,6 +458,8 @@ pub fn main() {
     // 診断（object_memory_plan.md 3-8）: インタープリタのスレッドが終わり、スレッドごとの表（アリーナ・キャッシュ）も捨てた後に
     // 作った数と放した数を出す。⚠ エラーで `process::exit` した実行は出さない（`obj_census.ps1` は正常に終わったテストだけ比べる）
     if obj_census::enabled() {
+        #[cfg(feature = "native")]
+        crate::interpreter::forget_definitions();
         obj_census::dump();
     }
     if cb_count::enabled() {

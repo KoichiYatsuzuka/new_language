@@ -63,6 +63,8 @@ struct Image {
     modules: Vec<ModuleCode>,
     /// 組み込みの型の宣言（`builtins.ars` を解析したもの）
     builtin_types: Vec<Stmt>,
+    /// 依存型の構文を使うか（`dep_syntax::seen`。解析しないので、ビルドのときの答えを運ぶ）
+    dependent: bool,
 }
 
 /// 写しのバイト列を作る。構文木と式ごとの型は、走らせるときに読むものだけにする（[`runtime_tree`]）。
@@ -70,7 +72,7 @@ pub fn write(mut program: Prepared, modules: Vec<ModuleCode>, paths: WritePaths)
     let (stmts, nodes) = runtime_tree::runtime_tree(&program.stmts);
     program.stmts = stmts;
     program.annotations.retain_nodes(&nodes);
-    let image = Image { program, modules, builtin_types: crate::type_check::builtins::type_decls() };
+    let image = Image { program, modules, builtin_types: crate::type_check::builtins::type_decls(), dependent: crate::dep_syntax::seen() };
     image_codec::write_with_paths(&image, paths).map_err(|e| format!("Error: cannot write the program image: {e}"))
 }
 
@@ -91,6 +93,9 @@ pub fn load(file: &Path, modules: &Path, entry_dir: &Path) -> Result<Prepared, S
     let types = image_codec::to_bytes(&image.builtin_types).map_err(|e| broken(e.to_string()))?;
     // ⚠ 1 つのプロセスで走らせるプログラムは 1 つ（`run_entry`）。2 度目に読んでも、組み込みの宣言は同じもの
     let _ = BUILTIN_TYPES.set(types);
+    if image.dependent {
+        crate::dep_syntax::note();
+    }
     Ok(image.program)
 }
 
@@ -210,7 +215,7 @@ freeze d
         let paths = || WritePaths { files: HashMap::new(), entry_dir: PathBuf::from("C:/work") };
         let read = |bytes: &[u8]| -> Image { image_codec::read_with_paths(bytes, Path::new("C:/work")).unwrap() };
         let program = Prepared { stmts, annotations, readonly, metafns, warnings: vec!["w".into()] };
-        let whole = Image { program, modules: Vec::new(), builtin_types: crate::type_check::builtins::type_decls() };
+        let whole = Image { program, modules: Vec::new(), builtin_types: crate::type_check::builtins::type_decls(), dependent: false };
         let bytes = image_codec::write_with_paths(&whole, paths()).unwrap();
         let back = read(&bytes);
         assert!(back.program.stmts.len() > 10 && !back.builtin_types.is_empty());

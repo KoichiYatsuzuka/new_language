@@ -238,3 +238,27 @@ fn linked_modules_have_distinct_names() {
     let arcs = module_labels(&modules, &base, Form::Folder);
     assert_eq!(arcs, ["run", "lib.m", "lib.m", "run", "lib.m", "a b", "a.20b"]);
 }
+
+/// 1 つのテンプレートを、テンプレートのモジュールが自分の `Dog` で、入口が入口の `Dog` で使う（同じ名前の違うクラス）。モジュールだけを
+/// 検査するときも、2 つの具体化を取り違えない。
+#[test]
+fn a_module_and_the_entry_use_one_template_with_their_own_class() {
+    let d = project(
+        "own_dog",
+        &[
+            (
+                "l.ar",
+                "class Dog:\n    let n: int\nclass Row[T]:\n    let xs: list[T]\n    fn at(let self, let i: int) -> T:\n        return self.xs[i]\n\
+                 fn own() -> int:\n    let r: Row[Dog] = Row[Dog]([Dog(1), Dog(2)])\n    return r.at(0).n + r.xs[1].n\n",
+            ),
+            (
+                "main.ar",
+                "import l\nclass Dog:\n    let name: str\nlet r = l.Row[Dog]([Dog(\"p\")])\nprint(l.own(), r.at(0).name, r.xs[0].name)\n",
+            ),
+        ],
+    );
+    if let Some(built) = build_or_skip(&d.join("main.ar"), &d.join("out")) {
+        built.unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}

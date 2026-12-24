@@ -1,0 +1,26 @@
+# shelf.ar — 型引数と値テンプレートの両方を持つテンプレート（入口と同じ名前の `Dog` を別に宣言する）
+
+class Dog:
+    let n: int
+
+class Row[T]<|N: int|>:
+    let xs: list[T]<|N|>
+
+    fn size(let self) -> int:
+        return self.N
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> T:
+        return self.xs[i]
+
+    fn holds(let self, let o: Any) -> bool:
+        return o is T
+
+fn last[T]<|N: int|>(let xs: list[T]<|N|>) {N > 0} -> T:
+    return xs[N - 1]
+
+fn both[T]<|N: int|>(let a: Row[T]<|N|>, let b: Row[T]<|N|>) -> list[T]:
+    return a.xs + b.xs
+
+fn own() -> int:
+    let r: Row[Dog]<|2|> = Row[Dog]<|2|>([Dog(1), Dog(2)])
+    return r.at(1).n + last[Dog](r.xs).n

@@ -47,7 +47,7 @@ pub(super) struct DefPlan {
 
 /// 入れ子の関数を持つ関数の生成が使う表。
 #[derive(Default)]
-pub(super) struct Tables {
+pub(super) struct CellTables {
     /// 直接呼べる入れ子の関数（[`lift::LiftedCalls`]）。入れ子の定義か `static mut` を持つ関数と、入れ子の関数の全部が鍵にある
     pub(super) calls: lift::LiftedCalls,
     pub(super) frames: Frames,
@@ -55,7 +55,7 @@ pub(super) struct Tables {
     pub(super) task_rows: Vec<tasks::TaskRow>,
 }
 
-impl Tables {
+impl CellTables {
     /// 関数 `symbol`（仮引数 `params`・解析 `frame`）の表と、その中の機械語にする入れ子の関数（`eligible` の後ろ・外側が先）を足す。
     pub(super) fn add<'a>(&mut self, symbol: &str, params: &[Param], frame: Option<&'a lift::Frame<'a>>, eligible: &mut Vec<EligibleFn<'a>>) {
         self.add_calls(symbol, frame, None);

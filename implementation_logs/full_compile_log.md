@@ -1323,3 +1323,36 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
   書く前の空の `res` フォルダが消されたと見ている（消えた所は見ていない）。空のフォルダに印のファイルを
   置き、走らせた後にも、フォルダと結果のファイルが在るかを見て止まるようにした。目標 1 と 2 の試験を同時に走らせず、順に走らせ直して通った。
 - 見つけた不具合: 同じファイルを `import m` と `import[ar] m` で読むと、`is` と `isinstance` の答えが違う（open_bugs.md #157・6-6 でも同じ）。
+
+## master への載せ替え（2026-12-25・利用者の指示）
+
+`full_compile` の 44 個のコミットを、`orign/master`（`8d385756`・分かれた所 `97aeef98` から 57 コミット先）に 1 つずつ載せ直した。並びと
+分け方は変えていない。最後に、つなぎ目を直すコミットを 1 つ足した。計画書は閉じない（U-11）。
+
+### 合わせたこと
+- **不具合の番号**: 両方のブランチが #17 から使っていたので、`full_compile` の #17〜#57 に 100 を足した（#117〜#157）。ファイルとコミットの
+  メッセージの両方。master の側と重なっていた 3 件（#45 = #146・#147 = #38・#148 = master で直した #32）は known_bugs.md へ移した。
+- **構造の検査**（structure_plan.md）: `run_report.rs` を `vm/` の外へ、`forget_definitions` の呼び出しを `obj_census.rs` から呼ぶ側へ移して循環を
+  2 つ切り、セルの表は `CellTables` にして `Tables` と分けた。残りは `exceptions.json` に理由つきで載せた（例外の辺 5 本・上限の引き上げ）。
+  戻す作業は structure_plan.md のフェーズ 7。
+- master の新しいコンパイルの引数（`partial_compiler::compile` の、書いたままの構文木）を、こちらの単体テストにも渡す。
+
+### 単独のプログラムの試験で見つけたこと
+最初に走らせた目標 1 の試験は、外部言語を使わないテストが 688 / 698、Python のテストが 143 / 146 だった。`recursion_limit`（D-6）を除いて、原因は 5 つ。
+
+| 原因 | 直し方 |
+|---|---|
+| 衝突を直すときに 1 か所落とした（`unreachable_module_type` が `__main__.Dog` を import の要る型と見る） | 戻した。載せ替えの前後の差を 1 行ずつ見直し、ほかに落ちは無い |
+| 「依存型の書き方を使うプログラムか」のフラグ（master の `dep_syntax::SEEN`）は構文解析が立てるので、構文解析をしない単独のプログラムでは立たない | `program.image` に持たせ、読むときに立てる |
+| 試験が、テストの `# env:`（`AR_CHECK_ASSUME=1`）をビルドに渡していなかった。`x assume Tag` の確かめは型検査のとき（単独のプログラムではビルドのとき）に入る | 試験がビルドにも渡す。文法の文書（14 の 4.3）にも書いた |
+| テストが自分の `.ar` を読む（`metafn_no_final_newline`） | ソースが無いときはその確かめを飛ばす |
+| open_bugs.md #158（載せ替えの前からの不具合。足したテストで見つけた） | known_bugs.md の #158 |
+
+### 確かめ
+- `gates_every_time` OK（1,346 件）。`compare_wasm_frontend` の食い違い 0 件。`type_obligations` 退行なし（150 / 152）。`dependent_types` 603 / 603。
+  `repl_session`・`debug_session`・`hash_eq_identity`・`structure_check`・`stale_doc_refs`・`check_native_ir_abi`・`release_smoke` OK。
+  `handle_census` に表の漏れは無い。`obj_census` は 886 件で問題 0。
+- `standalone_gate`: 目標 1・目標 2 とも 697 / 698（落ちるのは `recursion_limit`・D-6）・Python 146 / 146。VM・起動時のソースの処理は 0 件。
+- `cargo test -p arrow-runtime -p arrow-launcher -p arrow-standalone` は全部合格。`cargo test --lib` は 1,818 件が合格・1 件が不合格（DxLib の
+  ヘッダがこの PC に無い `test_real_dxlib_header_structs`・前から）。
+- していないこと: master の exe との出力・速度の比較（`.arc` の版が 12 と 13 で違い、互いの `.arc` を読めない）。

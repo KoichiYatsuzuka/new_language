@@ -7,10 +7,13 @@
 from ...lib.check import check, check_eq
 from metafn_no_final_newline_mods.last_line import seen, mk
 
-let f = open("metafn_no_final_newline_mods/last_line.ar", FileOpenMode.read)
-let text = f.read()
-close(f)
-check(not text.endswith("\n"), "the module has no newline at the end")
+try:
+    let f = open("metafn_no_final_newline_mods/last_line.ar", FileOpenMode.read)
+    let text = f.read()
+    close(f)
+    check(not text.endswith("\n"), "the module has no newline at the end")
+except FileNotFoundError:
+    pass    # `arrow.exe` なしで動くプログラム（scripts/standalone_gate.ps1）は、元のソースを持たない
 mk(True)
 check_eq(seen, [1, 2], "the last line stays in the loop")
 mk(False)

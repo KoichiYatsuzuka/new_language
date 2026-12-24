@@ -1,0 +1,13 @@
+# template_arg_home_values_error.ar — import した値テンプレートの、型引数・長さ・前提条件の違い
+import template_arg_home_values_mods.shelf as shelf
+
+class Dog:
+    let name: str
+
+let two: shelf.Row[Dog]<|2|> = shelf.Row[Dog]<|2|>([Dog("a"), Dog("b")])
+let three: shelf.Row[Dog]<|3|> = two   # expect: static ConditionFalse
+let other: shelf.Row[shelf.Dog]<|2|> = two   # expect: static VarTypeMismatch
+let short = shelf.Row[Dog]<|2|>([Dog("a")])   # expect: static ConditionFalse
+let far = two.at(2)   # expect: static ConditionFalse
+let none = shelf.last[Dog]([])   # expect: static ConditionFalse
+let mixed = shelf.both[Dog](two, shelf.Row[Dog]<|1|>([Dog("c")]))   # expect: static ConditionFalse

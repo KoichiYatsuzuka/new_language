@@ -218,7 +218,7 @@ let r = plain(1) * 100 + decorated(1) * 10 + C(1).get()
     let mut parsed = Parser::new(Lexer::new(src, "").tokenize(), None).parse_program().unwrap();
     let (errors, _, annotations) = super::super::resolver::resolve_and_annotate(&mut parsed);
     assert!(errors.is_empty(), "{errors:?}");
-    let (arc, _) = crate::partial_compiler::compile(src, &parsed, &d.join("entry_native.ar"), &annotations).unwrap();
+    let (arc, _) = crate::partial_compiler::compile(src, &parsed, &parsed, &d.join("entry_native.ar"), &annotations).unwrap();
     let native = crate::partial_compiler::load_tlc(&arc).unwrap().native;
     let _ = std::fs::remove_dir_all(&d);
     let Some((_, payload)) = native else {

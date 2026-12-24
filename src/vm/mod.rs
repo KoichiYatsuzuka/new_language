@@ -17,12 +17,11 @@
 // ── feature `vm`（既定で有効・full_compile_plan.md 6-3・D-20）──
 // 外すと、バイトコードのコンパイラ（`compiler` の大部分）・命令（`op`）・実行（`run`）・チャンク（`chunk`）が無いビルドになる
 // （`crates/arrow-core`: 単独で動くプログラムの付属 DLL と exe の中身）。代わりに同じ名前の `absent` が入る: チャンクは作れない型なので、
-// VM を走らせるコードはビルドの時点で消える。`call_mask` / `type_tag` / `depth` / `run_report` と、`compiler` の `decls` / `slots`（宣言の規則）・
+// VM を走らせるコードはビルドの時点で消える。`call_mask` / `type_tag` / `depth` と、`compiler` の `decls` / `slots`（宣言の規則）・
 // `diag`（組み込みの名前の表）は、VM に頼らないので、どちらのビルドにも入る。
 
 pub(crate) mod call_mask;
 pub(crate) mod depth;
-pub(crate) mod run_report;
 pub(crate) mod type_tag;
 
 #[cfg(feature = "vm")]

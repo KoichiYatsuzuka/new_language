@@ -7,9 +7,12 @@
 // ここでは診断（エラー・警告）を一切報告しない。収集パスは「宣言を索引化する」
 // だけの責務で、`Diagnostics` に依存しない（依存グラフを一方向に保つため）。
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 
 use crate::ast::{Expr, Param, Stmt, TemplateParam};
+use crate::module_path::{has_placed, map_type_words};
 
 use super::super::types::{FnSig, InferredType};
 use super::builtin_entries::builtin_registry;
@@ -208,11 +211,9 @@ impl TypeRegistryBuilder {
 
     /// 具体化の名前の型引数を、レジストリの名前にする（`l.Box[__main__.Dog]` → `l.Box[Dog]`）。引く側（`TypeRegistry::resolve`）と同じ綴り。
     fn unplace_instance(&mut self, name: &mut String) {
-        if crate::module_path::has_placed(name) {
+        if has_placed(name) {
             self.reg.placed_types = true;
-            let shown = crate::module_path::map_type_words(name, |w| {
-                Ok::<_, std::convert::Infallible>(self.reg.unplaced(w).map(std::borrow::Cow::into_owned))
-            });
+            let shown = map_type_words(name, |w| Ok::<_, Infallible>(self.reg.unplaced(w).map(Cow::into_owned)));
             *name = shown.expect("infallible");
         }
     }
@@ -269,16 +270,16 @@ impl TypeRegistryBuilder {
     /// 文のスライスを先行スキャンして関数・クラス・trait のシグネチャ情報を収集する。
     pub(in crate::type_check) fn collect(&mut self, stmts: &[Stmt]) {
         // 別のモジュールの型を型引数に持つ具体化（`Box[__main__.Dog]`）は、引く側と同じ名前で登録する
-        if stmts.iter().any(|s| instance_decl_name(s).is_some_and(crate::module_path::has_placed)) {
-            let mut stmts = stmts.to_vec();
-            for st in &mut stmts {
-                if let Stmt::ClassDef { name, .. } | Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } = st {
+        // ⚠ 1 文ずつ直す。名前の決まり方（`TypeRegistry::unplaced`）は、前の文の `import` で読み込んだモジュール（`__main__`）による
+        for st in stmts {
+            let mut st = Cow::Borrowed(st);
+            if instance_decl_name(&st).is_some_and(has_placed) {
+                if let Stmt::ClassDef { name, .. } | Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } = st.to_mut() {
                     self.unplace_instance(name);
                 }
             }
-            return self.collect_named(&stmts);
+            self.collect_named(std::slice::from_ref(&*st));
         }
-        self.collect_named(stmts)
     }
 
     fn collect_named(&mut self, stmts: &[Stmt]) {

@@ -1,4 +1,4 @@
-// vm/run_report.rs — 診断 `AR_VM_RUNS=1`: VM と解析器が走った所を標準エラーへ出す（full_compile_plan.md 6-1・6-2）。
+// run_report.rs — 診断 `AR_VM_RUNS=1`: VM と解析器が走った所を標準エラーへ出す（full_compile_plan.md 6-1・6-2）。
 //
 // 目標 3（付属 DLL と exe に VM を含めない）までの残りを測る。単独で動くプログラムが VM を使った所を、
 // `VM-RUN<TAB><段階><TAB><種類><TAB><ファイル>:<行>` の行で出す（同じ行は 1 度だけ）。
@@ -11,8 +11,6 @@
 // - 種類: `parse` / `expand` / `check`
 // `scripts/standalone_gate.ps1` が読んで、VM を使ったプログラムと、起動時に解析器を使ったプログラムを数える。
 
-use crate::interpreter::Interpreter;
-use crate::vm::Chunk;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -26,11 +24,13 @@ fn on() -> bool {
     *ON.get_or_init(|| std::env::var("AR_VM_RUNS").is_ok_and(|v| !v.is_empty()))
 }
 
-/// `AR_VM_RUNS` が空でない値で設定されていれば、`chunk` を走らせることを出す（VM の入口 `vm::run` / `resume_frame` が呼ぶ）。
+/// `AR_VM_RUNS` が空でない値で設定されていれば、VM が走ることを出す（VM の入口 `vm::run` / `resume_frame` が呼ぶ）。`at` は段階と位置。
 #[inline]
-pub(super) fn note(interp: &Interpreter, chunk: &Chunk, kind: &str) {
+#[allow(dead_code)] // VM の無いビルドは呼ばない
+pub(crate) fn note_vm(kind: &str, at: impl FnOnce() -> (&'static str, String)) {
     if on() {
-        report(interp, chunk, kind);
+        let (stage, at) = at();
+        print_once(format!("VM-RUN\t{stage}\t{kind}\t{at}"));
     }
 }
 
@@ -50,12 +50,6 @@ pub(crate) fn note_front(kind: &str, file: &str) {
 }
 
 #[cold]
-fn report(interp: &Interpreter, chunk: &Chunk, kind: &str) {
-    let stage = if interp.is_meta_expanding() { "expand" } else { "run" };
-    let at = chunk.spans.first().map_or_else(|| "?".to_string(), |s| format!("{}:{}", s.file, s.line));
-    print_once(format!("VM-RUN\t{stage}\t{kind}\t{at}"));
-}
-
 fn print_once(line: String) {
     static SEEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());

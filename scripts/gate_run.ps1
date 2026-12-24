@@ -96,6 +96,13 @@ function Split-GateVmDump([string]$Text) {
     return [pscustomobject]@{ Dump = $dump.ToString(); Rest = $r }
 }
 
+# テストが要る環境変数: ファイルの 1 行目の `# env: K=V`（gate/README.md 1 節）。無ければ空の表。
+function Get-GateTestEnv([string]$File) {
+    $first = [IO.File]::ReadLines($File) | Select-Object -First 1
+    if ($first -match '^# env: (\w+)=(\S+)$') { return @{ $Matches[1] = $Matches[2] } }
+    return @{}
+}
+
 function Start-GateProcess($Exe, $File, $WorkDir, $ExtraEnv, $Out, $Err, $Diag) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $env:ComSpec
@@ -108,9 +115,8 @@ function Start-GateProcess($Exe, $File, $WorkDir, $ExtraEnv, $Out, $Err, $Diag) 
     $psi.CreateNoWindow = $true
     foreach ($k in $ExtraEnv.Keys) { $psi.EnvironmentVariables[$k] = [string]$ExtraEnv[$k] }
     $psi.EnvironmentVariables['AR_DIAG_OUT'] = $Diag
-    # テストが要る環境変数: ファイルの 1 行目の `# env: K=V`（gate/README.md 1 節）
-    $first = [IO.File]::ReadLines($File) | Select-Object -First 1
-    if ($first -match '^# env: (\w+)=(\S+)$') { $psi.EnvironmentVariables[$Matches[1]] = $Matches[2] }
+    $testEnv = Get-GateTestEnv $File
+    foreach ($k in $testEnv.Keys) { $psi.EnvironmentVariables[$k] = $testEnv[$k] }
     return [Diagnostics.Process]::Start($psi)
 }
 

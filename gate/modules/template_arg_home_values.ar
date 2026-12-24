@@ -1,0 +1,28 @@
+# template_arg_home_values.ar — import した値テンプレート（`Row[T]<|N|>`）の型引数も、書いた所で見える型を指す
+#
+# 型引数の指す型を決める処理（open_bugs.md #145・#146）と、依存型の照合は別々に型の表を引く。両方が同じ具体化を見ることを、入口と
+# `shelf` が同じ名前の `Dog` を持つ形で確かめる。対になる禁止の形: template_arg_home_values_error.ar
+from ..lib.check import check_eq
+
+import template_arg_home_values_mods.shelf as shelf
+from template_arg_home_values_mods.shelf import Row, last
+
+class Dog:
+    let name: str
+
+check_eq(shelf.own(), 4, "the module's own Dog")
+
+let mine: shelf.Row[Dog]<|2|> = shelf.Row[Dog]<|2|>([Dog("a"), Dog("b")])
+let theirs: Row[shelf.Dog]<|1|> = Row[shelf.Dog]<|1|>([shelf.Dog(7)])
+check_eq((mine.size(), mine.at(1).name, theirs.size(), theirs.at(0).n), (2, "b", 1, 7), "fields and conditions")
+check_eq((mine.holds(Dog("c")), mine.holds(shelf.Dog(1)), theirs.holds(Dog("c")), theirs.holds(shelf.Dog(1))),
+    (True, False, False, True), "T in a method")
+check_eq((last[Dog](mine.xs).name, shelf.last[shelf.Dog](theirs.xs).n), ("b", 7), "a function with a condition")
+check_eq([d.name for d in shelf.both[Dog](mine, Row[Dog]<|2|>([Dog("c"), Dog("d")]))], ["a", "b", "c", "d"], "two rows of one length")
+
+fn pick(let r: Row[Dog]<|2|>) -> str:
+    return r.at(0).name + last[Dog](r.xs).name
+check_eq(pick(mine), "ab", "in a function of the entry")
+
+let any_row: Any = mine
+check_eq((any_row is Row[Dog], any_row is Row[shelf.Dog]), (True, False), "is Row[..]")

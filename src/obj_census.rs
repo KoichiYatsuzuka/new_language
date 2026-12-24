@@ -98,12 +98,11 @@ pub(crate) fn vm_only() -> bool {
 }
 
 /// 作った数と放した数を 1 行で標準エラーへ出す（`OBJ-CENSUS inst=3/3 list=..`）。
+/// ⚠ コンパイル済みの入れ子の関数の構文木の写しは、DLL と同じくプロセスの終わりまで持つ（文字列のリテラルを含む）。呼ぶ側が、先に
+///   `interpreter::forget_definitions` で捨てる。
 // ⚠ 拡張の wasm は呼ばない（exe だけが使う）
 #[allow(dead_code)]
 pub(crate) fn dump() {
-    // コンパイル済みの入れ子の関数の構文木の写しは、DLL と同じくプロセスの終わりまで持つ（文字列のリテラルを含む）。数える前に捨てる
-    #[cfg(feature = "native")]
-    crate::interpreter::forget_definitions();
     let mut line = String::from("OBJ-CENSUS");
     for (i, name) in KIND_NAMES.iter().enumerate() {
         let made = MADE[i].load(Ordering::Relaxed);

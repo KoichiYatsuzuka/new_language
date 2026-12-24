@@ -76,6 +76,8 @@ mod repl;
 mod obj_census;
 // 診断 `AR_CB_COUNT=1`: コンパイル済みのコードがコールバックを呼んだ回数（object_memory_plan.md 3-15）。
 mod cb_count;
+// 診断 `AR_VM_RUNS=1`: VM と解析器が走った所（full_compile_plan.md 6-1）。
+mod run_report;
 // 走っている非同期タスクのスレッドの数（評価器と `shared_text` が読む）。
 mod live_tasks;
 // 組み込みの名前の表（パーサ・型検査・評価器が引く）。
@@ -298,7 +300,7 @@ fn run_prepared(program: Prepared, entry: Entry, cli_args: CliArgs) -> Result<()
     // ⚠ 展開で消えたメタ関数を通常コードから呼んでいたら、`NameError` に理由を書き添える（タスク 3-8）。
     let explain = |msg: String| meta_expand::explain_removed_metafn(msg, &metafns);
     // 入口の `.arc` なら、文を順に進めるのは機械語の初期化関数（full_compile_plan.md 5-3・`exec/native_body.rs`）
-    vm::run_report::program_starts();
+    run_report::program_starts();
     let outcome = interp.run_module_stmts(&stmts, &mut |interp, stmt| {
         interp.forget_error_site();
         interp.exec(stmt)
@@ -486,6 +488,8 @@ fn run_loaded(args: &[String], load: impl FnOnce() -> Result<Entry, String> + Se
         }
     };
     if obj_census::enabled() {
+        #[cfg(feature = "native")]
+        interpreter::forget_definitions();
         obj_census::dump();
     }
     if cb_count::enabled() {

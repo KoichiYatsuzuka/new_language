@@ -136,7 +136,8 @@ impl ModuleScopes {
     /// ⚠ モジュールの名前の接頭辞を持たない綴り（Python の入れ子クラス `Outer.Inner` など）は
     ///   対象外（`None`）。ここが答えるのは「どのモジュールの型か」が綴りから判るものだけ。
     pub(in crate::type_check) fn unreachable_module_type(&self, name: &str) -> Option<(String, Option<String>)> {
-        if !name.contains('.') {
+        // 宣言した場所を付けた名前（`__main__.Dog`）は、import によらず引ける
+        if !name.contains('.') || crate::module_path::split_placed(name).is_some() {
             return None;
         }
         let scope = self.current()?;
