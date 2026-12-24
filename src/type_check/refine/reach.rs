@@ -38,7 +38,7 @@ use crate::type_check::names;
 use crate::type_check::registry::TypeRegistry;
 use crate::type_check::types::InferredType as T;
 use crate::type_check::TypeChecker;
-use frames::{InFrame, declared, frames};
+use frames::{Globals, InFrame, frames};
 pub(super) use frames::{decorators, defaults, each_expr, field_inits};
 
 /// 見えない所から届く変数のどれか、を表す隠れた名前。
@@ -181,6 +181,8 @@ pub(super) struct Reach<'a> {
     fn_vars: HashSet<(String, String)>,
     /// 入れ子の関数（モジュールと名前）
     nested: HashSet<(String, String)>,
+    /// 最上位で宣言した名前（モジュールごと・`from m import x` の名前も）
+    globals: Globals,
     /// `@装飾子` を付けた関数・クラス（修飾名）。呼ぶと、装飾子の返したものが走る
     decorated: Names,
     /// `Effect::gives` を求め終えたか
@@ -294,7 +296,7 @@ fn into_mut(args: &[CallArg], params: &[Par], skip: usize, f: &mut dyn FnMut(&Ex
 impl<'a> Reach<'a> {
     /// プログラム（と、そこから取り込む Arrow のモジュール）の関数の影響を求める。
     pub(super) fn new(stmts: &[Stmt], reg: &'a TypeRegistry, tables: &'a Tables, ann: &'a AstAnnotations) -> Self {
-        let mut r = Reach { reg, tables, ann, effects: HashMap::new(), breakable_names: HashMap::new(), python_names: Names::new(), fn_vars: HashSet::new(), nested: HashSet::new(), decorated: Names::new(), given: false };
+        let mut r = Reach { reg, tables, ann, effects: HashMap::new(), breakable_names: HashMap::new(), python_names: Names::new(), fn_vars: HashSet::new(), nested: HashSet::new(), globals: Globals::default(), decorated: Names::new(), given: false };
         r.effects.insert(Key::Implicit, Effect::default());
         let mut modules: Vec<(String, &[Stmt])> = vec![(String::new(), stmts)];
         let mut i = 0;
@@ -314,6 +316,7 @@ impl<'a> Reach<'a> {
         // 呼び先を見分けるのに、入れ子の関数の名前と仮引数が先に要る
         for (module, body) in &modules {
             r.names_in(module, body, 0);
+            r.globals.add(module, body);
         }
         for given in [false, true] {
             r.given = given;
@@ -482,7 +485,7 @@ impl<'a> Reach<'a> {
     /// 関数 1 つの本体から、影響とほかの関数への渡し方を集める。入れ子の本体も、走ったとみなして足す。
     fn visit(&mut self, module: &str, key: &Key, frame: &Frame) {
         if !self.given {
-            let local = declared(frame);
+            let local = self.globals.own(module, frame);
             let mut gives = false;
             if frame.alias {
                 self.returned(module, frame, &mut |n, _| gives |= !local.contains(n));
@@ -516,7 +519,7 @@ impl<'a> Reach<'a> {
             Event::Python | Event::Pause | Event::Assign(_) | Event::Store(_) | Event::LoopEnd(..) => {}
         });
         if frame.alias {
-            let local = declared(frame);
+            let local = self.globals.own(module, frame);
             self.returned(module, frame, &mut |n, ty| {
                 if !local.contains(n) {
                     let breaks = self.breakable_names.get(n).copied().or_else(|| self.type_breaks(ty?));
@@ -548,7 +551,7 @@ impl<'a> Reach<'a> {
         let mut out = self.writes_with(module, frame.body, None, false);
         frames(frame.body, &mut |f| out.extend(self.writes_outside(module, f)));
         out.remove(YIELDS);
-        let local = declared(frame);
+        let local = self.globals.own(module, frame);
         out.retain(|n| !local.contains(n));
         out
     }
@@ -767,7 +770,7 @@ impl<'a> Reach<'a> {
             });
         }
         frames(frame.body, &mut |f| out.extend(self.free(module, f)));
-        let local = declared(frame);
+        let local = self.globals.own(module, frame);
         let outside = |n: &String| !local.contains(n) && n != OUTER && n != YIELDS;
         out.all.retain(outside);
         out.rebound.retain(outside);
@@ -899,11 +902,6 @@ impl<'a> Reach<'a> {
             Breaks::of_ty(&f.ty).or_else(|| self.class_breaks(inner()?, seen))
         })
     }
-
-    // ── 呼び先 ──────────────────────────────────────────────────────────────────
-
-    // ── 出来事 ──────────────────────────────────────────────────────────────────
-
 }
 
 /// 利用者が書いた `__init__`（自動のものは、引数を写して持つだけ）。

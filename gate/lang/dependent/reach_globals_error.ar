@@ -1,0 +1,76 @@
+# reach_globals_error.ar — 後で宣言する大域と同じ名前を、ブロックの中だけで使う関数（dependent_types_plan.md の D-3）
+#
+# ブロックの中で宣言した `g` は、ブロックの外では見えない。外の `g` は後で宣言する大域なので、関数は大域を書き換える。
+# `from m import x` の名前も同じ。`ok` は自分の `h` だけを書き換えるので、大域の `h` について確かめたことは残る。
+
+fn need3(let xs: list[int]<|3|>) -> int:
+    return xs[2]
+
+fn after_loop() -> None:
+    for g in [[1], [2]]:
+        print(g)
+    g.pop()
+
+fn after_except() -> None:
+    try:
+        print(1)
+    except ValueError as g:
+        print(g)
+    g.pop()
+
+fn after_if() -> None:
+    if True:
+        let g = 1
+        print(g)
+    g.pop()
+
+fn after_comprehension() -> None:
+    let ys = [g for g in [1, 2]]
+    print(ys)
+    g.pop()
+
+fn from_nested() -> None:
+    fn inner() -> None:
+        g.pop()
+    inner()
+    if True:
+        let g = 1
+        print(g)
+
+fn imported() -> None:
+    for shared in [[1], [2]]:
+        print(shared)
+    shared.pop()
+
+fn ok() -> None:
+    if True:
+        mut h: list[int] = [1]
+        h.pop()
+    for h in [[1], [2]]:
+        print(h)
+
+from .reach_mods.state import shared
+mut g: list[int] = [1, 2, 3]
+mut h: list[int] = [1, 2, 3]
+
+if len(g) == 3:
+    after_loop()
+    print(need3(g))                 # expect: static ConditionUnproven
+if len(g) == 3:
+    after_except()
+    print(need3(g))                 # expect: static ConditionUnproven
+if len(g) == 3:
+    after_if()
+    print(need3(g))                 # expect: static ConditionUnproven
+if len(g) == 3:
+    after_comprehension()
+    print(need3(g))                 # expect: static ConditionUnproven
+if len(g) == 3:
+    from_nested()
+    print(need3(g))                 # expect: static ConditionUnproven
+if len(shared) == 3:
+    imported()
+    print(need3(shared))            # expect: static ConditionUnproven
+if len(h) == 3:
+    ok()
+    print(need3(h))                 # OK

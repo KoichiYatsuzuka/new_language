@@ -1,5 +1,7 @@
 // type_check/refine/reach/frames.rs — 構文木の歩き方（1 つのフレームの文と式）。
 
+use std::collections::HashMap;
+
 use super::{Frame, FrameKind, inert_ann};
 use super::super::flow::Names;
 use crate::ast::{Expr, Param, Stmt};
@@ -100,7 +102,7 @@ pub(super) fn frames(body: &[Stmt], f: &mut dyn FnMut(&Frame)) {
 }
 
 /// フレームが束縛する名前。
-pub(super) fn declared(frame: &Frame) -> Names {
+fn declared(frame: &Frame) -> Names {
     let mut out: Names = frame.params.iter().map(|p| p.name.clone()).collect();
     out.insert("local::args".to_string());
     let mut more = Names::new();
@@ -124,6 +126,72 @@ pub(super) fn declared(frame: &Frame) -> Names {
     .body(frame.body);
     out.extend(more);
     out
+}
+
+/// 最上位で宣言した名前（モジュールごと・`from m import x` の名前も）。
+#[derive(Default)]
+pub(super) struct Globals(HashMap<String, Names>);
+
+impl Globals {
+    pub(super) fn add(&mut self, module: &str, body: &[Stmt]) {
+        let names = self.0.entry(module.to_string()).or_default();
+        for s in body {
+            each_declared_name(s, &mut |n, _, _| {
+                names.insert(n.to_string());
+            });
+        }
+    }
+
+    /// フレームが束縛する名前。同じ名前の大域も使うなら、その名前は含まない（どちらを指すかは区別しない）。
+    pub(super) fn own(&self, module: &str, frame: &Frame) -> Names {
+        let mut out = declared(frame);
+        if let Some(globals) = self.0.get(module) {
+            out.retain(|n| !globals.contains(n) || !leaks(frame, n));
+        }
+        out
+    }
+}
+
+/// フレームが、自分の束縛の見えない所でも `name` を使うか（ブロックの中だけで宣言した名前を、ブロックの外でも使う）。そこでの `name` は、
+/// 後ろで宣言する大域。大域を先に宣言してあれば、同じ名前の宣言は型検査がエラーにする。
+fn leaks(frame: &Frame, name: &str) -> bool {
+    !frame.params.iter().any(|p| p.name == name) && leaks_in(frame.body, name)
+}
+
+fn leaks_in(body: &[Stmt], name: &str) -> bool {
+    for s in body {
+        let (mut hit, mut bound) = (false, false);
+        stmt_walk::each_subpart(s, &mut |p| match p {
+            StmtPart::Expr(e) | StmtPart::MatchPattern(e) => hit |= leaks_out(e, name),
+            // `for` の変数と `except .. as e` は、すぐ後の本体で見える
+            StmtPart::Control(b) => hit |= !std::mem::take(&mut bound) && leaks_in(b, name),
+            StmtPart::ForTarget(n) | StmtPart::ExceptAlias(n) => bound |= n == name,
+            StmtPart::TargetName(n) => hit |= n == name,
+            StmtPart::FnBody { params, body } => hit |= !params.iter().any(|p| p.name == name) && leaks_in(body, name),
+            StmtPart::GenBody(b) | StmtPart::AsyncBody(b) | StmtPart::TypeBody(b) => hit |= leaks_in(b, name),
+            StmtPart::ProtocolBody(_) | StmtPart::ModuleBody(_) => {}
+        });
+        if hit {
+            return true;
+        }
+        let mut declares = false;
+        each_declared_name(s, &mut |n, _, _| declares |= n == name);
+        if declares {
+            return false;
+        }
+    }
+    false
+}
+
+fn leaks_out(e: &Expr, name: &str) -> bool {
+    let mut hit = matches!(e, Expr::Ident { name: n, .. } if n == name);
+    let mut bound = false;
+    expr_walk::each_subpart(e, &mut |p| match p {
+        SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => hit |= leaks_out(e, name),
+        SubPart::Body(b) => hit |= !bound && leaks_in(b, name),
+        SubPart::ForTarget(n) => bound |= n == name,
+    });
+    hit
 }
 
 /// `body` の中の式を、入れ子の本体の中も含めて全部渡す。
