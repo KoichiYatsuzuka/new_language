@@ -51,6 +51,13 @@ fn os_error() -> list[Any]:
         return [type(e).__name__, e.errno, e.strerror, str(e)]
 check_eq(os_error(), ["FileNotFoundError", 2, "no file", "[Errno 2] no file"], "the OSError group")
 
+# 単独で動くプログラム（`arrow --standalone`）は元のソースを持たないので、code_context は空（full_compile_plan.md D-22）。
+# scripts/standalone_gate.ps1 は、そのときだけ `--no-source` を付けて走らせる。
+fn context_has(let context: str, let text: str) -> bool:
+    if "no-source" in args:
+        return context == ""
+    return text in context
+
 # 同じ箇所の送出は同じ位置の値、別の行は別の値
 fn where(let k: int) -> tuple[int, bool, bool, str]:
     try:
@@ -64,7 +71,7 @@ let a = where(0)
 let b = where(1)
 check_eq([where(0), where(1)], [a, b], "the same site gives the same values")
 check_eq([a[0] + 1, a[1], a[2]], [b[0], True, True], "the line of each site")
-check_eq(["raise ValueError" in a[3], "raise KeyError" in b[3], "    try:" in a[3]], [True, True, True], "the source around the site")
+check_eq([context_has(a[3], "raise ValueError"), context_has(b[3], "raise KeyError"), context_has(a[3], "    try:")], [True, True, True], "the source around the site")
 
 fn repeated(let n: int) -> list[int]:
     mut lines: list[int] = []
@@ -84,5 +91,5 @@ fn mine() -> list[Any]:
     try:
         raise MyErr("m", "w")
     except MyErr as e:
-        return [e.why, str(e), e.line > 0, "raise MyErr" in e.code_context]
+        return [e.why, str(e), e.line > 0, context_has(e.code_context, "raise MyErr")]
 check_eq(mine(), ["w", "m", True, True], "a user exception")

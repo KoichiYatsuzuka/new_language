@@ -77,6 +77,17 @@
 //! ⚠ version 4 の DLL は 1 つの表から全部のエントリを引くので、「古い arrow」としてエラーにする。version 5 より前の exe は version 5 を
 //!   `unsupported .arc version 5` で読まない。
 //!
+//! # 形式（version 6）
+//!
+//! version 5 からソースを除いたもの（full_compile_plan.md 6-6・D-22）。`arrow --standalone` / `--standalone-exe` が作るプログラムのモジュールは
+//! この形で、構文木と型はプログラムの写し（`modules/program.image`）にある。プログラムの外では使えない（[`need_source`] がエラーにする）。
+//! 文の無いモジュールは DLL の長さが 0。
+//!
+//! ```text
+//! [4 bytes]  magic, [4 bytes] version (6), [4 bytes] name_len, [name_len] name
+//! （version 5 の n_callbacks 以降と同じ）
+//! ```
+//!
 //! ⚠ version 2 は使わない: 取り除いた inkwell の JIT のころ、LLVM のビットコードを持つ version 2 があった
 //!   （コミット `a8035d95` で削除済み）。その残りを新しい形として読み違えないよう、番号を飛ばす（今も読まない）。
 //!
@@ -95,6 +106,7 @@ pub const VERSION_V1: u32 = 1;
 pub const VERSION_V3: u32 = 3;
 pub const VERSION_V4: u32 = 4;
 pub const VERSION_V5: u32 = 5;
+pub const VERSION_V6: u32 = 6;
 
 /// この arrow の生成コードが前提にするオブジェクトのレイアウトとコールバックの表の版（version 5 の `.arc` に書き、読み取りが照らす）。
 /// ⚠ インスタンス・`str` / `list` / `dict` の配列（`interpreter::value::instance::block` など）を変えたら 1 足すこと
@@ -233,9 +245,19 @@ pub const RUNTIME_TABLE_LEN: u32 = 40;
 /// `.arc` の中身。
 pub struct ArcFile {
     pub module_name: String,
-    pub source: String,
-    /// version 1 のネイティブ部（関数の表 `(名前, 引数の数)` と DLL のバイト列）。version 0 は `None`。
+    /// 埋め込みのソース。version 6 は持たない（使う側は [`need_source`] を通す）
+    pub source: Option<String>,
+    /// ネイティブ部（関数の表 `(名前, 引数の数)` と DLL のバイト列）。version 0 と、version 6 の文の無いモジュールは `None`。
     pub native: Option<(Vec<(String, usize)>, Vec<u8>)>,
+}
+
+/// `.arc` から取り出したソース `source` を使う所が通す: 持たない `.arc`（version 6）はエラー（空のモジュールとして扱わない）。
+pub fn need_source(source: Option<String>) -> std::io::Result<String> {
+    source.ok_or_else(|| {
+        let msg = "it was made by `arrow --standalone` and holds no source, so only its own program can use it; \
+                   compile the module with `arrow --compile`";
+        std::io::Error::new(std::io::ErrorKind::InvalidData, msg)
+    })
 }
 
 /// `.arc` を読む（`crate::import_fs` 経由）。
@@ -255,19 +277,19 @@ pub fn parse(data: &[u8]) -> Result<ArcFile, String> {
 
     let version = read_u32(data, &mut pos)?;
     // version 2 は飛ばした番号（モジュールの doc）。表に無い番号は読まない
-    if !matches!(version, VERSION_V0 | VERSION_V1 | VERSION_V3 | VERSION_V4 | VERSION_V5) {
+    if !matches!(version, VERSION_V0 | VERSION_V1 | VERSION_V3 | VERSION_V4 | VERSION_V5 | VERSION_V6) {
         return Err(format!("unsupported .arc version {version}"));
     }
 
     let module_name = read_string(data, &mut pos)?;
-    let source = read_string(data, &mut pos)?;
+    let source = if version == VERSION_V6 { None } else { Some(read_string(data, &mut pos)?) };
 
     if version == VERSION_V0 {
         return Ok(ArcFile { module_name, source, native: None });
     }
 
     // version 1 / 3 の DLL はレイアウトの版 0、version 4 は今より前の版（モジュールの doc）。どれも DLL は使えない
-    if version != VERSION_V5 {
+    if version != VERSION_V5 && version != VERSION_V6 {
         return Err(format!(
             "it was compiled by an older arrow (.arc version {version}, this arrow writes version {VERSION_V5}); recompile it \
              with `arrow --compile`"
@@ -297,7 +319,7 @@ pub fn parse(data: &[u8]) -> Result<ArcFile, String> {
         ));
     }
 
-    // version 5: parse fn export table
+    // version 5 / 6: parse fn export table
     let n_fns = read_u32(data, &mut pos)? as usize;
     let mut exports = Vec::with_capacity(n_fns);
     for _ in 0..n_fns {
@@ -307,8 +329,14 @@ pub fn parse(data: &[u8]) -> Result<ArcFile, String> {
     }
 
     let payload = read_len_prefixed(data, &mut pos)?.to_vec();
+    // DLL が空なのは、version 6 の文の無いモジュールだけ
+    let native = match payload.is_empty() {
+        false => Some((exports, payload)),
+        true if version == VERSION_V6 && exports.is_empty() => None,
+        true => return Err("its native library is empty; recompile it with `arrow --compile`".to_string()),
+    };
 
-    Ok(ArcFile { module_name, source, native: Some((exports, payload)) })
+    Ok(ArcFile { module_name, source, native })
 }
 
 /// バイト列の現在位置から u32 をリトルエンディアンで読み取り、位置を4バイト進める。

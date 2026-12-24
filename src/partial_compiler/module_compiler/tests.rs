@@ -16,26 +16,26 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     let have = (crate::arc_format::CALLBACK_TABLE_LEN, crate::arc_format::RUNTIME_TABLE_LEN);
     let exports = vec![codegen::FnExport { name: "f".into(), n_params: 1 }];
     let ok = d.join("ok.arc");
-    std::fs::write(&ok, arc_with_native("fn f(let x: int) -> int:\n    return x\n", "ok", &exports, b"dll", have)).unwrap();
+    std::fs::write(&ok, arc_with_native(Some("fn f(let x: int) -> int:\n    return x\n"), "ok", &exports, b"dll", have)).unwrap();
     let arc = crate::arc_format::read(&ok).unwrap();
     assert_eq!(arc.native.as_ref().map(|(e, dll)| (e.len(), dll.as_slice())), Some((1, &b"dll"[..])));
     let loaded = load_tlc(&ok).unwrap();
     assert_eq!((loaded.name.as_str(), loaded.native.is_some()), ("ok", true));
 
     let newer = d.join("newer.arc");
-    std::fs::write(&newer, arc_with_native("", "newer", &exports, b"dll", (have.0 + 1, have.1))).unwrap();
+    std::fs::write(&newer, arc_with_native(Some(""), "newer", &exports, b"dll", (have.0 + 1, have.1))).unwrap();
     let err = load_tlc(&newer).err().unwrap().to_string();
     assert!(err.contains("compiled by a newer arrow") && err.contains("--compile"), "{err}");
     // 実行時の表が大きすぎる（3-18）
     let newer_rt = d.join("newer_rt.arc");
-    std::fs::write(&newer_rt, arc_with_native("", "newer_rt", &exports, b"dll", (have.0, have.1 + 1))).unwrap();
+    std::fs::write(&newer_rt, arc_with_native(Some(""), "newer_rt", &exports, b"dll", (have.0, have.1 + 1))).unwrap();
     let err = load_tlc(&newer_rt).err().unwrap().to_string();
     assert!(err.contains("compiled by a newer arrow") && err.contains("runtime callbacks"), "{err}");
 
     // レイアウトの版が違う version 5（新しい・古い）: 作り直すよう知らせてエラー
     let layout_of = |layout: u32| {
         let p = d.join(format!("layout{layout}.arc"));
-        std::fs::write(&p, arc_with_native("", "lay", &exports, b"dll", have)).unwrap();
+        std::fs::write(&p, arc_with_native(Some(""), "lay", &exports, b"dll", have)).unwrap();
         let mut bytes = std::fs::read(&p).unwrap();
         // 版は表の大きさの直後（magic 4・version 4・名前 4+3・ソース 4+0・表の大きさ 4 + 4）
         let at = 4 + 4 + (4 + 3) + 4 + 4 + 4;
@@ -110,7 +110,7 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     v0.extend_from_slice(&crate::arc_format::VERSION_V0.to_le_bytes());
     write_len_prefixed(&mut v0, b"src");
     write_len_prefixed(&mut v0, b"let x = 1\n");
-    assert!(crate::arc_format::parse(&v0).is_ok_and(|a| a.native.is_none() && a.source == "let x = 1\n"));
+    assert!(crate::arc_format::parse(&v0).is_ok_and(|a| a.native.is_none() && a.source.as_deref() == Some("let x = 1\n")));
 
     // version 2（取り除いた JIT のビットコードの形）は今も読まない（新しい形と読み違えない）
     let mut v2 = v1.clone();
@@ -118,6 +118,29 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     let err = crate::arc_format::parse(&v2).err().expect("version 2 must be refused");
     assert!(err.contains("unsupported .arc version 2"), "{err}");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// version 6（単独で動くプログラムのモジュール・full_compile_plan.md 6-6）はソースを持たない: 機械語は読め、ソースを使う所
+/// （`need_source`）はエラーになる。DLL が空なら機械語の無いモジュール。版は version 5 と同じに照らす。
+#[test]
+fn an_arc_of_a_standalone_program_holds_no_source() {
+    let have = (crate::arc_format::CALLBACK_TABLE_LEN, crate::arc_format::RUNTIME_TABLE_LEN);
+    let exports = vec![codegen::FnExport { name: "f".into(), n_params: 1 }];
+    let arc = crate::arc_format::parse(&arc_with_native(None, "a.b", &exports, b"dll", have)).unwrap();
+    assert_eq!((arc.module_name.as_str(), arc.source.as_deref()), ("a.b", None));
+    assert_eq!(arc.native, Some((vec![("f".to_string(), 1)], b"dll".to_vec())));
+    let err = crate::arc_format::need_source(arc.source).err().unwrap().to_string();
+    assert!(err.contains("holds no source") && err.contains("arrow --compile"), "{err}");
+
+    let empty = crate::arc_format::parse(&arc_with_native(None, "empty", &[], &[], (0, 0))).unwrap();
+    assert!(empty.source.is_none() && empty.native.is_none());
+    // DLL が空なのに関数がある・version 5 なのに DLL が空: 機械語の無いモジュールとは読まずエラー
+    for broken in [arc_with_native(None, "m", &exports, &[], have), arc_with_native(Some(""), "m", &[], &[], have)] {
+        assert!(crate::arc_format::parse(&broken).err().is_some_and(|e| e.contains("native library is empty")));
+    }
+
+    let newer = crate::arc_format::parse(&arc_with_native(None, "a", &exports, b"dll", (have.0 + 1, have.1)));
+    assert!(newer.err().is_some_and(|e| e.contains("compiled by a newer arrow")));
 }
 
 /// 生成した IR が使うエントリの最大の番号 + 1 を表ごとに数え、表の型（`%ArCallbacks` / `%ArRuntime`）のエントリの数はこの exe の表と同じ。

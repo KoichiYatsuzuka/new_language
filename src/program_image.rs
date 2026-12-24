@@ -4,7 +4,10 @@
 // （`partial_compiler::standalone`）に入口から届く全モジュールを処理した結果で、`modules/program.image` に置く（`standalone.json` の `image`）。
 // 中身のバイト列は `crate::image_codec`。書いた arrow と同じビルドだけが読む（`standalone.json` の `runtime`）。
 //
-// `.arc` から読むのは機械語（とエラーに出すソースの行）だけになる。`arrow.exe` は今までどおり `.ar` / `.arc` のソースから処理する。
+// 構文木は、走らせるときに読む部分だけを書く（関数の本体や最上位の文の中身は機械語にあり、写しには残さない・[`runtime_tree`]・6-6）。
+// `.arc` から読むのは機械語だけで、元のソースはどこにも入らない。`arrow.exe` は今までどおり `.ar` / `.arc` のソースから処理する。
+
+mod runtime_tree;
 
 use crate::ast::Stmt;
 use crate::image_codec::{self, WritePaths};
@@ -53,8 +56,11 @@ struct Image {
     builtin_types: Vec<Stmt>,
 }
 
-/// 写しのバイト列を作る。
-pub fn write(program: Prepared, modules: Vec<ModuleCode>, paths: WritePaths) -> Result<Vec<u8>, String> {
+/// 写しのバイト列を作る。構文木と式ごとの型は、走らせるときに読むものだけにする（[`runtime_tree`]）。
+pub fn write(mut program: Prepared, modules: Vec<ModuleCode>, paths: WritePaths) -> Result<Vec<u8>, String> {
+    let (stmts, nodes) = runtime_tree::runtime_tree(&program.stmts);
+    program.stmts = stmts;
+    program.annotations.retain_nodes(&nodes);
     let image = Image { program, modules, builtin_types: crate::type_check::builtins::type_decls() };
     image_codec::write_with_paths(&image, paths).map_err(|e| format!("Error: cannot write the program image: {e}"))
 }
@@ -173,9 +179,17 @@ freeze d
         let (_, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
         let readonly = crate::readonly_fns::analyze(&stmts);
         let paths = || WritePaths { files: HashMap::new(), entry_dir: PathBuf::from("C:/work") };
-        let bytes = write(Prepared { stmts, annotations, readonly, metafns, warnings: vec!["w".into()] }, Vec::new(), paths()).unwrap();
-        let back: Image = image_codec::read_with_paths(&bytes, Path::new("C:/work")).unwrap();
+        let read = |bytes: &[u8]| -> Image { image_codec::read_with_paths(bytes, Path::new("C:/work")).unwrap() };
+        let program = Prepared { stmts, annotations, readonly, metafns, warnings: vec!["w".into()] };
+        let whole = Image { program, modules: Vec::new(), builtin_types: crate::type_check::builtins::type_decls() };
+        let bytes = image_codec::write_with_paths(&whole, paths()).unwrap();
+        let back = read(&bytes);
         assert!(back.program.stmts.len() > 10 && !back.builtin_types.is_empty());
-        assert!(write(back.program, back.modules, paths()).unwrap() == bytes);
+        assert!(image_codec::write_with_paths(&back, paths()).unwrap() == bytes);
+        // 写しに書くのは、走らせるときに要る部分だけ。読んで書き直しても変わらない
+        let trimmed = write(back.program, back.modules, paths()).unwrap();
+        assert!(trimmed.len() < bytes.len());
+        let back = read(&trimmed);
+        assert!(write(back.program, back.modules, paths()).unwrap() == trimmed);
     }
 }

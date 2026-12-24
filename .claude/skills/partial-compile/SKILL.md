@@ -10,7 +10,7 @@ This produces two files next to the source:
 
 | Output file | Contents |
 |-------------|----------|
-| `{stem}.arc` | Compiled module: binary header + embedded source text, optionally with a native shared library embedded (version 5; a DLL of an older version or another object layout is refused) |
+| `{stem}.arc` | Compiled module: binary header + embedded source text, optionally with a native shared library embedded (version 5; a DLL of an older version or another object layout is refused). The modules of a `--standalone` program hold no source (version 6) |
 | `{stem}.ars` | Type stub: function/class/trait signatures with `...` bodies (used by the VS Code extension and the static type checker) |
 
 ## Canonical demo
@@ -116,16 +116,17 @@ Inside `llvm_codegen/` (each file starts with a comment saying what it covers; t
 ## The `.arc` Binary Format
 
 `src/arc_format.rs` is the only definition (its module comment gives every version field by field). `MAGIC = b"TLC\x00"` is at
-byte 0 of every valid file. This arrow writes two versions:
+byte 0 of every valid file. This arrow writes three versions:
 
 ```
 [4 bytes]  magic    : b"TLC\x00"
-[4 bytes]  version  : u32 LE   (0 = source only, 5 = with a DLL)
+[4 bytes]  version  : u32 LE   (0 = source only, 5 = source and DLL, 6 = DLL only)
 [4 bytes]  name_len : u32 LE
 [name_len] name     : UTF-8 module name
+-- versions 0 and 5 only --
 [4 bytes]  src_len  : u32 LE
 [src_len]  source   : UTF-8 source text
--- version 5 only --
+-- versions 5 and 6 only --
 [4 bytes]  n_callbacks   : u32 LE   entries of ArCallbacks (interpreter table) the DLL uses
 [4 bytes]  n_runtime     : u32 LE   entries of ArRuntime (runtime table) the DLL uses
 [4 bytes]  object_layout : u32 LE   arc_format::OBJECT_LAYOUT of the arrow that compiled it
@@ -139,6 +140,10 @@ for each fn:
 ```
 
 Version 0 is written when native compilation is skipped (no function, definition or import in the module, or no compiler).
+Version 6 is written only by `--standalone` / `--standalone-exe` (full_compile_plan.md 6-6, D-22): the program's trees and types are in
+`program.image`, so the original source is not shipped; `dll_len` is 0 for a module without statements. Everything that needs the source of
+an `.arc` (`arrow x.arc`, `import` of an `.arc`, building from an `.arc` entry) goes through `arc_format::need_source`, which turns a
+version 6 file into an error instead of an empty module.
 
 **What `arc_format::parse` refuses** (a static import error, the same in the CLI and the VS Code extension; it says to recompile
 with `arrow --compile`):
@@ -146,8 +151,8 @@ with `arrow --compile`):
 | File | Reason given |
 |------|--------------|
 | a DLL of version 1 / 3 / 4 | compiled by an older arrow (version 2 is refused as unsupported: it was the format of a removed JIT backend) |
-| version 5 with another `object_layout` | compiled by an older / a newer arrow — compared **before** the table sizes |
-| version 5 with a larger table than this arrow has | compiled by a newer arrow |
+| version 5 / 6 with another `object_layout` | compiled by an older / a newer arrow — compared **before** the table sizes |
+| version 5 / 6 with a larger table than this arrow has | compiled by a newer arrow |
 
 **When to raise `OBJECT_LAYOUT`** (13 since full_compile_plan.md 5-8: every exported name carries the module name; the constant's comment lists what each number changed): the bytes of an
 instance / `str` / `list` / `dict` / `set` / `bytes` block, of `ClassDesc`, `ErrSlot` or `ArArg`; the tag numbers; the signature or
@@ -213,16 +218,16 @@ Entry point called by `lib.rs` when `--compile` is given.
 3. **Write** — the bytes of `arc_with_native(…)` (version 5) or `arc_of_source` (source only), depending on the outcome.
 4. Returns the paths of the `.arc` and the `.ars`.
 
-`compile_to_bytes` is the variant for `--standalone`: it writes nothing and returns an error when native code cannot be made
-(a module with neither functions, definitions nor imports is still a source-only `.arc`).
+`compile_to_bytes` is the variant for `--standalone`: it writes nothing, leaves the source out (version 6) and returns an error when
+native code cannot be made (a module without statements becomes a version 6 `.arc` without a DLL).
 
 ### `--standalone <entry> -o <dir>` (`standalone.rs`, full_compile_plan.md 2-3)
 
 Compiles the entry and every Arrow module it reaches into `<dir>/modules/`, keeping their relative positions (from the common
 ancestor directory), and records the entry in `<dir>/modules/standalone.json`. The import rules (`src/module_path.rs`) therefore
 find the same modules under the same names. It also copies the launcher next to `arrow.exe` (`arrow_launcher.exe`) as
-`<dir>/<entry stem>.exe` and the auxiliary DLL as `<dir>/arrow_runtime.dll` (3-4): run `<dir>/<entry stem>.exe [args]`
-(`arrow <dir>/modules/<entry>.arc` still works).
+`<dir>/<entry stem>.exe` and the auxiliary DLL as `<dir>/arrow_runtime.dll` (3-4): run `<dir>/<entry stem>.exe [args]`.
+`arrow <dir>/modules/<entry>.arc` is an error: the modules hold no source (6-6).
 
 - `standalone.json` is `{"entry": "app/run.arc", "format": 3, "runtime": "<runtime_version>"}`. `RuntimeFiles::beside_this_exe`
   refuses to build when the launcher or the DLL is missing, or when the DLL's `arrow_runtime_version` differs from this arrow's
@@ -260,8 +265,15 @@ find the same modules under the same names. It also copies the launcher next to 
   parsing, metafunction expansion and type checking — `Prepared` (statements with the import bodies inside, `AstAnnotations`,
   `ReadonlyFns`, removed metafunctions, warnings), the `.arc` of every module (`ModuleCode`), and the parsed built-in type
   declarations. The auxiliary DLL and the one-exe programs load it instead of processing the sources (`lib.rs` `run_program`:
-  `Entry::image_in` → `program_image::load` → `run_prepared`); from the `.arc` files they only take the machine code and the source text
-  that errors quote. `arrow.exe` never reads the image: it processes the `.arc`'s source (`prepare` → `run_prepared`).
+  `Entry::image_in` → `program_image::load` → `run_prepared`); from the `.arc` files they only take the machine code. `arrow.exe` never
+  reads the image: it processes sources (`prepare` → `run_prepared`).
+  - **Only what the run reads is written** (6-6; `src/program_image/runtime_tree.rs`): statement labels, the order of definitions, names,
+    parameters with their default expressions, types, docstrings; bodies and conditions are replaced by placeholders, and
+    `AstAnnotations::retain_nodes` keeps the types of the remaining nodes. ⚠ When run-time code starts reading another part of the trees,
+    keep that part in `runtime_tree` too (the module comment lists the readers); a missing part shows up only in standalone programs.
+  - No source is shipped, so an error report has the file, line, column and function name but no source lines, and `e.code_context` is
+    `""` (D-22, chosen by the user). `standalone_gate.ps1` searches the shipped files for lines of the original source (`SOURCE:`) and
+    drops the source lines from the reference's traceback; it passes `--no-source` to tests whose text contains `no-source`.
   - The bytes are positional, without names or a version of their own: only the same build reads them (`standalone.json`'s `runtime`).
     ⚠ `serde(skip)` on an enum **variant** shifts the variant numbers between writing and reading (serde counts the skipped ones only
     when writing), so variants that cannot occur after expansion are written like the others. A skipped *field* is fine: it comes back as its default.

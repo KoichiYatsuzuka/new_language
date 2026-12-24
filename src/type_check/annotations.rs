@@ -247,6 +247,69 @@ impl AstAnnotations {
         }
     }
 
+    /// `nodes` にある式の注釈だけを残し、型の表も、残した注釈が指すものだけに詰める（単独で動くプログラムの写し・full_compile_plan.md 6-6）。
+    /// 型の名前の集合（`arrow_classes` など）は変えない。
+    #[cfg(feature = "native")]
+    pub fn retain_nodes(&mut self, nodes: &std::collections::HashSet<u32>) {
+        // ⚠ 全部の表を書き並べる（表を足したら、番号で引くものか・型を指すものかをここで決める）
+        let AstAnnotations {
+            intern,
+            resolved,
+            directives,
+            calls,
+            binop_kind,
+            binop_miss: _,
+            unresolved_sources: _,
+            arrow_classes: _,
+            cpython_classes: _,
+            py_reads,
+            py_iters,
+            immutable_paths,
+            disjoint_args,
+            baked_defaults,
+            trivial_binds,
+            as_base,
+            uint_to_int,
+            cast_classes: _,
+            arg_orders,
+            conforming: _,
+            result_reads: _,
+        } = self;
+        resolved.retain(|id, _| nodes.contains(id));
+        directives.retain(|id, _| nodes.contains(id));
+        calls.retain(|id, _| nodes.contains(id));
+        binop_kind.retain(|id, _| nodes.contains(id));
+        py_reads.retain(|id, _| nodes.contains(id));
+        py_iters.retain(|id, _| nodes.contains(id));
+        immutable_paths.retain(|id| nodes.contains(id));
+        disjoint_args.retain(|id, _| nodes.contains(id));
+        baked_defaults.retain(|id, _| nodes.contains(id));
+        trivial_binds.retain(|id| nodes.contains(id));
+        as_base.retain(|id, _| nodes.contains(id));
+        uint_to_int.retain(|id| nodes.contains(id));
+        arg_orders.retain(|id, _| nodes.contains(id));
+
+        let mut ids: Vec<&mut TypeId> = Vec::new();
+        ids.extend(resolved.values_mut().chain(py_reads.values_mut()).chain(py_iters.values_mut()));
+        let args = calls.values_mut().flat_map(|c| &mut c.args);
+        let mut checks: Vec<&mut Directive> = directives.values_mut().collect();
+        for arg in args {
+            ids.push(&mut arg.ty);
+            checks.push(&mut arg.directive);
+        }
+        ids.extend(checks.into_iter().filter_map(|d| match d {
+            Directive::None => None,
+            Directive::CheckBefore(t) => Some(t),
+        }));
+        // 番号の順は保つ（表を回す順はプロセスごとに違う。同じプログラムの写しは同じバイト列になる）
+        let used: std::collections::BTreeSet<u32> = ids.iter().map(|t| t.0).collect();
+        let place: HashMap<u32, u32> = used.iter().zip(0..).map(|(&old, new)| (old, new)).collect();
+        *intern = used.iter().map(|&i| intern[i as usize].clone()).collect();
+        for t in ids {
+            t.0 = place[&t.0];
+        }
+    }
+
     /// `TypeId` から `InferredType` を引く。
     pub fn type_of(&self, id: TypeId) -> Option<&InferredType> {
         self.intern.get(id.0 as usize)

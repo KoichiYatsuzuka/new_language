@@ -35,7 +35,8 @@ fn build_with(entry: &Path, out: &Path, runtime: Option<RuntimeFiles>) -> Option
 }
 
 /// 出来たフォルダの入口が、ソースなしで走る: 入口より上のモジュール・`__init__` のあるパッケージ・`__init__` の無い空のパッケージ・
-/// `import[ar]`・モジュールから入口のフォルダのモジュールを読む書き方。エラーに出すファイル名は `.ar` の名前。
+/// `import[ar]`・モジュールから入口のフォルダのモジュールを読む書き方。エラーに出すファイル名は `.ar` の名前。出来たファイルには元のソースが
+/// 無く（コメントも残らない・6-6）、エラーのソースの行は空になる（D-22）。
 #[test]
 fn the_folder_runs_without_the_sources() {
     let run = "\
@@ -43,31 +44,38 @@ from ..lib.util import f, fail
 import pkg.inner
 import[ar] pkg as p
 import empty
+import nothing
 let n = f(1) + pkg.inner.g() + p.base
 if n != 112:
     raise ValueError(f\"wrong modules: {n}\")
 try:
     fail()
 except ValueError as e:
-    if not e.file.endswith(\"util.ar\") or e.line != 5:
-        raise ValueError(f\"wrong place: {e.file} {e.line}\")
+    if not e.file.endswith(\"util.ar\") or e.line != 5 or e.code_context != \"\":
+        raise ValueError(f\"wrong place: {e.file} {e.line} {e.code_context}\")
+# secret in the entry
 ";
     let d = project(
         "run",
         &[
             ("app/run.ar", run),
-            ("lib/util.ar", "fn f(let x: int) -> int:\n    return x + 1\n\nfn fail() -> None:\n    raise ValueError(\"x\")\n"),
+            ("lib/util.ar", "fn f(let x: int) -> int:\n    return x + 1\n\nfn fail() -> None:\n    raise ValueError(\"x\")  # secret\n"),
             ("app/pkg/__init__.ar", "let base = 10\n"),
             ("app/pkg/inner.ar", "import top\nfn g() -> int:\n    return top.t()\n"),
             ("app/top.ar", "fn t() -> int:\n    return 100\n"),
+            ("app/nothing.ar", "# secret in a module without statements\n"),
         ],
     );
     std::fs::create_dir_all(d.join("app/empty")).unwrap();
     let out = d.join("out");
     let Some(r) = build_or_skip(&d.join("app/run.ar"), &out) else { return };
     r.unwrap();
-    for f in ["app/run.arc", "app/top.arc", "app/pkg/__init__.arc", "app/pkg/inner.arc", "lib/util.arc"] {
-        assert!(out.join(MODULES_DIR).join(f).is_file(), "{f}");
+    let modules = ["app/run.arc", "app/top.arc", "app/nothing.arc", "app/pkg/__init__.arc", "app/pkg/inner.arc", "lib/util.arc"];
+    for f in modules.into_iter().chain([IMAGE]) {
+        let bytes = std::fs::read(out.join(MODULES_DIR).join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+        for text in ["secret", "return x + 1", "raise ValueError"] {
+            assert!(!bytes.windows(text.len()).any(|w| w == text.as_bytes()), "{f} holds {text:?}");
+        }
     }
     assert_eq!(
         std::fs::read_to_string(out.join(MODULES_DIR).join(MANIFEST)).unwrap(),
@@ -78,10 +86,14 @@ except ValueError as e:
     std::fs::remove_dir_all(d.join("app")).unwrap();
     std::fs::remove_dir_all(d.join("lib")).unwrap();
 
-    let entry = crate::load_entry(out.join("modules/app/run.arc").to_str().unwrap(), false).unwrap();
-    // 入口は単独で動くプログラムとして走る（DLL を開けなければエラー）。入口でないモジュールを直に走らせるときは違う
-    assert!(entry.standalone);
-    assert!(!crate::load_entry(out.join("modules/lib/util.arc").to_str().unwrap(), false).unwrap().standalone);
+    // 付属 DLL と同じく、写しから走らせる
+    let entry = crate::load_entry(out.join("modules/app/run.arc").to_str().unwrap(), true).unwrap();
+    assert!(entry.standalone && entry.image_in.is_some() && entry.source.is_none());
+    // 入口でないモジュールと、`arrow.exe` に渡したものは、ソースが要るのでエラー
+    for (f, relative_names) in [("modules/lib/util.arc", true), ("modules/app/run.arc", false)] {
+        let e = crate::load_entry(out.join(f).to_str().unwrap(), relative_names).err().unwrap();
+        assert!(e.starts_with("Error loading ") && e.contains("holds no source"), "{e}");
+    }
     let ran = std::thread::Builder::new()
         .stack_size(crate::INTERP_STACK_SIZE)
         .spawn(move || crate::run_program(entry, Default::default()))

@@ -14,6 +14,13 @@
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ...lib.check import emit, check_output
 
+# 単独で動くプログラム（`arrow --standalone`）は元のソースを持たないので、code_context は空（full_compile_plan.md D-22）。
+# scripts/standalone_gate.ps1 は、そのときだけ `--no-source` を付けて走らせる。
+fn context_ok(let context: str) -> bool:
+    if "no-source" in args:
+        return context == ""
+    return "raise" in context
+
 fn thrower(n: int) -> int:
     if n > 0:
         raise ValueError("boom")
@@ -25,16 +32,16 @@ try:
 except ValueError as e:
     emit([str("msg:"), str(e.message)])                                  # boom
     emit([str("file-ok:"), str(e.file.endswith("raise_span_fields.ar"))]) # True
-    emit([str("line:"), str(e.line)])                                     # 19（コピーの見出しで 3 行ずれた）
+    emit([str("line:"), str(e.line)])                                     # 26（もとの例題とは見出しと context_ok のぶんずれる）
     emit([str("col:"), str(e.col)])                                       # 9
-    emit([str("ctx-has-raise:"), str("raise" in e.code_context)])          # True
+    emit([str("ctx-has-raise:"), str(context_ok(e.code_context))])         # True
 
 # --- 最上位から raise（同じ組み立てを通る） ---
 try:
     raise IndexError("top")
 except IndexError as e:
-    emit([str("top-line:"), str(e.line)])                                 # 34（同上）
-    emit([str("top-ctx-has-raise:"), str("raise" in e.code_context)])      # True
+    emit([str("top-line:"), str(e.line)])                                 # 41（同上）
+    emit([str("top-ctx-has-raise:"), str(context_ok(e.code_context))])     # True
 
 # --- 位置が違えば line も違う（＝ 焼き込みが呼び出しごとに起きている） ---
 mut lines: list[int] = []
@@ -53,10 +60,10 @@ emit([str("distinct-lines:"), str(lines[0] != lines[1])])                 # True
 check_output([
     "msg: boom",
     "file-ok: True",
-    "line: 19",
+    "line: 26",
     "col: 9",
     "ctx-has-raise: True",
-    "top-line: 34",
+    "top-line: 41",
     "top-ctx-has-raise: True",
     "distinct-lines: True",
     "",

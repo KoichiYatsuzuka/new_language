@@ -9,7 +9,7 @@ use std::process::Command;
 
 use super::llvm_codegen as codegen;
 use super::stub_gen;
-use crate::arc_format::{MAGIC, OBJECT_LAYOUT, VERSION_V0, VERSION_V5};
+use crate::arc_format::{MAGIC, OBJECT_LAYOUT, VERSION_V0, VERSION_V5, VERSION_V6};
 use crate::ast::Stmt;
 use crate::type_check::AstAnnotations;
 
@@ -102,7 +102,7 @@ pub fn compile(
                 "NativeLib: {} function(s) (DLL) embedded in {}",
                 functions, tlc_path.display()
             );
-            arc_with_native(source, stem, &exports, bytes, callbacks)
+            arc_with_native(Some(source), stem, &exports, bytes, callbacks)
         }
         Err(e) => {
             eprintln!("NativeLib: skipped ({e})");
@@ -116,11 +116,10 @@ pub fn compile(
 
 /// `compile` の、ファイルに書かずに `.arc` の中身と公開する関数の数を返す版（単独で動くプログラムのビルド・full_compile_plan.md 2-3）。
 ///
-/// 違い: 機械語を作れなければ（clang が無い・失敗した・機械語にならない関数や文がある）、ソースだけの `.arc` にせずエラーにする。
-/// 付属 DLL と出来合いの exe に VM は無い（6-5）ので、残した関数はどこでも走らない。文の無いモジュールだけは、ソースだけの `.arc`
+/// 違い: 元のソースは入れない（version 6・6-6）。機械語を作れなければ（clang が無い・失敗した・機械語にならない関数や文がある）エラーにする:
+/// 付属 DLL と出来合いの exe に VM は無い（6-5）ので、残した関数はどこでも走らない。文の無いモジュールだけは、機械語の無い `.arc`
 /// （関数の数は 0）になる。`module` は `.arc` に書く名前（DLL の記号の頭にもなる・プログラムの中で一意にする）。
 pub fn compile_to_bytes(
-    source: &str,
     stmts: &[Stmt],
     source_path: &Path,
     module: &str,
@@ -128,9 +127,9 @@ pub fn compile_to_bytes(
 ) -> Result<(Vec<u8>, usize), String> {
     Ok(match compile_native(stmts, annotations, &source_path.to_string_lossy(), module, Purpose::Standalone)? {
         Some((NativePayload::Dll(dll), exports, callbacks, functions)) => {
-            (arc_with_native(source, module, &exports, &dll, callbacks), functions)
+            (arc_with_native(None, module, &exports, &dll, callbacks), functions)
         }
-        None => (arc_of_source(source, module), 0),
+        None => (arc_with_native(None, module, &[], &[], (0, 0)), 0),
     })
 }
 
@@ -353,7 +352,8 @@ fn sweep_stale_private_dirs(root: &Path, prefix: &str) {
 pub struct LoadedArc {
     /// `.arc` に書いた名前（`arrow --compile` はファイル名だけ。⚠ 一意ではない）
     pub name: String,
-    pub source: String,
+    /// 埋め込みのソース（`arc_format::ArcFile::source`）
+    pub source: Option<String>,
     pub native: Option<NativeData>,
 }
 
@@ -615,11 +615,11 @@ pub(crate) fn arc_of_source(source: &str, module_name: &str) -> Vec<u8> {
     buf
 }
 
-/// ネイティブペイロード(DLL バイト列)付きの `.arc`（version 5）の中身。`callbacks` は DLL が前提にする
-/// コールバックの表の大きさの (インタープリターの表, 実行時の表)（[`codegen::callbacks_required`]・known_bugs.md #29・
+/// ネイティブペイロード(DLL バイト列)付きの `.arc` の中身。`source` があれば version 5、無ければソースを持たない version 6
+/// （full_compile_plan.md 6-6）。`callbacks` は DLL が前提にするコールバックの表の大きさの (インタープリターの表, 実行時の表)（[`codegen::callbacks_required`]・known_bugs.md #29・
 /// object_memory_plan.md 3-18）。レイアウトの版は [`OBJECT_LAYOUT`]（2-1）。
 fn arc_with_native(
-    source: &str,
+    source: Option<&str>,
     module_name: &str,
     exports: &[codegen::FnExport],
     payload: &[u8],
@@ -627,9 +627,11 @@ fn arc_with_native(
 ) -> Vec<u8> {
     let mut buf = Vec::new();
     buf.extend_from_slice(MAGIC);
-    buf.extend_from_slice(&VERSION_V5.to_le_bytes());
+    buf.extend_from_slice(&if source.is_some() { VERSION_V5 } else { VERSION_V6 }.to_le_bytes());
     write_len_prefixed(&mut buf, module_name.as_bytes());
-    write_len_prefixed(&mut buf, source.as_bytes());
+    if let Some(source) = source {
+        write_len_prefixed(&mut buf, source.as_bytes());
+    }
     buf.extend_from_slice(&callbacks.0.to_le_bytes());
     buf.extend_from_slice(&callbacks.1.to_le_bytes());
     buf.extend_from_slice(&OBJECT_LAYOUT.to_le_bytes());

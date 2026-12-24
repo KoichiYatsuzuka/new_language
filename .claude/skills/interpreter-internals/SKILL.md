@@ -313,7 +313,9 @@ Built-in `property`: a class built in Rust on the first lookup of the name (`eva
 
 Exception propagation uses the error string `RAISE_SENTINEL = "\x00__raise__:..."` threading through Rust's `Result<_, String>`. The VM's exception table (`Chunk::try_ranges`: instruction ranges of `try` bodies → landing pads, looked up only when an error happens; speed_plan.md 3-12 replaced `SetupTry` / `PopTry`) and `ExcMatch` (the tree-walk `exec_try` was removed in #33) catch any error containing the sentinel, match it against the `except` handlers via `vm_exc_matches`, run the matching handler, and always run `finally`.
 
-`get_context_lines` extracts source lines around the raise site from the `code_context` stored on the exception instance.
+The source lines around the raise site (`code_context`, and the lines of a traceback) come from the texts registered with
+`add_source_text` (`raise_site.rs`): the entry only. A standalone program has no source, so nothing is registered, `code_context` is `""`
+and a traceback has only `File "..", line N, col M, in f` (full_compile_plan.md D-22).
 
 ---
 

@@ -410,7 +410,7 @@ pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>) -> Result
 fn read_entry(entry: &Path) -> Result<ScannedModule, String> {
     let read = |e: std::io::Error| format!("Error reading {}: {e}", entry.display());
     let source = if entry.extension().is_some_and(|e| e == "arc") {
-        crate::arc_format::read(entry).map_err(read)?.source
+        crate::arc_format::read(entry).and_then(|arc| crate::arc_format::need_source(arc.source)).map_err(read)?
     } else {
         std::fs::read_to_string(entry).map_err(read)?
     };
@@ -685,7 +685,7 @@ fn compile_one(
         None => check(&mut stmts)?.0,
     };
     let parts: Vec<_> = rel.with_extension("").components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    partial_compiler::compile_to_bytes(&m.source, &stmts, file, &parts.join("."), &annotations)
+    partial_compiler::compile_to_bytes(&stmts, file, &parts.join("."), &annotations)
         .map_err(|e| format!("Error: cannot compile '{}': {e}", m.filename))
 }
 

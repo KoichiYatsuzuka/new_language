@@ -232,7 +232,8 @@ impl Parser {
         // ⚠ `import[arc]`（`ArKind::Compiled`）は `.arc` を強制するので見ない。
         if is_compiled && kind == ArKind::Auto {
             let src_sibling = found.with_extension("ar");
-            if let (Ok(arc), Ok(on_disk)) = (
+            // ソースを持たない `.arc`（単独で動くプログラムのモジュール）は比べられない。下の `load_arc_source` がエラーにする
+            if let (Ok(crate::arc_format::ArcFile { source: Some(compiled), .. }), Ok(on_disk)) = (
                 crate::arc_format::read(&found),
                 crate::import_fs::read_to_string(&src_sibling),
             ) {
@@ -242,7 +243,7 @@ impl Parser {
                 // 字句解析は行末の CRLF と LF を同じに扱い、行の番号も変わらない。⚠ 違いが出るのは複数行の文字列
                 // リテラル（`"""…"""`）の中だけで、`\r` がそのまま値に入る。改行だけが違うのは git の書き出しの差なので、
                 // `.arc` の側（コンパイルしたときのソース）を使う。
-                if !same_source_ignoring_newlines(&arc.source, &on_disk) {
+                if !same_source_ignoring_newlines(&compiled, &on_disk) {
                     eprintln!(
                         "Warning: compiled module '{}' is out of date with '{}'; \
                          using the source (re-run `--compile` to refresh the .arc)",
@@ -299,14 +300,15 @@ impl Parser {
         #[cfg(not(feature = "editor"))]
         {
             let arc = crate::partial_compiler::load_tlc(path)?;
+            let source = crate::arc_format::need_source(arc.source)?;
             if let Some((_exports, payload)) = arc.native {
                 let native = crate::partial_compiler::ModuleNative { payload, module: Some(arc.name), file: Some(file.to_string()) };
                 crate::partial_compiler::cache_native(lang, &module.join("."), native);
             }
-            Ok(arc.source)
+            Ok(source)
         }
         #[cfg(feature = "editor")]
-        return crate::arc_format::read(path).map(|arc| arc.source);
+        return crate::arc_format::read(path).and_then(|arc| crate::arc_format::need_source(arc.source));
     }
 }
 

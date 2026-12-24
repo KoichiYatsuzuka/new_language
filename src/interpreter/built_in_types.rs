@@ -184,7 +184,7 @@ pub(super) fn empty_tuple() -> Value {
 ///
 /// 走らせるのは Rust の本体（full_compile_plan.md 6-4）。位置引数の `Meters(3)` は直接の格納の計画（`auto_init_plan`）が呼ばずに済ませるが、
 /// `Meters(value=3)` と `getattr(m, "__init__")(9)` は呼ぶ。⚠ 以前は構文木の本体だけで、VM の無い単独のプログラムでは走らせられなかった。
-/// 構文木の本体（`self.value = value`）は、その計画が「合成した `__init__`」と見分ける形（`synthesized_init_fields`）。
+/// 構文木の本体（`self.value = value`）は、その計画が「合成した `__init__`」と見分ける形（`synthesized_init`）。
 ///
 /// 例: `new_type Meters: int` なら `value_init("int", ..)`
 pub(super) fn value_init(type_name: &str, globals: u32) -> Rc<FnValue> {

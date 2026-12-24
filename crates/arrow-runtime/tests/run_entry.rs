@@ -118,16 +118,18 @@ fn runs_the_entry_with_user_args() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// エラーに出すファイル名は入口のディレクトリからの相対（入口は名前だけ・入口より上は `..`）。作業ディレクトリは別のフォルダ。
+/// エラーに出すファイル名は入口のディレクトリからの相対（入口は名前だけ・入口より上は `..`）。作業ディレクトリは別のフォルダ。元のソースは
+/// 配らないので、ソースの行は出ない（full_compile_plan.md D-22）。
 fn file_names_are_relative_to_the_entry() {
     let Some((root, cwd)) = program("names") else { return };
     let r = run(&root.join("modules/app/main.arc"), &["--fail"], &cwd);
     assert_eq!(r.code, Some(1), "{}", r.stderr);
     let util = Path::new("..").join("lib").join("util.ar");
-    for want in ["File \"main.ar\", line 6".to_string(), format!("File \"{}\", line 3", util.display())] {
-        assert!(r.stderr.contains(&want), "missing {want:?} in:\n{}", r.stderr);
-    }
-    assert!(!r.stderr.contains(&root.display().to_string()), "an absolute path in:\n{}", r.stderr);
+    let want = format!(
+        "Traceback (most recent call last):\n  File \"main.ar\", line 6, col 16, in <module>\n  File \"{}\", line 3, col 9, in twice\nValueError: negative\n",
+        util.display()
+    );
+    assert_eq!(r.stderr, want);
     let _ = std::fs::remove_dir_all(&root);
 }
 

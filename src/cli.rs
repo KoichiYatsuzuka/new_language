@@ -310,7 +310,8 @@ fn format_static_errors(errors: &[type_check::StaticTypeError]) -> String {
 
 /// 入口のソースを構文解析・展開・型検査する。走らせずに終わる診断（`AR_CHECK_ONLY` など）なら `None`。警告はここで出す。
 pub(super) fn prepare(entry: &Entry) -> Result<Option<Prepared>, String> {
-    let (source, filename) = (entry.source.as_str(), entry.filename.as_str());
+    let source = entry.source.as_deref().expect("only a program that runs from its image has no source");
+    let filename = entry.filename.as_str();
 
     // --- 字句解析: ソースをトークン列（Vec<Spanned>）に変換する ---
     #[cfg(feature = "prof")]
@@ -495,7 +496,7 @@ fn interpreter_main() {
                 .read_to_string(&mut buf)
                 .expect("failed to read stdin");
             let entry = Entry {
-                source: buf,
+                source: Some(buf),
                 filename: "<stdin>".to_string(),
                 source_dir: Some(std::path::PathBuf::new()),
                 shown_root: None,

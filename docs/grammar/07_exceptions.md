@@ -116,7 +116,7 @@ BaseException
 |---|---|---|
 | `message` | `str` | エラーメッセージ（CPython の `str(e)`） |
 | `args` | `tuple` | 作るときの位置引数（組み込みの例外とその派生だけ） |
-| `code_context` | `str` | 発生箇所のソースコンテキスト |
+| `code_context` | `str` | 発生箇所のソースコンテキスト（単独で動くプログラムでは空文字列） |
 | `file` | `str` | ファイル名 |
 | `line` | `int` | 行番号 |
 | `col` | `int` | 列番号 |
@@ -127,6 +127,8 @@ BaseException
 フィールドはどれも `let` です（open_bugs.md の #31）。利用者の例外クラスの `__init__` で 1 度だけ代入でき、作った後の
 `e.message = ..` は `mut e` でも静的なエラー `AssignToImmutableField` です（`setattr` は実行時の `TypeError`）。書き換えたい値は、
 クラス自身の `mut` のフィールドに持ちます。⚠ CPython の例外の属性は代入できます（Arrow との違い）。
+⚠ 単独で動くプログラム（`arrow --standalone` / `--standalone-exe` で作ったもの）は元のソースを含みません。`code_context` は
+空文字列になり、捕まえられなかったエラーの表示はファイル名・行・列・関数の名前だけで、ソースの行は出ません。
 
 ### 組み込みの例外を作る・表示する
 

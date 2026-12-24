@@ -191,7 +191,6 @@ struct Prepared {
 fn run_prepared(program: Prepared, entry: Entry, cli_args: CliArgs) -> Result<(), String> {
     let Prepared { stmts, annotations, readonly, metafns, .. } = program;
     let Entry { source, filename, native, standalone, .. } = entry;
-    let (source, filename) = (source.as_str(), filename.as_str());
 
     // --- インタープリタの初期化とソーステキストの登録 ---
     #[cfg(feature = "prof")]
@@ -219,7 +218,10 @@ fn run_prepared(program: Prepared, entry: Entry, cli_args: CliArgs) -> Result<()
     // ⚠ 注釈は上の `wire_resolution` が最上位グローバル集合と**対で**入れている（#88）。
     #[cfg(feature = "prof")]
     let _s_as = prof::SubTimer::new(prof::Sub::AnnotSource);
-    interp.add_source_text(filename, source);
+    // 写しから走らせるプログラムはソースを持たない: エラーの報告は位置と関数の名前だけになり、`e.code_context` は空（6-6・D-22）
+    if let Some(source) = &source {
+        interp.add_source_text(&filename, source);
+    }
     #[cfg(feature = "prof")]
     drop(_s_as);
     // ⚠⚠ エントリのディレクトリを実行時の import 探索先に**登録しない**（2026-10-02）。
@@ -367,7 +369,8 @@ const INTERP_STACK_SIZE: usize = 64 * 1024 * 1024;
 
 /// 入口のファイル（`.ar` か `.arc`）を読んだ結果。
 struct Entry {
-    source: String,
+    /// 入口のソース。写しから走らせるプログラム（`image_in`）は持たない
+    source: Option<String>,
     /// エラーの報告に出すファイル名。`.arc` でも `.ar` の名前（`arrow x.ar` と同じ・full_compile_plan.md 2-3）。
     filename: String,
     /// import の探索の起点。⚠ `filename` から求めないこと: `.arc` の `filename` はパスではなく、親が空（今のフォルダ）になる
@@ -387,7 +390,7 @@ struct Entry {
     image_in: Option<std::path::PathBuf>,
 }
 
-/// 入口のファイルを読む。`.arc` は埋め込みのソースを取り出す。
+/// 入口のファイルを読む。`.arc` は埋め込みのソースを取り出す（写しから走らせるプログラムのものは持たない。写しから走らせないのに持たなければエラー）。
 ///
 /// `relative_names` が真なら（付属 DLL）、エラーに出すファイル名を入口のディレクトリからの相対にする（入口は名前だけ・import した
 /// モジュールは `sub\m.ar` / `..\lib\util.ar`）。作業ディレクトリによらない（full_compile_plan.md 3-3）。偽なら（`arrow.exe`）渡されたパスのまま。
@@ -405,16 +408,21 @@ fn load_entry(path: &str, relative_names: bool) -> Result<Entry, String> {
     let shown_root = if relative_names { source_dir.clone() } else { None };
     let shown = if relative_names { std::path::Path::new(file.file_name().unwrap_or_default()) } else { file };
     let (source, filename, native) = if compiled {
-        let arc = partial_compiler::load_tlc(file).map_err(|e| format!("Error loading {}: {e}", shown.display()))?;
+        let broken = |e: std::io::Error| format!("Error loading {}: {e}", shown.display());
+        let arc = partial_compiler::load_tlc(file).map_err(broken)?;
+        let source = match image_in {
+            Some(_) => None,
+            None => Some(arc_format::need_source(arc.source).map_err(broken)?),
+        };
         let filename = shown.with_extension("ar").to_string_lossy().into_owned();
         let native = arc.native.map(|(_exports, payload)| {
             let module = Some(arc.name.clone());
             (arc.name, partial_compiler::ModuleNative { payload, module, file: Some(filename.clone()) })
         });
-        (arc.source, filename, native)
+        (source, filename, native)
     } else {
         let source = std::fs::read_to_string(file).map_err(|e| format!("Error reading {}: {e}", shown.display()))?;
-        (source, shown.to_string_lossy().into_owned(), None)
+        (Some(source), shown.to_string_lossy().into_owned(), None)
     };
     Ok(Entry { source, filename, source_dir, shown_root, compiled, native, standalone, image_in })
 }

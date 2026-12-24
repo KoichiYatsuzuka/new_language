@@ -30,16 +30,22 @@
 #               プログラムの Python のモジュールと `python` だけを書いた ar_config.json はあってよい（3-5）。
 #        DEPS : フォルダの中の全ファイル（埋め込まれた DLL を含む）の PE の import が、フォルダの中か Windows の
 #               System32 で解決し、Python・VC++ 再頒布可能パッケージ（$DenyDll）に頼らないこと。
+#        SOURCE: 元のソースの文字列が残っていないこと（6-6・D-22）。ビルドが `Compiled : …` に出したモジュールごとに、gate/ の `.ar` の
+#               コメントの行と長いコードの行（$MinComment / $MinCode 文字以上）を、全部の `.arc` と写しから探す（目標 2 は exe の後ろに
+#               付けた束の項目）。写して配る Python のモジュールは見ない。
 #   6. 走らせる: 作業ディレクトリはテストのディレクトリのデータの写し（`.ar` / `.arc` / `.ars`・Python のモジュール・
 #      ar_config.json を除く。テストが `"<名前>.ar"` と書いて開くファイルだけは写す）。環境変数は SystemRoot / windir /
 #      SystemDrive / TEMP / TMP / PATH（System32 と Windows だけ）。TEMP / TMP は走らせるごとに別の空のフォルダ。標準入力は NUL。
-#      Python のテストは `AR_PY_NO_REGISTRY=1` を足してもう 1 回走らせる。
+#      Python のテストは `AR_PY_NO_REGISTRY=1` を足してもう 1 回走らせる。引数は無し（テストの文に `no-source` があれば `--no-source`:
+#      `e.code_context` を読むテストは、これで単独で動くプログラム（空・D-22）と `arrow.exe`（ソースの行）の期待を分ける）。
 #      VM: `AR_VM_RUNS=1` で、VM（バイトコードを走らせる部分）が動いた所を stderr に出させ、VM を使ったプログラムを数える（6-1・目標 3 までの残り。
 #      比べる前にその行は除く）。
 #      FRONT: 同じ `AR_VM_RUNS=1` で、構文解析・メタ関数の展開・型検査が走った所も出る。`start`（プログラムの最初の文の前）があれば、
 #      起動時にソースを処理し直している（6-2 で無くした）。`run`（プログラムが `parse_ar` などを呼んだ）は件数だけ出す。
 #      TEMP: 終わった後に一時フォルダが空であること（`.arc` の機械語はメモリから読む・4-3）。
 #   7. 比べる: exit・stdout・stderr（両側から VM のダンプと静的な警告を除いたもの）。改行は LF にそろえる。
+#      ⚠ 単独で動くプログラムのエラー表示は、位置と関数の名前だけでソースの行が無い（D-22）。基準の stderr からだけ、トレースバックの
+#        ソースの行を除く（走らせた側に出ていれば不合格）。
 #      ⚠ 静的な警告は除く（ビルドのときに作った文を起動時に出す・6-2。ファイル名の書き方が基準の実行と違う）。
 #      ⚠ メタ関数の `print` は展開するとき、つまりビルドのときに出る（6-2）。基準の stderr の行のうち、ビルドの stderr に出た行は除く。
 #      Python の無い回（NOPY）: exit が 0 でも負（落ちた）でも 101（パニック）でもなく、出力に `Python <版> was not found` があること。
@@ -205,6 +211,39 @@ public static class SgPe {
 }
 '@
 
+Add-Type -TypeDefinition @'
+using System.Collections.Generic;
+
+public static class SgText {
+    // `b` の `from` バイト目から `to` の手前までに在る `needles`（どれも 8 バイト以上）の番号。先頭の 8 バイトで引くので、数によらず 1 回なめるだけ
+    public static List<int> Find(byte[] b, long from, long to, byte[][] needles) {
+        var heads = new Dictionary<ulong, List<int>>();
+        for (int n = 0; n < needles.Length; n++) {
+            ulong h = System.BitConverter.ToUInt64(needles[n], 0);
+            List<int> l;
+            if (!heads.TryGetValue(h, out l)) { l = new List<int>(); heads.Add(h, l); }
+            l.Add(n);
+        }
+        var found = new SortedSet<int>();
+        ulong w = 0;
+        for (long i = from; i < to; i++) {
+            w = (w >> 8) | ((ulong)b[i] << 56);
+            long at = i - 7;
+            List<int> l;
+            if (at < from || !heads.TryGetValue(w, out l)) continue;
+            foreach (int n in l) {
+                var t = needles[n];
+                if (at + t.Length > to) continue;
+                int k = 8;
+                while (k < t.Length && b[at + k] == t[k]) k++;
+                if (k == t.Length) found.Add(n);
+            }
+        }
+        return new List<int>(found);
+    }
+}
+'@
+
 # ── 子プロセスを並列に走らせる（gate_run.ps1 の Start-GateProcess と同じく cmd のリダイレクトでファイルへ落とす）──
 # Items: Exe / ArgText（引用符を付けた引数の文字列）/ WorkDir / Env（$null = 親の環境を引き継ぐ）/ Out / Err。
 # 各 Item に Exit（時間切れは $null）/ TimedOut / Ms を足す。
@@ -263,6 +302,19 @@ function Get-SgStderr([string]$Text) {
     foreach ($line in ($rest -split "`n")) {
         if ($line -match '^Warning: ' -and $line -notmatch '^Warning: compiled module') { $inWarn = $true; continue }
         if ($inWarn) { if ($line -eq '') { $inWarn = $false }; continue }
+        $out.Add($line)
+    }
+    return ($out -join "`n")
+}
+
+# トレースバックのソースの行（`  File "..", line N, col M, in f` に続く、空白 4 つで始まる行）を除く
+function Remove-SgSourceLines([string]$Text) {
+    $out = New-Object System.Collections.Generic.List[string]
+    $inFrame = $false
+    foreach ($line in ($Text -split "`n")) {
+        if ($line -match '^  File ".*", (line \d+, col \d+, )?in ') { $inFrame = $true }
+        elseif ($inFrame -and $line.StartsWith('    ')) { continue }
+        else { $inFrame = $false }
         $out.Add($line)
     }
     return ($out -join "`n")
@@ -443,6 +495,81 @@ function Test-SgDeps([string]$Dir) {
     return @($reasons | Sort-Object -Unique)
 }
 
+# 元のソースの文字列を探す（6-6）。短い行は、プログラムの文字列リテラルや名前にも同じものがありうるので見ない
+$MinComment = 12
+$MinCode = 24
+$standaloneBase = Join-Path (Split-Path -Parent $Exe) 'arrow_standalone.exe'
+$needleCache = @{}
+function Get-SgNeedles([string]$Path) {
+    if (-not $needleCache.ContainsKey($Path)) {
+        $list = New-Object System.Collections.Generic.List[string]
+        $inString = $false
+        foreach ($raw in ([IO.File]::ReadAllText($Path) -split "`n")) {
+            $quotes = [regex]::Matches($raw, '"{3}|\x27{3}').Count
+            $was = $inString
+            if ($quotes % 2 -eq 1) { $inString = -not $inString }
+            # 複数行の文字列の中（プログラムの値なので残る）と、文字列だけの行は見ない
+            if ($was -or $quotes -gt 0) { continue }
+            $t = $raw.Trim()
+            if ($t.StartsWith('#')) { if ($t.Length -ge $MinComment) { $list.Add($t) } }
+            elseif ($t.Length -ge $MinCode -and $t.Contains(' ') -and $t -notmatch '^[a-zA-Z]?["'']') { $list.Add($t) }
+        }
+        $needleCache[$Path] = @($list | Select-Object -Unique)
+    }
+    return $needleCache[$Path]
+}
+function Test-SgSource($e) {
+    # 表示の `modules` から後ろが、元のファイルの共通の祖先からの相対パス。入口の相対パスと `$e.Rel` の差が、gate/ から祖先までのパス
+    $mods = @(); $entryRel = $null
+    foreach ($line in ((ConvertTo-SgText (Read-GateText $e.Build.Out)) -split "`n")) {
+        if ($line -match '^(Compiled|Entry   ) : (?:.*?\\out\\\d{4}\\modules\\|modules > )(.+?)\.arc(?: \(\d+ function\(s\)\))?$') {
+            if ($Matches[1] -eq 'Entry   ') { $entryRel = $Matches[2] + '.ar' } else { $mods += $Matches[2] + '.ar' }
+        }
+    }
+    if (-not $entryRel -or $mods.Count -eq 0 -or -not $e.Rel.EndsWith($entryRel)) { return @("cannot read the modules of the build output ($entryRel)") }
+    $prefix = $e.Rel.Substring(0, $e.Rel.Length - $entryRel.Length)
+    $needles = @()
+    foreach ($m in $mods) {
+        $p = Join-Path $gateRoot ($prefix + $m)
+        if (-not (Test-Path -LiteralPath $p)) { return @("the source of $m is not in gate/") }
+        $needles += @(Get-SgNeedles $p)
+    }
+    $needles = @($needles | Select-Object -Unique)
+    if ($needles.Count -eq 0) { return @() }
+    $bytes = [byte[][]]@($needles | ForEach-Object { , [Text.Encoding]::UTF8.GetBytes($_) })
+    $places = @()
+    if ($Goal -eq 1) {
+        $dir = Join-Path $e.Out 'modules'
+        foreach ($f in (Get-ChildItem -LiteralPath $dir -Recurse -File)) {
+            $b = [IO.File]::ReadAllBytes($f.FullName)
+            $places += [pscustomobject]@{ Name = $f.Name; Bytes = $b; From = 0; To = $b.Length }
+        }
+    } else {
+        $b = [IO.File]::ReadAllBytes((Join-Path $e.Out "$($e.Stem).exe"))
+        $from = (Get-Item -LiteralPath $standaloneBase).Length
+        if ($b.Length -lt $from + 4 -or [Text.Encoding]::ASCII.GetString($b, $from, 4) -cne 'ARBF') { return @("no program after $standaloneBase in the exe") }
+        # 束の項目（`src/bundle.rs` の `pack`: 印 4・版 4・数 4、項目ごとに名前の長さ 4・名前・中身の長さ 8・中身）
+        $at = $from + 12
+        for ($i = [BitConverter]::ToUInt32($b, $from + 8); $i -gt 0; $i--) {
+            $len = [BitConverter]::ToUInt32($b, $at)
+            $name = [Text.Encoding]::UTF8.GetString($b, $at + 4, $len)
+            $at += 4 + $len
+            $size = [BitConverter]::ToUInt64($b, $at)
+            $places += [pscustomobject]@{ Name = $name; Bytes = $b; From = $at + 8; To = $at + 8 + $size }
+            $at += 8 + $size
+        }
+    }
+    # 写して配る Python のモジュール（3-5）は見ない
+    $places = @($places | Where-Object { $_.Name -match '\.arc$|^program\.image$' })
+    if ($places.Count -ne $mods.Count + 1) { return @("the program has $($places.Count) .arc / image file(s) for $($mods.Count) module(s)") }
+    $r = @()
+    foreach ($p in $places) {
+        $hit = @([SgText]::Find($p.Bytes, $p.From, $p.To, $bytes))
+        if ($hit.Count -gt 0) { $r += "$($p.Name) holds $($hit.Count) of $($needles.Count) source line(s), e.g. $($needles[$hit[0]])" }
+    }
+    return $r
+}
+
 $forbiddenExt = @('.ar', '.py', '.pyi', '.pyd')
 # Python のテストは、プログラムの Python のモジュールと、それを探す設定（`python.search_paths` だけ）を写す（3-5）
 $forbiddenExtPython = @('.ar')
@@ -473,6 +600,7 @@ foreach ($rel in (@($targets) + @($python))) {
     if ($Goal -eq 2 -and ($outFiles.Count -ne 1)) { $fr += "goal 2 needs exactly one file ($($e.Stem).exe); the folder has $($outFiles.Count)" }
     $e.Reasons += @($fr | ForEach-Object { "FILES: $_" })
     $e.Reasons += @(Test-SgDeps $e.Out | ForEach-Object { "DEPS: $_" })
+    if (-not $MockBuild) { $e.Reasons += @(Test-SgSource $e | ForEach-Object { "SOURCE: $_" }) }
     $runnable.Add($e)
 }
 
@@ -515,7 +643,7 @@ function New-SgRunEnv([string]$tmp, [bool]$noPy) {
     return $h
 }
 $runItems = @($runnable | ForEach-Object {
-    $argText = if ($MockBuild) { '"' + $_.Src + '"' } else { '' }
+    $argText = if ($MockBuild) { '"' + $_.Src + '"' } elseif ([IO.File]::ReadAllText((Join-Path $gateRoot $_.Rel)).Contains('no-source')) { '--no-source' } else { '' }
     $tmp = Join-Path $base "tmp\$($_.N)"
     [pscustomobject]@{ E = $_; NoPy = $false; Exe = (Join-Path $_.Out "$($_.Stem).exe"); ArgText = $argText; WorkDir = $_.Data
         Env = (New-SgRunEnv $tmp $false); Tmp = $tmp
@@ -523,7 +651,7 @@ $runItems = @($runnable | ForEach-Object {
     # Python のテストは、Python の無い環境でも走らせ、何が足りないかを示すエラーになることを見る（D-5）
     if ($_.IsPython -and -not $LooseEnv) {
         $tmp = Join-Path $base "tmp\$($_.N).nopy"
-        [pscustomobject]@{ E = $_; NoPy = $true; Exe = (Join-Path $_.Out "$($_.Stem).exe"); ArgText = ''; WorkDir = $_.Data
+        [pscustomobject]@{ E = $_; NoPy = $true; Exe = (Join-Path $_.Out "$($_.Stem).exe"); ArgText = $argText; WorkDir = $_.Data
             Env = (New-SgRunEnv $tmp $true); Tmp = $tmp
             Out = (Join-Path $base "res\$($_.N).nopy.out"); Err = (Join-Path $base "res\$($_.N).nopy.err") }
     }
@@ -571,6 +699,7 @@ foreach ($it in $runItems) {
         if ($gotOut -ne $refOut) { $rr += 'RUN: stdout differs' }
         $gotErr = Get-SgStderr (Read-GateText $it.Err); $refErr = Get-SgStderr (Read-GateText $r.ErrPath)
         if (-not $MockBuild) {
+            $refErr = Remove-SgSourceLines $refErr
             $built = @((Get-SgStderr (Read-GateText $e.Build.Err)) -split "`n" | Where-Object { $_ -match '\S' })
             if ($built.Count -gt 0) { $refErr = @($refErr -split "`n" | Where-Object { $built -cnotcontains $_ }) -join "`n" }
         }
