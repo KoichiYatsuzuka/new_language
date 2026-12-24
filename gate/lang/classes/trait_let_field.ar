@@ -79,6 +79,8 @@ check_eq(q.n, 31, "setattr on a mut trait field")
 # `__init__` の中の 2 度目の代入も、クラス自身の `let` と同じく実行時に止まる
 class Twice(Named):
     fn __init__(mut self, let qualified: bool) -> None:
+        self.items = []
+        self.n = 0
         self.name = "a"
         if qualified:
             self::Named.name = "b"

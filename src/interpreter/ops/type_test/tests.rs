@@ -114,10 +114,6 @@ fn answers_are_dropped_when_the_binding_changes() {
     assert_eq!(known(&interp), (None, None));
     let define = |interp: &mut Interpreter, member: &str| {
         let field = Stmt::Field { name: member.into(), kind: FieldKind::Let, type_ann: "int".into(), default: None, access: Accessibility::Public, src: None };
-        // 前の束縛を消す（最後に宣言した名前なので、ほかの名前の slot は変わらない。索引を消すと線形に引く）
-        let globals = &mut interp.scopes[0];
-        globals.slots.retain(|(n, _)| n != "HasA");
-        globals.index = None;
         interp.exec_protocol_def("HasA", &[field]).expect("a protocol without decorators");
     };
     define(&mut interp, "a");

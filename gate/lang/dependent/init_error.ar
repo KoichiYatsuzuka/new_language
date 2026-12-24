@@ -14,6 +14,14 @@ class NoAssign<|R: int|>:
     fn __init__(mut self, let rows: int) {rows == R} -> None:  # expect: static ValueArgUndetermined
         self.data = [0.0]
 
+# ほかのフィールドの抜けは、値テンプレートの抜けと別に言う
+class NoFields<|R: int|>:
+    let data: list[float]
+    let n: int
+
+    fn __init__(mut self, let rows: int) {rows == R} -> None:  # expect: static ValueArgUndetermined; static FieldsNotInitialized
+        self.n = 1
+
 class Vec<|N: int|>:
     let xs: list[float]<|N|>
 

@@ -34,7 +34,7 @@ pub(crate) mod ty;
 mod value;
 
 use super::annotations::Conforming;
-use super::errors::{DependentError, MutabilityError, StaticTypeError, TypeErrorKind};
+use super::errors::{DefinitionError, DependentError, MutabilityError, StaticTypeError, TypeErrorKind};
 use super::TypeChecker;
 use crate::ast::Stmt;
 
@@ -103,6 +103,7 @@ pub(crate) fn add_problems(errors: &mut Vec<StaticTypeError>, problems: Vec<Stat
             None => errors.push(t),
         }
     }
+    let (uninit, problems): (Vec<_>, Vec<_>) = problems.into_iter().partition(|p| take_uninitialized(errors, p));
     let known: std::collections::HashSet<_> = errors.iter().filter_map(line).collect();
     let mut seen = std::collections::HashSet::new();
     for p in problems {
@@ -110,6 +111,29 @@ pub(crate) fn add_problems(errors: &mut Vec<StaticTypeError>, problems: Vec<Stat
             errors.push(p);
         }
     }
+    errors.extend(uninit);
+}
+
+/// `p` が「`__init__` が値テンプレートを代入しない」なら、型検査が同じ `__init__` に出した `FieldsNotInitialized` からその名前を外す（外したら真）。
+///
+/// ⚠ 値テンプレートは構文を消した後の `let` のフィールドなので、型検査も同じことを言う。直し方まで言えるのは依存型の検査のほう。
+fn take_uninitialized(errors: &mut Vec<StaticTypeError>, p: &StaticTypeError) -> bool {
+    let TypeErrorKind::Dependent(DependentError::ValueArgUndetermined { value, .. }) = &p.kind else { return false };
+    let line = |e: &StaticTypeError| e.span.as_ref().map(|s| (std::sync::Arc::clone(&s.file), s.line));
+    for i in 0..errors.len() {
+        if line(&errors[i]) != line(p) {
+            continue;
+        }
+        let TypeErrorKind::Definition(DefinitionError::FieldsNotInitialized { fields, .. }) = &mut errors[i].kind else { continue };
+        let before = fields.len();
+        fields.retain(|f| f != value);
+        if fields.is_empty() {
+            errors.remove(i);
+            return true;
+        }
+        return fields.len() < before;
+    }
+    false
 }
 
 #[cfg(test)]

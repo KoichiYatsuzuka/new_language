@@ -233,7 +233,7 @@ print(pkg.core.LABEL)                # サブモジュール（wrapper が読み
   （`static` / `class_method` の呼び出し）・`let mk = t.Box[int]`（値として）・注釈 `t.Box[str]`・`new_type B: t.Box[int]`。
   `from t import Box` した名前、再エクスポートした名前（`wrapper.Box[int]`）、サブモジュール（`pkg.sub.Cell[int]`）でも同じです
   （open_bugs.md の #81）。⚠ 型引数に別のモジュールのクラスを書く形（`from core import Box` と `from t2 import Tag` の
-  `Box[Tag](..)`）は、まだ静的なエラーになることがあります（open_bugs.md の #88）。
+  `Box[Tag](..)`）は、まだ静的なエラーになることがあります（open_bugs.md の #45）。
 - 型の表はプログラム全体で 1 つですが、**このファイルが束縛していないモジュールの型名は書けません**
   （CPython でも束縛していない名前は `NameError`）。別名で束縛していれば、使うべき綴りを案内します。
 - ⚠ 外部言語のスタブ（cpp / cs / js / rs）では、無いメンバーをエラーにしません。
