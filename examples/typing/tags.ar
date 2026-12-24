@@ -1,4 +1,4 @@
-# tags.ar — タグ: 関数で確かめる性質を、型に付ける（docs/grammar/14_dependent_types.md の 4 節）
+# tags.ar — タグ: 関数で確かめる性質を、型に付ける（docs/grammar/15_dependent_types.md の 4 節）
 #
 # 合わない例は tags_error.ar
 

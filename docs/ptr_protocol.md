@@ -28,7 +28,7 @@ typedef struct ArPtrProtocol {
 
 ## 要素の型名（`elem_type`）
 
-Arrow 側では `Ptr[T]` の `T` になります（`docs/grammar/08_type_system.md` の「`Ptr[T]`」）。知らない名前はエラーです。
+Arrow 側では `Ptr[T]` の `T` になります（`docs/grammar/09_type_system.md` の「`Ptr[T]`」）。知らない名前はエラーです。
 
 | `elem_type` | Arrow | 展開 |
 |---|---|---|
@@ -39,7 +39,7 @@ Arrow 側では `Ptr[T]` の `T` になります（`docs/grammar/08_type_system.
 | `"void"` | `Ptr[void]` | 展開できない（`p mustbe Ptr[T]` で戻す） |
 
 - ⚠ Linux / macOS の `wchar_t` は 4 バイト（UTF-32）なので `"uint16"` ではありません（Arrow は `"int32"` と読む。C の型の幅は
-  `ar_config.json` の `"os"` で決まる・`docs/grammar/09_imports.md` の「OS」・7-32）
+  `ar_config.json` の `"os"` で決まる・`docs/grammar/10_imports.md` の「OS」・7-32）
 - `bool` は使いません（C# の `UnmanagedCallersOnly` に載らず、Arrow の C 互換レイアウトにもありません）。真偽値の配列は `uint8` にします
 - Arrow の `int` / `float` に当たる名前はありません。C の幅で書きます
 

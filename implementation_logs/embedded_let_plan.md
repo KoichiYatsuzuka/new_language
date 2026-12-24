@@ -23,7 +23,7 @@
 
 | # | 内容 | 前提 | 状態 |
 |---|---|---|---|
-| 1-1 | `let` フィールドの中身の書き換えを静的エラーにする（`readonly_on_path` に `let` フィールドを足す・エラーの種類 `ModifyLetField`）。`gate/lang/classes/let_field_contents_error.ar` / `let_field_contents.ar`・`examples/classes/` の同じ名前・`docs/grammar/06_classes_traits.md` | − | 済（採用） |
+| 1-1 | `let` フィールドの中身の書き換えを静的エラーにする（`readonly_on_path` に `let` フィールドを足す・エラーの種類 `ModifyLetField`）。`gate/lang/classes/let_field_contents_error.ar` / `let_field_contents.ar`・`examples/classes/` の同じ名前・`docs/grammar/07_classes_traits.md` | − | 済（採用） |
 | 2-1〜2-3 | 直接置く実行時の表現・VM の高速パス・コンパイル済みのポインタ（D-2） | 1-1 | 見送り（ブランチ `embedded_let` の `1fd0ec22`） |
 | 3-1 | 生成とアクセスの効果を測る | 2-3 | 済（下の「測定」） |
 | 3-2 | 実行時にも D-1 を守る: `let` フィールドに入れたインスタンスを、入れるときにフリーズする。今は `Any` を通した `p.a.x = ..`（静的検査を通らない）が親の子を書き換える。⚠ 写さずに入れた値（作りたての値）だけをその場でフリーズし、共有している値は写してから（`let` の束縛の `CopyFreeze` と同じ規則）。`__freeze__` を持つクラスはフックを呼ぶ | 1-1 | − |

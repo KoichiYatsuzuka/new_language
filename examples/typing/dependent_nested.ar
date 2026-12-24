@@ -1,6 +1,6 @@
 # dependent_nested.ar — 依存型: リストや辞書の要素の中の長さ
 #
-# 文法の説明: docs/grammar/14_dependent_types.md の 2.5 節。エラーになる形: dependent_nested_error.ar
+# 文法の説明: docs/grammar/15_dependent_types.md の 2.5 節。エラーになる形: dependent_nested_error.ar
 
 # ── 行列: 行の数 N と、どの行にも共通の長さ M ────────────────────────────────
 fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:

@@ -415,7 +415,7 @@ trait の値の条件は「絞り込んだ後のクラスが正しい」こと�
   `compare_outputs` で違ったのは依存型の試験 34 件で、上の言い回しを揃えて比べると、残る違いは `reach_error` の変数の名前だけ。
 
 ### 9-6 文書・例題・測定
-- 文書: [14_dependent_types.md](../docs/grammar/14_dependent_types.md) に 2.5（要素の中の長さ）・3.1（条件に書ける式）・3.2（trait）・3.3（protocol）を足し、
+- 文書: [15_dependent_types.md](../docs/grammar/15_dependent_types.md) に 2.5（要素の中の長さ）・3.1（条件に書ける式）・3.2（trait）・3.3（protocol）を足し、
   外した制限の記述を消した。コード例は全部検査器に通し、「静的エラー」の注記の行だけがエラーになることを確かめた。
 - 例題: `examples/typing/dependent_conditions(_error).ar`・`dependent_traits(_error).ar`。
 - 例題 856 件・`compare_wasm_frontend -Root examples` 995 件一致。仕上がった exe で乱数のプログラム 135 本（「示せた」検査 6,184 個）、偽の証明 0 件。

@@ -77,7 +77,7 @@ Config.call_count += 1
 
 **`const` は値ごと不変**（クラス・trait・enum のメンバー・モジュールの `const` のどれでも同じ）。
 書き換えられるかは**型ではなく属性**（`const` / `let` / `mut`）で決まる
-（import したモジュールのグローバル変数は `09_imports.md` の「グローバル変数の型と属性」）:
+（import したモジュールのグローバル変数は `10_imports.md` の「グローバル変数の型と属性」）:
 
 - **代入**: クラス名経由（`Counter.LIMIT = 5`）・インスタンス経由（`c.LIMIT = 5`）・
   `__init__` の中の `self.LIMIT = 5`・複合代入・trait の `const`・モジュールの `const`（`m.K = 5`）の
@@ -269,7 +269,7 @@ trait Named:
   `obj::Creature.hp` / `obj::Item.hp` で書き分けて読み書きし、無修飾の `obj.hp` は静的なエラー `AmbiguousTraitField` です
   （open_bugs.md の #43）。自動の `__init__` は同じ名前の仮引数を 2 つ持てないので、両方とも既定の値の無い（必須の）
   フィールドなら、クラスが `__init__` を書きます（書かなければ `ParseError`）。
-- メソッドには前提条件 `{ }` を、trait には値テンプレート `<|N: int|>` を書けます（[14_dependent_types.md 3.2](14_dependent_types.md#32-trait)）。
+- メソッドには前提条件 `{ }` を、trait には値テンプレート `<|N: int|>` を書けます（[15_dependent_types.md 3.2](15_dependent_types.md#32-trait)）。
 
 ### trait の実装
 
@@ -289,7 +289,7 @@ print(Temperature(1.0).less_than(Temperature(2.0)))   # True（既定の実装�
 
 trait のフィールドは `self.name` で読み書きします。どの trait のものかを明示するときは `self::Named.name` と書けます
 （[03_expressions.md](03_expressions.md) の「トレイト修飾アクセス」）。`except` で捕まえる利用者の例外クラスは、
-組み込みの `Error` trait を実装します（[07_exceptions.md](07_exceptions.md)）。
+組み込みの `Error` trait を実装します（[08_exceptions.md](08_exceptions.md)）。
 
 ### Self 型
 
@@ -339,7 +339,7 @@ protocol Resizable:
 `-> int` のメソッドで満たせる）、引数は要求より広くてよい（`x: int` の要求を `x: Option[int]` のメソッドで満たせる）。
 引数の名前と数は同じでなければならない。フィールドは読みも書きもできるので、型が同じでなければならない。
 ⚠ 以前はメソッドの型も完全に同じでなければならなかった。
-メソッドに前提条件 `{ }` や結果の長さがあれば、それも照らす（[14_dependent_types.md 3.3](14_dependent_types.md#33-protocol)）。
+メソッドに前提条件 `{ }` や結果の長さがあれば、それも照らす（[15_dependent_types.md 3.3](15_dependent_types.md#33-protocol)）。
 
 ```ar
 class Circle:
@@ -545,7 +545,7 @@ let d: Displayable = Dog()   # OK: Dog は display を持つ
 ## `Intersection` 型と trait の組み合わせ
 
 `Intersection[T1, T2, ...]` を使うと、複数の trait を**同時に**要求する型制約を表現できます。
-詳細は [08_type_system.md](08_type_system.md) を参照してください。
+詳細は [09_type_system.md](09_type_system.md) を参照してください。
 
 ```ar
 trait Flyable:
@@ -611,7 +611,7 @@ print(s is Stack[int])      # True
 - ⚠ コンストラクタの引数の**型**は静的に照らしますが、**個数**は照らしません（`Stack[int]()` は実行時の `TypeError`・
   open_bugs.md の #47）。
 - trait もテンプレートにできます（`trait Container[T]:`・`class IntBox(Container[int]):`）。
-- 具体化の仕組みは [13_metafunctions.md](13_metafunctions.md) の「テンプレートとの関係」。
+- 具体化の仕組みは [14_metafunctions.md](14_metafunctions.md) の「テンプレートとの関係」。
 
 ---
 
@@ -727,7 +727,7 @@ match c:
 
 1. インスタンスを作る（フィールドは未設定）
 2. 組み込みの例外の階層のクラスなら、作るときの位置引数を `args` に、CPython の `str(e)` を `message` に入れる
-   （[07_exceptions.md](07_exceptions.md) の「組み込みの例外を作る・表示する」）
+   （[08_exceptions.md](08_exceptions.md) の「組み込みの例外を作る・表示する」）
 3. `__init__` を引数で選んで（オーバーロード）呼ぶ。自動の `__init__` はフィールドを宣言順に受け取って入れる
 4. インスタンスを返す（`let` で受けると不変のインスタンスになる）
 
@@ -885,7 +885,7 @@ print(Calc().op(21))          # 42
 ### 型と注意
 
 - **型**: 読んだ値は `__get__` の戻り値の型、インスタンス経由の代入は `__set__` の `value` の型、クラス経由の代入は
-  メンバーの宣言型（ディスクリプタのクラス）と照合します（[08_type_system.md](08_type_system.md) の「属性の型」）。
+  メンバーの宣言型（ディスクリプタのクラス）と照合します（[09_type_system.md](09_type_system.md) の「属性の型」）。
   `const` に置いたデータディスクリプタへの代入は `__set__` を呼ぶので不変のエラーにはなりません。
   ```ar
   t.fahrenheit = "hot"      # StaticTypeError: field 'fahrenheit' of class 'Thermo' is declared 'float' but got 'str'
@@ -897,7 +897,7 @@ print(Calc().op(21))          # 42
   `return self` はコピーを返します（Arrow の値の規則）。組み込みの `property` はそうしています。
 - ⚠ インスタンスのフィールド（`mut f: D`）に入れた値はディスクリプタとして働きません（CPython と同じ）。
 - ⚠ Arrow のソースに `del obj.x` の構文はありません。`__delete__` を呼ぶのは Python のモジュール（`import[py]`）の
-  `del obj.x` です（[09_imports.md](09_imports.md) の「`del`」）。
+  `del obj.x` です（[10_imports.md](10_imports.md) の「`del`」）。
 - 例題は `examples/classes/descriptor.ar`（CPython と同じ出力）・`descriptor_error.ar`。
 
 ---
@@ -905,7 +905,7 @@ print(Calc().op(21))          # 42
 ## 組み込みの `property`
 
 CPython 3.12 の `property` と同じ振る舞いのクラスです（データディスクリプタ）。Python のクラスの `@property` は
-CPython の `property` です（[09_imports.md](09_imports.md) の「Python モジュール」）。
+CPython の `property` です（[10_imports.md](10_imports.md) の「Python モジュール」）。
 
 | 書き方 | 働き |
 |---|---|
@@ -925,7 +925,7 @@ AttributeError: property of 'ReadOnly' object has no getter      # 名前を入�
 - `fget` などには束縛しない関数（`C.get_x`。呼ぶと `self` に `obj` が入る）も普通の関数も渡せます。
 - ⚠ `property(..)` の値そのものの型は `Any` です（`property[T]` のような型は付けていません）。Arrow のクラスで型を付けたいときは、
   型を付けたディスクリプタのクラス（上の節）を書いてください。Python のクラスの `@property` は、getter の戻り値の注釈
-  （`def x(self) -> float`）が Arrow から読んだ値の型になります（[09_imports.md](09_imports.md)・タスク 6-8）。
+  （`def x(self) -> float`）が Arrow から読んだ値の型になります（[10_imports.md](10_imports.md)・タスク 6-8）。
 - ⚠ 以前は組み込みの `cached_property`（`functools.cached_property`・タスク 6-5）もありました。計算した値を入れる
   **同じ名前のフィールド**が要り、Arrow のクラスは同じ名前を 2 度宣言できないので、使えたのは Python から Arrow へ
   変換したクラスだけでした。変換器と一緒に削除しました（pandas_import_plan.md の 3-3）。Python のクラスの
@@ -940,7 +940,7 @@ AttributeError: property of 'ReadOnly' object has no getter      # 名前を入�
 | `__init__(mut self, ...)` | インスタンス化時 |
 | `__repr__(self)` | `repr(obj)` / `"%r" % obj` / コンテナの中の表示（`print([obj])` / `str((obj, 1))`）/ `__str__` が無いときの `str(obj)` / `print(obj)` |
 | `__str__(self)` | `str(obj)` / `print(obj)` / `"%s" % obj`（コンテナの中では使われない。CPython と同じ・[03_expressions.md](03_expressions.md) の「文字列の `%` 書式」） |
-| `__format__(self, spec: str) -> str` | `format(obj, spec)` / `f"{obj:spec}"` / `f"{obj}"`（空の指定）/ `"{:spec}".format(obj)`。無ければ空の指定のときだけ `str(obj)`（[12_builtins.md](12_builtins.md) の「`format`」） |
+| `__format__(self, spec: str) -> str` | `format(obj, spec)` / `f"{obj:spec}"` / `f"{obj}"`（空の指定）/ `"{:spec}".format(obj)`。無ければ空の指定のときだけ `str(obj)`（[13_builtins.md](13_builtins.md) の「`format`」） |
 | `__len__(self) -> int` | `len(obj)` |
 | `__bool__(self) -> bool` | `bool(obj)`（⚠ `if obj:` は書けない。条件は `bool` だけ） |
 | `__hash__(self) -> int` | `dict` のキー・`set` の要素にしたとき（`hash(obj)` の値はこれを元にした値で、そのものではない） |
@@ -960,7 +960,7 @@ AttributeError: property of 'ReadOnly' object has no getter      # 名前を入�
 | `__set__(self, mut obj, value)` | インスタンス経由で代入したとき（データディスクリプタ） |
 | `__delete__(self, mut obj)` | 持っているとデータディスクリプタになる（⚠ Arrow のソースには `del` の構文が無い） |
 | `__set_name__(mut self, owner, name)` | 名前を受け取る（CPython ではクラスを作るときに呼ばれる。Arrow では呼ぶ側が呼ぶ） |
-| ⚠ `__setattr__` / `__delattr__` / `__getattr__` / `__getattribute__` | **Arrow のクラスでは定義できない**（パースのエラー）。属性の操作の上書きは Python のモジュール（`import[py]`）のクラスだけ（[09_imports.md](09_imports.md) の「`__setattr__` / `__delattr__`」「`__getattr__`」「`__getattribute__`」） |
+| ⚠ `__setattr__` / `__delattr__` / `__getattr__` / `__getattribute__` | **Arrow のクラスでは定義できない**（パースのエラー）。属性の操作の上書きは Python のモジュール（`import[py]`）のクラスだけ（[10_imports.md](10_imports.md) の「`__setattr__` / `__delattr__`」「`__getattr__`」「`__getattribute__`」） |
 
 ### 演算子メソッドの手順
 

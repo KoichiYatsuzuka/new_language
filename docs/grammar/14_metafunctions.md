@@ -325,7 +325,7 @@ print(meta_class_meta_function)          # 1
 
 ### 5.4 条件 `.conditions`
 
-関数の `.conditions` は、[依存型](14_dependent_types.md)で呼ぶ側が示すこと（前提条件・長さの一致・タグ）を、書いた順の列で返します。
+関数の `.conditions` は、[依存型](15_dependent_types.md)で呼ぶ側が示すこと（前提条件・長さの一致・タグ）を、書いた順の列で返します。
 条件の無い関数では空です。
 
 | 要素の属性 | 値 | `fn mean<\|N: int\|>(let xs: list[int]<\|N\|>) {N > 0}` では |
@@ -356,7 +356,7 @@ print(last_or([1, 2]), last_or([]))      # 2 -1
 ```
 
 実行時に確かめられない条件（`Option` の中の長さなど）があれば `MetaError` です。例外を投げる版でよければ、組み込みの
-装飾子 `!checked` が使えます（[14_dependent_types.md 5.1](14_dependent_types.md#51-checked)）。
+装飾子 `!checked` が使えます（[15_dependent_types.md 5.1](15_dependent_types.md#51-checked)）。
 
 ---
 
@@ -403,7 +403,7 @@ print(xs, maybe)      # [1, 2] None
 - 重ねたときは**内側（下）から**適用します。内側の装飾子が宣言を 1 つに保たなかった（2 つの文を置いた）とき、
   外側は適用できず `MetaError` です。
 - 対象を消したいときは空の `Code` を `quote` します。
-- 組み込みの装飾子は `!checked` だけです（関数・クラスと trait のメソッドに付けられます。[14_dependent_types.md 5.1](14_dependent_types.md#51-checked)）。同じファイルに `checked` という
+- 組み込みの装飾子は `!checked` だけです（関数・クラスと trait のメソッドに付けられます。[15_dependent_types.md 5.1](15_dependent_types.md#51-checked)）。同じファイルに `checked` という
   メタ関数を書くと、そちらを使います。
 
 ⚠ **`@装飾子` は別物です。** `@` は実行時のクロージャ装飾子（[05_functions.md](05_functions.md) の「デコレータ」）で、
@@ -654,7 +654,7 @@ default_of(^Pair[str, int])
 
 - モジュールのメタ関数は、**そのモジュールの名前**（`const` や他のメタ関数）を読みます（呼んだ側に同じ名前があっても）。
 - メタ関数を使うモジュールは**最上位で** import します（`import` 自体が最上位にしか書けない・
-  [09_imports.md](09_imports.md)）。
+  [10_imports.md](10_imports.md)）。
 
 ---
 

@@ -16,7 +16,7 @@
   `m.K = ..`) and writing into it (`C.L[0] = ..`, `c.L.append(..)`, `c.O.x = ..`, `m.L[0] = ..`) are static
   errors, whatever the root binding. A copy (`mut xs = C.L`) is writable; `static mut` stays writable.
   - ⚠ Whether something is writable is decided by the **attribute** (`const` / `let` / `mut`), not the type.
-- **An imported module's globals keep their type and attribute** (`docs/grammar/09_imports.md`):
+- **An imported module's globals keep their type and attribute** (`docs/grammar/10_imports.md`):
   `g.X = ..` is allowed only for `mut X` (it rewrites the module's global itself, like CPython);
   `let` / `const` / functions are static errors, and so is writing into a `let` / `const` (`g.L.append(..)`).
   `from g import X` binds a name that cannot be rebound, but its contents follow the original attribute.
@@ -43,7 +43,7 @@
 - **`int ** int` is `int` only when the exponent is a non-negative int literal** (`b ** 2`, `x **= 3`); otherwise its
   static type is `Union[int, float]` (known_bugs.md #44, decided 2026-11-26). The value follows CPython (`2 ** -1` is `0.5`),
   so storing it in an `int` needs narrowing (`if v is int:`) or an explicit downcast.
-- **Values and conditions in types** (restricted dependent types, optional; `docs/grammar/14_dependent_types.md`):
+- **Values and conditions in types** (restricted dependent types, optional; `docs/grammar/15_dependent_types.md`):
   `fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float`, `class C<|N: int|>(Base):`; a value template may
   have any type (`class Length<|U: Unit|>`, `class Column<|name: str|>`, `class Array<|shape: tuple[int, int]|>`; decided 2026-12-24):
   equal contents give the same type, `==` in an `if` shows it for values known only at run time; preconditions

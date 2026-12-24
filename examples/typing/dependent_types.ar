@@ -1,4 +1,4 @@
-# dependent_types.ar — 値テンプレート `<|N|>` と前提条件 `{ }`（docs/grammar/14_dependent_types.md）
+# dependent_types.ar — 値テンプレート `<|N|>` と前提条件 `{ }`（docs/grammar/15_dependent_types.md）
 #
 # 長さや形を型に書き、実行の前に照らし合わせる。合わない例は dependent_types_error.ar
 

@@ -484,9 +484,9 @@ fn report(let xs: list[float]) -> float:
   （trait の `static` / `class_method` には付けられません）。
 - 引数から決まらない値テンプレートは、`zeros_checked<|3|>()` と書きます。
 - 付けられないもの（`MetaError`）: 条件の無い関数、`gen` とクラス、`...` の仮引数を持つ関数、実行時に確かめられない条件、後ろで宣言したタグやクラスを使う関数。
-- 組み込みの[メタ関数](13_metafunctions.md#7-装飾子-装飾子名)です。同じファイルに自分で `checked` というメタ関数を書くと、そちらを使います。
+- 組み込みの[メタ関数](14_metafunctions.md#7-装飾子-装飾子名)です。同じファイルに自分で `checked` というメタ関数を書くと、そちらを使います。
 - 例外の代わりに `None` を返すなど、別の形が要るときは、メタ関数で `m.conditions` を読んで作れます
-  （[13_metafunctions.md 5.4](13_metafunctions.md#54-条件-conditions)）。
+  （[14_metafunctions.md 5.4](14_metafunctions.md#54-条件-conditions)）。
 
 ---
 

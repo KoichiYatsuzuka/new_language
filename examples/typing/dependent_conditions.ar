@@ -1,6 +1,6 @@
 # dependent_conditions.ar — 依存型: 前提条件の中の、関数の呼び出し・`in`・`is`
 #
-# 文法の説明: docs/grammar/14_dependent_types.md の 3.1 節。エラーになる形: dependent_conditions_error.ar
+# 文法の説明: docs/grammar/15_dependent_types.md の 3.1 節。エラーになる形: dependent_conditions_error.ar
 
 # ── 関数の呼び出し（答えが引数だけで決まる関数）────────────────────────────────
 fn is_even(let n: int) -> bool:

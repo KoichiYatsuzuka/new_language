@@ -1,7 +1,7 @@
 # 制御構文
 
 `if` / `match` / `for` / `while` / `block:` は、**文**としても、`->T` を付けて値を返す**式**としても使えます。
-例外処理（`try`）は [07_exceptions.md](07_exceptions.md)、ジェネレータの `yield` は [05_functions.md](05_functions.md) を見てください。
+例外処理（`try`）は [08_exceptions.md](08_exceptions.md)、ジェネレータの `yield` は [05_functions.md](05_functions.md) を見てください。
 
 共通の規則が 3 つあります。
 
@@ -30,7 +30,7 @@ fn grade(score: int) -> str:
 ### 型ガードによる絞り込み
 
 条件が型ガードなら、その分岐の中で変数の型が絞り込まれます。`Option` / `Union` / `Any` の値は、絞り込むまで
-演算も属性の読み出しもできません（[08_type_system.md](08_type_system.md) の「型ガードナロイング」）。
+演算も属性の読み出しもできません（[09_type_system.md](09_type_system.md) の「型ガードナロイング」）。
 
 | 条件 | その分岐の中の型 |
 |---|---|
@@ -76,7 +76,7 @@ fn total(head: Option[Node]) -> int:
   （`mut` の大域は、後で定義する関数が付け替えた後の値を読みうるため）。
 - 絞り込んだ後に同じ型ガードを書き直しても構いません（`if x is not None:` はエラーになりません）。
 - ⚠ 絞り込んだ `mut` の変数を付け替える入れ子の関数を呼んでも、呼んだ位置で絞り込みは外れません（分岐の中の絞り込みと同じ）。
-- `mustbe` で確かめて束縛し直す方法もあります（`let y = x mustbe int`・[08_type_system.md](08_type_system.md)）。
+- `mustbe` で確かめて束縛し直す方法もあります（`let y = x mustbe int`・[09_type_system.md](09_type_system.md)）。
 
 ### `Result[T, E]` のガード
 
@@ -173,7 +173,7 @@ for k, v in d.items():
   `xs` の要素を書き換え、`xs` が `let` なら書き換えは静的なエラーです。
 - **`for mut x in xs`** は、`x` に要素の**写し**を可変で持たせます（`mut x = 要素` と同じ）。書き換えても `xs` は
   変わりません。`for mut k, v in ..` はすべての変数が `mut` です。
-- Python のオブジェクト（`import[py]`）を受けるループ変数は `for mut` と書きます（[09_imports.md](09_imports.md)）。
+- Python のオブジェクト（`import[py]`）を受けるループ変数は `for mut` と書きます（[10_imports.md](10_imports.md)）。
 - 組の分解の数が合わなければ `ValueError: not enough values to unpack ..` です。
 - 大域に利用者の `range` があれば、`for i in range(..)` はそれを呼びます。
 

@@ -24,11 +24,11 @@
 | 13 | `=>` (キャスト) | 右 |
 | 14 | `.attr` `[idx]` `(args)` | 左 (後置) |
 
-`x assume タグ`（[14_dependent_types.md 4.3](14_dependent_types.md#43-assume)）は、5 の `|` より弱く結び付きます。比較の右側に書くときは括弧が要ります
+`x assume タグ`（[15_dependent_types.md 4.3](15_dependent_types.md#43-assume)）は、5 の `|` より弱く結び付きます。比較の右側に書くときは括弧が要ります
 （`x == (y assume Pos)`）。
 
 ⚠ Python の行列積 `@`（`@=`）と代入式 `:=` は Arrow の式に**ありません**（`ParseError`。`@` はデコレータにだけ使う・
-[10_special_features.md](10_special_features.md) の「Python にあって Arrow の構文に無いもの」）。
+[11_special_features.md](11_special_features.md) の「Python にあって Arrow の構文に無いもの」）。
 
 ---
 
@@ -72,7 +72,7 @@ f"{name!r:>10}|{x=}|{x:{width}.{prec}f}"
 | 形 | 意味 |
 |---|---|
 | `{x}` | `format(x)`（`__format__` の無い値は `str(x)` と同じ） |
-| `{x:spec}` | `format(x, "spec")`（書式指定の小言語・[12_builtins.md](12_builtins.md) の「`format`」） |
+| `{x:spec}` | `format(x, "spec")`（書式指定の小言語・[13_builtins.md](13_builtins.md) の「`format`」） |
 | `{x!r}` / `{x!s}` / `{x!a}` | `repr(x)` / `str(x)` / `ascii(x)`。書式指定があればその後で `format` |
 | `{x=}` / `{x = :.2f}` | 式の文字（と `=` 前後の空白）を前に付ける。書式指定・変換が無ければ `repr`（CPython の自己記述の式） |
 | `{x:{w}.{p}f}` | 書式指定の中の置換フィールド（f-string と同じに文字列にして連結する） |
@@ -111,62 +111,22 @@ f"{name!r:>10}|{x=}|{x:{width}.{prec}f}"
   converted during string formatting`）。辞書で名前を指す `%(name)s` はありません（`unsupported format character '('`）。
   `%b`（2 進）が使えます（CPython の `str` の `%` には無く `ValueError`）。
 - 例題は `examples/basics/percent_format.ar`。書式指定の小言語（`format()` / f-string の `{x:spec}`）は
-  [12_builtins.md](12_builtins.md) の「`format`」。
+  [13_builtins.md](13_builtins.md) の「`format`」。
 
 ---
 
 ## コレクションリテラル
 
-### リスト
-
 ```ar
-[1, 2, 3]
-let empty: list[int] = []    # 空リストは型アノテーション必須
+[1, 2, 3]                    # リスト
+(1, "hello", True)           # タプル
+(42,)                        # 1 要素のタプル（末尾のカンマが要る。`(expr)` はグループ式）
+{"key": 1, "other": 2}       # 辞書（`{}` は空の辞書）
+{1, 2, 3}                    # セット（空のセットは `set()`）
 ```
 
-要素は左から順に評価します。
-
-### タプル
-
-```ar
-(1, "hello", True)
-(42,)                        # 末尾カンマで 1 要素タプル
-```
-
-`(expr)` はグループ式 (タプルではない)。
-
-### 辞書
-
-```ar
-{"key": value, x: y + 1}
-```
-
-キー・値の組を左から順に評価します。
-
-**メソッド**（CPython と同じ・python_builtins_plan.md のタスク 3-6）:
-
-| メソッド | 働き | 静的な型 |
-|---|---|---|
-| `keys()` / `values()` / `items()` | キー・値・`(キー, 値)` の組のリスト（その時点のコピー） | `list[K]` / `list[V]` / `list[tuple[K, V]]` |
-| `get(k, default=None)` | 値。無ければ `default` | `Option[V]`（既定値が `V` なら `V`） |
-| `pop(k[, default])` | 取り除いて値。無ければ `default`、それも無ければ `KeyError` | `V` |
-| `setdefault(k, default=None)` | あれば値、無ければ `default` を入れて（入れた後の）値 | `Option[V]` / `V` |
-| `update(other=(), **kw)` | 辞書か `(キー, 値)` の組の列から、続けてキーワード引数から入れる | `None` |
-| `popitem()` | 最後に入れた `(キー, 値)` を取り除いて返す（空なら `KeyError`） | `tuple[K, V]` |
-| `clear()` / `copy()` | 空にする / 別の辞書 | `None` / 同じ辞書型 |
-
-- 書き換えるメソッド（`pop` / `popitem` / `setdefault` / `update` / `clear`）は `let` の辞書には呼べません（静的なエラー）。
-- 型つきの辞書（`dict[str, int]`）へ入れる `update` / `setdefault` は `d[k] = v` と同じく型を確かめます。
-- ⚠ `copy()` はディープコピーです（`mut e = d` と同じ。CPython は浅いコピー）。⚠ Arrow のソースに `del d[k]` はありません（`d.pop(k)` を使う。Python のモジュールの `del d[k]` は消せる・
-  [09_imports.md](09_imports.md) の「`del`」）。
-
-### セット
-
-```ar
-{1, 2, 3}
-```
-
-辞書と同様の構文ですが、パーサーが先読みで `{val, ...}` と `{key: val, ...}` を区別します。
+要素は左から順に評価します。要素の型・空のコレクションの注釈・`*` / `**` の展開・メソッドは
+[06_collections.md](06_collections.md) にあります。
 
 ---
 
@@ -207,7 +167,7 @@ a ** b   # べき乗 (右結合)
   （`float floor division by zero` / `float modulo`）
 - `**` は、float になるとき CPython と同じ値です。0 の負の数乗（`0.0 ** -1.0`・`0 ** -1`）は `ZeroDivisionError`、有限の数どうしの結果が
   大きすぎれば（`10.0 ** 400`）`OverflowError` です（コンパイルしたコードと `pow()` も同じ・open_bugs.md の #68）。⚠ 負の数の小数乗
-  （`(-8.0) ** 0.5`）は `nan` です（CPython は複素数）。`int ** int` の型は [08_type_system.md](08_type_system.md)
+  （`(-8.0) ** 0.5`）は `nan` です（CPython は複素数）。`int ** int` の型は [09_type_system.md](09_type_system.md)
 
 ---
 
@@ -229,13 +189,8 @@ a not in b
 **静的検査**: 決して真にならない `==` / `!=` / `in` / `not in`（`1 == "a"`・別のクラスどうしなど）は静的なエラーです。
 trait 型の値は、それを実装するクラスの値や別の trait 型の値と比べられます（`examples/typing/trait_equality.ar`・`_error`）。
 
-list 同士・tuple 同士の大小比較（`<` / `<=` / `>` / `>=`）は CPython と同じ辞書順です（最初に違う要素だけを
-比べ、違いが無ければ長さで決める）。list と tuple は比べられません（`TypeError`）。比べられない要素に届いた
-ときだけ `TypeError`（`(1, 'a') < (2, 3)` は `True`）。
-
-set / frozenset の大小比較は**包含関係**です（CPython と同じ）: `a <= b` は部分集合、`a < b` は真部分集合、
-`>=` / `>` はその逆。set と frozenset は組んで比べられ、`frozenset({1}) == {1}` も `True` です
-（python_builtins_plan.md のタスク 3-1）。
+リスト・タプルの大小比較（辞書順）と、セット・`frozenset` の大小比較（包含関係）は [06_collections.md](06_collections.md) の「比較」に
+あります。
 
 ---
 
@@ -278,7 +233,7 @@ if y is not None:
     y.do_something()
 ```
 
-実行時に値の型を確かめて `bool` を返します。`if` の分岐の中では型が絞り込まれます（[08_type_system.md](08_type_system.md) の「型ガードによる絞り込み」）。
+実行時に値の型を確かめて `bool` を返します。`if` の分岐の中では型が絞り込まれます（[09_type_system.md](09_type_system.md) の「型ガードによる絞り込み」）。
 
 `is not` は `Union` / `Optional` 型の変数にのみ使用できます。
 非 Union 型に使うと静的型エラー `IsNotOnNonUnion` が発生します。
@@ -327,7 +282,7 @@ module.function
   2. フィールド
   3. クラス側の**非データディスクリプタ**（`__get__` だけ）→ `__get__(obj, C)`
   4. クラス側の値（`const` / `static mut`）そのもの
-  5. メソッド（**レシーバを束縛した関数**・[06_classes_traits.md](06_classes_traits.md) の「メソッドを値として読む」）・`gen` メソッド
+  5. メソッド（**レシーバを束縛した関数**・[07_classes_traits.md](07_classes_traits.md) の「メソッドを値として読む」）・`gen` メソッド
 - `Class`:
   1. `__name__` / `__qualname__`（クラスの名前）
   2. `const` / `static mut`（ディスクリプタなら `__get__(None, C)`。`property` は自分自身を返す）
@@ -336,7 +291,7 @@ module.function
 - モジュール → そのモジュールの名前
 - 組み込みの値（`str` / `list` / `dict` …）→ 組み込みのメソッド（レシーバを束縛した関数）
 
-ディスクリプタは [06_classes_traits.md](06_classes_traits.md) の「ディスクリプタ」、組み込みの `property` は同じファイルの
+ディスクリプタは [07_classes_traits.md](07_classes_traits.md) の「ディスクリプタ」、組み込みの `property` は同じファイルの
 「組み込みの `property`」を参照。
 
 **代入** `obj.attr = v`: クラス側のデータディスクリプタなら `__set__(obj, v)`、`static mut` なら
@@ -344,7 +299,7 @@ module.function
 値を置き換えます（ディスクリプタの `__set__` は呼びません）。
 
 **呼び出し** `obj.m(args)`: メソッドを探し、無ければ属性として読んでその値を呼びます（フィールドに入れた関数・
-`__get__` が返す関数。[06_classes_traits.md](06_classes_traits.md) の「メソッドの検索順序」）。
+`__get__` が返す関数。[07_classes_traits.md](07_classes_traits.md) の「メソッドの検索順序」）。
 
 **アクセス制御**: `private`/`protected` 違反は静的なエラーです（`PrivateAccessError` / `ProtectedAccessError`）。
 名前を文字列で渡す `getattr` / `hasattr` / `setattr` は、Arrow のインスタンス・クラスの **public のメンバーだけ**を見ます。
@@ -364,7 +319,7 @@ trait で宣言した**フィールド**を、どの trait のものかを明示
 `self.hp` と書くのと同じフィールドです。
 
 2 つの trait が同じ名前のフィールドを持つとき、両方を実装するクラスでは別々のフィールドで、`::` で書き分けます
-（無修飾の `obj.hp` は静的なエラー `AmbiguousTraitField`・[06_classes_traits.md](06_classes_traits.md)）。
+（無修飾の `obj.hp` は静的なエラー `AmbiguousTraitField`・[07_classes_traits.md](07_classes_traits.md)）。
 
 ```ar
 trait Creature:

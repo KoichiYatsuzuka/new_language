@@ -1,6 +1,6 @@
 # dependent_traits.ar — 依存型: trait と protocol のメソッドの前提条件と、trait の値テンプレート
 #
-# 文法の説明: docs/grammar/14_dependent_types.md の 3.2 と 3.3 節。エラーになる形: dependent_traits_error.ar
+# 文法の説明: docs/grammar/15_dependent_types.md の 3.2 と 3.3 節。エラーになる形: dependent_traits_error.ar
 
 # ── 長さを持つ trait。クラスは、基底に値を書いて決める ───────────────────────
 trait Vector<|N: int|>:

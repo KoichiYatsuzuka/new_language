@@ -792,7 +792,7 @@ position change shows up there as an intended diff.
 
 ## Restricted dependent types (`refine/`)
 
-Value templates `<|N|>`, preconditions `{ }` and tags (`tag` / `assume`). User-facing rules: `docs/grammar/14_dependent_types.md`;
+Value templates `<|N|>`, preconditions `{ }` and tags (`tag` / `assume`). User-facing rules: `docs/grammar/15_dependent_types.md`;
 design and measurements: `implementation_logs/dependent_types_log.md`.
 
 - **Two trees.** The parser keeps the syntax (`src/ast/dependent.rs`: `Expr::Dep`, `DepSig`; `src/dep_syntax.rs`: `<|N|>`

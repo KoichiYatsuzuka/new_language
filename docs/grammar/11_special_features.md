@@ -9,9 +9,9 @@
 |---|---|
 | `block_return` / `loop_yield`（制御構文を式として使う） | [04_control_flow.md](04_control_flow.md) の「制御構文を式として使う」 |
 | `yield`（ジェネレータ） | [05_functions.md](05_functions.md) の「ジェネレータ」 |
-| f-string と書式指定 | [03_expressions.md](03_expressions.md) の「f-string」、[12_builtins.md](12_builtins.md) の「`format`」 |
-| イベント（`Signal` / `on` / `EventLoop`） | [11_events.md](11_events.md) |
-| メタ関数（展開時のコード生成） | [13_metafunctions.md](13_metafunctions.md) |
+| f-string と書式指定 | [03_expressions.md](03_expressions.md) の「f-string」、[13_builtins.md](13_builtins.md) の「`format`」 |
+| イベント（`Signal` / `on` / `EventLoop`） | [12_events.md](12_events.md) |
+| メタ関数（展開時のコード生成） | [14_metafunctions.md](14_metafunctions.md) |
 
 ---
 

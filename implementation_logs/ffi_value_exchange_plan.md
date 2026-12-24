@@ -253,7 +253,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 | **7-17** | ✅（§5）dict のキーの照合が、乱数のシード次第で型厳密でなくなる。`dict_get` / `dict_set` がキーの等値に式としての比較（`3 == 3.0` は真）を使っていた。ハッシュは型で分けているが、表の内部はハッシュの下位の手がかりが一致した別のキーにも等値を問うので、`d[3]` と `d[3.0]` が同じキーになることがあった（拡張のクレートのテスト `test_dict_keys_are_type_strict` が 5-3 のゲートで落ちて発見・およそ数回に 1 回） | なし | 小 |
 | **7-18** | ✅（§5）`len` の実装が 3 つあり（`eval/builtins.rs` に 2 つ・`eval/calls.rs` に 1 つ）、`calls.rs` の 1 つが `bytes` と Python のオブジェクトを知らない（3-1 で `bytes` を足したときの取りこぼし）。型注釈の無い経路（非同期タスクの本体など）で `len(bytes)` が TypeError になる。1 つにまとめる（6-1 で発見） | なし | 小 |
 | **7-19** | ✅（§5）非同期タスクへ送る値の複製（`Value::deep_clone`）が `other => other.clone()` で終わり、`Code` / `Meta` / `FileObject` / `AsyncManager` / `Signal` / `EventLoop` の `Rc` を共有したままワーカーへ送る（参照カウントは非アトミック）。テンプレート 3 種も明示的に `Rc` を共有している。種類ごとに複製するか送れないエラーにするかを決め、`_` を外して網羅する（6-2 で `CsObject` を直したときに発見） | なし | 小 |
-| **7-20** | ✅（§5・共有を仕様とした）`mut` の変数を非同期タスクへ `Rc` を共有したまま送る（`async_mgr::clone_for_task`）。タスクの中の `xs.append(..)` がメインのリストを別のスレッドから書き換える（データ競合。再束縛 `n = 5` は伝わらない）。文書も食い違っている（`docs/grammar/10_special_features.md` は共有、`.claude/rules/language-differences.md` は複製と書く）。`let` と同じく複製にするか、明示的な共有の仕組み（CLAUDE.md の Async enhancements の Mutex のような型）へ移すかを決める（7-19 で発見・設計判断が要る） | なし | 中 |
+| **7-20** | ✅（§5・共有を仕様とした）`mut` の変数を非同期タスクへ `Rc` を共有したまま送る（`async_mgr::clone_for_task`）。タスクの中の `xs.append(..)` がメインのリストを別のスレッドから書き換える（データ競合。再束縛 `n = 5` は伝わらない）。文書も食い違っている（`docs/grammar/11_special_features.md` は共有、`.claude/rules/language-differences.md` は複製と書く）。`let` と同じく複製にするか、明示的な共有の仕組み（CLAUDE.md の Async enhancements の Mutex のような型）へ移すかを決める（7-19 で発見・設計判断が要る） | なし | 中 |
 | **7-21** | ✅（§5）非同期タスクへ送る AST が `Rc` を共有している。文字列リテラル（`Expr::Str(Rc<str>)`・#15）と宣言のトークン列（`SrcRange::tokens`）は、関数の本体やタスクの本体を複製しても中身の `Rc` が同じで、ワーカーが評価のたびに参照カウントを増減する（メインと同時に同じリテラルを評価すると壊れうる）。送るときに作り直すか `Arc` にする（7-19 で発見） | なし | 中 |
 | **7-22** | ✅（§5）非同期タスクの本体で、本体の `mut` 変数を捕まえる入れ子の関数（`mut seen = [..]` と `fn add(..): seen.append(..)`）を書くと、タスクが `VmForceError: cannot compile async task body to bytecode` で失敗する（関数の中なら動く）。例題が 1 本も書いていない形（7-19 で発見・既存） | なし | 小 |
 | **7-23** | ✅（§5）参照実装（`impl_python`）の `print(list)` / `str(list)` / dict の表示が、要素の文字列を引用符なしで出す（Rust は `['a', 'b']`・`{'k': 'v'}`、参照実装は `[a, b]`・`{k: v}`。`value.py` の `display` が要素にも `display` を使う）。`compare_python_impl` の既知の差の多くがこれに当たる可能性がある。要素は repr で並べ、消えた既知の差を整理する（7-3 で発見） | なし | 小 |
@@ -283,7 +283,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 | 値の種類を足すもの（3-1・3-2） | `hash_eq_identity`（同一性で扱う型の一覧）・`stale_doc_refs`。新しい型の例題と、誤った使い方のエラー例題（`_error`）を足す |
 | ファイルを足したもの | `generate-codebase-map` |
 
-各タスクで関係する文書（skill `c-abi-interop`・`importation`、`docs/grammar/09_imports.md`）を更新する。
+各タスクで関係する文書（skill `c-abi-interop`・`importation`、`docs/grammar/10_imports.md`）を更新する。
 ⚠ 例題ゲートは外部ライブラリが無い環境では失敗するので、1-1 のライブラリはビルド済みのものもリポジトリに置く
 （`vec_math_x64.lib` と同じ扱い）。
 
@@ -423,7 +423,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   `cpp_{dll,lib}_struct_by_value.ar` に `Rgba8` を足し、`cpp_struct_by_value_layout_error.ar` は `Mat2` に替えた
 - 単体テスト: `header_parser::tests`（狭い整数・`long` の幅）、`cpp_bridge::codegen::int_width_tests`（幅と符号・`long`・
   `bool`・2^63 以上の例外・文言の一致）、`value::native::tests`（書き込みポインタの読み出し）
-- `docs/grammar/09_imports.md` に C の値の対応を書いた。VSIX を作り直した（`unsigned char*` の型が変わるため）
+- `docs/grammar/10_imports.md` に C の値の対応を書いた。VSIX を作り直した（`unsigned char*` の型が変わるため）
 - ⚠ 残したもの: 渡すときの範囲外を静的に弾くこと。C ABI 型 `uint64` の**フィールド**（raw ブロック）が 2^63 以上を
   負として読むこと（P1 の格納型の規約。構造体ポインタのゼロコピー渡しで C が書いた値も同じ・skill `c-abi-interop`）
 - ゲート（基準 `2090589`）: `scan_examples`・`force_gate`（`VmForceError` 0）は基準と同じ。`compare_python_impl` は新しい
@@ -466,7 +466,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 例題: `cs_proc_values.ar`（期待値と違えば raise）・`cs_proc_unsupported_signature_error.ar`（8 か所の静的エラー）・
   `cs_proc_null_contract_error.ar`。`cs_interop_test.ar` に cs-dll の確認を足した
 - 単体テスト: `cs_assembly::parse::probe_tests`（実際の `cs_probe.dll` で nullable と未対応のフラグ）、`cs_values::tests`
-- 文書: `docs/grammar/09_imports.md` に「C# の値の対応」、skill `importation` に C# の節。VSIX を作り直した
+- 文書: `docs/grammar/10_imports.md` に「C# の値の対応」、skill `importation` に C# の節。VSIX を作り直した
 - ⚠ 残したもの: nullable 注釈の無い（古い）アセンブリの null は TypeError で、逃げ道が無い（Kotlin のプラットフォーム型のような
   扱いは必要になったら検討）。外部言語のスタブのクラスは型検査では素の名前（`Person`）で、`cp.Person` は型の位置で
   解決されない（既存・`is cp.Person` は静的エラー・⇒ 7-6）。C# の例外は `CsProc: …` のままで `except` で捕まえられない（既存・⇒ 7-4）
@@ -516,7 +516,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 例題: `js_proc_values.ar`（期待値と違えば raise。運べない値 6 種を `except TypeError` で捕まえる）・
   `js_proc_container_return_error.ar`（FfiTypeError）・`js_proc_dict_arg_error.ar`（TypeError）
 - 単体テスト: `ffi_boundary::tests`（int → float・要素への再帰・`Option[float]`・2^63 以上と NaN の拒否）
-- 文書: `docs/grammar/09_imports.md` の js-proc の型タグ、skill `importation` の js-proc の型エンコーディング
+- 文書: `docs/grammar/10_imports.md` の js-proc の型タグ、skill `importation` の js-proc の型エンコーディング
 - ⚠ 残したもの: FfiTypeError は例外クラスとして登録されておらず `except` で捕まえられない（既存・⇒ 7-4）。node のプロセスが
   実行ごとに残る（2-4）
 - ⚠ **ゲートが 7 時間止まった**: `compare_python_impl.ps1` が子プロセスの出力をパイプで読んでいて、新しい js-proc の例題が
@@ -570,7 +570,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   整数の範囲・呼べないシグネチャを足した
 - 例題: `rs_values.ar`（期待値と違えば raise）・`rs_unsupported_signature_error.ar`（9 か所の静的エラー）・`rs_u64_overflow_error.ar`
 - 単体テスト: `rs_crate::parse::probe_tests`（構築の方法・メソッドの分類・関数の分類・型の位置）
-- 文書: `docs/grammar/09_imports.md` の Rust、skill `importation` の Rust の節。VSIX を作り直した
+- 文書: `docs/grammar/10_imports.md` の Rust、skill `importation` の Rust の節。VSIX を作り直した
 - ⚠ 残したもの: `Vec<String>` などの受け渡し（5-4）。`pub` フィールドのうち渡せない型のものは型スタブに載らない（使うと「無い」）
 - ゲート（基準 `552548b`・制限時間つき）: `scan_examples`・`force_gate`（`VmForceError` 0）は基準と同じ。`compare_python_impl` clean
   （新しい 3 本は cargo に依存するので比較から外した）。`compare_outputs` の差 3 本は新しい例題（基準では中継 DLL のビルドに失敗）。
@@ -590,7 +590,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   Arrow の set を渡す → `cannot convert tl value of type 'unknown' to Python`、Python の set → PyObject（`set[int]` と宣言した
   関数は FfiTypeError）
 - 検査用: `examples/interop/py_int_probe.py`。例題: `py_int_values.ar`（期待値と違えば raise）・`py_int_instance_arg_error.ar`
-- 文書: `docs/grammar/09_imports.md` の py-int、skill `importation`
+- 文書: `docs/grammar/10_imports.md` の py-int、skill `importation`
 - ⚠ 残したもの: `-> int` と宣言した Python の関数が i64 に入らない int を返すと FfiTypeError（宣言と違う値として。C / C# / Rust の
   OverflowError とは違う・⇒ 7-9）。Python のスタブの型の変換は `frozenset[T]` を知らず `Any`、`set[tuple[int, int]]` を `set[tuple]` に
   する（既存・⇒ 7-8）
@@ -623,7 +623,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   `bytes` が無く、新しい例題 3 本は `compare_python_impl` の既知の差分（⇒ 7-10）
 - 例題: `typing/bytes_basics.ar`（期待値と違えば raise）・`bytes_decode_error.ar`（実行時 ValueError）・`bytes_str_mix_error.ar`
   （静的エラー 4 件）
-- 文書: `docs/grammar/08_type_system.md`、skill `type-checking` / `interpreter-internals` / `architecture-overview`
+- 文書: `docs/grammar/09_type_system.md`、skill `type-checking` / `interpreter-internals` / `architecture-overview`
 - ゲート（基準 `a1897bd`・制限時間つき）: `scan_examples`（基準と同じ。`bench_ab_native` のタイムアウトだけ）・`force_gate`
   （`VmForceError` 0）。`compare_python_impl` は新しい 3 本を既知の差分に登録して clean（170/170）。`compare_outputs` の差 4 本は
   `built_in.ar`（`"Hi".encode()` の表示が `b'Hi'` に）と新しい例題 3 本、負の対照 427/427。`compare_import_paths` 13/13。
@@ -675,7 +675,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - ついでに直したもの: `mustbe` の成否の検査が `bytes` を知らなかった（`b mustbe str` が素通し）
 - 例題: `typing/ptr_types.ar`（受け取る側の型検査と `is Ptr` の実行時判定・期待値と違えば raise）・
   `ptr_method_error.ar`・`ptr_type_error.ar`（静的エラー 3 件・5 件）。⚠ 値を作る例題は 4-3 / 4-5 で足す
-- 拡張: 構文の色付けに `Ptr` を足した。文書: `docs/grammar/08_type_system.md`、skill `type-checking`
+- 拡張: 構文の色付けに `Ptr` を足した。文書: `docs/grammar/09_type_system.md`、skill `type-checking`
 - ゲート（基準 `f7e92a5`・制限時間つき）: `scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl`
   clean（172/172。`ptr_types.ar` は既知の差分、エラー例題 2 本は標準出力が空で一致）・`compare_outputs` の差 3 本は新しい
   例題だけ（負の対照 430/430）・`compare_import_paths` 13/13・`compare_wasm_frontend` 517/517・`type_obligations` 退行なし・
@@ -721,7 +721,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 一致の網: 単体テスト 2 本（flags の値とスロットの順序を C のヘッダ・C# のソースから読んで突き合わせる、Rust のコピーの大きさと
   スロットの位置）と `scripts/check_ptr_protocol.ps1`（C・C++・C# を実際にコンパイルして大きさ・スロットの位置・flags を出し、Rust の
   期待値と比べる。3 つとも一致）
-- 文書: `docs/grammar/09_imports.md` の cpp の節（7-12 の挙動も書き足した）・`08_type_system.md` の `Ptr[T]` から案内
+- 文書: `docs/grammar/10_imports.md` の cpp の節（7-12 の挙動も書き足した）・`09_type_system.md` の `Ptr[T]` から案内
 - ゲート（基準 `1132ded`・制限時間つき）: 実行時の挙動は変えていない（定数・型を足しただけ）。`compare_outputs` 433/433 一致
   （負の対照 433/433）・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（172/172）・
   `compare_import_paths` 13/13・`stale_doc_refs` 0 件。`cargo test` 1123 件・拡張の wasm クレートの 694 件が通る
@@ -776,7 +776,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   ⇒ 7-13）
 - 例題: `interop/cpp_raw_pointers.ar`（期待値と違えば raise）・`cpp_cstring_str_arg_error.ar`・`cpp_ptr_arg_error.ar`。
   単体テスト 6 本（コールバック 3・前方宣言 1・生成コード 1・要素の型名 1）と既存のテストの更新
-- 文書: `docs/grammar/09_imports.md` の cpp の節（表）
+- 文書: `docs/grammar/10_imports.md` の cpp の節（表）
 - ゲート（基準 `d0737cc`・制限時間つき）: `compare_outputs` の差は変えた・足した例題 6 本と `cpp_lib_int_widths.ar` /
   `cpp_default_arg_native_call.ar`、`compare_import_paths` は `cpp_struct_ptr.ar` が差。⚠ 後者 3 本と負の対照の差は、中継コードの
   生成が変わったので新旧を交互に走らせるたびに中継 DLL を作り直した表示（2 回目の出力を比べると 3 本とも同一）。
@@ -806,7 +806,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 検査用の `ffi_probe` に `fp_protocol_type`（値で受けて要素の型名を返す）・`fp_rec_label`（構造体ポインタ＋`const char*`）を足した
 - 例題: `interop/cpp_typed_pointers.ar`（期待値と違えば raise）・`cpp_ptr_protocol_arg_error.ar`。`cpp_ptr_protocol_pending_error.ar`
   は戻り値だけの負例にした。単体テスト 4 本（引数 2・戻り値 1・生成コード 1）と既存のテストの更新
-- 文書: `docs/grammar/09_imports.md` の表、skill `c-abi-interop` / `partial-compile`（コールバックの表）
+- 文書: `docs/grammar/10_imports.md` の表、skill `c-abi-interop` / `partial-compile`（コールバックの表）
 - ゲート（基準 `bd1f1ad`・制限時間つき）: `compare_outputs` の差は新しい例題 2 本・`cpp_ptr_protocol_pending_error.ar`（負例が
   1 件に）・`cpp_struct_ptr_arg_error.ar`（文面に「またはその Ptr」）と、中継 DLL の作り直しの表示 2 本（負の対照でも出る。
   2 回目の出力は同一）。`compare_import_paths` の `cpp_struct_ptr.ar` も同じ理由（2 回目は同一）。`scan_examples`（基準と同じ）・
@@ -828,7 +828,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 例題: `interop/cpp_ptr_protocol.ar`（展開・`release()` で 1 回・関数を抜けたときに 1 回・C の側で解放されたら使えない・
   STATIC の文字データ・NULL。期待値と違えば raise）・`cpp_ptr_protocol_release_error.ar`（D-15）。4-2 の負例
   `cpp_ptr_protocol_pending_error.ar` は正例に置き換えて消した。単体テスト 2 本と既存のテストの更新
-- 文書: `docs/ptr_protocol.md`（C/C++ の対応状況）・`docs/grammar/09_imports.md` の表
+- 文書: `docs/ptr_protocol.md`（C/C++ の対応状況）・`docs/grammar/10_imports.md` の表
 - ゲート（基準 `14edb56`・制限時間つき）: `compare_outputs` の差は新しい例題 2 本と、中継 DLL の作り直しの表示 2 本（負の対照
   でも出る。2 回目の出力は同一。`compare_import_paths` の `cpp_struct_ptr.ar` も同じ）。`scan_examples`（基準と同じ）・
   `force_gate`（`VmForceError` 0）・`compare_python_impl` clean（171/171）・`compare_wasm_frontend` 527/527・`type_obligations`
@@ -855,7 +855,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   `fp_named_list`（`Named` の配列）を足した
 - 例題: `interop/cpp_struct_expand.ar`（期待値と違えば raise）・`cpp_struct_list_error.ar`。`cpp_unsupported_signature_error.ar`
   から使えるようになった関数を外した。単体テスト 2 本（`c_size`・`from_c_bytes`）と生成コード・判定のテストの更新
-- 文書: `docs/grammar/09_imports.md` の表
+- 文書: `docs/grammar/10_imports.md` の表
 - ゲート（基準 `70eb811`・制限時間つき）: `compare_outputs` の差は新しい例題 2 本と、中継 DLL の作り直しの表示 2 本（負の対照
   でも出る。2 回目の出力は同一。`compare_import_paths` の `cpp_struct_ptr.ar` も同じ）。値返しの構造体を受け取る既存の例題
   （`cpp_dll_struct_by_value.ar` / `cpp_lib_struct_by_value.ar`）は基準と同じ出力。`scan_examples`（基準と同じ）・`force_gate`
@@ -873,7 +873,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 参照実装（`impl_python/type_check/type_utils.py::_type_matches`）にも同じ規則を入れた（同じ穴があった・別のコミット）
 - 例題: `typing/union_widening.ar`（期待値と違えば raise・4-6 の exe では 5 件の静的エラー）・`union_widening_error.ar`。
   単体テスト 3 本（`union_types.rs`）
-- 文書: `docs/grammar/08_type_system.md` の Union・skill `type-checking` の適合判定
+- 文書: `docs/grammar/09_type_system.md` の Union・skill `type-checking` の適合判定
 - ゲート: 4-7 と合わせて走らせた（4-7 の記録）
 
 ### 4-7 実装
@@ -904,7 +904,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 例題: `interop/cpp_list_to_c.ar`（期待値と違えば raise）・`cpp_output_buffer_let_error.ar`。`cpp_ptr_protocol_arg_error.ar` は
   list が渡せるようになったので `str` / `int` / `dict` を渡す負例にした。`cpp_unsupported_signature_error.ar` から `fp_fill` を
   外した。単体テスト 3 本（list / bytes / 構造体の list のコピーと書き戻し・出力バッファの生成コード）と判定のテストの更新
-- 文書: `docs/grammar/09_imports.md` の表・`docs/ptr_protocol.md`・`docs/grammar/08_type_system.md`（`bytes(n)`）・skill
+- 文書: `docs/grammar/10_imports.md` の表・`docs/ptr_protocol.md`・`docs/grammar/09_type_system.md`（`bytes(n)`）・skill
   `c-abi-interop`・`partial-compile`（コールバック 49）
 - ゲート（基準 `7508f34`・7-15 と合わせて・制限時間つき）: `compare_outputs` の差は新しい例題 3 本（`cpp_list_to_c` /
   `cpp_output_buffer_let_error`・7-15 の `union_widening`）・負例にし直した `cpp_ptr_protocol_arg_error`・`cpp_ptr_arg_error`（12 行目の
@@ -951,7 +951,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   その個数のコンストラクタが無ければ `TypeError`）
 - 例題: `interop/cs_dll_generated.ar`（期待値と違えば raise）・`cs_dll_exception_error.ar`。単体テスト 3 本（`__init__` の
   オーバーロード・`cs_probe.dll` から生成した export・C# の型のデコード）
-- 文書: `docs/grammar/09_imports.md`（export の生成・ABI）・skill `importation`・CLAUDE.md のコマンド
+- 文書: `docs/grammar/10_imports.md`（export の生成・ABI）・skill `importation`・CLAUDE.md のコマンド
 - ゲート（基準 `7dae71f`・制限時間つき）: `compare_outputs` の差は新しい例題 2 本だけ（`cs_interop_test.ar` の
   125.0 は基準の exe でも新しいブリッジを読むので一致する）。`compare_import_paths` 13/13・`scan_examples`（基準と同じ）・
   `force_gate`（`VmForceError` 0）・`compare_python_impl` clean（175/175）・`compare_wasm_frontend` 535/535・
@@ -988,7 +988,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   運べないもの 5 種類）。`js_proc_dict_arg_error.ar` は dict が運べるようになったので `js_proc_instance_arg_error.ar`
   （Arrow のインスタンス）にした。`cs_proc_unsupported_signature_error.ar` はコレクションを外し、残る 3 種類にした。
   単体テスト 5 本（base64・コンテナの符号化・C# の宣言のコンテナ・cs-proc の型スタブ・JS の寄せ）
-- 文書: `docs/grammar/09_imports.md`（C# の値・js-proc の型タグ）・skill `importation`
+- 文書: `docs/grammar/10_imports.md`（C# の値・js-proc の型タグ）・skill `importation`
 - ゲート（基準 `be8290d`・制限時間つき）: `compare_outputs` の差は新しい例題・書き直した例題 3 本
   （`cs_proc_collections` / `js_proc_values` / `js_proc_instance_arg_error`）だけ。`compare_import_paths` 13/13・
   `scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（175/175）・
@@ -1006,7 +1006,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   境界の照合で FfiTypeError になる
 - 検査用の `py_int_probe.py` に `make_bytes` / `make_bytearray` / `make_view` / `int_view` / `decode_utf8` を足した
 - 例題: `interop/py_int_bytes.ar`（期待値と違えば raise）。単体テスト 2 本（注釈の読み方）
-- 文書: `docs/grammar/09_imports.md`（py-int の値の対応）
+- 文書: `docs/grammar/10_imports.md`（py-int の値の対応）
 - ゲート（基準 `79b4321`・制限時間つき）: `compare_outputs` の差は新しい例題 `py_int_bytes` だけ。
   `compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean
   （175/175）・`compare_wasm_frontend` 537/537・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1154 件・
@@ -1050,7 +1050,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 例題: `interop/rs_collections.ar`（期待値と違えば raise・`release()` の後の使用は ValueError）・`rs_slice_arg_error.ar`。
   `rs_unsupported_signature_error.ar` から受け渡せるようになった関数を外した。単体テスト 4 本（型の受け付け・型スタブの
   型・生成コード・コールバック表の位置）
-- 文書: `docs/grammar/09_imports.md`（対応する Rust 型）・skill `importation`
+- 文書: `docs/grammar/10_imports.md`（対応する Rust 型）・skill `importation`
 - ゲート（基準 `2eba5ff`・制限時間つき）: `compare_outputs` の差は新しい例題 2 本（`rs_collections` / `rs_slice_arg_error`）だけ。
   `compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean
   （175/175）・`compare_wasm_frontend` 539/539・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1158 件・
@@ -1075,7 +1075,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 例題のプロジェクトに検査用のクラス `Buffers` を足し、`ArPtrProtocol.cs` をリンクした
 - 例題: `interop/cs_dll_collections.ar`（期待値と違えば raise）・`cs_dll_array_arg_error.ar`。単体テストの更新・追加
   （cs-dll の型スタブの型・生成コード・宣言の読み方・空の list）
-- 文書: `docs/grammar/09_imports.md`（C# の値・cs-dll の ABI・export の生成）・skill `importation`
+- 文書: `docs/grammar/10_imports.md`（C# の値・cs-dll の ABI・export の生成）・skill `importation`
 - ゲート（基準 `d1cf5d1`・制限時間つき）: `compare_outputs` の差は新しい例題 2 本（`cs_dll_collections` / `cs_dll_array_arg_error`）
   だけ（既存の C# の例題は新しいブリッジで基準と同じ出力）。`compare_import_paths` 13/13・`scan_examples`（基準と同じ）・
   `force_gate`（`VmForceError` 0）・`compare_python_impl` clean（175/175）・`compare_wasm_frontend` 541/541・`type_obligations`
@@ -1090,7 +1090,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - ⚠ 調べる中で見つけた別の不具合: `len` の実装が 3 つあり、`eval/calls.rs` の 1 つが `bytes` を知らない（3-1 の取りこぼし。
   型注釈の無い経路、たとえばタスクの本体で `len(bytes)` が TypeError）⇒ 7-18
 - 例題: `interop/async_native_call.ar`（期待値と違えば raise・6-1 より前の exe では落ちる）
-- 文書: `docs/grammar/10_special_features.md`（非同期タスク）
+- 文書: `docs/grammar/11_special_features.md`（非同期タスク）
 - ゲート（基準 `a0ab21d`・制限時間つき）: `compare_outputs` の差は新しい例題 `async_native_call` だけ。`compare_import_paths` 13/13・
   `scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（175/175）・`compare_wasm_frontend`
   542/542・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1159 件・拡張の wasm クレートの 715 件が通る。
@@ -1129,7 +1129,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 例題: `interop/async_cs_calls.ar`（タスクの中から cs-dll の静的メソッド・コンストラクタ・メインスレッドで作ったオブジェクト・
   C# のオブジェクトを返すメソッド、cs-proc の静的メソッド・C# のオブジェクトを返すメソッド・メインスレッドで受け取ったオブジェクト。
   期待値と違えば raise。基準の exe では 7 つのうち 5 つのタスクが落ち、2 つが `None`）
-- 文書: `docs/grammar/10_special_features.md`（非同期タスク）・skill `importation`
+- 文書: `docs/grammar/11_special_features.md`（非同期タスク）・skill `importation`
 - ゲート（基準 `9728762`・制限時間つき）: `compare_outputs` の差は新しい例題 `async_cs_calls` だけ（455/456）。`compare_import_paths` 13/13・
   `scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（175/175）・`compare_wasm_frontend`
   544/544・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1160 件が通る（解釈側だけの変更なので VSIX は
@@ -1159,7 +1159,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 単体テスト `test_deep_clone_detaches_thread_bound_values`・`test_deep_clone_of_template_fn_shares_no_rc`・
   `test_template_instance_in_a_task_matches_its_template`。例題:
   `async/async_thread_bound.ar`（期待値と違えば raise。基準の exe では落ちる）・`async/async_thread_bound_error.ar`
-- 文書: `docs/grammar/10_special_features.md`（非同期タスク）
+- 文書: `docs/grammar/11_special_features.md`（非同期タスク）
 - ゲート（基準 `6488d0d`・制限時間つき）: `compare_outputs` 456/456 一致（⚠ `async` は対象外。新しい例題は `scan_examples` で見て、
   基準の exe で落ちることは手で確かめた）・`compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`
   （`VmForceError` 0）・`compare_python_impl` clean（175/175）・`compare_wasm_frontend` 546/546・`type_obligations` 退行なし・
@@ -1176,7 +1176,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   例題はこの差に触れない形にした（リストの中の例外の表示は単体テストで見る）
 - 単体テスト `test_exception_str_is_its_message`。例題: `exceptions/exception_str.ar`（期待値と違えば raise。基準の exe では落ちる。
   参照実装と出力が一致する）
-- 文書: `docs/grammar/07_exceptions.md`（例外の表示）
+- 文書: `docs/grammar/08_exceptions.md`（例外の表示）
 - ゲート（基準 `d9443aa`・制限時間つき）: `compare_outputs` の差は新しい例題と `exceptions/traceback_frame_names.ar`
   （`caught: <ZeroDivisionError object at 0x…>` → `caught: division by zero`・意図した変化）だけ（455/457）。`compare_import_paths`
   13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（176/176。新しい例題も一致）・
@@ -1202,7 +1202,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 単体テスト `test_ffi_exceptions_are_catchable`・`test_bridge_error_strings_become_exceptions`・
   `ffi_exceptions_are_builtin_exception_classes`（型検査）・`tag_error` のテスト。例題: `interop/foreign_error_catch.ar`
   （期待値と違えば raise。基準の exe では静的エラー）。負例 `cs_dll_exception_error.ar` の出力は `ForeignError: …` になる
-- 文書: `docs/grammar/07_exceptions.md`（組み込み例外の表）・`docs/grammar/09_imports.md`・skill `importation`
+- 文書: `docs/grammar/08_exceptions.md`（組み込み例外の表）・`docs/grammar/10_imports.md`・skill `importation`
 - ゲート（基準 `ee36e43`・制限時間つき）: `compare_outputs` の差は 5 本（453/458）で、どれも意図した変化: 新しい例題・
   `cs_dll_exception_error`（`CsDll: …` → `ForeignError: …`）・`FfiTypeError` を捕まえない 3 本（`ffi_boundary_check_error` /
   `ffi_boundary_value_call_error` / `js_proc_container_return_error`。`Traceback` の見出しと呼び出し位置が付く）。
@@ -1234,7 +1234,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   「黙って失われる」ではなかった）。cs-dll は export を作らないので「export が無い」エラー
 - 検査用のメソッド `Probe.try_parse`（`out`）・`Probe.bump`（`ref`）を足して `cs_probe` を作り直した
 - 単体テスト `byref_methods_are_marked`（cs-dll と cs-proc の型スタブ）。例題: `interop/cs_proc_byref_error.ar`（負例）
-- 文書: `docs/grammar/09_imports.md`（C# の値の対応）
+- 文書: `docs/grammar/10_imports.md`（C# の値の対応）
 - ゲート（基準 `bf83f2f`・制限時間つき）: `compare_outputs` の差は新しい負例 `cs_proc_byref_error` だけ（459/460）。
   `compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（178/178）・
   `compare_wasm_frontend` 550/550・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1169 件・拡張の wasm クレートの
@@ -1254,7 +1254,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 単体テスト `javascript_integral_out_of_range_is_overflow`（`javascript_coerces_integral_float_to_int` の `1e20` も Overflow に
   更新）。例題: `interop/ffi_int_overflow.ar`（期待値と違えば raise。基準の exe では FfiTypeError で落ちる）・
   `interop/py_int_overflow_error.ar`。参照実装は境界の検査が無く int に 64 ビットの上限も無いので既知の差
-- 文書: `docs/grammar/09_imports.md`（Python・JavaScript の値）
+- 文書: `docs/grammar/10_imports.md`（Python・JavaScript の値）
 - ゲート（基準 `f63d008`・制限時間つき）: `compare_outputs` の差は新しい例題 2 本だけ（460/462）。`compare_import_paths` 13/13・
   `scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（178/178）・`compare_wasm_frontend`
   552/552・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1170 件が通る（解釈側だけの変更なので VSIX は
@@ -1274,7 +1274,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 検査用の関数: `py_int_probe.py` の `pairs` / `frozen` / `table` / `lying_pairs` / `lying_table`
 - 単体テスト `element_types_are_kept`・`sets_are_set`。例題: `interop/py_int_element_types.ar`（期待値と違えば raise。基準の exe では
   静的エラー）・`interop/py_int_element_type_error.ar`。参照実装は py-int の値を変換・照合しないので既知の差
-- 文書: `docs/grammar/09_imports.md`（py-int）
+- 文書: `docs/grammar/10_imports.md`（py-int）
 - ゲート（基準 `ad9c651`・制限時間つき）: `compare_outputs` の差は新しい例題 2 本だけ（462/464。既存の py-int の例題は基準と同じ）。
   `compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（178/178）・
   `compare_wasm_frontend` 554/554・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1172 件・拡張の wasm クレートの
@@ -1289,7 +1289,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 参照実装にはこの静的検査が無い（直す所は無い）
 - 単体テスト `eq_bare_container_with_typed_container_ok`。例題: `typing/bare_container_eq.ar`（期待値と違えば raise。参照実装と
   出力が一致する）
-- 文書: `docs/grammar/08_type_system.md`（`mustbe` の静的型）
+- 文書: `docs/grammar/09_type_system.md`（`mustbe` の静的型）
 - ゲート（基準 `febb2c1`・制限時間つき）: `compare_outputs` の差は新しい例題 `bare_container_eq` だけ（464/465）。
   `compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（179/179）・
   `compare_wasm_frontend` 555/555・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1173 件・拡張の wasm クレートの
@@ -1347,7 +1347,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   呼び出し側に伝わり、再束縛（`n = 5`）は伝わらない。同期はしないので、呼び出し側とタスクが同じ値を同時に書き換えるとデータ競合に
   なる（文書に書いた。結果は `block_return` で返す）。スレッドに縛られる値は共有しない（7-19）
 - 食い違っていた文書を直した: `.claude/rules/language-differences.md`（「送るときに deep-clone する」と書いていた）・
-  `docs/grammar/10_special_features.md`・`async_mgr.rs` の冒頭のコメント（「Rc を共有しない」と書いていた）。コードの挙動は変えていない
+  `docs/grammar/11_special_features.md`・`async_mgr.rs` の冒頭のコメント（「Rc を共有しない」と書いていた）。コードの挙動は変えていない
 
 ### 7-24 実装（利用者の決定: ForeignError に揃える）
 
@@ -1363,7 +1363,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
 - 検査用の関数: `py_int_probe.py` の `fail` / `Raiser` / `make_raiser`
 - 単体テスト `test_python_exception_is_foreign_error`。例題: `interop/py_int_foreign_error.ar`（期待値と違えば raise。基準の exe では
   `RuntimeError` で落ちる）・`interop/py_int_exception_error.ar`
-- 文書: `docs/grammar/07_exceptions.md`（`ForeignError`）・`docs/grammar/09_imports.md`（py-int）
+- 文書: `docs/grammar/08_exceptions.md`（`ForeignError`）・`docs/grammar/10_imports.md`（py-int）
 - ゲート（基準 `b2e0b52`・制限時間つき）: `compare_outputs` の差は 3 本（466/469）で、どれも意図した変化: 新しい例題 2 本・
   `py_int_instance_arg_error`（`RuntimeError: Python call failed: TypeError: …` → `TypeError: …`）。`compare_import_paths` 13/13・
   `scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（190/190。負例は参照実装が捕まえない例外を
@@ -1404,7 +1404,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   「not a known type」の静的エラーだった（基準の exe で 5 件）
 - 単体テスト `foreign_stub_class_named_through_alias`（C のヘッダの構造体 `vm.V3`）。例題: `interop/cs_proc_namespaced_type.ar`
   （期待値と違えば raise）。参照実装は C# の DLL を見つけられないので既知の差（既存の C# の例題と同じ）
-- 文書: `docs/grammar/09_imports.md`（C# の値の対応）・`.claude/rules/language-differences.md`
+- 文書: `docs/grammar/10_imports.md`（C# の値の対応）・`.claude/rules/language-differences.md`
 - ゲート（基準 `87173ba`・制限時間つき）: `compare_outputs` の差は新しい例題 `cs_proc_namespaced_type` だけ（471/472）。
   `compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（192/192）・
   `compare_wasm_frontend` 562/562・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1178 件・拡張の wasm クレートの
@@ -1442,7 +1442,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   基準の exe 同士でも同じように揺れる（中身は同一）。`tw_stats`: コンパイルの失敗 0 件
 - 単体テスト `test_task_body_closure_over_a_mut_local`（デバッグビルドでセル索引の検査が効く）。例題: `async/async_closure_mut.ar`
   （期待値と違えば raise。基準の exe では落ちる）
-- 文書: `docs/grammar/10_special_features.md`（非同期タスク）
+- 文書: `docs/grammar/11_special_features.md`（非同期タスク）
 - ゲート（基準 `803632f`・制限時間つき）: `compare_outputs` 473/473 一致（⚠ `async` は対象外。新しい例題は `scan_examples` で見て、
   基準の exe で落ちることは手で確かめた）・`compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・
   `compare_python_impl` clean（193/193）・`compare_wasm_frontend` 564/564・`type_obligations` 退行なし・`stale_doc_refs` 0 件。
@@ -1508,7 +1508,7 @@ Python・JS・C#）の値の受け渡しを検査した。文字列・コレク�
   `reads_c_struct_fields_with_pointers`
 - 例題: `interop/cpp_struct_expand.ar` に配列の節を足した（期待値と違えば raise。基準の exe では `Ptr[Named]` の TypeError で
   落ちる）。`cpp_struct_list_error.ar` は `ArPtrProtocol` のフィールドを持つ `Tagged` の配列の負例に書き換えた
-- 文書: `docs/grammar/09_imports.md` の表
+- 文書: `docs/grammar/10_imports.md` の表
 - ⚠ 実装中に見つけたもの: クラスのコピー（`ClassValue::deep_clone`）が `raw_layout` などの `Rc` を共有したまま非同期タスクへ送られる
   （⇒ 7-26）。新しい `c_struct` は `Arc` にした
 - ゲート（基準 `154dbc7`・制限時間つき）: `compare_outputs` の差は書き換えた例題 2 本（`cpp_struct_expand`・`cpp_struct_list_error`）だけ（471/473。負の対照は 473/473）・`compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（196/196）・`compare_wasm_frontend` 564/564・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1184 件が通る（解釈側だけの変更なので VSIX は作り直していない）
@@ -1548,7 +1548,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
 - 単体テスト: `const_survives_typedef_resolution`（`wchar_t` を含む）・`default_arguments`・
   `system_structs_are_added_when_referred`・`struct_typedefs_point_at_the_alias`・`builtin_types_are_not_typedef_aliases`
 - 例題: `interop/cpp_default_args.ar`（期待値と違えば raise。基準の exe では引数の数の静的エラー）・`cpp_default_args_error.ar`
-- 文書: `docs/grammar/09_imports.md`（既定値・システムヘッダの型）・skill `importation`・`examples/practical_examples/README.md`
+- 文書: `docs/grammar/10_imports.md`（既定値・システムヘッダの型）・skill `importation`・`examples/practical_examples/README.md`
 - ⚠ 残るもの（既存・今回は触っていない）: ヘッダの読み込みで `CppBridge: unknown C type '( void', skipping function` が出る
   （関数ポインタを含む宣言）。cpp-lib のシムのコンパイルで外れた関数（`SetWindowText` は Win32 のマクロと衝突する）は型スタブに
   残るので、使うと実行時の AttributeError になる。実行時の cpp-lib は取り込んだヘッダ（`DxFunctionWin.h`）の関数も読むが
@@ -1582,7 +1582,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
 - 検査用の `ffi_probe` に取り込まれるヘッダ `ffi_probe_extra.h`（`fp_extra`）を足した
 - 例題: `interop/cpp_lib_included_header.ar`（参照実装と出力が一致する）・`cpp_lib_included_header_error.ar`（基準の exe では静的に
   通る）。DxLib の実用例の型検査・実行は 7-13 と同じ結果（`SetWindowText` のエラーの文面は手で確かめた）
-- 文書: `docs/grammar/09_imports.md`・skill `importation`
+- 文書: `docs/grammar/10_imports.md`・skill `importation`
 - ゲート（基準 `dce79e3`・制限時間つき）: `compare_outputs` の差は新しい負例 `cpp_lib_included_header_error` だけ（476/477。基準の exe は静的に通って実行時の TypeError で止まる。負の対照は 477/477）・`compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（197/197）・`compare_wasm_frontend` 568/568・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1191 件が通る（単体テスト `included_headers_are_collected_for_cpp_lib` を足した）。VSIX を作り直した
 
 ### 7-27 実装（利用者の決定: `__init__` の戻り値に限り型を付け、ほかは注釈かスタブファイルが無い限り `Any`）
@@ -1611,7 +1611,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
 - 単体テスト: `classes_become_declarations`・`class_bases_and_decorators`
 - 例題: `interop/py_int_classes.ar`（期待値と違えば raise。基準の exe では 13 件の静的エラー）・`py_int_classes_error.ar`
   （Python のモジュール `py_int_classes.py`）
-- 文書: `docs/grammar/09_imports.md`・skill `importation`
+- 文書: `docs/grammar/10_imports.md`・skill `importation`
 - ゲート（基準 `7c7983e`・制限時間つき）: `compare_outputs` の差は新しい例題 2 本だけ（477/479・負の対照は 479/479）・`compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0。`matrix_progress.ar` は型検査を通って窓を開いたまま待つので kill の側に移った）・`compare_python_impl` clean（197/197）・`compare_wasm_frontend` 570/570・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1193 件が通る。VSIX を作り直した
 
 ### 7-30 実装（利用者の決定: 型注釈・スタブファイルで型が分かるものはその型、ほかは `__init__` の戻り値を除き `Any`）
@@ -1634,7 +1634,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
 - 単体テスト: `unknown_type_names_become_any`・`python_coerces_int_to_float_only`（`classes_become_declarations` を更新）
 - 例題: `interop/py_int_functions.ar`（期待値と違えば raise）・`py_int_functions_error.ar`（Python のモジュール
   `py_int_functions.py`）
-- 文書: `docs/grammar/09_imports.md`・skill `importation`
+- 文書: `docs/grammar/10_imports.md`・skill `importation`
 - ゲート（基準 `88b22b3`・制限時間つき）: `compare_outputs` の差は新しい例題 2 本だけ（479/481・負の対照は 481/481）・`compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（197/197）・`compare_wasm_frontend` 572/572・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1195 件が通る。VSIX を作り直した
 
 ### 7-31 実装（利用者の決定: 分かる範囲で検査し、静的に分からない部分は `Any` でよい。検査の機構を作る）
@@ -1654,7 +1654,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
   （クラスの値は `function` ではないので、型を見えなくして実行時の経路を通す書き方が無い）
 - 例題: `interop/foreign_ctor_args.ar`（cpp の構造体・py-int のクラス）・`foreign_ctor_args_error.ar`（cpp・py-int・C# のエラー 5 件。
   基準の exe では 0 件）
-- 文書: `docs/grammar/09_imports.md`（py-int・cpp・C# のコンストラクタ）
+- 文書: `docs/grammar/10_imports.md`（py-int・cpp・C# のコンストラクタ）
 - ゲート（基準 `b9482f3`・制限時間つき）: `compare_outputs` の差は新しい負例 `foreign_ctor_args_error` だけ（482/483・負の対照は 483/483）・`compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（新しい負例は両方とも stdout が空で一致するので既知の差分に載せない）・`compare_wasm_frontend` 574/574・`type_obligations` 退行なし。全例題（`archived/` を除く）の静的エラーの数を基準と比べ、変わったのは `cs_dll_generated.ar`（上の移動）と `py_int_classes.ar`（上の基底の `__init__`）だけだった。`cargo test` 1195 件が通る。VSIX を作り直した
 
 ### 7-32 実装（利用者の決定: `ar_config.json` に使う OS を書き、それに応じて動作を変える）
@@ -1678,7 +1678,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
   `wchar_helper_follows_the_os`・`c_long_follows_the_platform`（両方の OS を作る形にした）
 - 例題: `interop/cpp_os_mismatch_error.ar`（`test_modules/os_linux/ar_config.json` が `"os": "linux"`）。Windows の幅は既存の
   `cpp_dll_int_widths.ar`・`cpp_raw_pointers.ar` が見る。⚠ Linux / macOS の実際の動作は確かめていない（この環境は Windows だけ）
-- 文書: `docs/grammar/09_imports.md`・skill `c-abi-interop`
+- 文書: `docs/grammar/10_imports.md`・skill `c-abi-interop`
 - ゲート（基準 `5583291`・制限時間つき）: `compare_outputs` の差は新しい負例 `cpp_os_mismatch_error` だけ（483/484・負の対照は 484/484）・`compare_import_paths` 13/13・`scan_examples`（基準と同じ）・`force_gate`（`VmForceError` 0）・`compare_python_impl` clean（198/198）・`compare_wasm_frontend` 575/575（拡張もホストの OS で一致を確かめる）・`type_obligations` 退行なし・`stale_doc_refs` 0 件。`cargo test` 1200 件が通る。VSIX と拡張のデバッグ用の出力（`out_debug/wasm_host.js`・新しいホスト関数）を作り直した
 
 ### 7-34 実装
@@ -1742,7 +1742,7 @@ DxLib の実用例（`examples/practical_examples/DxLib`・ゲートの対象外
   比較で確かめた。関数ポインタの引数の名前が `_pN` から宣言子の名前になった 8 個を除く。残りの 3 個は `DxFunctionWin.h`）
 - 例題: `interop/cpp_callback_param_error.ar`（基準の exe は静的に通り、実行時の `AttributeError` で止まる）。DxLib の
   実用例 7 本の型検査は基準の exe と同じ（エラー 0）。DxLib の 14 個はどれも理由つきの静的エラーになることを手で確かめた
-- 文書: `docs/grammar/09_imports.md`・skill `importation`
+- 文書: `docs/grammar/10_imports.md`・skill `importation`
 - ゲート（基準 `778262d`・制限時間つき）: `compare_outputs` の差は 32 本（新しい負例と、`ffi_probe.h` を読む 31 本。31 本は
   基準の exe が新しい `fp_apply*` の宣言で `unknown C type … skipping function` を出す行と、cpp-lib の 4 本の
   `70 → 72 function(s) total` だけで、ほかは exit code まで一致することを 1 本ずつ確かめた。負の対照は 485/485）・

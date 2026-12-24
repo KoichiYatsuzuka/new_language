@@ -1,8 +1,8 @@
 # 関数とジェネレータ
 
 `fn`（関数）と `gen`（ジェネレータ）の定義、仮引数と呼び出し、オーバーロード、テンプレート、関数の値とクロージャ、
-実行時のデコレータ `@` をまとめます。展開時にコードを生成する `!装飾子` とメタ関数は [13_metafunctions.md](13_metafunctions.md)、
-メソッドは [06_classes_traits.md](06_classes_traits.md) を見てください。
+実行時のデコレータ `@` をまとめます。展開時にコードを生成する `!装飾子` とメタ関数は [14_metafunctions.md](14_metafunctions.md)、
+メソッドは [07_classes_traits.md](07_classes_traits.md) を見てください。
 
 ---
 
@@ -249,13 +249,10 @@ describe[MyInt](MyInt(1))
 - 型パラメータは `[T]`、制約付きは `[T: Trait]`、複数の制約は `[T: A and B]` と書きます。
 - **呼ぶときは型引数を明示します**（`identity(42)` は静的なエラー `template 'identity' must be called with explicit type arguments`）。
 - 具体化（`identity[int]`）は**実行の前（展開時）**に、普通の関数として作ります。同じ型引数の具体化は 1 つだけです
-  （[13_metafunctions.md](13_metafunctions.md) の「テンプレートとの関係」）。
+  （[14_metafunctions.md](14_metafunctions.md) の「テンプレートとの関係」）。
 - 型引数が制約を満たさなければ、展開時の `TemplateError` で止まります。組み込みの型（`int` など）は trait を実装しないので、
   trait の制約を持つ型パラメータには渡せません。
-- 型引数の名前は、**書いた所で見える型**を指します。import したモジュール `l` のテンプレートへ渡す `l.isit[Dog]` の `Dog` は、`l` が同じ名前の `Dog` を
-  宣言していても、書いた側の `Dog` です（`l` の `Dog` は `l.isit[l.Dog]`）。関数の中で宣言した `enum` のように最上位の名前でない型は、同じ名前の型を持つ
-  モジュールのテンプレートへは渡せません（展開時の `TemplateError`）。
-- `gen` もテンプレートにできます。テンプレートクラスは [06_classes_traits.md](06_classes_traits.md)。
+- `gen` もテンプレートにできます。テンプレートクラスは [07_classes_traits.md](07_classes_traits.md)。
 
 ---
 
@@ -275,8 +272,8 @@ apply(square, 10)                        # 100
 ```
 
 メソッドも値として取り出せます（`let add = c.add` はレシーバ `c` を束縛した関数・
-[06_classes_traits.md](06_classes_traits.md) の「メソッドを値として読む」）。組み込み関数の名前も値になります
-（`map(repr, xs)` / `key=len`・[12_builtins.md](12_builtins.md)）。
+[07_classes_traits.md](07_classes_traits.md) の「メソッドを値として読む」）。組み込み関数の名前も値になります
+（`map(repr, xs)` / `key=len`・[13_builtins.md](13_builtins.md)）。
 
 ### 関数型の注釈
 
@@ -398,7 +395,7 @@ square(3)       # call 3 / 9
 - `@式` は**実行時**のデコレータです。定義を実行するときに、デコレータを関数（またはクラス）に適用し、戻り値をその名前に束縛します。
 - 付けられるのは `fn` と `class` です。複数書くと**下から上へ**（内側から）適用します。
 - デコレータは「関数を受けて関数を返す」か「型を受けて型を返す」ものでなければなりません。合わなければ静的なエラー `InvalidDecorator` です。
-- 宣言そのもの（シグネチャ・フィールド）を書き換えたいときは、展開時の `!装飾子`（[13_metafunctions.md](13_metafunctions.md) の「装飾子」）を使います。
+- 宣言そのもの（シグネチャ・フィールド）を書き換えたいときは、展開時の `!装飾子`（[14_metafunctions.md](14_metafunctions.md) の「装飾子」）を使います。
 
 ---
 
@@ -456,7 +453,7 @@ let h = MathHelper.create()
 - 戻り値の `Self`（`-> Self`・`-> Option[Self]` など）は、呼ぶ側ではレシーバのクラスの型です
   （`let h: MathHelper = MathHelper.create()`）。インスタンスのメソッドも同じです。
 - ⚠ Python のモジュール（`import[py]`）のクラスの静的メソッド・クラスメソッドは、CPython と同じくインスタンスからも
-  呼べます（[09_imports.md](09_imports.md) の「`staticmethod` / `classmethod`」）。
+  呼べます（[10_imports.md](10_imports.md) の「`staticmethod` / `classmethod`」）。
 
 ---
 

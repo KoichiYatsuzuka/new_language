@@ -65,36 +65,13 @@ let b = open("out.txt", mode="rb")   # バイト列
 - ⚠ 改行は変換しない（CPython は Windows の既定で、書くときに改行を CR LF にする）
 - 失敗は OS のエラーの種類で `FileNotFoundError` / `PermissionError` / … に振り分ける。文言は CPython と同じ
   `[Errno 2] No such file or directory: 'p'` で、例外は `errno` / `strerror` / `filename` を持つ（`e.errno` は `int | None`・
-  [07_exceptions.md](07_exceptions.md) の「`OSError` の系統」・known_bugs.md の #9。以前は `cannot open 'p': <OS の文言>`）
+  [08_exceptions.md](08_exceptions.md) の「`OSError` の系統」・known_bugs.md の #9。以前は `cannot open 'p': <OS の文言>`）
 
-### `list` のメソッド
+### コレクションのメソッド
 
-CPython 3.12 と同じ名前・同じエラーの文言です（open_bugs.md の #7・2026-12-23 に `pop(i)` から下を足した）:
+`list` / `tuple` / `dict` / `set` / `frozenset` のメソッドは [06_collections.md](06_collections.md) にあります。
 
-| メソッド | メモ |
-|---|---|
-| `append(x)` / `sort(key=, reverse=)` / `count(x)` / `index(x[, start[, stop]])` | |
-| `pop([i])` | 省略は末尾。`i` は負なら後ろから。範囲の外は `IndexError` |
-| `insert(i, x)` | 範囲の外の位置は端に寄せる |
-| `extend(it)` | `for` で回せるものなら何でも。回し終えてから足すので、途中で例外が出たら元のまま（CPython は途中まで足す） |
-| `remove(x)` | `==` で等しい最初の 1 つを除く。無ければ `ValueError` |
-| `reverse()` / `clear()` | |
-| `copy()` | ⚠ 要素も写す（`mut ys = xs`・`dict` / `set` の `copy()` と同じ。CPython は並びだけを写し、要素を共有する） |
-
-```ar
-mut xs = [3, 1]
-xs.insert(0, 9)          # [9, 3, 1]
-xs.extend([4, 1])        # [9, 3, 1, 4, 1]
-xs.remove(1)             # [9, 3, 4, 1]
-print(xs.pop(0))         # 9
-xs.reverse()             # [1, 4, 3]
-```
-
-- 入れる値は `append` と同じく写します（元の値とは分かれる）。値と位置の型は静的に照らします（`xs.insert(0, "a")` は
-  `list[int]` ならエラー）。
-- 並びを書き換えるメソッド（`copy` / `count` / `index` 以外）は、`let` の list には呼べません（`MutatingMethodOnImmutable`）。
-- **組み込みの値（`str` / `list` / `dict` / `set` / `tuple` / `bytes` …）に無い名前は静的なエラー**です
-  （`xs.push(1)` → `NoSuchMember`）。⚠ 2026-12-23 より前は、呼び出しの形だけ実行時の `AttributeError` まで通っていました。
+**組み込みの値（`str` / `list` / `dict` / `set` / `tuple` / `bytes` …）に無い名前は静的なエラー**です（`xs.push(1)` → `NoSuchMember`）。
 
 ### ファイルのメソッド
 
@@ -131,11 +108,7 @@ xs.reverse()             # [1, 4, 3]
 `int` / `uint` / `float` / `str` / `bytes` / `bool` / `complex` / `list` / `tuple` / `dict` / `set` / `frozenset` / `type`
 
 - `list(it)` / `tuple(it)` / `set(it)` / `frozenset(it)` は回せる値なら何でも受ける（遅延のジェネレータ・辞書のキーも）
-- `frozenset`（python_builtins_plan.md のタスク 3-1）は不変でハッシュできる集合。辞書のキー・集合の要素にできる。
-  演算子 `|` `&` `-` `^` は set と組んでよく結果は**左の種類**、`frozenset({1}) == {1}` は真、`<=` / `<` は包含関係。
-  メソッドは書き換えないものだけ（`union` / `intersection` / `difference` / `symmetric_difference` / `issubset` /
-  `issuperset` / `isdisjoint` / `copy`）。`add` などは CPython と同じ `AttributeError`。表示は `frozenset({1, 2})`。
-  ⚠ 集合の並びは作った順（CPython はハッシュの順。`set` と同じ差）
+- 作ったコレクションの操作は [06_collections.md](06_collections.md)
 - `bool(x)` は `if x:` と同じ規則（`__bool__` も見る。空の tuple / dict / frozenset は偽）
 
 ### `bytes`
@@ -189,11 +162,11 @@ print(bytes(3), bytes("abc", "ascii"))   # b'\x00\x00\x00' b'abc'
 | `iter(x)` / `iter(f, sentinel)` | `for` と同じイテレータ／`f()` が `sentinel` になるまで |
 | `hash` / `ord` / `chr` | `hash` は辞書・集合の鍵と同じ値 |
 | `hex` / `oct` / `bin` / `ascii` | 接頭辞つき（`-0b101`）／非 ASCII を `\x..` に |
-| `property(fget=None, fset=None, fdel=None, doc=None)` | クラス。`getter` / `setter` / `deleter` は写した property を返す。クラス側に置くとディスクリプタとして働く（[06_classes_traits.md](06_classes_traits.md) の「ディスクリプタ」） |
+| `property(fget=None, fset=None, fdel=None, doc=None)` | クラス。`getter` / `setter` / `deleter` は写した property を返す。クラス側に置くとディスクリプタとして働く（[07_classes_traits.md](07_classes_traits.md) の「ディスクリプタ」） |
 | `format(value, format_spec='')` | 書式指定の小言語（下の節）。`str` を返す |
 | `object` | クラス（すべての値の基底・タスク 6-10）。`isinstance(x, object)` / `x is object` は何でも真（型の判定だけの特例）。注釈の `object` は静的には `Any` と同じ。⚠ **`object()` は Arrow のソースでは呼べない**（静的なエラー・クラスの値を呼ぶのは実行時のエラー）。Python のモジュール（`import[py]`）の `object()` は CPython のオブジェクトで、Arrow の束縛を通しても写さずに共有される（番兵として使える・`examples/interop/py_object.ar`） |
 | `Ellipsis` | 唯一の値（クラス `ellipsis`・タスク 6-11）。Python の値の `...` はこれ。表示は `Ellipsis`。写さずに共有し、`is` / `==` / `hash` は種類で決まる（1 つしか無い）。`type(...)()` は `Ellipsis` を返す（CPython と同じ） |
-| `NotImplemented` | 唯一の値（クラス `NotImplementedType`・タスク 6-12）。演算子メソッドがこれを返すと、二項演算子は反対側のメソッドを試す（[06_classes_traits.md](06_classes_traits.md) の「演算子メソッドの手順」）。表示は `NotImplemented` |
+| `NotImplemented` | 唯一の値（クラス `NotImplementedType`・タスク 6-12）。演算子メソッドがこれを返すと、二項演算子は反対側のメソッドを試す（[07_classes_traits.md](07_classes_traits.md) の「演算子メソッドの手順」）。表示は `NotImplemented` |
 
 ### `format` と書式指定の小言語
 
@@ -246,4 +219,4 @@ CPython 3.12 の組み込み 153 名のうち、2026-10-20 の時点で次の 34
 
 - **Arrow のソース**で参照すると、型検査が未定義の名前として静的に弾きます。
 - **Python のモジュール**（`import[py]`）は CPython が走らせるので、CPython の組み込みがすべて使えます
-  （[09_imports.md](09_imports.md) の「Python モジュール」）。
+  （[10_imports.md](10_imports.md) の「Python モジュール」）。

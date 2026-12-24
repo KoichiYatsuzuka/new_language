@@ -578,7 +578,7 @@ For the C ABI value/struct-passing design behind this bridge (raw layout, zero-c
 Stubs come only from the managed assembly's ECMA-335 metadata (`src/parser/cs_assembly/` — `load_cs_module` in
 `cs_js_modules.rs`); there is no `.ars` route (`--compile-cs` writes one for reading only). Both bridges share
 the value rules in `src/interpreter/cs_values.rs` (ffi_value_exchange_plan.md 2-1; user doc: "C# の値の対応" in
-`docs/grammar/09_imports.md`):
+`docs/grammar/10_imports.md`):
 - **Nullable annotations** are read (`NullableAttribute` / `NullableContextAttribute`, `parse.rs::read_nullable`):
   `string?` / `Person?` → `Option[str]` / `Option[Person]`. The metadata signature alone cannot tell `string` from
   `string?`. A null for a non-`?` reference type is a `TypeError` at the boundary (also for assemblies without

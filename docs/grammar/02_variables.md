@@ -14,7 +14,7 @@
 | `const X = ..` | できない | できない | `let` と同じ。値ごと不変の定数 |
 | `static mut x = ..`（関数の中） | できる | できる | `mut` と同じ（深く写す）。関数のすべての呼び出しで共有する 1 つの変数 |
 
-- 注釈は省けます（`let x: int = 1` と書けば右辺と照らす・[08_type_system.md](08_type_system.md)）。
+- 注釈は省けます（`let x: int = 1` と書けば右辺と照らす・[09_type_system.md](09_type_system.md)）。
 - 再代入・書き換えのエラーは静的なエラーです（`AssignToImmutable` / `MutatingMethodOnImmutable` など）。
 
 ### `let` — 不変の変数
@@ -62,8 +62,8 @@ const LIMITS = [1, 2, 3]
 
 - `const` は**値ごと不変**です。代入も、要素・フィールドの書き換えもできません（`AssignToConst` / `ModifyConst`）。
   写した値（`mut xs = LIMITS`）は書き換えられます。
-- クラス・trait・enum のメンバー、import したモジュールの `const` も同じ規則です（[06_classes_traits.md](06_classes_traits.md)）。
-- メタ関数は、展開の時点で値が決まっている `const` を読めます（[13_metafunctions.md](13_metafunctions.md)）。
+- クラス・trait・enum のメンバー、import したモジュールの `const` も同じ規則です（[07_classes_traits.md](07_classes_traits.md)）。
+- メタ関数は、展開の時点で値が決まっている `const` を読めます（[14_metafunctions.md](14_metafunctions.md)）。
 
 ### `static mut` — 呼び出しをまたぐ変数
 
@@ -193,11 +193,11 @@ print(total())                # 42
 | 最上位の `if` などの中の束縛を関数から読む | 最上位の束縛ではない（ブロックの中） |
 | 入れ子の関数から、外側の関数で**後に**束縛する名前を読む | 入れ子の関数は定義した時点の値を写すので、その時点に無い名前は写せない。⚠ 間に文を挟まずに続けて書いた `fn` / `gen` どうし（組）は例外で、互いを呼べる（[05_functions.md](05_functions.md) の「入れ子の関数の再帰」） |
 | 別の関数の入れ子の関数を呼ぶ | 入れ子の関数はそれを定義した関数の中でしか見えない |
-| クラスのメンバー（フィールド・`const`・`static mut`・メソッド）を裸の名前で読む | メンバーは `self.x` / `C.K` で読む（[06_classes_traits.md](06_classes_traits.md)） |
+| クラスのメンバー（フィールド・`const`・`static mut`・メソッド）を裸の名前で読む | メンバーは `self.x` / `C.K` で読む（[07_classes_traits.md](07_classes_traits.md)） |
 | 宣言していない名前へ代入する（`x = 1` / `x += 1`） | 代入は宣言ではない（`let` / `mut` で宣言する） |
 
 ⚠ 呼ぶ順番のエラーは捕まえません（`g()` が後で束縛する `H` を読み、`g()` を `let H` より前に呼ぶ）。実行時の `NameError` で止まります。
-⚠ import したモジュールの本体のエラーは、import した側の検査にも出ます（位置はモジュールのファイル・[09_imports.md](09_imports.md) の「import 先の静的なエラー」）。
+⚠ import したモジュールの本体のエラーは、import した側の検査にも出ます（位置はモジュールのファイル・[10_imports.md](10_imports.md) の「import 先の静的なエラー」）。
 モジュールの本体からは import した側の名前は見えません（モジュールの大域は別）。
 
 ### 関数から最上位の変数を書き換える
@@ -256,7 +256,7 @@ print(c())                    # 2
 - 捕まえられている `mut` の変数は `freeze` できません。
 - ループの中で定義した関数を取っておいてループの後で呼ぶと、反復ごとの値が返ります（CPython は 1 つの変数を捕まえるので、全部最後の値に
   なります）。`for mut` の変数を捕まえた関数と本体は、その反復の中では書き換えが互いに見えます。
-- 非同期タスク（`mng <- async`）に渡すときの規則も同じ形です（`let` は写し、`mut` は共有・[10_special_features.md](10_special_features.md)）。
+- 非同期タスク（`mng <- async`）に渡すときの規則も同じ形です（`let` は写し、`mut` は共有・[11_special_features.md](11_special_features.md)）。
 
 ---
 
@@ -319,5 +319,5 @@ print(n2.name)           # hello_copy
 | 数・文字列・`bool` / `None` | 値なので、写すかどうかで違いは出ない |
 
 - `let` の仮引数は関数の中で書き換えられない（静的なエラー）ので、写すかどうかの違いが見えるのは `__copy__` の副作用だけです。
-- Python のオブジェクト（`import[py]` の CPython のオブジェクト）は写さずに共有し、`mut` で受けます（[09_imports.md](09_imports.md)）。
+- Python のオブジェクト（`import[py]` の CPython のオブジェクト）は写さずに共有し、`mut` で受けます（[10_imports.md](10_imports.md)）。
 - 関数の引数の詳しい規則は [05_functions.md](05_functions.md) の「仮引数」。

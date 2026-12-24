@@ -10,7 +10,7 @@
 
 ## 背景と現状
 
-`docs/grammar/11_events.md` の「外部イベント」節に記載の仕組みは、送り側だけが実装済みで受け側の登録経路が未配線:
+`docs/grammar/12_events.md` の「外部イベント」節に記載の仕組みは、送り側だけが実装済みで受け側の登録経路が未配線:
 
 | 部品 | 状態 |
 |---|---|
@@ -150,7 +150,7 @@ print("done")
 
 ## Phase 3 — 仕上げ
 
-- `docs/grammar/11_events.md` の「外部イベント」節を更新:
+- `docs/grammar/12_events.md` の「外部イベント」節を更新:
   `handler_id` → シグナル単位 ID である旨、`sig.external_id` の使い方、cs-dll 注入方式
 - `./scripts/generate-codebase-map.ps1` 再実行 (ファイル追加のため)
 - 将来課題として明記: cs-proc 対応 / MessagePack 復号 / `external_id` の解除 API

@@ -29,7 +29,7 @@ let anything = Signal()        # 型を書かないこともできる
 
 - `T` は発火で渡す値の型です。発火した値はハンドラの仮引数の型と実行時に照らします（下の「型の検査」）。
 - `Signal` はスレッドに縛られる値です。非同期タスク（`mng <- async`）の中で使うと `RuntimeError` です
-  （[10_special_features.md](10_special_features.md) の「スレッドに縛られる値」）。
+  （[11_special_features.md](11_special_features.md) の「スレッドに縛られる値」）。
 - `on` / `once` / `off` はキーワードです。変数・関数・メソッドの名前には使えません。
 
 ---

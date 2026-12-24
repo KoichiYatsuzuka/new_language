@@ -23,7 +23,7 @@ fn add(a: int, b: int) -> int:
   型テストの位置（`x is list` / `x mustbe list` / `case list:`）では素の名前を書けます（「リストかどうか」を問う）。
 - 存在しない型の名前は `UnknownTypeName`、型引数を取らない型に `[...]` を付けると `TypeTakesNoTypeArgs` です（`str[int]`）。
 - import したモジュールの型は、モジュールの名前で呼びます（`import tags as t` → `let x: t.Tag`）。import していないモジュールの型は
-  書けません（`UnimportedModuleType`・[09_imports.md](09_imports.md)）。
+  書けません（`UnimportedModuleType`・[10_imports.md](10_imports.md)）。
 
 ---
 
@@ -39,7 +39,7 @@ fn add(a: int, b: int) -> int:
 | `None` | 値なし |
 | `uint` | 符号なし整数（`id(x).value` など） |
 | `complex` | 複素数（`complex(1, 2)`） |
-| `int8` … `int64` / `uint8` … `uint64` / `float32` / `float64` | C の幅つきの型。外部の関数（C / C++）とのやり取りと `Ptr[T]` の要素に使う（[09_imports.md](09_imports.md) の C / C++ の節） |
+| `int8` … `int64` / `uint8` … `uint64` / `float32` / `float64` | C の幅つきの型。外部の関数（C / C++）とのやり取りと `Ptr[T]` の要素に使う（[10_imports.md](10_imports.md) の C / C++ の節） |
 
 - `int ** int` の静的な型は、指数が負でない整数のリテラルのとき（`b ** 2`）だけ `int` です。それ以外は `Union[int, float]` で
   （`2 ** -1` は `0.5`）、`int` の変数へ入れるには `is int` で絞り込むか明示的に変換します。
@@ -98,19 +98,9 @@ for x in raw:                                  # 各要素は 0〜255 の int
 
 ## コレクション型
 
-| 型 | 説明 |
-|---|---|
-| `list[T]` | リスト |
-| `dict[K, V]` | 辞書 |
-| `set[T]` | 集合 |
-| `frozenset[T]` | 不変でハッシュできる集合（`frozenset(xs)` で作る）。`set[T]` とは互いに代入できない。演算子の結果は左の種類、`==` と包含の比較（`<=`）は set とも書ける |
-| `tuple[T1, T2, ...]` | 固定長で要素ごとに型を持つ組。要素ごとに広い型の組へ入る（`tuple[int, str]` は `tuple[Option[int], str]` に入る） |
-| `fixed_list[T]` | 数値（`int` / `float`）のフィールドだけを持つクラスのインスタンスを、平らなメモリに並べた不変のリスト。`xs => fixed_list[C]` で作る（それ以外の要素は `CastError`）。ネイティブコンパイルしたコードから速く読むためのもの |
-| `list_like[T]` | `list[T]` と `fixed_list[T]` の両方を受ける型 |
-| `py_list[T]` / `py_dict[K, V]` / `py_set[T]` | CPython の list / dict / set（Python とのやり取り用）。操作は Python の意味で、Arrow の `list` などとは互いに代入できない。`=>` で相互に写す（`xs => py_list[int]`・`pl => list[int]`）。要素に Arrow の list などは置けない（`ArrowCollectionInPython`）。Python のオブジェクトなので `mut` で受ける。詳しくは [09_imports.md](09_imports.md) の Python の節 |
-
-- 空のコレクションは `let xs: list[int] = []` のように注釈で型を付けます（`dict[str, int]()` でも空の辞書を作れます）。
-- ⚠ 注釈の無い `let xs = []` は今はエラーにならず、要素の型が決まりません（`mut ys = []` に `1` と `"a"` を入れても通ります）。
+`list[T]`・`dict[K, V]`・`set[T]`・`frozenset[T]`・`tuple[T1, T2, ...]`・`fixed_list[T]`・`list_like[T]` と、Python とのやり取りに使う
+`py_list[T]` / `py_dict[K, V]` / `py_set[T]` があります。要素の型の決まり方・空のコレクション・長さと型の関係・操作は
+[06_collections.md](06_collections.md) にあります。
 
 ---
 
@@ -228,7 +218,7 @@ show_abilities(duck)   # Duck は Flyable と Swimmable を両方継承するの
 - 構成型にはクラス名・trait 名・protocol 名を混ぜて書けます（2 つ以上）。
 - すべての構成型のメンバーに、絞り込まずにアクセスできます。
 - 引数に渡す値は、すべての構成型を実装（protocol なら適合）していなければなりません。
-- `Intersection[list[int], Sorted]` のように、`tag` で宣言した性質も並べられます（[14_dependent_types.md 4](14_dependent_types.md#4-タグ)）。
+- `Intersection[list[int], Sorted]` のように、`tag` で宣言した性質も並べられます（[15_dependent_types.md 4](15_dependent_types.md#4-タグ)）。
 - `is C` で絞り込めるのは、`C` がすべての構成型を満たすときだけです（満たさなければ `IntersectionGuardTypeFails`）。
   `is not` は使えません（`IsNotOnNonUnion`）。
 - 構成型どうしに同じ名前のメンバーがあるとき、名前・型・アクセスがすべて同じなら警告 `IntersectionMemberDuplicate`、
@@ -274,7 +264,7 @@ fn create(cls: type[MyClass]) -> MyClass:
 ### `Self` 型
 
 クラス・trait の中でだけ使える、そのクラス自身を表す型です。`Self(..)` はそのクラスのコンストラクタです。
-`new_type` で作った型では、`Self` はその新しい型になります（[06_classes_traits.md](06_classes_traits.md)）。
+`new_type` で作った型では、`Self` はその新しい型になります（[07_classes_traits.md](07_classes_traits.md)）。
 
 ```ar
 class Node:
@@ -299,7 +289,7 @@ class Node:
 
 `protocol` は、メンバーの形だけで満たす型（構造的部分型）です。`Iterable[T]` / `Sequence[T]` / `Mapping[K, V]` / `Sized` /
 `SupportsIndex` などの組み込みの protocol もあり、組み込みの値も満たします（`list[int]` は `Sequence[int]`）。
-詳しくは [06_classes_traits.md](06_classes_traits.md) の「protocol 定義」と「組み込みの protocol」。
+詳しくは [07_classes_traits.md](07_classes_traits.md) の「protocol 定義」と「組み込みの protocol」。
 
 ---
 
@@ -382,7 +372,7 @@ if y is not None:
 
 ### 属性に入れた関数を呼ぶ（`obj.f(x)`）
 
-メソッドの無い名前の呼び出しは、メンバーの型で検査します（[06_classes_traits.md](06_classes_traits.md) の「属性に入れた関数を呼ぶ」）:
+メソッドの無い名前の呼び出しは、メンバーの型で検査します（[07_classes_traits.md](07_classes_traits.md) の「属性に入れた関数を呼ぶ」）:
 
 | メンバーの型 | 検査 |
 |---|---|
@@ -393,7 +383,7 @@ if y is not None:
 ### ディスクリプタ
 
 クラス側（`static mut` / `const`）のメンバーの宣言型が `__get__` を持つクラスなら、そのメンバーはディスクリプタです
-（[06_classes_traits.md](06_classes_traits.md) の「ディスクリプタ」）。
+（[07_classes_traits.md](07_classes_traits.md) の「ディスクリプタ」）。
 
 | 書き方 | 照合する型 |
 |---|---|
@@ -525,7 +515,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | 種類 | エラー |
 |---|---|
 | `FieldDefaultNotAllowed` | `mut` / `let` フィールドに初期値を書いた（初期値を持てるのは `const` / `static mut`） |
-| `FieldsNotInitialized` | `__init__` に、フィールドへ代入しないまま終わる経路がある（[06_classes_traits.md](06_classes_traits.md) の「自分で書く `__init__`」） |
+| `FieldsNotInitialized` | `__init__` に、フィールドへ代入しないまま終わる経路がある（[07_classes_traits.md](07_classes_traits.md) の「自分で書く `__init__`」） |
 | `SelfReferentialField` | フィールドが値として自分のクラスを持つ（`Option[C]` / `list[C]` は書ける） |
 | `VirtualMethodInClass` | クラスに本体が `...` のメソッドを書いた（trait だけの機能） |
 | `TraitConformanceFailed` | 実装する trait のフィールドの型・メソッドのシグネチャと合わない |
@@ -551,7 +541,7 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `ModuleHasNoMember` / `CannotImportName` | モジュールに無い名前を読んだ / `from .. import` した |
 | `UnimportedModuleType` | import していないモジュールの型の名前 |
 
-### 値テンプレート・前提条件・タグ（[14_dependent_types.md](14_dependent_types.md)）
+### 値テンプレート・前提条件・タグ（[15_dependent_types.md](15_dependent_types.md)）
 
 | 種類 | エラー |
 |---|---|
@@ -601,7 +591,7 @@ let y = x * 1.5      # float
 ```
 
 - 推論できない値（`Any` から来たものなど）は、検査を保守的に行います（エラーにしない側に倒す）。
-- メタ関数の `^x.type` も、この推論の結果を使います（[13_metafunctions.md](13_metafunctions.md)）。
+- メタ関数の `^x.type` も、この推論の結果を使います（[14_metafunctions.md](14_metafunctions.md)）。
 
 ### 前方参照
 

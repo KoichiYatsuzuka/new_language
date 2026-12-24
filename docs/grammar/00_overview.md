@@ -1,7 +1,7 @@
 # Arrow 言語 — 処理の流れ
 
 `.ar` ファイルが読み込まれてから実行されるまでの段階、どこで何のエラーが出るか、CLI のオプションをまとめます。
-各段階の文法の詳細は 01〜13 のファイルを見てください。
+各段階の文法の詳細は 01〜15 のファイルを見てください。
 
 ---
 
@@ -32,9 +32,9 @@
 |---|---|---|
 | 読み込み | `arrow <file.ar>`（`-src <file.ar>`）か標準入力。`.arc` を渡すと埋め込まれたソースを実行する。読めなければ `Error reading ...` | |
 | 字句解析 | 先頭の BOM を読み飛ばし、改行を LF にそろえる。インデントがブロックになり、括弧の中の改行は無視する | [01_lexer.md](01_lexer.md) |
-| 構文解析 | エラーは**最初の 1 件で止まる**（`ParseError`）。**import 先もここで読む**（探索は CPython と同じ） | [09_imports.md](09_imports.md) |
-| 展開 | メタ関数・`!装飾子` を処理し、テンプレートを具体化する。エラーは `MetaError` / `TemplateError` | [13_metafunctions.md](13_metafunctions.md) |
-| 型検査 | 静的なエラーを**途中で止めずに全部**集めて表で出す（import したモジュールのエラーも）。1 件でもあれば実行しない。警告は出して続ける | [08_type_system.md](08_type_system.md) |
+| 構文解析 | エラーは**最初の 1 件で止まる**（`ParseError`）。**import 先もここで読む**（探索は CPython と同じ） | [10_imports.md](10_imports.md) |
+| 展開 | メタ関数・`!装飾子` を処理し、テンプレートを具体化する。エラーは `MetaError` / `TemplateError` | [14_metafunctions.md](14_metafunctions.md) |
+| 型検査 | 静的なエラーを**途中で止めずに全部**集めて表で出す（import したモジュールのエラーも）。1 件でもあれば実行しない。警告は出して続ける | [09_type_system.md](09_type_system.md) |
 | 実行 | 最上位の文を上から順に実行する | |
 
 実行について:
@@ -57,7 +57,7 @@
 | `--standalone <file.ar> -o <dir>` | `--compile` と同じことを、import で届く全モジュールに行い、1 つのフォルダにまとめる。`<dir>/<file>.exe` を走らせると、`arrow.exe` も `.ar` も無しで `arrow <file.ar>` と同じに動く（引数・終了コードも同じ）。`arrow.exe` の隣の `arrow_runtime.dll` と `arrow_launcher.exe` を写すので、3 つを同じフォルダに置いておく。Python のモジュールはプログラムのものだけを写す（[09_imports.md](09_imports.md)）。C / C++・C#・JS・Rust の import はエラー。できたプログラムにインタープリターは無いので、機械語にならない文（`break_point`）があればビルドのエラー。元のソースも含まないので、エラーの表示はファイル名・行・列・関数の名前だけになる（[07_exceptions.md](07_exceptions.md)）。モジュールの `.arc` はそのプログラム専用で、`arrow` に渡したり import したりはできない |
 | `--standalone-exe <file.ar> -o <dir>` | `--standalone` と同じプログラムを、`<dir>/<file>.exe` の 1 つだけにする（モジュールの機械語は exe に直接リンクする）。`arrow.exe` の隣の `arrow_standalone_rt.lib` とリンクして作る。Python のモジュールも exe の中から読む（例題 `examples/apps/one_exe.ar`） |
 | `--repl` | 入力したブロックごとに展開・型検査して実行する。型検査は前のブロックで実行した変数・関数・クラスを知っている。静的なエラーがあればそのブロックを実行しない（エラーは `<repl:N>:行:列: StaticTypeError: ..` の 1 行ずつ。`N` はブロックの番号）。警告は表示して実行する。関数・クラスは後のブロックで定義し直せる（変数の宣言し直しはファイルと同じくエラー）。実行時のエラーはトレースバックを出す（open_bugs.md の #5） |
-| デバッガ（`break_point`） | 実行を止めて対話する。止まった中で入力したコードには展開器は走らない（[10_special_features.md](10_special_features.md)） |
+| デバッガ（`break_point`） | 実行を止めて対話する。止まった中で入力したコードには展開器は走らない（[11_special_features.md](11_special_features.md)） |
 | VS Code 拡張 | 字句解析から型検査までを同じコード（wasm）で行う。実行はしない |
 
 ---
@@ -76,7 +76,7 @@
 - 環境変数 `AR_DIAG_OUT=<ファイル>` を立てると、エラーと警告を 1 行 1 件の JSON でそのファイルにも書きます（ゲートが使う・
   形式は [impl_info/pipeline.md](../impl_info/pipeline.md)）。
 - `AR_CHECK_ONLY=1` を立てると、型検査まで行って実行せずに終わります。
-- `AR_CHECK_ASSUME=1` は `--check-assume` と同じです（[14_dependent_types.md](14_dependent_types.md)）。
+- `AR_CHECK_ASSUME=1` は `--check-assume` と同じです（[15_dependent_types.md](15_dependent_types.md)）。
 
 ---
 
@@ -94,7 +94,7 @@ arrow --bundle <dir> -o <file.exe>     # --standalone で作ったフォルダ�
 arrow --compile-cs <file.dll>          # .NET の DLL から .ars スタブを作る
 arrow --gen-cs-exports <managed.dll> [-o <file.cs>]   # cs-dll の export（C#）を作る
 arrow <file.ar> --key value --flag     # スクリプトに引数を渡す
-arrow --check-assume <file.ar>         # `x assume タグ` のたびに、タグの関数を呼んで確かめる（14_dependent_types.md の 4.3）
+arrow --check-assume <file.ar>         # `x assume タグ` のたびに、タグの関数を呼んで確かめる（15_dependent_types.md の 4.3）
 ```
 
 - `--key value` で渡した値は、スクリプトの中で大域変数 **`args`**（`dict[str, str]`）として読めます
