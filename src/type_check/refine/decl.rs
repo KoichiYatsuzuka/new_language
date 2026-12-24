@@ -277,7 +277,7 @@ impl Flow<'_> {
             self.report(at, ProblemKind::BadTag { tag, why });
             return;
         }
-        if let Err((ty, why)) = self.ann_place(t, true, &p.env.module) {
+        if let Err((ty, why)) = self.ann_place(t, &p.env.module) {
             self.report(at, ProblemKind::BadPlace { ty, why });
             return;
         }
@@ -336,14 +336,13 @@ impl Flow<'_> {
         }
     }
 
-    /// `top`: 値そのものの型（`Option` / `Union` / `Intersection` の中身も）。偽なら容器の要素の型。
-    fn ann_place(&self, t: &Ty, top: bool, module: &str) -> Result<(), (String, String)> {
+    fn ann_place(&self, t: &Ty, module: &str) -> Result<(), (String, String)> {
         let no = |ty: &str, why: String| Err((ty.to_string(), why));
         match t {
             Ty::Plain(s) if s.contains("<|") => no(s, "a function type cannot carry value arguments".to_string()),
             Ty::Plain(_) => Ok(()),
-            Ty::Tagged(t, _) => self.ann_place(t, top, module),
-            Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().try_for_each(|t| self.ann_place(t, top, module)),
+            Ty::Tagged(t, _) => self.ann_place(t, module),
+            Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().try_for_each(|t| self.ann_place(t, module)),
             Ty::Named { name, args, values } => {
                 if let Some(vs) = values {
                     let class = self.class_in(&t.head(), module);
@@ -358,17 +357,13 @@ impl Flow<'_> {
                     if vs.len() != want {
                         return no(name, format!("it takes {want} value argument(s), got {}", vs.len()));
                     }
-                    if name == "list" && !top {
-                        return no(name, "the length of a list inside a list or a dict cannot be written".to_string());
-                    }
                 }
                 if !args.iter().any(Ty::refined) {
                     return Ok(());
                 }
                 match name.as_str() {
-                    "tuple" => args.iter().try_for_each(|t| self.ann_place(t, true, module)),
-                    "list" => args.iter().try_for_each(|t| self.ann_place(t, false, module)),
-                    "dict" if !args[0].refined() => args.iter().try_for_each(|t| self.ann_place(t, false, module)),
+                    "tuple" | "list" => args.iter().try_for_each(|t| self.ann_place(t, module)),
+                    "dict" if !args[0].refined() => args.iter().try_for_each(|t| self.ann_place(t, module)),
                     _ => no(name, "value arguments and tags cannot be written inside its type arguments (only inside `list`, `tuple` and the values of `dict`)".to_string()),
                 }
             }

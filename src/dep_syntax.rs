@@ -162,6 +162,10 @@ fn render(e: &Expr, short: bool) -> Option<String> {
             format!("{{{}}}", xs.iter().map(pair).collect::<Option<Vec<_>>>()?.join(", "))
         }
         Expr::TemplateInstantiate { base, type_args } => format!("{}[{}]", operand(base)?, type_args.join(", ")),
+        Expr::IsType { expr, negated, type_name, .. } => {
+            format!("{} is {}{type_name}", at_least(expr, COMPARE + 1)?, if *negated { "not " } else { "" })
+        }
+        Expr::MustBe { expr, guard_type, .. } => format!("{} mustbe {guard_type}", at_least(expr, COMPARE + 1)?),
         Expr::Dep(d) => match &**d {
             DepExpr::ValueArgs { base, values } => format!("{}<|{}|>", operand(base)?, values_text(values, short)?),
             DepExpr::Assume { value, tag, .. } => format!("{} assume {tag}", operand(value)?),
@@ -243,7 +247,8 @@ fn strength(e: &Expr) -> u8 {
         Expr::UnaryOp { op: UnaryOp::Not, .. } => 3,
         Expr::UnaryOp { .. } => 11,
         Expr::Int(k) if *k < 0 => 11,
-        Expr::Cast { .. } | Expr::MustBe { .. } | Expr::IsType { .. } => 0,
+        Expr::MustBe { .. } | Expr::IsType { .. } => COMPARE,
+        Expr::Cast { .. } => 0,
         Expr::Dep(d) if matches!(**d, DepExpr::Assume { .. }) => 0,
         _ => ATOM,
     }

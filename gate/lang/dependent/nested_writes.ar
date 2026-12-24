@@ -1,0 +1,107 @@
+# nested_writes.ar — 要素の中の長さを保つ書き換え
+from ...lib.check import check_eq
+
+fn need(let g: list[list[int]<|2|>]) -> int:
+    return len(g) * 2
+
+fn fill<|K: int|>(mut r: list[int]<|K|>, let v: int) -> None:
+    for i in range(len(r)):
+        r[i] = v
+
+fn number<|R: int, N: int|>(mut g: list[list[int]<|N|>]<|R|>) -> None:
+    for i in range(len(g)):
+        for j in range(len(g[i])):
+            g[i][j] = i * 10 + j
+
+fn swap<|N: int, M: int|>(mut g: list[list[int]<|M|>]<|N|>, let i: int, let j: int) {0 <= i and i < N and 0 <= j and j < N} -> None:
+    let t = g[i]
+    g[i] = g[j]
+    g[j] = t
+
+fn rows() -> tuple[list[list[int]], int]:
+    mut g = [[1, 2], [3, 4]]
+    g[0][1] = 5
+    g[1] = [6, 7]
+    g.append([8, 9])
+    fill(g[0], 3)
+    number(g)
+    swap(g, 0, 2)
+    let n = need(g) + need(g[1:]) + need(g + [[1, 2]]) + need(g * 2)
+    g[0:1] = [[1, 2], [3, 4]]
+    return (g, n + need(g))
+
+check_eq(rows(), ([[1, 2], [3, 4], [10, 11], [0, 1]], 6 + 4 + 8 + 12 + 8), "rows")
+
+# ── 足す行の長さを確かめる
+fn picked(let rows: list[list[int]]) -> int:
+    let good = [r for r in rows if len(r) == 2]
+    mut out: list[list[int]<|2|>] = []
+    for r in rows:
+        if len(r) == 2:
+            out.append(r)
+    return need(good) + need(out)
+
+check_eq(picked([[1], [1, 2], [3, 4]]), 8, "only rows of length 2")
+
+fn built(let n: int, let m: int) {n >= 0 and m >= 0} -> list[list[int]<|m|>]<|n|>:
+    mut out: list[list[int]] = []
+    for i in range(n):
+        mut row: list[int] = []
+        for j in range(m):
+            row.append(i * j)
+        out.append(row)
+    return out
+
+check_eq(built(3, 2), [[0, 0], [0, 1], [0, 2]], "built with append")
+
+fn walked(let a: list[list[int]<|2|>], let b: list[list[int]<|2|>]) -> int:
+    mut s = 0
+    for i, r in enumerate(a):
+        s += r[1] * i
+    for x, y in zip(a, b):
+        s += x[0] * y[1]
+    return s
+
+check_eq(walked([[1, 2], [3, 4]], [[5, 6], [7, 8]]), 4 + 6 + 24, "enumerate and zip")
+
+# ── 辞書
+fn table() -> tuple[int, int]:
+    mut d: dict[str, list[int]<|2|>] = {}
+    let other: dict[str, list[int]<|2|>] = {"o": [9, 9]}
+    d["a"] = [1, 2]
+    d["a"][0] = 3
+    d.update({"c": [5, 6]})
+    d.update(other)
+    d.update({})
+    let e = d.setdefault("z", [1, 1])
+    let p = d.pop("o")
+    mut s = need([e]) + need([p])
+    for k, v in d.items():
+        s += v[0] * v[1]
+    return (s, len(d))
+
+check_eq(table(), (4 + 6 + 30 + 1, 3), "a dict")
+
+# ── フィールド
+class Grid<|M: int|>:
+    mut rows: list[list[int]<|M|>]
+    mut named: dict[str, list[int]<|M|>]
+
+    fn add(mut self, let r: list[int]<|M|>) -> None:
+        self.rows.append(r)
+        self.named["last"] = r
+
+    fn first(let self) {len(self.rows) > 0} -> list[int]<|M|>:
+        return self.rows[0]
+
+fn grid() -> list[list[int]]:
+    mut g = Grid<|2|>([], {})
+    g.add([1, 2])
+    g.rows[0] = [4, 5]
+    mut out: list[list[int]<|2|>] = []
+    if len(g.rows) > 0:
+        out.append(g.first())
+    g.rows = [[7, 8]]
+    return out + g.rows + [g.named["last"]]
+
+check_eq(grid(), [[4, 5], [7, 8], [1, 2]], "fields")

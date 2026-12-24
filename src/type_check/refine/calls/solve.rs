@@ -1,25 +1,35 @@
 // type_check/refine/calls/solve.rs — 値テンプレートを引数から決める。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::{Arg, Wanted, bind, explicit_hint};
 use super::super::flow::{Env, Flow, ProblemKind};
-use super::super::linear::Poly;
-use super::super::sigs::{ClassInfo, FnInfo, Values};
+use super::super::linear::{Cond, Poly};
+use super::super::sigs::{ClassInfo, FnInfo, Hidden, Values};
 use super::super::state::State;
-use super::super::terms::ValueId;
-use super::super::ty::Ty;
+use super::super::terms::{Term, ValueId};
+use super::super::ty::{Shape, Ty};
 use super::super::value::Info;
 use crate::ast::{BinOp, Expr};
+use crate::dep_syntax::shown as text;
 use crate::token::Span;
 use crate::type_check::types::InferredType;
+
+/// 引数から分かった、値テンプレートの手がかり。
+#[derive(Default)]
+struct Found {
+    /// 仮引数の型に書いた式と、実引数で分かっている値の組
+    pairs: Vec<(Expr, ValueId)>,
+    /// 空の容器の要素の型に出てくる名前
+    unused: HashSet<String>,
+}
 
 impl<'a> Flow<'a> {
     /// 値テンプレート `w.names` を、明示した値 `explicit` と、仮引数の型 `given`・前提条件の等式から決めて `env` に入れる。
     /// 決まらないか、宣言した型の値でなければ、報告して `false`。
     pub(super) fn solve(&mut self, st: &State, w: &Wanted, explicit: &[ValueId], given: &[(Rc<Ty>, ValueId)], env: &mut Env, at: Option<&Span>) -> bool {
-        self.decide(w, explicit, given, env, at) && self.check_value_types(st, w, env, at)
+        self.decide(st, w, explicit, given, env, at) && self.check_value_types(st, w, env, at)
     }
 
     /// 決まった値が、宣言した型のものか。
@@ -47,22 +57,34 @@ impl<'a> Flow<'a> {
         true
     }
 
-    fn decide(&mut self, w: &Wanted, explicit: &[ValueId], given: &[(Rc<Ty>, ValueId)], env: &mut Env, at: Option<&Span>) -> bool {
+    fn decide(&mut self, st: &State, w: &Wanted, explicit: &[ValueId], given: &[(Rc<Ty>, ValueId)], env: &mut Env, at: Option<&Span>) -> bool {
         let names = w.names;
         env.values.extend(names.iter().cloned().zip(explicit.iter().copied()));
-        // 隠れた引数で受け取るものは、呼ぶ側が書いた値しか渡らない
-        if let Some(value) = w.hidden.iter().find(|n| !env.values.contains_key(*n)).cloned() {
-            self.report(at, ProblemKind::Undetermined { value, func: w.func.to_string(), hint: explicit_hint(w.func) });
+        for h in w.hidden {
+            let written = w.receives && env.values.contains_key(&h.name);
+            // 呼ばれた側が最初の要素から計算するなら、空でないことが要る
+            let empty = h.needs.iter().find(|x| !self.is_filled(st, x, env));
+            let hint = match empty {
+                _ if written => continue,
+                None if !h.needs.is_empty() => continue,
+                None => explicit_hint(w.func),
+                Some(x) => {
+                    let how = format!("`{}` is read from the first element of `{}`, which may be empty here; check `len({}) > 0` first", h.name, text(x), text(x));
+                    if w.receives { format!("{how}, or {}", explicit_hint(w.func)) } else { how }
+                }
+            };
+            self.report(at, ProblemKind::Undetermined { value: h.name.clone(), func: w.func.to_string(), hint });
             return false;
         }
         let missing = |env: &Env| names.iter().find(|n| !env.values.contains_key(*n)).cloned();
         if missing(env).is_none() {
             return true;
         }
-        let mut pairs: Vec<(Expr, ValueId)> = Vec::new();
+        let mut found = Found::default();
         for (t, v) in given {
-            self.pairs(t, *v, &env.module, &mut pairs);
+            self.pairs(st, t, *v, &env.module, &mut found);
         }
+        let Found { pairs, unused } = found;
         // `<|N|>` のような名前だけのものが先。`<|N + 1|>` は、残りが 1 つになってから解く
         for (e, have) in &pairs {
             if let Expr::Ident { name, .. } = e {
@@ -107,6 +129,15 @@ impl<'a> Flow<'a> {
                 env.values.extend(self.decl_value(e, env).map(|v| (n.clone(), v)));
             }
         }
+        // 空の容器の要素の型にだけ出てくるもの: どの値でも引数の型に合い、本体は読まない（読むなら上で空でないことを求めている）
+        for n in names.iter().filter(|n| unused.contains(*n) && names.is_int(n)) {
+            if !env.values.contains_key(n) {
+                let v = self.unknown();
+                self.terms.label(v, || n.clone());
+                self.info_mut(v).int = Some(self.terms.poly(Term::Count(v)));
+                env.values.insert(n.clone(), v);
+            }
+        }
         match missing(env) {
             Some(value) => {
                 self.report(at, ProblemKind::Undetermined { value, func: w.func.to_string(), hint: explicit_hint(w.func) });
@@ -114,6 +145,13 @@ impl<'a> Flow<'a> {
             }
             None => true,
         }
+    }
+
+    /// 仮引数の式 `x` のリストが、空でないと示せるか。
+    fn is_filled(&mut self, st: &State, x: &Expr, env: &Env) -> bool {
+        let Some(v) = self.decl_value(x, env) else { return false };
+        self.need_len(v);
+        self.info(v).len.clone().is_some_and(|n| self.holds(st, &Cond::lt(&Poly::default(), &n)))
     }
 
     /// `e == have` を、まだ決まっていない整数の名前 1 つ（係数が ±1）について解く。
@@ -146,16 +184,16 @@ impl<'a> Flow<'a> {
     }
 
     /// 仮引数の型に書いた値テンプレートと、実引数で分かっている値の組。
-    fn pairs(&mut self, t: &Ty, v: ValueId, module: &str, out: &mut Vec<(Expr, ValueId)>) {
+    fn pairs(&mut self, st: &State, t: &Ty, v: ValueId, module: &str, out: &mut Found) {
         match t {
             Ty::Plain(_) => {}
-            Ty::Intersection(ts) => ts.iter().for_each(|t| self.pairs(t, v, module, out)),
-            Ty::Tagged(t, _) => self.pairs(t, v, module, out),
+            Ty::Intersection(ts) => ts.iter().for_each(|t| self.pairs(st, t, v, module, out)),
+            Ty::Tagged(t, _) => self.pairs(st, t, v, module, out),
             Ty::Union(ts) => {
                 if !self.info(v).is_none {
                     let named: Vec<&Ty> = ts.iter().filter(|t| t.has_values()).collect();
                     if let [t] = named[..] {
-                        self.pairs(t, v, module, out);
+                        self.pairs(st, t, v, module, out);
                     }
                 }
             }
@@ -165,26 +203,70 @@ impl<'a> Flow<'a> {
                         self.need_len(v);
                         let len = self.info(v).len.clone();
                         let len = self.int_value(len);
-                        out.extend(vs.first().map(|e| (e.clone(), len)));
+                        out.pairs.extend(vs.first().map(|e| (e.clone(), len)));
                     } else if let Some(c) = self.class_in(&t.head(), module) {
                         self.instance_of(v, &c.name);
                         for (n, e) in c.values.iter().zip(vs) {
                             if let Some(f) = self.field_of(v, n) {
-                                self.split_pair(e, f, out);
+                                self.split_pair(e, f, &mut out.pairs);
                             }
                         }
                     }
                 }
-                let [arg] = &args[..] else { return };
-                if arg.has_values() {
-                    if let Some(first) = self.info(v).items.as_ref().and_then(|i| i.first().copied()) {
-                        self.pairs(arg, first, module, out);
-                    } else if let Some(shape) = self.elem_shape(v) {
-                        let e = self.new_value(Info { shape: Some(shape), ..Info::default() });
-                        self.pairs(arg, e, module, out);
+                if name == "tuple" {
+                    for (i, t) in args.iter().enumerate().filter(|(_, t)| t.has_values()) {
+                        let e = self.elem_of(v, &Poly::constant(i as i128));
+                        self.pairs(st, t, e, module, out);
                     }
+                    return;
+                }
+                let Some(arg) = args.last().filter(|t| t.has_values()) else { return };
+                if let Some(first) = self.info(v).items.as_ref().and_then(|i| i.first().copied()) {
+                    self.pairs(st, arg, first, module, out);
+                } else if let Some(shape) = self.common_elem(st, v).filter(Shape::refined) {
+                    self.shape_pairs(arg, &shape, module, &mut out.pairs);
+                } else if self.info(v).len.clone().is_some_and(|n| self.holds(st, &Cond::le(&n, &Poly::default()))) {
+                    arg.each_value(&mut |e| super::super::lower::expr_names(e, &mut out.unused));
                 }
             }
+        }
+    }
+
+    /// [`Self::pairs`] の、値が無くて形だけが分かっているもの（要素の型）。分からない値テンプレートは組にしない。
+    fn shape_pairs(&mut self, t: &Ty, have: &Shape, module: &str, out: &mut Vec<(Expr, ValueId)>) {
+        match (t, have) {
+            (Ty::Tagged(t, _), _) => self.shape_pairs(t, have, module, out),
+            (Ty::Union(ts), _) => {
+                let named: Vec<&Ty> = ts.iter().filter(|t| t.has_values()).collect();
+                if let [t] = named[..] {
+                    self.shape_pairs(t, have, module, out);
+                }
+            }
+            (_, Shape::Union(hs)) => {
+                let head = self.class_in(&t.head(), module).map(|c| c.name.to_string());
+                let same = |h: &&Shape| matches!((h, t), (Shape::Named { name, .. }, Ty::Named { name: n, .. }) if name == head.as_ref().unwrap_or(n));
+                if let Some(h) = hs.iter().find(same).cloned() {
+                    self.shape_pairs(t, &h, module, out);
+                }
+            }
+            (Ty::Named { name, args, values }, Shape::Named { args: h_args, values: h_values, .. }) => {
+                let class = if name == "list" { None } else { self.class_in(&t.head(), module) };
+                for (i, (e, p)) in values.iter().flatten().zip(h_values.iter().flatten()).enumerate() {
+                    let Some(p) = p else { continue };
+                    let v = match &class {
+                        None => self.int_value(Some(p.clone())),
+                        Some(c) => {
+                            let ty = c.values.ty(&c.values[i]).and_then(|t| self.template_type(c, t));
+                            self.value_of_code(p, ty.as_ref())
+                        }
+                    };
+                    self.split_pair(e, v, out);
+                }
+                for (t, h) in args.iter().zip(h_args).filter(|(t, _)| t.has_values()) {
+                    self.shape_pairs(t, h, module, out);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -226,7 +308,8 @@ impl<'a> Flow<'a> {
                 // フィールドの無いクラス: 値テンプレートは書いてあるものだけ
                 let mut env = Env::default();
                 env.module = Rc::clone(&c.module);
-                let wanted = Wanted { names: &c.values, hidden: &c.values, conds: &[], sets: &[], func: &c.name };
+                let hidden: Vec<Hidden> = c.values.iter().map(|n| Hidden { name: n.clone(), needs: Vec::new() }).collect();
+                let wanted = Wanted { names: &c.values, hidden: &hidden, receives: true, conds: &[], sets: &[], func: &c.name };
                 if self.solve(st, &wanted, explicit, &[], &mut env, at) {
                     self.set_templates(new, &env.values);
                 }
@@ -247,7 +330,7 @@ impl<'a> Flow<'a> {
             // 前提条件は仮引数の名前も使う
             env.names = self.param_env(f, 1, &to, args).names;
             let hidden = self.tables.constructor(c, &super::super::build::At(Span::unknown())).hidden;
-            let wanted = Wanted { names: &c.values, hidden: &hidden, conds: &f.conds, sets: &f.sets, func: &c.name };
+            let wanted = Wanted { names: &c.values, hidden: &hidden, receives: true, conds: &f.conds, sets: &f.sets, func: &c.name };
             if !self.solve(st, &wanted, explicit, &given, &mut env, at) {
                 self.clobber_args(st, args);
                 return new;

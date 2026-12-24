@@ -181,11 +181,13 @@ impl<'a> Flow<'a> {
                 self.tuple_of(vals)
             }
             None => match self.info(it).kind {
-                Kind::List | Kind::Tuple if known => self.elem_of(it, k),
+                Kind::List | Kind::Tuple if known => self.read_elem(st, it, k),
                 Kind::Text => self.sized_value(Kind::Text, Some(Poly::constant(1))),
                 _ => {
-                    let shape = self.elem_shape(it);
-                    self.new_value(Info { shape, ..Info::default() })
+                    let shape = self.item_shape(st, it).map(Rc::new);
+                    let e = self.new_value(Info { shape, ..Info::default() });
+                    self.assume_lengths(st, e);
+                    e
                 }
             },
         }
@@ -219,7 +221,7 @@ impl<'a> Flow<'a> {
             self.terms.poly(Term::Count(v))
         };
         // 書き換わる変数を頭の記号にして、試しに 1 回走らせる。ほかの変数も書き換わっていたら、それも足してやり直す
-        let (head, first) = loop {
+        let (mut head, mut first) = loop {
             let mut head = entry.clone();
             self.forget(&mut head, &touched);
             let round = self.try_round(&head, collect, &k, step);
@@ -232,8 +234,10 @@ impl<'a> Flow<'a> {
             }
             touched.extend(more);
         };
-        let mut head = head;
         if self.fuel > 0 {
+            if self.keep_elems(&entry, &mut head, &touched, &mut |f, s| f.try_round(s, collect, &k, step).next) {
+                first = self.try_round(&head, collect, &k, step);
+            }
             let cond = truth.as_mut().map(|t| {
                 self.quiet += 1;
                 let c = t(self, &mut head.clone());

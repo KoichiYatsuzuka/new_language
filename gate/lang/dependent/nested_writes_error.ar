@@ -1,0 +1,150 @@
+# nested_writes_error.ar — 要素の中の長さを変える書き換え
+fn need(let g: list[list[int]<|2|>]) -> int:
+    return len(g) * 2
+
+fn grow(mut r: list[int]) -> None:
+    r.append(1)
+
+fn grow_first(mut g: list[list[int]]) -> None:
+    if len(g) > 0:
+        g[0].append(1)
+
+fn put(mut g: list[list[int]], let r: list[int]) -> None:
+    g.append(r)
+
+# ── 長さを書いていない変数: 変えてよいが、変えた後は合わない
+fn a1() -> int:
+    mut g = [[1, 2], [3, 4]]
+    g[0].append(5)
+    return need(g)                                  # expect: static ConditionFalse
+
+fn a2() -> int:
+    mut g = [[1, 2], [3, 4]]
+    g[0] = [1]
+    return need(g)                                  # expect: static ConditionFalse
+
+fn a3() -> int:
+    mut g = [[1, 2], [3, 4]]
+    grow(g[1])
+    return need(g)                                  # expect: static ConditionUnproven
+
+fn a4() -> int:
+    mut g = [[1, 2], [3, 4]]
+    grow_first(g)
+    return need(g)                                  # expect: static ConditionUnproven
+
+fn a5() -> int:
+    mut g = [[1, 2], [3, 4]]
+    put(g, [1])
+    return need(g)                                  # expect: static ConditionUnproven
+
+fn a6() -> int:
+    mut g = [[1, 2], [3, 4]]
+    g[0] += [1]
+    return need(g)                                  # expect: static ConditionFalse
+
+fn a7() -> int:
+    mut g = [[1, 2], [3, 4]]
+    g[0:1] = [[1]]
+    return need(g)                                  # expect: static ConditionUnproven
+
+fn a8(let k: list[int]) -> int:
+    mut g = [[1, 2], [3, 4]]
+    for i in range(3):
+        g.append(k)
+    return need(g)                                  # expect: static ConditionUnproven
+
+fn a9() -> int:
+    mut g = [[1, 2], [3, 4]]
+    for r in g:
+        r.append(1)
+    return need(g)                                  # expect: static ConditionUnproven
+
+fn a10() -> int:
+    mut g = [[1, 2], [3, 4]]
+    fn f() -> None:
+        g[0].append(1)
+    f()
+    return need(g)                                  # expect: static ConditionUnproven
+
+fn a11() -> int:
+    mut g = [[[1, 2]], [[3, 4]]]
+    g[0][0].append(1)
+    return need(g[0])                               # expect: static ConditionFalse
+
+fn a12() -> int:
+    mut d = {"a": [1, 2]}
+    d.setdefault("a", [1, 1]).append(3)
+    return need([d["a"]])                           # expect: static ConditionUnproven
+
+# ── 長さを書いた変数・仮引数・フィールド: 変えられない
+fn b1(mut g: list[list[int]<|2|>]) -> None:
+    if len(g) > 0:
+        g[0].append(1)                              # expect: static SizedListResize
+
+fn b2(mut g: list[list[int]<|2|>], let r: list[int]) -> None:
+    g.append(r)                                     # expect: static ConditionUnproven
+
+fn b3() -> None:
+    mut d: dict[str, list[int]<|2|>] = {"a": [1, 2]}
+    d["a"] = [1]                                    # expect: static ConditionFalse
+    d.update({"c": [5]})                            # expect: static ConditionFalse
+    let e = d.setdefault("z", [1])                  # expect: static ConditionFalse
+    d["a"].append(3)                                # expect: static SizedListResize
+    grow(d["a"])                                    # expect: static SizedListResize
+    d.setdefault("z", [1, 1]).append(3)             # expect: static ConditionUnproven
+
+class Grid<|M: int|>:
+    mut rows: list[list[int]<|M|>]
+
+    fn bad(mut self, let r: list[int]) -> None:
+        self.rows.append(r)                         # expect: static ConditionUnproven
+        if len(self.rows) > 0:
+            self.rows[0].pop()                      # expect: static SizedListResize
+
+fn b4() -> None:
+    mut g = Grid<|2|>([])
+    g.rows = [[1]]                                  # expect: static ConditionFalse
+    g.rows.append([1])                              # expect: static ConditionFalse
+    g.rows[0].append(1)                             # expect: static SizedListResize
+    grow(g.rows[0])                                 # expect: static SizedListResize
+    grow_first(g.rows)                              # expect: static ConditionUnproven
+
+# ── 呼んでいる間に、別の名前で変えられる
+mut free = [[1, 2], [3, 4]]
+
+fn grow_free() -> None:
+    if len(free) > 0:
+        free[0].append(1)
+
+fn during(mut g: list[list[int]<|2|>]) -> int:
+    grow_free()
+    return need(g)
+
+print(during(free))                                 # expect: static ConditionUnproven
+
+fn shared(mut a: list[list[int]<|2|>], mut b: list[list[int]]) -> int:
+    b.append([1])
+    return need(a)
+
+mut same = [[1, 2]]
+print(shared(same, same))                           # expect: static ConditionUnproven
+
+# ── 要素を変える関数を呼ぶと、その要素を指すほかの変数の長さも変わる
+fn change(mut a: list[list[int]]<|2|>) -> None:
+    a[0].append(1)
+
+fn exactly(let b: list[int], let n: int) {len(b) == n} -> int:
+    return n
+
+fn inside(mut a: list[list[int]]<|2|>, mut b: list[int]) -> int:
+    let n = len(b)
+    change(a)
+    return exactly(b, n)                            # expect: static ConditionUnproven
+
+mut xs: list[list[int]]<|2|> = [[1], [2]]
+print(inside(xs, xs[0]))
+for r in xs:
+    let n = len(r)
+    change(xs)
+    print(exactly(r, n))                            # expect: static ConditionUnproven

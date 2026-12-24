@@ -55,6 +55,8 @@ struct Reader {
     at: At,
     /// 引数から求められる値テンプレートと、その式。前のものは後のものの中に現れない
     defs: Vec<(String, Expr)>,
+    /// 値テンプレートの式が最初の要素を読むリスト（空だと計算できない）
+    needs: Vec<(String, Vec<Expr>)>,
 }
 
 impl Reader {
@@ -77,15 +79,20 @@ impl Reader {
         }
         let at = At(src.as_ref().and_then(|r| r.tokens.get(r.start)).map_or_else(Span::unknown, |t| t.span.clone()));
         let mut defs: Vec<(String, Expr)> = Vec::new();
-        for (n, e) in tables.definitions(&f, &f.values, &at) {
-            let e = replaced(&at, &e, &defs);
-            defs.push((n, e));
+        let mut needs: Vec<(String, Vec<Expr>)> = Vec::new();
+        for d in tables.definitions(&f, &f.values, &at) {
+            let mut lists = d.needs;
+            // 前のものを使うなら、それが要るものも要る
+            needs.iter().filter(|(n, _)| mentions(&d.expr, n)).for_each(|(_, xs)| lists.extend(xs.iter().map(|x| at.copy(x))));
+            let e = replaced(&at, &d.expr, &defs);
+            needs.push((d.name.clone(), lists));
+            defs.push((d.name, e));
         }
         let class_values = match f.is_static {
             true => Vec::new(),
             false => class.map(|c| c.values.to_vec()).unwrap_or_default(),
         };
-        Ok(Reader { tables, f, class_values, at, defs })
+        Ok(Reader { tables, f, class_values, at, defs, needs })
     }
 
     /// 値テンプレートの名前を、引数から求める式に直した写し。
@@ -111,8 +118,36 @@ impl Reader {
         }
         let requires = |code: Expr, text: String| Condition { code, message: format!("`{}` requires `{text}`", f.shown), text };
         let mut out = Vec::new();
+        // 条件の式が最初の要素を読むリストが空なら、何も比べられない
+        let mut lists: Vec<String> = Vec::new();
+        let hidden = self.tables.hidden_values(f);
+        for (n, xs) in &self.needs {
+            let read = |e: &Expr| mentions(e, n);
+            let compared = checks.values.iter().any(|s| !self.defines(&s.have, &s.want) && read(&s.want)) || f.conds.iter().any(read);
+            for x in xs.iter().filter(|_| compared || hidden.iter().any(|h| h.name == *n)) {
+                let code = at.filled(at.copy(x));
+                if !lists.contains(&shown(x)) {
+                    lists.push(shown(x));
+                    out.push(requires(at.copy(&code), shown(&code)));
+                }
+            }
+        }
         for s in checks.values.iter().filter(|s| !self.defines(&s.have, &s.want)) {
             out.push(requires(s.test(at, self.resolved(&s.want)), format!("{} == {}", shown(&s.have), shown(&s.want))));
+        }
+        for e in &checks.each {
+            // 比べる長さを、ほかのリストの最初の要素から読むなら、そのリストが空でないか、比べる要素が無いこと
+            let first = self.needs.iter().filter(|(n, _)| e.mentions(n)).flat_map(|(_, xs)| xs);
+            for x in first.filter(|x| shown(x) != shown(&e.path) && !lists.contains(&shown(x)) && !self.same_length(x, &e.path)) {
+                let code = at.bin(BinOp::Or, at.filled(at.copy(x)), at.bin(BinOp::Eq, at.len(at.copy(&e.path)), Expr::Int(0)));
+                out.push(requires(at.copy(&code), shown(&code)));
+            }
+            for n in e.free_lengths(&|e| self.resolved(e)) {
+                let least = |n: Expr| at.bin(BinOp::GtEq, n, Expr::Int(0));
+                out.push(requires(least(self.resolved(&n)), shown(&least(n))));
+            }
+            let code = at.is_type(at.copy(&e.path), &e.ty.with_values(&|e| self.resolved(e)).without_tags());
+            out.push(Condition { text: shown(&code), code, message: format!("`{}` requires `{}` to be `{}`", f.shown, shown(&e.path), e.ty.without_tags()) });
         }
         for (path, tag) in &checks.tags {
             let code = at.call(at.path(&self.test_of(tag)?), vec![CallArg::Positional(at.copy(path))]);
@@ -127,6 +162,13 @@ impl Reader {
             }
         }
         Ok(out)
+    }
+
+    /// リスト `a` と `b` の長さが同じだと、宣言した型から分かるか（`list[..]<|N|>` が 2 つ）。
+    fn same_length(&self, a: &Expr, b: &Expr) -> bool {
+        let checks = self.tables.runtime_checks(&self.f, &self.at);
+        let of = |x: &Expr| checks.values.iter().find(|s| shown(&s.have) == format!("len({})", shown(x))).map(|s| shown(&s.want));
+        of(a).is_some() && of(a) == of(b)
     }
 
     /// タグを確かめる関数の、このファイルでの書き方。
@@ -247,7 +289,7 @@ impl Reader {
         };
         let mut wants: HashMap<String, Vec<Expr>> = HashMap::new();
         for p in &self.f.params {
-            if let Some(c) = checks(p).filter(|c| c.values.iter().all(|s| self.defines(&s.have, &s.want))) {
+            if let Some(c) = checks(p).filter(|c| c.each.is_empty() && c.values.iter().all(|s| self.defines(&s.have, &s.want))) {
                 wants.insert(p.name.to_string(), c.values.into_iter().map(|s| s.want).collect());
             }
         }

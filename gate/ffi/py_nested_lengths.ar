@@ -1,0 +1,80 @@
+# py_nested_lengths.ar — 要素の中の長さを、Python からの呼び出し・`getattr`・`setattr` で 1 つずつ確かめる
+from ..lib.check import check_eq
+import[py] py_libs.nested_lengths as p
+
+class Mat<|R: int, C: int|>:
+    mut rows: list[list[float]<|C|>]<|R|>
+    mut named: dict[str, list[float]<|C|>]
+
+    fn total(let self, let others: list[Mat<|R, C|>]) -> float:
+        mut s = 0.0
+        for o in others:
+            for i in range(self.R):
+                for j in range(self.C):
+                    s += o.rows[i][j]
+        return s
+
+    fn sum_with(let self, let o: Mat<|R, C|>) -> float:
+        return self.total([o])
+
+    # 本体が `K` を読むので、行が要る
+    fn width<|K: int|>(let self, let xs: list[list[int]<|K|>]) -> int:
+        return K
+
+    # 本体が読まないので、空でもよい
+    fn count<|K: int|>(let self, let xs: list[list[int]<|K|>], let ys: list[int]<|K|>) -> int:
+        return len(xs)
+
+    fn times<|K: int|>(let self, let xs: list[list[int]<|K|>], let k: int) {k == K} -> int:
+        return len(xs) * k
+
+mut m = Mat([[1.0, 2.0], [3.0, 4.0]], {"a": [0.0, 0.0]})
+let same = Mat([[1.0, 1.0], [1.0, 1.0]], {})
+let other = Mat([[1.0], [1.0]], {})
+
+fn call(let name: str, let args: list[Any]) -> str:
+    try:
+        return str(getattr(m, name)(*args))
+    except ValueError as e:
+        return e.message
+
+# ── `getattr` で取ったメソッド
+check_eq(call("total", [[same, same]]), "8.0", "matrices of the same shape")
+check_eq(call("total", [[same, other]]), "`Mat.total` requires `others` to be `list[Mat<|R, C|>]`", "another shape")
+check_eq(call("width", [[[1, 2, 3], [4, 5, 6]]]), "3", "the width of the first row")
+check_eq(call("width", [[[1, 2, 3], [4, 5]]]), "`Mat.width` requires `xs` to be `list[list[int]<|K|>]`", "two widths")
+check_eq(call("width", [[]]), "`Mat.width` finds `K` in the first element of `xs`, which is empty", "no rows")
+check_eq((call("count", [[], [1]]), call("count", [[[1]], [1]])), ("0", "1"), "the width is known from another argument")
+check_eq(call("count", [[[1]], []]), "`Mat.count` requires `xs` to be `list[list[int]<|K|>]`", "another width")
+check_eq((call("times", [[], 3]), call("times", [[[1, 2]], 2])), ("0", "2"), "the width is known from the condition")
+check_eq(call("times", [[], -1]), "`Mat.times` requires `K >= 0`", "a negative length")
+
+# ── Python からの呼び出し
+fn from_python(let o: Mat) -> str:
+    try:
+        return str(p.total(m, o))
+    except ValueError as e:
+        return e.message
+
+check_eq((from_python(same), from_python(other)[:28]), ("4.0", "`Mat.sum_with` requires `o.C"), "called by Python")
+
+# ── `setattr`
+fn set_rows(let v: Any) -> str:
+    try:
+        setattr(m, "rows", v)
+    except ValueError as e:
+        return e.message
+    return str(m.rows)
+
+fn set_named(let v: Any) -> str:
+    try:
+        setattr(m, "named", v)
+    except ValueError as e:
+        return e.message
+    return str(m.named)
+
+check_eq(set_rows([[5.0, 6.0], [7.0, 8.0]]), "[[5.0, 6.0], [7.0, 8.0]]", "the same shape")
+check_eq(set_rows([[5.0, 6.0], [7.0]]), "`Mat.rows` must be `list[list[float]<|C|>]`", "a shorter row")
+check_eq(set_named({"b": [1.0, 2.0]}), "{'b': [1.0, 2.0]}", "the values of a dict")
+check_eq(set_named({"b": [1.0]}), "`Mat.named` must be `dict[str, list[float]<|C|>]`", "a shorter value")
+check_eq((m.rows, m.named), ([[5.0, 6.0], [7.0, 8.0]], {"b": [1.0, 2.0]}), "not written")

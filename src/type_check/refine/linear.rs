@@ -126,6 +126,16 @@ impl Poly {
         (out.len() <= MAX_TERMS).then_some(Poly(out))
     }
 
+    /// `self == 0` を記号 `a` について解いた式（`a` の係数が ±1 で、ほかに `a` が無いとき）。
+    pub(crate) fn solve(&self, a: Atom) -> Option<Poly> {
+        let k = self.0.get(&vec![a]).copied().filter(|k| k.abs() == 1)?;
+        let rest = self.add_scaled(&Poly::atom(a), -k)?;
+        if rest.atoms().any(|b| b == a) {
+            return None;
+        }
+        rest.mul(&Poly::constant(-k))
+    }
+
     /// 記号 `a` を多項式 `by` で置き換える（積の中の `a` も）。
     pub(crate) fn subst(&self, a: Atom, by: &Poly) -> Option<Poly> {
         if !self.0.keys().any(|m| m.contains(&a)) {

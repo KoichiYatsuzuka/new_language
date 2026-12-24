@@ -355,7 +355,7 @@ fn last<|N: int|>(let xs: list[int]<|N|>) {N > 0} -> int:
 print(last_or([1, 2]), last_or([]))      # 2 -1
 ```
 
-実行時に確かめられない条件（`list` の要素の中の長さなど）があれば `MetaError` です。例外を投げる版でよければ、組み込みの
+実行時に確かめられない条件（`Option` の中の長さなど）があれば `MetaError` です。例外を投げる版でよければ、組み込みの
 装飾子 `!checked` が使えます（[14_dependent_types.md 5.1](14_dependent_types.md#51-checked)）。
 
 ---

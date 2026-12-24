@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::linear::Poly;
+use super::linear::{Atom, Poly};
 use crate::ast::Expr;
 
 /// 型注釈の構造。`<| |>` もタグも関係しない部分は [`Ty::Plain`]。
@@ -144,6 +144,21 @@ impl Ty {
         }
     }
 
+    /// 型テスト `x is ..` で確かめられる書き方。要素の型は実行時に分からないので、`Any` にするか省く
+    /// （`list[list[float]<|2|>]` → `list[list<|2|>]`）。
+    pub(crate) fn testable(&self) -> Ty {
+        match self {
+            Ty::Named { name, args, values } if is_container(name) => {
+                let args = match args.iter().any(Ty::refined) {
+                    true => args.iter().map(|t| if t.refined() { t.testable() } else { Ty::Plain("Any".to_string()) }).collect(),
+                    false => Vec::new(),
+                };
+                Ty::Named { name: name.clone(), args, values: values.clone() }
+            }
+            t => t.clone(),
+        }
+    }
+
     /// `Self` をクラスの名前に置き換えた写し（クラスの宣言の中の型）。
     pub(crate) fn with_self(&self, class: &str) -> Ty {
         let all = |ts: &[Ty]| ts.iter().map(|t| t.with_self(class)).collect();
@@ -155,6 +170,20 @@ impl Ty {
             Ty::Union(ts) => Ty::Union(all(ts)),
             Ty::Intersection(ts) => Ty::Intersection(all(ts)),
             Ty::Tagged(t, tags) => Ty::Tagged(Box::new(t.with_self(class)), tags.clone()),
+            Ty::Plain(s) => Ty::Plain(s.clone()),
+        }
+    }
+
+    /// 値テンプレートの式を `f` で写した写し。
+    pub(crate) fn with_values(&self, f: &dyn Fn(&Expr) -> Expr) -> Ty {
+        let all = |ts: &[Ty]| ts.iter().map(|t| t.with_values(f)).collect();
+        match self {
+            Ty::Named { name, args, values } => {
+                Ty::Named { name: name.clone(), args: all(args), values: values.as_ref().map(|vs| vs.iter().map(f).collect()) }
+            }
+            Ty::Union(ts) => Ty::Union(all(ts)),
+            Ty::Intersection(ts) => Ty::Intersection(all(ts)),
+            Ty::Tagged(t, tags) => Ty::Tagged(Box::new(t.with_values(f)), tags.clone()),
             Ty::Plain(s) => Ty::Plain(s.clone()),
         }
     }
@@ -181,15 +210,35 @@ fn base_of(written: &Ty, base: Ty) -> Ty {
     }
 }
 
-/// 書き換えが、値のどこまで届くか。
+/// 書き換えが、値のどこまで届くか: `depth` 段目（0 は値そのもの・1 は要素）の値の要素が、付け替えられうる。それより上の段は、同じ
+/// ものが同じ数だけあるまま。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Touch {
+pub(crate) struct Touch {
+    depth: u32,
+    /// `depth` 段目の値の、要素の数も変わりうるか
+    resized: bool,
+}
+
+impl Touch {
     /// 要素の数も、要素そのものも変わりうる
-    All,
+    pub(crate) const ALL: Touch = Touch { depth: 0, resized: true };
     /// 要素の数は変わらない（要素の付け替え）
-    SameLen,
-    /// 要素の中身だけ
-    Inside,
+    pub(crate) const SAME_LEN: Touch = Touch { depth: 0, resized: false };
+
+    /// 値の `n` 段上の容器から見た、同じ書き換え。
+    pub(crate) fn from_above(self, n: usize) -> Touch {
+        Touch { depth: self.depth.saturating_add(u32::try_from(n).unwrap_or(u32::MAX)), ..self }
+    }
+
+    /// 要素から見た書き換え。`None` なら、要素ごと付け替えられうる。
+    fn on_elements(self) -> Option<Touch> {
+        Some(Touch { depth: self.depth.checked_sub(1)?, ..self })
+    }
+
+    /// 値そのものの要素の数が変わりうるか。
+    pub(crate) fn resizes(self) -> bool {
+        self.depth == 0 && self.resized
+    }
 }
 
 /// 値を入れて計算した型の形。`<| |>` とタグに関わるところだけを持つ。
@@ -252,16 +301,14 @@ impl Shape {
     /// 書き換え `how` の後にも言える形: 崩れるタグ・リストの長さと、付け替えられうる要素の形を落とす。宣言した型の分は、書き換えの
     /// たびに照らしているので、書いた側（`effects.rs`）が付け直す。
     pub(crate) fn after(&self, how: Touch) -> Shape {
+        // タプルの要素は付け替えられない。その中身が変わりうる
+        let inside = |name: &str| how.on_elements().or_else(|| (name == "tuple").then_some(Touch::ALL));
         match self {
             Shape::Any => Shape::Any,
             Shape::Named { name, args, values, tags } => Shape::Named {
                 name: name.clone(),
-                args: match how == Touch::Inside || name == "tuple" {
-                    // 要素は同じもののまま、その中身が変わりうる
-                    true => args.iter().map(|a| a.after(Touch::All)).collect(),
-                    false => Vec::new(),
-                },
-                values: values.clone().filter(|_| name != "list" || how != Touch::All),
+                args: inside(name).map_or_else(Vec::new, |how| args.iter().map(|a| a.after(how)).collect()),
+                values: values.clone().filter(|_| name != "list" || !how.resizes()),
                 tags: if self.fragile() { Vec::new() } else { tags.clone() },
             },
             Shape::Union(ts) => Shape::Union(ts.iter().map(|t| t.after(how)).collect()),
@@ -278,7 +325,10 @@ impl Shape {
                     true => xs.iter().zip(ys).map(|(x, y)| x.join(y)).collect(),
                     false => Vec::new(),
                 },
-                values: vs.clone().filter(|_| vs == ws),
+                values: vs.as_ref().zip(ws.as_ref()).and_then(|(vs, ws)| {
+                    let both: Vec<Option<Poly>> = vs.iter().zip(ws).map(|(v, w)| v.clone().filter(|_| v == w)).collect();
+                    both.iter().any(Option::is_some).then_some(both)
+                }),
                 tags: s.iter().filter(|g| t.contains(g)).cloned().collect(),
             },
             _ => Shape::Any,
@@ -302,7 +352,11 @@ impl Shape {
                 let mut tags = [&s[..], &t[..]].concat();
                 tags.sort_unstable();
                 tags.dedup();
-                Shape::Named { name: a.clone(), args, values: vs.clone().or_else(|| ws.clone()), tags }
+                let values = match (vs, ws) {
+                    (Some(vs), Some(ws)) => Some(vs.iter().zip(ws).map(|(v, w)| v.clone().or_else(|| w.clone())).collect()),
+                    (vs, ws) => vs.clone().or_else(|| ws.clone()),
+                };
+                Shape::Named { name: a.clone(), args, values, tags }
             }
             (Shape::Union(ts), Shape::Named { .. }) => match ts.iter().find(|t| t.same_head(other)) {
                 Some(t) => t.meet(other),
@@ -315,6 +369,36 @@ impl Shape {
             (Shape::Any, y) => y.clone(),
             (x, _) => x.clone(),
         }
+    }
+
+    /// 値テンプレートの中の記号。
+    pub(crate) fn atoms(&self, out: &mut Vec<Atom>) {
+        match self {
+            Shape::Any => {}
+            Shape::Named { args, values, .. } => {
+                out.extend(values.iter().flatten().flatten().flat_map(Poly::atoms));
+                args.iter().for_each(|t| t.atoms(out));
+            }
+            Shape::Union(ts) => ts.iter().for_each(|t| t.atoms(out)),
+        }
+    }
+
+    /// 値そのものの長さのほかの、リストの長さ（要素・`Option` の中のリスト）。そのリストが 1 つも無ければ、0 より小さい数も書けてしまう。
+    pub(crate) fn inner_lengths(&self, out: &mut Vec<Poly>) {
+        fn go(t: &Shape, inner: bool, out: &mut Vec<Poly>) {
+            match t {
+                Shape::Any => {}
+                Shape::Named { name, args, values, .. } => {
+                    if inner && name == "list" {
+                        out.extend(values.iter().flatten().flatten().cloned());
+                    }
+                    args.iter().for_each(|t| go(t, true, out));
+                }
+                Shape::Union(ts) => ts.iter().for_each(|t| go(t, true, out)),
+            }
+        }
+        go(self, false, out);
+        out.dedup();
     }
 
     /// 要素の型（`dict` は値の型・タプルは無い）。
@@ -336,6 +420,11 @@ impl Shape {
             _ => None,
         }
     }
+}
+
+/// 型テストが要素に入って確かめる容器か。
+pub(crate) fn is_container(name: &str) -> bool {
+    matches!(name, "list" | "dict" | "tuple")
 }
 
 /// 型の文字列から `<| |>` を除いたもの。無ければそのまま。

@@ -54,6 +54,11 @@ impl At {
         self.call(self.ident("len"), vec![CallArg::Positional(x)])
     }
 
+    /// `len(x) > 0`
+    pub(super) fn filled(&self, x: Expr) -> Expr {
+        self.bin(BinOp::Gt, self.len(x), Expr::Int(0))
+    }
+
     pub(super) fn index(&self, object: Expr, k: usize) -> Expr {
         Expr::Subscript { object: Box::new(object), index: Box::new(Expr::Int(k as i64)), node_id: id() }
     }
@@ -65,6 +70,24 @@ impl At {
     /// `x mustbe t`
     pub(super) fn must_be(&self, x: Expr, t: &str) -> Expr {
         Expr::MustBe { expr: Box::new(x), guard_type: t.to_string(), span: self.0.clone(), node_id: id() }
+    }
+
+    /// `x is t`
+    pub(super) fn is_type(&self, x: Expr, t: &str) -> Expr {
+        Expr::IsType { expr: Box::new(x), negated: false, type_name: t.to_string(), span: self.0.clone(), node_id: id() }
+    }
+
+    /// `if test ->ty: a else: b`
+    pub(super) fn either(&self, test: Expr, ty: &str, a: Expr, b: Expr) -> Expr {
+        let give = |e: Expr| vec![Stmt::BlockReturn(e, self.0.clone())];
+        Expr::IfExpr { branches: vec![(test, give(a))], else_body: Some(give(b)), return_type: Some(ty.to_string()) }
+    }
+
+    /// `over` の要素 `item` の全部で `test` が成り立つ: `not (False in [test for item in over])`
+    pub(super) fn every(&self, item: &str, over: Expr, test: Expr) -> Expr {
+        let clause = crate::ast::ComprehensionClause { targets: vec![item.to_string()], mut_targets: false, iter: over, ifs: Vec::new() };
+        let answers = crate::ast::build_list_comprehension(test, vec![clause]).unwrap_or(Expr::None);
+        self.not(self.bin(BinOp::In, Expr::Bool(false), answers))
     }
 
     /// `e` の写し。番号は振り直す（同じ番号の式が 2 つあると、後から検査したほうの型で両方が読まれる）。
@@ -92,6 +115,10 @@ impl At {
                 Expr::Dict(xs.iter().map(entry).collect(), Default::default())
             }
             Expr::MustBe { expr, guard_type, .. } => self.must_be(self.copy(expr), guard_type),
+            Expr::IsType { expr, negated, type_name, .. } => match self.is_type(self.copy(expr), type_name) {
+                Expr::IsType { expr, type_name, span, node_id, .. } => Expr::IsType { expr, negated: *negated, type_name, span, node_id },
+                e => e,
+            },
             Expr::TemplateInstantiate { base, type_args } => {
                 Expr::TemplateInstantiate { base: Box::new(self.copy(base)), type_args: type_args.clone() }
             }
@@ -153,6 +180,18 @@ pub(super) fn hidden_param(name: &str, ty: &str) -> Param {
         }
     };
     Param { name: name.to_string(), mutable: false, type_ann: Some(ty.to_string()), default: Some(default), variadic: false }
+}
+
+/// 要素から計算する値テンプレート `name` を、呼ぶ側が書いたときに受け取る 2 つの引数（値と、書いたか）の名前。
+pub(super) fn given_names(name: &str) -> (String, String) {
+    (format!("__given__{name}"), format!("__is_given__{name}"))
+}
+
+/// [`given_names`] の仮引数。書かない呼び出しは、どちらも省く。
+pub(super) fn given_params(name: &str, ty: &str) -> [Param; 2] {
+    let (value, flag) = given_names(name);
+    let flag = Param { name: flag, mutable: false, type_ann: Some("bool".to_string()), default: Some(Expr::Bool(false)), variadic: false };
+    [hidden_param(&value, ty), flag]
 }
 
 /// `target == e` を、名前 `name` について解いた式。`e` の中に `name` が 1 度だけ、`+` / `-` だけの道で出てくるときだけ解ける。

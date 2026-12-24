@@ -9,15 +9,17 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod names;
+mod plan;
 mod values;
 
 pub(crate) use names::qualify;
 pub(crate) use values::{ValueTy, Values};
 use names::{NameTable, Scope};
+pub(super) use plan::{Def, Each, Hidden};
 pub(super) use values::Same;
 use values::written_values;
 
-use super::build::{mentions, solve_for, At};
+use super::build::At;
 use super::ty::{strip_values, TagRef, Ty, TyCache};
 use crate::ast::{BinOp, DepSig, Expr, FieldKind, Param, Stmt, UnaryOp};
 use crate::type_check::types::InferredType;
@@ -66,6 +68,10 @@ pub(crate) struct FnInfo {
     pub(crate) generic: bool,
     /// `@装飾子` が付いている（呼ぶと、この定義ではなく装飾子の返した関数が走る）
     pub(crate) decorated: bool,
+    /// 関数の中で定義した
+    pub(crate) nested: bool,
+    /// 値テンプレートのうち、本体が実行時に読むもの
+    pub(crate) reads: HashSet<String>,
 }
 
 /// タグの宣言 `tag Sorted by is_sorted`。
@@ -79,6 +85,11 @@ pub(crate) struct TagInfo {
 }
 
 impl FnInfo {
+    /// 計算できない値テンプレートの値を、呼ぶ側から隠れた引数で受け取れるか。
+    pub(super) fn receives(&self) -> bool {
+        self.class.is_none() && !self.nested && !self.params.iter().any(|p| p.variadic)
+    }
+
     /// 値テンプレート `n` の、型検査が見る型注釈。
     pub(super) fn value_type(&self, n: &str) -> &str {
         self.values.ty(n).map_or("int", |t| &t.core)
@@ -126,18 +137,21 @@ pub(crate) struct ClassInfo {
 }
 
 impl ClassInfo {
-    /// 値テンプレートのうち、長さがちょうどその値のリストのフィールド（`let xs: list[int]<|N|>`）があるもの。どのインスタンスでも 0 以上。
+    /// 値テンプレートのうち、長さがちょうどその値のリストがフィールドの型にあるもの（`let xs: list[int]<|N|>`・
+    /// `let rows: list[list[float]<|C|>]<|R|>`）。どのインスタンスでも 0 以上。
     pub(super) fn sizes(&self) -> impl Iterator<Item = &String> {
-        let is_size = |n: &str| {
-            self.fields.values().any(|f| {
-                let ty = match &*f.ty {
-                    Ty::Tagged(t, _) => t,
-                    t => t,
-                };
-                matches!(ty, Ty::Named { name, values: Some(vs), .. } if name == "list" && matches!(&vs[..], [Expr::Ident { name, .. }] if name == n))
-            })
-        };
-        self.values.iter().filter(move |n| is_size(n))
+        fn sized(t: &Ty, n: &str) -> bool {
+            match t {
+                Ty::Named { name, args, values } => {
+                    let exact = |vs: &Vec<Expr>| matches!(&vs[..], [Expr::Ident { name, .. }] if name == n);
+                    (name == "list" && values.as_ref().is_some_and(exact)) || args.iter().any(|t| sized(t, n))
+                }
+                Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().any(|t| sized(t, n)),
+                Ty::Tagged(t, _) => sized(t, n),
+                Ty::Plain(_) => false,
+            }
+        }
+        self.values.iter().filter(move |n| self.fields.values().any(|f| sized(&f.ty, n)))
     }
 
     /// `C(..)` で照らすものを持つか。
@@ -149,16 +163,6 @@ impl ClassInfo {
     pub(super) fn refined(&self) -> bool {
         !self.values.is_empty() || self.methods.values().flatten().any(|f| f.refined()) || self.fields.values().any(|f| f.ty.refined())
     }
-}
-
-/// コンストラクタの、値テンプレートの決め方。
-pub(super) struct Constructor {
-    /// 引数から計算するもの（自動の `__init__`）
-    pub(super) defs: Vec<(String, Expr)>,
-    /// 隠れた引数で受け取るもの
-    pub(super) hidden: Vec<String>,
-    /// 自動の `__init__` が無い（利用者が書いた `__init__` が `self.N = ..` を代入する）
-    pub(super) written: bool,
 }
 
 #[derive(Default)]
@@ -200,7 +204,9 @@ pub(super) struct Checks {
     pub(super) values: Vec<Same>,
     /// 値と、付いているはずのタグ
     pub(super) tags: Vec<(Expr, TagRef)>,
-    /// 全部読めたか（要素の型・`Option` の中は読めない）
+    /// 要素を 1 つずつ見るもの
+    pub(super) each: Vec<Each>,
+    /// 全部読めたか（要素のタグ・`Option` の中は読めない）
     pub(super) all: bool,
 }
 
@@ -527,7 +533,7 @@ impl Tables {
 
     /// 仮引数の型が求めること。
     pub(super) fn runtime_checks(&self, f: &FnInfo, at: &At) -> Checks {
-        let mut out = Checks { values: Vec::new(), tags: Vec::new(), all: true };
+        let mut out = Checks { values: Vec::new(), tags: Vec::new(), each: Vec::new(), all: true };
         for p in &f.params {
             if let Some(t) = p.ty.as_deref().filter(|t| t.refined()) {
                 match p.variadic {
@@ -541,7 +547,7 @@ impl Tables {
 
     /// 値の式 `path` が型 `t` のものだと言うために確かめること（[`Self::runtime_checks`]）。
     pub(super) fn value_checks(&self, t: &Ty, path: Expr, module: &str, at: &At) -> Checks {
-        let mut out = Checks { values: Vec::new(), tags: Vec::new(), all: true };
+        let mut out = Checks { values: Vec::new(), tags: Vec::new(), each: Vec::new(), all: true };
         self.add_checks(t, path, module, at, &mut out);
         out
     }
@@ -567,7 +573,14 @@ impl Tables {
                     }
                 }
                 if name != "tuple" {
-                    out.all &= !args.iter().any(Ty::refined);
+                    match &args[..] {
+                        _ if !args.iter().any(Ty::refined) => {}
+                        // タグの述語は、利用者の関数を要素の数だけ呼ぶので、要素については確かめない
+                        _ if args.iter().any(|t| t.first_tag().is_some()) => out.all = false,
+                        [t] if name == "list" => self.add_each(path, t, name, args, module, at, out),
+                        [k, t] if name == "dict" && !k.refined() => self.add_each(path, t, name, args, module, at, out),
+                        _ => out.all = false,
+                    }
                     return;
                 }
                 for (i, t) in args.iter().enumerate().filter(|(_, t)| t.refined()) {
@@ -575,6 +588,18 @@ impl Tables {
                 }
             }
         }
+    }
+
+    /// 容器 `path`（型は `name[args]`）の要素（`dict` なら値）が、どれも型 `t` のものであること。
+    #[allow(clippy::too_many_arguments)]
+    fn add_each(&self, path: Expr, t: &Ty, name: &str, args: &[Ty], module: &str, at: &At, out: &mut Checks) {
+        let list = name == "list";
+        let item = Each::item_name(&path);
+        let checks = self.value_checks(t, at.ident(&item), module, at);
+        out.all &= checks.all;
+        let over = if list { at.copy(&path) } else { at.call(at.attr(at.copy(&path), "values"), Vec::new()) };
+        let ty = Ty::Named { name: name.to_string(), args: args.to_vec(), values: None };
+        out.each.push(Each { path, over, item, list, ty, checks });
     }
 
     /// 型 `t`（モジュール `module` での書き方）の値 `have` が `want` に等しいこと。タプルの式 `(r, c)` は要素ごとに分ける
@@ -603,75 +628,6 @@ impl Tables {
             T::NamedInstance(n) => self.enums.contains_key(&self.resolve_in(module, n)),
             _ => false,
         }
-    }
-
-    /// 型 `t` の値には、ほかの型の値も入りうるか（`Union`・`Any`・trait …）。
-    fn is_wide(&self, module: &str, t: &InferredType) -> bool {
-        match t {
-            InferredType::Union(_) | InferredType::Any => true,
-            InferredType::NamedInstance(n) => {
-                self.class_in(module, n).is_none() && !self.enums.contains_key(&self.resolve_in(module, n))
-            }
-            _ => false,
-        }
-    }
-
-    /// 値テンプレート `names`（`f` のものか、`f` を `__init__` に持つクラスのもの）のうち、引数から計算できるものと、その式。後のものは
-    /// 前のものを使ってよい。
-    pub(super) fn definitions(&self, f: &FnInfo, names: &Values, at: &At) -> Vec<(String, Expr)> {
-        let mut pairs = self.runtime_checks(f, at).values;
-        // `{n == N}`: 前提条件が値テンプレートを決める
-        for c in &f.conds {
-            if let Expr::BinOp { op: BinOp::Eq, left, right, .. } = c {
-                for (have, want) in [(left, right), (right, left)] {
-                    pairs.push(Same { have: at.copy(have), want: (**want).clone(), ty: None, by_content: false });
-                }
-            }
-        }
-        // `Cell<|n|>`（`v: Union[int, str]`）から決まる `n: int` は、絞り込んで読む
-        let narrowed = |n: &str, s: &Same, e: Expr| match (names.ty(n), &s.ty) {
-            (Some(want), Some(have)) if matches!(s.want, Expr::Ident { .. }) && want.parsed.as_ref() != Some(have) && self.is_wide(&f.module, have) => {
-                at.must_be(e, &want.core)
-            }
-            _ => e,
-        };
-        let mut out: Vec<(String, Expr)> = Vec::new();
-        let open = |out: &[(String, Expr)], e: &Expr| -> Vec<&String> {
-            names.iter().filter(|n| !out.iter().any(|(m, _)| m == *n) && mentions(e, n)).collect()
-        };
-        loop {
-            let next = pairs.iter().find_map(|s| match open(&out, &s.want)[..] {
-                // 移項できるのは整数だけ
-                [n] if open(&out, &s.have).is_empty() && (names.is_int(n) || matches!(s.want, Expr::Ident { .. })) => {
-                    solve_for(at, n, &s.want, at.copy(&s.have)).map(|d| (n.clone(), narrowed(n, s, d)))
-                }
-                _ => None,
-            });
-            match next {
-                Some(d) => out.push(d),
-                None => return out,
-            }
-        }
-    }
-
-    /// クラス `c` のコンストラクタが、値テンプレートをどう決めるか。
-    pub(super) fn constructor(&self, c: &ClassInfo, at: &At) -> Constructor {
-        let inits = c.methods.get("__init__").map_or(&[][..], |fs| &fs[..]);
-        match inits.iter().find(|f| f.generated) {
-            Some(f) => {
-                let defs = self.definitions(f, &c.values, at);
-                let hidden = c.values.iter().filter(|n| !defs.iter().any(|(m, _)| m == *n)).cloned().collect();
-                Constructor { defs, hidden, written: false }
-            }
-            None if inits.is_empty() => Constructor { defs: Vec::new(), hidden: c.values.to_vec(), written: false },
-            None => Constructor { defs: Vec::new(), hidden: Vec::new(), written: true },
-        }
-    }
-
-    /// 関数 `f` の値テンプレートのうち、引数から計算できないもの（最上位の関数は、呼ぶ側から隠れた引数で受け取る）。
-    pub(super) fn hidden_values(&self, f: &FnInfo) -> Vec<String> {
-        let defs = self.definitions(f, &f.values, &At(crate::token::Span::unknown()));
-        f.values.iter().filter(|n| !defs.iter().any(|(m, _)| m == *n)).cloned().collect()
     }
 
     /// 関数の定義（[`Stmt::FnDef`]）のシグネチャ。
@@ -705,6 +661,11 @@ impl Tables {
             generated: name == "__init__" && src.is_none(),
             generic: !template_params.is_empty(),
             decorated: !decorators.is_empty(),
+            nested: false,
+            reads: match dep {
+                Some(d) if !d.values.is_empty() => plan::names_read(body),
+                _ => HashSet::new(),
+            },
         }
     }
 

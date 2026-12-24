@@ -385,9 +385,15 @@ impl TypeChecker {
             // Result 型ガード (`x.is_OK()` / `x.is_ERR()`) は type_guard より優先する。
             let result_guard = self.detect_result_guard(cond);
             // この条件が偽のときに分かる型（後ろの `elif` / `else` へ持ち越す）
-            let false_side = self.guard_false_side(guard_opt.as_ref().filter(|g| !partial || g.2));
+            let false_side = match partial {
+                false => self.guard_false_side(guard_opt.as_ref()),
+                true => guard_opt.as_ref().filter(|g| g.2).and_then(|g| {
+                    let known = self.known_elements(&g.0, &g.1, true);
+                    known.map(|t| (g.0.clone(), t)).or_else(|| self.guard_false_side(Some(g)))
+                }),
+            };
             let result_false_side = self.result_guard_false_side(cond);
-            let (narrowed, error_info) = self.narrow_by_type_guard(guard_opt.filter(|g| !partial || !g.2));
+            let (narrowed, error_info) = self.narrow_by_guard(guard_opt, partial);
 
             // ⚠ 条件は `bool` でなければならない（D-12・検体 K1）。
             self.check_condition_is_bool(cond, "if");
@@ -443,7 +449,7 @@ impl TypeChecker {
         // ⚠ 条件は `bool` でなければならない（D-12・検体 K2）。
         self.check_condition_is_bool(cond, "while");
         let (guard, partial) = Self::detect_type_guard(cond);
-        let (narrowed, error_info) = self.narrow_by_type_guard(guard.filter(|g| !partial || !g.2));
+        let (narrowed, error_info) = self.narrow_by_guard(guard, partial);
         if let Some((var_name, var_type, span)) = error_info {
             self.report_error(StaticTypeError {
                 kind: TypeErrorKind::Operation(OperationError::IsNotOnNonUnion { var_name, var_type }),
@@ -552,6 +558,50 @@ impl TypeChecker {
             *err_ty.clone()
         };
         Some((var_name.clone(), narrowed_ty, attr == "is_OK"))
+    }
+
+    /// 依存型の型テスト `x is list[list[float]<|2|>]` を消した `x is list and ..` の頭 `list` を、変数 `name` の静的な型で分かっている
+    /// 要素の型つきにしたもの。要素の型が 1 つに決まらなければ `None`。`union`: `Union` の変数に限る。
+    fn known_elements(&self, name: &str, head: &str, union: bool) -> Option<InferredType> {
+        let same = |t: &InferredType| match t {
+            InferredType::ListOf(_) => head == "list",
+            InferredType::DictOf(..) => head == "dict",
+            InferredType::Tuple(_) => head == "tuple",
+            _ => false,
+        };
+        match &self.lookup(name)?.ty {
+            InferredType::Union(ts) => {
+                let mut found = ts.iter().filter(|t| same(t));
+                found.next().filter(|_| found.next().is_none()).cloned()
+            }
+            t => (!union && same(t)).then(|| t.clone()),
+        }
+    }
+
+    /// 依存型の型テストを消した `x is list and len(x) == 3`（番号 `node_id` の、足した `and`）の右側での、`x` の型。
+    pub(in crate::type_check) fn added_guard(&self, op: &crate::ast::BinOp, left: &Expr, node_id: u32) -> Option<(String, InferredType)> {
+        if node_id < crate::dep_syntax::FIRST_NODE || *op != crate::ast::BinOp::And {
+            return None;
+        }
+        let (name, head, _, _) = Self::detect_type_guard(left).0.filter(|g| !g.2)?;
+        let ty = self.known_elements(&name, &head, false).unwrap_or_else(|| Self::type_from_guard_name(&head));
+        Some((name, ty))
+    }
+
+    /// 型ガード（[`Self::detect_type_guard`]）が真の側の絞り込み。`partial`: 型のほかの条件も付いている（依存型の型テスト）。
+    #[allow(clippy::type_complexity)]
+    fn narrow_by_guard(
+        &mut self,
+        guard: Option<(String, String, bool, Span)>,
+        partial: bool,
+    ) -> (Option<(String, InferredType, bool)>, Option<(String, InferredType, Span)>) {
+        if !partial {
+            return self.narrow_by_type_guard(guard);
+        }
+        let guard = guard.filter(|g| !g.2);
+        let known = guard.as_ref().and_then(|g| self.known_elements(&g.0, &g.1, false));
+        let (narrowed, error) = self.narrow_by_type_guard(guard);
+        (narrowed.map(|(name, ty, m)| (name, known.unwrap_or(ty), m)), error)
     }
 
     /// `is Type` ガードから分岐スコープの絞り込みを計算する。

@@ -24,6 +24,7 @@ pub(crate) mod linear;
 pub(crate) mod lower;
 mod loops;
 mod reach;
+mod shapes;
 mod sigs;
 mod state;
 pub(crate) mod terms;

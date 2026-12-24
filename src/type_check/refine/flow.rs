@@ -326,7 +326,7 @@ impl<'a> Flow<'a> {
                 }
             }
         }
-        let shape = x.shape.zip(y.shape).map(|(s, t)| if s == t { s } else { Rc::new(s.join(&t)) }).filter(|s| **s != Shape::Any);
+        let shape = self.merged_shape(a, b);
         let is_none = x.is_none && y.is_none;
         let content = Some(self.root_of(a)).filter(|r| *r == self.root_of(b));
         if content.is_none() {

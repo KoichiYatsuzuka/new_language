@@ -1,0 +1,87 @@
+# nested_tests.ar — 要素の中の長さを型テスト（`x is list[list<|m|>]<|n|>`）で確かめる
+from ...lib.check import check_eq
+
+fn width<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let m: int) {m == M} -> int:
+    return N * m
+
+fn exact<|K: int|>(let xs: list[float]<|K|>, let k: int) {k == K} -> int:
+    return K
+
+# ── 要素の型（`float`）は、変数の型で分かっているので書いてよい。真の側では、どの行も長さ m
+fn check_rows(let rows: list[list[float]], let m: int) -> int:
+    if rows is list[list[float]<|m|>]:
+        mut s = 0
+        for r in rows:
+            s += exact(r, m)
+        if len(rows) > 0:
+            let first = rows[0]
+            s += exact(first, m)
+        if m >= 0:
+            s += width(rows, m)
+        return s
+    return -1
+
+check_eq((check_rows([[1.0, 2.0, 3.0]], 3), check_rows([[1.0], [1.0, 2.0]], 1), check_rows([], 3)), (9, -1, 0), "every row")
+
+fn pair(let v: list[int]<|2|>) -> int:
+    return v[0] * v[1]
+
+fn one(let v: list[int]<|1|>) -> int:
+    return v[0]
+
+# ── 型の分からない値: 要素の型は確かめられないので、`list` か `Any` と書く
+fn any_value(let x: Any) -> int:
+    if x is list[list<|2|>]<|3|>:
+        return x[0][1] + x[2][0]
+    if x is dict[Any, list<|2|>]:
+        mut s = 0
+        for v in x.values():
+            s += pair(v)
+        return s
+    if x is tuple[list<|1|>, Any]:
+        return one(x[0])
+    return -1
+
+check_eq([any_value(v) for v in ([[1, 2], [3, 4], [5, 6]], {"a": [3, 4]}, ([7], "x"))], [7, 12, 7], "the shapes fit")
+check_eq([any_value(v) for v in ([[1, 2], [3, 4], [5]], {"a": [3]}, ([7, 8], "x"))], [-1, -1, -1], "another length inside")
+check_eq([any_value(v) for v in (3, [1, 2, 3], {"a": 3}, ([7], "x", 1), (7, 8), [[1, 2], 3, [4, 5]])], [-1] * 6, "another type inside")
+
+# ── 3 段・`is not`・`Option`
+fn three(let x: list[list[list[int]]], let k: int) -> int:
+    if x is not list[list[list[int]<|k|>]<|2|>]:
+        return 0
+    mut s = 0
+    for p in x:
+        for q in p:
+            s += len(q)
+    return s
+
+check_eq((three([[[1], [2]], [[3], [4]]], 1), three([[[1], [2]], [[3]]], 1), three([[[1], [2, 3]]], 1)), (4, 0, 0), "three levels")
+
+fn maybe(let x: Option[list[list[int]]]) -> int:
+    if x is not list[list[int]<|2|>]:
+        return -1
+    else:
+        mut s = 0
+        for v in x:
+            s += pair(v)
+        return s
+
+check_eq((maybe(None), maybe([[1, 2]]), maybe([[1, 2], [3]])), (-1, 2, -1), "an Option")
+
+# ── クラスの値テンプレート
+class Vec<|N: int|>:
+    let xs: list[int]<|N|>
+
+class Other:
+    let n: int
+
+fn vecs(let x: Any) -> int:
+    if x is list[Vec<|2|>]:
+        mut s = 0
+        for v in x:
+            s += v.xs[1]
+        return s
+    return -1
+
+check_eq((vecs([Vec([1, 2])]), vecs([Vec([1, 2, 3])]), vecs([Other(1)]), vecs([1]), vecs([])), (2, -1, -1, -1, 0), "a list of a class")

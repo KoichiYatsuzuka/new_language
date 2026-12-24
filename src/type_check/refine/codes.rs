@@ -148,7 +148,7 @@ impl Terms {
     /// 0 か 1 の記号か。
     fn is_bit(&self, p: &Poly) -> bool {
         let bit = |t: &Term| {
-            matches!(t, Term::Bool(_) | Term::Is(..) | Term::Tag(..) | Term::Flag(..) | Term::Num(_) | Term::Same(..) | Term::Less(..) | Term::Truth(_))
+            matches!(t, Term::Bool(_) | Term::Is(..) | Term::Tag(..) | Term::Elems(..) | Term::Flag(..) | Term::Num(_) | Term::Same(..) | Term::Less(..) | Term::Truth(_))
         };
         p.as_atom().is_some_and(|a| bit(self.term(a)))
     }
@@ -453,6 +453,7 @@ impl Terms {
             Term::Len(v) => format!("len({})", name(v)),
             Term::Field(v, n) | Term::Flag(v, n) => format!("{}.{n}", name(v)),
             Term::Is(v, t) | Term::Tag(v, t) => format!("{} is {t}", name(v)),
+            Term::Elems(v, _) => format!("the elements of {} are checked", name(v)),
             Term::Div(x, y) => format!("({}) // ({})", self.show(x), self.show(y)),
             Term::Mod(x, y) => format!("({}) % ({})", self.show(x), self.show(y)),
             Term::Min(x, y) => format!("min({}, {})", self.show(x), self.show(y)),

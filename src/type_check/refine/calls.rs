@@ -16,7 +16,7 @@ use super::eval::{dotted, template_spelling};
 use crate::dep_syntax::shown as text;
 use super::flow::{is_sized_list, Env, Flow, ProblemKind};
 use super::linear::{Cond, Poly};
-use super::sigs::{ClassInfo, FnInfo, Values};
+use super::sigs::{ClassInfo, FnInfo, Hidden, Values};
 use super::state::State;
 use super::terms::{Term, ValueId};
 use super::ty::{Shape, Touch, Ty};
@@ -99,14 +99,14 @@ impl<'a> Flow<'a> {
                     if let Some(b) = self.breakable_place(st, a.expr) {
                         self.report(a.expr.anchor_span().or(at), b.problem("passing it to a function value".to_string()));
                     }
-                    self.clobber(st, a.expr, a.val, Touch::All);
+                    self.clobber(st, a.expr, a.val, Touch::ALL, None);
                 }
                 if let Some(o) = recv.filter(|o| is_written(o)) {
                     if let (Some(b), Expr::Attr { attr, .. }) = (self.breakable_place(st, o), func) {
                         self.report(at, b.problem(format!("calling `{attr}`, whose effect is not known")));
                     }
                     let v = self.peek(st, o).unwrap_or_else(|| self.unknown());
-                    self.clobber(st, o, v, Touch::All);
+                    self.clobber(st, o, v, Touch::ALL, None);
                 }
                 self.unknown()
             }
@@ -208,7 +208,7 @@ impl<'a> Flow<'a> {
     fn settled(&mut self, st: &mut State, e: &Expr, v: ValueId) -> ValueId {
         let stable = root_name(e).and_then(|n| st.find(n)).is_some_and(|i| !st.slots[i].decl.always);
         match stable.then(|| self.peek(st, e)).flatten() {
-            Some(now) if now != v => self.havoc(v, Touch::All),
+            Some(now) if now != v => self.havoc(v, Touch::ALL),
             _ => v,
         }
     }
@@ -357,7 +357,7 @@ impl<'a> Flow<'a> {
 
     fn clobber_args(&mut self, st: &mut State, args: &[Arg]) {
         for a in args {
-            self.clobber(st, a.expr, a.val, Touch::All);
+            self.clobber(st, a.expr, a.val, Touch::ALL, None);
         }
     }
 
@@ -432,12 +432,12 @@ impl<'a> Flow<'a> {
         }
         for (i, a) in args.iter().enumerate() {
             if a.loose || a.name.is_some() || fit.iter().any(|f| f.params.get(i + usize::from(this.is_some() && !f.is_static)).is_none_or(|p| p.mutable)) {
-                self.clobber(st, a.expr, a.val, Touch::All);
+                self.clobber(st, a.expr, a.val, Touch::ALL, None);
             }
         }
         if let (Some(v), Some(o)) = (this, recv) {
             if fit.iter().any(|f| f.params.first().is_some_and(|p| p.mutable)) {
-                self.clobber(st, o, v, Touch::All);
+                self.clobber(st, o, v, Touch::ALL, None);
             }
         }
         self.unknown()
@@ -468,9 +468,9 @@ impl<'a> Flow<'a> {
             let given = f.params.iter().zip(&to).filter_map(|(p, a)| Some((Rc::clone(p.ty.as_ref()?), args[(*a)?].val)));
             let given: Vec<(Rc<Ty>, ValueId)> = given.collect();
             let hidden = self.tables.hidden_values(f);
-            let wanted = Wanted { names: &f.values, hidden: &hidden, conds: &f.conds, sets: &[], func: &f.shown };
+            let wanted = Wanted { names: &f.values, hidden: &hidden, receives: f.receives(), conds: &f.conds, sets: &[], func: &f.shown };
             if !self.solve(st, &wanted, explicit, &given, &mut env, at) {
-                self.effects(st, f, skip, &to, args, recv, this);
+                self.effects(st, f, skip, &to, args, recv, this, None);
                 return (self.unknown(), env);
             }
             // 1 つの呼び出しで報告するのは、最初の 1 つだけ
@@ -484,15 +484,21 @@ impl<'a> Flow<'a> {
                     (Some(i), _) => {
                         let a = &args[*i];
                         self.passing = t.first_tag().map(|_| self.wrong_type(f, k, k - skip, a.expr));
-                        self.check_fits(st, a.val, &want, a.expr.anchor_span().or(at), &format!("argument `{}` of `{}`", p.name, f.shown));
+                        let (at, what) = (a.expr.anchor_span().or(at), format!("argument `{}` of `{}`", p.name, f.shown));
+                        self.check_fits(st, a.val, &want, at, &what);
                         self.passing = None;
+                        if self.problems.len() == before {
+                            self.check_inner_lengths(st, &want, at, &what);
+                        }
                     }
                     // 省いた引数の既定値も、書いた引数と同じに照らす
                     (None, Some(d)) if k >= skip && !p.variadic => {
                         self.quiet += 1;
                         let v = self.eval(&mut State::default(), d);
                         self.quiet -= 1;
-                        self.check_fits(st, v, &want, at, &format!("the default of argument `{}` of `{}`", p.name, f.shown));
+                        let what = format!("the default of argument `{}` of `{}`", p.name, f.shown);
+                        self.check_fits(st, v, &want, at, &what);
+                        self.check_inner_lengths(st, &want, at, &what);
                     }
                     _ => {}
                 }
@@ -519,7 +525,7 @@ impl<'a> Flow<'a> {
             }
             _ => Vec::new(),
         };
-        self.effects(st, f, skip, &to, args, recv, this);
+        self.effects(st, f, skip, &to, args, recv, this, Some(&env));
         let ret = f.ret.clone().filter(|t| t.refined()).map(|t| self.shape_of(&t, &env));
         let v = self.returned(st, ret, self.problems.len() == before);
         if !tested.is_empty() {
@@ -701,8 +707,10 @@ impl<'a> Flow<'a> {
 /// 決める値テンプレート。
 struct Wanted<'w> {
     names: &'w Values,
-    /// 引数から実行時に計算できないもの（呼ぶ側が明示する）
-    hidden: &'w [String],
+    /// 本体が読むのに、引数からいつも計算できるとは限らないもの
+    hidden: &'w [Hidden],
+    /// 書いた値が、呼び先に渡るか
+    receives: bool,
     /// 前提条件
     conds: &'w [Expr],
     /// 書いた `__init__` の `self.N = 式`（[`FnInfo::sets`]）

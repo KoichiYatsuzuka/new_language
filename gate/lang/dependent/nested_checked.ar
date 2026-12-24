@@ -1,0 +1,59 @@
+# nested_checked.ar — `!checked` は、要素の中の長さも 1 つずつ確かめる
+from ...lib.check import check_eq
+
+!checked
+fn add<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let b: list[list[float]<|M|>]<|N|>) -> list[list[float]<|M|>]<|N|>:
+    return [[a[i][j] + b[i][j] for j in range(M)] for i in range(N)]
+
+!checked
+fn mat_vec<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let v: list[float]<|M|>) -> list[float]<|N|>:
+    return [sum([row[j] * v[j] for j in range(M)]) for row in a]
+
+!checked
+fn same_width<|M: int|>(let a: list[list[int]<|M|>], let b: list[list[int]<|M|>]) -> int:
+    return len(a) + len(b)
+
+!checked
+fn total<|M: int|>(let d: dict[str, list[int]<|M|>], let m: int) {m == M} -> int:
+    return len(d) * m
+
+fn t1(let a: list[list[float]], let b: list[list[float]]) -> str:
+    try:
+        return str(add_checked(a, b))
+    except ValueError as e:
+        return e.message
+
+fn t2(let a: list[list[float]], let b: list[float]) -> str:
+    try:
+        return str(mat_vec_checked(a, b))
+    except ValueError as e:
+        return e.message
+
+fn t3(let a: list[list[int]], let b: list[list[int]]) -> str:
+    try:
+        return str(same_width_checked(a, b))
+    except ValueError as e:
+        return e.message
+
+fn t4(let d: dict[str, list[int]], let m: int) -> str:
+    try:
+        return str(total_checked(d, m))
+    except ValueError as e:
+        return e.message
+
+check_eq(t1([[1.0]], [[2.0]]), "[[3.0]]", "the same shape")
+check_eq(t1([[1.0]], [[2.0, 3.0]]), "`add` requires `b` to be `list[list[float]<|M|>]`", "another width")
+check_eq(t1([[1.0]], []), "`add` requires `len(b) == N`", "another height")
+check_eq(t1([[1.0], [1.0, 2.0]], [[2.0], [1.0]]), "`add` requires `a` to be `list[list[float]<|M|>]`", "rows of two widths")
+# `M` は最初の行から計算するので、行が要る
+check_eq(t1([], []), "`add` requires `len(a) > 0`", "no rows")
+# `M` は `v` から決まるので、行が無くてもよい
+check_eq((t2([[1.0]], [2.0]), t2([], [1.0])), ("[2.0]", "[]"), "the width of a vector")
+check_eq(t2([[1.0]], []), "`mat_vec` requires `a` to be `list[list[float]<|M|>]`", "a shorter vector")
+check_eq((t3([[1]], [[2]]), t3([], []), t3([[1]], [])), ("2", "0", "1"), "read from the first row")
+check_eq(t3([], [[1]]), "`same_width` requires `len(a) > 0 or len(b) == 0`", "only the second has rows")
+check_eq(t3([[1]], [[1, 2]]), "`same_width` requires `b` to be `list[list[int]<|M|>]`", "two widths")
+check_eq((t4({"a": [1, 2], "b": [3, 4]}, 2), t4({}, 5)), ("4", "0"), "the values of a dict")
+check_eq(t4({"a": [1, 2], "b": [3]}, 2), "`total` requires `d` to be `dict[str, list[int]<|M|>]`", "a value of another length")
+# 要素が無くても、長さは 0 以上
+check_eq(t4({}, -1), "`total` requires `M >= 0`", "a negative length")

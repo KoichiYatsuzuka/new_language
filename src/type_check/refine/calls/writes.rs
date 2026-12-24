@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use super::{Arg, loses, sized_list};
-use super::super::effects::{Breaks, Broken, root_name};
+use super::super::effects::{Breaks, Broken, Change, root_name};
 use super::super::flow::{Env, Flow, ProblemKind, is_sized_list};
 use super::super::sigs::FnInfo;
 use super::super::state::{Open, State};
@@ -42,29 +42,31 @@ impl<'a> Flow<'a> {
         Some(self.shape_of(&t, &Env { module: Rc::clone(&f.module), ..Env::default() }))
     }
 
-    /// 呼び先が書き換えうるもの。
+    /// 呼び先が書き換えうるもの。`env` は、決まった値テンプレートと引数の値。
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn effects(&mut self, st: &mut State, f: &FnInfo, skip: usize, to: &[Option<usize>], args: &[Arg], recv: Option<&Expr>, this: Option<ValueId>) {
+    pub(super) fn effects(&mut self, st: &mut State, f: &FnInfo, skip: usize, to: &[Option<usize>], args: &[Arg], recv: Option<&Expr>, this: Option<ValueId>, env: Option<&Env>) {
         if self.quiet == 0 {
             self.check_steady(st, f, to, args, recv.filter(|_| skip == 1));
         }
         for (k, (p, a)) in f.params.iter().zip(to).enumerate() {
             if let (true, Some(i)) = (p.mutable, a) {
                 let a = &args[*i];
-                let how = if p.ty.as_deref().is_some_and(sized_list) { Touch::SameLen } else { Touch::All };
+                let how = if p.ty.as_deref().is_some_and(sized_list) { Touch::SAME_LEN } else { Touch::ALL };
                 let shape = self.param_shape(f, k);
                 self.check_mut_place(st, a, shape.as_ref(), &format!("argument `{}` of `{}`", p.name, f.shown));
-                self.clobber(st, a.expr, a.val, how);
+                // 呼び先は、宣言した形を守って書き換える
+                let kept = p.ty.as_deref().filter(|t| t.refined()).zip(env).map(|(t, env)| self.shape_of(t, env));
+                self.clobber(st, a.expr, a.val, how, kept.as_ref());
             }
         }
         // 仮引数に割り当てられなかった引数（`*xs` など）
         for (i, a) in args.iter().enumerate() {
             if !to.contains(&Some(i)) {
-                self.clobber(st, a.expr, a.val, Touch::All);
+                self.clobber(st, a.expr, a.val, Touch::ALL, None);
             }
         }
         if let (1, Some(o), Some(v), true) = (skip, recv, this, f.params.first().is_some_and(|p| p.mutable)) {
-            self.clobber(st, o, v, Touch::All);
+            self.clobber(st, o, v, Touch::ALL, None);
         }
     }
 
@@ -166,8 +168,14 @@ impl<'a> Flow<'a> {
                         let whole = Shape::Named { name: "list".to_string(), args, values: None, tags: Vec::new() };
                         self.check_fits(st, v, &whole, at, &format!("`{}`", text(target)));
                     }
-                    let new = self.havoc(o, Touch::All);
-                    self.set_at(st, object, new, Touch::All);
+                    let slice = matches!(index.as_ref(), Expr::Slice { .. });
+                    let more = if slice { self.common_elem(st, v) } else { Some(self.describe(st, v)) };
+                    let elem = self.grown_elem(st, o, more);
+                    let new = self.havoc(o, Touch::ALL);
+                    if new != o && kind != Kind::Unknown {
+                        self.info_mut(new).shape = Some(Rc::new(self.container_of(if slice { "list" } else { "dict" }, elem)));
+                    }
+                    self.set_at(st, object, new, Change::Own(Touch::ALL));
                     return;
                 }
             }
@@ -181,6 +189,6 @@ impl<'a> Flow<'a> {
             self.declare_shape(new, &s);
         }
         self.terms.label(new, || text(target));
-        self.set_at(st, target, new, Touch::SameLen);
+        self.set_at(st, target, new, Change::Replaced);
     }
 }

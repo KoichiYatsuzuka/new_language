@@ -1,0 +1,30 @@
+# native_nested_lengths.ar — 要素の中に長さを書いた関数・クラスを持つコンパイル済みのモジュール（`.arc`）
+from ..lib.check import check_compiled, check_eq
+import test_modules.nested_module as n
+from .test_modules.nested_module import Mat
+
+let a = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]
+check_eq((n.mat_vec(a, [1.0, 1.0]), n.mat_vec([], [1.0])), ([3.0, 7.0, 11.0], []), "matrix * vector")
+check_eq((n.add(a, a), n.add<|0, 5|>([], [])), ([[2.0, 4.0], [6.0, 8.0], [10.0, 12.0]], []), "add")
+check_eq((n.width(a), n.width<|0, 7|>([])), (2, 7), "read from the first row or written")
+check_eq((n.widths([]), n.widths([[1.0, 1.0, 1.0, 1.0]])), (104, 4), "calls inside compiled code")
+mut b = [[1.0, 2.0], [3.0, 4.0]]
+n.scale(b, 2.0)
+check_eq((b, n.mat_vec(b, [1.0, 0.0])), ([[2.0, 4.0], [6.0, 8.0]], [2.0, 6.0]), "written in place")
+check_eq((n.total({"a": [1, 2], "b": [3, 4]}), n.total({})), (14, 0), "the values of a dict")
+check_eq((n.trace(b), n.trace([[1.0], [2.0, 3.0]]), n.trace([])), (10.0, -1.0, 0.0), "a type test")
+
+let m = Mat([[1.0, 2.0], [3.0, 4.0]])
+check_eq((m.R, m.C, m.plus(m).rows, m.times([1.0, 1.0])), (2, 2, [[2.0, 4.0], [6.0, 8.0]], [3.0, 7.0]), "a matrix class")
+let e = Mat<|0, 3|>([])
+check_eq((e.R, e.C, e.plus(e).C, e.times([1.0, 1.0, 1.0])), (0, 3, 3, []), "an empty matrix")
+
+fn attempt(let rows: list[list[float]]) -> str:
+    try:
+        return str(n.trace_of_checked(rows))
+    except ValueError as e:
+        return e.message
+
+check_eq((attempt(b), attempt([])), ("10.0", "0.0"), "checked: a square matrix")
+check_eq(attempt([[1.0, 2.0]]), "`trace_of` requires `a` to be `list[list[float]<|N|>]`", "checked: not a square matrix")
+check_compiled(repr(n.trace), "<native function 'trace'>", "the function with a type test is compiled")

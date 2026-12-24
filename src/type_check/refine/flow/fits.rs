@@ -257,7 +257,7 @@ impl<'a> Flow<'a> {
                         }
                     }
                 }
-                if args.iter().any(Shape::refined) {
+                if args.iter().any(Shape::refined) && !self.is_empty(v) {
                     // 要素: リテラルなら 1 つずつ、そうでなければ分かっている形と比べる
                     match self.info(v).items.clone() {
                         Some(items) if args.len() == 1 => {
@@ -280,7 +280,8 @@ impl<'a> Flow<'a> {
                         _ => {
                             let have = self.info(v).shape.as_deref().cloned().unwrap_or(Shape::Any);
                             for (i, t) in args.iter().enumerate().filter(|(_, t)| t.refined()) {
-                                let h = have.arg(i).cloned().unwrap_or(Shape::Any);
+                                let elem = i == usize::from(name == "dict");
+                                let h = if elem { self.common_elem(st, v) } else { have.arg(i).cloned() }.unwrap_or(Shape::Any);
                                 self.check_shape(st, &h, t, at, &format!("an element of {what}"));
                             }
                         }
@@ -300,6 +301,17 @@ impl<'a> Flow<'a> {
                     self.demand_tag(st, &c, t, at, what);
                 }
             }
+        }
+    }
+
+    /// 仮引数の型 `want` の、要素の中のリストの長さは 0 以上（要素が無ければ、値の側からは分からない）。
+    pub(in crate::type_check::refine) fn check_inner_lengths(&mut self, st: &State, want: &Shape, at: Option<&Span>, what: &str) {
+        let mut inner = Vec::new();
+        want.inner_lengths(&mut inner);
+        for n in inner {
+            self.demand(st, &Cond::Ge(n.clone()), at, |f| {
+                (format!("the length of the lists in {what} must be at least 0"), format!("it is {}", f.terms.show(&n)))
+            });
         }
     }
 
@@ -429,7 +441,7 @@ impl<'a> Flow<'a> {
         let c = have.clone().map_or(Cond::Opaque, Cond::Ge);
         self.demand(st, &c, at, |f| {
             let got = have.map_or("unknown".to_string(), |p| f.terms.show(&p));
-            (format!("`self.{attr}` is the length of a field and must be at least 0"), format!("it is {got}"))
+            (format!("`self.{attr}` is the length of a list in a field and must be at least 0"), format!("it is {got}"))
         });
     }
 }

@@ -1,0 +1,55 @@
+# nested_module.ar — 要素の中に長さを書いた関数・クラス（native_nested_lengths.ar がコンパイル済みで使う）
+fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
+    mut s = 0.0
+    for i in range(N):
+        s += a[i] * b[i]
+    return s
+
+fn mat_vec<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let v: list[float]<|M|>) -> list[float]<|N|>:
+    return [dot(row, v) for row in a]
+
+fn add<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let b: list[list[float]<|M|>]<|N|>) -> list[list[float]<|M|>]<|N|>:
+    return [[a[i][j] + b[i][j] for j in range(M)] for i in range(N)]
+
+# 本体が読む `M` は、最初の行から計算するか、呼ぶ側が書く
+fn width<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>) -> int:
+    return M
+
+fn widths(let a: list[list[float]<|4|>]) -> int:
+    if len(a) > 0:
+        return width(a)
+    return width<|len(a), 4|>(a) + 100
+
+fn scale<|N: int, M: int|>(mut a: list[list[float]<|M|>]<|N|>, let k: float) -> None:
+    for i in range(N):
+        for j in range(M):
+            a[i][j] = a[i][j] * k
+
+fn total(let d: dict[str, list[int]<|2|>]) -> int:
+    mut s = 0
+    for k, v in d.items():
+        s += v[0] * v[1]
+    return s
+
+# 型テスト
+fn trace(let rows: list[list[float]]) -> float:
+    let n = len(rows)
+    if rows is not list[list[float]<|n|>]:
+        return -1.0
+    mut s = 0.0
+    for i in range(n):
+        s += rows[i][i]
+    return s
+
+class Mat<|R: int, C: int|>:
+    let rows: list[list[float]<|C|>]<|R|>
+
+    fn plus(let self, let o: Mat<|R, C|>) -> Mat<|R, C|>:
+        return Mat<|self.R, self.C|>(add<|self.R, self.C|>(self.rows, o.rows))
+
+    fn times(let self, let v: list[float]<|C|>) -> list[float]<|R|>:
+        return mat_vec(self.rows, v)
+
+!checked
+fn trace_of<|N: int|>(let a: list[list[float]<|N|>]<|N|>) -> float:
+    return sum([a[i][i] for i in range(N)])

@@ -1,0 +1,34 @@
+# nested_tests_error.ar — 要素の中の長さの型テストで、書けない型・テストしていない側
+fn two(let v: list[float]<|2|>) -> float:
+    return v[1]
+
+fn total(let rows: list[list[float]]) -> float:
+    mut s = 0.0
+    if rows is list[list[float]<|2|>]:
+        for r in rows:
+            s += two(r)
+    else:
+        for r in rows:
+            s += two(r)                             # expect: static ConditionUnproven
+    for r in rows:
+        s += two(r)                                 # expect: static ConditionUnproven
+    return s
+
+fn changed(mut rows: list[list[float]]) -> float:
+    if rows is list[list[float]<|2|>] and len(rows) > 0:
+        rows[0].append(1.0)
+        return two(rows[0])                         # expect: static ConditionFalse
+    return 0.0
+
+# ── 要素の型は、実行時に確かめられない。変数の型から分からなければ書けない
+fn unknown_types(let x: Any, let y: Union[list[list[int]], list[list[float]]], let z: dict[str, list[int]]) -> None:
+    if x is list[list[int]<|2|>]:                   # expect: static GuardTypeNotTestable
+        pass
+    if y is list[list[int]<|2|>]:                   # expect: static GuardTypeNotTestable
+        pass
+    if z is dict[int, list[int]<|2|>]:              # expect: static GuardTypeNotTestable
+        pass
+    if x is tuple[list<|1|>, str]:                  # expect: static GuardTypeNotTestable
+        pass
+    if x is list[int]<|3|>:                         # expect: static GuardTypeNotTestable
+        pass

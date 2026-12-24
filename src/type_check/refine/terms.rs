@@ -11,6 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::codes::{nested, Group, Lit};
 use super::linear::{self, Atom, Cond, Poly, Verdict};
+use super::ty::Shape;
 use crate::ast::BinOp;
 
 /// 変わらない値の番号。
@@ -35,6 +36,8 @@ pub(crate) enum Term {
     Is(ValueId, String),
     /// 値にタグ（修飾名）の性質があるか（あるなら 1）。値の番号は、中身が同じ元の値（`Flow::root_of`）
     Tag(ValueId, String),
+    /// 容器の要素（`dict` なら値）の全部が、形 `Terms::shapes[i]` のものか（そうなら 1）。値の番号は [`Term::Tag`] と同じ
+    Elems(ValueId, usize),
     /// `a // b`（切り捨て）
     Div(Poly, Poly),
     /// `a % b`（符号は `b` に合わせる）
@@ -69,6 +72,8 @@ pub(crate) struct Terms {
     pub(super) lit_ids: HashMap<Lit, i128>,
     /// 記号ごとに足す性質（`v is None` の答えと、`v` の番号を結ぶ式）
     links: HashMap<Atom, Cond>,
+    /// 型テスト（`x is list[list[int]<|m|>]`）で確かめる、要素の形
+    shapes: Vec<Shape>,
     /// 番号が等しい（多項式が 0）なら成り立つこと（長さも等しい）
     implied: HashMap<Poly, Cond>,
 }
@@ -93,6 +98,20 @@ impl Terms {
         self.ids.get(t).copied().map(Poly::atom)
     }
 
+    /// 値 `v` の要素（`dict` なら値）が全部、形 `s` のものか。
+    pub(crate) fn elems(&mut self, v: ValueId, s: &Shape) -> Poly {
+        let i = self.shapes.iter().position(|t| t == s).unwrap_or_else(|| {
+            self.shapes.push(s.clone());
+            self.shapes.len() - 1
+        });
+        self.poly(Term::Elems(v, i))
+    }
+
+    /// 値 `v` の要素について確かめたことのある形と、その答えの記号。
+    pub(crate) fn elems_of(&self, v: ValueId) -> impl Iterator<Item = (Poly, &Shape)> {
+        self.shapes.iter().enumerate().filter_map(move |(i, s)| Some((self.known(&Term::Elems(v, i))?, s)))
+    }
+
     /// 記号の中に出てくる値と、入れ子の式の記号を渡す。
     pub(crate) fn parts(&self, a: Atom) -> (Option<ValueId>, Vec<Atom>) {
         match self.term(a) {
@@ -100,6 +119,11 @@ impl Terms {
                 (Some(*v), Vec::new())
             }
             Term::Div(x, y) | Term::Mod(x, y) | Term::Min(x, y) | Term::Max(x, y) => (None, x.atoms().chain(y.atoms()).collect()),
+            Term::Elems(v, i) => {
+                let mut atoms = Vec::new();
+                self.shapes[*i].atoms(&mut atoms);
+                (Some(*v), atoms)
+            }
             t => (None, nested(t)),
         }
     }
@@ -218,7 +242,7 @@ impl Terms {
         Some(match self.term(a) {
             Term::Int(_) | Term::Field(..) | Term::Items(..) | Term::Item(..) | Term::App(..) => return None,
             Term::Len(_) | Term::Count(_) => Cond::Ge(me),
-            Term::Bool(_) | Term::Is(..) | Term::Tag(..) | Term::Flag(..) | Term::Num(_) | Term::Same(..) | Term::Less(..) => {
+            Term::Bool(_) | Term::Is(..) | Term::Tag(..) | Term::Elems(..) | Term::Flag(..) | Term::Num(_) | Term::Same(..) | Term::Less(..) => {
                 let bit = Cond::And(vec![Cond::Ge(me.clone()), Cond::le(&me, &Poly::constant(1))]);
                 match self.links.get(&a) {
                     Some(c) => Cond::And(vec![bit, c.clone()]),

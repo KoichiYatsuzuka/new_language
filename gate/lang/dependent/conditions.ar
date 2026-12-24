@@ -88,6 +88,10 @@ fn pick(let xs: list[int], let key: int) {0 <= key and key < len(xs) or key == -
 fn position(let xs: Intersection[list[int], Sorted], let key: int) {key >= 0 or key == -1} -> int:
     return key
 
+!or_none
+fn total<|M: int, N: int|>(let xss: list[list[int]<|M|>]<|N|>) {N > 0} -> int:
+    return N * M
+
 class Row<|N: int|>:
     let xs: list[int]<|N|>
 
@@ -104,6 +108,7 @@ gen counted(let n: int) -> int:
 check_eq((mean_or_none([]), mean_or_none([1, 2])), (None, 1.5), "or_none")
 check_eq([pick_or_none([1, 2], 1), pick_or_none([1, 2], 2), pick_or_none([], -1)], [1, None, -1], "`or` under `not`")
 check_eq([position_ok([1, 2], 1), position_ok([2, 1], 1), position_ok([], -2)], [True, False, False], "a tag and `or`")
+check_eq([total_or_none([[1, 2], [3, 4]]), total_or_none([[1, 2], [3]]), total_or_none([])], [4, None, None], "the lengths of the elements")
 let row = Row([1, 2])
 check_eq([row.at_ok(1), row.at_ok(2)], [True, False], "a method")
 
@@ -111,6 +116,8 @@ described("mean_text", ^mean)
 check_eq((mean_text, mean_text_count), ("`mean` requires `N > 0`;", 1), "message")
 described("position_text", ^position)
 check_eq(position_text, "`position` requires `xs` to be `Sorted`;`position` requires `key >= 0 or key == -1`;", "messages")
+described("total_text", ^total)
+check_eq(total_text, "`total` requires `len(xss) > 0`;`total` requires `xss` to be `list[list[int]<|M|>]`;`total` requires `N > 0`;", "elements")
 described("plain_text", ^plain)
 described("counted_text", ^counted)
 check_eq((plain_text, plain_text_count, counted_text_count), ("", 0, 0), "no conditions")

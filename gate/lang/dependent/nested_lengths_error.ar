@@ -1,0 +1,70 @@
+# nested_lengths_error.ar — 要素の中の長さが合わない・決まらない
+fn width<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>) -> int:
+    return M
+
+fn add<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let b: list[list[float]<|M|>]<|N|>) -> None:
+    pass
+
+fn two(let v: list[float]<|2|>) -> float:
+    return v[1]
+
+add([[1.0], [1.0, 2.0]], [[1.0], [2.0]])            # expect: static ConditionFalse
+add([[1.0, 2.0]], [[1.0]])                          # expect: static ConditionFalse
+add([[1.0], [1.0]], [[1.0]])                        # expect: static ConditionFalse
+
+fn sum_rows(let rows: list[list[float]]) -> float:
+    mut s = 0.0
+    for r in rows:
+        s += two(r)                                 # expect: static ConditionUnproven
+        if len(r) == 2:
+            s += two(r)
+    return s
+
+# ── 最初の要素から計算する値テンプレート: 空かもしれないリストでは決まらない
+fn any_rows(let a: list[list[float]<|3|>]) -> int:
+    return width(a)                                 # expect: static ValueArgUndetermined
+
+print(width([]))                                    # expect: static ValueArgUndetermined
+print(width<|0, -1|>([]))                           # expect: static ConditionFalse
+print(width<|1, 2|>([[1.0]]))                       # expect: static ConditionFalse
+
+class Mat<|R: int, C: int|>:
+    let rows: list[list[float]<|C|>]<|R|>
+
+let e = Mat([])                                     # expect: static ValueArgUndetermined
+let f = Mat<|0, -2|>([])                            # expect: static ConditionFalse
+let g = Mat<|1, 2|>([[1.0]])                        # expect: static ConditionFalse
+
+# メソッドには、書いて渡せない（最上位の関数だけ）
+class K:
+    fn first<|M: int|>(let self, let a: list[list[float]<|M|>]) -> int:
+        return M
+
+print(K().first([[1.0]]))
+print(K().first([]))                                # expect: static ValueArgUndetermined
+
+# ── 結果の型
+fn triangle(let n: int) -> list[list[float]<|n|>]:
+    return [[0.0] * i for i in range(n)]            # expect: static ConditionUnproven
+
+fn negative(let n: int, let m: int) {n >= 0} -> list[list[float]<|m|>]<|n|>:
+    return [[0.0] * m for i in range(n)]            # expect: static ConditionUnproven
+
+fn grown(let n: int) {n >= 0} -> list[list[float]<|n|>]<|n|>:
+    mut out = [[0.0] * n for i in range(n)]
+    for i in range(n):
+        for row in out:
+            row.append(1.0)
+    return out                                      # expect: static ConditionUnproven
+
+fn longer(let rows: list[list[float]]) -> list[list[float]<|2|>]:
+    return [r for r in rows if len(r) > 2]          # expect: static ConditionUnproven
+
+# ── 辞書の値
+fn first_two(let d: dict[str, list[float]<|2|>]) -> float:
+    let v = d.get("a")
+    if v is not None:
+        return two(v)
+    return 0.0
+
+print(first_two({"a": [1.0]}))                      # expect: static ConditionFalse

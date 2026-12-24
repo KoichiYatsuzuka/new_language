@@ -35,3 +35,14 @@ fn try_same(let a: str, let b: str) -> int:
     return 0
 
 check_eq((same[int](1, 1), same[str]("a", "a"), try_same("a", "b"), try_same("b", "b")), (1, 1, 0, 1), "a condition on T")
+
+# ── 入れ子の関数が、同じ名前の最上位の関数を隠す（最上位の関数の隠れた引数を渡さない）
+fn count<|N: int|>() -> int:
+    return N
+
+fn shadowed() -> int:
+    fn count<|N: int|>(let xs: list[int]<|N|>) -> int:
+        return N * 100
+    return count<|2|>([1, 2])
+
+check_eq((count<|3|>(), shadowed()), (3, 200), "a nested function with the same name")

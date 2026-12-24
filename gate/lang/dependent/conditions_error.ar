@@ -1,13 +1,13 @@
 # conditions_error.ar — 実行時に確かめられない条件は、`.conditions` でも読めない（正常系は conditions.ar）
 #
-# リストの要素の中の長さは 1 つずつ見ないと分からないので、式にならない。黙って除かずエラーにする。
+# `Option` の中の長さは、型を絞り込まないと読めないので、式にならない。黙って除かずエラーにする。
 # expect-file: expand MetaError "the parameters of `rows` have value arguments or tags that cannot be checked at run time"
 
 exprconst !fn count_conditions(m) -> None:
     quote code:
         let n = <! len(m.conditions) !>
 
-fn rows(let xs: list[list[int]<|2|>]) -> int:
-    return len(xs)
+fn rows(let xs: Option[list[int]<|2|>]) -> int:
+    return 2
 
 count_conditions(^rows)

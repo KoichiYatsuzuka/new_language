@@ -24,6 +24,17 @@ pub(super) const YIELDS: &str = "<yield>";
 /// 引数の中身を書き換える組み込みの関数（ほかの組み込みは書き換えない）。
 pub(super) const MUTATING_BUILTINS: &[&str] = &["next", "setattr", "delattr", "flat_set_int"];
 
+/// 場所の指すものに起きたこと。
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Change {
+    /// ほかの値に付け替えた
+    Replaced,
+    /// 要素を足した・外した・並べ替えた（要素の中身は変わらない）
+    Own(Touch),
+    /// 呼び先へ渡した（要素の中身も変わりうる）
+    Passed(Touch),
+}
+
 /// 書き換えのパスの 1 段。
 #[derive(Debug, Clone)]
 pub(super) enum Step {
@@ -163,7 +174,6 @@ impl Flow<'_> {
         if old.kind == Kind::Text || (scalar && old.kind == Kind::Unknown && old.class.is_none()) {
             return v;
         }
-        let how = if old.kind == Kind::Tuple { Touch::Inside } else { how };
         let new = self.unknown();
         let mut fields = std::collections::BTreeMap::new();
         if let Some(c) = &old.class {
@@ -179,7 +189,8 @@ impl Flow<'_> {
         if let Some(l) = label {
             self.terms.label(new, || l);
         }
-        let len = old.len.map(|l| if how == Touch::All { self.terms.poly(Term::Len(new)) } else { l });
+        let resized = how.resizes() && old.kind != Kind::Tuple;
+        let len = old.len.map(|l| if resized { self.terms.poly(Term::Len(new)) } else { l });
         let i = self.info_mut(new);
         (i.class, i.args, i.shape, i.fields, i.len, i.kind) = (old.class, old.args, shape, fields, len, old.kind);
         i.ty = old.ty;
@@ -232,18 +243,29 @@ impl Flow<'_> {
         }
     }
 
-    /// `e` の指す場所を値 `new` に替える。`how` は、`e` の指すものへの書き換えが届く所（別名の側に何を残せるか）。
-    pub(super) fn set_at(&mut self, st: &mut State, e: &Expr, new: ValueId, how: Touch) {
+    /// `e` の指す場所を値 `new` に替える。`change` は、そこで起きたこと（別名の側に何を残せるか）。
+    pub(super) fn set_at(&mut self, st: &mut State, e: &Expr, new: ValueId, change: Change) {
+        // 呼び先は、要素の中身も書き換えうる
+        let deep = matches!(change, Change::Passed(_)) && !self.type_at(e).is_some_and(super::reach::flat);
+        let own = match change {
+            Change::Replaced => Touch::SAME_LEN,
+            Change::Own(t) | Change::Passed(t) => t,
+        };
+        // `e` と同じもの・`e` の中のもの・`e` を含むもののどれか分からない変数
+        let other = if deep { Touch::ALL } else { own };
         let Some((root, steps)) = self.place(st, e) else {
             if root_name(e).is_none() {
-                self.clobber_roots(st, e, how);
+                self.clobber_roots(st, e, own, other);
             }
             return;
         };
-        // 変数そのものの付け替えは、ほかの変数に影響しない（中身の書き換えだけが別名に見える）
-        st.slots[root].val = self.rebuild(st.slots[root].val, &steps, new);
+        st.slots[root].val = self.rebuild(st, st.slots[root].val, &steps, new);
         self.apply_declared(st, root, st.slots[root].val);
         // `v` は `xs` の要素なので、`v` の長さが変わっても `xs` の長さは変わらない
+        let up = match change {
+            Change::Replaced => own.from_above(steps.len().max(1)),
+            _ => own.from_above(steps.len() + 1),
+        };
         let mut above = vec![root];
         let mut i = 0;
         while let Some(&k) = above.get(i) {
@@ -252,25 +274,28 @@ impl Flow<'_> {
             i += 1;
         }
         for j in self.aliases(st, vec![root]).into_iter().filter(|j| *j != root) {
-            let v = self.havoc(st.slots[j].val, if above.contains(&j) { Touch::Inside } else { how });
-            if v != st.slots[j].val {
-                self.apply_declared(st, j, v);
-                st.slots[j].val = v;
-            }
+            self.touch_slot(st, j, if above.contains(&j) { up } else { other });
         }
     }
 
-    fn rebuild(&mut self, v: ValueId, steps: &[Step], new: ValueId) -> ValueId {
+    /// 変数 `i` の指すものの中身が書き換わった。
+    fn touch_slot(&mut self, st: &mut State, i: usize, how: Touch) {
+        let v = self.havoc(st.slots[i].val, how);
+        if v != st.slots[i].val {
+            self.apply_declared(st, i, v);
+            st.slots[i].val = v;
+        }
+    }
+
+    fn rebuild(&mut self, st: &State, v: ValueId, steps: &[Step], new: ValueId) -> ValueId {
         let Some((step, rest)) = steps.split_first() else { return new };
         let mut info = Info { seq: None, content: None, code: None, app: None, ..self.info(v).clone() };
-        let how = if rest.is_empty() { Touch::SameLen } else { Touch::Inside };
-        info.shape = info.shape.map(|s| Rc::new(s.after(how)));
         match step {
             Step::Field(n) => {
                 let old = self.field_of(v, n);
                 let inner = match (old, rest.is_empty()) {
                     (_, true) => new,
-                    (Some(old), false) => self.rebuild(old, rest, new),
+                    (Some(old), false) => self.rebuild(st, old, rest, new),
                     (None, false) => self.unknown(),
                 };
                 // クラスの宣言は、書き込むたびに照らしている
@@ -278,6 +303,7 @@ impl Flow<'_> {
                     let declared = self.shape_in_instance(&ty, v);
                     self.declare_shape(inner, &declared);
                 }
+                info.shape = info.shape.map(|s| Rc::new(s.after(Touch::SAME_LEN.from_above(rest.len()))));
                 info.fields.insert(n.clone(), inner);
             }
             Step::Index(i) => {
@@ -286,9 +312,10 @@ impl Flow<'_> {
                     (_, true) => new,
                     (Some(i), false) => {
                         let old = self.elem_of(v, i);
-                        self.rebuild(old, rest, new)
+                        self.rebuild(st, old, rest, new)
                     }
-                    (None, false) => self.unknown(),
+                    // どの要素か分からない: どれも、書き換わったものかもしれない
+                    (None, false) => self.altered_elem(st, v, rest, new),
                 };
                 info.elems.clear();
                 let at = i.as_ref().and_then(Poly::as_const).and_then(|k| usize::try_from(k).ok());
@@ -300,6 +327,7 @@ impl Flow<'_> {
                     }
                     _ => None,
                 };
+                info.shape = self.shape_with(st, v, at, inner, info.items.as_deref());
                 info.elems.extend(i.map(|i| (i, inner)));
             }
         }
@@ -311,10 +339,22 @@ impl Flow<'_> {
         out
     }
 
-    /// `mut` の仮引数に渡した引数: 呼び先が中身を書き換えたかもしれない。
-    pub(super) fn clobber(&mut self, st: &mut State, e: &Expr, v: ValueId, how: Touch) {
+    /// 容器 `v` の、どれか分からない要素の `rest` の先を `new` に替えたもの。
+    fn altered_elem(&mut self, st: &State, v: ValueId, rest: &[Step], new: ValueId) -> ValueId {
+        let shape = self.common_elem(st, v).filter(Shape::refined).map(Rc::new);
+        let old = self.new_value(Info { shape, ..Info::default() });
+        if self.info(v).kind == Kind::List {
+            if let Some(t) = self.info(v).ty.as_deref().and_then(|t| super::coded::elem_type(t, None)) {
+                self.typed(old, &t);
+            }
+        }
+        self.rebuild(st, old, rest, new)
+    }
+
+    /// `mut` の仮引数に渡した引数: 呼び先が中身を書き換えたかもしれない。`kept` は、呼び先が宣言した、書き換えた後も成り立つ形。
+    pub(super) fn clobber(&mut self, st: &mut State, e: &Expr, v: ValueId, how: Touch, kept: Option<&Shape>) {
         if root_name(e).is_none() {
-            return self.clobber_roots(st, e, how);
+            return self.set_at(st, e, v, Change::Passed(how));
         }
         // `let` の中身は、渡した先からも書き換えられない（ループ変数は、書き換えられる要素そのものかもしれない）
         let fixed = |d: &VarDecl| !d.mutable && d.alias_of.is_none() && d.open == Open::Never;
@@ -323,15 +363,21 @@ impl Flow<'_> {
         }
         let new = self.havoc(v, how);
         if new != v {
-            self.set_at(st, e, new, how);
+            if let Some(kept) = kept {
+                self.declare_shape(new, kept);
+            }
+            self.set_at(st, e, new, Change::Passed(how));
         }
     }
 
-    /// 一時値 `e` の中身を書き換えた: 指しうる変数の、どの部分かは分からない。
-    fn clobber_roots(&mut self, st: &mut State, e: &Expr, how: Touch) {
+    /// 一時値 `e` の中身を書き換えた: 指しうる変数の、どの部分かは分からない。`how` は `e` そのものの、`other` はほかの変数の。
+    fn clobber_roots(&mut self, st: &mut State, e: &Expr, how: Touch, other: Touch) {
         let mut names = Names::new();
         self.reach.roots(&self.module, e, &mut names);
-        self.scramble(st, &names, how);
+        for i in self.touched(st, &names) {
+            let named = names.contains(&*st.slots[i].decl.name);
+            self.touch_slot(st, i, if named { how } else { other });
+        }
     }
 
     /// 引数に無いものを書き換えうる関数を呼んだ: 呼び出しで変わりうる変数（[`VarDecl::open`]）は、変わったかもしれない。
@@ -344,7 +390,7 @@ impl Flow<'_> {
     /// 変数 `i` が、見えない所で書き換わったかもしれない。
     pub(super) fn moved(&mut self, st: &mut State, i: usize) {
         let old = st.slots[i].val;
-        let v = if st.slots[i].decl.open == Open::Rebound { self.unknown() } else { self.havoc(old, Touch::All) };
+        let v = if st.slots[i].decl.open == Open::Rebound { self.unknown() } else { self.havoc(old, Touch::ALL) };
         if v != old {
             self.apply_declared(st, i, v);
             st.slots[i].val = v;
@@ -352,13 +398,9 @@ impl Flow<'_> {
     }
 
     /// `names` の中身が書き換わった（どの部分かは分からない）。
-    pub(super) fn scramble(&mut self, st: &mut State, names: &Names, how: Touch) {
+    pub(super) fn scramble(&mut self, st: &mut State, names: &Names) {
         for i in self.touched(st, names) {
-            let v = self.havoc(st.slots[i].val, how);
-            if v != st.slots[i].val {
-                self.apply_declared(st, i, v);
-                st.slots[i].val = v;
-            }
+            self.touch_slot(st, i, Touch::ALL);
         }
     }
 

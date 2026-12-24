@@ -1,0 +1,21 @@
+# dependent_nested_error.ar — 要素の中の長さが合わない形（全部、実行の前に静的エラーになる）
+fn width<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>) -> int:
+    return M
+
+fn mat_vec<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let v: list[float]<|M|>) -> int:
+    return N
+
+# 行の長さがそろっていない
+print(width([[1.0], [1.0, 2.0]]))
+
+# 行の長さと、ベクトルの長さが違う
+print(mat_vec([[1.0, 2.0]], [1.0, 2.0, 3.0]))
+
+# 空かもしれないリストからは、M が決まらない
+fn any_width(let rows: list[list[float]<|4|>]) -> int:
+    return width(rows)
+
+# 長さを書いた行は、伸ばせない
+mut grid: list[list[int]<|2|>] = [[1, 2], [3, 4]]
+grid[0].append(5)
+grid.append([1, 2, 3])

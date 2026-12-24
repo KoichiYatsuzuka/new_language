@@ -1,0 +1,128 @@
+# nested_lengths.ar — リスト・辞書の要素の中の長さ（`list[list[float]<|M|>]<|N|>`）
+from ...lib.check import check_eq
+
+fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
+    mut s = 0.0
+    for i in range(N):
+        s += a[i] * b[i]
+    return s
+
+# ── 行の長さがそろっている（どの行も M）ので、行とベクトルの積が書ける
+fn mat_vec<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let v: list[float]<|M|>) -> list[float]<|N|>:
+    return [dot(row, v) for row in a]
+
+# `M` は本体で読まないので、空のリストでもよい
+fn zeros(let n: int, let m: int) {n >= 0 and m >= 0} -> list[list[float]<|m|>]<|n|>:
+    return [[0.0 for j in range(m)] for i in range(n)]
+
+fn transpose<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let m: int) {m == M} -> list[list[float]<|N|>]<|M|>:
+    return [[row[j] for row in a] for j in range(m)]
+
+fn mul<|N: int, K: int, M: int|>(let a: list[list[float]<|K|>]<|N|>, let b: list[list[float]<|M|>]<|K|>, let m: int) {m == M} -> list[list[float]<|M|>]<|N|>:
+    let t = transpose(b, m)
+    return [[dot(row, col) for col in t] for row in a]
+
+# `M` は本体で読むので、最初の行から計算する
+fn add<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let b: list[list[float]<|M|>]<|N|>) -> list[list[float]<|M|>]<|N|>:
+    return [[a[i][j] + b[i][j] for j in range(M)] for i in range(N)]
+
+fn first_row<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>) {N > 0} -> list[float]<|M|>:
+    return a[0]
+
+let a = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]
+check_eq(mat_vec(a, [1.0, 1.0]), [3.0, 7.0, 11.0], "matrix * vector")
+check_eq(transpose(a, 2), [[1.0, 3.0, 5.0], [2.0, 4.0, 6.0]], "transpose")
+check_eq(mul(a, transpose(a, 2), 3), [[5.0, 11.0, 17.0], [11.0, 25.0, 39.0], [17.0, 39.0, 61.0]], "matrix * matrix")
+check_eq(add(a, zeros(3, 2)), a, "add")
+check_eq(first_row(a), [1.0, 2.0], "the first row")
+check_eq(mat_vec([], [1.0, 1.0]), [], "no rows: the width is not needed")
+
+# ── 要素から決まる値テンプレートを読む関数は、空かもしれないリストでは `if` で確かめるか、書いて渡す
+fn width<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>) -> int:
+    return M
+
+fn grid(let xs: list[list[float]<|4|>]) -> int:
+    if len(xs) > 0:
+        return width(xs)
+    return width<|len(xs), 4|>(xs)
+
+check_eq((width(a), width<|0, 7|>([]), grid([]), grid([[1.0, 1.0, 1.0, 1.0]])), (2, 7, 4, 4), "written or read from the first row")
+check_eq(add<|0, 5|>([], []), [], "written for an empty list")
+
+fn cube<|A: int, B: int, C: int|>(let x: list[list[list[int]<|C|>]<|B|>]<|A|>) -> tuple[int, int, int]:
+    return (A, B, C)
+
+check_eq((cube([[[1, 2, 3], [4, 5, 6]]]), cube<|0, 4, 5|>([])), ((1, 2, 3), (0, 4, 5)), "three levels")
+
+fn fill(let n: int) -> int:
+    let m = max(n, 0)
+    let x = [[[i * j * k for k in range(4)] for j in range(3)] for i in range(m)]
+    if m > 0:
+        return sum(list(cube(x)))
+    return sum(list(cube<|m, 3, 4|>(x)))
+
+check_eq((fill(3), fill(-1)), (10, 7), "built by comprehensions")
+
+# ── クラスの値テンプレートが要素の中にある
+class Vec<|N: int|>:
+    let xs: list[int]<|N|>
+
+fn size_of<|N: int|>(let vs: list[Vec<|N|>]) -> int:
+    return N
+
+check_eq((size_of([Vec([1, 2]), Vec([3, 4])]), size_of<|9|>([])), (2, 9), "a class in a list")
+
+class Mat<|R: int, C: int|>:
+    let rows: list[list[float]<|C|>]<|R|>
+
+    fn plus(let self, let o: Mat<|R, C|>) -> Mat<|R, C|>:
+        return Mat<|self.R, self.C|>(add<|self.R, self.C|>(self.rows, o.rows))
+
+    fn row_dot(let self, let i: int, let v: list[float]<|C|>) {0 <= i and i < self.R} -> float:
+        return dot(self.rows[i], v)
+
+    fn over<|K: int|>(let self, let rows: list[list[float]<|K|>]) {len(rows) > 0} -> int:
+        return K
+
+let m = Mat([[1.0, 2.0], [3.0, 4.0]])
+check_eq((m.R, m.C, m.plus(m).rows, m.row_dot(1, [1.0, 1.0])), (2, 2, [[2.0, 4.0], [6.0, 8.0]], 7.0), "a matrix class")
+let e = Mat<|0, 3|>([])
+check_eq((e.R, e.C, e.plus(e).C, m.over([[1.0]])), (0, 3, 3, 1), "an empty matrix")
+
+# ── 入れ子の関数も、最初の要素から決める
+fn outer(let rows: list[list[int]<|3|>]) -> int:
+    fn inner<|K: int|>(let rs: list[list[int]<|K|>]) -> int:
+        return K
+    if len(rows) > 0:
+        return inner(rows)
+    return 0
+
+check_eq((outer([[1, 2, 3]]), outer([])), (3, 0), "a nested function")
+
+# ── 辞書の値
+fn total(let d: dict[str, list[int]<|2|>]) -> int:
+    mut s = 0
+    for k, v in d.items():
+        s += v[0] * v[1]
+    for v in d.values():
+        s += v[1]
+    for k in d:
+        s += d[k][0]
+    let u = d.get("a")
+    if u is not None:
+        s += u[1]
+    return s
+
+check_eq((total({"a": [1, 2], "b": [3, 4]}), total({})), (2 + 12 + 6 + 4 + 2, 0), "the values of a dict")
+
+# ── 組・Option の中
+fn pairs(let ps: list[tuple[str, list[int]<|2|>]], let r: Option[list[list[int]<|2|>]]) -> int:
+    mut s = 0
+    for name, v in ps:
+        s += v[1]
+    if r is not None:
+        for v in r:
+            s += v[0]
+    return s
+
+check_eq((pairs([("a", [1, 2])], [[5, 6]]), pairs([], None)), (7, 0), "tuples in a list")

@@ -305,12 +305,45 @@ impl Flow<'_> {
         if self.info(v).len.is_some() {
             return;
         }
-        let declared = self.shape_member(v, |s| match s {
+        let p = self.declared_len(v).unwrap_or_else(|| self.terms.poly(Term::Len(v)));
+        self.info_mut(v).len = Some(p);
+    }
+
+    /// 宣言した長さ。
+    fn declared_len(&self, v: ValueId) -> Option<Poly> {
+        self.shape_member(v, |s| match s {
             Shape::Named { name, values: Some(vs), .. } if name == "list" => vs.first().cloned().flatten(),
             _ => None,
-        });
-        let p = declared.unwrap_or_else(|| self.terms.poly(Term::Len(v)));
-        self.info_mut(v).len = Some(p);
+        })
+    }
+
+    /// クラス `ci` の `i` 番目の値テンプレートの、宣言した値。
+    fn declared_arg(&self, v: ValueId, ci: &ClassInfo, i: usize) -> Option<Poly> {
+        self.shape_member(v, |s| match s {
+            Shape::Named { name, values: Some(vs), .. } if **name == *ci.name => vs.get(i).cloned().flatten(),
+            _ => None,
+        })
+    }
+
+    /// 読んだ所の宣言の形 `declared` を付け、記号のままの長さと値テンプレートを、宣言した値にする。
+    ///
+    /// ⚠ 変数の新しい値（[`Self::declare_shape`] だけ）では、宣言した値にしない: 長さを書いた `mut` の仮引数も、呼んだ関数が別の名前で
+    /// 書き換えるかもしれない（gate の `resize_error.ar`）。
+    fn declare_read(&mut self, v: ValueId, declared: &Shape) {
+        self.declare_shape(v, declared);
+        if self.info(v).len.is_some() && self.info(v).len == self.terms.known(&Term::Len(v)) {
+            if let Some(n) = self.declared_len(v) {
+                self.info_mut(v).len = Some(n);
+            }
+        }
+        let Some(ci) = self.info(v).class.clone() else { return };
+        for (i, n) in ci.values.iter().enumerate() {
+            let Some(p) = self.declared_arg(v, &ci, i) else { continue };
+            let own = self.terms.field(v, n, ci.values.ty(n).and_then(|t| t.parsed.as_ref()));
+            if self.info(v).args.get(n) == Some(&own) {
+                self.info_mut(v).args.insert(n.clone(), p);
+            }
+        }
     }
 
     /// 宣言の形のうち `pick` に合うもの（`Union` は中を探す）。
@@ -331,11 +364,7 @@ impl Flow<'_> {
             if self.info(v).args.contains_key(n) {
                 continue;
             }
-            let declared = self.shape_member(v, |s| match s {
-                Shape::Named { name, values: Some(vs), .. } if **name == *ci.name => vs.get(i).cloned().flatten(),
-                _ => None,
-            });
-            let p = declared.unwrap_or_else(|| self.terms.field(v, n, ci.values.ty(n).and_then(|t| t.parsed.as_ref())));
+            let p = self.declared_arg(v, &ci, i).unwrap_or_else(|| self.terms.field(v, n, ci.values.ty(n).and_then(|t| t.parsed.as_ref())));
             self.info_mut(v).args.insert(n.clone(), p);
         }
         self.info_mut(v).class = Some(ci);
@@ -403,7 +432,7 @@ impl Flow<'_> {
             if let Some(ty) = ci.values.ty(name).map(|t| Rc::clone(&t.ty)).filter(|t| t.refined()) {
                 self.info_mut(v).fields.insert(name.to_string(), f);
                 let shape = self.shape_in_instance(&ty, v);
-                self.declare_shape(f, &shape);
+                self.declare_read(f, &shape);
             }
             f
         } else {
@@ -450,7 +479,7 @@ impl Flow<'_> {
                 let p = self.terms.item(&p, k);
                 let e = self.value_of_code(&p, ty.as_ref());
                 if let Some(s) = &shape {
-                    self.declare_shape(e, s);
+                    self.declare_read(e, s);
                 }
                 e
             }
@@ -529,6 +558,31 @@ impl Flow<'_> {
                 _ => Shape::Any,
             },
         };
+        if let Shape::Named { name, args, values, .. } = &mut out {
+            match name.as_str() {
+                "list" => {
+                    // 今の長さ（宣言した長さと同じか、それより詳しい）
+                    if let Some(n) = &info.len {
+                        *values = Some(vec![Some(n.clone())]);
+                    }
+                    if let Some(e) = self.common_elem(st, v).filter(Shape::refined) {
+                        *args = vec![e];
+                    }
+                }
+                "dict" => {
+                    if let Some(e) = self.common_elem(st, v).filter(Shape::refined) {
+                        *args = vec![Shape::Any, e];
+                    }
+                }
+                "tuple" if args.is_empty() => {
+                    let items = info.items.iter().flat_map(|i| i.iter()).map(|e| self.describe(st, *e)).collect::<Vec<_>>();
+                    if items.iter().any(Shape::refined) {
+                        *args = items;
+                    }
+                }
+                _ => {}
+            }
+        }
         for t in self.tables.tags.keys() {
             if let Some(p) = self.terms.known(&Term::Tag(self.root_of(v), t.clone())) {
                 if self.holds(st, &Cond::eq(&p, &Poly::constant(1))) {

@@ -7,7 +7,16 @@ impl TypeChecker {
     /// 二項演算 `left op right` の型を推論し、結果の型とオペランドの種別を焼く。
     pub(super) fn infer_binop(&mut self, op: &BinOp, left: &Expr, right: &Expr, span: &Span, node_id: u32) -> InferredType {
         let lt = self.infer(left);
-        let rt = self.infer(right);
+        let rt = match self.added_guard(op, left, node_id) {
+            Some((name, ty)) => {
+                self.push_scope();
+                self.declare_narrowed(name, ty);
+                let rt = self.infer(right);
+                self.pop_scope();
+                rt
+            }
+            None => self.infer(right),
+        };
         // `uint` の被演算子は `int` にしてから使う（open_bugs.md #1）
         let lt = self.uint_operand(op, left, lt);
         let rt = self.uint_operand(op, right, rt);

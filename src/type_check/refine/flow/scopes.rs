@@ -32,7 +32,7 @@ impl<'a> Flow<'a> {
             d.owner = if d.owner == Owner::Here { Owner::Outer } else { d.owner };
             d.always |= self.reach.outer_implicit();
             out.slots[i].decl = Rc::new(d);
-            let v = if bound { self.havoc(out.slots[i].val, Touch::All) } else { self.unknown() };
+            let v = if bound { self.havoc(out.slots[i].val, Touch::ALL) } else { self.unknown() };
             self.apply_declared(&out, i, v);
             out.slots[i].val = v;
         }
@@ -163,6 +163,12 @@ impl<'a> Flow<'a> {
             // 長さは 0 以上（`<|N|>` の `N` は長さの記号そのものではないので、ここで足す）
             if let Some(len) = self.info(*v).len.clone() {
                 st.assume(Cond::Ge(len));
+            }
+            if let Some(s) = self.info(*v).shape.clone().filter(|_| p.ty.as_deref().is_some_and(Ty::has_values)) {
+                // 要素の中のリストの長さは、要素が無くても 0 以上であることを、呼ぶ側が示している（`check_inner_lengths`）
+                let mut inner = Vec::new();
+                s.inner_lengths(&mut inner);
+                inner.into_iter().for_each(|n| st.assume(Cond::Ge(n)));
             }
             // インスタンスの、リストの長さになっている値テンプレートも。`__init__` の `self` はまだ組み立てている途中（`check_size_init`）
             if let Some(c) = self.info(*v).class.clone().filter(|_| !(info.name == "__init__" && &*p.name == "self")) {

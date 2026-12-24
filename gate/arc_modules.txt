@@ -29,6 +29,7 @@ native gate/ffi/test_modules/compiled_raise_float_module.ar
 native gate/ffi/test_modules/compiled_raise_module.ar
 native gate/ffi/test_modules/dependent_module.ar
 native gate/ffi/test_modules/value_module.ar
+native gate/ffi/test_modules/nested_module.ar
 native gate/ffi/test_modules/direct_construct_module.ar
 native gate/ffi/test_modules/direct_field_after_error_module.ar
 native gate/ffi/test_modules/direct_field_cache_module.ar

@@ -1,0 +1,48 @@
+# dependent_nested.ar — 依存型: リストや辞書の要素の中の長さ
+#
+# 文法の説明: docs/grammar/14_dependent_types.md の 3 節。エラーになる形: dependent_nested_error.ar
+
+# ── 行列: 行の数 N と、どの行にも共通の長さ M ────────────────────────────────
+fn dot<|N: int|>(let a: list[float]<|N|>, let b: list[float]<|N|>) -> float:
+    mut s = 0.0
+    for i in range(N):
+        s += a[i] * b[i]
+    return s
+
+fn mat_vec<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let v: list[float]<|M|>) -> list[float]<|N|>:
+    return [dot(row, v) for row in a]
+
+fn add<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>, let b: list[list[float]<|M|>]<|N|>) -> list[list[float]<|M|>]<|N|>:
+    return [[a[i][j] + b[i][j] for j in range(M)] for i in range(N)]
+
+let a = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]
+print(mat_vec(a, [1.0, 1.0]))          # [3.0, 7.0, 11.0]
+print(add(a, a))                       # [[2.0, 4.0], [6.0, 8.0], [10.0, 12.0]]
+
+# ── 本体が読む M は、最初の行から計算する。行が無いかもしれないときは、確かめるか、書いて渡す
+fn width<|N: int, M: int|>(let a: list[list[float]<|M|>]<|N|>) -> int:
+    return M
+
+fn width_of(let rows: list[list[float]<|4|>]) -> int:
+    if len(rows) > 0:
+        return width(rows)
+    return width<|len(rows), 4|>(rows)
+
+print(width(a), width_of([]))          # 2 4
+
+# ── 実行してみないと分からない値は、型テストで確かめる ───────────────────────
+fn trace(let rows: list[list[float]]) -> float:
+    let n = len(rows)
+    if rows is list[list[float]<|n|>]:     # どの行の長さも n（正方行列）
+        return sum([rows[i][i] for i in range(n)])
+    return -1.0
+
+print(trace([[1.0, 2.0], [3.0, 4.0]]), trace(a))     # 5.0 -1.0
+
+# ── 辞書の値の長さ ───────────────────────────────────────────────────────────
+mut table: dict[str, list[int]<|2|>] = {"a": [1, 2]}
+table["b"] = [3, 4]
+mut total = 0
+for name, pair in table.items():
+    total += pair[0] * pair[1]
+print(total)                           # 14

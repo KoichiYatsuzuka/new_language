@@ -618,7 +618,7 @@ fn checked_says_why_it_cannot_be_applied() {
         ("!checked\nclass C:\n    let n: int\n", "only a function (`fn`)"),
         ("!checked\nlet x: int = 1\n", "only a function (`fn`)"),
         ("!checked\nfn f(let n: int, let ...: int) {n > 0} -> int:\n    return n\n", "the `...` parameter of `f`"),
-        ("!checked\nfn f(let xs: list[list[int]<|2|>]) -> int:\n    return 1\n", "cannot be checked at run time"),
+        ("!checked\nfn f(let xs: Option[list[int]<|2|>]) -> int:\n    return 1\n", "cannot be checked at run time"),
         ("!checked\nfn f(let c: C<|3|>) -> int:\n    return 1\nclass C<|N: int|>:\n    let xs: list[int]<|N|>\n", "the class `C` must be declared before `f`"),
         ("!checked\nfn f(let n: Intersection[int, Pos]) -> int:\n    return n\nfn is_pos(let n: int) -> bool:\n    return n > 0\ntag Pos by is_pos\n", "the tag `Pos` must be declared before `f`"),
         ("class C<|N: int|>:\n    let xs: list[int]<|N|>\n    !checked\n    fn __init__(mut self, let n: int) {n == 0} -> None:\n        self.N = n\n        self.xs = []\n", "a constructor"),

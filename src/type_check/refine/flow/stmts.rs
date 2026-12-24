@@ -8,7 +8,7 @@ use super::super::linear::{Cond, Poly};
 use super::super::sigs::Parts;
 use super::super::state::{Open, Owner, Slot, State, VarDecl};
 use super::super::terms::ValueId;
-use super::super::ty::{Shape, Touch};
+use super::super::ty::Shape;
 use super::super::value::Info;
 use crate::ast::{BinOp, ExceptHandler, Expr, Stmt, TupleTarget};
 use crate::decl_names::DeclOrigin;
@@ -178,7 +178,7 @@ impl<'a> Flow<'a> {
                 let inner = self.enter_scope(st, true);
                 self.nested_body(inner, stmts);
                 let names = self.reach.task_writes(&self.module, stmts);
-                self.scramble(st, &names, Touch::All);
+                self.scramble(st, &names);
             }
             Stmt::GenDef { body, params, .. } => self.check_gen(st, params, body, None),
             Stmt::ClassDef { name, body, .. } => {
@@ -238,7 +238,9 @@ impl<'a> Flow<'a> {
             self.check_fn_uses(&info, same, has_decorators(s), s.position());
             return self.check_fn(st, s, &info, None);
         }
-        let info = Rc::new(self.tables.fn_info(s, &self.module.clone(), None));
+        let mut info = self.tables.fn_info(s, &self.module.clone(), None);
+        info.nested = true;
+        let info = Rc::new(info);
         let same = st.find(name).is_some_and(|i| st.slots[i].decl.func.is_some());
         self.check_fn_uses(&info, 1 + usize::from(same), has_decorators(s), s.position());
         let v = self.unknown();

@@ -201,7 +201,7 @@ fn inert(t: &T) -> bool {
 }
 
 /// 中身がどれも書き換えられない、組み込みの容器か（`xs + ys` は `xs` の何も指さない）。
-fn flat(t: &T) -> bool {
+pub(super) fn flat(t: &T) -> bool {
     match t {
         T::ListOf(e) | T::FixedListOf(e) | T::ListLikeOf(e) | T::SetOf(e) | T::FrozenSetOf(e) => inert(e),
         T::DictOf(k, v) => inert(k) && inert(v),

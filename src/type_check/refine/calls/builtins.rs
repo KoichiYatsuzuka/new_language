@@ -3,13 +3,13 @@
 use std::rc::Rc;
 
 use super::Arg;
-use super::super::effects::{Breaks, MUTATING_BUILTINS, root_name};
+use super::super::effects::{Breaks, Change, MUTATING_BUILTINS, root_name};
 use super::super::eval::dotted;
 use super::super::flow::{Flow, ProblemKind};
 use super::super::linear::{Cond, Poly};
 use super::super::state::State;
 use super::super::terms::{Term, ValueId};
-use super::super::ty::Touch;
+use super::super::ty::{Shape, Touch};
 use super::super::value::{Info, Kind, Seq};
 use crate::ast::Expr;
 use crate::dep_syntax::shown as text;
@@ -204,18 +204,44 @@ impl<'a> Flow<'a> {
             _ => {
                 return match (info.kind, name) {
                     (Kind::List | Kind::Bag, "copy") => self.copy_of(v),
-                    (Kind::Bag, "keys" | "values" | "items") => self.new_value(Info { len: info.len, ..Info::default() }),
+                    (Kind::Bag, "keys" | "values" | "items") => {
+                        let elem = self.common_elem(st, v).filter(|e| e.refined() && self.bag_name(v, name) == Some("dict"));
+                        let elem = match name {
+                            "values" => elem,
+                            "items" => elem.map(|e| Shape::Named { name: "tuple".to_string(), args: vec![Shape::Any, e], values: None, tags: Vec::new() }),
+                            _ => None,
+                        };
+                        let shape = elem.map(|e| Rc::new(self.container_of("list", Some(e))));
+                        self.new_value(Info { len: info.len, shape, ..Info::default() })
+                    }
+                    // 無ければ `None`（か、2 番目の引数）
+                    (Kind::Bag, "get") => {
+                        let none = match args {
+                            [_] => Some(Shape::Named { name: "None".to_string(), args: Vec::new(), values: None, tags: Vec::new() }),
+                            [_, d] => Some(self.describe(st, d.val)),
+                            _ => None,
+                        };
+                        let shape = self.common_elem(st, v).filter(Shape::refined).zip(none);
+                        let shape = shape.map(|(e, n)| if e == n { e } else { Shape::Union(vec![e, n]) });
+                        self.new_value(Info { shape: shape.map(Rc::new), ..Info::default() })
+                    }
                     (_, "__len__") => self.int_value(info.len),
                     _ => self.unknown(),
                 };
             }
         };
         let result = match (info.kind, name) {
-            (Kind::List, "pop") => {
-                let shape = self.elem_shape(v);
-                len.add_const(-1).filter(|_| args.is_empty()).map(|last| self.elem_of(v, &last)).unwrap_or_else(|| {
-                    self.new_value(Info { shape, ..Info::default() })
-                })
+            (Kind::List, "pop") => match len.add_const(-1).filter(|_| args.is_empty()) {
+                Some(last) => self.read_elem(st, v, &last),
+                None => self.some_elem(st, v),
+            },
+            (Kind::Bag, "pop") if args.len() == 1 => self.some_elem(st, v),
+            // もうある値か、2 番目の引数
+            (Kind::Bag, "setdefault") if args.len() == 2 => {
+                let shape = self.elem_after(st, v, name, args).map(Rc::new);
+                let e = self.new_value(Info { shape, ..Info::default() });
+                self.assume_lengths(st, e);
+                e
             }
             _ => self.unknown(),
         };
@@ -234,8 +260,13 @@ impl<'a> Flow<'a> {
             }
         }
         self.check_added(st, o, info.kind, name, args, at);
-        let new = self.havoc(v, Touch::All);
+        let elem = self.elem_after(st, v, name, args);
+        let new = self.havoc(v, Touch::ALL);
         if new != v {
+            let container = if info.kind == Kind::List { Some("list") } else { self.bag_name(v, name) };
+            if let Some(n) = container {
+                self.info_mut(new).shape = Some(Rc::new(self.container_of(n, elem)));
+            }
             let len = changed.unwrap_or_else(|| self.terms.poly(Term::Len(new)));
             let mut items = info.items.map(|i| (*i).clone()).filter(|_| matches!(name, "append" | "pop") && args.len() == usize::from(name == "append"));
             if let Some(items) = &mut items {
@@ -250,14 +281,54 @@ impl<'a> Flow<'a> {
             i.len = Some(len);
             i.items = items.map(Rc::new);
         }
-        self.set_at(st, o, new, if name == "sort" { Touch::SameLen } else { Touch::All });
+        self.set_at(st, o, new, Change::Own(if name == "sort" { Touch::SAME_LEN } else { Touch::ALL }));
         result
+    }
+
+    /// 書き換えるメソッド `name` を呼んだ後の、要素（`dict` なら値）に共通の形。
+    fn elem_after(&self, st: &State, v: ValueId, name: &str, args: &[Arg]) -> Option<Shape> {
+        let one = |i: usize| args.get(i).filter(|a| !a.loose && a.name.is_none()).map(|a| a.val);
+        match name {
+            "append" | "add" => self.grown_elem(st, v, one(0).map(|e| self.describe(st, e))),
+            "setdefault" => self.grown_elem(st, v, one(1).map(|e| self.describe(st, e))),
+            "update" => match args {
+                [a] if self.is_empty(a.val) => self.common_elem(st, v),
+                [a] if self.adds_dict(a) => self.grown_elem(st, v, self.common_elem(st, a.val)),
+                _ => None,
+            },
+            // 要素を外す・並べ替えるだけ
+            "pop" | "sort" | "remove" | "clear" | "popitem" | "discard" => self.common_elem(st, v),
+            _ => None,
+        }
+    }
+
+    /// `update` の引数 `a` が、`dict` 1 つか。
+    fn adds_dict(&self, a: &Arg) -> bool {
+        !a.loose && a.name.is_none() && (self.is_empty(a.val) || self.bag_name(a.val, "update") == Some("dict"))
+    }
+
+    /// `set` か `dict` か分からない値の、型の名前。メソッドの名前からも決まる。
+    fn bag_name(&self, v: ValueId, method: &str) -> Option<&'static str> {
+        match (self.info(v).shape.as_deref(), method) {
+            (Some(Shape::Union(_)), _) => None,
+            (Some(Shape::Named { name, .. }), _) if name == "dict" => Some("dict"),
+            (Some(Shape::Named { name, .. }), _) if name == "set" => Some("set"),
+            (_, "add" | "discard" | "remove") => Some("set"),
+            (_, "setdefault" | "popitem" | "keys" | "values" | "items") => Some("dict"),
+            _ => None,
+        }
     }
 
     /// 足す要素が、宣言した要素の型に合うか（`mut cs: list[C<|3|>]` への `append`）。
     fn check_added(&mut self, st: &mut State, o: &Expr, kind: Kind, name: &str, args: &[Arg], at: Option<&Span>) {
         let Some(want) = self.container_shape(st, o).and_then(|s| s.elem().filter(|t| t.refined()).cloned()) else { return };
         let what = format!("an element of `{}`", text(o));
+        if let ("update", [a]) = (name, args) {
+            if self.adds_dict(a) {
+                let whole = self.container_of("dict", Some(want));
+                return self.check_fits(st, a.val, &whole, a.expr.anchor_span().or(at), &format!("the argument of `{}.update`", text(o)));
+            }
+        }
         // 足す要素を引数で 1 つ受けるもの・足さないもの。ほかは、まとめて足す（`update` …）
         let one = match (kind, name) {
             (Kind::List, "append") => 0,
