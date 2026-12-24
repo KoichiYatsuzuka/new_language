@@ -319,7 +319,7 @@ impl Parser {
                 // `static mut` の注釈は照合に使わないので、書いた長さが確かめられたように見えてしまう
                 if type_ann.is_some_and(|t| t.contains("<|")) {
                     self.pos = at;
-                    return Err(format!("the type of `static mut {name}` cannot have value arguments `<|..|>` (they are not checked)"));
+                    return Err(format!("the type of `static mut {name}` cannot have value templates `<|..|>` (they are not checked)"));
                 }
                 Ok(Stmt::Static(name, init, span))
             }

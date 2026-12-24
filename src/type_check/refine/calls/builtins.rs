@@ -359,7 +359,7 @@ impl<'a> Flow<'a> {
         };
         match args.get(one).filter(|a| !a.loose && a.name.is_none()) {
             Some(a) => self.check_fits(st, a.val, &want, a.expr.anchor_span().or(at), &what),
-            None => self.report(at, ProblemKind::Unproven { what: format!("{what} must have the declared value arguments and tags"), got: format!("`{name}` adds them all at once") }),
+            None => self.report(at, ProblemKind::Unproven { what: format!("{what} must have the declared value templates and tags"), got: format!("`{name}` adds them all at once") }),
         }
     }
 }

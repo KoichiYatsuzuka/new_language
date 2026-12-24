@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use super::linear::Cond;
-use super::terms::ValueId;
+use super::terms::{Terms, ValueId};
 use super::ty::Shape;
 use super::sigs::{FnInfo, Parts};
 use crate::type_check::types::InferredType;
@@ -59,6 +59,16 @@ pub(super) struct VarDecl {
     pub(super) loose: bool,
     /// 取り込んだモジュールの名前（値ではない）。
     pub(super) module: bool,
+}
+
+impl VarDecl {
+    /// この変数の値 `v` に、変数の名前を付ける。取り込んだモジュールの変数の名前は内部のものなので付けない（読んだ所の書き方
+    /// `m.x` が名前になる）。
+    pub(super) fn label(&self, terms: &mut Terms, v: ValueId) {
+        if self.via.is_none() {
+            terms.label(v, || self.name.to_string());
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

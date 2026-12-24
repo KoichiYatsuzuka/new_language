@@ -45,7 +45,7 @@ fn filled<|N: int|>(let v: float = 1.5) {N >= 0} -> list[float]<|N|>:
 fn negative() -> None:
     let n = len(numbers(2)) - 3
     filled_checked<|n|>()
-check_eq(filled_checked<|2|>(), [1.5, 1.5], "a value argument and a default")
+check_eq(filled_checked<|2|>(), [1.5, 1.5], "a value template and a default")
 check_eq(filled_checked<|1|>(v = 2.0), [2.0], "a keyword")
 check_eq(error_of(negative), "`filled` requires `N >= 0`", "negative")
 

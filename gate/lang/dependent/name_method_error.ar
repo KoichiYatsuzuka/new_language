@@ -1,5 +1,5 @@
 # name_method_error.ar — クラスとメソッドの値テンプレートに同じ名前は使えない
-class C<|N: int|>:                                # expect: parse - "a value parameter of a method"
+class C<|N: int|>:                                # expect: parse - "a value template of a method"
     let x: int
 
     fn f<|N: int|>(let self, let a: list[int]<|N|>) -> int:

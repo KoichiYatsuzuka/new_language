@@ -102,7 +102,7 @@ impl Flow<'_> {
             let given = dep.as_deref().and_then(|d| d.bases.get(i)).filter(|vs| !vs.is_empty());
             let want = self.tables.iface_in(&ci.module, base).map_or(0, |t| t.values.len());
             if given.is_none() && want > 0 {
-                let why = format!("it takes {want} value argument(s), got 0");
+                let why = format!("it takes {want} value template(s), got 0");
                 self.report(def.position(), ProblemKind::BadPlace { ty: base.clone(), why });
                 continue;
             }

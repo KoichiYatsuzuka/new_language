@@ -23,7 +23,7 @@ impl Lower<'_> {
         let defs = self.tables.definitions(f, &f.values, &at);
         let variadic = params.iter().any(|p| p.variadic);
         if !checks.all || variadic || *is_static || !template_params.is_empty() || defs.len() < f.values.len() {
-            let why = format!("'{}.{}' has value arguments, tags or a precondition that cannot be checked at run time; call it from Arrow code", c.name, f.name);
+            let why = format!("'{}.{}' has value templates, tags or a precondition that cannot be checked at run time; call it from Arrow code", c.name, f.name);
             *body = vec![at.raise("TypeError", why)];
             return entry;
         }
@@ -118,7 +118,7 @@ impl Lower<'_> {
             body.extend(checks.tags.iter().map(|(path, t)| self.require_tag(path, t, format!("`{}` must be `{}`", named(path), t.written), &at)));
             body.push(at.store(name, at.ident(value)));
         } else {
-            let why = format!("the value arguments and tags of the type of '{shown_field}' cannot be checked at run time; set it from Arrow code");
+            let why = format!("the value templates and tags of the type of '{shown_field}' cannot be checked at run time; set it from Arrow code");
             body.push(at.raise("TypeError", why));
         }
         let ann = self.tables.core_ann(&c.module, &field.ann).into_owned();
@@ -146,7 +146,7 @@ impl Lower<'_> {
         let tests = self.type_test(&written, expr, 0, &at).filter(|_| plain(expr));
         let Some((head, tests)) = tests else {
             let why = match plain(expr) {
-                true => "a type test can check only the value arguments of `list` and of a class, also inside `list`, `tuple` and the values of `dict`",
+                true => "a type test can check only the value templates of `list` and of a class, also inside `list`, `tuple` and the values of `dict`",
                 false => "the tested value is read more than once; put it in a variable first",
             };
             let ty = type_name.clone();

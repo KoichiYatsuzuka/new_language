@@ -37,8 +37,8 @@ check_eq(V([1, 2]).at(1), 2, "a decorated class")
 
 # `.type` は `list[int]`: 別の長さも渡せる
 length_of_first(^V)
-check_eq(V_length([1, 2, 3, 4]), 4, ".type has no value arguments")
+check_eq(V_length([1, 2, 3, 4]), 4, ".type has no value templates")
 
 zeros_named("seven", 7)
 let fixed: list[int]<|7|> = seven
-check_eq(len(fixed), 7, "a spliced value argument")
+check_eq(len(fixed), 7, "a spliced value template")

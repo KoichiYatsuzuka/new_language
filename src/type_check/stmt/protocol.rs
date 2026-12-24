@@ -295,7 +295,7 @@ impl TypeChecker {
         let checked = |n: &str| crate::dep_syntax::seen() && methods.contains_key(&format!("{}{n}", crate::dep_syntax::CHECKED_SET));
         for req in &proto.fields {
             if req.kind == crate::ast::FieldKind::Mut && checked(&req.name) {
-                misses.push(miss(format!("the value arguments in the type of field `{}` would not be checked through the protocol", req.name)));
+                misses.push(miss(format!("the value templates in the type of field `{}` would not be checked through the protocol", req.name)));
             }
         }
         for req in &proto.methods {

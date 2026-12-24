@@ -407,6 +407,13 @@ trait の値の条件は「絞り込んだ後のクラスが正しい」こと�
 - 型検査の時間は B/A = 0.997（揺らぎ 1.004）。
 - 乱数のプログラム 480 本（うち trait / protocol は 200 本）で「示せた」検査 22,339 個を実行時に確かめ、偽の証明 0 件。
 
+### 9-5 エラー文面（D-17）
+- `value argument` / `value parameter` を、1 か所ずつ文脈を見て `value template` にした（型検査・構文解析・実行時・`!checked` の文面、拡張の文法のコメントと
+  スコープ名 `punctuation.definition.value-template.ar`）。エラーの種類の名前（`MisplacedValueArgs` など）は変えていない。
+- 一緒に直したもの: 取り込んだモジュールの変数を文面に出すとき、内部の名前（`reach_mods.state.shared`）でなく、書いたとおり（`st.shared`）にした。
+- 確認（基準は `ce3f03ce` の exe）: `gates_every_time` OK（1315 件）・単体テスト 1749 件・`compare_wasm_frontend` 1593 件一致・`compare_tm_grammar` ずれ 0。
+  `compare_outputs` で違ったのは依存型の試験 34 件で、上の言い回しを揃えて比べると、残る違いは `reach_error` の変数の名前だけ。
+
 ## 計画の前に調べたこと（計画書の 3 節から移した）
 - 判定器は整数の一次式（Fourier-Motzkin と整数の丸め）。1 件はほとんどが 0.5 ms 以下。事実が絡むと式が 2 万に増えるので、数で打ち切り「不明」にする。
 - 例題の添字 289 件: 合う 59%・不明 38%・合わない 2%（全部わざと失敗させる見本）。

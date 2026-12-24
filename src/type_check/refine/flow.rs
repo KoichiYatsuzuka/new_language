@@ -248,7 +248,7 @@ impl<'a> Flow<'a> {
                     self.merge_values((x.val, y.val, alike), 2, &mut eq_a, &mut eq_b, &mut done)
                 }
             };
-            self.terms.label(val, || decl.name.to_string());
+            decl.label(&mut self.terms, val);
             slots.push(Slot { decl, val });
         }
         let mut out = State { slots, facts, dead: false };

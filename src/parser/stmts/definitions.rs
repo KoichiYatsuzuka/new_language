@@ -262,7 +262,7 @@ impl Parser {
         let original = self.parse_type_expr()?;
         if original.contains("<|") {
             self.pos = at;
-            return Err(format!("the value arguments `<|..|>` of `{original}` cannot be written in `new_type` (making a `{name}` would not check them)"));
+            return Err(format!("the value templates `<|..|>` of `{original}` cannot be written in `new_type` (making a `{name}` would not check them)"));
         }
         self.note_type_ann(decl_h, Some(&original));
         self.note_signature(decl_h, &name);

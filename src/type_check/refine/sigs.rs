@@ -500,7 +500,7 @@ impl Tables {
             return Err(format!("`{by}` must take one `let` parameter and return `bool`"));
         }
         if f.generic || f.refined() {
-            return Err(format!("`{by}` must be a plain function (no type parameters, value parameters, precondition or tags)"));
+            return Err(format!("`{by}` must be a plain function (no type parameters, value templates, precondition or tags)"));
         }
         // 確認用の入口（`super::lower`）は、タグのモジュールの中で同じ型を書く
         let of = f.params[0].ann.as_deref().unwrap_or_default();

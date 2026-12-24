@@ -23,10 +23,10 @@ impl Parser {
             let span = self.current_span();
             let name = self.expect_ident()?;
             if out.iter().any(|p| p.name == name) {
-                return Err(format!("the value parameter `{name}` is declared twice"));
+                return Err(format!("the value template `{name}` is declared twice"));
             }
             if *self.current() != Token::Colon {
-                return Err(format!("the value parameter `{name}` needs a type: write `<|{name}: int|>`"));
+                return Err(format!("the value template `{name}` needs a type: write `<|{name}: int|>`"));
             }
             self.advance();
             let ty = self.parse_type_expr()?;
@@ -38,7 +38,7 @@ impl Parser {
         }
         self.eat(&Token::ValueClose)?;
         if out.is_empty() {
-            return Err("`<||>` declares no value parameter".to_string());
+            return Err("`<||>` declares no value template".to_string());
         }
         Ok(out)
     }
@@ -79,7 +79,7 @@ impl Parser {
             if let Some(v) = values.iter().find(|v| v.name == name) {
                 let declared = |t: &crate::token::Spanned| (t.span.line, t.span.col) == (v.span.line, v.span.col);
                 self.pos = self.tokens[..self.pos].iter().rposition(declared).unwrap_or(self.pos);
-                return Err(format!("the value parameter `{name}` has the same name as {what}"));
+                return Err(format!("the value template `{name}` has the same name as {what}"));
             }
         }
         Ok(())
@@ -88,7 +88,7 @@ impl Parser {
     /// `gen` は値テンプレートも前提条件も取れない（呼び出しの時点では本体が走らず、本体が前提にできることが決まっていない）。
     pub(super) fn reject_dep_sig(&self, what: &str) -> Result<(), String> {
         match self.current() {
-            Token::ValueOpen => Err(format!("{what} cannot take value parameters `<|..|>`")),
+            Token::ValueOpen => Err(format!("{what} cannot take value templates `<|..|>`")),
             Token::LBrace => Err(format!("{what} cannot have a precondition `{{..}}`")),
             _ => Ok(()),
         }
@@ -108,7 +108,7 @@ impl Parser {
         }
         self.eat(&Token::ValueClose)?;
         if out.is_empty() {
-            return Err("`<||>` has no value argument".to_string());
+            return Err("`<||>` has no value template".to_string());
         }
         Ok(out)
     }
@@ -120,7 +120,7 @@ impl Parser {
         }
         let head = ty.split('[').next().unwrap_or_default();
         if matches!(head, "Union" | "Option" | "Intersection" | "function" | "None" | "Any" | "type") {
-            return Err(format!("`{ty}` cannot take value arguments `<|..|>` (only a list type or a class can)"));
+            return Err(format!("`{ty}` cannot take value templates `<|..|>` (only a list type or a class can)"));
         }
         let (_, text) = self.parse_named_values()?;
         Ok(format!("{ty}<|{text}|>"))
@@ -130,7 +130,7 @@ impl Parser {
     fn parse_named_values(&mut self) -> Result<(Vec<Expr>, String), String> {
         let values = self.parse_value_args()?;
         let text = dep_syntax::values_text(&values, false)
-            .ok_or("this expression cannot be written as a value argument; bind it with `let` first and write the name")?;
+            .ok_or("this expression cannot be written as a value template; bind it with `let` first and write the name")?;
         Ok((values, text))
     }
 
@@ -146,7 +146,7 @@ impl Parser {
     pub(super) fn parse_value_args_suffix(&mut self, base: Expr) -> Result<Expr, String> {
         let values = self.parse_value_args()?;
         if *self.current() != Token::LParen {
-            return Err("value arguments `<|..|>` on an expression must be followed by a call `(..)`".to_string());
+            return Err("value templates `<|..|>` on an expression must be followed by a call `(..)`".to_string());
         }
         Ok(Expr::Dep(Box::new(DepExpr::ValueArgs { base, values })))
     }
@@ -194,7 +194,7 @@ pub(crate) fn member_names(s: &Stmt) -> Vec<(&'static str, &str)> {
         Stmt::Field { name, .. } => vec![("a field", name.as_str())],
         Stmt::FnDef { name, params, dep, .. } => {
             let mut out = vec![("a method", name.as_str())];
-            out.extend(dep.iter().flat_map(|d| &d.values).map(|v| ("a value parameter of a method", v.name.as_str())));
+            out.extend(dep.iter().flat_map(|d| &d.values).map(|v| ("a value template of a method", v.name.as_str())));
             out.extend(params.iter().map(|p| ("a parameter of a method", p.name.as_str())));
             out
         }

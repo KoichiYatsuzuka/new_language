@@ -72,15 +72,15 @@ impl DependentError {
                 format!("cannot prove the condition: {what}, and {got}")
             }
             Self::ValueArgUndetermined { value, func, hint } => {
-                format!("cannot determine the value argument {} of {} from the arguments; {hint}", hl_q(value), hl_q(func))
+                format!("cannot determine the value template {} of {} from the arguments; {hint}", hl_q(value), hl_q(func))
             }
             Self::UnsupportedCondition { what, why } => {
-                format!("{} cannot be used in a precondition or a value argument: {why}", hl_q(what))
+                format!("{} cannot be used in a precondition or a value template: {why}", hl_q(what))
             }
-            Self::MisplacedValueArgs { ty, why } => format!("value arguments `<|..|>` cannot be written on {}: {why}", hl_q(ty)),
+            Self::MisplacedValueArgs { ty, why } => format!("value templates `<|..|>` cannot be written on {}: {why}", hl_q(ty)),
             Self::MisplacedTag { tag, why } => format!("the tag {} cannot be used here: {why}", hl_q(tag)),
             Self::ConditionLost { func, why } => {
-                format!("{} has value arguments, tags or a precondition, so it {why}", hl_q(func))
+                format!("{} has value templates, tags or a precondition, so it {why}", hl_q(func))
             }
             Self::SizedListResize { place, op } => {
                 format!("{op} may change the length of {}, whose length is fixed by `<|..|>`", hl_q(place))

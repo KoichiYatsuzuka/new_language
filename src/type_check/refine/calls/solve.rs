@@ -42,7 +42,7 @@ impl<'a> Flow<'a> {
             if let Some(have) = self.misfit(Some(st), v, &want) {
                 let p = self.code_of(v);
                 let got = format!("here it is {} (`{have}`)", self.terms.show(&p));
-                let what = format!("the value parameter `{n}` of `{}` must be `{want}`", w.func);
+                let what = format!("the value template `{n}` of `{}` must be `{want}`", w.func);
                 // `Union` の値は、合う型かもしれない
                 let maybe = matches!(self.type_of_value(v).as_deref(), Some(InferredType::Union(_)));
                 self.report(at, if maybe { ProblemKind::Unproven { what, got } } else { ProblemKind::Fails { what, got } });
@@ -51,7 +51,7 @@ impl<'a> Flow<'a> {
             // 値テンプレートの型に書いた `<| |>` とタグ
             if t.ty.refined() {
                 let shape = self.shape_of(&t.ty, env);
-                self.check_fits(st, v, &shape, at, &format!("the value parameter `{n}` of `{}`", w.func));
+                self.check_fits(st, v, &shape, at, &format!("the value template `{n}` of `{}`", w.func));
             }
         }
         true

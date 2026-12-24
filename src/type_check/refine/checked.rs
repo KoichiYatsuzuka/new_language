@@ -114,7 +114,7 @@ impl Reader {
         let (f, at) = (&self.f, &self.at);
         let checks = self.tables.runtime_checks(f, at);
         if !checks.all {
-            return Err(format!("the parameters of `{}` have value arguments or tags that cannot be checked at run time", f.shown));
+            return Err(format!("the parameters of `{}` have value templates or tags that cannot be checked at run time", f.shown));
         }
         let requires = |code: Expr, text: String| Condition { code, message: format!("`{}` requires `{text}`", f.shown), text };
         let mut out = Vec::new();

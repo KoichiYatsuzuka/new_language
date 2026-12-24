@@ -251,7 +251,7 @@ struct ComputedSlot {
 fn eval_calc(calc: &InitCalc, inst: &InstanceData) -> Result<i64, String> {
     use crate::interpreter::ops::int_overflow;
     let read = |idx: usize, pick: fn(&Value) -> Option<i64>| {
-        inst.with_field(idx, pick).flatten().ok_or_else(|| "InternalError: a value argument reads a field of another type".to_string())
+        inst.with_field(idx, pick).flatten().ok_or_else(|| "InternalError: a value template reads a field of another type".to_string())
     };
     match calc {
         InitCalc::Int(n) => Ok(*n),

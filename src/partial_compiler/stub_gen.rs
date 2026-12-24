@@ -115,7 +115,7 @@ fn top_level_stub(stmt: &Stmt) -> Option<String> {
             body,
             dep,
             ..
-        } => Some(class_stub(name, template_params, dep.as_deref(), &bases_text(bases, base_args, dep.as_deref()), body)),
+        } => Some(type_stub("class", name, template_params, dep.as_deref(), &bases_text(bases, base_args, dep.as_deref()), body)),
 
         Stmt::TagDef { name, by, span: _ } => Some(format!("tag {name} by {by}\n")),
 
@@ -124,7 +124,7 @@ fn top_level_stub(stmt: &Stmt) -> Option<String> {
             template_params,
             body,
             dep,
-        } => Some(trait_stub(name, template_params, dep.as_deref(), body)),
+        } => Some(type_stub("trait", name, template_params, dep.as_deref(), "", body)),
 
         Stmt::NewTypeDef { name, original } => Some(format!("new_type {name}: {original}\n")),
 
@@ -188,8 +188,9 @@ fn bases_text(bases: &[String], base_args: &[Vec<String>], dep: Option<&DepSig>)
     format!("({})", bases.iter().enumerate().map(one).collect::<Vec<_>>().join(", "))
 }
 
-/// クラス定義のスタブ文字列を生成する。`->Name` コンストラクタ戻り値アノテーション付き。
-fn class_stub(
+/// クラス（`keyword` が `class`）か trait の定義のスタブ文字列を生成する。
+fn type_stub(
+    keyword: &str,
     name: &str,
     template_params: &[TemplateParam],
     dep: Option<&DepSig>,
@@ -203,24 +204,7 @@ fn class_stub(
     //    で読むので、この形だと "expected :, got ->" で構文エラーになり、
     //    **生成した `.ars` を読み返せない**（`import[js-proc]` の `.ars` 経路も同じ罠）。
     //    現行拡張にこのフラグを見る箇所は 1 つも無いので落とした。
-    let mut out = format!("class {name}{tparams}{bases_str}:\n");
-
-    let body_text = class_or_trait_body_stubs(body, 1);
-    if body_text.is_empty() {
-        out.push_str("    ...\n");
-    } else {
-        out.push_str(&body_text);
-    }
-    out.push('\n');
-    out
-}
-
-// ── trait stub ────────────────────────────────────────────────────────────────
-
-/// trait 定義のスタブ文字列を生成する。
-fn trait_stub(name: &str, template_params: &[TemplateParam], dep: Option<&DepSig>, body: &[Stmt]) -> String {
-    let tparams = template_params_str(template_params) + &dep.map(dep_syntax::params_text).unwrap_or_default();
-    let mut out = format!("trait {name}{tparams}:\n");
+    let mut out = format!("{keyword} {name}{tparams}{bases_str}:\n");
 
     let body_text = class_or_trait_body_stubs(body, 1);
     if body_text.is_empty() {

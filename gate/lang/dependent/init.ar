@@ -17,7 +17,7 @@ class Mat<|R: int, C: int|>:
 let m = Mat(2, 3)
 check_eq((m.R, m.C, len(m.data), m.at(1, 2)), (2, 3, 6, 0.0), "written __init__")
 let same: Mat<|2, 3|> = m
-check_eq(Mat<|2, 3|>(2, 3).R, 2, "explicit value arguments")
+check_eq(Mat<|2, 3|>(2, 3).R, 2, "explicit value templates")
 
 # ── オーバーロードした `__init__` と、長さから決まる自動の `__init__`
 class Vec<|N: int|>:

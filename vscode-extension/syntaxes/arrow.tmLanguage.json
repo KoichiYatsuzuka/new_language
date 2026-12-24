@@ -617,9 +617,9 @@
           "name": "keyword.operator.splice.ar"
         },
         {
-          "comment": "value arguments `list[int]<|N|>` — must precede the comparison and `|` rules (the lexer reads `<|` / `|>` as one token)",
+          "comment": "value templates `list[int]<|N|>` — must precede the comparison and `|` rules (the lexer reads `<|` / `|>` as one token)",
           "match": "<\\||\\|>",
-          "name": "punctuation.definition.value-arguments.ar"
+          "name": "punctuation.definition.value-template.ar"
         },
         {
           "match": "->",

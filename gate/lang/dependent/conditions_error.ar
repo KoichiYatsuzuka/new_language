@@ -1,7 +1,7 @@
 # conditions_error.ar — 実行時に確かめられない条件は、`.conditions` でも読めない（正常系は conditions.ar）
 #
 # `Option` の中の長さは、型を絞り込まないと読めないので、式にならない。黙って除かずエラーにする。
-# expect-file: expand MetaError "the parameters of `rows` have value arguments or tags that cannot be checked at run time"
+# expect-file: expand MetaError "the parameters of `rows` have value templates or tags that cannot be checked at run time"
 
 exprconst !fn count_conditions(m) -> None:
     quote code:

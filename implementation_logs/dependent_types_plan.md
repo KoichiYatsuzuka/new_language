@@ -58,7 +58,7 @@
 | 9-2 | ✅ 入れ子の長さ `list[list[float]<\|M\|>]<\|N\|>`・`dict[str, list[int]<\|N\|>]`（`mut` の書き換え・ループ・実行時の確かめを含む） | 9-1 |
 | 9-3 | ✅ 前提条件の中の関数の呼び出し・`in`・`is`（クラスの演算子・変わる添字も） | 9-2 |
 | 9-4 | ✅ trait と protocol のメソッドの条件・値テンプレートと、trait の `<\|N\|>` | 9-3 |
-| 9-5 | エラー文面の `value argument` / `value parameter` を `value template` にする | 9-4 |
+| 9-5 | ✅ エラー文面の `value argument` / `value parameter` を `value template` にする | 9-4 |
 | 9-6 | 文書・例題・スキル・VSIX・乱数試験・速度の測定 | 9-5 |
 
 ### 未起票（後の段階）

@@ -42,7 +42,7 @@ pub(crate) fn render_cs_ars_text(pa: &ParsedAssembly, docs: &HashMap<String, Str
             let n = &c.name;
             // ⚠ `->{n}` は付けない。旧・正規表現版拡張向けのフラグで Arrow の構文では
             //   なく、生成した `.ars` が読み返せなくなる
-            //   （`partial_compiler::stub_gen::class_stub` の注記と同じ理由）。
+            //   （`partial_compiler::stub_gen::type_stub` の注記と同じ理由）。
             out.push_str(&format!("class {n}{tparams}{bases_str}:\n"));
         }
 

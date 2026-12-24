@@ -161,8 +161,8 @@ impl<'a> Flow<'a> {
         };
         if want != given.len() {
             let why = match want {
-                0 => "it declares no value parameter".to_string(),
-                n => format!("it takes {n} value argument(s), got {}", given.len()),
+                0 => "it declares no value template".to_string(),
+                n => format!("it takes {n} value template(s), got {}", given.len()),
             };
             self.report(at, ProblemKind::BadPlace { ty: name, why });
         }
@@ -181,7 +181,7 @@ impl<'a> Flow<'a> {
             _ => None,
         };
         if let Some(c) = class {
-            let what = format!("a call to a class value, which may be `{c}` (it has value arguments or a precondition)");
+            let what = format!("a call to a class value, which may be `{c}` (it has value templates or a precondition)");
             self.report(at, ProblemKind::Unproven { what, got: "the class is only known at run time".to_string() });
         }
     }
@@ -369,7 +369,7 @@ impl<'a> Flow<'a> {
         let mut hits: Vec<&str> = self.tables.classes.values().filter(|c| demands(c)).map(|c| &*c.name).collect();
         hits.sort_unstable();
         if let Some(c) = hits.first() {
-            let what = format!("the use of `{name}`, which may be `{c}.{name}` (it has value arguments or a precondition)");
+            let what = format!("the use of `{name}`, which may be `{c}.{name}` (it has value templates or a precondition)");
             let got = "the type of the value is not known; annotate it".to_string();
             self.report(at, ProblemKind::Unproven { what, got });
         }
@@ -448,7 +448,7 @@ impl<'a> Flow<'a> {
         // オーバーロードのどれが呼ばれるか決まらない
         self.undecided(|| format!("several overloads of `{}` take this number of arguments", fit[0].shown));
         if let Some(f) = fit.iter().find(|f| f.pinned()) {
-            let what = format!("a call to `{}`, which has value arguments or a precondition", f.shown);
+            let what = format!("a call to `{}`, which has value templates or a precondition", f.shown);
             self.report(at, ProblemKind::Unproven { what, got: "several overloads take this number of arguments".to_string() });
         }
         for (i, a) in args.iter().enumerate() {
@@ -528,7 +528,7 @@ impl<'a> Flow<'a> {
             let open = |i: usize| i >= skip && to[i].is_none();
             let refined = |i: usize| f.params[i].ty.as_deref().is_some_and(Ty::refined);
             if args.iter().any(|a| a.loose) && (0..f.params.len()).any(|i| open(i) && (refined(i) || !f.conds.is_empty())) {
-                let what = format!("a call to `{}`, which has value arguments, tags or a precondition", f.shown);
+                let what = format!("a call to `{}`, which has value templates, tags or a precondition", f.shown);
                 self.report(at, ProblemKind::Unproven { what, got: "the arguments are spread with `*` / `**`".to_string() });
             }
             for c in &f.conds {

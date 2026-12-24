@@ -43,7 +43,7 @@ pub(super) struct Place<'x> {
     pub(super) st: Option<&'x State>,
 }
 
-const NOT_FIXED: &str = "its value is not known here (use a parameter, a value parameter, a `let` / `const` variable or an enum member)";
+const NOT_FIXED: &str = "its value is not known here (use a parameter, a value template, a `let` / `const` variable or an enum member)";
 
 /// 値テンプレート・前提条件を持てる特殊メソッド。ほかの特殊メソッドは、書いた呼び出しが無い所（`sorted` の中の `__lt__` …）から呼ばれる。
 const REFINABLE_DUNDERS: &[&str] = &[
@@ -145,10 +145,10 @@ impl Flow<'_> {
         if self.quiet > 0 || t.generic {
             return;
         }
-        let (what, ann) = (format!("value parameter `{name}`"), t.core.clone());
+        let (what, ann) = (format!("value template `{name}`"), t.core.clone());
         let Some(ty) = self.type_in(&t.core, module) else { return };
         if self.tc.holds_cpython_object(&ty) {
-            let kind = MutabilityError::ImmutablePythonObject { name: name.to_string(), binding: super::VALUE_PARAMETER };
+            let kind = MutabilityError::ImmutablePythonObject { name: name.to_string(), binding: super::VALUE_TEMPLATE };
             return self.report(Some(&t.span), ProblemKind::Core(Box::new(TypeErrorKind::Mutability(kind))));
         }
         let mut names = Vec::new();
@@ -350,7 +350,7 @@ impl Flow<'_> {
     fn ann_place(&self, t: &Ty, module: &str) -> Result<(), (String, String)> {
         let no = |ty: &str, why: String| Err((ty.to_string(), why));
         match t {
-            Ty::Plain(s) if s.contains("<|") => no(s, "a function type cannot carry value arguments".to_string()),
+            Ty::Plain(s) if s.contains("<|") => no(s, "a function type cannot carry value templates".to_string()),
             Ty::Plain(_) => Ok(()),
             Ty::Tagged(t, _) => self.ann_place(t, module),
             Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().try_for_each(|t| self.ann_place(t, module)),
@@ -363,10 +363,10 @@ impl Flow<'_> {
                         None => 0,
                     };
                     if want == 0 {
-                        return no(name, "it takes no value arguments (only `list` and a class declared with `<|..|>` do)".to_string());
+                        return no(name, "it takes no value templates (only `list` and a class declared with `<|..|>` do)".to_string());
                     }
                     if vs.len() != want {
-                        return no(name, format!("it takes {want} value argument(s), got {}", vs.len()));
+                        return no(name, format!("it takes {want} value template(s), got {}", vs.len()));
                     }
                 }
                 if !args.iter().any(Ty::refined) {
@@ -375,7 +375,7 @@ impl Flow<'_> {
                 match name.as_str() {
                     "tuple" | "list" => args.iter().try_for_each(|t| self.ann_place(t, module)),
                     "dict" if !args[0].refined() => args.iter().try_for_each(|t| self.ann_place(t, module)),
-                    _ => no(name, "value arguments and tags cannot be written inside its type arguments (only inside `list`, `tuple` and the values of `dict`)".to_string()),
+                    _ => no(name, "value templates and tags cannot be written inside its type arguments (only inside `list`, `tuple` and the values of `dict`)".to_string()),
                 }
             }
         }
@@ -392,7 +392,7 @@ impl Flow<'_> {
         }
         for p in info.params.iter().filter(|p| p.variadic && p.ty.as_deref().is_some_and(Ty::refined)) {
             let ty = p.ann.clone().unwrap_or_default();
-            self.report(at, ProblemKind::BadPlace { ty, why: "a variadic parameter cannot have value arguments or tags in its type".to_string() });
+            self.report(at, ProblemKind::BadPlace { ty, why: "a variadic parameter cannot have value templates or tags in its type".to_string() });
         }
         let before = self.problems.len();
         for c in &info.conds {

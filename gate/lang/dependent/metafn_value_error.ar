@@ -1,4 +1,4 @@
 # metafn_value_error.ar — メタ関数に値テンプレートは宣言できない（値は普通の引数で渡す）
-exprconst fn three<|N: int|>() -> Code:           # expect: parse - "cannot take value parameters"
+exprconst fn three<|N: int|>() -> Code:           # expect: parse - "cannot take value templates"
     return code:
         3

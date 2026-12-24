@@ -84,7 +84,7 @@ fn kind_of(k: flow::ProblemKind) -> TypeErrorKind {
 }
 
 /// 値テンプレートの宣言（`ImmutablePythonObject` の `binding`）。
-const VALUE_PARAMETER: &str = "value parameter";
+const VALUE_TEMPLATE: &str = "value template";
 
 /// 依存型のエラーを型検査のエラーに足す。型検査がもうエラーを出した行と、テンプレートの具体化ごとに同じものは除く
 /// （引数の数が違う呼び出しなどは、条件を照らしても的外れになる）。
@@ -95,7 +95,7 @@ pub(crate) fn add_problems(errors: &mut Vec<StaticTypeError>, problems: Vec<Stat
         TypeErrorKind::Mutability(MutabilityError::ImmutablePythonObject { name, binding }) => Some((name.clone(), *binding)),
         _ => None,
     };
-    let (templates, problems): (Vec<_>, Vec<_>) = problems.into_iter().partition(|p| python(p).is_some_and(|(_, b)| b == VALUE_PARAMETER));
+    let (templates, problems): (Vec<_>, Vec<_>) = problems.into_iter().partition(|p| python(p).is_some_and(|(_, b)| b == VALUE_TEMPLATE));
     for t in templates {
         let name = |e: &StaticTypeError| python(e).map(|(n, _)| n);
         match errors.iter_mut().find(|e| line(e) == line(&t) && name(e) == name(&t)) {

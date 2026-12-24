@@ -130,7 +130,7 @@ impl Flow<'_> {
         if let (Some(t), false) = (&st.slots[slot].decl.ty, self.info(v).typed()) {
             self.info_mut(v).ty = Some(Rc::clone(t));
         }
-        self.terms.label(v, || st.slots[slot].decl.name.to_string());
+        st.slots[slot].decl.label(&mut self.terms, v);
     }
 
     /// 値 `v` が、宣言した形 `declared` のものだと分かった。

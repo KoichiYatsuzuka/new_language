@@ -66,7 +66,7 @@ impl Broken {
         match self.breaks {
             Breaks::Length => P::Resize { place: self.place, op },
             Breaks::Elements | Breaks::Both => {
-                let what = format!("`{}` must keep the declared value arguments and tags of its elements", self.place);
+                let what = format!("`{}` must keep the declared value templates and tags of its elements", self.place);
                 P::Unproven { what, got: format!("{op} may put other elements in it") }
             }
         }

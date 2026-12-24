@@ -582,7 +582,7 @@ impl<'a> TyParser<'a> {
         self.pos += end + 2;
         // 括弧の中のカンマ（`min(a, b)`）は引数の区切り。タプルとして読めば、式の構文はパーサに任せられる。
         let text = format!("({},)", &rest[..end]);
-        let tokens = crate::lexer::Lexer::new(&text, "<value arguments>").tokenize();
+        let tokens = crate::lexer::Lexer::new(&text, "<value templates>").tokenize();
         let e = crate::parser::Parser::new(tokens, None).parse_expr().ok()?;
         match e {
             Expr::Tuple(items) => Some(items.into_iter().map(|i| i.expr().clone()).collect()),

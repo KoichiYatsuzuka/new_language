@@ -121,7 +121,7 @@ impl<'a> Flow<'a> {
                 }
             }
             if let Some(got) = got {
-                let keep = if is_sized_list(&needs) { "its length" } else { "the value arguments and tags of its elements" };
+                let keep = if is_sized_list(&needs) { "its length" } else { "the value templates and tags of its elements" };
                 let what = format!("argument `{}` of `{}` must keep {keep} during the call", p.name, f.shown);
                 self.report(a.expr.anchor_span(), ProblemKind::Unproven { what, got });
                 return;
