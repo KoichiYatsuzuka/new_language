@@ -253,8 +253,10 @@ trait Named:
 
 - 本体が `...` のメソッドは、実装するクラスが必ず定義します（無ければ `ParseError: class .. must override virtual method ..`）。
   シグネチャが合わなければ `TraitConformanceFailed` です。
-- 既定の実装を持つメソッドは、クラスがそのまま受け継ぎます（上書きもできます）。2 つの trait が同じ名前の既定の実装を持つときは、
+- 既定の実装を持つメソッド（`gen` も）は、クラスがそのまま受け継ぎます（上書きもできます。`examples/classes/trait_gen_default.ar`）。2 つの trait が同じ名前の既定の実装を持つときは、
   クラスで上書きしなければなりません（`ParseError`）。
+- trait の型の値（`let s: Shape`）から使えるのは、trait が宣言したメンバーだけです。ほかの名前の読み書き・呼び出しは静的なエラー
+  `NoSuchMember` です（`examples/classes/trait_protocol_members.ar`・`_error`）。実装するクラスのメンバーは `if s is Square:` で絞り込んで使います。
 - 既定の実装の本体は、実装するクラスが無くても検査します（`self` は trait の型）。trait が宣言していないメンバーを使う本体は、
   実装するクラスごとに検査し、メンバーを持たないクラスでエラーになります。
 - 型引数を持つ trait（`trait Holder[T]:`）は `class IntBox(Holder[int]):` のように型引数を書いて継ぎます。フィールドも既定の実装も
@@ -431,6 +433,7 @@ make_bigger(c)   # OK: Circle は Resizable に適合
 
 **注意**: 呼び出し先でインスタンスを変更したい場合は `mut shape: ProtocolName` と宣言します。
 
+protocol の型の値（仮引数・変数・コンテナの要素）から使えるのは、要求に書いたメンバーだけです。ほかの名前は静的なエラー `NoSuchMember` です。
 protocol の型の値のメソッドを呼ぶと、要求のシグネチャで引数と戻り値の型を検査する（`shape.area()` は `float`）。
 ⚠ 以前は戻り値の型が付かず（`Unresolved`）、`fn f(s: Drawable) -> str: return s.area()` が通っていた（6-5 で直した）。
 

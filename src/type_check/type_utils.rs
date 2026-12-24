@@ -120,9 +120,12 @@ impl TypeChecker {
                     .unwrap_or_default();
                 Some((c.clone(), map))
             }
+            // protocol の型の値（`let z: P = p`）はクラスではない。protocol の名前と型引数の表を返す（メンバーの有無は
+            // `member_exists` が protocol の表で見る）。⚠ 以前は `None` で、宣言した変数から protocol に無い属性を読み書きできた
+            // （仮引数は `NamedInstance("P")` のままなので止まっていた・open_bugs.md の #52）。
+            InferredType::Protocol(name, args) => Some((name.clone(), self.protocol_subst(name, args).unwrap_or_default())),
             InferredType::GenericInstance { name, args } => {
-                // 総称の protocol（`Holder[int]`・6-5）はクラスではない。protocol の名前と型引数の表を返す（メンバーの有無は
-                // `member_exists` が protocol の表で見る）。
+                // 総称の protocol（`Holder[int]`・6-5）も同じ
                 if self.registry.is_protocol(name) {
                     return Some((name.clone(), self.protocol_subst(name, args).unwrap_or_default()));
                 }

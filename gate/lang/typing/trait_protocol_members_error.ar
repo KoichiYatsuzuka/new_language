@@ -1,0 +1,51 @@
+# trait_protocol_members_error.ar — trait・protocol の型の値から、宣言に無いメンバーは使えない（open_bugs.md の #39 / #52）
+#
+# ⚠ 以前は、trait の値はどの名前も、protocol の型で宣言した変数は属性の読み書きが型検査を通り、実行時の `AttributeError` になっていた。
+trait Shape:
+    const SIDES: int = 0
+    mut size: int
+    fn area(let self) -> int:
+        return self.size
+
+class Square(Shape):
+    mut extra: int
+
+protocol Sized2:
+    mut n: int
+    fn total(let self) -> int:
+        ...
+
+class Bag:
+    mut n: int
+    mut hidden: int
+    fn total(let self) -> int:
+        return self.n
+
+# ── trait の値 ──
+fn read(let t: Shape) -> int:
+    print(t.size, t.area(), t.SIDES)
+    print(t.extra)              # expect: static NoSuchMember
+    return t.perimeter()        # expect: static NoSuchMember
+
+fn write(mut t: Shape) -> None:
+    t.size = 2
+    t.extra = 1                 # expect: static NoSuchMember
+    t.extra += 1                # expect: static NoSuchMember
+
+print(Shape.SIDES)
+print(Shape.CORNERS)            # expect: static NoSuchMember
+
+# ── protocol の型で宣言した変数 ──
+fn use(mut p: Sized2) -> None:
+    mut z: Sized2 = p
+    print(z.n, z.total())
+    z.n = 1
+    print(z.hidden)             # expect: static NoSuchMember
+    z.hidden = 1                # expect: static NoSuchMember
+    z.hidden -= 1               # expect: static NoSuchMember
+    z.clear()                   # expect: static NoSuchMember
+    let many: list[Sized2] = [p]
+    print(many[0].hidden)       # expect: static NoSuchMember
+
+let it: Iterable[int] = [1]
+print(it.append)                # expect: static NoSuchMember

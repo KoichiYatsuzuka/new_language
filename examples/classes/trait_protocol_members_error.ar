@@ -1,0 +1,21 @@
+# trait・protocol の型の値から、宣言に無いメンバーを使うのは静的なエラー（NoSuchMember）
+trait Shape:
+    mut size: int
+
+class Square(Shape):
+    mut color: str
+
+protocol HasSize:
+    mut size: int
+
+fn paint(mut s: Shape) -> None:
+    print(s.color)          # NoSuchMember
+    s.color = "red"         # NoSuchMember
+
+fn grow(mut h: HasSize) -> None:
+    mut same: HasSize = h
+    same.color = "red"      # NoSuchMember
+
+mut sq = Square(3, "blue")
+paint(sq)
+grow(sq)

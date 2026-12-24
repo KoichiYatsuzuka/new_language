@@ -411,6 +411,13 @@ impl TypeChecker {
             return p.fields.iter().any(|f| f.name == member)
                 || p.methods.iter().any(|m| m.name == member);
         }
+        // trait の値（`t: T`）・trait（`T.K`）から使えるのは、trait が宣言したものだけ（open_bugs.md の #39）。trait の本体の `self` は
+        // 実装するクラスのメンバーも使えるので、呼ぶ側が外す（`is_trait_self`）。
+        // ⚠ 以前は「メンバーを知らない型」として通し、実行時の `AttributeError` になっていた。
+        if self.registry.is_known_trait(class_name) {
+            return self.registry.trait_field_details(class_name).is_some_and(|m| m.contains_key(member))
+                || self.registry.trait_methods(class_name).is_some_and(|m| m.contains_key(member));
+        }
         // 2/3. フィールドとメソッド。
         if self.declared_field_type_pub(class_name, member).is_some() {
             return true;

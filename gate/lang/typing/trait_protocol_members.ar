@@ -1,0 +1,45 @@
+# trait_protocol_members.ar — trait・protocol の型の値から、宣言したメンバーを使う（open_bugs.md の #39 / #52）
+#
+# 対になるエラーの例: trait_protocol_members_error.ar。trait の本体の `self` は、実装するクラスのメンバーも使える。
+from ...lib.check import check_eq
+
+trait Shape:
+    const SIDES: int = 4
+    static mut made: int = 0
+    mut size: int
+    fn area(let self) -> int:
+        return self.size * self.factor()
+
+class Square(Shape):
+    mut name: str
+    fn factor(let self) -> int:
+        return 2
+
+protocol Holder[T]:
+    mut item: T
+    fn total(let self) -> int:
+        ...
+
+class Bag:
+    mut item: str
+    fn total(let self) -> int:
+        return len(self.item)
+
+fn read(let t: Shape) -> list[int]:
+    return [t.size, t.area(), t.SIDES, t.made]
+
+mut s = Square(3, "s")
+check_eq(read(s), [3, 6, 4, 0], "trait members")
+mut t: Shape = s.copy()
+t.size += 1
+t.made = 5
+check_eq([t.size, Shape.made, Square.made], [4, 5, 5], "writes through the trait")
+
+mut h: Holder[str] = Bag("abc")
+h.item += "d"
+let word: str = h.item
+check_eq([word, h.total()], ["abcd", 4], "protocol members")
+let bound = h.total
+check_eq(bound(), 4, "a bound method")
+let hs: list[Holder[str]] = [h]
+check_eq(hs[0].item, "abcd", "an element of a list")
