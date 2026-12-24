@@ -1,0 +1,29 @@
+# condition_is_error.ar — `is` の条件で、示せないこと（dependent_types_plan.md の 9-3）
+fn value_of(let x: Option[int]) {x is not None} -> int:
+    return x + 1
+
+let a = value_of(None)                              # expect: static ConditionFalse
+
+fn unknown(let x: Option[int]) -> int:
+    return value_of(x)                              # expect: static ConditionUnproven
+
+fn wrong_side(let x: Option[int]) -> int:
+    if x is None:
+        return value_of(x)                          # expect: static ConditionFalse
+    return value_of(x)                              # OK
+
+fn text(let v: Union[int, str]) {v is str} -> int:
+    return len(v)
+
+let b = text(3)                                     # expect: static ConditionFalse
+
+fn other(let v: Union[int, str], let w: Union[int, str]) -> int:
+    if w is str:
+        return text(v)                              # expect: static ConditionUnproven
+    return 0
+
+fn no_type(let v: Union[int, str]) {v is Strr} -> int:              # expect: static UnknownGuardType
+    return 0
+
+fn elements(let v: Union[int, list[int]]) {v is list[int]} -> int:  # expect: static GuardTypeNotTestable
+    return 0

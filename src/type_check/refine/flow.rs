@@ -119,7 +119,7 @@ pub(super) struct Flow<'a> {
     /// 歩いている関数ごとの、見えない所で書き換わりうる名前（[`Reach::unsettled`]）
     unsettled: Vec<Unsettled>,
     /// 今のモジュールの最上位で宣言する名前と、その型（書いた注釈・初期値の型）
-    toplevel: Rc<HashMap<String, (DeclOrigin, Option<String>, Option<InferredType>)>>,
+    pub(super) toplevel: Rc<HashMap<String, (DeclOrigin, Option<String>, Option<InferredType>)>>,
     /// 最上位の関数の定義と、表の中のシグネチャ
     top_fns: HashMap<*const Stmt, Rc<FnInfo>>,
     /// 歩き終えたモジュール
@@ -128,13 +128,17 @@ pub(super) struct Flow<'a> {
     stmt_pos: Option<Span>,
     /// 今照らしている引数: タグが足りないときに出す、型の合わない引数のエラー
     pub(super) passing: Option<TypeErrorKind>,
+    /// 前提条件の式を走らせている深さ（`asked.rs`）
+    pub(super) asking: u32,
+    /// 前提条件に書いた呼び出しの結果を、引数だけでは決められなかった理由
+    pub(super) unkeyed: Option<String>,
 }
 
 /// 1 つの関数の試し歩きで歩いてよい文の数。
 const FUEL: u32 = 20_000;
 
 impl<'a> Flow<'a> {
-    pub(super) fn new(tc: &'a TypeChecker, tables: &'a Tables, stmts: &[Stmt]) -> Self {
+    pub(super) fn new(tc: &'a TypeChecker, tables: &'a Tables, stmts: &'a [Stmt]) -> Self {
         let (reg, ann) = (&tc.registry, &tc.annotations);
         Flow {
             reach: Rc::new(Reach::new(stmts, reg, tables, ann)),
@@ -164,6 +168,8 @@ impl<'a> Flow<'a> {
             modules_done: HashSet::new(),
             stmt_pos: None,
             passing: None,
+            asking: 0,
+            unkeyed: None,
         }
     }
 
@@ -182,18 +188,18 @@ impl<'a> Flow<'a> {
     }
 
     /// 条件 `c` を照らす。`what` は求めたこと、`got` は分かっていることの説明。
-    pub(super) fn demand(&mut self, st: &State, c: &Cond, at: Option<&Span>, what: impl FnOnce(&mut Self) -> (String, String)) {
+    pub(super) fn demand(&mut self, st: &State, c: &Cond, at: Option<&Span>, what: impl FnOnce(&mut Self, bool) -> (String, String)) {
         if self.quiet > 0 {
             return;
         }
         match self.terms.judge(&st.facts.to_vec(), c) {
             Verdict::Holds => {}
             Verdict::Fails => {
-                let (what, got) = what(self);
+                let (what, got) = what(self, true);
                 self.report(at, ProblemKind::Fails { what, got });
             }
             Verdict::Unknown => {
-                let (what, got) = what(self);
+                let (what, got) = what(self, false);
                 self.report(at, ProblemKind::Unproven { what, got: format!("{got} (check it with `if` first)") });
             }
         }

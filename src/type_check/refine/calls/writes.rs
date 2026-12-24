@@ -175,6 +175,10 @@ impl<'a> Flow<'a> {
                     if new != o && kind != Kind::Unknown {
                         self.info_mut(new).shape = Some(Rc::new(self.container_of(if slice { "list" } else { "dict" }, elem)));
                     }
+                    if !slice && kind == Kind::Bag {
+                        self.note_member(st, i, new, self.type_at(object));
+                        self.note_grown(st, o, new);
+                    }
                     self.set_at(st, object, new, Change::Own(Touch::ALL));
                     return;
                 }

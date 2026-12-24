@@ -448,6 +448,11 @@ impl TypeChecker {
     pub(crate) fn check_while_cond(&mut self, cond: &Expr) {
         // ⚠ 条件は `bool` でなければならない（D-12・検体 K2）。
         self.check_condition_is_bool(cond, "while");
+        self.narrow_from_here(cond);
+    }
+
+    /// 条件 `cond` が真だと分かった所から後ろで、型ガードの変数を絞り込む（今のスコープ）。
+    pub(super) fn narrow_from_here(&mut self, cond: &Expr) {
         let (guard, partial) = Self::detect_type_guard(cond);
         let (narrowed, error_info) = self.narrow_by_guard(guard, partial);
         if let Some((var_name, var_type, span)) = error_info {

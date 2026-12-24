@@ -11,12 +11,14 @@ impl Lower<'_> {
     }
 
     /// メソッド `m`（`s` は消した後の定義）の条件を実行時に確かめてから `self.m(..)` を呼ぶ入口。確かめられなければ、いつも例外。
-    pub(super) fn checked_entry(&self, s: &Stmt, c: &ClassInfo, f: &FnInfo) -> Stmt {
+    pub(super) fn checked_entry(&mut self, s: &Stmt, c: &ClassInfo, f: &FnInfo) -> Stmt {
         let at = self.here();
         let mut entry = s.clone();
-        let Stmt::FnDef { name, params, return_type, body, decorators, is_static, template_params, .. } = &mut entry else { return entry };
+        let Stmt::FnDef { name, params, return_type, body, decorators, is_static, template_params, dep, .. } = &mut entry else { return entry };
         *name = format!("{CHECKED}{}", f.name);
         decorators.clear();
+        // 入口の中では、条件はまだ確かめていない
+        *dep = None;
         let checks = self.tables.runtime_checks(f, &at);
         let defs = self.tables.definitions(f, &f.values, &at);
         let variadic = params.iter().any(|p| p.variadic);
@@ -47,7 +49,10 @@ impl Lower<'_> {
             body.push(at.require(self.each_test(e, &at), message));
         }
         body.extend(checks.tags.iter().map(|(path, t)| self.require_tag(path, t, format!("`{}` requires `{}` to be `{}`", f.shown, shown(path), t.written), &at)));
-        body.extend(f.conds.iter().map(|e| at.require(self.class_values(e, &at), format!("`{}` requires `{}`", f.shown, shown(e)))));
+        for e in &f.conds {
+            let cond = self.runtime_condition(e, &at);
+            body.push(at.require(cond, format!("`{}` requires `{}`", f.shown, shown(e))));
+        }
         let args = params.iter().skip(1).map(|p| CallArg::Positional(at.ident(&p.name))).collect();
         // `class_method` の受け手は `self` という名前とは限らない
         let this = params.first().map_or("self", |p| &*p.name);

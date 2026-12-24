@@ -98,8 +98,14 @@ impl At {
             Expr::BinOp { op, left, right, .. } => self.bin(op.clone(), self.copy(left), self.copy(right)),
             Expr::UnaryOp { op, operand } => Expr::UnaryOp { op: op.clone(), operand: Box::new(self.copy(operand)) },
             Expr::Call { func, args, .. } => {
-                let args = args.iter().map(|a| CallArg::Positional(self.copy(a.expr()))).collect();
-                self.call(self.copy(func), args)
+                let arg = |a: &CallArg| match a {
+                    CallArg::Positional(e) => CallArg::Positional(self.copy(e)),
+                    CallArg::Keyword { name, value } => CallArg::Keyword { name: name.clone(), value: self.copy(value) },
+                    CallArg::Spread(e) => CallArg::Spread(self.copy(e)),
+                    CallArg::KwSpread(e) => CallArg::KwSpread(self.copy(e)),
+                    CallArg::Variadic(es) => CallArg::Variadic(es.iter().map(|e| self.copy(e)).collect()),
+                };
+                self.call(self.copy(func), args.iter().map(arg).collect())
             }
             Expr::Subscript { object, index, .. } => {
                 Expr::Subscript { object: Box::new(self.copy(object)), index: Box::new(self.copy(index)), node_id: id() }
@@ -159,10 +165,14 @@ impl At {
         Stmt::Raise { exc: Some(exc), span: self.0.clone() }
     }
 
-    /// `if not cond: raise ValueError(message)`
+    /// `if not cond: raise ValueError(message)`。型テストは `if x is not T:` と裏返して書く（後ろの文で `x` の型が絞り込まれる）。
     pub(super) fn require(&self, cond: Expr, message: String) -> Stmt {
+        let broken = match cond {
+            Expr::IsType { expr, negated, type_name, span, node_id } => Expr::IsType { expr, negated: !negated, type_name, span, node_id },
+            cond => self.not(cond),
+        };
         Stmt::If {
-            branches: vec![(self.not(cond), vec![self.raise("ValueError", message)])],
+            branches: vec![(broken, vec![self.raise("ValueError", message)])],
             else_body: None,
             span: self.0.clone(),
         }

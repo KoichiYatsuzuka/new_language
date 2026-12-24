@@ -180,16 +180,28 @@ impl<'a> Flow<'a> {
                 let vals = parts.iter().map(|p| self.round_value(st, *p, k, known)).collect();
                 self.tuple_of(vals)
             }
-            None => match self.info(it).kind {
-                Kind::List | Kind::Tuple if known => self.read_elem(st, it, k),
-                Kind::Text => self.sized_value(Kind::Text, Some(Poly::constant(1))),
-                _ => {
-                    let shape = self.item_shape(st, it).map(Rc::new);
-                    let e = self.new_value(Info { shape, ..Info::default() });
-                    self.assume_lengths(st, e);
-                    e
+            Some(Seq::Keys(d)) => self.round_value(st, d, k, known),
+            from @ (Some(Seq::Items(_)) | None) => {
+                let e = match self.info(it).kind {
+                    Kind::List | Kind::Tuple if known => self.read_elem(st, it, k),
+                    Kind::Text => return self.sized_value(Kind::Text, Some(Poly::constant(1))),
+                    _ => {
+                        let shape = self.item_shape(st, it).map(Rc::new);
+                        let e = self.new_value(Info { shape, ..Info::default() });
+                        self.assume_lengths(st, e);
+                        e
+                    }
+                };
+                match from {
+                    Some(Seq::Items(d)) if known => {
+                        let key = self.elem_of(e, &Poly::default());
+                        self.note_member(st, key, d, None);
+                    }
+                    None if known => self.note_member(st, e, it, None),
+                    _ => {}
                 }
-            },
+                e
+            }
         }
     }
 

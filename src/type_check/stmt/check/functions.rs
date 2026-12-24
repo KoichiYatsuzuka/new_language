@@ -135,7 +135,8 @@ impl TypeChecker {
     }
 
     /// 関数定義を型検査する。パラメータ・戻り値の注釈欠落や交差型を診断し、
-    /// パラメータをスコープに束縛して本体を検査する。
+    /// パラメータをスコープに束縛して本体を検査する。`dep`: 依存型を消した後に残した前提条件（[`Self::check_precondition`]）。
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn check_fn_def(
         &mut self,
         name: &str,
@@ -144,6 +145,7 @@ impl TypeChecker {
         body: &[Stmt],
         decorators: &[Expr],
         template_params: &[crate::ast::TemplateParam],
+        dep: Option<&crate::ast::DepSig>,
     ) {
         // `return` の抜け（#35）は本体を検査した後で報告するので、関数の定義の位置を控える
         let return_span = self.fallback_span();
@@ -230,6 +232,9 @@ impl TypeChecker {
         let prev_gen = self.state.enter_gen_body(false);
         // ⚠ ブロック式の照合先も**継承しない**（`with_fn_body` の doc・タスク 5.2）。
         self.state.enter_deferred_body();
+        if let Some(d) = dep {
+            self.check_precondition(d);
+        }
         self.with_fn_body(|c| c.check_stmts(body));
         // 戻り値の型が `None` を許さないのに、本体が `return` に届かずに終わりうる（open_bugs.md #35）。⚠ 本体を検査した後で見る
         // （網羅した `match` は検査が控える）。⚠ 本体の無い抽象メソッド（`...`）は見ない
@@ -250,6 +255,34 @@ impl TypeChecker {
         self.state.exit_fn(prev_fn);
         self.state.pop_type_params(saved_tp);
         self.pop_scope();
+    }
+
+    /// 前提条件 `{x is not None and is_even(x)}` の式に型を付け、型テストが本体で成り立つことを使う（early return と同じ絞り込み）。
+    /// `and` の前の条件は、後の条件でも成り立っている。真偽の値かどうかは、依存型の検査（`refine/decl.rs`）が見る。
+    ///
+    /// ⚠ 値テンプレート（`d.values`）は条件の中だけの名前。本体のものは、消した構文木の `let` か隠れた引数になっている。
+    fn check_precondition(&mut self, d: &crate::ast::DepSig) {
+        fn each<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
+            match e {
+                Expr::BinOp { op: crate::ast::BinOp::And, left, right, node_id, .. } if *node_id < crate::dep_syntax::FIRST_NODE => {
+                    each(left, f);
+                    each(right, f);
+                }
+                e => f(e),
+            }
+        }
+        let mut conds = Vec::new();
+        d.cond.iter().for_each(|c| each(c, &mut |c| conds.push(c)));
+        for c in conds {
+            self.push_scope();
+            for v in &d.values {
+                let ty = InferredType::from_ann(&v.ty).map_or(InferredType::Unresolved, |t| self.registry.resolve_protocol_ann(t));
+                self.declare(v.name.clone(), ty, false);
+            }
+            let _ = self.infer(c);
+            self.pop_scope();
+            self.narrow_from_here(c);
+        }
     }
 
     /// ジェネレータ関数定義を型検査する。

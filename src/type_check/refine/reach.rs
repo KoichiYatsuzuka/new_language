@@ -19,9 +19,12 @@
 //
 // ⚠ 別のスレッドが同時に書き換えること（`mut` を共有したタスクを待たずに読む）は、データ競合なので扱わない。
 
+mod asked;
 mod frames;
+mod pure;
 mod targets;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -38,8 +41,10 @@ use crate::type_check::names;
 use crate::type_check::registry::TypeRegistry;
 use crate::type_check::types::InferredType as T;
 use crate::type_check::TypeChecker;
-use frames::{Globals, InFrame, frames};
+use asked::Asked;
+use frames::{Globals, InFrame, each_stmt, frames};
 pub(super) use frames::{decorators, defaults, each_expr, field_inits};
+pub(super) use pure::is_plain_builtin;
 
 /// 見えない所から届く変数のどれか、を表す隠れた名前。
 pub(super) const OUTER: &str = "<outer>";
@@ -187,6 +192,14 @@ pub(super) struct Reach<'a> {
     decorated: Names,
     /// `Effect::gives` を求め終えたか
     given: bool,
+    /// 表にある関数の定義
+    defs: HashMap<*const FnInfo, &'a Stmt>,
+    /// ジェネレータの特殊メソッドを持つクラス（修飾名）
+    special_gens: Names,
+    /// 結果が引数だけで決まるかを調べた関数（`pure.rs`）
+    locals: RefCell<HashMap<*const FnInfo, Rc<pure::Local>>>,
+    /// 前提条件に書いた呼び出し
+    pub(super) asked: Asked,
 }
 
 /// 書き換えられない値の型か（中身について分かったことが、後から変わらない）。Python の値の中身については、もともと何も覚えない。
@@ -295,10 +308,25 @@ fn into_mut(args: &[CallArg], params: &[Par], skip: usize, f: &mut dyn FnMut(&Ex
 
 impl<'a> Reach<'a> {
     /// プログラム（と、そこから取り込む Arrow のモジュール）の関数の影響を求める。
-    pub(super) fn new(stmts: &[Stmt], reg: &'a TypeRegistry, tables: &'a Tables, ann: &'a AstAnnotations) -> Self {
-        let mut r = Reach { reg, tables, ann, effects: HashMap::new(), breakable_names: HashMap::new(), python_names: Names::new(), fn_vars: HashSet::new(), nested: HashSet::new(), globals: Globals::default(), decorated: Names::new(), given: false };
-        r.effects.insert(Key::Implicit, Effect::default());
-        let mut modules: Vec<(String, &[Stmt])> = vec![(String::new(), stmts)];
+    pub(super) fn new(stmts: &'a [Stmt], reg: &'a TypeRegistry, tables: &'a Tables, ann: &'a AstAnnotations) -> Self {
+        let mut r = Reach {
+            reg,
+            tables,
+            ann,
+            effects: HashMap::from([(Key::Implicit, Effect::default())]),
+            breakable_names: HashMap::new(),
+            python_names: Names::new(),
+            fn_vars: HashSet::new(),
+            nested: HashSet::new(),
+            globals: Globals::default(),
+            decorated: Names::new(),
+            given: false,
+            defs: HashMap::new(),
+            special_gens: Names::new(),
+            locals: RefCell::default(),
+            asked: Asked::default(),
+        };
+        let mut modules: Vec<(String, &'a [Stmt])> = vec![(String::new(), stmts)];
         let mut i = 0;
         while let Some((_, body)) = modules.get(i).cloned() {
             for s in body {
@@ -317,6 +345,11 @@ impl<'a> Reach<'a> {
         for (module, body) in &modules {
             r.names_in(module, body, 0);
             r.globals.add(module, body);
+            each_stmt(body, &mut |s| {
+                if let Stmt::FnDef { dep: Some(d), .. } = s {
+                    d.cond.iter().for_each(|c| r.asked.add(module, c));
+                }
+            });
         }
         for given in [false, true] {
             r.given = given;
@@ -424,7 +457,7 @@ impl<'a> Reach<'a> {
     }
 
     /// モジュールの最上位の関数とメソッドを、表のシグネチャと並べて調べる。
-    fn top_level(&mut self, module: &str, body: &[Stmt]) {
+    fn top_level(&mut self, module: &str, body: &'a [Stmt]) {
         let tables = self.tables;
         let mut nth: HashMap<String, usize> = HashMap::new();
         for s in body {
@@ -448,6 +481,9 @@ impl<'a> Reach<'a> {
                                 self.effect(Key::Implicit).calls.push(Key::Fn(Rc::as_ptr(f)));
                             }
                         } else {
+                            if matches!(m, Stmt::GenDef { name, .. } if name.starts_with("__")) {
+                                self.special_gens.insert(qualify(module, name));
+                            }
                             self.inner_frames(module, std::slice::from_ref(m));
                         }
                     }
@@ -462,8 +498,9 @@ impl<'a> Reach<'a> {
     }
 
     /// 表にある関数（表に無ければ、入れ子の関数と同じ扱い）。
-    fn function(&mut self, module: &str, def: &Stmt, info: Option<&Rc<FnInfo>>) {
+    fn function(&mut self, module: &str, def: &'a Stmt, info: Option<&Rc<FnInfo>>) {
         let Some(info) = info else { return self.inner_frames(module, std::slice::from_ref(def)) };
+        self.defs.insert(Rc::as_ptr(info), def);
         let key = Key::Fn(Rc::as_ptr(info));
         let e = self.effect(key.clone());
         e.params = pars(info);

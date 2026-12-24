@@ -56,8 +56,14 @@ fn loose(let a: Loose, let b: Loose) -> int:
         return same_q(Q<|a|>(1), Q<|b|>(1))     # expect: static ConditionUnproven
     return same_q(Q<|a|>(1), Q<|a|>(1))
 
-fn loose_condition(let a: Loose, let b: Loose) {a == b} -> int:    # expect: static UnsupportedCondition
-    return 1
+# 前提条件に書いた `==` は、同じ答えになるだけ（中身が同じとは言えない）
+fn loose_condition(let a: Loose, let b: Loose) {a == b} -> int:
+    return same_q(Q<|a|>(1), Q<|b|>(1))         # expect: static ConditionUnproven
+
+fn loose_unknown(let a: Loose, let b: Loose) -> int:
+    if a == b:
+        return loose_condition(a, b)
+    return loose_condition(b, a)                # expect: static ConditionUnproven
 
 # ── 書き換えた後の値
 class L<|xs: list[int]|>:

@@ -187,7 +187,7 @@ impl Interpreter {
                 base_args,
                 body,
                 decorators,
-                dep: _, // 型検査の前に消えている
+                dep: _, // クラスのものは、型検査の前に消えている
             } => self.exec_class_def(name, template_params, bases, base_args, body, decorators),
             Stmt::Freeze(name, span) => self.exec_freeze(name, span),
             Stmt::Raise { exc, span } => self.exec_raise(exc, span),

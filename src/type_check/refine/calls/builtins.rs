@@ -212,7 +212,12 @@ impl<'a> Flow<'a> {
                             _ => None,
                         };
                         let shape = elem.map(|e| Rc::new(self.container_of("list", Some(e))));
-                        self.new_value(Info { len: info.len, shape, ..Info::default() })
+                        let seq = match name {
+                            "keys" => Some(Seq::Keys(v)),
+                            "items" => Some(Seq::Items(v)),
+                            _ => None,
+                        };
+                        self.new_value(Info { len: info.len, shape, seq, ..Info::default() })
                     }
                     // 無ければ `None`（か、2 番目の引数）
                     (Kind::Bag, "get") => {
@@ -280,9 +285,21 @@ impl<'a> Flow<'a> {
             let i = self.info_mut(new);
             i.len = Some(len);
             i.items = items.map(Rc::new);
+            self.note_added(st, o, v, new, name, args);
         }
         self.set_at(st, o, new, Change::Own(if name == "sort" { Touch::SAME_LEN } else { Touch::ALL }));
         result
+    }
+
+    /// 書き換えるメソッド `name` を呼んだ後の容器 `new` に、入っていると分かっているもの。
+    fn note_added(&mut self, st: &mut State, o: &Expr, old: ValueId, new: ValueId, name: &str, args: &[Arg]) {
+        if !matches!(name, "append" | "add" | "setdefault" | "update") {
+            return;
+        }
+        if let Some(a) = args.first().filter(|a| name != "update" && !a.loose && a.name.is_none()) {
+            self.note_member(st, a.val, new, self.type_at(o));
+        }
+        self.note_grown(st, old, new);
     }
 
     /// 書き換えるメソッド `name` を呼んだ後の、要素（`dict` なら値）に共通の形。

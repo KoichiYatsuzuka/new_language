@@ -342,7 +342,7 @@ impl<'a> Flow<'a> {
             }
         }
         let before = self.problems.len();
-        self.apply(st, f, Some(new), None, &[], args, at);
+        let (_, called) = self.apply(st, f, Some(new), None, &[], args, at);
         // 本体は、`self.N = 式` の式の値を `N` だと思って照らしてある（前提条件 `{n == N}` が合わないなら、もう言ってある）
         if self.problems.len() == before {
             for (n, p, q) in sets {
@@ -360,6 +360,7 @@ impl<'a> Flow<'a> {
             }
         }
         self.instance_of(new, &c.name);
+        self.key_instance(c, f, &called, new);
         new
     }
 }

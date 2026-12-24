@@ -22,6 +22,7 @@ use super::terms::{Term, ValueId};
 use super::ty::{Shape, Touch, Ty};
 use super::value::{Info, Kind};
 use crate::ast::{BinOp, CallArg, DepExpr, Expr};
+use crate::expr_walk::{self, SubPart};
 use crate::token::Span;
 use crate::type_check::errors::{CallError, TypeErrorKind};
 use crate::type_check::types::InferredType;
@@ -29,11 +30,11 @@ use crate::type_check::types::InferredType;
 /// 評価した引数。
 pub(super) struct Arg<'e> {
     /// 名前つき引数の名前
-    name: Option<&'e str>,
-    expr: &'e Expr,
-    val: ValueId,
+    pub(super) name: Option<&'e str>,
+    pub(super) expr: &'e Expr,
+    pub(super) val: ValueId,
     /// `*xs` / `**d` / `... = ..`: どの仮引数に入るか分からない
-    loose: bool,
+    pub(super) loose: bool,
 }
 
 impl<'e> Arg<'e> {
@@ -85,12 +86,24 @@ impl<'a> Flow<'a> {
         if let (Callee::Method(v, _) | Callee::Fns(_, Some(v)), Some(o)) = (&mut callee, recv) {
             *v = self.settled(st, o, *v);
         }
+        let before = self.vals.len();
         let result = match callee {
-            Callee::Builtin(name) => self.builtin(st, &name, &args),
-            Callee::Method(v, name) => self.value_method(st, recv, v, &name, &args, at),
+            Callee::Builtin(name) => {
+                let r = self.builtin(st, &name, &args);
+                self.keyed_builtin(st, e, &name, None, &args, r, before)
+            }
+            Callee::Method(v, name) => {
+                let r = self.value_method(st, recv, v, &name, &args, at);
+                self.keyed_builtin(st, e, &name, recv.map(|o| (o, v)), &args, r, before)
+            }
             Callee::Class(c) => self.construct(st, &c, &explicit, &args, at),
             Callee::Fns(fs, this) => self.call_known(st, &fs, this, recv, &explicit, &args, at),
             Callee::Unknown => {
+                let makes = self.type_at(e).is_some_and(|t| matches!(t, InferredType::IteratorOf(_)));
+                self.undecided(|| match makes {
+                    true => format!("`{}` makes a generator, which gives its values only once", text(func)),
+                    false => format!("which function `{}` runs is not known", text(func)),
+                });
                 self.check_class_value_call(func, at);
                 let mut written: Vec<*const Expr> = Vec::new();
                 self.reach.written_args(&self.module, func, given_args, &mut |e| written.push(std::ptr::from_ref(e)));
@@ -426,6 +439,7 @@ impl<'a> Flow<'a> {
             return self.apply(st, f, this, recv, explicit, args, at).0;
         }
         // オーバーロードのどれが呼ばれるか決まらない
+        self.undecided(|| format!("several overloads of `{}` take this number of arguments", fit[0].shown));
         if let Some(f) = fit.iter().find(|f| f.pinned()) {
             let what = format!("a call to `{}`, which has value arguments or a precondition", f.shown);
             self.report(at, ProblemKind::Unproven { what, got: "several overloads take this number of arguments".to_string() });
@@ -517,22 +531,39 @@ impl<'a> Flow<'a> {
                 self.demand_decl(st, c, &env, at, &f.shown);
             }
         }
+        let key = self.call_key(f, this, recv, &env);
         // 述語 `is_sorted(xs)` が真なら、`xs` はタグの性質を持つ。偽の側では何も言わない（述語は呼ぶたびに違う答えを返しうる）
-        let tested = match to.first() {
+        let tested: Vec<Cond> = match to.first() {
             Some(Some(i)) => {
                 let tables = self.tables;
-                tables.tested_by(f).into_iter().map(|t| self.tag_cond(args[*i].val, t)).collect()
+                let v = args[*i].val;
+                // 番号が同じでも違う値がありうるなら（`0.0` と `-0.0`）、同じ番号の値にタグが付いてしまう
+                let clear = !self.known_code(v).is_some_and(|p| self.terms.blurred(&p));
+                tables.tested_by(f).into_iter().filter(|_| clear).map(|t| self.tag_cond(v, t)).collect()
             }
             _ => Vec::new(),
         };
         self.effects(st, f, skip, &to, args, recv, this, Some(&env));
         let ret = f.ret.clone().filter(|t| t.refined()).map(|t| self.shape_of(&t, &env));
         let v = self.returned(st, ret, self.problems.len() == before);
-        if !tested.is_empty() {
-            let mut all = vec![self.flag(Term::Bool(v))];
-            all.extend(tested);
-            self.info_mut(v).cond = Some(Cond::And(all));
-        }
+        let v = match key {
+            // 答えが引数だけで決まる述語なら、偽の側でも、タグの性質を持たないと言える
+            Some(_) if !tested.is_empty() => {
+                self.info_mut(v).cond = Some(Cond::And(tested));
+                v
+            }
+            Some(p) => {
+                let t = f.ret_ann.as_deref().and_then(|a| self.type_in(a, &f.module));
+                self.answered(st, &p, t.as_deref(), v)
+            }
+            None if tested.is_empty() => v,
+            None => {
+                let mut all = vec![self.flag(Term::Bool(v))];
+                all.extend(tested);
+                self.info_mut(v).cond = Some(Cond::And(all));
+                v
+            }
+        };
         (v, env)
     }
 
@@ -604,11 +635,21 @@ impl<'a> Flow<'a> {
 
     /// 前提条件 1 つを照らす。
     pub(super) fn demand_decl(&mut self, st: &State, c: &Expr, env: &Env, at: Option<&Span>, shown: &str) {
+        if self.quiet > 0 {
+            return;
+        }
         let cond = self.decl_cond(c, env);
-        self.demand(st, &cond, at, |f| {
+        self.demand(st, &cond, at, |f, fails| {
             let mut used = Vec::new();
             f.used_values(c, env, &mut used);
-            let got = if used.is_empty() { "nothing is known about it".to_string() } else { format!("here {}", used.join(", ")) };
+            if used.is_empty() && !fails {
+                f.used_types(c, env, &mut used);
+            }
+            let got = match used.is_empty() {
+                true if fails => "it is false here".to_string(),
+                true => "nothing is known about it".to_string(),
+                false => format!("here {}", used.join(", ")),
+            };
             (format!("`{shown}` requires `{}`", text(c)), got)
         });
     }
@@ -630,13 +671,19 @@ impl<'a> Flow<'a> {
         };
         match e {
             Expr::Ident { .. } | Expr::Attr { .. } | Expr::Subscript { .. } => add(text(e), value.and_then(|v| self.known_code(v)).as_ref()),
-            Expr::Call { args, .. } => match args.as_slice() {
-                [CallArg::Positional(Expr::Ident { name, .. })] => {
+            Expr::Call { func, args, .. } => match args.as_slice() {
+                [CallArg::Positional(Expr::Ident { name, .. })] if matches!(func.as_ref(), Expr::Ident { name, .. } if name == "len") => {
                     let len = env.names.get(name.as_str()).and_then(|v| self.info(*v).len.as_ref());
                     add(text(e), len);
                 }
-                xs => xs.iter().for_each(|a| self.used_values(a.expr(), env, out)),
+                xs => {
+                    if let Expr::Attr { object, .. } = func.as_ref() {
+                        self.used_values(object, env, out);
+                    }
+                    xs.iter().for_each(|a| self.used_values(a.expr(), env, out));
+                }
             },
+            Expr::IsType { expr, .. } => self.used_values(expr, env, out),
             Expr::BinOp { left, right, .. } => {
                 self.used_values(left, env, out);
                 self.used_values(right, env, out);
@@ -646,33 +693,31 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// 条件の式に出てくる名前と、ここでの型。
+    fn used_types(&self, e: &Expr, env: &Env, out: &mut Vec<String>) {
+        if let Expr::Ident { name, .. } = e {
+            let v = env.values.get(name).or_else(|| env.names.get(name.as_str()));
+            if let Some(t) = v.and_then(|v| self.type_of_value(*v)) {
+                let s = format!("the type of `{name}` is `{t}`");
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+        }
+        expr_walk::each_subpart(e, &mut |p| {
+            if let SubPart::Plain(e) | SubPart::Control(e) = p {
+                self.used_types(e, env, out);
+            }
+        });
+    }
+
     // ── 値テンプレートを決める ──────────────────────────────────────────────────
 
     // ── クラス ──────────────────────────────────────────────────────────────────
 
     /// 演算子を定義したクラスの値の演算（`a + b` は `a.__add__(b)`）。
     pub(super) fn operator_method(&mut self, st: &mut State, op: &BinOp, a: ValueId, b: ValueId, at: Option<&Span>) -> Option<ValueId> {
-        let name = match op {
-            BinOp::Add => "__add__",
-            BinOp::Sub => "__sub__",
-            BinOp::Mul => "__mul__",
-            BinOp::Div => "__truediv__",
-            BinOp::FloorDiv => "__floordiv__",
-            BinOp::Mod => "__mod__",
-            BinOp::Pow => "__pow__",
-            BinOp::BitAnd => "__and__",
-            BinOp::BitOr => "__or__",
-            BinOp::BitXor => "__xor__",
-            BinOp::LShift => "__lshift__",
-            BinOp::RShift => "__rshift__",
-            BinOp::Lt => "__lt__",
-            BinOp::Gt => "__gt__",
-            BinOp::LtEq => "__le__",
-            BinOp::GtEq => "__ge__",
-            BinOp::Eq => "__eq__",
-            BinOp::NotEq => "__ne__",
-            _ => return None,
-        };
+        let name = operator_name(op)?;
         let Some(c) = self.info(a).class.clone() else {
             self.check_untyped(a, name, at);
             return None;
@@ -702,6 +747,31 @@ impl<'a> Flow<'a> {
 
     // ── 組み込み ────────────────────────────────────────────────────────────────
 
+}
+
+/// 演算子を定義するメソッドの名前。
+pub(super) fn operator_name(op: &BinOp) -> Option<&'static str> {
+    Some(match op {
+        BinOp::Add => "__add__",
+        BinOp::Sub => "__sub__",
+        BinOp::Mul => "__mul__",
+        BinOp::Div => "__truediv__",
+        BinOp::FloorDiv => "__floordiv__",
+        BinOp::Mod => "__mod__",
+        BinOp::Pow => "__pow__",
+        BinOp::BitAnd => "__and__",
+        BinOp::BitOr => "__or__",
+        BinOp::BitXor => "__xor__",
+        BinOp::LShift => "__lshift__",
+        BinOp::RShift => "__rshift__",
+        BinOp::Lt => "__lt__",
+        BinOp::Gt => "__gt__",
+        BinOp::LtEq => "__le__",
+        BinOp::GtEq => "__ge__",
+        BinOp::Eq => "__eq__",
+        BinOp::NotEq => "__ne__",
+        _ => return None,
+    })
 }
 
 /// 決める値テンプレート。

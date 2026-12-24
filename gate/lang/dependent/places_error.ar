@@ -31,10 +31,10 @@ fn counts(let v: V<|1, 2|>) -> int:                 # expect: static MisplacedVa
 len<|3|>([1])                                       # expect: static MisplacedValueArgs
 
 # ── 前提条件に書けない式
-fn call_in_condition(let xs: list[int]) {sum(xs) > 0} -> int:  # expect: static UnsupportedCondition
+fn call_in_condition(let xs: list[int]) {id(xs) > 0} -> int:  # expect: static UnsupportedCondition
     return 1
 
-fn option_condition(let s: Option[str]) {s == "a"} -> int:    # expect: static UnsupportedCondition
+fn option_condition(let s: Option[str]) {s == "a"} -> int:    # expect: static OperationOnUnion
     return 1
 
 # ── 条件が消える使い方: 関数の値・装飾子

@@ -1,6 +1,6 @@
 // ast/dependent.rs — 制限付き依存型の構文木（dependent_types_plan.md の D-4・D-5・D-11）。
 //
-// 型検査の前に消える（`type_check::refine::lower`）。
+// 型検査の前に消える（`type_check::refine::lower`）。関数の前提条件だけは、型検査がその型を調べるので残る（実行はしない）。
 
 use super::Expr;
 use crate::token::Span;

@@ -15,6 +15,7 @@
 //     計算できた値については数学の整数と同じに扱ってよい。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// 整数の値を表す記号（`super::terms` が割り当てる番号）。
 pub(crate) type Atom = u32;
@@ -75,6 +76,10 @@ impl Poly {
     /// 使っている記号。
     pub(crate) fn atoms(&self) -> impl Iterator<Item = Atom> + '_ {
         self.0.keys().flatten().copied()
+    }
+
+    fn has_atom(&self, a: Atom) -> bool {
+        self.atoms().any(|b| b == a)
     }
 
     /// `self + k * other`。係数があふれたら `None`。
@@ -267,6 +272,14 @@ impl Cond {
         }
     }
 
+    fn has_atom(&self, a: Atom) -> bool {
+        match self {
+            Cond::Ge(p) | Cond::Eq(p) | Cond::Ne(p) => p.has_atom(a),
+            Cond::And(cs) | Cond::Or(cs) => cs.iter().any(|c| c.has_atom(a)),
+            Cond::True | Cond::False | Cond::Opaque => false,
+        }
+    }
+
     /// 条件の中の多項式を全部 `f` で写す（`f` が `None` を返したら `Opaque`）。
     pub(crate) fn map_polys(&self, f: &dyn Fn(&Poly) -> Option<Poly>) -> Cond {
         match self {
@@ -329,7 +342,7 @@ pub(crate) fn contradicts(facts: &[Cond], extra: &[Cond]) -> bool {
         }
     }
     let mut leaves = 0;
-    sys.unsat(&mut leaves)
+    sys.unsat(None, &mut leaves)
 }
 
 /// `extra` の記号と（事実を伝って）つながる事実だけを選ぶ。`extra` に記号が無ければ全部。
@@ -367,14 +380,15 @@ fn relevant<'a>(facts: &'a [Cond], extra: &[Cond]) -> Vec<&'a Cond> {
 /// 両立するかを調べる条件の集まり。
 #[derive(Clone, Default)]
 struct System {
+    // 場合分けの枝ごとに写すので、式は共有する
     /// `p >= 0`
-    ge: Vec<Poly>,
+    ge: Vec<Rc<Poly>>,
     /// `p == 0`
     eq: Vec<Poly>,
     /// `p != 0`
-    ne: Vec<Poly>,
+    ne: Vec<Rc<Poly>>,
     /// `or`（それぞれの枝）
-    or: Vec<Vec<Cond>>,
+    or: Vec<Rc<Vec<Cond>>>,
 }
 
 impl System {
@@ -386,7 +400,7 @@ impl System {
             Cond::Ge(p) => match p.as_const() {
                 Some(k) => k >= 0,
                 None => {
-                    self.ge.push(p.clone());
+                    self.ge.push(Rc::new(p.clone()));
                     true
                 }
             },
@@ -400,7 +414,7 @@ impl System {
             Cond::Ne(p) => match p.as_const() {
                 Some(k) => k != 0,
                 None => {
-                    self.ne.push(p.clone());
+                    self.ne.push(Rc::new(p.clone()));
                     true
                 }
             },
@@ -411,15 +425,15 @@ impl System {
                 // `Opaque` の枝を持つ `or` は何も言わない
                 many if many.contains(&Cond::Opaque) => true,
                 many => {
-                    self.or.push(many.to_vec());
+                    self.or.push(Rc::new(many.to_vec()));
                     true
                 }
             },
         }
     }
 
-    /// 等式を使って記号を消す。矛盾が分かれば `None`。
-    fn eliminate_equalities(mut self) -> Option<System> {
+    /// 等式を使って記号を消す。矛盾が分かれば `None`。`fresh` に、書き換えた不等式の記号を足す。
+    fn eliminate_equalities(mut self, fresh: &mut BTreeSet<Atom>) -> Option<System> {
         let mut stuck: Vec<Poly> = Vec::new();
         while let Some(p) = self.eq.pop() {
             if let Some(k) = p.as_const() {
@@ -452,17 +466,33 @@ impl System {
             let old = std::mem::take(&mut self);
             self.eq = old.eq.iter().chain(&stuck).filter_map(map).collect();
             stuck.clear();
-            for q in old.ge.iter().filter_map(map) {
+            for p in old.ge {
+                if !p.has_atom(a) {
+                    self.ge.push(p);
+                    continue;
+                }
+                let Some(q) = map(&p) else { continue };
+                fresh.extend(q.atoms());
                 if !self.assume(&Cond::Ge(q)) {
                     return None;
                 }
             }
-            for q in old.ne.iter().filter_map(map) {
+            for p in old.ne {
+                if !p.has_atom(a) {
+                    self.ne.push(p);
+                    continue;
+                }
+                let Some(q) = map(&p) else { continue };
+                fresh.extend(q.atoms());
                 if !self.assume(&Cond::Ne(q)) {
                     return None;
                 }
             }
             for branches in old.or {
+                if !branches.iter().any(|c| c.has_atom(a)) {
+                    self.or.push(branches);
+                    continue;
+                }
                 let cs: Vec<Cond> = branches.iter().map(|c| c.map_polys(&|q| q.subst(a, &by))).collect();
                 if !self.assume(&Cond::Or(cs)) {
                     return None;
@@ -471,30 +501,38 @@ impl System {
         }
         // 置き換えに使えなかった等式は、両向きの不等式として残す
         for p in stuck {
+            fresh.extend(p.atoms());
             if let Some(n) = p.neg() {
-                self.ge.push(n);
+                self.ge.push(Rc::new(n));
             }
-            self.ge.push(p);
+            self.ge.push(Rc::new(p));
         }
         Some(self)
     }
 
-    /// 両立しないと示せるか。`leaves` は、ここまでに調べた場合の数。
+    /// 両立しないと示せるか。`leaves` は、ここまでに調べた場合の数。`fresh` は、場合分けで足した条件の記号（最初は `None`）: 足す前の
+    /// 不等式からは矛盾が出なかったので、足した条件とつながる不等式だけを見ればよい。
     ///
     /// 場合分けは 1 つ（`or` か `!=`）を選んで枝ごとに進む。残りの場合分けは枝の中で調べるので、選び直して試す必要は無い。
-    fn unsat(self, leaves: &mut usize) -> bool {
-        let Some(mut sys) = self.eliminate_equalities() else { return true };
+    fn unsat(self, fresh: Option<BTreeSet<Atom>>, leaves: &mut usize) -> bool {
+        let split = fresh.is_some();
+        let mut fresh = fresh.unwrap_or_default();
+        let Some(mut sys) = self.eliminate_equalities(&mut fresh) else { return true };
         *leaves += 1;
         if *leaves > MAX_LEAVES {
             return false;
         }
-        if rows_unsat(&sys.ge) {
+        let refuted = match split {
+            true => rows_unsat(connected(&sys.ge, &mut fresh)),
+            false => rows_unsat(sys.ge.iter().map(|p| &**p)),
+        };
+        if refuted {
             return true;
         }
         // `!=`: 片側（正・負）だけが両立しないなら、反対側に決まる。両側とも両立しなければ矛盾
         let mut i = 0;
         while i < sys.ne.len() {
-            if sys.is_free(&sys.ne[i]) {
+            if (split && !sys.ne[i].atoms().any(|a| fresh.contains(&a))) || sys.is_free(&sys.ne[i]) {
                 i += 1;
                 continue;
             }
@@ -504,7 +542,9 @@ impl System {
                 ([true, true], _) => return true,
                 ([true, false], [_, Some(q)]) | ([false, true], [Some(q), _]) => {
                     sys.ne.swap_remove(i);
-                    sys.ge.push(q);
+                    fresh.extend(q.atoms());
+                    sys.ge.push(Rc::new(q));
+                    connected(&sys.ge, &mut fresh);
                     i = 0;
                 }
                 _ => i += 1,
@@ -513,7 +553,9 @@ impl System {
         if let Some(branches) = sys.or.pop() {
             return branches.iter().all(|b| {
                 let mut s = sys.clone();
-                !s.assume(b) || s.unsat(leaves)
+                let mut fresh = BTreeSet::new();
+                b.collect_atoms(&mut fresh);
+                !s.assume(b) || s.unsat(Some(fresh), leaves)
             });
         }
         if sys.products_unsat() {
@@ -525,8 +567,9 @@ impl System {
         sides_of(&p).into_iter().all(|side| {
             let Some(q) = side else { return false };
             let mut s = sys.clone();
-            s.ge.push(q);
-            s.unsat(leaves)
+            let fresh = q.atoms().collect();
+            s.ge.push(Rc::new(q));
+            s.unsat(Some(fresh), leaves)
         })
     }
 
@@ -534,7 +577,7 @@ impl System {
     /// `!=` はいくつあっても、両立しない理由にならない（値の番号どうしの `!=` は、ほとんどがこれ）。
     fn is_free(&self, p: &Poly) -> bool {
         p.terms().any(|(m, _)| match m.as_slice() {
-            [a] => !p.terms().any(|(o, _)| o != m && o.contains(a)) && !self.ge.iter().any(|q| q.atoms().any(|b| b == *a)),
+            [a] => !p.terms().any(|(o, _)| o != m && o.contains(a)) && !self.ge.iter().any(|q| q.has_atom(*a)),
             _ => false,
         })
     }
@@ -546,7 +589,7 @@ impl System {
         if !nonlinear || self.ge.len() > MAX_PRODUCT_ROWS {
             return false;
         }
-        let mut rows = self.ge.clone();
+        let mut rows: Vec<Poly> = self.ge.iter().map(|p| (**p).clone()).collect();
         for (i, a) in self.ge.iter().enumerate() {
             for b in &self.ge[i..] {
                 rows.extend(a.mul(b));
@@ -561,11 +604,29 @@ fn sides_of(p: &Poly) -> [Option<Poly>; 2] {
     [p.add_const(-1), p.neg().and_then(|n| n.add_const(-1))]
 }
 
-/// `rows` に `extra >= 0` を足すと両立しないか。
-fn rows_unsat_with(rows: &[Poly], extra: &Poly) -> bool {
-    let mut all = rows.to_vec();
-    all.push(extra.clone());
-    rows_unsat(&all)
+/// `rows`（それだけでは矛盾が出なかったもの）に `extra >= 0` を足すと両立しないか。
+fn rows_unsat_with(rows: &[Rc<Poly>], extra: &Poly) -> bool {
+    rows_unsat(connected(rows, &mut extra.atoms().collect()).into_iter().chain([extra]))
+}
+
+/// `rows` のうち、記号 `seen` と（ほかの式を伝って）つながるもの。その記号を `seen` に足す。
+fn connected<'p>(rows: &'p [Rc<Poly>], seen: &mut BTreeSet<Atom>) -> Vec<&'p Poly> {
+    let mut rest: Vec<&Poly> = rows.iter().map(|p| &**p).collect();
+    let mut out = Vec::new();
+    loop {
+        let known = out.len();
+        rest.retain(|p| {
+            let hit = p.atoms().any(|a| seen.contains(&a));
+            if hit {
+                seen.extend(p.atoms());
+                out.push(*p);
+            }
+            !hit
+        });
+        if out.len() == known {
+            return out;
+        }
+    }
 }
 
 /// 多項式の、記号を持つ項の係数の最大公約数と、定数項。
@@ -605,7 +666,7 @@ fn tighten(p: Poly) -> Poly {
 }
 
 /// `p >= 0` の集まりが両立しないと示せるか（Fourier–Motzkin）。
-fn rows_unsat(input: &[Poly]) -> bool {
+fn rows_unsat<'p>(input: impl IntoIterator<Item = &'p Poly>) -> bool {
     // 同じ係数の式は、定数が小さい（強い）ほうだけを残す。鍵は記号を持つ項、値は定数項。
     type Rows = BTreeMap<Vec<(Mono, i128)>, i128>;
     fn insert(rows: &mut Rows, p: Poly) -> bool {

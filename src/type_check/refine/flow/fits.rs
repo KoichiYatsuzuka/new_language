@@ -4,8 +4,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::{Env, Flow, ProblemKind};
+use super::super::asked::is_asked;
 use super::super::coded::Equality;
 use super::super::linear::{Cond, Poly};
+use super::super::lower::needs_types;
 use super::super::sigs::ClassInfo;
 use super::super::state::{Slot, State};
 use super::super::terms::{Terms, ValueId};
@@ -20,6 +22,10 @@ impl<'a> Flow<'a> {
     pub(in crate::type_check::refine) fn decl_poly(&mut self, e: &Expr, env: &Env) -> Option<Poly> {
         match e {
             Expr::Int(k) => Some(Poly::constant(i128::from(*k))),
+            e if needs_types(e) => {
+                let v = self.decl_value(e, env)?;
+                self.info(v).int.clone()
+            }
             Expr::UnaryOp { op: UnaryOp::Neg, operand } => self.decl_poly(operand, env)?.neg(),
             Expr::BinOp { op, left, right, .. } => {
                 let a = self.decl_poly(left, env)?;
@@ -31,6 +37,10 @@ impl<'a> Flow<'a> {
                 match (name.as_str(), args.as_slice()) {
                     ("len", [x]) => {
                         let v = self.decl_value(x.expr(), env)?;
+                        // 自分の `__len__`
+                        if self.info(v).class.is_some() {
+                            return None;
+                        }
                         self.need_len(v);
                         self.info(v).len.clone()
                     }
@@ -55,6 +65,7 @@ impl<'a> Flow<'a> {
             return Some(v);
         }
         match e {
+            e if needs_types(e) => self.decl_settled(e, env),
             Expr::Ident { name, .. } => {
                 let known = env.values.get(name).or_else(|| env.names.get(name.as_str())).copied();
                 known.or_else(|| self.named_value(&env.module, name))
@@ -147,6 +158,7 @@ impl<'a> Flow<'a> {
 
     pub(in crate::type_check::refine) fn decl_cond(&mut self, e: &Expr, env: &Env) -> Cond {
         match e {
+            e if is_asked(e) => self.decl_asked(e, env),
             Expr::Bool(true) => Cond::True,
             Expr::Bool(false) => Cond::False,
             Expr::UnaryOp { op: UnaryOp::Not, operand } => self.decl_cond(operand, env).negate(),
@@ -156,6 +168,20 @@ impl<'a> Flow<'a> {
             Expr::BinOp { op: BinOp::Or, left, right, .. } => {
                 Cond::Or(vec![self.decl_cond(left, env), self.decl_cond(right, env)])
             }
+            e => match self.decl_leaf(e, env) {
+                Cond::Opaque => self.decl_asked(e, env),
+                c => c,
+            },
+        }
+    }
+
+    fn decl_asked(&mut self, e: &Expr, env: &Env) -> Cond {
+        let v = self.decl_run(e, env);
+        self.info(v).cond.clone().unwrap_or(Cond::Opaque)
+    }
+
+    fn decl_leaf(&mut self, e: &Expr, env: &Env) -> Cond {
+        match e {
             Expr::BinOp { op, left, right, .. } if is_condition(op) => {
                 if let (Some(a), Some(b)) = (self.decl_poly(left, env), self.decl_poly(right, env)) {
                     return super::super::terms::compare(op, &a, &b);
@@ -309,7 +335,7 @@ impl<'a> Flow<'a> {
         let mut inner = Vec::new();
         want.inner_lengths(&mut inner);
         for n in inner {
-            self.demand(st, &Cond::Ge(n.clone()), at, |f| {
+            self.demand(st, &Cond::Ge(n.clone()), at, |f, _| {
                 (format!("the length of the lists in {what} must be at least 0"), format!("it is {}", f.terms.show(&n)))
             });
         }
@@ -417,7 +443,7 @@ impl<'a> Flow<'a> {
                 let got = format!("its {of} is {} (`==` cannot show that two `{t}` values are the same; pass the same variable)", show(self, have));
                 self.report(at, ProblemKind::Unproven { what: format!("{what} must have {of} {}", show(self, want)), got });
             }
-            _ => self.demand(st, &c, at, |f| {
+            _ => self.demand(st, &c, at, |f, _| {
                 let (want, have) = (show(f, want), show(f, have));
                 // 書き方が同じでも、別に作った値（`Point(0, 0)` を 2 回）は同じとは限らない
                 let another = if want == have { "another " } else { "" };
@@ -439,7 +465,7 @@ impl<'a> Flow<'a> {
         }
         let have = self.info(v).int.clone();
         let c = have.clone().map_or(Cond::Opaque, Cond::Ge);
-        self.demand(st, &c, at, |f| {
+        self.demand(st, &c, at, |f, _| {
             let got = have.map_or("unknown".to_string(), |p| f.terms.show(&p));
             (format!("`self.{attr}` is the length of a list in a field and must be at least 0"), format!("it is {got}"))
         });

@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use super::asked::{is_asked, NOT_SETTLED};
 use super::coded::Equality;
 use super::flow::{Env, Flow, ProblemKind};
 use super::sigs::{ClassInfo, FnInfo, ParamInfo, ValueTy};
@@ -65,12 +66,27 @@ impl Flow<'_> {
 
     fn cond_decl(&mut self, e: &Expr, p: &Place) -> Result<(), Bad> {
         match e {
+            // 前提条件なら、呼び出し・`in`・`is` も書ける
+            e if is_asked(e) && !p.in_type && p.st.is_none() => {
+                self.settles(e, p.env).map_err(|why| bad(e, why.unwrap_or_else(|| NOT_SETTLED.to_string())))
+            }
             Expr::Bool(_) => Ok(()),
             Expr::UnaryOp { op: UnaryOp::Not, operand } => self.cond_decl(operand, p),
             Expr::BinOp { op: BinOp::And | BinOp::Or, left, right, .. } => {
                 self.cond_decl(left, p)?;
                 self.cond_decl(right, p)
             }
+            // 計算できないもの（クラスの演算子・`xs[i]`）も、答えが仮引数だけで決まれば書ける
+            e => self.leaf_decl(e, p).or_else(|why| match !p.in_type && p.st.is_none() {
+                true => self.settles(e, p.env).map_err(|more| more.map_or(why, |more| bad(e, more))),
+                false => Err(why),
+            }),
+        }
+    }
+
+    /// `and` / `or` / `not` でつないだものの 1 つ。
+    fn leaf_decl(&mut self, e: &Expr, p: &Place) -> Result<(), Bad> {
+        match e {
             Expr::BinOp { op: op @ (BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq), left, right, .. } => {
                 let a = self.value_decl(left, p)?;
                 let b = self.value_decl(right, p)?;
@@ -83,11 +99,6 @@ impl Flow<'_> {
                     false => Err(bad(e, "it is not a condition (compare values, or use a `bool` value)")),
                 }
             }
-            Expr::Call { .. } => Err(bad(
-                e,
-                "a precondition cannot call a function; express the property as a type instead: `tag Sorted by is_sorted`",
-            )),
-            Expr::IsType { .. } => Err(bad(e, "write the type in the parameter's annotation instead")),
             e => Err(bad(e, "it is not a condition (use comparisons, `and`, `or`, `not`)")),
         }
     }
@@ -118,7 +129,7 @@ impl Flow<'_> {
     }
 
     /// 型引数（`T`）か、それを含む型か。型検査を終えた後なので、知らない名前は型引数。
-    fn is_type_param(&self, t: &InferredType) -> bool {
+    pub(super) fn is_type_param(&self, t: &InferredType) -> bool {
         use InferredType as T;
         match t {
             T::NamedInstance(n) => !self.tc.type_name_exists(n),
@@ -383,8 +394,12 @@ impl Flow<'_> {
             let ty = p.ann.clone().unwrap_or_default();
             self.report(at, ProblemKind::BadPlace { ty, why: "a variadic parameter cannot have value arguments or tags in its type".to_string() });
         }
+        let before = self.problems.len();
         for c in &info.conds {
             self.check_cond_decl(c, &Place { env, params: &info.params, in_type: false, st: None });
+        }
+        if self.problems.len() == before {
+            self.check_calls_in(&info.conds, env);
         }
     }
 

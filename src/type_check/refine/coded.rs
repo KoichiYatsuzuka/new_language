@@ -7,6 +7,7 @@
 
 use std::rc::Rc;
 
+use super::asked::{bare_name, test_term};
 use super::codes::{shown_lit, Group, Lit};
 use super::flow::{Env, Flow};
 use super::linear::{Cond, Poly};
@@ -197,7 +198,7 @@ impl<'a> Flow<'a> {
             Expr::Bool(b) => self.terms.bool_code(if *b { &Cond::True } else { &Cond::False })?,
             Expr::None => Terms::none(),
             Expr::Str(s) => self.terms.text(s),
-            Expr::Float(x) => Terms::float(*x),
+            Expr::Float(x) => self.terms.float(*x),
             Expr::ImaginaryLit(x) => {
                 let l = Lit::Imaginary(x.to_bits());
                 self.terms.lit(l.clone(), || shown_lit(&l))
@@ -205,7 +206,7 @@ impl<'a> Flow<'a> {
             Expr::UnaryOp { op: UnaryOp::Neg, operand } => {
                 let p = self.constant_code(operand)?;
                 match (Terms::float_of(&p), self.terms.type_of(&p)) {
-                    (Some(x), _) => Terms::float(-x),
+                    (Some(x), _) => self.terms.float(-x),
                     (_, Some(InferredType::Int)) => p.neg()?,
                     _ => return None,
                 }
@@ -255,7 +256,7 @@ impl<'a> Flow<'a> {
         let t = self.type_of_value(v).filter(|t| matches!(**t, InferredType::Float | InferredType::Complex))?;
         let p = self.code_of(v);
         let p = match Terms::float_of(&p) {
-            Some(x) => Terms::float(-x),
+            Some(x) => self.terms.float(-x),
             None => self.terms.poly(Term::App("-", vec![p])),
         };
         Some(self.value_of_code(&p, Some(&t)))
@@ -477,9 +478,10 @@ impl<'a> Flow<'a> {
         let shown = have.to_string();
         let (T::Union(ts), Some(st)) = (&*have, st) else { return Some(shown) };
         let root = self.content_of(v);
+        let viewed = self.reach.names_new_type(&have);
         for t in ts.iter().filter(|t| !ok(t)) {
-            let is = self.flag(Term::Is(root, t.to_string()));
-            let wanted = self.flag(Term::Is(root, want.to_string()));
+            let is = self.flag(test_term(root, bare_name(t), viewed));
+            let wanted = self.flag(test_term(root, bare_name(want), viewed));
             if !self.holds(st, &is.negate()) && !self.holds(st, &wanted) {
                 return Some(shown);
             }

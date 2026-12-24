@@ -123,7 +123,7 @@ impl<'a> Reach<'a> {
     }
 
     /// 作るときに利用者のコードが走らない型の名前か: 組み込みの例外・`dict`・`Ok` / `Err`・`enum`・組み込みの値の `new_type`。
-    fn builtin_class(&self, q: &str) -> bool {
+    pub(super) fn builtin_class(&self, q: &str) -> bool {
         let mut root = q;
         while let Some(o) = self.reg.new_type_original(root).filter(|o| *o != root) {
             root = o;

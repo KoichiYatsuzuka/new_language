@@ -1,0 +1,131 @@
+# condition_expr.ar — 前提条件の中の、クラスの演算子・要素・`set` の演算・組み込みのメソッド（dependent_types_plan.md の 9-3）
+from ...lib.check import check_eq
+
+# ── 自分の `__eq__` / `__lt__` / `__len__` / `__contains__` / `__getitem__`
+class Version:
+    let major: int
+    let minor: int
+    fn __lt__(let self, let o: Version) -> bool:
+        return self.major < o.major or (self.major == o.major and self.minor < o.minor)
+    fn __eq__(let self, let o: Version) -> bool:
+        return self.major == o.major
+
+fn upgrade(let a: Version, let b: Version) {a < b} -> int:
+    return b.minor - a.minor
+
+fn differ(let a: Version, let b: Version) {a != b} -> int:
+    return b.major - a.major
+
+fn try_versions(let a: Version, let b: Version) -> int:
+    mut n = 0
+    if a < b:
+        n += upgrade(a, b)
+    if a != b:
+        n += differ(a, b) * 100
+    if not (a == b):
+        n += differ(a, b) * 10000
+    return n
+
+check_eq(try_versions(Version(1, 2), Version(1, 5)), 3, "1")
+check_eq(try_versions(Version(1, 2), Version(3, 5)), 20203, "2")
+check_eq(try_versions(Version(3, 2), Version(1, 5)), -20200, "3")
+
+class Bag:
+    let items: list[int]
+    fn __len__(let self) -> int:
+        return len(self.items)
+    fn __contains__(let self, let x: int) -> bool:
+        return x in self.items
+    fn __getitem__(let self, let i: int) -> int:
+        return self.items[i]
+
+fn first(let b: Bag) {len(b) > 0 and b[0] > 0 and 7 not in b} -> int:
+    return b[0]
+
+fn try_first(let b: Bag) -> int:
+    if len(b) == 0 or 7 in b:
+        return -1
+    if b[0] <= 0:
+        return -2
+    return first(b)
+
+check_eq(try_first(Bag([])), -1, "4")
+check_eq(try_first(Bag([1, 7])), -1, "5")
+check_eq(try_first(Bag([0])), -2, "6")
+check_eq(try_first(Bag([4, 5])), 4, "7")
+
+# ── 要素と、変わる添字
+fn inverse(let xs: list[int], let i: int) {0 <= i and i < len(xs) and xs[i] != 0} -> int:
+    return 60 // xs[i]
+
+fn inverses(let xs: list[int]) -> int:
+    mut sum = 0
+    for i in range(len(xs)):
+        if xs[i] != 0:
+            sum += inverse(xs, i)
+    return sum
+
+check_eq(inverses([1, 0, 2, 3]), 110, "8")
+
+fn price(let d: dict[str, int], let k: str) {k in d and d[k] > 0} -> int:
+    return d[k]
+
+fn try_price(let d: dict[str, int], let k: str) -> int:
+    if k in d and d[k] > 0:
+        return price(d, k)
+    return 0
+
+check_eq(try_price({"tea": 3}, "tea"), 3, "9")
+check_eq(try_price({"tea": 0}, "tea"), 0, "10")
+check_eq(try_price({"tea": 3}, "milk"), 0, "11")
+
+# ── スライス・`set`・ビット演算・組み込みのメソッド
+fn hex_digits(let s: str) {s[:2] == "0x" and len(s.strip()) > 2} -> str:
+    return s[2:]
+
+fn try_hex(let s: str) -> str:
+    if s[:2] == "0x" and len(s.strip()) > 2:
+        return hex_digits(s)
+    return "?"
+
+check_eq(try_hex("0xff"), "ff", "12")
+check_eq(try_hex("0x"), "?", "13")
+
+fn merge(let a: set[int], let b: set[int]) {len(a & b) == 0} -> int:
+    return len(a) + len(b)
+
+fn try_merge(let a: set[int], let b: set[int]) -> int:
+    if len(a & b) == 0:
+        return merge(a, b)
+    return -1
+
+check_eq(try_merge({1, 2}, {3}), 3, "14")
+check_eq(try_merge({1, 2}, {2}), -1, "15")
+
+fn flagged(let n: int, let mask: int) {n & mask != 0} -> int:
+    return n & mask
+
+fn try_flagged(let n: int, let mask: int) -> int:
+    if n & mask != 0:
+        return flagged(n, mask)
+    return 0
+
+check_eq(try_flagged(6, 3), 2, "16")
+check_eq(try_flagged(4, 3), 0, "17")
+
+# ── `!checked` は、同じ条件を実行時に確かめる
+!checked
+fn picked(let xs: list[int], let i: int, let v: Version) {0 <= i and i < len(xs) and xs[i] > 0 and Version(1, 0) < v} -> int:
+    return xs[i]
+
+check_eq(picked_checked([3, 4], 1, Version(2, 0)), 4, "18")
+
+fn refused(let xs: list[int], let i: int, let v: Version) -> str:
+    try:
+        return str(picked_checked(xs, i, v))
+    except ValueError as e:
+        return str(e)
+
+check_eq(refused([3, 4], 2, Version(2, 0)), "`picked` requires `i < len(xs)`", "19")
+check_eq(refused([3, 0], 1, Version(2, 0)), "`picked` requires `xs[i] > 0`", "20")
+check_eq(refused([3, 4], 1, Version(1, 0)), "`picked` requires `Version(1, 0) < v`", "21")

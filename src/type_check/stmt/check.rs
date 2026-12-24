@@ -184,9 +184,9 @@ impl TypeChecker {
             }
 
             // --- 関数定義 ---
-            Stmt::FnDef { name, params, return_type, body, decorators, template_params, .. } => {
+            Stmt::FnDef { name, params, return_type, body, decorators, template_params, dep, .. } => {
                 self.with_trait_body_dedup(name, |c| {
-                    c.check_fn_def(name, params, return_type.as_deref(), body, decorators, template_params)
+                    c.check_fn_def(name, params, return_type.as_deref(), body, decorators, template_params, dep.as_deref())
                 });
             }
 

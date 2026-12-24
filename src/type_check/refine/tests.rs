@@ -175,17 +175,17 @@ fn codes_of_values() {
     let one_a = t.items(Group::Tuple, vec![Poly::constant(1), a.clone()]);
     let a_one = t.items(Group::Tuple, vec![a.clone(), Poly::constant(1)]);
     let listed = t.items(Group::List, vec![Poly::constant(1), a.clone()]);
-    let all = [Poly::constant(0), Poly::constant(1), Terms::none(), yes, Terms::float(0.0), Terms::float(1.0), Terms::float(f64::NAN), a, b, bytes, one_a, a_one, listed];
+    let all = [Poly::constant(0), Poly::constant(1), Terms::none(), yes, t.float(0.0), t.float(1.0), t.float(f64::NAN), a, b, bytes, one_a, a_one, listed];
     for (i, p) in all.iter().enumerate() {
         for (j, q) in all.iter().enumerate() {
             let want = if i == j { Verdict::Holds } else { Verdict::Fails };
             assert_eq!(super::linear::judge(&[], &Cond::eq(p, q)), want, "{} == {}", t.show(p), t.show(q));
         }
     }
-    assert_eq!(Terms::float(0.0), Terms::float(-0.0));
+    assert_eq!(t.float(0.0), t.float(-0.0));
     // 大小は番号の大小と同じ
     let sorted = [f64::NEG_INFINITY, -2.5, -0.5, 0.0, 1e-300, 0.5, 2.5, f64::INFINITY];
-    assert!(sorted.windows(2).all(|w| Terms::float(w[0]).as_const() < Terms::float(w[1]).as_const()));
+    assert!(sorted.windows(2).all(|w| t.float(w[0]).as_const() < t.float(w[1]).as_const()));
 }
 
 /// 値の番号どうしの `!=` は、いくつあっても場合分けにならない。どの式とも結び付かない旗も、消去の相手にならない。

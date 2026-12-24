@@ -1,0 +1,88 @@
+# condition_calls_error.ar — 条件の中の呼び出しで、示せないこと・書けない関数（dependent_types_plan.md の 9-3）
+fn is_even(let n: int) -> bool:
+    return n % 2 == 0
+
+fn half(let n: int) {is_even(n)} -> int:
+    return n // 2
+
+# ── 示せない
+fn direct(let n: int) -> int:
+    return half(n)                                  # expect: static ConditionUnproven
+
+fn other(let n: int, let m: int) -> int:
+    if is_even(n):
+        return half(m)                              # expect: static ConditionUnproven
+    return half(n + 2)                              # expect: static ConditionUnproven
+
+fn negated(let n: int) -> int:
+    if is_even(n):
+        return 0
+    return half(n)                                  # expect: static ConditionFalse
+
+fn changed(let start: int) -> int:
+    mut n = start
+    if is_even(n):
+        let a = half(n)                             # OK
+        n += 1
+        return a + half(n)                          # expect: static ConditionUnproven
+    return 0
+
+# ── 中身が変わった後
+class Account:
+    mut balance: int
+
+    fn can_pay(let self, let n: int) -> bool:
+        return n <= self.balance
+
+    fn pay(mut self, let n: int) {self.can_pay(n)} -> None:
+        self.balance = self.balance - n
+
+mut a = Account(100)
+if a.can_pay(60):
+    a.pay(60)                                       # OK
+    a.pay(60)                                       # expect: static ConditionUnproven
+
+# ── 結果が引数だけでは決まらない関数
+mut limit = 10
+
+fn under_limit(let n: int) -> bool:
+    return n < limit
+
+fn reads_global(let n: int) {under_limit(n)} -> int:                # expect: static UnsupportedCondition
+    return n
+
+fn log(let n: int) -> bool:
+    return under_limit(n)
+
+fn reads_through(let n: int) {log(n)} -> int:                       # expect: static UnsupportedCondition
+    return n
+
+fn ticks(let n: int) -> bool:
+    static mut calls = 0
+    calls += 1
+    return calls > n
+
+fn counts_calls(let n: int) {ticks(n)} -> int:                      # expect: static UnsupportedCondition
+    return n
+
+fn pops(mut xs: list[int]) -> bool:
+    return xs.pop() > 0
+
+fn writes_argument(mut xs: list[int]) {pops(xs)} -> int:            # expect: static UnsupportedCondition
+    return 1
+
+fn same_object(let xs: list[int]) {id(xs) == id(xs)} -> int:        # expect: static UnsupportedCondition
+    return 1
+
+fn calls_value(let f: function[int]->bool, let n: int) {f(n)} -> int:   # expect: static UnsupportedCondition
+    return n
+
+# ── 型の合わない呼び出し
+fn wrong_type(let s: str) {is_even(s)} -> int:                      # expect: static CallArgTypeMismatch
+    return 1
+
+fn not_bool(let n: int) {abs(n)} -> int:                            # expect: static UnsupportedCondition
+    return 1
+
+fn no_function(let n: int) {is_odd(n)} -> int:                      # expect: static UndefinedName
+    return 1

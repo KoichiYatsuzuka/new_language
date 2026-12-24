@@ -12,9 +12,10 @@
 // 容器の要素の比べ方と同じ）。
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use super::linear::{Atom, Cond, Poly};
-use super::terms::{compare, Term, Terms};
+use super::terms::{compare, Answer, Term, Terms};
 use crate::ast::BinOp;
 use crate::type_check::types::InferredType;
 
@@ -71,7 +72,10 @@ impl Terms {
         self.lit(Lit::Str(s.to_string()), || crate::dep_syntax::quoted(s))
     }
 
-    pub(crate) fn float(x: f64) -> Poly {
+    pub(crate) fn float(&self, x: f64) -> Poly {
+        if x == 0.0 && x.is_sign_negative() {
+            self.signed_zero.set(true);
+        }
         let b = x.to_bits() as i64;
         Poly::constant(match (x.is_nan(), b < 0) {
             (true, _) => NAN,
@@ -145,10 +149,20 @@ impl Terms {
         bit.add_const(BOOL)
     }
 
+    /// 呼び出し `name(ps..)` の結果の番号。
+    pub(crate) fn called(&mut self, name: &str, ps: Vec<Poly>, kind: Answer) -> Poly {
+        let p = self.poly(Term::Call(Rc::from(name), ps, kind));
+        match kind {
+            Answer::Bit => p.add_const(BOOL).unwrap_or(p),
+            Answer::Count | Answer::Other => p,
+        }
+    }
+
     /// 0 か 1 の記号か。
     fn is_bit(&self, p: &Poly) -> bool {
         let bit = |t: &Term| {
-            matches!(t, Term::Bool(_) | Term::Is(..) | Term::Tag(..) | Term::Elems(..) | Term::Flag(..) | Term::Num(_) | Term::Same(..) | Term::Less(..) | Term::Truth(_))
+            matches!(t, Term::Bool(_) | Term::Is(..) | Term::Tag(..) | Term::Elems(..) | Term::Flag(..) | Term::Num(_) | Term::Same(..) | Term::Less(..) | Term::Truth(_)
+                | Term::In(..) | Term::Call(.., Answer::Bit))
         };
         p.as_atom().is_some_and(|a| bit(self.term(a)))
     }
@@ -228,7 +242,7 @@ impl Terms {
                 _ => None,
             };
             if let Some(r) = r {
-                return Terms::float(r);
+                return self.float(r);
             }
         }
         // 和と積は、順序によらない
@@ -236,6 +250,13 @@ impl Terms {
             BinOp::Add | BinOp::Mul if q < p => self.applied(op, q, p),
             _ => self.applied(op, p, q),
         }
+    }
+
+    /// 決まっている文字列 `p` の `i` 文字目。
+    pub(crate) fn char_at(&self, p: &Poly, i: &Poly) -> Option<char> {
+        let (Lit::Str(s), k) = (self.lit_of(p)?, i.as_const()?) else { return None };
+        let n = s.chars().count() as i128;
+        s.chars().nth(usize::try_from(if k < 0 { k + n } else { k }).ok()?)
     }
 
     /// 2 つの文字列（か bytes）をつないだもの。つなぎ方の違い（`(a + b) + c` と `a + (b + c)`）はそろえる。
@@ -340,7 +361,7 @@ impl Terms {
     /// `float` どうしの比較。`NaN` は何とも等しくなく、大小も言えない。
     pub(crate) fn compare_floats(&mut self, op: &BinOp, p: &Poly, q: &Poly) -> Cond {
         let as_float = |t: &Terms, p: &Poly| match p.as_const() {
-            Some(_) => t.number(p).map(Terms::float),
+            Some(_) => t.number(p).map(|x| t.float(x)),
             None => Some(p.clone()),
         };
         let (Some(p), Some(q)) = (as_float(self, p), as_float(self, q)) else { return Cond::Opaque };
@@ -396,6 +417,29 @@ impl Terms {
     /// 決まっている、自分と等しい値（中に `NaN` が無い）か。
     pub(crate) fn equals_itself(&self, p: &Poly) -> bool {
         p.as_const().is_some_and(|k| !self.has_nan(k))
+    }
+
+    /// 番号 `p` が同じでも、違いの見える値がありうるか: `0.0` と `-0.0`・要素の順序だけが違う `set` / `dict`。記号の値は、どこにあっても
+    /// 同じ 1 つの値（かその写し）なので、違いは無い。
+    pub(crate) fn blurred(&self, p: &Poly) -> bool {
+        if let Some(k) = p.as_const() {
+            return match self.lit_of(p) {
+                Some(Lit::Items(g, ks)) => {
+                    let unordered = match g {
+                        Group::Set => ks.len() > 1,
+                        Group::Dict => ks.len() > 2,
+                        Group::List | Group::Tuple => false,
+                    };
+                    unordered || ks.iter().any(|k| self.blurred(&Poly::constant(*k)))
+                }
+                _ => k == FLOAT && self.signed_zero.get(),
+            };
+        }
+        p.atoms().any(|a| match self.term(a) {
+            Term::Item(p, _) | Term::Num(p) => self.blurred(p),
+            Term::Items(_, ps) | Term::App(_, ps) | Term::Call(_, ps, _) => ps.iter().any(|p| self.blurred(p)),
+            _ => false,
+        })
     }
 
     /// 決まっている値 `k` の中に `NaN` があるか。
@@ -461,6 +505,8 @@ impl Terms {
             Term::Num(p) => two(p, "==", p),
             Term::Same(p, q) => two(p, "==", q),
             Term::Less(p, q) => two(p, "<", q),
+            Term::In(p, q) => two(p, "in", q),
+            Term::Call(f, ps, _) => format!("{f}({})", ps.iter().map(|p| self.show(p)).collect::<Vec<_>>().join(", ")),
             Term::Items(g, ps) => self.show_items(*g, ps),
             Term::Item(p, i) => format!("{}[{i}]", self.show(p)),
             Term::App(op, ps) if ps.len() == 1 => format!("{op}{}", self.show(&ps[0])),
@@ -491,8 +537,8 @@ impl Terms {
 pub(super) fn nested(t: &Term) -> Vec<Atom> {
     match t {
         Term::Num(p) | Term::Item(p, _) => p.atoms().collect(),
-        Term::Same(p, q) | Term::Less(p, q) => p.atoms().chain(q.atoms()).collect(),
-        Term::Items(_, ps) | Term::App(_, ps) => ps.iter().flat_map(Poly::atoms).collect(),
+        Term::Same(p, q) | Term::Less(p, q) | Term::In(p, q) => p.atoms().chain(q.atoms()).collect(),
+        Term::Items(_, ps) | Term::App(_, ps) | Term::Call(_, ps, _) => ps.iter().flat_map(Poly::atoms).collect(),
         Term::Truth(c) => {
             let mut out = BTreeSet::new();
             c.collect_atoms(&mut out);

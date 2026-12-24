@@ -1,0 +1,133 @@
+# condition_calls.ar — 前提条件の中の、関数・メソッドの呼び出し（dependent_types_plan.md の 9-3）
+from ...lib.check import check_eq
+
+# ── 自分の関数
+fn is_even(let n: int) -> bool:
+    return n % 2 == 0
+
+fn half(let n: int) {is_even(n)} -> int:
+    return n // 2
+
+fn use_half(let n: int) -> int:
+    if is_even(n):
+        return half(n)
+    return -1
+
+check_eq(use_half(10), 5, "1")
+check_eq(use_half(7), -1, "2")
+
+# 早く戻った後も、分かっている
+fn early(let n: int) -> int:
+    if not is_even(n):
+        return 0
+    return half(n) + half(n)
+
+check_eq(early(6), 6, "3")
+check_eq(early(5), 0, "4")
+
+# 前提条件は、本体の中で成り立つ
+fn quarter(let n: int) {is_even(n) and is_even(n // 2)} -> int:
+    return half(n // 2)
+
+# 結果が `bool` でない関数
+fn digits(let n: int) -> int:
+    mut k = 1
+    mut m = n
+    while m >= 10:
+        m = m // 10
+        k += 1
+    return k
+
+fn pad(let n: int, let width: int) {digits(n) <= width} -> str:
+    return "0" * (width - digits(n)) + str(n)
+
+if digits(42) <= 5:
+    check_eq(pad(42, 5), "00042", "5")
+
+# ── 組み込みの関数とメソッド
+fn mean(let xs: list[float]) {len(xs) > 0 and sum(xs) > 0.0} -> float:
+    return sum(xs) / float(len(xs))
+
+let ws = [1.0, 3.0]
+if sum(ws) > 0.0:
+    check_eq(mean(ws), 2.0, "6")
+
+fn body(let line: str) {line.startswith("# ")} -> str:
+    return line[2:]
+
+for line in ["# title", "text"]:
+    if line.startswith("# "):
+        check_eq(body(line), "title", "7")
+
+fn single(let xs: list[int], let x: int) {xs.count(x) == 1} -> int:
+    return x
+
+let ys = [1, 2, 2]
+if ys.count(1) == 1:
+    check_eq(single(ys, 1), 1, "8")
+
+# ── インスタンスのメソッド
+class Account:
+    mut balance: int
+
+    fn can_pay(let self, let n: int) -> bool:
+        return n <= self.balance
+
+    fn pay(mut self, let n: int) {self.can_pay(n)} -> None:
+        self.balance = self.balance - n
+
+mut a = Account(100)
+if a.can_pay(30):
+    a.pay(30)
+check_eq(a.balance, 70, "9")
+
+fn can_both(let x: Account, let y: Account, let n: int) {x.can_pay(n) and y.can_pay(n)} -> bool:
+    return x.can_pay(n) and y.can_pay(n)
+
+let b = Account(5)
+if a.can_pay(5) and b.can_pay(5):
+    check_eq(can_both(a, b, 5), True, "10")
+
+# ── タグの述語を書いても同じ
+fn is_sorted(let xs: list[int]) -> bool:
+    for i in range(len(xs) - 1):
+        if xs[i] > xs[i + 1]:
+            return False
+    return True
+
+tag Sorted by is_sorted
+
+fn first_of(let xs: list[int]) {len(xs) > 0 and is_sorted(xs)} -> int:
+    return xs[0]
+
+fn lowest(let xs: Intersection[list[int], Sorted]) {len(xs) > 0} -> int:
+    return first_of(xs)
+
+let ss = [1, 2, 3]
+if is_sorted(ss):
+    check_eq(lowest(ss), 1, "11")
+    check_eq(first_of(ss), 1, "12")
+
+# ── 値テンプレートを、呼び出しの結果で決める
+fn evens(let xs: list[int]) -> int:
+    return len([x for x in xs if x % 2 == 0])
+
+fn count_evens<|N: int|>(let xs: list[int]) {evens(xs) == N} -> int:
+    return N
+
+check_eq(count_evens([1, 2, 4]), 2, "13")
+
+# ── 名前で渡す・省いた引数
+fn between(let x: int, let lo: int = 0, let hi: int = 10) -> bool:
+    return lo <= x and x < hi
+
+fn slot(let i: int) {between(i, hi = 4)} -> int:
+    return i
+
+fn use_slot(let i: int) -> int:
+    if between(x = i, lo = 0, hi = 4):
+        return slot(i)
+    return -1
+
+check_eq(use_slot(3), 3, "14")
+check_eq(use_slot(4), -1, "15")

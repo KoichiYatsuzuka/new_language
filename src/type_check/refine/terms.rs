@@ -7,7 +7,9 @@
 // 値の番号（[`ValueId`]）は、変わらない値 1 つに 1 つ（`flow.rs` が割り当てる）。`mut` の変数は、書き換えるたびに新しい番号の値を
 // 指すので、古い値について分かった事実は残ったままで、新しい値とは混ざらない（D-3）。
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 use super::codes::{nested, Group, Lit};
 use super::linear::{self, Atom, Cond, Poly, Verdict};
@@ -58,6 +60,20 @@ pub(crate) enum Term {
     Item(Poly, usize),
     /// 整数のほかの値の演算の結果。演算子が空のものは、つないだ文字列（bytes）
     App(&'static str, Vec<Poly>),
+    /// 前提条件に書いた呼び出し（関数・メソッドの名前と、引数）の結果。結果が引数だけで決まるものだけ（`asked.rs`）
+    Call(Rc<str>, Vec<Poly>, Answer),
+    /// 前提条件に書いた `a in b` の答え（真が 1、偽が 0）
+    In(Poly, Poly),
+}
+
+/// [`Term::Call`] の結果の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Answer {
+    /// 真偽（真が 1、偽が 0）
+    Bit,
+    /// 0 以上の整数
+    Count,
+    Other,
 }
 
 /// 記号の表。
@@ -76,6 +92,8 @@ pub(crate) struct Terms {
     shapes: Vec<Shape>,
     /// 番号が等しい（多項式が 0）なら成り立つこと（長さも等しい）
     implied: HashMap<Poly, Cond>,
+    /// `-0.0` を使うプログラムか（番号は `0.0` と同じだが、`str` などの結果は違う）
+    pub(super) signed_zero: Cell<bool>,
 }
 
 impl Terms {
@@ -96,6 +114,17 @@ impl Terms {
     /// もう作ってある記号。
     pub(crate) fn known(&self, t: &Term) -> Option<Poly> {
         self.ids.get(t).copied().map(Poly::atom)
+    }
+
+    /// もう作ってある記号の全部。
+    pub(crate) fn all(&self) -> impl Iterator<Item = (Atom, &Term)> {
+        self.terms.iter().enumerate().map(|(a, t)| (a as Atom, t))
+    }
+
+    /// 記号の中に出てくる値のうち、いちばん新しいもの。
+    pub(crate) fn newest(&self, a: Atom) -> Option<ValueId> {
+        let (v, inner) = self.parts(a);
+        inner.into_iter().filter_map(|b| self.newest(b)).chain(v).max()
     }
 
     /// 値 `v` の要素（`dict` なら値）が全部、形 `s` のものか。
@@ -131,7 +160,13 @@ impl Terms {
     /// 記号 `t` を使う判定に、条件 `c` を足す。
     pub(crate) fn link(&mut self, t: Term, c: Cond) {
         let a = self.atom(t);
-        self.links.insert(a, c);
+        let all = match self.links.remove(&a) {
+            None => c,
+            Some(known) if known == c => c,
+            Some(Cond::And(cs)) if cs.contains(&c) => Cond::And(cs),
+            Some(known) => Cond::And(vec![known, c]),
+        };
+        self.links.insert(a, all);
     }
 
     /// `eq`（番号が等しい、という条件）が成り立てば、`c` も成り立つ。
@@ -240,9 +275,10 @@ impl Terms {
     fn lemma(&self, a: Atom) -> Option<Cond> {
         let me = Poly::atom(a);
         Some(match self.term(a) {
-            Term::Int(_) | Term::Field(..) | Term::Items(..) | Term::Item(..) | Term::App(..) => return None,
-            Term::Len(_) | Term::Count(_) => Cond::Ge(me),
-            Term::Bool(_) | Term::Is(..) | Term::Tag(..) | Term::Elems(..) | Term::Flag(..) | Term::Num(_) | Term::Same(..) | Term::Less(..) => {
+            Term::Int(_) | Term::Field(..) | Term::Items(..) | Term::Item(..) | Term::App(..) | Term::Call(.., Answer::Other) => return None,
+            Term::Len(_) | Term::Count(_) | Term::Call(.., Answer::Count) => Cond::Ge(me),
+            Term::Bool(_) | Term::Is(..) | Term::Tag(..) | Term::Elems(..) | Term::Flag(..) | Term::Num(_) | Term::Same(..) | Term::Less(..)
+            | Term::In(..) | Term::Call(.., Answer::Bit) => {
                 let bit = Cond::And(vec![Cond::Ge(me.clone()), Cond::le(&me, &Poly::constant(1))]);
                 match self.links.get(&a) {
                     Some(c) => Cond::And(vec![bit, c.clone()]),

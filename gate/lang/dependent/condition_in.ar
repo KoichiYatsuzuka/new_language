@@ -1,0 +1,102 @@
+# condition_in.ar — 前提条件の中の `in` / `not in`（dependent_types_plan.md の 9-3）
+from ...lib.check import check_eq
+
+# ── 並べて書いた値のどれか
+fn open_as(let mode: str) {mode in ("r", "w")} -> str:
+    return "mode " + mode
+
+check_eq(open_as("r"), "mode r", "1")
+
+fn pick(let write: bool) -> str:
+    let mode = if write -> str:
+        block_return "w"
+    else:
+        block_return "r"
+    return open_as(mode)
+
+check_eq(pick(True), "mode w", "2")
+
+fn from_user(let mode: str) -> str:
+    if mode == "r" or mode == "w":
+        return open_as(mode)
+    return "?"
+
+check_eq(from_user("x"), "?", "3")
+check_eq(from_user("w"), "mode w", "4")
+
+# ── 辞書の鍵
+fn price(let prices: dict[str, int], let name: str) {name in prices} -> int:
+    return prices[name]
+
+let prices = {"tea": 3, "coffee": 4}
+check_eq(price(prices, "tea"), 3, "5")
+
+fn total(let prices: dict[str, int], let names: list[str]) -> int:
+    mut n = 0
+    for name in names:
+        if name in prices:
+            n += price(prices, name)
+    return n
+
+check_eq(total(prices, ["tea", "milk", "coffee"]), 7, "6")
+
+fn all_prices(let prices: dict[str, int]) -> int:
+    mut n = 0
+    for name in prices:
+        n += price(prices, name)
+    for name in prices.keys():
+        n += price(prices, name)
+    return n
+
+check_eq(all_prices(prices), 14, "7")
+
+mut stock: dict[str, int] = {}
+stock["milk"] = 2
+check_eq(price(stock, "milk"), 2, "8")
+
+# ── 範囲・リスト・集合・文字列
+fn digit(let n: int) {n in range(10)} -> str:
+    return str(n)
+
+fn small(let n: int) -> str:
+    if 0 <= n and n < 10:
+        return digit(n)
+    return "+"
+
+check_eq(small(7), "7", "9")
+check_eq(small(12), "+", "10")
+
+fn index_of(let xs: list[int], let x: int) {x in xs} -> int:
+    for i in range(len(xs)):
+        if xs[i] == x:
+            return i
+    return -1
+
+mut xs = [4, 5]
+xs.append(9)
+check_eq(index_of(xs, 9), 2, "11")
+for x in xs:
+    check_eq(xs[index_of(xs, x)], x, "12")
+
+fn cut(let s: str, let sep: str) {sep in s and len(sep) > 0} -> str:
+    return s.split(sep)[0]
+
+check_eq(cut("a=b", "="), "a", "13")
+fn head(let s: str) -> str:
+    if "=" in s:
+        return cut(s, "=")
+    return s
+
+check_eq(head("k=v"), "k", "14")
+
+# ── 無いこと
+class Registry:
+    mut names: set[str]
+
+    fn add(mut self, let name: str) {name not in self.names} -> None:
+        self.names.add(name)
+
+mut r = Registry({"a"})
+if "b" not in r.names:
+    r.add("b")
+check_eq(len(r.names), 2, "15")

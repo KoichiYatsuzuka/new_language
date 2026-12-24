@@ -446,4 +446,9 @@ impl TypeRegistry {
     pub(super) fn new_type_original(&self, name: &str) -> Option<&str> {
         self.new_type_originals.get(&*self.resolve(name)).map(|s| s.as_str())
     }
+
+    /// クラスを元にした `new_type` があるか。
+    pub(super) fn has_class_new_types(&self) -> bool {
+        self.new_type_originals.iter().any(|(n, o)| n != o && self.known_class_names.contains(o) && !self.new_type_originals.contains_key(o))
+    }
 }

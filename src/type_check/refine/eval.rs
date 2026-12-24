@@ -11,10 +11,10 @@ use super::decl::Place;
 use super::flow::{Flow, Frame};
 use super::linear::{Cond, Poly};
 use super::state::{Open, State, VarDecl};
-use super::terms::{Term, ValueId};
+use super::terms::ValueId;
 use super::flow::ProblemKind;
 use super::ty::{Shape, Touch};
-use super::value::{Info, Kind, Seq};
+use super::value::{Info, Kind};
 use crate::ast::{BinOp, DepExpr, DictEntry, Expr, SeqEntry, UnaryOp};
 use crate::dep_syntax::shown as text;
 use crate::type_check::types::InferredType;
@@ -112,6 +112,15 @@ impl<'a> Flow<'a> {
                 let a = if same { self.eval_class_operand(st, left) } else { self.eval(st, left) };
                 let b = if same { self.eval_class_operand(st, right) } else { self.eval(st, right) };
                 match op {
+                    BinOp::In | BinOp::NotIn => {
+                        let c = self.membership(st, a, b, self.type_at(left), self.type_at(right), Some(span));
+                        self.bool_value(if *op == BinOp::In { c } else { c.negate() })
+                    }
+                    BinOp::NotEq if self.reach.asked.names.contains("__eq__") && self.only_eq(a) => {
+                        let v = self.operator_method(st, &BinOp::Eq, a, b, Some(span)).unwrap_or_else(|| self.opaque_bool());
+                        let c = self.info(v).cond.clone().unwrap_or(Cond::Opaque).negate();
+                        self.bool_value(c)
+                    }
                     BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
                         let method = self.operator_method(st, op, a, b, Some(span));
                         method.unwrap_or_else(|| self.comparison(op, a, b, self.type_at(left), self.type_at(right)))
@@ -158,7 +167,7 @@ impl<'a> Flow<'a> {
                 self.check_value_use(&fs, class.as_ref(), e.anchor_span());
                 self.class_or_unknown(class)
             }
-            Expr::Subscript { object, index, .. } => self.subscript(st, object, index),
+            Expr::Subscript { object, index, .. } => self.subscript(st, e, object, index),
             Expr::Slice { begin, end, step } => {
                 for e in [begin, end, step].into_iter().flatten() {
                     self.eval(st, e);
@@ -179,11 +188,19 @@ impl<'a> Flow<'a> {
             Expr::IsType { expr, negated, type_name, .. } => {
                 let v = self.eval(st, expr);
                 self.check_testable(expr, type_name);
-                let c = self.is_type(st, v, type_name);
+                let c = self.is_type(st, v, type_name, self.type_at(expr));
                 self.bool_value(if *negated { c.negate() } else { c })
             }
             // 同じ値を、絞り込んだ型で読む（型は注釈から付く）
-            Expr::MustBe { expr, .. } => self.eval(st, expr),
+            Expr::MustBe { expr, guard_type, .. } => {
+                let v = self.eval(st, expr);
+                let t = self.tables.ty(&self.module, guard_type);
+                if self.reach.asked.tests && !t.has_values() && t.first_tag().is_none() {
+                    let c = self.type_test(v, guard_type, self.type_at(expr));
+                    st.assume(c);
+                }
+                v
+            }
             // 呼び先の値テンプレートは `call` が読む
             Expr::Dep(d) => match &**d {
                 DepExpr::ValueArgs { base, .. } => self.eval(st, base),
@@ -200,7 +217,10 @@ impl<'a> Flow<'a> {
     pub(super) fn read_var(&mut self, st: &State, name: &str) -> ValueId {
         let Some(i) = st.find(name) else {
             let module = Rc::clone(&self.module);
-            let v = self.named_value(&module, name).unwrap_or_else(|| self.unknown());
+            let v = self.named_value(&module, name).unwrap_or_else(|| {
+                self.undecided(|| format!("`{name}` is not a parameter or a constant"));
+                self.unknown()
+            });
             self.terms.label(v, || name.to_string());
             return v;
         };
@@ -407,11 +427,8 @@ impl<'a> Flow<'a> {
         let (x, y) = (self.info(a).clone(), self.info(b).clone());
         let v = match op {
             BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq => return self.comparison(op, a, b, None, None),
-            BinOp::In | BinOp::NotIn => {
-                let c = self.contains(a, &x, &y);
-                self.bool_value(if *op == BinOp::In { c } else { c.negate() })
-            }
-            BinOp::And | BinOp::Or | BinOp::RefEq => self.opaque_bool(),
+            // `in` は `eval_inner` が見る（累積代入・宣言の式には無い）
+            BinOp::In | BinOp::NotIn | BinOp::And | BinOp::Or | BinOp::RefEq => self.opaque_bool(),
             BinOp::Add if x.len.is_some() && x.kind == y.kind && x.kind != Kind::Bag => {
                 let len = x.len.as_ref().zip(y.len.as_ref()).and_then(|(m, n)| m.add(n));
                 let v = self.sized_value(x.kind, len);
@@ -430,11 +447,22 @@ impl<'a> Flow<'a> {
                 self.keep_elem_shape(st, v, &[seq]);
                 v
             }
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Sub if x.kind == Kind::Bag && y.kind == Kind::Bag => {
+                let v = self.sized_value(Kind::Bag, None);
+                self.info_mut(v).ty = self.type_of_value(a).filter(|t| self.type_of_value(b).as_ref() == Some(t));
+                v
+            }
             _ => match (&x.int, &y.int) {
                 (Some(p), Some(q)) if *op != BinOp::Div => {
-                    let r = self.terms.arith(op, p, q);
-                    // 負の指数の `**` は整数にならない
-                    if r.is_none() && *op == BinOp::Pow { self.unknown() } else { self.int_value(r) }
+                    match self.terms.arith(op, p, q) {
+                        // 負の指数の `**` は整数にならない
+                        None if *op == BinOp::Pow => self.unknown(),
+                        None => {
+                            let r = self.terms.applied(op, p, q);
+                            self.int_value(Some(r))
+                        }
+                        r => self.int_value(r),
+                    }
                 }
                 _ => self.unknown(),
             },
@@ -443,8 +471,17 @@ impl<'a> Flow<'a> {
         let i = self.info(v);
         if i.int.is_none() && i.cond.is_none() && [a, b].into_iter().all(|v| self.type_of_value(v).is_some_and(|t| is_plain(&t))) {
             self.info_mut(v).app = Some((op.clone(), a, b));
+            if x.kind == Kind::Bag && self.info(v).ty.is_some() {
+                return self.same_as_before(v);
+            }
         }
         v
+    }
+
+    /// 同じ番号の値を前にも作っていれば、それ。
+    fn same_as_before(&mut self, v: ValueId) -> ValueId {
+        let p = self.code_of(v);
+        *self.coded.entry(p).or_insert(v)
     }
 
     /// 比較 `a op b`（クラスのメソッドを呼ばないもの）。`ta` / `tb` は、ここでの型。
@@ -463,38 +500,9 @@ impl<'a> Flow<'a> {
         self.bool_value(if *op == BinOp::Eq { eq } else { eq.negate() })
     }
 
-    /// `x in y`。`a` は `x` の値。
-    fn contains(&mut self, a: ValueId, x: &Info, y: &Info) -> Cond {
-        if let (Some(i), Some(Seq::Range { start, stop, step })) = (&x.int, &y.seq) {
-            let (lo, hi) = if *step > 0 {
-                (Cond::le(start, i), Cond::lt(i, stop))
-            } else {
-                (Cond::le(i, start), Cond::lt(stop, i))
-            };
-            let mut all = vec![lo, hi];
-            if step.abs() != 1 {
-                let v = self.opaque_bool();
-                all.push(self.info(v).cond.clone().unwrap_or(Cond::Opaque));
-            }
-            return Cond::And(all);
-        }
-        if let Some(items) = y.items.clone().filter(|items| (1..=8).contains(&items.len())) {
-            // 要素との比べ方は `==` と同じ。ただし、違う型の要素とは等しくない（`1` と `1.0`）
-            let own = self.type_of_value(a);
-            let same = |f: &Self, e: ValueId| own.is_some() && f.type_of_value(e) == own && !matches!(own.as_deref(), Some(InferredType::Unresolved));
-            let each: Option<Vec<Cond>> =
-                items.iter().map(|e| if same(self, *e) { self.compared(&BinOp::Eq, a, *e, None, None) } else { None }).collect();
-            if let Some(each) = each {
-                return Cond::Or(each);
-            }
-        }
-        let v = self.opaque_bool();
-        let hit = self.info(v).cond.clone().unwrap_or(Cond::Opaque);
-        // 空の容器には何も入っていない（空の文字列は、どの文字列にも入っている）
-        match &y.len {
-            Some(n) if y.kind != Kind::Text => Cond::And(vec![hit, Cond::lt(&Poly::default(), n)]),
-            _ => hit,
-        }
+    /// クラスの値 `v` が、`__eq__` だけを持つか（`!=` は `not __eq__` になる）。
+    fn only_eq(&self, v: ValueId) -> bool {
+        self.info(v).class.as_ref().is_some_and(|c| c.methods.contains_key("__eq__") && !c.methods.contains_key("__ne__"))
     }
 
     /// `max(n, 0)`。`n >= 0`（か `n <= 0`）と示せるなら、簡単にする。
@@ -509,21 +517,23 @@ impl<'a> Flow<'a> {
         }
     }
 
-    fn subscript(&mut self, st: &mut State, object: &Expr, index: &Expr) -> ValueId {
+    fn subscript(&mut self, st: &mut State, e: &Expr, object: &Expr, index: &Expr) -> ValueId {
         let o = self.eval(st, object);
+        let before = self.vals.len();
         if let Some(fs) = self.info(o).class.as_ref().and_then(|c| c.methods.get("__getitem__")).cloned() {
             let i = self.eval(st, index);
             return self.call_known(st, &fs, Some(o), Some(object), &[], &[Arg::plain(index, i)], object.anchor_span());
         }
         self.check_untyped(o, "__getitem__", object.anchor_span());
         if let Expr::Slice { begin, end, step } = index {
-            return self.slice(st, o, begin.as_deref(), end.as_deref(), step.as_deref());
+            return self.slice(st, e, (object, o), [begin.as_deref(), end.as_deref(), step.as_deref()]);
         }
         let i = self.eval(st, index);
         let (kind, len) = (self.info(o).kind, self.info(o).len.clone());
         if kind == Kind::Bag {
             let shape = self.common_elem(st, o).map(Rc::new);
-            return self.new_value(Info { shape, ..Info::default() });
+            let r = self.new_value(Info { shape, ..Info::default() });
+            return self.keyed_builtin(st, e, "__getitem__", Some((object, o)), &[Arg::plain(index, i)], r, before);
         }
         let Some(p) = self.info(i).int.clone() else { return self.unknown() };
         match (kind, len) {
@@ -535,7 +545,12 @@ impl<'a> Flow<'a> {
                 st.assume(Cond::lt(&p, &n));
                 if kind == Kind::Text {
                     let bytes = matches!(self.type_at(object), Some(InferredType::Bytes));
-                    return if bytes { self.unknown() } else { self.sized_value(Kind::Text, Some(Poly::constant(1))) };
+                    // 決まっている文字列の、決まっている文字
+                    if let Some(c) = self.known_code(o).and_then(|q| self.terms.char_at(&q, &p)) {
+                        return self.constant(&Expr::Str(c.to_string().into())).unwrap_or_else(|| self.unknown());
+                    }
+                    let r = if bytes { self.unknown() } else { self.sized_value(Kind::Text, Some(Poly::constant(1))) };
+                    return self.keyed_builtin(st, e, "__getitem__", Some((object, o)), &[Arg::plain(index, i)], r, before);
                 }
                 let p = self.index_from_front(o, p);
                 self.read_elem(st, o, &p)
@@ -545,22 +560,25 @@ impl<'a> Flow<'a> {
     }
 
     /// `o[begin:end:step]`。
-    fn slice(&mut self, st: &mut State, o: ValueId, begin: Option<&Expr>, end: Option<&Expr>, step: Option<&Expr>) -> ValueId {
-        let mut bound = |f: &mut Self, e: Option<&Expr>| -> Option<Option<Poly>> {
-            match e {
+    fn slice(&mut self, st: &mut State, e: &Expr, (object, o): (&Expr, ValueId), bounds: [Option<&Expr>; 3]) -> ValueId {
+        let mut args = Vec::new();
+        let mut bound = |f: &mut Self, i: usize| -> Option<Option<Poly>> {
+            match bounds[i] {
                 None => Some(None),
                 Some(e) => {
                     let v = f.eval(st, e);
+                    args.push(Arg { name: Some(["begin", "end", "step"][i]), expr: e, val: v, loose: false });
                     // `last` / `begin` のような添字の値は数えない
                     f.info(v).int.clone().map(Some)
                 }
             }
         };
-        let (b, e, s) = (bound(self, begin), bound(self, end), bound(self, step));
+        let (b, t, s) = (bound(self, 0), bound(self, 1), bound(self, 2));
+        let before = self.vals.len();
         let kind = self.info(o).kind;
         let Some(n) = self.info(o).len.clone().filter(|_| kind != Kind::Bag && kind != Kind::Unknown) else { return self.unknown() };
-        let len = match (b, e, s) {
-            (Some(b), Some(e), Some(s)) => self.slice_len(st, &n, b, e, s),
+        let len = match (b, t, s) {
+            (Some(b), Some(t), Some(s)) => self.slice_len(st, &n, b, t, s),
             _ => None,
         };
         let v = self.sized_value(kind, len.clone());
@@ -571,7 +589,7 @@ impl<'a> Flow<'a> {
             }
         }
         self.keep_elem_shape(st, v, &[o]);
-        v
+        self.keyed_builtin(st, e, "__getitem__", Some((object, o)), &args, v, before)
     }
 
     fn slice_len(&mut self, st: &State, n: &Poly, b: Option<Poly>, e: Option<Poly>, s: Option<Poly>) -> Option<Poly> {
@@ -685,14 +703,13 @@ impl<'a> Flow<'a> {
 
     // ── 型 ────────────────────────────────────────────────────────────────────
 
-    /// `v is T`。
-    pub(super) fn is_type(&mut self, st: &State, v: ValueId, t: &str) -> Cond {
+    /// `v is T`。`seen`: 型検査が、ここで `v` に付けた型。
+    pub(super) fn is_type(&mut self, st: &State, v: ValueId, t: &str, seen: Option<&InferredType>) -> Cond {
         // ⚠ 「`None` ではない」とは言わない。値が持つもの（長さ・クラス）は、別の枝で絞り込んだ型から付いたものかもしれない
         if t == "None" && self.info(v).is_none {
             return Cond::True;
         }
-        // 型は中身の性質なので、写しとも共有する
-        let c = self.flag(Term::Is(self.content_of(v), t.to_string()));
+        let c = self.type_test(v, t, seen);
         let ty = self.tables.ty(&self.module, t);
         // 要素の型の無い `list` / `dict` は、使う所の型検査の印に残らない
         if let Some(bare) = InferredType::from_ann(t).filter(|t| super::value::kind_of(t) != Kind::Unknown) {

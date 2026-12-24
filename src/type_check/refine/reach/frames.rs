@@ -199,3 +199,23 @@ pub(in crate::type_check::refine) fn each_expr(body: &[Stmt], f: &mut dyn FnMut(
     InFrame { stmt: &mut |_| {}, expr: f }.body(body);
     frames(body, &mut |inner| each_expr(inner.body, f));
 }
+
+/// `body` の文を、入れ子の本体と式の中の文も含めて全部渡す（取り込んだモジュールの本体は含まない）。
+pub(super) fn each_stmt(body: &[Stmt], f: &mut dyn FnMut(&Stmt)) {
+    fn in_expr(e: &Expr, f: &mut dyn FnMut(&Stmt)) {
+        expr_walk::each_subpart(e, &mut |p| match p {
+            SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => in_expr(e, f),
+            SubPart::Body(b) => each_stmt(b, f),
+            SubPart::ForTarget(_) => {}
+        });
+    }
+    for s in body {
+        f(s);
+        stmt_walk::each_subpart(s, &mut |p| match p {
+            StmtPart::Expr(e) | StmtPart::MatchPattern(e) => in_expr(e, f),
+            StmtPart::Control(b) | StmtPart::GenBody(b) | StmtPart::TypeBody(b) | StmtPart::ProtocolBody(b) | StmtPart::AsyncBody(b) => each_stmt(b, f),
+            StmtPart::FnBody { body, .. } => each_stmt(body, f),
+            StmtPart::ModuleBody(_) | StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) | StmtPart::TargetName(_) => {}
+        });
+    }
+}

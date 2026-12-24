@@ -1,0 +1,79 @@
+# condition_is.ar — 前提条件の中の `is` / `is not`（dependent_types_plan.md の 9-3）
+from ...lib.check import check_eq
+
+# ── 本体では、条件のとおりに絞り込まれている
+fn value_of(let x: Option[int]) {x is not None} -> int:
+    return x + 1
+
+check_eq(value_of(4), 5, "1")
+
+fn safe(let x: Option[int]) -> int:
+    if x is not None:
+        return value_of(x)
+    return 0
+
+check_eq(safe(1), 2, "2")
+check_eq(safe(None), 0, "3")
+
+fn text(let v: Union[int, str]) {v is str} -> int:
+    return len(v)
+
+fn either(let v: Union[int, str]) -> int:
+    if v is int:
+        return v
+    return text(v)
+
+check_eq(either("abc"), 3, "4")
+check_eq(either(7), 7, "5")
+
+# ── 組み合わせ
+fn default(let x: Option[int], let y: Option[int]) {x is not None or y is not None} -> int:
+    if x is not None:
+        return x
+    return y mustbe int
+
+check_eq(default(None, 3), 3, "6")
+check_eq(default(2, None), 2, "7")
+
+# ── クラスと trait
+trait Shape:
+    fn area(let self) -> float:
+        ...
+
+class Sq(Shape):
+    let a: float
+
+    fn area(let self) -> float:
+        return self.a * self.a
+
+class Circle(Shape):
+    let r: float
+
+    fn area(let self) -> float:
+        return 3.0 * self.r * self.r
+
+fn side(let s: Shape) {s is Sq} -> float:
+    return s.a
+
+check_eq(side(Sq(2.0)), 2.0, "8")
+
+fn sides(let shapes: list[Shape]) -> float:
+    mut n = 0.0
+    for s in shapes:
+        if s is Sq:
+            n += side(s)
+    return n
+
+check_eq(sides([Sq(1.0), Circle(2.0), Sq(3.0)]), 4.0, "9")
+
+# ── フィールド
+class Node:
+    let value: int
+    mut next: Option[int]
+
+fn follow(let n: Node) {n.next is not None} -> int:
+    return n.next mustbe int
+
+let node = Node(1, 2)
+if node.next is not None:
+    check_eq(follow(node), 2, "10")

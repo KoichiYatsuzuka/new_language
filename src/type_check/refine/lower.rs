@@ -23,7 +23,9 @@ use super::build::{given_names, given_params, hidden_param, At};
 use super::flow::{Problem, ProblemKind};
 use super::sigs::{qualify, Checks, ClassInfo, Def, Each, FieldInfo, FnInfo, Hidden, Tables, ValueTy};
 use super::ty::{is_container, parse, Ty};
-use crate::ast::{Accessibility, BinOp, CallArg, CodePiece, DepExpr, DictEntry, Expr, FieldKind, MatchArm, MatchPattern, Param, SeqEntry, Stmt};
+use crate::ast::{
+    Accessibility, BinOp, CallArg, CodePiece, DepExpr, DepSig, DictEntry, Expr, FieldKind, MatchArm, MatchPattern, Param, SeqEntry, Stmt, ValueParam,
+};
 use crate::dep_syntax::{shown, CHECKED, CHECKED_SET, TAG_ASSUMED, TAG_HOLDS};
 use crate::token::Span;
 
@@ -354,6 +356,10 @@ impl Lower<'_> {
         if self.depth > 0 {
             self.locals.push(name.clone());
         }
+        if let Some((c, f)) = written.as_ref().and_then(|d| d.cond.as_ref()).zip(info.as_ref()) {
+            let at = c.anchor_span().map_or_else(|| self.here(), |s| At(s.clone()));
+            *dep = Some(self.typed_condition(f, c, &at));
+        }
         let known = self.locals.len();
         self.depth += 1;
         self.stmts(body);
@@ -419,10 +425,30 @@ impl Lower<'_> {
     /// クラスの値テンプレートの名前（`L`）を `self.L` にした写し。
     fn class_values(&self, e: &Expr, at: &At) -> Expr {
         let mut e = at.copy(e);
-        if let (Some(c), Some(true)) = (&self.class, self.method) {
-            replace_names(&mut e, &|n| c.values.iter().any(|v| v == n).then(|| at.attr(at.ident("self"), n)));
-        }
+        self.read_class_values(&mut e, at);
         e
+    }
+
+    /// 前提条件の、実行時に確かめる式（消した後の形）。
+    fn runtime_condition(&mut self, e: &Expr, at: &At) -> Expr {
+        let mut e = self.class_values(e, at);
+        self.expr(&mut e);
+        e
+    }
+
+    /// 型検査に見せる前提条件。式の番号は変えない: 依存型の検査が、型検査の付けた型を同じ番号で引く。
+    fn typed_condition(&mut self, f: &FnInfo, cond: &Expr, at: &At) -> Box<DepSig> {
+        let mut cond = cond.clone();
+        self.read_class_values(&mut cond, at);
+        self.expr(&mut cond);
+        let values = f.values.with_tys().map(|(n, t)| ValueParam { name: n.clone(), ty: t.core.clone(), span: at.0.clone() });
+        Box::new(DepSig { values: values.collect(), cond: Some(cond) })
+    }
+
+    fn read_class_values(&self, e: &mut Expr, at: &At) {
+        if let (Some(c), Some(true)) = (&self.class, self.method) {
+            replace_names(e, &|n| c.values.iter().any(|v| v == n).then(|| at.attr(at.ident("self"), n)));
+        }
     }
 
     /// 呼び先の `<|3, n|>` を外し、隠れた引数に渡すもの（`N = 3`）を返す。
@@ -704,6 +730,21 @@ impl Lower<'_> {
     }
 }
 
+/// 関数の呼び出し（`len` / `min` / `max` のほか）・`in`・型テストを使う式か。値は、型検査の付けた型で走らせて求める（`asked.rs`）。
+pub(super) fn needs_types(e: &Expr) -> bool {
+    let mut hit = match e {
+        Expr::IsType { .. } | Expr::BinOp { op: BinOp::In | BinOp::NotIn, .. } => true,
+        Expr::Call { func, .. } => !matches!(func.as_ref(), Expr::Ident { name, .. } if matches!(name.as_str(), "len" | "min" | "max")),
+        _ => false,
+    };
+    crate::expr_walk::each_subpart(e, &mut |p| {
+        if let crate::expr_walk::SubPart::Plain(e) | crate::expr_walk::SubPart::Control(e) = p {
+            hit |= needs_types(e);
+        }
+    });
+    hit
+}
+
 /// 足すメソッド（`-> None`）。
 fn method_def(name: String, params: Vec<Param>, body: Vec<Stmt>) -> Stmt {
     Stmt::FnDef {
@@ -804,20 +845,24 @@ pub(super) fn replace_names(e: &mut Expr, f: &dyn Fn(&str) -> Option<Expr>) {
                 }
             }
         }
-        Expr::MustBe { expr, .. } => replace_names(expr, f),
+        Expr::MustBe { expr, .. } | Expr::IsType { expr, .. } => replace_names(expr, f),
         Expr::Subscript { object, index, .. } => {
             replace_names(object, f);
             replace_names(index, f);
         }
-        // 呼ぶのは組み込みの `len` / `min` / `max` だけ
-        Expr::Call { args, .. } => {
+        Expr::Call { func, args, .. } => {
+            // 関数の名前は置き換えない（値テンプレートは呼べない）
+            if let Expr::Attr { object, .. } = func.as_mut() {
+                replace_names(object, f);
+            }
             for a in args {
-                if let CallArg::Positional(e) = a {
-                    replace_names(e, f);
+                match a {
+                    CallArg::Positional(e) | CallArg::Keyword { name: _, value: e } | CallArg::Spread(e) | CallArg::KwSpread(e) => replace_names(e, f),
+                    CallArg::Variadic(es) => es.iter_mut().for_each(|e| replace_names(e, f)),
                 }
             }
         }
-        // 値テンプレートの式は上の形だけ（ほかの形は `decl.rs` が静的エラーにする）
+        // 値テンプレート・前提条件の式は上の形だけ（ほかの形は `decl.rs` が静的エラーにする）
         _ => {}
     }
 }

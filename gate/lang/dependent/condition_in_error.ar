@@ -1,0 +1,60 @@
+# condition_in_error.ar — `in` の条件で、示せないこと（dependent_types_plan.md の 9-3）
+fn open_as(let mode: str) {mode in ("r", "w")} -> str:
+    return mode
+
+let bad = open_as("x")                              # expect: static ConditionFalse
+
+fn unknown_mode(let mode: str) -> str:
+    return open_as(mode)                            # expect: static ConditionUnproven
+
+fn price(let prices: dict[str, int], let name: str) {name in prices} -> int:
+    return prices[name]
+
+let prices = {"tea": 3, "coffee": 4}
+let milk = price(prices, "milk")                    # expect: static ConditionFalse
+
+fn missing(let prices: dict[str, int], let name: str) -> int:
+    if name in prices:
+        return 0
+    return price(prices, name)                      # expect: static ConditionFalse
+
+fn wrong_dict(let p: dict[str, int], let q: dict[str, int]) -> int:
+    mut n = 0
+    for name in p:
+        n += price(p, name)                         # OK
+        n += price(q, name)                         # expect: static ConditionUnproven
+    return n
+
+fn changed(let name: str) -> int:
+    mut d = {"tea": 3}
+    d[name] = 1
+    let a = price(d, name)                          # OK
+    d.pop(name)
+    return a + price(d, name)                       # expect: static ConditionUnproven
+
+# 回している間に足した要素は、元のリストには無い
+fn at(let xs: list[int], let x: int) {x in xs} -> int:
+    return x
+
+fn grows() -> int:
+    mut xs = [1]
+    let before = xs
+    mut n = 0
+    for x in xs:
+        if x < 5:
+            xs.append(x + 1)
+        n += at(before, x)                          # expect: static ConditionUnproven
+    return n
+
+# ── 答えが値だけでは決まらない比べ方
+class Name:
+    let text: str
+
+    fn __eq__(let self, let other: Name) -> bool:
+        return self.text == other.text
+
+fn known(let ns: list[Name], let n: Name) {n in ns} -> int:         # expect: static UnsupportedCondition
+    return 1
+
+fn wrong_type(let xs: list[int], let s: str) {s in xs} -> int:      # expect: static CrossTypeEquality
+    return 1

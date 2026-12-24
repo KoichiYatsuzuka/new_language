@@ -1,0 +1,134 @@
+# condition_state_error.ar — 確かめた後に中身が変わったら、確かめた条件は使えない（dependent_types_plan.md の 9-3）
+class Box:
+    mut n: int
+    mut xs: list[int]
+    fn ok(let self) -> bool:
+        return self.n > 0
+    fn has(let self, let k: int) -> bool:
+        return k in self.xs
+    fn take(mut self) {self.ok()} -> int:
+        self.n -= 1
+        return self.n
+    fn get(let self, let k: int) {self.has(k)} -> int:
+        return k
+    fn drop(mut self) -> None:
+        self.n = 0
+
+fn twice(mut b: Box) -> int:
+    if b.ok():
+        let x = b.take()
+        return b.take()                      # expect: static ConditionUnproven
+    return 0
+
+fn by_method(mut b: Box) -> int:
+    if b.ok():
+        b.drop()
+        return b.take()                      # expect: static ConditionUnproven
+    return 0
+
+fn by_field(mut b: Box) -> int:
+    if b.ok():
+        b.n = 0
+        return b.take()                      # expect: static ConditionUnproven
+    return 0
+
+fn by_other_name(mut b: Box, mut c: Box) -> int:
+    if b.ok():
+        c.n = 0
+        return b.take()                      # expect: static ConditionUnproven
+    return 0
+
+# 写しは別のもの
+fn copied(mut b: Box) -> int:
+    if b.ok():
+        mut c = b
+        c.n = 0
+        let z = c.take()                     # expect: static ConditionUnproven
+        return b.take()                      # OK
+    return 0
+
+fn inside(mut b: Box) -> int:
+    if b.has(3):
+        b.xs.append(1)
+        return b.get(3)                      # expect: static ConditionUnproven
+    return 0
+
+fn by_nested(mut b: Box) -> int:
+    fn wipe() -> None:
+        b.xs = [0]
+    if b.has(3):
+        wipe()
+        return b.get(3)                      # expect: static ConditionUnproven
+    return 0
+
+fn by_task(mut b: Box) -> int:
+    mut mng = AsyncManager()
+    if b.has(3):
+        mng <- async->None:
+            b.xs = [0]
+        mng.wait_for_finish()
+        return b.get(3)                      # expect: static ConditionUnproven
+    return 0
+
+# ── ループの中で変わる
+fn is_member(let xs: list[int], let x: int) -> bool:
+    return x in xs
+
+fn index_of(let xs: list[int], let x: int) {is_member(xs, x)} -> int:
+    return xs.index(x)
+
+fn in_loop(mut xs: list[int]) -> int:
+    mut n = 0
+    if is_member(xs, 1):
+        for x in range(3):
+            n += index_of(xs, 1)             # expect: static ConditionUnproven
+            xs.append(x)
+    return n
+
+fn other_argument(let xs: list[int], let ys: list[int], mut x: int) -> int:
+    if is_member(xs, x):
+        x += 1
+        return index_of(xs, x)               # expect: static ConditionUnproven
+    if is_member(xs, 1) and len(xs) == len(ys):
+        return index_of(ys, 1)               # expect: static ConditionUnproven
+    return 0
+
+# ── 要素と辞書
+fn price(let d: dict[str, int], let k: str) {k in d and d[k] > 0} -> int:
+    return d[k]
+
+fn stored(mut d: dict[str, int], let k: str) -> int:
+    if k in d and d[k] > 0:
+        let r = price(d, k)
+        d[k] = -1
+        return r + price(d, k)               # expect: static ConditionUnproven
+    return 0
+
+fn at(let xs: list[int], let i: int) {0 <= i and i < len(xs) and xs[i] > 0} -> int:
+    return xs[i]
+
+fn moved(mut xs: list[int], let i: int, let j: int) -> int:
+    if 0 <= i and i < len(xs) and 0 <= j and j < len(xs) and xs[i] > 0:
+        let r = at(xs, i) + at(xs, j)        # expect: static ConditionUnproven
+        xs[j] = 0
+        return r + at(xs, i)                 # expect: static ConditionUnproven
+    return 0
+
+# ── `!=` だけ・別の引数の順
+class Pt:
+    let x: int
+    fn __eq__(let self, let o: Pt) -> bool:
+        return self.x == o.x
+
+fn near(let a: Pt, let b: Pt) -> bool:
+    return abs(a.x - b.x) < 3
+
+fn between(let a: Pt, let b: Pt) {near(a, b) and a != b} -> int:
+    return 1
+
+fn order(let a: Pt, let b: Pt) -> int:
+    if near(b, a) and a != b:
+        return between(a, b)                 # expect: static ConditionUnproven
+    if near(a, b):
+        return between(a, b)                 # expect: static ConditionUnproven
+    return 0

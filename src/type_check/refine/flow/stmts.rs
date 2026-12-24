@@ -508,7 +508,7 @@ impl<'a> Flow<'a> {
                     let same = if python { None } else { self.compared(&BinOp::Eq, subj, v, ta, tb) };
                     same.unwrap_or(Cond::Opaque)
                 }
-                MatchPattern::IsType(t) => self.is_type(&cur, subj, t),
+                MatchPattern::IsType(t) => self.is_type(&cur, subj, t, self.type_at(subject)),
             };
             let mut then = cur.clone();
             then.assume(c.clone());

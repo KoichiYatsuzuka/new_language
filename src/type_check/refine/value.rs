@@ -25,6 +25,10 @@ pub(super) enum Seq {
     /// `enumerate(inner, start)`
     Enumerate { inner: ValueId, start: Poly },
     Zip(Vec<ValueId>),
+    /// `d.keys()`
+    Keys(ValueId),
+    /// `d.items()`
+    Items(ValueId),
 }
 
 /// 長さを持つ値の種類。
