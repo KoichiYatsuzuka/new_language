@@ -1,0 +1,17 @@
+# tuple_element_types_error.ar — タプルの要素を、合わない型の変数に入れる（open_bugs.md の #98）
+#
+# ⚠ 以前は、0 以上のリテラルの位置のほかはどれも通り、注釈と違う型の値が入った。
+let t = (1, "a")
+mut i = 0
+let same = (1, 2)
+
+let a: bool = t[-1]             # expect: static VarTypeMismatch
+let b: bool = t[i]              # expect: static VarTypeMismatch
+let c: bool = same[i]           # expect: static VarTypeMismatch
+let d: str = t[0:]              # expect: static VarTypeMismatch
+let e: tuple[int, int] = t[:]   # expect: static VarTypeMismatch
+let f: str = t[i:]              # expect: static VarTypeMismatch
+for v in t:
+    let s: str = v              # expect: static VarTypeMismatch
+let g: list[bool] = [v for v in t]  # expect: static VarTypeMismatch
+let h: list[int] = list(t)      # expect: static VarTypeMismatch

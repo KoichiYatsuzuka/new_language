@@ -1,0 +1,28 @@
+# タプルの要素の型: リテラルの位置はその位置の型、変数の位置・for・list(t) は要素の型を合わせた型
+let t = (1, "a", 2.5)
+
+let last_value: float = t[-1]
+let rest: tuple[str, float] = t[1:]
+print(last_value, rest)                 # 2.5 ('a', 2.5)
+
+# 型の違う要素を順に読むと Union になるので、絞り込んでから使う
+mut total = 0.0
+mut text = ""
+for v in t:
+    if v is str:
+        text += v
+    elif v is int:
+        total += v
+    elif v is float:
+        total += v
+print(total, text)                      # 3.5 a
+
+# 型がそろっていれば、変数の位置もその型
+let same = (10, 20, 30)
+mut i = 0
+mut sum_of = 0
+while i < len(same):
+    let n: int = same[i]
+    sum_of += n
+    i += 1
+print(sum_of, list(same))               # 60 [10, 20, 30]

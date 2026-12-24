@@ -43,7 +43,8 @@ impl TypeChecker {
                 | InferredType::PyList(_)
                 | InferredType::Str
                 | InferredType::Bytes => obj_ty.clone(),
-                // ⚠ tuple は**要素数が変わる**ので静的には決められない。
+                // 境界がリテラルならその範囲の組。ほかの境界は要素数が決まらないので、要素の分からない組
+                InferredType::Tuple(ts) => literal_slice(index, ts).map_or(InferredType::TupleAny, InferredType::Tuple),
                 // ⚠ fixed_list / list_like / set / dict はスライスできない
                 //    （実行時 TypeError）。診断は出さず判定不能に倒す。
                 _ => InferredType::Unresolved,
@@ -76,12 +77,15 @@ impl TypeChecker {
             | InferredType::FrozenSetOf(_) => InferredType::Unresolved,
             InferredType::DictOf(_, val) => *val,
             InferredType::Tuple(types) => {
-                // リテラル整数インデックスなら対応する要素型を返す
-                if let Expr::Int(n) = index {
-                    let i = *n as usize;
-                    types.into_iter().nth(i).unwrap_or(InferredType::Unresolved)
-                } else {
-                    InferredType::Unresolved
+                // 整数リテラル（負も）の位置はその要素の型、ほかの位置は要素の型の合成（リストのリテラルと同じ・open_bugs.md の #98）。
+                // ⚠ 以前は 0 以上のリテラルのほかは `Unresolved` で、`let z: bool = t[i]` に `int` がそのまま入った。
+                match literal_int(index) {
+                    Some(n) => {
+                        let at = if n < 0 { n + types.len() as i64 } else { n };
+                        // 範囲の外は実行時の `IndexError`
+                        usize::try_from(at).ok().and_then(|i| types.into_iter().nth(i)).unwrap_or(InferredType::Unresolved)
+                    }
+                    None => self.join_elem_types(types),
                 }
             }
             // バイト列の添字は 0〜255 の `int`（3-1）
@@ -119,4 +123,44 @@ impl TypeChecker {
         }
         InferredType::NamedInstance("slice".to_string())
     }
+}
+
+/// 整数リテラル（`1` / `-1`）の値。
+fn literal_int(e: &Expr) -> Option<i64> {
+    match e {
+        Expr::Int(n) => Some(*n),
+        Expr::UnaryOp { op: crate::ast::UnaryOp::Neg, operand } => match operand.as_ref() {
+            Expr::Int(n) => n.checked_neg(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// 境界が全部リテラルか省略のスライス `index` で、要素の型 `types` の組から切り出した要素の型。境界を静的に決められなければ `None`。
+///
+/// 例: `t[1:]`（`t: tuple[int, str, bool]`）は `[str, bool]`
+fn literal_slice(index: &Expr, types: &[InferredType]) -> Option<Vec<InferredType>> {
+    let Expr::Slice { begin, end, step } = index else { return None };
+    let bound = |e: &Option<Box<Expr>>| match e {
+        None => Some(None),
+        Some(e) => literal_int(e).map(Some),
+    };
+    let (begin, end, step) = (bound(begin)?, bound(end)?, bound(step)?.unwrap_or(1));
+    let len = types.len() as i64;
+    // CPython の `slice.indices(len)`
+    let (low, high) = if step > 0 { (0, len) } else { (-1, len - 1) };
+    let clamp = |v: Option<i64>, default: i64| match v {
+        None => default,
+        Some(v) => (if v < 0 { v.saturating_add(len) } else { v }).clamp(low, high),
+    };
+    let (from, to) = if step > 0 { (clamp(begin, low), clamp(end, high)) } else { (clamp(begin, high), clamp(end, low)) };
+    let mut out = Vec::new();
+    let mut at = from;
+    while (step > 0 && at < to) || (step < 0 && at > to) {
+        out.push(types[usize::try_from(at).ok()?].clone());
+        at = at.saturating_add(step);
+    }
+    // 刻み 0 は実行時の `ValueError`
+    (step != 0).then_some(out)
 }

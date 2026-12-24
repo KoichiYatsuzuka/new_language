@@ -1,0 +1,46 @@
+# tuple_element_types.ar — タプルの要素の型: 負の位置・変数の位置・スライス・反復（open_bugs.md の #98）
+#
+# 対になるエラーの例: tuple_element_types_error.ar
+from ...lib.check import check_eq
+
+let t = (1, "a", 2.5)
+let final: float = t[-1]
+let middle: str = t[-2]
+check_eq([str(final), middle], ["2.5", "a"], "negative positions")
+
+let tail: tuple[str, float] = t[1:]
+let head: tuple[int, str] = t[:2]
+let ends: tuple[int, float] = t[::2]
+let back: tuple[float, str, int] = t[::-1]
+check_eq([str(tail), str(head), str(ends), str(back)], ["('a', 2.5)", "(1, 'a')", "(1, 2.5)", "(2.5, 'a', 1)"], "slices")
+check_eq([str(t[-2:]), str(t[5:]), str(t[2:0:-1]), str(t[-9:-2])], ["('a', 2.5)", "()", "(2.5, 'a')", "(1,)"], "bounds outside the tuple")
+
+# 変数の位置: 要素の型の合成。絞り込んで使う
+let pair = (1, "a")
+mut words: list[str] = []
+for i in range(2):
+    let v: Union[int, str] = pair[i]
+    if v is str:
+        words.append(v)
+check_eq(words, ["a"], "a variable position")
+
+# 型がそろっていれば、そのまま使える
+let point = (3, 4)
+mut total = 0
+for i in range(2):
+    let n: int = point[i]
+    total += n
+for v in point:
+    total += v
+check_eq(total, 14, "elements of one type")
+
+# 反復
+mut numbers = 0
+for v in pair:
+    if v is int:
+        numbers += v
+check_eq(numbers, 1, "for over a mixed tuple")
+let all_of: list[Union[int, str]] = list(pair)
+check_eq(len(all_of), 2, "list(t)")
+let shown = [str(v) for v in pair]
+check_eq(shown, ["1", "a"], "a comprehension")

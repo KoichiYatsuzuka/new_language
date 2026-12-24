@@ -135,7 +135,7 @@ impl TypeChecker {
     /// ジェネレータ・`__iter__` を持つインスタンス・Python オブジェクトは静的に要素型を決められない。
     ///
     /// 決められない場合は従来どおり `Unresolved`（＝下流の検査を抑制する）を返す。
-    pub(crate) fn for_element_type(iter_ty: &InferredType) -> InferredType {
+    fn for_element_type(iter_ty: &InferredType) -> InferredType {
         match iter_ty {
             InferredType::ListOf(elem)
             | InferredType::FixedListOf(elem)
@@ -151,11 +151,6 @@ impl TypeChecker {
             InferredType::Bytes => InferredType::Int,
             // ★ 辞書の反復は**キー**を返す（Python と同じ既定）。
             InferredType::DictOf(k, _) => (**k).clone(),
-            // タプルの反復は各要素を順に返すので、全要素が同型のときだけ確定できる。
-            // 異種タプルは反復ごとに型が変わるため `Unresolved`。
-            InferredType::Tuple(types) if !types.is_empty() && types.iter().all(|t| *t == types[0]) => {
-                types[0].clone()
-            }
             // 文字列の反復は 1 文字ずつの `str` を返す。
             InferredType::Str => InferredType::Str,
             _ => InferredType::Unresolved,
@@ -165,6 +160,11 @@ impl TypeChecker {
     /// `for` の要素の型（[`Self::for_element_type`] に、protocol の型の値を足したもの・pandas_import_plan.md の 6-7）。
     /// protocol は `__iter__` が返す反復子の要素（ジェネレータなら要素・`Iterator[T]` なら `__next__` の戻り値）。
     pub(crate) fn iter_element_type(&self, iter_ty: &InferredType) -> InferredType {
+        // タプルの反復は各要素を順に返すので、要素の型の合成（リストのリテラルと同じ）。⚠ 以前は、違う型が並ぶと `Unresolved` で、
+        // `for v in (1, "a"):` の `let s: str = v` に `int` がそのまま入った（open_bugs.md の #98）
+        if let InferredType::Tuple(types) = iter_ty {
+            return self.join_elem_types(types.clone());
+        }
         let elem = Self::for_element_type(iter_ty);
         if elem != InferredType::Unresolved {
             return elem;

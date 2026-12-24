@@ -1,0 +1,9 @@
+# タプルの要素を、合わない型の変数に入れるのは静的なエラー
+let t = (1, "a")
+mut i = 0
+
+let a: bool = t[-1]         # VarTypeMismatch: str
+let b: int = t[i]           # VarTypeMismatch: Union[int, str]
+let c: str = t[0:]          # VarTypeMismatch: tuple[int, str]
+for v in t:
+    let s: str = v          # VarTypeMismatch: Union[int, str]
