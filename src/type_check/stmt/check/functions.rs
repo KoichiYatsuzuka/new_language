@@ -285,6 +285,32 @@ impl TypeChecker {
         }
     }
 
+    /// protocol のメソッドの前提条件に型を付ける（`self` は protocol の値）。
+    pub(super) fn check_protocol_conditions(&mut self, name: &str, template_params: &[crate::ast::TemplateParam], body: &[Stmt]) {
+        let saved_tp = self.state.push_type_params(template_params.iter().map(|p| p.name.clone()));
+        let args = template_params.iter().map(|p| InferredType::NamedInstance(p.name.clone())).collect();
+        let this = InferredType::Protocol(name.to_string(), args);
+        for m in body {
+            let Stmt::FnDef { params, dep: Some(d), .. } = m else { continue };
+            let outer = m.position().map(|p| self.stmt_pos.replace(p.clone()));
+            self.push_scope();
+            for p in params {
+                match &*p.name {
+                    "self" => self.declare(p.name.clone(), this.clone(), p.mutable),
+                    _ => self.declare_param_in(p, false, "parameter"),
+                }
+            }
+            self.state.enter_deferred_body();
+            self.check_precondition(d);
+            self.state.exit_deferred_body();
+            self.pop_scope();
+            if let Some(outer) = outer {
+                self.stmt_pos = outer;
+            }
+        }
+        self.state.pop_type_params(saved_tp);
+    }
+
     /// ジェネレータ関数定義を型検査する。
     pub(super) fn check_gen_def(
         &mut self,

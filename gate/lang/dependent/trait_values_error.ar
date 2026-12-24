@@ -1,0 +1,69 @@
+# trait_values_error.ar — 値テンプレートを取る trait の誤り（dependent_types_plan.md 9-4）
+trait Vector<|N: int|>:
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        ...
+
+class Vec3(Vector<|3|>):
+    let x: float
+
+    fn at(let self, let i: int) {0 <= i and i < 3} -> float:
+        return self.x
+
+class VecN<|M: int|>(Vector<|M|>):
+    let xs: list[float]<|M|>
+
+    fn at(let self, let i: int) {0 <= i and i < M} -> float:
+        return self.xs[i]
+
+fn dot<|N: int|>(let a: Vector<|N|>, let b: Vector<|N|>) -> float:
+    mut s = 0.0
+    for i in range(N):
+        s += a.at(i) * b.at(i)
+    return s
+
+let p = Vec3(1.0)
+dot(p, VecN([1.0]))                                 # expect: static ConditionFalse
+p.at(3)                                             # expect: static ConditionFalse
+let w: Vector<|4|> = p                              # expect: static ConditionFalse
+
+fn any(let v: Vector) -> float:
+    return v.at(0)                                  # expect: static ConditionUnproven
+
+fn pair(let a: Vector, let b: Vector) -> float:
+    return dot(a, b)                                # expect: static ConditionUnproven
+
+# ── 値を渡さない・個数が違う
+class None1(Vector):                                # expect: static MisplacedValueArgs
+    fn at(let self, let i: int) -> float:
+        return 0.0
+
+class Two(Vector<|1, 2|>):                          # expect: static MisplacedValueArgs
+    fn at(let self, let i: int) -> float:
+        return 0.0
+
+trait Plain:
+    fn f(let self) -> int:
+        ...
+
+class Extra(Plain<|1|>):                            # expect: static MisplacedValueArgs
+    fn f(let self) -> int:
+        return 1
+
+# ── 型が違う
+class Text(Vector<|"a"|>):                          # expect: static FieldTypeMismatch
+    fn at(let self, let i: int) -> float:
+        return 0.0
+
+# ── 実装が、決めた値より多くを求める
+class Short(Vector<|3|>):
+    fn at(let self, let i: int) {0 <= i and i < 2} -> float:    # expect: static ConditionUnproven
+        return 0.0
+
+# ── trait のフィールドの長さ
+trait Row<|N: int|>:
+    let cells: list[float]<|N|>
+
+class Pair(Row<|2|>):
+    pass
+
+let bad = Pair([1.0])                               # expect: static ConditionFalse

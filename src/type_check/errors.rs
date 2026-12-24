@@ -259,7 +259,7 @@ impl TypeErrorKind {
     }
 
     /// 詳細メッセージ（ANSI の装飾つき）。
-    fn detail(&self) -> String {
+    pub(crate) fn detail(&self) -> String {
         match self {
             Self::Call(e) => e.detail(),
             Self::Mutability(e) => e.detail(),

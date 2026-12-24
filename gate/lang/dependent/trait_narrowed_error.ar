@@ -1,0 +1,76 @@
+# trait_narrowed_error.ar — trait の値を絞り込んだ時の、trait の `N` とクラスの値テンプレートの関係
+fn pick(let xs: list[int], let i: int) {0 <= i and i < len(xs)} -> int:
+    return xs[i]
+
+trait Vector<|N: int|>:
+    fn at(let self, let i: int) {0 <= i and i < self.N} -> int:
+        ...
+
+class Auto<|N: int|>(Vector<|N|>):
+    let xs: list[int]<|N|>
+    fn at(let self, let i: int) {0 <= i and i < self.N} -> int:
+        return self.xs[i]
+
+class Plus<|M: int|>(Vector<|M + 1|>):
+    let xs: list[int]<|M|>
+    fn at(let self, let i: int) {0 <= i and i <= self.M} -> int:
+        return i
+
+class Three(Vector<|3|>):
+    let xs: list[int]
+    fn at(let self, let i: int) {0 <= i and i < 3} -> int:
+        return i
+
+fn a(let v: Vector<|3|>) -> int:
+    if v is Auto:
+        return pick(v.xs, 2)
+    return 0
+
+fn b(let v: Vector<|3|>) -> int:
+    if v is Plus:
+        return pick(v.xs, 1)
+    return 0
+
+fn need3(let v: Vector<|3|>) -> int:
+    return v.at(2)
+
+fn c(let v: Vector) -> int:
+    if v is Three:
+        return need3(v)
+    return v.at(2)  # expect: static ConditionUnproven
+
+fn d(let v: Vector<|3|>) -> int:
+    if v is Plus:
+        return pick(v.xs, 2)  # expect: static ConditionFalse
+    if v is Auto:
+        return pick(v.xs, 3)  # expect: static ConditionFalse
+    return 0
+
+fn e(let v: Vector<|4|>) -> int:
+    if v is Three:
+        return v.at(3)
+    return 0
+
+fn g(let v: Vector) -> int:
+    if v is Auto:
+        if v.N == 3:
+            return pick(v.xs, 2) + need3(v)
+        return v.at(0)  # expect: static ConditionUnproven
+    elif v is Plus:
+        if len(v.xs) == 2:
+            return need3(v)
+    return 0
+
+fn h(let v: Vector<|3|>) -> int:
+    let u = v
+    match u:
+        is Auto:
+            return pick(u.xs, 2)
+        is Plus:
+            return pick(u.xs, 1)
+    return 0
+fn h2(let v: Vector<|3|>) -> int:
+    match v:
+        is Plus:
+            return pick(v.xs, 2)  # expect: static ConditionFalse
+    return 0

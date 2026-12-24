@@ -6,7 +6,7 @@ use super::{Event, Key, Reach, Target, Use, arg_exprs, builtin_value, callee_exp
 use super::super::effects::{MUTATING_BUILTINS, YIELDS, is_builtin};
 use super::super::eval::{dotted, template_spelling};
 use super::super::sigs::{ClassInfo, qualify};
-use crate::ast::{CallArg, Expr, SeqEntry, Stmt, UnaryOp};
+use crate::ast::{CallArg, DictEntry, Expr, SeqEntry, Stmt, UnaryOp};
 use crate::expr_walk::{self, SubPart};
 use crate::stmt_walk::{self, StmtPart};
 use crate::type_check::names;
@@ -14,21 +14,32 @@ use crate::type_check::types::InferredType as T;
 
 impl<'a> Reach<'a> {
     /// 式の型。リテラルには型検査の印が無いので、書き方から決める。
-    pub(in crate::type_check::refine) fn type_of(&self, e: &Expr) -> Option<T> {
+    pub(in crate::type_check::refine) fn type_of<'e>(&self, e: &'e Expr) -> Option<T> {
+        let entries = |xs: &'e [SeqEntry]| -> Option<Vec<&'e Expr>> { xs.iter().map(|i| if let SeqEntry::Item(e) = i { Some(e) } else { None }).collect() };
         match e {
             Expr::Int(_) => Some(T::Int),
             Expr::Float(_) => Some(T::Float),
             Expr::Str(_) => Some(T::Str),
             Expr::Bool(_) => Some(T::Bool),
             Expr::None => Some(T::None),
-            Expr::List(items, _) if items.iter().all(|i| matches!(i, SeqEntry::Item(_))) => {
-                let mut types = items.iter().map(|i| self.type_of(i.expr()));
-                let first = types.next()??;
-                types.all(|t| t.as_ref() == Some(&first)).then(|| T::ListOf(Box::new(first)))
+            Expr::List(items, _) => self.type_of_all(entries(items)?).map(|t| T::ListOf(Box::new(t))),
+            Expr::Set(items) => self.type_of_all(entries(items)?).map(|t| T::SetOf(Box::new(t))),
+            Expr::Tuple(items) => entries(items)?.into_iter().map(|e| self.type_of(e)).collect::<Option<_>>().map(T::Tuple),
+            Expr::Dict(items, _) => {
+                let pair = |i: &'e DictEntry| if let DictEntry::Pair(k, v) = i { Some((k, v)) } else { None };
+                let (keys, values): (Vec<_>, Vec<_>) = items.iter().map(pair).collect::<Option<Vec<_>>>()?.into_iter().unzip();
+                Some(T::DictOf(Box::new(self.type_of_all(keys)?), Box::new(self.type_of_all(values)?)))
             }
             Expr::UnaryOp { operand, op: UnaryOp::Neg } => self.type_of(operand),
             e => self.type_at(e).cloned(),
         }
+    }
+
+    /// 式 `es` が全部同じ型なら、その型。
+    fn type_of_all(&self, es: Vec<&Expr>) -> Option<T> {
+        let mut types = es.into_iter().map(|e| self.type_of(e));
+        let first = types.next()??;
+        types.all(|t| t.as_ref() == Some(&first)).then_some(first)
     }
 
     pub(super) fn type_at(&self, e: &Expr) -> Option<&'a T> {

@@ -192,7 +192,7 @@ pub(crate) fn generate_stubs(pa: &ParsedAssembly, bridge: CsBridge) -> Result<Ve
         }
 
         if c.is_interface {
-            stmts.push(Stmt::TraitDef { src: None,
+            stmts.push(Stmt::TraitDef { dep: None, src: None,
                 name: c.name,
                 template_params,
                 body: body_stmts,

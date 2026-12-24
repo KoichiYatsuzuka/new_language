@@ -14,17 +14,17 @@ mod traits;
 mod values;
 
 pub(crate) use names::qualify;
-pub(crate) use traits::{field_name, trait_key, Fields};
+pub(crate) use traits::{field_name, trait_key, Derived, Fields, Iface};
 pub(crate) use values::{ValueTy, Values};
 use names::{NameTable, Scope};
-use traits::TraitDecl;
+use traits::{settle, write_out, TraitDecl};
 pub(super) use plan::{Def, Each, Hidden};
 pub(super) use values::Same;
 use values::written_values;
 
 use super::build::At;
 use super::ty::{strip_values, TagRef, Ty, TyCache};
-use crate::ast::{BinOp, DepSig, Expr, FieldKind, Param, Stmt, UnaryOp};
+use crate::ast::{BinOp, DepSig, Expr, FieldKind, Param, Stmt, UnaryOp, ValueParam};
 use crate::type_check::types::InferredType;
 
 /// 仮引数。
@@ -75,6 +75,8 @@ pub(crate) struct FnInfo {
     pub(crate) nested: bool,
     /// 値テンプレートのうち、本体が実行時に読むもの
     pub(crate) reads: HashSet<String>,
+    /// trait・protocol の宣言（走るのは、値のクラスの同じ名前のメソッド）
+    pub(crate) open: bool,
 }
 
 /// タグの宣言 `tag Sorted by is_sorted`。
@@ -88,6 +90,31 @@ pub(crate) struct TagInfo {
 }
 
 impl FnInfo {
+    /// 宣言のうち、型引数に依らないもの（型と値テンプレートは空にする）。
+    fn outline(&self) -> FnInfo {
+        FnInfo {
+            shown: self.shown.clone(),
+            name: self.name.clone(),
+            params: Vec::new(),
+            values: Values::default(),
+            conds: self.conds.clone(),
+            sets: Vec::new(),
+            ret: None,
+            ret_ann: None,
+            class: self.class.clone(),
+            is_static: self.is_static,
+            is_class_method: self.is_class_method,
+            module: Rc::clone(&self.module),
+            stores: None,
+            generated: self.generated,
+            generic: self.generic,
+            decorated: self.decorated,
+            nested: self.nested,
+            reads: self.reads.clone(),
+            open: self.open,
+        }
+    }
+
     /// 計算できない値テンプレートの値を、呼ぶ側から隠れた引数で受け取れるか。
     pub(super) fn receives(&self) -> bool {
         self.class.is_none() && !self.nested && !self.params.iter().any(|p| p.variadic)
@@ -126,7 +153,7 @@ pub(crate) struct FieldInfo {
     pub(crate) ty: Rc<Ty>,
 }
 
-/// クラス。
+/// クラス（か trait・protocol）のメンバーの表。
 #[derive(Debug)]
 pub(crate) struct ClassInfo {
     /// 修飾名
@@ -138,9 +165,25 @@ pub(crate) struct ClassInfo {
     pub(crate) module: Rc<str>,
     /// `@装飾子` が付いている
     pub(crate) decorated: bool,
+    /// trait・protocol なら、どちらか
+    pub(crate) iface: Option<Iface>,
+    /// 実装する trait の修飾名
+    pub(crate) bases: Vec<Rc<str>>,
+    /// 基底に書いて決めた、trait の値テンプレート
+    pub(crate) derived: Vec<Derived>,
 }
 
 impl ClassInfo {
+    /// 値テンプレート `name`（自身のものか、trait のもの）の型。
+    pub(crate) fn value_ty(&self, name: &str) -> Option<&ValueTy> {
+        self.values.ty(name).or_else(|| self.derived.iter().find(|d| d.name == name).map(|d| &d.ty))
+    }
+
+    /// 修飾名 `name` のものか、それを実装するクラスか。
+    pub(crate) fn is_a(&self, name: &str) -> bool {
+        *self.name == *name || self.bases.iter().any(|b| **b == *name)
+    }
+
     /// 値テンプレートのうち、長さがちょうどその値のリストがフィールドの型にあるもの（`let xs: list[int]<|N|>`・
     /// `let rows: list[list[float]<|C|>]<|R|>`）。どのインスタンスでも 0 以上。
     pub(super) fn sizes(&self) -> impl Iterator<Item = &String> {
@@ -165,7 +208,8 @@ impl ClassInfo {
 
     /// 値テンプレート・前提条件・型の `<| |>` とタグを、どこかに書いたか。
     pub(super) fn refined(&self) -> bool {
-        !self.values.is_empty() || self.methods.values().flatten().any(|f| f.refined()) || self.fields.values().any(|f| f.ty.refined())
+        let values = !self.values.is_empty() || !self.derived.is_empty();
+        values || self.methods.values().flatten().any(|f| f.refined()) || self.fields.values().any(|f| f.ty.refined())
     }
 }
 
@@ -186,10 +230,14 @@ pub(crate) struct Tables {
     names: NameTable,
     /// タグ（修飾名）
     pub(crate) tags: HashMap<String, TagInfo>,
-    /// 型引数を取るクラス（テンプレートの定義。具体化 `Box[int]` は含まない）と、その型引数の名前
+    /// 型引数を取るクラス（テンプレートの定義。具体化 `Box[int]` は含まない）・trait・protocol と、その型引数の名前
     templates: HashMap<String, Vec<String>>,
     /// trait（修飾名）
     traits: HashMap<String, TraitDecl>,
+    /// trait・protocol（修飾名）の、その型の値のメンバー
+    pub(crate) ifaces: HashMap<String, Rc<ClassInfo>>,
+    /// 型引数を入れた trait・protocol（`Picker[int]`）
+    instances: RefCell<HashMap<String, Rc<ClassInfo>>>,
     /// 型の文字列を読んだ結果
     tys: RefCell<TyCache>,
     /// 外部言語のモジュールを取り込んでいる。そのオブジェクトのメソッドは、名前だけでは見分けられない
@@ -320,7 +368,7 @@ impl Tables {
                         scope.names.insert(alias.as_ref().unwrap_or(orig).clone(), format!("{}.{orig}", path.join(".")));
                     }
                 }
-                Stmt::FnDef { name, .. } | Stmt::ClassDef { name, .. } => {
+                Stmt::FnDef { name, .. } | Stmt::ClassDef { name, .. } | Stmt::TraitDef { name, .. } | Stmt::ProtocolDef { name, .. } => {
                     scope.names.insert(name.clone(), qualify(module, name));
                 }
                 Stmt::TagDef { name, by, .. } => {
@@ -347,6 +395,7 @@ impl Tables {
                     self.classes.insert(qualify(&module, name), info);
                 }
                 Stmt::TraitDef { .. } => self.add_trait(st, &module),
+                Stmt::ProtocolDef { .. } => self.add_iface(st, &module),
                 Stmt::Let(name, ann, e, _) | Stmt::Const(name, ann, e, _) | Stmt::Mut(name, ann, e, _) => {
                     if !matches!(st, Stmt::Mut(..)) {
                         self.add_fixed(qualify(&module, name), &module, ann.clone(), e);
@@ -379,11 +428,16 @@ impl Tables {
         }
     }
 
-    /// クラスの宣言 `def` を足す（メタ関数の展開の途中で、まだ前の文に入っていないクラス）。クラスでなければ `None`。
-    pub(super) fn add_class(&mut self, def: &Stmt) -> Option<Rc<ClassInfo>> {
-        let Stmt::ClassDef { name, body, .. } = def else { return None };
+    /// クラスか trait の宣言 `def` を足す（メタ関数の展開の途中で、まだ前の文に入っていないもの）。どちらでもなければ `None`。
+    pub(super) fn add_owner(&mut self, def: &Stmt) -> Option<Rc<ClassInfo>> {
+        let (Stmt::ClassDef { name, body, .. } | Stmt::TraitDef { name, body, .. }) = def else { return None };
         self.names.0.entry(String::new()).or_default().names.insert(name.clone(), name.clone());
-        let info = Rc::new(self.class_info(def, name, body, &Rc::from("")));
+        let module = Rc::from("");
+        if matches!(def, Stmt::TraitDef { .. }) {
+            self.add_trait(def, &module);
+            return self.ifaces.get(name).cloned();
+        }
+        let info = Rc::new(self.class_info(def, name, body, &module));
         self.classes.insert(name.clone(), Rc::clone(&info));
         Some(info)
     }
@@ -493,7 +547,13 @@ impl Tables {
             }
             T::Tuple(ts) | T::Union(ts) => ts.iter().all(|t| self.add_parts(module, t, out)),
             T::NamedInstance(_) | T::GenericInstance { .. } => {
-                let Some(c) = self.class_in(module, &t.to_string()) else { return false };
+                let written = t.to_string();
+                let Some(c) = self.class_in(module, &written) else {
+                    // trait の値は、それを実装するクラスのもの
+                    let Some(i) = self.iface_in(module, &written).filter(|i| i.iface == Some(Iface::Trait)) else { return false };
+                    let class = |n: &Rc<str>| InferredType::NamedInstance(n.to_string());
+                    return self.classes.values().filter(|c| c.is_a(&i.name)).all(|c| self.add_parts(&c.module, &class(&c.name), out));
+                };
                 // `let` / `const` のフィールドの中身は書き換えられない
                 let mutable = |f: &&FieldInfo| !matches!(f.kind, FieldKind::Let | FieldKind::Const);
                 !out.insert(c.name.to_string())
@@ -574,7 +634,7 @@ impl Tables {
                     if name == "list" {
                         let len = |e: &Expr| Same { have: at.len(at.copy(&path)), want: e.clone(), ty: Some(InferredType::Int), by_content: false };
                         out.values.extend(vs.first().map(len));
-                    } else if let Some(c) = self.class_in(module, &t.head()) {
+                    } else if let Some(c) = self.class_in(module, &t.head()).cloned().or_else(|| self.iface_in(module, &t.head())) {
                         for ((n, t), e) in c.values.with_tys().zip(vs) {
                             self.add_same(at.attr(at.copy(&path), n), e, t.parsed.as_ref(), &c.module, at, &mut out.values);
                         }
@@ -674,6 +734,7 @@ impl Tables {
                 Some(d) if !d.values.is_empty() => plan::names_read(body),
                 _ => HashSet::new(),
             },
+            open: false,
         }
     }
 
@@ -681,20 +742,25 @@ impl Tables {
     fn values_of(&self, dep: &Option<Box<DepSig>>, module: &str, class: Option<&str>, type_params: &[String]) -> Values {
         let mut out = Values::default();
         for v in dep.iter().flat_map(|d| &d.values) {
-            let core = self.core_ann(module, &v.ty).into_owned();
-            let parsed = InferredType::from_ann(&core);
-            let mut names = Vec::new();
-            parsed.iter().for_each(|t| t.collect_type_names(&mut names));
-            let ty = ValueTy {
-                ty: self.ty_in(&v.ty, module, class),
-                parsed,
-                core,
-                generic: names.iter().any(|n| type_params.contains(n)),
-                span: v.span.clone(),
-            };
-            out.push(v.name.clone(), ty);
+            out.push(v.name.clone(), self.value_ty(v, module, class, type_params));
         }
         out
+    }
+
+    /// 値テンプレートの宣言 1 つの型。
+    fn value_ty(&self, v: &ValueParam, module: &str, class: Option<&str>, type_params: &[String]) -> ValueTy {
+        let core = self.core_ann(module, &v.ty).into_owned();
+        let parsed = InferredType::from_ann(&core);
+        let mut names = Vec::new();
+        parsed.iter().for_each(|t| t.collect_type_names(&mut names));
+        ValueTy {
+            ann: v.ty.clone(),
+            ty: self.ty_in(&v.ty, module, class),
+            parsed,
+            core,
+            generic: names.iter().any(|n| type_params.contains(n)),
+            span: v.span.clone(),
+        }
     }
 
     /// 型注釈。クラスの中なら、`Self` をクラスの名前（`class`）で読む。
@@ -723,11 +789,12 @@ impl Tables {
         let name_of_class = name;
         let type_params: Vec<String> = template_params.iter().map(|p| p.name.clone()).collect();
         let values = self.values_of(dep, module, Some(name), &type_params);
+        let derived = self.derived_values(name, bases, base_args, dep.as_deref(), module, &type_params);
         if !type_params.is_empty() {
             self.templates.insert(qualified.clone(), type_params);
         }
         let mut fields = Fields::default();
-        self.inherit_fields(name, bases, base_args, module, &mut fields);
+        self.inherit_fields(name, bases, base_args, module, &derived, &mut fields);
         let mut methods: HashMap<String, Vec<Rc<FnInfo>>> = HashMap::new();
         for st in body {
             match st {
@@ -740,8 +807,15 @@ impl Tables {
                 }
                 Stmt::FnDef { name, body, .. } => {
                     let mut info = self.fn_info(st, module, Some(&qualified));
-                    if name == "__init__" && !info.generated {
-                        info.sets = written_values(&values, &info.params, body);
+                    if name == "__init__" {
+                        // クラスの値テンプレートは、ここの仮引数の型から決める
+                        for p in &mut info.params {
+                            p.ty = p.ty.take().map(|t| settle(t, &derived));
+                        }
+                        info.conds.iter_mut().for_each(|c| write_out(c, &derived));
+                        if !info.generated {
+                            info.sets = written_values(&values, &info.params, body);
+                        }
                     }
                     let info = Rc::new(info);
                     methods.entry(name.clone()).or_default().push(info);
@@ -750,6 +824,7 @@ impl Tables {
             }
         }
         let (name, decorated) = (Rc::from(qualified.as_str()), !decorators.is_empty());
-        ClassInfo { name, values, fields, methods, module: Rc::clone(module), decorated }
+        let bases = bases.iter().map(|b| Rc::from(qualify(module, b))).collect();
+        ClassInfo { name, values, fields, methods, module: Rc::clone(module), decorated, iface: None, bases, derived }
     }
 }

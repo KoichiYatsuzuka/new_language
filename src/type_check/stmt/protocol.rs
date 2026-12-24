@@ -15,6 +15,26 @@ pub(crate) struct ProtocolMiss {
     reason: String,
 }
 
+/// 依存型の条件を持つプログラムで、型だけを見て「満たす」とした組と、条件まで照らして「満たさない」と分かった組。
+///
+/// 条件を照らすのは、型検査の後の `refine`（`refine/calls/implements.rs`）。満たさない組が見つかったら、それを `broken` に足して
+/// 型検査をやり直す（`Union[A, P]` のどれに入るかなど、ほかの判定も変わるので・`TypeChecker::check_program_inner`）。
+#[derive(Default)]
+pub(crate) struct Promises {
+    pub(crate) made: Vec<Promise>,
+    keys: std::collections::HashSet<String>,
+    /// 満たさない組と、その理由
+    pub(crate) broken: std::collections::HashMap<String, String>,
+}
+
+/// 型 `ty` が protocol `name`（型引数 `args`）を満たすとした、1 つの判定。
+pub(crate) struct Promise {
+    pub(crate) key: String,
+    pub(crate) ty: InferredType,
+    pub(crate) name: String,
+    pub(crate) args: Vec<InferredType>,
+}
+
 /// 照合の相手が持つメンバー（[`TypeChecker::conformer_of`]）。
 enum Conformer {
     /// フィールドとメソッド。`owner` はエラーに出す型の名前（クラスの名前・protocol なら `None`）。
@@ -97,10 +117,28 @@ impl TypeChecker {
         if self.protocol_assumptions.borrow().contains(&key) {
             return Some(Vec::new());
         }
-        self.protocol_assumptions.borrow_mut().push(key);
+        self.protocol_assumptions.borrow_mut().push(key.clone());
         let misses = self.protocol_misses_of(ty, &proto, &subst);
         self.protocol_assumptions.borrow_mut().pop();
+        // 型だけなら満たす。依存型の条件は、型検査の後で照らす
+        if crate::dep_syntax::seen() && misses.as_ref().is_some_and(Vec::is_empty) {
+            return Some(self.promise(key, ty, proto_name, args).into_iter().collect());
+        }
         misses
+    }
+
+    /// 型だけなら満たす組を控える。もう、条件まで照らして満たさないと分かっていれば、その理由。
+    fn promise(&self, key: String, ty: &InferredType, name: &str, args: &[InferredType]) -> Option<ProtocolMiss> {
+        let mut p = self.promises.borrow_mut();
+        if let Some(reason) = p.broken.get(&key) {
+            return Some(ProtocolMiss { type_name: Some(ty.to_string()), reason: reason.clone() });
+        }
+        // テンプレートの本体（型変数のまま）では決まらない。具体化した本体で照らす
+        let open = self.mentions_type_param(ty) || args.iter().any(|a| self.mentions_type_param(a));
+        if !open && p.keys.insert(key.clone()) {
+            p.made.push(Promise { key, ty: ty.clone(), name: name.to_string(), args: args.to_vec() });
+        }
+        None
     }
 
     /// クラス `cls` が基底に `base` を（基底の基底もたどって）書いたか。
@@ -171,7 +209,8 @@ impl TypeChecker {
             fields: self.collect_class_field_details(cls),
             methods: self.collect_class_method_sigs(cls),
         };
-        match ty {
+        // 仮引数の型は、protocol の名前のまま（`NamedInstance`）届く
+        match &self.registry.resolve_protocol_ann(ty.clone()) {
             // Any は全プロトコルを満たす。`Unresolved` / `Never` は判定材料が無い。
             InferredType::Any | InferredType::Unresolved | InferredType::Never => Conformer::Opaque,
             // メンバーの顔ぶれが分からないクラス（よそのファイルを継承する・デコレータの付いた Python のクラス、未展開の
@@ -199,7 +238,7 @@ impl TypeChecker {
             },
             // 組み込みの値は、組み込みの表のメンバーで照合する（`list[int]` は `__len__` を持つ・6-6）。
             // ⚠ 以前は「クラスのインスタンスではない」と弾いていた（どの protocol も満たさなかった）。
-            _ => match crate::type_check::builtin_members::shape_of(ty) {
+            ty => match crate::type_check::builtin_members::shape_of(ty) {
                 Some(shape) => Conformer::Members {
                     owner: Some(ty.to_string()),
                     fields: std::collections::HashMap::new(),
@@ -251,18 +290,15 @@ impl TypeChecker {
                 Some(_) => {}
             }
         }
-        // 呼ぶ側が示す条件を持つメンバーは、protocol を通すと照らせない（dependent_types_plan.md の 3-4）
-        let checked = |prefix: &str, n: &str| crate::dep_syntax::seen() && methods.contains_key(&format!("{prefix}{n}"));
+        // 型に `<| |>` を持つ `mut` のフィールドへの書き込みは、protocol を通すと照らせない（dependent_types_plan.md の 3-4）。メソッドの
+        // 条件は [`Self::promise`]
+        let checked = |n: &str| crate::dep_syntax::seen() && methods.contains_key(&format!("{}{n}", crate::dep_syntax::CHECKED_SET));
         for req in &proto.fields {
-            if req.kind == crate::ast::FieldKind::Mut && checked(crate::dep_syntax::CHECKED_SET, &req.name) {
+            if req.kind == crate::ast::FieldKind::Mut && checked(&req.name) {
                 misses.push(miss(format!("the value arguments in the type of field `{}` would not be checked through the protocol", req.name)));
             }
         }
         for req in &proto.methods {
-            if checked(crate::dep_syntax::CHECKED, &req.name) {
-                misses.push(miss(format!("the value arguments or the precondition of `{}` would not be checked through the protocol", req.name)));
-                continue;
-            }
             let req_sig = crate::type_check::types::ProtocolMethod {
                 name: req.name.clone(),
                 params: req

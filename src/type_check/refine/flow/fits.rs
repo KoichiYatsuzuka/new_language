@@ -8,7 +8,7 @@ use super::super::asked::is_asked;
 use super::super::coded::Equality;
 use super::super::linear::{Cond, Poly};
 use super::super::lower::needs_types;
-use super::super::sigs::ClassInfo;
+use super::super::sigs::{ClassInfo, FnInfo, ValueTy};
 use super::super::state::{Slot, State};
 use super::super::terms::{Terms, ValueId};
 use super::super::ty::{Shape, Ty};
@@ -211,7 +211,7 @@ impl<'a> Flow<'a> {
                 };
                 let values: Option<Vec<Option<Poly>>> = values.as_ref().map(|vs| vs.iter().map(&mut value).collect());
                 // テンプレートの型引数（`Mat[float]`）は、クラスの名前のうち
-                let class = if name == "list" { None } else { self.class_in(&t.head(), &env.module) };
+                let class = if name == "list" { None } else { self.info_in(&t.head(), &env.module) };
                 let (name, args) = match class {
                     Some(c) => (c.name.to_string(), Vec::new()),
                     None => (name.clone(), args.iter().map(|t| self.shape_of(t, env)).collect()),
@@ -223,6 +223,11 @@ impl<'a> Flow<'a> {
 
     pub(in crate::type_check::refine) fn class_in(&self, name: &str, module: &str) -> Option<Rc<ClassInfo>> {
         self.tables.class_in(module, name).cloned().or_else(|| self.class_named(name))
+    }
+
+    /// [`Self::class_in`] の、trait・protocol も引くもの。
+    pub(in crate::type_check::refine) fn info_in(&self, name: &str, module: &str) -> Option<Rc<ClassInfo>> {
+        self.tables.class_in(module, name).cloned().or_else(|| self.tables.iface_in(module, name)).or_else(|| self.info_named(name))
     }
 
     /// クラスの宣言の中の型（フィールドの型）を、インスタンス `v` の値テンプレートで計算する。
@@ -240,6 +245,14 @@ impl<'a> Flow<'a> {
     pub(in crate::type_check::refine) fn template_values(&mut self, v: ValueId) -> HashMap<String, ValueId> {
         let names: Vec<String> = self.info(v).args.keys().cloned().collect();
         names.into_iter().filter_map(|n| self.field_of(v, &n).map(|f| (n, f))).collect()
+    }
+
+    /// メソッド `f` の宣言から見える、レシーバ `v` の値テンプレートの値。trait の宣言からは、実装するクラスのものは見えない。
+    pub(in crate::type_check::refine) fn seen_templates(&mut self, f: &FnInfo, v: ValueId) -> HashMap<String, ValueId> {
+        let of = f.class.as_deref().filter(|_| f.open).and_then(|c| self.tables.ifaces.get(c));
+        let mut out = self.template_values(v);
+        out.retain(|n, _| of.is_none_or(|t| t.values.contains(n)));
+        out
     }
 
     /// 今の状態で見える名前の表（関数の中に書いた `<| |>` 用）。型注釈（`let ys: list[int]<|n|>`）は後の文でも成り立たなければ
@@ -278,7 +291,8 @@ impl<'a> Flow<'a> {
                         self.check_value(st, have.as_ref(), vs.first().and_then(|p| p.as_ref()), None, at, what, "length");
                     } else {
                         self.instance_of(v, name);
-                        for (n, p, t) in self.templates_of(name).into_iter().zip(vs).map(|((n, t), p)| (n, p, t)) {
+                        let own = self.info(v).class.clone();
+                        for (n, p, t) in self.templates_of(name, own.as_deref()).into_iter().zip(vs).map(|((n, t), p)| (n, p, t)) {
                             let have = self.info(v).args.get(&n).cloned();
                             self.check_value(st, have.as_ref(), p.as_ref(), t.as_deref(), at, what, &format!("`{n}`"));
                         }
@@ -379,6 +393,8 @@ impl<'a> Flow<'a> {
         };
         let (h_args, h_values, h_tags) = match have {
             Shape::Named { name: h, args, values, tags } if h == name => (args.clone(), values.clone(), &tags[..]),
+            // trait の所に、それを実装するクラスの値を入れる
+            Shape::Named { tags, .. } if values.is_some() => (Vec::new(), self.values_as(have, name), &tags[..]),
             // 違う名前でも、タグは値そのものの性質
             Shape::Named { tags, .. } => (Vec::new(), None, &tags[..]),
             _ => (Vec::new(), None, &[][..]),
@@ -389,7 +405,10 @@ impl<'a> Flow<'a> {
         if let Some(vs) = values {
             let names = match name == "list" {
                 true => vec![("length".to_string(), None)],
-                false => self.templates_of(name).into_iter().map(|(n, t)| (format!("`{n}`"), t)).collect(),
+                false => {
+                    let own = if let Shape::Named { name, .. } = have { self.class_named(name) } else { None };
+                    self.templates_of(name, own.as_deref()).into_iter().map(|(n, t)| (format!("`{n}`"), t)).collect()
+                }
             };
             for (i, ((n, t), p)) in names.iter().zip(vs).enumerate() {
                 let h = h_values.as_ref().and_then(|h| h.get(i).cloned().flatten());
@@ -402,10 +421,30 @@ impl<'a> Flow<'a> {
         }
     }
 
-    /// クラス `name` の値テンプレートと、その型。
-    pub(in crate::type_check::refine) fn templates_of(&mut self, name: &str) -> Vec<(String, Option<Rc<InferredType>>)> {
-        let Some(c) = self.class_named(name) else { return Vec::new() };
-        c.values.with_tys().map(|(n, t)| (n.clone(), self.template_type(&c, t))).collect()
+    /// クラスか trait `name` の値テンプレートと、その型。`own`: 見ている値のクラス（trait の型引数は、そこで決まっている）。
+    pub(in crate::type_check::refine) fn templates_of(&mut self, name: &str, own: Option<&ClassInfo>) -> Vec<(String, Option<Rc<InferredType>>)> {
+        let Some(c) = self.info_named(name) else { return Vec::new() };
+        let own = own.filter(|o| o.is_a(&c.name)).unwrap_or(&c);
+        let open = |t: &&ValueTy| !t.generic || own.iface.is_none();
+        c.values.iter().map(|n| (n.clone(), own.value_ty(n).filter(open).and_then(|t| self.template_type(own, t)))).collect()
+    }
+
+    /// 形 `have` のクラスが実装する trait `name` の、値テンプレートの値。
+    pub(in crate::type_check::refine) fn values_as(&mut self, have: &Shape, name: &str) -> Option<Vec<Option<Poly>>> {
+        let Shape::Named { name: h, values, .. } = have else { return None };
+        let c = self.class_named(h).filter(|c| c.is_a(name))?;
+        let of = self.info_named(name)?;
+        let mut env = Env { module: Rc::clone(&c.module), ..Env::default() };
+        for (n, p) in c.values.iter().zip(values.iter().flatten()) {
+            let Some(p) = p else { continue };
+            let t = c.values.ty(n).and_then(|t| self.template_type(&c, t));
+            env.values.insert(n.clone(), self.value_of_code(p, t.as_ref()));
+        }
+        let mut value = |n: &String| {
+            let d = c.derived.iter().find(|d| d.name == *n)?;
+            self.decl_value(&d.expr, &env).map(|v| self.code_of(v))
+        };
+        Some(of.values.iter().map(&mut value).collect())
     }
 
     /// 値テンプレート 1 つ: `have == want` を照らす。`ty` はその型（リストの長さなら `None`）。

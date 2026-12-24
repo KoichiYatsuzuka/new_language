@@ -1,0 +1,4 @@
+# protocol_values_error.ar — protocol は値テンプレートを取れない（dependent_types_plan.md 9-4）
+protocol Values<|N: int|>:                          # expect: parse - "protocol `Values` cannot take value parameters"
+    fn f(let self) -> int:
+        ...

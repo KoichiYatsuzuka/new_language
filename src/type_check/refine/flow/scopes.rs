@@ -1,23 +1,24 @@
-// type_check/refine/flow/scopes.rs — 関数・クラス・モジュールの本体を歩く。
+// type_check/refine/flow/scopes.rs — 関数・モジュールの本体を歩く（クラスと trait は `ifaces.rs`）。
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::{Env, FUEL, Flow, Frame, has_decorators};
+use super::{Env, FUEL, Flow, Frame};
 use super::super::decl::Place;
 use super::super::linear::Cond;
 use super::super::reach::Unsettled;
-use super::super::sigs::{ClassInfo, FnInfo, Values};
+use super::super::sigs::{FnInfo, Values};
 use super::super::state::{Open, Owner, State, VarDecl};
+use super::super::terms::ValueId;
 use super::super::ty::{Shape, Touch, Ty};
-use crate::ast::{FieldKind, Param, Stmt};
+use crate::ast::{Param, Stmt};
 use crate::token::Span;
 use crate::type_check::types::InferredType;
 
 impl<'a> Flow<'a> {
     /// 入れ子の本体（関数・タスク）から見た外側の状態: `mut` は、本体が走る時には別の値になっているかもしれない。
     /// `interleaved`: 本体の途中で外側の文も走る（ジェネレータ・タスク）。
-    pub(super) fn enter_scope(&mut self, st: &State, interleaved: bool) -> State {
+    pub(in crate::type_check::refine) fn enter_scope(&mut self, st: &State, interleaved: bool) -> State {
         let mut out = st.clone();
         for i in 0..out.slots.len() {
             let mut d = (*out.slots[i].decl).clone();
@@ -97,60 +98,31 @@ impl<'a> Flow<'a> {
         (self.depth, self.fuel, self.stmt_pos, self.frames) = (depth, fuel, pos, frames);
     }
 
-    /// 関数・メソッドの本体を照らす。`this` はメソッドの `self` のクラスの修飾名。
+    /// 関数・メソッドの宣言と本体を照らす。`this` はメソッドの `self` のクラスの修飾名。
     pub(super) fn check_fn(&mut self, outer: &State, def: &Stmt, info: &Rc<FnInfo>, this: Option<&str>) {
-        let Stmt::FnDef { body, params: written, .. } = def else { return };
+        let Stmt::FnDef { body, .. } = def else { return };
+        self.check_fn_body(outer, def, info, this, body);
+    }
+
+    /// [`Self::check_fn`] の、歩く本体を渡すもの（宣言だけを照らすなら空）。
+    pub(super) fn check_fn_body(&mut self, outer: &State, def: &Stmt, info: &Rc<FnInfo>, this: Option<&str>, body: &[Stmt]) {
+        let Stmt::FnDef { params: written, .. } = def else { return };
         if self.quiet > 0 {
             return;
         }
         let mut st = self.enter_scope(outer, false);
         self.check_defaults(&st, written);
         let names = self.reach.unsettled(&info.module, body);
-        let mut env = Env { module: Rc::clone(&info.module), ..Env::default() };
-        self.declare_templates(&info.values, &mut env);
+        let (env, params) = self.param_values(info, this);
         for n in info.values.iter() {
             let v = env.values[n];
             let ty = self.info(v).ty.clone();
             st.declare(VarDecl { ty, ..VarDecl::new(n, false) }, v);
         }
-        let mut params = Vec::with_capacity(info.params.len());
-        for p in &info.params {
-            let v = self.unknown();
-            self.terms.label(v, || p.name.to_string());
-            if &*p.name == "self" && !info.is_static {
-                if let Some(c) = this {
-                    self.instance_of(v, c);
-                    env.values.extend(self.template_values(v));
-                }
-            }
-            env.names.insert(Rc::clone(&p.name), v);
-            params.push(v);
-        }
-        // 値の式はほかの仮引数を見る（`list[float]<|n|>`）ので、整数の仮引数を先に決める
-        for pass in 0..2 {
-            for (p, v) in info.params.iter().zip(&params) {
-                let sized = p.ty.as_deref().is_some_and(Ty::has_values);
-                if (pass == 0) == sized || p.variadic {
-                    continue;
-                }
-                if let Some(t) = &p.ty {
-                    let shape = self.shape_of(t, &env);
-                    if shape.refined() {
-                        self.info_mut(*v).shape = Some(Rc::new(shape));
-                    }
-                }
-                if let Some(a) = &p.ann {
-                    self.typed_by_ann(*v, a, &info.module);
-                }
-            }
-        }
         if info.refined() {
             self.check_fn_decl(info, &env, def.position());
         }
-        for c in &info.conds {
-            let c = self.decl_cond(c, &env);
-            st.assume(c);
-        }
+        self.assume_declared(&mut st, info, &env, &params);
         // 書いた `__init__` の `self.N = 式`: 呼ぶ側は、`N` がこの式の値になることを照らしている（`construct`）
         for (n, e) in &info.sets {
             if let (Some(v), Some(want)) = (env.values.get(n).copied(), self.decl_value(e, &env)) {
@@ -160,24 +132,6 @@ impl<'a> Flow<'a> {
             }
         }
         for (p, v) in info.params.iter().zip(&params) {
-            // 長さは 0 以上（`<|N|>` の `N` は長さの記号そのものではないので、ここで足す）
-            if let Some(len) = self.info(*v).len.clone() {
-                st.assume(Cond::Ge(len));
-            }
-            if let Some(s) = self.info(*v).shape.clone().filter(|_| p.ty.as_deref().is_some_and(Ty::has_values)) {
-                // 要素の中のリストの長さは、要素が無くても 0 以上であることを、呼ぶ側が示している（`check_inner_lengths`）
-                let mut inner = Vec::new();
-                s.inner_lengths(&mut inner);
-                inner.into_iter().for_each(|n| st.assume(Cond::Ge(n)));
-            }
-            // インスタンスの、リストの長さになっている値テンプレートも。`__init__` の `self` はまだ組み立てている途中（`check_size_init`）
-            if let Some(c) = self.info(*v).class.clone().filter(|_| !(info.name == "__init__" && &*p.name == "self")) {
-                for n in c.sizes() {
-                    if let Some(p) = self.info(*v).args.get(n).cloned() {
-                        st.assume(Cond::Ge(p));
-                    }
-                }
-            }
             let mut shape = p.ty.as_deref().filter(|t| t.refined()).and(self.info(*v).shape.clone());
             let name = if p.variadic { "local::args" } else { &*p.name };
             if &*p.name == "self" && self.info(*v).class.as_ref().is_some_and(|c| !c.values.is_empty()) {
@@ -205,59 +159,80 @@ impl<'a> Flow<'a> {
         self.values = outer_values;
     }
 
+    /// 宣言 `info` の仮引数の、分からない値（宣言した型だけが分かっている）と、宣言の式の名前を引く表。`this` はメソッドの `self` の
+    /// クラスの修飾名。
+    pub(in crate::type_check::refine) fn param_values(&mut self, info: &FnInfo, this: Option<&str>) -> (Env, Vec<ValueId>) {
+        let mut env = Env { module: Rc::clone(&info.module), ..Env::default() };
+        self.declare_templates(&info.values, &mut env);
+        let mut params = Vec::with_capacity(info.params.len());
+        for p in &info.params {
+            let v = self.unknown();
+            self.terms.label(v, || p.name.to_string());
+            if &*p.name == "self" && !info.is_static {
+                if let Some(c) = this {
+                    self.instance_of(v, c);
+                    env.values.extend(self.seen_templates(info, v));
+                }
+            }
+            env.names.insert(Rc::clone(&p.name), v);
+            params.push(v);
+        }
+        // 値の式はほかの仮引数を見る（`list[float]<|n|>`）ので、整数の仮引数を先に決める
+        for pass in 0..2 {
+            for (p, v) in info.params.iter().zip(&params) {
+                let sized = p.ty.as_deref().is_some_and(Ty::has_values);
+                if (pass == 0) == sized || p.variadic {
+                    continue;
+                }
+                if let Some(t) = &p.ty {
+                    let shape = self.shape_of(t, &env);
+                    if shape.refined() {
+                        self.info_mut(*v).shape = Some(Rc::new(shape));
+                    }
+                }
+                if let Some(a) = &p.ann {
+                    self.typed_by_ann(*v, a, &info.module);
+                }
+            }
+        }
+        (env, params)
+    }
+
+    /// 呼ばれた時に成り立っていること: 前提条件と、仮引数の長さ・値テンプレートが 0 以上であること（呼ぶ側が示している）。
+    pub(in crate::type_check::refine) fn assume_declared(&mut self, st: &mut State, info: &FnInfo, env: &Env, params: &[ValueId]) {
+        for c in &info.conds {
+            let c = self.decl_cond(c, env);
+            st.assume(c);
+        }
+        for (p, v) in info.params.iter().zip(params) {
+            // 長さは 0 以上（`<|N|>` の `N` は長さの記号そのものではないので、ここで足す）
+            if let Some(len) = self.info(*v).len.clone() {
+                st.assume(Cond::Ge(len));
+            }
+            if let Some(s) = self.info(*v).shape.clone().filter(|_| p.ty.as_deref().is_some_and(Ty::has_values)) {
+                // 要素の中のリストの長さは、要素が無くても 0 以上であることを、呼ぶ側が示している（`check_inner_lengths`）
+                let mut inner = Vec::new();
+                s.inner_lengths(&mut inner);
+                inner.into_iter().for_each(|n| st.assume(Cond::Ge(n)));
+            }
+            // インスタンスの、リストの長さになっている値テンプレートも。`__init__` の `self` はまだ組み立てている途中（`check_size_init`）
+            if let Some(c) = self.info(*v).class.clone().filter(|_| !(info.name == "__init__" && &*p.name == "self")) {
+                for n in c.sizes() {
+                    if let Some(p) = self.info(*v).args.get(n).cloned() {
+                        st.assume(Cond::Ge(p));
+                    }
+                }
+            }
+        }
+    }
+
     /// 値テンプレートの宣言 `values` を、分からない値として `env` に足す（後の型は、前の値を使ってよい）。
-    fn declare_templates(&mut self, values: &Values, env: &mut Env) {
+    pub(super) fn declare_templates(&mut self, values: &Values, env: &mut Env) {
         for (n, t) in values.with_tys() {
             self.check_template_type(n, t, &env.module);
             self.check_ann(&t.ty, Some(&t.span), &Place { env, params: &[], in_type: true, st: None }, false);
             let v = self.template_value(n, t, env);
             env.values.insert(n.clone(), v);
-        }
-    }
-
-    pub(super) fn check_class(&mut self, st: &State, def: &Stmt, name: &str, body: &[Stmt]) {
-        if self.quiet > 0 {
-            return;
-        }
-        let qualified = super::super::sigs::qualify(&self.module, name);
-        let Some(ci) = self.tables.classes.get(&qualified).cloned() else { return };
-        if ci.decorated && ci.refined() {
-            self.lost(name, "cannot be decorated with `@` (the decorator receives it as a plain class)", def.position());
-        }
-        self.check_fields(&ci, body);
-        let outer = self.self_class.replace(Rc::clone(&ci));
-        let mut nth: HashMap<&str, usize> = HashMap::new();
-        for m in body {
-            if let Stmt::GenDef { params, body, .. } = m {
-                self.check_gen(st, params, body, Some(&qualified));
-            }
-            let Stmt::FnDef { name, .. } = m else { continue };
-            let k = nth.entry(name.as_str()).or_default();
-            let info = ci.methods.get(name).and_then(|ms| ms.get(*k)).cloned();
-            *k += 1;
-            if let Some(info) = info {
-                self.stmt_pos = m.position().cloned().or(self.stmt_pos.take());
-                let same = ci.methods.get(name).map_or(1, Vec::len);
-                self.check_fn_uses(&info, same, has_decorators(m), m.position());
-                self.check_method_uses(&ci, &info, m.position());
-                if let Stmt::FnDef { body, .. } = m {
-                    self.check_value_inits(&ci, &info, body, m.position());
-                }
-                self.check_fn(st, m, &info, Some(&qualified));
-            }
-        }
-        self.self_class = outer;
-    }
-
-    /// フィールドの型の `<| |>`: クラスの値テンプレートと定数だけを使える。
-    fn check_fields(&mut self, ci: &Rc<ClassInfo>, body: &[Stmt]) {
-        let mut env = Env { module: Rc::clone(&ci.module), ..Env::default() };
-        self.declare_templates(&ci.values, &mut env);
-        for m in body {
-            let Stmt::Field { name, .. } = m else { continue };
-            if let Some(f) = ci.fields.get(name) {
-                self.check_ann(&f.ty, m.position(), &Place { env: &env, params: &[], in_type: true, st: None }, matches!(f.kind, FieldKind::Mut));
-            }
         }
     }
 

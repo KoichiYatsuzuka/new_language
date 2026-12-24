@@ -1,8 +1,8 @@
 {
  "file": {
   "src/interpreter.rs": {
-   "max": 1492,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
+   "max": 1494,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む"
   },
   "src/interpreter/eval/calls.rs": {
    "max": 1214,
@@ -33,8 +33,8 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/interpreter/value/callables.rs": {
-   "max": 1295,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
+   "max": 1301,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む"
   },
   "src/interpreter/value/instance.rs": {
    "max": 1951,
@@ -285,22 +285,22 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "src/partial_compiler/stub_gen.rs": {
-   "max": 16,
+   "max": 18,
    "reason": "フェーズ 7: full_compile が触る範囲"
   }
  },
  "type": {
   "ClassValue": {
-   "max": 529,
-   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
+   "max": 535,
+   "reason": "フェーズ 7: full_compile が触る範囲。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む"
   },
   "Compiler": {
    "max": 3558,
    "reason": "500 行にしない（structure_plan.md D-1）。開始時点より減らす"
   },
   "Flow": {
-   "max": 7422,
-   "reason": "依存型の照合（refine/）。文と式の歩きが互いに再帰し、同じ状態（事実・値・エラー）を全部使う。`TypeChecker` と同じ作り。`int` のほかの型の値テンプレート（coded.rs・dependent_types_log.md のフェーズ 8）で増えた分を含む。要素の中の長さ（shapes.rs・フェーズ 9）で増えた分を含む。前提条件の中の呼び出し・`in`・`is`（asked.rs・フェーズ 9）で増えた分を含む。trait から継いだものと trait 型の値（フェーズ 9）で増えた分を含む。型で絞り込んだ後の見え方（value.rs・フェーズ 9）で増えた分を含む"
+   "max": 8066,
+   "reason": "依存型の照合（refine/）。文と式の歩きが互いに再帰し、同じ状態（事実・値・エラー）を全部使う。`TypeChecker` と同じ作り。`int` のほかの型の値テンプレート（coded.rs・dependent_types_log.md のフェーズ 8）で増えた分を含む。要素の中の長さ（shapes.rs・フェーズ 9）で増えた分を含む。前提条件の中の呼び出し・`in`・`is`（asked.rs・フェーズ 9）で増えた分を含む。trait から継いだものと trait 型の値（フェーズ 9）で増えた分を含む。型で絞り込んだ後の見え方（value.rs・フェーズ 9）で増えた分を含む。trait と protocol の条件の照合（flow/ifaces.rs・calls/implements.rs）と、一時値を通した書き換え（breaks.rs）で増えた分を含む"
   },
   "GenCtx": {
    "max": 21116,
@@ -311,40 +311,40 @@
    "reason": "フェーズ 7: full_compile が触る範囲"
   },
   "Interpreter": {
-   "max": 21697,
-   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
+   "max": 21722,
+   "reason": "500 行にしない（利用者 2026-12-22）。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む"
   },
   "Lower": {
-   "max": 871,
-   "reason": "依存型を消す 1 つの変換。文と式の書き換えが互いに再帰する。要素を 1 つずつ確かめる式（lower/runtime.rs・フェーズ 9）で増えた分を含む。型検査に見せる前提条件で増えた分を含む"
+   "max": 937,
+   "reason": "依存型を消す 1 つの変換。文と式の書き換えが互いに再帰する。要素を 1 つずつ確かめる式（lower/runtime.rs・フェーズ 9）で増えた分を含む。型検査に見せる前提条件で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む"
   },
   "Op": {
    "max": 563,
    "reason": "分けない（structure_plan.md D-3）: 命令の一覧は 1 つの enum で、大半は各命令の説明"
   },
   "Parser": {
-   "max": 7457,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む"
+   "max": 7484,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む"
   },
   "Reach": {
-   "max": 1042,
-   "reason": "依存型: 書き換えの届く先を求める 1 つの走査。呼び先・書き込み・保持の規則が互いに再帰する。答えが引数だけで決まる関数か（pure.rs・フェーズ 9）で増えた分を含む"
+   "max": 1065,
+   "reason": "依存型: 書き換えの届く先を求める 1 つの走査。呼び先・書き込み・保持の規則が互いに再帰する。答えが引数だけで決まる関数か（pure.rs・フェーズ 9）で増えた分を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む"
   },
   "Stmt": {
-   "max": 506,
-   "reason": "文の一覧は 1 つの enum で、大半は各文の説明（`Op` と同じ・structure_plan.md D-3）。`tag` と値テンプレートで 7 行増えた"
+   "max": 508,
+   "reason": "文の一覧は 1 つの enum で、大半は各文の説明（`Op` と同じ・structure_plan.md D-3）。`tag` と値テンプレートで 7 行増えた。trait の値テンプレートで 2 行増えた"
   },
   "Tables": {
-   "max": 641,
-   "reason": "依存型: 関数・クラス・タグ・定数の 1 つの表と、そこからの引き方。`int` のほかの型の値テンプレート（sigs/values.rs）で 500 を超えた。値テンプレートの決まり方（sigs/plan.rs）と、trait から継ぐもの（sigs/traits.rs）を含む"
+   "max": 829,
+   "reason": "依存型: 関数・クラス・タグ・定数の 1 つの表と、そこからの引き方。`int` のほかの型の値テンプレート（sigs/values.rs）で 500 を超えた。値テンプレートの決まり方（sigs/plan.rs）と、trait から継ぐもの（sigs/traits.rs）を含む。trait と protocol の表（sigs/traits.rs）で増えた分を含む"
   },
   "Terms": {
    "max": 772,
    "reason": "依存型: 記号の表 1 つ。整数の記号（terms.rs）と値の番号（codes.rs）が、同じ表の記号を互いに使う。要素の中の長さで増えた分を含む。関数の答えの記号（フェーズ 9）で増えた分を含む"
   },
   "TypeChecker": {
-   "max": 12855,
-   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む"
+   "max": 12916,
+   "reason": "500 行にしない（利用者 2026-12-22）。開始時点より減らす。依存型とその前の不具合の修正（open_bugs.md #31〜#35）で増えた分を含む。依存型の型テスト（入れ子の長さ・dependent_types_log.md のフェーズ 9）を消した条件の絞り込みを含む。前提条件の式の型（`check_precondition`・フェーズ 9）を含む。trait と protocol の前提条件（依存型・フェーズ 9）で増えた分を含む"
   }
  },
  "cycle": {
@@ -357,7 +357,7 @@
   "vm -> prof": "フェーズ 7: 実行時の状態を共有する"
  },
  "refs": {
-  "dirs": 926,
-  "interpreter": 839
+  "dirs": 928,
+  "interpreter": 843
  }
 }

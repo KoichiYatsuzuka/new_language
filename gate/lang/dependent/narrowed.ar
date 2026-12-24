@@ -118,3 +118,15 @@ fn dict_made() -> int:
     return sized(x)
 
 check_eq(dict_made(), 1, "dict made")
+
+# 辞書に絞り込んだ後は、鍵を足せる
+fn put(mut x: Union[list[int]<|3|>, dict[str, int]]) -> int:
+    if x is dict:
+        x["b"] = 2
+        return len(x)
+    x[0] = 7
+    return x[0]
+
+mut d1: Union[list[int]<|3|>, dict[str, int]] = {"a": 1}
+mut l1: Union[list[int]<|3|>, dict[str, int]] = [1, 2, 3]
+check_eq((put(d1), put(l1)), (2, 7), "write after narrowing")

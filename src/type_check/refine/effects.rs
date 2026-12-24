@@ -13,7 +13,7 @@ use super::linear::Poly;
 use super::reach::OUTER;
 use super::state::{Open, Owner, State, VarDecl};
 use super::terms::{Term, ValueId};
-use super::ty::{Shape, Touch, Ty};
+use super::ty::{Shape, Touch};
 use super::value::{Info, Kind};
 use crate::ast::{DepExpr, Expr, FieldKind};
 use crate::type_check::types::InferredType;
@@ -146,7 +146,7 @@ impl Flow<'_> {
     fn fresh_like(&mut self, v: ValueId, ty: Option<Rc<InferredType>>) -> ValueId {
         let old = self.info(v).clone();
         let ty = ty.or_else(|| Some(Rc::new(InferredType::Unresolved)).filter(|_| old.ty.is_some()));
-        let new = self.new_value(Info { kind: old.kind, head: old.head, ty, ..Info::default() });
+        let new = self.new_value(Info { kind: old.kind, head: old.head, ty: ty.clone(), ..Info::default() });
         if old.int.is_some() {
             self.info_mut(new).int = Some(self.terms.poly(Term::Int(new)));
         }
@@ -160,8 +160,11 @@ impl Flow<'_> {
         if let Some(c) = &old.class {
             // 次に入る値も同じクラスだと言えるのは、変数の型がそのクラスの時だけ
             let own = self.info(new).ty.clone().and_then(|t| self.class_named(&t.to_string()));
-            self.info_mut(new).wide = own.is_none_or(|d| d.name != c.name);
-            self.instance_of(new, &c.name);
+            match (own, ty) {
+                (Some(d), _) if d.name == c.name => self.instance_as(new, c),
+                (_, Some(t)) => self.typed(new, &t),
+                _ => {}
+            }
         }
         new
     }
@@ -205,7 +208,7 @@ impl Flow<'_> {
     /// 代入先・書き換える引数の、根の変数とそこからの段。根が見えない（大域の別名・一時値）なら `None`。
     ///
     /// ⚠ 添字の式はもう評価してある（副作用のある式を 2 度数えないように、値だけを引く）。
-    fn place(&mut self, st: &mut State, e: &Expr) -> Option<(usize, Vec<Step>)> {
+    pub(super) fn place(&mut self, st: &mut State, e: &Expr) -> Option<(usize, Vec<Step>)> {
         match e {
             Expr::Ident { name, .. } => Some((st.find(name)?, Vec::new())),
             Expr::LocalVar(name) if name == "args" => Some((st.find("local::args")?, Vec::new())),
@@ -408,56 +411,6 @@ impl Flow<'_> {
         }
     }
 
-    /// 一時値 `e` を通した書き換えで崩れうる条件（[`super::ty::Ty::breakable`]）を宣言した変数。
-    pub(super) fn breakable_root(&mut self, st: &State, e: &Expr) -> Option<Broken> {
-        // インスタンスを通した書き換えは、クラスの宣言と照らしている
-        if root_name(e).is_some() || self.type_at(e).is_some_and(|t| matches!(t, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. })) {
-            return None;
-        }
-        let mut names = Names::new();
-        self.reach.roots(&self.module, e, &mut names);
-        let mut names: Vec<String> = names.into_iter().collect();
-        names.sort_unstable();
-        let breaks = |s: &super::state::Slot| {
-            let class = self.info(s.val).class.as_ref();
-            s.decl.shape.as_deref().and_then(Breaks::of).or_else(|| class.and_then(|c| self.reach.class_breaks(c, &mut Vec::new())))
-        };
-        let hit = names.into_iter().find_map(|n| Some((breaks(&st.slots[st.find(&n)?])?, n)));
-        hit.or_else(|| self.reach.breakable_result(&self.module, e)).map(|(breaks, place)| Broken { place, breaks })
-    }
-
-    /// 変数 `names` のどれかの、要素の型の中に、書き換えると崩れる条件があるか。
-    pub(super) fn breaks_inside(&self, st: &State, names: &Names) -> bool {
-        fn inside(s: &Shape) -> bool {
-            match s {
-                Shape::Any => false,
-                Shape::Named { args, .. } => args.iter().any(Shape::breakable),
-                Shape::Union(ts) => ts.iter().any(inside),
-            }
-        }
-        names.iter().filter_map(|n| st.find(n)).map(|i| &st.slots[i]).any(|s| {
-            let class = self.info(s.val).class.as_ref();
-            s.decl.loose || s.decl.shape.as_deref().is_some_and(inside) || class.is_some_and(|c| self.reach.class_breaks(c, &mut Vec::new()).is_some())
-        })
-    }
-
-    /// `e` が、どの宣言のものか分からない要素（[`VarDecl::loose`]）か、その要素か。
-    pub(super) fn loose_place(&mut self, st: &mut State, e: &Expr) -> bool {
-        self.place(st, e).is_some_and(|(i, steps)| st.slots[i].decl.loose && steps.iter().all(|s| matches!(s, Step::Index(_))))
-    }
-
-    /// 場所 `e` を通した書き換えで崩れうる条件を宣言した場所（変数・フィールドか、一時値の元の変数）。
-    pub(super) fn breakable_place(&mut self, st: &mut State, e: &Expr) -> Option<Broken> {
-        if root_name(e).is_none() {
-            return self.breakable_root(st, e);
-        }
-        if self.loose_place(st, e) {
-            return Some(Broken { place: crate::dep_syntax::shown(e), breaks: Breaks::Both });
-        }
-        let breaks = Breaks::of(&self.place_shape(st, e)?)?;
-        Some(Broken { place: crate::dep_syntax::shown(e), breaks })
-    }
-
     /// 取り込んだモジュールの変数 `object.attr` の番号（[`Flow::declare_outside`] が宣言している）。
     pub(super) fn module_slot(&self, st: &State, object: &Expr, attr: &str) -> Option<usize> {
         st.find(&self.module_member(object, attr)?)
@@ -531,7 +484,8 @@ impl Flow<'_> {
     /// ままなので、宣言した長さは示せない）。型検査が型を決められなかった式は、`<| |>` のある `attr` を持つクラスのどれかとみなす。
     fn owner(&mut self, st: &mut State, e: &Expr, attr: &str) -> Option<ValueId> {
         let known = self.peek(st, e);
-        if let Some(v) = known.filter(|v| self.info(*v).class.is_some()) {
+        // クラスの決まらない値の見え方は、別の枝で絞り込んだものかもしれないので、ここでの型から決め直す
+        if let Some(v) = known.filter(|v| self.info(*v).class.is_some() && !self.info(*v).wide) {
             return Some(v);
         }
         // `if v is not None:` の中の `v` は、ここで初めてクラスが分かる
@@ -571,64 +525,3 @@ impl Flow<'_> {
         })
     }
 }
-
-/// 書き換えで崩れうる条件の種類。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Breaks {
-    /// 宣言したリストの長さ
-    Length,
-    /// 要素の値テンプレート・タグ
-    Elements,
-    /// 両方（`list[C<|3|>]<|N|>`）
-    Both,
-}
-
-impl Breaks {
-    pub(super) fn of_ty(t: &Ty) -> Option<Breaks> {
-        fn inside(t: &Ty) -> bool {
-            match t {
-                Ty::Named { args, .. } => args.iter().any(Ty::refined),
-                Ty::Tagged(t, _) => inside(t),
-                Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().any(inside),
-                Ty::Plain(_) => false,
-            }
-        }
-        let inside = inside(t);
-        t.breakable().then(|| Breaks::new(super::calls::sized_list(t), inside))
-    }
-
-    pub(super) fn of(s: &Shape) -> Option<Breaks> {
-        let any = |s: &Shape| matches!(s, Shape::Named { args, .. } if args.iter().any(Shape::refined));
-        let inside = any(s) || matches!(s, Shape::Union(ts) if ts.iter().any(any));
-        s.breakable().then(|| Breaks::new(super::flow::is_sized_list(s), inside))
-    }
-
-    fn new(length: bool, elements: bool) -> Breaks {
-        match (length, elements) {
-            (true, true) => Breaks::Both,
-            (true, false) => Breaks::Length,
-            (false, _) => Breaks::Elements,
-        }
-    }
-}
-
-/// 書き換えで崩れうる条件を宣言した場所。
-pub(super) struct Broken {
-    pub(super) place: String,
-    pub(super) breaks: Breaks,
-}
-
-impl Broken {
-    /// 操作 `op` で崩れうる、というエラー。
-    pub(super) fn problem(self, op: String) -> super::flow::ProblemKind {
-        use super::flow::ProblemKind as P;
-        match self.breaks {
-            Breaks::Length => P::Resize { place: self.place, op },
-            Breaks::Elements | Breaks::Both => {
-                let what = format!("`{}` must keep the declared value arguments and tags of its elements", self.place);
-                P::Unproven { what, got: format!("{op} may put other elements in it") }
-            }
-        }
-    }
-}
-

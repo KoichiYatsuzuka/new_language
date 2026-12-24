@@ -1,0 +1,83 @@
+# trait_substitute_error.ar — 実装するメソッドは、trait が許す呼び出しを全部受けなければならない（2 つの trait・総称の trait・trait の仮引数）
+trait A:
+    fn get(let self, let i: int) {i > 0} -> int:
+        return i
+
+trait B:
+    fn get(let self, let i: int) {i > 5} -> int:
+        ...
+
+trait B2:
+    fn get(let self, let i: int) {i > -5} -> int:
+        ...
+
+class E(A, B):
+    fn get(let self, let i: int) {i > 1} -> int:  # expect: static ConditionUnproven
+        return i
+
+class E2(A, B):
+    fn get(let self, let i: int) {i > 0} -> int:
+        return self::A.get(i)
+
+class E3(A, B):
+    fn get(let self, let i: int) -> int:
+        return self::A.get(i)  # expect: static ConditionUnproven
+
+# 書き換える実装
+trait Q:
+    fn add(let self, let x: int) {x > 0} -> int:
+        ...
+
+class QQ(Q):
+    mut t: int
+    fn add(mut self, let x: int) {x >= 0} -> int:
+        self.t += x
+        return self.t
+
+# 総称の trait の既定の本体
+trait Pick[T]:
+    fn pick(let self, let xs: list[T], let i: int) {0 <= i and i < len(xs)} -> T:
+        return xs[i]
+    fn first(let self, let xs: list[T]) -> T:
+        return self.pick(xs, 0)  # expect: static ConditionUnproven; static ConditionUnproven
+
+class PI(Pick[int]):
+    pass
+
+class PS(Pick[str]):
+    fn first(let self, let xs: list[str]) -> str:
+        return "x"
+
+let p = PI()
+p.pick([1], 0)
+p.pick([1], 1)  # expect: static ConditionFalse
+fn g(let p: Pick[int]) -> int:
+    return p.pick([1, 2], 2)  # expect: static ConditionFalse
+
+# 仮引数が trait
+trait V<|N: int|>:
+    fn at(let self, let i: int) {0 <= i and i < N} -> int:
+        ...
+    fn dot(let self, let o: V<|N|>) -> int:
+        mut s = 0
+        for i in range(self.N):
+            s += self.at(i) * o.at(i)
+        return s
+    fn dot2(let self, let o: V) -> int:
+        mut s = 0
+        for i in range(self.N):
+            s += self.at(i) * o.at(i)  # expect: static ConditionUnproven
+        return s
+
+class V2(V<|2|>):
+    fn at(let self, let i: int) {0 <= i and i < 2} -> int:
+        return i
+
+class V3(V<|3|>):
+    fn at(let self, let i: int) {0 <= i and i < 3} -> int:
+        return i
+
+V2().dot(V2())
+V2().dot(V3())  # expect: static ConditionFalse
+fn h(let a: V<|2|>, let b: V<|2|>, let c: V) -> int:
+    return a.dot(b) + a.dot(c)  # expect: static ConditionUnproven

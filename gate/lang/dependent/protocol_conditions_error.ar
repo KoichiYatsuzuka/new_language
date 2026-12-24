@@ -1,0 +1,29 @@
+# protocol_conditions_error.ar — protocol のメソッドの前提条件: 呼び出しと適合の誤り（dependent_types_plan.md 9-4）
+protocol Indexed:
+    fn at(let self, let i: int) {i >= 0} -> int:
+        ...
+
+class Good:
+    fn at(let self, let i: int) {i >= -1} -> int:
+        return i
+
+class Strict:
+    fn at(let self, let i: int) {i > 0} -> int:
+        return i
+
+fn use(let x: Indexed) -> int:
+    return x.at(0) + x.at(-1)                       # expect: static ConditionFalse
+
+use(Good())
+use(Strict())                                       # expect: static ProtocolConformanceFailed; static CallArgTypeMismatch
+let xs: list[Indexed] = [Good(), Strict()]          # expect: static VarTypeMismatch
+
+protocol Maker:
+    fn make(let self, let xs: list[int]) -> list[int]<|3|>:
+        ...
+
+class Any1:
+    fn make(let self, let xs: list[int]) -> list[int]:
+        return xs
+
+let m: Maker = Any1()                               # expect: static ProtocolConformanceFailed

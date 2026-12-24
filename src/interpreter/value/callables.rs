@@ -958,6 +958,12 @@ impl ClassValue {
         Some(format!("{prefix}{name}")).filter(|n| self.methods.contains_key(n))
     }
 
+    /// 型検査が使う名前（`m.Box[int]`。メインと組み込みのクラスは素の名前）。
+    pub(crate) fn qualified_name(&self) -> String {
+        let name = self.instance_name.as_deref().unwrap_or(&self.name);
+        self.module_name.as_deref().map_or_else(|| name.to_string(), |m| format!("{m}.{name}"))
+    }
+
     /// このクラスが `type_name` か、その派生か（`except` の照合・`x is T`・フィールドの型検査）。
     ///
     /// ⚠⚠ **`Exception` はすべての例外の基底**（フェーズ10 10-19・Python と同じ）。組み込みの例外

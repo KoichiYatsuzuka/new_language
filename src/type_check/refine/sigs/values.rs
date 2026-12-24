@@ -13,6 +13,8 @@ use crate::type_check::types::InferredType;
 /// 値テンプレート 1 つの型。
 #[derive(Debug)]
 pub(crate) struct ValueTy {
+    /// 書いた型
+    pub(crate) ann: String,
     /// 書いた型の構造（`<| |>` とタグも持つ）
     pub(crate) ty: Rc<Ty>,
     /// 型検査が見る型注釈

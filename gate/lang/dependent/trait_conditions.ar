@@ -1,0 +1,172 @@
+# trait_conditions.ar — trait のメソッドの前提条件と `<| |>`（dependent_types_plan.md 9-4）
+#
+# trait の型を通した呼び出しは trait の宣言で照らす。実装するメソッドは、trait より多くを求めてはいけない（少なく求めるのはよい）。
+from ...lib.check import check_eq
+
+trait Store:
+    fn size(let self) -> int:
+        ...
+
+    fn get(let self, let i: int) {0 <= i and i < self.size()} -> int:
+        ...
+
+    # 既定の実装の中でも、trait のメソッドは条件を照らして呼ぶ
+    fn last(let self) {self.size() > 0} -> int:
+        return self.get(self.size() - 1)
+
+class Ints(Store):
+    let xs: list[int]
+
+    fn size(let self) -> int:
+        return len(self.xs)
+
+    fn get(let self, let i: int) {0 <= i and i < self.size()} -> int:
+        return self.xs[i]
+
+# 条件の無い実装は、いつでもよい
+class Same(Store):
+    let n: int
+
+    fn size(let self) -> int:
+        return self.n
+
+    fn get(let self, let i: int) -> int:
+        return i * 10
+
+# 緩い条件もよい
+class Loose(Store):
+    let n: int
+
+    fn size(let self) -> int:
+        return self.n
+
+    fn get(let self, let i: int) {i >= 0} -> int:
+        return i
+
+    fn last(let self) -> int:
+        return -1
+
+fn total(let s: Store) -> int:
+    mut t = 0
+    for i in range(s.size()):
+        t += s.get(i)
+    return t
+
+fn first_or(let s: Store, let other: int) -> int:
+    if s.size() > 0:
+        return s.get(0)
+    return other
+
+fn ends(let s: Store) {s.size() >= 2} -> tuple[int, int]:
+    return (s.get(0), s.last())
+
+fn use(let s: Store) -> int:
+    if s.size() >= 2:
+        let a, let b = ends(s)
+        return a + b
+    return 0
+
+check_eq(total(Ints([1, 2, 3])), 6, "total")
+check_eq(total(Same(3)), 30, "no condition")
+check_eq(total(Loose(3)), 3, "loose")
+check_eq(first_or(Ints([]), 7), 7, "empty")
+check_eq(first_or(Ints([5]), 7), 5, "first")
+check_eq(use(Ints([4, 5, 6])), 10, "ends")
+check_eq(use(Loose(4)), -1, "override of a default")
+
+# クラスの型なら、そのクラスの宣言で照らす
+check_eq(Same(1).get(100), 1000, "class")
+
+# ── 引数と結果の型の `<| |>`・値テンプレート
+trait Solver:
+    fn solve<|N: int|>(let self, let a: list[int]<|N|>, let b: list[int]<|N|>) {N > 0} -> list[int]<|N|>:
+        ...
+
+    fn fill(let self, mut xs: list[int]<|2|>) -> None:
+        ...
+
+class Adder(Solver):
+    fn solve<|K: int|>(let self, let a: list[int]<|K|>, let b: list[int]<|K|>) -> list[int]<|K|>:
+        return added(a, b)
+
+    fn fill(let self, mut xs: list[int]<|2|>) -> None:
+        xs[0] = 9
+
+# 長さを受けないものにも渡せる（求めることが少ない）。結果の長さは示さなければならない
+class Copier(Solver):
+    fn solve(let self, let a: list[int], let b: list[int]) -> list[int]<|len(a)|>:
+        return a
+
+    fn fill(let self, mut xs: list[int]<|2|>) -> None:
+        pass
+
+fn added<|N: int|>(let a: list[int]<|N|>, let b: list[int]<|N|>) -> list[int]<|N|>:
+    mut out: list[int] = []
+    for i in range(N):
+        out.append(a[i] + b[i])
+    return out
+
+fn need3(let xs: list[int]<|3|>) -> int:
+    return xs[0] + xs[1] + xs[2]
+
+fn run(let s: Solver) -> int:
+    return need3(s.solve([1, 2, 3], [4, 5, 6]))
+
+fn filled(let s: Solver) -> int:
+    mut xs: list[int]<|2|> = [1, 2]
+    s.fill(xs)
+    return xs[0] + xs[1]
+
+check_eq(run(Adder()), 21, "solve")
+check_eq(run(Copier()), 6, "copy")
+check_eq(filled(Adder()), 11, "fill")
+check_eq(filled(Copier()), 3, "no fill")
+
+# ── 型引数を取る trait
+trait Picker[T]:
+    fn pick(let self, let xs: list[T], let i: int) {0 <= i and i < len(xs)} -> T:
+        ...
+
+class IntPicker(Picker[int]):
+    fn pick(let self, let xs: list[int], let i: int) {0 <= i and i < len(xs)} -> int:
+        return xs[i]
+
+class AnyPicker[T](Picker[T]):
+    let step: int
+
+    fn pick(let self, let xs: list[T], let i: int) {i < len(xs) and i >= 0} -> T:
+        return xs[i]
+
+fn choose(let p: Picker[int]) -> int:
+    return p.pick([7, 8, 9], 1)
+
+check_eq(choose(IntPicker()), 8, "picker")
+check_eq(choose(AnyPicker[int](1)), 8, "generic picker")
+
+# ── タグ
+fn is_sorted(let xs: list[int]) -> bool:
+    for i in range(1, len(xs)):
+        if xs[i - 1] > xs[i]:
+            return False
+    return True
+
+tag Sorted by is_sorted
+
+trait Finder:
+    fn find(let self, let xs: Intersection[list[int], Sorted], let v: int) -> bool:
+        ...
+
+    fn sorted_copy(let self, let xs: list[int]) -> Intersection[list[int], Sorted]:
+        ...
+
+class Scan(Finder):
+    fn find(let self, let xs: list[int], let v: int) -> bool:
+        return v in xs
+
+    fn sorted_copy(let self, let xs: list[int]) -> Intersection[list[int], Sorted]:
+        return sorted(xs) assume Sorted
+
+fn both(let f: Finder) -> bool:
+    return f.find(f.sorted_copy([3, 1, 2]), 2)
+
+check_eq(both(Scan()), True, "tags")

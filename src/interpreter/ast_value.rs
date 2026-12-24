@@ -457,6 +457,7 @@ fn definition_to_value(stmt: &Stmt) -> Value {
             name,
             template_params,
             body,
+            dep: _,
         } => ns(
             "StmtTraitDef",
             vec![

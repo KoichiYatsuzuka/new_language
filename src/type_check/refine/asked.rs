@@ -174,7 +174,8 @@ impl<'a> Flow<'a> {
         };
         match &f.class {
             Some(c) => {
-                let k = nth(self.tables.classes.get(c.as_str()).and_then(|c| c.methods.get(&f.name)));
+                let of = self.tables.classes.get(c.as_str()).or_else(|| self.tables.ifaces.get(c.as_str()));
+                let k = nth(of.and_then(|c| c.methods.get(&f.name)));
                 if f.is_static { format!("{c}.{name}{k}") } else { format!(".{name}{k}") }
             }
             None => {
@@ -384,7 +385,33 @@ impl<'a> Flow<'a> {
         if let (true, false, Some(T::Union(ts))) = (self.reach.asked.tests, viewed, own.as_deref()) {
             self.one_of(root, ts);
         }
-        self.flag(test_term(root, name, viewed))
+        let test = test_term(root, name, viewed);
+        if let (false, Some(want)) = (viewed, &want) {
+            self.tie_values(v, want, &test);
+        }
+        self.flag(test)
+    }
+
+    /// trait の値として見ている `v` が、型テスト `test` のとおりクラス `want` のものなら、trait の値テンプレートはそのクラスが
+    /// 基底に書いた値（`class V3(Vector<|3|>)` の `N` は `3`）。それを `test` の記号に付ける。
+    fn tie_values(&mut self, v: ValueId, want: &T, test: &Term) {
+        let Some(c) = self.info_of(want).filter(|c| !c.derived.is_empty()) else { return };
+        let i = self.info(v);
+        if !i.wide {
+            return;
+        }
+        // 前の枝で、ほかのクラスのものとして見たままかもしれない
+        let seen: Vec<Rc<ClassInfo>> = i.class.iter().chain(i.views.iter().map(|w| &w.class)).filter(|s| s.iface.is_some()).cloned().collect();
+        let own = self.args_as(v, &c);
+        let holds = self.terms.poly(test.clone());
+        for t in seen {
+            let wide = self.args_as(v, &t);
+            for d in c.derived.iter().filter(|d| *d.of == *t.name) {
+                if let Some((a, b)) = wide.get(&d.name).zip(own.get(&d.name)) {
+                    self.terms.link(test.clone(), Cond::Or(vec![Cond::eq(&holds, &Poly::constant(0)), Cond::eq(a, b)]));
+                }
+            }
+        }
     }
 
     /// 値 `v` の型は、両立しない型 `ts` のどれかちょうど 1 つ。

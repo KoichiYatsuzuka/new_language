@@ -5,12 +5,14 @@
 // どれでもない（関数の値・外部言語）なら、引数の中身が書き換えられたかもしれないとみなす。
 
 mod builtins;
+mod implements;
 mod solve;
 mod writes;
 
 use std::rc::Rc;
 
-use super::effects::{is_builtin, root_name, Breaks};
+use super::breaks::Breaks;
+use super::effects::{is_builtin, root_name};
 use super::decl::Place;
 use super::eval::{dotted, template_spelling};
 use crate::dep_syntax::shown as text;
@@ -227,11 +229,12 @@ impl<'a> Flow<'a> {
     }
 
     /// クラスの値の式（`cls`・`type(x)`・`let c: type[A]` の `c`）が表すクラス。クラスはほかのクラスを継げないので、1 つに決まる。
+    /// `type[T]`（`T` は trait）なら trait（どの実装のものも、その宣言の代わりになる）。
     pub(super) fn class_value(&self, e: &Expr) -> Option<Rc<ClassInfo>> {
         match self.type_at(e)? {
             InferredType::TypeValOf(t) => match t.as_ref() {
                 InferredType::SelfType => self.self_class.clone(),
-                t => self.class_named(&t.to_string()),
+                t => self.info_of(t),
             },
             _ => None,
         }
@@ -281,9 +284,9 @@ impl<'a> Flow<'a> {
                     return self.tables.classes.get(&q).map_or(Callee::Unknown, |c| Callee::Class(Rc::clone(c)));
                 }
                 if let Some(path) = dotted(object) {
-                    // `C.make(..)`（静的メソッド・クラスメソッド）
+                    // `C.make(..)`・`T.make(..)`（静的メソッド・クラスメソッド）
                     if st.find(path.split('.').next().unwrap_or_default()).is_none() {
-                        if let Some(c) = self.class_named(&path) {
+                        if let Some(c) = self.info_named(&path) {
                             return self.class_member(&c, attr);
                         }
                     }
@@ -307,9 +310,13 @@ impl<'a> Flow<'a> {
                 self.check_untyped(v, attr, func.anchor_span());
                 Callee::Unknown
             }
-            Expr::TraitAccess { object, .. } => {
-                self.eval(st, object);
-                Callee::Unknown
+            // `x::T.m(..)`: 走るのは、T の本体の写し（`T::m`）か、T の仮想メソッドの実装
+            Expr::TraitAccess { object, trait_name, attr, .. } => {
+                let v = self.eval(st, object);
+                let of = self.tables.iface_in(&self.module, trait_name).and_then(|t| t.methods.get(attr).cloned());
+                let own = self.info(v).class.as_ref().filter(|c| c.iface.is_none());
+                let own = own.and_then(|c| c.methods.get(&format!("{trait_name}::{attr}")).or_else(|| of.as_ref().and(c.methods.get(attr))).cloned());
+                own.or(of).map_or(Callee::Unknown, |fs| Callee::Fns(fs, Some(v)))
             }
             // `Box[int](..)`・`last[int](..)`: 具体化したクラスと関数
             Expr::TemplateInstantiate { base, type_args } => {
@@ -474,7 +481,7 @@ impl<'a> Flow<'a> {
         let mut env = self.param_env(f, skip, &to, args);
         if let Some(v) = this {
             env.names.extend(f.params.first().map(|p| (Rc::clone(&p.name), v)));
-            env.values.extend(self.template_values(v));
+            env.values.extend(self.seen_templates(f, v));
         }
         self.check_hidden_args(f, skip, &to, args, at);
         let before = self.problems.len();
@@ -497,7 +504,7 @@ impl<'a> Flow<'a> {
                 match (a, &p.default) {
                     (Some(i), _) => {
                         let a = &args[*i];
-                        self.passing = t.first_tag().map(|_| self.wrong_type(f, k, k - skip, a.expr));
+                        self.passing = t.first_tag().and_then(|_| self.wrong_type(f, k, k - skip, a.expr));
                         let (at, what) = (a.expr.anchor_span().or(at), format!("argument `{}` of `{}`", p.name, f.shown));
                         self.check_fits(st, a.val, &want, at, &what);
                         self.passing = None;
@@ -588,12 +595,12 @@ impl<'a> Flow<'a> {
         env
     }
 
-    /// タグの付いていない引数を渡した、というエラー（型検査の「引数の型が合わない」と同じ種類）。
-    fn wrong_type(&self, f: &FnInfo, param: usize, index: usize, e: &Expr) -> TypeErrorKind {
+    /// タグの付いていない引数を渡した、というエラー（型検査の「引数の型が合わない」と同じ種類）。型の分からない式なら `None`。
+    fn wrong_type(&self, f: &FnInfo, param: usize, index: usize, e: &Expr) -> Option<TypeErrorKind> {
         let ann = f.params[param].ann.as_deref().unwrap_or_default();
         let expected = InferredType::from_ann(&super::ty::strip_values(ann)).unwrap_or(InferredType::Unresolved);
-        let got = self.reach.type_of(e).unwrap_or(InferredType::Unresolved);
-        TypeErrorKind::Call(CallError::CallArgTypeMismatch { func_name: f.shown.clone(), param_index: index, expected, got })
+        let got = self.reach.type_of(e)?;
+        Some(TypeErrorKind::Call(CallError::CallArgTypeMismatch { func_name: f.shown.clone(), param_index: index, expected, got }))
     }
 
     /// 値テンプレートを渡す隠れた引数（`super::lower`）に入ってしまう引数。型検査には、受け取れる引数に見える。
@@ -732,17 +739,22 @@ impl<'a> Flow<'a> {
         let v = self.call_known(st, fs, Some(this), None, &[], args, at);
         // 型検査は、クラスの演算子の結果の型を決めない（open_bugs.md #8）。宣言から分かる
         if let [f] = fs {
-            match f.ret_ann.as_deref() {
-                Some(ann) if &*self.tables.core_ann(&f.module, ann) == "Self" => {
-                    if let Some(c) = &f.class {
-                        self.instance_of(v, c);
-                    }
-                }
-                Some(ann) => self.typed_by_ann(v, ann, &f.module),
-                None => {}
-            }
+            self.typed_result(f, v);
         }
         v
+    }
+
+    /// `f` の結果 `v` に、宣言した型を付ける。
+    fn typed_result(&mut self, f: &FnInfo, v: ValueId) {
+        match f.ret_ann.as_deref() {
+            Some(ann) if &*self.tables.core_ann(&f.module, ann) == "Self" => {
+                if let Some(c) = &f.class {
+                    self.instance_of(v, c);
+                }
+            }
+            Some(ann) => self.typed_by_ann(v, ann, &f.module),
+            None => {}
+        }
     }
 
     // ── 組み込み ────────────────────────────────────────────────────────────────

@@ -1,0 +1,118 @@
+# temporary_writes_error.ar — 関数の結果を通した書き換え（`give(o).append(1)`）で、宣言した長さを変える
+# trait の値の中の、長さを決めた `mut` のフィールド
+fn pick(let xs: list[int], let i: int) {0 <= i and i < len(xs)} -> int:
+    return xs[i]
+
+trait Holds:
+    mut xs: list[int]<|3|>
+
+class A(Holds):
+    let k: int
+
+class Outer:
+    mut inner: Holds
+
+fn give(mut o: Outer) -> list[int]:
+    return o.inner.xs
+
+fn give2(mut h: Holds) -> list[int]:
+    return h.xs
+
+fn f(mut o: Outer) -> int:
+    give(o).append(1)  # expect: static SizedListResize
+    return 0
+
+fn g(mut h: Holds) -> int:
+    give2(h).append(1)  # expect: static SizedListResize
+    h.xs.append(1)  # expect: static SizedListResize
+    let xs = h.xs
+    return pick(h.xs, 2)
+
+fn grow(mut xs: list[int]) -> None:
+    xs.append(9)
+
+fn g2(mut h: Holds, mut o: Outer) -> int:
+    grow(h.xs)  # expect: static SizedListResize
+    grow(o.inner.xs)  # expect: static SizedListResize
+    grow(give2(h))  # expect: static SizedListResize
+    grow(give(o))  # expect: static SizedListResize
+    return pick(o.inner.xs, 2)
+
+class A2:
+    mut xs: list[int]<|3|>
+
+class B:
+    mut ys: str
+
+class U:
+    mut inner: Union[A2, B]
+
+class L:
+    mut items: list[A2]
+
+class D:
+    mut items: dict[str, A2]
+
+class O:
+    mut item: Option[A2]
+
+class Y:
+    mut item: Any
+
+fn gq(mut p: Union[A2, B]) -> list[int]:
+    if p is A2:
+        return p.xs
+    return [1]
+
+fn goa(mut p: Option[A2]) -> list[int]:
+    if p is A2:
+        return p.xs
+    return [1]
+
+fn gany(mut p: Any) -> list[int]:
+    if p is A2:
+        return p.xs
+    return [1]
+
+fn gu(mut o: U) -> list[int]:
+    return gq(o.inner)
+
+fn gl(mut o: L) -> list[int]:
+    return o.items[0].xs
+
+fn gd(mut o: D) -> list[int]:
+    return o.items["a"].xs
+
+fn go(mut o: O) -> list[int]:
+    return goa(o.item)
+
+fn gy(mut o: Y) -> list[int]:
+    return gany(o.item)
+
+fn loops(mut o: L) -> list[int]:
+    for x in o.items:
+        return x.xs
+    return [1]
+
+fn t8(mut o: L) -> None:
+    loops(o).append(1)  # expect: static SizedListResize
+fn t9(mut o: Any) -> None:
+    gany(o).append(1)  # expect: static SizedListResize
+
+fn gp(mut ps: list[A2]) -> list[int]:
+    return ps[0].xs
+
+fn t1(mut o: U) -> None:
+    gu(o).append(1)  # expect: static SizedListResize
+fn t2(mut o: L) -> None:
+    gl(o).append(1)  # expect: static SizedListResize
+fn t3(mut o: D) -> None:
+    gd(o).append(1)  # expect: static SizedListResize
+fn t4(mut o: O) -> None:
+    go(o).append(1)  # expect: static SizedListResize
+fn t5(mut o: Y) -> None:
+    gy(o).append(1)  # expect: static SizedListResize
+fn t6(mut o: list[A2]) -> None:
+    gp(o).append(1)  # expect: static SizedListResize
+fn t7(mut o: Union[A2, B]) -> None:
+    gq(o).append(1)  # expect: static SizedListResize

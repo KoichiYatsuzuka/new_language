@@ -5,6 +5,7 @@
 // 条件の否定が事実として残る。
 
 mod fits;
+mod ifaces;
 mod scopes;
 mod stmts;
 
@@ -132,6 +133,8 @@ pub(super) struct Flow<'a> {
     pub(super) asking: u32,
     /// 前提条件に書いた呼び出しの結果を、引数だけでは決められなかった理由
     pub(super) unkeyed: Option<String>,
+    /// 替えた見え方（[`Self::aside`] が戻す）
+    pub(super) swapped: Vec<(ValueId, super::value::Seen)>,
 }
 
 /// 1 つの関数の試し歩きで歩いてよい文の数。
@@ -170,6 +173,7 @@ impl<'a> Flow<'a> {
             passing: None,
             asking: 0,
             unkeyed: None,
+            swapped: Vec::new(),
         }
     }
 
@@ -238,7 +242,11 @@ impl<'a> Flow<'a> {
             let decl = if x.decl.mutable { Rc::clone(&x.decl) } else { Rc::clone(&y.decl) };
             let val = match x.val == y.val {
                 true => x.val,
-                false => self.merge_values(x.val, y.val, 2, &mut eq_a, &mut eq_b, &mut done),
+                false => {
+                    let ty = decl.ty.clone();
+                    let alike = self.seen_alike(x.val, y.val, ty.map(|t| move |f: &mut Self, v: ValueId| f.typed(v, &t)));
+                    self.merge_values((x.val, y.val, alike), 2, &mut eq_a, &mut eq_b, &mut done)
+                }
             };
             self.terms.label(val, || decl.name.to_string());
             slots.push(Slot { decl, val });
@@ -260,11 +268,24 @@ impl<'a> Flow<'a> {
         out
     }
 
-    /// 枝ごとに違う値を 1 つの新しい値にする。`eq_a` / `eq_b` に、それぞれの枝で成り立つ等式を足す。
+    /// 合流する 2 つの値の見え方が違えば、宣言の型のものとして見直す（`read`）。見え方がどちらの枝でも正しいなら真。
+    ///
+    /// 片方の枝で `x is A` と確かめた値を代入した変数は、その枝では `A` のものに見える（[`Self::view_as`]）が、もう片方の枝では違う。
+    fn seen_alike(&mut self, a: ValueId, b: ValueId, read: Option<impl Fn(&mut Self, ValueId)>) -> bool {
+        let name = |f: &Self, v: ValueId| f.info(v).class.as_ref().map(|c| Rc::clone(&c.name));
+        let wide: Vec<ValueId> = [a, b].into_iter().filter(|v| self.info(*v).wide).collect();
+        if wide.is_empty() || (name(self, a) == name(self, b) && name(self, a).is_some()) {
+            return true;
+        }
+        let Some(read) = read else { return false };
+        wide.into_iter().for_each(|v| read(self, v));
+        true
+    }
+
+    /// 枝ごとに違う値を 1 つの新しい値にする。`alike`: フィールドも合わせてよい（[`Self::seen_alike`]）。`eq_a` / `eq_b` に、それぞれの枝で成り立つ等式を足す。
     fn merge_values(
         &mut self,
-        a: ValueId,
-        b: ValueId,
+        (a, b, alike): (ValueId, ValueId, bool),
         nest: u32,
         eq_a: &mut Vec<Cond>,
         eq_b: &mut Vec<Cond>,
@@ -306,7 +327,8 @@ impl<'a> Flow<'a> {
         self.info_mut(v).wide = x.wide || y.wide || class.is_none();
         let mut args = BTreeMap::new();
         if let Some(c) = &class {
-            for (n, p) in &x.args {
+            // trait の値テンプレートは、クラスのものから計算し直す（下の `derive_args`）
+            for (n, p) in x.args.iter().filter(|(n, _)| c.values.contains(n)) {
                 let Some(q) = y.args.get(n) else { continue };
                 if p == q {
                     args.insert(n.clone(), p.clone());
@@ -335,12 +357,13 @@ impl<'a> Flow<'a> {
             _ => None,
         };
         let mut fields = BTreeMap::new();
-        if nest > 0 {
+        if nest > 0 && alike {
             for (n, p) in x.fields {
-                if let Some(q) = y.fields.get(&n) {
-                    let f = self.merge_values(p, *q, nest - 1, eq_a, eq_b, done);
-                    fields.insert(n, f);
-                }
+                let Some(&q) = y.fields.get(&n) else { continue };
+                let ann = class.as_ref().and_then(|c| Some((c, c.fields.get(&n)?)));
+                let alike = self.seen_alike(p, q, ann.map(|(c, d)| move |f: &mut Self, v: ValueId| f.typed_by_ann(v, &d.ann, &c.module)));
+                let f = self.merge_values((p, q, alike), nest - 1, eq_a, eq_b, done);
+                fields.insert(n, f);
             }
         }
         let is_none = x.is_none && y.is_none;
@@ -359,6 +382,7 @@ impl<'a> Flow<'a> {
         let info = self.info_mut(v);
         (info.int, info.len, info.cond, info.class) = (int, len, cond, class);
         (info.args, info.fields, info.is_none, info.content) = (args, fields, is_none, content);
+        self.derive_args(v);
         if let Some((p, q)) = codes.filter(|_| !known) {
             match p == q {
                 true => self.info_mut(v).code = Some(p),

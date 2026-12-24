@@ -938,6 +938,7 @@ impl Interpreter {
     /// AST 型解決層の注釈（タスク #16）を注入する。`check_program` が生成したものを main.rs が渡す。
     /// メインプログラムの node-id 索引。段階(b)/(c) の消費側（VM コンパイラ/eval/codegen）が参照する。
     fn set_annotations(&mut self, annotations: std::rc::Rc<crate::type_check::AstAnnotations>) {
+        self.set_conforming(std::sync::Arc::clone(&annotations.conforming));
         self.annotations = annotations;
     }
 

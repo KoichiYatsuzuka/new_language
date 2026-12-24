@@ -21,7 +21,7 @@ use std::rc::Rc;
 
 use super::build::{given_names, given_params, hidden_param, At};
 use super::flow::{Problem, ProblemKind};
-use super::sigs::{qualify, Checks, ClassInfo, Def, Each, FieldInfo, FnInfo, Hidden, Tables, ValueTy};
+use super::sigs::{field_name, qualify, Checks, ClassInfo, Def, Derived, Each, FieldInfo, FnInfo, Hidden, Tables, ValueTy};
 use super::ty::{is_container, parse, Ty};
 use crate::ast::{
     Accessibility, BinOp, CallArg, CodePiece, DepExpr, DepSig, DictEntry, Expr, FieldKind, MatchArm, MatchPattern, Param, SeqEntry, Stmt, ValueParam,
@@ -218,8 +218,7 @@ impl Lower<'_> {
                     self.expr(e);
                 }
             }
-            Stmt::TraitDef { body, .. } => self.interface(body, "a trait"),
-            Stmt::ProtocolDef { body, .. } => self.interface(body, "a protocol"),
+            Stmt::TraitDef { .. } | Stmt::ProtocolDef { .. } => self.iface_def(s),
             Stmt::EnumDef { variants, .. } => variants.iter_mut().filter_map(|(_, e)| e.as_mut()).for_each(|e| self.expr(e)),
             Stmt::NewTypeDef { name: _, original } => self.ty_without_values(original, "`new_type`"),
             Stmt::TagDef { name, span, .. } => {
@@ -251,27 +250,32 @@ impl Lower<'_> {
         }
     }
 
-    /// trait / protocol の本体: 型を通した呼び出しでは照らせないので、`<| |>` も `{..}` も書けない。
-    fn interface(&mut self, body: &mut [Stmt], what: &str) {
-        for s in body {
-            if let Some(p) = s.position() {
+    /// trait / protocol の定義。trait の値テンプレートは `let` のフィールドにする（クラスが継いで、`__init__` で初期化する）。
+    fn iface_def(&mut self, s: &mut Stmt) {
+        let (name, body, written, fields) = match s {
+            Stmt::TraitDef { name, body, dep, .. } => (name, body, dep.take(), None),
+            Stmt::ProtocolDef { name, body, .. } => (name, body, None, Some("a field of a protocol")),
+            _ => return,
+        };
+        self.changed |= written.is_some();
+        let info = self.tables.ifaces.get(&qualify(&self.module, name)).cloned();
+        let outer = std::mem::replace(&mut self.class, info.clone());
+        for m in body.iter_mut() {
+            if let Some(p) = m.position() {
                 self.at = Some(p.clone());
             }
-            match s {
-                Stmt::FnDef { name, params, return_type, dep, .. } => {
-                    if dep.take().is_some() {
-                        self.changed = true;
-                        let (func, why) = (name.clone(), format!("cannot be declared in {what} (a call through {what} would not check them)"));
-                        self.report(None, ProblemKind::Lost { func, why });
-                    }
-                    self.params(params, Some(what));
-                    self.opt_ty_without_values(return_type, what);
-                }
-                Stmt::Field { type_ann, .. } => self.ty_without_values(type_ann, what),
-                _ => {}
+            if let (Stmt::Field { type_ann, .. }, Some(place)) = (&mut *m, fields) {
+                self.ty_without_values(type_ann, place);
             }
-            self.stmt(s);
+            match m {
+                Stmt::FnDef { .. } => {
+                    self.fn_def(m, info.as_ref());
+                }
+                m => self.stmt(m),
+            }
         }
+        self.class = outer;
+        body.extend(info.iter().flat_map(|c| c.values.with_tys()).map(value_field));
     }
 
     // ── タグ ────────────────────────────────────────────────────────────────────
@@ -335,7 +339,13 @@ impl Lower<'_> {
     /// 関数の定義。`method`: クラスのメソッドなら、そのクラス。戻り値は、呼ぶ側が示すもののあるメソッドの確認用の入口。
     fn fn_def(&mut self, s: &mut Stmt, method: Option<&Rc<ClassInfo>>) -> Option<Stmt> {
         // 条件を持つものと同じ名前のオーバーロードも、確認用の入口にそろえる
-        let named = |c: &Rc<ClassInfo>| matches!(&*s, Stmt::FnDef { name, .. } if name != "__init__" && c.methods.get(name).is_some_and(|fs| fs.iter().any(|f| f.demanding())));
+        let named = |c: &Rc<ClassInfo>| match &*s {
+            // `Trait::m`（trait の本体の写し）は、名前の文字列では引けない
+            Stmt::FnDef { name, .. } if name != "__init__" && !name.contains("::") && c.iface.is_none() => {
+                c.methods.get(name).is_some_and(|fs| fs.iter().any(|f| f.demanding()))
+            }
+            _ => false,
+        };
         let enters = method.is_some_and(named);
         let info = (enters || self.has_dep(s)).then(|| {
             // 表の中のシグネチャと同じものを作る（オーバーロードの何番目かを数えずに済む）
@@ -442,12 +452,12 @@ impl Lower<'_> {
         self.read_class_values(&mut cond, at);
         self.expr(&mut cond);
         let values = f.values.with_tys().map(|(n, t)| ValueParam { name: n.clone(), ty: t.core.clone(), span: at.0.clone() });
-        Box::new(DepSig { values: values.collect(), cond: Some(cond) })
+        Box::new(DepSig { values: values.collect(), cond: Some(cond), bases: Vec::new() })
     }
 
     fn read_class_values(&self, e: &mut Expr, at: &At) {
         if let (Some(c), Some(true)) = (&self.class, self.method) {
-            replace_names(e, &|n| c.values.iter().any(|v| v == n).then(|| at.attr(at.ident("self"), n)));
+            replace_names(e, &|n| c.value_ty(n).is_some().then(|| at.attr(at.ident("self"), n)));
         }
     }
 
@@ -529,23 +539,24 @@ impl Lower<'_> {
         }
         body.extend(entries);
         self.class = outer;
-        let Some(c) = info.filter(|c| !c.values.is_empty()) else { return };
+        let Some(c) = info else { return };
         let at = At(written.and_then(|d| d.values.first().map(|v| v.span.clone())).unwrap_or_else(Span::unknown));
-        let ctor = self.tables.constructor(&c, &at);
+        if !c.values.is_empty() {
+            self.value_inits(&c, body, &at);
+        }
+        self.derived_inits(&c, body);
+    }
+
+    /// クラスの値テンプレートをフィールドにし、自動の `__init__` で初期化する。
+    fn value_inits(&mut self, c: &ClassInfo, body: &mut Vec<Stmt>, at: &At) {
+        let ctor = self.tables.constructor(c, at);
         let generated = |m: &Stmt| matches!(m, Stmt::FnDef { name, src: None, .. } if name == "__init__");
         if ctor.written {
             // 値テンプレートを決められない自動の `__init__` は落とす（`Tables::drop_unusable_inits`）
             body.retain(|m| !generated(m));
         }
-        let field = |(n, t): (&String, &ValueTy)| Stmt::Field {
-            name: n.clone(),
-            kind: FieldKind::Let,
-            type_ann: t.core.clone(),
-            default: None,
-            access: Accessibility::Public,
-            src: None,
-        };
-        body.extend(c.values.with_tys().map(field));
+        // trait の値テンプレートと同じ名前のものは、trait から継いだフィールドを使う（値も同じ）
+        body.extend(c.values.with_tys().filter(|(n, _)| !c.derived.iter().any(|d| d.name == **n)).map(value_field));
         if ctor.written {
             return;
         }
@@ -597,6 +608,61 @@ impl Lower<'_> {
             None => {
                 let this = Param { name: "self".to_string(), mutable: true, type_ann: None, default: None, variadic: false };
                 body.push(method_def("__init__".to_string(), std::iter::once(this).chain(params).collect(), order));
+            }
+        }
+    }
+
+    /// クラスが基底に書いて決めた、trait の値テンプレートを、`__init__` で初期化する（`class V3(Vector<|3|>)` の `self.N = 3`）。
+    fn derived_inits(&mut self, c: &ClassInfo, body: &mut Vec<Stmt>) {
+        let own = |n: &str| c.values.iter().any(|v| v == n);
+        let derived: Vec<&Derived> = c.derived.iter().filter(|d| !own(&d.name)).collect();
+        if derived.is_empty() {
+            return;
+        }
+        let is_init = |m: &Stmt| matches!(m, Stmt::FnDef { name, .. } if name == "__init__");
+        if !body.iter().any(is_init) {
+            let this = Param { name: "self".to_string(), mutable: true, type_ann: None, default: None, variadic: false };
+            body.push(method_def("__init__".to_string(), vec![this], Vec::new()));
+        }
+        for m in body.iter_mut().filter(|m| is_init(m)) {
+            let Stmt::FnDef { params, body, src, .. } = m else { continue };
+            let mut local: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+            for s in body.iter() {
+                crate::decl_names::each_declared_name(s, &mut |n, _, _| local.push(n.to_string()));
+            }
+            // 先頭に足した文の数
+            let mut first = 0;
+            for d in &derived {
+                let mut used = HashSet::new();
+                expr_names(&d.expr, &mut used);
+                if let Some(n) = local.iter().find(|n| used.contains(*n) && !own(n)) {
+                    let why = format!("`{n}` is also a name in `__init__`, which hides the one written after the base class; rename it");
+                    self.report(d.expr.anchor_span().cloned(), ProblemKind::BadExpr { what: shown(&d.expr), why });
+                    continue;
+                }
+                let at = At(d.expr.anchor_span().cloned().or_else(|| self.at.clone()).unwrap_or_else(Span::unknown));
+                let mut e = at.copy(&d.expr);
+                replace_names(&mut e, &|n| own(n).then(|| at.attr(at.ident("self"), n)));
+                // 自動の `__init__` に足す整数の計算は、位置を持たない（`value_inits` と同じ）
+                let place = if src.is_none() && d.ty.is_int() { At(Span::unknown()) } else { at };
+                let mut store = place.store(&d.name, e);
+                // 同じ名前のものがほかの trait にもある（クラスの宣言の所でエラーになる）
+                if c.derived.iter().any(|o| o.name == d.name && o.of != d.of) || c.fields.keys().any(|k| *field_name(k) == *d.name) {
+                    if let Stmt::AttrAssign { target, .. } = &mut store {
+                        let trait_name = d.of.rsplit('.').next().unwrap_or_default().to_string();
+                        *target = Expr::TraitAccess { object: Box::new(place.ident("self")), trait_name, attr: d.name.clone() };
+                    }
+                }
+                // 使う値テンプレートを代入した後
+                let sets = |s: &Stmt| matches!(s, Stmt::AttrAssign { target: Expr::Attr { attr, .. }, .. } if used.contains(attr) && own(attr));
+                match (body.iter().rposition(sets), src.is_none()) {
+                    (_, true) => body.push(store),
+                    (Some(i), false) => body.insert(i + 1, store),
+                    (None, false) => {
+                        body.insert(first, store);
+                        first += 1;
+                    }
+                }
             }
         }
     }
@@ -743,6 +809,11 @@ pub(super) fn needs_types(e: &Expr) -> bool {
         }
     });
     hit
+}
+
+/// 値テンプレートを持つフィールド。
+fn value_field((n, t): (&String, &ValueTy)) -> Stmt {
+    Stmt::Field { name: n.clone(), kind: FieldKind::Let, type_ann: t.core.clone(), default: None, access: Accessibility::Public, src: None }
 }
 
 /// 足すメソッド（`-> None`）。

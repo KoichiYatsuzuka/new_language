@@ -1,12 +1,12 @@
 // parser/dependent.rs — 制限付き依存型の構文（dependent_types_plan.md の D-4・D-5・D-11・D-12）。
 //
-//   値テンプレートの宣言  fn dot<|N: int|>(..) / class Quantity<|unit: str|>(Base):
-//   値テンプレート        list[float]<|N + 1|> / Mat<|2, 3|> / dot<|3|>(a, b)
+//   値テンプレートの宣言  fn dot<|N: int|>(..) / class Quantity<|unit: str|>(Base): / trait Vector<|N: int|>:
+//   値テンプレート        list[float]<|N + 1|> / Mat<|2, 3|> / dot<|3|>(a, b) / class V(Vector<|3|>):
 //   前提条件              fn get(let i: int) {0 <= i} -> int:
 //   タグ                  tag Sorted by is_sorted / sorted(xs) assume Sorted
 
 use super::Parser;
-use crate::ast::{DepExpr, DepSig, Expr, Stmt, ValueParam};
+use crate::ast::{DepExpr, DepSig, Expr, Stmt, TemplateParam, ValueParam};
 use crate::dep_syntax;
 use crate::token::Token;
 
@@ -61,7 +61,13 @@ impl Parser {
     /// 関数の値テンプレートの宣言と前提条件をまとめる。`values` は名前の後で読んだもの、前提条件は `)` の後の今の位置で読む。
     pub(super) fn parse_dep_sig(&mut self, values: Vec<ValueParam>) -> Result<Option<Box<DepSig>>, String> {
         let cond = self.parse_precondition()?;
-        Ok((!values.is_empty() || cond.is_some()).then(|| Box::new(DepSig { values, cond })))
+        Ok(DepSig { values, cond, bases: Vec::new() }.boxed())
+    }
+
+    /// クラス・trait の値テンプレートと同じ名前の、型引数・メンバー・メソッドの仮引数を拒む。
+    pub(super) fn reject_member_names(&mut self, values: &[ValueParam], types: &[TemplateParam], body: &[Stmt]) -> Result<(), String> {
+        self.reject_same_names(values, types.iter().map(|t| ("a type parameter", t.name.as_str())))?;
+        self.reject_same_names(values, body.iter().flat_map(member_names))
     }
 
     /// 値テンプレートと同じ名前の宣言を拒む（条件の中の `N` がどちらを指すか分からなくなる）。`others`: 種類と名前。エラーの位置は値テンプレートの宣言。
@@ -116,10 +122,24 @@ impl Parser {
         if matches!(head, "Union" | "Option" | "Intersection" | "function" | "None" | "Any" | "type") {
             return Err(format!("`{ty}` cannot take value arguments `<|..|>` (only a list type or a class can)"));
         }
+        let (_, text) = self.parse_named_values()?;
+        Ok(format!("{ty}<|{text}|>"))
+    }
+
+    /// 型の値テンプレートの式と、その綴り。綴れない式（ラムダ式など）はエラー。
+    fn parse_named_values(&mut self) -> Result<(Vec<Expr>, String), String> {
         let values = self.parse_value_args()?;
         let text = dep_syntax::values_text(&values, false)
             .ok_or("this expression cannot be written as a value argument; bind it with `let` first and write the name")?;
-        Ok(format!("{ty}<|{text}|>"))
+        Ok((values, text))
+    }
+
+    /// 基底の値テンプレート `class V(Vector<|3|>)`。無ければ空。
+    pub(super) fn parse_base_values(&mut self) -> Result<Vec<Expr>, String> {
+        match self.current() {
+            Token::ValueOpen => Ok(self.parse_named_values()?.0),
+            _ => Ok(Vec::new()),
+        }
     }
 
     /// 呼び先の値テンプレート: `dot<|3|>(..)`。
@@ -169,7 +189,7 @@ impl Parser {
 }
 
 /// クラスの本体の 1 文が宣言する名前（フィールド・メソッドと、メソッドの値テンプレート・仮引数）。
-pub(super) fn member_names(s: &Stmt) -> Vec<(&'static str, &str)> {
+pub(crate) fn member_names(s: &Stmt) -> Vec<(&'static str, &str)> {
     match s {
         Stmt::Field { name, .. } => vec![("a field", name.as_str())],
         Stmt::FnDef { name, params, dep, .. } => {

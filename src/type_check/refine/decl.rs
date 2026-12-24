@@ -273,7 +273,7 @@ impl Flow<'_> {
         let Expr::Ident { name, .. } = object.as_ref() else { return false };
         let class = p.env.names.get(name.as_str()).and_then(|v| self.info(*v).class.as_ref());
         class.is_some_and(|c| {
-            c.values.contains(attr) || c.fields.get(attr).is_some_and(|f| matches!(f.kind, FieldKind::Let | FieldKind::Const))
+            c.value_ty(attr).is_some() || c.fields.get(attr).is_some_and(|f| matches!(f.kind, FieldKind::Let | FieldKind::Const))
         })
     }
 
@@ -356,7 +356,7 @@ impl Flow<'_> {
             Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().try_for_each(|t| self.ann_place(t, module)),
             Ty::Named { name, args, values } => {
                 if let Some(vs) = values {
-                    let class = self.class_in(&t.head(), module);
+                    let class = self.info_in(&t.head(), module);
                     let want = match &class {
                         _ if name == "list" => 1,
                         Some(c) => c.values.len(),
@@ -417,16 +417,13 @@ impl Flow<'_> {
         }
     }
 
-    /// クラスのメソッド `info` が、条件を見ない呼び出し（特殊メソッドの暗黙の呼び出し・trait の型を通した呼び出し）で走りうるか。
-    pub(super) fn check_method_uses(&mut self, c: &ClassInfo, info: &FnInfo, at: Option<&Span>) {
+    /// メソッド `info` が、条件を見ない呼び出し（特殊メソッドの暗黙の呼び出し）で走りうるか。
+    pub(super) fn check_method_uses(&mut self, info: &FnInfo, at: Option<&Span>) {
         if !info.demanding() {
             return;
         }
         if info.name.starts_with("__") && info.name.ends_with("__") && !REFINABLE_DUNDERS.contains(&info.name.as_str()) {
             self.lost(&info.shown, "cannot be a special method that the language calls implicitly", at);
-        }
-        if let Some(t) = self.trait_declaring(&c.name, &info.name, 0) {
-            self.lost(&info.shown, &format!("cannot implement `{t}.{}` (a call through `{t}` would not check them)", info.name), at);
         }
     }
 

@@ -8,9 +8,9 @@ use std::rc::Rc;
 
 use super::codes::Lit;
 use super::coded::elem_type;
-use super::flow::Flow;
+use super::flow::{Env, Flow};
 use super::linear::{Cond, Poly};
-use super::sigs::{field_name, trait_key, ClassInfo};
+use super::sigs::{field_name, trait_key, ClassInfo, Derived, Iface};
 use super::state::State;
 use super::terms::{Term, ValueId};
 use super::ty::Shape;
@@ -117,7 +117,8 @@ pub(super) struct Info {
     pub(super) seq: Option<Seq>,
     /// 読んだフィールド（鍵は [`Flow::field_key`]）
     pub(super) fields: BTreeMap<String, ValueId>,
-    /// クラスの決まらない型（`Union`・trait・`Any` …）の値。`class` は、読む所の型で絞り込んだもの（[`Flow::view_as`]）
+    /// クラスの決まらない型（`Union`・trait・`Any` …）の値。`class` は、読む所の型（trait・protocol か、絞り込んだクラス）のもの
+    /// （[`Flow::view_as`]）
     pub(super) wide: bool,
     /// `wide` の値を、ほかの枝で別のクラスのものとして見た時に分かったこと
     pub(super) views: Vec<View>,
@@ -140,10 +141,16 @@ pub(super) struct Info {
     pub(super) depth: u32,
 }
 
+/// 替える前の、値の見え方（[`Flow::aside`]）。
+pub(super) enum Seen {
+    Class(Option<Rc<ClassInfo>>),
+    Container(Option<&'static str>, Kind),
+}
+
 /// 絞り込んだクラスと、そのクラスのものとして読んだメンバー（[`Info`] の同じ名前のもの）。
 #[derive(Debug, Clone)]
 pub(super) struct View {
-    class: Rc<ClassInfo>,
+    pub(super) class: Rc<ClassInfo>,
     args: BTreeMap<String, Poly>,
     fields: BTreeMap<String, ValueId>,
 }
@@ -232,7 +239,7 @@ impl Flow<'_> {
     ///
     /// 型は使っている場所の注釈から来るので、`if x is not None:` の中の `x` のように、絞り込んだ後の型も同じ値に足される。
     pub(super) fn typed(&mut self, v: ValueId, t: &InferredType) {
-        let instance = matches!(t, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. });
+        let instance = matches!(t, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. } | InferredType::Protocol(..));
         if self.info(v).wide && !instance {
             self.view_as(v, None);
         }
@@ -258,13 +265,12 @@ impl Flow<'_> {
             }
             _ if container.is_some() => {}
             _ if instance && (self.info(v).class.is_none() || self.info(v).wide) => {
-                let name = t.to_string();
-                if self.class_named(&name).is_none() {
-                    self.view_as(v, None);
-                }
-                self.instance_of(v, &name);
-                // 表に無いクラス・trait・`new_type`
-                self.info_mut(v).other = self.info(v).class.is_none();
+                // ⚠ 今の見え方が、この trait を実装するクラスでも替える（別の枝で絞り込んだものかもしれない）
+                let ci = self.info_of(t);
+                self.view_as(v, ci.as_ref());
+                self.fill_args(v);
+                // 表に無いクラス・組み込みの protocol・`new_type`
+                self.info_mut(v).other = self.info(v).class.is_none() && !matches!(t, InferredType::Protocol(..));
                 self.name_head(v, t);
             }
             InferredType::Union(ts) if self.info(v).shape.is_none() => {
@@ -272,7 +278,9 @@ impl Flow<'_> {
                 self.info_mut(v).shape = shape.map(|s| Rc::new(Shape::Union(s)));
                 self.view_as(v, None);
             }
-            InferredType::Any | InferredType::Unresolved | InferredType::Protocol(..) | InferredType::Union(_) | InferredType::Intersection(_) => {
+            // クラスの決まっている値を、protocol の型で読んだ
+            InferredType::Protocol(..) => {}
+            InferredType::Any | InferredType::Unresolved | InferredType::Union(_) | InferredType::Intersection(_) => {
                 self.view_as(v, None);
             }
             t => {
@@ -292,7 +300,10 @@ impl Flow<'_> {
         if i.head != name || i.kind != kind {
             match self.own_container(v) {
                 Some(own) if name != Some(own) => return,
-                None if i.head != name && (i.head == Some("tuple") || self.differs_by_type(v)) => self.swap_held(v, name),
+                None if i.head != name && (i.head == Some("tuple") || self.differs_by_type(v)) => {
+                    self.swapped.push((v, Seen::Container(i.head, i.kind)));
+                    self.swap_held(v, name);
+                }
                 _ => {}
             }
             let i = self.info_mut(v);
@@ -362,7 +373,7 @@ impl Flow<'_> {
             InferredType::Any | InferredType::Unresolved | InferredType::Protocol(..) => None,
             InferredType::NamedInstance(_) | InferredType::GenericInstance { .. } => {
                 let name = t.to_string();
-                let class = self.class_named(&name).map(|c| c.name.to_string());
+                let class = self.info_named(&name).map(|c| c.name.to_string());
                 named(class.unwrap_or(name), Vec::new())
             }
             InferredType::List => named("list".to_string(), Vec::new()),
@@ -431,6 +442,8 @@ impl Flow<'_> {
         let number = |n: &str| NUMBERS.contains(&n);
         match (h, w) {
             _ if h == w || (number(h) && number(w)) => true,
+            // クラスの値は、実装する trait の所にだけ入る
+            _ if class(h) && self.tables.iface(w).is_some_and(|t| t.iface == Some(Iface::Trait)) => self.tables.classes[h].is_a(w),
             _ if number(h) || BUILTIN.contains(&h) || class(h) => !(number(w) || BUILTIN.contains(&w) || class(w)),
             // trait の値はクラスのインスタンスでありうるが、組み込みの値ではない
             _ if self.reg.is_known_trait(h) => !(number(w) || BUILTIN.contains(&w)),
@@ -477,13 +490,33 @@ impl Flow<'_> {
             }
         }
         let Some(ci) = self.info(v).class.clone() else { return };
+        let mut changed = false;
         for (i, n) in ci.values.iter().enumerate() {
             let Some(p) = self.declared_arg(v, &ci, i) else { continue };
             let own = self.own_arg(v, &ci, n);
             if self.info(v).args.get(n) == Some(&own) {
-                self.info_mut(v).args.insert(n.clone(), p);
+                self.put_arg(v, n, p);
+                changed = true;
             }
         }
+        if changed {
+            self.derive_args(v);
+        }
+    }
+
+    /// 値テンプレート `n` の値を `p` にする。それから計算したもの（読んだ値・trait の値テンプレート）は捨てる。
+    pub(super) fn put_arg(&mut self, v: ValueId, n: &str, p: Poly) {
+        let derived: Vec<String> = match &self.info(v).class {
+            Some(c) => c.derived.iter().map(|d| d.name.clone()).filter(|d| !c.values.contains(d)).collect(),
+            None => Vec::new(),
+        };
+        let i = self.info_mut(v);
+        i.fields.remove(n);
+        for d in &derived {
+            i.fields.remove(d);
+            i.args.remove(d);
+        }
+        i.args.insert(n.to_string(), p);
     }
 
     /// 宣言の形のうち `pick` に合うもの（`Union` は中の、今見ている組み込みの型のものを探す）。
@@ -499,7 +532,7 @@ impl Flow<'_> {
         go(i.shape.as_deref()?, false, i.head, &pick)
     }
 
-    /// 値 `v` を、クラス `class` のものとして見る。`None` は、クラスの決まらない型の値として見る。
+    /// 値 `v` を、クラス（か trait・protocol）`class` のものとして見る。`None` は、クラスの決まらない型の値として見る。
     ///
     /// 作った時か宣言でクラスが決まっている値は、広い型で読んでも（`let s: Store = Ints(..)`）そのクラスのまま。決まっていない値は、
     /// 絞り込んだ枝ごとに見え方が替わる（`if x is A:` の中で分かったことを、`x` が `B` の枝で使わない）。
@@ -508,10 +541,41 @@ impl Flow<'_> {
         if i.class.is_some() && !i.wide {
             return;
         }
-        i.wide |= class.is_none();
+        i.wide |= class.is_none_or(|c| c.iface.is_some());
         if i.class.as_ref().map(|c| &c.name) == class.map(|c| &c.name) {
             return;
         }
+        let old = i.class.clone();
+        self.swapped.push((v, Seen::Class(old)));
+        self.swap_view(v, class);
+    }
+
+    /// `eval` の間だけ、値の見え方を替える。
+    ///
+    /// 見え方は、読む所の型で決まる。`if x is A:` の中の `x` は `A` のものに見えるので、枝を出たら元へ戻す（戻さないと、`x` を読まずに
+    /// 使う所——枝の合流・ループの頭・`x` を入れたタプル——が、`A` と分からない `x` のものとして使ってしまう）。
+    pub(super) fn aside<R>(&mut self, eval: impl FnOnce(&mut Self) -> R) -> R {
+        let (mark, made) = (self.swapped.len(), self.vals.len());
+        let out = eval(self);
+        while self.swapped.len() > mark {
+            let Some((v, seen)) = self.swapped.pop() else { break };
+            // この間に作った値は、作った所で決まった見え方のまま
+            match seen {
+                Seen::Class(None) if v as usize >= made => {}
+                Seen::Class(class) => self.swap_view(v, class.as_ref()),
+                Seen::Container(None, _) if v as usize >= made => {}
+                Seen::Container(head, kind) => {
+                    self.swap_held(v, head);
+                    let i = self.info_mut(v);
+                    (i.head, i.kind) = (head, kind);
+                }
+            }
+        }
+        out
+    }
+
+    fn swap_view(&mut self, v: ValueId, class: Option<&Rc<ClassInfo>>) {
+        let i = self.info_mut(v);
         if let Some(class) = i.class.take() {
             let (args, fields) = (std::mem::take(&mut i.args), std::mem::take(&mut i.fields));
             i.views.push(View { class, args, fields });
@@ -526,10 +590,24 @@ impl Flow<'_> {
         }
     }
 
-    /// クラス `name` のインスタンスとして扱う（[`Self::view_as`]）。
+    /// クラスか trait・protocol `name` の値として扱う（[`Self::instance_as`]）。
     pub(super) fn instance_of(&mut self, v: ValueId, name: &str) {
-        let Some(ci) = self.class_named(name) else { return };
-        self.view_as(v, Some(&ci));
+        if let Some(ci) = self.info_named(name) {
+            self.instance_as(v, &ci);
+        }
+    }
+
+    /// クラスか trait・protocol `ci` の値として扱う（[`Self::view_as`]）。もう、それを実装するクラスのものとして見ているなら、そのまま。
+    pub(super) fn instance_as(&mut self, v: ValueId, ci: &Rc<ClassInfo>) {
+        if !self.info(v).class.as_ref().is_some_and(|c| c.is_a(&ci.name)) {
+            self.view_as(v, Some(ci));
+        }
+        self.fill_args(v);
+    }
+
+    /// 今見ているクラスの、値テンプレートの値を足す（もうあるものは変えない）。
+    pub(super) fn fill_args(&mut self, v: ValueId) {
+        let Some(ci) = self.info(v).class.clone() else { return };
         for (i, n) in ci.values.iter().enumerate() {
             if self.info(v).args.contains_key(n) {
                 continue;
@@ -537,13 +615,45 @@ impl Flow<'_> {
             let p = self.declared_arg(v, &ci, i).unwrap_or_else(|| self.own_arg(v, &ci, n));
             self.info_mut(v).args.insert(n.clone(), p);
         }
+        self.derive_args(v);
+    }
+
+    /// クラスが基底に書いて決めた、trait の値テンプレートの値を足す（`class V3(Vector<|3|>)` の値の `N` は `3`）。
+    pub(super) fn derive_args(&mut self, v: ValueId) {
+        let Some(ci) = self.info(v).class.clone().filter(|c| !c.derived.is_empty()) else { return };
+        let missing: Vec<&Derived> = ci.derived.iter().filter(|d| !self.info(v).args.contains_key(&d.name)).collect();
+        if missing.is_empty() {
+            return;
+        }
+        let mut env = Env { module: Rc::clone(&ci.module), ..Env::default() };
+        for n in ci.values.iter() {
+            env.values.extend(self.field_of(v, n).map(|f| (n.clone(), f)));
+        }
+        for d in missing {
+            let p = match self.decl_value(&d.expr, &env) {
+                Some(x) => self.code_of(x),
+                None => self.own_arg(v, &ci, &d.name),
+            };
+            self.info_mut(v).args.insert(d.name.clone(), p);
+        }
+    }
+
+    /// 値 `v` を `class` のものとして見た時の、値テンプレートの値（今の見え方は変えない）。
+    /// ⚠ 使えるのは、クラスの決まっていない値（`Info::wide`）だけ。
+    pub(super) fn args_as(&mut self, v: ValueId, class: &Rc<ClassInfo>) -> BTreeMap<String, Poly> {
+        let now = self.info(v).class.clone();
+        self.view_as(v, Some(class));
+        self.fill_args(v);
+        let args = self.info(v).args.clone();
+        self.view_as(v, now.as_ref());
+        args
     }
 
     /// 値 `v` の、クラス `ci` の値テンプレート `n` の記号。絞り込んで見ている値なら、クラスごとに別の記号にする（別のクラスの同じ名前の
     /// ものには、そのクラスだけで成り立つ事実が付いているかもしれない）。
     pub(super) fn own_arg(&mut self, v: ValueId, ci: &ClassInfo, n: &str) -> Poly {
         let name = if self.info(v).wide { format!("{}::{n}", ci.name) } else { n.to_string() };
-        self.terms.field(v, &name, ci.values.ty(n).and_then(|t| t.parsed.as_ref()))
+        self.terms.field(v, &name, ci.value_ty(n).and_then(|t| t.parsed.as_ref()))
     }
 
     /// `v` の写し（`mut` への束縛・格納）。中身は同じなので、分かっていることは次に書き換えるまで成り立つ。注釈の無い `mut` に長さの
@@ -621,10 +731,10 @@ impl Flow<'_> {
         }
         let ci = self.info(v).class.clone()?;
         let f = if let Some(p) = self.info(v).args.get(name).cloned() {
-            let t = ci.values.ty(name).and_then(|t| self.template_type(&ci, t));
+            let t = ci.value_ty(name).and_then(|t| self.template_type(&ci, t));
             let f = self.value_of_code(&p, t.as_ref());
             // 型に書いた値テンプレートとタグ（`<|q: Quantity<|"m"|>|>`）
-            if let Some(ty) = ci.values.ty(name).map(|t| Rc::clone(&t.ty)).filter(|t| t.refined()) {
+            if let Some(ty) = ci.value_ty(name).map(|t| Rc::clone(&t.ty)).filter(|t| t.refined()) {
                 self.info_mut(v).fields.insert(name.to_string(), f);
                 let shape = self.shape_in_instance(&ty, v);
                 self.declare_read(f, &shape);
@@ -735,6 +845,23 @@ impl Flow<'_> {
             return Some(Rc::clone(c));
         }
         self.tables.classes.get(&*self.reg.resolve(name)).cloned()
+    }
+
+    /// クラスか、trait・protocol の表を、名前（型検査の綴り）で引く。
+    pub(super) fn info_named(&self, name: &str) -> Option<Rc<ClassInfo>> {
+        let (base, args) = name.split_at(name.find('[').unwrap_or(name.len()));
+        let iface = || self.tables.iface(name).or_else(|| self.tables.iface(&format!("{}{args}", self.reg.resolve(base))));
+        self.class_named(name).or_else(iface)
+    }
+
+    /// 型 `t` の値の、クラスか trait・protocol の表。
+    pub(super) fn info_of(&self, t: &InferredType) -> Option<Rc<ClassInfo>> {
+        let written = match t {
+            // 表示は `protocol P`
+            InferredType::Protocol(..) => t.to_string().replace("protocol ", ""),
+            t => t.to_string(),
+        };
+        self.info_named(&written)
     }
 
     /// 値の形を、分かっている値テンプレートと、状態 `st` で成り立つタグから作る（要素の型・結果の型に使う）。

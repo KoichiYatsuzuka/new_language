@@ -142,7 +142,7 @@ fn describe(st: &Stmt, origin: DeclOrigin, name: &str, depth: usize) -> Option<I
             }
             let mut v = Imported::new(DeclKind::Class, def);
             if let Stmt::ClassDef { bases, body, dep, .. } = st {
-                v.signature = dep.as_ref().map(|d| format!("{name}{}", crate::dep_syntax::params_text(d)));
+                v.signature = dep.as_ref().filter(|d| !d.values.is_empty()).map(|d| format!("{name}{}", crate::dep_syntax::params_text(d)));
                 v.bases = bases.clone();
                 v.doc = docstring_of(body).map(clean_docstring);
             }
@@ -150,7 +150,8 @@ fn describe(st: &Stmt, origin: DeclOrigin, name: &str, depth: usize) -> Option<I
         }
         DeclOrigin::Trait => {
             let mut v = Imported::new(DeclKind::Trait, def);
-            if let Stmt::TraitDef { body, .. } = st {
+            if let Stmt::TraitDef { body, dep, .. } = st {
+                v.signature = dep.as_ref().map(|d| format!("{name}{}", crate::dep_syntax::params_text(d)));
                 v.doc = docstring_of(body).map(clean_docstring);
             }
             v

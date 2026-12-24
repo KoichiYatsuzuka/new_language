@@ -12,6 +12,7 @@
 // - `flow`: 文を順に歩く（`eval`: 式・`calls`: 呼び出し・`effects`: 書き換え・`loops`: ループ）。
 
 mod asked;
+mod breaks;
 mod build;
 mod calls;
 pub(crate) mod checked;
@@ -32,6 +33,7 @@ pub(crate) mod terms;
 pub(crate) mod ty;
 mod value;
 
+use super::annotations::Conforming;
 use super::errors::{DependentError, MutabilityError, StaticTypeError, TypeErrorKind};
 use super::TypeChecker;
 use crate::ast::Stmt;
@@ -52,10 +54,18 @@ impl lower::Lowered {
 }
 
 /// 依存型を検査する。`tc` は、依存型の構文を消した後の構文木を検査し終えた型検査。
-pub(super) fn check(surface: Surface, tc: &TypeChecker) -> Vec<StaticTypeError> {
+///
+/// `Err` は、型だけを見て protocol を満たすとした組のうち、条件まで照らすと満たさないものと、その理由（`Promises::broken` に足す）。
+pub(super) fn check(surface: &Surface, tc: &TypeChecker) -> Result<(Vec<StaticTypeError>, Conforming), Vec<(String, String)>> {
     let mut flow = flow::Flow::new(tc, &surface.tables, surface.stmts);
     flow.run_module(surface.stmts);
-    surface.problems.into_iter().chain(flow.problems).map(|p| StaticTypeError { kind: kind_of(p.kind), span: p.span }).collect()
+    let broken = flow.broken_promises();
+    if !broken.is_empty() {
+        return Err(broken);
+    }
+    let conforming = flow.conforming();
+    let problems = surface.problems.iter().cloned().chain(flow.problems);
+    Ok((problems.map(|p| StaticTypeError { kind: kind_of(p.kind), span: p.span }).collect(), conforming))
 }
 
 fn kind_of(k: flow::ProblemKind) -> TypeErrorKind {

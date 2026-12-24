@@ -1,0 +1,107 @@
+# trait_conditions_error.ar — trait のメソッドの前提条件: 呼び出しと実装の誤り（dependent_types_plan.md 9-4）
+trait Store:
+    fn size(let self) -> int:
+        ...
+
+    fn get(let self, let i: int) {0 <= i and i < self.size()} -> int:
+        ...
+
+    fn last(let self) -> int:
+        return self.get(self.size() - 1)            # expect: static ConditionUnproven
+
+    fn put(let self, mut xs: list[int], let i: int = 0) -> None:
+        ...
+
+class Ints(Store):
+    let xs: list[int]
+
+    fn size(let self) -> int:
+        return len(self.xs)
+
+    fn get(let self, let i: int) {0 <= i and i < self.size()} -> int:
+        return self.xs[i]
+
+    fn put(let self, mut xs: list[int], let i: int = 0) -> None:
+        pass
+
+# ── 呼び出し
+fn calls(let s: Store) -> int:
+    if s.size() > 0:
+        return s.get(0) + s.get(s.size())           # expect: static ConditionFalse
+    return s.get(-1)                                # expect: static ConditionFalse
+
+fn unknown(let s: Store, let i: int) -> int:
+    return s.get(i)                                 # expect: static ConditionUnproven
+
+fn keeps(let s: Store) -> int:
+    mut xs: list[int]<|2|> = [1, 2]
+    s.put(xs)                                       # expect: static SizedListResize
+    return xs[0]
+
+# ── 実装が、trait より多くを求める
+class Strict(Store):
+    let n: int
+
+    fn size(let self) -> int:
+        return self.n
+
+    fn get(let self, let i: int) {0 < i and i < self.size()} -> int:   # expect: static ConditionUnproven
+        return i
+
+    fn put(let self, mut xs: list[int], let i: int = 0) {len(xs) > 0} -> None:   # expect: static ConditionUnproven
+        pass
+
+# 既定値が違うと、trait を通した呼び出しで照らしたものと別の値が渡る
+trait Scaled:
+    fn scale(let self, let k: int = 1) {k > 0} -> int:
+        ...
+
+class Down(Scaled):
+    fn scale(let self, let k: int = -1) {k > 0} -> int:                # expect: static ConditionUnproven
+        return k
+
+# ── 仮引数と結果の型
+trait Solver:
+    fn solve<|N: int|>(let self, let a: list[int]<|N|>) -> list[int]<|N|>:
+        ...
+
+    fn fill(let self, mut xs: list[int]<|2|>) -> None:
+        ...
+
+class Longer(Solver):
+    fn solve(let self, let a: list[int]) -> list[int]:                 # expect: static ConditionUnproven
+        return a
+
+    fn fill(let self, mut xs: list[int]) -> None:                      # expect: static SizedListResize
+        xs.append(1)
+
+class Three(Solver):
+    fn solve(let self, let a: list[int]<|3|>) -> list[int]<|3|>:       # expect: static ConditionUnproven
+        return a
+
+    fn fill(let self, mut xs: list[int]<|2|>) -> None:
+        pass
+
+# ── 書けない形はそのまま
+mut seen = 0
+
+fn limit() -> int:
+    return seen
+
+trait Bad:
+    fn n(let self) -> int:
+        ...
+
+    fn f(let self, let i: int) {i < limit()} -> int:                   # expect: static UnsupportedCondition
+        ...
+
+    fn __lt__(let self, let other: int) {other > 0} -> bool:           # expect: static ConditionLost
+        ...
+
+# 実装のどれかが、呼ぶたびに違う答えを返す
+trait Counter:
+    fn n(mut self) -> int:
+        ...
+
+    fn step(mut self, let i: int) {i < self.n()} -> int:               # expect: static UnsupportedCondition
+        ...

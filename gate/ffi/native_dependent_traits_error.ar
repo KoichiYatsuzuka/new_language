@@ -1,0 +1,9 @@
+# native_dependent_traits_error.ar — コンパイル済みのモジュールの trait・クラスの条件も、呼ぶ側で照らす
+from .test_modules import dependent_trait_module as tr
+let k: tr.Vector<|3|> = tr.Hand([1, 2])
+let k2: tr.Vector<|4|> = tr.Hand([1, 2])  # expect: static ConditionFalse
+let g = tr.sum3(tr.Fixed("a", 1.0))
+let g2 = tr.sum3(tr.Auto("a", [1, 2]))  # expect: static ConditionFalse
+tr.Fixed("a", 1.0).at(3)  # expect: static ConditionFalse
+let v: tr.Vector = tr.Auto("b", [1, 2])
+v.at(1)

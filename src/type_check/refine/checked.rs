@@ -29,7 +29,7 @@ pub(crate) struct Condition {
 pub(crate) struct Scene<'a> {
     /// 同じファイルの、前に書かれた（展開済みの）最上位の文
     pub(crate) before: &'a [Stmt],
-    /// メソッドなら、そのクラス（本体はまだ途中でもよい）
+    /// メソッドなら、そのクラスか trait（本体はまだ途中でもよい）
     pub(crate) owner: Option<&'a Stmt>,
     /// このファイルのどこかで宣言しているタグ
     pub(crate) tags: &'a HashSet<String>,
@@ -65,7 +65,7 @@ impl Reader {
             return Err("only a function (`fn`) can have conditions".to_string());
         };
         let mut tables = Tables::collect(scene.before);
-        let class = scene.owner.and_then(|c| tables.add_class(c));
+        let class = scene.owner.and_then(|c| tables.add_owner(c));
         let f = tables.fn_info(def, &Rc::from(""), class.as_ref().map(|c| &*c.name));
         let words = |t: &str| -> Vec<String> { strip_values(t).split(|c: char| !(c.is_alphanumeric() || c == '_')).map(str::to_string).collect() };
         let later = |w: &String| scene.tags.contains(w) && tables.tag_in("", w).is_none();
@@ -192,14 +192,15 @@ impl Reader {
 
     fn checked_fn(&self, def: &Stmt) -> Result<Stmt, String> {
         let (f, at) = (&self.f, &self.at);
-        let Stmt::FnDef { name, template_params, params, return_type, is_abstract, is_static, is_class_method, access, dep, .. } = def else {
+        let Stmt::FnDef { name, template_params, params, return_type, is_static, is_class_method, access, dep, .. } = def else {
             return Err("only a function (`fn`) can have conditions".to_string());
         };
         if name == "__init__" {
             return Err("a constructor cannot be called again by another method; check its arguments in a function that builds the object".to_string());
         }
-        if *is_abstract {
-            return Err(format!("`{}` has no body", f.shown));
+        let of_trait = f.class.as_ref().is_some_and(|c| self.tables.ifaces.contains_key(&**c));
+        if of_trait && (*is_static || *is_class_method) {
+            return Err(format!("`{}` does not take `self`, so the checked version could not call the method of the class that implements the trait", f.shown));
         }
         if params.iter().any(|p| p.variadic) {
             return Err(format!("the `...` parameter of `{}` cannot be passed on", f.shown));
@@ -263,7 +264,7 @@ impl Reader {
             decorators: Vec::new(),
             access: access.clone(),
             src: None,
-            dep: (!values.is_empty()).then(|| Box::new(DepSig { values, cond: None })),
+            dep: DepSig { values, ..DepSig::default() }.boxed(),
         })
     }
 
@@ -319,7 +320,7 @@ fn undeclared(tables: &Tables, t: &Ty) -> Option<String> {
     match t {
         Ty::Named { name, args, values } => {
             let head = t.head();
-            let missing = values.is_some() && name != "list" && tables.class_in("", &head).is_none();
+            let missing = values.is_some() && name != "list" && tables.class_in("", &head).is_none() && tables.iface_in("", &head).is_none();
             if missing { Some(head) } else { any(args) }
         }
         Ty::Union(ts) | Ty::Intersection(ts) => any(ts),

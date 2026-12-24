@@ -205,8 +205,8 @@ impl<'a> Flow<'a> {
                         let len = self.info(v).len.clone();
                         let len = self.int_value(len);
                         out.pairs.extend(vs.first().map(|e| (e.clone(), len)));
-                    } else if let Some(c) = self.class_in(&t.head(), module) {
-                        self.instance_of(v, &c.name);
+                    } else if let Some(c) = self.info_in(&t.head(), module) {
+                        self.instance_as(v, &c);
                         for (n, e) in c.values.iter().zip(vs) {
                             if let Some(f) = self.field_of(v, n) {
                                 self.split_pair(e, f, &mut out.pairs);
@@ -244,15 +244,18 @@ impl<'a> Flow<'a> {
                 }
             }
             (_, Shape::Union(hs)) => {
-                let head = self.class_in(&t.head(), module).map(|c| c.name.to_string());
+                let head = self.info_in(&t.head(), module).map(|c| c.name.to_string());
                 let same = |h: &&Shape| matches!((h, t), (Shape::Named { name, .. }, Ty::Named { name: n, .. }) if name == head.as_ref().unwrap_or(n));
                 if let Some(h) = hs.iter().find(same).cloned() {
                     self.shape_pairs(t, &h, module, out);
                 }
             }
-            (Ty::Named { name, args, values }, Shape::Named { args: h_args, values: h_values, .. }) => {
-                let class = if name == "list" { None } else { self.class_in(&t.head(), module) };
-                for (i, (e, p)) in values.iter().flatten().zip(h_values.iter().flatten()).enumerate() {
+            (Ty::Named { name, args, values }, Shape::Named { name: h_name, args: h_args, values: h_values, .. }) => {
+                let class = if name == "list" { None } else { self.info_in(&t.head(), module) };
+                // trait の所に、それを実装するクラスの値を入れる
+                let as_trait = class.as_ref().filter(|c| *c.name != **h_name).and_then(|c| self.values_as(have, &c.name));
+                let h_values = as_trait.as_ref().or(h_values.as_ref());
+                for (i, (e, p)) in values.iter().flatten().zip(h_values.into_iter().flatten()).enumerate() {
                     let Some(p) = p else { continue };
                     let v = match &class {
                         None => self.int_value(Some(p.clone())),
@@ -298,6 +301,9 @@ impl<'a> Flow<'a> {
     /// `C(..)`。
     pub(super) fn construct(&mut self, st: &mut State, c: &Rc<ClassInfo>, explicit: &[ValueId], args: &[Arg], at: Option<&Span>) -> ValueId {
         let new = self.new_value(Info { class: Some(Rc::clone(c)), ..Info::default() });
+        if c.values.is_empty() {
+            self.derive_args(new);
+        }
         let inits = c.methods.get("__init__").cloned().unwrap_or_default();
         let fit: Vec<&Rc<FnInfo>> = inits.iter().filter(|f| Self::accepts(f, true, args)).collect();
         let mut fit = self.narrow_by_kind(fit, 1, args);
@@ -313,6 +319,7 @@ impl<'a> Flow<'a> {
                 let wanted = Wanted { names: &c.values, hidden: &hidden, receives: true, conds: &[], sets: &[], func: &c.name };
                 if self.solve(st, &wanted, explicit, &[], &mut env, at) {
                     self.set_templates(new, &env.values);
+                    self.derive_args(new);
                 }
             } else if !c.values.is_empty() || fit.iter().any(|f| f.demanding()) {
                 let got = "several `__init__` take this number of arguments".to_string();
@@ -337,6 +344,7 @@ impl<'a> Flow<'a> {
                 return new;
             }
             self.set_templates(new, &env.values);
+            self.derive_args(new);
             for (n, e) in &f.sets {
                 let Some(want) = self.decl_value(e, &env) else { continue };
                 sets.push((n, self.info(new).args.get(n).cloned(), self.code_of(want)));

@@ -5,13 +5,23 @@
 use super::Expr;
 use crate::token::Span;
 
-/// 関数・クラスの宣言に書いた依存型の部分。
+/// 関数・クラス・trait の宣言に書いた依存型の部分。
 #[derive(Debug, Clone, Default)]
 pub struct DepSig {
     /// 値テンプレートの宣言 `<|N: int, unit: str|>`
     pub values: Vec<ValueParam>,
     /// 前提条件 `{0 <= i and i < N}`（関数だけ）
     pub cond: Option<Expr>,
+    /// 基底に書いた値テンプレート（クラスだけ・`class V(Vector<|3|>)` の `3`）。1 つでもあれば、`bases` と同じ並び・同じ長さ
+    pub bases: Vec<Vec<Expr>>,
+}
+
+impl DepSig {
+    /// 何も書いていなければ `None`（構文木の `dep` に入れる形）。
+    pub fn boxed(self) -> Option<Box<DepSig>> {
+        let written = !self.values.is_empty() || self.cond.is_some() || !self.bases.is_empty();
+        written.then(|| Box::new(self))
+    }
 }
 
 /// 値テンプレートの宣言 1 つ。

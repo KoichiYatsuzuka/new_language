@@ -1,0 +1,48 @@
+# dependent_trait_module.ar — 値テンプレートを取る trait と、それを実装するクラス（native_dependent_traits.ar がコンパイル済みで使う）
+trait Vector<|N: int|>:
+    let tag: str
+
+    fn at(let self, let i: int) {0 <= i and i < self.N} -> int:
+        ...
+
+    fn first(let self) {self.N > 0} -> int:
+        return self.at(0)
+
+    fn size(let self) -> int:
+        return self.N
+
+# 自動の __init__
+class Auto<|N: int|>(Vector<|N|>):
+    let xs: list[int]<|N|>
+    fn at(let self, let i: int) {0 <= i and i < self.N} -> int:
+        return self.xs[i]
+
+# 書いた __init__
+class Hand<|M: int|>(Vector<|M + 1|>):
+    let xs: list[int]
+    fn __init__(mut self, let xs: list[int]<|M|>) -> None:
+        self.xs = xs
+        self.tag = "hand"
+        self.M = len(xs)
+    fn at(let self, let i: int) {0 <= i and i <= self.M} -> int:
+        if i == 0:
+            return 100
+        return i
+
+class Fixed(Vector<|3|>):
+    let a: float
+    fn at(let self, let i: int) {0 <= i and i < 3} -> int:
+        return i * 10
+
+fn total(let v: Vector) -> int:
+    mut s = 0
+    for i in range(v.N):
+        s += v.at(i)
+    return s
+
+fn sum3(let v: Vector<|3|>) -> int:
+    return v.at(0) + v.at(2)
+
+fn make(let n: int) -> int:
+    let f = Fixed("t", 1.5)
+    return total(f) + f.N + n

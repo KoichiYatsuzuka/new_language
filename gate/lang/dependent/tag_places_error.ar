@@ -56,10 +56,6 @@ class K:
 
 mut ys: Intersection[list[int], Sorted] = [1] assume Sorted   # expect: static MisplacedTag
 
-trait Tr:
-    fn even(self) -> Intersection[int, Even]:              # expect: static MisplacedTag
-        ...
-
 # ── 型テスト・値
 fn tests(let x: int) -> None:
     if x is Even:                                          # expect: static MisplacedTag

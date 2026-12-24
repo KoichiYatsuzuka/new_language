@@ -140,12 +140,19 @@ fn expand_trait_body(
     ex: &mut Expander,
     name: &str,
     template_params: &[crate::ast::TemplateParam],
+    dep: &Option<Box<crate::ast::DepSig>>,
     body: Vec<Stmt>,
     here: &std::rc::Rc<Vec<Frame>>,
 ) -> Result<Vec<Stmt>, String> {
     let deferred = crate::parser::classes::body_has_expansions(&body);
-    let body =
-        expand_stmts(ex, body, Context::TypeBody, std::rc::Rc::clone(here))?;
+    let owner = ex.has_metafns.then(|| {
+        let (name, template_params) = (name.to_string(), template_params.to_vec());
+        std::rc::Rc::new(Stmt::TraitDef { src: None, name, template_params, body: Vec::new(), dep: dep.clone() })
+    });
+    let outer = std::mem::replace(&mut ex.owner, owner);
+    let body = expand_stmts(ex, body, Context::TypeBody, std::rc::Rc::clone(here));
+    ex.owner = outer;
+    let body = body?;
     reject_leftover_body_calls(&body, name)?;
     // 展開で増えたメンバー（置いたメソッド・フィールド）を、この trait を継ぐクラスの仕上げへ届ける（open_bugs.md #60）。
     // パーサが本体から作った情報（`TraitInfo`）は展開の前の顔ぶれなので作り直す。継ぐクラスは仕上げを保留してあり、この後ろで
@@ -323,9 +330,9 @@ pub(super) fn expand_stmts(
                     dep,
                 });
             }
-            Stmt::TraitDef { src, name, template_params, body } => {
-                let body = expand_trait_body(ex, &name, &template_params, body, &here)?;
-                out.push(Stmt::TraitDef { src: src.clone(), name, template_params, body });
+            Stmt::TraitDef { src, name, template_params, body, dep } => {
+                let body = expand_trait_body(ex, &name, &template_params, &dep, body, &here)?;
+                out.push(Stmt::TraitDef { src: src.clone(), name, template_params, body, dep });
             }
 
             // それ以外はそのまま。

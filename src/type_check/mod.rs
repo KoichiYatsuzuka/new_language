@@ -125,6 +125,8 @@ pub struct TypeChecker {
     /// protocol（`__getitem__ -> T | Nested[T]`）の照合は、照合中の組に戻ってきたら「満たす」と仮定して止める
     /// （共帰納的な部分型の判定と同じ）。`&self` の述語から積むので `RefCell`。
     protocol_assumptions: std::cell::RefCell<Vec<String>>,
+    /// 依存型の条件を後で照らす、protocol の適合の判定
+    promises: std::cell::RefCell<stmt::protocol::Promises>,
     /// 注釈採取済みの import モジュール `(lang, モジュールパス)`（#16 段階 F）。
     /// 同じモジュールが複数箇所から import される・入れ子 import で再訪する場合の重複走査を防ぐ。
     annotated_modules: std::collections::HashSet<(String, Vec<String>)>,
@@ -410,6 +412,7 @@ impl TypeChecker {
             annotations: annotations::AstAnnotations::default(),
             registry_incomplete: Self::has_unloaded_import(stmts),
             protocol_assumptions: std::cell::RefCell::new(Vec::new()),
+            promises: Default::default(),
             annotated_modules: std::collections::HashSet::new(),
             annotated_instances: std::collections::HashSet::new(),
             module_member_cache: HashMap::new(),
@@ -592,16 +595,31 @@ impl TypeChecker {
         annotations::AstAnnotations,
         EditorRecords,
     ) {
-        let mut tc = Self::new(stmts);
-        if record_bindings {
-            tc.bindings = Some(Vec::new());
-            tc.uses = Some(Vec::new());
-        }
-        if surface.is_some() {
-            tc.annotations.track_result_reads();
-        }
-        tc.check_stmts(stmts);
-        let refined = surface.map(|s| refine::check(s, &tc)).unwrap_or_default();
+        let mut broken = HashMap::new();
+        let (mut tc, refined) = loop {
+            let mut tc = Self::new(stmts);
+            if record_bindings {
+                tc.bindings = Some(Vec::new());
+                tc.uses = Some(Vec::new());
+            }
+            if surface.is_some() {
+                tc.annotations.track_result_reads();
+            }
+            tc.promises.get_mut().broken = std::mem::take(&mut broken);
+            tc.check_stmts(stmts);
+            let Some(s) = &surface else { break (tc, Vec::new()) };
+            match refine::check(s, &tc) {
+                Ok((problems, conforming)) => {
+                    tc.annotations.conforming = std::sync::Arc::new(conforming);
+                    break (tc, problems);
+                }
+                // 条件まで照らすと protocol を満たさない組がある（見つかるたびに増えるので、いつか終わる）
+                Err(found) => {
+                    broken = std::mem::take(&mut tc.promises.get_mut().broken);
+                    broken.extend(found);
+                }
+            }
+        };
         // Arrow ソース由来のクラス名を注釈へ移す（#27-a）。VM コンパイラが
         // 「このレシーバは `Value::Instance` だ」と断定してよいかの唯一の根拠。
         tc.annotations

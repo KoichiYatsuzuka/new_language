@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use super::flow::{Flow, Frame, Names};
 use super::linear::{Atom, Cond, Poly};
+use super::sigs::ClassInfo;
 use super::state::{Open, State, VarDecl};
 use super::terms::{Term, ValueId};
 use super::ty::Shape;
@@ -40,6 +41,8 @@ enum Part {
 struct Measure {
     slot: usize,
     part: Part,
+    /// `part` を持つクラス。クラスの決まっていない値は、これのものとして見た時の量（[`Flow::view_as`]）
+    class: Option<Rc<ClassInfo>>,
     /// 頭での記号
     head: Atom,
     /// 入る時の値
@@ -67,10 +70,7 @@ type Step<'s, 'a> = &'s mut dyn FnMut(&mut Flow<'a>, &mut State, &Poly);
 impl<'a> Flow<'a> {
     pub(super) fn exec_while(&mut self, st: &mut State, cond: &Expr, body: &[Stmt], collect: bool) -> Vec<ValueId> {
         let names = self.reach.writes(&self.module, body, Some(cond));
-        let truth = |f: &mut Flow<'a>, st: &mut State| {
-            let v = f.eval(st, cond);
-            f.info(v).cond.clone().unwrap_or(Cond::Opaque)
-        };
+        let truth = |f: &mut Flow<'a>, st: &mut State| f.truth(st, cond);
         self.run_loop(
             st,
             names,
@@ -262,7 +262,7 @@ impl<'a> Flow<'a> {
                 if let Some((atom, total)) = &c.exact {
                     // `i == i0 + 2 * k` が分かったので、頭の値をその式で持つ（後で比べるのに、事実をたどらずに済む）
                     for m in measures.iter().filter(|m| m.head == *atom) {
-                        self.store(head.slots[m.slot].val, &m.part, total);
+                        self.seen_as(head.slots[m.slot].val, m.class.as_ref(), |f, v| f.store(v, &m.part, total));
                     }
                 }
                 head.assume(c.cond);
@@ -386,7 +386,7 @@ impl<'a> Flow<'a> {
     fn after(&mut self, measures: &[Measure], out: &State, k: &Poly) -> BTreeMap<Atom, Poly> {
         let mut map: BTreeMap<Atom, Poly> = BTreeMap::new();
         for m in measures {
-            let p = self.fetch(out.slots[m.slot].val, &m.part).unwrap_or_else(|| {
+            let p = self.seen_as(out.slots[m.slot].val, m.class.as_ref(), |f, v| f.fetch(v, &m.part)).flatten().unwrap_or_else(|| {
                 let v = self.unknown();
                 self.terms.poly(Term::Int(v))
             });
@@ -394,6 +394,22 @@ impl<'a> Flow<'a> {
         }
         map.extend(k.as_atom().zip(k.add_const(1)));
         map
+    }
+
+    /// 値 `v` を `class` のものとして見て、`read` する。ほかのクラスのものと決まっている値なら `None`。
+    fn seen_as<R>(&mut self, v: ValueId, class: Option<&Rc<ClassInfo>>, read: impl FnOnce(&mut Self, ValueId) -> R) -> Option<R> {
+        self.aside(|f| {
+            if let Some(c) = class {
+                if f.info(v).wide {
+                    f.view_as(v, Some(c));
+                    f.fill_args(v);
+                }
+                if !f.info(v).class.as_ref().is_some_and(|d| d.is_a(&c.name)) {
+                    return None;
+                }
+            }
+            Some(read(f, v))
+        })
     }
 
     fn fetch(&mut self, v: ValueId, part: &Part) -> Option<Poly> {
@@ -418,7 +434,8 @@ impl<'a> Flow<'a> {
             }
             Part::Len => self.info_mut(v).len = Some(p.clone()),
             Part::Arg(n) => {
-                self.info_mut(v).args.insert(n.clone(), p.clone());
+                self.put_arg(v, n, p.clone());
+                self.derive_args(v);
             }
             // 等式の形の条件は作らない（`candidates`）
             Part::Tag(_) => {}
@@ -435,9 +452,13 @@ impl<'a> Flow<'a> {
         let mut numbers = 0;
         for &slot in touched {
             let v = head.slots[slot].val;
-            let mut parts = vec![Part::Int, Part::Len];
-            if let Some(c) = self.info(v).class.clone() {
-                parts.extend(c.values.iter().map(|n| Part::Arg(n.clone())));
+            let mut parts = vec![(None, Part::Int), (None, Part::Len)];
+            // 本体の中で絞り込んだクラスのものとして見た時の量も
+            let i = self.info(v);
+            let classes: Vec<Rc<ClassInfo>> = i.class.iter().chain(i.views.iter().map(|w| &w.class)).cloned().collect();
+            for c in &classes {
+                let of = |p: Part| (Some(Rc::clone(c)), p);
+                parts.extend(c.values.iter().map(|n| of(Part::Arg(n.clone()))));
                 let mut names: Vec<&String> = c.fields.keys().collect();
                 names.sort();
                 for (n, f) in names.into_iter().filter_map(|n| c.fields.find(n)) {
@@ -445,9 +466,9 @@ impl<'a> Flow<'a> {
                         continue;
                     }
                     if matches!(f.ann.as_str(), "int" | "uint") {
-                        parts.push(Part::Field(n.clone(), Box::new(Part::Int)));
+                        parts.push(of(Part::Field(n.clone(), Box::new(Part::Int))));
                     } else if f.ann.starts_with("list[") {
-                        parts.push(Part::Field(n.clone(), Box::new(Part::Len)));
+                        parts.push(of(Part::Field(n.clone(), Box::new(Part::Len))));
                     }
                 }
             }
@@ -455,16 +476,17 @@ impl<'a> Flow<'a> {
             for t in self.tables.tags.keys() {
                 if let Some(entry) = self.tag_poly(entry.slots[slot].val, t) {
                     let me = self.terms.poly(Term::Tag(self.root_of(v), t.clone()));
-                    out.extend(me.as_atom().map(|head| Measure { slot, part: Part::Tag(t.clone()), head, entry }));
+                    out.extend(me.as_atom().map(|head| Measure { slot, part: Part::Tag(t.clone()), class: None, head, entry }));
                 }
             }
-            for part in parts {
+            for (class, part) in parts {
                 if numbers >= MAX_MEASURES {
                     break;
                 }
-                let Some(at) = self.fetch(v, &part).and_then(|p| p.as_atom()) else { continue };
-                if let Some(entry) = self.fetch(entry.slots[slot].val, &part) {
-                    out.push(Measure { slot, part, head: at, entry });
+                let mut fetch = |v: ValueId| self.seen_as(v, class.as_ref(), |f, v| f.fetch(v, &part)).flatten();
+                let Some(at) = fetch(v).and_then(|p| p.as_atom()) else { continue };
+                if let Some(entry) = fetch(entry.slots[slot].val) {
+                    out.push(Measure { slot, part, class, head: at, entry });
                     numbers += 1;
                 }
             }

@@ -28,12 +28,13 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::effects::{root_name, Breaks, YIELDS};
+use super::breaks::Breaks;
+use super::effects::{root_name, YIELDS};
 use super::flow::Names;
 use super::sigs::{qualify, ClassInfo, FnInfo, Tables};
 use super::state::Open;
-use super::ty::{strip_values, Ty};
-use crate::ast::{CallArg, DepExpr, Expr, FieldKind, Param, Stmt};
+use super::ty::strip_values;
+use crate::ast::{CallArg, DepExpr, Expr, Param, Stmt};
 use crate::decl_names::{each_declared_name, DeclOrigin};
 use crate::expr_walk::{self, SubPart};
 use crate::type_check::annotations::AstAnnotations;
@@ -559,7 +560,7 @@ impl<'a> Reach<'a> {
             let local = self.globals.own(module, frame);
             self.returned(module, frame, &mut |n, ty| {
                 if !local.contains(n) {
-                    let breaks = self.breakable_names.get(n).copied().or_else(|| self.type_breaks(ty?));
+                    let breaks = self.breakable_names.get(n).copied().or_else(|| self.type_breaks(module, ty));
                     own.breaks = own.breaks.take().or(breaks.map(|b| (b, n.to_string())));
                 }
             });
@@ -663,6 +664,9 @@ impl<'a> Reach<'a> {
 
     /// 関数 `f` が、引数に無いものを書き換えうるか。
     pub(super) fn outer_fn(&self, f: &FnInfo) -> bool {
+        if f.open {
+            return self.tables.implementers(f).is_none_or(|fs| fs.iter().any(|g| self.outer_fn(g)));
+        }
         let e = self.effects.get(&Key::Fn(f)).or_else(|| self.effects.get(&Key::Nested(f.name.clone())));
         e.is_none_or(|e| e.outer)
     }
@@ -919,25 +923,9 @@ impl<'a> Reach<'a> {
         out
     }
 
-    /// 型 `t` のインスタンスが、書き換えで崩れうる条件を宣言した `mut` のフィールドを持つか。
-    fn type_breaks(&self, t: &T) -> Option<Breaks> {
-        let name = match t {
-            T::NamedInstance(n) => n.clone(),
-            t @ T::GenericInstance { .. } => t.to_string(),
-            _ => return None,
-        };
-        self.tables.classes.get(&name).and_then(|c| self.class_breaks(c, &mut Vec::new()))
-    }
-
-    pub(super) fn class_breaks(&self, c: &ClassInfo, seen: &mut Vec<Rc<str>>) -> Option<Breaks> {
-        if seen.contains(&c.name) {
-            return None;
-        }
-        seen.push(Rc::clone(&c.name));
-        c.fields.values().filter(|f| matches!(f.kind, FieldKind::Mut)).find_map(|f| {
-            let inner = || self.tables.class_in(&c.module, &f.ty.head()).filter(|_| matches!(&*f.ty, Ty::Named { .. }));
-            Breaks::of_ty(&f.ty).or_else(|| self.class_breaks(inner()?, seen))
-        })
+    /// 型 `t`（`None` は分からない）の値から届くフィールドに宣言した、書き換えで崩れうる条件。
+    fn type_breaks(&self, module: &str, t: Option<&T>) -> Option<Breaks> {
+        self.tables.breaks_in(t.and_then(|t| self.tables.parts(module, t)).as_deref())
     }
 }
 

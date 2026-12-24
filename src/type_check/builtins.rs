@@ -167,7 +167,7 @@ pub(crate) fn declared_names() -> Vec<String> {
 }
 
 /// 組み込みの型の宣言（`builtins.ars` の `enum` / `class` / `protocol` の文）。`TypeChecker::new` がレジストリと大域へ登録する。
-/// 組み込みの protocol（6-7）は実行時も読む（`Interpreter::builtin_protocol_members` と `register_builtin_globals`）。
+/// 組み込みの protocol（6-7）は実行時も読む（`interpreter::protocols::builtin_protocols` と `register_builtin_globals`）。
 pub(crate) fn type_decls() -> Vec<Stmt> {
     TABLE.with(|t| t.types.clone())
 }

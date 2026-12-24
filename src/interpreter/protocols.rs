@@ -6,25 +6,41 @@ use std::sync::{Arc, OnceLock};
 use super::value::{ClassPtr, ClassValue};
 use super::{Interpreter, Value};
 use crate::ast::Stmt;
+use crate::type_check::annotations::Conforming;
 
 /// protocol 1 つの定義。
 #[derive(Debug, PartialEq)]
 pub(crate) struct ProtocolDef {
+    /// 修飾名（`m.P`・メインと組み込みは素の名前）
+    name: String,
     /// 必須メンバー（フィールドとメソッド）の名前
     members: Vec<String>,
 }
 
-/// 定義した protocol の表。鍵は型記述子のポインタ（名前で引くと、別のモジュールの同じ名前の protocol を取り違え、`m.P` や
-/// `from m import P as Q` の書き方で引けない）。
-pub(crate) type Protocols = HashMap<usize, Arc<ProtocolDef>>;
+/// protocol の型テストが引く表。タスクへも送る。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Protocols {
+    /// 定義した protocol。鍵は型記述子のポインタ（名前で引くと、別のモジュールの同じ名前の protocol を取り違え、`m.P` や
+    /// `from m import P as Q` の書き方で引けない）
+    defs: HashMap<usize, Arc<ProtocolDef>>,
+    /// 前提条件・結果の約束が関わる組を、静的に照らした結果
+    conforming: Arc<Conforming>,
+}
+
+impl Protocols {
+    /// 定義の数（[`super::ops::type_test`] が、答えを覚えたときから増えたかを見る）。
+    pub(crate) fn len(&self) -> usize {
+        self.defs.len()
+    }
+}
 
 impl ProtocolDef {
-    pub(crate) fn new(body: &[Stmt]) -> ProtocolDef {
+    fn new(name: String, body: &[Stmt]) -> ProtocolDef {
         let members = body.iter().filter_map(|s| match s {
             Stmt::Field { name, .. } | Stmt::FnDef { name, .. } => Some(name.clone()),
             _ => None,
         });
-        ProtocolDef { members: members.collect() }
+        ProtocolDef { name, members: members.collect() }
     }
 
     /// クラス `class` のインスタンスが、必須メンバーを全部持つか。
@@ -39,10 +55,12 @@ pub(super) fn builtin_protocols() -> Arc<Protocols> {
     let table = TABLE.get_or_init(|| {
         let decls = crate::type_check::builtins::type_decls();
         let defs = decls.iter().filter_map(|s| match s {
-            Stmt::ProtocolDef { name, body, .. } => Some((ClassPtr::builtin_trait(name, true).addr(), Arc::new(ProtocolDef::new(body)))),
+            Stmt::ProtocolDef { name, body, .. } => {
+                Some((ClassPtr::builtin_trait(name, true).addr(), Arc::new(ProtocolDef::new(name.clone(), body))))
+            }
             _ => None,
         });
-        Arc::new(defs.collect())
+        Arc::new(Protocols { defs: defs.collect(), conforming: Arc::default() })
     });
     Arc::clone(table)
 }
@@ -50,7 +68,16 @@ pub(super) fn builtin_protocols() -> Arc<Protocols> {
 impl Interpreter {
     /// protocol の定義 `desc` を表に足す。
     pub(crate) fn define_protocol(&mut self, desc: ClassPtr, body: &[Stmt]) {
-        Arc::make_mut(&mut self.protocols).insert(desc.addr(), Arc::new(ProtocolDef::new(body)));
+        let name = match self.global_module_names.get(self.cur_globals as usize).and_then(|m| m.as_deref()) {
+            Some(m) => format!("{m}.{}", desc.name()),
+            None => desc.name().to_string(),
+        };
+        Arc::make_mut(&mut self.protocols).defs.insert(desc.addr(), Arc::new(ProtocolDef::new(name, body)));
+    }
+
+    /// 型検査が条件まで照らした表を据える。
+    pub(super) fn set_conforming(&mut self, table: Arc<Conforming>) {
+        Arc::make_mut(&mut self.protocols).conforming = table;
     }
 
     /// 型の名前 `name`（`m.P` も）が、ここで protocol に束縛されていれば、その定義。
@@ -67,23 +94,28 @@ impl Interpreter {
                 _ => None,
             })?
         };
-        self.protocols.get(&desc.addr())
+        self.protocols.defs.get(&desc.addr())
     }
 
     /// 値 `val` が protocol `desc` を満たすか（`isinstance(x, P)`・値として受け取った protocol なので名前では引かない）。
     pub(crate) fn is_of_protocol(&self, val: &Value, desc: &ClassPtr) -> bool {
-        self.protocols.get(&desc.addr()).is_some_and(|p| self.has_protocol_members(val, p))
+        self.protocols.defs.get(&desc.addr()).is_some_and(|p| self.has_protocol_members(val, p))
     }
 
-    /// 値 `val` が protocol `p` の必須メンバーを全部持つか。
+    /// 値 `val` が protocol `p` を満たすか: 必須メンバーを全部持ち、条件が関わるなら、静的に照らして満たすと分かったもの。
     pub(crate) fn has_protocol_members(&self, val: &Value, p: &ProtocolDef) -> bool {
+        let table = &self.protocols.conforming;
+        let promises = table.promising.contains(&p.name);
         match val {
             Value::Instance(inst) => {
                 let inst = inst.borrow();
                 let class = inst.class();
-                // 条件を持つメンバーは、protocol を通すと照らせない（型検査の `protocol_misses` と同じ）
-                p.has_members(class) && p.members.iter().all(|m| class.checked_entry(m).is_none() && class.checked_setter(m).is_none())
+                // 呼ぶ側が示す条件を持つメンバーは、実行時にも見える（条件を確かめる入口がある）
+                let asks = || p.members.iter().any(|m| class.checked_entry(m).is_some() || class.checked_setter(m).is_some());
+                p.has_members(class) && (!(promises || asks()) || table.kept.get(&class.qualified_name()).is_some_and(|ps| ps.contains(&p.name)))
             }
+            // 組み込みの値と CPython のオブジェクトのメソッドは、結果の約束をしない
+            _ if promises => false,
             // CPython のオブジェクトは CPython 3.12 の `isinstance(x, Protocol)` と同じく、属性を静的に引く（6-6）
             Value::PyObject(h) => p.members.iter().all(|m| super::py_interop::py_has_static_attr(h, m)),
             // 組み込みの値は組み込みの表で見る（`[1, 2] is HasLen` は真・6-6）

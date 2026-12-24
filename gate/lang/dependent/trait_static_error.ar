@@ -1,0 +1,46 @@
+# trait_static_error.ar — trait の静的メソッドの条件と `const`（trait の名前・`type[T]`・クラスの名前を通して）
+trait Made:
+    static fn make(let i: int) {i > 0} -> int:
+        return i
+
+    static fn abs1(let i: int) {i > 0} -> int:
+        ...
+
+class C(Made):
+    let k: int
+    static fn abs1(let i: int) {i >= 0} -> int:
+        return i
+
+print(C.make(1), C.abs1(0))
+print(C.make(0))  # expect: static ConditionFalse
+print(C.abs1(-1))  # expect: static ConditionFalse
+print(Made.make(1))
+print(Made.make(0))  # expect: static ConditionFalse
+fn f(let c: type[C]) -> int:
+    return c.make(0)  # expect: static ConditionFalse
+fn g(let c: type[Made]) -> int:
+    return c.make(0)  # expect: static ConditionFalse
+fn h(let c: type[Made]) -> int:
+    return c.abs1(0)  # expect: static ConditionFalse
+print(f(C), g(C), h(C))
+let mk = Made.make  # expect: static ConditionLost
+fn k(let c: type[Made]) -> int:
+    let m = c.make  # expect: static ConditionLost
+    return m(0)
+
+trait Unit:
+    const SCALE: int = 5
+    static fn one<|N: int|>(let xs: list[int]<|N|>) -> list[int]<|N|>:
+        return [x * 2 for x in xs]
+class M(Unit):
+    let v: int
+fn three(let xs: list[int]<|3|>) -> int:
+    return xs[2]
+print(three(M.one([1, 2, 3])), three(Unit.one([1, 2, 3])))
+print(three(Unit.one([1, 2])))  # expect: static ConditionFalse
+print(three([0] * (Unit.SCALE - 2)), three([0] * (M.SCALE - 2)))
+print(three([0] * Unit.SCALE))  # expect: static ConditionFalse
+fn sc(let u: Unit) -> int:
+    return three([0] * (u.SCALE - 2))
+fn sc2(let u: Unit) -> int:
+    return three([0] * u.SCALE)  # expect: static ConditionFalse

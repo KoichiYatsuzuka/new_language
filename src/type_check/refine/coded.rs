@@ -632,7 +632,7 @@ impl<'a> Flow<'a> {
             Ty::Tagged(t, _) => self.written_in(t, module, out),
             Ty::Union(ts) | Ty::Intersection(ts) => ts.iter().for_each(|t| self.written_in(t, module, out)),
             Ty::Named { args, values, .. } => {
-                let class = self.class_in(&t.head(), module);
+                let class = self.info_in(&t.head(), module);
                 for (i, e) in values.iter().flatten().enumerate() {
                     out.push((e.clone(), class.clone().filter(|c| i < c.values.len()).map(|c| (c, i))));
                 }

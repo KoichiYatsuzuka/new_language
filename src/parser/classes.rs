@@ -1,7 +1,7 @@
 ﻿// classes.rs — class and trait definition parsing for the tl parser.
 
 use super::Parser;
-use crate::ast::{Accessibility, Expr, FieldKind, Stmt};
+use crate::ast::{Accessibility, DepSig, Expr, FieldKind, Stmt};
 use crate::token::Token;
 
 mod annotations;
@@ -33,6 +33,8 @@ impl Parser {
         let decl_h = self.note_def(&name, crate::parser::editor_hooks::EditorKind::Trait);
         // テンプレートパラメータをパース（`[T: Trait, ...]` 形式）
         let template_params = self.parse_template_params()?;
+        // 値テンプレートの宣言 `<|N: int|>`（依存型）
+        let values = self.parse_value_params()?;
         // トレイトは継承不可
         if *self.current() == Token::LParen {
             return Err(format!(
@@ -40,7 +42,7 @@ impl Parser {
             ));
         }
         self.eat(&Token::Colon)?;
-        self.note_signature(decl_h, &name);
+        self.note_signature(decl_h, &format!("{name}{}", crate::dep_syntax::values_decl(&values)));
         // Self 型が有効なスコープに入る
         self.class_or_trait_depth += 1;
         let body_scope = self.next_editor_scope_id();
@@ -52,6 +54,7 @@ impl Parser {
             self.note_doc(decl_h, doc);
         }
         self.class_or_trait_depth -= 1;
+        self.reject_member_names(&values, &template_params, &body)?;
 
         // 非仮想・仮想メソッドどちらも型アノテーションを必須とする
         check_trait_method_annotations(&body)?;
@@ -64,6 +67,7 @@ impl Parser {
             name,
             template_params,
             body,
+            dep: DepSig { values, ..DepSig::default() }.boxed(),
         })
     }
 
@@ -108,12 +112,15 @@ impl Parser {
         // bases_with_args: (トレイト名, 具体型引数リスト)
         let mut bases_with_args: Vec<(String, Vec<String>)> = Vec::new();
         let mut bases = Vec::new();
+        // 基底の値テンプレート（`Vector<|3|>` の `3`）。`bases` と同じ並び
+        let mut base_values: Vec<Vec<Expr>> = Vec::new();
         if *self.current() == Token::LParen {
             self.advance();
             while *self.current() != Token::RParen && *self.current() != Token::Eof {
                 let base_name = self.expect_ident()?;
                 // テンプレートトレイトを具体化する型引数（例: `Container[int]`）
                 let type_args = self.parse_type_args()?;
+                base_values.push(self.parse_base_values()?);
                 bases_with_args.push((base_name.clone(), type_args));
                 bases.push(base_name);
                 if *self.current() == Token::Comma {
@@ -134,10 +141,7 @@ impl Parser {
         }
         self.eat(&Token::Colon)?;
         self.note_bases(decl_h, &bases);
-        match values.is_empty() {
-            true => self.note_signature(decl_h, &name),
-            false => self.note_signature(decl_h, &format!("{name}{}", crate::dep_syntax::values_decl(&values))),
-        }
+        self.note_signature(decl_h, &format!("{name}{}", crate::dep_syntax::values_decl(&values)));
         // Self 型が有効なスコープに入る
         self.class_or_trait_depth += 1;
         let body_scope = self.next_editor_scope_id();
@@ -149,8 +153,10 @@ impl Parser {
             self.note_doc(decl_h, doc);
         }
         self.class_or_trait_depth -= 1;
-        self.reject_same_names(&values, template_params.iter().map(|t| ("a type parameter", t.name.as_str())))?;
-        self.reject_same_names(&values, body.iter().flat_map(crate::parser::dependent::member_names))?;
+        self.reject_member_names(&values, &template_params, &body)?;
+        if base_values.iter().all(Vec::is_empty) {
+            base_values.clear();
+        }
 
         // ⚠⚠ **メンバーに装飾子が残っていたらここでは仕上げない**（タスク 2-4）。
         //   自動 `__init__` 生成も trait デフォルト実装の注入も**メンバーの顔ぶれ**から
@@ -173,7 +179,7 @@ impl Parser {
             bases,
             body,
             decorators,
-            dep: (!values.is_empty()).then(|| Box::new(crate::ast::DepSig { values, cond: None })),
+            dep: DepSig { values, cond: None, bases: base_values }.boxed(),
         })
     }
 
@@ -502,6 +508,7 @@ impl Parser {
                 p.name
             ));
         }
+        self.reject_dep_sig(&format!("protocol `{name}`"))?;
         // プロトコルは継承不可
         if *self.current() == Token::LParen {
             return Err(format!(

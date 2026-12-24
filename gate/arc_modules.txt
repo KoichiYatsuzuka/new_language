@@ -28,6 +28,7 @@ native gate/ffi/test_modules/compiled_global_compound_module.ar
 native gate/ffi/test_modules/compiled_raise_float_module.ar
 native gate/ffi/test_modules/compiled_raise_module.ar
 native gate/ffi/test_modules/dependent_module.ar
+native gate/ffi/test_modules/dependent_trait_module.ar
 native gate/ffi/test_modules/value_module.ar
 native gate/ffi/test_modules/nested_module.ar
 native gate/ffi/test_modules/direct_construct_module.ar

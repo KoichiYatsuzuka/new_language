@@ -1,0 +1,161 @@
+# trait_join_error.ar — `if x is C:` の中で分かったことを、`C` と分からない側と合流した後に使わない
+trait W<|N: int|>:
+    mut cells: list[int]<|N|>
+class W2(W<|2|>):
+    mut t: int
+class WN<|N: int|>(W<|N|>):
+    let name: str
+class WR<|N: int|>(W<|N|>):
+    mut h: int
+fn l3(let x: list[int]<|3|>) -> None:
+    pass
+class A:
+    let k: list[int]<|2|>
+class B:
+    let k: list[int]
+class Box:
+    mut w: W
+fn n2(let n: int) {n == 2} -> None:
+    pass
+fn after_return(mut a: W, mut y: W, let n: int) -> None:
+    if n > 1:
+        if a is W2:
+            n2(a.N)
+        if a is W2:
+            n2(a.N)
+            a = y
+        if a.N != 3:
+            return
+    if a.N == 1:
+        l3(a.cells)  # expect: static ConditionFalse
+fn after_if(mut a: W, mut y: W, let n: int) -> None:
+    if a is W2:
+        n2(a.N)
+    if a is W2:
+        n2(a.N)
+        a = y
+    n2(a.N)  # expect: static ConditionUnproven
+fn any(mut a: Any, let y: B, let n: int) -> None:
+    if n > 1:
+        if a is A:
+            n2(len(a.k))
+        a = y
+    if a is B:
+        n2(len(a.k))  # expect: static ConditionUnproven
+    if a is A:
+        n2(len(a.k))
+fn nested(mut b: Box, let y: W, let n: int) -> None:
+    if n > 1:
+        let w = b.w
+        if w is W2:
+            n2(w.N)
+    else:
+        b.w = y
+    n2(b.w.N)  # expect: static ConditionUnproven
+fn loop(mut a: W, mut y: W, let n: int) -> None:
+    for i in range(n):
+        if a is W2:
+            n2(a.N)
+            a = y
+    n2(a.N)  # expect: static ConditionUnproven
+# ── 枝の中で分かったことを、枝の後で、読み直さずに使う所
+fn n3(let n: int) {n == 3} -> None:
+    pass
+fn gt(let t: tuple[W<|2|>, int]) -> None:
+    pass
+fn gl(let t: list[W<|2|>]) -> None:
+    pass
+fn gw(let t: W<|2|>) -> None:
+    pass
+fn f1(let a: W) -> None:
+    let t = (a, 1)
+    if a is W2:
+        n2(a.N)
+    gt(t)  # expect: static ConditionUnproven
+fn f2(let a: W) -> None:
+    let t = [a]
+    if a is W2:
+        n2(a.N)
+    gl(t)  # expect: static ConditionUnproven
+fn f3(let a: W) -> None:
+    let t = a
+    if a is W2:
+        n2(a.N)
+    gw(t)  # expect: static ConditionUnproven
+fn f4(let t: tuple[W, int]) -> None:
+    let a = t[0]
+    if a is W2:
+        n2(a.N)
+    gt(t)  # expect: static ConditionUnproven
+fn f5(let t: tuple[W, int]) -> None:
+    let a, let b = t
+    if a is W2:
+        n2(a.N)
+    gt(t)  # expect: static ConditionUnproven
+fn f6(let t: tuple[W, int]) -> None:
+    let a = t[0]
+    if a is W2:
+        n2(a.N)
+    let u = (a, 2)
+    gt(u)  # expect: static ConditionUnproven
+fn f7(let t: list[W]) -> None:
+    if len(t) > 0:
+        let a = t[0]
+        if a is W2:
+            n2(a.N)
+        gw(t[0])  # expect: static ConditionUnproven
+        gl([t[0]])  # expect: static ConditionUnproven
+fn f8(let a: W) -> function[]->None:
+    let t = (a, 1)
+    if a is W2:
+        n2(a.N)
+    fn h() -> None:
+        gt((a, 1))  # expect: static ConditionUnproven
+        gt(t)  # expect: static ConditionUnproven
+        n2(a.N)  # expect: static ConditionUnproven
+    return h
+fn f9(let a: W) -> tuple[W<|2|>, int]:
+    let t = (a, 1)
+    if a is W2:
+        n2(a.N)
+        return t
+    return t  # expect: static ConditionUnproven
+fn g1(mut y: W, mut a: W, let n: int, let k: int) -> None:
+    if y is W2:
+        gl([y])
+    for i in range(n):
+        if k == 3:
+            y = a
+        n2(y.N)  # expect: static ConditionUnproven
+fn g2(mut y: W, mut a: W, let n: int, let k: int) -> None:
+    for i in range(n):
+        n2(y.N)  # expect: static ConditionUnproven
+        if y is W2:
+            n2(y.N)
+        else:
+            y = W2([1, 2], 1)
+fn g3(mut y: Union[list[int]<|3|>, dict[str, int]], let n: int) -> None:
+    if y is list:
+        n3(len(y))
+    for i in range(n):
+        if y is dict:
+            n3(len(y))  # expect: static ConditionUnproven
+            y["a"] = 1
+        if y is list:
+            n3(len(y))
+fn g4(mut y: Union[list[int]<|3|>, dict[str, int]], let n: int) -> None:
+    if y is list:
+        n3(len(y))
+    for i in range(n):
+        if y is dict:
+            y["a"] = 1
+        if y is dict:
+            n3(len(y))  # expect: static ConditionUnproven
+fn g5(mut y: Union[list[int]<|3|>, dict[str, int]], let z: dict[str, int], let n: int) -> None:
+    if y is list:
+        n3(len(y))
+    for i in range(n):
+        if i == 1:
+            y = z
+        if y is dict:
+            n3(len(y))  # expect: static ConditionUnproven

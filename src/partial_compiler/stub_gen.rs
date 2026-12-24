@@ -111,10 +111,11 @@ fn top_level_stub(stmt: &Stmt) -> Option<String> {
             name,
             template_params,
             bases,
+            base_args,
             body,
             dep,
             ..
-        } => Some(class_stub(name, template_params, dep.as_deref(), bases, body)),
+        } => Some(class_stub(name, template_params, dep.as_deref(), &bases_text(bases, base_args, dep.as_deref()), body)),
 
         Stmt::TagDef { name, by, span: _ } => Some(format!("tag {name} by {by}\n")),
 
@@ -122,7 +123,8 @@ fn top_level_stub(stmt: &Stmt) -> Option<String> {
             name,
             template_params,
             body,
-        } => Some(trait_stub(name, template_params, body)),
+            dep,
+        } => Some(trait_stub(name, template_params, dep.as_deref(), body)),
 
         Stmt::NewTypeDef { name, original } => Some(format!("new_type {name}: {original}\n")),
 
@@ -173,20 +175,28 @@ fn gen_stub(
 
 // ── class stub ────────────────────────────────────────────────────────────────
 
+/// クラスの基底 `(Named, Quantity[float]<|"m"|>)`。無ければ空。
+fn bases_text(bases: &[String], base_args: &[Vec<String>], dep: Option<&DepSig>) -> String {
+    if bases.is_empty() {
+        return String::new();
+    }
+    let one = |(i, b): (usize, &String)| {
+        let types = base_args.get(i).filter(|a| !a.is_empty()).map(|a| format!("[{}]", a.join(", "))).unwrap_or_default();
+        let values = dep.and_then(|d| d.bases.get(i)).filter(|v| !v.is_empty()).and_then(|v| dep_syntax::values_text(v, false));
+        format!("{b}{types}{}", values.map(|v| format!("<|{v}|>")).unwrap_or_default())
+    };
+    format!("({})", bases.iter().enumerate().map(one).collect::<Vec<_>>().join(", "))
+}
+
 /// クラス定義のスタブ文字列を生成する。`->Name` コンストラクタ戻り値アノテーション付き。
 fn class_stub(
     name: &str,
     template_params: &[TemplateParam],
     dep: Option<&DepSig>,
-    bases: &[String],
+    bases_str: &str,
     body: &[Stmt],
 ) -> String {
     let tparams = template_params_str(template_params) + &dep.map(dep_syntax::params_text).unwrap_or_default();
-    let bases_str = if bases.is_empty() {
-        String::new()
-    } else {
-        format!("({})", bases.join(", "))
-    };
     // ⚠⚠ かつてここは `class Name(...)->Name:` と書いていた。`->Name` は
     //    **旧・正規表現版の VS Code 拡張**向けにコンストラクタの戻り値型を
     //    伝えるフラグで、Arrow の構文ではない。現行の拡張は `.ars` を**本物のパーサ**
@@ -208,8 +218,8 @@ fn class_stub(
 // ── trait stub ────────────────────────────────────────────────────────────────
 
 /// trait 定義のスタブ文字列を生成する。
-fn trait_stub(name: &str, template_params: &[TemplateParam], body: &[Stmt]) -> String {
-    let tparams = template_params_str(template_params);
+fn trait_stub(name: &str, template_params: &[TemplateParam], dep: Option<&DepSig>, body: &[Stmt]) -> String {
+    let tparams = template_params_str(template_params) + &dep.map(dep_syntax::params_text).unwrap_or_default();
     let mut out = format!("trait {name}{tparams}:\n");
 
     let body_text = class_or_trait_body_stubs(body, 1);

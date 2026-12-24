@@ -15,7 +15,7 @@ use std::rc::Rc;
 use super::{Frame, FrameKind, Reach, Target, arg_exprs, callee_expr, receiver, written_inits};
 use super::super::eval::dotted;
 use super::super::flow::Names;
-use super::super::sigs::{ClassInfo, FnInfo, qualify};
+use super::super::sigs::{ClassInfo, FnInfo, Iface, qualify};
 use crate::ast::{BinOp, CallArg, DepExpr, Expr, FieldKind, Stmt};
 use crate::dep_syntax::shown;
 use crate::expr_walk::{self, SubPart};
@@ -76,6 +76,17 @@ impl<'a> Reach<'a> {
 
     fn scan(&self, f: &Rc<FnInfo>) -> Local {
         let no = |why: &str| Local { why: Some(why.to_string()), calls: Vec::new() };
+        // 走るのは、実装するクラスのどれかのもの
+        if f.open {
+            let changes = |k: &&str| names::is_builtin_value_method(k, &f.name);
+            if (f.name == "__next__" || ["FileObject", "generator"].iter().any(changes)) && self.of_protocol(f) {
+                return no("a file or a generator may implement it");
+            }
+            return match self.tables.implementers(f) {
+                Some(calls) => Local { why: None, calls },
+                None => no("an object of another language may implement it"),
+            };
+        }
         if f.decorated {
             return no("it is decorated with `@`");
         }
@@ -125,18 +136,32 @@ impl<'a> Reach<'a> {
                 values.dedup();
                 if values.len() < all { no("may be one of two members with the same value") } else { None }
             }
-            T::NamedInstance(n) if self.reg.is_known_trait(n) => match self.reg.has_class_new_types() {
+            // どのクラスのものかは、番号で見分けられる
+            T::NamedInstance(n) if self.reg.is_known_trait(n) || self.only_classes(n) => match self.reg.has_class_new_types() {
                 true => no("may be of two types that hold the same contents"),
                 false => None,
             },
+            T::Protocol(n, _) if self.only_classes(n) => self.unclear(&T::NamedInstance(n.clone())),
             T::NamedInstance(n) if names::is_builtin_exception(n) => None,
             T::NamedInstance(n) if self.new_type(t) => self.reg.new_type_original(n).and_then(T::from_ann).and_then(|t| self.unclear(&t)),
             t if self.class_of(t).is_some() => None,
             T::Any | T::Unresolved | T::Protocol(..) => no("may be anything"),
+            T::NamedInstance(n) if self.reg.is_protocol(n) => no("may be anything"),
             T::Function { .. } => no("is a function, and what it does is not known"),
             T::IteratorOf(_) => no("gives its elements only once"),
             _ => no("may change at any time"),
         }
+    }
+
+    /// protocol の宣言か。
+    fn of_protocol(&self, f: &FnInfo) -> bool {
+        f.class.as_ref().and_then(|c| self.tables.ifaces.get(c)).is_some_and(|c| c.iface == Some(Iface::Protocol))
+    }
+
+    /// protocol `n` の値が、いつも Arrow のクラスのインスタンスか（組み込みの値・ファイル・外部言語のオブジェクトが持たないメンバーがある）。
+    fn only_classes(&self, n: &str) -> bool {
+        let common = |m: &str| m.starts_with("__") || super::super::effects::is_builtin_method(m);
+        !self.tables.foreign && self.reg.protocol(n).is_some_and(|p| !p.fields.is_empty() || !p.methods.iter().all(|m| common(&m.name)))
     }
 
     /// `new_type` の名前の型か。
@@ -433,7 +458,7 @@ impl Scan<'_, '_> {
         for n in all {
             if let Some(c) = self.reach.tables.classes.get(&n) {
                 self.specials(c);
-            } else if self.reach.reg.is_known_trait(&n) {
+            } else if self.reach.reg.is_known_trait(&n) || self.reach.reg.is_protocol(&n) {
                 self.any_class();
             } else if let Some(o) = self.reach.reg.new_type_original(&n).map(str::to_string) {
                 if o != n {

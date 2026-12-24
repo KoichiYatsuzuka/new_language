@@ -134,13 +134,15 @@ impl Flow<'_> {
         };
         let mut all: Vec<Cond> = tags.iter().map(|t| self.tag_cond(v, t)).collect();
         if let Some(vs) = values {
-            let names = if name == "list" { Vec::new() } else { self.templates_of(name) };
-            if name == "list" {
+            let names = if name == "list" {
                 self.container_as(v, Some("list"), None);
                 self.need_len(v);
+                Vec::new()
             } else {
                 self.instance_of(v, name);
-            }
+                let own = self.info(v).class.clone();
+                self.templates_of(name, own.as_deref())
+            };
             for (i, p) in vs.iter().enumerate() {
                 let of = names.get(i);
                 let have = if name == "list" { self.info(v).len.clone() } else { of.and_then(|(n, _)| self.info(v).args.get(n)).cloned() };

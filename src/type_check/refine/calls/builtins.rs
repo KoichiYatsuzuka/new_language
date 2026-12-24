@@ -3,7 +3,8 @@
 use std::rc::Rc;
 
 use super::Arg;
-use super::super::effects::{Breaks, Change, MUTATING_BUILTINS, root_name};
+use super::super::breaks::Breaks;
+use super::super::effects::{Change, MUTATING_BUILTINS, root_name};
 use super::super::eval::dotted;
 use super::super::flow::{Flow, ProblemKind};
 use super::super::linear::{Cond, Poly};

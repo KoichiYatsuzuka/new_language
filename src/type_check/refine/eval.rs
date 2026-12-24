@@ -339,7 +339,7 @@ impl<'a> Flow<'a> {
             self.check_tag_value(&format!("{path}.{attr}"), at);
             let var = st.find(path.split('.').next().unwrap_or_default());
             let module = self.module_member(object, attr);
-            let class = var.is_none().then(|| self.class_named(&path)).flatten();
+            let class = var.is_none().then(|| self.info_named(&path)).flatten();
             let methods = class.as_ref().and_then(|c| c.methods.get(attr)).cloned().unwrap_or_default();
             let class = class.map(|c| format!("{}.{attr}", c.name));
             if let Some(q) = module.or(class) {
@@ -412,8 +412,7 @@ impl<'a> Flow<'a> {
         let a = self.info(l).cond.clone().unwrap_or(Cond::Opaque);
         let mut go = st.clone();
         go.assume(if and { a.clone() } else { a.negate() });
-        let r = self.eval(&mut go, right);
-        let b = self.info(r).cond.clone().unwrap_or(Cond::Opaque);
+        let b = self.truth(&mut go, right);
         // 右側が変数を書き換えていなければ、状態は左側を見た後のまま
         if !go.dead && go.slots.iter().zip(&st.slots).any(|(x, y)| x.val != y.val) {
             let mut skip = std::mem::take(st);
@@ -503,9 +502,9 @@ impl<'a> Flow<'a> {
         self.bool_value(if *op == BinOp::Eq { eq } else { eq.negate() })
     }
 
-    /// クラスの値 `v` が、`__eq__` だけを持つか（`!=` は `not __eq__` になる）。
+    /// クラスの値 `v` が、`__eq__` だけを持つか（`!=` は `not __eq__` になる）。trait・protocol の値のクラスは、`__ne__` も持つかもしれない。
     fn only_eq(&self, v: ValueId) -> bool {
-        self.info(v).class.as_ref().is_some_and(|c| c.methods.contains_key("__eq__") && !c.methods.contains_key("__ne__"))
+        self.info(v).class.as_ref().is_some_and(|c| c.iface.is_none() && c.methods.contains_key("__eq__") && !c.methods.contains_key("__ne__"))
     }
 
     /// `max(n, 0)`。`n >= 0`（か `n <= 0`）と示せるなら、簡単にする。

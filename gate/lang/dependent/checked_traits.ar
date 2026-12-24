@@ -1,0 +1,95 @@
+# checked_traits.ar — trait のメソッドに付けた `!checked`（本体の無いメソッドにも付けられ、実装の側を呼ぶ）
+from ...lib.check import check_eq
+
+trait Vector<|N: int|>:
+    !checked
+    fn at(let self, let i: int) {0 <= i and i < self.N} -> int:
+        ...
+    !checked
+    fn first(let self, let k: int) {k >= 0 and self.N > k} -> int:
+        return self.at(0) + k
+    !checked
+    fn same(let self, let xs: list[int]<|N|>) -> int:
+        return len(xs)
+
+class V3(Vector<|3|>):
+    let xs: list[int]
+    fn at(let self, let i: int) {0 <= i and i < self.N} -> int:
+        return self.xs[i]
+    !checked
+    fn mine(let self, let ys: list[int]<|self.N|>) -> int:
+        return ys[2]
+
+class Vn<|N: int|>(Vector<|N|>):
+    let xs: list[int]<|N|>
+    !checked
+    fn at(let self, let i: int) {0 <= i and i < self.N} -> int:
+        return self.xs[i] * 10
+
+!checked
+fn get(let v: Vector, let i: int) {0 <= i and i < v.N} -> int:
+    return v.at(i)
+
+!checked
+fn both(let v: Vector<|3|>) -> int:
+    return v.at(2)
+
+# 実装するクラスは `!checked` を付けなくてよい・条件に値テンプレートが無い trait
+trait Plain:
+    fn at(let self, let i: int) {0 <= i} -> int:
+        ...
+    !checked
+    fn jump(let self, let k: int) {k >= 0} -> int:
+        return self.at(k) + 1
+
+class PlainOne(Plain):
+    let xs: list[int]
+    fn at(let self, let i: int) {0 <= i} -> int:
+        return i
+
+check_eq(PlainOne([1]).jump_checked(1), 2, "a plain trait")
+
+let a = V3([1, 2, 3])
+let b = Vn([5, 6])
+check_eq((a.at_checked(2), b.at_checked(1)), (3, 60), "abstract method")
+check_eq((get_checked(a, 1), get_checked(b, 0), both_checked(a)), (2, 50, 3), "functions")
+check_eq((a.first_checked(1), a.same_checked([1, 1, 1]), a.mine_checked([1, 2, 3])), (2, 3, 3), "other methods")
+
+fn via(let v: Vector) -> tuple[int, int, int]:
+    return (v.at_checked(0), v.first_checked(1), v.same_checked([1, 2]))
+
+check_eq(via(b), (50, 51, 2), "trait value")
+
+fn run(let i: int) -> str:
+    try:
+        if i == 0:
+            a.at_checked(3)
+        elif i == 1:
+            b.at_checked(2)
+        elif i == 2:
+            get_checked(b, 2)
+        elif i == 3:
+            both_checked(b)
+        elif i == 4:
+            b.first_checked(2)
+        elif i == 5:
+            a.same_checked([1])
+        elif i == 6:
+            a.mine_checked([1])
+        elif i == 7:
+            via(a)
+    except ValueError as e:
+        return str(e)
+    return "no error"
+
+check_eq([run(i) for i in range(9)], [
+    "`Vector.at` requires `i < self.N`",
+    "`Vn.at` requires `i < self.N`",
+    "`get` requires `i < v.N`",
+    "`both` requires `v.N == 3`",
+    "`Vector.first` requires `self.N > k`",
+    "`Vector.same` requires `len(xs) == N`",
+    "`V3.mine` requires `len(ys) == self.N`",
+    "`Vector.same` requires `len(xs) == N`",
+    "no error",
+], "errors")

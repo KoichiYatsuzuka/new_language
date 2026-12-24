@@ -1,0 +1,148 @@
+# trait_values.ar — 値テンプレートを取る trait `trait Vector<|N: int|>`（dependent_types_plan.md 9-4）
+from ...lib.check import check_eq
+
+trait Vector<|N: int|>:
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        ...
+
+    fn dim(let self) -> int:
+        return self.N
+
+    fn sum(let self) -> float:
+        mut s = 0.0
+        for i in range(self.N):
+            s += self.at(i)
+        return s
+
+# 値を決めて継ぐ
+class Vec3(Vector<|3|>):
+    let x: float
+    let y: float
+    let z: float
+
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        if i == 0:
+            return self.x
+        if i == 1:
+            return self.y
+        return self.z
+
+# クラスの値テンプレートで決める
+class VecN<|M: int|>(Vector<|M|>):
+    let xs: list[float]<|M|>
+
+    fn at(let self, let i: int) {0 <= i and i < M} -> float:
+        return self.xs[i]
+
+# 同じ名前なら、同じ値でなければならない。条件は緩くてもよい
+class Fill<|N: int|>(Vector<|N|>):
+    let v: float
+
+    fn at(let self, let i: int) -> float:
+        return self.v
+
+# 式で決める。`__init__` を書いたクラス
+class Joined<|A: int, B: int|>(Vector<|A + B|>):
+    let xs: list[float]
+
+    fn __init__(mut self, let a: list[float], let b: list[float]) -> None:
+        self.A = len(a)
+        self.B = len(b)
+        self.xs = a + b
+        check_eq(self.N, len(self.xs), "N in __init__")
+
+    fn at(let self, let i: int) {0 <= i and i < A + B} -> float:
+        if i < len(self.xs):
+            return self.xs[i]
+        raise IndexError("at")
+
+fn dot<|N: int|>(let a: Vector<|N|>, let b: Vector<|N|>) -> float:
+    mut s = 0.0
+    for i in range(N):
+        s += a.at(i) * b.at(i)
+    return s
+
+let p = Vec3(1.0, 2.0, 3.0)
+let q = VecN([4.0, 5.0, 6.0])
+check_eq(dot(p, q), 32.0, "dot")
+check_eq(dot(p, Fill<|3|>(2.0)), 12.0, "fill")
+check_eq(dot(Joined([1.0], [2.0, 3.0]), p), 14.0, "joined")
+check_eq((p.N, q.N, p.dim(), q.dim()), (3, 3, 3, 3), "N")
+check_eq((p.sum(), q.sum(), Fill<|4|>(0.5).sum()), (6.0, 15.0, 2.0), "default method")
+
+# trait の型の値の `N`
+fn first(let v: Vector) -> float:
+    if v.N > 0:
+        return v.at(0)
+    return 0.0
+
+check_eq(first(q), 4.0, "N of a trait value")
+check_eq(first(VecN([])), 0.0, "empty")
+
+# `if` で確かめる
+fn same(let a: Vector, let b: Vector) -> float:
+    if a.N == b.N:
+        return dot(a, b)
+    return -1.0
+
+check_eq(same(p, q), 32.0, "same")
+check_eq(same(p, VecN([1.0])), -1.0, "different")
+
+fn three(let v: Vector) -> float:
+    if v is Vector<|3|>:
+        return v.at(2)
+    return -1.0
+
+check_eq((three(p), three(VecN([1.0]))), (3.0, -1.0), "type test")
+
+# 容器の要素
+let vs: list[Vector<|3|>] = [p, q, Fill<|3|>(1.0)]
+mut total = 0.0
+for v in vs:
+    total += v.at(2)
+check_eq(total, 10.0, "list of trait values")
+
+# ── trait のフィールドの型
+trait Row<|N: int|>:
+    let cells: list[float]<|N|>
+
+    fn cell(let self, let i: int) {0 <= i and i < N} -> float:
+        return self.cells[i]
+
+class Named<|N: int|>(Row<|N|>):
+    let name: str
+
+class Pair(Row<|2|>):
+    mut hits: int
+
+    fn sum(let self) -> float:
+        return self.cells[0] + self.cells[1]
+
+let r = Named([1.0, 2.0], "a")
+check_eq((r.N, r.cell(1), r.name), (2, 2.0, "a"), "trait field")
+check_eq(Pair([3.0, 4.0], 0).sum(), 7.0, "fixed trait field")
+
+fn cells_of<|N: int|>(let r: Row<|N|>) {N > 0} -> float:
+    return r.cells[N - 1]
+
+check_eq((cells_of(r), cells_of(Pair([3.0, 4.0], 0))), (2.0, 4.0), "field of a trait value")
+
+# ── 整数のほかの値・型引数と一緒に
+trait Quantity[T]<|unit: str|>:
+    let amount: T
+
+    fn show(let self) -> str:
+        return str(self.amount) + self.unit
+
+class Meters(Quantity[float]<|"m"|>):
+    pass
+
+class Counted<|u: str|>(Quantity[int]<|u|>):
+    pass
+
+fn add_same<|u: str|>(let a: Quantity[float]<|u|>, let b: Quantity[float]<|u|>) -> float:
+    return a.amount + b.amount
+
+check_eq(Meters(1.5).show(), "1.5m", "unit")
+check_eq(Counted<|"kg"|>(3).show(), "3kg", "unit of a class")
+check_eq(add_same(Meters(1.5), Meters(2.0)), 3.5, "same unit")

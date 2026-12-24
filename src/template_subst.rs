@@ -186,7 +186,8 @@ pub(crate) fn subst_params(params: &[Param], type_map: &HashMap<String, String>)
 fn subst_dep(dep: &Option<Box<DepSig>>, type_map: &HashMap<String, String>) -> Option<Box<DepSig>> {
     dep.as_ref().map(|d| {
         let values = d.values.iter().map(|v| ValueParam { ty: subst_type(&v.ty, type_map), ..v.clone() }).collect();
-        Box::new(DepSig { values, cond: d.cond.as_ref().map(|c| subst_expr(c, type_map)) })
+        let bases = d.bases.iter().map(|vs| vs.iter().map(|v| subst_expr(v, type_map)).collect()).collect();
+        Box::new(DepSig { values, cond: d.cond.as_ref().map(|c| subst_expr(c, type_map)), bases })
     })
 }
 
@@ -746,7 +747,9 @@ fn subst_decl(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stmt {
             name,
             template_params,
             body,
+            dep,
         } => Stmt::TraitDef { src: src.clone(),
+            dep: subst_dep(dep, type_map),
             name: name.clone(),
             template_params: template_params.clone(),
             body: subst_stmts(body, type_map),

@@ -280,6 +280,8 @@ pub enum Stmt {
         body: Vec<Stmt>,
         /// 元のソースの範囲（タスク 4-7）。合成された宣言は `None`。
         src: Option<SrcRange>,
+        /// 値テンプレート `<|N: int|>`（依存型）。型検査の前に消えて `None` になる
+        dep: Option<Box<super::DepSig>>,
     },
     /// `protocol` プロトコル定義。静的型検査のみに使用され、インスタンス化・継承は不可。
     ///

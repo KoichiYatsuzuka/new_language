@@ -41,6 +41,19 @@ fn params_json(params: &[Param]) -> Value {
     )
 }
 
+/// クラス・trait のメンバ表に、値テンプレートを足す（インスタンスが持つ `let` の値・`p.N`）。
+fn with_values(mut members: Value, dep: Option<&crate::ast::DepSig>) -> Value {
+    if let (Some(items), Some(d)) = (members["members"].as_array_mut(), dep) {
+        items.extend(d.values.iter().map(|v| {
+            json!({
+                "name": v.name, "kind": "field", "type": v.ty, "mutability": "let", "access": "public",
+                "def": def_json(DefLoc::of_span(&v.span).as_ref()),
+            })
+        }));
+    }
+    members
+}
+
 /// クラス・トレイト・プロトコル・列挙のメンバ表を AST から集める（`.` 補完用）。
 ///
 /// 型検査器の registry ではなく AST から取るのは、registry が `pub` 面を持たないため。
@@ -49,21 +62,11 @@ pub(super) fn collect_members(stmts: &[Stmt], out: &mut Map<String, Value>) {
     for stmt in stmts {
         match stmt {
             Stmt::ClassDef { name, body, bases, dep, .. } => {
-                let mut members = members_of_body(body, bases);
-                // 値テンプレートは、インスタンスが持つ `let` の値（`p.N`）
-                if let (Some(items), Some(d)) = (members["members"].as_array_mut(), dep) {
-                    items.extend(d.values.iter().map(|v| {
-                        json!({
-                            "name": v.name, "kind": "field", "type": v.ty, "mutability": "let", "access": "public",
-                            "def": def_json(DefLoc::of_span(&v.span).as_ref()),
-                        })
-                    }));
-                }
-                out.insert(name.clone(), members);
+                out.insert(name.clone(), with_values(members_of_body(body, bases), dep.as_deref()));
                 collect_members(body, out);
             }
-            Stmt::TraitDef { name, body, .. } => {
-                out.insert(name.clone(), members_of_body(body, &[]));
+            Stmt::TraitDef { name, body, dep, .. } => {
+                out.insert(name.clone(), with_values(members_of_body(body, &[]), dep.as_deref()));
                 collect_members(body, out);
             }
             Stmt::ProtocolDef { name, body, .. } => {

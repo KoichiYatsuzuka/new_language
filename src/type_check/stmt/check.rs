@@ -195,7 +195,8 @@ impl TypeChecker {
                 self.check_class_def(name, body, decorators, template_params);
             }
             Stmt::TraitDef { name, template_params, body, .. } => self.check_trait_def(name, template_params, body),
-            Stmt::ProtocolDef { name, .. } => {
+            Stmt::ProtocolDef { name, template_params, body } => {
+                self.check_protocol_conditions(name, template_params, body);
                 // プロトコルは型値としてスコープに登録する（インスタンス化試行を検出するため）
                 self.declare(
                     name.clone(),

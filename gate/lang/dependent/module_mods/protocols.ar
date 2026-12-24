@@ -1,0 +1,20 @@
+# protocols.ar — protocol_tests.ar が使う、同じ名前の protocol・クラス
+protocol Indexed:
+    fn at(let self, let i: int) {0 <= i and i < 3} -> int:
+        ...
+
+class Near:
+    fn at(let self, let i: int) {0 <= i} -> int:
+        return i
+
+class Far:
+    fn at(let self, let i: int) {i > 5} -> int:
+        return i
+
+class Bx[T]:
+    let v: T
+    fn at(let self, let i: int) {0 <= i} -> int:
+        return i
+
+fn test(let x: Any) -> bool:
+    return x is Indexed

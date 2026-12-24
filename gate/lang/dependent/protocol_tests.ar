@@ -1,0 +1,98 @@
+# protocol_tests.ar — 条件や結果の約束を持つ protocol の、実行時の型テスト（`x is P`）。静的な照合と同じ答えになる
+from ...lib.check import check_eq
+from .module_mods import protocols as defs
+
+protocol Indexed:
+    fn at(let self, let i: int) {i >= 10} -> int:
+        ...
+
+protocol Three:
+    fn xs(let self) -> list[int]<|3|>:
+        ...
+
+protocol Holder[T]:
+    fn get(let self, let i: int) {i > 0} -> T:
+        ...
+
+class Far:
+    fn at(let self, let i: int) {i > 5} -> int:
+        return i
+
+class Loose:
+    fn at(let self, let i: int) -> int:
+        return i
+
+class Tight:
+    fn at(let self, let i: int) {i > 50} -> int:
+        return i
+
+class X3:
+    fn xs(let self) -> list[int]<|3|>:
+        return [1, 2, 3]
+class X4:
+    fn xs(let self) -> list[int]<|4|>:
+        return [1, 2, 3, 4]
+class X0:
+    fn xs(let self) -> list[int]:
+        return [1, 2, 3]
+class G:
+    fn get(let self, let i: int) {i >= 0} -> str:
+        return "a"
+class H:
+    fn get(let self, let i: int) {i > 3} -> str:
+        return "a"
+
+# protocol の値を、別の protocol の仮引数へ渡す
+protocol Size:
+    fn size(let self) -> int:
+        ...
+
+protocol SizeAt:
+    fn size(let self) -> int:
+        ...
+
+    fn at(let self, let i: int) {i > 0} -> int:
+        ...
+
+class One:
+    fn size(let self) -> int:
+        return 1
+
+    fn at(let self, let i: int) {i >= 0} -> int:
+        return i
+
+fn size_of(let x: Size) -> int:
+    return x.size()
+
+fn through(let x: SizeAt) -> int:
+    return size_of(x) + x.at(1)
+
+check_eq(through(One()), 2, "protocol to protocol")
+
+let xs: list[Any] = [defs.Near(), defs.Far(), defs.Bx[int](1), Far(), Loose(), Tight(), 1]
+check_eq([x is Indexed for x in xs], [True, True, True, True, True, False, False], "Indexed")
+let near = [True, False, True, False, True, False, False]
+check_eq([x is defs.Indexed for x in xs], near, "defs.Indexed")
+check_eq([defs.test(x) for x in xs], near, "Indexed inside defs")
+check_eq([isinstance(x, defs.Indexed) for x in xs], near, "isinstance")
+let ys: list[Any] = [X3(), X4(), X0(), [1]]
+check_eq([y is Three for y in ys], [True, False, False, False], "promise of the result")
+let zs: list[Any] = [G(), H()]
+check_eq([z is Holder for z in zs], [True, False], "generic protocol")
+
+fn use(let x: Any) -> int:
+    if x is Three:
+        let v = x.xs()
+        return v[2]
+    if x is Indexed:
+        return x.at(12)
+    return -1
+
+check_eq([use(q) for q in ys], [3, -1, -1, -1], "narrowed by the result")
+check_eq([use(q) for q in xs], [12, 12, 12, 12, 12, -1, -1], "narrowed by the condition")
+
+mut mng = AsyncManager(num_thread=1)
+mng <- async->list[bool]:
+    block_return [X3() is Three, X4() is Three, defs.test(defs.Near()), defs.test(defs.Far())]
+mng.wait_for_finish()
+check_eq(mng.results, [[True, False, True, False]], "async")

@@ -33,6 +33,10 @@ impl<'a> Flow<'a> {
     }
 
     fn exec(&mut self, st: &mut State, s: &Stmt) {
+        self.aside(|f| f.exec_one(st, s));
+    }
+
+    fn exec_one(&mut self, st: &mut State, s: &Stmt) {
         if self.quiet > 0 {
             self.fuel = self.fuel.saturating_sub(1);
         }
@@ -187,10 +191,12 @@ impl<'a> Flow<'a> {
                 });
                 self.check_class(st, s, name, body);
             }
-            // 本体のメソッドは、クラスに入れた写しで見る
-            Stmt::TraitDef { body, .. } => super::super::reach::field_inits(body).for_each(|e| {
-                self.eval(st, e);
-            }),
+            Stmt::TraitDef { name, body, .. } | Stmt::ProtocolDef { name, body, .. } => {
+                super::super::reach::field_inits(body).for_each(|e| {
+                    self.eval(st, e);
+                });
+                self.check_iface(st, name, body);
+            }
             Stmt::Import { module, body, bind, .. } => {
                 self.check_module(&module.join("."), body);
                 if let Some(b) = bind {
@@ -213,7 +219,7 @@ impl<'a> Flow<'a> {
             }
             // 関数・ブロックの中の enum のメンバーは、最上位の同じ名前のものとは別の値
             Stmt::EnumDef { name, .. } if !self.top_decls.contains_key(&std::ptr::from_ref(s)) => self.declare_unknown(st, name),
-            Stmt::ProtocolDef { .. } | Stmt::EnumDef { .. } | Stmt::NewTypeDef { .. } => {}
+            Stmt::EnumDef { .. } | Stmt::NewTypeDef { .. } => {}
             // クラスの本体のフィールドは `check_class` が見る
             Stmt::Field { .. } | Stmt::Pass | Stmt::BreakPoint { .. } => {}
             // 展開の後には残らない
@@ -470,8 +476,7 @@ impl<'a> Flow<'a> {
         let mut cur = std::mem::take(st);
         let mut outs = Vec::with_capacity(branches.len() + 1);
         for (cond, body) in branches {
-            let v = self.eval(&mut cur, cond);
-            let c = self.info(v).cond.clone().unwrap_or(Cond::Opaque);
+            let c = self.truth(&mut cur, cond);
             let mut then = cur.clone();
             then.assume(c.clone());
             self.exec_body(&mut then, body);
@@ -485,6 +490,14 @@ impl<'a> Flow<'a> {
         }
         outs.push(cur);
         *st = self.join_all(outs);
+    }
+
+    /// 条件の式を評価して、その真偽。
+    pub(in crate::type_check::refine) fn truth(&mut self, st: &mut State, cond: &Expr) -> Cond {
+        self.aside(|f| {
+            let v = f.eval(st, cond);
+            f.info(v).cond.clone().unwrap_or(Cond::Opaque)
+        })
     }
 
     pub(in crate::type_check::refine) fn exec_match(&mut self, st: &mut State, subject: &Expr, arms: &[crate::ast::MatchArm]) {

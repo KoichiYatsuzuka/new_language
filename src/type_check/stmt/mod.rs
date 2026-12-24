@@ -4,4 +4,4 @@
 pub(in crate::type_check) mod check;
 mod modules;
 mod resolve;
-mod protocol;
+pub(super) mod protocol;

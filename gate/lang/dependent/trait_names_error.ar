@@ -1,0 +1,73 @@
+# trait_names_error.ar — trait の値テンプレートと同じ名前のメンバー・値テンプレート
+let M = 5
+
+trait Vector<|N: int|>:
+    fn at(let self, let i: int) {0 <= i and i < N} -> float:
+        ...
+
+trait Other<|N: int|>:
+    fn g(let self) -> int:
+        ...
+
+trait UsesM:
+    fn h(let self, let k: int) {k < M} -> int:
+        return k
+
+trait FieldM:
+    let xs: list[int]<|M|>
+
+class A(Vector<|3|>):  # expect: static MisplacedValueArgs
+    let N: int
+    fn at(let self, let i: int) -> float:
+        return 0.0
+
+class B<|N: int|>(Vector<|N + 1|>):  # expect: static MisplacedValueArgs
+    fn at(let self, let i: int) -> float:
+        return 0.0
+
+class C(Vector<|3|>, Other<|3|>):  # expect: static MisplacedValueArgs
+    fn at(let self, let i: int) -> float:
+        return 0.0
+    fn g(let self) -> int:
+        return 1
+
+class D<|M: int|>(UsesM):  # expect: static MisplacedValueArgs
+    let ys: list[int]<|M|>
+
+class E<|M: int|>(FieldM):  # expect: static MisplacedValueArgs
+    let ys: list[int]<|M|>
+
+class F(Vector<|3|>):  # expect: static MisplacedValueArgs
+    fn at(let self, let i: int) -> float:
+        return 0.0
+    fn other<|N: int|>(let self, let xs: list[int]<|N|>) -> int:
+        return len(xs)
+
+class G<|M: int|>(Vector<|M|>):
+    let ys: list[int]<|M|>
+    fn at(let self, let i: int) -> float:
+        return 0.0
+
+# 抽象メソッドの条件の M は大域の M
+trait AbsM:
+    fn h(let self, let k: int) {k < M} -> int:
+        ...
+
+class H<|M: int|>(AbsM):
+    let ys: list[int]<|M|>
+    fn h(let self, let k: int) {k < M} -> int:  # expect: static ConditionUnproven
+        return k
+
+class I<|M: int|>(AbsM):
+    let ys: list[int]<|M|>
+    fn h(let self, let k: int) {k < 7} -> int:
+        return k
+
+fn f(let a: AbsM) -> int:
+    return a.h(4)
+
+let h = H([1, 2])
+f(h)
+f(I([1]))
+h.h(1)
+h.h(4)  # expect: static ConditionFalse

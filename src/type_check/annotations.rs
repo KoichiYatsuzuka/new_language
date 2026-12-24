@@ -73,6 +73,16 @@ pub struct CallInfo {
     pub args: Vec<ArgAnnotation>,
 }
 
+/// 依存型の条件まで照らした、protocol の表（`refine` が作り、実行時の `x is P` が引く・dependent_types_plan.md 9-4）。
+/// 実行時に見えるのはメンバーの名前だけなので、条件が関わる組は、静的に照らした結果で決める。
+#[derive(Debug, Default)]
+pub(crate) struct Conforming {
+    /// 結果の約束（型の `<| |>`・タグ）を持つ protocol（修飾名）
+    pub(crate) promising: std::collections::HashSet<String>,
+    /// 条件が関わる組のうち、満たすもの（クラスの修飾名 → protocol の修飾名）
+    pub(crate) kept: HashMap<String, std::collections::HashSet<String>>,
+}
+
 /// AST 型解決層の注釈（#16）。node-id 索引の 2 直交テーブル ＋ 型インターン表 ＋ Call 構造化表。
 /// 型検査の走査中に充填し、検査後は**読み取り専用**として各バックエンドが消費する。
 #[derive(Debug, Default)]
@@ -99,6 +109,8 @@ pub struct AstAnnotations {
     /// **`NamedInstance` だけを根拠に `Value::Instance` 前提の最適化へ落としてはいけない**
     /// （#15e の「注釈は最適化ヒントであって意味論の根拠ではない」の具体例）。
     arrow_classes: std::collections::HashSet<String>,
+    /// 条件まで照らした protocol の表。依存型を使わないプログラムでは空
+    pub(crate) conforming: std::sync::Arc<Conforming>,
     /// **CPython のオブジェクトから読む値の宣言の型**（pandas_import_plan.md の 2-12）: node_id → 型。`py_list` / `py_dict` の添字
     /// （`pl[i]` の node）と、`py_list` などを回す `for` / 内包の反復する式（`for x in pl` の `pl` の node）に、読んだ要素の型を
     /// 載せる。実行時は読むたびに照合する（Python が後で別の型の要素を入れうる・共有されるので）。

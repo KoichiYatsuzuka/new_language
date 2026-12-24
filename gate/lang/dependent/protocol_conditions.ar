@@ -1,0 +1,117 @@
+# protocol_conditions.ar — protocol のメソッドの前提条件と `<| |>`（dependent_types_plan.md 9-4）
+from ...lib.check import check_eq
+
+protocol Indexed:
+    fn size(let self) -> int:
+        ...
+
+    fn at(let self, let i: int) {0 <= i and i < self.size()} -> int:
+        ...
+
+class Ints:
+    let xs: list[int]
+
+    fn size(let self) -> int:
+        return len(self.xs)
+
+    fn at(let self, let i: int) {0 <= i and i < self.size()} -> int:
+        return self.xs[i]
+
+class Free:
+    let k: int
+
+    fn size(let self) -> int:
+        return 3
+
+    fn at(let self, let i: int) -> int:
+        return i * self.k
+
+fn total(let x: Indexed) -> int:
+    mut t = 0
+    for i in range(x.size()):
+        t += x.at(i)
+    return t
+
+check_eq(total(Ints([1, 2, 3])), 6, "same condition")
+check_eq(total(Free(2)), 6, "no condition")
+
+# 満たさないほうは選ばれない
+class Never:
+    fn size(let self) -> int:
+        return 1
+
+    fn at(let self, let i: int) {i > 5} -> int:
+        return i
+
+fn pick(let x: Union[Never, Indexed]) -> str:
+    if x is Never:
+        return "never"
+    return "indexed"
+
+check_eq(pick(Never()), "never", "union")
+
+# protocol から protocol へ・trait から protocol へ
+protocol At:
+    fn at(let self, let i: int) {i == 0 and i < self.size()} -> int:
+        ...
+
+    fn size(let self) -> int:
+        ...
+
+fn head(let x: At) -> int:
+    if x.size() > 0:
+        return x.at(0)
+    return -1
+
+fn through(let x: Indexed) -> int:
+    return head(x)
+
+check_eq(through(Ints([4, 5])), 4, "protocol to protocol")
+
+trait Store:
+    fn size(let self) -> int:
+        ...
+
+    fn at(let self, let i: int) {0 <= i and i < self.size()} -> int:
+        ...
+
+class Boxed(Store):
+    let n: int
+
+    fn size(let self) -> int:
+        return 1
+
+    fn at(let self, let i: int) {i >= 0} -> int:
+        return self.n + i
+
+fn from_trait(let s: Store) -> int:
+    return head(s)
+
+# ── 長さと型引数
+protocol Maker[T]:
+    fn make<|N: int|>(let self, let xs: list[T]<|N|>) {N > 0} -> list[T]<|N|>:
+        ...
+
+class Rev:
+    fn make<|K: int|>(let self, let xs: list[int]<|K|>) -> list[int]<|K|>:
+        mut out: list[int] = []
+        for i in range(K):
+            out.append(xs[K - 1 - i])
+        return out
+
+fn two(let m: Maker[int]) -> int:
+    let ys = m.make([1, 2])
+    let zs: list[int]<|2|> = ys
+    return zs[0] * 10 + zs[1]
+
+check_eq(two(Rev()), 21, "maker")
+
+# 組み込みの値は、条件を持たない
+protocol Items:
+    fn __getitem__(let self, let i: int) {i >= 0} -> int:
+        ...
+
+fn second(let x: Items) -> int:
+    return x[1]
+
+check_eq(second([1, 2, 3]), 2, "built-in value")
