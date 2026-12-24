@@ -1,0 +1,24 @@
+# trait の `gen` の既定の実装は、`fn` と同じく実装するクラスが受け継ぐ
+trait Countable:
+    mut limit: int
+
+    gen numbers(let self) -> int:
+        for i in range(self.limit):
+            yield i
+
+class Upto(Countable):
+    let name: str
+
+class Evens(Countable):
+    gen numbers(let self) -> int:       # 上書きもできる
+        for i in range(self.limit):
+            yield i * 2
+
+fn total(let c: Countable) -> int:
+    mut n = 0
+    for v in c.numbers():
+        n += v
+    return n
+
+print(list(Upto(4, "up").numbers()))    # [0, 1, 2, 3]
+print(total(Upto(4, "up")), total(Evens(4)))    # 6 12

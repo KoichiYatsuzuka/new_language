@@ -71,8 +71,12 @@ pub(crate) fn trait_info_from_body(
             _ => None,
         })
         .collect();
-    let default_methods: Vec<Stmt> =
-        body.iter().filter(|s| matches!(s, Stmt::FnDef { is_abstract: false, .. })).cloned().collect();
+    // `gen` のメソッドはいつも本体を持つ（open_bugs.md の #37。以前は `fn` だけを集め、`gen` の既定のメソッドはクラスに入らなかった）
+    let default_methods: Vec<Stmt> = body
+        .iter()
+        .filter(|s| matches!(s, Stmt::FnDef { is_abstract: false, .. } | Stmt::GenDef { .. }))
+        .cloned()
+        .collect();
     crate::parser::TraitInfo { template_params: template_params.to_vec(), fields, virtual_methods, default_methods, deferred }
 }
 
@@ -290,7 +294,7 @@ pub(crate) fn inject_trait_default_methods(
     let own_methods: Vec<String> = body
         .iter()
         .filter_map(|s| match s {
-            Stmt::FnDef { name, .. } => Some(name.clone()),
+            Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } => Some(name.clone()),
             _ => None,
         })
         .collect();
@@ -303,7 +307,7 @@ pub(crate) fn inject_trait_default_methods(
         };
         let type_map = trait_type_map(&info, class_name, base, args)?;
         for m in &info.default_methods {
-            let Stmt::FnDef { name: mname, .. } = m else {
+            let (Stmt::FnDef { name: mname, .. } | Stmt::GenDef { name: mname, .. }) = m else {
                 continue;
             };
             let copy = || crate::template_subst::subst_stmt_renumbered(m, &type_map, node_counter);
@@ -311,7 +315,7 @@ pub(crate) fn inject_trait_default_methods(
             // で呼ぶ・open_bugs.md #40・2026-12-13 の利用者の決定「①」）。trait のフィールドの `Trait::name` の鍵と同じ綴りで、
             // 生成コードの `obj::Trait.m()` も `Trait::m` のメソッドを呼ぶ。⚠ 名前に `::` を含むので、ソースから `obj.name` では引けない
             let mut qualified = copy();
-            if let Stmt::FnDef { name: q, .. } = &mut qualified {
+            if let Stmt::FnDef { name: q, .. } | Stmt::GenDef { name: q, .. } = &mut qualified {
                 *q = format!("{base}::{mname}");
             }
             to_add.push(qualified);

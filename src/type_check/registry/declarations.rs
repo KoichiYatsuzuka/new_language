@@ -37,6 +37,14 @@ fn method_sig(params: &[Param], ret: Option<InferredType>, arrow_source: bool) -
     FnSig { literal_defaults: Vec::new(), ..sig_from(params, ret, &|t| t, arrow_source) }
 }
 
+/// `gen` の呼び出しの型（`generator[T]`・産出型を書いていなければ素の `generator`）。
+fn generator_type(yield_type: Option<&str>) -> InferredType {
+    yield_type
+        .and_then(InferredType::from_ann)
+        .map(|t| InferredType::IteratorOf(Box::new(t)))
+        .unwrap_or_else(|| InferredType::NamedInstance("generator".to_string()))
+}
+
 /// クラスの本体のメソッドのシグネチャ。`arrow_source` は `TypeRegistryBuilder::arrow_source`。
 pub(super) fn class_methods(body: &[Stmt], arrow_source: bool) -> HashMap<String, Vec<FnSig>> {
     let mut cls_methods: HashMap<String, Vec<FnSig>> = HashMap::new();
@@ -71,12 +79,7 @@ pub(super) fn class_methods(body: &[Stmt], arrow_source: bool) -> HashMap<String
             ..
         } = s
         {
-            let ret = yield_type
-                .as_deref()
-                .and_then(InferredType::from_ann)
-                .map(|t| InferredType::IteratorOf(Box::new(t)))
-                .unwrap_or_else(|| InferredType::NamedInstance("generator".to_string()));
-            let sig = method_sig(params, Some(ret), arrow_source);
+            let sig = method_sig(params, Some(generator_type(yield_type.as_deref())), arrow_source);
             cls_methods.entry(mname.clone()).or_default().push(sig);
         }
     }
@@ -171,6 +174,11 @@ pub(super) fn trait_members(body: &[Stmt], arrow_source: bool) -> TraitMembers {
                     variadic_type: variadic_param.and_then(|p| p.type_ann.as_deref().and_then(InferredType::from_ann)),
                     variadic_keyword_only: arrow_source,
                 };
+                out.methods.entry(mname.clone()).or_default().push(sig);
+            }
+            // `gen` の既定のメソッド（open_bugs.md の #37）
+            Stmt::GenDef { name: mname, params, yield_type, .. } => {
+                let sig = method_sig(params, Some(generator_type(yield_type.as_deref())), arrow_source);
                 out.methods.entry(mname.clone()).or_default().push(sig);
             }
             Stmt::Field { name: fname, kind, type_ann, access, .. } => {

@@ -1,0 +1,50 @@
+# trait_gen_default.ar — trait の本体に書いた `gen` の既定のメソッドは、実装するクラスに入る（open_bugs.md の #37）
+#
+# ⚠ 以前は `fn` の既定のメソッドだけが入り、`C(1).g()` は `'C' has no member 'g'` だった。
+from ...lib.check import check_eq
+
+trait Countable:
+    mut n: int
+    gen up(let self) -> int:
+        for i in range(self.n):
+            yield i
+    gen __iter__(let self) -> int:
+        yield self.n
+        yield self.n + 1
+
+trait Pool[T]:
+    mut items: list[T]
+    gen each(let self) -> T:
+        for x in self.items:
+            yield x
+
+class Plain(Countable):
+    pass
+
+class Doubled(Countable):
+    gen up(let self) -> int:
+        for i in self::Countable.up():
+            yield i * 2
+
+class Words(Pool[str]):
+    pass
+
+check_eq(list(Plain(3).up()), [0, 1, 2], "the default")
+check_eq(list(Doubled(3).up()), [0, 2, 4], "an override that uses the default")
+check_eq([x for x in Plain(5)], [5, 6], "__iter__")
+
+fn total(let t: Countable) -> int:
+    mut acc = 0
+    for v in t.up():
+        let n: int = v
+        acc += n
+    return acc
+
+check_eq([total(Plain(4)), total(Doubled(4))], [6, 12], "through the trait type")
+
+mut joined = ""
+for w in Words(["a", "b"]).each():
+    let s: str = w
+    joined += s
+check_eq(joined, "ab", "a type argument of the trait")
+check_eq([Plain(1) is Iterable, isinstance(Words([]), Iterable)], [True, False], "protocol")
