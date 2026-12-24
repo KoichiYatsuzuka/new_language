@@ -9,8 +9,9 @@
 #    ルート側のビルドは**一切影響を受けない**。
 exclude = ["crates/arrow-frontend"]
 # `crates/arrow-runtime` は付属 DLL（full_compile_plan.md 3-3）、`crates/arrow-launcher` は起動用 exe（3-4）、`crates/arrow-standalone` は
-# 1 つにまとめる exe の元（4-1）。`arrow.exe` と同じ target・同じ設定でビルドするのでメンバーにする。`arrow --standalone` は
-# `arrow.exe` の隣の起動用 exe と付属 DLL を写し、`arrow --bundle` は隣の `arrow_standalone.exe` に束を付ける。
+# 1 つにまとめる exe の元（静的ライブラリ 6-7・出来合いの exe 4-1）。`arrow.exe` と同じ target・同じ設定でビルドするのでメンバーにする。
+# `arrow --standalone` は `arrow.exe` の隣の起動用 exe と付属 DLL を写し、`arrow --standalone-exe` は隣の `arrow_standalone_rt.lib` とモジュールの
+# 機械語をリンクし、`arrow --bundle` は隣の `arrow_standalone.exe` に束を付ける。
 # `crates/arrow-core` は、このパッケージと同じソースから作る VM の無い lib（6-3・D-20）。
 # ⚠ ルートにパッケージがあるので、`cargo build` / `cargo test` はルートだけを見る（`-p arrow-runtime -p arrow-launcher -p arrow-standalone`）。
 # ⚠ `"."` を書かないこと（ルートのパッケージは書かなくてもメンバー）。書くと、その下の `crates/arrow-frontend` が「明示したメンバーの

@@ -590,7 +590,8 @@ impl Clone for NativeFnRef {
 
 
 /// 読み込んだネイティブのライブラリ（`Debug` を持つ包み）。ファイルから OS のローダーで読んだもの（C / C++ の中継・`import[rs]`・
-/// `AR_NATIVE_FROM_FILE`）か、`.arc` の DLL をメモリから読んだもの（Windows・`crate::mem_dll`・full_compile_plan.md 4-3）。
+/// `AR_NATIVE_FROM_FILE`）、`.arc` の DLL をメモリから読んだもの（Windows・`crate::mem_dll`・full_compile_plan.md 4-3）、この exe に
+/// 直接リンクしてあるモジュール（`crate::linked`・6-7）のどれか。
 ///
 /// ⚠ 評価コアビルド（`native` 無効）では `libloading` が無いので**構築不能な空型**にする
 /// （評価コア切り出し #2）。`Value::NativeFunction` の variant 自体は残すので、
@@ -609,6 +610,8 @@ enum NativeLib {
     File(libloading::Library),
     #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
     Memory(crate::mem_dll::MemoryDll),
+    /// この exe の中（読み込むものは無い）
+    Linked,
 }
 
 #[cfg(feature = "native")]
@@ -624,6 +627,11 @@ impl NativeLibWrapper {
         NativeLibWrapper { lib: NativeLib::Memory(dll), head }
     }
 
+    /// この exe に直接リンクしてあるモジュール。`head` は記号の頭。
+    pub fn linked(head: String) -> Self {
+        NativeLibWrapper { lib: NativeLib::Linked, head }
+    }
+
     /// 記号 `name`（頭を付けない・0 で終わらない名前）の値。無ければ理由つきのエラー。
     ///
     /// # Safety
@@ -631,21 +639,23 @@ impl NativeLibWrapper {
     pub unsafe fn symbol<T: Copy>(&self, name: &str) -> Result<T, String> {
         assert_eq!(std::mem::size_of::<T>(), std::mem::size_of::<usize>(), "a symbol is one pointer");
         let name = format!("{}{name}", self.head);
-        match &self.lib {
+        let found = match &self.lib {
             NativeLib::File(lib) => {
-                lib.get::<T>(format!("{name}\0").as_bytes()).map(|s| *s).map_err(|e| e.to_string())
+                return lib.get::<T>(format!("{name}\0").as_bytes()).map(|s| *s).map_err(|e| e.to_string());
             }
             #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
-            NativeLib::Memory(dll) => match dll.symbol(&name) {
-                // SAFETY: `T` はポインタ 1 つの大きさ（上で確かめた）
-                Some(p) => Ok(std::mem::transmute_copy::<*const std::ffi::c_void, T>(&p)),
-                None => Err(format!("the compiled module has no symbol '{name}'")),
-            },
+            NativeLib::Memory(dll) => dll.symbol(&name),
+            NativeLib::Linked => crate::linked::symbol(&name),
+        };
+        match found {
+            // SAFETY: `T` はポインタ 1 つの大きさ（上で確かめた）
+            Some(p) => Ok(std::mem::transmute_copy::<*const std::ffi::c_void, T>(&p)),
+            None => Err(format!("the compiled module has no symbol '{name}'")),
         }
     }
 
     /// プロセスの終わりまで解放させない（この包みを放しても記号のポインタが生きる）。ファイルの DLL は `path` をもう一度読み込んで
-    /// 読み込みの数を 1 つ増やしたまま忘れる。メモリの DLL は元から解放しない。
+    /// 読み込みの数を 1 つ増やしたまま忘れる。メモリの DLL と、この exe にリンクしたものは元から解放しない。
     ///
     /// # Safety
     /// `path` はこの包みが読み込んだファイル（初期化は走り終えている）。
@@ -657,6 +667,7 @@ impl NativeLibWrapper {
             }
             #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
             NativeLib::Memory(_) => Ok(()),
+            NativeLib::Linked => Ok(()),
         }
     }
 }

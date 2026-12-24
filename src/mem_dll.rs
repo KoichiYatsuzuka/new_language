@@ -1,5 +1,8 @@
 // mem_dll.rs — `.arc` に埋め込んだ DLL を、ファイルに書かずにメモリから読み込む（Windows・full_compile_plan.md 4-3・D-8）。
 //
+// 使うのは、`.arc` を import する `arrow.exe`・`--standalone` のフォルダの付属 DLL・`--bundle` の exe。`--standalone-exe` の exe は機械語を直接
+// リンクするので使わない（6-7・`crate::linked`）。
+//
 // 以前は中身を `%TEMP%` に書いてから `LoadLibrary` で読み、プロセスをまたいで使い回していた（`materialize_native_lib`）。読み込んだ DLL は
 // 走っている間は消せず、消す予約（`FILE_FLAG_DELETE_ON_CLOSE`）をしても終わった後に残るので、ファイルが一時フォルダに溜まった。
 // ここでは OS のローダーがすることを自分でする:

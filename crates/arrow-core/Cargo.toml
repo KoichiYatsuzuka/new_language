@@ -14,6 +14,8 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 build = "../../build.rs"
+# ビルドの識別子を `crates/arrow-standalone/build.rs` に渡すため（`DEP_ARROW_CORE_BUILD_ID`・6-7）。外のライブラリをリンクする指定ではない
+links = "arrow_core"
 
 [lib]
 name = "arrow_core"

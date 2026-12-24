@@ -93,12 +93,12 @@ arrow.exe --standalone-exe examples/apps/one_exe.ar -o out //同じプログラ�
 ```
 
 `--standalone` は `arrow.exe` の隣にある `arrow_runtime.dll` と `arrow_launcher.exe` を出力のフォルダに写します。`--standalone-exe` は
-`arrow.exe` の隣にある `arrow_standalone.exe` に全モジュールを付け足し、exe 1 つだけを作ります。ソースからビルドしたときは
-`cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone` で 4 つを `target/release` に作ってください。
+全モジュールの機械語を `arrow.exe` の隣にある `arrow_standalone_rt.lib` とリンクして、exe 1 つだけを作ります。ソースからビルドしたときは
+`cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone` で全部を `target/release` に作ってください。
 できたプログラムにインタープリターは入っていません（全部を機械語にします）。そのため `break_point` のあるプログラムはビルドのエラーになります。/
 `--standalone` builds a program that runs without `arrow.exe`; it copies `arrow_runtime.dll` and `arrow_launcher.exe` from next to `arrow.exe`.
-`--standalone-exe` packs every module onto a copy of `arrow_standalone.exe` (next to `arrow.exe`) and writes one exe
-(build all four with `cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone`).
+`--standalone-exe` links the machine code of every module with `arrow_standalone_rt.lib` (next to `arrow.exe`) and writes one exe
+(build all of them with `cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone`).
 The program contains no interpreter (everything is machine code), so a program with a `break_point` is a build error.
 ---
 

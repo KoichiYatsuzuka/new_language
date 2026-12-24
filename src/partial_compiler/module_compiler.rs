@@ -18,11 +18,13 @@ use crate::type_check::AstAnnotations;
 // Populated by the parser (load_ar) and rs_loader; consumed by exec/native_module.rs.
 // ---------------------------------------------------------------------------
 
-/// Payload stored in the native cache and embedded in .arc v1 / v3.
+/// 読み込むモジュールの機械語の在りか。
 #[derive(Clone)]
 pub enum NativePayload {
-    /// v1 / v3: raw shared-library bytes, written to a temp file and loaded via libloading.
+    /// `.arc` に埋め込んだ DLL（`import[rs]` は中継の DLL）の中身
     Dll(Vec<u8>),
+    /// この exe に直接リンクしてある（`crate::linked`・full_compile_plan.md 6-7）
+    Linked,
 }
 
 thread_local! {
@@ -32,7 +34,7 @@ thread_local! {
 /// 読み込んだモジュールの機械語。
 pub struct ModuleNative {
     pub payload: NativePayload,
-    /// `.arc` に書いたモジュールの名前（DLL の記号の頭・`llvm_codegen::public_names`）。`import[rs]` の中継は `None`（頭が無い）。
+    /// `.arc` に書いたモジュールの名前（公開の記号の頭・`llvm_codegen::public_names`）。`import[rs]` の中継は `None`（頭が無い）。
     pub module: Option<String>,
     /// `.arc` を読んだときの表示名（エラーに出すソースのファイル名・`llvm_codegen::src_names`）。`import[rs]` の中継は `None`。
     pub file: Option<String>,
@@ -96,13 +98,12 @@ pub fn compile(
     let native = compile_native(stmts, annotations, &src_file, stem, Purpose::Module)
         .and_then(|n| n.ok_or_else(|| "the module is empty".to_string()));
     let arc = match native {
-        Ok((payload, exports, callbacks, functions)) => {
-            let NativePayload::Dll(bytes) = &payload;
+        Ok(n) => {
             println!(
                 "NativeLib: {} function(s) (DLL) embedded in {}",
-                functions, tlc_path.display()
+                n.functions, tlc_path.display()
             );
-            arc_with_native(Some(source), stem, &exports, bytes, callbacks)
+            arc_with_native(Some(source), stem, &n.exports, &n.code, n.callbacks)
         }
         Err(e) => {
             eprintln!("NativeLib: skipped ({e})");
@@ -126,11 +127,30 @@ pub fn compile_to_bytes(
     annotations: &AstAnnotations,
 ) -> Result<(Vec<u8>, usize), String> {
     Ok(match compile_native(stmts, annotations, &source_path.to_string_lossy(), module, Purpose::Standalone)? {
-        Some((NativePayload::Dll(dll), exports, callbacks, functions)) => {
-            (arc_with_native(None, module, &exports, &dll, callbacks), functions)
-        }
+        Some(n) => (arc_with_native(None, module, &n.exports, &n.code, n.callbacks), n.functions),
         None => (arc_with_native(None, module, &[], &[], (0, 0)), 0),
     })
+}
+
+/// exe に直接リンクするモジュール 1 つ（[`compile_to_object`]）。
+pub struct ModuleObject {
+    /// オブジェクトファイルの中身
+    pub bytes: Vec<u8>,
+    /// 公開の記号の名前（モジュールの名前の頭を含む）
+    pub symbols: Vec<String>,
+    /// 機械語になった関数の数
+    pub functions: usize,
+}
+
+/// [`compile_to_bytes`] の、`.arc` ではなくリンクする前のオブジェクトを返す版（full_compile_plan.md 6-7）。文の無いモジュールは `None`。
+pub fn compile_to_object(
+    stmts: &[Stmt],
+    source_path: &Path,
+    module: &str,
+    annotations: &AstAnnotations,
+) -> Result<Option<ModuleObject>, String> {
+    let native = compile_native(stmts, annotations, &source_path.to_string_lossy(), module, Purpose::Linked)?;
+    Ok(native.map(|n| ModuleObject { bytes: n.code, symbols: n.symbols, functions: n.functions }))
 }
 
 /// Platform native-library extension (`dll` / `so` / `dylib`).
@@ -382,16 +402,29 @@ pub fn load_tlc(path: &Path) -> std::io::Result<LoadedArc> {
 enum Purpose {
     /// `arrow --compile`: 機械語にならない関数は、理由を表示して VM に残す
     Module,
-    /// 単独で動くプログラム: 機械語にならない関数があればエラー（VM が無い）
+    /// 単独で動くプログラムの `.arc`: 機械語にならない関数があればエラー（VM が無い）
     Standalone,
+    /// exe に直接リンクするオブジェクト（6-7）。機械語にならない関数は `Standalone` と同じくエラー
+    Linked,
 }
 
-/// Compile eligible functions to a `NativePayload` (`Ok(None)` when the module has none).
-///
-/// [`compile_native`] の結果: (DLL, 公開する関数, 2 つのコールバックの表の大きさ〔インタープリターの表, 実行時の表〕・3-18, 機械語になった関数の数)。
-type CompiledNative = (NativePayload, Vec<codegen::FnExport>, (u32, u32), usize);
+/// [`compile_native`] の結果。
+struct CompiledNative {
+    /// DLL（[`Purpose::Linked`] ならオブジェクト）の中身
+    code: Vec<u8>,
+    /// 公開の記号の名前（[`Purpose::Linked`] だけ。ほかは空）
+    symbols: Vec<String>,
+    /// 公開する関数
+    exports: Vec<codegen::FnExport>,
+    /// 2 つのコールバックの表の大きさ（インタープリターの表, 実行時の表）（3-18）
+    callbacks: (u32, u32),
+    /// 機械語になった関数の数
+    functions: usize,
+}
 
-/// Emits LLVM IR text via `llvm_codegen`, then compiles it to a shared library
+/// Compile eligible functions to machine code (`Ok(None)` when the module has none).
+///
+/// Emits LLVM IR text via `llvm_codegen`, then compiles it to a shared library (an object file for [`Purpose::Linked`])
 /// with the external `clang` driver. `src_file` は構文解析に渡したファイル名（送出の箇所のファイル名・`src_names`）、`module` は
 /// 公開の記号の頭にする名前（`public_names`）。
 ///
@@ -481,8 +514,8 @@ fn compile_native_reporting(
         .collect();
     match purpose {
         Purpose::Module => left.iter().for_each(|(what, why)| eprintln!("NativeLib: {what} stays interpreted: {why}")),
-        Purpose::Standalone if left.is_empty() => {}
-        Purpose::Standalone => {
+        Purpose::Standalone | Purpose::Linked if left.is_empty() => {}
+        Purpose::Standalone | Purpose::Linked => {
             let lines: String = left.iter().map(|(what, why)| format!("\n  {what}: {why}")).collect();
             return Err(format!("a standalone program contains no interpreter, and these have no machine code:{lines}"));
         }
@@ -506,8 +539,8 @@ fn compile_native_reporting(
     let tmp_dir  = private_temp_dir("ar_native_module")
         .map_err(|e| format!("cannot create a temp dir: {e}"))?;
     let ll_path  = tmp_dir.join("ar_native_module.ll");
-    let ext      = native_lib_ext();
-    let dll_path = tmp_dir.join(format!("ar_native_module.{ext}"));
+    let ext      = if purpose == Purpose::Linked { "obj" } else { native_lib_ext() };
+    let out_path = tmp_dir.join(format!("ar_native_module.{ext}"));
 
     // 開発用フック（object_memory_plan.md 3-1 の ⅵ の ①）: `AR_REPLACE_LL=<path>` を指定すると、生成 IR の代わりにそのファイルを
     // clang へ渡す（手で確かめを外した IR で、生成コードのどこに時間があるかを測る）。公開の表・コールバックの数は生成 IR のもの。
@@ -526,6 +559,10 @@ fn compile_native_reporting(
     };
     // 公開の記号にモジュールの名前を付ける（full_compile_plan.md 5-8）
     let llvm_ir = super::llvm_codegen::public_names::with_module_names(&llvm_ir, module);
+    let (llvm_ir, symbols) = match purpose {
+        Purpose::Linked => super::llvm_codegen::public_names::for_linking(&llvm_ir),
+        Purpose::Module | Purpose::Standalone => (llvm_ir, Vec::new()),
+    };
     std::fs::write(&ll_path, &llvm_ir)
         .map_err(|e| format!("cannot write LLVM IR: {e}"))?;
 
@@ -546,33 +583,38 @@ fn compile_native_reporting(
         }
     }
 
-    let result = invoke_clang(&ll_path, &dll_path).or_else(|e| match super::llvm_codegen::gens::with_old_coro_end(&llvm_ir) {
+    let result = invoke_clang(&ll_path, &out_path, purpose).or_else(|e| match super::llvm_codegen::gens::with_old_coro_end(&llvm_ir) {
         // 22 より前の clang は `gen` の宣言の 1 つの型が違う
         Some(old) if e.contains("llvm.coro.end") => {
             std::fs::write(&ll_path, old).map_err(|e| format!("cannot write IR: {e}"))?;
-            invoke_clang(&ll_path, &dll_path)
+            invoke_clang(&ll_path, &out_path, purpose)
         }
         _ => Err(e),
     });
-    let dll_bytes = result.and_then(|()| {
-        std::fs::read(&dll_path).map_err(|e| format!("cannot read compiled DLL: {e}"))
+    let code = result.and_then(|()| {
+        std::fs::read(&out_path).map_err(|e| format!("cannot read the compiled {ext}: {e}"))
     });
     // clang の中間・出力ごと消す（読み込んでいないので消せる）
     let _ = std::fs::remove_dir_all(&tmp_dir);
-    Ok(Some((NativePayload::Dll(dll_bytes?), exports, callbacks, fn_names.len())))
+    Ok(Some(CompiledNative { code: code?, symbols, exports, callbacks, functions: fn_names.len() }))
 }
 
-/// Invoke `clang -O3 -shared` to compile `ll_path` → `dll_path`.
-fn invoke_clang(ll_path: &Path, dll_path: &Path) -> Result<(), String> {
-    let out_str = dll_path.to_str().unwrap_or("output");
-    let in_str  = ll_path.to_str().unwrap_or("");
-    let mut args: Vec<&str> = vec!["-O3", "-shared", "-o", out_str, in_str];
+/// `clang -O3` で `ll_path` を `out_path`（DLL か、[`Purpose::Linked`] ならオブジェクト）にする。
+fn invoke_clang(ll_path: &Path, out_path: &Path, purpose: Purpose) -> Result<(), String> {
+    let kind = if purpose == Purpose::Linked { "-c" } else { "-shared" };
+    let mut args: Vec<&std::ffi::OsStr> =
+        vec!["-O3".as_ref(), kind.as_ref(), "-o".as_ref(), out_path.as_os_str(), ll_path.as_os_str()];
     #[cfg(not(target_os = "windows"))]
-    args.push("-fPIC");
+    args.push("-fPIC".as_ref());
     #[cfg(target_os = "windows")]
-    args.extend_from_slice(&["-Wno-dll-attribute-on-redeclaration"]);
+    args.push("-Wno-dll-attribute-on-redeclaration".as_ref());
+    run_clang(|clang| {
+        clang.args(&args);
+    })
+}
 
-    // Try clang from PATH first; fall back to llvm.path in ar_config.json.
+/// clang を走らせる（引数は `set_up` が足す）。PATH の `clang`、無ければ作業ディレクトリの `ar_config.json` の `llvm.path` のもの。
+pub(super) fn run_clang(set_up: impl FnOnce(&mut Command)) -> Result<(), String> {
     let clang_exe = if Command::new("clang").arg("--version").output()
         .is_ok_and(|o| o.status.success())
     {
@@ -587,8 +629,9 @@ fn invoke_clang(ll_path: &Path, dll_path: &Path) -> Result<(), String> {
         from_config.filter(|p| p.exists()).unwrap_or_else(|| std::path::PathBuf::from("clang"))
     };
 
-    let output = Command::new(&clang_exe).args(&args).output();
-    match output {
+    let mut clang = Command::new(&clang_exe);
+    set_up(&mut clang);
+    match clang.output() {
         Ok(out) if out.status.success() => Ok(()),
         Ok(out) => Err(format!("clang failed:\n{}", String::from_utf8_lossy(&out.stderr))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound =>

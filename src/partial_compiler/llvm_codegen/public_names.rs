@@ -3,7 +3,7 @@
 //   モジュール `pkg.util` の `f_tl`   →   `ar$pkg.util$f_tl`
 //
 // 生成コードはモジュールの中だけで一意な名前（`ar_init`・`f_tl` など）を書き、でき上がった IR の公開の名前をここで一度に変える。
-// 複数のモジュールの機械語を 1 つの exe にリンクしても（6-7）ぶつからない。読み込む側は `NativeLibWrapper::symbol` が同じ頭を付けて引く。
+// 複数のモジュールの機械語を 1 つの exe にリンクしても（6-7・[`for_linking`]）ぶつからない。読み込む側は `NativeLibWrapper::symbol` が同じ頭を付けて引く。
 // モジュールの名前は `.arc` の見出しに書いた名前（`arrow --compile` はファイル名・単独で動くプログラムのビルドはプログラムの中で一意な名前）。
 //
 // ⚠ 公開の記号は、`internal` / `private` でない定義の全部。
@@ -45,6 +45,33 @@ pub(crate) fn with_module_names(ir: &str, module: &str) -> String {
     out + rest
 }
 
+/// exe に直接リンクするオブジェクトの IR（full_compile_plan.md 6-7）: `ir` から `dllexport` を外したものと、公開の記号の名前。
+/// ⚠ 付けたままだと、exe が全部の記号を公開する表と `.lib` ができる。
+pub(crate) fn for_linking(ir: &str) -> (String, Vec<String>) {
+    let mut names = Vec::new();
+    let mut out = String::with_capacity(ir.len());
+    for line in ir.split_inclusive('\n') {
+        let Some(name) = public_definition(line) else {
+            out.push_str(line);
+            continue;
+        };
+        names.push(name.to_string());
+        match (line.strip_prefix("define dllexport "), line.split_once(" = ")) {
+            (Some(rest), _) => {
+                out.push_str("define ");
+                out.push_str(rest);
+            }
+            (None, Some((name, value))) if name.starts_with('@') => {
+                out.push_str(name);
+                out.push_str(" = ");
+                out.push_str(value.strip_prefix("dllexport ").unwrap_or(value));
+            }
+            _ => out.push_str(line),
+        }
+    }
+    (out, names)
+}
+
 /// `s` の頭にある、引用符の無い記号の名前。
 fn symbol_at(s: &str) -> &str {
     let end = s.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '$' | '.' | '_'))).unwrap_or(s.len());
@@ -80,6 +107,19 @@ mod tests {
         assert!(named.contains("{ ptr @ar$pkg.util$f_tl, ptr @f_tlb }"), "{named}");
         // 保存した IR をもう 1 度通しても同じ
         assert_eq!(with_module_names(&named, "pkg.util"), named);
+    }
+
+    #[test]
+    fn an_object_for_an_exe_exports_nothing() {
+        let ir = "@_s0 = private constant [5 x i8] c\" = dllexport \\00\"\n\
+                  @ar$m$ar_globals = dllexport constant { i64 } { i64 1 }, align 8\n\
+                  define internal i64 @f_impl(i64 %a) {\n  ret i64 %a\n}\n\
+                  define dllexport i32 @ar$m$f_tl(ptr %a) {\n  ret i32 0\n}\n";
+        let (linked, names) = for_linking(ir);
+        assert_eq!(names, ["ar$m$ar_globals", "ar$m$f_tl"]);
+        assert!(linked.contains("c\" = dllexport \\00\""), "{linked}");
+        assert!(linked.contains("\n@ar$m$ar_globals = constant { i64 } { i64 1 }, align 8\n"), "{linked}");
+        assert!(linked.contains("\ndefine i32 @ar$m$f_tl(ptr %a) {\n"), "{linked}");
     }
 
     #[test]

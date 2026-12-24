@@ -31,11 +31,11 @@ cargo clippy                       # Lint
 cargo fmt                          # Format
 cargo run -- --compile <file.ar>   # Partially compile a module (see partial-compile skill)
 cargo run -- --standalone <file.ar> -o <dir> # Compile the entry and every module it reaches into <dir>/modules/ and copy the launcher as <dir>/<entry>.exe + the DLL (full_compile_plan.md 2-3 / 3-4)
-cargo run -- --standalone-exe <file.ar> -o <dir> # The same program as one exe <dir>/<entry>.exe: the modules packed onto a copy of arrow_standalone.exe (full_compile_plan.md 4-2)
+cargo run -- --standalone-exe <file.ar> -o <dir> # The same program as one exe <dir>/<entry>.exe: the modules' machine code linked with arrow_standalone_rt.lib (full_compile_plan.md 6-7)
 cargo run -- --bundle <dir> -o <file.exe> # Pack the modules/ of a --standalone folder onto a copy of arrow_standalone.exe: one exe that runs alone (full_compile_plan.md 4-1)
-cargo build --release -p arrow-runtime -p arrow-launcher -p arrow-standalone  # The auxiliary DLL arrow_runtime.dll (3-3), the launcher arrow_launcher.exe (3-4) and the one-exe base arrow_standalone.exe (4-1) next to arrow.exe; none contains the VM (they link arrow-core; 6-5) — `--standalone` copies the first two, `--standalone-exe` / `--bundle` use the third
+cargo build --release -p arrow-runtime -p arrow-launcher -p arrow-standalone  # The auxiliary DLL arrow_runtime.dll (3-3), the launcher arrow_launcher.exe (3-4), the static library arrow_standalone_rt.lib (6-7) and the one-exe base arrow_standalone.exe (4-1) next to arrow.exe; none contains the VM (they link arrow-core; 6-5) — `--standalone` copies the first two, `--standalone-exe` links the library, `--bundle` uses the last
 cargo check -p arrow-core          # The runtime lib without the VM: the same src/ with the feature `vm` off (full_compile_plan.md 6-3; checked by test_build_gate)
-cargo test -p arrow-runtime -p arrow-launcher -p arrow-standalone  # Run .arc entries through the DLL / a launcher folder / a bundled exe (not part of `cargo test`)
+cargo test -p arrow-runtime -p arrow-launcher -p arrow-standalone  # Run .arc entries through the DLL / a launcher folder / a linked or bundled exe (not part of `cargo test`)
 cargo run -- --compile-cs <file.dll> # Generate .ars stub from a .NET DLL (import[cs-dll]/import[cs-proc])
 cargo run -- --gen-cs-exports <managed.dll> -o <file.cs> # Generate the cs-dll [UnmanagedCallersOnly] exports (C#)
 ```
@@ -111,7 +111,7 @@ python -m impl_python examples/basics/control_flow.ar
 | `compare_wasm_frontend.ps1` | VS Code 拡張の wasm フロントエンドが `arrow.exe` と**同じ診断**を出すか（`gate/` の全 `.ar`・import 先を含む。`-Root examples` で例題。wasm は 1 プロセスで全ファイル、exe は `AR_CHECK_ONLY=1` で実行せず結果を exe のハッシュで保存）。⚠ wasm は作らない（先に再ビルドする） | **lexer / parser / type_check / import の処理を触ったとき**（拡張だけ解釈がずれるのを防ぐ唯一の網） |
 | `compare_tm_grammar.ps1` | VS Code 拡張の **TextMate 文法**が lexer と**同じ範囲を文字列・コメント**とするか（`gate/` の全部＋`vscode-extension/test_fixtures/`。`-Root examples` で例題。前の行から文字列を持ち越す `SPILL` 0 件）と、文法のキーワード一覧が `src/lexer/keyword.rs` と一致するか。括弧の対応付けは文法の判定だけで決まる | **`arrow.tmLanguage.json` を触ったとき**と、**lexer の文字列・コメント・キーワードを触ったとき** |
 | `check_ptr_protocol.ps1` | `PtrProtocol` の C ヘッダ・C# のコピーを実際にコンパイルし、Arrow（Rust）のコピーと**同じレイアウト**か（大きさ・スロットの位置・flags） | **`bridge/ptr_protocol/` か `value/ptr.rs` の `PtrProtocolRaw` を触ったとき**（MSVC と dotnet が要る） |
-| `standalone_gate.ps1 [-Goal 1\|2] [-Min N]` | **`arrow.exe` なしで動くか**（full_compile_plan.md の目標の試験・1-1）: `gate/` の正常系のうち外部言語を使わないテスト（import 先を含めて `AR_DIAG_IMPORTS` で分ける）を、一時フォルダでビルドし（`--standalone` / `--standalone-exe`）、ソースを消してから、PATH と環境変数を絞って `<名前>.exe` を走らせ、`arrow <テスト>.ar` と exit・stdout・stderr が同じかを数える。出力のフォルダに `.ar`・`arrow.exe` が無いことと、PE の import（埋め込みの DLL を含む）が Python・VC++ 再頒布可能パッケージに頼らないことも見る。始める前に、写される付属 DLL・出来合いの exe に VM のコードが入っていないことを見る（入っていれば exit 2・6-5）。外部言語が Python だけのテスト（D-5）は別に数え、登録された Python（PATH には無い）で同じか・登録も見ない（`AR_PY_NO_REGISTRY=1`）と足りない Python を出して止まるかを見る（`-MinPython`）。配るファイルに元のソースの行が残っていないことも見て（`SOURCE:`・6-6）、エラー表示はソースの行を除いて比べる（D-22）。VM が動いたプログラムも数え（`AR_VM_RUNS=1`・6-1）、`-MaxVm`（既定 0）を超えたら exit 1。起動時にソースを構文解析・展開・型検査し直したプログラムも数え、`-MaxFront`（既定 0・6-2）を超えたら exit 1。`-MockBuild` は試験そのものの確かめ。⚠ 目標 2 は一時フォルダに約 10 GB 書く: ドライブの空きが 20 GB より少なければ `-Only '^ffi\\'` と `-Only '^(?!ffi\\)'` に分ける。`compare_native_ir` と同時に走らせない | **フル コンパイルの各タスクで**（件数を計画書に書く）。**`src/` の `#[cfg(feature = "vm")]` を触ったとき** |
+| `standalone_gate.ps1 [-Goal 1\|2] [-Min N]` | **`arrow.exe` なしで動くか**（full_compile_plan.md の目標の試験・1-1）: `gate/` の正常系のうち外部言語を使わないテスト（import 先を含めて `AR_DIAG_IMPORTS` で分ける）を、一時フォルダでビルドし（`--standalone` / `--standalone-exe`）、ソースを消してから、PATH と環境変数を絞って `<名前>.exe` を走らせ、`arrow <テスト>.ar` と exit・stdout・stderr が同じかを数える。出力のフォルダに `.ar`・`arrow.exe` が無いことと、PE の import（埋め込みの DLL を含む）が Python・VC++ 再頒布可能パッケージに頼らないことも見る。始める前に、写される付属 DLL・静的ライブラリ・出来合いの exe に VM のコードが入っていないことを見る（入っていれば exit 2・6-5）。外部言語が Python だけのテスト（D-5）は別に数え、登録された Python（PATH には無い）で同じか・登録も見ない（`AR_PY_NO_REGISTRY=1`）と足りない Python を出して止まるかを見る（`-MinPython`）。配るファイルに元のソースの行が残っていないことも見て（`SOURCE:`・6-6）、エラー表示はソースの行を除いて比べる（D-22）。VM が動いたプログラムも数え（`AR_VM_RUNS=1`・6-1）、`-MaxVm`（既定 0）を超えたら exit 1。起動時にソースを構文解析・展開・型検査し直したプログラムも数え、`-MaxFront`（既定 0・6-2）を超えたら exit 1。`-MockBuild` は試験そのものの確かめ。⚠ 目標 2 は一時フォルダに約 10 GB 書く: ドライブの空きが 20 GB より少なければ `-Only '^ffi\\'` と `-Only '^(?!ffi\\)'` に分ける。目標 1 と 2 を同時に走らせない（空きが減ると Windows のストレージ センサーが一時フォルダを掃除する・6-7）。`compare_native_ir` と同時に走らせない | **フル コンパイルの各タスクで**（件数を計画書に書く）。**`src/` の `#[cfg(feature = "vm")]` を触ったとき** |
 | `generate-codebase-map.ps1` | `codebase-map` skill のファイル木を再生成 | **ファイルを作成・移動・削除したら必ず** |
 
 ⚠ **ゲートを走らせ終えたら `./scripts/clean_build_artifacts.ps1` で古い生成ファイルを消す**（2026-12-10・利用者の決定）。
@@ -241,6 +241,4 @@ Detailed, situational reference material lives in `.claude/skills/` and is loade
 ⚠ The full backlog — every remaining task with its rationale, prerequisites and implementation
 caveats — lives in [FUTURE_FEATURE.md](implementation_logs/FUTURE_FEATURE.md). Read it before picking up work.
 
-1. **Finish full_compile_plan.md phase 6** — standalone programs contain no VM (6-5); what remains is taking the sources out of
-   `.arc` / the exe (6-6) and linking the machine code into the exe directly (6-7)
-2. **Async enhancements** — shared mutable state via explicit `Mutex`-style primitives
+1. **Async enhancements** — shared mutable state via explicit `Mutex`-style primitives

@@ -21,7 +21,7 @@ use crate::ast::Stmt;
 use crate::module_path::is_arrow_source_lang;
 
 /// モジュールの本体の末尾に置く具体化。
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SharedInstances {
     /// 具体化の宣言（`import` 文をたどった順・名前は 1 回ずつ）。モジュール自身の具体化も、本体の末尾にあれば入る
     pub decls: Vec<Stmt>,

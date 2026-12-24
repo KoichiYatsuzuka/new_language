@@ -8,11 +8,11 @@
 #   1. bump    the version in Cargo.toml, crates/arrow-frontend/Cargo.toml, vscode-extension/package.json,
 #               package-lock.json and make-vsix.ps1 (scripts/release_files.py bump; stops if any site moved)
 #   2. build    cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone (arrow.exe and, for
-#               --standalone, arrow_runtime.dll / arrow_launcher.exe; full_compile_plan.md 3-6; for --bundle, arrow_standalone.exe; 4-1) and make-vsix.ps1 (arrow-<Version>.vsix)
+#               --standalone, arrow_runtime.dll / arrow_launcher.exe; full_compile_plan.md 3-6; for --standalone-exe, arrow_standalone_rt.lib; 6-7; for --bundle, arrow_standalone.exe; 4-1) and make-vsix.ps1 (arrow-<Version>.vsix)
 #   3. commit   the bump and the new VSIX (the old VSIX is removed from git), on the current branch; no push
 #   4. tag      an annotated tag on that commit
 #   5. deploy   move <DeployDir>\{arrow.exe, arrow-<prev>.vsix, ar_config.json} (and arrow_runtime.dll /
-#               arrow_launcher.exe / arrow_standalone.exe when there) to <DeployDir>\old\v<prev>\,
+#               arrow_launcher.exe / arrow_standalone_rt.lib / arrow_standalone.exe when there) to <DeployDir>\old\v<prev>\,
 #               then copy the new exe / DLL / launcher / VSIX and a deploy config (scripts/release_files.py config: the repo's
 #               ar_config.json, keeping the deployed machine-specific values, without the "test" section).
 #               bridge\js_bridge.cjs is replaced too when it changed (the old one goes to old\v<prev>\bridge\).
@@ -57,7 +57,7 @@ $exe  = Join-Path $repo 'target\release\arrow.exe'
 # --standalone copies the first two from next to arrow.exe (full_compile_plan.md 3-4) and --bundle appends the program to a copy of the
 # third (4-1); they are deployed with it.
 # Not required in the deploy folder before the first release that ships them (moved to the backup only when there).
-$runtimeFiles = @('arrow_runtime.dll', 'arrow_launcher.exe', 'arrow_standalone.exe')
+$runtimeFiles = @('arrow_runtime.dll', 'arrow_launcher.exe', 'arrow_standalone_rt.lib', 'arrow_standalone.exe')
 $cargoBuild = 'build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone'
 
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "-Version must look like 0.4.1 (got '$Version')" }

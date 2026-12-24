@@ -18,10 +18,10 @@
 #      どちらも、走らせるのは <出力のフォルダ>\<テストの名前>.exe（引数なし）。C / C++・C#・JS・Rust を
 #      使うテストは、ビルドがエラーで止まることを確かめる（D-1）。
 #      ⚠ `--standalone` は -Exe の隣の起動用 exe（`arrow_launcher.exe`）を <名前>.exe として、付属 DLL（`arrow_runtime.dll`）と一緒に写す
-#        （3-4。先に `cargo build --release -p arrow-runtime -p arrow-launcher`）。`--standalone-exe` は -Exe の隣の出来合いの exe
-#        （`arrow_standalone.exe`）にモジュールを付けて <名前>.exe にする（4-2。先に `cargo build --release -p arrow-standalone`）。
+#        （3-4。先に `cargo build --release -p arrow-runtime -p arrow-launcher`）。`--standalone-exe` は -Exe の隣の静的ライブラリ
+#        （`arrow_standalone_rt.lib`）とモジュールの機械語をリンクして <名前>.exe にする（6-7。先に `cargo build --release -p arrow-standalone`）。
 #        最初の 1 件で <名前>.exe ができなければ、全部を「ビルドできない」と数えて終わる。
-#      ⚠ その前に、写される付属 DLL（目標 1）・出来合いの exe（目標 2）に VM のコードが入っていないことを見る（6-5・目標 3）:
+#      ⚠ その前に、写される付属 DLL（目標 1）・リンクする静的ライブラリと `--bundle` の出来合いの exe（目標 2）に VM のコードが入っていないことを見る（6-5・目標 3）:
 #        VM のコンパイラだけが持つ文字列（$VmMarker）が無いこと。同じ文字列が -Exe には在ることも見る（文面を変えたときに、
 #        何も見ない確かめにならないように）。入っていれば exit 2。
 #   4. ビルドが終わったら写した gate/ を消す（生成物にソースの絶対パスが残っていても読めないように）。
@@ -31,8 +31,9 @@
 #        DEPS : フォルダの中の全ファイル（埋め込まれた DLL を含む）の PE の import が、フォルダの中か Windows の
 #               System32 で解決し、Python・VC++ 再頒布可能パッケージ（$DenyDll）に頼らないこと。
 #        SOURCE: 元のソースの文字列が残っていないこと（6-6・D-22）。ビルドが `Compiled : …` に出したモジュールごとに、gate/ の `.ar` の
-#               コメントの行と長いコードの行（$MinComment / $MinCode 文字以上）を、全部の `.arc` と写しから探す（目標 2 は exe の後ろに
-#               付けた束の項目）。写して配る Python のモジュールは見ない。
+#               コメントの行と長いコードの行（$MinComment / $MinCode 文字以上）を、全部の `.arc` と写しから探す（目標 2 は、exe の束の手前の
+#               全部〔リンクした機械語〕と束の中の写し。束に `.arc` があれば、機械語をリンクできていないので不合格・6-7）。静的
+#               ライブラリが自分で持つ行（組み込みの宣言 `builtins.ars` と同じ文を書いたテスト）は数えない。写して配る Python のモジュールは見ない。
 #   6. 走らせる: 作業ディレクトリはテストのディレクトリのデータの写し（`.ar` / `.arc` / `.ars`・Python のモジュール・
 #      ar_config.json を除く。テストが `"<名前>.ar"` と書いて開くファイルだけは写す）。環境変数は SystemRoot / windir /
 #      SystemDrive / TEMP / TMP / PATH（System32 と Windows だけ）。TEMP / TMP は走らせるごとに別の空のフォルダ。標準入力は NUL。
@@ -73,7 +74,7 @@
 # 詳細は target/standalone_gate/report_g<N>.txt（Python のテストは行末に [py]）。
 # その前の `VM:` / `FRONT:` の行は、VM を使ったプログラムと、起動時にソースを処理したプログラムの件数（一覧は report の `VM-RUN` / `FRONT-RUN`）。
 # exit: 0 = 走り終えた（件数は最後の行）、1 = -Min / -MinPython を下回った・-MaxVm / -MaxFront を超えた・外部言語のテストがビルドできた（D-1 に反する）、
-#       2 = 対象を分けられなかった・基準が落ちている・付属 DLL か出来合いの exe に VM が入っている。
+#       2 = 対象を分けられなかった・基準が落ちている・付属 DLL・静的ライブラリ・出来合いの exe に VM が入っている。
 # ⚠ このファイルは日本語コメントを含むので UTF-8 BOM 付きで保存すること（PS5.1 は BOM 無しを ANSI で読む）。
 param(
     [ValidateSet(1, 2)][int]$Goal = 1,
@@ -107,11 +108,13 @@ function Test-SgVm([string]$Path) {
 }
 if (-not $MockBuild -and -not $List) {
     if (-not (Test-SgVm $Exe)) { Write-Host "'$VmMarker' is not in $Exe; choose another marker of the VM" -ForegroundColor Red; exit 2 }
-    $shipped = Join-Path (Split-Path -Parent $Exe) $(if ($Goal -eq 1) { 'arrow_runtime.dll' } else { 'arrow_standalone.exe' })
-    # 無いときは、下のビルドが足りないものを示して止まる
-    if (Test-Path -LiteralPath $shipped) {
-        if (Test-SgVm $shipped) { Write-Host "$shipped contains the VM ('$VmMarker')" -ForegroundColor Red; exit 2 }
-        Write-Host ('no VM in {0} ({1:N1} MB)' -f $shipped, ((Get-Item -LiteralPath $shipped).Length / 1MB))
+    foreach ($name in $(if ($Goal -eq 1) { @('arrow_runtime.dll') } else { @('arrow_standalone_rt.lib', 'arrow_standalone.exe') })) {
+        $shipped = Join-Path (Split-Path -Parent $Exe) $name
+        # 無いときは、下のビルドが足りないものを示して止まる
+        if (Test-Path -LiteralPath $shipped) {
+            if (Test-SgVm $shipped) { Write-Host "$shipped contains the VM ('$VmMarker')" -ForegroundColor Red; exit 2 }
+            Write-Host ('no VM in {0} ({1:N1} MB)' -f $shipped, ((Get-Item -LiteralPath $shipped).Length / 1MB))
+        }
     }
 }
 . (Join-Path $PSScriptRoot 'gate_run.ps1')
@@ -216,10 +219,13 @@ using System.Collections.Generic;
 
 public static class SgText {
     // `b` の `from` バイト目から `to` の手前までに在る `needles`（どれも 8 バイト以上）の番号。先頭の 8 バイトで引くので、数によらず 1 回なめるだけ
+    // （先頭の 2 バイトの表 `first` で、ほとんどの位置をすぐ飛ばす: 目標 2 は exe の全体、約 12 MB を見る）
     public static List<int> Find(byte[] b, long from, long to, byte[][] needles) {
         var heads = new Dictionary<ulong, List<int>>();
+        var first = new bool[65536];
         for (int n = 0; n < needles.Length; n++) {
             ulong h = System.BitConverter.ToUInt64(needles[n], 0);
+            first[(int)(h & 0xFFFF)] = true;
             List<int> l;
             if (!heads.TryGetValue(h, out l)) { l = new List<int>(); heads.Add(h, l); }
             l.Add(n);
@@ -228,6 +234,7 @@ public static class SgText {
         ulong w = 0;
         for (long i = from; i < to; i++) {
             w = (w >> 8) | ((ulong)b[i] << 56);
+            if (!first[(int)(w & 0xFFFF)]) continue;
             long at = i - 7;
             List<int> l;
             if (at < from || !heads.TryGetValue(w, out l)) continue;
@@ -385,6 +392,8 @@ if (Test-Path $base) { Remove-Item -LiteralPath $base -Recurse -Force }
 $srcRoot = Join-Path $base 'src'
 $srcGate = Join-Path $srcRoot 'gate'
 foreach ($d in @('out', 'log', 'data', 'res', 'tmp')) { $null = New-Item -ItemType Directory -Force (Join-Path $base $d) }
+# ⚠ ストレージ センサーは一時フォルダの中の空のフォルダを消す（下の `Stop-SgIfGone`）。使うまで空の 3 つには、印のファイルを置いておく
+foreach ($d in @('data', 'res', 'tmp')) { [IO.File]::WriteAllText((Join-Path $base "$d\keep"), '') }
 $null = & robocopy $gateRoot $srcGate /E /NFL /NDL /NJH /NJS /NP /XF '_tmp_*' 'ar_*.dll' 'ar_*.syms' 'ar_*_shim.*'
 if ($LASTEXITCODE -ge 8) { Write-Host "robocopy failed ($LASTEXITCODE)" -ForegroundColor Red; exit 2 }
 if (-not $MockBuild) { Copy-Item (Join-Path $repo 'ar_config.json') (Join-Path $srcRoot 'ar_config.json') }
@@ -441,13 +450,15 @@ if ($MockBuild) {
     }
 }
 $tBuild = $sw.Elapsed.TotalSeconds
-# ⚠ 作業フォルダが途中で消されていないか。目標 2 は exe を約 10 GB 書くので、ドライブの空きが減ると、Windows のストレージ センサーなどが一時フォルダを
-#   掃除しうる（写したソースが消え、全部が落ちたように数えた・6-3）
-$gone = @(@('src', 'data', 'res', 'tmp') | Where-Object { -not (Test-Path (Join-Path $base $_)) })
-if ($gone.Count -gt 0) {
-    Write-Host "something deleted parts of the work folder while the tests were built ($($gone -join ', ') under $base); free some disk space or split the run with -Only" -ForegroundColor Red
+# ⚠ 作業フォルダが途中で消されていないか。目標 2 は exe を約 10 GB 書くので、ドライブの空きが減ると、Windows のストレージ センサーが一時フォルダを
+#   掃除する（写したソースが消えた・6-3。結果を書く前の空の `res` が消えたと見られる・6-7。どちらも、全部が落ちたように数えた）
+function Stop-SgIfGone([string]$When, [string[]]$Paths) {
+    $gone = @($Paths | Where-Object { -not (Test-Path -LiteralPath $_) })
+    if ($gone.Count -eq 0) { return }
+    Write-Host "something deleted parts of the work folder while the tests were $When ($($gone.Count) missing, e.g. $($gone[0])); free some disk space or split the run with -Only" -ForegroundColor Red
     exit 2
 }
+Stop-SgIfGone 'built' @(@('src', 'data', 'res', 'tmp') | ForEach-Object { Join-Path $base $_ })
 
 # 外部言語のテスト: ビルドがエラーで止まること（D-1）
 $d1Violations = @()
@@ -498,7 +509,6 @@ function Test-SgDeps([string]$Dir) {
 # 元のソースの文字列を探す（6-6）。短い行は、プログラムの文字列リテラルや名前にも同じものがありうるので見ない
 $MinComment = 12
 $MinCode = 24
-$standaloneBase = Join-Path (Split-Path -Parent $Exe) 'arrow_standalone.exe'
 $needleCache = @{}
 function Get-SgNeedles([string]$Path) {
     if (-not $needleCache.ContainsKey($Path)) {
@@ -519,10 +529,11 @@ function Get-SgNeedles([string]$Path) {
     return $needleCache[$Path]
 }
 function Test-SgSource($e) {
-    # 表示の `modules` から後ろが、元のファイルの共通の祖先からの相対パス。入口の相対パスと `$e.Rel` の差が、gate/ から祖先までのパス
+    # 表示の `modules` から後ろ（目標 2 は表示そのまま）が、元のファイルの共通の祖先からの相対パス。入口の相対パスと `$e.Rel` の差が、gate/ から
+    # 祖先までのパス
     $mods = @(); $entryRel = $null
     foreach ($line in ((ConvertTo-SgText (Read-GateText $e.Build.Out)) -split "`n")) {
-        if ($line -match '^(Compiled|Entry   ) : (?:.*?\\out\\\d{4}\\modules\\|modules > )(.+?)\.arc(?: \(\d+ function\(s\)\))?$') {
+        if ($line -match '^(Compiled|Entry   ) : (?:.*?\\out\\\d{4}\\modules\\)?(.+?)\.arc?(?: \(\d+ function\(s\)\))?$') {
             if ($Matches[1] -eq 'Entry   ') { $entryRel = $Matches[2] + '.ar' } else { $mods += $Matches[2] + '.ar' }
         }
     }
@@ -546,9 +557,12 @@ function Test-SgSource($e) {
         }
     } else {
         $b = [IO.File]::ReadAllBytes((Join-Path $e.Out "$($e.Stem).exe"))
-        $from = (Get-Item -LiteralPath $standaloneBase).Length
-        if ($b.Length -lt $from + 4 -or [Text.Encoding]::ASCII.GetString($b, $from, 4) -cne 'ARBF') { return @("no program after $standaloneBase in the exe") }
-        # 束の項目（`src/bundle.rs` の `pack`: 印 4・版 4・数 4、項目ごとに名前の長さ 4・名前・中身の長さ 8・中身）
+        # 束の位置（`src/bundle.rs`）: exe の末尾の 16 バイトが、束の長さ 8・印 `ARBUNDLE`
+        $end = $b.Length - 16
+        if ($end -lt 0 -or [Text.Encoding]::ASCII.GetString($b, $end + 8, 8) -cne 'ARBUNDLE') { return @('the exe has no bundle') }
+        $from = $end - [BitConverter]::ToUInt64($b, $end)
+        $places += [pscustomobject]@{ Name = 'the linked code'; Bytes = $b; From = 0; To = $from }
+        # 束の項目（`pack`: 印 4・版 4・数 4、項目ごとに名前の長さ 4・名前・中身の長さ 8・中身）
         $at = $from + 12
         for ($i = [BitConverter]::ToUInt32($b, $from + 8); $i -gt 0; $i--) {
             $len = [BitConverter]::ToUInt32($b, $at)
@@ -560,11 +574,22 @@ function Test-SgSource($e) {
         }
     }
     # 写して配る Python のモジュール（3-5）は見ない
-    $places = @($places | Where-Object { $_.Name -match '\.arc$|^program\.image$' })
-    if ($places.Count -ne $mods.Count + 1) { return @("the program has $($places.Count) .arc / image file(s) for $($mods.Count) module(s)") }
+    $places = @($places | Where-Object { $_.Name -match '\.arc$|^program\.image$|^the linked code$' })
+    $arcs = @($places | Where-Object { $_.Name -match '\.arc$' }).Count
+    $wantArcs = if ($Goal -eq 1) { $mods.Count } else { 0 }
+    $others = if ($Goal -eq 1) { 1 } else { 2 }
+    if ($arcs -ne $wantArcs -or $places.Count -ne $arcs + $others) {
+        return @("the program has $arcs .arc file(s) and $($places.Count - $arcs) other part(s) for $($mods.Count) module(s); expected $wantArcs and $others")
+    }
     $r = @()
     foreach ($p in $places) {
         $hit = @([SgText]::Find($p.Bytes, $p.From, $p.To, $bytes))
+        if ($hit.Count -gt 0 -and $p.Name -eq 'the linked code') {
+            # 実行時の静的ライブラリが自分で持つ文（`src/built_in_stab/builtins.ars` の宣言など）は、テストのソースではない
+            $lib = [IO.File]::ReadAllBytes((Join-Path (Split-Path -Parent $Exe) 'arrow_standalone_rt.lib'))
+            $own = @([SgText]::Find($lib, 0, $lib.Length, $bytes))
+            $hit = @($hit | Where-Object { $own -notcontains $_ })
+        }
         if ($hit.Count -gt 0) { $r += "$($p.Name) holds $($hit.Count) of $($needles.Count) source line(s), e.g. $($needles[$hit[0]])" }
     }
     return $r
@@ -666,6 +691,7 @@ if ($runItems.Count -gt 0) {
     }
 }
 $tRun = $sw.Elapsed.TotalSeconds
+Stop-SgIfGone 'run' @($runItems | ForEach-Object { $_.Exe; $_.WorkDir; $_.Tmp; $_.Out; $_.Err } | Where-Object { $_ })
 
 # ── 7. 比べる ────────────────────────────────────────────────────────────────
 foreach ($it in $runItems) {

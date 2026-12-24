@@ -7,7 +7,7 @@
 # 無いフォルダ・PC で動く。引数（`args`）・標準出力・終了コードは `arrow examples/apps/one_exe.ar --item apple --count 3` と同じ。
 # 在庫より多く取ると例外で終わり、終了コードは 1（`--item pear --count 9`）。
 #
-# - exe を作るには `arrow.exe` の隣に `arrow_standalone.exe` が要る（配布物には入っている。ソースからは
+# - exe を作るには `arrow.exe` の隣に `arrow_standalone_rt.lib` が要る（配布物には入っている。ソースからは
 #   `cargo build --release -p arrow -p arrow-standalone`）。機械語を作るので clang も要る。
 # - `arrow --standalone`（`-exe` なし）は、同じプログラムを exe と付属 DLL と `modules/` のフォルダにする。
 # - C / C++・C#・JS・Rust の import は、exe を作るときにエラーになる。`import[py]` は使えるが、動かす PC に Python 3.12 が要る。

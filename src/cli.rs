@@ -529,8 +529,9 @@ fn interpreter_main() {
         }
 
         Mode::StandaloneExe(entry, out) => {
-            let built = partial_compiler::standalone::standalone_exe_beside_this_exe().and_then(|base| {
-                partial_compiler::standalone::build_exe(std::path::Path::new(&entry), std::path::Path::new(&out), &base)
+            // 静的ライブラリは、コンパイルする前に確かめる（無ければすぐ止める）
+            let built = partial_compiler::standalone::runtime_lib_beside_this_exe().and_then(|lib| {
+                partial_compiler::standalone::build_exe(std::path::Path::new(&entry), std::path::Path::new(&out), &lib)
             });
             if let Err(e) = built {
                 eprintln!("{e}");
@@ -592,12 +593,12 @@ pub fn bundle_folder(folder: &std::path::Path, base: &std::path::Path, out: &std
     partial_compiler::standalone::bundle_folder(folder, base, out)
 }
 
-/// `arrow --standalone-exe`（full_compile_plan.md 4-2）: 入口 `entry` から届く全モジュールをコンパイルし、出来合いの exe `base` の後ろに付けて
-/// `out/<入口の名前>.exe` に書く（`partial_compiler::standalone::build_exe`。`crates/arrow-standalone` のテストも使う）。
+/// `arrow --standalone-exe`（full_compile_plan.md 4-2・6-7）: 入口 `entry` から届く全モジュールをコンパイルし、実行時の静的ライブラリ `lib` と
+/// 直接リンクして `out/<入口の名前>.exe` に書く（`partial_compiler::standalone::build_exe`。`crates/arrow-standalone` のテストも使う）。
 /// 構文解析と検査は深いので、`arrow.exe` と同じ大きさのスタックのスレッドで走らせる。エラーは表示する文字列。
-pub fn build_standalone_exe(entry: &std::path::Path, out: &std::path::Path, base: &std::path::Path) -> Result<(), String> {
-    let (entry, out, base) = (entry.to_path_buf(), out.to_path_buf(), base.to_path_buf());
-    on_build_thread(move || partial_compiler::standalone::build_exe(&entry, &out, &base))
+pub fn build_standalone_exe(entry: &std::path::Path, out: &std::path::Path, lib: &std::path::Path) -> Result<(), String> {
+    let (entry, out, lib) = (entry.to_path_buf(), out.to_path_buf(), lib.to_path_buf());
+    on_build_thread(move || partial_compiler::standalone::build_exe(&entry, &out, &lib))
 }
 
 /// `arrow --standalone` の `modules/` だけを `out` に作る（起動用 exe と付属 DLL は写さない）。`crates/` の付属の exe のテストが使う。

@@ -1,8 +1,8 @@
 // bundle.rs — 1 つの exe にまとめたプログラムのモジュールの束（full_compile_plan.md 4-1）。
 //
-// 出来合いの exe（`arrow_standalone.exe`）の後ろに、`--standalone` のフォルダの `modules/` の全ファイルを 1 つにまとめて付ける
-// （`arrow --bundle`・`arrow --standalone-exe` は 4-2）。exe は起動すると自分のファイルの末尾から束を探し、`import_fs::mount` で exe の
-// フォルダの `modules` に置いたものとして読む。
+// exe の後ろに、`modules/` に置くファイルを 1 つにまとめて付ける。`arrow --bundle` は、出来合いの exe（`arrow_standalone.exe`）に `--standalone` の
+// フォルダの `modules/` の全部を、`arrow --standalone-exe` は、機械語をリンクした exe に `.arc` のほかの全部を付ける（6-7）。
+// exe は起動すると自分のファイルの末尾から束を探し、`import_fs::mount` で exe のフォルダの `modules` に置いたものとして読む。
 //
 // ```text
 // 束      = b"ARBF" | 版 u32 | 個数 u32 | 項目 × 個数

@@ -89,6 +89,8 @@ fn emit_build_id() {
         println!("cargo:rerun-if-changed={}", m.display());
     }
     println!("cargo:rustc-env=ARROW_BUILD_ID={hash:016x}");
+    // `arrow-core`（`links = "arrow_core"`）に頼るクレートのビルドスクリプトが `DEP_ARROW_CORE_BUILD_ID` で読む（`crates/arrow-standalone`・6-7）
+    println!("cargo:build_id={hash:016x}");
     println!("cargo:rustc-env=ARROW_VERSION={}", package_version(&root.join("Cargo.toml")));
 }
 

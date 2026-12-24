@@ -1246,3 +1246,80 @@ import したテンプレートの型引数が、書いた所の型を指すよ�
 - `compare_wasm_frontend` 1,513 件で一致（`.arc` の読み取りは VS Code 拡張と共通なので、VSIX も作り直した）、`release_smoke` OK。
 - 実行時の 3 クレートのテスト 12 件全部、`cargo test --lib` 1,787 / 1,788（DxLib のヘッダの 1 件）。
 - 生成コードは変えていないので、`compare_native_ir` は走らせていない。
+
+## 6-7 `.arc` の機械語を exe へ直接リンクする（2026-12-24・D-7・D-23）
+
+`arrow --standalone-exe` が作る exe は、機械語を中に直接持つ。これまでは、出来合いの exe の後ろに `.arc`（中身は DLL）を付け、起動時に自前の
+ローダー（`src/mem_dll.rs`）でメモリから読んでいた。
+
+### 作り方
+1. モジュールごとに `clang -c` でオブジェクトにする（`module_compiler::compile_to_object`）。生成コードは DLL のときと同じで、`dllexport` だけを外す
+   （`public_names::for_linking`）。公開の記号の名前はモジュールの名前で始まる（5-8）ので、ぶつからない。
+2. 全部の公開の記号の名前と番地の表と、`main` を書いた短い IR を作る（`src/partial_compiler/linker.rs`）。
+3. それらと実行時の静的ライブラリ `arrow_standalone_rt.lib`（`crates/arrow-standalone`・中身は `arrow-core` で VM は無い）を、clang で 1 度リンクする。
+4. 機械語でないもの（写し・`standalone.json`・Python のモジュール）を、今までの束の形で exe の後ろに付ける。`.arc` は入らない。
+
+起動すると、`main` が表を `src/linked.rs` に渡す。以後は、DLL の `GetProcAddress` の代わりに表を二分探索で引く（`NativeLibWrapper::linked`）。
+
+### 決めたこと（D-23）
+- **静的ライブラリの取り違えはリンカーに見つけさせる**: `main` が呼ぶ関数の名前にビルドの識別子を入れた（`arrow_linked_main_<識別子>`）。違うソースから
+  作ったライブラリには、その名前が無い。エラーは「この arrow と違うソースから作ったもの」と説明する。関数は `crates/arrow-standalone/src/lib.rs` に
+  あり、識別子は `crates/arrow-core` の `links`（`DEP_ARROW_CORE_BUILD_ID`）で渡る。
+- **同じファイルを 2 つのモジュールとして読むプログラム**（`import m` と `import[ar] m`・入口を import し直す）は、2 つ目を別の名前（`m:2`）でもう一度
+  コンパイルする。機械語の中の大域（クラスの型記述子・入れ子の関数の表）はモジュール 1 つ分なので、共有すると混ざる。DLL は 2 回読み込めば 2 組できた。
+- **Windows だけ**: ほかの OS では `--standalone` と `--bundle` を使うように言って止まる（ほかの OS は未起票）。
+- **`--bundle` は今までの形のまま**: フォルダにあるのはリンクし終えた DLL なので、リンクし直せない。そのため `arrow_standalone.exe` と `src/mem_dll.rs` は
+  残る。`mem_dll.rs` は、`.arc` を import する `arrow.exe` と、`--standalone` のフォルダも使う（D-8 の「6-7 で捨てる」は当たらなかった）。
+
+### 要るもの
+- 新しい前提は無い。clang は、これまでも DLL を作るたびに同じリンカーと Windows SDK のライブラリを使っていた。
+- 配る物に `arrow_standalone_rt.lib`（53,258,378 バイト）が増える（`release.ps1` と手順を直した）。
+
+### 踏んだ誤り
+- スタックが尽きたときの表示（`thread 'arrow-main' has overflowed its stack`）が消えた。Rust の標準ライブラリは、Rust の `main` から始まる exe にだけ
+  この表示を付ける。生成した `main` から始まる exe では、同じ表示を自分で付ける（`linked.rs` の `stack_overflow`）。
+- はじめは入口の関数を `src/linked.rs` に書いたので、同じ lib から作る付属 DLL もそれを公開し、65 KB 大きくなった。静的ライブラリの crate に移し、
+  付属 DLL が公開する名前が 2 つだけであることを試験にした（`crates/arrow-runtime/tests/run_entry.rs`）。
+- 試験の `SOURCE:` が 8 件で落ちた。exe の本体には組み込みの宣言（`src/built_in_stab/builtins.ars`）が入っていて、テストが同じ文
+  （`fn __len__(self) -> int:` など）を書いていた。静的ライブラリが自分で持つ行は数えないようにした。
+
+### 測った数
+6-6 の exe（束）と今の exe（リンク）。ビルドは 3 回・起動から終わりまでは交互に 15 回の中央値。測ったのは、入口の関数を静的ライブラリの crate に
+移す前の版（移した後の `one_exe` は、大きさが同じ 12,076,058 バイト）。
+
+| プログラム | 大きさ（バイト） | ビルド（ms） | 起動から終わりまで（ms） |
+|---|---|---|---|
+| `examples/apps/one_exe.ar` | 12,330,228 → 12,076,058 | 1,005 → 845 | 89.3 → 87.7 |
+| `raise_texts.ar` | 12,359,790 → 12,105,931 | 873 → 783 | 88.2 → 87.0 |
+| `try_paths.ar` | 12,503,901 → 12,250,211 | 1,971 → 1,858 | 101.6 → 99.2 |
+
+時間の差は小さく、同じ exe どうしのばらつきは測っていない。速くなったとは言わない。
+
+| 配るファイル | 6-6 | 6-7 |
+|---|---|---|
+| `arrow.exe` | 18,608,128 | 18,599,936 |
+| `arrow_runtime.dll` | 12,054,016 | 12,070,912 |
+| `arrow_launcher.exe` | 248,320 | 248,320 |
+| `arrow_standalone.exe` | 12,088,320 | 12,104,192 |
+| `arrow_standalone_rt.lib` | なし | 53,258,378 |
+
+### 試験に足したこと
+- `standalone_gate.ps1 -Goal 2` の `SOURCE:`: リンクした機械語を含む exe の本体の全部と、束の中の写しを見る。束に `.arc` があれば不合格。VM が
+  入っていないことは、静的ライブラリも見る。
+- `crates/arrow-standalone/tests/bundled.rs`: exe の中の PE が exe 自身だけであること・公開する記号が無いこと・違うライブラリとのリンクのエラー・
+  後ろの束が欠けた exe のエラー・スタックが尽きたときの表示・同じファイルを 2 つのモジュールとして読むプログラム。
+- `release_smoke.ps1`: `--bundle` の exe も走らせる（`--standalone-exe` が `arrow_standalone.exe` を使わなくなったので）。
+
+### 確かめ
+- `gates_every_time` OK（1,215 件）。`compare_outputs -A <6-6 の exe>` 1,215 / 1,215 が同じ。`compare_native_ir` 318 モジュールが同じ
+  （`.arc` の生成コードは変わらない）。`release_smoke` OK。`stale_doc_refs` 0 件。
+- `standalone_gate`: 目標 1 は 638 / 639・Python 143 / 143、目標 2 は 638 / 639・Python 143 / 143（落ちるのはどちらも `recursion_limit`・D-6）。
+  VM・起動時のソースの処理・元のソースの残りは 0 件。
+- `SOURCE:` の検査は、リンクした機械語の中ほど・終わり・写しにソースの行を 1 つ書き込んだ exe と、`.arc` を束に持つ 6-6 の exe の全部を不合格にした。
+- `cargo test -p arrow-runtime -p arrow-launcher -p arrow-standalone` は全部合格（リンクに使う静的ライブラリは `cargo test` が作らないので、テストの
+  中で作る）。`cargo test --lib` は 1,792 件が合格・1 件が不合格（DxLib のヘッダがこの PC に無い `test_real_dxlib_header_structs`・前から）。
+- ⚠ 試験の途中で、後半の 2 つ（合わせて 782 件）が全部落ちた。Windows のストレージ センサーが動いた時刻（レジストリの
+  `StoragePoliciesLastTrigger`）の前後で、同時に走らせていた別のテストの空のフォルダが消えていて、試験の結果のファイルも 1 つもできていなかった。結果を
+  書く前の空の `res` フォルダが消されたと見ている（消えた所は見ていない）。空のフォルダに印のファイルを
+  置き、走らせた後にも、フォルダと結果のファイルが在るかを見て止まるようにした。目標 1 と 2 の試験を同時に走らせず、順に走らせ直して通った。
+- 見つけた不具合: 同じファイルを `import m` と `import[ar] m` で読むと、`is` と `isinstance` の答えが違う（open_bugs.md #157・6-6 でも同じ）。

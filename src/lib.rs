@@ -3,8 +3,8 @@
 //! パイプラインは以下の順序で処理を行う:
 //!   ソースファイル → Lexer（字句解析）→ Parser（構文解析）→ TypeChecker（静的型検査）→ Interpreter（実行）
 //!
-//! ⚠ 公開するのは [`main`] と、付属 DLL（`crates/arrow-runtime`・3-3）が使う [`run_entry`] / [`runtime_version`] だけ
-//!   （ほかのモジュールはクレートの中で使う）。
+//! ⚠ 公開するのは [`main`] などの `arrow.exe` の入口と、付属 DLL（`crates/arrow-runtime`・3-3）・1 つの exe（`crates/arrow-standalone`・4-1・
+//!   6-7）が呼ぶ入口だけ（ほかのモジュールはクレートの中で使う）。
 //!
 //! 同じソースから 2 つの lib を作る（full_compile_plan.md 6-3・D-20）: `arrow`（このフォルダの `Cargo.toml`・feature `vm`）と、VM の無い
 //! `arrow-core`（`crates/arrow-core`）。VM が無いとソースの関数は走らず、機械語になった関数だけが走る。
@@ -54,6 +54,8 @@ mod image_codec;
 mod program_image;
 // 1 つの exe にまとめたプログラムのモジュールの束（full_compile_plan.md 4-1）。
 mod bundle;
+// 機械語を exe に直接リンクしたプログラム（full_compile_plan.md 6-7）。
+mod linked;
 // C/C++ のヘッダから型の情報を読む部分（`interpreter/cpp_bridge` から切り出した・2-2）。
 mod cpp_header;
 // Rust crate のソースから型の情報を読む部分（`partial_compiler/rs_loader` から切り出した・2-2）。
@@ -95,6 +97,8 @@ static GLOBAL_ALLOC: alloc::Alloc = alloc::Alloc;
 use interpreter::{ExecResult, Interpreter};
 #[cfg(feature = "vm")]
 pub use cli::{build_standalone_exe, build_standalone_modules, bundle_folder, main};
+#[cfg(all(feature = "native", not(feature = "vm")))]
+pub use linked::{run as run_linked, LinkedSymbol};
 
 /// 利用者の引数（`--key value`）。スクリプトの `args` の dict になり、並びはコマンドラインに書いた順（open_bugs.md #123）。
 /// ⚠ `HashMap` にしないこと: 種がプロセスごとに変わり、`args` の並びが走らせるたびに変わっていた。
@@ -380,7 +384,7 @@ struct Entry {
     shown_root: Option<std::path::PathBuf>,
     /// `.arc` を読んだか（`Parser::compiled_entry`）。
     compiled: bool,
-    /// `.arc` に埋め込んだ機械語と、その `.arc` の名前（無ければソースを VM で走らせる）。
+    /// 入口の機械語（`.arc` に埋め込んだもの・exe に直接リンクしたもの）と、入口のモジュールの名前（無ければソースを VM で走らせる）。
     native: Option<(String, partial_compiler::ModuleNative)>,
     /// `--standalone` で作ったフォルダの入口か（`standalone::build_entry_modules`）。`.arc` の DLL を開けなければエラーにする（full_compile_plan.md 2-4）。
     standalone: bool,
@@ -427,6 +431,25 @@ fn load_entry(path: &str, relative_names: bool) -> Result<Entry, String> {
     Ok(Entry { source, filename, source_dir, shown_root, compiled, native, standalone, image_in })
 }
 
+/// 機械語を exe に直接リンクしたプログラムの入口（full_compile_plan.md 6-7）。`modules` は束を置いた `modules/`、`entry` は
+/// `standalone.json` に書いた入口の場所（`modules/app/run.arc`・ファイルは無い）。ほかは [`load_entry`] が付属 DLL の入口に作るものと同じ。
+#[cfg(feature = "native")]
+fn linked_entry(modules: &std::path::Path, entry: &std::path::Path) -> Entry {
+    let module = partial_compiler::standalone::module_label(entry.strip_prefix(modules).expect("the entry is inside modules/"));
+    let filename = std::path::Path::new(entry.file_name().unwrap_or_default()).with_extension("ar").to_string_lossy().into_owned();
+    let source_dir = entry.parent().map(module_path::absolute);
+    Entry {
+        source: None,
+        filename: filename.clone(),
+        source_dir: source_dir.clone(),
+        shown_root: source_dir,
+        compiled: true,
+        native: program_image::linked_code(module.clone(), filename).map(|code| (module, code)),
+        standalone: true,
+        image_in: Some(modules.to_path_buf()),
+    }
+}
+
 /// 付属 DLL（`crates/arrow-runtime`・full_compile_plan.md 3-3）から呼ぶ: 入口の `.arc` を実行し、プロセスの終了コードを返す。
 ///
 /// - `entry` は入口の `.arc` のパス（`.arc` でなければエラー）。`args` は利用者の引数（起動用 exe の引数・`arrow.exe` の入口より後と
@@ -437,11 +460,22 @@ fn load_entry(path: &str, relative_names: bool) -> Result<Entry, String> {
 /// - ⚠ `arrow.exe` と同じく、途中で `std::process::exit` で終わる経路がある（Python の DLL が無いなど）。この DLL の stdout は終わるときに
 ///   書き出す（`process::exit` も同じ）。
 pub fn run_entry(entry: &str, args: &[String]) -> i32 {
-    let (entry, args) = (entry.to_string(), args.to_vec());
+    let entry = entry.to_string();
+    run_loaded(args, move || {
+        if !entry.ends_with(".arc") {
+            return Err(format!("Error: the entry must be a compiled module (.arc): {entry}"));
+        }
+        load_entry(&entry, true)
+    })
+}
+
+/// [`run_entry`] の、入口の読み方 `load` を渡す形。
+fn run_loaded(args: &[String], load: impl FnOnce() -> Result<Entry, String> + Send + 'static) -> i32 {
+    let args = args.to_vec();
     let child = std::thread::Builder::new()
         .stack_size(INTERP_STACK_SIZE)
         .name("arrow-main".to_string())
-        .spawn(move || run_entry_on_thread(&entry, &args));
+        .spawn(move || run_loaded_on_thread(load, &args));
     let code = match child.map(|c| c.join()) {
         Ok(Ok(code)) => code,
         // ⚠ パニックの内容は子スレッドが既に報告している（`main` と同じ 101）
@@ -471,32 +505,62 @@ pub fn run_entry(entry: &str, args: &[String]) -> i32 {
 /// - 束の `runtime` がこの exe の版（[`runtime_version`]）と違えば走らせない。
 /// - 束が付いていない exe は、引数が `--arrow-runtime-version` だけなら版を出して 0（`arrow --bundle` が確かめる）。ほかはエラー。
 pub fn run_bundled_exe() -> i32 {
-    match run_bundled_exe_inner() {
-        Ok(code) => code,
-        Err(e) => {
-            eprintln!("Error: {e}");
-            1
-        }
-    }
+    exit_code_of(|| {
+        let args = user_args()?;
+        let exe = own_file()?;
+        let Some((_modules, entry)) = mount_own_bundle(&exe)? else {
+            if args == ["--arrow-runtime-version"] {
+                println!("{}", runtime_version().to_string_lossy());
+                return Ok(0);
+            }
+            return Err(format!(
+                "'{}' carries no program; make one with `arrow --bundle <folder made by --standalone> -o <program.exe>`",
+                exe.display()
+            ));
+        };
+        Ok(run_entry(&entry.to_string_lossy(), &args))
+    })
 }
 
-fn run_bundled_exe_inner() -> Result<i32, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("cannot find this program's own file: {e}"))?;
-    let args = std::env::args_os()
+/// 機械語を直接リンクした exe（`arrow --standalone-exe`・full_compile_plan.md 6-7）の `main`（`linked::run` が記号の表を置いてから呼ぶ）。
+/// 自分のファイルの末尾に付いた束（写し・`standalone.json`・Python のモジュール）を [`run_bundled_exe`] と同じく置き、入口を走らせる。終了コードを返す。
+#[cfg(feature = "native")]
+pub fn run_linked_exe() -> i32 {
+    exit_code_of(|| {
+        let args = user_args()?;
+        let exe = own_file()?;
+        let Some((modules, entry)) = mount_own_bundle(&exe)? else {
+            return Err(format!("the end of '{}' is missing (it holds a part of the program); build it again", exe.display()));
+        };
+        Ok(run_loaded(&args, move || Ok(linked_entry(&modules, &entry))))
+    })
+}
+
+fn exit_code_of(run: impl FnOnce() -> Result<i32, String>) -> i32 {
+    run().unwrap_or_else(|e| {
+        eprintln!("Error: {e}");
+        1
+    })
+}
+
+/// このプロセスの exe のファイル。
+fn own_file() -> Result<std::path::PathBuf, String> {
+    std::env::current_exe().map_err(|e| format!("cannot find this program's own file: {e}"))
+}
+
+/// コマンドラインの引数（全部利用者の引数）。
+fn user_args() -> Result<Vec<String>, String> {
+    std::env::args_os()
         .skip(1)
         .enumerate()
         .map(|(i, a)| a.into_string().map_err(|a| format!("argument {} is not valid Unicode: {a:?}", i + 1)))
-        .collect::<Result<Vec<_>, _>>()?;
-    let Some(files) = bundle::read_from_file(&exe)? else {
-        if args == ["--arrow-runtime-version"] {
-            println!("{}", runtime_version().to_string_lossy());
-            return Ok(0);
-        }
-        return Err(format!(
-            "'{}' carries no program; make one with `arrow --bundle <folder made by --standalone> -o <program.exe>`",
-            exe.display()
-        ));
-    };
+        .collect()
+}
+
+/// `exe`（自分のファイル）の末尾に付いた束を、そのフォルダの `modules` に置く（`import_fs::mount`）。戻り値はその `modules` と、`standalone.json` に
+/// 書いた入口。束が付いていなければ `None`。
+fn mount_own_bundle(exe: &std::path::Path) -> Result<Option<(std::path::PathBuf, std::path::PathBuf)>, String> {
+    let Some(files) = bundle::read_from_file(exe)? else { return Ok(None) };
     let modules = exe.with_file_name(partial_compiler::standalone::MODULES_DIR);
     import_fs::mount(&modules, files)?;
     let (entry, runtime) = partial_compiler::standalone::read_manifest(&modules).map_err(|e| {
@@ -506,24 +570,20 @@ fn run_bundled_exe_inner() -> Result<i32, String> {
     if have != runtime {
         return Err(format!("this program's modules were built for '{runtime}', but it runs them with '{have}'; build it again"));
     }
-    Ok(run_entry(&entry.to_string_lossy(), &args))
+    Ok(Some((modules, entry)))
 }
 
-fn run_entry_on_thread(entry: &str, args: &[String]) -> i32 {
+fn run_loaded_on_thread(load: impl FnOnce() -> Result<Entry, String>, args: &[String]) -> i32 {
     #[cfg(feature = "prof")]
     prof::mark_start();
     diag_out::init();
-    if !entry.ends_with(".arc") {
-        eprintln!("Error: the entry must be a compiled module (.arc): {entry}");
-        return 1;
-    }
     let mut cli_args = CliArgs::new();
     let mut i = 0;
     while i < args.len() {
         // `arrow.exe` は `-` で始まらない引数を入口のファイルと読み、2 つ目からは捨てる。ここに入口は来ないので全部捨てる
         i = if args[i].starts_with("--") { take_user_param(args, i, &mut cli_args) } else { i + 1 };
     }
-    let result = load_entry(entry, true).and_then(|e| run_program(e, cli_args));
+    let result = load().and_then(|e| run_program(e, cli_args));
     interpreter::flush_python_stdio();
     match result {
         Ok(()) => 0,

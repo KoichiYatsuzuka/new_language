@@ -18,13 +18,15 @@
 // ディレクトリから探すので（`crate::module_path`）、同じ規則のまま同じモジュールに届き、モジュールの名前（`__parent__.lib.util`）も
 // 変わらない。
 //
-// `arrow --standalone-exe <入口> -o <フォルダ>`（4-2・`build_exe`）は、同じ `modules/` の中身をフォルダに書かず、出来合いの exe
-// （`arrow_standalone.exe`・VM は無い）の後ろに付けて `<フォルダ>/<入口の名前>.exe` 1 つにする（`crate::bundle`）。exe は束を自分のフォルダの
-// `modules` に置いたものとして読むので、上と同じ規則で同じモジュールに届く。
+// `arrow --standalone-exe <入口> -o <フォルダ>`（`build_exe`）は、`<フォルダ>/<入口の名前>.exe` 1 つにする: 全モジュールの機械語を、実行時の
+// 静的ライブラリ（`arrow_standalone_rt.lib`・VM は無い）と直接リンクし（6-7・`linker`・`crate::linked`）、`.arc` のほかの `modules/` の中身を
+// exe の後ろに付ける（`crate::bundle`）。exe は後ろの束を自分のフォルダの `modules` に置いたものとして読む。
+// `arrow --bundle <フォルダ> -o <exe>`（4-1・`bundle_folder`）は、上のフォルダの `modules/` を `.arc` ごと、出来合いの exe
+// （`arrow_standalone.exe`）の後ろに付ける。
 //
 // 流れ: 入口を読んで静的に検査しながら、読んだモジュールを記録する（`parser::imports::StandaloneScan`・外部言語の import はここでエラー）
 // → Python のモジュールが import するものをたどる（`python_part`）→ 1 つずつコンパイルする（スレッドで並列・`compile_program`）→
-// 全部できてから書く。1 つでも失敗したら何も書かない。
+// （exe なら 1 度だけリンクする）→ 全部できてから書く。1 つでも失敗したら何も書かない。
 //
 // ⚠ `--compile` と違い、モジュールは入口から import したときと同じ起点で読む（ドット無しの import は入口のディレクトリから）。
 
@@ -34,6 +36,7 @@ use crate::parser::imports::{ScannedModule, StandaloneScan};
 use crate::parser::Parser;
 use crate::meta_expand::shared_instances::{self, SharedInstances};
 use crate::type_check::{AstAnnotations, StaticTypeError, StaticTypeWarning, TypeChecker};
+use super::linker;
 use crate::{interpreter, meta_expand, module_path, partial_compiler};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -179,7 +182,8 @@ fn no_errors(errors: &[StaticTypeError]) -> Result<(), String> {
     Err(errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n"))
 }
 
-/// モジュールの `.arc` に足す、プログラムのほかのモジュールが使う具体化（`m.Box[int]`・`meta_expand::shared_instances`・full_compile_plan.md 6-1）。
+/// モジュールの機械語に足す、プログラムのほかのモジュールが使う具体化（`m.Box[int]`・`meta_expand::shared_instances`・full_compile_plan.md 6-1）。
+#[derive(Clone)]
 struct UsedInstances {
     shared: SharedInstances,
     /// ほかのモジュールの型を型引数に持つ具体化があるとき、その型を読ませる `import` 文（検査だけが読む）
@@ -225,14 +229,41 @@ fn types_of_program(entry: &[Stmt]) -> Stmt {
     }
 }
 
-/// コンパイルしたモジュール 1 つ（`modules/` からの相対のパス・`.arc` の中身・コンパイルした関数の数）。
-struct Built {
+/// 作るプログラムの形。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// モジュールごとの `.arc`（[`build`]）
+    Folder,
+    /// 機械語をリンクした 1 つの exe（[`build_exe`]・6-7）
+    Linked,
+}
+
+/// コンパイルするモジュール 1 つ。
+struct Job {
+    /// `.arc` の、`modules/` からの相対のパス
     rel: PathBuf,
-    bytes: Vec<u8>,
+    /// 公開の記号の頭にする名前（[`module_label`]。`.arc` の見出しにも書く）
+    label: String,
+    module: ScannedModule,
+}
+
+/// コンパイルしたモジュール 1 つ。
+struct Built {
+    /// [`Job::rel`]
+    rel: PathBuf,
+    code: Code,
+    /// コンパイルした関数の数
     functions: usize,
 }
 
-/// コンパイルしたプログラム: `modules/` に置く全部（[`build`] はフォルダに書き、[`build_exe`] は出来合いの exe に付ける）。
+enum Code {
+    /// `.arc` の中身（[`Form::Folder`]）
+    Arc(Vec<u8>),
+    /// リンクするオブジェクト（[`Form::Linked`]。文の無いモジュールは `None`）
+    Object(Option<partial_compiler::ModuleObject>),
+}
+
+/// コンパイルしたプログラム（[`build`] はフォルダに書き、[`build_exe`] は 1 つの exe にする）。
 struct Program {
     built: Vec<Built>,
     /// 起動時に読む写し（[`IMAGE`]）
@@ -247,8 +278,8 @@ struct Program {
     python_import: Option<crate::token::Span>,
 }
 
-/// 入口 `entry`（`.ar` か `.arc`）を検査しながら届くモジュールを記録し、全部をコンパイルする（何も書かない）。
-fn compile_program(entry: &Path) -> Result<Program, String> {
+/// 入口 `entry`（`.ar` か `.arc`）を検査しながら届くモジュールを記録し、全部を `form` の形にコンパイルする（何も書かない）。
+fn compile_program(entry: &Path, form: Form) -> Result<Program, String> {
     // 静的なエラーは import 先の分も入口の検査で出る
     let entry_module = read_entry(entry)?;
     let root_dir = entry.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -267,9 +298,14 @@ fn compile_program(entry: &Path) -> Result<Program, String> {
     dirs.extend(python.files.iter().map(|f| f.parent().unwrap_or(Path::new("")).to_path_buf()));
     dirs.extend(python.config.iter().map(|(dir, _)| dir.clone()));
     let base = common_dir(&modules, &dirs)?;
-    let image = program_image(stmts, annotations, metafns, &warnings, &modules, &base)?;
-    let jobs = distinct_modules(modules, &base)?;
-    let built = compile_all(&jobs, instances, &root_dir)?;
+    let labels = module_labels(&modules, &base, form);
+    let image = program_image(stmts, annotations, metafns, &warnings, &modules, &labels, &base, form)?;
+    let jobs = match form {
+        Form::Folder => distinct_modules(modules, labels, &base)?,
+        // 同じファイルを 2 つのモジュールとして読むなら、機械語も 2 つ要る（[`module_labels`]）
+        Form::Linked => jobs_of(modules, labels, &base).collect(),
+    };
+    let built = compile_all(&jobs, &instances, &root_dir, form)?;
     let mut copies_in = Vec::new();
     for f in &python.files {
         let bytes = std::fs::read(f).map_err(|e| format!("Error reading {}: {e}", f.display()))?;
@@ -282,18 +318,48 @@ fn compile_program(entry: &Path) -> Result<Program, String> {
     Ok(Program { built, copies_in, image, namespace_dirs, entry_rel: output_path(&entry_abs, &base), python_import: scan.python_import })
 }
 
-/// 起動時に読む写し（`crate::program_image`・6-2）。検査を済ませた入口の文 `stmts` と、読んだモジュール `modules`（先頭が入口）から作る。
+/// モジュールの名前: `modules/` からの相対のパス `rel` の拡張子を除き、`.` でつないだもの。例: `lib/util.arc` → `lib.util`
+pub fn module_label(rel: &Path) -> String {
+    let parts: Vec<_> = rel.with_extension("").components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    parts.join(".")
+}
+
+/// 読んだモジュール `modules`（先頭が入口）ごとの、公開の記号の頭にする名前。
+///
+/// `.arc` にするなら、ファイルの名前（[`module_label`]）。リンクするなら、同じファイルを 2 つのモジュールとして読むとき（`import m` と
+/// `import[ar] m`・入口を import し直す）の 2 つ目から `:2` を付けて、別の機械語にする: DLL なら 2 回読み込めば中の大域（型記述子・定数の表）が
+/// 2 組できるが、exe の中には 1 組しか無い。`:` はファイルの名前に使えない。
+fn module_labels(modules: &[ScannedModule], base: &Path, form: Form) -> Vec<String> {
+    let mut used = HashSet::new();
+    let label = |m: &ScannedModule| {
+        let first = module_label(&output_path(&m.path, base));
+        if form == Form::Folder {
+            return first;
+        }
+        // 記号に書く形で比べる（書けない文字は置き換わる）
+        let head = |l: &String| partial_compiler::llvm_codegen::public_names::symbol_head(l);
+        let copies = (2..).map(|n| format!("{first}:{n}"));
+        std::iter::once(first.clone()).chain(copies).find(|l| used.insert(head(l))).expect("some number is free")
+    };
+    modules.iter().map(label).collect()
+}
+
+/// 起動時に読む写し（`crate::program_image`・6-2）。検査を済ませた入口の文 `stmts` と、読んだモジュール `modules`（先頭が入口・`labels` は
+/// その名前）から作る。
 #[cfg(feature = "native")]
+#[allow(clippy::too_many_arguments)]
 fn program_image(
     stmts: Vec<Stmt>,
     annotations: AstAnnotations,
     metafns: HashMap<String, bool>,
     warnings: &[StaticTypeWarning],
     modules: &[ScannedModule],
+    labels: &[String],
     base: &Path,
+    form: Form,
 ) -> Result<Vec<u8>, String> {
     use crate::image_codec::WritePaths;
-    use crate::program_image::{write, ModuleCode, Prepared};
+    use crate::program_image::{write, CodePlace, ModuleCode, Prepared};
     let entry_dir = modules[0].path.parent().unwrap_or(Path::new("")).to_path_buf();
     // 付属 DLL が `.arc` を読むときに付けていた名前（`load_entry` / `ar_modules` の `shown_root`）と同じ
     let shown = |m: &ScannedModule| module_path::relative_to(&m.path, &entry_dir).with_extension("ar").to_string_lossy().into_owned();
@@ -308,27 +374,35 @@ fn program_image(
             w.to_string()
         })
         .collect();
-    let code = |m: &ScannedModule| {
-        let arc: Vec<_> = output_path(&m.path, base).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-        ModuleCode { lang: m.lang.to_string(), name: m.name.clone(), arc: arc.join("/"), file: shown(m) }
+    let code = |(m, label): (&ScannedModule, &String)| {
+        let arc = || output_path(&m.path, base).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let code = match form {
+            Form::Folder => CodePlace::Arc(arc().join("/")),
+            Form::Linked => CodePlace::Linked(label.clone()),
+        };
+        ModuleCode { lang: m.lang.to_string(), name: m.name.clone(), code, file: shown(m) }
     };
     let readonly = crate::readonly_fns::analyze(&stmts);
-    write(Prepared { stmts, annotations, readonly, metafns, warnings }, modules[1..].iter().map(code).collect(), paths)
+    let imported = modules.iter().zip(labels).skip(1).map(code).collect();
+    write(Prepared { stmts, annotations, readonly, metafns, warnings }, imported, paths)
 }
 
 #[cfg(not(feature = "native"))]
+#[allow(clippy::too_many_arguments)]
 fn program_image(
     _: Vec<Stmt>,
     _: AstAnnotations,
     _: HashMap<String, bool>,
     _: &[StaticTypeWarning],
     _: &[ScannedModule],
+    _: &[String],
     _: &Path,
+    _: Form,
 ) -> Result<Vec<u8>, String> {
     Err("Error: this arrow cannot build standalone programs (no feature `native`)".to_string())
 }
 
-/// 何を作ったかを表示する。`shown` は `modules/` の中のパスを表示する形、`where_` は Python の注意の「どこに写さないか」。
+/// 何を作ったかを表示する。`shown` は `modules/` からの相対のパスを表示する形、`where_` は Python の注意の「どこに写さないか」。
 fn report(program: &Program, shown: impl Fn(&Path) -> String, where_: &str) {
     for b in &program.built {
         println!("Compiled : {} ({} function(s))", shown(&b.rel), b.functions);
@@ -374,7 +448,7 @@ pub fn build(entry: &Path, out: &Path, runtime: Option<&RuntimeFiles>) -> Result
         ));
     }
 
-    let program = compile_program(entry)?;
+    let program = compile_program(entry, Form::Folder)?;
 
     // 書くのは全部できてから。隣に作ってから名前を変える（途中で失敗しても、前に作ったものは残る）
     let existed = out.exists();
@@ -597,19 +671,22 @@ fn output_path(path: &Path, base: &Path) -> PathBuf {
     path.strip_prefix(base).expect("the base is an ancestor of every module").with_extension("arc")
 }
 
+fn jobs_of<'a>(modules: Vec<ScannedModule>, labels: Vec<String>, base: &'a Path) -> impl Iterator<Item = Job> + 'a {
+    modules.into_iter().zip(labels).map(|(module, label)| Job { rel: output_path(&module.path, base), label, module })
+}
+
 /// 置き場所ごとに 1 つにする。同じモジュールを `.ar` と `.arc` の両方で読むプログラムで、中身が違えば（`.arc` が古い）エラー。
-fn distinct_modules(modules: Vec<ScannedModule>, base: &Path) -> Result<Vec<(PathBuf, ScannedModule)>, String> {
-    let mut out: Vec<(PathBuf, ScannedModule)> = Vec::new();
-    for m in modules {
-        let rel = output_path(&m.path, base);
-        match out.iter().find(|(r, _)| *r == rel) {
-            None => out.push((rel, m)),
-            Some((_, first)) if first.source.replace("\r\n", "\n") == m.source.replace("\r\n", "\n") => {}
-            Some((_, first)) => {
+fn distinct_modules(modules: Vec<ScannedModule>, labels: Vec<String>, base: &Path) -> Result<Vec<Job>, String> {
+    let mut out: Vec<Job> = Vec::new();
+    for job in jobs_of(modules, labels, base) {
+        match out.iter().find(|j| j.rel == job.rel) {
+            None => out.push(job),
+            Some(first) if first.module.source.replace("\r\n", "\n") == job.module.source.replace("\r\n", "\n") => {}
+            Some(first) => {
                 return Err(format!(
                     "Error: the program reads both '{}' and '{}', and their sources differ; recompile the .arc",
-                    first.path.display(),
-                    m.path.display()
+                    first.module.path.display(),
+                    job.module.path.display()
                 ))
             }
         }
@@ -621,18 +698,19 @@ fn distinct_modules(modules: Vec<ScannedModule>, base: &Path) -> Result<Vec<(Pat
 ///
 /// ほかのモジュールが使う具体化 `instances` を足すモジュールは、このスレッドでコンパイルする（構文木は別のスレッドへ渡せない）。
 fn compile_all(
-    modules: &[(PathBuf, ScannedModule)],
-    mut instances: HashMap<String, UsedInstances>,
+    modules: &[Job],
+    instances: &HashMap<String, UsedInstances>,
     root_dir: &Path,
+    form: Form,
 ) -> Result<Vec<Built>, String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let (here, jobs): (Vec<_>, Vec<_>) = modules.iter().partition(|(_, m)| instances.contains_key(&m.name));
+    let (here, jobs): (Vec<_>, Vec<_>) = modules.iter().partition(|j| instances.contains_key(&j.module.name));
     let next = AtomicUsize::new(0);
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(jobs.len());
     let worker = || {
         let mut done = Vec::new();
-        while let Some((rel, m)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-            done.push((rel.clone(), compile_one(m, rel, None, root_dir)));
+        while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+            done.push((&job.label, compile_one(job, None, root_dir, form)));
         }
         done
     };
@@ -646,18 +724,18 @@ fn compile_all(
             })
             .collect::<Result<_, String>>()?;
         let mut all: Vec<_> =
-            here.iter().map(|(rel, m)| (rel.clone(), compile_one(m, rel, instances.remove(&m.name), root_dir))).collect();
+            here.iter().map(|j| (&j.label, compile_one(j, instances.get(&j.module.name).cloned(), root_dir, form))).collect();
         for t in threads {
             all.extend(t.join().map_err(|_| "Error: a compiler thread panicked".to_string())?);
         }
         Ok::<_, String>(all)
     })?;
-    done.sort_by(|a, b| a.0.cmp(&b.0));
+    done.sort_by_key(|(label, _)| *label);
     let mut built = Vec::new();
     let mut errors = Vec::new();
-    for (rel, r) in done {
+    for (_, r) in done {
         match r {
-            Ok((bytes, functions)) => built.push(Built { rel, bytes, functions }),
+            Ok(b) => built.push(b),
             Err(e) => errors.push(e),
         }
     }
@@ -668,14 +746,9 @@ fn compile_all(
     }
 }
 
-/// モジュール `m` を、ほかのモジュールが使う具体化 `used` を足してコンパイルする。`rel` は `modules/` からの相対のパスで、`.arc` に書く名前
-/// （DLL の記号の頭）はそこから作る。
-fn compile_one(
-    m: &ScannedModule,
-    rel: &Path,
-    used: Option<UsedInstances>,
-    root_dir: &Path,
-) -> Result<(Vec<u8>, usize), String> {
+/// モジュールを、ほかのモジュールが使う具体化 `used` を足して、`form` の形にコンパイルする。
+fn compile_one(job: &Job, used: Option<UsedInstances>, root_dir: &Path, form: Form) -> Result<Built, String> {
+    let m = &job.module;
     let file = Path::new(&m.filename);
     let dir = file.parent().map(Path::to_path_buf);
     // メタ関数の `print` は、プログラム全体を展開したときに出した
@@ -684,9 +757,15 @@ fn compile_one(
         Some(used) => check_with_instances(&mut stmts, used, &counter)?,
         None => check(&mut stmts)?.0,
     };
-    let parts: Vec<_> = rel.with_extension("").components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    partial_compiler::compile_to_bytes(&stmts, file, &parts.join("."), &annotations)
-        .map_err(|e| format!("Error: cannot compile '{}': {e}", m.filename))
+    let compiled = match form {
+        Form::Folder => partial_compiler::compile_to_bytes(&stmts, file, &job.label, &annotations).map(|(arc, n)| (Code::Arc(arc), n)),
+        Form::Linked => partial_compiler::compile_to_object(&stmts, file, &job.label, &annotations).map(|o| {
+            let functions = o.as_ref().map_or(0, |o| o.functions);
+            (Code::Object(o), functions)
+        }),
+    };
+    let (code, functions) = compiled.map_err(|e| format!("Error: cannot compile '{}': {e}", m.filename))?;
+    Ok(Built { rel: job.rel.clone(), code, functions })
 }
 
 /// モジュールの文 `stmts` の末尾に、ほかのモジュールが使う具体化 `used` を足して検査する。走らせるときの本体
@@ -722,13 +801,19 @@ fn write_modules(dir: &Path, program: &Program) -> std::io::Result<()> {
     std::fs::write(dir.join(MANIFEST), manifest_text(&program.entry_rel))
 }
 
-/// プログラムのファイル（コンパイルしたモジュールと写すファイル）の、`modules/` からの相対のパスと中身。
+/// プログラムのファイル（`.arc` と写すファイル）の、`modules/` からの相対のパスと中身。
 fn program_files(program: &Program) -> impl Iterator<Item = (&PathBuf, &Vec<u8>)> {
-    program.built.iter().map(|b| (&b.rel, &b.bytes)).chain(program.copies_in.iter().map(|(rel, bytes)| (rel, bytes)))
+    let arcs = program.built.iter().filter_map(|b| match &b.code {
+        Code::Arc(bytes) => Some((&b.rel, bytes)),
+        // exe にリンクする
+        Code::Object(_) => None,
+    });
+    arcs.chain(program.copies_in.iter().map(|(rel, bytes)| (rel, bytes)))
 }
 
-/// `standalone.json` の中身。入口は `/` で区切った `modules/` からの相対。
-/// `runtime` はこの arrow の版（写す付属 DLL・付ける出来合いの exe と同じ。`RuntimeFiles::beside_this_exe` と [`build_exe`] が照らした）。
+/// `standalone.json` の中身。入口は `/` で区切った `modules/` からの相対（機械語をリンクした exe には、その名前のファイルは無い。入口の
+/// 名前と場所だけを示す）。
+/// `runtime` はこの arrow の版（写す付属 DLL・リンクする静的ライブラリと同じ。`RuntimeFiles::beside_this_exe` と `linker` が照らした）。
 fn manifest_text(entry_rel: &Path) -> String {
     let entry: Vec<_> = entry_rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     let runtime = crate::runtime_version().to_string_lossy();
@@ -772,28 +857,37 @@ pub fn read_manifest(modules: &Path) -> Result<(PathBuf, String), String> {
     Ok((entry, field("runtime")?.to_string()))
 }
 
-/// 1 つの exe にまとめるときの元の exe（VM の無い出来合いの exe `arrow_standalone.exe`・`crates/arrow-standalone`・full_compile_plan.md 4-1）
+/// `--bundle` が束を付ける元の exe（VM の無い出来合いの exe `arrow_standalone.exe`・`crates/arrow-standalone`・full_compile_plan.md 4-1）
 /// のファイル名。
 pub fn standalone_exe_name() -> String {
     format!("arrow_standalone{}", std::env::consts::EXE_SUFFIX)
 }
 
-/// この `arrow.exe` の隣の出来合いの exe（起動用 exe・付属 DLL と同じ置き場・[`RuntimeFiles::beside_this_exe`]）。無ければエラー。
+/// この `arrow.exe` の隣の出来合いの exe（`--bundle`。起動用 exe・付属 DLL と同じ置き場・[`RuntimeFiles::beside_this_exe`]）。無ければエラー。
 pub fn standalone_exe_beside_this_exe() -> Result<PathBuf, String> {
+    file_beside_this_exe(&standalone_exe_name())
+}
+
+/// この `arrow.exe` の隣の、実行時の静的ライブラリ（`--standalone-exe`・`crates/arrow-standalone`）。無ければエラー。
+pub fn runtime_lib_beside_this_exe() -> Result<PathBuf, String> {
+    file_beside_this_exe(linker::RUNTIME_LIB)
+}
+
+fn file_beside_this_exe(name: &str) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| format!("Error: cannot find arrow's own file: {e}"))?;
-    let base = exe.with_file_name(standalone_exe_name());
-    if base.is_file() {
-        Ok(base)
+    let file = exe.with_file_name(name);
+    if file.is_file() {
+        Ok(file)
     } else {
-        Err(format!("Error: '{}' is not next to arrow; build it with `cargo build --release -p arrow-standalone`", base.display()))
+        Err(format!("Error: '{}' is not next to arrow; build it with `cargo build --release -p arrow-standalone`", file.display()))
     }
 }
 
-/// `arrow --standalone-exe <入口> -o <フォルダ>`（full_compile_plan.md 4-2）: 入口から届く全モジュールをコンパイルし（[`build`] と同じ）、
-/// 出来合いの exe `base` の後ろに付けて `out/<入口の名前>.exe` に書く。フォルダに置くのはこの exe 1 つだけ（目標 2）。
-/// ⚠ `base` の版はこの arrow と同じか（`base --arrow-runtime-version`）をコンパイルの前に確かめる。前に `--standalone-exe` が作った exe
-/// （束の付いた exe）だけを置き換え、ほかのファイルは上書きしない。
-pub fn build_exe(entry: &Path, out: &Path, base: &Path) -> Result<(), String> {
+/// `arrow --standalone-exe <入口> -o <フォルダ>`（full_compile_plan.md 4-2・6-7）: 入口から届く全モジュールをコンパイルし、実行時の静的
+/// ライブラリ `lib` と直接リンクして `out/<入口の名前>.exe` に書く。機械語でないもの（写し・`standalone.json`・Python のモジュール）は exe の後ろに
+/// 付ける。フォルダに置くのはこの exe 1 つだけ（目標 2）。
+/// ⚠ 前に `--standalone-exe` か `--bundle` が作った exe（束の付いた exe）だけを置き換え、ほかのファイルは上書きしない。
+pub fn build_exe(entry: &Path, out: &Path, lib: &Path) -> Result<(), String> {
     let stem = entry.file_stem().ok_or_else(|| format!("Error: '{}' has no file name", entry.display()))?;
     let exe = out.join(format!("{}{}", stem.to_string_lossy(), std::env::consts::EXE_SUFFIX));
     if exe.exists() && !matches!(crate::bundle::read_from_file(&exe), Ok(Some(_))) {
@@ -802,9 +896,8 @@ pub fn build_exe(entry: &Path, out: &Path, base: &Path) -> Result<(), String> {
             exe.display()
         ));
     }
-    let mut bytes = check_base(base, &crate::runtime_version().to_string_lossy(), "this arrow")?;
 
-    let program = compile_program(entry)?;
+    let program = compile_program(entry, Form::Linked)?;
     let name = |rel: &Path| -> Result<String, String> {
         let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
         parts.map(|p| p.join("/")).ok_or_else(|| format!("Error: '{}' is not a Unicode path; it cannot go into an exe", rel.display()))
@@ -820,6 +913,11 @@ pub fn build_exe(entry: &Path, out: &Path, base: &Path) -> Result<(), String> {
     files.push((IMAGE.to_string(), program.image.clone()));
     files.push((MANIFEST.to_string(), manifest_text(&program.entry_rel).into_bytes()));
     files.sort_by(|a, b| a.0.cmp(&b.0));
+    let objects = program.built.iter().filter_map(|b| match &b.code {
+        Code::Object(o) => o.as_ref(),
+        Code::Arc(_) => None,
+    });
+    let mut bytes = linker::link(&objects.collect::<Vec<_>>(), lib)?;
     bytes.extend(crate::bundle::pack(&files));
 
     // 隣に書いてから名前を変える（途中で失敗しても、前に作った exe は残る。走っている exe は置き換えられずエラー）
@@ -835,8 +933,12 @@ pub fn build_exe(entry: &Path, out: &Path, base: &Path) -> Result<(), String> {
             format!("Error: cannot write '{}': {e}", exe.display())
         },
     )?;
-    let in_exe = |rel: &Path| format!("{} > {}", MODULES_DIR, rel.display());
-    report(&program, in_exe, "the program");
+    // リンクしたモジュールは exe の中のファイルではないので、ソースの名前で出す
+    let shown = |rel: &Path| match rel.extension() {
+        Some(e) if e == "arc" => rel.with_extension("ar").display().to_string(),
+        _ => format!("{MODULES_DIR} > {}", rel.display()),
+    };
+    report(&program, shown, "the program");
     println!("Program  : {}", exe.display());
     Ok(())
 }

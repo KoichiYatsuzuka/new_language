@@ -1,14 +1,24 @@
-# 出来合いの exe `arrow_standalone.exe`（full_compile_plan.md 4-1・U-2 の (A)）: `arrow-core`（VM の無い lib・6-5）を静的にリンクし、
-# 自分のファイルの末尾に付いたモジュールの束を実行する。`arrow --bundle <フォルダ> -o <exe>` がこの exe の写しの後ろに束を付ける。
+# 1 つの exe のプログラムのもと（`arrow-core`〔VM の無い lib・6-5〕を静的にリンクする）:
 #
-# ビルド: `cargo build --release -p arrow-standalone` → `target/release/arrow_standalone.exe`
+# - 静的ライブラリ `arrow_standalone_rt.lib`（full_compile_plan.md 6-7）: `arrow --standalone-exe <入口> -o <フォルダ>` が、モジュールの
+#   機械語とリンクして exe にする（`src/partial_compiler/linker.rs`・`src/linked.rs`）。
+# - 出来合いの exe `arrow_standalone.exe`（4-1・U-2 の (A)）: 自分のファイルの末尾に付いたモジュールの束を実行する。`arrow --bundle <フォルダ>
+#   -o <exe>` がこの exe の写しの後ろに束を付ける。
+#
+# ビルド: `cargo build --release -p arrow-standalone` → `target/release/arrow_standalone_rt.lib` と `arrow_standalone.exe`
 # ⚠ ルートのワークスペースのメンバー（`arrow.exe` と同じ target・同じ設定〔`.cargo/config.toml` の C ランタイム・D-2〕でビルドする）。
-# ⚠ `.arc` の機械語を exe へ直接リンクする（6-7）までの形。
 [package]
 name = "arrow-standalone"
 version = "0.0.0"
 edition = "2021"
 publish = false
+
+[lib]
+name = "arrow_standalone_rt"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+test = false
+doctest = false
 
 [[bin]]
 name = "arrow_standalone"

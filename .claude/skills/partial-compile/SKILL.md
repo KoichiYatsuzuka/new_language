@@ -90,8 +90,9 @@ requires MSVC-built LLVM dev libraries, which are not obtainable in this environ
 src/partial_compiler/
 ├── mod.rs             — public re-exports: compile, load_tlc, take_native_bytes, NativePayload
 ├── module_compiler.rs — writes the .arc, runs clang, thread-local cache of the native payloads
-├── standalone.rs      — `--standalone`: every module a program reaches, compiled into one folder
-├── llvm_codegen/      — LLVM IR text generator (compiled to a DLL by clang)
+├── standalone.rs      — `--standalone` / `--standalone-exe`: every module a program reaches, compiled into one folder / one exe
+├── linker.rs          — links the modules' object files and `arrow_standalone_rt.lib` into one exe (`--standalone-exe`)
+├── llvm_codegen/      — LLVM IR text generator (compiled to a DLL or an object file by clang)
 ├── stub_gen.rs        — .ars stub text generator
 └── rs_loader/         — import[rs] native Rust crate loader
 src/arc_format.rs      — the .arc header: versions, OBJECT_LAYOUT, table lengths, `parse` (also used by the VS Code extension)
@@ -211,7 +212,7 @@ Entry point called by `lib.rs` when `--compile` is given.
 `lib.rs` and `standalone.rs` share `standalone::analyze` (parse → expand metafunctions → static check) in front of it.
 
 1. **Stub** — always runs first: calls `stub_gen::generate_stub(stmts)` and writes `{stem}.ars`.
-2. **Native** — calls `compile_native(stmts)`: `llvm_codegen::generate_llvm_module_of_file(stmts, annotations, file)` → `clang` → `NativePayload::Dll`
+2. **Native** — calls `compile_native(stmts)`: `llvm_codegen::generate_llvm_module_of_file(stmts, annotations, file)` → `clang` → the DLL's bytes
    (development hooks: `AR_DUMP_LL=<path>` writes the generated IR; `AR_REPLACE_LL=<path>` hands that file to clang
    instead — for measuring hand-edited IR, e.g. checks removed; the export table and callback count stay the generated
    IR's, object_memory_plan.md 3-1 ⅵ ①)
@@ -219,7 +220,8 @@ Entry point called by `lib.rs` when `--compile` is given.
 4. Returns the paths of the `.arc` and the `.ars`.
 
 `compile_to_bytes` is the variant for `--standalone`: it writes nothing, leaves the source out (version 6) and returns an error when
-native code cannot be made (a module without statements becomes a version 6 `.arc` without a DLL).
+native code cannot be made (a module without statements becomes a version 6 `.arc` without a DLL). `compile_to_object` is the same for
+`--standalone-exe`, returning an object file and its public symbols instead of an `.arc`.
 
 ### `--standalone <entry> -o <dir>` (`standalone.rs`, full_compile_plan.md 2-3)
 
@@ -284,25 +286,45 @@ find the same modules under the same names. It also copies the launcher next to 
   <parse|expand|check> <file>` whenever source is parsed, expanded or type-checked, `start` meaning before the program's first statement
   (`src/vm/run_report.rs`); `standalone_gate.ps1` counts the programs that print either (0 allowed, `parse_ar` at `run` excepted).
 
-### `--standalone-exe <entry> -o <dir>` / `--bundle <dir> -o <file.exe>`: one exe (`standalone.rs` `build_exe` / `bundle_folder`, `src/bundle.rs`, full_compile_plan.md 4-1 / 4-2 / D-7)
+### `--standalone-exe <entry> -o <dir>`: one exe with the machine code linked in (`standalone.rs` `build_exe`, `linker.rs`, `src/linked.rs`, full_compile_plan.md 6-7 / D-7 / D-23)
 
-`--standalone-exe` compiles exactly as `--standalone` (`compile_program`) but writes nothing but `<dir>/<entry stem>.exe`: the
-`modules/` contents, packed (`ARBF` header, version 2, name + bytes per file, trailer `len | ARBUNDLE`), appended to a copy of
-`arrow_standalone.exe` next to `arrow.exe` (`crates/arrow-standalone`, the `arrow-core` lib linked statically — no VM; 6-5).
-`--bundle` packs an existing `--standalone` folder's `modules/` the same way. Both refuse a base that already carries a bundle, and
-one whose version (the bare exe answers `--arrow-runtime-version`) differs from this arrow's / the manifest's `runtime`.
-`--standalone-exe` replaces only an exe that carries a bundle (one it made); any other file of that name stays.
+Compiles as `--standalone` (`compile_program`, `Form::Linked`) but each module becomes an **object file** (`compile_to_object`: `clang -c`
+of the same IR with `dllexport` removed, `public_names::for_linking`), and `linker::link` runs clang once to link them with
+`arrow_standalone_rt.lib` next to `arrow.exe` (the staticlib of `crates/arrow-standalone`: `arrow-core`, no VM) into
+`<dir>/<entry stem>.exe`. No new prerequisite: clang already linked every module's DLL.
+- A generated `main.ll` holds a table (name, address) of every public symbol, sorted by name, and a `main` that passes it to
+  `arrow_linked_main_<build id>` (`linked::MAIN_SYMBOL`). The runtime looks symbols up there (`NativeLibWrapper::linked`,
+  `NativePayload::Linked`) instead of `GetProcAddress`. The build id in the name makes the link fail with a library of another build
+  (`linker::link_error` explains it). The function is in `crates/arrow-standalone/src/lib.rs`, not in `src/`: an exported function of
+  `arrow-core` would also be exported by `arrow_runtime.dll`. The id reaches that crate through `links` / `DEP_ARROW_CORE_BUILD_ID`.
+- The rest of `modules/` (image, `standalone.json`, Python files, empty package directories — no `.arc`) is appended as a bundle
+  (below). `ModuleCode.code` in the image says where a module's code is: `Arc(path)` or `Linked(label)`.
+- ⚠ A program that reads one file as two modules (`import m` and `import[ar] m`, or the entry imported again) needs two copies of its
+  machine code, because the globals in it (type descriptors, closure tables, inline caches) belong to one module: `module_labels` gives the
+  second the label `m:2` and it is compiled again. (A DLL is simply loaded twice.)
+- ⚠ When a new dependency needs another Windows import library, the link fails with `undefined symbol`: add it to `linker::SYSTEM_LIBS`
+  (`cargo rustc --release -p arrow-standalone --lib -- --print native-static-libs` lists them).
+- ⚠ Do not add `-ffunction-sections` for the modules: `/OPT:ICF` would fold equal functions, and run-time tables use their addresses as keys.
+- Windows only (other systems: `--standalone`, then `--bundle`). It replaces only an exe that carries a bundle; any other file of
+  that name stays.
+
+### `--bundle <dir> -o <file.exe>`: a `--standalone` folder as one exe (`standalone.rs` `bundle_folder`, `src/bundle.rs`, full_compile_plan.md 4-1)
+
+Appends the folder's `modules/` contents, packed (`ARBF` header, version 2, name + bytes per file, trailer `len | ARBUNDLE`), to a copy
+of `arrow_standalone.exe` next to `arrow.exe` (`crates/arrow-standalone`, `arrow-core` linked statically — no VM; 6-5). It needs neither the
+sources nor clang; the `.arc` files stay DLLs. It refuses a base that already carries a bundle, and one whose version (the bare exe
+answers `--arrow-runtime-version`) differs from the manifest's `runtime`.
 
 - A name ending in `/` is an empty directory (an `__init__`-less package with no files, `import empty`; bundle version 2).
 
-- At start (`arrow::run_bundled_exe`) the exe reads only its trailer and the bundle, and `import_fs::mount`s it at
+- At start (`run_bundled_exe`; `run_linked_exe` for a linked one) the exe reads only its trailer and the bundle, and `import_fs::mount`s it at
   `<exe dir>/modules`: every `import_fs` query under that directory is answered from memory, never from disk, so paths, module names
   and error file names are those of the `--standalone` folder. ⚠ Anything the run path reads from `modules/` must go through
   `import_fs` (`build_entry_modules` / `read_manifest` / `program_image::load` do).
 - Python files in the bundle are imported from memory: `install_bundle_importer` (`py_interop/modules.rs`) puts a `sys.path_hooks`
   hook first that owns the mounted paths (`SourceLoader`, packages and namespace packages). No `.pyd`.
-- The `.arc` native code is loaded from memory (4-3, above): a bundled program writes nothing to `%TEMP%` (`standalone_gate.ps1`
-  checks that each run's own temporary folder stays empty).
+- The `.arc` native code is loaded from memory (4-3, above), and a linked program loads nothing: neither writes to `%TEMP%`
+  (`standalone_gate.ps1` checks that each run's own temporary folder stays empty).
 
 ### The runtime lib without the VM (`crates/arrow-core`, full_compile_plan.md 6-3, D-20)
 The same `src/` built with the feature `vm` off (`cargo check -p arrow-core`; `test_build_gate.ps1` runs it). It can only run
@@ -314,7 +336,7 @@ function without machine code is a `NativeLoadError` (`vm::not_runnable`).
 - ⚠ Do not move hot functions to another file to separate them: a move changes the codegen units and has slowed the VM by 10%
   before. Put the attribute in place.
 - The build id (`runtime_version`) ignores the feature `vm`, so `arrow` accepts an exe built from either lib.
-- The shipped DLL and exe link this lib (6-5). `standalone_gate.ps1` refuses to run when either contains the VM (the string
+- The shipped DLL, static library and exe link this lib (6-5). `standalone_gate.ps1` refuses to run when one contains the VM (the string
   `AR_VM_DUMP`, which only the VM's compiler has).
 - ⚠ Never link `arrow` and `arrow-core` into one binary (same sources, same symbols). The tests of `crates/arrow-runtime` and
   `crates/arrow-standalone` use `arrow` as a dev-dependency to build programs, and must not name the crate under test from Rust.

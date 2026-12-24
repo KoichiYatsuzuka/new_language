@@ -5,7 +5,8 @@
 // 中身のバイト列は `crate::image_codec`。書いた arrow と同じビルドだけが読む（`standalone.json` の `runtime`）。
 //
 // 構文木は、走らせるときに読む部分だけを書く（関数の本体や最上位の文の中身は機械語にあり、写しには残さない・[`runtime_tree`]・6-6）。
-// `.arc` から読むのは機械語だけで、元のソースはどこにも入らない。`arrow.exe` は今までどおり `.ar` / `.arc` のソースから処理する。
+// `.arc` から読むのは機械語だけで（exe に直接リンクしたプログラムには `.arc` も無い・6-7）、元のソースはどこにも入らない。`arrow.exe` は
+// 今までどおり `.ar` / `.arc` のソースから処理する。
 
 mod runtime_tree;
 
@@ -42,10 +43,18 @@ pub struct ModuleCode {
     pub lang: String,
     /// `import` 文の本体につく名前（`pkg.util`）
     pub name: String,
-    /// `.arc`（`modules/` からの相対・`/` 区切り）
-    pub arc: String,
+    pub code: CodePlace,
     /// エラーに出すファイル名（入口のディレクトリからの相対）
     pub file: String,
+}
+
+/// 機械語の在りか。
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub enum CodePlace {
+    /// `.arc`（`modules/` からの相対・`/` 区切り）
+    Arc(String),
+    /// exe に直接リンクしたモジュールの名前（公開の記号の頭になる・`crate::linked`・6-7）
+    Linked(String),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -72,8 +81,11 @@ pub fn load(file: &Path, modules: &Path, entry_dir: &Path) -> Result<Prepared, S
     let bytes = crate::import_fs::read(file).map_err(|e| broken(e.to_string()))?;
     let image: Image = image_codec::read_with_paths(&bytes, entry_dir).map_err(|e| broken(e.to_string()))?;
     let table = image.modules.into_iter().map(|m| {
-        let arc = m.arc.split('/').fold(modules.to_path_buf(), |p, part| p.join(part));
-        ((m.lang, m.name), (arc, m.file))
+        let place = match m.code {
+            CodePlace::Arc(arc) => Found::Arc(arc.split('/').fold(modules.to_path_buf(), |p, part| p.join(part))),
+            CodePlace::Linked(module) => Found::Linked(module),
+        };
+        ((m.lang, m.name), (place, m.file))
     });
     MODULES.with(|t| t.borrow_mut().extend(table));
     let types = image_codec::to_bytes(&image.builtin_types).map_err(|e| broken(e.to_string()))?;
@@ -83,8 +95,14 @@ pub fn load(file: &Path, modules: &Path, entry_dir: &Path) -> Result<Prepared, S
 }
 
 thread_local! {
-    /// まだ読み込んでいないモジュールの機械語の在りか（タグと名前 → `.arc`・エラーに出すファイル名）
-    static MODULES: RefCell<HashMap<(String, String), (PathBuf, String)>> = RefCell::new(HashMap::new());
+    /// まだ読み込んでいないモジュールの機械語の在りか（タグと名前 → 在りか・エラーに出すファイル名）
+    static MODULES: RefCell<HashMap<(String, String), (Found, String)>> = RefCell::new(HashMap::new());
+}
+
+/// [`CodePlace`] の、`.arc` を絶対パスにしたもの。
+enum Found {
+    Arc(PathBuf),
+    Linked(String),
 }
 
 /// 組み込みの型の宣言のバイト列。構文木は別のスレッドへ渡せないので、使うスレッドが 1 度ずつ読む。
@@ -92,9 +110,20 @@ static BUILTIN_TYPES: OnceLock<Vec<u8>> = OnceLock::new();
 
 /// 写しから読んだプログラムの、モジュール `name`（`import[lang]` で読むもの）の機械語。写しに無ければ `None`。
 pub fn module_code(lang: &str, name: &str) -> Result<Option<ModuleNative>, String> {
-    let Some((arc, file)) = MODULES.with(|t| t.borrow_mut().remove(&(lang.to_string(), name.to_string()))) else { return Ok(None) };
+    let Some((place, file)) = MODULES.with(|t| t.borrow_mut().remove(&(lang.to_string(), name.to_string()))) else { return Ok(None) };
+    let arc = match place {
+        Found::Linked(module) => return Ok(linked_code(module, file)),
+        Found::Arc(arc) => arc,
+    };
     let loaded = crate::partial_compiler::load_tlc(&arc).map_err(|e| format!("NativeLoadError: cannot load '{file}': {e}"))?;
     Ok(loaded.native.map(|(_, payload)| ModuleNative { payload, module: Some(loaded.name), file: Some(file) }))
+}
+
+/// この exe に直接リンクしたモジュール `module` の機械語。文の無いモジュールはリンクするものが無いので `None`。`file` はエラーに出すファイル名。
+pub fn linked_code(module: String, file: String) -> Option<ModuleNative> {
+    let head = crate::partial_compiler::llvm_codegen::public_names::symbol_head(&module);
+    crate::linked::has_module(&head)
+        .then_some(ModuleNative { payload: crate::partial_compiler::NativePayload::Linked, module: Some(module), file: Some(file) })
 }
 
 /// 写しが持つ組み込みの型の宣言。写しから走らせていなければ `None`（`builtins.ars` を解析する）。

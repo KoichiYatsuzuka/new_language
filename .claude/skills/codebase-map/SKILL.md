@@ -25,7 +25,7 @@ Two layers, maintained differently:
 - `scripts/` — 検証・計測スクリプト（何をいつ走らせるかは `CLAUDE.md`）。`generate-codebase-map.ps1` もここ
 
 ### src/ — Rust implementation (primary)
-- Root files: `main.rs` thin entry of `arrow.exe` (calls `lib.rs`'s `main`); `lib.rs` module tree and run pipeline (`run_program` = `cli::prepare` + `run_prepared`); `cli.rs` what only `arrow.exe` uses (command line, `prepare` = lex/parse/expand/check, `--compile`…, feature `vm` only); `program_image.rs` / `image_codec.rs` the processed form of a standalone program that is read at start-up instead of its sources (full_compile_plan.md 6-2); `repl.rs` REPL; `token.rs` Token enum + Span;
+- Root files: `main.rs` thin entry of `arrow.exe` (calls `lib.rs`'s `main`); `lib.rs` module tree and run pipeline (`run_program` = `cli::prepare` + `run_prepared`); `cli.rs` what only `arrow.exe` uses (command line, `prepare` = lex/parse/expand/check, `--compile`…, feature `vm` only); `program_image.rs` / `image_codec.rs` the processed form of a standalone program that is read at start-up instead of its sources (full_compile_plan.md 6-2); `linked.rs` the symbol table and entry of a program whose machine code is linked into the exe (6-7); `repl.rs` REPL; `token.rs` Token enum + Span;
   `ast/` AST node definitions; `interpreter.rs` re-export shim for `interpreter/`;
   `module_path.rs` **the import search rule** (CPython: absolute from the entry dir, relative from the
   file) and per-file module names — shared by the parser (every `[lang]`) and the runtime;
@@ -131,7 +131,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (491 files, 216303 lines)
+src/  (493 files, 216896 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (372)
@@ -139,7 +139,7 @@ src/  (491 files, 216303 lines)
   ast_rewrite.rs (296)
   bundle.rs (171)
   cb_count.rs (123)
-  cli.rs (698)
+  cli.rs (699)
   decl_names.rs (264)
   default_fns.rs (206)
   diag_out.rs (302)
@@ -147,14 +147,15 @@ src/  (491 files, 216303 lines)
   image_codec.rs (736)
   import_fs.rs (575)
   interpreter.rs (1583)
-  lib.rs (588)
+  lib.rs (648)
+  linked.rs (148)
   main.rs (5)
-  mem_dll.rs (440)
+  mem_dll.rs (443)
   module_path.rs (433)
   nested_defs.rs (88)
   obj_census.rs (114)
   prof.rs (558)
-  program_image.rs (195)
+  program_image.rs (224)
   py_stubs.rs (63)
   py_stubs_generated.rs (90)
   readonly_fns.rs (547)
@@ -300,7 +301,7 @@ src/  (491 files, 216303 lines)
       mod.rs (354)
       modules.rs (1055)
       native_body.rs (221)
-      native_module.rs (451)
+      native_module.rs (458)
       vars.rs (606)
     ffi_boundary/
       tests.rs (226)
@@ -421,7 +422,7 @@ src/  (491 files, 216303 lines)
       meta.rs (93)
       meta_projection.rs (568)
       mod.rs (54)
-      native.rs (681)
+      native.rs (692)
       objects.rs (284)
       owned_addr.rs (311)
       ptr.rs (960)
@@ -532,9 +533,10 @@ src/  (491 files, 216303 lines)
       metafn.rs (352)
       mod.rs (37)
   partial_compiler/
-    mod.rs (25)
-    module_compiler.rs (646)
-    standalone.rs (889)
+    linker.rs (128)
+    mod.rs (27)
+    module_compiler.rs (689)
+    standalone.rs (991)
     stub_gen.rs (360)
     llvm_codegen/
       blk.rs (968)
@@ -572,7 +574,7 @@ src/  (491 files, 216303 lines)
       owned_returns.rs (395)
       owned_stores.rs (472)
       pinned.rs (104)
-      public_names.rs (89)
+      public_names.rs (129)
       self_rewind.rs (461)
       self_zero.rs (207)
       spec.rs (499)
@@ -620,7 +622,7 @@ src/  (491 files, 216303 lines)
       codegen/
         tests.rs (27)
     standalone/
-      tests.rs (221)
+      tests.rs (240)
   program_image/
     runtime_tree.rs (455)
   readonly_fns/
@@ -918,7 +920,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   prof_stacks.ps1 (200)
   py_boundary_bench.ps1 (70)
   release.ps1 (294)
-  release_smoke.ps1 (90)
+  release_smoke.ps1 (97)
   repl_session.ps1 (77)
   run_extension_debug.ps1 (92)
   scan_examples.ps1 (63)
@@ -926,7 +928,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   speed_modes.ps1 (431)
   speed_vs_python.ps1 (188)
   stale_doc_refs.ps1 (174)
-  standalone_gate.ps1 (780)
+  standalone_gate.ps1 (806)
   str_append_bench.ps1 (31)
   structure_check.ps1 (23)
   syntax_cov.ps1 (220)
@@ -952,7 +954,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (1248)
+  full_compile_log.md (1325)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
@@ -989,8 +991,8 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 
 (repo root)
   ar_config.json (38)
-  CLAUDE.md (244)
+  CLAUDE.md (242)
   README.md (333)
 ```
-_Generated 2026-12-24 by generate-codebase-map.ps1_
+_Generated 2026-12-25 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

@@ -1,12 +1,35 @@
-//! 出来合いの exe の試験（full_compile_plan.md 4-1・4-2）: `.ar` から `--standalone` と同じ形のフォルダ（`modules/`）を作って
-//! （`arrow::build_standalone_modules`・clang が要る）`arrow::bundle_folder` で 1 つの exe にまとめ、フォルダを消してから、別の作業
-//! ディレクトリで exe だけを走らせる。`--standalone-exe`（`arrow::build_standalone_exe`）は `.ar` から exe を直接作る。全部のテストを
-//! `arrow <テスト>.ar` と比べるのは `standalone_gate.ps1 -Goal 2`。
+//! 1 つの exe のプログラムの試験（full_compile_plan.md 4-1・4-2・6-7）。
+//!
+//! - 出来合いの exe: `.ar` から `--standalone` と同じ形のフォルダ（`modules/`）を作って（`arrow::build_standalone_modules`・clang が要る）
+//!   `arrow::bundle_folder` で 1 つの exe にまとめ、フォルダを消してから、別の作業ディレクトリで exe だけを走らせる。
+//! - 静的ライブラリ: `--standalone-exe`（`arrow::build_standalone_exe`）が `.ar` から作る、機械語をリンクした exe を走らせる。
+//!
+//! 全部のテストを `arrow <テスト>.ar` と比べるのは `standalone_gate.ps1 -Goal 2`。
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 const BASE: &str = env!("CARGO_BIN_EXE_arrow_standalone");
+
+/// 実行時の静的ライブラリ。`cargo test` はこれを作らない（テストがリンクする形の lib ではない）ので、ここで同じ設定で作る。
+fn runtime_lib() -> PathBuf {
+    static LIB: OnceLock<PathBuf> = OnceLock::new();
+    LIB.get_or_init(|| {
+        // テストの exe は `target/<profile>/deps` にある
+        let exe = std::env::current_exe().unwrap();
+        let profile_dir = exe.ancestors().nth(2).unwrap();
+        let mut cargo = Command::new(env!("CARGO"));
+        cargo.args(["build", "-p", "arrow-standalone", "--lib", "--target-dir"]).arg(profile_dir.parent().unwrap());
+        if !cfg!(debug_assertions) {
+            cargo.arg("--release");
+        }
+        let out = cargo.output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        profile_dir.join("arrow_standalone_rt.lib")
+    })
+    .clone()
+}
 
 /// 束の付いていない exe が答える版。
 fn base_version() -> String {
@@ -118,25 +141,49 @@ fn the_bare_exe_tells_its_version_only() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// `--standalone-exe`（4-2）: 入口の `.ar` から、フォルダに exe 1 つだけを作る。ソースを消しても動き（空のパッケージ・入口より上の
-/// モジュールを含む）、作り直すと置き換わる。`--standalone-exe` が作っていない exe は上書きしない。
-#[test]
-fn the_entry_becomes_one_exe() {
-    let root = std::env::temp_dir().join(format!("ar_standalone_exe_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let files = [
-        ("app/run.ar", "from ..lib.util import f\nimport empty\nprint(f(41))\nprint(args)\n"),
-        ("lib/util.ar", "fn f(let x: int) -> int:\n    return x + 1\n"),
-        ("taken/run.exe", "mine"),
-    ];
+/// 一時フォルダ `root` に `files`（パス・中身）を置く。
+fn write_files(root: &Path, files: &[(&str, &str)]) {
     for (path, text) in files {
         let p = root.join(path);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
     }
+}
+
+/// `--standalone-exe`（4-2・6-7）: 入口の `.ar` から、フォルダに exe 1 つだけを作る。ソースを消しても動き（空のパッケージ・文の無い
+/// モジュール・入口より上のモジュールを含む）、作り直すと置き換わる。機械語は exe にリンクしてあり、後ろの束に `.arc` は無い。
+/// `--standalone-exe` が作っていない exe は上書きしない。
+#[test]
+fn the_entry_becomes_one_exe() {
+    let root = std::env::temp_dir().join(format!("ar_standalone_exe_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let run_ar = "\
+from ..lib.util import f
+import empty
+import nothing
+fn deep(n: int) -> int:
+    if n == 0:
+        return 0
+    return deep(n - 1) + 1
+print(f(41))
+print(args)
+if \"fail\" in args:
+    f(-1)
+if \"deep\" in args:
+    print(deep(100000000))
+";
+    write_files(
+        &root,
+        &[
+            ("app/run.ar", run_ar),
+            ("app/nothing.ar", "# no statement\n"),
+            ("lib/util.ar", "fn f(let x: int) -> int:\n    if x < 0:\n        raise ValueError(\"negative\")\n    return x + 1\n"),
+            ("taken/run.exe", "mine"),
+        ],
+    );
     std::fs::create_dir_all(root.join("app/empty")).unwrap();
-    let (entry, out) = (root.join("app/run.ar"), root.join("out"));
-    match arrow::build_standalone_exe(&entry, &out, Path::new(BASE)) {
+    let (entry, out, lib) = (root.join("app/run.ar"), root.join("out"), runtime_lib());
+    match arrow::build_standalone_exe(&entry, &out, &lib) {
         Err(e) if e.contains("clang not found") => {
             eprintln!("SKIPPED: clang is not available");
             let _ = std::fs::remove_dir_all(&root);
@@ -145,19 +192,86 @@ fn the_entry_becomes_one_exe() {
         r => r.unwrap(),
     }
     // 作り直すと置き換わる（一時ファイルは残らない）
-    arrow::build_standalone_exe(&entry, &out, Path::new(BASE)).unwrap();
+    arrow::build_standalone_exe(&entry, &out, &lib).unwrap();
     let names: Vec<_> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(names, ["run.exe"]);
-    let e = arrow::build_standalone_exe(&entry, &root.join("taken"), Path::new(BASE)).unwrap_err();
+    let e = arrow::build_standalone_exe(&entry, &root.join("taken"), &lib).unwrap_err();
     assert!(e.contains("was not made by `--standalone-exe`"), "{e}");
     assert_eq!(std::fs::read_to_string(root.join("taken/run.exe")).unwrap(), "mine");
+    // 別のソースから作った静的ライブラリ（ここでは空の書庫）とはリンクしない
+    std::fs::write(root.join("old.lib"), "!<arch>\n").unwrap();
+    let e = arrow::build_standalone_exe(&entry, &root.join("old"), &root.join("old.lib")).unwrap_err();
+    assert!(e.contains("was built from different sources or settings than this arrow"), "{e}");
+    assert!(!root.join("old").exists());
 
     std::fs::remove_dir_all(root.join("app")).unwrap();
     std::fs::remove_dir_all(root.join("lib")).unwrap();
     let cwd = root.join("cwd");
     std::fs::create_dir_all(&cwd).unwrap();
-    let r = run(&out.join("run.exe"), &["--x", "1"], &cwd);
+    let exe = out.join("run.exe");
+    let r = run(&exe, &["--x", "1"], &cwd);
     assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (Some(0), "42\n{'x': '1'}\n", ""));
+    // エラーのファイル名は、リンクしたモジュールのものも入口からの相対
+    let r = run(&exe, &["--fail"], &cwd);
+    let util = Path::new("..").join("lib").join("util.ar");
+    for want in [format!("File \"{}\", line 3", util.display()), "File \"run.ar\", line 11".to_string(), "ValueError: negative".to_string()] {
+        assert!(r.code == Some(1) && r.stderr.contains(&want), "missing {want:?} in:\n{}", r.stderr);
+    }
+
+    // 深すぎる再帰で落ちるときは、理由を出す（`main` が Rust のものでないので、標準ライブラリの表示が付かない）
+    let r = run(&exe, &["--deep"], &cwd);
+    assert!(r.code != Some(0) && r.stderr.contains("thread 'arrow-main' has overflowed its stack"), "{:?}\n{}", r.code, r.stderr);
+
+    // exe の中の PE は exe 自身だけ（モジュールの DLL は無い）で、公開する記号も無い
+    let bytes = std::fs::read(&exe).unwrap();
+    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let is_pe = |at: usize| at + 0x40 < bytes.len() && bytes[at..].starts_with(b"MZ") && {
+        let pe = at + u32_at(at + 0x3c);
+        pe + 4 <= bytes.len() && bytes[pe..].starts_with(b"PE\0\0")
+    };
+    assert_eq!((0..bytes.len()).filter(|&at| is_pe(at)).collect::<Vec<_>>(), [0]);
+    assert_eq!(u32_at(u32_at(0x3c) + 24 + 112), 0, "the exe has an export table");
+    // 後ろの束が無くなった exe は、足りないことを言って止まる
+    std::fs::write(&exe, &bytes[..bytes.len() - 1]).unwrap();
+    let r = run(&exe, &[], &cwd);
+    assert!(r.code == Some(1) && r.stderr.contains("it holds a part of the program"), "{}", r.stderr);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 同じファイルを 2 つのモジュールとして読むプログラム（`import m` と `import[ar] m`・入口を import し直す）は、機械語も 2 つ持つ:
+/// クラスは別々の型で、`static mut` も入れ子の関数の定義も混ざらない（DLL を 2 回読み込むのと同じ）。
+#[test]
+fn a_file_read_as_two_modules_has_two_copies() {
+    let root = std::env::temp_dir().join(format!("ar_standalone_twice_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    write_files(
+        &root,
+        &[
+            (
+                "run.ar",
+                "import m\nimport[ar] m as k\nimport other\nclass Own:\n    let n: int\n    fn __init__(mut self, n: int) -> None:\n        self.n = n\n\
+                 let a = m.Tag(1)\nlet b = k.Tag(2)\nlet c = k.Tag(3)\n\
+                 print(m.Tag.made, k.Tag.made, isinstance(a, m.Tag), isinstance(b, m.Tag), isinstance(b, k.Tag))\nprint(m.adder(1)(10), k.adder(2)(10))\nprint(Own(5).n)\n",
+            ),
+            (
+                "m.ar",
+                "class Tag:\n    static mut made: int = 0\n    let n: int\n    fn __init__(mut self, n: int) -> None:\n        self.n = n\n        Tag.made += 1\n\
+                 fn adder(a: int) -> function[let int]->int:\n    fn add(b: int) -> int:\n        return a + b\n    return add\n",
+            ),
+            ("other.ar", "let x = 1\n"),
+        ],
+    );
+    let expected = "1 2 True False True\n11 12\n5\n";
+    match arrow::build_standalone_exe(&root.join("run.ar"), &root.join("out"), &runtime_lib()) {
+        Err(e) if e.contains("clang not found") => {
+            eprintln!("SKIPPED: clang is not available");
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        r => r.unwrap(),
+    }
+    let r = run(&root.join("out/run.exe"), &[], &root);
+    assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (Some(0), expected, ""));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -168,7 +282,7 @@ fn a_debugger_statement_is_a_build_error() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("run.ar"), "fn f(let x: int) -> int:\n    break_point\n    return x\nprint(f(1))\n").unwrap();
-    let e = arrow::build_standalone_exe(&root.join("run.ar"), &root.join("out"), Path::new(BASE)).unwrap_err();
+    let e = arrow::build_standalone_exe(&root.join("run.ar"), &root.join("out"), &runtime_lib()).unwrap_err();
     assert!(e.contains("contains no interpreter") && e.contains("`f`: a debugger statement"), "{e}");
     assert!(!root.join("out/run.exe").exists());
     let _ = std::fs::remove_dir_all(&root);

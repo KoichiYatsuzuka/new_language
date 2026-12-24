@@ -7,9 +7,11 @@
 #    (<name>.exe = arrow_launcher.exe + arrow_runtime.dll, full_compile_plan.md 3-4) prints 3 with PATH narrowed to
 #    System32 (no arrow.exe, no .ar). This catches a deploy folder whose arrow_runtime.dll / arrow_launcher.exe are
 #    missing or come from another build (--standalone refuses them).
-# 3. arrow.exe --standalone-exe builds it into a second folder as one exe (arrow_standalone.exe + the modules,
-#    full_compile_plan.md 4-2), which prints 3 alone in that folder, PATH narrowed the same way. This catches a missing
-#    or stale arrow_standalone.exe.
+# 3. arrow.exe --standalone-exe builds it into a second folder as one exe (the modules linked with arrow_standalone_rt.lib,
+#    full_compile_plan.md 6-7), which prints 3 alone in that folder, PATH narrowed the same way. This catches a missing
+#    or stale arrow_standalone_rt.lib.
+# 4. arrow.exe --bundle packs the folder of step 2 into one exe (arrow_standalone.exe + the modules, full_compile_plan.md
+#    4-1), which prints 3 too. This catches a missing or stale arrow_standalone.exe.
 # The script and the temporary folder are removed afterwards. Last line: RELEASE-SMOKE: ok; exit 1 on a failure.
 #
 # ASCII-only on purpose (see release.ps1).
@@ -79,6 +81,11 @@ try {
     $made = @(Get-ChildItem -LiteralPath $one -Force | ForEach-Object Name)
     if ($made.Count -ne 1 -or $made[0] -ne "$stem.exe") { throw "--standalone-exe made '$($made -join ', ')' instead of $stem.exe alone" }
     Assert-Three (Invoke-Smoke (Join-Path $one "$stem.exe") '' $one $narrow) "the one exe built by --standalone-exe ($stem.exe)"
+
+    $bundled = Join-Path $out 'bundled\program.exe'
+    $b = Invoke-Smoke $exe ('--bundle "{0}" -o "{1}"' -f $out, $bundled) $ArrowDir $null
+    if ($b.Code -ne 0) { Write-Host $b.Out; Write-Host $b.Err -ForegroundColor Red; throw "arrow.exe --bundle failed (exit $($b.Code))" }
+    Assert-Three (Invoke-Smoke $bundled '' (Split-Path -Parent $bundled) $narrow) 'the one exe packed by --bundle (program.exe)'
 } catch {
     Write-Host "RELEASE-SMOKE: FAILED ($($_.Exception.Message))" -ForegroundColor Red
     exit 1

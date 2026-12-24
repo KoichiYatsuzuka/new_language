@@ -15,11 +15,12 @@ fn main() {
     if let Ok(dll) = std::env::var("AR_RT_HOST_DLL") {
         host(&dll);
     }
-    let cases: [(&str, fn()); 4] = [
+    let cases: [(&str, fn()); 5] = [
         ("runs_the_entry_with_user_args", runs_the_entry_with_user_args),
         ("file_names_are_relative_to_the_entry", file_names_are_relative_to_the_entry),
         ("rejects_an_entry_that_is_not_arc", rejects_an_entry_that_is_not_arc),
         ("reports_its_version", reports_its_version),
+        ("exports_only_its_two_functions", exports_only_its_two_functions),
     ];
     for (name, case) in cases {
         case();
@@ -161,4 +162,27 @@ fn reports_its_version() {
             if ver.split('.').count() == 3 && n.parse::<u32>().is_ok() && id.len() == 16 && u64::from_str_radix(id, 16).is_ok()),
         "{v:?}"
     );
+}
+
+/// 公開するのは 2 つの関数だけ。cdylib は、リンクした lib の `#[no_mangle]` / `#[export_name]` の関数も公開してしまうので、`arrow-core` に
+/// 付けるとここで落ちる。
+fn exports_only_its_two_functions() {
+    let dll = std::fs::read(dll_path()).unwrap();
+    let u16_at = |at: usize| u16::from_le_bytes(dll[at..at + 2].try_into().unwrap()) as usize;
+    let u32_at = |at: usize| u32::from_le_bytes(dll[at..at + 4].try_into().unwrap()) as usize;
+    // PE の見出し（PE32+）: 公開の表の番地はデータの表の先頭、節の表はその後ろ
+    let pe = u32_at(0x3c);
+    let sections = pe + 24 + u16_at(pe + 20);
+    let offset = |rva: usize| {
+        (0..u16_at(pe + 6))
+            .map(|i| sections + 40 * i)
+            .find(|&s| (u32_at(s + 12)..u32_at(s + 12) + u32_at(s + 8)).contains(&rva))
+            .map(|s| rva - u32_at(s + 12) + u32_at(s + 20))
+            .unwrap_or_else(|| panic!("no section holds {rva:#x}"))
+    };
+    let exports = offset(u32_at(pe + 24 + 112));
+    let names = offset(u32_at(exports + 32));
+    let name = |i: usize| CStr::from_bytes_until_nul(&dll[offset(u32_at(names + 4 * i))..]).unwrap().to_str().unwrap();
+    let got: Vec<&str> = (0..u32_at(exports + 24)).map(name).collect();
+    assert_eq!(got, ["arrow_run_entry", "arrow_runtime_version"]);
 }

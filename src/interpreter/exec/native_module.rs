@@ -124,27 +124,34 @@ mod bound {
             }
         }
 
-        /// DLL を読み込んで初期化する。
+        /// モジュールの機械語を読み込んで初期化する。
         ///
         /// - `from_memory` なら（`.arc` の生成コード）、Windows ではファイルに書かずにメモリから読み込む（`crate::mem_dll`・full_compile_plan.md
         ///   4-3・D-8）。名前（`native_libs` の鍵・エラーの表示）は `<memory>\<stem>_tl_<中身のハッシュ>.dll`。`AR_NATIVE_FROM_FILE=1` と
         ///   Windows 以外は下と同じくファイルから読む
+        /// - この exe に直接リンクしてあれば（6-7）、読み込むものは無い。名前は `<linked>\<モジュール>.obj`
         /// - そうでなければ（`import[rs]` の中継は TLS を使う）、一時ディレクトリに置いて OS のローダーで読む。同じ中身の DLL が置いてあれば
         ///   書き直さない（書き直すと読み込みのたびに検査を受ける・copy_alloc_speed_plan.md 7-8）
         ///
         /// 生成コードが直接呼ぶ import 先の関数の宣言が、モジュールの本体 `body` の今の import 先と違えばエラー（`llvm_codegen::extern_fns`・5-8）。
         fn load_module_dll(&mut self, stem: &str, native: ModuleNative, from_memory: bool, body: &[Stmt]) -> Result<ModuleDll, String> {
-            let NativePayload::Dll(bytes) = native.payload;
             let prefix = format!("{stem}_tl");
             let head = native.module.as_deref().map(symbol_head).unwrap_or_default();
-            let (lib, path) = if from_memory && !crate::partial_compiler::native_from_file() {
-                load_from_memory(&prefix, &bytes, head)?
-            } else {
-                let path = crate::partial_compiler::materialize_native_lib(&prefix, &bytes)
-                    .map_err(|e| format!("cannot write temp DLL: {e}"))?;
-                // SAFETY: 今の exe か、版の合う arrow が作った DLL（`.arc` の版は読み込みの前に照らした）
-                let lib = unsafe { libloading::Library::new(&path) }.map_err(|e| load_error(&e))?;
-                (NativeLibWrapper::from_file(lib, head), path)
+            let (lib, path) = match native.payload {
+                NativePayload::Linked => {
+                    let name = format!("{}.obj", native.module.as_deref().unwrap_or(stem));
+                    (NativeLibWrapper::linked(head), Path::new("<linked>").join(name))
+                }
+                NativePayload::Dll(bytes) if from_memory && !crate::partial_compiler::native_from_file() => {
+                    load_from_memory(&prefix, &bytes, head)?
+                }
+                NativePayload::Dll(bytes) => {
+                    let path = crate::partial_compiler::materialize_native_lib(&prefix, &bytes)
+                        .map_err(|e| format!("cannot write temp DLL: {e}"))?;
+                    // SAFETY: 今の exe か、版の合う arrow が作った DLL（`.arc` の版は読み込みの前に照らした）
+                    let lib = unsafe { libloading::Library::new(&path) }.map_err(|e| load_error(&e))?;
+                    (NativeLibWrapper::from_file(lib, head), path)
+                }
             };
             // 診断 `AR_CB_COUNT`（object_memory_plan.md 3-15）: 回数の表を覚える
             crate::cb_count::register(&path, &lib);
