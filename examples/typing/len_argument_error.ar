@@ -1,0 +1,9 @@
+# 長さを持たない型（とそれを含む Union）の len() は静的なエラー
+class Plain:
+    let n: int
+
+fn size(let x: Union[Plain, list[int]]) -> int:
+    return len(x)           # OperationOnUnion: Plain に __len__ が無い
+
+print(len(Plain(1)))        # NotSized
+print(size([1, 2]))

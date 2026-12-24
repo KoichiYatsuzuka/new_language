@@ -1,0 +1,35 @@
+# len_argument_error.ar — 長さを持たない型の値の `len()` は静的なエラー（open_bugs.md の #49）
+#
+# ⚠ 以前は、`__len__` の無いクラス・関数・ジェネレータと、それを含む `Union` が通り、実行時の `TypeError` になっていた。
+class Plain:
+    mut n: int
+
+class Sizable:
+    mut n: int
+    fn __len__(let self) -> int:
+        return self.n
+
+trait Shape:
+    fn area(let self) -> int:
+        return 1
+
+fn either(let x: Union[Plain, list[int]], let y: Union[Sizable, list[int]], let z: Union[int, str]) -> int:
+    let a = len(y)
+    let b = len(x)              # expect: static OperationOnUnion
+    let c = len(z)              # expect: static OperationOnUnion
+    if x is not Plain:
+        return len(x)
+    return a
+
+fn shape(let s: Shape) -> int:
+    return len(s)               # expect: static NotSized
+
+gen ones() -> int:
+    yield 1
+
+let u: uint = 3
+print(len(Plain(1)))            # expect: static NotSized
+print(len(u))                   # expect: static NotSized
+print(len(ones()))              # expect: static NotSized
+print(len(either))              # expect: static NotSized
+print(len(Sizable(2)))

@@ -14,7 +14,8 @@ impl TypeChecker {
     ///
     /// ⚠ `InferredType` に「大きさを持つ型」は無いので、仮引数の型は `Any` にして
     /// **明らかに持たない型だけ**をここで弾く（7.1 と同じ「判っていて不可なら報告」）。
-    /// ⚠ クラスは `__len__` を定義できるので素通しする。
+    /// ⚠ クラスは、`__len__` が無いと分かるもの（[`Self::lacks_len`]）だけ。`Union` は、長さを持たない型を 1 つでも含めば、絞り込んでから使う
+    ///   （`None` と同じ `OperationOnUnion`・open_bugs.md の #49）。以前はどちらも通り、実行時の `TypeError` になっていた。
     pub(super) fn check_len_argument(&mut self, arg_data: &[(Option<String>, InferredType)], args: &[CallArg]) {
         use InferredType as T;
         let [(None, got)] = arg_data else { return };
@@ -24,17 +25,28 @@ impl TypeChecker {
                 return;
             }
         }
-        let no_len = matches!(
-            got,
-            T::Int | T::Float | T::Complex | T::Bool | T::None | T::Undefined
-        );
-        if !no_len {
-            return;
+        let kind = match got {
+            T::Union(ms) if ms.iter().any(|m| self.lacks_len(m)) => TypeErrorKind::Operation(OperationError::OperationOnUnion {
+                union_type: got.to_string(),
+                op: "len()".to_string(),
+            }),
+            t if self.lacks_len(t) => TypeErrorKind::Call(CallError::NotSized { ty: got.clone() }),
+            _ => return,
+        };
+        self.report_error_at_opt(Self::arg_expr(args, 0), StaticTypeError { kind, span: None });
+    }
+
+    /// 型 `ty` の値が、必ず長さを持たないか（`len()` が実行時に `TypeError`）。分からない型（`Any`・型変数・CPython のクラス）は偽。
+    fn lacks_len(&self, ty: &InferredType) -> bool {
+        use InferredType as T;
+        match ty {
+            T::Int | T::UInt | T::Float | T::Complex | T::Bool | T::None | T::Undefined => true,
+            T::Function { .. } | T::IteratorOf(_) => true,
+            T::NamedInstance(_) | T::GenericInstance { .. } | T::Protocol(..) if !self.is_python_value(ty) => {
+                self.class_and_subst(ty).is_some_and(|(class, _)| !self.member_exists(&class, "__len__"))
+            }
+            _ => false,
         }
-        self.report_error_at_opt(Self::arg_expr(args, 0), StaticTypeError {
-            kind: TypeErrorKind::Call(CallError::NotSized { ty: got.clone() }),
-            span: None,
-        });
     }
 
     /// **組み込みコレクションのメソッド引数**を要素型と照合する（タスク 5.2c・検体 `L14`）。
