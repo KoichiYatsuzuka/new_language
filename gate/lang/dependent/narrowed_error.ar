@@ -1,0 +1,122 @@
+# 別の枝で分かったこと（クラス・長さ・値テンプレート）は、ほかの枝では使えない。
+class A:
+    let k: int
+    fn get(let self, let i: int) {i < 1} -> int:
+        return i
+
+class B:
+    let k: int
+    fn get(let self, let i: int) {i < 10} -> int:
+        return i
+
+class P<|N: int|>:
+    let xs: list[int]<|N|>
+
+class Q<|N: int|>:
+    let ys: list[int]<|N|>
+
+fn need3(let n: int) {n == 3} -> int:
+    return n
+
+fn two(let x: P<|2|>) -> int:
+    return x.xs[1]
+
+fn two_q(let x: Q<|2|>) -> int:
+    return x.ys[1]
+
+fn after(let x: Union[A, B]) -> int:
+    if x is B:
+        return x.get(5)
+    return x.get(5)  # expect: static ConditionFalse
+
+fn twice(let x: Union[A, B]) -> int:
+    if x is B:
+        print(x.get(5))
+    if x is A:
+        return x.get(5)  # expect: static ConditionFalse
+    return 0
+
+# ループの中で入れ替わる変数に、入れ替わる前のクラスは残らない
+fn looped(let y: Union[A, B]) -> int:
+    mut x: Union[A, B] = B(1)
+    mut t = 0
+    for i in range(3):
+        if x is A:
+            t += x.get(5)  # expect: static ConditionFalse
+        x = y
+    return t
+
+fn merged(let c: bool, let a: Union[A, B], let b: Union[A, B]) -> int:
+    mut x: Union[A, B] = a
+    if a is B:
+        print(a.k)
+    if b is B:
+        print(b.k)
+    if c:
+        x = b
+    if x is A:
+        return x.get(5)  # expect: static ConditionFalse
+    return 0
+
+# 宣言した長さは、リストのもの
+fn sized(let x: Union[list[int]<|3|>, dict[str, int]]) -> int:
+    if x is list:
+        print(need3(len(x)))
+    if x is dict:
+        return need3(len(x))  # expect: static ConditionUnproven
+    return 0
+
+fn sized_first(let x: Union[list[int]<|3|>, dict[str, int]]) -> int:
+    if x is dict:
+        return need3(len(x))  # expect: static ConditionUnproven
+    return 0
+
+fn sized_any(let x: Union[list[int]<|3|>, dict[str, int]]) -> int:
+    if x is list:
+        print(len(x))
+    return need3(len(x))  # expect: static ConditionUnproven
+
+fn sized_merged(let c: bool, let x: Union[list[int]<|3|>, dict[str, int]]) -> int:
+    mut y: Union[list[int]<|3|>, dict[str, int]] = x
+    if y is list:
+        print(need3(len(y)))
+        if c:
+            y[0] = 5
+    if y is dict:
+        return need3(len(y))  # expect: static ConditionUnproven
+    return 0
+
+fn grow(mut x: Union[str, list[int]]) -> None:
+    if x is list:
+        x.append(1)
+
+# 文字列に絞り込んだことがあっても、書き換えられる
+fn grown(let c: bool) -> int:
+    mut x: Union[str, list[int]] = [1, 2, 3]
+    if c:
+        x = "abc"
+    if x is list:
+        if len(x) != 3:
+            return 0
+    if x is str:
+        print(len(x))
+    grow(x)
+    if x is list:
+        return need3(len(x))  # expect: static ConditionUnproven
+    return 0
+
+fn inner(let x: Union[dict[str, list[int]<|3|>], list[list[int]]]) -> int:
+    if x is list:
+        if len(x) > 0:
+            return need3(len(x[0]))  # expect: static ConditionUnproven
+    return 0
+
+fn templates(let c: bool, let x: Union[P<|2|>, Q]) -> int:
+    mut y: Union[P<|2|>, Q] = x
+    if y is P:
+        print(two(y))
+        if c:
+            y = P([1, 2])
+    if y is Q:
+        return two_q(y)  # expect: static ConditionUnproven
+    return 0

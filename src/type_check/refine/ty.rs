@@ -331,8 +331,23 @@ impl Shape {
                 }),
                 tags: s.iter().filter(|g| t.contains(g)).cloned().collect(),
             },
+            (Shape::Union(ts), Shape::Union(us)) => us.iter().fold(Shape::Union(ts.clone()), |s, u| s.or_else(u)),
+            (Shape::Union(ts), t @ Shape::Named { .. }) | (t @ Shape::Named { .. }, Shape::Union(ts)) if ts.iter().any(|u| u.same_head(t)) => {
+                Shape::Union(ts.clone()).or_else(t)
+            }
             _ => Shape::Any,
         }
+    }
+
+    /// `Union` の形 `self` の値か、形 `other` の値かのどちらか。
+    fn or_else(self, other: &Shape) -> Shape {
+        let Shape::Union(mut ts) = self else { return self.join(other) };
+        if !ts.iter().any(|t| t.same_head(other) || t == other) {
+            ts.push(other.clone());
+        }
+        // 同じ頭のものは、どれにも合う値だけが入っている（`Flow::check_fits`）
+        ts.iter_mut().filter(|t| t.same_head(other)).for_each(|t| *t = t.join(other));
+        Shape::Union(ts)
     }
 
     pub(crate) fn same_head(&self, other: &Shape) -> bool {

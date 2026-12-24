@@ -272,6 +272,7 @@ impl<'a> Flow<'a> {
             Shape::Named { name, args, values, tags } => {
                 if let Some(vs) = values {
                     if name == "list" {
+                        self.container_as(v, Some("list"), None);
                         self.need_len(v);
                         let have = self.info(v).len.clone();
                         self.check_value(st, have.as_ref(), vs.first().and_then(|p| p.as_ref()), None, at, what, "length");

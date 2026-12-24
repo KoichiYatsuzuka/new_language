@@ -494,8 +494,9 @@ impl Terms {
         let two = |p: &Poly, op: &str, q: &Poly| format!("{} {op} {}", self.show(p), self.show(q));
         match self.term(a) {
             Term::Int(v) | Term::Count(v) | Term::Bool(v) => name(v),
-            Term::Len(v) => format!("len({})", name(v)),
-            Term::Field(v, n) | Term::Flag(v, n) => format!("{}.{n}", name(v)),
+            Term::Len(v) | Term::LenAs(v, _) => format!("len({})", name(v)),
+            // クラスの名前（[`super::flow::Flow::own_arg`]）は書かない
+            Term::Field(v, n) | Term::Flag(v, n) => format!("{}.{}", name(v), n.rsplit("::").next().unwrap_or(n)),
             Term::Is(v, t) | Term::Tag(v, t) => format!("{} is {t}", name(v)),
             Term::Elems(v, _) => format!("the elements of {} are checked", name(v)),
             Term::Div(x, y) => format!("({}) // ({})", self.show(x), self.show(y)),

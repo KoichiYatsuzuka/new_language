@@ -26,6 +26,8 @@ pub(crate) enum Term {
     Int(ValueId),
     /// `len(値)`
     Len(ValueId),
+    /// 組み込みの型 `list` / `dict` … の値として見た時の `len(値)`（[`super::flow::Flow::own_len`]）
+    LenAs(ValueId, &'static str),
     /// 0 以上の整数の値（`uint`・ループの回数）
     Count(ValueId),
     /// インスタンスの値テンプレート（`q.N`）
@@ -144,7 +146,7 @@ impl Terms {
     /// 記号の中に出てくる値と、入れ子の式の記号を渡す。
     pub(crate) fn parts(&self, a: Atom) -> (Option<ValueId>, Vec<Atom>) {
         match self.term(a) {
-            Term::Int(v) | Term::Len(v) | Term::Count(v) | Term::Field(v, _) | Term::Flag(v, _) | Term::Bool(v) | Term::Is(v, _) | Term::Tag(v, _) => {
+            Term::Int(v) | Term::Len(v) | Term::LenAs(v, _) | Term::Count(v) | Term::Field(v, _) | Term::Flag(v, _) | Term::Bool(v) | Term::Is(v, _) | Term::Tag(v, _) => {
                 (Some(*v), Vec::new())
             }
             Term::Div(x, y) | Term::Mod(x, y) | Term::Min(x, y) | Term::Max(x, y) => (None, x.atoms().chain(y.atoms()).collect()),
@@ -276,7 +278,7 @@ impl Terms {
         let me = Poly::atom(a);
         Some(match self.term(a) {
             Term::Int(_) | Term::Field(..) | Term::Items(..) | Term::Item(..) | Term::App(..) | Term::Call(.., Answer::Other) => return None,
-            Term::Len(_) | Term::Count(_) | Term::Call(.., Answer::Count) => Cond::Ge(me),
+            Term::Len(_) | Term::LenAs(..) | Term::Count(_) | Term::Call(.., Answer::Count) => Cond::Ge(me),
             Term::Bool(_) | Term::Is(..) | Term::Tag(..) | Term::Elems(..) | Term::Flag(..) | Term::Num(_) | Term::Same(..) | Term::Less(..)
             | Term::In(..) | Term::Call(.., Answer::Bit) => {
                 let bit = Cond::And(vec![Cond::Ge(me.clone()), Cond::le(&me, &Poly::constant(1))]);

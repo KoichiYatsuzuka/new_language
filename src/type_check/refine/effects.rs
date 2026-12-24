@@ -146,7 +146,7 @@ impl Flow<'_> {
     fn fresh_like(&mut self, v: ValueId, ty: Option<Rc<InferredType>>) -> ValueId {
         let old = self.info(v).clone();
         let ty = ty.or_else(|| Some(Rc::new(InferredType::Unresolved)).filter(|_| old.ty.is_some()));
-        let new = self.new_value(Info { kind: old.kind, ty, ..Info::default() });
+        let new = self.new_value(Info { kind: old.kind, head: old.head, ty, ..Info::default() });
         if old.int.is_some() {
             self.info_mut(new).int = Some(self.terms.poly(Term::Int(new)));
         }
@@ -158,7 +158,10 @@ impl Flow<'_> {
             self.info_mut(new).cond = Some(c);
         }
         if let Some(c) = &old.class {
-            self.instance_of(new, &c.name.clone());
+            // 次に入る値も同じクラスだと言えるのは、変数の型がそのクラスの時だけ
+            let own = self.info(new).ty.clone().and_then(|t| self.class_named(&t.to_string()));
+            self.info_mut(new).wide = own.is_none_or(|d| d.name != c.name);
+            self.instance_of(new, &c.name);
         }
         new
     }
@@ -166,12 +169,12 @@ impl Flow<'_> {
     /// 中身を書き換えられたかもしれない値。数・文字列・`None` は書き換えられないので、そのまま。
     pub(super) fn havoc(&mut self, v: ValueId, how: Touch) -> ValueId {
         let old = self.info(v).clone();
-        // ⚠ 数だと分かっていても、別の枝で `list` に絞り込んだ値（`Union[int, list[int]]`）なら書き換わる
-        let scalar = old.is_none || old.int.is_some() || old.cond.is_some();
+        // ⚠ 数や文字列だと分かっていても、別の枝で `list` やクラスに絞り込んだ値（`Union[int, list[int]]`）なら書き換わる
+        let scalar = (old.is_none || old.int.is_some() || old.cond.is_some()) && old.head.is_none() && old.class.is_none() && old.views.is_empty();
         if old.ty.as_deref().is_some_and(|t| self.is_frozen(t)) {
             return v;
         }
-        if old.kind == Kind::Text || (scalar && old.kind == Kind::Unknown && old.class.is_none()) {
+        if scalar || (old.kind == Kind::Text && old.ty.is_none()) {
             return v;
         }
         let new = self.unknown();
@@ -193,7 +196,7 @@ impl Flow<'_> {
         let len = old.len.map(|l| if resized { self.terms.poly(Term::Len(new)) } else { l });
         let i = self.info_mut(new);
         (i.class, i.args, i.shape, i.fields, i.len, i.kind) = (old.class, old.args, shape, fields, len, old.kind);
-        i.ty = old.ty;
+        (i.ty, i.wide, i.head) = (old.ty, old.wide, old.head);
         new
     }
 
@@ -289,7 +292,7 @@ impl Flow<'_> {
 
     fn rebuild(&mut self, st: &State, v: ValueId, steps: &[Step], new: ValueId) -> ValueId {
         let Some((step, rest)) = steps.split_first() else { return new };
-        let mut info = Info { seq: None, content: None, code: None, app: None, ..self.info(v).clone() };
+        let mut info = Info { seq: None, content: None, code: None, app: None, views: Vec::new(), held: Vec::new(), ..self.info(v).clone() };
         match step {
             Step::Field(n) => {
                 let n = self.field_key(v, n);

@@ -200,6 +200,7 @@ impl<'a> Flow<'a> {
             Ty::Named { name, args, values } => {
                 if let Some(vs) = values {
                     if name == "list" {
+                        self.container_as(v, Some("list"), None);
                         self.need_len(v);
                         let len = self.info(v).len.clone();
                         let len = self.int_value(len);

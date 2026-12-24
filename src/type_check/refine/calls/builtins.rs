@@ -54,6 +54,9 @@ impl<'a> Flow<'a> {
         let ints: Option<Vec<Poly>> = pos.iter().map(|v| self.info(*v).int.clone()).collect();
         match (name, &pos[..]) {
             ("len", [x]) if plain => {
+                if self.is_container_union(*x) {
+                    self.need_len(*x);
+                }
                 if let (Kind::Unknown, None) = (self.info(*x).kind, &self.info(*x).len) {
                     // 自作の `__len__` など: 負にはならない（CPython と同じく実行時に例外）
                     let v = self.unknown();

@@ -240,6 +240,7 @@ impl<'a> Flow<'a> {
                 true => x.val,
                 false => self.merge_values(x.val, y.val, 2, &mut eq_a, &mut eq_b, &mut done),
             };
+            self.terms.label(val, || decl.name.to_string());
             slots.push(Slot { decl, val });
         }
         let mut out = State { slots, facts, dead: false };
@@ -291,8 +292,18 @@ impl<'a> Flow<'a> {
             Some(me)
         };
         let int = poly(self, x.int.clone(), y.int.clone(), Term::Int(v));
-        let len = poly(self, x.len.clone(), y.len.clone(), Term::Len(v));
+        // 違う型の値として見た時の長さは、合わせられない
+        let apart = x.head != y.head && (self.differs_by_type(a) || self.differs_by_type(b));
+        let shape = self.merged_shape(a, b);
+        let info = self.info_mut(v);
+        (info.ty, info.shape) = (ty, shape);
+        if x.head == y.head && x.kind == y.kind {
+            (info.head, info.kind) = (x.head, x.kind);
+        }
+        let own = self.own_len(v);
+        let len = poly(self, x.len.clone().filter(|_| !apart), y.len.clone(), own);
         let class = x.class.clone().filter(|c| y.class.as_ref().is_some_and(|d| d.name == c.name));
+        self.info_mut(v).wide = x.wide || y.wide || class.is_none();
         let mut args = BTreeMap::new();
         if let Some(c) = &class {
             for (n, p) in &x.args {
@@ -302,7 +313,7 @@ impl<'a> Flow<'a> {
                     continue;
                 }
                 let t = c.values.ty(n).and_then(|t| self.template_type(c, t));
-                let me = self.terms.field(v, n, t.as_deref());
+                let me = self.own_arg(v, c, n);
                 eq_a.push(self.terms.same(&me, p, t.as_deref()));
                 eq_b.push(self.terms.same(&me, q, t.as_deref()));
                 args.insert(n.clone(), me);
@@ -332,7 +343,6 @@ impl<'a> Flow<'a> {
                 }
             }
         }
-        let shape = self.merged_shape(a, b);
         let is_none = x.is_none && y.is_none;
         let content = Some(self.root_of(a)).filter(|r| *r == self.root_of(b));
         if content.is_none() {
@@ -348,8 +358,7 @@ impl<'a> Flow<'a> {
         let known = int.is_some() || cond.is_some() || content.is_some() || is_none;
         let info = self.info_mut(v);
         (info.int, info.len, info.cond, info.class) = (int, len, cond, class);
-        (info.args, info.fields, info.shape, info.is_none, info.content) = (args, fields, shape, is_none, content);
-        info.ty = ty;
+        (info.args, info.fields, info.is_none, info.content) = (args, fields, is_none, content);
         if let Some((p, q)) = codes.filter(|_| !known) {
             match p == q {
                 true => self.info_mut(v).code = Some(p),

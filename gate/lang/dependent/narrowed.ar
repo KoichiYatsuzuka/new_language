@@ -1,0 +1,120 @@
+# 絞り込んだ枝ごとに、その枝の型の条件・長さ・値テンプレートで照らす（別の枝で分かったことを持ち越さない）。
+from ...lib.check import check_eq
+
+class A:
+    let k: int
+    fn get(let self, let i: int) {i < 1} -> int:
+        return i
+
+class B:
+    let k: int
+    fn get(let self, let i: int) {i < 10} -> int:
+        return i + 100
+
+class P<|N: int|>:
+    let xs: list[int]<|N|>
+
+class Q<|N: int|>:
+    let ys: list[int]<|N|>
+
+fn need3(let n: int) {n == 3} -> int:
+    return n
+
+fn two(let x: P<|2|>) -> int:
+    return x.xs[1]
+
+fn first(let xs: list[int]) {0 < len(xs)} -> int:
+    return xs[0]
+
+fn either(let x: Union[A, B]) -> int:
+    if x is A:
+        return x.get(0)
+    else:
+        return x.get(5)
+
+fn both(let x: Union[A, B]) -> int:
+    mut t = 0
+    if x is A:
+        t += x.get(0)
+    if x is B:
+        t += x.get(9)
+    if x is A:
+        t += x.get(-1)
+    return t
+
+fn early(let x: Union[A, B]) -> int:
+    if x is A:
+        return x.get(0)
+    return x.get(9)
+
+fn arms(let x: Union[A, B]) -> int:
+    match x:
+        is A:
+            return x.get(0)
+        is B:
+            return x.get(9)
+
+# 書き換えても、同じ枝の中では値テンプレートは変わらない
+fn refilled(let c: bool, let x: Union[P<|2|>, Q]) -> int:
+    mut y: Union[P<|2|>, Q] = x
+    if y is P:
+        if c:
+            y = P([7, 8])
+        return two(y)
+    return 0
+
+fn sized(let x: Union[list[int]<|3|>, dict[str, int]]) -> int:
+    if x is dict:
+        return len(x)
+    if x is list:
+        return need3(len(x)) + x[2]
+    return 0
+
+# 型の分からないまま確かめた長さは、どの型のものとしても使える
+fn filled(let x: Union[list[int], str]) -> int:
+    if len(x) > 0:
+        if x is not str:
+            return first(x)
+    return -1
+
+fn popped(let x: Union[int, list[int]]) -> int:
+    mut y: Union[int, list[int]] = x
+    if y is int:
+        return y + 1
+    if y is list:
+        y.append(1)
+        while len(y) > 3:
+            y.pop()
+        if len(y) == 3:
+            return need3(len(y))
+    return 0
+
+# 作った値のクラスは、広い型の変数に入れても分かっている
+fn made() -> int:
+    let x: Union[A, B] = B(1)
+    if x is B:
+        return x.get(9)
+    return 0
+
+check_eq(either(A(1)), 0, "either a")
+check_eq(either(B(1)), 105, "either b")
+check_eq(both(A(1)), -1, "both a")
+check_eq(both(B(1)), 109, "both b")
+check_eq(early(B(1)), 109, "early")
+check_eq(arms(B(1)), 109, "arms")
+check_eq(refilled(True, P([1, 2])), 8, "refilled")
+check_eq(refilled(False, P([1, 2])), 2, "kept")
+check_eq(sized({"a": 1}), 1, "sized dict")
+check_eq(sized([1, 2, 5]), 8, "sized list")
+check_eq(filled([4]), 4, "filled")
+check_eq(filled("a"), -1, "filled str")
+check_eq(popped([1, 2, 3, 4]), 3, "popped")
+check_eq(popped(4), 5, "popped int")
+check_eq(made(), 109, "made")
+
+# 辞書を入れた変数は、`list` の長さと照らさない
+fn dict_made() -> int:
+    mut x: Union[list[int]<|3|>, dict[str, int]] = {"a": 1}
+    return sized(x)
+
+check_eq(dict_made(), 1, "dict made")

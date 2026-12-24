@@ -35,7 +35,10 @@ impl<'a> Flow<'a> {
         let v = self.eval_inner(st, e);
         self.note_type(v, e, self.type_at(e));
         match self.type_at(e) {
-            Some(InferredType::Unresolved) | None => self.info_mut(v).untyped = true,
+            Some(InferredType::Unresolved) | None => {
+                self.info_mut(v).untyped = true;
+                self.view_as(v, None);
+            }
             Some(t) => {
                 self.info_mut(v).untyped = false;
                 self.typed(v, t);

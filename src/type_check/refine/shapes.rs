@@ -136,6 +136,7 @@ impl Flow<'_> {
         if let Some(vs) = values {
             let names = if name == "list" { Vec::new() } else { self.templates_of(name) };
             if name == "list" {
+                self.container_as(v, Some("list"), None);
                 self.need_len(v);
             } else {
                 self.instance_of(v, name);

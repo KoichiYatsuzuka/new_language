@@ -63,14 +63,37 @@ pub(super) fn recorded(t: &InferredType) -> &InferredType {
 
 /// 長さを持つ組み込みの型の種類。`mut` の Python のオブジェクトの長さは、いつ変わるか分からないので数えない。
 pub(super) fn kind_of(t: &InferredType) -> Kind {
-    use InferredType as T;
-    match t {
-        T::List | T::ListOf(_) => Kind::List,
-        T::Tuple(_) | T::TupleAny => Kind::Tuple,
-        T::Str | T::Bytes => Kind::Text,
-        T::Set | T::SetOf(_) | T::FrozenSet | T::FrozenSetOf(_) | T::Dict | T::DictOf(..) => Kind::Bag,
-        _ => Kind::Unknown,
+    kind_named(container_of(t))
+}
+
+fn kind_named(container: Option<&str>) -> Kind {
+    match container {
+        Some("list") => Kind::List,
+        Some("tuple") => Kind::Tuple,
+        Some("str" | "bytes") => Kind::Text,
+        Some(_) => Kind::Bag,
+        None => Kind::Unknown,
     }
+}
+
+/// 要素を持つ、組み込みの型の名前か。
+fn is_builtin(name: &str) -> bool {
+    matches!(name, "list" | "tuple" | "set" | "frozenset" | "dict")
+}
+
+/// 長さを持つ組み込みの型の名前。
+fn container_of(t: &InferredType) -> Option<&'static str> {
+    use InferredType as T;
+    Some(match t {
+        T::List | T::ListOf(_) => "list",
+        T::Tuple(_) | T::TupleAny => "tuple",
+        T::Str => "str",
+        T::Bytes => "bytes",
+        T::Set | T::SetOf(_) => "set",
+        T::FrozenSet | T::FrozenSetOf(_) => "frozenset",
+        T::Dict | T::DictOf(..) => "dict",
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Clone, Default)]
@@ -94,9 +117,17 @@ pub(super) struct Info {
     pub(super) seq: Option<Seq>,
     /// 読んだフィールド（鍵は [`Flow::field_key`]）
     pub(super) fields: BTreeMap<String, ValueId>,
+    /// クラスの決まらない型（`Union`・trait・`Any` …）の値。`class` は、読む所の型で絞り込んだもの（[`Flow::view_as`]）
+    pub(super) wide: bool,
+    /// `wide` の値を、ほかの枝で別のクラスのものとして見た時に分かったこと
+    pub(super) views: Vec<View>,
     /// 読んだ要素（添字ごと）
     pub(super) elems: Vec<(Poly, ValueId)>,
     pub(super) kind: Kind,
+    /// `len` と `elems` が、どの組み込みの型の値として見た時のものか（[`Flow::container_as`]）。`None` は、どれか分からないまま
+    pub(super) head: Option<&'static str>,
+    /// ほかの枝で、別の組み込みの型の値として見た時の `len` と `elems`
+    pub(super) held: Vec<Held>,
     /// `None` のリテラル
     pub(super) is_none: bool,
     /// 型検査が型を決められなかった式の値（[`Flow::check_untyped`]）
@@ -107,6 +138,22 @@ pub(super) struct Info {
     pub(super) content: Option<ValueId>,
     /// 作った所のループの深さ（外側のループから見て、回るたびに変わる値かを見分ける）
     pub(super) depth: u32,
+}
+
+/// 絞り込んだクラスと、そのクラスのものとして読んだメンバー（[`Info`] の同じ名前のもの）。
+#[derive(Debug, Clone)]
+pub(super) struct View {
+    class: Rc<ClassInfo>,
+    args: BTreeMap<String, Poly>,
+    fields: BTreeMap<String, ValueId>,
+}
+
+/// 組み込みの型 `head` の値として見た時に分かったこと（[`Info`] の同じ名前のもの）。
+#[derive(Debug, Clone)]
+pub(super) struct Held {
+    head: Option<&'static str>,
+    len: Option<Poly>,
+    elems: Vec<(Poly, ValueId)>,
 }
 
 impl Info {
@@ -185,6 +232,13 @@ impl Flow<'_> {
     ///
     /// 型は使っている場所の注釈から来るので、`if x is not None:` の中の `x` のように、絞り込んだ後の型も同じ値に足される。
     pub(super) fn typed(&mut self, v: ValueId, t: &InferredType) {
+        let instance = matches!(t, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. });
+        if self.info(v).wide && !instance {
+            self.view_as(v, None);
+        }
+        let container = container_of(t);
+        let items = if let InferredType::Tuple(items) = t { Some(items.len()) } else { None };
+        self.container_as(v, container, items);
         match t {
             InferredType::Int | InferredType::UInt if self.info(v).int.is_none() => {
                 let p = self.int_symbol(v, *t == InferredType::UInt);
@@ -202,17 +256,13 @@ impl Flow<'_> {
                 };
                 self.info_mut(v).cond = Some(c);
             }
-            InferredType::Tuple(items) if self.info(v).len.is_none() => {
-                self.info_mut(v).len = Some(Poly::constant(items.len() as i128));
-                self.info_mut(v).kind = Kind::Tuple;
-            }
-            t if kind_of(t) != Kind::Unknown => {
-                self.need_len(v);
-                // `Union[list[int], dict[int, int]]` の値は、絞り込むたびに変わる
-                self.info_mut(v).kind = kind_of(t);
-            }
-            InferredType::NamedInstance(_) | InferredType::GenericInstance { .. } if self.info(v).class.is_none() => {
-                self.instance_of(v, &t.to_string());
+            _ if container.is_some() => {}
+            _ if instance && (self.info(v).class.is_none() || self.info(v).wide) => {
+                let name = t.to_string();
+                if self.class_named(&name).is_none() {
+                    self.view_as(v, None);
+                }
+                self.instance_of(v, &name);
                 // 表に無いクラス・trait・`new_type`
                 self.info_mut(v).other = self.info(v).class.is_none();
                 self.name_head(v, t);
@@ -220,13 +270,82 @@ impl Flow<'_> {
             InferredType::Union(ts) if self.info(v).shape.is_none() => {
                 let shape = ts.iter().map(|t| self.shape_of_type(t)).collect::<Option<Vec<_>>>();
                 self.info_mut(v).shape = shape.map(|s| Rc::new(Shape::Union(s)));
+                self.view_as(v, None);
             }
-            InferredType::Any | InferredType::Unresolved | InferredType::Protocol(..) | InferredType::Union(_) | InferredType::Intersection(_) => {}
+            InferredType::Any | InferredType::Unresolved | InferredType::Protocol(..) | InferredType::Union(_) | InferredType::Intersection(_) => {
+                self.view_as(v, None);
+            }
             t => {
                 self.info_mut(v).other = true;
                 self.name_head(v, t);
             }
         }
+    }
+
+    /// 値 `v` を、組み込みの型 `name` の値として見る。`None` は、どれか分からない値として見る。`items`: タプルの型の要素の数。
+    ///
+    /// `Union[list[int]<|3|>, dict[str, int]]` の値は、絞り込んだ枝ごとに替わる（[`Self::view_as`] と同じ）。宣言した長さと要素の形は、
+    /// 別の型の値として見た時には使わない。
+    pub(super) fn container_as(&mut self, v: ValueId, name: Option<&'static str>, items: Option<usize>) {
+        let kind = kind_named(name);
+        let i = self.info(v);
+        if i.head != name || i.kind != kind {
+            match self.own_container(v) {
+                Some(own) if name != Some(own) => return,
+                None if i.head != name && (i.head == Some("tuple") || self.differs_by_type(v)) => self.swap_held(v, name),
+                _ => {}
+            }
+            let i = self.info_mut(v);
+            (i.head, i.kind) = (name, kind);
+        }
+        if name.is_some() && self.info(v).len.is_none() {
+            match items {
+                Some(n) => self.info_mut(v).len = Some(Poly::constant(n as i128)),
+                None => self.need_len(v),
+            }
+        }
+    }
+
+    /// 長さと要素を、組み込みの型 `name` の値として見た時のものに替える。
+    fn swap_held(&mut self, v: ValueId, name: Option<&'static str>) {
+        let i = self.info_mut(v);
+        let old = Held { head: i.head, len: i.len.take(), elems: std::mem::take(&mut i.elems) };
+        if let Some(k) = i.held.iter().position(|h| h.head == name) {
+            let h = i.held.swap_remove(k);
+            (i.len, i.elems) = (h.len, h.elems);
+        }
+        i.held.push(old);
+    }
+
+    /// 長さか要素の形が、どの組み込みの型の値かで違うか。
+    pub(super) fn differs_by_type(&self, v: ValueId) -> bool {
+        let i = self.info(v);
+        let differs = match i.shape.as_deref() {
+            Some(Shape::Union(ts)) => ts.iter().any(|t| matches!(t, Shape::Named { name, .. } if name == "tuple" || (is_builtin(name) && t.refined()))),
+            Some(_) => false,
+            None => i.head.is_some() || i.kind == Kind::Unknown,
+        };
+        differs && self.own_container(v).is_none()
+    }
+
+    /// `list` / `str` … のどれかの値か（どれかは分からない）。
+    pub(super) fn is_container_union(&self, v: ValueId) -> bool {
+        let sized = |t: &Shape| matches!(t, Shape::Named { name, .. } if is_builtin(name) || matches!(name.as_str(), "str" | "bytes"));
+        matches!(self.info(v).shape.as_deref(), Some(Shape::Union(ts)) if ts.iter().all(sized))
+    }
+
+    /// 値 `v` の長さの記号。型によって長さの違う値なら、見ている型ごとに別の記号にする（別の型の値として見た時の長さには、その型だけで
+    /// 成り立つ事実が付いているかもしれない）。
+    pub(super) fn own_len(&self, v: ValueId) -> Term {
+        match self.info(v).head {
+            Some(name) if self.differs_by_type(v) => Term::LenAs(v, name),
+            _ => Term::Len(v),
+        }
+    }
+
+    /// 作った時か宣言で決まっている、組み込みの型の名前。
+    fn own_container(&self, v: ValueId) -> Option<&'static str> {
+        self.type_of_value(v).and_then(|t| container_of(&t))
     }
 
     /// 追わない型の値の、型の名前を覚える。
@@ -264,8 +383,13 @@ impl Flow<'_> {
     /// 値の型の頭（`list`・クラスの名前 …）でありうるもの。分からなければ `None`。
     fn heads(&self, v: ValueId) -> Option<Vec<Shape>> {
         let i = self.info(v);
+        let named = |n: &str| Shape::Named { name: n.to_string(), args: Vec::new(), values: None, tags: Vec::new() };
         match i.shape.as_deref() {
-            Some(Shape::Union(ts)) => return Some(ts.clone()),
+            // 広い型の変数に入れても、作った値の型は分かっている
+            Some(Shape::Union(ts)) => {
+                let made = i.class.as_ref().filter(|_| !i.wide).map(|c| &*c.name).or_else(|| self.own_container(v)).or(i.is_none.then_some("None"));
+                return Some(made.map_or_else(|| ts.clone(), |n| vec![named(n)]));
+            }
             Some(s @ Shape::Named { .. }) => return Some(vec![s.clone()]),
             _ => {}
         }
@@ -280,7 +404,7 @@ impl Flow<'_> {
             _ if i.cond.is_some() => &["bool"],
             _ => return None,
         };
-        Some(names.iter().map(|n| Shape::Named { name: n.to_string(), args: Vec::new(), values: None, tags: Vec::new() }).collect())
+        Some(names.iter().copied().map(named).collect())
     }
 
     /// 値 `v` の型が、形 `t` でありうるか。
@@ -320,7 +444,8 @@ impl Flow<'_> {
         if self.info(v).len.is_some() {
             return;
         }
-        let p = self.declared_len(v).unwrap_or_else(|| self.terms.poly(Term::Len(v)));
+        let own = self.own_len(v);
+        let p = self.declared_len(v).unwrap_or_else(|| self.terms.poly(own));
         self.info_mut(v).len = Some(p);
     }
 
@@ -346,7 +471,7 @@ impl Flow<'_> {
     /// 書き換えるかもしれない（gate の `resize_error.ar`）。
     fn declare_read(&mut self, v: ValueId, declared: &Shape) {
         self.declare_shape(v, declared);
-        if self.info(v).len.is_some() && self.info(v).len == self.terms.known(&Term::Len(v)) {
+        if self.info(v).len.is_some() && self.info(v).len == self.terms.known(&self.own_len(v)) {
             if let Some(n) = self.declared_len(v) {
                 self.info_mut(v).len = Some(n);
             }
@@ -354,35 +479,71 @@ impl Flow<'_> {
         let Some(ci) = self.info(v).class.clone() else { return };
         for (i, n) in ci.values.iter().enumerate() {
             let Some(p) = self.declared_arg(v, &ci, i) else { continue };
-            let own = self.terms.field(v, n, ci.values.ty(n).and_then(|t| t.parsed.as_ref()));
+            let own = self.own_arg(v, &ci, n);
             if self.info(v).args.get(n) == Some(&own) {
                 self.info_mut(v).args.insert(n.clone(), p);
             }
         }
     }
 
-    /// 宣言の形のうち `pick` に合うもの（`Union` は中を探す）。
+    /// 宣言の形のうち `pick` に合うもの（`Union` は中の、今見ている組み込みの型のものを探す）。
     fn shape_member<T>(&self, v: ValueId, pick: impl Fn(&Shape) -> Option<T>) -> Option<T> {
-        fn go<T>(s: &Shape, pick: &dyn Fn(&Shape) -> Option<T>) -> Option<T> {
+        fn go<T>(s: &Shape, inside: bool, head: Option<&str>, pick: &dyn Fn(&Shape) -> Option<T>) -> Option<T> {
             match s {
-                Shape::Union(ts) => ts.iter().find_map(|t| go(t, pick)),
+                Shape::Union(ts) => ts.iter().find_map(|t| go(t, true, head, pick)),
+                Shape::Named { name, .. } if inside && is_builtin(name) && head != Some(name) => None,
                 s => pick(s),
             }
         }
-        go(self.info(v).shape.as_deref()?, &pick)
+        let i = self.info(v);
+        go(i.shape.as_deref()?, false, i.head, &pick)
     }
 
-    /// クラス `name` のインスタンスとして扱う。
+    /// 値 `v` を、クラス `class` のものとして見る。`None` は、クラスの決まらない型の値として見る。
+    ///
+    /// 作った時か宣言でクラスが決まっている値は、広い型で読んでも（`let s: Store = Ints(..)`）そのクラスのまま。決まっていない値は、
+    /// 絞り込んだ枝ごとに見え方が替わる（`if x is A:` の中で分かったことを、`x` が `B` の枝で使わない）。
+    pub(super) fn view_as(&mut self, v: ValueId, class: Option<&Rc<ClassInfo>>) {
+        let i = self.info_mut(v);
+        if i.class.is_some() && !i.wide {
+            return;
+        }
+        i.wide |= class.is_none();
+        if i.class.as_ref().map(|c| &c.name) == class.map(|c| &c.name) {
+            return;
+        }
+        if let Some(class) = i.class.take() {
+            let (args, fields) = (std::mem::take(&mut i.args), std::mem::take(&mut i.fields));
+            i.views.push(View { class, args, fields });
+        }
+        let Some(class) = class else { return };
+        match i.views.iter().position(|w| w.class.name == class.name) {
+            Some(k) => {
+                let w = i.views.swap_remove(k);
+                (i.class, i.args, i.fields) = (Some(w.class), w.args, w.fields);
+            }
+            None => i.class = Some(Rc::clone(class)),
+        }
+    }
+
+    /// クラス `name` のインスタンスとして扱う（[`Self::view_as`]）。
     pub(super) fn instance_of(&mut self, v: ValueId, name: &str) {
         let Some(ci) = self.class_named(name) else { return };
+        self.view_as(v, Some(&ci));
         for (i, n) in ci.values.iter().enumerate() {
             if self.info(v).args.contains_key(n) {
                 continue;
             }
-            let p = self.declared_arg(v, &ci, i).unwrap_or_else(|| self.terms.field(v, n, ci.values.ty(n).and_then(|t| t.parsed.as_ref())));
+            let p = self.declared_arg(v, &ci, i).unwrap_or_else(|| self.own_arg(v, &ci, n));
             self.info_mut(v).args.insert(n.clone(), p);
         }
-        self.info_mut(v).class = Some(ci);
+    }
+
+    /// 値 `v` の、クラス `ci` の値テンプレート `n` の記号。絞り込んで見ている値なら、クラスごとに別の記号にする（別のクラスの同じ名前の
+    /// ものには、そのクラスだけで成り立つ事実が付いているかもしれない）。
+    pub(super) fn own_arg(&mut self, v: ValueId, ci: &ClassInfo, n: &str) -> Poly {
+        let name = if self.info(v).wide { format!("{}::{n}", ci.name) } else { n.to_string() };
+        self.terms.field(v, &name, ci.values.ty(n).and_then(|t| t.parsed.as_ref()))
     }
 
     /// `v` の写し（`mut` への束縛・格納）。中身は同じなので、分かっていることは次に書き換えるまで成り立つ。注釈の無い `mut` に長さの
