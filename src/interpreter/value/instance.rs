@@ -1296,13 +1296,7 @@ impl InstanceData {
                             || vb.class().bases.iter().any(|b| b.as_str() == &**expected)
                     }
                     // protocol は**構造的**に見る（必須メンバーが全て在るか）。
-                    Some(FieldCheck::Protocol(req)) => {
-                        let vb = v_rc.borrow();
-                        req.iter().all(|m| {
-                            vb.class().field_index.contains_key(m.as_str())
-                                || vb.class().methods.contains_key(m)
-                        })
-                    }
+                    Some(FieldCheck::Protocol(p)) => p.has_members(v_rc.borrow().class()),
                     _ => true,
                 };
                 if !ok {

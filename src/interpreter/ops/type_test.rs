@@ -137,7 +137,7 @@ impl Interpreter {
     /// - `name`: `t.name` の名前
     #[inline]
     pub(crate) fn test_type(&self, t: &TypeTest, v: &Value, name: &str) -> bool {
-        if t.protocols.get() == self.protocol_required_members.len() {
+        if t.protocols.get() == self.protocols.len() {
             if let Some(answer) = self.known_answer(t, v) {
                 debug_assert_eq!(answer, self.value_is_type(v, name), "a remembered answer of `is {name}` changed");
                 return answer;
@@ -202,12 +202,12 @@ impl Interpreter {
     /// [`Self::test_type`] の覚えていないとき: 判定して、次も同じになる答えなら覚える。
     #[inline(never)]
     fn test_type_slow(&self, t: &TypeTest, v: &Value, name: &str) -> bool {
-        let protocols = self.protocol_required_members.len();
+        let protocols = self.protocols.len();
         if t.protocols.replace(protocols) != protocols {
             t.forget();
         }
         // protocol は、名前が今何に束縛されているかでも変わる（`value_is_type`）
-        if self.protocol_required_members.contains_key(name) {
+        if self.protocol_named(name).is_some() {
             return self.value_is_type(v, name);
         }
         let Value::Instance(inst) = v else {

@@ -34,7 +34,8 @@ impl Interpreter {
                 "type" => matches!(x, Value::Class(_) | Value::Type(_)),
                 _ => self.value_is_type(x, name),
             }),
-            Value::Trait(t) | Value::Protocol(t) => Ok(self.value_is_type(x, t.name())),
+            Value::Trait(t) => Ok(self.value_is_type(x, t.name())),
+            Value::Protocol(p) => Ok(self.is_of_protocol(x, p)),
             // CPython のクラス（`isinstance(p, m.Dog)`）は CPython の `isinstance`（Arrow のインスタンスは包みで渡るので偽・
             // pandas_import_plan.md 3-1）。⚠ 以前は型でない値として `TypeError` だった。
             Value::PyObject(_) => Self::py_builtin_bool("isinstance", x, spec),

@@ -392,33 +392,10 @@ impl Interpreter {
         if let Some(r) = primitive_ann_matches(type_name, val) {
             return r;
         }
-        // Protocol の実行時チェック: 必須メンバー名が全て存在するか確認する
-        // ⚠ 名前が今 protocol 以外（利用者の `class Sized` / `enum Sized` が組み込みの protocol を隠した・6-7）に
-        //   束縛されていれば、protocol としては見ない（下のクラスの判定へ）。
-        let shadowed = || !matches!(self.get_val(type_name), Some(Value::Protocol(_)) | None);
-        if let Some(required) = self.protocol_required_members.get(type_name).filter(|_| !shadowed()) {
-            return match val {
-                Value::Instance(inst_rc) => {
-                    let inst = inst_rc.borrow();
-                    required.iter().all(|m| {
-                        // 条件を持つメンバーは、protocol を通すと照らせない（型検査の `protocol_misses` と同じ）
-                        (inst.class().field_index.contains_key(m.as_str()) || inst.class().methods.contains_key(m))
-                            && inst.class().checked_entry(m).is_none()
-                            && inst.class().checked_setter(m).is_none()
-                    })
-                }
-                // CPython のオブジェクトは CPython 3.12 の `isinstance(x, Protocol)` と同じく、属性を静的に引く（6-6）
-                Value::PyObject(h) => {
-                    required.iter().all(|m| crate::interpreter::py_interop::py_has_static_attr(h, m))
-                }
-                // 組み込みの値は組み込みの表で見る（`[1, 2] is HasLen` は真・6-6）。⚠ 以前はいつも偽だった
-                _ => match Self::builtin_kind_of_value(val) {
-                    Some(kind) => {
-                        required.iter().all(|m| crate::type_check::builtin_members::has_member(kind, m))
-                    }
-                    None => false,
-                },
-            };
+        // protocol は、必須メンバーの名前が全部あるかを見る。⚠ 名前が今 protocol 以外（利用者の `class Sized` / `enum Sized` が組み込みの
+        // protocol を隠した・6-7）に束縛されていれば、下のクラスの判定へ
+        if let Some(p) = self.protocol_named(type_name) {
+            return self.has_protocol_members(val, p);
         }
         // ここへ来るのは**組み込みでない名前**だけ（クラス・trait・`FileObject` など）。
         match val {
@@ -470,7 +447,7 @@ impl Interpreter {
 
     /// インスタンスの `value_is_type`（答えと決まり方）。**名前が protocol でないとき**だけ呼ぶ。
     pub(crate) fn instance_is_type(&self, inst: &crate::interpreter::InstRef, type_name: &str) -> TypeAnswer {
-        debug_assert!(!self.protocol_required_members.contains_key(type_name));
+        debug_assert!(self.protocol_named(type_name).is_none());
         // 組み込みの型の名前（`object` / `function` …）は、値の種類とクラスのメンバーだけで決まる
         match primitive_ann_matches(type_name, &Value::Instance(inst.clone())) {
             Some(answer) => TypeAnswer::Fixed(answer),
@@ -620,7 +597,8 @@ impl Interpreter {
     /// ⚠ 評価コア（`native` なし）でも使う（別名で書いたテンプレート `m.Box`・known_bugs.md #39）。
     pub(crate) fn dotted_value(&self, path: &str) -> Option<Value> {
         let mut parts = path.split('.');
-        let mut cur = self.get_val(parts.next()?)?;
+        // ⚠ 先頭のモジュールの名前は今の大域から引く（`import` は最上位にしか書けない・`names_another_class` と同じ理由）
+        let mut cur = self.global_var(parts.next()?)?.get_value();
         for seg in parts {
             cur = match &cur {
                 Value::Namespace(ns) => self.namespace_member(ns, seg)?,

@@ -77,6 +77,8 @@ pub(super) struct TaskEnv {
     pub(super) class_copies: Vec<std::rc::Rc<ClassValue>>,
     /// trait の `const` / `static mut` の表（`Interpreter::trait_vars` のコピー・セルはクラスのコピーと共有する・open_bugs.md #32）。
     pub(super) trait_vars: crate::interpreter::exec::TraitVars,
+    /// 定義した protocol の表（以前は送らず、タスクの中の `x is P` がいつも偽だった）
+    pub(super) protocols: std::sync::Arc<crate::interpreter::protocols::Protocols>,
     /// サブモジュールの表（`Interpreter::submodules` の深い複製・CPython 準拠・2026-10-02）。
     ///
     /// ⚠ これが無いと、タスクの中の `a.b`（`import a.b` の後の属性）が `AttributeError` になる
@@ -391,6 +393,7 @@ fn run_task(
     }
     interp.native_libs.extend(env.native_libs);
     interp.trait_vars = env.trait_vars;
+    interp.protocols = env.protocols;
     let env = env.vars;
 
     // ── VM 経路（#32）──────────────────────────────────────────────────────
@@ -502,7 +505,7 @@ pub(super) fn capture_env(interp: &Interpreter) -> TaskEnv {
         let native_libs = interp.native_libs.iter().map(|(p, l)| (p.clone(), l.clone())).collect();
         let vars = capture_vars(interp, &globals[cur_globals as usize]);
         let trait_vars = interp.trait_vars_for_task();
-        TaskEnv { vars, globals, cur_globals, module_names, class_ctx, trait_vars, submodules, native_libs, class_copies: Vec::new() }
+        TaskEnv { vars, globals, cur_globals, module_names, class_ctx, trait_vars, protocols: std::sync::Arc::clone(&interp.protocols), submodules, native_libs, class_copies: Vec::new() }
     });
     env.class_copies = copies;
     env

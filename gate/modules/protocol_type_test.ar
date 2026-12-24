@@ -1,0 +1,52 @@
+# protocol_type_test.ar — `x is P` は、書いた所で P が指す protocol で判定する。以前は protocol を素の名前だけで引いたので、
+# `m.P`・`as` の別名・別のモジュールの同じ名前・`async` のタスクの中で、黙って違う答えになった
+from ..lib.check import check_eq
+import .protocol_type_test_mods.defs as defs
+from .protocol_type_test_mods.defs import HasA
+from .protocol_type_test_mods.defs import HasA as Renamed
+
+protocol Same:
+    fn b(let self) -> int:
+        ...
+
+class A:
+    fn a(let self) -> int:
+        return 1
+
+class B:
+    fn b(let self) -> int:
+        return 2
+
+let xs: list[Any] = [A(), B(), 3]
+
+check_eq([x is defs.HasA for x in xs], [True, False, False], "m.P")
+check_eq([x is HasA for x in xs], [True, False, False], "from m import P")
+check_eq([x is Renamed for x in xs], [True, False, False], "as another name")
+check_eq([x is Same for x in xs], [False, True, False], "the same name here")
+check_eq([defs.is_same(x) for x in xs], [True, False, False], "the same name in the module")
+check_eq([defs.Keeps(x).holds() for x in xs], [True, False, False], "inside a method of the module")
+check_eq([isinstance(x, defs.Same) for x in xs], [True, False, False], "isinstance with the module's")
+check_eq([isinstance(x, Same) for x in xs], [False, True, False], "isinstance with this file's")
+
+fn read(let x: Union[A, B]) -> int:
+    if x is defs.HasA:
+        return x.a()
+    return -1
+
+check_eq((read(A()), read(B())), (1, -1), "narrowing")
+
+fn must(let x: Any) -> str:
+    try:
+        let y = x mustbe defs.HasA
+        return "ok"
+    except TypeError:
+        return "no"
+
+check_eq([must(x) for x in xs], ["ok", "no", "no"], "mustbe")
+
+mut mng = AsyncManager(num_thread=1)
+mng <- async->list[bool]:
+    block_return [xs[0] is HasA, xs[0] is defs.HasA, xs[0] is Same, xs[1] is Same, defs.is_same(xs[0]), [1] is Sized]
+mng.wait_for_finish()
+check_eq(mng.error_list, [None], "the task raised nothing")
+check_eq(mng.results, [[True, True, False, True, True, True]], "in a task")

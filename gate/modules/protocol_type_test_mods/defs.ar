@@ -1,0 +1,18 @@
+# protocol_type_test_mods/defs.ar — protocol_type_test.ar が取り込む protocol
+protocol HasA:
+    fn a(let self) -> int:
+        ...
+
+# 取り込む側にも同じ名前の protocol がある
+protocol Same:
+    fn a(let self) -> int:
+        ...
+
+fn is_same(let x: Any) -> bool:
+    return x is Same
+
+class Keeps:
+    mut item: Any
+
+    fn holds(let self) -> bool:
+        return self.item is HasA

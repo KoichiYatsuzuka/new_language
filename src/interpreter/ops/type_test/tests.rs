@@ -1,4 +1,5 @@
 use super::*;
+use crate::ast::{Accessibility, FieldKind, Stmt};
 use crate::interpreter::tests::run_interp;
 
 /// 同じ場所に色々な値を 2 回ずつ通しても、毎回判定する `value_is_type` と同じ答え（覚える数より多いクラスも）。
@@ -110,7 +111,8 @@ fn answers_are_dropped_when_the_binding_changes() {
     let p = TypeTest::new(0, false);
     assert!(!interp.test_type(&p, &a, "HasA") && !interp.test_type(&p, &Value::Int(1), "HasA"));
     assert_eq!((interp.known_answer(&p, &a), interp.known_answer(&p, &Value::Int(1))), (Some(false), Some(false)));
-    interp.protocol_required_members.insert("HasA".to_string(), vec!["a".to_string()]);
+    let field = Stmt::Field { name: "a".into(), kind: FieldKind::Let, type_ann: "int".into(), default: None, access: Accessibility::Public, src: None };
+    interp.exec_protocol_def("HasA", &[field]).expect("a protocol without decorators");
     assert!(interp.test_type(&p, &a, "HasA") && !interp.test_type(&p, &Value::Int(1), "HasA"));
     assert_eq!((interp.known_answer(&p, &a), interp.known_answer(&p, &Value::Int(1))), (None, None), "protocols are not remembered");
 }

@@ -138,6 +138,8 @@ pub fn flush_python_stdio() {
 }
 #[path = "interpreter/resolver.rs"]
 pub(crate) mod resolver;
+#[path = "interpreter/protocols.rs"]
+pub(crate) mod protocols;
 #[path = "interpreter/scope.rs"]
 mod scope;
 #[path = "interpreter/str_methods.rs"]
@@ -687,9 +689,8 @@ pub struct Interpreter {
     pub(self) trait_field_order: HashMap<String, Vec<(String, bool, String)>>,
     /// trait の `const` / `static mut`（`exec/trait_vars.rs`・open_bugs.md #32）。
     pub(crate) trait_vars: exec::TraitVars,
-    /// プロトコル名 → 必須メンバー名リスト（ProtocolDef 実行時に収集）。
-    /// `is Protocol` 実行時チェックで使用する。
-    pub(self) protocol_required_members: NameMap<Vec<String>>,
+    /// 定義した protocol（`x is P` が使う・タスクへは `TaskEnv::protocols` で送る）
+    pub(crate) protocols: std::sync::Arc<protocols::Protocols>,
     /// ロード済みのネイティブ共有ライブラリ。キーは DLL の絶対パス。
     /// ライブラリはインタープリタの生存期間を通じて保持される（アンロードしない）。
     /// **コンパイル時展開の最中か**（設計書 §4.1 / タスク 3-4）。
@@ -861,7 +862,7 @@ impl Interpreter {
                 m
             },
             trait_vars: Default::default(),
-            protocol_required_members: Self::builtin_protocol_members(),
+            protocols: protocols::builtin_protocols(),
             meta_expanding: false,
             meta_ops_left: 0,
             meta_decls: std::collections::HashMap::new(),
@@ -979,8 +980,8 @@ impl Interpreter {
                 None => FieldCheck::None,
             };
         }
-        if let Some(req) = self.protocol_required_members.get(type_ann) {
-            return FieldCheck::Protocol(req.clone().into());
+        if let Some(p) = self.protocol_named(type_ann) {
+            return FieldCheck::Protocol(std::sync::Arc::clone(p));
         }
         if self.trait_field_order.contains_key(type_ann) {
             return FieldCheck::Trait(type_ann.into());
