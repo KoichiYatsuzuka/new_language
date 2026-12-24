@@ -6,7 +6,7 @@
 //   2. 頭で成り立つなら、本体を 1 回走らせた後も成り立つ
 // ものだけを残す（残った全部を仮定して 2 を確かめ、落ちなくなるまで繰り返す）。本体の中の条件は、残ったものを仮定して照らす。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::flow::{Flow, Frame, Names};
@@ -339,6 +339,13 @@ impl<'a> Flow<'a> {
             .chain(k.as_atom().map(|a| (a, Poly::default())))
             .collect();
         let mut inv = self.candidates(measures, first, k, cond);
+        // 頭の値から計算した記号（`xs[i]`・`i // 2`）は、`i` を次の回の値に置き換えても、次の回の値にならない
+        let fixed = |a: Atom| at_entry.contains_key(&a) || !self.varies(a, self.depth);
+        inv.retain(|c| {
+            let mut atoms = BTreeSet::new();
+            c.cond.collect_atoms(&mut atoms);
+            atoms.into_iter().all(fixed)
+        });
         inv.retain(|c| self.holds(entry, &c.cond.map_polys(&|p| p.subst_all(&at_entry))));
         for _ in 0..MAX_ROUNDS {
             if inv.is_empty() || self.fuel == 0 {

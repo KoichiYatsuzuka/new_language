@@ -1,0 +1,58 @@
+# loop_nested_error.ar — ループの中で変わる値から計算した量（`xs[i]`・`max(i, 0)`・`i // 2`）と、ループの条件（dependent_types_plan.md の D-3）
+#
+# `while k < xs[i]` が終わったとき `k == xs[i]` と言えるのは、`xs[i]` がどの回でも同じときだけ。`i` が変われば上限も変わる。
+# `fixed_bound` の `xs[0]`・`m` は本体が触らないので、そのまま言える。
+
+fn need(let k: int, let m: uint) {k == m} -> int:
+    return k
+
+fn need_half(let k: int, let m: int) {k == m // 2} -> int:
+    return k
+
+fn need_max(let k: int, let m: int) {k == max(m, 0)} -> int:
+    return k
+
+fn fixed_bound(let xs: list[uint], let m: uint) -> int:
+    mut k = 0
+    while k < xs[0]:
+        k += 1
+    mut j = 0
+    while j < m:
+        j += 1
+    return need(k, xs[0]) + need(j, m)
+
+fn moving_element(let xs: list[uint], let b: bool) -> int:
+    mut k = 0
+    mut i = 0
+    while k < xs[i]:
+        k += 1
+        if b:
+            i += 1
+        else:
+            i += 2
+    return need(k, xs[i])  # expect: static ConditionUnproven
+
+fn moving_half(let n: uint, let b: bool) -> int:
+    mut i: uint = n
+    mut k = 0
+    while k < i // 2:
+        k += 1
+        if b:
+            i = uint(3)
+        else:
+            i = uint(20)
+    return need_half(k, i)  # expect: static ConditionUnproven
+
+fn moving_max(let n: int, let b: bool) -> int:
+    mut i = n
+    mut k = 0
+    while k < max(i, 0):
+        k += 1
+        if b:
+            i = 3
+        else:
+            i = 20
+    return need_max(k, i)  # expect: static ConditionUnproven
+
+print(fixed_bound([uint(2)], uint(3)))
+print(moving_element([uint(5), uint(5), uint(0)], True), moving_half(uint(100), True), moving_max(100, True))
