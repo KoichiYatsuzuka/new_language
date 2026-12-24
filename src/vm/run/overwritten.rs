@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::interpreter::ArgOrigins;
-use crate::vm::chunk::{FieldPlace, PlaceRoot};
+use crate::vm::chunk::{FieldPlace, NestedOverwrite, OverwrittenArgs, PlaceRoot};
 
 /// 呼び出し `node_id` の引数（`buf[split..]`）の出どころ。控えが無ければ既定（どれも分からない）。
 #[inline]
@@ -20,6 +20,9 @@ pub(super) fn arg_origins(
         return ArgOrigins::default();
     }
     let Some(noted) = chunk.overwritten_args.get(&node_id) else { return ArgOrigins::default() };
+    if let Some(nested) = &noted.nested {
+        return nested_origins(interp, buf, base, cells, split, noted, nested);
+    }
     let args = &buf[split..];
     let mask = match &noted.field {
         None => noted.mask,
@@ -36,17 +39,78 @@ pub(super) fn arg_origins(
     if mask == 0 || (noted.reachable && others_run_code()) {
         return ArgOrigins::default();
     }
-    ArgOrigins { built: 0, overwritten: mask, reachable: noted.reachable }
+    ArgOrigins { overwritten: mask, reachable: noted.reachable, ..ArgOrigins::default() }
+}
+
+/// 代入先の変数の今の値が、右辺の入れ子の中にある代入の生成 1 つ（open_bugs.md の #79）。変数の値を中に持つ引数は、その値のほかに持ち主が
+/// いないかをここで確かめる（変数の値に出会ったら、変数と引数の中の 1 か所だけが持つなら、中はたどらない）。
+#[inline(never)]
+fn nested_origins(
+    interp: &Interpreter,
+    buf: &[Value],
+    base: usize,
+    cells: &[Rc<RefCell<Value>>],
+    split: usize,
+    noted: &OverwrittenArgs,
+    nested: &NestedOverwrite,
+) -> ArgOrigins {
+    if !only_store(interp, buf, base, cells, nested) {
+        return ArgOrigins::default();
+    }
+    let args = &buf[split..];
+    let mut proven = 0;
+    if nested.inside != 0 {
+        let Some(now) = root_value(interp, buf, base, cells, &nested.place) else { return ArgOrigins::default() };
+        proven = (0..args.len().min(32))
+            .filter(|&i| nested.inside & (1 << i) != 0 && Interpreter::reassign_keeps(&args[i], 0, &now, 1))
+            .fold(0, |m, i| m | 1 << i);
+    }
+    ArgOrigins { overwritten: noted.mask, proven, reachable: noted.reachable, ..ArgOrigins::default() }
+}
+
+/// 囲む生成のクラスがどれも、値を格納するだけか（[`NestedOverwrite::classes`]）。
+fn only_store(interp: &Interpreter, buf: &[Value], base: usize, cells: &[Rc<RefCell<Value>>], nested: &NestedOverwrite) -> bool {
+    nested.classes.iter().all(|c| {
+        matches!(root_value(interp, buf, base, cells, c), Some(Value::Class(c)) if Interpreter::construction_only_stores(c.rc()))
+    })
+}
+
+/// `Op::BuildDictOver`: 代入先の今の値を中に持つ辞書のリテラル。その値（`chunk.overwritten_dicts[at]` の `inside` 番目）は、文を終えると
+/// 放す変数のほかに持ち主がいなければ、写さずに入れる。
+#[inline(never)]
+pub(super) fn build_dict_over(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[Rc<RefCell<Value>>],
+    n: u16,
+    at: u16,
+) -> Result<(), String> {
+    let nested = &chunk.overwritten_dicts[at as usize];
+    let split = buf.len() - 2 * n as usize;
+    let keep = only_store(interp, buf, base, cells, nested)
+        && root_value(interp, buf, base, cells, &nested.place)
+            .is_some_and(|now| Interpreter::reassign_keeps(&buf[split + 2 * nested.inside as usize + 1], 0, &now, 1));
+    let flat = buf.split_off(split);
+    let d = interp.vm_build_dict_keeping(flat, keep.then_some(nested.inside as usize))?;
+    buf.push(d);
+    Ok(())
+}
+
+/// 変数 `root` の今の値。
+fn root_value(interp: &Interpreter, buf: &[Value], base: usize, cells: &[Rc<RefCell<Value>>], root: &PlaceRoot) -> Option<Value> {
+    match root {
+        PlaceRoot::Local(slot) => buf.get(base + *slot as usize).cloned(),
+        PlaceRoot::Cell(i) => Some(cells.get(*i as usize)?.borrow().clone()),
+        PlaceRoot::Global(name) => interp.vm_global_by_slot(interp.vm_global_slot_of(name)?),
+        PlaceRoot::Name(name) => interp.get_val(name),
+    }
 }
 
 /// `place` の今の値（途中も最後もふつうのフィールドのときだけ）。
 fn place_value(interp: &Interpreter, buf: &[Value], base: usize, cells: &[Rc<RefCell<Value>>], place: &FieldPlace) -> Option<Value> {
-    let mut v = match &place.root {
-        PlaceRoot::Local(slot) => buf.get(base + *slot as usize)?.clone(),
-        PlaceRoot::Cell(i) => cells.get(*i as usize)?.borrow().clone(),
-        PlaceRoot::Global(name) => interp.vm_global_by_slot(interp.vm_global_slot_of(name)?)?,
-        PlaceRoot::Name(name) => interp.get_val(name)?,
-    };
+    let mut v = root_value(interp, buf, base, cells, &place.root)?;
     for f in &place.path {
         v = Interpreter::plain_field_value(&v, f)?;
     }

@@ -169,6 +169,8 @@ pub(super) fn operands(op: &mut Op) -> OpOperands<'_> {
         | Op::BuildTuple(_)
         | Op::BuildSet(_)
         | Op::BuildDict(_)
+        // `BuildDictOver` の 2 つ目は `Chunk::overwritten_dicts` の番号（中のスロットは変数の置き場所の写しで、コンパイルの後は動かない）
+        | Op::BuildDictOver(..)
         | Op::Yield
         | Op::AsyncSubmit(_)
         | Op::CoerceFloat

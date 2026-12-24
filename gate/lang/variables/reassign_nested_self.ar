@@ -1,0 +1,166 @@
+# reassign_nested_self.ar — 右辺の辞書・リスト・生成の入れ子の中に、代入先の今の値がある代入（open_bugs.md の #79）
+#
+# ほかに持ち主がいなければ写さずに入れる（以前はつなぐたびに全体を写した）。値の意味は変わらない: ほかの変数が持つ値は写し、途中で失敗したら
+# 変数は元の値のまま、囲むクラスが利用者のコードを走らせるなら写す。
+from ...lib.check import check_eq
+
+class Box:
+    mut items: list[Any]
+
+class Leaf:
+    mut xs: list[int]
+
+class Wrap:
+    mut inner: Any
+
+class Pair:
+    mut w: Any
+    mut n: int
+
+class Keep:
+    let w: Any
+
+class Hand:
+    mut w: Any
+    fn __init__(mut self, let w: Any) -> None:
+        self.w = w
+
+class Copies:
+    mut inner: Any
+    fn __copy__(let self) -> Copies:
+        return Copies(Leaf([0]))
+
+fn fail() -> int:
+    raise ValueError("stop")
+
+fn depth(let v: Any) -> int:
+    mut n = 0
+    mut cur: Any = v
+    while True:
+        if cur is Pair:
+            cur = cur.w
+        elif cur is Wrap:
+            cur = cur.inner
+        elif cur is Hand:
+            cur = cur.w
+        elif cur is Box:
+            cur = cur.items[0]
+        elif cur is dict:
+            cur = cur["k"]
+        elif cur is list:
+            cur = cur[0]
+        else:
+            return n
+        n += 1
+    return n
+
+# いちばん奥の Leaf のリストに足す・読む
+fn add(mut v: Any, let n: int) -> None:
+    if v is Pair:
+        add(v.w, n)
+    elif v is Wrap:
+        add(v.inner, n)
+    elif v is dict:
+        add(v["k"], n)
+    elif v is Leaf:
+        v.xs.append(n)
+
+fn nums(let v: Any) -> list[int]:
+    if v is Pair:
+        return nums(v.w)
+    if v is Wrap:
+        return nums(v.inner)
+    if v is Copies:
+        return nums(v.inner)
+    if v is Keep:
+        return nums(v.w)
+    if v is Touch:
+        return nums(v.w)
+    if v is dict:
+        return nums(v["k"])
+    if v is Leaf:
+        return v.xs
+    return [-1]
+
+mut seen: list[int] = []
+mut top: Any = Leaf([1])
+
+class Touch:
+    mut w: Any
+    fn __init__(mut self, mut w: Any) -> None:
+        add(w, 5)
+        seen.append(len(nums(top)))
+        self.w = w
+
+# ── 長くつなぐ ──
+fn chains(let n: int) -> list[int]:
+    mut a: Any = 0
+    mut b: Any = 0
+    mut c: Any = 0
+    mut d: Any = 0
+    mut e: Any = 0
+    for i in range(n):
+        a = {"x": i, "k": a}
+        b = Box([b])
+        c = Pair(Wrap(c), i)
+        d = {"k": [{"k": d}]}
+        e = Pair(n=i, w=Hand(e))
+    return [depth(a), depth(b), depth(c), depth(d), depth(e)]
+
+check_eq(chains(50), [50, 50, 100, 150, 100], "chains in a function")
+
+mut g: Any = 0
+mut h: Any = 0
+for i in range(20):
+    g = {"k": g}
+    h = Pair(Wrap(h), i)
+check_eq([depth(g), depth(h)], [20, 40], "chains of globals")
+
+# ── ほかの変数が持つ値は写す ──
+fn shared() -> list[list[int]]:
+    mut xs: Any = Leaf([1])
+    let held: list[Any] = [xs]
+    let keep: dict[str, Any] = {"k": xs}
+    xs = {"k": xs}
+    add(xs, 2)
+    mut ys = Leaf([1])
+    mut zs: Any = Wrap(ys)
+    mut same = zs
+    zs = Pair(Wrap(zs), 1)
+    add(zs, 3)
+    return [nums(held[0]), nums(keep), nums(xs), ys.xs, nums(same), nums(zs)]
+
+check_eq(shared(), [[1], [1], [1, 2], [1], [1], [1, 3]], "other holders keep their value")
+
+fn through_param(mut p: Any) -> list[int]:
+    p = {"k": p}
+    add(p, 9)
+    p = Pair(Wrap(p), 1)
+    add(p, 8)
+    return nums(p)
+
+mut mine = Leaf([1])
+check_eq([through_param(mine), mine.xs], [[1, 9, 8], [1]], "the caller's value")
+
+# ── 途中で失敗したら、変数は元の値のまま ──
+fn stopped() -> list[int]:
+    mut b: Any = Leaf([1])
+    try:
+        b = Pair(Wrap(b), fail())
+    except ValueError:
+        add(b, 2)
+    try:
+        b = {"k": b, "n": fail()}
+    except ValueError:
+        add(b, 3)
+    return nums(b)
+
+check_eq(stopped(), [1, 2, 3], "after a failure")
+
+# ── 囲むクラスが利用者のコードを走らせる ──
+top = Touch(Wrap(top))
+check_eq([seen[0], len(nums(top))], [1, 2], "the class writes into the argument before the assignment ends")
+
+mut cp: Any = Leaf([7])
+cp = Keep(Copies(cp))
+check_eq(nums(cp), [0], "__copy__ is called")

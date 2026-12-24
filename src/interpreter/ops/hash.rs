@@ -629,8 +629,20 @@ impl Interpreter {
         key: Value,
         value: Value,
     ) -> Result<(), String> {
+        self.dict_put(d, key, value, false)
+    }
+
+    /// [`Self::dict_set`] で、`keep` なら値を写さない（ほかに持ち主がいないと分かっている値）。
+    pub(crate) fn dict_put(
+        &mut self,
+        d: &crate::interpreter::DictRef,
+        key: Value,
+        value: Value,
+        keep: bool,
+    ) -> Result<(), String> {
+        let store = |value: Value| if keep { value } else { Self::store_copy(value) };
         if let Some(found) = Self::dict_find_simple(d, &key) {
-            let value = self.copy_for_store(value);
+            let value = store(value);
             let mut dict = d.borrow_mut();
             match found {
                 Some(i) => dict.set_at(i, value),
@@ -647,7 +659,7 @@ impl Interpreter {
         // フェーズ 2: 可変借用で書く（クロージャを走らせないので再入しない）。
         // ⚠ **キーだけでなく値も複製する**（L4）。共有したままだと
         //    `let a = [1]; d["k"] = a` のあと `d["k"].append(9)` で `a` が変わる。
-        let value = self.copy_for_store(value);
+        let value = store(value);
         match idx {
             Some(i) => d.borrow_mut().set_at(i, value),
             None => d.borrow_mut().push_prehashed(hash, self.copy_for_store(key), value),

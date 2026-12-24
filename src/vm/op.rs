@@ -539,6 +539,9 @@ pub enum Op {
     BuildSet(u16),
     /// リテラル辞書構築: 末尾 2N 要素（k0,v0,k1,v1,..）を pop して `Value::Dict` を push（`{k: v, ..}`）。
     BuildDict(u16),
+    /// `BuildDict` で、値の 1 つが代入先の変数の今の値か、それを中に持つもの（`b = {"k": b}`・open_bugs.md #79）。文を終えると変数は放すので、
+    /// ほかに持ち主がいなければ写さずに入れる。フィールドは (組の数, `Chunk::overwritten_dicts` の番号)。
+    BuildDictOver(u16, u16),
     /// 辞書の合成: 末尾の辞書（展開元）を pop し、**その下の辞書へ全エントリを挿入**する。
     ///
     /// `{a: 1, **b, c: 2}` の `**b` 用。**後から来たキーが勝つ**（Python と同じ）。

@@ -88,13 +88,15 @@ struct Compiler {
     annotations: Rc<AstAnnotations>,
     /// **どの入口からのコンパイルか**（#52）。挙動の分岐はすべてここから導く。
     mode: CompileMode,
+    /// 代入先の今の値を中に持つ辞書のリテラル（組の配列のポインタ, `Chunk::overwritten_dicts` の番号・`overwritten/nested.rs`）。
+    overwritten_dicts: Vec<(usize, u16)>,
 }
 
 impl Compiler {
     /// 名前を採番し終えた `names` から始める（命令はまだ無い）。
     fn new(mode: CompileMode, annotations: Rc<AstAnnotations>, names: NameScopes) -> Self {
         let out = CodeBuilder::new(names.slots.count(), names.cells.len());
-        Compiler { out, names, flow: FlowState::new(), annotations, mode }
+        Compiler { out, names, flow: FlowState::new(), annotations, mode, overwritten_dicts: Vec::new() }
     }
 }
 

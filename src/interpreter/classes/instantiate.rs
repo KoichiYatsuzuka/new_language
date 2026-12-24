@@ -251,15 +251,17 @@ pub(crate) struct ArgOrigins {
     ///   確かめる（VM は `overwritten_args`・コンパイル済みコードは `GenCtx::mark_overwritten_args`）。
     /// ⚠ 途中で失敗したら、作りかけのインスタンスが参照を放し、変数は元の値のまま。
     pub(crate) overwritten: u32,
+    /// 代入先の変数の今の値を中に持ち、その値のほかは誰とも共有していないと、VM が確かめた引数（`x = T(Wrap(x), 1)`・open_bugs.md の #79）。
+    pub(crate) proven: u32,
     /// `overwritten` の所に、利用者のほかのコードから届くか（局所変数でない: 大域の変数・フィールド・open_bugs.md の #58）。真なら、手で書いた
     /// `__init__` がほかのコードを走らせうるときは写す（[`Interpreter::move_into_init`]）。
     pub(crate) reachable: bool,
 }
 
 impl ArgOrigins {
-    /// 引数 `i` の値 `v` が生成の結果で、入れ子の値まで誰とも共有していないか。
+    /// 引数 `i` の値 `v` が、入れ子の値まで誰とも共有していないと出どころから分かるか（生成の結果か、VM が確かめたもの）。
     fn is_built_unshared(self, i: usize, v: &Value) -> bool {
-        i < 32 && self.built & (1 << i) != 0 && Interpreter::is_fresh_construct_unshared(v)
+        i < 32 && (self.proven & (1 << i) != 0 || self.built & (1 << i) != 0 && Interpreter::is_fresh_construct_unshared(v))
     }
 
     /// 引数 `i` の値 `v` を、書き換える変数から新しいインスタンスへ渡してよいか（ほかの持ち主がいない）。
@@ -340,6 +342,11 @@ impl Interpreter {
     #[inline]
     fn auto_init_plan(class: &ClassValue) -> Option<&AutoInitPlan> {
         class.slots().auto_init.as_deref()
+    }
+
+    /// クラス `class` の生成が、合成した `__init__` で引数を格納するだけで、値の束縛でも利用者のコード（`__copy__` / `__cast__`）が走らないか。
+    pub(crate) fn construction_only_stores(class: &ClassValue) -> bool {
+        Self::auto_init_plan(class).is_some_and(|p| p.direct) && !class.has_copy_method() && !class.has_cast_method()
     }
 
     /// [`Self::auto_init_plan`] の計画を作る（`ClassValue::slots` が 1 回だけ呼ぶ）。

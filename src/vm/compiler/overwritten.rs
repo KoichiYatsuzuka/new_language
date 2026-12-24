@@ -5,11 +5,12 @@
 // 代入先と共有しているとみなして、つなぐたびに連なり全体を写した（連結リストの構築が節の数の 2 乗の時間）。控える先は `Chunk::overwritten_args`。
 
 use crate::ast::{ArgSource, CallArg, Expr};
-use crate::vm::chunk::{FieldPlace, OverwrittenArgs, PlaceRoot};
+use crate::vm::chunk::{FieldPlace, OverwrittenArgs};
 
 use super::kinds::{as_const_lit, may_rebind_locals, static_plain};
-use super::names::Storage;
 use super::Compiler;
+
+mod nested;
 
 impl Compiler {
     /// 生成 `C(args)` の引数を、積む順に（名前つき引数は型検査が決めた順・`compile_ordered_args`。焼き入れた既定値は定数なので `None`）。順が
@@ -35,7 +36,10 @@ impl Compiler {
     /// 控えてよいのは、引数の `x` を読んでから生成が値を格納するまで、積んだ値と変数の値が同じで、ほかの引数の評価と束縛がその値に触れないとき:
     /// - スロットの変数（`local`）: 後ろの引数が局所変数を束縛し直さない（[`may_rebind_locals`]）。ほかの関数からは変数に届かない
     /// - 大域・セル・`static mut`: 呼んだ関数や束縛の `__copy__` からも届くので、ほかの引数はどれも数・文字列で、後ろの引数は名前とリテラルだけ
+    ///
+    /// 右辺の入れ子の中にある `x` は [`Self::record_nested_overwrite`]。
     pub(super) fn record_overwritten_args(&mut self, name: &str, local: bool, value: &Expr) {
+        self.record_nested_overwrite(name, local, value);
         let Expr::Call { args, node_id, .. } = value else { return };
         if *node_id == 0 {
             return; // 未採番の呼び出しは実行時に引けない
@@ -63,7 +67,7 @@ impl Compiler {
             }
         }
         if mask != 0 {
-            self.out.chunk.overwritten_args.insert(*node_id, OverwrittenArgs { mask, reachable: !local, field: None });
+            self.out.chunk.overwritten_args.insert(*node_id, OverwrittenArgs { mask, reachable: !local, field: None, nested: None });
         }
     }
 
@@ -83,16 +87,9 @@ impl Compiler {
         if mask == 0 {
             return;
         }
-        let root = match self.names.storage(root) {
-            Storage::Local(slot) => PlaceRoot::Local(slot),
-            Storage::Cell(i) => PlaceRoot::Cell(i),
-            // `static mut` は今までどおり写す（位置で引く別の記憶域・まれ）
-            Storage::Static(_) => return,
-            Storage::Outside if self.reads_by_name() => PlaceRoot::Name(root.to_string()),
-            Storage::Outside => PlaceRoot::Global(root.to_string()),
-        };
+        let Some(root) = self.place_root(root) else { return };
         let path = path.into_iter().map(str::to_string).collect();
-        self.out.chunk.overwritten_args.insert(*node_id, OverwrittenArgs { mask, reachable: true, field: Some(FieldPlace { root, path }) });
+        self.out.chunk.overwritten_args.insert(*node_id, OverwrittenArgs { mask, reachable: true, field: Some(FieldPlace { root, path }), nested: None });
     }
 }
 

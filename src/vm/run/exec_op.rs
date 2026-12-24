@@ -876,6 +876,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let flat = buf.split_off(split);
             buf.push(interp.vm_build_dict(flat)?);
         }
+        Op::BuildDictOver(n, i) => overwritten::build_dict_over(interp, chunk, buf, base, cells, *n, *i)?,
         Op::SeqFinish(kind) => {
             let acc = buf.pop().expect("SeqFinish: 蓄積リストがスタックに無い");
             buf.push(interp.vm_seq_finish(acc, *kind)?);

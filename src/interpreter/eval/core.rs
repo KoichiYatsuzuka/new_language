@@ -94,11 +94,18 @@ impl Interpreter {
     /// ⚠ `Result` を返すのは、**キーにできない値を黙って捨てないため**（B1-a）。
     /// ツリーウォーク側（`Expr::Dict`）と同じエラーになる必要がある。
     pub(crate) fn vm_build_dict(&mut self, flat: Vec<Value>) -> Result<Value, String> {
+        self.vm_build_dict_keeping(flat, None)
+    }
+
+    /// [`Self::vm_build_dict`] で、`keep` 番目の値は写さずに入れる（ほかに持ち主がいないと分かっている値・`Op::BuildDictOver`）。
+    pub(crate) fn vm_build_dict_keeping(&mut self, flat: Vec<Value>, keep: Option<usize>) -> Result<Value, String> {
         // ⚠ `&mut self` なのは `dict_set` が `__hash__` / `__eq__` を回すため（B1-c）。
         let d = crate::interpreter::DictRef::new(DictData::new("Any".to_string(), "Any".to_string()));
         let mut it = flat.into_iter();
+        let mut at = 0;
         while let (Some(k), Some(v)) = (it.next(), it.next()) {
-            self.dict_set(&d, k, v)?;
+            self.dict_put(&d, k, v, keep == Some(at))?;
+            at += 1;
         }
         Ok(Value::Dict(d))
     }

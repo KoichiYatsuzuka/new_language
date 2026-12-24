@@ -248,6 +248,22 @@ pub struct OverwrittenArgs {
     pub reachable: bool,
     /// 書き換えるのがフィールドなら、その所。生成の直前に、今のフィールドの値と引数が同じ実体かを確かめる。
     pub field: Option<FieldPlace>,
+    /// 書き換える変数の今の値が、右辺の中の入れ子の値にある（`x = T(Wrap(x), 1)`・open_bugs.md の #79）。
+    pub nested: Option<Box<NestedOverwrite>>,
+}
+
+/// 書き換える変数の今の値が、右辺の生成・辞書・リスト・タプルの入れ子の中に 1 回だけある代入の、生成 1 つか辞書のリテラル 1 つ
+/// （`vm/compiler/overwritten/nested.rs`・open_bugs.md の #79）。
+#[derive(Debug, Clone)]
+pub struct NestedOverwrite {
+    /// 変数の今の値がある所。
+    pub place: PlaceRoot,
+    /// 変数の値を中に持つ引数（生成・bit i = 引数 i）か、値（辞書のリテラル・書いた順）。変数の値そのものを渡す生成の引数は
+    /// [`OverwrittenArgs::mask`]。
+    pub inside: u32,
+    /// この生成か辞書と、それを囲む生成のクラス。どれも、合成した `__init__` で値を格納するだけのクラスのときに限る（利用者のコードが走ると、
+    /// 文が終わる前に、変数と共有している値が見える）。
+    pub classes: Vec<PlaceRoot>,
 }
 
 /// 変数からフィールドをたどった所（`self.table.head` なら `root` = `self`・`path` = `["table", "head"]`）。
@@ -414,6 +430,8 @@ pub struct Chunk {
     /// キーは node_id。呼び先がクラスのときだけ引く（`ArgOrigins::overwritten`。載せないと、`head = Node(i, head)` のたびに変数と共有していると
     /// みなして連なり全体を写した）。載せる条件は `vm/compiler/overwritten.rs`。
     pub overwritten_args: std::collections::HashMap<u32, OverwrittenArgs>,
+    /// 代入先の今の値を中に持つ辞書のリテラル（`Op::BuildDictOver` の番号で引く）。
+    pub overwritten_dicts: Vec<NestedOverwrite>,
     /// 入れ子 `fn` 定義（#27）。`Op::MakeFn(idx)` が index で参照する。
     ///
     /// ⚠ **キャプチャを持たない入れ子 `fn` に限る**。コンパイラが

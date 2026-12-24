@@ -114,7 +114,10 @@ impl Compiler {
             self.compile_expr(k)?;
             self.compile_expr(v)?;
         }
-        self.out.emit(Op::BuildDict(n));
+        self.out.emit(match self.overwritten_dict(pairs) {
+            Some(at) => Op::BuildDictOver(n, at),
+            None => Op::BuildDict(n),
+        });
         Some(())
     }
 

@@ -4,11 +4,16 @@ use crate::parser::Parser;
 use crate::vm::chunk::{OverwrittenArgs, PlaceRoot};
 
 const CLASSES: &str = "class Node:\n    mut v: int\n    mut next: Option[Node]\n\nclass Rev:\n    mut next: Option[Rev]\n    mut v: int\n\n\
-                       class Line:\n    mut head: Option[Node]\n    mut other: Option[Node]\n\nclass Holder:\n    mut line: Line\n\n\
-                       mut g: Option[Node] = None\nmut g_rev: Option[Rev] = None\nmut g_line = Line(None, None)\n\nfn note() -> int:\n    return 1\n\n";
+                       class Line:\n    mut head: Option[Node]\n    mut other: Option[Node]\n\nclass Holder:\n    mut line: Line\n\nclass Wrap:\n    mut v: int\n    mut w: Any\n\n\
+                       mut g: Option[Node] = None\nmut g_rev: Option[Rev] = None\nmut g_line = Line(None, None)\nmut g_any: Any = None\n\nfn note() -> int:\n    return 1\n\n";
 
 /// 関数 `f`（仮引数 `params`・本体 `body`）の Chunk が控えた引数。
 fn noted(params: &str, body: &str) -> Vec<OverwrittenArgs> {
+    chunk_of(params, body).overwritten_args.into_values().collect()
+}
+
+/// 関数 `f`（仮引数 `params`・本体 `body`）の Chunk。
+fn chunk_of(params: &str, body: &str) -> crate::vm::Chunk {
     let body: String = body.lines().map(|l| format!("    {l}\n")).collect();
     let src = format!("{CLASSES}fn f({params}) -> None:\n{body}");
     let mut stmts = Parser::new(Lexer::new(&src, "").tokenize(), None).parse_program().expect("parse error");
@@ -21,8 +26,7 @@ fn noted(params: &str, body: &str) -> Vec<OverwrittenArgs> {
             _ => None,
         })
         .expect("f is defined");
-    let chunk = super::super::compile_fn(params, body, std::rc::Rc::new(annotations), &[], &[]).expect("f is compiled");
-    chunk.overwritten_args.into_values().collect()
+    super::super::compile_fn(params, body, std::rc::Rc::new(annotations), &[], &[]).expect("f is compiled")
 }
 
 /// `(引数の bit, ほかのコードから届くか, フィールドの列)`。
@@ -60,4 +64,36 @@ fn the_root_of_a_field_is_where_the_variable_lives() {
     // 入れ子の関数が書く変数はセルにある
     let captured = "mut s = Line(None, None)\nfn put() -> None:\n    s.head = None\ns.head = Node(1, s.head)\nput()";
     assert!(matches!(root("n: int", captured), PlaceRoot::Cell(_)));
+}
+
+/// 入れ子の中の代入先の値（open_bugs.md の #79）。生成ごとに (変数の値そのものの引数, 値を中に持つ引数, 囲むクラスの数)、辞書ごとに
+/// (値の番号, 囲むクラスの数)。
+fn nested(params: &str, body: &str) -> (Vec<(u32, u32, usize)>, Vec<(u32, usize)>) {
+    let chunk = chunk_of(params, body);
+    let mut calls: Vec<_> =
+        chunk.overwritten_args.values().filter_map(|o| o.nested.as_ref().map(|n| (o.mask, n.inside, n.classes.len()))).collect();
+    calls.sort_by_key(|c| c.2);
+    (calls, chunk.overwritten_dicts.iter().map(|d| (d.inside, d.classes.len())).collect())
+}
+
+#[test]
+fn a_value_inside_nested_constructions_is_noted() {
+    let any = "mut x: Any = None\n";
+    let of = |body: &str| nested("n: int", &format!("{any}{body}"));
+    assert_eq!(of("x = {\"a\": n, \"k\": x}"), (vec![], vec![(1, 0)]));
+    assert_eq!(of("x = Wrap(1, Wrap(n, x))"), (vec![(0, 0b10, 1), (0b10, 0, 2)], vec![]));
+    assert_eq!(of("x = Wrap(n, [x])"), (vec![(0, 0b10, 1)], vec![]));
+    assert_eq!(of("x = Wrap(n, {\"k\": {\"j\": x}})"), (vec![(0, 0b10, 1)], vec![(0, 1), (0, 1)]));
+    // リストだけなら、組み立ては写さない
+    assert_eq!(of("x = [x]"), (vec![], vec![]));
+    // 2 回使う・別の変数へ入れる
+    assert_eq!(of("x = {\"k\": x, \"j\": x}"), (vec![], vec![]));
+    assert_eq!(of("mut y: Any = None\ny = {\"k\": x}"), (vec![], vec![]));
+}
+
+#[test]
+fn a_global_inside_is_noted_only_beside_plain_values() {
+    assert_eq!(nested("n: int", "g_any = Wrap(n, Wrap(1, g_any))"), (vec![(0, 0b10, 1), (0b10, 0, 2)], vec![]));
+    assert_eq!(nested("n: int", "g_any = Wrap(note(), Wrap(1, g_any))"), (vec![], vec![]));
+    assert_eq!(nested("n: int", "g_any = {\"n\": note(), \"k\": g_any}"), (vec![], vec![]));
 }

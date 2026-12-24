@@ -291,7 +291,7 @@ fn init_slots_of(
 /// コードから届くので、ほかの引数の束縛がそのコードを走らせうるなら（`__copy__` など）控えない（VM の `vm/run/overwritten.rs` と同じ）。
 fn arg_origins(args: &[ArArg], fresh: u32, built: u32) -> ArgOrigins {
     let made = fresh >> 1;
-    let origins = ArgOrigins { built: built & made, overwritten: built & !made, reachable: false };
+    let origins = ArgOrigins { built: built & made, overwritten: built & !made, ..ArgOrigins::default() };
     let fields = args.iter().take(31).enumerate().filter(|(_, a)| a.kind == 4).fold(0u32, |m, (i, _)| m | 1 << i);
     if fields == 0 {
         return origins;
