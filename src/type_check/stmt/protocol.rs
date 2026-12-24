@@ -208,7 +208,8 @@ impl TypeChecker {
         let class = |cls: &str| {
             let map = crate::type_check::type_subst::self_subst(Self::instance_type_of(cls));
             let sub = |t: InferredType| crate::type_check::type_subst::subst_type_params(&t, &map);
-            let fields = self.collect_class_field_details(cls);
+            let mut fields = self.inherited_trait_fields(cls);
+            fields.extend(self.collect_class_field_details(cls));
             let methods = self.collect_class_method_sigs(cls);
             Conformer::Members {
                 owner: Some(cls.to_string()),
@@ -339,6 +340,20 @@ impl TypeChecker {
         let fields = self.registry.trait_field_details(name).cloned().unwrap_or_default();
         let methods = self.registry.trait_methods(name).cloned().unwrap_or_default();
         (fields, methods)
+    }
+
+    /// クラス `cls` が基底の trait から受け継ぐフィールド（型引数はクラスが渡したもので読む）。クラスの表（[`Self::collect_class_field_details`]）
+    /// には無い。⚠ 以前は照合がこれを見ず、trait のフィールドで満たせる protocol を満たさないと言った（open_bugs.md の #99）。
+    /// ⚠ 2 つの trait が同じ名前のフィールドを持てば、無修飾では読めない（`AmbiguousTraitField`）ので、持たないとみなす。
+    fn inherited_trait_fields(&self, cls: &str) -> std::collections::HashMap<String, (crate::ast::FieldKind, InferredType)> {
+        let bases = self.registry.class_bases(cls).unwrap_or(&[]);
+        bases
+            .iter()
+            .filter_map(|b| self.registry.trait_field_details(b))
+            .flatten()
+            .filter(|(name, _)| self.ambiguous_trait_field(cls, name).is_none())
+            .filter_map(|(name, (kind, _))| Some((name.clone(), (kind.clone(), self.declared_field_type_pub(cls, name)?))))
+            .collect()
     }
 
     /// クラスのフィールド詳細を継承チェーンを辿って収集する。

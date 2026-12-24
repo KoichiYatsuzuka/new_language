@@ -1,0 +1,40 @@
+# protocol_trait_fields.ar — trait から受け継いだフィールドも、protocol の要求を満たす（open_bugs.md の #99）
+#
+# ⚠ 以前は、実行時の `x is P` は真なのに、`let p: P = x` は `missing field` の静的なエラーになっていた。
+from ...lib.check import check_eq
+
+trait Shape:
+    mut size: int
+
+trait Holder[T]:
+    let item: T
+
+class Square(Shape):
+    let color: str
+
+class Words(Holder[str]):
+    let count: int
+
+class Tile[T](Shape):
+    mut face: T
+
+protocol HasSize:
+    mut size: int
+
+protocol HasItem:
+    let item: str
+
+fn grow(mut h: HasSize) -> int:
+    h.size += 1
+    return h.size
+
+fn read(let h: HasItem) -> str:
+    return h.item
+
+mut sq = Square(3, "red")
+mut tile = Tile[str](5, "x")
+check_eq([grow(sq), sq.size, grow(tile)], [4, 4, 6], "a mut field of a trait")
+check_eq(read(Words("abc", 1)), "abc", "a field of a trait with type arguments")
+let many: list[HasSize] = [sq, tile]
+check_eq([many[0].size, many[1].size], [4, 6], "in a list")
+check_eq([sq is HasSize, issubclass(Words, HasItem)], [True, True], "at run time")

@@ -1,0 +1,38 @@
+# protocol_trait_fields_error.ar — trait から受け継いだフィールドが protocol の要求と合わない（open_bugs.md の #99）
+trait Shape:
+    let size: int
+
+trait Holder[T]:
+    let item: T
+
+trait Left:
+    mut n: int
+
+trait Right:
+    mut n: int
+
+class Square(Shape):
+    let color: str
+
+class Numbers(Holder[int]):
+    let count: int
+
+class Both(Left, Right):
+    let id: int
+    fn __init__(mut self) -> None:
+        self::Left.n = 1
+        self::Right.n = 2
+        self.id = 0
+
+protocol HasSize:
+    mut size: int
+
+protocol HasItem:
+    let item: str
+
+protocol HasN:
+    mut n: int
+
+let a: HasSize = Square(3, "red")       # expect: static ProtocolConformanceFailed
+let b: HasItem = Numbers(1, 2)          # expect: static ProtocolConformanceFailed
+let c: HasN = Both()                    # expect: static ProtocolConformanceFailed

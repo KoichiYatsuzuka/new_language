@@ -103,7 +103,7 @@ impl TypeChecker {
     /// 引けず、型検査が素通りする。`build_field_index` が実行時に
     /// 「trait のフィールドを先頭に、own を後ろに」と**1 つのスロット列へ畳んでいる**のと
     /// 同じものを、静的側でも 1 つに見せるための関数。
-    /// 【計測用・一時】`declared_field_type` の別モジュール向け入口。
+    /// `declared_field_type` の別モジュール向け入口。
     pub(crate) fn declared_field_type_pub(&self, class_name: &str, field: &str) -> Option<InferredType> {
         self.declared_field_type(class_name, field)
     }

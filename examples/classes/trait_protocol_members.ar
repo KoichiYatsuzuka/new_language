@@ -1,0 +1,26 @@
+# trait・protocol の型の値から使えるのは、宣言したメンバーだけ。クラスのメンバーは絞り込んでから使う
+trait Shape:
+    mut size: int
+    fn area(let self) -> int:
+        return self.size * self.size
+
+class Square(Shape):
+    let color: str
+
+protocol HasSize:
+    mut size: int
+
+fn describe(let s: Shape) -> str:
+    if s is Square:
+        return s.color + " " + str(s.area())    # `color` は Square のメンバー
+    return str(s.area())
+
+fn grow(mut h: HasSize) -> None:
+    mut same: HasSize = h
+    same.size += 1
+    h.size = same.size
+
+mut sq = Square(3, "red")
+print(describe(sq))     # red 9
+grow(sq)
+print(sq.size)          # 4
