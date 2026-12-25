@@ -76,6 +76,11 @@ jobs:
               text = open(".cargo/config_template.toml", encoding="utf-8").read()
               text = text.replace("<python.exe の絶対パス>", sys.executable.replace("\\", "\\\\"))
               open(".cargo/config.toml", "w", encoding="utf-8").write(text)
+              # python.org のインストーラーと同じ登録（PEP 514）。目標 1・2 は PATH を絞って走らせ、登録された Python を使う
+              import winreg
+              key = r"Software\Python\PythonCore\%d.%d\InstallPath" % sys.version_info[:2]
+              with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+                  winreg.SetValueEx(k, "", 0, winreg.REG_SZ, sys.base_prefix)
           os.remove("ar_config.json")
 
       # macOS の arrow は起動するときに Python を読む（7-8）。Python の置き場を exe に書く

@@ -54,7 +54,8 @@ const MSVC_CANDIDATES: &[&str] = &[
 ];
 
 /// `vcvarsall.bat` を検索する。
-/// `extra_paths`（`ar_config.json` の `msvc_search_paths`）を先に確認し、見つからなければ組み込み `MSVC_CANDIDATES` リストにフォールバックする。
+/// `extra_paths`（`ar_config.json` の `msvc_search_paths`）、組み込みの `MSVC_CANDIDATES`、Visual Studio のインストーラーへの問い合わせ
+/// （[`installed_msvc`]・新しい版と、既定でない場所）の順に探す。
 /// インストールが見つからない場合は `None` を返す。
 pub fn find_msvc_vcvarsall(extra_paths: &[String]) -> Option<MsvcPaths> {
     for p in extra_paths {
@@ -71,7 +72,18 @@ pub fn find_msvc_vcvarsall(extra_paths: &[String]) -> Option<MsvcPaths> {
             });
         }
     }
-    None
+    installed_msvc().map(|vcvarsall| MsvcPaths { vcvarsall })
+}
+
+/// Visual Studio のインストーラーが置く `vswhere.exe` に尋ねた、いちばん新しい版の `vcvarsall.bat`。
+fn installed_msvc() -> Option<PathBuf> {
+    let root = std::env::var_os("ProgramFiles(x86)").unwrap_or_else(|| r"C:\Program Files (x86)".into());
+    let out = Command::new(Path::new(&root).join(r"Microsoft Visual Studio\Installer\vswhere.exe"))
+        .args(["-latest", "-prerelease", "-products", "*", "-find", r"VC\Auxiliary\Build\vcvarsall.bat", "-utf8"])
+        .output()
+        .ok()?;
+    let path = PathBuf::from(String::from_utf8(out.stdout).ok()?.lines().next()?.trim());
+    path.is_file().then_some(path)
 }
 
 // ── Rust wrapper compiler ─────────────────────────────────────────────────────
@@ -413,7 +425,7 @@ impl ShimCompiler {
         }
         find_msvc_vcvarsall(&config.msvc_search_paths).map(Self::Msvc).ok_or_else(|| {
             "CppBridge: MSVC not found.\n\
-             Install Visual Studio 2017/2019/2022, add paths to ar_config.json:\n\
+             Install Visual Studio 2017 or later (C++ tools), or add its path to ar_config.json:\n\
              {\"cpp\": {\"msvc_search_paths\": [\"C:/path/to/vcvarsall.bat\"]}}"
                 .to_string()
         })

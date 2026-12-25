@@ -186,6 +186,9 @@ def build_cs_probes():
     lib = {"linux": "so", "darwin": "dylib", "win32": "dll"}[sys.platform]
     work = tempfile.mkdtemp(prefix="arrow_cs_")
     env = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1")
+    # 作ったホストは .NET の実行環境を OS の決まった場所に探す。ほかの場所に入れた .NET（GitHub の macOS の実行機など）は、場所を伝える
+    if not WINDOWS:
+        os.environ.setdefault("DOTNET_ROOT", os.path.dirname(os.path.realpath(shutil.which("dotnet"))))
     # gate/ にある obj/ と bin/ は Windows x86-64 のものなので、ソースだけを写して作る
     names = ("cs_probe", "cs_proc_test", "cs_interop_test")
     for d in names:

@@ -160,6 +160,8 @@ fn a_shared_list_counts_atomically_across_threads() {
                 for _ in 0..100_000 {
                     let c = list.clone();
                     assert_eq!(c.borrow().len(), 1);
+                    // 書く借用は、ほかのスレッドの読み書きが終わるのを待つ（open_bugs.md #9）
+                    drop(c.borrow_mut());
                     drop(c);
                 }
             })

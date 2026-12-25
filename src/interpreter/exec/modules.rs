@@ -178,12 +178,12 @@ impl Interpreter {
         let sub_dir: PathBuf = module[..module.len().saturating_sub(1)].iter().collect();
 
         let dirs = self.import_search_dirs(origin);
-        let Some(bp) = Self::find_cs_dll_bridge(&dirs, &sub_dir, &native_dll_name) else {
-            return Ok(stub_ns);
-        };
-        if let Err(e) = crate::interpreter::cs_dll_runtime::load_bridge(&bp) {
+        let found = Self::find_cs_dll_bridge(&dirs, &sub_dir, &native_dll_name);
+        // ⚠ 無い・読めないときもパスを焼き込む: 呼び出しが「読み込まれていない」エラーになる（以前はスタブの本体 `pass` を実行して黙って `None` を返した）
+        let bp = found.clone().unwrap_or_else(|| PathBuf::from(&native_dll_name));
+        let loaded = found.ok_or_else(|| format!("'{native_dll_name}' was not found"));
+        if let Err(e) = loaded.and_then(|p| crate::interpreter::cs_dll_runtime::load_bridge(&p)) {
             eprintln!("Warning: cs-dll bridge not loaded: {e}");
-            return Ok(stub_ns);
         }
         let ns = Self::inject_class_var(&stub_ns, "__cs_bridge_path__", &bp.to_string_lossy());
         // 戻り値のハンドルを `CsObject` に包むときにクラスを引けるようにする（2-1）
@@ -216,7 +216,7 @@ impl Interpreter {
     /// `import[cs-proc]`。スタブ名前空間を作ってからホスト実行ファイルを探して起動し、
     /// そのパスを各クラスへ焼き込む。
     ///
-    /// ⚠ **ホストが無い／起動できない場合はスタブのまま返す**（警告のみ・従来どおり）。
+    /// ⚠ ホストが無い・起動できない場合は警告し、呼び出しをその理由のエラーにする（以前はスタブの本体 `pass` を実行して黙って `None` を返した）。
     // ⚠ FFI 専用。`native` 限定（評価コア切り出し #2）。
     #[cfg(feature = "native")]
     fn import_cs_proc(
@@ -231,12 +231,10 @@ impl Interpreter {
         let sub_dir: PathBuf = module[..module.len().saturating_sub(1)].iter().collect();
 
         let dirs = self.import_search_dirs(origin);
-        let Some(pp) = Self::find_cs_proc_host(&dirs, module, managed_name, &sub_dir) else {
-            return Ok(stub_ns);
-        };
-        if let Err(e) = crate::interpreter::cs_proc_runtime::launch_proc(&pp) {
+        let found = Self::find_cs_proc_host(&dirs, module, managed_name, &sub_dir);
+        let pp = found.clone().unwrap_or_else(|| PathBuf::from(format!("{managed_name}{}", std::env::consts::EXE_SUFFIX)));
+        if let Err(e) = crate::interpreter::cs_proc_runtime::launch_proc(&pp, found.is_some()) {
             eprintln!("Warning: cs-proc host not started: {e}");
-            return Ok(stub_ns);
         }
         let ns = Self::inject_class_var(&stub_ns, "__cs_proc_path__", &pp.to_string_lossy());
         // 戻り値のハンドルを `CsObject` に包むときにクラスを引けるようにする（2-1）

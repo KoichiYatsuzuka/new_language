@@ -236,7 +236,7 @@ mod native {
     ///
     /// Python プロセスを 1 回だけ起動して `sysconfig` / `site` に尋ねる（`OnceLock` で保持する）。
     /// ⚠ import の処理で外部プロセスを起動するのはここだけ。拡張ではホストが一度だけ調べて渡す
-    ///   （`wasm_host.ts` の `queryPythonDirs`・**同じ問い合わせ**を保つこと）。
+    ///   （`wasm_host.ts` の `queryPythonDirs`・**同じ問い合わせ**を保つこと。版を照らすのはこちらだけ: 拡張は実行に使う版を知らない）。
     /// ⚠ ユーザーの site-packages（`site.getusersitepackages()`・Windows では `AppData\Roaming\Python\..`）は、CPython の
     ///   `sys.path` と同じく、使えるとき（`site.ENABLE_USER_SITE` が真でディレクトリがある）だけ、site-packages の**前**に置く
     ///   （同じ名前なら CPython はこちらを使う・pandas_import_plan.md の 1-5）。以前は探さず、pandas が要る `dateutil` /
@@ -289,13 +289,16 @@ mod native {
 
     /// Python を 1 回だけ探し、プロセスを 1 回起動して `sysconfig` / `site` に尋ねる（`OnceLock` で保持する）。
     /// 順は `py`・`python`・`python3`（PATH）、次に登録された Python（[`registered_python_dir`]・3-5）。
+    /// ⚠ 実行に使う版（[`python_version`]）と同じ版のものを選び、どれも違うときだけ、はじめに答えたものを使う。以前は版を見なかったので、
+    ///   新しい版も入れた機械で `py` がそちらを答え、実行に使う版の site-packages（numpy など）が見つからなかった（7-8）。
     fn found_python() -> Option<&'static (PathBuf, Vec<PathBuf>)> {
         use std::sync::OnceLock;
         static FOUND: OnceLock<Option<(PathBuf, Vec<PathBuf>)>> = OnceLock::new();
         FOUND
             .get_or_init(|| {
                 let script = concat!(
-                    "import os, site, sysconfig; ",
+                    "import os, site, sys, sysconfig; ",
+                    "print('%d.%d' % sys.version_info[:2]); ",
                     "u = site.getusersitepackages(); ",
                     "user = [u] if site.ENABLE_USER_SITE and os.path.isdir(u) else []; ",
                     "site_dirs = [p for p in site.getsitepackages() if p.endswith('-packages') and os.path.isdir(p)]; ",
@@ -311,6 +314,7 @@ mod native {
                 if let Some(dir) = registered_python_dir() {
                     candidates.push(dir.join(format!("python{}", std::env::consts::EXE_SUFFIX)));
                 }
+                let mut other = None;
                 for exe in candidates {
                     let Ok(out) = std::process::Command::new(&exe).args(["-c", script]).output() else {
                         continue;
@@ -319,14 +323,19 @@ mod native {
                         continue;
                     }
                     if let Ok(s) = String::from_utf8(out.stdout) {
-                        let dirs: Vec<PathBuf> =
-                            s.lines().map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).collect();
-                        if !dirs.is_empty() {
+                        let mut lines = s.lines().map(str::trim).filter(|l| !l.is_empty());
+                        let version = lines.next();
+                        let dirs: Vec<PathBuf> = lines.map(PathBuf::from).collect();
+                        if dirs.is_empty() {
+                            continue;
+                        }
+                        if python_version().is_none() || python_version() == version {
                             return Some((exe, dirs));
                         }
+                        other.get_or_insert((exe, dirs));
                     }
                 }
-                None
+                other
             })
             .as_ref()
     }

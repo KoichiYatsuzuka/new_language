@@ -6,7 +6,7 @@ GitHub Actions のログと成果物は、公開のリポジトリでもサイ�
 （リポジトリの根で走らせる。標準出力が GitHub への命令になる）
 
 - 試験まで進まなかったとき: ビルドのログの、エラーの所と末尾。
-- 試験が走ったとき: 試験のログの末尾（件数）と、report_<部分>.txt の FAIL の行と理由。
+- 試験が走ったとき: 試験のログの末尾（件数）と、report_<部分>.txt の FAIL を理由ごとにまとめたもの（多い順・テストの名前は 12 個まで）。
 """
 import glob
 import os
@@ -42,14 +42,22 @@ def build_errors(log):
 
 
 def failures(folder):
-    out = []
+    groups = {}
     for path in sorted(glob.glob(os.path.join(folder, "report_*.txt"))):
-        keep = False
-        for line in read(path).split("\n"):
-            if not line.startswith("    "):
-                keep = line.startswith("FAIL")
-            if keep and line:
-                out.append((os.path.basename(path)[7:-4] + " " if not line.startswith("    ") else "") + line)
+        part = os.path.basename(path)[7:-4]
+        for entry in re.split(r"\n(?=\S)", read(path)):
+            head, _, why = entry.rstrip().partition("\n")
+            kind, _, test = head.partition("\t")
+            if kind != "FAIL":
+                continue
+            # テストごとに違う所（名前・行と列・番地）を消して、同じ理由を 1 つにする
+            key = why.replace(os.path.splitext(os.path.basename(test))[0], "<test>")
+            key = re.sub(r"(line |col |0x)[0-9a-f]+", r"\1#", key)
+            groups.setdefault((part, key), []).append((test, why))
+    out = []
+    for (part, _), tests in sorted(groups.items(), key=lambda g: -len(g[1])):
+        names = " ".join(t for t, _ in tests[:12]) + (" ..." if len(tests) > 12 else "")
+        out.append(f"{part} [{len(tests)}] {names}\n{tests[0][1]}")
     return "\n".join(out)
 
 

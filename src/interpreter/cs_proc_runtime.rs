@@ -43,24 +43,26 @@ fn launch(proc_path: &Path) -> Result<PipeConn, String> {
 
 /// The hosts, keyed by their canonical path. ⚠ Process-wide (ffi_value_exchange_plan.md 6-2, like js-proc): it used to
 /// be thread-local, so a call from an async task failed with `bridge not launched`. One host serves every thread; the
-/// mutex serialises the requests on its pipe.
-fn procs() -> &'static std::sync::Mutex<HashMap<PathBuf, PipeConn>> {
-    static CS_PROCS: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, PipeConn>>> = std::sync::OnceLock::new();
+/// mutex serialises the requests on its pipe. A host that could not be started keeps the reason, which every call reports.
+fn procs() -> &'static std::sync::Mutex<HashMap<PathBuf, Result<PipeConn, String>>> {
+    static CS_PROCS: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Result<PipeConn, String>>>> = std::sync::OnceLock::new();
     CS_PROCS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
-/// Launch (and cache) a proc bridge for the given executable path.
-pub fn launch_proc(proc_path: &Path) -> Result<(), String> {
+/// Launch (and cache) a proc bridge for the given executable path. `exists` is false when the search found no host (`proc_path` is then
+/// only its name).
+pub fn launch_proc(proc_path: &Path, exists: bool) -> Result<(), String> {
     let canon = proc_path
         .canonicalize()
         .unwrap_or_else(|_| proc_path.to_path_buf());
     let mut map = procs().lock().map_err(|_| format!("{TAG}: the host registry is poisoned"))?;
-    if map.contains_key(&canon) {
+    if let Some(Ok(_)) = map.get(&canon) {
         return Ok(());
     }
-    let bridge = launch(proc_path)?;
+    let bridge = if exists { launch(proc_path) } else { Err(format!("{TAG}: the host '{}' was not found", proc_path.display())) };
+    let started = bridge.as_ref().map(|_| ()).map_err(Clone::clone);
     map.insert(canon, bridge);
-    Ok(())
+    started
 }
 
 // ── Public call API ──────────────────────────────────────────────────────────
@@ -151,7 +153,7 @@ where
     let bridge = map.get_mut(&canon).ok_or_else(|| {
         format!("{TAG}: bridge not launched for '{}'", proc_path.display())
     })?;
-    f(bridge)
+    f(bridge.as_mut().map_err(|e| e.clone())?)
 }
 
 // ── Encoding / decoding ──────────────────────────────────────────────────────

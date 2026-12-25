@@ -52,6 +52,11 @@ libc = "0.2"
 #   （`initial-exec`・既定）にすると `cannot allocate memory in static TLS block` で読めない
 mimalloc = { version = "0.1", default-features = false, features = ["local_dynamic_tls"], optional = true }
 
+# macOS だけ。既定の v3 は、スレッドごとの値を固定の番号の場所（108・109 番）に置くので、`arrow` と `libarrow_runtime.dylib` が 1 つのプロセスで
+# それぞれの mimalloc を持つと、互いの値を壊す（`--standalone` が付属ライブラリの版を読むとき）。v2 は、コンパイラのスレッドごとの変数を使う。
+[target.'cfg(target_os = "macos")'.dependencies]
+mimalloc = { version = "0.1", default-features = false, features = ["v2"], optional = true }
+
 [features]
 # ⚠ 既定で有効。`cargo build` の挙動は従来どおり。
 # 外すと FFI（C/C++ DLL・.NET・Node）と Python 相互運用が落ち、

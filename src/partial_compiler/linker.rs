@@ -28,6 +28,8 @@ const SYSTEM_LIBS: &[&str] = &[
     "ntdll",
     "psapi",
     "shell32",
+    // Rust 1.100 からの標準ライブラリ（`WaitOnAddress`。前の版は自分で import を持つ）
+    "synchronization",
     "user32",
     "userenv",
     "ws2_32",

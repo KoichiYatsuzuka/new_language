@@ -153,7 +153,9 @@ fn a_shared_instance_counts_atomically_across_threads() {
                 let r = unsafe { &*p.0 };
                 for _ in 0..100_000 {
                     let c = r.clone();
-                    let _g = c.borrow();
+                    drop(c.borrow());
+                    // 書く借用は、ほかのスレッドの読み書きが終わるのを待つ（open_bugs.md #9）
+                    drop(c.borrow_mut());
                 }
             })
         })
