@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::{Expr, Param, Stmt, TemplateParam};
 use crate::module_path::strip_absolute;
+use crate::parser::py_stub_extract;
+use crate::template_imports::instance_decl_name;
 
 use super::super::types::{FnSig, InferredType};
 use super::builtin_entries::builtin_registry;
@@ -108,8 +110,11 @@ pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt], arrow: bool) -> (
             _ => {}
         }
     }
-    let map = &scope.names;
-    let q = |s: &str| strip_absolute(&crate::template_subst::subst_type(s, map)).into_owned();
+    let instance_map = scope.instance_map();
+    let q = |s: &str| {
+        let map = if s.contains('[') { &instance_map } else { &scope.names };
+        strip_absolute(&crate::template_subst::subst_type(s, map)).into_owned()
+    };
     let types = annotation_names(&scope, body, arrow);
     let out = body
         .iter()
@@ -227,24 +232,6 @@ impl TypeRegistryBuilder {
         self.reg
     }
 
-    /// `NamedInstance(name)` / `GenericInstance { name, .. }` がプロトコル名であれば `Protocol(name, 型引数)` に変換する
-    /// （総称の protocol・6-5）。
-    /// 収集パス中は `known_protocols` が育っている途中なので、ここで参照するのは
-    /// 「その時点までに登録済みのプロトコル」であることに注意（移設前の挙動と同一）。
-    fn resolve_protocol_type(&self, ty: InferredType) -> InferredType {
-        match ty {
-            InferredType::NamedInstance(ref name) if self.reg.known_protocols.contains_key(name.as_str()) => {
-                InferredType::Protocol(name.clone(), Vec::new())
-            }
-            InferredType::GenericInstance { ref name, ref args }
-                if self.reg.known_protocols.contains_key(name.as_str()) =>
-            {
-                InferredType::Protocol(name.clone(), args.clone())
-            }
-            _ => ty,
-        }
-    }
-
     /// 組み込みの型の宣言（`builtins.ars` の `enum` / `class`・`type_check::builtins::type_decls`）を集める。
     ///
     /// ⚠ `class` は **Arrow のクラスではない**（`FileObject` の実行時の値は `Value::FileObject`）ので、
@@ -272,55 +259,18 @@ impl TypeRegistryBuilder {
     /// 文のスライスを先行スキャンして関数・クラス・trait のシグネチャ情報を収集する。
     pub(in crate::type_check) fn collect(&mut self, stmts: &[Stmt]) {
         for stmt in stmts {
-            // ⚠⚠ 単相化で作ったクラス（`Box[int]`）は**普通のクラスとして**登録し、
-            //   テンプレートの具体化の型（`GenericInstance`）からそれを引けるようにする
-            //   （タスク 2-8 段階 2）。型は読み直した表示形をキーにする（書き方の揺れを吸収）。
-            if let Stmt::ClassDef { name, .. } = stmt {
-                if name.contains('[') {
-                    if let Some(t) = crate::type_check::InferredType::from_ann(name) {
-                        self.reg.instance_classes.insert(t.to_string(), name.clone());
-                    }
-                }
-            }
-            if let Stmt::ClassDef { name, .. } | Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } =
-                stmt
-            {
-                if name.contains('[') {
-                    self.reg.instance_names.insert(name.clone());
-                }
+            // テンプレートの具体化は、ほかの宣言と `import` を全部集めてから登録する（下のループ）
+            if instance_decl_name(stmt).is_some() {
+                continue;
             }
             match stmt {
-                Stmt::FnDef {
-                    name,
-                    params,
-                    return_type,
-                    body,
-                    template_params,
-                    decorators,
-                    ..
-                } => {
-                    let ret = return_type
-                        .as_deref()
-                        .and_then(InferredType::from_ann)
-                        .map(|t| self.resolve_protocol_type(t));
-                    let sig = FnSig { decorated: !decorators.is_empty(), ..self.sig_of(params, ret) };
-                    self.register_fn(name, sig, template_params, body);
-                }
+                Stmt::FnDef { name, .. } => self.collect_callable(stmt, name),
                 // ⚠⚠ **`gen` も関数と同じく登録する**（フェーズ10 10-7）。以前は登録が無く、
                 //    `gen` の名前は `Unresolved` だったので、呼び出しの結果の型が分からず
                 //    `for s in each(xs):` の `s` に型が付かなかった。`let z: str = s` のような
                 //    エラーが静的にも実行時にも止まらなかった（実測）。引数も検査されていなかった。
                 //    ⚠ 結果の型は**産出型ではなくジェネレータ**（`generator[T]` = `IteratorOf(T)`）。
-                Stmt::GenDef {
-                    name, params, yield_type, body, template_params, ..
-                } => {
-                    let ret = yield_type
-                        .as_deref()
-                        .and_then(InferredType::from_ann)
-                        .map(|t| InferredType::IteratorOf(Box::new(self.resolve_protocol_type(t))));
-                    let sig = self.sig_of(params, ret);
-                    self.register_fn(name, sig, template_params, body);
-                }
+                Stmt::GenDef { name, .. } => self.collect_callable(stmt, name),
                 Stmt::ClassDef { name, bases, base_args, body, template_params, decorators, .. } => {
                     self.collect_class(name, bases, base_args, body, template_params, decorators);
                 }
@@ -371,6 +321,11 @@ impl TypeRegistryBuilder {
             }
         }
         for stmt in stmts {
+            if let Some(name) = instance_decl_name(stmt) {
+                self.collect_instance(stmt, name);
+            }
+        }
+        for stmt in stmts {
             if let Stmt::NewTypeDef { name, original } = stmt {
                 self.shadow_builtin_protocol(name);
                 // 元の型の名前（`m.C`・`from m import C` した `C`）を、この文脈の表で宣言の名前（`m.C`）へ引き直す
@@ -382,11 +337,65 @@ impl TypeRegistryBuilder {
         }
     }
 
+    /// テンプレートの具体化（展開器が置いた `Box[Label]` / `first[Label]`）を、**中の名前を引き直した名前**
+    /// （`Box[labels.Label]`）で登録する。
+    ///
+    /// ⚠⚠ 単相化で作ったクラスは**普通のクラスとして**登録し、テンプレートの具体化の型（`GenericInstance`）からそれを引けるように
+    ///   する（タスク 2-8 段階 2）。型は読み直した表示形をキーにする（書き方の揺れを吸収）。
+    /// ⚠⚠ 引くほうは名前を必ず引き直す（[`TypeRegistry::resolve`]）ので、書いたままの名前で登録すると引けない。以前はメインの
+    ///   プログラムの具体化がそうで、取り込んだ型を渡した `Box[Label]` のメンバー・引数・結果の型が検査されずに通っていた
+    ///   （open_bugs.md の #103）。モジュールの中の `import .. as l` の `Box[l.Label]` も同じ。
+    /// ⚠ 引き直すには `import` の名前の表が要るので、ほかの文を全部集めてから呼ぶ（[`Self::collect`]）。
+    fn collect_instance(&mut self, stmt: &Stmt, written: &str) {
+        let prev = self.reg.scopes.enter_table(self.cur_scope);
+        let name = self.reg.resolve(written).into_owned();
+        let display = InferredType::from_ann(written).map(|t| self.reg.resolve(&t.to_string()).into_owned());
+        self.reg.scopes.leave(prev);
+        // 同じ型を 2 通りの名前で書いた具体化（`Box[l.Label]` と `Box[Label]`）は、本体が同じなので 1 つだけ登録する
+        // （関数は 2 回登録すると、にせの多重定義になる）。同じ綴りのものは、本当の多重定義。
+        let first = self.reg.instance_spelling.entry(name.clone()).or_insert_with(|| written.to_string());
+        let duplicate = first != written;
+        self.reg.instance_names.insert(written.to_string());
+        self.reg.instance_names.insert(name.clone());
+        if duplicate {
+            return;
+        }
+        if let Stmt::ClassDef { bases, base_args, body, template_params, decorators, .. } = stmt {
+            if let Some(display) = display {
+                self.reg.instance_classes.insert(display, name.clone());
+            }
+            self.collect_class(&name, bases, base_args, body, template_params, decorators);
+            // 本体を検査して付けた注釈は、書いたままの名前の型を持つ（[`Self::collect_class`] のモジュールのクラスと同じ）
+            if self.foreign_depth == 0 {
+                self.reg.arrow_class_names.insert(written.to_string());
+            }
+        } else {
+            self.collect_callable(stmt, &name);
+        }
+    }
+
+    /// `fn` / `gen` の宣言 `stmt` を `name` で登録する。
+    fn collect_callable(&mut self, stmt: &Stmt, name: &str) {
+        let (params, result, body, template_params, decorated) = match stmt {
+            Stmt::FnDef { params, return_type, body, template_params, decorators, .. } => {
+                (params, return_type, body, template_params, !decorators.is_empty())
+            }
+            Stmt::GenDef { params, yield_type, body, template_params, .. } => (params, yield_type, body, template_params, false),
+            _ => unreachable!("collect_callable takes a `fn` or a `gen`"),
+        };
+        let mut ret = result.as_deref().and_then(InferredType::from_ann).map(|t| self.reg.resolve_protocol_ann(t));
+        if matches!(stmt, Stmt::GenDef { .. }) {
+            ret = ret.map(|t| InferredType::IteratorOf(Box::new(t)));
+        }
+        let sig = FnSig { decorated, ..self.sig_of(params, ret) };
+        self.register_fn(name, sig, template_params, body);
+    }
+
     /// 関数（`fn` / `gen` / メソッド）の本体を集める（中の `fn` / `gen` は入れ子の関数・[`Self::fn_depth`]）。
     /// ⚠ Python の関数の本体の中に入れ子で持つ `@overload` の各形は関数ではない。集めると numpy の関数の形が素の名前の
     /// 多重定義として表に入る（pandas_import_plan.md の 6-1）。
     fn collect_fn_body(&mut self, body: &[Stmt]) {
-        if body.first().is_some_and(crate::parser::py_stub_extract::is_py_overload_variant) {
+        if body.first().is_some_and(py_stub_extract::is_py_overload_variant) {
             return;
         }
         self.fn_depth += 1;
@@ -419,7 +428,7 @@ impl TypeRegistryBuilder {
     /// 最上位（と入れ子）の `fn` / `gen` の仮引数からシグネチャを作る。`ret` は**呼び出しの結果の型**
     /// （`gen` なら `generator[T]`）。
     fn sig_of(&self, params: &[Param], ret: Option<InferredType>) -> FnSig {
-        sig_from(params, ret, &|t| self.resolve_protocol_type(t), self.arrow_source())
+        sig_from(params, ret, &|t| self.reg.resolve_protocol_ann(t), self.arrow_source())
     }
 
     /// 今集めている宣言が Arrow のソースか（外部言語のスタブでも `builtins.ars` でもない）。Arrow の関数・メソッドの可変長は
@@ -463,7 +472,7 @@ impl TypeRegistryBuilder {
         // ⚠ 外部言語（Python）のクラスにデコレータが付いていても同じ（フェーズ10 10-16）。
         //   デコレータは実行時にクラスを差し替えられる（`class Wrapped(cls)` を返してメンバーを足す）。
         // ⚠ 型スタブのフラグ（家・6-12）はデコレータとして数えない
-        let decorated = decorators.iter().any(|d| !crate::parser::py_stub_extract::is_py_marker_decorator(d));
+        let decorated = decorators.iter().any(|d| !py_stub_extract::is_py_marker_decorator(d));
         // 本体の配置メタ関数の呼び出し（`Stmt::Expr`・open_bugs.md #29）が残っていても同じ
         if body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. } | Stmt::Expr(_, ..)))
             || (self.foreign_depth > 0 && decorated)
@@ -477,7 +486,7 @@ impl TypeRegistryBuilder {
         if self.foreign_lang.as_deref() == Some("py") {
             self.reg.cpython_class_names.insert(name.to_string());
             // 家（よそから写したクラスはフラグの家・そのモジュールのクラスは自分の名前・6-12）
-            let home = crate::parser::py_stub_extract::py_home_of(decorators).unwrap_or(name);
+            let home = py_stub_extract::py_home_of(decorators).unwrap_or(name);
             self.reg.py_class_home.insert(name.to_string(), home.to_string());
         }
         // 外部言語スタブ由来でなければ「Arrow のクラス」（#27-a）。

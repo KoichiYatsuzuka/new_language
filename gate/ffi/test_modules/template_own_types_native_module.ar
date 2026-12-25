@@ -1,0 +1,27 @@
+# template_own_types_native_module.ar — template_own_types_native.ar のコンパイル済みモジュール: 自分のテンプレートを、取り込んだクラスで
+# 具体化する（別名と `from .. import` の両方で書く）。
+import ...modules.template_type_args_mods.labels as l
+from ...modules.template_type_args_mods.labels import Label
+from ...modules.template_type_args_mods.other import Tag
+
+class Box[T]:
+    mut v: T
+    mut n: int
+
+    fn get(self) -> T:
+        return self.v
+
+    fn put(mut self, mut x: T) -> None:
+        self.v = x
+        self.n += 1
+
+fn go(let n: int) -> int:
+    mut b = Box[l.Label](Label("abc"), 0)
+    for i in range(n):
+        b.put(Label("ab"))
+    let t = Box[Tag](Tag("wxyz"), 7)
+    return len(b.get().s) * 100 + b.n * 10 + len(t.v.w)
+
+fn same() -> bool:
+    let b = Box[l.Label](Label("a"), 0)
+    return b is Box[Label] and not (b is Box[Tag])

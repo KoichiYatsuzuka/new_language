@@ -645,7 +645,7 @@ impl Session {
         previous: &[Stmt],
     ) -> Result<Vec<Stmt>, String> {
         let ex = &mut self.ex;
-        ex.mono.templates.continue_from(previous);
+        ex.mono.templates.continue_from(&ex.mono.names, previous);
         ex.node_counter = std::rc::Rc::clone(&node_counter);
         ex.mono.set_counter(node_counter);
         ex.known_traits.extend(known_traits);

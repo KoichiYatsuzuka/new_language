@@ -58,7 +58,7 @@ pub(super) const INSTANCE_DEPTH: usize = 64;
 pub(super) struct Templates {
     /// テンプレート名 → 宣言（型パラメータ付きの `class` / `fn` / `gen`）。
     decls: HashMap<String, Rc<Stmt>>,
-    /// 作った（あるいは作っている最中の）具体化の名前。「実体化中」のフラグを兼ねる
+    /// 作った（あるいは作っている最中の）具体化の鍵（[`made_key`]）。「実体化中」のフラグを兼ねる
     /// （型レベルの再帰 `Node[T]` の中の `Node[T]` で無限に潜らないように）。
     made: HashSet<String>,
     /// この枠のモジュールの名前（メインは空文字列）。型引数の名前を引く文脈（[`TypeNames`]）。
@@ -103,7 +103,7 @@ pub(super) struct Mono {
     /// このプログラムで作った具体化の数（[`INSTANCE_BUDGET`] の判定用・全体で 1 つ）。
     count: usize,
     /// モジュールごとの型の名前（型引数を、テンプレートのモジュールから見える綴りにする・open_bugs.md の #45）。
-    names: TypeNames,
+    pub(super) names: TypeNames,
     /// プログラム全体の node-id カウンタ。コピーの node-id を振り直すのに使う（タスク 2-13）。
     counter: std::rc::Rc<std::cell::Cell<u32>>,
     /// このプログラム（か、読み込んだモジュール）がテンプレートを宣言しているか、宣言しうるか（メタ関数の構文があれば、
@@ -152,7 +152,7 @@ fn monomorphize_module_body(m: &mut Mono, module: &str, body: &mut Vec<Stmt>) ->
         return Ok(());
     }
     let mut frame = Templates::of_module(module);
-    frame.made.extend(body.iter().filter_map(instance_decl_name).map(str::to_string));
+    frame.made.extend(body.iter().filter_map(instance_decl_name).map(|n| made_key_of(&m.names, n, module)));
     std::mem::swap(&mut m.templates, &mut frame);
     let was_enabled = std::mem::replace(&mut m.enabled, true);
     let stmts = std::mem::take(body);
@@ -186,11 +186,11 @@ fn monomorphize_module_body(m: &mut Mono, module: &str, body: &mut Vec<Stmt>) ->
 ///   `TemplateError: .. is not instantiated` になっていた（open_bugs.md の #81）。
 /// ⚠⚠ **同じモジュールは 1 つの枠にまとめる**（タスク 2-16）。実行時にモジュールの本体が走るのは
 ///   最初の `import` だけ（2 回目からは読み込み済みの名前空間を返す）なので、具体化は最初の `import` 文の本体に置く。
-fn note_import(t: &mut Templates, st: &Stmt, at: usize) -> Vec<String> {
+fn note_import(t: &mut Templates, names: &TypeNames, st: &Stmt, at: usize) -> Vec<String> {
     let Some((lang, module, body)) = arrow_import(st) else { return Vec::new() };
     let key = module_key(lang, module);
     if !t.modules.contains_key(&key) && declares_template(body) {
-        t.modules.insert(key, ModuleFrame { templates: module_templates(&module.join("."), body), place: ImportPlace::At(at) });
+        t.modules.insert(key, ModuleFrame { templates: module_templates(names, &module.join("."), body), place: ImportPlace::At(at) });
     }
     let mut noted = Vec::new();
     for b in t.exports.note(st) {
@@ -203,11 +203,11 @@ fn note_import(t: &mut Templates, st: &Stmt, at: usize) -> Vec<String> {
 /// `import` したモジュールの本体から、テンプレートの枠を作る（タスク 2-15）。
 ///
 /// ⚠ 本体に既に置かれている具体化（モジュール自身の中の具体化）は「作った」ことにする（二重に置かない）。
-fn module_templates(module: &str, body: &[Stmt]) -> Templates {
+fn module_templates(names: &TypeNames, module: &str, body: &[Stmt]) -> Templates {
     let mut t = Templates::of_module(module);
     for (at, st) in body.iter().enumerate() {
         if let Some(name) = instance_decl_name(st) {
-            t.made.insert(name.to_string());
+            t.made.insert(made_key_of(names, name, module));
         } else if let Some(name) = template_decl_name(st) {
             // REPL で宣言し直したテンプレートより前にある具体化は、前の宣言から作ったもの（[`note_template`]）
             let prefix = format!("{name}[");
@@ -216,10 +216,25 @@ fn module_templates(module: &str, body: &[Stmt]) -> Templates {
         } else if let Stmt::ClassDef { name, .. } = st {
             t.classes.insert(name.clone());
         } else {
-            note_import(&mut t, st, at);
+            note_import(&mut t, names, st, at);
         }
     }
     t
+}
+
+/// モジュール `module` で `base[args]` と書いた具体化の [`Templates::made`] の鍵。型引数は、書き方によらない綴りにする
+/// （`Box[l.Tag]` と `Box[Tag]` は 1 つの具体化・[`TypeNames::identity`]）。
+fn made_key(names: &TypeNames, base: &str, args: &[String], module: &str) -> String {
+    let args: Vec<String> = args.iter().map(|a| names.identity(a, module)).collect();
+    crate::template_subst::instance_name(base, &args)
+}
+
+/// 置いてある具体化 `name`（`Box[l.Tag]`）の [`made_key`]。
+fn made_key_of(names: &TypeNames, name: &str, module: &str) -> String {
+    match crate::template_subst::split_instance_name(name) {
+        Some((base, args)) => made_key(names, base, &args, module),
+        None => name.to_string(),
+    }
 }
 
 impl Templates {
@@ -231,7 +246,7 @@ impl Templates {
     /// 具体化 `base[args]`（この枠での綴り）を作り済みか。`import` したテンプレートは、宣言したモジュールの枠までたどる。
     fn is_made(&self, names: &TypeNames, base: &str, args: &[String]) -> bool {
         if self.decls.contains_key(base) {
-            return self.made.contains(&crate::template_subst::instance_name(base, args));
+            return self.made.contains(&made_key(names, base, args, &self.module));
         }
         self.imports
             .get(base)
@@ -248,10 +263,10 @@ impl Templates {
     /// ⚠ 以前は枠をそのまま持ち越していて、2 つの不具合があった（open_bugs.md の #81）: `import m` の次のブロックの
     ///   `m.Box[int](3)` が、前のブロックの `out` の中の位置を引いてプロセスごと落ちた。型検査や実行で止まったブロックの具体化も
     ///   「作った」ままになり、直して書き直すと `TemplateError: .. is not instantiated` になった。
-    pub(super) fn continue_from(&mut self, previous: &[Stmt]) {
+    pub(super) fn continue_from(&mut self, names: &TypeNames, previous: &[Stmt]) {
         // まだ宣言に出会っていない具体化は持ち越す（宣言が後のブロックに来る）
         let pending = std::mem::take(&mut self.pending);
-        *self = module_templates("", previous);
+        *self = module_templates(names, "", previous);
         self.pending = pending;
         for frame in self.modules.values_mut() {
             let ImportPlace::At(at) = frame.place else { continue };
@@ -351,7 +366,7 @@ pub(super) fn note_decls(m: &mut Mono, out: &mut Vec<Stmt>, from: usize) -> Resu
         match st {
             // ⚠ `import` したモジュールのテンプレートも具体化できるようにする（タスク 2-15）。
             Stmt::Import { .. } | Stmt::FromImport { .. } => {
-                noted.extend(note_import(&mut m.templates, st, from + i));
+                noted.extend(note_import(&mut m.templates, &m.names, st, from + i));
             }
             Stmt::ClassDef { name, template_params, .. } => {
                 if template_params.is_empty() {
@@ -451,7 +466,8 @@ fn instantiate(
         }
     }
     let concrete = crate::template_subst::instance_name(base, args);
-    if m.templates.made.contains(&concrete) {
+    let key = made_key(&m.names, base, args, &m.templates.module);
+    if m.templates.made.contains(&key) {
         return Ok(());
     }
     let Some(decl) = m.templates.decls.get(base).cloned() else {
@@ -516,7 +532,7 @@ fn instantiate(
     }
     m.count += 1;
     // ⚠ 「実体化中」のフラグを**置換の前に**付ける。中に自分自身が現れても潜り直さない。
-    m.templates.made.insert(concrete.clone());
+    m.templates.made.insert(key);
 
     let type_map: HashMap<String, String> =
         params.iter().map(|p| p.name.clone()).zip(args.iter().cloned()).collect();

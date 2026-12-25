@@ -110,7 +110,8 @@ impl TypeRegistryBuilder {
             match self.reg.scopes.index_of(&modpath) {
                 Some(idx) if qualified => {
                     let scope = self.reg.scopes.table_mut(idx).clone();
-                    let q = |s: &str| crate::module_path::strip_absolute(&crate::template_subst::subst_type(s, &scope.names)).into_owned();
+                    let map = scope.instance_map();
+                    let q = |s: &str| crate::module_path::strip_absolute(&crate::template_subst::subst_type(s, &map)).into_owned();
                     let types = annotation_names(&scope, body, arrow);
                     let qinst: Vec<Stmt> = crate::template_subst::subst_stmts(&instances, &types)
                         .into_iter()

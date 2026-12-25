@@ -16,3 +16,11 @@ print(b.get().text)                      # inside
 print(b is c.Box[s.Label])               # True（別名で書いても同じ具体化）
 
 print(c.Box[Point](Point(3)).get().x)    # 3
+
+# このファイルのテンプレートを、取り込んだクラスで具体化する
+class Tray[T]:
+    let v: T
+
+let tray = Tray[Label](Label("tea"))
+let text: str = tray.v.text              # メンバーの型は Label のもの
+print(text, tray is Tray[s.Label])       # tea True

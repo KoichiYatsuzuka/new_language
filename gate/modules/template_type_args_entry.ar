@@ -1,0 +1,76 @@
+# template_type_args_entry.ar — 入口のファイルのテンプレートを、取り込んだクラスで具体化する（open_bugs.md の #103）
+#
+# 以前は、具体化を書いたままの名前（`Box[Label]`）で登録し、引くときは `Box[labels.Label]` で引いていたので、メンバーの型が分からない
+# ものとして検査を通していた。`Box[l.Label]` と `Box[Label]` は別々のクラスになっていた。
+from ..lib.check import check_eq
+import template_type_args_mods.labels as l
+from template_type_args_mods.labels import Label
+import template_type_args_mods.holder as h
+from template_type_args_mods.other import Tag, Meter
+
+class Box[T]:
+    mut v: T
+
+    fn get(self) -> T:
+        return self.v
+
+    fn put(mut self, mut x: T) -> None:
+        self.v = x
+
+class Pair[A, B]:
+    let a: A
+    let b: B
+
+gen each[T](let xs: list[T]) -> T:
+    for x in xs:
+        yield x
+
+fn last[T](let xs: list[T]) -> T:
+    return xs[len(xs) - 1]
+
+fn text(let x: Any) -> str:
+    if x is Box[Label]:
+        return x.v.s
+    return "no"
+
+# メンバーの型が決まる（注釈つきの束縛・自分のメンバー）
+mut b = Box[Label](Label("a"))
+let s: str = b.v.s
+check_eq(s, "a", "a field")
+b.put(Label("b"))
+check_eq(b.get().s, "b", "methods")
+b.v = Label("c")
+check_eq(b.v.s, "c", "an assigned field")
+check_eq(last[Label]([Label("x"), Label("y")]).s, "y", "fn")
+mut seen = ""
+for q in each[l.Label]([Label("p"), Label("q")]):
+    seen += q.s
+check_eq(seen, "pq", "gen")
+
+# 型テスト
+check_eq(text(b), "c", "is Box[Label]")
+check_eq(text(1), "no", "is not Box[Label]")
+let anything: Any = b
+check_eq((anything mustbe Box[Label]).v.s, "c", "mustbe")
+let boxes: list[Box[Label]] = [b, Box[Label](Label("d"))]
+check_eq(boxes[1].v.s, "d", "list[Box[Label]]")
+
+# 2 通りの書き方は同じクラス
+let c: Box[l.Label] = Box[Label](Label("e"))
+check_eq(c is Box[Label] and c is Box[l.Label], True, "one class for both spellings")
+check_eq(Box[l.Label](Label("f")) is Box[Label], True, "made through the alias")
+check_eq(c is Box[Tag], False, "another instantiation")
+check_eq(Box[Box[l.Label]](Box[Label](Label("g"))) is Box[Box[Label]], True, "nested")
+
+let p = Pair[Box[Label], Meter](Box[Label](Label("h")), Meter(1.5))
+check_eq(p.a.v.s, "h", "a template in a template")
+let m: float = p.b
+check_eq(m, 1.5, "new_type")
+
+# モジュールの中のテンプレート（別名・再エクスポートで書いた型引数）
+let w: str = h.colored().v.w
+check_eq(w, "red", "an alias inside a module")
+let r: Label = h.labelled().get()
+check_eq(r.s, "seven", "a re-exported class inside a module")
+check_eq(h.same(h.labelled()), True, "one class for the re-exported name")
+check_eq(h.labelled() is h.Holder[Label], True, "the entry's spelling")

@@ -234,7 +234,8 @@ print(pkg.core.LABEL)                # サブモジュール（wrapper が読み
   `from t import Box` した名前、再エクスポートした名前（`wrapper.Box[int]`）、サブモジュール（`pkg.sub.Cell[int]`）でも同じです
   （open_bugs.md の #81）。
 - 型引数に書いた名前は、**書いたファイルの名前**で指すクラスになります。`t.Box[o.Tag]` と、`from o import Tag` した後の `t.Box[Tag]` は同じ
-  具体化で、`t` にも `Tag` があっても混ざりません（open_bugs.md の #45）。
+  具体化で、`t` にも `Tag` があっても混ざりません（open_bugs.md の #45）。このファイルのテンプレートに取り込んだ型を渡すとき
+  （`Box[Tag]` と `Box[o.Tag]`）も同じです（open_bugs.md の #103）。
   - ⚠ 入口のファイルで宣言した型だけは、テンプレートのモジュールに同じ名前の型があると渡せません（`TemplateError`・open_bugs.md の #101）。
     どちらかの名前を変えるか、型を別のファイルに分けて import してください。
 - 型の表はプログラム全体で 1 つですが、**このファイルが束縛していないモジュールの型名は書けません**

@@ -16,6 +16,16 @@ pub(super) struct NameScope {
     pub(super) foreign: HashMap<String, HashSet<String>>,
 }
 
+impl NameScope {
+    /// テンプレートの具体化の名前（`Box[l.Label]`）の中を修飾名（`m.Box[labels.Label]`）へ置き換える表。モジュールの別名も
+    /// 置き換える（open_bugs.md の #103）。
+    pub(super) fn instance_map(&self) -> HashMap<String, String> {
+        let mut map = self.modules.clone();
+        map.extend(self.names.iter().map(|(k, v)| (k.clone(), v.clone())));
+        map
+    }
+}
+
 /// 全部の文脈の名前の表と、今の文脈。
 pub(in crate::type_check) struct ModuleScopes {
     /// 文脈ごとの名前の表。0 がメインのプログラム、1 から先がモジュールごと。

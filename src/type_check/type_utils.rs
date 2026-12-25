@@ -166,7 +166,7 @@ impl TypeChecker {
     ///
     /// # なぜ検査時に寄せるのか
     ///
-    /// 収集パスの `resolve_protocol_type`（[registry/builder.rs]）は
+    /// 収集パスの `resolve_protocol_ann`（[registry/builder.rs] が呼ぶ）は
     /// **`known_protocols` が育っている途中**に走るので、protocol より前に宣言された
     /// クラス・関数では変換が効かない。しかも適用されているのは `fn_sigs`（自由関数）だけで、
     /// `class_method_sigs`（メソッド・自動生成 `__init__`）・戻り値注釈・フィールド型は

@@ -51,6 +51,8 @@ pub(super) struct TypeRegistry {
     /// 単相化で作った宣言の名前（クラス・関数・`gen`。`Box[int]` / `ident[str]`）。
     /// 同じエラーの重複報告をまとめるのに使う（`TypeChecker::merge_instance_errors`）。
     instance_names: HashSet<String>,
+    /// 具体化の、登録した名前（`Box[labels.Label]`）→ 書いた綴り（`Box[Label]`）（[`Self::instance_class`]）。
+    instance_spelling: HashMap<String, String>,
     /// 未展開の `!装飾子` を本体に残しているクラス（タスク 2-4）。
     ///
     /// ⚠ 装飾子が何を足すか分からないので、このクラスの**メンバーの顔ぶれは未確定**。
@@ -183,6 +185,8 @@ impl TypeRegistry {
             if scope.foreign.get(head).is_some_and(|classes| classes.contains(rest)) {
                 return Cow::Owned(rest.to_string());
             }
+            // 修飾名（モジュールのシグネチャの `wrapper.Label`）も、元の宣言の名前（`labels.Label`）へ（open_bugs.md の #103）
+            return self.chase_reexport(Cow::Borrowed(name));
         }
         Cow::Borrowed(name)
     }
@@ -278,7 +282,7 @@ impl TypeRegistry {
         signature::sig_from(params, ret, &|t| self.resolve_protocol_ann(t), true)
     }
 
-    /// 注釈の型を protocol の型へ読み替える（ビルダーの `resolve_protocol_type` と同じ）。
+    /// 注釈の型を protocol の型へ読み替える。⚠ 収集パス（ビルダー）も使う。そのときは、そこまでに登録した protocol だけが当たる。
     pub(super) fn resolve_protocol_ann(&self, t: InferredType) -> InferredType {
         match t {
             InferredType::NamedInstance(ref name) if self.known_protocols.contains_key(name.as_str()) => {
@@ -314,8 +318,13 @@ impl TypeRegistry {
     /// ⚠⚠ これがあれば、そのクラスは**普通のクラスとして**検査できる（メソッド引数・戻り値・
     /// メンバー・アクセス制御がすべて普通の経路を通る）。無いとき（宣言より前の具体化・
     /// 制約付きテンプレート・展開しないエディタ）は従来どおりテンプレートと置換表で扱う。
+    ///
+    /// ⚠ 入口のファイルでは書いた綴り（`Box[Label]`）を返す（エラーの文面に出る。引くときはどちらの綴りでもよい）。モジュールの
+    ///   文脈では、入口のファイルの名前を引けないので登録した名前のまま。
     pub(super) fn instance_class(&self, display: &str) -> Option<&String> {
-        self.instance_classes.get(&*self.resolve(display))
+        let name = self.instance_classes.get(&*self.resolve(display))?;
+        let written = if self.scopes.in_main() { self.instance_spelling.get(name) } else { None };
+        Some(written.unwrap_or(name))
     }
 
     /// 単相化で作った宣言の名前（タスク 2-8 段階 2）。

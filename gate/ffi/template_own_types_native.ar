@@ -1,0 +1,7 @@
+# template_own_types_native.ar — コンパイル済みのモジュールのテンプレートを、取り込んだクラスで具体化する（open_bugs.md の #103）
+import test_modules.template_own_types_native_module as m
+from ..lib.check import check_eq, check_compiled
+
+check_compiled(repr(m.go).startswith("<native"), True, "go is compiled")
+check_eq(m.go(3), 234, "fields and methods of Box[Label] and Box[Tag]")
+check_eq(m.same(), True, "one class for both spellings")

@@ -94,6 +94,7 @@ pub(super) fn builtin_registry() -> TypeRegistry {
         known_class_names,
         instance_classes: HashMap::new(),
         instance_names: HashSet::new(),
+        instance_spelling: HashMap::new(),
         classes_with_unexpanded_decorators: HashSet::new(),
         arrow_class_names: HashSet::new(),
         new_type_originals,

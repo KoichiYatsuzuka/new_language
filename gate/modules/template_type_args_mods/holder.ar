@@ -1,0 +1,19 @@
+# テンプレートを宣言して、ほかのモジュールのクラスで具体化するモジュール（別名・再エクスポートの両方で書く）。
+from .labels import Label
+from . import other as o
+from .relabel import Label as Again
+
+class Holder[T]:
+    mut v: T
+
+    fn get(self) -> T:
+        return self.v
+
+fn colored() -> Holder[o.Tag]:
+    return Holder[o.Tag](o.Tag("red"))
+
+fn labelled() -> Holder[Again]:
+    return Holder[Again](Again("seven"))
+
+fn same(let x: Any) -> bool:
+    return x is Holder[Label]

@@ -1,0 +1,36 @@
+# template_type_args_entry_error.ar — 入口のファイルのテンプレートを取り込んだクラスで具体化しても、同じファイルのクラスと同じように
+# 検査する（open_bugs.md の #103）。以前は `print(b.zzz)` のほかの全部が型検査を通っていた。
+import template_type_args_mods.labels as l
+from template_type_args_mods.labels import Label
+import template_type_args_mods.holder as h
+
+class Box[T]:
+    mut v: T
+
+    fn get(self) -> T:
+        return self.v
+
+    fn put(mut self, mut x: T) -> None:
+        self.v = x
+
+fn last[T](let xs: list[T]) -> T:
+    return xs[len(xs) - 1]
+
+fn of(let x: Any) -> int:
+    if x is Box[Label]:
+        return x.v  # expect: static ReturnTypeMismatch
+    return 0
+
+mut b = Box[Label](Label("a"))
+let n: int = b.v  # expect: static VarTypeMismatch
+print(b.zzz)  # expect: static NoSuchMember
+let g: int = b.get()  # expect: static VarTypeMismatch
+b.put(3)  # expect: static CallArgTypeMismatch
+let c = Box[Label](3)  # expect: static CallArgTypeMismatch
+b.v = 5  # expect: static FieldTypeMismatch
+print(b.v.nothing)  # expect: static NoSuchMember
+let k: int = Box[l.Label](l.Label("a")).get()  # expect: static VarTypeMismatch
+let q: int = last[Label]([Label("a")])  # expect: static VarTypeMismatch
+last[l.Label]([1])  # expect: static CallArgTypeMismatch
+let t: int = h.colored().v  # expect: static VarTypeMismatch
+let u: int = h.labelled().get()  # expect: static VarTypeMismatch

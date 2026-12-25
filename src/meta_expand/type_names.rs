@@ -46,7 +46,11 @@ struct Scope {
 
 /// プログラム全体の、モジュールごとの型の名前（鍵はモジュールの名前・入口のファイルは空文字列）。
 #[derive(Default)]
-pub(super) struct TypeNames(HashMap<String, Scope>);
+pub(super) struct TypeNames {
+    scopes: HashMap<String, Scope>,
+    /// Python のモジュールの名前から書いたクラス（`zoo2.Dog`）→ 宣言したモジュールの名前から書いたもの（`zoo.Dog`）。
+    py_homes: HashMap<String, String>,
+}
 
 /// 型の宣言なら、その名前と基底。
 fn declared_type(st: &Stmt) -> Option<(&str, &[String])> {
@@ -66,6 +70,28 @@ fn bare(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
 }
 
+/// 型の綴り `spelling` の中の名前（`.` でつないだものは 1 つ）を `f` の答えに置き換える。
+fn map_words(spelling: &str, mut f: impl FnMut(&str) -> String) -> String {
+    let mut out = String::with_capacity(spelling.len());
+    let mut word = String::new();
+    let mut flush = |word: &mut String, out: &mut String| {
+        if !word.is_empty() {
+            out.push_str(&f(word));
+            word.clear();
+        }
+    };
+    crate::dep_syntax::each_char(spelling, &mut |_, c, quoted| {
+        if !quoted && (c.is_alphanumeric() || matches!(c, '_' | '.')) {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(c);
+        }
+    });
+    flush(&mut word, &mut out);
+    out
+}
+
 impl TypeNames {
     /// モジュール `module` の最上位の文 `stmts` と、そこから取り込む Arrow のモジュールの名前を控える。
     pub(super) fn scan(&mut self, module: &str, stmts: &[Stmt]) {
@@ -82,12 +108,22 @@ impl TypeNames {
                 }
             }
         }
-        self.0.entry(module.to_string()).or_default();
+        self.scopes.entry(module.to_string()).or_default();
     }
 
     /// モジュール `module` の最上位の文 1 つが束縛する型とモジュールの名前を控える。
     pub(super) fn note(&mut self, module: &str, st: &Stmt) {
-        let scope = self.0.entry(module.to_string()).or_default();
+        if let Stmt::Import { lang, module: path, body, .. } | Stmt::FromImport { lang, module: path, body, .. } = st {
+            if lang == "py" {
+                for class in body {
+                    let Stmt::ClassDef { name, decorators, .. } = class else { continue };
+                    if let Some(home) = crate::parser::py_stub_extract::py_home_of(decorators) {
+                        self.py_homes.insert(format!("{}.{name}", path.join(".")), home.to_string());
+                    }
+                }
+            }
+        }
+        let scope = self.scopes.entry(module.to_string()).or_default();
         if let Some((name, bases)) = declared_type(st) {
             scope.imported.remove(name);
             scope.own.insert(name.to_string(), bases.to_vec());
@@ -121,7 +157,7 @@ impl TypeNames {
 
     /// `a.b.c.X` を、知っているいちばん長いモジュールの名前（`a.b`）と残りに分ける。
     fn split(&self, path: &str) -> Option<(String, String)> {
-        let at = path.match_indices('.').map(|(i, _)| i).filter(|i| self.0.contains_key(&path[..*i])).last()?;
+        let at = path.match_indices('.').map(|(i, _)| i).filter(|i| self.scopes.contains_key(&path[..*i])).last()?;
         Some((path[..at].to_string(), path[at + 1..].to_string()))
     }
 
@@ -138,7 +174,7 @@ impl TypeNames {
         // 再エクスポート（`from core import x` した名前を、さらに取り込む）をたどる。段数は限る（循環に備える）
         for _ in 0..16 {
             // 知らないモジュール（Python）の名前は、これ以上たどれない
-            let Some(scope) = self.0.get(&module) else { return Some(Target { home: Home::Module(module), name: word }) };
+            let Some(scope) = self.scopes.get(&module) else { return Some(Target { home: Home::Module(module), name: word }) };
             let next = match word.split_once('.') {
                 None if scope.own.contains_key(&word) => return Some(Target { home: Home::Module(module), name: word }),
                 None => match scope.imported.get(&word)? {
@@ -172,28 +208,28 @@ impl TypeNames {
     /// `Err`: 入口のファイル（か外部言語のスタブ）の型と同じ名前の型が `to` にあるとき。型検査は入口のファイルの型を素の名前で持つので、
     /// `to` の本体の中では 2 つを書き分けられない（以前は黙って `to` の型を指していた）。
     pub(super) fn translate(&self, arg: &str, from: &str, to: &str) -> Result<String, String> {
-        let mut out = String::with_capacity(arg.len());
-        let mut word = String::new();
         let mut failed = None;
-        let mut flush = |word: &mut String, out: &mut String| {
-            if !word.is_empty() {
-                match self.spell(word, from, to) {
-                    Ok(s) => out.push_str(&s),
-                    Err(e) => failed = Some(e),
-                }
-                word.clear();
-            }
-        };
-        crate::dep_syntax::each_char(arg, &mut |_, c, quoted| {
-            if !quoted && (c.is_alphanumeric() || matches!(c, '_' | '.')) {
-                word.push(c);
-            } else {
-                flush(&mut word, &mut out);
-                out.push(c);
-            }
+        let out = map_words(arg, |word| {
+            self.spell(word, from, to).unwrap_or_else(|e| {
+                failed = Some(e);
+                String::new()
+            })
         });
-        flush(&mut word, &mut out);
         failed.map_or(Ok(out), Err)
+    }
+
+    /// モジュール `module` で書いた型引数 `arg` の、書き方によらない綴り（`l.Tag` も、`from .. import` した `Tag` も同じになる）。
+    /// 具体化が作り済みかを照らすのに使う。以前は書いた綴りで照らしたので、`Box[l.Tag]` と `Box[Tag]` が 2 つのクラスになり、型検査では
+    /// 同じ型なのに `x is Box[Tag]` が偽だった（open_bugs.md の #103）。
+    pub(super) fn identity(&self, arg: &str, module: &str) -> String {
+        map_words(arg, |word| match self.resolve(module, word) {
+            Some(Target { home: Home::Module(m), name }) => match self.py_homes.get(&format!("{m}.{name}")) {
+                Some(home) => format!("{}{home}", crate::module_path::ABSOLUTE_PREFIX),
+                None => absolute_type(&m, &name),
+            },
+            Some(Target { home: Home::Foreign, name }) => name,
+            None => word.to_string(),
+        })
     }
 
     fn spell(&self, word: &str, from: &str, to: &str) -> Result<String, String> {
@@ -215,7 +251,7 @@ impl TypeNames {
                 target.name
             ));
         }
-        let scope = self.0.get(to);
+        let scope = self.scopes.get(to);
         let bound = scope.into_iter().flat_map(|s| s.imported.keys()).filter(|w| same(w)).min();
         if let Some(name) = bound {
             return Ok(name.clone());
@@ -232,7 +268,7 @@ impl TypeNames {
 
     /// モジュール `module` が型 `name` を宣言しているか。
     pub(super) fn declares(&self, module: &str, name: &str) -> bool {
-        self.0.get(module).is_some_and(|s| s.own.contains_key(name))
+        self.scopes.get(module).is_some_and(|s| s.own.contains_key(name))
     }
 
     /// 型引数 `arg`（モジュール `module` での綴り）が trait `constraint` を実装するか。クラスでなければ `None`。
@@ -242,7 +278,7 @@ impl TypeNames {
     ///   具体的なクラスで検査するので、足りないメソッドはそこでエラーになる。
     pub(super) fn implements(&self, module: &str, arg: &str, constraint: &str) -> Option<bool> {
         let Target { home: Home::Module(home), name } = self.resolve(module, arg)? else { return None };
-        let bases = self.0.get(&home)?.own.get(&name)?;
+        let bases = self.scopes.get(&home)?.own.get(&name)?;
         Some(bases.iter().any(|b| bare(b) == bare(constraint)))
     }
 }

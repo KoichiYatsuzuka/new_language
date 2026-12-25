@@ -1,0 +1,38 @@
+class Box[T]:
+    mut v: T
+    mut n: int
+    fn get(self) -> T:
+        ...
+    fn put(mut self, mut x: T) -> None:
+        ...
+    fn __init__(mut self, mut v: T, mut n: int) -> None:
+        ...
+
+
+class Box[l.Label]:
+    mut v: l.Label
+    mut n: int
+    fn get(self) -> l.Label:
+        ...
+    fn put(mut self, mut x: l.Label) -> None:
+        ...
+    fn __init__(mut self, mut v: l.Label, mut n: int) -> None:
+        ...
+
+
+class Box[Tag]:
+    mut v: Tag
+    mut n: int
+    fn get(self) -> Tag:
+        ...
+    fn put(mut self, mut x: Tag) -> None:
+        ...
+    fn __init__(mut self, mut v: Tag, mut n: int) -> None:
+        ...
+
+
+fn go(n: int) -> int:
+    ...
+
+fn same() -> bool:
+    ...
