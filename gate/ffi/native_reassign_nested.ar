@@ -7,7 +7,7 @@ from ..lib.check import check_eq, check_compiled
 let N = 20000
 for _ in range(2):
     check_eq([M.local_box(N, 10), M.local_deep(N, 10), M.local_wrap(N, 10)], [10, 10, 10], "long chains of a local")
-    check_eq(M.local_nodes(N), N * 2, "t = Node(i, Node(-i, t))")
+    check_eq(M.local_nodes(N), N * 2, "Node(i, Node(-i, t)) stored in t")
     check_eq(M.local_sized(N), N, "an __init__ that reads its parameter")
     check_eq([M.field_chain(k, N, 10) for k in range(4)], [10, 10, 10, 10], "long chains of a field")
 check_eq([M.local_box(50, 999), M.local_deep(50, 999), M.local_wrap(50, 999)], [50, 250, 100], "every link of a local")

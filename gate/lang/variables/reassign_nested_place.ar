@@ -345,7 +345,7 @@ fn sized_values() -> list[Any]:
 let N = 20000
 for _ in range(2):
     check_eq([local_box(N, 10), local_deep(N, 10), local_wrap(N, 10)], [10, 10, 10], "long chains of a local")
-    check_eq(local_nodes(N), N * 2, "t = Node(i, Node(-i, t))")
+    check_eq(local_nodes(N), N * 2, "Node(i, Node(-i, t)) stored in t")
     check_eq(local_sized(N), N, "an __init__ that reads its parameter")
     check_eq([field_chain(k, N, 10) for k in range(4)], [10, 10, 10, 10], "long chains of a field")
 check_eq([local_box(50, 999), local_deep(50, 999), local_wrap(50, 999)], [50, 250, 100], "every link of a local")

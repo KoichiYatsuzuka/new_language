@@ -370,7 +370,7 @@ fn stored_fresh() -> list[Any]:
 let N = 20000
 for _ in range(2):
     check_eq([local_list(N), local_auto(N), local_deep(N), local_dict(N)], [10, 10, 10, 10], "long chains of a local")
-    check_eq(local_nodes(N), N * 2, "t = Node(Node(t, -i), i)")
+    check_eq(local_nodes(N), N * 2, "Node(Node(t, -i), i) stored in t")
     check_eq([field_chain(k, N) for k in range(4)], [10, 10, 10, 10], "long chains of a field")
 
 check_eq(shared_values(), [[1], [1, 2], [1], [1, 3], [1], [1, 4], [1, 4, 5]], "other holders")

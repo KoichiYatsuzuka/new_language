@@ -11,8 +11,8 @@ let SUM = N * (N - 1) // 2
 for _ in range(2):
     check_eq(m.made_local(N), SUM * 2, "a local variable: a hand-written __init__")
     check_eq(m.made_mut_local(N), SUM, "a local variable: a mut parameter of __init__")
-    check_eq(m.method_push(N), SUM + N, "self.head = Node(v, self.head)")
-    check_eq(m.method_push_made(N), SUM * 2, "self.made = Made(v, self.made)")
+    check_eq(m.method_push(N), SUM + N, "Node(v, self.head) stored in self.head")
+    check_eq(m.method_push_made(N), SUM * 2, "Made(v, self.made) stored in self.made")
     check_eq(m.method_push_checked(N), SUM, "an __init__ that checks its arguments")
     check_eq(m.field_of_local(N), SUM, "a field of a local variable")
     check_eq(m.field_of_param(m.empty_line(), N), SUM, "a field of a mut parameter")

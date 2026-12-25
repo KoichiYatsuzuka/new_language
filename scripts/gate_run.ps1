@@ -98,7 +98,10 @@ function Split-GateVmDump([string]$Text) {
 
 # テストが要る環境変数: ファイルの 1 行目の `# env: K=V`（gate/README.md 1 節）。無ければ空の表。
 function Get-GateTestEnv([string]$File) {
-    $first = [IO.File]::ReadLines($File) | Select-Object -First 1
+    # ⚠ ReadLines を Select-Object -First で打ち切ると、GC が走るまでファイルが開いたままになり、写した元のソースを
+    #   消せない（standalone_gate -Goal 2 がそれで止まった）。リーダーを自分で閉じる。
+    $reader = New-Object System.IO.StreamReader($File)
+    try { $first = $reader.ReadLine() } finally { $reader.Dispose() }
     if ($first -match '^# env: (\w+)=(\S+)$') { return @{ $Matches[1] = $Matches[2] } }
     return @{}
 }
