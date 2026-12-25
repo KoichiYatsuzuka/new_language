@@ -90,12 +90,20 @@ jobs:
         run: |
           rustc -vV
           clang --version
-          cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone
+          mkdir -p target/ci
+          cargo build --release -p arrow -p arrow-runtime -p arrow-launcher -p arrow-standalone 2>&1 | tee target/ci/build.log
 
       - name: gate/ and the goals
         run: |
           py=python; [ "$RUNNER_OS" = Linux ] && py=/usr/bin/python3
-          $py -X utf8 scripts/platforms/platform_gate.py --bin target/release --list-failed 60
+          $py -X utf8 scripts/platforms/platform_gate.py --bin target/release --list-failed 60 2>&1 | tee target/ci/gate.log
+
+      # ログと成果物はサインインしないと読めないので、落ちたものを注釈にも出す
+      - name: Failures as annotations
+        if: always()
+        run: |
+          py=python; [ "$RUNNER_OS" = Linux ] && py=/usr/bin/python3
+          $py -X utf8 scripts/platforms/ci_annotate.py target/ci/build.log target/ci/gate.log target/platform_gate
 
       - uses: actions/upload-artifact@v4
         if: always()

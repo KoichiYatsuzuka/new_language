@@ -42,7 +42,7 @@
 
 D-1〜D-23 は [full_compile_log.md](../implementation_logs/full_compile_log.md) の「計画書の「決めたこと」」。フェーズ 7 に効くもの: D-2（C ランタイム）・D-3（Python は初めて使うときに読む）・D-6（`recursion_limit` は除く）・D-8（機械語をメモリから読む）・D-23（1 つの exe は clang でリンクする）。
 
-- **D-24**（2026-12-26・U-12 の答え）: Windows AArch64 と macOS は GitHub Actions で確かめる。`full_compile` とタグ `platforms-1` を push して走らせる。
+- **D-24**（2026-12-26・U-12 の答え）: Windows AArch64 と macOS は GitHub Actions で確かめる。`full_compile` とタグ `platforms-1` を push して走らせる。Windows AArch64 と macOS の試験が通るまで、`full_compile` の通常の push とタグの付け替えを繰り返してよい（利用者の返事）。
 
 | # | 決めたこと |
 |---|---|

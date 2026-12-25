@@ -1012,7 +1012,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
-  full_compile_log.md (1488)
+  full_compile_log.md (1490)
   FUTURE_FEATURE.md (558)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
@@ -1052,5 +1052,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (245)
   README.md (366)
 ```
-_Generated 2026-12-25 by generate-codebase-map.ps1_
+_Generated 2026-12-26 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->
