@@ -1,0 +1,364 @@
+# reassign_nested_place.ar — 代入先（変数・フィールド）の今の値が、右辺の生成・リテラルの中にある代入（open_bugs.md の #79）
+#
+# 写さずに入れる（以前は、つなぐたびに全体を写した）。写す形に戻ると、下のループの 1 つが 1 分を超えて時間切れになる。値の意味は変わらない:
+# ほかの持ち主がいる値は写し、途中で失敗したら元の値のまま。コンパイル済みの同じ試験は gate/ffi/native_reassign_nested.ar。
+from ...lib.check import check_eq
+
+class Leaf:
+    mut xs: list[int]
+
+class Box:
+    mut items: list[Any]
+
+class Wrap:
+    mut inner: Any
+
+class Pair:
+    mut w: Any
+    mut n: int
+
+class Node:
+    let v: int
+    mut next: Option[Node]
+
+# 手で書いた `__init__`: 仮引数を格納のほかにも読む（フィールドの数と引数の数が違うので、合成した `__init__` も候補に残る）
+class Sized:
+    mut next: Option[Sized]
+    mut size: int
+    mut last: bool
+    fn __init__(mut self, let next: Option[Sized]) -> None:
+        self.last = next is None
+        self.size = 1
+        if next is not None:
+            self.size = next.size + 1
+        self.next = next
+
+# 読んだフィールドがリスト: 格納した値と分け合わない
+class Peek:
+    mut leaf: Leaf
+    mut xs: list[int]
+    fn __init__(mut self, let leaf: Leaf) -> None:
+        self.xs = leaf.xs
+        self.leaf = leaf
+
+# 入れ子の関数が仮引数を取り込む
+class Keep:
+    mut leaf: Leaf
+    mut read: function[]->int
+    fn __init__(mut self, let leaf: Leaf) -> None:
+        fn read() -> int:
+            return len(leaf.xs)
+        self.read = read
+        self.leaf = leaf
+
+class Twice:
+    mut a: Leaf
+    mut b: Leaf
+    fn __init__(mut self, let v: Leaf) -> None:
+        self.a = v
+        self.b = v
+
+class Copies:
+    mut inner: Any
+    fn __copy__(let self) -> Copies:
+        return Copies(Leaf([0]))
+
+class Hold:
+    mut d: Any
+    mut other: Any
+
+    fn chain_dict(mut self, let n: int, let limit: int) -> int:
+        for i in range(n):
+            self.d = {"i": i, "k": self.d}
+        return depth(self.d, limit)
+
+    fn chain_list(mut self, let n: int, let limit: int) -> int:
+        for i in range(n):
+            self.d = [self.d]
+        return depth(self.d, limit)
+
+    fn chain_wrap(mut self, let n: int, let limit: int) -> int:
+        for i in range(n):
+            self.d = Pair(Wrap(self.d), i)
+        return depth(self.d, limit)
+
+    fn chain_box(mut self, let n: int, let limit: int) -> int:
+        for i in range(n):
+            self.d = Pair([{"k": self.d}], i)
+        return depth(self.d, limit)
+
+    fn bump(mut self) -> int:
+        add(self.d, 100)
+        return 1
+
+    fn late(mut self) -> None:
+        self.d = Pair(Wrap(self.d), self.bump())
+
+    fn swap(mut self) -> None:
+        self.d = {"k": self.other}
+
+fn fail() -> int:
+    raise ValueError("stop")
+
+# 入れ子の段数（`limit` 段まで。`cur = cur["k"]` は残りを写すので、長い連なりを端までたどると 2 乗の時間になる）
+fn depth(let v: Any, let limit: int) -> int:
+    mut n = 0
+    mut cur = v
+    while n < limit:
+        if cur is Pair:
+            cur = cur.w
+        elif cur is Wrap:
+            cur = cur.inner
+        elif cur is Box:
+            cur = cur.items[0]
+        elif cur is dict:
+            cur = cur["k"]
+        elif cur is list:
+            cur = cur[0]
+        elif cur is tuple:
+            cur = cur[0]
+        else:
+            return n
+        n += 1
+    return n
+
+# いちばん奥の Leaf のリストへ足す・読む
+fn add(mut v: Any, let n: int) -> None:
+    if v is Pair:
+        add(v.w, n)
+    elif v is Wrap:
+        add(v.inner, n)
+    elif v is Box:
+        add(v.items[0], n)
+    elif v is dict:
+        add(v["k"], n)
+    elif v is list:
+        add(v[0], n)
+    elif v is Leaf:
+        v.xs.append(n)
+
+fn nums(let v: Any) -> list[int]:
+    if v is Pair:
+        return nums(v.w)
+    if v is Wrap:
+        return nums(v.inner)
+    if v is Copies:
+        return nums(v.inner)
+    if v is Box:
+        return nums(v.items[0])
+    if v is dict:
+        return nums(v["k"])
+    if v is list:
+        return nums(v[0])
+    if v is tuple:
+        return nums(v[0])
+    if v is Leaf:
+        return v.xs
+    return [-1]
+
+# ── 長くつなぐ（以前は、つなぐたびに全体を写した）──
+fn local_box(let n: int, let limit: int) -> int:
+    mut b: Any = 0
+    for i in range(n):
+        b = Box([b])
+    return depth(b, limit)
+
+fn local_deep(let n: int, let limit: int) -> int:
+    mut b: Any = 0
+    for i in range(n):
+        b = Pair(Wrap([{"i": i, "k": [b]}]), i)
+    return depth(b, limit)
+
+fn local_wrap(let n: int, let limit: int) -> int:
+    mut t: Any = 0
+    for i in range(n):
+        t = Pair(Wrap(t), i)
+    return depth(t, limit)
+
+fn local_nodes(let n: int) -> int:
+    mut t: Option[Node] = None
+    for i in range(n):
+        t = Node(i, Node(-i, t))
+    mut count = 0
+    mut cur = t
+    while cur is not None:
+        count += 1
+        cur = cur.next
+    return count
+
+fn local_sized(let n: int) -> int:
+    mut s: Option[Sized] = None
+    for i in range(n):
+        s = Sized(s)
+    if s is None:
+        return 0
+    return s.size
+
+fn field_chain(let how: int, let n: int, let limit: int) -> int:
+    mut h = Hold(0, 0)
+    if how == 0:
+        return h.chain_dict(n, limit)
+    if how == 1:
+        return h.chain_list(n, limit)
+    if how == 2:
+        return h.chain_wrap(n, limit)
+    return h.chain_box(n, limit)
+
+# ── ほかの持ち主がいる値は写す ──
+fn shared_locals() -> list[list[int]]:
+    mut a: Any = Leaf([1])
+    let held: list[Any] = [a]
+    mut same = Wrap(Leaf([1]))
+    mut b: Any = same
+    a = Box([a])
+    add(a, 2)
+    b = Pair(Wrap(b), 1)
+    add(b, 3)
+    mut c: Any = Leaf([1])
+    mut other: Any = Leaf([5])
+    c = Box([c, other])
+    add(other, 6)
+    add(c, 4)
+    mut second: list[int] = []
+    if c is Box:
+        second = nums(c.items[1])
+    return [nums(held[0]), nums(a), nums(same), nums(b), nums(c), second, nums(other)]
+
+fn shared_fields() -> list[list[int]]:
+    mut h = Hold(Leaf([1]), Leaf([9]))
+    mut x = h.d
+    h.d = {"k": h.d}
+    add(h.d, 2)
+    mut y = h.d
+    h.d = Pair(Wrap(h.d), 1)
+    add(h.d, 3)
+    h.d = [h.d]
+    add(h.d, 4)
+    let whole = nums(h.d)
+    h.swap()
+    add(h.d, 10)
+    return [nums(x), nums(y), whole, nums(h.d), nums(h.other)]
+
+fn through_param(mut p: Any) -> list[int]:
+    p = Box([p])
+    add(p, 9)
+    p = Pair(Wrap(p), 1)
+    add(p, 8)
+    return nums(p)
+
+fn held_by_param() -> list[list[int]]:
+    mut mine = Leaf([1])
+    let r = through_param(mine)
+    return [r, mine.xs]
+
+# ── 引数の評価が代入先の値を書き換える・途中で失敗する ──
+fn changed_late() -> list[int]:
+    mut h = Hold(Leaf([1]), 0)
+    h.late()
+    add(h.d, 2)
+    return nums(h.d)
+
+fn stopped() -> list[list[int]]:
+    mut b: Any = Leaf([1])
+    mut h = Hold(Leaf([1]), 0)
+    try:
+        b = Pair(Wrap(b), fail())
+    except ValueError:
+        add(b, 2)
+    try:
+        b = Pair(Box([b]), fail())
+    except ValueError:
+        add(b, 3)
+    try:
+        h.d = Pair(Wrap(h.d), fail())
+    except ValueError:
+        add(h.d, 2)
+    try:
+        h.d = {"k": h.d, "n": fail()}
+    except ValueError:
+        add(h.d, 3)
+    return [nums(b), nums(h.d)]
+
+# ── 2 回使う・利用者のコードが走る ──
+fn used_twice() -> list[list[int]]:
+    mut a: Any = Leaf([1])
+    a = Box([a, a])
+    mut out: list[list[int]] = []
+    if a is Box:
+        add(a.items[0], 2)
+        out.append(nums(a.items[0]))
+        out.append(nums(a.items[1]))
+    mut h = Hold(Leaf([1]), 0)
+    h.d = Box([h.d, h.d])
+    mut b = h.d mustbe Box
+    add(b.items[0], 2)
+    out.append(nums(b.items[0]))
+    out.append(nums(b.items[1]))
+    return out
+
+fn copied_by_hook() -> list[int]:
+    mut c: Any = Leaf([7])
+    c = Pair(Copies(c), 1)
+    let kept: Any = c
+    return nums(kept)
+
+# ── `__init__` が仮引数を何回か使う ──
+fn peeked() -> list[list[int]]:
+    mut p: Union[Leaf, Peek] = Leaf([1])
+    if p is Leaf:
+        p = Peek(p)
+    if p is Peek:
+        p.leaf.xs.append(2)
+        return [p.xs, p.leaf.xs]
+    return []
+
+fn kept_by_closure() -> list[int]:
+    mut k: Union[Leaf, Keep] = Leaf([1])
+    if k is Leaf:
+        k = Keep(k)
+    if k is Keep:
+        k.leaf.xs.append(2)
+        return [k.read(), len(k.leaf.xs)]
+    return []
+
+fn stored_twice() -> list[list[int]]:
+    mut t: Union[Leaf, Twice] = Leaf([1])
+    if t is Leaf:
+        t = Twice(t)
+    if t is Twice:
+        t.a.xs.append(2)
+        return [t.a.xs, t.b.xs]
+    return []
+
+fn sized_values() -> list[Any]:
+    mut s: Option[Sized] = None
+    s = Sized(s)
+    s = Sized(s)
+    let before = s mustbe Sized
+    s = Sized(s)
+    mut top = s mustbe Sized
+    mut inner = top.next mustbe Sized
+    inner.size = 50
+    let next = top.next mustbe Sized
+    return [top.size, next.size, before.size, top.last, before.last]
+
+let N = 20000
+for _ in range(2):
+    check_eq([local_box(N, 10), local_deep(N, 10), local_wrap(N, 10)], [10, 10, 10], "long chains of a local")
+    check_eq(local_nodes(N), N * 2, "t = Node(i, Node(-i, t))")
+    check_eq(local_sized(N), N, "an __init__ that reads its parameter")
+    check_eq([field_chain(k, N, 10) for k in range(4)], [10, 10, 10, 10], "long chains of a field")
+check_eq([local_box(50, 999), local_deep(50, 999), local_wrap(50, 999)], [50, 250, 100], "every link of a local")
+check_eq([field_chain(k, 50, 999) for k in range(4)], [50, 50, 100, 150], "every link of a field")
+
+check_eq(shared_locals(), [[1], [1, 2], [1], [1, 3], [1, 4], [5], [5, 6]], "other holders of a local")
+check_eq(shared_fields(), [[1], [1, 2], [1, 2, 3, 4], [9, 10], [9]], "other holders of a field")
+check_eq(held_by_param(), [[1, 9, 8], [1]], "the caller's value")
+check_eq(changed_late(), [1, 2], "a later argument writes into the field")
+check_eq(stopped(), [[1, 2, 3], [1, 2, 3]], "after a failure")
+check_eq(used_twice(), [[1, 2], [1], [1, 2], [1]], "used twice")
+check_eq(copied_by_hook(), [7], "__copy__")
+check_eq(peeked(), [[1], [1, 2]], "an __init__ that stores a part of its parameter too")
+check_eq(kept_by_closure(), [1, 2], "a nested function in __init__ keeps its own value")
+check_eq(stored_twice(), [[1, 2], [1]], "an __init__ that stores its parameter twice")
+check_eq(sized_values(), [3, 2, 2, False, False], "an __init__ that reads a number")

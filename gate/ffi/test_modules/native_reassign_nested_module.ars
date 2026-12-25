@@ -1,0 +1,163 @@
+class Leaf:
+    mut xs: list[int]
+    fn __init__(mut self, mut xs: list[int]) -> None:
+        ...
+
+
+class Box:
+    mut items: list[Any]
+    fn __init__(mut self, mut items: list[Any]) -> None:
+        ...
+
+
+class Wrap:
+    mut inner: Any
+    fn __init__(mut self, mut inner: Any) -> None:
+        ...
+
+
+class Pair:
+    mut w: Any
+    mut n: int
+    fn __init__(mut self, mut w: Any, mut n: int) -> None:
+        ...
+
+
+class Node:
+    let v: int
+    mut next: Option[Node]
+    fn __init__(mut self, v: int, mut next: Option[Node]) -> None:
+        ...
+
+
+class Sized:
+    mut next: Option[Sized]
+    mut size: int
+    mut last: bool
+    fn __init__(mut self, next: Option[Sized]) -> None:
+        ...
+    fn __init__(mut self, mut next: Option[Sized], mut size: int, mut last: bool) -> None:
+        ...
+
+
+class Peek:
+    mut leaf: Leaf
+    mut xs: list[int]
+    fn __init__(mut self, leaf: Leaf) -> None:
+        ...
+    fn __init__(mut self, mut leaf: Leaf, mut xs: list[int]) -> None:
+        ...
+
+
+class Keep:
+    mut leaf: Leaf
+    mut read: function[]->int
+    fn __init__(mut self, leaf: Leaf) -> None:
+        ...
+    fn __init__(mut self, mut leaf: Leaf, mut read: function[]->int) -> None:
+        ...
+
+
+class Twice:
+    mut a: Leaf
+    mut b: Leaf
+    fn __init__(mut self, v: Leaf) -> None:
+        ...
+    fn __init__(mut self, mut a: Leaf, mut b: Leaf) -> None:
+        ...
+
+
+class Copies:
+    mut inner: Any
+    fn __copy__(self) -> Copies:
+        ...
+    fn __init__(mut self, mut inner: Any) -> None:
+        ...
+
+
+class Hold:
+    mut d: Any
+    mut other: Any
+    fn chain_dict(mut self, n: int, limit: int) -> int:
+        ...
+    fn chain_list(mut self, n: int, limit: int) -> int:
+        ...
+    fn chain_wrap(mut self, n: int, limit: int) -> int:
+        ...
+    fn chain_box(mut self, n: int, limit: int) -> int:
+        ...
+    fn bump(mut self) -> int:
+        ...
+    fn late(mut self) -> None:
+        ...
+    fn swap(mut self) -> None:
+        ...
+    fn __init__(mut self, mut d: Any, mut other: Any) -> None:
+        ...
+
+
+fn fail() -> int:
+    ...
+
+fn depth(v: Any, limit: int) -> int:
+    ...
+
+fn add(mut v: Any, n: int) -> None:
+    ...
+
+fn nums(v: Any) -> list[int]:
+    ...
+
+fn local_box(n: int, limit: int) -> int:
+    ...
+
+fn local_deep(n: int, limit: int) -> int:
+    ...
+
+fn local_wrap(n: int, limit: int) -> int:
+    ...
+
+fn local_nodes(n: int) -> int:
+    ...
+
+fn local_sized(n: int) -> int:
+    ...
+
+fn field_chain(how: int, n: int, limit: int) -> int:
+    ...
+
+fn shared_locals() -> list[list[int]]:
+    ...
+
+fn shared_fields() -> list[list[int]]:
+    ...
+
+fn through_param(mut p: Any) -> list[int]:
+    ...
+
+fn held_by_param() -> list[list[int]]:
+    ...
+
+fn changed_late() -> list[int]:
+    ...
+
+fn stopped() -> list[list[int]]:
+    ...
+
+fn used_twice() -> list[list[int]]:
+    ...
+
+fn copied_by_hook() -> list[int]:
+    ...
+
+fn peeked() -> list[list[int]]:
+    ...
+
+fn kept_by_closure() -> list[int]:
+    ...
+
+fn stored_twice() -> list[list[int]]:
+    ...
+
+fn sized_values() -> list[Any]:
+    ...

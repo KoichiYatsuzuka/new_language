@@ -261,7 +261,8 @@ pub(crate) struct ArgOrigins {
 impl ArgOrigins {
     /// 引数 `i` の値 `v` が、入れ子の値まで誰とも共有していないと出どころから分かるか（生成の結果か、VM が確かめたもの）。
     fn is_built_unshared(self, i: usize, v: &Value) -> bool {
-        i < 32 && (self.proven & (1 << i) != 0 || self.built & (1 << i) != 0 && Interpreter::is_fresh_construct_unshared(v))
+        let built = |v| Interpreter::is_fresh_construct_unshared(v) || Interpreter::is_literal_of_overwritten(v);
+        i < 32 && (self.proven & (1 << i) != 0 || self.built & (1 << i) != 0 && built(v))
     }
 
     /// 引数 `i` の値 `v` を、書き換える変数から新しいインスタンスへ渡してよいか（ほかの持ち主がいない）。
@@ -407,6 +408,30 @@ impl Interpreter {
                 rc.strong_count() == 1
                     && rc.try_borrow().is_ok_and(|inst| Self::auto_init_plan(inst.class()).is_some_and(|p| p.fresh_unshared))
             }
+            _ => false,
+        }
+    }
+
+    /// `v` が、代入先の今の値を中に持つリテラル（`b = Box([b])` の `[b]`・open_bugs.md の #79）で、その値のほかは誰とも共有していないか。
+    /// 呼ぶ側（コンパイル済みコード）は、リテラルのほかの部分がどれも数・文字列だと分かっているときだけ知らせる。だから、参照が 2 つ（代入先と
+    /// リテラル）の要素が代入先の値で、その中はたどらない。生成の結果の要素は [`Self::is_fresh_construct_unshared`]。
+    fn is_literal_of_overwritten(v: &Value) -> bool {
+        let part = |v: &Value| {
+            Self::is_plain_scalar(v)
+                || Self::is_fresh_construct_unshared(v)
+                || match v {
+                    Value::Instance(_) => Self::heap_count(v) == Some(2) && !Self::is_frozen_instance(v),
+                    Value::List(_) | Value::Dict(_) | Value::Set(_) | Value::Tuple(_) if Self::heap_count(v) == Some(2) => true,
+                    v => Self::is_literal_of_overwritten(v),
+                }
+        };
+        if Self::heap_count(v) != Some(1) {
+            return false;
+        }
+        match v {
+            Value::List(l) => l.try_borrow().is_ok_and(|l| l.iter().all(|v| part(&v))),
+            Value::Tuple(t) => t.all_values().iter().all(part),
+            Value::Dict(d) => d.try_borrow().is_ok_and(|d| d.iter().all(|(_, v)| part(&v))),
             _ => false,
         }
     }

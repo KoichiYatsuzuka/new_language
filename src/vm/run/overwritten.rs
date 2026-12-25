@@ -42,8 +42,8 @@ pub(super) fn arg_origins(
     ArgOrigins { overwritten: mask, reachable: noted.reachable, ..ArgOrigins::default() }
 }
 
-/// 代入先の変数の今の値が、右辺の入れ子の中にある代入の生成 1 つ（open_bugs.md の #79）。変数の値を中に持つ引数は、その値のほかに持ち主が
-/// いないかをここで確かめる（変数の値に出会ったら、変数と引数の中の 1 か所だけが持つなら、中はたどらない）。
+/// 代入先（変数かフィールド）の今の値が、右辺の入れ子の中にある代入の生成 1 つ（open_bugs.md の #79）。その値を中に持つ引数は、その値のほかに
+/// 持ち主がいないかをここで確かめる（代入先の値に出会ったら、代入先と引数の中の 1 か所だけが持つなら、中はたどらない）。
 #[inline(never)]
 fn nested_origins(
     interp: &Interpreter,
@@ -58,14 +58,16 @@ fn nested_origins(
         return ArgOrigins::default();
     }
     let args = &buf[split..];
-    let mut proven = 0;
-    if nested.inside != 0 {
-        let Some(now) = root_value(interp, buf, base, cells, &nested.place) else { return ArgOrigins::default() };
-        proven = (0..args.len().min(32))
-            .filter(|&i| nested.inside & (1 << i) != 0 && Interpreter::reassign_keeps(&args[i], 0, &now, 1))
-            .fold(0, |m, i| m | 1 << i);
+    let bits = |ok: &dyn Fn(&Value) -> bool, of: u32| (0..args.len().min(32)).filter(|&i| of & (1 << i) != 0 && ok(&args[i])).fold(0, |m, i| m | 1 << i);
+    let field = !nested.place.path.is_empty();
+    let (mut proven, mut overwritten) = (0, noted.mask);
+    if nested.inside != 0 || field {
+        let Some(now) = place_value(interp, buf, base, cells, &nested.place) else { return ArgOrigins::default() };
+        proven = bits(&|v| Interpreter::reassign_keeps(v, 0, &now, 1), nested.inside);
+        // フィールドは、引数を読んだ所が property などでなかったか
+        overwritten = bits(&|v| !field || Interpreter::same_heap_value(v, &now), noted.mask);
     }
-    ArgOrigins { overwritten: noted.mask, proven, reachable: noted.reachable, ..ArgOrigins::default() }
+    ArgOrigins { overwritten, proven, reachable: noted.reachable, ..ArgOrigins::default() }
 }
 
 /// 囲む生成のクラスがどれも、値を格納するだけか（[`NestedOverwrite::classes`]）。
@@ -90,7 +92,7 @@ pub(super) fn build_dict_over(
     let nested = &chunk.overwritten_dicts[at as usize];
     let split = buf.len() - 2 * n as usize;
     let keep = only_store(interp, buf, base, cells, nested)
-        && root_value(interp, buf, base, cells, &nested.place)
+        && place_value(interp, buf, base, cells, &nested.place)
             .is_some_and(|now| Interpreter::reassign_keeps(&buf[split + 2 * nested.inside as usize + 1], 0, &now, 1));
     let flat = buf.split_off(split);
     let d = interp.vm_build_dict_keeping(flat, keep.then_some(nested.inside as usize))?;

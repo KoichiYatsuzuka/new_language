@@ -97,3 +97,19 @@ fn a_global_inside_is_noted_only_beside_plain_values() {
     assert_eq!(nested("n: int", "g_any = Wrap(note(), Wrap(1, g_any))"), (vec![], vec![]));
     assert_eq!(nested("n: int", "g_any = {\"n\": note(), \"k\": g_any}"), (vec![], vec![]));
 }
+
+#[test]
+fn a_field_inside_is_noted_with_its_place() {
+    let of = |body: &str| nested("mut s: Wrap, mut t: Wrap, n: int", body);
+    assert_eq!(of("s.w = {\"n\": n, \"k\": s.w}"), (vec![], vec![(1, 0)]));
+    assert_eq!(of("s.w = Wrap(n, Wrap(1, s.w))"), (vec![(0, 0b10, 1), (0b10, 0, 2)], vec![]));
+    assert_eq!(of("s.w = Wrap(n, [s.w])"), (vec![(0, 0b10, 1)], vec![]));
+    let chunk = chunk_of("mut h: Holder", "h.line.head = Node(1, Node(2, h.line.head))");
+    let places: Vec<_> = chunk.overwritten_args.values().map(|o| &o.nested.as_ref().expect("nested").place).collect();
+    assert_eq!(places.len(), 2);
+    assert!(places.iter().all(|p| matches!(p.root, PlaceRoot::Local(0)) && p.path == ["line", "head"]));
+    // 別のレシーバ・2 回使う・ほかの部分が関数を呼ぶ（その関数がフィールドを書き換えうる）
+    assert_eq!(of("s.w = {\"k\": t.w}"), (vec![], vec![]));
+    assert_eq!(of("s.w = {\"k\": s.w, \"j\": s.w}"), (vec![], vec![]));
+    assert_eq!(of("s.w = Wrap(note(), [s.w])"), (vec![], vec![]));
+}

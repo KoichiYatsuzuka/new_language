@@ -267,23 +267,28 @@ pub(super) extern "C-unwind" fn ar_make_tuple(items_ptr: *const i64, n: i32) -> 
 }
 
 pub(super) extern "C-unwind" fn ar_make_dict(keys_ptr: *const i64, vals_ptr: *const i64, n: i32) -> i64 {
-    make_dict_with(keys_ptr, vals_ptr, n, crate::ast::ListElemKind::Val)
+    make_dict_with(keys_ptr, vals_ptr, n, crate::ast::ListElemKind::Val, 0)
 }
 
 /// `make_dict_of`（object_memory_plan.md 3-3 の ⅳ）: [`ar_make_dict`] と同じ辞書を、値の配列を型検査が書いた種類 `elem`（`ast::ListElemKind` の数）
 /// に詰めて作る（VM の辞書のリテラルと同じ・`PackElems`）。生成コードが表から値を読めるように（`@_ar_dict_val` は数の配列だけ読む）。
 /// 配列の種類は値の意味を変えない（入らない値が来たら `Value` の配列のまま）。
+/// `elem` の下の 8 ビットが種類で、bit 8 + i は、値 i をスロットから取り出すか（生成コードはそのスロットを二度と読まない）: 作りたての値と、代入
+/// `self.d = {"k": self.d}` の書き換えるフィールドの今の値。スロットに残すと、辞書が共有した値を持つと見えて、代入のたびに写した（open_bugs.md
+/// の #79）。⚠ 上のビットを知らない exe は、種類が分からないとみなして
+/// `Value` の配列で作り、取り出さない（格納で写すだけで、結果は同じ）。
 pub(super) extern "C-unwind" fn ar_make_dict_of(keys_ptr: *const i64, vals_ptr: *const i64, n: i32, elem: i32) -> i64 {
-    let elem = u8::try_from(elem).map_or(crate::ast::ListElemKind::Val, crate::ast::ListElemKind::from_u8);
-    make_dict_with(keys_ptr, vals_ptr, n, elem)
+    let kind = crate::ast::ListElemKind::from_u8((elem & 0xff) as u8);
+    make_dict_with(keys_ptr, vals_ptr, n, kind, (elem as u32) >> 8)
 }
 
 /// [`ar_make_dict`] / [`ar_make_dict_of`] の本体。直前の `CB_SET_FRESH` のフラグ（bit i+1 = 値 i）の付いた Python のオブジェクトはスロットから
-/// 取り出す（残すと CPython の参照が 1 つ多くなる・full_compile_plan.md 5-4）。
+/// 取り出す（残すと CPython の参照が 1 つ多くなる・full_compile_plan.md 5-4）。`moved` のビット i があれば、値 i をどの種類でも取り出す
+/// （[`ar_make_dict_of`]）。
 ///
 /// キーのクラスの `__hash__` / `__eq__` は利用者のコードなので、状態を借りずに走らせる（full_compile_plan.md 6-4。⚠ 以前は `__hash__` を呼べない検索で入れたので、`{P(1): 1}` がコンパイル済みの
 /// ときだけ `TypeError` だった）。
-fn make_dict_with(keys_ptr: *const i64, vals_ptr: *const i64, n: i32, elem: crate::ast::ListElemKind) -> i64 {
+fn make_dict_with(keys_ptr: *const i64, vals_ptr: *const i64, n: i32, elem: crate::ast::ListElemKind, moved: u32) -> i64 {
     let n = n.max(0) as usize;
     // SAFETY: 生成コードが並べた `n` 個ずつのハンドル（空なら読まない）
     let (keys, vals) = match n {
@@ -293,20 +298,26 @@ fn make_dict_with(keys_ptr: *const i64, vals_ptr: *const i64, n: i32, elem: crat
     let made = with_state(|s| {
         let mut st = s.borrow_mut();
         let fresh = st.fresh_mask.take();
-        let taken = |i: usize| i < 31 && fresh >> (i + 1) & 1 != 0;
+        let take = |st: &mut crate::interpreter::native_api::NativeCallState, i: usize, v: i64| {
+            if moved.checked_shr(i as u32).unwrap_or(0) & 1 != 0 {
+                super::construct::take_handle(st, v, true)
+            } else {
+                super::construct::take_receiver(st, v, i < 31 && fresh >> (i + 1) & 1 != 0)
+            }
+        };
         if !keys.iter().all(|&k| st.arena.get(k as usize).is_some_and(plain_key)) {
             let pairs: Vec<(Value, Value)> = keys
                 .iter()
                 .zip(vals)
                 .enumerate()
-                .map(|(i, (&k, &v))| (st.clone_value(k), super::construct::take_receiver(&mut st, v, taken(i))))
+                .map(|(i, (&k, &v))| (st.clone_value(k), take(&mut st, i, v)))
                 .collect();
             return Err((pairs, st.interp_ptr));
         }
         let mut dict = DictData::new("Any".to_string(), "Any".to_string());
         for (i, (&k, &v)) in keys.iter().zip(vals).enumerate() {
             let k = st.clone_value(k);
-            let v = super::construct::take_receiver(&mut st, v, taken(i));
+            let v = take(&mut st, i, v);
             // ⚠ ここは `extern "C"` で `Result` を返せないので、**エラースロットへ積む**
             // （`take_error` が呼び出し境界で拾う）。黙って捨てない（B1-a）。
             if let Err(e) = crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v) {

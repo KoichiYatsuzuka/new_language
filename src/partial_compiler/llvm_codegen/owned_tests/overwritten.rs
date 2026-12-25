@@ -9,13 +9,31 @@ use super::{functions, ir_of};
 
 /// `body` を本体に持つ関数 `f` の IR で、生成の呼び出しごとの、写さずに渡すフラグ（bit i = 引数 i）。
 fn marks(params: &str, body: &str) -> Vec<u32> {
-    let class = "class Node:\n    let v: int\n    let next: Option[Node]\n\n";
     let body: String = body.lines().map(|l| format!("    {l}\n")).collect();
-    let ir = ir_of(&format!("{class}fn f({params}) -> Option[Node]:\n{body}"), false);
-    let fns = functions(&ir);
+    let lines = f_of(&format!("fn f({params}) -> Option[Node]:\n{body}"));
+    let mut out: Vec<u32> = flags(&lines).into_iter().map(|(fresh, built)| built & !fresh).collect();
+    // 1 つの生成に速い経路と遅い経路の 2 つ（`finally` の本体は抜け方ごとに出るので、その倍数）
+    assert!(!out.is_empty() && out.len() % 2 == 0, "the fast and the slow way of each construction: {out:?}");
+    out.dedup();
+    out
+}
+
+const NODES: &str = "class Node:\n    let v: int\n    let next: Option[Node]\n\nclass Wrap:\n    mut inner: Any\n\nclass Box:\n    mut items: list[Any]\n\n\
+                     class Hand:\n    mut inner: Any\n    fn __init__(mut self, let inner: Any) -> None:\n        self.inner = inner\n\n\
+                     fn note() -> int:\n    return 1\n\n";
+
+/// [`NODES`] に続けて `func` を書いたモジュールの、関数 `f` の IR。
+fn f_of(func: &str) -> Vec<String> {
+    let ir = ir_of(&format!("{NODES}{func}"), false);
     // オブジェクトの仮引数を持つ関数の本体は `f_pre` に出て、`f_impl` はそれを呼ぶだけ
-    let body_of = |n: &str| fns.iter().find(|(name, _)| name == n);
-    let (_, lines) = body_of("f_pre").or_else(|| body_of("f_impl")).expect("f is compiled");
+    let mut fns = functions(&ir);
+    let at = |n: &str| fns.iter().position(|(name, _)| name == n);
+    let i = at("f_pre").or_else(|| at("f_impl")).expect("f is compiled");
+    fns.swap_remove(i).1.into_iter().map(|l| l.to_string()).collect()
+}
+
+/// 生成の呼び出しごとのフラグ `(作りたて, 生成の結果)`（どちらも bit i = 引数 i）。
+fn flags(lines: &[String]) -> Vec<(u32, u32)> {
     // 呼び出しの型と、末尾の引数の中の `fresh`・`built` の位置（後ろから数える。`built` を受けない形は 0）
     let forms = [
         ("call i64 (ptr, ptr, i32, ptr, i32, i32, i32, i32)", 1, Some(0)), // construct_args_built
@@ -27,11 +45,8 @@ fn marks(params: &str, body: &str) -> Vec<u32> {
         let Some((_, fresh, built)) = forms.iter().find(|(ty, ..)| l.contains(&format!("{ty} "))) else { continue };
         let tail: Vec<&str> = l.trim_end_matches(')').rsplit(", i32 ").collect();
         let flag = |at: usize| tail[at].parse::<u32>().expect("a constant flag");
-        out.push(built.map_or(0, flag) & !(flag(*fresh) >> 1));
+        out.push((flag(*fresh) >> 1, built.map_or(0, flag)));
     }
-    // 1 つの生成に速い経路と遅い経路の 2 つ（`finally` の本体は抜け方ごとに出るので、その倍数）
-    assert!(!out.is_empty() && out.len() % 2 == 0, "the fast and the slow way of each construction: {out:?}");
-    out.dedup();
     out
 }
 
@@ -106,4 +121,55 @@ fn a_field_that_may_differ_at_the_construction_is_not_marked() {
     assert_eq!(field_args("mut s: Line", "s.pair = Pair(s.pair, s.bump())"), none);
     // 変数へ束縛してから渡す（変数も値を持つ）
     assert_eq!(field_args("mut s: Line, n: int", "mut h = s.head\ns.head = Node(n, h)"), none);
+}
+
+const NONE: [u32; 0] = [];
+
+/// 本体 `body`（`x` は `Any` の変数、`h` は `Wrap` の仮引数）の (生成ごとの、フラグ `built` だけか両方が立つ引数, 辞書ごとの、スロットから取り出す
+/// 値, 種類 4 の数)。
+fn nested(body: &str) -> (Vec<(u32, u32)>, Vec<u32>, usize) {
+    let body: String = body.lines().map(|l| format!("    {l}\n")).collect();
+    let lines = f_of(&format!("fn f(mut h: Wrap, n: int) -> Any:\n    mut x: Any = 0\n{body}    return x\n"));
+    let mut calls = flags(&lines);
+    calls.dedup();
+    let dict = |l: &String| l.contains("call i64 (ptr, ptr, i32, i32) ").then(|| l.trim_end_matches(')').rsplit(", i32 ").next()?.parse::<u32>().ok()).flatten();
+    (calls, lines.iter().filter_map(dict).map(|w| w >> 8).collect(), lines.iter().filter(|l| l.starts_with("store i64 4, ptr ")).count())
+}
+
+#[test]
+fn a_literal_that_holds_the_overwritten_value_is_marked() {
+    // `[x]` は作りたてで、生成の結果と同じに扱う
+    assert_eq!(nested("x = Box([x])"), (vec![(0b1, 0b1)], vec![], 0));
+    assert_eq!(nested("x = Wrap({\"n\": n, \"k\": x})"), (vec![(0b1, 0b1)], vec![], 0));
+    // 入れ子の生成。中の生成の引数は変数の値そのもの
+    assert_eq!(nested("x = Wrap(Wrap(x))"), (vec![(0, 0b1), (0b1, 0b1)], vec![], 0));
+    // 変数の値を持たないリテラル・別の変数へ入れる
+    assert_eq!(nested("x = Wrap([n])").0, [(0b1, 0)]);
+    assert_eq!(nested("mut y: Any = None\ny = Box([x])").0, [(0b1, 0)]);
+}
+
+#[test]
+fn a_literal_that_may_share_another_value_is_not_marked() {
+    // 2 回使う・ほかの要素が数や文字列と分からない（参照が 2 つの要素を、変数の値と取り違える）
+    assert_eq!(nested("x = Box([x, x])").0, [(0b1, 0)]);
+    assert_eq!(nested("x = Box([x, h])").0, [(0b1, 0)]);
+    // 手で書いた `__init__` のクラスは、中の生成（1 つ目）へ知らせない（open_bugs.md の #105）
+    assert_eq!(nested("x = Wrap(Hand([x]))").0, [(0b1, 0), (0b1, 0b1)]);
+}
+
+#[test]
+fn a_field_inside_a_literal_is_taken_from_its_slot() {
+    assert_eq!(nested("h.inner = [h.inner]").2, 1);
+    assert_eq!(nested("h.inner = Box([h.inner])").2, 1);
+    assert_eq!(nested("h.inner = {\"n\": n, \"k\": h.inner}").1, [0b10]);
+    // ほかの部分がフィールドを書き換えうる
+    assert_eq!(nested("h.inner = [h.inner, note()]").2, 0);
+    assert_eq!(nested("h.inner = {\"n\": note(), \"k\": h.inner}").1, NONE);
+}
+
+#[test]
+fn a_new_value_in_a_dict_is_taken_from_its_slot() {
+    assert_eq!(nested("x = {\"a\": n, \"k\": [x], \"j\": [n]}").1, [0b110]);
+    // 変数の値は、変数のスロットに残す
+    assert_eq!(nested("x = {\"k\": x}").1, NONE);
 }

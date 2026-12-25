@@ -10,6 +10,8 @@
 //       self.v = v
 //       self.next = next
 //
+// `let` の仮引数は、値を残さない読み方（`next is None`・数や文字列のフィールド `next.size`）なら、格納のほかに何回使ってもよい（open_bugs.md の #79）。
+//
 // ⚠ `__init__` は今までどおり呼ぶ（利用者の決定 U-4・トレースバックとデバッガに出る）。
 
 use std::cell::Cell;
@@ -21,40 +23,65 @@ use crate::{expr_walk, stmt_walk};
 use expr_walk::SubPart;
 use stmt_walk::StmtPart;
 
-/// 手で書いた `__init__` の本体を調べた結果（クラスごとに 1 回・`ClassSlots` が持つ）。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// `__init__` の定義 1 つの本体を調べた結果（クラスごとに 1 回・`ClassSlots` が持つ）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct InitMoves {
+    /// 仮引数の数（`self` を除く）。
+    arity: usize,
     /// bit i（i < 32）: 仮引数 i（`self` を除く）が、本体の中で 1 回だけ、最上位の文 `self.f = p`（`f` はふつうのフィールド）の右辺として現れ、本体の
-    /// `self` がどれも `self.f = ..` のレシーバである（格納した後の値に、本体のほかの文から届かない）。
+    /// `self` がどれも `self.f = ..` のレシーバである（格納した後の値に、本体のほかの文から届かない）。`let` の仮引数は、ほかに [`Use::Test`] と
+    /// [`Use::Field`] で現れてもよい。
     params: u32,
+    /// 本体が読む、仮引数のフィールド（仮引数の番号・名前）。値が数・文字列でなければ（読んだものを残せるので）写す。
+    reads: Vec<(usize, String)>,
     /// 新しいインスタンスが残るとき、本体が利用者のほかのコードを走らせていないか（[`quiet_stmt`]）。
     quiet: bool,
 }
 
 impl InitMoves {
-    /// `class` の `__init__` を調べる。多重定義・`import[rs]` の構造体（格納が setter を通る）は対象外。
-    pub(crate) fn of(class: &ClassValue) -> InitMoves {
-        let Some([init]) = class.methods.get("__init__").map(Vec::as_slice) else { return InitMoves::default() };
-        let [this, params @ ..] = init.params.as_slice() else { return InitMoves::default() };
-        if this.name != "self" || class.field_index.contains_key("__rs_handle__") || params.iter().any(|p| p.variadic) {
-            return InitMoves::default();
+    /// `class` の `__init__` を定義ごとに調べる。`import[rs]` の構造体（格納が setter を通る）は対象外。多重定義（フィールドの数と違う `__init__` を
+    /// 書いたクラスは、合成したものも候補に残る）は、引数の数だけで 1 つに決まるときだけ。
+    pub(crate) fn of(class: &ClassValue) -> Vec<InitMoves> {
+        let inits = class.methods.get("__init__").map(Vec::as_slice).unwrap_or_default();
+        let by_count = |(i, f): (usize, &std::rc::Rc<crate::interpreter::FnValue>)| {
+            f.params.iter().all(|p| p.default.is_none() && !p.variadic) && inits[..i].iter().all(|g| g.params.len() != f.params.len())
+        };
+        if class.field_index.contains_key("__rs_handle__") || inits.len() > 1 && !inits.iter().enumerate().all(by_count) {
+            return Vec::new();
+        }
+        inits.iter().map(|f| Self::of_init(class, &f.params, &f.body)).collect()
+    }
+
+    /// `__init__` の定義 1 つ（仮引数 `params`・本体 `body`）を調べる。
+    fn of_init(class: &ClassValue, params: &[Param], body: &[Stmt]) -> InitMoves {
+        let [this, params @ ..] = params else { return InitMoves::default() };
+        let none = InitMoves { arity: params.len(), ..InitMoves::default() };
+        if this.name != "self" || params.iter().any(|p| p.variadic) {
+            return none;
         }
         let plain_field = |attr: &str| {
             class.field_index.contains_key(attr) && !class.static_vars.contains_key(attr) && !class.class_vars.contains_key(attr)
         };
         let mut uses = vec![0usize; params.len()];
         let mut reads_self = false;
-        each_name(&init.body, &plain_field, &mut |n| {
+        let mut reads = Vec::new();
+        each_name(body, &plain_field, &mut |u| {
+            let (Use::Name(n) | Use::Test(n) | Use::Field(n, _)) = u;
             reads_self |= n == "self";
-            if let Some(i) = params.iter().position(|p| p.name == n) {
-                uses[i] += 1;
+            let Some(i) = params.iter().position(|p| p.name == n) else { return };
+            match u {
+                Use::Name(_) => uses[i] += 1,
+                // `mut` の仮引数は、フィールドへの代入（`p.f = 1`）かもしれない
+                Use::Test(_) | Use::Field(..) if params[i].mutable => uses[i] += 1,
+                Use::Test(_) => {}
+                Use::Field(_, f) => reads.push((i, f.to_string())),
             }
         });
         if reads_self {
-            return InitMoves::default();
+            return none;
         }
-        let mut moves = InitMoves { params: 0, quiet: true };
-        for st in init.body.iter() {
+        let mut moves = InitMoves { params: 0, reads, quiet: true, ..none };
+        for st in body.iter() {
             if let Some(Expr::Ident { name, .. }) = field_store(st, &plain_field) {
                 if let Some(i) = params.iter().position(|p| &p.name == name).filter(|&i| i < 32 && uses[i] == 1) {
                     moves.params |= 1 << i;
@@ -104,12 +131,17 @@ fn quiet_items(items: &[SeqEntry], params: &[Param]) -> bool {
     items.iter().all(|i| matches!(i, SeqEntry::Item(e) if is_quiet(e, params)))
 }
 
-/// 数・真偽値・文字列・`None` と分かる式か（演算が利用者の演算子を呼ばない）。
+/// 数・真偽値・文字列・`None` と分かる式か（演算が利用者の演算子を呼ばない）。`let` の仮引数のフィールドは、数・文字列のときだけ写さない
+/// （[`InitMoves::reads`]）ので、そう分かるものとして扱う。
 fn is_plain(e: &Expr, params: &[Param]) -> bool {
     match e {
         Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => true,
         Expr::Ident { name, .. } => {
             params.iter().any(|p| &p.name == name && matches!(p.type_ann.as_deref(), Some("int" | "float" | "str" | "bool")))
+        }
+        Expr::IsType { expr, .. } => matches!(expr.as_ref(), Expr::Ident { .. }),
+        Expr::Attr { object, .. } => {
+            matches!(object.as_ref(), Expr::Ident { name, .. } if params.iter().any(|p| &p.name == name && !p.mutable))
         }
         Expr::UnaryOp { operand, .. } => is_plain(operand, params),
         Expr::BinOp { left, right, .. } => is_plain(left, params) && is_plain(right, params),
@@ -117,28 +149,38 @@ fn is_plain(e: &Expr, params: &[Param]) -> bool {
     }
 }
 
+/// 本体での名前の使い方。
+#[derive(Clone, Copy)]
+enum Use<'e> {
+    /// 名前そのもの（値が残りうる）
+    Name(&'e str),
+    /// 型を調べるだけ（`p is None`）
+    Test(&'e str),
+    /// フィールド（かメソッド）の読み（`p.f`）
+    Field(&'e str, &'e str),
+}
+
 /// 本体に現れる名前を、入れ子の関数・ブロックの中も含めて全部渡す。`self.f = ..` のレシーバの `self` は渡さない。
-fn each_name(body: &[Stmt], plain_field: &impl Fn(&str) -> bool, f: &mut dyn FnMut(&str)) {
+fn each_name(body: &[Stmt], plain_field: &impl Fn(&str) -> bool, f: &mut dyn FnMut(Use)) {
     for st in body {
         if let Some(value) = field_store(st, plain_field) {
             expr_names(value, plain_field, f);
             continue;
         }
-        crate::decl_names::each_declared_name(st, &mut |n, _, _| f(n));
+        crate::decl_names::each_declared_name(st, &mut |n, _, _| f(Use::Name(n)));
         stmt_walk::each_subpart(st, &mut |part| match part {
             StmtPart::Expr(e) | StmtPart::MatchPattern(e) => expr_names(e, plain_field, f),
-            StmtPart::Control(b) | StmtPart::GenBody(b) | StmtPart::AsyncBody(b) | StmtPart::TypeBody(b) | StmtPart::ProtocolBody(b) => {
-                each_name(b, plain_field, f)
-            }
-            StmtPart::ForTarget(n) | StmtPart::ExceptAlias(n) | StmtPart::TargetName(n) => f(n),
+            StmtPart::Control(b) => each_name(b, plain_field, f),
+            StmtPart::GenBody(b) | StmtPart::AsyncBody(b) | StmtPart::TypeBody(b) | StmtPart::ProtocolBody(b) => captured_names(b, plain_field, f),
+            StmtPart::ForTarget(n) | StmtPart::ExceptAlias(n) | StmtPart::TargetName(n) => f(Use::Name(n)),
             StmtPart::FnBody { params, body } => {
                 for p in params {
-                    f(&p.name);
+                    f(Use::Name(&p.name));
                     if let Some(d) = &p.default {
                         expr_names(d, plain_field, f);
                     }
                 }
-                each_name(body, plain_field, f);
+                captured_names(body, plain_field, f);
             }
             // 別のモジュールの本体（この本体の名前とは無関係。`import` は関数の中に書けない）
             StmtPart::ModuleBody(_) => {}
@@ -146,14 +188,32 @@ fn each_name(body: &[Stmt], plain_field: &impl Fn(&str) -> bool, f: &mut dyn FnM
     }
 }
 
-fn expr_names(e: &Expr, plain_field: &impl Fn(&str) -> bool, f: &mut dyn FnMut(&str)) {
-    if let Expr::Ident { name, .. } = e {
-        f(name);
+/// 入れ子の関数などの本体に現れる名前。どの使い方でも、名前の値を取り込んで残す。
+fn captured_names(body: &[Stmt], plain_field: &impl Fn(&str) -> bool, f: &mut dyn FnMut(Use)) {
+    each_name(body, plain_field, &mut |u| {
+        let (Use::Name(n) | Use::Test(n) | Use::Field(n, _)) = u;
+        f(Use::Name(n))
+    });
+}
+
+fn expr_names(e: &Expr, plain_field: &impl Fn(&str) -> bool, f: &mut dyn FnMut(Use)) {
+    let ident = |e: &Expr| matches!(e, Expr::Ident { .. });
+    match e {
+        Expr::Ident { name, .. } => f(Use::Name(name)),
+        Expr::IsType { expr, .. } if ident(expr) => {
+            let Expr::Ident { name, .. } = expr.as_ref() else { return };
+            return f(Use::Test(name));
+        }
+        Expr::Attr { object, attr, .. } if ident(object) => {
+            let Expr::Ident { name, .. } = object.as_ref() else { return };
+            return f(Use::Field(name, attr));
+        }
+        _ => {}
     }
     expr_walk::each_subpart(e, &mut |part| match part {
         SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => expr_names(e, plain_field, f),
         SubPart::Body(b) => each_name(b, plain_field, f),
-        SubPart::ForTarget(n) => f(n),
+        SubPart::ForTarget(n) => f(Use::Name(n)),
     });
 }
 
@@ -184,12 +244,18 @@ impl Interpreter {
         if origins.overwritten == 0 || evaled.iter().any(|(k, _, _)| k.is_some()) {
             return None;
         }
-        let moves = class.slots().init_moves;
+        // 定義が 1 つなら、省いた引数があってもそれを呼ぶ
+        let inits = &class.slots().init_moves;
+        let moves = inits.iter().find(|m| inits.len() == 1 || m.arity == evaled.len())?;
         if origins.reachable && !moves.quiet {
             return None;
         }
         let i = (0..evaled.len().min(32)).find(|&i| moves.params & (1 << i) != 0 && origins.is_overwritten_alone(i, &evaled[i].1))?;
         if Self::binding_runs_code(&evaled[i].1) {
+            return None;
+        }
+        let plain_read = |(p, f): &(usize, String)| evaled.get(*p).and_then(|e| Self::plain_field_value(&e.1, f)).is_some_and(|v| Self::is_plain_scalar(&v));
+        if !moves.reads.iter().all(plain_read) {
             return None;
         }
         evaled[i].2 = false;

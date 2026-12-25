@@ -252,13 +252,13 @@ pub struct OverwrittenArgs {
     pub nested: Option<Box<NestedOverwrite>>,
 }
 
-/// 書き換える変数の今の値が、右辺の生成・辞書・リスト・タプルの入れ子の中に 1 回だけある代入の、生成 1 つか辞書のリテラル 1 つ
+/// 書き換える変数・フィールドの今の値が、右辺の生成・辞書・リスト・タプルの入れ子の中に 1 回だけある代入の、生成 1 つか辞書のリテラル 1 つ
 /// （`vm/compiler/overwritten/nested.rs`・open_bugs.md の #79）。
 #[derive(Debug, Clone)]
 pub struct NestedOverwrite {
-    /// 変数の今の値がある所。
-    pub place: PlaceRoot,
-    /// 変数の値を中に持つ引数（生成・bit i = 引数 i）か、値（辞書のリテラル・書いた順）。変数の値そのものを渡す生成の引数は
+    /// 書き換える所（変数なら、フィールドの列は空）。
+    pub place: FieldPlace,
+    /// その値を中に持つ引数（生成・bit i = 引数 i）か、値（辞書のリテラル・書いた順）。その値そのものを渡す生成の引数は
     /// [`OverwrittenArgs::mask`]。
     pub inside: u32,
     /// この生成か辞書と、それを囲む生成のクラス。どれも、合成した `__init__` で値を格納するだけのクラスのときに限る（利用者のコードが走ると、

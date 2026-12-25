@@ -39,7 +39,7 @@ impl Compiler {
     ///
     /// 右辺の入れ子の中にある `x` は [`Self::record_nested_overwrite`]。
     pub(super) fn record_overwritten_args(&mut self, name: &str, local: bool, value: &Expr) {
-        self.record_nested_overwrite(name, local, value);
+        self.record_nested_overwrite(&(name, Vec::new()), local, value);
         let Expr::Call { args, node_id, .. } = value else { return };
         if *node_id == 0 {
             return; // 未採番の呼び出しは実行時に引けない
@@ -75,14 +75,18 @@ impl Compiler {
     ///
     /// ⚠ 変数と違って、`r.f` の値を変える書き方は引数の式からは分からない（`Node(self.head, self.pop())`）し、`f` は property かもしれない。そこで、
     ///   生成の直前に、今のフィールドの値と引数が同じ実体かを確かめる（`vm/run/overwritten.rs`）。
+    ///
+    /// 右辺の入れ子の中にある `r.f` は [`Self::record_nested_overwrite`]。
     pub(super) fn record_overwritten_field(&mut self, target: &Expr, value: &Expr) {
+        let Some(place) = field_path(target) else { return };
+        self.record_nested_overwrite(&place, false, value);
+        let (root, path) = place;
         let Expr::Call { args, node_id, .. } = value else { return };
         if *node_id == 0 {
             return;
         }
-        let Some((root, path)) = field_path(target) else { return };
         let Some(pushed) = self.pushed_args(args, *node_id) else { return };
-        let is_target = |e: &&Expr| field_path(e).is_some_and(|(r, p)| r == root && p == path);
+        let is_target = |e: &&Expr| is_place(e, &(root, path.clone()));
         let mask = pushed.iter().take(32).enumerate().filter(|(_, e)| e.as_ref().is_some_and(is_target)).fold(0u32, |m, (i, _)| m | 1 << i);
         if mask == 0 {
             return;
@@ -93,8 +97,19 @@ impl Compiler {
     }
 }
 
+/// 書き換える所: 変数と、そこからたどるフィールドの名前の列（変数そのものなら空）。
+type Target<'e> = (&'e str, Vec<&'e str>);
+
+/// 式 `e` が、書き換える所 `target` を読むだけの式か。
+fn is_place(e: &Expr, target: &Target) -> bool {
+    match e {
+        Expr::Ident { name, .. } => target.1.is_empty() && name == target.0,
+        e => field_path(e).is_some_and(|p| p == *target),
+    }
+}
+
 /// `r.a.b` の形の式なら、変数 `r` とフィールドの名前の列（外から）。
-fn field_path(e: &Expr) -> Option<(&str, Vec<&str>)> {
+fn field_path(e: &Expr) -> Option<Target<'_>> {
     let Expr::Attr { object, attr, .. } = e else { return None };
     match object.as_ref() {
         Expr::Ident { name, .. } => Some((name, vec![attr])),

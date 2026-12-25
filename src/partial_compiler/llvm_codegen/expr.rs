@@ -25,9 +25,18 @@ impl<'a> GenCtx<'a> {
     /// これが「注釈へ移行すると新たに型特化できる箇所」の実測値になる（`AR_ANNOT_DIFF=1`）。
     /// 評価済みのキーと値（交互に並ぶ）から `dict` のハンドルを作る。`elem` は値の配列の種類（型検査が書いた・数なら詰める・3-3 の ⅳ）。
     pub(super) fn make_dict(&mut self, elem: crate::ast::ListElemKind, vals: &[(String, Ty)]) -> String {
-        let make = |me: &mut Self, k: String, v: String, n: usize| match elem {
-            crate::ast::ListElemKind::Val => me.call_cb(CB_MAKE_DICT, &[k, v, format!("i32 {n}")]),
-            e => me.call_cb(CB_MAKE_DICT_OF, &[k, v, format!("i32 {n}"), format!("i32 {}", e as u8)]),
+        self.make_dict_taking(elem, vals, None)
+    }
+
+    /// [`Self::make_dict`] で、`taken` 番目の値（代入先のフィールドの今の値・`overwritten_args.rs`）と作りたての値（`fresh_regs`・[`Self::spill_args`]
+    /// と同じ）は、アリーナのスロットから取り出させる。
+    fn make_dict_taking(&mut self, elem: crate::ast::ListElemKind, vals: &[(String, Ty)], taken: Option<usize>) -> String {
+        let take = |me: &Self, i: usize, v: &str| taken == Some(i) || me.fresh_regs.contains(v);
+        // 値 i を取り出すなら bit 8 + i（下の 8 ビットは値の配列の種類・`ar_make_dict_of`）
+        let taken_bits = (0..vals.len() / 2).take(22).filter(|&i| take(self, i, &vals[2 * i + 1].0)).fold(0i32, |m, i| m | 1 << (8 + i));
+        let make = |me: &mut Self, k: String, v: String, n: usize| match (elem, taken_bits) {
+            (crate::ast::ListElemKind::Val, 0) => me.call_cb(CB_MAKE_DICT, &[k, v, format!("i32 {n}")]),
+            (e, bits) => me.call_cb(CB_MAKE_DICT_OF, &[k, v, format!("i32 {n}"), format!("i32 {}", e as i32 | bits)]),
         };
         if vals.is_empty() {
             return make(self, "ptr null".to_string(), "ptr null".to_string(), 0);
@@ -520,8 +529,10 @@ impl<'a> GenCtx<'a> {
                     })
                     .collect();
                 // キーと値を交互に評価する（VM と同じ順）
-                let vals: Vec<(String, Ty)> = pairs.iter().flat_map(|(k, v)| [*k, *v]).map(|e| self.gen_expr(e)).collect();
-                (self.make_dict(elem.get(), &vals), Ty::Handle)
+                let parts: Vec<&Expr> = pairs.iter().flat_map(|(k, v)| [*k, *v]).collect();
+                let vals: Vec<(String, Ty)> = parts.iter().map(|e| self.gen_expr(e)).collect();
+                let taken = self.mark_overwritten_item(&parts, &vals).map(|i| i / 2);
+                (self.make_dict_taking(elem.get(), &vals, taken), Ty::Handle)
             }
 
             // 具体化を値として読む（`let make = Box[int]`）: 展開が宣言した名前（VM の `compile_expr` と同じ・open_bugs.md の #11）。

@@ -12,6 +12,9 @@
 // - 関数の中で 1 度だけ `mut` で宣言した変数（仮引数は、呼んだ側の変数のハンドルそのものなので外す）
 // - 文をまたいで値を持ち続ける所に現れない: `for` の対象・`match` の対象・`const` の初期化式・`let a, let b = ..`・`yield` など・
 //   ブロック式の中・`finally` の中・`finally` を持つ `try` の中の `return`・入れ子の関数や `async` の本体
+//
+// 今の値が右辺の入れ子の中にある形（`t = T(Wrap(t), 1)`・`b = Box([b])`・`self.d = {"k": self.d}`）は [`GenCtx::note_nested_value`]
+// （open_bugs.md の #79）。
 
 use crate::ast::{CallArg, Expr, Param, Stmt};
 use crate::expr_walk::SubPart;
@@ -26,12 +29,31 @@ use super::*;
 pub(super) struct Overwritten {
     /// 今の値を生成へ写さずに渡してよいローカル変数（[`overwritten_candidates`]・関数ごと）。
     pub(super) cands: HashSet<String>,
-    /// いま値を出している代入 `x = C(..)` / `r.f = C(..)`: (右辺の引数の配列のポインタ, 代入先)。
-    now: Option<(usize, Place)>,
+    /// いま値を出している代入 `x = ..` / `r.f = ..` の、代入先の今の値を渡す所。
+    now: Option<Now>,
     /// `x = C(.., x, ..)` の引数に渡した `x` の今の値のレジスタ。
     regs: HashSet<String>,
     /// `r.f = C(..)` の右辺の中で、フィールドの値を新しいアリーナのスロットへ積んだ読み出し（`CB_GET_ATTR_IC`）のレジスタ → `r.f` の今の値を渡す引数か。
     fields: HashMap<String, bool>,
+    /// 代入先の今の値を中に持つリテラルを、生成の引数に渡したレジスタ（`b = Box([b])` の `[b]`）。
+    holders: HashSet<String>,
+}
+
+/// 代入の右辺の中の、代入先の今の値を渡す所（式と引数の配列は、AST のポインタで照らす）。
+struct Now {
+    place: Place,
+    /// 値そのものを引数に取る生成（引数の配列）
+    direct: Option<usize>,
+    /// 値を中に持つリテラルを引数に取る生成（引数の配列, 引数の番号）
+    literals: Vec<(usize, usize)>,
+    /// 値そのものを要素に持つリテラルの、その要素の式
+    item: Option<usize>,
+}
+
+impl Now {
+    fn new(place: Place) -> Now {
+        Now { place, direct: None, literals: Vec::new(), item: None }
+    }
 }
 
 impl Overwritten {
@@ -40,6 +62,12 @@ impl Overwritten {
         self.now = None;
         self.regs.clear();
         self.fields.clear();
+        self.holders.clear();
+    }
+
+    /// レジスタ `v` が、代入先の今の値を中に持つリテラルか。
+    pub(super) fn is_holder(&self, v: &str) -> bool {
+        self.holders.contains(v)
     }
 
     /// レジスタ `v` が、書き換えるフィールドの今の値を渡す引数か（`ArArg` の種類 4）。
@@ -49,6 +77,7 @@ impl Overwritten {
 }
 
 /// 代入先。
+#[derive(Clone)]
 enum Place {
     /// 候補のローカル変数（[`overwritten_candidates`]）
     Local(String),
@@ -151,28 +180,138 @@ pub(super) fn overwritten_candidates(params: &[Param], body: &[Stmt]) -> HashSet
 }
 
 impl GenCtx<'_> {
-    /// `name = value` の値を出す。`value` がクラスの生成で `name` が候補（[`overwritten_candidates`]）なら、引数の `name` を控えさせる
+    /// `name = value` の値を出す。`name` が候補（[`overwritten_candidates`]）なら、`value` の中の `name` を控えさせる
     /// （[`Self::mark_overwritten_args`]）。
     pub(super) fn gen_assigned_value(&mut self, name: &str, value: &Expr) -> (String, Ty) {
-        if let Expr::Call { args, .. } = value {
-            if !args.is_empty() && self.overwritten.cands.contains(name) && !self.typed_mode && !self.blk_mode {
-                self.overwritten.now = Some((args.as_ptr() as usize, Place::Local(name.to_string())));
-            }
+        if self.overwritten.cands.contains(name) {
+            self.note_overwritten(Place::Local(name.to_string()), value);
         }
         let r = self.gen_expr(value);
         self.overwritten.now = None;
         r
     }
 
-    /// `r.f = value` の値を出す前に呼ぶ。`value` がクラスの生成で `r.f` がふつうのフィールドなら、引数の `r.f` を控えさせる
+    /// `r.f = value` の値を出す前に呼ぶ。`r.f` がふつうのフィールドなら、`value` の中の `r.f` を控えさせる
     /// （[`Self::mark_overwritten_args`]）。当てはまらなければ、前の文の控えを消す。
     pub(super) fn note_overwritten_field(&mut self, target: &Expr, value: &Expr) {
-        self.overwritten.now = match value {
-            Expr::Call { args, .. } if !args.is_empty() && !self.typed_mode && !self.blk_mode => {
-                self.plain_field_path(target).map(|p| (args.as_ptr() as usize, Place::Field(p)))
+        self.overwritten.now = None;
+        if let Some(p) = self.plain_field_path(target) {
+            self.note_overwritten(Place::Field(p), value);
+        }
+    }
+
+    /// 代入 `place = value` の、代入先の今の値を渡す所を控える（当てはまらなければ何も控えない）。
+    fn note_overwritten(&mut self, place: Place, value: &Expr) {
+        if self.typed_mode || self.blk_mode {
+            return;
+        }
+        let mut now = Now::new(place);
+        if !(self.value_uses(value, &now.place) == 1 && self.note_nested_value(value, false, &mut now)) {
+            now = Now::new(now.place);
+            // 右辺そのものの生成の引数（何回現れてもよい・生成のコールバックが参照カウントを確かめる）
+            if let Expr::Call { args, .. } = value {
+                now.direct = (!args.is_empty()).then_some(args.as_ptr() as usize);
             }
-            _ => None,
-        };
+        }
+        self.overwritten.now = (now.direct.is_some() || now.item.is_some()).then_some(now);
+    }
+
+    /// 式 `e` が、代入先 `place` の今の値を読むだけの式か。
+    fn is_place_value(&self, e: &Expr, place: &Place) -> bool {
+        match place {
+            Place::Local(name) => ident_name(e) == Some(name.as_str()),
+            Place::Field(p) => self.plain_field_path(e).as_deref() == Some(p),
+        }
+    }
+
+    /// 代入先の値が `e` に現れる回数。文を持つ式があれば、分からないので 2 以上にする。
+    fn value_uses(&self, e: &Expr, place: &Place) -> usize {
+        let mut n = usize::from(self.is_place_value(e, place));
+        crate::expr_walk::each_subpart(e, &mut |part| match part {
+            SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => n += self.value_uses(e, place),
+            SubPart::Body(_) | SubPart::ForTarget(_) => n += 2,
+        });
+        n
+    }
+
+    /// 右辺の中の式 `e`（代入先の今の値が 1 回だけ現れる）から、値までの経路を控える。`inside` は、右辺そのものでないか。値を写さずに渡せない形
+    /// なら偽:
+    /// - 囲む生成は、このモジュールの、合成した `__init__` で値を格納するだけのクラス（右辺そのものの生成が値を直接取るなら、どのクラスでもよい）
+    /// - リテラルのほかの部分は、数・文字列（実行時に、参照カウント 2 の要素を代入先の値とみなす・`Interpreter::is_literal_of_overwritten`）
+    /// - フィールドは利用者のほかのコードから届くので、ほかの部分の評価が利用者のコードを走らせない
+    fn note_nested_value(&self, e: &Expr, inside: bool, now: &mut Now) -> bool {
+        use crate::ast::{DictEntry, SeqEntry};
+        let field = matches!(now.place, Place::Field(_));
+        match e {
+            Expr::Call { func, args, .. } if args.iter().all(|a| matches!(a, CallArg::Positional(_))) => {
+                let Some(at) = args.iter().position(|a| self.value_uses(a.expr(), &now.place) > 0) else { return false };
+                let (list, arg) = (args.as_ptr() as usize, args[at].expr());
+                let direct = self.is_place_value(arg, &now.place);
+                if direct && !inside {
+                    now.direct = Some(list);
+                    return true;
+                }
+                if !ident_name(func).is_some_and(|c| self.only_stores(c)) {
+                    return false;
+                }
+                if field && !args.iter().enumerate().all(|(i, a)| i == at || self.effect_free_value(a.expr())) {
+                    return false;
+                }
+                if direct {
+                    now.direct = Some(list);
+                    return true;
+                }
+                if !matches!(arg, Expr::Call { .. }) {
+                    now.literals.push((list, at));
+                }
+                self.note_nested_value(arg, true, now)
+            }
+            Expr::List(items, _) | Expr::Tuple(items) => {
+                let items: Option<Vec<&Expr>> = items.iter().map(|i| if let SeqEntry::Item(e) = i { Some(e) } else { None }).collect();
+                items.is_some_and(|items| self.note_literal_item(&items, &items, now))
+            }
+            Expr::Dict(entries, _) => {
+                let pairs: Option<Vec<(&Expr, &Expr)>> =
+                    entries.iter().map(|p| if let DictEntry::Pair(k, v) = p { Some((k, v)) } else { None }).collect();
+                let Some(pairs) = pairs else { return false };
+                let all: Vec<&Expr> = pairs.iter().flat_map(|(k, v)| [*k, *v]).collect();
+                let vals: Vec<&Expr> = pairs.iter().map(|(_, v)| *v).collect();
+                self.note_literal_item(&vals, &all, now)
+            }
+            _ => false,
+        }
+    }
+
+    /// [`Self::note_nested_value`] の、リテラルの部分。`vals` は値になる部分、`all` はキーも含めた全部の部分。
+    fn note_literal_item(&self, vals: &[&Expr], all: &[&Expr], now: &mut Now) -> bool {
+        let Some(at) = vals.iter().find(|e| self.value_uses(e, &now.place) > 0) else { return false };
+        let plain = |e: &&Expr| std::ptr::eq(*e, *at) || self.effect_free_value(e) && (self.sound_plain(e) || self.numeric_leaf(e));
+        if !all.iter().all(plain) {
+            return false;
+        }
+        if self.is_place_value(at, &now.place) {
+            now.item = Some(*at as *const Expr as usize);
+            return true;
+        }
+        self.note_nested_value(at, true, now)
+    }
+
+    /// `class` が、このモジュールの、合成した `__init__` で値を格納するだけのクラスか（束縛でも利用者のコードが走らない。引数を `__cast__` で変える
+    /// 呼び出しを持つ関数はコンパイルしない・`ARG_CAST`）。
+    fn only_stores(&self, class: &str) -> bool {
+        self.is_module_construct(class)
+            && !self.copy_hook_classes.contains(class)
+            && self.slot_classes.get(class).is_some_and(|sc| sc.auto_init.is_some())
+    }
+
+    /// リテラルの部分 `items`（評価済みの `vals`）の中に、代入先のフィールドの今の値を読んだものがあれば、リテラルを作るコールバックがスロットから
+    /// 取り出すように控えて、その番号を返す（取り出さないと、アリーナのスロットが持つ参照の分だけ共有していると見える）。
+    pub(super) fn mark_overwritten_item(&mut self, items: &[&Expr], vals: &[(String, Ty)]) -> Option<usize> {
+        let item = self.overwritten.now.as_ref()?.item?;
+        let i = items.iter().position(|e| *e as *const Expr as usize == item)?;
+        let taken = self.overwritten.fields.get_mut(&vals[i].0)?;
+        *taken = true;
+        Some(i)
     }
 
     /// `r.a.b`（`r` は変数）が、このモジュールのクラスのふつうのフィールドだけをたどるなら、その文字列（読んでも利用者のコードは走らず、同じ文の中で
@@ -194,23 +333,32 @@ impl GenCtx<'_> {
     /// 代入 `r.f = C(..)` の右辺を出している間に、`CB_GET_ATTR_IC` がフィールドの値を積んだレジスタ `r` を控える。値は新しいスロットにあり、
     /// 生成コードはほかの所でそのスロットを読まない（引数の式ごとに読み直す）ので、生成のコールバックが取り出してよい。
     pub(super) fn note_field_value(&mut self, r: &str) {
-        if matches!(self.overwritten.now, Some((_, Place::Field(_)))) {
+        if matches!(self.overwritten.now, Some(Now { place: Place::Field(_), .. })) {
             self.overwritten.fields.insert(r.to_string(), false);
         }
     }
 
     /// クラスの生成（書いた引数 `args`・評価済みの `vals`）が代入 `x = C(..)` / `r.f = C(..)` の右辺そのものなら、代入先の今の値を渡す引数の
-    /// レジスタを控える。型がこのモジュールの外のクラスでもよいが、インスタンスか `None` と分かるものだけ（`list` などはポインタを覚える経路が別にある）。
+    /// レジスタを控える。型がこのモジュールの外のクラスでもよいが、インスタンスか `None` と分かるものと `Any` だけ（`list` などはポインタを覚える
+    /// 経路が別にある）。値を中に持つリテラルを渡す引数も控える。
     pub(super) fn mark_overwritten_args(&mut self, args: &[CallArg], vals: &[(String, Ty)]) {
-        // 引数の配列のポインタで、右辺そのものの呼び出しと照らす（右辺の引数の中の生成と取り違えない）
-        let Some((_, place)) = self.overwritten.now.take_if(|(at, _)| *at == args.as_ptr() as usize) else { return };
+        // 引数の配列のポインタで、控えた呼び出しと照らす（右辺の中のほかの生成と取り違えない）
+        let at = args.as_ptr() as usize;
+        let Some(now) = self.overwritten.now.as_mut() else { return };
+        for (_, i) in now.literals.iter().filter(|(list, _)| *list == at) {
+            self.overwritten.holders.insert(vals[*i].0.clone());
+        }
+        if now.direct.take_if(|list| *list == at).is_none() {
+            return;
+        }
+        let place = now.place.clone();
         if args.iter().any(|a| !matches!(a, CallArg::Positional(_))) {
             return;
         }
         // 後ろから見て、フィールドの値を変えうる引数に当たったら、それより前は控えない（変数は、候補の条件が引数の中の代入を外している）
         for (a, (v, vt)) in args.iter().zip(vals).rev() {
             let e = a.expr();
-            let instance = *vt == Ty::Handle && self.static_type(e).is_some_and(is_instance_or_none);
+            let instance = *vt == Ty::Handle && self.static_type(e).is_some_and(is_instance_or_any);
             match &place {
                 Place::Local(name) => {
                     if instance && ident_name(e) == Some(name.as_str()) {
@@ -242,11 +390,11 @@ impl GenCtx<'_> {
     }
 }
 
-/// `t` が、クラスのインスタンスか `None` だけの型か（`Node`・`Option[Node]`・絞り込んだ `None`）。
-fn is_instance_or_none(t: &T) -> bool {
+/// `t` が、クラスのインスタンスか `None` だけの型（`Node`・`Option[Node]`・絞り込んだ `None`）か、`Any` か。
+fn is_instance_or_any(t: &T) -> bool {
     match t {
-        T::NamedInstance(_) | T::None => true,
-        T::Union(ts) => ts.iter().all(is_instance_or_none),
+        T::NamedInstance(_) | T::None | T::Any => true,
+        T::Union(ts) => ts.iter().all(is_instance_or_any),
         _ => false,
     }
 }

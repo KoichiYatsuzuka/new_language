@@ -1101,7 +1101,7 @@ pub struct ClassSlots {
     /// ⚠ 以前はインタープリタの表をクラスの番号で引いていた（speed_plan.md 3-5）。
     pub(crate) auto_init: Option<Box<crate::interpreter::classes::AutoInitPlan>>,
     /// 手で書いた `__init__` が写さずに受け取れる仮引数（open_bugs.md の #58）。
-    pub(crate) init_moves: InitMoves,
+    pub(crate) init_moves: Vec<InitMoves>,
 }
 
 

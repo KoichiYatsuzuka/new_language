@@ -411,7 +411,7 @@ impl<'a> GenCtx<'a> {
             .iter()
             .enumerate()
             .take(31)
-            .filter(|(_, (kind, v))| *kind == 0 && self.built_regs.contains(v))
+            .filter(|(_, (kind, v))| *kind == 0 && (self.built_regs.contains(v) || self.overwritten.is_holder(v)))
             .fold(self.overwritten_mask(&words), |m, (i, _)| m | 1 << i);
         let arr = if n == 0 {
             "ptr null".to_string()
@@ -458,6 +458,7 @@ impl<'a> GenCtx<'a> {
             }
             None => {
                 let vals: Vec<(String, Ty)> = items.iter().map(|e| self.gen_expr(e)).collect();
+                self.mark_overwritten_item(items, &vals);
                 let plain = items.iter().zip(&vals).all(|(e, (_, vt))| *vt != Ty::Handle || self.sound_plain(e));
                 let h = self.make_seq(kind, elem, &vals);
                 if plain && kind != 2 {
