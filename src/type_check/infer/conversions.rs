@@ -154,7 +154,7 @@ impl TypeChecker {
         // クラスのインスタンス → `__cast__[T]` の有無で決まる。
         if let Some((cls, _)) = self.class_and_subst(src_ty) {
             // ⚠ テンプレートクラスなどで置換表が作れない場合も名前で引ければ十分。
-            let key = format!("__cast__[{}]", self.registry.cast_target(cls.as_str(), target_name));
+            let key = format!("__cast__[{target_name}]");
             if self.collect_class_method_sigs(cls.as_str()).contains_key(&key) {
                 return;
             }

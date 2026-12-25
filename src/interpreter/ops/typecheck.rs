@@ -323,7 +323,7 @@ impl Interpreter {
             Err(format!(
                 "TypeError: block_return value has type '{}', but '{}' was expected",
                 self.type_name(val),
-                crate::module_path::shown_type(ann)
+                ann
             ))
         }
     }
@@ -343,8 +343,8 @@ impl Interpreter {
         Err(format!(
             "TypeError: loop_yield value has type '{}', but element type '{}' was expected (from ->{})",
             self.type_name(val),
-            crate::module_path::shown_type(elem_type),
-            crate::module_path::shown_type(ann)
+            elem_type,
+            ann
         ))
     }
 
@@ -379,9 +379,6 @@ impl Interpreter {
     /// - インスタンス: クラス名または `bases`（実装 trait・基底クラス）に含まれるか確認する。
     /// - `None` 値: `type_name == "None"` の場合のみ `true`。
     pub(crate) fn value_is_type(&self, val: &Value, type_name: &str) -> bool {
-        if let Some(answer) = self.value_is_placed_type(val, type_name) {
-            return answer;
-        }
         // ⚠⚠ 組み込み型名は**唯一の表**で判定する（タスク 6.1）。以前はここに 2 本目の
         //    コピーがあり、`uint`（`Value::UInt` だけを要求）・`function`（`JsProcFn` を
         //    含まない）・`fixed_list` / `list_like` の扱いが `value_matches_type_ann` と
@@ -444,158 +441,9 @@ impl Interpreter {
         }
     }
 
-    /// [`Self::value_is_type`] の、宣言した場所を付けた名前（`__main__.Dog`・[`crate::module_path::split_placed`]）の答え。ほかの名前は `None`。
-    ///
-    fn value_is_placed_type(&self, val: &Value, type_name: &str) -> Option<bool> {
-        let (_, bare) = crate::module_path::split_placed(type_name)?;
-        Some(match (self.protocol_named(type_name), val) {
-            (Some(p), _) => self.has_protocol_members(val, p),
-            (None, Value::Instance(inst)) => self.instance_is_placed_type(inst, type_name),
-            (None, _) => self.value_is_type(val, bare),
-        })
-    }
-
-    /// `inst` のクラスが、宣言した場所を付けた名前の型か。名前が指すクラス・trait の型記述子で照らす。
-    fn instance_is_placed_type(&self, inst: &crate::interpreter::InstRef, type_name: &str) -> bool {
-        let class = inst.borrow().class().clone();
-        let mut bound = false;
-        // ⚠ 同じ名前のモジュールは 2 つありうる（`import m` と `import[ar] m`）
-        let is_it = self.placed_values(type_name).any(|v| {
-            bound = true;
-            match v {
-                Value::Class(target) => Self::same_class(&class, &target) || class.desc.is_or_descends(target.desc),
-                Value::Trait(target) => class.desc.is_or_descends(target),
-                Value::TemplateClass(t) => self.is_instantiation_of(&class, &t),
-                _ => false,
-            }
-        });
-        // 組み込みの型と、大域にまだ無い名前: クラスの名前と、定義したモジュールで照らす
-        is_it || !bound && class_has_placed_name(&class, type_name)
-    }
-
-    /// 名前が `module`（入口は `None`）のモジュールの大域の番号。
-    pub(in crate::interpreter) fn globals_of_module<'a>(&'a self, module: Option<&'a str>) -> impl Iterator<Item = usize> + 'a {
-        self.global_module_names.iter().enumerate().filter(move |(_, n)| n.as_deref() == module).map(|(i, _)| i)
-    }
-
-    /// 番号 `at` の大域。今の大域は `scopes[0]` にある（`switch_globals`）。
-    pub(in crate::interpreter) fn globals_at(&self, at: usize) -> Option<&crate::interpreter::ScopeMap> {
-        if at == self.cur_globals as usize { self.scopes.first() } else { self.global_scopes.get(at) }
-    }
-
-    /// 宣言した場所を付けた名前（`__main__.Dog` / `__module__.m.Cow`）が、そのモジュールの大域で束縛されている値。組み込みの型は `None`。
-    pub(crate) fn placed_value(&self, type_name: &str) -> Option<Value> {
-        self.placed_values(type_name).next()
-    }
-
-    fn placed_values<'a>(&'a self, type_name: &'a str) -> impl Iterator<Item = Value> + 'a {
-        use crate::module_path::{split_placed, TypeHome};
-        let found = split_placed(type_name).and_then(|(home, name)| match home {
-            TypeHome::Main => Some((None, name)),
-            TypeHome::Module(m) => Some((Some(m), name)),
-            TypeHome::Builtin => None,
-        });
-        found.into_iter().flat_map(move |(module, name)| {
-            self.globals_of_module(module).filter_map(move |at| self.globals_at(at)?.get(name).map(|v| v.get_value()))
-        })
-    }
-
-    /// 別のモジュールのテンプレート（定義したモジュールは `module`）へ渡す型引数を、そのモジュールの中でも同じ型を指す
-    /// 綴りにする（`Dog` → `__main__.Dog`）。展開が具体化を置くときに付けた名前と同じになる（`meta_expand/type_homes.rs` の `place`）。
-    pub(crate) fn placed_type_args(&self, module: Option<&str>, type_args: &[String]) -> Vec<String> {
-        use crate::module_path::{map_type_words, placed_builtin, placed_name, split_placed, TypeHome};
-        let shadowed = |name: &str| {
-            let scope = self.globals_of_module(module).next().and_then(|at| self.globals_at(at));
-            scope.and_then(|s| s.get(name)).is_some_and(|v| {
-                v.with_value(|v| match v {
-                    Value::Class(c) => !c.desc.is_builtin(),
-                    Value::Trait(d) | Value::Protocol(d) => !d.is_builtin(),
-                    Value::TemplateClass(_) => true,
-                    _ => false,
-                })
-            })
-        };
-        let place = |word: &str| -> Option<String> {
-            if let Some((home, name)) = split_placed(word) {
-                return matches!(home, TypeHome::Module(m) if Some(m) == module).then(|| name.to_string());
-            }
-            let (home, name) = match self.type_origin(word)? {
-                Some(x) => x,
-                None => return shadowed(word).then(|| placed_builtin(word)),
-            };
-            if home.as_deref() == module {
-                return Some(name);
-            }
-            Some(placed_name(home.as_deref().unwrap_or(""), &name))
-        };
-        let one = |a: &String| map_type_words(a, |w| Ok::<_, std::convert::Infallible>(place(w))).expect("infallible");
-        type_args.iter().map(one).collect()
-    }
-
-    /// `class` の `__cast__[T]` を引くときの、型 `type_name` の綴り。宣言した場所を付けた名前（`__main__.Dog`）は、`class` を定義した
-    /// モジュールでも同じ型を指すなら素の名前にする（`__cast__[Dog]` と書いてある）。ほかの名前はそのまま。
-    pub(crate) fn cast_target<'a>(&self, class: &crate::interpreter::ClassValue, type_name: &'a str) -> &'a str {
-        use crate::module_path::{placed_name, split_placed, TypeHome};
-        let Some((home, bare)) = split_placed(type_name) else { return type_name };
-        let same = |a: Option<Value>, b: Option<Value>| match (a, b) {
-            (Some(Value::Class(a)), Some(Value::Class(b))) => Self::same_class(&a, &b),
-            (Some(Value::Trait(a)), Some(Value::Trait(b))) | (Some(Value::Protocol(a)), Some(Value::Protocol(b))) => a == b,
-            _ => false,
-        };
-        let there = self.placed_value(&placed_name(class.module_name.as_deref().unwrap_or(""), bare));
-        let is_bare = match home {
-            TypeHome::Builtin => !matches!(&there, Some(Value::Class(c)) if !c.desc.is_builtin()),
-            _ => same(self.placed_value(type_name), there),
-        };
-        if is_bare { bare } else { type_name }
-    }
-
-    /// 今の大域で `name`（`Dog` / `m.Cow`）が指す Arrow の型の、定義したモジュール（入口は `None`）とそこでの名前。組み込みの型は `Some(None)`、
-    /// 型を指さない名前は `None`。
-    #[allow(clippy::type_complexity)]
-    fn type_origin(&self, name: &str) -> Option<Option<(Option<String>, String)>> {
-        let value = match name.contains('.') {
-            true => self.dotted_value(name)?,
-            false => self.scopes[0].get(name)?.get_value(),
-        };
-        let of = |module: Option<&str>, name: &str| Some(Some((module.map(str::to_string), name.to_string())));
-        match &value {
-            Value::Class(c) if c.desc.is_builtin() => Some(None),
-            Value::Class(c) => of(c.module_name.as_deref(), &c.name),
-            Value::TemplateClass(t) => of(t.module_name.as_deref(), &t.name),
-            // trait / protocol の値は宣言したモジュールを持たないので、同じ値を束縛している大域を探す（宣言した大域が先に作られる）
-            Value::Trait(d) | Value::Protocol(d) if d.is_builtin() => Some(None),
-            Value::Trait(d) | Value::Protocol(d) => {
-                let declares = |s: &crate::interpreter::ScopeMap| {
-                    s.get(d.name()).is_some_and(|v| v.with_value(|v| matches!(v, Value::Trait(x) | Value::Protocol(x) if x == d)))
-                };
-                let at = (0..self.global_scopes.len()).find(|&g| self.globals_at(g).is_some_and(declares))?;
-                of(self.global_module_names.get(at)?.as_deref(), d.name())
-            }
-            _ => None,
-        }
-    }
-
-    /// `l.Box[Dog]` / `Box[Dog]`（別のモジュールのテンプレートの具体化）が `class` か。テンプレートが今の大域のモジュールのものなら `None`
-    /// （具体化の名前は書いた綴りのままなので、名前の照合で決まる）。
-    fn is_placed_instance(&self, class: &crate::interpreter::ClassValue, type_name: &str) -> Option<bool> {
-        let own = class.instance_name.as_deref()?;
-        let (base, args) = crate::template_subst::split_instance_name(type_name)?;
-        let Some(Value::TemplateClass(t)) = self.dotted_value(base) else { return None };
-        let here = self.global_module_names.get(self.cur_globals as usize).and_then(|n| n.as_deref());
-        if t.module_name.as_deref() == here {
-            return None;
-        }
-        let want = crate::template_subst::instance_name(&t.name, &self.placed_type_args(t.module_name.as_deref(), &args));
-        Some(self.is_instantiation_of(class, &t) && want.chars().filter(|c| !c.is_whitespace()).eq(own.chars()))
-    }
-
     /// インスタンスの `value_is_type`（答えと決まり方）。**名前が protocol でないとき**だけ呼ぶ。
     pub(crate) fn instance_is_type(&self, inst: &crate::interpreter::InstRef, type_name: &str) -> TypeAnswer {
         debug_assert!(self.protocol_named(type_name).is_none());
-        if let Some(answer) = self.value_is_placed_type(&Value::Instance(inst.clone()), type_name) {
-            return TypeAnswer::Fixed(answer);
-        }
         // 組み込みの型の名前（`object` / `function` …）は、値の種類とクラスのメンバーだけで決まる
         match primitive_ann_matches(type_name, &Value::Instance(inst.clone())) {
             Some(answer) => TypeAnswer::Fixed(answer),
@@ -611,13 +459,6 @@ impl Interpreter {
         // 結果が VM でだけ `TypeError` だった（known_bugs.md #142）
         if type_name == "Self" {
             return Bound(self.class_context().is_some_and(|c| Self::same_class(&inst.class(), &c) || inst.class().is_a(&c.name)));
-        }
-        // 別のモジュールのテンプレートの具体化（open_bugs.md #145）。⚠ 名前だけで照らすと、`l.ar` が自分の `Dog` で作った `Box[Dog]` が、
-        //   入口の `Dog` で書いた `l.Box[Dog]` として通った
-        if type_name.contains('[') {
-            if let Some(answer) = self.is_placed_instance(&inst.class(), type_name) {
-                return Fixed(answer);
-            }
         }
         // ⚠ 単相化したクラスは `name` がテンプレートの名前（`Stack`）なので、`is Stack` は
         //   どの具体化にも真、`is Stack[int]` は具体化の名前で見る（フェーズ10 10-10）。
@@ -774,9 +615,6 @@ impl Interpreter {
     /// `a.b`（名前空間を通した名前）が指す値。引けなければ `None`（7-27・Python のモジュールの名前空間を引く）。
     /// ⚠ 評価コア（`native` なし）でも使う（別名で書いたテンプレート `m.Box`・known_bugs.md #39）。
     pub(crate) fn dotted_value(&self, path: &str) -> Option<Value> {
-        if crate::module_path::split_placed(path).is_some() {
-            return self.placed_value(path);
-        }
         let mut parts = path.split('.');
         // ⚠ 先頭のモジュールの名前は今の大域から引く（`import` は最上位にしか書けない・`names_another_class` と同じ理由）
         let mut cur = self.global_var(parts.next()?)?.get_value();
@@ -834,19 +672,4 @@ impl Interpreter {
         }
     }
 
-}
-
-/// クラスの名前と定義したモジュールが、宣言した場所を付けた名前 `type_name` と合うか（[`crate::module_path::split_placed`]）。
-pub(crate) fn class_has_placed_name(class: &crate::interpreter::ClassValue, type_name: &str) -> bool {
-    use crate::module_path::TypeHome;
-    let Some((home, name)) = crate::module_path::split_placed(type_name) else { return false };
-    let builtin = class.desc.is_builtin();
-    let same_home = match home {
-        TypeHome::Main => !builtin && class.module_name.is_none(),
-        TypeHome::Module(m) => class.module_name.as_deref() == Some(m),
-        // 組み込みのクラスは名前で継承する（`is_a`）
-        TypeHome::Builtin => return if builtin { class.is_a(name) } else { class.name != name && class.is_a(name) },
-    };
-    let written = |n: &str| name.chars().filter(|c| !c.is_whitespace()).eq(n.chars());
-    same_home && (class.name == name || class.instance_name.as_deref().is_some_and(written))
 }

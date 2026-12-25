@@ -170,8 +170,6 @@ pub struct GeneratorFnValue {
 pub struct TemplateGenFnValue {
     pub name: String,
     pub template_params: Vec<crate::ast::TemplateParam>,
-    /// 定義したモジュールの名前（[`TemplateClassValue::module_name`] と同じ）
-    pub module_name: Option<Rc<str>>,
 }
 
 
@@ -395,8 +393,6 @@ impl GeneratorState {
 pub struct TemplateFnValue {
     pub name: String,
     pub template_params: Vec<crate::ast::TemplateParam>,
-    /// 定義したモジュールの名前（[`TemplateClassValue::module_name`] と同じ）
-    pub module_name: Option<Rc<str>>,
 }
 
 

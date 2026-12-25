@@ -2077,7 +2077,7 @@ impl Interpreter {
         }
         let (Value::Instance(rc), Some(ann)) = (&v, p.type_ann.as_deref()) else { return Ok(v) };
         let class = rc.borrow().class().clone();
-        match self.lookup_method_in_class(&class, &format!("__cast__[{}]", self.cast_target(&class, ann))) {
+        match self.lookup_method_in_class(&class, &format!("__cast__[{ann}]")) {
             Some(ov) if ov.len() == 1 => self.exec_fn(ov[0].clone(), &[], Some(v), None),
             Some(ov) => self.dispatch_overload(ov, &[], Some(v), None),
             None => Ok(v),

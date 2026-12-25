@@ -150,7 +150,6 @@ impl Interpreter {
             let tmpl = Rc::new(TemplateFnValue {
                 name: name.to_string(),
                 template_params: template_params.to_vec(),
-                module_name: self.global_module_names.get(self.cur_globals as usize).cloned().flatten(),
             });
             self.scopes
                 .last_mut()
@@ -228,7 +227,6 @@ impl Interpreter {
             let tmpl = Rc::new(TemplateGenFnValue {
                 name: name.to_string(),
                 template_params: template_params.to_vec(),
-                module_name: self.global_module_names.get(self.cur_globals as usize).cloned().flatten(),
             });
             self.scopes.last_mut().unwrap().insert(
                 name.to_string(),

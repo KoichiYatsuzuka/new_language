@@ -34,9 +34,6 @@ impl TemplateArgs<'_> {
     }
 }
 
-/// 具体化の表の鍵: テンプレートの値のアドレス・型引数を書いた大域の番号・型引数の綴り。
-pub(crate) type InstanceKey = (usize, u32, Vec<String>);
-
 impl Interpreter {
     /// 各具体型引数がテンプレートパラメータの trait 制約を満たすか検証する。
     ///
@@ -84,7 +81,7 @@ impl Interpreter {
         type_name: &str,
         trait_name: &str,
     ) -> Result<bool, String> {
-        match self.dotted_value(type_name) {
+        match self.get_val(type_name) {
             Some(Value::Class(cls)) => Ok(cls.bases.contains(&trait_name.to_string())),
             Some(_) => Ok(false), // 組み込み型や非クラス値は trait を実装していない
             None => Err(format!("NameError: type `{type_name}` is not defined")),
@@ -139,14 +136,10 @@ impl Interpreter {
                 // テンプレート関数: 制約を検証し、展開時に作った具体化（普通の関数）を実行する。
                 // 制約検証は毎回行う（安価・エラー意味論を保つ）。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (Rc::as_ptr(tmpl.rc()) as usize, self.cur_globals, type_args.to_vec());
+                let key = (Rc::as_ptr(tmpl.rc()) as usize, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器が置いた宣言は、定義された
                 //   時点でこのキャッシュに入る（`register_mono_instance`）。実行時には作らない。
-                let found = match self.template_fn_cache.get(&key).cloned() {
-                    Some(f) => Some(f),
-                    None => self.placed_instance(&key, &tmpl.name, tmpl.module_name.as_deref(), |me| &mut me.template_fn_cache),
-                };
-                let Some(fn_val) = found else {
+                let Some(fn_val) = self.template_fn_cache.get(&key).cloned() else {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
                 };
                 let evaled = call_args.into_evaled(self)?;
@@ -159,15 +152,11 @@ impl Interpreter {
                 // ⚠ 同じ型引数の具体化は**同じクラス**（展開時に 1 回だけ作る）。`Value::Class` の等値
                 //    （クラスの型記述子の比較）も R3 の属性 IC もこれを前提にしている（D3）。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (Rc::as_ptr(tmpl.rc()) as usize, self.cur_globals, type_args.to_vec());
+                let key = (Rc::as_ptr(tmpl.rc()) as usize, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器が置いたクラスは、定義された
                 //   時点でこのキャッシュに入る（`register_mono_instance`）。実行時には作らない。
                 //   クラス変数の初期化もその定義で済んでいる。
-                let found = match self.template_class_cache.get(&key).cloned() {
-                    Some(c) => Some(c),
-                    None => self.placed_instance(&key, &tmpl.name, tmpl.module_name.as_deref(), |me| &mut me.template_class_cache),
-                };
-                let Some(cls) = found else {
+                let Some(cls) = self.template_class_cache.get(&key).cloned() else {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
                 };
                 // ⚠ 引数の評価は**クラスが決まった後**（既存の順序を保つ。先に評価すると
@@ -178,13 +167,9 @@ impl Interpreter {
             Value::TemplateGenFn(tmpl) => {
                 // テンプレートジェネレータ関数: 展開時に作った具体化をジェネレータとして実行する。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (Rc::as_ptr(tmpl.rc()) as usize, self.cur_globals, type_args.to_vec());
+                let key = (Rc::as_ptr(tmpl.rc()) as usize, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16・関数と同じ）。
-                let found = match self.template_gen_cache.get(&key).cloned() {
-                    Some(g) => Some(g),
-                    None => self.placed_instance(&key, &tmpl.name, tmpl.module_name.as_deref(), |me| &mut me.template_gen_cache),
-                };
-                let Some(gen_fn) = found else {
+                let Some(gen_fn) = self.template_gen_cache.get(&key).cloned() else {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
                 };
                 let evaled = call_args.into_evaled(self)?;
@@ -227,7 +212,7 @@ impl Interpreter {
                                     return Err(format!(
                                         "StaticTypeError: dict key type mismatch: \
                                          expected '{}', got '{}'",
-                                        crate::module_path::shown_type(&key_type),
+                                        key_type,
                                         self.type_name(k)
                                     ));
                                 }
@@ -237,7 +222,7 @@ impl Interpreter {
                                     return Err(format!(
                                         "StaticTypeError: dict item type mismatch: \
                                          expected '{}', got '{}'",
-                                        crate::module_path::shown_type(&item_type),
+                                        item_type,
                                         self.type_name(v)
                                     ));
                                 }
@@ -262,39 +247,6 @@ impl Interpreter {
         }
     }
 
-    /// 別のモジュールのテンプレートの具体化を引く（open_bugs.md #145）。鍵 `(テンプレート, 呼ぶ側の大域, 書いた型引数)` はまだ表に無い。
-    ///
-    /// 具体化は、テンプレートのモジュール `module` の大域で、そこでも同じ型を指す型引数（`__main__.Dog`）で登録されている。見つけたら `key` でも
-    /// 登録し、次からは 1 回で引く。⚠ 書いた綴りのまま引くと、`module` 自身の同じ名前のクラスの具体化が当たった。
-    /// ⚠ テンプレート `name` のアドレスは、`module` の大域の値のものを使う: 非同期タスクでは、名前空間 `l` を通して引いた値と `l` の大域の値が
-    ///   別々に写されるので、アドレスが違う（具体化は大域の値に結び付けてある・`scope.rs`）。
-    fn placed_instance<T>(
-        &mut self,
-        key: &InstanceKey,
-        name: &str,
-        module: Option<&str>,
-        cache: impl Fn(&mut Self) -> &mut std::collections::HashMap<InstanceKey, Rc<T>>,
-    ) -> Option<Rc<T>> {
-        let own_addr = |at: usize| {
-            self.globals_at(at)?.get(name)?.with_value(|v| match v {
-                Value::TemplateFn(t) => Some(Rc::as_ptr(t.rc()) as usize),
-                Value::TemplateClass(t) => Some(Rc::as_ptr(t.rc()) as usize),
-                Value::TemplateGenFn(t) => Some(Rc::as_ptr(t.rc()) as usize),
-                _ => None,
-            })
-        };
-        // ⚠ `import m` と `import[ar] m` は同じ名前の 2 つのモジュールになる。このテンプレートを持つ方を選ぶ（タスクでは、名前だけで選ぶ）
-        let homes = || self.globals_of_module(module);
-        let at = homes().find(|&at| own_addr(at) == Some(key.0)).or_else(|| homes().next())?;
-        if at as u32 == key.1 {
-            return None;
-        }
-        let placed = (own_addr(at).unwrap_or(key.0), at as u32, self.placed_type_args(module, &key.2));
-        let found = cache(self).get(&placed).cloned()?;
-        cache(self).insert(key.clone(), found.clone());
-        Some(found)
-    }
-
     /// 展開時に作られていない具体化を実行しようとしたときの文面（D36・タスク 2-16）。
     ///
     /// ⚠ ふつうは起きない（展開器が書かれた具体化をすべて作る）。起きるのは、デバッガで新しい
@@ -304,7 +256,7 @@ impl Interpreter {
             "TemplateError: '{}' is not instantiated — template instantiations are made before the \
              program runs (in the REPL, when a block is run), and this one was not made there; the \
              debugger cannot make new instantiations",
-            crate::module_path::shown_type(&crate::template_subst::instance_name(name, type_args))
+            crate::template_subst::instance_name(name, type_args)
         )
     }
 
@@ -327,13 +279,13 @@ impl Interpreter {
             .or_else(|| self.vm_load_name(base));
         match (tmpl, value) {
             (Some(Value::TemplateClass(t)), Value::Class(c)) => {
-                self.template_class_cache.insert((Rc::as_ptr(t.rc()) as usize, self.cur_globals, args), (c.clone()).rc().clone());
+                self.template_class_cache.insert((Rc::as_ptr(t.rc()) as usize, args), (c.clone()).rc().clone());
             }
             (Some(Value::TemplateFn(t)), Value::Function(f)) => {
-                self.template_fn_cache.insert((Rc::as_ptr(t.rc()) as usize, self.cur_globals, args), (f.clone()).rc().clone());
+                self.template_fn_cache.insert((Rc::as_ptr(t.rc()) as usize, args), (f.clone()).rc().clone());
             }
             (Some(Value::TemplateGenFn(t)), Value::GeneratorFn(g)) => {
-                self.template_gen_cache.insert((Rc::as_ptr(t.rc()) as usize, self.cur_globals, args), (g.clone()).rc().clone());
+                self.template_gen_cache.insert((Rc::as_ptr(t.rc()) as usize, args), (g.clone()).rc().clone());
             }
             _ => {}
         }

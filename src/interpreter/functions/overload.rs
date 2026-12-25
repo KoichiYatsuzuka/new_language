@@ -213,7 +213,7 @@ impl Interpreter {
                     return Some(ArgFit::Base(steps));
                 }
                 let class = inst.borrow().class().clone();
-                let method = format!("__cast__[{}]", self.cast_target(&class, ann));
+                let method = format!("__cast__[{ann}]");
                 (class.has_cast_method() && class.methods.contains_key(&method)).then_some(ArgFit::Cast(method))
             }
             _ => None,

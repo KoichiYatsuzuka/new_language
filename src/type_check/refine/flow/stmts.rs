@@ -240,7 +240,7 @@ impl<'a> Flow<'a> {
     fn define_fn(&mut self, st: &mut State, s: &Stmt, name: &str) {
         // 最上位の関数は表にある（変数にしない。オーバーロードと、後ろで定義した関数の呼び出しも表で引く）
         if let Some(info) = self.top_fns.get(&std::ptr::from_ref(s)).cloned() {
-            let same = self.tables.fns.get(&self.tables.declared_name(&self.module, &info.name)).map_or(1, Vec::len);
+            let same = self.tables.fns.get(&super::super::sigs::qualify(&self.module, &info.name)).map_or(1, Vec::len);
             self.check_fn_uses(&info, same, has_decorators(s), s.position());
             return self.check_fn(st, s, &info, None);
         }

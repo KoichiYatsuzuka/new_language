@@ -6,8 +6,6 @@ use std::sync::{Arc, OnceLock};
 use super::value::{ClassPtr, ClassValue};
 use super::{Interpreter, Value};
 use crate::ast::Stmt;
-use crate::builtin_names::is_builtin_protocol;
-use crate::module_path::{split_placed, TypeHome};
 use crate::type_check::annotations::Conforming;
 
 /// protocol 1 つの定義。
@@ -85,10 +83,7 @@ impl Interpreter {
     /// 型の名前 `name`（`m.P` も）が、ここで protocol に束縛されていれば、その定義。
     /// ⚠ 今の大域だけを引く（protocol とその `import` は最上位にしか書けない・`names_another_class` と同じ理由）。
     pub(crate) fn protocol_named(&self, name: &str) -> Option<&Arc<ProtocolDef>> {
-        let desc = if let Some((TypeHome::Builtin, bare)) = split_placed(name) {
-            // 型引数に付けた、組み込みの protocol（`__builtins__.Sized`・`meta_expand/type_homes.rs`）
-            ClassPtr::builtin_trait(is_builtin_protocol(bare).then_some(bare)?, true)
-        } else if name.contains('.') {
+        let desc = if name.contains('.') {
             match self.dotted_value(name)? {
                 Value::Protocol(desc) => desc,
                 _ => return None,

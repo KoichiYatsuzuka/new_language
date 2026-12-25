@@ -404,7 +404,6 @@ impl TypeChecker {
 
         let mut builder = registry::builder::TypeRegistryBuilder::with_builtins();
         builder.collect_builtin_types(&builtin_types);
-        builder.note_main_types(stmts);
         builder.collect(stmts);
 
         Self {
@@ -573,8 +572,8 @@ impl TypeChecker {
     }
 
     /// 単独で動くプログラムのモジュール `stmts` を検査し、依存型の構文を消した形に書き換える。末尾に、プログラムのほかのモジュールが使う
-    /// 具体化を足してある（`meta_expand::shared_instances`・full_compile_plan.md 6-1）。`users` は、具体化の型引数になるほかのモジュールの型を
-    /// 読ませる `import` 文（モジュールのソースには無い・`partial_compiler::standalone` の `types_of_program`）。
+    /// 具体化を足してある（`meta_expand::shared_instances`・full_compile_plan.md 6-1）。`users` は、具体化の型引数になる入口のクラスを束縛する
+    /// `import` 文（モジュールのソースには無いので、名前と型だけを読ませる）。
     ///
     /// エラーは、具体化の本体のものと依存型のものを除いて返す: 入口の検査が、import した全部のモジュールの本体と具体化を検査し終えている。
     /// ここで単独に検査すると、`users` の側の型の名前（`lib.Item`）とモジュール自身の名前（`Item`）が違うので、正しい具体化にもエラーが出うる。
@@ -697,10 +696,7 @@ impl TypeChecker {
             .set_arrow_classes(tc.registry.arrow_class_names().clone());
         tc.annotations.set_cpython_classes(tc.registry.cpython_class_names().clone());
         tc.annotations.set_cast_classes(tc.registry.cast_class_names());
-        let mut annotations = std::mem::take(&mut tc.annotations);
-        if tc.registry.settles_placed() {
-            annotations.map_types(|t| tc.canon_type(t));
-        }
+        let annotations = std::mem::take(&mut tc.annotations);
         let records = EditorRecords {
             bindings: tc.bindings.take().unwrap_or_default(),
             uses: tc.uses.take().unwrap_or_default(),

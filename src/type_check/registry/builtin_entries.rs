@@ -113,7 +113,5 @@ pub(super) fn builtin_registry() -> TypeRegistry {
         template_params: HashMap::new(),
         scopes: Default::default(),
         main_fn_names: HashSet::new(),
-        main_type_names: HashSet::new(),
-        placed_types: false,
     }
 }

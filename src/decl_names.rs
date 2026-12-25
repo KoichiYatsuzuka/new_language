@@ -43,8 +43,6 @@
 // | `resolver::collect_shadowing_binders` | 自前の判断を持たず `collect_bound_names` に委譲するだけ（既に 1 本） |
 // | `exec::collect_referenced_names` | **参照**を集める walker で、宣言とは逆向きの問い |
 
-use std::collections::HashSet;
-
 use crate::ast::{Stmt, TupleTarget};
 
 /// 束縛の出どころ（#59）。**消費側は必ず exhaustive に match する。**
@@ -81,23 +79,6 @@ pub enum DeclOrigin {
     Import,
     /// `from a.b import[lang] X as Y` の各束縛名。
     FromImport,
-}
-
-/// `stmts` の最上位で宣言した型の名前（import した名前と具体化は入れない）。
-pub fn declared_types(stmts: &[Stmt]) -> HashSet<&str> {
-    stmts
-        .iter()
-        .filter_map(|s| match s {
-            Stmt::ClassDef { name, .. }
-            | Stmt::TraitDef { name, .. }
-            | Stmt::ProtocolDef { name, .. }
-            | Stmt::EnumDef { name, .. }
-            | Stmt::NewTypeDef { name, .. }
-            | Stmt::TagDef { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
-        .filter(|n| !n.ends_with(']'))
-        .collect()
 }
 
 impl DeclOrigin {

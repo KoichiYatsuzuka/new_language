@@ -31,7 +31,6 @@ use crate::ast::{CallArg, CodeLine, CodePiece, DepExpr, DepSig, ExceptHandler, E
 /// `Box[T]` が具体化されない（`Box[int]` にならない）。
 /// ⚠ 置換の単位は**識別子**（英数字と `_` の並び）。`Tag` の中の `T` のような部分一致はしない。値テンプレートの文字列
 ///   （`Quantity<|"T"|>`）の中も置き換えない。
-/// ⚠ `.` の後の名前は、前の名前のメンバーなので置き換えない（`t2.Other` の `Other`・`__main__.Dog` の `Dog`・open_bugs.md #145）。
 pub(crate) fn subst_type(type_name: &str, type_map: &HashMap<String, String>) -> String {
     SEEN_ANNOTATIONS.with(|c| {
         if let Some(seen) = &mut *c.borrow_mut() {
@@ -45,7 +44,7 @@ pub(crate) fn subst_type(type_name: &str, type_map: &HashMap<String, String>) ->
     let mut ident = String::new();
     let flush = |ident: &mut String, out: &mut String| {
         if !ident.is_empty() {
-            match type_map.get(ident.as_str()).filter(|_| !out.ends_with('.')) {
+            match type_map.get(ident.as_str()) {
                 Some(t) => out.push_str(t),
                 None => out.push_str(ident),
             }

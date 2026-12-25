@@ -78,13 +78,12 @@ pub(super) fn expand_module(
         runtime_names: std::mem::take(&mut ex.runtime_names),
         decls: ex.interp.meta_swap_decls(HashMap::new()),
         prefix: std::mem::take(&mut *prefix_handle.borrow_mut()),
-        templates: std::mem::replace(&mut ex.mono.templates, super::monomorph::Templates::of_file(&shown)),
+        templates: std::mem::take(&mut ex.mono.templates),
         tags: ex.interp.meta_swap_tags(Default::default()),
         own_checked: ex.own_checked,
         owner: ex.owner.take(),
     };
     super::prescan_runtime_names(ex, &body);
-    ex.mono.note_types(&body);
     // ⚠ 単相化は有効になっている（メタ関数を持つモジュールだけがここへ来て、そのプログラムは `expand_with` が最初から
     //   有効にする・open_bugs.md #18）。
     debug_assert!(ex.mono.enabled, "メタ関数を持つモジュールの展開で単相化が無効");

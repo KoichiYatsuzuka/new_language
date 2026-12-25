@@ -471,15 +471,11 @@ impl StaticTypeError {
 
 /// 値をシングルクォートで囲み、マゼンタ太字の ANSI 装飾を付けた文字列を返す。
 fn hl_q(s: impl std::fmt::Display) -> String {
-    let s = s.to_string();
-    let s = crate::module_path::shown_type(&s);
     format!("'\x1b[1;35m{s}\x1b[0m'")
 }
 
 /// 値をバッククォートで囲み、マゼンタ太字の ANSI 装飾を付けた文字列を返す。
 fn hl_bt(s: impl std::fmt::Display) -> String {
-    let s = s.to_string();
-    let s = crate::module_path::shown_type(&s);
     format!("`\x1b[1;35m{s}\x1b[0m`")
 }
 

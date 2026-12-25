@@ -20,7 +20,7 @@ use super::flow::{Env, Flow};
 use super::linear::{Cond, Poly};
 use super::lower::needs_types;
 use super::reach::is_plain_builtin;
-use super::sigs::{ClassInfo, FnInfo};
+use super::sigs::{qualify, ClassInfo, FnInfo};
 use super::state::{State, VarDecl};
 use super::terms::{Answer, Term, Terms, ValueId};
 use super::ty::Shape;
@@ -179,7 +179,7 @@ impl<'a> Flow<'a> {
                 if f.is_static { format!("{c}.{name}{k}") } else { format!(".{name}{k}") }
             }
             None => {
-                let q = self.tables.declared_name(&f.module, &f.name);
+                let q = qualify(&f.module, &f.name);
                 let k = nth(self.tables.fns.get(&q));
                 format!("{q}{k}")
             }
